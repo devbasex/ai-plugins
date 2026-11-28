@@ -102,7 +102,7 @@ def present(
     warned = list(out["warnings"]) if "warnings" in out else []
     with showing(st, v, asked, observe) as shown:
         if shown is None:
-            return command.with_warnings(busy_result(machine_id, again[0], machine_id, *again[1:]), before=warned)
+            return command.with_warnings(busy_result(machine_id, cwd, again[0], machine_id, *again[1:]), before=warned)
         q, path = shown
         try:
             sent = request_release(st, v, q, os.environ)

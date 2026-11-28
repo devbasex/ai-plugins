@@ -162,7 +162,7 @@ def test_keeping_the_later_stages_leaves_their_request(repo, st, env, capsys, tm
     assert path.exists()
 
 
-@pytest.mark.parametrize("case", ["copied_before", "rewritten", "collected"])
+@pytest.mark.parametrize("case", ["copied_before", "rewritten", "collected", "put_back"])
 def test_reopening_leaves_files_it_cannot_prove_it_wrote(repo, st, env, capsys, tmp_path, case):
     tid = _new(capsys)
     q = _at_release(st, tid, repo, env)
@@ -177,6 +177,11 @@ def test_reopening_leaves_files_it_cannot_prove_it_wrote(repo, st, env, capsys, 
         path.write_text(json.dumps({**json.loads(path.read_text()), "lane": "z"}))
     elif case == "collected":
         path.unlink()
+    elif case == "put_back":
+        # 回収された後に、同じ中身の別のファイルが同じパスへ置かれた
+        copy = path.with_name("copy.json")
+        copy.write_bytes(path.read_bytes())
+        copy.replace(path)
     held = path.read_text() if path.exists() else None
 
     out = _retry(capsys, tid)
@@ -184,6 +189,29 @@ def test_reopening_leaves_files_it_cannot_prove_it_wrote(repo, st, env, capsys, 
     assert out["status"] == "ok", out
     assert (path.read_text() if path.exists() else None) == held
     assert _warned(out, sent["id"], str(path)), out
+
+
+def test_a_failed_created_record_is_appended_by_the_next_presentation(repo, st, env, capsys, tmp_path, monkeypatch):
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    organizer = _organizer(tmp_path)
+    real = release.requests.record_issued
+
+    def fail_created(*args, **kwargs):
+        if kwargs.get("created"):
+            raise store.Conflict("ぶつかった")
+        real(*args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(release.requests, "record_issued", fail_created)
+        sent = _send(st, tid, q, organizer)
+    assert sent["kind"] == "file" and st.warnings
+
+    _send(st, tid, q, organizer)
+
+    assert [p["created"] for p in _issued(st, tid)] == [False, True]
+    assert _retry(capsys, tid)["status"] == "ok"
+    assert not Path(sent["path"]).exists()
 
 
 def test_a_request_file_that_cannot_be_removed_stops_the_reopen(repo, st, env, capsys, tmp_path, monkeypatch):
@@ -433,6 +461,27 @@ def test_a_presentation_made_while_reading_the_target_is_not_overwritten(repo, s
 
     assert out["next"]["argv"][1:4] == ["progress", "next", tid], out
     assert asking.read_presented(st.root, q) == newer
+
+
+def test_a_reopen_made_while_reading_the_target_stops_the_presentation(repo, st, env, capsys, monkeypatch):
+    tid = _new(capsys)
+    _at_release(st, tid, repo, env)
+    waiting = run.advance(st, tid, repo, env.env)
+    monkeypatch.setattr(asking, "show_question", lambda *a, **k: pytest.fail("提示を書いた"))
+
+    def observe(_q, material=True):
+        assert _retry(capsys, tid)["status"] == "ok"  # 読んでいる間に、別の呼び出しが開き直しを確定する
+        return gate.Target(head="h1", base="main", repo="o/r", pr=8)
+
+    out = entry.present(st, tid, repo, waiting, observe)
+
+    assert out["next"]["argv"][1:4] == ["progress", "next", tid], out
+
+
+def test_the_command_to_run_again_keeps_the_target_checkout(tmp_path):
+    out = asking.busy_result("sprint:x", tmp_path, "next", "sprint:x")
+
+    assert out["next"]["argv"][1:] == ["progress", "next", "sprint:x", "--cwd", str(tmp_path)]
 
 
 def test_a_reread_that_meets_a_busy_lock_points_to_wait(repo, st, env, capsys, monkeypatch):

@@ -330,7 +330,7 @@ def ask_question(st: store.Store, machine_id: str, stage: str, pr: Optional[int]
         check_stage_pr(v, found, step.gate, q.pr, observe(q, material=False))
     with showing(st, v, q, observe) as shown:
         if shown is None:
-            return busy_result(machine_id, "question", machine_id, stage, *([] if pr is None else ["--pr", str(pr)]))
+            return busy_result(machine_id, cwd, "question", machine_id, stage, *([] if pr is None else ["--pr", str(pr)]))
         q, path = shown
     # 結果の `tool` は打ったコマンド（回答のルートは `ndf answer` のまま）
     return gate_result(q, {"machine_id": machine_id, "stage": stage}, path, tool=command.TOOL)

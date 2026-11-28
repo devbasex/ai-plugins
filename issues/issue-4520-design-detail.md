@@ -518,7 +518,7 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 
 満たす決定: 決定 4・9、受け入れ条件 15
 
-出したリクエストは、事象 `request_issued`（ステートマシンの DB）に記録する。payload は `stage`・`gate_id`・`id`・`sink`（`file`・`plan`・`none`）・`path`（ファイルのときの絶対パス）・`body`（書いた項目の全部）・`created`（NDF がファイルを新しく作ったと確かめた記録だけ真）である。重複のキーは `request_issued:<ステートマシンの ID>:<id>:<path>:<created>` で、同じ組は 2 度書かない。ファイルを書く前に偽で追記し、新しく作れたら真でもう 1 件追記する。
+出したリクエストは、事象 `request_issued`（ステートマシンの DB）に記録する。payload は `stage`・`gate_id`・`id`・`sink`（`file`・`plan`・`none`）・`path`（ファイルのときの絶対パス）・`body`（書いた項目の全部）・`created`（NDF がファイルを新しく作ったと確かめた記録だけ真）・`identity`（`created` が真の記録だけが持つ、作った直後のファイルの `ino`・`mtime_ns`・`ctime_ns`）である。重複のキーは `request_issued:<ステートマシンの ID>:<id>:<path>:<created>` で、`identity` があれば `:<ino>:<ctime_ns>` を足す。同じキーは 2 度書かない。ファイルを書く前に偽で追記し、新しく作れたら真でもう 1 件追記する。真の追記に失敗してもリクエストは出せたと返し、`identity` を承認資料の隣の `<提示の識別子>.created.json` に残して警告する。次の `request_release` で、リクエストのファイルが残した `identity` のままなら真の追記をやり直し、`.created.json` を消す。
 
 ### 関数の仕様
 
@@ -528,7 +528,7 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 | `write_request` | `progress/plan/external.py` | 変更 | `(root: Path, body: Mapping) -> tuple[Path, bool]` | 新しく作ったら真。同じ中身のファイルが先にあれば偽（違えば今と同じく `ExchangeError`） |
 | `record_issued` | `progress/gate/requests.py` | 新設 | `(st: Store, v: View, q: Question, *, sink: str, path: Path \| None, body: Mapping, created: bool = False) -> None` | 事象 `request_issued` を追記する |
 | `issued` | `progress/gate/requests.py` | 新設 | `(v: View, stages: Collection[str]) -> list[Issued]` | 指定の工程が出した記録を古い順に返す |
-| `withdraw` | `progress/gate/requests.py` | 新設 | `(records: Sequence[Issued]) -> list[str]` | `created` の記録があり中身が記録と一致するファイルを消し、残したものと無いものを警告にする |
+| `withdraw` | `progress/gate/requests.py` | 新設 | `(records: Sequence[Issued]) -> list[str]` | `created` の記録があり中身と `identity` が記録と一致するファイルを消し、残したものと無いものを警告にする |
 | `unrecorded` | `progress/gate/requests.py` | 新設 | `(v: View, gates: Collection[tuple[str, str]], root: Path, env: Mapping[str, str]) -> list[str]` | 記録の無い改修前の依頼を、今の `.seen.json` から探して警告にする（消さない） |
 
 - 並行開発の計画へ出した依頼は、`answer` と `_cmd_retry` の追記と同じトランザクションで、今の `plan.close_request` で閉じる
@@ -541,7 +541,7 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 | `record_issued` | 追記が競合した | 別の追記 | `store.Conflict` | 再試行（読み直して追記） | — | ファイルはまだ書いていない |
 | `request_release` | 同じ名前で中身の違うファイルがある | 別の書き手 | `external.write_request` | 呼び出し元へ返す | 今と同じ警告 | 記録は残るが、中身が違うので取り下げで消さない |
 | `withdraw` | 消せない | 権限 | 削除 | 止める | `refused` とパス | 打ち直せる |
-| `withdraw` | 中身が違う・ファイルが無い | 書き換え・回収済み・別の機械で出した | 読み取り | 既定値で続ける | `warnings` に ID とパス | 消さない |
+| `withdraw` | 中身か `identity` が違う・ファイルが無い | 書き換え・置き直し・回収済み・別の機械で出した | 読み取り | 既定値で続ける | `warnings` に ID とパス | 消さない |
 
 ### 既存の部品の再利用
 

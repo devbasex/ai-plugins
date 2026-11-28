@@ -238,7 +238,7 @@
 
 ## `ndf progress`
 
-公開。[引数のスキーマ](../../contracts/schemas/io/progress.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/progress.result.schema.json)
+公開。外の呼び手が頼ってよい呼び方は `ndf progress request-status` だけで、ほかは内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/progress.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/progress.result.schema.json)
 
 | 呼び方 | 引数 |
 | --- | --- |

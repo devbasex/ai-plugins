@@ -13,8 +13,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Optional
 
+import sqlalchemy as sa
+
 from ndf.contracts.worker_kinds import DELIVERY, PRODUCT_VERSION, STORE_KINDS, store_kind_of
-from ndf.core import production_delivery, production_merge
+from ndf.core import durable, production_delivery, production_merge
 from ndf.progress import lane, model, plan, run, store
 from ndf.progress.gate import requests
 from ndf.progress.gate.answering import Answer, Observe, Post, answer, no_observe, no_post
@@ -114,10 +116,34 @@ def _file_request(st: store.Store, v: run.View, q: Question, env: Mapping[str, s
     sent = requests.Sent("file", body, external.request_path(root, request_id(q)))
     requests.record_issued(st, v, q, sent)
     path, created = external.write_request(root, body)
-    # 新しく作れたときだけ「作った」と記録する（先にある同じ中身のファイルは、利用者が置いたコピーかもしれない）
-    if created:
-        requests.record_issued(st, v, q, sent, created=True)
+    _record_created(st, v, q, sent, external.file_identity(path) if created else None)
     return {"kind": "file", "id": request_id(q), "path": str(path)}
+
+
+# 作成の記録の追記に失敗したリクエストの、ファイルを見分ける値を残すファイル名の末尾（承認資料の隣に置く）
+UNRECORDED_SUFFIX = ".created.json"
+
+
+def _record_created(st: store.Store, v: run.View, q: Question, sent: requests.Sent, made: Optional[dict[str, int]]) -> None:
+    """NDF が新しく作ったファイル（`made` はその見分ける値）を「作った」と記録する。
+
+    先にある同じ中身のファイルは利用者が置いたコピーかもしれないので、記録しない。追記に失敗しても、ファイルは公開済みなので
+    出せたことにする。見分ける値をファイルに残して警告し、次の表示でリクエストがそのままなら追記だけをやり直して、そのファイルを消す。"""
+    pending = _seen_path(st.root, q).with_name(presented_id(q) + UNRECORDED_SUFFIX)
+    if made is None and pending.exists() and sent.path is not None:
+        held = json.loads(pending.read_text(encoding="utf-8"))
+        made = held if held == external.file_identity(sent.path) else None
+    if made is None:
+        return
+    try:
+        requests.record_issued(st, v, q, sent, created=True, identity=made)
+    except (store.Conflict, durable.StoreStopped, sa.exc.SQLAlchemyError) as exc:
+        pending.write_text(json.dumps(made) + "\n", encoding="utf-8")
+        st.warnings.append(
+            f"リリースのリクエストは出したが、作成の記録を追記できなかった（次に承認の質問を表示すると追記し直す）: {type(exc).__name__}"
+        )
+        return
+    pending.unlink(missing_ok=True)
 
 
 def _open_request(st: store.Store, q: Question, plan_id: str, name: str, body: dict[str, Any]) -> str:

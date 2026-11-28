@@ -2,7 +2,7 @@
 
 記録はステートマシンの事象 `request_issued` で持つ。開き直しは、開き直す工程のリクエストを取り下げる: 計画の
 ステートマシンへ出した分は事象で閉じ、外のオーガナイザーへ書いたファイルは、NDF が作ったと確かめられ中身が記録と
-一致するものだけを消す。取り下げをファイルの有無で見分けられない分は、`current_request` でリクエストの ID の有効性を確かめる。
+一致し、作った後に置き直されていないものだけを消す。取り下げをファイルの有無で見分けられない分は、`current_request` でリクエストの ID の有効性を確かめる。
 """
 
 from __future__ import annotations
@@ -42,17 +42,22 @@ class Sent:
 
 @dataclass(frozen=True)
 class Issued:
-    """出したリクエスト 1 件の記録。`path` はファイルで出したときだけ持ち、`created` は NDF が新しく作った記録。"""
+    """出したリクエスト 1 件の記録。`path` はファイルで出したときだけ持ち、`created` は NDF が新しく作った記録。
+
+    `identity` は作った直後のファイルを見分ける値（`external.file_identity`）で、`created` の記録だけが持つ。"""
 
     stage: str
     ident: str
     path: Optional[Path]
     body: Mapping[str, Any]
     created: bool
+    identity: Optional[Mapping[str, int]] = None
 
 
-def record_issued(st: store.Store, v: run.View, q: Question, sent: Sent, created: bool = False) -> None:
-    """事象 `request_issued` を追記する。同じ ID・発行先・`created` の組は 2 度書かない。追記がぶつかれば打ち直す。
+def record_issued(
+    st: store.Store, v: run.View, q: Question, sent: Sent, created: bool = False, identity: Optional[Mapping[str, int]] = None
+) -> None:
+    """事象 `request_issued` を追記する。同じ ID・発行先・`created`・`identity` の組は 2 度書かない。追記がぶつかれば打ち直す。
 
     `v` に記録があれば、トランザクションを開かない（同じ質問を表示し直すたびに履歴を読み直さない）。"""
     ident = request_id(q)
@@ -65,8 +70,12 @@ def record_issued(st: store.Store, v: run.View, q: Question, sent: Sent, created
         "path": where,
         "body": dict(sent.body),
         "created": created,
+        "identity": None if identity is None else dict(identity),
     }
     key = f"{REQUEST_ISSUED}:{v.machine_id}:{ident}:{where}:{created}"
+    if identity is not None:
+        # 回収された後に作り直したファイルは、新しい見分ける値を記録する
+        key += f":{identity['ino']}:{identity['ctime_ns']}"
     if any(ev.draft.dedupe_key == key for ev in v.events):
         return
     draft = model.EventDraft(REQUEST_ISSUED, run.ACTOR, None, payload=payload, dedupe_key=key, rev=v.rev)
@@ -91,12 +100,14 @@ def issued(v: run.View, stages: Collection[str]) -> list[Issued]:
         p = run.event_payload(ev)
         if p.get("stage") in since and ev.seq > since[p["stage"]]:
             path = None if p["path"] is None else Path(p["path"])
-            out.append(Issued(str(p["stage"]), str(p["id"]), path, p["body"], p["created"] is True))
+            out.append(Issued(str(p["stage"]), str(p["id"]), path, p["body"], p["created"] is True, p.get("identity")))
     return out
 
 
 def withdraw_files(records: Sequence[Issued]) -> list[str]:
     """NDF が作ったと確かめられ、中身が記録と一致するリクエストのファイルを消し、残したものと無いものを警告にする。
+
+    同じパスへ置き直されたファイル（作った直後の `identity` と違う）は、中身が同じでも消さない。利用者が置いたかもしれない。
 
     消すファイルを消せなければ `model.Refused`（呼び手は何も記録しない。打ち直すと残りを消す）。"""
     files: dict[Path, list[Issued]] = {}
@@ -113,6 +124,8 @@ def withdraw_files(records: Sequence[Issued]) -> list[str]:
             warnings.append(f"{what} は未取り下げ: NDF が作ったと確かめられないので消していない")
         elif not any(external.same_body(path, r.body) for r in made):
             warnings.append(f"{what} は未取り下げ: 中身が出したときと違うので消していない")
+        elif (now := external.file_identity(path)) is None or all(r.identity != now for r in made):
+            warnings.append(f"{what} は未取り下げ: 出した後に置き直されたか変えられたので消していない")
         else:
             try:
                 path.unlink(missing_ok=True)

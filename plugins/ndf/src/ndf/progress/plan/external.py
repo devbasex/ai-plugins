@@ -81,6 +81,17 @@ def same_body(path: Path, body: Mapping[str, Any]) -> bool:
         return False
 
 
+def file_identity(path: Path) -> Optional[dict[str, int]]:
+    """ファイルを、後から同じパスへ置かれた別のファイルと見分ける値（inode と、中身・状態の更新時刻）。読めなければ None。
+
+    コピーで置き直すと inode か時刻が変わり、移して戻すと状態の更新時刻が変わる。"""
+    try:
+        got = path.stat()
+    except OSError:  # noqa: NDF401 ファイル: 読めないファイルは見分けられないので、呼び手は自分が作ったと扱わない
+        return None
+    return {"ino": got.st_ino, "mtime_ns": got.st_mtime_ns, "ctime_ns": got.st_ctime_ns}
+
+
 def request_path(root: Path, ident: str) -> Path:
     """リリースのリクエストのファイルの絶対パス。"""
     return _path(root, "organizer-request", ident).absolute()
