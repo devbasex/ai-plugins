@@ -129,16 +129,18 @@ def keep_created(work: Path, ident: str, path: Path, body: Mapping[str, Any], id
 
 
 def _with_kept(work: Path, r: Issued) -> list[Issued]:
-    """記録 `r` に、ファイルに残した作成の記録があれば足して返す。読めないファイルは作成の証拠に使わない。"""
+    """記録 `r` に、ファイルに残した作成の記録があれば足して返す。読めないか形式の違うファイルは作成の証拠に使わない。"""
     if r.path is None:
         return [r]
     try:
         held = json.loads(_created_path(work, r.ident, r.path).read_text(encoding="utf-8"))
-        kept = replace(r, created=True, body=held["body"], identity=held["identity"])
+        body, identity = held["body"], held["identity"]
     except (OSError, ValueError, KeyError, TypeError):
         # 無いか読めない記録は、作ったと確かめられないものとして扱う
         return [r]
-    return [r, kept]
+    if not isinstance(body, dict) or not isinstance(identity, dict):
+        return [r]
+    return [r, replace(r, created=True, body=body, identity=identity)]
 
 
 def withdraw_files(records: Sequence[Issued], work: Path) -> list[str]:
@@ -177,7 +179,8 @@ def _withdraw_path(path: Path, held: Sequence[Issued]) -> Optional[str]:
     if not made:
         return f"{what} は未取り下げ: NDF が作ったと確かめられないので消していない"
     # 本文と見分ける値は、同じ発行の記録の組で照らす
-    same = [r for r in made if external.same_body(path, r.body)]
+    found = external.read_body(path)
+    same = [r for r in made if external.matches_body(found, r.body)]
     if not same:
         return f"{what} は未取り下げ: 中身が出したときと違うので消していない"
     now = external.file_identity(path)

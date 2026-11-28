@@ -72,13 +72,23 @@ def request_body(fields: Mapping[str, Any], ndf_version: str) -> dict[str, Any]:
     return {k: body[k] for k in want}
 
 
-def same_body(path: Path, body: Mapping[str, Any]) -> bool:
-    """既にあるリクエストと中身が同じか。書いた時刻（`at`）は打ち直すたびに変わるので比べない。"""
+def read_body(path: Path) -> Optional[dict[str, Any]]:
+    """既にあるリクエストの中身。読めないか JSON のオブジェクトでなければ None。"""
     try:
         held = json.loads(path.read_text(encoding="utf-8"))
-        return isinstance(held, dict) and {**held, "at": None} == {**body, "at": None}
     except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めない既存のリクエストは別の中身として断る
-        return False
+        return None
+    return held if isinstance(held, dict) else None
+
+
+def matches_body(held: Optional[Mapping[str, Any]], body: Mapping[str, Any]) -> bool:
+    """`read_body` で読んだ中身が `body` と同じか。書いた時刻（`at`）は打ち直すたびに変わるので比べない。"""
+    return held is not None and {**held, "at": None} == {**body, "at": None}
+
+
+def same_body(path: Path, body: Mapping[str, Any]) -> bool:
+    """既にあるリクエストと中身が同じか（`matches_body`）。"""
+    return matches_body(read_body(path), body)
 
 
 def _stat_identity(got: os.stat_result) -> dict[str, int]:

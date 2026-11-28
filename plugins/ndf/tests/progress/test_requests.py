@@ -272,6 +272,22 @@ def test_a_created_record_that_cannot_be_removed_only_warns(repo, st, env, capsy
     assert _warned(out, "作成の記録のファイルを消せなかった", requests.CREATED_SUFFIX), out
 
 
+@pytest.mark.parametrize(
+    "kept",
+    ['{"body": null, "identity": {}}', '{"body": [], "identity": {}}', '{"body": {}, "identity": 1}', "[]"],
+)
+def test_a_misshaped_created_record_is_not_used_as_proof(tmp_path, kept):
+    path = tmp_path / "request.json"
+    path.write_text("{}")
+    record = requests._created_path(tmp_path, "r1", path)
+    record.parent.mkdir(parents=True)
+    record.write_text(kept)
+
+    warnings = requests.withdraw_files([requests.Issued(DEPLOY, "r1", path, {}, False)], tmp_path)
+
+    assert path.exists() and any(str(path) in w for w in warnings)
+
+
 def test_a_request_file_that_cannot_be_removed_stops_the_reopen(repo, st, env, capsys, tmp_path, monkeypatch):
     tid = _new(capsys)
     q = _at_release(st, tid, repo, env)
