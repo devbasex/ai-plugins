@@ -84,7 +84,7 @@ plugins/ndf/
 | `src/ndf/progress/gate/answering.py` | 変更 | `--drop` の親への反映、子から親を 2 回辿る | `lane`・`works` | — | `_dropped`・`_carry`・`_take_back`（変更）、`_parent_drops`（新設） |
 | `src/ndf/progress/gate/asking.py` | 変更 | 子の承認ゲートの質問の識別子とレーンの経路 | `lane` | `Question` | `release_request_of`（変更）、`design_question`（新設） |
 | `src/ndf/progress/gate/entry.py` | 変更（一覧に無い） | `ndf progress` のエントリポイントで `Env` に耐久ワークフローをつなぐ | `works` | — | `_progress`・`progress_main`（変更） |
-| `src/ndf/domains/hooks/guards/full_test.py`・`stop_wait.py`・`domains/worktree/mainlock.py` | 変更 | 呼び名の文だけ | — | — | — |
+| `src/ndf/domains/hooks/guards/full_test.py`・`stop_wait.py`・`domains/worktree/mainlock.py` | 変更 | 説明と案内の文の呼び名「並列の計画」を「並列開発計画」へ直すだけで、動きは変えない | — | — | — |
 
 「一覧に無い」を付けたファイルは、設計書の「設計の結果」の触るファイルに無い。コードを読んで要ると分かったもので、一覧は直していない（末尾の「設計書との食い違い」）。
 
@@ -154,7 +154,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `sprint_doc_errors` | 設計書の例の JSON が通る | `rules` が空・`after` が空 | 空白だけの理由、重なる名前、無い依存先、輪、`impl` の `converged`。無い依存先は `plan set` とファイルの `plan render` の両方で断る |
-| `sprint_context_errors` | `excluded` で埋めた計画が通る | 中止した作業の課題を新しい作業に入れる。`operation` で中止した実装の作業の代わりを足すと通る | `operation` で中止していない実装の作業が 2 つ、網羅の欠け、始めた作業の依存の変更、承認の要るモードで設計の無い実装 |
+| `sprint_context_errors` | `excluded` で埋めた計画が通る | 中止した作業の課題を新しい作業に入れる。モードが `operation` の場合に、中止した実装の作業の代わりを足すと通る | モードが `operation` で、中止していない実装の作業が 2 つ、網羅の欠け、始めた作業の依存の変更、承認の要るモードで設計の無い実装 |
 
 ## 並列開発計画の形
 
@@ -253,7 +253,7 @@ plugins/ndf/
 
 満たす決定: 決定 2・3・8、受け入れ条件 2・6
 
-`ndf progress` の解析器（`command.parser`）は足せるサブコマンドの関数を受ける形で、#3702 の `units` も `gate/entry.py` の `progress_main` で分けている。`plan`・`works`・`send` も同じ形で `works/cli.py` に置き、`command.py`（1,000 行）を伸ばさない。
+今の `ndf progress` の解析器（`command.parser`）は足せるサブコマンドの関数を受ける形で、#3702 の `units` も `gate/entry.py` の `progress_main` で分けている。`plan`・`works`・`send` も同じ形で `works/cli.py` に置き、`command.py`（1,000 行）を伸ばさない。
 
 ### 関数の仕様
 
@@ -335,7 +335,7 @@ plugins/ndf/
 | 6 | レーンの行のスプリントで、`row_entered`（`implement`）も `row_held` も無く、依存が `met` の実装のフェーズの作業がある。そうなった最初の周と、その後は間隔を過ぎた周 | `HoldImplementation`（#4050 の判定を呼ぶ） |
 | 7 | 回答の無い現在の提示があり、その提示の承認待ちの知らせ（`work_notice`）がまだ無く、承認の回答が無いまま先へ進められる設計の作業が残っていない | `NotifyGate(作業…)`（まとめて 1 件） |
 | 8 | 失敗・中止・依存の指定し直しで、知らせていないものがある | `Notify(種類, 作業, 理由)` |
-| 9 | 区間の完了に数える作業がすべて完了し、I9 が埋まる | `CloseSection`（`claim_close` で書く。判定の後に親か子の事象が増えていれば閉じずに読み直す） |
+| 9 | 区間の完了に数える作業がすべて完了し、I9（対象の種類ごとに、各課題が中止していない作業に 1 回入るか `excluded` に載る）を満たす | `CloseSection`（`claim_close` で書く。判定の後に親か子の事象が増えていれば閉じずに読み直す） |
 | 10 | 流れている子も取り込み待ちも無い | `Idle(読んだ番号)` |
 | 11 | それ以外 | `Wait(秒)` |
 
@@ -398,10 +398,10 @@ plugins/ndf/
   - 完了した子も毎周読み、完了か中止かの別、設計 PR の番号と head、`merge_commits`、`units_landed` を子の事象から `Snapshot` に入れる。周をまたいで値を持たない。写しを持つのは、読み取りの時間と費用を測って得があると分かってからにする（MVV の Value 8）
   - `dependency`（`merged` の判定）・`changed_upstreams`（先の head）・`merged_into_sprint`（マージコミット）は、`Snapshot` が持つこの値を読む。親の集約（`aggregate`）は区間の後の親の `next` で打つので、その時に実装の作業の子の `units_landed` を 1 回読む
 - `child_definition`
-  - 事後条件: 親の保存した定義と有効・無効の結果から、作業の種類の工程を取り、無効な工程と、親が作業に任せる前に自分で終えた工程を除く。終了の事象に `by_works` がある工程は、作業の進み具合をまとめて終了にしたものなので除かない。工程「実装」の `gathered` のステップと、その出力のキーも除く。単位の PR がほかの子で開いている間は `ndf progress gathered` が止まり、`gathered` は親が決めるためである
+  - 事後条件: 親の保存した定義と有効・無効の結果から、作業の種類の工程を取り、無効な工程と、親が作業に任せる前に自分で終えた工程を除く。終了の事象の `by_works` は、作業の区間の工程を作業の進み具合からまとめて終了にしたときに、耐久ワークフローが付ける印である。親が自分で流して終えた工程ではないので、`by_works` がある工程は除かない。工程「実装」の `gathered` のステップと、その出力のキーも除く。単位の PR がほかの子で開いている間は `ndf progress gathered` が止まり、`gathered` は親が決めるためである
   - 事後条件: 文脈は親の工程の出力と作業の課題。設計の子は `worktree`・`branch` に設計の作業場所とブランチ、`sprint_worktree`・`sprint_branch` に親の値を持つ
 - `wait_works`
-  - 事後条件: `timeout` が 0 のときは待たず、`--after` を見ずに、上から先に当たったものを返す。回答の無い承認待ちの知らせがあれば `gate`。`ndf progress works` が動いているか流れている子（取り込み待ちを含む）があれば `stopped`（`wait_timeout`）。どちらでもなければその時点の 1 手。レーンの生死の判定がこの 3 区分を読む
+  - 事後条件: `timeout` が 0 のときは待たず、`--after` を見ずに、次の順で最初に当たったものを返す。(1) 回答の無い承認待ちの知らせがあれば `gate`。(2) `ndf progress works` が動いているか、流れている子（取り込み待ちを含む）があれば `stopped`（`wait_timeout`）。(3) どちらでもなければ、その時点で conductor が次に打つ操作（`ok` か `stopped`）。レーンの生死の判定がこの 3 区分を読む
 - `advance`
   - 事前条件: `parent_id` が `sprint_plan_rule` を持つスプリント
   - 副作用: 排他 2 つ、耐久の記録、子の `next`（`run.drive_child`）
@@ -547,7 +547,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | 中止と外部への操作 | リモートと PR | 送信の排他（親の作業の保存先の `send.lock`。`fcntl.flock` の共有と排他。排他で取る側も空くまで待つ） | 着手の前に `op_started`。起動し直しは対象の結果を照会してから決める |
 
-`store.db_lock` は排他を待たずに断るので、送信の排他には使えない。PostgreSQL の保存先でも排他は手元のファイルなので、別のホストから同じスプリントを流す構成は扱わない（未確認）。
+今の `store.db_lock` は排他を待たずに断るので、送信の排他には使えない。PostgreSQL の保存先でも排他は手元のファイルなので、別のホストから同じスプリントを流す構成は扱わない（未確認）。
 
 外部への操作を打つ場所は 2 通りある。
 
@@ -612,7 +612,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `prepare` | `progress/units_invoke.py` | 変更 | 変えない（`SprintPlan` の欄が増える） | 単位の数が分かった時点（受け入れ条件を数えるための課題本文の読み取りより前）で `sprint.needs_plan(len)` を呼び、真なら本文の読み取り・push・`units.json` の前に止める。`sprint.fetched`（起点とスプリントブランチの SHA）があれば取得し直さず、その SHA を使う |
 | `_push_sprint` | 同 | 変更 | 変えない | 送り元は確定した SHA。直前にスプリントの排他の中で HEAD が同じかを確かめる |
-| `run_stage` | 同 | 変更 | 変えない | 作業の子は、単位の経路ではスプリントの PR を開かず、`units_landed` を出力にする。`operation` の直接の経路（`impl` を 1 本）では、子の `impl` が今のとおりスプリントの PR を開き、出力に `units_landed` の欄を持たない |
+| `run_stage` | 同 | 変更 | 変えない | 作業の子は、単位の経路ではスプリントの PR を開かず、`units_landed` を出力にする。`operation` の直接の経路（モードが `operation` で単位の指定が無いときに、単位の PR を作らず `impl` のプラン 1 本で流す経路）では、子の `impl` が今のとおりスプリントの PR を開き、出力に `units_landed` の欄を持たない |
 | `aggregate` | `progress/units_gather.py`（一覧に無い） | 新設 | `(ctx: Context, landed: Sequence[Landed], base: str, direct: bool) -> Gathered` | 起点とブランチを 1 回で取得し、作業場所を最後のマージコミットまで進め、先端を確かめ、`gathered` を決める |
 | `commit_diff_kinds` | `progress/diffs.py` | 新設 | `(git: Git, rng: str, cwd: Path) -> dict[str, dict[str, bool]]` | `git log --first-parent --diff-merges=first-parent --no-renames --name-only` を、全部・`docs.files`・`docs.behavior` の 3 回打ち、コミットごとに今の `diff_kinds` で分類する |
 | `gathered_floor` | 同 | 新設 | `(git: Git, base: str, tip: str, landed: Sequence[Landed], docs: DocKinds) -> str` | 第 1 の親の並びを古い順に見て、レビュー済みと読めない最初のコミットの第 1 の親を返す |
@@ -642,7 +642,7 @@ plugins/ndf/
 - 繰り返しは `git rev-list --first-parent --reverse <起点>..<先端>` の長さで終わる
 - 条件 4 の分類は、繰り返しの前に `commit_diff_kinds` を 1 回呼んで得る
 - `method`・`reviewed_head`・`reviewed_commits` は `units_landed` の値で、`Landed` が持つ
-  - `method`: `ndf ci merge` の結果の `metrics.method`（足す。マージキューならキューの方式）。キューの待ちを挟む場合は回の保存先に残して引き継ぐ。分からなければ `unknown`
+  - `method`: `ndf ci merge` の結果の `metrics.method`（足す。マージキューならキューの方式）。キューの待ちを挟む場合は回の保存先（単位を 1 回流すごとの保存先のディレクトリ）に残して引き継ぐ。分からなければ `unknown`
   - `reviewed_commits`: `merge_unit` がマージを打つ直前に、`git rev-list --reverse --topo-order --no-merges <reviewed_head> --not <スプリントブランチの追跡参照の SHA> <起点の追跡参照の SHA>` で確定し、回の保存先に残す。打ち直しでは残した値を使う
 - 計算量の注意: 差分の一覧（`git log --no-walk --format=%H --raw --no-abbrev --no-renames`）を読むのは条件 2 の対象の単位だけで、まとめて 1 回呼ぶ。出力はコミットの時刻順なので、SHA をキーに引き直し、`reviewed_commits` と `rev-list` の並びの順で比べる
 
@@ -678,7 +678,7 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `approvals_for` | `works/__init__.py` | 新設 | `(conn, parent: View, issues: Collection[int]) -> list[Approval]` | 課題ごとの承認元と最新の有効な記録。無い課題があれば `Refused` |
-| `check_work_start` | 同 | 新設 | `(parent: View, work: Mapping, approvals, tree, start: str) -> list[str]` | I9・4 つの比較・起点の祖先の確かめの誤り |
+| `check_work_start` | 同 | 新設 | `(parent: View, work: Mapping, approvals, tree, start: str) -> list[str]` | I9・#3702 の 4 つの比較（課題の一覧・単位のファイル・扱いと統合先・省いた課題。設計書の「分け方の承認の照合」）・起点の祖先の確かめの誤り |
 | `record_launch` | `progress/units_guard.py` | 変更 | `(work_root, branch, base, launch: Launch) -> None` | 親の保存先へ、起動の内容・単位の課題・対象・承認元を書く |
 | `guard` | 同 | 変更 | 変えない | `sprint_plan_rule` の有無で照合の経路を選ぶ（設計書の手順 1 の表） |
 | `_guard_by_parent` | 同 | 新設 | `(st, parent: View, branch, base, issues, digest) -> list[str]` | 設計書の手順 2〜5 |
@@ -717,7 +717,7 @@ plugins/ndf/
 
 1. `design_question` で、今の対象（知らせ済みで回答の無い子の、最新の提示）を作る
 2. そのスプリントの開いた `work_gate` のリクエストを読む。無くて対象も無ければ、何もしない
-3. 開いたリクエストがあり、対象が無ければ（全部の子に回答が載ったか、回答の無い子が残らない）、リクエストを理由つきで閉じる。次の集合の比較より先に判定する
+3. 開いたリクエストがあり、対象が無ければ（全部の子に回答が載ったか、回答の無かった子が中止かやり直しで対象から外れた）、リクエストを理由つきで閉じる。次の集合の比較より先に判定する
 4. 開いたリクエストがあれば、その回答の無い子と提示の識別子の組を、対象の組と比べる。回答の有無は子の事象で判定する。同じなら何もしない。一部の子に回答が載っただけなら、回答の済んだ子はどちらにも数えないので同じになる
 5. 違えば（対象に無い子が増えた、回答の無い子が中止・やり直しになった、提示の識別子が変わった）、開いたリクエストを理由つきで閉じ、対象の全部を持つ新しいリクエストを 1 件開く。開いたリクエストが無く対象があるときは、開くだけにする
 
@@ -731,7 +731,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `approvals_for`・`check_work_start` | `design_record.approved_of`・`mismatches`、`units_invoke._check_delivered` | #3702 のブランチを読んだ | 使う。`approved_of` は巻き戻しを見ないので `standing_answer` を足す |
 | `_guard_by_parent`・`reapproval_target` | `units_guard.guard`・`_sprints`、`design_record` | 同上 | 手順 1 は `_sprints` を使い、子を親へ置き換える |
-| `design_question`・`_parent_drops` | `plan.open_request`・`ask_request`、`_dropped`・`_carry` | `plan/__init__.py`・`answering.py` を読んだ | `open_request` と `_carry` を使う。`ask_request` はラッパーの名前を要るので使わない |
+| `design_question`・`_parent_drops` | `plan.open_request`・`ask_request`、`_dropped`・`_carry` | `plan/__init__.py`・`answering.py` を読んだ | `open_request` と `_carry` を使う。今の `ask_request` は並列開発計画のレーンのラッパー（`ndf relay`）の名前を引数に取り、それ以外は断るので使わない |
 
 ### 単体テストの観点
 
@@ -867,8 +867,8 @@ cross-review が「人の承認を待つ」として残した指摘で、利用�
 
 | # | 点 | 設計書の今の内容 | 変えると影響する関数 |
 | --- | --- | --- | --- |
-| 1 | 起動の確かめの照合の範囲（C2） | 単位の PR の宛先を持つスプリント（宛先の親）が承認不要なら、同じ課題の別のスプリントの承認を照合せずに通す | `guard`・`_guard_by_parent` |
-| 2 | `--drop` の人の確認（C3） | 設計への承認と空でない理由で、親の課題を外して繰り越す | `_parent_drops` |
+| 1 | 起動の確かめの照合の範囲（C2） | 単位の PR のマージ先ブランチを自分のスプリントブランチとするスプリント（宛先の親）が承認不要なら、同じ課題の別のスプリントでは承認が要っても、その承認を照合せずに単位を起動する | `guard`・`_guard_by_parent` |
+| 2 | `--drop` の人の確認（C3） | 課題を外すことだけを人に確かめる手順は無い。設計の承認の回答に `--drop` と空でない理由があれば、親からその課題を外してレーンの次の行へ繰り越す | `_parent_drops` |
 | 3 | 中止と本番操作（C3） | 送信の排他は push・PR・マージの要求と承認の証跡の投稿だけ。`operation` の工程の中の本番データの変更は対象外 | `sending`・`ndf progress send`・`_cmd_cancel` |
 | 4 | 子の再開の承認の再検証（C2） | 内部の関数は `Drive` を呼ぶ | `drive_child` |
 | 5 | 公開の場への自動投稿（P4） | 計画の Markdown の全文を PR のコメントに投稿する | `publish_plan` |
