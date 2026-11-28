@@ -212,6 +212,7 @@ def local_head(head_ref: str, repo: Optional[git.Git] = None) -> Optional[str]:
         return None
 
 
+@dataclasses.dataclass(eq=False)
 class HeadReader:
     """PR の HEAD のコミットの必須のチェックを読む `Watch.reader`。
 
@@ -223,16 +224,12 @@ class HeadReader:
     作業場所の未送信のコミットを待ったり、待つ間に PR が動いた先のコミットの結果を読んだりしないため（#3702）。
     """
 
-    def __init__(
-        self,
-        hub: GitHub,
-        pull: github_mod.Pull,
-        local: Optional[str],
-        required: list[str],
-        tests: list[str],
-        pinned: Optional[str] = None,
-    ) -> None:
-        self.hub, self.pull, self.local, self.required, self.tests, self.pinned = hub, pull, local, required, tests, pinned
+    hub: GitHub
+    pull: github_mod.Pull
+    local: Optional[str]
+    required: list[str]
+    tests: list[str]
+    pinned: Optional[str] = None
 
     def __call__(self) -> Reading:
         if self.pinned is not None:
