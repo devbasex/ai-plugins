@@ -166,7 +166,7 @@ plugins/ndf/
 | `hit` | `budget_decide.py` | 新設 | `hit(used: Used, limits: Limits, *, before_round: bool) -> tuple[str, ...]` | 当たった上限の名前を返す |
 | `recovered` | `budget_decide.py` | 新設 | `recovered(running: Mapping[str, Any], mtimes: Sequence[float]) -> Recovered` | 中断した起動の秒、`spent.unread` に足す数（起動していた claude の数）、終わりの時刻を返す |
 | `same_target` | `budget_decide.py` | 新設 | `same_target(own: Mapping[str, Any], other: Mapping[str, Any]) -> bool` | 別の保存先の状態が、今回と同じリポジトリと PR のものか |
-| `advice` | `budget_decide.py` | 新設 | `advice(hits: Sequence[str], used: Used, limits: Limits, state_dir: str) -> list[str]` | 当たった上限ごとの、使った量と変える値の文 |
+| `advice` | `budget_decide.py` | 新設 | `advice(hits: Sequence[str], used: Used, limits: Limits, state_dir: str) -> list[str]` | 当たった上限ごとの、使った量と変える値の文。`limits.rounds`・`limits.seconds`・`limits.usd` の文には、「`.ndf` か `review.json` がシンボリックリンクなら `limits` は読まれないので、通常のディレクトリとファイルとして置いてから書く」という条件付きの文を必ず添える。リンクかどうかは入力に取らない（保存した文を後の `ndf cross-review report` がそのまま出すので、読み込み時の判定を持ち回らない） |
 
 ### 処理の手順
 
@@ -207,7 +207,7 @@ plugins/ndf/
 | `hit` | 4 つの上限をそれぞれ返す | ちょうど上限。ラウンド数の上限ちょうどの最後のラウンドは、判定役と修正担当の前では当たらない | `--max-rounds` だけに当たり `limits.rounds` が残る場合と、その逆。2 つの上限の小さい方を 1 つの回数と比べる誤った実装は、このテストで失敗する |
 | `recovered` | 経過の秒を使う | 出力の更新時刻のほうが長い・起動の前の更新時刻は使わない | 出力が無くても経過の秒 |
 | `same_target` | 元の番号と今の番号 | 巻き直した後 | 別のリポジトリ・別の PR |
-| `advice` | 当たった上限をすべて並べ、引数か `.ndf/review.json` のキーかが分かる | 差分のレビューの保存先の名前を含む。`.ndf` か `review.json` がシンボリックリンクなら、`limits` のキーを変える前に通常のディレクトリとファイルとして置くことも示す | 無し |
+| `advice` | 当たった上限をすべて並べ、引数か `.ndf/review.json` のキーかが分かる | 差分のレビューの保存先の名前を含む。`limits.*` に当たった文には、リンクの場合に通常のディレクトリとファイルとして置き直す条件付きの文が必ず付き、`--max-rounds` だけに当たった文には付かない | 無し |
 
 ## 使った量の記録と中断の回収（spend）
 
