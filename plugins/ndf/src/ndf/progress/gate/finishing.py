@@ -607,6 +607,6 @@ def _with_existing_store(cwd: Path, handler: command.Command, a: argparse.Namesp
 def main(argv: list[str]) -> int:
     """サブコマンド `ndf progress` のうち工程を流さないもの。`COMMANDS` はここで受け、ほかは `command` へ渡す。"""
     if not argv or argv[0] not in COMMANDS:
-        return command.main(argv)
+        return command.main(argv, run.add_driving)
     opened = _with_existing_store if argv[0] == "request-status" else command.with_store
-    return command.run_main(command.parser(), lambda a, cwd: opened(cwd, COMMANDS[a.action], a), argv)
+    return command.run_main(command.parser(run.add_driving), lambda a, cwd: opened(cwd, COMMANDS[a.action], a), argv)

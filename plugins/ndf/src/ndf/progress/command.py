@@ -816,17 +816,12 @@ REQUEST_ID_HELP = (
 )
 
 
-def _add_driving(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
-    """工程を流す側のサブコマンドの引数の形（規約の生成の入力）。受けるのは gate.entry で、`command` は受けない。"""
-    sub.add_parser("next", help="次の工程を流す").add_argument("machine_id")
-    wait = sub.add_parser("wait", help="工程を流す作業の終わりを待つ")
-    wait.add_argument("machine_id")
-    wait.add_argument("--timeout", type=float, help="待つ秒数の上限")
-    sub.add_parser("resync", help="進捗記録を揃え直す").add_argument("machine_id")
-    sub.add_parser("reread", help="承認の前の確認をやり直し、承認ゲートの待ちを出し直す").add_argument("machine_id")
+# 下位の命令を足す関数（`run.add_driving`。P1a は P1b を読めないので、呼び出し元が渡す）
+AddSubcommands = Callable[["argparse._SubParsersAction[argparse.ArgumentParser]"], None]
 
 
-def parser() -> argparse.ArgumentParser:
+def parser(driving: Optional[AddSubcommands] = None) -> argparse.ArgumentParser:
+    """`driving` は工程を流すサブコマンドの引数を足す関数。受けるのは gate.entry で、ここでは規約の生成の入力に載せるだけ。"""
     ap = argparse.ArgumentParser(prog=f"ndf {TOOL}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="action", required=True)
     new = sub.add_parser("new", help="スプリントのステートマシンを作る")
@@ -879,7 +874,9 @@ def parser() -> argparse.ArgumentParser:
     )
     gathered.add_argument("--branch", help="スプリントブランチ（省けば worktree のブランチ）")
     gathered.add_argument("--remote", help="リモート名（省けば worktree の設定の remote か既定）")
-    _add_driving(sub)
+    if driving is not None:
+        driving(sub)
+    sub.add_parser("reread", help="承認の前の確認をやり直し、承認ゲートの待ちを出し直す").add_argument("machine_id")
     add_cwd(sub.choices.values())
     return ap
 
@@ -992,5 +989,5 @@ def run_main(ap: argparse.ArgumentParser, dispatch: Callable[[argparse.Namespace
     return result.emit(out)
 
 
-def main(argv: list[str]) -> int:
-    return run_main(parser(), _dispatch, argv)
+def main(argv: list[str], driving: Optional[AddSubcommands] = None) -> int:
+    return run_main(parser(driving), _dispatch, argv)

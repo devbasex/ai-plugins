@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ndf.progress import command
+from ndf.progress import command, run
 
 STAGE_ACTIONS = ("disable", "enable", "retry", "finish")
 
@@ -19,7 +19,7 @@ def _sub(name: str) -> argparse.ArgumentParser:
 
 
 def test_subcommands_keep_their_order():
-    ap = command.parser()
+    ap = command.parser(run.add_driving)
     (sub,) = [a for a in ap._actions if isinstance(a, argparse._SubParsersAction)]
     assert list(sub.choices) == [
         "new",

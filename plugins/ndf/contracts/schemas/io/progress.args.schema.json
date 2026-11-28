@@ -510,6 +510,7 @@
         },
         "--timeout": {
           "type": "number",
+          "default": 3000.0,
           "description": "待つ秒数の上限"
         },
         "--cwd": {
