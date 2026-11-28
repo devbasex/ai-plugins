@@ -196,17 +196,24 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
     上限を変えさせず、形の違う値でレビューを止めさせもしない。#2468）。リンクかは、読んだファイルそのもので確かめる
     （`_read_unlinked`。切り替え・切り戻しと並ぶ起動に、途中のリンク先の `limits` を使わせない）。"""
     path = settings_path(main, "review")  # 表 ndf-files の行
-    absent = _absent(path)
-    if absent is not None:
-        # `.ndf` がリンクなら、リンク先へ review.json を足しても limits は読まれないので、置き直しの案内の対象にする
-        return ReviewSettings(limits=_with_defaults(criteria_decide.ProjectLimits()), limits_linked=absent)
-    try:
-        # 信頼できる置き方かは、読んだファイルそのもので決める（リンクでないと確かめた記述子から読む）。リンクなら
-        # たどった先を読み、limits は検証もしない
-        raw, real, linked = _read_settings_file(path)
-        parsed = json.loads(raw.decode("utf-8"))
-    except (OSError, ValueError) as exc:
-        raise criteria_decide.ReviewDeclInvalid(f"{path} を読めない: {exc}") from exc
+    for attempt in range(_SWITCH_RETRIES):
+        before = path.parent.is_symlink()
+        absent = _absent(path)
+        if absent is not None:
+            # `.ndf` がリンクなら、リンク先へ review.json を足しても limits は読まれないので、置き直しの案内の対象にする
+            return ReviewSettings(limits=_with_defaults(criteria_decide.ProjectLimits()), limits_linked=absent)
+        try:
+            # 信頼できる置き方かは、読んだファイルそのもので決める（リンクでないと確かめた記述子から読む）。リンクなら
+            # たどった先を読み、limits は検証もしない
+            raw, real, linked = _read_settings_file(path)
+            parsed = json.loads(raw.decode("utf-8"))
+            break
+        except (OSError, ValueError) as exc:
+            # 有無を確かめてから読むまでに `.ndf` が切り替わった（`review.json` の無いリンクへの切り戻しなど）なら、
+            # 有無の判定からやり直す（設定が無い元の状態を `invalid` で止めない）
+            if path.parent.is_symlink() != before and attempt + 1 < _SWITCH_RETRIES:
+                continue
+            raise criteria_decide.ReviewDeclInvalid(f"{path} を読めない: {exc}") from exc
     focus = criteria_decide.focus_of(parsed, str(path))
     saved = criteria_decide.fixer_sessions_of(parsed, str(path))
     declared = criteria_decide.ProjectLimits() if linked else criteria_decide.project_limits_of(parsed, str(path))

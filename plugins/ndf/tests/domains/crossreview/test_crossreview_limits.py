@@ -219,6 +219,30 @@ def test_issue_2468_a_switch_back_while_checking_presence_reads_the_absent_setti
     assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 20), True)
 
 
+def test_issue_2468_a_switch_back_between_presence_and_read_reads_the_absent_setting(tmp_path: Path, monkeypatch) -> None:
+    """有無を確かめた後、読む前に `review.json` の無いリンクの `.ndf` へ切り戻されて読めなくても、判定からやり直し、
+    切り戻した後の「設定が無い」状態として読む（`invalid` で止めない）。"""
+    main, holder = tmp_path / "main", tmp_path / "outside"
+    (holder / ".ndf").mkdir(parents=True)
+    _declare(main, {"version": 1, "focus": [], "limits": {"usd": 5}})
+    present = participants.setting_present
+    switched: list[bool] = []
+
+    def switch_back_after(path: Path) -> bool:
+        got = present(path)
+        if not switched:
+            switched.append(True)
+            (main / ".ndf" / "review.json").unlink()
+            (main / ".ndf").rmdir()
+            (main / ".ndf").symlink_to(holder / ".ndf")
+        return got
+
+    monkeypatch.setattr(participants, "setting_present", switch_back_after)
+    got = settings.read_settings(main, tmp_path / "wt")
+    assert switched
+    assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 20), True)
+
+
 def test_issue_2468_a_switch_from_a_link_while_reading_does_not_take_the_old_limits(tmp_path: Path, monkeypatch) -> None:
     """読んでいる間に `.ndf` のリンクが通常のディレクトリへ置き換わっても、読んだ前のリンク先の `limits` は使わず、
     判定からやり直して、切り替わった後の通常のファイルの `limits` を使う。"""
