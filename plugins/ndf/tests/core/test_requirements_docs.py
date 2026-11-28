@@ -10,7 +10,7 @@ import git_sandbox
 import pytest
 
 from ndf.adapters.git import Git
-from ndf.contracts import worker_paths
+from ndf.contracts import worker_paths, worker_paths_open
 from ndf.core.plan import inputs_decide
 from ndf.core import requirements_decide as rd
 from ndf.core import requirements_docs as docs
@@ -461,7 +461,7 @@ def test_lookup_stops_on_two_files_of_one_number_in_the_same_source(repo: Path) 
     _write(repo)
     _write(repo, PATH, 7, 8)
     error = _stops(lambda: _lookup(repo))
-    assert SINGLE in error.detail and PATH in error.detail and "片方を消して打ち直す" in error.detail
+    assert SINGLE in error.detail and PATH in error.detail and "issues/ の外へ退避" in error.detail
     at = _commit(repo, "add both")
     assert "片方を消したコミットを指定" in _stops(lambda: _lookup(repo, ref=at)).detail
     _track(repo, at)
@@ -557,6 +557,12 @@ def test_worktree_candidates_do_not_read_a_file_with_an_acl(tmp_path: Path, monk
     monkeypatch.setattr(worker_paths, "has_acl", lambda fd: True)
     monkeypatch.setattr(worker_paths.os, "fdopen", lambda *a, **k: pytest.fail("内容を読んだ"))
     assert "acl" in _stops(lambda: docs.worktree_candidates(tmp_path, frozenset({7}))).detail
+
+
+def test_worktree_candidates_read_a_file_writable_by_the_private_group(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _write(tmp_path).chmod(0o664)
+    monkeypatch.setattr(worker_paths_open, "_private_group", lambda gid: True)
+    assert list(docs.worktree_candidates(tmp_path, frozenset({7}))) == [SINGLE]
 
 
 def test_tree_candidates_read_regular_files_and_stop_on_a_link(repo: Path) -> None:

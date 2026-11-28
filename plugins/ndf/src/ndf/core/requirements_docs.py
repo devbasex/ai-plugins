@@ -119,7 +119,7 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
             paths = sorted(path for path in candidates if number in requirements_history.named_issues(path))
             if len(paths) > 1:
                 if commit is None:
-                    how = "片方を消して打ち直す"
+                    how = f"内容を確かめて残すほうを選び、もう片方は {_FOLDER}/ の外へ退避して打ち直す（追跡していないファイルは消すと戻せない）"
                 elif ref is not None:
                     how = f"指定したコミット {commit} に両方ある。片方を消したコミットを指定して打ち直す"
                 else:

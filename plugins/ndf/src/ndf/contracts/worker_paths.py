@@ -22,6 +22,7 @@ from typing import Literal, NamedTuple, Optional
 from ndf.contracts.worker_paths_open import ACL_FIRST_ENTRY as _ACL_FIRST_ENTRY
 from ndf.contracts.worker_paths_open import ACL_TYPE_EXTENDED as _ACL_TYPE_EXTENDED
 from ndf.contracts.worker_paths_open import darwin_acl_lib as _darwin_acl_lib
+from ndf.contracts.worker_paths_open import others_write as _others_write
 from ndf.contracts.worker_paths_open import (
     EntryError,
     EntryUnsafe,
@@ -325,8 +326,8 @@ def read_bytes(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = F
     `owned` なら、呼んだ利用者が持ち、グループとほかの利用者が書き込めないファイルだけを読み、ほかは `EntryUnsafe`
     （`foreign`）で止める（共有の保存先で別の利用者が用意・書き換えできる中身を、呼んだ利用者の権限で使わないため）。
     書き込めるかはモードのビットと、開いた記述子の拡張 ACL で見る（`_others_may_write`）。
-    `trusted` なら、呼んだ利用者か root が持ち、グループとほかの利用者が書き込めず、拡張 ACL の項目が無いファイルだけを読み、
-    ほかは `EntryUnsafe`（`foreign`・`acl`）で止める。
+    `trusted` なら、呼んだ利用者か root が持ち、ほかの利用者が書き込めず（`check_owned` と同じ判定で、利用者だけの個人グループの
+    書き込みは許す）、拡張 ACL の項目が無いファイルだけを読み、ほかは `EntryUnsafe`（`foreign`・`acl`）で止める。
     """
     fd = _open_file(wd, name)
     if fd is None:
@@ -338,7 +339,7 @@ def read_bytes(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = F
             raise EntryUnsafe(name, kind)
         if owned and (st.st_uid != os.geteuid() or _others_may_write(fd, st)):
             raise EntryUnsafe(name, "foreign")
-        if trusted and (st.st_uid not in (0, os.geteuid()) or st.st_mode & 0o022):
+        if trusted and (st.st_uid not in (0, os.geteuid()) or _others_write(st)):
             raise EntryUnsafe(name, "foreign")
         if trusted and has_acl(fd):
             raise EntryUnsafe(name, "acl")
