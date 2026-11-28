@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from ndf.adapters import git, training
-from ndf.core.converge import location
+from ndf.core.converge import location, participants
 from ndf.domains.crossreview import changes, cli, scope_decide, store
 from ndf.domains.records import mvv
 
@@ -58,6 +58,27 @@ def test_unreadable_runtime_policy_is_not_treated_as_absent(tmp_path) -> None:
     (main / ".ndf").rmdir()
     (main / ".ndf").symlink_to(tmp_path / "gone")
     with pytest.raises(participants.UnknownParticipant, match="リンク切れ"):
+        participants.declared_allowed(main)
+
+
+def test_issue_2468_runtime_policy_denied_by_permissions_is_not_treated_as_absent(tmp_path: Path, monkeypatch) -> None:
+    """別のユーザーの権限で `runtimes.json` を調べられないときは、設定が無いとせず止まる（制限なしで起動しない）。"""
+    main = tmp_path / "main"
+    (main / ".ndf").mkdir(parents=True)
+    (main / ".ndf" / "runtimes.json").write_text(json.dumps({"allowed": ["claude"]}), encoding="utf-8")
+    real_lstat, real_stat = os.lstat, os.stat
+
+    def denied(real):  # type: ignore[no-untyped-def]
+        def call(path, *args, **kwargs):  # type: ignore[no-untyped-def]
+            if Path(os.fsdecode(path)).name == "runtimes.json":
+                raise PermissionError(13, "Permission denied", os.fsdecode(path))
+            return real(path, *args, **kwargs)
+
+        return call
+
+    monkeypatch.setattr(os, "lstat", denied(real_lstat))
+    monkeypatch.setattr(os, "stat", denied(real_stat))
+    with pytest.raises(participants.UnknownParticipant, match="調べられず"):
         participants.declared_allowed(main)
 
 

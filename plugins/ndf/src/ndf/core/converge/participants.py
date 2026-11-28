@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -161,18 +162,31 @@ class SettingUnreadable(ValueError):
     """設定のパスはあるが、通常のファイルとして読めない（リンク切れ・ディレクトリなど）。"""
 
 
+def _stat(path: Path, follow: bool) -> Optional[os.stat_result]:
+    """`path` の stat（`follow` が偽ならリンクそのもの）。無ければ None。権限の拒否などほかの誤りは `SettingUnreadable`
+    （`Path.exists` は Python 3.14 で権限の拒否も「無い」と返すので使わない。読めない設定を未設定として扱わない）。"""
+    try:
+        return os.stat(path) if follow else os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as exc:
+        raise SettingUnreadable(f"{path} を調べられず、設定を読めない: {exc}") from exc
+
+
 def setting_present(path: Path) -> bool:
     """設定のファイル `path` があるか。パスもその親も無ければ False（設定が無い）。通常のファイル（リンク先が通常の
-    ファイルのものを含む）なら True。パスか親があるのに読めない（リンク切れ・通常のファイルやディレクトリでない）なら
-    `SettingUnreadable`（設定が無いときと分け、読めない設定を未設定として扱わない。PR 3944 の r6-3）。"""
+    ファイルのものを含む）なら True。パスか親があるのに読めない（リンク切れ・通常のファイルやディレクトリでない・
+    権限で調べられない）なら `SettingUnreadable`（設定が無いときと分け、読めない設定を未設定として扱わない。PR 3944 の r6-3）。"""
     for p in (path.parent, path):
-        if os.path.lexists(p) and not p.exists():
+        if _stat(p, False) is not None and _stat(p, True) is None:
             raise SettingUnreadable(f"{p} はリンク切れで、設定を読めない")
-    if path.parent.exists() and not path.parent.is_dir():
+    parent = _stat(path.parent, True)
+    if parent is not None and not stat.S_ISDIR(parent.st_mode):
         raise SettingUnreadable(f"{path.parent} がディレクトリでなく、設定を読めない")
-    if not path.exists():
+    found = _stat(path, True)
+    if found is None:
         return False
-    if not path.is_file():
+    if not stat.S_ISREG(found.st_mode):
         raise SettingUnreadable(f"{path} が通常のファイルでなく、設定を読めない")
     return True
 

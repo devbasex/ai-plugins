@@ -13,6 +13,7 @@ import pytest
 
 from ndf import contracts
 from ndf.adapters import agents
+from ndf.core.converge import participants
 from ndf.domains.crossreview import criteria_decide, drive, settings, store
 from ndf.domains.crossreview import finish_decide as fin
 
@@ -169,6 +170,29 @@ def test_issue_2468_a_linked_ndf_without_review_json_is_marked_linked(tmp_path: 
     _link_settings(main, holder, "dir")
     got = settings.read_settings(main, tmp_path / "wt")
     assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 20), True)
+
+
+def test_issue_2468_a_switch_right_after_finding_no_review_json_reads_the_new_file(tmp_path: Path, monkeypatch) -> None:
+    """リンクの `.ndf` に `review.json` が無いと決めた直後に、通常のディレクトリへ切り替わって `review.json` が現れても、
+    判定からやり直して、現れたファイルの `limits` を使う。"""
+    main, holder = tmp_path / "main", tmp_path / "outside"
+    (holder / ".ndf").mkdir(parents=True)
+    _link_settings(main, holder, "dir")
+    present = participants.setting_present
+    switched: list[bool] = []
+
+    def switch_after(path: Path) -> bool:
+        got = present(path)
+        if not switched:
+            switched.append(True)
+            (main / ".ndf").unlink()
+            _declare(main, {"version": 1, "focus": [], "limits": {"usd": 5}})
+        return got
+
+    monkeypatch.setattr(participants, "setting_present", switch_after)
+    got = settings.read_settings(main, tmp_path / "wt")
+    assert switched
+    assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 5), False)
 
 
 def test_issue_2468_a_switch_from_a_link_while_reading_does_not_take_the_old_limits(tmp_path: Path, monkeypatch) -> None:

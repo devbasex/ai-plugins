@@ -165,6 +165,24 @@ def _read_unlinked(path: Path) -> Optional[bytes]:
         return f.read()
 
 
+def _absent(path: Path) -> Optional[bool]:
+    """設定のファイル `path` が無ければ、親の `.ndf` がリンクか（置き直しの案内の対象か）。あれば None。
+
+    「無い」と決めた前後で `.ndf` の置き方が変わっていれば、リンクから通常のディレクトリへの切り替えと重なり、切り替えで
+    現れたファイルを見落とすことがあるので、判定からやり直す（切り替えで書いた上限を既定で置き換えない）。"""
+    for _ in range(_SWITCH_RETRIES):
+        before = path.parent.is_symlink()
+        try:
+            present = participants.setting_present(path)
+        except participants.SettingUnreadable as exc:
+            raise criteria_decide.ReviewDeclInvalid(str(exc)) from exc
+        if present:
+            return None
+        if path.parent.is_symlink() == before:
+            return before
+    return True
+
+
 def read_settings(main: Path, worktree: Path) -> ReviewSettings:
     """`main` の下の `.ndf/review.json`。無ければ秒と費用の上限の既定だけを持つ。読めない・形が違えば `ReviewDeclInvalid`。
 
@@ -174,13 +192,10 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
     上限を変えさせず、形の違う値でレビューを止めさせもしない。#2468）。リンクかは、読んだファイルそのもので確かめる
     （`_read_unlinked`。切り替え・切り戻しと並ぶ起動に、途中のリンク先の `limits` を使わせない）。"""
     path = settings_path(main, "review")  # 表 ndf-files の行
-    try:
-        present = participants.setting_present(path)
-    except participants.SettingUnreadable as exc:
-        raise criteria_decide.ReviewDeclInvalid(str(exc)) from exc
-    if not present:
+    absent = _absent(path)
+    if absent is not None:
         # `.ndf` がリンクなら、リンク先へ review.json を足しても limits は読まれないので、置き直しの案内の対象にする
-        return ReviewSettings(limits=_with_defaults(criteria_decide.ProjectLimits()), limits_linked=path.parent.is_symlink())
+        return ReviewSettings(limits=_with_defaults(criteria_decide.ProjectLimits()), limits_linked=absent)
     try:
         # 信頼できる置き方かは、読んだファイルそのもので決める（リンクでないと確かめた記述子から読む）。リンクなら
         # たどった先を読み、limits は検証もしない
