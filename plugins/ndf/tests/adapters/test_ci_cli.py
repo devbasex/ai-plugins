@@ -954,6 +954,25 @@ def test_issue_3702_watch_base_does_not_pass_while_mergeability_is_unknown(
     assert kind is None or got["cause"]["kind"] == kind
 
 
+def test_issue_3702_watch_keeps_elapsed_when_the_reread_hits_the_api_limit(monkeypatch, capsys, last_result) -> None:
+    """衝突の判定の読み直しが API の上限で失敗した停止も、経過の秒と retry_after を持つ。"""
+    _serve_targets(monkeypatch, [("develop", "unknown")])
+    slept: list[float] = []
+    monkeypatch.setattr(ci_cli, "Watch", functools.partial(ci_cli.Watch, sleep=slept.append, clock=lambda: sum(slept)))
+    read_pull = ci_cli.GitHub.pull
+
+    def limited(hub, number: int):
+        if slept:
+            raise github.GitHubError("API の利用上限", 403, retry_after=900.0)
+        return read_pull(hub, number)
+
+    monkeypatch.setattr(ci_cli.GitHub, "pull", limited)
+    code = ci_cli.main([*ARGS, "--budget", "60", "--head", HEAD, "--base", "develop"])
+    got = last_result(capsys.readouterr().out)
+    assert code == causes.exit_code("infra_wait") and got["cause"]["retry_after"] == 900.0
+    assert len(slept) == 1 and got["metrics"]["elapsed"] == sum(slept)
+
+
 def test_issue_3702_watch_base_needs_head(monkeypatch, capsys, last_result) -> None:
     """`--base` だけの起動は、PR を読まずに invalid。"""
     read = _serve_heads(monkeypatch, [HEAD], [])

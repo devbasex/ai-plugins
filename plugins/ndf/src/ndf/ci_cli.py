@@ -268,7 +268,11 @@ def _watch(args: argparse.Namespace) -> dict:
     kind = watched.cause_by(classifier)
     if kind is None and args.head is not None:
         # 必須チェックが通ったら PR を読み直す（チェックは承認した SHA に固定して読むので、PR の HEAD が動いても通る。#3702）
-        unconfirmed = _confirm_target(args, hub, watch)
+        try:
+            unconfirmed = _confirm_target(args, hub, watch)
+        except github_mod.GitHubError as exc:
+            # 読み直しが API の上限などで失敗した停止にも、下で経過の秒を載せる
+            unconfirmed = _github_stopped(exc)
         # 経過の秒は、成功でも停止でも、衝突の判定の読み直しを待った分を含める
         watched = dataclasses.replace(watched, elapsed=watch.clock() - watch.started)
         if unconfirmed is not None:
@@ -799,13 +803,18 @@ def _answer(args: argparse.Namespace) -> dict:
     return _write_answer(hub, record, shown, target)
 
 
+def _github_stopped(exc: github_mod.GitHubError) -> dict:
+    """GitHub の要求の失敗で止まる結果。`retry_after` があれば打ち直せる `infra_wait`。"""
+    kind = "infra_wait" if exc.retry_after is not None else "unknown"
+    return result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)
+
+
 def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
     try:
         out = args.run(args)
     except github_mod.GitHubError as exc:
-        kind = "infra_wait" if exc.retry_after is not None else "unknown"
-        out = result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)
+        out = _github_stopped(exc)
     except git.GitError as exc:
         out = result.stopped(TOOL, "precondition", str(exc))
     except merge_approval.TrailError as exc:
