@@ -370,9 +370,9 @@ def _known_private_group(gid: int) -> bool:
 def _private_group(gid: int) -> bool:
     """`gid` が呼んだ利用者だけの個人グループなら真。
 
-    個人グループは、呼んだ利用者の主グループで、利用者と同じ名前で、ほかの利用者を明示のメンバーに持たず、ほかの利用者の
-    主グループでもないグループである（主グループの利用者はメンバーの一覧に載らずにグループの権限を持つ）。メンバーは同じ
-    gid のすべてのレコードから集める（同じ gid のレコードが複数あると、後のレコードにだけメンバーが載ることがある）。
+    個人グループは、呼んだプロセスの実効 gid と、実効 uid のアカウントの `/etc/passwd` 上の主 gid の両方に一致し、
+    利用者と同じ名前で、ほかの利用者を明示のメンバーに持たず、ほかの利用者の主グループでもないグループである
+    （主グループの利用者はメンバーの一覧に載らずにグループの権限を持つ）。メンバーは同じ gid のすべてのレコードから集める（同じ gid のレコードが複数あると、後のレコードにだけメンバーが載ることがある）。
     引けない（名前の無い gid・利用者）なら偽（共有のグループとみなす）。macOS の `staff` のような共有の主グループは名前が違うので偽。
     名前サービスが `files` だけだと確かめられない環境（`_accounts_listed` が偽）と、`files` の参照元が読むファイル
     （`/etc/passwd`・`/etc/group`）を最後まで読めない・形が読めない場合も偽にする。
@@ -380,13 +380,15 @@ def _private_group(gid: int) -> bool:
     if gid != os.getegid() or not _accounts_listed():
         return False
     # `pwd.getpwall()`・`grp.getgrall()` は読み取りのエラーでも読めた分を返し、終わりと区別できないので、ファイルを自分で読む
-    users = _read_entries(_PASSWD, 7)
-    groups = _read_entries(_GROUP, 4)
+    users = _read_entries(_PASSWD, 7, skip_comments=True)
+    groups = _read_entries(_GROUP, 4, skip_comments=False)
     if users is None or groups is None:
         return False
     me = os.geteuid()
-    names = [u[0] for u in users if u[2] == me]
-    if not names or any(u[3] == gid and u[2] != me for u in users):
+    mine_users = [u for u in users if u[2] == me]
+    names = [u[0] for u in mine_users]
+    # 実効 gid だけでなく、アカウントの主 gid も `gid` であることを求める（実効グループを切り替えたプロセスを含めない）
+    if not names or any(u[3] != gid for u in mine_users) or any(u[3] == gid and u[2] != me for u in users):
         return False
     mine = [g for g in groups if g[2] == gid]
     members = {m for g in mine for m in str(g[3]).split(",") if m}
@@ -397,17 +399,21 @@ def _private_group(gid: int) -> bool:
 # `group` は 4 項目（3 番目が gid、4 番目が `,` で区切ったメンバー）
 _PASSWD = Path("/etc/passwd")
 _GROUP = Path("/etc/group")
+# glibc が `isspace` で空白とみなす文字（C ロケール）。Python の `str.strip()`・`str.split()`・`\s` は Unicode の空白も含む
+_C_SPACE = " \t\n\v\f\r"
 # uid・gid に使える値（ASCII の十進数字で、`(uid_t) -1` より小さい。glibc の files-parse.c が受け付ける範囲に収める）
 _ID = re.compile(r"[0-9]+")
 _ID_LIMIT = 2**32 - 1
 
 
-def _read_entries(path: Path, fields: int) -> Optional[list[list[object]]]:
+def _read_entries(path: Path, fields: int, *, skip_comments: bool) -> Optional[list[list[object]]]:
     """`files` の参照元が読むファイル `path` を最後まで読み、`:` で区切った行を返す（3 番目の項目と、`passwd` の 4 番目は数）。
 
     読み取りのエラー・項目の数が違う行・id でない値（ASCII の十進数字でない、範囲の外）があれば None（共有のグループと
-    みなす側へ倒す）。飛ばすのは空白だけの行に限る。`#` で始まる行は、一覧を読む処理は飛ばしても、補助グループの
-    所属を引く処理（`initgroups`）が所属として読むことがあるので、ほかの行と同じく項目に分け、形が読めなければ None にする。
+    みなす側へ倒す）。空白だけの行は飛ばす。`skip_comments` が真なら、glibc の行の読み込み（nss_readline）と同じく
+    先頭の空白の後が `#` の行も飛ばす（`/etc/passwd` に使う。アカウントを引く処理はどれもこの読み込みを通る）。
+    `/etc/group` は、補助グループの所属を引く処理（`initgroups`）が `#` で始まる行を所属として読むことがあるので偽で
+    呼び、ほかの行と同じく項目に分けて、形が読めなければ None にする。
     """
     try:
         text = path.read_bytes().decode("utf-8", errors="surrogateescape")
@@ -415,7 +421,8 @@ def _read_entries(path: Path, fields: int) -> Optional[list[list[object]]]:
         return None
     entries: list[list[object]] = []
     for line in text.split("\n"):
-        if not line.strip():
+        content = line.lstrip(_C_SPACE)
+        if not content or (skip_comments and content.startswith("#")):
             continue
         parts: list[object] = list(line.split(":"))
         if len(parts) != fields:
@@ -438,8 +445,9 @@ _NSSWITCH = Path("/etc/nsswitch.conf")
 _ACCOUNT_DATABASES = ("passwd", "group")
 _NSS_DATABASES = (*_ACCOUNT_DATABASES, "initgroups")
 # glibc の設定行の解析（nss_database.c の process_line）と同じ区切り。データベースの名前は空白か `:` までで、その後の
-# 空白と `:` の並びを飛ばした残りが参照元の並びである（`initgroups files` のように `:` が無くても読む）
-_NSS_LINE = re.compile(r"\s*([^\s:]+)[\s:]+(.*)")
+# 空白と `:` の並びを飛ばした残りが参照元の並びである（`initgroups files` のように `:` が無くても読む）。空白は
+# glibc の `isspace` と同じ文字に限る
+_NSS_LINE = re.compile(rf"[{_C_SPACE}]*([^{_C_SPACE}:]+)[{_C_SPACE}:]+(.*)", re.DOTALL)
 
 
 def _accounts_listed() -> bool:
@@ -450,17 +458,19 @@ def _accounts_listed() -> bool:
     `/etc/nsswitch.conf` の `passwd`・`group`・`initgroups`（無ければ `group` と同じ）の参照元が `files` だけで、
     条件（角括弧）が無いときに限って真にする。条件は列挙の成功時の動作（`[SUCCESS=continue]` など）でその参照元の
     列挙を途中で打ち切ることがあるので、どの条件も認めない。データベースの名前は glibc と同じく小文字の名前と完全に
-    一致する行だけを読む（`Passwd` のような行を glibc は使わず、既定の参照元を使う）。同じ名前の行が複数あれば
-    すべてを確かめる（glibc がどれを使っても共有のグループとみなす側へ倒す）。行の境界も glibc に合わせ、改行（`\n`）で
-    区切って先頭の空白の後が `#` の行だけをコメントとして飛ばす。行の途中の `#` と、改行で終わらない最後の行（glibc は
-    読まない）は、glibc が参照元をどう読むかを確定できないので偽にする。
+    一致する行だけを読み、`sudoers` など glibc が名前の照合で無視する行は中身を問わず飛ばす（`Passwd` のような行も
+    glibc は使わず、既定の参照元を使う）。同じ名前の行が複数あればすべてを確かめる（glibc がどれを使っても共有の
+    グループとみなす側へ倒す）。行の境界と空白も glibc に合わせる。改行を変換せずに読み、改行（`\n`）だけで区切り、
+    単独の CR は行の中の空白として扱う。先頭の空白の後が `#` の行はコメントとして飛ばす。対象のデータベースの行の
+    途中の `#` と、改行で終わらない最後の行（glibc は読まない）は、glibc が参照元をどう読むかを確定できないので偽にする。
     設定ファイルが無い・読めない・行が無い・形が読めないときと macOS（Directory Services から引く）は偽にする。
     glibc の既定の参照元はビルドによって違い（`compat` もある）、設定が無いと実際の参照元を確かめられないためである。
     """
     if sys.platform == "darwin":
         return False
     try:
-        text = _NSSWITCH.read_text(encoding="utf-8", errors="replace")
+        # read_text は単独の CR を改行に変えるので、バイト列から読んで改行を変換しない
+        text = _NSSWITCH.read_bytes().decode("utf-8", errors="surrogateescape")
     except OSError:  # noqa: NDF401 ファイル: 参照元が分からなければ一覧を全件とみなさない（共有のグループとみなす側へ倒す）
         return False
     lines: dict[str, list[str]] = {}
@@ -470,11 +480,14 @@ def _accounts_listed() -> bool:
     for line in complete:
         if not _nss_content(line):
             continue
-        if "#" in line:
-            return False
         matched = _NSS_LINE.fullmatch(line)
-        if matched is not None:
-            lines.setdefault(matched.group(1), []).append(matched.group(2))
+        if matched is None:
+            continue
+        name = matched.group(1)
+        if name.split("#")[0] in _NSS_DATABASES and "#" in line:
+            return False
+        if name in _NSS_DATABASES:
+            lines.setdefault(name, []).append(matched.group(2))
     if not all(db in lines for db in _ACCOUNT_DATABASES):
         return False
     return all(_listed_sources(spec) for db in _NSS_DATABASES for spec in lines.get(db, ()))
@@ -482,13 +495,13 @@ def _accounts_listed() -> bool:
 
 def _nss_content(line: str) -> bool:
     """nsswitch の 1 行が、空白だけの行でもコメントの行（先頭の空白の後が `#`）でもないか。"""
-    stripped = line.strip()
+    stripped = line.strip(_C_SPACE)
     return bool(stripped) and not stripped.startswith("#")
 
 
 def _listed_sources(spec: str) -> bool:
     """nsswitch の 1 行の参照元の並びが、`files` だけでできていて条件（角括弧）を持たないか。"""
-    sources = spec.split()
+    sources = [source for source in re.split(f"[{_C_SPACE}]+", spec) if source]
     return bool(sources) and all(source == _LISTED_SOURCE for source in sources)
 
 

@@ -732,6 +732,11 @@ def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_pa
         ("passwd: files [NOTFOUND=return] files\ngroup: files\n", False),
         ("passwd: files [SUCCESS=merge files\ngroup: files\n", False),
         ("passwd:\ngroup: files\n", False),
+        # PR 4781 の r4-1（cross-review の差分）: glibc は単独の CR を行の中の空白として読む
+        ("passwd: files\rsss\ngroup: files\n", False),
+        ("passwd: files\r\ngroup: files\r\n", True),
+        # PR 4781 の r4-3（cross-review の差分）: glibc が名前の照合で無視する行は、途中の `#` があっても判定に使わない
+        ("passwd: files\ngroup: files\nsudoers: files # 既定\n", True),
     ],
 )
 def test_accounts_listed_only_for_sources_that_list_every_account(tmp_path, monkeypatch, text, listed):
@@ -763,6 +768,14 @@ def test_private_group_reads_the_members_of_every_record_of_the_gid(tmp_path, mo
     assert worker_paths_open._private_group(gid) is private
 
 
+def test_private_group_needs_the_account_primary_gid(tmp_path, monkeypatch):
+    # PR 4781 の r4-5（cross-review の差分）: 実効 gid が一致しても、アカウントの主 gid が違えば個人グループとみなさない
+    gid = os.getegid()
+    monkeypatch.setattr(worker_paths_open, "_accounts_listed", lambda: True)
+    _account_files(tmp_path, monkeypatch, [("me", os.geteuid(), gid + 1)], [("me", gid, [])])
+    assert worker_paths_open._private_group(gid) is False
+
+
 @pytest.mark.parametrize(
     ("extra_passwd", "extra_group", "unreadable", "private"),
     [
@@ -780,6 +793,8 @@ def test_private_group_reads_the_members_of_every_record_of_the_gid(tmp_path, mo
         ("", "g:x:\u00b2:\n", False, False),
         ("", f"g:x:{2**32 - 1}:\n", False, False),
         ("", f"g:x:{2**32 - 2}:\n", False, True),
+        # PR 4781 の r4-4（cross-review の差分）: passwd のコメントは、glibc がアカウントを引くどの処理でも読み飛ばす
+        ("# コメント\n  #a:b\n", "", False, True),
     ],
 )
 def test_private_group_needs_the_whole_account_files(tmp_path, monkeypatch, extra_passwd, extra_group, unreadable, private):
