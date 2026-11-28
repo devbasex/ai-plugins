@@ -22,6 +22,7 @@
 | `progress/plan/recovery.py`・`handoff.py`（新設）・`run.py`・`__init__.py`・`cli.py` | 読み取り、起動し直し、`start` と引き継ぎ、引数 |
 | `domains/relay/hub.py`・`hub_decide.py`・`cli.py`・`registry.py`・`wrapper.py` | バージョンの記録の待ち、停止の時刻、止めない置き換え |
 | `domains/loop/cli.py`・`control_decide.py` | `--takeover`、回答を受け取る前の `get` |
+| `progress/store.py` | 書き込みのロックを取らない読み取りの入口 `open_readonly` |
 | `plugins/ndf/contracts/workflow/progress.json` | 事象 `row_recovery_requested` |
 | `plugins/ndf/contracts/limits/`（`relay.version-wait`・`parallel-run.handoff`・`relay.stop-record`。新設） | 上限の秒 |
 | `plugins/ndf/contracts/schemas/io/`・`plugins/ndf/docs/contracts/` | 結果のスキーマは手で直し、引数とページは生成し直す |
@@ -62,7 +63,7 @@
 
 ### Task 5: 順番表の指示と、回答の番号の照合
 
-- **対象ファイル:** `plugins/ndf/contracts/workflow/progress.json`、`progress/lane/__init__.py`・`types.py`・`fold.py`、`progress/plan/cli.py`（`row resumed`）、`progress/plan/run.py`（`last_moved`・`first_input`）、`progress/lane/launch.py`（`resume_commands`・`with_answer`）、`progress/gate/entry.py`、`domains/loop/cli.py`・`control_decide.py`、スキーマ（`lanes.result`・`loop.result`・`progress.result`）、関係するテスト
+- **対象ファイル:** `plugins/ndf/contracts/workflow/progress.json`、`progress/lane/__init__.py`・`types.py`・`fold.py`、`progress/plan/cli.py`（`row resumed`）、`progress/plan/run.py`（`last_moved`・`first_input`）、`progress/lane/launch.py`（`resume_commands`・`with_answer`）、`progress/gate/entry.py`、`domains/loop/cli.py`・`control_decide.py`、`progress/store.py`（`open_readonly`）、スキーマ（`lanes.result`・`loop.result`・`progress.result`）、関係するテスト
 - **変更内容:** 事象と畳み込み、`request_recovery`（呼び手は Task 9）、`record_resumed` の照合、`progress next` と `loop get` の断り、`loop start --takeover`、回答の後の入力が番号と本文を持つ。番号を出す側と照らす側は同じタスクで入れる
 - **満たす受け入れ条件:** 8 の入力の側、不変条件 I1
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
@@ -90,7 +91,7 @@
 
 ### Task 9: `start`・`run` の起動し直しと引き継ぎ
 
-- **対象ファイル:** `core/durable.py`・`durable_sweep.py`、`progress/plan/handoff.py`・`run.py`（`advance`・`target_id`・`detach`）・`__init__.py`・`cli.py`、`contracts/limits/parallel-run.handoff.json`、`contracts/schemas/io/lanes.result.schema.json`、`tests/core/test_durable.py`、`tests/progress/test_plan.py`、`tests/progress/test_plan_handoff.py`（新設）
+- **対象ファイル:** `core/durable.py`・`durable_locks.py`・`durable_sweep.py`、`progress/plan/handoff.py`・`run.py`（`advance`・`target_id`・`detach`）・`__init__.py`・`cli.py`、`contracts/limits/parallel-run.handoff.json`、`contracts/schemas/io/lanes.result.schema.json`、`tests/core/test_durable.py`、`tests/progress/test_plan.py`、`tests/progress/test_plan_handoff.py`（新設）
 - **変更内容:** `session` の差し替え、`resume`・`send_to`・`steps`、引き継ぎ中の印と `restore_retired`・`holds_runs`（印を見ない退避の後でも同じ実行を再開するテストと、復元の途中の中断のテストを含む）、`start_run` ほか、`run` の 3 つの引数、引き継ぎの待ちの間隔と `status` の `handover`。取り消し・送信・再開は SQLite と依存の定義の DBOS で実際に動かすテストを置く
 - **満たす受け入れ条件:** 1・4・5・12
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
@@ -154,13 +155,24 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
 
 新しいバージョンが書いた途中の耐久の記録は、前のバージョンでは再生できない。起動し直しの操作などを打った位置で、前のバージョンの判断は別の操作を打つので、DBOS が再生を止める。そこで、前のバージョンへ戻す前に、途中の記録を終わらせる。前のバージョンは、区切り停止で終わった記録を再生せず、次の番号の ID で新しく始める（今の `advance` の `OUTCOMES_RESTARTABLE`）。
 
-1. 新しいバージョンのまま、実行中の計画ごとに `ndf lanes stop <計画名>`（区切り停止）を打つ。`ndf lanes run` が動いていない計画は、続けて `ndf lanes run <計画名>` を切り離して打つ
-2. 実行中の作業が終わるまで進め（回答を待つ作業には回答する）、耐久ワークフローが区切り停止で終わったことを `ndf lanes status <計画名>` で確かめる。中止の処理が残る計画は、それが終わるまで待つ
-3. 単位ごとの Pull Request を新しい順に revert して出し直し、そのバージョンで `ndf lanes start <計画のファイル>` を打つ
+1. 新しいバージョンのまま、実行中の計画ごとに `ndf lanes stop <計画名> --reason "切り戻しのため区切り停止"` を打つ。区切りで止めた計画と中止した計画には打たない（今の `stop` は区切りで止められずに断る）
+2. 始めたことがあって完了していない計画ごとに（手順 1 より前に止めた計画も含む）、`ndf lanes run <計画名>` を切り離さずに打ち、終わるのを待つ。実行中の作業は終わりまで流れるので、回答を待つ作業には回答する
+   - 結果の `metrics.outcome` が `paused`（区切り停止）、`stopped`（中止）、`cancel_failed`（中止の起動の断念）、`completed`（完了）のどれかなら、その計画の耐久ワークフローは終わっている。このコマンドは、DBOS の実行が `SUCCESS` で終わった後に結果を返すためである
+   - ほかの `run` が動いていてロックを待つ上限で止まった場合と、ほかの `outcome` の場合は、原因を除いて打ち直す
+   - `ndf lanes status` の計画の状態は、停止を要求した時点で区切り停止になるので、この確認には使わない
+3. すべての計画が手順 2 を通ったら、単位ごとの Pull Request を新しい順に revert して出し直し、そのバージョンで `ndf lanes start <計画のファイル>` を打つ
 
-手順 1・2 を飛ばして戻し、`run` が再生で止まった場合は、新しいバージョンへ入れ直してから手順 1 を打つ。記録の形の番号は変えず、移行は無い。
+記録の形の番号は変えず、移行は無い。書いた `row_recovery_requested` の事象は、前のバージョンが読み飛ばすので残してよい。`stops.json` と引き継ぎ中の印は読まれないだけになる。
 
-- 書いた `row_recovery_requested` の事象は、前のバージョンが読み飛ばすので残してよい。`stops.json` と引き継ぎ中の印は読まれないだけになる
+### 手順 2 の前に戻して、再生で止まった場合
+
+DBOS は再生の失敗を実行の `ERROR` として記録し、`ERROR` の実行は再開できない。この場合は、耐久の記録だけを脇へ移して、新しい記録で始める。作業の並びと回答は順番表（ステートマシンの DB）にあるので失われない。失うのは、耐久の記録だけが持つ起動の回数と、知らせた止まりの記録である。そのため、同じ知らせがもう一度届き、回答の後の作業の conductor は起動し直されうる。
+
+1. 新しいバージョンを入れ直す
+2. 計画の `ndf lanes run` が動いていないことを確かめる
+3. `<Git 共通ディレクトリ>/ndf/state/dbos/` の下に `replay-error/` を作り、この計画の記録（`<記録の名前>.sqlite` と、同じ名前で始まる `-wal`・`-shm`・`-journal`）を移す。消さない。記録の名前は `python3 -c 'import hashlib; print("run-" + hashlib.sha256(b"lanes-<計画名>").hexdigest()[:32])'` で求める
+4. `ndf lanes run <計画名>` を打つ（区切りで止めた計画は `ndf lanes start <計画のファイル>`）。新しい記録で始まり、消えたレーンは起動し直される
+5. 上の手順 1〜3 で切り戻す
 
 ## 完了の定義
 
@@ -168,5 +180,5 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
 - [ ] 非機能の条件（移行性・運用と保守性）を、設計書の「テスト設計」の行で確かめている
 - [ ] CI の pytest・構造と規約の検査・lint が通る
 - [ ] 手動の確認（2 本以上のレーンのラッパーと `ndf lanes run` を終了させてから `start`）を行うか、行っていないことを記録する
-- [ ] 「切り戻し手順」を実物の 11.0.52 で確かめる（新しいバージョンで起動し直しを記録した計画を区切りで止め、11.0.52 の `start` で再開できる）か、行っていないことを記録する
+- [ ] 「切り戻し手順」を実物の 11.0.52 で確かめる（新しいバージョンで起動し直しを記録した計画を区切りで止め、11.0.52 の `start` で再開できる。また、止めずに 11.0.52 へ戻して再生で失敗させ、「再生で止まった場合」の手順で復旧できる）か、行っていないことを記録する
 - [ ] 設計書の「配布後の確認」の 4 つは、リリース後テストへ渡す
