@@ -4,7 +4,7 @@
 
 「supervisor」は、工程を回す AI である。この文書の「プラン」は、手順をステップの列にした実行の定義で、実装計画とは別である。「単位の欄」は、実装計画の「レビューの単位」の欄を指す。「MVV 判定」は、プロジェクトの方針に沿うかの AI の判定である。
 
-#4369 は、`ndf progress next` の工程「実装」が、単位の表を読んで単位を 1 つずつ流すようにする課題である。単位は、レビューの単位（1 本の PR として実装・レビュー・マージするタスクのまとまり）を指す。**前提にする #4369 の実装は、2026-11-27 の時点で `main` に無い。** この文書が「#4369 の」と書く関数とファイルは、[#4369 の確定仕様](../docs/specifications/ndf-implement-stage-review-units.md)と、レビュー中の[詳細設計の PR](https://github.com/devbasex/ai-plugins/pull/4567) の名前である。実装を始める時点で `main` の形が違えば、名前と引数を `main` に合わせる。
+#4369 は、`ndf progress next` の工程「実装」が、単位の表を読んで単位を 1 つずつ流すようにする課題である。単位は、レビューの単位（1 本の PR として実装・レビュー・マージするタスクのまとまり）を指す。**前提にする #4369 の実装は、2026-11-27 に [PR #4567](https://github.com/devbasex/ai-plugins/pull/4567) で `main` に入った。** この文書が「#4369 の」と書く関数とファイルは、[#4369 の確定仕様](../docs/specifications/ndf-implement-stage-review-units.md)の名前である。着手するときは `origin/main` を取り込み、名前と引数を実装に合わせる。
 
 ## 地図
 
@@ -13,7 +13,7 @@
 ```text
 src/ndf/
 ├── core/plan/{units_decide*, units_files*, cli, inputs_decide, queue_decide, review_units_decide}.py
-├── progress/{design_record*, units_invoke, units_queue*, units_sync*, units_guard*, units_cli*}.py
+├── progress/{design_record*, units_invoke, units_queue*, units_sync*, units_guard*, units_cli*, units_outgoing*}.py
 ├── progress/{invoke, run, folding, definition, command, store}.py
 ├── progress/gate/{entry, answering}.py
 ├── adapters/{git, github}.py
@@ -61,9 +61,10 @@ contracts/
 | `src/ndf/progress/stages.py` | 変更 | 同じ工程の済んだステップから、後のステップへ渡す出力を取る | — | `carried`・`carried_inputs`（新設） |
 | `src/ndf/progress/units_invoke.py` | 変更 | 単位の読み元を単位のファイルにし、承認と照らし、並列に流す | 下の 3 つ・`units_files` | `prepare`・`run_stage`（変更）・`advance`（新設） |
 | `src/ndf/progress/units_queue.py` | 新設 | マージキューで待つ単位の状態を読む | `github` | `read`・`action` |
-| `src/ndf/progress/units_sync.py` | 新設 | 送り先を確かめ、承認した文書をスプリントブランチへ取り込む | `git`・`github`・`design_record` | `destination_errors`・`outgoing_errors`・`sync` |
+| `src/ndf/progress/units_sync.py` | 新設 | 送り先を確かめ、承認した文書をスプリントブランチへ取り込む | `git`・`github`・`design_record`・`units_outgoing` | `destination_errors`・`sync` |
+| `src/ndf/progress/units_outgoing.py` | 新設 | push の前に、送り先にまだ無いコミットを確かめる | `git` | `outgoing_errors` |
 | `src/ndf/progress/units_guard.py` | 新設 | 実装のプランを通すかを決める | `store`・`design_record` | `record_launch`・`guard` |
-| `src/ndf/progress/units_cli.py` | 新設 | `ndf progress units run`・`sync`・`guard` | 上の 5 つ | `add_parsers`・`dispatch` |
+| `src/ndf/progress/units_cli.py` | 新設 | `ndf progress units run`・`sync`・`guard` | `units_invoke`・`units_sync`・`units_guard`・`design_record`・`run` | `add_parsers`・`dispatch` |
 | `src/ndf/progress/invoke.py` | 変更 | 承認の記録とレビューした値を差し込み、単位の経路を呼ぶ | `design_record` | `template_values`・`_approved_target`（変更） |
 | `src/ndf/progress/run.py`・`folding.py` | 変更 | MVV 判定で人の承認を省いた回答に記録を付け、記録が古ければステップを未了に戻す。`run.py` は `units run` が使う 2 つの関数を公開名にする | `design_record` | `_consume`・`_step_draft`・`approved_seen`（変更）・`play_move`・`launching`（改名） |
 | `src/ndf/progress/definition.py` | 変更 | そのモードに判定のステップが無い工程の出力から `mvv_gate` を外す | — | `_stage_def`（変更） |
@@ -605,6 +606,8 @@ contracts/
 
 ### 始める前
 
+工程の定義に `per_unit` が無いスプリントは、`prepare` を呼ばずに `impl` を 1 回呼ぶ（下の段落）。次の手順は `per_unit` がある定義だけが通る。
+
 `prepare` は次の順に見る。上で止まれば下は見ない。
 
 1. `required(snap)` が真なら、`approved_of`。無ければ始めない
@@ -613,16 +616,20 @@ contracts/
    - 記録の head
    - 取り込みのコミット（`design-sync.json` の、`record_head` が記録の head と同じもの）
 4. 記録があれば、`mismatches`。1 件でもあれば始めない。起動に使う課題・扱い・省いた課題・上限・受け入れ条件の数は記録の値にする
-5. `required` が偽で、単位のファイルが無く単位の欄があるとき。古い定義なら、#4369 の表の経路にする。`units_invoke._read_units` が実装計画の表から単位を読み、読めたら HEAD を push する。下の 6〜8 は通らない。この変更より後に作ったスプリントなら始めない
+5. `required` が偽で、単位のファイルが無く単位の欄があるとき。古い定義（見分け方は下）なら、#4369 の表の経路にする。`units_invoke._read_units` が実装計画の表から単位を読み、読めたら下の「送るコミット」を確かめて HEAD を push する。下の 6〜8 は通らない。この変更より後に作ったスプリントなら始めない。単位のファイルがあれば、表があってもこの手順に当たらず、7 でファイルを読む
 6. `required` が真なら、記録の `targets.omitted` の課題を、課題ごとの単位（`units_decide.single`）にする。全部の課題が省いた課題で欄もファイルも無くても、単位の経路を続ける。`required` が偽で、欄もファイルも無ければ、#4369 の「これまでの経路」（単位に分けず `impl` を 1 回）
 7. 単位のファイルを `units_files.check`（`docs` は偽）に通す。違反があれば始めない
-8. 単位のファイルを使う経路では、単位のファイルに担当タスクが定義されている単位について、そのタスクの本文を実装計画から読む。読むコミットは、承認が必要なら承認の記録の head、それ以外は `start_head` である。担当タスクごとに、対応する見出しが実装計画に 1 つだけあることを確かめる。対応する見出しが 0 件または 2 件以上のタスクがあれば、実装を始めない。課題全体を 1 つの単位として補ったもの（実装計画を省いた課題と、単位のファイルも単位の欄も無い課題）は担当タスクを持たないので、本文の検査を省く。必要な本文をすべて確認できたら、`start_head` の SHA を指定して push し、その後で単位を起動する。途中で止まった実装の手元のコミットを、共有のブランチに残さないためである
+8. 単位のファイルを使う経路では、単位のファイルに担当タスクが定義されている単位について、そのタスクの本文を実装計画から読む。読むコミットは、承認が必要なら承認の記録の head、それ以外は `start_head` である。担当タスクごとに、対応する見出しが実装計画に 1 つだけあることを確かめる。対応する見出しが 0 件または 2 件以上のタスクがあれば、実装を始めない。課題全体を 1 つの単位として補ったもの（実装計画を省いた課題と、単位のファイルも単位の欄も無い課題）は担当タスクを持たないので、本文の検査を省く。必要な本文をすべて確認できたら、下の「送るコミット」を確かめてから `start_head` の SHA を指定して push し、その後で単位を起動する。途中で止まった実装の手元のコミットを、共有のブランチに残さないためである
+
+**送るコミット**（5 と 8 の push の前）: `units_outgoing.outgoing_errors` に、送り先にまだ無いコミットを渡す。範囲は、2 で取得した先端があれば `<先端>..<push する SHA>`、リモートにブランチがまだ無ければ `<SHA> --not --remotes=<リモート>` である。通すのは、マージのコミットでなく、変えるファイルがすべてスプリントの課題の文書（`issues/` の下の `issue-<番号の並び>-` で始まり、番号の並びにスプリントの課題を持つファイル）であるコミットだけで、件数は問わない。1 つでも違えば、push も起動もせず `precondition` で止め、コミットとファイル名と、利用者が自分で push するか別のブランチへ移すことを理由に書く。取得は 2 のものを使い、通信は増えない。増えるのは Git の起動だけである
 
 「この変更より後に作ったスプリント」は、保存した定義の工程「実装」の `optional_inputs` に `plan_omitted` があることで見分ける。無いものが「古い定義」である。この変更が足すキーだからである。
 
 スプリントは、保存した工程の定義の並びのまま流れる。`per_unit` は、単位ごとに流すことを表す工程の指定で、#4369 が足す。
 
 **工程の定義に `per_unit` が無いスプリント**（#4369 より前に作ったもの）: #4369 の決定 4 のとおり、`invoke` は単位を流す処理へ渡さず `impl` を 1 回呼ぶ。実装計画に単位の欄があっても分けない（設計書の決定 10）。
+
+**打ち直し**: `run_stage` は、`required` が真なら、`units.json`（保存済みの並び）があっても `prepare` の 1〜8 をやり直して書き直す。承認の記録の取り直し、取得、照合を毎回通すためである。承認の後に課題を外した場合も、同じやり直しで並びが今の記録に合う。マージ済みの単位は、並びを作り直しても、下の「処理の手順」の 1 が PR の一覧を読んで除く。保存済みの並びをそのまま使うのは `required` が偽のときだけで、#4369 のとおりである。増えるのは、承認が要るスプリントの実装 1 回の起動ごとに、ブランチの取得 1 回、送るものの無い push 1 回、Git の読み取りである。AI と GitHub の API の呼び出しは増えない。
 
 ### 処理の手順
 
@@ -631,6 +638,7 @@ contracts/
 以下で「補った単位」は、単位の欄が無い課題と実装計画を省いた課題を、課題全体で 1 つの単位にしたものをいう（始める条件は、この手順の後に書く）。
 
 1. 取り込み済みの単位を除いて、`graphlib.TopologicalSorter` のグラフを組む。取り込み済みの単位とは、開始時の一覧で PR がマージ済みで、かつ `start_head` がそのマージのコミットを含む単位である。PR がマージ済みかだけで除くと、取得先でマージのコミットがまだ見えない間に、後続の単位を古い HEAD から始めてしまう
+   - 実装計画の表から読んだ並び（上の「始める前」の 5。依存の指定を持たない）は、表の順の直列の依存を置く。後の単位は、先の単位がマージされて作業場所に取り込まれるまで始めない（`units_flow.Order` の `chained`）。
    - 取り込み済みの単位を指す依存も除く。`done` は、`get_ready` が返す前の単位には呼べないためである
    - PR はマージ済みだが `start_head` がマージのコミットを含まない単位は、グラフに残したまま起動せず、手順 5 の取り込み待ちに入れる。期限は `units/ingest.json` の最初に分かった時刻から数える（記録が無ければ今の時刻）
 2. `get_ready()` が返した単位を、すべて起動待ちのキューに入れる（`get_ready` は同じ単位を二度返さない）。空いた本数だけ、キューから `merge` の順に取り出して起動する。本数の上限は `named_cap.read(os.environ, <状態の保存先>).value`
@@ -692,7 +700,9 @@ contracts/
 `tests/progress/test_units_invoke.py`（#4369 が作る。1,000 行を超えるなら `test_units_parallel.py` に分ける）。時計・待ち・`Ports` を差し替え、本物の時間を待たない。観点は設計書のテスト設計の受け入れ条件 3・4、I5・I6、利用上限の行である。次も確かめる。
 
 - 承認が要るスプリントで全部の課題が実装計画を省いたときは、課題ごとの単位を流し、`impl` を 1 回にまとめない
-- この変更より前に作ったスプリントで単位のファイルが無く単位の表があるものは、表の経路で流す
+- 保存した定義がこの変更より前のもので `per_unit` があり、実装計画に単位の表があり、単位のファイルが無ければ、表の経路を使う。`per_unit` が無い定義の `next` は、表があっても `impl` を 1 回呼ぶ
+- 古い定義で単位の表と単位のファイルの両方があれば、ファイルから流す
+- 表の経路で順序のある単位が 2 つあるとき、先の単位のマージの前に後の単位を起動しない
 - 依存の無い単位が上限より多いとき、初回に枠へ入らなかった単位も、枠が空けば起動する
 - 単位のファイルの単位が失敗しても、実行中と待ちが無くなれば、補った単位を起動する
 - 依存のある複数の単位をマージした後の打ち直しは、例外を出さず、残りだけを流す
@@ -711,6 +721,8 @@ contracts/
 - キューでマージした先行の単位は、作業場所が進んだ後にだけ後の単位を始める
 - 打ち直しをまたいでも、キューから外れた PR の再送は 1 回だけである
 - 取得で作業場所が進んだときは、進んだ後のコミットと承認の記録を比べる
+- 承認が要るスプリントで `units.json` がある打ち直しでも、単位のファイルか対象の課題が承認と違えば何も起動しない（`test_units_resume.py`）
+- 手元だけのコミットがスプリントの課題の文書のほかを変えるか、マージのコミットなら、push も起動もしない。課題の文書だけなら送る（`test_units_resume.py`）
 - 設計 PR の head がスプリントブランチ自身の経路（`design-sync.json` が無い）では、最初の単位をマージしてスプリントブランチが記録の head より先へ進んだ後の打ち直しも、手順 3 を通って残りの単位を流す
 
 ## 承認した文書の取り込み（`progress/units_sync.py`）
@@ -726,7 +738,7 @@ contracts/
 | `Git.rewrites_again` | 同上 | 新設 | `(url: str) -> bool` | 引数に渡した URL を git が別の値に読み替えうるか |
 | `push_url` | `units_sync.py` | 新設 | `(git, repo: str, url: Optional[str] = None) -> tuple[Optional[str], list[str]]` | 下の表の「送り先の URL」の条件。通れば URL を返す。`url` を渡せば読み直さずに同じ値を確かめる |
 | `destination_errors` | 同上 | 新設 | `(git, record, context, machine_repo: str, url: Optional[str] = None) -> tuple[Optional[str], list[str]]` | 照合した URL と、送り先のリポジトリとブランチがゲートの記録とスプリントの状態に合わない点 |
-| `outgoing_errors` | 同上 | 新設 | `(git, tip: str, head: str, allowed: Sequence[str]) -> list[str]` | 下の「送るコミットの確かめ」に合わない点 |
+| `outgoing_errors` | `units_outgoing.py` | 新設 | `(git, revs: Sequence[str], allowed: Callable[[str], bool], max_commits: Optional[int]) -> list[str]` | `git rev-list` の範囲 `revs` のコミットのうち、マージのコミット、`allowed` でないファイルを変えるもの、`max_commits` を超える件数。`sync` と実装の開始の push が使う（`units_sync` は `units_invoke` を読むので、別のファイルに置く） |
 | `sync` | 同上 | 新設 | `(st, machine_id, cwd, hub) -> dict` | 確かめてから取り込み、照合して push する |
 
 ### 送り先の確かめ
@@ -773,7 +785,7 @@ push は、手元の HEAD までのコミットをすべて公開する。その
 
 合わなければ `stopped`（`refused`）にし、コミットとファイル名を示す。
 
-`outgoing_errors` は先端を読まず、呼び手が読んだ値を受け取る。呼び手は 1 回の実行で push の前に 1 度だけ読み、同じ値を使う。確かめのたびに読み直さないのは、読み直しても push までの間に送り先が進むことは防げず、進んだ場合は強制しない push が拒否されるためである。読み直しは、通信の回数が増えるだけになる。送り先が巻き戻された場合はこの拒否が働かないが、そのための `--force-with-lease` は足さない。この push には強制の指定を持たせないためである。
+`sync` は `max_commits` に 1、`allowed` に対象のファイルの集まりを渡す。`outgoing_errors` は先端を読まず、呼び手が読んだ値を範囲で受け取る。呼び手は 1 回の実行で push の前に 1 度だけ読み、同じ値を使う。確かめのたびに読み直さないのは、読み直しても push までの間に送り先が進むことは防げず、進んだ場合は強制しない push が拒否されるためである。読み直しは、通信の回数が増えるだけになる。送り先が巻き戻された場合はこの拒否が働かないが、そのための `--force-with-lease` は足さない。この push には強制の指定を持たせないためである。
 
 ### 処理の手順
 
@@ -887,6 +899,8 @@ push は、手元の HEAD までのコミットをすべて公開する。その
 | `ndf progress units sync` | `[<ID>]`・`--cwd`。`<ID>` を省けば環境変数 `NDF_MACHINE_ID`（工程のステップ `design-sync`）。取り込みは文脈の `worktree` で行う | `units_sync.sync` |
 | `ndf progress units guard` | `--issue`・`--base`・`--branch`・`--unit-file` | `units_guard.guard` |
 
+**この変更より前に作ったスプリント**（工程「実装」の `optional_inputs` に `plan_omitted` が無い定義）では、`units run` は何も流さず、イベントも書かずに `stopped`（`precondition`）を返す。理由には、`agent-layers.md` の単位ごとにプランを組む手順で残りの単位を流すか、`ndf progress next` を使うことを書く（設計書の決定 10）。
+
 **実装を流す手順**: `units run` は、工程「実装」を `ndf progress next` と同じ処理で流し、同じ工程のイベントを書く。別の流し方を持つと、失敗や回答の待ちが記録に残らず、開始前の検査も抜けるためである。違いは、別のプロセスを起動せずその場で流すことと、工程「実装」の外へ進まないことの 2 つである。
 
 1. ステートマシンの `run_lock` を取る
@@ -919,6 +933,7 @@ push は、手元の HEAD までのコミットをすべて公開する。その
 `test_units_invoke.py` では、次を確かめる。本物の別プロセスは起動せず、起動マーカーと作業の生死は差し替える。
 
 - 上の表の行ごとに、実装のプランが起動するかしないか
+- この変更より前に作ったスプリントで単位 A がマージ済み・B が残るとき、実装のプランを 1 本も起動せず `stopped` を返す（`per_unit` の有無の両方。`test_units_resume.py`）。同じ状態で B の手で組んだプランが `guard` を通ることは `test_units_guard.py` が確かめる
 - 起動マーカーがあり作業がロックを取る前は、実装を起動しない
 - `units run` で実装が失敗した後に同じコマンドを打つと、実装を起動せず、失敗の結果を返す
 - `units run` で実装が回答の待ちになると記録され、`ndf progress next` が同じ質問を返す
@@ -939,7 +954,7 @@ push は、手元の HEAD までのコミットをすべて公開する。その
 | `skills/design/SKILL.md` | 手順 7 の設計 PR の流れ（承認とマージは「ドキュメントレビュー」の終わり） |
 | `skills/requirements-design/references/document-roles.md` | 実装計画の順序と、設計 PR に載ること |
 | `skills/development-workflow/SKILL.md` | 工程表の順序と承認ゲートの位置 |
-| `skills/development-workflow/references/agent-layers.md` | 単位ごとにプランを組む手順を `ndf progress units run` に置き換え（工程「実装」に `ndf progress finish` は打たない）、設定が `doc_prs: base`（承認した HEAD のマージ先がベースブランチ）のときの `sync` を書く |
+| `skills/development-workflow/references/agent-layers.md` | 単位ごとにプランを組む手順を `ndf progress units run` に置き換え（工程「実装」に `ndf progress finish` は打たない）、今の手順はこの変更より前に作ったスプリントだけに当てる形で残し（見分け方と、マージ済みの単位を飛ばすことを書く）、設定が `doc_prs: base`（承認した HEAD のマージ先がベースブランチ）のときの `sync` を書く |
 | `skills/development-workflow/references/{approval-request,stage-notes}.md` | 承認資料の単位の表、設計 PR の流れ |
 | `skills/issue-plan-strategy/references/execution-plan.md` | 実行計画の実装の行は `check` の `items` から置く |
 
