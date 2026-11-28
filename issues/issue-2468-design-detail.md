@@ -166,7 +166,7 @@ plugins/ndf/
 | `hit` | `budget_decide.py` | 新設 | `hit(used: Used, limits: Limits, *, before_round: bool) -> tuple[str, ...]` | 当たった上限の名前を返す |
 | `recovered` | `budget_decide.py` | 新設 | `recovered(running: Mapping[str, Any], mtimes: Sequence[float]) -> Recovered` | 中断した起動の秒、`spent.unread` に足す数（起動していた claude の数）、終わりの時刻を返す |
 | `same_target` | `budget_decide.py` | 新設 | `same_target(own: Mapping[str, Any], other: Mapping[str, Any]) -> bool` | 別の保存先の状態が、今回と同じリポジトリと PR のものか |
-| `advice` | `budget_decide.py` | 新設 | `advice(hits: Sequence[str], used: Used, limits: Limits, state_dir: str, linked: bool) -> list[str]` | 当たった上限ごとの、使った量と変える値の文。`linked` には `ReviewSettings.limits_linked` を渡す。リンクの案内を足す条件と文面は、設計文書の「到達した上限」の表の後の段落に従う |
+| `advice` | `budget_decide.py` | 新設 | `advice(hits: Sequence[str], used: Used, limits: Limits, state_dir: str, linked: bool) -> list[str]` | 当たった上限ごとの、使った量と変える値の文。`linked` には `ReviewSettings.limits_linked` を渡す。リンクの通知を足す条件と文面は、設計文書の「到達した上限」の表の後の段落に従う。置き直しの手順の本文は通知に載せない |
 
 ### 処理の手順
 
@@ -207,7 +207,7 @@ plugins/ndf/
 | `hit` | 4 つの上限をそれぞれ返す | ちょうど上限。ラウンド数の上限ちょうどの最後のラウンドは、判定役と修正担当の前では当たらない | `--max-rounds` だけに当たり `limits.rounds` が残る場合と、その逆。2 つの上限の小さい方を 1 つの回数と比べる誤った実装は、このテストで失敗する |
 | `recovered` | 経過の秒を使う | 出力の更新時刻のほうが長い・起動の前の更新時刻は使わない | 出力が無くても経過の秒 |
 | `same_target` | 元の番号と今の番号 | 巻き直した後 | 別のリポジトリ・別の PR |
-| `advice` | 当たった上限をすべて並べ、引数か `.ndf/review.json` のキーかが分かる | 差分のレビューの保存先の名前を含む。`linked` が真なら、`limits.*` の 3 つに同時に当たっても、リンクの案内は 1 回だけ付く。`--max-rounds` だけに当たった場合と、`linked` が偽の場合は付かない | 無し |
+| `advice` | 当たった上限をすべて並べ、引数か `.ndf/review.json` のキーかが分かる | 差分のレビューの保存先の名前を含む。`linked` が真なら、`limits.*` の 3 つに同時に当たっても、リンクの通知は 1 回だけ付く。`--max-rounds` だけに当たった場合と、`linked` が偽の場合は付かない | 無し |
 
 ## 使った量の記録と中断の回収（spend）
 
@@ -657,4 +657,4 @@ claude の起動は `spec.agent` が claude かで見分ける（席の claude�
 
 満たす決定: 決定 1〜7、受け入れ条件 3・4・5
 
-`skills/cross-review/` の「ラウンドを足す」を、合計で数える数え方・上限の設定・終わり方 `limit`・上限の結果の表に書き換え、見送りの出直しの扱いを足す。文言を照合するテストは書かない。
+`skills/cross-review/` の「ラウンドを足す」を、合計で数える数え方・上限の設定・終わり方 `limit`・上限の結果の表に書き換え、見送りの出直しの扱いを足す。`01-state-and-review.md` に「リンクの設定を置き直す」を足し、設計文書の「到達した上限」に書いた手順を置く。文言を照合するテストは書かない。
