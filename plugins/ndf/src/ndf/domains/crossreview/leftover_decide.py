@@ -340,6 +340,18 @@ def summary_line(rows: Sequence[Mapping[str, Any]]) -> Optional[str]:
     return f"残した指摘 {len(left)}（起票 {sum(1 for r in left if r.get(Filed.URL))}）"
 
 
+def _parked_reason(row: Mapping[str, Any]) -> str:
+    """残した理由の文。照らした位置の記録（`PARKED_ON_LINE`）で選ぶ。"""
+    on_line = row.get(PARKED_ON_LINE)
+    if on_line is None:
+        # 照らした位置の記録が無い行は、行とファイルのどちらで確かめたかを言わない
+        return "2 ラウンド目以降の線引きで残した major（照らした位置の記録が無い）"
+    if on_line:
+        return "2 ラウンド目以降の、変えていない行への major"
+    # 照らした出し直しに行が無いので、指したファイルが変わっていないことだけを確かめた（`proceeds`）
+    return "2 ラウンド目以降の、行を特定していない major（指したファイルは変えていない）"
+
+
 def decisions(rows: Sequence[Mapping[str, Any]], comment_url: Optional[str]) -> list[dict[str, str]]:
     """プロジェクト MVV に反する残した指摘を、承認する人が確かめる判断にする。"""
     out = []
@@ -348,19 +360,10 @@ def decisions(rows: Sequence[Mapping[str, Any]], comment_url: Optional[str]) -> 
         if not _left(row) or not item:
             continue
         where = result_fields(row, comment_url)
-        on_line = row.get(PARKED_ON_LINE)
-        if on_line is None:
-            # 照らした位置の記録が無い行は、行とファイルのどちらで確かめたかを言わない
-            why = "2 ラウンド目以降の線引きで残した major（照らした位置の記録が無い）"
-        elif on_line:
-            why = "2 ラウンド目以降の、変えていない行への major"
-        else:
-            # 照らした出し直しに行が無いので、指したファイルが変わっていないことだけを確かめた（`proceeds`）
-            why = "2 ラウンド目以降の、行を特定していない major（指したファイルは変えていない）"
         out.append(
             {
                 "decision": f"指摘 {row.get('id')} は {item} に反するが、直さずに残した",
-                "basis": f"{why}（{where['url'] if 'url' in where else '記録のコメントを書けていない'}）",
+                "basis": f"{_parked_reason(row)}（{where['url'] if 'url' in where else '記録のコメントを書けていない'}）",
             }
         )
     return out
