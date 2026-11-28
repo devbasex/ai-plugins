@@ -13,6 +13,7 @@ import errno
 import grp
 import os
 import pwd
+import re
 import stat
 import struct
 import sys
@@ -372,7 +373,8 @@ def _private_group(gid: int) -> bool:
     """`gid` が呼んだ利用者だけの個人グループなら真。
 
     個人グループは、呼んだ利用者の主グループで、利用者と同じ名前で、ほかの利用者を明示のメンバーに持たず、ほかの利用者の
-    主グループでもないグループである（主グループの利用者はメンバーの一覧に載らずにグループの権限を持つ）。
+    主グループでもないグループである（主グループの利用者はメンバーの一覧に載らずにグループの権限を持つ）。メンバーは同じ
+    gid のすべてのレコードから集める（`nss-systemd` は追加したメンバーを同じ gid の後続のレコードとして返すことがある）。
     引けない（名前の無い gid・利用者）なら偽（共有のグループとみなす）。macOS の `staff` のような共有の主グループは名前が違うので偽。
     アカウントとグループの一覧が全件だと分からない環境（`_accounts_listed` が偽）でも偽にする。
     """
@@ -382,39 +384,68 @@ def _private_group(gid: int) -> bool:
     # 引けないことを例外にしないよう一覧から探す（ここへ来るのはグループの書き込みのある親だけなので、一覧を読むのはまれ）
     users = pwd.getpwall()
     names = [u.pw_name for u in users if u.pw_uid == me]
-    if any(u.pw_gid == gid and u.pw_uid != me for u in users):
+    if not names or any(u.pw_gid == gid and u.pw_uid != me for u in users):
         return False
     groups = [g for g in grp.getgrall() if g.gr_gid == gid]
-    return bool(names and groups) and groups[0].gr_name == names[0] and set(groups[0].gr_mem) <= {names[0]}
+    members = {m for g in groups for m in g.gr_mem}
+    return bool(groups) and all(g.gr_name == names[0] for g in groups) and members <= {names[0]}
 
 
 # 一覧（`getpwall`・`getgrall`）がすべてのアカウントとグループを返す、名前サービスの参照元（glibc の nsswitch）
 _LISTED_SOURCES = frozenset({"files", "systemd"})
+# 参照元の間の条件（`[NOTFOUND=return]` など）のうち、後の参照元へ進むもの。`return` は後の参照元を読まずに終える
+_LISTED_ACTIONS = frozenset({"continue", "merge"})
 _NSSWITCH = Path("/etc/nsswitch.conf")
+# 補助グループの所属（`initgroups`）は、行が無ければ `group` の参照元を使う
+_ACCOUNT_DATABASES = ("passwd", "group")
+_NSS_CONDITION = re.compile(r"\[([^\]]*)\]")
+_NSS_ITEM = re.compile(r"!?[A-Za-z]+=([A-Za-z]+)")
 
 
 def _accounts_listed() -> bool:
-    """`pwd.getpwall()`・`grp.getgrall()` がすべてのアカウントとグループを返すと分かるか。
+    """`pwd.getpwall()`・`grp.getgrall()` がすべてのアカウントとグループと、その所属を返すと分かるか。
 
     SSSD・LDAP・NIS などは、個別には引けても一覧に出さないことがある（SSSD の既定は一覧の取得を無効にする）。一覧に
-    出ないアカウントが同じ gid を主グループに持つと、個人グループと見誤って書き込みを許すので、参照元が `files` と
-    `systemd` だけのときに限って真にする。設定ファイルが無い Linux は glibc の既定の `files` とみなす。macOS は
-    Directory Services から引くので偽。読めない・行が無いときも偽（共有のグループとみなす側へ倒す）。
+    出ないアカウントが同じ gid を主グループや補助グループに持つと、個人グループと見誤って書き込みを許す。そのため
+    `/etc/nsswitch.conf` の `passwd`・`group`・`initgroups`（無ければ `group` と同じ）の参照元が `files` と `systemd`
+    だけで、参照元の間の条件が後の参照元へ進むもの（`continue`・`merge`）だけのときに限って真にする。
+    設定ファイルが無い・読めない・行が無い・形が読めないときと macOS（Directory Services から引く）は偽にする。
+    glibc の既定の参照元はビルドによって違い（`compat` もある）、設定が無いと実際の参照元を確かめられないためである。
     """
     if sys.platform == "darwin":
         return False
     try:
         text = _NSSWITCH.read_text(encoding="utf-8", errors="replace")
-    except FileNotFoundError:  # noqa: NDF401 ファイル: 設定の無い Linux は glibc の既定の files だけを引く
-        return True
     except OSError:  # noqa: NDF401 ファイル: 参照元が分からなければ一覧を全件とみなさない（共有のグループとみなす側へ倒す）
         return False
-    sources: dict[str, list[str]] = {}
+    lines: dict[str, str] = {}
     for line in text.splitlines():
         name, sep, rest = line.partition("#")[0].partition(":")
-        if sep and name.strip() in ("passwd", "group"):
-            sources[name.strip()] = [word for word in rest.split() if not word.startswith("[")]
-    return all(db in sources and sources[db] and set(sources[db]) <= _LISTED_SOURCES for db in ("passwd", "group"))
+        if sep:
+            lines[name.strip()] = rest
+    if not all(db in lines for db in _ACCOUNT_DATABASES):
+        return False
+    return all(_listed_sources(lines[db]) for db in (*_ACCOUNT_DATABASES, "initgroups") if db in lines)
+
+
+def _listed_sources(spec: str) -> bool:
+    """nsswitch の 1 行の参照元の並びが、一覧で全件を返す参照元と、後の参照元へ進む条件だけでできているか。
+
+    角括弧の中は条件で、`[SUCCESS = merge]` のように等号の前後に空白があっても同じに読む。
+    """
+    conditions = _NSS_CONDITION.findall(spec)
+    sources = _NSS_CONDITION.sub(" ", spec).split()
+    if not sources or "[" in "".join(sources) or "]" in "".join(sources):
+        return False
+    for condition in conditions:
+        items = re.sub(r"\s*=\s*", "=", condition).split()
+        if not items:
+            return False
+        for item in items:
+            matched = _NSS_ITEM.fullmatch(item)
+            if matched is None or matched.group(1).lower() not in _LISTED_ACTIONS:
+                return False
+    return set(sources) <= _LISTED_SOURCES
 
 
 # Linux の POSIX ACL の拡張属性（`system.posix_acl_access`）の項目の種類と、書き込みの権限（<linux/posix_acl.h>）

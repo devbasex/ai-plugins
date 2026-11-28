@@ -707,7 +707,17 @@ def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_pa
         ("passwd: files sss\ngroup: files sss\n", False),
         ("passwd: files\ngroup: files ldap  # 既定\n", False),
         ("passwd: files\n", False),
-        (None, True),
+        # PR 4781 の r3-3: 設定が無いと実際の参照元（glibc のビルドで compat などに変わる）を確かめられない
+        (None, False),
+        ("passwd: compat\ngroup: compat\n", False),
+        # PR 4781 の r3-2: 補助グループの所属は initgroups の参照元を優先する
+        ("passwd: files\ngroup: files\ninitgroups: files sss\n", False),
+        ("passwd: files\ngroup: files\ninitgroups: files systemd\n", True),
+        # PR 4781 の r3-4: 条件の等号の前後の空白は同じに読み、後の参照元を読まずに終える条件は拒む
+        ("passwd: files [SUCCESS = merge] systemd\ngroup: files [ SUCCESS=merge ] systemd\n", True),
+        ("passwd: files [NOTFOUND=return] systemd\ngroup: files\n", False),
+        ("passwd: files [NOTFOUND = return] systemd\ngroup: files\n", False),
+        ("passwd: files [SUCCESS=merge systemd\ngroup: files\n", False),
     ],
 )
 def test_accounts_listed_only_for_sources_that_list_every_account(tmp_path, monkeypatch, text, listed):
@@ -718,6 +728,19 @@ def test_accounts_listed_only_for_sources_that_list_every_account(tmp_path, monk
     monkeypatch.setattr(worker_paths_open, "_NSSWITCH", conf)
     monkeypatch.setattr(worker_paths_open.sys, "platform", "linux")
     assert worker_paths_open._accounts_listed() is listed
+
+
+@pytest.mark.parametrize(("later_members", "private"), [([], True), (["me"], True), (["other"], False)])
+def test_private_group_reads_the_members_of_every_record_of_the_gid(monkeypatch, later_members, private):
+    # PR 4781 の r3-1: nss-systemd は追加したメンバーを同じ gid の後続のレコードとして返すことがある
+    from types import SimpleNamespace
+
+    gid = os.getegid()
+    monkeypatch.setattr(worker_paths_open, "_accounts_listed", lambda: True)
+    monkeypatch.setattr(worker_paths_open.pwd, "getpwall", lambda: [SimpleNamespace(pw_name="me", pw_uid=os.geteuid(), pw_gid=gid)])
+    records = [SimpleNamespace(gr_name="me", gr_gid=gid, gr_mem=[]), SimpleNamespace(gr_name="me", gr_gid=gid, gr_mem=later_members)]
+    monkeypatch.setattr(worker_paths_open.grp, "getgrall", lambda: records)
+    assert worker_paths_open._private_group(gid) is private
 
 
 @pytest.mark.parametrize("remade", [False, True])
