@@ -56,26 +56,37 @@ def no_observe(q: Question, *, material: bool = True) -> Target:
     return Target()
 
 
-def shared_hub(cwd: Path, hub: Optional[Callable[[], GitHub]] = None) -> Callable[[], GitHub]:
-    """初めに使うときに GitHub を 1 つだけ作り、以後は同じものを返す口。`hub` があればそれで、無ければ `cwd` のリポジトリで作る。
+class SharedHub:
+    """リポジトリごとの GitHub を初めに使うときに 1 つだけ作り、以後は同じものを返す口。
 
     今の対象を読む口と証跡を書く口が同じ口を共有すると、設定の読み取り（`branch_file`）が同じ要求で読んだ token の利用者の
-    login を証跡の書き込みが使い、login の読み取りを増やさない。
+    login を証跡の書き込みが使い、login の読み取りを増やさない。`repo`（`<所有者>/<リポジトリ>`。大文字小文字は区別しない）を
+    渡せば `cwd` のリモートを解決せずにそのリポジトリの GitHub を返し、省けば作業場所のリポジトリの GitHub を返す。
+    `factory` があれば、作業場所の GitHub はそれで作り、接続も別のリポジトリと共有する。
     """
-    made: list[GitHub] = []
 
-    def get() -> GitHub:
-        if not made:
-            made.append(hub() if hub is not None else GitHub(Git(cwd).remote_repo(), client()))
-        return made[0]
+    def __init__(self, cwd: Path, factory: Optional[Callable[[], GitHub]] = None) -> None:
+        self._cwd, self._factory = cwd, factory
+        self._default: Optional[GitHub] = None
+        self._made: list[GitHub] = []
 
-    return get
+    def __call__(self, repo: Optional[str] = None) -> GitHub:
+        if repo is None:
+            if self._default is None:
+                self._default = self._factory() if self._factory is not None else self(Git(self._cwd).remote_repo())
+            return self._default
+        base = self() if self._factory is not None else None
+        for held in self._made if base is None else [base, *self._made]:
+            if same_repo(held.repo, repo):
+                return held
+        shared = base if base is not None else next(iter(self._made), None)
+        self._made.append(GitHub(repo, shared.api if shared is not None else client()))
+        return self._made[-1]
 
 
-def _hub_of(get_hub: Callable[[], GitHub], repo: Optional[str]) -> GitHub:
-    """`repo` の GitHub。指定が無いか作業場所のリポジトリなら共有の口をそのまま返し、別のリポジトリなら同じ接続で作る。"""
-    hub = get_hub()
-    return hub if repo is None or same_repo(hub.repo, repo) else GitHub(repo, hub.api)
+def shared_hub(cwd: Path, hub: Optional[Callable[[], GitHub]] = None) -> SharedHub:
+    """`hub` が `SharedHub` ならそのまま返し、ほかは作業場所の GitHub を `hub`（無ければ `cwd` のリポジトリ）で作る口を返す。"""
+    return hub if isinstance(hub, SharedHub) else SharedHub(cwd, hub)
 
 
 def github_observe(cwd: Path, root: Path, hub: Optional[Callable[[], GitHub]] = None) -> Observe:
@@ -96,7 +107,7 @@ def github_observe(cwd: Path, root: Path, hub: Optional[Callable[[], GitHub]] = 
         pull = found = None
         if q.pr is not None:
             try:
-                hub = _hub_of(get_hub, q.pr_repo)
+                hub = get_hub(q.pr_repo)
                 pull = hub.pull(q.pr)
                 # head だけを読むときは、マージ先の設定を読まない
                 found = hub.branch_file(pull.base_ref, production_merge.PROJECT_FILE) if material else None
@@ -109,14 +120,15 @@ def github_observe(cwd: Path, root: Path, hub: Optional[Callable[[], GitHub]] = 
             if pull is None or q.gate != DESIGN_GATE:
                 return seen
             # マージ先は同じ 1 回の取得で分かる（承認の記録と比べるのに使う。#3702）
-            return replace(seen, repo=_hub_of(get_hub, q.pr_repo).repo, pr=pull.number, base=pull.base_ref)
+            # リポジトリ名の表記はレビューの記録にそろえる（承認の記録とは文字で照らす）
+            return replace(seen, repo=q.pr_repo or get_hub().repo, pr=pull.number, base=pull.base_ref)
         path = material_path(root, replace(q, target=Target(seen.head)))
         seen = replace(seen, material=material_sha256(path) if path.exists() else None)
         if pull is None or found is None:
             return seen
         verdict = production_merge.judge_project_text(found.text, pull.base_ref, source_repo=found.repo, repo=hub.repo)
         production = production_merge.reaches_production(verdict)
-        return replace(seen, repo=hub.repo, pr=pull.number, base=pull.base_ref, production=production)
+        return replace(seen, repo=q.pr_repo or hub.repo, pr=pull.number, base=pull.base_ref, production=production)
 
     return observe
 
@@ -138,7 +150,7 @@ def github_post(cwd: Path, hub: Optional[Callable[[], GitHub]] = None) -> Post:
     get_hub = shared_hub(cwd, hub)
 
     def post(row: merge_approval.MergeRow) -> bool:
-        made = _hub_of(get_hub, row.target.repo)
+        made = get_hub(row.target.repo)
         try:
             return merge_approval.write_merge_row(made, row, made.viewer())
         except merge_approval.TrailError as exc:

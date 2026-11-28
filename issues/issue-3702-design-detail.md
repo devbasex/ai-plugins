@@ -402,6 +402,17 @@ contracts/
   - 工程から組むプランでは、`--findings {state_dir}/findings.json` が入る。`{state_dir}` は差し込みではなく、プランの実行器が保存先に置き換える
   - 単発のプランでは、`findings` を省略した場合は指摘ファイルを渡さない。指定した場合は、その引数をレビューの起動に追加する
 - 既定のレビューの起動は、`core/route.review_command` で `design-pr-review` も `--purpose design` にする（設計書のセクションごとの詳細レビューを当てる）
+- `design-pr-review` の既定のレビューの起動は、ブランチの PR の URL を `gh pr view` で 1 回読む。URL が示すリポジトリと番号を、cross-review の `--repo` と `--pr` に渡す
+  - PR を作るステップ（`gh pr create`）は `--repo` を渡さないので、PR のリポジトリは `gh` が決める。検索も同じ決め方にして、作った PR を読む。番号だけを渡すと、cross-review は設定のリモートのリポジトリで同じ番号の PR を読むことがある
+  - プランを組むときの git の起動と、`gh` の起動の回数は増えない。`--repo` を渡すので、cross-review の中で手元の `git remote get-url` が 1 回増える（下の `--follow-base` の取得元の確かめ）
+  - `gh` が決めたリポジトリと設定のリモートの取得元が違う場合は、`--follow-base` の取得元の確かめが `precondition` で止める。別の PR はレビューしない
+  - 次の案は採らなかった
+
+| 案 | 採らなかった理由 |
+| --- | --- |
+| プランを組むときに設定のリモートからリポジトリを決め、そのリポジトリで PR を探す | `gh` の既定のリポジトリが設定のリモートと違うと、作った PR が見つからないか、同じ名前のブランチの別の PR をレビューする。プランを組むたびに git の起動も 1 回増える |
+| `--repo` を渡さず、番号だけを渡す | cross-review の中の `git remote get-url` は増えないが、`gh` が読んだ PR と違うリポジトリの同じ番号の PR をレビューすることがある |
+| PR を作るステップが `--repo` で設定のリモートを指定する | このステップはほかのテンプレートも使う。後に続く確かめや CI の待ちも `gh` の決めたリポジトリを読むので、すべて変えることになり、この単位の範囲を越える |
 - `reviewed_repo`・`reviewed_pr`・`reviewed_head` は、`invoke.template_values` が入力の `reviewed` の `repo`・`pr`・`head` から入れる。作業場所の既定のリモートがレビューしたリポジトリと違っても、同じ PR の CI を待つためである。文脈の `design_pr` は使わない
 - 設定で差し替えたレビューの起動（`workflow.launch.review`）も、同じステップで打つ。後ろに `--follow-base` と、差し込み `findings` の引数を足す。`findings` が空なら、指摘を渡す引数は足さない
   - 差し替えた起動の契約は「結果の `outputs.reviewed` を返す」である。返さない起動は、`design-pr-review` のステップが止まる

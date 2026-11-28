@@ -375,11 +375,10 @@ def test_design_pr_review_plan_follows_the_base_and_hands_the_change_request(pla
 
 def test_design_pr_review_launches_the_default_review_with_the_design_purpose(planned, tmp_path):
     strategy_fixture.write(planned, "web-develop", PROJECT_WITHOUT_REVIEW)
-    subprocess.run(["git", "remote", "add", "origin", "https://github.com/o/r.git"], cwd=planned, check=True)
     review = _rendered(_review_run(planned, "design-pr-review", "design-pr-review"), planned, tmp_path)["review"]["run"]
     assert review[review.index("--purpose") + 1] == "design"
-    # PR の検索と cross-review に、設定のリモートのリポジトリを渡す
-    assert review[2:5] == [route.REVIEW_WITH_REPO_PR, BRANCH, "o/r"]
+    # 作った PR の URL から、リポジトリと番号を組で cross-review に渡す
+    assert review[2:4] == [route.REVIEW_WITH_PR_URL, BRANCH]
     assert review[-3:] == ["--follow-base", "--findings", "{state_dir}/findings.json"]
 
 
