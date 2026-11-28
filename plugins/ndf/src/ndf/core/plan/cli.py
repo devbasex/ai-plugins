@@ -103,11 +103,6 @@ def _stages(a: argparse.Namespace, cwd: Path) -> list[list[queue_run.Entry]]:
         raise model.PlanError(f"--from のプランがキューに無い: {', '.join(unknown)}")
     if len(set(names)) != len(names):
         raise model.PlanError("キューに同じ名前のプランが 2 本ある")
-    # 停止の回数を消す前に確かめる（改名・削除したステップを前の next の --from から受けても、回数を消さずに断る。#2468）
-    plans = {e.plan.name: e.plan for stage in stages for e in stage}
-    stale = sorted(f"{n}={s}" for n, s in starts.items() if not queue_run.valid_start(plans[n], s))
-    if stale:
-        raise model.PlanError(f"--from の開始点が今のプランに無い（現在の開始ステップを指定する）: {', '.join(stale)}")
     return [[queue_run.Entry(e.path, e.plan, starts.get(e.plan.name)) for e in stage] for stage in stages]
 
 
@@ -129,7 +124,10 @@ def _cmd_queue(a: argparse.Namespace) -> int:
         return result.emit(result.stopped(TOOL, "invalid", "--retry は --resume と一緒に渡す"))
     if set(retry) - names:
         return result.emit(result.stopped(TOOL, "invalid", f"--retry のプランがキューに無い: {', '.join(sorted(set(retry) - names))}"))
-    outcomes = queue_run.run(stages, qdir, stable, queue_run.QueueOptions(a.resume, a.fresh, a.max, retry))
+    try:
+        outcomes = queue_run.run(stages, qdir, stable, queue_run.QueueOptions(a.resume, a.fresh, a.max, retry))
+    except durable.StoreStopped as exc:
+        return result.emit(exc.stopped(TOOL, kind="path"))
     return result.emit(queue_run.queue_result(TOOL, outcomes, stages, qdir, a.max))
 
 

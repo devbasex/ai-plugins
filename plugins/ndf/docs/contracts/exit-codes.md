@@ -50,7 +50,7 @@
 | `precondition` | 前提が無い（設定・認証・対象のファイル） | configuration | 3（precondition） | human | — | — |
 | `push_rejected` | push 前の検査（pre-push の hook）が push を断った | validation | 1（failed） | step | — | — |
 | `refused` | 不変条件で操作を断った | validation | 1（failed） | human | — | — |
-| `repeated_stop` | 同じステップでの停止回数が上限に達したため、プランの再開を保留した。原因を直したら、結果の `next` に `--retry <プラン名>` を追加する。停止ステップを改名・削除した場合は、`--from` に現在の開始ステップを指定してから実行する。すぐに直せない場合は、課題に記録する | runtime | 1（failed） | human | — | — |
+| `repeated_stop` | 同じステップでの停止回数が上限に達したため、プランの再開を保留した。原因を直したら、結果の `next` に `--retry <プラン名>` を追加する。停止したステップを改名・削除した場合は、対象プランの開始点を `--from <プラン名>=<現在の開始ステップ>` で指定してから実行する。すぐに直せない場合は、課題に記録する | runtime | 1（failed） | human | — | — |
 | `restore_unsupported` | PostgreSQL の URL でステートマシンの DB の戻しを求めた。バックアップと戻しは DB の運用で行う | configuration | 3（precondition） | human | — | — |
 | `samples_mismatch` | 見本が本物の公開の記述と食い違う（相手の API の形が変わったか、見本が古い） | validation | 1（failed） | step | — | — |
 | `spin` | 中継のラッパーが再起動ループの検出（起動から間もないセグメントの続き）に当たり、次のセグメントを起動せずに止まった | runtime | 1（failed） | human | — | — |

@@ -24,13 +24,16 @@ from typing import Any, Optional
 
 from ndf.adapters import run_log
 from ndf.cli import CHILD_ENCODING, ndf_command
-from ndf.contracts import limits, result, routing
+from ndf.contracts import limits, result
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
-from ndf.core.plan import files, model, queue_decide, runner, steps, wait_decide
+from ndf.core import durable_locks
+from ndf.core.plan import assemble_decide, files, model, queue_decide, runner, steps, wait_decide
 
 QUEUE_SUFFIX = ".queue"
 QUEUE_FILE = "queue.json"
 QUEUE_PRS = "queue_prs"
+# 同じキューを流すプロセスを 1 本に限るロック（停止の回数の確認から結果の記録までを直列にする。#2468）
+QUEUE_LOCK = "queue.lock"
 SAME_STEP_STOPS = "plan.queue.same-step-stops"
 
 
@@ -98,12 +101,24 @@ def _repeat_refusal(entry: Entry, row: Optional[dict[str, Any]], limit: int) -> 
     detail = (
         f"同じステップ（{step}）での停止回数が上限（{limit} 回）に達したため、プランの再開を保留した。"
         f"原因を直したら、結果の `next` に `--retry {name}` を追加する。"
-        f"停止ステップを改名・削除した場合は、`--from {name}=<ステップ>` に現在の開始ステップを指定してから実行する。"
+        f"停止したステップを改名・削除した場合は、対象プランの開始点を `--from {name}=<現在の開始ステップ>` で指定してから実行する。"
         "すぐに直せない場合は、課題に記録する"
     )
     if step not in entry.plan.order:
         detail += f"。停止したステップ {step} は今のプランに無い"
     return queue_decide.Outcome(name, STOPPED, "repeated_stop", detail, step=step)
+
+
+def _stale_start(entry: Entry) -> Optional[queue_decide.Outcome]:
+    """`--from` の開始点が今のプランに無い（改名・削除したステップ）プランは、起動せずに invalid の結果にする（記録は変えない）。"""
+    if entry.start is None or assemble_decide.valid_start(entry.plan.order, entry.start):
+        return None
+    name = entry.plan.name
+    detail = (
+        f"開始点 {entry.start} は今のプラン {name} に無いため、このプランを起動しなかった（停止回数と前の結果はそのまま）。"
+        f"対象プランの開始点を `--from {name}=<現在の開始ステップ>` で指定してから実行する"
+    )
+    return queue_decide.Outcome(name, STOPPED, "invalid", detail)
 
 
 def _from_record(name: str, row: dict[str, Any]) -> queue_decide.Outcome:
@@ -190,6 +205,7 @@ class _QueueExecution:
         self.qdir = qdir
         self.cwd = cwd
         self.options = options
+        self.stale = {e.plan.name: o for stage in stages for e in stage if (o := _stale_start(e)) is not None}
         self._clear(options)
         self.recorded = _recorded(qdir) if options.resume else {}
         self.order = [e.plan.name for stage in stages for e in stage]
@@ -199,11 +215,12 @@ class _QueueExecution:
     def _clear(self, options: QueueOptions) -> None:
         """子を起動する前に、停止の回数を消して保存する。`--resume` なしは全部、`--resume` と `--retry` は指定したプランだけ、
         `--resume` だけは消さない。消した回数は保存するので、前段が承認ゲートで待って今回起動しなかったプランも、次の再開で流れる。
+        開始点が今のプランに無いプランは起動しないので、`--retry` でも回数を消さない。
         """
         if not options.resume:
             _clear_stops(self.qdir, list(_recorded(self.qdir)))
         elif options.retry:
-            _clear_stops(self.qdir, options.retry)
+            _clear_stops(self.qdir, [n for n in options.retry if n not in self.stale])
 
     def run(self, stages: list[list[Entry]]) -> list[queue_decide.Outcome]:
         for stage in stages:
@@ -224,14 +241,16 @@ class _QueueExecution:
         self.prior += current
 
     def _refuse_repeats(self, stage: list[Entry]) -> list[queue_decide.Outcome]:
-        """同じステップで上限の回数止まったプランと、それを（間接にも）前提にするプランを、組を分ける前に起動しない結果として確定する。
+        """起動しないプランを、組を分ける前に結果として確定する。開始点が今のプランに無いプラン・同じステップで上限の回数止まった
+        プランと、それを（間接にも）前提にするプランである。
 
         組は起動するプランの触るファイルの重なりだけで分ける（起動しないプランと重なるだけのプランを待たせない）。
+        `--resume` で前の完了の結果を使うプランは前提へ広げない（完了の記録と PR の番号を残す）。開始点が無効なプランの記録は変えない。
         """
         limit = int(limits.value(SAME_STEP_STOPS, "same_cause"))
         found: dict[str, queue_decide.Outcome] = {}
         for entry in stage:
-            refused = _repeat_refusal(entry, self.recorded.get(entry.plan.name), limit)
+            refused = self.stale.get(entry.plan.name) or _repeat_refusal(entry, self.recorded.get(entry.plan.name), limit)
             if refused is not None:
                 found[refused.name] = refused
         grew = bool(found)
@@ -239,14 +258,15 @@ class _QueueExecution:
             grew = False
             for entry in stage:
                 held = [d for d in entry.plan.needs if d in found]
-                if entry.plan.name in found or not held:
+                if entry.plan.name in found or not held or _finished(self.recorded, entry):
                     continue
                 reason = queue_decide.blocked_reason(entry.plan.name, held, self.order, {d: found[d].status for d in held})
                 found[entry.plan.name] = queue_decide.Outcome(entry.plan.name, STOPPED, "precondition", str(reason))
                 grew = True
         out = [found[e.plan.name] for e in stage if e.plan.name in found]
         for o in out:
-            _record(self.qdir, o)
+            if o.name not in self.stale:
+                _record(self.qdir, o)
             self.done[o.name] = o
         return out
 
@@ -279,7 +299,7 @@ class _QueueExecution:
 
     def _start(self, entry: Entry, sets: dict[str, str]) -> subprocess.Popen:
         return subprocess.Popen(
-            _child_args(entry, sets, self.options.fresh or entry.plan.name in self.renew),
+            _child_args(entry, sets, self.options.fresh),
             cwd=self.cwd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -314,9 +334,14 @@ class _QueueExecution:
 def run(stages: list[list[Entry]], qdir: Path, cwd: Path, options: QueueOptions) -> list[queue_decide.Outcome]:
     """ステップごとに流し、すべてのプランの結果をキューの並びで返す。流さなかったプランは status が None。
 
-    `options.fresh` は子の `ndf plan next` へ `--fresh` を渡す（#1592）。
+    `options.fresh` は子の `ndf plan next` へ `--fresh` を渡す（#1592）。同じキューの保存先のロックを待たずに取り、取れなければ
+    `durable_locks.StoreInUse`（何も変えていない）。同じキューの再開が重なって、停止の回数の上限を越えて子を起動しない（#2468）。
     """
-    return _QueueExecution(stages, qdir, cwd, options).run(stages)
+    lock = qdir / QUEUE_LOCK
+    with durable_locks.file_run_lock(lock, wait=False) as held:
+        if held is None:
+            raise durable_locks.StoreInUse(f"同じキュー {qdir} を別のプロセスが流している。終わってから打ち直す", (lock,))
+        return _QueueExecution(stages, qdir, cwd, options).run(stages)
 
 
 def _finished(recorded: dict[str, dict[str, Any]], entry: Entry) -> bool:
@@ -392,16 +417,11 @@ def again_args(
         args += ["--then", *(str(e.path) for e in stage)]
     for e in (e for stage in stages for e in stage):
         start = starts[e.plan.name] if e.plan.name in starts else e.start
-        if start is not None and valid_start(e.plan, start):
+        if start is not None and assemble_decide.valid_start(e.plan.order, start):
             args += ["--from", f"{e.plan.name}={start}"]
     if max_parallel is not None:
         args += ["--max", str(max_parallel)]
     return [*args, "--queue-dir", str(qdir)]
-
-
-def valid_start(plan: model.Plan, start: str) -> bool:
-    """開始点が今のプランに有効か（ステップか、プランのルートの `retry`・`end`・`stop`）。改名・削除したステップは無効。"""
-    return start in plan.order or start in routing.PLAN_TARGETS
 
 
 def move_to_stable(cwd: Path) -> Path:

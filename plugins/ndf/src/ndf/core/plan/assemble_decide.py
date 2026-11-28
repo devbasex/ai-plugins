@@ -17,6 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import PurePath
 from typing import Any, NamedTuple, Optional
 
+from ndf.contracts import routing
 from ndf.core.plan.model import IN_REPO
 
 # 状態の保存先を渡さないときの、プランのファイルの隣の保存先の接尾辞
@@ -81,6 +82,14 @@ def _same_plan(record: Mapping[str, Any], plan: RunPlan) -> bool:
 
 def _never_taken(_key: str) -> bool:
     return False
+
+
+def valid_start(order: Sequence[str], start: str) -> bool:
+    """開始点 `start` がプランに有効か（ステップの並び `order` にあるか、プランのルートの `retry`・`end`・`stop`）。
+
+    `ndf plan next` と `ndf plan queue` の両方がこの規則で開始点を受ける。改名・削除したステップは無効。
+    """
+    return start in order or start in routing.PLAN_TARGETS
 
 
 def choose_run(

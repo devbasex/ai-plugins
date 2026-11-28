@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from ndf.cli import ndf_command
+from ndf.core import durable_locks
 from ndf.core.plan import model, queue_run
 
 
@@ -444,3 +445,41 @@ def test_queue_result_items_carry_the_stopped_step_of_a_refused_plan(tmp_path, c
     outs = queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
     result = json.loads(json.dumps(queue_run.queue_result("plan", outs, [[a]], qdir)))
     assert result["items"][0]["step"] == "s"
+
+
+def test_run_refuses_while_another_process_runs_the_same_queue(tmp_path, children):
+    """同じキューの再開が重なっても、2 本目は子を起動せずに断る（停止の回数の上限を越えて流さない）。"""
+    qdir = tmp_path / "q"
+    fake = children({"a": _ok()})
+    a = _entry(tmp_path, "a", touches=["a.py"])
+    with durable_locks.file_run_lock(qdir / queue_run.QUEUE_LOCK, wait=False) as held:
+        assert held is not None
+        with pytest.raises(durable_locks.StoreInUse):
+            queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    assert fake.log == []
+
+
+def test_run_keeps_a_finished_plan_needing_a_refused_plan(tmp_path, children):
+    """拒んだプランを前提にしても、前の回で完了したプランは完了の記録と PR の番号を残す。"""
+    qdir = tmp_path / "q"
+    _write_rows(qdir, {"a": _stop_rows("s", 2), "d": {"status": "ok", "kind": None, "prs": [7], "release": False}})
+    fake = children({})
+    a = _entry(tmp_path, "a", touches=["a.py"])
+    d = _entry(tmp_path, "d", touches=["d.py"], needs=["a"])
+    outs = queue_run.run([[a, d]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    assert fake.log == []
+    assert (outs[1].status, outs[1].prs) == ("ok", (7,))
+    assert _queue_rows(qdir)["d"]["prs"] == [7]
+
+
+def test_run_skips_only_the_plan_with_a_stale_start(tmp_path, children):
+    """改名・削除したステップを --from に受けたプランだけを起動せず、回数を消さない。同じステップの独立したプランは流す。"""
+    qdir = tmp_path / "q"
+    _write_rows(qdir, {"a": _stop_rows("gone", 2)})
+    fake = children({"b": _ok()})
+    a = _entry(tmp_path, "a", start="gone", touches=["a.py"])
+    b = _entry(tmp_path, "b", touches=["b.py"])
+    outs = queue_run.run([[a, b]], qdir, tmp_path, queue_run.QueueOptions(resume=True, retry=("a",)))
+    assert [n for kind, n in fake.log if kind == "start"] == ["b"]
+    assert [(o.name, o.status, o.kind) for o in outs] == [("a", "stopped", "invalid"), ("b", "ok", None)]
+    assert _queue_rows(qdir)["a"]["stop"] == {"step": "gone", "count": 2}

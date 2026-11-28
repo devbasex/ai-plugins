@@ -357,13 +357,14 @@ def prepare(
     中）に置き、Docker のデーモンがホストにある環境（DooD）でも compose の bind mount から見える（#2933）
     `options.fresh` は前の回に戻らず、耐久の記録の保存先に無い番号の回を選ぶ（#1592）。打ち直しの引数（`again`）には入れず、
     承認の回答はその回へ届く。`options.rerun_stopped` は、続ける回が停止して終わっていれば次の番号の回を選ぶ（判断は
-    呼び手が持つ状態の保存先のロックの中で行う。承認ゲートで待つ回・進行中の回・完了した回は続ける。#2468）
+    呼び手が持つ状態の保存先のロックの中で行う。承認ゲートで待つ回・進行中の回・完了した回は続ける。#2468）。
+    開始点が無ければ、止まったステップから流す（先頭から流し直さない）
     """
     opts = options if options is not None else RunOptions()
     sets = dict(opts.sets)
     plan = model.load(plan_path)
     digest = assemble_decide.run_digest(plan.digest(), sets)
-    if start is not None and start not in plan.order and start not in routing.PLAN_TARGETS:
+    if start is not None and not assemble_decide.valid_start(plan.order, start):
         raise model.PlanError(f"{plan.name} に {start} は無い")
     sdir = resolve_state_dir(plan_path, state_dir, plan, cwd)
     head = _head(plan)
@@ -371,7 +372,10 @@ def prepare(
     finished = record is not None and _finished(root, record["key"])
     run_plan = assemble_decide.RunPlan(plan.name, digest, start)
     choice = assemble_decide.choose_run(record, run_plan, head, finished, fresh=opts.fresh, taken=lambda key: _recorded_key(root, key))
-    if opts.rerun_stopped and not opts.fresh and _ended_stopped(root, sdir, record, choice.key):
+    stopped_at = _ended_round_step(sdir, record, choice.key) if opts.rerun_stopped and not opts.fresh else None
+    if stopped_at is not None:
+        start = start if start is not None or stopped_at not in plan.order else stopped_at
+        run_plan = assemble_decide.RunPlan(plan.name, digest, start)
         choice = assemble_decide.choose_run(record, run_plan, head, finished, fresh=True, taken=lambda key: _recorded_key(root, key))
     abs_plan = (cwd / plan_path) if not plan_path.is_absolute() else plan_path
     values = _merge_values(_base_values(plan, sdir, abs_plan, root.parent / WORK_DIR), sets)
@@ -382,12 +386,22 @@ def prepare(
 # --- 実行の回 -----------------------------------------------------------------------------
 
 
-def _ended_stopped(root: Path, state_dir: Path, record: Optional[Mapping[str, Any]], key: str) -> bool:
-    """選んだ回 `key` が前の回そのもので、終わって退避され、保存した結果が停止か（承認ゲートで待つ回・進行中の回は偽）。"""
-    if record is None or record["key"] != key or not _finished(root, key):
-        return False
+def _ended_round_step(state_dir: Path, record: Optional[Mapping[str, Any]], key: str) -> Optional[str]:
+    """選んだ回 `key` が前の回そのもので、停止して終わっていれば、止まったステップ（分からなければ空の文字列）。ほかは None。
+
+    終わったかは、回が終わったときに状態の保存先へ書く結果のバックアップで見る（SQLite の退避先 retired/ は PostgreSQL では
+    使われないため見ない）。承認ゲートで待つ回・進行中の回はバックアップが無いので None。
+    """
+    if record is None or record["key"] != key:
+        return None
     stored = stored_result(state_dir, durable.run_name(key))
-    return stored is not None and stored.get("status") == STOPPED
+    if stored is None or stored.get("status") != STOPPED:
+        return None
+    items = stored.get("items")
+    found = (
+        next((i.get("step") for i in items if isinstance(i, dict) and i.get("kind") == "plan"), None) if isinstance(items, list) else None
+    )
+    return str(found) if found else ""
 
 
 def _finished(root: Path, key: str) -> bool:
