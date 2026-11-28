@@ -66,6 +66,10 @@
         },
         "--fresh": {
           "type": "boolean"
+        },
+        "--rerun-stopped": {
+          "type": "boolean",
+          "description": "続ける回が停止して終わっていれば、保存した停止の結果を返さずに、同じ開始点から新しい回で流す（ndf plan queue が子へ渡す）"
         }
       },
       "required": [
@@ -127,7 +131,7 @@
           "items": {
             "type": "string"
           },
-          "description": "停止回数をリセットして再実行するプランの `name` を指定する。`--resume` と併用し、複数のプランを指定するときは `--retry` を繰り返す"
+          "description": "停止したプランの `name` を指定すると、停止回数をリセットして再実行する。`--resume` と併用し、複数指定するときは `--retry` を繰り返す"
         },
         "--max": {
           "type": "integer",

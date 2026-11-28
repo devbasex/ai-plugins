@@ -208,8 +208,8 @@ def test_run_fills_queue_prs_from_the_prior_stage(tmp_path, children):
     b = _entry(tmp_path, "b", touches=["b.py"], steps=[{"id": "s", "run": ["echo", "{queue_prs}"]}])
     outs = queue_run.run([[a, r], [b]], tmp_path / "q", tmp_path, queue_run.QueueOptions())
     assert [o.status for o in outs] == ["ok", "ok", "ok"]
-    assert fake.args["b"][-2:] == ["--set", "queue_prs=11 12"]
-    assert fake.args["a"] == ndf_command("plan", "next", str(tmp_path / "a.json"))
+    assert fake.args["b"][-3:] == ["--set", "queue_prs=11 12", "--rerun-stopped"]
+    assert fake.args["a"] == [*ndf_command("plan", "next", str(tmp_path / "a.json")), "--rerun-stopped"]
     assert fake.envs["a"] is None  # 環境は呼び出し元のまま（src を PYTHONPATH へ入れない。#4029）
 
 
@@ -256,7 +256,7 @@ def test_run_with_resume_keeps_finished_plans_and_reruns_the_rest(tmp_path, chil
     assert [(o.name, o.status) for o in outs] == [("a", "ok"), ("b", "ok"), ("c", "ok")]
     assert (outs[0].detail, outs[0].prs) == ("前の回で完了した", (4,))
     assert [n for kind, n in fake.log if kind == "start"] == ["b", "c"]
-    assert fake.args["c"][-2:] == ["--from", "s"]
+    assert fake.args["c"][-3:] == ["--from", "s", "--rerun-stopped"]
 
 
 def test_run_without_resume_ignores_the_record(tmp_path, children):
@@ -354,16 +354,30 @@ def test_run_does_not_count_the_same_child_run_twice(tmp_path, children):
     assert _queue_rows(qdir)["a"]["stop"] == {"step": "s", "count": 1, "run": "r0"}
 
 
-def test_run_with_retry_runs_the_stopped_plan_in_a_new_round(tmp_path, children):
-    """--retry は止まったプランの子へ --fresh を渡し、保存済みの停止を返させずに止まったステップを流す。"""
+def test_run_passes_rerun_stopped_and_not_fresh_to_each_child(tmp_path, children):
+    """子へは常に --rerun-stopped を渡す（停止して終わった回だけを子のロックの中で新しい回にする）。--retry は --fresh を渡さない。"""
     qdir = tmp_path / "q"
-    _write_rows(qdir, {"a": _stop_rows("s", 2), "b": {"status": "ok", "kind": None, "prs": [], "release": False}})
-    fake = children({"a": _ok(), "b": _ok()})
+    _write_rows(qdir, {"a": _stop_rows("s", 2)})
+    fake = children({"a": _ok()})
     a = _entry(tmp_path, "a", start="s", touches=["a.py"])
-    b = _entry(tmp_path, "b", start="s", touches=["b.py"])
-    queue_run.run([[a, b]], qdir, tmp_path, queue_run.QueueOptions(resume=True, retry=("a", "b")))
-    assert fake.args["a"][-1] == "--fresh"
-    assert "--fresh" not in fake.args["b"]
+    queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True, retry=("a",)))
+    assert "--rerun-stopped" in fake.args["a"]
+    assert "--fresh" not in fake.args["a"]
+
+
+def test_retry_survives_a_run_that_did_not_launch_the_plan(tmp_path, children):
+    """前段が承認ゲートで待って --retry のプランを起動しなかった回の後も、次の --resume で再指定なしに流す。"""
+    qdir = tmp_path / "q"
+    _write_rows(qdir, {"b": _stop_rows("s", 2)})
+    a = _entry(tmp_path, "a", touches=["a.py"])
+    b = _entry(tmp_path, "b", touches=["b.py"])
+    fake = children({"a": {"status": "gate", "summary": "待つ", "items": []}, "b": _ok()})
+    queue_run.run([[a], [b]], qdir, tmp_path, queue_run.QueueOptions(resume=True, retry=("b",)))
+    assert [n for kind, n in fake.log if kind == "start"] == ["a"]
+    fake = children({"a": _ok(), "b": _ok()})
+    outs = queue_run.run([[a], [b]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    assert [n for kind, n in fake.log if kind == "start"] == ["a", "b"]
+    assert outs[1].status == "ok"
 
 
 def test_run_groups_launched_plans_without_the_refused_plan(tmp_path, children):
@@ -385,6 +399,20 @@ def test_run_groups_launched_plans_without_the_refused_plan(tmp_path, children):
     ]
 
 
+def test_run_groups_launched_plans_without_plans_needing_the_refused_plan(tmp_path, children):
+    """拒んだプランを前提にして起動しないプラン（d）と触るファイルが重なるだけのプラン（b）も、最初の組で流す。"""
+    qdir = tmp_path / "q"
+    _write_rows(qdir, {"a": _stop_rows("s", 2)})
+    fake = children({"b": _ok(), "c": _ok()})
+    a = _entry(tmp_path, "a", touches=["x.py"])
+    d = _entry(tmp_path, "d", touches=["y.py"], needs=["a"])
+    b = _entry(tmp_path, "b", touches=["y.py"])
+    c = _entry(tmp_path, "c", touches=["z.py"])
+    outs = queue_run.run([[a, d, b, c]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    assert fake.log == [("start", "b"), ("start", "c"), ("read", "b"), ("read", "c")]
+    assert [(o.name, o.kind) for o in outs] == [("a", "repeated_stop"), ("d", "precondition"), ("b", None), ("c", None)]
+
+
 def test_queue_result_does_not_resume_from_a_step_missing_in_the_plan(tmp_path, children):
     """止まったステップを改名・削除したプランは、next の --from にそのステップを使わず、開始点の指定し直しを案内する。"""
     qdir = tmp_path / "q"
@@ -393,6 +421,17 @@ def test_queue_result_does_not_resume_from_a_step_missing_in_the_plan(tmp_path, 
     a = _entry(tmp_path, "a", touches=["a.py"])
     outs = queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
     assert "--from a=<ステップ>" in outs[0].detail
+    result = queue_run.queue_result("plan", outs, [[a]], qdir)
+    assert "a=gone" not in str(result["next"])
+
+
+def test_queue_result_drops_a_start_from_an_earlier_next_missing_in_the_plan(tmp_path, children):
+    """前の next が付けた開始点（gone）を受けても、今のプランに無ければ新しい next に戻さない。"""
+    qdir = tmp_path / "q"
+    _write_rows(qdir, {"a": _stop_rows("gone", 2)})
+    children({})
+    a = _entry(tmp_path, "a", start="gone", touches=["a.py"])
+    outs = queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
     result = queue_run.queue_result("plan", outs, [[a]], qdir)
     assert "a=gone" not in str(result["next"])
 

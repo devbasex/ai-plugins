@@ -75,10 +75,14 @@ POLL = durable.POLL
 
 @dataclass(frozen=True)
 class RunOptions:
-    """`prepare` の選択肢。`sets` は呼び手が足す差し込みの値、`fresh` は前の回に戻らず新しい回を選ぶ（#1592）。"""
+    """`prepare` の選択肢。`sets` は呼び手が足す差し込みの値、`fresh` は前の回に戻らず新しい回を選ぶ（#1592）。
+
+    `rerun_stopped` は、続ける回が停止して終わっていれば、保存した停止の結果を返さずに新しい回で流す（#2468。キューが渡す）。
+    """
 
     sets: Mapping[str, str] = field(default_factory=dict)
     fresh: bool = False
+    rerun_stopped: bool = False
 
 
 @dataclass(frozen=True)
@@ -352,7 +356,8 @@ def prepare(
     `{work_base}` はステップが作業ディレクトリを作る保存先。`/tmp` でなくリポジトリと同じボリューム（git の共通ディレクトリの
     中）に置き、Docker のデーモンがホストにある環境（DooD）でも compose の bind mount から見える（#2933）
     `options.fresh` は前の回に戻らず、耐久の記録の保存先に無い番号の回を選ぶ（#1592）。打ち直しの引数（`again`）には入れず、
-    承認の回答はその回へ届く
+    承認の回答はその回へ届く。`options.rerun_stopped` は、続ける回が停止して終わっていれば次の番号の回を選ぶ（判断は
+    呼び手が持つ状態の保存先のロックの中で行う。承認ゲートで待つ回・進行中の回・完了した回は続ける。#2468）
     """
     opts = options if options is not None else RunOptions()
     sets = dict(opts.sets)
@@ -364,14 +369,10 @@ def prepare(
     head = _head(plan)
     record = read_json(sdir / RUN_FILE)
     finished = record is not None and _finished(root, record["key"])
-    choice = assemble_decide.choose_run(
-        record,
-        assemble_decide.RunPlan(plan.name, digest, start),
-        head,
-        finished,
-        fresh=opts.fresh,
-        taken=lambda key: _recorded_key(root, key),
-    )
+    run_plan = assemble_decide.RunPlan(plan.name, digest, start)
+    choice = assemble_decide.choose_run(record, run_plan, head, finished, fresh=opts.fresh, taken=lambda key: _recorded_key(root, key))
+    if opts.rerun_stopped and not opts.fresh and _ended_stopped(root, sdir, record, choice.key):
+        choice = assemble_decide.choose_run(record, run_plan, head, finished, fresh=True, taken=lambda key: _recorded_key(root, key))
     abs_plan = (cwd / plan_path) if not plan_path.is_absolute() else plan_path
     values = _merge_values(_base_values(plan, sdir, abs_plan, root.parent / WORK_DIR), sets)
     again = _again(abs_plan, start, state_dir, sets)
@@ -379,6 +380,14 @@ def prepare(
 
 
 # --- 実行の回 -----------------------------------------------------------------------------
+
+
+def _ended_stopped(root: Path, state_dir: Path, record: Optional[Mapping[str, Any]], key: str) -> bool:
+    """選んだ回 `key` が前の回そのもので、終わって退避され、保存した結果が停止か（承認ゲートで待つ回・進行中の回は偽）。"""
+    if record is None or record["key"] != key or not _finished(root, key):
+        return False
+    stored = stored_result(state_dir, durable.run_name(key))
+    return stored is not None and stored.get("status") == STOPPED
 
 
 def _finished(root: Path, key: str) -> bool:

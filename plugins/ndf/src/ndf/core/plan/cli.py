@@ -1,8 +1,9 @@
 """サブコマンド `plan`: プランの実行の回を流す・待つ・待ちの一覧を出す。
 
-ndf plan next <plan.json> [--from <ステップ>] [--state-dir <保存先>] [--answer <回答> --by <回答した者> [--waiting <待ち>] [--presented <提示>]] [--set <名前>=<値>]... [--fresh]
+ndf plan next <plan.json> [--from <ステップ>] [--state-dir <保存先>] [--answer <回答> --by <回答した者> [--waiting <待ち>] [--presented <提示>]] [--set <名前>=<値>]... [--fresh] [--rerun-stopped]
     回を始めるか続け、終わるか承認の回答を待つ所まで進める。回答を待つ所では承認ゲートの結果（routes）を出して抜ける。
-    `--fresh` は前の回の耐久の記録に戻らず、新しい回で先頭のステップから流す
+    `--fresh` は前の回の耐久の記録に戻らず、新しい回で先頭のステップから流す。`--rerun-stopped` は続ける回が停止して
+    終わっていれば、保存した停止の結果を返さずに同じ開始点から新しい回で流す（キューが渡す。#2468）
 ndf plan queue <plan.json>... [--then <plan.json>...]... [--from <プラン>=<ステップ>]... [--resume [--retry <プラン>]...] [--fresh] [--queue-dir <保存先>]
     ステップ（並びと `--then` の区切り）ごとに、触るファイルの重ならない組でプランを並べて流す。`--fresh` は子の next へ渡す
 ndf plan wait <plan.json>... [--state-dir <保存先>] [--timeout <秒>]
@@ -69,7 +70,9 @@ def _cmd_next(a: argparse.Namespace) -> int:
     cwd = Path.cwd()
     try:
         with runner.plan_lock(runner.state_dir_of(Path(a.plan), a.state_dir, cwd)):
-            inv = runner.prepare(root, Path(a.plan), a.start, a.state_dir, cwd, runner.RunOptions(_pairs(a.sets, "--set"), a.fresh))
+            inv = runner.prepare(
+                root, Path(a.plan), a.start, a.state_dir, cwd, runner.RunOptions(_pairs(a.sets, "--set"), a.fresh, a.rerun_stopped)
+            )
             reply = runner.Reply(a.answer, a.by, a.waiting, a.presented) if a.answer is not None else None
             return result.emit(runner.advance(root, inv, reply, _exit_with, _url()))
     except model.PlanError as exc:
@@ -100,6 +103,11 @@ def _stages(a: argparse.Namespace, cwd: Path) -> list[list[queue_run.Entry]]:
         raise model.PlanError(f"--from のプランがキューに無い: {', '.join(unknown)}")
     if len(set(names)) != len(names):
         raise model.PlanError("キューに同じ名前のプランが 2 本ある")
+    # 停止の回数を消す前に確かめる（改名・削除したステップを前の next の --from から受けても、回数を消さずに断る。#2468）
+    plans = {e.plan.name: e.plan for stage in stages for e in stage}
+    stale = sorted(f"{n}={s}" for n, s in starts.items() if not queue_run.valid_start(plans[n], s))
+    if stale:
+        raise model.PlanError(f"--from の開始点が今のプランに無い（現在の開始ステップを指定する）: {', '.join(stale)}")
     return [[queue_run.Entry(e.path, e.plan, starts.get(e.plan.name)) for e in stage] for stage in stages]
 
 
@@ -235,6 +243,11 @@ def _parser() -> argparse.ArgumentParser:
     nx.add_argument(runner.PRESENTED_FLAG, help="回答する提示の識別子。返された routes が持つ。今の提示と違えば記録しない")
     nx.add_argument("--set", dest="sets", action="append")
     nx.add_argument("--fresh", action="store_true")
+    nx.add_argument(
+        "--rerun-stopped",
+        action="store_true",
+        help="続ける回が停止して終わっていれば、保存した停止の結果を返さずに、同じ開始点から新しい回で流す（ndf plan queue が子へ渡す）",
+    )
     nx.set_defaults(fn=_cmd_next)
     qu = sub.add_parser("queue", help="ステップごとにプランを並べて流す")
     qu.add_argument("plans", nargs="+")
@@ -245,7 +258,7 @@ def _parser() -> argparse.ArgumentParser:
     qu.add_argument(
         "--retry",
         action="append",
-        help="停止回数をリセットして再実行するプランの `name` を指定する。`--resume` と併用し、複数のプランを指定するときは `--retry` を繰り返す",
+        help="停止したプランの `name` を指定すると、停止回数をリセットして再実行する。`--resume` と併用し、複数指定するときは `--retry` を繰り返す",
     )
     qu.add_argument("--max", type=int, help="同時に流すプランの本数の上限（無ければ触るファイルの重ならない組の本数まで）")
     qu.add_argument("--queue-dir")

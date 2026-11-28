@@ -143,6 +143,27 @@ def test_prepare_keeps_a_finished_round_with_the_same_head(in_repo):
     assert (inv.key, inv.round_no) == ("K", 2)
 
 
+@pytest.mark.parametrize(("status", "retire", "renewed"), [("stopped", True, True), ("ok", True, False), ("stopped", False, False)])
+def test_prepare_rerun_stopped_renews_only_a_finished_stopped_round(in_repo, status, retire, renewed):
+    """`rerun_stopped` は、続ける回が停止して終わっていれば次の回を選ぶ。完了した回と、承認ゲートで待つなど終わっていない回は続ける（#2468）。"""
+    rel = H.write_plan(in_repo, "p", [H.py_step("s", "pass")])
+    digest = model.load(in_repo / rel).digest()
+    root = _root(in_repo)
+    head = _head_of(in_repo)
+    sdir = in_repo / "plans" / "p.state"
+    _write_record(sdir, key="K", name="p", digest=digest, start=None, round=2, heads=[head])
+    stored = result.stopped("plan", "check_failed", "落ちた") if status == "stopped" else result.result("plan", "ok", "終わった", [], {})
+    runner.result_path(sdir, durable.run_name("K")).write_text(json.dumps(stored), encoding="utf-8")
+    if retire:
+        retired = root / durable.DBOS_DIR / durable.RETIRED_DIR
+        retired.mkdir(parents=True)
+        (retired / f"{durable.run_name('K')}{durable.DB_SUFFIX}").touch()
+    assert runner.prepare(root, Path(rel), None, None, in_repo).key == "K"
+    inv = runner.prepare(root, Path(rel), None, None, in_repo, runner.RunOptions(rerun_stopped=True))
+    expected = (assemble_decide.run_key("p", digest, None, head, 3), 3) if renewed else ("K", 2)
+    assert (inv.key, inv.round_no) == expected
+
+
 def test_prepare_fresh_skips_a_recorded_round(in_repo):
     """`fresh` は終わっていない回を続けず、保存先にキーの記録が無い番号の回を選ぶ。無ければ今の振る舞いのまま。"""
     rel = H.write_plan(in_repo, "p", [H.py_step("s", "pass")])
