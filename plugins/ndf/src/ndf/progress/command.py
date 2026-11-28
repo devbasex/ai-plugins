@@ -809,7 +809,9 @@ def add_stage_target(p: argparse.ArgumentParser, *, reason: bool = True) -> None
 
 # `request-status` の `request_id` の説明（外のオーガナイザーが打つ時点と、結果の扱い）
 REQUEST_ID_HELP = (
-    "リリースのリクエストの id。リクエストを利用者に表示する直前に実行する。成功して metrics.valid が true のときだけ表示する。"
+    "リリースのリクエストの id。ファイルでリクエストを受け取る外部オーガナイザーは、利用者にリクエストを表示する直前に "
+    "`ndf progress request-status <リクエストの sprint_state> <リクエストの id> --cwd <リクエストを出したレーンのリポジトリ>` "
+    "を実行する。並行開発の計画で受け取ったリクエストでは実行しない。成功して metrics.valid が true のときだけ表示する。"
     "false ならリクエストを破棄する。コマンドが失敗した場合は表示せずに再試行する"
 )
 

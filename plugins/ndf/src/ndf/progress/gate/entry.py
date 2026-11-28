@@ -21,7 +21,9 @@ import logging
 import os
 import shlex
 import tempfile
+import time
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -78,7 +80,10 @@ def present(
     st: store.Store, machine_id: str, cwd: Path, out: dict[str, Any], observe: Observe, env: Optional[Mapping[str, str]] = None
 ) -> dict[str, Any]:
     """`ndf progress` の結果（next・wait・work）が承認ゲート（`ndf.listen`）の待ちなら、質問・承認資料・回答ごとのルートの結果に
-    差し替える。リリース承認ゲートならレーンのリリースのリクエストも出す（`request_release`）。"""
+    差し替える。リリース承認ゲートならレーンのリリースのリクエストも出す（`request_release`）。
+
+    リリース承認ゲートでは、提示の書き換えからリクエストの発行までを、開き直し・回答と共有する排他の中で行う。同時の
+    表示が間で提示を差し替えると、差し替える前の資料を指すリクエストが開いたまま残る。対象の読み取りは排他の外で行う。"""
     v = run.read(st, machine_id)
     m = run.decide(v)
     if out["status"] != result.GATE or m.action != run.Action.GATE or m.step is None or not invoke.is_listen(m.step):
@@ -87,13 +92,17 @@ def present(
         repo: Optional[str] = Git(cwd).remote_repo()
     except GitError:
         repo = None
-    q, path = show_question(st.root, v, with_presented_pr(st.root, question(v, m, repo=repo)), observe, private=st.private)
+    asked = with_presented_pr(st.root, question(v, m, repo=repo))
+    seen = observe(asked)
     metrics = dict(out["metrics"]) if isinstance(out.get("metrics"), dict) else {}
     warned = list(out["warnings"]) if "warnings" in out else []
-    try:
-        sent = request_release(st, v, q, env if env is not None else os.environ)
-    except (model.Refused, external.ExchangeError, OSError) as exc:
-        sent, warned = None, [*warned, f"リリースのリクエストを出せなかった（人が ndf answer で回答する）: {exc}"]
+    releasing = asked.gate == RELEASE_GATE
+    with store.approval_lock_after_answer(st, machine_id, time.sleep) if releasing else nullcontext():
+        q, path = show_question(st.root, v, asked, lambda _q: seen, private=st.private)
+        try:
+            sent = request_release(st, v, q, env if env is not None else os.environ)
+        except (model.Refused, external.ExchangeError, OSError) as exc:
+            sent, warned = None, [*warned, f"リリースのリクエストを出せなかった（人が ndf answer で回答する）: {exc}"]
     if sent is not None:
         metrics["release_request"] = sent
     return command.with_warnings(gate_result(q, metrics, path), before=warned)

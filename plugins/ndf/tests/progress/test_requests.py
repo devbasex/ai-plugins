@@ -15,8 +15,8 @@ import pytest
 from plan_decls import REPO, decl, doc
 from result_json import last_result
 
-from ndf.progress import command, gate, lane, plan, run, store
-from ndf.progress.gate import answering, asking, finishing, release, requests, targets
+from ndf.progress import command, gate, lane, model, plan, run, store
+from ndf.progress.gate import answering, asking, entry, finishing, release, requests, targets
 from ndf.progress.plan import external
 
 ISSUE = 4520
@@ -336,3 +336,23 @@ def test_records_from_before_the_reopen_are_not_withdrawn_again(repo, st, env, c
     assert _retry(capsys, tid)["status"] == "ok"
 
     assert requests.issued(run.read(st, tid), [DEPLOY]) == []
+
+
+def test_the_presentation_is_written_under_the_lock_that_issues_the_request(repo, st, env, capsys, monkeypatch):
+    tid = _new(capsys)
+    _at_release(st, tid, repo, env)
+    real = entry.show_question
+    held = []
+
+    def show(*args, **kwargs):
+        with pytest.raises(model.Refused), store.approval_lock(st, tid):
+            pass
+        held.append(True)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(entry, "show_question", show)
+    out = run.advance(st, tid, repo, env.env)
+
+    entry.present(st, tid, repo, out, lambda _q: gate.Target(), env={})
+
+    assert held == [True]

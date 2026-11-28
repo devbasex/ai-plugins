@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import json
-import time
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -70,24 +69,23 @@ def request_release(st: store.Store, v: run.View, q: Question, env: Mapping[str,
     出す前に事象 `request_issued` を追記し（開き直しの取り下げが読む。`requests`）、出し先が無くても記録する。
     手で終えた回答待ちでは出さない。
 
-    発行は開き直し・回答と共有する排他（`store.approval_lock`）の中で行う。排他を取った後の質問と提示が `q` と違えば
-    出さない（読んだ後に開き直しが確定すると、取り下げた後のリクエストを出してしまう）。
+    呼び手は開き直し・回答と共有する排他（`store.approval_lock`）を、提示を書く前から持つ（`present`）。持った後の質問と
+    提示が `q` と違えば出さない（読んだ後に開き直しが確定すると、取り下げた後のリクエストを出してしまう）。
     """
     if q.gate != RELEASE_GATE:
         return None
-    with store.approval_lock_after_answer(st, v.machine_id, time.sleep):
-        with store.transaction(st) as conn:
-            # 事象が増えたときだけ履歴を読み直す
-            if store.last_seq(conn, v.machine_id) != v.events[-1].seq:
-                v = run.view(conn, v.machine_id)
-        # 手で終えた回答待ちは手で行ったデプロイを閉じるためのものなので、まとめたリリースのリクエストを出さない
-        if run.step_progress(v, q.stage).held_finish is not None or requests.current_request(v, st.root) != request_id(q):
-            return None
-        return _record_and_send(st, v, q, env)
+    with store.transaction(st) as conn:
+        # 事象が増えたときだけ履歴を読み直す
+        if store.last_seq(conn, v.machine_id) != v.events[-1].seq:
+            v = run.view(conn, v.machine_id)
+    # 手で終えた回答待ちは手で行ったデプロイを閉じるためのものなので、まとめたリリースのリクエストを出さない
+    if run.step_progress(v, q.stage).held_finish is not None or requests.current_request(v, st.root) != request_id(q):
+        return None
+    return _record_and_send(st, v, q, env)
 
 
 def _record_and_send(st: store.Store, v: run.View, q: Question, env: Mapping[str, str]) -> Optional[dict[str, Any]]:
-    """`request_release` の排他の中。見た対象を残し、発行を記録してから出し先へ出す。"""
+    """出すと決めた後の `request_release`。見た対象を残し、発行を記録してから出し先へ出す。"""
     seen = _seen_path(st.root, q)
     if not seen.exists():
         seen.parent.mkdir(parents=True, exist_ok=True)

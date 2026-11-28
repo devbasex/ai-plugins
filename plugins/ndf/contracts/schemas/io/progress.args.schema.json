@@ -333,7 +333,7 @@
         },
         "request_id": {
           "type": "string",
-          "description": "リリースのリクエストの id。リクエストを利用者に表示する直前に実行する。成功して metrics.valid が true のときだけ表示する。false ならリクエストを破棄する。コマンドが失敗した場合は表示せずに再試行する",
+          "description": "リリースのリクエストの id。ファイルでリクエストを受け取る外部オーガナイザーは、利用者にリクエストを表示する直前に `ndf progress request-status <リクエストの sprint_state> <リクエストの id> --cwd <リクエストを出したレーンのリポジトリ>` を実行する。並行開発の計画で受け取ったリクエストでは実行しない。成功して metrics.valid が true のときだけ表示する。false ならリクエストを破棄する。コマンドが失敗した場合は表示せずに再試行する",
           "x-ndf-positional": true
         },
         "--cwd": {
