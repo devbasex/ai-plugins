@@ -44,7 +44,7 @@ def raised_of(item: dict[str, Any], named: Optional[str] = None) -> dict[str, An
     （`raised_severity`。尺度に無い・無いときは null）・起きることの 1 文（`impact`）・保護の種類（`protect`）。後の 2 つは
     あるときだけ持つ。#4014・#4363"""
     raised = criteria_decide.severity_of(item.get("severity"))
-    out = {k: v for k, v in located(item).items() if k != "severity"}
+    out = place_of(item)
     effective = criteria_decide.effective_severity(raised, item.get("impact"), redline=criteria_decide.redline(named))
     out |= {"severity": effective, criteria_decide.RAISED_SEVERITY: raised}
     impact = nonblank_text(item.get("impact"))
