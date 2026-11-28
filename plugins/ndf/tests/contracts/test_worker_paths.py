@@ -810,6 +810,14 @@ def test_read_bytes_trusted_refuses_a_special_file_without_opening_it(workdir, m
         worker_paths.read_bytes(wd, "a", trusted=True)
 
 
+def test_read_bytes_trusted_does_not_open_a_name_that_was_absent(workdir, monkeypatch):
+    # PR 4781 の r3-1: 開く前の確認で無かった名前は、確かめていないものを開かない
+    d, _ = workdir
+    monkeypatch.setattr(worker_paths, "_open_file", lambda *a: pytest.fail("開いた"))
+    with worker_paths.open_workdir(d) as wd:
+        assert worker_paths.read_bytes(wd, "none", trusted=True) is None
+
+
 @pytest.mark.skipif(not hasattr(os, "getxattr"), reason="Linux の POSIX ACL")
 def test_has_acl_reads_the_opened_file_and_assumes_one_when_unknown(workdir, monkeypatch):
     _, outside = workdir

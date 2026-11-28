@@ -331,11 +331,15 @@ def read_bytes(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = F
     `trusted` なら、呼んだ利用者か root が持ち、ほかの利用者が書き込めず（`check_owned` と同じ判定で、利用者だけの個人グループの
     書き込みは許す）、拡張 ACL の項目が無いファイルだけを読み、ほかは `EntryUnsafe`（`foreign`・`acl`）で止める。
     `trusted` は種類とオーナーを開く前にも確かめる。デバイスファイルは本文を読まなくても開くだけで副作用があり得るためである。
-    所属の判定（全件の列挙）は開いた記述子で 1 回だけ行う。
+    所属の判定（全件の列挙）は開いた記述子で 1 回だけ行う。開く前に無い名前は、開かずに None を返す。
+    `trusted` は先に `check_unshared(wd)` を呼んで使う。確かめた項目と開く項目が同じであることは、その検査（`wd` の中の名前を
+    ほかの利用者が作れず、差し替えられない）が支える。
     """
     if trusted:
         before = entry_state(wd, name)
-        if before is not None and before.st_uid not in (0, os.geteuid()):
+        if before is None:
+            return None
+        if before.st_uid not in (0, os.geteuid()):
             raise EntryUnsafe(name, "foreign")
     fd = _open_file(wd, name)
     if fd is None:
