@@ -123,9 +123,9 @@
 ### Task 12: 耐久ワークフロー
 
 - **対象ファイル:** `works/{__init__,run,cli}.py`、`progress.json`、`store.py`（`read_events_many`）
-- **変更内容:** `read_state`・`works_workflow`・`advance`・`ensure`・`detach`・`wait_works`・合図、`works_running`・`works_idle`・`works_closed`・`works_handed`・`work_*` の事象、`claim_close`、起動の排他と起動マーカー、区間を閉じた後の引き継ぎ（`HandOver`）、再開の打ち直し（`Relaunch`）、作業の無い工程を閉じる事象と `works_reopened`、設計承認ゲートのほかの承認待ちの知らせ
+- **変更内容:** `read_state`・`works_workflow`・`advance`・`ensure`・`detach`・`wait_works`・合図、`works_running`・`works_idle`・`works_closed`・`works_handed`・`work_*` の事象、`claim_close`、起動の排他と起動マーカー、区間を閉じた後の引き継ぎ（`HandOver`）、開始と再開の打ち直し（`Relaunch`。打ち直す時点の依存と開始の条件も確かめる）、提示の無い承認待ちの提示の保存（`Present`）、作業の無い工程を閉じる事象と `works_reopened`、設計承認ゲートのほかの承認待ちの知らせ
 - **満たす受け入れ条件:** 4・5・7
-- **進め方:** 時計と起動を偽物にし、抜ける直前の回答と落ちた後の起動し直しのテストから。区間を閉じた直後に落ちた場合の引き継ぎと、同時の回答で起動が 1 回であることも確かめる
+- **進め方:** 時計と起動を偽物にし、抜ける直前の回答と落ちた後の起動し直しのテストから。区間を閉じた直後に落ちた場合の引き継ぎ、承認待ちを記録した直後に落ちた場合の提示、同時の回答で起動が 1 回であることも確かめる
 
 ### Task 13: 中止と送信の排他
 
@@ -151,21 +151,21 @@
 ### Task 16: 親の区間と実装の集約
 
 - **対象ファイル:** `run.py`・`command.py`・`diffs.py`（`commit_diff_kinds`）・`units_gather.py`・`units_invoke.py`・`ci_cli.py`（`metrics.method`）
-- **変更内容:** `Action.WORKS`・`Action.AGGREGATE`（区間を閉じた後も工程「実装」は実行中で、集約の後に終了にする。実装の作業が 0 本でも通る）・区間の工程の親の `finish` を断る・リモートにスプリントブランチが無い場合の集約・`Env.works`・`wait --after`・`--timeout 0` の区分・`show` の作業、`aggregate`・`gathered_floor`
+- **変更内容:** `Action.WORKS`・`Action.AGGREGATE`（区間を閉じた後も工程「実装」は実行中で、集約の後に終了にする。実装の作業が 0 本でも通る）・区間の工程の親の `finish` を断る・単位が無い場合の取得（1 回）と、リモートにスプリントブランチが無い場合の作業場所のブランチの確かめ・`Env.works`・`wait --after`・`--timeout 0` の区分・`show` の作業、`aggregate`・`gathered_floor`
 - **満たす受け入れ条件:** 5・9
 - **進め方:** `gathered` の位置のテスト（境目の 4 種類）と、区間を閉じただけでは工程「実装」が終了にならず、次の `next` が集約を打つテスト → 実装
 
 ### Task 17: 依存の受け渡し・やり直し・取り込み待ち・#4050 の待ち
 
 - **対象ファイル:** `works/{__init__,run,decide}.py`、`run.py`（`works_requested`）、`units_sync.py`、`lane/__init__.py`（`implementation_released`）
-- **変更内容:** `upstream_designs`（文書の置き場は `locations` から引き、ファイル名の規則 `document_pattern` を `units_sync.py` と共用する）・`rereview` と戻した後続の再開・`merged_into_sprint`・`HoldImplementation`・#4050 の確認の条件・起動のキー（`works_requested`）
+- **変更内容:** `upstream_designs`（文書の置き場は `locations` から引き、ファイル名の規則 `document_pattern` を `units_sync.py` と共用する）・`rereview` と戻した後続の再開・`merged_into_sprint`・`HoldImplementation`・#4050 の確認の条件・起動のキー（`works_requested`）・再開した `next` の `Begin` の戻り値ごとの扱い・起動はコミットの後
 - **満たす受け入れ条件:** 4・6
 - **進め方:** git と排他を偽物にしたテスト → 実装
 
 ### Task 18: 承認ゲート・課題を外す回答・レーンの質問・計画のコメント
 
 - **対象ファイル:** `gate/{answering,asking}.py`、`records.py`、`stages/{plan-to-spec,deploy}.json`
-- **変更内容:** 子から親を 2 回辿る、`design_question`・`_parent_drops`、`publish_plan`・`last_merged_pr`（やり直しの後の投稿先の選び直し、投稿者の照合、更新が断られた場合の投稿し直し）
+- **変更内容:** 子から親を 2 回辿る、`design_question`・`_parent_drops`、`publish_plan`・`last_merged_pr`（やり直しの後の投稿先の選び直し、投稿者の照合、更新の失敗の分け方: 利用の上限・コメントが残る・消えた）
 - **満たす受け入れ条件:** 5・7・10
 - **進め方:** 失敗するテスト → 実装
 
