@@ -453,7 +453,7 @@ plugins/ndf/src/ndf/
 | `_new_run` | 12 桁の 16 進 | 2 回で違う値 | `record`・`check` は `--run` が無ければ `invalid` |
 | `show_release` | 2 つの Issue が別の実行なら、記録は Issue ごとにその実行の行 | すべての実行が `legacy-refactor` の Issue だけが「要求仕様書なし」 | 訂正の後の `--records`、Issue が足されただけの訂正で止まる |
 | `same_rows` | 行の集合が同じなら真 | 表示用の番号・行の順・列の幅が違っても真 | 条件の版・区分・手段のどれかが違えば偽 |
-| `prune` | 対応の記録のコピーと同じ表は消え、コピーの無い表は退避してから消える | `--no-release` はすべて退避。コピーと同じ表だけなら本文の読み 1 回・更新 1 回、退避があれば読み 2 回・更新 1 回（呼び出しを差し替えて数える） | `--release` も `--no-release` も無ければ何も変えない。信用しない書き手の同じ識別子では投稿を省かない。退避の間の本文の変更が残る |
+| `prune` | 対応の記録のコピーと同じ表は消え、コピーの無い表は退避してから消える。両方がある Issue では、退避の後の 1 回の本文の更新で両方が消える（本文の読み 2 回・更新 1 回） | `--no-release` はすべて退避。コピーと同じ表だけなら本文の読み 1 回・更新 1 回、退避があれば読み 2 回・更新 1 回（呼び出しを差し替えて数える） | `--release` も `--no-release` も無ければ何も変えない。信用しない書き手の同じ識別子では投稿を省かない。退避の間の本文の変更が残る |
 
 ## Issue の本文の書き換え（`core/issue_body.py`）
 
@@ -704,11 +704,11 @@ plugins/ndf/src/ndf/
 | `_records_view` | `domains/records/cli.py` | 変更 | 今のまま | `records close-release` の `not_applicable` の結果も、`outputs` が `records_outputs` に合えば受ける |
 | `_skipped_deploy` | `domains/records/cli.py` | 新設 | `(root: Path, machine_id: str, issue: int, rows: Sequence[Mapping[str, Any]]) -> Optional[str]` | `machine_id` のステートマシンでデプロイの工程が飛ばされ、Issue がその入力にあり、記録の `state_machine` が `machine_id` と同じかを確かめ、違えば止める理由を返す |
 | `_judged`・`_add_close_check` | 同上 | 変更 | 今のまま | `--verification` に `--skipped-deploy` を必須にする |
-| `ClosedEntry` | `domains/records/close_decide.py` | 新設（型） | `NamedTuple(issue: int, target: str, intent_at: str, closed_at: str)` | このコマンドが閉じる意図を書いた 1 件。`closed_at` は close の応答を書くまで空 |
-| `own_close` | 同上 | 新設 | `(issue: int, entry: Optional[ClosedEntry], closed_at: str, last_closed: Optional[tuple[str, str]], viewer: str, marker_closed_at: Optional[str]) -> bool` | 設計文書の「自分の close の照合」。`last_closed` は最後の `ClosedEvent` の（実行者、時刻）、`marker_closed_at` は信用する書き手の識別子付きのコメントにある `closed_at` |
+| `ClosedEntry` | `domains/records/close_decide.py` | 新設（型） | `NamedTuple(issue: int, target: str, intent_at: str, closed_at: str, noticed: bool)` | このコマンドが閉じる意図を書いた 1 件。`closed_at` は close の応答を書くまで空、`noticed` は知らせのコメントを投稿するまで偽 |
+| `own_close` | 同上 | 新設 | `(entry: Optional[ClosedEntry], state: str, closed_at: str) -> str` | 設計文書の「自分の close の照合」。状態ファイルの行と Issue の今の状態だけから `own`・`changed`・`retry`（意図だけで開いている）・`unknown`（意図だけで閉じている、または行が無い）を返す。GitHub の close の記録の実行者やコメントの識別子は受け取らない |
 | `close_verdict` | 同上 | 新設 | `(issue: int, view: Mapping[str, Any], conditions: Mapping[str, Condition], stage: str, retro_after: bool) -> Verdict` | 設計文書の「閉じる条件の判定」。`records_verdict` の合否に、`stage` の最終工程の記録を足す。閉じる前と照合し直すときの両方が呼ぶ |
 | `after_close` | 同上 | 新設 | `(entry: ClosedEntry, targeted: bool, closable: bool, state: str, closed_at: str) -> str` | `keep`・`reopen`・`report` を返す。`closed_at` が違うか開いていれば `report`、対象から外れたか閉じてよくなければ `reopen`、ほかは `keep`。`closable` は読み直した版での `close_verdict` が `CLOSE` かで、`entry.target` との違いだけでは開き直さない |
-| `state_path` | `domains/records/close_release.py` | 新設 | `(main_root: Path, record_pr: int, version: str, unit: Optional[str]) -> Path` | `.ndf/closing/pr<記録の PR>-<値と単位の SHA-256 の先頭 12 桁>.json` |
+| `state_path` | `domains/records/close_release.py` | 新設 | `(main_root: Path, record_pr: int, version: str, unit: Optional[str]) -> Path` | `.ndf/closing/pr<記録の PR>-<値と単位の SHA-256 の先頭 12 桁>.json`。正常に終わっても消さず「終了」を書き、同じ単位のより新しい値が終わったときに消す |
 | `read_state`・`write_state` | 同上 | 新設 | `(path: Path) -> list[ClosedEntry]`・`(path: Path, entries: Sequence[ClosedEntry]) -> None` | 状態ファイルを読み、置き換えて書く |
 | `close_release` | 同上 | 新設 | `(args: argparse.Namespace, root: Path) -> dict[str, Any]` | 設計文書の「閉じた後の照合し直し」の順 1〜7 |
 | `add_close_release` | 同上 | 新設 | `(sub: Any) -> None` | `--pr`・`--version`・`--unit`・`--release`・`--require` と、`--stage`（`デプロイ`・`リリース後テスト`・`振り返り` のどれか。必須）を登録する |
@@ -730,9 +730,10 @@ plugins/ndf/src/ndf/
 | `write_verification` | 対応の記録がある値で `--records` が無い | 手順の漏れ | `read_map` の結果 | 止める（何も書かない） | `precondition` | `records` を打って渡す |
 | `_skipped_deploy` | デプロイを通った実行・入力に無い Issue・別の実行の記録 | 誤った経路 | ステートマシンの行と記録の `state_machine` | 止める | `precondition` | 正しい ID で打ち直す |
 | `close_release` | 対応の記録が無い | 旧い記録 | `read_release` の結果に `acceptance_targets` が無い | 止める（何も書かない） | `not_applicable`。`outputs` に読み出し結果を載せる | その出力を保存し、今の手順（`close-check` と `gh issue close`）で閉じる |
-| `close_release` | close は成功したが `closed_at` を書く前に中断 | プロセスの停止 | 打ち直しで、意図の行があり `closed_at` が空なのに閉じている | `ClosedEvent` の実行者が `viewer` で時刻が `intent_at` 以後なら自分の close として続ける | 照合できれば `closed` と同じ扱い。照合できなければ `already_closed` で理由を添える | 打ち直すだけで続く。照合できない場合だけ人が決める |
-| `close_release` | 正常に終わった後に対応の記録を訂正した | `record-acceptance --reason` | 打ち直しで、状態ファイルに無いが識別子付きのコメントの `closed_at` が今と同じ | 自分の close として順 5 の照合にかける | 開き直した Issue は `reopened` | 打ち直せる |
-| `close_release` | 読み直し・開き直し・表の整理の失敗 | GitHub の失敗 | `GitHubError` | 止める（読み直しと開き直しの失敗では状態ファイルを残す。整理の失敗では閉じた Issue を開き直さない） | `incomplete` | 打ち直すと続きから進む |
+| `close_release` | 意図を書いた後、`closed_at` を書く前に中断 | プロセスの停止 | 打ち直しで、意図だけの行がある | 開いていれば意図の行を消して判定から続ける。閉じていれば自分の close と照合できないので開き直さない | 閉じていれば `already_closed` で、意図を書いたまま中断したことを理由に添える | 打ち直せる。閉じていた場合の開き直しは人が決める |
+| `close_release` | `closed_at` を書いた後、知らせのコメントの前に中断 | プロセスの停止 | 打ち直しで、`noticed` の無い行がある | `viewer` の同じ識別子のコメントが無ければ投稿し、`noticed` を書く | 今のまま | 打ち直すだけで続く |
+| `close_release` | 正常に終わった後に対応の記録を訂正した | `record-acceptance --reason` | 打ち直しで、「終了」の状態ファイルの行の `closed_at` が今と同じ | 自分の close として順 5 の照合にかける | 開き直した Issue は `reopened` | 打ち直せる |
+| `close_release` | 読み直し・開き直し・表の整理の失敗 | GitHub の失敗 | `GitHubError` | 止める（読み直しと開き直しの失敗では状態ファイルに「終了」を書かない。整理の失敗では閉じた Issue を開き直さない） | `incomplete` | 打ち直すと続きから進む |
 | `close_release` | ロックを取れない | 二重の起動 | `filelock.Timeout`（状態ファイルごと） | 止める | `store_in_use` | 打ち直せる |
 
 ### 処理の手順
@@ -779,9 +780,9 @@ plugins/ndf/src/ndf/
 | `read_release` | `Refs` だけの PR の Issue が `outputs.issues`・`to_test` に入る | 0 件の一覧も空の配列で返す。訂正で足された Issue は、古い一覧を `--issues` に渡しても `outputs.issues` と `to_test` の両方に入る | 対応の記録が無い値は `outputs.issues` のキーを持たない。PR の本文と権限を読まない |
 | `records_verdict` | 確認対象の版が同じ合格で閉じる | バージョン番号を持たないリポジトリで合格の後の保留でも合格 | 訂正で足した Issue、版の無い行、`--require` で行が無い Issue は閉じない |
 | `_skipped_deploy` | デプロイを飛ばした実行の記録を受ける | — | ID なし・デプロイを通った実行・前の実行の記録で止まる |
-| `close_verdict` | 本番の記録・テストの合格・最終工程の記録がそろえば `CLOSE` | 設定で外した条件は求めない。`デプロイ` はテストの記録が無くても閉じる | リリース記録が無い、「振り返り:」の行が無いか古い、行のコメントが別の Issue のものか信用しない書き手のもの、不合格がある場合は閉じない |
+| `close_verdict` | 本番の記録・テストの合格・最終工程の記録がそろえば `CLOSE` | 設定で外した条件は求めない。`デプロイ` はテストの記録が無くても閉じる | リリース記録が無い、「振り返り:」の行が無いか古い、行のコメントがその Issue のものでも、その Issue を含む PR のものでもない、信用しない書き手のもの、振り返りの識別子が無い、不合格がある場合は閉じない。スプリント PR に付いた識別子付きの振り返りなら閉じる |
 | `after_close` | 版が同じで閉じてよいなら `keep`。版が変わっても新しい版で閉じてよければ `keep` | 対象から外れた Issue は `reopen` | `closed_at` が違うか開いていれば `report` |
-| `close_release` | 閉じて照合し、表を整理して、状態ファイルが消える | 読み直しの失敗の後の打ち直しで開き直る。整理の前に中断した後の打ち直しで、閉じている Issue の表が整理される。記録の読み出し 2 回・状態の照会 2 回（呼び出しを差し替えて数える） | 状態ファイルに無い閉じた Issue は開き直さない。対応の記録が無ければ何も書かず、記録の読み出しは 1 回 |
+| `close_release` | 閉じて照合し、表を整理して、状態ファイルに「終了」が書かれる。正常に終わった後に記録を訂正して打ち直すと、「終了」の状態ファイルの行と `closed_at` が同じ Issue は照合され、新しい版で閉じてよくなければ開き直る。同じ単位のより新しい値が終わると、古い状態ファイルが消える | 読み直しの失敗の後の打ち直しで開き直る。整理の前に中断した後の打ち直しで、閉じている Issue の表が整理される。記録の読み出し 2 回・状態の照会 2 回（呼び出しを差し替えて数える） | 状態ファイルに行が無い閉じた Issue と、意図だけの行で閉じている Issue は開き直さない（同じアカウントで人が閉じた場合も含む）。同じ識別子のコメントがあっても、状態ファイルの行が無ければ開き直さない。`noticed` の無い行は、`viewer` の同じ識別子のコメントがあれば投稿しない。対応の記録が無ければ何も書かず、記録の読み出しは 1 回 |
 
 ## 実行の印と要求の工程の出力（`progress/command.py`・`progress/requirements_stage.py`）
 
@@ -969,6 +970,7 @@ plugins/ndf/src/ndf/
 | `skills/issue-plan-strategy/references/parallel-plan.md` | まとめ用の Issue の番号を作業の単位にし、1 行目の一覧の番号を置き換える組み方と、始めた後にまとめた場合の扱い。「親の課題を新しく起票せず、GitHub の sub-issue にも写さない」を、根本原因が同じ場合はまとめ用の Issue を作る決まりに直す（根本原因が別の組は親を作らない） |
 | `skills/design/SKILL.md`・`references/design-template.md`・`references/deliverables.md` | 手順 7 の「仕様のコピーが課題の本文と一致しているか」を消し、要求仕様書を読む |
 | `skills/development-workflow/SKILL.md`・`references/approval-request.md`・`references/agent-layers.md`・`references/glossary.md` | 出所の表を要求仕様書にし、「種類と影響」の行を足す。手で組むプランの例に `--run`・`--mode` を足す |
+| `skills/retrospective/SKILL.md` | 振り返りの記録のコメントの先頭に、振り返りの識別子 `<!-- ndf:retrospective -->` を付ける手順を足す（`close-release` の `振り返り` の判定が、この識別子の無いコメントを数えないため） |
 | `skills/progress-tracking/SKILL.md` | 受け入れ条件のマーカーを付ける手順を消す。まとめ用の Issue を閉じた後に、conductor が元の Issue を 1 件ずつ確かめて、リンクを添えて閉じる手順を足す。デプロイを飛ばした実行でなければ、先に `records` を打たずに `ndf records close-release` を打つ手順にする（`close-check`・`gh issue close`・照合し直し・`prune` を手順書の AI が組み立てない）。`not_applicable` のときは、その出力で今の手順へ進む |
 | `skills/quality-gates/SKILL.md`・`references/design-match.md`・`references/definition-of-done.md`・`skills/fix/SKILL.md`・`skills/pr-review/SKILL.md`・`skills/pr/SKILL.md` | 要求への指摘の直しと実装で変えた条件の直しを要求仕様書の差分にする。PR の本文を要求仕様書へのリンクと `Refs` にする |
 | `skills/release-verification/SKILL.md`・`skills/release/SKILL.md`・`references/release-steps.md` | `acceptance show --release` を 1 回打つ手順、マージの前の証跡を使う条件の確かめ（`git cat-file --batch-check` と `git --literal-pathspecs diff --quiet`。差分は、2 つのコミットと正規化した対象範囲の組ごとに 1 回だけ打ち、同じ組の条件は結果を共有する）、`record-acceptance`、旧方式の Issue（設計文書の「マージ済みで残るのがリリース後テストだけの場合」）の手順 |
