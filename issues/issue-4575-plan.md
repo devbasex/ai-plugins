@@ -52,7 +52,7 @@
   - `progress/lane/__init__.py`・`types.py`・`fold.py`・`liveness.py`
   - `progress/plan/run_decide.py`
   - `tests/progress/test_lane.py`・`test_lane_liveness.py`・`test_plan_run.py`
-- **変更内容:** 事象と畳み込み、`request_recovery`、`classify`、型の項目、`_settle` と起動し直しの候補。指示を書く呼び手はまだ無いので、利用者から見た動きは変わらない
+- **変更内容:** 事象と畳み込み、`request_recovery`、`classify`、`working_result`、型の項目、`_settle` と起動し直しの候補。指示を書く呼び手はまだ無いので、利用者から見た動きは変わらない
 - **満たす受け入れ条件:** 3・6・8・9・10・11・12 の判断の側、不変条件 I1・I2・I3
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 

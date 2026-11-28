@@ -24,7 +24,7 @@ domains/loop/     cli.py  control_decide.py
 | --- | --- | --- | --- |
 | `progress/lane/__init__.py` | 再開の指示を順番表へ書く | モジュール | `request_recovery`（新設） |
 | `progress/lane/types.py`・`fold.py` | 指示の番号を畳み込む | `LaneRow` | `_row_from`（変更） |
-| `progress/lane/liveness.py` | 指示のあった作業を分類する | `Materials` | `classify`（新設） |
+| `progress/lane/liveness.py` | 指示のあった作業を分類する。工程が動いていると分かる結果の条件を持つ | `Materials` | `classify`・`working_result`（新設）、`sprint_wait`（条件を `working_result` に置き換える） |
 | `progress/lane/launch.py` | 引き継ぎを持つ続きの入力と、席が無い断りの読み分け | モジュール | `takeover_command`（新設）、`resume_commands`・`goal_prompt`・`read_spawn`（変更） |
 | `progress/plan/run_decide.py` | 指示の扱いと起動の候補 | `Launch`・`Observe`・`Snapshot`・`RunState` | `_settle`（新設）、`_candidates`・`_after_launch`・`_notice_stalls`・`_stall_report`・`_reportable`・`_observe`・`decide`（変更） |
 | `progress/plan/run.py` | 分類の材料の読み取りと起動し直し | モジュール | `_recovering`・`_observed_state`・`_sprint_state`・`_log_recovery`（新設）、`snapshot_of`・`observe`・`first_input`・`launch_lane`・`advance`・`detach`（変更） |
@@ -93,7 +93,9 @@ domains/loop/     cli.py  control_decide.py
 
 | 関数 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- |
-| `classify` | 新設 | `classify(m: Materials) -> str` | 設計書の分類の表の順 1〜5 を当て、`done`（済ませる）・`carry`（持ち越す）・`lost`（消えた）を返す |
+| `classify` | 新設 | `classify(m: Materials) -> str` | 設計書の分類の表の順 1〜5 を当て、`done`（済ませる）・`carry`（持ち越す）・`lost`（消えた）を返す。順 1〜3 で決まれば `m.sprint` を呼ばない |
+| `working_result` | 新設 | `working_result(out: Mapping[str, Any]) -> bool` | `ndf progress wait` の結果が停止で、停止理由が `wait_timeout` なら真（工程の処理が動いている）。この条件はここだけに書く |
+| `sprint_wait` | 変更 | 同じ | 工程が動いているかの判定を `working_result` に置き換える。返す値は変えない |
 
 `Materials` は `NamedTuple` で、項目は次のとおりである。
 
@@ -104,15 +106,16 @@ domains/loop/     cli.py  control_decide.py
 | `cancelled` | 計画が中止か |
 | `awaiting` | 回答の後の続きを待つ作業か（`LaneRow.awaiting_next`） |
 | `asking` | そのレーンの、種類が `lane_question` か `lane-release` のリクエストが開いているか |
-| `sprint` | `unknown`（記録を読めない）・`working`（工程の処理が動いている）・`idle`（ほか）。`_observed_state` で分かればその値、分からなければ `_sprint_state` の値（設計書の分類の順 4） |
+| `sprint` | 順 4 の値を返す引数なしの関数（`Callable[[], str]`）。値は `unknown`（記録を読めない）・`working`（工程の処理が動いている）・`idle`（ほか）。呼ばれると、`_observed_state` で分かればその値、分からなければ `_sprint_state` の値を返す（設計書の分類の順 4） |
 
-`judge`・`sprint_wait`・`judge_lanes` は変えない。
+`judge`・`judge_lanes` は変えない。ほかの停止の扱いは、`sprint_wait`（生死の判定）と `_observed_state`（分類）がそれぞれ決める。
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `classify` | 表の 5 行 | 中止した計画と回答の後の作業は順 3 を飛ばす。中止した計画の `working` は `lost`、中止していない計画の `working` は `carry` | 一覧もスプリントも読めない。中止した計画でも `unknown` は `carry` |
+| `classify` | 表の 5 行 | 中止した計画と回答の後の作業は順 3 を飛ばす。中止した計画の `working` は `lost`、中止していない計画の `working` は `carry`。順 1〜3 で決まる材料では `sprint` を呼ばない | 一覧もスプリントも読めない。中止した計画でも `unknown` は `carry` |
+| `working_result`・`sprint_wait` | `wait_timeout` の停止は真で、`sprint_wait` は `working` | ほかの停止と成功は偽 | 結果が無ければ `sprint_wait` は今と同じ `unknown` |
 
 ## 起動の呼び出し（`progress/lane/launch`）
 
@@ -155,7 +158,7 @@ domains/loop/     cli.py  control_decide.py
 | 型 | 足す項目（既定値） | 中身 |
 | --- | --- | --- |
 | `Observe` | `settled: tuple[str, ...] = ()` | 済んだ指示の `<ID>:<番号>`。読み直しはこれらを分類しない（今の `spent` と同じ形） |
-| `Snapshot` | `works`（空の並び） | 指示のある実行中の作業。1 件は `{lane, row, sid, seq, awaiting, kind}`。`lane`・`row`・`sid`・`seq` は設計書の「今の姿」の作業を指す 4 つの値、`kind` は分類の結果 |
+| `Snapshot` | `works`（空の並び） | 指示のある実行中の作業。1 件は `{lane, row, sid, seq, awaiting, answered_seq, kind}`。`lane`・`row`・`sid`・`seq` は設計書の「今の姿」の作業を指す 4 つの値、`answered_seq` は最新の回答の番号、`kind` は分類の結果。どれも `_recovering` の 1 回の読みから作る |
 | `Launch` | `recovery: bool = False`・`unseated: bool = False` | `recovery` は指示による起動し直し。`goal` を持つ場合のキーは `recover:<ID>`、ほかのキーは今と同じ。`unseated` は、起動の許可から始める打ち直し |
 | `RunState` | `handled`・`forgotten`・`unseated`（空） | `handled`・`forgotten` は、済んだ指示と、前の記録を忘れた指示の `<ID>:<番号>`。`unseated` は、席が無く上限を待つ起動の（起動のキー, 待ちの理由） |
 
@@ -183,7 +186,7 @@ domains/loop/     cli.py  control_decide.py
 | 条件 | 候補 |
 | --- | --- |
 | 中止した計画 | `Launch(cancel=ID, recovery=True)` |
-| 回答の後の続きを待つ作業 | `Launch(resume=ID, seq=回答の番号, recovery=True)` |
+| 回答の後の続きを待つ作業 | `Launch(resume=ID, seq=回答の番号, recovery=True)`。回答の番号は `works` の `answered_seq` を使う（`Snapshot.answered` は生死の判定の前の読みなので使わない） |
 | ほか | `Launch(goal=ID, recovery=True)`。目標の再設定の起動にあるアカウントの確認と回数の上限は当てない |
 
 **前のバージョンの記録の再生**: DBOS が記録と照らすのはステップの順番と関数名で、引数は照らさない。前のバージョンのスナップショットは `works` が空なので、新しい分岐はどれも通らず、同じ操作の列になる。
@@ -205,9 +208,9 @@ domains/loop/     cli.py  control_decide.py
 
 | 関数 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- |
-| `_observed_state` | 新設 | `_observed_state(out: Mapping[str, Any] \| None) -> str \| None` | 生死の判定が受けた `ndf progress wait` の結果から、停止理由が `wait_timeout` の停止は `working`、成功か承認ゲートの回答待ちは `idle` を返す。ほかは None。`liveness.sprint_wait` はほかの停止も `idle` にするので、そのままは使わない |
+| `_observed_state` | 新設 | `_observed_state(out: Mapping[str, Any] \| None) -> str \| None` | 生死の判定が受けた `ndf progress wait` の結果から、`liveness.working_result` が真なら `working`、成功か承認ゲートの回答待ちなら `idle` を返す。ほかは None。`liveness.sprint_wait` はほかの停止も `idle` にするので、そのままは使わない |
 | `_sprint_state` | 新設 | `_sprint_state(spec, sid: str) -> str` | `_observed_state` で分からない作業だけに呼ぶ。保存先を開き、`ndf.progress.run.read` でスプリントの記録を読み、`is_live` で工程の処理を確かめる。開けないか読めなければ `unknown`、動いていれば `working`、ほかは `idle`。`ndf progress wait` を打たず、回答の取り込みも GitHub の読み取りもしない |
-| `_recovering` | 新設 | `_recovering(spec, view, rows, found, settled, observed: Mapping[str, Mapping[str, Any] \| None]) -> list[dict]` | 指示があり `settled` に無い実行中の作業ごとに材料を組み、`classify` の結果を `works` にする。`observed` は、同じ読み直しの生死の判定が受けた結果（子の ID → 結果）である。生死の判定（`_judge`）の後に計画のリクエストを読み直す。中止した計画でも行う |
+| `_recovering` | 新設 | `_recovering(spec, found, settled, observed: Mapping[str, Mapping[str, Any] \| None]) -> list[dict]` | 生死の判定（`_judge`）の後に、`lane.read_view` を 1 つのトランザクションで 1 回呼び、計画（リクエストを含む）とレーンの順番表を読み直す。判定の前の `view`・`rows` は受け取らない。この読みで、指示があり `settled` に無い実行中の作業ごとに材料を組み、`classify` の結果を `works` にする。`observed` は、同じ読み直しの生死の判定が受けた結果（子の ID → 結果）である。中止した計画でも行う |
 | `snapshot_of`・`observe` | 変更 | `observe(spec, spent=(), settled=())` | 生死の判定へ渡す `Probes.sprint` を、受けた結果を `observed` に残す形で包む。`observed` を `_recovering` へ渡し、スナップショットに `works` を載せる。`observed` は 1 回の読み直しの中だけで使う |
 | `first_input` | 変更 | 同じ | 開発ループで、`act.recovery` か、`act.resume` かつ `row.recovery_seq` が 0 より大きいときに `takeover` を渡す。中止の並びは変えない |
 | `launch_lane` | 変更 | 同じ | 下の手順 |
@@ -245,7 +248,7 @@ domains/loop/     cli.py  control_decide.py
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_recovering`・`_sprint_state` | 3 レーンの分類 | 指示の無い作業と `settled` は調べない。生死の判定がリリース承認のリクエストを開いた場合も持ち越す。分類は CLI を打たず GitHub を読まない。`observed` が `wait_timeout`・成功・承認ゲートの回答待ちの作業は `_sprint_state` を呼ばない。ほかの停止・結果なし・`observed` に無い作業は呼ぶ | 一覧が読めない・記録が読めない |
+| `_recovering`・`_sprint_state` | 3 レーンの分類 | 指示の無い作業と `settled` は調べない。生死の判定がリリース承認のリクエストを開いた場合も持ち越す。分類は CLI を打たず GitHub を読まない。判定の間に回答が載ってリクエストが閉じた作業は、`awaiting` が真で、新しい `answered_seq` を持つ。順 1〜3 で決まる作業は、`observed` に無くても `_sprint_state` を呼ばない。順 4 まで進む作業のうち、`observed` が `wait_timeout`・成功・承認ゲートの回答待ちの作業は `_sprint_state` を呼ばず、ほかの停止・結果なし・`observed` に無い作業は呼ぶ | 一覧が読めない・記録が読めない |
 | `first_input` | 起動し直しと、指示を受けた作業の回答の後の入力は引き継ぎを持つ | 指示の無い回答の後と中止は持たない | 今と同じ `Unsupported` |
 | `launch_lane` | 起動し直しと `run.log` の 1 行 | 動いていれば打たず行も足さない。`no_seat` から上限で `waiting`。`unseated` が真で上限なら `ndf relay spawn` を打たない | 一覧が読めない起動し直しは打たない |
 
