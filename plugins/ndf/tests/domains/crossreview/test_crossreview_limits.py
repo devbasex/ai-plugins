@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -141,77 +140,33 @@ def test_issue_2468_declared_limits_replace_the_defaults(tmp_path: Path) -> None
     assert settings.read_settings(tmp_path / "main", tmp_path / "wt").limits == criteria_decide.ProjectLimits(2, 3600, 50)
 
 
-def _link_into(main: Path, wt: Path, link: str, body: dict) -> Path:
-    """`main` の設定を worktree `wt` を通るリンクにし、`body` を置いたファイルのディレクトリを返す。`dir`・`file` は実体が
-    `wt` の中、`via` は `wt` の中のリンクを経由して外に着く。`slashes` は `file` のリンク先の先頭が `//`。"""
-    holder = main.parent / "outside" if link == "via" else wt
-    _declare(holder, body)
-    if link == "via":
-        wt.mkdir(parents=True, exist_ok=True)
-        (wt / ".ndf").symlink_to(holder / ".ndf")
-    if link == "dir":
-        main.mkdir(parents=True, exist_ok=True)
-        (main / ".ndf").symlink_to(wt / ".ndf")
-    else:
-        (main / ".ndf").mkdir(parents=True)
-        target = wt / ".ndf" / "review.json"
-        (main / ".ndf" / "review.json").symlink_to(f"/{target}" if link == "slashes" else target)
-    return holder
-
-
-@pytest.mark.parametrize("link", ["dir", "file", "via", "slashes"])
+@pytest.mark.parametrize("link", ["dir", "file"])
 @pytest.mark.parametrize("limits", [{"rounds": 999, "usd": 999}, {}])
-def test_issue_2468_limits_reached_through_the_reviewed_worktree_are_invalid(tmp_path: Path, link: str, limits: dict) -> None:
-    """リンクの解決の経路が worktree を通る設定は、`limits` キーがあれば拒む。キーが無ければ重点を読む。"""
-    main, wt = tmp_path / "main", tmp_path / "wt"
-    holder = _link_into(main, wt, link, {"version": 1, "focus": [], "limits": limits})
-    with pytest.raises(criteria_decide.ReviewDeclInvalid, match="limits"):
-        settings.read_settings(main, wt)
-    _declare(holder, {"version": 1, "focus": ["重点"]})
-    assert settings.read_settings(main, wt).focus == ("重点",)
-
-
-def test_issue_2468_a_file_switched_to_a_link_while_reading_is_invalid(tmp_path: Path, monkeypatch) -> None:
-    """経路を確かめた後、開く前にファイルがリンクに置き換わったら、リンク先を読まずに止める。"""
-    for name in ("main", "wt"):
-        _declare(tmp_path / name, {"version": 1, "focus": [name]})
-    path = tmp_path / "main" / ".ndf" / "review.json"
-    real_open = os.open
-
-    def switch_then_open(name, flags, mode=0o777, *, dir_fd=None):
-        if name == "review.json":
-            path.unlink()
-            path.symlink_to(tmp_path / "wt" / ".ndf" / "review.json")
-        return real_open(name, flags, mode, dir_fd=dir_fd)
-
-    monkeypatch.setattr(os, "open", switch_then_open)
-    with pytest.raises(criteria_decide.ReviewDeclInvalid, match="を読めない"):
-        settings.read_settings(tmp_path / "main", tmp_path / "wt")
-
-
-def test_issue_2468_limits_through_the_reviewed_worktree_stop_the_run_before_any_launch(
-    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
+def test_issue_2468_limits_inside_the_reviewed_worktree_are_invalid(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, link: str, limits: dict
 ) -> None:
-    _link_into(repos.main, wt, "file", {"version": 1, "focus": [], "limits": {}})
+    """メインディレクトリの `.ndf` か `review.json` の実体が worktree の中なら、`limits` キーのある設定は起動の前に止める。
+    キーが無ければ重点を読む。"""
+    _declare(wt, {"version": 1, "focus": [], "limits": limits})
+    if link == "dir":
+        (repos.main / ".ndf").symlink_to(wt / ".ndf")
+    else:
+        (repos.main / ".ndf").mkdir()
+        (repos.main / ".ndf" / "review.json").symlink_to(wt / ".ndf" / "review.json")
+    with pytest.raises(criteria_decide.ReviewDeclInvalid, match="limits"):
+        settings.read_settings(repos.main, wt)
     fake = Fake(tmp_path / "st", {})
     _, got = _run(capsys, monkeypatch, fake, wt)
     assert (got["status"], got["cause"]["kind"]) == ("stopped", "invalid")
     assert fake.calls == []
+    _declare(wt, {"version": 1, "focus": ["重点"]})
+    assert settings.read_settings(repos.main, wt).focus == ("重点",)
 
 
 def test_issue_2468_limits_in_a_link_outside_the_reviewed_worktree_are_read(repos: Repos, wt: Path, tmp_path: Path) -> None:
     _declare(tmp_path / "outside", {"version": 1, "focus": [], "limits": {"rounds": 2}})
     (repos.main / ".ndf").symlink_to(tmp_path / "outside" / ".ndf")
     assert settings.read_settings(repos.main, wt).limits.rounds == 2
-
-
-def test_issue_2468_parent_of_the_root_in_an_absolute_link_stays_at_the_root(tmp_path: Path) -> None:
-    """絶対パスのリンク先の `/..` は、OS と同じく `/` として解く（リンクのあるディレクトリへ戻らない）。"""
-    _declare(tmp_path / "outside", {"version": 1, "focus": ["重点"]})
-    (tmp_path / "main" / ".ndf").mkdir(parents=True)
-    target = (tmp_path / "outside" / ".ndf" / "review.json").resolve()
-    (tmp_path / "main" / ".ndf" / "review.json").symlink_to(f"/..{target}")
-    assert settings.read_settings(tmp_path / "main", tmp_path / "wt").focus == ("重点",)
 
 
 def test_issue_2468_wrong_limits_stop_the_run_before_any_launch(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:

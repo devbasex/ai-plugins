@@ -23,7 +23,6 @@ from ndf.contracts.worker_paths_open import ACL_FIRST_ENTRY as _ACL_FIRST_ENTRY
 from ndf.contracts.worker_paths_open import ACL_TYPE_EXTENDED as _ACL_TYPE_EXTENDED
 from ndf.contracts.worker_paths_open import darwin_acl_lib as _darwin_acl_lib
 from ndf.contracts.worker_paths_open import (
-    MAX_LINKS,
     EntryError,
     EntryUnsafe,
     Origin,
@@ -46,7 +45,6 @@ __all__ = [
     "EntryError",
     "EntryUnreadable",
     "EntryUnsafe",
-    "MAX_LINKS",
     "NAME_RE",
     "NameInvalid",
     "Origin",

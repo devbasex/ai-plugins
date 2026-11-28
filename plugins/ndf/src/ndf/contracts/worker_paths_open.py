@@ -207,7 +207,7 @@ def _walk_parts(walk: "_Walk", parts: Iterable[str]) -> list[str]:
 
 
 # リンクをたどる回数の上限（Linux の MAXSYMLINKS と同じ）。超えたらリンクの循環とみなす
-MAX_LINKS = 40
+_MAX_LINKS = 40
 
 
 class _Walk:
@@ -223,7 +223,7 @@ class _Walk:
         self.root = root
         self.fds = [os.open(root, _SEARCH | os.O_DIRECTORY | os.O_CLOEXEC)]
         self.names: list[str] = []
-        self.links = MAX_LINKS
+        self.links = _MAX_LINKS
         st = os.fstat(self.fds[0])
         self.seen: dict[Path, tuple[int, int]] = {Path(root): (st.st_dev, st.st_ino)}
         self.absent: set[Path] = set()

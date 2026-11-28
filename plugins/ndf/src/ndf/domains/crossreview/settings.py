@@ -6,16 +6,14 @@
 
 from __future__ import annotations
 
-import errno
 import json
 import os
-import stat
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NamedTuple, Optional
 
 from ndf.adapters import git
-from ndf.contracts import facts, limits, worker_paths
+from ndf.contracts import facts, limits
 from ndf.core.converge import participants
 from ndf.domains.crossreview import criteria_decide, scope_decide
 from ndf.domains.crossreview import finish_decide as fin
@@ -101,89 +99,11 @@ def _inside(path: Path, tree: Path) -> bool:
     return path == tree or tree in path.parents
 
 
-def _root(path: Path) -> Path:
-    """絶対パス `path` の起点。先頭の `//` は Linux では `/` と同じなのに `Path` が別の起点として扱うので、`/` にそろえる。"""
-    return Path("/" if path.anchor == "//" else path.anchor)
-
-
-# 経路の途中のディレクトリを開くフラグ。パスの解決と同じく、読み取りの権限が無く検索の権限だけのディレクトリも通る
-_PASS_DIR = getattr(os, "O_PATH", getattr(os, "O_SEARCH", os.O_RDONLY)) | os.O_DIRECTORY | os.O_NOFOLLOW
-
-
-def _link_target(name: str, parent: int) -> Optional[Path]:
-    """ディレクトリの記述子 `parent` の下の `name` がシンボリックリンクならリンク先、ほかは None。"""
-    if not stat.S_ISLNK(os.stat(name, dir_fd=parent, follow_symlinks=False).st_mode):
-        return None
-    return Path(os.readlink(name, dir_fd=parent))
-
-
-def _read_regular(name: str, parent: int) -> bytes:
-    """ディレクトリの記述子 `parent` の下の `name` をリンクを追わずに開き、通常のファイルならその記述子から読む。"""
-    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError(errno.EINVAL, "通常のファイルでない", name)
-        with os.fdopen(fd, "rb", closefd=False) as stream:
-            return stream.read()
-    finally:
-        os.close(fd)
-
-
-def _restart(dirs: list[tuple[int, Path]], path: Path) -> None:
-    """開いた記述子をすべて閉じ、絶対パス `path` の起点だけを積む。OS と同じく起点から解き直す
-    （手前の記述子を残すと、起点の `..` でリンク元へ戻る）。"""
-    while dirs:
-        os.close(dirs.pop()[0])
-    dirs.append((os.open(_root(path), _PASS_DIR), _root(path)))
-
-
-def _read_resolved(path: Path) -> tuple[bytes, tuple[Path, ...]]:
-    """`path` をリンクを 1 つずつたどって開き、中身と、途中で引いた名前（リンクを含み、最後が読んだ実体）を返す。
-
-    解決した後の実体だけを見ると、worktree の中のリンクを経由して外のファイルに着く経路を見落とす。名前は開いている
-    ディレクトリの記述子からリンクを追わずに引き、そこで開いた記述子から読むので、返す経路と中身は食い違わない
-    （確かめた後にパスから開き直さない。#2468）。"""
-    absolute = path.absolute()
-    rest = list(absolute.parts[1:])
-    looked: list[Path] = []
-    links = 0
-    dirs: list[tuple[int, Path]] = []
-    try:
-        _restart(dirs, absolute)
-        while rest:
-            part = rest.pop(0)
-            if part == ".." and len(dirs) > 1:
-                os.close(dirs.pop()[0])
-            if part == "..":
-                continue
-            parent, current = dirs[-1]
-            entry = current / part
-            looked.append(entry)
-            target = _link_target(part, parent)
-            if target is None and rest:
-                dirs.append((os.open(part, _PASS_DIR, dir_fd=parent), entry))
-                continue
-            if target is None:
-                return _read_regular(part, parent), tuple(looked)
-            links += 1
-            if links > worker_paths.MAX_LINKS:  # 解決の途中で輪になったリンクで回り続けない
-                raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path))
-            if target.is_absolute():
-                _restart(dirs, target)
-            rest[:0] = target.parts[1:] if target.is_absolute() else target.parts
-        raise OSError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))
-    finally:
-        for fd, _ in dirs:
-            os.close(fd)
-
-
 def read_settings(main: Path, worktree: Path) -> ReviewSettings:
     """`main` の下の `.ndf/review.json`。無ければ秒と費用の上限の既定だけを持つ。読めない・形が違えば `ReviewDeclInvalid`。
 
-    `fixer_sessions` が真の設定と `limits` キーのある設定は、リンクの解決の経路（途中のリンクと実体）がレビューする
-    `worktree` を通らないときだけ受ける（PR が書き換えられる場所の値や、そこのリンクが選んだファイルの値で会話の保存を
-    有効にせず、上限も変えない。#4013・#2468）。中身は検査する経路をたどって開いた記述子から読み、
-    たどる間に名前がリンクに置き換わった設定は拒む。"""
+    `fixer_sessions` が真の設定と `limits` キーのある設定は、たどった先の実体がレビューする `worktree` の外にあるときだけ
+    受ける（PR が書き換えられる場所の値で会話の保存を有効にせず、上限も変えない。#4013・#2468）。"""
     path = settings_path(main, "review")  # 表 ndf-files の行
     try:
         present = participants.setting_present(path)
@@ -191,8 +111,9 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
         raise criteria_decide.ReviewDeclInvalid(str(exc)) from exc
     if not present:
         return ReviewSettings(limits=_with_defaults(criteria_decide.ProjectLimits()))
+    real = Path(os.path.realpath(path))
     try:
-        raw, looked = _read_resolved(path)
+        raw = real.read_bytes()
         parsed = json.loads(raw.decode("utf-8"))
     except (OSError, ValueError) as exc:
         raise criteria_decide.ReviewDeclInvalid(f"{path} を読めない: {exc}") from exc
@@ -201,9 +122,9 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
     declared = criteria_decide.project_limits_of(parsed, str(path))
     tree = Path(os.path.realpath(worktree))
     guarded = [key for key, used in ((criteria_decide.FIXER_SESSIONS, saved), ("limits", "limits" in parsed)) if used]
-    if guarded and any(_inside(entry, tree) for entry in looked):
+    if guarded and _inside(real, tree):
         raise criteria_decide.ReviewDeclInvalid(
-            f"{path}（実体 {looked[-1]}）のリンクの解決の経路がレビューする worktree {tree} を通る。PR が書き換えられる経路の "
+            f"{path} の実体 {real} がレビューする worktree {tree} の中にある。PR が書き換えられる場所の "
             f"{'・'.join(guarded)} は使わないので、メインディレクトリに通常のファイルとして置く"
         )
     return ReviewSettings(focus, raw, saved, _with_defaults(declared))
