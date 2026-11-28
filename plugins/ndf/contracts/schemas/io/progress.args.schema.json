@@ -291,6 +291,28 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "next",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "machine_id": {
+          "type": "string",
+          "x-ndf-positional": true
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "machine_id"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "question",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -395,6 +417,28 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "resync",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "machine_id": {
+          "type": "string",
+          "x-ndf-positional": true
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "machine_id"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "retry",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -441,6 +485,32 @@
         "machine_id": {
           "type": "string",
           "x-ndf-positional": true
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "machine_id"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "wait",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "machine_id": {
+          "type": "string",
+          "x-ndf-positional": true
+        },
+        "--timeout": {
+          "type": "number",
+          "description": "待つ秒数の上限"
         },
         "--cwd": {
           "type": "string",

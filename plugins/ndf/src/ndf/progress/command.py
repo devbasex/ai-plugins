@@ -816,6 +816,16 @@ REQUEST_ID_HELP = (
 )
 
 
+def _add_driving(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    """工程を流す側のサブコマンドの引数の形（規約の生成の入力）。受けるのは gate.entry で、`command` は受けない。"""
+    sub.add_parser("next", help="次の工程を流す").add_argument("machine_id")
+    wait = sub.add_parser("wait", help="工程を流す作業の終わりを待つ")
+    wait.add_argument("machine_id")
+    wait.add_argument("--timeout", type=float, help="待つ秒数の上限")
+    sub.add_parser("resync", help="進捗記録を揃え直す").add_argument("machine_id")
+    sub.add_parser("reread", help="承認の前の確認をやり直し、承認ゲートの待ちを出し直す").add_argument("machine_id")
+
+
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog=f"ndf {TOOL}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="action", required=True)
@@ -869,9 +879,7 @@ def parser() -> argparse.ArgumentParser:
     )
     gathered.add_argument("--branch", help="スプリントブランチ（省けば worktree のブランチ）")
     gathered.add_argument("--remote", help="リモート名（省けば worktree の設定の remote か既定）")
-    sub.add_parser("reread", help="承認の前の確認をやり直し、承認ゲートの待ちを出し直す").add_argument(
-        "machine_id"
-    )  # 受けるのは gate.entry
+    _add_driving(sub)
     add_cwd(sub.choices.values())
     return ap
 

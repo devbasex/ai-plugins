@@ -35,6 +35,9 @@ def test_subcommands_keep_their_order():
         "restore",
         "docs-only",
         "gathered",
+        "next",
+        "wait",
+        "resync",
         "reread",
     ]
 
