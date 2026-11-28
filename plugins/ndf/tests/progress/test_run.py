@@ -23,6 +23,8 @@ from ndf.contracts import causes, result
 from ndf.core import route
 from ndf.progress import command, definition, gate, invoke, issue_values, model, records, run, stages, store
 
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 ISSUE = 3092
 
 

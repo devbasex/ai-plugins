@@ -16,6 +16,8 @@ from ndf.contracts import causes
 from ndf.core import durable
 from ndf.progress import command, definition, invoke, model, stages, store
 
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 
 def _run(capsys, last_result, *argv: str) -> tuple[int, dict]:
     code = command.main(list(argv))

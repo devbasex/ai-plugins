@@ -135,10 +135,11 @@ pace: fast
 | 作業場所の用意 | `worktree`（メインディレクトリで編集してよいパスだけなら不要） | `worktree`（メインディレクトリで編集してよいパスだけなら不要） | `worktree` | `worktree` | `worktree` |
 | 設計 | `design`（該当時） | `design`（該当時） | `design` | `design` | `design` |
 | 詳細設計 | — | — | `design` | `design` | — |
+| 計画 | — | — | `implementation-plan` | `implementation-plan` | — |
 | 素材の収集と出典の確定 | — | — | — | — | `document-sources` |
 | ドキュメント再構成 | — | — | `document-rebuild`（設計 Pull Request を分けた場合） | `document-rebuild` | `document-rebuild` |
 | ドキュメントレビュー | — | — | `pr` → `cross-review` → `merged`（設計 Pull Request を分けた場合） | `pr` → `cross-review` → `merged` | `pr` → `cross-review` → `merged` |
-| 計画 | — | `implementation-plan` | `implementation-plan` | `implementation-plan` | `implementation-plan`（執筆を分担する場合） |
+| 計画 | — | `implementation-plan` | — | — | `implementation-plan`（執筆を分担する場合） |
 | 実装 | 直接編集 | 実行 → [operation-run.md](references/operation-run.md) | `refactoring` | `tdd-cycle` | `document-drafting` |
 | `リファクタリング` | — | — | `cross-refactoring` | `cross-refactoring` | — |
 | `コードレビュー` | `cross-review` | `cross-review` | `pr-review` | `cross-review` | `cross-review` |

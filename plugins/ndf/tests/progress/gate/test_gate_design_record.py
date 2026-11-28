@@ -1,13 +1,14 @@
 """承認ゲートと承認の記録のつなぎ（issues/issue-3702-design-detail.md の「承認ゲートとのつなぎ」）。
 
-工程「ドキュメントレビュー」が設計承認ゲートを持つ定義は、まだ配る定義に無い（工程の並びの切り替えは後の変更）。
-ここでは同じ id とステップの形の定義を組んで、ステートマシンを流す。
+配る standard の定義でステートマシンを流す。設計承認ゲートは工程「ドキュメントレビュー」にある。
 """
 
 from __future__ import annotations
 
 import dataclasses
+import importlib.util
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import git_sandbox
@@ -15,49 +16,22 @@ import pytest
 
 from ndf.adapters.git import Git
 from ndf.contracts import result
-from ndf.progress import definition, gate, invoke, model, run, run_view, stage_inputs, stages
+from ndf.progress import definition, gate, invoke, model, run, run_view, stage_inputs
 from ndf.progress import design_record as dr
 
-REVIEW, IMPLEMENT = "ドキュメントレビュー", "実装"
+REVIEW = "ドキュメントレビュー"
 PR = 4565
-HEAD_STEPS = ["design-pr-review", "units-check", "docs-ci", "design-mvv"]
+HEAD_STEPS = ["design-pr-review", "units-check", "docs-ci", "design-mvv", "design-reading"]
 SKIP_WHY = ["進め方 normal は承認ゲートを MVV 判定で省かない"]
 
 
-def _snapshot(real: stages.Snapshot) -> stages.Snapshot:
-    """設計のステップの形を借りた、工程「ドキュメントレビュー」（設計承認ゲートを持つ）と工程「実装」の定義。"""
-    steps = {st.id: st for st in real.steps()}
-
-    def step(sid: str, like: str, stage: str = REVIEW, **change) -> stages.StepDef:
-        return dataclasses.replace(steps[like], id=sid, stage=stage, **change)
-
-    review = stages.StageDef(
-        id="document-review",
-        name=REVIEW,
-        phase="design",
-        steps=(
-            step("design-pr-review", "design-review"),
-            step("units-check", "design-mvv"),
-            step("docs-ci", "design"),
-            step("design-mvv", "design-mvv"),
-            step("design-gate", "design-gate"),
-            step("design-merge-approved", "design-merge"),
-            step("design-sync", "design-mvv"),
-        ),
-        inputs=("worktree", "branch"),
-        optional_inputs=("reviewed", "design_units"),
-        input_ref=real.stages[2].input_ref,
-        output_ref=real.stages[2].output_ref,
-    )
-    implement = stages.StageDef(
-        id="implement",
-        name=IMPLEMENT,
-        phase="implement",
-        steps=(step("impl", "design", IMPLEMENT),),
-        input_ref=real.stages[2].input_ref,
-        output_ref=real.stages[2].output_ref,
-    )
-    return dataclasses.replace(real, stages=(real.stage("作業場所の用意"), review, implement))
+def _load_lanes():
+    """レーンの部品（tests/progress/lanes.py。偽の作業の結果）。"""
+    spec = importlib.util.spec_from_file_location("lanes", Path(__file__).parents[1] / "lanes.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _unit_doc(*issues: int) -> dict:
@@ -99,8 +73,8 @@ def work(repo):
 class Fake:
     """作業の偽物。ステップごとの outputs を返し、`script[ステップ]` があればその結果を返す。"""
 
-    def __init__(self, repo, head: str, worktree_steps: set[str]) -> None:
-        self.worktree_steps = worktree_steps
+    def __init__(self, repo, head: str, review_steps: set[str], lanes) -> None:
+        self.review_steps, self.lanes = review_steps, lanes
         self.reviewed = {"repo": "o/r", "pr": PR, "head": head, "base": "main"}
         self.units = {
             "head": head,
@@ -113,13 +87,13 @@ class Fake:
             "units": [_unit_item("単位7", 7, 1), _unit_item("単位8", 8, 2)],
         }
         self.mvv = {"gate": "design", "skip": False, "verdict": None, "why": SKIP_WHY}
-        self.values = {"worktree": str(repo), "branch": "sprint/s1"}
+        self.values = {**lanes.values(repo, "sprint/s1"), "design_pr": PR}
         self.calls: list[invoke.StageRun] = []
         self.script: dict[str, invoke.StageResult] = {}
 
     def __call__(self, r, cwd, work_dir, answer):
-        if r.step in self.worktree_steps:
-            return invoke.finished(r, result.result("plan", "ok", "用意した", outputs={k: self.values[k] for k in r.outputs}))
+        if r.step not in self.review_steps:
+            return self.lanes.ok_result(r, self.values)
         self.calls.append(r)
         if r.step in self.script:
             return self.script.pop(r.step)
@@ -138,12 +112,9 @@ class Fake:
 
 @pytest.fixture
 def machine(monkeypatch, repo, work, st, env, lane_sprint, flow):
-    """レーンにあるステートマシンを、その定義で作り、偽の作業と合わせて返す。"""
-    real = definition.load_definition("standard")
-    monkeypatch.setattr(definition, "load_definition", lambda mode: _snapshot(real))
-    # 工程の入力の規約への reviewed・design_units の追加は後の変更（工程の並びの切り替え）
-    monkeypatch.setattr(definition, "validate_stage_input", lambda stage, obj: [])
-    fake = Fake(repo, work, {step.id for step in real.stage("作業場所の用意").steps})
+    """レーンにあるステートマシンを、配る定義で作り、偽の作業と合わせて返す。"""
+    review = definition.load_definition("standard").stage(REVIEW)
+    fake = Fake(repo, work, {step.id for step in review.steps}, _load_lanes())
     _, tid = lane_sprint("--issues", "7", "8")
     fenv = run.Env(**{**vars(env), "invoker": fake})
     return SimpleNamespace(tid=tid, fake=fake, env=fenv, head=work, turn=lambda: flow.turn(tid, fenv))
@@ -340,7 +311,7 @@ def test_the_mvv_answer_carries_the_record(st, machine):
     assert _answers(st, machine.tid)[-1][dr.TARGET_KEY] == machine.fake.record()
 
 
-@pytest.mark.parametrize("change", [{"base": "sprint/x"}, {"head": "b" * 40}, {"repo": None}])
+@pytest.mark.parametrize("change", [{"base": "sprint/x"}, {"head": "b" * 40}, {"repo": "o/other"}])
 def test_a_judgement_of_another_target_does_not_skip_the_gate(st, machine, change):
     _skipping(machine, **change)
 

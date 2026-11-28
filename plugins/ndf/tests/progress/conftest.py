@@ -10,6 +10,7 @@ SQLite に固有の検査・バックアップ・戻し（P1-1・P1-2・P1-5）�
 
 from __future__ import annotations
 
+import copy
 import functools
 import subprocess
 import time
@@ -18,6 +19,7 @@ import uuid
 import pytest
 
 from ndf.core import durable
+from ndf import contracts
 from ndf.progress import command, definition, model, store
 
 # モードの定義はテストの間に変わらない。読むたびに流す公式のスキーマでの検査（1 回 0.3〜1.7 秒）をモードごとに 1 回で済ませる
@@ -27,6 +29,48 @@ _load_definition = functools.cache(definition.load_definition)
 @pytest.fixture(autouse=True)
 def _definition_checked_once(monkeypatch):
     monkeypatch.setattr(definition, "load_definition", _load_definition)
+
+
+def _definition_before_the_split(mode: str):
+    """切り替え（#3702）の前の並びの定義。standard・legacy-refactor の設計承認ゲートが工程「設計」にある。
+
+    この並びは切り替えの前に作ったスプリントの保存した定義に残り、そのまま流れる（決定 10）。documentation の工程「設計」も
+    同じ形である。今の定義の文書から、ステップのモードの指定と工程表の行を戻して組む。ほかのモードは今の定義を返す。
+    """
+    if mode not in ("standard", "legacy-refactor"):
+        return _load_definition(mode)
+    mode_doc = contracts.load_json(f"{definition.MODES_DIR}/{mode}.json")
+    docs = copy.deepcopy(definition._stage_docs())
+    for step in docs["design"]["do"]:
+        (body,) = step.values()
+        if "modes" in body["metadata"]["ndf"]:
+            body["metadata"]["ndf"]["modes"] = ["documentation", "legacy-refactor", "standard"]
+        if "design-mvv" in step or "design-merge" in step:
+            del body["metadata"]["ndf"]["modes"]
+    review = docs["document-review"]
+    review["do"] = [step for step in review["do"] if next(iter(step)) in ("docs-pr", "docs-review", "docs-merge")]
+    for step in review["do"]:
+        (body,) = step.values()
+        del body["metadata"]["ndf"]["modes"]
+    meta = review["metadata"]["ndf"]
+    meta["inputs"] = ["worktree", "branch"]
+    del meta["optional_inputs"], meta["outputs"]
+    del docs["plan"]["metadata"]["ndf"]["outputs"]
+    docs["implement"]["metadata"]["ndf"]["optional_inputs"] = ["branch"]
+    mode_doc = copy.deepcopy(mode_doc)
+    rows = {next(iter(row)): row for row in mode_doc["do"]}
+    plan_row = rows.pop("計画")
+    plan_row["計画"]["run"]["workflow"]["name"] = "plan"
+    names = list(rows)
+    names.insert(names.index("ドキュメントレビュー") + 1, "計画")
+    mode_doc["do"] = [plan_row if n == "計画" else rows[n] for n in names]
+    return definition.build(mode_doc, docs)
+
+
+@pytest.fixture
+def design_gate_in_the_design_stage(monkeypatch, _definition_checked_once):
+    """設計承認ゲートの仕組みを、切り替えの前の並び（工程「設計」にゲートがある）で確かめる。"""
+    monkeypatch.setattr(definition, "load_definition", functools.cache(_definition_before_the_split))
 
 
 @pytest.fixture(scope="session")
