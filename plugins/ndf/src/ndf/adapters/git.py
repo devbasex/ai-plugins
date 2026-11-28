@@ -54,6 +54,8 @@ LogEntry = tuple[str, tuple[str, ...], list[tuple[str, str, str, str]]]
 # ブランチの参照の接頭辞（`git worktree list --porcelain` の branch の行）
 # Git のツリーで通常のファイルを表すモード（実行できるファイルを含む）
 REGULAR_MODES = ("100644", "100755")
+# Git のツリーでディレクトリ（サブツリー）を表すモード（`ls-tree` の表記と、ツリーのオブジェクトの中の表記が同じ）
+TREE_MODE = "40000"
 HEADS = "refs/heads/"
 # タグの参照の接頭辞
 TAGS = "refs/tags/"

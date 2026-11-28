@@ -24,7 +24,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import contracts, identity
 from ndf.adapters import github, llm, publish, run_log
-from ndf.adapters.git import Git, GitError
+from ndf.adapters.git import TREE_MODE, Git, GitError
 from ndf.adapters.github import GitHub, GitHubError, Pull, Unread
 from ndf.contracts import internal, limits
 from ndf.core import approval_words, issue_docs, merge_approval, production_merge
@@ -165,6 +165,10 @@ def _find_entries(raw: bytes, count: int, name: bytes) -> tuple[bool, list[tuple
     return missed, hits
 
 
+# ツリーのオブジェクトの中のディレクトリのモード（バイト列で比べる）
+_TREE_MODE = TREE_MODE.encode()
+
+
 def _tree_entry(raw: bytes, start: int, end: int, name: bytes, width: int) -> Optional[tuple[str, bool]]:
     """`raw[start:end]` のツリーの本体で `name` のエントリーを探し、（オブジェクト ID, ツリーか）を返す。無ければ None。"""
     pos = start
@@ -172,7 +176,7 @@ def _tree_entry(raw: bytes, start: int, end: int, name: bytes, width: int) -> Op
         space = raw.index(b" ", pos, end)
         nul = raw.index(b"\0", space, end)
         if nul - space - 1 == len(name) and raw.startswith(name, space + 1):
-            return raw[nul + 1 : nul + 1 + width].hex(), raw[pos:space] == b"40000"
+            return raw[nul + 1 : nul + 1 + width].hex(), raw[pos:space] == _TREE_MODE
         pos = nul + 1 + width
     return None
 

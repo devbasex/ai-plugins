@@ -10,12 +10,13 @@ from __future__ import annotations
 import contextlib
 import os
 import posixpath
+import shlex
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
-from ndf.adapters.git import REGULAR_MODES, Git, GitError
+from ndf.adapters.git import REGULAR_MODES, TREE_MODE, Git, GitError
 from ndf.contracts import worker_paths
 from ndf.core import issue_docs, requirements_history
 from ndf.core.requirements_decide import Doc, Lookup, RequirementsError, parse_doc
@@ -110,10 +111,6 @@ def tree_candidates(git: Git, commit: str, numbers: frozenset[int]) -> dict[str,
     return _tree_docs(git, commit, listed, numbers)
 
 
-# ツリーのオブジェクトの中で、ディレクトリのエントリのモード（`Git.objects` の表の値）
-_TREE_MODE = "40000"
-
-
 def _folder_entries(commit: str, root: Optional[tuple[str, Any]], got: Optional[tuple[str, Any]]) -> list[tuple[str, str, str]]:
     """`Git.objects` で読んだ `<コミット>^{tree}`（`root`）と `<コミット>:issues`（`got`）を、`issues/` の直下のエントリの
     （モード・id・パス）にする。
@@ -125,7 +122,7 @@ def _folder_entries(commit: str, root: Optional[tuple[str, Any]], got: Optional[
     if root is None or root[0] != "tree":
         raise _not_local(commit)
     entry = root[1].get(_FOLDER)
-    if entry is None or entry[0] != _TREE_MODE:
+    if entry is None or entry[0] != TREE_MODE:
         return []
     if got is None or got[0] != "tree":
         raise _not_local(commit)
@@ -134,9 +131,13 @@ def _folder_entries(commit: str, root: Optional[tuple[str, Any]], got: Optional[
 
 def _not_local(commit: str) -> RequirementsError:
     # `git fetch` は、起点のコミットが取得済みでリモートの参照が変わらなければ、欠けたツリーを補うとは限らない。
-    # 取得を止めない git で同じツリーを読むと、部分クローンの取得元から欠けたオブジェクトを取得する
+    # 取得を止めない git で同じツリーを読むと、部分クローンの取得元から欠けたオブジェクトを取得する。
+    # 検索と同じく置換参照を読まずに元のオブジェクトを取り（`--no-replace-objects`）、サブディレクトリから打っても
+    # リポジトリ直下の issues/ を指す（`--full-tree`）
     return RequirementsError(
-        "precondition", f"起点のコミット {commit} の {_FOLDER}/ が手元に無い。`git ls-tree {commit} -- {_FOLDER}/` で取得してから打ち直す"
+        "precondition",
+        f"起点のコミット {commit} の {_FOLDER}/ が手元に無い。"
+        f"`git --no-replace-objects ls-tree --full-tree {commit} -- {_FOLDER}/` で取得してから打ち直す",
     )
 
 
@@ -148,14 +149,16 @@ def _tree_docs(git: Git, commit: str, listed: Sequence[tuple[str, str, str]], nu
             raise RequirementsError("precondition", f"通常ファイルでない要求仕様書は読まない: {path}（コミット {commit}）")
     with _git_stops():
         blobs = git.blobs(*(object_id for _, object_id, _ in entries)) if entries else []
-    out: dict[str, bytes] = {}
-    for (_, _, path), raw in zip(entries, blobs):
-        if raw is None:
-            raise RequirementsError(
-                "precondition", f"{path}（コミット {commit}）の内容が手元に無い。`git cat-file -e {commit}:{path}` で取得してから打ち直す"
-            )
-        out[path] = raw
-    return out
+    lacking = [path for (_, _, path), raw in zip(entries, blobs) if raw is None]
+    if lacking:
+        # 欠けた本文をすべて 1 回の案内で補えるようにし、本文の数だけ打ち直させない。置換参照は検索と同じく読まない
+        names = " ".join(shlex.quote(f"{commit}:{path}") for path in lacking)
+        raise RequirementsError(
+            "precondition",
+            f"{'、'.join(lacking)}（コミット {commit}）の内容が手元に無い。"
+            f"`printf '%s\\n' {names} | git --no-replace-objects cat-file --batch > /dev/null` で取得してから打ち直す",
+        )
+    return {path: raw for (_, _, path), raw in zip(entries, blobs) if raw is not None}
 
 
 def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -> Lookup:

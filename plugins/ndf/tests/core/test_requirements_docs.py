@@ -579,9 +579,22 @@ def test_lookup_tells_a_missing_base_tree_from_a_base_without_issues(tmp_path: P
     look = lambda: docs.lookup([7], root=tmp_path, git=git, repo="o/r", base="main", remote="origin")  # noqa: E731
     if missing is None:
         # PR 4781 の r3-2: 欠けたツリーを補う手順（取得を止めない ls-tree）を案内する
-        assert f"git ls-tree {BASE} -- issues/" in _stops(look).detail
+        # 差分レビューの r1-1・r1-2: サブディレクトリからでも直下の issues/ を、置換参照を読まずに取得させる
+        assert f"git --no-replace-objects ls-tree --full-tree {BASE} -- issues/" in _stops(look).detail
     else:
         assert look().missing == missing
+
+
+def test_lookup_names_every_missing_base_body_in_one_command(tmp_path: Path) -> None:
+    # 差分レビューの r1-3: 起点のツリーの本文が複数欠けていれば、1 回の案内ですべて補えるようにする
+    store = {
+        f"{BASE}^{{tree}}": ("tree", {"issues": ("40000", "a" * 40)}),
+        f"{BASE}:issues": ("tree", {"issue-7-requirements.md": ("100644", "7" * 40), "issue-9-requirements.md": ("100644", "9" * 40)}),
+    }
+    git = _CountingGit(store, [])
+    detail = _stops(lambda: docs.lookup([7, 9], root=tmp_path, git=git, repo="o/r", base="main", remote="origin")).detail
+    assert f"{BASE}:issues/issue-7-requirements.md {BASE}:issues/issue-9-requirements.md" in detail
+    assert "git --no-replace-objects cat-file --batch" in detail
 
 
 def test_find_stops_on_a_missing_number(repo: Path) -> None:
