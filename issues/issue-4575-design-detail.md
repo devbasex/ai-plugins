@@ -646,7 +646,7 @@ tmux に無い対象は次の表のとおりに扱う。`signalled` は停止シ
 | `RunState.forgotten` | `tuple[str, ...]`（空） | 前の記録を忘れた指示の `<スプリントの ID>:<指示の番号>` |
 | `RunState.halted_by_user` | `tuple[tuple[str, str], ...]`（空） | `(スプリントの ID, 停止の時刻)` |
 | `RunState.deadline` | `Optional[float]`（`None`） | 今の待ちの期限（UNIX 時刻の秒）。計画で 1 つ。起動の手では変えない。`woken` は `read_at` を同じ単位に変えて比べる |
-| `RunState.full_wait` | `bool`（真） | 直前に返した待ちの秒が間隔の全体か。`woke` が偽でこれが真なら、間隔の全体を時間切れまで待った。前のバージョンの記録の待ちはすべてこれに当たる |
+| `RunState.full_wait` | `bool`（真） | 直前に返した待ちの秒が間隔の全体か。`woke` が偽でこれが真なら、間隔の全体を時間切れまで待った。前のバージョンが書いた記録には `full_wait` の項目が無い。その記録の待ちは、すべて間隔の全体を待ったものとして扱い、値は真になる |
 | `RunState.woke` | `bool`（偽） | 直前の待ちがメッセージで終わったか（`Done(Sleep)` の値が None でない） |
 | `RunState.first_since` | `tuple[tuple[str, str], ...]`（空） | 作業を始める起動の `(起動のキー, 照らす時刻)`。`_reopen_closed` が戻すキーは外す |
 | `RunState.seatless` | `tuple[str, ...]`（空） | 席が無いと断られた起動のキー |
@@ -922,7 +922,7 @@ tmux に無い対象は次の表のとおりに扱う。`signalled` は停止シ
 
 内部の型は次の 2 つである。
 
-- `Mode(instructed: bool, handoff: Optional[str], takeover: bool)`
+- `Mode(instructed: bool, handoff: Optional[str], takeover: bool)`。`instructed` は、`start` が指示を書いた後に起動した `run` であること。`handoff` は、準備完了の通知を親（`start`）へ返すための識別子。`takeover` は、前のバージョンの `run` から記録を引き継ぐ `run` であること
 - `Started(pid: Optional[int], note: str)`
 
 排他のキーは `lanes-<計画名>`（実行）・`lanestart-<計画名>`（開始）・`lanescapable-<計画名>`（対応版）で、このモジュールに置く。準備完了のファイルは `<記録の名前>.ready.<識別子>` で、`handover_path` と同じディレクトリに置く。
@@ -930,6 +930,7 @@ tmux に無い対象は次の表のとおりに扱う。`signalled` は停止シ
 - `start_run`
   - 事前条件: 指示は書いてコミットしてある
   - 事後条件: 起動した子が通知する前に開始の排他を放さない
+  - 事後条件（`start` と `status`）: `start` は開始の排他の中で先に対応版のロックを試し、持たれていれば実行のキーのロックを試さない
   - 副作用: 子プロセスの起動と終了、排他、耐久の記録へのメッセージ
 - `acquire`
   - 事後条件: 下の表のとおりに、`mode.takeover` を先に見る。引き継ぎの子は `handoff` と `takeover` の両方を持つためである
@@ -947,7 +948,6 @@ tmux に無い対象は次の表のとおりに扱う。`signalled` は停止シ
 3. この `run` の `take_over` が真を返した後だけ、`durable.run_lock_blocking` の止まる flock で `wait_max` まで待つ。確認は繰り返さない
 4. `durable.lock-wait`（手順 2 の調べ直し）か `wait_max`（手順 3 の flock）を超えれば `StoreInUse`
 
-  - 事後条件（`start` と `status`）: `start` は開始の排他の中で先に対応版のロックを試し、持たれていれば実行のキーのロックを試さない
 - `take_over`
   - 副作用: 印の書き込み、`cancel_before_launch`、`send_to`
 - `resume_cancelled`
@@ -962,7 +962,7 @@ tmux に無い対象は次の表のとおりに扱う。`signalled` は停止シ
 | `start_run` | 前の状態が新しく作った計画か未着手（区切り停止は下の 2 行） | `--instructed` で起動して pid を返す（今と同じに待たない） |
 | `start_run` | 区切り停止で、実行のロックが空くか、持ち手が対応版 | 同上（子がロックを待つ） |
 | `start_run` | 区切り停止で、持ち手が前のバージョン | `--instructed --handoff <識別子> --takeover` で起動して通知を待つ |
-| `start_run` | 実行中・対応版のロックと実行のロックが空く | `--instructed --handoff` で起動して通知を待つ |
+| `start_run` | 実行中の計画で、対応版のロックも実行のキーのロックも空いている | `--instructed --handoff` で起動して通知を待つ |
 | `start_run` | 実行中・持ち手が対応版（対応版のロックが持たれている。実行のロックの空きは問わない） | `wake`。`pid` は `None` |
 | `start_run` | 実行中・持ち手が前のバージョン | `--takeover` を足して起動し、通知を待つ |
 | `start_run` | 子が通知せず終わり、持ち手が対応版 | `wake`。`pid` は `None` |
