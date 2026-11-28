@@ -114,6 +114,36 @@ class UnitsStopped(Exception):
         self.retry_after = retry_after
 
 
+# --- 承認した対象 ---------------------------------------------------------------------------------
+
+
+def recorded_review(run: StageRun) -> Optional[Mapping[str, Any]]:
+    """承認の回答の記録が持つ、レビューした対象。無ければ None。"""
+    record = None if run.approved is None else run.approved.get("design_target")
+    review = record.get("review") if isinstance(record, dict) else None
+    return review if isinstance(review, dict) else None
+
+
+def approved_target(t: route.Template, run: StageRun) -> dict[str, route.Value]:
+    """同じ工程の承認ゲートの最新の承認の回答から取る、承認した対象の差し込み。
+
+    `approved_pr` を持つテンプレート（設計の PR のマージ。#3702）は承認の記録のレビューした対象を使う（記録の無い回答は、
+    `template_values` が先に approval_stale で止める）。ほかは回答が見た HEAD とマージ先である。無い値は空文字で、
+    `ndf ci merge` が断る（旧版の回答は approval_stale で止め、承認ゲートが質問し直す。#4409）。
+    """
+    seen: Mapping[str, Any] = run.approved if run.approved is not None else {}
+    if "approved_pr" in t.params:
+        review = recorded_review(run)
+        seen = review if review is not None else {}
+    held = {
+        "approved_repo": seen.get("repo"),
+        "approved_pr": seen.get("pr"),
+        "approved_head": seen.get("head"),
+        "approved_base": seen.get("base"),
+    }
+    return {name: str(v) if isinstance(v, (str, int)) else "" for name, v in held.items() if name in t.params}
+
+
 # --- 工程「ドキュメントレビュー」の設計の PR のレビュー（#3702） ------------------------------------
 
 # レビューの起動が読む足すべき内容のファイル（プランの実行の保存先の下）

@@ -565,7 +565,7 @@ def test_a_record_of_a_newer_version_stops_instead_of_asking_a_human(repo: Path,
 
 
 def _raising(exc: Exception) -> Any:
-    def open_hub(root: Path, remote: str) -> Hub:
+    def open_hub(root: Path, remote: str, slug: str) -> Hub:
         raise exc
 
     return open_hub

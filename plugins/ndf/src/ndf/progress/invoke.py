@@ -428,15 +428,8 @@ def _require_approval_record(t: route.Template, run: StageRun) -> None:
     差し込みとマージの方式を決める前に断る。空の値のままでは方式が決まらず、決まっても `ndf ci merge` が引数の誤りで
     止まり、どちらも承認を取り直す経路（approval_stale）へ戻らない。
     """
-    if "approved_pr" in t.params and _recorded_review(run) is None:
+    if "approved_pr" in t.params and plan_runs.recorded_review(run) is None:
         raise ApprovalRecordMissing(f"テンプレート {t.name} がマージする対象を持つ承認の記録が、承認の回答に無い")
-
-
-def _recorded_review(run: StageRun) -> Optional[Mapping[str, Any]]:
-    """承認の回答の記録が持つ、レビューした対象。無ければ None。"""
-    record = (run.approved or {}).get("design_target")
-    review = record.get("review") if isinstance(record, dict) else None
-    return review if isinstance(review, dict) else None
 
 
 def _merge_method_first(
@@ -568,27 +561,8 @@ def _fill_production_gate(t: route.Template, run: StageRun) -> dict[str, route.V
         held = PRODUCTION_GATE[t.name]
         out["production_gate"] = held if held != _STALE or run.gated else _DEFER
     if "approved_head" in t.params:
-        out.update(_approved_target(t, run))
+        out.update(plan_runs.approved_target(t, run))
     return out
-
-
-def _approved_target(t: route.Template, run: StageRun) -> dict[str, route.Value]:
-    """同じ工程の承認ゲートの最新の承認の回答から取る、承認した対象の差し込み。
-
-    `approved_pr` を持つテンプレート（設計の PR のマージ。#3702）は承認の記録のレビューした対象を使う（記録の無い回答は、
-    `template_values` が先に approval_stale で止める）。ほかは回答が見た HEAD とマージ先である。無い値は空文字で、
-    `ndf ci merge` が断る（旧版の回答は approval_stale で止め、承認ゲートが質問し直す。#4409）。
-    """
-    seen: Mapping[str, Any] = run.approved if run.approved is not None else {}
-    if "approved_pr" in t.params:
-        seen = _recorded_review(run) or {}
-    held = {
-        "approved_repo": seen.get("repo"),
-        "approved_pr": seen.get("pr"),
-        "approved_head": seen.get("head"),
-        "approved_base": seen.get("base"),
-    }
-    return {name: str(v) if isinstance(v, (str, int)) else "" for name, v in held.items() if name in t.params}
 
 
 def _fill_reviewed(t: route.Template, run: StageRun) -> dict[str, route.Value]:
@@ -833,6 +807,15 @@ PLAN_FAILURES = (
 )
 
 
+# 種類と文の前置きだけで結果が決まる、プランを組めなかった例外（上から当てる）
+_FIXED_FAILURES: tuple[tuple[type[Exception], str, str], ...] = (
+    (ApprovalRecordMissing, plan_runner.APPROVAL_STALE, "プラン {name} を組めない"),
+    (route.RouteError, "invalid", "プランのテンプレート {name} を埋められない"),
+    (GitError, "precondition", "プランのテンプレート {name} の省いた値を決められない"),
+    (FactUnknown, "precondition", "プランのテンプレート {name} のレビューの起点を決められない"),
+)
+
+
 def plan_failure(name: str, exc: Exception) -> Optional[dict[str, Any]]:
     """プラン `name` を組めなかった例外の `stopped` の結果 JSON。分類に無い例外は None（呼び手が上げ直す）。
 
@@ -847,14 +830,9 @@ def plan_failure(name: str, exc: Exception) -> Optional[dict[str, Any]]:
     if isinstance(exc, (TemplateValuesMissing, KindInputsMissing)):
         detail = f"プラン {name} の差し込み {', '.join(exc.missing)} を決められない"
         return result.stopped(PLAN, "precondition", detail, items=exc.items)
-    if isinstance(exc, ApprovalRecordMissing):
-        return result.stopped(PLAN, plan_runner.APPROVAL_STALE, f"プラン {name} を組めない: {exc}")
-    if isinstance(exc, route.RouteError):
-        return result.stopped(PLAN, "invalid", f"プランのテンプレート {name} を埋められない: {exc}")
-    if isinstance(exc, GitError):
-        return result.stopped(PLAN, "precondition", f"プランのテンプレート {name} の省いた値を決められない: {exc}")
-    if isinstance(exc, FactUnknown):
-        return result.stopped(PLAN, "precondition", f"プランのテンプレート {name} のレビューの起点を決められない: {exc}")
+    for kind_of, kind, words in _FIXED_FAILURES:
+        if isinstance(exc, kind_of):
+            return result.stopped(PLAN, kind, f"{words.format(name=name)}: {exc}")
     if isinstance(exc, github.GitHubError):
         detail = f"プランのテンプレート {name} の差し込みを GitHub から読めない: {exc}"
         return result.stopped(PLAN, _github_kind(exc), detail, retry_after=exc.retry_after)
