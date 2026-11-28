@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -925,6 +926,33 @@ def test_issue_3702_watch_base_checks_the_target_before_the_conflict(monkeypatch
     _serve_targets(monkeypatch, targets)
     assert ci_cli.main([*ARGS, "--head", HEAD, "--base", "develop"]) == causes.exit_code(kind)
     assert last_result(capsys.readouterr().out)["cause"]["kind"] == kind
+
+
+@pytest.mark.parametrize(
+    ("targets", "budget", "kind", "waits"),
+    [
+        ([("develop", "unknown"), ("develop", "unknown"), ("develop", "clean")], "60", None, 1),
+        ([("develop", "unknown"), ("develop", "unknown"), ("develop", "dirty")], "60", "base_conflict", 1),
+        ([("develop", "unknown")], "0", "infra_wait", 0),
+    ],
+    ids=["settles-clean", "settles-dirty", "never-settles"],
+)
+def test_issue_3702_watch_base_does_not_pass_while_mergeability_is_unknown(
+    monkeypatch, capsys, last_result, targets, budget: str, kind: str | None, waits: int
+) -> None:
+    """必須チェックが通っても衝突の判定が出ていなければ、待ちの予算の残りで読み直し、出なければ infra_wait で止まる。"""
+    _serve_targets(monkeypatch, targets)
+    slept: list[float] = []
+    monkeypatch.setattr(ci_cli, "Watch", functools.partial(ci_cli.Watch, sleep=slept.append))
+    code = ci_cli.main([*ARGS, "--budget", budget, "--head", HEAD, "--base", "develop"])
+    assert code == (causes.exit_code(kind) if kind else 0) and len(slept) == waits
+    assert kind is None or last_result(capsys.readouterr().out)["cause"]["kind"] == kind
+
+
+def test_issue_3702_watch_base_needs_head(monkeypatch, capsys, last_result) -> None:
+    """`--base` だけの起動は、PR を読まずに invalid。"""
+    read = _serve_heads(monkeypatch, [HEAD], [])
+    assert ci_cli.main([*ARGS, "--base", "develop"]) == causes.exit_code("invalid") and read == []
 
 
 def test_issue_3702_watch_without_head_reads_the_pr_once(monkeypatch, capsys, last_result) -> None:

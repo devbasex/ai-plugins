@@ -72,9 +72,10 @@ def _watch_parser(sub: Any) -> None:
     )
     w.add_argument(
         "--base",
-        help="PR の期待するマージ先。待ちの開始時と、必須チェックが通った時点に読んだ PR で確かめ、マージ先が違えば approval_stale、"
-        "このマージ先と衝突していれば（mergeStateStatus が DIRTY）base_conflict を返す。HEAD とマージ先の違いは衝突より先に返す。"
-        "--head も渡した起動は同じ PR の取得を使い、取得は増えない",
+        help="PR の期待するマージ先。--head と組で渡す（無ければ invalid）。--head と同じ PR の取得で確かめ、マージ先が違えば "
+        "approval_stale、このマージ先と衝突していれば（mergeStateStatus が DIRTY）base_conflict を返す。HEAD とマージ先の違いは衝突より先に返す。"
+        "必須チェックが通った時点で GitHub がマージできるかを計算中（UNKNOWN）なら、決まるまで --budget の残りで PR を読み直し"
+        "（読み直すたびに取得が 1 回増える）、決まらなければ infra_wait を返す",
     )
     w.set_defaults(run=_watch)
 
@@ -235,6 +236,8 @@ class HeadReader:
 
 
 def _watch(args: argparse.Namespace) -> dict:
+    if args.base is not None and args.head is None:
+        return result.stopped(TOOL, "invalid", "--base は --head と組で渡す")
     # 上限の解除が待ちの残りを越えるなら githubkit の中で眠らず、`infra_wait` と `retry_after` で返す。
     # 残りは Watch と同じ数え方（ランナーの割り当ての待ちを予算に数えない）で読む
     # 読み手は PR の HEAD が分かってから差し込む（PR を読む API の呼び出しも同じ予算に入れる）
@@ -254,11 +257,11 @@ def _watch(args: argparse.Namespace) -> dict:
     watch.reader = reader
     watched = watch.run()
     kind = watched.cause_by(classifier)
-    if kind is None and (args.head is not None or args.base is not None):
+    if kind is None and args.head is not None:
         # 必須チェックが通ったら PR を読み直す（チェックは承認した SHA に固定して読むので、PR の HEAD が動いても通る。#3702）
-        changed = _target_changed(args, hub.pull(args.pr))
-        if changed is not None:
-            return changed
+        unconfirmed = _confirm_target(args, hub, watch)
+        if unconfirmed is not None:
+            return unconfirmed
     return _report(args, reader.pull, hub, watched, kind)
 
 
@@ -281,6 +284,24 @@ def _target_changed(args: argparse.Namespace, pull: github_mod.Pull) -> Optional
     else:
         return None
     return result.stopped(TOOL, kind, detail, instance=pull.head_sha, items=_pr_item_list(pull.number))
+
+
+def _undecided(args: argparse.Namespace, pull: github_mod.Pull) -> bool:
+    """`--base` を受けた起動で、読んだ PR が対象のまま、衝突の有無を GitHub がまだ決めていない（裏で計算中）。"""
+    return args.base is not None and _target_changed(args, pull) is None and pull.merge_state in ("unknown", "")
+
+
+def _confirm_target(args: argparse.Namespace, hub: GitHub, watch: Watch) -> Optional[dict]:
+    """成功を返す前に PR を読み直して `_target_changed` で確かめる。成功を返せるなら None、返せなければその結果。
+
+    衝突の有無が決まらない間は成功にせず、待ちの予算の残りで読み直す。予算内に決まらなければ、打ち直せる `infra_wait` を
+    返す（#3702）。
+    """
+    pull = watch.until(lambda: hub.pull(args.pr), lambda p: not _undecided(args, p))
+    if not _undecided(args, pull):
+        return _target_changed(args, pull)
+    detail = f"#{pull.number} がマージ先 {args.base} と衝突しているかを、GitHub が待ちの予算内に決めなかった"
+    return result.stopped(TOOL, "infra_wait", detail, instance=pull.head_sha, items=_pr_item_list(pull.number))
 
 
 def _report(args: argparse.Namespace, pull: github_mod.Pull, hub: GitHub, watched: WatchResult, kind: Optional[str]) -> dict:
