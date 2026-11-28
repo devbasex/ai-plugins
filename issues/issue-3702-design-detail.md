@@ -395,7 +395,7 @@ contracts/
 | テンプレート | 差し込み | ステップ |
 | --- | --- | --- |
 | `design-pr-review`（新設） | `repo`・`worktree`・`branch`・`remote`・`design_pr`・`review`・`findings` | `review`（`{{review}} --follow-base {{findings}}`。`incomplete` は `push` へ）・`push` |
-| `docs-ci`（新設） | `repo`・`worktree`・`branch`・`remote`・`base`・`worker`・`reviewed_repo`・`reviewed_pr`・`reviewed_head`・`required`・`tests`・`ci_budget` | `ci`（`ndf ci watch --repo {{reviewed_repo}} --pr {{reviewed_pr}} --head {{reviewed_head}} --base {{base}} --required={{required}} --test={{tests}} --budget {{ci_budget}}`）。CI の失敗は直さずに工程を止める。`ci` が `base_conflict` を返せば `base-sync`（解けなければ `fix-base`）→ `push`（断られれば `fix-push`）→ `ci` と進む |
+| `docs-ci`（新設） | `repo`・`worktree`・`branch`・`remote`・`base`・`worker`・`reviewed_repo`・`reviewed_pr`・`reviewed_head`・`required`・`tests`・`ci_budget` | `ci`（`ndf ci watch --repo {{reviewed_repo}} --pr {{reviewed_pr}} --head {{reviewed_head}} --base {{base}} --required={{required}} --test={{tests}} --budget {{ci_budget}}`）。CI の失敗は直さずに工程を止める。`ci` が `base_conflict` を返せば `base-sync`（解けなければ `fix-base`）→ `push`（断られれば `fix-push`）→ `head-check` と進む。`head-check` は手元の HEAD を `reviewed_head` と比べ、違えば `approval_stale`、同じなら `ci` へ戻る |
 | `design-merge-approved`（新設） | `repo`・`approved_repo`・`approved_pr`・`approved_head`・`approved_base`・`merge_method`・`production_gate` | `merge`（`ndf ci merge --repo --pr --approved-head --approved-base --method --production-gate --verify-merged`）。`probe` を置かない |
 | `impl`（変更） | 変えない | `done-check` の次に `guard`（`ndf progress units guard --issue {{issue}} {{acceptance}} --base {{base}} --branch {{branch}} --unit-file={{unit_file}}`）を足す。`done-check` を先にするのは、マージ済みのプランの打ち直しを、終わったスプリントを探さない `guard` で止めないためである。この順では、`guard` が止めるプランでも先に GitHub を 1 回照会する。`guard` を先にする案は採らない。止める起動の照会は省けるが、マージ済みかを調べずに止めるので、打ち直しが失敗になる。この照会は `guard` を足す前の `done-check` と同じもので、通るプランの照会の回数はどちらの順でも変わらない |
 
@@ -421,7 +421,8 @@ contracts/
 | PR を作るステップが `--repo` で設定のリモートを指定する | このステップはほかのテンプレートも使う。後に続く確かめや CI の待ちも `gh` の決めたリポジトリを読むので、すべて変えることになり、この単位の範囲を越える |
 
 - `docs-ci` は承認の前に衝突を確かめる。詳細設計や実装計画を書き足す間にマージ先で同じファイルが変わることがあり、確かめないと承認の後のマージで初めて衝突が分かるためである
-  - 衝突は `ndf ci watch --base` が見つける。衝突を解いて push すると、PR の HEAD が `reviewed_head` と変わる。次の `ci` が `approval_stale` を返し、レビューと CI をやり直す
+  - 衝突は `ndf ci watch --base` が見つける。衝突を解いて push すると、HEAD が `reviewed_head` から変わる。続くステップ `head-check` が `approval_stale` を返し、レビューと CI をやり直す
+  - push の後に `ci` を流し直して失効を判断することはしない。GitHub への反映が遅れると、`ci` は古い HEAD と古い衝突の状態を読んで `base_conflict` を返し、解き終えた衝突の `base-sync` と `push` を繰り返す。`head-check` は手元の `git rev-parse` を 1 回打つだけで、GitHub を照会しない
   - `ci` は、次のどちらかであれば、衝突していても `approval_stale` を返す。この場合は `base-sync` を実行せず、今の PR をレビューし直す。なお、同じマージ先のブランチにコミットが増えただけの場合は、どちらにも当たらない
 
 | 変わったもの | `base-sync` を実行しない理由 |
@@ -436,6 +437,13 @@ contracts/
 | --- | --- | --- |
 | `ci watch` が読む PR の情報で判定する（`--base`） | 衝突の有無が決まっていれば無し。待ちの開始時の取得と、必須チェックが通った時点の読み直しを使う。その読み直しで衝突の有無が計算中の間だけ、取得が増える | 採る。1 回の取得で HEAD・マージ先・衝突をそろえて確かめられる。取得に失敗すれば `ci` が失敗し、成功にならない |
 | ほかのテンプレートと共通のステップ `conflict-check` を `ci` の前に置く | `docs-ci` 1 回につき、`gh pr view` の起動と PR の照会が 1 回ずつ増える | 採らない。同じ PR の情報を 2 回読む。共通のステップは、`gh` が失敗して出力が空でも成功し、HEAD とマージ先もレビューの結果と比べないので、`docs-ci` 用の処理を書き足すことになる |
+
+  - `--base` を付けた起動は、PR の状態も確かめる。閉じた PR は衝突の判定が出ないことがあり、確かめないと待ちの予算を使い切るまで読み直す
+
+| PR の状態 | `ci` の扱い |
+| --- | --- |
+| マージされずに閉じている | `precondition` で止まる |
+| マージ済み | 衝突の有無を読まず、判定も待たない。HEAD とマージ先がレビューの結果と同じで必須チェックが通れば成功 |
 
   - GitHub は PR をマージできるかを裏で計算する。REST では、`mergeable` が `null` の間は計算中である（[GitHub REST API の Get a pull request](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request)）。衝突の判定には `mergeable` だけを使い、`mergeable_state` の文字列は使わない。REST の上限に当たって GraphQL で読み替えた場合も同じ判定になるように、GraphQL の `mergeable` を次のように変換して `Pull.mergeable` に入れる
 
@@ -485,7 +493,8 @@ contracts/
 | --- | --- | --- |
 | `design-pr-review` | `outputs.reviewed` が無いか null | `progress/invoke` がこのステップを `approval_stale` で止め、`run._step_draft` が `reset_drafts` を書く。保存先が新しくなるので、`retry` の後はレビューから流れる。同じ保存先のままだと終わった回の結果が返る |
 | `docs-ci` | PR の HEAD かマージ先がレビューの結果と違う（開始と成功の確定の時点） | `approval_stale`。ステップを未了に戻し、レビューから流し直す |
-| `docs-ci` | PR がマージ先と衝突している | レビューしたマージ先を作業ブランチへマージして push する。HEAD が変わるので `approval_stale` になり、レビューから流し直す |
+| `docs-ci` | PR がマージ先と衝突している | レビューしたマージ先を作業ブランチへマージして push する。HEAD が変わるので `head-check` が `approval_stale` を返し、レビューから流し直す |
+| `docs-ci` | PR がマージされずに閉じている（待ちの開始と成功の確定の時点） | `precondition` で止まる |
 | `docs-ci` | 必須チェックが通った後も、待ちの予算内に衝突の有無が決まらない | `infra_wait`。打ち直すと `ci` から流れる |
 | `docs-ci` | 必須のチェックの失敗 | 工程を止める。直して push すると head が変わるので、打ち直しは記録の照合でレビューからになる |
 | `design-merge-approved` | head か base が承認と違う（未マージ） | `approval_stale`。ステップを未了に戻し、レビューから流し直す |

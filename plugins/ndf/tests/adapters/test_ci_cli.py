@@ -903,8 +903,9 @@ def _serve_targets(monkeypatch: pytest.MonkeyPatch, targets: list[tuple[str, str
         path = request.url.path
         if path.endswith("/pulls/7"):
             base, state = left.pop(0) if len(left) > 1 else left[0]
-            mergeable = {"clean": True, "dirty": False, "unknown": None}[state]
-            return httpx.Response(200, json={**PULL, "base": {"ref": base}, "mergeable_state": state, "mergeable": mergeable})
+            mergeable = {"clean": True, "dirty": False}.get(state)
+            shut = {"state": "closed", "merged": state == "merged"} if state in ("closed", "merged") else {}
+            return httpx.Response(200, json={**PULL, **shut, "base": {"ref": base}, "mergeable_state": state, "mergeable": mergeable})
         if path.endswith("/check-runs"):
             return httpx.Response(200, json={"total_count": len(runs), "check_runs": runs})
         return httpx.Response(404, json={"message": "not found"})
@@ -935,8 +936,10 @@ def test_issue_3702_watch_base_checks_the_target_before_the_conflict(monkeypatch
         ([("develop", "unknown"), ("develop", "unknown"), ("develop", "clean")], "60", None, 1),
         ([("develop", "unknown"), ("develop", "unknown"), ("develop", "dirty")], "60", "base_conflict", 1),
         ([("develop", "unknown")], "15", "infra_wait", 2),
+        ([("develop", "unknown"), ("develop", "unknown"), ("develop", "closed")], "60", "precondition", 1),
+        ([("develop", "unknown"), ("develop", "unknown"), ("develop", "merged")], "60", None, 1),
     ],
-    ids=["settles-clean", "settles-dirty", "never-settles"],
+    ids=["settles-clean", "settles-dirty", "never-settles", "closed-while-waiting", "merged-while-waiting"],
 )
 def test_issue_3702_watch_base_does_not_pass_while_mergeability_is_unknown(
     monkeypatch, capsys, last_result, targets, budget: str, kind: str | None, waits: int

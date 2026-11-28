@@ -75,7 +75,7 @@ def _watch_parser(sub: Any) -> None:
         "--base",
         help="PR の期待するマージ先。--head と組で渡す（無ければ invalid）。--head と同じ PR の取得で確かめ、マージ先が違えば "
         "approval_stale、このマージ先と衝突していれば（REST の mergeable が false。GraphQL では CONFLICTING）base_conflict を返す。"
-        "HEAD とマージ先の違いは衝突より先に返す。必須チェックが通った時点で GitHub が衝突の有無を計算中（REST の mergeable が null。"
+        "HEAD とマージ先の違いは衝突より先に返す。マージされずに閉じた PR は precondition を返し、マージ済みの PR は衝突の有無を読まず待たない。必須チェックが通った時点で GitHub が衝突の有無を計算中（REST の mergeable が null。"
         "GraphQL では UNKNOWN）なら、決まるまで --budget の残りで PR を読み直し（読み直すたびに取得が 1 回増える。読み直す前に、"
         "待っている対象と残りの秒を標準エラーへ出す）、決まらなければ infra_wait を返す",
     )
@@ -282,10 +282,14 @@ def _watch(args: argparse.Namespace) -> dict:
 
 def _target_changed(args: argparse.Namespace, pull: github_mod.Pull) -> Optional[dict]:
     """読んだ PR を `--head`・`--base` と照らす。HEAD かマージ先が違えば `approval_stale`、`--base` を受けて衝突していれば
-    `base_conflict` の結果。当たらなければ None。
+    `base_conflict` の結果。当たらなければ None。`--base` を受けた起動は先に PR の状態を確かめ、マージされずに閉じた PR は
+    `precondition` の結果を返す。マージ済みの PR は衝突を読まない。
 
     `base_conflict` を受けた呼び手はマージ先を作業ブランチへマージするので、対象の違いを先に返す（#3702）。
     """
+    if args.base is not None and pull.state != "open" and not pull.merged:
+        detail = f"#{pull.number} はマージされないまま閉じている"
+        return result.stopped(TOOL, "precondition", detail, instance=pull.head_sha, items=_pr_item_list(pull.number))
     detail: Optional[str] = None
     if args.head is not None and not git.sha_matches(args.head, pull.head_sha):
         detail = f"#{pull.number} の HEAD {pull.head_sha[:12]} が待つ HEAD {args.head[:12]} と違う"
@@ -294,7 +298,7 @@ def _target_changed(args: argparse.Namespace, pull: github_mod.Pull) -> Optional
     kind = "approval_stale"
     if detail is not None:
         detail = f"{detail}（承認ゲートから質問し直す）"
-    elif args.base is not None and pull.mergeable is False:
+    elif args.base is not None and not pull.merged and pull.mergeable is False:
         kind, detail = "base_conflict", f"#{pull.number} がマージ先 {args.base} と衝突している"
     else:
         return None
@@ -302,8 +306,8 @@ def _target_changed(args: argparse.Namespace, pull: github_mod.Pull) -> Optional
 
 
 def _undecided(args: argparse.Namespace, pull: github_mod.Pull) -> bool:
-    """`--base` を受けた起動で、読んだ PR が対象のまま、衝突の有無を GitHub がまだ決めていない（裏で計算中）。"""
-    return args.base is not None and _target_changed(args, pull) is None and pull.mergeable is None
+    """`--base` を受けた起動で、読んだ PR が開いていて対象のまま、衝突の有無を GitHub がまだ決めていない（裏で計算中）。"""
+    return args.base is not None and pull.state == "open" and _target_changed(args, pull) is None and pull.mergeable is None
 
 
 def _confirm_target(args: argparse.Namespace, hub: GitHub, watch: Watch) -> Optional[dict]:
