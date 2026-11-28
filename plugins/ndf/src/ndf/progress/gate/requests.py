@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import json
 import os
@@ -34,6 +35,8 @@ from ndf.progress.run_view import ANSWERED, MATERIAL_DIR, REQUEST_ISSUED
 SEEN_SUFFIX = ".seen.json"
 # DB へ追記できなかった作成の記録を残すファイル名の末尾（承認資料と同じ場所に置く）
 CREATED_SUFFIX = ".created.json"
+# 取り下げでリクエストのファイルを移す一時ディレクトリの名前の先頭
+ASIDE_PREFIX = ".withdraw-"
 # 取り下げの対象の工程と承認ゲート
 Gates = Collection[tuple[str, str]]
 
@@ -151,6 +154,8 @@ def withdraw_files(records: Sequence[Issued], work: Path) -> list[str]:
 
     DB へ追記できなかった作成の記録は `work`（ステートマシンの作業の保存先）のファイルから足し、扱い終えた分のファイルを消す。
 
+    前の取り下げが途中で止まって移した先に残ったファイル（`_resume_moved`）は、先に片付ける。
+
     リクエストのファイルを消せなければ `model.Refused`（呼び手は何も記録しない。打ち直すと残りを消す）。作成の記録の
     ファイルを消せないだけなら、パスを警告にして続ける（リクエストは扱い終えている）。"""
     files: dict[Path, list[Issued]] = {}
@@ -159,7 +164,10 @@ def withdraw_files(records: Sequence[Issued], work: Path) -> list[str]:
             files.setdefault(r.path, []).extend(_with_kept(work, r))
     warnings = []
     for path, held in files.items():
-        left = _withdraw_path(path, held)
+        removed, resumed = _resume_moved(path, held)
+        warnings.extend(resumed)
+        # 前の取り下げの残りを消し終え、元のパスにも何も無ければ、無いことは知らせない
+        left = None if removed and not path.exists() else _withdraw_path(path, held)
         if left is not None:
             warnings.append(left)
         for ident in {r.ident for r in held}:
@@ -171,9 +179,65 @@ def withdraw_files(records: Sequence[Issued], work: Path) -> list[str]:
     return warnings
 
 
+def _what(path: Path, held: Sequence[Issued]) -> str:
+    return f"リクエスト {held[-1].ident}（{path}）"
+
+
+def _aside_prefix(path: Path) -> str:
+    """`path` のファイルを移す一時ディレクトリの名前の先頭。移す前に名前で元のファイルを残すので、止まっても辿れる。"""
+    return f"{ASIDE_PREFIX}{path.name}-"
+
+
+def _resume_moved(path: Path, held: Sequence[Issued]) -> tuple[bool, list[str]]:
+    """前の取り下げが移した後に止まった（プロセスの停止か削除の失敗）ファイルを片付け、（消したか, 警告）を返す。
+
+    移した先のファイルは作成の記録 `held` と照らし、NDF が作ったものは消す（消せなければ `model.Refused`）。違うものは
+    元のパスへ戻す。空の一時ディレクトリは消す。"""
+    removed, warnings = False, []
+    for aside in sorted(path.parent.glob(f"{glob.escape(_aside_prefix(path))}*")):
+        taken = aside / path.name
+        if taken.exists():
+            found = external.read_request(taken)
+            made = [r.identity for r in held if r.created and external.matches_request(found, r.body)]
+            got = external.file_identity(taken)
+            if any(_same_moved(got, identity) for identity in made):
+                _unlink_moved(taken, _what(path, held))
+                removed = True
+            else:
+                warnings.append(_put_back(taken, path, _what(path, held)))
+        if not any(aside.iterdir()):
+            aside.rmdir()
+    return removed, warnings
+
+
+def _same_moved(got: Optional[Mapping[str, int]], checked: Optional[Mapping[str, int]]) -> bool:
+    """移したファイルが照らしたものと同じか。移すと状態の更新時刻が変わるので、inode と中身の更新時刻を比べる。"""
+    return got is not None and checked is not None and (got["ino"], got["mtime_ns"]) == (checked["ino"], checked["mtime_ns"])
+
+
+def _unlink_moved(taken: Path, what: str) -> None:
+    """移した先のファイルを消す。消せなければ `model.Refused`（開き直さないので作成の記録が残り、打ち直すと消し直す）。"""
+    try:
+        taken.unlink()
+    except OSError as exc:
+        raise model.Refused(f"{what} を移した先 {taken} から消せないので、開き直さない（打ち直すと残りを消す）: {exc}") from None
+
+
+def _put_back(taken: Path, path: Path, what: str) -> str:
+    """照らしたものと違うファイルを元のパスへ戻し、警告を返す。"""
+    left = f"{what} は未取り下げ: 照らした後に置き直されたか変えられたので消していない"
+    try:
+        # ハードリンクは、元のパスに別のファイルがあれば置き換えずに失敗する
+        os.link(taken, path)
+        taken.unlink()
+    except OSError as exc:
+        left += f"（元のパスへ戻し切れず {taken} に残した: {type(exc).__name__}）"
+    return left
+
+
 def _withdraw_path(path: Path, held: Sequence[Issued]) -> Optional[str]:
     """発行先 1 件の記録 `held` を照らし、NDF が作ったままのファイルを消す。残したか無ければ警告を返す。移せなければ `model.Refused`。"""
-    what = f"リクエスト {held[-1].ident}（{path}）"
+    what = _what(path, held)
     made = [r for r in held if r.created]
     gone = f"{what} のファイルが無い（取り下げ済みか、回収されたか、別の機械で出した）"
     if not path.exists():
@@ -192,13 +256,13 @@ def _withdraw_path(path: Path, held: Sequence[Issued]) -> Optional[str]:
 
 
 def _remove_checked(path: Path, what: str, gone: str, checked: Mapping[str, int]) -> Optional[str]:
-    """照らしたファイル（`checked`）だけを消す。残したか無ければ警告を返し、移せなければ `model.Refused`。
+    """照らしたファイル（`checked`）だけを消す。残したか無ければ警告を返し、移せないか消せなければ `model.Refused`。
 
     照らした後で同じパスへ別のファイルが置かれうるので、パスを直接は消さない。専用の一時ディレクトリへ移し、移した実体が
-    照らしたものと同じときだけ消す。移すと状態の更新時刻が変わるので、inode と中身の更新時刻を比べる。"""
+    照らしたものと同じときだけ消す。移した後に止まった分は、打ち直しの `_resume_moved` が片付ける。"""
     aside = None
     try:
-        aside = Path(tempfile.mkdtemp(prefix=".withdraw-", dir=path.parent))
+        aside = Path(tempfile.mkdtemp(prefix=_aside_prefix(path), dir=path.parent))
         taken = path.rename(aside / path.name)
     except OSError as exc:
         if aside is not None:
@@ -207,20 +271,10 @@ def _remove_checked(path: Path, what: str, gone: str, checked: Mapping[str, int]
             return gone
         raise model.Refused(f"{what} を消せないので、開き直さない（打ち直すと残りを消す）: {exc}") from None
     left = None
-    got = external.file_identity(taken)
-    if got is not None and (got["ino"], got["mtime_ns"]) == (checked["ino"], checked["mtime_ns"]):
-        try:
-            taken.unlink()
-        except OSError as exc:
-            left = f"{what} は取り下げたが、移した先のファイルを消せなかった（{type(exc).__name__}）: {taken}"
+    if _same_moved(external.file_identity(taken), checked):
+        _unlink_moved(taken, what)
     else:
-        left = f"{what} は未取り下げ: 照らした後に置き直されたか変えられたので消していない"
-        try:
-            # ハードリンクは、元のパスに別のファイルがあれば置き換えずに失敗する
-            os.link(taken, path)
-            taken.unlink()
-        except OSError as exc:
-            left += f"（元のパスへ戻し切れず {taken} に残した: {type(exc).__name__}）"
+        left = _put_back(taken, path, what)
     # 移した先に残したファイルがあれば、ディレクトリも残す
     if not any(aside.iterdir()):
         aside.rmdir()

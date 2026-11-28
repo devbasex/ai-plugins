@@ -310,6 +310,33 @@ def test_a_file_put_at_the_path_after_the_check_is_not_removed(tmp_path, monkeyp
     assert [p.name for p in tmp_path.iterdir()] == [path.name]
 
 
+@pytest.mark.parametrize("stop", [PermissionError, KeyboardInterrupt])
+def test_a_moved_request_is_removed_by_the_next_reopen(tmp_path, monkeypatch, stop):
+    """移した後に削除できないか止まったファイルは、打ち直しで消し、一時ディレクトリも残さない。"""
+    folder = tmp_path / "requests"
+    folder.mkdir()
+    path = folder / "request.json"
+    path.write_text("{}")
+    record = requests.Issued(DEPLOY, "r1", path, {}, True, external.file_identity(path))
+    real = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self.parent.name.startswith(requests.ASIDE_PREFIX):
+            raise stop("消せない")
+        real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    expected = model.Refused if stop is PermissionError else KeyboardInterrupt
+    with pytest.raises(expected):
+        requests.withdraw_files([record], tmp_path / "state")
+    assert len(list(folder.glob(f"{requests.ASIDE_PREFIX}*/{path.name}"))) == 1
+
+    monkeypatch.setattr(Path, "unlink", real)
+
+    assert requests.withdraw_files([record], tmp_path / "state") == []
+    assert list(folder.iterdir()) == []
+
+
 def test_a_request_file_that_cannot_be_removed_stops_the_reopen(repo, st, env, capsys, tmp_path, monkeypatch):
     tid = _new(capsys)
     q = _at_release(st, tid, repo, env)

@@ -537,6 +537,8 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 
 取り下げ（`withdraw_files`）は、DB の記録と同じ ID・発行先の `.created.json` があれば、その中身を `identity` に持つ `created` が真の記録として扱う。読めない `.created.json` は使わない。発行先を扱い終えたら `.created.json` を消す。ファイルを消せずに開き直しを断る場合は残す。
 
+取り下げは、リクエストのファイルを直接は消さない。同じディレクトリの一時ディレクトリ `.withdraw-<ファイル名>-<乱数>` へ移し、照らしたものと同じと確かめてから消す。移した後にプロセスが止まるか削除に失敗すると、ファイルはこのディレクトリに残る。打ち直した取り下げは、名前でこのディレクトリを見つけ、作成の記録と一致するファイルを消し、一致しないファイルは元のパスへ戻す。
+
 重複のキーは `request_issued:<ステートマシンの ID>:<id>:<path>:<created>` で、`identity` があれば `:<ino>:<ctime_ns>` を足す。同じキーは 2 度書かない。
 
 ### 関数の仕様
@@ -561,7 +563,7 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 | `record_issued`（書く前の追記） | 追記が競合した | 別の追記 | `store.Conflict` | 再試行（読み直して追記） | — | ファイルはまだ書いていない |
 | `request_release`（公開した後の追記） | 追記できない | DB の競合・停止 | `store.Conflict`・`StoreStopped`・`SQLAlchemyError` | `keep_created` で残して続ける | 出せたと返し、`warnings` に失敗とパス | 開き直しが `.created.json` を読んで取り下げる。`.created.json` も書けなければ、そのファイルは消さない |
 | `request_release` | 同じ名前で中身の違うファイルがある | 別の書き手 | `external.write_request` | 呼び出し元へ返す | 今と同じ警告 | 記録は残るが、中身が違うので取り下げで消さない |
-| `withdraw` | 消せない | 権限 | 削除 | 止める | `refused` とパス | 打ち直せる |
+| `withdraw` | 消せない（一時ディレクトリへ移した後も含む） | 権限 | 削除 | 止める | `refused` とパス | 作成の記録と移した先のファイルは残り、打ち直すと消す |
 | `withdraw` | 中身か `identity` が違う・ファイルが無い | 書き換え・置き直し・回収済み・別の機械で出した | 読み取り | 既定値で続ける | `warnings` に ID とパス | 消さない |
 
 ### 既存の部品の再利用
