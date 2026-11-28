@@ -231,7 +231,9 @@ class _History:
         heads = self.reachable(tuple(starts.heads))
         read = heads if any(c in heads for c in commits) else self.reachable(tuple(starts.fallback))
         latest = [c for c in commits if not any(c in self.ancestors(later) for later in commits)]
-        added = [t.commit for t in self.touches if t.status == "A" and t.commit in read and t.path != path and number in named_issues(t.path)]
+        added = [
+            t.commit for t in self.touches if t.status == "A" and t.commit in read and t.path != path and number in named_issues(t.path)
+        ]
         replaced = []
         for c in latest:
             later = [a for a in added if c in self.ancestors(a)]

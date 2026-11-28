@@ -644,7 +644,10 @@ def test_tree_entries_lists_the_files_under_the_prefix_from_any_directory(tmp_pa
     git_sandbox.sh(repo, "commit", "-qm", "files")
     head = git_sandbox.sh(repo, "rev-parse", "HEAD", strip=True)
     got = git.Git(repo / "other").tree_entries(head, "issues/")
-    assert [(mode, kind, path) for mode, kind, _, path in got] == [("100644", "blob", "issues/a b.md"), ("100644", "blob", "issues/sub/日本.md")]
+    assert [(mode, kind, path) for mode, kind, _, path in got] == [
+        ("100644", "blob", "issues/a b.md"),
+        ("100644", "blob", "issues/sub/日本.md"),
+    ]
     assert git.Git(repo).blobs(got[0][2]) == [b"a\n"]
     assert git.Git(repo).tree_entries(head, "none/") == []
     with pytest.raises(git.GitError):
