@@ -17,6 +17,7 @@ _REST = {
     "base": {"ref": "base-ref"},
     "body": "本文",
     "mergeable_state": "CLEAN",
+    "mergeable": True,
     "user": {"login": "writer"},
     "author_association": "member",
     "merge_commit_sha": "merge-sha",
@@ -31,6 +32,7 @@ _GRAPHQL = {
     "baseRefName": "base-ref",
     "body": "本文",
     "mergeStateStatus": "CLEAN",
+    "mergeable": "MERGEABLE",
     "author": {"login": "writer"},
     "authorAssociation": "member",
     "mergeCommit": {"oid": "merge-sha"},
@@ -53,6 +55,7 @@ _EXPECTED = {
     "queued": False,
     "title": "題",
     "cross_repository": False,
+    "mergeable": True,
 }
 # 文字列でない値（null）は空文字になる
 _EMPTIED = {"head_sha": "", "head_ref": "", "base_ref": "", "body": "", "merge_state": "", "author": "", "association": "", "title": ""}
@@ -78,12 +81,17 @@ def test_from_rest_empties_null_values_and_allows_missing_optional_keys() -> Non
         "user": None,
         "author_association": None,
     }
-    expected = {**_EXPECTED, **_EMPTIED, "state": "", "merged": False, "merge_sha": ""}
+    expected = {**_EXPECTED, **_EMPTIED, "state": "", "merged": False, "merge_sha": "", "mergeable": None}
     assert github.Pull.from_rest(raw)._asdict() == expected
 
 
 def test_from_graphql_fills_every_field() -> None:
     assert github.Pull.from_graphql(_GRAPHQL)._asdict() == {**_EXPECTED, "queued": True, "cross_repository": True}
+
+
+@pytest.mark.parametrize(("value", "expected"), [("CONFLICTING", False), ("UNKNOWN", None), (None, None)])
+def test_from_graphql_maps_mergeable_to_the_rest_values(value: str | None, expected: bool | None) -> None:
+    assert github.Pull.from_graphql({**_GRAPHQL, "mergeable": value}).mergeable is expected
 
 
 @pytest.mark.parametrize(("state", "expected"), [("OPEN", "open"), ("CLOSED", "closed"), ("MERGED", "closed"), (None, "closed")])

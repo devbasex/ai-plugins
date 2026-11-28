@@ -434,16 +434,33 @@ contracts/
 
 | 案 | 追加の起動と照会 | 採否と理由 |
 | --- | --- | --- |
-| `ci watch` が読む PR の情報で判定する（`--base`） | 衝突の有無が決まっていれば無し。待ちの開始時の取得と、必須チェックが通った時点の読み直しを使う。その読み直しで `unknown` の間だけ、取得が増える | 採る。1 回の取得で HEAD・マージ先・衝突をそろえて確かめられる。取得に失敗すれば `ci` が失敗し、成功にならない |
+| `ci watch` が読む PR の情報で判定する（`--base`） | 衝突の有無が決まっていれば無し。待ちの開始時の取得と、必須チェックが通った時点の読み直しを使う。その読み直しで衝突の有無が計算中の間だけ、取得が増える | 採る。1 回の取得で HEAD・マージ先・衝突をそろえて確かめられる。取得に失敗すれば `ci` が失敗し、成功にならない |
 | ほかのテンプレートと共通のステップ `conflict-check` を `ci` の前に置く | `docs-ci` 1 回につき、`gh pr view` の起動と PR の照会が 1 回ずつ増える | 採らない。同じ PR の情報を 2 回読む。共通のステップは、`gh` が失敗して出力が空でも成功し、HEAD とマージ先もレビューの結果と比べないので、`docs-ci` 用の処理を書き足すことになる |
 
-  - GitHub は PR をマージできるかを裏で計算する（[GitHub REST API の Pull Request の説明](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request)）。計算が終わるまでの値（`mergeable_state` が `unknown`）は、衝突の有無が分からないことを表すので、次のように扱う
+  - GitHub は PR をマージできるかを裏で計算する。REST では、`mergeable` が `null` の間は計算中である（[GitHub REST API の Get a pull request](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request)）。衝突の判定には `mergeable` だけを使い、`mergeable_state` の文字列は使わない。REST の上限に当たって GraphQL で読み替えた場合も同じ判定になるように、GraphQL の `mergeable` を次のように変換して `Pull.mergeable` に入れる
 
-| 時点 | `unknown` の扱い |
+| REST の `mergeable` | GraphQL の `mergeable` | 判定 |
+| --- | --- | --- |
+| `true` | `MERGEABLE` | 衝突なし |
+| `false` | `CONFLICTING` | 衝突あり |
+| `null` | `UNKNOWN` | 計算中（衝突の有無が分からない） |
+
+  - 計算中は、次のように扱う
+
+| 時点 | 計算中の扱い |
 | --- | --- |
 | 待ちの開始時 | CI の待ちへ進む |
 | 必須チェックが通った時点 | 成功にしない。`--budget` の残りの範囲で、CI の待ちと同じ間隔の方針（`test-triage.check-wait`）で PR を読み直す。HEAD かマージ先が変われば `approval_stale`、衝突が分かれば `base_conflict` を返す |
-| 予算を使い切っても `unknown` | `infra_wait` で止まる。打ち直すと `ci` から流れる |
+| 予算を使い切っても計算中 | `infra_wait` で止まる。打ち直すと `ci` から流れる |
+
+  - 読み直しを始めたら、眠る前に毎回、衝突の判定を待っている PR の番号と予算の残りの秒を標準エラーへ 1 行で出す。CI の待ちの行と同じ出し方で、呼び出し側は何を待っているかを確かめられる
+  - 結果の `metrics.elapsed` には、読み直しを待った秒も含める
+  - 読み直しと待機の上限は、次の 2 案から選んだ。回数と秒は、待ちの間隔（10 秒から 1.5 倍ずつ、最大 120 秒）から計算した値で、実測ではない。上限は、`ci_budget` の既定の 3600 秒がまるごと残っている場合の値である。実際には CI の待ちに使った分だけ小さくなる
+
+| 案 | 1 起動で追加する PR の取得と待機の上限 | 計算が上限より長引いたとき | 採否と理由 |
+| --- | --- | --- | --- |
+| CI の待ちの予算の残りをすべて使う | 35 回、3600 秒 | 予算を使い切るまで起きない | 採る。計算が終われば、次の読み取り（最大 120 秒後）で先へ進む。増えるのは PR の取得だけで、LLM のトークンと CI の実行は増えない。回数と間隔は CI の待ちと同じ範囲に収まる。新しい上限の値も要らない |
+| 短い上限（例: 120 秒）で打ち切って `infra_wait` を返す | 5 回、120 秒 | 打ち直しの方針 `cause.infra-wait`（3 回まで。間隔は 600 秒から倍）を待ってから `ci` を流し直す。流し直すたびに PR とチェックも読み直す | 採らない。1 起動の取得と待機は少ないが、上限を少し超えて計算が終わった場合も、先へ進むまで 600 秒以上かかる。打ち切りの秒を決める根拠になる、GitHub の計算時間の実測も無い |
 
 - `reviewed_repo`・`reviewed_pr`・`reviewed_head` は、`invoke.template_values` が入力の `reviewed` の `repo`・`pr`・`head` から入れる。作業場所の既定のリモートがレビューしたリポジトリと違っても、同じ PR の CI を待つためである。文脈の `design_pr` は使わない
 - 設定で差し替えたレビューの起動（`workflow.launch.review`）も、同じステップで打つ。後ろに `--follow-base` と、差し込み `findings` の引数を足す。`findings` が空なら、指摘を渡す引数は足さない
@@ -495,8 +512,8 @@ contracts/
 | `_reusable` | 同上 | 変更 | 変えない | 起動の引数によらず、前のラウンドに記録した比較元のブランチ（`mvv.mvv_branch`）が今回と違えば偽 |
 | `cmd_run` | `domains/crossreview/cli.py` | 変更 | 変えない | `--follow-base` を受け、結果の `outputs.reviewed` を載せる（下の「結果の `outputs.reviewed`」） |
 | `_merge_pull` | `ci_cli.py` | 変更 | 変えない | `--verify-merged` があり、マージ済みの PR の head か base が承認の値と違えば `refused` |
-| `_watch` | 同上 | 変更 | 変えない | `--head <SHA>` があれば、待ちの開始時と必須チェックが通った時点に PR の HEAD を読み、指定した SHA と違えば `approval_stale`。`--base <ブランチ>` は `--head` と組でだけ受ける（単独は `invalid`）。同じ時点にマージ先を比べ、違えば `approval_stale`、同じで衝突していれば `base_conflict`。必須チェックが通った時点で衝突の有無が `unknown` なら予算の残りで読み直し、決まらなければ `infra_wait` |
-| `Watch.until` | `adapters/ci.py` | 新設 | `(read_once: Callable[[], T], done: Callable[[T], bool]) -> T` | `read_once` の結果が `done` になるまで、待ちの予算の残りと方針 `test-triage.check-wait` の間隔で呼び直し、最後の結果を返す。`_watch` が衝突の有無の `unknown` を読み直すのに使う |
+| `_watch` | 同上 | 変更 | 変えない | `--head <SHA>` があれば、待ちの開始時と必須チェックが通った時点に PR の HEAD を読み、指定した SHA と違えば `approval_stale`。`--base <ブランチ>` は `--head` と組でだけ受ける（単独は `invalid`）。同じ時点にマージ先を比べ、違えば `approval_stale`、同じで衝突していれば `base_conflict`。必須チェックが通った時点で衝突の有無が計算中（`Pull.mergeable` が無い）なら予算の残りで読み直し、決まらなければ `infra_wait` |
+| `Watch.until` | `adapters/ci.py` | 新設 | `(read_once: Callable[[], T], done: Callable[[T], bool], on_wait: Callable[[T, float], None] \| None = None) -> T` | `read_once` の結果が `done` になるまで、待ちの予算の残りと方針 `test-triage.check-wait` の間隔で呼び直し、最後の結果を返す。眠る前に毎回、読んだ結果と予算の残りの秒を `on_wait` へ渡す。`_watch` が、衝突の有無が計算中の PR を読み直すのに使う |
 | `pulls` | `adapters/github.py` | 変更 | `(numbers, spare=(), *, rest_fallback: bool = True)` | 偽なら REST へ読み替えない |
 
 - `RunConfig`（`settings.py`）に `follow_base: bool = False` を足し、`--follow-base` を渡した起動だけ真にする
@@ -619,7 +636,7 @@ contracts/
 
 `ndf ci watch --head <SHA>` が返すチェック結果は、指定した SHA のものである。待ちの開始時と、必須チェックが通った時点に PR の HEAD を読み、指定した SHA と違えば `approval_stale` を返す。取得したチェック結果がどの SHA のものかを確かめるだけでは足りない。結果は指定した SHA に固定して読んでいるので、PR の HEAD が動いても一致し、成功を返してしまうためである。
 
-必須チェックが通った時点で、PR を 1 回読み直す（`GitHub.pull()` 1 回）。読み直しで HEAD の変更が分かり、`approval_stale` を返す場合も、この取得は発生する。`--base` の確かめも同じ取得を使う。取得がさらに増えるのは、`--base` を渡した起動で衝突の有無が `unknown` の間の読み直しだけである。REST の一次の上限に当たって GraphQL で読み替える場合は、API の要求がさらに 1 回増える。必須チェックが失敗した起動と、待ちの予算を使い切った起動は読み直さない。読み直しの回数はコマンドの契約（`--head` の説明）にも書く。
+必須チェックが通った時点で、PR を 1 回読み直す（`GitHub.pull()` 1 回）。読み直しで HEAD の変更が分かり、`approval_stale` を返す場合も、この取得は発生する。`--base` の確かめも同じ取得を使う。取得がさらに増えるのは、`--base` を渡した起動で衝突の有無が計算中の間の読み直しだけである。REST の一次の上限に当たって GraphQL で読み替える場合は、API の要求がさらに 1 回増える。必須チェックが通らなかった起動は、PR を読み直さない。失敗した場合も、通る前に待ちの予算を使い切った場合も同じである。必須チェックが通った起動は、予算が残っていなくても対象を 1 回照合する。`--base` を渡していて、この照合でも HEAD とマージ先が同じで衝突の有無が計算中なら、`infra_wait` を返す。読み直しの回数はコマンドの契約（`--head` の説明）にも書く。
 
 `ndf ci watch --base <ブランチ>` は、レビューの後にマージ先が変わった PR を成功にせず、変わる前のマージ先を作業ブランチへマージさせないための引数である。そのため、HEAD かマージ先の違いは衝突より先に返す。使うのは `docs-ci` だけで、常に `--head` と一緒に渡す。`--base` だけの起動は `invalid` にする。単独で使う呼び出し元が無く、受けると、必須チェックが通る起動ごとに PR の取得が 1 回増える経路ができるためである。
 
@@ -634,7 +651,7 @@ contracts/
 | PR のマージ先を読めない | 今の `_merge_target` と同じく `precondition` |
 | `--follow-base` で読んだラウンドが無いか、PR を確かめられない | `outputs.reviewed` を null にする。結果の種類は今のまま |
 
-単体テストの観点: 起動の間にマージ先が変われば全差分を読み直して新しい名前を書く。`--verify-merged` なしのマージ済みは今のまま `ok`。`ndf ci watch --head` は、待つ間に HEAD が変われば成功にしない。`--base` は、マージ先が違えば衝突していても `approval_stale`、同じマージ先との衝突は開始時でも成功の確定の時点でも `base_conflict` にする。成功の確定の時点で衝突の有無が `unknown` の間は成功にせず、予算内に決まらなければ `infra_wait` にする。`--head` の無い `--base` は `invalid` にする。テストでは、待ちを偽の `sleep` に差し替える。`rest_fallback=False` は利用枠の失敗をそのまま上げる。
+単体テストの観点: 起動の間にマージ先が変われば全差分を読み直して新しい名前を書く。`--verify-merged` なしのマージ済みは今のまま `ok`。`ndf ci watch --head` は、待つ間に HEAD が変われば成功にしない。`--base` は、マージ先が違えば衝突していても `approval_stale`、同じマージ先との衝突は開始時でも成功の確定の時点でも `base_conflict` にする。成功の確定の時点で衝突の有無が計算中（REST の `mergeable` が `null`、GraphQL の `UNKNOWN`）の間は成功にせず、予算内に決まらなければ `infra_wait` にする。読み直しの前に待ちの行を出し、`metrics.elapsed` は読み直しを待った秒を含む。引数のスキーマは `--base` に `--head` を求める。`--head` の無い `--base` は `invalid` にする。テストでは、待ちを偽の `sleep` に差し替える。`rest_fallback=False` は利用枠の失敗をそのまま上げる。
 
 ## 単位を流す処理（`progress/units_invoke.py`・`units_queue.py`）
 

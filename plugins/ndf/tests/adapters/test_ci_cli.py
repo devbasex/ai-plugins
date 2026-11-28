@@ -903,7 +903,8 @@ def _serve_targets(monkeypatch: pytest.MonkeyPatch, targets: list[tuple[str, str
         path = request.url.path
         if path.endswith("/pulls/7"):
             base, state = left.pop(0) if len(left) > 1 else left[0]
-            return httpx.Response(200, json={**PULL, "base": {"ref": base}, "mergeable_state": state})
+            mergeable = {"clean": True, "dirty": False, "unknown": None}[state]
+            return httpx.Response(200, json={**PULL, "base": {"ref": base}, "mergeable_state": state, "mergeable": mergeable})
         if path.endswith("/check-runs"):
             return httpx.Response(200, json={"total_count": len(runs), "check_runs": runs})
         return httpx.Response(404, json={"message": "not found"})
@@ -943,10 +944,16 @@ def test_issue_3702_watch_base_does_not_pass_while_mergeability_is_unknown(
     """必須チェックが通っても衝突の判定が出ていなければ、待ちの予算の残りで読み直し、出なければ infra_wait で止まる。"""
     _serve_targets(monkeypatch, targets)
     slept: list[float] = []
-    monkeypatch.setattr(ci_cli, "Watch", functools.partial(ci_cli.Watch, sleep=slept.append))
+    monkeypatch.setattr(ci_cli, "Watch", functools.partial(ci_cli.Watch, sleep=slept.append, clock=lambda: sum(slept)))
     code = ci_cli.main([*ARGS, "--budget", budget, "--head", HEAD, "--base", "develop"])
     assert code == (causes.exit_code(kind) if kind else 0) and len(slept) == waits
-    assert kind is None or last_result(capsys.readouterr().out)["cause"]["kind"] == kind
+    captured = capsys.readouterr()
+    assert captured.err.count("衝突の判定を待っている") == waits
+    got = last_result(captured.out)
+    if kind is None:
+        assert got["metrics"]["elapsed"] == sum(slept)
+    else:
+        assert got["cause"]["kind"] == kind
 
 
 def test_issue_3702_watch_base_needs_head(monkeypatch, capsys, last_result) -> None:

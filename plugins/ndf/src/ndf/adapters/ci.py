@@ -585,9 +585,10 @@ class Watch:
         """時刻 `now` での待ちに使える残りの秒（ランナーの割り当ての待ちを予算に数えない）。"""
         return self.budget - (now - self.started - self._queued)
 
-    def until(self, read_once: Callable[[], T], done: Callable[[T], bool]) -> T:
+    def until(self, read_once: Callable[[], T], done: Callable[[T], bool], on_wait: Optional[Callable[[T, float], None]] = None) -> T:
         """`read_once` を、結果が `done` になるまで、待ちと同じ予算の残りと間隔の方針で呼び直す。最後に読んだ結果を返す
-        （予算を使い切れば `done` でないまま返す）。チェックの結論の外に決まるのを待つ値に使う。"""
+        （予算を使い切れば `done` でないまま返す）。チェックの結論の外に決まるのを待つ値に使う。眠る前に毎回、読んだ結果と
+        予算の残りの秒を `on_wait` へ渡す（待つ間に何を待っているかを出す）。"""
         policy = limits.policy("test-triage.check-wait")
         interval = float(policy.interval)
         while True:
@@ -595,6 +596,8 @@ class Watch:
             left = self.remaining()
             if done(got) or left <= 0:
                 return got
+            if on_wait is not None:
+                on_wait(got, left)
             self.sleep(min(interval, left))
             interval = min(interval * float(policy.factor), float(policy.max_interval))
 

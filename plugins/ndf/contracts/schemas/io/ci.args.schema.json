@@ -194,7 +194,7 @@
         },
         "--base": {
           "type": "string",
-          "description": "PR の期待するマージ先。--head と組で渡す（無ければ invalid）。--head と同じ PR の取得で確かめ、マージ先が違えば approval_stale、このマージ先と衝突していれば（mergeStateStatus が DIRTY）base_conflict を返す。HEAD とマージ先の違いは衝突より先に返す。必須チェックが通った時点で GitHub がマージできるかを計算中（UNKNOWN）なら、決まるまで --budget の残りで PR を読み直し（読み直すたびに取得が 1 回増える）、決まらなければ infra_wait を返す"
+          "description": "PR の期待するマージ先。--head と組で渡す（無ければ invalid）。--head と同じ PR の取得で確かめ、マージ先が違えば approval_stale、このマージ先と衝突していれば（REST の mergeable が false。GraphQL では CONFLICTING）base_conflict を返す。HEAD とマージ先の違いは衝突より先に返す。必須チェックが通った時点で GitHub が衝突の有無を計算中（REST の mergeable が null。GraphQL では UNKNOWN）なら、決まるまで --budget の残りで PR を読み直し（読み直すたびに取得が 1 回増える。読み直す前に、待っている対象と残りの秒を標準エラーへ出す）、決まらなければ infra_wait を返す"
         }
       },
       "required": [
@@ -202,7 +202,12 @@
         "--pr",
         "--required",
         "--budget"
-      ]
+      ],
+      "dependentRequired": {
+        "--base": [
+          "--head"
+        ]
+      }
     }
   ]
 }

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import sys
 import uuid
@@ -70,13 +71,16 @@ def _watch_parser(sub: Any) -> None:
         "必須チェックが通った起動は、approval_stale を返す場合も含めて PR の取得が 1 回増える"
         "（REST の上限に当たって GraphQL で読み替えるときは、API の要求がさらに 1 回増える）",
     )
-    w.add_argument(
+    base = w.add_argument(
         "--base",
         help="PR の期待するマージ先。--head と組で渡す（無ければ invalid）。--head と同じ PR の取得で確かめ、マージ先が違えば "
-        "approval_stale、このマージ先と衝突していれば（mergeStateStatus が DIRTY）base_conflict を返す。HEAD とマージ先の違いは衝突より先に返す。"
-        "必須チェックが通った時点で GitHub がマージできるかを計算中（UNKNOWN）なら、決まるまで --budget の残りで PR を読み直し"
-        "（読み直すたびに取得が 1 回増える）、決まらなければ infra_wait を返す",
+        "approval_stale、このマージ先と衝突していれば（REST の mergeable が false。GraphQL では CONFLICTING）base_conflict を返す。"
+        "HEAD とマージ先の違いは衝突より先に返す。必須チェックが通った時点で GitHub が衝突の有無を計算中（REST の mergeable が null。"
+        "GraphQL では UNKNOWN）なら、決まるまで --budget の残りで PR を読み直し（読み直すたびに取得が 1 回増える。読み直す前に、"
+        "待っている対象と残りの秒を標準エラーへ出す）、決まらなければ infra_wait を返す",
     )
+    # --base は --head と組でだけ受ける。引数のスキーマの dependentRequired へ写る（`checks.spec_args`）
+    base.ndf_requires = ("--head",)
     w.set_defaults(run=_watch)
 
 
@@ -144,6 +148,11 @@ def _progress(reading: Reading, elapsed: float) -> None:
     waiting = reading.running + reading.queued + (reading.missing if not reading.settled else [])
     if waiting:
         print(f"CI を待っている（{int(elapsed)} 秒）: {', '.join(waiting)}", file=sys.stderr)
+
+
+def _mergeability_progress(pull: github_mod.Pull, left: float) -> None:
+    """衝突の有無の読み直しを待つ間の 1 行。"""
+    print(f"CI は通った。#{pull.number} の衝突の判定を待っている（予算の残り {int(left)} 秒）", file=sys.stderr)
 
 
 def _item(name: str, outcome: str, test: bool, job: Optional[int] = None) -> dict:
@@ -262,6 +271,8 @@ def _watch(args: argparse.Namespace) -> dict:
         unconfirmed = _confirm_target(args, hub, watch)
         if unconfirmed is not None:
             return unconfirmed
+        # 経過の秒は、衝突の判定の読み直しを待った分も含める
+        watched = dataclasses.replace(watched, elapsed=watch.clock() - watch.started)
     return _report(args, reader.pull, hub, watched, kind)
 
 
@@ -279,7 +290,7 @@ def _target_changed(args: argparse.Namespace, pull: github_mod.Pull) -> Optional
     kind = "approval_stale"
     if detail is not None:
         detail = f"{detail}（承認ゲートから質問し直す）"
-    elif args.base is not None and pull.merge_state == "dirty":
+    elif args.base is not None and pull.mergeable is False:
         kind, detail = "base_conflict", f"#{pull.number} がマージ先 {args.base} と衝突している"
     else:
         return None
@@ -288,7 +299,7 @@ def _target_changed(args: argparse.Namespace, pull: github_mod.Pull) -> Optional
 
 def _undecided(args: argparse.Namespace, pull: github_mod.Pull) -> bool:
     """`--base` を受けた起動で、読んだ PR が対象のまま、衝突の有無を GitHub がまだ決めていない（裏で計算中）。"""
-    return args.base is not None and _target_changed(args, pull) is None and pull.merge_state in ("unknown", "")
+    return args.base is not None and _target_changed(args, pull) is None and pull.mergeable is None
 
 
 def _confirm_target(args: argparse.Namespace, hub: GitHub, watch: Watch) -> Optional[dict]:
@@ -297,7 +308,7 @@ def _confirm_target(args: argparse.Namespace, hub: GitHub, watch: Watch) -> Opti
     衝突の有無が決まらない間は成功にせず、待ちの予算の残りで読み直す。予算内に決まらなければ、打ち直せる `infra_wait` を
     返す（#3702）。
     """
-    pull = watch.until(lambda: hub.pull(args.pr), lambda p: not _undecided(args, p))
+    pull = watch.until(lambda: hub.pull(args.pr), lambda p: not _undecided(args, p), on_wait=_mergeability_progress)
     if not _undecided(args, pull):
         return _target_changed(args, pull)
     detail = f"#{pull.number} がマージ先 {args.base} と衝突しているかを、GitHub が待ちの予算内に決めなかった"
