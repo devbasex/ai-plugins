@@ -144,7 +144,9 @@ def test_prepare_keeps_a_finished_round_with_the_same_head(in_repo):
 
 
 def _store_result(sdir: Path, key: str, out: dict) -> None:
-    runner.result_path(sdir, durable.run_name(key)).write_text(json.dumps(out), encoding="utf-8")
+    path = runner.result_path(sdir, durable.run_name(key))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(out), encoding="utf-8")
 
 
 @pytest.mark.parametrize(
