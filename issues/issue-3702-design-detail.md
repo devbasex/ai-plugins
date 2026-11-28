@@ -495,8 +495,8 @@ contracts/
 | 場所 | 失敗 | 扱い |
 | --- | --- | --- |
 | `design-pr-review` | `outputs.reviewed` が無いか null | `progress/invoke` がこのステップを `approval_stale` で止め、`run._step_draft` が `reset_drafts` を書く。保存先が新しくなるので、`retry` の後はレビューから流れる。同じ保存先のままだと終わった回の結果が返る |
-| `docs-ci` | PR がマージされずに閉じている（待ちの開始と成功の確定の時点） | `precondition` で止まる |
-| `docs-ci` | PR が開いているかマージ済みで、HEAD かマージ先がレビューの結果と違う（開始と成功の確定の時点） | `approval_stale`。ステップを未了に戻し、レビューから流し直す |
+| `docs-ci` | 「テンプレート」の PR の照合の表で、`ci` が `precondition` を返した | `docs-ci` は止まる。`reset_drafts` は書かず、レビューから流し直さない |
+| `docs-ci` | 「テンプレート」の PR の照合の表で、`ci` が `approval_stale` を返した | ステップを未了に戻し、レビューから流し直す |
 | `docs-ci` | PR がマージ先と衝突している | レビューしたマージ先を作業ブランチへマージして push する。HEAD が変わるので `head-check` が `approval_stale` を返し、レビューから流し直す |
 | `docs-ci` | 必須チェックが通った後も、待ちの予算内に衝突の有無が決まらない | `infra_wait`。打ち直すと `ci` から流れる |
 | `docs-ci` | 必須のチェックの失敗 | 工程を止める。直して push すると head が変わるので、打ち直しは記録の照合でレビューからになる |
