@@ -55,7 +55,8 @@ def _definition_before_the_split(mode: str):
     meta = review["metadata"]["ndf"]
     meta["inputs"] = ["worktree", "branch"]
     del meta["optional_inputs"], meta["outputs"]
-    del docs["plan"]["metadata"]["ndf"]["outputs"]
+    plan_meta = docs["plan"]["metadata"]["ndf"]
+    del plan_meta["outputs"], plan_meta["optional_outputs"]
     docs["implement"]["metadata"]["ndf"]["optional_inputs"] = ["branch"]
     mode_doc = copy.deepcopy(mode_doc)
     rows = {next(iter(row)): row for row in mode_doc["do"]}
