@@ -395,20 +395,6 @@ class _Records(NamedTuple):
     holds: Optional[list[str]]
 
 
-def _own_heads(j: _Judging, base: str, heads: set[str]) -> set[str]:
-    """`github_repo` の無い記録の `head` のうち、判定する PR のコミット（判定する head と、`base` から辿れず head から辿れる
-    コミット）。コミットの一覧は、判定する head でない `head` が記録にあるときだけ読む。読めなければ確かめられた分だけを返し、
-    残りの行の保留は解かない（人が判断する）。"""
-    current = {j.pull.head_sha}
-    if heads <= current:
-        return heads
-    try:
-        listed = j.hub.compare_commits(base, j.pull.head_sha)
-    except GitHubError:  # 所属を確かめられない行は保留を解かず、承認ゲートで人が判断する
-        return heads & current
-    return heads & (current | {str(c["sha"]) for c in listed})
-
-
 def _read_records(j: _Judging, snap: mvv.Snapshot, warnings: list[dict[str, Any]]) -> _Records:
     """手順 (5): 記録を 1 回だけ読み、保留を求める（同じ行を判定の再利用にも渡す）。
 
@@ -422,10 +408,8 @@ def _read_records(j: _Judging, snap: mvv.Snapshot, warnings: list[dict[str, Any]
     warnings += jsonl.broken_items(mvv.record_path("mvv-validation"), broken)
     if not prs:
         return _Records(rows, broken, None)
-    reviews = mvv.review_rows(rows)
-    own = _own_heads(j, snap.commit, md.unnamed_heads(reviews, repo, prs))
     repos, now = (repo, j.hub.repo), (snap.version, snap.sha256)
-    found = md.review_holds(md.adopted(reviews, own, j.hub.repo), len(broken), repos, prs, now, hidden=publish.WITHHELD)
+    found = md.review_holds(mvv.review_rows(rows), len(broken), repos, prs, now, hidden=publish.WITHHELD)
     return _Records(rows, broken, found)
 
 

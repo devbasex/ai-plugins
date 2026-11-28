@@ -175,41 +175,6 @@ def test_fast_design_gate_is_not_skipped_while_the_review_holds_remain(
         assert hold.startswith("PR #5 の ") or hold.startswith(mvv_gate.RECORDS_UNREADABLE)
 
 
-# （記録の行, 判定する PR の head より前のコミット, 保留の件数, コミットの一覧を読んだ回数）
-OLD, GONE = "d" * 40, "e" * 40
-UNNAMED = {
-    # 所属を確かめた旧記録は、解決の履歴ごと読む
-    "resolved-history": ([_unnamed(_redline(1, head=OLD)), _unnamed(_row("fixed", 2))], [OLD], 0, 1),
-    # 所属を確かめた旧記録の保留は、同じリポジトリの後の直しで解く
-    "fixed-by-a-named-row": ([_unnamed(_deferred(1, head=OLD)), _row("fixed", 2)], [OLD], 0, 1),
-    "unconfirmed-stays": ([_unnamed(_deferred(1, head=GONE)), _row("fixed", 2)], [OLD], 1, 1),
-    "unreadable-commits-stay": ([_unnamed(_deferred(1, head=OLD)), _row("fixed", 2)], None, 1, 1),
-    # 旧記録の head が判定する head だけなら、コミットの一覧を読まない
-    "current-head-needs-no-list": ([_unnamed(_redline(1)), _unnamed(_row("fixed", 2))], [], 0, 0),
-}
-
-
-@pytest.mark.parametrize(("rows", "commits", "held", "reads"), UNNAMED.values(), ids=UNNAMED.keys())
-def test_unnamed_rows_join_the_pr_only_when_their_head_is_one_of_its_commits(
-    fake_git: Path, rows: list[dict[str, Any]], commits: list[str] | None, held: int, reads: int
-) -> None:
-    RepoKey.value = mvv.repo_key(fake_git)
-    _write(rows)
-    asked: list[tuple[str, str]] = []
-
-    def compare_commits(base: str, head: str) -> list[dict[str, str]]:
-        asked.append((base, head))
-        if commits is None:
-            raise mvv_gate.GitHubError("読めない")
-        return [{"sha": sha} for sha in commits]
-
-    hub = SimpleNamespace(repo="o/r", compare_commits=compare_commits)
-    j = mvv_gate._Judging(fake_git, "design", hub, PR, SimpleNamespace(head_sha=HEAD, base_ref="main"))  # type: ignore[arg-type]
-    rec = mvv_gate._read_records(j, mvv.Snapshot(md.State.APPROVED, 1, SHA, None, (), {}, "b" * 40, "c" * 64, None), [])
-    assert rec.holds is not None
-    assert (len(rec.holds), asked) == (held, [("b" * 40, HEAD)] * reads)
-
-
 class GateGit:
     """承認ゲートの経路が使う Git のアダプターの偽物。リモート名と設計のブランチ名を返し、ベースの取得と進め方の設定の読み取りは
     何もしない（git のプロセスを起動しない）。"""

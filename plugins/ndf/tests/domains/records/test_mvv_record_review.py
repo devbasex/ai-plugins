@@ -129,18 +129,14 @@ def test_another_repository_with_the_same_pr_number_neither_clears_nor_adds_a_ho
     assert md.review_holds(_reviews(), 0, (str(root), "o/other"), [PR], mine, hidden="-") == []
 
 
-def test_a_fix_is_recorded_against_a_hold_that_has_no_github_repo(root: Path) -> None:
-    """`github_repo` の無い保留にも直しの記録を足し、所属を確かめた承認ゲートはその直しで保留を解く。"""
+def test_a_fix_is_not_recorded_against_a_hold_that_has_no_github_repo(root: Path) -> None:
+    """`github_repo` の無い保留はどのリポジトリの記録か分からないので、直しの記録を足さず、保留も残す。"""
     snap = _snapshot()
     mvv.record_review(mvv.ReviewTarget(str(root), PR, HEAD, None), snap, [PLAIN], list)
     fixed = {**PLAIN, "outcome": "fixed", "reason": None, md.REVIEW_FIXED_AT: jsonl.now_exact()}
-    index = mvv.HoldIndex(PR)
-    target = mvv.ReviewTarget(str(root), PR, NEXT_HEAD, TARGET)
-    assert mvv.record_review(target, snap, [fixed], list, None, index).written == 1
-    assert mvv.record_review(target, snap, [fixed], list, None, index).written == 0
-    repos, mine = (str(root), TARGET), (snap.version, snap.sha256)
-    assert len(md.review_holds(_reviews(), 0, repos, [PR], mine, hidden="-")) == 1
-    assert md.review_holds(md.adopted(_reviews(), {HEAD}, TARGET), 0, repos, [PR], mine, hidden="-") == []
+    assert mvv.record_review(mvv.ReviewTarget(str(root), PR, HEAD, TARGET), snap, [fixed], list).written == 0
+    mine = (snap.version, snap.sha256)
+    assert len(md.review_holds(_reviews(), 0, (str(root), TARGET), [PR], mine, hidden="-")) == 1
 
 
 def test_a_deferred_handed_finding_keeps_its_body_in_the_hold(root: Path) -> None:
