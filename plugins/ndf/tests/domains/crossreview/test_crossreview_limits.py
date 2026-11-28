@@ -130,7 +130,8 @@ def test_issue_2468_6_without_declared_limits_seconds_and_usd_take_the_defaults(
 
 def test_issue_2468_declared_limits_replace_the_defaults(tmp_path: Path) -> None:
     _declare(tmp_path / "main", {"version": 1, "focus": [], "limits": {"rounds": 2, "usd": 50}})
-    assert settings.read_settings(tmp_path / "main", tmp_path / "wt").limits == criteria_decide.ProjectLimits(2, 3600, 50)
+    got = settings.read_settings(tmp_path / "main", tmp_path / "wt")
+    assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(2, 3600, 50), False)
 
 
 def _link_settings(main: Path, holder: Path, link: str) -> None:
@@ -156,7 +157,7 @@ def test_issue_2468_limits_through_a_symlink_are_not_read(tmp_path: Path, link: 
     _declare(holder, body)
     _link_settings(main, holder, link)
     got = settings.read_settings(main, tmp_path / "wt")
-    assert (got.focus, got.limits) == (("重点",), criteria_decide.ProjectLimits(None, 3600, 20))
+    assert (got.focus, got.limits, got.limits_linked) == (("重点",), criteria_decide.ProjectLimits(None, 3600, 20), True)
 
 
 def test_issue_2468_wrong_limits_stop_the_run_before_any_launch(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:

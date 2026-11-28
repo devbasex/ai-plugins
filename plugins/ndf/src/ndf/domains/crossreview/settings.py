@@ -79,12 +79,15 @@ def settings_path(root: Path, file_id: str) -> Path:
 class ReviewSettings(NamedTuple):
     """実行者のメインディレクトリの `.ndf/review.json`（同期の前に読む。PR 3944 の r4-1）。`focus` は重点（基準 3。#3941）、
     `raw` はファイルのバイト列（無ければ None。PR の head の同じパスと比べる）。`fixer_sessions` は修正担当の会話を
-    保存して続けるか（#4013。既定は偽）。`limits` は費用と時間の上限で、`read_settings` が秒と費用の既定を入れて返す（#2468）。"""
+    保存して続けるか（#4013。既定は偽）。`limits` は費用と時間の上限で、`read_settings` が秒と費用の既定を入れて返す（#2468）。
+    `limits_linked` は、`.ndf` か `review.json` がシンボリックリンクだったので `limits` を読まなかったか（上限に当たったときに
+    だけ、通常のファイルへ置き直す案内を添えるため。#2468）。"""
 
     focus: tuple[str, ...] = ()
     raw: Optional[bytes] = None
     fixer_sessions: bool = False
     limits: criteria_decide.ProjectLimits = criteria_decide.ProjectLimits()
+    limits_linked: bool = False
 
 
 def _with_defaults(declared: criteria_decide.ProjectLimits) -> criteria_decide.ProjectLimits:
@@ -130,7 +133,7 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
             f"{path} の実体 {real} がレビューする worktree {tree} の中にある。PR が書き換えられる場所の "
             f"{criteria_decide.FIXER_SESSIONS} で会話の保存を有効にしないので、メインディレクトリに通常のファイルとして置く"
         )
-    return ReviewSettings(focus, raw, saved, _with_defaults(declared))
+    return ReviewSettings(focus, raw, saved, _with_defaults(declared), linked)
 
 
 # PR の head のレビューの設定が実行者の設定と違うときの注意（PR 3944 の r3-1）
