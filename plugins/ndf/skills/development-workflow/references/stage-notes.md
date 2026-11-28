@@ -118,7 +118,8 @@ worktree のブランチが文脈の `branch` と違うときで、ベースブ�
 実装計画と単位のファイルを同じ設計 Pull Request に足し（`implementation-plan`）、承認資料には単位の表・警告・実装計画を省いた課題が載る。
 **承認ゲートは増やさない。** `operation`・`documentation` の工程「計画」は実装のフェーズに残る。
 
-**ドキュメントレビューは、設計だけを載せた Pull Request を実装より先にマージする工程である。**
+**ドキュメントレビューは、設計 Pull Request を実装より先にマージする工程である。** `standard`・`legacy-refactor` の設計 Pull Request には、
+設計文書、実装計画、単位のファイルを載せる。
 `standard`・`legacy-refactor` は、`cross-review`（レビューした対象を固定する）→ `ndf plan units check`（承認の前の確かめ）→ CI → MVV 判定 →
 承認の前の確認 → 設計承認ゲート → 承認した HEAD のマージ → `ndf progress units sync`（承認した文書の反映）の順に通し、
 ほかのモードは `pr` → `cross-review` → `merged` の 3 つを順に呼ぶ。レビュー・確かめ・CI・承認資料・回答は同じ HEAD とマージ先に当て、
@@ -134,10 +135,8 @@ worktree のブランチが文脈の `branch` と違うときで、ベースブ�
 
 マージした後は、実装用の worktree を新しく作る（`merged` が設計のブランチと worktree を消すため)。
 
-**`legacy-refactor` では、ドキュメント再構成とドキュメントレビューは設計 Pull Request を分けた
-ときだけ通る。** 2 つは同じ条件で同時に発動し、片方だけが通ることはない。分けたなら設計は単独で
-読まれるため、章立ての組み直しとレビューが要る。実装の差分と同じ Pull Request の中で読まれる
-文書には、どちらも通さない。
+**`legacy-refactor` も、ドキュメント再構成とドキュメントレビューを通る。** 実装計画を設計 Pull Request に載せて
+設計承認ゲートで見るので、`standard` と同じく設計 Pull Request を出す。
 
 コードレビューの工程は**明示的に呼ぶ**。自然文で「レビューして」とリクエストすると、Claude Code では
 組み込みの `code-review` が起動して判定の投稿経路が変わる。

@@ -137,8 +137,8 @@ pace: fast
 | 詳細設計 | — | — | `design` | `design` | — |
 | 計画 | — | — | `implementation-plan` | `implementation-plan` | — |
 | 素材の収集と出典の確定 | — | — | — | — | `document-sources` |
-| ドキュメント再構成 | — | — | `document-rebuild`（設計 Pull Request を分けた場合） | `document-rebuild` | `document-rebuild` |
-| ドキュメントレビュー | — | — | `pr` → `cross-review` → `merged`（設計 Pull Request を分けた場合） | `pr` → `cross-review` → `merged` | `pr` → `cross-review` → `merged` |
+| ドキュメント再構成 | — | — | `document-rebuild` | `document-rebuild` | `document-rebuild` |
+| ドキュメントレビュー | — | — | `cross-review` → 承認とマージ（順は「工程ごとの決まり」の「ドキュメントレビュー」） | `cross-review` → 承認とマージ（順は「工程ごとの決まり」の「ドキュメントレビュー」） | `pr` → `cross-review` → `merged` |
 | 計画 | — | `implementation-plan` | — | — | `implementation-plan`（執筆を分担する場合） |
 | 実装 | 直接編集 | 実行 → [operation-run.md](references/operation-run.md) | `refactoring` | `tdd-cycle` | `document-drafting` |
 | `リファクタリング` | — | — | `cross-refactoring` | `cross-refactoring` | — |
@@ -180,7 +180,7 @@ pace: fast
 | 設計 | **文書の要否は [document-roles.md の「省いてよい文書と条件」](../requirements-design/references/document-roles.md#省いてよい文書と条件) が決める。** 省いても工程の行は残す（扱いは下の「文書を省いたときの工程」）。設計書を省いたときも設計 Pull Request と設計承認ゲートは残し、この工程が実装計画を書いて載せる |
 | 詳細設計 | **文書の要否は [document-roles.md の「省いてよい文書と条件」](../requirements-design/references/document-roles.md#省いてよい文書と条件) が決める。** 省いても工程の行は残す（扱いは下の「文書を省いたときの工程」）。**設計の直後に置き、`standard`・`legacy-refactor` だけが通る。** 地図（ファイルの保存先）・クラスと関数の構造・関数ごとの責務と異常系の処理を、実装の前に決める（`design` の手順「詳細設計を書く」）。**`legacy-refactor` は常に `issues/issue-<番号の並び>-design-detail.md`（番号の並びは設計書と同じ）を別ファイルで書く。** **`standard` だけは書く先を 2 つの数で選ぶ。** 新設する関数が 2 つ以上か、シグネチャを変える関数があれば別ファイルで書き、それ以外は設計書の「どこを変えるか」のセクションへ畳む（条件は [document-roles.md の「詳細設計を別ファイルにする条件」](../requirements-design/references/document-roles.md#詳細設計を別ファイルにする条件)）。設計のプランは、詳細設計のステップの前に設計文書だけを 1 つの AI にレビューさせ、指摘を直してから詳細設計へ進む。**承認ゲートを増やさない。** 詳細設計は設計 Pull Request に載り、設計承認ゲートで設計とまとめて 1 回見る。畳んだときの工程の完了とレビュー対象・理由は [references/stage-notes.md](references/stage-notes.md) にある |
 | ドキュメント再構成 | 書き上げた設計文書を章立てから組み直す。`document-rebuild` が決める・測る・組み直す・整える・測り直すの手順を持ち、整える手順で `document-style` のセルフチェックとキーワードの確かめを通す（`document-style` はこの工程で掛かり、工程表に別の行を持たない）。**レビューの前に置く。** 後に置くと、レビュー担当が構成の指摘と内容の指摘を同時に出し、どちらの指摘なのかが混ざる |
-| ドキュメントレビュー | 設計だけを載せた Pull Request を、実装より先にマージする。**マージには人間の承認が要る**（止まり方は「自走で工程を通す」）。**`standard`・`legacy-refactor` は、設計と実装計画を同じ Pull Request で `cross-review` → 単位のファイルの確かめ → CI → MVV 判定 → 承認の前の確認 → 設計承認ゲート → 承認した HEAD のマージ → 承認した文書のスプリントブランチへの反映 の順に通す。** 設計承認ゲートはここに 1 つだけある。ほかのモードは `pr` → `cross-review` → `merged` を順に呼ぶ。head のブランチ名は `design/` で始め、マージした後は実装用の worktree を作り直す |
+| ドキュメントレビュー | 設計 Pull Request は、実装より先にマージする。`standard`・`legacy-refactor` の設計 Pull Request には、設計文書、実装計画、単位のファイルを載せる。**マージには人間の承認が要る**（止まり方は「自走で工程を通す」）。**`standard`・`legacy-refactor` は、この Pull Request を `cross-review` → 単位のファイルの確かめ → CI → MVV 判定 → 承認の前の確認 → 設計承認ゲート → 承認した HEAD のマージ → 承認した文書のスプリントブランチへの反映 の順に通す。** 設計承認ゲートはここに 1 つだけある。ほかのモードは `pr` → `cross-review` → `merged` を順に呼ぶ。head のブランチ名は `design/` で始め、マージした後は実装用の worktree を作り直す |
 | 計画 | **文書の要否は [document-roles.md の「省いてよい文書と条件」](../requirements-design/references/document-roles.md#省いてよい文書と条件) が決める。** 省いても工程の行は残す（扱いは下の「文書を省いたときの工程」）。`standard`・`legacy-refactor` は詳細設計の直後に置き、実装計画と単位のファイルを書いて `ndf plan units render` を通し、設計 Pull Request に載せる。`operation`・`documentation` は実装のフェーズで書く。単位が実行計画の実装の行と実装のプランになり、「リファクタリングの時機」の行が工程「実装」と「リファクタリング」へ渡る（`implementation-plan` の「欄の行が渡る先」） |
 | 実装 | **レビューの単位ごとに実装のプランを 1 本流し、単位の PR に `cross-review` を収束まで掛けてからスプリントブランチへマージする。** 工程「コードレビュー」の行を足さずに単位のレビューを置くためで、5 つのモードすべてで当たる。マージはレビューした HEAD でだけ行う。すべての単位をマージしたら、集めた時点を出力 `gathered` に書いて終える。流し方（工程を自動で進める経路と `ndf progress units run`）と、古いスプリントの扱いは [references/agent-layers.md](references/agent-layers.md) の「実装のフェーズの単位」 |
 | 実装（`operation`） | **実行そのものを指す。** 行は増やさない。呼ぶのは `tdd-cycle` でも `refactoring` でもなく、[references/operation-run.md](references/operation-run.md) が定める手順である。実行の範囲・記録・失敗したときの止め方はそちらが持つ。**「本番系へ届く操作」の承認ゲート（リリース承認ゲート）に当たる** |
@@ -341,9 +341,8 @@ CI の結果の監視が読んだ結論と改修の回数は、プランの状�
 
 | モード | 扱い |
 | --- | --- |
-| `standard`・`documentation` | 対象 |
-| `legacy-refactor` | 設計 Pull Request を分けたときだけ同じ扱いにする |
-| `light`・`operation` | **設計工程を条件付きで通る場合でも対象外である。** どちらも独立した設計文書を作らず、設計 Pull Request を出さない。承認ゲートが掛かるのは設計だけを載せた Pull Request のマージで、設計を書くこと自体には掛からない |
+| `standard`・`legacy-refactor`・`documentation` | 対象 |
+| `light`・`operation` | **設計工程を条件付きで通る場合でも対象外である。** どちらも独立した設計文書を作らず、設計 Pull Request を出さない。承認ゲートが掛かるのは設計 Pull Request のマージで、設計を書くこと自体には掛からない |
 
 **止める場所をドキュメントレビューに限るのは、そこが後から直す費用の変わり目だからである。**
 **マージ先が自動反映の本番チャネル（下のセクション）なら、承認資料に本番への反映を載せ、1 回の承認で両方を通す**
