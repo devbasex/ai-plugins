@@ -31,9 +31,9 @@ _SSH_HOSTS = frozenset({"github.com", "ssh.github.com"})
 _GITHUB_HOSTS = {"https": frozenset({"github.com"}), "http": frozenset({"github.com"}), "git": frozenset({"github.com"}), "ssh": _SSH_HOSTS}
 # git の引数に渡してよい GitHub の URL の 3 つの形（全体一致で使う）。方式は小文字だけを受け（git は `HTTPS://` を `remote-HTTPS` という
 # 別の helper で読もうとして失敗する）、ホスト名だけ大文字小文字を区別しない。`re.ASCII` は `ı` などの別の文字が大文字小文字の同一視で一致するのを防ぐ。クエリ・`#`・空白・`%`・余分なパスの要素はどの形にも合わない
-_REPO_PATH = r"(?P<owner>[A-Za-z0-9_.-]+)/(?P<name>[A-Za-z0-9_.-]+)/?"
+_TARGET_REPO_PATH = r"(?P<owner>[A-Za-z0-9_.-]+)/(?P<name>[A-Za-z0-9_.-]+)/?"
 _TARGET_URLS = tuple(
-    re.compile(head + _REPO_PATH, re.ASCII)
+    re.compile(head + _TARGET_REPO_PATH, re.ASCII)
     for head in (
         r"https://(?:(?P<secret>[^\s/?#@%\\]*)@)?(?i:github\.com)(?::443)?/",
         r"ssh://git(?P<secret>:[^\s/?#@%\\]*)?@(?i:github\.com)(?::22)?/",
@@ -42,6 +42,8 @@ _TARGET_URLS = tuple(
 )
 # git が URL の先頭を置き換える設定のキー（git はキーのセクション名と変数名を小文字で出す）
 _REWRITE_KEYS = r"^url\..*\.(insteadof|pushinsteadof)$"
+# GitHub のリポジトリのパス。所有者と名前に使える文字だけを受け、クエリ・フラグメント・余分な階層を含むパスは受けない
+_REPO_PATH = re.compile(r"^/?(?P<owner>[A-Za-z0-9-]+)/(?P<name>[A-Za-z0-9._-]+?)(?:\.git)?/?$")
 # `git cat-file --batch` がオブジェクトごとに置く見出しの行（無い名前の行は `<名前> missing`）
 _BATCH_HEAD = re.compile(rb"^[0-9a-f]{40,64} (\S+) ([0-9]+)$")
 # git の誤りの文に出る URL の、伏せる部分（利用者の情報と、`?`・`#` から後ろ）。トークンを URL に埋めたリモートの誤りに出る
@@ -68,6 +70,14 @@ NO_LAZY_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 # （diff・log・rev-parse）と、`--` を受けないもの（merge）は `END_OF_OPTIONS`（git 2.24 以降）を ref の
 # 前に置き、checkout は SHA へ解決してから渡し、`--` の後を ref として読むもの（merge-base・show-ref・remote・fetch）は `--` の後に置く。`-` で始まる値は option にならず、ref として読めずに失敗する
 END_OF_OPTIONS = "--end-of-options"
+# 差分の形を利用者とプロジェクトの Git の設定によらず同じにする `git diff` の引数（色・外部 diff・本文の変換を止め、前後の接頭辞を
+# 固定する）。MVV 判定の手元の差分・cross-review の差分・設計の検査が同じ値を使う（#2912）
+FIXED_DIFF = ("--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/")
+
+
+def tracking_refspec(remote: str, name: str) -> str:
+    """ブランチ `name` を追跡参照 `refs/remotes/<remote>/<name>` へ取る refspec（`remote.<remote>.fetch` の設定によらない）。"""
+    return f"+refs/heads/{name}:refs/remotes/{remote}/{name}"
 
 
 class GitError(Exception):
@@ -183,8 +193,12 @@ def first_parent_lines(log_text: str) -> dict[str, int]:
 
 
 def repo_of_url(url: str) -> Optional[str]:
-    """リモートの URL の `<所有者>/<リポジトリ>`。GitHub の URL でなければ None。ホストとパスを分けて読むので、パスの中に
-    `github.com` を持つほかのホストの URL は GitHub とみなさない。"""
+    """リモートの URL の `<所有者>/<リポジトリ>`。GitHub の URL でなければ None。
+
+    ホストとパスを分けて読むので、パスの中に `github.com` を持つほかのホストの URL は GitHub とみなさない。認証情報・クエリ・
+    フラグメントを除いたパスから所有者と名前だけを取る（URL に埋めたトークンを使用量ログなどへ写さない。#1959）。
+    パスがリポジトリの形でなければ None。
+    """
     url = url.strip()
     if "://" in url:
         try:
@@ -199,9 +213,8 @@ def repo_of_url(url: str) -> Optional[str]:
         scheme, host, path = "ssh", m.group("host").lower(), m.group("path")
     if scheme not in _GITHUB_HOSTS or host not in _GITHUB_HOSTS[scheme]:
         return None
-    owner, _, name = path.strip("/").partition("/")
-    name = name.removesuffix(".git")
-    return f"{owner}/{name}" if owner and name and "/" not in name else None
+    found = _REPO_PATH.match(path)
+    return f"{found.group('owner')}/{found.group('name')}" if found else None
 
 
 class GitHubTarget(NamedTuple):
@@ -301,6 +314,13 @@ class Git:
         if done.returncode not in codes:
             raise _failed(args, done.returncode, done.stderr.decode("utf-8", "replace"))
         return done.stdout
+
+    def toplevel(self) -> Path:
+        """作業場所の worktree の根（`git rev-parse --show-toplevel`。サブモジュールならそのworktree）。失敗は `GitError`。
+
+        設定を読むリポジトリの根の解き方はここだけに置く（`route.repo_root`・`progress.settings_roots.settings_root` が使う。#4513）。
+        """
+        return Path(self.run("rev-parse", "--show-toplevel").strip())
 
     def rev_parse(self, ref: str) -> str:
         """参照（短い SHA・ブランチ・タグ）をコミットの完全な SHA へ解決する（#2041）。"""
@@ -415,9 +435,12 @@ class Git:
             raise GitError(f"完全な SHA でない: {commit!r}")
         self.run("checkout", "-q", commit, "--", *paths)
 
-    def merge_ff(self, ref: str) -> Completed:
-        """`ref` を fast-forward だけでマージする。結果はそのまま返す。`ref` を option として読ませない（3364-7）。"""
-        return self.attempt("merge", "--ff-only", "-q", END_OF_OPTIONS, ref)
+    def merge_ff(self, ref: str, *options: str) -> Completed:
+        """`ref` を fast-forward だけでマージする。結果はそのまま返す。`ref` を option として読ませない（3364-7）。
+
+        `options` は `git merge` に足す引数（`ref` の前に置く）。
+        """
+        return self.attempt("merge", "--ff-only", "-q", *options, END_OF_OPTIONS, ref)
 
     def changed_files(self, base: str, head: str, *options: str) -> list[str]:
         """`base...head`（分岐点から head まで）で変わったファイルのパス。`options` は `git diff` に足す引数。
@@ -545,7 +568,7 @@ class Git:
 
     def fetch_branch(self, remote: str, name: str) -> Completed:
         """ブランチ 1 本を `refs/remotes/<remote>/<name>` へマージする（`FETCH_HEAD` を読まない。#3317）。結果はそのまま返す。"""
-        return self.fetch(remote, f"+refs/heads/{name}:refs/remotes/{remote}/{name}")
+        return self.fetch(remote, tracking_refspec(remote, name))
 
     def fetch_branch_or_raise(self, remote: str, name: str) -> None:
         """`fetch_branch` を打ち、マージできなければ `GitError`（`<remote> の <name> をマージできない`）。"""

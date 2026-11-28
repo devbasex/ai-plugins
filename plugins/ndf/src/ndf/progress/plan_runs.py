@@ -1,4 +1,4 @@
-"""工程の呼び出しと結果の型、プランの実行の記録の読み取り（`ndf.progress.invoke` が使う）。"""
+"""工程の呼び出しと結果の型、結果の組み立て、プランの実行の記録の読み取り（`ndf.progress.invoke` が使う）。"""
 
 from __future__ import annotations
 
@@ -9,14 +9,23 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf import contracts
 from ndf.contracts import result, worker_paths
+from ndf.contracts.worker_kinds import Recorded
 from ndf.core import durable, route
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import runner as plan_runner
-from ndf.progress import stages
+from ndf.progress import definition, stages
 
 # 変更要求の指摘の本文を作業へ渡す環境変数
 NOTES_ENV = "NDF_STAGE_NOTES"
+# 作業を呼ばず承認ゲートの回答を待つ作業種別
+LISTEN = "listen"
+
+
+def _no_released() -> Optional[Recorded]:
+    """記録済みの値を読まない呼び出しの既定（工程の外の呼び出しとテスト）。"""
+    return None
 
 
 @dataclass(frozen=True)
@@ -59,6 +68,8 @@ class StageRun:
     approved: Optional[dict[str, Any]] = None
     # 工程が承認ゲートを持つか（light の設計のように持たない工程のマージは、承認をデプロイへ先送りする。#4409）
     gated: bool = False
+    # 記録済みの値（まとめたリリースでオーガナイザーが記録した値）を読む関数。リリースの識別子を使うプランだけが呼ぶ（#4513）
+    released: Callable[[], Optional[Recorded]] = field(default=_no_released, compare=False)
     # 以下は工程を単位ごとに流すための欄（#4369）。既定のままの呼び出しは、欄が無いときと同じに動く
     # 工程の定義の `per_unit`
     per_unit: bool = False
@@ -176,6 +187,34 @@ def require_reviewed(run: StageRun, got: StageResult, tool: str) -> StageResult:
         return got
     detail = "設計の PR のレビューの結果に、レビューした対象（outputs.reviewed）が無い"
     return StageResult(result.stopped(tool, plan_runner.APPROVAL_STALE, detail), {})
+
+
+# --- 作業の結果 ----------------------------------------------------------------------------
+
+
+def value_errors(values: Mapping[str, Any]) -> list[str]:
+    """文脈のキーと値の組を、スプリントの文脈のスキーマで確かめた誤り（3364-7）。"""
+    return [f"文脈の値: {e}" for e in contracts.schema_errors(dict(values), definition.CONTEXT)]
+
+
+def bad_report(run: StageRun, detail: str) -> StageResult:
+    out = result.stopped(_tool(run), "bad_report", f"作業 {run.kind} {run.name} が結果 JSON を返さない: {detail}")
+    return StageResult(out, {})
+
+
+def _tool(run: StageRun) -> str:
+    return __package__.rpartition(".")[2] if run.kind == LISTEN else run.kind
+
+
+def finished(run: StageRun, report: dict[str, Any]) -> StageResult:
+    """結果 JSON から、定義したキーだけの出力を取る。設定に無いキーは捨てて `warnings` に載せる。"""
+    given = report["outputs"] if isinstance(report.get("outputs"), dict) else {}
+    kept, dropped = stages.keep_declared(run.outputs, given)
+    warnings = tuple(f"工程の定義の outputs に無いキーを捨てた: {k}" for k in dropped)
+    errs = value_errors(kept)
+    if errs:
+        return bad_report(run, "; ".join(errs))
+    return StageResult(report, kept, warnings)
 
 
 # --- プランの実行の記録 ---------------------------------------------------------------------

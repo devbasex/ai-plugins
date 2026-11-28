@@ -138,7 +138,7 @@ worktree の仕組みが読む値は次のとおりである。
   `release` の `pr` の 3 つで、`release` の `resolution` は衝突の解消の差分しか見ないため数えない
 - 書いていない種類の既定値が、書いた行と同じ実装の差分を cross-review する（同じ差分を 2 回レビューする）
 
-リファクタリングを止める条件（CI テストの設定の無いリポジトリ・リファクタリングの無いモード）は設定より先に効き、
+リファクタリングを止める条件（差分が文書のファイルだけ・テストを確かめる手段の無いリポジトリ・`workflow.stages` で無効にしたリポジトリ・リファクタリングの無いモード）は設定より先に効き、
 `cross-refactoring` を選んでも外れる。リリースブランチの PR のレビューは、開発版のデプロイのプランが承認資料より前に
 掛ける（`release` の `references/release-steps.md`）。
 
@@ -311,6 +311,7 @@ worktree レジストリの定義は [`../schemas/registry.schema.json`](../sche
 | --- | --- | --- |
 | `.ndf/worktree.json` | する | リポジトリの運用。clone した全員で同じ値のまま残る |
 | `.ndf/worktree.local.json` | **しない** | 各自の機械に依存する値 |
+| `.ndf/launch.json` | する | 非対話の起動で工程ごとに足す Tool・許可・MCP と、安全装置を外してよいランタイム。**承認はこのファイルに無く、各自の機械の状態の保存先に残る**ので、clone した各自が `/ndf:launch-config` で承認する。書き換えも同じ Skill で行う |
 
 ```json
 {

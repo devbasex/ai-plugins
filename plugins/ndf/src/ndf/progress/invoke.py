@@ -31,39 +31,57 @@ from __future__ import annotations
 
 import json
 import subprocess
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf import contracts, identity
+from ndf import contracts
 from ndf.adapters import claude, git, github
 from ndf.adapters.git import GitError
 from ndf.cli import PACKAGE, child_encoding, ndf_command
-from ndf.contracts import causes, facts, internal, limits, result, worker_paths
-from ndf.contracts.worker_kinds import VALUES_FILE, kind_gaps, read_values, write_values
+from ndf.contracts import causes, facts, internal, result, worker_paths
+from ndf.contracts.worker_kinds import (
+    PRODUCT_VERSION,
+    VALUES_FILE,
+    Recorded,
+    kind_gaps,
+    read_values,
+    released_of,
+    work_kinds,
+    write_released,
+    write_values,
+)
 from ndf.core import durable, production_merge, route
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import runner as plan_runner
-from ndf.progress import definition, issue_values, merge_pending, model, plan_runs, rebuild_values, refactor_values, stages, units_invoke
+from ndf.progress import (
+    definition,
+    issue_values,
+    merge_pending,
+    model,
+    plan_runs,
+    rebuild_values,
+    refactor_values,
+    skill_invoke,
+    stages,
+    units_invoke,
+)
 from ndf.progress.command import PROJECT_FILE, FactUnknown, ndf_settings, unreviewed_range
-from ndf.progress.plan_runs import StageResult, StageRun
+from ndf.progress.input_errors import ApprovalRecordMissing, KindInputsMissing, StageInputError, StageInputInvalid, StageInputMissing, TemplateValuesMissing  # noqa: F401  呼び手は invoke の名前で受ける
+from ndf.progress.plan_runs import StageResult, StageRun, bad_report, finished, value_errors  # noqa: F401  呼び手は invoke の名前で受ける
 from ndf.testing import scoped, weight
 
 # 作業種別と、工程の定義の call → 作業種別（plan はサブコマンド `ndf plan` の名前）
 PLAN = plan_cli.TOOL
 SKILL = "skill"
 SCRIPT = "script"
-LISTEN = "listen"
+LISTEN = plan_runs.LISTEN
 CALLS = {"ndf.plan": PLAN, "ndf.skill": SKILL, "ndf.script": SCRIPT, definition.LISTEN_CALL: LISTEN}
 # 作業種別 → 呼ぶものの名前を持つ with のキー（listen は作業を呼ばないので無い）
 NAME_ARG = {PLAN: "plan", SKILL: "skill", SCRIPT: "argv"}
 # script の作業へ入力を渡す環境変数
 INPUT_ENV = plan_cli.STAGE_INPUT_ENV
-# skill の作業の上限（Skill 1 本を回す起動は実装の工程と同じ桁）
-SKILL_LIMIT = "monitor.phase.implement"
-SKILL_SYSTEM = "工程の作業を 1 つ行い、最後に結果 JSON（統一 JSON レポート）だけを回答する。"
 ACTOR = model.WORKFLOW_ACTOR
 # 承認の回答の語（表 answers の行）。プランの承認ゲートの続きが無い承認は、プランが終わったとみなす
 APPROVED = str(facts.row(result.ANSWERS, "approved")["id"])
@@ -75,85 +93,8 @@ IMPL_PLAN_PREFIX = "impl-"
 PR_STEP = "pr"
 
 
-class StageInputError(Exception):
-    """工程の入力を文脈から渡せない。`kind` は停止理由の語、`items` は結果 JSON の項目。"""
-
-    kind = "invalid"
-
-    @property
-    def items(self) -> list[dict[str, str]]:
-        return []
-
-
-class StageInputMissing(StageInputError):
-    """工程の入力のキーがスプリントの文脈に無い。`keys` は足りないキー。"""
-
-    kind = "input_missing"
-
-    def __init__(self, keys: Sequence[str]) -> None:
-        super().__init__(f"工程の入力のキーが文脈に無い: {', '.join(keys)}")
-        self.keys = tuple(keys)
-
-    @property
-    def items(self) -> list[dict[str, str]]:
-        return [{"key": k} for k in self.keys]
-
-
-class StageInputInvalid(StageInputError):
-    """工程の入力の値が文脈のスキーマの形に合わない。`errors` は誤りの一覧。"""
-
-    kind = "invalid"
-
-    def __init__(self, errors: Sequence[str]) -> None:
-        super().__init__(f"工程の入力の形が合わない: {'; '.join(errors)}")
-        self.errors = tuple(errors)
-
-    @property
-    def items(self) -> list[dict[str, str]]:
-        return [{"error": e} for e in self.errors]
-
-
-class ApprovalRecordMissing(route.RouteError):
-    """承認した PR をマージするプランを組むのに要る承認の記録が無い（停止理由は approval_stale。承認を取り直す）。"""
-
-
-class TemplateValuesMissing(route.RouteError):
-    """テンプレートの差し込みの値がどの出所からも決まらない。`missing` は足りない差し込みの名前 → 出所、`details` は名前 →
-    行へ足すキー（#4337 の決定 7。`rebuild` の既定を決められない理由・設定のキー・値の形）。"""
-
-    def __init__(self, template_name: str, missing: Mapping[str, str], details: Optional[Mapping[str, Mapping[str, str]]] = None) -> None:
-        listed = ", ".join(f"{n}（{s}）" for n, s in missing.items())
-        super().__init__(f"テンプレート {template_name} の差し込みの値が無い: {listed}")
-        self.missing = dict(missing)
-        given = details if details is not None else {}
-        self.details = {n: dict(given[n]) for n in self.missing if n in given}
-
-    @property
-    def items(self) -> list[dict[str, str]]:
-        return [
-            {"key": n, "source": s, **self.details[n]} if n in self.details else {"key": n, "source": s} for n, s in self.missing.items()
-        ]
-
-
-class KindInputsMissing(route.RouteError):
-    """プランの作業（`{{worker}}` の後ろの名前）が読む入力か作業場所が決まらない。`missing` は名前 → 出所。"""
-
-    def __init__(self, template_name: str, missing: Mapping[str, str]) -> None:
-        listed = ", ".join(f"{n}（{s}）" for n, s in missing.items())
-        super().__init__(f"テンプレート {template_name} の作業の入力が無い: {listed}")
-        self.missing = dict(missing)
-
-    @property
-    def items(self) -> list[dict[str, str]]:
-        return [{"key": n, "source": s} for n, s in self.missing.items()]
-
-
 # 外部のコマンドを打つ関数（argv・作業ディレクトリ・環境変数 → 終了した子プロセス）。テストが差し替える
 Runner = Callable[[list[str], Path, dict[str, str]], "subprocess.CompletedProcess[str]"]
-
-
-# Skill を回す `claude -p` を打つ関数（argv・質問・上限の秒・作業ディレクトリ → 回答）。テストが差し替える
-SkillCaller = Callable[[Sequence[str], str, float, Optional[Path]], claude.ClaudeReply]
 
 
 def stage_inputs(environ: Mapping[str, str]) -> Optional[dict[str, Any]]:
@@ -175,11 +116,6 @@ def run_command(argv: list[str], cwd: Path, env: dict[str, str]) -> subprocess.C
 
 
 # --- 引数と値の形 --------------------------------------------------------------------------
-
-
-def value_errors(values: Mapping[str, Any]) -> list[str]:
-    """文脈のキーと値の組を、スプリントの文脈のスキーマで確かめた誤り（3364-7）。"""
-    return [f"文脈の値: {e}" for e in contracts.schema_errors(dict(values), definition.CONTEXT)]
 
 
 def resolve_inputs(stage: stages.StageDef, context: Mapping[str, Any]) -> dict[str, Any]:
@@ -226,29 +162,6 @@ def _named(kind: str, args: Mapping[str, Any]) -> str:
     if not isinstance(value, str) or not value:
         raise model.Refused(f"作業種別 {kind} の with.{key} が無い")
     return value
-
-
-# --- 作業の結果 ----------------------------------------------------------------------------
-
-
-def bad_report(run: StageRun, detail: str) -> StageResult:
-    out = result.stopped(_tool(run), "bad_report", f"作業 {run.kind} {run.name} が結果 JSON を返さない: {detail}")
-    return StageResult(out, {})
-
-
-def _tool(run: StageRun) -> str:
-    return __package__.rpartition(".")[2] if run.kind == LISTEN else run.kind
-
-
-def finished(run: StageRun, report: dict[str, Any]) -> StageResult:
-    """結果 JSON から、定義したキーだけの出力を取る。設定に無いキーは捨てて `warnings` に載せる。"""
-    given = report["outputs"] if isinstance(report.get("outputs"), dict) else {}
-    kept, dropped = stages.keep_declared(run.outputs, given)
-    warnings = tuple(f"工程の定義の outputs に無いキーを捨てた: {k}" for k in dropped)
-    errs = value_errors(kept)
-    if errs:
-        return bad_report(run, "; ".join(errs))
-    return StageResult(report, kept, warnings)
 
 
 # --- 種類ごとの呼び出し ---------------------------------------------------------------------
@@ -550,7 +463,7 @@ def _fill_branch(run: StageRun, wanted: Mapping[str, str]) -> dict[str, route.Va
 
 
 def _fill_production_gate(t: route.Template, run: StageRun) -> dict[str, route.Value]:
-    """工程から組むプランの `production_gate`（`PRODUCTION_GATE`）と、承認した対象（`_approved_target`）。
+    """工程から組むプランの `production_gate`（`PRODUCTION_GATE`）と、承認した対象（`plan_runs.approved_target`）。
 
     `production_gate` を使うテンプレートが表に無ければ値を入れず、既定の stop（承認待ちで止まる）のまま組む。
     本番チャネルへのマージを承認の前に進めない側へ倒すためである。
@@ -592,11 +505,23 @@ def _missing(names: Sequence[str], values: Mapping[str, route.Value], sources: M
 
 
 class PreparedPlan(NamedTuple):
-    """組んだ差し込みと描画の条件（手元のテストのステップを含めるか）。"""
+    """組んだ差し込みと描画の条件（手元のテストのステップを含めるか）。
+
+    `released` は組んだか読んだ `values.json` が今持つ記録済みの値。`uses_released` は `prepare_plan` が初回に判定した
+    「記録済みの値を使うプランか」で、`_prepared` が使い回す回は None（判定していない。#4513）。
+    """
 
     template: route.Template
     values: dict[str, route.Value]
     local_tests: bool
+    released: Optional[Recorded] = None
+    uses_released: Optional[bool] = None
+
+
+def uses_released(kinds: Iterable[str]) -> bool:
+    """作業の名前の並びに、出力に `product_version` を持つ作業（今は `release`）があるか。定義に無い名前は `KeyError`。"""
+    defs = work_kinds()
+    return any(PRODUCT_VERSION in defs[k]["outputs"] for k in kinds)
 
 
 def prepare_plan(run: StageRun, work_dir: Path, cwd: Path) -> Optional[PreparedPlan]:
@@ -619,12 +544,16 @@ def prepare_plan(run: StageRun, work_dir: Path, cwd: Path) -> Optional[PreparedP
     local_tests = not ci_only(project)
     values = template_values(t, run, work_dir, cwd, project=project, local_tests=local_tests)
     gaps: dict[str, str] = {}
-    for kind in route.kinds_of(t, local_tests):
+    kinds = route.kinds_of(t, local_tests)
+    for kind in kinds:
         gaps.update(kind_gaps(kind, values, run.inputs, sources=FILL_SOURCES, covers=route.LAUNCH_SOURCES))
     if gaps:
         raise KindInputsMissing(t.name, gaps)
-    write_values(work_dir, run.name, values, run.inputs, local_tests)
-    return PreparedPlan(t, values, local_tests)
+    # 記録済みの値を使うプランだけ、リリース承認ゲートの回答を探して同じ書き込みで残す（#4513。使わないプランは履歴をたどらない）
+    uses = uses_released(kinds)
+    released = run.released() if uses else None
+    write_values(work_dir, run.name, values, run.inputs, local_tests, released)
+    return PreparedPlan(t, values, local_tests, released, uses)
 
 
 def _prepared(run: StageRun, work_dir: Path, cwd: Path) -> PreparedPlan:
@@ -634,7 +563,7 @@ def _prepared(run: StageRun, work_dir: Path, cwd: Path) -> PreparedPlan:
     """
     t, held = _template_of(run), read_values(work_dir)
     if t is not None and held is not None and held["plan"] == run.name:
-        return PreparedPlan(t, held["values"], held["local_tests"])
+        return PreparedPlan(t, held["values"], held["local_tests"], released_of(held))
     prepared = prepare_plan(run, work_dir, cwd)
     assert prepared is not None  # 単位に分けない呼び出し（`invoke` が `plain` にしたもの）だけがここへ来る
     return prepared
@@ -646,15 +575,23 @@ def plan_path(run: StageRun, work_dir: Path, cwd: Path) -> Path:
     差し込みは同じ試行で組んだ `values.json` の値を使い、無ければ `prepare_plan` で 1 回だけ組む（入力に無い値は出所の表
     `FILL_SOURCES` と打った場所から決め、欠ければ `TemplateValuesMissing`）。テンプレートが無ければ `model.Refused`。
 
+    記録済みの値を使うプラン（`uses_released`）は、保存済みの `values.json` から再開する回に今のテンプレートで判定し直し、
+    記録済みの値が前と違うときだけ `write_released` で書き直す（前の試行・直す前の NDF が残した値を使わない。#4513）。
+
     プランは `values.json` と同じく、開いた保存先の記述子から、ほかの利用者が書き込めないファイルとして公開する（リンクを
     たどって別のファイルを上書きしない）。`ndf plan next` はこのパスを開き直すので、返す前に、名前と保存先から根までのどの
     項目もほかの利用者が差し替えられないことを確かめる（`worker_paths.check_unshared`。書いたプランと別のプランを流さない）。
     """
-    t, values, local_tests = _prepared(run, work_dir, cwd)
-    plan = route.render(t, values, local_tests=local_tests)
+    ready = _prepared(run, work_dir, cwd)
+    if ready.uses_released is not None:  # 工程の初回: prepare_plan の判定と書き込みをそのまま使う
+        plan = route.render(ready.template, ready.values, local_tests=ready.local_tests)
+    else:  # 保存済みの values.json からの再開: 今のテンプレートで判定し、記録済みの値が変わったときだけ書き直す
+        plan, kinds = route.rendered(ready.template, ready.values, local_tests=ready.local_tests)
+        if uses_released(kinds) and (now := run.released()) != ready.released:
+            write_released(work_dir, now)
     name = f"{run.name}.json"
     with worker_paths.open_or_create(work_dir) as wd:
-        plan_runs.write_findings(t.name, run, wd)
+        plan_runs.write_findings(ready.template.name, run, wd)
         worker_paths.write_file(wd, name, json.dumps(plan, ensure_ascii=False, indent=2) + "\n", private=True)
         worker_paths.check_unshared(wd, name)
         return wd.path / name
@@ -748,15 +685,28 @@ def plan_argv(run: StageRun, work_dir: Path, answer: Optional[str], cwd: Path) -
 
 
 def _no_route(run: StageRun, work_dir: Path, answer: Optional[str]) -> Optional[StageResult]:
-    """承認ゲートで終わった回への回答に続きが無いときの結果。承認ならプランは終わり、ほかは承認されなかった。続きがあれば None。"""
+    """承認ゲートで終わった回への回答に続きが無いときの結果。承認ならプランは終わり、ほかは承認されなかった。続きがあれば None。
+
+    承認の回答では、続きがあるかを見る前に、判断を求めたステップ自身の欠け（`metrics.missing_outputs`）を見て、あれば続けずに
+    bad_report で止める。続けた後のステップや先のステップが同じキーを返すと、欠けが合成した出力で隠れるためである（#4513）。
+    """
     routes = stored_gate_routes(work_dir) if answer else None
-    if routes is None or plan_runs.from_of(routes[answer] if answer in routes else None) is not None:
+    if routes is None:
+        return None
+    done = plan_runs.previous(work_dir)[1] if answer == APPROVED else None
+    missing = definition.waited_missing(done)
+    if missing:
+        detail = definition.answered_gap_detail(missing, definition.gate_summary_of(done))
+        return StageResult(result.stopped(PLAN, "bad_report", detail), {})
+    if plan_runs.from_of(routes[answer] if answer in routes else None) is not None:
         return None
     if answer == APPROVED:
-        _, done = plan_runs.previous(work_dir)
         assert done is not None
         outputs = done["outputs"] if isinstance(done.get("outputs"), dict) else {}
-        return finished(run, result.result(PLAN, result.OK, f"プラン {run.name} の最後の承認ゲートが承認された", outputs=outputs))
+        said = f"プラン {run.name} の最後の承認ゲートが承認された"
+        return finished(
+            run, result.result(PLAN, result.OK, said, metrics={definition.WAITED: definition.gate_summary_of(done)}, outputs=outputs)
+        )
     return StageResult(result.stopped(PLAN, "refused", f"プラン {run.name} の承認ゲートで承認されなかった（回答 {answer}）"), {})
 
 
@@ -813,12 +763,19 @@ PLAN_FAILURES = (
 )
 
 
-# 種類と文の前置きだけで結果が決まる、プランを組めなかった例外（上から当てる）
-_FIXED_FAILURES: tuple[tuple[type[Exception], str, str], ...] = (
-    (ApprovalRecordMissing, plan_runner.APPROVAL_STALE, "プラン {name} を組めない"),
-    (route.RouteError, "invalid", "プランのテンプレート {name} を埋められない"),
-    (GitError, "precondition", "プランのテンプレート {name} の省いた値を決められない"),
-    (FactUnknown, "precondition", "プランのテンプレート {name} のレビューの起点を決められない"),
+# 例外の型 → (停止理由の種類, 理由の文の形)。上から見て最初に当たった行を採る（派生の `RouteUnsupported` を `RouteError` より先に置く。`ApprovalRecordMissing` も `RouteError` の派生）
+_PLAN_STOPS: tuple[tuple[type[Exception], str, str], ...] = (
+    (ApprovalRecordMissing, plan_runner.APPROVAL_STALE, "プラン {name} を組めない: {exc}"),
+    (route.RouteUnsupported, "precondition", "プランのテンプレート {name} を組まない: {exc}"),
+    (route.RouteError, "invalid", "プランのテンプレート {name} を埋められない: {exc}"),
+    (GitError, "precondition", "プランのテンプレート {name} の省いた値を決められない: {exc}"),
+    (FactUnknown, "precondition", "プランのテンプレート {name} のレビューの起点を決められない: {exc}"),
+    (OSError, "precondition", "プラン {name} の保存先へ書けない: {exc}"),
+    (
+        worker_paths.EntryError,
+        "precondition",
+        "プラン {name} の保存先のファイル（" + VALUES_FILE + " など）を安全に読み書きできない: {exc}",
+    ),
 )
 
 
@@ -836,18 +793,12 @@ def plan_failure(name: str, exc: Exception) -> Optional[dict[str, Any]]:
     if isinstance(exc, (TemplateValuesMissing, KindInputsMissing)):
         detail = f"プラン {name} の差し込み {', '.join(exc.missing)} を決められない"
         return result.stopped(PLAN, "precondition", detail, items=exc.items)
-    for kind_of, kind, words in _FIXED_FAILURES:
-        if isinstance(exc, kind_of):
-            return result.stopped(PLAN, kind, f"{words.format(name=name)}: {exc}")
     if isinstance(exc, github.GitHubError):
         detail = f"プランのテンプレート {name} の差し込みを GitHub から読めない: {exc}"
         return result.stopped(PLAN, _github_kind(exc), detail, retry_after=exc.retry_after)
-    if isinstance(exc, OSError):
-        return result.stopped(PLAN, "precondition", f"プラン {name} の保存先へ書けない: {exc}")
-    if isinstance(exc, worker_paths.EntryError):
-        return result.stopped(
-            PLAN, "precondition", f"プラン {name} の保存先のファイル（{VALUES_FILE} など）を安全に読み書きできない: {exc}"
-        )
+    found = next(((kind, form) for types, kind, form in _PLAN_STOPS if isinstance(exc, types)), None)
+    if found is not None:
+        return result.stopped(PLAN, found[0], found[1].format(name=name, exc=exc))
     if isinstance(exc, internal.InternalError):
         return result.stopped(PLAN, exc.kind, f"プラン {name} の前の回の結果を読めない: {exc}")
     return None
@@ -902,33 +853,6 @@ def _call_script(run: StageRun, cwd: Path, runner: Runner) -> StageResult:
     return _from_process(run, runner(script_argv(run.args["argv"]), cwd, env))
 
 
-def skill_prompt(run: StageRun) -> str:
-    """Skill を回す質問。入力の値は文脈の形を通した JSON だけを渡す。"""
-    prompt = f"/{identity.load().prefix}{run.name}\n\n入力（JSON）: {json.dumps(run.inputs, ensure_ascii=False)}"
-    return prompt if run.notes is None else f"{prompt}\n\n変更要求の指摘:\n{run.notes}"
-
-
-def _skill_cause(failure: Optional[claude.Failure]) -> str:
-    """`claude -p` が回答を返せなかった理由 → 停止理由。理由の無い失敗は打ち直せば直りうる。"""
-    if failure is None:
-        return "transient"
-    return str(facts.value(claude.FAILURES, failure, "skill_cause"))
-
-
-def _call_skill(run: StageRun, cwd: Path, call_claude: SkillCaller) -> StageResult:
-    schema = contracts.load_json(contracts.schema_path("result"))
-    call = claude.ClaudeCall(system=SKILL_SYSTEM, permission=claude.Permission.FULL, json_schema=schema)
-    argv, notice = claude.claude_launch(call, cwd=cwd)
-    reply = call_claude(argv, skill_prompt(run), limits.seconds(SKILL_LIMIT), cwd)
-    if not reply.ok:
-        kind = _skill_cause(reply.failure)
-        got = StageResult(result.stopped(SKILL, kind, f"Skill {run.name} を回せない: {reply.error}"), {})
-    else:
-        report = result.received(reply.answer)
-        got = finished(run, report) if report is not None else bad_report(run, "回答が結果 JSON の形に合わない")
-    return got if notice is None else replace(got, warnings=(*got.warnings, notice))
-
-
 def invoke(
     run: StageRun,
     cwd: Path,
@@ -936,7 +860,7 @@ def invoke(
     answer: Optional[str] = None,
     runner: Runner = run_command,
     *,
-    call_claude: SkillCaller = claude.call_claude,
+    call_claude: skill_invoke.SkillCaller = claude.call_claude,
 ) -> StageResult:
     """作業を種類ごとに呼ぶ。`work_dir` はプランの実行の保存先、`answer` はプランの承認ゲートの回答。
 
@@ -957,7 +881,7 @@ def invoke(
         return StageResult(result.stopped(run.kind, "precondition", f"作業場所 {location} が無い"), {})
     if run.kind == SCRIPT:
         return _call_script(run, location, runner)
-    return _call_skill(run, location, call_claude)
+    return skill_invoke.call_skill(run, location, call_claude)
 
 
 def _units_stage(run: StageRun, cwd: Path, work_dir: Path, runner: Runner) -> Optional[StageResult]:

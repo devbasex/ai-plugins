@@ -197,6 +197,12 @@
         "--sources": {
           "type": "string"
         },
+        "--unit": {
+          "type": "string"
+        },
+        "--mode": {
+          "type": "string"
+        },
         "--timeout": {
           "type": "number"
         },
@@ -208,6 +214,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "--require-version-number": {
+          "type": "boolean"
         }
       },
       "required": [

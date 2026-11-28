@@ -40,11 +40,13 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import identity
 from ndf.adapters import agents, git, publish, run_log
-from ndf.contracts import internal, limits
+from ndf.contracts import internal, limits, writing
+from ndf.core import issue_docs
 from ndf.core.converge import oscillation, participants, worktree
 from ndf.domains.crossreview import (
     changes,
     criteria_decide,
+    experiment,
     fix_check,
     fixer,
     fixgate_decide,
@@ -166,10 +168,13 @@ class _Run:
     # レビューする PR の GitHub の `<所有者>/<リポジトリ>`（読む口を作れなければ None。MVV の記録のキー）
     target_repo: Optional[str] = None
     documents: bool = False  # PR の全差分に Markdown のファイルがあるか（文書の基準を指示に入れる。#4285）
+    distinction: bool = False  # 設計書か要求仕様のコピーを変えるか（偽なら書き分けの小見出しを外す。#4543）
+    requirements_copy: bool = False  # 要求仕様のコピーを変えるか（修正担当への指示に扱いを足す。#4543）
     # 今の席・この実行で座っている埋めた席・この実行の資料のディレクトリ（#3955）
     seats: list[str] = field(default_factory=list)
     filled: list[Filled] = field(default_factory=list)
     input_dir: Optional[Path] = None
+    repo_key: Optional[str] = None  # シートの値を選ぶためのリポジトリのキー（最初に要った時に 1 回だけ解決する。#2944）
 
     @property
     def mvv_items(self) -> tuple[str, ...]:
@@ -504,7 +509,8 @@ def _review_prompt(run: _Run, round_no: int, prep: _Prepared, remarks: Optional[
         lines.append("次のセクションはまだ詳細レビューを通っていない。1 セクションずつ読む: " + "・".join(scope.unreviewed))
     lines += criteria_decide.reviewer_block(run.cfg.settings.focus, run.snapshot)
     lines += criteria_decide.unit_block(criteria_decide.REVIEWER, run.cfg.unit)
-    lines += criteria_decide.document_block(criteria_decide.REVIEWER, run.documents, prep.previous)
+    block = criteria_decide.document_block(criteria_decide.REVIEWER, run.documents, prep.previous)
+    lines += block if run.distinction else map(writing.without_distinction, block)
     if run.cfg.handed:
         lines += ["組み直しが残した足すべき内容（足されたかを確かめる）:", *(f"- {h.id}: {h.text}" for h in run.cfg.handed)]
     if decided:
@@ -717,6 +723,8 @@ def _summary(run: _Run, final: str, rounds: int, reused: bool = False) -> Outcom
     """要約を書いて結果を返す。`rounds` は今回の起動で終えたラウンドの数（前回の結果を返すときは状態ファイルのラウンドの数）。
     前回の結果は、根拠の記述を確かめ終えた head のものだけを返すので、確かめ直さない（`scope_decide.read_by_all_head`）。"""
     check = _FinalCheck(True) if reused else _check_final_head(run, final, rounds)
+    if not reused:  # 前回の結果を返すだけの打ち直しは、別の費用を負う先に指標を書かない
+        experiment.record(run.data, list(run.journal.rows.values()), run.seats, final)
     path = run.cfg.state_dir / SUMMARY_NAME
     review = fin.Review(final, rounds, run.journal.findings(), check.checked, check.unsent)
     store.write_object(path, fin.summary_of(review, run.ref.origin_pr))
@@ -768,6 +776,8 @@ def _prepare_round(run: _Run, round_no: int) -> _Prepared:
     changed = changes.changed(run.g, cfg.base_commit, cfg.worktree)
     _oversized_docs(run, changed.docs)
     run.documents = any(p.endswith(".md") for p in changed.files)
+    run.distinction = any(issue_docs.design_issues(p) or issue_docs.requirements_issues(p) for p in changed.files)
+    run.requirements_copy = any(issue_docs.requirements_issues(p) for p in changed.files)
     sections = changes.sections(changed.docs)
     head = run.g.rev_parse("HEAD")
     merge_base = _merge_base(run, head)
@@ -875,6 +885,8 @@ def _round(run: _Run, round_no: int, launch: Launcher) -> Optional[str]:
         local = [u.local for u in got.unread.values()]
         raise DriveStopped("precondition", f"round {round_no} で相手役が誰も差分を読めなかった:\n" + "\n".join(local))
     run.history.append(run.journal.enter(round_no, raised, run.mvv_items, run.mvv))
+    # 設計と実装の効果指標は修正の前の指摘とその時の重要度で数える（後のラウンドで行の round と重要度が変わる。#2944）
+    experiment.keep_first(run.data, round_no, run.journal.entered_serious, not unread)
     run.warnings += run.journal.warnings
     _detach_revived(run)
     record = _round_record(run, round_no, prep)
@@ -975,6 +987,8 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[ReaderFor]) 
     run.remarks = [*prior.comments, *_read_reviews(prs, run.warnings)]
     run.warnings += [seats.filled_warning(f, "起動の前") for f in cfg.prefilled]
     seats.fill_refused(run)
+    if experiment.start_run(run.data):
+        _save(run)  # 実行の ID は、席の起動で止まっても打ち直しで同じ値にする
     final, done = fin.MAX_ROUNDS, 0
     first = len(store.list_of(run.data, store.ROUNDS)) + 1
     for round_no in range(first, first + cfg.max_rounds):

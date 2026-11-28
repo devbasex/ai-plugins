@@ -219,7 +219,7 @@ def test_final_result_ok_carries_the_recorded_prs_and_outputs(two_steps):
 def test_final_result_moves_outputs_recorded_before_the_rename(tmp_path):
     records.write_json(tmp_path / records.OUTPUTS_FILE, {"version": "11.0.23", "pr": 5})
     assert records.recorded_outputs(tmp_path) == ({"product_version": "11.0.23", "pr": 5}, [])
-    records._add_outputs(tmp_path, {"product_version": "11.0.24"})
+    records._add_outputs(tmp_path, "release", "ok", {"product_version": "11.0.24"})
     assert records.recorded_outputs(tmp_path) == ({"product_version": "11.0.24", "pr": 5}, [])
 
 
@@ -474,3 +474,8 @@ def _next_refuses_an_actor_of_the_wrong_shape(capsys):
 def test_answer_record_scenes(request, scene, values):
     """承認ゲートの回答の記録と提示の識別子の場面（#4409 の決定 7）。"""
     scenes.play(request, scene, values)
+
+
+def test_step_env_names_the_plan_run_the_step_and_its_nth_run():
+    assert runner.plan_step_env("run-1", "s", 3) == {"NDF_PLAN_RUN_ID": "run-1", "NDF_STEP_ID": "s", "NDF_STEP_ATTEMPT": "3"}
+    assert runner.plan_step_env(None, "s", 1) == {"NDF_STEP_ID": "s", "NDF_STEP_ATTEMPT": "1"}

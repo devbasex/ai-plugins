@@ -134,6 +134,21 @@ Issue の種類ごとの記載項目（必須・該当時・不要）と水準�
 
 例: `{"version": 1, "kinds": ["不具合", "機能"], "items": [{"id": "purpose", "name": "目的", "need": {"不具合": "必須", "機能": "必須"}, "level": "何を良くするかを 1〜2 文で書く"}]}`
 
+## `.ndf/launch.json`（launch）
+
+worktree・チーム・内部（予告なく変えてよい）・[launch.schema.json](../../contracts/schemas/ndf-settings/launch.schema.json)。読む工程: `工程: full の起動`（worker と Skill を回す起動が、工程の指定と承認を確かめるとき）・`ndf models pick`（起動のモデルと effort を選ぶとき（experiments だけを読む。#2944））
+
+Claude Code の非対話の起動のうち、利用者の設定・プラグイン・hook を読み込む構成（full。worker と Skill を回す起動）について、工程ごとの指定を置く（#1959）。工程ごとに、組み込みの Tool の追加、読み込む MCP サーバー、確認なしで使える操作を指定できる。MCP は、定義ファイルを列挙するとそのファイルのサーバーだけを読み込み、inherit を指定すると環境の MCP 設定を読み込む。工程の `mcp` が省略されていれば `steps["*"]` の `mcp` を使う。どちらにも `mcp` がなければ、MCP サーバーを読み込まない。判定・相手役・修正担当の最小構成の起動には、この工程ごとの指定を当てない。相手役の起動と外部 AI への委譲については、サンドボックスが使えない環境で安全装置を外して起動してよいランタイムを指定できる。NDF は `permissions` 全体と、各工程の `mcp` に列挙した定義ファイルの内容が、承認した内容と同じかを確かめる。`mcp` に `inherit` を指定した工程があれば、リポジトリの `.mcp.json` も確かめる。full の起動で承認を確かめるかどうかは、工程の指定に `steps["*"]` を重ねた後の値で決める。工程の指定に無いキーには、`steps["*"]` の値を使う。その結果、組み込みの Tool の追加（`load`）と確認なしで使える操作（`allow`）がどちらも空で、MCP サーバーの読み込み（`mcp`）の指定も無い場合に限り、NDF は承認を確かめずに起動する。許可が広がらないためである。それ以外の場合は、承認の対象が利用者のマシンで承認した内容と同じときだけ起動する。相手役の起動と外部 AI への委譲で承認が要るのは、安全装置を外す必要がある起動である。この起動は、`unsandboxed` にそのランタイムがあり、いまの設定が承認済みのときだけ実行し、そうでなければ止める。ランタイムごとの扱いは次のとおりである。Codex は、サンドボックスが使える環境では、承認があってもサンドボックスの中で起動する。Kiro と agy には、委譲時に使えるサンドボックスの起動引数がない。そのため、ホストでサンドボックスが使える場合も、対象ランタイムが `permissions.unsandboxed` に含まれ、現在の設定が承認済みの場合に限り起動する。どちらかの条件を満たさなければ起動を止める。Kiro のレビューは、承認の有無に関わらず、これまでの読むだけの指定で起動する。agy はレビューに使わず、レビューの起動は止める。Claude Code の起動には、この設定による安全装置やサンドボックスの引数を足さない。用途とランタイムごとの条件は、確定仕様 ndf-launch-permissions-and-approval.md の「安全装置を外す指定」の表にある。`inherit` の工程では、利用者の設定やプラグインにある MCP 定義も Claude Code が読み込む。NDF は、これらの定義を承認した内容と比べない。置かなくてよい。モデルと effort の実験の選択肢は experiments に書く（承認の対象ではない。#2944）
+
+| キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
+| --- | --- | --- | --- | --- | --- |
+| `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
+| `experiments` | object | — | — | 任意 | モデルと effort の実験（#2944）。同梱の既定（表 launch-experiments）のうち、書いたキーだけを置き換える。承認の対象ではない（permissions の外にあり、承認のハッシュに入らない）。値の制約（選択肢が 1 組以上で重ならない、effort が順位にある、floor が 0 より大きく floor × 組の数が 1 以下、min_units が 2 以上、window_days が 1 以上 365 以下、margin が 0 以上 1 以下）に外れると、実験の値を使う起動が理由と直す場所を示して止まる |
+| `permissions` | object | — | — | 任意 | 許可を広げる指定。`.ndf/launch.json` の中で承認の対象になるのは、この下だけである。あわせて承認した内容と比べる MCP の定義ファイルは、このファイルの説明のとおり |
+| `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
+
+例: `{"version": 1, "permissions": {"steps": {"*": {"load": ["LSP"]}, "design": {"mcp": "inherit"}, "impl": {"mcp": [".ndf/mcp/search.json"], "allow": ["mcp__search__query"]}}, "unsandboxed": ["codex"]}, "experiments": {"enabled": true, "stages": {"impl": {"arms": {"claude": [{}, {"model": "sonnet", "effort": "medium"}]}}, "design": {"arms": {"claude": [{"model": "opus", "effort": "high"}]}}}, "allocation": {"window_days": 60}}}`
+
 ## `.ndf/mvv.json`（mvv）
 
 worktree・チーム・公開・[mvv.schema.json](../../contracts/schemas/ndf-settings/mvv.schema.json)。読む工程: `ndf records mvv`（MVV 判定と改訂の提案のとき）・`ndf records preflight`（工程の前の確かめで本文の保存先を読むとき）・`ndf answer`（承認ゲートで MVV のバージョンを照らすとき）
@@ -189,30 +204,23 @@ worktree・チーム・公開・[pace.schema.json](../../contracts/schemas/ndf-s
 
 ## `.ndf/project.json`（project）
 
-worktree（抑制コメントのキーはメインディレクトリ）・チーム・公開・[project.schema.json](../../contracts/schemas/ndf-settings/project.schema.json)。読む工程: `ndf records preflight`（工程の前の確かめで、知らないキーを数える）・`ndf release-steps`（本番のマージで branch_strategy（マージの主体・方式・迂回）をメインディレクトリから読む）・`ndf refactor`（リファクタリングで test.suites の収集のコマンドを読む）・`ndf progress`（ステートマシンを作るときに workflow.stages の工程の有効・無効を読む）
+worktree（抑制コメントのキーはメインディレクトリ）・チーム・公開・[project.schema.json](../../contracts/schemas/ndf-settings/project.schema.json)。読む工程: `ndf records preflight`（工程の前の確かめで、知らないキーを数える）・`ndf release-steps`（本番のマージで branch_strategy（マージの主体・方式・迂回）をメインディレクトリから読む）・`ndf refactor`（リファクタリングで test.suites の収集のコマンドを読む）・`ndf progress`（ステートマシンを作るときに workflow.stages の工程の有効・無効を読む）・`ndf records close-check`（課題を閉じてよいかを決めるときに workflow.close の条件の要否を読む）
 
-言語・テスト・CI・リリースの経路・課題の保存先の設定。人と解析（M7）が書く。無ければ既定で動く
+テスト・CI・リリースの経路の設定。人と解析（M7）が書く。無ければ既定で動く
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
-| `analysis` | Analysis か null | — | — | 任意 | 解析（M7）が書いた入力の sha256・ブランチ・書いたセクションの記録。人は書かない |
+| `analysis` | Analysis か null | — | — | 任意 | 解析（M7）が書いた値の指紋。人は書かない。解析の記録は .ndf/analysis/project.json（git で追跡しない）にある |
 | `branch_strategy`（メインディレクトリから読む） | BranchStrategy | — | — | 任意 | ブランチ戦略の設定。ブランチの名前・リリース方式・リリース・承認・マージを 1 か所で持ち、ndf project branch-strategy だけが作る・更新する・移す・消す。工程の部品は ndf.core.branch_strategy で読む |
 | `budget` | Budget | — | — | 任意 | このリポジトリの件数の上限と、使われない依存の数え方。検査（ndf check の規則 budget）が読む。キーが無い項目は上限と比べない |
-| `checks` | Checks か Unknown か null | — | — | 任意 | 静的解析・整形の Tool の並び |
-| `ci` | Ci か Unknown か null | — | — | 任意 | CI の提供元・ワークフロー・必須のチェック |
+| `ci` | Ci か Unknown か null | — | — | 任意 | CI の必須のチェック |
 | `docs` | Docs か Unknown か null | — | — | 任意 | 差分の文書のファイルの分け方（文書・振る舞いを決める文書・テストが読む文書とそのテスト） |
-| `instructions` | Instructions か Unknown か null | — | — | 任意 | 指示書のファイル・読み込み・注記 |
-| `issues` | Issues か Unknown か null | — | — | 任意 | 課題の保存先（primary と others） |
-| `languages` | array of Language か Unknown か null | — | — | 任意 | 言語ごとの名前・フレームワーク・ファイルの数・バージョンの並び。解析（M7）が書く |
 | `materials` | Materials か Unknown か null | — | — | 任意 | 材料の設定（見直しと大整理が読むニーズとシーズの調査の読み先・後回しのマイルストーン・原因の型・裏付けの計測） |
-| `ndf_policies` | NdfPolicies か Unknown か null | — | — | 任意 | NDF の方針の採否（doc_lint・reject_md_wording_tests など） |
-| `services` | Services か Unknown か null | — | — | 任意 | テストと動作の確かめに要るコンテナ・compose のファイル・データベース |
 | `test` | Test か Unknown か null | — | — | 任意 | テストの戦略（suites）。テストのコマンドの SSOT |
-| `test_duration`（非推奨。読み手は読まない） | TestDuration か Unknown か null | — | — | 任意 | 読み手は読まない（今のバージョンの読み手が読む値。11.0.0 の後に消す） |
 | `toolchain` | Toolchain | — | — | 任意 | このリポジトリの CI が何で回すか。検査（ndf check の規則 toolchain）が読む。キーごとに独立して効き、無いキーは突き合わせない。NDF 自身が動く条件は配るコントラクト（contracts/data/toolchain.json）が持つ |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
-| `workflow` | object | — | — | 任意 | 工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch）と、レビューの単位の行数の目安と上限（review_units） |
+| `workflow` | object | — | — | 任意 | 工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch）と、レビューの単位の行数の目安と上限（review_units）と、課題を閉じる条件の要否（close） |
 
 例: `{"version": 1, "test": {"suites": [{"name": "pytest", "runner": "pytest", "command": "uv run pytest -q"}]}}`
 
