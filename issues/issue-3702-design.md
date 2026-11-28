@@ -712,7 +712,7 @@ flowchart TB
 - **質問**: supervisor が回す経路をどうするか
 - **選んだ案**: `ndf progress units run` を足す。中身は `ndf progress next` の工程「実装」が呼ぶ関数と同じである
   - 承認の照合・単位の確かめ・作業場所・プランの組み立て・並列の実行・マージ・打ち直しの開始位置は、この関数が決める。supervisor は組み立てない
-  - `agent-layers.md` の、AI が表を読んで単位ごとにプランを組む手順は、このコマンドを打つ手順に置き換える
+  - `agent-layers.md` の、AI が表を読んで単位ごとにプランを組む手順は、このコマンドを打つ手順に置き換える。この変更より前に作ったスプリントのための今の手順は残す
   - `doc_prs: base` では、どちらの経路も先に `ndf progress units sync` で取り込む
   - 実行計画（スプリントの作業の順と進み具合の予定表）の実装の行は、`check` の `items` から置く
 - 手で組んだプランは、実装のテンプレート（`impl.json`）のステップ `ndf progress units guard`（マージ済みの確かめの次で、実装の前）が確かめる。`ndf route render implement` など、どの入口で組んだプランもこのテンプレートを使う

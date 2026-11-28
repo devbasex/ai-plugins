@@ -939,7 +939,7 @@ push は、手元の HEAD までのコミットをすべて公開する。その
 | `skills/design/SKILL.md` | 手順 7 の設計 PR の流れ（承認とマージは「ドキュメントレビュー」の終わり） |
 | `skills/requirements-design/references/document-roles.md` | 実装計画の順序と、設計 PR に載ること |
 | `skills/development-workflow/SKILL.md` | 工程表の順序と承認ゲートの位置 |
-| `skills/development-workflow/references/agent-layers.md` | 単位ごとにプランを組む手順を `ndf progress units run` に置き換え（工程「実装」に `ndf progress finish` は打たない）、設定が `doc_prs: base`（承認した HEAD のマージ先がベースブランチ）のときの `sync` を書く |
+| `skills/development-workflow/references/agent-layers.md` | 単位ごとにプランを組む手順を `ndf progress units run` に置き換え（工程「実装」に `ndf progress finish` は打たない。この変更より前に作ったスプリントのための今の手順は残す）、設定が `doc_prs: base`（承認した HEAD のマージ先がベースブランチ）のときの `sync` を書く |
 | `skills/development-workflow/references/{approval-request,stage-notes}.md` | 承認資料の単位の表、設計 PR の流れ |
 | `skills/issue-plan-strategy/references/execution-plan.md` | 実行計画の実装の行は `check` の `items` から置く |
 
