@@ -168,7 +168,9 @@ def test_issue_2468_limits_ignored_for_a_link_is_flagged_and_a_regular_file_is_n
     assert settings.read_settings(tmp_path / "plain", tmp_path / "wt").limits_ignored is False
 
 
-def test_issue_2468_a_run_through_a_link_warns_that_limits_were_not_read(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+def test_issue_2468_a_run_through_a_link_warns_that_limits_were_not_read(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
     holder = tmp_path / "holder"
     _declare(holder, {"version": 1, "focus": []})
     (repos.main / ".ndf" / "review.json").unlink(missing_ok=True)
