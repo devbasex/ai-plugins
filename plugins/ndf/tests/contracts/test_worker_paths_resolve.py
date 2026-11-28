@@ -705,6 +705,11 @@ def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_pa
         ("passwd: files systemd\ngroup: files systemd\n", False),
         ("passwd: files sss\ngroup: files sss\n", False),
         ("passwd: files\ngroup: files ldap  # 既定\n", False),
+        # PR 4781 の r3-2（cross-review の差分）: glibc は行の途中の `#` をコメントにせず、改行で終わらない最後の行を読まない
+        ("# 先頭の空白の後が # の行はコメント\n  # コメント\npasswd: files\ngroup: files\n", True),
+        ("passwd: files # sss\ngroup: files\n", False),
+        ("passwd: files\ngroup: files", False),
+        ("passwd: files\ngroup: files\n# 最後のコメント", True),
         ("passwd: files\n", False),
         # PR 4781 の r3-3: 設定が無いと実際の参照元（glibc のビルドで compat などに変わる）を確かめられない
         (None, False),
@@ -761,11 +766,20 @@ def test_private_group_reads_the_members_of_every_record_of_the_gid(tmp_path, mo
 @pytest.mark.parametrize(
     ("extra_passwd", "extra_group", "unreadable", "private"),
     [
-        ("# コメント\n\n", "  # コメント\n", False, True),
+        ("\n  \n", "\n", False, True),
+        # PR 4781 の r3-1（cross-review の差分）: `#` で始まる行も initgroups は所属として読むことがあるので飛ばさない
+        ("", "# コメント\n", False, False),
+        ("", f"#other:x:{os.getegid() + 1}:me\n", False, True),
+        ("", f"#me:x:{os.getegid()}:other\n", False, False),
         # PR 4781 の r2-3（cross-review の差分）: 途中で読めない・形が読めないファイルは、所属が漏れていても分からない
         ("", "", True, False),
         ("broken-line\n", "", False, False),
         ("", "g:x:notanumber:\n", False, False),
+        # PR 4781 の r3-3（cross-review の差分）: id は ASCII の十進数字で、(uid_t) -1 より小さい値だけを読む
+        ("", "g:x:\u0661\u0662:\n", False, False),
+        ("", "g:x:\u00b2:\n", False, False),
+        ("", f"g:x:{2**32 - 1}:\n", False, False),
+        ("", f"g:x:{2**32 - 2}:\n", False, True),
     ],
 )
 def test_private_group_needs_the_whole_account_files(tmp_path, monkeypatch, extra_passwd, extra_group, unreadable, private):

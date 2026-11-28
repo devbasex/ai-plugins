@@ -397,30 +397,35 @@ def _private_group(gid: int) -> bool:
 # `group` は 4 項目（3 番目が gid、4 番目が `,` で区切ったメンバー）
 _PASSWD = Path("/etc/passwd")
 _GROUP = Path("/etc/group")
+# uid・gid に使える値（ASCII の十進数字で、`(uid_t) -1` より小さい。glibc の files-parse.c が受け付ける範囲に収める）
+_ID = re.compile(r"[0-9]+")
+_ID_LIMIT = 2**32 - 1
 
 
 def _read_entries(path: Path, fields: int) -> Optional[list[list[object]]]:
     """`files` の参照元が読むファイル `path` を最後まで読み、`:` で区切った行を返す（3 番目の項目と、`passwd` の 4 番目は数）。
 
-    読み取りのエラー・項目の数が違う行・数でない id があれば None（共有のグループとみなす側へ倒す）。nss_files と同じく、
-    空の行と、先頭の空白の後が `#` の行は飛ばす。
+    読み取りのエラー・項目の数が違う行・id でない値（ASCII の十進数字でない、範囲の外）があれば None（共有のグループと
+    みなす側へ倒す）。飛ばすのは空白だけの行に限る。`#` で始まる行は、一覧を読む処理は飛ばしても、補助グループの
+    所属を引く処理（`initgroups`）が所属として読むことがあるので、ほかの行と同じく項目に分け、形が読めなければ None にする。
     """
     try:
         text = path.read_bytes().decode("utf-8", errors="surrogateescape")
     except OSError:  # noqa: NDF401 ファイル: 最後まで読めなければ一覧を全件とみなさない（共有のグループとみなす側へ倒す）
         return None
     entries: list[list[object]] = []
-    for line in text.splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
+    for line in text.split("\n"):
+        if not line.strip():
             continue
         parts: list[object] = list(line.split(":"))
         if len(parts) != fields:
             return None
         ids = (2, 3) if fields == 7 else (2,)
         for at in ids:
-            if not str(parts[at]).isdigit():
+            value = str(parts[at])
+            if _ID.fullmatch(value) is None or int(value) >= _ID_LIMIT:
                 return None
-            parts[at] = int(str(parts[at]))
+            parts[at] = int(value)
         entries.append(parts)
     return entries
 
@@ -446,7 +451,9 @@ def _accounts_listed() -> bool:
     条件（角括弧）が無いときに限って真にする。条件は列挙の成功時の動作（`[SUCCESS=continue]` など）でその参照元の
     列挙を途中で打ち切ることがあるので、どの条件も認めない。データベースの名前は glibc と同じく小文字の名前と完全に
     一致する行だけを読む（`Passwd` のような行を glibc は使わず、既定の参照元を使う）。同じ名前の行が複数あれば
-    すべてを確かめる（glibc がどれを使っても共有のグループとみなす側へ倒す）。
+    すべてを確かめる（glibc がどれを使っても共有のグループとみなす側へ倒す）。行の境界も glibc に合わせ、改行（`\n`）で
+    区切って先頭の空白の後が `#` の行だけをコメントとして飛ばす。行の途中の `#` と、改行で終わらない最後の行（glibc は
+    読まない）は、glibc が参照元をどう読むかを確定できないので偽にする。
     設定ファイルが無い・読めない・行が無い・形が読めないときと macOS（Directory Services から引く）は偽にする。
     glibc の既定の参照元はビルドによって違い（`compat` もある）、設定が無いと実際の参照元を確かめられないためである。
     """
@@ -457,13 +464,26 @@ def _accounts_listed() -> bool:
     except OSError:  # noqa: NDF401 ファイル: 参照元が分からなければ一覧を全件とみなさない（共有のグループとみなす側へ倒す）
         return False
     lines: dict[str, list[str]] = {}
-    for line in text.splitlines():
-        matched = _NSS_LINE.fullmatch(line.partition("#")[0])
+    *complete, last = text.split("\n")
+    if _nss_content(last):
+        return False
+    for line in complete:
+        if not _nss_content(line):
+            continue
+        if "#" in line:
+            return False
+        matched = _NSS_LINE.fullmatch(line)
         if matched is not None:
             lines.setdefault(matched.group(1), []).append(matched.group(2))
     if not all(db in lines for db in _ACCOUNT_DATABASES):
         return False
     return all(_listed_sources(spec) for db in _NSS_DATABASES for spec in lines.get(db, ()))
+
+
+def _nss_content(line: str) -> bool:
+    """nsswitch の 1 行が、空白だけの行でもコメントの行（先頭の空白の後が `#`）でもないか。"""
+    stripped = line.strip()
+    return bool(stripped) and not stripped.startswith("#")
 
 
 def _listed_sources(spec: str) -> bool:
