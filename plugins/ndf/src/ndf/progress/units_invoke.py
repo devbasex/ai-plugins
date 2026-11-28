@@ -145,7 +145,7 @@ def prepare(run: StageRun, work_dir: Path, cwd: Path) -> Optional[Lineup]:
         )
     location = _work_location(run, cwd)
     g = Git(location)
-    root = Path(g.run("rev-parse", "--show-toplevel").strip())
+    root = g.toplevel()
     issues = sorted({int(n) for n in run.inputs["issues"]})
     branch = _current_branch(g)
     remote = g.remote()
@@ -530,7 +530,7 @@ def _unit_context(run: StageRun, work_dir: Path, cwd: Path, found: Lineup) -> Co
     """単位を流す間に変わらない値。作業場所が今いるブランチが、登録されたスプリントブランチで、並びのマージ先と同じことを確かめる
     （`units.json` を読む打ち直しは `prepare` の確かめを経ないので、ここで毎回確かめる）。"""
     g = Git(_work_location(run, cwd))
-    root = Path(g.run("rev-parse", "--show-toplevel").strip())
+    root = g.toplevel()
     project = ndf_settings_in(root, PROJECT_FILE)
     branch = _checked_branch(run, _current_branch(g), project)
     if branch != found.unit_ci["base"]:

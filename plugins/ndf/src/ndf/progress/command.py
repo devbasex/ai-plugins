@@ -101,7 +101,7 @@ def read_json(path: Path, failure: str = "を JSON として読めない") -> An
 
 def ndf_settings_path(cwd: Path, name: str) -> Path:
     """リポジトリの根の設定のファイルのパス。"""
-    return Path(Git(cwd).run("rev-parse", "--show-toplevel").strip()) / name
+    return Git(cwd).toplevel() / name
 
 
 def _read_ndf_settings(path: Path) -> dict[str, Any]:
@@ -163,7 +163,7 @@ def behavior_declared(cwd: Path) -> bool:
 def strategy(cwd: Path) -> branch_strategy.Strategy:
     """リポジトリの根のブランチ戦略の設定（`.ndf/project.json` の `branch_strategy`）。読めなければ `FactUnknown`。"""
     try:
-        return branch_strategy.load(Path(Git(cwd).run("rev-parse", "--show-toplevel").strip()))
+        return branch_strategy.load(Git(cwd).toplevel())
     except branch_strategy.StrategyError as exc:
         raise FactUnknown(f"ブランチ戦略の設定を読めない: {exc.reason}") from exc
 
