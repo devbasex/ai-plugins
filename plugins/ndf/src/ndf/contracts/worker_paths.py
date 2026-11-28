@@ -345,22 +345,27 @@ def read_bytes(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = F
     if fd is None:
         return None
     try:
-        st = os.fstat(fd)
-        kind = _unsafe_kind(st)
-        if kind:
-            raise EntryUnsafe(name, kind)
-        if owned and (st.st_uid != os.geteuid() or _others_may_write(fd, st)):
-            raise EntryUnsafe(name, "foreign")
-        if trusted and (st.st_uid not in (0, os.geteuid()) or _others_write(st)):
-            raise EntryUnsafe(name, "foreign")
-        if trusted and has_acl(fd):
-            raise EntryUnsafe(name, "acl")
+        _check_opened(fd, name, owned=owned, trusted=trusted)
         with os.fdopen(fd, "rb", closefd=False) as f:
             return f.read()
     except OSError as e:
         raise EntryUnreadable(name, e.strerror or str(e)) from None
     finally:
         os.close(fd)
+
+
+def _check_opened(fd: int, name: str, *, owned: bool, trusted: bool) -> None:
+    """`read_bytes` が開いた記述子の検査。外れれば `EntryUnsafe`。"""
+    st = os.fstat(fd)
+    kind = _unsafe_kind(st)
+    if kind:
+        raise EntryUnsafe(name, kind)
+    if owned and (st.st_uid != os.geteuid() or _others_may_write(fd, st)):
+        raise EntryUnsafe(name, "foreign")
+    if trusted and (st.st_uid not in (0, os.geteuid()) or _others_write(st)):
+        raise EntryUnsafe(name, "foreign")
+    if trusted and has_acl(fd):
+        raise EntryUnsafe(name, "acl")
 
 
 def open_lock(wd: WorkDir, name: str) -> int:
