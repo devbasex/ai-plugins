@@ -36,7 +36,7 @@ from ndf.core import durable
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import runner as plan_runner
 from ndf.progress import command, definition, design_record, invoke, issue_values, model, plan_runs, stages, store, units_guard
-from ndf.progress.folding import REQUEST_CHANGES, StepProgress, answer_word, step_progress
+from ndf.progress.folding import KEEP_STEPS, REQUEST_CHANGES, StepProgress, answer_word, stage_output, start_progress, step_progress
 from ndf.progress.records import Records, SyncFailure, github_records, sync_records
 from ndf.progress.run_view import (
     ACTOR,
@@ -418,13 +418,13 @@ def _start_once(d: Drive, v: View, s: stages.StageDef) -> Optional[dict[str, Any
     if off is not None:
         d.write(model.EventDraft("skipped", ACTOR, s.name, reason=f"条件 {off} が偽", payload={"when": off}, rev=v.rev))
         return None
-    prog = step_progress(v, s.name)
+    prog = start_progress(v, s)
     try:
         inputs = invoke.resolve_inputs(s, stages.carried_inputs(s, v.context(), {} if prog.redo else prog.done))
     except invoke.StageInputError as exc:
         return result.stopped(TOOL, exc.kind, str(exc), items=exc.items, metrics=_metrics(v, m))
-    started = model.EventDraft(STARTED, ACTOR, s.name, payload={"inputs": inputs}, rev=v.rev)
-    failed = _prepare(d, v, s, inputs)
+    started = model.EventDraft(STARTED, ACTOR, s.name, payload={"inputs": inputs, **({KEEP_STEPS: True} if prog.keep else {})}, rev=v.rev)
+    failed = _prepare(d, v, s, prog, inputs)
     if failed is not None and failed["cause"]["kind"] == APPROVAL_STALE and design_record.applies(v.snap, s):
         step = s.steps[0] if prog.redo else prog.next_step(s)
         assert step is not None  # 差し込みを組んで止まるのは、次に流すステップがあるときだけ
@@ -439,7 +439,7 @@ def _start_once(d: Drive, v: View, s: stages.StageDef) -> Optional[dict[str, Any
     return None if d.inline else _launched(d, v, m)
 
 
-def _prepare(d: Drive, v: View, s: stages.StageDef, inputs: dict[str, Any]) -> Optional[dict[str, Any]]:
+def _prepare(d: Drive, v: View, s: stages.StageDef, prog: StepProgress, inputs: dict[str, Any]) -> Optional[dict[str, Any]]:
     """試行の始まりに、前の試行の値（`values.json` と課題のコピー）を工程のすべてのステップの保存先から消し（消せなければ
     precondition）、次に流すステップがプランならその差し込みを組んで確かめる（#3908 の決定 2・4）。組めなければ `invoke.plan_failure` の結果、組めれば None。
     次に流すステップは、出力の失敗で初めから流し直す（`redo`）なら最初のステップ、ほかは終わっていない最初のステップである。
@@ -449,7 +449,6 @@ def _prepare(d: Drive, v: View, s: stages.StageDef, inputs: dict[str, Any]) -> O
         issue_values.clear_values(step_dir(d, v, s, st) for st in s.steps)
     except OSError as exc:
         return result.stopped(invoke.PLAN, "precondition", f"前の試行の値を保存先から消せない: {exc}")
-    prog = step_progress(v, s.name)
     step = s.steps[0] if prog.redo else prog.next_step(s)
     if step is None or invoke.kind_of(step) != invoke.PLAN:
         return None
@@ -877,20 +876,9 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
     return _step_draft(v, s, step, prog, res)
 
 
-def _stage_output(s: stages.StageDef, prog: StepProgress) -> tuple[dict[str, Any], dict[str, Any]]:
-    """工程の出力（ステップの結果の並び・要約・定義したキーの出力）と、ステップが出した出力のすべて。"""
-    reports = [prog.done[st.id] for st in s.steps]
-    merged = stages.step_outputs(s, prog.done)
-    out: dict[str, Any] = {"steps": reports, "summary": f"{s.name} の {len(reports)} ステップが終わった"}
-    kept, _ = stages.keep_declared(s.outputs, merged)
-    if kept:
-        out["outputs"] = kept
-    return out, merged
-
-
 def _finish_stage(d: Drive, v: View, s: stages.StageDef) -> None:
     """全ステップが終わった工程の出力を工程の出力の規約で照らし、合えば出力を文脈へ書いて終了のマーカーを付ける。"""
-    out, merged = _stage_output(s, step_progress(v, s.name))
+    out, merged = stage_output(s, step_progress(v, s.name))
     errs = definition.validate_stage_output(s, out)
     if errs:
         d.write(_failed(s, None, v.rev, "bad_report", f"工程 {s.name} の出力が規約に合わない: {'; '.join(errs)}"))

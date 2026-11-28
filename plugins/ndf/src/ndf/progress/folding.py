@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from ndf.contracts import facts, result
-from ndf.progress import invoke, model, stages
+from ndf.progress import definition, invoke, model, stages
 from ndf.progress.run_view import ANSWERED, FAILED, FINISHED, STARTED, STEP_EVENT, View, event_payload
 
 
@@ -22,6 +22,8 @@ def answer_word(word: str) -> str:
 
 # 回答の語（変更要求）
 REQUEST_CHANGES = answer_word("request_changes")
+# 工程の開始の事象の payload のキー。出力の失敗の後でも、終わったステップの記録を残して始めた
+KEEP_STEPS = "keep_steps"
 
 
 @dataclass
@@ -32,6 +34,7 @@ class StepProgress:
     `retries` は行の打ち直し（失敗の後の開始）の回数で、作業へ渡す（プランは打ち直すたびに新しい回を始める。同じ回のキーで
     打つと、プランは終わった回のバックアップの結果を返すだけだからである）。`redo` は工程全体の出力が規約に合わずに行が失敗したか。
     真なら次の開始（`retry` の後）で終わったステップの記録を無効にし、ステップを初めから流し直す（同じ出力を照らし直すだけにしない）。
+    ただし保存した出力が開始の時点の規約に合えば残し（`start_progress`）、開始の事象に `KEEP_STEPS` を書く。`keep` はその判定の結果。
     """
 
     generation: int = 0
@@ -43,6 +46,7 @@ class StepProgress:
     notes: Optional[str] = None
     failed: bool = False
     redo: bool = False
+    keep: bool = False
     # #4446: 待ちの記録を持ったステップ（MVV 判定はゲートを省かない）・未了に戻した回数・終わりの事象の番号・設計のレビューへ戻した記録
     held: set[str] = field(default_factory=set)
     resets: dict[str, int] = field(default_factory=dict)
@@ -64,12 +68,12 @@ class StepProgress:
         if handle is not None:
             handle(self, ev, event_payload(ev))
 
-    def _started(self, ev: model.Event, _p: dict[str, Any]) -> None:
-        """行の開始。数え始めをここへ移し、失敗の後の開始なら打ち直しを数える（出力の失敗なら済んだステップも捨てる）。"""
+    def _started(self, ev: model.Event, p: dict[str, Any]) -> None:
+        """行の開始。数え始めをここへ移し、失敗の後の開始なら打ち直しを数える（出力の失敗なら、`KEEP_STEPS` の無い開始は済んだステップも捨てる）。"""
         self.anchor, self.answer, self.waiting = ev.seq, None, None
         if self.failed:
             self.retries += 1
-            self.done = {} if self.redo else self.done
+            self.done = {} if self.redo and not p.get(KEEP_STEPS) else self.done
             self.failed = self.redo = False
 
     def _failed(self, _ev: model.Event, p: dict[str, Any]) -> None:
@@ -119,4 +123,26 @@ def step_progress(v: View, stage: str) -> StepProgress:
     prog = StepProgress()
     for ev in v.row_events(stage):
         prog.see(ev)
+    return prog
+
+
+def stage_output(s: stages.StageDef, prog: StepProgress) -> tuple[dict[str, Any], dict[str, Any]]:
+    """工程の出力（ステップの結果の並び・要約・定義したキーの出力）と、ステップが出した出力のすべて。"""
+    reports = [prog.done[st.id] for st in s.steps]
+    merged = stages.step_outputs(s, prog.done)
+    out: dict[str, Any] = {"steps": reports, "summary": f"{s.name} の {len(reports)} ステップが終わった"}
+    kept, _ = stages.keep_declared(s.outputs, merged)
+    if kept:
+        out["outputs"] = kept
+    return out, merged
+
+
+def start_progress(v: View, s: stages.StageDef) -> StepProgress:
+    """工程を始める時点の進み。工程の出力の失敗の後で、保存した出力が今の規約に合えば、流し直さずに残す（`keep`）。
+
+    規約の違うバージョンが拒んだ出力を、戻したバージョンが `retry` と `next` だけで受け取れるようにする。
+    """
+    prog = step_progress(v, s.name)
+    if prog.redo and not definition.validate_stage_output(s, stage_output(s, prog)[0]):
+        prog.redo, prog.keep = False, True
     return prog

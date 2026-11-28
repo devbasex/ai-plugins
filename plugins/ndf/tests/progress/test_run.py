@@ -425,6 +425,19 @@ def test_retry_after_a_stage_output_that_breaks_the_contract_runs_the_steps_agai
     assert _labels(st, tid)["作業場所の用意"] == "finished"
 
 
+def test_retry_keeps_the_steps_when_the_saved_output_passes_the_current_contract(repo, st, env, capsys, monkeypatch):
+    # 切り戻し先のバージョンが拒んだ出力は、戻したバージョンの retry → next がステップを流し直さずに受け取る
+    tid = _new(capsys)
+    with monkeypatch.context() as older:
+        older.setattr(definition, "validate_stage_output", lambda stage, obj: ["知らないキー"])
+        assert lanes.turn(st, tid, repo, env.env)["cause"]["kind"] == "bad_report"
+    before = len(env.fake.calls)
+    _main(capsys, command.main, "retry", tid, "作業場所の用意", "--reason", "戻した")
+    assert lanes.turn(st, tid, repo, env.env)["status"] == "gate"
+    assert "worktree" not in [c.step for c in env.fake.calls[before:]]
+    assert _labels(st, tid)["作業場所の用意"] == "finished"
+
+
 def test_a_plan_gate_in_a_step_with_an_output_contract_is_recorded_as_waiting():
     # PR 3464 の指摘: 承認ゲートの待ちの結果は出力を持たないので、出力の規約で bad_report にしない
     s = next(s for s in definition.load_definition("standard").stages if any(st.id == "release" for st in s.steps))
