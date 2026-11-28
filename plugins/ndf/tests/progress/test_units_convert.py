@@ -777,9 +777,9 @@ def test_the_destination_reuses_the_fetch_by_name_only_for_the_same_url(monkeypa
         fetched.append(url)
         return SimpleNamespace(returncode=0, stderr="")
 
+    # 取得の URL は読み直さない（`remote_url` を持たない）
     git = SimpleNamespace(
         remote=lambda: "origin",
-        remote_url=lambda remote=None: fetch_url,
         fetch=fetch,
         rev_parse=lambda ref: "read",
         run=lambda *args: "",
@@ -788,9 +788,35 @@ def test_the_destination_reuses_the_fetch_by_name_only_for_the_same_url(monkeypa
     job = SimpleNamespace(machine_id="m")
     monkeypatch.setattr(units_convert, "_ref_name", lambda job: job.machine_id)
 
-    got = units_convert.destination(job, git, SPRINT, "by-name")
+    got = units_convert.destination(job, git, SPRINT, (fetch_url, "by-name"))
 
     assert (got, fetched) == ((URL, "read" if reads else "by-name"), [URL] * reads)
+
+
+def test_the_url_checked_before_the_fetch_goes_to_the_destination_with_the_fetched_head(monkeypatch):
+    events: list = []
+    headed = units_flow.Seen([PlanDoc(PLAN, frozenset({3}), OLD_PLAN)], False)
+    empty = units_flow.Seen([], False)
+    monkeypatch.setattr(units_flow, "seen_at", lambda g, commit, issues: empty if commit == "HEAD" else headed)
+
+    def verify(g, remote):
+        events.append("確かめ")
+        return URL
+
+    def fetch_branch(remote, branch):
+        events.append("取得")
+        return SimpleNamespace(returncode=0, stderr="")
+
+    def destination(g, branch, by_name):
+        events.append(by_name)
+        return URL, "tip"
+
+    git = SimpleNamespace(run=lambda *args: "", fetch_branch=fetch_branch, commits_of=lambda *refs: ("local", "tip"))
+    sprint = plan_runs.SprintPlan(destination=destination, verify_fetch=verify)
+
+    units_flow.read_start(git, "origin", SPRINT, [3], sprint)
+
+    assert events == ["確かめ", "取得", (URL, "tip")]
 
 
 def test_a_refused_fetch_url_stops_before_any_fetch():

@@ -55,14 +55,14 @@ class SprintPlan:
     launched: Optional[Callable[..., None]] = None
     # この変更より前のスプリントの変換（`units_convert.convert`。`(ConvertRequest, ports, answer)`）。新しい定義は None
     convert: Optional[Callable[..., Any]] = None
-    # 変換の送り先を確かめて、その URL から読む（`units_convert.destination`。`(git, ブランチ, リモート名で取得した HEAD)`）。新しい定義は None
+    # 変換の送り先を確かめて、その URL から読む（`units_convert.destination`。`(git, ブランチ, (取得の URL, リモート名で取得した HEAD) か None)`）。新しい定義は None
     destination: Optional[Callable[..., tuple[str, Optional[str]]]] = None
     # 保存した単位の並びを使い直せるか（`units_convert.still_converted`。`(作業場所, 本文を読むコミット)`）。新しい定義は None
     reusable: Optional[Callable[..., bool]] = None
     # 文脈の branch（`per_unit` の無い定義は工程の入力に持たないことがある）
     branch: Optional[str] = None
-    # 取得の URL がスプリントのリポジトリを指すことを、通信の前に確かめる（`units_convert.check_fetch`。`(git, リモート名)`）。新しい定義は None
-    verify_fetch: Optional[Callable[..., None]] = None
+    # 取得の URL がスプリントのリポジトリを指すことを、通信の前に確かめる（`units_convert.check_fetch`。`(git, リモート名)`。確かめた URL を返す）。新しい定義は None
+    verify_fetch: Optional[Callable[..., str]] = None
 
 
 @dataclass(frozen=True)

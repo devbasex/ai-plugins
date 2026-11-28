@@ -716,6 +716,8 @@ class Peeked(NamedTuple):
     tip: Optional[str]
     at_head: Seen
     at_tip: Seen
+    # 取得の前に確かめた取得の URL。取得先の HEAD と組で送り先の確かめへ渡す
+    fetch_url: Optional[str] = None
 
 
 def probe_branch(g: Git, source: str, branch: str) -> Completed:
@@ -741,12 +743,18 @@ def _fetched_tip(g: Git, remote: str, branch: str) -> Optional[tuple[str, str]]:
     )
 
 
-def peek(g: Git, remote: str, branch: Optional[str], issues: Sequence[int], here: Optional[Seen]) -> Peeked:
-    """リモート名で 1 回取得し、手元の HEAD と取得先の HEAD の中身を読む。`here` は読み終えた手元の HEAD の中身。"""
+def peek(
+    g: Git, remote: str, branch: Optional[str], issues: Sequence[int], here: Optional[Seen], verify: Optional[Callable[..., str]]
+) -> Peeked:
+    """取得の URL を確かめ（`verify`）、リモート名で 1 回取得して、手元の HEAD と取得先の HEAD の中身を読む。
+
+    `here` は読み終えた手元の HEAD の中身。
+    """
+    url = None if branch is None or verify is None else verify(g, remote)
     fetched = None if branch is None else _fetched_tip(g, remote, branch)
     head, tip = fetched if fetched is not None else ("HEAD", None)
     at_head = here if here is not None else seen_at(g, head, issues)
-    return Peeked(head, tip, at_head, at_head if tip is None or tip == head else seen_at(g, tip, issues))
+    return Peeked(head, tip, at_head, at_head if tip is None or tip == head else seen_at(g, tip, issues), url)
 
 
 def branch_here(g: Git) -> Optional[str]:
@@ -779,9 +787,7 @@ def by_units(run: StageRun, location: Path) -> Optional[StageRun]:
         if branch is None:
             return None
         remote = g.remote()
-        if run.sprint.verify_fetch is not None:
-            run.sprint.verify_fetch(g, remote)
-        peeked = peek(g, remote, branch, issues, here)
+        peeked = peek(g, remote, branch, issues, here, run.sprint.verify_fetch)
     except (UnitsStopped, GitError) as exc:
         return replace(run, peeked=exc)
     return replace(run, peeked=peeked) if peeked.at_tip.has_units() else None
@@ -813,13 +819,11 @@ def read_start(
         if here is not None and local_units:
             peeked = Peeked("HEAD", None, here, here)
         else:
-            if branch is not None and sprint.verify_fetch is not None:
-                sprint.verify_fetch(g, remote)
-            peeked = peek(g, remote, branch, issues, here)
-    head, tip, at_head, at_tip = peeked
+            peeked = peek(g, remote, branch, issues, here, sprint.verify_fetch)
+    head, tip, at_head, at_tip, fetch_url = peeked
     checked_to = None
     if confirm and destination is not None and branch is not None and (local_units or at_tip.has_units()):
-        url, found = destination(g, branch, tip)
+        url, found = destination(g, branch, None if tip is None else (fetch_url, tip))
         checked_to = (url, found)
         if found != tip:
             head, tip = (g.rev_parse("HEAD"), found) if found is not None else ("HEAD", None)
