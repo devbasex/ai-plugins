@@ -555,7 +555,7 @@ plugins/ndf/src/ndf/
 | `_all_recorded` | `progress/units_invoke.py` | 新設 | `(ctx: Context) -> None` | すべての単位のマージの後に、全 Issue の全条件を Issue の本文の 1 回の照会で照らす。`legacy-refactor` は何も読まない |
 | `sprint_pr` | `progress/units_invoke.py` | 変更 | 今のまま | PR を開く前に `_all_recorded` を呼ぶ |
 | `requirements_refs` | `progress/issue_values.py` | 新設 | `(docs: Sequence[Doc], issues: Sequence[int], repo: str) -> str` | 要求仕様書ごとのリンクの行と、全 Issue の `Refs #<番号>` の行を作る |
-| `_pr_body` | `domains/records/requirements_cmd.py` | 新設 | `(args: argparse.Namespace, root: Path) -> dict[str, Any]` | push した head の要求仕様書から `requirements_refs` の文を作り、`--out` のファイルのうち要求の本文の部分（区切りの間）だけを置き換える |
+| `_pr_body` | `domains/records/requirements_cmd.py` | 新設 | `(args: argparse.Namespace, root: Path) -> dict[str, Any]` | push した head の要求仕様書から `requirements_refs` の文を作り、`--out` のファイルを置き換える |
 
 - `_all_recorded`
   - 事前条件: 工程の入力のモードを `requirements_decide.needs_requirements` で確かめる。偽（`legacy-refactor`）なら、要求仕様書も Issue の本文も読まずに戻る。単位ごとの `check`・`_read_units`・`pr-body` も同じ関数でモードを分ける
@@ -565,8 +565,8 @@ plugins/ndf/src/ndf/
   - 事後条件: リンクは `https://github.com/<repo>/blob/<Doc.commit>/<path>`。要求仕様書の行は重なりなし、`Refs #<番号>` は `issues` の全件
 - `_pr_body`（`ndf records requirements pr-body --issue=<番号>... --mode=<モード> --branch=<ブランチ> --remote=<名前> --out=<ファイル> [-- <続けて打つコマンド>...]`）
   - 事前条件: head は作業場所の `HEAD` を 1 回だけ解決した SHA。`--remote` の `refs/heads/<ブランチ>`（`git ls-remote`）がその SHA であることを、打つたびに照会する。本文のリンクと `ls-remote` のリポジトリは `--remote`（`Git.remote_repo`）で、`gh pr create` の作り先もこれと同じであること。作り先は、環境変数 `GH_REPO` があればその値、無ければ `gh repo view --json nameWithOwner` の値で、大文字と小文字を区別せずに比べる（`gh repo view` は `GH_REPO` を読まない）。`requirements_docs.find(..., ref=<SHA>)` で読み、作業場所の要求仕様書（`worktree_candidates`）が読んだ内容と同じであること
-  - 事後条件: `--issue` が 0 件か `--mode` が `legacy-refactor` なら、何も読まず書かずに `ok`。ほかは、`--out` の中の区切り `<!-- ndf:requirements-begin -->` と `<!-- ndf:requirements-end -->` の間だけが `requirements_refs` の文になり、区切りの外（`pr` の手順が書く概要と「決めたこと」など）はバイト列のまま残る。区切りが無いファイル（単発の `ndf route run` で利用者が渡した本文など）は、ほかの文を残したまま末尾に区切り付きで足す。区切りが片方だけか 2 組以上なら、何も書かずに `precondition`。モードが空なら要求仕様書を求める
-  - 副作用: `--out` を検査を通して 1 回読み、区切りの間を差し替えた全文を `worker_paths.write_file(private=True)` で置き換え、`check_unshared` を通す
+  - 事後条件: `--issue` が 0 件か `--mode` が `legacy-refactor` なら、何も読まず書かずに `ok`。ほかは `--out` の中身が `requirements_refs` の文だけになる。モードが空なら要求仕様書を求める
+  - 副作用: `--out` を `worker_paths.write_file(private=True)` で置き換え、`check_unshared` を通す
   - `--` の後にコマンドがあるとき: 成功したら結果 JSON を出さず、そのコマンドへ `os.execvp` で置き換わる（標準出力の結果と終了コードは続きのコマンドのもの）。失敗したら続きを打たずに、停止の結果 JSON を出す。テストは置き換えの関数を差し替える
 
 **PR の本文は、PR を作るコマンドの直前に head から作り直す。** 独立したステップは足さず、設計と実装のテンプレート（`contracts/templates/design.json`・`impl.json`）の `pr` のステップに、前に置くコマンド `body_from` を足す。
@@ -583,8 +583,8 @@ plugins/ndf/src/ndf/
 | `refs` が空か、`mode` が `legacy-refactor` | 共有の `run` のまま。`pr-body` は起動しない |
 
 - 2 つのテンプレートの `params` に `refs` と `mode` を足し、`params.json` の `mode` の既定は空の文字列にする。`ndf progress` から組むと、`refs` は工程の入力のすべての Issue（今の `invoke._fill_refs`）、`mode` は工程の入力が入る。単位の経路の実装のプランも同じ値になる。`invoke` と `units_invoke` はこのために変えない
-- `issue_values` が、プランを組む時点に本文のファイルを書く処理は、Issue の本文を上の区切りで囲む変更だけを足す（このモジュールに足す関数は `requirements_refs` である）。プランを組む時点では今のまま Issue の本文を区切りで囲んで `body_file` に書き、`legacy-refactor` ではそれがそのまま PR の本文になる。ほかのモードは `pr-body` が置き換える。組む時点で要求仕様書を読まないのは、その時点の `HEAD` が PR の head ではなく、worker のコミットの前の内容を指すためである
-- `ndf route render`・`run` の単発の利用で `refs` を省くと、渡した `body_file` がそのまま本文になる。`refs` を渡すと `body_file` の区切りの間（区切りが無ければ末尾に足す部分）を書き換えるので、`params.json` の `body_file` の説明に書く
+- `issue_values` が、プランを組む時点に本文のファイルを書く処理は変えない（このモジュールに足すのは `requirements_refs` である）。プランを組む時点では今のまま Issue の本文を `body_file` に書き、`legacy-refactor` ではそれがそのまま PR の本文になる。ほかのモードは `pr-body` が置き換える。組む時点で要求仕様書を読まないのは、その時点の `HEAD` が PR の head ではなく、worker のコミットの前の内容を指すためである
+- `ndf route render`・`run` の単発の利用で `refs` を省くと、渡した `body_file` がそのまま本文になる。`refs` を渡すと `body_file` を置き換えるので、`params.json` の `body_file` の説明に書く
 - `pr` のステップから打ち直しても `pr-body` を通るので、リモートの head を照会し直す。前の push の後に直したコミットを push していない場合も、共同作業者がリモートのブランチを進めた場合も、head が違うので PR を作らずに止まる
 - PR が既にあれば、今のまま `pr` のステップの `probe` がその番号を使い、`run` を打たない。本文は書き換えず、`pr-body` も起動しない
 - push した SHA を実行の保存先に控えて照会を省く案は採らない。控えは前に push した事実だけを示し、その後にリモートが進んだことを検出できない。省けるのは PR 1 本につき `git ls-remote` 1 回で、控えを持つ理由になる実測も無い（Value 8）
@@ -602,7 +602,6 @@ plugins/ndf/src/ndf/
 | `_pr_body` | 作業場所の要求仕様書が head の内容と違う | 未コミットの直し | 作業場所と head の内容の比較 | 同上 | `precondition`。パスを書く。終了コード 1 | コミットして push し、打ち直す |
 | `_pr_body` | リモートの head が作業場所の `HEAD` と違う・照会できない | 直した後に push していない、共同作業者がリモートを進めた、リモートに届かない | `git ls-remote` の結果 | 同上 | `precondition`。手元とリモートをそろえて push するよう案内する。終了コード 1 | そろえて打ち直す |
 | `_pr_body` | `gh` の作り先が `--remote` のリポジトリと違う・調べられない | GitHub CLI の既定リポジトリを別に設定した | `GH_REPO` か `gh repo view` の値の比較 | 同上 | `precondition`。両方の名前と `gh repo set-default` を案内する。終了コード 1 | 設定をそろえて打ち直す |
-| `_pr_body` | `--out` の区切りが片方だけか 2 組以上 | 手での編集 | 区切りの数え上げ | 同上 | `precondition`。終了コード 1 | 区切りを直して打ち直す |
 | `_pr_body` | `--out` を差し替えられる・リンク | 共有の環境 | `worker_paths` の検査（`EntryUnsafe`） | 同上 | `precondition`。終了コード 1 | 権限を直して打ち直す |
 
 ### 既存の部品の再利用
@@ -624,7 +623,7 @@ plugins/ndf/src/ndf/
 | `acceptance_args` | `--run`・`--mode`・`--criteria-digest` が付く | 補った単位も `--run` を持つ | — |
 | `_all_recorded` | 全件に記録があれば通る。区分 `リリース後` の記録だけで通る | 要求仕様書 3 本でも照会 1 回（呼び出しを差し替えて数える）。`legacy-refactor` は単位をすべてマージした後、要求仕様書も確認の行も無いままスプリント PR を開け、照会は 0 回 | 単位の外の条件に記録が無ければ止まる |
 | `requirements_refs` | 要求仕様書ごとのリンクと全 Issue の `Refs` | 要求仕様書 2 本でリンク 2 行・`Refs` 2 行 | `Refs` が 1 件欠けると落ちる |
-| `_pr_body` | `--out` の区切りの間が head のコミットを指すリンクと `Refs` に置き換わり、区切りの外の概要と「決めたこと」はバイト列のまま残り、続きのコマンドへ置き換わる | `legacy-refactor` と `--issue` 0 件は `--out` を変えない。モードが空なら要求仕様書を求める。`git ls-remote` と作り先の照会は打つたびに各 1 回（呼び出しを差し替えて数える。`GH_REPO` があれば `gh` は 0 回）。区切りの無い本文ファイルは、ほかの文を残して末尾に区切り付きで足す | head に無い・作業場所と違う・リモートの head と違う・`gh` の作り先が違う場合は、`--out` を変えず、続きを打たずに止まる。区切りが片方だけか 2 組以上なら `--out` を変えない |
+| `_pr_body` | `--out` が head のコミットを指すリンクと `Refs` に置き換わり、続きのコマンドへ置き換わる | `legacy-refactor` と `--issue` 0 件は `--out` を変えない。モードが空なら要求仕様書を求める。`git ls-remote` と作り先の照会は打つたびに各 1 回（呼び出しを差し替えて数える。`GH_REPO` があれば `gh` は 0 回） | head に無い・作業場所と違う・リモートの head と違う・`gh` の作り先が違う場合は、`--out` を変えず、続きを打たずに止まる |
 | 設計と実装のテンプレート | `refs` と要求仕様書を持つモードでは `pr` の `run` が `pr-body` で始まる | `refs` が空か `legacy-refactor` では共有の `pr` と同じ並びで、`pr-body` が現れない。単位の経路の実装のプランも同じ | 組んだプランに `body_from` のキーが残ると `model.parse` で落ちる |
 
 ## 進行の記録・クリーンアップの記録（`progress/records.py`・`core/run_trailer_decide.py`・`domains/records/cleanup_stage.py`）
@@ -704,11 +703,10 @@ plugins/ndf/src/ndf/
 | `_records_view` | `domains/records/cli.py` | 変更 | 今のまま | `records close-release` の `not_applicable` の結果も、`outputs` が `records_outputs` に合えば受ける |
 | `_skipped_deploy` | `domains/records/cli.py` | 新設 | `(root: Path, machine_id: str, issue: int, rows: Sequence[Mapping[str, Any]]) -> Optional[str]` | `machine_id` のステートマシンでデプロイの工程が飛ばされ、Issue がその入力にあり、記録の `state_machine` が `machine_id` と同じかを確かめ、違えば止める理由を返す |
 | `_judged`・`_add_close_check` | 同上 | 変更 | 今のまま | `--verification` に `--skipped-deploy` を必須にする |
-| `ClosedEntry` | `domains/records/close_decide.py` | 新設（型） | `NamedTuple(issue: int, target: str, intent_at: str, closed_at: str, noticed: bool)` | このコマンドが閉じる意図を書いた 1 件。`closed_at` は close の応答を書くまで空、`noticed` は知らせのコメントを投稿するまで偽 |
-| `own_close` | 同上 | 新設 | `(entry: Optional[ClosedEntry], state: str, closed_at: str) -> str` | 設計文書の「自分の close の照合」。状態ファイルの行と Issue の今の状態だけから `own`・`changed`・`retry`（意図だけで開いている）・`unknown`（意図だけで閉じている、または行が無い）を返す。GitHub の close の記録の実行者やコメントの識別子は受け取らない |
+| `ClosedEntry` | `domains/records/close_decide.py` | 新設（型） | `NamedTuple(issue: int, target: str, closed_at: str)` | このコマンドが閉じた 1 件 |
 | `close_verdict` | 同上 | 新設 | `(issue: int, view: Mapping[str, Any], conditions: Mapping[str, Condition], stage: str, retro_after: bool) -> Verdict` | 設計文書の「閉じる条件の判定」。`records_verdict` の合否に、`stage` の最終工程の記録を足す。閉じる前と照合し直すときの両方が呼ぶ |
 | `after_close` | 同上 | 新設 | `(entry: ClosedEntry, targeted: bool, closable: bool, state: str, closed_at: str) -> str` | `keep`・`reopen`・`report` を返す。`closed_at` が違うか開いていれば `report`、対象から外れたか閉じてよくなければ `reopen`、ほかは `keep`。`closable` は読み直した版での `close_verdict` が `CLOSE` かで、`entry.target` との違いだけでは開き直さない |
-| `state_path` | `domains/records/close_release.py` | 新設 | `(main_root: Path, record_pr: int, version: str, unit: Optional[str]) -> Path` | `.ndf/closing/pr<記録の PR>-<値と単位の SHA-256 の先頭 12 桁>.json`。正常に終わっても消さず「終了」を書き、同じ単位のより新しい値が終わったときに消す |
+| `state_path` | `domains/records/close_release.py` | 新設 | `(main_root: Path, record_pr: int, version: str, unit: Optional[str]) -> Path` | `.ndf/closing/pr<記録の PR>-<値と単位の SHA-256 の先頭 12 桁>.json` |
 | `read_state`・`write_state` | 同上 | 新設 | `(path: Path) -> list[ClosedEntry]`・`(path: Path, entries: Sequence[ClosedEntry]) -> None` | 状態ファイルを読み、置き換えて書く |
 | `close_release` | 同上 | 新設 | `(args: argparse.Namespace, root: Path) -> dict[str, Any]` | 設計文書の「閉じた後の照合し直し」の順 1〜7 |
 | `add_close_release` | 同上 | 新設 | `(sub: Any) -> None` | `--pr`・`--version`・`--unit`・`--release`・`--require` と、`--stage`（`デプロイ`・`リリース後テスト`・`振り返り` のどれか。必須）を登録する |
@@ -718,7 +716,7 @@ plugins/ndf/src/ndf/
   - 事後条件: `runs` は単位の `included` の PR だけから作る。「通した工程」の行が無い PR は `Refs` と closing keywords の Issue を `issues` にし、`run`・`mode` を空、`tables` を空にする
   - 副作用: `GitHub.pulls`・`GitHub.nodes`（PR と Issue の本文、各 1 回）と、未照会の書き手ごとの `GitHub.permission`
 - `record_acceptance`
-  - 事後条件: 有効な `acceptance` があれば何も書かない。無ければ元の記録を指すコメントを 1 回追記する。`--reason` なら前後の `release_docs` の読み出しを比べた `targets` を持つ訂正を追記し、元を残す。版が変わった Issue と対象から外れた Issue を `outputs.reverify` で返す
+  - 事後条件: 有効な `acceptance` があれば何も書かない。無ければ元の記録を指すコメントを 1 回追記する。`--reason` なら前後の `release_docs` の読み出しを比べた `targets` を持つ訂正を追記し、元を残す
 
 ### 異常系の処理
 
@@ -730,10 +728,8 @@ plugins/ndf/src/ndf/
 | `write_verification` | 対応の記録がある値で `--records` が無い | 手順の漏れ | `read_map` の結果 | 止める（何も書かない） | `precondition` | `records` を打って渡す |
 | `_skipped_deploy` | デプロイを通った実行・入力に無い Issue・別の実行の記録 | 誤った経路 | ステートマシンの行と記録の `state_machine` | 止める | `precondition` | 正しい ID で打ち直す |
 | `close_release` | 対応の記録が無い | 旧い記録 | `read_release` の結果に `acceptance_targets` が無い | 止める（何も書かない） | `not_applicable`。`outputs` に読み出し結果を載せる | その出力を保存し、今の手順（`close-check` と `gh issue close`）で閉じる |
-| `close_release` | 意図を書いた後、`closed_at` を書く前に中断 | プロセスの停止 | 打ち直しで、意図だけの行がある | 開いていれば意図の行を消して判定から続ける。閉じていれば自分の close と照合できないので開き直さない | 閉じていれば `already_closed` で、意図を書いたまま中断したことを理由に添える | 打ち直せる。閉じていた場合の開き直しは人が決める |
-| `close_release` | `closed_at` を書いた後、知らせのコメントの前に中断 | プロセスの停止 | 打ち直しで、`noticed` の無い行がある | `viewer` の同じ識別子のコメントが無ければ投稿し、`noticed` を書く | 今のまま | 打ち直すだけで続く |
-| `close_release` | 正常に終わった後に対応の記録を訂正した | `record-acceptance --reason` | 打ち直しで、「終了」の状態ファイルの行の `closed_at` が今と同じ | 自分の close として順 5 の照合にかける | 開き直した Issue は `reopened` | 打ち直せる |
-| `close_release` | 読み直し・開き直し・表の整理の失敗 | GitHub の失敗 | `GitHubError` | 止める（読み直しと開き直しの失敗では状態ファイルに「終了」を書かない。整理の失敗では閉じた Issue を開き直さない） | `incomplete` | 打ち直すと続きから進む |
+| `close_release` | close は成功したが状態を書く前に中断 | プロセスの停止 | 打ち直しで、閉じているのに状態ファイルに無い | 既定値で続ける（開き直さない） | `already_closed`。閉じてよくなければ理由を添える | 人が決める |
+| `close_release` | 読み直し・開き直し・表の整理の失敗 | GitHub の失敗 | `GitHubError` | 止める（読み直しと開き直しの失敗では状態ファイルを残す。整理の失敗では閉じた Issue を開き直さない） | `incomplete` | 打ち直すと続きから進む |
 | `close_release` | ロックを取れない | 二重の起動 | `filelock.Timeout`（状態ファイルごと） | 止める | `store_in_use` | 打ち直せる |
 
 ### 処理の手順
@@ -780,9 +776,9 @@ plugins/ndf/src/ndf/
 | `read_release` | `Refs` だけの PR の Issue が `outputs.issues`・`to_test` に入る | 0 件の一覧も空の配列で返す。訂正で足された Issue は、古い一覧を `--issues` に渡しても `outputs.issues` と `to_test` の両方に入る | 対応の記録が無い値は `outputs.issues` のキーを持たない。PR の本文と権限を読まない |
 | `records_verdict` | 確認対象の版が同じ合格で閉じる | バージョン番号を持たないリポジトリで合格の後の保留でも合格 | 訂正で足した Issue、版の無い行、`--require` で行が無い Issue は閉じない |
 | `_skipped_deploy` | デプロイを飛ばした実行の記録を受ける | — | ID なし・デプロイを通った実行・前の実行の記録で止まる |
-| `close_verdict` | 本番の記録・テストの合格・最終工程の記録がそろえば `CLOSE` | 設定で外した条件は求めない。`デプロイ` はテストの記録が無くても閉じる | リリース記録が無い、「振り返り:」の行が無いか古い、行のコメントがその Issue のものでも、その Issue を含む PR のものでもない、信用しない書き手のもの、振り返りの識別子が無い、不合格がある場合は閉じない。スプリント PR に付いた識別子付きの振り返りなら閉じる |
+| `close_verdict` | 本番の記録・テストの合格・最終工程の記録がそろえば `CLOSE` | 設定で外した条件は求めない。`デプロイ` はテストの記録が無くても閉じる | リリース記録が無い、「振り返り:」の行が無いか古い、不合格がある場合は閉じない |
 | `after_close` | 版が同じで閉じてよいなら `keep`。版が変わっても新しい版で閉じてよければ `keep` | 対象から外れた Issue は `reopen` | `closed_at` が違うか開いていれば `report` |
-| `close_release` | 閉じて照合し、表を整理して、状態ファイルに「終了」が書かれる。正常に終わった後に記録を訂正して打ち直すと、「終了」の状態ファイルの行と `closed_at` が同じ Issue は照合され、新しい版で閉じてよくなければ開き直る。同じ単位のより新しい値が終わると、古い状態ファイルが消える | 読み直しの失敗の後の打ち直しで開き直る。整理の前に中断した後の打ち直しで、閉じている Issue の表が整理される。記録の読み出し 2 回・状態の照会 2 回（呼び出しを差し替えて数える） | 状態ファイルに行が無い閉じた Issue と、意図だけの行で閉じている Issue は開き直さない（同じアカウントで人が閉じた場合も含む）。同じ識別子のコメントがあっても、状態ファイルの行が無ければ開き直さない。`noticed` の無い行は、`viewer` の同じ識別子のコメントがあれば投稿しない。対応の記録が無ければ何も書かず、記録の読み出しは 1 回 |
+| `close_release` | 閉じて照合し、表を整理して、状態ファイルが消える | 読み直しの失敗の後の打ち直しで開き直る。整理の前に中断した後の打ち直しで、閉じている Issue の表が整理される。記録の読み出し 2 回・状態の照会 2 回（呼び出しを差し替えて数える） | 状態ファイルに無い閉じた Issue は開き直さない。対応の記録が無ければ何も書かず、記録の読み出しは 1 回 |
 
 ## 実行の印と要求の工程の出力（`progress/command.py`・`progress/requirements_stage.py`）
 
@@ -970,10 +966,9 @@ plugins/ndf/src/ndf/
 | `skills/issue-plan-strategy/references/parallel-plan.md` | まとめ用の Issue の番号を作業の単位にし、1 行目の一覧の番号を置き換える組み方と、始めた後にまとめた場合の扱い。「親の課題を新しく起票せず、GitHub の sub-issue にも写さない」を、根本原因が同じ場合はまとめ用の Issue を作る決まりに直す（根本原因が別の組は親を作らない） |
 | `skills/design/SKILL.md`・`references/design-template.md`・`references/deliverables.md` | 手順 7 の「仕様のコピーが課題の本文と一致しているか」を消し、要求仕様書を読む |
 | `skills/development-workflow/SKILL.md`・`references/approval-request.md`・`references/agent-layers.md`・`references/glossary.md` | 出所の表を要求仕様書にし、「種類と影響」の行を足す。手で組むプランの例に `--run`・`--mode` を足す |
-| `skills/retrospective/SKILL.md` | 振り返りの記録のコメントの先頭に、振り返りの識別子 `<!-- ndf:retrospective -->` を付ける手順を足す（`close-release` の `振り返り` の判定が、この識別子の無いコメントを数えないため） |
 | `skills/progress-tracking/SKILL.md` | 受け入れ条件のマーカーを付ける手順を消す。まとめ用の Issue を閉じた後に、conductor が元の Issue を 1 件ずつ確かめて、リンクを添えて閉じる手順を足す。デプロイを飛ばした実行でなければ、先に `records` を打たずに `ndf records close-release` を打つ手順にする（`close-check`・`gh issue close`・照合し直し・`prune` を手順書の AI が組み立てない）。`not_applicable` のときは、その出力で今の手順へ進む |
 | `skills/quality-gates/SKILL.md`・`references/design-match.md`・`references/definition-of-done.md`・`skills/fix/SKILL.md`・`skills/pr-review/SKILL.md`・`skills/pr/SKILL.md` | 要求への指摘の直しと実装で変えた条件の直しを要求仕様書の差分にする。PR の本文を要求仕様書へのリンクと `Refs` にする |
-| `skills/release-verification/SKILL.md`・`skills/release/SKILL.md`・`references/release-steps.md` | `acceptance show --release` を 1 回打つ手順、マージの前の証跡を使う条件の確かめ（`git cat-file --batch-check` と `git --literal-pathspecs diff --quiet`。差分は、2 つのコミットと正規化した対象範囲の組ごとに 1 回だけ打ち、同じ組の条件は結果を共有する）、`record-acceptance`、旧方式の Issue（設計文書の「マージ済みで残るのがリリース後テストだけの場合」）の手順 |
+| `skills/release-verification/SKILL.md`・`skills/release/SKILL.md`・`references/release-steps.md` | `acceptance show --release` を 1 回打つ手順、マージの前の証跡を使う条件の確かめ（`git cat-file --batch-check` と `git --literal-pathspecs diff --quiet`）、`record-acceptance`、旧方式の Issue（設計文書の「マージ済みで残るのがリリース後テストだけの場合」）の手順 |
 | `skills/worktree/SKILL.md`・`skills/document-rebuild/SKILL.md`・`skills/implementation-plan/SKILL.md` | `move-requirements` を打つ手順、`stamp` を打つ手順と「単位の外」の行 |
 | `docs/glossary/glossary.json`・`docs/glossary.md`・`docs/glossary/ndf-design.md`・`docs/glossary/ndf-workflow.md` | 設計文書の「用語」の表のとおり足す・意味を変える・外す（`ndf records glossary render` で作り直す） |
 | `docs/contracts/commands.md`・`docs/contracts/files.md`・`contracts/domains/ndf-files.json`・`contracts/domains/locations.json` | 新しいサブコマンドと、要求仕様書・退避先のファイル・`close-release` の状態ファイル。保存先 `ndf-closing`（メインディレクトリの `.ndf/closing`、追跡しない）を足し、状態ファイルは `close-release` が終えたときに消す |
