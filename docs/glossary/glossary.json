@@ -8657,7 +8657,7 @@
       "term": "再開の指示",
       "code": "row_recovery_requested",
       "context": "ndf-parallel",
-      "meaning": "実行中か区切りで止めた計画に ndf lanes start を実行するか、--instructed を付けずに ndf lanes run で監視を再開したときに、実行中の作業へ記録する再開の依頼。耐久ワークフローは、依頼のあった作業のレーンが消えていれば 1 回だけ起動し直す",
+      "meaning": "実行中か区切りで止めた計画に ndf lanes start を実行するか、--instructed を付けずに ndf lanes run で監視を再開したときに、実行中の作業へ記録する指示。耐久ワークフローは、指示のあった作業のレーンが消えていれば 1 回だけ起動し直す",
       "source": "plugins/ndf/skills/development-workflow/references/parallel.md"
     }
   ]
