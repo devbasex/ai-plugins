@@ -736,23 +736,11 @@ def _write_reviewed_pr(path: Path, ident: str) -> None:
     path.write_text(f"{ident}\n", encoding="utf-8")
 
 
-def _report(
-    cfg: RunConfig, got: drive.Outcome, hub_of: Callable[[], Hub], repo_arg: Optional[str] = None
-) -> tuple[list[dict[str, Any]], list[str]]:
-    """結果の items（指摘と記録のコメント）と注意。記録を PR へ書く。前回の収束を返した起動は、今の PR へ今と同じ状態の
-    記録を公開できていれば書き直さない（PR 3944 の r2-10・r3-2。URL があるだけでは、最新のラウンドの公開に失敗した後の
-    古い記録かもしれない）。"""
-    items: list[dict[str, Any]] = [{"kind": "finding", "id": f.id, "outcome": f.outcome} for f in got.review.findings]
-    warnings = list(got.warnings)
-    ref = store.state_pr(cfg.state_dir, cfg.pr)
-    data = store.read_state(ref)
-    report_decide.bind_pr(data, ref.current_pr, ref.origin_pr)
-    previous = data.get(report_decide.COMMENT_KEY)
-    # 今回の注意で比べる（状態ファイルへ残せなかった失敗も、前に載せた注意と違えば書き直す）
-    now = report_decide.published_state(ref.current_pr, data, got.review.final, _mvv_notices(warnings))
-    filer = Filer(lambda: cfg.main, repo_arg)
+def _reusable_record(reused: bool, data: Mapping[str, Any], now: str, filer: Filer) -> tuple[bool, Optional[str]]:
+    """公開済みの記録を再利用できるかと、再利用するときに注意へ足す起票の見送りの理由。"""
     skipped = None
-    published = got.reused and isinstance(previous, str) and data.get(report_decide.PUBLISHED_KEY) == now
+    previous = data.get(report_decide.COMMENT_KEY)
+    published = reused and isinstance(previous, str) and data.get(report_decide.PUBLISHED_KEY) == now
     # 起票に失敗するか起票を見送った指摘があれば、同じ状態でも公開し直して起票を打ち直す。今も同じ理由か同じ設定
     # （起票先が GitHub でない）で見送るだけなら、公開済みの記録を使う。リモートの確認は、起票先の設定が github で、
     # 前回の見送りが設定によるものでないときだけにする（ほかは公開の中で確認する。#3780）
@@ -770,6 +758,25 @@ def _report(
             else:
                 # 設定が変わって起票できるようになった打ち直しは、確認せずに公開し直す
                 published = skipped not in (None, leftover.UNDECLARED) and _filing_target(data, main)[1] == skipped
+    return published, skipped
+
+
+def _report(
+    cfg: RunConfig, got: drive.Outcome, hub_of: Callable[[], Hub], repo_arg: Optional[str] = None
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """結果の items（指摘と記録のコメント）と注意。記録を PR へ書く。前回の収束を返した起動は、今の PR へ今と同じ状態の
+    記録を公開できていれば書き直さない（PR 3944 の r2-10・r3-2。URL があるだけでは、最新のラウンドの公開に失敗した後の
+    古い記録かもしれない）。"""
+    items: list[dict[str, Any]] = [{"kind": "finding", "id": f.id, "outcome": f.outcome} for f in got.review.findings]
+    warnings = list(got.warnings)
+    ref = store.state_pr(cfg.state_dir, cfg.pr)
+    data = store.read_state(ref)
+    report_decide.bind_pr(data, ref.current_pr, ref.origin_pr)
+    previous = data.get(report_decide.COMMENT_KEY)
+    # 今回の注意で比べる（状態ファイルへ残せなかった失敗も、前に載せた注意と違えば書き直す）
+    now = report_decide.published_state(ref.current_pr, data, got.review.final, _mvv_notices(warnings))
+    filer = Filer(lambda: cfg.main, repo_arg)
+    published, skipped = _reusable_record(got.reused, data, now, filer)
     if published:
         items.append({"kind": "comment", "number": cfg.pr, "url": previous})
         return items, warnings + ([skipped] if skipped else [])
