@@ -112,24 +112,18 @@ def _file_request(st: store.Store, v: run.View, q: Question, env: Mapping[str, s
     body = external.request_body(_request_fields(v, q, env.get("NDF_ORGANIZER_LANE")), version)
     sent = requests.Sent("file", body, external.request_path(root, request_id(q)))
     requests.record_issued(st, v, q, sent)
-    path, made = external.write_request(root, body)
+    path, created = external.write_request(root, body)
     # 新しく作れたときだけ「作った」と記録する（先にある同じ中身のファイルは、利用者が置いたコピーかもしれない）
-    if made is not None:
+    if created:
         try:
-            requests.record_issued(st, v, q, sent, created=True, identity=made)
+            requests.record_issued(st, v, q, sent, created=True)
         except (store.Conflict, durable.StoreStopped, sa.exc.SQLAlchemyError) as exc:
-            _keep_unappended(st, v, path, body, made, exc)
+            # ファイルは公開済みなので、出せたと返す
+            st.warnings.append(
+                f"リリースのリクエストは出したが、DB へ作成の記録を追記できなかった（{type(exc).__name__}）。"
+                f"開き直してもこのファイルは自動で消さない: {path}"
+            )
     return {"kind": "file", "id": request_id(q), "path": str(path)}
-
-
-def _keep_unappended(st: store.Store, v: run.View, path: Path, body: Mapping[str, Any], made: Mapping[str, int], failed: Exception) -> None:
-    """DB へ追記できなかった作成の記録をファイルに残し、警告する。ファイルは公開済みなので、呼び手は出せたと返す。"""
-    try:
-        requests.keep_created(run.work_root(st.root, v.machine_id), str(body["id"]), path, body, made)
-        then = "作成の記録は状態の保存先のファイルに残したので、開き直しで取り下げる"
-    except OSError as exc:
-        then = f"作成の記録をファイルにも残せなかったので、開き直してもこのファイルは自動で消さない（{type(exc).__name__}）"
-    st.warnings.append(f"リリースのリクエストは出したが、DB へ作成の記録を追記できなかった（{type(failed).__name__}）。{then}: {path}")
 
 
 def _open_request(st: store.Store, q: Question, plan_id: str, name: str, body: dict[str, Any]) -> str:

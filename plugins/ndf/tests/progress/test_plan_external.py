@@ -32,9 +32,8 @@ def test_organizer_dir_is_given_by_the_environment():
 
 def test_a_request_is_written_whole_under_requests_and_read_back(tmp_path):
     body = external.request_body(FIELDS, "11.0.0")
-    path, made = external.write_request(tmp_path, body)
-    assert made == external.file_identity(path)
-    assert path.relative_to(tmp_path).as_posix() == "requests/loop-l20261102-r000000000042.json"
+    path, created = external.write_request(tmp_path, body)
+    assert created and path.relative_to(tmp_path).as_posix() == "requests/loop-l20261102-r000000000042.json"
     assert external.exchange_file(path.relative_to(tmp_path).as_posix()) == "organizer-request"
     assert json.loads(path.read_text(encoding="utf-8")) == {**FIELDS, "kind": "request", "ndf_version": "11.0.0"}
     assert [p.name for p in path.parent.iterdir()] == [path.name]
@@ -44,7 +43,7 @@ def test_a_request_with_the_same_id_is_not_overwritten(tmp_path):
     """同じ ID のリクエストは上書きしない。中身が同じなら何もせず既存を返し、違えば断って前の中身を残す（#3118）。"""
     body = external.request_body(FIELDS, "11.0.0")
     path, _ = external.write_request(tmp_path, body)
-    assert external.write_request(tmp_path, body) == (path, None)
+    assert external.write_request(tmp_path, body) == (path, False)
     assert [p.name for p in path.parent.iterdir()] == [path.name]
     other = external.request_body({**FIELDS, "prs": [2441]}, "11.0.0")
     with pytest.raises(external.ExchangeError, match="上書きしない"):

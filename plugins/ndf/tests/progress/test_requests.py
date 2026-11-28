@@ -162,7 +162,7 @@ def test_keeping_the_later_stages_leaves_their_request(repo, st, env, capsys, tm
     assert path.exists()
 
 
-@pytest.mark.parametrize("case", ["copied_before", "rewritten", "collected", "put_back"])
+@pytest.mark.parametrize("case", ["copied_before", "rewritten", "collected"])
 def test_reopening_leaves_files_it_cannot_prove_it_wrote(repo, st, env, capsys, tmp_path, case):
     tid = _new(capsys)
     q = _at_release(st, tid, repo, env)
@@ -177,11 +177,6 @@ def test_reopening_leaves_files_it_cannot_prove_it_wrote(repo, st, env, capsys, 
         path.write_text(json.dumps({**json.loads(path.read_text()), "lane": "z"}))
     elif case == "collected":
         path.unlink()
-    elif case == "put_back":
-        # 回収された後に、同じ中身の別のファイルが同じパスへ置かれた
-        copy = path.with_name("copy.json")
-        copy.write_bytes(path.read_bytes())
-        copy.replace(path)
     held = path.read_text() if path.exists() else None
 
     out = _retry(capsys, tid)
@@ -191,40 +186,32 @@ def test_reopening_leaves_files_it_cannot_prove_it_wrote(repo, st, env, capsys, 
     assert _warned(out, sent["id"], str(path)), out
 
 
-@pytest.mark.parametrize("kept", ["readable", "broken", "unwritable"])
-def test_a_request_whose_created_record_failed_is_returned_and_withdrawn(repo, st, env, capsys, tmp_path, monkeypatch, kept):
+def test_a_request_file_that_cannot_be_removed_stops_the_reopen(repo, st, env, capsys, tmp_path, monkeypatch):
     tid = _new(capsys)
     q = _at_release(st, tid, repo, env)
-    real = release.requests.record_issued
+    path = Path(_send(st, tid, q, _organizer(tmp_path))["path"])
+    before = run.read(st, tid).events
+    real = Path.unlink
 
-    def fail_created(*args, **kwargs):
-        if kwargs.get("created"):
-            raise store.Conflict("ぶつかった")
-        real(*args, **kwargs)
+    def unlink(self, missing_ok=False):
+        if self == path:
+            raise PermissionError("消せない")
+        real(self, missing_ok=missing_ok)
 
-    def unwritable(*_args):
-        raise OSError("書けない")
-
-    monkeypatch.setattr(release.requests, "record_issued", fail_created)
-    if kept == "unwritable":
-        monkeypatch.setattr(release.requests, "keep_created", unwritable)
-    sent = _send(st, tid, q, _organizer(tmp_path))
-    assert sent["kind"] == "file" and any(sent["path"] in w for w in st.warnings)
-    left = list(run.work_root(st.root, tid).rglob("*" + requests.CREATED_SUFFIX))
-    assert len(left) == (0 if kept == "unwritable" else 1)
-    if kept == "broken":
-        left[0].write_text("{")
-
+    monkeypatch.setattr(Path, "unlink", unlink)
     out = _retry(capsys, tid)
+    assert out["cause"]["kind"] == "refused" and str(path) in out["cause"]["detail"], out
+    assert run.read(st, tid).events == before
 
-    assert out["status"] == "ok", out
-    assert Path(sent["path"]).exists() is (kept != "readable")
-    assert _warned(out, sent["id"], sent["path"]) is (kept != "readable"), out
-    assert not any(p.exists() for p in left)
+    monkeypatch.setattr(Path, "unlink", real)
+    assert _retry(capsys, tid)["status"] == "ok"
+    assert not path.exists()
 
 
-def _fail_created(monkeypatch) -> None:
-    """作成の記録（`created`）の追記だけを失敗させる。"""
+def test_a_request_whose_created_record_failed_is_returned_and_left(repo, st, env, capsys, tmp_path, monkeypatch):
+    """公開した後の作成の記録の追記に失敗しても出せたと返し、開き直しはそのファイルを消さずに知らせる。"""
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
     real = release.requests.record_issued
 
     def record(*args, **kwargs):
@@ -233,159 +220,13 @@ def _fail_created(monkeypatch) -> None:
         real(*args, **kwargs)
 
     monkeypatch.setattr(release.requests, "record_issued", record)
-
-
-def test_a_reissued_request_is_matched_with_the_body_kept_with_its_identity(repo, st, env, capsys, tmp_path, monkeypatch):
-    """回収の後に NDF のバージョンが変わって再発行し、追記に失敗しても、開き直しで取り下げる。"""
-    tid = _new(capsys)
-    q = _at_release(st, tid, repo, env)
-    organizer = _organizer(tmp_path)
-    path = Path(_send(st, tid, q, organizer)["path"])
-    path.unlink()
-    _fail_created(monkeypatch)
-    _send(st, tid, q, {**organizer, "NDF_VERSION": "11.0.1"})
+    sent = _send(st, tid, q, _organizer(tmp_path))
+    assert sent["kind"] == "file" and any(sent["path"] in w for w in st.warnings)
 
     out = _retry(capsys, tid)
 
     assert out["status"] == "ok", out
-    assert not path.exists()
-
-
-def test_a_created_record_that_cannot_be_removed_only_warns(repo, st, env, capsys, tmp_path, monkeypatch):
-    tid = _new(capsys)
-    q = _at_release(st, tid, repo, env)
-    _fail_created(monkeypatch)
-    path = Path(_send(st, tid, q, _organizer(tmp_path))["path"])
-    real = Path.unlink
-
-    def unlink(self, missing_ok=False):
-        if self.name.endswith(requests.CREATED_SUFFIX):
-            raise PermissionError("消せない")
-        real(self, missing_ok=missing_ok)
-
-    monkeypatch.setattr(Path, "unlink", unlink)
-
-    out = _retry(capsys, tid)
-
-    assert out["status"] == "ok", out
-    assert not path.exists()
-    assert _warned(out, "作成の記録のファイルを消せなかった", requests.CREATED_SUFFIX), out
-
-
-@pytest.mark.parametrize(
-    "kept",
-    ['{"body": null, "identity": {}}', '{"body": [], "identity": {}}', '{"body": {}, "identity": 1}', "[]"],
-)
-def test_a_misshaped_created_record_is_not_used_as_proof(tmp_path, kept):
-    path = tmp_path / "request.json"
-    path.write_text("{}")
-    record = requests._created_path(tmp_path, "r1", path)
-    record.parent.mkdir(parents=True)
-    record.write_text(kept)
-
-    warnings = requests.withdraw_files([requests.Issued(DEPLOY, "r1", path, {}, False)], tmp_path)
-
-    assert path.exists() and any(str(path) in w for w in warnings)
-
-
-def test_a_file_put_at_the_path_after_the_check_is_not_removed(tmp_path, monkeypatch):
-    path = tmp_path / "request.json"
-    path.write_text("{}")
-    record = requests.Issued(DEPLOY, "r1", path, {}, True, external.file_identity(path))
-    real = Path.rename
-
-    def rename(self, target):
-        if self == path:
-            # 確かめた後、移す直前に、別のファイルが同じパスへ置かれた
-            other = tmp_path / "other.json"
-            other.write_text("利用者のファイル")
-            other.replace(path)
-        return real(self, target)
-
-    monkeypatch.setattr(Path, "rename", rename)
-
-    warnings = requests.withdraw_files([record], tmp_path / "state")
-
-    assert path.read_text() == "利用者のファイル" and any(str(path) in w for w in warnings)
-    assert [p.name for p in tmp_path.iterdir()] == [path.name]
-
-
-def test_a_file_that_cannot_be_put_back_stops_the_reopen_until_the_path_is_free(tmp_path):
-    """移した先の違うファイルは、元のパスを上書きせずに残し、空いてから戻す。"""
-    path = tmp_path / "request.json"
-    path.write_text("後から置いたファイル")
-    aside = tmp_path / f"{requests.ASIDE_PREFIX}{path.name}-x"
-    aside.mkdir()
-    (aside / path.name).write_text("移したファイル")
-    record = requests.Issued(DEPLOY, "r1", path, {}, False)
-
-    with pytest.raises(model.Refused, match=aside.name):
-        requests.withdraw_files([record], tmp_path / "state")
-    assert path.read_text() == "後から置いたファイル" and (aside / path.name).read_text() == "移したファイル"
-
-    path.unlink()
-    requests.withdraw_files([record], tmp_path / "state")
-
-    assert path.read_text() == "移したファイル" and not aside.exists()
-
-
-def test_a_regular_file_named_like_the_aside_directory_is_left(tmp_path):
-    path = tmp_path / "request.json"
-    other = tmp_path / f"{requests.ASIDE_PREFIX}{path.name}-x"
-    other.write_text("利用者のファイル")
-
-    warnings = requests.withdraw_files([requests.Issued(DEPLOY, "r1", path, {}, False)], tmp_path / "state")
-
-    assert other.read_text() == "利用者のファイル" and any(str(path) in w for w in warnings)
-
-
-@pytest.mark.parametrize("stop", [PermissionError, KeyboardInterrupt])
-def test_a_moved_request_is_removed_by_the_next_reopen(tmp_path, monkeypatch, stop):
-    """移した後に削除できないか止まったファイルは、打ち直しで消し、一時ディレクトリも残さない。"""
-    folder = tmp_path / "requests"
-    folder.mkdir()
-    path = folder / "request.json"
-    path.write_text("{}")
-    record = requests.Issued(DEPLOY, "r1", path, {}, True, external.file_identity(path))
-    real = Path.unlink
-
-    def unlink(self, missing_ok=False):
-        if self.parent.name.startswith(requests.ASIDE_PREFIX):
-            raise stop("消せない")
-        real(self, missing_ok=missing_ok)
-
-    monkeypatch.setattr(Path, "unlink", unlink)
-    expected = model.Refused if stop is PermissionError else KeyboardInterrupt
-    with pytest.raises(expected):
-        requests.withdraw_files([record], tmp_path / "state")
-    assert len(list(folder.glob(f"{requests.ASIDE_PREFIX}*/{path.name}"))) == 1
-
-    monkeypatch.setattr(Path, "unlink", real)
-
-    assert requests.withdraw_files([record], tmp_path / "state") == []
-    assert list(folder.iterdir()) == []
-
-
-def test_a_request_file_that_cannot_be_removed_stops_the_reopen(repo, st, env, capsys, tmp_path, monkeypatch):
-    tid = _new(capsys)
-    q = _at_release(st, tid, repo, env)
-    path = Path(_send(st, tid, q, _organizer(tmp_path))["path"])
-    before = run.read(st, tid).events
-    real = Path.rename
-
-    def rename(self, target):
-        if self == path:
-            raise PermissionError("消せない")
-        return real(self, target)
-
-    monkeypatch.setattr(Path, "rename", rename)
-    out = _retry(capsys, tid)
-    assert out["cause"]["kind"] == "refused" and str(path) in out["cause"]["detail"], out
-    assert run.read(st, tid).events == before
-
-    monkeypatch.setattr(Path, "rename", real)
-    assert _retry(capsys, tid)["status"] == "ok"
-    assert not path.exists()
+    assert Path(sent["path"]).exists() and _warned(out, sent["id"], sent["path"]), out
 
 
 def test_reopening_closes_the_open_request_on_the_plan(repo, st, env, capsys):

@@ -118,7 +118,7 @@ def _append_reopen(a: argparse.Namespace, st: store.Store, revoke: reopening.Rev
             revoked = planned.revoke
         records = requests.issued(v, [stage for stage, _ in planned.gates])
         if records != withdrawn:
-            left, withdrawn = requests.withdraw_files(records, work_root(st.root, a.machine_id)), records
+            left, withdrawn = requests.withdraw_files(records), records
         try:
             with store.transaction(st) as conn:
                 found = requests.plan_requests(conn, a.machine_id, planned.gates)
