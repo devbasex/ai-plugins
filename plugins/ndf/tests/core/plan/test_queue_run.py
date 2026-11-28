@@ -332,16 +332,16 @@ def test_run_with_resume_passes_the_stopped_run_until_a_result_is_recorded(tmp_p
     assert "--rerun-stopped" not in fake.args["a"]
     _write_rows(qdir, {"a": {**_queue_rows(qdir)["a"], "stop": {"step": "s", "count": 2}}})
     queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))  # 起動しない
-    assert _queue_rows(qdir)["a"]["last_stop"] == {"run": "run-1", "step": "s"}
+    assert _queue_rows(qdir)["a"]["stopped_run"] == "run-1"
     fake = children({"a": {"status": "gate", "summary": "待つ", "items": [], "routes": {"approve": None}}})
     queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True, retry=("a",)))
-    # 開始点を省いた再開は、記録した停止のステップから流す
-    assert fake.args["a"][-4:] == ["--from", "s", "--rerun-stopped", "run-1"]
+    assert fake.args["a"][-2:] == ["--rerun-stopped", "run-1"]
     assert "--fresh" not in fake.args["a"]
-    assert _queue_rows(qdir)["a"]["last_stop"] == {"run": "run-1", "step": "s"}
+    assert "--from" not in fake.args["a"]  # 開始点は子が自分の回の記録から決める
+    assert _queue_rows(qdir)["a"]["stopped_run"] == "run-1"
     children({"a": _ok()})
     queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
-    assert "last_stop" not in _queue_rows(qdir)["a"]
+    assert "stopped_run" not in _queue_rows(qdir)["a"]
 
 
 def test_run_does_not_count_a_stop_of_a_run_it_already_received(tmp_path, children):
@@ -359,19 +359,6 @@ def test_run_does_not_count_a_stop_of_a_run_it_already_received(tmp_path, childr
     assert _queue_rows(qdir)["a"]["stop"] == {"step": "s", "count": 1}
 
 
-@pytest.mark.parametrize(("start", "fresh", "expected"), [("other", False, "other"), (None, True, None), (None, False, "s")])
-def test_resume_start_prefers_the_given_start_and_fresh(tmp_path, children, start, fresh, expected):
-    qdir = tmp_path / "q"
-    _write_rows(
-        qdir, {"a": {"status": "stopped", "kind": "check_failed", "prs": [], "release": False, "last_stop": {"run": "r", "step": "s"}}}
-    )
-    fake = children({"a": _ok()})
-    a = _entry(tmp_path, "a", start=start, touches=["a.py"])
-    queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True, fresh=fresh))
-    args = fake.args["a"]
-    assert (args[args.index("--from") + 1] if "--from" in args else None) == expected
-
-
 @pytest.mark.parametrize(
     ("current_status", "asked_current", "renewed"),
     [("stopped", True, True), ("stopped", False, False), ("ok", True, False), (None, True, False)],
@@ -385,10 +372,49 @@ def test_prepare_renews_only_the_stopped_run_the_caller_received(tmp_path, curre
         first.state_dir / runner.RUN_FILE, {"key": first.key, "name": "a", "digest": first.digest, "start": None, "round": 0, "heads": []}
     )
     if current_status is not None:
-        files.write_json(first.result_path, {"status": current_status})
+        files.write_json(first.result_path, {"status": current_status, "items": []})
     asked = first.run_id if asked_current else "older-run"
     again = runner.prepare(tmp_path / "store", path, None, None, tmp_path, runner.RunOptions(rerun_stopped=asked))
     assert (again.key != first.key) is renewed
+
+
+@pytest.mark.parametrize(
+    ("record_start", "current_status", "asked_current", "stopped_step", "fresh", "expected"),
+    [
+        (None, "stopped", True, "late", False, "late"),  # 受け取った停止の回: 止まったステップから
+        (None, "stopped", True, "removed", False, None),  # 今のプランに無いステップは使わない
+        ("late", "stopped", True, None, False, None),  # 止まったステップが分からなければ補わない
+        (None, None, False, "late", False, None),  # 承認の回答を待つ新しい回: その回の開始点で続ける
+        ("late", None, False, "gate", False, "late"),  # 中断した再試行: その回の開始点で続ける
+        (None, "stopped", True, "late", True, None),  # --fresh は先頭から
+    ],
+)
+def test_prepare_decides_the_resumed_start_from_its_own_run(
+    tmp_path, record_start, current_status, asked_current, stopped_step, fresh, expected
+):
+    """開始点を省いた再開で過去の停止のステップを使うのは、その停止の回が最後の回のときだけ（承認ゲートを飛び越えない）。"""
+    path = tmp_path / "a.json"
+    path.write_text(json.dumps({"name": "a", "steps": [{"id": "gate", "run": ["true"]}, {"id": "late", "run": ["true"]}]}))
+    first = runner.prepare(tmp_path / "store", path, record_start, None, tmp_path)
+    files.write_json(
+        first.state_dir / runner.RUN_FILE,
+        {"key": first.key, "name": "a", "digest": first.digest, "start": record_start, "round": 0, "heads": []},
+    )
+    if current_status is not None:
+        step = {} if stopped_step is None else {"step": stopped_step}
+        files.write_json(first.result_path, {"status": current_status, "items": [{"kind": "plan", **step}]})
+    asked = first.run_id if asked_current else "older-run"
+    options = runner.RunOptions(fresh=fresh, rerun_stopped=asked)
+    again = runner.prepare(tmp_path / "store", path, None, None, tmp_path, options)
+    assert again.start == expected
+    if not asked_current:
+        assert again.key == first.key
+
+
+def test_resume_line_drops_a_start_the_plan_no_longer_has(tmp_path):
+    a = _entry(tmp_path, "a", start="removed", touches=["a.py"])
+    assert "--from" not in queue_run.again_args([[a]], tmp_path / "q")
+    assert "--from" not in queue_run.again_args([[a]], tmp_path / "q", {"a": "gone"})
 
 
 def test_repeated_stop_reports_the_step_and_quotes_the_plan_name(tmp_path, children):

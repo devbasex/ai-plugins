@@ -78,6 +78,7 @@ class RunOptions:
     """`prepare` の選択肢。`sets` は呼び手が足す差し込みの値、`fresh` は前の回に戻らず新しい回を選ぶ（#1592）。
 
     `rerun_stopped` は呼び手が停止の結果を受け取った回の id。続ける回がその回で、停止して終わっていれば新しい回を選ぶ（#2468）。
+    開始点を渡されていなければ、開始点も前の回の記録から決める（`_resumed_start`）。
     """
 
     sets: Mapping[str, str] = field(default_factory=dict)
@@ -358,17 +359,20 @@ def prepare(
     `options.fresh` は前の回に戻らず、耐久の記録の保存先に無い番号の回を選ぶ（#1592）。打ち直しの引数（`again`）には入れず、
     承認の回答はその回へ届く
     `options.rerun_stopped` の回を続けることになり、その回が停止して終わっていれば、`fresh` と同じ選び方で新しい回にする。
-    ほかの回（呼び手が結果を受け取る前に始めた回）は、そのまま続けるか結果を返す。呼び手は `plan_lock` を持って呼ぶ（#2468）
+    ほかの回（呼び手が結果を受け取る前に始めた回）は、そのまま続けるか結果を返す。`start` が無ければ、開始点は
+    `_resumed_start` で決める（打ち直しの引数にも入る）。呼び手は `plan_lock` を持って呼ぶ（#2468）
     """
     opts = options if options is not None else RunOptions()
     sets = dict(opts.sets)
     plan = model.load(plan_path)
     digest = assemble_decide.run_digest(plan.digest(), sets)
-    if start is not None and start not in plan.order and start not in routing.PLAN_TARGETS:
+    if start is not None and not _is_start(plan, start):
         raise model.PlanError(f"{plan.name} に {start} は無い")
     sdir = resolve_state_dir(plan_path, state_dir, plan, cwd)
     head = _head(plan)
     record = read_json(sdir / RUN_FILE)
+    if start is None and opts.rerun_stopped is not None and not opts.fresh:
+        start = _resumed_start(sdir, record, plan, opts.rerun_stopped)
     finished = record is not None and _finished(root, record["key"])
     choose = functools.partial(
         assemble_decide.choose_run,
@@ -402,6 +406,28 @@ def _ended_stopped(state_dir: Path, key: str, run: str) -> bool:
         return False
     found = stored_result(state_dir, run)
     return found is not None and found["status"] == STOPPED
+
+
+def _is_start(plan: model.Plan, start: str) -> bool:
+    """`start` が今のプランの開始点にできる値か。"""
+    return start in plan.order or start in routing.PLAN_TARGETS
+
+
+def _resumed_start(state_dir: Path, record: Optional[dict[str, Any]], plan: model.Plan, run: str) -> Optional[str]:
+    """開始点を渡さない再開（`run` は呼び手が停止を受け取った回）の開始点。先頭からなら None。
+
+    前の回の記録の回が `run` で、停止して終わっていれば、保存した結果の止まったステップ。ほかの回（呼び手が結果を受け取る前に
+    始めた回。承認の回答を待つ回を含む）なら、その回の開始点を使い、その回を続ける。過去の停止のステップは使わず、承認ゲートを
+    飛び越えない。今のプランに無い値と、分からないステップは使わない。
+    """
+    if record is None or record["name"] != plan.name:
+        return None
+    start = record["start"]
+    if durable.run_name(record["key"]) == run:
+        found = stored_result(state_dir, run)
+        if found is not None and found["status"] == STOPPED:
+            start = next((i.get("step") for i in found["items"] if i.get("kind") == "plan"), None)
+    return start if start is not None and _is_start(plan, start) else None
 
 
 def _recorded_key(root: Path, key: str) -> bool:
