@@ -32,29 +32,12 @@
 
 ## 修正対象
 
-詳細設計書の「地図」からコピーする。ファイルごとの関数は詳細設計書にある。
+修正対象の一覧はここに写さない。次の 2 つを正とする。この計画は、下の「タスク分解」にタスクごとの対象ファイルと差分だけを持つ。
 
-| ファイル（`plugins/ndf/` から） | 変える中身 |
-| --- | --- |
-| `contracts/workflow/sprint-plan.schema.json`（新設）・`parallel-plan.schema.json` | 2 つの計画の形 |
-| `contracts/workflow/progress.json`・`progress.schema.json`・`ndf.schema.json`・`context.schema.json`・`stages/*.json` | 事象の種類、`work_kind`、出力のキー |
-| `contracts/limits/sprint-run.works.json`・`sprint-run.poll.json`（新設） | 上限と読み直しの間隔 |
-| `contracts/templates/parts/steps.json`・`core/route` の描画 | push・PR の作成・マージ・承認の証跡の投稿の部品に操作の種類の欄 `send` を足し、作業の子のプランを組むときだけ送信の包みを付ける |
-| `contracts/schemas/io/{progress,lanes}.{args,result}.schema.json`・`docs/contracts/commands.md` | コマンドの規約（生成するものは生成し直す） |
-| `src/ndf/progress/plan_doc.py`（新設） | 検査と描画 |
-| `src/ndf/progress/works/{__init__,decide,run,cli}.py`（新設） | 判定・耐久ワークフロー・サブコマンド |
-| `src/ndf/progress/units_gather.py`（新設） | 実装の集約 |
-| `src/ndf/progress/{diffs,units_prepare,run_step}.py`（新設） | プレリファクタリングで移す関数の保存先 |
-| `src/ndf/progress/plan/{__init__,cli}.py`・`lane/{__init__,fold,types,rules,liveness}.py` | 並列開発計画 |
-| `src/ndf/progress/{run,command,stages,definition,records}.py` | 工程を流す仕組み |
-| `src/ndf/progress/{units_invoke,plan_runs,units_guard,units_cli,units_sync,design_record}.py`・`src/ndf/core/plan/cli.py` | 単位の流しと承認の照合 |
-| `src/ndf/progress/gate/{answering,asking,entry}.py` | 承認ゲートとレーンの接続 |
-| `src/ndf/domains/hooks/guards/{full_test,stop_wait}.py`・`domains/worktree/mainlock.py`・`contracts/domains/*.json`・`contracts/schemas/ndf-settings/pace.schema.json`・`docs/contracts/{env,ndf-settings}.md` | 呼び名の文 |
-| `skills/**`（設計書の「設計の結果」の一覧） | 手順書の呼び名と流し方 |
-| `docs/glossary/glossary.json` と生成する用語集 | 用語の追加と廃止 |
-| `tests/progress/`・`tests/core/plan/` | 各タスクのテスト |
+- 触るファイルの全体: [設計書](./issue-4550-design.md) の「設計の結果」の表
+- ファイルごとの役割と関数: [詳細設計書](./issue-4550-design-detail.md) の「地図」
 
-設計書の一覧に無いファイルもある（`units_cli.py`・`gate/entry.py`・`plan_runs.py`・`parts/steps.json`・`units_gather.py` など新設のモジュール）。足す理由は、詳細設計書の「設計書との食い違い」にある。
+設計書の一覧に無いファイルもある。足す理由は、詳細設計書の「設計書との食い違い」にある。テストは `tests/progress/` と `tests/core/plan/` に足す。
 
 ## タスク分解
 
@@ -97,15 +80,15 @@
 
 ### Task 6: 並列開発計画の形と理由の保存
 
-- **対象ファイル:** `parallel-plan.schema.json`、`plan/__init__.py`、`lane/{__init__,fold,types}.py`、`progress.json`・`progress.schema.json`
-- **変更内容:** `version` 2、理由と `after_reasons`・`plan_reason`・`plan_reason_after`、事象 `row_reasoned`
+- **対象ファイル:** `parallel-plan.schema.json`、`plan/{__init__,cli}.py`、`lane/{__init__,fold,types}.py`、`progress.json`・`progress.schema.json`
+- **変更内容:** `version` 2、理由と `after_reasons`・`plan_reason`・`plan_reason_after`、事象 `row_reasoned`、`start` の再開の判定（`_cmd_create`）。再開の判定をスキーマの切り替えと同じ単位に入れるのは、分けると、保存済みの計画を旧い形のファイルで再開できない期間ができるためである
 - **満たす受け入れ条件:** 3・8
-- **進め方:** 今の `test_lane.py`・`test_plan.py` を `version` 2 の入力にそろえる退行テストを最初に直す。旧い事象がそのまま畳めるテストを足す → 実装
+- **進め方:** 今の `test_lane.py`・`test_plan.py` を `version` 2 の入力にそろえる退行テストを最初に直す。旧い事象がそのまま畳めるテストと、保存済みの計画が `version` 1 のファイルの `name` で再開できるテストを足す → 実装
 
 ### Task 7: 並列開発計画のコマンド
 
 - **対象ファイル:** `plan/{cli,__init__}.py`、`lanes` の入出力のスキーマ、`commands.md`
-- **変更内容:** `lanes show`・`render`・`row reason`、`set --after <先> <理由>`、`start` の再開の判定、`status` の待つ依存先
+- **変更内容:** `lanes show`・`render`・`row reason`、`set --after <先> <理由>`、`status` の待つ依存先
 - **満たす受け入れ条件:** 2・8
 - **進め方:** 失敗するテスト → 実装
 
@@ -132,17 +115,17 @@
 
 ### Task 11: 子の作成と子を流す内部の関数
 
-- **対象ファイル:** `works/__init__.py`、`run.py`、`records.py`、`units_cli.py`
-- **変更内容:** `child_definition`・`create_child`・`claim_start`・`claim_resume`・`parent_of`、`drive_child`、起動のマーカーの受け付け、公開のコマンドが子を断る、子は進捗記録を書かない
+- **対象ファイル:** `works/__init__.py`、`run.py`、`records.py`、`units_cli.py`、`gate/entry.py`、`command.py`、`store.py`
+- **変更内容:** `child_definition`・`create_child`・`claim_start`・`claim_resume`・`parent_of`、`drive_child`、起動のマーカーの受け付け、公開のコマンドが子を断る、子は進捗記録を書かない、`drive_child` と公開の `next` が使う提示の処理（`Env.present_child`）、`/` を含む名前と別の親の同じ ID を断る、追記の直列化（`lock_sprint`）
 - **満たす受け入れ条件:** 4・7
-- **進め方:** 偽の起動で、公開の `next`・`work`・`units run` が子を流さないテストから
+- **進め方:** 偽の起動で、公開の `next`・`work`・`units run` が子を流さないテストから。子が承認で待つと提示が保存されることも確かめる
 
 ### Task 12: 耐久ワークフロー
 
 - **対象ファイル:** `works/{__init__,run,cli}.py`、`progress.json`、`store.py`（`read_events_many`）
-- **変更内容:** `read_state`・`works_workflow`・`advance`・`ensure`・`detach`・`wait_works`・合図、`works_running`・`works_idle`・`works_closed`・`work_*` の事象、`claim_close`
+- **変更内容:** `read_state`・`works_workflow`・`advance`・`ensure`・`detach`・`wait_works`・合図、`works_running`・`works_idle`・`works_closed`・`works_handed`・`work_*` の事象、`claim_close`、起動の排他と起動マーカー、区間を閉じた後の引き継ぎ（`HandOver`）、設計承認ゲートのほかの承認待ちの知らせ
 - **満たす受け入れ条件:** 4・5・7
-- **進め方:** 時計と起動を偽物にし、抜ける直前の回答と落ちた後の起動し直しのテストから
+- **進め方:** 時計と起動を偽物にし、抜ける直前の回答と落ちた後の起動し直しのテストから。区間を閉じた直後に落ちた場合の引き継ぎと、同時の回答で起動が 1 回であることも確かめる
 
 ### Task 13: 中止と送信の排他
 
@@ -161,28 +144,28 @@
 ### Task 15: 分け方の承認の照合と起動の確かめ
 
 - **対象ファイル:** `works/__init__.py`、`units_guard.py`、`units_sync.py`、`design_record.py`、`core/plan/cli.py`
-- **変更内容:** `approvals_for`・`check_work_start`・`Launch`・`_guard_by_parent`、`standing_answer`（巻き戻した承認を `approved_of`・`approval_seq_of` が返さない）、`sprint_worktree`・`sprint_branch`
+- **変更内容:** `approvals_for`・`check_work_start`・`Launch`・`_guard_by_parent`、`standing_answer`（巻き戻した承認を `approved_of`・`approval_seq_of` が返さない）、`sprint_worktree`・`sprint_branch`。数えられる自動の承認は記録にし、数えない MVV 判定の回答では始めない
 - **満たす受け入れ条件:** 6・8
 - **進め方:** 更新の前の形の起動の記録で再開できる退行テストから
 
 ### Task 16: 親の区間と実装の集約
 
 - **対象ファイル:** `run.py`・`command.py`・`diffs.py`（`commit_diff_kinds`）・`units_gather.py`・`units_invoke.py`・`ci_cli.py`（`metrics.method`）
-- **変更内容:** `Action.WORKS`・`Action.AGGREGATE`（区間を閉じた後も工程「実装」は実行中で、集約の後に終了にする）・`Env.works`・`wait --after`・`--timeout 0` の区分・`show` の作業、`aggregate`・`gathered_floor`
+- **変更内容:** `Action.WORKS`・`Action.AGGREGATE`（区間を閉じた後も工程「実装」は実行中で、集約の後に終了にする。実装の作業が 0 本でも通る）・区間の途中の親の `finish` を断る・`Env.works`・`wait --after`・`--timeout 0` の区分・`show` の作業、`aggregate`・`gathered_floor`
 - **満たす受け入れ条件:** 5・9
 - **進め方:** `gathered` の位置のテスト（境目の 4 種類）と、区間を閉じただけでは工程「実装」が終了にならず、次の `next` が集約を打つテスト → 実装
 
 ### Task 17: 依存の受け渡し・やり直し・取り込み待ち・#4050 の待ち
 
-- **対象ファイル:** `works/{__init__,run}.py`、`lane/__init__.py`（`implementation_released`）
-- **変更内容:** `upstream_designs`・`rereview`・`merged_into_sprint`・`HoldImplementation`
+- **対象ファイル:** `works/{__init__,run,decide}.py`、`run.py`（`works_requested`）、`units_sync.py`、`lane/__init__.py`（`implementation_released`）
+- **変更内容:** `upstream_designs`（文書の置き場は `locations` から引き、ファイル名の規則 `document_pattern` を `units_sync.py` と共用する）・`rereview` と戻した後続の再開・`merged_into_sprint`・`HoldImplementation`・#4050 の確認の条件・起動のキー（`works_requested`）
 - **満たす受け入れ条件:** 4・6
 - **進め方:** git と排他を偽物にしたテスト → 実装
 
 ### Task 18: 承認ゲート・課題を外す回答・レーンの質問・計画のコメント
 
 - **対象ファイル:** `gate/{answering,asking}.py`、`records.py`、`stages/{plan-to-spec,deploy}.json`
-- **変更内容:** 子から親を 2 回辿る、`design_question`・`_parent_drops`、`publish_plan`・`last_merged_pr`
+- **変更内容:** 子から親を 2 回辿る、`design_question`・`_parent_drops`、`publish_plan`・`last_merged_pr`（やり直しの後の投稿先の選び直し、投稿者の照合）
 - **満たす受け入れ条件:** 5・7・10
 - **進め方:** 失敗するテスト → 実装
 
