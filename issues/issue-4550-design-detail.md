@@ -1,0 +1,776 @@
+# #4550 の詳細設計: 開発計画の形・描画と、スプリントの作業を順に流す耐久ワークフロー
+
+[設計書](./issue-4550-design.md) の「構成要素」を、ファイルと関数の粒度へ下ろす。なぜその解き方かは設計書の決定が持つので、ここには「どこに何を作るか」と、その置き方にした理由だけを書く。作る順は [実装計画](./issue-4550-plan.md) にある。パスは `plugins/ndf/` からの相対で書く。
+
+## 前提にしたコード
+
+実装は [#4050](https://github.com/devbasex/ai-plugins/issues/4050) と [#3702](https://github.com/devbasex/ai-plugins/issues/3702) の後に重ねる（決定 10）。2026-11-28 の時点では、どちらの実装も main に無い。そこで、次を読んで関数の名前と保存先を決めた。
+
+| 読んだもの | コミット | 使った範囲 |
+| --- | --- | --- |
+| `origin/main` | `cf4e3ee1d` | 計画とレーン（`progress/plan/`・`progress/lane/`）、工程を流す仕組み、検査の規則（`src/ndf/checks/rules.json`） |
+| `origin/sprint/3702-plan-in-design-pr`（#3702 の実装。未マージ） | `d874972fe` | 単位の流し・起動の確かめ・承認の記録・文書の取り込み。以下「#3702 の枝」と書く |
+| `issues/issue-4050-design-detail.md`（#4050 の設計。実装は無い） | main | `rules.implementation_wait`・`lane.begin_implementation`・`lane.hold_phases` の約束 |
+
+どちらかの実装が違う形で main に入ったら、実装計画の最初に、この表の範囲を読み直して関数の仕様を直す。
+
+## 地図
+
+```text
+plugins/ndf/
+├── contracts/workflow/
+│   ├── sprint-plan.schema.json *
+│   ├── parallel-plan.schema.json
+│   ├── progress.json / progress.schema.json / ndf.schema.json / context.schema.json
+│   └── stages/*.json                      # work_kind と、出力の追加
+├── contracts/limits/
+│   ├── sprint-run.works.json *            # 同時実行数の既定・起動の失敗と取り込み待ちと落ち続けの上限
+│   └── sprint-run.poll.json *             # 読み直しの間隔
+├── contracts/templates/parts/steps.json   # push・PR を送信の包みに通す（設計の結果の一覧に無い）
+└── src/ndf/progress/
+    ├── plan_doc.py *                      # 2 つの計画の検査と描画（純粋）
+    ├── works/*
+    │   ├── __init__.py *                  # スプリント実行計画と子の事象の読み書き・排他・合図
+    │   ├── decide.py *                    # 次の手の判定（純粋）
+    │   ├── run.py *                       # 耐久ワークフロー
+    │   └── cli.py *                       # plan set/show/render・works・send
+    ├── run.py / command.py / stages.py / definition.py / records.py
+    ├── units_gather.py *                  # 実装の集約（設計の結果の一覧に無い）
+    ├── units_invoke.py / units_guard.py / units_sync.py / units_cli.py / design_record.py / plan_runs.py
+    ├── gate/answering.py / gate/asking.py / gate/entry.py
+    ├── lane/__init__.py / fold.py / types.py / rules.py / liveness.py
+    └── plan/__init__.py / cli.py
+```
+
+依存は 1 方向で、`cli → run（耐久ワークフロー）→ __init__（DB の読み書き）→ decide と plan_doc（純粋）→ model・stages` と下る。`works/` は `progress/run.py` の内部の関数を呼ぶ。`progress/run.py` は `works` を import せず、耐久ワークフローの起動と区間の待ちは `Env` の欄で受ける。今の `lane_env` と同じ形にして、import の輪を作らないためである。型の関係は設計書の「ドメインモデル」の集約の表を指す。
+
+配置を決めた理由は次の 3 つで、いずれも今の検査の規則である。
+
+- コードのファイルは 1,000 行まで（`rules.json` の `structure.max_lines`）。`progress/command.py` は main で 1,000 行、#3702 の枝で `progress/run.py` が 996 行、`units_invoke.py` が 989 行ある。新しい処理は新しいモジュールに置き、既存の 3 ファイルは先に分ける（実装計画のプレリファクタリング）
+- 層は `contracts → adapters → core → progress → domains` で、下の層は上の層を読めない。`core` のプランの実行（`core/plan/`）は進行の DB を読めないので、中止と送信の照合は `progress` のコマンドで外部のコマンドを包む
+- DBOS を import できるのは `ndf.core.durable` だけである。`works/run.py` は `durable.workflow`・`durable.step`・`durable.run_lock` を使う
+
+| パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
+| --- | --- | --- | --- | --- | --- |
+| `contracts/workflow/sprint-plan.schema.json` | 新設 | スプリント実行計画の JSON の形 | — | — | — |
+| `contracts/workflow/parallel-plan.schema.json` | 変更 | `version` 2 の形（理由と依存） | — | — | — |
+| `src/ndf/progress/plan_doc.py` | 新設 | 計画の検査と Markdown の描画 | `contracts`・`graphlib`・`tabulate` | `PlanContext`・`RenderDoc` | `sprint_doc_errors`・`sprint_context_errors`・`lanes_doc_errors`・`of_sprint`・`of_lanes`・`render` |
+| `src/ndf/progress/plan/__init__.py` | 変更 | `version` 2 の読み込み、理由の保存、`show` の文書 | `plan_doc`・`lane` | — | `read_doc`・`plan_payload`・`lane_payload`・`change_lane`・`move_row`（変更）、`plan_document`（新設） |
+| `src/ndf/progress/plan/cli.py` | 変更 | `lanes show`・`render`・`row reason`、`set --after` の形 | `plan`・`plan_doc` | — | `_cmd_show`・`_cmd_render`・`_row_reason`・`_pairs`（新設）、`_cmd_create`・`_cmd_set`・`parser`（変更） |
+| `src/ndf/progress/lane/__init__.py`・`fold.py`・`types.py`・`rules.py` | 変更 | 行の順の理由の保存と畳み込み、依存の理由 | `model` | `LaneSpec`・`LaneRow` | `reason_row`（新設）、`add_row`・`move_row`・`carry_issues`・`fold_lane`・`_spec`（変更） |
+| `src/ndf/progress/lane/liveness.py` | 変更 | 生死の判定の説明の文だけ。子の承認待ちは `wait --timeout 0` が `gate` を返すことで、今の `sprint_wait` が正常な待ちと読む | — | — | — |
+| `src/ndf/progress/works/__init__.py` | 新設 | 計画と作業の事象の読み書き、子の作成、承認の収集、排他と合図 | `store`・`command`・`plan_doc`・`definition` | `WorkRecord` | 「関数の仕様」の表 |
+| `src/ndf/progress/works/decide.py` | 新設 | 次の手を決める | `plan_doc` | `Snapshot`・`Work`・`Act` | `decide`・`effective_limit`・`dependency`・`changed_upstreams`・`next_interval` |
+| `src/ndf/progress/works/run.py` | 新設 | 読み直し・子の作成と起動・知らせを耐久ステップで打つ | `works`・`decide`・`ndf.core.durable`・`ndf.slot_pool` | `Spec` | `works_workflow`・`ensure`・`detach`・`advance`・`wait_works` |
+| `src/ndf/progress/works/cli.py` | 新設 | `plan set/show/render`・`works`・`send` のサブコマンド | `works`・`plan_doc` | — | `add_parsers`・`handle` |
+| `src/ndf/progress/run.py` | 変更 | 計画の要否、作業の区間の委譲、子を流す内部の関数 | `model`・`stages`・`invoke` | `Env`・`Action` | `decide`・`advance`・`work`・`wait`・`_launched`・`hand`（変更）、`drive_child`・`_accepts_launch`（新設） |
+| `src/ndf/progress/command.py` | 変更 | `new` の `sprint_plan_rule`、`show` の作業、`cancel` の受け付け | `works` を `Env` 経由で呼ぶ | — | `_prepare_new`・`_cmd_show`・`_cmd_cancel`（変更） |
+| `src/ndf/progress/stages.py`・`definition.py` | 変更 | 工程の「作業の種類」 | — | `StageDef` | `_stage_def`（変更）、`work_kinds`（新設） |
+| `src/ndf/progress/records.py` | 変更 | 子は進捗記録を書かない。計画のコメントの同期 | `adapters.github` | `View` | `_targets`（変更）、`publish_plan`・`last_merged_pr`（新設） |
+| `src/ndf/progress/units_invoke.py` | 変更 | 要否の判定の差し込み、取得済みの SHA、子の出力、親の集約 | `units_flow`・`command` | `Lineup` | `prepare`・`run_stage`・`_start_unit`（変更）、`aggregate`（新設） |
+| `src/ndf/progress/units_gather.py` | 新設（一覧に無い） | 実装の集約と `gathered` の決定 | `units_invoke`・`command` | `Landed`・`Gathered` | `aggregate`・`gathered_floor` |
+| `src/ndf/progress/units_prepare.py`・`diffs.py`・`run_step.py` | 新設（一覧に無い。プレリファクタリング） | `units_invoke.py`・`command.py`・`run.py` から移す関数の保存先。以下の `prepare`・`_push_sprint` は分割の後は `units_prepare.py` にある | 移し元と同じ | 移し元と同じ | 移動だけ |
+| `src/ndf/progress/plan_runs.py` | 変更（一覧に無い） | 単位の流しへ渡す追加の値 | — | `SprintPlan` | 欄の追加だけ |
+| `src/ndf/progress/units_guard.py` | 変更 | 親子の起動の記録と照合 | `store`・`design_record` | `Launch` | `record_launch`・`guard`（変更）、`_guard_by_parent`（新設） |
+| `src/ndf/progress/units_cli.py` | 変更（一覧に無い） | 子に打てば断る。計画のある親は耐久ワークフローを起動 | `works` | — | `run_implement`・`check_plan`（変更） |
+| `src/ndf/progress/units_sync.py` | 変更 | 文脈の `sprint_worktree`・`sprint_branch` を使う | — | — | `_import_documents`（変更） |
+| `src/ndf/progress/design_record.py` | 変更 | 設計の子の承認の記録の取り込み先と、記録の課題の全体との照合 | `units_files` | — | `reapproval_target`（新設）、`mismatches`（呼び方の変更） |
+| `src/ndf/core/plan/cli.py` | 変更 | `units check` が `design_units.branch` に取り込み先を出す | — | — | `units check` の処理（変更） |
+| `src/ndf/progress/gate/answering.py` | 変更 | `--drop` の親への反映、子から親を 2 回辿る | `lane`・`works` | — | `_dropped`・`_carry`・`_take_back`（変更）、`_parent_drops`（新設） |
+| `src/ndf/progress/gate/asking.py` | 変更 | 子の承認ゲートの質問の識別子とレーンの経路 | `lane` | `Question` | `release_request_of`（変更）、`design_question`（新設） |
+| `src/ndf/progress/gate/entry.py` | 変更（一覧に無い） | `ndf progress` のエントリポイントで `Env` に耐久ワークフローをつなぐ | `works` | — | `_progress`・`progress_main`（変更） |
+| `src/ndf/domains/hooks/guards/full_test.py`・`stop_wait.py`・`domains/worktree/mainlock.py` | 変更 | 呼び名の文だけ | — | — | — |
+
+「一覧に無い」を付けたファイルは、設計書の「設計の結果」の触るファイルに無い。コードを読んで要ると分かったもので、一覧は直していない（末尾の「設計書との食い違い」）。
+
+## スプリント実行計画の形と検査
+
+満たす決定: 決定 2・3・7・8・11、受け入れ条件 2・3・6、不変条件 I1〜I4・I9〜I12
+
+スキーマは形（欄の有無と型、`version` 1、理由と名前の `minLength` と `pattern`）だけを持ち、意味の検査は関数が持つ。理由の欄は「空白だけ」を断るので、`pattern` を `\S` にする。検査を 2 つに分けるのは、`render` がスプリントを知らずに打てる必要があるためである（設計書の「入出力のコントラクト」）。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `sprint_doc_errors` | `progress/plan_doc.py` | 新設 | `(doc: Any) -> list[str]` | 文書だけで確かめられる誤り（形・I1・I2・I10）を返す |
+| `sprint_context_errors` | 同 | 新設 | `(doc: Mapping, ctx: PlanContext) -> list[str]` | スプリントとモードが要る誤り（I3・I4・I9・I11・I12）を返す |
+
+- `sprint_context_errors`
+  - 事前条件: `sprint_doc_errors(doc)` が空
+  - 事後条件: 誤りは 1 件ずつ、不変条件の番号と作業の名前を含む
+
+### 内部のデータと定数
+
+| 名前 | 種類 | 保存先 | 既定値 |
+| --- | --- | --- | --- |
+| `PlanContext` | 型（`issues`・`writable_kinds`・`finished_kinds`・`excluded_ok`・`approval_required`・`approved_issues`・`previous`・`started`・`cancelled`・`mode`） | `plan_doc.py` | — |
+| `ALLOWED_WAITS` | 定数 `{("design","design"): {"converged"}, ("impl","design"): {"merged"}, ("impl","impl"): {"merged"}}` | `plan_doc.py` | I10 の SSOT はここだけ |
+
+`PlanContext` は呼び手が組む。DB と git を読むのは呼び手で、検査は値だけを受ける。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `sprint_doc_errors` | 形が違う | JSON の欄の欠けや型違い | `contracts.schema_errors` | 呼び出し元へ返す（形の誤りがあれば意味の検査はしない） | 誤りの一覧。コマンドは `refused` で終了コード 1 | 書かないので打ち直せる |
+| `sprint_context_errors` | 輪や無い依存先 | 計画の書き間違い | `graphlib.TopologicalSorter` | 呼び出し元へ返す | 同上 | 前の計画のまま進む |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `sprint_doc_errors`・`sprint_context_errors` | `lane/rules.py` の `plan_errors`、`contracts.schema_errors` | `grep -n "def plan_errors" -A5` | 形は `schema_errors` を使う。`plan_errors` はレーンの行を前提にするので使えない。輪の検査は同じ `graphlib` を使う |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `sprint_doc_errors` | 設計書の例の JSON が通る | `rules` が空・`after` が空 | 空白だけの理由、重なる名前、輪、`impl` の `converged` |
+| `sprint_context_errors` | `excluded` で埋めた計画が通る | 中止した作業の課題を新しい作業に入れる | 網羅の欠け、始めた作業の依存の変更、承認の要るモードで設計の無い実装 |
+
+## 並列開発計画の形
+
+満たす決定: 決定 2・9、受け入れ条件 3・8、不変条件 I7・I8
+
+`parallel-plan.schema.json` を `version` 2 にし、`goal`・`reason`、レーンの `reason`、依存 `{on, reason}`、2 番目以降の行の `reason` を足す。保存する事象は欄を足すだけで、`after` の形（文字列の並び）は変えず、理由を `after_reasons`（`{先: 理由}`）に分ける。古い事象をそのまま畳み込めるようにするためである（決定 9）。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `lane_payload` | `plan/__init__.py` | 変更 | `(decl, machine_id) -> dict` | 依存を `after` と `after_reasons` に分けて返す |
+| `plan_payload` | 同 | 変更 | `(doc) -> dict` | `goal`・`reason` を足す |
+| `lanes_doc_errors` | `progress/plan_doc.py` | 新設 | `(doc: Any) -> list[str]` | 新しく登録する文書の形と I8 の誤りを、直す欄の並びで返す |
+| `read_doc` | `plan/__init__.py` | 変更 | `(path, schema, label) -> dict` | `version` 1 を直す欄を示して断る |
+| `reason_row` | `lane/__init__.py` | 新設 | `(conn, plan_id, lane, key, reason: str, actor: str) -> None` | 未着手の行の順の理由と直前の行のキーを書く（事象 `row_reasoned`） |
+| `add_row`・`move_row`・`carry_issues` | `lane/__init__.py` | 変更 | 変えない（`RowChange.reason` を使う） | 順を作った行の `plan_reason` と `plan_reason_after` を事象に足す |
+| `fold_lane`・`_spec`・`_changed_spec` | `lane/fold.py` | 変更 | 変えない | `plan_reason`・`plan_reason_after`・`after_reasons` を畳み込む |
+| `change_lane` | `plan/__init__.py` | 変更 | `(conn, pid, name, changes, reason, request=None) -> None` | `changes` の `after` を `after_reasons` と組で書き、理由の空を断る |
+| `move_row` | `plan/__init__.py` | 変更 | 変えない | 移した先の行へ元の `plan_reason` を写さず、`--reason` を `plan_reason` にする |
+
+- `reason_row`
+  - 事前条件: 理由が空白だけでない
+  - 事後条件: 位置と状態は変えない。`row_moved` の位置の検査（I12a・I18）は当てない
+  - 副作用: レーンのステートマシンへの事象の追記
+- `lanes_doc_errors`
+  - 事後条件: I8 は新しい入力にだけ当てる。保存済みの計画の再開と描画には当てない
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `read_doc` | `version` 1・理由の欠け | 旧い形のファイル | `lanes_doc_errors` | 止める | 直す欄の一覧。`PlanInputError`・終了コード 1 | 何も書かない。直して打ち直す |
+| `reason_row` | 行が未着手でない・理由が空 | 操作の誤り | 計画の排他の中 | 呼び出し元へ返す | `Refused`・終了コード 1 | 何も書かない |
+
+`ndf lanes start <引数>` は、引数が既存のファイルなら `name` だけを読み、保存済みなら形を検査せずに再開する（設計書の表）。そのため `_cmd_create` は、`read_doc` を呼ぶ前に `name` を読んで保存済みかを確かめる順に変える。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `lanes_doc_errors`・`reason_row` | `read_doc`・`checked_write` | `lane/__init__.py` の `checked_write` を読んだ | `reason_row` は `checked_write` で書く（レーンを書く唯一の関数のため） |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `read_doc`・`lanes_doc_errors` | `version` 2 が通る | レーン 1 本・行 1 つで行の理由なし | `version` 1、2 番目の行の理由なし、依存の理由なし |
+| `reason_row` | 後ろに中止した行がある行を直せる | 先頭になった行 | 実行中の行、空白の理由 |
+| `fold_lane` | 理由の無い古い事象がそのまま畳める | 行の移動後に直前の行が変わる | — |
+
+## 計画の描画
+
+満たす決定: 決定 4、受け入れ条件 2・3・10
+
+2 つの計画を同じ構成の値 `RenderDoc` にしてから、1 つの関数で描く（決定 4）。`plan_doc.py` に検査と同じモジュールで置くのは、欄を足すときに検査と描画を 1 か所で直せるようにするためである。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `of_sprint` | `progress/plan_doc.py` | 新設 | `(doc: Mapping, states: Mapping[str, str], changes: Sequence[Change]) -> RenderDoc` | スプリント実行計画と作業の状態を描画の値にする |
+| `of_lanes` | 同 | 新設 | `(view: PlanView, rows: Lanes, changes: Sequence[Change]) -> RenderDoc` | 並列開発計画の状態を描画の値にする。理由の無い欄は「記録なし」、直前の行が `plan_reason_after` と違う未着手の行は「順の理由の指定し直しが要る」と元の理由 |
+| `render` | 同 | 新設 | `(doc: RenderDoc) -> str` | 見出し 5 つ（題・分け方・順・決まり・変更の記録）の Markdown を返す |
+| `plan_document` | `plan/__init__.py` | 新設 | `(view: PlanView, rows: Lanes) -> dict` | `init` が受ける `version` 2 の文書にする（完了・中止の行は出さず、行を指す `after` を出力順のキーに書き換える） |
+
+- `render`
+  - 事後条件: 同じ `RenderDoc` からは同じ文字列。時刻は事象の時刻だけで、生成の時刻を持たない。表のセルの `|` は `\|`、改行は空白にする
+
+入力のファイルから描くときは、状態の列を「未着手」にし、「変更の記録」の見出しを出さない。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `render`（コマンド `render`） | 形の合わないファイル | 書き間違い | `sprint_doc_errors`・`lanes_doc_errors` | 止める（描かない） | 誤りの一覧と終了コード 1 | 副作用なし |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `of_sprint`・`of_lanes`・`render`・`plan_document` | `tabulate`（`plugins/ndf/pyproject.toml` で 0.10.0 に固定）、`records.issue_section` | `grep -n tabulate pyproject.toml`、`records.py` を読んだ | 表は `tabulate` の `tablefmt="github"` を使う。`records` の描き方は工程表の 1 種類だけなので使わない |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `render` | 2 つの計画で見出しの並びと表の列が同じ | セルに `|` と改行 | — |
+| `plan_document` | 出力を新しい計画として登録できる | 全行が完了したレーン | — |
+
+## 計画を操作するコマンド
+
+満たす決定: 決定 2・3・8、受け入れ条件 2・6
+
+`ndf progress` の解析器（`command.parser`）は足せるサブコマンドの関数を受ける形で、#3702 の `units` も `gate/entry.py` の `progress_main` で分けている。`plan`・`works`・`send` も同じ形で `works/cli.py` に置き、`command.py`（1,000 行）を伸ばさない。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `add_parsers` | `progress/works/cli.py` | 新設 | `(sub) -> None` | `plan set|show|render`・`works`・`send` を足す |
+| `handle` | 同 | 新設 | `(a: argparse.Namespace, cwd: Path) -> dict` | サブコマンドごとの処理を呼ぶ |
+| `set_plan` | `progress/works/__init__.py` | 新設 | `(st, machine_id: str, doc: Mapping, reason: str) -> int` | 検査して `plan_set` を 1 件書く |
+| `current_plan` | 同 | 新設 | `(events: Sequence[Event]) -> Optional[tuple[int, dict]]` | 最後の `plan_set` の番号と文書を返す |
+| `_cmd_show`・`_cmd_render`・`_row_reason` | `plan/cli.py` | 新設 | `(a, conn, repo) -> dict` | `lanes show`・`render`・`row reason` |
+| `_pairs` | `plan/cli.py` | 新設 | `(values: list[list[str]]) -> list[dict]` | `--after <先> <理由>` の組を依存の並びにする |
+| `_cmd_set`・`parser` | `plan/cli.py` | 変更 | 変えない | `--after` を `action="append", nargs="*"` にし、値の無い 1 回は依存を全部外す。`--after` が無ければ依存を変えない |
+
+- `set_plan`
+  - 事後条件: 検査・書き込み・I3 の `work_started` の確かめを 1 つのトランザクションで行う。`sprint_plan_rule` の無いスプリントと、終わったスプリントは断る
+  - 副作用: DB の追記。書いた後に合図のファイルを更新し、区間の途中なら `ensure` を呼ぶ
+
+`ndf progress plan set` が `PlanContext` を組むときは、モードと工程の有効・無効（`run_view.View.snap`）、課題（`View.context()["issues"]`）、承認の要否（`design_record.required`）、承認の記録の課題（下の「分け方の承認の照合」と同じ読み）を使う。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `set_plan` | 検査に当たる | 書き間違い・始めた作業の変更 | トランザクションの中 | 呼び出し元へ返す | `refused` と理由の一覧・終了コード 1 | 何も書かない |
+| `set_plan` | 番号のぶつかり | 耐久ワークフローが同時に書いた | `store.Conflict` | 再試行（`command.retrying_transaction`） | — | 検査もやり直す |
+| `handle` | ファイルが読めない | パスの誤り | `command.read_json` | 止める | `ContractError`・終了コード 1 | 打ち直せる |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `add_parsers`・`handle` | `units_cli.add_parsers`・`handle_units` | #3702 の枝の `units_cli.py` を読んだ | 同じ形を使う |
+| `set_plan`・`current_plan` | `command.retrying_transaction`・`read_current` | `command.py` を読んだ | 使う |
+| `_cmd_show`・`_cmd_render`・`_row_reason`・`_pairs` | `plan/cli.py` の `_ROW_BY_PLAN` の表 | `plan/cli.py` を読んだ | `row reason` は表へ 1 行足す |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `set_plan` | `show` の出力をそのまま `set` できる | 上限だけを下げる変更 | 始めた作業の削除、旧いスプリント |
+| `_pairs` | 組を 2 つ並べる | 値の無い `--after` | 理由の無い奇数個 |
+
+## 次の作業を決める関数
+
+満たす決定: 決定 5・6・7、受け入れ条件 4・5・7、不変条件 I5・I6
+
+判定は値だけを受けて手の並びを返す。今の並列開発計画の `plan/run_decide.py` と同じ形で、順と並行の規則をテストで 1 件ずつ確かめるためである。設計書の一覧のとおり `works/decide.py` に置くが、この名前は純粋さの検査（`decide_suffix = "_decide"`）に当たらない（末尾の「設計書との食い違い」）。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `decide` | `works/decide.py` | 新設 | `(snap: Snapshot) -> list[Act]` | この周に打つ手を順に返す |
+| `effective_limit` | 同 | 新設 | `(requested: int, holding: int) -> int` | 有効な上限（要求した上限と枠を持つ数の大きい方） |
+| `dependency` | 同 | 新設 | `(work: Work, snap: Snapshot) -> Literal["met", "waiting", "blocked"]` | 依存の状態。中止した先と、課題がすべて外れた先は `blocked` |
+| `changed_upstreams` | 同 | 新設 | `(work: Work, snap: Snapshot) -> list[Upstream]` | 基準の head と収束後の head が違う先 |
+| `next_interval` | 同 | 新設 | `(previous: float, quiet: bool, first: float, longest: float) -> float` | 静かな周なら 2 倍（上限まで）、違えば最初の値 |
+
+### 処理の手順
+
+`decide` は次の順で手を返す。上の行ほど先に打つ。
+
+| 順 | 条件 | 返す手 |
+| --- | --- | --- |
+| 1 | `cancel_requested` がある | `AbortChildren`（開始も再開もしない） |
+| 2 | 収束の取り消しが要る後続がある | `Rereview(作業, 変わった先)` |
+| 3 | 取り込み待ちで、間隔を過ぎた周 | `CheckBase(作業…)`（1 周に 1 手） |
+| 4 | 回答・`retry`・取り込み待ちの解消で再開できる作業があり、空きがある | `Resume(作業)`（未着手より先） |
+| 5 | 未着手で依存が `met`、空きがある | `Start(作業)`（計画の並びの順） |
+| 6 | 実装の工程の手前の作業だけが残り、#4050 の待ちがある | `HoldImplementation` |
+| 7 | 承認の回答なしに進める設計の作業が無い | `NotifyGate(作業…)`（まとめて 1 件） |
+| 8 | 失敗・中止・依存の指定し直しで、知らせていないものがある | `Notify(種類, 作業, 理由)` |
+| 9 | 中止していない作業がすべて完了し、I9 が埋まる | `CloseSection` |
+| 10 | 流れている子も取り込み待ちも無い | `Idle(読んだ番号)` |
+| 11 | それ以外 | `Wait(秒)` |
+
+- 承認の回答があっても、先の設計がマージされていない後続は `Resume` の対象にしない
+- 枠を持つ作業は、始めたか再開して、承認待ち・失敗・取り込み待ち・終了になっていない作業である
+
+### 内部のデータと定数
+
+| 名前 | 種類 | 保存先 | 既定値 |
+| --- | --- | --- | --- |
+| `Snapshot`・`Work`・`Upstream`・`Act` | 型 | `works/decide.py` | — |
+| `max_parallel` | 上限の設定 | `contracts/limits/sprint-run.works.json` | 3 |
+| `start_attempts`・`base_checks`・`crash_attempts` | 上限の設定 | 同 | 3・6・3 |
+| `first`・`longest`・`stat` | 上限の設定（秒） | `contracts/limits/sprint-run.poll.json` | 60・600・1 |
+
+`start_attempts`・`base_checks`・`crash_attempts` の値は設計書に無い。今の並列開発計画の起動の試みの回数と、取り込み待ちを最大 600 秒間隔で 1 時間ほど見る長さに合わせた仮の値で、運用で直す。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `decide`・`effective_limit`・`dependency`・`changed_upstreams`・`next_interval` | `plan/run_decide.py`、`core/loop.py` の `loop.run`、`units_flow.Order` | `plan/run.py` の `lanes_workflow` と `units_flow.py` を読んだ | 回し方は `loop.run` を使う。`Order` は単位の依存だけで、承認と収束を持たないので使わない |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `decide` | 依存の無い 2 つを同じ周に始める | 上限 1、上限を下げて超えている状態 | 中止した先、外れた先、取り込み待ち |
+| `next_interval` | 60→120→…→600 | 600 のまま | 事象が来て 60 へ戻る |
+
+## スプリントの耐久ワークフロー
+
+満たす決定: 決定 5・6・8、受け入れ条件 4〜7
+
+`works/__init__.py` は DB とファイルを読み書きし、`works/run.py` は耐久ステップとして呼ぶだけにする。回復の後に済んだ手を打ち直さないための分け方で、今の `plan/run.py` と同じである。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `read_state` | `works/__init__.py` | 新設 | `(conn, parent_id: str) -> Snapshot` | 親の事象 1 回と、始めて終わっていない子の事象を読んで `Snapshot` を組む |
+| `child_name` | 同 | 新設 | `(sprint: str, work: str) -> str` | `<スプリント>/<作業>`。ID は `model.machine_id("sprint", repo, 名前)` |
+| `claim_start` | 同 | 新設 | `(conn, parent_id, work, plan_seq, upstreams) -> bool` | 最後の `plan_set` が同じで未開始のときだけ `work_started` を書く |
+| `claim_resume` | 同 | 新設 | `(conn, parent_id, work, plan_seq) -> bool` | 枠を取り直して `work_resumed` を書く |
+| `child_definition` | 同 | 新設 | `(parent: View, work: Mapping) -> tuple[Snapshot, dict]` | 子の工程の並びと文脈を作る |
+| `create_child` | 同 | 新設 | `(conn, parent_id, work, snapshot, context) -> str` | 子が無ければ作る（`store.create_machine` の親に親の ID） |
+| `parent_of` | 同 | 新設 | `(conn, machine_id) -> Optional[str]` | 作業の子なら親のスプリントの ID |
+| `signal` | 同 | 新設 | `(root: Path, parent_id: str) -> None` | 合図のファイルの更新時刻を進める |
+| `works_workflow` | `works/run.py` | 新設 | `(spec: dict) -> dict` | `loop.run(decide, perform)` で区間を流す |
+| `advance` | 同 | 新設 | `(st, parent_id, cwd, env) -> dict` | `ndf progress works` の本体。待ちの排他と実行の排他を取って流す |
+| `ensure` | 同 | 新設 | `(st, parent_id, cwd) -> None` | 起動の表（設計書）に従って切り離して起動するか、合図を更新する |
+| `detach` | 同 | 新設 | `(parent_id, cwd) -> int` | `ndf progress works <ID>` を別のプロセスの組で起動し、pid を返す |
+| `wait_works` | 同 | 新設 | `(st, parent_id, after: int, timeout: float, sleep, clock) -> dict` | 番号より後の知らせか区間の終わりで返る。落ちていれば起動し直す |
+
+- `child_definition`
+  - 事後条件: 親の保存した定義と有効・無効の結果から、作業の種類の工程を取り、無効な工程と親が終えた工程を除く。工程「実装」の `gathered` のステップと、その出力のキーも除く。単位の PR がほかの子で開いている間は `ndf progress gathered` が止まり、`gathered` は親が決めるためである
+  - 事後条件: 文脈は親の工程の出力と作業の課題。設計の子は `worktree`・`branch` に設計の作業場所とブランチ、`sprint_worktree`・`sprint_branch` に親の値を持つ
+- `wait_works`
+  - 事後条件: `timeout` が 0 のときは待たず、`--after` を見ずに、上から先に当たったものを返す。回答の無い承認待ちの知らせがあれば `gate`、`ndf progress works` が動いているか流れている子（取り込み待ちを含む）があれば `stopped`（`wait_timeout`）、どちらでもなければ今の 1 手。レーンの生死の判定がこの 3 区分を読む
+- `advance`
+  - 事前条件: `parent_id` が `sprint_plan_rule` を持つスプリント
+  - 副作用: 排他 2 つ、耐久の記録、子の `next`（`run.drive_child`）
+
+### 並行と排他
+
+| 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
+| --- | --- | --- | --- |
+| `ndf progress works` の 2 本目 | 同じ区間 | 実行の排他は `durable.run_lock(root, "works-<ID の sha>", wait=True)`。待つのは 1 本だけで、待ちの排他は `slot_pool.try_lock`（取れなければすぐ終わる） | 子の ID が名前から決まるので、打ち直しても子は 1 本 |
+| `plan set` と作業の開始 | 計画 | `claim_start` と `set_plan` が同じトランザクションで番号を確かめる | 古い内容では始めない |
+| 抜ける直前の回答 | 事象 | `works_idle` を、親と各子の「読んだ番号より後が無い」ことを確かめて同じトランザクションで書く | 書けなければ読み直す |
+| 複数の子が同じ作業場所の git を触る | スプリントの作業場所 | スプリントの排他（親の作業の保存先のファイルロック。`slot_pool.lock`） | push はコミットの SHA を送る |
+| 単位の実装のプラン | 同時実行の本数 | 親の作業の保存先に置く `slot_pool` の枠。本数は #3702 の `named_cap.read` の値。`units_invoke._start_unit` が返す `call` の中で 1 本予約し、終わるかプロセスが消えたら解放 | 落ちた子の予約はオーナーの消滅で解ける |
+
+読み直しの待ちは耐久ステップ 1 つで、合図のファイルの更新時刻が変わるか間隔が過ぎるまで 1 秒ごとに `stat` する。DB を読まない。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `create_child`・子の `next` | 起動の失敗 | git・設定・入力の欠け | `drive_child` の結果と、次の読み直しの「`work_started` があり流れ始めていない」 | 再試行（`start_attempts` まで） | 超えたら失敗の知らせ | 子は同じ ID を使う |
+| `advance` | 耐久ワークフローが続けて落ちる | 不具合・環境 | `wait_works` の起動し直しの回数 | 止める（`crash_attempts`） | `stopped` と理由とログのパス | 原因を直して `wait` |
+| `claim_start` | 計画が変わった | `plan set` と競合 | 同じトランザクション | 何も始めず読み直す | — | — |
+| `signal` | ファイルを書けない | 保存先の権限 | `OSError` | 既定値で続ける（次の読み直しで反映） | 警告 | — |
+| `wait_works` | 待ちの上限 | `--timeout` | `clock` | 呼び出し元へ返す | `stopped`・`wait_timeout` | 同じ `wait` を打ち直す |
+
+### ログと記録の出力
+
+| 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
+| --- | --- | --- | --- |
+| `advance` | 打った手（作業の名前・子の ID・理由） | 親の作業の保存先の `works.log` | 課題の本文・計画の理由の全文 |
+| `detach` | 子の標準出力と標準エラー | 同じ `works.log` | DB の URL |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `read_state`・`child_name`・`claim_start`・`claim_resume`・`create_child`・`parent_of` | `store.create_machine`・`read_machine`・`read_events`、`model.machine_id` | `store.py` を読んだ | 使う。子の一覧は `work_started` の子の ID から引くので、DB の新しい問い合わせは足さない |
+| `child_definition` | `command._prepare_new`・`stages.recorded_outputs` | `command.py` を読んだ | 定義の保存の形は `_new_doc` を使う。工程の取り出しは新設 |
+| `works_workflow`・`advance`・`ensure`・`detach`・`wait_works`・`signal` | `plan/run.py` の `lanes_workflow`・`advance`・`detach`、`run.launch_worker`、`durable.run_lock` | `plan/run.py`・`core/durable.py` を読んだ | 形を使う。合図は自作（DBOS の `recv` は SQLite で 0.2 秒ごとに表を読む。決定 6） |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `claim_start` | 1 回だけ書く | 直前に `plan set` | 2 本目の開始 |
+| `advance` | 偽の時計と起動で全作業が終わる | 抜ける直前の回答 | 落ちた後の起動し直し、続けて落ちる |
+| `child_definition` | `standard` の実装の子は「実装」だけ | `--disable` した工程 | `gathered` のステップが残らない |
+
+## 工程の定義
+
+満たす決定: 決定 5・10、受け入れ条件 4・9
+
+工程の定義の `metadata.ndf` に `work_kind`（`design`・`impl`）を足す。工程の名前でなく属性で持つのは、モードで並びが違い、#3702 が「計画」を設計のフェーズへ移すためである。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `_stage_def` | `progress/definition.py` | 変更 | 変えない | `work_kind` を `StageDef` に読む |
+| `work_kinds` | `progress/stages.py` | 新設 | `(snap: Snapshot) -> dict[str, tuple[str, ...]]` | 種類 → 工程の名前の並び |
+
+`StageDef` に `work_kind: Optional[str]` を足す。古いスナップショットには欄が無く、`None` と読む。`work_kind` を持つ工程の定義は次のとおりである。
+
+| `work_kind` | 工程の定義 |
+| --- | --- |
+| `design` | `document-sources`・`design`・`design-detail`・`document-rebuild`・`document-review`・`plan-design`（#3702 が足す） |
+| `impl` | `plan`・`implement` |
+
+出力のキーは、`implement` に `units_landed`（単位ごとの名前・PR の番号・マージコミット・レビューした HEAD）、`design`・`document-review` に `merge_commits`、`plan-to-spec`・`deploy` に `merged_pr` を足し、`context.schema.json` に型を足す。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `_stage_def` | `work_kind` の値が違う | 定義の書き間違い | `ndf.schema.json` の `enum` | 止める | `WorkflowDefError`・終了コード 1 | 定義を直す |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `work_kinds` | `StageDef.phase` | `stages.py` を読んだ | `phase` は #4050 が 7 つに分け直すので、作業の種類には使わない |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `work_kinds` | 5 つのモードで設計書の表と合う | `work_kind` の無い古いスナップショット | 知らない値 |
+
+## 工程を流す仕組み
+
+満たす決定: 決定 5・6、受け入れ条件 4・5・6・7・9、不変条件 I9
+
+親は作業の区間で自分の工程を流さず、耐久ワークフローに任せる。子は今の `decide` と承認ゲートをそのまま使う。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `decide` | `progress/run.py` | 変更 | 変えない | `sprint_plan_rule` と計画を持つ親が作業の区間に着いたら `Action.WORKS` を返す |
+| `advance` | 同 | 変更 | 変えない | 作業の子は断る。要否の停止と、区間の委譲を返す |
+| `drive_child` | 同 | 新設 | `(st, child_id: str, cwd: Path, env: Env) -> dict` | 耐久ワークフローだけが呼ぶ、子の `next` に当たる内部の関数（`Drive` を打つ） |
+| `work` | 同 | 変更 | 変えない | 作業の子は、起動のマーカーが自分のプロセスの組のときだけ受け付けて消す |
+| `_accepts_launch` | 同 | 新設 | `(st, machine_id: str) -> bool` | マーカーの `pid` が `os.getpgrp()` と同じか |
+| `wait`・`hand`・`report` | 同 | 変更 | `wait(st, machine_id, timeout, sleep, *, clock, after: int = 0)` | 区間の親は `env.works_wait` を呼ぶ。作業の子の `next` は親の `wait` を案内する |
+| `_targets` | `progress/records.py` | 変更 | 変えない | 作業の子は課題と PR の進捗記録を書かない |
+| `_cmd_cancel` | `progress/command.py` | 変更 | 変えない | 親で子が流れていれば `cancel_requested` を書いて受理を返し、確定は耐久ワークフローに任せる |
+| `_prepare_new` | 同 | 変更 | 変えない | スプリントの文書に `sprint_plan_rule: 1` を書く |
+| `_cmd_show` | 同 | 変更 | 変えない | 作業ごとの状態・待つ理由・子の ID・PR・有効と要求の上限を足す |
+
+`Env` に欄 `works`（`ensure`）と `works_wait`（`wait_works`）を足し、`gate/entry.py` の `lane_env` と同じ場所でつなぐ。テストは偽の起動を差し込む。
+
+### 処理の手順
+
+計画の要否は、作業の区間の手前で次のように決める（設計書の「計画が要るとき」）。
+
+| 条件 | `advance` の返り |
+| --- | --- |
+| `sprint_plan_rule` が無い | 今のとおり流す |
+| 課題が 2 件以上で、モードの境の工程の手前に着き、計画が無い | `stopped`・`precondition` と `plan set` の 1 行 |
+| 課題が 1 件で、工程「実装」の開始前の確かめが単位 2 つ以上を返す | 同上（push も `units.json` も書かない） |
+| 計画がある | `Action.WORKS`。`env.works` を呼んで `wait` を案内する |
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `advance` | 作業の子に打った | 利用者の操作 | `parent_of` | 止める | `refused` と親の `wait`・終了コード 1 | 何も流さない |
+| `work` | マーカーが無いか違う | 公開の `work` を直接打った・起動側がマーカーの前に落ちた | `_accepts_launch` | 止める（マーカーは消さない） | `refused` | 次の読み直しが起動し直す |
+| `_cmd_cancel` | 送信中の操作がある | push・PR・マージの途中 | 送信の排他を排他で取る | 待つ | 受理の返り | 受理の後は送らない |
+
+### 並行と排他
+
+| 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
+| --- | --- | --- | --- |
+| 中止と外部への操作 | リモートと PR | 送信の排他（親の作業の保存先の `send.lock`。`fcntl.flock` の共有と排他。排他も待つ） | 着手の前に `op_started`。起動し直しは対象の結果を照会してから決める |
+
+`store.db_lock` は排他を待たずに断るので、送信の排他には使えない。PostgreSQL の保存先でも排他は手元のファイルなので、別のホストから同じスプリントを流す構成は扱わない（未確認）。
+
+外部への操作を打つ場所は 2 通りある。
+
+| 打つ場所 | 排他の取り方 |
+| --- | --- |
+| `progress` の Python（単位の準備の push・`sprint_pr`・`merge_unit`・`units_sync`） | `works.sending(root, parent_id)` の中で `op_start` と送信を行う |
+| プランのテンプレートのステップ（`push`・`pr` の部品の `git push`・`gh pr create`、マージの `ndf ci merge`） | `ndf progress send --kind <push|pr|merge> ... -- <今のコマンド>` で包む。作業の子でなければ、そのまま `exec` する |
+
+テンプレートのステップは `core` のプランの実行が別のプロセスで打つので、`progress` のコマンドで包む以外に DB を読む手段が無い。テンプレートの部品は設計書の触るファイルに無い（末尾）。
+
+`works` の側に足す関数は次の 3 つである。
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `sending` | `works/__init__.py` | 新設 | `(root: Path, parent_id: str, exclusive: bool = False) -> ContextManager` | 送信の排他 |
+| `op_start` | 同 | 新設 | `(st, parent_id, child_id, op: Mapping) -> bool` | `cancel_requested` が無いときだけ `op_started` を書く |
+| `settle_ops` | 同 | 新設 | `(st, parent_id, hub) -> list[dict]` | `op_started` の対象の結果を照会し、確かめられなかった操作を返す |
+
+`op_start` が偽なら、ステップも送信も着手しない。`settle_ops` の照会は `git ls-remote`（push）、PR の一覧（作成）、PR の状態（マージ）で、照会に失敗した操作は「確かめられなかった」一覧に残して知らせる。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `drive_child`・`_accepts_launch`・`sending`・`op_start`・`settle_ops` | `advance`・`_launched`・`_launching`・`store.db_lock`・`process_group` | `run.py`・`store.py` を読んだ | `Drive` と起動のマーカーを使う。排他は新設 |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `work`・`_accepts_launch` | 起動された組が受け付ける | `work` が起動側より先に動く | 2 回目、違う組 |
+| `op_start`・`sending` | 中止の無い間は書ける | 受理の直前の送信 | 受理の後の送信、送信の直後に落ちる |
+
+## 実装の単位の流し
+
+満たす決定: 決定 10・11、受け入れ条件 4・9、不変条件 I12
+
+子は #3702 の単位の流し（`run_stage`）をそのまま使い、スプリントの PR だけを開かない。親は流しをもう一度は通さず、子の出力を読んで集約する。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `prepare` | `progress/units_invoke.py` | 変更 | 変えない（`SprintPlan` の欄が増える） | 単位の並びを確定した直後に `sprint.needs_plan(len)` を呼び、真なら push と `units.json` の前に止める。`sprint.fetched`（起点とスプリントブランチの SHA）があれば取得し直さず、その SHA を使う |
+| `_push_sprint` | 同 | 変更 | 変えない | 送り元は確定した SHA。直前にスプリントの排他の中で HEAD が同じかを確かめる |
+| `run_stage` | 同 | 変更 | 変えない | 作業の子はスプリントの PR を開かず、`units_landed` を出力にする |
+| `aggregate` | `progress/units_gather.py`（一覧に無い） | 新設 | `(ctx: Context, landed: Sequence[Landed], base: str) -> Gathered` | 起点とブランチを 1 回で取得し、作業場所を最後のマージコミットまで進め、先端を確かめ、`gathered` を決める |
+| `gathered_floor` | 同 | 新設 | `(git: Git, base: str, tip: str, landed: Sequence[Landed], docs: DocKinds) -> str` | 第 1 の親の並びを古い順に見て、レビュー済みと読めない最初のコミットの第 1 の親を返す |
+
+- `SprintPlan` に `needs_plan: Optional[Callable[[int], bool]]`、`fetched: Optional[tuple[str, str]]`、`works_child: bool` を足す
+- `aggregate`
+  - 事前条件: 実装の作業がすべて完了している
+  - 事後条件: スプリントブランチに起点に無いコミットがあるときだけ、`sprint_pr` で PR を開く
+  - 副作用: `git fetch`・fast-forward・PR の作成
+
+`aggregate` を新しいモジュールに置くのは、`units_invoke.py` が 989 行で、足す余地が無いためである。
+
+### 処理の手順
+
+`gathered_floor` がレビュー済みと読むコミットは、設計書の「実装の集約」の 4 つである。
+
+| 順 | コミット | 読み方 |
+| --- | --- | --- |
+| 1 | 単位の PR のマージコミット | `units_landed` の `merge_commit` と一致 |
+| 2 | rebase で取り込んだ単位のコミット | レビューした HEAD の、起点とブランチに無いコミットと `git patch-id --stable` が一致 |
+| 3 | 起点を取り込んだだけのマージ | 第 2 の親が起点にあり、自動のマージの結果と同じ |
+| 4 | コードを変えないコミット | 第 1 の親との差分が `command.range_diff_kinds` で文書だけ |
+
+- 繰り返しは `git rev-list --first-parent --reverse <起点>..<先端>` の長さで終わる
+- 計算量の注意: `patch-id` は条件 2 の対象の単位だけを 1 回の呼び出しにまとめる
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `prepare` | 計画が要る | 単位が 2 つ以上 | `needs_plan` | 止める | `stopped`・`precondition` と `plan set` | 何も送らない |
+| `_push_sprint` | non-fast-forward・HEAD が進んだ | 別の子のマージ | push の終了コードと HEAD の照合 | 取得して照合からやり直す | — | 手元だけのコミットは送らない |
+| `aggregate` | 先端が違う | 未レビューのコミット | HEAD とリモートの比較 | 止める | `stopped` とコミットの範囲 | PR も `gathered` も作らない。利用者が fast-forward して `next` |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `aggregate`・`gathered_floor` | `units_invoke.sprint_pr`・`advance`・`_fetch_sprint`、`command.gathered_commit`・`range_diff_kinds` | #3702 の枝を読んだ | 先端の確かめと PR は `sprint_pr`、差分の分類は `range_diff_kinds`。`gathered_commit` は開いた単位の PR を断るので使わない |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `gathered_floor` | 単位のマージだけなら先端 | 単位が無い、文書だけの直接コミット | 単位の間の直接のコードのコミット 2 つは古い方の手前 |
+| `prepare` | 単位 1 つは今のとおり | 承認が要らず単位の欄が無い | 単位 2 つは push の前に止まる |
+
+## 承認ゲートとレーンの接続・分け方の承認の照合
+
+満たす決定: 決定 7・10、受け入れ条件 5・6、不変条件 I12
+
+承認の記録は、課題ごとに「その課題の設計承認ゲートを流したステートマシン」から読む（設計書の「分け方の承認の照合」）。親の工程の行の状態では決めない。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `approvals_for` | `works/__init__.py` | 新設 | `(conn, parent: View, issues: Collection[int]) -> list[Approval]` | 課題ごとの承認元と最新の有効な記録。無い課題があれば `Refused` |
+| `check_work_start` | 同 | 新設 | `(parent: View, work: Mapping, approvals, tree, start: str) -> list[str]` | I9・4 つの比較・起点の祖先の確かめの誤り |
+| `record_launch` | `progress/units_guard.py` | 変更 | `(work_root, branch, base, launch: Launch) -> None` | 親の保存先へ、起動の内容・単位の課題・対象・承認元を書く |
+| `guard` | 同 | 変更 | 変えない | `sprint_plan_rule` の有無で照合の経路を選ぶ（設計書の手順 1 の表） |
+| `_guard_by_parent` | 同 | 新設 | `(st, parent: View, branch, base, issues, digest) -> list[str]` | 設計書の手順 2〜5 |
+| `_matches_launch` | 同 | 変更 | 変えない | 旧い形の記録は今のとおり比べる |
+| `_import_documents` | `progress/units_sync.py` | 変更 | 変えない | `sprint_worktree`・`sprint_branch` があれば作業場所と宛先に使う |
+| `reapproval_target` | `progress/design_record.py` | 新設 | `(context: Mapping) -> tuple[str, str]` | 承認した文書の作業場所と取り込み先（無ければ `worktree`・`branch`） |
+| `release_request_of` | `gate/asking.py` | 変更 | 変えない | 子から親を辿ってレーンの行を引く |
+| `design_question` | 同 | 新設 | `(conn, parent_id: str) -> Optional[dict]` | 待っている子の子の ID・PR・head・回答のルートをまとめた質問の中身。ID は子の ID と提示の識別子の組から作る |
+| `_parent_drops` | `gate/answering.py` | 新設 | `(conn, parent_id, child: View, q, a) -> list[EventDraft]` | `--drop` を親の課題と承認の記録へ反映し、レーンの次の行へ繰り越す |
+| `_take_back` | 同 | 変更 | 変えない | 親へは、取り消す回答が外した課題だけを戻す |
+
+- `record_launch` の引数をまとめた `Launch`（`issues`・`representative`・`unit_issues`・`unit_file`・`target`・`approvals`）にする。今の 5 引数に 3 つ足すと引数の多い関数の規則に当たるためである。`plan_runs.SprintPlan.launched` の呼び方も合わせて変える
+- `--issue` の一覧の組み立て（代表の課題と受け入れ条件の課題）は #3702 のまま変えない（設計書の「`--issue` の一覧」）
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `approvals_for` | 記録が無い・失効 | 変更要求・やり直し・MVV の回答 | `design_record.approved_of` | 止める（始めない） | 失敗の知らせ | 承認の後に `retry` |
+| `_guard_by_parent` | 起動の記録が無い・違う | 手で打った・別のスプリント | 照合 | 止める | `refused`・終了コード 1 | `units run` の代わりに親の `wait` |
+| `_parent_drops` | 理由が空・親の課題が無くなる | 操作の誤り | 回答のトランザクション | 呼び出し元へ返す | `Refused` | 何も書かない |
+| `release_request_of` | 親がレーンでない | 計画の外 | `lane.sprint_row` | 既定値で続ける（None） | — | — |
+
+`design_question` の質問は、耐久ワークフローが承認待ちの `work_notice` と同じトランザクションで `plan.open_request`（種類 `work_gate`、書き込み元 `workflow`）に開く。読み直しのたびに、今の提示がどの開いた質問にも無い子があれば、その分を開き、回答の無い子が中止・やり直しになるか提示の識別子が変われば閉じる。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `approvals_for`・`check_work_start` | `design_record.approved_of`・`mismatches`、`units_invoke._check_delivered` | #3702 の枝を読んだ | 使う |
+| `_guard_by_parent`・`reapproval_target` | `units_guard.guard`・`_sprints`、`design_record` | 同上 | 手順 1 は `_sprints` を使い、子を親へ置き換える |
+| `design_question`・`_parent_drops` | `plan.open_request`・`ask_request`、`_dropped`・`_carry` | `plan/__init__.py`・`answering.py` を読んだ | `open_request` と `_carry` を使う。`ask_request` はラッパーの名前を要るので使わない |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `approvals_for` | 1 つの記録を 2 つの実装の作業が使う | 親の行が終了でも子の記録を読む | 変更要求の後 |
+| `guard` | 親の起動と子の起動が通る | 旧い形の記録の再開 | 別のスプリントの子の承認元、`--issue` に代表が無い |
+| `_parent_drops` | 子の全課題を外して設計 PR をマージして終える | 2 つの子の回答の片方を取り消す | 空の理由 |
+
+## 依存の受け渡し・収束の取り消し・取り込み待ち
+
+満たす決定: 決定 7、受け入れ条件 4・6
+
+構成要素の表では「次の作業を決める関数」と「耐久ワークフロー」に含まれるが、git を触る手なので関数を分けて置く。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `upstream_designs` | `works/__init__.py` | 新設 | `(git: Git, parent: View, work: Mapping) -> list[dict]` | 「収束」の先ごとの作業・課題・PR・head・読むパス。手元に無い head だけを 1 回で取得 |
+| `rereview` | 同 | 新設 | `(st, parent_id, child_id, upstreams) -> bool` | 子の排他を待たずに取れたら、`work_rereview` と工程を未了に戻す事象を 1 トランザクションで書く |
+| `merged_into_sprint` | 同 | 新設 | `(git: Git, sprint: str, base: str, commits: Sequence[str]) -> bool` | 起点を取り込み、依存先のマージコミットがすべて祖先か |
+
+- `upstream_designs` の読むパスは、`issues/` の直下で `units_sync._DOCUMENT` に当たり、先の作業の課題の番号を名前に持つファイル。1 つも無ければ後続を始めず失敗として知らせる
+- `rereview` の戻し方は、今のレビューのやり直しと同じ事象（`design_record.reset_drafts` の形）を、工程「設計」以降に書く
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `upstream_designs` | head を取得できない | 通信・消えたブランチ | `git fetch` | 再試行（起動の失敗として数える） | 失敗の知らせ | — |
+| `rereview` | 子の排他が取れない | 子のステップが流れている | `store.run_lock` の `Refused` | 次の読み直しへ回す | — | ほかの作業は進む |
+| `merged_into_sprint` | 取り込みの衝突 | 起点とスプリントブランチの衝突 | `git merge` | 止める（`base_conflict`） | 失敗の知らせ | マージを取り消して残さない |
+
+取り込み待ちは起動の失敗に数えず、子の事象 `base_waiting` の回数が `base_checks` に達したら子の最初の工程を失敗にする。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `upstream_designs`・`rereview`・`merged_into_sprint` | `units_sync._DOCUMENT`・`design_record._fetched`・`reset_drafts`、`units_invoke.include_sprint` | #3702 の枝を読んだ | パスの規則と戻す事象は使う。`include_sprint` は単位の作業場所向けなので使わない |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `rereview` | 2 つの先の片方だけ変われば 1 回 | さらに後ろの設計 | 排他が取れない |
+| `merged_into_sprint` | 祖先なら真 | 依存先が単位 2 つ | 起点に無いコミット |
+
+## #4050 の実装の待ち
+
+満たす決定: 決定 10、受け入れ条件 4
+
+`implement` のフェーズの工程を持つ作業を始める手前で、#4050 の判定を使う。
+
+- `decide` の `HoldImplementation` を受けて、`perform` が `lane.begin_implementation(conn, parent_id, stage, base, git, launch=None)` を呼ぶ。待ちが返り、進められる作業がほかに無いときだけ `lane.hold_phases` で `row_held` と `lane_held` を書く
+- 実装の作業を始めてよいのは、レーンの行に `row_entered`（`implement`）があるときだけである
+- `next` が `row_entered` を書くトランザクションで、親に `implementation_released` を書き、`env.works` を呼ぶ。この追加は #4050 の `Env.hold` の口の中に置く
+
+#4050 の実装が無いので、関数の追加はこの要素には持たせない。#4050 が入った時点で、`conductor_check`（置き換えられた起動の照合）を耐久ワークフローから呼ぶときの `launch` の扱いを確かめる。
+
+## 閉じる（計画のコメント）
+
+満たす決定: 決定 3・4、受け入れ条件 10
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `last_merged_pr` | `progress/records.py` | 新設 | `(hub, numbers: Sequence[int]) -> Optional[int]` | 候補の PR のうちマージの時刻が最も新しいもの（GraphQL 1 回） |
+| `publish_plan` | 同 | 新設 | `(st, parent_id, view, hub) -> tuple[list[dict], list[str]]` | 描画して、隠しマーカーつきのコメントを 1 件にして `plan_published` を残す |
+
+- `publish_plan`
+  - 事前条件: 工程「振り返り」より前の工程がすべて終了か無効（振り返りが無効ならスプリントの完了の同期）
+  - 事後条件: `plan_published` の本文のハッシュが同じなら GitHub を呼ばない
+  - 副作用: PR のコメントの投稿・更新
+
+投稿する本文の公開の確かめは、利用者の判断待ちである（末尾の「利用者の判断が残る点」）。この設計では、設計書の今の内容のまま投稿する。
+
+### 並行と排他
+
+| 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
+| --- | --- | --- | --- |
+| 工程の終了の同期と `resync` | 同じコメント | 親の作業の保存先のファイルロック（空くまで待つ） | マーカーの検索は `plan_published` が無いときだけ |
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `publish_plan` | 投稿・読み取りの失敗 | 権限・通信 | `GitHubError` | 既定値で続ける（工程は止めない） | 警告 | `ndf progress resync` が書き直す。計画は事象に残る |
+| `last_merged_pr` | マージした PR が無い | すべて未マージ | 返り | 呼び出し元へ返す（None） | 警告 | 次の同期 |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `last_merged_pr`・`publish_plan` | `records.sync_records`・`GitHubRecords`、`github.graphql-batch` の上限の設定 | `records.py` と `contracts/limits/` を読んだ | `sync_records` から呼ぶ。本文のセクションの書き換えはコメントに使えないので新設 |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `publish_plan` | コメントは 1 件 | 投稿の後の記録で落ちた打ち直し | 失敗は警告 |
+
+## 手順書と用語集
+
+満たす決定: 決定 1・2・11、受け入れ条件 1・2・5
+
+コードの関数は持たない。`execution-plan.md` を `sprint-plan.md` に改名し、表を手で書いて起動する手順を消す。触る手順書と用語集は設計書の「設計の結果」の一覧のとおりで、確かめは受け入れ条件 1 の `git grep` と `ndf check`、`ndf records glossary render --check`・`meanings` である。
+
+## 設計書との食い違い（直していない）
+
+コードを読んで分かった事実である。設計書の決定は変えていない。実装の前に、設計書の「設計の結果」の一覧を合わせるかを決める。
+
+| # | 設計書の記述 | コードの事実 | この詳細設計の扱い |
+| --- | --- | --- | --- |
+| 1 | 触るファイルの一覧 | `units_cli.py`（`units run` の本体）、`gate/entry.py`（`ndf progress` のエントリポイントと `Env`）、`plan_runs.py`（`SprintPlan`）、`contracts/templates/parts/steps.json`（push と PR のステップ）が要る。集約の関数を置く `units_gather.py` と、プレリファクタリングで分ける `units_prepare.py`・`diffs.py`・`run_step.py` も一覧に無い | 地図に「一覧に無い」を付けて載せた |
+| 2 | `works/decide.py`（新設） | 判断のモジュールの純粋さの検査は、名前が `_decide` で終わるモジュールだけに当たる | 一覧の名前のまま。`works/next_decide.py` にすれば検査が当たる |
+| 3 | 作業の保存先は `src/ndf/progress/run.py` の `work_root` | #3702 の枝では `run_view.py` の `work_root` に移っている | `run_view.work_root` を使う |
+| 4 | 子の工程「実装」は親の定義の工程を持つ | `implement` の `gathered` のステップは、開いた単位の PR があると止まる | 子の定義からこのステップを除く |
+| 5 | 外部への操作を送信の排他で包む | push と PR の作成はテンプレートの `git push`・`gh pr create` で、`core` のプランが別のプロセスで打つ | `ndf progress send` で包む |
+| 6 | 子を流すのは `next` と同じ処理（`run.Drive`） | 公開の `next` は `gate/entry.py` の `_progress` で、`Drive` の前に `take_reply` と `recheck`（回答の後に変わった対象の照合）を行う。`Drive` だけを呼ぶとこの照合を通らない | 利用者の判断が残る（下の表の 4） |
+
+## 利用者の判断が残る点
+
+cross-review が「人の承認を待つ」として残した指摘で、利用者はまだ決めていない。この詳細設計は設計書の今の内容のまま書いた。
+
+| # | 点 | 今の内容 | 変えると影響する関数 |
+| --- | --- | --- | --- |
+| 1 | 起動の確かめの照合の範囲（C2） | 宛先の親が承認不要なら、同じ課題の別のスプリントの承認を照合せずに通す | `guard`・`_guard_by_parent` |
+| 2 | `--drop` の人の確認（C3） | 設計への承認と空でない理由で、親の課題を外して繰り越す | `_parent_drops` |
+| 3 | 中止と本番操作（C3） | 送信の排他は push・PR・マージの要求だけ。`operation` の工程の中の本番データの変更は対象外 | `sending`・`ndf progress send`・`_cmd_cancel` |
+| 4 | 子の再開の承認の再検証（C2） | 内部の関数は `Drive` を呼ぶ | `drive_child` |
+| 5 | 公開の場への自動投稿（P4） | 計画の Markdown の全文を PR のコメントに投稿する | `publish_plan` |
+| 6 | 設計の承認を尋ねる時機（Value 5） | 設計の作業の分をまとめて 1 回 | `decide` の `NotifyGate` |
+| 7 | 実装の作業が 1 つのときの単位の PR（Value 2・5） | `operation` 以外は単位の PR を通す | `child_definition`・`run_stage` |
+
+## 未確認
+
+| 項目 | 内容 |
+| --- | --- |
+| 同じホストでない保存先 | 送信の排他と合図は手元のファイルである。PostgreSQL の保存先を複数のホストで共有する構成は確かめていない |
+| #4050・#3702 の実装の形 | 2026-11-28 の時点で main に無い。#3702 は課題が閉じているが、実装は枝にあり、残りの単位の PR が開いている |
+| 古い NDF が新しい事象を読む | バージョンを戻したときに、足した事象の種類を古い NDF がどう扱うかは確かめていない |
+| 上限の仮の値 | `start_attempts`・`base_checks`・`crash_attempts` は運用で直す |
