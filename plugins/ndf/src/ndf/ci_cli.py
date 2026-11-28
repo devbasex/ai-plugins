@@ -269,10 +269,10 @@ def _watch(args: argparse.Namespace) -> dict:
     if kind is None and args.head is not None:
         # 必須チェックが通ったら PR を読み直す（チェックは承認した SHA に固定して読むので、PR の HEAD が動いても通る。#3702）
         unconfirmed = _confirm_target(args, hub, watch)
-        if unconfirmed is not None:
-            return unconfirmed
-        # 経過の秒は、衝突の判定の読み直しを待った分も含める
+        # 経過の秒は、成功でも停止でも、衝突の判定の読み直しを待った分を含める
         watched = dataclasses.replace(watched, elapsed=watch.clock() - watch.started)
+        if unconfirmed is not None:
+            return {**unconfirmed, "metrics": _wait_metrics(watched)}
     return _report(args, reader.pull, hub, watched, kind)
 
 
@@ -315,9 +315,14 @@ def _confirm_target(args: argparse.Namespace, hub: GitHub, watch: Watch) -> Opti
     return result.stopped(TOOL, "infra_wait", detail, instance=pull.head_sha, items=_pr_item_list(pull.number))
 
 
+def _wait_metrics(watched: WatchResult) -> dict[str, Any]:
+    """結果 JSON の `metrics` の、待ちの計測値。"""
+    return {"rounds": watched.rounds, "elapsed": round(watched.elapsed, 1), "queued_for": round(watched.queued_for, 1)}
+
+
 def _report(args: argparse.Namespace, pull: github_mod.Pull, hub: GitHub, watched: WatchResult, kind: Optional[str]) -> dict:
     """待ちの結果と停止理由の種類（通っていれば None）から結果 JSON を組む。"""
-    metrics: dict[str, Any] = {"rounds": watched.rounds, "elapsed": round(watched.elapsed, 1), "queued_for": round(watched.queued_for, 1)}
+    metrics = _wait_metrics(watched)
     if kind == "test_failed":
         metrics.update(_failed_metrics(hub, watched.reading, Path.cwd()))
     items = _items(watched.reading, args.test)

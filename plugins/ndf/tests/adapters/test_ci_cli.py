@@ -934,7 +934,7 @@ def test_issue_3702_watch_base_checks_the_target_before_the_conflict(monkeypatch
     [
         ([("develop", "unknown"), ("develop", "unknown"), ("develop", "clean")], "60", None, 1),
         ([("develop", "unknown"), ("develop", "unknown"), ("develop", "dirty")], "60", "base_conflict", 1),
-        ([("develop", "unknown")], "0", "infra_wait", 0),
+        ([("develop", "unknown")], "15", "infra_wait", 2),
     ],
     ids=["settles-clean", "settles-dirty", "never-settles"],
 )
@@ -950,10 +950,8 @@ def test_issue_3702_watch_base_does_not_pass_while_mergeability_is_unknown(
     captured = capsys.readouterr()
     assert captured.err.count("衝突の判定を待っている") == waits
     got = last_result(captured.out)
-    if kind is None:
-        assert got["metrics"]["elapsed"] == sum(slept)
-    else:
-        assert got["cause"]["kind"] == kind
+    assert got["metrics"]["elapsed"] == sum(slept)
+    assert kind is None or got["cause"]["kind"] == kind
 
 
 def test_issue_3702_watch_base_needs_head(monkeypatch, capsys, last_result) -> None:
