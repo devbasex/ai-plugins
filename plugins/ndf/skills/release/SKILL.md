@@ -38,7 +38,7 @@ CD はブランチへのマージを起点に環境へ反映する、NDF の工�
 
 **`merge.actor: ndf` では、会話のセッションはリリースの PR をマージしない（`ndf ci merge` を打たない）。** `answer` の証跡のコメントで
 workflow の `merge` が起動し、必須のチェックを待ってから入れる。セッションが先にマージを打つと、workflow と取り合う。
-`answer` の後は、設定で決まる公開物を「[済んだことを確かめる](#済んだことを確かめる)」の表のとおりに確かめ、
+`answer` の後は、PR がマージされ、タグと GitHub Release ができたことを確かめ（`gh release view <タグ>`）、
 `ndf worktree merged <リリースの PR>` でクリーンアップする。マージの記録の名前は workflow が使う token（`NDF_RELEASE_TOKEN`）のオーナーになる。
 
 承認の対象の PR は `approval.target` が決める（`release_pr` は版上げのリリースの PR、`production_pr` は本番の PR）。マージの方式は
@@ -318,47 +318,8 @@ plugin の README はデプロイで変えない。質は実装の PR の本文�
 実装の都合でログの語は変わるため、出ると見込んだ語が出ないだけで待ちが残る。
 
 何を照会すれば済んだと言えるか（リリース完了の確認）は形で決まる。形ごとのファイル（`form-<形>.md`）の
-「リリース完了の確認」に従う。workflow でリリースする形では、次の 3 つがその照会の結果である。
-
-- マージの確認には、`ndf release-steps merge` の結果 JSON の `outputs.production_sha`（本番ブランチに入ったコミット）を使う
-- タグと GitHub Release の確認には、`ndf release-steps publish` の結果 JSON の `items[]` を使う
-- `ndf release-steps records` が読んだリリース記録
-
-公開物を CD が作る形では、CD の workflow の実行の結果がその照会の結果である。
-
-**workflow がマージした後に確かめる公開物は、ブランチ戦略の設定の `release` で決まる。** タグと GitHub Release は別々に設定するので、
-設定に無い公開物は待たない。
-
-| 設定 | 確かめるもの |
-| --- | --- |
-| どの設定でも | 対象 PR の変更が本番ブランチに入ったこと。確かめ方はマージの経路で決まる（次の 2 行） |
-| GitHub がマージした（次の行の早送り以外のすべて。ruleset のある本番ブランチでの `strict` の squash も含む） | 対象 PR がマージ済みであることと、そのマージコミットが本番ブランチにあること |
-| workflow が squash で本番ブランチを早送りした（ruleset の無い本番ブランチで `merge.method: strict`・`merge.commit: squash`） | workflow は PR をマージ済みにせず閉じるので、PR の状態では確かめられない。`merge` が返した `outputs.production_sha` のコミットのメッセージにある `NDF-Landed-PR` が対象 PR の番号と、`NDF-Approved-Head` が承認済みのコミット SHA と一致すること |
-| `release.tag` が `null` でない | 書式から決まるタグが本番ブランチのコミットにあること |
-| `release.tag` が `null` でなく、かつ `release.github_release` が `true` | そのタグの GitHub Release があること（`gh release view <タグ>`）。`release.tag` が `null` なら、`publish` はタグも GitHub Release も作らないので待たない |
-| 本番の届け先に CD の workflow がある（下の表の入力と照会の規則で決める） | CD の workflow の実行の結果（上の「CD の結果を確かめる」） |
-
-**CD を照会するかどうかと、どの実行を読むかは、`ndf progress finish` と同じ規則で決める。** 規則は
-[references/release-steps.md](references/release-steps.md) の「[CD の照会の規則](references/release-steps.md#cd-の照会の規則)」の 1 か所にある。
-リリースの工程がその規則へ渡す入力は、本番の届け先と、本番ブランチに入ったコミットの 2 つである。
-
-**本番の届け先は、具体的な `target` を取れた出所の値を使う。** 次の表を上から順に試し、出所から `target` を 1 件以上取れた行で
-止まる。出所に届け先が載っていない・`target` を読み取れない行は飛ばして次の行へ進む。
-
-| 順 | 場合 | 出所 |
-| --- | --- | --- |
-| 1 | 設定に `release.deliveries` が無い | 求めない（規則が `release.cd.workflow` を使う）。ここで止まる |
-| 2 | 版数を持たない設定（`release.version_store.kind: none`）で、承認と一緒に届け先が記録されている | 記録された届け先。記録されるのは、本番の届け先が 1 件に定まる場合だけである |
-| 3 | 対象 PR の承認された承認資料（`materials` が作る資料）がある | 資料の「届き方」に載った本番の届け先のすべて。版上げの PR で出したリリースと、版数なしで本番の届け先が複数あるリリースが当てはまる |
-| 4 | 上のどれからも `target` を取れない | 本番ブランチの設定の `release.deliveries` のうち、本番チャネルに当たる行（`channel` が `production` か、省略・`null`）の届け先のすべて。確かめていない届け先を残さないためである |
-
-**本番ブランチに入ったコミットは、マージの経路ごとに取る。**
-
-| 経路 | 出所 |
-| --- | --- |
-| `merge` がこのセッションでマージした（早送りを含む） | `merge` の結果 JSON の `outputs.production_sha` |
-| 人がマージした（`merge.actor: human`）・マージ済みの PR から再開した | 対象 PR のマージコミット（`gh pr view <PR> --json mergeCommit --jq .mergeCommit.oid`）。人がマージする設定の `merge` は、マージせずに止まるので `outputs.production_sha` を返さない |
-| `strict` の squash で早送りした後に再開し、元の結果 JSON が手元に無い | 対象 PR は閉じられただけでマージコミットを持たない。`merge` が対象 PR に残したコメント「`<SHA>` で本番ブランチへ入れた（squash）」の SHA を候補にする。そのコメントの書き手が write 以上の権限を持つこと、候補のコミットのメッセージの `NDF-Landed-PR` が対象 PR の番号と、`NDF-Approved-Head` が承認済みのコミット SHA と一致すること、候補が本番ブランチの履歴にあること（`gh api repos/{owner}/{repo}/compare/<候補>...<本番ブランチ> --jq .status` が `identical` か `ahead`）をすべて確かめてから使う。1 つでも合わなければ照会せず、CD の結果を未確定として扱う |
+「リリース完了の確認」に従う。workflow でリリースする形では、`merge` と `publish` の結果 JSON の `items[]`（マージした Pull Request・タグ・GitHub Release）と
+`ndf release-steps records` が読んだリリース記録がその照会の結果である。公開物を CD が作る形では、CD の workflow の実行の結果がその照会の結果である。
 
 **操作がその場で終わらないときは、待ち方の決まりを
 [references/completion-check.md](references/completion-check.md) から読む。** 上限を決めずに
