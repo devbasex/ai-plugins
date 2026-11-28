@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import tempfile
+import time
 import uuid
 from dataclasses import dataclass, field, replace
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -22,7 +23,7 @@ from filelock import FileLock
 from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import merge_approval
-from ndf.progress import approval_decide, command, lane, model, plan, run, stages
+from ndf.progress import approval_decide, command, lane, model, plan, run, stages, store
 from ndf.progress.run_view import APPROVAL_POSTING, MATERIAL_DIR, NO_RELEASE, NO_RELEASE_REASON
 
 # 結果 JSON の tool（サブコマンドの表がこのパッケージを指す）
@@ -503,6 +504,34 @@ def show_question(
     # 資料・そのハッシュ・提示の識別子（リリースのリクエストの ID に使う）は、同じ排他の中でまとめて受け取る
     path, sha, held = present_material(root, v, asked, private=private)
     return replace(asked, target=replace(seen, material=sha, presentation=held.presentation)), path
+
+
+@contextlib.contextmanager
+def showing(st: store.Store, v: run.View, q: Question, observe: Callable[[Question], Target]) -> Iterator[Optional[tuple[Question, Path]]]:
+    """`show_question` の結果を渡す。承認資料と提示を書く口は、すべてここを通る。
+
+    リリース承認ゲートでは、書く前から抜けるまで、開き直し・回答と共有する排他（`store.approval_lock`）を持つ。リクエストの
+    確かめと発行の間に提示が差し替わると、差し替える前の資料を指すリクエストが残るためである。対象の読み取りは排他の外で行う。
+    待ちの上限まで排他を取れなければ、何も書かずに None を渡す（呼び手は `busy_result` を返す）。"""
+    seen = observe(q)
+    with contextlib.ExitStack() as stack:
+        if q.gate == RELEASE_GATE:
+            lock = store.approval_lock_after_answer(st, v.machine_id, time.sleep)
+            try:
+                stack.enter_context(lock)
+            except model.Refused:
+                lock = None
+            if lock is None:
+                yield None
+                return
+        yield show_question(st.root, v, q, lambda _q: seen, private=st.private)
+
+
+def busy_result(machine_id: str, *retry: str) -> dict[str, Any]:
+    """`showing` が排他を取れなかったときの結果。利用者の操作は要らず、呼んだ AI が `next` の `ndf progress` を打つ。"""
+    summary = "回答か開き直しを書いているので、承認の質問はまだ作っていない。next のコマンドで作り直す"
+    again = result.command(command.TOOL, *retry)
+    return result.result(command.TOOL, result.OK, summary, metrics={"machine_id": machine_id}, next=again)
 
 
 def check_stage_pr(v: run.View, stage: stages.StageDef, gate: Optional[str], pr: Optional[int], now: Target) -> None:

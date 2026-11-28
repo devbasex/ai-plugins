@@ -338,10 +338,23 @@ def test_records_from_before_the_reopen_are_not_withdrawn_again(repo, st, env, c
     assert requests.issued(run.read(st, tid), [DEPLOY]) == []
 
 
-def test_the_presentation_is_written_under_the_lock_that_issues_the_request(repo, st, env, capsys, monkeypatch):
+def _show(st, tid, repo, env, monkeypatch, how: str) -> dict:
+    """リリース承認の待ちを、自動の流れの表示（`present`）か `ndf progress question` で出し直す。"""
+
+    def observe(_q, material=True):
+        return gate.Target()
+
+    if how == "question":
+        monkeypatch.setattr(finishing, "github_observe", lambda *a: observe)
+        return finishing.ask_question(st, tid, DEPLOY, None, repo)
+    return entry.present(st, tid, repo, run.advance(st, tid, repo, env.env), observe, env={})
+
+
+@pytest.mark.parametrize("how", ["present", "question"])
+def test_the_presentation_is_written_under_the_lock_that_issues_the_request(repo, st, env, capsys, monkeypatch, how):
     tid = _new(capsys)
     _at_release(st, tid, repo, env)
-    real = entry.show_question
+    real = asking.show_question
     held = []
 
     def show(*args, **kwargs):
@@ -350,9 +363,24 @@ def test_the_presentation_is_written_under_the_lock_that_issues_the_request(repo
         held.append(True)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(entry, "show_question", show)
-    out = run.advance(st, tid, repo, env.env)
+    monkeypatch.setattr(asking, "show_question", show)
 
-    entry.present(st, tid, repo, out, lambda _q: gate.Target(), env={})
+    _show(st, tid, repo, env, monkeypatch, how)
 
     assert held == [True]
+
+
+@pytest.mark.parametrize(("how", "again"), [("present", "next"), ("question", "question")])
+def test_a_busy_lock_writes_nothing_and_points_to_the_command_to_run_again(repo, st, env, capsys, monkeypatch, how, again):
+    tid = _new(capsys)
+    _at_release(st, tid, repo, env)
+
+    def busy(*_args):
+        raise model.Refused("回答か開き直しを書いている")
+
+    monkeypatch.setattr(store, "approval_lock_after_answer", busy)
+    monkeypatch.setattr(asking, "show_question", lambda *a, **k: pytest.fail("提示を書いた"))
+
+    out = _show(st, tid, repo, env, monkeypatch, how)
+
+    assert out["status"] == "ok" and out["next"]["argv"][1:4] == ["progress", again, tid], out

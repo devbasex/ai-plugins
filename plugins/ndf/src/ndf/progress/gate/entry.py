@@ -21,9 +21,7 @@ import logging
 import os
 import shlex
 import tempfile
-import time
 from collections.abc import Callable, Mapping
-from contextlib import nullcontext
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -62,9 +60,10 @@ from ndf.progress.gate.asking import (
     RELEASE_GATE,
     TOOL,
     Target,
+    busy_result,
     gate_result,
     question,
-    show_question,
+    showing,
     with_presented_pr,
 )
 from ndf.progress.gate import delivery_check, finishing, mvv_trail
@@ -82,8 +81,8 @@ def present(
     """`ndf progress` の結果（next・wait・work）が承認ゲート（`ndf.listen`）の待ちなら、質問・承認資料・回答ごとのルートの結果に
     差し替える。リリース承認ゲートならレーンのリリースのリクエストも出す（`request_release`）。
 
-    リリース承認ゲートでは、提示の書き換えからリクエストの発行までを、開き直し・回答と共有する排他の中で行う。同時の
-    表示が間で提示を差し替えると、差し替える前の資料を指すリクエストが開いたまま残る。対象の読み取りは排他の外で行う。"""
+    提示の書き換えとリクエストの発行は `showing` の中で行う。排他を取れなければ、質問を作らずに `ndf progress next` を
+    案内する（`busy_result`）。"""
     v = run.read(st, machine_id)
     m = run.decide(v)
     if out["status"] != result.GATE or m.action != run.Action.GATE or m.step is None or not invoke.is_listen(m.step):
@@ -93,12 +92,12 @@ def present(
     except GitError:
         repo = None
     asked = with_presented_pr(st.root, question(v, m, repo=repo))
-    seen = observe(asked)
     metrics = dict(out["metrics"]) if isinstance(out.get("metrics"), dict) else {}
     warned = list(out["warnings"]) if "warnings" in out else []
-    releasing = asked.gate == RELEASE_GATE
-    with store.approval_lock_after_answer(st, machine_id, time.sleep) if releasing else nullcontext():
-        q, path = show_question(st.root, v, asked, lambda _q: seen, private=st.private)
+    with showing(st, v, asked, observe) as shown:
+        if shown is None:
+            return command.with_warnings(busy_result(machine_id, "next", machine_id), before=warned)
+        q, path = shown
         try:
             sent = request_release(st, v, q, env if env is not None else os.environ)
         except (model.Refused, external.ExchangeError, OSError) as exc:

@@ -22,7 +22,16 @@ from ndf.core import merge_approval
 from ndf.progress import approval_decide, command, definition, delivery_decide, invoke, model, reopening, run, stages, store
 from ndf.progress.gate import delivery_check, requests
 from ndf.progress.gate.answering import github_observe, shared_hub
-from ndf.progress.gate.asking import check_stage_pr, gate_result, gate_stage, off_wait_question, pr_url, question, show_question
+from ndf.progress.gate.asking import (
+    busy_result,
+    check_stage_pr,
+    gate_result,
+    gate_stage,
+    off_wait_question,
+    pr_url,
+    question,
+    showing,
+)
 from ndf.progress.gate.rechecking import standing
 from ndf.progress.gate.targets import TargetReader
 from ndf.progress.run_view import (
@@ -319,7 +328,10 @@ def ask_question(st: store.Store, machine_id: str, stage: str, pr: Optional[int]
         q = replace(q, pr=number, pr_url=pr_url(repo, number))
     if adopted or not waits:
         check_stage_pr(v, found, step.gate, q.pr, observe(q, material=False))
-    q, path = show_question(st.root, v, q, observe, private=st.private)
+    with showing(st, v, q, observe) as shown:
+        if shown is None:
+            return busy_result(machine_id, "question", machine_id, stage, *([] if pr is None else ["--pr", str(pr)]))
+        q, path = shown
     # 結果の `tool` は打ったコマンド（回答のルートは `ndf answer` のまま）
     return gate_result(q, {"machine_id": machine_id, "stage": stage}, path, tool=command.TOOL)
 
