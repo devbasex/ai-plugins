@@ -231,8 +231,12 @@ gh run list --workflow <workflow のファイル名> --branch <本番ブラン�
 | 受ける段階 | workflow の記録と、`段階: 本番` の手の記録。`反映失敗`・`検証` は断る。バージョンの読めない `反映失敗` が選んだ記録より後にあっても断る |
 | 開き直した工程 | 直近の開き直しより後に書いたコメントの記録だけを数える。PR の本文は数えないので、記録はコメントで置き直す |
 
-CD の実行を読むのは、本番ブランチの設定が workflow を指す場合である。`release.deliveries` があれば出力の `delivery.target` と同じ行の
-`result.workflow`（行が無ければ断り、行に workflow が無ければ CD は読まない）、`deliveries` が無ければ `release.cd.workflow` を読む。
+CD の実行を読むのは、本番ブランチの設定が workflow を指す場合である。読む workflow は次のとおり決まる。
+
+- `release.deliveries` があれば、本番チャネルに当たる行のうち、出力の `delivery.target` と同じ行の `result.workflow` を読む。
+  `channel: production` の行と、`channel` を省いた行が本番チャネルに当たる。`channel: base`（検証用）の行は、届け先の名前が
+  同じでも読まない。当たる行が無ければ断り、行に workflow が無ければ CD は読まない
+- `deliveries` が無ければ `release.cd.workflow` を読む
 対象は、リリースの PR のマージコミットに対する本番ブランチの実行（`push`、無ければ `workflow_dispatch` の最新）である。
 
 | CD の実行 | `finish` の扱い |
