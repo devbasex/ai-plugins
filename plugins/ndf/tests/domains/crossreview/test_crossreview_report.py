@@ -911,3 +911,49 @@ def test_issue_3780_2_published_state_changes_with_a_carried_url_only() -> None:
     before = report_decide.published_state(PR, state, fin.CONVERGED)
     state["issue_carried_urls"] = ["https://github.com/o/r/issues/5"]
     assert report_decide.published_state(PR, state, fin.CONVERGED) != before
+
+
+def _counted(outcome: Any, severity: str = "major", **marks: Any) -> dict[str, Any]:
+    return {"outcome": outcome, "severity": severity, **marks}
+
+
+@pytest.mark.parametrize(
+    ("findings", "summary"),
+    [
+        ([], "指摘 0（直した 0・見送った 0・未解決 0）"),
+        # 直した・見送ったは重さ・残した印・人の承認の印によらず数える。知らない終わり方は総数にだけ入る
+        (
+            [
+                _counted(fin.FIXED, "minor", parked=True),
+                _counted(fin.FIXED, **{fin.REDLINE: True}),
+                _counted(fin.SKIPPED, "nit", parked=True, **{fin.REDLINE: True}),
+                _counted(None),
+            ],
+            "指摘 4（直した 2・見送った 1・未解決 0）",
+        ),
+        # 未解決は 1 件を 1 つの区分だけに数える。人の承認を待つ > 軽い > 直さずに残した の順に優先する
+        (
+            [
+                _counted(fin.UNRESOLVED),
+                _counted(fin.UNRESOLVED, "unknown"),
+                *[_counted(fin.UNRESOLVED, parked=True)] * 2,
+                _counted(fin.UNRESOLVED, "minor"),
+                _counted(fin.UNRESOLVED, "nit", parked=True),
+                _counted(fin.UNRESOLVED, "minor"),
+                _counted(fin.UNRESOLVED, **{fin.REDLINE: True}),
+                _counted(fin.UNRESOLVED, "minor", **{fin.REDLINE: True}),
+                _counted(fin.UNRESOLVED, parked=True, **{fin.REDLINE: True}),
+                _counted(fin.UNRESOLVED, "nit", parked=True, **{fin.REDLINE: True}),
+            ],
+            "指摘 11（直した 0・見送った 0・未解決 2・直さずに残した 2・軽い 3・人の承認を待つ 4）",
+        ),
+        # 0 件の区分は書かない
+        ([_counted(fin.UNRESOLVED, parked=True)], "指摘 1（直した 0・見送った 0・未解決 0・直さずに残した 1）"),
+        ([_counted(fin.UNRESOLVED, "minor")], "指摘 1（直した 0・見送った 0・未解決 0・軽い 1）"),
+        ([_counted(fin.UNRESOLVED, **{fin.REDLINE: True})], "指摘 1（直した 0・見送った 0・未解決 0・人の承認を待つ 1）"),
+    ],
+)
+def test_comment_summary_line_counts_each_finding_in_one_class(findings: list[dict[str, Any]], summary: str) -> None:
+    # 指摘でない値は数えない
+    body = report_decide.comment(7, {"rounds": [{"round": 1}, None], "findings": [*findings, "x"]}, None)
+    assert f"\n終わり方: 途中（終わり方の記録が無い）。ラウンド 1・{summary}\n" in body
