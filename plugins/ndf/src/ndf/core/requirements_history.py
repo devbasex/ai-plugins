@@ -65,7 +65,7 @@ class _History:
     ) -> None:
         self.parents = parents
         self.numbers = numbers
-        self.touches = [t for t in touches if _issues(t.path) & numbers]
+        self.touches = [t for t in touches if named_issues(t.path) & numbers]
         # パスごとの、削除したコミットと削除直前の blob の id
         self.deletions: dict[str, dict[str, str]] = {}
         # （パス・削除したコミット）ごとの削除直前のモード
@@ -117,7 +117,7 @@ class _History:
         out: dict[int, list[tuple[str, str]]] = {}
         for name, (mode, _) in self.tree(commit).items():
             path = posixpath.join(_FOLDER, name)
-            for number in _issues(path):
+            for number in named_issues(path):
                 out.setdefault(number, []).append((path, mode))
         return out
 
@@ -231,7 +231,7 @@ class _History:
         heads = self.reachable(tuple(starts.heads))
         read = heads if any(c in heads for c in commits) else self.reachable(tuple(starts.fallback))
         latest = [c for c in commits if not any(c in self.ancestors(later) for later in commits)]
-        added = [t.commit for t in self.touches if t.status == "A" and t.commit in read and t.path != path and number in _issues(t.path)]
+        added = [t.commit for t in self.touches if t.status == "A" and t.commit in read and t.path != path and number in named_issues(t.path)]
         replaced = []
         for c in latest:
             later = [a for a in added if c in self.ancestors(a)]
@@ -245,7 +245,7 @@ class _History:
 
         削除があるのに全部が旧版で、`tip` にも `number` の要求仕様書が無ければ、引き継ぎが循環しているので止まる。
         """
-        found = {p: self.on_history(p, starts.heads, starts.fallback) for p in self.deletions if number in _issues(p)}
+        found = {p: self.on_history(p, starts.heads, starts.fallback) for p in self.deletions if number in named_issues(p)}
         found = {p: commits for p, commits in found.items() if commits}
         left = {p: commits for p, commits in found.items() if not self.is_old_version(p, number, commits, starts)}
         if found and not left and starts.tip is not None and not self.successors(starts.tip, number):
@@ -288,7 +288,8 @@ def _walk(starts: Iterable[str], step: Callable[[str], Iterable[str]]) -> frozen
     return frozenset(seen)
 
 
-def _issues(path: str) -> frozenset[int]:
+def named_issues(path: str) -> frozenset[int]:
+    """要求仕様書のパスが名前に持つ番号の集合。違えば空集合。"""
     # 末尾に改行を持つ名前は `cat-file` の指定の行を崩すので読まない
     return issue_docs.requirements_issues(path) if path.endswith(".md") else frozenset()
 

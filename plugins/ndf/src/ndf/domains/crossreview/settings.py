@@ -123,7 +123,7 @@ def proposed_differs(g: git.Git, head: str, raw: Optional[bytes]) -> bool:
     隠す。PR 3944 の r5-4）のツリーの `.ndf/review.json` が実行者の設定（`raw`）と違うか。作業場所のファイルを
     開かずにツリーの種別と blob の ID で比べる（シンボリックリンクをたどらず、中身を設定として解釈しない。PR 3944 の r4-2）。"""
     rel = settings_path(Path(), "review").as_posix()
-    entry = g.run("ls-tree", "--full-tree", "-z", head, "--", rel).rstrip("\0")
+    entry = g.run("ls-tree", git.FULL_TREE, "-z", head, "--", rel).rstrip("\0")
     if not entry:
         return raw is not None
     mode, kind, oid = entry.split("\t", 1)[0].split()

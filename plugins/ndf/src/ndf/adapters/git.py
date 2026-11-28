@@ -70,6 +70,8 @@ NO_LAZY_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 # （diff・log・rev-parse）と、`--` を受けないもの（merge）は `END_OF_OPTIONS`（git 2.24 以降）を ref の
 # 前に置き、checkout は SHA へ解決してから渡し、`--` の後を ref として読むもの（merge-base・show-ref・remote・fetch）は `--` の後に置く。`-` で始まる値は option にならず、ref として読めずに失敗する
 END_OF_OPTIONS = "--end-of-options"
+# `ls-tree` を作業場所の位置に依らず根からのパスで読む指定
+FULL_TREE = "--full-tree"
 # 差分の形を利用者とプロジェクトの Git の設定によらず同じにする `git diff` の引数（色・外部 diff・本文の変換を止め、前後の接頭辞を
 # 固定する）。MVV 判定の手元の差分・cross-review の差分・設計の検査が同じ値を使う（#2912）
 FIXED_DIFF = ("--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/")
@@ -414,6 +416,20 @@ class Git:
     def blobs(self, *names: str) -> list[Optional[bytes]]:
         """blob の元のバイト列を、何件でも git を 1 回だけ起動して `names` の順に返す。無い・blob でないものは None。"""
         return [got[1] if got is not None and got[0] == "blob" else None for got in self.objects(*names)]
+
+    def tree_entries(self, commit: str, prefix: str) -> list[tuple[str, str, str, str]]:
+        """`commit` のツリーの `prefix` の下のすべてのファイルの（モード・種類・id・パス）。git の起動は 1 回。
+
+        パスはリポジトリの根からで、作業場所がサブディレクトリでも変わらない。`prefix` が無ければ空の並び。
+        """
+        raw = self.run_bytes("ls-tree", "-r", "-z", FULL_TREE, END_OF_OPTIONS, commit, "--", prefix)
+        out = []
+        for record in raw.decode("utf-8", "surrogateescape").split("\0"):
+            if record:
+                head, _, path = record.partition("\t")
+                mode, kind, object_id = head.split(" ")
+                out.append((mode, kind, object_id, path))
+        return out
 
     def history_start(self) -> tuple[bool, Path, str]:
         """（履歴が浅いか・オブジェクトの保存先・HEAD の完全な SHA）を git 1 回で返す。"""

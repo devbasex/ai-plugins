@@ -46,6 +46,16 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "worktree",
+              "history",
+              "tree",
+              "release"
+            ],
+            "description": "要求仕様書の読み先（作業場所・このブランチで削除した内容・コミットのツリー・リリースしたバージョン）"
+          },
           "context": {
             "type": "string",
             "description": "用語の文脈（glossary）"

@@ -784,3 +784,34 @@ def test_read_file_owned_refuses_a_file_with_an_extended_acl_on_macos(tmp_path, 
         with pytest.raises(worker_paths.EntryUnsafe, match="foreign"):
             worker_paths.read_file(wd, "v", owned=True)
         assert worker_paths.read_file(wd, "v") == "値"
+
+
+def test_read_bytes_returns_the_raw_content_or_none(workdir):
+    d, _ = workdir
+    (d / "a").write_bytes(b"\xff\r\n")
+    with worker_paths.open_workdir(d) as wd:
+        assert worker_paths.read_bytes(wd, "a") == b"\xff\r\n"
+        assert worker_paths.read_bytes(wd, "none") is None
+
+
+def test_read_bytes_rejects_a_link(workdir):
+    d, outside = workdir
+    (d / "a").symlink_to(outside)
+    with worker_paths.open_workdir(d) as wd, pytest.raises(worker_paths.EntryUnsafe):
+        worker_paths.read_bytes(wd, "a")
+
+
+@pytest.mark.skipif(not hasattr(os, "getxattr"), reason="Linux の POSIX ACL")
+def test_has_acl_reads_the_opened_file_and_assumes_one_when_unknown(workdir, monkeypatch):
+    _, outside = workdir
+    fd = os.open(outside, os.O_RDONLY)
+    try:
+        assert worker_paths.has_acl(fd) is False
+
+        def refused(*args, **kwargs):
+            raise OSError(errno.EACCES, "denied")
+
+        monkeypatch.setattr(os, "getxattr", refused)
+        assert worker_paths.has_acl(fd) is True
+    finally:
+        os.close(fd)

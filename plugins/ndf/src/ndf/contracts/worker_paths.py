@@ -64,6 +64,7 @@ __all__ = [
     "dir_id",
     "entry_state",
     "held_dir",
+    "has_acl",
     "held_dir_id",
     "held_target",
     "names_a_directory",
@@ -73,6 +74,7 @@ __all__ = [
     "open_subdir",
     "open_workdir",
     "prepare_paths",
+    "read_bytes",
     "read_file",
     "remove_file",
     "report_name",
@@ -306,7 +308,18 @@ def _open_file(wd: WorkDir, name: str) -> Optional[int]:
 
 
 def read_file(wd: WorkDir, name: str, *, owned: bool = False) -> Optional[str]:
-    """名前のファイルを UTF-8 で読む。無ければ None。
+    """名前のファイルを UTF-8 で読む。無ければ None。検査は `read_bytes` と同じ。"""
+    data = read_bytes(wd, name, owned=owned)
+    if data is None:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise EntryUnreadable(name, str(e)) from None
+
+
+def read_bytes(wd: WorkDir, name: str, *, owned: bool = False) -> Optional[bytes]:
+    """名前のファイルを元のバイト列で読む。無ければ None。
 
     開いた記述子を確かめ、同じ記述子から読むので、確かめの後に名前を差し替えられても読むのは確かめた inode である。
     `owned` なら、呼んだ利用者が持ち、グループとほかの利用者が書き込めないファイルだけを読み、ほかは `EntryUnsafe`
@@ -324,15 +337,11 @@ def read_file(wd: WorkDir, name: str, *, owned: bool = False) -> Optional[str]:
         if owned and (st.st_uid != os.geteuid() or _others_may_write(fd, st)):
             raise EntryUnsafe(name, "foreign")
         with os.fdopen(fd, "rb", closefd=False) as f:
-            data = f.read()
+            return f.read()
     except OSError as e:
         raise EntryUnreadable(name, e.strerror or str(e)) from None
     finally:
         os.close(fd)
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError as e:
-        raise EntryUnreadable(name, str(e)) from None
 
 
 def open_lock(wd: WorkDir, name: str) -> int:
@@ -582,6 +591,13 @@ def _refuse_acl(wd: WorkDir, name: str, existing: os.stat_result) -> None:
             raise EntryUnsafe(name, "acl")
     finally:
         os.close(fd)
+
+
+def has_acl(fd: int) -> bool:
+    """開いた記述子 `fd` に拡張 ACL の項目があるか。確かめられなければ（手段の無い OS を含む）真。"""
+    if hasattr(os, "getxattr"):
+        return _has_acl(fd)
+    return sys.platform != "darwin" or _has_acl_darwin(fd)
 
 
 def _has_acl(fd: int) -> bool:

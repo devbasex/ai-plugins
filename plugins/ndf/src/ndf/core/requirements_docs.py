@@ -1,0 +1,183 @@
+"""Issue の番号から要求仕様書を探して返す（#4735 の決定 2。詳細設計の「要求仕様書の読み出し」）。
+
+読み先は、作業場所の `issues/` → このブランチで削除したファイルの最後の内容 → 起点コミットのツリーの順で、番号ごとに最初に見つかった
+読み先で止める。読み先ごとの読み出しは残った番号をまとめて 1 回で行うので、git の起動は番号の数に比例しない。
+同じ読み先に同じ番号の要求仕様書が 2 本あれば、どちらも選ばずに止まる。
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import posixpath
+from collections.abc import Iterator, Mapping, Sequence
+from pathlib import Path
+from typing import Any, NamedTuple, Optional
+
+from ndf import contracts
+from ndf.adapters.git import REGULAR_MODES, Git, GitError
+from ndf.contracts import worker_paths
+from ndf.core import issue_docs, requirements_history
+from ndf.core.requirements_decide import Doc, Lookup, RequirementsError, parse_doc
+
+# 結果 JSON の `source` の値。並びはスキーマの列挙のとおりで、最後の `release` はリリースしたバージョンの読み出しが使う
+SOURCES: tuple[str, ...] = tuple(
+    contracts.load_json("schemas/io/records.result.schema.json")["properties"]["items"]["items"]["properties"]["source"]["enum"]
+)
+_WORKTREE, _HISTORY, _TREE = SOURCES[:3]
+# 要求仕様書を置くディレクトリ
+_FOLDER = posixpath.dirname(issue_docs.requirements_path([1]))
+
+
+class Place(NamedTuple):
+    """要求仕様書を読む場所。`lookup` と `find` がキーワードで受ける。"""
+
+    root: Path
+    git: Git
+    repo: str
+    base: str
+    remote: str
+
+
+def base_commit(git: Git, remote: str, base: str) -> str:
+    """起点（`<remote>/<base>` のリモート追跡ブランチ）を 1 回だけコミットに解決する。無ければ止まる。"""
+    name = f"{remote}/{base}"
+    with _git_stops():
+        commit = git.commit_or_none(f"refs/remotes/{name}")
+    if commit is None:
+        raise RequirementsError("precondition", f"起点のリモート追跡ブランチ {name} が無い。`git fetch {remote}` の後で打ち直す")
+    return commit
+
+
+def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]:
+    """作業場所の `issues/` から、番号を名前に含む要求仕様書をパスごとのバイト列で返す（追跡していないファイルを含む）。
+
+    ほかの利用者が用意・差し替え・書き換えできる名前は、内容を読まずに `RequirementsError("precondition")` で止まる。
+    """
+    folder = Path(root).resolve() / _FOLDER
+    try:
+        with worker_paths.open_workdir(folder) as wd:
+            names = _names(wd, numbers)
+            if not names:
+                return {}
+            worker_paths.check_unshared(wd)
+            worker_paths.check_owned(wd, names)
+            found = {posixpath.join(_FOLDER, name): _read(wd, name) for name in names}
+    except FileNotFoundError:
+        return {}
+    except worker_paths.EntryUnsafe as exc:
+        raise _unsafe(str(folder), f"{exc.name}（{exc.kind}）") from None
+    except (worker_paths.EntryError, OSError) as exc:
+        raise _unsafe(str(folder), str(exc)) from None
+    return {path: raw for path, raw in found.items() if raw is not None}
+
+
+def _names(wd: worker_paths.WorkDir, numbers: frozenset[int]) -> list[str]:
+    # `wd.fd` は検索権限だけの記述子なので、同じディレクトリを読み取りで開き直して一覧を取る
+    fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=wd.fd)
+    try:
+        names = os.listdir(fd)
+    finally:
+        os.close(fd)
+    return sorted(name for name in names if requirements_history.named_issues(posixpath.join(_FOLDER, name)) & numbers)
+
+
+def _read(wd: worker_paths.WorkDir, name: str) -> Optional[bytes]:
+    """拡張 ACL の項目が無いと確かめてから読む。`check_owned` の後でリンクに差し替えられていれば開けずに止まる。"""
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=wd.fd)
+    try:
+        if worker_paths.has_acl(fd):
+            raise worker_paths.EntryUnsafe(name, "acl")
+    finally:
+        os.close(fd)
+    return worker_paths.read_bytes(wd, name)
+
+
+def _unsafe(folder: str, reason: str) -> RequirementsError:
+    return RequirementsError("precondition", f"{folder} の要求仕様書を安全に読めない: {reason}。権限を直して打ち直す")
+
+
+def tree_candidates(git: Git, commit: str, numbers: frozenset[int]) -> dict[str, bytes]:
+    """`commit` のツリーから、番号を名前に含む要求仕様書をパスごとのバイト列で返す。通常ファイルでなければ止まる。"""
+    with _git_stops():
+        entries = [e for e in git.tree_entries(commit, f"{_FOLDER}/") if requirements_history.named_issues(e[3]) & numbers]
+        for mode, _, _, path in entries:
+            if mode not in REGULAR_MODES:
+                raise RequirementsError("precondition", f"通常ファイルでない要求仕様書は読まない: {path}（コミット {commit}）")
+        blobs = git.blobs(*(object_id for _, _, object_id, _ in entries)) if entries else []
+    out: dict[str, bytes] = {}
+    for (_, _, _, path), raw in zip(entries, blobs):
+        if raw is None:
+            raise RequirementsError("precondition", f"{path}（コミット {commit}）の内容が手元に無い。`git fetch` の後で打ち直す")
+        out[path] = raw
+    return out
+
+
+def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -> Lookup:
+    """読み先を順にたどって番号ごとの要求仕様書を返す。見つからない番号は `missing` に入れる。
+
+    `place` は `Place` の項目（`root`・`git`・`repo`・`base`・`remote`）。`ref` を渡すと、そのコミットのツリーだけを読む
+    （作業場所と履歴と起点は読まない）。同じ要求仕様書を指す番号は同じ `Doc` を指す。読めないときは `RequirementsError`。
+    """
+    root, git, repo, base, remote = Place(**place)
+    left = set(numbers)
+    found: dict[int, Doc] = {}
+
+    def take(candidates: Mapping[str, bytes], source: str, commit: Optional[str]) -> None:
+        docs: dict[str, Doc] = {}
+        for number in sorted(left):
+            paths = sorted(path for path in candidates if number in requirements_history.named_issues(path))
+            if len(paths) > 1:
+                raise RequirementsError("precondition", f"#{number} の要求仕様書が 2 本ある: {'、'.join(paths)}。片方を消して打ち直す")
+            if not paths:
+                continue
+            path = paths[0]
+            if path not in docs:
+                docs[path] = parse_doc(path, candidates[path], source=source, commit=commit, repo=repo)
+            found[number] = docs[path]
+            left.remove(number)
+
+    if ref is not None:
+        with _git_stops():
+            at = git.commit_or_none(ref)
+        if at is None:
+            raise RequirementsError("precondition", f"{ref} をコミットへ解決できない。`git fetch` の後で打ち直す")
+        take(tree_candidates(git, at, frozenset(left)), _TREE, at)
+    else:
+        take(worktree_candidates(root, frozenset(left)), _WORKTREE, None)
+        if left:
+            start = base_commit(git, remote, base)
+            gone = _deleted_docs(requirements_history.branch_deleted(git, start, frozenset(left)), repo)
+            found.update(gone)
+            left.difference_update(gone)
+            if left:
+                take(tree_candidates(git, start, frozenset(left)), _TREE, start)
+    return Lookup(found, tuple(sorted(left)))
+
+
+def _deleted_docs(deleted: Mapping[int, requirements_history.Deleted], repo: str) -> dict[int, Doc]:
+    """削除した要求仕様書は、番号ごとに選んだパスと内容のあるコミットをそのまま使う（ほかの番号の候補と混ぜない）。"""
+    docs = {
+        (gone.path, gone.commit): parse_doc(gone.path, gone.raw, source=_HISTORY, commit=gone.commit, repo=repo)
+        for gone in set(deleted.values())
+    }
+    return {number: docs[gone.path, gone.commit] for number, gone in deleted.items()}
+
+
+def find(numbers: Sequence[int], **kw: Any) -> list[Doc]:
+    """`lookup` の結果を要求仕様書の重なりなしの並び（番号の指定の順）で返す。見つからない番号があれば止まる。"""
+    got = lookup(numbers, **kw)
+    if got.missing:
+        reason = "要求仕様書が無い"
+        gaps = [{"kind": "requirements", "name": f"#{n}", "reason": reason} for n in got.missing]
+        listed = "・".join(f"#{n}" for n in got.missing)
+        raise RequirementsError("incomplete", f"{reason}（{listed}）。要求仕様書を書いて打ち直す", gaps)
+    return list({got.docs[n].path: got.docs[n] for n in numbers}.values())
+
+
+@contextlib.contextmanager
+def _git_stops() -> Iterator[None]:
+    try:
+        yield
+    except GitError as exc:
+        raise RequirementsError("precondition", f"{exc}。`git fetch` で取得してから打ち直す") from None
