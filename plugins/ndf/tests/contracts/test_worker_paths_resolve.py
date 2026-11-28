@@ -737,24 +737,17 @@ def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_pa
         ("passwd: files\r\ngroup: files\r\n", True),
         # PR 4781 の r4-3（cross-review の差分）: glibc が名前の照合で無視する行は、途中の `#` があっても判定に使わない
         ("passwd: files\ngroup: files\nsudoers: files # 既定\n", True),
-        # PR 4781 の r5-2（cross-review の差分）: glibc が名前を認識する行は、構文が不正だと設定の全体を読み込まない
+        # PR 4781 の r8-1（cross-review の差分）: ほかの行の構文が誤っていて glibc が設定を読めなくても、アカウントと
+        # グループの照会は参照元を呼ばず、補助グループの照会は files だけを引くので、所属の参照先は増えない
         ("passwd: files\ngroup: files\nhosts: files [NOTFOUND=return] dns\n", True),
-        ("passwd: files\ngroup: files\nhosts: files [NOTFOUND=return dns\n", False),
-        # PR 4781 の r6-1（cross-review の差分）: *_compat の行も glibc が名前を認識する
-        ("passwd: files\ngroup: files\npasswd_compat: files [NOTFOUND=return\n", False),
-        ("passwd: files\ngroup: files\nshadow_compat: files [NOTFOUND=return]\n", True),
-        # PR 4781 の r6-2（cross-review の差分）: `!` と状態の間の空白、動作と次の条件がつながった並びは glibc が読めない
-        ("passwd: files\ngroup: files\nhosts: files [! NOTFOUND=return] dns\n", False),
-        ("passwd: files\ngroup: files\nhosts: files [NOTFOUND=return!SUCCESS=return] dns\n", False),
-        # PR 4781 の r6-3（cross-review の差分）: ほかの行の `#` と後ろの語は参照元の名前として読み、空の並びも受け付ける
-        ("passwd: files\ngroup: files\nhosts: files dns # 既定\n", True),
+        ("passwd: files\ngroup: files\nhosts: files [NOTFOUND=return dns\n", True),
+        ("passwd: files\ngroup: files\npasswd_compat: files [NOTFOUND=return\n", True),
+        ("passwd: files\ngroup: files\nhosts: files [!unavail=return] dns\n", True),
+        ("passwd: files\ngroup: files\nhosts: files dns # [既定]\n", True),
+        ("passwd: files\ngroup: files\nhosts: files dns", True),
+        ("passwd: files\ngroup: files\ninitgroups: files [success=continue]\n", False),
+        ("passwd: files\ngroup: files\ninitgroups: files sss", False),
         ("passwd: files\ngroup: files\nhosts:\n", True),
-        # PR 4781 の r7-2（cross-review の差分）: 小文字の i はトルコ語などのロケールで glibc が I と一致させない
-        ("passwd: files\ngroup: files\nhosts: files [success=continue] dns\n", False),
-        ("passwd: files\ngroup: files\nhosts: files [notfound=return] dns\n", True),
-        ("passwd: files\ngroup: files\nhosts: files [UNAVAIL=CONTINUE] dns\n", True),
-        # PR 4781 の r7-3（cross-review の差分）: 行の途中の `#` の後ろの角括弧も、glibc は条件として解析する
-        ("passwd: files\ngroup: files\nhosts: files dns # [既定]\n", False),
     ],
 )
 def test_accounts_listed_only_for_sources_that_list_every_account(tmp_path, monkeypatch, text, listed):

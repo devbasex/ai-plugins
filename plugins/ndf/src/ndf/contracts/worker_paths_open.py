@@ -444,30 +444,6 @@ _NSSWITCH = Path("/etc/nsswitch.conf")
 # 補助グループの所属（`initgroups`）は、行が無ければ `group` の参照元を使う
 _ACCOUNT_DATABASES = ("passwd", "group")
 _NSS_DATABASES = (*_ACCOUNT_DATABASES, "initgroups")
-# glibc 2.39 が名前を認識するデータベース（nss/databases.def）。名前を認識する行の参照元の並びに構文の誤りがあると、
-# glibc は設定の全体を読み込まない。`sudoers` など名前を認識しない行は、中身を問わず読み飛ばす
-_GLIBC_DATABASES = frozenset(
-    (
-        *_NSS_DATABASES,
-        "aliases",
-        "ethers",
-        "group_compat",
-        "gshadow",
-        "hosts",
-        "netgroup",
-        "networks",
-        "passwd_compat",
-        "protocols",
-        "publickey",
-        "rpc",
-        "services",
-        "shadow",
-        "shadow_compat",
-    )
-)
-# 参照元の条件 `[状態=動作]` に書ける状態と動作（nss_action_parse.c。glibc はロケールに従って大文字と小文字を区別しない）
-_NSS_STATUSES = frozenset(("SUCCESS", "NOTFOUND", "UNAVAIL", "TRYAGAIN"))
-_NSS_ACTIONS = frozenset(("RETURN", "CONTINUE", "MERGE"))
 
 
 def _accounts_listed() -> bool:
@@ -480,12 +456,14 @@ def _accounts_listed() -> bool:
     列挙を途中で打ち切ることがあるので、どの条件も認めない。同じ名前の行が複数あればすべてを確かめる（glibc が
     どれを使っても共有のグループとみなす側へ倒す）。
     行は glibc 2.39 の読み方（nss_database.c の nss_database_reload_1 と process_line）をそのまま移して読む。改行を
-    変換せずに読み、改行（`\n`）だけで区切る。データベースの名前は空白か `:` までで、名前を認識しない行（`#` で
-    始まるコメントの行、`sudoers`、大文字を含む `Passwd` など）は読み飛ばす。名前を認識する行は、`hosts` なども
-    含めて参照元の並びを glibc と同じ規則で解析し（`_nss_sources`）、構文が誤っていれば glibc が設定の全体を読み
-    込まないので偽にする。改行で終わらない最後の行（glibc は読まない）も、空白だけか `#` で始まる行でなければ偽にする。
-    設定ファイルが無い・読めない・`passwd` か `group` の行が無いときと macOS（Directory Services から引く）は偽にする。
-    glibc の既定の参照元はビルドによって違い（`compat` もある）、設定が無いと実際の参照元を確かめられないためである。
+    変換せずに読み、改行（`\n`）だけで区切る。データベースの名前は空白か `:` までで、完全一致で照合する。この 3 つの
+    名前でない行（`hosts`、`sudoers`、`#` で始まるコメントの行、大文字を含む `Passwd` など）は中身を見ない。`hosts`
+    などの構文が誤っていると glibc は設定の全体を読み込まないが、そのときアカウントとグループの照会は参照元を呼ばず、
+    補助グループの照会は `files` だけを引く（XXX-lookup.c・initgroups.c）ので、所属の参照先は `files` から増えない。
+    改行で終わらない最後の行（glibc は読まない）が 3 つの名前の行なら、書いた人の意図と glibc の読む設定が食い違う
+    ので偽にする。設定ファイルが無い・読めない・`passwd` か `group` の行が無いときと macOS（Directory Services から
+    引く）は偽にする。glibc の既定の参照元はビルドによって違い（`compat` もある）、設定が無いと実際の参照元を確かめ
+    られないためである。
     """
     if sys.platform == "darwin":
         return False
@@ -495,91 +473,36 @@ def _accounts_listed() -> bool:
     except OSError:  # noqa: NDF401 ファイル: 参照元が分からなければ一覧を全件とみなさない（共有のグループとみなす側へ倒す）
         return False
     *complete, last = text.split("\n")
-    stripped_last = last.strip(_C_SPACE)
-    if stripped_last and not stripped_last.startswith("#"):
+    if _nss_line(last) is not None:
         return False
-    lines: dict[str, list[list[tuple[str, bool]]]] = {}
+    lines: dict[str, list[Optional[list[str]]]] = {}
     for line in complete:
-        # glibc は改行を含めた 1 行を C の文字列として読むので、NUL より後ろは見ない
-        rest = (line + "\n").split("\0", 1)[0].lstrip(_C_SPACE)
-        end = 0
-        while end < len(rest) and rest[end] not in _C_SPACE and rest[end] != ":":
-            end += 1
-        name = rest[:end]
-        if end == len(rest) or name not in _GLIBC_DATABASES:
-            continue
-        sources = _nss_sources(rest[end:].lstrip(_C_SPACE + ":"))
-        if sources is None:
-            return False
-        if name in _NSS_DATABASES:
-            lines.setdefault(name, []).append(sources)
+        found = _nss_line(line + "\n")
+        if found is not None:
+            lines.setdefault(found[0], []).append(found[1])
     if not all(db in lines for db in _ACCOUNT_DATABASES):
         return False
-    return all(
-        bool(sources) and all(source == (_LISTED_SOURCE, False) for source in sources)
-        for db in _NSS_DATABASES
-        for sources in lines.get(db, ())
-    )
+    return all(bool(sources) and all(source == _LISTED_SOURCE for source in sources) for found in lines.values() for sources in found)
 
 
-def _nss_sources(spec: str) -> Optional[list[tuple[str, bool]]]:
-    """nsswitch の 1 行の参照元の並びを glibc 2.39 の nss_action_parse と同じ規則で読み、（名前, 条件の有無）を返す。
+def _nss_line(line: str) -> Optional[tuple[str, Optional[list[str]]]]:
+    """nsswitch の 1 行が `passwd`・`group`・`initgroups` の行なら（名前, 参照元の名前の並び）を返す。ほかの行は None。
 
-    glibc が構文の誤りとして設定の全体を捨てる並びなら None。参照元の名前は空白か `[` までで（`#` も名前の一部）、
-    その後に `[状態=動作 ...]` の条件を置ける（`!` は状態の名前の直前にだけ書ける）。状態と動作の名前は、空白・`=`・`]`
-    までを 1 語として、ASCII の大文字と小文字を区別せずに照合する（小文字の `i` を含む語は誤りとみなす。`_nss_word`）。参照元の名前を読む位置に `[` があれば、glibc は
-    そこで読むのをやめて残りを捨てる。空の並びも glibc は受け付ける。左から 1 回だけ走査するので、長さに比例して終わる。
+    参照元の並びは glibc の nss_action_parse と同じく空白で区切る。角括弧（条件）を含む並びは、条件を認めないので並びを
+    None にする。glibc は改行を含めた 1 行を C の文字列として読むので、NUL より後ろは見ない。
     """
-    sources: list[tuple[str, bool]] = []
-    at = 0
-    while True:
-        at = _skip_space(spec, at)
-        start = at
-        while at < len(spec) and spec[at] not in _C_SPACE and spec[at] != "[":
-            at += 1
-        if at == start:
-            return sources
-        name = spec[start:at]
-        at = _skip_space(spec, at)
-        if at == len(spec) or spec[at] != "[":
-            sources.append((name, False))
-            continue
-        at = _skip_space(spec, at + 1)
-        while True:
-            if at < len(spec) and spec[at] == "!":
-                at += 1
-            at, status = _nss_word(spec, at)
-            at = _skip_space(spec, at)
-            if status not in _NSS_STATUSES or at == len(spec) or spec[at] != "=":
-                return None
-            at, action = _nss_word(spec, _skip_space(spec, at + 1))
-            if action not in _NSS_ACTIONS:
-                return None
-            at = _skip_space(spec, at)
-            if at < len(spec) and spec[at] == "]":
-                break
-        sources.append((name, True))
-        at += 1
-
-
-def _skip_space(spec: str, at: int) -> int:
-    while at < len(spec) and spec[at] in _C_SPACE:
-        at += 1
-    return at
-
-
-def _nss_word(spec: str, at: int) -> tuple[int, str]:
-    """`spec` の `at` から、空白・`=`・`]` の手前までの語を読み、（次の位置, ASCII の大文字にした語）を返す。
-
-    glibc 2.39 は大文字の綴り（`CONTINUE` など）と、それを使うプログラムのロケールで大文字と小文字を区別せずに比べる
-    （`__strncasecmp`）。トルコ語などのロケールでは小文字の `i` が `I` と一致しないので、小文字の `i` を含む語は glibc が
-    受け付けると確かめられない。そのような語は空文字列を返し、構文の誤りと同じく共有のグループとみなす側へ倒す。
-    """
-    start = at
-    while at < len(spec) and spec[at] not in _C_SPACE and spec[at] not in "=]":
-        at += 1
-    word = spec[start:at]
-    return at, word.upper() if word.isascii() and "i" not in word else ""
+    rest = line.split("\0", 1)[0].lstrip(_C_SPACE)
+    end = 0
+    while end < len(rest) and rest[end] not in _C_SPACE and rest[end] != ":":
+        end += 1
+    name = rest[:end]
+    if end == len(rest) or name not in _NSS_DATABASES:
+        return None
+    spec = rest[end:].lstrip(_C_SPACE + ":")
+    if "[" in spec:
+        return name, None
+    # 引数なしの str.split() は Unicode の空白でも区切るので、C ロケールの空白を 1 文字にそろえてから区切る
+    return name, [source for source in spec.translate({ord(c): " " for c in _C_SPACE}).split(" ") if source]
 
 
 # Linux の POSIX ACL の拡張属性（`system.posix_acl_access`）の項目の種類と、書き込みの権限（<linux/posix_acl.h>）
