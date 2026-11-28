@@ -39,7 +39,7 @@
 | `contracts/workflow/sprint-plan.schema.json`（新設）・`parallel-plan.schema.json` | 2 つの計画の形 |
 | `contracts/workflow/progress.json`・`progress.schema.json`・`ndf.schema.json`・`context.schema.json`・`stages/*.json` | 事象の種類、`work_kind`、出力のキー |
 | `contracts/limits/sprint-run.works.json`・`sprint-run.poll.json`（新設） | 上限と読み直しの間隔 |
-| `contracts/templates/parts/steps.json` | push と PR の作成を送信の包みに通す |
+| `contracts/templates/parts/steps.json`・`core/route` の展開 | push・PR の作成・マージの部品に操作の種類の欄 `send` を足し、作業の子のプランを組むときだけ送信の包みを付ける |
 | `contracts/schemas/io/{progress,lanes}.{args,result}.schema.json`・`docs/contracts/commands.md` | コマンドの規約（生成するものは生成し直す） |
 | `src/ndf/progress/plan_doc.py`（新設） | 検査と描画 |
 | `src/ndf/progress/works/{__init__,decide,run,cli}.py`（新設） | 判定・耐久ワークフロー・サブコマンド |
@@ -146,7 +146,7 @@
 
 ### Task 13: 中止と送信の排他
 
-- **対象ファイル:** `works/{__init__,cli}.py`、`command.py`、`parts/steps.json`、`merge` を打つテンプレート、`units_invoke.py`・`units_sync.py` の送信箇所
+- **対象ファイル:** `works/{__init__,cli}.py`、`command.py`、`parts/steps.json`、`core/route` の展開、`merge` を打つテンプレート、`units_invoke.py`・`units_sync.py` の送信箇所
 - **変更内容:** `sending`・`op_start`・`settle_ops`・`ndf progress send`・`cancel_requested`
 - **満たす受け入れ条件:** 7
 - **進め方:** 送信を偽物にし、受理の後に送らないテストから
