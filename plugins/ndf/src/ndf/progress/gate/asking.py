@@ -23,7 +23,7 @@ from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import merge_approval
 from ndf.progress import approval_decide, command, lane, model, plan, run, stages
-from ndf.progress.run_view import APPROVAL_POSTING, MATERIAL_DIR
+from ndf.progress.run_view import APPROVAL_POSTING, MATERIAL_DIR, NO_RELEASE, NO_RELEASE_REASON
 
 # 結果 JSON の tool（サブコマンドの表がこのパッケージを指す）
 TOOL = cli.tool_of(__package__)
@@ -55,6 +55,7 @@ class Target:
     反映され得るか（判定の部品の `reaches_production`）。マージの承認の証跡はこの組に結び付ける（#4409 の決定 7）。
     `presentation` は資料を書いた（出し直した）ときに発行した提示の識別子（`write_material`）。分からなければ None。
     `body`・`title` は PR の本文と題の sha256（承認の質問の文は題から作る。#4446）。分からなければ None。
+    `after_release` は提示した資料が追認を示すか（リリース承認ゲートの提示だけが持つ。#4520）。提示の識別子と同じ記録に置く。
     `merged` は今の対象を読んだときだけ入る。
     """
 
@@ -67,6 +68,8 @@ class Target:
     presentation: Optional[str] = None
     body: Optional[str] = None
     title: Optional[str] = None
+    # 提示の用途。対象の中身ではないので比較に使わない
+    after_release: Optional[bool] = field(default=None, compare=False)
     # 今読んだ PR がマージ済みか。見た対象の中身ではないので、記録にも比較にも使わない
     merged: bool = field(default=False, compare=False)
     # 今読んだ PR の head のブランチと、それがフォークにあるか（記録にも比較にも使わない）
@@ -87,6 +90,7 @@ class Target:
         """見た対象を記録する形（事象の payload の `seen` と、リクエストの隣の `.seen.json`）。承認の対象の値は分かるときだけ置く。"""
         extra = {"repo": self.repo, "pr": self.pr, "base": self.base, "production": self.production, "presentation": self.presentation}
         seen = {"head": self.head, "material_sha256": self.material, "body_sha256": self.body, "title_sha256": self.title}
+        extra["after_release"] = self.after_release
         return {**seen, **{k: v for k, v in extra.items() if v is not None}}
 
     @classmethod
@@ -106,6 +110,7 @@ class Target:
             raw.get("presentation") if isinstance(raw.get("presentation"), str) and raw.get("presentation") else None,
             raw.get("body_sha256"),
             raw.get("title_sha256"),
+            after_release=raw.get("after_release") if isinstance(raw.get("after_release"), bool) else None,
         )
 
     def presented(self, now: "Target") -> "Target":
@@ -126,6 +131,8 @@ class Question:
     pr: Optional[int] = None
     pr_url: Optional[str] = None
     target: Target = field(default_factory=Target)
+    # 待っていないデプロイの工程の質問で、リリースの実行の証拠があった（回答は追認になる。#4520）
+    after_release: bool = False
 
     @property
     def label(self) -> str:
@@ -410,6 +417,22 @@ def mvv_lines(out: Optional[Mapping[str, Any]], gate: str, pr: Optional[int], he
     return [*lines, *_holds_lines(out, gate, private), *_where_lines(out, private)]
 
 
+def _release_wait(v: run.View, q: Question) -> Optional[Mapping[str, Any]]:
+    """リリース承認ゲートの質問の、手で終えた回答待ちの記録。無ければ None。"""
+    return run.step_progress(v, q.stage).held_finish if q.gate == RELEASE_GATE else None
+
+
+def _shows_after_release(v: run.View, q: Question) -> bool:
+    """質問 `q` の承認資料が追認を示すか。"""
+    held = _release_wait(v, q)
+    return held.get(NO_RELEASE) is not True if held is not None else q.after_release
+
+
+def says_after_release(path: Path) -> bool:
+    """書いた承認資料 `path` が追認を示しているか（回答者に提示した用途）。"""
+    return f"- {AFTER_RELEASE_LINE}。{CLOSES_ONLY_LINE}" in path.read_text(encoding="utf-8").splitlines()
+
+
 def material(v: run.View, q: Question, *, private: bool = True) -> str:
     """承認資料（Markdown）。質問・見る PR と head・出したバージョン（#2554）・未確認の点（#2444）・MVV 判定（#3959）・回答の選択肢を持つ。
 
@@ -422,8 +445,11 @@ def material(v: run.View, q: Question, *, private: bool = True) -> str:
         lines.append(f"- 見る head: {q.target.head}")
     if q.target.base:
         lines.append(f"- マージ先: {q.target.base}")
-    if q.gate == RELEASE_GATE and run.step_progress(v, q.stage).held_finish is not None:
-        lines.append(f"- {HAND_FINISH_LINE}")
+    held = _release_wait(v, q)
+    if held is not None and held.get(NO_RELEASE) is True:
+        lines.append(f"- {NO_RELEASE_LINE}（理由: {held.get(NO_RELEASE_REASON)}）。{CLOSES_ONLY_LINE}")
+    elif _shows_after_release(v, q):
+        lines.append(f"- {AFTER_RELEASE_LINE}。{CLOSES_ONLY_LINE}")
     elif q.target.production:
         lines.append(f"- {PRODUCTION_LINE}")
     if q.gate == RELEASE_GATE and isinstance(ctx.get("product_version"), str):
@@ -526,16 +552,23 @@ def _write_pair(root: Path, v: run.View, q: Question, private: bool) -> Path:
     """`write_material` の本体（承認資料と提示した対象の組を書く）。"""
     path = material_path(root, q)
     shown = presented_path(root, q)
-    if presented_stale(root, q):
+    shows = _shows_after_release(v, q)
+    held = read_presented(root, q)
+    purpose_moved = held.after_release is not None and held.after_release != shows
+    stale = presented_stale(q, held) or purpose_moved or (path.exists() and says_after_release(path) != shows)
+    if stale:
         path.unlink(missing_ok=True)
-        shown.unlink(missing_ok=True)
+        # 提示した対象は消さずに置き換える。書き直す間に読んだ回答が、提示の無い質問への回答として通らないためである
+        if q.target.binding() is None:
+            shown.unlink(missing_ok=True)
     if not path.exists():
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with _private_temp(path.parent, material(v, q, private=private)) as tmp:
             with contextlib.suppress(FileExistsError):  # noqa: NDF402 ファイル: 同時に走った別の呼び出しが先に置いた資料を使う
                 os.link(tmp, path)
-    if q.target.binding() is not None and not shown.exists():
-        issued = replace(q.target, material=None, presentation=uuid.uuid4().hex[:12])
+    if q.target.binding() is not None and (stale or not shown.exists()):
+        purpose = shows if q.gate == RELEASE_GATE else None
+        issued = replace(q.target, material=None, presentation=uuid.uuid4().hex[:12], after_release=purpose)
         with _private_temp(shown.parent, json.dumps(issued.as_dict(), ensure_ascii=False) + "\n") as tmp:
             os.replace(tmp, shown)
     return path
@@ -557,8 +590,10 @@ def _private_temp(directory: Path, text: str) -> Iterator[str]:
 PRESENTED_SUFFIX = ".target.json"
 # 承認資料の、本番へ反映され得ることを示す行（`ndf ci ask` の承認資料と同じ文）
 PRODUCTION_LINE = merge_approval.PRODUCTION_MATERIAL_LINE
-# 手で終えたデプロイの回答待ちの承認資料の行（回答はマージの承認の証跡を書かない。リリースの実行は確かめていない）
-HAND_FINISH_LINE = "手で終えたという申告の確認（NDF はリリースの実行を確かめていない）。回答は工程を閉じるためで、マージの承認にならない"
+# デプロイの工程を閉じるための質問の承認資料の行（回答はマージの承認の証跡を書かない。#4520）
+AFTER_RELEASE_LINE = "リリースは実行済みで、この回答は事前の承認ではない（追認）"
+NO_RELEASE_LINE = "リリースせずにこの工程を終える"
+CLOSES_ONLY_LINE = "回答は工程を閉じるためで、マージの承認にならない"
 
 
 def _presented_target_moved(held: Target, now: Target) -> bool:
@@ -569,14 +604,15 @@ def _presented_target_moved(held: Target, now: Target) -> bool:
     return not then.same(current) or held.production != now.production
 
 
-def presented_stale(root: Path, q: Question) -> bool:
+def presented_stale(q: Question, held: Target) -> bool:
     """質問の資料と提示した対象を `q.target` で書き直す必要があるか（承認の対象を持たない質問は書き直さない）。
 
-    提示した対象が無い（旧版で書いた資料・対象を書く前に落ちた資料は、何を示したかを確かめられない）か、提示した承認の
-    対象（マージ先・HEAD）か「本番へ反映されるか」が今と違えば真（待ちの間に PR が動いた）。"""
+    `held` は読んだ提示した対象（`read_presented`）。提示した対象が無い（旧版で書いた資料・対象を書く前に落ちた資料は、
+    何を示したかを確かめられない）か、提示した承認の対象（マージ先・HEAD）か「本番へ反映されるか」が今と違えば真
+    （待ちの間に PR が動いた）。"""
     if q.target.binding() is None:
         return False
-    return not presented_path(root, q).exists() or _presented_target_moved(read_presented(root, q), q.target)
+    return held.binding() is None or _presented_target_moved(held, q.target)
 
 
 def presented_path(root: Path, q: Question) -> Path:
