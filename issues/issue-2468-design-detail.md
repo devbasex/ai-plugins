@@ -112,7 +112,7 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `limits_of` | `criteria_decide.py` | 新設 | `limits_of(raw: Mapping[str, Any], where: str) -> ProjectLimits` | `version: 1` の `limits` を読み、形の違いは `ReviewDeclInvalid` |
-| `read_settings` | `settings.py` | 変更 | シグネチャは変えない | `ReviewSettings.limits` に読んだ値を入れる。`.ndf` ディレクトリか `review.json` がシンボリックリンクなら、`limits` のキーの有無も値も見ずに既定を入れ、`ReviewSettings.limits_linked` を真にする。`review.json` が無くても `.ndf` がリンクなら `limits_linked` を真にする。リンクかは読み込むファイルそのもので調べる。まず `.ndf` をリンクをたどらない指定（`O_NOFOLLOW`）で開く。次に、開いた `.ndf` のファイル記述子を起点に（`dir_fd`）、`review.json` を同じ指定で開く。パス名で開き直さないのは、確かめたファイルと読むファイルを同じにするためである。どちらも開けたときだけ、`review.json` のファイル記述子から読んだ中身の `limits` を使う。ディレクトリは `O_PATH` で開き、通過の権限だけを持つ実行者でも読めるようにする。リンクとして扱うのは、`.ndf` を開いて `ELOOP` か `ENOTDIR` になったときと、`review.json` を開いて `ELOOP` になったときだけである。このときはリンクをたどって読む。権限の拒否など、ほかの誤りでは、リンクとして読み直すことはしない（リンクとして読み直すと、通常のファイルに書いた上限を既定で置き換えるため）。並行して `.ndf` が切り替わる場合に備え、次の 4 つの場合は `review.json` があるかの判定から、合わせて 3 回までやり直す。(1) あるかの判定（`participants.setting_present`）が読めないと判定した場合は、`.ndf` がリンクかどうかが前後で同じでもやり直す。判定の途中で切り替えと切り戻しが起きると、通常のファイルを見つけた後に、切り戻したリンク先でリンク切れと見えるためである。3 回目も読めなければ `ReviewDeclInvalid` で止める。権限の拒否も「無い」とはしない。(2) 無いと判定した前後で `.ndf` がリンクかどうかが変わった場合はやり直す。3 回目も変われば、リンクの下に無いとして扱う。(3) あると判定した後に読もうとしてファイルが無かった（`FileNotFoundError`）場合は、`.ndf` がリンクかどうかが前後で同じでもやり直す。判定の間に切り替えと切り戻しが起きると、前後ともリンクに見えるためである。ほかの誤りでも、読む前後で `.ndf` がリンクかどうかが変わっていればやり直す。3 回目も読めなければ `ReviewDeclInvalid` で止める。(4) リンクをたどって読んだ後に `.ndf` も `review.json` もリンクでなくなっていた場合は、読んでいる間に切り替わったのでやり直す。3 回目も切り替わればリンクとして扱う`fixer_sessions` の判定は変えない |
+| `read_settings` | `settings.py` | 変更 | シグネチャは変えない | `ReviewSettings.limits` に読んだ値を入れる。`.ndf` ディレクトリか `review.json` がシンボリックリンクなら、`limits` のキーの有無も値も見ずに既定を入れる。`fixer_sessions` の判定は変えない |
 | `outside_checkout` | `settings.py` | 変更 | シグネチャは変えない | `budget_states` も worktree の外にあることを確かめ、実体のパスに置き換える |
 
 リンクを通した設定の `limits` を読まないのは、リンク先が PR の書き換えられる場所かもしれず、そこからは上限の値もキーの有無も採用しないためである。リンク先が PR の外かを調べないのは、途中のリンクまで調べるには OS のパスの解決をまねる処理が要るためである。リンクかどうかだけで決めれば、数行の確認で足りる。リンクのときに `invalid` で止めず既定を使うのは、PR がリンク先に `limits` を足しただけで、それまで重点を読めていた設定のレビューが始まらなくなるのを避けるためである。
@@ -126,7 +126,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `limits_of` | 形が違う | 負の数・文字列・知らないキー・真偽値 | 値の検査 | 止める | `invalid`（今の `focus` の誤りと同じ） | 設定を直して打ち直す |
-| `read_settings` | メインディレクトリの `.ndf` か `review.json` がシンボリックリンク | リンク先や途中が PR の書き換えられる場所なら、PR が上限を変えられる | `.ndf` と `review.json` を `O_NOFOLLOW` で開けるか（`review.json` は開いた `.ndf` のファイル記述子を起点に開く。リンク先は調べない） | `limits` を読まずに既定を使い、レビューは続ける | 無し（重点は従来どおり読む） | 上限を書くなら、通常のディレクトリとファイルとして置く |
+| `read_settings` | メインディレクトリの `.ndf` か `review.json` がシンボリックリンク | リンク先や途中が PR の書き換えられる場所なら、PR が上限を変えられる | `.ndf` と `review.json` の `is_symlink`（リンク先は調べない） | `limits` を読まずに既定を使い、レビューは続ける | `warnings` に 1 行（重点は従来どおり読む） | 上限を書くなら、通常のディレクトリとファイルとして置く |
 | `outside_checkout` | 保存先が worktree の中 | `--budget-state` の指定 | 実体のパスの比較 | 止める | `precondition` | 外の保存先を渡す |
 
 ### 内部のデータと定数
@@ -151,7 +151,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `limits_of` | 3 キーを読む | `limits` の無い `version: 1` が読める（受け入れ条件 6）。1 つだけ | `rounds` が 0・小数・真偽値、`seconds` が 0・負、知らないキー |
-| `read_settings` | 通常のファイルの `limits` を読む | リンクを通る設定でも `focus` を読む | `.ndf` か `review.json` がリンクなら、`limits` の値が形の違うものでも、リンク先が worktree の中でも外でも、既定の上限になり `invalid` にならず、`limits_linked` が真になる。`review.json` が無く `.ndf` がリンクでも `limits_linked` が真になる。通常のファイルなら `limits_linked` は偽 |
+| `read_settings` | 通常のファイルの `limits` を読む | リンクを通る設定でも `focus` を読む | `.ndf` か `review.json` がリンクなら、`limits` の値が形の違うものでも、リンク先が worktree の中でも外でも、既定の上限になり `invalid` にならない |
 | `outside_checkout` | 外の保存先はそのまま | 同じ保存先を 2 回 | worktree の中のリンクは `precondition` |
 
 ## 使った量と上限の判断（budget_decide）
@@ -166,7 +166,7 @@ plugins/ndf/
 | `hit` | `budget_decide.py` | 新設 | `hit(used: Used, limits: Limits, *, before_round: bool) -> tuple[str, ...]` | 当たった上限の名前を返す |
 | `recovered` | `budget_decide.py` | 新設 | `recovered(running: Mapping[str, Any], mtimes: Sequence[float]) -> Recovered` | 中断した起動の秒、`spent.unread` に足す数（起動していた claude の数）、終わりの時刻を返す |
 | `same_target` | `budget_decide.py` | 新設 | `same_target(own: Mapping[str, Any], other: Mapping[str, Any]) -> bool` | 別の保存先の状態が、今回と同じリポジトリと PR のものか |
-| `advice` | `budget_decide.py` | 新設 | `advice(hits: Sequence[str], used: Used, limits: Limits, state_dir: str, linked: bool) -> list[str]` | 当たった上限ごとの、使った量と変える値の文。`linked` には `ReviewSettings.limits_linked` を渡す。リンクの通知を足す条件と文面は、設計文書の「到達した上限」の表の後の段落に従う。置き直しの手順の本文は通知に載せない |
+| `advice` | `budget_decide.py` | 新設 | `advice(hits: Sequence[str], used: Used, limits: Limits, state_dir: str) -> list[str]` | 当たった上限ごとの、使った量と変える値の文 |
 
 ### 処理の手順
 
@@ -207,7 +207,7 @@ plugins/ndf/
 | `hit` | 4 つの上限をそれぞれ返す | ちょうど上限。ラウンド数の上限ちょうどの最後のラウンドは、判定役と修正担当の前では当たらない | `--max-rounds` だけに当たり `limits.rounds` が残る場合と、その逆。2 つの上限の小さい方を 1 つの回数と比べる誤った実装は、このテストで失敗する |
 | `recovered` | 経過の秒を使う | 出力の更新時刻のほうが長い・起動の前の更新時刻は使わない | 出力が無くても経過の秒 |
 | `same_target` | 元の番号と今の番号 | 巻き直した後 | 別のリポジトリ・別の PR |
-| `advice` | 当たった上限をすべて並べ、引数か `.ndf/review.json` のキーかが分かる | 差分のレビューの保存先の名前を含む。`linked` が真なら、`limits.*` の 3 つに同時に当たっても、リンクの通知は 1 回だけ付く。`--max-rounds` だけに当たった場合と、`linked` が偽の場合は付かない | 無し |
+| `advice` | 当たった上限をすべて並べ、引数か `.ndf/review.json` のキーかが分かる | 差分のレビューの保存先の名前を含む。`.ndf` か `review.json` がシンボリックリンクなら、`limits` のキーを変える前に通常のディレクトリとファイルとして置くことも示す | 無し |
 
 ## 使った量の記録と中断の回収（spend）
 
@@ -657,4 +657,4 @@ claude の起動は `spec.agent` が claude かで見分ける（席の claude�
 
 満たす決定: 決定 1〜7、受け入れ条件 3・4・5
 
-`skills/cross-review/` の「ラウンドを足す」を、合計で数える数え方・上限の設定・終わり方 `limit`・上限の結果の表に書き換え、見送りの出直しの扱いを足す。`01-state-and-review.md` に「リンクの設定を置き直す」を足し、設計文書の「到達した上限」に書いた手順を置く。文言を照合するテストは書かない。
+`skills/cross-review/` の「ラウンドを足す」を、合計で数える数え方・上限の設定・終わり方 `limit`・上限の結果の表に書き換え、見送りの出直しの扱いを足す。文言を照合するテストは書かない。

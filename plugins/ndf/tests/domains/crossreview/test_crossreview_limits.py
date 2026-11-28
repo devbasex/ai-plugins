@@ -4,16 +4,13 @@
 
 from __future__ import annotations
 
-import io
 import json
-import os
 from pathlib import Path
 
 import pytest
 
 from ndf import contracts
 from ndf.adapters import agents
-from ndf.core.converge import participants
 from ndf.domains.crossreview import criteria_decide, drive, settings, store
 from ndf.domains.crossreview import finish_decide as fin
 
@@ -133,8 +130,7 @@ def test_issue_2468_6_without_declared_limits_seconds_and_usd_take_the_defaults(
 
 def test_issue_2468_declared_limits_replace_the_defaults(tmp_path: Path) -> None:
     _declare(tmp_path / "main", {"version": 1, "focus": [], "limits": {"rounds": 2, "usd": 50}})
-    got = settings.read_settings(tmp_path / "main", tmp_path / "wt")
-    assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(2, 3600, 50), False)
+    assert settings.read_settings(tmp_path / "main", tmp_path / "wt").limits == criteria_decide.ProjectLimits(2, 3600, 50)
 
 
 def _link_settings(main: Path, holder: Path, link: str) -> None:
@@ -160,194 +156,25 @@ def test_issue_2468_limits_through_a_symlink_are_not_read(tmp_path: Path, link: 
     _declare(holder, body)
     _link_settings(main, holder, link)
     got = settings.read_settings(main, tmp_path / "wt")
-    assert (got.focus, got.limits, got.limits_linked) == (("重点",), criteria_decide.ProjectLimits(None, 3600, 20), True)
+    assert (got.focus, got.limits) == (("重点",), criteria_decide.ProjectLimits(None, 3600, 20))
 
 
-def test_issue_2468_a_linked_ndf_without_review_json_is_marked_linked(tmp_path: Path) -> None:
-    """`.ndf` がリンクで `review.json` がまだ無い構成も、リンク先へ足した `limits` は読まれないので `limits_linked` を立てる。"""
-    main, holder = tmp_path / "main", tmp_path / "outside"
-    (holder / ".ndf").mkdir(parents=True)
-    _link_settings(main, holder, "dir")
-    got = settings.read_settings(main, tmp_path / "wt")
-    assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 20), True)
+def test_issue_2468_limits_ignored_for_a_link_is_flagged_and_a_regular_file_is_not(tmp_path: Path) -> None:
+    holder = tmp_path / "holder"
+    _declare(holder, {"version": 1, "focus": []})
+    _link_settings(tmp_path / "linked", holder, "file")
+    _declare(tmp_path / "plain", {"version": 1, "focus": []})
+    assert settings.read_settings(tmp_path / "linked", tmp_path / "wt").limits_ignored is True
+    assert settings.read_settings(tmp_path / "plain", tmp_path / "wt").limits_ignored is False
 
 
-def test_issue_2468_a_switch_right_after_finding_no_review_json_reads_the_new_file(tmp_path: Path, monkeypatch) -> None:
-    """リンクの `.ndf` に `review.json` が無いと決めた直後に、通常のディレクトリへ切り替わって `review.json` が現れても、
-    判定からやり直して、現れたファイルの `limits` を使う。"""
-    main, holder = tmp_path / "main", tmp_path / "outside"
-    (holder / ".ndf").mkdir(parents=True)
-    _link_settings(main, holder, "dir")
-    present = participants.setting_present
-    switched: list[bool] = []
-
-    def switch_after(path: Path) -> bool:
-        got = present(path)
-        if not switched:
-            switched.append(True)
-            (main / ".ndf").unlink()
-            _declare(main, {"version": 1, "focus": [], "limits": {"usd": 5}})
-        return got
-
-    monkeypatch.setattr(participants, "setting_present", switch_after)
-    got = settings.read_settings(main, tmp_path / "wt")
-    assert switched
-    assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 5), False)
-
-
-def test_issue_2468_a_switch_back_while_checking_presence_reads_the_absent_setting(tmp_path: Path, monkeypatch) -> None:
-    """`review.json` が無いリンクの `.ndf` へ切り戻すのと、有無の判定が重なってリンク切れと見えても、判定からやり直し、
-    切り戻した後の「設定が無い」状態として読む（`invalid` で止めない）。"""
-    main, holder = tmp_path / "main", tmp_path / "outside"
-    (holder / ".ndf").mkdir(parents=True)
-    _declare(main, {"version": 1, "focus": [], "limits": {"usd": 5}})
-    present = participants.setting_present
-    switched: list[bool] = []
-
-    def switch_back_mid_check(path: Path) -> bool:
-        if not switched:
-            switched.append(True)
-            (main / ".ndf" / "review.json").unlink()
-            (main / ".ndf").rmdir()
-            (main / ".ndf").symlink_to(holder / ".ndf")
-            raise participants.SettingUnreadable(f"{path} はリンク切れで、設定を読めない")
-        return present(path)
-
-    monkeypatch.setattr(participants, "setting_present", switch_back_mid_check)
-    got = settings.read_settings(main, tmp_path / "wt")
-    assert switched
-    assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 20), True)
-
-
-def test_issue_2468_a_switch_and_back_inside_the_presence_check_reads_the_absent_setting(tmp_path: Path, monkeypatch) -> None:
-    """`review.json` の無いリンクの `.ndf` で、有無の判定の途中に切り替えと切り戻しが挟まり、前後ともリンクのまま
-    リンク切れと見えても、判定からやり直し、「設定が無い」状態として読む（`invalid` で止めない）。"""
-    main, holder = tmp_path / "main", tmp_path / "outside"
-    (holder / ".ndf").mkdir(parents=True)
-    _link_settings(main, holder, "dir")
-    present = participants.setting_present
-    switched: list[bool] = []
-
-    def switch_and_back_mid_check(path: Path) -> bool:
-        if switched:
-            return present(path)
-        switched.append(True)
-        (main / ".ndf").unlink()
-        _declare(main, {"version": 1, "focus": [], "limits": {"usd": 5}})
-        (main / ".ndf" / "review.json").unlink()
-        (main / ".ndf").rmdir()
-        (main / ".ndf").symlink_to(holder / ".ndf")
-        raise participants.SettingUnreadable(f"{path} はリンク切れで、設定を読めない")
-
-    monkeypatch.setattr(participants, "setting_present", switch_and_back_mid_check)
-    got = settings.read_settings(main, tmp_path / "wt")
-    assert switched
-    assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 20), True)
-
-
-def test_issue_2468_a_switch_back_between_presence_and_read_reads_the_absent_setting(tmp_path: Path, monkeypatch) -> None:
-    """有無を確かめた後、読む前に `review.json` の無いリンクの `.ndf` へ切り戻されて読めなくても、判定からやり直し、
-    切り戻した後の「設定が無い」状態として読む（`invalid` で止めない）。"""
-    main, holder = tmp_path / "main", tmp_path / "outside"
-    (holder / ".ndf").mkdir(parents=True)
-    _declare(main, {"version": 1, "focus": [], "limits": {"usd": 5}})
-    present = participants.setting_present
-    switched: list[bool] = []
-
-    def switch_back_after(path: Path) -> bool:
-        got = present(path)
-        if not switched:
-            switched.append(True)
-            (main / ".ndf" / "review.json").unlink()
-            (main / ".ndf").rmdir()
-            (main / ".ndf").symlink_to(holder / ".ndf")
-        return got
-
-    monkeypatch.setattr(participants, "setting_present", switch_back_after)
-    got = settings.read_settings(main, tmp_path / "wt")
-    assert switched
-    assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 20), True)
-
-
-def test_issue_2468_a_switch_and_back_around_the_presence_check_reads_the_absent_setting(tmp_path: Path, monkeypatch) -> None:
-    """`review.json` の無いリンクの `.ndf` から切り替えた直後に有無を確かめてファイルを見つけ、読む前に元のリンクへ
-    切り戻されても（前後ともリンク）、読めなかったので確かめ直し、「設定が無い」状態として読む。"""
-    main, holder = tmp_path / "main", tmp_path / "outside"
-    (holder / ".ndf").mkdir(parents=True)
-    _link_settings(main, holder, "dir")
-    present = participants.setting_present
-    switched: list[bool] = []
-
-    def switch_and_back(path: Path) -> bool:
-        if switched:
-            return present(path)
-        switched.append(True)
-        (main / ".ndf").unlink()
-        _declare(main, {"version": 1, "focus": [], "limits": {"usd": 5}})
-        got = present(path)
-        (main / ".ndf" / "review.json").unlink()
-        (main / ".ndf").rmdir()
-        (main / ".ndf").symlink_to(holder / ".ndf")
-        return got
-
-    monkeypatch.setattr(participants, "setting_present", switch_and_back)
-    got = settings.read_settings(main, tmp_path / "wt")
-    assert switched
-    assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 20), True)
-
-
-def test_issue_2468_a_switch_from_a_link_while_reading_does_not_take_the_old_limits(tmp_path: Path, monkeypatch) -> None:
-    """読んでいる間に `.ndf` のリンクが通常のディレクトリへ置き換わっても、読んだ前のリンク先の `limits` は使わず、
-    判定からやり直して、切り替わった後の通常のファイルの `limits` を使う。"""
-    main, holder = tmp_path / "main", tmp_path / "wt"
-    _declare(holder, {"version": 1, "focus": [], "limits": {"rounds": 999, "usd": 999}})
-    _link_settings(main, holder, "dir")
-    read = Path.read_bytes
-
-    def switch_then_read(self: Path) -> bytes:
-        got = read(self)
-        if (main / ".ndf").is_symlink():
-            (main / ".ndf").unlink()
-            _declare(main, {"version": 1, "focus": [], "limits": {"usd": 5}})
-        return got
-
-    monkeypatch.setattr(Path, "read_bytes", switch_then_read)
-    got = settings.read_settings(main, tmp_path / "wt")
-    assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 5), False)
-
-
-def test_issue_2468_a_switch_back_and_forth_while_reading_does_not_take_the_link_target_limits(tmp_path: Path, monkeypatch) -> None:
-    """読む前と後は通常のディレクトリでも、その間に切り戻しと再切り替えが挟まったときは、途中のリンク先の `limits` を使わない
-    （リンクでないと確かめたディレクトリのファイルを読む）。切り替えは `review.json` を開くどの経路（`os.open`・`io.open`）でも
-    起こし、実際に起きたことも確かめる。"""
-    main, holder = tmp_path / "main", tmp_path / "wt"
-    _declare(holder, {"version": 1, "focus": [], "limits": {"rounds": 999, "usd": 999}})
-    _declare(main, {"version": 1, "focus": [], "limits": {"rounds": 2}})
-    swaps: list[str] = []
-
-    def swapping(real):  # type: ignore[no-untyped-def]
-        def opener(name, *args, **kwargs):  # type: ignore[no-untyped-def]
-            busy = bool(swaps) and swaps[-1] == "busy"
-            if busy or isinstance(name, int) or Path(os.fsdecode(name)).name != "review.json":
-                return real(name, *args, **kwargs)
-            ndf, kept = main / ".ndf", main / ".ndf.new"
-            swaps.append("busy")
-            os.replace(ndf, kept)
-            ndf.symlink_to(holder / ".ndf")
-            try:
-                return real(name, *args, **kwargs)
-            finally:
-                ndf.unlink()
-                os.replace(kept, ndf)
-                swaps[-1] = "swapped"
-
-        return opener
-
-    monkeypatch.setattr(os, "open", swapping(os.open))
-    monkeypatch.setattr(io, "open", swapping(io.open))
-    got = settings.read_settings(main, tmp_path / "wt")
-    assert swaps and set(swaps) == {"swapped"}
-    assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(2, 3600, 20), False)
+def test_issue_2468_a_run_through_a_link_warns_that_limits_were_not_read(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    holder = tmp_path / "holder"
+    _declare(holder, {"version": 1, "focus": []})
+    (repos.main / ".ndf" / "review.json").unlink(missing_ok=True)
+    _link_settings(repos.main, holder, "file")
+    _, got = _run(capsys, monkeypatch, Fake(tmp_path / "st", {}), wt)
+    assert settings.LIMITS_IGNORED in got["warnings"]
 
 
 def test_issue_2468_wrong_limits_stop_the_run_before_any_launch(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:

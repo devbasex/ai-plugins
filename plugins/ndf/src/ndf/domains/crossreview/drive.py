@@ -288,6 +288,8 @@ def _start(cfg: RunConfig, reader_for: Optional[carry.ReaderFor], clean: report_
     if settings.proposed_differs(g, synced.remote, cfg.settings.raw):
         rel = settings.settings_path(Path(), "review").as_posix()
         warnings.append(settings.FOCUS_DIFFERS.format(pr_path=rel, trusted=settings.settings_path(cfg.main or cfg.worktree, "review")))
+    if cfg.settings.limits_ignored:
+        warnings.append(settings.LIMITS_IGNORED)
     ref = store.state_pr(cfg.state_dir, cfg.pr)
     data = store.read_state(ref)
     rebound = report_decide.bind_pr(data, ref.current_pr, ref.origin_pr)
