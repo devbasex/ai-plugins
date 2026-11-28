@@ -795,14 +795,24 @@ def test_a_git_failure_of_the_route_stops_the_start_instead_of_meaning_no_units(
     assert raised.value is routed.peeked
 
 
-def test_an_uncommitted_unit_file_alone_sends_an_older_definition_to_the_units(tmp_path, monkeypatch):
-    git = SimpleNamespace(run=lambda *args: str(tmp_path), status_paths=lambda: [UNITS])
+def test_an_uncommitted_unit_file_alone_stops_an_older_definition_without_fetching(tmp_path, monkeypatch):
+    git = SimpleNamespace(
+        run=lambda *args: str(tmp_path),
+        status_paths=lambda: [UNITS],
+        remote=lambda: "origin",
+        fetch_branch=lambda *args: pytest.fail("取得しない"),
+    )
     monkeypatch.setattr(units_flow, "Git", lambda path: git)
+    monkeypatch.setattr(units_invoke, "Git", lambda path: git)
     monkeypatch.setattr(units_flow, "seen_at", lambda g, commit, issues: units_flow.Seen([], False))
     sprint = plan_runs.SprintPlan(convert=lambda *args: pytest.fail("変換しない"))
     run = StageRun("plan", "impl", {"issues": [3]}, (), "s", "i", sprint=sprint)
 
-    assert units_flow.by_units(run, tmp_path) is run
+    routed = units_flow.by_units(run, tmp_path)
+
+    assert routed is run
+    with pytest.raises(UnitsStopped, match="未コミット"):
+        units_invoke.prepare(routed, tmp_path / "w", tmp_path)
 
 
 @pytest.mark.parametrize("source", ["コミット", "作業場所"])

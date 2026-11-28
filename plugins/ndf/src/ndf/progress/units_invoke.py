@@ -143,13 +143,15 @@ def prepare(run: StageRun, work_dir: Path, cwd: Path, ports: Optional[Ports] = N
     branch = units_flow.branch_here(g)
     remote = g.remote()
     uncommitted = _uncommitted(g, issues)
-    head, tip, at_head, at_tip, checked_to = units_flow.read_start(g, remote, branch, issues, sprint, run.peeked, ports is not None)
     left = units_flow.Seen(units_flow.worktree_plans(root, uncommitted), bool(units_files.paths_naming(uncommitted, issues)))
-    if not (sprint.required or at_head.has_units() or at_tip.has_units() or left.has_units()):
+    # 未コミットの内容だけで停止が決まる場合は、取得せずに止まる
+    if uncommitted and (sprint.required or left.has_units()):
+        raise _uncommitted_stop(uncommitted)
+    head, tip, at_head, at_tip, checked_to = units_flow.read_start(g, remote, branch, issues, sprint, run.peeked, ports is not None)
+    if not (sprint.required or at_head.has_units() or at_tip.has_units()):
         return _plain_route(work_dir)
     if uncommitted:
-        detail = f"未コミットの実装計画か単位のファイルがある: {', '.join(uncommitted)}。コミットするか取り消してから打ち直す"
-        raise UnitsStopped("precondition", detail)
+        raise _uncommitted_stop(uncommitted)
     project = ndf_settings_in(root, PROJECT_FILE)
     branch = _checked_branch(run, branch, project)
     # 手元か取得先に単位の欄か単位のファイルがあれば変換を通す。欄が消えて単位のファイルだけが残っても、照合の前に実装へ進めない
@@ -292,6 +294,11 @@ def _uncommitted(g: Git, issues: Sequence[int]) -> list[str]:
     """変更・削除がコミットされていないか、追跡されていない、スプリントの課題の実装計画と単位のファイルのパス。"""
     changed = g.status_paths()
     return sorted({p for p in changed if units_flow.is_sprint_plan(p, issues)} | units_files.paths_naming(changed, issues))
+
+
+def _uncommitted_stop(paths: Sequence[str]) -> UnitsStopped:
+    detail = f"未コミットの実装計画か単位のファイルがある: {', '.join(paths)}。コミットするか取り消してから打ち直す"
+    return UnitsStopped("precondition", detail)
 
 
 def _plain_route(work_dir: Path) -> None:
