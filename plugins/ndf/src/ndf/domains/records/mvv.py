@@ -673,10 +673,10 @@ def record_review(
 
 
 def _of_pr(entry: Mapping[str, Any]) -> Callable[[Mapping[str, Any]], bool]:
-    """`entry` と同じ種類・リポジトリ・PR の記録か。GitHub のリポジトリ（`github_repo`）も比べ、無いものどうしは同じとする
-    （見送りの兆候は持たない）。"""
-    named = entry.get(md.REVIEW_TARGET)
-    return lambda row: all(row.get(k) == entry[k] for k in ("kind", "repo", "pr")) and row.get(md.REVIEW_TARGET) == named
+    """`entry` と同じ種類・リポジトリ・PR の記録のうち、GitHub のリポジトリ（`github_repo`）が同じか無いもの
+    （見送りの兆候はこの欄を持たない）。"""
+    named = (entry.get(md.REVIEW_TARGET), None)
+    return lambda row: all(row.get(k) == entry[k] for k in ("kind", "repo", "pr")) and row.get(md.REVIEW_TARGET) in named
 
 
 def _append_missing(
@@ -711,31 +711,42 @@ def _append_missing(
     return done, [], None
 
 
+def _by_key(entries: Sequence[Mapping[str, Any]], rows: Sequence[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """キー → 記録 `rows` の並び（順は変えない）。足す行 `entries` のキーは、記録に無くても空の並びを持つ（空の並びは保留の
+    候補にならない）。"""
+    seqs: dict[str, list[dict[str, Any]]] = {e["key"]: [] for e in entries}
+    for r in rows:
+        seqs.setdefault(r["key"], []).append(r)
+    return seqs
+
+
 def _append_reviews(
     entries: list[dict[str, Any]], resolving: Mapping[str, str], index: Optional[HoldIndex] = None
 ) -> tuple[int, list[dict[str, Any]], Optional[str]]:
     """指摘の記録のうち、同じキーの最後の記録（時刻の順。同じ時刻なら追記の順）と違うものを足す。直した通常の指摘の記録で
     キーが `resolving`（キー → 直した時刻）にあるものは、同じキーの保留を解けるときだけ足す（`md.plain_fix_clears`）。
-    レッドライン・見送りなど、ほかの終わり方の記録には照らさない。`index` は読んだ記録から確かな候補に更新する。"""
+    レッドライン・見送りなど、ほかの終わり方の記録には照らさない。`index` は読んだ記録から確かな候補に更新する。
+
+    最後の記録は同じ GitHub のリポジトリの行から選ぶ。解ける保留は、その行の並びと、`github_repo` の無い行も加えた並びの
+    両方から探す。`github_repo` の無い保留がこの PR のものかは、承認ゲートが確かめる（`md.adopted`）。"""
     left: set[str] = set()
 
     def missing(held: list[dict[str, Any]]) -> list[dict[str, Any]]:
         ordered = sorted(held, key=lambda r: internal.epoch(r["at"]))
-        # 足す行のキーは記録に無くても空の並びを持つ（空の並びは保留の候補にならない）
-        seqs: dict[str, list[dict[str, Any]]] = {e["key"]: [] for e in entries}
-        for r in ordered:
-            seqs.setdefault(r["key"], []).append(r)
+        named = entries[0].get(md.REVIEW_TARGET)
+        own = _by_key(entries, [r for r in ordered if r.get(md.REVIEW_TARGET) == named])
+        joined = _by_key(entries, ordered)
 
         def kept(e: Mapping[str, Any]) -> bool:
             if e["key"] not in resolving or not _plain_fix_entry(e):
                 return True
-            return md.plain_fix_clears(seqs[e["key"]], resolving[e["key"]])
+            return any(md.plain_fix_clears(seqs[e["key"]], resolving[e["key"]]) for seqs in (own, joined))
 
         wanted = [e for e in entries if kept(e)]
         # 並びの末尾が同じキーの最後の記録（時刻の順。同じ時刻なら追記の順）
-        new = [e for e in wanted if not md.review_recorded(seqs[e["key"]][-1] if seqs[e["key"]] else None, e)]
+        new = [e for e in wanted if not md.review_recorded(own[e["key"]][-1] if own[e["key"]] else None, e)]
         cleared = {e["key"] for e in new if e["key"] in resolving and _plain_fix_entry(e)}
-        left.update(md.holding_keys(seqs) - cleared)
+        left.update((md.holding_keys(own) | md.holding_keys(joined)) - cleared)
         return new
 
     def done_hook(path: Path) -> None:

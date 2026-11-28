@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, NamedTuple, Optional
@@ -466,6 +466,20 @@ def review_target(slug: str) -> str:
     return slug.casefold()
 
 
+def unnamed_heads(rows: Iterable[Mapping[str, Any]], repo: str, prs: Iterable[int]) -> set[str]:
+    """メインディレクトリ `repo` の PR `prs` の指摘の記録のうち、`github_repo` の無い行の `head`。"""
+    wanted = set(prs)
+    mine = (r for r in rows if r.get("kind") == MVV_REVIEW and r.get("repo") == repo and r.get("pr") in wanted)
+    return {str(r["head"]) for r in mine if REVIEW_TARGET not in r and "head" in r}
+
+
+def adopted(rows: Iterable[Mapping[str, Any]], heads: Collection[str], github_repo: str) -> list[Mapping[str, Any]]:
+    """`github_repo` の無い行のうち、`head` が `heads`（その PR のコミットと確かめた SHA）にある行を、GitHub のリポジトリ
+    `github_repo` の行にした並び。保留も解決の履歴も、同じリポジトリの後の行とつないで読む。"""
+    named = {REVIEW_TARGET: review_target(github_repo)}
+    return [{**r, **named} if REVIEW_TARGET not in r and r.get("head") in heads else r for r in rows]
+
+
 def review_holds(
     rows: Iterable[Mapping[str, Any]], broken: int, repos: tuple[str, str], prs: Iterable[int], mvv: tuple[int, str], *, hidden: str
 ) -> list[str]:
@@ -479,7 +493,8 @@ def review_holds(
     `repos` は（メインディレクトリ, GitHub の `<所有者>/<リポジトリ>`）の組で、読むのはそのメインディレクトリの行のうち、その
     GitHub のリポジトリの行と、`github_repo` の無い行である（同じ clone から別のリポジトリの同じ番号の PR もレビューするため）。
     `github_repo` の無い行はどのリポジトリの記録か分からないので、そのリポジトリの行と分けて並べる。その保留は、`github_repo` の
-    無い行の `fixed` でも、そのリポジトリの行の `fixed` でも解かない。
+    無い行の `fixed` でも、そのリポジトリの行の `fixed` でも解かない。所属を確かめた行は、呼び手が先に `adopted` で
+    そのリポジトリの行にする。
     """
     repo, wanted, ours = repos[0], set(prs), review_target(repos[1])
     mine = [r for r in rows if r.get("kind") == MVV_REVIEW and r.get("repo") == repo and r.get("pr") in wanted]
