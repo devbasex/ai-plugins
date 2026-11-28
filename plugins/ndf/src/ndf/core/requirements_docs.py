@@ -2,7 +2,7 @@
 
 読み先は、作業場所の `issues/` → このブランチで削除したファイルの最後の内容 → 起点コミットのツリーの順で、番号ごとに最初に見つかった
 読み先で止める。読み先ごとの読み出しは残った番号をまとめて 1 回で行うので、git の起動は番号の数に比例しない。
-同じ読み先に同じ番号の要求仕様書が 2 本あれば、どちらも選ばずに止まる。
+同じ読み先に同じ番号の要求仕様書が 2 本以上あれば、どれも選ばずに止まる。
 """
 
 from __future__ import annotations
@@ -164,22 +164,23 @@ def _tree_docs(git: Git, commit: str, listed: Sequence[tuple[str, str, str]], nu
     return {path: raw for (_, _, path), raw in zip(entries, blobs) if raw is not None}
 
 
-def _duplicate_fix(number: int, ref: Optional[str], commit: Optional[str]) -> str:
-    """同じ読み先に同じ番号の要求仕様書が 2 本あるときの直し方。`commit` が None なら作業場所の重なり。"""
-    # 複数の Issue をまとめた要求仕様書を外すと、その名前だけにある番号の要求が読めなくなる
-    keep = f"片方の名前にしか無い Issue の番号は、その要求が {_FOLDER}/ に残す要求仕様書に載るように、先に統合か分割をする"
+def _duplicate_fix(ref: Optional[str], commit: Optional[str]) -> str:
+    """同じ読み先に同じ番号の要求仕様書が 2 本以上あるときの直し方。`commit` が None なら作業場所の重なり。"""
+    # 読み出しはファイル名の番号で探すので、外すファイルの名前だけにある番号は、本文へ転記しただけでは見つからない
+    goal = (
+        f"候補のファイル名にある Issue の番号ごとに、その番号を名前に含む要求仕様書が {_FOLDER}/ に 1 本だけあり、"
+        "そのファイルに名前の番号すべての「元の Issue:」の行と要求がある状態"
+    )
+    merge = f"{goal}になるように、残す内容を決めて、要るなら統合・分割・ファイル名の変更をする（番号はファイル名で探すので、本文への転記だけでは足りない）"
     if commit is None:
         return (
-            f"内容を確かめて残すほうを選ぶ。{keep}。もう片方は、移す候補と移す先を利用者に示し、承認を得てから "
+            f"候補の内容を確かめ、{merge}。外すファイルは、移す候補と移す先を利用者に示し、承認を得てから "
             f"{_FOLDER}/ の外へ退避して打ち直す。移す先に同じ名前のファイルがあれば上書きせず、別の移す先を選ぶ"
             "（追跡していないファイルは、消すと戻せない）"
         )
     if ref is not None:
-        return (
-            f"指定したコミット {commit} に両方ある。残す要求仕様書を確かめ、#{number} の要求仕様書がその 1 本だけに"
-            f"なっているコミットを指定して打ち直す。そのコミットでは、{keep}"
-        )
-    return f"起点のコミット {commit} に両方ある。残すほうだけを作業場所の {_FOLDER}/ に置いて打ち直す"
+        return f"指定したコミット {commit} の候補を確かめ、{merge}。その状態のコミットを指定して打ち直す"
+    return f"起点のコミット {commit} の候補を確かめ、{merge}。直した要求仕様書を作業場所の {_FOLDER}/ に置いて打ち直す"
 
 
 def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -> Lookup:
@@ -205,7 +206,7 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
             paths = by_number[number] if number in by_number else []
             if len(paths) > 1:
                 raise RequirementsError(
-                    "precondition", f"#{number} の要求仕様書が 2 本ある: {'、'.join(paths)}。{_duplicate_fix(number, ref, commit)}"
+                    "precondition", f"#{number} の要求仕様書が {len(paths)} 本ある: {'、'.join(paths)}。{_duplicate_fix(ref, commit)}"
                 )
             if not paths:
                 continue
