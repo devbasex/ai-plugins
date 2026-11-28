@@ -170,7 +170,8 @@ plugins/ndf/src/ndf/
   - 副作用: git の起動の回数は番号の数に比例しない。起点コミットの解決・履歴の始点の確認（`Git.history_start`）・`<起点コミット>..HEAD` の履歴の照会・ツリーの一覧は各 1 回以下である（git 2.36 より古い環境の打ち直しは、`Git.name_status_log` の節のとおり）。内容の読み出しは削除の履歴と起点のツリーで各 1 回以下、合わせて 2 回以下である。1 回にまとめないのは、起点のツリーから読む番号が、履歴の内容を読んで版を選び終えるまで決まらないためである。まとめるには、履歴の検索が起点のツリーの候補も受け取る必要がある。ファイルの読み出しは `issues/` を 1 回開いた記述子から行う
   - 起点のコミットの解決・起点のツリー・`ref` の解決とツリーは、置換参照を読まず、手元に無いオブジェクトを取得しない `Git`（`Git.local_objects`）で読む。返すコミットの id と読んだ内容を一致させ、部分クローンでもリモートへ問い合わせないためである。手元に無ければ `git fetch` を案内して止まる
 - `worktree_candidates`
-  - 副作用: 作業場所の根を祖先のリンクを検査しながら開き（`worker_paths.open_resolved`）、その記述子から `issues/` をリンクをたどらずに開く（`open_subdir`）。`issues/` と祖先の検査（`check_unshared`）は、候補の名前を列挙する前に行う。検査の前に列挙すると、`issues/` の項目を動かせる別の利用者が候補を外し、履歴や起点の古い要求仕様書を読ませられるためである。`issues/` が無いときも、根を同じく検査してから無いとみなす
+  - 副作用: 作業場所の根を祖先のリンクを検査しながら開き（`worker_paths.open_resolved`）、その記述子から `issues/` をリンクをたどらずに開く（`open_existing_subdir`）。`issues/` の所有者はここでは問わない。root が持つ読み取り専用のチェックアウトも読むためで、所有者が呼んだ利用者か root であることは次の検査で確かめる。`issues/` と祖先の検査（`check_unshared`）は、候補の名前を列挙する前に行う。検査の前に列挙すると、`issues/` の項目を動かせる別の利用者が候補を外し、履歴や起点の古い要求仕様書を読ませられるためである。`issues/` が無いときも、根を同じく検査してから無いとみなす。作業場所の根そのものを開けないときは `precondition` で止まる。根を移せる別の利用者が、要求仕様書が無いと読ませて履歴や起点の古い版へ進ませないためである
+  - 個人グループの判定（`reuse_group_checks`）の範囲は、根を開くときの祖先のリンクの検査から本文を読むまでである。個人グループとみなすのは、アカウントとグループの名前サービスが `files` と `systemd` だけのときに限る。SSSD などは一覧に出ないアカウントがあり、同じ GID を主グループに持つ別の利用者を見落とすためである
 
 ### 異常系の処理
 
@@ -180,6 +181,7 @@ plugins/ndf/src/ndf/
 | `parse_doc` | UTF-8 で読めない | 壊れたファイル | `bytes.decode` | 止める | `check_failed` | 直して打ち直せる |
 | `criteria_of` | 条件の文が重なる | 同じ文の条件が 2 つある | 版の集合を作る所 | 止める | `check_failed`。重なる番号を書く | 直して打ち直せる |
 | `worktree_candidates` | 候補がリンク・特殊ファイル・ほかの利用者の持ち物、`issues/` か祖先が差し替えられる、ACL の項目がある | 共有の環境で別の利用者が置いた | `worker_paths.check_owned`・`check_unshared`・`has_acl` | 止める（内容を読まない） | `precondition`。理由（`EntryUnsafe` の種類）を書く | 権限を直して打ち直せる |
+| `worktree_candidates` | 作業場所の根を開けない | 作業場所が消えた・移された | `open_resolved` の `FileNotFoundError` | 止める（要求仕様書が無いとはみなさない） | `precondition`。作業場所を確かめるよう書く | 作業場所を戻して打ち直せる |
 | `tree_candidates` | エントリのモードが 100644・100755 でない | リンクやサブモジュール、要求仕様書と同じ名前のディレクトリ | `tree_entries` の結果 | 止める | `precondition` | 直したコミットで打ち直せる |
 | `lookup` | 同じ読み先に同じ番号の要求仕様書が 2 本 | 統合の前後のファイルが両方ある | 番号ごとの候補を数える所 | 止める | `precondition`。候補のパスを並べ、読み先ごとの直し方を書く | 作業場所の重なりは、内容を確かめて残すほうを選び、もう片方を `issues/` の外へ退避する（追跡していないファイルは、消すと戻せない）。指定したコミットの重なりは、残す要求仕様書を確かめ、対象の番号の要求仕様書がその 1 本だけになっているコミットを指定して再実行する。起点のツリーの重なりは残すほうだけを作業場所に置く |
 | `lookup` | git を読めない・起点のリモート追跡ブランチが無い・履歴が浅い | 取得前、浅い clone | `GitError`・`commit_or_none` が None・`git rev-parse --is-shallow-repository` | 止める | `precondition`。`git fetch` か `--unshallow` を案内する | 取得して打ち直せる |
@@ -212,7 +214,7 @@ plugins/ndf/src/ndf/
 | `criteria_of` | `core/plan/inputs_decide.criteria` | `core/plan/inputs_decide.py` を読んだ | 使う（番号の数え方を共有する。条件の文は、同じモジュールの `criteria_blocks` で継続の行まで読む） |
 | `criterion_digest`・`criteria_list_digest` | `hashlib.sha256`・`domains/loop/acceptance_decide` の今の表 | `grep -rn sha256 src/ndf/core` | 使う（`hashlib`）。今の確認の表は版を持たないので、版を計算する既存の関数は無い |
 | `parse_doc` | markdown-it-py（`domains/materials/collect._tokens`） | `grep -rn MarkdownIt src/ndf` | コードブロックと HTML コメントの範囲だけに使う（`inputs_decide` が読む）。条件の行は `inputs_decide.criteria` が行で読み、数え方を変えない |
-| `worktree_candidates` | `contracts/worker_paths.open_resolved`・`open_subdir`・`read_bytes`・`check_owned`・`check_unshared`・`has_acl` | `contracts/worker_paths_open.py` を読んだ | 使う |
+| `worktree_candidates` | `contracts/worker_paths.open_resolved`・`open_existing_subdir`・`read_bytes`・`check_owned`・`check_unshared`・`has_acl` | `contracts/worker_paths_open.py` を読んだ | 使う |
 | `tree_candidates` | `Git.blobs`・`adapters/git.REGULAR_MODES` | `adapters/git.py` を読んだ | 使う。ツリーの一覧は新設の `Git.tree_entries` |
 | `base_commit` | `progress.command.base_ref` | `progress/command.py` を読んだ | 使えない（`progress` の層にあり、`core` から呼ぶと層の向きに反する）。`Git.commit_or_none` を使う |
 | `lookup`・`find` | `domains/docrebuild/drive.requirements_of` | `grep -rn requirements.md src/ndf` | 使えない（作業場所の単番号のパスだけを見る） |
@@ -884,7 +886,7 @@ plugins/ndf/src/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `Git.tree_entries` | `adapters/git.py` | 新設 | `(self, commit: str, prefix: str) -> list[tuple[str, str, str, str]]` | `git ls-tree -z` 1 回で、`prefix` の直下のエントリ（ディレクトリを含む）の（モード・種類・id・パス）を返す |
+| `Git.tree_entries` | `adapters/git.py` | 新設 | `(self, commit: str, prefix: str) -> list[tuple[str, str, str, str]]` | `prefix` は `issues/` のように `/` で終わるディレクトリのパスとする。`git ls-tree -z` 1 回でその直下のエントリ（ディレクトリを含む）を列挙し、各エントリのモード、種類、ID、パスを返す |
 | `Git.local_objects` | 同上 | 新設 | `(self) -> Git` | 同じ作業場所で、置換参照を読まず（`GIT_NO_REPLACE_OBJECTS`）、手元に無いオブジェクトを取得しない（`NO_LAZY_FETCH`）`Git` を返す |
 | `Git.isolated` | 同上 | 新設 | `(self, objects: Path, id_length: int) -> ContextManager[Git]` | 利用者の設定と置換参照を読まず、取得先を持たない一時の git ディレクトリで動く `Git` を返す。`name_status_log` と本文の `objects` はこの中で呼ぶ |
 | `Git.name_status_log` | 同上 | 新設 | `(self, include: Sequence[str], exclude: Sequence[str]) -> list[tuple[str, tuple[str, ...], list[tuple[str, str, str, str]]]]` | `git log` で、範囲のすべてのコミットの（コミット・親・（状態・パス・変更前の blob とモード）の並び）を返す。引数と形式は下の箇条書き |

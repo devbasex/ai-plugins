@@ -54,16 +54,21 @@ def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]
 
     ほかの利用者が用意・差し替え・書き換えできる名前は、内容を読まずに `RequirementsError("precondition")` で止まる。
     作業場所の根は祖先のリンクを検査しながら開き（`open_resolved`）、`issues/` はその記述子からリンクをたどらずに開く。
-    `issues/` と祖先をほかの利用者が差し替えられないことは、候補を列挙する前に確かめる（候補を外されて、履歴や起点の古い
-    要求仕様書へ進まないため）。`issues/` が無いときも、根に作られ・戻されないことを確かめてから無いとみなす。
+    `issues/` は所有者を問わずに開き（root の持ち物の読み取り専用のチェックアウトも読む）、`issues/` と祖先をほかの利用者が
+    差し替えられないことを、候補を列挙する前に確かめる（候補を外されて、履歴や起点の古い要求仕様書へ進まないため）。
+    `issues/` が無いときも、根に作られ・戻されないことを確かめてから無いとみなす。根そのものを開けなければ止まる
+    （移された作業場所を「要求仕様書が無い」と読まない）。個人グループの判定は、祖先のリンクの検査も含めて gid ごとに 1 回。
     """
     folder = Path(root) / _FOLDER
     try:
         with contextlib.ExitStack() as stack:
-            top = stack.enter_context(worker_paths.open_resolved(Path(root)))
             stack.enter_context(worker_paths.reuse_group_checks())
             try:
-                wd = stack.enter_context(worker_paths.open_subdir(top, _FOLDER))
+                top = stack.enter_context(worker_paths.open_resolved(Path(root)))
+            except FileNotFoundError:
+                raise RequirementsError("precondition", f"作業場所 {root} を開けない。作業場所を確かめて打ち直す") from None
+            try:
+                wd = stack.enter_context(worker_paths.open_existing_subdir(top, _FOLDER))
             except FileNotFoundError:
                 worker_paths.check_unshared(top)
                 return {}
@@ -72,8 +77,6 @@ def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]
             worker_paths.check_owned(wd, names)
             # オーナー・書き込み権限・ACL は、本文を読むのと同じ記述子で確かめる
             found = {posixpath.join(_FOLDER, name): worker_paths.read_bytes(wd, name, trusted=True) for name in names}
-    except FileNotFoundError:
-        return {}
     except worker_paths.EntryUnsafe as exc:
         raise _unsafe(str(folder), f"{exc.name}（{exc.kind}）") from None
     except (worker_paths.EntryError, OSError) as exc:

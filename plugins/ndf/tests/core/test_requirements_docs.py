@@ -524,7 +524,8 @@ def test_find_stops_on_a_missing_number(repo: Path) -> None:
 def test_worktree_candidates_match_whole_numbers(tmp_path: Path) -> None:
     _write(tmp_path, "issues/issue-78-requirements.md", 78)
     assert docs.worktree_candidates(tmp_path, frozenset({7, 8})) == {}
-    assert docs.worktree_candidates(tmp_path / "no-such", frozenset({7})) == {}
+    # PR 4781 の r2-2: 作業場所の根を開けなければ、要求仕様書が無いとは読まずに止まる
+    assert "no-such" in _stops(lambda: docs.worktree_candidates(tmp_path / "no-such", frozenset({7}))).detail
 
 
 def _link(target: Path, repo: Path) -> None:
