@@ -568,8 +568,18 @@ COMMANDS: dict[str, command.Command] = {
 }
 
 
+def _with_existing_store(cwd: Path, handler: command.Command, a: argparse.Namespace) -> dict[str, Any]:
+    """照会だけのサブコマンドの `command.with_store`。保存先と DB を用意せず、変えずに開く（`store.open_existing`）。
+
+    用意か移行が要れば、何も書かずに `store.StoreNotReady`。"""
+    root = command.store_root_of(cwd)
+    with store.open_existing(store.default_url(root), root) as st:
+        return command.with_warnings(handler(a, cwd, st), after=st.warnings)
+
+
 def main(argv: list[str]) -> int:
     """サブコマンド `ndf progress` のうち工程を流さないもの。`COMMANDS` はここで受け、ほかは `command` へ渡す。"""
     if not argv or argv[0] not in COMMANDS:
         return command.main(argv)
-    return command.run_main(command.parser(), lambda a, cwd: command.with_store(cwd, COMMANDS[a.action], a), argv)
+    opened = _with_existing_store if argv[0] == "request-status" else command.with_store
+    return command.run_main(command.parser(), lambda a, cwd: opened(cwd, COMMANDS[a.action], a), argv)

@@ -41,6 +41,8 @@ lanes = _load("lanes")
 @pytest.fixture
 def env(repo, st, monkeypatch):
     """作業と GitHub の偽物の `Env`。`finish` が読む GitHub も同じ偽物にする。"""
+    # `present` は打った側の環境変数を読むので、実行した人のオーガナイザーへリクエストを書かない
+    monkeypatch.delenv("NDF_ORGANIZER_DIR", raising=False)
     values = lanes.values(repo, "sprint/s1")
     calls: list[str] = []
     script: dict[str, list] = {}
@@ -106,7 +108,7 @@ def _next(st, tid, repo, env) -> dict:
     observe = answering.github_observe(repo, st.root, reader=env.reader)
     why = gate.recheck(st, tid, observe)
     out = lanes.turn(st, tid, repo, env.env)
-    out = gate.present(st, tid, repo, out, observe, env={})
+    out = gate.present(st, tid, repo, out, observe)
     return command.with_warnings(out, before=[why] if why else [])
 
 

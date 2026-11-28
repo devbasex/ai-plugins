@@ -16,6 +16,7 @@ import pytest
 from plan_decls import REPO, decl, doc
 from result_json import last_result
 
+from ndf.core import durable
 from ndf.progress import command, gate, lane, model, plan, run, store
 from ndf.progress.gate import answering, asking, entry, finishing, release, requests, targets
 from ndf.progress.plan import external
@@ -339,6 +340,36 @@ def test_records_from_before_the_reopen_are_not_withdrawn_again(repo, st, env, c
     assert requests.issued(run.read(st, tid), [DEPLOY]) == []
 
 
+@pytest.mark.parametrize("left", [None, "old.txt"], ids=["missing", "legacy"])
+def test_request_status_stops_without_writing_when_the_store_is_not_ready(repo, capsys, monkeypatch, tmp_path, left):
+    """照会は保存先を作らず、旧い形の保存先を退避しない。"""
+    root = tmp_path / "common" / "ndf" / "state"
+    monkeypatch.setattr(command, "store_root_of", lambda cwd: root)
+    if left is not None:
+        root.mkdir(parents=True)
+        (root / left).write_text("旧い保存先")
+
+    out = _status(capsys, "sprint:none", "lane-release-other")
+
+    assert out["status"] == "stopped" and out["cause"]["kind"] == "precondition", out
+    if left is None:
+        assert not root.exists()
+    else:
+        assert [p.name for p in root.parent.iterdir()] == ["state"] and [p.name for p in root.iterdir()] == [left]
+
+
+def test_request_status_opens_the_store_without_preparing_it(repo, st, env, capsys, monkeypatch):
+    """用意の済んだ保存先でも、用意・検査・バックアップをする経路（`open_store`）を通らない。"""
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    monkeypatch.setattr(durable, "prepare_store", lambda *a, **k: pytest.fail("保存先を用意した"))
+    monkeypatch.setattr(store, "open_store", lambda *a, **k: pytest.fail("DB を用意して開いた"))
+
+    out = _status(capsys, tid, gate.request_id(q))
+
+    assert out["status"] == "ok" and out["metrics"]["valid"] is True, out
+
+
 def _show(st, tid, repo, env, monkeypatch, how: str) -> dict:
     """リリース承認の待ちを、自動の流れの表示（`present`）か `ndf progress question` で出し直す。"""
 
@@ -348,7 +379,7 @@ def _show(st, tid, repo, env, monkeypatch, how: str) -> dict:
     if how == "question":
         monkeypatch.setattr(finishing, "github_observe", lambda *a: observe)
         return finishing.ask_question(st, tid, DEPLOY, None, repo)
-    return entry.present(st, tid, repo, run.advance(st, tid, repo, env.env), observe, env={})
+    return entry.present(st, tid, repo, run.advance(st, tid, repo, env.env), observe)
 
 
 @pytest.mark.parametrize("how", ["present", "question"])
@@ -398,7 +429,7 @@ def test_a_presentation_made_while_reading_the_target_is_not_overwritten(repo, s
         _present(st, q, newer)  # 読んでいる間に、別の呼び出しが提示し終える
         return gate.Target(head="h1", base="main", repo="o/r", pr=8)
 
-    out = entry.present(st, tid, repo, run.advance(st, tid, repo, env.env), observe, env={})
+    out = entry.present(st, tid, repo, run.advance(st, tid, repo, env.env), observe)
 
     assert out["next"]["argv"][1:4] == ["progress", "next", tid], out
     assert asking.read_presented(st.root, q) == newer
@@ -421,3 +452,22 @@ def test_a_reread_that_meets_a_busy_lock_points_to_wait(repo, st, env, capsys, m
     out = entry._cmd_reread(SimpleNamespace(machine_id=tid), repo, st, lambda _q, material=True: gate.Target())
 
     assert out["next"]["argv"][1:4] == ["progress", "wait", tid], out
+
+
+def test_a_wait_that_meets_a_busy_lock_keeps_its_timeout(repo, st, env, capsys, monkeypatch):
+    tid = _new(capsys)
+    _at_release(st, tid, repo, env)
+    waiting = run.advance(st, tid, repo, env.env)
+    monkeypatch.setitem(run.COMMANDS, "wait", lambda *a: waiting)
+
+    @contextlib.contextmanager
+    def busy(*_args):
+        raise model.Refused("回答か開き直しを書いている")
+        yield
+
+    monkeypatch.setattr(store, "approval_lock", busy)
+    a = SimpleNamespace(action="wait", machine_id=tid, timeout=5.0)
+
+    out = entry._progress(a, repo, st, lambda _q, material=True: gate.Target())
+
+    assert out["next"]["argv"][1:] == ["progress", "wait", tid, "--timeout", "5.0"], out

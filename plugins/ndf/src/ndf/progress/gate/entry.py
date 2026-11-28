@@ -21,7 +21,7 @@ import logging
 import os
 import shlex
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -81,14 +81,14 @@ def present(
     cwd: Path,
     out: dict[str, Any],
     observe: Observe,
-    env: Optional[Mapping[str, str]] = None,
-    again: str = "next",
+    again: Sequence[str] = ("next",),
 ) -> dict[str, Any]:
     """`ndf progress` の結果（next・wait・work）が承認ゲート（`ndf.listen`）の待ちなら、質問・承認資料・回答ごとのルートの結果に
     差し替える。リリース承認ゲートならレーンのリリースのリクエストも出す（`request_release`）。
 
     提示の書き換えとリクエストの発行は `showing` の中で行う。`showing` が書かなければ、質問を作らずに
-    `ndf progress <again>` を案内する（`busy_result`）。`again` は打った操作で、`reread` だけは `wait`。"""
+    `ndf progress <again の先頭> <ID> <again の残り>` を案内する（`busy_result`）。`again` は打った操作と引き継ぐ引数で、
+    `reread` だけは `wait`。"""
     v = run.read(st, machine_id)
     m = run.decide(v)
     if out["status"] != result.GATE or m.action != run.Action.GATE or m.step is None or not invoke.is_listen(m.step):
@@ -102,10 +102,10 @@ def present(
     warned = list(out["warnings"]) if "warnings" in out else []
     with showing(st, v, asked, observe) as shown:
         if shown is None:
-            return command.with_warnings(busy_result(machine_id, again, machine_id), before=warned)
+            return command.with_warnings(busy_result(machine_id, again[0], machine_id, *again[1:]), before=warned)
         q, path = shown
         try:
-            sent = request_release(st, v, q, env if env is not None else os.environ)
+            sent = request_release(st, v, q, os.environ)
         except (model.Refused, external.ExchangeError, OSError) as exc:
             sent, warned = None, [*warned, f"リリースのリクエストを出せなかった（人が ndf answer で回答する）: {exc}"]
     if sent is not None:
@@ -635,7 +635,9 @@ def _progress(a: argparse.Namespace, cwd: Path, st: store.Store, observe: Option
     out = run.COMMANDS[a.action](run.with_env(a, env), cwd, st)
     if a.action == "wait":
         reader.forget()  # 待ちの間に PR が変わりうるので、承認資料は読み直した対象で作る（`work` はステップを流すたびに捨てる）
-    return command.with_warnings(present(st, a.machine_id, cwd, out, seen, again=a.action), before=[w for w in before if w])
+    # 打ち直しでも、指定された待ちの上限を使う
+    again = (a.action, "--timeout", str(a.timeout)) if a.action == "wait" else (a.action,)
+    return command.with_warnings(present(st, a.machine_id, cwd, out, seen, again=again), before=[w for w in before if w])
 
 
 def _took(st: store.Store, machine_id: str, observe: Observe, post: Post = no_post) -> Optional[str]:
@@ -655,7 +657,7 @@ def _cmd_reread(a: argparse.Namespace, cwd: Path, st: store.Store, observe: Opti
     verify = verifier(st, seen, git_docs_only(cwd), revoke, reader.forget)
     out = reread(st, a.machine_id, cwd, replace(_drive_env(st, cwd, reader, revoke, hub), verify=verify))
     # 待ちの書き直しと読み手役のステップは済んでいるので、提示の競合では打ち直さず、今の待ちを表示する `wait` を案内する
-    return present(st, a.machine_id, cwd, out, seen, again="wait")
+    return present(st, a.machine_id, cwd, out, seen, again=("wait",))
 
 
 def reread_parser() -> argparse.ArgumentParser:
