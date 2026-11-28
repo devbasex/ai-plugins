@@ -62,7 +62,7 @@ def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]
                 return {}
             worker_paths.check_unshared(wd)
             worker_paths.check_owned(wd, names)
-            # 持ち主・書き込み権限・ACL は、本文を読むのと同じ記述子で確かめる
+            # オーナー・書き込み権限・ACL は、本文を読むのと同じ記述子で確かめる
             found = {posixpath.join(_FOLDER, name): worker_paths.read_bytes(wd, name, trusted=True) for name in names}
     except FileNotFoundError:
         return {}
@@ -168,7 +168,7 @@ def find(numbers: Sequence[int], **kw: Any) -> list[Doc]:
         gaps = [{"kind": "requirements", "name": f"#{n}", "reason": reason} for n in got.missing]
         listed = "・".join(f"#{n}" for n in got.missing)
         raise RequirementsError("incomplete", f"{reason}（{listed}）。要求仕様書を書いて打ち直す", gaps)
-    # 同じパスでも読み先やコミットが違えば別の版なので、パスではなく `Doc` そのもので重なりを除く
+    # 同じパスでも読み先やコミットが違えば別のバージョンなので、パスではなく `Doc` そのもので重なりを除く
     return list({id(got.docs[n]): got.docs[n] for n in numbers}.values())
 
 
