@@ -9,8 +9,8 @@ Codex の 2 つです。Kiro CLI と agy へは配らず、cross-review / cross-
 
 | ランタイム | 公開 Skill | マニフェスト |
 | --- | --- | --- |
-| Claude Code | 49 個 | `.claude-plugin/plugin.json` |
-| Codex | 45 個 | `.codex-plugin/plugin.json` |
+| Claude Code | 50 個 | `.claude-plugin/plugin.json` |
+| Codex | 46 個 | `.codex-plugin/plugin.json` |
 
 **11.0.0 で中身を作り直しました。** 10 系の `scripts/` の下のスクリプトは無くなり、Skill と hook が呼ぶ処理は
 すべて 1 つのエントリポイント `bin/ndf` のサブコマンドになりました（下の「ndf コマンド」）。10 系の README は
@@ -24,7 +24,7 @@ plugins/ndf/
 ├── .codex-plugin/plugin.json    # Codex のマニフェスト（manifests/skills.json から作る）
 ├── bin/ndf                      # サブコマンドのエントリポイント（ndf <サブコマンド>）
 ├── bin/ndf-claude               # NDF を読み込んだ claude の起動
-├── skills/                      # 配る Skill の唯一の実体（49 個）
+├── skills/                      # 配る Skill の唯一の実体（50 個）
 ├── skills/AUTHORING.md          # Skill 執筆の規約
 ├── manifests/skills.json        # Skill ごとの配るランタイムの表
 ├── agents/                      # Claude Code のサブエージェント定義（専門 8 個と、3 層の定義 3 個（supervisor 2・worker 1））
@@ -245,14 +245,14 @@ agy models   # 認証確認
 ```text
 $CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills/<skill>/SKILL.md
 # 既定 ($CODEX_HOME=~/.codex) の例:
-# ~/.codex/plugins/cache/ai-plugins/ndf/11.0.46/skills/deploy/SKILL.md
+# ~/.codex/plugins/cache/ai-plugins/ndf/11.0.52/skills/deploy/SKILL.md
 ```
 
 実体のパスは `codex plugin list` で確かめます。
 
 ```bash
 codex plugin list | grep 'ndf@ai-plugins'
-# => ndf@ai-plugins  installed, enabled  11.0.46  <path>
+# => ndf@ai-plugins  installed, enabled  11.0.52  <path>
 ```
 
 Claude Code では `disable-model-invocation: true` と `/ndf:deploy` のスラッシュコマンドで同じ役割を果たします。

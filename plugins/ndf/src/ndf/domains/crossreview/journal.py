@@ -60,6 +60,8 @@ SKIPPED_MVV = "skipped_mvv"
 FIXER_REASON = "fixer_reason"
 # 根拠の記述の誤りの指摘が、次の確かめで同じ誤りかを見分ける欄（`citation_key`）
 CITATION_KEY = "citation_key"
+# 指摘を挙げた相手役の席の並び（#2944 の効果指標。`by` は最初に挙げた席だけを持つ）
+RAISERS = "raisers"
 
 
 def new_occurrence() -> str:
@@ -172,6 +174,15 @@ def _classify(row: dict[str, Any], item: dict[str, Any], named: str, items: Sequ
     row |= {MVV: found[0], PINNED: True, JUDGED: mvv, "severity": criteria_decide.heavier(*pinned)}
 
 
+def _keep_heavier(row: dict[str, Any], raised: Optional[str]) -> None:
+    """同じ指摘の別の報告の重要度 `raised` を `row` に重ねる（重い方を残す。重さを固定した指摘は固定する前の重さも同じ）。"""
+    severity = criteria_decide.heavier(criteria_decide.severity_of(row.get("severity")), raised)
+    if severity is not None:
+        row["severity"] = severity
+    if UNPINNED in row:
+        row[UNPINNED] = criteria_decide.heavier(criteria_decide.severity_of(row[UNPINNED]), raised)
+
+
 def _skip_is_void(row: dict[str, Any], named: Optional[str], mvv: Optional[str]) -> bool:
     """出し直された見送り済みの指摘を、判定し直すか。別の MVV での見送りと、必ず人の承認が要る操作と今回初めて言われた
     指摘（修正担当が見送りを決められない）が当たる。"""
@@ -243,6 +254,35 @@ def _raise_severity(known: dict[str, Any], new: Mapping[str, Any]) -> None:
         known[UNPINNED] = criteria_decide.heavier(criteria_decide.severity_of(known[UNPINNED]), new["severity"])
 
 
+def _serious(row: Mapping[str, Any]) -> bool:
+    """重大な指摘（critical か major）か。重要度の分からない指摘は数えない。"""
+    severity = criteria_decide.severity_of(row.get("severity"))
+    return severity is not None and criteria_decide.blocking(severity)
+
+
+def undecided_serious(rows: Sequence[Mapping[str, Any]]) -> bool:
+    """相手役が挙げた重大な指摘に、直すか見送るかを決めていないものがあるか。"""
+    return any(_serious(r) and store.list_of(r, RAISERS) and r["outcome"] not in fin.DECIDED for r in rows)
+
+
+def experiment_values(
+    rows: Sequence[Mapping[str, Any]], first: Optional[Collection[str]], seats: Sequence[str]
+) -> tuple[Optional[int], dict[str, Optional[float]]]:
+    """効果指標の元の数（#2944）: 1 ラウンド目の採用された重大な指摘の数と、シートごとの挙げた割合。`first` は 1 ラウンド目の時点で
+    重大だった指摘の id で、採否だけを `rows` の今の状態から引く（後のラウンドで重要度が上がった指摘は数に入れない）。
+
+    採用は修正担当が直した指摘で、相手役が挙げたもの（`raisers`）だけを数える。数は、`first` が無いか、1 ラウンド目の重大な指摘に
+    決めていないものがあれば None。割合は、シートが 2 つ以上で採用が 1 件以上のときだけ値を持つ。
+    """
+    major = [r for r in rows if _serious(r) and store.list_of(r, RAISERS)]
+    mine = [r for r in rows if first is not None and r["id"] in first and store.list_of(r, RAISERS)]
+    unknown = first is None or any(r["outcome"] not in fin.DECIDED for r in mine)
+    count = None if unknown else sum(r["outcome"] == fin.FIXED for r in mine)
+    adopted = [store.list_of(r, RAISERS) for r in major if r["outcome"] == fin.FIXED]
+    valued = len(seats) > 1 and bool(adopted)
+    return count, {s: sum(s in by for by in adopted) / len(adopted) if valued else None for s in seats}
+
+
 class FindingJournal:
     """指摘のジャーナル（id から行の辞書。状態ファイルの findings に並べる形のまま持つ）と、その規則。
 
@@ -270,6 +310,8 @@ class FindingJournal:
         self._arrived: frozenset[str] = frozenset()
         self._reports: dict[str, list[Mapping[str, Any]]] = {}
         self._round = 0
+        # 最後の `enter` で相手役が挙げ、その回に受け付けた重要度が重大だった指摘の id（#2944 の効果指標）
+        self.entered_serious: list[str] = []
         # 最後の `enter` か `carry` で、指摘の MVV の項目について結果に残す注意
         self.warnings: list[str] = []
         # 最後の `carry` で、前の実行が残した MVV の判定を重ねて変わった、既にある指摘の id
@@ -300,6 +342,8 @@ class FindingJournal:
         before = len(self.revived)
         self.returned = []
         _unlower(by_key, raised, items)
+        # このラウンドの報告だけを指摘ごとに重ねた重さ（前のラウンドの重さを持つ行とは別の値。#2944）
+        this_round: dict[str, dict[str, Any]] = {}
         for item in raised:
             key = _body_key(item.get("text"))
             if key is None:
@@ -318,9 +362,17 @@ class FindingJournal:
                 revived = len(self.revived)
                 self._raised_again(known, item, round_no, named, mvv)
                 fresh += self.revived[revived:]
-            self._classify_by_mvv(known, item, named, items, mvv, unknown, unexplained)
+            self._classify_by_mvv(known, item, named, items, mvv, (unknown, unexplained))
             if parked and PARKED not in known:
                 unparked[str(known["id"])] = item
+            if isinstance(item.get("by"), str):
+                known[RAISERS] = list(dict.fromkeys([*store.list_of(known, RAISERS), item["by"]]))
+            # このラウンドの報告だけを重ねた重さ（効果指標。#2944）
+            reported = _raised(item, named)["severity"]
+            seen = this_round.setdefault(str(known["id"]), {"severity": reported})
+            _keep_heavier(seen, reported)
+            if named is not None and known.get("by") != BY_NDF:
+                _classify(seen, item, named, items, mvv)
             touched[key] = known
             same.setdefault(str(known["id"]), []).append(item)
         self._move_unparked(unparked, same, round_no)
@@ -329,6 +381,7 @@ class FindingJournal:
         self.raised_ids, self._arrived, self._reports = list(same), frozenset(fresh), same
         self._round = round_no
         self.warnings = _mvv_warnings(round_no, unknown, unexplained)
+        self.entered_serious = [fid for fid, seen in this_round.items() if _serious(seen)]
         return frozenset(key for key, row in touched.items() if _blocking(row))
 
     def _classify_by_mvv(
@@ -338,11 +391,11 @@ class FindingJournal:
         named: Optional[str],
         items: Sequence[str],
         mvv: Optional[str],
-        unknown: list[str],
-        unexplained: list[str],
+        notes: tuple[list[str], list[str]],
     ) -> None:
-        """出された指摘を MVV の項目で分類し、注意の対象の id を `unknown`（承認済みでない項目を示した）と
-        `unexplained`（影響の説明が無い）へ足す。"""
+        """出された指摘を MVV の項目で分類し、注意の対象の id を `notes` の 2 つの並び（前は承認済みでない項目を示した指摘、
+        後ろは影響の説明が無い指摘）へ足す。"""
+        unknown, unexplained = notes
         if named is not None and known.get("by") != BY_NDF:
             _classify(known, item, named, items, mvv)
             if _text(item.get("impact")) is None:

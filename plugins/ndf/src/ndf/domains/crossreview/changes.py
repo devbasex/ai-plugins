@@ -139,12 +139,8 @@ _DIFF = (
     "-c",
     "diff.suppressBlankEmpty=false",
     "diff",
-    "--no-color",
-    "--no-ext-diff",
-    "--no-textconv",
+    *git.FIXED_DIFF,
     "--no-relative",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
     "--unified=3",
     "--inter-hunk-context=0",
     "--find-renames",
@@ -362,7 +358,7 @@ class _Delta(NamedTuple):
 Listings = dict[str, tuple[dict[str, _Entry], frozenset[str]]]
 
 
-def _listing(g: git.Git, span: str, listed: Listings) -> tuple[dict[str, _Entry], frozenset[str]]:
+def _span_listing(g: git.Git, span: str, listed: Listings) -> tuple[dict[str, _Entry], frozenset[str]]:
     """差分 `span` の一覧。`listed` に無ければ読んで入れる。"""
     if span not in listed:
         listed[span] = _read_listing(g, span)
@@ -392,17 +388,17 @@ def _read_listing(g: git.Git, span: str) -> tuple[dict[str, _Entry], frozenset[s
 
 
 def _delta(g: git.Git, span: str, listed: Listings) -> _Delta:
-    entries, binary = _listing(g, span, listed)
-    return _Delta(entries, binary, _hunks(g, span))
+    entries, binary = _span_listing(g, span, listed)
+    return _Delta(entries, binary, _span_hunks(g, span))
 
 
-def _hunks(g: git.Git, span: str) -> dict[str, tuple[Hunk, ...]]:
+def _span_hunks(g: git.Git, span: str) -> dict[str, tuple[Hunk, ...]]:
     """差分 `span` の行の差分を、後ろの側のパス（消したファイルは前のパス）ごとに返す。一覧は読まない。"""
     return _parsed_hunks(g.run_bytes(*_DIFF, span).decode("utf-8", errors="surrogateescape"))
 
 
 def _parsed_hunks(text: str) -> dict[str, tuple[Hunk, ...]]:
-    """行の差分の本文 `text` を `_hunks` の形にする。"""
+    """行の差分の本文 `text` を `_span_hunks` の形にする。"""
     hunks: dict[str, tuple[Hunk, ...]] = {}
     for names, found in _file_blocks(text):
         path = names.get(False) or names.get(True)
@@ -575,8 +571,8 @@ def _diff_of(g: git.Git, span: str, paths: Sequence[str]) -> str:
 
 def _pr_paths(g: git.Git, previous: Range, current: Range, listed: Listings) -> list[str]:
     """PR が前のラウンドの時点か今に変えるファイル（改名の元のパスを含む）。"""
-    seen, _ = _listing(g, f"{previous.base}...{previous.head}", listed)
-    now, _ = _listing(g, f"{current.base}...{current.head}", listed)
+    seen, _ = _span_listing(g, f"{previous.base}...{previous.head}", listed)
+    now, _ = _span_listing(g, f"{current.base}...{current.head}", listed)
     return sorted({p for e in (*seen.values(), *now.values()) for p in (e.old, e.new)})
 
 
@@ -584,7 +580,7 @@ def _added_paths(g: git.Git, current: Range, added: Sequence[str], listed: Listi
     """`added` のうち今の PR の差分として渡すパス（改名は元のパスを含む）。`added` が空なら一覧を読まない。"""
     if not added:
         return []
-    now, _ = _listing(g, f"{current.base}...{current.head}", listed)
+    now, _ = _span_listing(g, f"{current.base}...{current.head}", listed)
     return _with_old_paths(now, added)
 
 
@@ -627,7 +623,7 @@ def _given_or_read(g: git.Git, span: str, text: Optional[str]) -> dict[str, tupl
         hunks = _parsed_hunks(text)
         if not any("\ufffd" in path for path in hunks):
             return hunks
-    return _hunks(g, span)
+    return _span_hunks(g, span)
 
 
 def touched_since(
@@ -644,7 +640,7 @@ def touched_since(
     同じラウンドの `since_diff` の返り）、`pr_lines` は取得済みの `current.base...current.head` の全差分（`review_diff` の返り）。
     渡せばその行の差分を読み直さない（ファイルから読むときは改行を変換しない）。コミットが手元に無ければ `git.GitError`。"""
     span = f"{since}..{current.head}"
-    entries, _ = _listing(g, span, listed)
+    entries, _ = _span_listing(g, span, listed)
     changed = _given_or_read(g, span, since_lines)
     # PR の差分は行の番号だけを使うので、一覧は読まない
     shown = _given_or_read(g, f"{current.base}...{current.head}", pr_lines)

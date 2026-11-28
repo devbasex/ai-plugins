@@ -921,7 +921,7 @@ def _counted(outcome: Any, severity: str = "major", **marks: Any) -> dict[str, A
     ("findings", "summary"),
     [
         ([], "指摘 0（直した 0・見送った 0・未解決 0）"),
-        # 直した・見送ったは重さ・残した印・人の承認の印によらず数える。知らない終わり方は総数にだけ入る
+        # 直した・見送ったは重さ・直さずに残したか・人の承認が要るかによらず数える。知らない終わり方は総数にだけ入る
         (
             [
                 _counted(fin.FIXED, "minor", parked=True),

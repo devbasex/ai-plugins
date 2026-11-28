@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import git, run_log
-from ndf.contracts import limits
+from ndf.contracts import limits, writing
 from ndf.core.converge import oscillation, participants
 from ndf.domains.crossreview import changes, criteria_decide, prior_decide, round_scope, scope_decide, seats, store
 from ndf.domains.crossreview.fixer import Launcher
@@ -50,6 +50,7 @@ class ReviewingRun(seats.SeatRun, Protocol):
     snapshot: Optional[mvv.Snapshot]
     mvv: Optional[str]
     documents: bool
+    distinction: bool
     last_target: Optional[changes.Target]
     process: list[dict[str, str]]
     history: list[frozenset[str]]
@@ -126,7 +127,8 @@ def review_prompt(run: ReviewingRun, round_no: int, prep: Prepared, remarks: Opt
         lines.append("次のセクションはまだ詳細レビューを通っていない。1 セクションずつ読む: " + "・".join(scope.unreviewed))
     lines += criteria_decide.reviewer_block(run.cfg.settings.focus, run.snapshot)
     lines += criteria_decide.unit_block(criteria_decide.REVIEWER, run.cfg.unit)
-    lines += criteria_decide.document_block(criteria_decide.REVIEWER, run.documents, prep.previous)
+    block = criteria_decide.document_block(criteria_decide.REVIEWER, run.documents, prep.previous)
+    lines += block if run.distinction else map(writing.without_distinction, block)
     if run.cfg.handed:
         lines += ["組み直しが残した足すべき内容（足されたかを確かめる）:", *(f"- {h.id}: {h.text}" for h in run.cfg.handed)]
     if decided:
@@ -166,7 +168,7 @@ class Reviewed(NamedTuple):
     full_seats: tuple[str, ...] = ()
 
 
-def _keys(raised: Sequence[Mapping[str, Any]]) -> frozenset[str]:
+def _raised_keys(raised: Sequence[Mapping[str, Any]]) -> frozenset[str]:
     """相手役の指摘の、ジャーナルが同じ指摘と見分けるキー。"""
     return frozenset(oscillation.finding_key(t.strip()) for f in raised if isinstance(t := f.get("text"), str))
 
@@ -215,9 +217,9 @@ def review_round(
     read = None
     if full is not None:
         old = before.filled
-        others = _keys(before.raised) if old is None else old.others
+        others = _raised_keys(before.raised) if old is None else old.others
         keys = frozenset() if old is None else old.keys
-        read = FilledRead(full, keys | _keys(from_full), others | _keys(from_round))
+        read = FilledRead(full, keys | _raised_keys(from_full), others | _raised_keys(from_round))
     full_seats = tuple(s for s in (*before.full_seats, *filled_now) if s in unread)
     return Reviewed(raised, unread, len(unread) == len(run.seats), read, full_seats)
 

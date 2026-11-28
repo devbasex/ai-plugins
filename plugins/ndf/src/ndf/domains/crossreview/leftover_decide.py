@@ -185,14 +185,14 @@ def issue_mark(ident: str) -> str:
     return f"<!-- {_ENTRY}:cross-review-leftover {ident} -->"
 
 
-def _lines_of(text: str) -> list[str]:
+def _split_lines(text: str) -> list[str]:
     return text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
 
 
 def _fenced(part: str) -> str:
     """閉じていないコードブロックを閉じる（後ろの欄と PR の URL がコードの中に入らないようにする）。"""
     # 後ろに足した行まで囲みが続くかで見分ける
-    end = len(_lines_of(part)) + 1
+    end = len(_split_lines(part)) + 1
     for token in MarkdownIt().parse(f"{part}\n\nx"):
         if token.type == "fence" and token.level == 0 and token.map and token.map[1] > end:
             return f"{part}\n{token.markup}"
@@ -218,7 +218,7 @@ def trusted(author_id: int, me: int, account_ids: Collection[int]) -> bool:
 
 def _prose(text: str) -> str:
     """引用とコードブロックを除いた本文。"""
-    lines = _lines_of(text)
+    lines = _split_lines(text)
     quoted: set[int] = set()
     for token in MarkdownIt().parse("\n".join(lines)):
         if token.type in ("blockquote_open", "fence", "code_block") and token.map:
@@ -228,7 +228,7 @@ def _prose(text: str) -> str:
 
 def _final_line(body: str) -> str:
     """空でない最後の行。"""
-    return next((line.strip() for line in reversed(_lines_of(body)) if line.strip()), "")
+    return next((line.strip() for line in reversed(_split_lines(body)) if line.strip()), "")
 
 
 def matches_finding(listed: Listed, ident: str, origin_pr: int) -> bool:
@@ -248,7 +248,7 @@ def issue_prs(body: str) -> tuple[int, ...]:
 def _has_mark(body: str, ident: str) -> bool:
     """引用とコードブロックの外に、目印だけの行があるか。目印の文字列を含まない本文は解析しない。"""
     mark = issue_mark(ident)
-    return mark in body and any(line.strip() == mark for line in _lines_of(_prose(body)))
+    return mark in body and any(line.strip() == mark for line in _split_lines(_prose(body)))
 
 
 def names_finding(listed: Listed, ident: str, text: str, prs_of: Callable[[str], Sequence[int]] = issue_prs) -> bool:

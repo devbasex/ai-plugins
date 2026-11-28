@@ -11,6 +11,7 @@ import pytest
 
 from ndf.core import route
 from ndf.core.plan import assemble_decide, model
+from ndf.progress import definition
 
 from ._flow import fake_bin, plan_of, run_step, step_of, values, walk
 
@@ -276,6 +277,36 @@ def test_impl_acceptance_takes_the_list_as_given():
     acceptance = ["--issue", "1", "--criteria", "1:1", "--criteria", "1:2"]
     step = _impl_steps(acceptance=acceptance)["acceptance"]
     assert step["run"] == ["ndf", "loop", "acceptance", "check", *acceptance]
+
+
+def test_document_reviews_use_the_plan_with_the_design_check():
+    """#2912 決定 2: 設計レビューとドキュメントレビューは文書のレビューのプランを組み、コードレビューは検査の無いプランのまま。"""
+    found = route.templates()
+    assert "document-review" in found
+    model.parse(route.render(found["document-review"], values("document_review")))
+    plans = {
+        st.subject: st.args.get("plan")
+        for stage in definition.load_definition("standard").stages
+        for st in stage.steps
+        if st.kind == "review"
+    }
+    assert plans == {"design": "document-review", "docs": "document-review", "code": "cross-review"}
+    assert not any("design-check" in str(s) for s in found["cross-review"].plan["steps"])
+
+
+def test_rendered_returns_the_same_plan_and_the_kinds_from_one_expansion():
+    # #4513: 記録済みの値を使うプランかの判定に使う作業の名前は、組んだプランと同じ展開から取る
+    for t in route.templates().values():
+        for local_tests in (True, False):
+            plan, kinds = route.rendered(t, values(t.purpose), local_tests=local_tests)
+            assert plan == route.render(t, values(t.purpose), local_tests=local_tests)
+            assert kinds == route.kinds_of(t, local_tests)
+
+
+def test_rendered_refuses_the_same_way_as_render():
+    t = route.choose("release")
+    with pytest.raises(route.RouteError):
+        route.rendered(t, {})
 
 
 # --- PR の番号の保存とフォークの除外（#4369） ---

@@ -51,11 +51,13 @@ from typing import Any, NamedTuple, Optional
 from ndf import identity
 from ndf.adapters import agents, git, publish, run_log
 from ndf.contracts import internal, limits
+from ndf.core import issue_docs
 from ndf.core.converge import oscillation, worktree
 from ndf.domains.crossreview import (
     carry,
     changes,
     criteria_decide,
+    experiment,
     fixer,
     fixgate_decide,
     leftover_decide,
@@ -159,10 +161,13 @@ class _Run:
     fixer_last: Optional[resume_decide.Previous] = None
     fixer_growth: int = 0
     documents: bool = False  # PR の全差分に Markdown のファイルがあるか（文書の基準を指示に入れる。#4285）
+    distinction: bool = False  # 設計書か要求仕様のコピーを変えるか（偽なら書き分けの小見出しを外す。#4543）
+    requirements_copy: bool = False  # 要求仕様のコピーを変えるか（修正担当への指示に扱いを足す。#4543）
     # 今の席・この実行で座っている埋めた席・この実行の資料のディレクトリ（#3955）
     seats: list[str] = field(default_factory=list)
     filled: list[Filled] = field(default_factory=list)
     input_dir: Optional[Path] = None
+    repo_key: Optional[str] = None  # シートの値を選ぶためのリポジトリのキー（最初に要った時に 1 回だけ解決する。#2944）
 
     @property
     def mvv_items(self) -> tuple[str, ...]:
@@ -476,6 +481,8 @@ def _summary(run: _Run, final: str, rounds: int, reused: bool = False) -> Outcom
     """要約を書いて結果を返す。`rounds` は今回の起動で終えたラウンドの数（前回の結果を返すときは状態ファイルのラウンドの数）。
     前回の結果は、根拠の記述を確かめ終えた head のものだけを返すので、確かめ直さない（`scope_decide.read_by_all_head`）。"""
     check = _FinalCheck(True) if reused else _check_final_head(run, final, rounds)
+    if not reused:  # 前回の結果を返すだけの打ち直しは、別の費用を負う先に指標を書かない
+        experiment.record(run.data, list(run.journal.rows.values()), run.seats, final)
     path = run.cfg.state_dir / SUMMARY_NAME
     review = fin.Review(final, rounds, run.journal.findings(), check.checked, check.unsent)
     store.write_object(path, fin.summary_of(review, run.ref.origin_pr))
@@ -505,7 +512,7 @@ class _Ranges(NamedTuple):
     listed: Optional[changes.Listings] = None
 
 
-def _ranges(run: _Run, current: changes.Range) -> _Ranges:
+def _round_ranges(run: _Run, current: changes.Range) -> _Ranges:
     """目的ごとの差分の起点。設計の PR は収束の使い回しと同じ条件、実装の PR は相手役・読んだ PR・履歴だけで決める（#3780）。"""
     basis = _basis(run, current.head)
     if run.cfg.every_section:
@@ -554,12 +561,14 @@ def _prepare_round(run: _Run, round_no: int) -> reviewing.Prepared:
     changed = changes.changed(run.g, cfg.base_commit, cfg.worktree)
     _oversized_docs(run, changed.docs)
     run.documents = any(p.endswith(".md") for p in changed.files)
+    run.distinction = any(issue_docs.design_issues(p) or issue_docs.requirements_issues(p) for p in changed.files)
+    run.requirements_copy = any(issue_docs.requirements_issues(p) for p in changed.files)
     reviewed = scope_decide.reviewed_of(run.data, run.mvv)
     sections = changes.sections(changed.docs)
     head = run.g.rev_parse("HEAD")
     merge_base = _merge_base(run, head)
     current = changes.Range(merge_base, head)
-    ranges = _ranges(run, current)
+    ranges = _round_ranges(run, current)
     scope = scope_decide.review_scope(cfg.every_section, round_no, ranges.prev, sections, reviewed)
     diff, since = _round_diffs(run, round_no, scope, ranges, current)
     previous = None if ranges.prev is None else criteria_decide.Previous(ranges.prev, since)
@@ -765,9 +774,11 @@ def _keeping(run: _Run, round_no: int, prep: reviewing.Prepared, got: reviewing.
     return judging
 
 
-def _take_in(run: _Run, round_no: int, prep: reviewing.Prepared, got: reviewing.Reviewed, launch: Launcher) -> Checked:
+def _enter_raised(run: _Run, round_no: int, prep: reviewing.Prepared, got: reviewing.Reviewed, launch: Launcher) -> Checked:
     """相手役の指摘をジャーナルへ入れ、判定役の確認と線引きを済ませて、振動の判定のキーを足す。返すのは確認の結果。"""
     keys = run.journal.enter(round_no, got.raised, run.mvv_items, run.mvv)
+    # 設計と実装の効果指標は修正の前の指摘とその時の重要度で数える（後のラウンドで行の round と重要度が変わる。#2944）
+    experiment.keep_first(run.data, round_no, run.journal.entered_serious, not got.unread)
     run.warnings += run.journal.warnings
     carry.detach_revived(run)
     touched = _touched(run, round_no, prep, got)
@@ -785,7 +796,7 @@ def _round(run: _Run, round_no: int, launch: Launcher) -> Optional[str]:
     prep = _prepare_round(run, round_no)
     got = _reviewed(run, round_no, prep, launch)
     unread = {s: u.hint for s, u in got.unread.items()}
-    checked = _take_in(run, round_no, prep, got, launch)
+    checked = _enter_raised(run, round_no, prep, got, launch)
     record = _round_record(run, round_no, prep)
     if checked.record:  # 中断した起動の出力も保存先に残るので、このラウンドの起動の保存できた出力を名指す（回答の有無は表さない）
         record[verify_decide.ROUND_KEY] = checked.record
@@ -803,11 +814,11 @@ def _round(run: _Run, round_no: int, launch: Launcher) -> Optional[str]:
     if prep.scope.kind == scope_decide.FULL:
         run.data[store.REVIEWED] = sorted(prep.reviewed | set(prep.sections))
         run.data[store.REVIEWED_MVV] = run.mvv
-    open_, handed = run.journal.pending(run.cfg.handed)
-    record["verdict"] = _verdict(run, open_, handed)
+    pending = run.journal.pending(run.cfg.handed)
+    record["verdict"] = _verdict(run, *pending)
     if record["verdict"] != CHANGES_REQUIRED:
         return record["verdict"]
-    return _fix_required(run, round_no, prep.head, record, open_, handed, launch)
+    return _fix_required(run, round_no, prep.head, record, pending, launch)
 
 
 def _fix_required(
@@ -815,11 +826,12 @@ def _fix_required(
     round_no: int,
     head: str,
     record: dict[str, Any],
-    open_: Sequence[dict[str, Any]],
-    handed: Sequence[fin.Handed],
+    pending: tuple[Sequence[dict[str, Any]], Sequence[fin.Handed]],
     launch: Launcher,
 ) -> Optional[str]:
-    """修正必須のラウンドで修正担当を起動し、結果を送る。終わり方か、次へ進むなら None。"""
+    """修正必須のラウンドで修正担当を起動し、結果を送る。`pending` は修正担当へ渡す未解決の指摘とまだ決めていない足すべき内容
+    （`FindingJournal.pending`）。終わり方か、次へ進むなら None。"""
+    open_, handed = pending
     _save(run)
     fix = fixer.run_fixer(run, round_no, open_, handed, launch)
     if fix is None:
@@ -910,6 +922,8 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.Reader
     run.unread_reviews = lambda: carry.read_reviews(prs, run.warnings)
     run.warnings += [seats.filled_warning(f, "起動の前") for f in cfg.prefilled]
     seats.fill_refused(run)
+    if experiment.start_run(run.data):
+        _save(run)  # 実行の ID は、席の起動で止まっても打ち直しで同じ値にする
     final, done = fin.MAX_ROUNDS, 0
     first = len(store.list_of(run.data, store.ROUNDS)) + 1
     for round_no in range(first, first + cfg.max_rounds):

@@ -66,6 +66,22 @@ def test_outcome_of_a_stopped_step_keeps_its_gaps():
     assert steps.outcome_of(_step(), 0, "no json")["gaps"] is None
 
 
+@pytest.mark.parametrize(
+    ("metrics", "want"),
+    [
+        ({"missing_outputs": ["product_version"]}, ["product_version"]),
+        ({}, None),
+        ({"missing_outputs": "x"}, None),
+        ({"missing_outputs": [3]}, None),
+    ],
+)
+def test_outcome_of_a_gate_reads_the_missing_outputs(metrics, want):
+    # #4513: 判断を求めた結果が確かめを通さなかった必須の出力の名前。名前の並びでなければ None
+    line = json.dumps({"status": "gate", "summary": "s", "metrics": metrics})
+    assert steps.outcome_of(_step(), 10, line)["missing_outputs"] == want
+    assert steps.outcome_of(_step(), 0, "no json")["missing_outputs"] is None
+
+
 def test_steps_after_the_worktree_is_removed_run_in_the_repo_root(repo, tmp_path):
     """マージで作業場所が消えた・登録が外れた後のステップはリポジトリの根で打つ（#2969・#3022・#3186・#1886）。"""
     wt = tmp_path / "wt"
@@ -90,3 +106,24 @@ def test_run_refuses_a_child_left_on_another_host(tmp_path):
     ctx = _ctx(tmp_path, run=["true"])
     out = steps.run(ctx, ctx.plan.steps[0])
     assert (out["status"], out["kind"]) == ("stopped", "refused")
+
+
+def test_the_child_gets_the_plan_values_of_the_context_even_inside_a_run_log(tmp_path, monkeypatch):
+    """#1959: ステップの子へ渡す環境に、プランの実行の id・ステップの id・何回目かがある。実行ログの NDF_RUN_ID と混ざらない。
+
+    子は起動せず、`Popen` が受けた環境を見る。
+    """
+    monkeypatch.setenv("NDF_RUN_ID", "親の実行ログ")
+    seen: dict = {}
+
+    def popen(args, **kwargs):
+        seen.update(kwargs)
+        return "proc"
+
+    monkeypatch.setattr(steps.subprocess, "Popen", popen)
+    plan = model.parse({"name": "p", "steps": [{"id": "s", "run": ["true"]}]})
+    env = {"NDF_PLAN_RUN_ID": "run-1", "NDF_STEP_ID": "s", "NDF_STEP_ATTEMPT": "2"}
+    ctx = steps.StepContext(plan, tmp_path / "state", {"state_dir": str(tmp_path / "state")}, env)
+    assert steps._launch(ctx, plan.steps[0]) == "proc"
+    got = seen["env"]
+    assert (got["NDF_PLAN_RUN_ID"], got["NDF_STEP_ID"], got["NDF_STEP_ATTEMPT"], got["NDF_RUN_ID"]) == ("run-1", "s", "2", "親の実行ログ")

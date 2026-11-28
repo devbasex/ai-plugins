@@ -164,7 +164,7 @@ def _stream_row(line: str) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
-def _read_range(row: Mapping[str, Any]) -> Optional[tuple[str, int, int, int]]:
+def _read_span(row: Mapping[str, Any]) -> Optional[tuple[str, int, int, int]]:
     """`Read` の結果の行の、ファイル・返した最初の行・返した行の数・ファイルの行の数。ほかの行と失敗した `Read` は None。"""
     result = row.get("tool_use_result")
     found = result.get("file") if isinstance(result, dict) and result.get("type") == "text" else None
@@ -192,7 +192,7 @@ def whole_reads(lines: Iterable[str], workdir: Path) -> frozenset[Path]:
     返る（`truncatedByTokenCap`）ので、成功したかでなく返した行の範囲で確かめる。相対パスは `workdir` から解決する。"""
     ranges: dict[str, list[tuple[int, int, int]]] = {}
     for line in lines:
-        found = _read_range(_stream_row(line))
+        found = _read_span(_stream_row(line))
         if found is not None:
             ranges.setdefault(found[0], []).append(found[1:])
     return frozenset(Path(os.path.normpath(Path(workdir, path))) for path, got in ranges.items() if _covers(got))
