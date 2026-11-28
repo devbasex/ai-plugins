@@ -19,7 +19,7 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable
 
 from ndf import cli, identity
 from ndf.adapters import github as github_mod
@@ -70,7 +70,11 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--from", dest="start", default=None, help="worktree を切る起点（既定はブランチ戦略の設定のスプリントの起点）")
     c.add_argument("--state-dir", type=Path, default=None,
                    help="スプリントの状態の保存先。渡すとブランチ戦略の設定の全体をスナップショットとして書く（スプリントの開始）")  # fmt: skip
-    c.add_argument("--require-fetch", action="store_true", help="git fetch が失敗したら作らずに止める（既定は取得済みの参照で続ける）")
+    c.add_argument(
+        "--require-fetch",
+        action="store_true",
+        help="ベースブランチを指定して取得し、取れなければ作らずに止める（既定は取得済みの参照で続ける）",
+    )
     sub.add_parser("list", help=COMMANDS["list"])
     k = sub.add_parser("cleanup", help=COMMANDS["cleanup"])
     k.add_argument("--dry-run", action="store_true", help="判断だけを出し、何も消さない")
@@ -180,29 +184,28 @@ def _merged(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
     return result.result(TOOL, result.OK, summary, rec.items, metrics)
 
 
-def _redo_of(cwd: Path, machine_id: str, number: int) -> Optional[dict[str, Any]]:
-    """ステートマシンの作り直しの記録（番号が `number` の最新の値）。無いか、別のリポジトリのステートマシンなら None。
+def _redos_of(cwd: Path, machine_id: str) -> dict[int, dict[str, Any]]:
+    """ステートマシンの作り直しの記録（番号 → 最新の値）。無いか、別のリポジトリのステートマシンなら空。
 
     DB は読むだけで開き（`store.open_existing`）、今の定義の改訂の作り直しの事象だけを読む。用意か移行が要れば `StoreStopped`。"""
     root = command.store_root_of(cwd)
     with store.open_existing(store.default_url(root), root) as st, store.transaction(st) as conn:
         meta = store.read_machine(conn, machine_id)
         if meta is None or meta["repo"] != command.repo_id(cwd, root):
-            return None
+            return {}
         rev, _ = store.read_definition(conn, machine_id)
         found = [ev.draft.payload for ev in store.read_kind(conn, machine_id, stages.REDO_EVENT, rev)]
-    mine = [p for p in found if p is not None and p["redo"] == number]
-    return dict(mine[-1]) if mine else None
+    return {p["redo"]: dict(p) for p in found if p is not None}
 
 
 def _remove(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
     try:
-        found = _redo_of(args.cwd, args.machine, args.redo)
+        found = _redos_of(args.cwd, args.machine).get(args.redo)
+        if found is None:
+            return result.stopped(TOOL, "refused", f"このリポジトリのステートマシン {args.machine} に作り直し {args.redo} の記録が無い")
+        rec = merged.remove_redo(Git(where.main_dir), found, lambda: stages.taken_over(_redos_of(args.cwd, args.machine), found))
     except durable.StoreStopped as exc:
         return result.stopped(TOOL, exc.kind, f"ステートマシンの記録を読めない: {exc}")
-    if found is None:
-        return result.stopped(TOOL, "refused", f"このリポジトリのステートマシン {args.machine} に作り直し {args.redo} の記録が無い")
-    rec = merged.remove_redo(Git(where.main_dir), found)
     if rec.stopped is not None:
         return result.stopped(TOOL, "refused", f"何も消さない: {rec.stopped}")
     numbers = "・".join(f"#{m['pr']}" for m in found["merged"])

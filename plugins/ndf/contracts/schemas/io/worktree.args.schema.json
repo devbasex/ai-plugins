@@ -68,7 +68,7 @@
         },
         "--require-fetch": {
           "type": "boolean",
-          "description": "git fetch が失敗したら作らずに止める（既定は取得済みの参照で続ける）"
+          "description": "ベースブランチを指定して取得し、取れなければ作らずに止める（既定は取得済みの参照で続ける）"
         }
       },
       "required": [

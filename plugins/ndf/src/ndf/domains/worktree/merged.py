@@ -30,7 +30,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Optional, Protocol
+from typing import Any, Callable, Iterable, Mapping, Optional, Protocol
 
 from ndf import identity
 from ndf.adapters.git import Git, picked_marker
@@ -150,20 +150,25 @@ def _moved_in(main: Git, redo: Mapping[str, Any]) -> set[str]:
     """今の作業場所のブランチへ移したと確かめられるコミット。`cherry-pick -x` が残す元のコミットの行が、移す先のブランチの
     開始時の HEAD より後のコミットにあるものと、移すと空になった（内容が入っていた）と記録したもの。移し終えていなければ空。"""
     plan = redo["take_in"]
-    if not redo["done"] or plan is None:
+    if plan is None:
         return set()
     text = main.log_of(f"{plan['start_head']}..refs/heads/{redo['branch']}", "--format=%B")
     return {c for c in plan["commits"] if picked_marker(c) in text} | set(plan["empty"])
 
 
-def _redo_refusal(main: Git, redo: Mapping[str, Any]) -> Optional[str]:
+def _redo_refusal(main: Git, redo: Mapping[str, Any], taken_over: Callable[[], bool]) -> Optional[str]:
     """作り直し用の作業場所を消さない理由（消してよければ None）。`mainlock` の中で、外す直前に呼ぶ。
 
+    作業場所を後の開き直しの記録が引き継いでいないことと、この作り直しの今の作業場所へのマージが済んでいることが要る。
     記録のパスがあれば、記録のブランチの worktree であること。パスが無ければ（前の片付けが worktree を外した後に止まった）、
     ブランチだけを確かめる。移す先（元の作業場所）の worktree が今も記録のブランチを checkout していて、ブランチの独自の
     コミットがすべて、記録のマージ済みの PR の HEAD までか、移す先のブランチに入っていること。"""
     if not redo.get("needed") or not redo.get("created"):
         return "NDF が作った記録が無い"
+    if taken_over():
+        return "後の開き直しがこの作業場所を引き継いで使っている"
+    if not redo["done"]:
+        return "この作り直しのコミットは、まだ今の作業場所へマージし終えていない"
     path, branch = os.path.realpath(redo["workspace"]["path"]), redo["workspace"]["branch"]
     trees = main.worktrees()
     item = next((i for i in trees if os.path.realpath(i.path) == path), None)
@@ -184,13 +189,14 @@ def _redo_refusal(main: Git, redo: Mapping[str, Any]) -> Optional[str]:
     return None
 
 
-def remove_redo(main: Git, redo: Mapping[str, Any]) -> Record:
-    """作り直しの記録 `redo` の作業場所とブランチを外す。NDF が作り、全コミットがマージ済みの PR か今の作業場所に入っている
+def remove_redo(main: Git, redo: Mapping[str, Any], taken_over: Callable[[], bool]) -> Record:
+    """作り直しの記録 `redo` の作業場所とブランチを外す。NDF が作り、後の記録が引き継いでおらず（`taken_over` は外す直前に
+    記録を読み直す）、今の作業場所へのマージが済み、全コミットがマージ済みの PR か今の作業場所に入っている
     ときだけ消す。条件は `mainlock` の中で確かめ、そのまま外す（待つ間に作り直された worktree を対象にしない）。
     満たさなければ何も消さず、`stopped` に理由を書く。"""
     rec = Record()
     with mainlock.held(main):
-        rec.stopped = _redo_refusal(main, redo)
+        rec.stopped = _redo_refusal(main, redo, taken_over)
         if rec.stopped is None:
             remove_one(main, redo["workspace"]["branch"], Path(redo["workspace"]["path"]), rec, Git(Path(redo["worktree"])))
     return rec

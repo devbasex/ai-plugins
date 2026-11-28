@@ -22,6 +22,11 @@ TOOL = __package__.rpartition(".")[2]
 Record = dict[str, Any]
 # 上書きになるファイルのうち、理由に並べる数の上限
 OVERWRITTEN_SHOWN = 10
+# cherry-pick の衝突を今の側の内容で解くと差分が空になる。`--skip` は `-x` の行を残さず、打ち直しが同じコミットをもう一度移す
+EMPTY_RESOLUTION = (
+    "解いた結果に差分が無ければ（今の側の内容を採った）、--continue でも --skip でもなく git commit --allow-empty --no-edit で"
+    "空のコミットを残す（next はその -x の行で移し済みと判定する）"
+)
 # 開き直しの時点の設計 PR を読む口。無ければ None
 PullOf = Callable[[int], Optional[Pull]]
 # head のブランチの PR を読む口（作り直し用のブランチからマージした PR と、その HEAD を確かめる）
@@ -61,9 +66,8 @@ class Driving(Protocol):
 def _save_redo(st: store.Store, machine_id: str, rev: int, rec: Record) -> Record:
     draft = model.EventDraft(redo_decide.REDO_EVENT, model.WORKFLOW_ACTOR, None, payload=dict(rec), rev=rev)
 
-    def write(conn: Any) -> None:
-        events = command.read_current(conn, machine_id).events
-        store.append_events(conn, machine_id, [draft], events[-1].seq)
+    def write(conn: Any) -> list[int]:
+        return store.append_events(conn, machine_id, [draft], store.last_seq(conn, machine_id))
 
     command.retrying_transaction(st, write)
     return rec
@@ -153,7 +157,9 @@ def redo_record(st: store.Store, v: Machine, cwd: Path, pull_of: Optional[PullOf
     except command.FactUnknown as exc:
         raise Stop("precondition", str(exc)) from None
     for old in held.values():
-        discard_workspace(st, v, cwd, old)
+        # 後の記録へ引き継いだ作業場所は、引き継いだ記録の片付けが扱う
+        if not stages.taken_over(held, old):
+            discard_workspace(st, v, cwd, old)
     return _save_redo(st, v.machine_id, v.rev, rec)
 
 
@@ -224,20 +230,43 @@ def ensure_workspace(st: store.Store, v: Machine, cwd: Path, rec: Record) -> Rec
 def note_merged(st: store.Store, v: Machine, rec: Optional[Record], heads_of: Optional[PullsOfHead]) -> list[str]:
     """作り直し用の作業場所でマージのステップが終わったら、そのブランチからベースへマージ済みと GitHub で確かめた PR の番号と、
     GitHub の head の SHA を記録に足す。ステップの載せた PR の番号（`prs.json`）は使わない（承認待ちや停止の番号も残り、
-    マージを probe で確かめた経路では載らない）。読めなければ記録せず、警告を返す（移すコミットが増えるだけで、失うものは無い）。"""
+    マージを probe で確かめた経路では載らない）。読めなければ未確認（`unconfirmed`）と記録して警告を返し、今の作業場所へ
+    マージする前に読み直す。"""
     if rec is None or not rec["needed"] or not rec["created"] or heads_of is None:
         return []
-    branch = rec["workspace"]["branch"]
     try:
-        pulls = heads_of(branch)
+        merged = _confirmed_pulls(rec, heads_of)
     except GitHubError as exc:
-        return [f"作り直し用のブランチ {branch} からマージした PR を読めない（マージ済みの記録を足さない）: {exc}"]
+        _save_redo(st, v.machine_id, v.rev, {**rec, "unconfirmed": True})
+        branch = rec["workspace"]["branch"]
+        return [f"作り直し用のブランチ {branch} からマージした PR を読めない（今の作業場所へマージする前に読み直す）: {exc}"]
+    if merged != rec["merged"] or rec.get("unconfirmed"):
+        _save_redo(st, v.machine_id, v.rev, {**rec, "merged": merged, "unconfirmed": False})
+    return []
+
+
+def _confirmed_pulls(rec: Record, heads_of: PullsOfHead) -> list[dict[str, Any]]:
+    """記録のマージ済みの PR に、作り直し用のブランチからベースへマージ済みと GitHub で確かめた PR を足した並び。"""
+    branch = rec["workspace"]["branch"]
+    pulls = heads_of(branch)
     ours = [p for p in pulls if p.merged and not p.cross_repository and (p.head_ref, p.base_ref) == (branch, rec["base"])]
     new = [{"pr": p.number, "head": p.head_sha} for p in ours]
-    new = [m for m in new if m not in rec["merged"]]
-    if new:
-        _save_redo(st, v.machine_id, v.rev, {**rec, "merged": [*rec["merged"], *new]})
-    return []
+    return [*rec["merged"], *(m for m in new if m not in rec["merged"])]
+
+
+def _confirm_merged(st: store.Store, v: Machine, rec: Record, heads_of: Optional[PullsOfHead]) -> Record:
+    """未確認と記録していれば、移すコミットを決める前にマージ済みの PR を読み直す。読めなければ `Stop`（マージ済みのコミットを
+    移し直して衝突させない）。"""
+    if not rec.get("unconfirmed"):
+        return rec
+    branch = rec["workspace"]["branch"]
+    if heads_of is None:
+        raise Stop("precondition", f"作り直し用のブランチ {branch} からマージした PR を確かめられない（GitHub を読む口が無い）")
+    try:
+        merged = _confirmed_pulls(rec, heads_of)
+    except GitHubError as exc:
+        raise Stop("transient", f"作り直し用のブランチ {branch} からマージした PR を読めない: {exc}") from None
+    return _save_redo(st, v.machine_id, v.rev, {**rec, "merged": merged, "unconfirmed": False})
 
 
 # --- 今の作業場所へのマージ --------------------------------------------------------------------------------
@@ -283,42 +312,48 @@ def _pick_conflict(g: Git, files: Sequence[str], commit: str, plan: Mapping[str,
         "precondition",
         f"コミット {commit} の cherry-pick が衝突した（{', '.join(files)}）ので、その cherry-pick を取りやめた。それより前のコミットは移し済み。"
         f"{g.cwd} で git {' '.join(_pick_words(commit, plan))} を打ち、衝突を解いて git cherry-pick --continue で終えてから"
-        " ndf progress next を打つ（残りのコミットは next が移す）",
+        f" ndf progress next を打つ（残りのコミットは next が移す）。{EMPTY_RESOLUTION}",
     )
 
 
-def _tree_entries(g: Git, commit: str, paths: Sequence[str]) -> dict[str, str]:
-    """`commit` の `paths` の項目（モード・種類・オブジェクト）。無いパスは載らない。"""
-    found: dict[str, str] = {}
-    for line in g.run("ls-tree", "-z", commit, "--", *paths).split("\0"):
+def _tree_entries(g: Git, commit: str, paths: Sequence[str]) -> dict[str, tuple[str, str]]:
+    """`commit` の `paths` の項目（モードとオブジェクト）。無いパスは載らない。パスは文字どおりに読む。"""
+    found: dict[str, tuple[str, str]] = {}
+    for line in g.run("--literal-pathspecs", "ls-tree", "-z", commit, "--", *paths).split("\0"):
         meta, _, name = line.partition("\t")
         if name:
-            found[name] = meta
+            mode, _, oid = meta.split()
+            found[name] = (mode, oid)
     return found
 
 
 def _take_base_side(g: Git, files: Sequence[str], design_head: str) -> list[str]:
     """マージの衝突のうち、ブランチ側が開き直しの時点の設計 PR の HEAD と同じファイル（中身・種類・実行権限のモードまで）は
-    ベース側を採る。残りを返す。"""
+    ベース側を採る。残りを返す。
+
+    比べるのは、衝突の項目の両側が `HEAD` と `MERGE_HEAD` の同じパスの項目であるときだけである。ファイルとディレクトリの衝突では
+    git が片側を `<パス>~HEAD` などへ移し、その名前はどのツリーにも無いので、手で解く側に残す。"""
     if g.commit_or_none(design_head) is None:
         return list(files)
+    index = g.unmerged_entries()
     ours, designed, theirs = (_tree_entries(g, c, files) for c in ("HEAD", design_head, "MERGE_HEAD"))
     left = []
     for path in files:
-        if ours.get(path) != designed.get(path):
+        known = index.get((path, "2")) == ours.get(path) and index.get((path, "3")) == theirs.get(path)
+        if not known or ours.get(path) != designed.get(path):
             left.append(path)
         elif path not in theirs:
-            g.run("rm", "-q", "-f", "--", path)
+            g.run("--literal-pathspecs", "rm", "-q", "-f", "--", path)
         else:
-            g.run("restore", "--source=MERGE_HEAD", "--staged", "--worktree", "--", path)
+            g.run("--literal-pathspecs", "restore", "--source=MERGE_HEAD", "--staged", "--worktree", "--", path)
     return left
 
 
-def _refuse_overwrite(g: Git, commit: str) -> None:
-    """`commit` が追跡するパスに追跡していないファイル（無視するものを含む）があれば、`commit` のマージも cherry-pick もせずに
+def _refuse_overwrite(g: Git, commit: str, since: str) -> None:
+    """`since` との分岐点から `commit` までに足すか変えるパスに追跡していないファイル（無視するものを含む）があれば、`commit` のマージも cherry-pick もせずに
     `Stop`。git が守るのは無視しないものだけで、無視するファイルは黙って上書きする（`--no-overwrite-ignore` が効くのは
-    fast-forward だけ）。"""
-    found = untracked_in_the_way(g, commit)
+    fast-forward だけ）。マージでは `since` に `HEAD` を、cherry-pick では `commit` の第 1 親を渡し、操作が書かないパスは調べない。"""
+    found = untracked_in_the_way(g, commit, since)
     if found:
         raise Stop(
             "precondition",
@@ -328,7 +363,7 @@ def _refuse_overwrite(g: Git, commit: str) -> None:
 
 
 def _merge_the_base(g: Git, rec: Record, plan: Mapping[str, Any]) -> None:
-    _refuse_overwrite(g, plan["base_commit"])
+    _refuse_overwrite(g, plan["base_commit"], "HEAD")
     done = g.attempt("merge", "--no-edit", "-q", plan["base_commit"])
     if done.returncode == 0:
         return
@@ -350,7 +385,7 @@ def _pick_commits(g: Git, plan: Mapping[str, Any]) -> list[str]:
     for commit in plan["commits"]:
         if picked_marker(commit) in applied:
             continue
-        _refuse_overwrite(g, commit)
+        _refuse_overwrite(g, commit, f"{commit}^1")
         done = g.attempt(*_pick_words(commit, plan))
         if done.returncode == 0:
             continue
@@ -368,7 +403,7 @@ def _pick_commits(g: Git, plan: Mapping[str, Any]) -> list[str]:
     return empty
 
 
-def take_in(st: store.Store, v: Machine, rec: Record) -> Record:
+def take_in(st: store.Store, v: Machine, rec: Record, heads_of: Optional[PullsOfHead] = None) -> Record:
     """ベースを固定して今の作業場所へマージし、マージされていないコミットを移す。使うコミットは始める前に記録し、
     打ち直しは記録を使う。止まれば `Stop`。"""
     g = Git(Path(rec["worktree"]))
@@ -377,12 +412,13 @@ def take_in(st: store.Store, v: Machine, rec: Record) -> Record:
             raise Stop(
                 "precondition",
                 f"{g.cwd} にマージか cherry-pick の途中の状態が残る。git commit か git cherry-pick --continue で終えるか、"
-                "--abort で戻してから ndf progress next を打つ",
+                f"--abort で戻してから ndf progress next を打つ。{EMPTY_RESOLUTION}",
             )
         if g.head_name() != rec["branch"]:
             raise Stop("precondition", f"{g.cwd} がブランチ {rec['branch']} に居ない。戻してから ndf progress next を打つ")
         plan = rec["take_in"]
         if plan is None:
+            rec = _confirm_merged(st, v, rec, heads_of)
             fetched = g.fetch_branch(rec["remote"], rec["base"])
             if fetched.returncode != 0:
                 raise Stop("transient", f"{rec['remote']} の {rec['base']} の fetch に失敗した: {mask_urls(fetched.stderr.strip())}")
@@ -431,7 +467,7 @@ def return_to_sprint(d: Driving, v: Any, stage: Optional[stages.StageDef] = None
         return None
     try:
         if _due(v, rec):
-            rec = take_in(d.st, v, rec)
+            rec = take_in(d.st, v, rec, d.env.pulls_of_head)
         if rec["done"]:
             for text in discard_workspace(d.st, v, d.cwd, rec):
                 d.warn(text)

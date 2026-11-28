@@ -274,9 +274,13 @@ def _failed_report(v: View, m: Move) -> dict[str, Any]:
 def report(v: View, m: Move) -> dict[str, Any]:
     """副作用の無い 1 手の結果（`wait`・`show` と、`next` が流せない手）。"""
     if m.action == Action.DONE:
-        return result.result(TOOL, result.OK, f"ステートマシン {v.machine_id} は{model.label(v.whole)}", metrics=_metrics(v, m))
+        summary, left = f"ステートマシン {v.machine_id} は{model.label(v.whole)}", redo.left_workspaces(v)  # 作業が完了させた分もここで返す
+        return result.result(TOOL, result.OK, summary, metrics=_metrics(v, m), warnings=left)
     if m.action == Action.FAILED:
         return _failed_report(v, m)
+    if m.action == Action.COMPLETE:
+        summary = "工程はすべて終わり、スプリントの完了が残る。next で完了させる（止まれば next が理由を返す）"
+        return result.result(TOOL, result.OK, summary, metrics=_metrics(v, m), next=_cmd("next", v.machine_id))
     assert m.stage is not None
     if m.action == Action.GATE:
         assert m.step is not None
@@ -522,12 +526,12 @@ def _complete(d: Drive, v: View) -> dict[str, Any]:
 def _resume(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]:
     """実行中の行の続き。`next` なら作業を起動し、`work` なら次のステップか工程の終わりを流す。"""
     assert m.stage is not None
-    if not d.inline:
-        return _launched(d, v, m)
-    # 開き直しの後ろに残した実行中の工程（`--later keep`）も、流す前にマージする
+    # 開き直しの後ろに残した実行中の工程（`--later keep`）も流す前にマージする。`next` は起動の前に打ち、停止と解き方を返す
     stopped = redo.return_to_sprint(d, v, m.stage)
     if stopped is not None:
         return stopped
+    if not d.inline:
+        return _launched(d, v, m)
     if m.step is None:
         _finish_stage(d, v, m.stage)
     else:

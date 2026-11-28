@@ -590,13 +590,13 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 | `branch_name` | `progress/redo_decide.py` | 新設 | `(issue: int, machine_id: str, generation: int) -> str` | 作り直し用のブランチの名前を返す |
 | `commits_to_move` | `progress/redo_decide.py` | 新設 | `(branch_commits: Sequence[str], merged_heads: Sequence[str], applied: Collection[str]) -> list[str]` | マージされておらず、まだ移していないコミットを順に返す |
 | `redo_record` | `progress/redo.py` | 新設 | `(d: Drive, v: View, s: StageDef) -> Record \| None` | 要否を 1 回だけ決め、不要の場合も記録（`needed: false`）し、今の記録を返す |
-| `ensure_workspace` | `progress/redo.py` | 新設 | `(d: Drive, v: View, rec: Record) -> dict \| None` | 予定を記録してから `ndf worktree create <ブランチ> --from <ベース>` を打ち、`new_branch` が真なら作ったことを記録する。作ったことの記録が無いのにパスかブランチがあれば引き継がない。失敗は `stopped` の結果を返す |
+| `ensure_workspace` | `progress/redo.py` | 新設 | `(d: Drive, v: View, rec: Record) -> dict \| None` | 予定を記録してから `ndf worktree create <ブランチ> --from <ベース> --require-fetch` を打ち、`new_branch` が真なら作ったことを記録する。作ったことの記録が無いのにパスかブランチがあれば引き継がない。失敗は `stopped` の結果を返す |
 | `redirect_inputs` | `progress/redo.py` | 新設 | `(rec: Record \| None, inputs: Mapping) -> dict` | 設計の工程の `worktree`・`branch` を差し替える |
-| `note_merged` | `progress/redo.py` | 新設 | `(st: Store, v: View, rec: Record \| None, heads_of: PullsOfHead \| None) -> list[str]` | 作り直し用の作業場所でマージのステップが終わったら、そのブランチからマージ済みと GitHub で確かめた PR の番号と、GitHub の head の SHA を記録に足す。読めなければ記録せず、警告を返す |
+| `note_merged` | `progress/redo.py` | 新設 | `(st: Store, v: View, rec: Record \| None, heads_of: PullsOfHead \| None) -> list[str]` | 作り直し用の作業場所でマージのステップが終わったら、そのブランチからマージ済みと GitHub で確かめた PR の番号と、GitHub の head の SHA を記録に足す。読めなければ未確認と記録して警告を返し、`take_in` が移すコミットを決める前に読み直す（読めなければ `transient` で止まる。読み直さないと、squash や rebase でマージ済みのコミットをもう一度移して衝突する） |
 | `take_in` | `progress/redo.py` | 新設 | `(d: Drive, v: View, rec: Record) -> dict \| None` | ベースの固定、マージ、`cherry-pick -x` を行う。止まれば `stopped` の結果を返す |
 | `discard` | `progress/redo.py` | 新設 | `(d: Drive, rec: Record) -> list[str]` | `ndf worktree remove --machine <ID> --redo <開き直しの番号>` を打ち、残ったものを警告にする |
 | `remove_one` | `domains/worktree/merged.py` | 新設 | `(main: Git, branch: str, path: Path, rec: Record) -> None` | 今の外し方（未コミットは残す・追跡外は退避・`--force` なし）と `git branch -d` |
-| `remove_redo` | `domains/worktree/merged.py` | 新設 | `(main: Git, st: Store, machine_id: str, redo: int, rec: Record) -> None` | 記録からパスとブランチを引き、作ったことの記録、パスとブランチの対応、全コミットが記録のマージ済みの PR か今の作業場所に入っていることを確かめてから `remove_one` を呼ぶ。満たさなければ何も消さない |
+| `remove_redo` | `domains/worktree/merged.py` | 新設 | `(main: Git, redo: Mapping, taken_over: Callable[[], bool]) -> Record` | 記録からパスとブランチを引き、作ったことの記録、後の記録が作業場所を引き継いでいないこと、取り込みの完了、パスとブランチの対応、全コミットが記録のマージ済みの PR か今の作業場所に入っていることを確かめてから `remove_one` を呼ぶ。満たさなければ何も消さない |
 
 - `domains/worktree/cli.py` に `ndf worktree remove --machine <ID> --redo <開き直しの番号>` を足す。パスとブランチは引数で受けず、`remove_redo` が記録から引く
 - 設計の工程の入力の差し替えは、`_start_once`・`_run_step`・`hand_finish` が同じ `redirect_inputs` を通る
@@ -612,9 +612,9 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 | --- | --- | --- | --- | --- | --- | --- |
 | `ensure_workspace` | 同じ名前のブランチか保存先がある・`new_branch` が偽 | 別の作業 | 作成の前後 | 止める | `stopped`（`precondition`）と名前 | 予定の記録を無効にする |
 | `ensure_workspace` | 予定の記録だけがあり、パスかブランチがある | 中断か別の処理 | 打ち直し | 止める | `stopped`（`precondition`）。確かめて外す手順 | 使わず、消さない |
-| `ensure_workspace` | fetch と作成の失敗 | ネットワーク・git | コマンドの結果 | 呼び出し元へ返す。fetch に失敗したら作らない（`ndf worktree create --require-fetch`。取得済みの古い参照から切ると、マージしたばかりの設計が入らない） | そのコマンドの `cause` | 打ち直すと予定の記録から続ける |
-| `take_in` | 取り込むコミットのパスに追跡していないファイル（無視するものを含む）がある | 利用者の手元のファイル | マージ・cherry-pick の前に、そのコミットが追跡するパスと追跡していないファイルを照合する（`adapters/git.py` の `untracked_in_the_way`。収束ループの同期と共に使う） | 止める。git は無視するファイルを黙って上書きする（`--no-overwrite-ignore` が効くのは fast-forward だけ。2026-11-28 に git 2.53.0 で確かめた） | `stopped`（`precondition`）とパス | 移すか消して打ち直す |
-| `take_in` | 途中の状態が残る | 中断 | git の状態 | 止める | `stopped`。`--continue` か `--abort` を案内 | 打ち直せる |
+| `ensure_workspace` | fetch と作成の失敗 | ネットワーク・git | コマンドの結果 | 呼び出し元へ返す。fetch に失敗したら作らない（上の関数の仕様の `ndf worktree create <ブランチ> --from <ベース> --require-fetch`。取得済みの古い参照から切ると、マージしたばかりの設計が入らない） | そのコマンドの `cause` | 打ち直すと予定の記録から続ける |
+| `take_in` | 取り込むコミットのパスに追跡していないファイル（無視するものを含む）がある | 利用者の手元のファイル | マージ・cherry-pick の前に、その操作が足すか変えるパス（マージは分岐点からの差分、cherry-pick は第 1 親との差分）と追跡していないファイルを照合する（`adapters/git.py` の `untracked_in_the_way`。収束ループの同期と共に使う） | 止める。git は無視するファイルを黙って上書きする（`--no-overwrite-ignore` が効くのは fast-forward だけ。2026-11-28 に git 2.53.0 で確かめた） | `stopped`（`precondition`）とパス | 移すか消して打ち直す |
+| `take_in` | 途中の状態が残る | 中断 | git の状態 | 止める | `stopped`。`--continue` か `--abort` と、解消の結果が空のときの `git commit --allow-empty --no-edit` を案内 | 打ち直せる |
 | `take_in` | 解けない衝突 | 両側の変更 | マージと cherry-pick | 止める | `stopped`（`precondition`）と衝突したファイル | 取りやめて元に戻す |
 | `discard` | worktree かブランチが残る | squash・rebase・未コミット | コマンドの結果 | 既定値で続ける | `warnings` に名前と消すコマンド | 利用者が決める |
 
