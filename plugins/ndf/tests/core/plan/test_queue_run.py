@@ -301,7 +301,7 @@ def test_run_with_resume_does_not_launch_a_plan_stopped_twice_on_a_step(tmp_path
     qdir = tmp_path / "q"
     _write_rows(qdir, {"a": _stop_rows("s", 2)})
     fake = children({"a": _ok()})
-    a = _entry(tmp_path, "a", start="other", touches=["a.py"])
+    a = _entry(tmp_path, "a", start="other", steps=[{"id": "s", "run": ["true"]}, {"id": "other", "run": ["true"]}], touches=["a.py"])
     outs = queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
     assert fake.log == []
     assert (outs[0].status, outs[0].kind, outs[0].step) == ("stopped", "repeated_stop", "s")
