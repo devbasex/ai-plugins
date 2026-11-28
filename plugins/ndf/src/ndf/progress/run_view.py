@@ -146,9 +146,14 @@ def resync_drafts(v: View, stage_id: str, failures: Sequence[dict[str, Any]]) ->
     return completion_sync_drafts(v, stage, held["warnings"] if held is not None else [], failures)
 
 
+def _resync_hint(machine_id: str) -> str:
+    """同期の警告の末尾に付ける、揃え直す手順の案内。"""
+    return f"`ndf progress resync {machine_id}` で揃える"
+
+
 def sync_warnings(machine_id: str, failures: Sequence[dict[str, Any]]) -> list[str]:
     """書けなかった保存先の警告。初回と打ち直しが同じ値から組む。"""
-    return [f"{failure_summary(f)}。`ndf progress resync {machine_id}` で揃える" for f in failures]
+    return [f"{failure_summary(f)}。{_resync_hint(machine_id)}" for f in failures]
 
 
 def completion_warnings(v: View, stage: str) -> list[str]:
@@ -157,7 +162,7 @@ def completion_warnings(v: View, stage: str) -> list[str]:
         return []
     found = last_event(v.row_events(stage), COMPLETION_SYNCED)
     if found is None:
-        return [f"工程 {stage} の後の進捗記録の同期を確かめていない。`ndf progress resync {v.machine_id}` で揃える"]
+        return [f"工程 {stage} の後の進捗記録の同期を確かめていない。{_resync_hint(v.machine_id)}"]
     held = event_payload(found)
     return [*held["warnings"], *sync_warnings(v.machine_id, held["failures"])]
 
