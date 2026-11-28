@@ -209,6 +209,36 @@ def test_prepare_rerun_stopped_inherits_a_filled_start(in_repo, stored, expected
     assert (inv.key != key) == renewed
 
 
+def test_prepare_rerun_stopped_uses_the_newer_stopped_step_over_an_inherited_start(in_repo):
+    """引き継いだ開始点 b から流した回が後の c で止まれば、開始点を省いた再開は c から流す（b から流し直さない。#2468）。"""
+    rel = H.write_plan(in_repo, "p", [H.py_step("a", "pass"), H.py_step("b", "pass"), H.py_step("c", "pass")])
+    digest = model.load(in_repo / rel).digest()
+    head = _head_of(in_repo)
+    sdir = in_repo / "plans" / "p.state"
+    key = assemble_decide.run_key("p", digest, "b", head, 3)
+    _write_record(sdir, key=key, name="p", digest=digest, start="b", round=3, heads=[head], start_filled=True)
+    _store_result(sdir, key, result.stopped("plan", "check_failed", "落ちた", items=[{"kind": "plan", "name": "p", "step": "c"}]))
+    inv = runner.prepare(_root(in_repo), Path(rel), None, None, in_repo, runner.RunOptions(rerun_stopped=True))
+    assert (inv.start, inv.start_filled) == ("c", True)
+    assert inv.key == assemble_decide.run_key("p", digest, "c", head, 4)
+
+
+def test_answer_with_the_filled_start_keeps_the_mark_and_the_round(in_repo):
+    """補った開始点の回へ routes の `--from` 付きのコマンドで回答しても印は残り、開始点を省いたキューの再開が同じ回を選ぶ。"""
+    rel = H.write_plan(in_repo, "p", [H.py_step("a", "pass"), H.py_step("b", "pass")])
+    digest = model.load(in_repo / rel).digest()
+    head = _head_of(in_repo)
+    sdir = in_repo / "plans" / "p.state"
+    key = assemble_decide.run_key("p", digest, "b", head, 3)
+    _write_record(sdir, key=key, name="p", digest=digest, start="b", round=3, heads=[head], start_filled=True)
+    answered = runner.prepare(_root(in_repo), Path(rel), "b", None, in_repo)
+    assert (answered.key, answered.start_filled) == (key, False)
+    runner._record_run(answered)
+    assert json.loads((sdir / runner.RUN_FILE).read_text(encoding="utf-8"))["start_filled"] is True
+    resumed = runner.prepare(_root(in_repo), Path(rel), None, None, in_repo, runner.RunOptions(rerun_stopped=True))
+    assert (resumed.start, resumed.key) == ("b", key)
+
+
 def test_prepare_does_not_inherit_a_start_given_by_the_user(in_repo):
     """利用者が渡した開始点（`start_filled` の無い記録）は、開始点を省いた打ち直しへ引き継がない。"""
     rel = H.write_plan(in_repo, "p", [H.py_step("a", "pass"), H.py_step("b", "pass")])

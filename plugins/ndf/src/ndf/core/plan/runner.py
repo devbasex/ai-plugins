@@ -374,14 +374,17 @@ def prepare(
     record = read_json(sdir / RUN_FILE)
     finished = record is not None and _finished(root, record["key"])
     rerun = opts.rerun_stopped and not opts.fresh
-    inherited = _filled_start(sdir, record, plan.name, digest, plan.order) if rerun and start is None else None
+    # 利用者が渡した開始点（given）と、前の回を見つけるために引き継いだ開始点を分ける。止まった回を新しい回にするときは、
+    # 渡されていなければ引き継いだ開始点より新しい停止点を使う（済んだステップを流し直さない）
+    given = start
+    inherited = _filled_start(sdir, record, plan.name, digest, plan.order) if rerun and given is None else None
     filled = inherited is not None
-    start = inherited if filled else start
+    start = inherited if filled else given
     run_plan = assemble_decide.RunPlan(plan.name, digest, start)
     choice = assemble_decide.choose_run(record, run_plan, head, finished, fresh=opts.fresh, taken=lambda key: _recorded_key(root, key))
     stopped_at = _ended_round_step(sdir, record, choice.key) if rerun else None
     if stopped_at is not None:
-        if start is None and stopped_at in plan.order:
+        if given is None and stopped_at in plan.order:
             start, filled = stopped_at, True
         run_plan = assemble_decide.RunPlan(plan.name, digest, start)
         choice = assemble_decide.choose_run(record, run_plan, head, finished, fresh=True, taken=lambda key: _recorded_key(root, key))
@@ -594,11 +597,13 @@ def _spec(inv: Invocation) -> dict[str, Any]:
 def _record_run(inv: Invocation, end_head: Optional[str] = None) -> None:
     path = inv.state_dir / RUN_FILE
     record = read_json(path)
-    heads = list(record["heads"]) if record is not None and record["key"] == inv.key else []
+    same = record is not None and record["key"] == inv.key
+    heads = list(record["heads"]) if same else []
     heads += [h for h in (inv.head, end_head) if h is not None and h not in heads]
     row: dict[str, Any] = {"key": inv.key, "name": inv.plan.name, "digest": inv.digest, "start": inv.start, "round": inv.round_no}
     row["heads"] = heads
-    if inv.start_filled:
+    # 同じ回への回答（routes の `--from` 付きのコマンド）でも、補った開始点の印を消さない（#2468）
+    if inv.start_filled or (same and record is not None and record.get("start_filled")):
         row["start_filled"] = True
     write_json(path, row)
 
