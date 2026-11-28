@@ -181,9 +181,9 @@
 - **対象ファイル:** 詳細設計の「手順書と用語集」と「worker の起動指示」の表にあるファイル（`plugins/ndf/skills/`、`plugins/ndf/contracts/worker/`、`docs/glossary*`、`plugins/ndf/docs/contracts/`）
 - **変更内容:** 要求を Issue の本文へ書く手順と、一致を確かめる手順を消す。「進行中の作業」の手順を置く。まとめ用の Issue の手順（下の 4 つ）を、詳細設計の「手順書と用語集」の表の手順書に置き、用語集に「まとめ用の Issue」を足す。コードと新しいコマンドは足さない
   - 起票: 同じ要求仕様書で扱えると分かった時点（Issue ごとに要求を読んで確かめる）で、その場面を担当する AI が利用者への確認を挟まずに起票する（`requirements-design`・`backlog-refinement`）。本文の 1 行目は `まとめ: #7 #8` の形にする。要求と受け入れ条件は本文に書かない
-  - 結び方: 1 行目の一覧と、GitHub の sub-issue で結ぶ。別の親がある元の Issue は親を変えない。元の Issue の本文は書き換えない
-  - 閉じ方: まとめ用の Issue を閉じた後に、conductor が元の Issue を 1 件ずつ確かめて、リンクを添えて閉じる。直っていないものは開いたままにして、一覧と親子の関係から外す（`progress-tracking`）。まとめる相手が 1 件以下になった場合と、元の Issue の工程が先に始まっていた場合の扱いも置く（要求仕様書の「まとめ用の Issue の扱い」）
-  - 計画の組み方: まとめ用の番号を作業の単位にし、一覧の番号を置き換える。始めた後にまとめた場合は、レーンを止めて項目を置き換える。`issue-plan-strategy` の `parallel-plan.md` の「親の課題を新しく起票せず、GitHub の sub-issue にも写さない」を、同じ要求仕様書で扱える場合はまとめ用の Issue を作る決まりに直す
+  - 結び方: 1 行目の一覧だけで結ぶ。まとめ用の Issue は sub-issue の親にも子にもせず、元の Issue の親子の関係と本文は、別の親や子があっても変えない。棚卸しのクラスタの親はまとめ用の Issue に使わず、新しく起票する（設計書の決定 14）
+  - 閉じ方: まとめ用の Issue を閉じた後に、conductor が元の Issue を 1 件ずつ確かめて、リンクを添えて閉じる。直っていないものは開いたままにして、1 行目の一覧から外す（`progress-tracking`）。まとめる相手が 1 件以下になった場合と、元の Issue の工程が先に始まっていた場合の扱いも置く（要求仕様書の「まとめ用の Issue の扱い」）
+  - 計画の組み方: まとめ用の番号を作業の単位にし、一覧の番号を置き換える。始めた後にまとめた場合は、レーンを止めて項目を置き換える。`issue-plan-strategy` の `parallel-plan.md` の「親の課題を新しく起票せず、GitHub の sub-issue にも写さない」のうち親を起票しない部分を、同じ要求仕様書で扱える場合はまとめ用の Issue を作る決まりに直す（sub-issue に写さない部分は残す）
 - **用語集と取り込み:** 用語集は `ndf records glossary render` で作り直す。Issue 4543 が先にマージされていれば、`requirements-design`・`design` の差分を取り込む
 - **満たす受け入れ条件:** 1・2・3・4・5・6・9
 - **進め方:** テスト駆動を適用しない（文書の変更で、`.md` の文言を照合するテストは書かない）。`python3 scripts/check-skill-frontmatter.py`・`ndf check`・`ndf records glossary meanings` で確かめる

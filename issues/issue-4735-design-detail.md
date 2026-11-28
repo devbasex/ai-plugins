@@ -964,9 +964,9 @@ plugins/ndf/src/ndf/
 
 | 保存先 | 変える中身 |
 | --- | --- |
-| `skills/requirements-design/SKILL.md`・`references/spec-template.md`・`references/document-roles.md` | 本文へ要求を書く手順と一致の確かめを消し、要求仕様書に `元の Issue:` の行を書く。不具合は「今の姿」に根本原因を書く。設計文書の「進行中の作業」の手順を置く。まとめ用の Issue の起票・本文の 1 行目・元の Issue との結び方・まとめる相手が減った場合・元の Issue の工程が先に始まっていた場合の扱いを置く（要求仕様書の「まとめ用の Issue の扱い」） |
-| `skills/backlog-refinement/SKILL.md` | 棚卸しで同じ要求仕様書で扱えると分かった場合の、まとめ用の Issue の起票と結び方 |
-| `skills/issue-plan-strategy/references/parallel-plan.md` | まとめ用の Issue の番号を作業の単位にし、1 行目の一覧の番号を置き換える組み方と、始めた後にまとめた場合の扱い。「親の課題を新しく起票せず、GitHub の sub-issue にも写さない」を、同じ要求仕様書で扱える場合はまとめ用の Issue を作る決まりに直す（要求が別の組は親を作らない） |
+| `skills/requirements-design/SKILL.md`・`references/spec-template.md`・`references/document-roles.md` | 本文へ要求を書く手順と一致の確かめを消し、要求仕様書に `元の Issue:` の行を書く。不具合は「今の姿」に根本原因を書く。設計文書の「進行中の作業」の手順を置く。まとめ用の Issue の起票・本文の 1 行目・元の Issue との結び方（親子の関係を変えない。決定 14）・まとめる相手が減った場合・元の Issue の工程が先に始まっていた場合の扱いを置く（要求仕様書の「まとめ用の Issue の扱い」） |
+| `skills/backlog-refinement/SKILL.md` | 棚卸しで同じ要求仕様書で扱えると分かった場合の、まとめ用の Issue の起票と結び方（1 行目の一覧だけで結び、まとめ用の Issue を sub-issue の親にも子にもしない。`references/grouping.md` のクラスタの親はまとめ用の Issue に使わない。決定 14） |
+| `skills/issue-plan-strategy/references/parallel-plan.md` | まとめ用の Issue の番号を作業の単位にし、1 行目の一覧の番号を置き換える組み方と、始めた後にまとめた場合の扱い。「親の課題を新しく起票せず、GitHub の sub-issue にも写さない」のうち親を起票しない部分を、同じ要求仕様書で扱える場合はまとめ用の Issue を作る決まりに直す（要求が別の組は親を作らない。sub-issue に写さない部分は残す） |
 | `skills/design/SKILL.md`・`references/design-template.md`・`references/deliverables.md` | 手順 7 の「仕様のコピーが課題の本文と一致しているか」を消し、要求仕様書を読む |
 | `skills/development-workflow/SKILL.md`・`references/approval-request.md`・`references/agent-layers.md`・`references/glossary.md` | 出所の表を要求仕様書にし、「種類と影響」の行を足す。手で組むプランの例に `--run`・`--mode` を足す |
 | `skills/progress-tracking/SKILL.md` | 受け入れ条件のマーカーを付ける手順を消す。まとめ用の Issue を閉じた後に、conductor が元の Issue を 1 件ずつ確かめて、リンクを添えて閉じる手順を足す。デプロイを飛ばした実行でなければ、先に `records` を打たずに `ndf records close-release` を打つ手順にする（`close-check`・`gh issue close`・照合し直し・`prune` を手順書の AI が組み立てない）。`not_applicable` のときは、その出力で今の手順へ進む |
