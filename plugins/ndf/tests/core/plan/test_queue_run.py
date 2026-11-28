@@ -421,20 +421,34 @@ def test_queue_result_does_not_resume_from_a_step_missing_in_the_plan(tmp_path, 
     children({})
     a = _entry(tmp_path, "a", touches=["a.py"])
     outs = queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
-    assert "--from a=<ステップ>" in outs[0].detail
+    assert "--from a=<現在の開始ステップ>" in outs[0].detail
     result = queue_run.queue_result("plan", outs, [[a]], qdir)
     assert "a=gone" not in str(result["next"])
 
 
-def test_queue_result_drops_a_start_from_an_earlier_next_missing_in_the_plan(tmp_path, children):
-    """前の next が付けた開始点（gone）を受けても、今のプランに無ければ新しい next に戻さない。"""
+def test_queue_result_keeps_a_given_start_missing_in_the_plan(tmp_path, children):
+    """渡された開始点（gone）が今のプランに無ければ、next にも残す。next だけを打っても先頭から流さず、指定し直すまで止まる。"""
     qdir = tmp_path / "q"
-    _write_rows(qdir, {"a": _stop_rows("gone", 2)})
-    children({})
+    _write_rows(qdir, {"a": {"status": "stopped", "kind": "check_failed", "prs": [], "release": False}})
+    fake = children({})
     a = _entry(tmp_path, "a", start="gone", touches=["a.py"])
     outs = queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
     result = queue_run.queue_result("plan", outs, [[a]], qdir)
-    assert "a=gone" not in str(result["next"])
+    assert "a=gone" in str(result["next"])
+    assert fake.log == []
+
+
+def test_run_without_resume_keeps_the_stop_count_of_a_plan_with_a_stale_start(tmp_path, children):
+    """`--resume` なしでも、開始点が今のプランに無いプランの停止回数は消さない（ほかのプランの回数は消す）。"""
+    qdir = tmp_path / "q"
+    _write_rows(qdir, {"a": _stop_rows("gone", 2), "b": _stop_rows("s", 1)})
+    children({"b": _ok()})
+    a = _entry(tmp_path, "a", start="gone", touches=["a.py"])
+    b = _entry(tmp_path, "b", touches=["b.py"])
+    queue_run.run([[a, b]], qdir, tmp_path, queue_run.QueueOptions())
+    rows = _queue_rows(qdir)
+    assert rows["a"]["stop"] == {"step": "gone", "count": 2}
+    assert "stop" not in rows["b"]
 
 
 def test_queue_result_items_carry_the_stopped_step_of_a_refused_plan(tmp_path, children):

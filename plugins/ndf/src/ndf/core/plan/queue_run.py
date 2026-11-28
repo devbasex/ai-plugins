@@ -215,10 +215,10 @@ class _QueueExecution:
     def _clear(self, options: QueueOptions) -> None:
         """子を起動する前に、停止の回数を消して保存する。`--resume` なしは全部、`--resume` と `--retry` は指定したプランだけ、
         `--resume` だけは消さない。消した回数は保存するので、前段が承認ゲートで待って今回起動しなかったプランも、次の再開で流れる。
-        開始点が今のプランに無いプランは起動しないので、`--retry` でも回数を消さない。
+        開始点が今のプランに無いプランは起動しないので、`--resume` なしでも `--retry` でも回数を消さない。
         """
         if not options.resume:
-            _clear_stops(self.qdir, list(_recorded(self.qdir)))
+            _clear_stops(self.qdir, [n for n in _recorded(self.qdir) if n not in self.stale])
         elif options.retry:
             _clear_stops(self.qdir, [n for n in options.retry if n not in self.stale])
 
@@ -409,15 +409,18 @@ def again_args(
 ) -> list[str]:
     """このキューを打ち直す引数（エントリポイントの名前の後ろ。絶対のパスで、作業場所の外から打っても同じキューを指す）。
 
-    `starts` は開始点の上書き。今のプランに無い開始点（改名・削除したステップ）は渡さない。`max_parallel` があれば `--max` で渡す。
+    `starts` は開始点の上書き。今のプランに無い上書き（改名・削除したステップ）は使わず、渡された開始点のままにする。
+    渡された開始点は、今のプランに無くても落とさない。打ち直しも起動せずに止まり、利用者が開始点を指定し直すまで先頭から流さない。
+    `max_parallel` があれば `--max` で渡す。
     """
     starts = starts if starts is not None else {}
     args = [runner.TOOL, "queue", *(str(e.path) for e in stages[0])]
     for stage in stages[1:]:
         args += ["--then", *(str(e.path) for e in stage)]
     for e in (e for stage in stages for e in stage):
-        start = starts[e.plan.name] if e.plan.name in starts else e.start
-        if start is not None and assemble_decide.valid_start(e.plan.order, start):
+        given = starts.get(e.plan.name)
+        start = given if given is not None and assemble_decide.valid_start(e.plan.order, given) else e.start
+        if start is not None:
             args += ["--from", f"{e.plan.name}={start}"]
     if max_parallel is not None:
         args += ["--max", str(max_parallel)]

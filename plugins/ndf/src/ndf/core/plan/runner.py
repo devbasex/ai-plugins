@@ -100,6 +100,8 @@ class Invocation:
     values: dict[str, str] = field(default_factory=dict)
     again: tuple[str, ...] = ()
     digest: str = ""
+    # 開始点を `--rerun-stopped` が補った（止まったステップか、前の回が補った開始点を引き継いだ）。`run.json` に残す（#2468）
+    start_filled: bool = False
 
     @property
     def run_id(self) -> str:
@@ -358,7 +360,8 @@ def prepare(
     `options.fresh` は前の回に戻らず、耐久の記録の保存先に無い番号の回を選ぶ（#1592）。打ち直しの引数（`again`）には入れず、
     承認の回答はその回へ届く。`options.rerun_stopped` は、続ける回が停止して終わっていれば次の番号の回を選ぶ（判断は
     呼び手が持つ状態の保存先のロックの中で行う。承認ゲートで待つ回・進行中の回・完了した回は続ける。#2468）。
-    開始点が無ければ、止まったステップから流す（先頭から流し直さない）
+    開始点が無ければ、止まったステップから流す（先頭から流し直さない）。補った開始点は `run.json` に印を付けて残し、
+    開始点を省いた次の打ち直しも、完了していなければ同じ開始点の回を続ける（承認ゲートの後・中断の後）
     """
     opts = options if options is not None else RunOptions()
     sets = dict(opts.sets)
@@ -370,17 +373,36 @@ def prepare(
     head = _head(plan)
     record = read_json(sdir / RUN_FILE)
     finished = record is not None and _finished(root, record["key"])
+    rerun = opts.rerun_stopped and not opts.fresh
+    inherited = _filled_start(sdir, record, plan.name, digest, plan.order) if rerun and start is None else None
+    filled = inherited is not None
+    start = inherited if filled else start
     run_plan = assemble_decide.RunPlan(plan.name, digest, start)
     choice = assemble_decide.choose_run(record, run_plan, head, finished, fresh=opts.fresh, taken=lambda key: _recorded_key(root, key))
-    stopped_at = _ended_round_step(sdir, record, choice.key) if opts.rerun_stopped and not opts.fresh else None
+    stopped_at = _ended_round_step(sdir, record, choice.key) if rerun else None
     if stopped_at is not None:
-        start = start if start is not None or stopped_at not in plan.order else stopped_at
+        if start is None and stopped_at in plan.order:
+            start, filled = stopped_at, True
         run_plan = assemble_decide.RunPlan(plan.name, digest, start)
         choice = assemble_decide.choose_run(record, run_plan, head, finished, fresh=True, taken=lambda key: _recorded_key(root, key))
     abs_plan = (cwd / plan_path) if not plan_path.is_absolute() else plan_path
     values = _merge_values(_base_values(plan, sdir, abs_plan, root.parent / WORK_DIR), sets)
     again = _again(abs_plan, start, state_dir, sets)
-    return Invocation(abs_plan, plan, start, _prelude(plan, start), sdir, choice.key, choice.round_no, head, values, again, digest)
+    return Invocation(abs_plan, plan, start, _prelude(plan, start), sdir, choice.key, choice.round_no, head, values, again, digest, filled)
+
+
+def _filled_start(state_dir: Path, record: Optional[Mapping[str, Any]], name: str, digest: str, order: tuple[str, ...]) -> Optional[str]:
+    """前の回の開始点が `--rerun-stopped` で補ったもの（`run.json` の `start_filled`）で、同じプランの回が完了していなければ、
+    その開始点。開始点を省いたキューの打ち直しが、承認ゲートで待つ回・中断した回・止まった回を同じ開始点で続ける（#2468）。
+    完了した回・改名・削除した開始点は引き継がない（先頭から流す）。
+    """
+    if record is None or not record.get("start_filled") or record.get("name") != name or record.get("digest") != digest:
+        return None
+    start = record.get("start")
+    if not isinstance(start, str) or start not in order:
+        return None
+    stored = stored_result(state_dir, durable.run_name(record["key"]))
+    return None if stored is not None and stored.get("status") == OK else start
 
 
 # --- 実行の回 -----------------------------------------------------------------------------
@@ -574,10 +596,11 @@ def _record_run(inv: Invocation, end_head: Optional[str] = None) -> None:
     record = read_json(path)
     heads = list(record["heads"]) if record is not None and record["key"] == inv.key else []
     heads += [h for h in (inv.head, end_head) if h is not None and h not in heads]
-    write_json(
-        path,
-        {"key": inv.key, "name": inv.plan.name, "digest": inv.digest, "start": inv.start, "round": inv.round_no, "heads": heads},
-    )
+    row: dict[str, Any] = {"key": inv.key, "name": inv.plan.name, "digest": inv.digest, "start": inv.start, "round": inv.round_no}
+    row["heads"] = heads
+    if inv.start_filled:
+        row["start_filled"] = True
+    write_json(path, row)
 
 
 def _watch(inv: Invocation, baseline: Optional[dict[str, Any]]) -> tuple[str, Optional[dict[str, Any]]]:

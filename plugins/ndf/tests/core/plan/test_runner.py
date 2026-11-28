@@ -182,6 +182,50 @@ def test_prepare_rerun_stopped_without_a_start_resumes_from_the_stopped_step(in_
     inv = runner.prepare(_root(in_repo), Path(rel), None, None, in_repo, runner.RunOptions(rerun_stopped=True))
     assert (inv.start, inv.key) == ("b", assemble_decide.run_key("p", digest, "b", head, 3))
     assert inv.again[1:3] == ("--from", "b")
+    assert inv.start_filled
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected_start", "renewed"),
+    [
+        (None, "b", False),
+        (result.stopped("plan", "check_failed", "落ちた", items=[{"kind": "plan", "name": "p", "step": "b"}]), "b", True),
+        (result.result("plan", "ok", "終わった", [], {}), None, True),
+    ],
+)
+def test_prepare_rerun_stopped_inherits_a_filled_start(in_repo, stored, expected_start, renewed):
+    """前の回が補った開始点（`start_filled`）は、開始点を省いた次の打ち直しへ引き継ぐ。承認ゲートで待つ回・中断した回は
+    同じ回を続け、止まった回は同じ開始点で新しい回にする。完了した回は引き継がず先頭から流す（#2468）。"""
+    rel = H.write_plan(in_repo, "p", [H.py_step("a", "pass"), H.py_step("b", "pass")])
+    digest = model.load(in_repo / rel).digest()
+    head = _head_of(in_repo)
+    sdir = in_repo / "plans" / "p.state"
+    key = assemble_decide.run_key("p", digest, "b", head, 3)
+    _write_record(sdir, key=key, name="p", digest=digest, start="b", round=3, heads=[head], start_filled=True)
+    if stored is not None:
+        _store_result(sdir, key, stored)
+    inv = runner.prepare(_root(in_repo), Path(rel), None, None, in_repo, runner.RunOptions(rerun_stopped=True))
+    assert inv.start == expected_start
+    assert (inv.key != key) == renewed
+
+
+def test_prepare_does_not_inherit_a_start_given_by_the_user(in_repo):
+    """利用者が渡した開始点（`start_filled` の無い記録）は、開始点を省いた打ち直しへ引き継がない。"""
+    rel = H.write_plan(in_repo, "p", [H.py_step("a", "pass"), H.py_step("b", "pass")])
+    digest = model.load(in_repo / rel).digest()
+    head = _head_of(in_repo)
+    sdir = in_repo / "plans" / "p.state"
+    _write_record(sdir, key="K", name="p", digest=digest, start="b", round=3, heads=[head])
+    inv = runner.prepare(_root(in_repo), Path(rel), None, None, in_repo, runner.RunOptions(rerun_stopped=True))
+    assert (inv.start, inv.start_filled) == (None, False)
+    assert inv.key != "K"
+
+
+def test_record_run_keeps_the_filled_start_mark(tmp_path):
+    plan = model.parse({"name": "p", "steps": [{"id": "s", "run": ["true"]}]})
+    inv = runner.Invocation(Path("p.json"), plan, "s", (), tmp_path, "k", 1, None, start_filled=True)
+    runner._record_run(inv)
+    assert json.loads((tmp_path / runner.RUN_FILE).read_text(encoding="utf-8"))["start_filled"] is True
 
 
 def test_prepare_fresh_skips_a_recorded_round(in_repo):
