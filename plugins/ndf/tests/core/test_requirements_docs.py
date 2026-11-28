@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import subprocess
 from pathlib import Path
 
 import git_sandbox
@@ -397,9 +398,9 @@ def test_sources_come_from_the_result_schema() -> None:
     assert docs.SOURCES == ("worktree", "history", "tree", "release")
 
 
-def test_lookup_reads_an_untracked_file_of_the_worktree_without_git(repo: Path) -> None:
-    _write(repo)
-    got = docs.lookup([7], **_kw(repo, git=Git(repo, lambda *a: pytest.fail("git を起動した"))))
+def test_lookup_reads_an_untracked_file_of_the_worktree_without_git(tmp_path: Path) -> None:
+    _write(tmp_path)
+    got = docs.lookup([7], **_kw(tmp_path, git=Git(tmp_path, lambda *a: pytest.fail("git を起動した"))))
     assert got.missing == ()
     assert (got.docs[7].path, got.docs[7].source, got.docs[7].commit) == (SINGLE, "worktree", None)
 
@@ -460,9 +461,13 @@ def test_lookup_stops_on_two_files_of_one_number_in_the_same_source(repo: Path) 
     _write(repo)
     _write(repo, PATH, 7, 8)
     error = _stops(lambda: _lookup(repo))
-    assert SINGLE in error.detail and PATH in error.detail
+    assert SINGLE in error.detail and PATH in error.detail and "片方を消して打ち直す" in error.detail
     at = _commit(repo, "add both")
-    _stops(lambda: _lookup(repo, ref=at))
+    assert "片方を消したコミットを指定" in _stops(lambda: _lookup(repo, ref=at)).detail
+    _track(repo, at)
+    (repo / SINGLE).unlink()
+    (repo / PATH).unlink()
+    assert "作業場所の issues/ に置いて" in _stops(lambda: _lookup(repo)).detail
 
 
 def test_lookup_stops_without_the_tracking_branch(repo: Path) -> None:
@@ -480,10 +485,33 @@ def test_lookup_reports_a_git_failure_as_a_precondition(tmp_path: Path) -> None:
     _stops(lambda: _lookup(tmp_path))
 
 
-def test_find_returns_each_doc_once(repo: Path) -> None:
-    _write(repo, PATH, 7, 8)
-    assert [d.path for d in docs.find([8, 7], **_kw(repo))] == [PATH]
-    assert [d.path for d in docs.find([7], **_kw(repo))] == [PATH]
+def test_find_returns_each_doc_once(tmp_path: Path) -> None:
+    _write(tmp_path, PATH, 7, 8)
+    assert [d.path for d in docs.find([8, 7], **_kw(tmp_path))] == [PATH]
+    assert [d.path for d in docs.find([7], **_kw(tmp_path))] == [PATH]
+
+
+def test_find_keeps_both_versions_of_one_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    old = rd.parse_doc(PATH, _doc_text(7, 8).encode(), source="history", commit="a" * 40, repo="o/r")
+    new = old._replace(source="tree", commit="b" * 40)
+    monkeypatch.setattr(docs, "lookup", lambda numbers, **kw: rd.Lookup({7: old, 8: new}, ()))
+    assert docs.find([7, 8], **_kw(tmp_path)) == [old, new]
+
+
+def test_lookup_reads_the_contents_once_per_source(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _write(repo)
+    _write(repo, "issues/issue-9-requirements.md", 9)
+    _track(repo, _commit(repo, "add"))
+    (repo / SINGLE).unlink()
+    _commit(repo, "delete")
+    (repo / "issues/issue-9-requirements.md").unlink()
+    started: list[list[str]] = []
+    run = subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda cmd, *a, **k: started.append(list(cmd)) or run(cmd, *a, **k))
+    got = _lookup(repo, 7, 9)
+
+    assert {n: d.source for n, d in got.docs.items()} == {7: "history", 9: "tree"}
+    assert sum("cat-file" in cmd for cmd in started) == 2
 
 
 def test_find_stops_on_a_missing_number(repo: Path) -> None:
@@ -493,10 +521,10 @@ def test_find_stops_on_a_missing_number(repo: Path) -> None:
     assert all(g["kind"] and g["reason"] for g in error.gaps)
 
 
-def test_worktree_candidates_match_whole_numbers(repo: Path) -> None:
-    _write(repo, "issues/issue-78-requirements.md", 78)
-    assert docs.worktree_candidates(repo, frozenset({7, 8})) == {}
-    assert docs.worktree_candidates(repo / "no-such", frozenset({7})) == {}
+def test_worktree_candidates_match_whole_numbers(tmp_path: Path) -> None:
+    _write(tmp_path, "issues/issue-78-requirements.md", 78)
+    assert docs.worktree_candidates(tmp_path, frozenset({7, 8})) == {}
+    assert docs.worktree_candidates(tmp_path / "no-such", frozenset({7})) == {}
 
 
 def _link(target: Path, repo: Path) -> None:
@@ -519,16 +547,16 @@ def _link_folder(target: Path, repo: Path) -> None:
         (lambda target, repo: target.parent.chmod(0o777), "shared"),
     ],
 )
-def test_worktree_candidates_do_not_read_an_unsafe_file(repo: Path, spoil, kind: str) -> None:
-    spoil(_write(repo), repo)
-    assert kind in _stops(lambda: docs.worktree_candidates(repo, frozenset({7}))).detail
+def test_worktree_candidates_do_not_read_an_unsafe_file(tmp_path: Path, spoil, kind: str) -> None:
+    spoil(_write(tmp_path), tmp_path)
+    assert kind in _stops(lambda: docs.worktree_candidates(tmp_path, frozenset({7}))).detail
 
 
-def test_worktree_candidates_do_not_read_a_file_with_an_acl(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _write(repo)
+def test_worktree_candidates_do_not_read_a_file_with_an_acl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _write(tmp_path)
     monkeypatch.setattr(worker_paths, "has_acl", lambda fd: True)
-    monkeypatch.setattr(worker_paths, "read_bytes", lambda *a, **k: pytest.fail("内容を読んだ"))
-    assert "acl" in _stops(lambda: docs.worktree_candidates(repo, frozenset({7}))).detail
+    monkeypatch.setattr(worker_paths.os, "fdopen", lambda *a, **k: pytest.fail("内容を読んだ"))
+    assert "acl" in _stops(lambda: docs.worktree_candidates(tmp_path, frozenset({7}))).detail
 
 
 def test_tree_candidates_read_regular_files_and_stop_on_a_link(repo: Path) -> None:

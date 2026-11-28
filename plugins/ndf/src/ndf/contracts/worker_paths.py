@@ -318,13 +318,15 @@ def read_file(wd: WorkDir, name: str, *, owned: bool = False) -> Optional[str]:
         raise EntryUnreadable(name, str(e)) from None
 
 
-def read_bytes(wd: WorkDir, name: str, *, owned: bool = False) -> Optional[bytes]:
+def read_bytes(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = False) -> Optional[bytes]:
     """名前のファイルを元のバイト列で読む。無ければ None。
 
     開いた記述子を確かめ、同じ記述子から読むので、確かめの後に名前を差し替えられても読むのは確かめた inode である。
     `owned` なら、呼んだ利用者が持ち、グループとほかの利用者が書き込めないファイルだけを読み、ほかは `EntryUnsafe`
     （`foreign`）で止める（共有の保存先で別の利用者が用意・書き換えできる中身を、呼んだ利用者の権限で使わないため）。
     書き込めるかはモードのビットと、開いた記述子の拡張 ACL で見る（`_others_may_write`）。
+    `trusted` なら、呼んだ利用者か root が持ち、グループとほかの利用者が書き込めず、拡張 ACL の項目が無いファイルだけを読み、
+    ほかは `EntryUnsafe`（`foreign`・`acl`）で止める。
     """
     fd = _open_file(wd, name)
     if fd is None:
@@ -336,6 +338,10 @@ def read_bytes(wd: WorkDir, name: str, *, owned: bool = False) -> Optional[bytes
             raise EntryUnsafe(name, kind)
         if owned and (st.st_uid != os.geteuid() or _others_may_write(fd, st)):
             raise EntryUnsafe(name, "foreign")
+        if trusted and (st.st_uid not in (0, os.geteuid()) or st.st_mode & 0o022):
+            raise EntryUnsafe(name, "foreign")
+        if trusted and has_acl(fd):
+            raise EntryUnsafe(name, "acl")
         with os.fdopen(fd, "rb", closefd=False) as f:
             return f.read()
     except OSError as e:

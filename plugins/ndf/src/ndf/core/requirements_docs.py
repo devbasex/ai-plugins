@@ -62,7 +62,8 @@ def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]
                 return {}
             worker_paths.check_unshared(wd)
             worker_paths.check_owned(wd, names)
-            found = {posixpath.join(_FOLDER, name): _read(wd, name) for name in names}
+            # 持ち主・書き込み権限・ACL は、本文を読むのと同じ記述子で確かめる
+            found = {posixpath.join(_FOLDER, name): worker_paths.read_bytes(wd, name, trusted=True) for name in names}
     except FileNotFoundError:
         return {}
     except worker_paths.EntryUnsafe as exc:
@@ -80,17 +81,6 @@ def _names(wd: worker_paths.WorkDir, numbers: frozenset[int]) -> list[str]:
     finally:
         os.close(fd)
     return sorted(name for name in names if requirements_history.named_issues(posixpath.join(_FOLDER, name)) & numbers)
-
-
-def _read(wd: worker_paths.WorkDir, name: str) -> Optional[bytes]:
-    """拡張 ACL の項目が無いと確かめてから読む。`check_owned` の後でリンクに差し替えられていれば開けずに止まる。"""
-    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=wd.fd)
-    try:
-        if worker_paths.has_acl(fd):
-            raise worker_paths.EntryUnsafe(name, "acl")
-    finally:
-        os.close(fd)
-    return worker_paths.read_bytes(wd, name)
 
 
 def _unsafe(folder: str, reason: str) -> RequirementsError:
@@ -128,7 +118,13 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
         for number in sorted(left):
             paths = sorted(path for path in candidates if number in requirements_history.named_issues(path))
             if len(paths) > 1:
-                raise RequirementsError("precondition", f"#{number} の要求仕様書が 2 本ある: {'、'.join(paths)}。片方を消して打ち直す")
+                if commit is None:
+                    how = "片方を消して打ち直す"
+                elif ref is not None:
+                    how = f"指定したコミット {commit} に両方ある。片方を消したコミットを指定して打ち直す"
+                else:
+                    how = f"起点のコミット {commit} に両方ある。残すほうだけを作業場所の {_FOLDER}/ に置いて打ち直す"
+                raise RequirementsError("precondition", f"#{number} の要求仕様書が 2 本ある: {'、'.join(paths)}。{how}")
             if not paths:
                 continue
             path = paths[0]
@@ -172,7 +168,8 @@ def find(numbers: Sequence[int], **kw: Any) -> list[Doc]:
         gaps = [{"kind": "requirements", "name": f"#{n}", "reason": reason} for n in got.missing]
         listed = "・".join(f"#{n}" for n in got.missing)
         raise RequirementsError("incomplete", f"{reason}（{listed}）。要求仕様書を書いて打ち直す", gaps)
-    return list({got.docs[n].path: got.docs[n] for n in numbers}.values())
+    # 同じパスでも読み先やコミットが違えば別の版なので、パスではなく `Doc` そのもので重なりを除く
+    return list({id(got.docs[n]): got.docs[n] for n in numbers}.values())
 
 
 @contextlib.contextmanager
