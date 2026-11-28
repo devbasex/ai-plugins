@@ -55,7 +55,7 @@
 
 ### Task 4: リレーハブの止めない置き換え・停止の時刻・断りの項目
 
-- **対象ファイル:** `domains/relay/hub.py`・`registry.py`・`cli.py`、`contracts/named_cap.py`、`contracts/limits/relay.stop-record.json`、`contracts/schemas/io/relay.result.schema.json`、`tests/domains/relay/`
+- **対象ファイル:** `domains/relay/hub.py`・`registry.py`・`cli.py`・`wrapper.py`（起動の試行の識別子を状態に残す）、`contracts/named_cap.py`、`contracts/limits/relay.stop-record.json`、`contracts/schemas/io/relay.result.schema.json`、`tests/domains/relay/`
 - **変更内容:** 新しい種別 `replace-guarded`（`--if-stopped`・`--keep-seat`・`--attempt`）、`older-hub`、`_occupied`・`_same_work`、`no-seat`、`record_stop`・`read_stops`・`stopped_since`、`--repo-id`、`--unless-stopped-since`・`--no-wait`、`ls` の `metrics.stops`
 - **満たす受け入れ条件:** 7・13 のハブの側
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
