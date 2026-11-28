@@ -552,12 +552,33 @@ def test_lookup_reads_the_history_and_the_base_tree_within_the_limit(tmp_path: P
         f"{KEPT}:issues": ("tree", {"issue-7-requirements.md": ("100644", old)}),
         f"{DELETE}:issues": ("tree", {}),
         f"{BASE}:issues": ("tree", {"issue-9-requirements.md": ("100644", nine)}),
+        f"{BASE}^{{tree}}": ("tree", {"issues": ("40000", "a" * 40)}),
     }
     git = _CountingGit(store, [(DELETE, (KEPT,), [("D", SINGLE, old, "100644")])])
     got = docs.lookup([7, 9], root=tmp_path, git=git, repo="o/r", base="main", remote="origin")
 
     assert {n: (d.source, d.commit) for n, d in got.docs.items()} == {7: ("history", KEPT), 9: ("tree", BASE)}
     assert Counter(git.started) == {"rev-parse": 2, "log": 1, "cat-file": 2}
+
+
+@pytest.mark.parametrize(
+    ("root", "folder", "missing"),
+    [
+        # PR 4781 の r2-4: 部分クローンで起点のツリーが手元に無ければ、要求仕様書が無いとはみなさずに取得を案内して止まる
+        (None, None, None),
+        (("tree", {"issues": ("40000", "a" * 40)}), None, None),
+        # コミットに issues が無ければ、起点に要求仕様書は無い
+        (("tree", {}), None, (7,)),
+    ],
+)
+def test_lookup_tells_a_missing_base_tree_from_a_base_without_issues(tmp_path: Path, root, folder, missing) -> None:
+    store = {f"{BASE}^{{tree}}": root, f"{BASE}:issues": folder}
+    git = _CountingGit({k: v for k, v in store.items() if v is not None}, [])
+    look = lambda: docs.lookup([7], root=tmp_path, git=git, repo="o/r", base="main", remote="origin")  # noqa: E731
+    if missing is None:
+        assert "git fetch" in _stops(look).detail
+    else:
+        assert look().missing == missing
 
 
 def test_find_stops_on_a_missing_number(repo: Path) -> None:

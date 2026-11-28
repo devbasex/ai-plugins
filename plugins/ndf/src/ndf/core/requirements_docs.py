@@ -110,9 +110,21 @@ def tree_candidates(git: Git, commit: str, numbers: frozenset[int]) -> dict[str,
     return _tree_docs(git, commit, listed, numbers)
 
 
-def _folder_entries(got: Optional[tuple[str, Any]]) -> list[tuple[str, str, str]]:
-    """`Git.objects` で読んだ `<コミット>:issues` を、直下のエントリの（モード・id・パス）にする。無い・ツリーでなければ空。"""
-    if got is None or got[0] != "tree":
+def _folder_entries(commit: str, root: Optional[tuple[str, Any]], got: Optional[tuple[str, Any]]) -> list[tuple[str, str, str]]:
+    """`Git.objects` で読んだ `<コミット>^{tree}`（`root`）と `<コミット>:issues`（`got`）を、`issues/` の直下のエントリの
+    （モード・id・パス）にする。
+
+    `issues` がコミットに無い・ツリーでなければ空。根のツリーか、根のツリーに載る `issues` のツリーが読めなければ、部分クローンで
+    手元に無いので、要求仕様書が無いとはみなさずに `git fetch` を案内して止まる（`cat-file` はどちらも `missing` と返す）。
+    """
+    fetch = f"起点のコミット {commit} の {_FOLDER}/ が手元に無い。`git fetch` の後で打ち直す"
+    if root is None or root[0] != "tree":
+        raise RequirementsError("precondition", fetch)
+    if _FOLDER not in root[1]:
+        return []
+    if got is None:
+        raise RequirementsError("precondition", fetch)
+    if got[0] != "tree":
         return []
     return [(mode, object_id, posixpath.join(_FOLDER, name)) for name, (mode, object_id) in got[1].items()]
 
@@ -184,12 +196,13 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
         if left:
             start = base_commit(git, remote, base)
             # 起点のツリーは履歴の本文と同じ 1 回の `cat-file` で読み、ツリーの一覧を別に起動しない
-            deleted, (folder,) = requirements_history.branch_deleted(git, start, frozenset(left), also=[f"{start}:{_FOLDER}"])
+            also = [f"{start}^{{tree}}", f"{start}:{_FOLDER}"]
+            deleted, (root_tree, folder) = requirements_history.branch_deleted(git, start, frozenset(left), also=also)
             gone = _deleted_docs(deleted, repo)
             found.update(gone)
             left.difference_update(gone)
             if left:
-                take(_tree_docs(git, start, _folder_entries(folder), frozenset(left)), _TREE, start)
+                take(_tree_docs(git, start, _folder_entries(start, root_tree, folder), frozenset(left)), _TREE, start)
     return Lookup(found, tuple(sorted(left)))
 
 
