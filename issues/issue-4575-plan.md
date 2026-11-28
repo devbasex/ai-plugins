@@ -27,7 +27,7 @@
   - `domains/relay/registry.py`・`hub.py`・`wrapper.py`
   - `contracts/limits/relay.version-wait.json`
   - `tests/domains/relay/`
-- **変更内容:** `settled`・`unrecorded`、ハブの起動と再起動の読み直し（記録待ちの要求を列に残し、別の名前への要求を先に処理する `drain`）、ラッパーがロックの直後に状態を書く。利用者の `ndf relay stop` が登録簿の行に止めた時刻（`stopped_at`）を書く
+- **変更内容:** `settled`・`unrecorded`、ハブの起動と再起動の読み直し（記録待ちの要求を列に残し、別の名前への要求を先に処理する `drain`）、ラッパーがロックの直後に状態を書く。やり直しでは旧版の一覧を読まず、今のバージョンの一覧を 1 周の中で共有する。利用者の `ndf relay stop` が、ラッパーが動いていなくても、行が無くても登録簿に止めた時刻（`stopped_at`）を書く
 - **満たす受け入れ条件:** 14
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -74,11 +74,11 @@
 - **対象ファイル:**
   - `core/durable.py`
   - `progress/plan/__init__.py`・`cli.py`・`run.py`（`advance`・`detach`）
-  - `progress/lane/__init__.py`（`record_resumed`）・`launch.py`（回答の後の入力の文）
+  - `progress/lane/__init__.py`（`record_resumed`・`read_answer`）・`types.py`・`fold.py`（`resumed_answer_seq`）・`launch.py`（回答の後の入力の文・`goal_prompt`）
   - `contracts/schemas/io/lanes.result.schema.json`
   - `tests/core/test_durable.py`
   - `tests/progress/test_plan.py`
-- **変更内容:** `start` が実行中を受け付けて指示を書く、実行のキーのロックを試して起動する、`run --instructed`、`session` の `before`。`row resumed` が印を付けた回答の番号と本文を返し、回答の後の入力がその本文を使う。ロックと起動は差し替える
+- **変更内容:** `start` が実行中を受け付けて指示を書く、実行のキーのロックを試して起動する、`run --instructed`、`session` の `before`。`row resumed` が計画の排他を取ってから回答を読み、印にその回答の番号を載せ、番号と本文を返す。回答の後の入力がその本文を使う。読み取り専用の `row answer --seq` を足し、目標を設定して続ける入力が受け取ったことのある回答を読み直す。ロックと起動は差し替える
 - **満たす受け入れ条件:** 1・4・5・12
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
