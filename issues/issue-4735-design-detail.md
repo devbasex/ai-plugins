@@ -167,7 +167,7 @@ plugins/ndf/src/ndf/
 - `lookup`
   - 事前条件: `ref` を渡すときは、作業場所と履歴を読まない
   - 事後条件: 1 つの番号に 1 本だけを返す。同じ要求仕様書を指す番号は同じ `Doc` を指す
-  - 副作用: git の起動は、起点コミットの解決・ツリーの一覧・内容の読み出し・`<起点コミット>..HEAD` の履歴の照会の各 1 回以下で、番号の数に比例しない。ファイルの読み出しは `issues/` を 1 回開いた記述子から行う
+  - 副作用: git の起動は、起点コミットの解決・ツリーの一覧・内容の読み出し・`<起点コミット>..HEAD` の履歴の照会の各 1 回以下で、番号の数に比例しない（git 2.36 より古い環境の打ち直しは、`Git.name_status_log` の節のとおり）。ファイルの読み出しは `issues/` を 1 回開いた記述子から行う
 
 ### 異常系の処理
 
@@ -246,13 +246,18 @@ plugins/ndf/src/ndf/
   - 事前条件: `touches` は調べる履歴をすべて読み終えたもの。`parents` は、調べる範囲のすべてのコミット（要求仕様書を変えていないものを含む）の親
   - 事後条件: 返り値は番号をキーにする（まとめた要求仕様書の番号の 1 つだけが別のファイルへ移っても、番号ごとの選択が残る）。返す内容は、削除のエントリが持つ変更前の blob（`old`）。`commit` は、削除したコミットの親のうち、ツリーの同じパスがその blob を持つ最初のもの。選べない番号は `RequirementsError("precondition")`
   - `tip` のツリーに残るパスは候補にしない（消した後で戻した）
-  - 削除直前のモードが 100644・100755 でない削除は、内容を読む前に `precondition`。親と統合先のエントリが通常ファイルでないときも `precondition`
-  - `read`（`Git.objects` の形）は 1 回だけ呼ぶ。指定には、削除の候補ごとの `old` と、削除したコミット・その全部の親・後で要求仕様書を足したコミット・`tip` の `<コミット>:issues`（ツリー）を並べる。統合先は、範囲で変わったパスに限らずツリーの一覧から探す
+  - 版を選ぶ削除の、削除直前のモードが 100644・100755 でなければ `precondition`。モードが通常ファイルでない削除の内容は読まない。版に選ばれない古い削除のモードは見ない。親と引き継ぎ先のエントリが通常ファイルでないときも `precondition`
+  - 親が 3 つ以上のマージには再マージの差分が出ない。そこで、そのマージで番号の要求仕様書が無くなった場合は、次のどちらかに当たれば、消した版を特定できないので `precondition`
+    - すべての親がそのファイルを持つ
+    - ファイルを持つ親の内容が、マージの祖先で直されても消されてもいない
+  - ただし、`tip` にそのファイルがある場合と、マージより後に削除の記録がある場合は、上の条件で止めない
+  - 番号の削除があるのに、そのすべてが旧版になり、`tip` にもその番号の要求仕様書が無ければ、引き継ぎが循環しているので、候補のパスと削除コミットを書いて `precondition`
+  - `read`（`Git.objects` の形）は 1 回だけ呼ぶ。指定には、通常ファイルの削除ごとの `old` と、次のコミットの `<コミット>:issues`（ツリー）を 1 回ずつ並べる。削除したコミットと親が 3 つ以上のマージ、それぞれの全部の親、後で要求仕様書を足したコミット、`tip`。引き継ぎ先は、範囲で変わったパスに限らずツリーの一覧から探す
   - マージコミットのエントリは、競合の解消で人が変えた分だけが出る（`name_status_log` の `--diff-merges=remerge`）。片側の削除がそのまま伝わったマージには、エントリが無い。マージの親や blob の一致から伝播を推定する規則は持たない
   - 両側が別々に直した内容を競合の解消で消した場合、`old` は git が作り直したマージの結果で、リポジトリに無い。`read` が None を返すので、`precondition` で止まる
 - `release_docs`
   - 事後条件: 返す `Doc` の `source` は `release`、`commit` は配布コミット（消えたファイルは `Deleted.commit`）。どちらも `<commit>:<path>` に返した本文がある
-  - 副作用: `Git.missing_objects`・`fetch_commits`・`name_status_log`・`tree_entries`・`objects` を各 1 回以下呼ぶ。`fetch_commits` は手元に無い SHA があるときだけ打ち、ブランチの名前と `refs/pull/<N>/head` は使わない
+  - 副作用: `Git.missing_objects`・`fetch_commits`・`name_status_log`・`tree_entries`・`objects` を各 1 回以下呼ぶ（`name_status_log` が起動する git は、2.36 より古い環境の最初だけ 2 回）。`fetch_commits` は手元に無い SHA があるときだけ打ち、ブランチの名前と `refs/pull/<N>/head` は使わない
 
 ### 異常系の処理
 
@@ -266,7 +271,7 @@ plugins/ndf/src/ndf/
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `final_version` | 後の削除のすべてで、消したコミットのツリーに同じ番号の別の要求仕様書があるか、後で同じ番号の別のファイルが足された（見る削除は順 2 の履歴の中のもの） | 消されたファイルは旧版として除く（順 1）。引き継ぎ先を確かめられない削除が 1 つでもあれば残す |
+| `final_version` | パスごとに、PR の head からたどれる削除を集める（1 つも無ければ配布コミットからたどれる削除）。同じパスの別の削除の祖先にあたる削除を外した残りのすべてで、消したコミットのツリーに同じ番号の別の要求仕様書があるか、その後の履歴で同じ番号の別のファイルが足された | そのパスは旧版として除く（順 1）。引き継ぎ先を確かめられない削除が 1 つでもあれば残す |
 | `final_version` | 残り 1 つ | そのファイルの削除を PR の head の履歴から探す。1 つも無ければ `fallback`（配布コミット）の履歴から探す（順 2） |
 | `final_version` | 削除直前の内容がすべて同じ | その内容（順 3） |
 | `final_version` | 内容が違い、ほかのすべての削除を祖先に持つ削除がある | その削除の直前の内容（順 3） |
@@ -858,7 +863,8 @@ plugins/ndf/src/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `Git.tree_entries` | `adapters/git.py` | 新設 | `(self, commit: str, prefix: str) -> list[tuple[str, str, str, str]]` | `git ls-tree -r -z` 1 回で（モード・種類・id・パス）を返す |
-| `Git.name_status_log` | 同上 | 新設 | `(self, include: Sequence[str], exclude: Sequence[str], objects: Path) -> list[tuple[str, tuple[str, ...], list[tuple[str, str, str, str]]]]` | `git log` 1 回で、範囲のすべてのコミットの（コミット・親・（状態・パス・変更前の blob とモード）の並び）を返す。引数と形式は下の箇条書き |
+| `Git.isolated` | 同上 | 新設 | `(self, objects: Path, id_length: int) -> ContextManager[Git]` | 利用者の設定と置換参照を読まず、取得先を持たない一時の git ディレクトリで動く `Git` を返す。`name_status_log` と本文の `objects` はこの中で呼ぶ |
+| `Git.name_status_log` | 同上 | 新設 | `(self, include: Sequence[str], exclude: Sequence[str]) -> list[tuple[str, tuple[str, ...], list[tuple[str, str, str, str]]]]` | `git log` で、範囲のすべてのコミットの（コミット・親・（状態・パス・変更前の blob とモード）の並び）を返す。引数と形式は下の箇条書き |
 | `Git.history_start` | 同上 | 新設 | `(self) -> tuple[bool, Path, str]` | `git rev-parse` 1 回で（浅いか・オブジェクトの保存先・HEAD の SHA）を返す |
 | `Git.objects` | 同上 | 新設 | `(self, *names: str) -> list[Optional[tuple[str, Any]]]` | `git cat-file --batch` 1 回で（種類・中身）を返す。ツリーは名前ごとの（モード・id）の表。`blobs` はこれを呼ぶ |
 | `Git.missing_objects` | 同上 | 新設 | `(self, specs: Sequence[str]) -> frozenset[str]` | `git cat-file --batch-check` 1 回で、`missing` と返る指定の集合を返す |
@@ -869,12 +875,13 @@ plugins/ndf/src/ndf/
 | `write_file`・`staged_write`・`_fill_data` | 同上 | 変更 | 今の引数に `owner_only: bool = False` を足す | 真なら公開の前に新しい inode を 0600 にし、置き換える前のファイルの権限を引き継がない |
 
 - `name_status_log`
-  - コマンド: `git -c core.attributesFile=<null> log --raw --no-abbrev --no-renames --diff-merges=remerge -z --format=<コミットと親> --end-of-options <include>... ^<exclude>...`
+  - コマンド: `git -c core.attributesFile=<null> -c log.diffMerges=off log --raw --no-abbrev --no-renames --diff-merges=remerge -z --format=<コミットと親> --end-of-options <include>... ^<exclude>...`
   - 事前条件: `include` と `exclude` の要素は、すべて完全な SHA（40 桁か 64 桁の 16 進）。違えば起動せずに `ValueError`。ref の名前や範囲の記法は、呼び出し側が SHA に解決してから渡す。複数の head も 1 回の起動で渡す
   - `--diff-merges=remerge` は、マージを git が自動でやり直した結果と、実際のマージコミットとの差分を出す。付けないと、マージコミットは SHA と親だけが出て、競合の解消で足したファイルと消したファイルを拾えない。親ごとの差分（`separate`）は、どの親との差分かが書式に出ず、片側の変更が伝わっただけのエントリと区別できないので使わない
-  - 利用者とリポジトリの設定・属性を読まない一時の git ディレクトリで打つ（オブジェクトは alternates で `objects` を読み、再マージが作るオブジェクトは一時ディレクトリに書く）。再マージは外部のマージドライバーを起動し得て、結果が手元の設定で変わるためである。取得先の設定が無いので、部分クローンの欠けたオブジェクトは取得せず `GitError`。格納先が読み取り専用でも読める
+  - `Git.isolated` の中で打つ。利用者とリポジトリの設定・属性・置換参照を読まない一時の git ディレクトリで、オブジェクトは alternates で読み、再マージが作るオブジェクトは一時ディレクトリに書く。再マージは外部のマージドライバーを起動し得て、結果が手元の設定で変わるためである。本文を読む `cat-file` も同じ環境で打つので、置換参照で本文が変わらず、取得先の設定が無い部分クローンの欠けたオブジェクトは取得せずに無いと分かる。格納先が読み取り専用でも読める
   - 終了コードが 0 でも標準エラーに `error:`・`fatal:` の行があれば `GitError`（再マージの失敗はマージの見出しを落とすことがある）
-  - git 2.36 より古いと `remerge` の指定が無いので `--diff-merges=off` で打ち直し、範囲にマージコミットがあれば `GitVersionError`（git の更新を案内する）。親が 3 つ以上のマージコミットには差分が出ず、省いた警告の行は読み飛ばす。そのマージが自分で消した分は削除として数えない
+  - 起動は 1 回である。git 2.36 より古いと `remerge` の指定が無いので、`--diff-merges` の指定を外して打ち直す。この場合だけ起動は最大 2 回になる。指定を受けないことはプロセスの中で覚え、2 回目からは 1 回で打つ。範囲にマージコミットがあれば `GitVersionError`（git の更新を案内する）
+  - 親が 3 つ以上のマージコミットには差分が出ず、省いた警告の行は読み飛ばして親は残す。消えたファイルの判定は `final_version` が行う
   - `--raw --no-abbrev` を付けて、消えた内容を変更前の blob の id で受け取る
 
 ### 異常系の処理

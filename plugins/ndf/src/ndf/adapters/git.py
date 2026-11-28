@@ -6,13 +6,15 @@ git を起動するのはこのモジュールの `Git` だけで、呼ぶ側は
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 import functools
 import json
 import os
 import re
 import subprocess
 import tempfile
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -45,6 +47,8 @@ _HEAD_MARK = "\x01"
 _OBJECT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 # `git log` が標準出力へ混ぜる、差分を省いた警告の行の先頭（`LC_ALL=C`）
 _DIFF_WARNING = "diff: warning: "
+# `git log --diff-merges=remerge` を受けないと分かったら True。同じ実行の 2 回目からは、試さずに指定なしで打つ
+_remerge_missing = False
 # `git log` の 1 コミット（コミット・親・（状態・パス・変更前の blob・変更前のモード））
 LogEntry = tuple[str, tuple[str, ...], list[tuple[str, str, str, str]]]
 # ブランチの参照の接頭辞（`git worktree list --porcelain` の branch の行）
@@ -243,6 +247,7 @@ def _isolated_env(root: Path, objects: Path, id_length: int) -> dict[str, str]:
     (root / "objects" / "info" / "alternates").write_bytes(os.fsencode(objects) + b"\n")
     return {
         **NO_LAZY_FETCH,
+        "GIT_NO_REPLACE_OBJECTS": "1",
         "GIT_DIR": str(root),
         "GIT_COMMON_DIR": str(root),
         "GIT_WORK_TREE": str(root / "tree"),
@@ -419,44 +424,61 @@ class Git:
         # 相対のパスは作業場所からの相対
         return got[0] == "true", (Path(self.cwd or ".") / got[1]).resolve(), got[2]
 
-    def name_status_log(self, include: Sequence[str], exclude: Sequence[str], objects: Path) -> list[LogEntry]:
-        """`include` からたどれて `exclude` からたどれないすべてのコミットの（コミット・親・変更）を、git 1 回で返す。
+    @contextlib.contextmanager
+    def isolated(self, objects: Path, id_length: int) -> Iterator[Git]:
+        """利用者とリポジトリの設定・属性・置換参照を読まず、取得先も持たない一時の git ディレクトリで動く `Git` を返す。
 
-        `objects` はオブジェクトの保存先（`history_start`）。利用者の設定を読まない一時の git ディレクトリ（`_isolated_env`）で
-        読む。マージコミットの変更は、git が自動でやり直したマージとの差分（競合の解消で人が変えた分）だけになる（親が 3 つ
-        以上なら差分は出ない）。この指定は git 2.36 からで、古い git はマージの無い範囲だけを読み、マージがあれば
-        `GitVersionError`。`include`・`exclude` は完全な SHA だけを受け、違えば起動せずに `ValueError`。
+        `objects` はオブジェクトの保存先（`history_start`）、`id_length` はコミットの id の桁数。履歴（`name_status_log`）と
+        本文（`objects`）は同じこの `Git` で読む。効くのは `run_bytes` と `name_status_log` と `objects` の起動で、抜けると
+        ディレクトリは消える。
         """
-        if not include or not all(_OBJECT_ID.fullmatch(sha) for sha in (*include, *exclude)):
-            raise ValueError(f"完全な SHA でない: include={list(include)!r} exclude={list(exclude)!r}")
-        revs = [END_OF_OPTIONS, *include, *(f"^{sha}" for sha in exclude)]
         try:
-            with tempfile.TemporaryDirectory(prefix="ndf-history-") as tmp:
-                env = _isolated_env(Path(tmp), objects, len(include[0]))
-                done = self._raw_log("remerge", revs, env)
-                old_git = done.returncode != 0 and b"--diff-merges" in done.stderr
-                if old_git:
-                    done = self._raw_log("off", revs, env)
+            tmp = tempfile.TemporaryDirectory(prefix="ndf-history-")
+            env = _isolated_env(Path(tmp.name), objects, id_length)
         except OSError as exc:
             raise GitError(f"履歴を読む一時ディレクトリを作れない: {exc}") from None
+        with tmp:
+            yield dataclasses.replace(self, env=env)
+
+    def name_status_log(self, include: Sequence[str], exclude: Sequence[str]) -> list[LogEntry]:
+        """`include` からたどれて `exclude` からたどれないすべてのコミットの（コミット・親・変更）を返す。
+
+        `isolated` の `Git` で呼ぶ（ほかでは `ValueError`）。git の起動は 1 回。マージコミットの変更は、git が自動でやり直した
+        マージとの差分（競合の解消で人が変えた分）だけになる（親が 3 つ以上なら差分は出ない）。この指定は git 2.36 からで、
+        古い git は指定なしで打ち直し（同じ実行の最初だけ起動が 2 回になる）、マージがあれば `GitVersionError`。
+        `include`・`exclude` は完全な SHA だけを受け、違えば起動せずに `ValueError`。
+        """
+        global _remerge_missing
+        if not include or not all(_OBJECT_ID.fullmatch(sha) for sha in (*include, *exclude)):
+            raise ValueError(f"完全な SHA でない: include={list(include)!r} exclude={list(exclude)!r}")
+        if self.env is None or "GIT_DIR" not in self.env:
+            raise ValueError("name_status_log は isolated の Git で呼ぶ")
+        revs = [END_OF_OPTIONS, *include, *(f"^{sha}" for sha in exclude)]
+        done = None if _remerge_missing else self._raw_log(["--diff-merges=remerge"], revs)
+        if done is None or (done.returncode != 0 and b"--diff-merges" in done.stderr):
+            _remerge_missing = True
+            # `--diff-merges=off` を受けない git もあるので指定を外し、利用者の設定がマージの差分を足さないようにする
+            done = self._raw_log([], revs)
         stderr = done.stderr.decode("utf-8", "replace")
         # 再マージの失敗は、終了コード 0 のままマージの見出しを落とすことがある
         if done.returncode != 0 or any(line.startswith(("error:", "fatal:")) for line in stderr.splitlines()):
             raise _failed(("log",), done.returncode, stderr)
         entries = parse_name_status_log(done.stdout.decode("utf-8", "surrogateescape"))
-        if old_git and any(len(parents) > 1 for _, parents, _ in entries):
+        if _remerge_missing and any(len(parents) > 1 for _, parents, _ in entries):
             raise GitVersionError("マージコミットを含む履歴を読むには git 2.36 以降が必要。git を更新して打ち直す")
         return entries
 
-    def _raw_log(self, merges: str, revs: Sequence[str], env: Mapping[str, str]) -> subprocess.CompletedProcess[Any]:
+    def _raw_log(self, merges: Sequence[str], revs: Sequence[str]) -> subprocess.CompletedProcess[Any]:
         args = [
             "-c",
             f"core.attributesFile={os.devnull}",
+            "-c",
+            "log.diffMerges=off",
             "log",
             "--raw",
             "--no-abbrev",
             "--no-renames",
-            f"--diff-merges={merges}",
+            *merges,
             "--no-show-signature",
             "--no-relative",
             "--root",
@@ -464,7 +486,7 @@ class Git:
             "--format=%x01%H %P",
             *revs,
         ]
-        return _start(args, self.cwd, text=False, env=env)
+        return _start(args, self.cwd, text=False, env=self.env)
 
     def commits_of(self, *refs: str) -> list[str]:
         """参照（`HEAD` か `refs/` から始まる全体の名前）のコミットの完全な SHA を、何件でも git を 1 回だけ起動して返す。

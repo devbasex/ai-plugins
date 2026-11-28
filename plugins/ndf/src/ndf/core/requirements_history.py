@@ -3,20 +3,22 @@
 squash マージと確定仕様化で要求仕様書はツリーから消えるので、消した側の内容を git の履歴から選ぶ。見つけた順では
 決めず、調べる履歴をすべて読んでから 1 つに決める。決められなければ `RequirementsError("precondition")` で止まる。
 祖先の判定は読み出した親の表をメモリ上でたどるので、削除の候補が増えても git の起動は増えない。
-手元に無いオブジェクトはリモートから取得せず、欠けていれば止まる。
+履歴と本文は利用者の設定と置換参照を読まない同じ環境（`Git.isolated`）で読み、手元に無いオブジェクトは取得せずに止まる。
 """
 
 from __future__ import annotations
 
-import dataclasses
 import functools
 import posixpath
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters.git import NO_LAZY_FETCH, REGULAR_MODES, Git, GitError, GitVersionError
+from ndf.adapters.git import REGULAR_MODES, Git, GitError, GitVersionError
 from ndf.core import issue_docs
 from ndf.core.requirements_decide import RequirementsError
+
+# 要求仕様書を置くディレクトリ
+_FOLDER = posixpath.dirname(issue_docs.requirements_path([1]))
 
 _Read = Callable[[Sequence[str]], list[Optional[tuple[str, Any]]]]
 
@@ -65,11 +67,14 @@ class _History:
         self.touches = [t for t in touches if _issues(t.path) & numbers]
         # パスごとの、削除したコミットと削除直前の blob の id
         self.deletions: dict[str, dict[str, str]] = {}
+        # （パス・削除したコミット）ごとの削除直前のモード
+        self.modes: dict[tuple[str, str], str] = {}
         for t in self.touches:
             if t.status == "D":
                 self.deletions.setdefault(t.path, {})[t.commit] = t.old
-                if t.mode not in REGULAR_MODES:
-                    raise _not_regular(t.path, t.commit)
+                self.modes[t.path, t.commit] = t.mode
+        # 親が 3 つ以上のマージは、再マージの差分が出ない
+        self.octopus = [commit for commit, above in parents.items() if len(above) > 2]
         self.reachable = functools.cache(self._walk)
         self.ancestors = functools.cache(lambda commit: self.reachable(self.parents_of(commit)))
         specs = list(dict.fromkeys(self._specs(tip)))
@@ -80,33 +85,58 @@ class _History:
                 del self.deletions[path]
 
     def _specs(self, tip: Optional[str]) -> Iterable[str]:
-        """削除直前の内容と、削除したコミット・その親・後で要求仕様書を足したコミット・`tip` の、要求仕様書のディレクトリのツリー。"""
-        added = [t.commit for t in self.touches if t.status == "A"]
-        ends = [] if tip is None else [tip]
-        for path, commits in self.deletions.items():
-            yield from commits.values()
-            trees = [at for commit in commits for at in (commit, *self.parents_of(commit))]
-            yield from (f"{at}:{posixpath.dirname(path)}" for at in (*trees, *added, *ends))
+        """通常ファイルの削除直前の内容と、比べるコミットの要求仕様書のディレクトリのツリー。
 
-    def tree(self, commit: str, folder: str) -> Mapping[str, tuple[str, str]]:
-        got = self.found.get(f"{commit}:{folder}")
+        比べるのは、削除したコミットと親が 3 つ以上のマージとそれぞれの親、後で要求仕様書を足したコミット、`tip`。
+        """
+        yield from (self.deletions[path][commit] for (path, commit), mode in self.modes.items() if mode in REGULAR_MODES)
+        deleted = [commit for commits in self.deletions.values() for commit in commits]
+        commits = [at for commit in (*deleted, *self.octopus) for at in (commit, *self.parents_of(commit))]
+        if deleted:
+            commits.extend(t.commit for t in self.touches if t.status == "A")
+        if commits and tip is not None:
+            commits.append(tip)
+        yield from (f"{at}:{_FOLDER}" for at in dict.fromkeys(commits))
+
+    def tree(self, commit: str) -> Mapping[str, tuple[str, str]]:
+        got = self.found.get(f"{commit}:{_FOLDER}")
         return got[1] if got is not None and got[0] == "tree" else {}
 
     def entry(self, commit: str, path: str) -> Optional[tuple[str, str]]:
         """`commit` のツリーの `path` の（モード・id）。無ければ None。"""
-        return self.tree(commit, posixpath.dirname(path)).get(posixpath.basename(path))
+        return self.tree(commit).get(posixpath.basename(path))
 
-    def successors(self, commit: str, path: str, number: int) -> list[str]:
-        """`commit` のツリーにある、`number` を持つ `path` と別の要求仕様書。通常ファイルでないエントリは止まる。"""
-        folder = posixpath.dirname(path)
+    def files(self, commit: str, number: int) -> list[str]:
+        """`commit` のツリーにある、`number` を持つ要求仕様書。通常ファイルでないエントリは止まる。"""
         out = []
-        for name, (mode, _) in self.tree(commit, folder).items():
-            other = posixpath.join(folder, name)
-            if other != path and number in _issues(other):
+        for name, (mode, _) in self.tree(commit).items():
+            path = posixpath.join(_FOLDER, name)
+            if number in _issues(path):
                 if mode not in REGULAR_MODES:
-                    raise _not_regular(other, commit)
-                out.append(other)
+                    raise _not_regular(path, commit)
+                out.append(path)
         return out
+
+    def check_octopus(self, number: int, tip: Optional[str]) -> None:
+        """親が 3 つ以上のマージが `number` の要求仕様書を消し、消した内容を特定できなければ止まる。"""
+        for commit in self.octopus:
+            if self.files(commit, number):
+                continue
+            for path in sorted({p for parent in self.parents_of(commit) for p in self.files(parent, number)}):
+                restored = tip is not None and self.entry(tip, path) is not None
+                deleted_later = any(commit in self.ancestors(c) for c in (self.deletions[path] if path in self.deletions else ()))
+                if not restored and not deleted_later and self._unrecorded(commit, path):
+                    raise _undecidable("3 親以上のマージは再マージの差分が出ず、消した内容を特定できない", {path: {commit: ""}})
+
+    def _unrecorded(self, merge: str, path: str) -> bool:
+        """`merge` で消えた `path` の内容が、祖先の変更の記録で説明できないか。
+
+        すべての親が持てば、`merge` が自分で消した。持つ親の内容が、祖先で直されも消されもしていない内容なら、`merge` が捨てた。
+        """
+        parents = self.parents_of(merge)
+        held = [entry[1] for parent in parents if (entry := self.entry(parent, path)) is not None]
+        superseded = {t.old for t in self.touches if t.path == path and t.status != "A" and t.commit in self.ancestors(merge)}
+        return len(held) == len(parents) or any(blob not in superseded for blob in held)
 
     def parents_of(self, commit: str) -> tuple[str, ...]:
         """調べた範囲の外のコミットは、親を持たないものとして読む。"""
@@ -139,24 +169,26 @@ class _History:
         ほかの削除より前の削除（消して戻した経過）は見ない。
         """
         latest = [c for c in commits if not any(c in self.ancestors(later) for later in commits)]
-        folder = posixpath.dirname(path)
-        added = [
-            t.commit
-            for t in self.touches
-            if t.status == "A" and t.path != path and number in _issues(t.path) and posixpath.dirname(t.path) == folder
-        ]
+        added = [t.commit for t in self.touches if t.status == "A" and t.path != path and number in _issues(t.path)]
         replaced = []
         for c in latest:
             later = [a for a in added if c in self.ancestors(a)]
             # 後で足されたファイルも、通常ファイルでなければ止まる
-            found = [s for at in (c, *later) for s in self.successors(at, path, number)]
+            found = [p for at in (c, *later) for p in self.files(at, number) if p != path]
             replaced.append(bool(found or later))
         return bool(latest) and all(replaced)
 
     def remaining(self, number: int, starts: Starts) -> dict[str, list[str]]:
-        """`number` の旧版でないパスと、読む履歴にあるそのパスの削除コミット。"""
+        """`number` の旧版でないパスと、読む履歴にあるそのパスの削除コミット。
+
+        削除があるのに全部が旧版で、`tip` にも `number` の要求仕様書が無ければ、引き継ぎが循環しているので止まる。
+        """
         found = {p: self.on_history(p, starts.heads, starts.fallback) for p in self.deletions if number in _issues(p)}
-        return {p: commits for p, commits in found.items() if commits and not self.is_old_version(p, number, commits)}
+        found = {p: commits for p, commits in found.items() if commits}
+        left = {p: commits for p, commits in found.items() if not self.is_old_version(p, number, commits)}
+        if found and not left and starts.tip is not None and not self.files(starts.tip, number):
+            raise _undecidable(f"#{number} の引き継ぎ先がどれも消えている", {p: self.deletions[p] for p in found})
+        return left
 
     def last_content(self, path: str, commits: Sequence[str]) -> Deleted:
         """`commits`（`path` を削除したコミット）の削除直前の内容。"""
@@ -166,6 +198,9 @@ class _History:
             commits = [c for c in commits if all(o == c or o in self.ancestors(c) for o in commits)]
             if not commits:
                 raise _undecidable("前後の分からない削除で内容が違う", candidates)
+        linked = [c for c in commits if self.modes[path, c] not in REGULAR_MODES]
+        if linked:
+            raise _not_regular(path, linked[0])
         old = deleted[commits[0]]
         got = self.found.get(old)
         if got is None or got[0] != "blob":
@@ -208,6 +243,7 @@ def final_version(
     history = _History(touches, parents, numbers, read, starts.tip)
     out: dict[int, Deleted] = {}
     for number in sorted(numbers):
+        history.check_octopus(number, starts.tip)
         left = history.remaining(number, starts)
         if len(left) > 1:
             raise _undecidable(f"#{number} の要求仕様書が 2 つ以上残る", {p: history.deletions[p] for p in left})
@@ -225,11 +261,11 @@ def branch_deleted(git: Git, base: str, numbers: frozenset[int]) -> dict[int, De
         shallow, objects, head = git.history_start()
         if shallow:
             raise RequirementsError("precondition", "履歴が浅いので消えた要求仕様書を探せない。`git fetch --unshallow` の後で打ち直す")
-        log = git.name_status_log([head], [base], objects)
-        touches = [Touch(commit, path, status, old, mode) for commit, _, files in log for status, path, old, mode in files]
-        parents = {commit: above for commit, above, _ in log}
-        local = dataclasses.replace(git, env=NO_LAZY_FETCH)
-        return final_version(touches, parents, numbers, Starts([head], tip=head), lambda specs: local.objects(*specs))
+        with git.isolated(objects, len(head)) as local:
+            log = local.name_status_log([head], [base])
+            touches = [Touch(commit, path, status, old, mode) for commit, _, files in log for status, path, old, mode in files]
+            parents = {commit: above for commit, above, _ in log}
+            return final_version(touches, parents, numbers, Starts([head], tip=head), lambda specs: local.objects(*specs))
     except GitVersionError as exc:
         raise RequirementsError("precondition", str(exc)) from None
     except GitError as exc:

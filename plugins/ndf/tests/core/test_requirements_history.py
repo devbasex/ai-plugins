@@ -164,12 +164,42 @@ def test_final_version_ignores_a_path_restored_at_the_tip() -> None:
     assert _pick([history.Touch("d", SINGLE, "D", "old")], {"h": ("d",), "d": ("b",)}, read, tip="h") == {}
 
 
-def test_final_version_stops_on_a_deleted_link_without_reading() -> None:
-    read = _Objects({})
+def test_final_version_stops_on_a_deleted_link_without_reading_its_content() -> None:
+    read = _Objects({"link": b"target"})
     with pytest.raises(RequirementsError) as caught:
         _pick([history.Touch("h", SINGLE, "D", "link", "120000")], {"h": ("p",)}, read)
     assert caught.value.cause == "precondition"
-    assert read.calls == []
+    assert "link" not in read.calls[0]
+
+
+def test_final_version_ignores_an_older_deletion_of_a_link() -> None:
+    # リンクを消し、通常ファイルを置いてから消した
+    touches = [history.Touch("d1", SINGLE, "D", "link", "120000"), history.Touch("h", SINGLE, "D", "one")]
+    read = _Objects({"one": b"1", f"a:{SINGLE}": b"1"})
+    assert _pick(touches, {"h": ("a",), "a": ("d1",), "d1": ("p",)}, read) == {7: history.Deleted(SINGLE, "a", b"1")}
+
+
+def test_final_version_stops_when_an_octopus_merge_removes_the_file() -> None:
+    read = _Objects({"one": b"1", f"a:{SINGLE}": b"1", f"b:{SINGLE}": b"1", f"c:{SINGLE}": b"1"})
+    with pytest.raises(RequirementsError, match="3 親以上"):
+        _pick([], {"h": ("a", "b", "c")}, read)
+
+
+def test_final_version_follows_a_deletion_carried_by_an_octopus_merge() -> None:
+    # a が直してから消し、b と c は直す前のまま
+    touches = [history.Touch("a1", SINGLE, "M", "old"), history.Touch("a", SINGLE, "D", "new")]
+    parents = {"h": ("a", "b", "c"), "a": ("a1",), "a1": ("p",), "b": ("p",), "c": ("p",)}
+    read = _Objects({"old": b"OLD", "new": b"NEW", f"a1:{SINGLE}": b"NEW", f"b:{SINGLE}": b"OLD", f"c:{SINGLE}": b"OLD"})
+    assert _pick(touches, parents, read) == {7: history.Deleted(SINGLE, "a1", b"NEW")}
+
+
+def test_final_version_stops_when_the_replacements_form_a_cycle() -> None:
+    # 一方は単独版を消して統合版を残し、他方は統合版を消して単独版を残して、合流で両方が消えた
+    touches = [history.Touch("x", SINGLE, "D", "one"), history.Touch("y", PAIR, "D", "two")]
+    parents = {"h": ("x", "y"), "x": ("b",), "y": ("b",)}
+    read = _Objects({"one": b"1", "two": b"2", f"x:{PAIR}": b"2", f"y:{SINGLE}": b"1"})
+    with pytest.raises(RequirementsError, match="引き継ぎ先"):
+        _pick(touches, parents, read, tip="h")
 
 
 @pytest.mark.parametrize("linked", [f"p:{SINGLE}", f"h:{PAIR}"])
