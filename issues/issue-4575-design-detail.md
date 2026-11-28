@@ -104,7 +104,7 @@ domains/loop/     cli.py  control_decide.py
 | `cancelled` | 計画が中止か |
 | `awaiting` | 回答の後の続きを待つ作業か（`LaneRow.awaiting_next`） |
 | `asking` | そのレーンの、種類が `lane_question` か `lane-release` のリクエストが開いているか |
-| `sprint` | `sprint_wait` の値。ただし `sprint_wait` の結果が停止で、`wait_timeout` でなく `metrics.machine_id` も無ければ `unknown` にする |
+| `sprint` | `sprint_wait` の値。ただし `sprint_wait` の結果が停止で、停止理由が `wait_timeout` でなく `metrics.machine_id` も無ければ `unknown` にする |
 
 `judge`・`sprint_wait`・`judge_lanes` は変えない。`sprint` の読み替えは分類の材料を組む側で行う。
 
@@ -135,7 +135,7 @@ domains/loop/     cli.py  control_decide.py
 
 | 新設する関数 | 確かめた既存の部品 | 結果 |
 | --- | --- | --- |
-| `takeover_command` | `loop_commands` | 作業を始める並びで `--takeover` を持たないので別にする。`result.command` を使う |
+| `takeover_command` | `loop_commands` | `loop_commands` は作業を始めるコマンドの並びを作り、`--takeover` を持たないので、別の関数にする。`result.command` を使う |
 
 ### 単体テストの観点
 
@@ -164,9 +164,9 @@ domains/loop/     cli.py  control_decide.py
 | 関数 | 種類 | 責務 |
 | --- | --- | --- |
 | `_settle` | 新設 | 読み直しの直後に呼ぶ。`kind` が `done` の指示を `handled` に足す。`lost` で `forgotten` に無い指示は、下の記録を忘れて `forgotten` に足す |
-| `_candidates` | 変更 | 指示が済んでいない作業は、今ある回答の後・入れ直し・中止の候補を除く。`lost` の作業には、起動し直しの候補を 1 つ足す |
+| `_candidates` | 変更 | 指示があって済んでいない作業は、今ある 3 つの起動の候補（回答の後・認証の入れ直し・中止）を除く。`lost` の作業には、起動し直しの候補を 1 つ足す |
 | `_after_launch` | 変更 | `recovery` の起動が成功したら、その指示を `handled` に足す |
-| `_notice_stalls` | 変更 | 起動し直しの候補を打てるレーンは、止まりを知らせない（今の `relaunching` に足す）。`CONTINUE_PREFIXES` に `recover:` を足し、起動し直した直後の読み直しでも知らせない |
+| `_notice_stalls` | 変更 | 起動し直しの候補を実行できるレーンは、止まりを知らせない（今の `relaunching` に足す）。`CONTINUE_PREFIXES` に `recover:` を足し、起動し直した直後の読み直しでも知らせない |
 | `_observe` | 変更 | `handled` を `Observe.settled` に載せる |
 | `decide` | 変更 | 読み直しの結果で、`_reopen_closed` の後に `_settle` を呼ぶ |
 
@@ -175,7 +175,7 @@ domains/loop/     cli.py  control_decide.py
 - `launched`・`waits`・`tried`・`failed`・`final`・`attempts`・`unreported`・`reported` のうち、キーが `cancel:<ID>`・`next:<ID>:`・`goal:<ID>`・`recover:<ID>` のもの
 - `noticed` のうち、そのレーンと作業の止まりのキー
 
-起動し直しの候補は次のとおりである。除くのは起動の候補だけで、起動の期限の数え方（`_tick_waits`）は今と同じである。起動し直しの候補にも、今の `_skip`（起動済み・今の読み直しで打った・失敗の回数が尽きた）を当てる。
+起動し直しの候補は次のとおりである。`_candidates` が除くのは起動の候補だけで、起動の期限の数え方（`_tick_waits`）は今と同じである。起動し直しの候補にも、今の `_skip`（起動済み・今の読み直しで打った・失敗の回数が尽きた）を当てる。
 
 | 条件 | 候補 |
 | --- | --- |
@@ -190,7 +190,7 @@ domains/loop/     cli.py  control_decide.py
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_settle`・`_candidates` | 3 種類の起動し直し。消えた作業の前の記録を 1 回だけ忘れる | 同じ指示の 2 回目の読み直しは忘れない。持ち越しの間は候補が無い。1 作業の候補は 1 つ | `works` が空なら状態も候補も変わらない |
-| `_after_launch` | 成功で指示が済み、再び消えても同じ指示では起動しない | 起動の待ちと失敗は指示を残す。失敗の回数が尽きた後、リクエストを閉じれば打ち直す | — |
+| `_after_launch` | 成功で指示が済み、再び消えても同じ指示では起動しない | 起動の待ちと失敗は指示を残す。失敗の回数が尽きた後、「起動に失敗した」のリクエストを閉じれば打ち直す | — |
 | `_notice_stalls` | 起動し直す予定のレーンは知らせない | 尽きたレーンは知らせる | — |
 | `decide` | 前の形のスナップショットの列から同じ操作の列 | 中止の起動し直しの失敗の回数がすべて尽きれば `cancel_failed`（今と同じ） | — |
 
@@ -234,7 +234,7 @@ domains/loop/     cli.py  control_decide.py
 
 | 新設する関数 | 確かめた既存の部品 | 結果 |
 | --- | --- | --- |
-| `_recovering` | `read_snapshot`・`liveness.judge_lanes`・`probes` | 材料は `probes` を使う。生死の判定は順と分けが違うので、分類は `classify` で行う |
+| `_recovering` | `read_snapshot`・`liveness.judge_lanes`・`probes` | 材料は `probes` を使う。生死の判定は条件を当てる順と結果の区分が違うので、分類は `classify` で行う |
 | `_log_recovery` | `detach` の `RUN_LOG`・`record_dir` | 使う |
 
 ### 単体テストの観点
@@ -340,6 +340,6 @@ domains/loop/     cli.py  control_decide.py
 - 打つコマンドは `ndf lanes start <計画のファイル>`。起動し直されるレーンと、されないレーン（回答待ち・工程が動いている・一覧かスプリントの状態を読めない）。持ち越したレーンは、条件が外れた読み直しで起動し直される
 - 手で起動しない。手で起動した会話があれば、`start` の前に `ndf relay ls` で名前を確かめて `ndf relay stop` で止める
 - `ndf relay stop` で止めたレーンは、`start` を打つか `ndf lanes run` を起動し直すと戻る。`start` の後に止めても、指示がまだ済んでいないレーンは戻る
-- `start` の後も 2 分を過ぎてレーンが戻らず、`run.log` に起動し直しの行が無ければ、更新の前の `ndf lanes run` が動いている。`ps` の引数に `lanes run <計画名>` があるプロセスを確かめて止め、`start` を打ち直す
+- `start` の後も 2 分を過ぎてレーンが戻らず、`run.log` に起動し直しの行が無ければ、NDF の更新の前の `ndf lanes run` が動いている。`ps` の出力で、引数に `lanes run <計画名>` があるプロセスを確かめて止め、`start` を打ち直す
 - 開いたままのリクエストを確かめる。回答済みの質問と、前の「起動に失敗した」は `ndf lanes request close` で閉じる。リリース承認のリクエストは回答せずに閉じず、承認しない場合も `ndf lanes release` で回答する
 - 「セッションの切り替え」の `start` の記述を「実行中の計画では指示を書く」へ直し、`ndf lanes stop` と `ndf relay stop` の説明に、`start` を打つと戻ることを書く
