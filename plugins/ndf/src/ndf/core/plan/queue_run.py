@@ -358,7 +358,8 @@ def again_args(stages: list[list[Entry]], qdir: Path, stopped: Collection[str] =
     """このキューを打ち直す引数（エントリポイントの名前の後ろ。絶対のパスで、作業場所の外から打っても同じキューを指す）。
 
     `stopped` はステップで止まったプラン。その開始点は、今のプランにあれば渡さない（再開する位置は子が決める）。今のプランに
-    無い開始点は呼び手が明示した値なので残し、打ち直した子が `invalid` を返して訂正を促す。`max_parallel` があれば `--max` で渡す。
+    無い開始点は呼び手が明示した値なので残し、起動された子が `invalid` を返す（停止の回数の上限に達したプランは、`--retry` が
+    無ければ子を起動しない）。`max_parallel` があれば `--max` で渡す。
     """
     args = [runner.TOOL, "queue", *(str(e.path) for e in stages[0])]
     for stage in stages[1:]:
