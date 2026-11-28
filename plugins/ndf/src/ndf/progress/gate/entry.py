@@ -87,8 +87,8 @@ def present(
     """`ndf progress` の結果（next・wait・work）が承認ゲート（`ndf.listen`）の待ちなら、質問・承認資料・回答ごとのルートの結果に
     差し替える。リリース承認ゲートならレーンのリリースのリクエストも出す（`request_release`）。
 
-    提示の書き換えとリクエストの発行は `showing` の中で行う。排他を取れなければ、質問を作らずに、打った操作
-    `ndf progress <again>` の打ち直しを案内する（`busy_result`）。"""
+    提示の書き換えとリクエストの発行は `showing` の中で行う。`showing` が書かなければ、質問を作らずに
+    `ndf progress <again>` を案内する（`busy_result`）。`again` は打った操作で、`reread` だけは `wait`。"""
     v = run.read(st, machine_id)
     m = run.decide(v)
     if out["status"] != result.GATE or m.action != run.Action.GATE or m.step is None or not invoke.is_listen(m.step):
@@ -654,7 +654,8 @@ def _cmd_reread(a: argparse.Namespace, cwd: Path, st: store.Store, observe: Opti
     reader, revoke = TargetReader(hub), finishing.revoker(hub, "承認の待ちを書き直さない")
     verify = verifier(st, seen, git_docs_only(cwd), revoke, reader.forget)
     out = reread(st, a.machine_id, cwd, replace(_drive_env(st, cwd, reader, revoke, hub), verify=verify))
-    return present(st, a.machine_id, cwd, out, seen, again="reread")
+    # 待ちの書き直しと読み手役のステップは済んでいるので、提示の競合では打ち直さず、今の待ちを表示する `wait` を案内する
+    return present(st, a.machine_id, cwd, out, seen, again="wait")
 
 
 def reread_parser() -> argparse.ArgumentParser:

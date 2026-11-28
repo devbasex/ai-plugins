@@ -512,13 +512,15 @@ def showing(st: store.Store, v: run.View, q: Question, observe: Callable[[Questi
     リリース承認ゲートでは、書く前から抜けるまで、開き直し・回答と共有する排他（`store.approval_lock`）を持つ。リクエストの
     確かめと発行の間に提示が差し替わると、差し替える前の資料を指すリクエストが残るためである。対象の読み取りは排他の外で行う。
     排他は待たずに 1 回だけ取り、取れなければ何も書かずに None を渡す（呼び手は `busy_result` を返す）。待ってから書くと、
-    待つ間に別の呼び出しが提示した新しい対象を、先に読んだ古い対象で上書きするためである。"""
+    待つ間に別の呼び出しが提示した新しい対象を、先に読んだ古い対象で上書きするためである。対象を読み始めてから排他を取るまでに
+    提示の識別子が変わった場合も、同じ理由で書かずに None を渡す。"""
+    before = read_presented(st.root, q).presentation
     seen = observe(q)
     with contextlib.ExitStack() as stack:
         if q.gate == RELEASE_GATE:
             try:
                 stack.enter_context(store.approval_lock(st, v.machine_id))
-                busy = False
+                busy = read_presented(st.root, q).presentation != before
             except model.Refused:
                 busy = True
             if busy:
@@ -528,8 +530,8 @@ def showing(st: store.Store, v: run.View, q: Question, observe: Callable[[Questi
 
 
 def busy_result(machine_id: str, *retry: str) -> dict[str, Any]:
-    """`showing` が排他を取れなかったときの結果。利用者の操作は要らず、呼んだ AI が `next` の `ndf progress` を打つ。"""
-    summary = "回答か開き直しを書いているので、承認の質問はまだ作っていない。next のコマンドで作り直す"
+    """`showing` が書かなかった（排他を取れないか、別の呼び出しが先に提示した）ときの結果。利用者の操作は要らず、呼んだ AI が `next` の `ndf progress` を打つ。"""
+    summary = "回答・開き直し・別の表示と重なったので、承認の質問はまだ作っていない。next のコマンドで作り直す"
     again = result.command(command.TOOL, *retry)
     return result.result(command.TOOL, result.OK, summary, metrics={"machine_id": machine_id}, next=again)
 

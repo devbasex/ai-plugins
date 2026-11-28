@@ -387,3 +387,37 @@ def test_a_busy_lock_writes_nothing_and_points_to_the_command_to_run_again(repo,
     out = _show(st, tid, repo, env, monkeypatch, how)
 
     assert out["status"] == "ok" and out["next"]["argv"][1:4] == ["progress", again, tid], out
+
+
+def test_a_presentation_made_while_reading_the_target_is_not_overwritten(repo, st, env, capsys):
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    newer = gate.Target(head="h2", base="main", repo="o/r", pr=8, presentation="p2")
+
+    def observe(_q, material=True):
+        _present(st, q, newer)  # 読んでいる間に、別の呼び出しが提示し終える
+        return gate.Target(head="h1", base="main", repo="o/r", pr=8)
+
+    out = entry.present(st, tid, repo, run.advance(st, tid, repo, env.env), observe, env={})
+
+    assert out["next"]["argv"][1:4] == ["progress", "next", tid], out
+    assert asking.read_presented(st.root, q) == newer
+
+
+def test_a_reread_that_meets_a_busy_lock_points_to_wait(repo, st, env, capsys, monkeypatch):
+    """読み手役のステップは済んでいるので、`reread` の打ち直しは案内しない。"""
+    tid = _new(capsys)
+    _at_release(st, tid, repo, env)
+    waiting = run.advance(st, tid, repo, env.env)
+    monkeypatch.setattr(entry, "reread", lambda *a: waiting)
+
+    @contextlib.contextmanager
+    def busy(*_args):
+        raise model.Refused("回答か開き直しを書いている")
+        yield
+
+    monkeypatch.setattr(store, "approval_lock", busy)
+
+    out = entry._cmd_reread(SimpleNamespace(machine_id=tid), repo, st, lambda _q, material=True: gate.Target())
+
+    assert out["next"]["argv"][1:4] == ["progress", "wait", tid], out
