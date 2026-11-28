@@ -594,7 +594,7 @@ def test_lookup_names_every_missing_base_body_in_one_command(tmp_path: Path) -> 
     git = _CountingGit(store, [])
     detail = _stops(lambda: docs.lookup([7, 9], root=tmp_path, git=git, repo="o/r", base="main", remote="origin")).detail
     assert f"{BASE}:issues/issue-7-requirements.md {BASE}:issues/issue-9-requirements.md" in detail
-    assert "git --no-replace-objects cat-file --batch" in detail
+    assert "| git --no-replace-objects cat-file --batch-check` で取得" in detail
 
 
 def test_find_stops_on_a_missing_number(repo: Path) -> None:

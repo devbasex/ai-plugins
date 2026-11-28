@@ -156,7 +156,7 @@ def _tree_docs(git: Git, commit: str, listed: Sequence[tuple[str, str, str]], nu
         raise RequirementsError(
             "precondition",
             f"{'、'.join(lacking)}（コミット {commit}）の内容が手元に無い。"
-            f"`printf '%s\\n' {names} | git --no-replace-objects cat-file --batch > /dev/null` で取得してから打ち直す",
+            f"`printf '%s\\n' {names} | git --no-replace-objects cat-file --batch-check` で取得してから打ち直す",
         )
     return {path: raw for (_, _, path), raw in zip(entries, blobs) if raw is not None}
 
