@@ -205,6 +205,15 @@ def test_issue_2468_limits_in_a_link_outside_the_reviewed_worktree_are_read(repo
     assert settings.read_settings(repos.main, wt).limits.rounds == 2
 
 
+def test_issue_2468_parent_of_the_root_in_an_absolute_link_stays_at_the_root(tmp_path: Path) -> None:
+    """絶対パスのリンク先の `/..` は、OS と同じく `/` として解く（リンクのあるディレクトリへ戻らない）。"""
+    _declare(tmp_path / "outside", {"version": 1, "focus": ["重点"]})
+    (tmp_path / "main" / ".ndf").mkdir(parents=True)
+    target = (tmp_path / "outside" / ".ndf" / "review.json").resolve()
+    (tmp_path / "main" / ".ndf" / "review.json").symlink_to(f"/..{target}")
+    assert settings.read_settings(tmp_path / "main", tmp_path / "wt").focus == ("重点",)
+
+
 def test_issue_2468_wrong_limits_stop_the_run_before_any_launch(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     _declare(repos.main, {"version": 1, "focus": [], "limits": {"seconds": -1}})
     fake = Fake(tmp_path / "st", {})

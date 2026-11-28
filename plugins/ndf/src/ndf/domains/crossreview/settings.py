@@ -159,7 +159,9 @@ def _read_resolved(path: Path) -> tuple[bytes, tuple[Path, ...]]:
             links += 1
             if links > 40:  # Linux がパスの解決でたどるリンクの数と同じ。解決の途中で輪になったリンクで回り続けない
                 raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path))
-            if target.is_absolute():
+            if target.is_absolute():  # OS と同じく起点から解き直す。手前の記述子を残すと、起点の `..` でリンク元へ戻る
+                while dirs:
+                    os.close(dirs.pop()[0])
                 dirs.append((os.open(_root(target), _PASS_DIR), _root(target)))
             rest[:0] = target.parts[1:] if target.is_absolute() else target.parts
         raise OSError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))

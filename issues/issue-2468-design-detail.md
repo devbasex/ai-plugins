@@ -123,7 +123,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `limits_of` | 形が違う | 負の数・文字列・知らないキー・真偽値 | 値の検査 | 止める | `invalid`（今の `focus` の誤りと同じ） | 設定を直して打ち直す |
 | `read_settings` | `limits` キーを持つか `fixer_sessions` が `true` の設定で、リンクの解決の経路がレビューする worktree を通る | メインディレクトリの `.ndf` か `review.json` が、worktree の中を指すか経由するリンク。PR が会話の保存を有効にするか、上限を変えるか、採用するファイルを切り替えられる | リンクを 1 つずつたどり、経路の各パスを worktree と比べる。先頭が `//` のパスは `/` と同じに扱う | 止める | `invalid` | 通常のファイルとして置いて打ち直す |
-| `read_settings` | 経路をたどる間に、名前がリンクや別の種類に置き換わって開けない | 読み込みと同時のリンクの切り替え | 名前ごとにリンクを追わずに（`O_NOFOLLOW`）開き、最後に開いたファイル記述子から内容を読む。読んだ後にパスを解決し直して比べる方法は、読んだファイルが検査した経路のものと保証できないので使わない | 止める（キーによらない） | `invalid` | 打ち直す |
+| `read_settings` | 名前の種類を確かめた後、開く前に、同じ名前がリンクや別の種類に置き換わって開けない | 読み込みと同時のリンクの切り替え | 名前ごとにリンクを追わずに（`O_NOFOLLOW`）開き、最後に開いたファイル記述子から内容を読む。読んだ後にパスを解決し直して比べる方法は、読んだファイルが検査した経路のものと保証できないので使わない | 止める（キーによらない） | `invalid` | 打ち直す |
 | `outside_checkout` | 保存先が worktree の中 | `--budget-state` の指定 | 実体のパスの比較 | 止める | `precondition` | 外の保存先を渡す |
 
 ### 内部のデータと定数
@@ -142,13 +142,31 @@ plugins/ndf/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `limits_of` | `criteria_decide.focus_of`・`fixer_sessions_of`、`review.schema.json` | `grep -rn "def .*limits_of\|def focus_of\|def fixer_sessions_of" --include=*.py src/ndf` | 同じ読み方（`version: 1` の後に呼び、`ReviewDeclInvalid`）にそろえる。`checks.ratchet.limits_of` は別の物（ラチェットの基準） |
+| `_read_resolved`（`settings.py`。`read_settings` が使うリンクの解決） | `contracts/worker_paths_open.py` の `_Walk`（`enter`・`up`・`to_root`）と `open_resolved`、`os.path.realpath`、Linux の `openat2` | `_Walk` と `open_resolved` はコードを読み、`openat2` と `realpath` は公式の文書で返す値を確かめた | 再利用せず、パスの解決の規則だけをそろえる。理由は下に書く |
+
+リンクの解決を再利用しない理由は、次のとおりである。
+
+| 候補 | そのまま使える所 | レビューの設定に合わない所 |
+| --- | --- | --- |
+| `_Walk`・`open_resolved` | 起点へ戻る `to_root` と、起点で止まる `up` の規則 | ほかの利用者が差し替えられる場所のリンクを `EntryUnsafe` で拒むので、今まで読めた設定が読めなくなる。扱うのはディレクトリだけで、最後のファイルとそのリンクを開けない。途中で引いた名前を返さないので、worktree を通るかを調べられない。`_Walk` はモジュールの外へ公開していない |
+| `os.path.realpath` | リンクの解決の規則 | 解決の後の実体しか返さず、途中で通った名前が分からない。読むときにパスから開き直す |
+| `openat2` | OS の解決をそのまま使える | Linux だけの機能で、macOS で使えない。途中で通った名前を返さない |
+
+`_Walk` を使うには、リンクを拒む条件と名前の記録を差し替えられるようにする必要がある。作業ディレクトリを守る層の変更になるので、採らない。
+
+`_read_resolved` の解決は、次の条件で OS のパスの解決（[path_resolution(7)](https://man7.org/linux/man-pages/man7/path_resolution.7.html)）と一致させる。
+
+- 相対パスのリンク先は、リンクのあるディレクトリから解く
+- 絶対パスのリンク先は、開いていたディレクトリの記述子をすべて閉じ、`/` から解き直す
+- `..` は、リンクを解いた後の 1 つ上のディレクトリへ戻る。`/` の `..` は `/` のままである
+- たどるリンクは 40 個までで、超えたら `ELOOP` にする
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `limits_of` | 3 キーを読む | `limits` の無い `version: 1` が読める（受け入れ条件 6）。1 つだけ | `rounds` が 0・小数・真偽値、`seconds` が 0・負、知らないキー |
-| `read_settings` | worktree を通らず外を指すリンクの `limits` を読む。経路が worktree を通っても、`limits` キーがなく `fixer_sessions` が `true` でなければ、`focus` を読み込んで処理を続ける | 経路が worktree を通る場合、`limits` が空のオブジェクトでもキーがあれば拒む | 実体が worktree の中の `limits` と、worktree の中のリンクを経由して外に着く `limits`（空のオブジェクトを含む）は `invalid`。先頭が `//` のリンクも同じ。経路をたどる間にファイルがリンクに置き換われば `invalid` |
+| `read_settings` | worktree を通らず外を指すリンクの `limits` を読む。経路が worktree を通っても、`limits` キーがなく `fixer_sessions` が `true` でなければ、`focus` を読み込んで処理を続ける | 経路が worktree を通る場合、`limits` が空のオブジェクトでもキーがあれば拒む | 実体が worktree の中の `limits` と、worktree の中のリンクを経由して外に着く `limits`（空のオブジェクトを含む）は `invalid`。先頭が `//` のリンクも同じ。リンクでないことを確認した後、開く前に同じ名前がリンクに置き換わった場合は `invalid` で停止する。確認した時点でリンクだった場合は、リンク先を解決して設定を検査する。絶対パスのリンク先の `/..` は `/` として解く |
 | `outside_checkout` | 外の保存先はそのまま | 同じ保存先を 2 回 | worktree の中のリンクは `precondition` |
 
 ## 使った量と上限の判断（budget_decide）
