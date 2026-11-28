@@ -169,12 +169,16 @@ def _absent(path: Path) -> Optional[bool]:
     """設定のファイル `path` が無ければ、親の `.ndf` がリンクか（置き直しの案内の対象か）。あれば None。
 
     「無い」と決めた前後で `.ndf` の置き方が変わっていれば、リンクから通常のディレクトリへの切り替えと重なり、切り替えで
-    現れたファイルを見落とすことがあるので、判定からやり直す（切り替えで書いた上限を既定で置き換えない）。"""
+    現れたファイルを見落とすことがあるので、判定からやり直す（切り替えで書いた上限を既定で置き換えない）。読めないと
+    決めた前後で `.ndf` の置き方が変わった場合も、やり直す。切り戻しと重なると、新しい通常のファイルを見た後で切り戻した
+    リンク先に `review.json` が無く、リンク切れと見えるためである（設定が無い元の状態を `invalid` で止めない）。"""
     for _ in range(_SWITCH_RETRIES):
         before = path.parent.is_symlink()
         try:
             present = participants.setting_present(path)
         except participants.SettingUnreadable as exc:
+            if path.parent.is_symlink() != before:
+                continue
             raise criteria_decide.ReviewDeclInvalid(str(exc)) from exc
         if present:
             return None
