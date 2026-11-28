@@ -1,8 +1,8 @@
 """サブコマンド `plan`: プランの実行の回を流す・待つ・待ちの一覧を出す。
 
-ndf plan next <plan.json> [--from <ステップ>] [--state-dir <保存先>] [--answer <回答> --by <回答した者> [--waiting <待ち>] [--presented <提示>]] [--set <名前>=<値>]... [--fresh]
+ndf plan next <plan.json> [--from <ステップ>] [--state-dir <保存先>] [--answer <回答> --by <回答した者> [--waiting <待ち>] [--presented <提示>]] [--set <名前>=<値>]... [--fresh] [--rerun-stopped <回の id>]
     回を始めるか続け、終わるか承認の回答を待つ所まで進める。回答を待つ所では承認ゲートの結果（routes）を出して抜ける。
-    `--fresh` は前の回の耐久の記録に戻らず、新しい回で先頭のステップから流す
+    `--fresh` は前の回の耐久の記録に戻らず、新しい回で先頭のステップから流す。`--rerun-stopped` はキューの再開が渡す（#2468）
 ndf plan queue <plan.json>... [--then <plan.json>...]... [--from <プラン>=<ステップ>]... [--resume [--retry <プラン>]...] [--fresh] [--queue-dir <保存先>]
     ステップ（並びと `--then` の区切り）ごとに、触るファイルの重ならない組でプランを並べて流す。`--fresh` は子の next へ渡す
 ndf plan wait <plan.json>... [--state-dir <保存先>] [--timeout <秒>]
@@ -69,7 +69,8 @@ def _cmd_next(a: argparse.Namespace) -> int:
     cwd = Path.cwd()
     try:
         with runner.plan_lock(runner.state_dir_of(Path(a.plan), a.state_dir, cwd)):
-            inv = runner.prepare(root, Path(a.plan), a.start, a.state_dir, cwd, runner.RunOptions(_pairs(a.sets, "--set"), a.fresh))
+            options = runner.RunOptions(_pairs(a.sets, "--set"), a.fresh, a.rerun_stopped)
+            inv = runner.prepare(root, Path(a.plan), a.start, a.state_dir, cwd, options)
             reply = runner.Reply(a.answer, a.by, a.waiting, a.presented) if a.answer is not None else None
             return result.emit(runner.advance(root, inv, reply, _exit_with, _url()))
     except model.PlanError as exc:
@@ -235,6 +236,7 @@ def _parser() -> argparse.ArgumentParser:
     nx.add_argument(runner.PRESENTED_FLAG, help="回答する提示の識別子。返された routes が持つ。今の提示と違えば記録しない")
     nx.add_argument("--set", dest="sets", action="append")
     nx.add_argument("--fresh", action="store_true")
+    nx.add_argument("--rerun-stopped", help="回の id。続ける回がこの回で、停止して終わっていれば、新しい回で流す（キューの再開が渡す）")
     nx.set_defaults(fn=_cmd_next)
     qu = sub.add_parser("queue", help="ステップごとにプランを並べて流す")
     qu.add_argument("plans", nargs="+")
@@ -245,7 +247,10 @@ def _parser() -> argparse.ArgumentParser:
     qu.add_argument(
         "--retry",
         action="append",
-        help="--resume と併せて渡す。指定した名前のプランは同じステップの停止の回数を消し、前の結果が停止なら新しい回で流し直す（繰り返せる）",
+        help=(
+            "停止の回数の上限で再開を拒まれたプランを流すには、結果の next にこの引数とプラン名を足して打つ。指定したプランの停止の回数を"
+            " 0 に戻し、next の --from が指すステップから流す（--from を省くと先頭から流す）。--resume と併せて渡し、複数のプランは繰り返す"
+        ),
     )
     qu.add_argument("--max", type=int, help="同時に流すプランの本数の上限（無ければ触るファイルの重ならない組の本数まで）")
     qu.add_argument("--queue-dir")

@@ -75,10 +75,14 @@ POLL = durable.POLL
 
 @dataclass(frozen=True)
 class RunOptions:
-    """`prepare` の選択肢。`sets` は呼び手が足す差し込みの値、`fresh` は前の回に戻らず新しい回を選ぶ（#1592）。"""
+    """`prepare` の選択肢。`sets` は呼び手が足す差し込みの値、`fresh` は前の回に戻らず新しい回を選ぶ（#1592）。
+
+    `rerun_stopped` は呼び手が停止の結果を受け取った回の id。続ける回がその回で、停止して終わっていれば新しい回を選ぶ（#2468）。
+    """
 
     sets: Mapping[str, str] = field(default_factory=dict)
     fresh: bool = False
+    rerun_stopped: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -353,6 +357,8 @@ def prepare(
     中）に置き、Docker のデーモンがホストにある環境（DooD）でも compose の bind mount から見える（#2933）
     `options.fresh` は前の回に戻らず、耐久の記録の保存先に無い番号の回を選ぶ（#1592）。打ち直しの引数（`again`）には入れず、
     承認の回答はその回へ届く
+    `options.rerun_stopped` の回を続けることになり、その回が停止して終わっていれば、`fresh` と同じ選び方で新しい回にする。
+    ほかの回（呼び手が結果を受け取る前に始めた回）は、そのまま続けるか結果を返す。呼び手は `plan_lock` を持って呼ぶ（#2468）
     """
     opts = options if options is not None else RunOptions()
     sets = dict(opts.sets)
@@ -364,14 +370,17 @@ def prepare(
     head = _head(plan)
     record = read_json(sdir / RUN_FILE)
     finished = record is not None and _finished(root, record["key"])
-    choice = assemble_decide.choose_run(
+    choose = functools.partial(
+        assemble_decide.choose_run,
         record,
         assemble_decide.RunPlan(plan.name, digest, start),
         head,
         finished,
-        fresh=opts.fresh,
         taken=lambda key: _recorded_key(root, key),
     )
+    choice = choose(fresh=opts.fresh)
+    if opts.rerun_stopped is not None and _ended_stopped(sdir, choice.key, opts.rerun_stopped):
+        choice = choose(fresh=True)
     abs_plan = (cwd / plan_path) if not plan_path.is_absolute() else plan_path
     values = _merge_values(_base_values(plan, sdir, abs_plan, root.parent / WORK_DIR), sets)
     again = _again(abs_plan, start, state_dir, sets)
@@ -385,6 +394,14 @@ def _finished(root: Path, key: str) -> bool:
     """キーの回が終わって退避されたか（retired/ にキーのファイルがある）。"""
     name = durable.run_name(key)
     return any((root / durable.DBOS_DIR / durable.RETIRED_DIR).glob(f"{name}*{durable.DB_SUFFIX}"))
+
+
+def _ended_stopped(state_dir: Path, key: str, run: str) -> bool:
+    """キーの回が回 `run` で、停止の結果で終わっているか。"""
+    if durable.run_name(key) != run:
+        return False
+    found = stored_result(state_dir, run)
+    return found is not None and found["status"] == STOPPED
 
 
 def _recorded_key(root: Path, key: str) -> bool:

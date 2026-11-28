@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from ndf.cli import ndf_command
-from ndf.core.plan import model, queue_run
+from ndf.core.plan import files, model, queue_run, runner
 
 
 # --- 現状固定テスト: `queue_run.run` を同じプロセスで流す（子の `ndf plan next` を偽の Popen に置き換える） ---
@@ -320,17 +320,56 @@ def test_run_with_retry_launches_only_the_named_plan_and_clears_its_count(tmp_pa
     b = _entry(tmp_path, "b", touches=["b.py"])
     outs = queue_run.run([[a, b]], qdir, tmp_path, queue_run.QueueOptions(resume=True, retry=("a",)))
     assert [n for kind, n in fake.log if kind == "start"] == ["a"]
-    assert fake.args["a"][-1] == "--fresh"  # 保存した停止の結果を返させない
     assert [(o.name, o.status, o.kind) for o in outs] == [("a", "ok", None), ("b", "stopped", "repeated_stop")]
 
 
-def test_run_with_retry_does_not_restart_a_plan_that_is_not_stopped(tmp_path, children):
-    """承認ゲートで待つ回は、`--retry` を渡しても新しい回にしない。"""
+def test_run_with_resume_passes_the_stopped_run_until_a_result_is_recorded(tmp_path, children):
+    """停止を受け取った回の id は、回数を消しても起動しなくても残り、`--resume` の子へ渡る。完了で消える。"""
     qdir = tmp_path / "q"
-    _write_rows(qdir, {"a": {"status": "gate", "kind": None, "prs": [], "release": False}})
-    fake = children({"a": _ok()})
-    queue_run.run([[_entry(tmp_path, "a", touches=["a.py"])]], qdir, tmp_path, queue_run.QueueOptions(resume=True, retry=("a",)))
+    a = _entry(tmp_path, "a", touches=["a.py"])
+    fake = children({"a": {**_stopped("check_failed"), "run_id": "run-1"}})
+    queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions())
+    assert "--rerun-stopped" not in fake.args["a"]
+    _write_rows(qdir, {"a": {**_queue_rows(qdir)["a"], "stop": {"step": "s", "count": 2}}})
+    queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))  # 起動しない
+    assert _queue_rows(qdir)["a"]["stopped_run"] == "run-1"
+    fake = children({"a": {"status": "gate", "summary": "待つ", "items": [], "routes": {"approve": None}}})
+    queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True, retry=("a",)))
+    assert fake.args["a"][-2:] == ["--rerun-stopped", "run-1"]
     assert "--fresh" not in fake.args["a"]
+    assert _queue_rows(qdir)["a"]["stopped_run"] == "run-1"
+    children({"a": _ok()})
+    queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    assert "stopped_run" not in _queue_rows(qdir)["a"]
+
+
+@pytest.mark.parametrize(
+    ("current_status", "asked_current", "renewed"),
+    [("stopped", True, True), ("stopped", False, False), ("ok", True, False), (None, True, False)],
+)
+def test_prepare_renews_only_the_stopped_run_the_caller_received(tmp_path, current_status, asked_current, renewed):
+    """呼び手が停止を受け取った回だけを新しい回にする。進行中・完了・呼び手の知らない次の回は引き継ぐ。"""
+    path = tmp_path / "a.json"
+    path.write_text(json.dumps({"name": "a", "steps": [{"id": "s", "run": ["true"]}]}))
+    first = runner.prepare(tmp_path / "store", path, None, None, tmp_path)
+    files.write_json(
+        first.state_dir / runner.RUN_FILE, {"key": first.key, "name": "a", "digest": first.digest, "start": None, "round": 0, "heads": []}
+    )
+    if current_status is not None:
+        files.write_json(first.result_path, {"status": current_status})
+    asked = first.run_id if asked_current else "older-run"
+    again = runner.prepare(tmp_path / "store", path, None, None, tmp_path, runner.RunOptions(rerun_stopped=asked))
+    assert (again.key != first.key) is renewed
+
+
+def test_repeated_stop_reports_the_step_and_quotes_the_plan_name(tmp_path, children):
+    qdir = tmp_path / "q"
+    _write_rows(qdir, {"a b": _stop_rows("s", 2)})
+    children({})
+    a = _entry(tmp_path, "a b", touches=["a.py"])
+    outs = queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    assert "--retry='a b'" in outs[0].detail
+    assert queue_run.queue_result("plan", outs, [[a]], qdir)["items"][0]["step"] == "s"
 
 
 def test_run_without_resume_clears_every_count_including_unlaunched_plans(tmp_path, children):

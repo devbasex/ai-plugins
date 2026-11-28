@@ -134,6 +134,13 @@ def next_stop(
     return {"step": step, "count": count}
 
 
+def next_stopped_run(previous: Optional[str], status: Optional[str], run: Optional[str]) -> Optional[str]:
+    """`queue.json` に持つ次の `stopped_run`（停止の結果を受け取った回の id）。完了なら消し、回の分からない結果は前のまま。"""
+    if status == OK:
+        return None
+    return run if status == STOPPED and run is not None else previous
+
+
 def refused_repeat(row: Mapping[str, Any], limit: int) -> Optional[str]:
     """保存した行の停止の回数が `limit` 以上なら、止まったステップを返す。流してよければ None。"""
     stop = row.get("stop")
@@ -153,6 +160,7 @@ class Outcome(NamedTuple):
     prs: tuple[int, ...] = ()
     release: bool = False
     step: Optional[str] = None
+    run: Optional[str] = None
 
 
 def stage_blocked(prior: Sequence[Outcome], accepts_gate: bool) -> Optional[str]:

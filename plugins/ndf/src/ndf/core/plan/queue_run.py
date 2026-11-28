@@ -6,6 +6,9 @@
 - ステップは、前のステップがすべて完了したときに流す。承認ゲートで待つプランがあっても、ステップのプランがすべて承認ゲートを人へ届ける役
   （`accepts_gate`）なら流す（#2876）。`{queue_prs}` は前のステップで完了したプランの PR の番号で埋める
 - キューの記録 `queue.json` に、プランごとの結果を書く。`--resume` は完了したプランを流さずに続ける
+- 停止の結果を受け取った回の id を行の `stopped_run` に持ち、`--resume` は子へ `--rerun-stopped` で渡す。子はその回の保存した停止の
+  結果を返さずに新しい回で流し、停止の回数は実際に流して止まった回だけで増える。結果を書く前に中断した打ち直しでは、子は
+  始めてある次の回を続けるか、その結果を返す（#2468）
 - `--fresh` は子の `ndf plan next` へ渡し、各プランを前の回に戻らず先頭から流す（#1592）。打ち直し（next）には渡さない
 - `--max <n>` は同時に流すプランの本数の上限。触るファイルの重ならない組の中で、終わったプランの空いたスロットへ次のプランを
   起動し、`n` 本を保って流す（組を `n` 本ずつに区切って待たない）。打ち直しにも渡す
@@ -15,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 from collections.abc import Collection
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
@@ -66,10 +70,13 @@ def _recorded(qdir: Path) -> dict[str, dict[str, Any]]:
 def _record(qdir: Path, outcome: queue_decide.Outcome) -> None:
     plans = _recorded(qdir)
     row: dict[str, Any] = {"status": outcome.status, "kind": outcome.kind, "prs": list(outcome.prs), "release": outcome.release}
-    before = plans[outcome.name].get("stop") if outcome.name in plans else None
-    stop = queue_decide.next_stop(before, outcome.status, outcome.kind, outcome.step)
+    before = plans[outcome.name] if outcome.name in plans else {}
+    stop = queue_decide.next_stop(before.get("stop"), outcome.status, outcome.kind, outcome.step)
     if stop is not None:
         row["stop"] = stop
+    stopped_run = queue_decide.next_stopped_run(before.get("stopped_run"), outcome.status, outcome.run)
+    if stopped_run is not None:
+        row["stopped_run"] = stopped_run
     plans[outcome.name] = row
     files.write_json(qdir / QUEUE_FILE, {"plans": plans})
 
@@ -92,7 +99,7 @@ def _repeat_refusal(entry: Entry, row: Optional[dict[str, Any]], limit: int) -> 
         return None
     detail = (
         f"このプランは同じステップ（{step}）で {limit} 回停止したため、自動では再開しません。停止の原因を確認し、直した後に、"
-        f"結果の `next` のコマンドに `--retry {entry.plan.name}` を足して打ってください。すぐに直せない場合は、課題に記録してください"
+        f"結果の `next` のコマンドに `--retry={shlex.quote(entry.plan.name)}` を足して打ってください。すぐに直せない場合は、課題に記録してください"
     )
     return queue_decide.Outcome(entry.plan.name, STOPPED, "repeated_stop", detail, step=step)
 
@@ -106,11 +113,19 @@ def _outcome(entry: Entry, out: dict[str, Any]) -> queue_decide.Outcome:
     prs = tuple(result.pr_numbers(out))
     step = next((i.get("step") for i in out["items"] if isinstance(i, dict) and i.get("kind") == "plan"), None)
     return queue_decide.Outcome(
-        entry.plan.name, out["status"], cause.get("kind"), str(out["summary"]), out.get("routes"), prs, entry.plan.release, step
+        entry.plan.name,
+        out["status"],
+        cause.get("kind"),
+        str(out["summary"]),
+        out.get("routes"),
+        prs,
+        entry.plan.release,
+        step,
+        out.get("run_id"),
     )
 
 
-def _child_args(entry: Entry, sets: dict[str, str], fresh: bool = False) -> list[str]:
+def _child_args(entry: Entry, sets: dict[str, str], fresh: bool = False, stopped_run: Optional[str] = None) -> list[str]:
     args = ndf_command("plan", "next", str(entry.path))
     if entry.start is not None:
         args += ["--from", entry.start]
@@ -118,6 +133,8 @@ def _child_args(entry: Entry, sets: dict[str, str], fresh: bool = False) -> list
         args += ["--set", f"{name}={value}"]
     if fresh:
         args.append("--fresh")
+    if stopped_run is not None:
+        args += ["--rerun-stopped", stopped_run]
     return args
 
 
@@ -153,8 +170,7 @@ class QueueOptions:
     """キューの選択肢。`resume` は完了したプランを流さずに続け、`fresh` は子の `ndf plan next` へ `--fresh` を渡す（#1592）。
 
     `max_parallel` は同時に流すプランの本数の上限（None は組の本数まで）。空いたスロットへ次のプランを起動して本数を保つ。
-    `retry` は `resume` のとき、同じステップの停止の回数を消して流し直すプラン（#2468）。そのうち前の結果が停止のプランは、
-    子へ `--fresh` を渡す（子の `ndf plan next` は同じ開始点・head の終わった回の結果を、流さずに返すため）。
+    `retry` は `resume` のとき、同じステップの停止の回数を消して流すプラン（#2468）。
     """
 
     resume: bool = False
@@ -170,7 +186,6 @@ class _QueueExecution:
         self.qdir = qdir
         self.cwd = cwd
         self.options = options
-        self.rerun = {name for name, row in _recorded(qdir).items() if name in options.retry and row["status"] == STOPPED}
         self._clear(options)
         self.recorded = _recorded(qdir) if options.resume else {}
         self.order = [e.plan.name for stage in stages for e in stage]
@@ -234,8 +249,9 @@ class _QueueExecution:
         return [outs[e.plan.name] for e in wave]
 
     def _start(self, entry: Entry, sets: dict[str, str]) -> subprocess.Popen:
+        row = self.recorded[entry.plan.name] if entry.plan.name in self.recorded else {}
         return subprocess.Popen(
-            _child_args(entry, sets, self.options.fresh or entry.plan.name in self.rerun),
+            _child_args(entry, sets, self.options.fresh, row.get("stopped_run")),
             cwd=self.cwd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -323,6 +339,8 @@ def _gate_result(
 
 def _item(o: queue_decide.Outcome) -> dict[str, Any]:
     item: dict[str, Any] = {"kind": "plan", "name": o.name, "status": o.status, "detail": o.detail}
+    if o.step is not None:
+        item["step"] = o.step
     if o.routes:
         item["routes"] = dict(o.routes)
     return item
