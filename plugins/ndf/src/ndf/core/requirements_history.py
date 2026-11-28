@@ -176,9 +176,11 @@ class _History:
         if len(held) == len(parents):
             return True
         lacking = self.reachable(tuple(p for p in parents if p not in held))
-        firsts = self._first_changes(path, self.reachable(tuple(held)) - lacking)
+        sides = {parent: self.reachable((parent,)) for parent in held}
+        # 和集合は走査の範囲にだけ使うので、キャッシュする `reachable` へは組で渡さない
+        firsts = self._first_changes(path, frozenset().union(*sides.values()) - lacking)
         for parent, blob in held.items():
-            side = self.reachable((parent,))
+            side = sides[parent]
             # 変える前の内容。`blob` がそれと同じなら、戻したので変えていない
             before = {t.old for t in firsts if t.commit in side}
             if before and before != {blob}:
