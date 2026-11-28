@@ -8,30 +8,11 @@
 
 ## 修正対象
 
-ファイルと関数は詳細設計書の「地図」から引き写した。パスは、断りが無ければ `plugins/ndf/src/ndf/` からの相対である。
-
-| ファイル | 変える中身 |
-| --- | --- |
-| `contracts/conductor_input.py`（新設）・`contracts/named_cap.py` | 起動の入力の形、断りの項目の語 |
-| `core/repo_identity.py`（新設）・`progress/command.py` | `repo_id` を移し、`of_checkout` を足す |
-| `core/durable.py`・`core/durable_sweep.py` | ロックの取り方の差し替え、再開・送信・ステップの読み、引き継ぎ中の印、退避された記録を戻す |
-| `progress/lane/__init__.py`・`types.py`・`fold.py` | 指示の事象、回答の番号の照合、時刻と本文の畳み込み |
-| `progress/lane/liveness.py`・`launch.py`・`machine.py` | 分類、続きの入力、断りの読み分け |
-| `progress/gate/asking.py`・`release.py`・`entry.py` | リリースのリクエストの開き直し、`progress next` の断り |
-| `progress/plan/run_types.py`・`recovery_decide.py`（新設）・`run_decide.py` | 判断の型、指示の扱い、直前の確かめ |
-| `progress/plan/recovery.py`・`handoff.py`（新設）・`run.py`・`__init__.py`・`cli.py` | 読み取り、起動し直し、`start` と引き継ぎ、引数 |
-| `domains/relay/hub.py`・`hub_decide.py`・`cli.py`・`registry.py`・`wrapper.py` | バージョンの記録の待ち、停止の時刻、止めない置き換え |
-| `domains/loop/cli.py`・`control_decide.py` | `--takeover`、回答を受け取る前の `get` |
-| `progress/store.py` | 書き込みのロックを取らない読み取りの入口 `open_readonly` |
-| `plugins/ndf/contracts/workflow/progress.json` | 事象 `row_recovery_requested` |
-| `plugins/ndf/contracts/limits/`（`relay.version-wait`・`parallel-run.handoff`・`relay.stop-record`。新設） | 上限の秒 |
-| `plugins/ndf/contracts/schemas/io/`・`plugins/ndf/docs/contracts/` | 結果のスキーマは手で直し、引数とページは生成し直す |
-| `plugins/ndf/skills/development-workflow/references/parallel.md` | 再開の手順 |
-| `plugins/ndf/tests/` | 下の各タスクのテスト |
+触るファイルと関数の一覧は、詳細設計書の[「地図」](./issue-4575-design-detail.md#地図)が正本である。この文書には写さない。どのタスクがどのファイルを担当するかは、下の「タスク分解」の各タスクの「対象ファイル」に書く。「対象ファイル」のパスは、断りが無ければ `plugins/ndf/src/ndf/` か `plugins/ndf/` からの相対である。
 
 ## タスク分解
 
-どのタスクも、テストは `plugins/ndf/tests/` に置き、実際の待ちと子プロセスを持ち込まない。このリポジトリはテストを CI に寄せる（`.ndf/project.json` の `test.ci.only`）。手元では走らせない。実装の最初のコミットの push の直後に Draft の Pull Request を出し、CI の結果で確かめる。引数か結果の形を変えるタスクは、同じタスクでスキーマと `plugins/ndf/docs/contracts/` を直し、`ndf check --write-spec` を打つ。
+どのタスクも、テストは `plugins/ndf/tests/` に置き、本物の時間の待ちと子プロセスを持ち込まない（範囲は設計書の[「テスト設計」](./issue-4575-design.md#テスト設計)）。このリポジトリはテストを CI に寄せる（`.ndf/project.json` の `test.ci.only`）。手元では走らせない。実装の最初のコミットの push の直後に Draft の Pull Request を出し、CI の結果で確かめる。引数か結果の形を変えるタスクは、同じタスクでスキーマと `plugins/ndf/docs/contracts/` を直し、`ndf check --write-spec` を打つ。
 
 ### Task 1: 今の振る舞いを縛る退行テスト
 
@@ -71,7 +52,7 @@
 ### Task 6: リリースのリクエストの開き直し
 
 - **対象ファイル:** `progress/gate/asking.py`・`release.py`、`tests/progress/gate/test_gate_release.py`
-- **変更内容:** `plan_request` が同じ `id` の最後を返し、回答なしで閉じたものを無いとする
+- **変更内容:** `plan_request` が同じ `id` のうち回答を持つもの、無ければ開いているものを返し、回答なしで閉じたものを無いとする（選ぶ順は詳細設計書）
 - **満たす受け入れ条件:** 9
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -92,7 +73,7 @@
 ### Task 9: `start`・`run` の起動し直しと引き継ぎ
 
 - **対象ファイル:** `core/durable.py`・`durable_locks.py`・`durable_sweep.py`、`progress/plan/handoff.py`・`run.py`（`advance`・`target_id`・`detach`）・`__init__.py`・`cli.py`、`contracts/limits/parallel-run.handoff.json`、`contracts/schemas/io/lanes.result.schema.json`、`tests/core/test_durable.py`、`tests/progress/test_plan.py`、`tests/progress/test_plan_handoff.py`（新設）
-- **変更内容:** `session` の差し替え、`resume`・`send_to`・`steps`、引き継ぎ中の印と `restore_retired`・`holds_runs`（印を見ない退避の後でも同じ実行を再開するテストと、復元の途中の中断のテストを含む）、`start_run` ほか、`run` の 3 つの引数、引き継ぎの待ちの間隔と上限、`status` の `handover` と `handover` の知らせ。取り消し・送信・再開は SQLite と依存の定義の DBOS で実際に動かすテストを置く
+- **変更内容:** `session` の差し替え、`resume`・`send_to`・`steps`、引き継ぎ中の印と `restore_retired`・`holds_runs`（印を見ない退避の後でも同じ実行を再開するテストと、復元の途中の中断のテストを含む）、`start_run` ほか、`run` の 3 つの引数、引き継ぎの待ちの間隔と上限、`status` の `handover` と `handover` の知らせ。`start_run` と引き継ぎの待ちは、起動・ロック・時計を差し替える。依存の定義の DBOS を実際に動かすテストは、設計書の「テスト設計」が定める 2 本までにする
 - **満たす受け入れ条件:** 1・4・5・12
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -145,7 +126,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
 | リスク | 対処 |
 | --- | --- |
 | 途中の耐久の記録の再生が、新しいコードで別の操作の列になる | Task 1 の退行テストを先に置き、新しい操作はスナップショットの新しい項目があるときだけ打つ |
-| DBOS の取り消しと再開が、依存の定義のバージョンで確かめと違う | Task 9 で実際の SQLite を使うテストを置く。違えば設計へ戻す |
+| DBOS の取り消しと再開が、依存の定義のバージョンで確かめと違う | Task 9 で、DBOS を実際に動かすテスト（2 本まで）を置いて確かめる。違えば設計へ戻す |
 | `ndf relay spawn` を打つ導入が、新しい引数を知らないバージョンになる（バージョンを戻した直後） | 起動の失敗として知らせる（今の失敗の扱い）。打ち直しは新しいバージョンで通る |
 | 更新の前から動くハブが停止の時刻を書かない | 停止の記録が無ければ起動する側に倒れる。配布後の確認で、バージョンをまたぐ再開を見る |
 | `core/durable.py` が行数の安全網を超える | 超える場合は、待ちの一覧の関数を別のモジュールへ移す |
@@ -160,12 +141,23 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
    - 計画の実行は、`run` の欄がその計画の記録の名前である行（下の「記録の名前の求め方」）。行が無ければ終わっている。区切り停止と中止の断念で終わった記録も、行は出ない。`ndf lanes status` の計画の状態は、停止を要求した時点で区切り停止になるので、この確認には使わない
    - 行があり、`ndf lanes run` が動いていれば、終わるのを待つ。実行中の作業は終わりまで流れるので、回答を待つ作業には回答する
    - 行があり、`run` が動いていない計画だけ、`ndf lanes run <計画名> --instructed` で進める。`--instructed` は再開の指示を書かないので、意図して止めたレーンは起動されない。行の無い計画には打たない。終わった記録に打つと、次の番号の ID で新しい実行を作るためである
+   - ラッパーが消えたレーン（`ndf lanes status` の生死の判定が `ended`）は、処理の済んでいない再開の指示が無ければ、`--instructed` で進めても起動し直されない。作業が終わらず、行も消えない。`ended` のレーンが残って行が消えない場合は、下の「消えたレーンが残る場合」で分ける
    - 警告に読めないファイルがあれば、その記録は確かめられていない。原因を直して打ち直す
    - 引き継ぎ中の印（`<記録の名前>.handover`）が残る計画は終わっていない。`ndf lanes start <計画のファイル>` で引き継ぎを終わらせてから確かめ直す
-3. 版を戻す直前に、手順 2 を終えたかに関わらず、計画の耐久の記録の写しを取る。写し先は `<Git 共通ディレクトリ>/ndf/state/dbos/rollback-backup/` で、片付けはこの下を消さない。記録のファイルが既に無い計画（終わって退避された記録）は写さない。手順 2 を飛ばす場合は、先に `ndf lanes run` を終了させる
+
+   **消えたレーンが残る場合**: 再開の指示は計画の単位でしか書けず、レーンを選べない。指示を書くと、停止した後の指示になるので、意図して止めたレーンも起動し直される。そこで、その計画の消えたレーンを次のように分ける
+
+   | 消えたレーン | すること |
+   | --- | --- |
+   | どれも起動し直してよい | `ndf lanes run` が動いていれば終了させ、`ndf lanes run <計画名>`（`--instructed` を付けない）を打つ。この形は実行中の作業へ指示を書き、計画は区切り停止のままなので次の作業は始まらない。その後、手順 2 の確認へ戻る |
+   | 起動し直せないもの（意図して止めたもの）が 1 つでもある | 切り戻しを中断する。版は戻さず、revert もしない。記録はそのまま残り、新しいバージョンで使い続けられる。その計画を続けると決めた時点で `ndf lanes start <計画のファイル>` を打つ（止めたレーンも起動し直される）。切り戻しは、その作業が終わってから手順 1 でやり直す |
+
+3. 版を戻す直前に、手順 2 を終えたかに関わらず、計画の耐久の記録の写しを取る。写し先は `<Git 共通ディレクトリ>/ndf/state/dbos/rollback-backup/<日時>/<記録の名前>.sqlite` で、片付けは `rollback-backup/` の下を消さない。`<日時>` は手順 3 を打つたびに変え、`mkdir -p -m 700` で作る。記録のファイルが既に無い計画（終わって退避された記録）は写さない。手順 2 を飛ばす場合は、先に `ndf lanes run` を終了させる
+
+   次の「写しのコマンド」は、写し先を所有者だけが読み書きできる権限（`0600`）の新しいファイルとして先に作り、そこへ写す。`sqlite3.connect` に写し先を作らせると、権限がそのときの umask で決まる。共有の環境では、記録に残る非公開の計画や工程の結果をほかの利用者が読めるようになる。写し先が既にあれば、何も書かずに失敗する。`cp` では代えない（WAL の内容が漏れ、権限も保証できない）
 
    ```bash
-   python3 -c 'import sqlite3,sys; s=sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True); d=sqlite3.connect(sys.argv[2]); s.backup(d); d.close()' <記録> <写し先>
+   python3 -c 'import os,sqlite3,sys; s=sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True); os.close(os.open(sys.argv[2], os.O_CREAT|os.O_EXCL|os.O_WRONLY, 0o600)); d=sqlite3.connect(sys.argv[2]); s.backup(d); d.close()' <写す元> <写し先>
    ```
 4. 単位ごとの Pull Request を新しい順に revert して出し直し、そのバージョンで `ndf lanes start <計画のファイル>` を打つ
 
@@ -180,7 +172,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
 1. 新しいバージョンを入れ直す
 2. 計画の `ndf lanes run` が動いていないことを確かめる
 3. `dbos/` の下に `replay-error/` を作り、今の記録（`<記録の名前>.sqlite` と、同じ名前で始まる `-wal`・`-shm`・`-journal`）を移す。消さない
-4. `rollback-backup/` の写しを、`<記録の名前>.sqlite` の名前で `dbos/` へ複写する。写しは残す
+4. 手順 3 の「写しのコマンド」で、`rollback-backup/` の最後に取った写しを `dbos/<記録の名前>.sqlite` へ写す（写す元が写し、写し先が `dbos/` の下）。戻した記録も `0600` になる。写しは残す
 5. `ndf lanes run <計画名> --instructed` を打つ。写しを取った時点の実行から続く。再開の指示を書かないので、停止を適用済みとする判断はそのまま効く。消えたレーンが残る場合は、内容を確かめてから `ndf lanes start <計画のファイル>` を打つ（意図して止めたレーンも起動し直しの対象になる）
 6. この節の復旧が済んだら、「切り戻し手順」の手順 1 からやり直す
 
