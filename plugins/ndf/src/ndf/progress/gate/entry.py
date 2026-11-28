@@ -76,13 +76,19 @@ from ndf.progress.records import github_records, sync_records
 
 
 def present(
-    st: store.Store, machine_id: str, cwd: Path, out: dict[str, Any], observe: Observe, env: Optional[Mapping[str, str]] = None
+    st: store.Store,
+    machine_id: str,
+    cwd: Path,
+    out: dict[str, Any],
+    observe: Observe,
+    env: Optional[Mapping[str, str]] = None,
+    again: str = "next",
 ) -> dict[str, Any]:
     """`ndf progress` の結果（next・wait・work）が承認ゲート（`ndf.listen`）の待ちなら、質問・承認資料・回答ごとのルートの結果に
     差し替える。リリース承認ゲートならレーンのリリースのリクエストも出す（`request_release`）。
 
-    提示の書き換えとリクエストの発行は `showing` の中で行う。排他を取れなければ、質問を作らずに `ndf progress next` を
-    案内する（`busy_result`）。"""
+    提示の書き換えとリクエストの発行は `showing` の中で行う。排他を取れなければ、質問を作らずに、打った操作
+    `ndf progress <again>` の打ち直しを案内する（`busy_result`）。"""
     v = run.read(st, machine_id)
     m = run.decide(v)
     if out["status"] != result.GATE or m.action != run.Action.GATE or m.step is None or not invoke.is_listen(m.step):
@@ -96,7 +102,7 @@ def present(
     warned = list(out["warnings"]) if "warnings" in out else []
     with showing(st, v, asked, observe) as shown:
         if shown is None:
-            return command.with_warnings(busy_result(machine_id, "next", machine_id), before=warned)
+            return command.with_warnings(busy_result(machine_id, again, machine_id), before=warned)
         q, path = shown
         try:
             sent = request_release(st, v, q, env if env is not None else os.environ)
@@ -629,7 +635,7 @@ def _progress(a: argparse.Namespace, cwd: Path, st: store.Store, observe: Option
     out = run.COMMANDS[a.action](run.with_env(a, env), cwd, st)
     if a.action == "wait":
         reader.forget()  # 待ちの間に PR が変わりうるので、承認資料は読み直した対象で作る（`work` はステップを流すたびに捨てる）
-    return command.with_warnings(present(st, a.machine_id, cwd, out, seen), before=[w for w in before if w])
+    return command.with_warnings(present(st, a.machine_id, cwd, out, seen, again=a.action), before=[w for w in before if w])
 
 
 def _took(st: store.Store, machine_id: str, observe: Observe, post: Post = no_post) -> Optional[str]:
@@ -648,7 +654,7 @@ def _cmd_reread(a: argparse.Namespace, cwd: Path, st: store.Store, observe: Opti
     reader, revoke = TargetReader(hub), finishing.revoker(hub, "承認の待ちを書き直さない")
     verify = verifier(st, seen, git_docs_only(cwd), revoke, reader.forget)
     out = reread(st, a.machine_id, cwd, replace(_drive_env(st, cwd, reader, revoke, hub), verify=verify))
-    return present(st, a.machine_id, cwd, out, seen)
+    return present(st, a.machine_id, cwd, out, seen, again="reread")
 
 
 def reread_parser() -> argparse.ArgumentParser:

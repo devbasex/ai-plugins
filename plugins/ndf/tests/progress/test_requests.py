@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 from pathlib import Path
@@ -375,10 +376,12 @@ def test_a_busy_lock_writes_nothing_and_points_to_the_command_to_run_again(repo,
     tid = _new(capsys)
     _at_release(st, tid, repo, env)
 
+    @contextlib.contextmanager
     def busy(*_args):
         raise model.Refused("回答か開き直しを書いている")
+        yield
 
-    monkeypatch.setattr(store, "approval_lock_after_answer", busy)
+    monkeypatch.setattr(store, "approval_lock", busy)
     monkeypatch.setattr(asking, "show_question", lambda *a, **k: pytest.fail("提示を書いた"))
 
     out = _show(st, tid, repo, env, monkeypatch, how)

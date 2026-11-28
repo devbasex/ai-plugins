@@ -11,7 +11,6 @@ import hashlib
 import json
 import os
 import tempfile
-import time
 import uuid
 from dataclasses import dataclass, field, replace
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -512,16 +511,17 @@ def showing(st: store.Store, v: run.View, q: Question, observe: Callable[[Questi
 
     リリース承認ゲートでは、書く前から抜けるまで、開き直し・回答と共有する排他（`store.approval_lock`）を持つ。リクエストの
     確かめと発行の間に提示が差し替わると、差し替える前の資料を指すリクエストが残るためである。対象の読み取りは排他の外で行う。
-    待ちの上限まで排他を取れなければ、何も書かずに None を渡す（呼び手は `busy_result` を返す）。"""
+    排他は待たずに 1 回だけ取り、取れなければ何も書かずに None を渡す（呼び手は `busy_result` を返す）。待ってから書くと、
+    待つ間に別の呼び出しが提示した新しい対象を、先に読んだ古い対象で上書きするためである。"""
     seen = observe(q)
     with contextlib.ExitStack() as stack:
         if q.gate == RELEASE_GATE:
-            lock = store.approval_lock_after_answer(st, v.machine_id, time.sleep)
             try:
-                stack.enter_context(lock)
+                stack.enter_context(store.approval_lock(st, v.machine_id))
+                busy = False
             except model.Refused:
-                lock = None
-            if lock is None:
+                busy = True
+            if busy:
                 yield None
                 return
         yield show_question(st.root, v, q, lambda _q: seen, private=st.private)
