@@ -466,6 +466,10 @@ def review_target(slug: str) -> str:
     return slug.casefold()
 
 
+# `github_repo` の無い行の保留の書き出し
+_UNNAMED_HOLD = "所属を確認できない旧記録（どのリポジトリの PR #{pr} の指摘か分からないため、人の判断が必要）: "
+
+
 def review_holds(
     rows: Iterable[Mapping[str, Any]], broken: int, repos: tuple[str, str], prs: Iterable[int], mvv: tuple[int, str], *, hidden: str
 ) -> list[str]:
@@ -481,7 +485,8 @@ def review_holds(
     `github_repo` の無い行はどのリポジトリの記録か分からないので、そのリポジトリの行と分けて並べる。その保留は、`github_repo` の
     無い行の `fixed` でも、そのリポジトリの行の `fixed` でも解かず、承認ゲートで人が判断する。`head` が判定する PR のコミットでも
     そのリポジトリの行にしない（本家とフォークは PR の番号とコミットを共有しうるので、所属の証明にならない。行はほかに
-    所属を確かめられる欄を持たない）。
+    所属を確かめられる欄を持たない）。その保留の文は、判定する PR の指摘と読めないよう、所属を確認できないため人の判断が
+    要ることを先に示す（`_UNNAMED_HOLD`）。
     """
     repo, wanted, ours = repos[0], set(prs), review_target(repos[1])
     mine = [r for r in rows if r.get("kind") == MVV_REVIEW and r.get("repo") == repo and r.get("pr") in wanted]
@@ -491,10 +496,11 @@ def review_holds(
         if named == ours or (named is None and r.get("outcome") != REVIEW_FIXED):
             keyed.setdefault((r.get("pr"), named, r.get("key")), []).append(r)
     out = [f"mvv-validation.jsonl に読めない行が {broken} 件ある"] if broken else []
-    for (pr, _, _), seq in keyed.items():
+    for (pr, named, _), seq in keyed.items():
         hold = _key_hold(seq, mvv, hidden)
         if hold is not None:
-            out.append(f"PR #{pr} の {hold}")
+            head = _UNNAMED_HOLD.format(pr=pr) if named is None else f"PR #{pr} の "
+            out.append(f"{head}{hold}")
     return out
 
 

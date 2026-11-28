@@ -29,6 +29,7 @@ PR = 5
 NOW = "2026-11-24T00:00:0{}+00:00"
 MVV = (1, SHA)
 HIDDEN = "（伏せた）"
+UNNAMED = "所属を確認できない旧記録（どのリポジトリの PR #5 の指摘か分からないため、人の判断が必要）: "
 
 
 def _row(outcome: str, n: int = 0, key: str = "k", **extra: Any) -> dict[str, Any]:
@@ -78,9 +79,9 @@ HOLDS = {
     # head A の見送りの後に、head B で別のキーを直しただけでは外れない
     "other-key-fixed": ([_deferred(1), _row("fixed", 2, key="l", head="b" * 40)], 0, ["PR #5 の Value 1（deferred・needs_user）: 理由 1"]),
     "other-github-repo": ([_redline(1, github_repo="o/other")], 0, []),
-    "unnamed-deferral-kept": ([_unnamed(_deferred(1))], 0, ["PR #5 の Value 1（deferred・needs_user）: 理由 1"]),
-    "unnamed-fix-clears-nothing": ([_unnamed(_redline(1)), _unnamed(_row("fixed", 2))], 0, ["PR #5 の P1・C7（redline）: 本文 1"]),
-    "named-fix-keeps-unnamed": ([_unnamed(_deferred(1)), _row("fixed", 2)], 0, ["PR #5 の Value 1（deferred・needs_user）: 理由 1"]),
+    "unnamed-deferral-kept": ([_unnamed(_deferred(1))], 0, [UNNAMED + "Value 1（deferred・needs_user）: 理由 1"]),
+    "unnamed-fix-clears-nothing": ([_unnamed(_redline(1)), _unnamed(_row("fixed", 2))], 0, [UNNAMED + "P1・C7（redline）: 本文 1"]),
+    "named-fix-keeps-unnamed": ([_unnamed(_deferred(1)), _row("fixed", 2)], 0, [UNNAMED + "Value 1（deferred・needs_user）: 理由 1"]),
     "unnamed-fix-keeps-named": ([_deferred(1), _unnamed(_row("fixed", 2))], 0, ["PR #5 の Value 1（deferred・needs_user）: 理由 1"]),
     "broken-rows": ([], 2, ["mvv-validation.jsonl に読めない行が 2 件ある"]),
 }
