@@ -308,7 +308,8 @@ def test_run_with_resume_does_not_launch_a_plan_stopped_twice_on_a_step(tmp_path
     assert _queue_rows(qdir)["a"]["stop"] == {"step": "s", "count": 2}
     result = queue_run.queue_result("plan", outs, [[a]], qdir)
     assert result["cause"]["kind"] == "repeated_stop"
-    assert "a=s" in str(result["next"])
+    assert "a=s" not in str(result["next"])
+    assert "a=other" in str(result["next"])  # 今のプランに無い明示した開始点は残し、訂正を促す
     assert "--retry" not in str(result["next"])
 
 
@@ -411,10 +412,20 @@ def test_prepare_decides_the_resumed_start_from_its_own_run(
         assert again.key == first.key
 
 
-def test_resume_line_drops_a_start_the_plan_no_longer_has(tmp_path):
-    a = _entry(tmp_path, "a", start="removed", touches=["a.py"])
-    assert "--from" not in queue_run.again_args([[a]], tmp_path / "q")
-    assert "--from" not in queue_run.again_args([[a]], tmp_path / "q", {"a": "gone"})
+@pytest.mark.parametrize(
+    ("start", "stopped_step", "kept"),
+    [
+        (None, "s", None),  # 止まったステップは補わない（子が最新の回を引き継ぐ）
+        ("s", "s", None),  # ステップで止まったプランの有効な開始点は外す
+        ("typo", None, "a=typo"),  # 子が invalid を返した明示の開始点は残す
+        ("typo", "s", "a=typo"),  # 起動せずに止めても、無効な明示の開始点は残す
+    ],
+)
+def test_resume_line_leaves_the_resume_point_to_the_child(tmp_path, start, stopped_step, kept):
+    a = _entry(tmp_path, "a", start=start, touches=["a.py"])
+    outcome = queue_run.queue_decide.Outcome("a", "stopped", "check_failed", "落ちた", step=stopped_step)
+    argv = queue_run.queue_result("plan", [outcome], [[a]], tmp_path / "q")["next"]["argv"]
+    assert (argv[argv.index("--from") + 1] if "--from" in argv else None) == kept
 
 
 def test_repeated_stop_reports_the_step_and_quotes_the_plan_name(tmp_path, children):

@@ -7,9 +7,9 @@
   （`accepts_gate`）なら流す（#2876）。`{queue_prs}` は前のステップで完了したプランの PR の番号で埋める
 - キューの記録 `queue.json` に、プランごとの結果を書く。`--resume` は完了したプランを流さずに続ける
 - 最後に受け取った停止の回の id を行の `stopped_run` に持ち、`--resume` は子へ `--rerun-stopped` で渡す（#2468）。その回が子の
-  最後の回なら新しい回で流し、ほかの回があれば続ける。開始点は子が決め、キューは止まったステップを `--from` に補わない
-  （子の状態はキューの記録より新しいことがある）。同じ id の停止を受け取り直しても、回数は増やさない。`queue.json` の読み書きは
-  保存先のロックの中で行う
+  続行対象の回がその id と一致し、停止して終わっていれば新しい回で実行する。開始点は子が決め、キューは止まったステップを
+  子の引数にも打ち直し（next）にも `--from` で補わない（子の状態はキューの記録より新しいことがある）。同じ id の停止を
+  受け取り直しても、回数は増やさない。`queue.json` の読み書きは保存先のロックの中で行う
 - `--fresh` は子の `ndf plan next` へ渡し、各プランを前の回に戻らず先頭から流す（#1592）。打ち直し（next）には渡さない
 - `--max <n>` は同時に流すプランの本数の上限。触るファイルの重ならない組の中で、終わったプランの空いたスロットへ次のプランを
   起動し、`n` 本を保って流す（組を `n` 本ずつに区切って待たない）。打ち直しにも渡す
@@ -311,14 +311,14 @@ def queue_result(
     """キューの結果。next は `--resume` の打ち直し。
 
     承認ゲートで待つプランの routes は各行（items）に残し、結果の routes は先頭の 1 本の分にする（結果の routes のキーは
-    回答の語彙だけを持つ）。止まったプランは、打ち直しの `--from` を止まったステップにする。同じ回の報告を返さずに、
-    止まった所から続く。
+    回答の語彙だけを持つ）。next は止まったステップを `--from` にせず、止まったプランの有効な開始点も外す。開始点は子が
+    自分の回の記録から決め、中断した回や承認の回答を待つ回があれば引き継ぐ（#2468）。
     """
     status, first = queue_decide.overall(outcomes)
     items = [_item(o) for o in outcomes]
     metrics = {"plans": len(outcomes), "ok": sum(o.status == OK for o in outcomes)}
-    stopped_at = {o.name: o.step for o in outcomes if o.status == STOPPED and o.step is not None}
-    resume = result.command(*again_args(stages, qdir, stopped_at, max_parallel), "--resume")
+    stopped = {o.name for o in outcomes if o.status == STOPPED and o.step is not None}
+    resume = result.command(*again_args(stages, qdir, stopped, max_parallel), "--resume")
     if status == STOPPED and first is not None:
         return _stopped_result(tool, first, items, metrics, resume)
     if status == GATE:
@@ -354,21 +354,21 @@ def _item(o: queue_decide.Outcome) -> dict[str, Any]:
     return item
 
 
-def again_args(
-    stages: list[list[Entry]], qdir: Path, starts: Optional[dict[str, str]] = None, max_parallel: Optional[int] = None
-) -> list[str]:
+def again_args(stages: list[list[Entry]], qdir: Path, stopped: Collection[str] = (), max_parallel: Optional[int] = None) -> list[str]:
     """このキューを打ち直す引数（エントリポイントの名前の後ろ。絶対のパスで、作業場所の外から打っても同じキューを指す）。
 
-    `starts` は開始点の上書き。今のプランに無い開始点（改名・削除したステップ）は渡さない。`max_parallel` があれば `--max` で渡す。
+    `stopped` はステップで止まったプラン。その開始点は、今のプランにあれば渡さない（再開する位置は子が決める）。今のプランに
+    無い開始点は呼び手が明示した値なので残し、打ち直した子が `invalid` を返して訂正を促す。`max_parallel` があれば `--max` で渡す。
     """
-    starts = starts if starts is not None else {}
     args = [runner.TOOL, "queue", *(str(e.path) for e in stages[0])]
     for stage in stages[1:]:
         args += ["--then", *(str(e.path) for e in stage)]
     for e in (e for stage in stages for e in stage):
-        start = starts[e.plan.name] if e.plan.name in starts else e.start
-        if start is not None and (start in e.plan.order or start in routing.PLAN_TARGETS):
-            args += ["--from", f"{e.plan.name}={start}"]
+        if e.start is None:
+            continue
+        if e.plan.name in stopped and (e.start in e.plan.order or e.start in routing.PLAN_TARGETS):
+            continue
+        args += ["--from", f"{e.plan.name}={e.start}"]
     if max_parallel is not None:
         args += ["--max", str(max_parallel)]
     return [*args, "--queue-dir", str(qdir)]

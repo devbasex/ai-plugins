@@ -236,7 +236,10 @@ def _parser() -> argparse.ArgumentParser:
     nx.add_argument(runner.PRESENTED_FLAG, help="回答する提示の識別子。返された routes が持つ。今の提示と違えば記録しない")
     nx.add_argument("--set", dest="sets", action="append")
     nx.add_argument("--fresh", action="store_true")
-    nx.add_argument("--rerun-stopped", help="停止の結果を受け取った回の id（キューの再開が渡す）。この回が最後の回なら新しい回で流す")
+    nx.add_argument(
+        "--rerun-stopped",
+        help="停止の結果を受け取った回の id（キューの再開が渡す）。続行対象の回が指定した ID と一致し、その回が停止して終わっている場合に、新しい回で実行する",
+    )
     nx.set_defaults(fn=_cmd_next)
     qu = sub.add_parser("queue", help="ステップごとにプランを並べて流す")
     qu.add_argument("plans", nargs="+")
@@ -249,8 +252,9 @@ def _parser() -> argparse.ArgumentParser:
         action="append",
         help=(
             "停止の回数の上限で再開を拒まれたプランを流すには、結果の next にこの引数とプラン名を足して打つ。指定したプランの停止の回数を"
-            " 0 に戻し、next の --from が指すステップから流す。--from を省くと、停止したステップが今のプランにあればそこから、無ければ"
-            "先頭から流す（承認の回答を待つ回などがあれば、その回を続ける）。--resume と併せて渡し、複数のプランは繰り返す"
+            " 0 に戻して流す。--from を渡さなければ、開始点は ndf plan next が自分の回の記録から決める。続行対象の回が停止を受け取った"
+            "回で停止して終わっていれば、停止したステップ（今のプランに無ければ先頭）から新しい回で流す。ほかの回（中断した回・"
+            "承認の回答を待つ回など）なら、その回の開始点を使う。--resume と併せて渡し、複数のプランは繰り返す"
         ),
     )
     qu.add_argument("--max", type=int, help="同時に流すプランの本数の上限（無ければ触るファイルの重ならない組の本数まで）")
