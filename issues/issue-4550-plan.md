@@ -15,15 +15,15 @@
 
 | 作業 | 課題の状態 | main にあるもの | 実装の状態 |
 | --- | --- | --- | --- |
-| #3702 | クローズ（2026-11-27） | 設計と確定仕様への参照。`origin/main`（`cf4e3ee1d`）に `units_flow.py` などの実装は無い | 枝 `sprint/3702-plan-in-design-pr`（`d874972fe`）にあり、main へ未マージ。開いた PR が 2 本（[#4768](https://github.com/devbasex/ai-plugins/pull/4768) の単位の実装、[#4778](https://github.com/devbasex/ai-plugins/pull/4778) の設計）。工程「計画」を設計のフェーズへ移す工程の定義（`plan-design`）は、この時点の枝に無い |
-| #4050 | オープン | 設計だけ（`issues/issue-4050-*.md`） | 実装の枝は無い。一部の範囲は #4210・#4211 へ分けてある |
+| #3702 | クローズ（2026-11-27） | 設計と確定仕様への参照。`origin/main`（`cf4e3ee1d`）に `units_flow.py` などの実装は無い | ブランチ `sprint/3702-plan-in-design-pr`（`d874972fe`）にあり、main へ未マージ。開いた PR が 2 本（[#4768](https://github.com/devbasex/ai-plugins/pull/4768) の単位の実装、[#4778](https://github.com/devbasex/ai-plugins/pull/4778) の設計）。工程「計画」を設計のフェーズへ移す工程の定義（`plan-design`）は、この時点のブランチに無い |
+| #4050 | オープン | 設計だけ（`issues/issue-4050-*.md`） | 実装のブランチは無い。一部の範囲は #4210・#4211 へ分けてある |
 
 課題 #3702 はクローズされているので、**課題の状態では前提を満たしたと判定しない。** 次の 2 つがそろったら着手する。
 
 1. `git cat-file -e origin/main:plugins/ndf/src/ndf/progress/units_flow.py` が通り、`plugins/ndf/contracts/workflow/stages/plan-design.json` が main にある（#3702）
 2. `grep -n "def implementation_wait\|def begin_implementation\|def hold_phases" plugins/ndf/src/ndf/progress/lane/*.py` が main で 3 件当たる（#4050）
 
-そろった時点で、詳細設計書の「前提にしたコード」の範囲を読み直し、関数の形が違えば詳細設計を直してから Task 1 を始める。下の行数は 2026-11-28 の #3702 の枝の値なので、測り直す。
+そろった時点で、詳細設計書の「前提にしたコード」の範囲を読み直し、関数の形が違えば詳細設計を直してから Task 1 を始める。下の行数は 2026-11-28 の #3702 のブランチの値なので、測り直す。
 
 進め方の前提は次の 2 つである。
 
@@ -54,7 +54,7 @@
 | `docs/glossary/glossary.json` と生成する用語集 | 用語の追加と廃止 |
 | `tests/progress/`・`tests/core/plan/` | 各タスクのテスト |
 
-設計書の一覧に無いファイル（`units_cli.py`・`gate/entry.py`・`plan_runs.py`・`parts/steps.json`・`units_gather.py` など新設のモジュール）を足す理由は、詳細設計書の「設計書との食い違い」にある。
+設計書の一覧に無いファイルもある（`units_cli.py`・`gate/entry.py`・`plan_runs.py`・`parts/steps.json`・`units_gather.py` など新設のモジュール）。足す理由は、詳細設計書の「設計書との食い違い」にある。
 
 ## タスク分解
 
@@ -62,7 +62,7 @@
 
 ### Task 1: 差分の分類と `gathered` の関数を `command.py` から分ける
 
-- **対象ファイル:** `progress/command.py`、`progress/diffs.py`（新設）、呼び手の import
+- **対象ファイル:** `progress/command.py`、`progress/diffs.py`（新設）、呼び出し元の import
 - **変更内容:** `diff_kinds` から `gathered_commit` までの差分の関数を移す。振る舞いと名前は変えない。足す理由: `command.py` は安全網の 1,000 行に達していて、Task 9・15 の変更が入らない
 - **満たす受け入れ条件:** 無し
 - **進め方:** 今のテストが通る状態で移す。テストの差分は import だけにする
@@ -154,7 +154,7 @@
 ### Task 14: 単位の流しの子対応と計画の要否
 
 - **対象ファイル:** `units_prepare.py`・`units_invoke.py`・`plan_runs.py`・`run.py`・`run_view.py`
-- **変更内容:** `needs_plan`・`fetched`・`works_child`、送る SHA の固定、子は単位の PR まで、単位の同時実行の枠の共有
+- **変更内容:** `needs_plan`・`fetched`・`works_child`、送る SHA の固定、子は単位の PR まで、単位の同時実行のスロットの共有
 - **満たす受け入れ条件:** 4・9
 - **進め方:** 今の単位の経路の退行テスト → 要否の表の 4 行のテスト → 実装
 
@@ -195,7 +195,7 @@
 
 ## レビューの単位
 
-見込みは追加と削除の和で、テストを含み、`contracts/schemas/io/` の生成するスキーマと `docs/glossary.md` などの生成する文書を含まない。合計は約 9,200 行で、1,000 行を超える単位は無い。400 行を超える単位は、移動の差分が 2 倍に数えられる Task 2 と、状態の組み合わせのテストが大きい Task 10・12・15、呼び名を 40 ほどのファイルで入れ替える Task 19 などである。目安を超える単位をさらに分けないのは、分けると片方だけでは呼び手の無い関数が残り、単独で読めなくなるためである。
+見込みは追加と削除の和で、テストを含み、`contracts/schemas/io/` の生成するスキーマと `docs/glossary.md` などの生成する文書を含まない。合計は約 9,200 行で、1,000 行を超える単位は無い。400 行を超える単位の例は次のとおりである。移動の差分が 2 倍に数えられる Task 2、状態の組み合わせのテストが大きい Task 10・12・15、呼び名を 40 ほどのファイルで入れ替える Task 19。目安を超える単位をさらに分けないのは、分けると片方だけでは呼び出し元の無い関数が残り、単独で読めなくなるためである。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- |
@@ -221,13 +221,13 @@
 
 実行順をすべて別の値にするのは、隣り合う単位が `run.py`・`works/__init__.py`・`plan_doc.py`・`progress.json` を重ねて触るためである。
 
-非機能の条件（待つ理由を読める・移行）は番号が無いので、Task 6・7・16・19 のテストで確かめ、完了判定で要求仕様の「非機能の条件」の表と照らす。
+非機能の条件（待つ理由を読める・移行）は番号が無いので、Task 6・7・16・19 のテストで確かめ、完了判定で要求仕様の「非機能の条件」の表と突き合わせる。
 
 ## リファクタリングの時機
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（プレリファクタリング） | `progress/command.py`・`progress/units_invoke.py`・`progress/run.py` を責務で分ける（Task 1〜3） | 2026-11-28 の #3702 の枝で順に 999 行・989 行・996 行あり、安全網の 1,000 行に当たるので、足す変更が検査を通らない。テストは順に 116 件・47 件・92 件（ファイル名が対象で始まるテストの関数の数）あり、移動を確かめられる |
+| 実装の前（プレリファクタリング） | `progress/command.py`・`progress/units_invoke.py`・`progress/run.py` を責務で分ける（Task 1〜3） | 2026-11-28 の #3702 のブランチで順に 999 行・989 行・996 行あり、安全網の 1,000 行に当たるので、足す変更が検査を通らない。テストは順に 116 件・47 件・92 件（ファイル名が対象で始まるテストの関数の数）あり、移動を確かめられる |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `plan/run.py` と `works/run.py` の読み直し・起動の同じ形、`lane` と `works` の排他の置き方、`plan_doc.py` の検査と描画の分割 | 2 つの耐久ワークフローを別の単位で作るので、重なりは単位をまたぐ |
 
@@ -265,5 +265,9 @@
 ## 完了の定義
 
 - [ ] 受け入れ条件 1〜10 と非機能の条件 2 件をすべて満たし、条件ごとに検証手段と結果が対応している
-- [ ] `uv run --frozen --project . --all-extras pytest plugins/ndf/tests -q -n 4`、`ndf check`、`ndf records glossary render --check`、`ndf records glossary meanings` が通る
+- [ ] 次の 4 つが通る
+  - `uv run --frozen --project . --all-extras pytest plugins/ndf/tests -q -n 4`
+  - `ndf check`
+  - `ndf records glossary render --check`
+  - `ndf records glossary meanings`
 - [ ] 要求仕様の「リリース後の確認の計画」の 3 条件を、配ったバージョンで確かめる

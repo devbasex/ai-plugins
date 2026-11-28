@@ -2,18 +2,6 @@
 
 [設計書](./issue-4550-design.md) の「構成要素」を、ファイルと関数の粒度へ下ろす。なぜその解き方かは設計書の決定が持つので、ここには「どこに何を作るか」と、その置き方にした理由だけを書く。作る順は [実装計画](./issue-4550-plan.md) にある。パスは `plugins/ndf/` からの相対で書く。
 
-## 前提にしたコード
-
-実装は [#4050](https://github.com/devbasex/ai-plugins/issues/4050) と [#3702](https://github.com/devbasex/ai-plugins/issues/3702) の後に重ねる（決定 10）。2026-11-28 の時点では、どちらの実装も main に無い。そこで、次を読んで関数の名前と保存先を決めた。
-
-| 読んだもの | コミット | 使った範囲 |
-| --- | --- | --- |
-| `origin/main` | `cf4e3ee1d` | 計画とレーン（`progress/plan/`・`progress/lane/`）、工程を流す仕組み、検査の規則（`src/ndf/checks/rules.json`） |
-| `origin/sprint/3702-plan-in-design-pr`（#3702 の実装。未マージ） | `d874972fe` | 単位の流し・起動の確かめ・承認の記録・文書の取り込み。以下「#3702 の枝」と書く |
-| `issues/issue-4050-design-detail.md`（#4050 の設計。実装は無い） | main | `rules.implementation_wait`・`lane.begin_implementation`・`lane.hold_phases` の約束 |
-
-どちらかの実装が違う形で main に入ったら、実装計画の最初に、この表の範囲を読み直して関数の仕様を直す。
-
 ## 地図
 
 ```text
@@ -46,7 +34,7 @@ plugins/ndf/
 
 配置を決めた理由は次の 3 つで、いずれも今の検査の規則である。
 
-- コードのファイルは 1,000 行まで（`rules.json` の `structure.max_lines`）。`progress/command.py` は main で 1,000 行、#3702 の枝で `progress/run.py` が 996 行、`units_invoke.py` が 989 行ある。新しい処理は新しいモジュールに置き、既存の 3 ファイルは先に分ける（実装計画のプレリファクタリング）
+- コードのファイルは 1,000 行まで（`rules.json` の `structure.max_lines`）。`progress/command.py` は main で 1,000 行、#3702 のブランチで `progress/run.py` が 996 行、`units_invoke.py` が 989 行ある。新しい処理は新しいモジュールに置き、既存の 3 ファイルは先に分ける（実装計画のプレリファクタリング）
 - 層は `contracts → adapters → core → progress → domains` で、下の層は上の層を読めない。`core` のプランの実行（`core/plan/`）は進行の DB を読めないので、中止と送信の照合は `progress` のコマンドで外部のコマンドを包む
 - DBOS を import できるのは `ndf.core.durable` だけである。`works/run.py` は `durable.workflow`・`durable.step`・`durable.run_lock` を使う
 
@@ -83,6 +71,18 @@ plugins/ndf/
 
 「一覧に無い」を付けたファイルは、設計書の「設計の結果」の触るファイルに無い。コードを読んで要ると分かったもので、一覧は直していない（末尾の「設計書との食い違い」）。
 
+## 前提にしたコード
+
+実装は [#4050](https://github.com/devbasex/ai-plugins/issues/4050) と [#3702](https://github.com/devbasex/ai-plugins/issues/3702) の後に重ねる（決定 10）。2026-11-28 の時点では、どちらの実装も main に無い。そこで、次を読んで関数の名前と保存先を決めた。
+
+| 読んだもの | コミット | 使った範囲 |
+| --- | --- | --- |
+| `origin/main` | `cf4e3ee1d` | 計画とレーン（`progress/plan/`・`progress/lane/`）、工程を流す仕組み、検査の規則（`src/ndf/checks/rules.json`） |
+| `origin/sprint/3702-plan-in-design-pr`（#3702 の実装。未マージ） | `d874972fe` | 単位の流し・起動の確かめ・承認の記録・文書の取り込み。以下「#3702 のブランチ」と書く |
+| `issues/issue-4050-design-detail.md`（#4050 の設計。実装は無い） | main | `rules.implementation_wait`・`lane.begin_implementation`・`lane.hold_phases` の約束 |
+
+どちらかの実装が違う形で main に入ったら、実装計画の最初に、この表の範囲を読み直して関数の仕様を直す。
+
 ## スプリント実行計画の形と検査
 
 満たす決定: 決定 2・3・7・8・11、受け入れ条件 2・3・6、不変条件 I1〜I4・I9〜I12
@@ -107,7 +107,7 @@ plugins/ndf/
 | `PlanContext` | 型（`issues`・`writable_kinds`・`finished_kinds`・`excluded_ok`・`approval_required`・`approved_issues`・`previous`・`started`・`cancelled`・`mode`） | `plan_doc.py` | — |
 | `ALLOWED_WAITS` | 定数 `{("design","design"): {"converged"}, ("impl","design"): {"merged"}, ("impl","impl"): {"merged"}}` | `plan_doc.py` | I10 の SSOT はここだけ |
 
-`PlanContext` は呼び手が組む。DB と git を読むのは呼び手で、検査は値だけを受ける。
+`PlanContext` は呼び出し元が組む。DB と git を読むのは呼び出し元で、検査は値だけを受ける。
 
 ### 異常系の処理
 
@@ -147,7 +147,7 @@ plugins/ndf/
 | `add_row`・`move_row`・`carry_issues` | `lane/__init__.py` | 変更 | 変えない（`RowChange.reason` を使う） | 順を作った行の `plan_reason` と `plan_reason_after` を事象に足す |
 | `fold_lane`・`_spec`・`_changed_spec` | `lane/fold.py` | 変更 | 変えない | `plan_reason`・`plan_reason_after`・`after_reasons` を畳み込む |
 | `change_lane` | `plan/__init__.py` | 変更 | `(conn, pid, name, changes, reason, request=None) -> None` | `changes` の `after` を `after_reasons` と組で書き、理由の空を断る |
-| `move_row` | `plan/__init__.py` | 変更 | 変えない | 移した先の行へ元の `plan_reason` を写さず、`--reason` を `plan_reason` にする |
+| `move_row` | `plan/__init__.py` | 変更 | 変えない | 移した先の行へ元の `plan_reason` をコピーせず、`--reason` を `plan_reason` にする |
 
 - `reason_row`
   - 事前条件: 理由が空白だけでない
@@ -240,7 +240,14 @@ plugins/ndf/
   - 事後条件: 検査・書き込み・I3 の `work_started` の確かめを 1 つのトランザクションで行う。`sprint_plan_rule` の無いスプリントと、終わったスプリントは断る
   - 副作用: DB の追記。書いた後に合図のファイルを更新し、区間の途中なら `ensure` を呼ぶ
 
-`ndf progress plan set` が `PlanContext` を組むときは、モードと工程の有効・無効（`run_view.View.snap`）、課題（`View.context()["issues"]`）、承認の要否（`design_record.required`）、承認の記録の課題（下の「分け方の承認の照合」と同じ読み）を使う。
+`ndf progress plan set` が `PlanContext` を組むときは、次の値を使う。
+
+| 値 | 取得元 |
+| --- | --- |
+| モードと工程の有効・無効 | `run_view.View.snap` |
+| 課題 | `View.context()["issues"]` |
+| 承認の要否 | `design_record.required` |
+| 承認の記録の課題 | 下の「分け方の承認の照合」と同じ読み |
 
 ### 異常系の処理
 
@@ -254,7 +261,7 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `add_parsers`・`handle` | `units_cli.add_parsers`・`handle_units` | #3702 の枝の `units_cli.py` を読んだ | 同じ形を使う |
+| `add_parsers`・`handle` | `units_cli.add_parsers`・`handle_units` | #3702 のブランチの `units_cli.py` を読んだ | 同じ形を使う |
 | `set_plan`・`current_plan` | `command.retrying_transaction`・`read_current` | `command.py` を読んだ | 使う |
 | `_cmd_show`・`_cmd_render`・`_row_reason`・`_pairs` | `plan/cli.py` の `_ROW_BY_PLAN` の表 | `plan/cli.py` を読んだ | `row reason` は表へ 1 行足す |
 
@@ -276,7 +283,7 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `decide` | `works/decide.py` | 新設 | `(snap: Snapshot) -> list[Act]` | この周に打つ手を順に返す |
-| `effective_limit` | 同 | 新設 | `(requested: int, holding: int) -> int` | 有効な上限（要求した上限と枠を持つ数の大きい方） |
+| `effective_limit` | 同 | 新設 | `(requested: int, holding: int) -> int` | 有効な上限（要求した上限とスロットを持つ数の大きい方） |
 | `dependency` | 同 | 新設 | `(work: Work, snap: Snapshot) -> Literal["met", "waiting", "blocked"]` | 依存の状態。中止した先と、課題がすべて外れた先は `blocked` |
 | `changed_upstreams` | 同 | 新設 | `(work: Work, snap: Snapshot) -> list[Upstream]` | 基準の head と収束後の head が違う先 |
 | `next_interval` | 同 | 新設 | `(previous: float, quiet: bool, first: float, longest: float) -> float` | 静かな周なら 2 倍（上限まで）、違えば最初の値 |
@@ -300,7 +307,7 @@ plugins/ndf/
 | 11 | それ以外 | `Wait(秒)` |
 
 - 承認の回答があっても、先の設計がマージされていない後続は `Resume` の対象にしない
-- 枠を持つ作業は、始めたか再開して、承認待ち・失敗・取り込み待ち・終了になっていない作業である
+- スロットを持つ作業は、始めたか再開して、承認待ち・失敗・取り込み待ち・終了になっていない作業である
 
 ### 内部のデータと定数
 
@@ -339,7 +346,7 @@ plugins/ndf/
 | `read_state` | `works/__init__.py` | 新設 | `(conn, parent_id: str) -> Snapshot` | 親の事象 1 回と、始めて終わっていない子の事象を読んで `Snapshot` を組む |
 | `child_name` | 同 | 新設 | `(sprint: str, work: str) -> str` | `<スプリント>/<作業>`。ID は `model.machine_id("sprint", repo, 名前)` |
 | `claim_start` | 同 | 新設 | `(conn, parent_id, work, plan_seq, upstreams) -> bool` | 最後の `plan_set` が同じで未開始のときだけ `work_started` を書く |
-| `claim_resume` | 同 | 新設 | `(conn, parent_id, work, plan_seq) -> bool` | 枠を取り直して `work_resumed` を書く |
+| `claim_resume` | 同 | 新設 | `(conn, parent_id, work, plan_seq) -> bool` | スロットを取り直して `work_resumed` を書く |
 | `child_definition` | 同 | 新設 | `(parent: View, work: Mapping) -> tuple[Snapshot, dict]` | 子の工程の並びと文脈を作る |
 | `create_child` | 同 | 新設 | `(conn, parent_id, work, snapshot, context) -> str` | 子が無ければ作る（`store.create_machine` の親に親の ID） |
 | `parent_of` | 同 | 新設 | `(conn, machine_id) -> Optional[str]` | 作業の子なら親のスプリントの ID |
@@ -354,7 +361,7 @@ plugins/ndf/
   - 事後条件: 親の保存した定義と有効・無効の結果から、作業の種類の工程を取り、無効な工程と親が終えた工程を除く。工程「実装」の `gathered` のステップと、その出力のキーも除く。単位の PR がほかの子で開いている間は `ndf progress gathered` が止まり、`gathered` は親が決めるためである
   - 事後条件: 文脈は親の工程の出力と作業の課題。設計の子は `worktree`・`branch` に設計の作業場所とブランチ、`sprint_worktree`・`sprint_branch` に親の値を持つ
 - `wait_works`
-  - 事後条件: `timeout` が 0 のときは待たず、`--after` を見ずに、上から先に当たったものを返す。回答の無い承認待ちの知らせがあれば `gate`、`ndf progress works` が動いているか流れている子（取り込み待ちを含む）があれば `stopped`（`wait_timeout`）、どちらでもなければ今の 1 手。レーンの生死の判定がこの 3 区分を読む
+  - 事後条件: `timeout` が 0 のときは待たず、`--after` を見ずに、上から先に当たったものを返す。回答の無い承認待ちの知らせがあれば `gate`。`ndf progress works` が動いているか流れている子（取り込み待ちを含む）があれば `stopped`（`wait_timeout`）。どちらでもなければ今の 1 手。レーンの生死の判定がこの 3 区分を読む
 - `advance`
   - 事前条件: `parent_id` が `sprint_plan_rule` を持つスプリント
   - 副作用: 排他 2 つ、耐久の記録、子の `next`（`run.drive_child`）
@@ -367,7 +374,7 @@ plugins/ndf/
 | `plan set` と作業の開始 | 計画 | `claim_start` と `set_plan` が同じトランザクションで番号を確かめる | 古い内容では始めない |
 | 抜ける直前の回答 | 事象 | `works_idle` を、親と各子の「読んだ番号より後が無い」ことを確かめて同じトランザクションで書く | 書けなければ読み直す |
 | 複数の子が同じ作業場所の git を触る | スプリントの作業場所 | スプリントの排他（親の作業の保存先のファイルロック。`slot_pool.lock`） | push はコミットの SHA を送る |
-| 単位の実装のプラン | 同時実行の本数 | 親の作業の保存先に置く `slot_pool` の枠。本数は #3702 の `named_cap.read` の値。`units_invoke._start_unit` が返す `call` の中で 1 本予約し、終わるかプロセスが消えたら解放 | 落ちた子の予約はオーナーの消滅で解ける |
+| 単位の実装のプラン | 同時実行の本数 | 親の作業の保存先に置く `slot_pool` のスロット。本数は #3702 の `named_cap.read` の値。`units_invoke._start_unit` が返す `call` の中で 1 本予約し、終わるかプロセスが消えたら解放 | 落ちた子の予約はオーナーの消滅で解ける |
 
 読み直しの待ちは耐久ステップ 1 つで、合図のファイルの更新時刻が変わるか間隔が過ぎるまで 1 秒ごとに `stat` する。DB を読まない。
 
@@ -424,7 +431,13 @@ plugins/ndf/
 | `design` | `document-sources`・`design`・`design-detail`・`document-rebuild`・`document-review`・`plan-design`（#3702 が足す） |
 | `impl` | `plan`・`implement` |
 
-出力のキーは、`implement` に `units_landed`（単位ごとの名前・PR の番号・マージコミット・レビューした HEAD）、`design`・`document-review` に `merge_commits`、`plan-to-spec`・`deploy` に `merged_pr` を足し、`context.schema.json` に型を足す。
+出力のキーを次のように足し、`context.schema.json` に型を足す。
+
+| 工程 | 足すキー |
+| --- | --- |
+| `implement` | `units_landed`（単位ごとの名前・PR の番号・マージコミット・レビューした HEAD） |
+| `design`・`document-review` | `merge_commits` |
+| `plan-to-spec`・`deploy` | `merged_pr` |
 
 ### 異常系の処理
 
@@ -576,7 +589,7 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `aggregate`・`gathered_floor` | `units_invoke.sprint_pr`・`advance`・`_fetch_sprint`、`command.gathered_commit`・`range_diff_kinds` | #3702 の枝を読んだ | 先端の確かめと PR は `sprint_pr`、差分の分類は `range_diff_kinds`。`gathered_commit` は開いた単位の PR を断るので使わない |
+| `aggregate`・`gathered_floor` | `units_invoke.sprint_pr`・`advance`・`_fetch_sprint`、`command.gathered_commit`・`range_diff_kinds` | #3702 のブランチを読んだ | 先端の確かめと PR は `sprint_pr`、差分の分類は `range_diff_kinds`。`gathered_commit` は開いた単位の PR を断るので使わない |
 
 ### 単体テストの観点
 
@@ -620,13 +633,13 @@ plugins/ndf/
 | `_parent_drops` | 理由が空・親の課題が無くなる | 操作の誤り | 回答のトランザクション | 呼び出し元へ返す | `Refused` | 何も書かない |
 | `release_request_of` | 親がレーンでない | 計画の外 | `lane.sprint_row` | 既定値で続ける（None） | — | — |
 
-`design_question` の質問は、耐久ワークフローが承認待ちの `work_notice` と同じトランザクションで `plan.open_request`（種類 `work_gate`、書き込み元 `workflow`）に開く。読み直しのたびに、今の提示がどの開いた質問にも無い子があれば、その分を開き、回答の無い子が中止・やり直しになるか提示の識別子が変われば閉じる。
+`design_question` の質問は、耐久ワークフローが `plan.open_request`（種類 `work_gate`、書き込み元 `workflow`）で開く。開くのは、承認待ちの `work_notice` と同じトランザクションである。読み直しのたびに、今の提示がどの開いた質問にも無い子があれば、その分を開き、回答の無い子が中止・やり直しになるか提示の識別子が変われば閉じる。
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `approvals_for`・`check_work_start` | `design_record.approved_of`・`mismatches`、`units_invoke._check_delivered` | #3702 の枝を読んだ | 使う |
+| `approvals_for`・`check_work_start` | `design_record.approved_of`・`mismatches`、`units_invoke._check_delivered` | #3702 のブランチを読んだ | 使う |
 | `_guard_by_parent`・`reapproval_target` | `units_guard.guard`・`_sprints`、`design_record` | 同上 | 手順 1 は `_sprints` を使い、子を親へ置き換える |
 | `design_question`・`_parent_drops` | `plan.open_request`・`ask_request`、`_dropped`・`_carry` | `plan/__init__.py`・`answering.py` を読んだ | `open_request` と `_carry` を使う。`ask_request` はラッパーの名前を要るので使わない |
 
@@ -669,7 +682,7 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `upstream_designs`・`rereview`・`merged_into_sprint` | `units_sync._DOCUMENT`・`design_record._fetched`・`reset_drafts`、`units_invoke.include_sprint` | #3702 の枝を読んだ | パスの規則と戻す事象は使う。`include_sprint` は単位の作業場所向けなので使わない |
+| `upstream_designs`・`rereview`・`merged_into_sprint` | `units_sync._DOCUMENT`・`design_record._fetched`・`reset_drafts`、`units_invoke.include_sprint` | #3702 のブランチを読んだ | パスの規則と戻す事象は使う。`include_sprint` は単位の作業場所向けなので使わない |
 
 ### 単体テストの観点
 
@@ -737,7 +750,7 @@ plugins/ndf/
 
 満たす決定: 決定 1・2・11、受け入れ条件 1・2・5
 
-コードの関数は持たない。`execution-plan.md` を `sprint-plan.md` に改名し、表を手で書いて起動する手順を消す。触る手順書と用語集は設計書の「設計の結果」の一覧のとおりで、確かめは受け入れ条件 1 の `git grep` と `ndf check`、`ndf records glossary render --check`・`meanings` である。
+コードの関数は持たない。`execution-plan.md` を `sprint-plan.md` に改名し、表を手で書いて起動する手順を消す。触る手順書と用語集は、設計書の「設計の結果」の一覧のとおりである。確かめは、受け入れ条件 1 の `git grep` と、`ndf check`・`ndf records glossary render --check`・`meanings` である。
 
 ## 設計書との食い違い（直していない）
 
@@ -747,7 +760,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | 1 | 触るファイルの一覧 | `units_cli.py`（`units run` の本体）、`gate/entry.py`（`ndf progress` のエントリポイントと `Env`）、`plan_runs.py`（`SprintPlan`）、`contracts/templates/parts/steps.json`（push と PR のステップ）が要る。集約の関数を置く `units_gather.py` と、プレリファクタリングで分ける `units_prepare.py`・`diffs.py`・`run_step.py` も一覧に無い | 地図に「一覧に無い」を付けて載せた |
 | 2 | `works/decide.py`（新設） | 判断のモジュールの純粋さの検査は、名前が `_decide` で終わるモジュールだけに当たる | 一覧の名前のまま。`works/next_decide.py` にすれば検査が当たる |
-| 3 | 作業の保存先は `src/ndf/progress/run.py` の `work_root` | #3702 の枝では `run_view.py` の `work_root` に移っている | `run_view.work_root` を使う |
+| 3 | 作業の保存先は `src/ndf/progress/run.py` の `work_root` | #3702 のブランチでは `run_view.py` の `work_root` に移っている | `run_view.work_root` を使う |
 | 4 | 子の工程「実装」は親の定義の工程を持つ | `implement` の `gathered` のステップは、開いた単位の PR があると止まる | 子の定義からこのステップを除く |
 | 5 | 外部への操作を送信の排他で包む | push と PR の作成はテンプレートの `git push`・`gh pr create` で、`core` のプランが別のプロセスで打つ | `ndf progress send` で包む |
 | 6 | 子を流すのは `next` と同じ処理（`run.Drive`） | 公開の `next` は `gate/entry.py` の `_progress` で、`Drive` の前に `take_reply` と `recheck`（回答の後に変わった対象の照合）を行う。`Drive` だけを呼ぶとこの照合を通らない | 利用者の判断が残る（下の表の 4） |
@@ -771,6 +784,6 @@ cross-review が「人の承認を待つ」として残した指摘で、利用�
 | 項目 | 内容 |
 | --- | --- |
 | 同じホストでない保存先 | 送信の排他と合図は手元のファイルである。PostgreSQL の保存先を複数のホストで共有する構成は確かめていない |
-| #4050・#3702 の実装の形 | 2026-11-28 の時点で main に無い。#3702 は課題が閉じているが、実装は枝にあり、残りの単位の PR が開いている |
+| #4050・#3702 の実装の形 | 2026-11-28 の時点で main に無い。#3702 は課題が閉じているが、実装はブランチにあり、残りの単位の PR が開いている |
 | 古い NDF が新しい事象を読む | バージョンを戻したときに、足した事象の種類を古い NDF がどう扱うかは確かめていない |
 | 上限の仮の値 | `start_attempts`・`base_checks`・`crash_attempts` は運用で直す |
