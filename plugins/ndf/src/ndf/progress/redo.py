@@ -13,16 +13,19 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
-from ndf.adapters.git import Git, GitError, mask_urls
+from ndf.adapters.git import Git, GitError, mask_urls, picked_marker, untracked_in_the_way
 from ndf.adapters.github import GitHubError, Pull
 from ndf.contracts import facts, result
-from ndf.core.plan.records import recorded_prs
 from ndf.progress import command, invoke, model, redo_decide, stages, store
 
 TOOL = __package__.rpartition(".")[2]
 Record = dict[str, Any]
+# 上書きになるファイルのうち、理由に並べる数の上限
+OVERWRITTEN_SHOWN = 10
 # 開き直しの時点の設計 PR を読む口。無ければ None
 PullOf = Callable[[int], Optional[Pull]]
+# head のブランチの PR を読む口（作り直し用のブランチからマージした PR と、その HEAD を確かめる）
+PullsOfHead = Callable[[str], list[Pull]]
 
 
 class Stop(Exception):
@@ -107,7 +110,8 @@ def redirect_inputs(rec: Optional[Mapping[str, Any]], inputs: Mapping[str, Any])
 def redo_record(st: store.Store, v: Machine, cwd: Path, pull_of: Optional[PullOf]) -> Optional[Record]:
     """直近の開き直しの記録を返す。無ければ開き直しの時点の `design_pr` を 1 回読み、要否を決めて記録する（不要も記録する）。
 
-    開き直していない（か、PR を読む口が無い）なら None。前の開き直しの作業場所が残っていれば、先に片付ける。"""
+    開き直していない（か、PR を読む口が無い）なら None。直前の作り直しの作業場所が、今の作業場所へまだマージしていないまま
+    残っていれば、PR を読まずにその作業場所を引き継ぐ（そこで出した設計 PR も続けて使う）。ほかの前の作業場所は先に片付ける。"""
     names = redo_decide.design_names(v.snap)
     number = redo_decide.reopen_number(v.events, names, v.rev)
     if number is None:
@@ -115,6 +119,13 @@ def redo_record(st: store.Store, v: Machine, cwd: Path, pull_of: Optional[PullOf
     held = redo_decide.redo_records(v.events, v.rev)
     if number in held or pull_of is None:
         return held.get(number)
+    unfinished = _unfinished(held)
+    if unfinished is not None:
+        # 前の作り直しが今の作業場所へマージする前に開き直された。その作業場所と、そこで出した PR を引き継ぐ
+        # 今の作業場所へマージする予定は、引き継いだ作業場所で続ける設計の工程の後に作り直す。途中まで移していれば、その開始点は残す
+        plan = unfinished["take_in"]
+        since = {} if plan is None else {"picked_from": plan["start_head"]}
+        return _save_redo(st, v.machine_id, v.rev, {**unfinished, **since, "redo": number, "take_in": None})
     pr = redo_decide.pr_at_reopen(v.events, v.rev, number, v.doc["context"])
     try:
         pull = pull_of(pr) if pr is not None else None
@@ -144,6 +155,13 @@ def redo_record(st: store.Store, v: Machine, cwd: Path, pull_of: Optional[PullOf
     for old in held.values():
         discard_workspace(st, v, cwd, old)
     return _save_redo(st, v.machine_id, v.rev, rec)
+
+
+def _unfinished(held: Mapping[int, Record]) -> Optional[Record]:
+    """直近の作り直しが作業場所を作り、まだ今の作業場所へマージしていなければ、その記録。"""
+    last = list(held.values())[-1] if held else None
+    keep = last is not None and last["needed"] and last["created"] and not last["done"] and "left" not in last
+    return last if keep else None
 
 
 # --- 作業場所 --------------------------------------------------------------------------------
@@ -189,7 +207,8 @@ def ensure_workspace(st: store.Store, v: Machine, cwd: Path, rec: Record) -> Rec
         return rec
     rec = _plan_workspace(st, v, main, rec)
     branch = rec["workspace"]["branch"]
-    got = run_ndf(_worktree_words(main, "create", branch, "--from", rec["base"]), main)
+    # 取得に失敗したら作らずに止める（取得済みの古い参照から切ると、マージしたばかりの設計が入らない）
+    got = run_ndf(_worktree_words(main, "create", branch, "--from", rec["base"], "--require-fetch"), main)
     if got is None or got["status"] != result.OK:
         cause = got["cause"] if got is not None and "cause" in got else None
         kind = cause["kind"] if cause else "unknown"
@@ -202,27 +221,39 @@ def ensure_workspace(st: store.Store, v: Machine, cwd: Path, rec: Record) -> Rec
     return _save_redo(st, v.machine_id, v.rev, {**rec, "created": True, "start": start})
 
 
-def note_merged(st: store.Store, v: Machine, rec: Optional[Record], step_dir: Path) -> None:
-    """作り直し用の作業場所でマージのステップが終わったら、PR の番号（`prs.json`）と作業場所の HEAD を記録に足す。"""
-    if rec is None or not rec["needed"] or not rec["created"]:
-        return
-    head = Git(Path(rec["workspace"]["path"])).rev_parse("HEAD")
-    new = [{"pr": n, "head": head} for n in recorded_prs(step_dir)]
+def note_merged(st: store.Store, v: Machine, rec: Optional[Record], heads_of: Optional[PullsOfHead]) -> list[str]:
+    """作り直し用の作業場所でマージのステップが終わったら、そのブランチからベースへマージ済みと GitHub で確かめた PR の番号と、
+    GitHub の head の SHA を記録に足す。ステップの載せた PR の番号（`prs.json`）は使わない（承認待ちや停止の番号も残り、
+    マージを probe で確かめた経路では載らない）。読めなければ記録せず、警告を返す（移すコミットが増えるだけで、失うものは無い）。"""
+    if rec is None or not rec["needed"] or not rec["created"] or heads_of is None:
+        return []
+    branch = rec["workspace"]["branch"]
+    try:
+        pulls = heads_of(branch)
+    except GitHubError as exc:
+        return [f"作り直し用のブランチ {branch} からマージした PR を読めない（マージ済みの記録を足さない）: {exc}"]
+    ours = [p for p in pulls if p.merged and not p.cross_repository and (p.head_ref, p.base_ref) == (branch, rec["base"])]
+    new = [{"pr": p.number, "head": p.head_sha} for p in ours]
     new = [m for m in new if m not in rec["merged"]]
     if new:
         _save_redo(st, v.machine_id, v.rev, {**rec, "merged": [*rec["merged"], *new]})
+    return []
 
 
 # --- 今の作業場所へのマージ --------------------------------------------------------------------------------
 
 
-def _movable(g: Git, rec: Record, base_commit: str) -> list[str]:
-    """作業場所のブランチのコミットのうち、今の作業場所へ移すもの（古い順）。作業場所を作っていなければ無し。"""
+def _movable(g: Git, rec: Record, base_commit: str) -> tuple[list[str], list[str]]:
+    """作業場所のブランチのコミットのうち、今の作業場所へ移すもの（古い順）と、そのうちのマージコミット。作業場所を作って
+    いなければ無し。ブランチの第 1 親をたどるので、マージコミット（作業中にベースをマージして衝突を解いたものなど）も移す。"""
     if not rec["created"]:
-        return []
+        return [], []
     ref = f"refs/heads/{rec['workspace']['branch']}"
-    own = g.run("rev-list", "--reverse", "--topo-order", "--no-merges", ref, f"^{rec['start']}", f"^{base_commit}", "^HEAD").split()
-    return redo_decide.commits_to_move(own, [m["head"] for m in rec["merged"]], [])
+    listed = g.run("rev-list", "--reverse", "--first-parent", "--parents", ref, f"^{rec['start']}", f"^{base_commit}", "^HEAD")
+    rows = [line.split() for line in listed.splitlines()]
+    commits = redo_decide.commits_to_move([r[0] for r in rows], [m["head"] for m in rec["merged"]], [])
+    merges = {r[0] for r in rows if len(r) > 2}
+    return commits, [c for c in commits if c in merges]
 
 
 def _in_progress(g: Git) -> bool:
@@ -233,32 +264,71 @@ def _unmerged(g: Git) -> list[str]:
     return [p for p in g.run("diff", "--name-only", "-z", "--diff-filter=U").split("\0") if p]
 
 
-def _conflict(g: Git, files: Sequence[str], plan: Mapping[str, Any]) -> Stop:
-    steps = [f"git merge {plan['base_commit']}", *(f"git cherry-pick -x {c}" for c in plan["commits"])]
+def _pick_words(commit: str, plan: Mapping[str, Any]) -> list[str]:
+    """コミットを移す `git cherry-pick` の引数。マージコミットは第 1 親との差分を移す（`-m 1`）。"""
+    return ["cherry-pick", "-x", *(["-m", "1"] if commit in plan["merges"] else []), commit]
+
+
+def _merge_conflict(g: Git, files: Sequence[str], plan: Mapping[str, Any]) -> Stop:
     return Stop(
         "precondition",
-        f"今の作業場所へのマージが衝突した（{', '.join(files)}）ので取りやめた。{g.cwd} で {' → '.join(steps)} を打って解消し、"
-        "ndf progress next を打つ（適用済みは飛ばす）",
+        f"今の作業場所へベースのコミット {plan['base_commit']} をマージすると衝突した（{', '.join(files)}）ので、マージを取りやめた。"
+        f"{g.cwd} で git merge {plan['base_commit']} を打ち、衝突を解いてコミットしてから ndf progress next を打つ"
+        "（作り直し用のブランチのコミットの移しは next が続ける）",
     )
 
 
+def _pick_conflict(g: Git, files: Sequence[str], commit: str, plan: Mapping[str, Any]) -> Stop:
+    return Stop(
+        "precondition",
+        f"コミット {commit} の cherry-pick が衝突した（{', '.join(files)}）ので、その cherry-pick を取りやめた。それより前のコミットは移し済み。"
+        f"{g.cwd} で git {' '.join(_pick_words(commit, plan))} を打ち、衝突を解いて git cherry-pick --continue で終えてから"
+        " ndf progress next を打つ（残りのコミットは next が移す）",
+    )
+
+
+def _tree_entries(g: Git, commit: str, paths: Sequence[str]) -> dict[str, str]:
+    """`commit` の `paths` の項目（モード・種類・オブジェクト）。無いパスは載らない。"""
+    found: dict[str, str] = {}
+    for line in g.run("ls-tree", "-z", commit, "--", *paths).split("\0"):
+        meta, _, name = line.partition("\t")
+        if name:
+            found[name] = meta
+    return found
+
+
 def _take_base_side(g: Git, files: Sequence[str], design_head: str) -> list[str]:
-    """マージの衝突のうち、ブランチ側の中身が開き直しの時点の設計 PR の HEAD と同じファイルはベース側を採る。残りを返す。"""
+    """マージの衝突のうち、ブランチ側が開き直しの時点の設計 PR の HEAD と同じファイル（中身・種類・実行権限のモードまで）は
+    ベース側を採る。残りを返す。"""
     if g.commit_or_none(design_head) is None:
         return list(files)
+    ours, designed, theirs = (_tree_entries(g, c, files) for c in ("HEAD", design_head, "MERGE_HEAD"))
     left = []
     for path in files:
-        ours, designed, theirs = g.blobs(f"HEAD:{path}", f"{design_head}:{path}", f"MERGE_HEAD:{path}")
-        if ours != designed:
+        if ours.get(path) != designed.get(path):
             left.append(path)
-        elif theirs is None:
+        elif path not in theirs:
             g.run("rm", "-q", "-f", "--", path)
         else:
             g.run("restore", "--source=MERGE_HEAD", "--staged", "--worktree", "--", path)
     return left
 
 
+def _refuse_overwrite(g: Git, commit: str) -> None:
+    """`commit` が追跡するパスに追跡していないファイル（無視するものを含む）があれば、`commit` のマージも cherry-pick もせずに
+    `Stop`。git が守るのは無視しないものだけで、無視するファイルは黙って上書きする（`--no-overwrite-ignore` が効くのは
+    fast-forward だけ）。"""
+    found = untracked_in_the_way(g, commit)
+    if found:
+        raise Stop(
+            "precondition",
+            f"{g.cwd} の追跡していないファイル（{', '.join(found[:OVERWRITTEN_SHOWN])}）が {commit} のパスと重なり上書きになるので、"
+            "マージも cherry-pick もしない。中身を確かめて移すか消してから ndf progress next を打つ",
+        )
+
+
 def _merge_the_base(g: Git, rec: Record, plan: Mapping[str, Any]) -> None:
+    _refuse_overwrite(g, plan["base_commit"])
     done = g.attempt("merge", "--no-edit", "-q", plan["base_commit"])
     if done.returncode == 0:
         return
@@ -268,28 +338,34 @@ def _merge_the_base(g: Git, rec: Record, plan: Mapping[str, Any]) -> None:
     left = _take_base_side(g, files, rec["design_head"])
     if left:
         g.run("merge", "--abort")
-        raise _conflict(g, left, plan)
+        raise _merge_conflict(g, left, plan)
     g.run("commit", "--no-edit", "-q")
 
 
-def _pick_commits(g: Git, plan: Mapping[str, Any]) -> None:
-    """記録したコミットを順に `cherry-pick -x` する。適用済みと、結果が空になるものは飛ばす。"""
+def _pick_commits(g: Git, plan: Mapping[str, Any]) -> list[str]:
+    """記録したコミットを順に `cherry-pick -x` し、結果が空になって飛ばしたもの（内容がベースのマージで入っていた）を返す。
+    `cherry-pick -x` が残す元のコミットの行は始める前に 1 回だけ読み、その行があるコミット（移し済み）は飛ばす。"""
+    applied = g.log_of(f"{plan['start_head']}..HEAD", "--format=%B")
+    empty: list[str] = []
     for commit in plan["commits"]:
-        if redo_decide.moved_marker(commit) in g.log_of(f"{plan['start_head']}..HEAD", "--format=%B"):
+        if picked_marker(commit) in applied:
             continue
-        done = g.attempt("cherry-pick", "-x", commit)
+        _refuse_overwrite(g, commit)
+        done = g.attempt(*_pick_words(commit, plan))
         if done.returncode == 0:
             continue
         files = _unmerged(g)
         picking = g.commit_or_none("CHERRY_PICK_HEAD") is not None
         if not files and picking and g.attempt("diff", "--cached", "--quiet").returncode == 0:
             g.run("cherry-pick", "--skip")
+            empty.append(commit)
             continue
         if picking:
             g.run("cherry-pick", "--abort")
         if not files:
             raise Stop("precondition", f"{g.cwd} で {commit} を cherry-pick できない: {done.stderr.strip()}")
-        raise _conflict(g, files, plan)
+        raise _pick_conflict(g, files, commit, plan)
+    return empty
 
 
 def take_in(st: store.Store, v: Machine, rec: Record) -> Record:
@@ -311,13 +387,15 @@ def take_in(st: store.Store, v: Machine, rec: Record) -> Record:
             if fetched.returncode != 0:
                 raise Stop("transient", f"{rec['remote']} の {rec['base']} の fetch に失敗した: {mask_urls(fetched.stderr.strip())}")
             base_commit = g.rev_parse(f"refs/remotes/{rec['remote']}/{rec['base']}")
-            plan = {"base_commit": base_commit, "commits": _movable(g, rec, base_commit), "start_head": g.rev_parse("HEAD")}
+            commits, merges = _movable(g, rec, base_commit)
+            start_head = rec["picked_from"] if "picked_from" in rec else g.rev_parse("HEAD")
+            plan = {"base_commit": base_commit, "commits": commits, "merges": merges, "start_head": start_head}
             rec = _save_redo(st, v.machine_id, v.rev, {**rec, "take_in": plan})
         _merge_the_base(g, rec, plan)
-        _pick_commits(g, plan)
+        empty = _pick_commits(g, plan)
     except GitError as exc:
         raise Stop("precondition", f"{rec['worktree']} へマージできない: {exc}") from None
-    return _save_redo(st, v.machine_id, v.rev, {**rec, "done": True})
+    return _save_redo(st, v.machine_id, v.rev, {**rec, "take_in": {**plan, "empty": empty}, "done": True})
 
 
 def discard_workspace(st: store.Store, v: Machine, cwd: Path, rec: Record) -> list[str]:

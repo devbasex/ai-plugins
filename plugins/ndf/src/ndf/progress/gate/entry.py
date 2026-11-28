@@ -613,7 +613,7 @@ def _drive_env(st: store.Store, cwd: Path, reader: TargetReader, revoke: reopeni
     trail = partial(mvv_trail.ensure, hub)
     confirm = delivery_check.held_check(hub, cwd, reader)
     env = replace(env, standing=standing(reader, st.root), confirm=confirm, forget=reader.forget, revoke=revoke, mvv_trail=trail)
-    return replace(env, pull_of=finishing.pull_reader(hub))
+    return replace(env, pull_of=finishing.pull_reader(hub), pulls_of_head=finishing.head_pulls_reader(hub))
 
 
 def _progress(a: argparse.Namespace, cwd: Path, st: store.Store, observe: Optional[Observe] = None) -> dict[str, Any]:

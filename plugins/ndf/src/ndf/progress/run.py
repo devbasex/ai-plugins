@@ -340,6 +340,8 @@ class Env:
     verify: Callable[[View, Optional[int]], Optional[str]] = lambda _view, _seq: None
     # マージ済みの設計を開き直したかを見るために PR を読む口。無ければ作り直しを決めない
     pull_of: Optional[redo.PullOf] = None
+    # 作り直し用のブランチからマージした PR を読む口。無ければマージ済みを記録しない
+    pulls_of_head: Optional[redo.PullsOfHead] = None
 
 
 def resync(st: store.Store, machine_id: str, cwd: Path, env: Env) -> dict[str, Any]:
@@ -508,7 +510,8 @@ def _complete(d: Drive, v: View) -> dict[str, Any]:
     stopped = redo.return_to_sprint(d, v)
     if stopped is not None:
         return stopped
-    d.warnings.extend(w for w in redo.left_workspaces(read(d.st, d.machine_id)) if w not in d.warnings)
+    # この手の片付けで残ったものは `return_to_sprint` が警告に足した。それより前に残ったものは読んだ記録から引く
+    d.warnings.extend(w for w in redo.left_workspaces(v) if w not in d.warnings)
     done = model.EventDraft("completed", ACTOR, None, rev=v.rev)
     append(d.st, d.machine_id, lambda _v: [done], after=lambda conn: d.env.ended(conn, d.machine_id))
     d.synced()
@@ -857,7 +860,7 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
     res = _retrying(lambda again: d.env.invoker(replace(run, again=again), d.cwd, work_dir, ans), d.env.sleep)
     d.env.forget()  # 流したステップは PR へ push しうるので、次は対象を読み直してから比べる
     if step.kind == "merge" and res.status == result.OK:
-        redo.note_merged(d.st, v, rec, work_dir)
+        d.warnings.extend(redo.note_merged(d.st, v, rec, d.env.pulls_of_head))
     return _step_draft(v, s, step, prog, res)
 
 

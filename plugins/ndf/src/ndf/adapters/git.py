@@ -129,6 +129,11 @@ def run_git(args: list[str], cwd: Optional[Path], env: Optional[Mapping[str, str
     return Completed(proc.returncode, proc.stdout, proc.stderr)
 
 
+def picked_marker(commit: str) -> str:
+    """`git cherry-pick -x` がコミットメッセージに残す、移した元のコミットの行（衝突を解いて `--continue` しても残る）。"""
+    return f"(cherry picked from commit {commit})"
+
+
 def mask_urls(text: str) -> str:
     """git の誤りの文から、URL の認証情報とクエリを伏せる（結果 JSON・ログに出すため）。"""
     return _URL_QUERY.sub(r"\1***", _URL_USERINFO.sub("***@", text))
@@ -482,3 +487,34 @@ class Git:
         done = self.fetch_branch(remote, name)
         if done.returncode != 0:
             raise GitError(f"{remote} の {name} をマージできない: {mask_urls(done.stderr.strip())}")
+
+
+def tracked_files(g: "Git", commit: str) -> list[str]:
+    """コミットのツリーの追跡ファイル。"""
+    return [p for p in g.run("ls-tree", "-r", "--name-only", "-z", commit).split("\0") if p]
+
+
+def untracked_in_the_way(g: "Git", commit: str) -> list[str]:
+    """未追跡のファイル（ignored を含む）のうち、`commit` が追跡するパスと重なる（`commit` へ reset すると上書き・削除される）もの。
+
+    親子のパスも重なりとして数える（追跡されるファイルの親のディレクトリにある未追跡のファイル、未追跡のファイルの下に追跡されるパス）。
+    マージと cherry-pick は無視するファイルを黙って上書きするので、収束ループの同期とロールバック（#4566）、開き直した設計の
+    作り直し（#4520）が前に確かめる。
+    """
+    untracked = [p for p in g.run("ls-files", "--others", "-z").split("\0") if p]
+    if not untracked:
+        return []
+    files = set(tracked_files(g, commit))
+    dirs = {d for f in files for d in _parents(f)}
+    return [p for p in untracked if _clashes(p, files, dirs)]
+
+
+def _parents(path: str) -> list[str]:
+    """`path` の親のディレクトリ（根に近い順。`a/b/c` なら `a` と `a/b`）。"""
+    parts = path.split("/")
+    return ["/".join(parts[:i]) for i in range(1, len(parts))]
+
+
+def _clashes(path: str, files: set[str], dirs: set[str]) -> bool:
+    """`path` が追跡されるファイルかディレクトリと同じか、追跡されるファイルを親に持つか。"""
+    return path in files or path in dirs or any(p in files for p in _parents(path))

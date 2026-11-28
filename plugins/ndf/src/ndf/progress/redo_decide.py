@@ -15,7 +15,7 @@ from ndf.progress import model, rebuild_values, stages
 # 作り直し用の作業場所で流す工程（定義の id）。設計・詳細設計・ドキュメント再構成・ドキュメントレビュー
 DESIGN_STAGE_IDS = (*rebuild_values.KINDS, "design-detail", "document-review")
 # 作り直しの記録の事象の種類
-REDO_EVENT = "redo_recorded"
+REDO_EVENT = stages.REDO_EVENT
 
 
 def design_names(snap: stages.Snapshot) -> list[str]:
@@ -82,8 +82,3 @@ def commits_to_move(branch_commits: Sequence[str], merged_heads: Sequence[str], 
         if head in branch_commits:
             after = max(after, list(branch_commits).index(head) + 1)
     return [c for c in branch_commits[after:] if c not in applied]
-
-
-def moved_marker(commit: str) -> str:
-    """`git cherry-pick -x` がコミットメッセージに残す、移した元のコミットの行。"""
-    return f"(cherry picked from commit {commit})"

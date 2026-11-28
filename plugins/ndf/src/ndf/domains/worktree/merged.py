@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Protocol
 
 from ndf import identity
-from ndf.adapters.git import Git
+from ndf.adapters.git import Git, picked_marker
 from ndf.adapters.github import Pull
 from ndf.contracts import facts
 from ndf.core.branch_strategy import Strategy
@@ -138,25 +138,47 @@ def _clean_branch(main: Git, main_dir: Path, branch: str, rec: Record, merge: st
 
 
 def remove_one(main: Git, branch: str, path: Path, rec: Record, delete_from: Git) -> None:
-    """worktree `path` を外し（未コミットは残す・追跡外は退避・`--force` なし）、`delete_from` の HEAD を基準に
-    `git branch -d` でブランチを消す。"""
-    item = next(i for i in main.worktrees() if os.path.realpath(i.path) == os.path.realpath(path))
-    if _remove_worktree(main, item, rec):
+    """ブランチ `branch` の worktree `path` を外し（未コミットは残す・追跡外は退避・`--force` なし）、`delete_from` の HEAD を
+    基準に `git branch -d` でブランチを消す。worktree が既に無ければ（前の片付けが途中で止まった）、ブランチだけを消す。"""
+    real = os.path.realpath(path)
+    item = next((i for i in main.worktrees() if os.path.realpath(i.path) == real and i.branch == branch), None)
+    if item is None or _remove_worktree(main, item, rec):
         _delete_branch(delete_from, branch, rec)
 
 
+def _moved_in(main: Git, redo: Mapping[str, Any]) -> set[str]:
+    """今の作業場所のブランチへ移したと確かめられるコミット。`cherry-pick -x` が残す元のコミットの行が、移す先のブランチの
+    開始時の HEAD より後のコミットにあるものと、移すと空になった（内容が入っていた）と記録したもの。移し終えていなければ空。"""
+    plan = redo["take_in"]
+    if not redo["done"] or plan is None:
+        return set()
+    text = main.log_of(f"{plan['start_head']}..refs/heads/{redo['branch']}", "--format=%B")
+    return {c for c in plan["commits"] if picked_marker(c) in text} | set(plan["empty"])
+
+
 def _redo_refusal(main: Git, redo: Mapping[str, Any]) -> Optional[str]:
-    """作り直し用の作業場所を消さない理由（消してよければ None）。"""
+    """作り直し用の作業場所を消さない理由（消してよければ None）。`mainlock` の中で、外す直前に呼ぶ。
+
+    記録のパスがあれば、記録のブランチの worktree であること。パスが無ければ（前の片付けが worktree を外した後に止まった）、
+    ブランチだけを確かめる。移す先（元の作業場所）の worktree が今も記録のブランチを checkout していて、ブランチの独自の
+    コミットがすべて、記録のマージ済みの PR の HEAD までか、移す先のブランチに入っていること。"""
     if not redo.get("needed") or not redo.get("created"):
         return "NDF が作った記録が無い"
     path, branch = os.path.realpath(redo["workspace"]["path"]), redo["workspace"]["branch"]
-    if not any(os.path.realpath(i.path) == path and i.branch == branch for i in main.worktrees()):
+    trees = main.worktrees()
+    item = next((i for i in trees if os.path.realpath(i.path) == path), None)
+    if (item is None and os.path.lexists(path)) or (item is not None and item.branch != branch):
         return f"記録のパス {path} がブランチ {branch} の worktree でない"
+    if not main.has_ref(f"refs/heads/{branch}"):
+        return None if item is None else f"ブランチ {branch} が無いのに worktree {path} がある"
+    target, into = os.path.realpath(redo["worktree"]), redo["branch"]
+    if not any(os.path.realpath(i.path) == target and i.branch == into for i in trees):
+        return f"マージする先の作業場所 {target} がブランチ {into} を checkout していない。戻してから打ち直す"
     kept = [m["head"] for m in redo["merged"]]
     outside = [f"^{sha}" for sha in (redo["start"], *kept) if main.commit_or_none(sha) is not None]
-    taken = redo["take_in"]["commits"] if redo["done"] else []
-    own = main.run("rev-list", f"refs/heads/{branch}", *outside, f"^{Git(Path(redo['worktree'])).rev_parse('HEAD')}").split()
-    left = [c for c in own if c not in taken]
+    own = main.run("rev-list", "--first-parent", f"refs/heads/{branch}", *outside, f"^refs/heads/{into}").split()
+    moved = _moved_in(main, redo)
+    left = [c for c in own if c not in moved]
     if left:
         return f"ブランチ {branch} に、マージも cherry-pick もしていないコミットがある（{', '.join(c[:12] for c in left[:LISTED])}）"
     return None
@@ -164,11 +186,12 @@ def _redo_refusal(main: Git, redo: Mapping[str, Any]) -> Optional[str]:
 
 def remove_redo(main: Git, redo: Mapping[str, Any]) -> Record:
     """作り直しの記録 `redo` の作業場所とブランチを外す。NDF が作り、全コミットがマージ済みの PR か今の作業場所に入っている
-    ときだけ消す。満たさなければ何も消さず、`stopped` に理由を書く。"""
+    ときだけ消す。条件は `mainlock` の中で確かめ、そのまま外す（待つ間に作り直された worktree を対象にしない）。
+    満たさなければ何も消さず、`stopped` に理由を書く。"""
     rec = Record()
-    rec.stopped = _redo_refusal(main, redo)
-    if rec.stopped is None:
-        with mainlock.held(main):
+    with mainlock.held(main):
+        rec.stopped = _redo_refusal(main, redo)
+        if rec.stopped is None:
             remove_one(main, redo["workspace"]["branch"], Path(redo["workspace"]["path"]), rec, Git(Path(redo["worktree"])))
     return rec
 

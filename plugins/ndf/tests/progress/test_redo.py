@@ -1,7 +1,7 @@
 """マージ済みの設計を開き直したときの作り直し（#4520 の決定 8）: 記録・作業場所・今の作業場所へのマージ・片付け。
 
 git は一時リポジトリ（bare のリモートを持つ）で実際に動かし、ステートマシンの DB も本物にする。作業（プラン）と
-GitHub は偽物にする。`ndf worktree` は同じプロセスで打つ。
+GitHub は偽物にする。`ndf worktree` は同じプロセスで打ち、子のプロセスを起動しない。
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -19,6 +20,7 @@ import merge_hub
 import pytest
 from result_json import last_result
 
+from ndf.adapters.git import Git, picked_marker
 from ndf.domains.worktree import cli as worktree_cli
 from ndf.progress import command, model, redo, redo_decide, run, stage_inputs
 from ndf.progress.gate import finishing
@@ -161,6 +163,7 @@ def env(world, st, monkeypatch):
         records=lambda cwd: lanes._NoRecords(),
         sleep=lambda s: None,
         pull_of=lambda number: hub.pulls_of.get(number),
+        pulls_of_head=lambda branch: hub.pulls_by_head([branch])[branch],
     )
     monkeypatch.setattr(finishing, "shared_hub", lambda cwd: lambda: hub)
     monkeypatch.setattr(finishing, "github_records", lambda cwd: lanes._NoRecords())
@@ -227,13 +230,14 @@ def _design_commit(env, text: str, name: str = "design.md"):
 
 
 def _merge_step(world, env, number: int):
-    """偽のマージの作業: 作業場所のブランチを main へ squash し、載せた PR の番号を残す。"""
+    """偽のマージの作業: 作業場所のブランチを main へ squash し、GitHub の偽物にマージ済みの PR を置く。"""
 
     def work(r, work_dir):
-        branch = _git(Path(r.inputs["worktree"]), "rev-parse", "--abbrev-ref", "HEAD")
+        made = Path(r.inputs["worktree"])
+        branch = _git(made, "rev-parse", "--abbrev-ref", "HEAD")
+        head = _git(made, "rev-parse", "HEAD")
         _squash_into_main(world, branch)
-        work_dir.mkdir(parents=True, exist_ok=True)
-        (work_dir / "prs.json").write_text(json.dumps({"prs": [number]}))
+        env.hub.pulls_of[number] = merge_hub.pull(number, head=head, ref=branch, merged=True)
         return lanes.ok_result(r, env.values)
 
     return work
@@ -360,7 +364,7 @@ def test_unmerged_commits_are_cherry_picked_into_the_sprint_worktree(world, st, 
 
     extra = _record(st, tid)["take_in"]["commits"][-1]
     assert (world.sprint / "detail.md").read_text(encoding="utf-8") == "詳細\n"
-    assert redo_decide.moved_marker(extra) in _git(world.sprint, "log", "--format=%B")
+    assert picked_marker(extra) in _git(world.sprint, "log", "--format=%B")
     assert _record(st, tid)["done"] and not made.exists()
 
 
@@ -379,7 +383,10 @@ def test_a_conflict_that_cannot_be_resolved_stops_and_leaves_the_worktree_clean(
     out = lanes.turn(st, tid, world.main, env.env)
 
     assert out["status"] == "stopped" and out["cause"]["kind"] == "precondition", out
-    assert "notes.md" in out["cause"]["detail"] and "cherry-pick -x" in out["cause"]["detail"]
+    failed = _record(st, tid)["take_in"]["commits"][-1]
+    # 失敗した cherry-pick のコミットだけを案内する（ベースのマージは済んでいるので打ち直させない）
+    assert "notes.md" in out["cause"]["detail"] and f"git cherry-pick -x {failed}" in out["cause"]["detail"]
+    assert "git merge" not in out["cause"]["detail"]
     assert _git(world.sprint, "status", "--porcelain") == "" and not _record(st, tid)["done"]
 
 
@@ -456,3 +463,83 @@ def test_a_machine_without_a_redo_keeps_the_context_worktree(world, st, env, cap
 
     assert _record(st, tid) is None and env.commands == []
     assert [c.inputs["worktree"] for c in env.calls if c.step == "design"] == [str(world.sprint)]
+
+
+def _remove(world, tid: str, rec: dict) -> dict:
+    words = ["ndf", "worktree", "--cwd", str(world.main), "remove", "--machine", tid, "--redo", str(rec["redo"])]
+    return redo.run_ndf(words, world.main)
+
+
+def test_removing_again_after_the_worktree_is_gone_handles_the_branch(world, st, env, capsys):
+    tid, rec = _redone(world, st, env, capsys)
+    lanes.turn(st, tid, world.main, env.env)
+    assert not Path(rec["workspace"]["path"]).exists()
+
+    got = _remove(world, tid, rec)
+
+    assert got["status"] == "ok", got
+    assert any(i["kind"] == "branch" and i["name"] == rec["workspace"]["branch"] for i in got["items"]), got
+
+
+def test_nothing_is_removed_when_the_sprint_worktree_moved_to_another_branch(world, st, env, capsys, monkeypatch):
+    tid, rec = _redone(world, st, env, capsys)
+    monkeypatch.setattr(redo, "discard_workspace", lambda *a: [])
+    lanes.turn(st, tid, world.main, env.env)
+    assert _record(st, tid)["done"]
+    _git(world.sprint, "checkout", "-q", "-b", "other")
+
+    got = _remove(world, tid, rec)
+
+    assert got["status"] == "stopped" and SPRINT in got["cause"]["detail"], got
+    assert Path(rec["workspace"]["path"]).exists()
+
+
+def test_a_mode_change_since_the_reopened_design_is_left_for_a_person(tmp_path, monkeypatch):
+    for key, value in (("NAME", "t"), ("EMAIL", "t@example.invalid")):
+        monkeypatch.setenv(f"GIT_AUTHOR_{key}", value)
+        monkeypatch.setenv(f"GIT_COMMITTER_{key}", value)
+    r = tmp_path / "r"
+    _git(tmp_path, "init", "-q", "-b", "main", str(r))
+    _commit(r, "run.sh", "echo\n", "init")
+    _git(r, "checkout", "-q", "-b", "base")
+    _git(r, "rm", "-q", "run.sh")
+    _git(r, "commit", "-q", "-m", "ベースが消した")
+    _git(r, "checkout", "-q", "main")
+    design = _git(r, "rev-parse", "HEAD")
+    os.chmod(r / "run.sh", 0o755)
+    _git(r, "add", "run.sh")
+    _git(r, "commit", "-q", "-m", "設計の後に実行可能にした")
+    assert subprocess.run(["git", "merge", "-q", "base"], cwd=r, capture_output=True, check=False).returncode != 0
+
+    assert redo._take_base_side(Git(r), ["run.sh"], design) == ["run.sh"]
+    assert (r / "run.sh").exists()
+
+
+@pytest.mark.parametrize("operation", ["merge", "cherry-pick"])
+def test_taking_in_does_not_overwrite_an_ignored_file(tmp_path, monkeypatch, operation):
+    for key, value in (("NAME", "t"), ("EMAIL", "t@example.invalid")):
+        monkeypatch.setenv(f"GIT_AUTHOR_{key}", value)
+        monkeypatch.setenv(f"GIT_COMMITTER_{key}", value)
+    r = tmp_path / "r"
+    _git(tmp_path, "init", "-q", "-b", "main", str(r))
+    _commit(r, ".gitignore", "local/\n", "init")
+    _git(r, "checkout", "-q", "-b", "incoming")
+    (r / "local").mkdir()
+    (r / "local" / "notes").write_text("theirs\n", encoding="utf-8")
+    _git(r, "add", "-f", "local/notes")
+    _git(r, "commit", "-q", "-m", "無視するパスを足す")
+    incoming = _git(r, "rev-parse", "HEAD")
+    _git(r, "checkout", "-q", "main")
+    _commit(r, "own.txt", "own\n", "分岐させる")
+    (r / "local").mkdir(exist_ok=True)
+    (r / "local" / "notes").write_text("mine\n", encoding="utf-8")
+    plan = {"base_commit": incoming, "commits": [incoming], "merges": [], "start_head": _git(r, "rev-parse", "HEAD")}
+
+    with pytest.raises(redo.Stop) as got:
+        if operation == "merge":
+            redo._merge_the_base(Git(r), {}, plan)
+        else:
+            redo._pick_commits(Git(r), plan)
+
+    assert "local/notes" in got.value.detail
+    assert (r / "local" / "notes").read_text(encoding="utf-8") == "mine\n"

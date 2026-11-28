@@ -592,7 +592,7 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 | `redo_record` | `progress/redo.py` | 新設 | `(d: Drive, v: View, s: StageDef) -> Record \| None` | 要否を 1 回だけ決め、不要の場合も記録（`needed: false`）し、今の記録を返す |
 | `ensure_workspace` | `progress/redo.py` | 新設 | `(d: Drive, v: View, rec: Record) -> dict \| None` | 予定を記録してから `ndf worktree create <ブランチ> --from <ベース>` を打ち、`new_branch` が真なら作ったことを記録する。作ったことの記録が無いのにパスかブランチがあれば引き継がない。失敗は `stopped` の結果を返す |
 | `redirect_inputs` | `progress/redo.py` | 新設 | `(rec: Record \| None, inputs: Mapping) -> dict` | 設計の工程の `worktree`・`branch` を差し替える |
-| `note_merged` | `progress/redo.py` | 新設 | `(d: Drive, v: View, rec: Record, step_dir: Path) -> None` | 作り直し用の作業場所でマージのステップが終わったら、PR の番号と作業場所の HEAD を記録に足す |
+| `note_merged` | `progress/redo.py` | 新設 | `(st: Store, v: View, rec: Record \| None, heads_of: PullsOfHead \| None) -> list[str]` | 作り直し用の作業場所でマージのステップが終わったら、そのブランチからマージ済みと GitHub で確かめた PR の番号と、GitHub の head の SHA を記録に足す。読めなければ記録せず、警告を返す |
 | `take_in` | `progress/redo.py` | 新設 | `(d: Drive, v: View, rec: Record) -> dict \| None` | ベースの固定、マージ、`cherry-pick -x` を行う。止まれば `stopped` の結果を返す |
 | `discard` | `progress/redo.py` | 新設 | `(d: Drive, rec: Record) -> list[str]` | `ndf worktree remove --machine <ID> --redo <開き直しの番号>` を打ち、残ったものを警告にする |
 | `remove_one` | `domains/worktree/merged.py` | 新設 | `(main: Git, branch: str, path: Path, rec: Record) -> None` | 今の外し方（未コミットは残す・追跡外は退避・`--force` なし）と `git branch -d` |
@@ -604,7 +604,7 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
   - `_start_once`: 設計の工程では `redo_record` と `ensure_workspace`、後ろの工程では `take_in` と `discard` を、工程を始める前に呼ぶ
   - `_complete`: スプリントを完了する前に `take_in` と `discard` を呼ぶ
   - `_run_step`: 設計の工程とドキュメントレビューのマージのステップ（種別 `merge`）が終わったら `note_merged` を呼ぶ
-- `note_merged` の PR の番号は、ステップの保存先の `prs.json` から読む。GitHub は読まない
+- `note_merged` は、作り直し用のブランチを head に持つ PR を GitHub から 1 回読み（`GitHub.pulls_by_head`）、マージ済みのものだけを記録する。ステップの保存先の `prs.json` は使わない。`prs.json` には承認待ちや停止の結果に載った番号も残り、マージ済みを probe で確かめて成功した経路では番号が載らないためである。手元の HEAD も使わない。GitHub でマージした HEAD と一致する保証が無いためである
 
 ### 異常系の処理
 
@@ -612,7 +612,8 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 | --- | --- | --- | --- | --- | --- | --- |
 | `ensure_workspace` | 同じ名前のブランチか保存先がある・`new_branch` が偽 | 別の作業 | 作成の前後 | 止める | `stopped`（`precondition`）と名前 | 予定の記録を無効にする |
 | `ensure_workspace` | 予定の記録だけがあり、パスかブランチがある | 中断か別の処理 | 打ち直し | 止める | `stopped`（`precondition`）。確かめて外す手順 | 使わず、消さない |
-| `ensure_workspace` | fetch と作成の失敗 | ネットワーク・git | コマンドの結果 | 呼び出し元へ返す | そのコマンドの `cause` | 打ち直すと予定の記録から続ける |
+| `ensure_workspace` | fetch と作成の失敗 | ネットワーク・git | コマンドの結果 | 呼び出し元へ返す。fetch に失敗したら作らない（`ndf worktree create --require-fetch`。取得済みの古い参照から切ると、マージしたばかりの設計が入らない） | そのコマンドの `cause` | 打ち直すと予定の記録から続ける |
+| `take_in` | 取り込むコミットのパスに追跡していないファイル（無視するものを含む）がある | 利用者の手元のファイル | マージ・cherry-pick の前に、そのコミットが追跡するパスと追跡していないファイルを照合する（`adapters/git.py` の `untracked_in_the_way`。収束ループの同期と共に使う） | 止める。git は無視するファイルを黙って上書きする（`--no-overwrite-ignore` が効くのは fast-forward だけ。2026-11-28 に git 2.53.0 で確かめた） | `stopped`（`precondition`）とパス | 移すか消して打ち直す |
 | `take_in` | 途中の状態が残る | 中断 | git の状態 | 止める | `stopped`。`--continue` か `--abort` を案内 | 打ち直せる |
 | `take_in` | 解けない衝突 | 両側の変更 | マージと cherry-pick | 止める | `stopped`（`precondition`）と衝突したファイル | 取りやめて元に戻す |
 | `discard` | worktree かブランチが残る | squash・rebase・未コミット | コマンドの結果 | 既定値で続ける | `warnings` に名前と消すコマンド | 利用者が決める |
@@ -631,7 +632,7 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 | `take_in` | `core/converge/worktree.py` の `cherry-pick`、`adapters.git.Git` | `grep -rn` で `src/ndf/` を `cherry-pick` で検索 | `Git.run`・`Git.fetch` を使う。収束ループの取り込みは担当の worktree の前提を持つので使えない |
 | `discard`・`remove_one` | `merged._remove_worktree`・`merged._delete_branch` | `domains/worktree/merged.py` を読む | 使う。`remove_one` は 2 つを PR の番号なしで呼ぶ入口である |
 | `remove_redo` | `ndf worktree merged` の対象の決め方 | `domains/worktree/merged.py` を読む | 使えない。PR の番号から対象を決める。外し方は `remove_one` を使う |
-| `note_merged` | `core.plan.records.recorded_prs` | `core/plan/records.py` を読む | PR の番号の読み取りに使う。マージした HEAD を残す関数は無い |
+| `note_merged` | `core.plan.records.recorded_prs`・`GitHub.pulls_by_head` | `core/plan/records.py` と `adapters/github.py` を読む | `recorded_prs` は使えない（マージしていない番号も載り、probe の経路では載らない）。`pulls_by_head` を使う。マージした HEAD を残す関数は無い |
 
 ### 単体テストの観点
 

@@ -65,6 +65,10 @@
         "--state-dir": {
           "type": "string",
           "description": "スプリントの状態の保存先。渡すとブランチ戦略の設定の全体をスナップショットとして書く（スプリントの開始）"
+        },
+        "--require-fetch": {
+          "type": "boolean",
+          "description": "git fetch が失敗したら作らずに止める（既定は取得済みの参照で続ける）"
         }
       },
       "required": [
@@ -248,7 +252,7 @@
         },
         "--redo": {
           "type": "integer",
-          "description": "開き直しの番号"
+          "description": "`ndf progress show <ID>` の履歴にある `redo_recorded` の `payload.redo` の値"
         }
       },
       "required": [

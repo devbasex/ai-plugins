@@ -79,6 +79,11 @@ def pull_reader(get_hub: Callable[[], GitHub]) -> redo.PullOf:
     return lambda number: get_hub().pulls([number]).get(number)
 
 
+def head_pulls_reader(get_hub: Callable[[], GitHub]) -> redo.PullsOfHead:
+    """作り直し用のブランチからマージした PR を確かめるときに、head のブランチの PR を読む口。"""
+    return lambda branch: get_hub().pulls_by_head([branch])[branch]
+
+
 def _retry_refusal(machine_id: str, stage: str, state: str, later: Optional[str], by_hand: bool = False) -> Optional[str]:
     """`retry` を断る理由と、代わりに打てるコマンド。打てるなら None。失敗の工程は `--later` なし、終了と手で終えた
     回答待ち（`by_hand`）の工程は必須。"""
@@ -506,12 +511,16 @@ def _skips(v: run.View, stage: stages.StageDef, judged: _Judgement) -> bool:
 
 
 def _record_redo(a: argparse.Namespace, cwd: Path, st: store.Store, read: _StageOutput) -> None:
-    """設計の工程を手で終える前に、開き直しの後の作り直しの要否を記録する（作業場所は作らない）。読めなければ `redo.Stop`。"""
+    """設計の工程を手で終える前に、開き直しの後の作り直しの要否を記録する（作業場所は作らない）。読めなければ `redo.Stop`。
+
+    `next` と同じ作業の排他の中で読み直して決める（重なった `next` が作った作業場所の記録を、古い記録で上書きしない）。
+    `next` が動いていれば `model.Refused`。"""
     if read.stage.id not in redo.redo_decide.DESIGN_STAGE_IDS:
         return
-    v = run.read(st, a.machine_id)
-    if _finish_refusal(v, a.stage) is None:
-        redo.redo_record(st, v, cwd, pull_reader(shared_hub(cwd)))
+    with store.run_lock(st, a.machine_id):
+        v = run.read(st, a.machine_id)
+        if _finish_refusal(v, a.stage) is None:
+            redo.redo_record(st, v, cwd, pull_reader(shared_hub(cwd)))
 
 
 def _cmd_finish(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:

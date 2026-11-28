@@ -8,7 +8,8 @@
 `state_dir` を渡すと（スプリントの開始）、セクションの全体をその下へスナップショットとして書く（`ndf_settings.write_start_snapshot`）。
 
 - 取得（`git fetch origin`）は作る前に 1 回だけ行う。失敗しても止めず `warnings` に載せる（origin の無い
-  リポジトリでもローカルのブランチから切れる）。hook は取得しない（hook の外で通信する決まり）
+  リポジトリでもローカルのブランチから切れる）。`require_fetch` を渡すと、失敗したら何も作らずに止める（開き直した設計の
+  作り直しは、マージしたばかりの設計を含む今のベースから切る必要がある）。hook は取得しない（hook の外で通信する決まり）
 - 起点は origin に参照があればそれ、無ければローカルのブランチから切る。どちらにも無ければ作らずに止める
 - ブランチが既にあれば、そのブランチを checkout した worktree を作る（新しいブランチを切らない）。ローカルに無く origin に
   あれば（CD が作った版上げのブランチなど）、origin のブランチを追うローカルのブランチを作る（起点から切り直さない）
@@ -21,12 +22,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.adapters.git import Git
+from ndf.adapters.git import Git, mask_urls
 from ndf.domains.worktree import ndf_settings, repo
 
 
 class CreateError(Exception):
-    """作れない。`kind` は停止理由の表の種類（`invalid`・`precondition`・`refused`・`unknown`）。"""
+    """作れない。`kind` は停止理由の表の種類（`invalid`・`precondition`・`refused`・`transient`・`unknown`）。"""
 
     def __init__(self, kind: str, detail: str) -> None:
         super().__init__(detail)
@@ -92,7 +93,12 @@ def _snapshot(main_dir: Path, state_dir: Optional[Path]) -> Optional[dict[str, A
 
 
 def create(
-    main_dir: Path, branch: str, start: Optional[str] = None, git: Optional[Git] = None, state_dir: Optional[Path] = None
+    main_dir: Path,
+    branch: str,
+    start: Optional[str] = None,
+    git: Optional[Git] = None,
+    state_dir: Optional[Path] = None,
+    require_fetch: bool = False,
 ) -> Created:
     """worktree を作る。git の失敗は `GitError` のまま返す（呼び手が結果 JSON にする）。"""
     g = git if git is not None else Git(main_dir)
@@ -107,6 +113,8 @@ def create(
     snap = _snapshot(main_dir, state_dir)
     remote = g.remote()
     warnings = _fetch(g, remote)
+    if warnings and require_fetch:
+        raise CreateError("transient", f"git fetch {remote} が失敗したので作らない（打ち直す）: {mask_urls(warnings[0])}")
     ref = _start_ref(g, base, remote)
     if g.has_ref(f"refs/heads/{branch}"):
         g.run("worktree", "add", "-q", str(target), branch)

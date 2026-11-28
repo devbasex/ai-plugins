@@ -338,6 +338,7 @@ OUTPUTS_EVENT = "outputs_recorded"  # 工程の出力をスプリントの文脈
 
 
 REOPENED_EVENT = "reopened"  # 工程を開き直す事象
+REDO_EVENT = "redo_recorded"  # マージ済みの設計を作り直す記録の事象（`ndf worktree remove` も読む）
 # 開き直しの後も文脈に残す出力のキー（設計承認で外した課題は、開き直しても戻さない）
 KEPT_ON_REOPEN = ("issues",)
 

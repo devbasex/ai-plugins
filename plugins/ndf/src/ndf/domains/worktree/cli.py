@@ -6,7 +6,7 @@
     ndf worktree session                            # メインディレクトリの逸脱を伝え、設定で有効ならブランチを追従する
     ndf worktree guard [--base <dir>] [--unread] <パス>...   # 書き込み先がメインディレクトリかの案内
     ndf worktree merged <PR番号>... [--snapshot <JSON>]   # マージの後のクリーンアップ（worktree・ブランチ・マージ）
-    ndf worktree remove --machine <ID> --redo <開き直しの番号>   # 開き直した設計の作り直し用の作業場所を外す
+    ndf worktree remove --machine <ID> --redo <redo_recorded の payload.redo>   # 開き直した設計の作り直し用の作業場所を外す
     ndf worktree trash --ref <コミット> [--yes --only <退避先>...]   # 本番に出た退避先を挙げる（承認した名前だけ消す）
     ndf worktree init [--force] | check             # 設定を作る・設定の状態を出す
     ndf worktree deps|localenv|testenv ...          # worktree の環境（cli_env）
@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import subprocess
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -26,6 +25,7 @@ from ndf import cli, identity
 from ndf.adapters import github as github_mod
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import result
+from ndf.core import durable
 from ndf.domains.worktree import (
     cleanup,
     cleanup_decide,
@@ -44,6 +44,7 @@ from ndf.domains.worktree import (
     testenv,
     trash,
 )
+from ndf.progress import command, stages, store
 
 TOOL = cli.tool_of(__name__)
 COMMANDS = {
@@ -69,6 +70,7 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--from", dest="start", default=None, help="worktree を切る起点（既定はブランチ戦略の設定のスプリントの起点）")
     c.add_argument("--state-dir", type=Path, default=None,
                    help="スプリントの状態の保存先。渡すとブランチ戦略の設定の全体をスナップショットとして書く（スプリントの開始）")  # fmt: skip
+    c.add_argument("--require-fetch", action="store_true", help="git fetch が失敗したら作らずに止める（既定は取得済みの参照で続ける）")
     sub.add_parser("list", help=COMMANDS["list"])
     k = sub.add_parser("cleanup", help=COMMANDS["cleanup"])
     k.add_argument("--dry-run", action="store_true", help="判断だけを出し、何も消さない")
@@ -87,7 +89,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     r = sub.add_parser(cleanup_decide.REMOVE, help=COMMANDS[cleanup_decide.REMOVE])
     r.add_argument("--machine", required=True, help="作り直しを記録したステートマシンの ID")
-    r.add_argument("--redo", required=True, type=int, help="開き直しの番号")
+    r.add_argument("--redo", required=True, type=int, help="`ndf progress show <ID>` の履歴にある `redo_recorded` の `payload.redo` の値")
     t = sub.add_parser("trash", help=COMMANDS["trash"])
     t.add_argument("--ref", required=True, help="本番に出たコミット（タグ・本番チャネル）")
     t.add_argument("--yes", action="store_true", help="--only の退避先を消す。人が候補を見て承認したときだけ付ける")
@@ -101,7 +103,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def _create(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
     try:
-        got = create.create(where.main_dir, args.branch, args.start, state_dir=args.state_dir)
+        got = create.create(where.main_dir, args.branch, args.start, state_dir=args.state_dir, require_fetch=args.require_fetch)
     except create.CreateError as exc:
         return result.stopped(TOOL, exc.kind, str(exc))
     outputs = {"worktree": str(got.path), "branch": got.branch}
@@ -179,24 +181,25 @@ def _merged(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
 
 
 def _redo_of(cwd: Path, machine_id: str, number: int) -> Optional[dict[str, Any]]:
-    """ステートマシンの作り直しの記録（番号が `number` の最新の値）。無ければ None。
+    """ステートマシンの作り直しの記録（番号が `number` の最新の値）。無いか、別のリポジトリのステートマシンなら None。
 
-    この子は進行のモジュールを読まないので、記録は `ndf progress show` の結果の事象から引く。"""
-    argv = cli.ndf_command("progress", "show", machine_id)
-    done = subprocess.run(argv, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", check=False)
-    report = result.last_line(done.stdout)
-    if report is None or report["status"] != result.OK:
-        return None
-    metrics = report["metrics"]
-    found = None
-    for ev in metrics["history"]:
-        if ev["kind"] == "redo_recorded" and ev["rev"] == metrics["rev"] and ev["payload"]["redo"] == number:
-            found = ev["payload"]
-    return found
+    DB は読むだけで開き（`store.open_existing`）、今の定義の改訂の作り直しの事象だけを読む。用意か移行が要れば `StoreStopped`。"""
+    root = command.store_root_of(cwd)
+    with store.open_existing(store.default_url(root), root) as st, store.transaction(st) as conn:
+        meta = store.read_machine(conn, machine_id)
+        if meta is None or meta["repo"] != command.repo_id(cwd, root):
+            return None
+        rev, _ = store.read_definition(conn, machine_id)
+        found = [ev.draft.payload for ev in store.read_kind(conn, machine_id, stages.REDO_EVENT, rev)]
+    mine = [p for p in found if p is not None and p["redo"] == number]
+    return dict(mine[-1]) if mine else None
 
 
 def _remove(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
-    found = _redo_of(args.cwd, args.machine, args.redo)
+    try:
+        found = _redo_of(args.cwd, args.machine, args.redo)
+    except durable.StoreStopped as exc:
+        return result.stopped(TOOL, exc.kind, f"ステートマシンの記録を読めない: {exc}")
     if found is None:
         return result.stopped(TOOL, "refused", f"このリポジトリのステートマシン {args.machine} に作り直し {args.redo} の記録が無い")
     rec = merged.remove_redo(Git(where.main_dir), found)
