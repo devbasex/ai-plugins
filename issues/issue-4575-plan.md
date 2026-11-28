@@ -56,7 +56,7 @@
 ### Task 4: リレーハブの止めない置き換え・停止の時刻・断りの項目
 
 - **対象ファイル:** `domains/relay/hub.py`・`registry.py`・`cli.py`、`contracts/named_cap.py`、`contracts/limits/relay.stop-record.json`、`contracts/schemas/io/relay.result.schema.json`、`tests/domains/relay/`
-- **変更内容:** 新しい種別 `replace-if-stopped`、`_occupied`・`_same_work`、`no-seat`、`record_stop`・`read_stops`・`stopped_since`、`--repo-id`、`--unless-stopped-since`・`--no-wait`、`ls` の `metrics.stops`
+- **変更内容:** 新しい種別 `replace-if-stopped`（`--if-stopped`・`--keep-seat`）、`_occupied`・`_same_work`、`no-seat`、`record_stop`・`read_stops`・`stopped_since`、`--repo-id`、`--unless-stopped-since`・`--no-wait`、`ls` の `metrics.stops`
 - **満たす受け入れ条件:** 7・13 のハブの側
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -91,7 +91,7 @@
 ### Task 9: `start`・`run` の起動し直しと引き継ぎ
 
 - **対象ファイル:** `core/durable.py`・`durable_sweep.py`、`progress/plan/handoff.py`・`run.py`（`advance`・`target_id`・`detach`）・`__init__.py`・`cli.py`、`contracts/limits/parallel-run.handoff.json`、`contracts/schemas/io/lanes.result.schema.json`、`tests/core/test_durable.py`、`tests/progress/test_plan.py`、`tests/progress/test_plan_handoff.py`（新設）
-- **変更内容:** `session` の差し替え、`resume`・`send_to`・`steps`、引き継ぎ中の印と `restore_retired`（印を見ない退避の後でも同じ ID を再開するテストを含む）、`start_run` ほか、`run` の 3 つの引数。取り消し・送信・再開は SQLite と依存の定義の DBOS で実際に動かすテストを置く
+- **変更内容:** `session` の差し替え、`resume`・`send_to`・`steps`、引き継ぎ中の印と `restore_retired`・`holds_runs`（印を見ない退避の後でも同じ実行を再開するテストと、復元の途中の中断のテストを含む）、`start_run` ほか、`run` の 3 つの引数。取り消し・送信・再開は SQLite と依存の定義の DBOS で実際に動かすテストを置く
 - **満たす受け入れ条件:** 1・4・5・12
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
