@@ -798,7 +798,7 @@ plugins/ndf/src/ndf/
 | `creation_finish` | 同上 | 新設（`command._requirements` を移す） | `(snap: stages.Snapshot, path: Optional[str], root: Path, issues: Sequence[int]) -> tuple[list[tuple[str, str]], dict[str, Any]]` | `--requirements` の出力を確かめ、終了のマーカーの一覧と文脈へ足す `requirements_docs` を返す |
 | `finish_requirements` | 同上 | 新設 | `(st: store.Store, machine_id: str, output: Mapping[str, Any], root: Path, reason: Optional[str]) -> list[int]` | 要求の工程への `finish` で、完了済みなら出力の記録だけを足し、未完了なら今のとおり終了も書く |
 | `MoveStep` | 同上 | 新設（型） | `Enum`（`stashed`・`written`・`done`） | 移送の進捗の事象 `requirements_move` の値 |
-| `resume_step` | 同上 | 新設 | `(last: Optional[MoveStep], stashed: bool, linked: bool) -> int` | 最後の進捗、退避ファイルの有無、元の名前が退避ファイルと同じ inode を指すか（`linked`）から、再開する順を返す |
+| `resume_step` | 同上 | 新設 | `(last: Optional[MoveStep], stashed: bool) -> int` | 最後の進捗と退避ファイルの有無から、再開する順を返す。ファイルは変えない |
 | `move_one` | 同上 | 新設 | `(st: store.Store, machine_id: str, main_dir: Path, worktree: Path, entry: Mapping[str, str]) -> dict[str, Any]` | 1 つのパスを設計文書の順 1〜6 で移す |
 | `move_requirements` | 同上 | 新設 | `(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]` | `ndf progress move-requirements` のエントリポイント |
 | `add_parser` | 同上 | 新設 | `(sub: Any) -> None` | `move-requirements` の引数を登録する |
@@ -814,6 +814,7 @@ plugins/ndf/src/ndf/
 - `move_one`
   - 事前条件: 実行とパスの組ごとのファイルロック（Git の共通ディレクトリの下）を、進捗を読む前に取る
   - 退避の完了: `os.link` と `unlink` の間で中断すると、元の名前と退避先が同じ inode を指して両方残る。このときは、元の名前を固定の名前 `<退避ファイル>.unlinking`（退避先と同じディレクトリ）へ `os.rename` で移し、移した先と退避ファイルの inode が同じことを確かめてから消す。違えば別のファイルに差し替わっているので、`os.link`（既存を上書きしない）で元の名前へ戻してから `.unlinking` を消し、`precondition` で止まる
+  - `resume_step` を呼ぶ前の処理: `move_one` は、元の名前が退避ファイルと同じ inode を指すか（`linked`）を調べ、真なら上の「退避の完了」を済ませる。`resume_step` は、この処理が成功した後の状態（元の名前が退避ファイルと同じ inode を指さない状態）でだけ呼ぶ。止まった場合は呼ばない
   - `.unlinking` の残り: `move_one` は、`resume_step` を呼ぶ前に毎回この名前を調べる。あれば前の回が移した直後に中断しているので、上と同じ確かめをする。退避ファイルと同じ inode なら消す。違えば元の名前へ戻して `.unlinking` を消し、`precondition` で止まる。元の名前が埋まっていて戻せなければ、`.unlinking` を残してその場所を知らせる。名前は実行の ID とファイル名から決まるので、打ち直しで必ず見つかる
   - 事後条件: 照合したバイト列そのものを作業場所へ書く。元の名前の既存ファイルを上書きしない
   - 副作用: 退避先 `issues/.ndf-move-<ID の先頭 12 桁>-<ファイル名>`（所有者だけのディレクトリ）への `os.link` と `unlink`（既にあれば失敗する方法）。事象 `requirements_move` の追記
@@ -834,11 +835,11 @@ plugins/ndf/src/ndf/
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `resume_step` | 進捗なしか「退避した」か「書いた」・`linked` が真 | 先に元の名前を安全に外して退避を済ませる。その処理が終わったら、退避あり・`linked` が偽の行に従う |
-| `resume_step` | 進捗なし・退避なし | 順 1 |
-| `resume_step` | 進捗なしか「退避した」・退避あり・`linked` が偽 | 順 2 |
+| `move_one`（`resume_step` を呼ぶ前） | 進捗なしか「退避した」か「書いた」・`linked` が真 | 元の名前を安全に外して退避を済ませる（「退避の完了」）。成功したら、退避ありの状態で `resume_step` を呼ぶ |
+| `resume_step`（前提: 元の名前が退避ファイルと同じ inode を指さない） | 進捗なし・退避なし | 順 1 |
+| `resume_step` | 進捗なしか「退避した」・退避あり | 順 2 |
 | `resume_step` | 「退避した」・退避なし | 順 1 |
-| `resume_step` | 「書いた」・退避あり・`linked` が偽 | 順 5 |
+| `resume_step` | 「書いた」・退避あり | 順 5 |
 | `resume_step` | 「書いた」・退避なし | 順 6 |
 | `resume_step` | 「完了」 | 何もしない |
 
