@@ -110,23 +110,34 @@ def tree_candidates(git: Git, commit: str, numbers: frozenset[int]) -> dict[str,
     return _tree_docs(git, commit, listed, numbers)
 
 
+# ツリーのオブジェクトの中で、ディレクトリのエントリのモード（`Git.objects` の表の値）
+_TREE_MODE = "40000"
+
+
 def _folder_entries(commit: str, root: Optional[tuple[str, Any]], got: Optional[tuple[str, Any]]) -> list[tuple[str, str, str]]:
     """`Git.objects` で読んだ `<コミット>^{tree}`（`root`）と `<コミット>:issues`（`got`）を、`issues/` の直下のエントリの
     （モード・id・パス）にする。
 
-    `issues` がコミットに無い・ツリーでなければ空。根のツリーか、根のツリーに載る `issues` のツリーが読めなければ、部分クローンで
-    手元に無いので、要求仕様書が無いとはみなさずに `git fetch` を案内して止まる（`cat-file` はどちらも `missing` と返す）。
+    根のツリーの `issues` が無いか、ディレクトリでない（サブモジュール・リンク・ファイル）なら空（サブモジュールのコミットは
+    親のリポジトリに無いのが正常なので、読めなくても止めない）。根のツリーか、ディレクトリの `issues` のツリーが読めなければ、
+    部分クローンで手元に無いので、要求仕様書が無いとはみなさずに止まる（`cat-file` はどちらも `missing` と返す）。
     """
-    fetch = f"起点のコミット {commit} の {_FOLDER}/ が手元に無い。`git fetch` の後で打ち直す"
     if root is None or root[0] != "tree":
-        raise RequirementsError("precondition", fetch)
-    if _FOLDER not in root[1]:
+        raise _not_local(commit)
+    entry = root[1].get(_FOLDER)
+    if entry is None or entry[0] != _TREE_MODE:
         return []
-    if got is None:
-        raise RequirementsError("precondition", fetch)
-    if got[0] != "tree":
-        return []
+    if got is None or got[0] != "tree":
+        raise _not_local(commit)
     return [(mode, object_id, posixpath.join(_FOLDER, name)) for name, (mode, object_id) in got[1].items()]
+
+
+def _not_local(commit: str) -> RequirementsError:
+    # `git fetch` は、起点のコミットが取得済みでリモートの参照が変わらなければ、欠けたツリーを補うとは限らない。
+    # 取得を止めない git で同じツリーを読むと、部分クローンの取得元から欠けたオブジェクトを取得する
+    return RequirementsError(
+        "precondition", f"起点のコミット {commit} の {_FOLDER}/ が手元に無い。`git ls-tree {commit} -- {_FOLDER}/` で取得してから打ち直す"
+    )
 
 
 def _tree_docs(git: Git, commit: str, listed: Sequence[tuple[str, str, str]], numbers: frozenset[int]) -> dict[str, bytes]:
@@ -140,7 +151,9 @@ def _tree_docs(git: Git, commit: str, listed: Sequence[tuple[str, str, str]], nu
     out: dict[str, bytes] = {}
     for (_, _, path), raw in zip(entries, blobs):
         if raw is None:
-            raise RequirementsError("precondition", f"{path}（コミット {commit}）の内容が手元に無い。`git fetch` の後で打ち直す")
+            raise RequirementsError(
+                "precondition", f"{path}（コミット {commit}）の内容が手元に無い。`git cat-file -e {commit}:{path}` で取得してから打ち直す"
+            )
         out[path] = raw
     return out
 

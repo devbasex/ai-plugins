@@ -569,6 +569,8 @@ def test_lookup_reads_the_history_and_the_base_tree_within_the_limit(tmp_path: P
         (("tree", {"issues": ("40000", "a" * 40)}), None, None),
         # コミットに issues が無ければ、起点に要求仕様書は無い
         (("tree", {}), None, (7,)),
+        # PR 4781 の r3-1: issues がサブモジュールなら、そのコミットが親のリポジトリに無いのは正常で、起点に要求仕様書は無い
+        (("tree", {"issues": ("160000", "a" * 40)}), None, (7,)),
     ],
 )
 def test_lookup_tells_a_missing_base_tree_from_a_base_without_issues(tmp_path: Path, root, folder, missing) -> None:
@@ -576,7 +578,8 @@ def test_lookup_tells_a_missing_base_tree_from_a_base_without_issues(tmp_path: P
     git = _CountingGit({k: v for k, v in store.items() if v is not None}, [])
     look = lambda: docs.lookup([7], root=tmp_path, git=git, repo="o/r", base="main", remote="origin")  # noqa: E731
     if missing is None:
-        assert "git fetch" in _stops(look).detail
+        # PR 4781 の r3-2: 欠けたツリーを補う手順（取得を止めない ls-tree）を案内する
+        assert f"git ls-tree {BASE} -- issues/" in _stops(look).detail
     else:
         assert look().missing == missing
 
