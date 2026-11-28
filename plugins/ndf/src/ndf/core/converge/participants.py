@@ -292,14 +292,19 @@ def _json_dict(text: str) -> Optional[dict[str, Any]]:
     return found if isinstance(found, dict) else None
 
 
-def claude_answer(out: Path) -> ClaudeAnswer:
-    """claude の出力を 1 回だけ読み、本文と拒否を取り出す（読めなければ `OSError`）。外側の JSON は、出力の全体か、
-    1 歩ごとの行の出力（stream-json）の最後の結果の行である。"""
-    raw = out.read_text(encoding="utf-8", errors="replace")
+def _result_payload(raw: str) -> Optional[dict[str, Any]]:
+    """claude の出力の外側の JSON。出力の全体か、1 歩ごとの行の出力（stream-json）の最後の結果の行で、どちらでもなければ None。"""
     payload = _json_dict(raw)
-    if payload is None:
-        last = _json_dict(raw.strip().split("\n")[-1])
-        payload = last if last is not None and last.get("type") == "result" else None
+    if payload is not None:
+        return payload
+    last = _json_dict(raw.strip().split("\n")[-1])
+    return last if last is not None and last.get("type") == "result" else None
+
+
+def claude_answer(out: Path) -> ClaudeAnswer:
+    """claude の出力を 1 回だけ読み、本文と拒否を取り出す（読めなければ `OSError`）。外側の JSON は `_result_payload` で探す。"""
+    raw = out.read_text(encoding="utf-8", errors="replace")
+    payload = _result_payload(raw)
     if payload is None:
         return ClaudeAnswer(raw, ())
     body = payload.get("result")
