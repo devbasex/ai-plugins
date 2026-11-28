@@ -112,5 +112,5 @@ def test_from_graphql_empties_null_values_and_allows_missing_optional_keys() -> 
         "author": None,
         "authorAssociation": None,
     }
-    expected = {**_EXPECTED, **_EMPTIED, "merged": False, "merge_sha": ""}
+    expected = {**_EXPECTED, **_EMPTIED, "merged": False, "merge_sha": "", "mergeable": None}
     assert github.Pull.from_graphql(raw)._asdict() == expected
