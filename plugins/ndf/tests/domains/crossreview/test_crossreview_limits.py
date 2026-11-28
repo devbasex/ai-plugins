@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -170,21 +171,21 @@ def test_issue_2468_limits_reached_through_the_reviewed_worktree_are_invalid(tmp
     assert settings.read_settings(main, wt).focus == ("重点",)
 
 
-def test_issue_2468_a_link_switched_while_reading_is_invalid(tmp_path: Path, monkeypatch) -> None:
-    for name in ("before", "after"):
+def test_issue_2468_a_file_switched_to_a_link_while_reading_is_invalid(tmp_path: Path, monkeypatch) -> None:
+    """経路を確かめた後、開く前にファイルがリンクに置き換わったら、リンク先を読まずに止める。"""
+    for name in ("main", "wt"):
         _declare(tmp_path / name, {"version": 1, "focus": [name]})
-    (tmp_path / "main" / ".ndf").mkdir(parents=True)
-    link = tmp_path / "main" / ".ndf" / "review.json"
-    link.symlink_to(tmp_path / "before" / ".ndf" / "review.json")
-    read = Path.read_bytes
+    path = tmp_path / "main" / ".ndf" / "review.json"
+    real_open = os.open
 
-    def switch_then_read(path: Path) -> bytes:
-        link.unlink()
-        link.symlink_to(tmp_path / "after" / ".ndf" / "review.json")
-        return read(path)
+    def switch_then_open(name, flags, mode=0o777, *, dir_fd=None):
+        if name == "review.json":
+            path.unlink()
+            path.symlink_to(tmp_path / "wt" / ".ndf" / "review.json")
+        return real_open(name, flags, mode, dir_fd=dir_fd)
 
-    monkeypatch.setattr(Path, "read_bytes", switch_then_read)
-    with pytest.raises(criteria_decide.ReviewDeclInvalid, match="途中で変わった"):
+    monkeypatch.setattr(os, "open", switch_then_open)
+    with pytest.raises(criteria_decide.ReviewDeclInvalid, match="を読めない"):
         settings.read_settings(tmp_path / "main", tmp_path / "wt")
 
 
