@@ -416,7 +416,7 @@ def _read_entries(path: Path, fields: int, *, skip_comments: bool) -> Optional[l
     呼び、ほかの行と同じく項目に分けて、形が読めなければ None にする。
     """
     try:
-        text = path.read_bytes().decode("utf-8", errors="surrogateescape")
+        text = path.read_bytes().decode("utf-8", errors="replace")
     except OSError:  # noqa: NDF401 ファイル: 最後まで読めなければ一覧を全件とみなさない（共有のグループとみなす側へ倒す）
         return None
     entries: list[list[object]] = []
@@ -437,9 +437,6 @@ def _read_entries(path: Path, fields: int, *, skip_comments: bool) -> Optional[l
     return entries
 
 
-# 一覧が最後まで読めたことと、補助グループの所属をすべて含むことを確かめられる参照元。`systemd` は列挙が途中で失敗しても
-# 読めた分だけを返し、`initgroups` で返す所属がグループの一覧に現れないことがあるので含めない
-_LISTED_SOURCE = "files"
 _NSSWITCH = Path("/etc/nsswitch.conf")
 # glibc がアカウント・グループ・補助グループの照会を委ねる nscd の待ち受け（nscd-client.h の _PATH_NSCDSOCKET）。
 # nscd は最初に読んだ参照元を使い続ける（initgrcache.c）ので、使われると今の設定ファイルから参照元を確かめられない
@@ -474,7 +471,7 @@ def _accounts_listed() -> bool:
         return False
     try:
         # read_text は単独の CR を改行に変えるので、バイト列から読んで改行を変換しない
-        text = _NSSWITCH.read_bytes().decode("utf-8", errors="surrogateescape")
+        text = _NSSWITCH.read_bytes().decode("utf-8", errors="replace")
     except OSError:  # noqa: NDF401 ファイル: 参照元が分からなければ一覧を全件とみなさない（共有のグループとみなす側へ倒す）
         return False
     *complete, last = text.split("\n")
@@ -487,7 +484,9 @@ def _accounts_listed() -> bool:
             lines.setdefault(found[0], []).append(found[1])
     if not all(db in lines for db in _ACCOUNT_DATABASES):
         return False
-    return all(bool(sources) and all(source == _LISTED_SOURCE for source in sources) for found in lines.values() for sources in found)
+    # 参照元は一覧が最後まで読めたことと、補助グループの所属をすべて含むことを確かめられる `files` だけ。`systemd` は列挙が途中で
+    # 失敗しても読めた分だけを返し、`initgroups` で返す所属がグループの一覧に現れないことがあるので含めない
+    return all(bool(sources) and all(source == "files" for source in sources) for found in lines.values() for sources in found)
 
 
 def _nscd_absent() -> bool:

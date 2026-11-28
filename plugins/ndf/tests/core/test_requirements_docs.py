@@ -463,7 +463,8 @@ def test_lookup_stops_on_two_files_of_one_number_in_the_same_source(repo: Path) 
     error = _stops(lambda: _lookup(repo))
     assert SINGLE in error.detail and PATH in error.detail and "issues/ の外へ退避" in error.detail
     at = _commit(repo, "add both")
-    assert "片方を消したコミットを指定" in _stops(lambda: _lookup(repo, ref=at)).detail
+    detail = _stops(lambda: _lookup(repo, ref=at)).detail
+    assert at in detail and SINGLE in detail and PATH in detail
     _track(repo, at)
     (repo / SINGLE).unlink()
     (repo / PATH).unlink()
