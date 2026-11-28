@@ -487,6 +487,10 @@ class _Filing:
         # この指摘の出ない記録のコメントの後でも引けるようにするためである
         return self._close(at is not None or bool(found or adopted))
 
+    def _hold_unrecorded(self, pending: Iterable[str]) -> None:
+        """起票の記録へ書けなかった識別値（`pending` と候補）のうち、URL のあるものを状態に残す。"""
+        self.hold({i: url for i in [*pending, *self.rows] if (url := self.url_of(i))})
+
     def _close(self, record: bool) -> list[str]:
         """`record` か、前に書けなかった URL があれば、起票の記録へ結果を書き、注意を返す。書けなければ URL を状態に残す
         （行は起票済みで候補から外れるので、次の公開はこれを見て書き直す）。記録の新規の POST の結果が分からないときは、もう一度
@@ -495,12 +499,12 @@ class _Filing:
         for ident, url in pending.items():
             self.entries.setdefault(ident, {}).setdefault("url", url)
         if (record or pending) and self.unsure_post:
-            self.hold({i: url for i in [*pending, *self.rows] if (url := self.url_of(i))})
+            self._hold_unrecorded(pending)
         elif record or pending:
             try:
                 self.write()
             except Exception as exc:  # noqa: BLE001 ネットワーク: 次の公開が書き直す
-                self.hold({i: url for i in [*pending, *self.rows] if (url := self.url_of(i))})
+                self._hold_unrecorded(pending)
                 return [*self._finish(), f"起票の記録に結果を書けなかった: {_reason(exc)}"]
             self.hold({})
         return self._finish()
