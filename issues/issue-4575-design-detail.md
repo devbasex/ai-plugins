@@ -54,8 +54,8 @@ domains/loop/     cli.py  control_decide.py
 | `progress/plan/recovery_decide.py` | 新設 | 指示の扱い・起動の候補・直前の確かめの判断 | `run_types` | モジュール | `settle`・`candidates`・`after_launch`・`old_failures`・`stale`・`woken`・`waits_from`（新設） |
 | `progress/plan/run_decide.py` | 変更 | 読み直しの判断に指示の扱いを組み込む | `recovery_decide` | モジュール | `_candidates`・`_after_observe`・`_after_launch`・`_fail`・`_cancels_given_up`・`_notice_stalls`・`decide`（変更） |
 | `progress/plan/recovery.py` | 新設 | 分類・直前の確かめ・待ちの表示の材料を読む | `liveness`・`launch`・`core.durable` | モジュール | `targets`・`facts_for`・`log_recovery`・`waits`（新設） |
-| `progress/plan/handoff.py` | 新設 | `start` と `run` の起動・排他・引き継ぎ | `core.durable`・`plan.run` | `Mode` | `start_run`・`acquire`・`capable`・`take_over`・`resume_cancelled`・`notify_ready`・`wait_ready`・`wake`（新設） |
-| `progress/plan/run.py` | 変更 | 指示の分類と起動し直しを耐久ステップで打つ | `recovery`・`recovery_decide` | モジュール | `mark_deadline`・`target_id`（新設）、`probes`・`last_moved`・`snapshot_of`・`observe`・`first_input`・`launch_lane`・`_perform`・`advance`・`detach`（変更） |
+| `progress/plan/handoff.py` | 新設 | `start` と `run` の起動・排他・引き継ぎ | `core.durable`・`plan.run` | `Mode` | `start_run`・`acquire`・`capable`・`take_over`・`resume_cancelled`・`notify_ready`・`wait_ready`・`wake`・`handover_state`（新設） |
+| `progress/plan/run.py` | 変更 | 指示の分類と起動し直しを耐久ステップで打つ | `recovery`・`recovery_decide` | モジュール | `target_id`（新設）、`probes`・`last_moved`・`snapshot_of`・`observe`・`first_input`・`launch_lane`・`_perform`・`advance`・`detach`（変更） |
 | `progress/plan/__init__.py` | 変更 | 実行中の計画の開始と待ちの表示 | `lane` | モジュール | `start_plan`・`status_of`（変更） |
 | `progress/plan/cli.py` | 変更 | `start`・`run`・`row resumed`・`status` の引数と結果 | `handoff`・`recovery` | モジュール | `_cmd_create`・`_cmd_run`・`_row_resumed`・`_cmd_status`・`_detach_run`・`parser`（変更） |
 | `domains/relay/hub_decide.py` | 変更 | 記録の無いラッパーを区別する | なし | `Running` | `unrecorded`（新設）、`mixed`（変更） |
@@ -72,7 +72,7 @@ domains/loop/     cli.py  control_decide.py
 | --- | --- |
 | `contracts/workflow/progress.json` | 事象 `{"level": "lane", "kind": "row_recovery_requested", "actors": ["organizer", "durable"], "scope": "row", "from": ["running"]}` |
 | `contracts/limits/relay.version-wait.json`（新設） | `seconds` 5・`interval` 0.1 |
-| `contracts/limits/parallel-run.handoff.json`（新設） | `seconds` 120・`interval` 0.5。`durable.lock-wait`（300 秒）より短くする |
+| `contracts/limits/parallel-run.handoff.json`（新設） | `seconds` 120・`interval` 0.5・`max_interval` 10（引き継ぎの待ちの間隔の上限）。`durable.lock-wait`（300 秒）より短くする |
 | `contracts/limits/relay.stop-record.json`（新設） | `seconds` 604800（7 日） |
 | `contracts/schemas/io/` の `lanes.result`・`relay.result`・`loop.result`・`progress.result` | 手で直す（設計書の「入出力のスキーマ」） |
 | `contracts/schemas/io/` の `*.args`、`docs/contracts/` | `ndf check --write-spec` で生成し直す |
@@ -231,7 +231,7 @@ domains/loop/     cli.py  control_decide.py
 | `_resend` | 同 | 新設 | `_resend(ctx, request, data, deadline) -> Optional[dict]` | 返事から、書き直す要求（無ければ `None`）を決める |
 | `_unknown_to_older_hub` | 同 | 変更 | 同じ | 新しい種別 `replace-guarded`（`--if-stopped`・`--keep-seat`・`--attempt` のどれかを持つ要求）と `stop-recorded` も旧版の断りと見分ける。`no_wait` でなければ、対応版が処理するまで書き直す |
 | `_carries_cap` | 同 | 変更 | 同じ | `--seated` の無い新しい種別にも呼び手の上限を載せる |
-| `handle` | 同 | 変更 | `handle(ctx, req) -> Outcome` | `stop-recorded` と `stop` は処理の初めに停止の時刻を書く。書けなくても対象を止め、失敗を返す。`replace-guarded` は `spawn` へ回す |
+| `handle` | 同 | 変更 | `handle(ctx, req) -> Outcome` | `stop-recorded` と `stop` は処理の初めに停止の時刻を書く。書けなくても対象を止め、失敗を返す。`signalled` を持つ要求の対象が tmux に無ければ、時刻を書くだけで、`stop` を呼ばず終了を待たずに成功を返す（「tmux の外。今のセッションが終わると止まる」）。`replace-guarded` は `spawn` へ回す |
 | `spawn` | 同 | 変更 | 同じ | 下の順で確かめて起動し、行に `repo` を残す |
 | `restart` | 同 | 変更 | `restart(ctx, name, since: Optional[str] = None) -> Outcome` | `since` の後の停止なら `stopped`。未記録があれば `version-pending` |
 | `_unready` | 同 | 新設 | `_unready(ctx, name, others) -> Optional[Outcome]` | 未記録なら `version-pending`、混在なら今の断り |
@@ -241,7 +241,7 @@ domains/loop/     cli.py  control_decide.py
 | `_seated_ok` | 同 | 変更 | 同じ | 行が無いか席が空の断りに `{"refusal": "no-seat"}` を載せる |
 | `_spawn_flags_error` | `domains/relay/cli.py` | 変更 | 同じ | `--if-stopped`・`--keep-seat`・`--attempt` は `--replace` を、`--work-*` は `--if-stopped` を、`--repeat-only` は `--attempt` を要する。`--keep-seat` は `--seated`・`--if-stopped` と併せない。`--attempt` はどれとも併せられる |
 | `_parser` | 同 | 変更 | 同じ | `spawn` の引数を足し、`OWN_OPTIONS`・`OWN_FLAGS` にも足す |
-| `_hub` | 同 | 変更 | 同じ | 引数を要求へ写し、`ls` は `metrics.stops` を返し、`stop` と `stop --all`（`_stop_one`）は `stop-recorded` を出す |
+| `_hub` | 同 | 変更 | 同じ | 引数を要求へ写し、`ls` は `metrics.stops` を返し、`stop` と `stop --all`（`_stop_one`）は `stop-recorded` を出す。`_stop_one` は、停止シグナルのファイルを置いた後、tmux の有無に依らず `signalled: true` を添えて出す |
 
 - `spawn`
   - 事後条件: 起動した行は `repo` を持つ（要求にあるときだけ）。`restart` は行の値を引き継ぐ。起動するラッパーの環境には、いつも `NDF_RELAY_ATTEMPT` を入れる（要求に `attempt` が無ければ空。`NDF_RELAY_SPIN` と同じ理由）。`restart` は止める前の対象の記録の `attempt` を入れる
@@ -314,7 +314,7 @@ domains/loop/     cli.py  control_decide.py
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `spawn` | 止まった対象を起動し行に `repo` | 席が空の行・行なし・席を書く前のバージョンの行 | `running`・`same-work`・`stopped`・`no-seat` で tmux を止めない。`keep_seat` は同じ席なら止めず、別の席・席の無い行なら置き換える。同じ `attempt` の記録を持つラッパーは、登録簿の行が無くても止めずに成功し、行を書き直す。違う `attempt` は置き換える。記録がまだ無ければ `version-pending` |
-| `handle` | 動いていない名前への `stop-recorded` と `stop` も時刻を書く | 置き換えの中の停止は書かない。旧版のハブが `stop-recorded` を断れば、呼び手は書き直す | 知らない種別 |
+| `handle` | 動いていない名前への `stop-recorded` と `stop` も時刻を書く | 置き換えの中の停止は書かない。旧版のハブが `stop-recorded` を断れば、呼び手は書き直す。`signalled` で tmux の外の対象は、時刻を書いて待たずに成功する | 知らない種別 |
 | `submit`・`_resend` | 記録の後の書き直しで通る | 期限切れ・`no_wait`・旧版の「知らないリクエスト」（`no_wait` は `older-hub`、ほかは書き直し） | 待つ間の停止で `stopped` |
 | `_hub`・`_spawn_flags_error` | 引数が要求へ写る。`ls` が `stops` を返す | 開発ループでない手動の起動は Git を起動しない | 組み合わせの誤りは終了コード `invalid` |
 
@@ -495,10 +495,12 @@ domains/loop/     cli.py  control_decide.py
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `plan_request` | `progress/gate/asking.py` | 変更 | 同じ | 同じ `id` のうち最後に開いたリクエストを返す。閉じていて回答の無いものは `None` |
-| `_plan_request` | `progress/gate/release.py` | 変更 | 同じ | 上が `None` なら同じ `id` で開き直す（今の分岐のまま、引き方が変わる） |
+| `_plan_request` | `progress/gate/release.py` | 変更 | 同じ | 上が `None` なら同じ `id` で開き直す。計画の ID を引いて `lane.lock_plan` を取り、その後にリクエストを読み直してから、古い提示を閉じて開く |
 | `_unreceived` | `progress/gate/entry.py` | 新設 | `_unreceived(st, machine_id: str) -> Optional[dict]` | 回答の後の続きを待つ作業なら、断りの結果を組む |
 | `_progress` | 同 | 変更 | 同じ | `next` は、回答の取り込みと見直しより前に `_unreceived` を調べる |
 
+- `_plan_request`
+  - 事後条件: 確認と作成を、計画の排他（`lane.lock_plan`）を取った 1 つのトランザクションで行う。同時に呼んでも、同じ提示への開いたリクエストは 1 件である
 - `_unreceived`
   - 事後条件: 結果は `stopped`（`refused`）で、`metrics.answer` に本文、`next` に `resume_next` を持つ。ステートマシンへ何も書かない
 
@@ -518,7 +520,7 @@ domains/loop/     cli.py  control_decide.py
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `plan_request`・`_plan_request` | 回答なしで閉じた後に開き直し、開き直しへの回答を読む | 変更要求で閉じたもの（回答あり）は開き直さない | 古い提示の回答を読まない |
+| `plan_request`・`_plan_request` | 回答なしで閉じた後に開き直し、開き直しへの回答を読む。計画の排他の後にリクエストを読む | 変更要求で閉じたもの（回答あり）は開き直さない | 古い提示の回答を読まない |
 | `_progress`・`_unreceived` | 断り、マーカーの後は進む | `progress wait` は変わらない・レーンの外 | 断るときにステートマシンが変わらない |
 
 ## 開発ループ（`domains/loop`）
@@ -531,19 +533,20 @@ domains/loop/     cli.py  control_decide.py
 | --- | --- | --- | --- | --- |
 | `start` | `domains/loop/control_decide.py` | 変更 | `start(state, c, ttl, row=None, takeover: bool = False) -> Decision` | `takeover` は、ループが `row` の作業に結び付いているか、どの作業にも結び付いていないときだけ、別のセッションのキーを取る |
 | `_add_writes` | `domains/loop/cli.py` | 変更 | 同じ | `start --takeover` を足す |
-| `_unreceived` | 同 | 新設 | `_unreceived(cwd: Path, row: str) -> Optional[dict]` | 結び付いた作業が回答の後の続きを待つなら、本文と `next` の結果 |
+| `_unreceived` | 同 | 新設 | `_unreceived(root: Path, row: str) -> Optional[dict]` | 結び付いた作業が回答の後の続きを待つなら、本文と `next` の結果 |
 | `_get` | 同 | 変更 | 同じ | `state.row` があれば `_unreceived` を先に調べる |
 
 - `_unreceived`
   - 事後条件: 結果は `stopped`（`refused`）で、形は `progress next` の断りと同じ
-  - 副作用: 進行の記録を読む（`command.prepare_checkout_store`）。書かない
+  - 事前条件: `root` は、ループの記録を開くときに求めた保存先の根（`durable.store_root`）を使い回す。`get` 1 回あたりの Git の起動は今と同じである
+  - 副作用: 進行の記録を `progress.store.open_existing` で読む。保存先の作成・旧い形の退避・表の作成をしない。`command.prepare_checkout_store` は使わない
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `start` | 別の作業のループ | `--row` が違う | 判断 | 今と同じに断る | `refused` | 打ち直さない |
-| `_unreceived` | 進行の記録を読めない | DB・Git の失敗 | `_run` の例外 | 止める（次の 1 手を返さない） | `stopped` | 打ち直せる |
+| `_unreceived` | 進行の記録を読めない | DB の失敗・保存先が今の形でない（`StoreNotReady`） | `_run` の例外 | 止める（次の 1 手を返さない） | `stopped` | 打ち直せる |
 
 `_run` の捕まえる例外に、`durable.StoreStopped`・`model.Refused`・`sqlalchemy.exc.SQLAlchemyError` を足す。
 
@@ -558,7 +561,7 @@ domains/loop/     cli.py  control_decide.py
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `start` | 期限内の別のキーを引き継ぐ | 結び付きの無いループ・始まっていないループ | 別の作業・止めたループは断る |
-| `_get`・`_unreceived` | 断りと `next` | 結び付きの無いループは今と同じ | 記録が読めなければ止まる |
+| `_get`・`_unreceived` | 断りと `next` | 結び付きの無いループは今と同じ。Git の起動は増えない | 記録が読めなければ止まる。旧い形の保存先を退避しない |
 
 ## 判断の型と関数（`progress/plan/run_types`・`recovery_decide`・`run_decide`）
 
@@ -573,7 +576,7 @@ domains/loop/     cli.py  control_decide.py
 | `after_launch` | 同 | 新設 | `after_launch(state, act, value, policy) -> Optional[RunState]` | `skipped`・`running`・`same_work`・`stopped`・`older_hub` を数える。当たらなければ `None` |
 | `old_failures` | 同 | 新設 | `old_failures(snap) -> list[Withdraw]` | 閉じる古い起動の失敗のリクエスト |
 | `stale` | 同 | 新設 | `stale(act: Launch, now: Facts) -> Optional[str]` | 起動する直前の確かめ。起動しない理由を返す |
-| `woken` | 同 | 新設 | `woken(state, snap) -> bool` | 読んだ時刻が待ちの期限より前か |
+| `woken` | 同 | 新設 | `woken(state, snap) -> bool` | 直前の待ちがメッセージで終わり、読んだ時刻が期限より前か |
 | `waits_from` | 同 | 新設 | `waits_from(steps: Sequence[tuple[str, Any]], current: Mapping[str, tuple[int, bool]]) -> dict[str, dict]` | 耐久のステップの並びから、上限で待つ起動し直しを出す |
 | `_candidates` | `progress/plan/run_decide.py` | 変更 | 同じ | `candidates` を通す |
 | `_after_observe` | 同 | 変更 | 同じ | `old_failures` を、止まりの知らせの取り下げの後に打ち、`Sleep` に期限を持たせる |
@@ -581,17 +584,16 @@ domains/loop/     cli.py  control_decide.py
 | `_fail` | 同 | 変更 | 同じ | 同じキーの開いた起動の失敗（`snap.reported`）があれば知らせを重ねず、キーを `reported` に入れる |
 | `_cancels_given_up` | 同 | 変更 | 同じ | 利用者の停止で抑えた中止も、断念に数える |
 | `_notice_stalls` | 同 | 変更 | 同じ | 起動し直す予定のレーンと、直前に `recover:` で起動したレーンを知らせない |
-| `decide` | 同 | 変更 | 同じ | `Sleep` の結果の期限を覚え、起こされた読み直しは回数を進めず `tried` も消さない |
+| `decide` | 同 | 変更 | 同じ | `Sleep` の結果（メッセージの有無）を覚え、起こされた読み直しは回数を進めず `tried` も消さない |
 
 型の変更は `run_types.py` に置き、`run_decide` は今の名前で公開し直す。どの新しい項目も既定値を持ち、前のバージョンの記録の辞書から作れる。
 
 | 型 | 足す項目 |
 | --- | --- |
-| `Launch` | `recovery: bool = False`・`instruction: int = 0`・`since: Optional[str] = None`・`read_at: Optional[str] = None`・`seatless: bool = False`・`retried: bool = False`・`attempt: Optional[str] = None` |
+| `Launch` | `reconcile: bool = False`・`recovery: bool = False`・`instruction: int = 0`・`since: Optional[str] = None`・`read_at: Optional[str] = None`・`seatless: bool = False`・`retried: bool = False`・`attempt: Optional[str] = None` |
 | `Observe` | `settled: tuple[str, ...] = ()`（済んだか停止で取り消した指示の `<ID>:<番号>`。これらは分類しない） |
-| `Sleep` | `timed: bool = False`・`until: Optional[float] = None` |
-| `Snapshot` | `read_at`・`works`・`answered_at`・`cancelled_at`・`stops`・`failure_requests` |
-| `RunState` | `handled`・`forgotten`・`halted_by_user`（ID と停止の時刻）・`deadline`・`seatless`・`unsettled` |
+| `Snapshot` | `read_at`・`works`・`asked_at`・`cancelled_at`・`stops`・`failure_requests` |
+| `RunState` | `handled`・`forgotten`・`halted_by_user`（ID と停止の時刻）・`deadline`・`woke`・`seatless`・`unsettled`・`first_since` |
 
 足す項目の型と中身は次のとおりである。時刻の文字列は、タイムゾーンを持つ UTC の ISO 8601（マイクロ秒まで）で、比べる前に日時へ変える。タイムゾーンの無い事象の時刻には UTC を付ける。「既定値」は、前のバージョンの記録に項目が無いときの値でもある。
 
@@ -599,18 +601,20 @@ domains/loop/     cli.py  control_decide.py
 | --- | --- | --- |
 | `Snapshot.read_at` | `Optional[str]`（`None`） | 読み直した時刻 |
 | `Snapshot.works` | `list[dict]`（空） | 指示のある作業。キーは下の段落 |
-| `Snapshot.answered_at` | `dict[str, str]`（空） | スプリントの ID → 最後の回答の時刻 |
+| `Snapshot.asked_at` | `dict[str, str]`（空） | 実行中の作業のスプリントの ID → 作業を実行中にした事象・最後の回答・最後の指示の時刻の遅い方 |
 | `Snapshot.cancelled_at` | `Optional[str]`（`None`） | 計画の中止の時刻 |
 | `Snapshot.stops` | `dict[str, str]`（空） | ラッパーの名前 → 最後の停止の時刻 |
 | `Snapshot.failure_requests` | `list[list]`（空） | 開いた起動の失敗の `[リクエストのキー, 起動のキー, レーン, 開いた時刻]` |
 | `RunState.handled` | `tuple[str, ...]`（空） | 済んだ指示の `<スプリントの ID>:<指示の番号>` |
 | `RunState.forgotten` | `tuple[str, ...]`（空） | 前の記録を忘れた指示の `<スプリントの ID>:<指示の番号>` |
 | `RunState.halted_by_user` | `tuple[tuple[str, str], ...]`（空） | `(スプリントの ID, 停止の時刻)` |
-| `RunState.deadline` | `Optional[float]`（`None`） | 今の待ちの期限（UNIX 時刻の秒）。`woken` は `read_at` を同じ単位に変えて比べる |
+| `RunState.deadline` | `Optional[float]`（`None`） | 今の待ちの期限（UNIX 時刻の秒）。待ちの手を返すときに、読んだ時刻に待つ秒を足して置く。`woken` は `read_at` を同じ単位に変えて比べる |
+| `RunState.woke` | `bool`（偽） | 直前の待ちがメッセージで終わったか（`Done(Sleep)` の値が None でない） |
+| `RunState.first_since` | `tuple[tuple[str, str], ...]`（空） | 作業を始める起動の `(起動のキー, 照らす時刻)`。`_reopen_closed` が戻すキーは外す |
 | `RunState.seatless` | `tuple[str, ...]`（空） | 席が無いと断られた起動のキー |
 | `RunState.unsettled` | `tuple[tuple[str, str, Optional[str]], ...]`（空） | 結果が確定していない起動の `(起動のキー, 試行の識別子, 照らす時刻)` |
 
-`Snapshot.works` の 1 件は `{lane, row, sid, seq, at, kind, other, loop, awaiting, wrapper_running}` である。`Launch.key` は、`recovery` で `goal` がある候補だけ `recover:<ID>:<指示の番号>` にし、ほかは今と同じである。
+`Snapshot.works` の 1 件は `{lane, row, sid, seq, at, kind, other, loop, awaiting, wrapper_running, seated}` である。`seated` は、動いているラッパーの登録簿の席が、この作業の席と一致するかである。`Launch.key` は、`recovery` で `goal` がある候補だけ `recover:<ID>:<指示の番号>` にし、ほかは今と同じである。
 
 ### 処理の手順
 
@@ -619,15 +623,19 @@ domains/loop/     cli.py  control_decide.py
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
 | `candidates` | 作業を始める起動で、同じキーが `attempts` か `history` にある | `retried=True`（置き換える）。無ければ偽（`--keep-seat`） |
+| `candidates` | 実行中の作業の起動 | `since` は `asked_at` の値。中止させる起動は `cancelled_at` との遅い方。指示が済んだ作業の打ち直しも同じ |
+| `candidates` | 作業を始める起動 | `since` は `first_since` の値、無ければ `read_at`（`_after_launch` が `first_since` に残す） |
 | `candidates` | 利用者の停止で取り消した作業（`halted_by_user` にある） | `recover:`・`next:`・`goal:`・`cancel:` を作らない |
 | `candidates` | キーが `unsettled` にある起動 | `attempt` と `since` を覚えた値にする。候補に無くなったキーは `settle` が `unsettled` から外す |
 | `candidates` | 指示が未処理・分類が `carry` | その作業の `next:`・`goal:`・`cancel:` を作らない |
 | `candidates` | 未処理・`lost`・中止した計画 | `Launch(cancel=ID, recovery=True)` |
 | `candidates` | 未処理・`lost`・回答の後の続き | `Launch(resume=ID, seq=回答の番号, recovery=True)` |
 | `candidates` | 未処理・`lost`・ほか | `Launch(goal=ID, recovery=True)`。認証の入れ直しの回数は見ない |
-| `settle` | 分類が `done` か `ended` | 指示を `handled` に足す |
+| `settle` | 分類が `ended`、または `done` でその作業の続きの起動のキーが `unsettled` に無いか `failed` にある | 指示を `handled` に足す |
+| `candidates` | 未処理・`done`・その作業の続きの起動のキーが `unsettled` にある | そのキーの `Launch(reconcile=True)`。`launch_lane` は `repeat_only` だけを打ち、直前の確かめはしない |
+| `after_launch` | `reconcile` の起動の `not_repeated` | `handled` に足し、`unsettled` から外す |
 | `settle` | 未処理でラッパーが動かず、停止の時刻が照らす時刻（設計書の「利用者の停止」の表の時刻）と同じか後 | `halted_by_user` に足す |
-| `settle` | 指示・回答・中止のどれかが停止より後 | `halted_by_user` から外す |
+| `settle` | `asked_at` か `cancelled_at` が停止より後 | `halted_by_user` から外す |
 | `settle` | `lost` で、`<ID>:<番号>` が `forgotten` に無い | 下の記録を消し、`<ID>:<番号>` を `forgotten` に足す |
 | `after_launch` | `older_hub` | `tried` に足し、`unsettled` に `(キー, 返りの attempt, act.since)` を置く。`attempts`・`history`・`launched` に足さない |
 | `_after_launch` | `unanswered` | `unsettled` に同じ形で置き、あとは今の失敗と同じに数える |
@@ -646,11 +654,11 @@ domains/loop/     cli.py  control_decide.py
 
 `stale` は、設計書の「起動する直前の確かめ」の表の順に当てる。材料の `Facts` は `recovery.facts_for` が読んだ値（計画の状態・順番表・`wakeable`・工程の実行の有無・質問の有無）である。
 
-`woken` が真の読み直し（メッセージで起こされた読み直し）は、次の `Sleep` に元の期限（`until`）を持たせる。起こされた読み直しで打った起動には、次の時間切れ 1 回分を数えない。`RunState.waits`（起動のキーごとの、起動してから読み直した回数）の、その起動のキーの値を -1 で置く。次の時間切れの読み直しで 0 になる。
+`woken` が真の読み直し（メッセージで起こされた読み直し）は、期限を変えず、次の `Sleep` の秒を期限までの残り（0 以上）にする。起こされた読み直しで打った起動には、次の時間切れ 1 回分を数えない。`RunState.waits`（起動のキーごとの、起動してから読み直した回数）の、その起動のキーの値を -1 で置く。次の時間切れの読み直しで 0 になる。
 
 `_fail` が、同じキーの開いた起動の失敗（`snap.reported`）があって知らせを重ねないときは、そのキーを `reported` に足す。`_reopen_closed` が、利用者がリクエストを閉じたことを検出できるようにするためである。
 
-`_cancels_given_up` は、中止した計画の実行中の作業の中止させる起動がすべて、`failed` にあるか、その作業が `halted_by_user` にあれば真を返す。`snap.read_at` が無い（前のバージョンの記録）ときは、`Sleep.timed` を偽にする。
+`_cancels_given_up` は、中止した計画の実行中の作業の中止させる起動がすべて、`failed` にあるか、その作業が `halted_by_user` にあれば真を返す。`snap.read_at` が無い（前のバージョンの記録）ときは、`woken` は偽である。
 
 ### 単体テストの観点
 
@@ -659,7 +667,7 @@ domains/loop/     cli.py  control_decide.py
 | `settle` | 済み・取り消し・忘却 | 同じ指示で 2 回目の読み直しは忘れない。停止と指示が同じ時刻 | 前のバージョンのスナップショット（`works` が空）は状態を変えない |
 | `candidates` | 3 種類の起動し直し | 持ち越しの間は候補を作らない。1 作業の候補は 1 つまで | 指示の無い消えたレーンは起動しない |
 | `after_launch`・`_after_launch` | 5 種類の返り。`older_hub` は失敗にも起動にも数えず、`unanswered` は失敗に数え、どちらも識別子と照らす時刻を次の操作へ渡す | 作業を始める起動の `stopped`。確かな返りで `unsettled` が消える | ほかの返りは `None` |
-| `old_failures` | 指示より前の `launch_failed` を、動いたか終わった作業で閉じる | 指示より後のもの・中止した計画 | ラッパーも終わらず作業も実行中なら閉じない |
+| `old_failures` | 指示より前の `launch_failed` を、席の一致するラッパーが動くか終わった作業で閉じる | 指示より後のもの・中止した計画 | 別の作業の席のラッパーが動くだけで作業が実行中なら閉じない |
 | `stale` | 表の 7 行 | 2 度目の回答は 1 度目のマーカーがあっても起動する。指示の番号が 0 の、前のバージョンが記録した操作 | 中止の後の続きの操作 |
 | `woken` | 期限前は回数を進めない | 期限ちょうど | `read_at` なし |
 | `waits_from` | 待ちを出す | 後の起動の成功・`running`・失敗で消える | 項目の無い古いステップ |
@@ -688,20 +696,20 @@ domains/loop/     cli.py  control_decide.py
 | `facts_for` | 同 | 新設 | `facts_for(spec, act: Launch) -> Facts` | 起動の直前の確かめの材料 |
 | `log_recovery` | 同 | 新設 | `log_recovery(spec, lane, name, work: str, reason: str, attempt: str) -> None` | 同じ `attempt` の行が無ければ、`run.log` に 1 行足す |
 | `waits` | 同 | 新設 | `waits(where: Where, view, rows, listed) -> dict[str, dict]` | `status` に載せる起動し直しの待ち |
+| `handover_state` | `progress/plan/handoff.py` | 新設 | `handover_state(where, plan) -> Optional[dict]` | `<記録の名前>.takeover-wait` と対応版のロックから、引き継ぎの `waiting`・`stopped` を返す。開始の排他の中で試す |
 | `probes` | `progress/plan/run.py` | 変更 | 同じ | `sprint` を 1 回の読み直しの中で作業ごとに 1 回にする |
 | `last_moved` | 同 | 変更 | 同じ | 指示の事象を数えない |
 | `snapshot_of` | 同 | 変更 | 引数に `extra: Mapping = {}` を足す | `works`・`read_at`・`stops`・`failure_requests` を載せる |
 | `observe` | 同 | 変更 | `observe(spec, spent=(), settled=())` | `targets` を打ち、結果をスナップショットに載せる |
 | `first_input` | 同 | 変更 | 同じ | `recovery` の候補に引き継ぎと回答の本文を足す |
 | `launch_lane` | 同 | 変更 | 同じ | 直前の確かめ → 起動 → 席が無いと断られたら、起動の許可を通して起動し直す → 別のラッパーのバージョンが未記録なら、許可の排他を放して待ち、直前の確かめからやり直す → 起動し直しの記録を残す |
-| `mark_deadline` | 同 | 新設 | `mark_deadline(seconds: float, until: Optional[float]) -> dict` | 耐久ステップ。`{"deadline", "wait"}` を記録する |
-| `_perform` | 同 | 変更 | 同じ | `Sleep.timed` なら `mark_deadline` の秒で `recv` する |
+| `_perform` | 同 | 変更 | 同じ | `Sleep` の `recv` の結果を `Done` の値にする（耐久のステップは足さない） |
 | `target_id` | 同 | 新設 | `target_id(plan: str) -> tuple[str, bool]` | 流す耐久ワークフローの ID と、新しく流すか |
 | `advance` | 同 | 変更 | `advance(where, plan, pol, ready: Callable[[], None] = lambda: None, session: Optional[Callable] = None) -> dict` | 流すか回復し、索引に載せ、`ready` を呼んでから結果を待つ |
 | `detach` | 同 | 変更 | `detach(plan, cwd, extra: Sequence[str] = ()) -> subprocess.Popen` | 引数を足して切り離し、プロセスを返す |
 
 - `targets`
-  - 事後条件: 指示の無い作業と `settled` の作業は調べない。指示を持つ完了・中止の作業は `classify` に渡さず `ended` で載せる。`progress wait` が記録を読めない停止理由を返した作業は `sprint` を `unknown` にする。回答の後の作業と中止した計画の作業は `progress/run.read` と `is_live` を、ほかは `probes.sprint` の結果を使う。`ndf progress wait` を追加で打たない。`lane-release` の照合は、`progress wait` を読んだ後に計画のリクエストを読み直す
+  - 事後条件: 指示の無い作業と `settled` の作業は調べない。ただし `settled` の作業で、指示より前に開いた起動の失敗が開いているものは、分類せずに `wrapper_running`・`seated` と作業の状態だけを `works` に載せる（`kind` は空）。指示を持つ完了・中止の作業は `classify` に渡さず `ended` で載せる。`progress wait` が記録を読めない停止理由を返した作業は `sprint` を `unknown` にする。回答の後の作業と中止した計画の作業は `progress/run.read` と `is_live` を、ほかは `probes.sprint` の結果を使う。`ndf progress wait` を追加で打たない。`lane-release` の照合は、`progress wait` を読んだ後に計画のリクエストを読み直す
   - 副作用: `ndf relay ls`・`ndf progress wait` の起動、進行の記録の読み取り
 - `launch_lane`
   - 事後条件: 返りは `ok`・`detail`・`attempt` と、当たる項目（`skipped`・`waiting`・`no_seat`・`running`・`same_work`・`stopped`・`older_hub`・`unanswered`・`final`）。指示による起動し直しは `recovery: {lane, row, seq, at}` を持つ。`halt` は今と同じ
@@ -711,14 +719,13 @@ domains/loop/     cli.py  control_decide.py
 - `waits`
   - 事後条件: 開始の排他の中で実行のキーのロックを試す。取れれば（`run` が動いていない）空を返す。指示があってラッパーの動いていない実行中の作業が無ければ、耐久の記録を読まない
   - 副作用: 耐久の記録の読み取り（DBOS を起動しない）
-- `mark_deadline`
-  - 事後条件: `until` があれば期限はその値で、`wait` は残りの秒（0 以上）
 
 ### 処理の手順
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
 | `launch_lane` | `stale` が理由を返し、指示による起動し直し | `repeat_only` の起動を 1 回打つ。成功（`repeated`）なら起動の成功（`ok`）にして `log_recovery` を打つ。ほかは `skipped` |
+| `launch_lane` | `act.reconcile` が真 | `stale` を呼ばず `repeat_only` の起動を 1 回打つ。成功（`repeated`）なら起動の成功にして `log_recovery` を打つ。ほかは返りの項目のまま返す |
 | `launch_lane` | `stale` がほかの理由を返す | `skipped` |
 | `launch_lane` | `halt` でない起動 | 識別子は `act.attempt`、無ければ `durable.attempt_id()` を 1 回求め、このステップのすべての試行に `--attempt` で渡し、返りの `attempt` に載せる |
 | `launch_lane` | 続きの起動で `seatless` が偽 | 席を指定して打つ（`--seated`） |
@@ -761,7 +768,6 @@ domains/loop/     cli.py  control_decide.py
 | `facts_for` | `first_input` の読み | `run.py` を読んだ | 同じ接続の開き方（`_conn`）を使う |
 | `log_recovery` | `detach` の `RUN_LOG`・`record_dir` | 同 | 使う |
 | `waits` | `durable.workflows`・`machine_waits` | `core/durable.py`・`plan/__init__.py` を読んだ | 状態の読みは `workflows` を使い、ステップの読みだけ足す |
-| `mark_deadline` | `durable.recv` の期限 | `core/durable.py` を読んだ | 期限を呼び手が読めないので記録する |
 | `target_id` | `advance` の番号の繰り返し・`durable.status` | `run.py` を読んだ | 繰り返しを移す |
 
 ### 単体テストの観点
@@ -774,7 +780,7 @@ domains/loop/     cli.py  control_decide.py
 | `first_input` | 引き継ぎ・回答の本文 | 中止の並びは引き継ぎなし | `Unsupported` |
 | `advance`・`target_id` | `ready` が結果の待ちより前 | 区切り停止の後は次の番号 | `ERROR` は通知なし（耐久の層は差し替える） |
 | `waits` | 待ちを載せる | `run` が終わった後・指示の番号が進んだ後は出ない | 記録なし |
-| `mark_deadline`・`_perform` | 残りの秒 | 期限切れは 0 秒 | `timed` が偽なら今と同じ操作 |
+| `_perform` | `recv` の結果が `Done` の値になる | 時間切れは None | 耐久のステップの数が今と同じ |
 
 ## 耐久の層（`core/durable`・`durable_sweep`）
 
@@ -792,7 +798,7 @@ domains/loop/     cli.py  control_decide.py
 | `retire_name` | `core/durable_sweep.py` | 変更 | 同じ | 保存の期限より新しい印があれば退避しない |
 | `_drop_orphans` | 同 | 変更 | 同じ | `dbos/*.sqlite.restoring*` のうち、実行のキーのロックを待たずに取れたものを消す |
 | `attempt_id` | `core/durable.py` | 新設 | `attempt_id() -> Optional[str]` | 流れているステップの `<耐久ワークフローの ID>/<作成の時刻>/<ステップの番号>`（`DBOS.workflow_id`・`DBOS.step_id`）。作成の時刻は覚えず、呼ばれるたびに `DBOS.list_workflows(workflow_ids=[ID], load_input=False, load_output=False)` で読む。ステップの外では `None` |
-| `restore_retired` | `core/durable.py` | 新設 | `restore_retired(root: Path, run_key: str, runs: Sequence[RunIdent]) -> bool` | 今の記録が `runs` を持たず、終わっていない実行も無ければ、設計書の「退避された記録を戻す」の順で、`runs` を持つ記録を `retired/` から戻す。今の記録に終わっていない実行があれば何も移さず真。写し先は `os.open`（`O_CREAT \| O_EXCL`、`0o600`）で先に作ってから `Connection.backup` で写す（`_backup_before_migration` のように `sqlite3.connect` に作らせない）。今の記録も候補も `check_file` を通してから照合する。今の記録で続けるか、戻せたら真。`runs` が空なら `ValueError`。呼び手は実行のキーのロックを持つ |
+| `restore_retired` | `core/durable.py` | 新設 | `restore_retired(root: Path, run_key: str, runs: Sequence[RunIdent]) -> bool` | 今の記録に実行が 1 つも無ければ（ファイルや表が無い場合を含む）、設計書の「退避された記録を戻す」の順で、`runs` を持つ記録を `retired/` から戻す。今の記録に実行が 1 つでもあれば、状態に依らず何も移さず真。写し先は `os.open`（`O_CREAT \| O_EXCL`、`0o600`）で先に作ってから `Connection.backup` で写す（`_backup_before_migration` のように `sqlite3.connect` に作らせない）。今の記録も候補も `check_file` を通してから照合する。今の記録で続けるか、戻せたら真。`runs` が空なら `ValueError`。呼び手は実行のキーのロックを持つ |
 | `holds_runs` | 同 | 新設 | `holds_runs(path: Path, runs: Sequence[RunIdent]) -> bool` | SQLite を読み取り専用で開き、`runs` の ID と作成の時刻がすべてあるかを返す。ファイルか表が無ければ偽。`runs` が空なら `ValueError`。壊れ・権限は例外 |
 | `RunRecord` | 同 | 変更 | `created_at: Optional[int] = None` | DBOS の作成の時刻（ミリ秒）を持つ |
 
@@ -826,7 +832,7 @@ domains/loop/     cli.py  control_decide.py
 | --- | --- | --- | --- |
 | `session` | `before` はロックの後、起動の前 | ロックを取れなければ起動しない | `before` の例外で起動しない |
 | `resume`・`send_to`・`steps` | SQLite で取り消し → 送る → 再開し、済んだステップを打ち直さない | 当たる記録なし | 壊れたファイル |
-| `restore_retired`・`holds_runs` | 印を見ない退避（今の `retire_name` の条件）の後に戻し、同じ ID を再開して済んだステップを打ち直さない | 今の場所に空の SQLite・同じ ID の終わった別の実行・付随ファイルだけがある。終わっていない別の実行があれば移さない。時刻と連番の付いた退避名。各操作の直後の中断からの打ち直し。umask が 0 でも、移した記録と戻した記録の権限が `0600` | 戻す記録が無ければ偽。今の記録の破損は何も移さず例外。実行の行は読めてステップの結果の表が壊れた記録（今の記録は例外、候補は飛ばす）。移した今の記録は各中断の後も開ける。空の `runs` |
+| `restore_retired`・`holds_runs` | 印を見ない退避（今の `retire_name` の条件）の後に戻し、同じ ID を再開して済んだステップを打ち直さない | 今の場所に空の SQLite・付随ファイルだけがある。同じ ID の別の実行があれば、実行中でも `SUCCESS`・`ERROR` でも移さない。時刻と連番の付いた退避名。各操作の直後の中断からの打ち直し。umask が 0 でも、移した記録と戻した記録の権限が `0600` | 戻す記録が無ければ偽。今の記録の破損は何も移さず例外。実行の行は読めてステップの結果の表が壊れた記録（今の記録は例外、候補は飛ばす）。移した今の記録は各中断の後も開ける。空の `runs` |
 | `_drop_orphans`・`attempt_id` | ロックの空いた一時ファイルを消す。打ち直しは同じ値 | ロックが持たれていれば消さない。照会は入出力を読まない | ステップの外は `None` |
 | `retire_name`・`handover_path` | 印があれば退避しない | 期限より古い印は無視 | 印なしは今と同じ |
 
@@ -844,13 +850,13 @@ domains/loop/     cli.py  control_decide.py
 | `_detach_run` | 同 | 変更 | `_detach_run(out, where, prior: str)` | `handoff.start_run` を呼び `run_pid` を載せる |
 | `_cmd_run` | 同 | 変更 | 同じ | `--instructed`・`--handoff`・`--takeover` で `Mode` を決める |
 | `_row_resumed` | 同 | 変更 | 同じ | `--answer` を渡し、`AnswerMismatch` を本文と `next` の断りにする |
-| `_cmd_status` | 同 | 変更 | 同じ | `recovery.waits` を `status_of` に渡す |
+| `_cmd_status` | 同 | 変更 | 同じ | `recovery.waits` を `status_of` に渡し、`handoff.handover_state` を `metrics.handover` に載せる |
 | `parser` | 同 | 変更 | 同じ | `row resumed --answer`（省ける）と `run` の 3 つの引数 |
 | `start_run` | `progress/plan/handoff.py` | 新設 | `start_run(where, plan, prior: str) -> Started` | 設計書の「`start` と実行中の `run`」の表のとおりに起動か合図をする |
 | `acquire` | 同 | 新設 | `acquire(root, plan, mode: Mode) -> ContextManager[Optional[Any]]` | 実行のキーのロックを、開始の排他を持つ間にだけ試す |
 | `capable` | 同 | 新設 | `capable(root, plan) -> ContextManager[bool]` | 対応版のロック（実行のキーのロックを次に取る権利の予約）を待たずに取る |
 | `take_over` | 同 | 新設 | `take_over(where, plan) -> bool` | 実行中の実行を調べ、取り消す実行があれば、印に載せてから取り消し、メッセージを送って真を返す。期限内の印が無ければ新しく書く。期限内の印があり、今の記録がその実行を持てば（`holds_runs`）載っていない実行を足し、持たなければ今の実行へ書き直す。実行が無ければ（記録のファイルや表が無い場合を含む）印を変えず、ファイルを作らずに偽 |
-| `resume_cancelled` | 同 | 新設 | `resume_cancelled(where, plan) -> None` | 残った一時ファイルを消す。期限内の印があれば `restore_retired` で確かめ（無ければ戻し）、印の実行のうち `CANCELLED` のものを再開し、状態にかかわらず印を消す。印が無ければ何も再開しない |
+| `resume_cancelled` | 同 | 新設 | `resume_cancelled(where, plan) -> None` | 残った一時ファイルを消す。期限内の印があれば `restore_retired` で確かめ（今の記録に実行が無ければ戻し）、今の記録にある印の実行のうち `CANCELLED` のものを再開し、状態にかかわらず印を消す。印が無ければ何も再開しない |
 | `notify_ready` | 同 | 新設 | `notify_ready(root, plan, ident: str) -> None` | 準備完了のファイルを書く |
 | `wait_ready` | 同 | 新設 | `wait_ready(root, plan, ident, proc, clock, sleep) -> str` | `ready`・`exited`・`timeout` を返し、読んだファイルを消す |
 | `wake` | 同 | 新設 | `wake(where, plan) -> Optional[str]` | 実行中の ID へ起こすメッセージを送る。失敗は警告の文を返す |
@@ -871,7 +877,7 @@ domains/loop/     cli.py  control_decide.py
 
 | `mode` | 開始の排他 | 対応版のロック | 実行のキーのロック |
 | --- | --- | --- | --- |
-| `takeover`（`handoff` の有無を問わない） | 準備完了の通知の後、試すたびに取って放す | 通知の前に取り、持ち続ける | 上限を置かずに `interval` の間隔で待つ。通知の前の `take_over` が偽だった場合は、取れないたびに `take_over` を打ち直し、真が返れば打ち直さない |
+| `takeover`（`handoff` の有無を問わない） | 準備完了の通知の後、試すたびに取って放す | 通知の前に取り、持ち続ける | 上限を置かずに待つ。間隔は `interval` から取れないたびに 2 倍にし、`max_interval` で止める。待ちに入るときに `<記録の名前>.takeover-wait` を書き、`resume_cancelled` の成功の後に消す。通知の前の `take_over` が偽だった場合は、取れないたびに `take_over` を打ち直し、真が返れば打ち直さない |
 | `handoff` だけ | 取らない（親が持つ） | 1 回だけ取る | 1 回だけ試す。どちらかが取れなければ `None` |
 | ほか | 試すたびに取って放す | 取れたときだけ先へ進み、実行のキーのロックが取れなければ放す | `interval` の間隔で繰り返し、`durable.lock-wait` で `StoreInUse` |
 
@@ -887,7 +893,7 @@ domains/loop/     cli.py  control_decide.py
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `start_run` | 前の状態が実行中でない（新しい・未着手） | `--instructed` で起動して pid を返す（今と同じに待たない） |
+| `start_run` | 前の状態が新しく作った計画か未着手（区切り停止は下の 2 行） | `--instructed` で起動して pid を返す（今と同じに待たない） |
 | `start_run` | 区切り停止で、実行のロックが空くか、持ち手が対応版 | 同上（子がロックを待つ） |
 | `start_run` | 区切り停止で、持ち手が前のバージョン | `--instructed --handoff <識別子> --takeover` で起動して通知を待つ |
 | `start_run` | 実行中・対応版のロックと実行のロックが空く | `--instructed --handoff` で起動して通知を待つ |
@@ -939,8 +945,8 @@ domains/loop/     cli.py  control_decide.py
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `start_plan`・`_cmd_create` | 実行中で成功し記録を作り直さない | 区切り停止は再開と指示。ファイル名と `name` が違う | 完了・中止は断る |
-| `start_run`・`wait_ready`・`notify_ready` | 表の 9 行（起動・排他・時計を差し替える） | 通知の前の 2 回目の `start` は子を起動しない | 期限切れの子を終了させる |
-| `acquire`・`capable` | 開始の排他の中で試す | `handoff` だけなら 1 回。`handoff` と `takeover` の両方なら排他を取り直して打ち切らない。実行のロックが空いても、対応版のロックをほかが持てば取らない | 上限で `StoreInUse` |
+| `start_run`・`wait_ready`・`notify_ready` | 表の 9 行（起動・排他・時計を差し替える）。区切り停止で前のバージョンがロックを持つ場合は、単独のテストで引き継ぎと通知の待ちを確かめる | 通知の前の 2 回目の `start` は子を起動しない | 期限切れの子を終了させる |
+| `acquire`・`capable` | 開始の排他の中で試す | `handoff` だけなら 1 回。`handoff` と `takeover` の両方なら排他を取り直して打ち切らない。引き継ぎの待ちの間隔は倍々で `max_interval` まで。実行のロックが空いても、対応版のロックをほかが持てば取らない | 上限で `StoreInUse` |
 | `take_over`・`resume_cancelled`・`wake` | 印（ID と作成の時刻を持つ） → 取り消し → 退避されていれば戻す → 再開 → 印を消す。期限内の印がある場合も対象を印に載せて取り消し、合図を送り、真を返す。今の記録が印の実行を持てば足し、持たなければ書き直す。再開の直後の中断と、取り消し前の正常終了は、再開せずに印を消す。前の `run` がロックを取った直後で実行がまだ無い場合は、待ちの間に現れた実行を取り消す | 当たる記録なし・次の番号の ID・記録のファイルなし（作らない） | 送れなくても成功 |
 | `_row_resumed`・`parser` | `next` を打つとマーカー | 番号なし・古い番号 | 結果がスキーマを通る |
 | `_cmd_run` | `--instructed` は指示を書かない | 引数なしは書く | 完了した計画は何もしない |
