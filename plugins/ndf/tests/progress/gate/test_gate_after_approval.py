@@ -13,6 +13,8 @@ from ndf.core import route
 from ndf.progress import gate, invoke, model, run
 from ndf.progress.gate import answering, asking
 
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 BY = "human:reviewer"
 
 

@@ -58,6 +58,9 @@ def sprint(repo, monkeypatch):
     subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "集めた"], cwd=repo, check=True)
     gathered = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
     sprint_fixture.with_remote(repo)
+    # 承認した単位を流す経路（開始前の確かめと単位ごとのプラン）は test_units_invoke.py が確かめる。ここは各行のテンプレートを組む
+    monkeypatch.setattr(invoke.units_invoke, "prepare", lambda run_, work_dir, cwd: None)
+    monkeypatch.setattr(invoke.units_invoke, "run_stage", lambda run_, work_dir, cwd, ports: None)
     return _sprint(repo, monkeypatch, gathered)
 
 
@@ -76,6 +79,8 @@ def _sprint(repo: Path, monkeypatch, gathered: str, defaults: dict = DEFAULTS, p
     monkeypatch.setattr(issue_values, "issue_text", lambda location, n, repo=None: (f"#{n} の題", f"#{n} の本文"))
     values = {"worktree": str(repo), "branch": BRANCH, "design_pr": 7, "pr": 8, "product_version": "11.0.0", "gathered": gathered}
     values["delivery"] = {"target": "t", "kind": "auto", "trigger": "cd", "channel": "production", "versioned": True}
+    # 工程「計画」と、設計の PR のレビュー・単位の確かめの出力（#3702）
+    values.update(sprint_fixture.review_values(ISSUE, gathered))
     # 承認ゲートの直前の MVV 判定は人へ問う側（省かない）に倒す（#3745）
     values["mvv_gate"] = {"gate": "design", "skip": False, "verdict": None, "why": ["テストでは判定しない"]}
     plans: list[dict] = []
@@ -85,6 +90,10 @@ def _sprint(repo: Path, monkeypatch, gathered: str, defaults: dict = DEFAULTS, p
             if r.kind == invoke.SCRIPT and argv[-1] == "gathered":
                 # 工程「実装」の最後のステップ（ndf progress gathered）は集めた時点を返す
                 out = result.result("progress", "ok", "集めた時点", outputs={"gathered": values["gathered"]})
+                return subprocess.CompletedProcess(argv, 0, json.dumps(out) + "\n", "")
+            if r.step in ("units-check", "design-sync"):
+                held = {"design_units": values["design_units"]} if r.step == "units-check" else None
+                out = result.result("progress", "ok", f"{r.step} を終えた", outputs=held)
                 return subprocess.CompletedProcess(argv, 0, json.dumps(out) + "\n", "")
             if r.kind == invoke.SCRIPT:
                 # 承認ゲートの直前の MVV 判定（ndf records mvv gate）は人へ問う側の結果を返す
@@ -107,7 +116,7 @@ def _sprint(repo: Path, monkeypatch, gathered: str, defaults: dict = DEFAULTS, p
         records=lambda cwd: Records(),
         sleep=lambda s: None,
     )
-    return SimpleNamespace(env=env, plans=plans)
+    return SimpleNamespace(env=env, plans=plans, observe=sprint_fixture.observed(values))
 
 
 def _new(capsys, mode: str) -> str:
@@ -117,7 +126,7 @@ def _new(capsys, mode: str) -> str:
     return out["metrics"]["machine_id"]
 
 
-def _turn(st, tid: str, repo: Path, env: run.Env) -> dict:
+def _turn(st, tid: str, repo: Path, env: run.Env, observe=gate.no_observe) -> dict:
     """`next` を打ち、作業を起動したらその作業を同じプロセスで流す。承認ゲートには承認で回答する。
 
     承認ゲート（`ndf.listen`）への回答は、質問の id を持つ `ndf answer` だけが受ける（3364-2）。"""
@@ -130,7 +139,11 @@ def _turn(st, tid: str, repo: Path, env: run.Env) -> dict:
     m = run.decide(v)
     if m.step is not None and invoke.is_listen(m.step):
         q = gate.question(v, m)
-        gate.answer(st, tid, gate.Answer(q.id, "approved", "人が回答した", "human:test", f"test-{q.id}"))
+        # 承認の記録を持つ承認ゲート（standard の設計）は、今の PR を読めなければ回答できない
+        recorded = observe is not gate.no_observe and m.stage is not None and m.stage.name == "ドキュメントレビュー"
+        seen = gate.Target(observe(q).head) if recorded else None
+        a = gate.Answer(q.id, "approved", "人が回答した", "human:test", f"test-{q.id}", seen=seen or gate.Target())
+        gate.answer(st, tid, a, observe if recorded else gate.no_observe)
     else:
         run.answer(st, tid, out["metrics"]["stage"], "approved", "人が回答した", None)
     return out
@@ -144,7 +157,7 @@ def _called_plans(mode: str) -> set[str]:
 def test_next_carries_a_sprint_to_the_last_row_with_the_real_templates(repo, st, sprint, capsys, mode):
     tid = _new(capsys, mode)
     for _ in range(MAX_TURNS):
-        out = _turn(st, tid, repo, sprint.env)
+        out = _turn(st, tid, repo, sprint.env, sprint.observe)
         assert out["status"] in ("ok", "gate"), out
         if out["metrics"].get("state") == "completed":
             break
@@ -153,7 +166,8 @@ def test_next_carries_a_sprint_to_the_last_row_with_the_real_templates(repo, st,
     v = run.read(st, tid)
     assert {v.rows[s.name].state for s in v.snap.stages} == {"finished"}
     # 工程の定義が呼ぶどのプランもテンプレートから埋め切れ、差し込みの出所（課題・設定・既定）の値が載る
-    assert {p["name"].removesuffix(f"-{BRANCH}") for p in sprint.plans} == _called_plans(mode)
+    # 設計の PR の CI の待ちと承認した PR のマージのプランは、名前がブランチでなく PR の番号で終わる
+    assert {p["name"].removesuffix(f"-{BRANCH}").removesuffix("-7") for p in sprint.plans} == _called_plans(mode)
     text = json.dumps(sprint.plans, ensure_ascii=False)
     assert "{{" not in text and "ndf-worker" in text and "ndf-review" in text and f"#{ISSUE} の題" in text
     if mode == "standard":
@@ -182,7 +196,7 @@ def test_standard_sprint_without_the_rebuild_setting_launches_the_default_comman
     tid = _new(capsys, "standard")
     wanted = {"design", "document-rebuild"}
     for _ in range(MAX_TURNS):
-        out = _turn(st, tid, repo, s.env)
+        out = _turn(st, tid, repo, s.env, s.observe)
         if wanted <= {p["name"].removesuffix(f"-{BRANCH}") for p in s.plans}:
             break
         assert out["status"] in ("ok", "gate"), out
@@ -221,7 +235,7 @@ def test_requirements_stage_starts_the_worker_by_the_default_of_params(repo, st,
     # worker を起動する。作業場所は作業の定義（kinds.json の cwd）が決めるので、既定の並びに --cwd を置かない
     s = _sprint(repo, monkeypatch, "0" * 40, {"gate": DEFAULTS["gate"]})
     tid = _new(capsys, "standard")
-    out = _turn(st, tid, repo, s.env)
+    out = _turn(st, tid, repo, s.env, s.observe)
     assert out["status"] in ("ok", "gate"), out
     assert s.plans[0]["name"] == "requirements"
     work = next(step["run"] for step in s.plans[0]["steps"] if step["id"] == "work")
@@ -388,9 +402,11 @@ PROJECT_WITHOUT_REVIEW = {**PROJECT, "workflow": {"launch": {k: v for k, v in PR
 
 def test_docs_ci_plan_watches_the_reviewed_pr_and_head(planned, tmp_path):
     run_ = _review_run(planned, "docs-ci", "docs-ci", inputs={"reviewed": REVIEWED})
-    argv = _rendered(run_, planned, tmp_path)["ci"]["run"]
-    assert argv == [
-        "ndf", "ci", "watch", "--repo", "o/r", "--pr", "12", "--head", "a" * 40,
+    steps_ = _rendered(run_, planned, tmp_path)
+    # 衝突は CI の待ちが読む PR で確かめ、マージするのはレビューしたマージ先である
+    assert steps_["base-sync"]["run"][-1] == "sprint/x"
+    assert steps_["ci"]["run"] == [
+        "ndf", "ci", "watch", "--repo", "o/r", "--pr", "12", "--head", "a" * 40, "--base", "sprint/x",
         "--required=pytest", "--budget", "3600",
     ]  # fmt: skip
 

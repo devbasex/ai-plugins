@@ -52,6 +52,8 @@ class StageDef:
     outputs: tuple[str, ...] = ()
     # 文脈にあるときだけ読むキー（無くても工程を流す。#3879 の gathered）
     optional_inputs: tuple[str, ...] = ()
+    # `outputs` のうち、出力に無くても工程を終えられるキー（あれば文脈へ書く）
+    optional_outputs: tuple[str, ...] = ()
     input_ref: Optional[str] = None
     output_ref: Optional[str] = None
     # 実装計画のレビューの単位ごとに流す工程（#4369）
@@ -124,7 +126,9 @@ def _frozen(value: Any) -> Any:
 
 def _stage_dict(s: StageDef) -> dict[str, Any]:
     steps = [{k: v for k, v in vars(st).items() if k != "stage"} for st in s.steps]
-    return {**{k: _plain(v) for k, v in vars(s).items() if k != "steps"}, "steps": steps}
+    # 空の `optional_outputs` は書かない。この欄を知らないバージョンの形の確かめ（定義に無い欄を拒む）が、欄を使わない定義を読めるようにする
+    held = {k: _plain(v) for k, v in vars(s).items() if k != "steps" and (k != "optional_outputs" or v)}
+    return {**held, "steps": steps}
 
 
 def _stage_from(raw: Mapping[str, Any]) -> StageDef:
@@ -298,7 +302,12 @@ def resolve_enabled(
 def _refuse_disabled_gate(stage: StageDef, declared: Mapping[str, Mapping[str, Any]], disables: Mapping[str, str]) -> None:
     """承認ゲートの工程を、スプリントの引数かプロジェクトの設定で無効にしようとしていれば断る。"""
     off_by_project = stage.name in declared and not declared[stage.name]["enabled"]
-    if stage.gates and (stage.name in disables or off_by_project):
+    if stage.gates and off_by_project:
+        raise model.Refused(
+            f"{gate_refusal(stage)}: プロジェクトの設定（project.json）の workflow.stages から {stage.name} の項目を消して打ち直す"
+            "（承認ゲートの無いモードで外すときは ndf progress new の --disable を使う）"
+        )
+    if stage.gates and stage.name in disables:
         raise model.Refused(gate_refusal(stage))
 
 

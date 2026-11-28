@@ -99,7 +99,12 @@
         "metadata": {
           "ndf": {
             "kind": "record",
-            "range": "none"
+            "range": "none",
+            "modes": [
+              "light",
+              "operation",
+              "documentation"
+            ]
           }
         },
         "output": {
@@ -129,9 +134,7 @@
             "range": "none",
             "gate": "design",
             "modes": [
-              "documentation",
-              "legacy-refactor",
-              "standard"
+              "documentation"
             ]
           }
         },
@@ -161,9 +164,7 @@
             "range": "none",
             "gate": "design",
             "modes": [
-              "documentation",
-              "legacy-refactor",
-              "standard"
+              "documentation"
             ]
           }
         },
@@ -185,7 +186,12 @@
         "metadata": {
           "ndf": {
             "kind": "merge",
-            "range": "none"
+            "range": "none",
+            "modes": [
+              "light",
+              "operation",
+              "documentation"
+            ]
           }
         },
         "output": {

@@ -9,6 +9,7 @@ from pathlib import Path
 import strategy_fixture
 
 from ndf.core import route
+from ndf.progress import gate
 
 
 def sprint_repo(tmp_path: Path, project: dict | None = None) -> Path:
@@ -37,6 +38,45 @@ def with_worker(monkeypatch) -> None:
 def without_worker(monkeypatch) -> None:
     """params.json の worker の既定を外す（差し込みがどの出所からも決まらない場合を作るため）。"""
     _set_worker(monkeypatch, None)
+
+
+def review_values(issue: int, head: str) -> dict:
+    """standard の工程「計画」・設計の PR のレビュー・単位の確かめが出す値（#3702）。`head` はレビューしたコミット。"""
+    unit = {
+        "kind": "unit",
+        "file": f"issues/issue-{issue}-plan.units.json",
+        "name": "単位",
+        "order": 1,
+        "merge": 1,
+        "after": [],
+        "issues": [issue],
+        "tasks": [{"id": "T1", "issue": issue}],
+        "criteria": [f"{issue}:1"],
+        "lines": 10,
+        "touches": ["a.py"],
+    }
+    reviewed = {"repo": "o/r", "pr": 7, "head": head, "base": "main"}
+    units = {
+        "head": head,
+        "branch": "sprint/s1",
+        "issues": [issue],
+        "handling": {str(issue): {"handling": "実装する", "into": None}},
+        "omitted": [],
+        "limits": {"target": 400, "max": 1000},
+        "criteria": {str(issue): 1},
+        "units": [unit],
+    }
+    return {"plan_omitted": [], "reviewed": reviewed, "design_units": units}
+
+
+def observed(values: dict):
+    """設計承認ゲートが読む今の PR（レビューした対象のまま）を返す観測を作る。"""
+
+    def observe(q, *, material=True):
+        got = values["reviewed"]
+        return gate.Target(got["head"], None, got["repo"], got["pr"], got["base"], False)
+
+    return observe
 
 
 def _set_worker(monkeypatch, default: list[str] | None) -> None:

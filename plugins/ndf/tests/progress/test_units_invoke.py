@@ -45,6 +45,8 @@ from ndf.progress import (
 from ndf.progress.plan_runs import StageRun
 from ndf.progress.units_flow import RoundState
 
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 BRANCH = "sprint/s1"
 PROJECT = {"ci": {"required_checks": ["pytest"]}}
 PLAN = "issues/issue-3-plan.md"

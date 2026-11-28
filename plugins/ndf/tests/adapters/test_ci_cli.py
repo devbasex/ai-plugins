@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -891,6 +892,94 @@ def test_issue_3702_watch_head_is_approval_stale_when_the_pr_moves(monkeypatch, 
     _serve_heads(monkeypatch, heads, [run("pytest", rid=1), run("doc-lint", rid=2)])
     assert ci_cli.main([*ARGS, "--head", HEAD]) == causes.exit_code("approval_stale")
     assert last_result(capsys.readouterr().out)["cause"]["kind"] == "approval_stale"
+
+
+def _serve_targets(monkeypatch: pytest.MonkeyPatch, targets: list[tuple[str, str]]) -> None:
+    """PR を読むたびに `targets` の次の（マージ先, mergeable_state）を返す（尽きたら最後）。HEAD は変えず、チェックは通る。"""
+    runs = [run("pytest", rid=1), run("doc-lint", rid=2)]
+    left = list(targets)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/pulls/7"):
+            base, state = left.pop(0) if len(left) > 1 else left[0]
+            mergeable = {"clean": True, "dirty": False}.get(state)
+            shut = {"state": "closed", "merged": state == "merged"} if state in ("closed", "merged") else {}
+            return httpx.Response(200, json={**PULL, **shut, "base": {"ref": base}, "mergeable_state": state, "mergeable": mergeable})
+        if path.endswith("/check-runs"):
+            return httpx.Response(200, json={"total_count": len(runs), "check_runs": runs})
+        return httpx.Response(404, json={"message": "not found"})
+
+    monkeypatch.setattr(github, "client", lambda **_: offline_client(handler))
+
+
+@pytest.mark.parametrize(
+    ("targets", "kind"),
+    [
+        ([("main", "dirty")], "approval_stale"),
+        ([("develop", "clean"), ("main", "clean")], "approval_stale"),
+        ([("develop", "dirty")], "base_conflict"),
+        ([("develop", "unknown"), ("develop", "dirty")], "base_conflict"),
+    ],
+    ids=["retargeted-and-dirty", "retargeted-at-success", "dirty-at-start", "dirty-at-success"],
+)
+def test_issue_3702_watch_base_checks_the_target_before_the_conflict(monkeypatch, capsys, last_result, targets, kind: str) -> None:
+    """`--base` があれば、マージ先が違えば approval_stale、同じマージ先との衝突は base_conflict で、成功にしない。"""
+    _serve_targets(monkeypatch, targets)
+    assert ci_cli.main([*ARGS, "--head", HEAD, "--base", "develop"]) == causes.exit_code(kind)
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == kind
+
+
+@pytest.mark.parametrize(
+    ("targets", "budget", "kind", "waits"),
+    [
+        ([("develop", "unknown"), ("develop", "unknown"), ("develop", "clean")], "60", None, 1),
+        ([("develop", "unknown"), ("develop", "unknown"), ("develop", "dirty")], "60", "base_conflict", 1),
+        ([("develop", "unknown")], "15", "infra_wait", 2),
+        ([("develop", "unknown"), ("develop", "unknown"), ("develop", "closed")], "60", "precondition", 1),
+        ([("develop", "unknown"), ("develop", "unknown"), ("develop", "merged")], "60", None, 1),
+    ],
+    ids=["settles-clean", "settles-dirty", "never-settles", "closed-while-waiting", "merged-while-waiting"],
+)
+def test_issue_3702_watch_base_does_not_pass_while_mergeability_is_unknown(
+    monkeypatch, capsys, last_result, targets, budget: str, kind: str | None, waits: int
+) -> None:
+    """必須チェックが通っても衝突の判定が出ていなければ、待ちの予算の残りで読み直し、出なければ infra_wait で止まる。"""
+    _serve_targets(monkeypatch, targets)
+    slept: list[float] = []
+    monkeypatch.setattr(ci_cli, "Watch", functools.partial(ci_cli.Watch, sleep=slept.append, clock=lambda: sum(slept)))
+    code = ci_cli.main([*ARGS, "--budget", budget, "--head", HEAD, "--base", "develop"])
+    assert code == (causes.exit_code(kind) if kind else 0) and len(slept) == waits
+    captured = capsys.readouterr()
+    assert captured.err.count("衝突の判定を待っている") == waits
+    got = last_result(captured.out)
+    assert got["metrics"]["elapsed"] == sum(slept)
+    assert kind is None or got["cause"]["kind"] == kind
+
+
+def test_issue_3702_watch_keeps_elapsed_when_the_reread_hits_the_api_limit(monkeypatch, capsys, last_result) -> None:
+    """衝突の判定の読み直しが API の上限で失敗した停止も、経過の秒と retry_after を持つ。"""
+    _serve_targets(monkeypatch, [("develop", "unknown")])
+    slept: list[float] = []
+    monkeypatch.setattr(ci_cli, "Watch", functools.partial(ci_cli.Watch, sleep=slept.append, clock=lambda: sum(slept)))
+    read_pull = ci_cli.GitHub.pull
+
+    def limited(hub, number: int):
+        if slept:
+            raise github.GitHubError("API の利用上限", 403, retry_after=900.0)
+        return read_pull(hub, number)
+
+    monkeypatch.setattr(ci_cli.GitHub, "pull", limited)
+    code = ci_cli.main([*ARGS, "--budget", "60", "--head", HEAD, "--base", "develop"])
+    got = last_result(capsys.readouterr().out)
+    assert code == causes.exit_code("infra_wait") and got["cause"]["retry_after"] == 900.0
+    assert len(slept) == 1 and got["metrics"]["elapsed"] == sum(slept)
+
+
+def test_issue_3702_watch_base_needs_head(monkeypatch, capsys, last_result) -> None:
+    """`--base` だけの起動は、PR を読まずに invalid。"""
+    read = _serve_heads(monkeypatch, [HEAD], [])
+    assert ci_cli.main([*ARGS, "--base", "develop"]) == causes.exit_code("invalid") and read == []
 
 
 def test_issue_3702_watch_without_head_reads_the_pr_once(monkeypatch, capsys, last_result) -> None:

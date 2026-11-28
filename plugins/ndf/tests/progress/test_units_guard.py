@@ -21,25 +21,13 @@ HEAD = "a" * 40
 RECORD = {"review": {"head": HEAD}}
 
 
-def _gated(snap: stages.Snapshot) -> stages.Snapshot:
-    """工程「ドキュメントレビュー」が設計承認ゲートを持つ定義（配る定義にはまだ無い）。"""
-    gate_step = next(st for s in snap.stages for st in s.steps if st.id == "design-gate")
-    return dataclasses.replace(
-        snap,
-        stages=tuple(
-            dataclasses.replace(s, steps=(*s.steps, dataclasses.replace(gate_step, stage=s.name))) if s.id == "document-review" else s
-            for s in snap.stages
-        ),
-    )
-
-
 @pytest.fixture
 def make(repo, st):
     """スプリントのステートマシンを作り、その ID を返す。`approval` は分け方の承認が要る定義か。"""
 
     def create(name: str = "s1", *, approval: bool, issues=(ISSUE,), branch: str | None = SPRINT) -> str:
-        snap = definition.load_definition("standard")
-        snap = _gated(snap) if approval else snap
+        # standard は工程「ドキュメントレビュー」に設計承認ゲートがあり、light は分け方の承認が要らない
+        snap = definition.load_definition("standard" if approval else "light")
         context = {"issues": list(issues), "mode": "standard", **({} if branch is None else {"branch": branch})}
         doc = {**stages.snapshot_dict(snap), "context": context, "enablement": {}}
         with store.transaction(st) as conn:
@@ -196,7 +184,7 @@ def test_an_unregistered_sprint_branch_is_stopped_even_when_an_issue_meets_anoth
 def test_a_finished_sprint_and_another_repository_are_not_read(repo, st, make):
     tid = make(approval=True)
     assert command.main(["cancel", tid, "--reason", "やめた"]) == 0
-    snap = _gated(definition.load_definition("standard"))
+    snap = definition.load_definition("standard")
     doc = {**stages.snapshot_dict(snap), "context": {"issues": [ISSUE]}, "enablement": {}}
     with store.transaction(st) as conn:
         store.create_machine(conn, ("sprint", "other/repo", "s9"), None, doc, [])

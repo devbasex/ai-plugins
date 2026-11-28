@@ -16,6 +16,8 @@ from ndf.progress.gate import asking
 
 import scenes
 
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 HEAD = "a" * 40
 
 

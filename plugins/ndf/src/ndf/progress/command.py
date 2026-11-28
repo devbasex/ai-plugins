@@ -570,8 +570,9 @@ def _check_carry(a: argparse.Namespace, carry: Carry, repo: str) -> dict[str, An
 def _carried(a: argparse.Namespace, snap: stages.Snapshot, disables: Mapping[str, str], carry: Carry | None, repo: str) -> dict[str, Any]:
     """無効にした工程の定義の `outputs` のキーを、中止した写し元の文脈から取る。写せなければ `WorkflowDefError`。
 
-    `--carry` を渡したら、写すキーが無くても写し元を確かめる（黙って受けない）。"""
-    keyed = [(s.name, key) for s in snap.stages if s.name in disables for key in s.outputs]
+    `optional_outputs` のキーは写し元にあれば写す。`--carry` を渡したら、写すキーが無くても写し元を確かめる（黙って受けない）。"""
+    disabled = [s for s in snap.stages if s.name in disables]
+    keyed = [(s.name, key) for s in disabled for key in s.outputs if key not in s.optional_outputs]
     if carry is None:
         if not keyed:
             return {}
@@ -583,7 +584,7 @@ def _carried(a: argparse.Namespace, snap: stages.Snapshot, disables: Mapping[str
     missing = [f"{name} の {key}" for name, key in keyed if key not in source]
     if missing:
         raise definition.WorkflowDefError([f"--carry のステートマシンの文脈に無い出力のキー: {', '.join(missing)}"])
-    return {key: source[key] for _, key in keyed}
+    return {key: source[key] for s in disabled for key in s.outputs if key in source}
 
 
 def _new_doc(snap: stages.Snapshot, context: dict[str, Any], enabled: Mapping[str, stages.Enablement]) -> dict[str, Any]:

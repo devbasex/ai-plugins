@@ -12,8 +12,17 @@ PER_PAGE = 100
 
 PULL_FIELDS = (  # PR を読むときの GraphQL の選択（`Pull.from_graphql` が読む項目）
     "number state merged headRefOid headRefName baseRefName body mergeStateStatus author { login } authorAssociation mergeCommit { oid }"
-    " title isInMergeQueue isCrossRepository"
+    " title isInMergeQueue isCrossRepository mergeable"
 )
+
+
+# GraphQL の `mergeable`（MergeableState）→ REST の `mergeable` と同じ値。表に無い値（`UNKNOWN`）は None（計算中）
+_GRAPHQL_MERGEABLE = {"MERGEABLE": True, "CONFLICTING": False}
+
+
+def _mergeable_of(value: Any) -> Optional[bool]:
+    """REST の `mergeable`。真偽値でなければ（null・無い）None。"""
+    return value if isinstance(value, bool) else None
 
 
 def text_of(value: Any) -> str:
@@ -100,6 +109,7 @@ class Pull(NamedTuple):
     queued: bool = False  # マージキューに入っているか（GraphQL で読んだときだけ分かる。REST では偽。#4409 の決定 8）
     title: str = ""  # PR の題（承認の質問の文を作る。#4446）
     cross_repository: bool = False  # head のブランチがフォークにあるか
+    mergeable: Optional[bool] = None  # 衝突の有無。真は衝突なし、偽は衝突あり、None は GitHub が計算中
 
     @property
     def authored(self) -> Authored:
@@ -114,7 +124,7 @@ class Pull(NamedTuple):
             head_ref=text_of(head["ref"]), base_ref=text_of(base["ref"]), body=text_of(raw["body"]), title=text_of(raw.get("title")),
             merge_state=text_of(raw["mergeable_state"]).lower(), author=_login(raw["user"]),
             association=text_of(raw["author_association"]).upper(), merge_sha=text_of(raw.get("merge_commit_sha")) if raw["merged"] else "",
-            cross_repository=_from_fork(head, base),
+            cross_repository=_from_fork(head, base), mergeable=_mergeable_of(raw.get("mergeable")),
         )  # fmt: skip
 
     @classmethod
@@ -125,7 +135,7 @@ class Pull(NamedTuple):
             body=text_of(raw["body"]), title=text_of(raw.get("title")), merge_state=text_of(raw["mergeStateStatus"]).lower(),
             author=_login(raw["author"]), association=text_of(raw["authorAssociation"]).upper(), queued=raw.get("isInMergeQueue") is True,
             merge_sha=text_of(raw["mergeCommit"].get("oid")) if isinstance(raw.get("mergeCommit"), dict) else "",
-            cross_repository=bool(raw.get("isCrossRepository")),
+            cross_repository=bool(raw.get("isCrossRepository")), mergeable=_GRAPHQL_MERGEABLE.get(text_of(raw.get("mergeable"))),
         )  # fmt: skip
 
 
