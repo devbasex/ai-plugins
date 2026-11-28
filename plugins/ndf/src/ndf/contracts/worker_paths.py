@@ -39,6 +39,7 @@ from ndf.contracts.worker_paths_open import (
     open_subdir,
     open_workdir,
     resolve_existing,
+    reuse_group_checks,
 )
 
 __all__ = [
@@ -82,6 +83,7 @@ __all__ = [
     "report_paths",
     "reset_report",
     "resolve_existing",
+    "reuse_group_checks",
     "staged_write",
     "write_file",
 ]

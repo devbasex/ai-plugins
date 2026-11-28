@@ -16,6 +16,7 @@ import pwd
 import stat
 import sys
 from collections.abc import Iterable, Iterator
+from contextvars import ContextVar
 from pathlib import Path
 from typing import NamedTuple, Optional
 
@@ -335,7 +336,33 @@ def _entry_fixed(parent: int, child: Optional[os.stat_result]) -> bool:
 
 def others_write(st: os.stat_result) -> bool:
     """モードが、呼んだ利用者だけの個人グループ（`_private_group`）を除くグループかほかの利用者に書き込みを許すか。"""
-    return bool(st.st_mode & 0o002 or (st.st_mode & 0o020 and not _private_group(st.st_gid)))
+    return bool(st.st_mode & 0o002 or (st.st_mode & 0o020 and not _known_private_group(st.st_gid)))
+
+
+# `reuse_group_checks` の中だけで持つ、gid ごとの `_private_group` の結果
+_GROUP_CHECKS: ContextVar[Optional[dict[int, bool]]] = ContextVar("ndf_group_checks", default=None)
+
+
+@contextlib.contextmanager
+def reuse_group_checks() -> Iterator[None]:
+    """この中では、個人グループかの判定（アカウントとグループの全件の列挙）を gid ごとに 1 回にする。
+
+    1 回の読み出しを囲む。抜けると結果を捨てるので、後の呼び出しは所属の変化を読み直す。所有者とモードは毎回見る。
+    """
+    token = _GROUP_CHECKS.set({})
+    try:
+        yield
+    finally:
+        _GROUP_CHECKS.reset(token)
+
+
+def _known_private_group(gid: int) -> bool:
+    known = _GROUP_CHECKS.get()
+    if known is None:
+        return _private_group(gid)
+    if gid not in known:
+        known[gid] = _private_group(gid)
+    return known[gid]
 
 
 def _private_group(gid: int) -> bool:

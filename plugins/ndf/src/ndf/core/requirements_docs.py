@@ -56,7 +56,7 @@ def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]
     """
     folder = Path(root).resolve() / _FOLDER
     try:
-        with worker_paths.open_workdir(folder) as wd:
+        with worker_paths.open_workdir(folder) as wd, worker_paths.reuse_group_checks():
             names = _names(wd, numbers)
             if not names:
                 return {}
