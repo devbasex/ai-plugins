@@ -19,6 +19,7 @@ from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.raised_decide import (
     add_protect as _protect,
     askable as _askable,
+    body_key as _body_key,
     inherit_protect as _inherit_protect,
     located as _located,
     named_any as _named_any,
@@ -287,11 +288,10 @@ class FindingJournal:
         self.returned = []
         _unlower(by_key, raised, items)
         for item in raised:
-            text = item.get("text")
-            text = text.strip() if isinstance(text, str) else ""
-            if not text:
+            key = _body_key(item.get("text"))
+            if key is None:
                 continue
-            key = oscillation.finding_key(text)
+            text = item["text"].strip()
             named = criteria_decide.mvv_item(item.get("mvv"), items)
             known = by_key.get(key)
             parked = known is not None and PARKED in known

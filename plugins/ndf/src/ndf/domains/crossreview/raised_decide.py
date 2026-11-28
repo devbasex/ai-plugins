@@ -24,6 +24,12 @@ def nonblank_text(value: object) -> Optional[str]:
     return value if isinstance(value, str) and value.strip() else None
 
 
+def body_key(text: object) -> Optional[str]:
+    """指摘の本文から、前後の空白を除いてキーを作る。文字列でないか空白だけなら None。"""
+    body = nonblank_text(text)
+    return None if body is None else oscillation.finding_key(body.strip())
+
+
 def located(item: Mapping[str, Any]) -> dict[str, Any]:
     """相手役が返した重要度と位置（`severity`・`path`・`line`。#3941）のうち、形の合うものだけ。"""
     out: dict[str, Any] = {}
@@ -121,8 +127,7 @@ def unlower(by_key: Mapping[Any, dict[str, Any]], raised: Sequence[Mapping[str, 
     `journal._classify`、保護の対象を元の重要度へ戻すのは `restore_lowered` が行う。#4363"""
     lowered = {key for key, row in by_key.items() if criteria_decide.is_lowered(row)}
     for item in raised:
-        text = item.get("text")
-        key = oscillation.finding_key(text.strip()) if isinstance(text, str) and text.strip() else None
+        key = body_key(item.get("text"))
         if key not in lowered:
             continue
         row = by_key[key]
