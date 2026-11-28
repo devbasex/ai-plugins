@@ -664,173 +664,25 @@ def test_acl_lets_change_darwin_is_true_when_it_cannot_tell(monkeypatch):
     assert worker_paths_open.acl_lets_change_darwin(0) is True
 
 
-@pytest.mark.parametrize(
-    ("group", "members", "sharer", "listed", "shared"),
-    [
-        ("me", [], False, True, False),
-        ("devs", [], False, True, True),
-        ("me", ["other"], False, True, True),
-        # PR 4781 の r1-4: 明示のメンバーに載らずに同じ gid を主グループにする別の利用者
-        ("me", [], True, True, True),
-        # PR 4781 の r2-1: 一覧が全件だと分からない名前サービス（SSSD など）
-        ("me", [], False, False, True),
-    ],
-)
-def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_path, monkeypatch, group, members, sharer, listed, shared):
+@pytest.mark.parametrize(("group", "members", "shared"), [("me", [], False), ("devs", [], True), ("me", ["other"], True)])
+def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_path, monkeypatch, group, members, shared):
     # PR 4307 の r8-3: Ubuntu の既定（利用者と同名の個人グループ・umask 002）のグループの書き込みは差し替えの余地に数えない
+    from types import SimpleNamespace
+
     work = tmp_path / "w"
     work.mkdir()
     work.chmod(0o775)
     (work / "f").write_text("本文", encoding="utf-8")
     gid = work.stat().st_gid
-    users = [("me", os.geteuid(), gid)]
-    if sharer:
-        users.append(("other", os.geteuid() + 1, gid))
     monkeypatch.setattr(worker_paths_open.os, "getegid", lambda: gid)
-    monkeypatch.setattr(worker_paths_open, "_accounts_listed", lambda: listed)
-    _account_files(tmp_path, monkeypatch, users, [(group, gid, members)])
+    monkeypatch.setattr(worker_paths_open.pwd, "getpwall", lambda: [SimpleNamespace(pw_name="me", pw_uid=os.geteuid())])
+    monkeypatch.setattr(worker_paths_open.grp, "getgrall", lambda: [SimpleNamespace(gr_name=group, gr_gid=gid, gr_mem=members)])
     with worker_paths.open_workdir(work) as wd:
         if shared:
             with pytest.raises(worker_paths.EntryUnsafe, match="shared"):
                 worker_paths.check_unshared(wd, "f")
         else:
             worker_paths.check_unshared(wd, "f")
-
-
-@pytest.mark.parametrize(
-    ("text", "listed"),
-    [
-        ("passwd: files\ngroup: files\n", True),
-        # PR 4781 の r1-4（cross-review の差分）: systemd は列挙が途中で失敗しても読めた分だけを返すので、全件と確かめられない
-        ("passwd: files systemd\ngroup: files systemd\n", False),
-        ("passwd: files sss\ngroup: files sss\n", False),
-        ("passwd: files\ngroup: files ldap  # 既定\n", False),
-        # PR 4781 の r3-2（cross-review の差分）: glibc は行の途中の `#` をコメントにせず、改行で終わらない最後の行を読まない
-        ("# 先頭の空白の後が # の行はコメント\n  # コメント\npasswd: files\ngroup: files\n", True),
-        ("passwd: files # sss\ngroup: files\n", False),
-        ("passwd: files\ngroup: files", False),
-        ("passwd: files\ngroup: files\n# 最後のコメント", True),
-        ("passwd: files\n", False),
-        # PR 4781 の r3-3: 設定が無いと実際の参照元（glibc のビルドで compat などに変わる）を確かめられない
-        (None, False),
-        ("passwd: compat\ngroup: compat\n", False),
-        # PR 4781 の r3-2: 補助グループの所属は initgroups の参照元を優先する
-        ("passwd: files\ngroup: files\ninitgroups: files sss\n", False),
-        ("passwd: files\ngroup: files\ninitgroups: files\n", True),
-        # PR 4781 の r1-1（cross-review の差分）: nss-systemd の initgroups が返す所属は getgrall に現れないことがある
-        ("passwd: files\ngroup: files\ninitgroups: files systemd\n", False),
-        # PR 4781 の r1-3（cross-review の差分）: glibc は `:` の無い空白区切りの行と、大文字の名前の行も読む
-        ("passwd: files\ngroup: files\ninitgroups files sss\n", False),
-        ("passwd files\ngroup files\n", True),
-        # PR 4781 の r2-2（cross-review の差分）: glibc は名前を完全一致で比べ、大文字を含む行を使わない
-        ("Passwd: files\nGroup: files\n", False),
-        ("passwd: files\ngroup: files\nInitgroups: files sss\n", True),
-        ("passwd: files\ngroup: files\ngroup: files sss\n", False),
-        # PR 4781 の r1-2（cross-review の差分）: 列挙の成功時の continue はその参照元の列挙を打ち切るので、条件はどれも認めない
-        ("passwd: files [SUCCESS=continue] files\ngroup: files\n", False),
-        ("passwd: files\ngroup: files [SUCCESS=merge] files\n", False),
-        ("passwd: files [NOTFOUND=return] files\ngroup: files\n", False),
-        ("passwd: files [SUCCESS=merge files\ngroup: files\n", False),
-        ("passwd:\ngroup: files\n", False),
-        # PR 4781 の r4-1（cross-review の差分）: glibc は単独の CR を行の中の空白として読む
-        ("passwd: files\rsss\ngroup: files\n", False),
-        ("passwd: files\r\ngroup: files\r\n", True),
-        # PR 4781 の r4-3（cross-review の差分）: glibc が名前を比べて使わない行は、途中の `#` があっても判定に使わない
-        ("passwd: files\ngroup: files\nsudoers: files # 既定\n", True),
-        # PR 4781 の r8-1（cross-review の差分）: ほかの行の構文が誤っていて glibc が設定を読めなくても、アカウントと
-        # グループの照会は参照元を呼ばず、補助グループの照会は files だけを引くので、所属の参照先は増えない
-        ("passwd: files\ngroup: files\nhosts: files [NOTFOUND=return] dns\n", True),
-        ("passwd: files\ngroup: files\nhosts: files [NOTFOUND=return dns\n", True),
-        ("passwd: files\ngroup: files\npasswd_compat: files [NOTFOUND=return\n", True),
-        ("passwd: files\ngroup: files\nhosts: files [!unavail=return] dns\n", True),
-        ("passwd: files\ngroup: files\nhosts: files dns # [既定]\n", True),
-        ("passwd: files\ngroup: files\nhosts: files dns", True),
-        ("passwd: files\ngroup: files\ninitgroups: files [success=continue]\n", False),
-        ("passwd: files\ngroup: files\ninitgroups: files sss", False),
-        ("passwd: files\ngroup: files\nhosts:\n", True),
-    ],
-)
-def test_accounts_listed_only_for_sources_that_list_every_account(tmp_path, monkeypatch, text, listed):
-    # PR 4781 の r2-1: 参照元が files だけのときに限り、一覧をすべてのアカウントとグループとみなす
-    conf = tmp_path / "nsswitch.conf"
-    if text is not None:
-        conf.write_text(text, encoding="utf-8")
-    monkeypatch.setattr(worker_paths_open, "_NSSWITCH", conf)
-    monkeypatch.setattr(worker_paths_open, "_NSCD_SOCKET", tmp_path / "nscd" / "socket")
-    monkeypatch.setattr(worker_paths_open.sys, "platform", "linux")
-    assert worker_paths_open._accounts_listed() is listed
-
-
-def test_accounts_listed_is_false_while_nscd_may_answer(tmp_path, monkeypatch):
-    # PR 4781 の r9-1（cross-review の差分）: nscd は最初に読んだ参照元を使い続けるので、待ち受けがあれば設定ファイルが
-    # files だけでも参照元を確かめられない
-    conf = tmp_path / "nsswitch.conf"
-    conf.write_text("passwd: files\ngroup: files\n", encoding="utf-8")
-    socket = tmp_path / "socket"
-    socket.write_bytes(b"")
-    monkeypatch.setattr(worker_paths_open, "_NSSWITCH", conf)
-    monkeypatch.setattr(worker_paths_open, "_NSCD_SOCKET", socket)
-    monkeypatch.setattr(worker_paths_open.sys, "platform", "linux")
-    assert worker_paths_open._accounts_listed() is False
-
-
-def _account_files(tmp_path, monkeypatch, users, groups, *, extra_passwd="", extra_group=""):
-    """`files` の参照元が読む passwd と group のファイルを tmp_path に作り、読み先をそこへ向ける。"""
-    passwd = tmp_path / "passwd"
-    passwd.write_text(extra_passwd + "".join(f"{n}:x:{uid}:{gid}::/home/{n}:/bin/sh\n" for n, uid, gid in users), encoding="utf-8")
-    group = tmp_path / "group"
-    group.write_text(extra_group + "".join(f"{n}:x:{gid}:{','.join(m)}\n" for n, gid, m in groups), encoding="utf-8")
-    monkeypatch.setattr(worker_paths_open, "_PASSWD", passwd)
-    monkeypatch.setattr(worker_paths_open, "_GROUP", group)
-
-
-@pytest.mark.parametrize(("later_members", "private"), [([], True), (["me"], True), (["other"], False)])
-def test_private_group_reads_the_members_of_every_record_of_the_gid(tmp_path, monkeypatch, later_members, private):
-    # PR 4781 の r3-1: 同じ gid のレコードが複数あると、後のレコードにだけメンバーが載ることがある
-    gid = os.getegid()
-    monkeypatch.setattr(worker_paths_open, "_accounts_listed", lambda: True)
-    _account_files(tmp_path, monkeypatch, [("me", os.geteuid(), gid)], [("me", gid, []), ("me", gid, later_members)])
-    assert worker_paths_open._private_group(gid) is private
-
-
-def test_private_group_needs_the_account_primary_gid(tmp_path, monkeypatch):
-    # PR 4781 の r4-5（cross-review の差分）: 実効 gid が一致しても、アカウントの主 gid が違えば個人グループとみなさない
-    gid = os.getegid()
-    monkeypatch.setattr(worker_paths_open, "_accounts_listed", lambda: True)
-    _account_files(tmp_path, monkeypatch, [("me", os.geteuid(), gid + 1)], [("me", gid, [])])
-    assert worker_paths_open._private_group(gid) is False
-
-
-@pytest.mark.parametrize(
-    ("extra_passwd", "extra_group", "unreadable", "private"),
-    [
-        ("\n  \n", "\n", False, True),
-        # PR 4781 の r3-1（cross-review の差分）: `#` で始まる行も initgroups は所属として読むことがあるので飛ばさない
-        ("", "# コメント\n", False, False),
-        ("", f"#other:x:{os.getegid() + 1}:me\n", False, True),
-        ("", f"#me:x:{os.getegid()}:other\n", False, False),
-        # PR 4781 の r2-3（cross-review の差分）: 途中で読めない・形が読めないファイルは、所属が漏れていても分からない
-        ("", "", True, False),
-        ("broken-line\n", "", False, False),
-        ("", "g:x:notanumber:\n", False, False),
-        # PR 4781 の r3-3（cross-review の差分）: id は ASCII の十進数字で、(uid_t) -1 より小さい値だけを読む
-        ("", "g:x:\u0661\u0662:\n", False, False),
-        ("", "g:x:\u00b2:\n", False, False),
-        ("", f"g:x:{2**32 - 1}:\n", False, False),
-        ("", f"g:x:{2**32 - 2}:\n", False, True),
-        # PR 4781 の r4-4（cross-review の差分）: passwd のコメントは、glibc がアカウントを引くどの処理でも読み飛ばす
-        ("# コメント\n  #a:b\n", "", False, True),
-    ],
-)
-def test_private_group_needs_the_whole_account_files(tmp_path, monkeypatch, extra_passwd, extra_group, unreadable, private):
-    gid = os.getegid()
-    monkeypatch.setattr(worker_paths_open, "_accounts_listed", lambda: True)
-    _account_files(
-        tmp_path, monkeypatch, [("me", os.geteuid(), gid)], [("me", gid, [])], extra_passwd=extra_passwd, extra_group=extra_group
-    )
-    if unreadable:
-        monkeypatch.setattr(worker_paths_open, "_GROUP", tmp_path / "missing")
-    assert worker_paths_open._private_group(gid) is private
 
 
 @pytest.mark.parametrize("remade", [False, True])

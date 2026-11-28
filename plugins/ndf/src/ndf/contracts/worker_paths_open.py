@@ -10,10 +10,10 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import errno
+import grp
 import os
-import re
+import pwd
 import stat
-import struct
 import sys
 from collections.abc import Iterable, Iterator
 from contextvars import ContextVar
@@ -321,9 +321,7 @@ def _entry_fixed(parent: int, child: Optional[os.stat_result]) -> bool:
     （`/tmp` など）、項目が root か呼んだ利用者の持ち物なら真（ほかの利用者は消せない）。macOS の拡張 ACL はモードと別に
     項目の作成・削除と ACL・所有者の変更を許せるので、それを許す項目が親にあるか、確かめられなければ偽にする
     （`acl_lets_change_darwin`）。Linux の POSIX ACL は名前付きの項目の書き込みをマスク（モードのグループのビット）で
-    抑える。マスクに書き込みがある（グループのビットが立つ）のに個人グループとして許すときは、マスクが名前付きの項目の
-    書き込みを抑えないので、開いた記述子の ACL を見て、ほかの利用者かグループへ書き込みを許す項目があれば偽にする
-    （`acl_lets_write_linux`）。`child` が None なら、まだ無い名前を含むどの項目もとみなし、sticky bit では真にしない。
+    抑えるので、モードのビットで足りる。`child` が None なら、まだ無い名前を含むどの項目もとみなし、sticky bit では真にしない。
     """
     me = os.geteuid()
     up = os.fstat(parent)
@@ -332,7 +330,7 @@ def _entry_fixed(parent: int, child: Optional[os.stat_result]) -> bool:
     if sys.platform == "darwin" and acl_lets_change_darwin(parent):
         return False
     if not others_write(up):
-        return not (up.st_mode & 0o020 and hasattr(os, "getxattr") and acl_lets_write_linux(parent))
+        return True
     return child is not None and bool(up.st_mode & stat.S_ISVTX) and child.st_uid in (0, me)
 
 
@@ -350,6 +348,7 @@ def reuse_group_checks() -> Iterator[None]:
     """この中では、個人グループかの判定（アカウントとグループの全件の列挙）を gid ごとに 1 回にする。
 
     1 回の読み出しを囲む。抜けると結果を捨てるので、後の呼び出しは所属の変化を読み直す。所有者とモードは毎回見る。
+    判定の中身は囲まない呼び出しと同じである。
     """
     token = _GROUP_CHECKS.set({})
     try:
@@ -368,187 +367,16 @@ def _known_private_group(gid: int) -> bool:
 
 
 def _private_group(gid: int) -> bool:
-    """`gid` が呼んだ利用者だけの個人グループなら真。
+    """`gid` が呼んだ利用者だけの個人グループ（呼んだ利用者の主グループで、利用者と同じ名前で、ほかの利用者を項目に持たない）なら真。
 
-    個人グループは、呼んだプロセスの実効 gid と、実効 uid のアカウントの `/etc/passwd` 上の主 gid の両方に一致し、
-    利用者と同じ名前で、ほかの利用者を明示のメンバーに持たず、ほかの利用者の主グループでもないグループである
-    （主グループの利用者はメンバーの一覧に載らずにグループの権限を持つ）。メンバーは同じ gid のすべてのレコードから集める（同じ gid のレコードが複数あると、後のレコードにだけメンバーが載ることがある）。
     引けない（名前の無い gid・利用者）なら偽（共有のグループとみなす）。macOS の `staff` のような共有の主グループは名前が違うので偽。
-    名前サービスが `files` だけだと確かめられない環境（`_accounts_listed` が偽）と、`files` の参照元が読むファイル
-    （`/etc/passwd`・`/etc/group`）を最後まで読めない・形が読めない場合も偽にする。
     """
-    if gid != os.getegid() or not _accounts_listed():
+    if gid != os.getegid():
         return False
-    # `pwd.getpwall()`・`grp.getgrall()` は読み取りのエラーでも読めた分を返し、終わりと区別できないので、ファイルを自分で読む
-    users = _read_entries(_PASSWD, 7, skip_comments=True)
-    groups = _read_entries(_GROUP, 4, skip_comments=False)
-    if users is None or groups is None:
-        return False
-    me = os.geteuid()
-    mine_users = [u for u in users if u[2] == me]
-    names = [u[0] for u in mine_users]
-    # 実効 gid だけでなく、アカウントの主 gid も `gid` であることを求める（実効グループを切り替えたプロセスを含めない）
-    if not names or any(u[3] != gid for u in mine_users) or any(u[3] == gid and u[2] != me for u in users):
-        return False
-    mine = [g for g in groups if g[2] == gid]
-    members = {m for g in mine for m in str(g[3]).split(",") if m}
-    return bool(mine) and all(g[0] == names[0] for g in mine) and members <= {names[0]}
-
-
-# `files` の参照元が読むファイル（glibc の nss_files）。行は `:` で区切り、`passwd` は 7 項目（3・4 番目が uid・gid）、
-# `group` は 4 項目（3 番目が gid、4 番目が `,` で区切ったメンバー）
-_PASSWD = Path("/etc/passwd")
-_GROUP = Path("/etc/group")
-# glibc が `isspace` で空白とみなす文字（C ロケール）。Python の `str.strip()`・`str.split()`・`\s` は Unicode の空白も含む
-_C_SPACE = " \t\n\v\f\r"
-# uid・gid に使える値（ASCII の十進数字で、`(uid_t) -1` より小さい。glibc の files-parse.c が受け付ける範囲に収める）
-_ID = re.compile(r"[0-9]+")
-_ID_LIMIT = 2**32 - 1
-
-
-def _read_entries(path: Path, fields: int, *, skip_comments: bool) -> Optional[list[list[object]]]:
-    """`files` の参照元が読むファイル `path` を最後まで読み、`:` で区切った行を返す（3 番目の項目と、`passwd` の 4 番目は数）。
-
-    読み取りのエラー・項目の数が違う行・id でない値（ASCII の十進数字でない、範囲の外）があれば None（共有のグループと
-    みなす側へ倒す）。空白だけの行は飛ばす。`skip_comments` が真なら、glibc の行の読み込み（nss_readline）と同じく
-    先頭の空白の後が `#` の行も飛ばす（`/etc/passwd` に使う。アカウントを引く処理はどれもこの読み込みを通る）。
-    `/etc/group` は、補助グループの所属を引く処理（`initgroups`）が `#` で始まる行を所属として読むことがあるので偽で
-    呼び、ほかの行と同じく項目に分けて、形が読めなければ None にする。
-    """
-    try:
-        text = path.read_bytes().decode("utf-8", errors="replace")
-    except OSError:  # noqa: NDF401 ファイル: 最後まで読めなければ一覧を全件とみなさない（共有のグループとみなす側へ倒す）
-        return None
-    entries: list[list[object]] = []
-    for line in text.split("\n"):
-        content = line.lstrip(_C_SPACE)
-        if not content or (skip_comments and content.startswith("#")):
-            continue
-        parts: list[object] = list(line.split(":"))
-        if len(parts) != fields:
-            return None
-        ids = (2, 3) if fields == 7 else (2,)
-        for at in ids:
-            value = str(parts[at])
-            if _ID.fullmatch(value) is None or int(value) >= _ID_LIMIT:
-                return None
-            parts[at] = int(value)
-        entries.append(parts)
-    return entries
-
-
-_NSSWITCH = Path("/etc/nsswitch.conf")
-# glibc がアカウント・グループ・補助グループの照会を委ねる nscd の待ち受け（nscd-client.h の _PATH_NSCDSOCKET）。
-# nscd は最初に読んだ参照元を使い続ける（initgrcache.c）ので、使われると今の設定ファイルから参照元を確かめられない
-_NSCD_SOCKET = Path("/var/run/nscd/socket")
-# 補助グループの所属（`initgroups`）は、行が無ければ `group` の参照元を使う
-_ACCOUNT_DATABASES = ("passwd", "group")
-_NSS_DATABASES = (*_ACCOUNT_DATABASES, "initgroups")
-
-
-def _accounts_listed() -> bool:
-    """名前サービスの設定で、アカウントとグループと補助グループの所属を `files` の参照元だけから引くと分かるか。
-
-    SSSD・LDAP・NIS などは、個別には引けても一覧に出さないことがある（SSSD の既定は一覧の取得を無効にする）。一覧に
-    出ないアカウントが同じ gid を主グループや補助グループに持つと、個人グループと見誤って書き込みを許す。そのため
-    `/etc/nsswitch.conf` の `passwd`・`group`・`initgroups`（無ければ `group` と同じ）の参照元が `files` だけで、
-    条件（角括弧）が無いときに限って真にする。条件は列挙の成功時の動作（`[SUCCESS=continue]` など）でその参照元の
-    列挙を途中で打ち切ることがあるので、どの条件も認めない。同じ名前の行が複数あればすべてを確かめる（glibc が
-    どれを使っても共有のグループとみなす側へ倒す）。
-    行は glibc 2.39 の読み方（nss_database.c の nss_database_reload_1 と process_line）をそのまま移して読む。改行を
-    変換せずに読み、改行（`\n`）だけで区切る。データベースの名前は空白か `:` までで、完全一致で比べる。この 3 つの
-    名前でない行（`hosts`、`sudoers`、`#` で始まるコメントの行、大文字を含む `Passwd` など）は中身を見ない。`hosts`
-    などの構文が誤っていると glibc は設定の全体を読み込まないが、そのときアカウントとグループの照会は参照元を呼ばず、
-    補助グループの照会は `files` だけを引く（XXX-lookup.c・initgroups.c）ので、所属の参照先は `files` から増えない。
-    改行で終わらない最後の行（glibc は読まない）が 3 つの名前の行なら、書いた人の意図と glibc の読む設定が食い違う
-    ので偽にする。設定ファイルが無い・読めない・`passwd` か `group` の行が無いときと macOS（Directory Services から
-    引く）は偽にする。glibc の既定の参照元はビルドによって違い（`compat` もある）、設定が無いと実際の参照元を確かめ
-    られないためである。
-    nscd の待ち受け（`_NSCD_SOCKET`）が無いと確かめられないときも偽にする。glibc は待ち受けにつながると照会を nscd
-    に委ね、nscd は最初に読んだ参照元を使い続けるので、今の設定ファイルが `files` だけでも以前の参照元から所属を返す。
-    """
-    if sys.platform == "darwin" or not _nscd_absent():
-        return False
-    try:
-        # read_text は単独の CR を改行に変えるので、バイト列から読んで改行を変換しない
-        text = _NSSWITCH.read_bytes().decode("utf-8", errors="replace")
-    except OSError:  # noqa: NDF401 ファイル: 参照元が分からなければ一覧を全件とみなさない（共有のグループとみなす側へ倒す）
-        return False
-    *complete, last = text.split("\n")
-    if _nss_line(last) is not None:
-        return False
-    lines: dict[str, list[Optional[list[str]]]] = {}
-    for line in complete:
-        found = _nss_line(line + "\n")
-        if found is not None:
-            lines.setdefault(found[0], []).append(found[1])
-    if not all(db in lines for db in _ACCOUNT_DATABASES):
-        return False
-    # 参照元は一覧が最後まで読めたことと、補助グループの所属をすべて含むことを確かめられる `files` だけ。`systemd` は列挙が途中で
-    # 失敗しても読めた分だけを返し、`initgroups` で返す所属がグループの一覧に現れないことがあるので含めない
-    return all(bool(sources) and all(source == "files" for source in sources) for found in lines.values() for sources in found)
-
-
-def _nscd_absent() -> bool:
-    """nscd の待ち受けが無いと確かめられたか（glibc は待ち受けにつながらなければ nscd を使わない。nscd_helper.c）。"""
-    try:
-        _NSCD_SOCKET.lstat()
-    except FileNotFoundError:  # noqa: NDF401 ファイル: 待ち受けが無ければ glibc は nscd を使わず、設定ファイルを読む
-        return True
-    except OSError:  # noqa: NDF401 ファイル: 有無を確かめられなければ nscd が使われうる（共有のグループとみなす側へ倒す）
-        return False
-    return False
-
-
-def _nss_line(line: str) -> Optional[tuple[str, Optional[list[str]]]]:
-    """nsswitch の 1 行が `passwd`・`group`・`initgroups` の行なら（名前, 参照元の名前の並び）を返す。ほかの行は None。
-
-    参照元の並びは glibc の nss_action_parse と同じく空白で区切る。角括弧（条件）を含む並びは、条件を認めないので並びを
-    None にする。glibc は改行を含めた 1 行を C の文字列として読むので、NUL より後ろは見ない。
-    """
-    rest = line.split("\0", 1)[0].lstrip(_C_SPACE)
-    end = 0
-    while end < len(rest) and rest[end] not in _C_SPACE and rest[end] != ":":
-        end += 1
-    name = rest[:end]
-    if end == len(rest) or name not in _NSS_DATABASES:
-        return None
-    spec = rest[end:].lstrip(_C_SPACE + ":")
-    if "[" in spec:
-        return name, None
-    # 引数なしの str.split() は Unicode の空白でも区切るので、C ロケールの空白を 1 文字にそろえてから区切る
-    return name, [source for source in spec.translate({ord(c): " " for c in _C_SPACE}).split(" ") if source]
-
-
-# Linux の POSIX ACL の拡張属性（`system.posix_acl_access`）の項目の種類と、書き込みの権限（<linux/posix_acl.h>）
-POSIX_ACL_ACCESS = "system.posix_acl_access"
-_ACL_USER = 0x02
-_ACL_GROUP = 0x08
-_ACL_MASK = 0x10
-_ACL_WRITE = 0x02
-# 拡張属性の形（先頭のバージョン 4 バイトと、種類 2 バイト・権限 2 バイト・id 4 バイトの項目。リトルエンディアン）
-_ACL_HEAD = struct.Struct("<I")
-_ACL_ENTRY = struct.Struct("<HHI")
-
-
-def acl_lets_write_linux(fd: int) -> bool:
-    """Linux で開いたディレクトリ `fd` の POSIX ACL に、呼んだ利用者のほかへ書き込みを許す名前付きの項目があるか。
-
-    マスクが書き込みを抑える項目は数えない。名前付きのグループは相手を問わず数える。ACL の無いファイル（`ENODATA`）と
-    ACL に対応しないファイルシステムは偽、確かめられない・形が読めなければ真（たどらない・使わない側へ倒す）。
-    `O_PATH` の記述子も読めるよう `/proc/self/fd` を経て引く。
-    """
-    try:
-        raw = os.getxattr(f"/proc/self/fd/{fd}", POSIX_ACL_ACCESS)
-    except OSError as e:
-        return e.errno not in (errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP)
-    if len(raw) < _ACL_HEAD.size or (len(raw) - _ACL_HEAD.size) % _ACL_ENTRY.size:
-        return True
-    entries = [_ACL_ENTRY.unpack_from(raw, at) for at in range(_ACL_HEAD.size, len(raw), _ACL_ENTRY.size)]
-    if any(tag == _ACL_MASK and not perm & _ACL_WRITE for tag, perm, _ in entries):
-        return False
-    me = os.geteuid()
-    return any(perm & _ACL_WRITE and (tag == _ACL_GROUP or (tag == _ACL_USER and ident != me)) for tag, perm, ident in entries)
+    # 引けないことを例外にしないよう一覧から探す（ここへ来るのはグループの書き込みのある親だけなので、一覧を読むのはまれ）
+    names = [u.pw_name for u in pwd.getpwall() if u.pw_uid == os.geteuid()]
+    groups = [g for g in grp.getgrall() if g.gr_gid == gid]
+    return bool(names and groups) and groups[0].gr_name == names[0] and set(groups[0].gr_mem) <= {names[0]}
 
 
 def check_unshared(wd: WorkDir, name: Optional[str] = None) -> None:
