@@ -123,7 +123,7 @@
 ### Task 12: 耐久ワークフロー
 
 - **対象ファイル:** `works/{__init__,run,cli}.py`、`progress.json`、`store.py`（`read_events_many`）
-- **変更内容:** `read_state`・`works_workflow`・`advance`・`ensure`・`detach`・`wait_works`・合図、`works_running`・`works_idle`・`works_closed`・`works_handed`・`work_*` の事象、`claim_close`、起動の排他と起動マーカー、区間を閉じた後の引き継ぎ（`HandOver`）、開始と再開の打ち直し（`Relaunch`。起点の取り込みの前に `claim_relaunch` で照合と予約 `work_relaunched` を書き、子の最初の追記で `reservation.reservation_valid` が予約の前提を確かめ直す）、打ち直せない作業のスロットの解放（`Park`・`work_parked`）、提示の無い承認待ちの提示の保存（`Present`。子を流さない `run.present_waiting`。`drive_child` の提示も含め、失敗は `work_present_failed` で子に閉じ、上限の後は `ndf progress present` と `work_present_reset` で打ち直す）、生死をまとめて調べる `store.live_machines`、作業の無い工程を閉じる事象と `works_reopened`、設計承認ゲートのほかの承認待ちの知らせ
+- **変更内容:** `read_state`・`works_workflow`・`advance`・`ensure`・`detach`・`wait_works`・合図、`works_running`・`works_idle`・`works_closed`・`works_handed`・`work_*` の事象、`claim_close`、起動の排他と起動マーカー、区間を閉じた後の引き継ぎ（`HandOver`）、開始と再開の打ち直し（`Relaunch`。起点の取り込みの前に `claim_relaunch` で照合と予約 `work_relaunched` を書き、子がステップに着手する前の `op_start` で `reservation_valid` が予約を照合して使う）、打ち直せない作業のスロットの解放（`Park`・`work_parked`）、提示の無い承認待ちの提示の保存（`Present`。子を流さない `run.present_waiting`。`drive_child` の提示も含め、失敗は `work_present_failed` で子に閉じ、一時的な失敗は自動で打ち直し、利用者が直す失敗は上限の後に `ndf progress present` と `work_present_reset` で打ち直す）、生死をまとめて調べる `store.live_machines`、作業の無い工程を閉じる事象と `works_reopened`、設計承認ゲートのほかの承認待ちの知らせ
 - **満たす受け入れ条件:** 4・5・7
 - **進め方:** 時計と起動を偽物にし、抜ける直前の回答と落ちた後の起動し直しのテストから。区間を閉じた直後に落ちた場合の引き継ぎ、承認待ちを記録した直後に落ちた場合の提示、同時の回答で起動が 1 回であることも確かめる
 
