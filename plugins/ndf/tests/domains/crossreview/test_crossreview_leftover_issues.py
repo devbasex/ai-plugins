@@ -27,6 +27,7 @@ class FakeGitHub:
 
     repo = REPO
     trusts = GitHub.trusts  # 本物の判定を、偽の権限に当てる
+    _trusts_by = staticmethod(GitHub._trusts_by)  # `trusts` が使う区分の判定（#4580 で切り出した）
 
     def __init__(self) -> None:
         self.records: list[dict[str, Any]] = []
