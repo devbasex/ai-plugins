@@ -123,7 +123,7 @@
 ### Task 12: 耐久ワークフロー
 
 - **対象ファイル:** `works/{__init__,run,cli}.py`、`progress.json`、`store.py`（`read_events_many`）
-- **変更内容:** `read_state`・`works_workflow`・`advance`・`ensure`・`detach`・`wait_works`・合図、`works_running`・`works_idle`・`works_closed`・`works_handed`・`work_*` の事象、`claim_close`、起動の排他と起動マーカー、区間を閉じた後の引き継ぎ（`HandOver`）、開始と再開の打ち直し（`Relaunch`。打ち直す時点の依存と開始の条件も確かめる）、提示の無い承認待ちの提示の保存（`Present`）、作業の無い工程を閉じる事象と `works_reopened`、設計承認ゲートのほかの承認待ちの知らせ
+- **変更内容:** `read_state`・`works_workflow`・`advance`・`ensure`・`detach`・`wait_works`・合図、`works_running`・`works_idle`・`works_closed`・`works_handed`・`work_*` の事象、`claim_close`、起動の排他と起動マーカー、区間を閉じた後の引き継ぎ（`HandOver`）、開始と再開の打ち直し（`Relaunch`。起点の取り込みと子の起動の前に `check_relaunch` で照合する）、打ち直せない作業のスロットの解放（`Park`・`work_parked`）、提示の無い承認待ちの提示の保存（`Present`。子を流さない `run.present_waiting`。失敗は `work_present_failed` で子に閉じる）、生死をまとめて調べる `store.live_machines`、作業の無い工程を閉じる事象と `works_reopened`、設計承認ゲートのほかの承認待ちの知らせ
 - **満たす受け入れ条件:** 4・5・7
 - **進め方:** 時計と起動を偽物にし、抜ける直前の回答と落ちた後の起動し直しのテストから。区間を閉じた直後に落ちた場合の引き継ぎ、承認待ちを記録した直後に落ちた場合の提示、同時の回答で起動が 1 回であることも確かめる
 
