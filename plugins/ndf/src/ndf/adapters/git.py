@@ -38,6 +38,10 @@ _URL_USERINFO = re.compile(r"(?<=://)[^\s/?#]*@")
 _URL_QUERY = re.compile(r"(://[^\s?#]*[?#])\S+")
 # `git log --format` で各コミットの行の先頭に置くマーカー（差分の統計の行と見分ける）
 _COMMIT_MARK = "@"
+# `name_status_log` の `-z` の出力で、コミットの見出しの項目の先頭に置くマーカー（`--raw` の項目は `:` で始まる）
+_HEAD_MARK = "\x01"
+# コミットの完全な SHA（SHA-1 の 40 桁か SHA-256 の 64 桁）
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 # ブランチの参照の接頭辞（`git worktree list --porcelain` の branch の行）
 # Git のツリーで通常のファイルを表すモード（実行できるファイルを含む）
 REGULAR_MODES = ("100644", "100755")
@@ -176,6 +180,27 @@ def first_parent_lines(log_text: str) -> dict[str, int]:
             out[current] = 0
         elif current is not None and line.strip():
             out[current] += parse_shortstat(line)
+    return out
+
+
+def parse_name_status_log(text: str) -> list[tuple[str, tuple[str, ...], list[tuple[str, str, str]]]]:
+    """`git log --raw --no-renames -z --format=%x01%H %P` の出力を、（コミット・親・（状態・パス・変更前の blob））にする。
+
+    項目は NUL 区切りで、見出しの次は変更ごとの `:<モード> <モード> <blob> <blob> <状態>` とパスの 2 項目。
+    """
+    out: list[tuple[str, tuple[str, ...], list[tuple[str, str, str]]]] = []
+    fields = iter(text.split("\0"))
+    for field in fields:
+        if field.startswith(_HEAD_MARK):
+            commit, *parents = field[len(_HEAD_MARK) :].split()
+            out.append((commit, tuple(parents), []))
+        elif field:
+            # コミットの最初の変更の項目は、見出しとの間の改行が先頭に付く
+            meta = field.lstrip("\n").split()
+            path = next(fields, "")
+            if not out or len(meta) != 5 or not meta[0].startswith(":") or not path:
+                raise GitError(f"git log の出力を読めない: {field!r}")
+            out[-1][2].append((meta[4], path, meta[2]))
     return out
 
 
@@ -322,6 +347,38 @@ class Git:
             out.append(rest[:size] if head.group(1) == b"blob" else None)
             rest = rest[size + 1 :]
         return out
+
+    def name_status_log(
+        self, include: Sequence[str], exclude: Sequence[str]
+    ) -> list[tuple[str, tuple[str, ...], list[tuple[str, str, str]]]]:
+        """`include` からたどれて `exclude` からたどれないすべてのコミットの（コミット・親・変更）を、git 1 回で返す。
+
+        マージコミットの変更は、git が自動でやり直したマージとの差分（競合の解消で人が変えた分）だけになる（git 2.36 以降。
+        親が 3 つ以上なら差分は出ない）。`include`・`exclude` は完全な SHA だけを受け、違えば起動せずに `ValueError`。
+        """
+        if not include or not all(_OBJECT_ID.fullmatch(sha) for sha in (*include, *exclude)):
+            raise ValueError(f"完全な SHA でない: include={list(include)!r} exclude={list(exclude)!r}")
+        # 署名の表示と相対パスの設定は出力の形を変えるので、利用者の設定によらず止める
+        out = self.run_bytes(
+            "log",
+            "--raw",
+            "--no-abbrev",
+            "--no-renames",
+            "--diff-merges=remerge",
+            "--no-show-signature",
+            "--no-relative",
+            "--root",
+            "-z",
+            "--format=%x01%H %P",
+            END_OF_OPTIONS,
+            *include,
+            *(f"^{sha}" for sha in exclude),
+        )
+        return parse_name_status_log(out.decode("utf-8", "surrogateescape"))
+
+    def is_shallow(self) -> bool:
+        """履歴が浅い（`--depth` で取得した）リポジトリか。"""
+        return self.run("rev-parse", "--is-shallow-repository").strip() == "true"
 
     def commits_of(self, *refs: str) -> list[str]:
         """参照（`HEAD` か `refs/` から始まる全体の名前）のコミットの完全な SHA を、何件でも git を 1 回だけ起動して返す。

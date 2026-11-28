@@ -544,3 +544,33 @@ def test_commit_or_none_tells_unreadable_refs_from_git_failures() -> None:
     assert git.Git(runner=_fake_cwd(1)).commit_or_none("x") is None
     with pytest.raises(git.GitError, match="終了コード 128"):
         git.Git(runner=_fake_cwd(128, stderr="fatal\n")).commit_or_none("x")
+
+
+def test_name_status_log_reads_every_commit_with_parents_and_old_blobs(monkeypatch: pytest.MonkeyPatch) -> None:
+    c1, c2, c3, old, new = ("1" * 40, "2" * 40, "3" * 40, "a" * 40, "b" * 40)
+    out = (
+        f"\x01{c3} {c2} {c1}\0\n:100644 000000 {old} {'0' * 40} D\0issues/日本 語.md\0:000000 100644 {'0' * 40} {new} A\0b.md\0"
+        f"\x01{c2} {c1}\0\x01{c1} \0"
+    ).encode("utf-8")
+    seen: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, out, b"")
+
+    monkeypatch.setattr(git.subprocess, "run", fake_run)
+    assert git.Git().name_status_log([c3], [c1]) == [
+        (c3, (c2, c1), [("D", "issues/日本 語.md", old), ("A", "b.md", "0" * 40)]),
+        (c2, (c1,), []),
+        (c1, (), []),
+    ]
+    assert len(seen) == 1
+    assert seen[0][-3:] == ["--end-of-options", c3, f"^{c1}"]
+    assert "--diff-merges=remerge" in seen[0]
+
+
+@pytest.mark.parametrize(("include", "exclude"), [(["HEAD"], []), (["a" * 40], ["origin/main"]), (["a" * 40 + "..x"], []), ([], [])])
+def test_name_status_log_takes_only_full_shas(monkeypatch: pytest.MonkeyPatch, include, exclude) -> None:
+    monkeypatch.setattr(git.subprocess, "run", lambda *a, **k: pytest.fail("git を起動した"))
+    with pytest.raises(ValueError):
+        git.Git().name_status_log(include, exclude)
