@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import dataclasses
 import json
 import subprocess
@@ -902,6 +903,16 @@ def test_disabling_a_stage_with_outputs_without_carry_is_refused(repo, capsys, l
     code, out = _sprint(capsys, last_result, "s1", *REDESIGN)
     assert code == 2 and out["cause"]["kind"] == "invalid"
     assert "作業場所の用意" in _refused_detail(out) and "--carry" in _refused_detail(out)
+
+
+@pytest.mark.parametrize("held", [{}, {"plan_omitted": [3702]}])
+def test_disabling_a_stage_with_only_optional_outputs_copies_them_only_when_the_source_has_them(monkeypatch, held):
+    snap = definition.load_definition("operation")
+    disables = {"計画": "外す"}
+    args = argparse.Namespace(carry=None)
+    assert command._carried(args, snap, disables, None, "repo") == {}
+    monkeypatch.setattr(command, "_check_carry", lambda *_: held)
+    assert command._carried(args, snap, disables, object(), "repo") == held
 
 
 def test_carry_from_a_machine_that_is_not_cancelled_is_refused(repo, capsys, tmp_path, last_result):
