@@ -39,7 +39,7 @@
 | `contracts/workflow/sprint-plan.schema.json`（新設）・`parallel-plan.schema.json` | 2 つの計画の形 |
 | `contracts/workflow/progress.json`・`progress.schema.json`・`ndf.schema.json`・`context.schema.json`・`stages/*.json` | 事象の種類、`work_kind`、出力のキー |
 | `contracts/limits/sprint-run.works.json`・`sprint-run.poll.json`（新設） | 上限と読み直しの間隔 |
-| `contracts/templates/parts/steps.json`・`core/route` の描画 | push・PR の作成・マージの部品に操作の種類の欄 `send` を足し、作業の子のプランを組むときだけ送信の包みを付ける |
+| `contracts/templates/parts/steps.json`・`core/route` の描画 | push・PR の作成・マージ・承認の証跡の投稿の部品に操作の種類の欄 `send` を足し、作業の子のプランを組むときだけ送信の包みを付ける |
 | `contracts/schemas/io/{progress,lanes}.{args,result}.schema.json`・`docs/contracts/commands.md` | コマンドの規約（生成するものは生成し直す） |
 | `src/ndf/progress/plan_doc.py`（新設） | 検査と描画 |
 | `src/ndf/progress/works/{__init__,decide,run,cli}.py`（新設） | 判定・耐久ワークフロー・サブコマンド |
@@ -149,7 +149,7 @@
 - **対象ファイル:** `works/{__init__,cli}.py`、`command.py`、`parts/steps.json`、`core/route` の描画、`plan_runs.py`（`send_prefix`）、`merge` を打つテンプレート、`units_invoke.py`・`units_sync.py` の送信箇所
 - **変更内容:** `sending`・`op_start`・`settle_ops`・`ndf progress send`・`cancel_requested`
 - **満たす受け入れ条件:** 7
-- **進め方:** 送信を偽物にし、受理の後に送らないテストから。レビューの単位の `impl`（`unit_template()` を通る経路）の push・PR の作成も、包まれて受理の後に送らないことを確かめる
+- **進め方:** 送信を偽物にし、受理の後に送らないテストから。レビューの単位の `impl`（`unit_template()` を通る経路）の push・PR の作成も、包まれて受理の後に送らないことを確かめる。設計のマージの `approve-gate`・`reject-gate`・`approve-merge`・`reject-merge` も、受理の後は証跡を投稿しないことを確かめる
 
 ### Task 14: 単位の流しの子対応と計画の要否
 
@@ -167,10 +167,10 @@
 
 ### Task 16: 親の区間と実装の集約
 
-- **対象ファイル:** `run.py`・`command.py`・`units_gather.py`・`units_invoke.py`
-- **変更内容:** `Action.WORKS`・`Env.works`・`wait --after`・`--timeout 0` の区分・`show` の作業、`aggregate`・`gathered_floor`
+- **対象ファイル:** `run.py`・`command.py`・`diffs.py`（`commit_diff_kinds`）・`units_gather.py`・`units_invoke.py`・`ci_cli.py`（`metrics.method`）
+- **変更内容:** `Action.WORKS`・`Action.AGGREGATE`（区間を閉じた後も工程「実装」は実行中で、集約の後に終了にする）・`Env.works`・`wait --after`・`--timeout 0` の区分・`show` の作業、`aggregate`・`gathered_floor`
 - **満たす受け入れ条件:** 5・9
-- **進め方:** `gathered` の位置のテスト（境目の 4 種類）→ 実装
+- **進め方:** `gathered` の位置のテスト（境目の 4 種類）と、区間を閉じただけでは工程「実装」が終了にならず、次の `next` が集約を打つテスト → 実装
 
 ### Task 17: 依存の受け渡し・やり直し・取り込み待ち・#4050 の待ち
 
