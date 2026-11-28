@@ -115,7 +115,6 @@ flowchart TD
     Q --> T[振り返り] --> BR[棚卸し]
     RL -.->|standard / 未検証の項目なし| T
     A -.->|legacy-refactor| D
-    DD -.->|"legacy-refactor で分けない"| G
     C -.->|operation| G
     C -.->|"light / 領域に当たる"| I
     S -.->|"operation / 領域に当たらない"| G
@@ -163,12 +162,10 @@ flowchart TD
   場合と同じ位置である。** `light` は C から I（仕様適合レビュー）へ、`operation` は C から
   G（実装計画）へ進む
 - `legacy-refactor` は A から D へ抜け、B（要求と受け入れ条件）と M（確定仕様化）を通らない。
-  DR（ドキュメント再構成）と F（ドキュメントレビュー）は、**設計 Pull Request を分けたときだけ**
-  通る。H は「現状固定テスト」、R は「段階的改善」、I は「本番の振る舞いが変わっていないことの
-  確認」として読む
+  DR（ドキュメント再構成）と F（ドキュメントレビュー）は `standard` と同じく通る。H は
+  「現状固定テスト」、R は「段階的改善」、I は「本番の振る舞いが変わっていないことの確認」として読む
 - **DD（詳細設計）を通るのは `standard` と `legacy-refactor` だけである。** C（設計）の直後に立ち、
-  ファイル配置・関数の責務・異常系の処理を実装の前に決める。`legacy-refactor` で設計 Pull Request を
-  分けないときは、DD から G（実装計画）へ進む。`light`・`operation`・`documentation` は DD を通らない
+  ファイル配置・関数の責務・異常系の処理を実装の前に決める。`light`・`operation`・`documentation` は DD を通らない
 
 モードごとの経路の詳細と、図から読み取れない条件は下の「モード別の詳細」にある。
 
