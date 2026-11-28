@@ -256,7 +256,10 @@ def remote_of_repo(root: Path, default: str, repo: str) -> tuple[str, str]:
         found = repo_of_url(g.remote_url(name))
         return found if found is not None and found.casefold() == repo.casefold() else None
 
-    held = pointed(default)
+    try:
+        held = pointed(default)
+    except GitError:  # noqa: NDF401 外部コマンド: 既定の名前のリモートが無くても、登録済みのリモートから探す
+        held = None
     if held is not None:
         return default, held
     for name in g.run("remote").split():

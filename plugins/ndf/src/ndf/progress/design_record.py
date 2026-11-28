@@ -88,10 +88,10 @@ def stale(record: Mapping[str, Any], repo: str, pr: int, head: str, base: str) -
     return [f"{k} が違う（記録 {approved[k]}、今 {value}）" for k, value in now.items() if approved[k] != value]
 
 
-def reviewed_pr(stage: stages.StageDef, done: Mapping[str, Mapping[str, Any]]) -> Optional[int]:
-    """工程の済んだステップがレビューした PR の番号。まだ無ければ None。"""
+def reviewed_pr(stage: stages.StageDef, done: Mapping[str, Mapping[str, Any]]) -> Optional[tuple[str, int]]:
+    """工程の済んだステップがレビューした PR のリポジトリと番号。まだ無ければ None。"""
     held = stages.carried_values(stage, done).get("reviewed")
-    return held["pr"] if held else None
+    return (held["repo"], held["pr"]) if held else None
 
 
 def moved(record: Mapping[str, Any], repo: Any, pr: Any, head: Any, base: Any) -> Optional[str]:

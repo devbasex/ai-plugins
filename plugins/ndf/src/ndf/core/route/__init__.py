@@ -100,6 +100,11 @@ LAUNCH_SOURCES = {"acceptance": ("issue",)}
 # プランの中（pr のステップ）で作るため、組む時点に番号が無い。打つ時点で読めば、PR を作った後の番号で組める
 REVIEW_STATE = "{state_dir}/cross-review"
 REVIEW_WITH_PR = 'n=$(gh pr view "$0" --json number --jq .number) && [ -n "$n" ] || exit 1; exec "$@" --pr "$n"'
+# 設計 PR のレビュー（design-pr-review）の既定の `{{review}}`: `$1` は NDF の設定のリモートの `<所有者>/<リポジトリ>`。PR の
+# 検索とレビューの両方に同じ値を渡す（`gh` が選ぶ既定のリポジトリは、NDF の設定のリモートと違うことがある）
+REVIEW_WITH_REPO_PR = (
+    'r=$1; shift; n=$(gh pr view "$0" --repo "$r" --json number --jq .number) && [ -n "$n" ] || exit 1; exec "$@" --repo "$r" --pr "$n"'
+)
 # 実装のテンプレートの既定の `{{review}}`: ブランチから引き直さず、`pr` のステップが保存した番号（`$0` のファイル）を読む
 # （#4369。同じブランチから別のマージ先へ出した PR をレビューしない）
 PR_NUMBER_FILE = "{state_dir}/pr-number"
@@ -663,11 +668,14 @@ def _remote_of_repo(repo: Path) -> str:
         raise RouteError(str(exc)) from None
 
 
-def review_launch(template_name: str, branch: str, base: str) -> list[str]:
+def review_launch(template_name: str, branch: str, base: str, slug: Optional[str] = None) -> list[str]:
     """設定が無いときの `{{review}}` の値。PR の番号は打つ時点に読んで `--pr` に足す。
 
     実装のテンプレートは `pr` のステップが保存した番号（`REVIEW_WITH_SAVED_PR`）、ほかはブランチの PR（`REVIEW_WITH_PR`）。
+    `slug`（`<所有者>/<リポジトリ>`）を渡せば、そのリポジトリでブランチの PR を探してレビューする（`REVIEW_WITH_REPO_PR`）。
     """
+    if slug is not None:
+        return ["sh", "-c", REVIEW_WITH_REPO_PR, branch, slug, *review_command(template_name, base)]
     if template_name == "impl":
         script, arg0 = REVIEW_WITH_SAVED_PR, PR_NUMBER_FILE
     else:
@@ -707,7 +715,8 @@ def _review_value(t: Template, values: Mapping[str, Value]) -> Optional[list[str
 
     テンプレートが `base` を持たない（`cross-review` など）ときは、マージ先を `default_base` から決める（設定を読めなければ
     `RouteError`）。`derived` はテンプレートの params にある値しか補わないため（PR 3537 の指摘）。実装のテンプレートは単位の
-    PR をレビューするので、起点を取得し直したリモートのマージ先（`<remote>/<base>`）にする（#3879 決定 2）。
+    PR をレビューするので、起点を取得し直したリモートのマージ先（`<remote>/<base>`）にする（#3879 決定 2）。設計 PR の
+    レビューは対象のリポジトリを設定のリモートから 1 度だけ決める（決まらなければ `RouteError`）。
     """
     branch, base, repo = values.get("branch"), values.get("base"), values.get("repo")
     if base is None and isinstance(repo, str) and repo:
@@ -716,7 +725,13 @@ def _review_value(t: Template, values: Mapping[str, Value]) -> Optional[list[str
         return None
     if t.name == "impl":
         base = f"{_given_remote(values) or git.default_remote()}/{base}"
-    return review_launch(t.name, branch, base)
+    slug = None
+    if t.name == "design-pr-review" and isinstance(repo, str) and repo:
+        try:
+            slug = git.Git(Path(repo)).remote_repo(_given_remote(values))
+        except git.GitError as exc:
+            raise RouteError(f"レビューする設計 PR のリポジトリを決められない: {exc}") from None
+    return review_launch(t.name, branch, base, slug)
 
 
 def launch_values(t: Template, values: Mapping[str, Value], *, issues: Sequence[str] = ()) -> dict[str, Value]:

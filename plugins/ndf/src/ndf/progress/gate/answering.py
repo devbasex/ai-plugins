@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Optional, Protocol
 
 from ndf.adapters.git import Git, GitError
-from ndf.adapters.github import GitHub, GitHubError, client
+from ndf.adapters.github import GitHub, GitHubError, client, same_repo
 from ndf.contracts import result
 from ndf.core import actors, approval_words, merge_approval, production_merge
 from ndf.progress import command, invoke, lane, model, plan, run, stages, store
@@ -72,6 +72,12 @@ def shared_hub(cwd: Path, hub: Optional[Callable[[], GitHub]] = None) -> Callabl
     return get
 
 
+def _hub_of(get_hub: Callable[[], GitHub], repo: Optional[str]) -> GitHub:
+    """`repo` の GitHub。指定が無いか作業場所のリポジトリなら共有の口をそのまま返し、別のリポジトリなら同じ接続で作る。"""
+    hub = get_hub()
+    return hub if repo is None or same_repo(hub.repo, repo) else GitHub(repo, hub.api)
+
+
 def github_observe(cwd: Path, root: Path, hub: Optional[Callable[[], GitHub]] = None) -> Observe:
     """今の対象を読む: PR の head の SHA・本文と題の sha256（GitHub の同じ 1 回の取得。#4446）、その head の承認資料の
     sha256、承認の対象（ベースリポジトリ・番号・マージ先）と本番へ反映されるか（#4409）。読めなければ回答を受けない（`model.Refused`）。
@@ -90,7 +96,7 @@ def github_observe(cwd: Path, root: Path, hub: Optional[Callable[[], GitHub]] = 
         pull = found = None
         if q.pr is not None:
             try:
-                hub = get_hub()
+                hub = _hub_of(get_hub, q.pr_repo)
                 pull = hub.pull(q.pr)
                 # head だけを読むときは、マージ先の設定を読まない
                 found = hub.branch_file(pull.base_ref, production_merge.PROJECT_FILE) if material else None
@@ -103,7 +109,7 @@ def github_observe(cwd: Path, root: Path, hub: Optional[Callable[[], GitHub]] = 
             if pull is None or q.gate != DESIGN_GATE:
                 return seen
             # マージ先は同じ 1 回の取得で分かる（承認の記録と比べるのに使う。#3702）
-            return replace(seen, repo=get_hub().repo, pr=pull.number, base=pull.base_ref)
+            return replace(seen, repo=_hub_of(get_hub, q.pr_repo).repo, pr=pull.number, base=pull.base_ref)
         path = material_path(root, replace(q, target=Target(seen.head)))
         seen = replace(seen, material=material_sha256(path) if path.exists() else None)
         if pull is None or found is None:
@@ -132,7 +138,7 @@ def github_post(cwd: Path, hub: Optional[Callable[[], GitHub]] = None) -> Post:
     get_hub = shared_hub(cwd, hub)
 
     def post(row: merge_approval.MergeRow) -> bool:
-        made = get_hub()
+        made = _hub_of(get_hub, row.target.repo)
         try:
             return merge_approval.write_merge_row(made, row, made.viewer())
         except merge_approval.TrailError as exc:
