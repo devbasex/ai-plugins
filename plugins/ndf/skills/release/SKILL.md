@@ -318,18 +318,23 @@ plugin の README はデプロイで変えない。質は実装の PR の本文�
 実装の都合でログの語は変わるため、出ると見込んだ語が出ないだけで待ちが残る。
 
 何を照会すれば済んだと言えるか（リリース完了の確認）は形で決まる。形ごとのファイル（`form-<形>.md`）の
-「リリース完了の確認」に従う。workflow でリリースする形では、`merge` と `publish` の結果 JSON の `items[]` と
-`ndf release-steps records` が読んだリリース記録がその照会の結果である。公開物を CD が作る形では、CD の workflow の実行の結果がその照会の結果である。
+「リリース完了の確認」に従う。workflow でリリースする形では、次の 3 つがその照会の結果である。
+
+- マージの確認には、`ndf release-steps merge` の結果 JSON の `outputs.production_sha`（本番ブランチに入ったコミット）を使う
+- タグと GitHub Release の確認には、`ndf release-steps publish` の結果 JSON の `items[]` を使う
+- `ndf release-steps records` が読んだリリース記録
+
+公開物を CD が作る形では、CD の workflow の実行の結果がその照会の結果である。
 
 **workflow がマージした後に確かめる公開物は、ブランチ戦略の設定の `release` で決まる。** タグと GitHub Release は別々に設定するので、
 設定に無い公開物は待たない。
 
 | 設定 | 確かめるもの |
 | --- | --- |
-| どの設定でも | リリースの PR がマージされたこと |
+| どの設定でも | 対象 PR の変更が本番ブランチに入ったこと。`merge.method: strict` で `merge.commit: squash` のときは、workflow が PR をマージ済みにせず閉じるため、PR の状態では確かめられない。`merge` が返した `outputs.production_sha` と、対象 PR の取り込み記録を照合する。取り込み記録は、そのコミットのメッセージの trailer が指す PR 番号と承認済みの head である |
 | `release.tag` が `null` でない | 書式から決まるタグが本番ブランチのコミットにあること |
-| `release.github_release` が `true` | そのタグの GitHub Release があること（`gh release view <タグ>`） |
-| CD がある（`release.deliveries` の `kind: auto` の行。`deliveries` が無ければ `release.cd`） | CD の workflow の実行の結果（上の「CD の結果を確かめる」） |
+| `release.tag` が `null` でなく、かつ `release.github_release` が `true` | そのタグの GitHub Release があること（`gh release view <タグ>`）。`release.tag` が `null` なら、`publish` はタグも GitHub Release も作らないので待たない |
+| CD の照会が要る（要るかどうかと照会する workflow は、[references/release-steps.md](references/release-steps.md) の「[手で終えるデプロイの工程](references/release-steps.md#手で終えるデプロイの工程)」の規則で決める） | CD の workflow の実行の結果（上の「CD の結果を確かめる」） |
 
 **操作がその場で終わらないときは、待ち方の決まりを
 [references/completion-check.md](references/completion-check.md) から読む。** 上限を決めずに
