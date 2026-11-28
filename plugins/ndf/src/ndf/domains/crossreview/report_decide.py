@@ -257,11 +257,8 @@ def _finding_rows(findings: Sequence[Mapping[str, Any]], repo: Optional[str] = N
     return rows
 
 
-def comment(pr: int, data: Mapping[str, Any], final: Optional[str], warnings: Sequence[str] = (), clean: Cleaner = _same) -> str:
-    """PR へ残すコメントの本文。`final` は終わり方（`finish_decide.FINALS`。分からなければ None）。`clean` は末尾の一覧の
-    自由記述を JSON にする前に通す伏せ字（`open_block`）。"""
-    rounds = [r for r in store.list_of(data, store.ROUNDS) if isinstance(r, Mapping)]
-    findings = [f for f in store.list_of(data, store.FINDINGS) if isinstance(f, Mapping)]
+def _count_summary(findings: Sequence[Mapping[str, Any]]) -> str:
+    """記録のコメントの件数の要約（指摘の総数と終わり方ごとの内訳）。"""
     waiting = sum(1 for f in findings if f.get("outcome") == fin.UNRESOLVED and f.get(fin.REDLINE))
     rest = [f for f in findings if f.get("outcome") != fin.UNRESOLVED or not f.get(fin.REDLINE)]
     counts = {
@@ -270,17 +267,27 @@ def comment(pr: int, data: Mapping[str, Any], final: Optional[str], warnings: Se
     }
     parked = sum(1 for f in rest if f.get("outcome") == fin.UNRESOLVED and f.get(leftover_decide.PARKED) and not _light(f))
     light = sum(1 for f in rest if f.get("outcome") == fin.UNRESOLVED and _light(f))
+    return (
+        f"指摘 {len(findings)}"
+        f"（直した {counts[fin.FIXED]}・見送った {counts[fin.SKIPPED]}・未解決 {counts[fin.UNRESOLVED]}"
+        + (f"・直さずに残した {parked}" if parked else "")
+        + (f"・軽い {light}" if light else "")
+        + (f"・人の承認を待つ {waiting}" if waiting else "")
+        + "）"
+    )
+
+
+def comment(pr: int, data: Mapping[str, Any], final: Optional[str], warnings: Sequence[str] = (), clean: Cleaner = _same) -> str:
+    """PR へ残すコメントの本文。`final` は終わり方（`finish_decide.FINALS`。分からなければ None）。`clean` は末尾の一覧の
+    自由記述を JSON にする前に通す伏せ字（`open_block`）。"""
+    rounds = [r for r in store.list_of(data, store.ROUNDS) if isinstance(r, Mapping)]
+    findings = [f for f in store.list_of(data, store.FINDINGS) if isinstance(f, Mapping)]
     label = FINAL_LABEL[final] if final in FINAL_LABEL else "途中（終わり方の記録が無い）"
     lines = [
         MARKER,
         f"## cross-review の記録（PR #{pr}）",
         "",
-        f"終わり方: {label}。ラウンド {len(rounds)}・指摘 {len(findings)}"
-        f"（直した {counts[fin.FIXED]}・見送った {counts[fin.SKIPPED]}・未解決 {counts[fin.UNRESOLVED]}"
-        + (f"・直さずに残した {parked}" if parked else "")
-        + (f"・軽い {light}" if light else "")
-        + (f"・人の承認を待つ {waiting}" if waiting else "")
-        + "）",
+        f"終わり方: {label}。ラウンド {len(rounds)}・{_count_summary(findings)}",
         "",
         "### ラウンドと修正",
         "",
