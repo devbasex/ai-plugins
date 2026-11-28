@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
-from ndf.adapters.git import Git, GitError
+from ndf.adapters.git import Git, GitError, mask_urls
 from ndf.adapters.github import GitHubError, Pull
 from ndf.contracts import facts, result
 from ndf.core.plan.records import recorded_prs
@@ -309,7 +309,7 @@ def take_in(st: store.Store, v: Machine, rec: Record) -> Record:
         if plan is None:
             fetched = g.fetch_branch(rec["remote"], rec["base"])
             if fetched.returncode != 0:
-                raise Stop("transient", f"{rec['remote']} の {rec['base']} の fetch に失敗した: {fetched.stderr.strip()}")
+                raise Stop("transient", f"{rec['remote']} の {rec['base']} の fetch に失敗した: {mask_urls(fetched.stderr.strip())}")
             base_commit = g.rev_parse(f"refs/remotes/{rec['remote']}/{rec['base']}")
             plan = {"base_commit": base_commit, "commits": _movable(g, rec, base_commit), "start_head": g.rev_parse("HEAD")}
             rec = _save_redo(st, v.machine_id, v.rev, {**rec, "take_in": plan})
