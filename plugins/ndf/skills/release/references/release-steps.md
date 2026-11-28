@@ -210,21 +210,32 @@ CD を照会する。入力は、本番の届け先と、本番ブランチに�
 
 1. **設定は本番ブランチの `.ndf/project.json` から読む。** 作業ブランチの設定は読まない。本番と作業ブランチで CD の定義が違うと、
    本番で動いていない workflow を照会してしまうためである。`ndf progress finish` も本番ブランチの設定を読む
-2. **照会する workflow を届け先ごとに決める。** 設定の `branch_strategy.release.deliveries` があれば、届け先と同じ `target` の行の
-   `result.workflow` を使う。同じ `target` の行が無ければ、設定の誤りとして止まる。行に `result.workflow` が無ければ、その届け先の CD は照会しない。
-   `deliveries` が無ければ、届け先を問わず `release.cd.workflow` を使う
+2. **照会する workflow を届け先ごとに決める。** 設定の `branch_strategy.release.deliveries` があれば、まず本番チャネルに当たる行
+   （`channel` が `production` か、省略・`null`）に絞り、その中で届け先と同じ `target` の行の `result.workflow` を使う。
+   `channel` が `base` の行は、同じ `target` でも検証側の CD なので照会しない。絞った中に同じ `target` の行が無ければ、設定の誤りとして止まる。
+   行に `result.workflow` が無ければ、その届け先の GitHub Actions の workflow は照会しない。`deliveries` が無ければ、届け先を問わず
+   `release.cd.workflow` を使う
+   - この規則は GitHub Actions の workflow を読む場合の規則で、`ndf progress finish` と共通である。リリースの工程では、行の
+     `result.command` による照会もする。照会の仕方と終了コードの読み方（0 は成功・75 は待つ・1 は失敗・それ以外は未確定）は
+     [cd-setup.md](cd-setup.md) に従い、結果は下の表の値に当てはめる。`ndf progress finish` はコマンドを実行しないので、
+     コマンドの結果は確かめない
 3. **同じ workflow は 1 回だけ照会する。** 複数の届け先が同じ workflow を指すなら、本番ブランチとコミットも同じなので、1 回の照会の結果を
    その届け先すべてに使う
 4. **実行を 1 件選ぶ。** 本番ブランチに入ったコミットに対する実行のうち、`event` が `push` のものの最新（`createdAt` が最も新しいもの）を選ぶ。
    `push` の実行が無い場合だけ、`workflow_dispatch` の最新を選ぶ。ほかのイベントの実行は数えない。別のイベントの実行が成功していても、
    `push` の実行の結果を優先する
 
+実行はイベントを指定して 1 件ずつ取る。まず `push` の最新を取る。
+
 ```bash
-gh run list --workflow <workflow のファイル名> --branch <本番ブランチ> --commit <本番ブランチに入ったコミット> --limit 100 \
+gh run list --workflow <workflow のファイル名> --branch <本番ブランチ> --commit <本番ブランチに入ったコミット> --event push --limit 1 \
   --json databaseId,event,createdAt,status,conclusion,url
 ```
 
-`--limit` を付けるのは、既定の 20 件では同じコミットの実行が多いときに `push` の実行が漏れうるためである。
+照会が成功して結果が空だった場合に限り、`--event workflow_dispatch --limit 1` で手動実行の最新を取る。照会が失敗したときは
+`push` の実行が無いとは扱わず、照会し直す。イベントを指定するのは、イベントを問わない一覧ではコメントなどで起きた実行が
+件数の上限を埋め、`push` の実行が一覧から押し出されるためである（同じ本番コミットで、`push` より新しい `issue_comment` の
+実行が 50 件あった例がある）。判定に使わない実行を AI に渡さないためでもある。
 
 届け先が複数あるときは、届け先ごとに下の表の値を決め、1 つでも失敗があれば失敗として扱う。
 

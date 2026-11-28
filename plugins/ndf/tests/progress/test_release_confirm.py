@@ -209,6 +209,17 @@ def test_the_workflow_of_the_delivery_row_is_read_for_the_merge_commit():
     assert not _confirm(hub, merge_hub.strategy(deliveries=None, cd={"workflow": "cd.yml"})).ok
 
 
+def test_a_base_row_with_the_same_target_is_not_read_as_the_production_cd():
+    hub = _hub()
+    hub.runs_of[("staging.yml", MERGE_SHA)] = [_run("success")]
+    hub.runs_of[("cd.yml", MERGE_SHA)] = [_run("failure")]
+    base = {"target": "t", "kind": "auto", "channel": "base", "result": {"workflow": "staging.yml"}}
+    production = {"target": "t", "kind": "auto", "channel": "production", "result": {"workflow": "cd.yml"}}
+
+    assert not _confirm(hub, merge_hub.strategy(deliveries=[base, production])).ok
+    assert not _confirm(hub, merge_hub.strategy(deliveries=[base])).ok
+
+
 def test_an_untrusted_record_is_not_read():
     hub = _hub()
     hub.comments_of[SPRINT] = [Authored("someone", "NONE", _body(), author_id=2)]
