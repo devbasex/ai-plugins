@@ -13,9 +13,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Optional
 
+import sqlalchemy as sa
+
 from ndf.contracts.worker_kinds import DELIVERY, PRODUCT_VERSION, STORE_KINDS, store_kind_of
-from ndf.core import production_delivery, production_merge
+from ndf.core import durable, production_delivery, production_merge
 from ndf.progress import lane, model, plan, run, store
+from ndf.progress.gate import requests
 from ndf.progress.gate.answering import Answer, Observe, Post, answer, no_observe, no_post
 from ndf.progress.gate.asking import (
     ORGANIZER_ANSWERS,
@@ -34,8 +37,6 @@ from ndf.progress.gate.asking import (
 from ndf.progress.plan import external
 
 # 外のオーガナイザーの回答 → 承認ゲートの回答
-# リクエストを出したときに見た対象の保存先（承認資料の隣）
-SEEN_SUFFIX = ".seen.json"
 
 
 def _request_fields(v: run.View, q: Question, lane_name: Optional[str]) -> dict[str, Any]:
@@ -52,7 +53,7 @@ def _request_fields(v: run.View, q: Question, lane_name: Optional[str]) -> dict[
 
 def _seen_path(root: Path, q: Question) -> Path:
     """リクエストを出したときに見た対象の保存先（提示ごと。`q.target` は提示した承認の対象）。"""
-    return material_path(root, q).with_name(presented_id(q) + SEEN_SUFFIX)
+    return material_path(root, q).with_name(presented_id(q) + requests.SEEN_SUFFIX)
 
 
 def _as_presented(root: Path, q: Question) -> Question:
@@ -67,43 +68,69 @@ def request_release(st: store.Store, v: run.View, q: Question, env: Mapping[str,
     レーンならリクエストの事象（`plan.open_request`）。どちらでもなければ出さない（人が `ndf answer` で回答する）。
     リクエストを出したときに見た対象は承認資料の隣に残し、回答を書くときの見た対象にする。`q.target` は提示した承認の
     対象（`present` が `write_material` の後に渡す）で、リクエストの ID と見た対象の保存先は提示ごとに分かれる。
+    出す前に事象 `request_issued` を追記し（開き直しの取り下げが読む。`requests`）、出し先が無くても記録する。
     手で終えた回答待ちでは出さない。
+
+    呼び手は開き直し・回答と共有する排他（`store.approval_lock`）を持ち、`v` はその排他の中で最新と確かめた記録を渡す
+    （`showing`。読んだ後に開き直しが確定した質問では呼ばれない）。ここでは事象の番号を問い合わせ直さない。
+    提示が `q` と違えば出さない。
     """
-    # 手で終えた回答待ちは手で行ったデプロイを閉じるためのものなので、まとめたリリースのリクエストを出さない
-    if q.gate != RELEASE_GATE or run.step_progress(v, q.stage).held_finish is not None:
+    if q.gate != RELEASE_GATE:
         return None
+    # 手で終えた回答待ちは手で行ったデプロイを閉じるためのものなので、まとめたリリースのリクエストを出さない
+    if run.step_progress(v, q.stage).held_finish is not None or requests.current_request(v, st.root) != request_id(q):
+        return None
+    return _record_and_send(st, v, q, env)
+
+
+def _record_and_send(st: store.Store, v: run.View, q: Question, env: Mapping[str, str]) -> Optional[dict[str, Any]]:
+    """出すと決めた後の `request_release`。見た対象を残し、発行を記録してから出し先へ出す。"""
     seen = _seen_path(st.root, q)
     if not seen.exists():
         seen.parent.mkdir(parents=True, exist_ok=True)
         seen.write_text(json.dumps(q.target.as_dict()) + "\n", encoding="utf-8")
     root = external.organizer_dir(env)
     if root is not None:
-        return _file_request(v, q, env, root)
-    return _plan_request(st, v, q)
+        return _file_request(st, v, q, env, root)
+    with store.transaction(st) as conn:
+        found = release_request_of(conn, q)
+    if found is None:
+        requests.record_issued(st, v, q, requests.Sent("none", _request_fields(v, q, None)))
+        return None
+    plan_id, name, held = found
+    body = dict(held.body) if held is not None else {**_request_fields(v, q, name), "kind": RELEASE_KIND}
+    requests.record_issued(st, v, q, requests.Sent("plan", body))
+    key = held.key if held is not None else _open_request(st, q, plan_id, name, body)
+    return {"kind": "plan", "id": request_id(q), "plan": plan_id, "request": key}
 
 
-def _file_request(v: run.View, q: Question, env: Mapping[str, str], root: Path) -> dict[str, Any]:
+def _file_request(st: store.Store, v: run.View, q: Question, env: Mapping[str, str], root: Path) -> dict[str, Any]:
     """外のオーガナイザーの下のリクエストのファイルを書き、出した先を返す。バージョンは `NDF_VERSION`、無ければプラグインのバージョン。"""
     version = env["NDF_VERSION"] if env.get("NDF_VERSION") else lane.ndf_version()
     if version is None:
         raise model.Refused("NDF のバージョンが読めず、リリースのリクエストの ndf_version を書けない")
     body = external.request_body(_request_fields(v, q, env.get("NDF_ORGANIZER_LANE")), version)
-    return {"kind": "file", "id": request_id(q), "path": str(external.write_request(root, body))}
+    sent = requests.Sent("file", body, external.request_path(root, request_id(q)))
+    requests.record_issued(st, v, q, sent)
+    path, created = external.write_request(root, body)
+    # 新しく作れたときだけ「作った」と記録する（先にある同じ中身のファイルは、利用者が置いたコピーかもしれない）
+    if created:
+        try:
+            requests.record_issued(st, v, q, sent, created=True)
+        except (store.Conflict, durable.StoreStopped, sa.exc.SQLAlchemyError) as exc:
+            # ファイルは公開済みなので、出せたと返す
+            st.warnings.append(
+                f"リリースのリクエストは出したが、DB へ作成の記録を追記できなかった（{type(exc).__name__}）。"
+                f"開き直してもこのファイルは自動で消さない: {path}"
+            )
+    return {"kind": "file", "id": request_id(q), "path": str(path)}
 
 
-def _plan_request(st: store.Store, v: run.View, q: Question) -> Optional[dict[str, Any]]:
-    """計画のステートマシンへリクエストの事象を書き（同じ質問のリクエストがあれば使い直す）、出した先を返す。レーンの外なら None。"""
+def _open_request(st: store.Store, q: Question, plan_id: str, name: str, body: dict[str, Any]) -> str:
+    """計画のステートマシンへリクエストの事象を書き、リクエストのキーを返す。"""
     with store.transaction(st) as conn:
-        found = release_request_of(conn, q)
-        if found is None:
-            return None
-        plan_id, name, held = found
-        key = held.key if held is not None else None
-        if key is None:
-            _close_earlier(conn, plan_id, q)
-            body = {**_request_fields(v, q, name), "kind": RELEASE_KIND}
-            key = plan.open_request(conn, plan_id, body, f"レーン {name} のリリースのリクエスト", run.ACTOR)
-    return {"kind": "plan", "id": request_id(q), "plan": plan_id, "request": key}
+        _close_earlier(conn, plan_id, q)
+        return plan.open_request(conn, plan_id, body, f"レーン {name} のリリースのリクエスト", run.ACTOR)
 
 
 def _close_earlier(conn: Any, plan_id: str, q: Question) -> None:

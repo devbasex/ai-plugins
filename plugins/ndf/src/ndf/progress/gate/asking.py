@@ -22,7 +22,7 @@ from filelock import FileLock
 from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import merge_approval
-from ndf.progress import approval_decide, command, lane, model, plan, run, stages
+from ndf.progress import approval_decide, command, lane, model, plan, run, stages, store
 from ndf.progress.run_view import APPROVAL_POSTING, MATERIAL_DIR, NO_RELEASE, NO_RELEASE_REASON
 
 # 結果 JSON の tool（サブコマンドの表がこのパッケージを指す）
@@ -503,6 +503,48 @@ def show_question(
     # 資料・そのハッシュ・提示の識別子（リリースのリクエストの ID に使う）は、同じ排他の中でまとめて受け取る
     path, sha, held = present_material(root, v, asked, private=private)
     return replace(asked, target=replace(seen, material=sha, presentation=held.presentation)), path
+
+
+def _superseded(st: store.Store, v: run.View, q: Question, presentation: Optional[str]) -> bool:
+    """質問を作った記録 `v` より後に事象が増えたか、提示の識別子が `presentation` から変わったか。"""
+    with store.transaction(st) as conn:
+        if store.last_seq(conn, v.machine_id) != v.events[-1].seq:
+            return True
+    return read_presented(st.root, q).presentation != presentation
+
+
+@contextlib.contextmanager
+def showing(st: store.Store, v: run.View, q: Question, observe: Callable[[Question], Target]) -> Iterator[Optional[tuple[Question, Path]]]:
+    """`show_question` の結果を渡す。承認資料と提示を書く口は、すべてここを通る。
+
+    リリース承認ゲートでは、書く前から抜けるまで、開き直し・回答と共有する排他（`store.approval_lock`）を持つ。リクエストの
+    確かめと発行の間に提示が差し替わると、差し替える前の資料を指すリクエストが残るためである。対象の読み取りは排他の外で行う。
+    排他は待たずに 1 回だけ取り、取れなければ何も書かずに None を渡す（呼び手は `busy_result` を返す）。待ってから書くと、
+    待つ間に別の呼び出しが提示した新しい対象を、先に読んだ古い対象で上書きするためである。対象を読み始めてから排他を取るまでに
+    提示の識別子が変わった場合も、同じ理由で書かずに None を渡す。質問を作った記録 `v` の後に事象が増えた場合も None を渡す。
+    回答や開き直しが確定していれば、`q` は失効した質問である。"""
+    before = read_presented(st.root, q).presentation
+    seen = observe(q)
+    with contextlib.ExitStack() as stack:
+        if q.gate == RELEASE_GATE:
+            try:
+                stack.enter_context(store.approval_lock(st, v.machine_id))
+                busy = _superseded(st, v, q, before)
+            except model.Refused:
+                busy = True
+            if busy:
+                yield None
+                return
+        yield show_question(st.root, v, q, lambda _q: seen, private=st.private)
+
+
+def busy_result(machine_id: str, cwd: Path, *retry: str) -> dict[str, Any]:
+    """`showing` が書かなかった（排他を取れないか、別の呼び出しが先に提示・回答・開き直した）ときの結果。利用者の操作は要らず、
+    呼んだ AI が `next` の `ndf progress` を打つ。対象の位置 `cwd` がカレントディレクトリと違えば `--cwd` で引き継ぐ。"""
+    summary = "回答・開き直し・別の表示と重なったので、承認の質問はまだ作っていない。next のコマンドで作り直す"
+    where = () if cwd.resolve() == Path.cwd().resolve() else ("--cwd", str(cwd))
+    again = result.command(command.TOOL, *retry, *where)
+    return result.result(command.TOOL, result.OK, summary, metrics={"machine_id": machine_id}, next=again)
 
 
 def check_stage_pr(v: run.View, stage: stages.StageDef, gate: Optional[str], pr: Optional[int], now: Target) -> None:

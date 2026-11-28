@@ -30,6 +30,7 @@ def test_subcommands_keep_their_order():
         "finish",
         "check",
         "question",
+        "request-status",
         "cancel",
         "restore",
         "docs-only",

@@ -323,6 +323,35 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "request-status",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "machine_id": {
+          "type": "string",
+          "description": "リリースのリクエストの sprint_state",
+          "x-ndf-positional": true
+        },
+        "request_id": {
+          "type": "string",
+          "description": "リリースのリクエストの id。ファイルでリクエストを受け取る外部オーガナイザーは、利用者にリクエストを表示する直前に `ndf progress request-status <リクエストの sprint_state> <リクエストの id> --cwd <リクエストを出したレーンのリポジトリ>` を実行する。並行開発の計画で受け取ったリクエストでは実行しない。成功して metrics.valid が true のときだけ表示する。false ならリクエストを破棄する。コマンドが失敗した場合は表示せずに再試行する",
+          "x-ndf-positional": true
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "machine_id",
+        "request_id"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "reread",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

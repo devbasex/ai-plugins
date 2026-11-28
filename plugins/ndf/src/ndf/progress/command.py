@@ -807,6 +807,15 @@ def add_stage_target(p: argparse.ArgumentParser, *, reason: bool = True) -> None
         p.add_argument("--reason", required=True)
 
 
+# `request-status` の `request_id` の説明（外のオーガナイザーが打つ時点と、結果の扱い）
+REQUEST_ID_HELP = (
+    "リリースのリクエストの id。ファイルでリクエストを受け取る外部オーガナイザーは、利用者にリクエストを表示する直前に "
+    "`ndf progress request-status <リクエストの sprint_state> <リクエストの id> --cwd <リクエストを出したレーンのリポジトリ>` "
+    "を実行する。並行開発の計画で受け取ったリクエストでは実行しない。成功して metrics.valid が true のときだけ表示する。"
+    "false ならリクエストを破棄する。コマンドが失敗した場合は表示せずに再試行する"
+)
+
+
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog=f"ndf {TOOL}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="action", required=True)
@@ -845,6 +854,9 @@ def parser() -> argparse.ArgumentParser:
     asking = sub.add_parser("question", help="承認ゲートの工程の質問・承認資料・回答のコマンドを作る")
     add_stage_target(asking, reason=False)
     asking.add_argument("--pr", type=int, help="設計承認ゲートの対象の PR（文脈に design_pr が無いとき）")
+    status = sub.add_parser("request-status", help="リリースのリクエストの ID が今の質問のものかを返す（書かない）")
+    status.add_argument("machine_id", help="リリースのリクエストの sprint_state")
+    status.add_argument("request_id", help=REQUEST_ID_HELP)
     cancel = sub.add_parser("cancel", help="ステートマシンを中止する")
     cancel.add_argument("machine_id")
     cancel.add_argument("--reason", required=True)

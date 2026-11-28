@@ -524,11 +524,11 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `request_release` | `progress/gate/release.py` | 変更 | `(st, v, q, env) -> dict \| None` | 手で終えた回答待ちでは出さない。出す前に `record_issued` を呼び、ファイルを新しく作れたら `created` を真でもう 1 回呼ぶ |
+| `request_release` | `progress/gate/release.py` | 変更 | `(st, v, q, env) -> dict \| None` | 手で終えた回答待ちでは出さない。呼び手が排他の中で最新と確かめた `v` を受け、事象の番号を問い合わせ直さない。出す前に `record_issued` を呼び、ファイルを新しく作れたら `created` を真でもう 1 回呼ぶ |
 | `write_request` | `progress/plan/external.py` | 変更 | `(root: Path, body: Mapping) -> tuple[Path, bool]` | 新しく作ったら真。同じ中身のファイルが先にあれば偽（違えば今と同じく `ExchangeError`） |
-| `record_issued` | `progress/gate/requests.py` | 新設 | `(st: Store, v: View, q: Question, *, sink: str, path: Path \| None, body: Mapping, created: bool = False) -> None` | 事象 `request_issued` を追記する |
+| `record_issued` | `progress/gate/requests.py` | 新設 | `(st: Store, v: View, q: Question, sent: Sent, created: bool = False) -> None` | 事象 `request_issued` を追記する。`Sent` は出し先（`sink`）・中身（`body`）・ファイルのパス（`path`）を持つ |
 | `issued` | `progress/gate/requests.py` | 新設 | `(v: View, stages: Collection[str]) -> list[Issued]` | 指定の工程が出した記録を古い順に返す |
-| `withdraw` | `progress/gate/requests.py` | 新設 | `(records: Sequence[Issued]) -> list[str]` | `created` の記録があり中身が記録と一致するファイルを消し、残したものと無いものを警告にする |
+| `withdraw_files` | `progress/gate/requests.py` | 新設 | `(records: Sequence[Issued]) -> list[str]` | `created` の記録があり中身が記録と一致するファイルを消し、残したものと無いものを警告にする |
 | `unrecorded` | `progress/gate/requests.py` | 新設 | `(v: View, gates: Collection[tuple[str, str]], root: Path, env: Mapping[str, str]) -> list[str]` | 記録の無い改修前の依頼を、今の `.seen.json` から探して警告にする（消さない） |
 
 - 並行開発の計画へ出した依頼は、`answer` と `_cmd_retry` の追記と同じトランザクションで、今の `plan.close_request` で閉じる
@@ -538,7 +538,8 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `record_issued` | 追記が競合した | 別の追記 | `store.Conflict` | 再試行（読み直して追記） | — | ファイルはまだ書いていない |
+| `record_issued`（書く前の追記） | 追記が競合した | 別の追記 | `store.Conflict` | 再試行（読み直して追記） | — | ファイルはまだ書いていない |
+| `request_release`（公開した後の追記） | 追記できない | DB の競合・停止 | `store.Conflict`・`StoreStopped`・`SQLAlchemyError` | 続ける | 出せたと返し、`warnings` に失敗とパス | 作成の記録が無いので、開き直してもそのファイルは消さない |
 | `request_release` | 同じ名前で中身の違うファイルがある | 別の書き手 | `external.write_request` | 呼び出し元へ返す | 今と同じ警告 | 記録は残るが、中身が違うので取り下げで消さない |
 | `withdraw` | 消せない | 権限 | 削除 | 止める | `refused` とパス | 打ち直せる |
 | `withdraw` | 中身が違う・ファイルが無い | 書き換え・回収済み・別の機械で出した | 読み取り | 既定値で続ける | `warnings` に ID とパス | 消さない |

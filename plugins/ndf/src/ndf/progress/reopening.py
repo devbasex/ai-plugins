@@ -38,12 +38,14 @@ Revoke = Callable[[list[merge_approval.Revocation]], None]
 
 @dataclass(frozen=True)
 class Reopen:
-    """開き直し 1 回の中身。`stages` は開き直す工程の名前、`revoke` は取り消す承認。"""
+    """開き直し 1 回の中身。`stages` は開き直す工程の名前、`revoke` は取り消す承認、`gates` は出したリクエストを
+    取り下げる工程と承認ゲート。"""
 
     drafts: list[model.EventDraft]
     stages: list[str]
     warnings: list[str]
     revoke: list[merge_approval.Revocation]
+    gates: list[tuple[str, str]]
 
 
 # 工程 → 直近の開き直しより後の事象（改訂を問わない。証跡は改訂が変わっても PR に残る）
@@ -130,7 +132,8 @@ def plan_reopen(v: View, stage: str, *, later: str, reason: str, trigger: Mappin
     ]
     drafts += _enables(v, rows, names, reason)
     warnings = [f"工程 {s.name} のマージ・リリースは取り消されない" for s in order if s.name in names and _acted(rows, since, s)]
-    return Reopen(drafts, names, warnings, approval_decide.revocations(since, v.machine_id, names))
+    gates = [(s.name, gate) for s in order if s.name in names for gate in s.gates]
+    return Reopen(drafts, names, warnings, approval_decide.revocations(since, v.machine_id, names), gates)
 
 
 def committed_reopen(v: View, *, trigger: Mapping[str, Any], later: str, reason: str) -> list[model.Event]:

@@ -8,7 +8,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+import os
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from functools import partial
@@ -20,6 +21,7 @@ from ndf.adapters.github import GitHub, client
 from ndf.contracts import result
 from ndf.core import actors, approval_words, merge_approval
 from ndf.progress import approval_decide, command, invoke, lane, model, plan, reopening, run, stages, store
+from ndf.progress.gate import requests
 from ndf.progress.gate.asking import (
     ORGANIZER_ANSWERS,
     DESIGN_GATE,
@@ -510,7 +512,11 @@ def _commit_answer(conn: Any, v: run.View, got: _Checked, last_seq: int) -> tupl
         **({"late": True} if got.effects.late else {}),
         **({"reopened": got.planned.stages, "warnings": got.planned.warnings} if got.planned is not None else {}),
     }
-    return store.append_events(conn, v.machine_id, _drafts(v, got, extra), last_seq), carried
+    seqs = store.append_events(conn, v.machine_id, _drafts(v, got, extra), last_seq)
+    if got.planned is not None:
+        gates = got.planned.gates
+        requests.close_plan_requests(conn, v, gates, requests.plan_requests(conn, v.machine_id, gates))
+    return seqs, carried
 
 
 def _begin_answer(
@@ -518,14 +524,28 @@ def _begin_answer(
 ) -> tuple[_Checked, Optional[str], int, Optional[tuple[list[int], Optional[str]]]]:
     """回答の 1 つ目のトランザクション。確かめを通った回答、証跡の担い手、回答を書くときに期待する事象の番号、書いた結果を返す。
 
-    PR へ書くもの（証跡の投稿と承認の取り消し）が無い回答はここで書く。ある回答は書かず（結果は None）、投稿前の記録だけを
-    追記する（`_note_posting`）。"""
+    PR へ書くもの（証跡の投稿と承認の取り消し）も、取り下げるリリースのリクエストも無い回答はここで書く。ある回答は書かず（結果は
+    None）、投稿前の記録だけを追記する（`_note_posting`）。"""
     got, by = _check_answer(conn, v, a, ports, root, text)
     last = v.events[-1].seq if v.events else 0
-    if by is None and (got.planned is None or not got.planned.revoke):
+    if by is None and (got.planned is None or not (got.planned.revoke or _releases(got.planned))):
         return got, by, last, _commit_answer(conn, v, got, last)
     noted = _note_posting(conn, v, got.q, a, got.seen) if by is not None else None
     return got, by, last if noted is None else noted, None
+
+
+def _releases(planned: reopening.Reopen) -> bool:
+    """開き直しがリリース承認ゲートの工程を含むか（含めば、出したリクエストを取り下げる）。"""
+    return any(gate == RELEASE_GATE for _, gate in planned.gates)
+
+
+def _withdraw(st: store.Store, v: run.View, planned: reopening.Reopen, env: Mapping[str, str]) -> None:
+    """開き直す工程のリクエストを取り下げ（DB の追記より前）、残したものを開き直しの警告に足す。"""
+    with store.transaction(st) as conn:
+        _, held = requests.plan_requests(conn, v.machine_id, planned.gates)
+    known = [str(r.body.get("id")) for r in held]
+    planned.warnings.extend(requests.withdraw_files(requests.issued(v, [stage for stage, _ in planned.gates])))
+    planned.warnings.extend(requests.unrecorded_requests(v, planned.gates, st.root, env, known))
 
 
 def _no_revoke(revocations: list[merge_approval.Revocation]) -> None:
@@ -533,11 +553,12 @@ def _no_revoke(revocations: list[merge_approval.Revocation]) -> None:
 
 
 class Outward(NamedTuple):
-    """回答が PR に触れる口のうち、対象と証跡のほか。`revoke` は開き直しで承認を取り消し、`released` はリリースの実行の
-    証拠を読む。"""
+    """回答が外に触れる口のうち、対象と証跡のほか。`revoke` は開き直しで承認を取り消し、`released` はリリースの実行の
+    証拠を読み、`env` は外のオーガナイザーの保存先を持つ環境変数。"""
 
     revoke: reopening.Revoke = _no_revoke
     released: Released = never_released
+    env: Mapping[str, str] = os.environ
 
 
 def _needs_stopped_work(v: run.View, a: Answer, root: Path) -> bool:
@@ -567,12 +588,13 @@ def answer(
     送り直すと続きから回復する。同じ冪等のキーの回答が既に
     記録されていても、証跡が無ければ書いてから戻る。
 
-    工程を開き直す回答は、却下の証跡と、開き直す工程の承認の取り消し（`outward.revoke`）の後に、開き直しと回答を 1 回で追記する。
+    工程を開き直す回答は、却下の証跡、開き直す工程の承認の取り消し（`outward.revoke`）、出したリリースのリクエストの取り下げの
+    後に、開き直しと回答を 1 回で追記する。
     待ちへの回答でない承認でない回答は、工程を流す作業が動いていれば断る。"""
     if not ACTORS.match(a.by):
         raise model.Refused(actors.invalid_message(a.by))
     text = run.notes_text(a.value, a.notes)
-    ports = _Ports(observe, post, outward.revoke, outward.released)
+    ports = _Ports(observe, post, outward.revoke, outward.released, outward.env)
     out = _answer_locked(st, machine_id, a, text, ports, stopped=False)
     if out is None:
         # 作業の排他が要ると分かったら、何も書かずに排他を放し、取得の順を守って最初から読み直す
@@ -588,6 +610,7 @@ class _Ports(NamedTuple):
     post: Post
     revoke: reopening.Revoke
     released: Released
+    env: Mapping[str, str]
 
 
 def _answer_locked(
@@ -620,6 +643,7 @@ def _answer_locked(
                 _post_trail(got.q, a, got.seen, by, ports.post)
             if got.planned is not None:
                 reopening.revoke_approvals(got.planned, ports.revoke)
+                _withdraw(st, v, got.planned, ports.env)
             with store.transaction(st) as conn:
                 done = _commit_answer(conn, v, got, last)
     return _answer_result(v, got, done)
