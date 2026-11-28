@@ -112,7 +112,7 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `limits_of` | `criteria_decide.py` | 新設 | `limits_of(raw: Mapping[str, Any], where: str) -> ProjectLimits` | `version: 1` の `limits` を読み、形の違いは `ReviewDeclInvalid` |
-| `read_settings` | `settings.py` | 変更 | シグネチャは変えない | `ReviewSettings.limits` に読んだ値を入れる。リンクの解決の経路（途中のリンクと実体）がレビューする worktree を通る設定は、`fixer_sessions` が真の場合と同じく `limits` キーがあれば拒む |
+| `read_settings` | `settings.py` | 変更 | シグネチャは変えない | `ReviewSettings.limits` に読んだ値を入れる。リンクの解決の経路（途中のリンクと実体）がレビューする worktree を通る設定は、`limits` キーがあるか `fixer_sessions` が `true` なら拒む。読み込むファイルと経路の検査は同じ解決の結果を使う |
 | `outside_checkout` | `settings.py` | 変更 | シグネチャは変えない | `budget_states` も worktree の外にあることを確かめ、実体のパスに置き換える |
 
 `outside_checkout` を `--budget-state` にも当てるのは、worktree の中の状態ファイルは PR の作成者が書き換えられ、上限の合計を増減できるためである。
@@ -122,7 +122,8 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `limits_of` | 形が違う | 負の数・文字列・知らないキー・真偽値 | 値の検査 | 止める | `invalid`（今の `focus` の誤りと同じ） | 設定を直して打ち直す |
-| `read_settings` | `limits` を持つ設定のリンクの解決の経路がレビューする worktree を通る | メインディレクトリの `.ndf` か `review.json` が、worktree の中を指すか経由するリンク。PR が上限を変えるか、採用するファイルを切り替えられる | リンクを 1 つずつたどり、経路の各パスを worktree と比べる（`fixer_sessions` と同じ判定） | 止める（`limits` キーが無ければ `focus` を読んで続ける） | `invalid` | 通常のファイルとして置いて打ち直す |
+| `read_settings` | `limits` キーを持つか `fixer_sessions` が `true` の設定で、リンクの解決の経路がレビューする worktree を通る | メインディレクトリの `.ndf` か `review.json` が、worktree の中を指すか経由するリンク。PR が会話の保存を有効にするか、上限を変えるか、採用するファイルを切り替えられる | リンクを 1 つずつたどり、経路の各パスを worktree と比べる。先頭が `//` のパスは `/` と同じに扱う | 経路がレビュー対象の worktree を通る場合は、`limits` キーがあるか `fixer_sessions` が `true` なら `invalid` で停止する。どちらの条件にも当てはまらなければ `focus` を読んで続ける | `invalid` | 通常のファイルとして置いて打ち直す |
+| `read_settings` | 読み込みの途中でリンクの解決の経路が変わる | 読み込みと同時のリンクの切り替え | 読み込みの前と後にたどった経路を比べる | 止める（キーによらない） | `invalid` | 打ち直す |
 | `outside_checkout` | 保存先が worktree の中 | `--budget-state` の指定 | 実体のパスの比較 | 止める | `precondition` | 外の保存先を渡す |
 
 ### 内部のデータと定数
@@ -147,7 +148,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `limits_of` | 3 キーを読む | `limits` の無い `version: 1` が読める（受け入れ条件 6）。1 つだけ | `rounds` が 0・小数・真偽値、`seconds` が 0・負、知らないキー |
-| `read_settings` | worktree を通らず外を指すリンクの `limits` を読む | 経路が worktree を通っても `limits` キーが無ければ読む | 実体が worktree の中の `limits` と、worktree の中のリンクを経由して外に着く `limits`（空のオブジェクトを含む）は `invalid` |
+| `read_settings` | worktree を通らず外を指すリンクの `limits` を読む | 経路がレビュー対象の worktree を通る場合は、`limits` キーがあるか `fixer_sessions` が `true` なら `invalid` で停止する。どちらの条件にも当てはまらなければ `focus` を読んで続ける | 実体が worktree の中の `limits` と、worktree の中のリンクを経由して外に着く `limits`（空のオブジェクトを含む）は `invalid`。先頭が `//` のリンクも同じ。読み込みの途中で経路が変われば `invalid` |
 | `outside_checkout` | 外の保存先はそのまま | 同じ保存先を 2 回 | worktree の中のリンクは `precondition` |
 
 ## 使った量と上限の判断（budget_decide）

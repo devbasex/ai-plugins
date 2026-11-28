@@ -142,7 +142,7 @@ def test_issue_2468_declared_limits_replace_the_defaults(tmp_path: Path) -> None
 
 def _link_into(main: Path, wt: Path, link: str, body: dict) -> Path:
     """`main` の設定を worktree `wt` を通るリンクにし、`body` を置いたファイルのディレクトリを返す。`dir`・`file` は実体が
-    `wt` の中、`via` は `wt` の中のリンクを経由して外に着く。"""
+    `wt` の中、`via` は `wt` の中のリンクを経由して外に着く。`slashes` は `file` のリンク先の先頭が `//`。"""
     holder = main.parent / "outside" if link == "via" else wt
     _declare(holder, body)
     if link == "via":
@@ -153,11 +153,12 @@ def _link_into(main: Path, wt: Path, link: str, body: dict) -> Path:
         (main / ".ndf").symlink_to(wt / ".ndf")
     else:
         (main / ".ndf").mkdir(parents=True)
-        (main / ".ndf" / "review.json").symlink_to(wt / ".ndf" / "review.json")
+        target = wt / ".ndf" / "review.json"
+        (main / ".ndf" / "review.json").symlink_to(f"/{target}" if link == "slashes" else target)
     return holder
 
 
-@pytest.mark.parametrize("link", ["dir", "file", "via"])
+@pytest.mark.parametrize("link", ["dir", "file", "via", "slashes"])
 @pytest.mark.parametrize("limits", [{"rounds": 999, "usd": 999}, {}])
 def test_issue_2468_limits_reached_through_the_reviewed_worktree_are_invalid(tmp_path: Path, link: str, limits: dict) -> None:
     """リンクの解決の経路が worktree を通る設定は、`limits` キーがあれば拒む。キーが無ければ重点を読む。"""
@@ -167,6 +168,24 @@ def test_issue_2468_limits_reached_through_the_reviewed_worktree_are_invalid(tmp
         settings.read_settings(main, wt)
     _declare(holder, {"version": 1, "focus": ["重点"]})
     assert settings.read_settings(main, wt).focus == ("重点",)
+
+
+def test_issue_2468_a_link_switched_while_reading_is_invalid(tmp_path: Path, monkeypatch) -> None:
+    for name in ("before", "after"):
+        _declare(tmp_path / name, {"version": 1, "focus": [name]})
+    (tmp_path / "main" / ".ndf").mkdir(parents=True)
+    link = tmp_path / "main" / ".ndf" / "review.json"
+    link.symlink_to(tmp_path / "before" / ".ndf" / "review.json")
+    read = Path.read_bytes
+
+    def switch_then_read(path: Path) -> bytes:
+        link.unlink()
+        link.symlink_to(tmp_path / "after" / ".ndf" / "review.json")
+        return read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", switch_then_read)
+    with pytest.raises(criteria_decide.ReviewDeclInvalid, match="途中で変わった"):
+        settings.read_settings(tmp_path / "main", tmp_path / "wt")
 
 
 def test_issue_2468_limits_through_the_reviewed_worktree_stop_the_run_before_any_launch(

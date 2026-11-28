@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 from dataclasses import dataclass, field, replace
@@ -99,31 +100,40 @@ def _inside(path: Path, tree: Path) -> bool:
     return path == tree or tree in path.parents
 
 
-def _passes_through(path: Path, tree: Path) -> bool:
-    """`path` をリンクを 1 つずつたどって解決する間に、`tree`（実体のパス）そのものかその下の名前を引くか。
+def _root(path: Path) -> Path:
+    """絶対パス `path` の起点。先頭の `//` は Linux では `/` と同じなのに `Path` が別の起点として扱うので、`/` にそろえる。"""
+    return Path("/" if path.anchor == "//" else path.anchor)
 
-    解決した後の実体だけを見ると、`tree` の中のリンクを経由して外のファイルに着く経路を見落とす（#2468）。"""
+
+def _resolve_links(path: Path) -> tuple[Path, tuple[Path, ...]]:
+    """`path` をリンクを 1 つずつたどって解決し、着いた実体と、途中で引いた名前（リンクと実体を含む）を返す。
+
+    解決した後の実体だけを見ると、worktree の中のリンクを経由して外のファイルに着く経路を見落とす（#2468）。"""
     absolute = path.absolute()
-    current = Path(absolute.anchor)
+    current = _root(absolute)
     rest = list(absolute.parts[1:])
+    looked: list[Path] = []
+    links = 0
     while rest:
         part = rest.pop(0)
         if part == "..":
             current = current.parent
             continue
         entry = current / part
-        if _inside(entry, tree):
-            return True
+        looked.append(entry)
         if not entry.is_symlink():
             current = entry
             continue
+        links += 1
+        if links > 40:  # Linux がパスの解決でたどるリンクの数と同じ。解決の途中で輪になったリンクで回り続けない
+            raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path))
         target = Path(os.readlink(entry))
         if target.is_absolute():
-            current = Path(target.anchor)
+            current = _root(target)
             rest[:0] = target.parts[1:]
         else:
             rest[:0] = target.parts
-    return False
+    return current, tuple(looked)
 
 
 def read_settings(main: Path, worktree: Path) -> ReviewSettings:
@@ -131,7 +141,8 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
 
     `fixer_sessions` が真の設定と `limits` キーのある設定は、リンクの解決の経路（途中のリンクと実体）がレビューする
     `worktree` を通らないときだけ受ける（PR が書き換えられる場所の値や、そこのリンクが選んだファイルの値で会話の保存を
-    有効にせず、上限も変えない。#4013・#2468）。"""
+    有効にせず、上限も変えない。#4013・#2468）。読み込むファイルと経路の検査は同じ解決の結果を使い、読み込みの途中で
+    経路が変わった設定は拒む。"""
     path = settings_path(main, "review")  # 表 ndf-files の行
     try:
         present = participants.setting_present(path)
@@ -139,9 +150,11 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
         raise criteria_decide.ReviewDeclInvalid(str(exc)) from exc
     if not present:
         return ReviewSettings(limits=_with_defaults(criteria_decide.ProjectLimits()))
-    real = Path(os.path.realpath(path))
     try:
+        real, looked = _resolve_links(path)
         raw = real.read_bytes()
+        if _resolve_links(path) != (real, looked):
+            raise criteria_decide.ReviewDeclInvalid(f"{path} のリンクの解決の経路が読み込みの途中で変わった。打ち直す")
         parsed = json.loads(raw.decode("utf-8"))
     except (OSError, ValueError) as exc:
         raise criteria_decide.ReviewDeclInvalid(f"{path} を読めない: {exc}") from exc
@@ -150,7 +163,7 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
     declared = criteria_decide.project_limits_of(parsed, str(path))
     tree = Path(os.path.realpath(worktree))
     guarded = [key for key, used in ((criteria_decide.FIXER_SESSIONS, saved), ("limits", "limits" in parsed)) if used]
-    if guarded and _passes_through(path, tree):
+    if guarded and any(_inside(entry, tree) for entry in looked):
         raise criteria_decide.ReviewDeclInvalid(
             f"{path}（実体 {real}）のリンクの解決の経路がレビューする worktree {tree} を通る。PR が書き換えられる経路の "
             f"{'・'.join(guarded)} は使わないので、メインディレクトリに通常のファイルとして置く"
