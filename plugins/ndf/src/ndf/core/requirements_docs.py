@@ -73,10 +73,9 @@ def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]
                 worker_paths.check_unshared(top)
                 return {}
             worker_paths.check_unshared(wd)
-            names = _names(wd, numbers)
-            worker_paths.check_owned(wd, names)
-            # オーナー・書き込み権限・ACL は、本文を読むのと同じ記述子で確かめる
-            found = {posixpath.join(_FOLDER, name): worker_paths.read_bytes(wd, name, trusted=True) for name in names}
+            # リンク・オーナー・書き込み権限・ACL は、本文を読むのと同じ記述子で確かめる。名前での検査を先に重ねると、
+            # 同じファイルの所属の判定（アカウントとグループの全件の列挙）が 2 回になる
+            found = {posixpath.join(_FOLDER, name): worker_paths.read_bytes(wd, name, trusted=True) for name in _names(wd, numbers)}
     except worker_paths.EntryUnsafe as exc:
         raise _unsafe(str(folder), f"{exc.name}（{exc.kind}）") from None
     except (worker_paths.EntryError, OSError) as exc:
@@ -197,7 +196,9 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
         for number in sorted(left):
             paths = by_number[number] if number in by_number else []
             if len(paths) > 1:
-                raise RequirementsError("precondition", f"#{number} の要求仕様書が 2 本ある: {'、'.join(paths)}。{_duplicate_fix(number, ref, commit)}")
+                raise RequirementsError(
+                    "precondition", f"#{number} の要求仕様書が 2 本ある: {'、'.join(paths)}。{_duplicate_fix(number, ref, commit)}"
+                )
             if not paths:
                 continue
             path = paths[0]
