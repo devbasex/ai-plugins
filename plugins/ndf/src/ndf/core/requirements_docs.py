@@ -166,16 +166,18 @@ def _tree_docs(git: Git, commit: str, listed: Sequence[tuple[str, str, str]], nu
 
 def _duplicate_fix(number: int, ref: Optional[str], commit: Optional[str]) -> str:
     """同じ読み先に同じ番号の要求仕様書が 2 本あるときの直し方。`commit` が None なら作業場所の重なり。"""
+    # 複数の Issue をまとめた要求仕様書を外すと、その名前だけにある番号の要求が読めなくなる
+    keep = f"片方の名前にしか無い Issue の番号は、その要求が {_FOLDER}/ に残す要求仕様書に載るように、先に統合か分割をする"
     if commit is None:
         return (
-            "内容を確かめて残すほうを選ぶ。もう片方は、移す候補と移す先を利用者に示し、承認を得てから "
+            f"内容を確かめて残すほうを選ぶ。{keep}。もう片方は、移す候補と移す先を利用者に示し、承認を得てから "
             f"{_FOLDER}/ の外へ退避して打ち直す。移す先に同じ名前のファイルがあれば上書きせず、別の移す先を選ぶ"
             "（追跡していないファイルは、消すと戻せない）"
         )
     if ref is not None:
         return (
             f"指定したコミット {commit} に両方ある。残す要求仕様書を確かめ、#{number} の要求仕様書がその 1 本だけに"
-            "なっているコミットを指定して打ち直す"
+            f"なっているコミットを指定して打ち直す。そのコミットでは、{keep}"
         )
     return f"起点のコミット {commit} に両方ある。残すほうだけを作業場所の {_FOLDER}/ に置いて打ち直す"
 
