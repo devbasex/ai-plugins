@@ -393,11 +393,14 @@ contracts/
 
 | テンプレート | 差し込み | ステップ |
 | --- | --- | --- |
-| `design-pr-review`（新設） | `repo`・`worktree`・`branch`・`remote`・`review`・`findings` | `review`（`{{review}} --follow-base {{findings}}`。差し込み `findings` は既定が空で、工程から組むときは `--findings {state_dir}/findings.json` になる。単発のプランは指摘ファイルを渡さない。`{state_dir}` はプランの実行器が置き換える保存先で、差し込みではない。`incomplete` は `push` へ）・`push` |
+| `design-pr-review`（新設） | `repo`・`worktree`・`branch`・`remote`・`review`・`findings` | `review`（`{{review}} --follow-base {{findings}}`。`incomplete` は `push` へ）・`push` |
 | `docs-ci`（新設） | `repo`・`reviewed_repo`・`reviewed_pr`・`reviewed_head`・`required`・`tests`・`ci_budget` | `ci`（`ndf ci watch --repo {{reviewed_repo}} --pr {{reviewed_pr}} --head {{reviewed_head}} --required={{required}} --test={{tests}} --budget {{ci_budget}}`）。CI の失敗は直さずに工程を止める |
 | `design-merge-approved`（新設） | `repo`・`approved_repo`・`approved_pr`・`approved_head`・`approved_base`・`merge_method`・`production_gate` | `merge`（`ndf ci merge --repo --pr --approved-head --approved-base --method --production-gate --verify-merged`）。`probe` を置かない |
 | `impl`（変更） | 変えない | `done-check` の次に `guard`（`ndf progress units guard --issue {{issue}} {{acceptance}} --base {{base}} --branch {{branch}} --unit-file={{unit_file}}`）を足す。`done-check` を先にするのは、マージ済みのプランの打ち直しを、終わったスプリントを探さない `guard` で止めないためである。この順では、`guard` が止めるプランでも先に GitHub を 1 回照会する。`guard` を先にする案は採らない。止める起動の照会は省けるが、マージ済みかを調べずに止めるので、打ち直しが失敗になる。この照会は `guard` を足す前の `done-check` と同じもので、通るプランの照会の回数はどちらの順でも変わらない |
 
+- `design-pr-review` の差し込み `findings` は、レビューの起動に足す引数の並びで、既定は空である
+  - 工程から組むプランでは、`--findings {state_dir}/findings.json` が入る。`{state_dir}` は差し込みではなく、プランの実行器が保存先に置き換える
+  - 単発のプランでは、`findings` を省略した場合は指摘ファイルを渡さない。指定した場合は、その引数をレビューの起動に追加する
 - 既定のレビューの起動は、`core/route.review_command` で `design-pr-review` も `--purpose design` にする（設計書のセクションごとの詳細レビューを当てる）
 - `reviewed_repo`・`reviewed_pr`・`reviewed_head` は、`invoke.template_values` が入力の `reviewed` の `repo`・`pr`・`head` から入れる。作業場所の既定のリモートがレビューしたリポジトリと違っても、同じ PR の CI を待つためである。文脈の `design_pr` は使わない
 - 設定で差し替えたレビューの起動（`workflow.launch.review`）にも、後ろへ `--follow-base --findings <ファイル>` を足す。契約は「結果の `outputs.reviewed` を返す」である。返さない起動は、`design-pr-review` のステップが止まる。この契約と直し方は、`params.json` の `review` の説明と変更履歴に書く。旧い形の起動を受ける互換の処理は持たない

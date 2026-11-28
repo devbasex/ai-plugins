@@ -440,6 +440,9 @@ def _prepare(d: Drive, v: View, s: stages.StageDef, inputs: dict[str, Any]) -> O
 
     次に流すステップは、出力の失敗で初めから流し直す（`redo`）なら最初のステップ、ほかは終わっていない最初のステップである。
     2 つ目以降のプランのステップは前のステップが作った値を差し込みに使うので、ここでは組まず、流すときに `plan_path` が組む。
+
+    承認の記録を照らす工程（`design_record.applies`）が `approval_stale` で組めないときは None を返して工程を始める。流すときに
+    同じ理由で止まり、`_step_draft` がレビューと承認を未了に戻す（未了に戻す事象は実行中の工程にしか書けない）。
     """
     try:
         issue_values.clear_values(step_dir(d, v, s, st) for st in s.steps)
@@ -458,7 +461,8 @@ def _prepare(d: Drive, v: View, s: stages.StageDef, inputs: dict[str, Any]) -> O
         failed = invoke.plan_failure(run.name, exc)
         if failed is None:
             raise
-        return failed
+        stale = failed["cause"]["kind"] == APPROVAL_STALE and design_record.applies(v.snap, s)
+        return None if stale else failed
     return None
 
 

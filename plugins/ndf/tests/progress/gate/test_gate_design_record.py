@@ -388,6 +388,26 @@ def test_a_stale_merge_returns_to_the_review(st, machine):
     _fail_and_retry(st, machine, "design-merge-approved")
 
 
+def test_a_stale_merge_found_before_the_start_returns_to_the_review(st, machine, flow):
+    # マージが次のステップの工程を始め直すと、起動の前の差し込みの組み立てが承認の記録の欠けを先に見つける
+    machine.turn()
+    _answer(st, machine.tid, _observe(machine))
+    machine.fake.script["design-merge-approved"] = invoke.StageResult(result.stopped("plan", "precondition", "前提が無い"), {})
+    machine.turn()
+    run.append(st, machine.tid, lambda now: [model.EventDraft(run_view.RETRY_EVENT, run.CONDUCTOR, REVIEW, reason="直した", rev=now.rev)])
+
+    def prepare(r, work_dir, cwd):
+        raise invoke.ApprovalRecordMissing("承認の記録が無い")
+
+    machine.fake.script["design-merge-approved"] = _stale("design-merge-approved")
+    machine.fake.calls.clear()
+
+    flow.turn(machine.tid, dataclasses.replace(machine.env, prepare=prepare))
+
+    assert [c.step for c in machine.fake.calls] == ["design-merge-approved"]
+    _fail_and_retry(st, machine, "design-merge-approved")
+
+
 # --- 入力の組み立て ------------------------------------------------------------------------------
 
 
