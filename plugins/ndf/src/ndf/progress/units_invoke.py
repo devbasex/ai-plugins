@@ -145,7 +145,7 @@ def prepare(run: StageRun, work_dir: Path, cwd: Path) -> Optional[Lineup]:
         )
     location = _work_location(run, cwd)
     g = Git(location)
-    root = Path(g.run("rev-parse", "--show-toplevel").strip())
+    root = g.toplevel()
     issues = sorted({int(n) for n in run.inputs["issues"]})
     branch = _current_branch(g)
     remote = g.remote()
@@ -228,13 +228,12 @@ def _units_from_files(
             record, source, targets = _approved(g, tree, sprint, start_head)
             limits = ud.Limits(**record["limits"])
             criteria = {int(n): count for n, count in record[ud.CRITERIA_KEY].items()}
-            report = units_files.check_collected(tree, targets, limits, criteria, False)
         else:
             source = start_head
-            collected = units_files.supplemented(tree, issues, sprint.omitted, plans)
+            targets = units_files.supplemented(tree, issues, sprint.omitted, plans)
             limits = units_files.limits_of(units_files.project_of(tree))
             criteria = counted(issues)
-            report = units_files.check_collected(tree, collected, limits, criteria, False)
+        report = units_files.check_collected(tree, targets, limits, criteria, False)
         bad = units_files.findings(report)
         if bad:
             reasons = "; ".join(f"{f.rule} {f.unit}: {f.reason}" for f in bad)
@@ -530,7 +529,7 @@ def _unit_context(run: StageRun, work_dir: Path, cwd: Path, found: Lineup) -> Co
     """単位を流す間に変わらない値。作業場所が今いるブランチが、登録されたスプリントブランチで、並びのマージ先と同じことを確かめる
     （`units.json` を読む打ち直しは `prepare` の確かめを経ないので、ここで毎回確かめる）。"""
     g = Git(_work_location(run, cwd))
-    root = Path(g.run("rev-parse", "--show-toplevel").strip())
+    root = g.toplevel()
     project = ndf_settings_in(root, PROJECT_FILE)
     branch = _checked_branch(run, _current_branch(g), project)
     if branch != found.unit_ci["base"]:

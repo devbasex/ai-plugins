@@ -98,7 +98,7 @@ def destination_errors(
 
 
 def _worktree_strategy(git: Git) -> branch_strategy.Strategy:
-    root = Path(git.run("rev-parse", "--show-toplevel").strip())
+    root = git.toplevel()
     return branch_strategy.of_project(command.ndf_settings_in(root, command.PROJECT_FILE))
 
 
@@ -163,7 +163,7 @@ def _import_documents(st: store.Store, machine_id: str, cwd: Path, hub: Hub) -> 
     url, errors = destination_errors(git, record, context, machine_repo)
     if url is None:
         raise _Stop("refused", "送り先が承認の記録と違うので、反映しない: " + "; ".join(errors))
-    root = Path(git.run("rev-parse", "--show-toplevel").strip())
+    root = git.toplevel()
     saved = run_view.work_root(st.root, machine_id) / DESIGN_SYNC_FILE
     # パスは根からの相対なので、以後の git は根で打つ
     s = _Sync(Git(root), root, url, str(record["sprint_branch"]), record, saved, {})

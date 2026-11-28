@@ -286,7 +286,7 @@ def _criteria_counts(root: Path, issues: tuple[int, ...]) -> dict[int, int]:
 
 
 def _repo_root(cwd: Path) -> Path:
-    return Path(Git(cwd).run("rev-parse", "--show-toplevel").strip())
+    return Git(cwd).toplevel()
 
 
 def _positive_ints(held: Any) -> bool:

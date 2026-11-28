@@ -724,6 +724,73 @@ def test_a_task_heading_that_appears_twice_has_no_body():
     assert review_units_decide.task_bodies(plan)[1] is None
 
 
+# --- 単位のファイルからの読み取り（`_units_from_files`）の 2 経路 -----------------------------------------------
+
+
+def _from_files(repo: Path, sprint_plan: plan_runs.SprintPlan, counted, plans=()):
+    g = git.Git(repo)
+    return units_invoke._units_from_files(g, g.toplevel(), sprint_plan, [3, 4], list(plans), counted)
+
+
+def test_units_from_files_without_approval_reads_the_start_head_and_counts_the_criteria(sprint):
+    head = _commit_files(sprint, _unit_doc())
+    asked: list[list[int]] = []
+
+    units, source, checked, bodies = _from_files(sprint, plan_runs.SprintPlan(), lambda ns: asked.append(list(ns)) or dict(CRITERIA))
+
+    assert asked == [[3, 4]]
+    assert source == head and checked == head
+    assert [(u.name, u.issue, u.supplemented) for u in units] == [("読み手", 3, False), ("issue-4", 4, True), ("書き手", 3, False)]
+    assert bodies == {
+        units_files.unit_key(3, "読み手"): ["### Task 3: 下ごしらえ\n- 下ごしらえの本文", "### Task 1: 読む\n- 読み手の本文"],
+        units_files.unit_key(3, "書き手"): ["### Task 2: 書く\n- 書き手の本文\n\n#### 注意\n- 書き手の注意"],
+    }
+
+
+def test_units_from_files_with_approval_reads_bodies_at_the_record_head_without_counting(sprint, tmp_path):
+    head = _commit_files(sprint, _unit_doc())
+    approval = _approval(sprint, head, tmp_path)
+    later = _commit_files(sprint, _unit_doc(), FILE_PLAN.replace("読み手の本文", "承認していない本文"))
+
+    units, source, checked, bodies = _from_files(sprint, approval, lambda ns: pytest.fail("記録があるのに数え直した"))
+
+    assert source == head and checked == later
+    assert [(u.name, u.supplemented) for u in units] == [("読み手", False), ("issue-4", True), ("書き手", False)]
+    assert bodies[units_files.unit_key(3, "読み手")][1] == "### Task 1: 読む\n- 読み手の本文"
+
+
+def test_units_from_files_with_approval_judges_by_the_limits_of_the_record(sprint, tmp_path):
+    head = _commit_files(sprint, _unit_doc())
+    approval = _approval(sprint, head, tmp_path)
+    record = {**approval.record, "limits": {"target": 1, "max": 5}}
+
+    with pytest.raises(plan_runs.UnitsStopped) as raised:
+        _from_files(sprint, replace(approval, record=record), lambda ns: pytest.fail("数え直した"))
+
+    assert raised.value.kind == "invalid" and raised.value.detail.startswith("単位のファイルが確かめを通らない: ")
+
+
+def test_units_from_files_without_approval_judges_by_the_counted_criteria(sprint):
+    _commit_files(sprint, _unit_doc())
+
+    with pytest.raises(plan_runs.UnitsStopped) as raised:
+        _from_files(sprint, plan_runs.SprintPlan(), lambda ns: {3: 1, 4: 1})
+
+    assert raised.value.kind == "invalid" and raised.value.detail.startswith("単位のファイルが確かめを通らない: ")
+    assert "3:2" in raised.value.detail
+
+
+def test_units_from_files_turns_an_unreadable_file_into_an_invalid_stop(sprint):
+    _commit_files(sprint, _unit_doc())
+    plans = [review_units_decide.PlanDoc("issues/issue-4-plan.md", {4}, PLAN_WITH_UNITS)]
+
+    with pytest.raises(plan_runs.UnitsStopped) as raised:
+        _from_files(sprint, plan_runs.SprintPlan(), lambda ns: dict(CRITERIA), plans)
+
+    assert raised.value.kind == "invalid" and raised.value.detail.startswith("単位のファイルを読めない: ")
+    assert "#4" in raised.value.detail
+
+
 # --- 実装を流すコマンド（ndf progress units run。#3702 の決定 12） ---------------------------------------------
 
 

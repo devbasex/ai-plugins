@@ -213,7 +213,11 @@ class Board:
     def _target(self) -> float:
         """次の問い合わせの時刻と、いちばん早い待ちの上限の早い方。"""
         assert self.next_at is not None, "待ちを加えると次の時刻を持つ"
-        return min([self.next_at, *(self.since[k] + self.watching.budget for k in (*self.queued, *self.ingest))])
+        return min([self.next_at, *(self._deadline(k) for k in (*self.queued, *self.ingest))])
+
+    def _deadline(self, key: str) -> float:
+        """その単位の待ちの上限の時刻。"""
+        return self.since[key] + self.watching.budget
 
     def _arm(self) -> None:
         if self.next_at is None:
