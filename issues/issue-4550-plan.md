@@ -80,10 +80,10 @@
 
 ### Task 6: 並列開発計画の形と理由の保存
 
-- **対象ファイル:** `parallel-plan.schema.json`、`plan/{__init__,cli}.py`、`lane/{__init__,fold,types}.py`、`progress.json`・`progress.schema.json`
-- **変更内容:** `version` 2、理由と `after_reasons`・`plan_reason`・`plan_reason_after`、事象 `row_reasoned`、`start` の再開の判定（`_cmd_create`）。再開の判定をスキーマの切り替えと同じ単位に入れるのは、分けると、保存済みの計画を旧い形のファイルで再開できない期間ができるためである
+- **対象ファイル:** `parallel-plan.schema.json`、`plan/{__init__,cli}.py`、`lane/{__init__,fold,types}.py`、`progress.json`・`progress.schema.json`、`lanes` の入出力のスキーマ
+- **変更内容:** `version` 2、理由と `after_reasons`・`plan_reason`・`plan_reason_after`、事象 `row_reasoned`、`start` の再開の判定（`_cmd_create`）と `start --resume`（`stop` が示す再開のコマンドもこの形）。再開の判定をスキーマの切り替えと同じ単位に入れるのは、分けると、保存済みの計画を旧い形のファイルで再開できない期間ができるためである
 - **満たす受け入れ条件:** 3・8
-- **進め方:** 今の `test_lane.py`・`test_plan.py` を `version` 2 の入力にそろえる退行テストを最初に直す。旧い事象がそのまま畳めるテストと、保存済みの計画が `version` 1 のファイルの `name` で再開できるテストを足す → 実装
+- **進め方:** 今の `test_lane.py`・`test_plan.py` を `version` 2 の入力にそろえる退行テストを最初に直す。旧い事象がそのまま畳めるテストと、保存済みの計画が `version` 1 のファイルの `name` で再開できるテストと、同じ名前のファイルがあっても `--resume` で再開できるテストを足す → 実装
 
 ### Task 7: 並列開発計画のコマンド
 
@@ -118,12 +118,12 @@
 - **対象ファイル:** `works/__init__.py`、`run.py`、`records.py`、`units_cli.py`、`gate/entry.py`、`command.py`、`store.py`
 - **変更内容:** `child_definition`・`create_child`・`claim_start`・`claim_resume`・`parent_of`、`drive_child`、起動のマーカーの受け付け、公開のコマンドが子を断る、子は進捗記録を書かない、`drive_child` と公開の `next` が使う提示の処理（`Env.present_child`）、`/` を含む名前と別の親の同じ ID を断る、追記の直列化（`lock_sprint`）
 - **満たす受け入れ条件:** 4・7
-- **進め方:** 偽の起動で、公開の `next`・`work`・`units run` が子を流さないテストから。子が承認で待つと提示が保存されることも確かめる
+- **進め方:** 偽の起動で、公開の `next`・`work`・`units run` が子を流さないテストから。子の `work` が `next` の戻りの後に承認で待っても提示が保存されることと、子への公開の `next` が何も書かずに断ることも確かめる
 
 ### Task 12: 耐久ワークフロー
 
 - **対象ファイル:** `works/{__init__,run,cli}.py`、`progress.json`、`store.py`（`read_events_many`）
-- **変更内容:** `read_state`・`works_workflow`・`advance`・`ensure`・`detach`・`wait_works`・合図、`works_running`・`works_idle`・`works_closed`・`works_handed`・`work_*` の事象、`claim_close`、起動の排他と起動マーカー、区間を閉じた後の引き継ぎ（`HandOver`）、設計承認ゲートのほかの承認待ちの知らせ
+- **変更内容:** `read_state`・`works_workflow`・`advance`・`ensure`・`detach`・`wait_works`・合図、`works_running`・`works_idle`・`works_closed`・`works_handed`・`work_*` の事象、`claim_close`、起動の排他と起動マーカー、区間を閉じた後の引き継ぎ（`HandOver`）、再開の打ち直し（`Relaunch`）、作業の無い工程を閉じる事象と `works_reopened`、設計承認ゲートのほかの承認待ちの知らせ
 - **満たす受け入れ条件:** 4・5・7
 - **進め方:** 時計と起動を偽物にし、抜ける直前の回答と落ちた後の起動し直しのテストから。区間を閉じた直後に落ちた場合の引き継ぎと、同時の回答で起動が 1 回であることも確かめる
 
@@ -151,7 +151,7 @@
 ### Task 16: 親の区間と実装の集約
 
 - **対象ファイル:** `run.py`・`command.py`・`diffs.py`（`commit_diff_kinds`）・`units_gather.py`・`units_invoke.py`・`ci_cli.py`（`metrics.method`）
-- **変更内容:** `Action.WORKS`・`Action.AGGREGATE`（区間を閉じた後も工程「実装」は実行中で、集約の後に終了にする。実装の作業が 0 本でも通る）・区間の途中の親の `finish` を断る・`Env.works`・`wait --after`・`--timeout 0` の区分・`show` の作業、`aggregate`・`gathered_floor`
+- **変更内容:** `Action.WORKS`・`Action.AGGREGATE`（区間を閉じた後も工程「実装」は実行中で、集約の後に終了にする。実装の作業が 0 本でも通る）・区間の工程の親の `finish` を断る・リモートにスプリントブランチが無い場合の集約・`Env.works`・`wait --after`・`--timeout 0` の区分・`show` の作業、`aggregate`・`gathered_floor`
 - **満たす受け入れ条件:** 5・9
 - **進め方:** `gathered` の位置のテスト（境目の 4 種類）と、区間を閉じただけでは工程「実装」が終了にならず、次の `next` が集約を打つテスト → 実装
 
@@ -165,7 +165,7 @@
 ### Task 18: 承認ゲート・課題を外す回答・レーンの質問・計画のコメント
 
 - **対象ファイル:** `gate/{answering,asking}.py`、`records.py`、`stages/{plan-to-spec,deploy}.json`
-- **変更内容:** 子から親を 2 回辿る、`design_question`・`_parent_drops`、`publish_plan`・`last_merged_pr`（やり直しの後の投稿先の選び直し、投稿者の照合）
+- **変更内容:** 子から親を 2 回辿る、`design_question`・`_parent_drops`、`publish_plan`・`last_merged_pr`（やり直しの後の投稿先の選び直し、投稿者の照合、更新が断られた場合の投稿し直し）
 - **満たす受け入れ条件:** 5・7・10
 - **進め方:** 失敗するテスト → 実装
 

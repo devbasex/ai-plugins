@@ -83,7 +83,7 @@ plugins/ndf/
 | `src/ndf/core/plan/cli.py` | 変更 | `units check` が `design_units.branch` に取り込み先を出す | — | — | `units check` の処理（変更） |
 | `src/ndf/progress/gate/answering.py` | 変更 | `--drop` の親への反映、子から親を 2 回辿る | `lane`・`works` | — | `_dropped`・`_carry`・`_take_back`（変更）、`_parent_drops`（新設） |
 | `src/ndf/progress/gate/asking.py` | 変更 | 子の承認ゲートの質問の識別子とレーンの経路 | `lane` | `Question` | `release_request_of`（変更）、`design_question`（新設） |
-| `src/ndf/progress/gate/entry.py` | 変更（一覧に無い） | `ndf progress` のエントリポイントで `Env` に耐久ワークフローをつなぐ | `works` | — | `_progress`・`progress_main`（変更） |
+| `src/ndf/progress/gate/entry.py` | 変更（一覧に無い） | `ndf progress` のエントリポイントで `Env` に耐久ワークフローをつなぐ | `works` | — | `_progress`・`progress_main`・`present`（変更） |
 | `src/ndf/domains/hooks/guards/full_test.py`・`stop_wait.py`・`domains/worktree/mainlock.py` | 変更 | 説明と案内の文の呼び名「並列の計画」を「並列開発計画」へ直すだけで、動きは変えない | — | — | — |
 
 「一覧に無い」を付けたファイルは、設計書の「設計の結果」の触るファイルに無い。コードを読んで要ると分かったもので、一覧は直していない（末尾の「設計書との食い違い」）。
@@ -192,7 +192,7 @@ plugins/ndf/
 | `read_doc` | `version` 1・理由の欠け | 旧い形のファイル | `lanes_doc_errors` | 止める | 直す欄の一覧。`PlanInputError`・終了コード 1 | 何も書かない。直して打ち直す |
 | `reason_row` | 行が未着手でない・理由が空 | 操作の誤り | 計画の排他の中 | 呼び出し元へ返す | `Refused`・終了コード 1 | 何も書かない |
 
-これまでの `ndf lanes start` はファイルだけを受け、`read_doc` で形を検査した後に、同じ名前の保存済みの計画があれば再開していた。この設計では、保存済みの計画を再開する動きは残し、入力を次の順で解くように `_cmd_create` を変える（設計書の表）。
+これまでの `ndf lanes start` はファイルだけを受け、`read_doc` で形を検査した後に、同じ名前の保存済みの計画があれば再開していた。この設計では、保存済みの計画を再開する動きは残し、入力を次の順で解くように `_cmd_create` を変える（設計書の表）。`start` には、ファイルを開かずに保存済みの計画を再開する `--resume <計画名>` を足し、`stop` が返す再開のコマンドはこの形にする。次の順は `--resume` の無い場合である。
 
 1. 引数が既存のファイルなら `name` だけを読む。ファイルが無ければ、引数を計画の名前とする
 2. その名前の計画が保存済みなら、形を検査せずに再開する
@@ -334,10 +334,11 @@ plugins/ndf/
 | 2a | 収束の取り消しが要る後続がある | `Rereview(作業, 変わった先)` |
 | 3 | 取り込み待ちで、間隔を過ぎた周 | `CheckBase(作業…)`（1 周に 1 手） |
 | 4 | 回答・`retry`・取り込み待ちの解消で再開できる作業か、`Rereview` で戻して依存が `met` になった作業（その後の `work_resumed` が無いもの）があり、空きがあり、「実装の開始の条件」（表の下）を満たす | `Resume(作業)`（未着手より先） |
+| 4a | `work_resumed` の後に子の工程の開始・ステップの記録・`gate_presented` が無く、子を流すプロセスも生きていない作業がある | `Relaunch(作業)`（スロットは持ったまま。子の文脈を書き直して `drive_child` を打つ） |
 | 5 | 未着手で依存が `met`、空きがあり、「実装の開始の条件」を満たし、課題がすべて外れた作業でない | `Start(作業)`（計画の並びの順） |
 | 6 | レーンの行のスプリントで、`row_entered`（`implement`）も `row_held` も無く、依存が `met` の実装のフェーズの作業がある。そうなった最初の周と、その後は間隔を過ぎた周 | `HoldImplementation`（#4050 の判定を呼ぶ） |
-| 7 | 回答の無い現在の提示があり、その提示の承認待ちの知らせ（`work_notice`）がまだ無く、承認の回答が無いまま先へ進められる設計の作業が残っていない | `NotifyGate(作業…)`（まとめて 1 件） |
-| 8 | 失敗・中止・依存の指定し直し・設計承認ゲートのほかの承認待ち（本番系の操作の承認、プランの中の承認ゲート）で、知らせていないものがある | `Notify(種類, 作業, 理由)`。承認待ちは子の回答のルートを持つ |
+| 7 | 回答の無い現在の提示があり、その提示の承認待ちの知らせ（`work_notice`）がまだ無く、承認の回答が無いまま先へ進められる設計の作業が残っていない | `NotifyGate(作業…)`（まとめて 1 件）。「その提示の知らせ」は、子の ID・質問の id・提示の識別子の組で比べる |
+| 8 | 失敗・中止・依存の指定し直し・設計承認ゲートのほかの承認待ち（本番系の操作の承認、プランの中の承認ゲート）で、知らせていないものがある | `Notify(種類, 作業, 理由)`。承認待ちは、子の ID・質問の id・提示の識別子の組が知らせに無いものを 1 件ずつ書き、子の `gate_presented` の回答のルートを持つ |
 | 9 | 区間の完了に数える作業がすべて完了し、I9（対象の種類ごとに、各課題が中止していない作業に 1 回入るか `excluded` に載る）を満たす | `CloseSection`（`claim_close` で書く。判定の後に親か子の事象が増えていれば閉じずに読み直す）。作業が 0 本でも成り立つ |
 | 10 | 流れている子も取り込み待ちも無い | `Idle(読んだ番号)` |
 | 11 | それ以外 | `Wait(秒)` |
@@ -385,8 +386,9 @@ plugins/ndf/
 | `read_state` | `works/__init__.py` | 新設 | `(conn, parent_id: str) -> Snapshot` | 親の事象 1 回と、始めた子の事象をまとめた 1 回を読んで `Snapshot` を組む |
 | `child_name` | 同 | 新設 | `(sprint: str, work: str) -> str` | `<スプリント>/<作業>`。ID は `model.machine_id("sprint", repo, 名前)`。スプリント名も作業の名前も `/` を含まない |
 | `claim_start` | 同 | 新設 | `(conn, parent_id, work, plan_seq, upstreams) -> bool` | 最後の `plan_set` が同じで未開始で、レーンの行の実装の作業は「実装の開始の条件」を満たすときだけ `work_started` を書く |
-| `claim_close` | 同 | 新設 | `(conn, parent_id, plan_seq, seen: Mapping[str, int]) -> bool` | 親と各子に、`seen`（判定で読んだ最後の事象の番号。ステートマシンの ID ごと）より後の事象が無いときだけ、`works_closed` と、工程「実装」を除く区間の工程の行の終了（持つ作業の無い工程を含む）を書く。工程「実装」の行が未着手なら実行中にする |
-| `claim_resume` | 同 | 新設 | `(conn, parent_id, work, plan_seq) -> bool` | スロットを取り直して `work_resumed` を書く。実装の作業の条件は `claim_start` と同じ |
+| `claim_close` | 同 | 新設 | `(conn, parent_id, plan_seq, seen: Mapping[str, int]) -> bool` | 親と各子に、`seen`（判定で読んだ最後の事象の番号。ステートマシンの ID ごと）より後の事象が無いときだけ、`works_closed` と区間の工程の行の事象を書く。工程「実装」を除き、実行中の行は `finished`（`by_works`）、持つ作業の無い未着手の行は `skipped`。工程「実装」の行が未着手なら `started` |
+| `reopen_stage` | 同 | 新設 | `(conn, parent_id, stage: str) -> None` | `by_works` で終了にした工程の行を `works_reopened` で実行中へ戻す。その工程を持つ作業の `claim_start` と同じトランザクションで呼ぶ |
+| `claim_resume` | 同 | 新設 | `(conn, parent_id, work, plan_seq) -> bool` | スロットを取り直して、子の最後の事象の番号を持つ `work_resumed` を書く。実装の作業の条件は `claim_start` と同じ |
 | `child_definition` | 同 | 新設 | `(parent: View, work: Mapping) -> tuple[Snapshot, dict]` | 子の工程の並びと文脈を作る |
 | `create_child` | 同 | 新設 | `(conn, parent_id, work, snapshot, context) -> str` | 子が無ければ作る（`store.create_machine` の親に親の ID）。同じ ID があれば、親の ID がこのスプリントのときだけ使い、違えば `Refused` |
 | `lock_sprint` | `progress/store.py` | 新設 | `(conn, sprint_id: str) -> None` | PostgreSQL では、スプリントのキーの排他（`pg_advisory_xact_lock`）をトランザクションの終わりまで持つ。SQLite では何もしない |
@@ -416,7 +418,7 @@ plugins/ndf/
   - 事後条件: 親に `works_closed` があれば、子への `retry`・`finish`・回答を断る
 - `ensure` と起動されたプロセス
   - `ensure` は起動の排他（親の作業の保存先の `slot_pool.lock`）を空くまで待って取る。待ちの排他が空いていて、起動マーカーの指すプロセスグループが生きていないときだけ `detach` し、マーカーを書いてから放す
-  - 起動されたプロセスは、起動の排他の中で待ちの排他を取り、マーカーを消してから放す。同時のコマンドが N 件でも起動は 1 回である
+  - 起動されたプロセスは、起動の排他の中で待ちの排他を取り、マーカーを残して起動の排他を放す。実行の排他を取った後、起動の排他の中で待ちの排他を放して事象を読み、`works_running` を書いた後か、書かずに終わると決めた後に、自分のマーカーを消す。同時のコマンドが N 件でも起動は 1 回である
   - 副作用: 排他 2 つ、耐久の記録、子の `next`（`run.drive_child`）
 
 ### 並行と排他
@@ -463,7 +465,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `claim_start`・`claim_resume` | 1 回だけ書く | 直前に `plan set` | 2 本目の開始、確認の残るレーンの行の実装の作業 |
-| `ensure` | 止まっていれば 1 回起動する | 起動されたプロセスが排他を取る前の 2 回目 | マーカーのプロセスが死んでいれば起動し直す |
+| `ensure` | 止まっていれば 1 回起動する | 起動されたプロセスが排他を取る前の 2 回目、実行の排他を取ってから `works_running` を書くまでの間の 2 回目 | マーカーのプロセスが死んでいれば起動し直す |
 | `create_child`・`lock_sprint` | 同じ親の子は使い直す | — | 別の親の同じ ID、閉じた後の子への `retry` |
 | `claim_close` | 閉じて `works_closed` を書く。工程「実装」の行は実行中のまま。実装の作業が 0 本でも実行中になる | 直前に `plan set` があれば閉じない | 判定の後に中止か回答の取り消しがあれば閉じない |
 | `advance` | 偽の時計と起動で全作業が終わる | 抜ける直前の回答 | 落ちた後の起動し直し、続けて落ちる |
@@ -527,19 +529,26 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `decide` | `progress/run.py` | 変更 | 変えない | `sprint_plan_rule` と計画を持つ親は、次に流す工程が作業の区間（`work_kind` を持つ工程）にあれば、未着手でも実行中でも `Action.WORKS` を返す。モードの境の工程には限らない。`works_closed` の後は返さず、実行中の工程「実装」には集約の手（`Action.AGGREGATE`）を返す |
 | `advance` | 同 | 変更 | 変えない | 作業の子は断る。計画が要るのに無ければ停止を返し、作業の区間なら耐久ワークフローに任せる結果を返す |
-| `drive_child` | 同 | 新設 | `(st, child_id: str, cwd: Path, env: Env) -> dict` | 耐久ワークフローだけが呼ぶ、子の `next` に当たる内部の関数。`Drive` を打ち、結果が `gate` なら `env.present_child` で承認資料・提示の識別子・回答のルートを保存してから返す |
+| `drive_child` | 同 | 新設 | `(st, child_id: str, cwd: Path, env: Env) -> dict` | 耐久ワークフローだけが呼ぶ、子の `next` に当たる内部の関数。`Drive` を打ち、結果が `gate` なら `env.present_child` を呼んでから返す。`Drive` が `work` を起動して戻った後に着く承認ゲートは、`work` の側の `present` が保存する |
 | `work` | 同 | 変更 | 変えない | 作業の子は、起動のマーカーが自分のプロセスグループのときだけ受け付けて消す |
 | `_accepts_launch` | 同 | 新設 | `(st, machine_id: str) -> bool` | マーカーの `pid` が `os.getpgrp()` と同じか |
 | `wait`・`hand`・`report` | 同 | 変更 | `wait(st, machine_id, timeout, sleep, *, clock, after: int = 0)` | 区間の親は `env.works_wait` を呼ぶ。作業の子の `next` は親の `wait` を案内する |
 | `_targets` | `progress/records.py` | 変更 | 変えない | 作業の子は課題と PR の進捗記録を書かない |
 | `_cmd_cancel` | `progress/command.py` | 変更 | 変えない | 親で子が流れていれば `cancel_requested` を書いて受理を返し、確定は耐久ワークフローに任せる |
-| `_cmd_finish` | 同 | 変更 | 変えない | 計画のある親で `works_closed` が無ければ、区間の工程の `finish` を断る。`works_closed` の後は今のとおり |
+| `_cmd_finish` | 同 | 変更 | 変えない | 計画のある親の区間の工程の `finish` を、`works_closed` の前後とも断る |
 | `_prepare_new` | 同 | 変更 | 変えない | スプリントの文書に `sprint_plan_rule: 1` を書き、`/` を含むスプリント名を断る |
 | `_cmd_show` | 同 | 変更 | 変えない | 作業ごとの状態・待つ理由・子の ID・PR・有効と要求の上限を足す |
 
 `Env` に欄 `works`（`ensure`）・`works_wait`（`wait_works`）・`present_child`（`gate/entry.py` の `present`）を足し、`gate/entry.py` の `lane_env` と同じ場所でつなぐ。テストは偽の起動を差し込む。公開の `next` と `drive_child` が同じ `present` を使い、`run.py` は `gate` を import しない。`present` はリリース承認ゲートならレーンのリクエストも出すが、区間の工程の定義にそのステップは無い。
 
+`present` と `_progress`（どちらも `gate/entry.py`）は次のように変える。
+
+- `present` は、作業の子の結果が `gate` なら、承認ゲートのステップ（`ndf.listen`）かプランの中の承認ゲートかによらず、子の事象 `gate_presented`（質問の id・区分・提示の識別子・回答のルート・承認資料の所在）を書いて合図を更新する。同じ質問の id と提示の識別子の事象は重ねて書かない。今はプランの中の承認ゲートで何もせずに返すので、子の場合の記録をその手前に置く
+- `_progress` は、最初に `parent_of` で子かを確かめる。子なら `take_reply` と `recheck` を呼ばない。`next` は `run.advance` が何も書かずに断り、`work` は `run.work` の起動マーカーの確かめを通る
+
 レーンの行のスプリントで `Action.WORKS` を返す `next` は、`--launch` のキーで `Env.busy`（#4050 の `mark_active`）を通ってから、親に `works_requested`（キー）を書く。`Env.busy` が偽なら何も書かず、起動もしない。
+
+行に `row_held` があり `row_entered` が無い場合は、同じ `next` が `works_requested` を書く前に `lane.begin_implementation` を呼ぶ。確認の記録（`--drift-reviewed` の `lane.review_drift`）は、それより前に書く。確認が残る間は、耐久ワークフローを起動した上で、`next` の結果は #4050 の確認を求める結果（`_drift_report`）にする（設計書の「#4050 の実装の待ち」）。
 
 ### 処理の手順
 
@@ -560,7 +569,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `advance` | 作業の子に打った | 利用者の操作 | `parent_of` | 止める | `refused` と親の `wait`・終了コード 1 | 何も流さない |
 | `work` | マーカーが無いか違う | 公開の `work` を直接打った・起動側がマーカーの前に落ちた | `_accepts_launch` | 止める（マーカーは消さない） | `refused` | 次の読み直しが起動し直す |
-| `_cmd_finish` | 区間の途中の親の工程 | 利用者の操作 | 親の計画と `works_closed` | 止める | `refused` と、子への `retry`・`finish`・`cancel`・終了コード 1 | 何も書かない |
+| `_cmd_finish` | 計画のある親の区間の工程 | 利用者の操作 | 親の計画と `works_closed` | 止める | `refused`・終了コード 1。`works_closed` の前は子への `retry`・`finish`・`cancel`、後は親の `next` の打ち直しを案内する | 何も書かない |
 | `_cmd_cancel` | 送信中の操作がある | push・PR・マージ・証跡の投稿の途中 | 送信の排他を排他で取る | 待つ | 中止を受け付けた返り | 中止を受け付けた後は送らない |
 
 ### 並行と排他
@@ -645,6 +654,7 @@ plugins/ndf/
   - 事前条件: 承認が要るモードでは、呼び出し元が `approvals_for` で実装対象の課題の承認を確かめ直している（取り消された承認があれば集約しない）
   - `direct` は `operation` の直接の経路かである。呼び出し元は、実装の作業の子の出力に `units_landed` の欄が無いことで判定する。実装の作業が 0 本なら偽で、`landed` は空である
   - 呼び出し元は、`aggregate` が `gathered` と要る PR を確定した後に、親の工程「実装」の行を終了にする。止まれば終了にしない
+  - 事後条件: `landed` が空で、取得が失敗し、`git ls-remote --heads` でリモートにスプリントブランチが無いと分かれば、起点だけを取得する。作業場所の HEAD に起点に無いコミットが無ければ、HEAD を `gathered` にして PR を開かない。あれば push せずに `stopped` とコミットの範囲を返す。`landed` があるのにブランチが無い場合と、通信の失敗は、今のとおり止める
   - 事後条件: `direct` が偽なら、スプリントブランチに起点に無いコミットがあるときだけ `sprint_pr` で PR を開く。真なら子が PR を開いているので開かず、先端の確かめと `gathered` の記録だけをする
   - 副作用: `git fetch`・fast-forward・PR の作成
 
@@ -812,9 +822,9 @@ plugins/ndf/
 `implement` のフェーズの工程を持つ作業を始める手前で、#4050 の判定を使う。
 
 - 当てるのはレーンの行のスプリントだけである。レーンの外のスプリントでは `HoldImplementation` を返さず、`row_entered` を待たずに実装の作業を始める
-- `decide` の `HoldImplementation` を受けて、`perform` が `lane.begin_implementation(conn, parent_id, stage, base, git, launch)` を呼ぶ。`launch` は親の最新の `works_requested` のキー（無ければ None）である。待ちが無ければ、この呼び出しが `row_entered` を書き、次の周から実装の作業を始められる。待ちが返り、進められる作業がほかに無いときだけ `lane.hold_phases` で `row_held` と `lane_held` を書く。`row_held` を書いた後は `begin_implementation` を呼ばない
+- `decide` の `HoldImplementation` を受けて、`perform` が `lane.begin_implementation(conn, parent_id, stage, base, git, launch)` を呼ぶ。`launch` は親の最新の `works_requested` のキー（無ければ None）である。待ちが無ければ、この呼び出しが `row_entered` を書き、次の周から実装の作業を始められる。ここで待ちが返り、進められる作業がほかに無いときだけ `lane.hold_phases` で `row_held` と `lane_held` を書く。`row_held` を書いた後は、耐久ワークフローは `begin_implementation` を呼ばない（呼ぶのは親の `next` である。「工程を流す仕組み」）
 - レーンの行のスプリントで実装の作業を開始・再開してよいのは、行に `row_entered`（`implement`）があるときだけである。加えて、行が実行中で、確認が残っていない（`awaiting_review` が偽）ことが要る。#4050 は、待つ間に衝突し得る変更が入ると、`review` を付けた `row_entered` を先に書き、確認の記録 `row_drift_reviewed` を後で書くためである。`claim_start`・`claim_resume` は、この 3 つを、計画の排他を取った同じトランザクションで確かめてから `work_started`・`work_resumed` を書く。1 つでも欠ければ何も書かず、子の作成・起点の取り込み・子の `next` のどれも行わない
-- `begin_implementation` は git の取得を伴う。呼ぶのは `decide` の順 6 の周だけである
+- `begin_implementation` は git の取得を伴う。耐久ワークフローが呼ぶのは `decide` の順 6 の周だけである
 - `next` は、確認の要らない `row_entered` を書くトランザクションか、`row_drift_reviewed` を書くトランザクション（`lane.review_drift`）で、親に `implementation_released` を書き、`env.works` を呼ぶ。この追加は #4050 の `Env.hold`・確認の記録につなぐ処理の中に置く
 - 起動のキーは次のように扱う
 
@@ -839,8 +849,9 @@ plugins/ndf/
 
 - `publish_plan`
   - 事前条件: 工程「振り返り」より前の工程がすべて終了か無効（工程「振り返り」が無効なら、スプリントの完了の同期で呼ぶ）
-  - 事後条件: `plan_published` の本文のハッシュ・候補の番号・工程の終了の事象の最新の番号がすべて同じなら GitHub を呼ばない。違えば `last_merged_pr` で投稿先を選び直し、記録の PR と違えば新しい投稿先で目印を探して投稿する
-  - 事後条件: 更新するのは、目印があり投稿者の ID が `hub.viewer()` と同じコメントだけである（`hub.comments` の結果を絞る）。`viewer` の ID を読めなければ投稿せず、警告を返す
+  - 事後条件: `plan_published` の本文のハッシュ・候補の番号・工程の終了の事象の最新の番号がすべて同じなら GitHub を呼ばない。本文のハッシュだけが違えば、`last_merged_pr` を呼ばず、記録の PR とコメントの ID を使う。候補の番号か終了の事象の番号が違うときだけ `last_merged_pr` で投稿先を選び直し、記録の PR と違えば新しい投稿先で目印を探して投稿する
+  - 事後条件: 記録のコメント ID の更新は、投稿者を読み直さずに行う。更新が 403 か 404 で断られれば、下の照合で今の利用者の目印つきコメントを探して直し、無ければ投稿して、記録を置き換える
+  - 事後条件: 目印の検索で見つけて更新するのは、目印があり投稿者の ID が `hub.viewer()` と同じコメントだけである（`hub.comments` の結果を絞る）。`viewer` の ID を読めなければ投稿せず、警告を返す
   - 副作用: PR のコメントの投稿・更新
 
 投稿する本文を公開の場に出してよいかの確かめは、利用者の判断待ちである（末尾の「利用者の判断が残る点」）。この設計では、設計書の今の内容のまま投稿する。
@@ -849,7 +860,7 @@ plugins/ndf/
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 工程の終了の同期と `resync` | 同じコメント | 親の作業の保存先のファイルロック（空くまで待つ） | マーカーの検索は、投稿先の PR の記録が `plan_published` に無いときだけ |
+| 工程の終了の同期と `resync` | 同じコメント | 親の作業の保存先のファイルロック（空くまで待つ） | マーカーの検索は、投稿先の PR の記録が `plan_published` に無いときと、記録のコメントの更新が断られた後だけ |
 
 ### 異常系の処理
 
@@ -868,7 +879,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `publish_plan` | コメントは 1 件。やり直しで最後にマージした PR が変わると、その PR に投稿する | 投稿の後の記録で落ちた打ち直し | 失敗は警告。他者の同じ目印のコメントは直さない |
+| `publish_plan` | コメントは 1 件。やり直しで最後にマージした PR が変わると、その PR に投稿する。記録の更新が断られると自分のコメントを投稿し直す | 投稿の後の記録で落ちた打ち直し | 失敗は警告。他者の同じ目印のコメントは直さない |
 
 ## 手順書と用語集
 
@@ -900,7 +911,7 @@ AI によるレビューと修正（cross-review）は、利用者が決める�
 | 1 | 起動の確かめの照合の範囲: 宛先の親が承認不要でも、同じ課題を持つ別のスプリントの承認を照合するか（C2） | 照合せずに単位を起動する | `guard`・`_guard_by_parent` |
 | 2 | `--drop` の人の確認: 課題を外すことを、人に別に確かめるか（C3） | 確かめない。設計の承認の回答に `--drop` と空でない理由があれば、親からその課題を外してレーンの次の行へ繰り越す | `_parent_drops` |
 | 3 | 中止と本番操作: 中止を受け付けた後、`operation` の工程が行う本番データの変更も止めるか（C3） | 止めない。送信の排他が止めるのは、push・PR・マージの要求と承認の証跡の投稿だけである | `sending`・`ndf progress send`・`_cmd_cancel` |
-| 4 | 子の再開の承認の再検証: 子を再開する前に、公開の `next` と同じく、レーンのリクエストへの回答の取り込み（`take_reply`）と、回答の後に変わった対象の照合（`recheck`）を行うか（C2） | 行わない。`drive_child` は `Drive` と承認の提示（`present`）だけを呼び、`take_reply` と `recheck` を通らない。そのため、回答の後に承認の対象が変わっても、この照合では待ちへ戻らない | `drive_child` |
+| 4 | 子の再開の承認の再検証: 子を再開する前に、公開の `next` と同じく、レーンのリクエストへの回答の取り込み（`take_reply`）と、回答の後に変わった対象の照合（`recheck`）を行うか（C2） | 行わない。`drive_child` は `Drive` と承認の提示（`present`）だけを呼ぶ。公開のエントリポイントも、子を断る前に事象を書かないように、子ではこの 2 つを呼ばない。そのため、回答の後に承認の対象が変わっても、この照合では待ちへ戻らない | `drive_child` |
 | 5 | 公開の場への自動投稿: 計画の Markdown の全文を、確かめずに PR のコメントに載せてよいか（P4） | 全文を投稿する | `publish_plan` |
 | 6 | 設計の承認を尋ねる時機: 先に収束した設計の承認を、ほかの設計の収束を待たずに尋ねるか（Value 5） | 待つ。全部の設計が回答なしで先へ進めなくなった時点で、まとめて 1 回尋ねる | `decide` の `NotifyGate` |
 | 7 | 実装の作業が 1 つのときの経路: 単位の PR を作らない直接の経路を残すか（Value 2・5） | `operation` のほかは、作業が 1 つでも単位の PR を通す | `child_definition`・`run_stage` |
