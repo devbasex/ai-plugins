@@ -1,6 +1,16 @@
 # #4575 の詳細設計: 消えたレーンを `ndf lanes start` 1 つで止まった所から再開する
 
-設計文書 [issue-4575-design.md](./issue-4575-design.md)（以下「設計書」）の構成要素と構造を、ファイルと関数の単位へ下ろした文書である。決定と受け入れ条件の番号は、設計書の「決定の記録」と [要求仕様](./issue-4575-requirements.md) の番号を指す。振る舞いの正本は設計書で、ここは「どこに何を作るか」だけを持つ。語の定義は設計書の「今の姿」にある。「今と同じ」「今の」は、この変更の前のコードを指す。
+設計文書 [issue-4575-design.md](./issue-4575-design.md)（以下「設計書」）の構成要素と構造を、ファイルと関数の単位へ下ろした文書である。決定と受け入れ条件の番号は、設計書の「決定の記録」と [要求仕様](./issue-4575-requirements.md) の番号を指す。振る舞いの正本は設計書で、ここは「どこに何を作るか」だけを持つ。語の定義は設計書の「今の姿」にある。この文書で特に使う語を次の表に先に挙げる。「今と同じ」「今の」は、この変更の前のコードを指す。
+
+| 語 | 意味 |
+| --- | --- |
+| conductor | レーンを進める AI の会話 |
+| 順番表 | レーンごとの作業の一覧。作業の記録を畳むとできる |
+| 席 | どの作業のための起動かを登録簿に残す値 |
+| 持ち越す（`carry`） | 条件が外れるまで起動し直さず、次の読み直しで分類し直すこと |
+| 消えたレーン（`lost`） | 実行中の作業を持ち、ラッパーが動いておらず、持ち越しにも当たらないレーン |
+| 前の起動の記録 | 判断の状態が持つ、起動済みの印・失敗の回数などの項目。設計書の用語の表にある |
+| 決定 N | 設計書の「決定の記録」の決定 N。題は設計書の見出しにある |
 
 新設する関数が 2 つ以上で、シグネチャを変える既存の関数もあるので、設計書と別のファイルにした。パスは、断りが無ければ `plugins/ndf/src/ndf/` からの相対である。
 
@@ -64,7 +74,7 @@ domains/loop/     cli.py  control_decide.py
 - `request_recovery`
   - 事前条件: 呼び手のトランザクションの中。計画の状態は呼び手が確かめる
   - 事後条件: 中止した計画でも書く。未着手と終わった作業には書かない
-  - 順番: 先に `lock_plan` を取る。その後に `read_view` で計画とレーンの順番表を読み、実行中の作業を選んで追記する。ここまでを同じトランザクションで行う。呼び手が排他の前に読んだ `PlanView` や順番表は受け取らない。`lock_plan` は、排他を取る前に読んだ内容を読み直さない。その間に作業が切り替わると、終わった作業へ指示を書いたり、いま動いている作業へ書き漏らしたりするため、排他を先に取る
+  - 順番: 先に `lock_plan` を取る。その後に `read_view` で計画とレーンの順番表を読み、実行中の作業を選んで追記する。ここまでを同じトランザクションで行う。呼び手が排他の前に読んだ `PlanView` や順番表は受け取らない。`lock_plan` は排他を取るだけで、排他の前に読んだ内容を更新しない。排他の前に読んだ内容は古い恐れがある。排他の前と後の間に作業が切り替わると、終わった作業へ指示を書いたり、いま動いている作業へ書き漏らしたりする。そのため、排他を先に取り、排他の後に読み直す
   - 副作用: レーンのステートマシンへの追記。書き込み元は、`start` が `organizer`、`run` が `workflow`
 
 ### 異常系の処理
@@ -126,7 +136,7 @@ domains/loop/     cli.py  control_decide.py
 
 | 関数 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- |
-| `takeover_command` | 新設 | `takeover_command(sprint_id: str, loop: str) -> dict` | `loop start <レーン> --row <ID> --session <S> --takeover`（`session` は conductor が埋める） |
+| `takeover_command` | 新設 | `takeover_command(sprint_id: str, loop: str) -> dict` | `loop start <レーン> --row <ID> --session <S> --takeover`。`<ID>` は `sprint_id`（`ndf progress new` が返す、作業ごとのステートマシンの子の ID）。`<S>` は、起動された conductor が自分のセッションの ID で埋める |
 | `resume_commands` | 変更 | `resume_commands(sprint_id, loop=None, takeover: bool = False) -> list[dict]` | `takeover` かつ開発ループなら、引き継ぎを `row resumed` より前に置く |
 | `goal_prompt` | 変更 | `goal_prompt(plan, lane, sprint_id, loop=None, takeover: bool = False) -> str` | `takeover` かつ開発ループなら、引き継ぎを並びの先頭に置く |
 | `read_spawn` | 変更 | 同じ | 断りの項目 `no-seat` があれば、結果に `no_seat: True` を足す |
@@ -158,7 +168,7 @@ domains/loop/     cli.py  control_decide.py
 
 | 型 | 足す項目（既定値） | 中身 |
 | --- | --- | --- |
-| `Observe` | `settled: tuple[str, ...] = ()` | 済んだ指示の `<ID>:<番号>`。読み直しはこれらを分類しない（今の `spent` と同じ形） |
+| `Observe` | `settled: tuple[str, ...] = ()` | 済んだ指示の `<ID>:<番号>`。読み直しはこれらを分類しない。形は、今の `spent`（読み直しの引数。起動し直しを済ませた作業を `<ID>:<番号>` の文字列で持つ並び）と同じである |
 | `Snapshot` | `works`（空の並び） | 指示のある実行中の作業。1 件は `{lane, row, sid, seq, awaiting, answered_seq, kind}`。`lane` はレーン名、`row` は作業のキー、`sid` は子の ID、`seq` は指示の番号（どれも設計書の「今の姿」にある）、`answered_seq` は最新の回答の番号、`kind` は分類の結果。どれも `_recovering` の 1 回の読みから作る |
 | `Launch` | `recovery: bool = False`・`unseated: bool = False` | `recovery` は指示による起動し直し。`goal` を持つ場合のキーは `recover:<ID>`、ほかのキーは今と同じ。`unseated` が真なら、打ち直しを起動の許可（レーン数の上限の判定）から始める |
 | `RunState` | `handled`・`forgotten`・`unseated`（空） | `handled`・`forgotten` は、済んだ指示と、前の記録を忘れた指示の `<ID>:<番号>`。`unseated` は、席が無く、レーン数の上限を待っている起動の一覧で、要素は（起動のキー, 待ちの理由）である |
@@ -177,11 +187,11 @@ domains/loop/     cli.py  control_decide.py
 | `_observe` | 変更 | `handled` を `Observe.settled` に載せる |
 | `decide` | 変更 | 読み直しの結果で、`_reopen_closed` の後に `_settle` を呼ぶ |
 
-忘れる記録は次の 3 つである。`history` は変えない（目標の再設定の起動の回数の元である）。
+忘れるとは、判断の状態（`RunState`）の該当の項目から、そのキーの値を取り除くことである。取り除く項目は次の 3 つである。`history` は変えない（目標の再設定の起動の回数の元である）。
 
 - `unseated` のうち、その作業のキーのもの
-- `launched`・`waits`・`tried`・`failed`・`final`・`attempts`・`unreported`・`reported` のうち、キーが `cancel:<ID>`・`next:<ID>:`・`goal:<ID>`・`recover:<ID>` のもの
-- `noticed` のうち、そのレーンと作業の止まりのキー
+- `launched`（起動済みの印）・`waits`（起動の期限の数え）・`tried`（今の読み直しで打ったか）・`failed`（起動の失敗の回数）・`final`（失敗が尽きた印）・`attempts`（打った回数）・`unreported`・`reported`（起動の失敗の知らせの済み・未）のうち、キーが `cancel:<ID>`・`next:<ID>:`・`goal:<ID>`・`recover:<ID>` のもの
+- `noticed`（知らせた止まりの印）のうち、そのレーンと作業の止まりのキー
 
 起動し直しの候補は次のとおりである。`_candidates` が除くのは起動の候補だけで、起動の期限の数え方（`_tick_waits`）は今と同じである。起動し直しの候補にも、今の `_skip`（起動済み・今の読み直しで打った・失敗の回数が尽きた）を当てる。
 
@@ -191,7 +201,7 @@ domains/loop/     cli.py  control_decide.py
 | 回答の後の続きを待つ作業 | `Launch(resume=ID, seq=回答の番号, recovery=True)`。回答の番号は `works` の `answered_seq` を使う。`done` の作業の通常の回答の後の起動が読む `Snapshot.answered` も、`_recovering` が同じ読みの値に作り直してある |
 | ほか | `Launch(goal=ID, recovery=True)`。目標の再設定の起動にあるアカウントの確認と回数の上限は当てない |
 
-**前のバージョンの記録の再生**: DBOS が記録と照らすのはステップの順番と関数名で、引数は照らさない。前のバージョンのスナップショットは `works` が空なので、新しい分岐はどれも通らず、同じ操作の列になる。
+**前のバージョンの記録の再生**: NDF の更新の前に始まった耐久ワークフローの記録を、更新後のコードで再生する場面である。DBOS が記録と照らすのはステップの順番と関数名で、引数は照らさない。前のバージョンのスナップショットは `works` が空なので、新しい分岐はどれも通らず、前と同じ操作の列になる。だから再生が食い違わない。
 
 ### 単体テストの観点
 
@@ -253,7 +263,11 @@ domains/loop/     cli.py  control_decide.py
 | 1 | `act.recovery` で `act.unseated` が偽。打つ直前にラッパーの一覧を読み直せない | 打たず、`ok: False`（起動の失敗に数える） |
 | 2 | `act.recovery` で `act.unseated` が偽。期待する名前のラッパーが動いている | 打たず、`ok: True`。`run.log` に書かない |
 | 3 | 続きの起動で、`act.unseated` が偽 | 今と同じに席を指定して打つ（`--seated`） |
-| 4 | 3 の返りが `no_seat` か、続きの起動で `act.unseated` が真 | 起動の許可（`machine.admitted`。レーン数の上限の判定）を通し、`--seat <席>` は付けたまま `--seated` を外して打つ。上限なら起動の待ち。結果に `no_seat: True` を載せる。`act.unseated` が真なら、`ndf relay spawn` を打つのは許可が通ったときだけである。`act.recovery` では、置き換えの起動の前に、`machine.admitted` が引数の `listed` で読んだ一覧を使って 1・2 と同じに確かめる（`listed` に渡す関数が読んだ値を覚え、`go` が使う）。`act.unseated` が真の起動し直しの確かめはこれだけで、別に一覧を読まない。`listed` が一覧を読めなかった場合、`go` が呼ばれれば打たず `ok: False`（失敗に数える）にする。`machine.admitted` が自分の計画だけで上限に当たると判断して `go` を呼ばずに `waiting`（理由 `OBSERVE`）を返した場合は、その待ちをそのまま返し、失敗に数えない（設計書の「起動の直前の確かめ」） |
+| 4 | 3 の返りが `no_seat` か、続きの起動で `act.unseated` が真 | 次の 4a〜4d の順に扱う |
+| 4a | 起動の許可 | `machine.admitted`（レーン数の上限の判定）を通し、`--seat <席>` は付けたまま `--seated` を外して打つ。上限なら起動の待ちで、結果に `no_seat: True` を載せる。`act.unseated` が真なら、`ndf relay spawn` を打つのは許可が通ったときだけである |
+| 4b | 一覧の読み方（`act.recovery` のとき） | 置き換えの起動の前に、`machine.admitted` が引数の `listed` で読んだ一覧を使い、1・2 と同じに確かめる。`listed` に渡す関数が読んだ値を覚え、`go` が使う。`act.unseated` が真の起動し直しの確かめはこれだけで、別に一覧を読まない |
+| 4c | 一覧を読めなかったとき | `listed` が一覧を読めず、`go` が呼ばれれば、打たず `ok: False`（失敗に数える）にする |
+| 4d | 自分の計画だけで上限に当たるとき | `machine.admitted` が `go` を呼ばず `waiting`（理由 `OBSERVE`）を返した場合は、その待ちをそのまま返し、失敗に数えない（設計書の「起動の直前の確かめ」） |
 | 5 | `act.recovery` で `ndf relay spawn` を打ち、成功した（確かめで打たなかった場合は含まない） | `_log_recovery` を呼ぶ |
 
 どの順で返る結果も、`ok` と `detail`（文字列）を持つ。今の `_after_launch` は、成功の結果でも `detail` を読むためである。確かめで打たなかった結果の `detail` には、打たなかった理由（一覧を読めない・ラッパーが既に動いている）を書く。
