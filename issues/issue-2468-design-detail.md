@@ -112,7 +112,7 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `limits_of` | `criteria_decide.py` | 新設 | `limits_of(raw: Mapping[str, Any], where: str) -> ProjectLimits` | `version: 1` の `limits` を読み、形の違いは `ReviewDeclInvalid` |
-| `read_settings` | `settings.py` | 変更 | シグネチャは変えない | `ReviewSettings.limits` に読んだ値を入れる。`.ndf` ディレクトリか `review.json` がシンボリックリンクなら、`limits` のキーの有無も値も見ずに既定を入れ、`ReviewSettings.limits_linked` を真にする。`review.json` が無くても `.ndf` がリンクなら `limits_linked` を真にする。リンクかは読む前と後で調べ、どちらかでリンクか、たどり先が読む前と変わっていればリンクとして扱う。`fixer_sessions` の判定は変えない |
+| `read_settings` | `settings.py` | 変更 | シグネチャは変えない | `ReviewSettings.limits` に読んだ値を入れる。`.ndf` ディレクトリか `review.json` がシンボリックリンクなら、`limits` のキーの有無も値も見ずに既定を入れ、`ReviewSettings.limits_linked` を真にする。`review.json` が無くても `.ndf` がリンクなら `limits_linked` を真にする。リンクかは読み込むファイルそのもので調べる。`.ndf` と `review.json` をリンクをたどらない指定（`O_NOFOLLOW`）で順に開き、どちらも開けたときだけ、そのファイル記述子から読んだ中身の `limits` を使う。開けなければリンクとして扱い、リンクをたどって読む。`fixer_sessions` の判定は変えない |
 | `outside_checkout` | `settings.py` | 変更 | シグネチャは変えない | `budget_states` も worktree の外にあることを確かめ、実体のパスに置き換える |
 
 リンクを通した設定の `limits` を読まないのは、リンク先が PR の書き換えられる場所かもしれず、そこからは上限の値もキーの有無も採用しないためである。リンク先が PR の外かを調べないのは、途中のリンクまで調べるには OS のパスの解決をまねる処理が要るためである。リンクかどうかだけで決めれば、数行の確認で足りる。リンクのときに `invalid` で止めず既定を使うのは、PR がリンク先に `limits` を足しただけで、それまで重点を読めていた設定のレビューが始まらなくなるのを避けるためである。

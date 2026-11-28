@@ -6,8 +6,10 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import stat
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NamedTuple, Optional
@@ -103,9 +105,36 @@ def _inside(path: Path, tree: Path) -> bool:
     return path == tree or tree in path.parents
 
 
-def _linked(path: Path) -> bool:
-    """設定のファイル `path` か、その親の `.ndf` がシンボリックリンクか。"""
-    return path.parent.is_symlink() or path.is_symlink()
+def _read_unlinked(path: Path) -> Optional[bytes]:
+    """設定のファイル `path` を、親の `.ndf` と `path` のどちらもシンボリックリンクでないときだけ読む。どちらかがリンクなら None。
+
+    `.ndf` と `path` を、リンクをたどらずに（`O_NOFOLLOW`）順に開き、開けたファイルの記述子から読む。リンクでないと
+    確かめたファイルと読んだファイルが同じになるので、読む前と後の確かめの間に切り戻しと再切り替えが挟まっても、
+    途中のリンク先の中身を読まない（#2468）。"""
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+    base = os.open(path.parent.parent, flags | os.O_DIRECTORY)
+    try:
+        try:
+            parent = os.open(path.parent.name, flags | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=base)
+        except OSError as exc:
+            if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                return None
+            raise
+    finally:
+        os.close(base)
+    try:
+        try:
+            fd = os.open(path.name, flags | os.O_NOFOLLOW, dir_fd=parent)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                return None
+            raise
+    finally:
+        os.close(parent)
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise OSError(f"{path} が通常のファイルでない")
+        return f.read()
 
 
 def read_settings(main: Path, worktree: Path) -> ReviewSettings:
@@ -114,8 +143,8 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
     `fixer_sessions` が真の設定は、たどった先の実体がレビューする `worktree` の外にあるときだけ受ける（PR が書き換えられる
     場所の値で会話の保存を有効にしない。#4013）。`limits` は、`.ndf` と `review.json` のどちらもシンボリックリンクでない
     ときだけ読む。どちらかがリンクなら、キーの有無も値も見ずに既定を使う（リンク先は PR が書き換えられることがあり、PR に
-    上限を変えさせず、形の違う値でレビューを止めさせもしない。#2468）。リンクかは読む前と後の両方で確かめ、読んでいる
-    間に置き方かたどり先が変わったときも既定を使う（切り替えと並ぶ起動に前のリンク先の `limits` を使わせない）。"""
+    上限を変えさせず、形の違う値でレビューを止めさせもしない。#2468）。リンクかは、読んだファイルそのもので確かめる
+    （`_read_unlinked`。切り替え・切り戻しと並ぶ起動に、途中のリンク先の `limits` を使わせない）。"""
     path = settings_path(main, "review")  # 表 ndf-files の行
     try:
         present = participants.setting_present(path)
@@ -124,18 +153,21 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
     if not present:
         # `.ndf` がリンクなら、リンク先へ review.json を足しても limits は読まれないので、置き直しの案内の対象にする
         return ReviewSettings(limits=_with_defaults(criteria_decide.ProjectLimits()), limits_linked=path.parent.is_symlink())
-    linked_before = _linked(path)
-    real = Path(os.path.realpath(path))
     try:
-        raw = real.read_bytes()
+        # 信頼できる置き方かは、読んだファイルそのもので決める（リンクでないと確かめた記述子から読む）。リンクなら
+        # たどった先を読み、limits は検証もしない
+        raw = _read_unlinked(path)
+        linked = raw is None
+        if linked:
+            real = Path(os.path.realpath(path))
+            raw = real.read_bytes()
+        else:
+            real = Path(os.path.realpath(path.parent.parent)) / path.parent.name / path.name
         parsed = json.loads(raw.decode("utf-8"))
     except (OSError, ValueError) as exc:
         raise criteria_decide.ReviewDeclInvalid(f"{path} を読めない: {exc}") from exc
     focus = criteria_decide.focus_of(parsed, str(path))
     saved = criteria_decide.fixer_sessions_of(parsed, str(path))
-    # 信頼できる置き方かを読む前と後の両方で決め、リンクを通した設定の limits は検証もしない。読んでいる間にリンクから
-    # 通常のディレクトリへ切り替わると、読んだのは前のリンク先の中身なので、切り替わった（たどり先が変わった）ときも読まない
-    linked = linked_before or _linked(path) or Path(os.path.realpath(path)) != real
     declared = criteria_decide.ProjectLimits() if linked else criteria_decide.project_limits_of(parsed, str(path))
     tree = Path(os.path.realpath(worktree))
     if saved and _inside(real, tree):

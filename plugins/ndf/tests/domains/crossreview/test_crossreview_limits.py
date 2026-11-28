@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -185,6 +186,31 @@ def test_issue_2468_a_switch_from_a_link_while_reading_does_not_take_the_old_lim
     monkeypatch.setattr(Path, "read_bytes", switch_then_read)
     got = settings.read_settings(main, tmp_path / "wt")
     assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 20), True)
+
+
+def test_issue_2468_a_switch_back_and_forth_while_reading_does_not_take_the_link_target_limits(tmp_path: Path, monkeypatch) -> None:
+    """読む前と後は通常のディレクトリでも、その間に切り戻しと再切り替えが挟まったときは、途中のリンク先の `limits` を使わない
+    （リンクでないと確かめたディレクトリのファイルを読む）。"""
+    main, holder = tmp_path / "main", tmp_path / "wt"
+    _declare(holder, {"version": 1, "focus": [], "limits": {"rounds": 999, "usd": 999}})
+    _declare(main, {"version": 1, "focus": [], "limits": {"rounds": 2}})
+    real_open = os.open
+
+    def swap_around_open(name, flags, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if name != "review.json":
+            return real_open(name, flags, *args, **kwargs)
+        ndf, kept = main / ".ndf", main / ".ndf.new"
+        os.replace(ndf, kept)
+        ndf.symlink_to(holder / ".ndf")
+        try:
+            return real_open(name, flags, *args, **kwargs)
+        finally:
+            ndf.unlink()
+            os.replace(kept, ndf)
+
+    monkeypatch.setattr(os, "open", swap_around_open)
+    got = settings.read_settings(main, tmp_path / "wt")
+    assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(2, 3600, 20), False)
 
 
 def test_issue_2468_wrong_limits_stop_the_run_before_any_launch(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
