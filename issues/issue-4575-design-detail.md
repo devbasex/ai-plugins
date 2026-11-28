@@ -64,7 +64,7 @@ domains/loop/     cli.py  control_decide.py
 - `request_recovery`
   - 事前条件: 呼び手のトランザクションの中。計画の状態は呼び手が確かめる
   - 事後条件: 中止した計画でも書く。未着手と終わった作業には書かない
-  - 順番: 先に `lock_plan` を取る。その後に `read_view` で計画とレーンの順番表を読み、実行中の作業を選んで追記する。ここまでを同じトランザクションで行う。呼び手が排他の前に読んだ `PlanView` や順番表は受け取らない。`lock_plan` は先に読んだ内容を読み直さないので、作業の切り替えと重なると、終わった作業へ書くか、今の作業を落とすためである
+  - 順番: 先に `lock_plan` を取る。その後に `read_view` で計画とレーンの順番表を読み、実行中の作業を選んで追記する。ここまでを同じトランザクションで行う。呼び手が排他の前に読んだ `PlanView` や順番表は受け取らない。`lock_plan` は、排他を取る前に読んだ内容を読み直さない。その間に作業が切り替わると、終わった作業へ指示を書いたり、いま動いている作業へ書き漏らしたりするため、排他を先に取る
   - 副作用: レーンのステートマシンへの追記。書き込み元は、`start` が `organizer`、`run` が `workflow`
 
 ### 異常系の処理
@@ -159,9 +159,9 @@ domains/loop/     cli.py  control_decide.py
 | 型 | 足す項目（既定値） | 中身 |
 | --- | --- | --- |
 | `Observe` | `settled: tuple[str, ...] = ()` | 済んだ指示の `<ID>:<番号>`。読み直しはこれらを分類しない（今の `spent` と同じ形） |
-| `Snapshot` | `works`（空の並び） | 指示のある実行中の作業。1 件は `{lane, row, sid, seq, awaiting, answered_seq, kind}`。`lane`・`row`・`sid`・`seq` は設計書の「今の姿」の作業を指す 4 つの値、`answered_seq` は最新の回答の番号、`kind` は分類の結果。どれも `_recovering` の 1 回の読みから作る |
-| `Launch` | `recovery: bool = False`・`unseated: bool = False` | `recovery` は指示による起動し直し。`goal` を持つ場合のキーは `recover:<ID>`、ほかのキーは今と同じ。`unseated` は、起動の許可から始める打ち直し |
-| `RunState` | `handled`・`forgotten`・`unseated`（空） | `handled`・`forgotten` は、済んだ指示と、前の記録を忘れた指示の `<ID>:<番号>`。`unseated` は、席が無く上限を待つ起動の（起動のキー, 待ちの理由） |
+| `Snapshot` | `works`（空の並び） | 指示のある実行中の作業。1 件は `{lane, row, sid, seq, awaiting, answered_seq, kind}`。`lane` はレーン名、`row` は作業のキー、`sid` は子の ID、`seq` は指示の番号（どれも設計書の「今の姿」にある）、`answered_seq` は最新の回答の番号、`kind` は分類の結果。どれも `_recovering` の 1 回の読みから作る |
+| `Launch` | `recovery: bool = False`・`unseated: bool = False` | `recovery` は指示による起動し直し。`goal` を持つ場合のキーは `recover:<ID>`、ほかのキーは今と同じ。`unseated` が真なら、打ち直しを起動の許可（レーン数の上限の判定）から始める |
+| `RunState` | `handled`・`forgotten`・`unseated`（空） | `handled`・`forgotten` は、済んだ指示と、前の記録を忘れた指示の `<ID>:<番号>`。`unseated` は、席が無く、レーン数の上限を待っている起動の一覧で、要素は（起動のキー, 待ちの理由）である |
 
 ### 関数の仕様
 
@@ -318,9 +318,9 @@ domains/loop/     cli.py  control_decide.py
 
 | 関数 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- |
-| `_seated_ok` | 変更 | 同じ | 登録簿にそのレーンの行が無いか、行の席が空で断る場合は、`{"refusal": "no-seat", "name": <名前>}` を載せる。別の席で断る場合は項目を載せない。`seat` のキーが無い行の扱いは今と同じ |
-| `settled` | 新設 | `settled(read: Callable[[], list[Running]], deadline: float, clock, sleep) -> list[Running]` | `read` は今のバージョンの保存先のラッパーだけを返す関数（`registry.running`）である。結果にバージョンの無いものがあれば読み直す。無くなるか期限になれば、最後の結果を返す |
-| `spawn`・`restart` | 変更 | 同じ | 先に `registry.legacy_running` を読む。空なら今の保存先の一覧を `settled` を通して読み、空でなければ待たずに読む。2 つを結合して使う。期限は 1 回の要求で 1 つ |
+| `_seated_ok` | 変更 | 同じ | ハブが起動を断るとき、登録簿にそのレーンの行が無いか、行の席が空なら、`{"refusal": "no-seat", "name": <名前>}` を載せる。別の席で断る場合は項目を載せない。`seat` のキーが無い行の扱いは今と同じ |
+| `settled` | 新設 | `settled(read: Callable[[], list[Running]], deadline: float, clock, sleep) -> list[Running]` | `read` は、現行バージョン（11.x）の保存先のラッパーだけを返す関数（`registry.running`）である。結果にバージョンの無いものがあれば読み直す。無くなるか期限になれば、最後の結果を返す |
+| `spawn`・`restart` | 変更 | 同じ | 先に `registry.legacy_running` を読む。その結果が空なら、現行バージョンの保存先の一覧を `settled` を通して読み、空でなければ待たずに読む。2 つを結合して使う。待つ期限は、1 回の要求で共通の 1 つである |
 | `_launch` | 変更 | 同じ | `_preflight` の後、tmux を起動する前に、同じ名前の状態ファイル（`wrapper.json`）を消す（無くてもよい）。呼ぶ時点で対象のロックは空いている |
 | `run` | 変更 | 同じ | ロックの直後に状態を `running`（セグメントなし）で書き、`settled` を通して混在を判定する |
 
