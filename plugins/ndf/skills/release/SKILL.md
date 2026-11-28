@@ -400,8 +400,10 @@ CD の形のバージョンは `main 1a2b3c4 → main 5d6e7f8` のようにリ�
 「スプリントを閉じる」が持つ）。
 
 **デプロイの工程を `ndf progress finish` で手で終えるときは、`finish` がこの記録と CD の実行を読む。** 記録を持つ PR は
-`--record-pr <番号>` で指定でき、デプロイなしで終えるときは `--no-release` を付ける。リリースの承認は、実行の前に
-`ndf progress question <ID> デプロイ` の質問で取る。条件は [references/release-steps.md の「手で終えるデプロイの工程」](references/release-steps.md#手で終えるデプロイの工程) にある。
+`--record-pr <番号>` で指定でき、デプロイなしで終えるときは `--no-release` を付ける。記録と CD の条件は
+[references/release-steps.md の「手で終えるデプロイの工程」](references/release-steps.md#手で終えるデプロイの工程) にある。
+リリースの承認をステートマシンへ記録する手順（問う前に承認の対象を照らす条件を含む）は、`development-workflow` の
+`references/approval-answer.md` の「supervisor の承認ゲートの回答」に従う。
 
 ## モードごとの要否
 
