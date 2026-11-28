@@ -1,0 +1,16 @@
+{
+  "template": "docs-ci",
+  "purpose": "docs_ci",
+  "summary": "設計 PR の CI の待ち: レビューした PR の、レビューした HEAD の必須のチェックを待つ。PR の HEAD が違えば approval_stale、CI の落ちは直さずに止まる",
+  "params": ["repo", "reviewed_repo", "reviewed_pr", "reviewed_head", "required", "tests", "ci_budget"],
+  "plan": {
+    "name": "docs-ci-{{reviewed_pr}}",
+    "repo": "{{repo}}",
+    "steps": [
+      {
+        "id": "ci",
+        "run": ["ndf", "ci", "watch", "--repo", "{{reviewed_repo}}", "--pr", "{{reviewed_pr}}", "--head", "{{reviewed_head}}", "--required={{required}}", "--test={{tests}}", "--budget", "{{ci_budget}}"]
+      }
+    ]
+  }
+}

@@ -12,7 +12,7 @@ import pytest
 from ndf.core import route
 from ndf.core.plan import assemble_decide, model
 
-from ._flow import fake_bin, plan_of, run_step, step_of, values, walk
+from ._flow import fake_bin, plan_of, run_step, step_of, stopped, values, walk
 
 
 def test_all_templates_render_into_valid_plans():
@@ -523,3 +523,18 @@ def test_impl_review_steps_with_the_unit_launch_stop_on_another_pr(tmp_path, mon
     (state / "reviewed-head").write_text("abc\n", encoding="utf-8")
     assert run_step(step, tmp_path, fill={"state_dir": str(state)})["status"] == "ok"
     assert "--reviewed-out" in (tmp_path / "review-args").read_text(encoding="utf-8").splitlines()
+
+
+def test_design_pr_review_pushes_after_an_incomplete_review():
+    plan = plan_of("design_pr_review", review=["review"])
+
+    visited, _ = walk(plan, {"review": [stopped("incomplete")]})
+
+    assert visited == ["review", "push"]
+
+
+@pytest.mark.parametrize(("name", "purpose"), [("design", "design"), ("design-pr-review", "design"), ("impl", "code")])
+def test_review_command_picks_the_purpose_of_the_template(name, purpose):
+    argv = route.review_command(name, "main")
+
+    assert argv[argv.index("--purpose") + 1] == purpose

@@ -706,8 +706,8 @@ def test_a_repository_without_an_approved_mvv_keeps_a_null_verdict(repo: Path, n
 
 def test_the_gate_steps_are_steps_of_the_named_stage_documents() -> None:
     for gate_name, step_id in mvv_gate.GATE_STEPS.items():
-        doc = contracts.load_json(f"workflow/stages/{mvv_gate.GATE_STAGES[gate_name]}.json")
-        assert step_id in [name for task in doc["do"] for name in task]
+        docs = [contracts.load_json(f"workflow/stages/{name}.json") for name in mvv_gate.GATE_STAGES[gate_name]]
+        assert any(step_id in [name for task in doc["do"] for name in task] for doc in docs)
 
 
 def test_env_inputs_returns_the_plan_input_unchanged(repo: Path) -> None:

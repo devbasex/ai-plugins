@@ -621,15 +621,18 @@ def default_base(repo: Path) -> str:
         raise RouteError(f"base を決められない: {exc.reason}") from None
 
 
-def default_merge_method(repo: Path, base: str, remote: Optional[str] = None, *, raise_passing: bool = False) -> Optional[str]:
+def default_merge_method(
+    repo: Path, base: str, remote: Optional[str] = None, *, raise_passing: bool = False, slug: Optional[str] = None
+) -> Optional[str]:
     """マージの方式の既定: 基底のブランチ `base` で許された方式の先頭（`github_merge.pick_merge_method`）。読めなければ None。
 
-    `remote` はリポジトリを読むリモート名（`--set remote=` で渡した値）。省けばこの作業場所のリモート名。
+    `remote` はリポジトリを読むリモート名（`--set remote=` で渡した値）。省けばこの作業場所のリモート名。`slug`
+    （`<所有者>/<リポジトリ>`）を渡せば、リモートを読まずにそのリポジトリに問う（承認した PR のマージ）。
     `raise_passing` が真なら、打ち直せば通りうる GitHub の失敗（`GitHubError.passing`。上限・不達・5xx）は None にせず
     そのまま上げる（呼び手が待ち時間付きの一時的な停止にし、方式が無い場合と分ける）。
     """
     try:
-        hub = github.GitHub(git.Git(repo).remote_repo(remote), github.client())
+        hub = github.GitHub(slug or git.Git(repo).remote_repo(remote), github.client())
         allowed = hub.allowed_merge_methods(base)
     except github.GitHubError as exc:
         if raise_passing and exc.passing:
@@ -673,8 +676,8 @@ def review_launch(template_name: str, branch: str, base: str) -> list[str]:
 
 
 def review_command(template_name: str, base: str) -> list[str]:
-    """設定が無いときのレビューの起動そのもの（`--pr` を持たない `ndf cross-review run`）。設計のテンプレートは purpose design。"""
-    purpose = "design" if template_name == "design" else "code"
+    """設定が無いときのレビューの起動そのもの（`--pr` を持たない `ndf cross-review run`）。設計の文書を読むテンプレートは purpose design。"""
+    purpose = "design" if template_name in ("design", "design-pr-review") else "code"
     entry = identity.FIXED_WORDS["entrypoint"]
     return [entry, "cross-review", "run", "--state-dir", REVIEW_STATE, "--base", base, "--purpose", purpose]
 
@@ -802,14 +805,23 @@ def derived_locally(t: Template, given: Mapping[str, Value], cwd: Path) -> dict[
     return out
 
 
+def merge_base(values: Mapping[str, Value]) -> Optional[str]:
+    """マージの方式を決めるマージ先。`base`、承認した PR をマージするテンプレートは承認した `approved_base`。"""
+    held = values["base"] if "base" in values else values.get("approved_base")
+    return held if isinstance(held, str) and held else None
+
+
 def derived_merge_method(t: Template, given: Mapping[str, Value], *, raise_passing: bool = False) -> dict[str, Value]:
     """省いた `merge_method` を `base` のブランチで許された方式から決めて足す（GitHub を呼ぶ。読めなければ足さない）。
 
     `raise_passing` は `default_merge_method` へ渡す（真なら打ち直せば通りうる GitHub の失敗を上げる）。
     """
     out = dict(given)
-    if _omitted(t, out, "merge_method") and "repo" in out and isinstance(out.get("base"), str):
-        method = default_merge_method(Path(str(out["repo"])), str(out["base"]), _given_remote(out), raise_passing=raise_passing)
+    base = merge_base(out)
+    if _omitted(t, out, "merge_method") and "repo" in out and base:
+        repo, slug = Path(str(out["repo"])), out.get("approved_repo")
+        asked: dict[str, Any] = {"slug": str(slug)} if slug else {}
+        method = default_merge_method(repo, base, _given_remote(out), raise_passing=raise_passing, **asked)
         if method is not None:
             out["merge_method"] = method
     return out

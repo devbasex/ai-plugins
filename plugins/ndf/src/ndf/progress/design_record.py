@@ -21,7 +21,7 @@ RECORD_VERSION = 1
 # 承認の回答の payload の、記録のキー
 TARGET_KEY = "design_target"
 # 記録を組む工程（定義の id）と承認ゲートの区分・単位を流す工程の定義（ファイル名が id）
-REVIEW_STAGE_ID, GATE = "document-review", "design"
+REVIEW_STAGE_ID, GATE = stages.REVIEW_STAGE_ID, "design"
 IMPLEMENT_DEFINITION = PurePosixPath("workflow/stages/implement.json")
 _RESPLIT = "変更を求めて実装計画を分け直す"
 # `approval_stale` で止まったら、工程の先頭から流し直すステップ
@@ -195,11 +195,6 @@ def approval_seq_of(v: run_view.View) -> Optional[int]:
     return None if ev is None else ev.seq
 
 
-def reapproved_of(v: run_view.View) -> Optional[dict[str, Any]]:
-    """工程「実装」の最新の回答が承認なら、その記録（変換の再承認）。"""
-    return _target_of(_latest_answer(v, IMPLEMENT_DEFINITION.stem))
-
-
 class Compared(NamedTuple):
     """承認の記録との比較の結果。`targets` は違いが無いときの、比較が `tree` から読んだ対象（`units_files.check_collected` に渡す）。"""
 
@@ -343,11 +338,3 @@ def without_issues(record: Mapping[str, Any], drop: Sequence[int], files: Sequen
         ud.CRITERIA_KEY: criteria,
         "units": units_files.unit_items(report),
     }
-
-
-def converted(
-    repo: str, head: str, branch: str, context: Mapping[str, Any], limits: ud.Limits, report: units_files.Report
-) -> dict[str, Any]:
-    """変換の再承認の記録（`build` と同じ形）。`head` は単位のファイルを含むコミットで、設計 PR は無い。"""
-    design_units = units_files.design_units_of(report, head, branch, context["issues"], limits)
-    return _record({"repo": repo, "pr": None, "head": head, "base": branch}, design_units)

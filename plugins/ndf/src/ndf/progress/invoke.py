@@ -286,9 +286,9 @@ STAGE_GATE = ["true"]
 PLAN_ANSWER_BY = "service:progress"
 # 工程から組むプランの `ndf ci merge --production-gate`（#4409 の決定 4・決定 5）。承認ゲートの無い工程（Pull Request・
 # ドキュメントレビュー・確定仕様化）は承認の無いマージをデプロイへ先送りし、承認ゲートを持つ工程（設計・デプロイ）は
-# 承認の後に対象が変わっていれば approval_stale で止めて質問し直す。表に無いテンプレートは既定の stop のまま組む
+# 承認の後に対象が変わっていれば approval_stale で止めて質問し直す（design-merge-approved は設計の承認の後のマージ）。表に無いテンプレートは既定の stop のまま組む
 _DEFER, _STALE = production_merge.DEFER, production_merge.STALE
-PRODUCTION_GATE = {"merge": _DEFER, "plan-to-spec": _DEFER, "design-merge": _STALE, "release": _STALE}
+PRODUCTION_GATE = {"merge": _DEFER, "plan-to-spec": _DEFER, "design-merge": _STALE, "design-merge-approved": _STALE, "release": _STALE}
 FILL_SOURCES = {
     "title": FROM_ISSUE,
     "body_file": FROM_ISSUE,
@@ -394,7 +394,7 @@ def template_values(
     設定の出所の差し込みが同じものを使う（読み直すと git・ファイル・形の検査が 2 回ずつ走る。PR 3525 の指摘）。
     """
     names, values, wanted = _fill_from_sources(t, run, project=project, local_tests=local_tests)
-    values = {**values, **_fill_production_gate(t, run)}
+    values = {**values, **_fill_production_gate(t, run), **_fill_reviewed(t, run)}
     filled = rebuild_values.fill(t, values, issue_values.issue_numbers(run.inputs), run.inputs.get("mode"), cwd, project=project)
     if filled.undecided is not None:
         raise TemplateValuesMissing(t.name, {"rebuild": FROM_PROJECT}, {"rebuild": filled.undecided.fields()})
@@ -535,7 +535,7 @@ def _fill_branch(run: StageRun, wanted: Mapping[str, str]) -> dict[str, route.Va
 
 
 def _fill_production_gate(t: route.Template, run: StageRun) -> dict[str, route.Value]:
-    """工程から組むプランの `production_gate`（`PRODUCTION_GATE`）と、デプロイの `approved_head`・`approved_base`。
+    """工程から組むプランの `production_gate`（`PRODUCTION_GATE`）と、承認した対象（`_approved_target`）。
 
     `production_gate` を使うテンプレートが表に無ければ値を入れず、既定の stop（承認待ちで止まる）のまま組む。
     本番チャネルへのマージを承認の前に進めない側へ倒すためである。
@@ -546,16 +546,36 @@ def _fill_production_gate(t: route.Template, run: StageRun) -> dict[str, route.V
         held = PRODUCTION_GATE[t.name]
         out["production_gate"] = held if held != _STALE or run.gated else _DEFER
     if "approved_head" in t.params:
-        out.update(_approved_target(run))
+        out.update(_approved_target(t, run))
     return out
 
 
-def _approved_target(run: StageRun) -> dict[str, route.Value]:
-    """同じ工程の承認ゲートの最新の承認の回答が見た HEAD とマージ先。旧版の回答（マージ先が無い）は空文字で、
-    `ndf ci merge` がマージ先の違いとして approval_stale で止め、承認ゲートが質問し直す（#4409 の「影響と危険」）。"""
-    seen = run.approved if run.approved is not None else {}
-    head, base = seen.get("head"), seen.get("base")
-    return {"approved_head": head if isinstance(head, str) else "", "approved_base": base if isinstance(base, str) else ""}
+def _approved_target(t: route.Template, run: StageRun) -> dict[str, route.Value]:
+    """同じ工程の承認ゲートの最新の承認の回答から取る、承認した対象の差し込み。
+
+    `approved_pr` を持つテンプレート（設計の PR のマージ。#3702）は承認の記録のレビューした対象を使う。ほかは回答が見た HEAD と
+    マージ先である。無い値は空文字で、`ndf ci merge` が断る（旧版の回答は approval_stale で止め、承認ゲートが質問し直す。#4409）。
+    """
+    seen: Mapping[str, Any] = run.approved if run.approved is not None else {}
+    if "approved_pr" in t.params:
+        record = seen.get("design_target")
+        seen = record["review"] if isinstance(record, dict) else {}
+    held = {
+        "approved_repo": seen.get("repo"),
+        "approved_pr": seen.get("pr"),
+        "approved_head": seen.get("head"),
+        "approved_base": seen.get("base"),
+    }
+    return {name: str(v) if isinstance(v, (str, int)) else "" for name, v in held.items() if name in t.params}
+
+
+def _fill_reviewed(t: route.Template, run: StageRun) -> dict[str, route.Value]:
+    """入力 `reviewed` が指す PR と HEAD の差し込み（#3702）。入力が無ければ含めない（足りない差し込みとして止まる）。"""
+    held = run.inputs.get(stages.REVIEWED_KEY)
+    if not isinstance(held, dict):
+        return {}
+    found = {"reviewed_repo": held["repo"], "reviewed_pr": held["pr"], "reviewed_head": held["head"]}
+    return {name: str(v) for name, v in found.items() if name in t.params}
 
 
 def _fill_gate(wanted: Mapping[str, str]) -> dict[str, route.Value]:
@@ -632,6 +652,7 @@ def plan_path(run: StageRun, work_dir: Path, cwd: Path) -> Path:
     plan = route.render(t, values, local_tests=local_tests)
     name = f"{run.name}.json"
     with worker_paths.open_or_create(work_dir) as wd:
+        plan_runs.write_findings(t.name, run, wd)
         worker_paths.write_file(wd, name, json.dumps(plan, ensure_ascii=False, indent=2) + "\n", private=True)
         worker_paths.check_unshared(wd, name)
         return wd.path / name
@@ -859,7 +880,7 @@ def _call_plan(run: StageRun, cwd: Path, work_dir: Path, answer: Optional[str], 
     got = _from_process(run, runner(argv, cwd, run.env(run.env_extra)))
     if merge_pending.refused(got.report, run.inputs):
         (work_dir / VALUES_FILE).unlink(missing_ok=True)  # 次の打ち直しが方式をもう一度問う
-    return got
+    return plan_runs.require_reviewed(run, got, PLAN)
 
 
 def script_argv(argv: Sequence[Any]) -> list[str]:

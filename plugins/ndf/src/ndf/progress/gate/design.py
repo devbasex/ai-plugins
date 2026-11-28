@@ -62,20 +62,11 @@ def moved_after_answer(v: run.View, q: Question, payload: Mapping[str, Any], now
 
 
 def answer_extra(v: run.View, q: Question, value: str, drop: Sequence[int]) -> dict[str, Any]:
-    """承認の回答の payload へ足す記録（足さない回答は空）。課題を外せない形なら `model.Refused`。
-
-    工程「実装」の再承認（変換で求める承認）は、承認の待ちを返した結果が持つ記録をそのまま添える。
-    """
-    if value != run.APPROVED:
+    """承認の回答の payload へ足す記録（足さない回答は空）。課題を外せない形なら `model.Refused`。"""
+    stage = _stage_of(v, q) if value == run.APPROVED else None
+    if stage is None:
         return {}
-    prog = run.step_progress(v, q.stage)
-    stage = _stage_of(v, q)
-    if stage is not None:
-        record = design_record.from_steps(stage, prog.done)
-        if drop:
-            record = design_record.narrowed(record, drop, Path(v.context()["worktree"]))
-        return {design_record.TARGET_KEY: record}
-    if v.snap.stage(q.stage).id != design_record.IMPLEMENT_DEFINITION.stem or prog.waiting is None:
-        return {}
-    held = prog.waiting["report"].get(design_record.TARGET_KEY)
-    return {design_record.TARGET_KEY: held} if isinstance(held, Mapping) else {}
+    record = design_record.from_steps(stage, run.step_progress(v, q.stage).done)
+    if drop:
+        record = design_record.narrowed(record, drop, Path(v.context()["worktree"]))
+    return {design_record.TARGET_KEY: record}

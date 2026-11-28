@@ -421,22 +421,3 @@ def test_a_script_step_passes_the_extra_environment_to_its_child(tmp_path):
     invoke.invoke(call, tmp_path, tmp_path, runner=runner)
 
     assert seen["NDF_MACHINE_ID"] == "m1"
-
-
-# --- 工程「実装」の再承認 ------------------------------------------------------------------------
-
-
-def test_the_reapproval_of_the_implement_stage_carries_its_record(st, machine):
-    machine.turn()
-    _answer(st, machine.tid, _observe(machine))
-    converted = {**machine.fake.record(), "review": {**machine.fake.reviewed, "pr": None}}
-    waiting = result.result("plan", result.GATE, "再承認を待つ", routes={"approved": None, "rejected": None})
-    machine.fake.script["impl"] = invoke.StageResult({**waiting, dr.TARGET_KEY: converted}, {})
-    machine.turn()
-    machine.turn()
-
-    q = gate.waiting(run.read(st, machine.tid))
-    assert q is not None and q.stage == IMPLEMENT
-    gate.answer(st, machine.tid, gate.Answer(q.id, "approved", "分け方を承認", "human:reviewer", "k2"))
-
-    assert dr.reapproved_of(run.read(st, machine.tid)) == converted

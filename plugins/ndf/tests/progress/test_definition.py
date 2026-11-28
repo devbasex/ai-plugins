@@ -624,3 +624,52 @@ def test_a_stage_declaring_per_unit_is_kept_through_the_snapshot_and_old_snapsho
 def test_per_unit_is_declared_only_as_true():
     docs = {"a": _stage_doc("a", "甲", [_step("work", "work", "none")], per_unit=False)}
     assert any("per_unit" in e or "True was expected" in e for e in _errors(_mode_doc([("甲", "a")]), docs))
+
+
+# --- モードで流れるステップに合わせた入出力（#3702） -------------------------------------------------
+
+
+def _modal_doc(name: str, *step_modes: tuple[str, list[str]]) -> dict:
+    meta = {
+        "stage": "x",
+        "phase": "design",
+        "inputs": ["issues", "worktree", "branch", "mode"],
+        "optional_inputs": ["mvv_gate", "reviewed", "design_units"],
+        "outputs": ["mvv_gate", "reviewed", "design_units"],
+    }
+    do = [
+        {step: {"call": "ndf.script", "metadata": {"ndf": {"kind": "record", "range": "none", "modes": modes}}}}
+        for step, modes in step_modes
+    ]
+    return {"document": {"name": name}, "metadata": {"ndf": meta}, "do": do}
+
+
+REVIEW_STEPS = (
+    ("docs-pr", ["documentation"]),
+    ("design-pr-review", ["standard"]),
+    ("units-check", ["standard"]),
+    ("design-mvv", ["standard"]),
+)
+
+
+def test_the_document_review_of_a_mode_without_the_design_pr_review_needs_only_the_worktree():
+    stage = definition._stage_def(_modal_doc("document-review", *REVIEW_STEPS), "documentation")
+
+    assert stage.inputs == ("worktree", "branch")
+    assert stage.outputs == ()
+    assert stage.optional_inputs == ("mvv_gate",)
+
+
+def test_the_document_review_of_standard_keeps_its_inputs_and_outputs():
+    stage = definition._stage_def(_modal_doc("document-review", *REVIEW_STEPS), "standard")
+
+    assert stage.inputs == ("issues", "worktree", "branch", "mode")
+    assert stage.outputs == ("mvv_gate", "reviewed", "design_units")
+    assert stage.optional_inputs == ("mvv_gate", "reviewed", "design_units")
+
+
+def test_other_stages_keep_their_inputs_and_lose_only_the_outputs_no_step_writes():
+    stage = definition._stage_def(_modal_doc("design", ("design", ["standard"])), "standard")
+
+    assert stage.inputs == ("issues", "worktree", "branch", "mode")
+    assert stage.outputs == ()
