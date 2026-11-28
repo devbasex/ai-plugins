@@ -722,7 +722,7 @@ def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_pa
         # PR 4781 の r1-3（cross-review の差分）: glibc は `:` の無い空白区切りの行と、大文字の名前の行も読む
         ("passwd: files\ngroup: files\ninitgroups files sss\n", False),
         ("passwd files\ngroup files\n", True),
-        # PR 4781 の r2-2（cross-review の差分）: glibc は名前を完全一致で照合し、大文字を含む行を使わない
+        # PR 4781 の r2-2（cross-review の差分）: glibc は名前を完全一致で比べ、大文字を含む行を使わない
         ("Passwd: files\nGroup: files\n", False),
         ("passwd: files\ngroup: files\nInitgroups: files sss\n", True),
         ("passwd: files\ngroup: files\ngroup: files sss\n", False),
@@ -735,7 +735,7 @@ def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_pa
         # PR 4781 の r4-1（cross-review の差分）: glibc は単独の CR を行の中の空白として読む
         ("passwd: files\rsss\ngroup: files\n", False),
         ("passwd: files\r\ngroup: files\r\n", True),
-        # PR 4781 の r4-3（cross-review の差分）: glibc が名前の照合で無視する行は、途中の `#` があっても判定に使わない
+        # PR 4781 の r4-3（cross-review の差分）: glibc が名前を比べて使わない行は、途中の `#` があっても判定に使わない
         ("passwd: files\ngroup: files\nsudoers: files # 既定\n", True),
         # PR 4781 の r8-1（cross-review の差分）: ほかの行の構文が誤っていて glibc が設定を読めなくても、アカウントと
         # グループの照会は参照元を呼ばず、補助グループの照会は files だけを引くので、所属の参照先は増えない
@@ -756,8 +756,22 @@ def test_accounts_listed_only_for_sources_that_list_every_account(tmp_path, monk
     if text is not None:
         conf.write_text(text, encoding="utf-8")
     monkeypatch.setattr(worker_paths_open, "_NSSWITCH", conf)
+    monkeypatch.setattr(worker_paths_open, "_NSCD_SOCKET", tmp_path / "nscd" / "socket")
     monkeypatch.setattr(worker_paths_open.sys, "platform", "linux")
     assert worker_paths_open._accounts_listed() is listed
+
+
+def test_accounts_listed_is_false_while_nscd_may_answer(tmp_path, monkeypatch):
+    # PR 4781 の r9-1（cross-review の差分）: nscd は最初に読んだ参照元を使い続けるので、待ち受けがあれば設定ファイルが
+    # files だけでも参照元を確かめられない
+    conf = tmp_path / "nsswitch.conf"
+    conf.write_text("passwd: files\ngroup: files\n", encoding="utf-8")
+    socket = tmp_path / "socket"
+    socket.write_bytes(b"")
+    monkeypatch.setattr(worker_paths_open, "_NSSWITCH", conf)
+    monkeypatch.setattr(worker_paths_open, "_NSCD_SOCKET", socket)
+    monkeypatch.setattr(worker_paths_open.sys, "platform", "linux")
+    assert worker_paths_open._accounts_listed() is False
 
 
 def _account_files(tmp_path, monkeypatch, users, groups, *, extra_passwd="", extra_group=""):

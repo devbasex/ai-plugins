@@ -441,6 +441,9 @@ def _read_entries(path: Path, fields: int, *, skip_comments: bool) -> Optional[l
 # 読めた分だけを返し、`initgroups` で返す所属がグループの一覧に現れないことがあるので含めない
 _LISTED_SOURCE = "files"
 _NSSWITCH = Path("/etc/nsswitch.conf")
+# glibc がアカウント・グループ・補助グループの照会を委ねる nscd の待ち受け（nscd-client.h の _PATH_NSCDSOCKET）。
+# nscd は最初に読んだ参照元を使い続ける（initgrcache.c）ので、使われると今の設定ファイルから参照元を確かめられない
+_NSCD_SOCKET = Path("/var/run/nscd/socket")
 # 補助グループの所属（`initgroups`）は、行が無ければ `group` の参照元を使う
 _ACCOUNT_DATABASES = ("passwd", "group")
 _NSS_DATABASES = (*_ACCOUNT_DATABASES, "initgroups")
@@ -456,7 +459,7 @@ def _accounts_listed() -> bool:
     列挙を途中で打ち切ることがあるので、どの条件も認めない。同じ名前の行が複数あればすべてを確かめる（glibc が
     どれを使っても共有のグループとみなす側へ倒す）。
     行は glibc 2.39 の読み方（nss_database.c の nss_database_reload_1 と process_line）をそのまま移して読む。改行を
-    変換せずに読み、改行（`\n`）だけで区切る。データベースの名前は空白か `:` までで、完全一致で照合する。この 3 つの
+    変換せずに読み、改行（`\n`）だけで区切る。データベースの名前は空白か `:` までで、完全一致で比べる。この 3 つの
     名前でない行（`hosts`、`sudoers`、`#` で始まるコメントの行、大文字を含む `Passwd` など）は中身を見ない。`hosts`
     などの構文が誤っていると glibc は設定の全体を読み込まないが、そのときアカウントとグループの照会は参照元を呼ばず、
     補助グループの照会は `files` だけを引く（XXX-lookup.c・initgroups.c）ので、所属の参照先は `files` から増えない。
@@ -464,8 +467,10 @@ def _accounts_listed() -> bool:
     ので偽にする。設定ファイルが無い・読めない・`passwd` か `group` の行が無いときと macOS（Directory Services から
     引く）は偽にする。glibc の既定の参照元はビルドによって違い（`compat` もある）、設定が無いと実際の参照元を確かめ
     られないためである。
+    nscd の待ち受け（`_NSCD_SOCKET`）が無いと確かめられないときも偽にする。glibc は待ち受けにつながると照会を nscd
+    に委ね、nscd は最初に読んだ参照元を使い続けるので、今の設定ファイルが `files` だけでも以前の参照元から所属を返す。
     """
-    if sys.platform == "darwin":
+    if sys.platform == "darwin" or not _nscd_absent():
         return False
     try:
         # read_text は単独の CR を改行に変えるので、バイト列から読んで改行を変換しない
@@ -483,6 +488,17 @@ def _accounts_listed() -> bool:
     if not all(db in lines for db in _ACCOUNT_DATABASES):
         return False
     return all(bool(sources) and all(source == _LISTED_SOURCE for source in sources) for found in lines.values() for sources in found)
+
+
+def _nscd_absent() -> bool:
+    """nscd の待ち受けが無いと確かめられたか（glibc は待ち受けにつながらなければ nscd を使わない。nscd_helper.c）。"""
+    try:
+        _NSCD_SOCKET.lstat()
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 待ち受けが無ければ glibc は nscd を使わず、設定ファイルを読む
+        return True
+    except OSError:  # noqa: NDF401 ファイル: 有無を確かめられなければ nscd が使われうる（共有のグループとみなす側へ倒す）
+        return False
+    return False
 
 
 def _nss_line(line: str) -> Optional[tuple[str, Optional[list[str]]]]:
