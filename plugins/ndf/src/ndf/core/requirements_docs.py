@@ -73,8 +73,8 @@ def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]
                 worker_paths.check_unshared(top)
                 return {}
             worker_paths.check_unshared(wd)
-            # リンク・オーナー・書き込み権限・ACL は、本文を読むのと同じ記述子で確かめる。名前での検査を先に重ねると、
-            # 同じファイルの所属の判定（アカウントとグループの全件の列挙）が 2 回になる
+            # 書き込み権限と ACL は、本文を読むのと同じ記述子で確かめる（種類とオーナーは開く前にも確かめる）。`check_owned` を
+            # 重ねると、同じファイルの所属の判定（アカウントとグループの全件の列挙）が 2 回になる
             found = {posixpath.join(_FOLDER, name): worker_paths.read_bytes(wd, name, trusted=True) for name in _names(wd, numbers)}
     except worker_paths.EntryUnsafe as exc:
         raise _unsafe(str(folder), f"{exc.name}（{exc.kind}）") from None
@@ -105,7 +105,12 @@ def tree_candidates(git: Git, commit: str, numbers: frozenset[int]) -> dict[str,
     """
     git = git.local_objects()
     with _git_stops():
-        listed = [(mode, object_id, path) for mode, _, object_id, path in git.tree_entries(commit, f"{_FOLDER}/")]
+        try:
+            listed = [(mode, object_id, path) for mode, _, object_id, path in git.tree_entries(commit, f"{_FOLDER}/")]
+        except GitError:
+            # 部分クローンでツリーが欠けていれば、`git fetch` ではなく欠けたツリーを取得する手順を案内して止まる
+            _folder_entries(commit, *git.objects(f"{commit}^{{tree}}", f"{commit}:{_FOLDER}"))
+            raise
     return _tree_docs(git, commit, listed, numbers)
 
 
@@ -128,13 +133,13 @@ def _folder_entries(commit: str, root: Optional[tuple[str, Any]], got: Optional[
 
 
 def _not_local(commit: str) -> RequirementsError:
-    # `git fetch` は、起点のコミットが取得済みでリモートの参照が変わらなければ、欠けたツリーを補うとは限らない。
+    # `git fetch` は、対象のコミットが取得済みでリモートの参照が変わらなければ、欠けたツリーを補うとは限らない。
     # 取得を止めない git で同じツリーを読むと、部分クローンの取得元から欠けたオブジェクトを取得する。
     # 検索と同じく置換参照を読まずに元のオブジェクトを取り（`--no-replace-objects`）、サブディレクトリから打っても
     # リポジトリ直下の issues/ を指す（`--full-tree`）
     return RequirementsError(
         "precondition",
-        f"起点のコミット {commit} の {_FOLDER}/ が手元に無い。"
+        f"コミット {commit} の {_FOLDER}/ が手元に無い。"
         f"`git --no-replace-objects ls-tree --full-tree {commit} -- {_FOLDER}/` で取得してから打ち直す",
     )
 

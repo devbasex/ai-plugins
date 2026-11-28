@@ -10,7 +10,7 @@ from pathlib import Path
 import git_sandbox
 import pytest
 
-from ndf.adapters.git import Git
+from ndf.adapters.git import Git, GitError
 from ndf.contracts import worker_paths, worker_paths_open
 from ndf.core.plan import inputs_decide
 from ndf.core import requirements_decide as rd
@@ -583,6 +583,18 @@ def test_lookup_tells_a_missing_base_tree_from_a_base_without_issues(tmp_path: P
         assert f"git --no-replace-objects ls-tree --full-tree {BASE} -- issues/" in _stops(look).detail
     else:
         assert look().missing == missing
+
+
+def test_lookup_with_ref_guides_to_fetch_a_missing_tree(tmp_path: Path) -> None:
+    # PR 4781 の r2-4: `--ref` のツリーが手元に無ければ、起点と同じく欠けたツリーを取得する手順を案内する
+    class MissingTree(_CountingGit):
+        def tree_entries(self, commit: str, prefix: str) -> list:
+            raise GitError("Could not read")
+
+    detail = _stops(
+        lambda: docs.lookup([7], ref="x", root=tmp_path, git=MissingTree({}, []), repo="o/r", base="main", remote="origin")
+    ).detail
+    assert f"git --no-replace-objects ls-tree --full-tree {BASE} -- issues/" in detail
 
 
 def test_lookup_names_every_missing_base_body_in_one_command(tmp_path: Path) -> None:

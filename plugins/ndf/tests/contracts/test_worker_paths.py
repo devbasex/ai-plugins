@@ -801,6 +801,15 @@ def test_read_bytes_rejects_a_link(workdir):
         worker_paths.read_bytes(wd, "a")
 
 
+def test_read_bytes_trusted_refuses_a_special_file_without_opening_it(workdir, monkeypatch):
+    # PR 4781 の r2-2: 開くだけで副作用があり得る特殊ファイルは、開く前に拒む（デバイスは作れないので FIFO で確かめる）
+    d, _ = workdir
+    os.mkfifo(d / "a")
+    monkeypatch.setattr(worker_paths, "_open_file", lambda *a: pytest.fail("開いた"))
+    with worker_paths.open_workdir(d) as wd, pytest.raises(worker_paths.EntryUnsafe, match="other"):
+        worker_paths.read_bytes(wd, "a", trusted=True)
+
+
 @pytest.mark.skipif(not hasattr(os, "getxattr"), reason="Linux の POSIX ACL")
 def test_has_acl_reads_the_opened_file_and_assumes_one_when_unknown(workdir, monkeypatch):
     _, outside = workdir
