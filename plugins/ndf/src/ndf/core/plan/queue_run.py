@@ -67,7 +67,7 @@ def _record(qdir: Path, outcome: queue_decide.Outcome) -> None:
     plans = _recorded(qdir)
     row: dict[str, Any] = {"status": outcome.status, "kind": outcome.kind, "prs": list(outcome.prs), "release": outcome.release}
     before = plans[outcome.name].get("stop") if outcome.name in plans else None
-    stop = queue_decide.next_stop(before, outcome.status, outcome.kind, outcome.step)
+    stop = queue_decide.next_stop(before, outcome.status, outcome.kind, outcome.step, outcome.run)
     if stop is not None:
         row["stop"] = stop
     plans[outcome.name] = row
@@ -86,12 +86,25 @@ def _clear_stops(qdir: Path, names: Collection[str]) -> None:
 
 
 def _repeat_refusal(entry: Entry, row: Optional[dict[str, Any]], limit: int) -> Optional[queue_decide.Outcome]:
-    """同じステップで上限の回数止まったプランは、起動せずに止まった結果にする。"""
+    """同じステップで上限の回数止まったプランは、起動せずに止まった結果にする。
+
+    止まったステップが今のプランに無い（原因を直すときに改名・削除した）なら、`next` の開始点に使えないので、
+    開始点を指定し直すよう案内する（`queue_result` もそのステップを `--from` に使わない）。
+    """
     step = queue_decide.refused_repeat(row, limit) if row is not None else None
     if step is None:
         return None
-    detail = f"ステップ {step} で {limit} 回続けて止まったため流さない。原因を直し、`--resume --retry {entry.plan.name}` を付けて打つ"
-    return queue_decide.Outcome(entry.plan.name, STOPPED, "repeated_stop", detail, step=step)
+    name = entry.plan.name
+    detail = (
+        f"同じステップ（{step}）での停止回数が上限（{limit} 回）に達したため、プランの再開を保留した。"
+        f"原因を直したら、結果の `next` に `--retry {name}` を追加して実行する。すぐに直せない場合は、課題に記録する"
+    )
+    if step not in entry.plan.order:
+        detail += (
+            f"。停止したステップ {step} は今のプランに無いため、`next` の `--from {name}=<ステップ>` に"
+            "今のプランのステップを指定してから実行する"
+        )
+    return queue_decide.Outcome(name, STOPPED, "repeated_stop", detail, step=step)
 
 
 def _from_record(name: str, row: dict[str, Any]) -> queue_decide.Outcome:
@@ -102,8 +115,17 @@ def _outcome(entry: Entry, out: dict[str, Any]) -> queue_decide.Outcome:
     cause = out["cause"] if isinstance(out.get("cause"), dict) else {}
     prs = tuple(result.pr_numbers(out))
     step = next((i.get("step") for i in out["items"] if isinstance(i, dict) and i.get("kind") == "plan"), None)
+    run = out.get("run_id")
     return queue_decide.Outcome(
-        entry.plan.name, out["status"], cause.get("kind"), str(out["summary"]), out.get("routes"), prs, entry.plan.release, step
+        entry.plan.name,
+        out["status"],
+        cause.get("kind"),
+        str(out["summary"]),
+        out.get("routes"),
+        prs,
+        entry.plan.release,
+        step,
+        str(run) if run is not None else None,
     )
 
 
@@ -166,18 +188,27 @@ class _QueueExecution:
         self.qdir = qdir
         self.cwd = cwd
         self.options = options
-        self._clear(options)
+        self.renew = self._clear(options)
         self.recorded = _recorded(qdir) if options.resume else {}
         self.order = [e.plan.name for stage in stages for e in stage]
         self.done: dict[str, queue_decide.Outcome] = {}
         self.prior: list[queue_decide.Outcome] = []
 
-    def _clear(self, options: QueueOptions) -> None:
-        """子を起動する前に、停止の回数を消す。`--resume` なしは全部、`--resume` と `--retry` は指定したプランだけ、`--resume` だけは消さない。"""
+    def _clear(self, options: QueueOptions) -> frozenset[str]:
+        """子を起動する前に、停止の回数を消す。`--resume` なしは全部、`--resume` と `--retry` は指定したプランだけ、`--resume` だけは消さない。
+
+        `--retry` のプランのうち、前の結果が止まった停止の回数を持っていたものの名前を返す。子の `ndf plan next` は同じ開始点・
+        プラン・HEAD なら終わった回の停止の結果を返し直すので、これらには `--fresh` を渡して止まったステップを新しい回で流す。
+        """
         if not options.resume:
             _clear_stops(self.qdir, list(_recorded(self.qdir)))
-        elif options.retry:
-            _clear_stops(self.qdir, options.retry)
+            return frozenset()
+        if not options.retry:
+            return frozenset()
+        rows = _recorded(self.qdir)
+        renew = frozenset(n for n in options.retry if n in rows and rows[n]["status"] == STOPPED and "stop" in rows[n])
+        _clear_stops(self.qdir, options.retry)
+        return renew
 
     def run(self, stages: list[list[Entry]]) -> list[queue_decide.Outcome]:
         for stage in stages:
@@ -190,11 +221,28 @@ class _QueueExecution:
         if reason is not None:
             self.done.update({e.plan.name: queue_decide.Outcome(e.plan.name, None, None, reason) for e in stage})
             return
-        current: list[queue_decide.Outcome] = []
-        queued = [queue_decide.Queued(e.plan.name, e.plan.touches, e.plan.needs) for e in stage]
-        for names in queue_decide.waves(queued, {o.name for o in self.prior}):
+        current = self._refuse_repeats(stage)
+        refused = {o.name for o in current}
+        queued = [queue_decide.Queued(e.plan.name, e.plan.touches, e.plan.needs) for e in stage if e.plan.name not in refused]
+        for names in queue_decide.waves(queued, {o.name for o in self.prior} | refused):
             current += self._run_group(stage, names)
         self.prior += current
+
+    def _refuse_repeats(self, stage: list[Entry]) -> list[queue_decide.Outcome]:
+        """同じステップで上限の回数止まったプランを、組を分ける前に起動しない結果として確定する。
+
+        組は起動するプランの触るファイルの重なりだけで分ける（拒んだプランと重なるだけのプランを待たせない）。拒んだプランを
+        前提にするプランは、`done` の止まった結果から `_needs_blocked` が流さない。
+        """
+        limit = int(limits.value(SAME_STEP_STOPS, "same_cause"))
+        out = []
+        for entry in stage:
+            refused = _repeat_refusal(entry, self.recorded.get(entry.plan.name), limit)
+            if refused is not None:
+                _record(self.qdir, refused)
+                self.done[refused.name] = refused
+                out.append(refused)
+        return out
 
     def _run_group(self, stage: list[Entry], names: list[str]) -> list[queue_decide.Outcome]:
         """組を流し、各結果を `queue.json` へ書いてから `done` に載せる。結果を組の並びで返す。"""
@@ -211,12 +259,7 @@ class _QueueExecution:
         """組のプランを `--max` の本数まで並べて流し、結果を組の並びで返す。流さないプランは起動せずに結果にする。"""
         early: dict[str, queue_decide.Outcome] = {}
         ready: list[tuple[Entry, dict[str, str]]] = []
-        limit = int(limits.value(SAME_STEP_STOPS, "same_cause"))
         for entry in wave:
-            refused = _repeat_refusal(entry, self.recorded.get(entry.plan.name), limit)
-            if refused is not None:
-                early[entry.plan.name] = refused
-                continue
             sets, refused = _sets(entry, self.prior)
             refused = refused if refused is not None else _needs_blocked(entry, self.order, self.done)
             if refused is not None:
@@ -230,7 +273,7 @@ class _QueueExecution:
 
     def _start(self, entry: Entry, sets: dict[str, str]) -> subprocess.Popen:
         return subprocess.Popen(
-            _child_args(entry, sets, self.options.fresh),
+            _child_args(entry, sets, self.options.fresh or entry.plan.name in self.renew),
             cwd=self.cwd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -283,12 +326,17 @@ def queue_result(
 
     承認ゲートで待つプランの routes は各行（items）に残し、結果の routes は先頭の 1 本の分にする（結果の routes のキーは
     回答の語彙だけを持つ）。止まったプランは、打ち直しの `--from` を止まったステップにする。同じ回の報告を返さずに、
-    止まった所から続く。
+    止まった所から続く。止まったステップが今のプランに無ければ（改名・削除した）、元の開始点のまま打ち直す。
     """
     status, first = queue_decide.overall(outcomes)
     items = [_item(o) for o in outcomes]
     metrics = {"plans": len(outcomes), "ok": sum(o.status == OK for o in outcomes)}
-    stopped_at = {o.name: o.step for o in outcomes if o.status == STOPPED and o.step is not None}
+    orders = {e.plan.name: e.plan.order for stage in stages for e in stage}
+    stopped_at = {
+        o.name: o.step
+        for o in outcomes
+        if o.status == STOPPED and o.step is not None and (o.name not in orders or o.step in orders[o.name])
+    }
     resume = result.command(*again_args(stages, qdir, stopped_at, max_parallel), "--resume")
     if status == STOPPED and first is not None:
         return _stopped_result(tool, first, items, metrics, resume)
@@ -318,6 +366,8 @@ def _gate_result(
 
 def _item(o: queue_decide.Outcome) -> dict[str, Any]:
     item: dict[str, Any] = {"kind": "plan", "name": o.name, "status": o.status, "detail": o.detail}
+    if o.step is not None:
+        item["step"] = o.step
     if o.routes:
         item["routes"] = dict(o.routes)
     return item

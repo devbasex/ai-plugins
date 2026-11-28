@@ -112,25 +112,36 @@ def waves(items: Sequence[Queued], before: Collection[str] = ()) -> list[list[st
     return out
 
 
-# 同じステップの停止の数えに入れない停止の種類（流さなかった結果と、前提の未完了）
-STOP_UNCOUNTED = ("repeated_stop", "precondition")
+# 同じステップの停止の数えに入れない停止の種類（起動せずに返した結果）。前提のプランの未完了（`precondition`）は
+# 起動しないのでステップを持たず、ステップの分からない停止として数えない。起動したステップが返す `precondition` は数える
+STOP_UNCOUNTED = ("repeated_stop",)
 
 
 def next_stop(
-    previous: Optional[Mapping[str, Any]], status: Optional[str], kind: Optional[str], step: Optional[str]
+    previous: Optional[Mapping[str, Any]],
+    status: Optional[str],
+    kind: Optional[str],
+    step: Optional[str],
+    run: Optional[str] = None,
 ) -> Optional[dict[str, Any]]:
-    """プランの結果から、`queue.json` に持つ次の `stop`（止まったステップと続けて止まった回数）を決める（#2468）。
+    """プランの結果から、`queue.json` に持つ次の `stop`（止まったステップ・続けて止まった回数・数えた回の id）を決める（#2468）。
 
     完了なら消す。止まったステップが分かる停止は、前と同じステップなら回数に 1 を足し、違えば 1 から数える。承認の待ち・流さなかった
-    結果・ステップの分からない停止・`STOP_UNCOUNTED` は前のまま。
+    結果・ステップの分からない停止・`STOP_UNCOUNTED` は前のまま。子の `ndf plan next` は終わった回の結果を返し直すので、
+    前に数えたのと同じ回（`run`）の結果も前のまま（同じ停止を重ねて数えない）。
     """
     if status == OK:
         return None
     kept = dict(previous) if previous else None
     if status != STOPPED or step is None or kind in STOP_UNCOUNTED:
         return kept
+    if previous and run is not None and previous.get("run") == run:
+        return kept
     count = int(previous["count"]) + 1 if previous and previous.get("step") == step else 1
-    return {"step": step, "count": count}
+    stop: dict[str, Any] = {"step": step, "count": count}
+    if run is not None:
+        stop["run"] = run
+    return stop
 
 
 def refused_repeat(row: Mapping[str, Any], limit: int) -> Optional[str]:
@@ -142,7 +153,10 @@ def refused_repeat(row: Mapping[str, Any], limit: int) -> Optional[str]:
 
 
 class Outcome(NamedTuple):
-    """キューの中の 1 本のプランの結果。`status` が None なら流していない（`detail` に理由）。`step` は止まったステップ。"""
+    """キューの中の 1 本のプランの結果。`status` が None なら流していない（`detail` に理由）。`step` は止まったステップ。
+
+    `run` は子の `ndf plan next` の回の id（結果の `run_id`）。起動しなかったプランは None。
+    """
 
     name: str
     status: Optional[str]
@@ -152,6 +166,7 @@ class Outcome(NamedTuple):
     prs: tuple[int, ...] = ()
     release: bool = False
     step: Optional[str] = None
+    run: Optional[str] = None
 
 
 def stage_blocked(prior: Sequence[Outcome], accepts_gate: bool) -> Optional[str]:

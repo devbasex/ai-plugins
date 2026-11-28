@@ -127,7 +127,7 @@
           "items": {
             "type": "string"
           },
-          "description": "--resume のとき、同じステップの停止の回数を消して流し直すプラン"
+          "description": "停止回数をリセットして再実行するプランの `name` を指定する。`--resume` と併用し、複数のプランを指定するときは `--retry` を繰り返す"
         },
         "--max": {
           "type": "integer",

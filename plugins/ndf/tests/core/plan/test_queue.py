@@ -98,13 +98,27 @@ def test_next_stop_clears_on_ok():
         (None, None, None),
         ("stopped", "check_failed", None),
         ("stopped", "repeated_stop", "build"),
-        ("stopped", "precondition", "build"),
+        ("stopped", "precondition", None),
     ],
 )
 def test_next_stop_keeps_the_previous_for_non_stops(status, kind, step):
     previous = {"step": "build", "count": 1}
     assert queue_decide.next_stop(previous, status, kind, step) == previous
     assert queue_decide.next_stop(None, status, kind, step) is None
+
+
+def test_next_stop_counts_a_precondition_stop_of_a_launched_step():
+    """起動したステップが返す precondition（例: PR のマージ可否を取れない conflict-check）は数える。"""
+    previous = {"step": "conflict-check", "count": 1}
+    assert queue_decide.next_stop(previous, "stopped", "precondition", "conflict-check") == {"step": "conflict-check", "count": 2}
+
+
+def test_next_stop_does_not_count_the_same_run_twice():
+    """子が終わった回の停止の結果を返し直しても、同じ回（run）は 1 回しか数えない。"""
+    first = queue_decide.next_stop(None, "stopped", "check_failed", "build", "r0")
+    assert first == {"step": "build", "count": 1, "run": "r0"}
+    assert queue_decide.next_stop(first, "stopped", "check_failed", "build", "r0") == first
+    assert queue_decide.next_stop(first, "stopped", "check_failed", "build", "r1") == {"step": "build", "count": 2, "run": "r1"}
 
 
 def test_refused_repeat_returns_the_step_at_the_limit():

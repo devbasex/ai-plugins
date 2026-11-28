@@ -342,3 +342,66 @@ def test_run_does_not_launch_a_stage_after_a_repeated_stop(tmp_path, children):
     outs = queue_run.run([[a], [b]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
     assert fake.log == []
     assert outs[1].status is None
+
+
+def test_run_does_not_count_the_same_child_run_twice(tmp_path, children):
+    """子が同じ回の停止の結果を返し直しても、回数を重ねない（同じキューの打ち直しで上限に達しない）。"""
+    qdir = tmp_path / "q"
+    a = _entry(tmp_path, "a", touches=["a.py"])
+    children({"a": {**_stopped("check_failed", "s"), "run_id": "r0"}})
+    queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions())
+    queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    assert _queue_rows(qdir)["a"]["stop"] == {"step": "s", "count": 1, "run": "r0"}
+
+
+def test_run_with_retry_runs_the_stopped_plan_in_a_new_round(tmp_path, children):
+    """--retry は止まったプランの子へ --fresh を渡し、保存済みの停止を返させずに止まったステップを流す。"""
+    qdir = tmp_path / "q"
+    _write_rows(qdir, {"a": _stop_rows("s", 2), "b": {"status": "ok", "kind": None, "prs": [], "release": False}})
+    fake = children({"a": _ok(), "b": _ok()})
+    a = _entry(tmp_path, "a", start="s", touches=["a.py"])
+    b = _entry(tmp_path, "b", start="s", touches=["b.py"])
+    queue_run.run([[a, b]], qdir, tmp_path, queue_run.QueueOptions(resume=True, retry=("a", "b")))
+    assert fake.args["a"][-1] == "--fresh"
+    assert "--fresh" not in fake.args["b"]
+
+
+def test_run_groups_launched_plans_without_the_refused_plan(tmp_path, children):
+    """再開を拒んだプランとだけ触るファイルが重なるプランは、ほかのプランと同じ組で流す。拒んだプランを前提にするプランは流さない。"""
+    qdir = tmp_path / "q"
+    _write_rows(qdir, {"a": _stop_rows("s", 2)})
+    fake = children({"b": _ok(), "c": _ok(), "d": _ok()})
+    a = _entry(tmp_path, "a", touches=["x.py"])
+    b = _entry(tmp_path, "b", touches=["x.py"])
+    c = _entry(tmp_path, "c", touches=["y.py"])
+    d = _entry(tmp_path, "d", touches=["z.py"], needs=["a"])
+    outs = queue_run.run([[a, b, c, d]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    assert fake.log == [("start", "b"), ("start", "c"), ("read", "b"), ("read", "c")]
+    assert [(o.name, o.status, o.kind) for o in outs] == [
+        ("a", "stopped", "repeated_stop"),
+        ("b", "ok", None),
+        ("c", "ok", None),
+        ("d", "stopped", "precondition"),
+    ]
+
+
+def test_queue_result_does_not_resume_from_a_step_missing_in_the_plan(tmp_path, children):
+    """止まったステップを改名・削除したプランは、next の --from にそのステップを使わず、開始点の指定し直しを案内する。"""
+    qdir = tmp_path / "q"
+    _write_rows(qdir, {"a": _stop_rows("gone", 2)})
+    children({})
+    a = _entry(tmp_path, "a", touches=["a.py"])
+    outs = queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    assert "--from a=<ステップ>" in outs[0].detail
+    result = queue_run.queue_result("plan", outs, [[a]], qdir)
+    assert "a=gone" not in str(result["next"])
+
+
+def test_queue_result_items_carry_the_stopped_step_of_a_refused_plan(tmp_path, children):
+    qdir = tmp_path / "q"
+    _write_rows(qdir, {"a": _stop_rows("s", 2)})
+    children({})
+    a = _entry(tmp_path, "a", touches=["a.py"])
+    outs = queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    result = json.loads(json.dumps(queue_run.queue_result("plan", outs, [[a]], qdir)))
+    assert result["items"][0]["step"] == "s"
