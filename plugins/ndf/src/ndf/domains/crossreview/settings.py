@@ -103,13 +103,19 @@ def _inside(path: Path, tree: Path) -> bool:
     return path == tree or tree in path.parents
 
 
+def _linked(path: Path) -> bool:
+    """設定のファイル `path` か、その親の `.ndf` がシンボリックリンクか。"""
+    return path.parent.is_symlink() or path.is_symlink()
+
+
 def read_settings(main: Path, worktree: Path) -> ReviewSettings:
     """`main` の下の `.ndf/review.json`。無ければ秒と費用の上限の既定だけを持つ。読めない・形が違えば `ReviewDeclInvalid`。
 
     `fixer_sessions` が真の設定は、たどった先の実体がレビューする `worktree` の外にあるときだけ受ける（PR が書き換えられる
     場所の値で会話の保存を有効にしない。#4013）。`limits` は、`.ndf` と `review.json` のどちらもシンボリックリンクでない
     ときだけ読む。どちらかがリンクなら、キーの有無も値も見ずに既定を使う（リンク先は PR が書き換えられることがあり、PR に
-    上限を変えさせず、形の違う値でレビューを止めさせもしない。#2468）。"""
+    上限を変えさせず、形の違う値でレビューを止めさせもしない。#2468）。リンクかは読む前と後の両方で確かめ、読んでいる
+    間に置き方かたどり先が変わったときも既定を使う（切り替えと並ぶ起動に前のリンク先の `limits` を使わせない）。"""
     path = settings_path(main, "review")  # 表 ndf-files の行
     try:
         present = participants.setting_present(path)
@@ -118,6 +124,7 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
     if not present:
         # `.ndf` がリンクなら、リンク先へ review.json を足しても limits は読まれないので、置き直しの案内の対象にする
         return ReviewSettings(limits=_with_defaults(criteria_decide.ProjectLimits()), limits_linked=path.parent.is_symlink())
+    linked_before = _linked(path)
     real = Path(os.path.realpath(path))
     try:
         raw = real.read_bytes()
@@ -126,8 +133,9 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
         raise criteria_decide.ReviewDeclInvalid(f"{path} を読めない: {exc}") from exc
     focus = criteria_decide.focus_of(parsed, str(path))
     saved = criteria_decide.fixer_sessions_of(parsed, str(path))
-    # 信頼できる置き方かを先に決め、リンクを通した設定の limits は検証もしない
-    linked = path.parent.is_symlink() or path.is_symlink()
+    # 信頼できる置き方かを読む前と後の両方で決め、リンクを通した設定の limits は検証もしない。読んでいる間にリンクから
+    # 通常のディレクトリへ切り替わると、読んだのは前のリンク先の中身なので、切り替わった（たどり先が変わった）ときも読まない
+    linked = linked_before or _linked(path) or Path(os.path.realpath(path)) != real
     declared = criteria_decide.ProjectLimits() if linked else criteria_decide.project_limits_of(parsed, str(path))
     tree = Path(os.path.realpath(worktree))
     if saved and _inside(real, tree):

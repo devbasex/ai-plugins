@@ -169,6 +169,24 @@ def test_issue_2468_a_linked_ndf_without_review_json_is_marked_linked(tmp_path: 
     assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 20), True)
 
 
+def test_issue_2468_a_switch_from_a_link_while_reading_does_not_take_the_old_limits(tmp_path: Path, monkeypatch) -> None:
+    """読んでいる間に `.ndf` のリンクが通常のディレクトリへ置き換わっても、読んだ前のリンク先の `limits` は使わない。"""
+    main, holder = tmp_path / "main", tmp_path / "wt"
+    _declare(holder, {"version": 1, "focus": [], "limits": {"rounds": 999, "usd": 999}})
+    _link_settings(main, holder, "dir")
+    read = Path.read_bytes
+
+    def switch_then_read(self: Path) -> bytes:
+        got = read(self)
+        (main / ".ndf").unlink()
+        _declare(main, {"version": 1, "focus": []})
+        return got
+
+    monkeypatch.setattr(Path, "read_bytes", switch_then_read)
+    got = settings.read_settings(main, tmp_path / "wt")
+    assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 20), True)
+
+
 def test_issue_2468_wrong_limits_stop_the_run_before_any_launch(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     _declare(repos.main, {"version": 1, "focus": [], "limits": {"seconds": -1}})
     fake = Fake(tmp_path / "st", {})
