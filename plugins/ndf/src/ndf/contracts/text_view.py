@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import shlex
 import unicodedata
 from collections.abc import Callable, Sequence
 from typing import Any, Union
@@ -65,10 +66,10 @@ def _cell_source(value: Any) -> str:
 
 
 def command_line(value: dict[str, Any]) -> str:
-    """`next`・`routes` の値をそのまま打てる 1 行にする（打つ側が埋めるキーは `<キー>`）。"""
-    words = [str(w) for w in value["argv"]]
+    """`next`・`routes` の値をそのまま打てる 1 行にする。引数はシェル向けに引用し、打つ側が埋めるキーは `<キー>` のまま出す。"""
+    words = shlex.join(str(w) for w in value["argv"])
     asked = [f"<{k}>" for k in value["ask"]] if "ask" in value else []
-    return " ".join(words + asked)
+    return " ".join([words, *asked])
 
 
 def _columns_of(rows: list[dict[str, Any]], given: Sequence[Column] | None) -> list[Column]:

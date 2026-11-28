@@ -148,3 +148,8 @@ def test_an_unknown_format_is_a_usage_error(pipe):
 def test_the_option_after_the_subcommand_is_left_to_it():
     fmt, rest, bad = cli._output_format(["relay", "claude", "--output-format", "json"])
     assert (fmt, rest, bad) == (None, ["relay", "claude", "--output-format", "json"], None)
+
+
+def test_command_line_quotes_arguments_for_the_shell_and_keeps_asked_keys():
+    value = {"argv": ["ndf", "plan", "queue", "--from", "a b=s"], "ask": ["answer"]}
+    assert text_view.command_line(value) == "ndf plan queue --from 'a b=s' <answer>"

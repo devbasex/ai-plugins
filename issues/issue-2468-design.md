@@ -111,7 +111,7 @@ flowchart TD
 | 同じ | `skipped_head` | 見送りを決めた修正担当が終わった時点の head |
 | 同じ | `skipped_base` | 見送りを決めた修正担当が終わった時点の比較基点 |
 | `queue.json` のプランの行 | `stop.step`・`stop.count` | 続けて止まっているステップと回数 |
-| 同じ | `stopped_run` | 停止の結果を受け取った回の id。`--resume` が子へ渡し、子はその回の保存した停止の結果を返さずに新しい回で流す。完了で消す |
+| 同じ | `last_stop.run`・`last_stop.step` | 最後に受け取った停止の回の id とステップ。同じ id の停止を受け取り直しても回数は増やさない。`--resume` での使い方は[詳細設計書](./issue-2468-design-detail.md)に書く。完了で消す |
 
 - 合計は持たず、ラウンドの記録から毎回足す。数える範囲は、最後の `converged` のラウンドより後である
 - プロジェクトの上限（`limits.rounds`・`seconds`・`usd`。省いた秒と費用の既定を含む）は、同じ PR のレビューが保存先を分けても 1 つの量として数える

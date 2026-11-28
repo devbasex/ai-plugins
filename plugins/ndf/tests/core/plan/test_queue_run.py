@@ -332,15 +332,44 @@ def test_run_with_resume_passes_the_stopped_run_until_a_result_is_recorded(tmp_p
     assert "--rerun-stopped" not in fake.args["a"]
     _write_rows(qdir, {"a": {**_queue_rows(qdir)["a"], "stop": {"step": "s", "count": 2}}})
     queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))  # 起動しない
-    assert _queue_rows(qdir)["a"]["stopped_run"] == "run-1"
+    assert _queue_rows(qdir)["a"]["last_stop"] == {"run": "run-1", "step": "s"}
     fake = children({"a": {"status": "gate", "summary": "待つ", "items": [], "routes": {"approve": None}}})
     queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True, retry=("a",)))
-    assert fake.args["a"][-2:] == ["--rerun-stopped", "run-1"]
+    # 開始点を省いた再開は、記録した停止のステップから流す
+    assert fake.args["a"][-4:] == ["--from", "s", "--rerun-stopped", "run-1"]
     assert "--fresh" not in fake.args["a"]
-    assert _queue_rows(qdir)["a"]["stopped_run"] == "run-1"
+    assert _queue_rows(qdir)["a"]["last_stop"] == {"run": "run-1", "step": "s"}
     children({"a": _ok()})
     queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
-    assert "stopped_run" not in _queue_rows(qdir)["a"]
+    assert "last_stop" not in _queue_rows(qdir)["a"]
+
+
+def test_run_does_not_count_a_stop_of_a_run_it_already_received(tmp_path, children):
+    """同じ回の停止の結果を受け取り直しても回数は増えず、`--resume` なしで消した後も数えない。次の回の停止は数える。"""
+    qdir = tmp_path / "q"
+    a = _entry(tmp_path, "a", touches=["a.py"])
+    children({"a": {**_stopped("check_failed"), "run_id": "run-1"}})
+    queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions())
+    queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    assert _queue_rows(qdir)["a"]["stop"] == {"step": "s", "count": 1}
+    queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions())
+    assert "stop" not in _queue_rows(qdir)["a"]
+    children({"a": {**_stopped("check_failed"), "run_id": "run-2"}})
+    queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    assert _queue_rows(qdir)["a"]["stop"] == {"step": "s", "count": 1}
+
+
+@pytest.mark.parametrize(("start", "fresh", "expected"), [("other", False, "other"), (None, True, None), (None, False, "s")])
+def test_resume_start_prefers_the_given_start_and_fresh(tmp_path, children, start, fresh, expected):
+    qdir = tmp_path / "q"
+    _write_rows(
+        qdir, {"a": {"status": "stopped", "kind": "check_failed", "prs": [], "release": False, "last_stop": {"run": "r", "step": "s"}}}
+    )
+    fake = children({"a": _ok()})
+    a = _entry(tmp_path, "a", start=start, touches=["a.py"])
+    queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True, fresh=fresh))
+    args = fake.args["a"]
+    assert (args[args.index("--from") + 1] if "--from" in args else None) == expected
 
 
 @pytest.mark.parametrize(

@@ -6,9 +6,9 @@
 - ステップは、前のステップがすべて完了したときに流す。承認ゲートで待つプランがあっても、ステップのプランがすべて承認ゲートを人へ届ける役
   （`accepts_gate`）なら流す（#2876）。`{queue_prs}` は前のステップで完了したプランの PR の番号で埋める
 - キューの記録 `queue.json` に、プランごとの結果を書く。`--resume` は完了したプランを流さずに続ける
-- 停止の結果を受け取った回の id を行の `stopped_run` に持ち、`--resume` は子へ `--rerun-stopped` で渡す。子はその回の保存した停止の
-  結果を返さずに新しい回で流し、停止の回数は実際に流して止まった回だけで増える。結果を書く前に中断した打ち直しでは、子は
-  始めてある次の回を続けるか、その結果を返す（#2468）
+- 最後に受け取った停止の回の id とステップを行の `last_stop` に持つ（#2468）。`--resume` は子へ id を `--rerun-stopped` で渡し、
+  開始点を渡されていなければステップを `--from` で渡す。子はその回の保存した停止の結果を返さずに新しい回で流す。同じ id の停止を
+  受け取り直しても、回数は増やさない。`queue.json` の読み書きは保存先のロックの中で行う
 - `--fresh` は子の `ndf plan next` へ渡し、各プランを前の回に戻らず先頭から流す（#1592）。打ち直し（next）には渡さない
 - `--max <n>` は同時に流すプランの本数の上限。触るファイルの重ならない組の中で、終わったプランの空いたスロットへ次のプランを
   起動し、`n` 本を保って流す（組を `n` 本ずつに区切って待たない）。打ち直しにも渡す
@@ -30,10 +30,12 @@ from ndf.adapters import run_log
 from ndf.cli import CHILD_ENCODING, ndf_command
 from ndf.contracts import limits, result
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
+from ndf.core import durable_locks
 from ndf.core.plan import files, model, queue_decide, runner, steps, wait_decide
 
 QUEUE_SUFFIX = ".queue"
 QUEUE_FILE = "queue.json"
+QUEUE_LOCK = "queue.lock"
 QUEUE_PRS = "queue_prs"
 SAME_STEP_STOPS = "plan.queue.same-step-stops"
 
@@ -68,28 +70,33 @@ def _recorded(qdir: Path) -> dict[str, dict[str, Any]]:
 
 
 def _record(qdir: Path, outcome: queue_decide.Outcome) -> None:
-    plans = _recorded(qdir)
-    row: dict[str, Any] = {"status": outcome.status, "kind": outcome.kind, "prs": list(outcome.prs), "release": outcome.release}
-    before = plans[outcome.name] if outcome.name in plans else {}
-    stop = queue_decide.next_stop(before.get("stop"), outcome.status, outcome.kind, outcome.step)
-    if stop is not None:
-        row["stop"] = stop
-    stopped_run = queue_decide.next_stopped_run(before.get("stopped_run"), outcome.status, outcome.run)
-    if stopped_run is not None:
-        row["stopped_run"] = stopped_run
-    plans[outcome.name] = row
-    files.write_json(qdir / QUEUE_FILE, {"plans": plans})
+    """プランの行を結果で書き換える。停止の回数の確認と更新は、キューのロックの中で行う（並行した再開が同じ回を重ねて数えない）。"""
+    with durable_locks.exclusive_lock(qdir / QUEUE_LOCK):
+        plans = _recorded(qdir)
+        row: dict[str, Any] = {"status": outcome.status, "kind": outcome.kind, "prs": list(outcome.prs), "release": outcome.release}
+        before = plans[outcome.name] if outcome.name in plans else {}
+        previous, seen = before.get("stop"), before.get("last_stop")
+        counted = queue_decide.received_stop(seen, outcome.status, outcome.run)
+        stop = previous if counted else queue_decide.next_stop(previous, outcome.status, outcome.kind, outcome.step)
+        if stop is not None:
+            row["stop"] = stop
+        last_stop = queue_decide.next_last_stop(seen, outcome.status, outcome.run, outcome.step)
+        if last_stop is not None:
+            row["last_stop"] = last_stop
+        plans[outcome.name] = row
+        files.write_json(qdir / QUEUE_FILE, {"plans": plans})
 
 
 def _clear_stops(qdir: Path, names: Collection[str]) -> None:
     """`queue.json` の指定したプランの停止の回数（`stop`）を消して保存する。"""
-    plans = _recorded(qdir)
-    hit = [n for n in names if n in plans and "stop" in plans[n]]
-    if not hit:
-        return
-    for name in hit:
-        del plans[name]["stop"]
-    files.write_json(qdir / QUEUE_FILE, {"plans": plans})
+    with durable_locks.exclusive_lock(qdir / QUEUE_LOCK):
+        plans = _recorded(qdir)
+        hit = [n for n in names if n in plans and "stop" in plans[n]]
+        if not hit:
+            return
+        for name in hit:
+            del plans[name]["stop"]
+        files.write_json(qdir / QUEUE_FILE, {"plans": plans})
 
 
 def _repeat_refusal(entry: Entry, row: Optional[dict[str, Any]], limit: int) -> Optional[queue_decide.Outcome]:
@@ -125,16 +132,22 @@ def _outcome(entry: Entry, out: dict[str, Any]) -> queue_decide.Outcome:
     )
 
 
-def _child_args(entry: Entry, sets: dict[str, str], fresh: bool = False, stopped_run: Optional[str] = None) -> list[str]:
+def _child_args(entry: Entry, sets: dict[str, str], fresh: bool = False, last_stop: Optional[dict[str, Any]] = None) -> list[str]:
+    """子の `ndf plan next` の引数。`last_stop`（`--resume` で読んだ行の値）があれば、その回の id を渡し、開始点を渡されていなければ
+    止まったステップから流す。`fresh` は先頭から流すので、止まったステップを使わない。今のプランに無いステップも使わない。
+    """
     args = ndf_command("plan", "next", str(entry.path))
-    if entry.start is not None:
-        args += ["--from", entry.start]
+    start = entry.start
+    if start is None and not fresh and last_stop is not None and last_stop["step"] in entry.plan.order:
+        start = last_stop["step"]
+    if start is not None:
+        args += ["--from", start]
     for name, value in sets.items():
         args += ["--set", f"{name}={value}"]
     if fresh:
         args.append("--fresh")
-    if stopped_run is not None:
-        args += ["--rerun-stopped", stopped_run]
+    if last_stop is not None:
+        args += ["--rerun-stopped", last_stop["run"]]
     return args
 
 
@@ -251,7 +264,7 @@ class _QueueExecution:
     def _start(self, entry: Entry, sets: dict[str, str]) -> subprocess.Popen:
         row = self.recorded[entry.plan.name] if entry.plan.name in self.recorded else {}
         return subprocess.Popen(
-            _child_args(entry, sets, self.options.fresh, row.get("stopped_run")),
+            _child_args(entry, sets, self.options.fresh, row.get("last_stop")),
             cwd=self.cwd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

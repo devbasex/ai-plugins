@@ -134,11 +134,23 @@ def next_stop(
     return {"step": step, "count": count}
 
 
-def next_stopped_run(previous: Optional[str], status: Optional[str], run: Optional[str]) -> Optional[str]:
-    """`queue.json` に持つ次の `stopped_run`（停止の結果を受け取った回の id）。完了なら消し、回の分からない結果は前のまま。"""
+def received_stop(last_stop: Optional[Mapping[str, Any]], status: Optional[str], run: Optional[str]) -> bool:
+    """前に受け取った回の停止の結果を、もう一度受け取ったか。真なら停止の回数を変えない（回数を消した後も数えない）。"""
+    return status == STOPPED and run is not None and bool(last_stop) and last_stop["run"] == run
+
+
+def next_last_stop(
+    previous: Optional[Mapping[str, Any]], status: Optional[str], run: Optional[str], step: Optional[str]
+) -> Optional[dict[str, Any]]:
+    """`queue.json` に持つ次の `last_stop`（最後に受け取った停止の回の id とステップ）。完了なら消し、回の分からない結果は前のまま。
+
+    ステップの分からない停止は、前のステップを残す。
+    """
     if status == OK:
         return None
-    return run if status == STOPPED and run is not None else previous
+    if status != STOPPED or run is None:
+        return dict(previous) if previous else None
+    return {"run": run, "step": step if step is not None or not previous else previous["step"]}
 
 
 def refused_repeat(row: Mapping[str, Any], limit: int) -> Optional[str]:
