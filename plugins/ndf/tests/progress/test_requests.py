@@ -223,6 +223,55 @@ def test_a_request_whose_created_record_failed_is_returned_and_withdrawn(repo, s
     assert not any(p.exists() for p in left)
 
 
+def _fail_created(monkeypatch) -> None:
+    """作成の記録（`created`）の追記だけを失敗させる。"""
+    real = release.requests.record_issued
+
+    def record(*args, **kwargs):
+        if kwargs.get("created"):
+            raise store.Conflict("ぶつかった")
+        real(*args, **kwargs)
+
+    monkeypatch.setattr(release.requests, "record_issued", record)
+
+
+def test_a_reissued_request_is_matched_with_the_body_kept_with_its_identity(repo, st, env, capsys, tmp_path, monkeypatch):
+    """回収の後に NDF の版が変わって再発行し、追記に失敗しても、開き直しで取り下げる。"""
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    organizer = _organizer(tmp_path)
+    path = Path(_send(st, tid, q, organizer)["path"])
+    path.unlink()
+    _fail_created(monkeypatch)
+    _send(st, tid, q, {**organizer, "NDF_VERSION": "11.0.1"})
+
+    out = _retry(capsys, tid)
+
+    assert out["status"] == "ok", out
+    assert not path.exists()
+
+
+def test_a_created_record_that_cannot_be_removed_only_warns(repo, st, env, capsys, tmp_path, monkeypatch):
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    _fail_created(monkeypatch)
+    path = Path(_send(st, tid, q, _organizer(tmp_path))["path"])
+    real = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self.name.endswith(requests.CREATED_SUFFIX):
+            raise PermissionError("消せない")
+        real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+    out = _retry(capsys, tid)
+
+    assert out["status"] == "ok", out
+    assert not path.exists()
+    assert _warned(out, "作成の記録のファイルを消せなかった", requests.CREATED_SUFFIX), out
+
+
 def test_a_request_file_that_cannot_be_removed_stops_the_reopen(repo, st, env, capsys, tmp_path, monkeypatch):
     tid = _new(capsys)
     q = _at_release(st, tid, repo, env)

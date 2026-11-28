@@ -115,13 +115,16 @@ def _created_path(work: Path, ident: str, path: Path) -> Path:
     return work / MATERIAL_DIR / f"{ident}-{hashlib.sha256(str(path).encode()).hexdigest()[:12]}{CREATED_SUFFIX}"
 
 
-def keep_created(work: Path, ident: str, path: Path, identity: Mapping[str, int]) -> None:
-    """DB へ追記できなかった作成の記録（発行時に取った `identity`）をファイルに残す。書けなければ `OSError`。
+def keep_created(work: Path, ident: str, path: Path, body: Mapping[str, Any], identity: Mapping[str, int]) -> None:
+    """DB へ追記できなかった作成の記録（発行した `body` と、そのとき取った `identity` の組）をファイルに残す。書けなければ `OSError`。
+
+    本文も残すのは、同じ ID を再発行すると DB の事象にある本文が前の発行のものになりうるためである。
 
     一時ファイルから差し替えるので、途中で止まっても書きかけは残らない。取り下げ（`withdraw_files`）が読んで消す。"""
     target = _created_path(work, ident, path)
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with private_temp(target.parent, json.dumps(dict(identity)) + "\n") as tmp:
+    kept = {"body": dict(body), "identity": dict(identity)}
+    with private_temp(target.parent, json.dumps(kept, ensure_ascii=False) + "\n") as tmp:
         os.replace(tmp, target)
 
 
@@ -131,10 +134,11 @@ def _with_kept(work: Path, r: Issued) -> list[Issued]:
         return [r]
     try:
         held = json.loads(_created_path(work, r.ident, r.path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        kept = replace(r, created=True, body=held["body"], identity=held["identity"])
+    except (OSError, ValueError, KeyError, TypeError):
         # 無いか読めない記録は、作ったと確かめられないものとして扱う
         return [r]
-    return [r, replace(r, created=True, identity=held)]
+    return [r, kept]
 
 
 def withdraw_files(records: Sequence[Issued], work: Path) -> list[str]:
@@ -144,7 +148,8 @@ def withdraw_files(records: Sequence[Issued], work: Path) -> list[str]:
 
     DB へ追記できなかった作成の記録は `work`（ステートマシンの作業の保存先）のファイルから足し、扱い終えた分のファイルを消す。
 
-    消すファイルを消せなければ `model.Refused`（呼び手は何も記録しない。打ち直すと残りを消す）。"""
+    リクエストのファイルを消せなければ `model.Refused`（呼び手は何も記録しない。打ち直すと残りを消す）。作成の記録の
+    ファイルを消せないだけなら、パスを警告にして続ける（リクエストは扱い終えている）。"""
     files: dict[Path, list[Issued]] = {}
     for r in records:
         if r.path is not None:
@@ -155,7 +160,11 @@ def withdraw_files(records: Sequence[Issued], work: Path) -> list[str]:
         if left is not None:
             warnings.append(left)
         for ident in {r.ident for r in held}:
-            _created_path(work, ident, path).unlink(missing_ok=True)
+            kept = _created_path(work, ident, path)
+            try:
+                kept.unlink(missing_ok=True)
+            except OSError as exc:
+                warnings.append(f"作成の記録のファイルを消せなかった（{type(exc).__name__}）: {kept}")
     return warnings
 
 
@@ -167,10 +176,12 @@ def _withdraw_path(path: Path, held: Sequence[Issued]) -> Optional[str]:
         return f"{what} のファイルが無い（取り下げ済みか、回収されたか、別の機械で出した）"
     if not made:
         return f"{what} は未取り下げ: NDF が作ったと確かめられないので消していない"
-    if not any(external.same_body(path, r.body) for r in made):
+    # 本文と見分ける値は、同じ発行の記録の組で照らす
+    same = [r for r in made if external.same_body(path, r.body)]
+    if not same:
         return f"{what} は未取り下げ: 中身が出したときと違うので消していない"
     now = external.file_identity(path)
-    if now is None or all(r.identity != now for r in made):
+    if now is None or all(r.identity != now for r in same):
         return f"{what} は未取り下げ: 出した後に置き直されたか変えられたので消していない"
     try:
         path.unlink(missing_ok=True)
