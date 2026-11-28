@@ -393,7 +393,7 @@ contracts/
 
 | テンプレート | 差し込み | ステップ |
 | --- | --- | --- |
-| `design-pr-review`（新設） | `repo`・`worktree`・`branch`・`remote`・`review`・`findings` | `review`（`{{review}} --follow-base {{findings}}`。`incomplete` は `push` へ）・`push` |
+| `design-pr-review`（新設） | `repo`・`worktree`・`branch`・`remote`・`design_pr`・`review`・`findings` | `review`（`{{review}} --follow-base {{findings}}`。`incomplete` は `push` へ）・`push` |
 | `docs-ci`（新設） | `repo`・`reviewed_repo`・`reviewed_pr`・`reviewed_head`・`required`・`tests`・`ci_budget` | `ci`（`ndf ci watch --repo {{reviewed_repo}} --pr {{reviewed_pr}} --head {{reviewed_head}} --required={{required}} --test={{tests}} --budget {{ci_budget}}`）。CI の失敗は直さずに工程を止める |
 | `design-merge-approved`（新設） | `repo`・`approved_repo`・`approved_pr`・`approved_head`・`approved_base`・`merge_method`・`production_gate` | `merge`（`ndf ci merge --repo --pr --approved-head --approved-base --method --production-gate --verify-merged`）。`probe` を置かない |
 | `impl`（変更） | 変えない | `done-check` の次に `guard`（`ndf progress units guard --issue {{issue}} {{acceptance}} --base {{base}} --branch {{branch}} --unit-file={{unit_file}}`）を足す。`done-check` を先にするのは、マージ済みのプランの打ち直しを、終わったスプリントを探さない `guard` で止めないためである。この順では、`guard` が止めるプランでも先に GitHub を 1 回照会する。`guard` を先にする案は採らない。止める起動の照会は省けるが、マージ済みかを調べずに止めるので、打ち直しが失敗になる。この照会は `guard` を足す前の `done-check` と同じもので、通るプランの照会の回数はどちらの順でも変わらない |
@@ -402,17 +402,23 @@ contracts/
   - 工程から組むプランでは、`--findings {state_dir}/findings.json` が入る。`{state_dir}` は差し込みではなく、プランの実行器が保存先に置き換える
   - 単発のプランでは、`findings` を省略した場合は指摘ファイルを渡さない。指定した場合は、その引数をレビューの起動に追加する
 - 既定のレビューの起動は、`core/route.review_command` で `design-pr-review` も `--purpose design` にする（設計書のセクションごとの詳細レビューを当てる）
-- `design-pr-review` の既定のレビューの起動は、ブランチの PR の URL を `gh pr view` で 1 回読む。URL が示すリポジトリと番号を、cross-review の `--repo` と `--pr` に渡す
-  - PR を作るステップ（`gh pr create`）は `--repo` を渡さないので、PR のリポジトリは `gh` が決める。検索も同じ決め方にして、作った PR を読む。番号だけを渡すと、cross-review は設定のリモートのリポジトリで同じ番号の PR を読むことがある
+- `design-pr-review` の既定のレビューの起動は、PR の作成か既存の PR の確認で決まった番号の PR をレビューする。何度打ち直しても、対象は同じ PR である
+  - 番号は差し込み `design_pr` で受け取る。工程から組むプランでは、工程の入力 `design_pr`（PR を作るステップが結果に返した番号）が入る。単発のプランでは `--set design_pr=<番号>` で渡す。番号が無ければ、プランを組まずに止まる。設定で差し替えた起動は `design_pr` を読まないので、番号が無くても組める
+  - ブランチ名では PR を探さない。同じブランチから別のマージ先にも PR を出すと、打ち直しで別の PR が選ばれることがある
+  - 起動の中で、その番号の PR の URL を `gh pr view` で 1 回読み、URL が示すリポジトリと番号を cross-review の `--repo` と `--pr` に渡す。PR を作るステップ（`gh pr create`）は `--repo` を渡さないので、PR のリポジトリは `gh` が決める。検索も同じ決め方にする
+  - URL が github.com の PR でなければ `precondition` で止まる。cross-review は github.com だけを読むので、GitHub Enterprise Server の PR を渡すと、github.com の同じ名前のリポジトリにある同じ番号の PR を読むためである
   - プランを組むときの git の起動と、`gh` の起動の回数は増えない。`--repo` を渡すので、cross-review の中で手元の `git remote get-url` が 1 回増える（下の `--follow-base` の取得元の確かめ）
   - `gh` が決めたリポジトリと設定のリモートの取得元が違う場合は、`--follow-base` の取得元の確かめが `precondition` で止める。別の PR はレビューしない
   - 次の案は採らなかった
 
 | 案 | 採らなかった理由 |
 | --- | --- |
-| プランを組むときに設定のリモートからリポジトリを決め、そのリポジトリで PR を探す | `gh` の既定のリポジトリが設定のリモートと違うと、作った PR が見つからないか、同じ名前のブランチの別の PR をレビューする。プランを組むたびに git の起動も 1 回増える |
+| ブランチ名で PR を探す | 同じブランチから別のマージ先へ出した PR があると、打ち直しで対象が変わる |
+| ブランチ名とマージ先で PR を探す | レビューの前に PR のマージ先を変えると見つからない。`--follow-base` は、変えた後のマージ先との差分を読むための指定である |
+| プランを組むときに設定のリモートからリポジトリを決める | `gh` の既定のリポジトリが設定のリモートと違うと、同じ番号の別の PR をレビューする。プランを組むたびに git の起動も 1 回増える |
 | `--repo` を渡さず、番号だけを渡す | cross-review の中の `git remote get-url` は増えないが、`gh` が読んだ PR と違うリポジトリの同じ番号の PR をレビューすることがある |
 | PR を作るステップが `--repo` で設定のリモートを指定する | このステップはほかのテンプレートも使う。後に続く確かめや CI の待ちも `gh` の決めたリポジトリを読むので、すべて変えることになり、この単位の範囲を越える |
+
 - `reviewed_repo`・`reviewed_pr`・`reviewed_head` は、`invoke.template_values` が入力の `reviewed` の `repo`・`pr`・`head` から入れる。作業場所の既定のリモートがレビューしたリポジトリと違っても、同じ PR の CI を待つためである。文脈の `design_pr` は使わない
 - 設定で差し替えたレビューの起動（`workflow.launch.review`）も、同じステップで打つ。後ろに `--follow-base` と、差し込み `findings` の引数を足す。`findings` が空なら、指摘を渡す引数は足さない
   - 差し替えた起動の契約は「結果の `outputs.reviewed` を返す」である。返さない起動は、`design-pr-review` のステップが止まる

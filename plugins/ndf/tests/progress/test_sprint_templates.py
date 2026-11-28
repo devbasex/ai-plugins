@@ -375,10 +375,11 @@ def test_design_pr_review_plan_follows_the_base_and_hands_the_change_request(pla
 
 def test_design_pr_review_launches_the_default_review_with_the_design_purpose(planned, tmp_path):
     strategy_fixture.write(planned, "web-develop", PROJECT_WITHOUT_REVIEW)
-    review = _rendered(_review_run(planned, "design-pr-review", "design-pr-review"), planned, tmp_path)["review"]["run"]
+    run_ = _review_run(planned, "design-pr-review", "design-pr-review", inputs={"design_pr": 12})
+    review = _rendered(run_, planned, tmp_path)["review"]["run"]
     assert review[review.index("--purpose") + 1] == "design"
-    # 作った PR の URL から、リポジトリと番号を組で cross-review に渡す
-    assert review[2:4] == [route.REVIEW_WITH_PR_URL, BRANCH]
+    # ブランチ名でなく、決まった番号の PR を読む
+    assert review[2:4] == [route.REVIEW_WITH_PR_URL, "12"]
     assert review[-3:] == ["--follow-base", "--findings", "{state_dir}/findings.json"]
 
 
