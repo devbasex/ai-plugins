@@ -160,10 +160,7 @@ STREAM_CALL_ARGS = ("file_path", "path", "offset", "limit")
 
 def _stream_row(line: str) -> dict[str, Any]:
     """出力の 1 行の JSON の辞書。途中で切れた行と、JSON の辞書でない行は空。"""
-    try:
-        found = json.loads(line)
-    except ValueError:  # 途中で切れた行と、JSON でない行
-        return {}
+    found = json_line(line)
     return found if isinstance(found, dict) else {}
 
 
