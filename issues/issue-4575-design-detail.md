@@ -167,7 +167,7 @@ domains/loop/     cli.py  control_decide.py
 
 | 関数 | 種類 | 責務 |
 | --- | --- | --- |
-| `with_recovery` | 新設 | `with_recovery(snap, works, answered) -> dict`。スナップショットに `works` を載せ、`answered` の子の ID の回答の項目を差し替える（None なら除く）。ほかの項目は変えない |
+| `with_recovery` | 新設 | `with_recovery(snap, rec: Recovered) -> dict`。スナップショットに `rec.works` を載せる。`rec.ended` の子の ID の項目を `answered`・`relaunch`・`running` から除く。`answered` は `rec.answered` の子の ID の項目を差し替え（None なら除き）、まだ無い項目は足す。差し替えた後の `answered` は、`rec.lanes` のレーンの順に並べ直す。今の `_launches` は、各並びを計画のレーンの順のまま候補にするので、末尾に足すと回答の後の起動の順が変わるためである。1 レーンが持つ実行中の作業は 1 つなので、レーンの順で並びが決まる。ほかの項目は変えない |
 | `_settle` | 新設 | 読み直しの直後に呼ぶ。`kind` が `done` の指示を `handled` に足す。`lost` で `forgotten` に無い指示は、下の記録を忘れて `forgotten` に足す |
 | `_candidates` | 変更 | 指示があって済んでいない作業は、今ある 3 つの起動の候補（回答の後・目標の再設定・中止）を除く。`lost` の作業には、起動し直しの候補を 1 つ足す。キーが `unseated` にある候補は、`Launch.unseated` を真にする |
 | `_after_launch` | 変更 | `recovery` の起動が成功したら、その指示を `handled` に足す。結果が `no_seat` と `waiting` の両方を持てば、キーと待ちの理由を `unseated` に置く（`waiting` で戻る今の早い return より前）。ほかの結果では、そのキーを `unseated` から外す |
@@ -197,7 +197,7 @@ domains/loop/     cli.py  control_decide.py
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `with_recovery` | `works` が載り、回答の項目が差し替わる | None の子の ID の項目は除かれ、対象でない子の ID の項目は残る | 空の `Recovered` ではスナップショットが変わらない |
+| `with_recovery` | `works` が載り、回答の項目が差し替わる | 3 レーンで、先頭のレーンの回答の差し替えと、中のレーンに新しく載った回答の挿入の後も、`answered` がレーンの順に並ぶ。None の子の ID の項目は除かれ、対象でない子の ID の項目は残る。`ended` の作業は `answered`・`relaunch`・`running` のどれにも残らず、回答待ちでない作業が判定の間に終わっても、目標の再設定と中止の起動の候補が出ない | 空の `Recovered` ではスナップショットが変わらない |
 | `_settle`・`_candidates` | 3 種類の起動し直し。消えた作業の前の記録を 1 回だけ忘れる | 同じ指示の 2 回目の「消えた」では忘れない。最初が持ち越しで後から消えた指示は、消えた読み直しで忘れる。持ち越しの間は候補が無い。1 作業の候補は 1 つ。中止した計画の `done` は、中止させる起動の回数を増やさない | `works` が空なら状態も候補も変わらない |
 | `_after_launch` | 成功で指示が済み、再び消えても同じ指示では起動しない | 起動の待ちと失敗は指示を残す。失敗の回数が尽きた後、「起動に失敗した」のリクエストを閉じれば打ち直す。`no_seat` の上限待ちの次の候補は `unseated` が真で、成功か失敗の後は偽に戻る | — |
 | `_notice_stalls`・`_stall_report`・`_reportable` | 起動し直す予定のレーンは知らせない | 尽きたレーンは知らせる。席が無く上限を待つレーンは理由を載せて知らせる。区切り停止でも指示を受けた作業の `launch_failed` を返し、指示の無い作業の分は今と同じに返さない | — |
@@ -214,7 +214,7 @@ domains/loop/     cli.py  control_decide.py
 | `_observed_state` | 新設 | `_observed_state(out: Mapping[str, Any] \| None) -> str \| None` | 生死の判定が受けた `ndf progress wait` の結果から、`liveness.working_result` が真なら `working`、成功か承認ゲートの回答待ちなら `idle` を返す。ほかは None。`liveness.sprint_wait` はほかの停止も `idle` にするので、そのままは使わない |
 | `_sprint_state` | 新設 | `_sprint_state(spec, sid: str) -> str` | `_observed_state` で分からない作業だけに呼ぶ。保存先を開き、`ndf.progress.run.read` でスプリントの記録を読み、`is_live` で工程の処理を確かめる。開けないか読めなければ `unknown`、動いていれば `working`、ほかは `idle`。`ndf progress wait` を打たず、回答の取り込みも GitHub の読み取りもしない |
 | `_targets` | 新設 | `_targets(view, rows, settled: Sequence[str]) -> tuple[str, ...]` | 判定の前の読みから、指示があり、その指示（`<ID>:<番号>`）が `settled` に無い実行中の作業の子の ID を返す。`observe` が接続を閉じる前に呼ぶ |
-| `_recovering` | 新設 | `_recovering(spec, found, settled, targets: Sequence[str], observed: Mapping[str, Mapping[str, Any] \| None]) -> Recovered` | 生死の判定（`_judge`）の後に、`lane.read_view` を 1 つのトランザクションで 1 回呼び、計画（リクエストを含む）とレーンの順番表を読み直す。判定の前の `view`・`rows` は受け取らず、判定の前の対象は `targets` で受け取る。この読みで指示があり `settled` に無い実行中の作業ごとに材料を組み、`classify` の結果を `Recovered.works` にする。`Recovered.answered` は、`targets` とこの読みの対象の和の子の ID ごとに、この読みの回答の項目（レーン・作業のキー・子の ID・回答の番号）を持つ。この読みで実行中でないか、回答の後の続きを待たない作業は None にする。`observed` は、同じ読み直しの生死の判定が受けた結果（子の ID → 結果）である。中止した計画でも行う |
+| `_recovering` | 新設 | `_recovering(spec, found, settled, targets: Sequence[str], observed: Mapping[str, Mapping[str, Any] \| None]) -> Recovered` | 生死の判定（`_judge`）の後に、`lane.read_view` を 1 つのトランザクションで 1 回呼び、計画（リクエストを含む）とレーンの順番表を読み直す。判定の前の `view`・`rows` は受け取らず、判定の前の対象は `targets` で受け取る。この読みで指示があり `settled` に無い実行中の作業ごとに材料を組み、`classify` の結果を `Recovered.works` にする。`Recovered.answered` は、`targets` とこの読みの対象の和の子の ID ごとに、この読みの回答の項目（レーン・作業のキー・子の ID・回答の番号）を持つ。この読みで実行中でないか、回答の後の続きを待たない作業は None にする。`targets` のうちこの読みで実行中でない作業は `Recovered.ended` にも入れ、この読みの計画のレーンの順を `Recovered.lanes` にする。`observed` は、同じ読み直しの生死の判定が受けた結果（子の ID → 結果）である。中止した計画でも行う |
 | `snapshot_of`・`observe` | 変更 | `observe(spec, spent=(), settled=())`、`snapshot_of(view, rows, found=None, moved=None, spent=(), record: Optional[dict] = None)` | `observe` は、判定の前の読みで `_targets` を呼んでから接続を閉じる。`snapshot_of` は、`record` が渡されれば、生死の判定へ渡す `Probes.sprint` を、受けた結果を `record` に残す形で包む。`observe` は、`targets` が空でなければ、`snapshot_of` の後に `_recovering` を呼び（`record` を引数 `observed` に渡す）、`run_decide.with_recovery` で結果をスナップショットに載せる。`targets` が空なら `_recovering` を呼ばず、スナップショットは今と同じになる。`record` は 1 回の読み直しの中だけで使う |
 | `first_input` | 変更 | 同じ | 開発ループで、`act.recovery` か、`act.resume` かつ `row.recovery_seq` が 0 より大きいときに `takeover` を渡す。中止の並びは変えない |
 | `launch_lane` | 変更 | 同じ | 下の手順 |
@@ -222,7 +222,14 @@ domains/loop/     cli.py  control_decide.py
 | `advance` | 変更 | `advance(where, plan, pol, before=None) -> dict` | `before` を `durable.session` へ渡す |
 | `detach` | 変更 | `detach(plan, cwd, extra: Sequence[str] = ()) -> int` | 引数を足して切り離す |
 
-`Recovered` は `NamedTuple` で、項目は `works: list[dict]`（`Snapshot.works` の並び）と `answered: dict[str, Optional[tuple]]`（子の ID → 回答の項目か None）である。
+`Recovered` は `NamedTuple` で、項目は次の 4 つである。
+
+| 項目 | 中身 |
+| --- | --- |
+| `works: list[dict]` | `Snapshot.works` の並び |
+| `answered: dict[str, Optional[tuple]]` | 子の ID → 判定の後の読みの回答の項目。回答の後の続きを待たない作業は None |
+| `ended: tuple[str, ...]` | `targets` のうち、判定の後の読みで実行中でなくなった作業の子の ID |
+| `lanes: tuple[str, ...]` | 判定の後の読みの、計画のレーンの順 |
 
 ### 判定の前と後の読みの照合
 
@@ -233,7 +240,7 @@ domains/loop/     cli.py  control_decide.py
 | 1 | `observe` | 計画とレーンの順番表を読み（判定の前の読み）、`_targets` で対象の子の ID を取り、接続を閉じる |
 | 2 | `snapshot_of` | 今と同じにスナップショットを作る。`answered` は判定の前の読みから作る。生死の判定が受けた `ndf progress wait` の結果を `record` に残す |
 | 3 | `_recovering` | 順 1 の対象が空でなければ呼ぶ。判定の後の読みで分類し、`Recovered` を返す |
-| 4 | `run_decide.with_recovery` | スナップショットに `works` を載せる。`answered` から `Recovered.answered` の子の ID の項目を除き、None でない項目を足す |
+| 4 | `run_decide.with_recovery` | スナップショットに `works` を載せる。判定の間に終わった作業（`Recovered.ended`）を、回答の後・目標の再設定・中止の起動の元になる 3 つの並び（`answered`・`relaunch`・`running`）から除く。`answered` の項目を差し替え、計画のレーンの順に並べ直す |
 
 判定の前の読みに対象が無ければ、順 3・4 を行わない。このとき、判定の間に `start` が初めての指示を書いても、その指示は次の読み直しで扱う。この読み直しの起動の候補は、今と同じに判定の前の読みから作る。指示の無い作業が判定の間に終わり、判定の前の読みの回答が残るのは今のバージョンと同じ振る舞いで、この設計は変えない。読み直しのたびに判定の後の読みを足さないのは、指示の無い計画で、DB の読み取りを毎回 1 回増やさないためである。
 
