@@ -187,6 +187,21 @@ def fixer_sessions_of(raw: Mapping[str, Any], where: str) -> bool:
     return value
 
 
+def _positive_finite(got: object) -> bool:
+    """`seconds`・`usd` の範囲。スキーマの exclusiveMinimum 0 と maximum（倍精度の最大値）と同じ。"""
+    return isinstance(got, (int, float)) and not isinstance(got, bool) and 0 < got <= sys.float_info.max
+
+
+def _rounds_ok(got: object) -> bool:
+    """`rounds` の範囲。スキーマの integer・minimum 1 と同じく、整数は大きさを問わず受け、`4.0` のような小数表記は
+    有限の整数値だけを受ける（倍精度の上限は秒と費用だけに当てる）。"""
+    if isinstance(got, bool):
+        return False
+    if isinstance(got, float):
+        return got.is_integer() and got >= 1
+    return isinstance(got, int) and got >= 1
+
+
 def project_limits_of(raw: Mapping[str, Any], where: str) -> ProjectLimits:
     """`.ndf/review.json` の中身（`focus_of` が version を確かめた後）から、書かれた上限（#2468）。`limits` と各キーは省ける。
     `rounds` は 1 以上の整数値（JSON Schema の integer と同じく `4.0` も受け、`int` にして返す）、`seconds`・`usd` は正の
@@ -199,8 +214,7 @@ def project_limits_of(raw: Mapping[str, Any], where: str) -> ProjectLimits:
         keys = "・".join(ProjectLimits._fields)
         raise ReviewDeclInvalid(f"{where} の limits の形が違う。{keys} だけを持つオブジェクトを書く")
     for key, got in value.items():
-        number = isinstance(got, (int, float)) and not isinstance(got, bool)
-        if not number or not 0 < got <= sys.float_info.max or (key == "rounds" and got % 1):
+        if not (_rounds_ok(got) if key == "rounds" else _positive_finite(got)):
             wanted = "1 以上の整数" if key == "rounds" else "正の数"
             raise ReviewDeclInvalid(f"{where} の limits.{key} の形か範囲が違う。{wanted}を書く")
     declared = ProjectLimits(**value)

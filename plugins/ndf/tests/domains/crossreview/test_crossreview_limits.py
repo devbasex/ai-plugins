@@ -75,6 +75,7 @@ def test_issue_2468_project_limits_of_reads_the_declared_keys_and_leaves_the_res
     assert _limits({"rounds": 4, "seconds": 1800.5, "usd": 5}) == criteria_decide.ProjectLimits(4, 1800.5, 5.0)
     rounds = _limits({"rounds": 4.0}).rounds
     assert (rounds, type(rounds)) == (4, int)
+    assert _limits({"rounds": 10**400}).rounds == 10**400  # スキーマの integer と同じく、整数は倍精度の上限で拒まない
     assert _limits({"usd": 0.5}) == criteria_decide.ProjectLimits(usd=0.5)
     assert _limits({}) == criteria_decide.ProjectLimits()
     assert criteria_decide.project_limits_of({"version": 1, "focus": []}, "r") == criteria_decide.ProjectLimits()
@@ -91,6 +92,8 @@ def test_issue_2468_project_limits_of_reads_the_declared_keys_and_leaves_the_res
         {"rounds": True},
         {"rounds": "3"},
         {"rounds": None},
+        {"rounds": float("inf")},
+        {"rounds": float("nan")},
         {"seconds": 0},
         {"seconds": -1},
         {"seconds": False},
