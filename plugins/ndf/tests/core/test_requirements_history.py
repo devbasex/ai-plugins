@@ -237,7 +237,7 @@ def test_final_version_takes_a_file_added_by_an_octopus_merge_as_the_replacement
 
 
 def test_final_version_ignores_a_replacement_added_outside_the_history_of_the_deletion() -> None:
-    # head で消した後、配布の側だけのマージが別の要求仕様書を足した。引き継ぎとは数えない
+    # head で消した後、fallback の側だけのマージが別の要求仕様書を足した。引き継ぎとは数えない
     parents = {"h": ("p",), "m": ("h", "b", "c")}
     read = _Objects({"one": b"1", f"p:{SINGLE}": b"1", f"m:{PAIR}": b"2"})
     got = _pick([history.Touch("h", SINGLE, "D", "one")], parents, read, fallback=("m",))

@@ -194,9 +194,9 @@ class _History:
         """
 
         def below(commit: str) -> list[str]:
-            return [child for child in self.children.get(commit, ()) if child in scope]
+            return [child for child in (self.children[commit] if commit in self.children else ()) if child in scope]
 
-        touched = [t for t in self.by_path.get(path, ()) if t.commit in scope]
+        touched = [t for t in (self.by_path[path] if path in self.by_path else ()) if t.commit in scope]
         later = _walk([child for t in touched for child in below(t.commit)], below)
         return [t for t in touched if t.commit not in later]
 
