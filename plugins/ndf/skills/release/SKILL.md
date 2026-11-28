@@ -331,10 +331,20 @@ plugin の README はデプロイで変えない。質は実装の PR の本文�
 
 | 設定 | 確かめるもの |
 | --- | --- |
-| どの設定でも | 対象 PR の変更が本番ブランチに入ったこと。`merge.method: strict` で `merge.commit: squash` のときは、workflow が PR をマージ済みにせず閉じるため、PR の状態では確かめられない。`merge` が返した `outputs.production_sha` と、対象 PR の取り込み記録を照合する。取り込み記録は、そのコミットのメッセージの trailer が指す PR 番号と承認済みの head である |
+| どの設定でも | 対象 PR の変更が本番ブランチに入ったこと。確かめ方はマージの経路で決まる（次の 2 行） |
+| GitHub がマージした（次の行の早送り以外のすべて。ruleset のある本番ブランチでの `strict` の squash も含む） | 対象 PR がマージ済みであることと、そのマージコミットが本番ブランチにあること |
+| workflow が squash で本番ブランチを早送りした（ruleset の無い本番ブランチで `merge.method: strict`・`merge.commit: squash`） | workflow は PR をマージ済みにせず閉じるので、PR の状態では確かめられない。`merge` が返した `outputs.production_sha` のコミットのメッセージにある `NDF-Landed-PR` が対象 PR の番号と、`NDF-Approved-Head` が承認済みのコミット SHA と一致すること |
 | `release.tag` が `null` でない | 書式から決まるタグが本番ブランチのコミットにあること |
 | `release.tag` が `null` でなく、かつ `release.github_release` が `true` | そのタグの GitHub Release があること（`gh release view <タグ>`）。`release.tag` が `null` なら、`publish` はタグも GitHub Release も作らないので待たない |
-| CD の照会が要る（要るかどうかと照会する workflow は、[references/release-steps.md](references/release-steps.md) の「[手で終えるデプロイの工程](references/release-steps.md#手で終えるデプロイの工程)」の規則で決める） | CD の workflow の実行の結果（上の「CD の結果を確かめる」） |
+| 本番の届け先に CD の workflow がある（下の箇条書き） | CD の workflow の実行の結果（上の「CD の結果を確かめる」） |
+
+**CD を照会するかどうかと、どの実行を読むかは、`ndf progress finish` が使う規則と同じにする。** 規則の正本は
+[references/release-steps.md](references/release-steps.md) の「[手で終えるデプロイの工程](references/release-steps.md#手で終えるデプロイの工程)」で、
+リリースの工程では次の値を入力にする。
+
+- 届け先: 承認と一緒に記録した本番の届け先。届け先が複数あれば、届け先ごとに照会し、どれか 1 つでも失敗なら失敗として報告する
+- workflow: 設定の `release.deliveries` のうち、その届け先と同じ `target` の行の `result.workflow`。同じ `target` の行が無ければ設定の誤りとして止まる。行に `result.workflow` が無ければ、その届け先の CD は照会しない。`deliveries` が無い場合は `release.cd.workflow` を読む
+- 実行: 本番ブランチに入ったコミット（`merge` の `outputs.production_sha`）に対する、本番ブランチの `push` の最新の実行。`push` の実行が無い場合だけ、`workflow_dispatch` の最新の実行を読む。別のイベントの実行が成功していても、`push` の実行の結果を優先する
 
 **操作がその場で終わらないときは、待ち方の決まりを
 [references/completion-check.md](references/completion-check.md) から読む。** 上限を決めずに
