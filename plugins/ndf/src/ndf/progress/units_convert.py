@@ -331,12 +331,15 @@ def checked_url(job: Job, git: Git) -> str:
     return url
 
 
-def destination(job: Job, git: Git, branch: str) -> tuple[str, Optional[str]]:
+def destination(job: Job, git: Git, branch: str, by_name: Optional[str] = None) -> tuple[str, Optional[str]]:
     """確かめた送り先の URL と、そこから読んだスプリントブランチの HEAD（送り先にブランチが無ければ None）。
 
-    取得は 1 回で、読むための一時の ref と、リモート追跡の ref の両方を更新する。
+    `by_name` は、この実行がリモート名で取得した HEAD。取得の URL が確かめた送り先の URL と同じ文字列なら、同じ接続先から
+    読んだ値なので、取得し直さずに返す。ほかは 1 回取得し、読むための一時の ref と、リモート追跡の ref の両方を更新する。
     """
     url = checked_url(job, git)
+    if by_name is not None and git.remote_url() == url:
+        return url, by_name
     ref = TIP_PREFIX + _ref_name(job)
     source = f"{HEADS}{branch}"
     tracking = f"refs/remotes/{git.remote()}/{branch}"

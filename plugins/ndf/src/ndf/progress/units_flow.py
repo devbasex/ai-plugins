@@ -800,7 +800,8 @@ def read_start(
 
     取得はリモート名で行う。経路の判定が取得していれば（`peeked`）取得し直さない（判定の失敗は `units_invoke.prepare` が先に上げる）。変換しうるスプリント（`sprint.destination`
     がある）は、取得の前に取得の URL を確かめ、単位の欄か単位のファイルが見つかったときだけ、確かめた送り先の URL から
-    HEAD を読む。手元にあればリモート名では取得せず、取得先にだけあれば送り先の HEAD で読み直す。送り先でどちらも
+    HEAD を読む。手元にあればリモート名では取得せず、取得先にだけあれば送り先の HEAD を使う（取得と push の URL が同じなら
+    取得した値のまま、違えば送り先から読み直す）。送り先でどちらも
     確かめられなければ止める。変換しないスプリントは送り先を使わないので、取得と push で認証の経路が違っても止まらない。
     `confirm` が偽（起動の前の確かめ）なら送り先を読まない。送り先との照合は、実行の時に 1 回だけ行う。
     """
@@ -818,7 +819,7 @@ def read_start(
     head, tip, at_head, at_tip = peeked
     checked_to = None
     if confirm and destination is not None and branch is not None and (local_units or at_tip.has_units()):
-        url, found = destination(g, branch)
+        url, found = destination(g, branch, tip)
         checked_to = (url, found)
         if found != tip:
             head, tip = (g.rev_parse("HEAD"), found) if found is not None else ("HEAD", None)

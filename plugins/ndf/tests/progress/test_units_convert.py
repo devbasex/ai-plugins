@@ -753,7 +753,7 @@ def test_a_behind_branch_moves_only_when_no_reapproval_is_asked(tmp_path, monkey
 def test_the_start_of_a_sprint_without_unit_headings(outcome, by_name, checked_to):
     fetched: list[str] = []
 
-    def destination(g, branch):
+    def destination(g, branch, by_name):
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
@@ -767,6 +767,30 @@ def test_the_start_of_a_sprint_without_unit_headings(outcome, by_name, checked_t
     start = units_flow.read_start(git, "origin", SPRINT, [3], plan_runs.SprintPlan(destination=destination))
 
     assert (fetched, start.checked_to) == (by_name, checked_to)
+
+
+@pytest.mark.parametrize(("fetch_url", "reads"), [(URL, 0), ("https://github.com/o/r.git", 1)])
+def test_the_destination_reuses_the_fetch_by_name_only_for_the_same_url(monkeypatch, fetch_url, reads):
+    fetched: list[str] = []
+
+    def fetch(url, *refspecs):
+        fetched.append(url)
+        return SimpleNamespace(returncode=0, stderr="")
+
+    git = SimpleNamespace(
+        remote=lambda: "origin",
+        remote_url=lambda remote=None: fetch_url,
+        fetch=fetch,
+        rev_parse=lambda ref: "read",
+        run=lambda *args: "",
+    )
+    monkeypatch.setattr(units_convert, "checked_url", lambda job, g: URL)
+    job = SimpleNamespace(machine_id="m")
+    monkeypatch.setattr(units_convert, "_ref_name", lambda job: job.machine_id)
+
+    got = units_convert.destination(job, git, SPRINT, "by-name")
+
+    assert (got, fetched) == ((URL, "read" if reads else "by-name"), [URL] * reads)
 
 
 def test_a_refused_fetch_url_stops_before_any_fetch():
@@ -836,7 +860,7 @@ def test_units_seen_at_the_fetch_url_but_not_at_the_destination_stop():
     headed = units_flow.Seen([PlanDoc(PLAN, frozenset({3}), OLD_PLAN)], False)
     peeked = units_flow.Peeked("local", "tip", empty, headed)
     git = SimpleNamespace(rev_parse=lambda ref: "local")
-    sprint = plan_runs.SprintPlan(destination=lambda g, branch: (URL, None))
+    sprint = plan_runs.SprintPlan(destination=lambda g, branch, by_name: (URL, None))
 
     with pytest.raises(UnitsStopped, match="送り先"):
         units_flow.read_start(git, "origin", SPRINT, [3], sprint, peeked)
@@ -847,7 +871,7 @@ def test_units_seen_locally_but_gone_at_the_destination_stop_before_moving(monke
     empty = units_flow.Seen([], False)
     monkeypatch.setattr(units_flow, "seen_at", lambda g, commit, issues: headed if commit == "HEAD" else empty)
     git = SimpleNamespace(rev_parse=lambda ref: "local", merge_ff=lambda commit: pytest.fail("進めない"))
-    sprint = plan_runs.SprintPlan(destination=lambda g, branch: (URL, "tip"))
+    sprint = plan_runs.SprintPlan(destination=lambda g, branch, by_name: (URL, "tip"))
 
     with pytest.raises(UnitsStopped, match="送り先"):
         units_flow.read_start(git, "origin", SPRINT, [3], sprint)
@@ -866,7 +890,7 @@ def test_a_destination_keeping_only_unit_files_is_not_stopped(monkeypatch, seen_
     peeked = None if by_name is None else units_flow.Peeked("local", "tip", local, by_name)
     monkeypatch.setattr(units_flow, "seen_at", lambda g, commit, issues: local if commit == "HEAD" else only_files)
     git = SimpleNamespace(rev_parse=lambda ref: "local")
-    sprint = plan_runs.SprintPlan(destination=lambda g, branch: (URL, "moved"))
+    sprint = plan_runs.SprintPlan(destination=lambda g, branch, by_name: (URL, "moved"))
 
     start = units_flow.read_start(git, "origin", SPRINT, [3], sprint, peeked)
 
