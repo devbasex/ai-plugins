@@ -65,7 +65,7 @@
   - `contracts/schemas/io/loop.args.schema.json`（生成）
   - `tests/progress/test_plan_run.py`・`test_lane_launch.py`
   - `tests/domains/loop/`
-- **変更内容:** `_recovering`・`_sprint_state`・`first_input`・起動の直前の確かめ・`_log_recovery`、`takeover_command`、`loop start --takeover`。順番表へ指示を直に書いたテストで、起動し直しを端から端まで確かめる
+- **変更内容:** `_recovering`・`_observed_state`・`_sprint_state`・`first_input`・起動の直前の確かめ・`_log_recovery`、`takeover_command`、`loop start --takeover`。順番表へ指示を直に書いたテストで、起動し直しを端から端まで確かめる
 - **満たす受け入れ条件:** 2・3・7・8・9・11、非機能の運用・保守性
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
