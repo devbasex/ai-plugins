@@ -151,7 +151,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `limits_of` | 3 キーを読む | `limits` の無い `version: 1` が読める（受け入れ条件 6）。1 つだけ | `rounds` が 0・小数・真偽値、`seconds` が 0・負、知らないキー |
-| `read_settings` | 通常のファイルの `limits` を読む | リンクを通る設定でも `focus` を読む | `.ndf` か `review.json` がリンクなら、`limits` の値が形の違うものでも、リンク先が worktree の中でも外でも、既定の上限になり `invalid` にならず、`limits_ignored` が真になる。通常のファイルなら `limits_ignored` は偽 |
+| `read_settings` | 通常のファイルの `limits` を読む | リンクを通る設定でも `focus` を読む | `.ndf` か `review.json` がリンクなら、リンク先が worktree の中でも外でも、`limits` は既定の上限になり、`limits_ignored` が真になる。`limits` の値の形が違うことだけを理由に `invalid` にはしない。通常のファイルなら `limits_ignored` は偽。リンク先がレビューする worktree の中にあり `fixer_sessions` が真なら、これまでどおり `invalid` で止まる |
 | `outside_checkout` | 外の保存先はそのまま | 同じ保存先を 2 回 | worktree の中のリンクは `precondition` |
 
 ## 使った量と上限の判断（budget_decide）
