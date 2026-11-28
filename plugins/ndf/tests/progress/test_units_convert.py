@@ -836,6 +836,23 @@ def test_units_seen_locally_but_gone_at_the_destination_stop_before_moving(monke
     assert units_flow.read_start(git, "origin", SPRINT, [3], unread, confirm=False).checked_to is None
 
 
+@pytest.mark.parametrize("seen_in", ["手元", "取得先", "取得の後に欄が消える"])
+def test_a_destination_keeping_only_unit_files_is_not_stopped(monkeypatch, seen_in):
+    headed = units_flow.Seen([PlanDoc(PLAN, frozenset({3}), OLD_PLAN)], False)
+    only_files = units_flow.Seen([], True)
+    empty = units_flow.Seen([], False)
+    local = only_files if seen_in == "手元" else empty
+    by_name = {"手元": None, "取得先": only_files, "取得の後に欄が消える": headed}[seen_in]
+    peeked = None if by_name is None else units_flow.Peeked("local", "tip", local, by_name)
+    monkeypatch.setattr(units_flow, "seen_at", lambda g, commit, issues: local if commit == "HEAD" else only_files)
+    git = SimpleNamespace(rev_parse=lambda ref: "local")
+    sprint = plan_runs.SprintPlan(destination=lambda g, branch: (URL, "moved"))
+
+    start = units_flow.read_start(git, "origin", SPRINT, [3], sprint, peeked)
+
+    assert (start.checked_to, start.at_tip) == ((URL, "moved"), only_files)
+
+
 def test_the_changes_of_the_definitions_name_the_target_files_and_dependencies():
     old, new = (units_files.parse_text(UNITS, json.dumps(doc)) for doc in (_doc(), _doc(edge=False, touch="src/c.py")))
 
@@ -870,7 +887,8 @@ def test_a_release_branch_declared_at_the_tip_stops_before_the_conversion(tmp_pa
 
 
 @pytest.mark.parametrize("at_run", [False, True], ids=["起動の前は経路の判定まで", "実行の時は単位のファイルだけの送り先も変換へ"])
-def test_units_seen_locally_go_to_the_conversion_even_if_the_tip_keeps_only_unit_files(tmp_path, monkeypatch, at_run):
+@pytest.mark.parametrize("headings", [True, False], ids=["手元に欄がある", "両方とも単位のファイルだけ"])
+def test_unit_files_left_at_the_tip_go_to_the_conversion(tmp_path, monkeypatch, headings, at_run):
     headed = units_flow.Seen([PlanDoc(PLAN, frozenset({3}), OLD_PLAN)], False)
     only_files = units_flow.Seen([], True)
     # 起動の前は、手元と分かれた HEAD（取得の URL の先端）を渡しても止めない
@@ -883,7 +901,9 @@ def test_units_seen_locally_go_to_the_conversion_even_if_the_tip_keeps_only_unit
     monkeypatch.setattr(units_invoke, "Git", lambda path: git)
     monkeypatch.setattr(units_flow, "branch_here", lambda g: SPRINT)
     monkeypatch.setattr(units_invoke, "_uncommitted", lambda g, issues: [])
-    monkeypatch.setattr(units_flow, "read_start", lambda *args: units_flow.Start("local", "tip", headed, only_files, None))
+    monkeypatch.setattr(
+        units_flow, "read_start", lambda *args: units_flow.Start("local", "tip", headed if headings else only_files, only_files, None)
+    )
     monkeypatch.setattr(units_flow, "worktree_plans", lambda root, paths: [])
     monkeypatch.setattr(units_invoke, "ndf_settings_in", lambda root, name: {})
     monkeypatch.setattr(units_files, "project_of", lambda tree: {})

@@ -126,7 +126,7 @@ def prepare(run: StageRun, work_dir: Path, cwd: Path, ports: Optional[Ports] = N
 
     これまでの経路では `units.json` に経路だけを書き、作業場所は変えない。止めるときは `UnitsStopped`（`units.json` を書かない）。
     git と GitHub の失敗のうちここで分けないものは、そのまま上げる（呼び手の `invoke.plan_failure` が分ける）。
-    この変更より前のスプリントで実装計画に単位の欄があれば変換（`_convert`）を通し、再承認が要ればその `gate` の結果を返す。
+    この変更より前のスプリントで単位の欄か単位のファイルがあれば変換（`_convert`）を通し、再承認が要ればその `gate` の結果を返す。
     """
     sprint = run.sprint if run.sprint is not None else SprintPlan()
     if sprint.required and (sprint.record is None or sprint.differences is None):
@@ -152,8 +152,8 @@ def prepare(run: StageRun, work_dir: Path, cwd: Path, ports: Optional[Ports] = N
         raise UnitsStopped("precondition", detail)
     project = ndf_settings_in(root, PROJECT_FILE)
     branch = _checked_branch(run, branch, project)
-    # 手元か取得先に単位の欄があれば変換を通す。取得先に単位のファイルだけが残っていても、照合の前に実装へ進めない
-    converting = sprint.convert is not None and not sprint.new_definition and (at_head.has_headings() or at_tip.has_headings())
+    # 手元か取得先に単位の欄か単位のファイルがあれば変換を通す。欄が消えて単位のファイルだけが残っても、照合の前に実装へ進めない
+    converting = sprint.convert is not None and not sprint.new_definition and (at_head.has_units() or at_tip.has_units())
     if converting and ports is None:
         # 起動の前は経路の判定まで。取得の URL の HEAD は送り先と違いうるので、祖先関係とリリース先は実行の時に送り先で照らす
         return Lineup((), {})

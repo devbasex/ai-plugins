@@ -686,12 +686,9 @@ class Seen(NamedTuple):
     plans: list[PlanDoc]
     unit_files: bool
 
-    def has_headings(self) -> bool:
-        """実装計画に単位の欄があるか（変換の対象）。"""
-        return any(has_units(p.text) for p in self.plans)
-
     def has_units(self) -> bool:
-        return self.unit_files or self.has_headings()
+        """単位のファイルか、実装計画の単位の欄があるか。古い定義のスプリントでは、これが変換の対象である。"""
+        return self.unit_files or any(has_units(p.text) for p in self.plans)
 
 
 def seen_at(g: Git, commit: str, issues: Sequence[int]) -> Seen:
@@ -759,12 +756,12 @@ def branch_here(g: Git) -> Optional[str]:
 
 
 def by_units(run: StageRun, location: Path) -> Optional[StageRun]:
-    """単位を流す処理へ渡す呼び出し。渡さなければ None。`per_unit` の無い定義のスプリントは、実装計画に単位の欄があるとき
-    渡す（#3702 の決定 10）。
+    """単位を流す処理へ渡す呼び出し。渡さなければ None。`per_unit` の無い定義のスプリントは、単位の欄か単位のファイルがある
+    とき渡す（#3702 の決定 10）。
 
-    作業場所の実装計画に欄が無ければ、取得の URL を確かめてから今いるブランチを取得し、取得先の実装計画も読む。読んだ結果は
+    作業場所にどちらも無ければ、取得の URL を確かめてから今いるブランチを取得し、取得先の実装計画も読む。読んだ結果は
     返す呼び出しに持たせ、開始前の確かめは取得し直さない。確かめ・取得・読み取りに失敗した場合は、失敗を持たせた呼び出しを
-    返し、開始前の確かめがそれを上げて止まる（欄が無いと確かめずに、課題全体の実装を流さない）。
+    返し、開始前の確かめがそれを上げて止まる（単位が無いと確かめずに、課題全体の実装を流さない）。
     """
     if run.per_unit or run.sprint is None or run.sprint.convert is None:
         return run if run.per_unit else None
@@ -774,7 +771,7 @@ def by_units(run: StageRun, location: Path) -> Optional[StageRun]:
         root = Path(g.run("rev-parse", "--show-toplevel").strip())
         changed = [p for p in g.status_paths() if is_sprint_plan(p, issues)]
         here = seen_at(g, "HEAD", issues)
-        if any(has_units(p.text) for p in [*here.plans, *worktree_plans(root, changed)]):
+        if here.has_units() or any(has_units(p.text) for p in worktree_plans(root, changed)):
             return run
         branch = branch_here(g)
         if branch is None:
@@ -785,7 +782,7 @@ def by_units(run: StageRun, location: Path) -> Optional[StageRun]:
         peeked = peek(g, remote, branch, issues, here)
     except (UnitsStopped, GitError) as exc:
         return replace(run, peeked=exc)
-    return replace(run, peeked=peeked) if peeked.at_tip.has_headings() else None
+    return replace(run, peeked=peeked) if peeked.at_tip.has_units() else None
 
 
 def read_start(
@@ -800,17 +797,17 @@ def read_start(
     """作業場所が今いるブランチの、手元と取得先の HEAD を読む。各コミットは 1 度だけ読む。
 
     取得はリモート名で行う。経路の判定が取得していれば（`peeked`）取得し直さない（判定の失敗は `units_invoke.prepare` が先に上げる）。変換しうるスプリント（`sprint.destination`
-    がある）は、取得の前に取得の URL を確かめ、単位の欄が見つかったときだけ、確かめた送り先の URL から HEAD を読む。
-    手元に欄があればリモート名では取得せず、取得先にだけあれば送り先の HEAD で読み直す。送り先から単位の欄のある実装計画を
-    読めなければ止める。変換しないスプリントは送り先を使わないので、取得と push で認証の経路が違っても止まらない。
+    がある）は、取得の前に取得の URL を確かめ、単位の欄か単位のファイルが見つかったときだけ、確かめた送り先の URL から
+    HEAD を読む。手元にあればリモート名では取得せず、取得先にだけあれば送り先の HEAD で読み直す。送り先でどちらも
+    確かめられなければ止める。変換しないスプリントは送り先を使わないので、取得と push で認証の経路が違っても止まらない。
     `confirm` が偽（起動の前の確かめ）なら送り先を読まない。送り先との照合は、実行の時に 1 回だけ行う。
     """
     destination = sprint.destination
-    local_headings = False
+    local_units = False
     if peeked is None:
         here = None if destination is None else seen_at(g, "HEAD", issues)
-        local_headings = here is not None and here.has_headings()
-        if here is not None and local_headings:
+        local_units = here is not None and here.has_units()
+        if here is not None and local_units:
             peeked = Peeked("HEAD", None, here, here)
         else:
             if branch is not None and sprint.verify_fetch is not None:
@@ -818,20 +815,19 @@ def read_start(
             peeked = peek(g, remote, branch, issues, here)
     head, tip, at_head, at_tip = peeked
     checked_to = None
-    if confirm and destination is not None and branch is not None and (local_headings or at_tip.has_headings()):
+    if confirm and destination is not None and branch is not None and (local_units or at_tip.has_units()):
         url, found = destination(g, branch)
         checked_to = (url, found)
         if found != tip:
             head, tip = (g.rev_parse("HEAD"), found) if found is not None else ("HEAD", None)
             at_tip = at_head if found is None or found == head else seen_at(g, found, issues)
-        # 分割を確かめた後に欄の無い計画へ戻ると、分けた変更を 1 本で流してしまうので、手元を進める前に止める。
-        # 手元に欄があって送り先にブランチが無い場合は、変換が止める
-        lost = found is not None and not at_tip.has_units() if local_headings else not at_tip.has_headings()
-        if lost:
-            seen_in = "手元" if local_headings else "取得先"
+        # 分割を確かめた後に単位の無い計画へ戻ると、分けた変更を 1 本で流してしまうので、手元を進める前に止める。
+        # 手元にあって送り先にブランチが無い場合は、変換が止める
+        if not at_tip.has_units() and (found is not None or not local_units):
+            seen_in = "手元" if local_units else "取得先"
             raise UnitsStopped(
                 "precondition",
-                f"{seen_in}の {branch} の実装計画に単位の欄があるが、送り先の {branch} では確かめられないので、始めない",
+                f"{seen_in}の {branch} に単位の欄か単位のファイルがあるが、送り先の {branch} では確かめられないので、始めない",
             )
     return Start(head, tip, at_head, at_tip, checked_to)
 
