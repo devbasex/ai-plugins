@@ -1,0 +1,7 @@
+{
+  "meaning": "キューのプランが同じステップで続けて上限の回数止まり、流し直さなかった（--retry で打ち直す）",
+  "std_type": "runtime",
+  "exit": "failed",
+  "route": "human",
+  "retry": null
+}

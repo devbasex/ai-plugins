@@ -112,6 +112,35 @@ def waves(items: Sequence[Queued], before: Collection[str] = ()) -> list[list[st
     return out
 
 
+# 同じステップの停止の数えに入れない停止の種類（流さなかった結果と、前提の未完了）
+STOP_UNCOUNTED = ("repeated_stop", "precondition")
+
+
+def next_stop(
+    previous: Optional[Mapping[str, Any]], status: Optional[str], kind: Optional[str], step: Optional[str]
+) -> Optional[dict[str, Any]]:
+    """プランの結果から、`queue.json` に持つ次の `stop`（止まったステップと続けて止まった回数）を決める（#2468）。
+
+    完了なら消す。止まったステップが分かる停止は、前と同じステップなら回数に 1 を足し、違えば 1 から数える。承認の待ち・流さなかった
+    結果・ステップの分からない停止・`STOP_UNCOUNTED` は前のまま。
+    """
+    if status == OK:
+        return None
+    kept = dict(previous) if previous else None
+    if status != STOPPED or step is None or kind in STOP_UNCOUNTED:
+        return kept
+    count = int(previous["count"]) + 1 if previous and previous.get("step") == step else 1
+    return {"step": step, "count": count}
+
+
+def refused_repeat(row: Mapping[str, Any], limit: int) -> Optional[str]:
+    """保存した行の停止の回数が `limit` 以上なら、止まったステップを返す。流してよければ None。"""
+    stop = row.get("stop")
+    if stop and int(stop["count"]) >= limit:
+        return str(stop["step"])
+    return None
+
+
 class Outcome(NamedTuple):
     """キューの中の 1 本のプランの結果。`status` が None なら流していない（`detail` に理由）。`step` は止まったステップ。"""
 

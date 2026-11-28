@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from ndf.core.plan import queue_decide
 from ndf.core.plan.queue_decide import Queued, blocked_reason, contains, overlaps, resume_prelude, waves
 
 
@@ -73,3 +74,40 @@ def test_waves_put_disjoint_plans_together_and_respect_needs():
         Queued("d", ("docs/d.md",), needs=("b",)),
     ]
     assert waves(items) == [["a", "b"], ["c", "d"]]
+
+
+# --- 同じステップの停止の回数（#2468） ---
+
+
+def test_next_stop_counts_up_on_the_same_step_and_restarts_on_another():
+    first = queue_decide.next_stop(None, "stopped", "check_failed", "build")
+    assert first == {"step": "build", "count": 1}
+    second = queue_decide.next_stop(first, "stopped", "check_failed", "build")
+    assert second == {"step": "build", "count": 2}
+    assert queue_decide.next_stop(second, "stopped", "check_failed", "test") == {"step": "test", "count": 1}
+
+
+def test_next_stop_clears_on_ok():
+    assert queue_decide.next_stop({"step": "build", "count": 1}, "ok", None, None) is None
+
+
+@pytest.mark.parametrize(
+    ("status", "kind", "step"),
+    [
+        ("gate", None, "build"),
+        (None, None, None),
+        ("stopped", "check_failed", None),
+        ("stopped", "repeated_stop", "build"),
+        ("stopped", "precondition", "build"),
+    ],
+)
+def test_next_stop_keeps_the_previous_for_non_stops(status, kind, step):
+    previous = {"step": "build", "count": 1}
+    assert queue_decide.next_stop(previous, status, kind, step) == previous
+    assert queue_decide.next_stop(None, status, kind, step) is None
+
+
+def test_refused_repeat_returns_the_step_at_the_limit():
+    assert queue_decide.refused_repeat({"stop": {"step": "build", "count": 2}}, 2) == "build"
+    assert queue_decide.refused_repeat({"stop": {"step": "build", "count": 1}}, 2) is None
+    assert queue_decide.refused_repeat({"status": "stopped"}, 2) is None

@@ -1,0 +1,7 @@
+{
+  "summary": "ndf plan queue --resume が、同じステップで止まった回数がこの値に達したプランを流さない上限（#2468）",
+  "same_cause": 2,
+  "read_by": [
+    "ndf.core.plan.queue_run"
+  ]
+}

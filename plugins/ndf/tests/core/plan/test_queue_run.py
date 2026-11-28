@@ -274,3 +274,71 @@ def test_run_with_fresh_passes_fresh_to_each_child(tmp_path, children):
     assert fake.args["a"][-1] == "--fresh"
     queue_run.run([[_entry(tmp_path, "a", touches=["a.py"])]], tmp_path / "q2", tmp_path, queue_run.QueueOptions())
     assert "--fresh" not in fake.args["a"]
+
+
+# --- 同じステップで 2 回止まったプランを流し直さない（#2468） ---
+
+
+def _stop_rows(step: str = "s", count: int = 2) -> dict:
+    return {"status": "stopped", "kind": "check_failed", "prs": [], "release": False, "stop": {"step": step, "count": count}}
+
+
+def test_run_records_the_stop_count_of_the_same_step(tmp_path, children):
+    qdir = tmp_path / "q"
+    a = _entry(tmp_path, "a", touches=["a.py"])
+    children({"a": _stopped("check_failed", "s")})
+    queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions())
+    assert _queue_rows(qdir)["a"]["stop"] == {"step": "s", "count": 1}
+    queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    assert _queue_rows(qdir)["a"]["stop"] == {"step": "s", "count": 2}
+    children({"a": _ok()})
+    queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True, retry=("a",)))
+    assert "stop" not in _queue_rows(qdir)["a"]
+
+
+def test_run_with_resume_does_not_launch_a_plan_stopped_twice_on_a_step(tmp_path, children):
+    qdir = tmp_path / "q"
+    _write_rows(qdir, {"a": _stop_rows("s", 2)})
+    fake = children({"a": _ok()})
+    a = _entry(tmp_path, "a", start="other", touches=["a.py"])
+    outs = queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    assert fake.log == []
+    assert (outs[0].status, outs[0].kind, outs[0].step) == ("stopped", "repeated_stop", "s")
+    assert "--retry" in outs[0].detail
+    assert _queue_rows(qdir)["a"]["stop"] == {"step": "s", "count": 2}
+    result = queue_run.queue_result("plan", outs, [[a]], qdir)
+    assert result["cause"]["kind"] == "repeated_stop"
+    assert "a=s" in str(result["next"])
+    assert "--retry" not in str(result["next"])
+
+
+def test_run_with_retry_launches_only_the_named_plan_and_clears_its_count(tmp_path, children):
+    qdir = tmp_path / "q"
+    _write_rows(qdir, {"a": _stop_rows("s", 2), "b": _stop_rows("s", 2)})
+    fake = children({"a": _ok(), "b": _ok()})
+    a = _entry(tmp_path, "a", touches=["a.py"])
+    b = _entry(tmp_path, "b", touches=["b.py"])
+    outs = queue_run.run([[a, b]], qdir, tmp_path, queue_run.QueueOptions(resume=True, retry=("a",)))
+    assert [n for kind, n in fake.log if kind == "start"] == ["a"]
+    assert [(o.name, o.status, o.kind) for o in outs] == [("a", "ok", None), ("b", "stopped", "repeated_stop")]
+
+
+def test_run_without_resume_clears_every_count_including_unlaunched_plans(tmp_path, children):
+    qdir = tmp_path / "q"
+    _write_rows(qdir, {"a": _stop_rows("s", 1), "z": _stop_rows("s", 2)})
+    children({"a": _stopped("input_missing", "s")})
+    queue_run.run([[_entry(tmp_path, "a", touches=["a.py"])]], qdir, tmp_path, queue_run.QueueOptions())
+    rows = _queue_rows(qdir)
+    assert "stop" not in rows["z"]
+    assert rows["a"]["stop"] == {"step": "s", "count": 1}
+
+
+def test_run_does_not_launch_a_stage_after_a_repeated_stop(tmp_path, children):
+    qdir = tmp_path / "q"
+    _write_rows(qdir, {"a": _stop_rows("s", 2)})
+    fake = children({"a": _ok(), "b": _ok()})
+    a = _entry(tmp_path, "a", touches=["a.py"])
+    b = _entry(tmp_path, "b", touches=["b.py"])
+    outs = queue_run.run([[a], [b]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    assert fake.log == []
+    assert outs[1].status is None

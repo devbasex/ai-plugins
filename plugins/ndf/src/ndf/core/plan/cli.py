@@ -3,7 +3,7 @@
 ndf plan next <plan.json> [--from <ステップ>] [--state-dir <保存先>] [--answer <回答> --by <回答した者> [--waiting <待ち>] [--presented <提示>]] [--set <名前>=<値>]... [--fresh]
     回を始めるか続け、終わるか承認の回答を待つ所まで進める。回答を待つ所では承認ゲートの結果（routes）を出して抜ける。
     `--fresh` は前の回の耐久の記録に戻らず、新しい回で先頭のステップから流す
-ndf plan queue <plan.json>... [--then <plan.json>...]... [--from <プラン>=<ステップ>]... [--resume] [--fresh] [--queue-dir <保存先>]
+ndf plan queue <plan.json>... [--then <plan.json>...]... [--from <プラン>=<ステップ>]... [--resume [--retry <プラン>]...] [--fresh] [--queue-dir <保存先>]
     ステップ（並びと `--then` の区切り）ごとに、触るファイルの重ならない組でプランを並べて流す。`--fresh` は子の next へ渡す
 ndf plan wait <plan.json>... [--state-dir <保存先>] [--timeout <秒>]
     DBOS を開かずに回のバックアップと待ちの目印を見回り、止まり・承認ゲート・終わりを種類つきで返す（next は続きの待ち）。
@@ -115,7 +115,13 @@ def _cmd_queue(a: argparse.Namespace) -> int:
         return result.emit(result.stopped(TOOL, "precondition", f"チェックアウトの根を引けない: {exc}"))
     if a.max is not None and a.max < 1:
         return result.emit(result.stopped(TOOL, "invalid", f"--max は 1 以上（入力 {a.max}）"))
-    outcomes = queue_run.run(stages, qdir, stable, queue_run.QueueOptions(a.resume, a.fresh, a.max))
+    retry = tuple(a.retry) if a.retry is not None else ()
+    names = {e.plan.name for stage in stages for e in stage}
+    if retry and not a.resume:
+        return result.emit(result.stopped(TOOL, "invalid", "--retry は --resume と一緒に渡す"))
+    if set(retry) - names:
+        return result.emit(result.stopped(TOOL, "invalid", f"--retry のプランがキューに無い: {', '.join(sorted(set(retry) - names))}"))
+    outcomes = queue_run.run(stages, qdir, stable, queue_run.QueueOptions(a.resume, a.fresh, a.max, retry))
     return result.emit(queue_run.queue_result(TOOL, outcomes, stages, qdir, a.max))
 
 
@@ -236,6 +242,7 @@ def _parser() -> argparse.ArgumentParser:
     qu.add_argument("--from", dest="starts", action="append")
     qu.add_argument("--resume", action="store_true")
     qu.add_argument("--fresh", action="store_true")
+    qu.add_argument("--retry", action="append", help="--resume のとき、同じステップの停止の回数を消して流し直すプラン")
     qu.add_argument("--max", type=int, help="同時に流すプランの本数の上限（無ければ触るファイルの重ならない組の本数まで）")
     qu.add_argument("--queue-dir")
     qu.set_defaults(fn=_cmd_queue)

@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from collections.abc import Collection
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,13 +24,14 @@ from typing import Any, Optional
 
 from ndf.adapters import run_log
 from ndf.cli import CHILD_ENCODING, ndf_command
-from ndf.contracts import result
+from ndf.contracts import limits, result
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
 from ndf.core.plan import files, model, queue_decide, runner, steps, wait_decide
 
 QUEUE_SUFFIX = ".queue"
 QUEUE_FILE = "queue.json"
 QUEUE_PRS = "queue_prs"
+SAME_STEP_STOPS = "plan.queue.same-step-stops"
 
 
 @dataclass(frozen=True)
@@ -63,8 +65,33 @@ def _recorded(qdir: Path) -> dict[str, dict[str, Any]]:
 
 def _record(qdir: Path, outcome: queue_decide.Outcome) -> None:
     plans = _recorded(qdir)
-    plans[outcome.name] = {"status": outcome.status, "kind": outcome.kind, "prs": list(outcome.prs), "release": outcome.release}
+    row: dict[str, Any] = {"status": outcome.status, "kind": outcome.kind, "prs": list(outcome.prs), "release": outcome.release}
+    before = plans[outcome.name].get("stop") if outcome.name in plans else None
+    stop = queue_decide.next_stop(before, outcome.status, outcome.kind, outcome.step)
+    if stop is not None:
+        row["stop"] = stop
+    plans[outcome.name] = row
     files.write_json(qdir / QUEUE_FILE, {"plans": plans})
+
+
+def _clear_stops(qdir: Path, names: Collection[str]) -> None:
+    """`queue.json` の指定したプランの停止の回数（`stop`）を消して保存する。"""
+    plans = _recorded(qdir)
+    hit = [n for n in names if n in plans and "stop" in plans[n]]
+    if not hit:
+        return
+    for name in hit:
+        del plans[name]["stop"]
+    files.write_json(qdir / QUEUE_FILE, {"plans": plans})
+
+
+def _repeat_refusal(entry: Entry, row: Optional[dict[str, Any]], limit: int) -> Optional[queue_decide.Outcome]:
+    """同じステップで上限の回数止まったプランは、起動せずに止まった結果にする。"""
+    step = queue_decide.refused_repeat(row, limit) if row is not None else None
+    if step is None:
+        return None
+    detail = f"ステップ {step} で {limit} 回続けて止まったため流さない。原因を直し、`--resume --retry {entry.plan.name}` を付けて打つ"
+    return queue_decide.Outcome(entry.plan.name, STOPPED, "repeated_stop", detail, step=step)
 
 
 def _from_record(name: str, row: dict[str, Any]) -> queue_decide.Outcome:
@@ -123,11 +150,13 @@ class QueueOptions:
     """キューの選択肢。`resume` は完了したプランを流さずに続け、`fresh` は子の `ndf plan next` へ `--fresh` を渡す（#1592）。
 
     `max_parallel` は同時に流すプランの本数の上限（None は組の本数まで）。空いたスロットへ次のプランを起動して本数を保つ。
+    `retry` は `resume` のとき、同じステップの停止の回数を消して流し直すプラン（#2468）。
     """
 
     resume: bool = False
     fresh: bool = False
     max_parallel: Optional[int] = None
+    retry: tuple[str, ...] = ()
 
 
 class _QueueExecution:
@@ -137,10 +166,18 @@ class _QueueExecution:
         self.qdir = qdir
         self.cwd = cwd
         self.options = options
+        self._clear(options)
         self.recorded = _recorded(qdir) if options.resume else {}
         self.order = [e.plan.name for stage in stages for e in stage]
         self.done: dict[str, queue_decide.Outcome] = {}
         self.prior: list[queue_decide.Outcome] = []
+
+    def _clear(self, options: QueueOptions) -> None:
+        """子を起動する前に、停止の回数を消す。`--resume` なしは全部、`--resume` と `--retry` は指定したプランだけ、`--resume` だけは消さない。"""
+        if not options.resume:
+            _clear_stops(self.qdir, list(_recorded(self.qdir)))
+        elif options.retry:
+            _clear_stops(self.qdir, options.retry)
 
     def run(self, stages: list[list[Entry]]) -> list[queue_decide.Outcome]:
         for stage in stages:
@@ -174,7 +211,12 @@ class _QueueExecution:
         """組のプランを `--max` の本数まで並べて流し、結果を組の並びで返す。流さないプランは起動せずに結果にする。"""
         early: dict[str, queue_decide.Outcome] = {}
         ready: list[tuple[Entry, dict[str, str]]] = []
+        limit = int(limits.value(SAME_STEP_STOPS, "same_cause"))
         for entry in wave:
+            refused = _repeat_refusal(entry, self.recorded.get(entry.plan.name), limit)
+            if refused is not None:
+                early[entry.plan.name] = refused
+                continue
             sets, refused = _sets(entry, self.prior)
             refused = refused if refused is not None else _needs_blocked(entry, self.order, self.done)
             if refused is not None:

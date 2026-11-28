@@ -122,6 +122,13 @@
         "--fresh": {
           "type": "boolean"
         },
+        "--retry": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "--resume のとき、同じステップの停止の回数を消して流し直すプラン"
+        },
         "--max": {
           "type": "integer",
           "description": "同時に流すプランの本数の上限（無ければ触るファイルの重ならない組の本数まで）"
