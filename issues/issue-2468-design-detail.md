@@ -112,10 +112,12 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `limits_of` | `criteria_decide.py` | 新設 | `limits_of(raw: Mapping[str, Any], where: str) -> ProjectLimits` | `version: 1` の `limits` を読み、形の違いは `ReviewDeclInvalid` |
-| `read_settings` | `settings.py` | 変更 | シグネチャは変えない | `ReviewSettings.limits` に読んだ値を入れる。`limits` キーのある設定は、`.ndf` ディレクトリか `review.json` がシンボリックリンクなら拒む。`fixer_sessions` の判定は変えない |
+| `read_settings` | `settings.py` | 変更 | シグネチャは変えない | `ReviewSettings.limits` に読んだ値を入れる。`.ndf` ディレクトリか `review.json` がシンボリックリンクなら、`limits` のキーの有無も値も見ずに既定を入れる。`fixer_sessions` の判定は変えない |
 | `outside_checkout` | `settings.py` | 変更 | シグネチャは変えない | `budget_states` も worktree の外にあることを確かめ、実体のパスに置き換える |
 
-`limits` でシンボリックリンクのリンク先を調べないのは、途中のリンクまで調べるには OS のパスの解決をまねる処理が要るためである。リンクを一律に拒めば、数行の確認で足りる。メインディレクトリそのものを `--worktree` に渡した場合は、`cli.py` の `_policy` が先に止める。
+リンクを通した設定の `limits` を読まないのは、リンク先が PR の書き換えられる場所かもしれず、そこからは上限の値もキーの有無も採用しないためである。リンク先が PR の外かを調べないのは、途中のリンクまで調べるには OS のパスの解決をまねる処理が要るためである。リンクかどうかだけで決めれば、数行の確認で足りる。リンクのときに `invalid` で止めず既定を使うのは、PR がリンク先に `limits` を足しただけで、それまで重点を読めていた設定のレビューが始まらなくなるのを避けるためである。
+
+従来から、メインディレクトリそのものを `--worktree` に渡すと、`cli.py` の `_policy` が設定の読み込み前に停止する。
 
 `outside_checkout` を `--budget-state` にも当てるのは、worktree の中の状態ファイルは PR の作成者が書き換えられ、上限の合計を増減できるためである。
 
@@ -124,7 +126,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `limits_of` | 形が違う | 負の数・文字列・知らないキー・真偽値 | 値の検査 | 止める | `invalid`（今の `focus` の誤りと同じ） | 設定を直して打ち直す |
-| `read_settings` | `limits` キーのある設定で、メインディレクトリの `.ndf` か `review.json` がシンボリックリンク | リンク先や途中が PR の書き換えられる場所なら、PR が上限を変えられる | `.ndf` と `review.json` の `is_symlink`（リンク先は調べない） | 止める | `invalid` | 通常のディレクトリとファイルとして置いて打ち直す |
+| `read_settings` | メインディレクトリの `.ndf` か `review.json` がシンボリックリンク | リンク先や途中が PR の書き換えられる場所なら、PR が上限を変えられる | `.ndf` と `review.json` の `is_symlink`（リンク先は調べない） | `limits` を読まずに既定を使い、レビューは続ける | 無し（重点は従来どおり読む） | 上限を書くなら、通常のディレクトリとファイルとして置く |
 | `outside_checkout` | 保存先が worktree の中 | `--budget-state` の指定 | 実体のパスの比較 | 止める | `precondition` | 外の保存先を渡す |
 
 ### 内部のデータと定数
@@ -149,7 +151,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `limits_of` | 3 キーを読む | `limits` の無い `version: 1` が読める（受け入れ条件 6）。1 つだけ | `rounds` が 0・小数・真偽値、`seconds` が 0・負、知らないキー |
-| `read_settings` | 通常のファイルの `limits` を読む | リンクを通る設定でも、`limits` キーが無ければ `focus` を読む | `.ndf` か `review.json` がリンクの `limits`（空のオブジェクトを含む）は、リンク先が worktree の中でも外でも `invalid` |
+| `read_settings` | 通常のファイルの `limits` を読む | リンクを通る設定でも `focus` を読む | `.ndf` か `review.json` がリンクなら、`limits` の値が形の違うものでも、リンク先が worktree の中でも外でも、既定の上限になり `invalid` にならない |
 | `outside_checkout` | 外の保存先はそのまま | 同じ保存先を 2 回 | worktree の中のリンクは `precondition` |
 
 ## 使った量と上限の判断（budget_decide）

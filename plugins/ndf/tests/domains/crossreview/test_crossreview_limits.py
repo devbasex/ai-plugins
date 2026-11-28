@@ -11,7 +11,7 @@ import pytest
 
 from ndf import contracts
 from ndf.adapters import agents
-from ndf.domains.crossreview import criteria_decide, settings
+from ndf.domains.crossreview import criteria_decide, drive, settings, store
 from ndf.domains.crossreview import finish_decide as fin
 
 from ._repos import Repos, commit
@@ -39,20 +39,13 @@ class RequestsChanges(Fake):
 def test_issue_2468_2_a_round_without_findings_converges_whatever_the_reviewers_verdict_says(
     wt: Path, tmp_path: Path, capsys, monkeypatch
 ) -> None:
+    """上限に達した最後のラウンドで指摘が 0 件なら、終わり方は max_rounds でなく converged になる。"""
     fake = RequestsChanges(tmp_path / "st", {})
-    code, got = _run(capsys, monkeypatch, fake, wt)
+    code, got = _run(capsys, monkeypatch, fake, wt, "--max-rounds", "1")
     assert (code, got["status"], got["metrics"]) == (0, "ok", {"rounds": 1, "findings": 0})
     assert _state(fake.state_dir)["rounds"][-1]["verdict"] == fin.CONVERGED
+    assert store.read_object(fake.state_dir / drive.SUMMARY_NAME)["final"] == fin.CONVERGED
     assert sorted(fake.calls) == ["codex", "kiro"]
-
-
-def test_issue_2468_6_a_version_1_declaration_without_limits_is_read_and_runs(
-    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
-) -> None:
-    _declare(repos.main, {"version": 1, "focus": ["重点"]})
-    assert settings.read_settings(repos.main, wt).focus == ("重点",)
-    code, got = _run(capsys, monkeypatch, Fake(tmp_path / "st", {}), wt)
-    assert (code, got["status"]) == (0, "ok")
 
 
 def test_a_rerun_after_convergence_reviews_the_added_diff(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -152,27 +145,18 @@ def _link_settings(main: Path, holder: Path, link: str) -> None:
 
 @pytest.mark.parametrize("link", ["dir", "file"])
 @pytest.mark.parametrize("target", ["wt", "outside"])
-@pytest.mark.parametrize("limits", [{"rounds": 999, "usd": 999}, {}])
-def test_issue_2468_limits_through_a_symlink_are_invalid(tmp_path: Path, link: str, target: str, limits: dict) -> None:
-    """`.ndf` か `review.json` がシンボリックリンクなら、リンク先によらず `limits` キーのある設定を拒む。キーが無ければ重点を読む。"""
+@pytest.mark.parametrize("limits", [{"rounds": 999, "usd": 999}, {"seconds": -1}, None])
+def test_issue_2468_limits_through_a_symlink_are_not_read(tmp_path: Path, link: str, target: str, limits: object) -> None:
+    """`.ndf` か `review.json` がシンボリックリンクなら、リンク先によらず `limits` の値もキーの有無も見ずに既定を使い、
+    重点は読む（PR が書き換えられるリンク先に `limits` を足しても、上限は変わらずレビューも止まらない）。"""
     main, holder = tmp_path / "main", tmp_path / target
-    _declare(holder, {"version": 1, "focus": [], "limits": limits})
+    body: dict = {"version": 1, "focus": ["重点"]}
+    if limits is not None:
+        body["limits"] = limits
+    _declare(holder, body)
     _link_settings(main, holder, link)
-    with pytest.raises(criteria_decide.ReviewDeclInvalid, match="limits"):
-        settings.read_settings(main, tmp_path / "wt")
-    _declare(holder, {"version": 1, "focus": ["重点"]})
-    assert settings.read_settings(main, tmp_path / "wt").focus == ("重点",)
-
-
-def test_issue_2468_limits_through_a_symlink_stop_the_run_before_any_launch(
-    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
-) -> None:
-    _declare(tmp_path / "outside", {"version": 1, "focus": [], "limits": {}})
-    _link_settings(repos.main, tmp_path / "outside", "file")
-    fake = Fake(tmp_path / "st", {})
-    _, got = _run(capsys, monkeypatch, fake, wt)
-    assert (got["status"], got["cause"]["kind"]) == ("stopped", "invalid")
-    assert fake.calls == []
+    got = settings.read_settings(main, tmp_path / "wt")
+    assert (got.focus, got.limits) == (("重点",), criteria_decide.ProjectLimits(None, 3600, 20))
 
 
 def test_issue_2468_wrong_limits_stop_the_run_before_any_launch(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:

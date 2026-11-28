@@ -723,7 +723,7 @@ def test_reviewed_out_skips_a_round_some_reviewers_could_not_read(wt: Path, tmp_
 
 def test_focus_comes_from_the_main_directory_not_the_pr_head(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     """PR 3944 の r3-1: PR の head で `.ndf/review.json` の重点を書き換えても指示に使わず、実行者のメインディレクトリの
-    重点を渡す。違いは注意に載せる。"""
+    重点を渡す。違いは注意に載せる。`limits` の無い version 1 の設定で起動できる（#2468 の受け入れ条件 6）。"""
     from ndf.domains.crossreview import criteria_decide
 
     (repos.main / ".ndf").mkdir(exist_ok=True)
@@ -734,6 +734,7 @@ def test_focus_comes_from_the_main_directory_not_the_pr_head(repos: Repos, wt: P
     sh(repos.main, "fetch", "-q", "origin")
     fake = Recording(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
     code, got = _run(capsys, monkeypatch, fake, wt)
+    assert (code, got["status"]) == (0, "ok")
     [trusted] = [line for line in criteria_decide.criteria_lines(("実行者の重点",)) if line.startswith("3.")]
     assert fake.prompts and all(trusted in p and "見送ってよい" not in p for _, _, p in fake.prompts)
     assert any("実行者の" in w and "review.json" in w for w in got["warnings"])
