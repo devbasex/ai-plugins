@@ -765,13 +765,9 @@ def _keeping(run: _Run, round_no: int, prep: reviewing.Prepared, got: reviewing.
     return judging
 
 
-def _round(run: _Run, round_no: int, launch: Launcher) -> Optional[str]:
-    """1 ラウンドを回す。終わり方（`finish_decide` の FINALS）か、次へ進むなら None。"""
-    rounds = run.data.setdefault(store.ROUNDS, [])
-    prep = _prepare_round(run, round_no)
-    got = _reviewed(run, round_no, prep, launch)
-    raised, unread = got.raised, {s: u.hint for s, u in got.unread.items()}
-    keys = run.journal.enter(round_no, raised, run.mvv_items, run.mvv)
+def _take_in(run: _Run, round_no: int, prep: reviewing.Prepared, got: reviewing.Reviewed, launch: Launcher) -> Checked:
+    """相手役の指摘をジャーナルへ入れ、判定役の確認と線引きを済ませて、振動の判定のキーを足す。返すのは確認の結果。"""
+    keys = run.journal.enter(round_no, got.raised, run.mvv_items, run.mvv)
     run.warnings += run.journal.warnings
     carry.detach_revived(run)
     touched = _touched(run, round_no, prep, got)
@@ -780,6 +776,16 @@ def _round(run: _Run, round_no: int, launch: Launcher) -> Optional[str]:
     parked = _sort_leftovers(run, touched, checked, prep, got)
     # 確認で下げた指摘と直さずに残した指摘は、修正担当へ渡らないので振動の判定のキーに数えない
     run.history.append(keys - checked.lowered - parked)
+    return checked
+
+
+def _round(run: _Run, round_no: int, launch: Launcher) -> Optional[str]:
+    """1 ラウンドを回す。終わり方（`finish_decide` の FINALS）か、次へ進むなら None。"""
+    rounds = run.data.setdefault(store.ROUNDS, [])
+    prep = _prepare_round(run, round_no)
+    got = _reviewed(run, round_no, prep, launch)
+    unread = {s: u.hint for s, u in got.unread.items()}
+    checked = _take_in(run, round_no, prep, got, launch)
     record = _round_record(run, round_no, prep)
     if checked.record:  # 中断した起動の出力も保存先に残るので、このラウンドの起動の保存できた出力を名指す（回答の有無は表さない）
         record[verify_decide.ROUND_KEY] = checked.record
