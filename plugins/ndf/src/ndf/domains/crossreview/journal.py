@@ -306,12 +306,7 @@ class FindingJournal:
                 revived = len(self.revived)
                 self._raised_again(known, item, round_no, named, mvv)
                 fresh += self.revived[revived:]
-            if named is not None and known.get("by") != BY_NDF:
-                _classify(known, item, named, items, mvv)
-                if _text(item.get("impact")) is None:
-                    unexplained.append(str(known["id"]))
-            elif named is None and items and _named_any(item):
-                unknown.append(str(known["id"]))
+            self._classify_by_mvv(known, item, named, items, mvv, unknown, unexplained)
             if parked and PARKED not in known:
                 unparked[str(known["id"])] = item
             touched[key] = known
@@ -323,6 +318,25 @@ class FindingJournal:
         self._round = round_no
         self.warnings = _mvv_warnings(round_no, unknown, unexplained)
         return frozenset(key for key, row in touched.items() if _blocking(row))
+
+    def _classify_by_mvv(
+        self,
+        known: dict[str, Any],
+        item: Mapping[str, Any],
+        named: Optional[str],
+        items: Sequence[str],
+        mvv: Optional[str],
+        unknown: list[str],
+        unexplained: list[str],
+    ) -> None:
+        """出された指摘を MVV の項目で分類し、注意の対象の id を `unknown`（承認済みでない項目を示した）と
+        `unexplained`（影響の説明が無い）へ足す。"""
+        if named is not None and known.get("by") != BY_NDF:
+            _classify(known, item, named, items, mvv)
+            if _text(item.get("impact")) is None:
+                unexplained.append(str(known["id"]))
+        elif named is None and items and _named_any(item):
+            unknown.append(str(known["id"]))
 
     def _move_unparked(
         self, unparked: Mapping[str, Mapping[str, Any]], same: Mapping[str, Sequence[Mapping[str, Any]]], round_no: int
