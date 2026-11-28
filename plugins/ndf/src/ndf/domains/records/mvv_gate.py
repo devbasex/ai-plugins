@@ -58,7 +58,7 @@ RECORDS_UNREADABLE = "MVV の記録（mvv-validation.jsonl）を読めない: "
 # 確かめ。`llm.ask` と同じ）。テストはスタブへ差し替える
 Ask = Callable[..., llm.JudgeAnswer]
 # 判定するリポジトリ（root）と解いたリモート名から、GitHub の接続先を開く。テストは偽物へ差し替える
-OpenHub = Callable[[Path, str], GitHub]
+OpenHub = Callable[[Path, str, Optional[str]], GitHub]
 
 
 class GateError(Exception):
@@ -247,20 +247,23 @@ def _reviewed_input(gate_name: str, inputs: Mapping[str, Any]) -> Optional[Mappi
     return held if isinstance(held, Mapping) else None
 
 
-def remote_of_repo(root: Path, default: str, repo: str) -> str:
-    """URL が `repo`（`<所有者>/<リポジトリ>`）を指すリモートの名前。`default` が指せばそれ。無ければ `GateError`。"""
+def remote_of_repo(root: Path, default: str, repo: str) -> tuple[str, str]:
+    """URL が `repo`（`<所有者>/<リポジトリ>`）を指すリモートの名前と、その URL の `<所有者>/<リポジトリ>`（呼び手が URL を
+    読み直さないため）。`default` が指せばそれ。無ければ `GateError`。"""
     g = Git(root)
 
-    def points(name: str) -> bool:
+    def pointed(name: str) -> Optional[str]:
         found = repo_of_url(g.remote_url(name))
-        return found is not None and found.casefold() == repo.casefold()
+        return found if found is not None and found.casefold() == repo.casefold() else None
 
-    if points(default):
-        return default
-    other = next((name for name in g.run("remote").split() if name != default and points(name)), None)
-    if other is None:
-        raise GateError(f"レビューしたリポジトリ {repo} を指すリモートが無い")
-    return other
+    held = pointed(default)
+    if held is not None:
+        return default, held
+    for name in g.run("remote").split():
+        found = pointed(name) if name != default else None
+        if found is not None:
+            return name, found
+    raise GateError(f"レビューしたリポジトリ {repo} を指すリモートが無い")
 
 
 def review_prs(gate_name: str, number: int) -> list[int]:
@@ -437,12 +440,18 @@ def _judge_inputs(gate_name: str, number: int, project: str, body: Optional[str]
 
 
 def _judged(
-    where: tuple[Path, str], gate_name: str, inputs: Mapping[str, Any], open_hub: OpenHub, ask: Ask, warnings: list[dict[str, Any]]
+    where: tuple[Path, str, Optional[str]],
+    gate_name: str,
+    inputs: Mapping[str, Any],
+    open_hub: OpenHub,
+    ask: Ask,
+    warnings: list[dict[str, Any]],
 ) -> dict[str, Any]:
     # 手順 (1): 判定する PR と head を決める。ここまでの失敗は `gate` が受ける（書く先の PR が決まっていない）。
-    # `where` は判定するリポジトリとリモート名。リモート名は `gate` が 1 度だけ解き、GitHub の接続先とベースの取得の両方に使う
-    root, remote = where
-    hub = open_hub(root, remote)
+    # `where` は判定するリポジトリ・リモート名・解き済みの `<所有者>/<リポジトリ>`（無ければ None）。リモート名は `gate` が
+    # 1 度だけ解き、GitHub の接続先とベースの取得の両方に使う
+    root, remote, slug = where
+    hub = open_hub(root, remote, slug)
     number = pr_number(root, gate_name, inputs, hub)
     j = _Judging(root, gate_name, hub, number, hub.pull(number))
     reviewed = _reviewed_input(gate_name, inputs)
@@ -572,12 +581,13 @@ def gate(
     try:
         remote = Git(root).remote()
         reviewed = _reviewed_input(gate_name, inputs)
+        slug = None
         if reviewed is not None:
-            remote = remote_of_repo(root, remote, str(reviewed["repo"]))
+            remote, slug = remote_of_repo(root, remote, str(reviewed["repo"]))
         if not mvv_declared_locally(root, remote):
             # MVV を導入していないリポジトリは、GitHub にも取得にも出ずに検査 1 と同じ理由で止める（PR を読まないので pr・head は無い）
             return mm.stop_outcome(gate_name, "mvv_unapproved", [NO_DECL])
-        return _judged((root, remote), gate_name, inputs, hub, ask, [] if warnings is None else warnings)
+        return _judged((root, remote, slug), gate_name, inputs, hub, ask, [] if warnings is None else warnings)
     except (GateError, GitError, GitHubError, identity.IdentityError, OSError) as exc:
         why = ["MVV 判定を打てない: " + failure_text("no_pr", exc, {"root": root, "gate": gate_name})]
         return mm.stop_outcome(gate_name, "no_pr", why)

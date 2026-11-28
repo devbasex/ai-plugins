@@ -423,6 +423,17 @@ def test_an_approval_without_a_record_gives_ci_merge_nothing_to_merge():
     assert [got[k] for k in ("approved_repo", "approved_pr", "approved_head", "approved_base")] == ["", "", "", ""]
 
 
+@pytest.mark.parametrize("approved", [None, {"head": "h", "base": "main"}])
+def test_design_merge_approved_without_a_record_stops_as_approval_stale(planned, tmp_path, monkeypatch, approved):
+    # 差し込みとマージの方式を決める前に、承認を取り直す停止にする（方式を GitHub に問わず、プランも流さない）
+    monkeypatch.setattr(route, "default_merge_method", lambda *a, **k: pytest.fail("マージの方式を問うた"))
+    run_ = _review_run(planned, "design-merge-approved", "design-merge-approved", approved=approved)
+
+    got = invoke.invoke(run_, planned, tmp_path, runner=lambda argv, cwd, env: pytest.fail("プランを流した"))
+
+    assert (got.status, got.cause["kind"]) == ("stopped", "approval_stale")
+
+
 @pytest.mark.parametrize(
     ("step", "outputs", "stale"),
     [

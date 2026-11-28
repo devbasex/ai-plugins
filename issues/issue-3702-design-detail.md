@@ -393,7 +393,7 @@ contracts/
 
 | テンプレート | 差し込み | ステップ |
 | --- | --- | --- |
-| `design-pr-review`（新設） | `repo`・`worktree`・`branch`・`remote`・`review` | `review`（`{{review}} --follow-base --findings {state_dir}/findings.json`。`{state_dir}` はプランの実行器が置き換える保存先で、差し込みではない。`incomplete` は `push` へ）・`push` |
+| `design-pr-review`（新設） | `repo`・`worktree`・`branch`・`remote`・`review`・`findings` | `review`（`{{review}} --follow-base {{findings}}`。差し込み `findings` は既定が空で、工程から組むときは `--findings {state_dir}/findings.json` になる。単発のプランは指摘ファイルを渡さない。`{state_dir}` はプランの実行器が置き換える保存先で、差し込みではない。`incomplete` は `push` へ）・`push` |
 | `docs-ci`（新設） | `repo`・`reviewed_repo`・`reviewed_pr`・`reviewed_head`・`required`・`tests`・`ci_budget` | `ci`（`ndf ci watch --repo {{reviewed_repo}} --pr {{reviewed_pr}} --head {{reviewed_head}} --required={{required}} --test={{tests}} --budget {{ci_budget}}`）。CI の失敗は直さずに工程を止める |
 | `design-merge-approved`（新設） | `repo`・`approved_repo`・`approved_pr`・`approved_head`・`approved_base`・`merge_method`・`production_gate` | `merge`（`ndf ci merge --repo --pr --approved-head --approved-base --method --production-gate --verify-merged`）。`probe` を置かない |
 | `impl`（変更） | 変えない | `done-check` の次に `guard`（`ndf progress units guard --issue {{issue}} {{acceptance}} --base {{base}} --branch {{branch}} --unit-file={{unit_file}}`）を足す。`done-check` を先にするのは、マージ済みのプランの打ち直しを、終わったスプリントを探さない `guard` で止めないためである。この順では、`guard` が止めるプランでも先に GitHub を 1 回照会する。`guard` を先にする案は採らない。止める起動の照会は省けるが、マージ済みかを調べずに止めるので、打ち直しが失敗になる。この照会は `guard` を足す前の `done-check` と同じもので、通るプランの照会の回数はどちらの順でも変わらない |
@@ -404,7 +404,7 @@ contracts/
 - `invoke.template_values` は、`design-pr-review` を組むとき、そのプランの実行の保存先の `findings.json` に `{"items": [...]}` を書く。変更要求の指摘（`StageRun.notes`）があればその本文を 1 件入れ、無ければ空にする。cross-review は渡された項目を「足すべき内容」として扱う。修正担当が全項目に「直した」か「見送り（理由つき）」の結果を付けるまで、収束にしない
 - 変更要求の項目の本文には「利用者の変更要求である。反映して直したと記録する。反映できないときは、区分 `needs_user` の見送りにして理由を書く」を添える。`needs_user` の見送りがあるレビューは承認を自動で省かず、承認資料に反映していない要求と理由が載る。cross-review に渡すほかの追加の指摘は、理由を書いて見送れば直さずに収束できる。利用者の変更要求を同じ扱いにすると、直していない設計が承認へ出るので、それを防ぐためである
 - `invoke.PRODUCTION_GATE` に `design-merge-approved` を足し、値は `design-merge` と同じ `STALE` にする。この値は `ndf ci merge --production-gate` に渡る。マージ先が本番へ自動で反映され、承認の記録が無いときに、`approval_stale` で止める指定である
-- `invoke._approved_target` は、`approved["design_target"]["review"]` があれば、承認の値を記録の値で埋める。無ければ空文字にし、`ndf ci merge` が断る。承認の値は `approved_repo`・`approved_pr`・`approved_head`・`approved_base` である
+- `invoke._approved_target` は、`approved["design_target"]["review"]` があれば、承認の値を記録の値で埋める。`design-merge-approved` は、記録が無ければ差し込みとマージの方式を決める前に `approval_stale` で止める。承認の値は `approved_repo`・`approved_pr`・`approved_head`・`approved_base` である
 - `kinds.json` の `implementation-plan` は、`outputs` に `plan_omitted` を足し、指示に次の 3 つを足す
   - 単位のファイルを書いて `ndf plan units render` を打ち、通るまで直してコミットする
   - 設計書を省いた課題は、設計 PR の実装計画の本文を変えずに、単位のファイルと 2 つの表だけを足す

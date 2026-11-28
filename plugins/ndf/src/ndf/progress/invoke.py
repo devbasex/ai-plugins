@@ -113,6 +113,10 @@ class StageInputInvalid(StageInputError):
         return [{"error": e} for e in self.errors]
 
 
+class ApprovalRecordMissing(route.RouteError):
+    """承認した PR をマージするプランを組むのに要る承認の記録が無い（停止理由は approval_stale。承認を取り直す）。"""
+
+
 class TemplateValuesMissing(route.RouteError):
     """テンプレートの差し込みの値がどの出所からも決まらない。`missing` は足りない差し込みの名前 → 出所、`details` は名前 →
     行へ足すキー（#4337 の決定 7。`rebuild` の既定を決められない理由・設定のキー・値の形）。"""
@@ -393,8 +397,9 @@ def template_values(
     （`test_command` など）は求めない。`project` は呼び手が 1 度だけ読んだ設定（`_project`）で、CI に寄せるかの判定と
     設定の出所の差し込みが同じものを使う（読み直すと git・ファイル・形の検査が 2 回ずつ走る。PR 3525 の指摘）。
     """
+    _require_approval_record(t, run)
     names, values, wanted = _fill_from_sources(t, run, project=project, local_tests=local_tests)
-    values = {**values, **_fill_production_gate(t, run), **_fill_reviewed(t, run)}
+    values = {**values, **_fill_production_gate(t, run), **_fill_reviewed(t, run), **plan_runs.findings_values(t)}
     filled = rebuild_values.fill(t, values, issue_values.issue_numbers(run.inputs), run.inputs.get("mode"), cwd, project=project)
     if filled.undecided is not None:
         raise TemplateValuesMissing(t.name, {"rebuild": FROM_PROJECT}, {"rebuild": filled.undecided.fields()})
@@ -415,6 +420,23 @@ def template_values(
         raise TemplateValuesMissing(t.name, missing)
     pending.unlink(missing_ok=True)
     return values
+
+
+def _require_approval_record(t: route.Template, run: StageRun) -> None:
+    """承認した PR をマージするテンプレート（`approved_pr` を持つ）で、回答に承認の記録が無ければ `ApprovalRecordMissing`。
+
+    差し込みとマージの方式を決める前に断る。空の値のままでは方式が決まらず、決まっても `ndf ci merge` が引数の誤りで
+    止まり、どちらも承認を取り直す経路（approval_stale）へ戻らない。
+    """
+    if "approved_pr" in t.params and _recorded_review(run) is None:
+        raise ApprovalRecordMissing(f"テンプレート {t.name} がマージする対象を持つ承認の記録が、承認の回答に無い")
+
+
+def _recorded_review(run: StageRun) -> Optional[Mapping[str, Any]]:
+    """承認の回答の記録が持つ、レビューした対象。無ければ None。"""
+    record = (run.approved or {}).get("design_target")
+    review = record.get("review") if isinstance(record, dict) else None
+    return review if isinstance(review, dict) else None
 
 
 def _merge_method_first(
@@ -553,13 +575,13 @@ def _fill_production_gate(t: route.Template, run: StageRun) -> dict[str, route.V
 def _approved_target(t: route.Template, run: StageRun) -> dict[str, route.Value]:
     """同じ工程の承認ゲートの最新の承認の回答から取る、承認した対象の差し込み。
 
-    `approved_pr` を持つテンプレート（設計の PR のマージ。#3702）は承認の記録のレビューした対象を使う。ほかは回答が見た HEAD と
-    マージ先である。無い値は空文字で、`ndf ci merge` が断る（旧版の回答は approval_stale で止め、承認ゲートが質問し直す。#4409）。
+    `approved_pr` を持つテンプレート（設計の PR のマージ。#3702）は承認の記録のレビューした対象を使う（記録の無い回答は、
+    `template_values` が先に approval_stale で止める）。ほかは回答が見た HEAD とマージ先である。無い値は空文字で、
+    `ndf ci merge` が断る（旧版の回答は approval_stale で止め、承認ゲートが質問し直す。#4409）。
     """
     seen: Mapping[str, Any] = run.approved if run.approved is not None else {}
     if "approved_pr" in t.params:
-        record = seen.get("design_target")
-        seen = record["review"] if isinstance(record, dict) else {}
+        seen = _recorded_review(run) or {}
     held = {
         "approved_repo": seen.get("repo"),
         "approved_pr": seen.get("pr"),
@@ -825,6 +847,8 @@ def plan_failure(name: str, exc: Exception) -> Optional[dict[str, Any]]:
     if isinstance(exc, (TemplateValuesMissing, KindInputsMissing)):
         detail = f"プラン {name} の差し込み {', '.join(exc.missing)} を決められない"
         return result.stopped(PLAN, "precondition", detail, items=exc.items)
+    if isinstance(exc, ApprovalRecordMissing):
+        return result.stopped(PLAN, plan_runner.APPROVAL_STALE, f"プラン {name} を組めない: {exc}")
     if isinstance(exc, route.RouteError):
         return result.stopped(PLAN, "invalid", f"プランのテンプレート {name} を埋められない: {exc}")
     if isinstance(exc, GitError):

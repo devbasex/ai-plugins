@@ -34,18 +34,19 @@ def review_remote(repo: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     return "review"
 
 
-def _named_hub(seen: list[str], case: dict[str, Any]):
-    return lambda root, remote=None: seen.append(remote) or Hub(5, case)
+def _named_hub(seen: list[tuple[str, str]], case: dict[str, Any]):
+    return lambda root, remote, repo: seen.append((remote, repo)) or Hub(5, case)
 
 
 def test_the_reviewed_pr_is_judged_through_the_remote_of_its_repository(repo: Path, review_remote: str, notes) -> None:
     # 作業場所のブランチの PR は探さない（開いた PR が 1 つも無くても、レビューした PR を判定する）
-    remotes: list[str] = []
+    remotes: list[tuple[str, str]] = []
     inputs = _inputs(reviewed=_reviewed())
 
     out = mvv_gate.gate(repo, "design", inputs, _named_hub(remotes, {**DOCS, "pulls": []}), Ask(FOLLOW))
 
-    assert remotes == [review_remote]
+    # 接続先のリポジトリ名は、リモートを解いたときに読んだ URL の値を渡す（URL を読み直さない）
+    assert remotes == [(review_remote, "O/R")]
     assert (out["skip"], out["head"], [n for n, _ in notes]) == (True, HEAD, [5])
     # 承認の対象のリポジトリは、記録と照らせるようにレビューの結果の表記にする
     assert {k: out["target"][k] for k in ("repo", "pr", "head", "base")} == _reviewed()

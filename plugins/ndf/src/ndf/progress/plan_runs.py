@@ -122,6 +122,11 @@ FINDINGS_FILE = "findings.json"
 CHANGE_REQUEST = "利用者の変更要求である。反映して直したと記録する。反映できないときは、区分 `needs_user` の見送りにして理由を書く"
 
 
+def findings_values(t: route.Template) -> dict[str, route.Value]:
+    """工程から組むプランの `{{findings}}`: `write_findings` が書くファイルを渡す引数。単発のプランは既定の空で、渡さない。"""
+    return {"findings": ["--findings", f"{{state_dir}}/{FINDINGS_FILE}"]} if "findings" in t.params else {}
+
+
 def write_findings(template: str, run: StageRun, wd: worker_paths.WorkDir) -> None:
     """設計の PR のレビューに渡す足すべき内容（変更要求の指摘。無ければ空）を、保存先 `wd` へ打ち直しのたびに書き直す。
 
