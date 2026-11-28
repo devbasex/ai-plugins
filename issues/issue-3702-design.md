@@ -151,7 +151,7 @@ I5 の実行対象は、次を指す。
 | 工程の出力と判定の入力（`progress/definition.py`・`domains/records/{cli,mvv_gate}.py`） | MVV 判定のステップを流さないモードでは、その工程の出力から `mvv_gate` を外す。設計の MVV 判定の入力は、工程「設計」の形でも工程「ドキュメントレビュー」の形でも受ける。工程「ドキュメントレビュー」の判定は、レビューしたリポジトリの PR を対象にする |
 | 設計 PR をレビューするテンプレート（`contracts/templates/design-pr-review.json`。新設） | cross-review を流し、レビューしたリポジトリ・PR・HEAD・マージ先を結果の出力に返させる |
 | 工程「計画」の定義（`stages/plan-design.json`。新設） | `phase: design` の「計画」。`standard`・`legacy-refactor` の工程表が、詳細設計と再構成の間で呼ぶ |
-| CI を待つテンプレート（`contracts/templates/docs-ci.json`。新設） | 承認の前に、設計 PR の最後の HEAD の CI を待つ |
+| CI を待つテンプレート（`contracts/templates/docs-ci.json`。新設） | 承認の前に、設計 PR の最後の HEAD の CI を待つ。PR がマージ先と衝突していれば、マージ先をマージして解いて push し、レビューからやり直させる |
 | 承認した設計 PR をマージするテンプレート（`contracts/templates/design-merge-approved.json`。新設） | ゲートの記録の対象だけをマージする。マージ済みの場合も同じ対象かを確かめる |
 | 承認の記録（`progress/design_record.py`。新設） | ステップのイベントの値からゲートの記録を組み、今の PR と比べ、承認の回答に結ばれた記録を読む。承認の要否も返す |
 | 承認ゲートとのつなぎ（`progress/gate/{entry,answering}.py`・`progress/{run,invoke}.py`） | 承認資料を出す時点と回答を確定する時点で記録と比べ、違えばステップを未了に戻す。承認の回答に記録を添える。MVV 判定が人の承認を省いて作った回答にも添える |

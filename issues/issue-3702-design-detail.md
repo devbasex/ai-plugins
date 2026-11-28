@@ -394,7 +394,7 @@ contracts/
 | テンプレート | 差し込み | ステップ |
 | --- | --- | --- |
 | `design-pr-review`（新設） | `repo`・`worktree`・`branch`・`remote`・`design_pr`・`review`・`findings` | `review`（`{{review}} --follow-base {{findings}}`。`incomplete` は `push` へ）・`push` |
-| `docs-ci`（新設） | `repo`・`reviewed_repo`・`reviewed_pr`・`reviewed_head`・`required`・`tests`・`ci_budget` | `ci`（`ndf ci watch --repo {{reviewed_repo}} --pr {{reviewed_pr}} --head {{reviewed_head}} --required={{required}} --test={{tests}} --budget {{ci_budget}}`）。CI の失敗は直さずに工程を止める |
+| `docs-ci`（新設） | `repo`・`worktree`・`branch`・`remote`・`base`・`worker`・`reviewed_repo`・`reviewed_pr`・`reviewed_head`・`required`・`tests`・`ci_budget` | `conflict-check`（レビューした PR がマージ先と衝突していないかを見る）→ `ci`（`ndf ci watch --repo {{reviewed_repo}} --pr {{reviewed_pr}} --head {{reviewed_head}} --required={{required}} --test={{tests}} --budget {{ci_budget}}`）。CI の失敗は直さずに工程を止める。衝突していれば `base-sync`（解けなければ `fix-base`）→ `push`（断られれば `fix-push`）→ `ci` と進む |
 | `design-merge-approved`（新設） | `repo`・`approved_repo`・`approved_pr`・`approved_head`・`approved_base`・`merge_method`・`production_gate` | `merge`（`ndf ci merge --repo --pr --approved-head --approved-base --method --production-gate --verify-merged`）。`probe` を置かない |
 | `impl`（変更） | 変えない | `done-check` の次に `guard`（`ndf progress units guard --issue {{issue}} {{acceptance}} --base {{base}} --branch {{branch}} --unit-file={{unit_file}}`）を足す。`done-check` を先にするのは、マージ済みのプランの打ち直しを、終わったスプリントを探さない `guard` で止めないためである。この順では、`guard` が止めるプランでも先に GitHub を 1 回照会する。`guard` を先にする案は採らない。止める起動の照会は省けるが、マージ済みかを調べずに止めるので、打ち直しが失敗になる。この照会は `guard` を足す前の `done-check` と同じもので、通るプランの照会の回数はどちらの順でも変わらない |
 
@@ -419,6 +419,10 @@ contracts/
 | `--repo` を渡さず、番号だけを渡す | cross-review の中の `git remote get-url` は増えないが、`gh` が読んだ PR と違うリポジトリの同じ番号の PR をレビューすることがある |
 | PR を作るステップが `--repo` で設定のリモートを指定する | このステップはほかのテンプレートも使う。後に続く確かめや CI の待ちも `gh` の決めたリポジトリを読むので、すべて変えることになり、この単位の範囲を越える |
 
+- `docs-ci` が衝突を確かめるのは、承認の後のマージで初めて衝突が分かる状態を避けるためである。詳細設計や実装計画を書き足す間に、マージ先で同じファイルが変わることがある
+  - 衝突を解いて push すると、PR の HEAD が `reviewed_head` と変わる。続く `ci` が `approval_stale` を返し、レビューと CI をやり直す
+  - `base` には、`invoke.template_values` が `reviewed.base`（レビューしたマージ先）を入れる。`base-sync` と `fix-base` がマージするブランチである
+  - `docs-ci` を 1 回流すごとに、`gh pr view` の起動が 1 回増える。衝突を確かめるステップは、ほかのマージのテンプレートと共通の部品を使い、見る PR だけをレビューした PR にする
 - `reviewed_repo`・`reviewed_pr`・`reviewed_head` は、`invoke.template_values` が入力の `reviewed` の `repo`・`pr`・`head` から入れる。作業場所の既定のリモートがレビューしたリポジトリと違っても、同じ PR の CI を待つためである。文脈の `design_pr` は使わない
 - 設定で差し替えたレビューの起動（`workflow.launch.review`）も、同じステップで打つ。後ろに `--follow-base` と、差し込み `findings` の引数を足す。`findings` が空なら、指摘を渡す引数は足さない
   - 差し替えた起動の契約は「結果の `outputs.reviewed` を返す」である。返さない起動は、`design-pr-review` のステップが止まる
@@ -442,6 +446,7 @@ contracts/
 | --- | --- | --- |
 | `design-pr-review` | `outputs.reviewed` が無いか null | `progress/invoke` がこのステップを `approval_stale` で止め、`run._step_draft` が `reset_drafts` を書く。保存先が新しくなるので、`retry` の後はレビューから流れる。同じ保存先のままだと終わった回の結果が返る |
 | `docs-ci` | PR の HEAD が `reviewed_head` と違う（開始と成功の確定の時点） | `approval_stale`。ステップを未了に戻し、レビューから流し直す |
+| `docs-ci` | PR がマージ先と衝突している | レビューしたマージ先を作業ブランチへマージして push する。HEAD が変わるので `approval_stale` になり、レビューから流し直す |
 | `docs-ci` | 必須のチェックの失敗 | 工程を止める。直して push すると head が変わるので、打ち直しは記録の照合でレビューからになる |
 | `design-merge-approved` | head か base が承認と違う（未マージ） | `approval_stale`。ステップを未了に戻し、レビューから流し直す |
 | 同 | マージ済みで head か base が承認と違う | `refused`。流し直さない（[#4420](https://github.com/devbasex/ai-plugins/issues/4420) の条件 2。人が確かめる） |

@@ -76,6 +76,14 @@ def test_conflicted_pr_is_synced_instead_of_waiting_for_ci():
         assert state.status == OK
 
 
+def test_docs_ci_syncs_a_conflicted_pr_and_returns_to_review():
+    """#3702: 承認の前の衝突は解いて push し、HEAD が変わった CI の待ちを approval_stale にしてレビューへ戻す。"""
+    script = {"conflict-check": [stopped("base_conflict")], "ci": [stopped("approval_stale")]}
+    visited, state = walk(plan_of("docs_ci"), script)
+    assert visited == ["conflict-check", "base-sync", "push", "ci"]
+    assert (state.status, state.kind) == (STOPPED, "approval_stale")
+
+
 def test_design_worker_gate_ends_plan_at_gate():
     """#2867: 設計のプランで worker が承認ゲートを返すと、失敗でなく承認ゲートで終わる（人の判断待ちへ移せる）。"""
     visited, state = walk(plan_of("design"), {"design": [gate()]})

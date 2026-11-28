@@ -402,8 +402,11 @@ PROJECT_WITHOUT_REVIEW = {**PROJECT, "workflow": {"launch": {k: v for k, v in PR
 
 def test_docs_ci_plan_watches_the_reviewed_pr_and_head(planned, tmp_path):
     run_ = _review_run(planned, "docs-ci", "docs-ci", inputs={"reviewed": REVIEWED})
-    argv = _rendered(run_, planned, tmp_path)["ci"]["run"]
-    assert argv == [
+    steps_ = _rendered(run_, planned, tmp_path)
+    # 衝突はレビューした PR で確かめ、マージするのはレビューしたマージ先である
+    assert steps_["conflict-check"]["run"][-2:] == ["12", "o/r"]
+    assert steps_["base-sync"]["run"][-1] == "sprint/x"
+    assert steps_["ci"]["run"] == [
         "ndf", "ci", "watch", "--repo", "o/r", "--pr", "12", "--head", "a" * 40,
         "--required=pytest", "--budget", "3600",
     ]  # fmt: skip

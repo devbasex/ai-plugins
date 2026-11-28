@@ -566,11 +566,17 @@ def _fill_production_gate(t: route.Template, run: StageRun) -> dict[str, route.V
 
 
 def _fill_reviewed(t: route.Template, run: StageRun) -> dict[str, route.Value]:
-    """入力 `reviewed` が指す PR と HEAD の差し込み（#3702）。入力が無ければ含めない（足りない差し込みとして止まる）。"""
+    """入力 `reviewed` が指す PR と HEAD の差し込み（#3702）。入力が無ければ含めない（足りない差し込みとして止まる）。
+
+    これを使うテンプレートの `base`（衝突したときにマージするブランチ）は、レビューしたマージ先にする。設定のベースブランチとは
+    限らないためである。
+    """
     held = run.inputs.get(stages.REVIEWED_KEY)
     if not isinstance(held, dict):
         return {}
     found = {"reviewed_repo": held["repo"], "reviewed_pr": held["pr"], "reviewed_head": held["head"]}
+    if "reviewed_head" in t.params:
+        found["base"] = held["base"]
     return {name: str(v) for name, v in found.items() if name in t.params}
 
 
