@@ -236,7 +236,7 @@ def _fail_created(monkeypatch) -> None:
 
 
 def test_a_reissued_request_is_matched_with_the_body_kept_with_its_identity(repo, st, env, capsys, tmp_path, monkeypatch):
-    """回収の後に NDF の版が変わって再発行し、追記に失敗しても、開き直しで取り下げる。"""
+    """回収の後に NDF のバージョンが変わって再発行し、追記に失敗しても、開き直しで取り下げる。"""
     tid = _new(capsys)
     q = _at_release(st, tid, repo, env)
     organizer = _organizer(tmp_path)
@@ -288,24 +288,46 @@ def test_a_misshaped_created_record_is_not_used_as_proof(tmp_path, kept):
     assert path.exists() and any(str(path) in w for w in warnings)
 
 
+def test_a_file_put_at_the_path_after_the_check_is_not_removed(tmp_path, monkeypatch):
+    path = tmp_path / "request.json"
+    path.write_text("{}")
+    record = requests.Issued(DEPLOY, "r1", path, {}, True, external.file_identity(path))
+    real = Path.rename
+
+    def rename(self, target):
+        if self == path:
+            # 確かめた後、移す直前に、別のファイルが同じパスへ置かれた
+            other = tmp_path / "other.json"
+            other.write_text("利用者のファイル")
+            other.replace(path)
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "rename", rename)
+
+    warnings = requests.withdraw_files([record], tmp_path / "state")
+
+    assert path.read_text() == "利用者のファイル" and any(str(path) in w for w in warnings)
+    assert [p.name for p in tmp_path.iterdir()] == [path.name]
+
+
 def test_a_request_file_that_cannot_be_removed_stops_the_reopen(repo, st, env, capsys, tmp_path, monkeypatch):
     tid = _new(capsys)
     q = _at_release(st, tid, repo, env)
     path = Path(_send(st, tid, q, _organizer(tmp_path))["path"])
     before = run.read(st, tid).events
-    real = Path.unlink
+    real = Path.rename
 
-    def unlink(self, missing_ok=False):
+    def rename(self, target):
         if self == path:
             raise PermissionError("消せない")
-        real(self, missing_ok=missing_ok)
+        return real(self, target)
 
-    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(Path, "rename", rename)
     out = _retry(capsys, tid)
     assert out["cause"]["kind"] == "refused" and str(path) in out["cause"]["detail"], out
     assert run.read(st, tid).events == before
 
-    monkeypatch.setattr(Path, "unlink", real)
+    monkeypatch.setattr(Path, "rename", real)
     assert _retry(capsys, tid)["status"] == "ok"
     assert not path.exists()
 

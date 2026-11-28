@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import tempfile
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -171,26 +172,59 @@ def withdraw_files(records: Sequence[Issued], work: Path) -> list[str]:
 
 
 def _withdraw_path(path: Path, held: Sequence[Issued]) -> Optional[str]:
-    """発行先 1 件の記録 `held` を照らし、NDF が作ったままのファイルを消す。残したか無ければ警告を返す。消せなければ `model.Refused`。"""
+    """発行先 1 件の記録 `held` を照らし、NDF が作ったままのファイルを消す。残したか無ければ警告を返す。移せなければ `model.Refused`。"""
     what = f"リクエスト {held[-1].ident}（{path}）"
     made = [r for r in held if r.created]
+    gone = f"{what} のファイルが無い（取り下げ済みか、回収されたか、別の機械で出した）"
     if not path.exists():
-        return f"{what} のファイルが無い（取り下げ済みか、回収されたか、別の機械で出した）"
+        return gone
     if not made:
         return f"{what} は未取り下げ: NDF が作ったと確かめられないので消していない"
     # 本文と見分ける値は、同じ発行の記録の組で照らす
-    found = external.read_body(path)
-    same = [r for r in made if external.matches_body(found, r.body)]
+    found = external.read_request(path)
+    same = [r for r in made if external.matches_request(found, r.body)]
     if not same:
         return f"{what} は未取り下げ: 中身が出したときと違うので消していない"
     now = external.file_identity(path)
     if now is None or all(r.identity != now for r in same):
         return f"{what} は未取り下げ: 出した後に置き直されたか変えられたので消していない"
+    return _remove_checked(path, what, gone, now)
+
+
+def _remove_checked(path: Path, what: str, gone: str, checked: Mapping[str, int]) -> Optional[str]:
+    """照らしたファイル（`checked`）だけを消す。残したか無ければ警告を返し、移せなければ `model.Refused`。
+
+    照らした後で同じパスへ別のファイルが置かれうるので、パスを直接は消さない。専用の一時ディレクトリへ移し、移した実体が
+    照らしたものと同じときだけ消す。移すと状態の更新時刻が変わるので、inode と中身の更新時刻を比べる。"""
+    aside = None
     try:
-        path.unlink(missing_ok=True)
+        aside = Path(tempfile.mkdtemp(prefix=".withdraw-", dir=path.parent))
+        taken = path.rename(aside / path.name)
     except OSError as exc:
+        if aside is not None:
+            aside.rmdir()
+        if isinstance(exc, FileNotFoundError):
+            return gone
         raise model.Refused(f"{what} を消せないので、開き直さない（打ち直すと残りを消す）: {exc}") from None
-    return None
+    left = None
+    got = external.file_identity(taken)
+    if got is not None and (got["ino"], got["mtime_ns"]) == (checked["ino"], checked["mtime_ns"]):
+        try:
+            taken.unlink()
+        except OSError as exc:
+            left = f"{what} は取り下げたが、移した先のファイルを消せなかった（{type(exc).__name__}）: {taken}"
+    else:
+        left = f"{what} は未取り下げ: 照らした後に置き直されたか変えられたので消していない"
+        try:
+            # ハードリンクは、元のパスに別のファイルがあれば置き換えずに失敗する
+            os.link(taken, path)
+            taken.unlink()
+        except OSError as exc:
+            left += f"（元のパスへ戻し切れず {taken} に残した: {type(exc).__name__}）"
+    # 移した先に残したファイルがあれば、ディレクトリも残す
+    if not any(aside.iterdir()):
+        aside.rmdir()
+    return left
 
 
 def unrecorded_requests(v: run.View, gates: Gates, root: Path, env: Mapping[str, str], known: Collection[str] = ()) -> list[str]:
