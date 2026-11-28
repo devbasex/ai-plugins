@@ -80,7 +80,8 @@ class ReviewSettings(NamedTuple):
     """実行者のメインディレクトリの `.ndf/review.json`（同期の前に読む。PR 3944 の r4-1）。`focus` は重点（基準 3。#3941）、
     `raw` はファイルのバイト列（無ければ None。PR の head の同じパスと比べる）。`fixer_sessions` は修正担当の会話を
     保存して続けるか（#4013。既定は偽）。`limits` は費用と時間の上限で、`read_settings` が秒と費用の既定を入れて返す（#2468）。
-    `limits_linked` は、`.ndf` か `review.json` がシンボリックリンクだったので `limits` を読まなかったか（上限に当たったときに
+    `limits_linked` は、`.ndf` か `review.json` がシンボリックリンクだったので `limits` を読まなかったか（`review.json` が
+    無くても `.ndf` がリンクなら真。上限に当たったときに
     だけ、通常のファイルへ置き直す案内を添えるため。#2468）。"""
 
     focus: tuple[str, ...] = ()
@@ -115,7 +116,8 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
     except participants.SettingUnreadable as exc:
         raise criteria_decide.ReviewDeclInvalid(str(exc)) from exc
     if not present:
-        return ReviewSettings(limits=_with_defaults(criteria_decide.ProjectLimits()))
+        # `.ndf` がリンクなら、リンク先へ review.json を足しても limits は読まれないので、置き直しの案内の対象にする
+        return ReviewSettings(limits=_with_defaults(criteria_decide.ProjectLimits()), limits_linked=path.parent.is_symlink())
     real = Path(os.path.realpath(path))
     try:
         raw = real.read_bytes()

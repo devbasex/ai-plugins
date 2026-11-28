@@ -160,6 +160,15 @@ def test_issue_2468_limits_through_a_symlink_are_not_read(tmp_path: Path, link: 
     assert (got.focus, got.limits, got.limits_linked) == (("重点",), criteria_decide.ProjectLimits(None, 3600, 20), True)
 
 
+def test_issue_2468_a_linked_ndf_without_review_json_is_marked_linked(tmp_path: Path) -> None:
+    """`.ndf` がリンクで `review.json` がまだ無い構成も、リンク先へ足した `limits` は読まれないので `limits_linked` を立てる。"""
+    main, holder = tmp_path / "main", tmp_path / "outside"
+    (holder / ".ndf").mkdir(parents=True)
+    _link_settings(main, holder, "dir")
+    got = settings.read_settings(main, tmp_path / "wt")
+    assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 20), True)
+
+
 def test_issue_2468_wrong_limits_stop_the_run_before_any_launch(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     _declare(repos.main, {"version": 1, "focus": [], "limits": {"seconds": -1}})
     fake = Fake(tmp_path / "st", {})
