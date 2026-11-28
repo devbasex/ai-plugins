@@ -795,6 +795,16 @@ def test_a_git_failure_of_the_route_stops_the_start_instead_of_meaning_no_units(
     assert raised.value is routed.peeked
 
 
+def test_an_uncommitted_unit_file_alone_sends_an_older_definition_to_the_units(tmp_path, monkeypatch):
+    git = SimpleNamespace(run=lambda *args: str(tmp_path), status_paths=lambda: [UNITS])
+    monkeypatch.setattr(units_flow, "Git", lambda path: git)
+    monkeypatch.setattr(units_flow, "seen_at", lambda g, commit, issues: units_flow.Seen([], False))
+    sprint = plan_runs.SprintPlan(convert=lambda *args: pytest.fail("変換しない"))
+    run = StageRun("plan", "impl", {"issues": [3]}, (), "s", "i", sprint=sprint)
+
+    assert units_flow.by_units(run, tmp_path) is run
+
+
 @pytest.mark.parametrize("source", ["コミット", "作業場所"])
 def test_a_plan_that_is_not_utf8_stops_with_its_path(tmp_path, source):
     broken = "計画".encode("cp932")

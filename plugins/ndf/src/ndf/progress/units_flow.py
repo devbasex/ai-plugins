@@ -769,9 +769,11 @@ def by_units(run: StageRun, location: Path) -> Optional[StageRun]:
     issues = sorted({int(n) for n in run.inputs["issues"]})
     try:
         root = Path(g.run("rev-parse", "--show-toplevel").strip())
-        changed = [p for p in g.status_paths() if is_sprint_plan(p, issues)]
+        changed = g.status_paths()
         here = seen_at(g, "HEAD", issues)
-        if here.has_units() or any(has_units(p.text) for p in worktree_plans(root, changed)):
+        plans = worktree_plans(root, [p for p in changed if is_sprint_plan(p, issues)])
+        left = Seen(plans, bool(units_files.paths_naming(changed, issues)))
+        if here.has_units() or left.has_units():
             return run
         branch = branch_here(g)
         if branch is None:
