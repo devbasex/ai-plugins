@@ -36,10 +36,10 @@ flowchart LR
 - **ステップはモードごとに流す・流さないを指定できる**（`metadata.ndf.modes`）
 - **`ndf ci merge` は、承認した HEAD とマージ先を `--approved-head`・`--approved-base` で受け取り、開いた PR が違えばマージしない。** マージ済みの PR は照合せずに `ok` にする。この 2 つを渡すのはリリースのマージ（テンプレート `release`）だけで、設計 PR のマージ（テンプレート `design-merge`）は渡していない
 - **工程「実装」には 2 つの経路がある。** ここでいうプランは、手順をステップの列にした実行の定義で、実装計画とは別である
-  - `ndf progress next` は工程の定義どおりに流す。実装のプランは工程 1 回につき 1 回呼び、単位には分けない
+  - `ndf progress next` は工程の定義どおりに流す。#4369 の実装（[PR #4567](https://github.com/devbasex/ai-plugins/pull/4567)。2026-11-27 に `main` に入った）の後は、定義に `per_unit` があって実装計画に単位の表があれば単位を 1 つずつ流し、それ以外は実装のプランを 1 回呼ぶ
   - supervisor（工程を回す AI）が回すときは、`agent-layers.md` の手順に沿って AI が実装計画の表を読み、単位ごとのプランを組んで流し、マージする
-- **どちらの経路にも、単位を読むコードと行数を数えるコードは無い。**
-  - 単位の表を読み、単位を 1 つずつ流す処理は #4369 の設計にある（未実装。詳細設計は [PR #4567](https://github.com/devbasex/ai-plugins/pull/4567) でレビュー中）
+- **単位を並列に流すコードと、行数の上限を確かめるコードは、#4369 の実装に無い。**
+  - 単位の表を読むのは `ndf progress next` の経路で、supervisor の経路では AI が読む
   - #4369 の設計は、単位の並列と、承認した中身と同じかの確かめを #3702 に任せている
 - **`design_gaps`（1 つの課題が 2 つ以上の PR に分かれていると止める関数）は、テストのほかに呼び出し元が無い**
   - `git grep -n design_gaps -- plugins/ndf/src` の結果は、定義と注記の 2 件である
@@ -143,10 +143,10 @@ I5 の実行対象は、次を指す。
 | 単位の判定（`src/ndf/core/plan/units_decide.py`。新設） | 実行順・触るファイル・行数を導き、違反・警告・分け方の案を返す。ファイルも git も読まない |
 | 単位の読み書き（`src/ndf/core/plan/units_files.py`。新設） | 単位のファイル・実装計画・上限の設定を読み、実装計画の表を作る。指定したコミットとの照合と、そのコミットのファイルの取り込みを持つ |
 | コマンド（`ndf plan units render`・`check`。`core/plan/cli.py`） | 読み書きと判定を呼び、結果 JSON を返す |
-| 単位を流す処理（`progress/units_invoke.py`。#4369 が作る） | 単位の並びを表からでなく単位のファイルから得る。承認した中身と比べ、先に要る単位をすべてマージした単位を並列に流す。この変更より前のスプリントでは、単位のファイルへの変換を呼ぶ（決定 10）。マージキューの待ちは、状態を読んで後の単位を始める（決定 9） |
+| 単位を流す処理（`progress/units_invoke.py`。#4369 が作った） | 単位の並びを表からでなく単位のファイルから得る。承認した中身と比べ、先に要る単位をすべてマージした単位を並列に流す。マージキューの待ちは、状態を読んで後の単位を始める（決定 9） |
 | 実装を流すコマンド（`ndf progress units run`・`sync`。`progress/units_cli.py` を新設し、`progress/command.py` に登録する） | supervisor の入口。`run` は工程「実装」と同じ関数を呼び、`sync` は承認したファイルを取り込む。承認の要否・承認の記録・実行対象は、スプリントの保存した状態から読む |
 | 実装のプランの実装前の確かめ（`contracts/templates/impl.json` のステップ。`ndf progress units guard`） | 分け方の承認が要るスプリントでは、単位を流す処理が起動した単位だけを通す。どの入口が組んだプランにも当たる |
-| #4369 の、表を読むコード（`core/plan/review_units_decide.py`） | このコードを呼ぶのは、この変更より前に承認した表と変換した結果を照合する処理だけにする（決定 10）。単位を流す処理は表を読まない |
+| #4369 の、表を読むコード（`core/plan/review_units_decide.py`） | この変更より前に作ったスプリントの経路だけが使う（決定 10）。単位のファイルを使う経路は表を読まない |
 | 工程の定義（`stages/design.json`・`document-review.json`） | `standard`・`legacy-refactor` のマージ・MVV 判定・承認の前の確認・ゲートを、設計からドキュメントレビューへ移す |
 | 工程の出力と判定の入力（`progress/definition.py`・`domains/records/{cli,mvv_gate}.py`） | MVV 判定のステップを流さないモードでは、その工程の出力から `mvv_gate` を外す。設計の MVV 判定の入力は、工程「設計」の形でも工程「ドキュメントレビュー」の形でも受ける。工程「ドキュメントレビュー」の判定は、レビューしたリポジトリの PR を対象にする |
 | 設計 PR をレビューするテンプレート（`contracts/templates/design-pr-review.json`。新設） | cross-review を流し、レビューしたリポジトリ・PR・HEAD・マージ先を結果の出力に返させる |
@@ -157,7 +157,7 @@ I5 の実行対象は、次を指す。
 | 承認ゲートとのつなぎ（`progress/gate/{entry,answering}.py`・`progress/{run,invoke}.py`） | 承認資料を出す時点と回答を確定する時点で記録と比べ、違えばステップを未了に戻す。承認の回答に記録を添える。MVV 判定が人の承認を省いて作った回答にも添える |
 | 承認した文書の取り込み（`progress/units_sync.py`。新設。ステップ `design-sync` と `ndf progress units sync`） | 送り先のリポジトリとブランチがゲートの記録と一致することを確かめ、スプリントブランチがまだ持たない承認した文書を取り込んで push する |
 | 送り先の URL の読み取り（`adapters/git.py`） | push の URL を読み、URL の全体を解析してリポジトリと認証情報の有無を返す。git がもう一度書き換える URL かも返す |
-| 変換・キューの読み取り・確かめ（`progress/{units_convert,units_queue,units_guard}.py`。新設） | この変更より前の表の変換、キューで待つ単位の状態、実装のプランを通すかの判定 |
+| キューの読み取り・確かめ（`progress/{units_queue,units_guard}.py`。新設） | キューで待つ単位の状態、実装のプランを通すかの判定 |
 | 上限の既定（`contracts/limits/review-units.target-lines.json`・`review-units.max-lines.json`。新設） | 400 と 1,000 |
 | 手順書と worker の定義 | 単位のファイルの書き方、工程の並びを書き直す。supervisor が単位ごとにプランを組む手順は、`ndf progress units run` を打つ手順に置き換える |
 
@@ -180,7 +180,7 @@ flowchart TB
   U --> F
 ```
 
-工程「計画」の定義と手順書は、呼び出しを持たないので図に描かない。表を読むコードは移行の照合だけが呼ぶので描かない。
+工程「計画」の定義と手順書は、呼び出しを持たないので図に描かない。表を読むコードはこの変更より前に作ったスプリントの経路だけが呼ぶので描かない。
 
 ## データ構造
 
@@ -245,7 +245,7 @@ flowchart TB
 承認の回答があるだけでは、実装を始めない。回答の後にも、設計 PR のマージと承認した文書の取り込み（`design-sync`）が残るためである。
 
 - `units run` は、工程「実装」だけを `ndf progress next` と同じ処理で流す。始める前の判定（保存した状態から次の 1 手を決める `run.decide`、工程の開始条件と入力の検査）も、流した後の記録（成功・失敗・回答の待ち）も同じである
-- 次の 1 手の工程が「実装」で、手が工程の開始か続きのときだけ流す。工程「実装」が失敗して再試行の選択を待つ状態と、回答を待つ状態では流さない。`units run` 自身の実行で失敗や再承認の待ちになった後も同じである
+- 次の 1 手の工程が「実装」で、手が工程の開始か続きのときだけ流す。工程「実装」が失敗して再試行の選択を待つ状態と、回答を待つ状態では流さない。`units run` 自身の実行で失敗や回答の待ちになった後も同じである
 - 工程「実装」を流し終えた後（開始の条件が偽で飛ばした場合を含む）の打ち直しは、何も流さず、初回と同じ成功の結果を返す。応答を受け取れなかった supervisor が、同じコマンドで成功と次の操作を確かめられるようにするためである。初回が進捗記録（課題と PR の本文）の同期の途中で中断していた場合は、同期を確かめていないという警告を添える。進捗記録の警告は、初回の後に `ndf progress resync` を打っていれば、その最後の結果に置き換える。書けていれば警告は消える
 - `ndf progress next` が起動した作業がまだ動き始めていないときも流さず、その作業を待つ結果を返す
 - supervisor は工程「実装」を `units run` で流し終え、`ndf progress finish` は打たない
@@ -284,7 +284,7 @@ push するときは、照合した URL を相手にし、ゲートの記録の�
 
 ##### 送り先の URL
 
-取り込み（`sync`）と変換の反映は、最初の通信の前に push の URL を 1 回読み、次の条件をすべて確かめる。通った URL の文字列を、そのまま `git fetch` と `git push` に渡す。リモート名では送らない。照合の後に設定を読み直すと、照合していない相手へ送れるためである。
+取り込み（`sync`）は、最初の通信の前に push の URL を 1 回読み、次の条件をすべて確かめる。通った URL の文字列を、そのまま `git fetch` と `git push` に渡す。リモート名では送らない。照合の後に設定を読み直すと、照合していない相手へ送れるためである。
 
 | 条件 | 理由 |
 | --- | --- |
@@ -420,7 +420,9 @@ flowchart TB
   B -->|同じ| C["check"]
   R -->|要らない| A{"単位の欄か<br/>単位のファイルがある"}
   A -->|どの課題にも無い| OLD["今と同じ（impl を 1 回）"]
-  A -->|ある| C
+  A -->|単位のファイルがある| C
+  A -->|単位の欄だけがあり<br/>定義に plan_omitted が無い| T["#4369 の表の経路"]
+  A -->|単位の欄だけがあり<br/>定義に plan_omitted がある| X
   C -->|違反| X
   C -->|通る| G["先に要る単位がすべてマージ済みの<br/>単位を起動待ちのキューに入れる"]
   G --> W["作業場所を順に用意し、同時の上限まで<br/>impl のプランを並列に流す"]
@@ -436,10 +438,11 @@ flowchart TB
 - 図の「単位の欄」は、実装計画の「レビューの単位」の欄を指す
 - 図の「分け方の承認が要る」は、スプリントが保存した工程の定義で、工程「ドキュメントレビュー」の設計承認ゲートがそのモードに流れることをいう。`documentation` の設計承認ゲートは工程「設計」にあり、実装計画より前なので、当たらない
 - 承認が要るときの実行対象は、ゲートの記録から復元する。実装計画を省いた課題は、課題全体を 1 つの単位にする。全部の課題が省いた課題でも、`impl` を 1 回にまとめず、承認資料に載せた課題ごとの単位を流す
-- 「今と同じ（impl を 1 回）」は、分け方の承認が要らないモードと、古い定義のスプリントだけが通る
+- 図は、工程「実装」に `per_unit` がある定義の流れである。`per_unit` が無い定義は図に入らず、単位の表があっても `impl` を 1 回流す。図の中の「今と同じ（impl を 1 回）」は、承認が要らず、単位の欄もファイルも無いときに通る（決定 10）
+- 「#4369 の表の経路」は、読んだ単位を並びの順に 1 つずつ流す
 - `gathered` は、すべての単位をスプリントブランチへ集めた時点の記録で、後のコードレビューの起点になる
 - 単位 1 つ分の作業場所・プラン・レビュー・マージ・打ち直し（止まった後の流し直し）は #4369 の処理を呼ぶ。作業場所の起点・マージする時点・キューの待ちの確かめ方は決定 9 に合わせる
-- この変更より前に作ったスプリントで、実装計画に単位の欄があり、単位のファイルへの変換が終わっていないときは、始める前に変換する（決定 10）
+- この変更より前に作ったスプリントは、単位のファイルへ変換せず、保存した工程の定義の並びのまま今の経路で流す（決定 10）
 - 単位の欄がある課題と無い課題が混ざるときは、欄の無い課題は、課題全体を 1 つの単位にする。この単位は触るファイルが分からないので、ほかの単位と並列にしない。単位のファイルに書いた単位に実行中や待ちが無くなった後に、課題の番号の順に 1 つずつ流す。待ちの上限の時間を超えてキューに残る PR も、待ちに数える。単位のファイルに書いた単位が失敗していても流す。実装計画を省いた課題の単位も同じである
 - この変更より後に作ったスプリントで、実装計画に単位の欄があるのに単位のファイルが無いときは、始めずに止まる
 
@@ -488,17 +491,17 @@ flowchart TB
 - **選んだ案**: `ndf progress next` の工程「実装」に #4369 が足す処理を前提にし、#3702 の実装は #4369 の実装のマージの後に始める
 - 採らなかった案: #3702 で流す処理も作る（#4369 と同じファイルに同じ仕組みを 2 回作る）
 - 採らなかった案: supervisor がプランを組む手順の上にだけ足す（並列と承認の確かめを手順書で守らせることになり、読み落とせる）
-- **代償**: #4369 の実装が入るまで着手できない
+- **代償**: #4369 の実装が入るまで着手できなかった（2026-11-27 に [PR #4567](https://github.com/devbasex/ai-plugins/pull/4567) で `main` に入った）
 - 根拠: Value 3 / Value 11（MVV バージョン 11）
 
 ### 決定 3: 単位の SSOT を 1 つにするため、実装計画と組の JSON ファイルを SSOT にし、設計の結果の表は課題ごとのまま残す
 
 - **質問**: 機械が読む形をどこに置くか（要求の未決の「設計の結果の表を広げるか」）
-- **選んだ案**: 単位のファイルを SSOT にし、実装計画の 2 つの表は `render` が作る。単位を流す処理は表を読まない。#4369 の表を読むコードは、この変更より前に承認した表との照合（決定 10）だけに使う。設計の結果の表は変えない。1 つの課題を複数の単位に分ける形と食い違う `design_gaps` は消す
+- **選んだ案**: 単位のファイルを SSOT にし、実装計画の 2 つの表は `render` が作る。単位を流す処理は表を読まない。#4369 の表を読むコードは、この変更より前に作ったスプリントの経路（決定 10）だけに使う。設計の結果の表は変えない。1 つの課題を複数の単位に分ける形と食い違う `design_gaps` は消す
 - 採らなかった案: 実装計画の Markdown の表を SSOT にする（タスクごとの行数・依存・理由を持つと列が増え、書き崩しで読めなくなる）
 - 採らなかった案: 設計の結果の表に単位の列を足す（課題 1 つが 1 行という読み手を作り直すことになる）
 - 採らなかった案: 単位のファイルと表の両方を読む（同じ事実の読み手が 2 つになる）
-- **代償**: 計画の担当は JSON を書く。この変更の前に表だけで書いた計画は、単位のファイルを足すまで流れない
+- **代償**: 計画の担当は JSON を書く。この変更より後に作ったスプリントは、表だけで書いた計画では、単位のファイルを足すまで流れない
 - 作り方: 自前で作る
 - 比べた候補: PRD3 / LIB3
 - 根拠: Value 8 / Value 11（MVV バージョン 11）
@@ -644,48 +647,19 @@ flowchart TB
 ### 決定 10: 分けたはずの変更が 1 本にならないよう、単位を読めないときは止める
 
 - **質問**: 単位のファイルが無い・読めない・依存が循環するときと、この変更より前のスプリントをどう扱うか（要求の未決）
-- **選んだ案**: 実装計画に単位の欄があるのに単位のファイルが無いか読めない・違反があるときは、始めずに理由を返す。分け方の承認が要らないスプリントで、どの課題にも欄もファイルも無いときは今の流れにする。分け方の承認が要るスプリントは、承認した単位を流す（決定 11）。この変更より前に作ったスプリントは、保存した工程の定義の並びのまま流れ、単位のファイルへ変換してから実装に進む
-- **この変更より前に実装計画を書いたスプリント**: 利用者が普段どおり実装を再開すれば、変換して続ける
-  - **入口**: 工程「実装」の単位を流す処理は、`ndf progress next` と `ndf progress units run` の共通の関数である。古い定義のスプリントで実装計画に単位の欄があれば、この関数が、変換が終わっているかを確かめる
-  - **変換**: 工程「計画」と同じ担当を、その場で呼ぶ。プランは、push のステップを持たない新設の `implementation-plan-convert` を使う。担当は実装計画の単位の表とタスク分解から単位のファイルを作り、コミットする。push はしない。人は書かない。機械だけでは移せないのは、表がタスクごとの触るファイルと見込みの行数を持たないためである
-  - **結果の置き場**: 変換の結果は、照合か再承認が済むまで手元だけに置き、スプリントブランチに載せない。利用者が却下した分け方が、共有のブランチに残らないようにするためである。担当は、上の「送り先の URL」を通った URL の先端から作る一時の作業場所で書く。手元が送り先より古いまま変換し直して、競合を繰り返さないためである。コミットはローカルの ref（`refs/ndf/convert/<ステートマシンの ID>`）で持つ。手元のスプリントブランチにも載せないのは、開始前の確かめが手元のコミットを push するためである
-  - **反映**: 照合が一致するか、有効な再承認があれば、次の順に進める。スプリントの作業場所は、push が通るまで変えない
-    1. 「送り先の URL」を通った URL から読んだスプリントブランチの先端に、持っておいたコミットの変更だけを載せたコミット（送るコミット）を、一時の作業場所で作る
-    2. 送るコミットで、変換が変えた範囲を確かめる。実装計画で変えてよいのは「レビューの単位」と「並列と直列」の 2 つのセクションだけで、`check --docs` も通る必要がある。違反があれば変換し直す。ただし、変換の担当を起動できるのは、1 回の `convert` で 2 回まで（最初の変換と、やり直し 1 回）とする。初回の実行にも打ち直しにも、同じ上限が当たる。手順 1 で持っておいたコミットを先端へ載せる cherry-pick が競合し、変換し直すための起動も、この回数に含める。2 回目でも違反か競合があれば、最後の候補と違反の一覧を保存して止まる。同じ変換の誤りが続くとき、AI の起動とトークンの費用を払い続けないためである（MVV の Value 2「費用・時間・繰り返しの上限に当たれば、手を広げずにやめるか縮める」）
-    3. 送るコミットが承認した内容と同じかを、承認の種類ごとに次のとおり確かめる。差があれば push せず、送るコミットに対して再承認を求める
-       - 再承認を受けた場合: 旧い表との照合の結果によらず、単位のファイル・実装計画・実行対象が承認した内容と同じことを確かめる。承認を待つ間に先端が進むと、送る内容が承認した内容と変わりうるためである
-       - 再承認を受けておらず、旧い設計承認の HEAD に単位の表がある場合: 旧い表と照合し、実装計画の本文もその HEAD と比べる。本文は、変換が書き換える 2 つのセクションを除いて比べる。設計承認の後から変換までにタスクの本文が書き換わると、単位の分け方が一致していても、承認していない本文が担当へ渡るためである
-       - 設計承認の回答が無いか、その HEAD に単位の表が無い場合（実装計画を承認の後に書いた場合）: 比べる相手が無いので、照合も本文の比較もせず、再承認も求めない（この決定の末尾）
-    4. 承認した文書の取り込み（`sync`）と同じ確かめを通す。相手の URL は手順 1 で照合した値で、読み直さない。送り先のリポジトリとブランチがスプリントの状態と合い、先端から増えるのは変換のコミット 1 つで、変えるのは単位のファイルと実装計画だけである。手元だけのコミットを公開しないためである
-    5. push の直前に、送るコミットの SHA と、照合に使った承認（旧い設計承認の HEAD か、再承認の記録）を、スプリントの作業の保存先の `convert.json` に書く。push の後に止まっても、再開したときに、何を承認して送ったかを読めるようにするためである
-    6. 送るコミットをその URL へ push し、通った後にスプリントの作業場所を進める。push が拒否されても手元のスプリントブランチは変わらないので、打ち直しは開始前の確かめを通り、新しい先端に対して 1 からやり直す
-  - **変換の後の実装の指示**: 担当（worker）へ渡すタスクの本文は、`convert.json` の送ったコミットの実装計画から取り出す。決定 11 が新しいスプリントで記録の HEAD から取り出すのと同じである。変換の後にスプリントブランチの実装計画のタスクの本文が書き換わっても、承認していない本文で実装は進まない
-  - **再開点**: 工程「計画」は開き直さず、工程「実装」を進行中のままにする。ファイルがあるだけでは変換を終えたとせず、次の表の止まった所から続ける
+- **選んだ案**: 実装計画に単位の欄があるのに単位のファイルが無いか読めない・違反があるときは、始めずに理由を返す。分け方の承認が要らないスプリントで、どの課題にも欄もファイルも無いときは今の流れにする。分け方の承認が要るスプリントは、承認した単位を流す（決定 11）
+- **この変更より前に作ったスプリント**: 単位のファイルへ変換せず、保存した工程の定義の並びのまま、今の経路で流す。上の「欄があるのにファイルが無ければ始めない」は当てない。この変更より前に作ったかは、保存した定義の工程「実装」の `optional_inputs` に `plan_omitted` が無いことで見分ける
 
-    | 打ち直しの時点の単位のファイル | 続ける処理 |
-    | --- | --- |
-    | 手元に持つコミットもリモートのスプリントブランチのファイルも、無い・読めない・確かめの違反がある | 変換の担当を呼ぶ |
-    | 担当が書いて確かめを通るが、コミットしていない | コミットして手元に持つ |
-    | 手元に持つコミットがあり、リモートのスプリントブランチに無いか中身が違う | 下の照合へ進み、通れば上の「反映」の順に進める |
-    | 確かめを通り、リモートのスプリントブランチに同じ中身がある | `convert.json` の送ったコミットが今の先端の祖先で、単位のファイルがそのコミットと同じ（決定 11 と同じく `units[].actual_lines` を除いて比べる）なら、変換を終える。`convert.json` が無いか、どちらかが合わなければ、変換の後に誰かが書き換えたか、変換を通らずに置かれた中身なので、今の先端に対して再承認を求める。承認されたら、そのコミットを送ったコミットとして `convert.json` に書く（push するものは無い） |
-  - **旧い承認の対象**: 保存した設計承認ゲートの承認の回答が見た HEAD から、実装計画を読む（`git show`）。その HEAD に単位の表があれば、利用者が承認した分け方である
-  - **照合**: 表を #4369 の読み手で読み、単位のファイルと比べる。比べるのは、単位の名前、含むタスク、単位ごとの先に要る単位である。実行順の番号は比べない。番号が同じでも、待つ相手が減ることがあるためである
-    - 旧い表の先に要る単位は、旧い実行の規則から戻す。「実行順」の列があれば、値がその単位より小さい単位のすべてである。列が無ければ、#4369 の順（行の順。プレリファクタリングをするならその単位が先頭）で前にある単位のすべてである。対象は同じ表の中の単位とする
-    - 旧い表の先に要る単位が、新しい依存（間接を含む）にすべて含まれていれば、順序は保たれている。旧い表でたどれる待ちが 1 組でも新しい依存でたどれなくなれば違いに数え、再承認を求める
-    - 新しい依存で増えてよい待ちは、根拠のある待ちだけである。旧い方式で並行して始められた単位を、根拠なく先行の単位のレビュー・CI・マージに待たせないためである（MVV の Value 5「並べられる作業は並べて進め」）。比べるのは直接の依存の辺ではなく、間接を含めた「どの単位がどの単位を待つか」の組である
-      - 根拠のある待ちは、次の 2 種類の辺をつないだグラフで、間接を含めてたどれる組である。1 つは旧い表の先に要る単位、もう 1 つは触るファイル（`touches`）が重なる 2 つの単位の間の、新しい依存と同じ向きの辺（規則 U4 が依存を求める）である
-      - 新しい依存で間接を含めてたどれる組のうち、根拠のある待ちに無い組が 1 つでもあれば違いに数え、再承認を求める
-      - 例: 旧い表で B が A を待ち、C は待たないとする。B と C の触るファイルが重なり、C を B の後にすると、C は A も間接に待つ。A→B（旧い順序）と B→C（U4）をつなぐとたどれるので、根拠のある待ちである。一方、B と C の触るファイルが重ならないのに C を B の後にすれば、C が B と A を待つ組はどちらも根拠が無いので、違いになる
-    - 変換では、名前と含むタスクを表のまま移し、旧い順序を理由つきの依存（理由は「承認した表の順」）で書く
-  - **再承認**: 照合が違えば（確かめの違反を直すために変えた場合を含む）、旧い表と新しい分け方を並べて、工程「実装」の回答の待ちとして記録し、承認を求める。資料には、再承認が必要になった理由と、前回承認した内容から変わった実装計画と実行対象も載せる。変えた設計の承認の取り直しであり、承認ゲートの種類は増やさない。再承認の記録と確かめ方は、次の 1 通りである
-    - 変換の処理が、ゲートの記録と同じ形の記録を作る。レビューの HEAD の代わりに単位のファイルを含むコミット（手元に持つコミット）を持ち、実行対象・上限・受け入れ条件の数を持つ
-    - 回答は、人が `ndf progress next` の承認の待ちに `ndf answer` で返す。回答のイベントがこの記録を持つ。回答できる者の決まりは今の `ndf answer` のままである
-    - `ndf progress units run` は回答を引数で受けない。再承認が要れば、`ndf progress next` と同じく回答の待ちを記録して返す
-    - 有効かは、決定 11 の表の 4 つの比較をこの記録に当てて確かめる。単位のファイルが同じでも、実行対象が変われば問い直す
-    - 工程「実装」の共通の関数が実装を始めるのは、旧い表との照合が一致する場合と、有効な再承認の記録がある場合だけである
-  - 設計承認ゲートの承認の回答が無いか、その HEAD に単位の表が無ければ（実装計画を承認の後に書いた場合）、人が承認した分け方が無いので、再承認は要らない。回答があるのに HEAD を読めなければ、始めずに止まる
+  | 保存した定義と実装計画 | 流し方 |
+  | --- | --- |
+  | 工程「実装」に `per_unit`（単位ごとに流す指定。#4369 が足す）が無い | #4369 の決定 4 のとおり、`impl` を 1 回 |
+  | `per_unit` があり、単位のファイルがある | 今のコードが単位のファイルを読む |
+  | `per_unit` があり、単位の欄があって単位のファイルが無い | #4369 の表の経路（`units_invoke._read_units` が表を読み、並びの順に 1 つずつ流す） |
+  | `per_unit` があり、単位の欄もファイルも無い | 今の流れ（`impl` を 1 回） |
+
 - 採らなかった案: 課題 1 つを 1 単位にして流す（#3698 と同じ 1 本の PR が気づかれずにできる。#4369 の決定 2 とも食い違う）
-- **代償**: 途中のスプリントは、最初の再開で変換の担当の起動が 1 回増える。#4369 の表を読むコードを、移行の照合のために残す
+- 採らなかった案: この変更より前のスプリントを、AI の担当に単位のファイルへ変換させ、承認した表と違えば承認を取り直してから流す。後方互換のための仕掛けで、利用者に普及する前の今は要らず、今の経路で流せるので止まるスプリントも無い。実装（[PR #4768](https://github.com/devbasex/ai-plugins/pull/4768)）はレビューのたびに送り先の確かめ・削除・上書きの指摘が増え、約 2,500 行になった
+- **代償**: この変更より前に作ったスプリントは、承認の記録との比較を受けない。単位のファイルが無ければ、単位の大きさの上限の確かめと並列も受けない。#4369 より前に作ったスプリントは、単位の表があっても分けずに 1 本で実装される
 - 根拠: Value 3 / Value 13（MVV バージョン 11）
 
 ### 決定 11: 承認していない分け方を流さないため、実装の開始で単位のファイルと実行対象を承認の記録と比べる
@@ -717,7 +691,7 @@ flowchart TB
 
     | 場合 | 扱い |
     | --- | --- |
-    | 分け方を承認しないモード（`standard`・`legacy-refactor` 以外）と、古い定義のスプリント | この表の比較はしない。古い定義のスプリントで旧い設計承認がある場合は、決定 10 の照合をする |
+    | 分け方を承認しないモード（`standard`・`legacy-refactor` 以外）と、古い定義のスプリント | この表の比較はしない |
     | 承認が要る定義とモードなのに、承認の記録を取れない | 実装を始めない。保存した状態をバックアップから戻す（`ndf progress restore`）か、利用者に判断を求める。設計 PR をマージした後は、工程「ドキュメントレビュー」を流し直さない（#4420 の条件 2） |
     | スプリントの保存した状態を読めず、承認が要るかを判定できない | 実装を始めない |
 - 採らなかった案: 読んだ全文書のハッシュを記録して比べる（設計書の直しや、実際の行数の追記と打ち直しでも実装が止まる）
@@ -738,7 +712,7 @@ flowchart TB
 - **質問**: supervisor が回す経路をどうするか
 - **選んだ案**: `ndf progress units run` を足す。中身は `ndf progress next` の工程「実装」が呼ぶ関数と同じである
   - 承認の照合・単位の確かめ・作業場所・プランの組み立て・並列の実行・マージ・打ち直しの開始位置は、この関数が決める。supervisor は組み立てない
-  - `agent-layers.md` の、AI が表を読んで単位ごとにプランを組む手順は、このコマンドを打つ手順に置き換える
+  - `agent-layers.md` の、AI が表を読んで単位ごとにプランを組む手順は、このコマンドを打つ手順に置き換える。この変更より前に作ったスプリントのための今の手順は残す
   - `doc_prs: base` では、どちらの経路も先に `ndf progress units sync` で取り込む
   - 実行計画（スプリントの作業の順と進み具合の予定表）の実装の行は、`check` の `items` から置く
 - 手で組んだプランは、実装のテンプレート（`impl.json`）のステップ `ndf progress units guard`（マージ済みの確かめの次で、実装の前）が確かめる。`ndf route render implement` など、どの入口で組んだプランもこのテンプレートを使う
@@ -790,7 +764,7 @@ flowchart TB
   - 工程「設計」の出力から `standard`・`legacy-refactor` の `mvv_gate` が無くなり、ドキュメントレビューが持つ。出力を読む側とテストを同じ単位で直す
   - 手順や変更の中には、工程「設計」の終わりに設計 PR がマージ済みだと仮定するものがある。これらは、ドキュメントレビューの後を前提にするように直す。[#4295](https://github.com/devbasex/ai-plugins/issues/4295) の設計は、並行で進める作業ごとに計画の時点で予想した「触るファイル」の一覧を、設計書の触るファイルの一覧へ置き換える。置き換える時点はドキュメントレビュー（設計 PR のマージ）の後なので、この順と合う
   - `.ndf/project.json` の `workflow.launch.review` でレビューの起動を差し替えたプロジェクトは、起動を直すまで `standard`・`legacy-refactor` のドキュメントレビューで止まる。設計 PR のレビューは、起動の後ろに `--follow-base`・`--findings` を足して打ち、結果の `outputs.reviewed` を読むためである。直し方は、設定を削って既定の起動に戻すか、起動に 2 つの引数を受けさせ、`--follow-base` を受けたら PR の今の宛先を比較元にして、結果の `outputs.reviewed` に `{"repo","pr","head","base"}` を返すことである
-  - push の URL が次のどれかだと、`design-sync`（取り込むものが無い場合も確かめる）と変換が止まる。認証情報を URL に埋めている（CI や devcontainer の `x-access-token` の形）、ssh の設定の別名（`git@github-work:`）や `ssh.github.com`、push の URL が 2 つ以上、`insteadOf`・`pushInsteadOf` がもう一度当たる。直し方は「送り先の URL」にある
+  - push の URL が次のどれかだと、`design-sync`（取り込むものが無い場合も確かめる）が止まる。認証情報を URL に埋めている（CI や devcontainer の `x-access-token` の形）、ssh の設定の別名（`git@github-work:`）や `ssh.github.com`、push の URL が 2 つ以上、`insteadOf`・`pushInsteadOf` がもう一度当たる。直し方は「送り先の URL」にある
   - URL を相手に push するので、手元の `refs/remotes/<remote>/<ブランチ>` は進まない。次の開始前の確かめの取得で進む
   - 送り先の照合が見るのは git に渡す URL までである。ssh の設定の `HostName`、`core.sshCommand`、プロキシ、GitHub のリポジトリ改名の転送、照合の後に利用者が git の設定を書き換えることは防がない。利用者の環境の設定であり、承認した人の意図と別の相手を仕込める者は、ほかの経路でも送れるためである
   - **設計 PR のマージで、宛先の照合とマージ要求の間の隙間は、防がずに受け入れる案である。受け入れてよいかは、設計の承認で人が決める**。GitHub がマージとキュー投入の条件にできるのは HEAD だけである
@@ -800,7 +774,7 @@ flowchart TB
     - 採らなかった案 2: 設計 PR を人がマージする（毎回、人の操作が 1 回増える）。この設計では、設計 PR は今と同じく NDF がマージする
   - 見込みの行数が外れても、この仕組みは実際の行数で止めない。実装の途中の分け直しは扱わない（決定 11）
 - **同じファイルを触る変更**（後からマージする側が合わせる）:
-  - #4369 の実装: 決定 2 のとおり先に入れる。詳細設計（PR #4567）の関数名が変われば、この変更の詳細設計と実装計画を実装の開始で合わせる
+  - #4369 の実装: 2026-11-27 に PR #4567 で `main` に入った（決定 2）。この変更の詳細設計と実装計画の関数名が実物と違えば、実装の開始で合わせる
   - [テンプレートの書き直し（PR #4548）](https://github.com/devbasex/ai-plugins/pull/4548): 実装計画のテンプレートのファイルが変わる。このテンプレートには「単位の分け方の理由」を書く行がある。理由は次の 2 つに分け、後からマージする側がこの形にそろえる
     - 単位に分けた理由は、実装計画のこの行に書く
     - ある単位を先に要るとした理由は、単位のファイルの `units[].after[].reason` に書く。`render` が実装計画の表に表示する
@@ -832,7 +806,7 @@ flowchart TB
 | --- | --- | --- |
 | 受け入れ条件 1（実装計画を設計 PR に載せる。ゲートは増えない） | `standard`・`legacy-refactor` で「計画」が詳細設計の後・再構成の前にあり、設計承認ゲートがドキュメントレビューに 1 つだけある。マージは承認した HEAD で行う。ほかのモードの流れるステップは変わらない | ゲートを設計に残す・2 つにする・承認の前にマージする・ほかのモードの並びを変えると落ちる |
 | #4420 の条件 1・2 | `standard`・`legacy-refactor` を `ndf progress next` の定義の順に流すと、承認ゲートの待ちは「詳細設計」の完了の後に 1 回だけ来る。マージは承認の後で、マージの後に「詳細設計」「再構成」「ドキュメントレビュー」のレビューは流れない。マージ済みの PR が承認の対象と違えば、流し直さずに止まる | ゲートを詳細設計の前に置く・マージの後に同じ工程を流すと落ちる |
-| I8（送り先の確かめ） | push の URL が別のリポジトリ・別ホストの同じ所有者名とリポジトリ名（`notgithub.com`・`github.com.example.com`）・解析できない形・認証情報を含む・2 つ以上・git がもう一度書き換える、作業場所が別のブランチ、スプリントの状態と作業場所がそろって承認の時点と別のブランチ、ゲートの記録にスプリントブランチが無い、手元のスプリントブランチに送り先に無い別のコミットがある、のどれでも、コミットも push も起きない。取り込みと変換の反映の両方で縛る。取得と push の引数は照合した URL で、認証情報を含まない。読み取り用と書き込み用の URL が違っても、送り先に届けば完了にする | 確かめを外す・URL の部分一致で照合する・取得先の URL だけを見る・リモート名で送る・変換が照合の前に取得する・コミットした後に確かめる・今の状態と作業場所だけを突き合わせる・手元だけのコミットも送る・取得先の URL の先端で完了を判定すると落ちる |
+| I8（送り先の確かめ） | push の URL が別のリポジトリ・別ホストの同じ所有者名とリポジトリ名（`notgithub.com`・`github.com.example.com`）・解析できない形・認証情報を含む・2 つ以上・git がもう一度書き換える、作業場所が別のブランチ、スプリントの状態と作業場所がそろって承認の時点と別のブランチ、ゲートの記録にスプリントブランチが無い、手元のスプリントブランチに送り先に無い別のコミットがある、のどれでも、コミットも push も起きない。取得と push の引数は照合した URL で、認証情報を含まない。読み取り用と書き込み用の URL が違っても、送り先に届けば完了にする | 確かめを外す・URL の部分一致で照合する・取得先の URL だけを見る・リモート名で送る・コミットした後に確かめる・今の状態と作業場所だけを突き合わせる・手元だけのコミットも送る・取得先の URL の先端で完了を判定すると落ちる |
 | 受け入れ条件 2（実行順と並列・直列の表）・I2 | `render` が実行順・先に要る単位・マージの順と、並列と直列の理由を書く。理由の無い依存は止まる。`check --docs` は手で直した表を落とす | 理由が空でも通る・表の食い違いを見逃すと落ちる |
 | 受け入れ条件 3（単位を機械が読む形で出し、依存の順に流す）の出力 | `check` の結果が単位・実行順・触るファイル・受け入れ条件を持つ。結果の単位は担当タスクと所属の課題を持つ | 担当タスクが結果に無いと落ちる |
 | 受け入れ条件 3（単位を機械が読む形で出し、依存の順に流す）の起動 | 工程「実装」は依存の無い単位を同時に流し、上限を超える分は枠が空いたら始める。先に要る単位をマージした単位は、依存していない単位の実行中でも始める | 1 つずつ流す・実行順ごとに区切って待つ・空いた枠を埋めない・上限の本数を超えて同時に流すと落ちる |
@@ -850,10 +824,10 @@ flowchart TB
 | 欠落の確かめ | 省いていない課題の単位のファイルが 1 件でも無ければ、`check --docs` が止まる。省いた課題と、扱いが「マージする」（他の課題へ統合する）「閉じる」の課題では止まらない。実装計画か単位のファイルの片方にしかないタスクがあれば止まる。実装計画に同じ番号のタスクが 2 つあれば止まる | 見つかったファイルだけを確かめる・JSON から漏れたタスクを見逃す・番号の重なりを集合にして通すと落ちる |
 | 利用上限 | 1 つの単位が `usage_limit` を返すと新しい単位を始めず、起動済みの結果を保存する。ほかの理由の失敗では、依存していない単位を始める | 利用上限の後も起動する・起動済みの結果を捨てると落ちる |
 | `doc_prs: base` | 承認の回答が無い・変更要求の後・設計 PR が未マージのときは、`sync` は取り込みも push もしない。スプリントブランチ側も同じファイルを変えていれば、その変更を残して止まる。取り込み済みの打ち直しは何もしない。`sync` の後、承認した内容と同じときだけ実装が始まる | 回答の前に push する・取り込まずに進む・違う内容を push する・スプリント側の追記を上書きする・未コミットの編集を上書きする・push の失敗の後にリモートへ届かないまま完了にすると落ちる |
-| 決定 12（`units run` の起動） | `units run` で失敗した後の打ち直しと、回答の待ちの間は、実装を起動しない。再承認の待ちは `next` に引き継がれる。`next` が起動した作業が動き始める前と、工程の開始条件が偽のときも起動しない | 工程のイベントを書かない・起動マーカーを見ない・開始前の検査を飛ばすと落ちる |
+| 決定 12（`units run` の起動） | `units run` で失敗した後の打ち直しと、回答の待ちの間は、実装を起動しない。`units run` で生じた回答の待ちは `next` に引き継がれる。`next` が起動した作業が動き始める前と、工程の開始条件が偽のときも起動しない | 工程のイベントを書かない・起動マーカーを見ない・開始前の検査を飛ばすと落ちる |
 | I6 | 1 つの単位がその単位だけの理由で失敗したら、それに依存する単位だけを始めず、ほかは流してマージする。打ち直しはマージ済みを飛ばす | 依存する単位を始める・依存していない単位を止める・成功した単位を捨てると落ちる |
 | 決定 1 | 承認の変更要求の指摘が修正の対象に渡り、直した後に `check` が再び流れる | 指摘を捨てる・確かめを飛ばすと落ちる |
-| 決定 10 | この変更より後のスプリントは、欄があるのにファイルが無い・読めないと始まらない。この変更より前のスプリントは、実装の再開で変換してから始まる。コミットか push が失敗した後の打ち直しは続きを実行し、リモートに反映した後の打ち直しは変換しない。照合か再承認が済むまで、スプリントブランチは手元もリモートも変わらない。先端が進んで承認した内容と変われば再承認を求め、push の拒否の後の打ち直しは反映まで進み、手元だけのコミットは公開しない。旧い承認の表で待っていた単位を待たなくなる変換は、再承認の回答があるまで始まらない | 1 単位にまとめる・工程「計画」の流し直しを求める・ファイルがあるだけで push を飛ばす・再承認の前に push する・先端へ載せ直したコミットを確かめずに push する・作業場所を先に進めて打ち直しを止める・実行順の番号が同じなら通す・変えた分け方を承認なしで流すと落ちる |
+| 決定 10 | この変更より後のスプリントは、欄があるのにファイルが無い・読めないと始まらない。この変更より前のスプリントは、単位のファイルが無くても今の経路で流れる（`per_unit` の無い定義は `impl` を 1 回。`per_unit` があり単位の欄があれば表の経路） | 1 単位にまとめる・古い定義のスプリントを単位のファイルが無いとして止める・新しいスプリントを表の経路で流すと落ちる |
 
 受け入れ条件 8 の入力は、実装計画の Task 3 の担当が次のように作り、fixture に置く。
 
@@ -868,13 +842,13 @@ flowchart TB
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #3702 | 実装する | — | `plugins/ndf/contracts/workflow/review-units.schema.json`（新設）、`plugins/ndf/contracts/limits/review-units.target-lines.json`（新設）、`plugins/ndf/contracts/limits/review-units.max-lines.json`（新設）、`plugins/ndf/contracts/schemas/project-workflow.schema.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/contracts/schemas/io/`、`plugins/ndf/contracts/workflow/context.schema.json`、`plugins/ndf/contracts/workflow/stages/design.json`、`plugins/ndf/contracts/workflow/stages/document-review.json`、`plugins/ndf/contracts/workflow/stages/plan.json`、`plugins/ndf/contracts/workflow/stages/plan-design.json`（新設）、`plugins/ndf/contracts/workflow/stages/implement.json`、`plugins/ndf/contracts/workflow/modes/standard.json`、`plugins/ndf/contracts/workflow/modes/legacy-refactor.json`、`plugins/ndf/contracts/templates/design-pr-review.json`（新設）、`plugins/ndf/contracts/templates/docs-ci.json`（新設）、`plugins/ndf/contracts/templates/design-merge-approved.json`（新設）、`plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/contracts/templates/implementation-plan.json`、`plugins/ndf/contracts/templates/implementation-plan-convert.json`（新設）、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/src/ndf/core/plan/units_decide.py`（新設）、`plugins/ndf/src/ndf/core/plan/units_files.py`（新設）、`plugins/ndf/src/ndf/core/plan/cli.py`、`plugins/ndf/src/ndf/core/plan/inputs_decide.py`、`plugins/ndf/src/ndf/core/plan/queue_decide.py`、`plugins/ndf/src/ndf/core/plan/review_units_decide.py`、`plugins/ndf/src/ndf/progress/design_record.py`（新設）、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/units_queue.py`（新設）、`plugins/ndf/src/ndf/progress/units_convert.py`（新設）、`plugins/ndf/src/ndf/progress/units_sync.py`（新設）、`plugins/ndf/src/ndf/progress/units_guard.py`（新設）、`plugins/ndf/src/ndf/progress/units_cli.py`（新設）、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/folding.py`、`plugins/ndf/src/ndf/progress/definition.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/store.py`、`plugins/ndf/src/ndf/progress/gate/entry.py`、`plugins/ndf/src/ndf/progress/gate/answering.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/settings.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/mvv_gate.py`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/skills/implementation-plan/SKILL.md`、`plugins/ndf/skills/design/SKILL.md`、`plugins/ndf/skills/requirements-design/references/document-roles.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/agent-layers.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`plugins/ndf/skills/development-workflow/references/stage-notes.md`、`plugins/ndf/skills/issue-plan-strategy/references/execution-plan.md`、`plugins/ndf/tests/core/plan/test_units_decide.py`（新設）、`plugins/ndf/tests/core/plan/test_units_files.py`（新設）、`plugins/ndf/tests/core/plan/fixtures/units/issue-3672.units.json`（新設）、`plugins/ndf/tests/core/plan/test_inputs.py`、`plugins/ndf/tests/progress/test_design_record.py`（新設）、`plugins/ndf/tests/progress/gate/test_gate_design_record.py`（新設）、`plugins/ndf/tests/progress/test_units_invoke.py`、`plugins/ndf/tests/progress/test_units_parallel.py`（新設）、`plugins/ndf/tests/progress/test_units_convert.py`（新設）、`plugins/ndf/tests/progress/test_units_sync.py`（新設）、`plugins/ndf/tests/progress/test_units_guard.py`（新設）、`plugins/ndf/tests/progress/test_definition.py`、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/adapters/test_ci_cli.py`、`plugins/ndf/tests/adapters/test_github.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_run.py`、`plugins/ndf/src/ndf/progress/stages.py`、`plugins/ndf/src/ndf/progress/stage_inputs.py` |
+| #3702 | 実装する | — | `plugins/ndf/contracts/workflow/review-units.schema.json`（新設）、`plugins/ndf/contracts/limits/review-units.target-lines.json`（新設）、`plugins/ndf/contracts/limits/review-units.max-lines.json`（新設）、`plugins/ndf/contracts/schemas/project-workflow.schema.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/contracts/schemas/io/`、`plugins/ndf/contracts/workflow/context.schema.json`、`plugins/ndf/contracts/workflow/stages/design.json`、`plugins/ndf/contracts/workflow/stages/document-review.json`、`plugins/ndf/contracts/workflow/stages/plan.json`、`plugins/ndf/contracts/workflow/stages/plan-design.json`（新設）、`plugins/ndf/contracts/workflow/stages/implement.json`、`plugins/ndf/contracts/workflow/modes/standard.json`、`plugins/ndf/contracts/workflow/modes/legacy-refactor.json`、`plugins/ndf/contracts/templates/design-pr-review.json`（新設）、`plugins/ndf/contracts/templates/docs-ci.json`（新設）、`plugins/ndf/contracts/templates/design-merge-approved.json`（新設）、`plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/src/ndf/core/plan/units_decide.py`（新設）、`plugins/ndf/src/ndf/core/plan/units_files.py`（新設）、`plugins/ndf/src/ndf/core/plan/cli.py`、`plugins/ndf/src/ndf/core/plan/inputs_decide.py`、`plugins/ndf/src/ndf/core/plan/queue_decide.py`、`plugins/ndf/src/ndf/core/plan/review_units_decide.py`、`plugins/ndf/src/ndf/progress/design_record.py`（新設）、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/units_queue.py`（新設）、`plugins/ndf/src/ndf/progress/units_sync.py`（新設）、`plugins/ndf/src/ndf/progress/units_guard.py`（新設）、`plugins/ndf/src/ndf/progress/units_cli.py`（新設）、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/folding.py`、`plugins/ndf/src/ndf/progress/definition.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/store.py`、`plugins/ndf/src/ndf/progress/gate/entry.py`、`plugins/ndf/src/ndf/progress/gate/answering.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/settings.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/mvv_gate.py`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/skills/implementation-plan/SKILL.md`、`plugins/ndf/skills/design/SKILL.md`、`plugins/ndf/skills/requirements-design/references/document-roles.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/agent-layers.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`plugins/ndf/skills/development-workflow/references/stage-notes.md`、`plugins/ndf/skills/issue-plan-strategy/references/execution-plan.md`、`plugins/ndf/tests/core/plan/test_units_decide.py`（新設）、`plugins/ndf/tests/core/plan/test_units_files.py`（新設）、`plugins/ndf/tests/core/plan/fixtures/units/issue-3672.units.json`（新設）、`plugins/ndf/tests/core/plan/test_inputs.py`、`plugins/ndf/tests/progress/test_design_record.py`（新設）、`plugins/ndf/tests/progress/gate/test_gate_design_record.py`（新設）、`plugins/ndf/tests/progress/test_units_invoke.py`、`plugins/ndf/tests/progress/test_units_parallel.py`（新設）、`plugins/ndf/tests/progress/test_units_sync.py`（新設）、`plugins/ndf/tests/progress/test_units_guard.py`（新設）、`plugins/ndf/tests/progress/test_definition.py`、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/adapters/test_ci_cli.py`、`plugins/ndf/tests/adapters/test_github.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_run.py`、`plugins/ndf/src/ndf/progress/stages.py`、`plugins/ndf/src/ndf/progress/stage_inputs.py` |
 
 ## 未確認のまま残ること
 
 | 項目 | 内容 |
 | --- | --- |
-| #4369 の実装の形 | #4369 は未実装である（2026-11-27 の `main`）。関数の分け方とファイル名は、詳細設計と実装の開始の時点で #4369 の実装に合わせる |
+| #4369 の実装の形 | 2026-11-27 に PR #4567 で `main` に入った。関数の分け方とファイル名が詳細設計と違えば、実装の開始の時点で実物に合わせる |
 | 並列の実装の資源 | 複数の実装・レビュー・CI を同時に流したときの時間と利用上限は、リリース後の実測で分かる |
 | 承認の流れの通し | 設計 PR を開いたまま詳細設計・計画・再構成を書き足し、最後に承認してマージする流れは、定義とテストで確かめる。実際に最初から最後まで通るかと、上限超えの停止は、リリース後テストで分かる（要求の「リリース後の確認の計画」） |
 
