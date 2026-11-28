@@ -514,7 +514,8 @@ def _commit_answer(conn: Any, v: run.View, got: _Checked, last_seq: int) -> tupl
     }
     seqs = store.append_events(conn, v.machine_id, _drafts(v, got, extra), last_seq)
     if got.planned is not None:
-        requests.close_plan_requests(conn, v, got.planned.gates)
+        gates = got.planned.gates
+        requests.close_plan_requests(conn, v, gates, requests.plan_requests(conn, v.machine_id, gates))
     return seqs, carried
 
 
@@ -541,7 +542,7 @@ def _releases(planned: reopening.Reopen) -> bool:
 def _withdraw(st: store.Store, v: run.View, planned: reopening.Reopen, env: Mapping[str, str]) -> None:
     """開き直す工程のリクエストを取り下げ（DB の追記より前）、残したものを開き直しの警告に足す。"""
     with store.transaction(st) as conn:
-        _, held = requests.plan_requests(conn, v.machine_id)
+        _, held = requests.plan_requests(conn, v.machine_id, planned.gates)
     known = [str(r.body.get("id")) for r in held]
     planned.warnings.extend(requests.withdraw_files(requests.issued(v, [stage for stage, _ in planned.gates])))
     planned.warnings.extend(requests.unrecorded_requests(v, planned.gates, st.root, env, known))

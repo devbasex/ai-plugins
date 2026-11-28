@@ -328,10 +328,12 @@
         },
         "machine_id": {
           "type": "string",
+          "description": "リリースのリクエストの sprint_state",
           "x-ndf-positional": true
         },
         "request_id": {
           "type": "string",
+          "description": "リリースのリクエストの id。リクエストを利用者に表示する直前に実行する。成功して metrics.valid が true のときだけ表示する。false ならリクエストを破棄する。コマンドが失敗した場合は表示せずに再試行する",
           "x-ndf-positional": true
         },
         "--cwd": {

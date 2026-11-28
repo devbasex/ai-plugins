@@ -502,7 +502,7 @@ def test_a_hand_finished_deploy_does_not_issue_a_release_request(repo, st, env, 
     assert _finish(capsys, repo, tid, "Pull Request", {"pr": 8})["status"] == "ok"
     _record(env)
     assert _finish(capsys, repo, tid, DEPLOY, _released_values(repo))["status"] == "ok"
-    monkeypatch.setattr(release, "_plan_request", lambda *a: pytest.fail("リクエストを出した"))
+    monkeypatch.setattr(release, "_record_and_send", lambda *a: pytest.fail("リクエストを出した"))
     q = release.Question("q", tid, DEPLOY, "release-gate", "release", ("approved",), 8)
 
     assert release.request_release(st, run.read(st, tid), q, {}) is None

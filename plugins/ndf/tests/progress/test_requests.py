@@ -313,3 +313,26 @@ def test_an_answer_without_a_trail_also_reports_a_request_from_before_the_record
     out = gate.answer(st, tid, gate.Answer(off.id, "request_changes", "直す", "human:reviewer", "k-bare", notes))
 
     assert out["status"] == "ok" and _warned(out, sent["id"], "発行先の記録が無い"), out
+
+
+def test_a_question_read_before_the_reopen_is_not_issued(repo, st, env, capsys, tmp_path):
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    organizer = _organizer(tmp_path)
+    assert _retry(capsys, tid)["status"] == "ok"
+
+    assert _send(st, tid, q, organizer) is None
+
+    assert _issued(st, tid) == []
+    assert not Path(organizer["NDF_ORGANIZER_DIR"]).exists()
+
+
+def test_records_from_before_the_reopen_are_not_withdrawn_again(repo, st, env, capsys, tmp_path):
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    _send(st, tid, q, _organizer(tmp_path))
+    assert requests.issued(run.read(st, tid), [DEPLOY])
+
+    assert _retry(capsys, tid)["status"] == "ok"
+
+    assert requests.issued(run.read(st, tid), [DEPLOY]) == []

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -17,7 +18,7 @@ from ndf.contracts.worker_kinds import DELIVERY, PRODUCT_VERSION, STORE_KINDS, s
 from ndf.core import production_delivery, production_merge
 from ndf.progress import lane, model, plan, run, store
 from ndf.progress.gate import requests
-from ndf.progress.gate.answering import Answer, Observe, Post, answer, in_lane, no_observe, no_post
+from ndf.progress.gate.answering import Answer, Observe, Post, answer, no_observe, no_post
 from ndf.progress.gate.asking import (
     ORGANIZER_ANSWERS,
     RELEASE_GATE,
@@ -68,10 +69,25 @@ def request_release(st: store.Store, v: run.View, q: Question, env: Mapping[str,
     対象（`present` が `write_material` の後に渡す）で、リクエストの ID と見た対象の保存先は提示ごとに分かれる。
     出す前に事象 `request_issued` を追記し（開き直しの取り下げが読む。`requests`）、出し先が無くても記録する。
     手で終えた回答待ちでは出さない。
+
+    発行は開き直し・回答と共有する排他（`store.approval_lock`）の中で行う。排他を取った後の質問と提示が `q` と違えば
+    出さない（読んだ後に開き直しが確定すると、取り下げた後のリクエストを出してしまう）。
     """
-    # 手で終えた回答待ちは手で行ったデプロイを閉じるためのものなので、まとめたリリースのリクエストを出さない
-    if q.gate != RELEASE_GATE or run.step_progress(v, q.stage).held_finish is not None:
+    if q.gate != RELEASE_GATE:
         return None
+    with store.approval_lock_after_answer(st, v.machine_id, time.sleep):
+        with store.transaction(st) as conn:
+            # 事象が増えたときだけ履歴を読み直す
+            if store.last_seq(conn, v.machine_id) != v.events[-1].seq:
+                v = run.view(conn, v.machine_id)
+        # 手で終えた回答待ちは手で行ったデプロイを閉じるためのものなので、まとめたリリースのリクエストを出さない
+        if run.step_progress(v, q.stage).held_finish is not None or requests.current_request(v, st.root) != request_id(q):
+            return None
+        return _record_and_send(st, v, q, env)
+
+
+def _record_and_send(st: store.Store, v: run.View, q: Question, env: Mapping[str, str]) -> Optional[dict[str, Any]]:
+    """`request_release` の排他の中。見た対象を残し、発行を記録してから出し先へ出す。"""
     seen = _seen_path(st.root, q)
     if not seen.exists():
         seen.parent.mkdir(parents=True, exist_ok=True)
@@ -79,9 +95,16 @@ def request_release(st: store.Store, v: run.View, q: Question, env: Mapping[str,
     root = external.organizer_dir(env)
     if root is not None:
         return _file_request(st, v, q, env, root)
-    sink = "plan" if in_lane(st, v.machine_id) else "none"
-    requests.record_issued(st, v, q, requests.Sent(sink, _request_fields(v, q, None)))
-    return _plan_request(st, v, q)
+    with store.transaction(st) as conn:
+        found = release_request_of(conn, q)
+    if found is None:
+        requests.record_issued(st, v, q, requests.Sent("none", _request_fields(v, q, None)))
+        return None
+    plan_id, name, held = found
+    body = dict(held.body) if held is not None else {**_request_fields(v, q, name), "kind": RELEASE_KIND}
+    requests.record_issued(st, v, q, requests.Sent("plan", body))
+    key = held.key if held is not None else _open_request(st, q, plan_id, name, body)
+    return {"kind": "plan", "id": request_id(q), "plan": plan_id, "request": key}
 
 
 def _file_request(st: store.Store, v: run.View, q: Question, env: Mapping[str, str], root: Path) -> dict[str, Any]:
@@ -99,19 +122,11 @@ def _file_request(st: store.Store, v: run.View, q: Question, env: Mapping[str, s
     return {"kind": "file", "id": request_id(q), "path": str(path)}
 
 
-def _plan_request(st: store.Store, v: run.View, q: Question) -> Optional[dict[str, Any]]:
-    """計画のステートマシンへリクエストの事象を書き（同じ質問のリクエストがあれば使い直す）、出した先を返す。レーンの外なら None。"""
+def _open_request(st: store.Store, q: Question, plan_id: str, name: str, body: dict[str, Any]) -> str:
+    """計画のステートマシンへリクエストの事象を書き、リクエストのキーを返す。"""
     with store.transaction(st) as conn:
-        found = release_request_of(conn, q)
-        if found is None:
-            return None
-        plan_id, name, held = found
-        key = held.key if held is not None else None
-        if key is None:
-            _close_earlier(conn, plan_id, q)
-            body = {**_request_fields(v, q, name), "kind": RELEASE_KIND}
-            key = plan.open_request(conn, plan_id, body, f"レーン {name} のリリースのリクエスト", run.ACTOR)
-    return {"kind": "plan", "id": request_id(q), "plan": plan_id, "request": key}
+        _close_earlier(conn, plan_id, q)
+        return plan.open_request(conn, plan_id, body, f"レーン {name} のリリースのリクエスト", run.ACTOR)
 
 
 def _close_earlier(conn: Any, plan_id: str, q: Question) -> None:

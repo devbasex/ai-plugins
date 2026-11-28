@@ -52,7 +52,9 @@ class Issued:
 
 
 def record_issued(st: store.Store, v: run.View, q: Question, sent: Sent, created: bool = False) -> None:
-    """事象 `request_issued` を追記する。同じ ID・発行先・`created` の組は 2 度書かない。追記がぶつかれば打ち直す。"""
+    """事象 `request_issued` を追記する。同じ ID・発行先・`created` の組は 2 度書かない。追記がぶつかれば打ち直す。
+
+    `v` に記録があれば、トランザクションを開かない（同じ質問を表示し直すたびに履歴を読み直さない）。"""
     ident = request_id(q)
     where = None if sent.path is None else str(sent.path)
     payload = {
@@ -65,6 +67,8 @@ def record_issued(st: store.Store, v: run.View, q: Question, sent: Sent, created
         "created": created,
     }
     key = f"{REQUEST_ISSUED}:{v.machine_id}:{ident}:{where}:{created}"
+    if any(ev.draft.dedupe_key == key for ev in v.events):
+        return
     draft = model.EventDraft(REQUEST_ISSUED, run.ACTOR, None, payload=payload, dedupe_key=key, rev=v.rev)
     attempts = command.append_attempts()
     for attempt in range(1, attempts + 1):
@@ -78,13 +82,14 @@ def record_issued(st: store.Store, v: run.View, q: Question, sent: Sent, created
 
 
 def issued(v: run.View, stages: Collection[str]) -> list[Issued]:
-    """指定の工程が出したリクエストの記録を古い順に返す。"""
+    """指定の工程が、その工程の直近の開き直しより後に出したリクエストの記録を古い順に返す（前の分は取り下げ済み）。"""
+    since = {stage: v.last_reopened(stage) for stage in stages}
     out = []
     for ev in v.events:
         if ev.draft.kind != REQUEST_ISSUED:
             continue
         p = run.event_payload(ev)
-        if p.get("stage") in stages:
+        if p.get("stage") in since and ev.seq > since[p["stage"]]:
             path = None if p["path"] is None else Path(p["path"])
             out.append(Issued(str(p["stage"]), str(p["id"]), path, p["body"], p["created"] is True))
     return out
@@ -147,8 +152,16 @@ def _unrecorded_warning(ident: str, organizer: Optional[Path]) -> str:
     return f"リクエスト {ident}{where} は発行先の記録が無いので消していない。ファイルで出していれば、消すかを決める"
 
 
-def plan_requests(conn: Any, machine_id: str) -> tuple[Optional[str], list[lane.Request]]:
-    """スプリントを持つレーンの計画の ID と、このステートマシンのリリースのリクエスト。レーンの外なら（None, 空）。"""
+# スプリントを持つレーンの計画の ID と、このステートマシンのリリースのリクエスト
+PlanRequests = tuple[Optional[str], list[lane.Request]]
+
+
+def plan_requests(conn: Any, machine_id: str, gates: Gates) -> PlanRequests:
+    """開き直す承認ゲート `gates` で取り下げうる、計画のリクエストを探す。
+
+    リリース承認ゲートが無ければ探さずに（None, 空）。レーンの外でも（None, 空）。"""
+    if not any(gate == RELEASE_GATE for _, gate in gates):
+        return None, []
     found = lane.sprint_row(conn, machine_id)
     if found is None:
         return None, []
@@ -157,17 +170,19 @@ def plan_requests(conn: Any, machine_id: str) -> tuple[Optional[str], list[lane.
     return found[0], ours
 
 
-def close_plan_requests(conn: Any, v: run.View, gates: Gates) -> None:
-    """開き直すリリース承認ゲートの、開いている計画のリクエストを閉じる（開き直しと同じトランザクション）。"""
-    names = {stage for stage, gate in gates if gate == RELEASE_GATE}
-    if not names:
+def close_plan_requests(conn: Any, v: run.View, gates: Gates, found: PlanRequests) -> None:
+    """開き直すリリース承認ゲートの、開いている計画のリクエストを閉じる（開き直しと同じトランザクション）。
+
+    `found` は同じトランザクションで `plan_requests` が返した値。"""
+    plan_id, ours = found
+    if plan_id is None:
         return
-    plan_id, ours = plan_requests(conn, v.machine_id)
+    names = {stage for stage, gate in gates if gate == RELEASE_GATE}
     # 開き直さない工程が出したと記録にあるリクエストは残す
     others = [s.name for s in v.snap.stages if s.name not in names]
     kept = {r.ident for r in issued(v, others)}
     for r in ours:
-        if plan_id is not None and r.closed is None and r.release is None and r.body.get("id") not in kept:
+        if r.closed is None and r.release is None and r.body.get("id") not in kept:
             plan.close_request(conn, plan_id, r.key, "承認ゲートの工程を開き直した", run.ACTOR)
 
 

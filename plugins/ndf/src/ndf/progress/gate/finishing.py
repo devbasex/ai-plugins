@@ -112,10 +112,10 @@ def _append_reopen(a: argparse.Namespace, st: store.Store, revoke: reopening.Rev
             left, withdrawn = requests.withdraw_files(records), records
         try:
             with store.transaction(st) as conn:
-                _, held = requests.plan_requests(conn, a.machine_id)
+                found = requests.plan_requests(conn, a.machine_id, planned.gates)
                 seqs = store.append_events(conn, a.machine_id, planned.drafts, v.events[-1].seq)
-                requests.close_plan_requests(conn, v, planned.gates)
-            known = [str(r.body.get("id")) for r in held]
+                requests.close_plan_requests(conn, v, planned.gates, found)
+            known = [str(r.body.get("id")) for r in found[1]]
             planned.warnings.extend([*left, *requests.unrecorded_requests(v, planned.gates, st.root, os.environ, known)])
             return planned, seqs
         except store.Conflict:
