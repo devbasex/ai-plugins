@@ -340,18 +340,25 @@ plugin の README はデプロイで変えない。質は実装の PR の本文�
 
 **CD を照会するかどうかと、どの実行を読むかは、`ndf progress finish` と同じ規則で決める。** 規則は
 [references/release-steps.md](references/release-steps.md) の「[CD の照会の規則](references/release-steps.md#cd-の照会の規則)」の 1 か所にある。
-リリースの工程がその規則へ渡す入力は、本番の届け先と、本番ブランチに入ったコミットの 2 つである。どちらも、場合ごとに
-次の表の上から順に当てはまる行の出所から取る。
+リリースの工程がその規則へ渡す入力は、本番の届け先と、本番ブランチに入ったコミットの 2 つである。
 
-| 入力 | 場合 | 出所 |
+**本番の届け先は、具体的な `target` を取れた出所の値を使う。** 次の表を上から順に試し、出所から `target` を 1 件以上取れた行で
+止まる。出所に届け先が載っていない・`target` を読み取れない行は飛ばして次の行へ進む。
+
+| 順 | 場合 | 出所 |
 | --- | --- | --- |
-| 本番の届け先 | 設定に `release.deliveries` が無い | 求めない（規則が `release.cd.workflow` を使う） |
-| 本番の届け先 | 版上げの PR で出したリリース | 承認された承認資料（`materials` が作る資料）の「届き方」に載った本番の届け先 |
-| 本番の届け先 | 版数を持たない設定（`release.version_store.kind: none`）で、承認と一緒に届け先が記録されている | 記録された届け先。記録されるのは、本番の届け先が 1 件に定まる場合だけである |
-| 本番の届け先 | 版数を持たない設定で、届け先が記録されていない（本番の届け先が複数ある） | 対象 PR の承認資料の「届き方」に載った本番の届け先のすべて |
-| 本番の届け先 | 承認資料からも届け先を特定できない | 設定の `release.deliveries` のうち、本番チャネルに当たる行（`channel` が `production` か、省略・`null`）の届け先のすべて。確かめていない届け先を残さないためである |
-| 本番ブランチに入ったコミット | `merge` がマージした（早送りを含む） | `merge` の結果 JSON の `outputs.production_sha` |
-| 本番ブランチに入ったコミット | 人がマージした（`merge.actor: human`）・マージ済みの PR から再開した | 対象 PR のマージコミット（`gh pr view <PR> --json mergeCommit --jq .mergeCommit.oid`）。人がマージする設定の `merge` は、マージせずに止まるので `outputs.production_sha` を返さない |
+| 1 | 設定に `release.deliveries` が無い | 求めない（規則が `release.cd.workflow` を使う）。ここで止まる |
+| 2 | 版数を持たない設定（`release.version_store.kind: none`）で、承認と一緒に届け先が記録されている | 記録された届け先。記録されるのは、本番の届け先が 1 件に定まる場合だけである |
+| 3 | 対象 PR の承認された承認資料（`materials` が作る資料）がある | 資料の「届き方」に載った本番の届け先のすべて。版上げの PR で出したリリースと、版数なしで本番の届け先が複数あるリリースが当てはまる |
+| 4 | 上のどれからも `target` を取れない | 本番ブランチの設定の `release.deliveries` のうち、本番チャネルに当たる行（`channel` が `production` か、省略・`null`）の届け先のすべて。確かめていない届け先を残さないためである |
+
+**本番ブランチに入ったコミットは、マージの経路ごとに取る。**
+
+| 経路 | 出所 |
+| --- | --- |
+| `merge` がこのセッションでマージした（早送りを含む） | `merge` の結果 JSON の `outputs.production_sha` |
+| 人がマージした（`merge.actor: human`）・マージ済みの PR から再開した | 対象 PR のマージコミット（`gh pr view <PR> --json mergeCommit --jq .mergeCommit.oid`）。人がマージする設定の `merge` は、マージせずに止まるので `outputs.production_sha` を返さない |
+| `strict` の squash で早送りした後に再開し、元の結果 JSON が手元に無い | 対象 PR は閉じられただけでマージコミットを持たない。`merge` が対象 PR に残したコメント「`<SHA>` で本番ブランチへ入れた（squash）」の SHA を候補にする。そのコメントの書き手が write 以上の権限を持つこと、候補のコミットのメッセージの `NDF-Landed-PR` が対象 PR の番号と、`NDF-Approved-Head` が承認済みのコミット SHA と一致すること、候補が本番ブランチの履歴にあること（`gh api repos/{owner}/{repo}/compare/<候補>...<本番ブランチ> --jq .status` が `identical` か `ahead`）をすべて確かめてから使う。1 つでも合わなければ照会せず、CD の結果を未確定として扱う |
 
 **操作がその場で終わらないときは、待ち方の決まりを
 [references/completion-check.md](references/completion-check.md) から読む。** 上限を決めずに
