@@ -191,10 +191,9 @@ def test_reopening_leaves_files_it_cannot_prove_it_wrote(repo, st, env, capsys, 
     assert _warned(out, sent["id"], str(path)), out
 
 
-def test_a_failed_created_record_is_appended_by_the_next_presentation(repo, st, env, capsys, tmp_path, monkeypatch):
+def test_a_published_request_is_returned_even_when_the_created_record_fails(repo, st, env, capsys, tmp_path, monkeypatch):
     tid = _new(capsys)
     q = _at_release(st, tid, repo, env)
-    organizer = _organizer(tmp_path)
     real = release.requests.record_issued
 
     def fail_created(*args, **kwargs):
@@ -202,16 +201,14 @@ def test_a_failed_created_record_is_appended_by_the_next_presentation(repo, st, 
             raise store.Conflict("ぶつかった")
         real(*args, **kwargs)
 
-    with monkeypatch.context() as m:
-        m.setattr(release.requests, "record_issued", fail_created)
-        sent = _send(st, tid, q, organizer)
-    assert sent["kind"] == "file" and st.warnings
+    monkeypatch.setattr(release.requests, "record_issued", fail_created)
+    sent = _send(st, tid, q, _organizer(tmp_path))
+    assert sent["kind"] == "file" and any(sent["path"] in w for w in st.warnings)
 
-    _send(st, tid, q, organizer)
+    out = _retry(capsys, tid)
 
-    assert [p["created"] for p in _issued(st, tid)] == [False, True]
-    assert _retry(capsys, tid)["status"] == "ok"
-    assert not Path(sent["path"]).exists()
+    assert out["status"] == "ok" and _warned(out, sent["id"], sent["path"]), out
+    assert Path(sent["path"]).exists()
 
 
 def test_a_request_file_that_cannot_be_removed_stops_the_reopen(repo, st, env, capsys, tmp_path, monkeypatch):

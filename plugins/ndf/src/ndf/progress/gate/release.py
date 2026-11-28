@@ -71,15 +71,12 @@ def request_release(st: store.Store, v: run.View, q: Question, env: Mapping[str,
     出す前に事象 `request_issued` を追記し（開き直しの取り下げが読む。`requests`）、出し先が無くても記録する。
     手で終えた回答待ちでは出さない。
 
-    呼び手は開き直し・回答と共有する排他（`store.approval_lock`）を、提示を書く前から持つ（`present`）。持った後の質問と
-    提示が `q` と違えば出さない（読んだ後に開き直しが確定すると、取り下げた後のリクエストを出してしまう）。
+    呼び手は開き直し・回答と共有する排他（`store.approval_lock`）を持ち、`v` はその排他の中で最新と確かめた記録を渡す
+    （`showing`。読んだ後に開き直しが確定した質問では呼ばれない）。ここでは事象の番号を問い合わせ直さない。
+    提示が `q` と違えば出さない。
     """
     if q.gate != RELEASE_GATE:
         return None
-    with store.transaction(st) as conn:
-        # 事象が増えたときだけ履歴を読み直す
-        if store.last_seq(conn, v.machine_id) != v.events[-1].seq:
-            v = run.view(conn, v.machine_id)
     # 手で終えた回答待ちは手で行ったデプロイを閉じるためのものなので、まとめたリリースのリクエストを出さない
     if run.step_progress(v, q.stage).held_finish is not None or requests.current_request(v, st.root) != request_id(q):
         return None
@@ -115,35 +112,18 @@ def _file_request(st: store.Store, v: run.View, q: Question, env: Mapping[str, s
     body = external.request_body(_request_fields(v, q, env.get("NDF_ORGANIZER_LANE")), version)
     sent = requests.Sent("file", body, external.request_path(root, request_id(q)))
     requests.record_issued(st, v, q, sent)
-    path, created = external.write_request(root, body)
-    _record_created(st, v, q, sent, external.file_identity(path) if created else None)
+    path, made = external.write_request(root, body)
+    # 新しく作れたときだけ「作った」と記録する（先にある同じ中身のファイルは、利用者が置いたコピーかもしれない）
+    if made is not None:
+        try:
+            requests.record_issued(st, v, q, sent, created=True, identity=made)
+        except (store.Conflict, durable.StoreStopped, sa.exc.SQLAlchemyError) as exc:
+            # ファイルは公開済みなので出せたことにする。作成の記録の無いファイルは、開き直しで消さずに警告する
+            st.warnings.append(
+                f"リリースのリクエストは出したが、作成の記録を追記できなかった（開き直してもこのファイルは自動で消さない）: "
+                f"{path}: {type(exc).__name__}"
+            )
     return {"kind": "file", "id": request_id(q), "path": str(path)}
-
-
-# 作成の記録の追記に失敗したリクエストの、ファイルを見分ける値を残すファイル名の末尾（承認資料の隣に置く）
-UNRECORDED_SUFFIX = ".created.json"
-
-
-def _record_created(st: store.Store, v: run.View, q: Question, sent: requests.Sent, made: Optional[dict[str, int]]) -> None:
-    """NDF が新しく作ったファイル（`made` はその見分ける値）を「作った」と記録する。
-
-    先にある同じ中身のファイルは利用者が置いたコピーかもしれないので、記録しない。追記に失敗しても、ファイルは公開済みなので
-    出せたことにする。見分ける値をファイルに残して警告し、次の表示でリクエストがそのままなら追記だけをやり直して、そのファイルを消す。"""
-    pending = _seen_path(st.root, q).with_name(presented_id(q) + UNRECORDED_SUFFIX)
-    if made is None and pending.exists() and sent.path is not None:
-        held = json.loads(pending.read_text(encoding="utf-8"))
-        made = held if held == external.file_identity(sent.path) else None
-    if made is None:
-        return
-    try:
-        requests.record_issued(st, v, q, sent, created=True, identity=made)
-    except (store.Conflict, durable.StoreStopped, sa.exc.SQLAlchemyError) as exc:
-        pending.write_text(json.dumps(made) + "\n", encoding="utf-8")
-        st.warnings.append(
-            f"リリースのリクエストは出したが、作成の記録を追記できなかった（次に承認の質問を表示すると追記し直す）: {type(exc).__name__}"
-        )
-        return
-    pending.unlink(missing_ok=True)
 
 
 def _open_request(st: store.Store, q: Question, plan_id: str, name: str, body: dict[str, Any]) -> str:

@@ -43,7 +43,7 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 | `progress/gate/requests.py` | 新設 | 出したリリースのリクエストの記録と取り下げ | `store`・`plan.external` | 新設 `record_issued`・`issued`・`withdraw`・`unrecorded`・`current_request` |
 | `progress/gate/delivery_check.py` | 新設 | 記録の PR と CD の実行を読み、判定に渡す | `adapters.github`・`delivery_decide` | 新設 `confirm` |
 | `progress/gate/mvv_trail.py` | 新設 | MVV の承認の後に、担い手 `mvv` の証跡を書く | `core.merge_approval` | 新設 `ensure` |
-| `progress/plan/external.py` | 変更 | リクエストのファイルを新しく作ったかを返し、中身の比較を公開する | — | 変更 `write_request`・`same_body`（`_same_body` から改名） |
+| `progress/plan/external.py` | 変更 | 新しく作ったリクエストのファイルを見分ける値を返し、中身の比較を公開する | — | 変更 `write_request`・`same_body`（`_same_body` から改名） |
 | `progress/model.py` | 変更 | 事象の名前と、書ける状態の確かめ | `contracts` | 関数は変えない |
 | `progress/folding.py` | 変更 | 事象の列を工程の進みへ畳み込む | `model` | 新設 `StepProgress._reopened`・`StepProgress._finish_held`。変更 `StepProgress.next_step`・`StepProgress._answered` |
 | `progress/stages.py` | 変更 | 工程の定義と、文脈へ重ねる出力 | `model` | 変更 `recorded_outputs` |
@@ -518,15 +518,32 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 
 満たす決定: 決定 4・9、受け入れ条件 15
 
-出したリクエストは、事象 `request_issued`（ステートマシンの DB）に記録する。payload は `stage`・`gate_id`・`id`・`sink`（`file`・`plan`・`none`）・`path`（ファイルのときの絶対パス）・`body`（書いた項目の全部）・`created`（NDF がファイルを新しく作ったと確かめた記録だけ真）・`identity`（`created` が真の記録だけが持つ、作った直後のファイルの `ino`・`mtime_ns`・`ctime_ns`）である。重複のキーは `request_issued:<ステートマシンの ID>:<id>:<path>:<created>` で、`identity` があれば `:<ino>:<ctime_ns>` を足す。同じキーは 2 度書かない。ファイルを書く前に偽で追記し、新しく作れたら真でもう 1 件追記する。真の追記に失敗してもリクエストは出せたと返し、`identity` を承認資料の隣の `<提示の識別子>.created.json` に残して警告する。次の `request_release` で、リクエストのファイルが残した `identity` のままなら真の追記をやり直し、`.created.json` を消す。
+出したリクエストは、事象 `request_issued`（ステートマシンの DB）に記録する。payload は次のとおりである。
+
+| キー | 中身 |
+| --- | --- |
+| `stage`・`gate_id`・`id` | 出した工程、質問の id、リクエストの ID |
+| `sink` | 出し先（`file`・`plan`・`none`） |
+| `path` | ファイルで出したときの絶対パス |
+| `body` | 書いた項目の全部 |
+| `created` | NDF がファイルを新しく作ったと確かめた記録だけ真 |
+| `identity` | `created` が真の記録だけが持つ。NDF が公開したファイルの inode と時刻（`ino`・`mtime_ns`・`ctime_ns`）。リクエストの JSON の項目ではない |
+
+追記は次の順で行う。
+
+1. ファイルを書く前に、`created` が偽の事象を追記する
+2. `write_request` でファイルを公開する。新しく作れた場合は、書いたファイルを開いたまま取った `identity` が返る
+3. `identity` が返ったら、`created` が真の事象をもう 1 件追記する。この追記に失敗しても、リクエストは出せたと返して警告する。やり直しはしない
+
+重複のキーは `request_issued:<ステートマシンの ID>:<id>:<path>:<created>` で、`identity` があれば `:<ino>:<ctime_ns>` を足す。同じキーは 2 度書かない。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `request_release` | `progress/gate/release.py` | 変更 | `(st, v, q, env) -> dict \| None` | 手で終えた回答待ちでは出さない。出す前に `record_issued` を呼び、ファイルを新しく作れたら `created` を真でもう 1 回呼ぶ |
-| `write_request` | `progress/plan/external.py` | 変更 | `(root: Path, body: Mapping) -> tuple[Path, bool]` | 新しく作ったら真。同じ中身のファイルが先にあれば偽（違えば今と同じく `ExchangeError`） |
-| `record_issued` | `progress/gate/requests.py` | 新設 | `(st: Store, v: View, q: Question, *, sink: str, path: Path \| None, body: Mapping, created: bool = False) -> None` | 事象 `request_issued` を追記する |
+| `request_release` | `progress/gate/release.py` | 変更 | `(st, v, q, env) -> dict \| None` | 手で終えた回答待ちでは出さない。呼び手が排他の中で最新と確かめた `v` を受け、事象の番号を問い合わせ直さない。出す前に `record_issued` を呼び、`write_request` が `identity` を返したら、`created=True` とその `identity` を渡してもう 1 回呼ぶ |
+| `write_request` | `progress/plan/external.py` | 変更 | `(root: Path, body: Mapping) -> tuple[Path, dict \| None]` | 新しく作ったら、書いたファイルを開いたまま取った `identity` を返す。同じ中身のファイルが先にあれば `None`（違えば今と同じく `ExchangeError`） |
+| `record_issued` | `progress/gate/requests.py` | 新設 | `(st: Store, v: View, q: Question, sent: Sent, created: bool = False, identity: Mapping \| None = None) -> None` | 事象 `request_issued` を追記する。`Sent` は出し先（`sink`）・中身（`body`）・ファイルのパス（`path`）を持つ |
 | `issued` | `progress/gate/requests.py` | 新設 | `(v: View, stages: Collection[str]) -> list[Issued]` | 指定の工程が出した記録を古い順に返す |
 | `withdraw` | `progress/gate/requests.py` | 新設 | `(records: Sequence[Issued]) -> list[str]` | `created` の記録があり中身と `identity` が記録と一致するファイルを消し、残したものと無いものを警告にする |
 | `unrecorded` | `progress/gate/requests.py` | 新設 | `(v: View, gates: Collection[tuple[str, str]], root: Path, env: Mapping[str, str]) -> list[str]` | 記録の無い改修前の依頼を、今の `.seen.json` から探して警告にする（消さない） |

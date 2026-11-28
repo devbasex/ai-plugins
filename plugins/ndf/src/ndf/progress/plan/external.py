@@ -81,15 +81,18 @@ def same_body(path: Path, body: Mapping[str, Any]) -> bool:
         return False
 
 
+def _stat_identity(got: os.stat_result) -> dict[str, int]:
+    return {"ino": got.st_ino, "mtime_ns": got.st_mtime_ns, "ctime_ns": got.st_ctime_ns}
+
+
 def file_identity(path: Path) -> Optional[dict[str, int]]:
     """ファイルを、後から同じパスへ置かれた別のファイルと見分ける値（inode と、中身・状態の更新時刻）。読めなければ None。
 
     コピーで置き直すと inode か時刻が変わり、移して戻すと状態の更新時刻が変わる。"""
     try:
-        got = path.stat()
+        return _stat_identity(path.stat())
     except OSError:  # noqa: NDF401 ファイル: 読めないファイルは見分けられないので、呼び手は自分が作ったと扱わない
         return None
-    return {"ino": got.st_ino, "mtime_ns": got.st_mtime_ns, "ctime_ns": got.st_ctime_ns}
 
 
 def request_path(root: Path, ident: str) -> Path:
@@ -97,26 +100,35 @@ def request_path(root: Path, ident: str) -> Path:
     return _path(root, "organizer-request", ident).absolute()
 
 
-def write_request(root: Path, body: Mapping[str, Any]) -> tuple[Path, bool]:
-    """リリースのリクエストを `requests/<id>.json` へ書き、（パス, 新しく作ったか）を返す。同じ ID のリクエストは上書きしない（#3118）。
+def write_request(root: Path, body: Mapping[str, Any]) -> tuple[Path, Optional[dict[str, int]]]:
+    """リリースのリクエストを `requests/<id>.json` へ書き、（パス, 新しく作ったファイルを見分ける値）を返す。
 
     一時ファイルへ書いてからハードリンクで名前を付けるので、読み手は書きかけを読まず、既にあるリクエストを置き換えない。
-    既にあれば、中身が同じなら何もせず既存のパスと偽を返し、違えば `ExchangeError`（送ったと報告しない）。
+    同じ ID のリクエストは上書きしない（#3118）。既にあれば、中身が同じなら何もせず既存のパスと None を返し、違えば
+    `ExchangeError`（送ったと報告しない）。
+
+    見分ける値（`file_identity` の形）は公開先のパスを読み直さず、開いたままの書いたファイルから取る。公開した直後に
+    同じパスへ置かれた別のファイルを、作ったと扱わないためである。
     """
     ident = str(body["id"])
     path = request_path(root, ident)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(dict(body), ensure_ascii=False) + "\n", encoding="utf-8")
-    try:
-        os.link(tmp, path)
-        return path, True
-    except FileExistsError as exc:
-        if not same_body(path, body):
-            raise ExchangeError(f"リクエスト {ident} は別の中身で既に書いてある（同じ ID で上書きしない。新しい ID で送り直す）") from exc
-    finally:
-        tmp.unlink(missing_ok=True)
-    return path, False
+    with tmp.open("w", encoding="utf-8") as handle:
+        try:
+            handle.write(json.dumps(dict(body), ensure_ascii=False) + "\n")
+            handle.flush()
+            os.link(tmp, path)
+        except FileExistsError as exc:
+            if not same_body(path, body):
+                raise ExchangeError(
+                    f"リクエスト {ident} は別の中身で既に書いてある（同じ ID で上書きしない。新しい ID で送り直す）"
+                ) from exc
+            return path, None
+        finally:
+            tmp.unlink(missing_ok=True)
+        # 一時ファイルの名前を外すと状態の更新時刻が変わるので、その後に読む
+        return path, _stat_identity(os.fstat(handle.fileno()))
 
 
 def read_answer(root: Path, ident: str) -> Optional[dict[str, Any]]:
