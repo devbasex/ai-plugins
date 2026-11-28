@@ -156,7 +156,7 @@ def _moved_in(main: Git, redo: Mapping[str, Any]) -> set[str]:
     return {c for c in plan["commits"] if picked_marker(c) in text} | set(plan["empty"])
 
 
-def _redo_refusal(main: Git, redo: Mapping[str, Any], taken_over: Callable[[], bool]) -> Optional[str]:
+def _redo_refusal(main: Git, redo: Mapping[str, Any], taken_over: bool) -> Optional[str]:
     """作り直し用の作業場所を消さない理由（消してよければ None）。`mainlock` の中で、外す直前に呼ぶ。
 
     作業場所を後の開き直しの記録が引き継いでいないことと、この作り直しの今の作業場所へのマージが済んでいることが要る。
@@ -165,7 +165,7 @@ def _redo_refusal(main: Git, redo: Mapping[str, Any], taken_over: Callable[[], b
     コミットがすべて、記録のマージ済みの PR の HEAD までか、移す先のブランチに入っていること。"""
     if not redo.get("needed") or not redo.get("created"):
         return "NDF が作った記録が無い"
-    if taken_over():
+    if taken_over:
         return "後の開き直しがこの作業場所を引き継いで使っている"
     if not redo["done"]:
         return "この作り直しのコミットは、まだ今の作業場所へマージし終えていない"
@@ -189,17 +189,26 @@ def _redo_refusal(main: Git, redo: Mapping[str, Any], taken_over: Callable[[], b
     return None
 
 
-def remove_redo(main: Git, redo: Mapping[str, Any], taken_over: Callable[[], bool]) -> Record:
-    """作り直しの記録 `redo` の作業場所とブランチを外す。NDF が作り、後の記録が引き継いでおらず（`taken_over` は外す直前に
-    記録を読み直す）、今の作業場所へのマージが済み、全コミットがマージ済みの PR か今の作業場所に入っている
-    ときだけ消す。条件は `mainlock` の中で確かめ、そのまま外す（待つ間に作り直された worktree を対象にしない）。
-    満たさなければ何も消さず、`stopped` に理由を書く。"""
+# 作り直しの記録の読み取りの結果（対象の記録, 後の記録がその作業場所を引き継いでいるか）。記録が無ければ None
+RedoRead = Optional[tuple[Mapping[str, Any], bool]]
+
+
+def remove_redo(main: Git, read: Callable[[], RedoRead]) -> tuple[Record, Optional[Mapping[str, Any]]]:
+    """`read` が返す作り直しの記録の作業場所とブランチを外し、クリーンアップの記録と読んだ作り直しの記録（無ければ None で、何もしない）を返す。
+
+    NDF が作り、後の記録が引き継いでおらず、今の作業場所へのマージが済み、全コミットがマージ済みの PR か今の作業場所に入っている
+    ときだけ消す。`read` は `mainlock` の中で 1 回だけ呼び、条件を確かめてそのまま外す（待つ間に引き継がれたか作り直された
+    worktree を対象にしない）。満たさなければ何も消さず、`stopped` に理由を書く。"""
     rec = Record()
     with mainlock.held(main):
+        got = read()
+        if got is None:
+            return rec, None
+        redo, taken_over = got
         rec.stopped = _redo_refusal(main, redo, taken_over)
         if rec.stopped is None:
             remove_one(main, redo["workspace"]["branch"], Path(redo["workspace"]["path"]), rec, Git(Path(redo["worktree"])))
-    return rec
+    return rec, redo
 
 
 def _keep_reason(main: Git, branch: str, strategy: Strategy, remote: str) -> Optional[str]:

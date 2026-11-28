@@ -596,7 +596,7 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 | `take_in` | `progress/redo.py` | 新設 | `(d: Drive, v: View, rec: Record) -> dict \| None` | ベースの固定、マージ、`cherry-pick -x` を行う。止まれば `stopped` の結果を返す |
 | `discard` | `progress/redo.py` | 新設 | `(d: Drive, rec: Record) -> list[str]` | `ndf worktree remove --machine <ID> --redo <開き直しの番号>` を打ち、残ったものを警告にする |
 | `remove_one` | `domains/worktree/merged.py` | 新設 | `(main: Git, branch: str, path: Path, rec: Record) -> None` | 今の外し方（未コミットは残す・追跡外は退避・`--force` なし）と `git branch -d` |
-| `remove_redo` | `domains/worktree/merged.py` | 新設 | `(main: Git, redo: Mapping, taken_over: Callable[[], bool]) -> Record` | 記録からパスとブランチを引き、作ったことの記録、後の記録が作業場所を引き継いでいないこと、取り込みの完了、パスとブランチの対応、全コミットが記録のマージ済みの PR か今の作業場所に入っていることを確かめてから `remove_one` を呼ぶ。満たさなければ何も消さない |
+| `remove_redo` | `domains/worktree/merged.py` | 新設 | `(main: Git, read: Callable[[], RedoRead]) -> tuple[Record, Mapping \| None]` | メインディレクトリの排他を取ってから `read` を 1 回呼び、対象の記録と、後の記録が作業場所を引き継いでいるかを受け取る。記録からパスとブランチを引き、作ったことの記録、後の記録が作業場所を引き継いでいないこと、取り込みの完了、パスとブランチの対応、全コミットが記録のマージ済みの PR か今の作業場所に入っていることを確かめてから `remove_one` を呼ぶ。満たさなければ何も消さない |
 
 - `domains/worktree/cli.py` に `ndf worktree remove --machine <ID> --redo <開き直しの番号>` を足す。パスとブランチは引数で受けず、`remove_redo` が記録から引く
 - 設計の工程の入力の差し替えは、`_start_once`・`_run_step`・`hand_finish` が同じ `redirect_inputs` を通る

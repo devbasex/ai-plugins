@@ -198,14 +198,20 @@ def _redos_of(cwd: Path, machine_id: str) -> dict[int, dict[str, Any]]:
     return {p["redo"]: dict(p) for p in found if p is not None}
 
 
+def _redo_read(cwd: Path, machine_id: str, number: int) -> merged.RedoRead:
+    """番号 `number` の作り直しの記録と、後の記録がその作業場所を引き継いでいるかを、1 回の読み取りから求める。"""
+    records = _redos_of(cwd, machine_id)
+    found = records.get(number)
+    return None if found is None else (found, stages.taken_over(records, found))
+
+
 def _remove(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
     try:
-        found = _redos_of(args.cwd, args.machine).get(args.redo)
-        if found is None:
-            return result.stopped(TOOL, "refused", f"このリポジトリのステートマシン {args.machine} に作り直し {args.redo} の記録が無い")
-        rec = merged.remove_redo(Git(where.main_dir), found, lambda: stages.taken_over(_redos_of(args.cwd, args.machine), found))
+        rec, found = merged.remove_redo(Git(where.main_dir), lambda: _redo_read(args.cwd, args.machine, args.redo))
     except durable.StoreStopped as exc:
         return result.stopped(TOOL, exc.kind, f"ステートマシンの記録を読めない: {exc}")
+    if found is None:
+        return result.stopped(TOOL, "refused", f"このリポジトリのステートマシン {args.machine} に作り直し {args.redo} の記録が無い")
     if rec.stopped is not None:
         return result.stopped(TOOL, "refused", f"何も消さない: {rec.stopped}")
     numbers = "・".join(f"#{m['pr']}" for m in found["merged"])
