@@ -242,7 +242,11 @@ def _parser() -> argparse.ArgumentParser:
     qu.add_argument("--from", dest="starts", action="append")
     qu.add_argument("--resume", action="store_true")
     qu.add_argument("--fresh", action="store_true")
-    qu.add_argument("--retry", action="append", help="--resume と併せて渡す。指定した名前のプランは同じステップの停止の回数を消し、前の結果が停止なら新しい回で流し直す（繰り返せる）")
+    qu.add_argument(
+        "--retry",
+        action="append",
+        help="--resume と併せて渡す。指定した名前のプランは同じステップの停止の回数を消し、前の結果が停止なら新しい回で流し直す（繰り返せる）",
+    )
     qu.add_argument("--max", type=int, help="同時に流すプランの本数の上限（無ければ触るファイルの重ならない組の本数まで）")
     qu.add_argument("--queue-dir")
     qu.set_defaults(fn=_cmd_queue)
