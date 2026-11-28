@@ -374,7 +374,7 @@ def _private_group(gid: int) -> bool:
 
     個人グループは、呼んだ利用者の主グループで、利用者と同じ名前で、ほかの利用者を明示のメンバーに持たず、ほかの利用者の
     主グループでもないグループである（主グループの利用者はメンバーの一覧に載らずにグループの権限を持つ）。メンバーは同じ
-    gid のすべてのレコードから集める（`nss-systemd` は追加したメンバーを同じ gid の後続のレコードとして返すことがある）。
+    gid のすべてのレコードから集める（同じ gid のレコードが複数あると、後のレコードにだけメンバーが載ることがある）。
     引けない（名前の無い gid・利用者）なら偽（共有のグループとみなす）。macOS の `staff` のような共有の主グループは名前が違うので偽。
     アカウントとグループの一覧が全件だと分からない環境（`_accounts_listed` が偽）でも偽にする。
     """
@@ -391,15 +391,17 @@ def _private_group(gid: int) -> bool:
     return bool(groups) and all(g.gr_name == names[0] for g in groups) and members <= {names[0]}
 
 
-# 一覧（`getpwall`・`getgrall`）がすべてのアカウントとグループを返す、名前サービスの参照元（glibc の nsswitch）
-_LISTED_SOURCES = frozenset({"files", "systemd"})
-# 参照元の間の条件（`[NOTFOUND=return]` など）のうち、後の参照元へ進むもの。`return` は後の参照元を読まずに終える
-_LISTED_ACTIONS = frozenset({"continue", "merge"})
+# 一覧（`getpwall`・`getgrall`）が最後まで読めたことと、補助グループの所属をすべて含むことを確かめられる参照元。
+# `systemd` は列挙が途中で失敗しても読めた分だけを返し（CPython は終わりと失敗を区別しない）、`initgroups` で返す所属が
+# `getgrall` に現れないことがあるので含めない
+_LISTED_SOURCE = "files"
 _NSSWITCH = Path("/etc/nsswitch.conf")
 # 補助グループの所属（`initgroups`）は、行が無ければ `group` の参照元を使う
 _ACCOUNT_DATABASES = ("passwd", "group")
-_NSS_CONDITION = re.compile(r"\[([^\]]*)\]")
-_NSS_ITEM = re.compile(r"!?[A-Za-z]+=([A-Za-z]+)")
+_NSS_DATABASES = (*_ACCOUNT_DATABASES, "initgroups")
+# glibc の設定行の解析（nss_database.c の process_line）と同じ区切り。データベースの名前は空白か `:` までで、その後の
+# 空白と `:` の並びを飛ばした残りが参照元の並びである（`initgroups files` のように `:` が無くても読む）
+_NSS_LINE = re.compile(r"\s*([^\s:]+)[\s:]+(.*)")
 
 
 def _accounts_listed() -> bool:
@@ -407,8 +409,10 @@ def _accounts_listed() -> bool:
 
     SSSD・LDAP・NIS などは、個別には引けても一覧に出さないことがある（SSSD の既定は一覧の取得を無効にする）。一覧に
     出ないアカウントが同じ gid を主グループや補助グループに持つと、個人グループと見誤って書き込みを許す。そのため
-    `/etc/nsswitch.conf` の `passwd`・`group`・`initgroups`（無ければ `group` と同じ）の参照元が `files` と `systemd`
-    だけで、参照元の間の条件が後の参照元へ進むもの（`continue`・`merge`）だけのときに限って真にする。
+    `/etc/nsswitch.conf` の `passwd`・`group`・`initgroups`（無ければ `group` と同じ）の参照元が `files` だけで、
+    条件（角括弧）が無いときに限って真にする。条件は列挙の成功時の動作（`[SUCCESS=continue]` など）でその参照元の
+    列挙を途中で打ち切ることがあるので、どの条件も認めない。データベースの名前は大文字と小文字を区別せずに読み、
+    同じ名前の行が複数あればすべてを確かめる（glibc がどちらを使っても共有のグループとみなす側へ倒す）。
     設定ファイルが無い・読めない・行が無い・形が読めないときと macOS（Directory Services から引く）は偽にする。
     glibc の既定の参照元はビルドによって違い（`compat` もある）、設定が無いと実際の参照元を確かめられないためである。
     """
@@ -418,34 +422,20 @@ def _accounts_listed() -> bool:
         text = _NSSWITCH.read_text(encoding="utf-8", errors="replace")
     except OSError:  # noqa: NDF401 ファイル: 参照元が分からなければ一覧を全件とみなさない（共有のグループとみなす側へ倒す）
         return False
-    lines: dict[str, str] = {}
+    lines: dict[str, list[str]] = {}
     for line in text.splitlines():
-        name, sep, rest = line.partition("#")[0].partition(":")
-        if sep:
-            lines[name.strip()] = rest
+        matched = _NSS_LINE.fullmatch(line.partition("#")[0])
+        if matched is not None:
+            lines.setdefault(matched.group(1).lower(), []).append(matched.group(2))
     if not all(db in lines for db in _ACCOUNT_DATABASES):
         return False
-    return all(_listed_sources(lines[db]) for db in (*_ACCOUNT_DATABASES, "initgroups") if db in lines)
+    return all(_listed_sources(spec) for db in _NSS_DATABASES for spec in lines.get(db, ()))
 
 
 def _listed_sources(spec: str) -> bool:
-    """nsswitch の 1 行の参照元の並びが、一覧で全件を返す参照元と、後の参照元へ進む条件だけでできているか。
-
-    角括弧の中は条件で、`[SUCCESS = merge]` のように等号の前後に空白があっても同じに読む。
-    """
-    conditions = _NSS_CONDITION.findall(spec)
-    sources = _NSS_CONDITION.sub(" ", spec).split()
-    if not sources or "[" in "".join(sources) or "]" in "".join(sources):
-        return False
-    for condition in conditions:
-        items = re.sub(r"\s*=\s*", "=", condition).split()
-        if not items:
-            return False
-        for item in items:
-            matched = _NSS_ITEM.fullmatch(item)
-            if matched is None or matched.group(1).lower() not in _LISTED_ACTIONS:
-                return False
-    return set(sources) <= _LISTED_SOURCES
+    """nsswitch の 1 行の参照元の並びが、`files` だけでできていて条件（角括弧）を持たないか。"""
+    sources = spec.split()
+    return bool(sources) and all(source == _LISTED_SOURCE for source in sources)
 
 
 # Linux の POSIX ACL の拡張属性（`system.posix_acl_access`）の項目の種類と、書き込みの権限（<linux/posix_acl.h>）

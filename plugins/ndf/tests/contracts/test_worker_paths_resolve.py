@@ -703,7 +703,9 @@ def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_pa
 @pytest.mark.parametrize(
     ("text", "listed"),
     [
-        ("passwd: files systemd\ngroup: files [SUCCESS=merge] systemd\n", True),
+        ("passwd: files\ngroup: files\n", True),
+        # PR 4781 の r1-4（cross-review の差分）: systemd は列挙が途中で失敗しても読めた分だけを返すので、全件と確かめられない
+        ("passwd: files systemd\ngroup: files systemd\n", False),
         ("passwd: files sss\ngroup: files sss\n", False),
         ("passwd: files\ngroup: files ldap  # 既定\n", False),
         ("passwd: files\n", False),
@@ -712,16 +714,24 @@ def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_pa
         ("passwd: compat\ngroup: compat\n", False),
         # PR 4781 の r3-2: 補助グループの所属は initgroups の参照元を優先する
         ("passwd: files\ngroup: files\ninitgroups: files sss\n", False),
-        ("passwd: files\ngroup: files\ninitgroups: files systemd\n", True),
-        # PR 4781 の r3-4: 条件の等号の前後の空白は同じに読み、後の参照元を読まずに終える条件は拒む
-        ("passwd: files [SUCCESS = merge] systemd\ngroup: files [ SUCCESS=merge ] systemd\n", True),
-        ("passwd: files [NOTFOUND=return] systemd\ngroup: files\n", False),
-        ("passwd: files [NOTFOUND = return] systemd\ngroup: files\n", False),
-        ("passwd: files [SUCCESS=merge systemd\ngroup: files\n", False),
+        ("passwd: files\ngroup: files\ninitgroups: files\n", True),
+        # PR 4781 の r1-1（cross-review の差分）: nss-systemd の initgroups が返す所属は getgrall に現れないことがある
+        ("passwd: files\ngroup: files\ninitgroups: files systemd\n", False),
+        # PR 4781 の r1-3（cross-review の差分）: glibc は `:` の無い空白区切りの行と、大文字の名前の行も読む
+        ("passwd: files\ngroup: files\ninitgroups files sss\n", False),
+        ("passwd files\ngroup files\n", True),
+        ("passwd: files\ngroup: files\nInitgroups: files sss\n", False),
+        ("passwd: files\ngroup: files\ngroup: files sss\n", False),
+        # PR 4781 の r1-2（cross-review の差分）: 列挙の成功時の continue はその参照元の列挙を打ち切るので、条件はどれも認めない
+        ("passwd: files [SUCCESS=continue] files\ngroup: files\n", False),
+        ("passwd: files\ngroup: files [SUCCESS=merge] files\n", False),
+        ("passwd: files [NOTFOUND=return] files\ngroup: files\n", False),
+        ("passwd: files [SUCCESS=merge files\ngroup: files\n", False),
+        ("passwd:\ngroup: files\n", False),
     ],
 )
 def test_accounts_listed_only_for_sources_that_list_every_account(tmp_path, monkeypatch, text, listed):
-    # PR 4781 の r2-1: 参照元が files と systemd だけのときに限り、一覧をすべてのアカウントとグループとみなす
+    # PR 4781 の r2-1: 参照元が files だけのときに限り、一覧をすべてのアカウントとグループとみなす
     conf = tmp_path / "nsswitch.conf"
     if text is not None:
         conf.write_text(text, encoding="utf-8")

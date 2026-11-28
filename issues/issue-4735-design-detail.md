@@ -171,11 +171,12 @@ plugins/ndf/src/ndf/
   - 起点のコミットの解決・起点のツリー・`ref` の解決とツリーは、置換参照を読まず、手元に無いオブジェクトを取得しない `Git`（`Git.local_objects`）で読む。返すコミットの id と読んだ内容を一致させ、部分クローンでもリモートへ問い合わせないためである。手元に無ければ `git fetch` を案内して止まる
 - `worktree_candidates`
   - 副作用: 作業場所の根を祖先のリンクを検査しながら開き（`worker_paths.open_resolved`）、その記述子から `issues/` をリンクをたどらずに開く（`open_existing_subdir`）。`issues/` の所有者はここでは問わない。root が持つ読み取り専用のチェックアウトも読むためで、所有者が呼んだ利用者か root であることは次の検査で確かめる。`issues/` と祖先の検査（`check_unshared`）は、候補の名前を列挙する前に行う。検査の前に列挙すると、`issues/` の項目を動かせる別の利用者が候補を外し、履歴や起点の古い要求仕様書を読ませられるためである。`issues/` が無いときも、根を同じく検査してから無いとみなす。作業場所の根そのものを開けないときは `precondition` で止まる。根を移せる別の利用者が、要求仕様書が無いと読ませて履歴や起点の古い版へ進ませないためである
-  - 個人グループの判定（`reuse_group_checks`）の範囲は、根を開くときの祖先のリンクの検査から本文を読むまでである。個人グループとみなすには、アカウントとグループの一覧がすべての利用者とその所属を返すと、`/etc/nsswitch.conf` で確かめられる必要がある。SSSD などは一覧に出ないアカウントがあり、同じ GID を主グループや補助グループに持つ別の利用者を見落とすためである。条件は次の 3 つで、1 つでも満たさなければ共有のグループとして扱う
-    - `passwd`・`group`・`initgroups` の参照元が `files` と `systemd` だけである。`initgroups` の行が無ければ `group` の参照元を使う。glibc は補助グループの所属を `initgroups` の参照元から引くためである
-    - 参照元の間の条件（角括弧の中）は、後の参照元へ進む `continue` か `merge` だけである。`[SUCCESS = merge]` のように等号の前後に空白があっても同じに読む。`return` は後の参照元を読まずに終えるので拒む
+  - 個人グループの判定（`reuse_group_checks`）の範囲は、根を開くときの祖先のリンクの検査から本文を読むまでである。この設計では、名前サービスの設定（`/etc/nsswitch.conf`）が、アカウントとグループの一覧を最後まで読めて補助グループの所属も漏らさない形だと確かめられたときだけ、個人グループとみなす。SSSD などは一覧に出ないアカウントがあり、同じ GID を主グループや補助グループに持つ別の利用者を見落とすためである。条件は次の 4 つで、1 つでも満たさなければ共有のグループとして扱う
+    - `passwd`・`group`・`initgroups` の参照元が `files` だけである。`initgroups` の行が無ければ `group` の参照元を使う。glibc は補助グループの所属を `initgroups` の参照元から引くためである。`systemd` は認めない。`nss-systemd` は、列挙が途中で失敗しても読めた分だけを返し、Python の `grp.getgrall()` からは失敗と区別できない。また、`initgroups` で返す所属が `grp.getgrall()` に現れないことがある（[nss-systemd の所属照会](https://github.com/systemd/systemd/blob/main/src/nss-systemd/nss-systemd.c#L920-L948)、[nss-systemd の列挙時のエラー処理](https://github.com/systemd/systemd/blob/main/src/nss-systemd/nss-systemd.c#L700-L748)）
+    - 参照元の間の条件（角括弧の中）が 1 つも無い。列挙の成功時に `continue` を適用する条件（`[SUCCESS=continue]` など）は、その参照元の列挙を途中で打ち切る（[glibc の列挙処理](https://github.com/bminor/glibc/blob/master/nss/getnssent_r.c#L181-L215)）。参照元が `files` だけなら条件は要らないので、状態名や動作を問わずどの条件も拒む
+    - 設定の行を glibc と同じ規則で読む。データベースの名前は空白か `:` までで、その後の空白と `:` の並びの後が参照元の並びである。`initgroups files` のような `:` の無い行も読む（[glibc の設定行の解析](https://github.com/bminor/glibc/blob/master/nss/nss_database.c#L182-L209)）。名前は大文字と小文字を区別せずに読み、同じ名前の行が複数あればすべてが条件を満たすことを求める。glibc がどの行を使っても、参照元を読み違えないためである
     - 設定ファイルがある。無いと、glibc の既定の参照元がビルドによって違い（`compat` もある）、実際の参照元を確かめられない
-  - 個人グループの所属は、同じ GID のすべてのグループのレコードから集める。`nss-systemd` は、ローカルのグループに追加したメンバーを、同じ GID の後続のレコードとして返すことがあるためである
+  - 個人グループの所属は、同じ GID のすべてのグループのレコードから集める。同じ GID のレコードが複数あると、後のレコードにだけメンバーが載ることがあるためである
 
 ### 異常系の処理
 
