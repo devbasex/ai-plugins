@@ -250,21 +250,10 @@ def _reviewed_input(gate_name: str, inputs: Mapping[str, Any]) -> Optional[Mappi
 def remote_of_repo(root: Path, default: str, repo: str) -> tuple[str, str]:
     """URL が `repo`（`<所有者>/<リポジトリ>`）を指すリモートの名前と、その URL の `<所有者>/<リポジトリ>`（呼び手が URL を
     読み直さないため）。`default` が指せばそれ。無ければ `GateError`。"""
-    g = Git(root)
-
-    def pointed(name: str) -> Optional[str]:
-        found = repo_of_url(g.remote_url(name))
-        return found if found is not None and found.casefold() == repo.casefold() else None
-
-    try:
-        held = pointed(default)
-    except GitError:  # 既定の名前のリモートが無くても、登録済みのリモートから探す
-        held = None
-    if held is not None:
-        return default, held
-    for name in g.run("remote").split():
-        found = pointed(name) if name != default else None
-        if found is not None:
+    urls = Git(root).fetch_urls()
+    for name in sorted(urls, key=lambda n: n != default):  # 既定の名前が先。残りは git の並びのまま
+        found = repo_of_url(urls[name])
+        if found is not None and found.casefold() == repo.casefold():
             return name, found
     raise GateError(f"レビューしたリポジトリ {repo} を指すリモートが無い")
 
@@ -419,7 +408,8 @@ def _read_records(j: _Judging, snap: mvv.Snapshot, warnings: list[dict[str, Any]
     warnings += jsonl.broken_items(mvv.record_path("mvv-validation"), broken)
     if not prs:
         return _Records(rows, broken, None)
-    found = md.review_holds(mvv.review_rows(rows), len(broken), repo, prs, (snap.version, snap.sha256), hidden=publish.WITHHELD)
+    repos, now = (repo, j.hub.repo), (snap.version, snap.sha256)
+    found = md.review_holds(mvv.review_rows(rows), len(broken), repos, prs, now, hidden=publish.WITHHELD)
     return _Records(rows, broken, found)
 
 

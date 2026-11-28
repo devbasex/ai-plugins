@@ -34,6 +34,7 @@ HIDDEN = "（伏せた）"
 def _row(outcome: str, n: int = 0, key: str = "k", **extra: Any) -> dict[str, Any]:
     """PR #5 の今の MVV の記録の行（`n` 秒の時刻）。"""
     base = {"kind": md.MVV_REVIEW, "repo": "/m", "pr": PR, "key": key, "id": f"r1-{n}", "item": "Value 1", "outcome": outcome}
+    base["github_repo"] = "o/r"
     return {**base, "at": NOW.format(n), "head": HEAD, "mvv_version": 1, "sha256": SHA, **extra}
 
 
@@ -43,6 +44,11 @@ def _deferred(n: int, defer: Any = "needs_user", **extra: Any) -> dict[str, Any]
 
 def _redline(n: int, item: str = "P1・C7", **extra: Any) -> dict[str, Any]:
     return _row("redline", n, item=item, text=f"本文 {n}", **extra)
+
+
+def _unnamed(row: dict[str, Any]) -> dict[str, Any]:
+    """`github_repo` の無い（どのリポジトリの記録か分からない）行。"""
+    return {k: v for k, v in row.items() if k != "github_repo"}
 
 
 OTHER_SHA = {"sha256": "b" * 64}
@@ -71,6 +77,11 @@ HOLDS = {
     "other-repo-and-pr": ([_redline(1, repo="/other"), _redline(2, pr=PR + 1)], 0, []),
     # head A の見送りの後に、head B で別のキーを直しただけでは外れない
     "other-key-fixed": ([_deferred(1), _row("fixed", 2, key="l", head="b" * 40)], 0, ["PR #5 の Value 1（deferred・needs_user）: 理由 1"]),
+    "other-github-repo": ([_redline(1, target_repo="o/other")], 0, []),
+    "unnamed-deferral-kept": ([_unnamed(_deferred(1))], 0, ["PR #5 の Value 1（deferred・needs_user）: 理由 1"]),
+    "unnamed-fix-clears-nothing": ([_unnamed(_redline(1)), _unnamed(_row("fixed", 2))], 0, ["PR #5 の P1・C7（redline）: 本文 1"]),
+    "named-fix-keeps-unnamed": ([_unnamed(_deferred(1)), _row("fixed", 2)], 0, ["PR #5 の Value 1（deferred・needs_user）: 理由 1"]),
+    "unnamed-fix-keeps-named": ([_deferred(1), _unnamed(_row("fixed", 2))], 0, ["PR #5 の Value 1（deferred・needs_user）: 理由 1"]),
     "broken-rows": ([], 2, ["mvv-validation.jsonl に読めない行が 2 件ある"]),
 }
 
@@ -79,7 +90,7 @@ HOLDS = {
 def test_review_holds_keep_only_unfixed_redlines_and_deferrals_that_need_the_user(
     rows: list[dict[str, Any]], broken: int, expected: list[str]
 ) -> None:
-    assert md.review_holds(rows, broken, "/m", [PR], MVV, hidden=HIDDEN) == expected
+    assert md.review_holds(rows, broken, ("/m", "O/R"), [PR], MVV, hidden=HIDDEN) == expected
 
 
 # --- 承認ゲートの直前の判定が保留を読む ---------------------------------------------------------------
@@ -149,7 +160,7 @@ def test_fast_design_gate_is_not_skipped_while_the_review_holds_remain(
     RepoKey.value = mvv.repo_key(fake_git)
     prepare()
     pull = SimpleNamespace(head_sha=HEAD, base_ref="main")
-    j = mvv_gate._Judging(fake_git, "design", None, PR, pull)  # type: ignore[arg-type]
+    j = mvv_gate._Judging(fake_git, "design", SimpleNamespace(repo="o/r"), PR, pull)  # type: ignore[arg-type]
     rec = mvv_gate._read_records(j, mvv.Snapshot(md.State.APPROVED, 1, SHA, None, (), {}, HEAD, "c" * 64, None), [])
     ask = Ask(FOLLOW)
     asked = {"gate": "design", "question": "q", "material": "m"}

@@ -45,6 +45,7 @@ from ndf.core.converge import oscillation, participants, worktree
 from ndf.domains.crossreview import (
     changes,
     criteria_decide,
+    fix_check,
     fixer,
     fixgate_decide,
     prior_decide,
@@ -162,6 +163,8 @@ class _Run:
     # この起動で最後に起動した修正担当の記録と、1 ラウンドの文脈の増分の最大（状態ファイルへは書かない。#4013）
     fixer_last: Optional[resume_decide.Previous] = None
     fixer_growth: int = 0
+    # レビューする PR の GitHub の `<所有者>/<リポジトリ>`（読む口を作れなければ None。MVV の記録のキー）
+    target_repo: Optional[str] = None
     documents: bool = False  # PR の全差分に Markdown のファイルがあるか（文書の基準を指示に入れる。#4285）
     # 今の席・この実行で座っている埋めた席・この実行の資料のディレクトリ（#3955）
     seats: list[str] = field(default_factory=list)
@@ -652,30 +655,13 @@ def _check_unsent(run: _Run, head: str) -> Optional[int]:
     return len(errors)
 
 
-def _fixes_checked(run: _Run) -> tuple[Optional[str], mvv.HoldIndex]:
-    """今の PR で、直した通常の指摘を記録の保留と照らし終えた時刻（無ければ None）と、保留の候補（無ければ未確認）。"""
-    pr = run.ref.current_pr
-    held = run.data.get(store.MVV_FIXES_CHECKED)
-    if not (isinstance(held, dict) and held.get("pr") == pr):
-        return None, mvv.HoldIndex(pr)
-    at = held["at"] if isinstance(held.get("at"), str) else None
-    size, keys = held.get("size"), held.get("keys")
-    if type(size) is not int or not isinstance(keys, list):
-        return at, mvv.HoldIndex(pr)
-    return at, mvv.HoldIndex(pr, size, {k for k in keys if isinstance(k, str)})
-
-
-def _checked_state(pr: int, at: Optional[str], index: mvv.HoldIndex) -> dict[str, Any]:
-    return {"pr": pr, "at": at, "size": index.size, "keys": sorted(index.keys)}
-
-
 def _record_mvv(
     run: _Run, snap: mvv.Snapshot, rows: Sequence[Mapping[str, Any]], clean: Optional[report_decide.Cleaner]
 ) -> mvv.ReviewWrite:
     """MVV の記録を書き、結果を返す。書けなければ固定の注意を足し、伏せた原因（保存先の絶対パスを含む）は手元の状態ファイルだけに残す。"""
     step = "メインディレクトリの解決"
-    since, index = _fixes_checked(run)
-    before = _checked_state(run.ref.current_pr, since, index)
+    since, index = fix_check.read_fix_check(run.data, run.ref.current_pr)
+    before = fix_check.fix_check_state(run.ref.current_pr, since, index)
     # 前の起動より後に直した通常の指摘があれば、照らし終えた時刻を進めて状態ファイルに残す（同じ秒の中でも前後を見分ける）
     fresh = any(f.plain and f.outcome == fin.FIXED for f in md.judged_findings(rows, snap.identity, holds=True, since=since))
     checked = jsonl.now_exact()
@@ -683,9 +669,10 @@ def _record_mvv(
         # 起動の始めに解決した主 worktree を使う（`git worktree list` を打ち直さない）
         repo = mvv.repo_key(run.cfg.worktree) if run.cfg.main is None else str(run.cfg.main)
         step = "記録の書き込み"
-        got = mvv.record_review(mvv.ReviewTarget(repo, run.ref.current_pr, run.sent), snap, rows, clean, since, index)
+        target = mvv.ReviewTarget(repo, run.ref.current_pr, run.sent, run.target_repo)
+        got = mvv.record_review(target, snap, rows, clean, since, index)
         if got.cause is None:
-            run.data[store.MVV_FIXES_CHECKED] = _checked_state(run.ref.current_pr, checked if fresh else since, index)
+            run.data[store.MVV_FIXES_CHECKED] = fix_check.fix_check_state(run.ref.current_pr, checked if fresh else since, index)
     except (mvv.MvvError, identity.IdentityError, internal.InternalError, OSError, UnicodeDecodeError) as exc:
         # 記録を書く前に止まった。どの行が記録にあるか分からないので、必須の行をすべて欠けとする
         got = mvv.unwritable(snap, rows, mvv.failure_cause(step, exc))
@@ -969,6 +956,7 @@ def drive(
 def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[ReaderFor]) -> Outcome:
     cfg = run.cfg
     prs = _reader(cfg, reader_for, run.warnings)
+    run.target_repo = prs.repo() if prs is not None else None
     prior = _read_prior(prs, run.warnings)
     run.read_pr = reviewed_pr.seen(run, prior.pr)
     reason = reviewed_pr.why_unread(run, prior.pr)
