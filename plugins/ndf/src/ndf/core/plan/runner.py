@@ -75,15 +75,10 @@ POLL = durable.POLL
 
 @dataclass(frozen=True)
 class RunOptions:
-    """`prepare` の選択肢。`sets` は呼び手が足す差し込みの値、`fresh` は前の回に戻らず新しい回を選ぶ（#1592）。
-
-    `rerun_stopped` は、前の回が止まったステップの分かる停止で終わっていれば、保存した停止の結果を返さずに新しい回で流す
-    （#2468。キューが渡す）。
-    """
+    """`prepare` の選択肢。`sets` は呼び手が足す差し込みの値、`fresh` は前の回に戻らず新しい回を選ぶ（#1592）。"""
 
     sets: Mapping[str, str] = field(default_factory=dict)
     fresh: bool = False
-    rerun_stopped: bool = False
 
 
 @dataclass(frozen=True)
@@ -101,8 +96,6 @@ class Invocation:
     values: dict[str, str] = field(default_factory=dict)
     again: tuple[str, ...] = ()
     digest: str = ""
-    # 開始点を `--rerun-stopped` が補った（止まったステップか、前の回が補った開始点を引き継いだ）。`run.json` に残す（#2468）
-    start_filled: bool = False
 
     @property
     def run_id(self) -> str:
@@ -359,78 +352,33 @@ def prepare(
     `{work_base}` はステップが作業ディレクトリを作る保存先。`/tmp` でなくリポジトリと同じボリューム（git の共通ディレクトリの
     中）に置き、Docker のデーモンがホストにある環境（DooD）でも compose の bind mount から見える（#2933）
     `options.fresh` は前の回に戻らず、耐久の記録の保存先に無い番号の回を選ぶ（#1592）。打ち直しの引数（`again`）には入れず、
-    承認の回答はその回へ届く。`options.rerun_stopped` は、前の回が止まったステップの分かる停止で終わっていれば、head に
-    よらず次の番号の回を選ぶ（判断は呼び手が持つ状態の保存先のロックの中で行う。承認ゲートで待つ回・進行中の回・完了した回・
-    止まったステップの分からない停止は続ける。#2468）。開始点が無ければ、止まったステップから流す（先頭から流し直さない）。補った開始点は `run.json` に記録を付けて残し、
-    開始点を省いた次の打ち直しも、完了していなければ同じ開始点の回を続ける（承認ゲートの後・中断の後）
+    承認の回答はその回へ届く
     """
     opts = options if options is not None else RunOptions()
     sets = dict(opts.sets)
     plan = model.load(plan_path)
     digest = assemble_decide.run_digest(plan.digest(), sets)
-    if start is not None and not assemble_decide.valid_start(plan.order, start):
+    if start is not None and start not in plan.order and start not in routing.PLAN_TARGETS:
         raise model.PlanError(f"{plan.name} に {start} は無い")
     sdir = resolve_state_dir(plan_path, state_dir, plan, cwd)
     head = _head(plan)
     record = read_json(sdir / RUN_FILE)
     finished = record is not None and _finished(root, record["key"])
-    rerun = opts.rerun_stopped and not opts.fresh
-    # 利用者が渡した開始点（given）と、前の回を見つけるために引き継いだ開始点を分ける。止まった回を新しい回にするときは、
-    # 渡されていなければ引き継いだ開始点より新しい停止点を使う（済んだステップを流し直さない）
-    given = start
-    inherited = _filled_start(sdir, record, plan.name, digest, plan.order) if rerun and given is None else None
-    filled = inherited is not None
-    start = inherited if filled else given
-    run_plan = assemble_decide.RunPlan(plan.name, digest, start)
-    # 停止点は回のキーを選ぶ前に前の回から読む。原因を直すコミットで head が変わり、新しいキーが選ばれても停止点から続く
-    stopped_at = _ended_round_step(sdir, record, run_plan) if rerun else None
-    if stopped_at is not None:
-        if given is None and stopped_at in plan.order:
-            start, filled = stopped_at, True
-        run_plan = assemble_decide.RunPlan(plan.name, digest, start)
-    renew = opts.fresh or stopped_at is not None
-    choice = assemble_decide.choose_run(record, run_plan, head, finished, fresh=renew, taken=lambda key: _recorded_key(root, key))
+    choice = assemble_decide.choose_run(
+        record,
+        assemble_decide.RunPlan(plan.name, digest, start),
+        head,
+        finished,
+        fresh=opts.fresh,
+        taken=lambda key: _recorded_key(root, key),
+    )
     abs_plan = (cwd / plan_path) if not plan_path.is_absolute() else plan_path
     values = _merge_values(_base_values(plan, sdir, abs_plan, root.parent / WORK_DIR), sets)
     again = _again(abs_plan, start, state_dir, sets)
-    return Invocation(abs_plan, plan, start, _prelude(plan, start), sdir, choice.key, choice.round_no, head, values, again, digest, filled)
-
-
-def _filled_start(state_dir: Path, record: Optional[Mapping[str, Any]], name: str, digest: str, order: tuple[str, ...]) -> Optional[str]:
-    """前の回の開始点が `--rerun-stopped` で補ったもの（`run.json` の `start_filled`）で、同じプランの回が完了していなければ、
-    その開始点。開始点を省いたキューの打ち直しが、承認ゲートで待つ回・中断した回・止まった回を同じ開始点で続ける（#2468）。
-    完了した回・改名・削除した開始点は引き継がない（先頭から流す）。
-    """
-    if record is None or not record.get("start_filled") or record.get("name") != name or record.get("digest") != digest:
-        return None
-    start = record.get("start")
-    if not isinstance(start, str) or start not in order:
-        return None
-    stored = stored_result(state_dir, durable.run_name(record["key"]))
-    return None if stored is not None and stored.get("status") == OK else start
+    return Invocation(abs_plan, plan, start, _prelude(plan, start), sdir, choice.key, choice.round_no, head, values, again, digest)
 
 
 # --- 実行の回 -----------------------------------------------------------------------------
-
-
-def _ended_round_step(state_dir: Path, record: Optional[Mapping[str, Any]], plan: assemble_decide.RunPlan) -> Optional[str]:
-    """前の回が同じプラン・開始点 `plan` の回で、止まったステップの分かる停止で終わっていれば、そのステップ。ほかは None。
-
-    終わったかは、回が終わったときに状態の保存先へ書く結果のバックアップで見る（SQLite の退避先 retired/ は PostgreSQL では
-    使われないため見ない）。承認ゲートで待つ回・進行中の回はバックアップが無いので None。止まったステップの分からない停止
-    （ステップが残した欠けの `incomplete` など）も None で、新しい回にせず保存した停止の結果を返す。開始点を省いた再開の
-    たびに先頭から流し直さず、キューが数えない停止を上限なしに繰り返さない（#2468）。
-    """
-    if record is None or not assemble_decide.same_plan(record, plan):
-        return None
-    stored = stored_result(state_dir, durable.run_name(record["key"]))
-    if stored is None or stored.get("status") != STOPPED:
-        return None
-    items = stored.get("items")
-    found = (
-        next((i.get("step") for i in items if isinstance(i, dict) and i.get("kind") == "plan"), None) if isinstance(items, list) else None
-    )
-    return str(found) if found else None
 
 
 def _finished(root: Path, key: str) -> bool:
@@ -601,15 +549,12 @@ def _spec(inv: Invocation) -> dict[str, Any]:
 def _record_run(inv: Invocation, end_head: Optional[str] = None) -> None:
     path = inv.state_dir / RUN_FILE
     record = read_json(path)
-    same = record is not None and record["key"] == inv.key
-    heads = list(record["heads"]) if same else []
+    heads = list(record["heads"]) if record is not None and record["key"] == inv.key else []
     heads += [h for h in (inv.head, end_head) if h is not None and h not in heads]
-    row: dict[str, Any] = {"key": inv.key, "name": inv.plan.name, "digest": inv.digest, "start": inv.start, "round": inv.round_no}
-    row["heads"] = heads
-    # 同じ回への回答（routes の `--from` 付きのコマンド）でも、補った開始点の記録を消さない（#2468）
-    if inv.start_filled or (same and record is not None and record.get("start_filled")):
-        row["start_filled"] = True
-    write_json(path, row)
+    write_json(
+        path,
+        {"key": inv.key, "name": inv.plan.name, "digest": inv.digest, "start": inv.start, "round": inv.round_no, "heads": heads},
+    )
 
 
 def _watch(inv: Invocation, baseline: Optional[dict[str, Any]]) -> tuple[str, Optional[dict[str, Any]]]:
@@ -655,8 +600,6 @@ def gate_result(inv: Invocation, marker: dict[str, Any]) -> dict[str, Any]:
         routes=presented_routes(marker),
         next=result.command(TOOL, "wait", str(inv.plan_path), "--state-dir", str(inv.state_dir)),
         presentation_path=material,
-        # 待つ回の id。キューが待った回を覚え、routes の回答で終わった結果を再開で読む（#2468）
-        run_id=inv.run_id,
     )
 
 

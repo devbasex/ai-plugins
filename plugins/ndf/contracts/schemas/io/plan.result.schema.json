@@ -99,7 +99,7 @@
           },
           "cause": {
             "type": "object",
-            "description": "停止理由（wait の plan、queue の止まった plan）"
+            "description": "停止理由（wait の plan）"
           },
           "routes": {
             "type": "object",
