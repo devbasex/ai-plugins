@@ -259,7 +259,7 @@ Task 18 より先に入れるので、番号の順でなくここに置く。
   - `plugins/ndf/tests/progress/test_units_guard.py`
 - **変更内容:**（先に要る: Task 17）
   - 承認が要るスプリントは、打ち直しでも保存済みの並びを使わず `prepare` をやり直す
-  - `outgoing_errors` を `units_outgoing.py` へ移し、実装の開始の push の前にも送るコミットを確かめる。基点は、この実行で送り先から取得したコミットにする
+  - `outgoing_errors` を `units_outgoing.py` へ移し、実装の開始の push の前にも送るコミットを確かめる。基点は、この実行で送り先から取得したコミットにする。取得した先端は追跡 ref でなく `FETCH_HEAD` から読み、表の経路も確かめの前には push しない
   - 表の経路も検査した SHA を push し、送り先の先端が同じなら push を打たない
   - 別の課題の同じ名前の単位が同時に取り込みを待つ打ち直しを、テストで縛る（`units/ingest.json` のキーは今の実装のまま）
   - この変更より前に作ったスプリントでは、`ndf progress units run` が何も流さずに止まる
