@@ -102,20 +102,16 @@ REVIEW_SOURCES = {"design-pr-review": ("design_pr",)}
 # プランの中（pr のステップ）で作るため、組む時点に番号が無い。打つ時点で読めば、PR を作った後の番号で組める
 REVIEW_STATE = "{state_dir}/cross-review"
 REVIEW_WITH_PR = 'n=$(gh pr view "$0" --json number --jq .number) && [ -n "$n" ] || exit 1; exec "$@" --pr "$n"'
-# 設計 PR のレビュー（design-pr-review）の既定の `{{review}}`: `$0` は PR の作成か既存の PR の確認で決まった番号
-# （`design_pr`）。ブランチ名では探さない（同じブランチから別のマージ先へ出した PR があると、打ち直しで対象が変わる）。
-# その番号の PR の URL を、PR を作るステップと同じ `gh` の解決で 1 回読み、`<所有者>/<リポジトリ>` と番号を組で
-# cross-review に渡す。cross-review は github.com だけを読むので、ほかのホストの URL は同じ名前の別の PR に置き換えず止める
+# design-pr-review の既定の `{{review}}`: `$0` は決まった PR の番号（`design_pr`。ブランチ名で探すと対象が変わりうる）。その URL を
+# `gh` で 1 回読み、リポジトリと番号を組で渡す。github.com でない URL は、同じ名前の別の PR に置き換えず止める
 REVIEW_WITH_PR_URL = """u=$(gh pr view "$0" --json url --jq .url) && [ -n "$u" ] || exit 1
 p=${u#https://github.com/}; r=${p%/pull/*}; n=${p##*/pull/}; ok=1
 case $u in https://github.com/*/pull/*) ;; *) ok=;; esac
 case $r in */*/*) ok=;; ?*/?*) ;; *) ok=;; esac
 case $n in ''|*[!0-9]*) ok=;; esac
-if [ -z "$ok" ]; then
-  printf '{"status": "stopped", "cause": {"kind": "precondition"}, "summary": "設計 PR #%s の URL が github.com の PR でない"}\\n' "$0"
-  exit 3
-fi
-exec "$@" --repo "$r" --pr "$n"
+[ -z "$ok" ] || exec "$@" --repo "$r" --pr "$n"
+printf '{"status": "stopped", "cause": {"kind": "precondition"}, "summary": "設計 PR #%s の URL が github.com の PR でない"}\\n' "$0"
+exit 3
 """
 # 実装のテンプレートの既定の `{{review}}`: ブランチから引き直さず、`pr` のステップが保存した番号（`$0` のファイル）を読む
 # （#4369。同じブランチから別のマージ先へ出した PR をレビューしない）
@@ -429,7 +425,7 @@ def with_sources(used: set[str], given: Collection[str] = ()) -> set[str]:
 def _used_by(t: Template, *, local_tests: bool = True, given: Collection[str] = ()) -> set[str]:
     """テンプレートのプランが使う差し込みと、補いの元（`LAUNCH_SOURCES`・`REVIEW_SOURCES`）。"""
     used = with_sources(used_names(expanded(t, local_tests=local_tests)), given)
-    return used if "review" in given else used.union(REVIEW_SOURCES.get(t.name, ()))
+    return used if "review" in given else used.union(*(v for name, v in REVIEW_SOURCES.items() if name == t.name))
 
 
 def needed(t: Template, *, local_tests: bool = True, given: Collection[str] = ()) -> tuple[str, ...]:
@@ -649,8 +645,7 @@ def default_merge_method(
 ) -> Optional[str]:
     """マージの方式の既定: 基底のブランチ `base` で許された方式の先頭（`github_merge.pick_merge_method`）。読めなければ None。
 
-    `remote` はリポジトリを読むリモート名（`--set remote=` で渡した値）。省けばこの作業場所のリモート名。`slug`
-    （`<所有者>/<リポジトリ>`）を渡せば、リモートを読まずにそのリポジトリに問う（承認した PR のマージ）。
+    `remote` はリポジトリを読むリモート名（`--set remote=`。省けばこの作業場所の名前）。`slug`（`<所有者>/<リポジトリ>`）は直接問う先。
     `raise_passing` が真なら、打ち直せば通りうる GitHub の失敗（`GitHubError.passing`。上限・不達・5xx）は None にせず
     そのまま上げる（呼び手が待ち時間付きの一時的な停止にし、方式が無い場合と分ける）。
     """
@@ -690,8 +685,7 @@ def review_launch(template_name: str, branch: str, base: str) -> list[str]:
     """設定が無いときの `{{review}}` の値。PR の番号は打つ時点に読んで `--pr` に足す。
 
     実装のテンプレートは `pr` のステップが保存した番号（`REVIEW_WITH_SAVED_PR`）、ほかはブランチの PR（`REVIEW_WITH_PR`）。
-    設計 PR のレビュー（design-pr-review）は、`branch` に PR の番号（`design_pr`）を受け、その PR のリポジトリと番号を
-    `--repo`・`--pr` で渡す（`REVIEW_WITH_PR_URL`）。
+    design-pr-review は `branch` に PR の番号を受ける（`REVIEW_WITH_PR_URL`）。
     """
     if template_name == "impl":
         script, arg0 = REVIEW_WITH_SAVED_PR, PR_NUMBER_FILE
@@ -732,8 +726,7 @@ def _review_value(t: Template, values: Mapping[str, Value]) -> Optional[list[str
 
     テンプレートが `base` を持たない（`cross-review` など）ときは、マージ先を `default_base` から決める（設定を読めなければ
     `RouteError`）。`derived` はテンプレートの params にある値しか補わないため（PR 3537 の指摘）。実装のテンプレートは単位の
-    PR をレビューするので、起点を取得し直したリモートのマージ先（`<remote>/<base>`）にする（#3879 決定 2）。設計 PR の
-    レビューは PR の番号（`design_pr`）が無ければ `RouteError`。
+    PR をレビューするので、起点を取得し直したリモートのマージ先（`<remote>/<base>`）にする（#3879 決定 2）。
     """
     branch, base, repo = values.get("branch"), values.get("base"), values.get("repo")
     if base is None and isinstance(repo, str) and repo:
@@ -742,12 +735,10 @@ def _review_value(t: Template, values: Mapping[str, Value]) -> Optional[list[str
         return None
     if t.name == "impl":
         base = f"{_given_remote(values) or git.default_remote()}/{base}"
-    if t.name in REVIEW_SOURCES:
-        number = values.get("design_pr")
-        if not isinstance(number, str) or not number.isdigit():
-            raise RouteError("レビューする設計 PR の番号が無い: 工程の入力 design_pr か --set design_pr=<番号> で渡す")
-        return review_launch(t.name, number, base)
-    return review_launch(t.name, branch, base)
+    target = values.get("design_pr") if t.name in REVIEW_SOURCES else branch
+    if t.name in REVIEW_SOURCES and not (isinstance(target, str) and target.isdigit()):
+        raise RouteError("レビューする設計 PR の番号が無い: 工程の入力 design_pr か --set design_pr=<番号> で渡す")
+    return review_launch(t.name, str(target), base)
 
 
 def launch_values(t: Template, values: Mapping[str, Value], *, issues: Sequence[str] = ()) -> dict[str, Value]:
@@ -850,9 +841,8 @@ def derived_merge_method(t: Template, given: Mapping[str, Value], *, raise_passi
     out = dict(given)
     base = merge_base(out)
     if _omitted(t, out, "merge_method") and "repo" in out and base:
-        repo, slug = Path(str(out["repo"])), out.get("approved_repo")
-        asked: dict[str, Any] = {"slug": str(slug)} if slug else {}
-        method = default_merge_method(repo, base, _given_remote(out), raise_passing=raise_passing, **asked)
+        asked: dict[str, Any] = {"slug": str(out["approved_repo"])} if out.get("approved_repo") else {}
+        method = default_merge_method(Path(str(out["repo"])), base, _given_remote(out), raise_passing=raise_passing, **asked)
         if method is not None:
             out["merge_method"] = method
     return out

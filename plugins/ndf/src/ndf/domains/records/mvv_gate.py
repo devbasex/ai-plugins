@@ -258,7 +258,7 @@ def remote_of_repo(root: Path, default: str, repo: str) -> tuple[str, str]:
 
     try:
         held = pointed(default)
-    except GitError:  # noqa: NDF401 外部コマンド: 既定の名前のリモートが無くても、登録済みのリモートから探す
+    except GitError:  # 既定の名前のリモートが無くても、登録済みのリモートから探す
         held = None
     if held is not None:
         return default, held

@@ -535,9 +535,11 @@ def test_design_pr_review_pushes_after_an_incomplete_review():
 
 def test_a_single_design_pr_review_hands_no_findings_file():
     # 指摘ファイルを書くのは工程から組む経路だけなので、単発のプランは --findings を渡さない
-    review = step_of(plan_of("design_pr_review", review=["review"]), "review")
+    given = values("design_pr_review", review=["review"])
+    del given["findings"]
+    review = step_of(route.render(route.choose("design_pr_review"), given), "review")
 
-    assert review["run"] == ["review", "--follow-base"]
+    assert list(review.run) == ["review", "--follow-base"]
 
 
 @pytest.mark.parametrize(("name", "purpose"), [("design", "design"), ("design-pr-review", "design"), ("impl", "code")])
