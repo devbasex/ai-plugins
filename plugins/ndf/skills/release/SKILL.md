@@ -38,7 +38,7 @@ CD はブランチへのマージを起点に環境へ反映する、NDF の工�
 
 **`merge.actor: ndf` では、会話のセッションはリリースの PR をマージしない（`ndf ci merge` を打たない）。** `answer` の証跡のコメントで
 workflow の `merge` が起動し、必須のチェックを待ってから入れる。セッションが先にマージを打つと、workflow と取り合う。
-`answer` の後は、PR がマージされ、タグと GitHub Release ができたことを確かめ（`gh release view <タグ>`）、
+`answer` の後は、設定で決まる公開物を「[済んだことを確かめる](#済んだことを確かめる)」の表のとおりに確かめ、
 `ndf worktree merged <リリースの PR>` でクリーンアップする。マージの記録の名前は workflow が使う token（`NDF_RELEASE_TOKEN`）のオーナーになる。
 
 承認の対象の PR は `approval.target` が決める（`release_pr` は版上げのリリースの PR、`production_pr` は本番の PR）。マージの方式は
@@ -318,8 +318,18 @@ plugin の README はデプロイで変えない。質は実装の PR の本文�
 実装の都合でログの語は変わるため、出ると見込んだ語が出ないだけで待ちが残る。
 
 何を照会すれば済んだと言えるか（リリース完了の確認）は形で決まる。形ごとのファイル（`form-<形>.md`）の
-「リリース完了の確認」に従う。workflow でリリースする形では、`merge` と `publish` の結果 JSON の `items[]`（マージした Pull Request・タグ・GitHub Release）と
+「リリース完了の確認」に従う。workflow でリリースする形では、`merge` と `publish` の結果 JSON の `items[]` と
 `ndf release-steps records` が読んだリリース記録がその照会の結果である。公開物を CD が作る形では、CD の workflow の実行の結果がその照会の結果である。
+
+**workflow がマージした後に確かめる公開物は、ブランチ戦略の設定の `release` で決まる。** タグと GitHub Release は別々に設定するので、
+設定に無い公開物は待たない。
+
+| 設定 | 確かめるもの |
+| --- | --- |
+| どの設定でも | リリースの PR がマージされたこと |
+| `release.tag` が `null` でない | 書式から決まるタグが本番ブランチのコミットにあること |
+| `release.github_release` が `true` | そのタグの GitHub Release があること（`gh release view <タグ>`） |
+| CD がある（`release.deliveries` の `kind: auto` の行。`deliveries` が無ければ `release.cd`） | CD の workflow の実行の結果（上の「CD の結果を確かめる」） |
 
 **操作がその場で終わらないときは、待ち方の決まりを
 [references/completion-check.md](references/completion-check.md) から読む。** 上限を決めずに
