@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
-import subprocess
+from collections import Counter
 from pathlib import Path
 
 import git_sandbox
@@ -499,20 +500,64 @@ def test_find_keeps_both_versions_of_one_path(tmp_path: Path, monkeypatch: pytes
     assert docs.find([7, 8], **_kw(tmp_path)) == [old, new]
 
 
-def test_lookup_reads_the_contents_once_per_source(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _write(repo)
-    _write(repo, "issues/issue-9-requirements.md", 9)
-    _track(repo, _commit(repo, "add"))
-    (repo / SINGLE).unlink()
-    _commit(repo, "delete")
-    (repo / "issues/issue-9-requirements.md").unlink()
-    started: list[list[str]] = []
-    run = subprocess.run
-    monkeypatch.setattr(subprocess, "run", lambda cmd, *a, **k: started.append(list(cmd)) or run(cmd, *a, **k))
-    got = _lookup(repo, 7, 9)
+class _CountingGit:
+    """`lookup` が使う `Git` の操作を、git を起動せずに `store`（指定 → 種類と中身）から返し、起動 1 回にあたる操作を数える。"""
 
-    assert {n: d.source for n, d in got.docs.items()} == {7: "history", 9: "tree"}
-    assert sum("cat-file" in cmd for cmd in started) == 2
+    def __init__(self, store: dict, log: list) -> None:
+        self.store = store
+        self.log = log
+        self.started: list[str] = []
+
+    def local_objects(self) -> _CountingGit:
+        return self
+
+    @contextlib.contextmanager
+    def isolated(self, objects: Path, id_length: int):
+        yield self
+
+    def commit_or_none(self, ref: str) -> str:
+        self.started.append("rev-parse")
+        return BASE
+
+    def history_start(self) -> tuple[bool, Path, str]:
+        self.started.append("rev-parse")
+        return False, Path("objects"), DELETE
+
+    def name_status_log(self, include, exclude) -> list:
+        self.started.append("log")
+        return self.log
+
+    def tree_entries(self, commit: str, prefix: str) -> list:
+        self.started.append("ls-tree")
+        return []
+
+    def objects(self, *names: str) -> list:
+        self.started.append("cat-file")
+        return [self.store.get(name) for name in names]
+
+    def blobs(self, *names: str) -> list:
+        return [got[1] if got is not None and got[0] == "blob" else None for got in self.objects(*names)]
+
+
+BASE, KEPT, DELETE = "b" * 40, "c" * 40, "d" * 40
+
+
+def test_lookup_reads_the_history_and_the_base_tree_within_the_limit(tmp_path: Path) -> None:
+    # PR 4781 の r1-4・r1-5: 削除の履歴と起点のツリーの両方から読む経路でも、起点のツリーは履歴の本文と同じ `cat-file` で読み、
+    # ツリーの一覧を起動しない（git は起動せず、起動にあたる操作を数える）
+    old, nine = "1" * 40, "9" * 40
+    store = {
+        old: ("blob", _doc_text(7).encode()),
+        nine: ("blob", _doc_text(9).encode()),
+        f"{KEPT}:issues": ("tree", {"issue-7-requirements.md": ("100644", old)}),
+        f"{DELETE}:issues": ("tree", {}),
+        f"{BASE}:issues": ("tree", {"issue-9-requirements.md": ("100644", nine)}),
+    }
+    git = _CountingGit(store, [(DELETE, (KEPT,), [("D", SINGLE, old, "100644")])])
+    got = docs.lookup([7, 9], root=tmp_path, git=git, repo="o/r", base="main", remote="origin")
+
+    assert {n: (d.source, d.commit) for n, d in got.docs.items()} == {7: ("history", KEPT), 9: ("tree", BASE)}
+    assert Counter(git.started) == {"rev-parse": 2, "log": 1, "cat-file": 2}
 
 
 def test_find_stops_on_a_missing_number(repo: Path) -> None:

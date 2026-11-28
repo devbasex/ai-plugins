@@ -290,7 +290,7 @@ def _start(repo: Path) -> str:
 
 
 def _deleted(repo: Path, base: str) -> dict[str, history.Deleted]:
-    return history.branch_deleted(git.Git(repo), base, frozenset({7}))
+    return history.branch_deleted(git.Git(repo), base, frozenset({7}))[0]
 
 
 def test_branch_deleted_returns_the_version_removed_on_this_branch(repo: Path) -> None:

@@ -106,13 +106,27 @@ def tree_candidates(git: Git, commit: str, numbers: frozenset[int]) -> dict[str,
     """
     git = git.local_objects()
     with _git_stops():
-        entries = [e for e in git.tree_entries(commit, f"{_FOLDER}/") if requirements_history.named_issues(e[3]) & numbers]
-        for mode, _, _, path in entries:
-            if mode not in REGULAR_MODES:
-                raise RequirementsError("precondition", f"通常ファイルでない要求仕様書は読まない: {path}（コミット {commit}）")
-        blobs = git.blobs(*(object_id for _, _, object_id, _ in entries)) if entries else []
+        listed = [(mode, object_id, path) for mode, _, object_id, path in git.tree_entries(commit, f"{_FOLDER}/")]
+    return _tree_docs(git, commit, listed, numbers)
+
+
+def _folder_entries(got: Optional[tuple[str, Any]]) -> list[tuple[str, str, str]]:
+    """`Git.objects` で読んだ `<コミット>:issues` を、直下のエントリの（モード・id・パス）にする。無い・ツリーでなければ空。"""
+    if got is None or got[0] != "tree":
+        return []
+    return [(mode, object_id, posixpath.join(_FOLDER, name)) for name, (mode, object_id) in got[1].items()]
+
+
+def _tree_docs(git: Git, commit: str, listed: Sequence[tuple[str, str, str]], numbers: frozenset[int]) -> dict[str, bytes]:
+    """ツリーの `issues/` の直下のエントリ（モード・id・パス）から、番号を名前に含む要求仕様書を読む。git の起動は 1 回以下。"""
+    entries = [e for e in listed if requirements_history.named_issues(e[2]) & numbers]
+    for mode, _, path in entries:
+        if mode not in REGULAR_MODES:
+            raise RequirementsError("precondition", f"通常ファイルでない要求仕様書は読まない: {path}（コミット {commit}）")
+    with _git_stops():
+        blobs = git.blobs(*(object_id for _, object_id, _ in entries)) if entries else []
     out: dict[str, bytes] = {}
-    for (_, _, _, path), raw in zip(entries, blobs):
+    for (_, _, path), raw in zip(entries, blobs):
         if raw is None:
             raise RequirementsError("precondition", f"{path}（コミット {commit}）の内容が手元に無い。`git fetch` の後で打ち直す")
         out[path] = raw
@@ -169,11 +183,13 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
         take(worktree_candidates(root, frozenset(left)), _WORKTREE, None)
         if left:
             start = base_commit(git, remote, base)
-            gone = _deleted_docs(requirements_history.branch_deleted(git, start, frozenset(left)), repo)
+            # 起点のツリーは履歴の本文と同じ 1 回の `cat-file` で読み、ツリーの一覧を別に起動しない
+            deleted, (folder,) = requirements_history.branch_deleted(git, start, frozenset(left), also=[f"{start}:{_FOLDER}"])
+            gone = _deleted_docs(deleted, repo)
             found.update(gone)
             left.difference_update(gone)
             if left:
-                take(tree_candidates(git, start, frozenset(left)), _TREE, start)
+                take(_tree_docs(git, start, _folder_entries(folder), frozenset(left)), _TREE, start)
     return Lookup(found, tuple(sorted(left)))
 
 

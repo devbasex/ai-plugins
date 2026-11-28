@@ -167,7 +167,7 @@ plugins/ndf/src/ndf/
 - `lookup`
   - 事前条件: `ref` を渡すときは、作業場所と履歴を読まない
   - 事後条件: 1 つの番号に 1 本だけを返す。同じ要求仕様書を指す番号は同じ `Doc` を指す
-  - 副作用: git の起動の回数は番号の数に比例しない。起点コミットの解決・履歴の始点の確認（`Git.history_start`）・`<起点コミット>..HEAD` の履歴の照会・ツリーの一覧は各 1 回以下である（git 2.36 より古い環境の打ち直しは、`Git.name_status_log` の節のとおり）。内容の読み出しは削除の履歴と起点のツリーで各 1 回以下、合わせて 2 回以下である。1 回にまとめないのは、起点のツリーから読む番号が、履歴の内容を読んで版を選び終えるまで決まらないためである。まとめるには、履歴の検索が起点のツリーの候補も受け取る必要がある。ファイルの読み出しは `issues/` を 1 回開いた記述子から行う
+  - 副作用: git の起動の回数は番号の数に比例しない。起点コミットの解決・履歴の始点の確認（`Git.history_start`）・`<起点コミット>..HEAD` の履歴の照会・ツリーの一覧は各 1 回以下である（git 2.36 より古い環境の打ち直しは、`Git.name_status_log` の節のとおり）。起点のツリーの `issues/`（`<起点コミット>:issues`）は、ツリーの一覧（`git ls-tree`）を起動せず、削除の履歴の本文と同じ `git cat-file --batch` の 1 回で読む（`branch_deleted` の `also`）。履歴に読む本文が無ければ、起点のツリーだけをその 1 回で読む。起点のツリーから選んだ要求仕様書の本文は、もう 1 回の `cat-file` で読むので、内容の読み出しは合わせて 2 回以下である。本文を 1 回にまとめないのは、起点のツリーの要求仕様書の id が、ツリーを読み終えるまで分からないためである。起動の合計は、ツリーの一覧と内容の読み出しを各 1 回打つ形と同じで、削除の履歴と起点のツリーの両方から読む場合は、履歴の本文と起点のツリーの本文を別々に読む形より 1 回少ない。ファイルの読み出しは `issues/` を 1 回開いた記述子から行う
   - 起点のコミットの解決・起点のツリー・`ref` の解決とツリーは、置換参照を読まず、手元に無いオブジェクトを取得しない `Git`（`Git.local_objects`）で読む。返すコミットの id と読んだ内容を一致させ、部分クローンでもリモートへ問い合わせないためである。手元に無ければ `git fetch` を案内して止まる
 - `worktree_candidates`
   - 副作用: 作業場所の根を祖先のリンクを検査しながら開き（`worker_paths.open_resolved`）、その記述子から `issues/` をリンクをたどらずに開く（`open_existing_subdir`）。`issues/` の所有者はここでは問わない。root が持つ読み取り専用のチェックアウトも読むためで、所有者が呼んだ利用者か root であることは次の検査で確かめる。`issues/` と祖先の検査（`check_unshared`）は、候補の名前を列挙する前に行う。検査の前に列挙すると、`issues/` の項目を動かせる別の利用者が候補を外し、履歴や起点の古い要求仕様書を読ませられるためである。`issues/` が無いときも、根を同じく検査してから無いとみなす。作業場所の根そのものを開けないときは `precondition` で止まる。根を移せる別の利用者が、要求仕様書が無いと読ませて履歴や起点の古い版へ進ませないためである
@@ -195,7 +195,7 @@ plugins/ndf/src/ndf/
 | `lookup` | `ref` あり | `tree_candidates(ref)` だけを読む |
 | `lookup` | `ref` なし、作業場所に候補あり | 作業場所の候補を返す（順 1） |
 | `lookup` | `ref` なし、作業場所に無く、`<起点>..HEAD` で消えている | `requirements_history.branch_deleted` の最終版を返す（順 2。`Doc.commit` は `Deleted.commit`） |
-| `lookup` | `ref` なし、上のどちらにも無い | `tree_candidates(base_commit)` を返す（順 3） |
+| `lookup` | `ref` なし、上のどちらにも無い | 起点コミットのツリーの要求仕様書を返す（順 3。ツリーは `branch_deleted` の `also` で読み、`tree_candidates` と同じ検査を通す） |
 | `lookup` | どこにも無い | `missing` に入れる |
 
 - 繰り返しの終わる条件: 番号ごとに最初に見つかった読み先で止める。読み先ごとの読み出しは、残った番号をまとめて 1 回で行う
@@ -245,7 +245,7 @@ plugins/ndf/src/ndf/
 | `Deleted` | `core/requirements_history.py` | 新設（型） | `NamedTuple(path: str, commit: str, raw: bytes)` | 消えた要求仕様書の最終版。`commit` は `path` にその内容があるコミット |
 | `Starts` | `core/requirements_history.py` | 新設（型） | `NamedTuple(heads: Sequence[str], fallback: Sequence[str] = (), tip: Optional[str] = None)` | 履歴をたどる始点と、読み先のコミット（`tip`） |
 | `final_version` | `core/requirements_history.py` | 新設 | `(touches: Sequence[Touch], parents: Mapping[str, tuple[str, ...]], numbers: frozenset[int], starts: Starts, read: Callable[[Sequence[str]], list[Optional[tuple[str, Any]]]]) -> dict[int, Deleted]` | 設計文書の「消えた要求仕様書の最終版の選び方」の順 1〜4 で、番号ごとに 1 つの削除直前の内容を選ぶ |
-| `branch_deleted` | `core/requirements_history.py` | 新設 | `(git: Git, base: str, numbers: frozenset[int]) -> dict[int, Deleted]` | `<base>..HEAD` で消えた要求仕様書の最終版を番号ごとに返す |
+| `branch_deleted` | `core/requirements_history.py` | 新設 | `(git: Git, base: str, numbers: frozenset[int], *, also: Sequence[str] = ()) -> tuple[dict[int, Deleted], list[Optional[tuple[str, Any]]]]` | `<base>..HEAD` で消えた要求仕様書の最終版を番号ごとに返す。`also`（`Git.objects` の指定）は履歴の本文と同じ `cat-file` の 1 回で読み、その結果を組の 2 つ目で返す |
 | `release_docs` | `core/requirements_history.py` | 新設 | `(git: Git, remote: str, mapping: Mapping[str, Any], numbers: frozenset[int], repo: str) -> list[Doc]` | 対応の記録の配布コミットと PR の head から、配布した要求仕様書を読む |
 
 - `final_version`

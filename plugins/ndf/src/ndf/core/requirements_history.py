@@ -329,10 +329,13 @@ def final_version(
     return out
 
 
-def branch_deleted(git: Git, base: str, numbers: frozenset[int]) -> dict[int, Deleted]:
+def branch_deleted(
+    git: Git, base: str, numbers: frozenset[int], *, also: Sequence[str] = ()
+) -> tuple[dict[int, Deleted], list[Optional[tuple[str, Any]]]]:
     """`<base>..HEAD` で消えた要求仕様書の最終版を番号ごとに返す。`base` はコミットの完全な SHA。
 
-    git を読めない・履歴が浅いときは `RequirementsError("precondition")`。
+    `also`（`Git.objects` の指定）は、履歴の本文と同じ `cat-file` の 1 回で読み、`also` の順の結果を組の 2 つ目で返す。
+    呼ぶ側が起点のツリーを別の起動で読まずに済ませるためである。git を読めない・履歴が浅いときは `RequirementsError("precondition")`。
     """
     try:
         shallow, objects, head = git.history_start()
@@ -342,7 +345,17 @@ def branch_deleted(git: Git, base: str, numbers: frozenset[int]) -> dict[int, De
             log = local.name_status_log([head], [base])
             touches = [Touch(commit, path, status, old, mode) for commit, _, files in log for status, path, old, mode in files]
             parents = {commit: above for commit, above, _ in log}
-            return final_version(touches, parents, numbers, Starts([head], tip=head), lambda specs: local.objects(*specs))
+            extra: list[list[Optional[tuple[str, Any]]]] = []
+
+            def read(specs: Sequence[str]) -> list[Optional[tuple[str, Any]]]:
+                got = local.objects(*specs, *also)
+                extra.append(got[len(specs) :])
+                return got[: len(specs)]
+
+            deleted = final_version(touches, parents, numbers, Starts([head], tip=head), read)
+            if not extra and also:  # 履歴に読む本文が無かった
+                extra.append(local.objects(*also))
+            return deleted, extra[0] if extra else []
     except GitVersionError as exc:
         raise RequirementsError("precondition", str(exc)) from None
     except GitError as exc:
