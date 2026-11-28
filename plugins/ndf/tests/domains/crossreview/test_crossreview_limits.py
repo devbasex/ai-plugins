@@ -154,7 +154,7 @@ def _link_settings(main: Path, holder: Path, link: str) -> None:
 @pytest.mark.parametrize("target", ["wt", "outside"])
 @pytest.mark.parametrize("limits", [{"rounds": 999, "usd": 999}, {}])
 def test_issue_2468_limits_through_a_symlink_are_invalid(tmp_path: Path, link: str, target: str, limits: dict) -> None:
-    """`.ndf` か `review.json` がシンボリックリンクなら、行き先によらず `limits` キーのある設定を拒む。キーが無ければ重点を読む。"""
+    """`.ndf` か `review.json` がシンボリックリンクなら、リンク先によらず `limits` キーのある設定を拒む。キーが無ければ重点を読む。"""
     main, holder = tmp_path / "main", tmp_path / target
     _declare(holder, {"version": 1, "focus": [], "limits": limits})
     _link_settings(main, holder, link)
