@@ -10,9 +10,7 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import errno
-import grp
 import os
-import pwd
 import re
 import stat
 import struct
@@ -376,24 +374,59 @@ def _private_group(gid: int) -> bool:
     主グループでもないグループである（主グループの利用者はメンバーの一覧に載らずにグループの権限を持つ）。メンバーは同じ
     gid のすべてのレコードから集める（同じ gid のレコードが複数あると、後のレコードにだけメンバーが載ることがある）。
     引けない（名前の無い gid・利用者）なら偽（共有のグループとみなす）。macOS の `staff` のような共有の主グループは名前が違うので偽。
-    アカウントとグループの一覧が全件だと分からない環境（`_accounts_listed` が偽）でも偽にする。
+    名前サービスが `files` だけだと確かめられない環境（`_accounts_listed` が偽）と、`files` の参照元が読むファイル
+    （`/etc/passwd`・`/etc/group`）を最後まで読めない・形が読めない場合も偽にする。
     """
     if gid != os.getegid() or not _accounts_listed():
         return False
-    me = os.geteuid()
-    # 引けないことを例外にしないよう一覧から探す（ここへ来るのはグループの書き込みのある親だけなので、一覧を読むのはまれ）
-    users = pwd.getpwall()
-    names = [u.pw_name for u in users if u.pw_uid == me]
-    if not names or any(u.pw_gid == gid and u.pw_uid != me for u in users):
+    # `pwd.getpwall()`・`grp.getgrall()` は読み取りのエラーでも読めた分を返し、終わりと区別できないので、ファイルを自分で読む
+    users = _read_entries(_PASSWD, 7)
+    groups = _read_entries(_GROUP, 4)
+    if users is None or groups is None:
         return False
-    groups = [g for g in grp.getgrall() if g.gr_gid == gid]
-    members = {m for g in groups for m in g.gr_mem}
-    return bool(groups) and all(g.gr_name == names[0] for g in groups) and members <= {names[0]}
+    me = os.geteuid()
+    names = [u[0] for u in users if u[2] == me]
+    if not names or any(u[3] == gid and u[2] != me for u in users):
+        return False
+    mine = [g for g in groups if g[2] == gid]
+    members = {m for g in mine for m in str(g[3]).split(",") if m}
+    return bool(mine) and all(g[0] == names[0] for g in mine) and members <= {names[0]}
 
 
-# 一覧（`getpwall`・`getgrall`）が最後まで読めたことと、補助グループの所属をすべて含むことを確かめられる参照元。
-# `systemd` は列挙が途中で失敗しても読めた分だけを返し（CPython は終わりと失敗を区別しない）、`initgroups` で返す所属が
-# `getgrall` に現れないことがあるので含めない
+# `files` の参照元が読むファイル（glibc の nss_files）。行は `:` で区切り、`passwd` は 7 項目（3・4 番目が uid・gid）、
+# `group` は 4 項目（3 番目が gid、4 番目が `,` で区切ったメンバー）
+_PASSWD = Path("/etc/passwd")
+_GROUP = Path("/etc/group")
+
+
+def _read_entries(path: Path, fields: int) -> Optional[list[list[object]]]:
+    """`files` の参照元が読むファイル `path` を最後まで読み、`:` で区切った行を返す（3 番目の項目と、`passwd` の 4 番目は数）。
+
+    読み取りのエラー・項目の数が違う行・数でない id があれば None（共有のグループとみなす側へ倒す）。nss_files と同じく、
+    空の行と、先頭の空白の後が `#` の行は飛ばす。
+    """
+    try:
+        text = path.read_bytes().decode("utf-8", errors="surrogateescape")
+    except OSError:  # noqa: NDF401 ファイル: 最後まで読めなければ一覧を全件とみなさない（共有のグループとみなす側へ倒す）
+        return None
+    entries: list[list[object]] = []
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        parts: list[object] = list(line.split(":"))
+        if len(parts) != fields:
+            return None
+        ids = (2, 3) if fields == 7 else (2,)
+        for at in ids:
+            if not str(parts[at]).isdigit():
+                return None
+            parts[at] = int(str(parts[at]))
+        entries.append(parts)
+    return entries
+
+
+# 一覧が最後まで読めたことと、補助グループの所属をすべて含むことを確かめられる参照元。`systemd` は列挙が途中で失敗しても
+# 読めた分だけを返し、`initgroups` で返す所属がグループの一覧に現れないことがあるので含めない
 _LISTED_SOURCE = "files"
 _NSSWITCH = Path("/etc/nsswitch.conf")
 # 補助グループの所属（`initgroups`）は、行が無ければ `group` の参照元を使う
@@ -405,14 +438,15 @@ _NSS_LINE = re.compile(r"\s*([^\s:]+)[\s:]+(.*)")
 
 
 def _accounts_listed() -> bool:
-    """`pwd.getpwall()`・`grp.getgrall()` がすべてのアカウントとグループと、その所属を返すと分かるか。
+    """名前サービスの設定で、アカウントとグループと補助グループの所属を `files` の参照元だけから引くと分かるか。
 
     SSSD・LDAP・NIS などは、個別には引けても一覧に出さないことがある（SSSD の既定は一覧の取得を無効にする）。一覧に
     出ないアカウントが同じ gid を主グループや補助グループに持つと、個人グループと見誤って書き込みを許す。そのため
     `/etc/nsswitch.conf` の `passwd`・`group`・`initgroups`（無ければ `group` と同じ）の参照元が `files` だけで、
     条件（角括弧）が無いときに限って真にする。条件は列挙の成功時の動作（`[SUCCESS=continue]` など）でその参照元の
-    列挙を途中で打ち切ることがあるので、どの条件も認めない。データベースの名前は大文字と小文字を区別せずに読み、
-    同じ名前の行が複数あればすべてを確かめる（glibc がどちらを使っても共有のグループとみなす側へ倒す）。
+    列挙を途中で打ち切ることがあるので、どの条件も認めない。データベースの名前は glibc と同じく小文字の名前と完全に
+    一致する行だけを読む（`Passwd` のような行を glibc は使わず、既定の参照元を使う）。同じ名前の行が複数あれば
+    すべてを確かめる（glibc がどれを使っても共有のグループとみなす側へ倒す）。
     設定ファイルが無い・読めない・行が無い・形が読めないときと macOS（Directory Services から引く）は偽にする。
     glibc の既定の参照元はビルドによって違い（`compat` もある）、設定が無いと実際の参照元を確かめられないためである。
     """
@@ -426,7 +460,7 @@ def _accounts_listed() -> bool:
     for line in text.splitlines():
         matched = _NSS_LINE.fullmatch(line.partition("#")[0])
         if matched is not None:
-            lines.setdefault(matched.group(1).lower(), []).append(matched.group(2))
+            lines.setdefault(matched.group(1), []).append(matched.group(2))
     if not all(db in lines for db in _ACCOUNT_DATABASES):
         return False
     return all(_listed_sources(spec) for db in _NSS_DATABASES for spec in lines.get(db, ()))

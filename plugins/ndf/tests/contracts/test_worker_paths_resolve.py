@@ -678,20 +678,17 @@ def test_acl_lets_change_darwin_is_true_when_it_cannot_tell(monkeypatch):
 )
 def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_path, monkeypatch, group, members, sharer, listed, shared):
     # PR 4307 の r8-3: Ubuntu の既定（利用者と同名の個人グループ・umask 002）のグループの書き込みは差し替えの余地に数えない
-    from types import SimpleNamespace
-
     work = tmp_path / "w"
     work.mkdir()
     work.chmod(0o775)
     (work / "f").write_text("本文", encoding="utf-8")
     gid = work.stat().st_gid
-    users = [SimpleNamespace(pw_name="me", pw_uid=os.geteuid(), pw_gid=gid)]
+    users = [("me", os.geteuid(), gid)]
     if sharer:
-        users.append(SimpleNamespace(pw_name="other", pw_uid=os.geteuid() + 1, pw_gid=gid))
+        users.append(("other", os.geteuid() + 1, gid))
     monkeypatch.setattr(worker_paths_open.os, "getegid", lambda: gid)
     monkeypatch.setattr(worker_paths_open, "_accounts_listed", lambda: listed)
-    monkeypatch.setattr(worker_paths_open.pwd, "getpwall", lambda: users)
-    monkeypatch.setattr(worker_paths_open.grp, "getgrall", lambda: [SimpleNamespace(gr_name=group, gr_gid=gid, gr_mem=members)])
+    _account_files(tmp_path, monkeypatch, users, [(group, gid, members)])
     with worker_paths.open_workdir(work) as wd:
         if shared:
             with pytest.raises(worker_paths.EntryUnsafe, match="shared"):
@@ -720,7 +717,9 @@ def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_pa
         # PR 4781 の r1-3（cross-review の差分）: glibc は `:` の無い空白区切りの行と、大文字の名前の行も読む
         ("passwd: files\ngroup: files\ninitgroups files sss\n", False),
         ("passwd files\ngroup files\n", True),
-        ("passwd: files\ngroup: files\nInitgroups: files sss\n", False),
+        # PR 4781 の r2-2（cross-review の差分）: glibc は名前を完全一致で照合し、大文字を含む行を使わない
+        ("Passwd: files\nGroup: files\n", False),
+        ("passwd: files\ngroup: files\nInitgroups: files sss\n", True),
         ("passwd: files\ngroup: files\ngroup: files sss\n", False),
         # PR 4781 の r1-2（cross-review の差分）: 列挙の成功時の continue はその参照元の列挙を打ち切るので、条件はどれも認めない
         ("passwd: files [SUCCESS=continue] files\ngroup: files\n", False),
@@ -740,16 +739,43 @@ def test_accounts_listed_only_for_sources_that_list_every_account(tmp_path, monk
     assert worker_paths_open._accounts_listed() is listed
 
 
-@pytest.mark.parametrize(("later_members", "private"), [([], True), (["me"], True), (["other"], False)])
-def test_private_group_reads_the_members_of_every_record_of_the_gid(monkeypatch, later_members, private):
-    # PR 4781 の r3-1: nss-systemd は追加したメンバーを同じ gid の後続のレコードとして返すことがある
-    from types import SimpleNamespace
+def _account_files(tmp_path, monkeypatch, users, groups, *, extra_passwd="", extra_group=""):
+    """`files` の参照元が読む passwd と group のファイルを tmp_path に作り、読み先をそこへ向ける。"""
+    passwd = tmp_path / "passwd"
+    passwd.write_text(extra_passwd + "".join(f"{n}:x:{uid}:{gid}::/home/{n}:/bin/sh\n" for n, uid, gid in users), encoding="utf-8")
+    group = tmp_path / "group"
+    group.write_text(extra_group + "".join(f"{n}:x:{gid}:{','.join(m)}\n" for n, gid, m in groups), encoding="utf-8")
+    monkeypatch.setattr(worker_paths_open, "_PASSWD", passwd)
+    monkeypatch.setattr(worker_paths_open, "_GROUP", group)
 
+
+@pytest.mark.parametrize(("later_members", "private"), [([], True), (["me"], True), (["other"], False)])
+def test_private_group_reads_the_members_of_every_record_of_the_gid(tmp_path, monkeypatch, later_members, private):
+    # PR 4781 の r3-1: 同じ gid のレコードが複数あると、後のレコードにだけメンバーが載ることがある
     gid = os.getegid()
     monkeypatch.setattr(worker_paths_open, "_accounts_listed", lambda: True)
-    monkeypatch.setattr(worker_paths_open.pwd, "getpwall", lambda: [SimpleNamespace(pw_name="me", pw_uid=os.geteuid(), pw_gid=gid)])
-    records = [SimpleNamespace(gr_name="me", gr_gid=gid, gr_mem=[]), SimpleNamespace(gr_name="me", gr_gid=gid, gr_mem=later_members)]
-    monkeypatch.setattr(worker_paths_open.grp, "getgrall", lambda: records)
+    _account_files(tmp_path, monkeypatch, [("me", os.geteuid(), gid)], [("me", gid, []), ("me", gid, later_members)])
+    assert worker_paths_open._private_group(gid) is private
+
+
+@pytest.mark.parametrize(
+    ("extra_passwd", "extra_group", "unreadable", "private"),
+    [
+        ("# コメント\n\n", "  # コメント\n", False, True),
+        # PR 4781 の r2-3（cross-review の差分）: 途中で読めない・形が読めないファイルは、所属が漏れていても分からない
+        ("", "", True, False),
+        ("broken-line\n", "", False, False),
+        ("", "g:x:notanumber:\n", False, False),
+    ],
+)
+def test_private_group_needs_the_whole_account_files(tmp_path, monkeypatch, extra_passwd, extra_group, unreadable, private):
+    gid = os.getegid()
+    monkeypatch.setattr(worker_paths_open, "_accounts_listed", lambda: True)
+    _account_files(
+        tmp_path, monkeypatch, [("me", os.geteuid(), gid)], [("me", gid, [])], extra_passwd=extra_passwd, extra_group=extra_group
+    )
+    if unreadable:
+        monkeypatch.setattr(worker_paths_open, "_GROUP", tmp_path / "missing")
     assert worker_paths_open._private_group(gid) is private
 
 
