@@ -14,7 +14,7 @@
 | --- | --- |
 | `contracts/conductor_input.py`（新設）・`contracts/named_cap.py` | 起動の入力の形、断りの項目の語 |
 | `core/repo_identity.py`（新設）・`progress/command.py` | `repo_id` を移し、`of_checkout` を足す |
-| `core/durable.py`・`core/durable_sweep.py` | ロックの取り方の差し替え、再開・送信・ステップの読み、引き継ぎ中の印 |
+| `core/durable.py`・`core/durable_sweep.py` | ロックの取り方の差し替え、再開・送信・ステップの読み、引き継ぎ中の印、退避された記録を戻す |
 | `progress/lane/__init__.py`・`types.py`・`fold.py` | 指示の事象、回答の番号の照合、時刻と本文の畳み込み |
 | `progress/lane/liveness.py`・`launch.py`・`machine.py` | 分類、続きの入力、断りの読み分け |
 | `progress/gate/asking.py`・`release.py`・`entry.py` | リリースのリクエストの開き直し、`progress next` の断り |
@@ -91,7 +91,7 @@
 ### Task 9: `start`・`run` の起動し直しと引き継ぎ
 
 - **対象ファイル:** `core/durable.py`・`durable_sweep.py`、`progress/plan/handoff.py`・`run.py`（`advance`・`target_id`・`detach`）・`__init__.py`・`cli.py`、`contracts/limits/parallel-run.handoff.json`、`contracts/schemas/io/lanes.result.schema.json`、`tests/core/test_durable.py`、`tests/progress/test_plan.py`、`tests/progress/test_plan_handoff.py`（新設）
-- **変更内容:** `session` の差し替え、`resume`・`send_to`・`steps`、引き継ぎ中の印、`start_run` ほか、`run` の 3 つの引数。取り消し・送信・再開は SQLite と依存の定義の DBOS で実際に動かすテストを置く
+- **変更内容:** `session` の差し替え、`resume`・`send_to`・`steps`、引き継ぎ中の印と `restore_retired`（印を見ない退避の後でも同じ ID を再開するテストを含む）、`start_run` ほか、`run` の 3 つの引数。取り消し・送信・再開は SQLite と依存の定義の DBOS で実際に動かすテストを置く
 - **満たす受け入れ条件:** 1・4・5・12
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
