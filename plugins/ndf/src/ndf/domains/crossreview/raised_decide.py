@@ -67,12 +67,6 @@ def named_any(item: dict[str, Any]) -> bool:
     return value is not None and bool(str(value).strip())
 
 
-def is_lowered(row: Mapping[str, Any]) -> bool:
-    """判定役の確認で下げた指摘か。"""
-    check = row.get(CHECK)
-    return isinstance(check, Mapping) and bool(check.get(criteria_decide.LOWERED))
-
-
 def add_protect(row: dict[str, Any], kinds: object) -> None:
     """指摘に保護の種類を足す（足すものが無ければ何もしない。足した値は外さない）。"""
     added = criteria_decide.protect_of(kinds)
@@ -85,7 +79,7 @@ def inherit_protect(row: dict[str, Any], kinds: object) -> bool:
     元の重要度へ戻す（保護の対象は確認を理由に下げない。#4363）。"""
     before = dict(row)
     add_protect(row, kinds)
-    if PROTECT in row and is_lowered(row):
+    if PROTECT in row and criteria_decide.is_lowered(row):
         row[CHECK] = row[CHECK] | {criteria_decide.LOWERED: False, UNLOWERED: True}
         restore_lowered(row)
     return before != row
@@ -125,7 +119,7 @@ def unlower(by_key: Mapping[Any, dict[str, Any]], raised: Sequence[Mapping[str, 
 
     重要度を重ねる前に解除するので、同じラウンドのほかの出し直しの重要度は、処理の順によらず重ねられる。分類は
     `journal._classify`、保護の対象を元の重要度へ戻すのは `restore_lowered` が行う。#4363"""
-    lowered = {key for key, row in by_key.items() if is_lowered(row)}
+    lowered = {key for key, row in by_key.items() if criteria_decide.is_lowered(row)}
     for item in raised:
         text = item.get("text")
         key = oscillation.finding_key(text.strip()) if isinstance(text, str) and text.strip() else None

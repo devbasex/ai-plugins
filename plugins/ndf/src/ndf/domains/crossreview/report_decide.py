@@ -247,8 +247,7 @@ def _finding_rows(findings: Sequence[Mapping[str, Any]], repo: Optional[str] = N
         elif outcome == fin.UNRESOLVED and f.get(leftover_decide.PARKED):
             shown = _left_label(f, repo)
         severity, reason = _cell(criteria_decide.severity_of(f.get("severity"))), f.get("reason")
-        check = f.get(criteria_decide.CHECK)
-        if isinstance(check, Mapping) and check.get(criteria_decide.LOWERED):
+        if criteria_decide.is_lowered(f):
             severity = f"{severity}（確認の前は {_cell(criteria_decide.severity_of(f.get('raised_severity')))}）"
             reason = LOWERED_REASON
         rows.append(

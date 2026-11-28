@@ -20,7 +20,6 @@ from ndf.domains.crossreview.raised_decide import (
     add_protect as _protect,
     askable as _askable,
     inherit_protect as _inherit_protect,
-    is_lowered as _lowered,
     located as _located,
     named_any as _named_any,
     place_of as _place,
@@ -369,7 +368,7 @@ class FindingJournal:
         if "raised_severity" in known:
             raised = criteria_decide.severity_of(known["raised_severity"])
             known["raised_severity"] = criteria_decide.heavier_raised(raised, new["raised_severity"])
-        if not _lowered(known):
+        if not criteria_decide.is_lowered(known):
             severity = criteria_decide.heavier(criteria_decide.severity_of(known.get("severity")), new["severity"])
             if severity is not None:
                 known["severity"] = severity

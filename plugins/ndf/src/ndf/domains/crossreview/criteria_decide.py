@@ -115,11 +115,16 @@ def effective_severity(severity: Optional[str], impact: object, *, redline: bool
     return severity if severity is not None else _lightest_blocking()
 
 
+def is_lowered(row: Mapping[str, Any]) -> bool:
+    """判定役の確認で下げた指摘か（#4363）。"""
+    check = row.get(CHECK)
+    return isinstance(check, Mapping) and bool(check.get(LOWERED))
+
+
 def downgraded(row: Mapping[str, Any]) -> bool:
     """ジャーナルへ入れるときに minor へ下げた行か（#4014）。`raised_severity` の無い行（引き継いだ行・前のバージョンの行）と、
     判定役の確認で下げた行（#4363）は偽。"""
-    check = row.get(CHECK)
-    if "raised_severity" not in row or (isinstance(check, Mapping) and check.get(LOWERED)):
+    if "raised_severity" not in row or is_lowered(row):
         return False
     return blocking(severity_of(row["raised_severity"])) and row.get("severity") == heaviest_light()
 
