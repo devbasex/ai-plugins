@@ -65,7 +65,7 @@
   - `contracts/schemas/io/loop.args.schema.json`（生成）
   - `tests/progress/test_plan_run.py`・`test_lane_launch.py`
   - `tests/domains/loop/`
-- **変更内容:** `_recovering`・`probes`・`first_input`・起動の直前の確かめ・`_log_recovery`、`takeover_command`、`loop start --takeover`。順番表へ指示を直に書いたテストで、起動し直しを端から端まで確かめる
+- **変更内容:** `_recovering`・`_sprint_state`・`first_input`・起動の直前の確かめ・`_log_recovery`、`takeover_command`、`loop start --takeover`。順番表へ指示を直に書いたテストで、起動し直しを端から端まで確かめる
 - **満たす受け入れ条件:** 2・3・7・8・9・11、非機能の運用・保守性
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -121,7 +121,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
 | リスク | 対処 |
 | --- | --- |
 | 前のバージョンの耐久の記録の再生が、新しいコードで別の操作の列になる | Task 1 の退行テストを先に置き、新しい操作はスナップショットの新しい項目があるときだけ打つ。11.0.52 が残した記録からの再開はリリース後に確かめる |
-| `ndf progress wait` が記録を読めない場合の結果の形が、想定と違う | Task 5 のテストの入力を、実際の止まった結果の形から作る |
+| 工程の処理の確かめが、`ndf progress wait` の判定と食い違う | 同じ関数（`progress/run` の `read`・`is_live`）を使う |
 | #4522・#4680・#4261 と同じファイルを触る | 単位の Pull Request のマージで差分を合わせる |
 
 ## 切り戻し手順
@@ -129,7 +129,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
 新しいバージョンが打った起動し直しを含む途中の耐久の記録は、前のバージョンでは再生できない。そこで、戻す前に計画の耐久ワークフローを終わらせる。耐久の記録のファイルは移さず、消さない。AI が行う場合は、下の中止（`--now`）とバージョンを戻す操作の前に、人の承認を確かめる。
 
 1. 新しいバージョンのまま、実行中の計画ごとに `ndf lanes stop <計画名> --reason "切り戻しのため区切り停止"` を打つ
-2. `env -u NDF_PROGRESS_DB ndf plan pending` で、計画の実行が残っていないことを確かめる（`env -u` は、別の DB ではなく手元の耐久の記録を読むためである）
+2. 戻す計画ごとに、対象の `ndf lanes run <計画名>` のプロセスが終わったことと、`env -u NDF_PROGRESS_DB ndf plan pending` の `items` にその計画の耐久ワークフロー（ID が `-lanes` か `-lanes-<番号>` で終わるもの）が残っていないことを確かめる（`env -u` は、別の DB ではなく手元の耐久の記録を読むためである）。このコマンドはほかの種類の待ちも返す。読めない DB は標準エラーの警告（「待ちの一覧で読めないファイルがあった」）を出して一覧から外すので、対象の DB の警告が出たら、残っていないとは判断せず切り戻しを保留する
    - 実行中の作業は終わりまで流れる。回答を待つ作業には回答する。`ndf lanes run` が動いていなければ `ndf lanes run <計画名>` を打つ。この形は指示を書くので、消えたレーン（意図して止めたものを含む）は起動し直される
    - 作業を終わらせられない計画は、切り戻しを後にするか、`ndf lanes stop <計画名> --now --reason <理由>` で中止して終わらせる
 3. 単位ごとの Pull Request を新しい順に revert して出し直し、そのバージョンを入れる。続ける計画は `ndf lanes start <計画のファイル>` を打つ

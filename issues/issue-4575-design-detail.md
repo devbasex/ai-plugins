@@ -26,13 +26,13 @@ domains/loop/     cli.py  control_decide.py
 | `progress/lane/types.py`・`fold.py` | 指示の番号を畳み込む | `LaneRow` | `_row_from`（変更） |
 | `progress/lane/liveness.py` | 指示のあった作業を分類する | `Materials` | `classify`（新設） |
 | `progress/lane/launch.py` | 引き継ぎを持つ続きの入力と、席が無い断りの読み分け | モジュール | `takeover_command`（新設）、`resume_commands`・`goal_prompt`・`read_spawn`（変更） |
-| `progress/plan/run_decide.py` | 指示の扱いと起動の候補 | `Launch`・`Observe`・`Snapshot`・`RunState` | `_settle`（新設）、`_candidates`・`_after_launch`・`_notice_stalls`・`_observe`・`decide`（変更） |
-| `progress/plan/run.py` | 分類の材料の読み取りと起動し直し | モジュール | `_recovering`・`_log_recovery`（新設）、`probes`・`snapshot_of`・`observe`・`first_input`・`launch_lane`・`advance`・`detach`（変更） |
+| `progress/plan/run_decide.py` | 指示の扱いと起動の候補 | `Launch`・`Observe`・`Snapshot`・`RunState` | `_settle`（新設）、`_candidates`・`_after_launch`・`_notice_stalls`・`_stall_report`・`_reportable`・`_observe`・`decide`（変更） |
+| `progress/plan/run.py` | 分類の材料の読み取りと起動し直し | モジュール | `_recovering`・`_sprint_state`・`_log_recovery`（新設）、`snapshot_of`・`observe`・`first_input`・`launch_lane`・`advance`・`detach`（変更） |
 | `progress/plan/__init__.py` | 実行中の計画の開始 | モジュール | `start_plan`（変更） |
-| `progress/plan/cli.py` | `start` と `run` | モジュール | `_cmd_create`・`_detach_run`・`_cmd_run`・`parser`（変更） |
+| `progress/plan/cli.py` | `start` と `run` | モジュール | `_cmd_create`・`_dispatch`・`_detach_run`・`_cmd_run`・`parser`、`STOPPABLE`・`_STOPPED`（変更） |
 | `core/durable.py` | DBOS の起動の前の処理 | モジュール | `session`（変更） |
 | `contracts/named_cap.py` | 断りの項目の語 | モジュール | 定数 `NO_SEAT`（新設） |
-| `domains/relay/hub.py` | 席が無い断りと、記録を待つ混在の判定 | モジュール | `_seated_ok`・`spawn`・`restart`（変更） |
+| `domains/relay/hub.py` | 席が無い断り、記録を待つ混在の判定、前の起動の状態ファイルの削除 | モジュール | `_seated_ok`・`spawn`・`restart`・`_launch`（変更） |
 | `domains/relay/registry.py` | バージョンの記録の読み直し | モジュール | `settled`（新設） |
 | `domains/relay/wrapper.py` | ロックの直後に状態を書く | `Wrapper` | `run`（変更） |
 | `domains/loop/control_decide.py`・`cli.py` | キーの引き継ぎ | モジュール | `start`・`_add_writes`（変更） |
@@ -70,7 +70,7 @@ domains/loop/     cli.py  control_decide.py
 
 | 関数 | 失敗 | 扱い | 利用者に見える出力 | 再実行 |
 | --- | --- | --- | --- | --- |
-| `request_recovery` | 同時の書き込みがぶつかる（`store.Conflict`） | 呼び出し元へ返す | `start` と `run` が止まった結果 | 打ち直せる |
+| `request_recovery` | 同時の書き込みがぶつかる（`store.Conflict`） | 呼び出し元（`start` の `_dispatch`、`run` の `before`）が、`command.retrying_transaction` と同じ回数まで、トランザクション全体（`start` は `plan_started` と指示）を打ち直す。尽きたら例外を上げる。今の `plan/cli.py` の `STOPPABLE` は `store.Conflict` を持たないので、`STOPPABLE` と `_STOPPED` に足す | `start` と `run` が止まった結果（`refused`） | 打ち直せる |
 
 ### 既存の部品の再利用
 
@@ -82,7 +82,7 @@ domains/loop/     cli.py  control_decide.py
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `request_recovery` | 実行中の 3 レーンに 1 件ずつ | 中止した計画・実行中が無い | 未着手へ直に書くと事象の表の検査が断る |
+| `request_recovery` | 実行中の 3 レーンに 1 件ずつ | 中止した計画・実行中が無い | 未着手へ直に書くと事象の表の検査が断る。1 回ぶつかれば打ち直して書け、ぶつかり続ければ `start` が止まった結果の JSON を返す（追記を差し替える） |
 | `_row_from` | 指示の番号 | 2 回目の指示は後の番号 | 知らない種類は読み飛ばす |
 
 ## 分類（`progress/lane/liveness`）
@@ -104,9 +104,9 @@ domains/loop/     cli.py  control_decide.py
 | `cancelled` | 計画が中止か |
 | `awaiting` | 回答の後の続きを待つ作業か（`LaneRow.awaiting_next`） |
 | `asking` | そのレーンの、種類が `lane_question` か `lane-release` のリクエストが開いているか |
-| `sprint` | `sprint_wait` の値。ただし `sprint_wait` の結果が停止で、停止理由が `wait_timeout` でなく `metrics.machine_id` も無ければ `unknown` にする |
+| `sprint` | `_sprint_state` の値。記録を読めなければ `unknown`、工程の処理が動いていれば `working`、ほかは `idle`（意味は設計書の分類の順 4） |
 
-`judge`・`sprint_wait`・`judge_lanes` は変えない。`sprint` の読み替えは分類の材料を組む側で行う。
+`judge`・`sprint_wait`・`judge_lanes` は変えない。
 
 ### 単体テストの観点
 
@@ -155,23 +155,26 @@ domains/loop/     cli.py  control_decide.py
 | 型 | 足す項目（既定値） | 中身 |
 | --- | --- | --- |
 | `Observe` | `settled: tuple[str, ...] = ()` | 済んだ指示の `<ID>:<番号>`。読み直しはこれらを分類しない（今の `spent` と同じ形） |
-| `Snapshot` | `works`（空の並び） | 指示のある実行中の作業。1 件は `{lane, row, sid, seq, awaiting, kind}` |
-| `Launch` | `recovery: bool = False` | 指示による起動し直し。`goal` を持つ場合のキーは `recover:<ID>`、ほかのキーは今と同じ |
-| `RunState` | `handled`・`forgotten`（空） | 済んだ指示と、前の記録を忘れた指示の `<ID>:<番号>` |
+| `Snapshot` | `works`（空の並び） | 指示のある実行中の作業。1 件は `{lane, row, sid, seq, awaiting, kind}`。`lane`・`row`・`sid`・`seq` は設計書の「今の姿」の作業を指す 4 つの値、`kind` は分類の結果 |
+| `Launch` | `recovery: bool = False`・`unseated: bool = False` | `recovery` は指示による起動し直し。`goal` を持つ場合のキーは `recover:<ID>`、ほかのキーは今と同じ。`unseated` は、起動の許可から始める打ち直し |
+| `RunState` | `handled`・`forgotten`・`unseated`（空） | `handled`・`forgotten` は、済んだ指示と、前の記録を忘れた指示の `<ID>:<番号>`。`unseated` は、席が無く上限を待つ起動の（起動のキー, 待ちの理由） |
 
 ### 関数の仕様
 
 | 関数 | 種類 | 責務 |
 | --- | --- | --- |
 | `_settle` | 新設 | 読み直しの直後に呼ぶ。`kind` が `done` の指示を `handled` に足す。`lost` で `forgotten` に無い指示は、下の記録を忘れて `forgotten` に足す |
-| `_candidates` | 変更 | 指示があって済んでいない作業は、今ある 3 つの起動の候補（回答の後・認証の入れ直し・中止）を除く。`lost` の作業には、起動し直しの候補を 1 つ足す |
-| `_after_launch` | 変更 | `recovery` の起動が成功したら、その指示を `handled` に足す |
-| `_notice_stalls` | 変更 | 起動し直しの候補を実行できるレーンは、止まりを知らせない（今の `relaunching` に足す）。`CONTINUE_PREFIXES` に `recover:` を足し、起動し直した直後の読み直しでも知らせない |
+| `_candidates` | 変更 | 指示があって済んでいない作業は、今ある 3 つの起動の候補（回答の後・目標の再設定・中止）を除く。`lost` の作業には、起動し直しの候補を 1 つ足す。キーが `unseated` にある候補は、`Launch.unseated` を真にする |
+| `_after_launch` | 変更 | `recovery` の起動が成功したら、その指示を `handled` に足す。結果が `no_seat` と `waiting` の両方を持てば、キーと待ちの理由を `unseated` に置く（`waiting` で戻る今の早い return より前）。ほかの結果では、そのキーを `unseated` から外す |
+| `_notice_stalls` | 変更 | 起動し直しの候補を実行できるレーンは、止まりを知らせない（今の `relaunching` に足す）。ただし、候補（`recover:` と `goal:`）のキーが `unseated` にあれば `relaunching` に入れない。`CONTINUE_PREFIXES` に `recover:` を足し、起動し直した直後の読み直しでも知らせない |
+| `_stall_report` | 変更 | そのレーンと作業の起動のキーが `unseated` にあれば、「最後の結果」に待ちの理由を載せる |
+| `_reportable` | 変更 | 区切りで止めた計画では、今の止まりに加え、`forgotten` に指示を持つ作業の続きの起動（`recover:`・`next:`・`cancel:`・`goal:`）の `launch_failed` も返す。前のバージョンの記録は `forgotten` が空なので、操作の列は変わらない |
 | `_observe` | 変更 | `handled` を `Observe.settled` に載せる |
 | `decide` | 変更 | 読み直しの結果で、`_reopen_closed` の後に `_settle` を呼ぶ |
 
-忘れる記録は次の 2 つである。`history` は変えない（認証の入れ直しの回数の元である）。
+忘れる記録は次の 3 つである。`history` は変えない（目標の再設定の起動の回数の元である）。
 
+- `unseated` のうち、その作業のキーのもの
 - `launched`・`waits`・`tried`・`failed`・`final`・`attempts`・`unreported`・`reported` のうち、キーが `cancel:<ID>`・`next:<ID>:`・`goal:<ID>`・`recover:<ID>` のもの
 - `noticed` のうち、そのレーンと作業の止まりのキー
 
@@ -181,7 +184,7 @@ domains/loop/     cli.py  control_decide.py
 | --- | --- |
 | 中止した計画 | `Launch(cancel=ID, recovery=True)` |
 | 回答の後の続きを待つ作業 | `Launch(resume=ID, seq=回答の番号, recovery=True)` |
-| ほか | `Launch(goal=ID, recovery=True)`。認証の入れ直しの回数の上限は当てない |
+| ほか | `Launch(goal=ID, recovery=True)`。目標の再設定の起動にあるアカウントの確認と回数の上限は当てない |
 
 **前のバージョンの記録の再生**: DBOS が記録と照らすのはステップの順番と関数名で、引数は照らさない。前のバージョンのスナップショットは `works` が空なので、新しい分岐はどれも通らず、同じ操作の列になる。
 
@@ -189,9 +192,9 @@ domains/loop/     cli.py  control_decide.py
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_settle`・`_candidates` | 3 種類の起動し直し。消えた作業の前の記録を 1 回だけ忘れる | 同じ指示の 2 回目の読み直しは忘れない。持ち越しの間は候補が無い。1 作業の候補は 1 つ | `works` が空なら状態も候補も変わらない |
-| `_after_launch` | 成功で指示が済み、再び消えても同じ指示では起動しない | 起動の待ちと失敗は指示を残す。失敗の回数が尽きた後、「起動に失敗した」のリクエストを閉じれば打ち直す | — |
-| `_notice_stalls` | 起動し直す予定のレーンは知らせない | 尽きたレーンは知らせる | — |
+| `_settle`・`_candidates` | 3 種類の起動し直し。消えた作業の前の記録を 1 回だけ忘れる | 同じ指示の 2 回目の「消えた」では忘れない。最初が持ち越しで後から消えた指示は、消えた読み直しで忘れる。持ち越しの間は候補が無い。1 作業の候補は 1 つ。中止した計画の `done` は、中止させる起動の回数を増やさない | `works` が空なら状態も候補も変わらない |
+| `_after_launch` | 成功で指示が済み、再び消えても同じ指示では起動しない | 起動の待ちと失敗は指示を残す。失敗の回数が尽きた後、「起動に失敗した」のリクエストを閉じれば打ち直す。`no_seat` の上限待ちの次の候補は `unseated` が真で、成功か失敗の後は偽に戻る | — |
+| `_notice_stalls`・`_stall_report`・`_reportable` | 起動し直す予定のレーンは知らせない | 尽きたレーンは知らせる。席が無く上限を待つレーンは理由を載せて知らせる。区切り停止でも指示を受けた作業の `launch_failed` を返し、指示の無い作業の分は今と同じに返さない | — |
 | `decide` | 前の形のスナップショットの列から同じ操作の列 | 中止の起動し直しの失敗の回数がすべて尽きれば `cancel_failed`（今と同じ） | — |
 
 ## 耐久ワークフローと起動し直し（`progress/plan/run`）
@@ -202,8 +205,8 @@ domains/loop/     cli.py  control_decide.py
 
 | 関数 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- |
-| `probes` | 変更 | 同じ | `sprint` の読み取りを、1 回の読み直しの中で作業ごとに 1 回だけにする（`functools.cache`） |
-| `_recovering` | 新設 | `_recovering(spec, view, rows, found, settled) -> list[dict]` | 指示があり `settled` に無い実行中の作業ごとに材料を組み、`classify` の結果を `works` にする。`ndf progress wait` を打った後に計画のリクエストを読み直す。中止した計画でも行う |
+| `_sprint_state` | 新設 | `_sprint_state(spec, sid: str) -> str` | 保存先を開き、`ndf.progress.run.read` でスプリントの記録を読み、`is_live` で工程の処理を確かめる。開けないか読めなければ `unknown`、動いていれば `working`、ほかは `idle`。`ndf progress wait` を打たず、回答の取り込みも GitHub の読み取りもしない |
+| `_recovering` | 新設 | `_recovering(spec, view, rows, found, settled) -> list[dict]` | 指示があり `settled` に無い実行中の作業ごとに材料を組み、`classify` の結果を `works` にする。生死の判定（`_judge`）の後に計画のリクエストを読み直す。中止した計画でも行う |
 | `snapshot_of`・`observe` | 変更 | `observe(spec, spent=(), settled=())` | スナップショットに `works` を載せる |
 | `first_input` | 変更 | 同じ | 開発ループで、`act.recovery` か、`act.resume` かつ `row.recovery_seq` が 0 より大きいときに `takeover` を渡す。中止の並びは変えない |
 | `launch_lane` | 変更 | 同じ | 下の手順 |
@@ -219,31 +222,31 @@ domains/loop/     cli.py  control_decide.py
 | --- | --- | --- |
 | 1 | `act.recovery` で、打つ直前にラッパーの一覧を読み直せない | 打たず、`ok: False`（起動の失敗に数える） |
 | 2 | `act.recovery` で、期待する名前のラッパーが動いている | 打たず、`ok: True`。`run.log` に書かない |
-| 3 | 続きの起動 | 今と同じに席を指定して打つ（`--seated`） |
-| 4 | 3 の返りが `no_seat` | 起動の許可（`machine.admitted`。レーン数の上限の判定）を通し、`--seat <席>` は付けたまま `--seated` を外して打つ。上限なら起動の待ち |
+| 3 | 続きの起動で、`act.unseated` が偽 | 今と同じに席を指定して打つ（`--seated`） |
+| 4 | 3 の返りが `no_seat` か、続きの起動で `act.unseated` が真 | 起動の許可（`machine.admitted`。レーン数の上限の判定）を通し、`--seat <席>` は付けたまま `--seated` を外して打つ。上限なら起動の待ち。結果に `no_seat: True` を載せる。`act.unseated` が真なら、`ndf relay spawn` を打つのは許可が通ったときだけである |
 | 5 | `act.recovery` の起動が成功した | `_log_recovery` を呼ぶ |
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 扱い | 利用者に見える出力 | 再実行 |
 | --- | --- | --- | --- | --- |
-| `_recovering` | 記録・一覧・スプリントの待ちを読めない | 分類は `carry` | なし | 次の読み直し |
+| `_recovering`・`_sprint_state` | 記録か一覧を読めない | 分類は `carry` | なし | 次の読み直し |
 | `_log_recovery` | 追記できない（`OSError`） | 標準エラーに警告して続ける（起動は済んでいる） | `run` のログ | 打ち直さない |
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 結果 |
 | --- | --- | --- |
-| `_recovering` | `read_snapshot`・`liveness.judge_lanes`・`probes` | 材料は `probes` を使う。生死の判定は条件を当てる順と結果の区分が違うので、分類は `classify` で行う |
+| `_recovering`・`_sprint_state` | `read_snapshot`・`liveness.judge_lanes`・`probes`・`progress/run` の `read`・`is_live` | 工程の処理の確かめは `ndf progress wait` と同じ `read`・`is_live` を使う（`progress/run` は `progress/plan` を読まないので、依存の輪はできない）。ラッパーの一覧は `probes` を使う。生死の判定は条件を当てる順と結果の区分が違うので、分類は `classify` で行う |
 | `_log_recovery` | `detach` の `RUN_LOG`・`record_dir` | 使う |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_recovering`・`probes` | 3 レーンの分類 | `progress wait` は作業ごとに 1 回まで。指示の無い作業と `settled` は調べない。`wait` がリリース承認のリクエストを開いた場合も持ち越す | 一覧が読めない・`machine_id` の無い停止 |
+| `_recovering`・`_sprint_state` | 3 レーンの分類 | 指示の無い作業と `settled` は調べない。生死の判定がリリース承認のリクエストを開いた場合も持ち越す。回答の後の作業と中止した計画の分類は、CLI を打たず GitHub を読まない | 一覧が読めない・記録が読めない |
 | `first_input` | 起動し直しと、指示を受けた作業の回答の後の入力は引き継ぎを持つ | 指示の無い回答の後と中止は持たない | 今と同じ `Unsupported` |
-| `launch_lane` | 起動し直しと `run.log` の 1 行 | 動いていれば打たず行も足さない。`no_seat` から上限で `waiting` | 一覧が読めない起動し直しは打たない |
+| `launch_lane` | 起動し直しと `run.log` の 1 行 | 動いていれば打たず行も足さない。`no_seat` から上限で `waiting`。`unseated` が真で上限なら `ndf relay spawn` を打たない | 一覧が読めない起動し直しは打たない |
 
 ## 開始と起動し直し（`progress/plan/__init__`・`cli`・`core/durable`）
 
@@ -284,11 +287,12 @@ domains/loop/     cli.py  control_decide.py
 | 関数 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- |
 | `_seated_ok` | 変更 | 同じ | 登録簿にそのレーンの行が無いか、行の席が空で断る場合は、`{"refusal": "no-seat", "name": <名前>}` を載せる。別の席で断る場合は項目を載せない。`seat` のキーが無い行の扱いは今と同じ |
-| `settled` | 新設 | `settled(read: Callable[[], list[Running]], deadline: float, clock, sleep) -> list[Running]` | `read` の結果で、今のバージョンの保存先（10.x の旧い保存先ではない方）のラッパーにバージョンの無いものがあれば読み直す。無くなるか期限になれば、最後の結果を返す |
-| `spawn`・`restart` | 変更 | 同じ | 混在の判定に使う一覧を `settled` を通して読む。期限は 1 回の要求で 1 つ |
+| `settled` | 新設 | `settled(read: Callable[[], list[Running]], deadline: float, clock, sleep) -> list[Running]` | `read` は今のバージョンの保存先のラッパーだけを返す関数（`registry.running`）である。結果にバージョンの無いものがあれば読み直す。無くなるか期限になれば、最後の結果を返す |
+| `spawn`・`restart` | 変更 | 同じ | 先に `registry.legacy_running` を読む。空なら今の保存先の一覧を `settled` を通して読み、空でなければ待たずに読む。2 つを結合して使う。期限は 1 回の要求で 1 つ |
+| `_launch` | 変更 | 同じ | `_preflight` の後、tmux を起動する前に、同じ名前の状態ファイル（`wrapper.json`）を消す（無くてもよい）。呼ぶ時点で対象のロックは空いている |
 | `run` | 変更 | 同じ | ロックの直後に状態を `running`（セグメントなし）で書き、`settled` を通して混在を判定する |
 
-- 旧い NDF 10.x のラッパー（`legacy_running` が返す一覧）は、バージョンが無いまま返るので待たない。`settled` は今のバージョンの保存先の分だけを読み直しの条件にする
+- 旧い NDF 10.x のラッパー（`legacy_running` が返す一覧）は、いつもバージョンが無い。`all_running` は 2 つの一覧を結合するので、`Running`（名前とバージョン）からは保存先を区別できない。そのため `settled` には渡さず、呼び出し側が分けて読む
 - `hub_decide.mixed` は変えない。期限の後もバージョンの無いラッパーは、今の条件で旧い NDF として断られる
 - 上限の秒と間隔は `contracts/limits/relay.version-wait.json` に置く。時計と眠りは、ハブは `Context` のもの、ラッパーは自分のものを渡す
 - 断りの項目の語は `contracts/named_cap` の定数だけに書く
@@ -310,7 +314,7 @@ domains/loop/     cli.py  control_decide.py
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `settled`・`spawn`・`restart` | 2 回目の読みで記録が現れて通る | 10.x のロックは待たない。違うメジャーは断る | 上限まで記録が無ければ断る（時計は差し替える） |
+| `settled`・`spawn`・`restart` | 2 回目の読みで記録が現れて通る | 10.x のロックは待たない。違うメジャーは断る。同じ名前の前の起動の状態ファイルが残っていれば、起動の前に消える | 上限まで記録が無ければ断る（時計は差し替える） |
 | `run` | 状態を書いた後に混在を判定する | 同じメジャーは通る | 違うメジャーは断る |
 | `_seated_ok` | 行なし・席が空は `no-seat` | `seat` のキーの無い行は今と同じ | 別の席は項目なし |
 
@@ -329,7 +333,7 @@ domains/loop/     cli.py  control_decide.py
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `start` | 期限内の別のキーを引き継ぐ | 結び付きの無いループ・始まっていないループ | 別の作業・止めたループは断る。`--row` の無い `--takeover` は引数の誤り |
+| `start` | 期限内の別のキーを引き継ぐ。引き継いだ後、前のセッションのキーを確かめる書き込みは断られる | 結び付きの無いループ・始まっていないループ | 別の作業・止めたループは断る。`--row` の無い `--takeover` は引数の誤り |
 
 ## 手順書（`parallel.md`）
 
@@ -337,9 +341,12 @@ domains/loop/     cli.py  control_decide.py
 
 関数は無い。`skills/development-workflow/references/parallel.md` に「再開する」の見出しを足し、次を書く。文言を照合するテストは置かない。
 
-- 打つコマンドは `ndf lanes start <計画のファイル>`。起動し直されるレーンと、されないレーン（回答待ち・工程が動いている・一覧かスプリントの状態を読めない）。持ち越したレーンは、条件が外れた読み直しで起動し直される
+- 打つコマンドは `ndf lanes start <計画のファイル>`。起動し直されるレーンと、されないレーン（回答待ち・工程が動いている・一覧かスプリントの記録を読めない）。持ち越したレーンは、条件が外れた読み直しで起動し直される
 - 手で起動しない。手で起動した会話があれば、`start` の前に `ndf relay ls` で名前を確かめて `ndf relay stop` で止める
 - `ndf relay stop` で止めたレーンは、`start` を打つか `ndf lanes run` を起動し直すと戻る。`start` の後に止めても、指示がまだ済んでいないレーンは戻る
-- `start` の後も 2 分を過ぎてレーンが戻らず、`run.log` に起動し直しの行が無ければ、NDF の更新の前の `ndf lanes run` が動いている。`ps` の出力で、引数に `lanes run <計画名>` があるプロセスを確かめて止め、`start` を打ち直す
-- 開いたままのリクエストを確かめる。回答済みの質問と、前の「起動に失敗した」は `ndf lanes request close` で閉じる。リリース承認のリクエストは回答せずに閉じず、承認しない場合も `ndf lanes release` で回答する
+- `start` の後にレーンが戻らないときは、次の順で確かめる。起動し直しは次の読み直し（既定 60 秒。`NDF_PARALLEL_POLL` を長くしていればその秒）まで始まらない
+  1. `ndf lanes status` と開いているリクエストで、持ち越し（回答待ち・工程の処理が動いている・記録か一覧を読めない）と起動の待ちを除く。起動の待ちは、止まりのリクエストの理由と `metrics.machine`（稼働中の数と上限）で分かる。枠が空けば起動する
+  2. `run.log` で、起動の失敗や例外が出ていないかを読む
+  3. どれにも当たらなければ、NDF の更新の前から動いている `ndf lanes run` を疑う（指示を読まない）。`ps -eo pid,args` で、引数に `lanes run <計画名>` を持つプロセスを探す。引数の中の NDF の保存先のパスから、そのプロセスのバージョンを読む。この変更を含むバージョンより前だと確かめられたプロセスだけを止め、`start` を打ち直す。確かめられなければ止めない
+- 開いたままのリクエストを確かめる。回答済みの質問と、前の「起動に失敗した」は `ndf lanes request close` で閉じる。回答の後の起動が上限を待つ間は止まりのリクエストが開かないので、`ndf lanes wait` が「回答の後に続けていない」を知らせたら `ndf lanes status` の `metrics.machine` を読み、枠を空ける。リリース承認のリクエストは回答せずに閉じず、承認しない場合も `ndf lanes release` で回答する
 - 「セッションの切り替え」の `start` の記述を「実行中の計画では指示を書く」へ直し、`ndf lanes stop` と `ndf relay stop` の説明に、`start` を打つと戻ることを書く
