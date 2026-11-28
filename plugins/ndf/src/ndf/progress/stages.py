@@ -401,8 +401,12 @@ def _split_outputs(stage: StageDef, done: Mapping[str, Mapping[str, Any]]) -> tu
     return explicit, filled
 
 
+# 承認の記録を組む工程（定義の id）
+REVIEW_STAGE_ID = "document-review"
+# 設計の PR のレビューした対象を持つキー（結果の outputs と、後のステップの入力）
+REVIEWED_KEY = "reviewed"
 # 同じ工程の後のステップへ渡す出力のキー → それを出すステップ（承認の記録の材料。#3702 の決定 13）
-CARRIED_STEPS = {"reviewed": "design-pr-review", "design_units": "units-check"}
+CARRIED_STEPS = {REVIEWED_KEY: "design-pr-review", "design_units": "units-check"}
 
 
 def carried_values(stage: StageDef, done: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:

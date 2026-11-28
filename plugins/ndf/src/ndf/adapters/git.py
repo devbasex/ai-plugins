@@ -464,6 +464,16 @@ class Git:
         remote = remote if remote is not None else self.remote()
         return self.run("remote", "get-url", "--", remote).strip()
 
+    def fetch_urls(self) -> dict[str, str]:
+        """リモートの名前 → 取得の URL（`remote_url` と同じ値）を、git の 1 回の起動で読む。認証情報を含み得る。"""
+        found: dict[str, str] = {}
+        for line in self.run("remote", "-v").splitlines():
+            name, _, rest = line.partition("\t")
+            url, marked, _ = rest.rpartition(" (fetch)")  # 部分クローンは後ろにフィルターの表示が続く
+            if marked:
+                found[name] = url
+        return found
+
     def remote_repo(self, remote: Optional[str] = None) -> str:
         """リモートの `<所有者>/<リポジトリ>`。`remote` を省けばこの作業場所のリモート名。GitHub の URL でなければ `GitError`。
 

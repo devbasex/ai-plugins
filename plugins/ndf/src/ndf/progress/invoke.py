@@ -113,6 +113,10 @@ class StageInputInvalid(StageInputError):
         return [{"error": e} for e in self.errors]
 
 
+class ApprovalRecordMissing(route.RouteError):
+    """承認した PR をマージするプランを組むのに要る承認の記録が無い（停止理由は approval_stale。承認を取り直す）。"""
+
+
 class TemplateValuesMissing(route.RouteError):
     """テンプレートの差し込みの値がどの出所からも決まらない。`missing` は足りない差し込みの名前 → 出所、`details` は名前 →
     行へ足すキー（#4337 の決定 7。`rebuild` の既定を決められない理由・設定のキー・値の形）。"""
@@ -286,9 +290,9 @@ STAGE_GATE = ["true"]
 PLAN_ANSWER_BY = "service:progress"
 # 工程から組むプランの `ndf ci merge --production-gate`（#4409 の決定 4・決定 5）。承認ゲートの無い工程（Pull Request・
 # ドキュメントレビュー・確定仕様化）は承認の無いマージをデプロイへ先送りし、承認ゲートを持つ工程（設計・デプロイ）は
-# 承認の後に対象が変わっていれば approval_stale で止めて質問し直す。表に無いテンプレートは既定の stop のまま組む
+# 承認の後に対象が変わっていれば approval_stale で止めて質問し直す（design-merge-approved は設計の承認の後のマージ）。表に無いテンプレートは既定の stop のまま組む
 _DEFER, _STALE = production_merge.DEFER, production_merge.STALE
-PRODUCTION_GATE = {"merge": _DEFER, "plan-to-spec": _DEFER, "design-merge": _STALE, "release": _STALE}
+PRODUCTION_GATE = {"merge": _DEFER, "plan-to-spec": _DEFER, "design-merge": _STALE, "design-merge-approved": _STALE, "release": _STALE}
 FILL_SOURCES = {
     "title": FROM_ISSUE,
     "body_file": FROM_ISSUE,
@@ -393,8 +397,9 @@ def template_values(
     （`test_command` など）は求めない。`project` は呼び手が 1 度だけ読んだ設定（`_project`）で、CI に寄せるかの判定と
     設定の出所の差し込みが同じものを使う（読み直すと git・ファイル・形の検査が 2 回ずつ走る。PR 3525 の指摘）。
     """
+    _require_approval_record(t, run)
     names, values, wanted = _fill_from_sources(t, run, project=project, local_tests=local_tests)
-    values = {**values, **_fill_production_gate(t, run)}
+    values = {**values, **_fill_production_gate(t, run), **_fill_reviewed(t, run), **plan_runs.findings_values(t)}
     filled = rebuild_values.fill(t, values, issue_values.issue_numbers(run.inputs), run.inputs.get("mode"), cwd, project=project)
     if filled.undecided is not None:
         raise TemplateValuesMissing(t.name, {"rebuild": FROM_PROJECT}, {"rebuild": filled.undecided.fields()})
@@ -415,6 +420,16 @@ def template_values(
         raise TemplateValuesMissing(t.name, missing)
     pending.unlink(missing_ok=True)
     return values
+
+
+def _require_approval_record(t: route.Template, run: StageRun) -> None:
+    """承認した PR をマージするテンプレート（`approved_pr` を持つ）で、回答に承認の記録が無ければ `ApprovalRecordMissing`。
+
+    差し込みとマージの方式を決める前に断る。空の値のままでは方式が決まらず、決まっても `ndf ci merge` が引数の誤りで
+    止まり、どちらも承認を取り直す経路（approval_stale）へ戻らない。
+    """
+    if "approved_pr" in t.params and plan_runs.recorded_review(run) is None:
+        raise ApprovalRecordMissing(f"テンプレート {t.name} がマージする対象を持つ承認の記録が、承認の回答に無い")
 
 
 def _merge_method_first(
@@ -535,7 +550,7 @@ def _fill_branch(run: StageRun, wanted: Mapping[str, str]) -> dict[str, route.Va
 
 
 def _fill_production_gate(t: route.Template, run: StageRun) -> dict[str, route.Value]:
-    """工程から組むプランの `production_gate`（`PRODUCTION_GATE`）と、デプロイの `approved_head`・`approved_base`。
+    """工程から組むプランの `production_gate`（`PRODUCTION_GATE`）と、承認した対象（`_approved_target`）。
 
     `production_gate` を使うテンプレートが表に無ければ値を入れず、既定の stop（承認待ちで止まる）のまま組む。
     本番チャネルへのマージを承認の前に進めない側へ倒すためである。
@@ -546,16 +561,17 @@ def _fill_production_gate(t: route.Template, run: StageRun) -> dict[str, route.V
         held = PRODUCTION_GATE[t.name]
         out["production_gate"] = held if held != _STALE or run.gated else _DEFER
     if "approved_head" in t.params:
-        out.update(_approved_target(run))
+        out.update(plan_runs.approved_target(t, run))
     return out
 
 
-def _approved_target(run: StageRun) -> dict[str, route.Value]:
-    """同じ工程の承認ゲートの最新の承認の回答が見た HEAD とマージ先。旧版の回答（マージ先が無い）は空文字で、
-    `ndf ci merge` がマージ先の違いとして approval_stale で止め、承認ゲートが質問し直す（#4409 の「影響と危険」）。"""
-    seen = run.approved if run.approved is not None else {}
-    head, base = seen.get("head"), seen.get("base")
-    return {"approved_head": head if isinstance(head, str) else "", "approved_base": base if isinstance(base, str) else ""}
+def _fill_reviewed(t: route.Template, run: StageRun) -> dict[str, route.Value]:
+    """入力 `reviewed` が指す PR と HEAD の差し込み（#3702）。入力が無ければ含めない（足りない差し込みとして止まる）。"""
+    held = run.inputs.get(stages.REVIEWED_KEY)
+    if not isinstance(held, dict):
+        return {}
+    found = {"reviewed_repo": held["repo"], "reviewed_pr": held["pr"], "reviewed_head": held["head"]}
+    return {name: str(v) for name, v in found.items() if name in t.params}
 
 
 def _fill_gate(wanted: Mapping[str, str]) -> dict[str, route.Value]:
@@ -632,6 +648,7 @@ def plan_path(run: StageRun, work_dir: Path, cwd: Path) -> Path:
     plan = route.render(t, values, local_tests=local_tests)
     name = f"{run.name}.json"
     with worker_paths.open_or_create(work_dir) as wd:
+        plan_runs.write_findings(t.name, run, wd)
         worker_paths.write_file(wd, name, json.dumps(plan, ensure_ascii=False, indent=2) + "\n", private=True)
         worker_paths.check_unshared(wd, name)
         return wd.path / name
@@ -790,6 +807,15 @@ PLAN_FAILURES = (
 )
 
 
+# 種類と文の前置きだけで結果が決まる、プランを組めなかった例外（上から当てる）
+_FIXED_FAILURES: tuple[tuple[type[Exception], str, str], ...] = (
+    (ApprovalRecordMissing, plan_runner.APPROVAL_STALE, "プラン {name} を組めない"),
+    (route.RouteError, "invalid", "プランのテンプレート {name} を埋められない"),
+    (GitError, "precondition", "プランのテンプレート {name} の省いた値を決められない"),
+    (FactUnknown, "precondition", "プランのテンプレート {name} のレビューの起点を決められない"),
+)
+
+
 def plan_failure(name: str, exc: Exception) -> Optional[dict[str, Any]]:
     """プラン `name` を組めなかった例外の `stopped` の結果 JSON。分類に無い例外は None（呼び手が上げ直す）。
 
@@ -804,12 +830,9 @@ def plan_failure(name: str, exc: Exception) -> Optional[dict[str, Any]]:
     if isinstance(exc, (TemplateValuesMissing, KindInputsMissing)):
         detail = f"プラン {name} の差し込み {', '.join(exc.missing)} を決められない"
         return result.stopped(PLAN, "precondition", detail, items=exc.items)
-    if isinstance(exc, route.RouteError):
-        return result.stopped(PLAN, "invalid", f"プランのテンプレート {name} を埋められない: {exc}")
-    if isinstance(exc, GitError):
-        return result.stopped(PLAN, "precondition", f"プランのテンプレート {name} の省いた値を決められない: {exc}")
-    if isinstance(exc, FactUnknown):
-        return result.stopped(PLAN, "precondition", f"プランのテンプレート {name} のレビューの起点を決められない: {exc}")
+    for kind_of, kind, words in _FIXED_FAILURES:
+        if isinstance(exc, kind_of):
+            return result.stopped(PLAN, kind, f"{words.format(name=name)}: {exc}")
     if isinstance(exc, github.GitHubError):
         detail = f"プランのテンプレート {name} の差し込みを GitHub から読めない: {exc}"
         return result.stopped(PLAN, _github_kind(exc), detail, retry_after=exc.retry_after)
@@ -859,7 +882,7 @@ def _call_plan(run: StageRun, cwd: Path, work_dir: Path, answer: Optional[str], 
     got = _from_process(run, runner(argv, cwd, run.env(run.env_extra)))
     if merge_pending.refused(got.report, run.inputs):
         (work_dir / VALUES_FILE).unlink(missing_ok=True)  # 次の打ち直しが方式をもう一度問う
-    return got
+    return plan_runs.require_reviewed(run, got, PLAN)
 
 
 def script_argv(argv: Sequence[Any]) -> list[str]:

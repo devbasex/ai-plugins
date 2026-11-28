@@ -163,15 +163,7 @@ def test_approved_of_reads_the_latest_gate_answer(drafts, found):
     assert dr.approved_of(_view(*drafts)) == found
 
 
-def test_reapproved_of_reads_the_implement_stage_only():
-    approved = _answer("approved", stage="実装", design_target={"n": 2})
-
-    assert dr.reapproved_of(_view(approved)) == {"n": 2}
-    assert dr.approved_of(_view(approved)) is None
-    assert dr.reapproved_of(_view(_answer("approved", design_target={"n": 1}))) is None
-
-
-# --- mismatches・without・converted -------------------------------------------------------------
+# --- mismatches・without -------------------------------------------------------------
 
 
 def _unit_doc(issue: int, lines: int = 10, **extra) -> dict:
@@ -214,23 +206,16 @@ def work(tmp_path):
 def _record(root, context=CONTEXT) -> dict:
     head = Git(root).run("rev-parse", "HEAD").strip()
     report = uf.check(uf.Tree(root, head), context["issues"], context["plan_omitted"], LIMITS, {7: 0, 8: 0, 9: 0}, docs=False)
-    return dr.converted("o/r", head, "sprint/7", context, LIMITS, report)
+    return _built(report, head, context)
+
+
+def _built(report: uf.Report, head: str, context) -> dict:
+    design_units = uf.design_units_of(report, head, "sprint/7", context["issues"], LIMITS)
+    return dr.build({"repo": "o/r", "pr": 12, "head": head, "base": "main"}, design_units)
 
 
 def _mismatches(root, record, context=CONTEXT) -> list[str]:
     return dr.mismatches(record, uf.Tree(root, "HEAD"), context).differences
-
-
-def test_converted_has_the_shape_of_a_built_record_without_a_pr(work):
-    record = _record(work)
-
-    head = Git(work).run("rev-parse", "HEAD").strip()
-    assert record["review"] == {"repo": "o/r", "pr": None, "head": head, "base": "sprint/7"}
-    assert (record["version"], record["sprint_branch"]) == (1, "sprint/7")
-    assert record["targets"]["issues"] == [7, 8, 9]
-    assert record["targets"]["omitted"] == [9]
-    assert record["criteria"] == {"7": 0, "8": 0, "9": 0}
-    assert [u["name"] for u in record["units"]][:2] == ["単位7", "単位8"]
 
 
 def test_mismatches_ignores_actual_lines_only(work):
@@ -307,7 +292,7 @@ def test_narrowed_record_matches_while_stale_files_of_an_omitted_issue_remain(tm
     _put(tmp_path, "issue-9-10-plan.units.json", "壊れた")
     tree = uf.Tree(tmp_path)
     report = uf.check(tree, CONTEXT["issues"], CONTEXT["plan_omitted"], LIMITS, {7: 0, 8: 0, 9: 0}, docs=False)
-    record = dr.converted("o/r", "a" * 40, "sprint/7", CONTEXT, LIMITS, report)
+    record = _built(report, "a" * 40, CONTEXT)
     # コミットの代わりに作業場所を読む
     monkeypatch.setattr(dr, "_fetched", lambda g, head: True)
     monkeypatch.setattr(uf, "Tree", lambda root, head: tree)

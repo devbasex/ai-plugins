@@ -337,3 +337,120 @@ def test_plans_without_the_worker_keep_their_argv_whether_the_worker_has_a_defau
     monkeypatch.setattr(route, "params", lambda: {**held, "worker": replace(held["worker"], default=None)})
     assert _plan_of(name, planned, tmp_path) == with_default
     assert "ndf-worker" not in json.dumps(with_default)
+
+
+# --- 工程「ドキュメントレビュー」の 3 つのテンプレート（#3702） ---------------------------------
+
+REVIEWED = {"repo": "o/r", "pr": 12, "head": "a" * 40, "base": "sprint/x"}
+
+
+def _review_run(repo: Path, name: str, step: str, **kwargs) -> invoke.StageRun:
+    inputs = {"worktree": str(repo), "branch": BRANCH, "issues": [ISSUE], **kwargs.pop("inputs", {})}
+    return invoke.StageRun(invoke.PLAN, name, inputs, (), "none", step, gated=True, **kwargs)
+
+
+def _rendered(run_: invoke.StageRun, repo: Path, work: Path) -> dict:
+    plan = json.loads(invoke.plan_path(run_, work, repo).read_text(encoding="utf-8"))
+    return {s["id"]: s for s in plan["steps"]}
+
+
+@pytest.mark.parametrize(
+    ("notes", "count"),
+    [(None, 0), ("単位を分け直す", 1)],
+)
+def test_design_pr_review_plan_follows_the_base_and_hands_the_change_request(planned, tmp_path, notes, count):
+    run_ = _review_run(planned, "design-pr-review", "design-pr-review", notes=notes)
+    steps_ = _rendered(run_, planned, tmp_path)
+    assert list(steps_) == ["review", "push"]
+    assert steps_["review"]["run"] == ["ndf-review", "--follow-base", "--findings", "{state_dir}/findings.json"]
+    assert steps_["review"]["on_cause"] == {"incomplete": "push"}
+    items = json.loads((tmp_path / "findings.json").read_text(encoding="utf-8"))["items"]
+    assert len(items) == count
+    if notes is not None:
+        assert notes in items[0]["text"] and "needs_user" in items[0]["text"]
+    # 打ち直しは、同じ保存先の指摘ファイルを今の指摘で書き直す
+    invoke.plan_path(replace(run_, notes=None), tmp_path, planned)
+    assert json.loads((tmp_path / "findings.json").read_text(encoding="utf-8")) == {"items": []}
+
+
+def test_design_pr_review_launches_the_default_review_with_the_design_purpose(planned, tmp_path):
+    strategy_fixture.write(planned, "web-develop", PROJECT_WITHOUT_REVIEW)
+    run_ = _review_run(planned, "design-pr-review", "design-pr-review", inputs={"design_pr": 12})
+    review = _rendered(run_, planned, tmp_path)["review"]["run"]
+    assert review[review.index("--purpose") + 1] == "design"
+    # ブランチ名でなく、決まった番号の PR を読む
+    assert review[2:4] == [route.REVIEW_WITH_PR_URL, "12"]
+    assert review[-3:] == ["--follow-base", "--findings", "{state_dir}/findings.json"]
+
+
+PROJECT_WITHOUT_REVIEW = {**PROJECT, "workflow": {"launch": {k: v for k, v in PROJECT["workflow"]["launch"].items() if k != "review"}}}
+
+
+def test_docs_ci_plan_watches_the_reviewed_pr_and_head(planned, tmp_path):
+    run_ = _review_run(planned, "docs-ci", "docs-ci", inputs={"reviewed": REVIEWED})
+    argv = _rendered(run_, planned, tmp_path)["ci"]["run"]
+    assert argv == [
+        "ndf", "ci", "watch", "--repo", "o/r", "--pr", "12", "--head", "a" * 40,
+        "--required=pytest", "--budget", "3600",
+    ]  # fmt: skip
+
+
+def test_docs_ci_plan_needs_the_reviewed_target(planned, tmp_path):
+    with pytest.raises(invoke.TemplateValuesMissing) as got:
+        invoke.plan_path(_review_run(planned, "docs-ci", "docs-ci"), tmp_path, planned)
+    assert {"reviewed_repo", "reviewed_pr", "reviewed_head"} <= set(got.value.missing)
+
+
+@pytest.mark.parametrize("seen_head", ["a" * 40, "b" * 40])
+def test_design_merge_approved_plan_merges_only_the_recorded_target(planned, tmp_path, monkeypatch, seen_head):
+    asked: list[tuple] = []
+    monkeypatch.setattr(
+        route, "default_merge_method", lambda repo, base, remote=None, **kw: asked.append((base, kw.get("slug"))) or "squash"
+    )
+    # 回答が見た対象（seen）でなく、承認の記録の値でマージする
+    approved = {"head": seen_head, "base": "main", "design_target": {"review": REVIEWED}}
+    run_ = _review_run(planned, "design-merge-approved", "design-merge-approved", approved=approved)
+    step = _rendered(run_, planned, tmp_path)["merge"]
+    assert step["run"] == [
+        "ndf", "ci", "merge", "--repo", "o/r", "--pr", "12", "--approved-head", "a" * 40, "--approved-base", "sprint/x",
+        "--method", "squash", "--production-gate", "stale", "--verify-merged",
+    ]  # fmt: skip
+    assert "probe" not in step
+    assert asked == [("sprint/x", "o/r")]
+
+
+def test_an_approval_without_a_record_gives_ci_merge_nothing_to_merge():
+    t = route.templates()["design-merge-approved"]
+    run_ = invoke.StageRun(invoke.PLAN, t.name, {}, (), "none", "s", gated=True, approved={"head": "h", "base": "main"})
+    got = invoke._fill_production_gate(t, run_)
+    assert [got[k] for k in ("approved_repo", "approved_pr", "approved_head", "approved_base")] == ["", "", "", ""]
+
+
+@pytest.mark.parametrize("approved", [None, {"head": "h", "base": "main"}])
+def test_design_merge_approved_without_a_record_stops_as_approval_stale(planned, tmp_path, monkeypatch, approved):
+    # 差し込みとマージの方式を決める前に、承認を取り直す停止にする（方式を GitHub に問わず、プランも流さない）
+    monkeypatch.setattr(route, "default_merge_method", lambda *a, **k: pytest.fail("マージの方式を問うた"))
+    run_ = _review_run(planned, "design-merge-approved", "design-merge-approved", approved=approved)
+
+    got = invoke.invoke(run_, planned, tmp_path, runner=lambda argv, cwd, env: pytest.fail("プランを流した"))
+
+    assert (got.status, got.cause["kind"]) == ("stopped", "approval_stale")
+
+
+@pytest.mark.parametrize(
+    ("step", "outputs", "stale"),
+    [
+        ("design-pr-review", None, True),
+        ("design-pr-review", {"reviewed": None}, True),
+        ("design-pr-review", {"reviewed": REVIEWED}, False),
+        ("design-review", None, False),
+    ],
+)
+def test_a_design_pr_review_without_the_reviewed_target_stops_as_approval_stale(planned, tmp_path, step, outputs, stale):
+    def runner(argv, cwd, env):
+        out = result.result("plan", "ok", "終えた", outputs=outputs)
+        return subprocess.CompletedProcess(argv, 0, json.dumps(out) + "\n", "")
+
+    got = invoke.invoke(_review_run(planned, "design-pr-review", step), planned, tmp_path, runner=runner)
+
+    assert (got.status, got.cause["kind"] if got.cause else None) == (("stopped", "approval_stale") if stale else ("ok", None))

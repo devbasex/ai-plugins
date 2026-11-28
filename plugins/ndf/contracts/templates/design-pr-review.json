@@ -1,0 +1,15 @@
+{
+  "template": "design-pr-review",
+  "purpose": "design_pr_review",
+  "summary": "設計 PR のレビュー: レビューの起動（--follow-base で PR の今のマージ先との差分を読み、レビューした対象を outputs.reviewed に返す。工程から組むプランは変更要求の指摘を保存先の findings.json で渡す）→ push。レビューが終わり切らなくても（incomplete）push まで進める",
+  "params": ["repo", "worktree", "branch", "remote", "design_pr", "review", "findings"],
+  "plan": {
+    "name": "design-pr-review-{{branch}}",
+    "repo": "{{repo}}",
+    "worktree": "{{worktree}}",
+    "steps": [
+      {"id": "review", "run": ["{{review}}", "--follow-base", "{{findings}}"], "on_cause": {"incomplete": "push"}},
+      {"use": "push"}
+    ]
+  }
+}

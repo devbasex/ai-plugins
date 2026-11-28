@@ -42,6 +42,7 @@ from ndf.adapters.git import Git, GitError
 from ndf.contracts import result
 from ndf.domains.records import cleanup_stage, close_decide, glossary, gws, handoff, mvv, mvv_gate, preflight, reading, spec, usage
 from ndf.core import durable
+from ndf.core.plan import runner as plan_runner
 from ndf.progress import command, definition, invoke, model, stage_inputs
 from ndf.progress.invoke import INPUT_ENV
 from ndf.domains.records import glossary_decide as gd
@@ -58,9 +59,10 @@ def _root(args: argparse.Namespace) -> Path:
     return Path(Git(where).run("rev-parse", "--show-toplevel").strip())
 
 
-def _hub(root: Path, remote: str | None = None) -> github_mod.GitHub:
-    """`root` のリモート（`remote` を省けば解く）の GitHub。解き済みのリモート名を渡すと解き直さない。"""
-    return _repo_hub(Git(root).remote_repo(remote))
+def _hub(root: Path, remote: str | None = None, repo: str | None = None) -> github_mod.GitHub:
+    """`root` のリモート（`remote` を省けば解く）の GitHub。解き済みのリモート名を渡すと解き直さず、そのリモートの
+    `<所有者>/<リポジトリ>`（`repo`）も渡すと URL を読み直さない。"""
+    return _repo_hub(repo if repo is not None else Git(root).remote_repo(remote))
 
 
 def _repo_hub(repo: str) -> github_mod.GitHub:
@@ -213,16 +215,17 @@ class _InputError(Exception):
 def _env_inputs(gate: str, inputs: Any) -> dict[str, Any]:
     """`NDF_STAGE_INPUT` の値を、プランが組むのと同じ規則（工程の入力の規約 `stage-in` と工程の入力のキー）で確かめて返す。
 
-    工程の入力の規則はモードに依らないので、判定のステップを持つ工程の文書から `mode` を読まずに定義を作る。規約の誤りが
-    1 件でもあれば `invalid`（`{"context": {...}}` の形もここで落ちる）、無くてキーが足りなければ `input_missing`。
+    工程の入力の規則はモードに依らないので、判定のステップを持ちうる工程の文書から `mode` を読まずに定義を作る。どれかの工程の
+    規則に合えば受ける。どれにも合わないとき、規約の誤りが無くキーだけが足りない工程があれば `input_missing`、無ければ
+    最初の工程の規約の誤りを `invalid` にする（`{"context": {...}}` の形もここで落ちる）。
     """
-    stage = definition.stage_io(mvv_gate.GATE_STAGES[gate])
-    got = definition.stage_input_errors(stage, inputs)
+    checked = [definition.stage_input_errors(definition.stage_io(name), inputs) for name in mvv_gate.GATE_STAGES[gate]]
+    if any(not got.schema and not got.missing for got in checked):
+        return dict(inputs)
+    got = next((got for got in checked if not got.schema), checked[0])
     if got.schema:
         raise _InputError("invalid", f"工程の入力（環境変数 {INPUT_ENV}）の形が合わない: " + "; ".join(got.schema))
-    if got.missing:
-        raise _InputError("input_missing", f"工程の入力（環境変数 {INPUT_ENV}）にキーが足りない: " + "; ".join(got.missing))
-    return dict(inputs)
+    raise _InputError("input_missing", f"工程の入力（環境変数 {INPUT_ENV}）にキーが足りない: " + "; ".join(got.missing))
 
 
 def _mvv_inputs(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -271,7 +274,10 @@ def _mvv_gate(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         if judged is not None and judged != args.expect_pr:
             return result.stopped(TOOL, "not_applicable", OTHER_PR)
     warnings: list[dict[str, Any]] = []
-    out = mvv_gate.gate(root, args.gate, inputs, _hub, warnings=warnings)
+    try:
+        out = mvv_gate.gate(root, args.gate, inputs, _hub, warnings=warnings)
+    except mvv_gate.StaleReview as exc:
+        return result.stopped(TOOL, plan_runner.APPROVAL_STALE, str(exc))
     summary = "MVV 判定で承認ゲートを省く" if out["skip"] else "承認ゲートを人へ問う: " + " / ".join(out["why"])
     return result.result(TOOL, result.OK, summary, warnings, outputs={model.MVV_KEY: out})
 

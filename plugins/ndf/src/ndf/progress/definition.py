@@ -363,20 +363,40 @@ def _mode_errors(doc: Mapping[str, Any], known: Iterable[str]) -> list[str]:
     ]
 
 
+def _mode_keys(stage_id: str, meta: Mapping[str, Any], ran: set[str]) -> dict[str, tuple[str, ...]]:
+    """工程の `inputs`・`optional_inputs`・`outputs` を、モードで流れるステップ `ran` に合わせる（#3702）。
+
+    - 工程の終わりの確かめは `outputs` のキーがすべてあることを求めるので、書くステップの無いキーは外す
+    - 設計の PR のレビューを流さないモードのドキュメントレビューは、`issues`・`mode` を必須にしない
+    """
+    held = {part: tuple(meta[part]) if part in meta else () for part in ("inputs", "optional_inputs", "outputs")}
+
+    def without(part: str, *keys: str) -> None:
+        held[part] = tuple(k for k in held[part] if k not in keys)
+
+    if stage_id == stages.REVIEW_STAGE_ID and stages.CARRIED_STEPS[stages.REVIEWED_KEY] not in ran:
+        without("inputs", "issues", "mode")
+    if not any(step.endswith("-mvv") for step in ran):
+        without("outputs", model.MVV_KEY)
+    if stages.CARRIED_STEPS["design_units"] not in ran:
+        without("outputs", *stages.CARRIED_STEPS)
+        without("optional_inputs", *stages.CARRIED_STEPS)
+    return held
+
+
 def _stage_def(doc: Mapping[str, Any], mode: str) -> stages.StageDef:
     meta = _ndf_meta(doc)
     name = meta["stage"]
+    steps = tuple(_step_def(name, n, b) for n, b in _tasks(doc) if _in_mode(b, mode))
     return stages.StageDef(
         id=doc["document"]["name"],
         name=name,
         phase=meta["phase"],
-        steps=tuple(_step_def(name, n, b) for n, b in _tasks(doc) if _in_mode(b, mode)),
+        steps=steps,
         when=tuple(meta["when"]) if "when" in meta else (),
         per_issue=bool(meta.get("per_issue")),
         per_unit=bool(meta.get("per_unit")),
-        inputs=tuple(meta["inputs"]) if "inputs" in meta else (),
-        outputs=tuple(meta["outputs"]) if "outputs" in meta else (),
-        optional_inputs=tuple(meta["optional_inputs"]) if "optional_inputs" in meta else (),
+        **_mode_keys(doc["document"]["name"], meta, {st.id for st in steps}),
         input_ref=_endpoint(doc, "input"),
         output_ref=_endpoint(doc, "output"),
     )

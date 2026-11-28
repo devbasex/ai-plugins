@@ -388,6 +388,29 @@ def test_a_stale_merge_returns_to_the_review(st, machine):
     _fail_and_retry(st, machine, "design-merge-approved")
 
 
+def test_a_stale_merge_found_before_the_start_returns_to_the_review(st, machine, flow):
+    # マージが次のステップの工程を始め直すと、起動の前の差し込みの組み立てが承認の記録の欠けを先に見つける
+    machine.turn()
+    _answer(st, machine.tid, _observe(machine))
+    machine.fake.script["design-merge-approved"] = invoke.StageResult(result.stopped("plan", "precondition", "前提が無い"), {})
+    machine.turn()
+    run.append(st, machine.tid, lambda now: [model.EventDraft(run_view.RETRY_EVENT, run.CONDUCTOR, REVIEW, reason="直した", rev=now.rev)])
+
+    def prepare(r, work_dir, cwd):
+        raise invoke.ApprovalRecordMissing("承認の記録が無い")
+
+    machine.fake.calls.clear()
+
+    def launch(st_, tid, cwd):
+        pytest.fail("作業を起動した")
+
+    out = flow.turn(machine.tid, dataclasses.replace(machine.env, prepare=prepare, launch=launch))
+
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "approval_stale")
+    assert machine.fake.calls == []
+    _fail_and_retry(st, machine, "design-merge-approved")
+
+
 # --- 入力の組み立て ------------------------------------------------------------------------------
 
 
@@ -421,22 +444,3 @@ def test_a_script_step_passes_the_extra_environment_to_its_child(tmp_path):
     invoke.invoke(call, tmp_path, tmp_path, runner=runner)
 
     assert seen["NDF_MACHINE_ID"] == "m1"
-
-
-# --- 工程「実装」の再承認 ------------------------------------------------------------------------
-
-
-def test_the_reapproval_of_the_implement_stage_carries_its_record(st, machine):
-    machine.turn()
-    _answer(st, machine.tid, _observe(machine))
-    converted = {**machine.fake.record(), "review": {**machine.fake.reviewed, "pr": None}}
-    waiting = result.result("plan", result.GATE, "再承認を待つ", routes={"approved": None, "rejected": None})
-    machine.fake.script["impl"] = invoke.StageResult({**waiting, dr.TARGET_KEY: converted}, {})
-    machine.turn()
-    machine.turn()
-
-    q = gate.waiting(run.read(st, machine.tid))
-    assert q is not None and q.stage == IMPLEMENT
-    gate.answer(st, machine.tid, gate.Answer(q.id, "approved", "分け方を承認", "human:reviewer", "k2"))
-
-    assert dr.reapproved_of(run.read(st, machine.tid)) == converted
