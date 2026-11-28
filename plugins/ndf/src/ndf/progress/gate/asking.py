@@ -605,19 +605,19 @@ def _write_pair(root: Path, v: run.View, q: Question, private: bool) -> Path:
             shown.unlink(missing_ok=True)
     if not path.exists():
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with _private_temp(path.parent, material(v, q, private=private)) as tmp:
+        with private_temp(path.parent, material(v, q, private=private)) as tmp:
             with contextlib.suppress(FileExistsError):  # noqa: NDF402 ファイル: 同時に走った別の呼び出しが先に置いた資料を使う
                 os.link(tmp, path)
     if q.target.binding() is not None and (stale or not shown.exists()):
         purpose = shows if q.gate == RELEASE_GATE else None
         issued = replace(q.target, material=None, presentation=uuid.uuid4().hex[:12], after_release=purpose)
-        with _private_temp(shown.parent, json.dumps(issued.as_dict(), ensure_ascii=False) + "\n") as tmp:
+        with private_temp(shown.parent, json.dumps(issued.as_dict(), ensure_ascii=False) + "\n") as tmp:
             os.replace(tmp, shown)
     return path
 
 
 @contextlib.contextmanager
-def _private_temp(directory: Path, text: str) -> Iterator[str]:
+def private_temp(directory: Path, text: str) -> Iterator[str]:
     """`directory` に別名・排他的・0600 で作って `text` を書いた一時ファイル。抜けるときに残っていれば消す。"""
     fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
     try:

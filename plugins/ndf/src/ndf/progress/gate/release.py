@@ -118,12 +118,18 @@ def _file_request(st: store.Store, v: run.View, q: Question, env: Mapping[str, s
         try:
             requests.record_issued(st, v, q, sent, created=True, identity=made)
         except (store.Conflict, durable.StoreStopped, sa.exc.SQLAlchemyError) as exc:
-            # ファイルは公開済みなので出せたことにする。作成の記録の無いファイルは、開き直しで消さずに警告する
-            st.warnings.append(
-                f"リリースのリクエストは出したが、作成の記録を追記できなかった（開き直してもこのファイルは自動で消さない）: "
-                f"{path}: {type(exc).__name__}"
-            )
+            _keep_unappended(st, v, request_id(q), path, made, exc)
     return {"kind": "file", "id": request_id(q), "path": str(path)}
+
+
+def _keep_unappended(st: store.Store, v: run.View, ident: str, path: Path, made: Mapping[str, int], failed: Exception) -> None:
+    """DB へ追記できなかった作成の記録をファイルに残し、警告する。ファイルは公開済みなので、呼び手は出せたと返す。"""
+    try:
+        requests.keep_created(run.work_root(st.root, v.machine_id), ident, path, made)
+        then = "作成の記録は状態の保存先のファイルに残したので、開き直しで取り下げる"
+    except OSError as exc:
+        then = f"作成の記録をファイルにも残せなかったので、開き直してもこのファイルは自動で消さない（{type(exc).__name__}）"
+    st.warnings.append(f"リリースのリクエストは出したが、DB へ作成の記録を追記できなかった（{type(failed).__name__}）。{then}: {path}")
 
 
 def _open_request(st: store.Store, q: Question, plan_id: str, name: str, body: dict[str, Any]) -> str:

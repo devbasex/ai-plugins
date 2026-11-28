@@ -533,7 +533,9 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 
 1. ファイルを書く前に、`created` が偽の事象を追記する
 2. `write_request` でファイルを公開する。新しく作れた場合は、書いたファイルを開いたまま取った `identity` が返る
-3. `identity` が返ったら、`created` が真の事象をもう 1 件追記する。この追記に失敗しても、リクエストは出せたと返して警告する。やり直しはしない
+3. `identity` が返ったら、`created` が真の事象をもう 1 件追記する。この追記に失敗しても、リクエストは出せたと返して警告する。`keep_created` で `identity` を承認資料と同じ場所のファイル `<リクエストの ID>-<発行先のパスの sha256 の先頭 12 桁>.created.json` に残す
+
+取り下げ（`withdraw_files`）は、DB の記録と同じ ID・発行先の `.created.json` があれば、その中身を `identity` に持つ `created` が真の記録として扱う。読めない `.created.json` は使わない。発行先を扱い終えたら `.created.json` を消す。ファイルを消せずに開き直しを断る場合は残す。
 
 重複のキーは `request_issued:<ステートマシンの ID>:<id>:<path>:<created>` で、`identity` があれば `:<ino>:<ctime_ns>` を足す。同じキーは 2 度書かない。
 
@@ -545,7 +547,8 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 | `write_request` | `progress/plan/external.py` | 変更 | `(root: Path, body: Mapping) -> tuple[Path, dict \| None]` | 新しく作ったら、書いたファイルを開いたまま取った `identity` を返す。同じ中身のファイルが先にあれば `None`（違えば今と同じく `ExchangeError`） |
 | `record_issued` | `progress/gate/requests.py` | 新設 | `(st: Store, v: View, q: Question, sent: Sent, created: bool = False, identity: Mapping \| None = None) -> None` | 事象 `request_issued` を追記する。`Sent` は出し先（`sink`）・中身（`body`）・ファイルのパス（`path`）を持つ |
 | `issued` | `progress/gate/requests.py` | 新設 | `(v: View, stages: Collection[str]) -> list[Issued]` | 指定の工程が出した記録を古い順に返す |
-| `withdraw` | `progress/gate/requests.py` | 新設 | `(records: Sequence[Issued]) -> list[str]` | `created` の記録があり中身と `identity` が記録と一致するファイルを消し、残したものと無いものを警告にする |
+| `keep_created` | `progress/gate/requests.py` | 新設 | `(work: Path, ident: str, path: Path, identity: Mapping) -> None` | 追記できなかった作成の記録を、一時ファイルから差し替えて書く。`work` はステートマシンの作業の保存先。書けなければ `OSError` |
+| `withdraw_files` | `progress/gate/requests.py` | 新設 | `(records: Sequence[Issued], work: Path) -> list[str]` | `created` の記録があり中身と `identity` が記録と一致するファイルを消し、残したものと無いものを警告にする |
 | `unrecorded` | `progress/gate/requests.py` | 新設 | `(v: View, gates: Collection[tuple[str, str]], root: Path, env: Mapping[str, str]) -> list[str]` | 記録の無い改修前の依頼を、今の `.seen.json` から探して警告にする（消さない） |
 
 - 並行開発の計画へ出した依頼は、`answer` と `_cmd_retry` の追記と同じトランザクションで、今の `plan.close_request` で閉じる
@@ -555,7 +558,8 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `record_issued` | 追記が競合した | 別の追記 | `store.Conflict` | 再試行（読み直して追記） | — | ファイルはまだ書いていない |
+| `record_issued`（書く前の追記） | 追記が競合した | 別の追記 | `store.Conflict` | 再試行（読み直して追記） | — | ファイルはまだ書いていない |
+| `request_release`（公開した後の追記） | 追記できない | DB の競合・停止 | `store.Conflict`・`StoreStopped`・`SQLAlchemyError` | `keep_created` で残して続ける | 出せたと返し、`warnings` に失敗とパス | 開き直しが `.created.json` を読んで取り下げる。`.created.json` も書けなければ、そのファイルは消さない |
 | `request_release` | 同じ名前で中身の違うファイルがある | 別の書き手 | `external.write_request` | 呼び出し元へ返す | 今と同じ警告 | 記録は残るが、中身が違うので取り下げで消さない |
 | `withdraw` | 消せない | 権限 | 削除 | 止める | `refused` とパス | 打ち直せる |
 | `withdraw` | 中身か `identity` が違う・ファイルが無い | 書き換え・置き直し・回収済み・別の機械で出した | 読み取り | 既定値で続ける | `warnings` に ID とパス | 消さない |

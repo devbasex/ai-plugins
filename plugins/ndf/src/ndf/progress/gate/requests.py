@@ -7,6 +7,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -18,15 +21,18 @@ from ndf.progress.gate.asking import (
     RELEASE_KIND,
     Question,
     material_path,
+    private_temp,
     read_presented,
     request_id,
     waiting,
 )
 from ndf.progress.plan import external
-from ndf.progress.run_view import ANSWERED, REQUEST_ISSUED
+from ndf.progress.run_view import ANSWERED, MATERIAL_DIR, REQUEST_ISSUED
 
 # 承認資料の隣に置く、リクエストを出したときに見た対象のファイル名の末尾
 SEEN_SUFFIX = ".seen.json"
+# DB へ追記できなかった作成の記録を残すファイル名の末尾（承認資料と同じ場所に置く）
+CREATED_SUFFIX = ".created.json"
 # 取り下げの対象の工程と承認ゲート
 Gates = Collection[tuple[str, str]]
 
@@ -104,34 +110,73 @@ def issued(v: run.View, stages: Collection[str]) -> list[Issued]:
     return out
 
 
-def withdraw_files(records: Sequence[Issued]) -> list[str]:
+def _created_path(work: Path, ident: str, path: Path) -> Path:
+    """リクエストの ID と発行先ごとの、作成の記録のファイル（`work` はステートマシンの作業の保存先）。"""
+    return work / MATERIAL_DIR / f"{ident}-{hashlib.sha256(str(path).encode()).hexdigest()[:12]}{CREATED_SUFFIX}"
+
+
+def keep_created(work: Path, ident: str, path: Path, identity: Mapping[str, int]) -> None:
+    """DB へ追記できなかった作成の記録（発行時に取った `identity`）をファイルに残す。書けなければ `OSError`。
+
+    一時ファイルから差し替えるので、途中で止まっても書きかけは残らない。取り下げ（`withdraw_files`）が読んで消す。"""
+    target = _created_path(work, ident, path)
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with private_temp(target.parent, json.dumps(dict(identity)) + "\n") as tmp:
+        os.replace(tmp, target)
+
+
+def _with_kept(work: Path, r: Issued) -> list[Issued]:
+    """記録 `r` に、ファイルに残した作成の記録があれば足して返す。読めないファイルは作成の証拠に使わない。"""
+    if r.path is None:
+        return [r]
+    try:
+        held = json.loads(_created_path(work, r.ident, r.path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # 無いか読めない記録は、作ったと確かめられないものとして扱う
+        return [r]
+    return [r, replace(r, created=True, identity=held)]
+
+
+def withdraw_files(records: Sequence[Issued], work: Path) -> list[str]:
     """NDF が作ったと確かめられ、中身が記録と一致するリクエストのファイルを消し、残したものと無いものを警告にする。
 
     同じパスへ置き直されたファイル（作った直後の `identity` と違う）は、中身が同じでも消さない。利用者が置いたかもしれない。
+
+    DB へ追記できなかった作成の記録は `work`（ステートマシンの作業の保存先）のファイルから足し、扱い終えた分のファイルを消す。
 
     消すファイルを消せなければ `model.Refused`（呼び手は何も記録しない。打ち直すと残りを消す）。"""
     files: dict[Path, list[Issued]] = {}
     for r in records:
         if r.path is not None:
-            files.setdefault(r.path, []).append(r)
+            files.setdefault(r.path, []).extend(_with_kept(work, r))
     warnings = []
     for path, held in files.items():
-        what = f"リクエスト {held[-1].ident}（{path}）"
-        made = [r for r in held if r.created]
-        if not path.exists():
-            warnings.append(f"{what} のファイルが無い（取り下げ済みか、回収されたか、別の機械で出した）")
-        elif not made:
-            warnings.append(f"{what} は未取り下げ: NDF が作ったと確かめられないので消していない")
-        elif not any(external.same_body(path, r.body) for r in made):
-            warnings.append(f"{what} は未取り下げ: 中身が出したときと違うので消していない")
-        elif (now := external.file_identity(path)) is None or all(r.identity != now for r in made):
-            warnings.append(f"{what} は未取り下げ: 出した後に置き直されたか変えられたので消していない")
-        else:
-            try:
-                path.unlink(missing_ok=True)
-            except OSError as exc:
-                raise model.Refused(f"{what} を消せないので、開き直さない（打ち直すと残りを消す）: {exc}") from None
+        left = _withdraw_path(path, held)
+        if left is not None:
+            warnings.append(left)
+        for ident in {r.ident for r in held}:
+            _created_path(work, ident, path).unlink(missing_ok=True)
     return warnings
+
+
+def _withdraw_path(path: Path, held: Sequence[Issued]) -> Optional[str]:
+    """発行先 1 件の記録 `held` を照らし、NDF が作ったままのファイルを消す。残したか無ければ警告を返す。消せなければ `model.Refused`。"""
+    what = f"リクエスト {held[-1].ident}（{path}）"
+    made = [r for r in held if r.created]
+    if not path.exists():
+        return f"{what} のファイルが無い（取り下げ済みか、回収されたか、別の機械で出した）"
+    if not made:
+        return f"{what} は未取り下げ: NDF が作ったと確かめられないので消していない"
+    if not any(external.same_body(path, r.body) for r in made):
+        return f"{what} は未取り下げ: 中身が出したときと違うので消していない"
+    now = external.file_identity(path)
+    if now is None or all(r.identity != now for r in made):
+        return f"{what} は未取り下げ: 出した後に置き直されたか変えられたので消していない"
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        raise model.Refused(f"{what} を消せないので、開き直さない（打ち直すと残りを消す）: {exc}") from None
+    return None
 
 
 def unrecorded_requests(v: run.View, gates: Gates, root: Path, env: Mapping[str, str], known: Collection[str] = ()) -> list[str]:

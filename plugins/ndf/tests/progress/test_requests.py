@@ -191,7 +191,8 @@ def test_reopening_leaves_files_it_cannot_prove_it_wrote(repo, st, env, capsys, 
     assert _warned(out, sent["id"], str(path)), out
 
 
-def test_a_published_request_is_returned_even_when_the_created_record_fails(repo, st, env, capsys, tmp_path, monkeypatch):
+@pytest.mark.parametrize("kept", ["readable", "broken", "unwritable"])
+def test_a_request_whose_created_record_failed_is_returned_and_withdrawn(repo, st, env, capsys, tmp_path, monkeypatch, kept):
     tid = _new(capsys)
     q = _at_release(st, tid, repo, env)
     real = release.requests.record_issued
@@ -201,14 +202,25 @@ def test_a_published_request_is_returned_even_when_the_created_record_fails(repo
             raise store.Conflict("ぶつかった")
         real(*args, **kwargs)
 
+    def unwritable(*_args):
+        raise OSError("書けない")
+
     monkeypatch.setattr(release.requests, "record_issued", fail_created)
+    if kept == "unwritable":
+        monkeypatch.setattr(release.requests, "keep_created", unwritable)
     sent = _send(st, tid, q, _organizer(tmp_path))
     assert sent["kind"] == "file" and any(sent["path"] in w for w in st.warnings)
+    left = list(run.work_root(st.root, tid).rglob("*" + requests.CREATED_SUFFIX))
+    assert len(left) == (0 if kept == "unwritable" else 1)
+    if kept == "broken":
+        left[0].write_text("{")
 
     out = _retry(capsys, tid)
 
-    assert out["status"] == "ok" and _warned(out, sent["id"], sent["path"]), out
-    assert Path(sent["path"]).exists()
+    assert out["status"] == "ok", out
+    assert Path(sent["path"]).exists() is (kept != "readable")
+    assert _warned(out, sent["id"], sent["path"]) is (kept != "readable"), out
+    assert not any(p.exists() for p in left)
 
 
 def test_a_request_file_that_cannot_be_removed_stops_the_reopen(repo, st, env, capsys, tmp_path, monkeypatch):

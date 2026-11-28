@@ -544,7 +544,8 @@ def _withdraw(st: store.Store, v: run.View, planned: reopening.Reopen, env: Mapp
     with store.transaction(st) as conn:
         _, held = requests.plan_requests(conn, v.machine_id, planned.gates)
     known = [str(r.body.get("id")) for r in held]
-    planned.warnings.extend(requests.withdraw_files(requests.issued(v, [stage for stage, _ in planned.gates])))
+    records = requests.issued(v, [stage for stage, _ in planned.gates])
+    planned.warnings.extend(requests.withdraw_files(records, run.work_root(st.root, v.machine_id)))
     planned.warnings.extend(requests.unrecorded_requests(v, planned.gates, st.root, env, known))
 
 
