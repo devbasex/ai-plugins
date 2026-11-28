@@ -58,12 +58,11 @@ def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]
     `issues/` は所有者を問わずに開き（root の持ち物の読み取り専用のチェックアウトも読む）、`issues/` と祖先をほかの利用者が
     差し替えられないことを、候補を列挙する前に確かめる（候補を外されて、履歴や起点の古い要求仕様書へ進まないため）。
     `issues/` が無いときも、根に作られ・戻されないことを確かめてから無いとみなす。根そのものを開けなければ止まる
-    （移された作業場所を「要求仕様書が無い」と読まない）。個人グループの判定は、祖先のリンクの検査も含めて gid ごとに 1 回。
+    （移された作業場所を「要求仕様書が無い」と読まない）。
     """
     folder = Path(root) / _FOLDER
     try:
         with contextlib.ExitStack() as stack:
-            stack.enter_context(worker_paths.reuse_group_checks())
             try:
                 top = stack.enter_context(worker_paths.open_resolved(Path(root)))
             except FileNotFoundError:
@@ -161,6 +160,21 @@ def _tree_docs(git: Git, commit: str, listed: Sequence[tuple[str, str, str]], nu
     return {path: raw for (_, _, path), raw in zip(entries, blobs) if raw is not None}
 
 
+def _duplicate_fix(number: int, ref: Optional[str], commit: Optional[str]) -> str:
+    """同じ読み先に同じ番号の要求仕様書が 2 本あるときの直し方。`commit` が None なら作業場所の重なり。"""
+    if commit is None:
+        return (
+            "内容を確かめて残すほうを選ぶ。もう片方は、移す候補と移す先を利用者に示し、承認を得てから "
+            f"{_FOLDER}/ の外へ退避して打ち直す（追跡していないファイルは、消すと戻せない）"
+        )
+    if ref is not None:
+        return (
+            f"指定したコミット {commit} に両方ある。残す要求仕様書を確かめ、#{number} の要求仕様書がその 1 本だけに"
+            "なっているコミットを指定して打ち直す"
+        )
+    return f"起点のコミット {commit} に両方ある。残すほうだけを作業場所の {_FOLDER}/ に置いて打ち直す"
+
+
 def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -> Lookup:
     """読み先を順にたどって番号ごとの要求仕様書を返す。見つからない番号は `missing` に入れる。
 
@@ -183,16 +197,7 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
         for number in sorted(left):
             paths = by_number[number] if number in by_number else []
             if len(paths) > 1:
-                if commit is None:
-                    how = f"内容を確かめて残すほうを選び、もう片方は {_FOLDER}/ の外へ退避して打ち直す（追跡していないファイルは消すと戻せない）"
-                elif ref is not None:
-                    how = (
-                        f"指定したコミット {commit} に両方ある。残す要求仕様書を確かめ、#{number} の要求仕様書がその 1 本だけに"
-                        "なっているコミットを指定して打ち直す"
-                    )
-                else:
-                    how = f"起点のコミット {commit} に両方ある。残すほうだけを作業場所の {_FOLDER}/ に置いて打ち直す"
-                raise RequirementsError("precondition", f"#{number} の要求仕様書が 2 本ある: {'、'.join(paths)}。{how}")
+                raise RequirementsError("precondition", f"#{number} の要求仕様書が 2 本ある: {'、'.join(paths)}。{_duplicate_fix(number, ref, commit)}")
             if not paths:
                 continue
             path = paths[0]

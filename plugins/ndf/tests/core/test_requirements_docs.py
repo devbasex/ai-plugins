@@ -646,11 +646,8 @@ def test_worktree_candidates_do_not_read_a_file_with_an_acl(tmp_path: Path, monk
 def test_worktree_candidates_read_a_file_writable_by_the_private_group(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _write(tmp_path).chmod(0o664)
     _write(tmp_path, "issues/issue-9-requirements.md", 9).chmod(0o664)
-    asked: list[int] = []
-    monkeypatch.setattr(worker_paths_open, "_private_group", lambda gid: asked.append(gid) or True)
+    monkeypatch.setattr(worker_paths_open, "_private_group", lambda gid: True)
     assert list(docs.worktree_candidates(tmp_path, frozenset({7, 9}))) == [SINGLE, "issues/issue-9-requirements.md"]
-    # アカウントとグループの全件の列挙は、1 回の読み出しで gid ごとに 1 回
-    assert asked and len(asked) == len(set(asked))
 
 
 def test_tree_candidates_read_regular_files_and_stop_on_a_link(repo: Path) -> None:
