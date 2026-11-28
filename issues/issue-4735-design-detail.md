@@ -46,7 +46,7 @@ plugins/ndf/src/ndf/
 
 依存は一方向だけで、循環は無い。層は `checks/rules.json` の `structure.layers` の順に `contracts`・`adapters`・`core`・`progress`・`domains` と並ぶ。各層は、並びで前にある層に依存する。要求仕様書の読み出し（`core/requirements_decide.py`・`core/requirements_history.py`・`core/requirements_docs.py`）、スプリント PR の「通した工程」に書く実行の行の形（`core/run_trailer_decide.py`）、本文の書き換え（`core/issue_body.py`）は `core` に置く。`progress` と `domains` の呼ぶ側がそこを使う。`core` から `progress` を呼ばないため、起点コミットの解決は `progress.command.base_ref` を使わずに `Git.commit_or_none` で行う。要求仕様書の 3 つのモジュールは `requirements_docs` → `requirements_history` → `requirements_decide` の向きにだけ import する（`requirements_docs` は `requirements_decide` も直接読む）。型と解析を一番下に置くのは、読み出し（`lookup`）が履歴の検索を呼び、履歴の検索も同じ型と解析を使うためである。実行の行は `progress` が書き `domains/release` が読むので、形と定数はどちらからも読める `core` に置く。構成要素の関係は設計文書の「構成要素」の図を指し、ここでは描き直さない。
 
-**新設のモジュールを設計文書の構成要素より 9 つ多く置く。** 9 つは次のモジュールである。
+**新設のモジュールは、地図の `*` の 11 個である。** うち `core/issue_body.py` と `core/requirements_docs.py` は設計文書の構成要素にもある。構成要素に無く、この文書で足したのが次の 9 個である。
 
 - `core/requirements_decide.py`
 - `core/requirements_history.py`
@@ -158,7 +158,7 @@ plugins/ndf/src/ndf/
 | `needs_requirements` | `core/requirements_decide.py` | 新設 | `(mode: str) -> bool` | そのモードが要求仕様書を持つかを返す。偽は `legacy-refactor` だけで、空の文字列は真 |
 
 - `criteria_of`
-  - 事後条件: 番号は 1 始まりで、数え方は今の `inputs_decide.criteria` と同じ。文の版が同じ条件が 2 つあれば、重なる番号を挙げて `RequirementsError("check_failed")`
+  - 事後条件: 番号は 1 始まりで、数え方は今の `inputs_decide.criteria` と同じ。条件の版が同じ条件が 2 つあれば、重なる番号を挙げて `RequirementsError("check_failed")`
 - `parse_doc`
   - 事後条件: `issue` はファイル名の番号。`origin_issues(text, repo)` が返す同じリポジトリの Issue の集合は、ファイル名の番号 1 件だけと等しい（含むだけでは通さない）。別のリポジトリの URL は数えない
 - `worktree_candidates`
@@ -250,7 +250,7 @@ plugins/ndf/src/ndf/
   - `tip` のツリーに残るパスは候補にしない（消した後で戻した）
   - 版を選ぶ削除の、削除直前のモードが 100644・100755 でなければ `precondition`。モードが通常ファイルでない削除の内容は読まない。版に選ばれない古い削除のモードは見ない。親のエントリが通常ファイルでないときも `precondition`
   - 親が 3 つ以上のマージの扱いは、下の「親が 3 つ以上のマージ」の箇条書きのとおり
-  - `read`（`Git.objects` の形）は 1 回だけ呼ぶ。指定には、通常ファイルの削除ごとの `old` と、次のコミットの `<コミット>:issues`（ツリー）を 1 回ずつ並べる。削除したコミット、それぞれの全部の親、`tip`（親が 3 つ以上のマージの確かめを残す場合は、そのマージと親も並べる）
+  - `read`（`Git.objects` の形）は 1 回だけ呼ぶ。指定には、通常ファイルの削除ごとの `old` と、削除したコミットそれぞれの `<コミット>:issues`（ツリー）を 1 回ずつ並べる。削除したコミット、それぞれの全部の親、`tip`（親が 3 つ以上のマージの確かめを残す場合は、そのマージと親も並べる）
   - 2 親のマージでは再マージの差分（`name_status_log` の `--diff-merges=remerge`）を使う。エントリは競合の解消で人が変えた分だけで、片側の削除がそのまま伝わったマージには無い。親の blob の一致から削除の伝播を推定しない
   - 両側が別々に直した内容を競合の解消で消した場合、`old` は git が作り直したマージの結果で、リポジトリに無い。`read` が None を返すので、`precondition` で止まる
 - 親が 3 つ以上のマージ（再マージの差分が出ないので、対象のパスについて親とマージ結果のツリーを照合する）
@@ -548,7 +548,7 @@ plugins/ndf/src/ndf/
 | `acceptance_args` | `core/plan/review_units_decide.py` | 変更 | `(unit: Unit, run: str, mode: str) -> list[str]` | `--run`・`--mode`・`--criteria-digest` を足した `check` の引数 |
 | `launch_values` | `core/route/__init__.py` | 変更 | 今のまま | `acceptance` の補いに値 `run`・`mode` があれば `--run`・`--mode` を足す |
 | `check_acceptance` | `core/route/__init__.py` | 変更 | 今のまま | `--run` の無い並びを断る（`ACCEPTANCE_FLAGS` に `--run`・`--mode`・`--criteria-digest` を足す） |
-| `_by_body_from` | `core/route/__init__.py` | 新設 | `(plan: Mapping[str, Any], values: Mapping[str, Value]) -> dict[str, Any]` | `body_from` を持つステップの `run` の前につなぐか、キーを捨てる。`rendered` が埋める直前に呼ぶ |
+| `_by_body_from` | `core/route/__init__.py` | 新設 | `(plan: Mapping[str, Any], values: Mapping[str, Value]) -> dict[str, Any]` | `refs` が 1 件以上で `mode` が要求仕様書を持つ場合は `body_from` を持つステップの `run` の先頭に PR の本文を作るコマンドを付け、そうでなければ `body_from` のキーを取り除く。`rendered` が埋める直前に呼ぶ |
 | `_fill_from_issue` | `progress/invoke.py` | 変更 | 今のまま | 工程の入力の `mode` と、文脈の実行の印（`requirements_stage.context_run`）を値 `mode`・`run` に入れる |
 | `_read_units` | `progress/units_invoke.py` | 変更 | `(g: Git, remote: str, plans: Sequence[PlanDoc], issues: Sequence[int], mode: str, root: Path) -> tuple[Unit, ...]` | `legacy-refactor` は今のまま本文から数え、ほかは要求仕様書から数と版を作る |
 | `_unit_json`・`_held_lineup` | `progress/units_invoke.py` | 変更 | 今のまま | `units.json` に版を書き、読むときに今の版と違えば並びを作り直す |
