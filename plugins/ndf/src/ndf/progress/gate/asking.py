@@ -22,7 +22,7 @@ from filelock import FileLock
 from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import merge_approval
-from ndf.progress import approval_decide, command, lane, model, plan, run, stages, store
+from ndf.progress import approval_decide, command, lane, model, plan, redo, run, stages, store
 from ndf.progress.run_view import APPROVAL_POSTING, MATERIAL_DIR, NO_RELEASE, NO_RELEASE_REASON
 
 # 結果 JSON の tool（サブコマンドの表がこのパッケージを指す）
@@ -559,7 +559,8 @@ def check_stage_pr(v: run.View, stage: stages.StageDef, gate: Optional[str], pr:
         return
     if pr is None:
         return
-    branch = v.context().get("branch")
+    # 開き直した設計を作り直し用の作業場所で流していれば、そのブランチ
+    branch = redo.redirect_inputs(redo.for_stage(v, stage), v.context()).get("branch")
     if now.cross_repository or branch is None or now.head_ref != branch:
         raise model.Refused(
             f"PR #{pr} の head のブランチ {now.head_ref} は工程 {stage.name} のブランチ {branch} でないか、フォークの PR。"

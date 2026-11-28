@@ -36,7 +36,7 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 | `progress/delivery_decide.py` | 新設 | リリース記録と CD の実行から、工程を終えてよいかを決める | `core.release_record` | 新設 `pick_records`・`judge_delivery`・`judge_no_release`・`pick_run` |
 | `progress/run_approval.py` | 新設 | 承認ゲートの回答を読む手（`run.py` から分ける） | `run`・`approval_decide` | 移動と変更: `_consume`・`approved_seen`。新設 `consume_held`・`prior_approval` |
 | `progress/reopening.py` | 新設 | 開き直す工程と事象を組み、作業の停止を確かめ、承認の証跡を取り消し、PR をマージキューから外す | `run`・`model`・`core.merge_approval` | 新設 `plan_reopen`・`work_stopped`・`revoke_approvals` |
-| `progress/redo.py` | 新設 | 作り直し用の作業場所の記録・作成・取り込み・片付け | `adapters.git`・`redo_decide` | 新設 `redo_record`・`ensure_workspace`・`take_in`・`discard`・`redirect_inputs` |
+| `progress/redo.py` | 新設 | 作り直し用の作業場所の記録・作成・取り込み・片付け | `adapters.git`・`redo_decide` | 新設 `redo_record`・`ensure_workspace`・`take_in`・`discard_workspace`・`redirect_inputs` |
 | `progress/redo_decide.py` | 新設 | 作り直しの要否、ブランチの名前、移すコミットを決める | `progress.model` | 新設 `needed`・`branch_name`・`commits_to_move` |
 | `progress/gate/targets.py` | 新設 | 承認の対象を 1 回の呼び出しで 1 回だけ読む | `adapters.github`・`asking` | 新設 `TargetReader` |
 | `progress/gate/finishing.py` | 新設 | `finish`・`check`・`retry`・`question`・`request-status` | `answering`・`rechecking`・`reopening`・`delivery_check` | 移動と変更: `_cmd_finish`・`_cmd_check`・`_cmd_retry`。新設 `hand_finish`・`judge_design`・`ask_question`・`request_status` |
@@ -590,21 +590,29 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 | `branch_name` | `progress/redo_decide.py` | 新設 | `(issue: int, machine_id: str, generation: int) -> str` | 作り直し用のブランチの名前を返す |
 | `commits_to_move` | `progress/redo_decide.py` | 新設 | `(branch_commits: Sequence[str], merged_heads: Sequence[str], applied: Collection[str]) -> list[str]` | マージされておらず、まだ移していないコミットを順に返す |
 | `redo_record` | `progress/redo.py` | 新設 | `(d: Drive, v: View, s: StageDef) -> Record \| None` | 要否を 1 回だけ決め、不要の場合も記録（`needed: false`）し、今の記録を返す |
-| `ensure_workspace` | `progress/redo.py` | 新設 | `(d: Drive, v: View, rec: Record) -> dict \| None` | 予定を記録してから `ndf worktree create <ブランチ> --from <ベース>` を打ち、`new_branch` が真なら作ったことを記録する。作ったことの記録が無いのにパスかブランチがあれば引き継がない。失敗は `stopped` の結果を返す |
+| `ensure_workspace` | `progress/redo.py` | 新設 | `(d: Drive, v: View, rec: Record) -> dict \| None` | 予定を記録してから `ndf worktree create <ブランチ> --from <ベース> --require-fetch` を打ち、`new_branch` が真なら作ったことを記録する。作ったことの記録が無いのにパスかブランチがあれば引き継がない。失敗は `stopped` の結果を返す |
 | `redirect_inputs` | `progress/redo.py` | 新設 | `(rec: Record \| None, inputs: Mapping) -> dict` | 設計の工程の `worktree`・`branch` を差し替える |
-| `note_merged` | `progress/redo.py` | 新設 | `(d: Drive, v: View, rec: Record, step_dir: Path) -> None` | 作り直し用の作業場所でマージのステップが終わったら、PR の番号と作業場所の HEAD を記録に足す |
-| `take_in` | `progress/redo.py` | 新設 | `(d: Drive, v: View, rec: Record) -> dict \| None` | ベースの固定、マージ、`cherry-pick -x` を行う。止まれば `stopped` の結果を返す |
-| `discard` | `progress/redo.py` | 新設 | `(d: Drive, rec: Record) -> list[str]` | `ndf worktree remove --machine <ID> --redo <開き直しの番号>` を打ち、残ったものを警告にする |
+| `note_merged` | `progress/redo.py` | 新設 | `(st: Store, v: View, rec: Record \| None, heads_of: PullsOfHead \| None) -> list[str]` | 作り直し用の作業場所でマージのステップが終わったら、そのブランチからマージ済みと GitHub で確かめた PR の番号と、GitHub の head の SHA を記録に足す。読めなければ未確認と記録して警告を返し、`take_in` が移すコミットを決める前に読み直す（読めなければ `transient` で止まる。読み直さないと、squash や rebase でマージ済みのコミットをもう一度移して衝突する） |
+| `take_in` | `progress/redo.py` | 新設 | `(st: Store, v: View, rec: Record, heads_of: PullsOfHead \| None = None) -> Record` | ベースと、作り直し用の作業場所から移すコミットを、元の作業場所へ取り込み、完了を記録した記録を返す。手順と中断後の再開は、設計文書の「後ろの工程へ戻る前の取り込み」に従う。止まれば `Stop` を上げる |
+| `discard_workspace` | `progress/redo.py` | 新設 | `(st: Store, v: View, cwd: Path, rec: Record, wait: bool) -> list[str]` | `ndf worktree remove --machine <ID> --redo <開き直しの番号>` を打ち、残ったものを返す（呼び出し元が警告にする）。`wait` は完了の前だけ真にする。偽なら `--no-wait` を付ける。打ち直しで直る失敗では `Stop` を上げる |
 | `remove_one` | `domains/worktree/merged.py` | 新設 | `(main: Git, branch: str, path: Path, rec: Record) -> None` | 今の外し方（未コミットは残す・追跡外は退避・`--force` なし）と `git branch -d` |
-| `remove_redo` | `domains/worktree/merged.py` | 新設 | `(main: Git, st: Store, machine_id: str, redo: int, rec: Record) -> None` | 記録からパスとブランチを引き、作ったことの記録、パスとブランチの対応、全コミットが記録のマージ済みの PR か今の作業場所に入っていることを確かめてから `remove_one` を呼ぶ。満たさなければ何も消さない |
+| `remove_redo` | `domains/worktree/merged.py` | 新設 | `(main: Git, read: Callable[[], RedoRead], wait: bool = True) -> tuple[Record, Mapping \| None]` | `wait` が真なら排他を上限まで待ち、偽（`--no-wait`）なら待たない。取れなければ `filelock.Timeout` を上げる。メインディレクトリの排他を取ってから `read` を 1 回呼び、対象の記録と、後の記録が作業場所を引き継いでいるかを受け取る。記録からパスとブランチを引き、下の「`remove_redo` の確認」をすべて満たせば `remove_one` を呼ぶ。満たさなければ何も消さない |
 
-- `domains/worktree/cli.py` に `ndf worktree remove --machine <ID> --redo <開き直しの番号>` を足す。パスとブランチは引数で受けず、`remove_redo` が記録から引く
+- `remove_redo` の確認
+  - NDF が作ったことの記録があり、後の記録が作業場所を引き継いでおらず、取り込みが完了している
+  - 作り直し側のパスが残っていれば、記録のブランチを checkout していることを確認する
+  - 残っている worktree の `.git` ファイルの inode と更新時刻（`adapters/git.py` の `worktree_identity`）が、`ensure_workspace` が作成時に記録した値と一致する（`same_worktree`）。作成時の値が無いか、現在の値を読めない場合も、一致しないと扱う。同じパスとブランチで作り直された worktree を外さないためである。同じ確認を、`ensure_workspace` が記録済みの作業場所を使う前、`check_resumed` が実行中の設計の工程を続ける前、`take_in` が移すコミットを決める前にも行う
+  - ブランチが残っているのに worktree が無ければ、何も消さない
+  - ブランチを片付ける前に、取り込み先も記録のパスで記録のブランチを checkout していることを確認する
+  - ブランチのコミットがすべて、記録のマージ済みの PR か今の作業場所に入っている
+- `domains/worktree/cli.py` に `ndf worktree remove --machine <ID> --redo <開き直しの番号> [--no-wait]` を足す。`--no-wait` はメインディレクトリの排他を待たない。パスとブランチは引数で受けず、`remove_redo` が記録から引く
 - 設計の工程の入力の差し替えは、`_start_once`・`_run_step`・`hand_finish` が同じ `redirect_inputs` を通る
 - `run.py` の呼ぶ順
-  - `_start_once`: 設計の工程では `redo_record` と `ensure_workspace`、後ろの工程では `take_in` と `discard` を、工程を始める前に呼ぶ
-  - `_complete`: スプリントを完了する前に `take_in` と `discard` を呼ぶ
+  - `_start_once`: 設計の工程では `redo_record` と `ensure_workspace`、後ろの工程では `take_in` と `discard_workspace` を、工程を始める前に呼ぶ
+  - `_resume`: 実行中の工程を続ける前に、後ろの工程では `take_in` だけを呼び（`discard_workspace` は呼ばない）、設計の工程では `check_resumed` を呼ぶ
+  - `_complete`: スプリントを完了する前に `take_in` と `discard_workspace` を呼ぶ
   - `_run_step`: 設計の工程とドキュメントレビューのマージのステップ（種別 `merge`）が終わったら `note_merged` を呼ぶ
-- `note_merged` の PR の番号は、ステップの保存先の `prs.json` から読む。GitHub は読まない
+- `note_merged` は、作り直し用のブランチを head に持つ PR を GitHub から 1 回読み（`GitHub.pulls_by_head`）、マージ済みのものだけを記録する。ステップの保存先の `prs.json` は使わない。`prs.json` には承認待ちや停止の結果に載った番号も残り、マージ済みを probe で確かめて成功した経路では番号が載らないためである。手元の HEAD も使わない。GitHub でマージした HEAD と一致する保証が無いためである
 
 ### 異常系の処理
 
@@ -612,10 +620,13 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 | --- | --- | --- | --- | --- | --- | --- |
 | `ensure_workspace` | 同じ名前のブランチか保存先がある・`new_branch` が偽 | 別の作業 | 作成の前後 | 止める | `stopped`（`precondition`）と名前 | 予定の記録を無効にする |
 | `ensure_workspace` | 予定の記録だけがあり、パスかブランチがある | 中断か別の処理 | 打ち直し | 止める | `stopped`（`precondition`）。確かめて外す手順 | 使わず、消さない |
-| `ensure_workspace` | fetch と作成の失敗 | ネットワーク・git | コマンドの結果 | 呼び出し元へ返す | そのコマンドの `cause` | 打ち直すと予定の記録から続ける |
-| `take_in` | 途中の状態が残る | 中断 | git の状態 | 止める | `stopped`。`--continue` か `--abort` を案内 | 打ち直せる |
+| `ensure_workspace` | fetch と作成の失敗 | ネットワーク・git | コマンドの結果 | 呼び出し元へ返す。fetch に失敗したら作らない（上の関数の仕様の `ndf worktree create <ブランチ> --from <ベース> --require-fetch`。取得済みの古い参照から切ると、マージしたばかりの設計が入らない） | そのコマンドの `cause` | 打ち直すと予定の記録から続ける |
+| `take_in` | 取り込むコミットのパスに追跡していないファイル（無視するものを含む）がある | 利用者の手元のファイル | マージ・cherry-pick の前に、その操作が足すか変えるパス（マージは分岐点からの差分、cherry-pick は第 1 親との差分）と追跡していないファイルを照合する（`adapters/git.py` の `untracked_in_the_way`。収束ループの同期と共に使う） | 止める。git は無視するファイルを黙って上書きする（`--no-overwrite-ignore` が効くのは fast-forward だけ。2026-11-28 に git 2.53.0 で確かめた） | `stopped`（`precondition`）とパス | 移すか消して打ち直す |
+| `take_in` | 作り直し用の作業場所を確認できない（パスとブランチの worktree が無い、識別値が無いか一致しない） | 外した後の作り直し・手で外した | 取り込み計画を新しく作るとき、マージ済みの PR の読み直しと fetch より前 | 止める。ブランチの名前からコミットを決めない | `stopped`（`precondition`）と作業場所 | 何も変えない |
+| `take_in` | 途中の状態が残る | 中断 | git の状態 | 止める | `stopped`。`--continue` か `--abort` と、解消の結果が空のときの `git commit --allow-empty --no-edit` を案内 | 打ち直せる |
 | `take_in` | 解けない衝突 | 両側の変更 | マージと cherry-pick | 止める | `stopped`（`precondition`）と衝突したファイル | 取りやめて元に戻す |
-| `discard` | worktree かブランチが残る | squash・rebase・未コミット | コマンドの結果 | 既定値で続ける | `warnings` に名前と消すコマンド | 利用者が決める |
+| `discard_workspace` | メインディレクトリの排他を待ちきれないなど、打ち直しで直る失敗 | 別の処理が排他を持っている | `ndf worktree remove` の結果の `cause`（停止理由の表のルートが `retry`。排他は `transient`） | 片付けた結果（`left`）を記録しない。後ろの工程を始める前では排他を待たずに工程を始める。完了の前では上限まで排他を待つ。取れたら片付けを実行し、上限まで取れなければ完了を止める | 後ろの工程の前は `warnings` に理由。完了の前に止めた場合は `stopped`・理由・`next` の手 | 次の工程を始める前か完了の前に、もう一度片付ける |
+| `discard_workspace` | worktree かブランチが残る | squash・rebase・未コミット | コマンドの結果 | 既定値で続ける | `warnings` に名前と消すコマンド | 利用者が決める |
 
 ### 並行と排他
 
@@ -629,9 +640,9 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 | --- | --- | --- | --- |
 | `needed`・`branch_name`・`commits_to_move`・`redo_record`・`ensure_workspace`・`redirect_inputs` | `ndf worktree create`・`model.branch_prefix` | `grep -rn` で `src/ndf/` を `redo`・`rebuild` で検索 | 作成と接頭辞は使う。記録と差し替えを持つものは無い |
 | `take_in` | `core/converge/worktree.py` の `cherry-pick`、`adapters.git.Git` | `grep -rn` で `src/ndf/` を `cherry-pick` で検索 | `Git.run`・`Git.fetch` を使う。収束ループの取り込みは担当の worktree の前提を持つので使えない |
-| `discard`・`remove_one` | `merged._remove_worktree`・`merged._delete_branch` | `domains/worktree/merged.py` を読む | 使う。`remove_one` は 2 つを PR の番号なしで呼ぶ入口である |
+| `discard_workspace`・`remove_one` | `merged._remove_worktree`・`merged._delete_branch` | `domains/worktree/merged.py` を読む | 使う。`remove_one` は 2 つを PR の番号なしで呼ぶ入口である |
 | `remove_redo` | `ndf worktree merged` の対象の決め方 | `domains/worktree/merged.py` を読む | 使えない。PR の番号から対象を決める。外し方は `remove_one` を使う |
-| `note_merged` | `core.plan.records.recorded_prs` | `core/plan/records.py` を読む | PR の番号の読み取りに使う。マージした HEAD を残す関数は無い |
+| `note_merged` | `core.plan.records.recorded_prs`・`GitHub.pulls_by_head` | `core/plan/records.py` と `adapters/github.py` を読む | `recorded_prs` は使えない（マージしていない番号も載り、probe の経路では載らない）。`pulls_by_head` を使う。マージした HEAD を残す関数は無い |
 
 ### 単体テストの観点
 

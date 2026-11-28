@@ -129,6 +129,33 @@ def run_git(args: list[str], cwd: Optional[Path], env: Optional[Mapping[str, str
     return Completed(proc.returncode, proc.stdout, proc.stderr)
 
 
+def picked_marker(commit: str) -> str:
+    """`git cherry-pick -x` がコミットメッセージに残す、移した元のコミットの行（衝突を解いて `--continue` しても残る）。"""
+    return f"(cherry picked from commit {commit})"
+
+
+def tracking_refspec(remote: str, name: str) -> str:
+    """ブランチ `name`（末尾の `*` も可）を `refs/remotes/<remote>/<name>` へ取得する refspec。"""
+    return f"+refs/heads/{name}:refs/remotes/{remote}/{name}"
+
+
+def worktree_identity(path: Path) -> Optional[str]:
+    """worktree `path` の `.git` ファイルの inode と更新時刻（ナノ秒）。読めなければ None。
+
+    `git worktree add` が作るファイルなので、外して同じパスとブランチで作り直した worktree は違う値になる。
+    """
+    try:
+        found = os.stat(Path(path) / ".git")
+    except OSError:  # noqa: NDF401 ファイル: 読めない worktree は同じものと確かめられないので None
+        return None
+    return f"{found.st_ino}:{found.st_mtime_ns}"
+
+
+def same_worktree(path: Path, made: Optional[str]) -> bool:
+    """worktree `path` が、識別の値 `made`（`worktree_identity`）を記録したときのものか。値が無いか読めなければ偽。"""
+    return made is not None and worktree_identity(path) == made
+
+
 def mask_urls(text: str) -> str:
     """git の誤りの文から、URL の認証情報とクエリを伏せる（結果 JSON・ログに出すため）。"""
     return _URL_QUERY.sub(r"\1***", _URL_USERINFO.sub("***@", text))
@@ -457,6 +484,16 @@ class Git:
             return None
         return name[len(prefix) :]
 
+    def unmerged_entries(self) -> dict[tuple[str, str], tuple[str, str]]:
+        """インデックスの衝突の項目。（パス, ステージの番号。2 はマージされる側、3 はマージする側）→（モード, オブジェクト）。"""
+        found: dict[tuple[str, str], tuple[str, str]] = {}
+        for line in self.run("ls-files", "-u", "-z").split("\0"):
+            meta, _, name = line.partition("\t")
+            if name:
+                mode, oid, stage = meta.split()
+                found[name, stage] = (mode, oid)
+        return found
+
     def status_paths(self) -> list[str]:
         """未コミットの変更のパス（追跡していないファイルは中まで含める）。改名と複製は変更前のパスも含める。"""
         return parse_status_z(self.run("status", "--porcelain", "-z", "--untracked-files=all"))
@@ -475,10 +512,44 @@ class Git:
 
     def fetch_branch(self, remote: str, name: str) -> Completed:
         """ブランチ 1 本を `refs/remotes/<remote>/<name>` へマージする（`FETCH_HEAD` を読まない。#3317）。結果はそのまま返す。"""
-        return self.fetch(remote, f"+refs/heads/{name}:refs/remotes/{remote}/{name}")
+        return self.fetch(remote, tracking_refspec(remote, name))
 
     def fetch_branch_or_raise(self, remote: str, name: str) -> None:
         """`fetch_branch` を打ち、マージできなければ `GitError`（`<remote> の <name> をマージできない`）。"""
         done = self.fetch_branch(remote, name)
         if done.returncode != 0:
             raise GitError(f"{remote} の {name} をマージできない: {mask_urls(done.stderr.strip())}")
+
+
+def tracked_files(g: "Git", commit: str) -> list[str]:
+    """コミットのツリーの追跡ファイル。"""
+    return [p for p in g.run("ls-tree", "-r", "--name-only", "-z", commit).split("\0") if p]
+
+
+def untracked_in_the_way(g: "Git", commit: str, since: Optional[str] = None) -> list[str]:
+    """未追跡のファイル（ignored を含む）のうち、`commit` が追跡するパスと重なる（`commit` へ reset すると上書き・削除される）もの。
+
+    `since` を渡すと、`since` との分岐点から `commit` までに足すか変えるパス（改名は新しいパス）だけと照らす。
+
+    親子のパスも重なりとして数える（追跡されるファイルの親のディレクトリにある未追跡のファイル、未追跡のファイルの下に追跡されるパス）。
+    マージと cherry-pick は無視するファイルを黙って上書きするので、収束ループの同期とロールバック（#4566）、開き直した設計の
+    作り直し（#4520）が前に確かめる。
+    """
+    untracked = [p for p in g.run("ls-files", "--others", "-z").split("\0") if p]
+    if not untracked:
+        return []
+    changed = tracked_files(g, commit) if since is None else g.changed_files(since, commit, "--diff-filter=d")
+    files = set(changed)
+    dirs = {d for f in files for d in _parents(f)}
+    return [p for p in untracked if _clashes(p, files, dirs)]
+
+
+def _parents(path: str) -> list[str]:
+    """`path` の親のディレクトリ（根に近い順。`a/b/c` なら `a` と `a/b`）。"""
+    parts = path.split("/")
+    return ["/".join(parts[:i]) for i in range(1, len(parts))]
+
+
+def _clashes(path: str, files: set[str], dirs: set[str]) -> bool:
+    """`path` が追跡されるファイルかディレクトリと同じか、追跡されるファイルを親に持つか。"""
+    return path in files or path in dirs or any(p in files for p in _parents(path))

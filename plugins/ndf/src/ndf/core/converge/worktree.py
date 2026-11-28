@@ -29,6 +29,8 @@ from typing import NamedTuple, Optional, TypeVar
 
 from ndf import identity
 from ndf.adapters import git
+from ndf.adapters.git import tracked_files as tracked_files
+from ndf.adapters.git import untracked_in_the_way
 
 T = TypeVar("T")
 
@@ -298,36 +300,6 @@ def fetch_base(g: git.Git, base: str, remote: str, fetch: Callable[[str], T], ta
 def own_commits(g: git.Git, remote: str, head: str) -> list[str]:
     """`head` にあって `remote` に無い自分のコミット（古い順。同じ変更を持つコミットとマージを除く）。"""
     return g.run("rev-list", "--reverse", "--no-merges", "--cherry-pick", "--right-only", f"{remote}...{head}").split()
-
-
-def tracked_files(g: git.Git, commit: str) -> list[str]:
-    """コミットのツリーの追跡ファイル。"""
-    return [p for p in g.run("ls-tree", "-r", "--name-only", "-z", commit).split("\0") if p]
-
-
-def untracked_in_the_way(g: git.Git, commit: str) -> list[str]:
-    """未追跡のファイル（ignored を含む）のうち、`commit` が追跡するパスと重なる（`commit` へ reset すると上書き・削除される）もの。
-
-    親子のパスも重なりとして数える（追跡されるファイルの親のディレクトリにある未追跡のファイル、未追跡のファイルの下に追跡されるパス）。
-    リモートへの同期と、手元の最終ゲートの直す前の SHA へのロールバックが共に使う（#4566）。
-    """
-    untracked = [p for p in g.run("ls-files", "--others", "-z").split("\0") if p]
-    if not untracked:
-        return []
-    files = set(tracked_files(g, commit))
-    dirs = {d for f in files for d in _parents(f)}
-    return [p for p in untracked if _clashes(p, files, dirs)]
-
-
-def _parents(path: str) -> list[str]:
-    """`path` の親のディレクトリ（根に近い順。`a/b/c` なら `a` と `a/b`）。"""
-    parts = path.split("/")
-    return ["/".join(parts[:i]) for i in range(1, len(parts))]
-
-
-def _clashes(path: str, files: set[str], dirs: set[str]) -> bool:
-    """`path` が追跡されるファイルかディレクトリと同じか、追跡されるファイルを親に持つか。"""
-    return path in files or path in dirs or any(p in files for p in _parents(path))
 
 
 def _refuse_lossy_sync(g: git.Git, tip: str, before: str) -> None:

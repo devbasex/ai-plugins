@@ -36,7 +36,7 @@ from ndf.contracts import causes, facts, limits, result
 from ndf.contracts.worker_kinds import Recorded
 from ndf.core import durable, merge_approval
 from ndf.core.plan import cli as plan_cli
-from ndf.progress import approval_decide, command, definition, delivery_decide, invoke, issue_values, model, stages, store
+from ndf.progress import approval_decide, command, definition, delivery_decide, invoke, issue_values, model, redo, stages, store
 from ndf.progress.folding import REQUEST_CHANGES, Action, Move, StepProgress, answer_word, step_progress
 from ndf.progress.records import Records, github_records, sync_records
 from ndf.progress.run_approval import approved_seen, consume, prior_approval, standing_approval
@@ -274,9 +274,13 @@ def _failed_report(v: View, m: Move) -> dict[str, Any]:
 def report(v: View, m: Move) -> dict[str, Any]:
     """副作用の無い 1 手の結果（`wait`・`show` と、`next` が流せない手）。"""
     if m.action == Action.DONE:
-        return result.result(TOOL, result.OK, f"ステートマシン {v.machine_id} は{model.label(v.whole)}", metrics=_metrics(v, m))
+        summary, left = f"ステートマシン {v.machine_id} は{model.label(v.whole)}", redo.left_workspaces(v)  # 作業が完了させた分もここで返す
+        return result.result(TOOL, result.OK, summary, metrics=_metrics(v, m), warnings=left)
     if m.action == Action.FAILED:
         return _failed_report(v, m)
+    if m.action == Action.COMPLETE:
+        summary = "工程はすべて終わり、スプリントの完了が残る。next で完了させる（止まれば next が理由を返す）"
+        return result.result(TOOL, result.OK, summary, metrics=_metrics(v, m), next=_cmd("next", v.machine_id))
     assert m.stage is not None
     if m.action == Action.GATE:
         assert m.step is not None
@@ -338,6 +342,10 @@ class Env:
     # 回答を対象と照らす口（作業の排他の中で読んだ記録と、読む回答の事象の番号。回答を読まない最初の手は None）。作業の排他の中で打ち、
     # 待ちへ戻したか繰り上げたら理由を返す
     verify: Callable[[View, Optional[int]], Optional[str]] = lambda _view, _seq: None
+    # マージ済みの設計を開き直したかを見るために PR を読む口。無ければ作り直しを決めない
+    pull_of: Optional[redo.PullOf] = None
+    # 作り直し用のブランチからマージした PR を読む口。無ければマージ済みを記録しない
+    pulls_of_head: Optional[redo.PullsOfHead] = None
 
 
 def resync(st: store.Store, machine_id: str, cwd: Path, env: Env) -> dict[str, Any]:
@@ -438,8 +446,11 @@ def _start_once(d: Drive, v: View, s: stages.StageDef) -> Optional[dict[str, Any
     if off is not None:
         d.write(model.EventDraft("skipped", ACTOR, s.name, reason=f"条件 {off} が偽", payload={"when": off}, rev=v.rev))
         return None
+    rec, stopped = redo.before_stage(d, v, s)
+    if stopped is not None:
+        return stopped
     try:
-        inputs = invoke.resolve_inputs(s, v.context())
+        inputs = redo.redirect_inputs(rec, invoke.resolve_inputs(s, v.context()))
     except invoke.StageInputError as exc:
         return result.stopped(TOOL, exc.kind, str(exc), items=exc.items, metrics=_metrics(v, m))
     failed = _prepare(d, v, s, inputs)
@@ -500,6 +511,11 @@ def _launched(d: Drive, v: View, m: Move) -> dict[str, Any]:
 
 
 def _complete(d: Drive, v: View) -> dict[str, Any]:
+    stopped = redo.return_to_sprint(d, v)
+    if stopped is not None:
+        return stopped
+    # この手の片付けで残ったものは `return_to_sprint` が警告に足した。それより前に残ったものは読んだ記録から引く
+    d.warnings.extend(w for w in redo.left_workspaces(v) if w not in d.warnings)
     done = model.EventDraft("completed", ACTOR, None, rev=v.rev)
     append(d.st, d.machine_id, lambda _v: [done], after=lambda conn: d.env.ended(conn, d.machine_id))
     d.synced()
@@ -510,6 +526,10 @@ def _complete(d: Drive, v: View) -> dict[str, Any]:
 def _resume(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]:
     """実行中の行の続き。`next` なら作業を起動し、`work` なら次のステップか工程の終わりを流す。"""
     assert m.stage is not None
+    # 開き直しの後ろに残した実行中の工程（`--later keep`）も流す前にマージする。`next` は起動の前に打ち、停止と解き方を返す
+    stopped = redo.return_to_sprint(d, v, m.stage, resumed=True) or redo.check_resumed(v, m.stage, d.cwd)
+    if stopped is not None:
+        return stopped
     if not d.inline:
         return _launched(d, v, m)
     if m.step is None:
@@ -824,8 +844,9 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
     skipped = _reading_skipped(d, v, s, step, prog) if step.kind == stages.READING_KIND else None
     if skipped is not None:
         return skipped
+    rec = redo.for_stage(v, s)
     try:
-        inputs = invoke.resolve_inputs(s, v.context())
+        inputs = redo.redirect_inputs(rec, invoke.resolve_inputs(s, v.context()))
     except invoke.StageInputError as exc:
         return [_failed(s, step.id, v.rev, exc.kind, str(exc))]
     answers = StageAnswers(v, s.name)
@@ -842,6 +863,8 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
     run = kept_by_objection(v, s, step, run)
     res = _retrying(lambda again: d.env.invoker(replace(run, again=again), d.cwd, work_dir, ans), d.env.sleep)
     d.env.forget()  # 流したステップは PR へ push しうるので、次は対象を読み直してから比べる
+    if step.kind == "merge" and res.status == result.OK:
+        d.warnings.extend(redo.note_merged(d.st, v, rec, d.env.pulls_of_head))
     return _step_draft(v, s, step, prog, res)
 
 

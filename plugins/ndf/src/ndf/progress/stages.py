@@ -338,6 +338,17 @@ OUTPUTS_EVENT = "outputs_recorded"  # 工程の出力をスプリントの文脈
 
 
 REOPENED_EVENT = "reopened"  # 工程を開き直す事象
+REDO_EVENT = "redo_recorded"  # マージ済みの設計を作り直す記録の事象（`ndf worktree remove` も読む）
+
+
+def taken_over(records: Mapping[int, Mapping[str, Any]], rec: Mapping[str, Any]) -> bool:
+    """記録 `rec` の作業場所を、後の開き直しの記録が引き継いで使っているか。作り直しが不要の記録は作業場所を持たない。"""
+    workspace = rec.get("workspace")
+    return workspace is not None and any(
+        n > rec["redo"] and r.get("created") and r.get("workspace") == workspace for n, r in records.items()
+    )
+
+
 # 開き直しの後も文脈に残す出力のキー（設計承認で外した課題は、開き直しても戻さない）
 KEPT_ON_REOPEN = ("issues",)
 
