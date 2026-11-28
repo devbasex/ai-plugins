@@ -140,23 +140,28 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
 2. すべての耐久ワークフローが終わったことを、`env -u NDF_PROGRESS_DB ndf plan pending` で確かめる。このコマンドは、終わっていない実行（`PENDING`・`ENQUEUED`・`DELAYED`）を耐久の記録から読むだけで、何も起動せず、指示も書かない。`env -u` は、`NDF_PROGRESS_DB` があると別の DB を読み、計画の耐久の記録を見ないためである
    - 計画の実行は、`run` の欄がその計画の記録の名前である行（下の「記録の名前の求め方」）。行が無ければ終わっている。区切り停止と中止の断念で終わった記録も、行は出ない。`ndf lanes status` の計画の状態は、停止を要求した時点で区切り停止になるので、この確認には使わない
    - 行があり、`ndf lanes run` が動いていれば、終わるのを待つ。実行中の作業は終わりまで流れるので、回答を待つ作業には回答する
-   - 行があり、`run` が動いていない計画だけ、`ndf lanes run <計画名> --instructed` で進める。`--instructed` は再開の指示を書かないので、意図して止めたレーンは起動されない。行の無い計画には打たない。終わった記録に打つと、次の番号の ID で新しい実行を作るためである
+   - 行があり、`run` が動いていない計画だけ、下の「`--instructed` の `run` を打つ前の確かめ」を済ませてから、`ndf lanes run <計画名> --instructed` で進める。行の無い計画には打たない。終わった記録に打つと、次の番号の ID で新しい実行を作るためである
    - ラッパーが消えたレーン（`ndf lanes status` の生死の判定が `ended`）は、処理の済んでいない再開の指示が無ければ、`--instructed` で進めても起動し直されない。作業が終わらず、行も消えない。`ended` のレーンが残って行が消えない場合は、下の「消えたレーンが残る場合」で分ける
    - 警告に読めないファイルがあれば、その記録は確かめられていない。原因を直して打ち直す
    - 引き継ぎ中の印（`<記録の名前>.handover`）が残る計画は、行が無くても終わっていない。取り消した記録は行に出ないためである。上の「行の無い計画には打たない」より、下の「引き継ぎ中の印が残る場合」を先に当てる
 
+   **`--instructed` の `run` を打つ前の確かめ**: `--instructed` は再開の指示を新しく書かないが、前に打った `ndf lanes start` が書いた指示は処理する。`start` は指示を記録してから引き継ぎ中の印を書くので、印が無くても、中断した `start` の指示が残っていることがある。指示が処理済みかは外から確かめにくいので、印の有無にかかわらず残っているものとして扱う。
+
+   1. `ndf lanes status` で、生死の判定が `ended` のレーンを調べる
+   2. その中に起動し直せないレーン（意図して止めたもの）があれば、`run` を打つ前に `ndf relay stop <名前>` を打ち直す（ラッパーの名前は `ndf relay ls` と `run.log` で確かめる）。ラッパーが動いていなくても停止の時刻が残り、指示より後の停止は、その指示での起動を取り消す。止めたままのレーンの作業は終わらないので、行が残る場合は「消えたレーンが残る場合」で分ける
+
    **引き継ぎ中の印が残る場合**: `ndf lanes start` は打たない。再開の指示を書き、区切りで止めた計画を実行中に戻すので、意図して止めたレーンが起動し直され、次の作業も始まる。次の順で、区切り停止のまま引き継ぎを終わらせる。
 
    1. `ndf lanes status` の `handover` が `waiting` なら、引き継ぎを行う `run` が動いているので、終わるのを待つ
-   2. 印を残した引き継ぎは、前に打った `start` が始めたもので、その `start` が書いた再開の指示は残っている。次の `run` はこの指示を処理するので、先に起動し直してよいレーンかを確かめる。起動し直せないレーンがあれば、`ndf relay stop <名前>` を打ち直す（ラッパーの名前は `ndf relay ls` と `run.log` で確かめる）。指示より後の停止は、その指示での起動を取り消す
-   3. `ndf lanes run <計画名> --instructed` を打つ。この `run` は、実行のキーのロックを取った後に、退避された記録を戻し、取り消した実行を再開して印を消す。指示は書かず、計画の状態も変えないので、次の作業は始まらない。前のバージョンの `run` がロックを持ったままなら、`run.log` の pid を確かめて止めてから打つ
-   4. 手順 2 の確認へ戻る
+   2. 上の「`--instructed` の `run` を打つ前の確かめ」を行う
+   3. `ndf lanes run <計画名> --instructed` を打つ。この `run` は、実行のキーのロックを取った後に、退避された記録を戻し、取り消した実行を再開して印を消す。指示は書かず、計画の状態も変えないので、次の作業は始まらない。前のバージョンの `run` がロックを持ったままで止める場合は、設計書の[「止めてよいプロセスの確かめ」](./issue-4575-design.md#前のバージョンの-run-からの引き継ぎ)で今のロックの持ち主を特定してから止める。`run.log` の pid だけでは止めない
+   4. `env -u NDF_PROGRESS_DB ndf plan pending` を再実行し、未完了の計画が残っていないかを確かめる
 
    **消えたレーンが残る場合**: 再開の指示は計画の単位でしか書けず、レーンを選べない。指示を書くと、停止した後の指示になるので、意図して止めたレーンも起動し直される。そこで、その計画の消えたレーンを次のように分ける
 
    | 消えたレーン | すること |
    | --- | --- |
-   | どれも起動し直してよい | `ndf lanes run` が動いていれば終了させ、`ndf lanes run <計画名>`（`--instructed` を付けない）を打つ。この形は実行中の作業へ指示を書き、計画は区切り停止のままなので次の作業は始まらない。その後、手順 2 の確認へ戻る |
+   | どれも起動し直してよい | `ndf lanes run` が動いていれば終了させ、`ndf lanes run <計画名>`（`--instructed` を付けない）を打つ。この形は実行中の作業へ指示を書き、計画は区切り停止のままなので次の作業は始まらない。その後、`env -u NDF_PROGRESS_DB ndf plan pending` を再実行し、未完了の計画が残っていないかを確かめる |
    | 起動し直せないもの（意図して止めたもの）が 1 つでもある | 切り戻しを中断する。版は戻さず、revert もしない。記録はそのまま残り、新しいバージョンで使い続けられる。その計画を続けると決めた時点で `ndf lanes start <計画のファイル>` を打つ（止めたレーンも起動し直される）。切り戻しは、その作業が終わってから手順 1 でやり直す |
 
 3. 版を戻す直前に、手順 2 を終えたかに関わらず、計画の耐久の記録の写しを取る。写し先は `<Git 共通ディレクトリ>/ndf/state/dbos/rollback-backup/<日時>/<記録の名前>.sqlite` で、片付けは `rollback-backup/` の下を消さない。`<日時>` は手順 3 を打つたびに変え、`mkdir -p -m 700` で作る。記録のファイルが既に無い計画（終わって退避された記録）は写さない。手順 2 を飛ばす場合は、先に `ndf lanes run` を終了させる
@@ -166,14 +171,24 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
    別名のファイルは、所有者だけが読み書きできる権限（`0600`）で先に作る。`sqlite3.connect` に作らせると、権限がそのときの umask で決まり、共有の環境では、記録に残る非公開の計画や工程の結果をほかの利用者が読めるようになるためである。写し先か別名のファイルが既にあれば、何も書かずに失敗する。`cp` では代えない（WAL の内容が漏れ、権限も保証できない）
 
    ```bash
-   python3 -c 'import os,sqlite3,sys
+   python3 -c 'import os,pathlib,sqlite3,sys
    src,dst=sys.argv[1:3]; tmp=dst+".partial"
    if os.path.exists(dst): sys.exit("写し先が既にある: "+dst)
    os.close(os.open(tmp, os.O_CREAT|os.O_EXCL|os.O_WRONLY, 0o600))
-   s=sqlite3.connect(f"file:{src}?mode=ro", uri=True); d=sqlite3.connect(tmp); s.backup(d)
+   s=sqlite3.connect(pathlib.Path(src).resolve().as_uri()+"?mode=ro", uri=True); d=sqlite3.connect(tmp); s.backup(d)
    ok=d.execute("PRAGMA quick_check").fetchone()[0]; d.close()
    if ok!="ok": sys.exit("写しが壊れている: "+tmp)
    os.rename(tmp,dst)' <写す元> <写し先>
+   ```
+
+   この「切り戻し手順」と下の復旧の節のコマンドは、どれも SQLite へ渡すパスを `Path(...).resolve().as_uri()` で URI に直す。パスをそのまま `file:` の後ろへ埋め込むと、`?` や `#` を含むパスでは別のパスが開かれるためである。
+
+   写しが確定したら、**今回の切り戻しの控え**として、写しの `<日時>` と、戻す対象の実行（終わっていない実行）の ID と作成の時刻を残す。復元のときに、使う写しがこの実行を持つことを確かめるためである。次のコマンドの出力（1 行が 1 件の「ID 作成の時刻」）を、写しの名前に `.runs` を足したファイル（`<記録の名前>.sqlite.runs`）に書く。コマンドが 0 でない終了コードで終わったら、手順 4 へ進まない。出力が空なら終わっていない実行は無く、下の「戻した後に再生で止まった場合」の対象にならない。
+
+   ```bash
+   python3 -c 'import pathlib,sqlite3,sys
+   c=sqlite3.connect(pathlib.Path(sys.argv[1]).resolve().as_uri()+"?mode=ro", uri=True)
+   for r in c.execute("select workflow_uuid, created_at from workflow_status where status in (?,?,?)", ("PENDING","ENQUEUED","DELAYED")): print(*r)' <写し> > <写し>.runs
    ```
 4. 単位ごとの Pull Request を新しい順に revert して出し直し、そのバージョンで `ndf lanes start <計画のファイル>` を打つ
 
@@ -187,10 +202,18 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
 
 1. 新しいバージョンを入れ直す
 2. 計画の `ndf lanes run` が動いていないことを確かめる
-3. 今の記録を移す前に、使う写しを決めて確かめる。使うのは、`rollback-backup/` の確定済みの写し（`.partial` の付かない `<記録の名前>.sqlite`）のうち、`<日時>` が最も新しいものである。次のコマンドが `ok` を出すことを確かめる。`ok` でなければ、その 1 つ前の確定済みの写しを確かめる。確かめを通る写しが無ければ、今の記録を移さずにここで中断する
+3. 今の記録を移す前に、使う写しを確かめる。使うのは、今回の切り戻しの控えを残した `<日時>` の確定済みの写し（`.partial` の付かない `<記録の名前>.sqlite`）である。それより前の `<日時>` の写しは使わない。同じ名前の計画の別の実行や、同じ実行の古い位置を持つことがあり、済んだ起動や停止の判断を失うためである。`<記録の名前>.sqlite.runs` の各行について次のコマンドを打ち、どれも `ok` を出すことを確かめる。コマンドは、整合性、DBOS の表（`workflow_status`・`operation_outputs`）、その ID と作成の時刻を持つ終わっていない実行の 3 つを確かめる。空の SQLite も整合性の確認だけなら通るので、実行まで照らす。控えが無いか、1 行でも `ok` を出さなければ、今の記録を移さずにここで中断する
 
    ```bash
-   python3 -c 'import sqlite3,sys; print(sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True).execute("PRAGMA quick_check").fetchone()[0])' <写し>
+   python3 -c 'import pathlib,sqlite3,sys
+   path,wid,created=sys.argv[1:4]
+   c=sqlite3.connect(pathlib.Path(path).resolve().as_uri()+"?mode=ro", uri=True)
+   if c.execute("PRAGMA quick_check").fetchone()[0]!="ok": sys.exit("写しが壊れている")
+   tables={r[0] for r in c.execute("select name from sqlite_master where type=?", ("table",))}
+   if not {"workflow_status","operation_outputs"}<=tables: sys.exit("DBOS の表が無い")
+   q="select 1 from workflow_status where workflow_uuid=? and created_at=? and status in (?,?,?)"
+   if c.execute(q,(wid,int(created),"PENDING","ENQUEUED","DELAYED")).fetchone() is None: sys.exit("対象の実行が無い: "+wid)
+   print("ok")' <写し> <ID> <作成の時刻>
    ```
 4. `dbos/` の下に `replay-error/` を作り、今の記録（`<記録の名前>.sqlite` と、同じ名前で始まる `-wal`・`-shm`・`-journal`）を移す。消さない
    - そのうえで、「切り戻し手順」の手順 3 にある「写しのコマンド」で、確かめた確定済みの写しを `dbos/<記録の名前>.sqlite` へ戻す（写す元が写し、写し先が `dbos/` の下）。戻した記録も `0600` になる。写しは残す。途中で止まって `dbos/<記録の名前>.sqlite.partial` が残った場合は、それを消してから打ち直す
