@@ -76,7 +76,8 @@ class RunPlan(NamedTuple):
         return run_key(self.name, self.digest, self.start, head, round_no)
 
 
-def _same_plan(record: Mapping[str, Any], plan: RunPlan) -> bool:
+def same_plan(record: Mapping[str, Any], plan: RunPlan) -> bool:
+    """前の回の記録 `record`（`run.json`）が、同じプラン・中身・開始点の回か。"""
     return record.get("name") == plan.name and record.get("digest") == plan.digest and record.get("start") == plan.start
 
 
@@ -110,7 +111,7 @@ def choose_run(
     `fresh` なら前の回を続けず、次の番号から数えて `taken`（耐久の記録の保存先にキーの記録があるか）が偽になる最初の
     番号のキーを選ぶ。`record` が無くても（状態の保存先を消した後でも）前の回のキーに戻らない（#1592）。
     """
-    if not fresh and record is not None and _same_plan(record, plan):
+    if not fresh and record is not None and same_plan(record, plan):
         if not finished or head is None or head in record["heads"]:
             return RunChoice(record["key"], record["round"])
     first = record["round"] + 1 if record is not None else 0

@@ -24,9 +24,9 @@ from typing import Any, Optional
 
 from ndf.adapters import run_log
 from ndf.cli import CHILD_ENCODING, ndf_command
-from ndf.contracts import limits, result
+from ndf.contracts import internal, limits, result
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
-from ndf.core import durable_locks
+from ndf.core import durable, durable_locks
 from ndf.core.plan import assemble_decide, files, model, queue_decide, runner, steps, wait_decide
 
 QUEUE_SUFFIX = ".queue"
@@ -73,19 +73,63 @@ def _record(qdir: Path, outcome: queue_decide.Outcome) -> None:
     stop = queue_decide.next_stop(before, outcome.status, outcome.kind, outcome.step, outcome.run)
     if stop is not None:
         row["stop"] = stop
+    # 受け取った回の id。承認ゲートで待った回が routes の回答で終わったとき、再開でその結果を読むのに使う（#2468）
+    if outcome.run is not None:
+        row["run"] = outcome.run
     plans[outcome.name] = row
     files.write_json(qdir / QUEUE_FILE, {"plans": plans})
 
 
 def _clear_stops(qdir: Path, names: Collection[str]) -> None:
-    """`queue.json` の指定したプランの停止の回数（`stop`）を消して保存する。"""
+    """`queue.json` の指定したプランの停止の回数（`stop` の `count`）を 0 にして保存する。
+
+    数えた回の id（`run`）は残す。再開のときにプランの状態の保存先から読む停止（`_take_ended`）を、消した後に数え直さない。
+    """
     plans = _recorded(qdir)
     hit = [n for n in names if n in plans and "stop" in plans[n]]
     if not hit:
         return
     for name in hit:
-        del plans[name]["stop"]
+        plans[name]["stop"] = {**plans[name]["stop"], "count": 0}
     files.write_json(qdir / QUEUE_FILE, {"plans": plans})
+
+
+def _latest_end(entry: Entry, cwd: Path) -> Optional[tuple[str, dict[str, Any]]]:
+    """プランの状態の保存先にある最後の回の id と、その回が終わっていれば結果のバックアップ。終わっていなければ None。
+
+    子の `ndf plan next` は `--state-dir` を受けないので、保存先はプランの既定（`runner.resolve_state_dir`）である。
+    """
+    sdir = runner.resolve_state_dir(entry.path, None, entry.plan, cwd)
+    record = files.read_json(sdir / runner.RUN_FILE)
+    if record is None or record.get("name") != entry.plan.name or not isinstance(record.get("key"), str):
+        return None
+    run = durable.run_name(record["key"])
+    try:
+        stored = runner.stored_result(sdir, run)
+    except internal.InternalError:  # noqa: NDF401 ファイル: 新しい形のバックアップは読まない。子の next が同じ誤りを返す
+        return None
+    return None if stored is None else (run, stored)
+
+
+def _take_ended(qdir: Path, stages: list[list[Entry]], cwd: Path) -> None:
+    """`--resume` で停止の回数を確かめる前に、キューが受け取っていない回の結果をプランの状態の保存先から読み、`queue.json` へ書く（#2468）。
+
+    承認ゲートで待った回へ routes で回答して止まった回と、キューを中断して記録できなかった子の回である。止まった回は回の id で
+    照らして数え（同じ回は数え直さない）、キューが待っていた回（行の `run`）が完了していれば完了として記録し、流し直さない。
+    完了で記録したプランは見ない。
+    """
+    plans = _recorded(qdir)
+    for entry in (e for stage in stages for e in stage):
+        row = plans.get(entry.plan.name)
+        if row is not None and row["status"] == OK:
+            continue
+        found = _latest_end(entry, cwd)
+        if found is None:
+            continue
+        run, stored = found
+        waited = row is not None and row.get("run") == run
+        if stored.get("status") == STOPPED or (stored.get("status") == OK and waited):
+            _record(qdir, _outcome(entry, {**stored, "run_id": run}))
 
 
 def _repeat_refusal(entry: Entry, row: Optional[dict[str, Any]], limit: int) -> Optional[queue_decide.Outcome]:
@@ -144,8 +188,8 @@ def _outcome(entry: Entry, out: dict[str, Any]) -> queue_decide.Outcome:
 
 
 def _child_args(entry: Entry, sets: dict[str, str], fresh: bool = False) -> list[str]:
-    """子の `ndf plan next` の引数。`--rerun-stopped` を常に渡し、停止して終わった回の保存した結果を返させずに、止まった
-    ステップを新しい回で流させる（回を選ぶのは子のロックの中。承認ゲートで待つ回はそのまま続く。#2468）。"""
+    """子の `ndf plan next` の引数。`--rerun-stopped` を常に渡し、停止したステップの分かる停止で終わった回の保存した結果を
+    返させずに、止まったステップを新しい回で流させる（回を選ぶのは子のロックの中。承認ゲートで待つ回はそのまま続く。#2468）。"""
     args = ndf_command("plan", "next", str(entry.path))
     if entry.start is not None:
         args += ["--from", entry.start]
@@ -206,6 +250,8 @@ class _QueueExecution:
         self.cwd = cwd
         self.options = options
         self.stale = {e.plan.name: o for stage in stages for e in stage if (o := _stale_start(e)) is not None}
+        if options.resume:
+            _take_ended(qdir, stages, cwd)
         self._clear(options)
         self.recorded = _recorded(qdir) if options.resume else {}
         self.order = [e.plan.name for stage in stages for e in stage]
@@ -271,15 +317,24 @@ class _QueueExecution:
         return out
 
     def _run_group(self, stage: list[Entry], names: list[str]) -> list[queue_decide.Outcome]:
-        """組を流し、各結果を `queue.json` へ書いてから `done` に載せる。結果を組の並びで返す。"""
+        """組を流し、各結果を `queue.json` へ書いてから `done` に載せる。結果を組の並びで返す。
+
+        子の結果は回収したときに書く（`_collected`）。組のほかの子を待つ間にキューが中断しても、終わった子の結果は残る。
+        """
         wave = [e for e in stage if e.plan.name in names]
         kept = {e.plan.name: _from_record(e.plan.name, self.recorded[e.plan.name]) for e in wave if _finished(self.recorded, e)}
         todo = [e for e in wave if e.plan.name not in kept]
         outs = dict(kept) | {o.name: o for o in self._launch(todo)}
         for name in names:
-            _record(self.qdir, outs[name])
-            self.done[name] = outs[name]
+            if name not in self.done:
+                self._collected(outs[name])
         return [outs[name] for name in names]
+
+    def _collected(self, outcome: queue_decide.Outcome) -> queue_decide.Outcome:
+        """結果を `queue.json` へ書いてから `done` に載せ、そのまま返す。"""
+        _record(self.qdir, outcome)
+        self.done[outcome.name] = outcome
+        return outcome
 
     def _launch(self, wave: list[Entry]) -> list[queue_decide.Outcome]:
         """組のプランを `--max` の本数まで並べて流し、結果を組の並びで返す。流さないプランは起動せずに結果にする。"""
@@ -310,7 +365,7 @@ class _QueueExecution:
     def _all_at_once(self, ready: list[tuple[Entry, dict[str, str]]]) -> dict[str, queue_decide.Outcome]:
         """すべて起動してから、組の並びで回収する。"""
         started = [(entry, self._start(entry, sets)) for entry, sets in ready]
-        return {entry.plan.name: _read_child(entry, proc) for entry, proc in started}
+        return {entry.plan.name: self._collected(_read_child(entry, proc)) for entry, proc in started}
 
     def _rolling(self, ready: list[tuple[Entry, dict[str, str]]], size: int) -> dict[str, queue_decide.Outcome]:
         """`size` 本を保って流す。終わったプランを回収するたびに、空いたスロットへ次のプランを起動する。
@@ -327,7 +382,7 @@ class _QueueExecution:
                     running[pool.submit(_read_child, entry, self._start(entry, sets))] = entry
                 finished, _ = wait(running, return_when=FIRST_COMPLETED)
                 for future in finished:
-                    outs[running.pop(future).plan.name] = future.result()
+                    outs[running.pop(future).plan.name] = self._collected(future.result())
         return outs
 
 
@@ -397,6 +452,9 @@ def _gate_result(
 
 def _item(o: queue_decide.Outcome) -> dict[str, Any]:
     item: dict[str, Any] = {"kind": "plan", "name": o.name, "status": o.status, "detail": o.detail}
+    # 止まったプランごとの停止理由。先頭でないプランの `repeated_stop` も結果から分かり、`--retry` の対象を組める（#2468）
+    if o.status == STOPPED and o.kind is not None:
+        item["cause"] = {"kind": o.kind}
     if o.step is not None:
         item["step"] = o.step
     if o.routes:

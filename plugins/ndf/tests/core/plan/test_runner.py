@@ -152,14 +152,17 @@ def _store_result(sdir: Path, key: str, out: dict) -> None:
 @pytest.mark.parametrize(
     ("stored", "renewed"),
     [
-        (result.stopped("plan", "check_failed", "落ちた"), True),
+        (result.stopped("plan", "check_failed", "落ちた", items=[{"kind": "plan", "name": "p", "step": "s"}]), True),
+        (result.stopped("plan", "incomplete", "欠けがある"), False),
         (result.result("plan", "ok", "終わった", [], {}), False),
         (None, False),
     ],
 )
 def test_prepare_rerun_stopped_renews_only_a_stopped_round(in_repo, stored, renewed):
-    """`rerun_stopped` は、続ける回が停止して終わっていれば次の回を選ぶ。完了した回と、結果のバックアップが無い回（承認ゲートで
-    待つ・進行中）は続ける。終わったかは退避先 retired/ でなくバックアップで見る（PostgreSQL でも同じ。#2468）。"""
+    """`rerun_stopped` は、前の回が止まったステップの分かる停止で終わっていれば次の回を選ぶ。止まったステップの分からない停止・
+    完了した回・結果のバックアップが無い回（承認ゲートで待つ・進行中）は続ける。止まったステップの分からない停止を新しい回に
+    すると、開始点を省いた再開のたびに先頭から流れる（r1-6）。終わったかは退避先 retired/ でなくバックアップで見る
+    （PostgreSQL でも同じ。#2468）。"""
     rel = H.write_plan(in_repo, "p", [H.py_step("s", "pass")])
     digest = model.load(in_repo / rel).digest()
     root = _root(in_repo)
@@ -169,8 +172,25 @@ def test_prepare_rerun_stopped_renews_only_a_stopped_round(in_repo, stored, rene
     if stored is not None:
         _store_result(sdir, "K", stored)
     inv = runner.prepare(root, Path(rel), None, None, in_repo, runner.RunOptions(rerun_stopped=True))
-    expected = (assemble_decide.run_key("p", digest, None, head, 3), 3) if renewed else ("K", 2)
+    expected = (assemble_decide.run_key("p", digest, "s" if renewed else None, head, 3), 3) if renewed else ("K", 2)
     assert (inv.key, inv.round_no) == expected
+
+
+def test_prepare_rerun_stopped_resumes_from_the_stopped_step_after_a_new_commit(in_repo):
+    """原因を直すコミットで head が変わり、終わった回が退避された後も、開始点を省いた再開は止まったステップから流す（r1-5）。"""
+    rel = H.write_plan(in_repo, "p", [H.py_step("a", "pass"), H.py_step("b", "pass")])
+    digest = model.load(in_repo / rel).digest()
+    root = _root(in_repo)
+    head = _head_of(in_repo)
+    sdir = in_repo / "plans" / "p.state"
+    _write_record(sdir, key="K", name="p", digest=digest, start=None, round=2, heads=["before-the-fix"])
+    _store_result(sdir, "K", result.stopped("plan", "check_failed", "落ちた", items=[{"kind": "plan", "name": "p", "step": "b"}]))
+    retired = root / durable.DBOS_DIR / durable.RETIRED_DIR
+    retired.mkdir(parents=True)
+    (retired / f"{durable.run_name('K')}-1{durable.DB_SUFFIX}").touch()
+    inv = runner.prepare(root, Path(rel), None, None, in_repo, runner.RunOptions(rerun_stopped=True))
+    assert (inv.start, inv.start_filled) == ("b", True)
+    assert inv.key == assemble_decide.run_key("p", digest, "b", head, 3)
 
 
 def test_prepare_rerun_stopped_without_a_start_resumes_from_the_stopped_step(in_repo):
@@ -519,6 +539,8 @@ def _the_gate_result_carries_the_material_and_whether_it_reaches_production(gate
     # 回答コマンドは示した回・待ち・提示に固定される（前の承認コマンドの再送が次の承認待ちへ届かない）
     assert got["routes"]["approved"]["argv"][-4:] == ["--waiting", "r1:merge:2", "--presented", "p1"]
     assert got["routes"]["rejected"] is None
+    # 待つ回の id を返し、キューが routes の回答で終わった回の結果を再開で読める（#2468）
+    assert got["run_id"] == gated.run_id
 
 
 def _a_human_answer_must_name_the_waiting_and_the_presentation_shown(gated):

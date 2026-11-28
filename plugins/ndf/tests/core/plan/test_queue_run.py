@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 
 from ndf.cli import ndf_command
-from ndf.core import durable_locks
-from ndf.core.plan import model, queue_run
+from ndf.core import durable, durable_locks
+from ndf.core.plan import model, queue_run, runner
 
 
 # --- 現状固定テスト: `queue_run.run` を同じプロセスで流す（子の `ndf plan next` を偽の Popen に置き換える） ---
@@ -324,13 +324,115 @@ def test_run_with_retry_launches_only_the_named_plan_and_clears_its_count(tmp_pa
     assert [(o.name, o.status, o.kind) for o in outs] == [("a", "ok", None), ("b", "stopped", "repeated_stop")]
 
 
+def test_queue_result_items_carry_the_cause_of_each_stopped_plan(tmp_path, children):
+    """止まったプランごとに停止理由を items に載せる。先頭でないプランの `repeated_stop` も結果から分かる（r1-7）。"""
+    qdir = tmp_path / "q"
+    _write_rows(qdir, {"b": _stop_rows("s", 2)})
+    children({"a": _stopped("check_failed", "s")})
+    a = _entry(tmp_path, "a", touches=["a.py"])
+    b = _entry(tmp_path, "b", touches=["b.py"])
+    outs = queue_run.run([[a, b]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    result = json.loads(json.dumps(queue_run.queue_result("plan", outs, [[a, b]], qdir)))
+    assert result["cause"]["kind"] == "check_failed"
+    assert [i.get("cause", {}).get("kind") for i in result["items"]] == ["check_failed", "repeated_stop"]
+
+
+def _store_plan_run(tmp_path: Path, entry: queue_run.Entry, key: str, out: dict) -> str:
+    """プランの状態の保存先に、最後の回 `key` の記録と結果のバックアップを書く。回の id を返す。"""
+    sdir = runner.resolve_state_dir(entry.path, None, entry.plan, tmp_path)
+    sdir.mkdir(parents=True, exist_ok=True)
+    (sdir / runner.RUN_FILE).write_text(json.dumps({"key": key, "name": entry.plan.name}), encoding="utf-8")
+    run = durable.run_name(key)
+    path = runner.result_path(sdir, run)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({**out, "run_id": run}), encoding="utf-8")
+    return run
+
+
+def test_resume_counts_a_stop_of_a_run_answered_outside_the_queue(tmp_path, children):
+    """承認ゲートで待った回が routes の回答の後に止まれば、再開は子を起動する前にその停止を数える（r1-1・r1-2）。"""
+    qdir = tmp_path / "q"
+    a = _entry(tmp_path, "a", touches=["a.py"])
+    _write_rows(qdir, {"a": {"status": "gate", "kind": None, "prs": [], "release": False, "stop": {"step": "s", "count": 1, "run": "r0"}}})
+    run = _store_plan_run(tmp_path, a, "K", _stopped("check_failed", "s"))
+    fake = children({"a": _ok()})
+    outs = queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    assert fake.log == []
+    assert (outs[0].status, outs[0].kind) == ("stopped", "repeated_stop")
+    assert _queue_rows(qdir)["a"]["stop"] == {"step": "s", "count": 2, "run": run}
+
+
+def test_resume_takes_the_finished_result_of_the_run_the_queue_waited_for(tmp_path, children):
+    """キューが待った回が routes の回答で完了していれば、再開はそのプランを流し直さず完了として後段へ進む（r1-3・r1-4）。"""
+    qdir = tmp_path / "q"
+    a = _entry(tmp_path, "a", touches=["a.py"])
+    b = _entry(tmp_path, "b", touches=["b.py"])
+    run = durable.run_name("K")
+    _write_rows(qdir, {"a": {"status": "gate", "kind": None, "prs": [], "release": False, "run": run}})
+    _store_plan_run(tmp_path, a, "K", _ok(items=[{"kind": "pr", "number": 5}]))
+    fake = children({"a": _ok(), "b": _ok()})
+    outs = queue_run.run([[a], [b]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    assert [n for kind, n in fake.log if kind == "start"] == ["b"]
+    assert [(o.name, o.status) for o in outs] == [("a", "ok"), ("b", "ok")]
+    assert _queue_rows(qdir)["a"]["prs"] == [5]
+
+
+def test_resume_does_not_take_a_finished_run_the_queue_did_not_wait_for(tmp_path, children):
+    """キューが待っていない回の完了は読まず、プランを流す。"""
+    qdir = tmp_path / "q"
+    a = _entry(tmp_path, "a", touches=["a.py"])
+    _write_rows(qdir, {"a": {"status": "gate", "kind": None, "prs": [], "release": False, "run": "another"}})
+    _store_plan_run(tmp_path, a, "K", _ok())
+    fake = children({"a": _ok()})
+    queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True))
+    assert [n for kind, n in fake.log if kind == "start"] == ["a"]
+
+
+def test_retry_does_not_count_the_cleared_stop_again(tmp_path, children):
+    """`--retry` で消した停止は、プランの状態の保存先に残る同じ回の停止を再開で読んでも数え直さない。"""
+    qdir = tmp_path / "q"
+    a = _entry(tmp_path, "a", touches=["a.py"])
+    run = durable.run_name("K")
+    _write_rows(qdir, {"a": {**_stop_rows("s", 2), "stop": {"step": "s", "count": 2, "run": run}}})
+    _store_plan_run(tmp_path, a, "K", _stopped("check_failed", "s"))
+    children({"a": {**_stopped("check_failed", "s"), "run_id": "r2"}})
+    queue_run.run([[a]], qdir, tmp_path, queue_run.QueueOptions(resume=True, retry=("a",)))
+    assert _queue_rows(qdir)["a"]["stop"] == {"step": "s", "count": 1, "run": "r2"}
+
+
+class _Peek(dict):
+    """子 `b` の結果を読むときに、`queue.json` の中身を写しておく出力の表。"""
+
+    def __init__(self, qdir: Path, outputs: dict):
+        super().__init__(outputs)
+        self.qdir = qdir
+        self.seen: dict = {}
+
+    def __getitem__(self, name):
+        if name == "b" and (self.qdir / queue_run.QUEUE_FILE).exists():
+            self.seen = _queue_rows(self.qdir)
+        return super().__getitem__(name)
+
+
+@pytest.mark.parametrize("size", [None, 1])
+def test_run_records_each_child_when_it_is_read(tmp_path, children, size):
+    """組のほかの子を待つ間も、先に回収した子の結果は `queue.json` に書いてある（中断しても停止を数え漏らさない。r1-2）。"""
+    qdir = tmp_path / "q"
+    outputs = _Peek(qdir, {"a": {**_stopped("check_failed", "s"), "run_id": "r1"}, "b": _ok()})
+    children(outputs)
+    a = _entry(tmp_path, "a", touches=["a.py"])
+    b = _entry(tmp_path, "b", touches=["b.py"])
+    queue_run.run([[a, b]], qdir, tmp_path, queue_run.QueueOptions(max_parallel=size))
+    assert outputs.seen["a"]["stop"] == {"step": "s", "count": 1, "run": "r1"}
+
+
 def test_run_without_resume_clears_every_count_including_unlaunched_plans(tmp_path, children):
     qdir = tmp_path / "q"
     _write_rows(qdir, {"a": _stop_rows("s", 1), "z": _stop_rows("s", 2)})
     children({"a": _stopped("input_missing", "s")})
     queue_run.run([[_entry(tmp_path, "a", touches=["a.py"])]], qdir, tmp_path, queue_run.QueueOptions())
     rows = _queue_rows(qdir)
-    assert "stop" not in rows["z"]
+    assert rows["z"]["stop"] == {"step": "s", "count": 0}
     assert rows["a"]["stop"] == {"step": "s", "count": 1}
 
 

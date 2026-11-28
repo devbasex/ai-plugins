@@ -2,8 +2,8 @@
 
 ndf plan next <plan.json> [--from <ステップ>] [--state-dir <保存先>] [--answer <回答> --by <回答した者> [--waiting <待ち>] [--presented <提示>]] [--set <名前>=<値>]... [--fresh] [--rerun-stopped]
     回を始めるか続け、終わるか承認の回答を待つ所まで進める。回答を待つ所では承認ゲートの結果（routes）を出して抜ける。
-    `--fresh` は前の回の耐久の記録に戻らず、新しい回で先頭のステップから流す。`--rerun-stopped` は続ける回が停止して
-    終わっていれば、保存した停止の結果を返さずに同じ開始点から新しい回で流す（キューが渡す。#2468）
+    `--fresh` は前の回の耐久の記録に戻らず、新しい回で先頭のステップから流す。`--rerun-stopped` は前の回が停止して
+    終わり、停止したステップが分かれば、新しい回を `--from` か停止したステップから流す（キューが渡す。#2468）
 ndf plan queue <plan.json>... [--then <plan.json>...]... [--from <プラン>=<ステップ>]... [--resume [--retry <プラン>]...] [--fresh] [--queue-dir <保存先>]
     ステップ（並びと `--then` の区切り）ごとに、触るファイルの重ならない組でプランを並べて流す。`--fresh` は子の next へ渡す
 ndf plan wait <plan.json>... [--state-dir <保存先>] [--timeout <秒>]
@@ -244,7 +244,7 @@ def _parser() -> argparse.ArgumentParser:
     nx.add_argument(
         "--rerun-stopped",
         action="store_true",
-        help="続ける回が停止して終わっていれば、保存した停止の結果を返さずに、同じ開始点から新しい回で流す（ndf plan queue が子へ渡す）",
+        help="前の回が停止して終わり、停止したステップが分かれば、保存した停止の結果を返さずに新しい回を実行する。開始点は、`--from` があれば指定したステップ、省略時は停止したステップである。停止したステップが分からなければ、保存した停止の結果を返す（ndf plan queue が子へ渡す）",
     )
     nx.set_defaults(fn=_cmd_next)
     qu = sub.add_parser("queue", help="ステップごとにプランを並べて流す")

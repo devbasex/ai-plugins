@@ -77,7 +77,8 @@ POLL = durable.POLL
 class RunOptions:
     """`prepare` の選択肢。`sets` は呼び手が足す差し込みの値、`fresh` は前の回に戻らず新しい回を選ぶ（#1592）。
 
-    `rerun_stopped` は、続ける回が停止して終わっていれば、保存した停止の結果を返さずに新しい回で流す（#2468。キューが渡す）。
+    `rerun_stopped` は、前の回が止まったステップの分かる停止で終わっていれば、保存した停止の結果を返さずに新しい回で流す
+    （#2468。キューが渡す）。
     """
 
     sets: Mapping[str, str] = field(default_factory=dict)
@@ -358,9 +359,9 @@ def prepare(
     `{work_base}` はステップが作業ディレクトリを作る保存先。`/tmp` でなくリポジトリと同じボリューム（git の共通ディレクトリの
     中）に置き、Docker のデーモンがホストにある環境（DooD）でも compose の bind mount から見える（#2933）
     `options.fresh` は前の回に戻らず、耐久の記録の保存先に無い番号の回を選ぶ（#1592）。打ち直しの引数（`again`）には入れず、
-    承認の回答はその回へ届く。`options.rerun_stopped` は、続ける回が停止して終わっていれば次の番号の回を選ぶ（判断は
-    呼び手が持つ状態の保存先のロックの中で行う。承認ゲートで待つ回・進行中の回・完了した回は続ける。#2468）。
-    開始点が無ければ、止まったステップから流す（先頭から流し直さない）。補った開始点は `run.json` に記録を付けて残し、
+    承認の回答はその回へ届く。`options.rerun_stopped` は、前の回が止まったステップの分かる停止で終わっていれば、head に
+    よらず次の番号の回を選ぶ（判断は呼び手が持つ状態の保存先のロックの中で行う。承認ゲートで待つ回・進行中の回・完了した回・
+    止まったステップの分からない停止は続ける。#2468）。開始点が無ければ、止まったステップから流す（先頭から流し直さない）。補った開始点は `run.json` に記録を付けて残し、
     開始点を省いた次の打ち直しも、完了していなければ同じ開始点の回を続ける（承認ゲートの後・中断の後）
     """
     opts = options if options is not None else RunOptions()
@@ -381,13 +382,14 @@ def prepare(
     filled = inherited is not None
     start = inherited if filled else given
     run_plan = assemble_decide.RunPlan(plan.name, digest, start)
-    choice = assemble_decide.choose_run(record, run_plan, head, finished, fresh=opts.fresh, taken=lambda key: _recorded_key(root, key))
-    stopped_at = _ended_round_step(sdir, record, choice.key) if rerun else None
+    # 停止点は回のキーを選ぶ前に前の回から読む。原因を直すコミットで head が変わり、新しいキーが選ばれても停止点から続く
+    stopped_at = _ended_round_step(sdir, record, run_plan) if rerun else None
     if stopped_at is not None:
         if given is None and stopped_at in plan.order:
             start, filled = stopped_at, True
         run_plan = assemble_decide.RunPlan(plan.name, digest, start)
-        choice = assemble_decide.choose_run(record, run_plan, head, finished, fresh=True, taken=lambda key: _recorded_key(root, key))
+    renew = opts.fresh or stopped_at is not None
+    choice = assemble_decide.choose_run(record, run_plan, head, finished, fresh=renew, taken=lambda key: _recorded_key(root, key))
     abs_plan = (cwd / plan_path) if not plan_path.is_absolute() else plan_path
     values = _merge_values(_base_values(plan, sdir, abs_plan, root.parent / WORK_DIR), sets)
     again = _again(abs_plan, start, state_dir, sets)
@@ -411,22 +413,24 @@ def _filled_start(state_dir: Path, record: Optional[Mapping[str, Any]], name: st
 # --- 実行の回 -----------------------------------------------------------------------------
 
 
-def _ended_round_step(state_dir: Path, record: Optional[Mapping[str, Any]], key: str) -> Optional[str]:
-    """選んだ回 `key` が前の回そのもので、停止して終わっていれば、止まったステップ（分からなければ空の文字列）。ほかは None。
+def _ended_round_step(state_dir: Path, record: Optional[Mapping[str, Any]], plan: assemble_decide.RunPlan) -> Optional[str]:
+    """前の回が同じプラン・開始点 `plan` の回で、止まったステップの分かる停止で終わっていれば、そのステップ。ほかは None。
 
     終わったかは、回が終わったときに状態の保存先へ書く結果のバックアップで見る（SQLite の退避先 retired/ は PostgreSQL では
-    使われないため見ない）。承認ゲートで待つ回・進行中の回はバックアップが無いので None。
+    使われないため見ない）。承認ゲートで待つ回・進行中の回はバックアップが無いので None。止まったステップの分からない停止
+    （ステップが残した欠けの `incomplete` など）も None で、新しい回にせず保存した停止の結果を返す。開始点を省いた再開の
+    たびに先頭から流し直さず、キューが数えない停止を上限なしに繰り返さない（#2468）。
     """
-    if record is None or record["key"] != key:
+    if record is None or not assemble_decide.same_plan(record, plan):
         return None
-    stored = stored_result(state_dir, durable.run_name(key))
+    stored = stored_result(state_dir, durable.run_name(record["key"]))
     if stored is None or stored.get("status") != STOPPED:
         return None
     items = stored.get("items")
     found = (
         next((i.get("step") for i in items if isinstance(i, dict) and i.get("kind") == "plan"), None) if isinstance(items, list) else None
     )
-    return str(found) if found else ""
+    return str(found) if found else None
 
 
 def _finished(root: Path, key: str) -> bool:
@@ -651,6 +655,8 @@ def gate_result(inv: Invocation, marker: dict[str, Any]) -> dict[str, Any]:
         routes=presented_routes(marker),
         next=result.command(TOOL, "wait", str(inv.plan_path), "--state-dir", str(inv.state_dir)),
         presentation_path=material,
+        # 待つ回の id。キューが待った回を覚え、routes の回答で終わった結果を再開で読む（#2468）
+        run_id=inv.run_id,
     )
 
 
