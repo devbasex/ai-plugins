@@ -77,7 +77,8 @@ plugins/ndf/
 | `src/ndf/progress/units_cli.py` | 変更（一覧に無い） | 子に打てば断る。計画のある親は耐久ワークフローを起動 | `works` | — | `run_implement`・`check_plan`（変更） |
 | `src/ndf/progress/units_sync.py` | 変更 | 文脈の `sprint_worktree`・`sprint_branch` を使う | — | — | `_import_documents`（変更） |
 | `src/ndf/progress/design_record.py` | 変更 | 設計の子の承認の記録の取り込み先、記録の課題の全体との照合、取り消された承認の除外 | `units_files` | — | `reapproval_target`・`standing_answer`（新設）、`approved_of`・`approval_seq_of`（変更）、`mismatches`（呼び方の変更） |
-| `src/ndf/core/route` の展開 | 変更（一覧に無い） | 渡された前置きのコマンドを、操作の種類の欄 `send` を持つステップに付ける | — | — | 展開の関数（引数を足す） |
+| `src/ndf/progress/store.py` | 変更（一覧に無い） | 複数のステートマシンの事象をまとめて読む | `model` | — | `read_events_many`（新設） |
+| `src/ndf/core/route` の描画 | 変更（一覧に無い） | 実行用の描画で、渡された前置きのコマンドを、操作の種類の欄 `send` を持つステップに付ける | — | — | 描画の関数（引数を足す） |
 | `src/ndf/core/plan/cli.py` | 変更 | `units check` が `design_units.branch` に取り込み先を出す | — | — | `units check` の処理（変更） |
 | `src/ndf/progress/gate/answering.py` | 変更 | `--drop` の親への反映、子から親を 2 回辿る | `lane`・`works` | — | `_dropped`・`_carry`・`_take_back`（変更）、`_parent_drops`（新設） |
 | `src/ndf/progress/gate/asking.py` | 変更 | 子の承認ゲートの質問の識別子とレーンの経路 | `lane` | `Question` | `release_request_of`（変更）、`design_question`（新設） |
@@ -138,20 +139,20 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `sprint_doc_errors` | 形が違う | JSON の欄の欠けや型違い | `contracts.schema_errors` | 呼び出し元へ返す（形の誤りがあれば意味の検査はしない） | 誤りの一覧。コマンドは `refused` で終了コード 1 | 書かないので打ち直せる |
-| `sprint_doc_errors` | 輪や無い依存先（I1） | 計画の書き間違い | `graphlib.TopologicalSorter` | 呼び出し元へ返す。`plan set` もファイルだけの `plan render` もこの関数を通るので、どちらも断る | 同上 | 書かず、描かない。`plan set` で断れば前の計画のまま進む |
+| `sprint_doc_errors` | 無い依存先や輪（I1） | 計画の書き間違い | 先に、依存先の名前がすべて作業の名前の集合にあることを確かめる。その後で輪を `graphlib.TopologicalSorter` で調べる。`TopologicalSorter` は無い名前を新しいノードとして受け付けるので、これだけでは無い依存先を断れない | 呼び出し元へ返す。`plan set` もファイルだけの `plan render` もこの関数を通るので、どちらも断る | 同上 | 書かず、描かない。`plan set` で断れば前の計画のまま進む |
 | `sprint_context_errors` | スプリントやモードに合わない（I3・I4・I9・I11・I12） | 計画の書き間違い・始めた作業の変更 | `sprint_context_errors`（`plan set` だけが呼ぶ） | 呼び出し元へ返す | 同上 | 前の計画のまま進む |
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `sprint_doc_errors`・`sprint_context_errors` | `lane/rules.py` の `plan_errors`、`contracts.schema_errors` | `grep -n "def plan_errors" -A5` | 形は `schema_errors` を使う。`plan_errors` はレーンの行を前提にするので使えない。輪の検査は同じ `graphlib` を使う |
+| `sprint_doc_errors`・`sprint_context_errors` | `lane/rules.py` の `plan_errors`、`contracts.schema_errors` | `grep -n "def plan_errors" -A5` | 形は `schema_errors` を使う。`plan_errors` はレーンの行を前提にするので使えない。輪の検査は同じ `graphlib` を使う。無い依存先は `graphlib` が見つけないので、名前の集合で先に確かめる |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `sprint_doc_errors` | 設計書の例の JSON が通る | `rules` が空・`after` が空 | 空白だけの理由、重なる名前、輪、`impl` の `converged` |
+| `sprint_doc_errors` | 設計書の例の JSON が通る | `rules` が空・`after` が空 | 空白だけの理由、重なる名前、無い依存先、輪、`impl` の `converged`。無い依存先は `plan set` とファイルの `plan render` の両方で断る |
 | `sprint_context_errors` | `excluded` で埋めた計画が通る | 中止した作業の課題を新しい作業に入れる。`operation` で中止した実装の作業の代わりを足すと通る | `operation` で中止していない実装の作業が 2 つ、網羅の欠け、始めた作業の依存の変更、承認の要るモードで設計の無い実装 |
 
 ## 並列開発計画の形
@@ -266,7 +267,7 @@ plugins/ndf/
 | `_cmd_set`・`parser` | `plan/cli.py` | 変更 | 変えない | `--after` を `action="append", nargs="*"` にし、値の無い 1 回は依存を全部外す。`--after` が無ければ依存を変えない |
 
 - `set_plan`
-  - 事後条件: 版の照合（`base` が最後の `plan_set` の番号と同じ。計画が無ければ 0）・検査・書き込み・I3 の `work_started` の確かめを 1 つのトランザクションで行う。`sprint_plan_rule` の無いスプリントと、終わったスプリントは断る
+  - 事後条件: 版の照合（`base` が最後の `plan_set` の番号と同じ。計画が無ければ 0）・`works_closed` が無いことの確かめ・検査・書き込み・I3 の `work_started` の確かめを 1 つのトランザクションで行う。`sprint_plan_rule` の無いスプリントと、終わったスプリントは断る
   - 副作用: DB の追記。書いた後に合図のファイルを更新し、区間の途中なら `ensure` を呼ぶ
 
 `ndf progress plan set` が `PlanContext` を組むときは、次の値を使う。
@@ -283,6 +284,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `set_plan` | 版が古い | 別の `set` が先に通った | トランザクションの中 | 呼び出し元へ返す | `refused` と今の版・終了コード 1 | 何も書かない。`show` で読み直して打ち直す |
+| `set_plan` | 区間を閉じた後 | 全作業の完了と並行した追加 | トランザクションの中 | 呼び出し元へ返す | `refused` と、次のスプリントで扱うという理由・終了コード 1 | 何も書かない |
 | `set_plan` | 検査に当たる | 書き間違い・始めた作業の変更 | トランザクションの中 | 呼び出し元へ返す | `refused` と理由の一覧・終了コード 1 | 何も書かない |
 | `set_plan` | 番号のぶつかり | 耐久ワークフローが同時に書いた | `store.Conflict` | 再試行（`command.retrying_transaction`） | — | 検査もやり直す |
 | `handle` | ファイルが読めない | パスの誤り | `command.read_json` | 止める | `ContractError`・終了コード 1 | 打ち直せる |
@@ -299,7 +301,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `set_plan` | `show` の計画と版をそのまま `set` できる | 上限だけを下げる変更 | 古い版からの置き換え、始めた作業の削除、旧いスプリント |
+| `set_plan` | `show` の計画と版をそのまま `set` できる | 上限だけを下げる変更 | 古い版からの置き換え、区間を閉じた後の `set`、始めた作業の削除、旧いスプリント |
 | `_pairs` | 組を 2 つ並べる | 値の無い `--after` | 理由の無い奇数個 |
 
 ## 次の作業を決める関数
@@ -332,7 +334,7 @@ plugins/ndf/
 | 6 | レーンの行のスプリントで、`row_entered`（`implement`）も `row_held` も無く、依存が `met` の実装のフェーズの作業がある。そうなった最初の周と、その後は間隔を過ぎた周 | `HoldImplementation`（#4050 の判定を呼ぶ） |
 | 7 | 回答の無い現在の提示があり、その提示の承認待ちの知らせ（`work_notice`）がまだ無く、承認の回答が無いまま先へ進められる設計の作業が残っていない | `NotifyGate(作業…)`（まとめて 1 件） |
 | 8 | 失敗・中止・依存の指定し直しで、知らせていないものがある | `Notify(種類, 作業, 理由)` |
-| 9 | 区間の完了に数える作業がすべて完了し、I9 が埋まる | `CloseSection` |
+| 9 | 区間の完了に数える作業がすべて完了し、I9 が埋まる | `CloseSection`（`claim_close` で書く。計画が変わっていれば閉じずに読み直す） |
 | 10 | 流れている子も取り込み待ちも無い | `Idle(読んだ番号)` |
 | 11 | それ以外 | `Wait(秒)` |
 
@@ -375,9 +377,11 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `read_state` | `works/__init__.py` | 新設 | `(conn, parent_id: str) -> Snapshot` | 親の事象 1 回と、始めた子の事象を読んで `Snapshot` を組む |
+| `read_events_many` | `progress/store.py` | 新設 | `(conn, machine_ids: Collection[str]) -> dict[str, list[Event]]` | 複数のステートマシンの事象を 1 回の問い合わせで読む |
+| `read_state` | `works/__init__.py` | 新設 | `(conn, parent_id: str) -> Snapshot` | 親の事象 1 回と、始めた子の事象をまとめた 1 回を読んで `Snapshot` を組む |
 | `child_name` | 同 | 新設 | `(sprint: str, work: str) -> str` | `<スプリント>/<作業>`。ID は `model.machine_id("sprint", repo, 名前)` |
 | `claim_start` | 同 | 新設 | `(conn, parent_id, work, plan_seq, upstreams) -> bool` | 最後の `plan_set` が同じで未開始のときだけ `work_started` を書く |
+| `claim_close` | 同 | 新設 | `(conn, parent_id, plan_seq) -> bool` | 最後の `plan_set` が同じときだけ、`works_closed` と区間の工程の行の終了を書く |
 | `claim_resume` | 同 | 新設 | `(conn, parent_id, work, plan_seq) -> bool` | スロットを取り直して `work_resumed` を書く |
 | `child_definition` | 同 | 新設 | `(parent: View, work: Mapping) -> tuple[Snapshot, dict]` | 子の工程の並びと文脈を作る |
 | `create_child` | 同 | 新設 | `(conn, parent_id, work, snapshot, context) -> str` | 子が無ければ作る（`store.create_machine` の親に親の ID） |
@@ -407,6 +411,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `ndf progress works` の 2 本目 | 同じ区間 | 実行の排他は `durable.run_lock(root, "works-<ID の sha>", wait=True)`。実行の排他を待つのは 1 本だけにする。起動されたプロセスは待ちの排他を `slot_pool.try_lock` で取り、取れなければすぐ終わる | 子の ID が名前から決まるので、打ち直しても子は 1 本 |
 | `plan set` と作業の開始 | 計画 | `claim_start` と `set_plan` が同じトランザクションで番号を確かめる | 古い内容では始めない |
+| `plan set` と区間の終了（`CloseSection`） | 計画 | `claim_close` は同じトランザクションで番号を確かめる。`set_plan` は同じトランザクションで `works_closed` が無いことを確かめる | 先に `plan set` が通れば閉じずに読み直し、先に閉じれば `plan set` を断る |
 | 抜ける直前の回答 | 事象 | 親と各子に読んだ番号より後の事象が無いことを確かめ、同じトランザクションで `works_idle` を書く | 書けなければ読み直す |
 | 複数の子が同じ作業場所の git を触る | スプリントの作業場所 | スプリントの排他（親の作業の保存先のファイルロック。`slot_pool.lock`） | push はコミットの SHA を送る |
 | 単位の実装のプラン | 同時実行の本数 | 親の作業の保存先に置く `slot_pool` のスロット。本数は #3702 の `named_cap.read` の値。`units_invoke._start_unit` が返す `call` の中で 1 本予約し、終わるかプロセスが消えたら解放 | 落ちた子の予約はオーナーの消滅で解ける |
@@ -434,7 +439,7 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `read_state`・`child_name`・`claim_start`・`claim_resume`・`create_child`・`parent_of` | `store.create_machine`・`read_machine`・`read_events`、`model.machine_id` | `store.py` を読んだ | 使う。子の一覧は `work_started` の子の ID から引くので、DB の新しい問い合わせは足さない |
+| `read_state`・`child_name`・`claim_start`・`claim_resume`・`create_child`・`parent_of` | `store.create_machine`・`read_machine`・`read_events`、`model.machine_id` | `store.py` を読んだ | 使う。子の一覧は `work_started` の子の ID から引く。子の事象は `read_events_many` を足してまとめて読む。今の `read_events` は 1 本ずつで、`read_events_of_kind` は種類を 1 つに絞るので、どちらもまとめ読みに使えない |
 | `child_definition` | `command._prepare_new`・`stages.recorded_outputs` | `command.py` を読んだ | 定義の保存の形は `_new_doc` を使う。工程の取り出しは新設 |
 | `works_workflow`・`advance`・`ensure`・`detach`・`wait_works`・`signal` | `plan/run.py` の `lanes_workflow`・`advance`・`detach`、`run.launch_worker`、`durable.run_lock` | `plan/run.py`・`core/durable.py` を読んだ | 形を使う。合図は自作（DBOS の `recv` は SQLite で 0.2 秒ごとに表を読む。決定 6） |
 
@@ -443,6 +448,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `claim_start` | 1 回だけ書く | 直前に `plan set` | 2 本目の開始 |
+| `claim_close` | 閉じて `works_closed` を書く | 直前に `plan set` があれば閉じない | — |
 | `advance` | 偽の時計と起動で全作業が終わる | 抜ける直前の回答 | 落ちた後の起動し直し、続けて落ちる |
 | `child_definition` | `standard` の実装の子は「実装」だけ | `--disable` した工程。設計の作業 A が工程「設計」を終えた後に足した B も「設計」を持つ | `gathered` のステップが残らない |
 
@@ -549,7 +555,13 @@ plugins/ndf/
 | `progress` の Python（単位の準備の push・`sprint_pr`・`merge_unit`・`units_sync`） | `works.sending(root, parent_id)` の中で `op_start` と送信を行う |
 | プランのテンプレートのステップ（`push`・`pr` の部品の `git push`・`gh pr create`、マージの `ndf ci merge`） | 作業の子のプランを組むときだけ、`ndf progress send --kind <push|pr|merge> ... -- <今のコマンド>` で包んだコマンドにする |
 
-部品 `parts/steps.json` の push・PR の作成・マージのステップには、操作の種類の欄 `send`（`push`・`pr`・`merge`）を足す。`progress` が作業の子のプランを組むときは、展開（`core` の `route`）に前置きのコマンドを渡し、`send` を持つステップだけを包む。展開は渡された前置きを付けるだけで、DB を読まない。親や従来の経路のプランは今のコマンドのままなので、NDF の CLI の起動は増えない。どのプランも包んでから実行時に素通りさせる案は、push・PR・マージのたびに起動が 1 回増えるので採らない。
+部品 `parts/steps.json` の push・PR の作成・マージのステップには、操作の種類の欄 `send`（`push`・`pr`・`merge`）を足す。包むのは、プランを実行用に描画する最後の段である。
+
+- `progress` は、作業の子の呼び出し（`StageRun`）にだけ、前置きのコマンドと親の ID を欄 `send_prefix` で持たせる。描画（`core` の `route`）は、`send_prefix` があれば `send` を持つステップだけを包む。描画は DB を読まない
+- レビューの単位の `impl` は、`unit_template()` が共有の部品を先に展開してから、実行用に描画する。先の展開は `send` の欄を落とさず、単位の呼び出し（`StageRun.plain()` からの差し替え）は `send_prefix` を引き継ぐ。落とすと、単位の push と PR の作成が送信の排他を通らず、中止を受け付けた後に GitHub へ送られる
+- 親や従来の経路のプランは今のコマンドのままなので、NDF の CLI の起動は増えない
+
+どのプランも包んでから実行時に素通りさせる案は、push・PR・マージのたびに起動が 1 回増えるので採らない。
 
 テンプレートのステップは `core` のプランの実行が別のプロセスで打つので、`progress` のコマンドで包む以外に DB を読む手段が無い。テンプレートの部品は設計書の触るファイルに無い（末尾）。
 
@@ -575,6 +587,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `work`・`_accepts_launch` | 起動された組が受け付ける | `work` が起動側より先に動く | 2 回目、違う組 |
 | `op_start`・`sending` | 中止の無い間は書ける | 受理の直前の送信 | 受理の後の送信、送信の直後に落ちる |
+| 描画の包み | 作業の子の `impl` の push・PR が包まれる | `unit_template()` を通したレビューの単位の `impl` も包まれる。親のプランは包まない | 中止を受け付けた後は、単位の経路からも送らない |
 
 ## 実装の単位の流し
 
@@ -590,7 +603,7 @@ plugins/ndf/
 | `_push_sprint` | 同 | 変更 | 変えない | 送り元は確定した SHA。直前にスプリントの排他の中で HEAD が同じかを確かめる |
 | `run_stage` | 同 | 変更 | 変えない | 作業の子は、単位の経路ではスプリントの PR を開かず、`units_landed` を出力にする。`operation` の直接の経路（`impl` を 1 本）では、子の `impl` が今のとおりスプリントの PR を開き、出力に `units_landed` の欄を持たない |
 | `aggregate` | `progress/units_gather.py`（一覧に無い） | 新設 | `(ctx: Context, landed: Sequence[Landed], base: str, direct: bool) -> Gathered` | 起点とブランチを 1 回で取得し、作業場所を最後のマージコミットまで進め、先端を確かめ、`gathered` を決める |
-| `gathered_floor` | 同 | 新設 | `(git: Git, base: str, tip: str, landed: Sequence[Landed], docs: DocKinds) -> str` | 第 1 の親の並びを古い順に見て、レビュー済みと読めない最初のコミットの第 1 の親を返す |
+| `gathered_floor` | 同 | 新設 | `(git: Git, base: str, tip: str, landed: Sequence[Landed], docs: DocKinds, rebase: bool) -> str` | 第 1 の親の並びを古い順に見て、レビュー済みと読めない最初のコミットの第 1 の親を返す |
 
 - `SprintPlan` に `needs_plan: Optional[Callable[[int], bool]]`、`fetched: Optional[tuple[str, str]]`、`works_child: bool` を足す
 - `aggregate`
@@ -608,13 +621,14 @@ plugins/ndf/
 
 | 順 | コミット | 読み方 |
 | --- | --- | --- |
-| 1 | 単位の PR のマージコミット | `units_landed` の `merge_commit` と一致 |
-| 2 | rebase で取り込んだ単位のコミット | `merge_commit` から第 1 の親をさかのぼる N 個が、レビューした HEAD の起点とブランチに無いコミット（マージを除く N 個）と、古い順に 1 対 1 で `git patch-id --verbatim` がすべて一致。1 組でも違えば、その単位の N 個は当てない |
+| 1 | 単位の PR のマージコミット（`rebase` が偽のときだけ） | `units_landed` の `merge_commit` と一致 |
+| 2 | rebase で取り込んだ単位のコミット（`rebase` が真のとき。末尾の `merge_commit` を含む） | `merge_commit` から第 1 の親をさかのぼる N 個と、レビューした HEAD の起点とブランチに無いコミット（マージを除く N 個）を、古い順に 1 対 1 で比べる。変えたファイルのパス・前後のモードと blob の SHA がすべて一致。1 組でも違えば、その単位の N 個は当てない |
 | 3 | 起点を取り込んだだけのマージ | 第 2 の親が起点にあり、自動のマージの結果と同じ |
 | 4 | コードを変えないコミット | 第 1 の親との差分が `command.range_diff_kinds` で文書だけ |
 
 - 繰り返しは `git rev-list --first-parent --reverse <起点>..<先端>` の長さで終わる
-- 計算量の注意: `patch-id` を呼ぶのは条件 2 の対象の単位だけで、まとめて 1 回呼ぶ
+- `rebase` は、設定の `merge.commit` が `rebase` かである
+- 計算量の注意: 差分の一覧（`git log --no-walk --raw`）を読むのは条件 2 の対象の単位だけで、まとめて 1 回呼ぶ
 
 ### 異常系の処理
 
@@ -634,7 +648,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `gathered_floor` | 単位のマージだけなら先端 | 単位が無い、文書だけの直接コミット | 単位のマージの間に直接入ったコードのコミットが 2 つあれば、古い方の手前。rebase でインデントだけが変わったコミット、並びの順や数が違うコミットは当てない |
+| `gathered_floor` | 単位のマージだけなら先端 | 単位が無い、文書だけの直接コミット | 単位のマージの間に直接入ったコードのコミットが 2 つあれば、古い方の手前。rebase でインデントだけが変わったコミット、同じ内容を別の行へ当てたコミット、末尾だけが違う並び、順や数が違う並びは当てない |
 | `prepare` | 単位 1 つは今のとおり | 承認が要らず単位の欄が無い | 単位 2 つは課題本文の読み取りと push の前に止まる |
 
 ## 承認ゲートとレーンの接続・分け方の承認の照合
@@ -822,7 +836,7 @@ plugins/ndf/
 
 | # | 設計書の記述 | コードの事実 | この詳細設計の扱い |
 | --- | --- | --- | --- |
-| 1 | 触るファイルの一覧 | `units_cli.py`（`units run` の本体）、`gate/entry.py`（`ndf progress` のエントリポイントと `Env`）、`plan_runs.py`（`SprintPlan`）、`contracts/templates/parts/steps.json`（push・PR の作成・マージのステップ）、`core/route` の展開が要る。集約の関数を置く `units_gather.py` と、プレリファクタリングで分ける `units_prepare.py`・`diffs.py`・`run_step.py` も一覧に無い | 地図に「一覧に無い」を付けて載せた |
+| 1 | 触るファイルの一覧 | `units_cli.py`（`units run` の本体）、`gate/entry.py`（`ndf progress` のエントリポイントと `Env`）、`plan_runs.py`（`SprintPlan`）、`contracts/templates/parts/steps.json`（push・PR の作成・マージのステップ）、`core/route` の描画、`progress/store.py`（`read_events_many`）が要る。集約の関数を置く `units_gather.py` と、プレリファクタリングで分ける `units_prepare.py`・`diffs.py`・`run_step.py` も一覧に無い | 地図に「一覧に無い」を付けて載せた |
 | 2 | `works/decide.py`（新設） | 判断のモジュールの純粋さの検査は、名前が `_decide` で終わるモジュールだけに当たる | 一覧の名前のまま。`works/next_decide.py` にすれば検査が当たる |
 | 3 | 作業の保存先は `src/ndf/progress/run.py` の `work_root` | #3702 のブランチでは `run_view.py` の `work_root` に移っている | `run_view.work_root` を使う |
 | 4 | 子の工程「実装」は親の定義の工程を持つ | `implement` の `gathered` のステップは、開いた単位の PR があると止まる | 子の定義からこのステップを除く |
