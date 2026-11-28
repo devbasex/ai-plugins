@@ -470,10 +470,6 @@ class Git:
         per_commit = first_parent_lines(log_text)
         return sum(n for sha, n in per_commit.items() if not any(sha_matches(d, sha) for d in drop))
 
-    def toplevel(self) -> Path:
-        """この作業場所の worktree の根（`git rev-parse --show-toplevel` の出力。実体のパスへは解かない）。"""
-        return Path(self.run("rev-parse", "--show-toplevel").strip())
-
     def common_dir(self) -> Path:
         """git の共通ディレクトリ（linked worktree からでもメインの `.git`）の実体の絶対パス。"""
         common = self.run("rev-parse", "--path-format=absolute", "--git-common-dir").strip()
