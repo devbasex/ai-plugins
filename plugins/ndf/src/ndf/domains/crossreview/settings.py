@@ -210,8 +210,10 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
             break
         except (OSError, ValueError) as exc:
             # 有無を確かめてから読むまでに `.ndf` が切り替わった（`review.json` の無いリンクへの切り戻しなど）なら、
-            # 有無の判定からやり直す（設定が無い元の状態を `invalid` で止めない）
-            if path.parent.is_symlink() != before and attempt + 1 < _SWITCH_RETRIES:
+            # 有無の判定からやり直す（設定が無い元の状態を `invalid` で止めない）。読んだときにファイルが無ければ、
+            # 前後の種別が同じでも確かめ直す。有無の判定の間に切り替えと切り戻しが挟まると、前後ともリンクに見えるため
+            switched = isinstance(exc, FileNotFoundError) or path.parent.is_symlink() != before
+            if switched and attempt + 1 < _SWITCH_RETRIES:
                 continue
             raise criteria_decide.ReviewDeclInvalid(f"{path} を読めない: {exc}") from exc
     focus = criteria_decide.focus_of(parsed, str(path))
