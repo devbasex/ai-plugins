@@ -190,6 +190,33 @@ def ask(
     return answers._replace(record=name if saved else "")
 
 
+def _vet_negative_answers(
+    run: VerifyRun,
+    round_no: int,
+    spec: agents.Launch,
+    materials: _Materials,
+    answer: participants.ClaudeAnswer,
+    answers: verify_decide.Answers,
+) -> verify_decide.Answers:
+    """読んだ回答 `answers` の否定の回答を採れるかを確かめ、採れなければ外した回答を返す。"""
+    # 実装や設定の読み取りの拒否は、どの指摘の確かめに要ったかを決められないので、否定の回答を採らない
+    blocked = [d for d in answer.denials if str(d.get("tool_name")) in participants.READ_PATH_ARGS]
+    if blocked:
+        _detail(run, round_no, spec, f"permission_denials: {json.dumps(blocked, ensure_ascii=False)}")
+        answers = verify_decide.unlowering(answers)
+    elif not answer.verified:
+        # 外側の JSON を確かめられなければ拒否の有無が分からないので、本文の途中から読めた否定の回答を採らない
+        answers = verify_decide.unlowering(answers, "判定役の出力の結果か拒否の一覧を確かめられない")
+    else:
+        read = participants.read_files(spec.paths.out, spec.cwd)
+        unread = [p.name for p in materials.checked if Path(os.path.normpath(p)) not in read]
+        if unread:
+            answers = verify_decide.unlowering(
+                answers, f"判定役が資料のファイル {'・'.join(unread)} を最後の行まで読んだことを確かめられない"
+            )
+    return answers
+
+
 def _answers(
     run: VerifyRun,
     round_no: int,
@@ -217,21 +244,7 @@ def _answers(
         return _unanswered(run, round_no, count, f"permission_denials: {'・'.join(p.name for p in denied)}", warning)
     ids = [str(row["id"]) for row in rows]
     answers = verify_decide.read(participants.listed_of(answer.text, "verdicts"), ids)
-    # 実装や設定の読み取りの拒否は、どの指摘の確かめに要ったかを決められないので、否定の回答を採らない
-    blocked = [d for d in answer.denials if str(d.get("tool_name")) in participants.READ_PATH_ARGS]
-    if blocked:
-        _detail(run, round_no, spec, f"permission_denials: {json.dumps(blocked, ensure_ascii=False)}")
-        answers = verify_decide.unlowering(answers)
-    elif not answer.verified:
-        # 外側の JSON を確かめられなければ拒否の有無が分からないので、本文の途中から読めた否定の回答を採らない
-        answers = verify_decide.unlowering(answers, "判定役の出力の結果か拒否の一覧を確かめられない")
-    else:
-        read = participants.read_files(spec.paths.out, spec.cwd)
-        unread = [p.name for p in materials.checked if Path(os.path.normpath(p)) not in read]
-        if unread:
-            answers = verify_decide.unlowering(
-                answers, f"判定役が資料のファイル {'・'.join(unread)} を最後の行まで読んだことを確かめられない"
-            )
+    answers = _vet_negative_answers(run, round_no, spec, materials, answer, answers)
     valid = sum(1 for verdict in answers.verdicts.values() if verdict.holds is not None)
     run.note(round_no, "verify", f"判定役へ {count} 件、有効な回答 {valid} 件")
     return answers
