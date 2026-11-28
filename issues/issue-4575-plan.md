@@ -23,7 +23,7 @@
 | `domains/relay/hub.py`・`hub_decide.py`・`cli.py`・`registry.py`・`wrapper.py` | バージョンの記録の待ち、停止の時刻、止めない置き換え |
 | `domains/loop/cli.py`・`control_decide.py` | `--takeover`、回答を受け取る前の `get` |
 | `plugins/ndf/contracts/workflow/progress.json` | 事象 `row_recovery_requested` |
-| `plugins/ndf/contracts/limits/`（`relay.version-wait`・`parallel-run.handoff`・`relay.stop-record`・`relay.older-hub`。新設） | 上限の秒 |
+| `plugins/ndf/contracts/limits/`（`relay.version-wait`・`parallel-run.handoff`・`relay.stop-record`。新設） | 上限の秒 |
 | `plugins/ndf/contracts/schemas/io/`・`plugins/ndf/docs/contracts/` | 結果のスキーマは手で直し、引数とページは生成し直す |
 | `plugins/ndf/skills/development-workflow/references/parallel.md` | 再開の手順 |
 | `plugins/ndf/tests/` | 下の各タスクのテスト |
@@ -56,7 +56,7 @@
 ### Task 4: リレーハブの止めない置き換え・停止の時刻・断りの項目
 
 - **対象ファイル:** `domains/relay/hub.py`・`registry.py`・`cli.py`・`wrapper.py`（起動の試行の識別子を状態に残す）、`contracts/named_cap.py`、`contracts/limits/relay.stop-record.json`、`contracts/schemas/io/relay.result.schema.json`、`tests/domains/relay/`
-- **変更内容:** 新しい種別 `replace-guarded`（`--if-stopped`・`--keep-seat`・`--attempt`）、`older-hub`、`_occupied`・`_same_work`、`no-seat`、`record_stop`・`read_stops`・`stopped_since`、`--repo-id`、`--unless-stopped-since`・`--no-wait`、`ls` の `metrics.stops`
+- **変更内容:** 新しい種別 `replace-guarded`（`--if-stopped`・`--keep-seat`・`--attempt`）、`--repeat-only`、停止の要求の種別 `stop-recorded`、`older-hub`、`_occupied`・`_same_work`、`no-seat`、`record_stop`・`read_stops`・`stopped_since`、`--repo-id`、`--unless-stopped-since`・`--no-wait`、`ls` の `metrics.stops`
 - **満たす受け入れ条件:** 7・13 のハブの側
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
