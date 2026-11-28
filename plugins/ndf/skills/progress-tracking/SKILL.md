@@ -99,7 +99,7 @@ ndf progress show <ステートマシンの ID>
 | `finish` の時点 | 結果 |
 | --- | --- |
 | 同じ対象の有効な承認がある | 終了を書く。設計の工程で承認した設計 PR が未マージなら、何も書かずに断る（承認したコミットをマージして打ち直す） |
-| 有効な承認が無い | `ok` で「回答を待つ」を返し、回答待ちにする。`ndf progress next <ID>` が `gate` と回答のコマンドを返す |
+| 有効な承認が無い | `ok` で「回答を待つ」を返し、回答待ちにする。人の回答が要るときは、`ndf progress next <ID>` が `gate` と回答のコマンドを返す。設計の工程で `fast`・`auto` の MVV 判定が承認を省くと決めたときは、`finish` がそう返し、`next` が `service:mvv` の承認を記録して進む。ただし判定した対象が今の対象と違えば、`next` は人へ問う（`gate` を返す） |
 
 - **回答待ちの後の順序。** 設計は、承認を記録する → 承認した HEAD の設計 PR をマージする（`ndf answer head <ID> --gate design` の値を
   `ndf ci merge` の `--expect-head` へ渡す）→ `next` が終了を書く。未マージのまま `next` を打つと、承認を残して `stopped`（`precondition`）で止まる。

@@ -162,7 +162,8 @@ tmp=$(mktemp "<作業ディレクトリ>/.mvv-gate-release.XXXXXX") && { ndf rec
    作業ディレクトリの `mvv-gate-release.json` に保存する。`--expect-pr` を渡すと、判定のコマンドが判定に使う入力の PR と比べ、違えば
    判定せずに（LLM を呼ばず、PR にコメントを書かずに）`not_applicable` で止まる
 3. 結果で承認資料の「MVV 判定」の欄を組む。`ok` なら「MVV 判定の欄」の手順で、`ok` でなければ同じセクションの「判定の結果 JSON が `ok` でないとき」の
-   文で載せる。どの結果でも承認ゲートは返す。結果の `outputs.mvv_gate` は工程の出力へは載せない
+   文で載せる。どの結果でも承認ゲートは返す。結果の `outputs.mvv_gate` は、承認ゲートを返す時点では工程の出力へ載せない。
+   リリースの後にデプロイの工程を終えるときに、その出力へ写す（[agent-layers.md](agent-layers.md) の supervisor が守る規則 15）
 4. 承認資料の根拠の行を `ndf records mvv cite --gate release` で確かめる
 
 **判定の中身を、フェーズレポートの本文へ写さない。** `終えた工程` にはファイルのパスだけを書き、`outputs.mvv_gate` の中身（判定の理由・

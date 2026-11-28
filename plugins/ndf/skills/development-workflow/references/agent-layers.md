@@ -207,7 +207,7 @@ supervisor が守る規則:
 12. 収束ループの工程（リファクタリング・コードレビュー・ドキュメントレビュー）の Skill を起動して hook に止められたら、同じ起動をやり直さずに `結果: スイッチポイント`・`次の工程: <その工程>` で返す。起動の前に済ませること（Pull Request を出す・進行を記録する）は、起動の前に済ませておく。**スイッチポイントを自分で決めない。** hook が通したら、そのまま続ける
 13. **設計の工程（設計文書を書く・直す作業）は、`design` の [design-template.md の「承認する人が読む欄」](../../design/references/design-template.md#承認する人が読む欄) に従わせる。** 設計承認ゲートを返す前に、埋められる欄は埋める。承認資料を返す前に `ndf records mvv cite` で根拠の行を確かめ、結果の分岐に従う（[approval-request.md の「承認資料を組んだら」](approval-request.md#承認資料を組んだら)）
 14. **フェーズの終わりの条件を満たしたら、Skill の本文が続きの作業を指示していても始めず、フェーズレポートを返す。** 続きの指示は、フェーズレポートの `理由` に「<Skill>: <続きの作業>（始めていない）」と書く。工程表とフェーズの表に無い作業は、Skill の本文が指示しても工程として扱わない
-15. **工程を終えるたびに、その工程の出力の JSON を作業ディレクトリへ書き、フェーズレポートの `終えた工程` に工程とパスを足す。** 値は `ndf progress show` のその行の `outputs` のキーに、工程で得た実際の値を入れる（例 設計は `design_pr` に Pull Request の番号。設計の `mvv_gate` は conductor の `finish` が打つので書かない）。実装の `gathered` は、すべての単位の PR をスプリントブランチへマージした後にスプリントブランチの worktree で `ndf progress gathered` を打ち、結果の `outputs.gathered` をそのまま写す（マージ先がスプリントブランチの開いた Pull Request が 1 つでもある・worktree がマージしていないときは止まるので、直してから打ち直す）。途中で返す（`止まった`・`スイッチポイント`）ときも、終えた工程の分だけを載せる。形は工程の出力の規約（[stage-io.schema.json](../../../contracts/workflow/stage-io.schema.json) の `stage-out`）で、`steps` と `summary` が要る。`outputs` が空の工程は `outputs` を省く。**書いた後に `ndf progress check <ステートマシンの ID> "<工程>" --output <パス>` を打ち、`ok` になってから `終えた工程` に足す。** `check` は conductor の `ndf progress finish` と同じ規則で確かめ、ステートマシンへは書かない。`metrics.outputs` がその工程の置いてよいキーで、`warnings` は `finish` が捨てるキーである。`refused` なら `cause.detail` の誤りに従って出力を直し、打ち直す。起動指示がこの規則を渡さなくても行う。デプロイの `mvv_gate` は出力の JSON ファイルにだけ置き、フェーズレポートの本文へ写さない。出力の JSON ファイルは `mktemp` で作った新しいファイルに書いてから置き換える（[pace.md の「supervisor の経路の打ち方」](pace.md#supervisor-の経路の打ち方)）
+15. **工程を終えるたびに、その工程の出力の JSON を作業ディレクトリへ書き、フェーズレポートの `終えた工程` に工程とパスを足す。** 値は `ndf progress show` のその行の `outputs` のキーに、工程で得た実際の値を入れる（例 設計は `design_pr` に Pull Request の番号。設計の `mvv_gate` は conductor の `finish` が打つので書かない）。実装の `gathered` は、すべての単位の PR をスプリントブランチへマージした後にスプリントブランチの worktree で `ndf progress gathered` を打ち、結果の `outputs.gathered` をそのまま写す（マージ先がスプリントブランチの開いた Pull Request が 1 つでもある・worktree がマージしていないときは止まるので、直してから打ち直す）。途中で返す（`止まった`・`スイッチポイント`）ときも、終えた工程の分だけを載せる。形は工程の出力の規約（[stage-io.schema.json](../../../contracts/workflow/stage-io.schema.json) の `stage-out`）で、`steps` と `summary` が要る。`outputs` が空の工程は `outputs` を省く。**書いた後に `ndf progress check <ステートマシンの ID> "<工程>" --output <パス>` を打ち、`ok` になってから `終えた工程` に足す。** `check` は conductor の `ndf progress finish` と同じ規則で確かめ、ステートマシンへは書かない。`metrics.outputs` がその工程の置いてよいキーで、`warnings` は `finish` が捨てるキーである。`refused` なら `cause.detail` の誤りに従って出力を直し、打ち直す。起動指示がこの規則を渡さなくても行う。リリースしたデプロイの工程の出力には `mvv_gate` が要る（無いと `check` と `finish` が断る）。値は、承認ゲートを返す前に保存した `mvv-gate-release.json`（規則 17）の `outputs.mvv_gate` をそのまま写す。`--no-release` で終えるときは書かない。この値は出力の JSON ファイルにだけ置き、フェーズレポートの本文へ写さない。出力の JSON ファイルは `mktemp` で作った新しいファイルに書いてから置き換える（[pace.md の「supervisor の経路の打ち方」](pace.md#supervisor-の経路の打ち方)）
 16. **起動指示の MVV の欄にあるスナップショット（本文と共通原則）の全体を、作業の前に読む。** 判断への使い方と人へ戻す形は [project-mvv.md の「工程での読み方」](project-mvv.md#工程での読み方) に従う。worker へは、起動指示の MVV の欄の 1 行をそのままコピーして渡す
 17. **リリース承認ゲートを手動の経路（プランを使わない経路）で返す前に、作業場所で `ndf records mvv gate --gate release --machine <ステートマシンの ID> [--expect-pr <承認する PR の番号>]` を打つ。** 承認する PR は先に決め、結果は `mvv-gate-release.json` に保存して承認資料の「MVV 判定」の欄にだけ載せる。打ち方・保存先・承認する PR の決め方は [pace.md の「supervisor の経路の打ち方」](pace.md#supervisor-の経路の打ち方) にある。**設計の判定は打たない。** conductor の `ndf progress finish` が打つので、設計承認ゲートの承認資料の「MVV 判定」の欄には、`finish` の後の `ndf progress next` が返す承認資料で示すと書く。プランの経路ではどちらも打たない
 
@@ -350,11 +350,35 @@ conductor が読む量は変わらない。
 | --- | --- | --- |
 | 無い | — | `SendMessage` で続けさせる（下の「報告が無いまま終わったとき」） |
 | ある | `完了` | `次のフェーズ` を起動する。`無し` なら到達の報告 |
-| ある | `承認ゲート` | ステートマシンがあれば、先に回答のコマンドを受け取る（[approval-answer.md の「supervisor の承認ゲートの回答」](approval-answer.md#supervisor-の承認ゲートの回答)）。`承認資料` を読み、`AskUserQuestion` で承認を求める（`metadata.source` は `設計 Pull Request のマージ` なら `ndf-gate:1`、`本番系へ届く操作` なら `ndf-gate:2`。[asking.md](asking.md)）。`設計 Pull Request のマージ` なら conductor がマージしてから `次のフェーズ` を起動する。`本番系へ届く操作` ならマージせずに `次のフェーズ` を起動する。**モードやフェーズの名前から分岐しない** |
+| ある | `承認ゲート` | 下の「承認ゲートを返されたとき」に従う。**モードやフェーズの名前から分岐しない** |
 | ある | `止まった` | `理由` を添えて利用者へ報告し、終える |
 | ある | `スイッチポイント` | 同じフェーズを、`次の工程` から通す supervisor として起動し直す。`subagent_type` は起動の指示の `subagent_type` の欄で選び、起動指示の「フェーズ」の工程の一覧は `次の工程` からコピーする。「前のフェーズレポート」にスイッチポイントの報告を入れる。承認ゲートを問わない。**同じ `次の工程` の `スイッチポイント` が続けて 2 回返ったら、`止まった` と同じに扱う** |
 
 **supervisor が worker の報告を見るときも同じ規則を使う。** `結果: 判断が要る` は supervisor が自分で判断する。
+
+### 承認ゲートを返されたとき
+
+**conductor が承認の対象をマージするか、リリースのフェーズを起動するのは、利用者の有効な承認を記録できたときだけである。**
+手順は、スプリントのステートマシン（`ndf progress`）があるかどうかで分かれる。
+
+**ステートマシンがあるときは、[approval-answer.md の「supervisor の承認ゲートの回答」](approval-answer.md#supervisor-の承認ゲートの回答)の順に従う。**
+その順が、問う・回答を記録する・マージする・`ndf progress next` を打つまでを決めている。
+
+- 利用者へ問うのは、その順の中で、人の回答が要る承認資料と回答のコマンドが返ったときだけである。`fast`・`auto` で `ndf progress finish` が
+  承認を省くと返したときは問わずに、`ndf progress next` を打つ
+- 問うときは supervisor の `承認資料` も読み、`AskUserQuestion` で問う（`metadata.source` は `設計 Pull Request のマージ` なら `ndf-gate:1`、
+  `本番系へ届く操作` なら `ndf-gate:2`。[asking.md](asking.md)）
+- 設計 PR をマージした後は、`ndf progress next` の結果が示す次の操作に従う。`next` が始めた工程を、supervisor で起動し直さない。
+  起動すると同じ工程が二重に流れる
+- `本番系へ届く操作` では、承認を記録できた後に `次のフェーズ` を起動する。そのフェーズがリリースする
+- 変更要求・却下と、回答の記録の失敗は、[approval-answer.md](approval-answer.md) の冒頭の手順に従う。マージもフェーズの起動もしない
+
+**ステートマシンが無いときは、`承認資料` を読み、上と同じ `metadata.source` で `AskUserQuestion` を使って問う。** 回答で動きが分かれる。
+
+| 回答 | conductor の動き |
+| --- | --- |
+| 承認 | `設計 Pull Request のマージ` なら、conductor がマージしてから `次のフェーズ` を起動する。`本番系へ届く操作` なら、マージせずに `次のフェーズ` を起動する |
+| 承認以外 | マージもフェーズの起動もしない。回答と要約を利用者への報告に書く（[approval-answer.md](approval-answer.md) の回答の表の「ステートマシンが無い」の行） |
 
 ### 報告が無いまま終わったとき
 
