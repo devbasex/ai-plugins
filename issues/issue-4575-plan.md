@@ -23,7 +23,7 @@
 | `domains/relay/hub.py`・`hub_decide.py`・`cli.py`・`registry.py`・`wrapper.py` | バージョンの記録の待ち、停止の時刻、止めない置き換え |
 | `domains/loop/cli.py`・`control_decide.py` | `--takeover`、回答を受け取る前の `get` |
 | `plugins/ndf/contracts/workflow/progress.json` | 事象 `row_recovery_requested` |
-| `plugins/ndf/contracts/limits/`（`relay.version-wait`・`parallel-run.handoff`・`relay.stop-record`。新設） | 上限の秒 |
+| `plugins/ndf/contracts/limits/`（`relay.version-wait`・`parallel-run.handoff`・`relay.stop-record`・`relay.older-hub`。新設） | 上限の秒 |
 | `plugins/ndf/contracts/schemas/io/`・`plugins/ndf/docs/contracts/` | 結果のスキーマは手で直し、引数とページは生成し直す |
 | `plugins/ndf/skills/development-workflow/references/parallel.md` | 再開の手順 |
 | `plugins/ndf/tests/` | 下の各タスクのテスト |

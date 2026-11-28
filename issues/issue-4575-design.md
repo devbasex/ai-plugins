@@ -411,14 +411,28 @@ conductor がどの `next` も打たずに終われば、起動の期限（`para
 
 #### 旧版のハブに断られた起動
 
-旧版のハブが排他を持つ間に出した新しい種別の要求は、処理されずに断られる（`older-hub`）。この設計では、起動のステップの中で眠って打ち直さない。耐久ワークフローはステップの結果を同期的に待つので、眠る間は後ろのレーンの直前の確かめも起動も止まるためである。次のように扱う。
+旧版のハブが排他を持つ間に出した新しい種別の要求は、処理されずに断られる（`older-hub`）。この設計では、起動のステップの中で眠って打ち直さない。耐久ワークフローはステップの結果を同期的に待つので、眠る間は後ろのレーンの直前の確かめも起動も止まるためである。打ち直しは判断の関数が予定し、次のように扱う。
 
-- 起動のステップは、`older-hub` と打ち直しの期限を返して終わる
-- 判断の関数は、マシンの上限の待ちと同じに扱う。失敗にも起動にも数えず、その読み直しでは打ち直さないので、後ろのレーンはそのまま進む。次の読み直し（既定 60 秒後）で、直前の確かめと起動の許可をやり直して打つ
-- 期限は 1 つだけで、最初の試行を打つ時刻に `relay.hub-wait` の秒（環境変数 `NDF_RELAY_HUB_WAIT` があればその値）を足した時刻である。各 `relay spawn` には期限の残りの秒を `NDF_RELAY_HUB_WAIT` で渡すので、ハブの応答を待つ時間も期限の内に収まる。期限を過ぎていれば打たずに起動の失敗にする
-- 判断の状態は、起動のキーごとに期限と最初の試行の照らす時刻を覚え、次の起動の操作に持たせる。打ち直しで照らす時刻を取り直さないので、間の利用者の停止は効く。起動できたか失敗に数えたとき、起動の候補から無くなったときに忘れる
+- 起動のステップは、`older-hub` と、打ち直しの期限と、次に打ち直す時刻を返して終わる
+- 期限は 1 つだけで、最初の試行を打つ時刻に `relay.hub-wait` の秒（環境変数 `NDF_RELAY_HUB_WAIT` があればその値）を足した時刻である
+- 次に打ち直す時刻は、断りを受けた時刻に、`relay.hub-wait` の秒の 4 分の 1（`relay.older-hub` の回数。読み直しの間隔より長くしない）を足した時刻で、期限を超えない。既定では 30 秒後である
+- 判断の関数は、この断りを失敗にも起動にも数えず、後ろのレーンの起動を続ける。待ちに入るときは、通常の読み直しの期限と打ち直しの時刻の早い方まで待つ。打ち直しの時刻に起きたら、そのキーを打ち直せる状態に戻し、直前の確かめと起動の許可からやり直す。通常の読み直しより早く起きた分は、起動の期限の回数に数えない（「起こされた読み直し」と同じ）
+- 判断の状態は、起動のキーごとに、期限と最初の試行の照らす時刻と次に打ち直す時刻を覚える。打ち直しで照らす時刻を取り直さないので、間の利用者の停止は効く。起動できたか失敗に数えたとき、起動の候補から無くなったときに忘れる
 
-起動の許可の排他は、これまでと同じに、ハブの応答を受け取るまで持つ。断りを受け取ったステップは排他を放して終わるので、次の打ち直しまでの間、別の計画は起動を判定できる。応答が来ない間は排他が持たれ、別の計画の起動は `parallel-machine.admit-lock` の秒（10 秒）で打ち切って理由 `lock` の起動の待ちになる。応答を待つ間に排他を放すには、答えの無い要求が確保する席を追う仕組みが要るので、この設計では変えない。
+期限を過ぎた打ち直しは `ndf relay spawn` を打たない。`ndf relay ls` を 1 回読み、上から順に当たった結果にする。
+
+| 一覧で分かること | 結果 | 理由 |
+| --- | --- | --- |
+| 一覧を読めない | 直前の確かめの断りと同じく、何も数えない。覚えた値は残し、次の読み直しで確かめ直す | 起動済みか停止済みかを決められない |
+| 期待する名前の動いているラッパーの識別子が、この試行と同じ | 起動の成功 | 起動が済んだ後、結果を記録する前に `run` が終わった打ち直しである |
+| その名前の停止の時刻が、照らす時刻と同じか後 | `stopped`（「利用者の停止」の扱い） | 失敗に数えると照らす時刻を忘れ、次の試行が停止を見落とす |
+| ほか | 起動の失敗 | 旧版のハブの断りが期限まで続いた |
+
+打ち直しが期限の内に別の形で失敗した場合（ハブが応答しないなど）も、失敗に数える前に同じ一覧で停止の時刻を照らし、当たれば `stopped` にする。
+
+期限が効くのは、打ち直しを打つかの判定と、別のプロセスがハブの間に応答を待つ時間である。各 `ndf relay spawn` には期限の残りの秒を `NDF_RELAY_HUB_WAIT` で渡す。一方、`ndf relay spawn` 自身がハブの排他を取れた場合は、今の `hub.submit` と同じに、溜まった要求と自分の要求を処理し終えるまで戻らない。この処理は期限で打ち切らない。停止と起動の途中で打ち切ると、止めたまま起動していないレーンや、登録簿に無いラッパーが残るためである。処理の長さを区切るのは、停止の待ちと起動の確かめのそれぞれの上限である。期限を過ぎて戻っても、結果が成功なら起動の成功にする。
+
+起動の許可の排他は、これまでと同じに、`ndf relay spawn` が戻るまで持つ。断りを受け取ったステップは排他を放して終わるので、次の打ち直しまでの間、別の計画は起動を判定できる。応答を待つ間や、自分がハブとして処理する間は排他が持たれ、別の計画の起動は `parallel-machine.admit-lock` の秒（10 秒）で打ち切って理由 `lock` の起動の待ちになる。この間は後ろのレーンの判定も待ち、自分がハブとして処理する場合は、利用者が設定した残りの秒を超えることがある。応答を待つ間に排他を放すには、答えの無い要求が確保する席を追う仕組みが要るので、この設計では変えない。
 
 打ち直しの案は、費用（既定の 60 秒の読み直しと 120 秒の期限で、旧版の断りが続くレーン 1 本あたり）で次のように比べた。
 
@@ -428,9 +442,10 @@ conductor がどの `next` も打たずに終われば、起動の期限（`para
 | 同じ書き直しのまま、途中で起動の許可の排他を放す | 1 回 | 後ろのレーンは待つ。動いている子の要求が確保する席を追う仕組みが要る | 採らない |
 | 起動のステップの中で排他を放し、5 秒ごとに打ち直す | 約 24 回（許可が要る起動は `ndf relay ls` も同じ回数） | 後ろのレーンが待つ | 採らない |
 | ハブのバージョンを確かめてから打つ | 確かめの分だけ減る | `hub.json` は最後にハブになったプロセスの記録で、今の持ち主は排他と合わせて読む必要がある。確かめと要求の間に旧版が排他を取れるので、断りの扱いは残る。`progress` の層がハブの内部のファイルを読むことになる | 採らない |
-| 判断の関数へ返し、次の読み直しで打つ | 最大 2 回（0 秒と約 60 秒） | 待たない | 採る |
+| 判断の関数へ返し、次の通常の読み直しで打つ | 最大 2 回 | 待たない。期限が読み直しの間隔より短い設定（例: 30 秒と 60 秒）では、打ち直さずに失敗になる | 採らない |
+| 判断の関数へ返し、期限の 4 分の 1 の間隔で打ち直しを予定する | 最大 4 回（約 0・30・60・90 秒） | 待たない | 採る |
 
-代償は、旧版のハブが排他を放してから打ち直すまで、最大で読み直しの間隔（60 秒）遅れることである。ハブは常駐せず、旧版のコマンドが排他を持つのは溜まった要求を処理する間だけなので、起きる頻度は低い。
+代償は 2 つある。旧版のハブが排他を放してから打ち直すまで、最大で打ち直しの間隔（既定 30 秒）遅れる。また、後ろのレーンの起動が長引いて期限を過ぎると、打ち直さずに失敗に数える（次の試行は新しい期限で打つ）。
 
 #### 利用者の停止
 
@@ -460,14 +475,26 @@ conductor がどの `next` も打たずに終われば、起動の期限（`para
 
 ### 起動の試行の識別子に使う作成の時刻
 
-識別子には実行の作成の時刻が要る。ID は計画の名前から作るので、記録を退避した後の別の実行は、同じ ID と同じステップの番号を持ちうるためである。この設計では、作成の時刻をプロセスの中で耐久ワークフローの ID ごとに 1 回だけ読んで覚え、読むときは入出力を読まない（`DBOS.list_workflows` の `load_input=False`・`load_output=False`）。
+識別子には実行の作成の時刻が要る。ID は計画の名前から作るので、記録を退避した後の別の実行は、同じ ID と同じステップの番号を持ちうるためである。この設計では、作成の時刻を覚えず、起動のステップのたびに、入出力を読まない照会（`DBOS.list_workflows` の `load_input=False`・`load_output=False`）で読む。
+
+照会の時間は、配布する DBOS 3.4.0 と SQLite で測った（2026-11-28。8 CPU の開発の環境。ステップの中で 51 回打ち、初回を除いた中央値。記録 1・20・200 件の時点を 3 回ずつ）。
+
+| 読み方 | 1 回の時間 |
+| --- | --- |
+| 入出力を読まない照会 | 0.31〜0.62 ミリ秒 |
+| `DBOS.get_workflow_status`（入出力も読む。入力は計画の仕様と同じ約 300 バイト） | 0.46〜0.77 ミリ秒 |
+| プロセスの中に覚えた値を引く | 0.001 ミリ秒未満 |
+
+覚えて節約できるのは起動 1 回につき 1 ミリ秒未満である。同じステップは `ndf relay spawn` を起動し、一覧の読み取りだけでも約 1.1 秒かかる。この差では、記録の外に写した値を持つ根拠にならない。
 
 | 案 | 起動のステップで増える処理 | 判定 |
 | --- | --- | --- |
-| ステップのたびに `DBOS.get_workflow_status` を呼ぶ | 毎回、状態の照会 1 回と、入出力の読み出し・デシリアライズ | 採らない |
+| ステップのたびに、入出力を読まない照会を打つ | 照会 1 回（1 ミリ秒未満） | 採る |
+| プロセスの中で ID ごとに 1 回読んで覚える | 最初の 1 回。節約は 1 ミリ秒未満で、忘れる時点の規則が増える | 採らない |
+| ステップのたびに `DBOS.get_workflow_status` を呼ぶ | 照会 1 回と入出力のデシリアライズ。入出力が大きいほど増える | 採らない |
+| 流す ID を選ぶときの今の状態の照会（`target_id`）から作成の時刻も取り出し、起動へ渡す | 無し。ただし新しく流す ID はこの時点で記録が無く、読み直しが要る。取り出した値はプロセスの中の写しになる | 採らない |
 | 耐久ワークフローの本体で 1 回読み、ステップの引数で渡す | 無し。ただし耐久のステップの並びと引数が変わり、前のバージョンの記録の再生と合わない | 採らない |
 | 作成の時刻を使わない | 無し。退避の後の別の実行を見分けられない | 採らない |
-| プロセスの中で ID ごとに 1 回、入出力を読まずに読む | `run` のプロセス 1 つにつき最初の 1 回 | 採る |
 
 ### 前の起動の記録を忘れる
 
@@ -509,7 +536,7 @@ conductor がどの `next` も打たずに終われば、起動の期限（`para
 | 耐久の記録のスナップショット | 指示のあった作業の（レーン・作業のキー・スプリントの ID・指示の番号と時刻・分類）と、読んだ時刻、作業ごとの最後の回答の時刻、計画の中止の時刻。終わった作業は分類を「終わった」にする。別の名前のラッパーで持ち越すレーンは、その名前を止まりの理由に載せる | 空の並び（前のバージョンが書いたスナップショット） |
 | 起動の操作（`Launch`） | 候補を作った時の指示の番号、照らす時刻、読み直しの時刻、指示による起動し直しかの印、席が無いと覚えた印、同じキーの打ち直しかの印、旧版のハブに断られた起動の打ち直しの期限 | 0・無し・偽（前のバージョンが記録した操作） |
 | 起動のステップの結果（耐久の記録） | 指示による起動し直しでは、レーン・作業のキー・指示の番号・時刻。待たされた場合は今の `waiting` の項目も持つ | 項目が無ければ起動し直しの待ちに数えない |
-| 判断の状態 | 済んだ指示、記録を忘れた指示のキー、利用者の停止で取り消した作業と停止の時刻、待ちの期限、席が無いと断られた起動のキー、旧版のハブに断られた起動のキーごとの打ち直しの期限と照らす時刻 | 空 |
+| 判断の状態 | 済んだ指示、記録を忘れた指示のキー、利用者の停止で取り消した作業と停止の時刻、待ちの期限、席が無いと断られた起動のキー、旧版のハブに断られた起動のキーごとの打ち直しの期限と照らす時刻と次に打ち直す時刻 | 空 |
 | 待ちの期限（耐久の記録） | 待ちに入る前に記録する期限の時刻 | 前のバージョンの記録には無い。時間切れとして扱う |
 | `<Git 共通ディレクトリ>/ndf/state/dbos/`（実行のキーのロックの置き場） | 開始の排他（キー `lanestart-<計画名>`） | 取られていなければ誰も開始していない |
 | 同じディレクトリ | 対応版のロック（キー `lanescapable-<計画名>`）。指示を読める版の `run` が、実行のキーのロックを取る前に取り（引き継ぎを行う `run` は待ちに入る前に取る）、終わるときは実行のキーのロックより後に放す | 実行のキーのロックが持たれ、これが空いていれば、持っているのは前のバージョンの `run` |
@@ -683,7 +710,7 @@ conductor がどの `next` も打たずに終われば、起動の期限（`para
 メッセージで早まった読み直しは、起動の期限の計算に入れない。今の期限は、読み直しの回数に間隔を掛けて判定する（`run_decide._tick_waits`）。回数に入れると、利用者が別のレーンの再開を指示しただけで、期限内の conductor が失敗扱いになる。そこで次のようにする。
 
 - 待ちに入る前に、期限（今の時刻と待つ秒の和）を耐久ステップで記録する。読み直しは、読んだ時刻をスナップショットに持つ
-- 読んだ時刻が期限より前なら「起こされた読み直し」である。起動の期限の回数を進めず、その周で打った起動の印（`tried`）も消さない。次の待ちは、元の期限までの残りの秒にする。処理中に届いたメッセージは、次の待ちがすぐに受け取り、同じに扱う
+- 読んだ時刻が期限より前なら「起こされた読み直し」である。起動の期限の回数を進めず、その周で打った起動の印（`tried`）も消さない。次の待ちは、元の期限までの残りの秒にする。処理中に届いたメッセージは、次の待ちがすぐに受け取り、同じに扱う。旧版のハブの打ち直しの時刻に起きた読み直しも同じに扱い、打ち直す起動のキーだけを `tried` から外す（「旧版のハブに断られた起動」）
 - 読んだ時刻が期限以後なら、今と同じに回数を進め、次の待ちは間隔の全体にする。メッセージが間隔より短く続いても、残りが減って期限に達する
 - 起こされた読み直しで打った起動は、次の 1 回の時間切れを数えない。起動してからの待ちが、間隔より短い分だけ早く切れないようにするためである
 - 失敗した起動の打ち直しは、時間切れの読み直しまで待つ（失敗したキーの `tried` が残るため）。例外は新しい指示を受けた作業で、「前の起動の記録を忘れる」がその作業のキーの `tried` を消すので、すぐに起動する
@@ -957,8 +984,8 @@ ndf lanes: レーン <レーン> を起動し直した（ラッパー <名前>�
 | 打ち直せない失敗 | `final` になった作業は、同じ指示の間はリクエストを閉じても打たず、次の指示で 1 回だけ打ち直す。開いた起動の失敗は重ねて開かない。回数切れの作業はリクエストを閉じると打ち直す。起動の失敗が開いたまま新しい指示の起動が再び尽きた後も、そのリクエストを閉じれば打ち直す。中止した計画の 2 つの失敗は、次の指示で打ち直す | 同じ指示で打ち直す・次の指示でも打たない |
 | `start` の重なり | 起動の呼び出し・ロック・準備完了の通知・時計を差し替える。引き継ぎを行う `run` が対応版のロックを持ち、前の `run` が実行のキーのロックを放した直後に `start` と直接の `run` を重ねても、どちらも実行のキーのロックを取らず、`start` は子を起動しない。`--handoff` と `--takeover` を併せ持つ子は、開始の排他を取り直して上限なしで待つ。子が通知する前に 2 回目の `start` と直接の `run` を重ねても、子の起動は 1 回で、2 回目の `run_pid` は null。先に待っている直接の `run` があり、前の `run` がロックを放した直後に `start` を重ねても、引き渡しの途中の子がロックを取る。区切りで止めた計画の `start` が起動した待つ `run` でも同じである。別の worktree からでも同じ排他になる。通知せずに終わった子は、指示を読める版のほかの `run` がロックを持てば成功、前のバージョンの `run` なら引き継ぎを行う `run` を 1 回だけ起動し、持ち手が無ければ失敗。子は対象の耐久ワークフローを流すか回復した後、結果を待つ前に通知する。区切り停止の後は次の番号の ID を流し、起こすメッセージもその ID へ送る。記録を開けない場合の `start` は失敗する。期限を過ぎた子は終了を確かめてから失敗を返す。実際の子プロセスと待ちは使わない | ロックが持たれていることを子の取得とみなす・DBOS の起動の前に通知する・計画が終わってから通知する・1 番の ID へ決め打ちで送る・期限切れの子を残す・worktree ごとに排他を分ける |
 | 別の名前のラッパー | 起票の時の手動の起動と同じ形（`launch.goal_prompt` で組んだ複数行の入力が `args` の 1 要素）で、同じ作業を進める別の名前のラッパーがあると、そのレーンだけを起動せず、止まりの知らせにその名前を添える。開発ループはリポジトリ・計画・レーンの一致で当てる。同じリポジトリの別の worktree の入力は当て、別のリポジトリの同じ名前の計画とレーンは当てない（分類とハブの両方で確かめる）。ID が一部だけ一致する入力は当てない。分類の後で手動の起動が先に受理された場合、ハブはその後に届いた自動の起動し直しを `same-work` で断り、手動で起動したラッパーを残す。そのラッパーが止まると起動する。`repo` の無い行の識別は、同じ判定の中で `cwd` ごとに 1 回だけ求める | `args` の要素と ID を直接比べる・部分一致で当てる・2 本目の conductor を起動する・全部のレーンを止める |
-| 起動のステップの打ち直し | 起動の期限切れの後に初めて打つ置き換えは、同じ席の動いているラッパーを止める。その起動のステップを結果の記録の前に打ち直すと、同じ識別子なので止めずに成功を返し、最初と同じ判断の状態になる。続きの起動と中止の起動も同じである。ハブがラッパーを起動した後、登録簿を書く前に中断しても、打ち直しはラッパーの記録の識別子で同じ試行と分かり、止めずに登録簿の行を書き直す。指示による起動し直しは、起こした conductor が先へ進んで直前の確かめが断る場合も、同じ識別子のラッパーが動いていれば成功にする。前のバージョンが起動した同じ席のラッパーは `running` で残る。前の作業の席のラッパーは置き換える。起動の期限切れの後の打ち直しは同じ席でも置き換える。`running` の後も期限を数える。起動の試行の識別子を何度求めても、実行の作成の時刻の読み取りはプロセスの中で 1 回だけで、入出力を読まない | 起動済みの conductor を終了させる・登録簿の識別子だけで見分ける・前の作業のラッパーを残す・期限切れの後も置き換えない・起動のステップのたびに状態を照会する |
-| 旧版のハブ | 新しい種別の要求に「知らないリクエスト」が返ると、対象は止まらない。`--no-wait` の無い要求は頼んだ側が書き直す。`--no-wait` の要求は `older-hub` で返る。起動のステップは眠らずに終わり、失敗にも起動にも数えず、同じ読み直しで後ろのレーンの起動が打たれる。次の読み直しで、同じ照らす時刻と `--keep-seat` の有無で打ち直し、各 `relay spawn` には期限の残りの秒を渡す。`NDF_RELAY_HUB_WAIT` を変えると期限が変わる。期限を過ぎれば打たずに起動の失敗にする。ハブが応答しない場合は、起動の許可の排他が残りの秒まで持たれ、別の計画の起動は理由 `lock` の起動の待ちになり、要求した側は `wait_timeout` の失敗になる。差し替えた時計で確かめる | 旧版が処理できる種別で送る・ステップの中で眠って打ち直す・排他を持ったまま次の打ち直しを待つ・打ち直しごとに期限を数え直す |
+| 起動のステップの打ち直し | 起動の期限切れの後に初めて打つ置き換えは、同じ席の動いているラッパーを止める。その起動のステップを結果の記録の前に打ち直すと、同じ識別子なので止めずに成功を返し、最初と同じ判断の状態になる。続きの起動と中止の起動も同じである。ハブがラッパーを起動した後、登録簿を書く前に中断しても、打ち直しはラッパーの記録の識別子で同じ試行と分かり、止めずに登録簿の行を書き直す。指示による起動し直しは、起こした conductor が先へ進んで直前の確かめが断る場合も、同じ識別子のラッパーが動いていれば成功にする。前のバージョンが起動した同じ席のラッパーは `running` で残る。前の作業の席のラッパーは置き換える。起動の期限切れの後の打ち直しは同じ席でも置き換える。`running` の後も期限を数える。実行の作成の時刻の照会は起動のステップ 1 回につき 1 回で、入出力を読まない | 起動済みの conductor を終了させる・登録簿の識別子だけで見分ける・前の作業のラッパーを残す・期限切れの後も置き換えない・入出力まで読んで照会する |
+| 旧版のハブ | 新しい種別の要求に「知らないリクエスト」が返ると、対象は止まらない。`--no-wait` の無い要求は頼んだ側が書き直す。`--no-wait` の要求は `older-hub` で返る。起動のステップは眠らずに終わり、失敗にも起動にも数えず、同じ読み直しで後ろのレーンの起動が打たれる。期限の秒が読み直しの間隔より短くても、期限の内に打ち直しが予定され、起動の期限の回数は進まない。打ち直しは同じ照らす時刻と `--keep-seat` の有無で打ち、各 `relay spawn` には期限の残りの秒を渡す。`NDF_RELAY_HUB_WAIT` を変えると期限と打ち直しの間隔が変わる。期限を過ぎた打ち直しは `relay spawn` を打たず、同じ試行の識別子のラッパーが動いていれば成功、照らす時刻の後の停止があれば `stopped`（未着手の作業も次の試行で起動しない）、どちらでもなければ起動の失敗、一覧を読めなければ何も数えない。期限の内の別の失敗も、停止があれば `stopped` にする。呼び手の `relay spawn` がハブになって処理が残りの秒を超えても打ち切らず、成功なら成功にする。ハブが応答しない場合は、起動の許可の排他が残りの秒まで持たれ、別の計画の起動は理由 `lock` の起動の待ちになる。差し替えた時計で確かめる | 旧版が処理できる種別で送る・ステップの中で眠って打ち直す・次の通常の読み直しまで打ち直さない・打ち直しのたびに起動の期限の回数を進める・排他を持ったまま次の打ち直しを待つ・打ち直しごとに期限を数え直す・期限切れで停止や起動済みを確かめずに失敗にする・期限を過ぎた成功を失敗にする |
 | 直前の工程と回答待ち | 分類の後、起動のステップの前に、工程の実行が始まった場合と、今の作業の質問かリリースのリクエストが開いた場合は起動しない | 分類の時の値だけで起動する |
 | 利用者の停止 | 中止した計画の中止させる起動がすべて停止で抑えられると `cancel_failed` で終わり、`run` の起動し直しの指示で中止させる起動が出る。停止の時刻を保存できなくても対象は止まり、コマンドは失敗を返す。指示を書いた後、質問待ちで持ち越している間にレーンを止めると、その読み直しで取り消し、停止の記録が期限で消えた後も起動しない。停止の後の回答と計画の中止は起動し、その後の停止は再び起動を抑える。停止していないレーンは、指示が 7 日を超えて持ち越されても起動する。指示より前の停止と別の名前の停止では起動する。起動の候補を作った後の停止は、`--no-wait` の打ち直しと耐久ステップの再生でも同じ時刻で `stopped` になる | 常に指示の時刻を渡す・古い時刻を理由に断る・打ち直しで時刻を取り直す・起動の前の分類で停止を調べない |
 | 起こされた読み直し | 直前に失敗した `next:`・`cancel:` のキーは、起こされた読み直しで新しい指示を読むと打ち直され、期限の回数は 0 から数える。ほかの作業の `tried` は残る。別のレーンの起動を待つ途中にメッセージで起きても回数が進まず、次の待ちは残りの秒になる。間隔より短いメッセージが続いても、元の期限で回数が進んで期限切れになる。起こされた読み直しで打った起動は早く切れない。読んだ時刻の無い前のバージョンの記録は、同じ操作の列になる | 待ちを毎回間隔の全体にする・起こされた読み直しで回数を進める |
@@ -987,7 +1014,7 @@ ndf lanes: レーン <レーン> を起動し直した（ラッパー <名前>�
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4575 | 実装する | — | `plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/run_types.py`、`plugins/ndf/src/ndf/progress/plan/recovery_decide.py`、`plugins/ndf/src/ndf/progress/plan/recovery.py`、`plugins/ndf/src/ndf/progress/plan/handoff.py`、`plugins/ndf/src/ndf/domains/relay/hub_decide.py`、`plugins/ndf/src/ndf/progress/gate/asking.py`、`plugins/ndf/src/ndf/progress/gate/release.py`、`plugins/ndf/src/ndf/progress/gate/entry.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/core/repo_identity.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/contracts/schemas/io/`（`lanes`・`relay`・`loop` の `args` と `result`、`progress.result`）、`plugins/ndf/docs/contracts/`（生成）、`plugins/ndf/src/ndf/core/durable.py`、`plugins/ndf/src/ndf/core/durable_sweep.py`、`plugins/ndf/src/ndf/contracts/conductor_input.py`、`plugins/ndf/src/ndf/contracts/named_cap.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/registry.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/contracts/limits/relay.version-wait.json`、`plugins/ndf/contracts/limits/parallel-run.handoff.json`、`plugins/ndf/contracts/limits/relay.stop-record.json`、`plugins/ndf/src/ndf/domains/loop/cli.py`、`plugins/ndf/src/ndf/domains/loop/control_decide.py`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-parallel.md`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_lane_liveness.py`、`plugins/ndf/tests/progress/test_lane_launch.py`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_run_stall.py`、`plugins/ndf/tests/progress/gate/test_gate_release.py`、`plugins/ndf/tests/core/test_durable.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`、`plugins/ndf/tests/domains/relay/test_relay_decide.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper.py`、`plugins/ndf/tests/domains/loop/test_loop_decide.py`、`plugins/ndf/tests/domains/loop/test_loop_cli.py`、`plugins/ndf/tests/progress/test_plan_recovery_decide.py`、`plugins/ndf/tests/progress/test_plan_recovery.py`、`plugins/ndf/tests/progress/test_plan_handoff.py` |
+| #4575 | 実装する | — | `plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/run_types.py`、`plugins/ndf/src/ndf/progress/plan/recovery_decide.py`、`plugins/ndf/src/ndf/progress/plan/recovery.py`、`plugins/ndf/src/ndf/progress/plan/handoff.py`、`plugins/ndf/src/ndf/domains/relay/hub_decide.py`、`plugins/ndf/src/ndf/progress/gate/asking.py`、`plugins/ndf/src/ndf/progress/gate/release.py`、`plugins/ndf/src/ndf/progress/gate/entry.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/core/repo_identity.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/contracts/schemas/io/`（`lanes`・`relay`・`loop` の `args` と `result`、`progress.result`）、`plugins/ndf/docs/contracts/`（生成）、`plugins/ndf/src/ndf/core/durable.py`、`plugins/ndf/src/ndf/core/durable_sweep.py`、`plugins/ndf/src/ndf/contracts/conductor_input.py`、`plugins/ndf/src/ndf/contracts/named_cap.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/registry.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/contracts/limits/relay.version-wait.json`、`plugins/ndf/contracts/limits/parallel-run.handoff.json`、`plugins/ndf/contracts/limits/relay.stop-record.json`、`plugins/ndf/contracts/limits/relay.older-hub.json`、`plugins/ndf/contracts/limits/relay.hub-wait.json`、`plugins/ndf/src/ndf/domains/loop/cli.py`、`plugins/ndf/src/ndf/domains/loop/control_decide.py`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-parallel.md`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_lane_liveness.py`、`plugins/ndf/tests/progress/test_lane_launch.py`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_run_stall.py`、`plugins/ndf/tests/progress/gate/test_gate_release.py`、`plugins/ndf/tests/core/test_durable.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`、`plugins/ndf/tests/domains/relay/test_relay_decide.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper.py`、`plugins/ndf/tests/domains/loop/test_loop_decide.py`、`plugins/ndf/tests/domains/loop/test_loop_cli.py`、`plugins/ndf/tests/progress/test_plan_recovery_decide.py`、`plugins/ndf/tests/progress/test_plan_recovery.py`、`plugins/ndf/tests/progress/test_plan_handoff.py` |
 
 ## 配布後の確認
 
