@@ -19,7 +19,7 @@ from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import result
 from ndf.core import merge_approval
-from ndf.progress import approval_decide, command, definition, delivery_decide, invoke, model, reopening, run, stages, store
+from ndf.progress import approval_decide, command, definition, delivery_decide, invoke, model, redo, reopening, run, stages, store
 from ndf.progress.gate import delivery_check, requests
 from ndf.progress.gate.answering import github_observe, shared_hub
 from ndf.progress.gate.asking import (
@@ -72,6 +72,11 @@ def revoker(get_hub: Callable[[], GitHub], not_done: str) -> reopening.Revoke:
             raise model.Refused(f"PR {numbers} の承認の取り消しとマージキューからの取り外しを終えられないので、{not_done}: {exc}") from None
 
     return revoke
+
+
+def pull_reader(get_hub: Callable[[], GitHub]) -> redo.PullOf:
+    """作り直しの要否を決めるときに PR を読む口（無ければ None）。"""
+    return lambda number: get_hub().pulls([number]).get(number)
 
 
 def _retry_refusal(machine_id: str, stage: str, state: str, later: Optional[str], by_hand: bool = False) -> Optional[str]:
@@ -373,7 +378,7 @@ def _judge_design(st: store.Store, v: run.View, read: _StageOutput, cwd: Path) -
     if pr is None:
         return _Judgement(True, warnings=(failed + "設計 PR の番号が無い",))
     try:
-        inputs = invoke.resolve_inputs(read.stage, context)
+        inputs = redo.redirect_inputs(redo.for_stage(v, read.stage), invoke.resolve_inputs(read.stage, context))
     except invoke.StageInputError as exc:
         return _Judgement(True, warnings=(failed + str(exc),))
     made = invoke.stage_run(read.stage, step, inputs)
@@ -500,10 +505,23 @@ def _skips(v: run.View, stage: stages.StageDef, judged: _Judgement) -> bool:
     return model.mvv_skip({step.id: judged.report}, step.id, gate) is not None
 
 
+def _record_redo(a: argparse.Namespace, cwd: Path, st: store.Store, read: _StageOutput) -> None:
+    """設計の工程を手で終える前に、開き直しの後の作り直しの要否を記録する（作業場所は作らない）。読めなければ `redo.Stop`。"""
+    if read.stage.id not in redo.redo_decide.DESIGN_STAGE_IDS:
+        return
+    v = run.read(st, a.machine_id)
+    if _finish_refusal(v, a.stage) is None:
+        redo.redo_record(st, v, cwd, pull_reader(shared_hub(cwd)))
+
+
 def _cmd_finish(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
     read = _read_stage_output(a, st)
     if read.errors:
         raise model.Refused(f"{a.stage} の出力が規約に合わない: {'; '.join(read.errors)}")
+    try:
+        _record_redo(a, cwd, st, read)
+    except redo.Stop as exc:
+        return result.stopped(command.TOOL, exc.kind, exc.detail)
     held = skips = False
     if read.stage.gates:
         try:

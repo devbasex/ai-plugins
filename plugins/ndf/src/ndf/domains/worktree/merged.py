@@ -30,7 +30,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Optional, Protocol
+from typing import Any, Iterable, Mapping, Optional, Protocol
 
 from ndf import identity
 from ndf.adapters.git import Git
@@ -135,6 +135,42 @@ def _clean_branch(main: Git, main_dir: Path, branch: str, rec: Record, merge: st
         free = _remove_worktree(main, item, rec, merge) and free
     if free:
         _delete_branch(main, branch, rec)
+
+
+def remove_one(main: Git, branch: str, path: Path, rec: Record, delete_from: Git) -> None:
+    """worktree `path` を外し（未コミットは残す・追跡外は退避・`--force` なし）、`delete_from` の HEAD を基準に
+    `git branch -d` でブランチを消す。"""
+    item = next(i for i in main.worktrees() if os.path.realpath(i.path) == os.path.realpath(path))
+    if _remove_worktree(main, item, rec):
+        _delete_branch(delete_from, branch, rec)
+
+
+def _redo_refusal(main: Git, redo: Mapping[str, Any]) -> Optional[str]:
+    """作り直し用の作業場所を消さない理由（消してよければ None）。"""
+    if not redo.get("needed") or not redo.get("created"):
+        return "NDF が作った記録が無い"
+    path, branch = os.path.realpath(redo["workspace"]["path"]), redo["workspace"]["branch"]
+    if not any(os.path.realpath(i.path) == path and i.branch == branch for i in main.worktrees()):
+        return f"記録のパス {path} がブランチ {branch} の worktree でない"
+    kept = [m["head"] for m in redo["merged"]]
+    outside = [f"^{sha}" for sha in (redo["start"], *kept) if main.commit_or_none(sha) is not None]
+    taken = redo["take_in"]["commits"] if redo["done"] else []
+    own = main.run("rev-list", f"refs/heads/{branch}", *outside, f"^{Git(Path(redo['worktree'])).rev_parse('HEAD')}").split()
+    left = [c for c in own if c not in taken]
+    if left:
+        return f"ブランチ {branch} に、マージも cherry-pick もしていないコミットがある（{', '.join(c[:12] for c in left[:LISTED])}）"
+    return None
+
+
+def remove_redo(main: Git, redo: Mapping[str, Any]) -> Record:
+    """作り直しの記録 `redo` の作業場所とブランチを外す。NDF が作り、全コミットがマージ済みの PR か今の作業場所に入っている
+    ときだけ消す。満たさなければ何も消さず、`stopped` に理由を書く。"""
+    rec = Record()
+    rec.stopped = _redo_refusal(main, redo)
+    if rec.stopped is None:
+        with mainlock.held(main):
+            remove_one(main, redo["workspace"]["branch"], Path(redo["workspace"]["path"]), rec, Git(Path(redo["worktree"])))
+    return rec
 
 
 def _keep_reason(main: Git, branch: str, strategy: Strategy, remote: str) -> Optional[str]:

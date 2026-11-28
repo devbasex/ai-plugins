@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ndf.progress import approval_decide, command, invoke, model, store
+from ndf.progress import approval_decide, command, invoke, model, redo, redo_decide, store
 
 
 def stage_inputs_of(cwd: Path, machine_id: str, step_id: str) -> dict[str, Any]:
@@ -38,6 +38,9 @@ def stage_inputs_of(cwd: Path, machine_id: str, step_id: str) -> dict[str, Any]:
     if not found:
         raise model.Refused(f"ステートマシンのモード {current.snapshot.mode} は判定のステップ {step_id} を持たない")
     inputs = invoke.resolve_inputs(found[0], command.machine_context(current))
+    if found[0].id in redo_decide.DESIGN_STAGE_IDS:
+        names = redo_decide.design_names(current.snapshot)
+        inputs = redo.redirect_inputs(redo_decide.current(current.events, names, current.rev), inputs)
     if approval_decide.objection_bars_skip(lambda: [e for e in current.events if e.draft.row_key == found[0].name], step_id):
         inputs[model.NO_SKIP] = True
     return inputs

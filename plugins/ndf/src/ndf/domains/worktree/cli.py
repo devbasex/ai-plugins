@@ -6,6 +6,7 @@
     ndf worktree session                            # メインディレクトリの逸脱を伝え、設定で有効ならブランチを追従する
     ndf worktree guard [--base <dir>] [--unread] <パス>...   # 書き込み先がメインディレクトリかの案内
     ndf worktree merged <PR番号>... [--snapshot <JSON>]   # マージの後のクリーンアップ（worktree・ブランチ・マージ）
+    ndf worktree remove --machine <ID> --redo <開き直しの番号>   # 開き直した設計の作り直し用の作業場所を外す
     ndf worktree trash --ref <コミット> [--yes --only <退避先>...]   # 本番に出た退避先を挙げる（承認した名前だけ消す）
     ndf worktree init [--force] | check             # 設定を作る・設定の状態を出す
     ndf worktree deps|localenv|testenv ...          # worktree の環境（cli_env）
@@ -17,8 +18,9 @@ from __future__ import annotations
 
 import argparse
 import os
+import subprocess
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 from ndf import cli, identity
 from ndf.adapters import github as github_mod
@@ -51,6 +53,7 @@ COMMANDS = {
     "session": "メインディレクトリの逸脱（未コミットの変更）を伝える文を出す",
     "guard": "書き込み先がメインディレクトリかを判断し、案内の文を出す",
     "merged": "マージ済みの PR のブランチの worktree とブランチを外し、メインディレクトリをマージする",
+    cleanup_decide.REMOVE: "開き直した設計の作り直し用の作業場所とブランチを外す（対象はステートマシンの記録から引く）",
     "trash": "本番に出たブランチの退避先を挙げる。承認した名前だけを消す",
     "init": f"設定（{identity.FIXED_WORDS['ndf_settings_dir']}/worktree.json）を作る",
     "check": "設定の状態とベースブランチ・本番ブランチを出す",
@@ -82,6 +85,9 @@ def _parser() -> argparse.ArgumentParser:
         default=None,
         help="スプリントの開始時のブランチ戦略のスナップショット（create --state-dir が書いたファイル）",
     )
+    r = sub.add_parser(cleanup_decide.REMOVE, help=COMMANDS[cleanup_decide.REMOVE])
+    r.add_argument("--machine", required=True, help="作り直しを記録したステートマシンの ID")
+    r.add_argument("--redo", required=True, type=int, help="開き直しの番号")
     t = sub.add_parser("trash", help=COMMANDS["trash"])
     t.add_argument("--ref", required=True, help="本番に出たコミット（タグ・本番チャネル）")
     t.add_argument("--yes", action="store_true", help="--only の退避先を消す。人が候補を見て承認したときだけ付ける")
@@ -172,6 +178,42 @@ def _merged(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
     return result.result(TOOL, result.OK, summary, rec.items, metrics)
 
 
+def _redo_of(cwd: Path, machine_id: str, number: int) -> Optional[dict[str, Any]]:
+    """ステートマシンの作り直しの記録（番号が `number` の最新の値）。無ければ None。
+
+    この子は進行のモジュールを読まないので、記録は `ndf progress show` の結果の事象から引く。"""
+    argv = cli.ndf_command("progress", "show", machine_id)
+    done = subprocess.run(argv, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", check=False)
+    report = result.last_line(done.stdout)
+    if report is None or report["status"] != result.OK:
+        return None
+    metrics = report["metrics"]
+    found = None
+    for ev in metrics["history"]:
+        if ev["kind"] == "redo_recorded" and ev["rev"] == metrics["rev"] and ev["payload"]["redo"] == number:
+            found = ev["payload"]
+    return found
+
+
+def _remove(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
+    found = _redo_of(args.cwd, args.machine, args.redo)
+    if found is None:
+        return result.stopped(TOOL, "refused", f"このリポジトリのステートマシン {args.machine} に作り直し {args.redo} の記録が無い")
+    rec = merged.remove_redo(Git(where.main_dir), found)
+    if rec.stopped is not None:
+        return result.stopped(TOOL, "refused", f"何も消さない: {rec.stopped}")
+    numbers = "・".join(f"#{m['pr']}" for m in found["merged"])
+    where_is = f"マージ済みの PR {numbers} か {found['branch']}" if numbers else str(found["branch"])
+    warnings = []
+    for item in rec.items:
+        if item["result"] != outcomes.KEPT:
+            continue
+        hint = f"。内容は {where_is} にある。消すなら確かめて git branch -D {item['name']}" if item["kind"] == "branch" else ""
+        why = item["reason"] if "reason" in item else ""
+        warnings.append(f"作り直し用の {item['kind']} {item['name']} が残った: {why}{hint}")
+    return result.result(TOOL, result.OK, "作り直し用の作業場所を片付けた", rec.items, warnings=warnings)
+
+
 def _trash(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
     if args.yes != bool(args.only):
         return result.stopped(TOOL, "invalid", "--yes には承認した退避先の名前を --only で渡す")
@@ -223,6 +265,7 @@ HANDLERS: dict[str, Callable[[argparse.Namespace, repo.Location], dict[str, Any]
     "session": _session,
     "guard": _guard,
     "merged": _merged,
+    cleanup_decide.REMOVE: _remove,
     "trash": _trash,
     "init": _init,
     "check": _check,
