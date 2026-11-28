@@ -749,6 +749,12 @@ def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_pa
         # PR 4781 の r6-3（cross-review の差分）: ほかの行の `#` と後ろの語は参照元の名前として読み、空の並びも受け付ける
         ("passwd: files\ngroup: files\nhosts: files dns # 既定\n", True),
         ("passwd: files\ngroup: files\nhosts:\n", True),
+        # PR 4781 の r7-2（cross-review の差分）: 小文字の i はトルコ語などのロケールで glibc が I と一致させない
+        ("passwd: files\ngroup: files\nhosts: files [success=continue] dns\n", False),
+        ("passwd: files\ngroup: files\nhosts: files [notfound=return] dns\n", True),
+        ("passwd: files\ngroup: files\nhosts: files [UNAVAIL=CONTINUE] dns\n", True),
+        # PR 4781 の r7-3（cross-review の差分）: 行の途中の `#` の後ろの角括弧も、glibc は条件として解析する
+        ("passwd: files\ngroup: files\nhosts: files dns # [既定]\n", False),
     ],
 )
 def test_accounts_listed_only_for_sources_that_list_every_account(tmp_path, monkeypatch, text, listed):

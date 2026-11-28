@@ -465,7 +465,7 @@ _GLIBC_DATABASES = frozenset(
         "shadow_compat",
     )
 )
-# 参照元の条件 `[状態=動作]` に書ける状態と動作（nss_action_parse.c。glibc は ASCII の大文字と小文字を区別しない）
+# 参照元の条件 `[状態=動作]` に書ける状態と動作（nss_action_parse.c。glibc はロケールに従って大文字と小文字を区別しない）
 _NSS_STATUSES = frozenset(("SUCCESS", "NOTFOUND", "UNAVAIL", "TRYAGAIN"))
 _NSS_ACTIONS = frozenset(("RETURN", "CONTINUE", "MERGE"))
 
@@ -527,7 +527,7 @@ def _nss_sources(spec: str) -> Optional[list[tuple[str, bool]]]:
 
     glibc が構文の誤りとして設定の全体を捨てる並びなら None。参照元の名前は空白か `[` までで（`#` も名前の一部）、
     その後に `[状態=動作 ...]` の条件を置ける（`!` は状態の名前の直前にだけ書ける）。状態と動作の名前は、空白・`=`・`]`
-    までを 1 語として、ASCII の大文字と小文字を区別せずに照合する。参照元の名前を読む位置に `[` があれば、glibc は
+    までを 1 語として、ASCII の大文字と小文字を区別せずに照合する（小文字の `i` を含む語は誤りとみなす。`_nss_word`）。参照元の名前を読む位置に `[` があれば、glibc は
     そこで読むのをやめて残りを捨てる。空の並びも glibc は受け付ける。左から 1 回だけ走査するので、長さに比例して終わる。
     """
     sources: list[tuple[str, bool]] = []
@@ -569,12 +569,17 @@ def _skip_space(spec: str, at: int) -> int:
 
 
 def _nss_word(spec: str, at: int) -> tuple[int, str]:
-    """`spec` の `at` から、空白・`=`・`]` の手前までの語を読み、（次の位置, ASCII の大文字にした語）を返す。"""
+    """`spec` の `at` から、空白・`=`・`]` の手前までの語を読み、（次の位置, ASCII の大文字にした語）を返す。
+
+    glibc 2.39 は大文字の綴り（`CONTINUE` など）と、それを使うプログラムのロケールで大文字と小文字を区別せずに比べる
+    （`__strncasecmp`）。トルコ語などのロケールでは小文字の `i` が `I` と一致しないので、小文字の `i` を含む語は glibc が
+    受け付けると確かめられない。そのような語は空文字列を返し、構文の誤りと同じく共有のグループとみなす側へ倒す。
+    """
     start = at
     while at < len(spec) and spec[at] not in _C_SPACE and spec[at] not in "=]":
         at += 1
     word = spec[start:at]
-    return at, word.upper() if word.isascii() else ""
+    return at, word.upper() if word.isascii() and "i" not in word else ""
 
 
 # Linux の POSIX ACL の拡張属性（`system.posix_acl_access`）の項目の種類と、書き込みの権限（<linux/posix_acl.h>）
