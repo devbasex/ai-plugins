@@ -253,7 +253,7 @@ def _watch(args: argparse.Namespace) -> dict:
     # マージの段階がテストのチェックの落ちを読んでいれば、読み直しが pending でも理由は `test_failed` に決まるので待たない
     classifier = Classifier(args.test, args.merge_failed if args.after_merge else None)
     watch = Watch(_unread, args.budget, on_round=_progress, decided=lambda r: classifier.cause(r) == "test_failed")
-    hub = GitHub(args.repo if args.repo else git.Git().remote_repo(), github_mod.client(remaining=watch.remaining))
+    hub = GitHub(_repo_of(args), github_mod.client(remaining=watch.remaining))
     pull = hub.pull(args.pr)
     changed = _target_changed(args, pull)
     if changed is not None:
@@ -267,17 +267,22 @@ def _watch(args: argparse.Namespace) -> dict:
     watched = watch.run()
     kind = watched.cause_by(classifier)
     if kind is None and args.head is not None:
-        # 必須チェックが通ったら PR を読み直す（チェックは承認した SHA に固定して読むので、PR の HEAD が動いても通る。#3702）
-        try:
-            unconfirmed = _confirm_target(args, hub, watch)
-        except github_mod.GitHubError as exc:
-            # 読み直しが API の上限などで失敗した停止にも、下で経過の秒を載せる
-            unconfirmed = _github_stopped(exc)
-        # 経過の秒は、成功でも停止でも、衝突の判定の読み直しを待った分を含める
-        watched = dataclasses.replace(watched, elapsed=watch.clock() - watch.started)
+        watched, unconfirmed = _confirmed(args, hub, watch, watched)
         if unconfirmed is not None:
             return {**unconfirmed, "metrics": _wait_metrics(watched)}
     return _report(args, reader.pull, hub, watched, kind)
+
+
+def _confirmed(args: argparse.Namespace, hub: GitHub, watch: Watch, watched: WatchResult) -> tuple[WatchResult, Optional[dict]]:
+    """必須チェックが通った後に PR を読み直し、経過の秒を付け直した待ちの結果と、成功を返せなければその停止結果（返せれば None）。"""
+    # 必須チェックが通ったら PR を読み直す（チェックは承認した SHA に固定して読むので、PR の HEAD が動いても通る。#3702）
+    try:
+        unconfirmed = _confirm_target(args, hub, watch)
+    except github_mod.GitHubError as exc:
+        # 読み直しが API の上限などで失敗した停止にも、呼び手で経過の秒を載せる
+        unconfirmed = _github_stopped(exc)
+    # 経過の秒は、成功でも停止でも、衝突の判定の読み直しを待った分を含める
+    return dataclasses.replace(watched, elapsed=watch.clock() - watch.started), unconfirmed
 
 
 def _target_changed(args: argparse.Namespace, pull: github_mod.Pull) -> Optional[dict]:
@@ -352,8 +357,13 @@ def _report(args: argparse.Namespace, pull: github_mod.Pull, hub: GitHub, watche
     return result.stopped(TOOL, kind, detail, instance=pull.head_sha, items=items, metrics=metrics)
 
 
+def _repo_of(args: argparse.Namespace) -> str:
+    """対象のリポジトリ名。`--repo` があればそれ、無ければ作業場所の remote から決める。"""
+    return args.repo if args.repo else git.Git().remote_repo()
+
+
 def _hub(args: argparse.Namespace) -> GitHub:
-    return GitHub(args.repo if args.repo else git.Git().remote_repo(), github_mod.client())
+    return GitHub(_repo_of(args), github_mod.client())
 
 
 def _open_pull(hub: GitHub, branch: str) -> Optional[Pull]:
