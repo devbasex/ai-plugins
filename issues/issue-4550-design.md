@@ -91,10 +91,10 @@ flowchart TB
 | I2 | スプリント実行計画 | 計画・作業・依存のそれぞれが空でない理由を持つ | `plan set` と `render` が断る |
 | I3 | スプリント実行計画 | 始めた作業は消せず、種類・課題・依存を変えられない。中止した作業は「中止」のまま計画に残り、同じ名前は使い直せない | `plan set` が断る |
 | I4 | スプリント実行計画 | 作業の課題はスプリントの課題の中にあり、中止していない同じ種類の 2 つの作業に入らない。同じ課題の設計の作業があれば、実装の作業はそれを「マージ」で待つ。未着手の作業は中止した作業を待てない | `plan set` が断る |
-| I5 | スプリント実行計画 | 作業は、依存がすべて満たされ、流れている作業が同時実行数より少ないときだけ始める。回答や `retry` の後の再開も同じ枠を取り直す | 始めない。待つ理由を状態の表示に出す |
+| I5 | スプリント実行計画 | 作業は、依存がすべて満たされ、枠を持つ作業が最後の `plan_set` の上限より少ないときだけ始める。回答や `retry` の後と、取り込み待ちが解けた後の再開も、同じ枠を取り直す | 始めない。待つ理由を状態の表示に出す |
 | I6 | 作業の進行 | 1 つの作業の子のステートマシンは 1 本だけで、済んだ作業は流し直さない | 作成を同じトランザクションで確かめ、2 本目を作らない |
 | I7 | 並列開発計画 | 今の検査（レーン名・無い依存先と輪・課題の重なり・触る場所の重なり）はそのまま当てる | 書き込みを断る（今のとおり） |
-| I8 | 並列開発計画 | コマンドが新しく書くレーン・依存・レーンの 2 番目以降の行は理由を持つ。コマンドが順を作る行（足す・移す・並べ替える・繰り越す）も理由を持つ。そのコマンドが書き換えない古いデータには理由を求めない | `init`・`lane add`・`set`・`move`・`row add`・`row move` が断る。`row carry` と、課題を外す回答（`ndf answer --drop`）は、`--reason` が空か空白だけなら断る |
+| I8 | 並列開発計画 | コマンドが新しく書くレーン・依存・レーンの 2 番目以降の行は理由を持つ。コマンドが順を作る行（足す・移す・並べ替える・繰り越す）も理由を持つ。そのコマンドが書き換えない古いデータには理由を求めない | `init`・`lane add`・`set`・`move`・`row add`・`row move`・`row reason` が断る。`row carry` と、課題を外す回答（`ndf answer --drop`）は、`--reason` が空か空白だけなら断る |
 | I9 | スプリント実行計画 | 対象にする作業の種類は、モードで作業に書けて、工程が有効で、親がまだ終えていない種類である。スプリントの各課題は、対象の種類ごとに、中止していない作業に 1 回入るか、`excluded` に理由つきで載る | `plan set` が断る。中止の後に埋まっていない課題があれば、区間を終えずに知らせる |
 | I10 | スプリント実行計画 | 依存の組み合わせは 2 つだけである。設計の作業は設計の作業を「収束」で待つ。実装の作業は設計か実装の作業を「マージ」で待つ | `plan set` と `render` が断る |
 | I11 | スプリント実行計画 | モードに無い作業と、親の定義でその種類の工程がすべて無効な作業は書けない。`light`・`operation` は設計の作業を持たない。`operation` の実装の作業は 1 つだけである | `plan set` が断る |
@@ -208,13 +208,13 @@ flowchart LR
 | スプリントの事象 `works_running`（書き手 workflow） | 耐久ワークフローが排他を取って読み始めた |
 | スプリントの事象 `works_idle`（書き手 workflow） | 耐久ワークフローが抜けると決めた時点で、最後に読んだ事象の番号。番号は子のステートマシン ID ごとに持つ（番号はステートマシンごとに採番されるため）。親はこの事象自身の番号を基準にする |
 | スプリントの事象 `work_started`（書き手 workflow） | 作業の名前・子のステートマシンの ID・判定に使った `plan_set` の事象の番号・「収束」で待った先ごとの設計 PR の番号と head |
-| スプリントの事象 `work_resumed`（書き手 workflow） | 回答や `retry` の後に再開して、同時実行数の枠を取り直した作業の名前と、判定に使った `plan_set` の事象の番号 |
+| スプリントの事象 `work_resumed`（書き手 workflow） | 回答・`retry`・取り込み待ちの解消の後に再開して、同時実行数の枠を取り直した作業の名前と、判定に使った `plan_set` の事象の番号 |
 | スプリントの事象 `work_rereview`（書き手 workflow） | 設計をやり直す作業の名前と、変わった先ごとの設計 PR の番号・前の head・今の head |
 | スプリントの事象 `work_notice`（書き手 workflow） | 作業の名前（設計の承認待ちは複数）・知らせの種類（承認待ち・失敗・中止・実装の待ち・依存の指定し直し・全作業の終わり）・理由・子の事象の番号 |
 | 子の事象 `base_waiting`（書き手 workflow） | 取り込み待ちを確かめた回数と、起点にまだ無いマージコミット。読み直しの間隔の判定では数えない |
 | 作業のステートマシン | ステートマシンの種類（`level`）は今のスプリントと同じ `sprint`。親の ID の欄にスプリントの ID を持ち、名前は `<スプリント>/<作業>`。定義（工程の並び）は、親が保存した定義と工程の有効・無効の結果から、その作業の種類の工程を取り、無効な工程と親が完了した工程を除いたもの。子を作る時に確定して子の文書に保存し、起動し直しはこれを読むので、最初の工程は変わらない。文脈はスプリントの値と作業の課題 |
 | 計画のステートマシンの事象（`created`・`lane_added`・`lane_changed`） | `goal`・`reason`、レーンの `reason`、依存の理由（`after_reasons`）を足す。`after` の形は変えない |
-| レーンのステートマシンの事象（行の `created`・`row_added`・`row_moved`） | 行の順の理由（`plan_reason`。任意）と、その理由を書いた時点の直前の行のキー（`plan_reason_after`）を足す。行を足す・移す・並べ替える・繰り越すコマンド（`row add`・`row move`・`row carry`・`ndf lanes move`）は、渡された `--reason` を、順を作った行の `plan_reason` に保存する。別のレーンへ移す行に、元の `plan_reason` は写さない（移した先の順の理由ではないため） |
+| レーンのステートマシンの事象（行の `created`・`row_added`・`row_moved`・`row_reasoned`。最後の 1 つはこの設計で足す） | 行の順の理由（`plan_reason`。任意）と、その理由を書いた時点の直前の行のキー（`plan_reason_after`）を足す。行を足す・移す・並べ替える・繰り越すコマンド（`row add`・`row move`・`row carry`・`ndf lanes move`）は、渡された `--reason` を、順を作った行の `plan_reason` に保存する。別のレーンへ移す行に、元の `plan_reason` は写さない（移した先の順の理由ではないため） |
 
 親子の関係は、親の ID の欄で引く。この設計では、作業の子の親をスプリントにする。スプリントの親がレーンなのは、これまでと同じである。承認ゲートとレーンの経路は、子から親を 2 回辿ってレーンの行を引く。
 
@@ -222,7 +222,7 @@ flowchart LR
 
 `after_reasons` と `plan_reason` を別の欄にするのは、これまでの事象をそのまま畳み込めるようにするためである。理由の無い古い計画は、描画で「記録なし」と出る。
 
-`plan_reason` は「直前の行の後にその行を続ける理由」である。`row move`・途中への `row add`・`row carry`・`row cancel` は、操作していない行の直前の行も変える。そこで、直前の行（中止した行を除く）が `plan_reason_after` と違う未着手の行は、描画で「順の理由の指定し直しが要る」と出し、元の理由を添える。理由の無い未着手の行が 2 番目以降になった場合も同じである。先頭になった行は、レーンの `reason` を理由にする。指定し直すには、`ndf lanes row move <計画> <レーン> <行> --index <今の位置> --reason <理由>` を打つ。実行中と終わった行は位置を書き換えられないので（今の決まり）、指定し直しを求めない。理由が無いか直前の行が違えば、描画は「記録なし」と出し、元の理由があれば添える。どの操作がどの行に効くかをコマンドごとに書かず、描画の時に比べて決める。
+`plan_reason` は「直前の行の後にその行を続ける理由」である。`row move`・途中への `row add`・`row carry`・`row cancel` は、操作していない行の直前の行も変える。そこで、直前の行（中止した行を除く）が `plan_reason_after` と違う未着手の行は、描画で「順の理由の指定し直しが要る」と出し、元の理由を添える。理由の無い未着手の行が 2 番目以降になった場合も同じである。先頭になった行は、レーンの `reason` を理由にする。指定し直すには、`ndf lanes row reason <計画> <レーン> <行> --reason <理由>` を打つ（この設計で足す）。位置を変えないので、`row move` の位置の検査（I12a・I18）は当てない。`row move` で今の位置を指定する方法は、後ろに中止した行があると断られるので使えない。実行中と終わった行は、順がもう決まっているので、指定し直しを求めない。理由が無いか直前の行が違えば、描画は「記録なし」と出し、元の理由があれば添える。どの操作がどの行に効くかをコマンドごとに書かず、描画の時に比べて決める。
 
 ### 描画する Markdown
 
@@ -247,6 +247,7 @@ flowchart LR
 | `ndf progress plan render <ステートマシンかファイル>`（新設） | — | Markdown。文書だけで確かめられる検査（形・I1・I2・I10）に当たれば、作らずに理由を返す。スプリントの課題やモードが要る検査（I3・I4・I9・I11・I12）は `plan set` が行う |
 | `ndf lanes render <計画名かファイル>`（新設） | — | Markdown。形・I7・I8 に当たれば、作らずに理由を返す。状態から作るときは I8 を当てず、理由の無い欄は「記録なし」にする |
 | `ndf lanes show <計画名>`（新設） | — | 保存された今の計画を、`init` が受ける `version` 2 の形の JSON で返す。理由の記録が無い欄（更新の前に始めた計画など）と、前の行が変わって指定し直しが要る行の理由は、欄を出さない。そのため、この JSON を新しい計画として渡すと、検査が埋める欄を示して断る。行と `after` の出し方は表の下 |
+| `ndf lanes row reason <計画> <レーン> <行> --reason <理由>`（新設） | 順の理由 | 未着手の行の `plan_reason` と `plan_reason_after` を、位置を変えずに書く（事象 `row_reasoned`）。未着手でない行と、空か空白だけの理由は断る |
 | `ndf lanes status <計画>`（変更） | — | 今の出力はレーンの `after` の宣言を出す。この設計では、各レーンが今待っている依存先（満たしていない `after`）を足す |
 | `ndf progress works <ステートマシン>`（新設。内部） | 下の「耐久ワークフローの起動と回復」のコマンドが切り離して起動する | 同じスプリントで同時に動くのは 1 本に限る |
 | `ndf progress wait <ステートマシン> [--after <番号>] [--timeout <秒>]`（変更） | 知らせの番号・待つ秒の上限 | 計画のあるスプリントでは、番号より後の知らせか、区間の終わりで返る。返りの `next` に、次に打つ 1 行を持つ。上限に当たれば今と同じ `stopped`（`wait_timeout`）を返す。`--timeout 0` は表の下 |
@@ -260,7 +261,9 @@ flowchart LR
 
 子の承認ゲートの回答は、今の `ndf answer <子の ID>` で書く（課題を外す回答は「設計の承認」）。止まった作業は、原因を直して子に `retry`、やめるなら子に `cancel` を打つ。
 
-`lanes show` は、中止していない行を今の順で出し、行を指す `after` のキーを、出力順のキーに書き換える。`init` は渡された順に行へ `r1`・`r2` とキーを振るが、並べ替え（`row move`）は元のキーを残すためである。たとえば行 `r1`・`r2` を入れ替えたレーン A の `r2`（先頭になった行）を待つ `A/r2` は、`A/r1` として出る。中止した行を指す `after` は、その待ちが済んでいるので出さない。行がすべて中止のレーンと、そのレーンを指す `after` も出さない。
+`lanes show` は、これから流す分を新しい計画として登録できる JSON を返す。出すのは未着手と実行中の行で、完了した行と中止した行は出さない。完了した行を出すと、新しい計画では未着手になり、同じ課題を持つ別のレーンがあるときに重複の検査で断られるためである（今の検査は実行中と未着手の行だけを数える）。終わった行の履歴は `lanes render` で読む。
+
+行は今の順で出し、行を指す `after` のキーを、出力順のキーに書き換える。`init` は渡された順に行へ `r1`・`r2` とキーを振るが、並べ替え（`row move`）は元のキーを残すためである。たとえば行 `r1`・`r2` を入れ替えたレーン A の `r2`（先頭になった行）を待つ `A/r2` は、`A/r1` として出る。出さない行を指す `after` は、その待ちが済んでいるので出さない。出す行の無いレーンと、そのレーンを指す `after` も出さない。
 
 `wait --timeout 0` は待たずに今の状態を返す。レーンの生死の判定（`src/ndf/progress/lane/liveness.py`）がこの結果を読むので、計画のあるスプリントの作業の区間でも、今の 3 つの区分を保つ。上から先に当たったものを返し、`--after` の番号は見ない。
 
@@ -369,12 +372,17 @@ sequenceDiagram
   - この設計では、「実装」の工程は、作業がすべて終わった後に親が集約する。親は単位の流し（#3702 の `run_stage`）をもう一度は通さず、開始前の確かめ（`prepare`）も単位 PR の一覧の取得（`merged_pulls`）も打たない（`operation` の直接の経路は下の「作業のブランチ」）
     - 子は、工程「実装」の出力に、確定した単位の並びと、単位ごとの PR の番号とマージコミットを残す。親はこの出力を読む
     - 親が確かめ直すのは 3 点である。親の定義での承認の照合（「分け方の承認の照合」。手元の記録の読み取り）、実装対象の作業がすべて完了していること、スプリントブランチの先端である
-    - 先端の確かめは #3702 の `sprint_pr` をそのまま使う。スプリントブランチを 1 回取得し、スプリントの作業場所を、最後に取り込んだ単位のマージコミット（ほかの単位のマージコミットをすべて祖先に持つもの）まで進める。比べるのは、進めた後の作業場所の HEAD とリモートの先端である。単位が 1 つも無ければ進めず、今の HEAD を比べる
+    - 先端の確かめは #3702 の `sprint_pr` を使う。足すのは、取得に起点の ref を含めることだけである。起点とスプリントブランチを 1 回の `git fetch` で取得し、スプリントの作業場所を、最後に取り込んだ単位のマージコミット（ほかの単位のマージコミットをすべて祖先に持つもの）まで進める。比べるのは、進めた後の作業場所の HEAD とリモートの先端である。単位が 1 つも無ければ進めず、今の HEAD を比べる
     - 違えば、未レビューのコミットがあるものとして止まり、PR も `gathered` の記録も作らない。回復も #3702 と同じである。利用者が、停止の理由が示すコミットの範囲を確認し、含めてよければ作業場所をその先端まで fast-forward で進めて `next` を打ち直す。打ち直しでは、利用者が進めた HEAD までをスプリントの PR に含める。手元にだけあるコミットは、NDF から送らない
     - `gathered`（後の工程「コードレビュー」が差分を調べ始めるコミット）は、レビュー済みと確かめられないコミットの手前にする。利用者が含めてよいと判断したコミットも、単位のレビューは経ていない。最後の単位のマージコミットが他の単位のマージコミットを含んでいても、単位の間に直接入ったコミットがあるかもしれないので、それだけではレビュー済みの根拠にしない
-    - 調べるのは、起点に無いコミットのうち、スプリントブランチの第 1 の親をたどった並び（`git rev-list --first-parent`）である。起点の取得がスプリントごとに 1 回増える。次のどれかに当たるコミットはレビュー済みと読む。(1) 子の出力にある単位の PR のマージコミット、(2) 起点を取り込んだだけのマージ（第 2 の親が起点にあり、中身が自動のマージの結果と同じ）、(3) コードのファイルを変えないコミット
-    - 当たらない最初のコミットがあれば、その第 1 の親を `gathered` にする。後ろの単位の差分はもう一度レビューする。当たらないコミットが無ければ、先端を `gathered` にする。単位が 1 つも無いスプリントも同じ規則で、起点に無いコードの変更はコードレビューの対象に残る
+    - 調べるのは、起点に無いコミットのうち、スプリントブランチの第 1 の親をたどった並びで、古い順に見る（`git rev-list --first-parent --reverse`。`--reverse` が無いと新しい順に返る）。次のどれかに当たるコミットはレビュー済みと読む
+      1. 子の出力にある単位の PR のマージコミット
+      2. 単位の PR を rebase で取り込んだコミット。設定の `merge.commit` が `rebase` だと、子の出力のマージコミットは取り込んだ並びの末尾だけである。子の出力に残すレビューした HEAD の、起点とスプリントブランチに無いコミットと `git patch-id --stable` が一致するコミットを、レビュー済みと読む。HEAD が手元に無ければ当てず、取得もしない
+      3. 起点を取り込んだだけのマージ（第 2 の親が起点にあり、中身が自動のマージの結果と同じ）
+      4. コードのファイルを変えないコミット。マージも含め、第 1 の親との差分を、今の `range_diff_kinds`（`.ndf/project.json` の `docs.files` でコードと文書を分ける）で調べる。`git diff-tree` の既定はマージの差分を返さないので使わない
+    - 当たらないコミットがあれば、そのうち最も古いものの第 1 の親を `gathered` にする。後ろの単位の差分はもう一度レビューする。当たらないコミットが無ければ、先端を `gathered` にする。単位が 1 つも無いスプリントも同じ規則で、起点に無いコードの変更はコードレビューの対象に残る
     - PR に含める範囲（HEAD まで）と、レビュー済みの範囲（`gathered` まで）は別である。`gathered` を親の文脈へ記録して、スプリントの PR を開く
+    - `gathered` を決めるには起点の先端が要る。起点を別の `git fetch` で取得すると集約ごとに通信が 1 回増えるので、先端の確かめの取得に含める。起点のリモートがスプリントブランチのリモートと違う場合だけは 1 回で取得できないので、分けて取得する。取得済みの起点の参照で代える案は、古い起点を基準にすると起点の取り込みを見分けられないので採らない
     - スプリントの PR を開くのは、スプリントブランチに起点に無いコミットがあるときである。そのコミットが無ければ、PR を開かずに `gathered` だけを記録して「実装」を終える。PR を対象にする後の工程は該当なしで終え、計画のコメント（「閉じる」）は最後にマージした設計 PR に残す
 - **作業の種類と工程**: 作業が持つ工程は次の表のとおりで、親の定義にあって有効で、親がまだ終えていないものだけを持つ
 
@@ -395,7 +403,7 @@ sequenceDiagram
 
 設計の作業を書けるモードでは、設計承認ゲートの無い定義はできない。承認ゲートを持つ工程は、今の決まり（`stages.gate_refusal`）で、`ndf progress disable` でもプロジェクトの設定でも無効にできないためである。ゲートと設計 PR のマージを持つ工程は、#3702 の後、`standard`・`legacy-refactor` が「ドキュメントレビュー」、`documentation` が「設計」である。そのため設計の作業は `converged` と `merged` に届き、計画を求めて `next` が止まる工程はモードだけで決まる（「計画が要るとき」の表）。`documentation` の「ドキュメントレビュー」は無効にでき、そのときは設計の作業がこの工程を持たないだけである。
 
-- **作業のブランチ**: 設計の作業は自分の作業場所とブランチ（`design/` で始まる名前）を作る。設計ブランチは `Strategy.pr_target("doc", <スプリントブランチ>)` が返すブランチから切り、そのブランチへ PR を出してマージする。返るのは、設定の `branch_strategy.sprint.doc_prs` が `base` ならベースブランチ、`sprint` ならスプリントブランチである。[#3702](https://github.com/devbasex/ai-plugins/issues/3702) の `design-sync` は、同じ値を PR のマージ先の照合に使う。承認した文書を取り込む先は、設定によらずスプリントブランチである
+- **作業のブランチ**: 設計の作業は自分の作業場所とブランチ（`design/` で始まる名前）を作る。設計ブランチは `Strategy.pr_target("doc", <スプリントブランチ>)` が返すブランチから切り、そのブランチへ PR を出してマージする。返るのは、設定の `branch_strategy.sprint.doc_prs` が `base` ならベースブランチ、`sprint` ならスプリントブランチである。[#3702](https://github.com/devbasex/ai-plugins/issues/3702) の `design-sync` は、同じ値を PR のマージ先の照合に使う。承認した文書を取り込む先は、設定によらずスプリントブランチである。`pr_target` に渡すスプリントブランチは親のものである
   - 実装の作業は、始める手前でスプリントブランチへ起点を取り込み、単位のブランチを切る
   - 計画のあるスプリントでは、レビューの単位の欄の無い実装の作業は、作業の全体を 1 つの単位にする（費用の増分は決定 11）
   - `operation` は例外で、単位の見出しが無ければ今の直接の経路（`impl` を 1 本）を子が流す。実装の作業が 1 つに限られ（I11）、並行する衝突が起きないためである。スプリントの PR はこの経路が開くので、親は `impl` を流し直さず、`gathered` の記録だけをして「実装」の工程を終える。`gathered` の決め方は上の「`gathered`」の規則と同じで、単位のレビューが無いので、起点に無いコードの変更はコードレビューの対象に残る
@@ -407,7 +415,7 @@ sequenceDiagram
 - **作業の開始**: 子を起動するのは耐久ワークフローだけで、次の順で打つ
   1. 同じトランザクションで、最後の `plan_set` が判定に使ったものと同じで、作業がまだ始まっていないことを確かめて `work_started` を書く。違えば何も始めず、読み直す。`plan set` の側も同じトランザクションで `work_started` を確かめる（I3）
   2. 子を作る（名前から ID が決まるので、打ち直しても 1 本）
-  3. 実装の作業は、スプリントブランチへ起点を取り込む。`merged` で待った作業は祖先も確かめ（「依存の判定」）、取り込み待ちなら次へ進まない
+  3. 実装の作業は、スプリントブランチへ起点を取り込む。`merged` で待った作業は祖先も確かめ（「依存の判定」）、取り込み待ちなら次へ進まず、枠を放す
   4. 子の `next` を打つ（内部の関数。「入出力のコントラクト」）
   - 子の最初の工程が「実装」のときは、手順 3 で取得した起点とスプリントブランチの先端の SHA を、この起動の入力として開始前の確かめ（`prepare`）へ渡す。`prepare` はスプリントブランチを取得し直さず、この SHA を使う。単位の push が non-fast-forward で断られたら（取得の後に別の子がマージした）、取得して照合からやり直す。打ち直し・回答や `retry` の後の起動・最初の工程が「実装」でない子には渡さず、`prepare` が今のとおり取得する
   - 作業場所は子の間で共有するので、`prepare` は開始のコミットの SHA を 1 回だけ確定する。承認の照合、単位の組み立て、単位の起動の記録、push はこの SHA を使う。push の送り元は `HEAD` ではなくこの SHA にする。push の直前に、スプリントの排他の中で作業場所の HEAD がこの SHA のままかを確かめ、違えば照合からやり直す
@@ -421,7 +429,7 @@ sequenceDiagram
   - `merged` は、承認したマージの記録で判定する。設計の作業は子の定義のマージのステップがすべて済んだ時点、実装の作業は全部の単位の PR がスプリントブランチへマージされた時点である
   - 子の中止は、どちらの依存も満たさない。手で `finish` した作業は、対象の PR がマージ済みのときだけ `merged` を満たす
   - この設計では、`merged` の記録だけでは後続を始めない。`merged` で待つのは実装の作業だけである（I10）。耐久ワークフローは、子を作った後、子の `next` を打つ前に、スプリントブランチへ起点を取り込む。依存先のマージコミットがすべて、取り込んだ後のスプリントブランチの祖先であることを確かめる。マージコミットは、依存先の子が工程の出力に残す。この確かめは起点の取り込みで取得した内容を使い、取得を足さない
-  - 祖先でなければ「取り込み待ち」として、子の最初の工程を始めない。子の ID は決まっているので、確かめた回数は子の事象 `base_waiting` に残す。取り込み待ちの作業は同時実行数に数えないが、耐久ワークフローは抜けない
+  - 祖先でなければ「取り込み待ち」として、子の最初の工程を始めない。子の ID は決まっているので、確かめた回数は子の事象 `base_waiting` に残す。取り込み待ちの作業は `base_waiting` を書いた時点で枠を放すが、耐久ワークフローは抜けない。取り込みの確かめは枠を持たずに続ける。通った後は、枠が空いている読み直しで `work_resumed` を書いて枠を取り直してから、子の `next` を打つ。空きが無ければ待たせる
   - 読み直しの間隔が過ぎた周だけ、起点とスプリントブランチを取得し直して確かめる。確かめ直しが上限の回数（`contracts/limits/sprint-run.works.json`）に達したら、子の最初の工程を失敗にして知らせる。利用者は子に `retry` を打つ
   - 取得し直す前に `git ls-remote` で先端の変化を確かめる案は採らない。先端が変わらないとき、`git fetch` はオブジェクトを受け取らず、通信は `ls-remote` と同じ参照の一覧の問い合わせである。先端が変われば、`ls-remote` を先に打つ案は通信が 1 回増える。再開までの時間はどちらも読み直しの間隔で決まる
 - **収束の取り消し**: 後続の設計の承認とマージは、先の設計がマージされる前には進めない
@@ -447,13 +455,17 @@ sequenceDiagram
   - 回答を取り消して待ちへ戻すときは、取り消す回答が外した課題だけを親の課題へ戻し、その回答が繰り越した行を取り消す。ほかの子の回答で外した課題は戻さない（今の「回答の前の一覧へ丸ごと戻す」方法は親に使わない）。計画は書き換えていないので、作業と依存も元に戻る
 - **分け方の承認の照合**: 下の「分け方の承認の照合」で行う
 - **同時実行数**: この設計では、子の工程が実際に流れている数を数える。承認待ち・失敗の子は数えないので、依存の無い作業は進む。上限は計画の `max_parallel` である。無ければ上限の設定（`contracts/limits/sprint-run.works.json`。値は 3）を使う
-  - `plan set` は、上限（`max_parallel`。欄を消せば既定の値）を、枠を持つ作業の数より小さくする変更を断り、今の数を示す。上限を超えて流れる時間を作らないためである。利用者は、本数が減ってから打ち直す。枠を持つ作業は、始めたか再開して、承認待ち・失敗・終了になっていない作業である。`work_started`・`work_resumed` を書く側は読んだ `plan_set` が最新であることを、`plan set` は枠を持つ作業の数を、それぞれ同じトランザクションで確かめる
-  - 回答や `retry` の後の再開も、同じ耐久ワークフローが空きを確かめてから打つ。空きが無ければ待たせ、再開する作業を未着手の作業より先に流す
+  - `plan set` は、上限（`max_parallel`。欄を消せば既定の値）を、枠を持つ作業の数より小さくする変更も受け付ける。利用者に、本数が減るのを待って打ち直させないためである
+    - 開始と再開には、最後の `plan_set` の値（要求した上限）をすぐ当てる。流れている作業は止めない
+    - 有効な上限は、要求した上限と枠を持つ作業の数の大きい方である。作業が終わるごとに下がり、数が要求した上限まで減ると一致する。受け入れ条件の「上限を超えない」は、この有効な上限に当てる
+    - `show` は、超えている間、有効な上限・要求した上限・枠を持つ作業の数を出す。値は事象から導き、別には保存しない
+  - 枠を持つ作業は、始めたか再開して、承認待ち・失敗・取り込み待ち・終了になっていない作業である。`work_started`・`work_resumed` を書く側は、読んだ `plan_set` が最新であることを同じトランザクションで確かめる
+  - 回答や `retry` の後の再開も、同じ耐久ワークフローが空きを確かめてから打つ。空きが無ければ待たせ、再開する作業を未着手の作業より先に流す（取り込み待ちが解けた作業を含む）
   - この設計では、作業の数のほかの上限を次のように分ける
 
 | 何を抑えるか | 上限 | 数える範囲 | 予約と解放 |
 | --- | --- | --- | --- |
-| 流れている作業 | 計画の `max_parallel` | スプリントごと | 作業を始めると決めた時に数え、子が承認待ち・失敗・終了になれば外す |
+| 流れている作業 | 計画の `max_parallel` | スプリントごと | 作業を始めるか再開すると決めた時に数え、子が承認待ち・失敗・取り込み待ち・終了になれば外す |
 | 流れている単位の実装のプラン | #3702 の `named_cap` の値（今の単位の上限） | スプリントごとに 1 つで、全部の子が共有する | 親の作業の保存先に枠を置き（`ndf.slot_pool` の仕組み）、子はプランを起動する前に 1 本予約し、プランが終わるかプロセスが消えたら解放する |
 | 子の `claude` の起動 | 重い起動のスロット（`ndf.slot_pool`。メモリの重みで数える） | マシン全体 | 今と同じく起動のたびに取り、終了で解放する。空きが無ければ待ち、待ちの上限を超えれば起動せずに作業の失敗にする |
 | レーンと名前つきのラッパー（名前を付けて起動した `ndf relay`。claude を起動して会話を切り替えるラッパー） | レーン数の上限（`relay.max-named`） | マシン全体 | 変えない。子の `claude` はこの数に数えない |
@@ -541,7 +553,14 @@ sequenceDiagram
 
 子の承認の回答は子にしか無い。全部の子のドキュメントレビューが済むと親の工程の行も終了になるが、承認の記録の取得元は子のままである。実装の開始も、最後の親の集約も同じ規則で読む。
 
-設計の作業の子は、自分の課題の承認の記録を #3702 の形で作る。承認した文書の取り込み（`design-sync`）と照合は、スプリントの作業場所で行う。
+設計の作業の子は、自分の課題の承認の記録を #3702 の形で作る。ただし #3702 は、入力の `branch` を、承認記録の `sprint_branch`（承認した文書を取り込むブランチ）にそのまま使う。設計の子の `branch` は設計ブランチなので、このままでは `design-sync` の宛先の照合が合わない。この設計では、子の文脈に設計用と取り込み先を分けて持たせる。
+
+| 文脈のキー | 値 | 使う処理 |
+| --- | --- | --- |
+| `worktree`・`branch` | 設計の作業場所と設計ブランチ | 設計・レビュー・設計 PR。`units check` がレビューした HEAD と作業場所の HEAD を照らす |
+| `sprint_worktree`・`sprint_branch`（この設計で足す） | 親の作業場所とスプリントブランチ | `units check` が出力する `design_units.branch`（承認記録の `sprint_branch` になる）。`design-sync` の作業場所と、宛先の照合に使う「文脈のブランチ」 |
+
+`sprint_worktree`・`sprint_branch` の無いステートマシンは、今のとおり `worktree`・`branch` を使う。承認した文書の取り込みと照合は、`doc_prs` がどちらの値でもスプリントの作業場所で行う。
 
 実装の作業の子は、開始の手前で次の順に確かめる。どれかに当たらなければ、始めずに理由を返す。承認が要らないモードでは 1〜3 を行わず、4 だけを行う。
 
@@ -627,10 +646,12 @@ sequenceDiagram
 
 レーンの conductor は今と同じ `ndf progress next` と `wait` を打つ。子の承認ゲートの質問とリリースのリクエストは、親の ID を子→スプリント→レーンと辿ってレーンの行を引いてから、並列開発計画へ載せる。ただし設計の承認の質問は、子ごとには載せない。子の質問は子に持ち、並列開発計画にはスプリント単位の質問を 1 件だけ開く。
 
-- 質問の ID は、待っている子ごとの ID と提示の識別子（承認資料を書くたびに発行する `presentation`）の組から作る。質問は待っている子の ID・設計 PR・head を持つ
-- 耐久ワークフローは、承認待ちの知らせ（`work_notice`）と質問を 1 つのトランザクションで書く。読み直しのたびに、今の組に当たる質問が開いているかを確かめ、無ければ開く
-- 対象の子が中止・やり直し・head の変化で組から外れたら、古い質問を理由つきで閉じ、残る待ちがあれば新しい組で開き直す
-- オーガナイザーは利用者に 1 回問い、回答を子ごとに `ndf answer <子の ID>` で書く。対象の子のすべてに回答が載ると、質問は閉じるレーンが止まっていないかの判定では、親のスプリントの知らせ（`work_notice`）に子の承認待ちがあれば、正常な待ちとして扱う。
+- 質問は、待っている子ごとに、子の ID・設計 PR・head と、提示した時点の回答のルート（`routes`。質問の id・`--head`・`--material-sha256`・`--presentation` などを固定した `ndf answer` のコマンド）を持つ。質問の ID は、子の ID と提示の識別子（承認資料を書くたびに発行する `presentation`）の組から作る
+- 耐久ワークフローは、承認待ちの知らせ（`work_notice`）と質問を 1 つのトランザクションで書く。読み直しのたびに、待っている子の今の提示がどれかの開いた質問に含まれるかを確かめ、含まれない子があれば、その子の分の質問を開く
+- オーガナイザーは利用者に 1 回問い、回答を子ごとに、質問が持つその子のルートで書く。一部の子に回答が載っただけでは、質問を閉じず、開き直さない。残りの子の回答も同じ質問のルートで受ける。対象の子のすべてに回答が載ると、質問は閉じる
+- 回答の無い子が中止・やり直しになるか、提示の識別子が変わったら、古い質問を理由つきで閉じ、回答の無い待ちが残れば今の提示で開き直す。head が同じでも、資料を出し直して識別子が変われば閉じる。`ndf answer` が古い提示への回答を断るためである
+
+レーンが止まっていないかの判定では、親のスプリントの知らせ（`work_notice`）に子の承認待ちがあれば、正常な待ちとして扱う。
 
 ## 非機能の実現方式
 
@@ -864,7 +885,7 @@ sequenceDiagram
 | `operation` の経路 | 単位の見出しの無い `operation` の作業は、単位の PR を作らない | 作業の全体を単位にする |
 | 名前の重複と無効な工程 | 同じ名前の作業を持つ計画は `plan set` と `render` が断る。`--disable` した工程は子で流れない | 後の作業で上書きする、モードの定義から子を作る |
 | 課題を外す回答 | 子への `--drop` で、親の課題から除かれ、レーンの次の行へ入り、残る作業は進む。行の順の理由は回答の `--reason` で、空なら回答を断る。親に課題が残れば、子の課題をすべて外せて、子は設計 PR をマージして終わる。全部外れた未着手の作業を待つ、課題の残る作業は、依存を指定し直すまで始まらず、知らせが出る。2 つの子が外した後で片方を取り消すと、その課題だけが戻る | 子だけから除く、レーンの行が無いとして断る、理由の無い行を作る、子の課題だけで全件除外を断る、外れた作業への依存を無いものにする、回答の前の一覧へ丸ごと戻す |
-| 実装の集約 | 親は単位の一覧の取得と開始前の確かめを呼ばない。リモートの先端が作業場所の HEAD と違えば、PR を開かず `gathered` を記録しない。利用者が作業場所を先端まで進めて打ち直すと通り、足したコードのコミットはコードレビューの差分に入る。単位 A と B のマージの間に直接入ったコードのコミットがあれば、`gathered` はその手前になる。文書だけのコミットと、起点を取り込んだだけのマージは境目にしない。単位が無くても完了し、起点に無いコードの変更はコードレビューの差分に入る。そのコミットが無ければ PR を開かない | 単位の流しをもう一度通す、マージコミットとだけ比べて回復できなくする、利用者が進めた HEAD を `gathered` にする、最後の単位のマージコミットを `gathered` にする、単位が無いのに先端を `gathered` にする、最後の単位の出力を必須にする |
+| 実装の集約 | 親は単位の一覧の取得と開始前の確かめを呼ばない。リモートの先端が作業場所の HEAD と違えば、PR を開かず `gathered` を記録しない。利用者が作業場所を先端まで進めて打ち直すと通り、足したコードのコミットはコードレビューの差分に入る。単位 A と B のマージの間に直接入ったコードのコミットがあれば、`gathered` はその手前になる。直接入ったコードのコミットが 2 つあれば、古い方の手前になる。コードを持ち込むマージは境目になる（コードの分類は `docs.files` に従う）。文書だけのコミット、起点を取り込んだだけのマージ、rebase で取り込んだ単位の複数のコミットは境目にしない。起点とスプリントブランチの取得は 1 回である。単位が無くても完了し、起点に無いコードの変更はコードレビューの差分に入る。そのコミットが無ければ PR を開かない | 単位の流しをもう一度通す、マージコミットとだけ比べて回復できなくする、利用者が進めた HEAD を `gathered` にする、最後の単位のマージコミットを `gathered` にする、単位が無いのに先端を `gathered` にする、最後の単位の出力を必須にする |
 | 単位の同時実行 | 2 つの子が単位を流しても、流れる単位のプランは合わせて上限の本数までである。落ちた子の予約は解放される | 子ごとに上限を持つ |
 | 計画のコメントの同期 | 投稿の記録があり本文が同じなら、同期は GitHub を呼ばない | 工程のたびにコメントを読む |
 | 並列開発計画の操作 | 止めた計画は、名前でも手元の `version` 1 の JSON でも再開する。`row add`・`row move`・`row carry`・`lanes move` の理由が描画に出る。`set --touches --request` は今のとおり働く | 再開で形を検査する、元の理由を写す、引数を落とす |
@@ -873,13 +894,13 @@ sequenceDiagram
 | 非機能（運用） | `show` が作業の状態と待つ理由を返す | 待つ理由を落とす |
 | 子の起動の入口 | 公開の `next`・`units run`・`work` は子を流さない。内部の関数からだけ流れる。起動された `work` が起動する側より先に動いても受け付けられ、2 回目は断られる。計画のある親の `units run` は単位を直接は起動しない | 公開の入口を子に通す |
 | 承認の記録の取得元 | 全部の子が承認を受け、親の工程の行が終了になった後も、実装の開始と親の集約は子の記録を読んで通る | 親の行の状態で取得元を切り替える |
-| 設計 PR のマージ先 | `doc_prs` が `base` と `sprint` のそれぞれで、設計 PR の宛先と取り込みの照合が同じブランチになる | 宛先をベースブランチに固定する |
+| 設計 PR のマージ先と取り込み | `doc_prs` が `base` と `sprint` のそれぞれで、子の承認の記録の `sprint_branch` は親のスプリントブランチになり、`design-sync` がマージ先を照らして親の作業場所へ取り込む | 宛先をベースブランチに固定する、記録に設計ブランチを残す、設計の作業場所で取り込む |
 | 先の設計の受け渡し・ゲートの工程 | 後続の子の文脈に、先の設計 PR の番号・head・読む文書のパスが載り、やり直しでは新しい head になる。手元にある head は取得しない。設計書を省いた先では実装計画のパスが載る。設計承認ゲートを持つ工程の無効化は断られる | head を渡さない、毎回取得する、パスを課題番号から組み立てる |
-| `wait --timeout 0`・レーンの質問 | 回答待ち・稼働中・conductor の操作待ちを生死の判定が区別できる。設計の作業が 2 つでも、並列開発計画の質問は 1 件である。知らせの直後に落ちても起動し直しで質問がそろい、子の中止ややり直しで古い質問は閉じる | 稼働中を操作待ちと返す、子ごとに質問を開く、古い質問を残す |
+| `wait --timeout 0`・レーンの質問 | 回答待ち・稼働中・conductor の操作待ちを生死の判定が区別できる。設計の作業が 2 つでも、並列開発計画の質問は 1 件である。知らせの直後に落ちても起動し直しで質問がそろい、子の中止ややり直しで古い質問は閉じる。1 つの子に回答を書いた直後に読み直しても、新しい質問を開かず、残りは同じ質問のルートで通る。同じ head で資料を出し直すと古い質問は閉じる | 稼働中を操作待ちと返す、子ごとに質問を開く、古い質問を残す、一部の回答で開き直す、ルートを持たない |
 | #4050 の待ちの解除 | 止まった耐久ワークフローは、`implementation_released` を未読として起動し直る | レーンの事象だけを書く |
 | 開始前の取得 | 最初の工程が「実装」の子の起動では、`prepare` がスプリントブランチを取得しない。push が断られれば取得して照合からやり直す。照合の後に作業場所の HEAD が進むと、その HEAD を送らず照合からやり直す。git は偽物に差し替える | 2 回取得する、`HEAD` を送る |
-| 上限の引き下げ | 3 本が流れる間に上限を 1 にする `plan set` は断り、前の計画で進む。1 本まで減れば通る | 引き下げを受け付ける |
-| 順の理由の古さ・`lanes show` | 並べ替え・挿入・中止で直前の行が変わった未着手の行は指定し直しと出て、実行中と終わった行には出ない。`lanes show` の JSON は、理由がそろっていれば新しい計画として通る。行を入れ替えた計画を別の名前で登録し直すと、後続のレーンは同じスプリントの行を待つ | 操作した行だけを直す、始めた行にも指定し直しを出す、`after` のキーをそのまま出す |
+| 上限の引き下げ・取り込み待ちの枠 | 3 本が流れる間に上限を 1 にする `plan set` は通り、`show` は有効な上限 3・要求 1 を出し、1 本未満になるまで始めも再開もしない。上限 1 で、取り込み待ちの間に独立した作業が始まり、その実行中に取り込みが通っても、終わるまで子の `next` を打たない | 引き下げを断る、取り込み待ちで枠を放さない、枠を取らずに再開する |
+| 順の理由の古さ・`lanes show` | 並べ替え・挿入・中止で直前の行が変わった未着手の行は指定し直しと出る。4 行のうち 2・4 行目を中止した後も、3 行目の理由を `row reason` で直せる。指定し直しは実行中と終わった行には出ない。`lanes show` の JSON は、理由がそろっていれば新しい計画として通る。完了したレーンと同じ課題の未着手のレーンがある計画でも通り、完了した行は出ない。行を入れ替えた計画を別の名前で登録し直すと、後続のレーンは同じスプリントの行を待つ | 操作した行だけを直す、理由の更新に位置の検査を当てる、始めた行にも指定し直しを出す、`after` のキーをそのまま出す |
 | 非機能（移行） | 新規の登録で渡した `version` 1 は直す欄を示して断る。保存済みの計画は、旧い JSON から `name` を読んで再開する。理由の無い古い事象と、`sprint_plan_rule` の無い古いスプリントはそのまま進む。旧い形の事象で承認待ちにしたレーンは、同じ状態と回答の経路で再開する。理由の無い古い行への `set --touches` と `move` は、そのコマンドの `--reason` だけで通る。起動と時間待ちは偽物に差し替える | 再開で形を検査する、古い事象の読みで理由を必須にする、書き換えない古いデータに理由を求める |
 | 前提: 実装の単位 | 単位の経路では、子の「実装」はスプリントの PR を開かず、親が 1 回だけ開く（`operation` の直接の経路を除く） | 子が PR を開く |
 
@@ -887,7 +908,7 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4550 | 実装する | — | `plugins/ndf/contracts/workflow/sprint-plan.schema.json`（新設）、`plugins/ndf/contracts/workflow/parallel-plan.schema.json`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/contracts/workflow/progress.schema.json`、`plugins/ndf/contracts/workflow/ndf.schema.json`、`plugins/ndf/contracts/workflow/stages/document-sources.json`、`plugins/ndf/contracts/workflow/stages/design.json`、`plugins/ndf/contracts/workflow/stages/design-detail.json`、`plugins/ndf/contracts/workflow/stages/document-rebuild.json`、`plugins/ndf/contracts/workflow/stages/document-review.json`、`plugins/ndf/contracts/workflow/stages/plan.json`、`plugins/ndf/contracts/workflow/stages/implement.json`、`plugins/ndf/contracts/workflow/stages/plan-to-spec.json`、`plugins/ndf/contracts/workflow/stages/deploy.json`、`plugins/ndf/contracts/workflow/context.schema.json`、`plugins/ndf/contracts/limits/sprint-run.works.json`（新設）、`plugins/ndf/contracts/limits/sprint-run.poll.json`（新設）、`plugins/ndf/contracts/schemas/io/progress.args.schema.json`、`plugins/ndf/contracts/schemas/io/progress.result.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.result.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/src/ndf/progress/plan_doc.py`（新設）、`plugins/ndf/src/ndf/progress/works/__init__.py`（新設）、`plugins/ndf/src/ndf/progress/works/decide.py`（新設）、`plugins/ndf/src/ndf/progress/works/run.py`（新設）、`plugins/ndf/src/ndf/progress/works/cli.py`（新設）、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/run_view.py`、`plugins/ndf/src/ndf/progress/stages.py`、`plugins/ndf/src/ndf/progress/definition.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/design_record.py`、`plugins/ndf/src/ndf/progress/units_guard.py`、`plugins/ndf/src/ndf/progress/records.py`、`plugins/ndf/src/ndf/progress/gate/answering.py`、`plugins/ndf/src/ndf/progress/gate/asking.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/domains/hooks/guards/full_test.py`、`plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py`、`plugins/ndf/src/ndf/domains/worktree/mainlock.py`、`plugins/ndf/contracts/domains/branch-flows.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/schemas/ndf-settings/pace.schema.json`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/tests/progress/test_plan_doc.py`（新設）、`plugins/ndf/tests/progress/test_works_decide.py`（新設）、`plugins/ndf/tests/progress/test_works_run.py`（新設）、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_definition.py`、`plugins/ndf/tests/progress/test_invoke_per_unit.py`、`plugins/ndf/skills/issue-plan-strategy/SKILL.md`、`plugins/ndf/skills/issue-plan-strategy/references/execution-plan.md`、`plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md`（新設）、`plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`、`plugins/ndf/skills/requirements-design/references/document-roles.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/agent-layers.md`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/references/context-window.md`、`plugins/ndf/skills/development-workflow/references/loop.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`plugins/ndf/skills/development-workflow/references/parallel-cross-repo.md`、`plugins/ndf/skills/development-workflow/references/parallel-work.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/waiting.md`、`plugins/ndf/skills/backlog-refinement/references/milestones.md`、`plugins/ndf/skills/implementation-plan/SKILL.md`、`plugins/ndf/skills/out-of-scope/SKILL.md`、`plugins/ndf/skills/out-of-scope/references/issue-target.md`、`plugins/ndf/skills/pr/SKILL.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/skills/worktree/references/ndf-settings.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-parallel.md`、`docs/glossary/ndf-branch-strategy.md`、`docs/glossary/ndf-relay.md`、`docs/glossary/ndf-workflow.md` |
+| #4550 | 実装する | — | `plugins/ndf/contracts/workflow/sprint-plan.schema.json`（新設）、`plugins/ndf/contracts/workflow/parallel-plan.schema.json`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/contracts/workflow/progress.schema.json`、`plugins/ndf/contracts/workflow/ndf.schema.json`、`plugins/ndf/contracts/workflow/stages/document-sources.json`、`plugins/ndf/contracts/workflow/stages/design.json`、`plugins/ndf/contracts/workflow/stages/design-detail.json`、`plugins/ndf/contracts/workflow/stages/document-rebuild.json`、`plugins/ndf/contracts/workflow/stages/document-review.json`、`plugins/ndf/contracts/workflow/stages/plan.json`、`plugins/ndf/contracts/workflow/stages/implement.json`、`plugins/ndf/contracts/workflow/stages/plan-to-spec.json`、`plugins/ndf/contracts/workflow/stages/deploy.json`、`plugins/ndf/contracts/workflow/context.schema.json`、`plugins/ndf/contracts/limits/sprint-run.works.json`（新設）、`plugins/ndf/contracts/limits/sprint-run.poll.json`（新設）、`plugins/ndf/contracts/schemas/io/progress.args.schema.json`、`plugins/ndf/contracts/schemas/io/progress.result.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.result.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/src/ndf/progress/plan_doc.py`（新設）、`plugins/ndf/src/ndf/progress/works/__init__.py`（新設）、`plugins/ndf/src/ndf/progress/works/decide.py`（新設）、`plugins/ndf/src/ndf/progress/works/run.py`（新設）、`plugins/ndf/src/ndf/progress/works/cli.py`（新設）、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/run_view.py`、`plugins/ndf/src/ndf/progress/stages.py`、`plugins/ndf/src/ndf/progress/definition.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/design_record.py`、`plugins/ndf/src/ndf/progress/units_guard.py`、`plugins/ndf/src/ndf/progress/units_sync.py`、`plugins/ndf/src/ndf/core/plan/cli.py`、`plugins/ndf/src/ndf/progress/records.py`、`plugins/ndf/src/ndf/progress/gate/answering.py`、`plugins/ndf/src/ndf/progress/gate/asking.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/domains/hooks/guards/full_test.py`、`plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py`、`plugins/ndf/src/ndf/domains/worktree/mainlock.py`、`plugins/ndf/contracts/domains/branch-flows.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/schemas/ndf-settings/pace.schema.json`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/tests/progress/test_plan_doc.py`（新設）、`plugins/ndf/tests/progress/test_works_decide.py`（新設）、`plugins/ndf/tests/progress/test_works_run.py`（新設）、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_definition.py`、`plugins/ndf/tests/progress/test_invoke_per_unit.py`、`plugins/ndf/skills/issue-plan-strategy/SKILL.md`、`plugins/ndf/skills/issue-plan-strategy/references/execution-plan.md`、`plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md`（新設）、`plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`、`plugins/ndf/skills/requirements-design/references/document-roles.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/agent-layers.md`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/references/context-window.md`、`plugins/ndf/skills/development-workflow/references/loop.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`plugins/ndf/skills/development-workflow/references/parallel-cross-repo.md`、`plugins/ndf/skills/development-workflow/references/parallel-work.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/waiting.md`、`plugins/ndf/skills/backlog-refinement/references/milestones.md`、`plugins/ndf/skills/implementation-plan/SKILL.md`、`plugins/ndf/skills/out-of-scope/SKILL.md`、`plugins/ndf/skills/out-of-scope/references/issue-target.md`、`plugins/ndf/skills/pr/SKILL.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/skills/worktree/references/ndf-settings.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-parallel.md`、`docs/glossary/ndf-branch-strategy.md`、`docs/glossary/ndf-relay.md`、`docs/glossary/ndf-workflow.md` |
 
 ## 未確認のまま残ること
 
