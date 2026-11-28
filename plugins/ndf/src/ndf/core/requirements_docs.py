@@ -169,7 +169,8 @@ def _duplicate_fix(number: int, ref: Optional[str], commit: Optional[str]) -> st
     if commit is None:
         return (
             "内容を確かめて残すほうを選ぶ。もう片方は、移す候補と移す先を利用者に示し、承認を得てから "
-            f"{_FOLDER}/ の外へ退避して打ち直す（追跡していないファイルは、消すと戻せない）"
+            f"{_FOLDER}/ の外へ退避して打ち直す。移す先に同じ名前のファイルがあれば上書きせず、別の移す先を選ぶ"
+            "（追跡していないファイルは、消すと戻せない）"
         )
     if ref is not None:
         return (
