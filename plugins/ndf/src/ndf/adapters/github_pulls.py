@@ -35,6 +35,11 @@ def _login(user: Any) -> str:
     return text_of(user["login"]) if isinstance(user, dict) else ""
 
 
+def _oid_of(commit: Any) -> str:
+    """GraphQL の `mergeCommit` の oid。マージされていない（null）・形が違えば空文字。"""
+    return text_of(commit.get("oid")) if isinstance(commit, dict) else ""
+
+
 def account_id_of(raw: Any) -> int:
     """GitHub が発行するアカウント ID（REST の `user.id`・GraphQL の `databaseId`）。無い・読めなければ 0。"""
     if not isinstance(raw, dict):
@@ -134,7 +139,7 @@ class Pull(NamedTuple):
             head_sha=text_of(raw["headRefOid"]), head_ref=text_of(raw["headRefName"]), base_ref=text_of(raw["baseRefName"]),
             body=text_of(raw["body"]), title=text_of(raw.get("title")), merge_state=text_of(raw["mergeStateStatus"]).lower(),
             author=_login(raw["author"]), association=text_of(raw["authorAssociation"]).upper(), queued=raw.get("isInMergeQueue") is True,
-            merge_sha=text_of(raw["mergeCommit"].get("oid")) if isinstance(raw.get("mergeCommit"), dict) else "",
+            merge_sha=_oid_of(raw.get("mergeCommit")),
             cross_repository=bool(raw.get("isCrossRepository")), mergeable=_GRAPHQL_MERGEABLE.get(text_of(raw.get("mergeable"))),
         )  # fmt: skip
 
@@ -173,8 +178,7 @@ def _merged_selection(head: str, base: str) -> str:
 
 
 def _merged_of(node: dict) -> MergedPull:
-    commit = node.get("mergeCommit")
-    return MergedPull(int(node["number"]), text_of(commit.get("oid")) if isinstance(commit, dict) else "")
+    return MergedPull(int(node["number"]), _oid_of(node.get("mergeCommit")))
 
 
 def _own_pull(hub: _Reader, head: str, base: str, conn: dict) -> Optional[MergedPull]:
