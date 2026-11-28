@@ -280,17 +280,24 @@ def test_impl_acceptance_takes_the_list_as_given():
 
 
 def test_document_reviews_use_the_plan_with_the_design_check():
-    """#2912 決定 2: 設計レビューとドキュメントレビューは文書のレビューのプランを組み、コードレビューは検査の無いプランのまま。"""
+    """#2912 決定 2: 設計レビューとドキュメントレビューは文書のレビューのプランを組み、コードレビューは検査の無いプランのまま。
+
+    standard・legacy-refactor のドキュメントレビューは、設計 PR をレビューするプラン（#3702 の `design-pr-review`）を組む。"""
     found = route.templates()
     assert "document-review" in found
     model.parse(route.render(found["document-review"], values("document_review")))
-    plans = {
-        st.subject: st.args.get("plan")
-        for stage in definition.load_definition("standard").stages
-        for st in stage.steps
-        if st.kind == "review"
-    }
-    assert plans == {"design": "document-review", "docs": "document-review", "code": "cross-review"}
+
+    def plans(mode: str) -> dict[str, str]:
+        return {
+            st.subject: st.args.get("plan")
+            for stage in definition.load_definition(mode).stages
+            for st in stage.steps
+            if st.kind == "review"
+        }
+
+    assert plans("documentation") == {"design": "document-review", "docs": "document-review", "code": "cross-review"}
+    for mode in ("standard", "legacy-refactor"):
+        assert plans(mode) == {"design": "document-review", "docs": "design-pr-review", "code": "cross-review"}
     assert not any("design-check" in str(s) for s in found["cross-review"].plan["steps"])
 
 

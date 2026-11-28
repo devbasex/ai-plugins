@@ -429,9 +429,11 @@ def test_retry_keeps_the_steps_when_the_saved_output_passes_the_current_contract
     # 切り戻し先のバージョンが拒んだ出力は、戻したバージョンの retry → next がステップを流し直さずに受け取る
     tid = _new(capsys)
     with monkeypatch.context() as older:
-        real = definition.validate_stage_output
+        real = definition.check_stage_output
         older.setattr(
-            definition, "validate_stage_output", lambda stage, obj: ["知らないキー"] if stage.name == "作業場所の用意" else real(stage, obj)
+            definition,
+            "check_stage_output",
+            lambda stage, obj: (["知らないキー"], []) if stage.name == "作業場所の用意" else real(stage, obj),
         )
         assert lanes.turn(st, tid, repo, env.env)["cause"]["kind"] == "bad_report"
         assert _labels(st, tid)["作業場所の用意"] == "failed"

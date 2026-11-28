@@ -212,7 +212,7 @@ def test_the_approval_carries_the_record(st, machine):
     assert _answers(st, machine.tid)[-1][dr.TARGET_KEY] == record
     v = run.read(st, machine.tid)
     assert dr.approved_of(v) == record
-    assert run.approved_seen(v, REVIEW, st.root)[dr.TARGET_KEY] == record
+    assert run.approved_seen(run_view.StageAnswers(v, REVIEW), st.root)[dr.TARGET_KEY] == record
 
 
 @pytest.mark.parametrize("change", [{"head": "b" * 40}, {"base": "sprint/x"}])

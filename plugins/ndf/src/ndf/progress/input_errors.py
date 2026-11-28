@@ -78,3 +78,7 @@ class KindInputsMissing(route.RouteError):
     @property
     def items(self) -> list[dict[str, str]]:
         return [{"key": n, "source": s} for n, s in self.missing.items()]
+
+
+class ApprovalRecordMissing(route.RouteError):
+    """承認した PR をマージするプランを組むのに要る承認の記録が無い（停止理由は approval_stale。承認を取り直す）。"""

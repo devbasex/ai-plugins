@@ -12,7 +12,8 @@ import pytest
 from ndf.domains.records import cli, mvv_gate
 
 from . import test_mvv_gate as base
-from .test_mvv_gate import DOCS, FOLLOW, HEAD, Ask, Hub, _cli_gate, _hub, _inputs, _no_hub, _plan_inputs, _stopped
+from .test_mvv_gate import DOCS, FOLLOW, HEAD, Ask, Hub, _hub, _inputs, _no_hub, _stopped
+from .test_mvv_gate_inputs import _cli_gate, _plan_inputs
 
 # 同じ作業場所と判定の記録の偽物を使う（fixture は module の属性として登録される）
 repo, notes = base.repo, base.notes
