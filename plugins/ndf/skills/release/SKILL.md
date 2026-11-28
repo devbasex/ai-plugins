@@ -399,6 +399,10 @@ CD の形のバージョンは `main 1a2b3c4 → main 5d6e7f8` のようにリ�
 **この記録が無いと、スプリント課題が閉じられない**（閉じる条件と読み方は `progress-tracking` の
 「スプリントを閉じる」が持つ）。
 
+**デプロイの工程を `ndf progress finish` で手で終えるときは、`finish` がこの記録と CD の実行を読む。** 記録を持つ PR は
+`--record-pr <番号>` で指定でき、デプロイなしで終えるときは `--no-release` を付ける。リリースの承認は、実行の前に
+`ndf progress question <ID> デプロイ` の質問で取る。条件は [references/release-steps.md の「手で終えるデプロイの工程」](references/release-steps.md#手で終えるデプロイの工程) にある。
+
 ## モードごとの要否
 
 要否を決めるのは `development-workflow` である。この Skill は判定結果を受け取って実行する。

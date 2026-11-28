@@ -68,8 +68,11 @@ ndf progress show <ステートマシンの ID>
 | したいこと | コマンド |
 | --- | --- |
 | 工程を飛ばす・飛ばしを戻す | `ndf progress disable <ID> <工程> --reason "<理由>"`・`ndf progress enable <ID> <工程> --reason "<理由>"` |
-| 工程をやり直す | `ndf progress retry <ID> <工程> --reason "<理由>"` |
-| プランの外で済ませた工程を終える（supervisor で回したフェーズの工程を含む） | `ndf progress finish <ID> <工程> --output <工程の出力の JSON> --reason "<理由>"`。出力の `outputs` に要る文脈のキーは `show` の各行の `outputs`、型は [context.schema.json](../../contracts/workflow/context.schema.json) |
+| 失敗した工程をやり直す | `ndf progress retry <ID> <工程> --reason "<理由>"` |
+| 終了した工程・手で終えて承認を待つ工程をやり直す | `ndf progress retry <ID> <工程> --reason "<理由>" --later reopen`（`--later keep` は後ろの工程を残す。下の「[工程を開き直す](#工程を開き直す)」） |
+| プランの外で済ませた工程を終える（supervisor で回したフェーズの工程を含む） | `ndf progress finish <ID> <工程> --output <工程の出力の JSON> --reason "<理由>"`。出力の `outputs` に要る文脈のキーは `show` の各行の `outputs`、型は [context.schema.json](../../contracts/workflow/context.schema.json)。承認ゲートを持つ工程（設計・デプロイ）は下の「[承認ゲートを持つ工程を手で終える](#承認ゲートを持つ工程を手で終える)」 |
+| 回答を待っていない承認ゲートの工程の質問を作る | `ndf progress question <ID> <工程> [--pr <番号>]`。結果（`gate`）が承認資料と回答ごとの `ndf answer` を返す。打つ場面と回答の記録は `development-workflow` の `references/approval-answer.md` |
+| リリースのリクエストが今の質問のものかを確かめる | `ndf progress request-status <ID> <リクエストの id>`。何も書かず、`metrics.valid` を返す。打つのは外のオーガナイザーである（`development-workflow` の `references/parallel.md`） |
 | スプリントを中止する | `ndf progress cancel <ID> --reason "<理由>"` |
 
 **どのサブコマンドも `--cwd <パス>` で対象のリポジトリを渡せる。** 既定はカレントディレクトリで、git の外で打つと止まる。
@@ -85,7 +88,52 @@ ndf progress show <ステートマシンの ID>
 要約を読んで足りない値を返せる状態にしてから `ndf progress retry` で工程を打ち直すか、値が分かっていれば `finish` で手で終える。
 
 **本文を書けなくても工程は止めない。** 本文の書き直しに失敗しても工程は進み、結果 JSON に書けなかった保存先が載る。
-`summary` を作業の報告の「見つけたもの」へ載せて先へ進む。
+`summary` を作業の報告の「見つけたもの」へ載せて先へ進む。本文は `ndf progress resync <ID>` で、記録を足さずに書き直せる。
+
+### 承認ゲートを持つ工程を手で終える
+
+**承認ゲートを持つ工程（設計・デプロイ）は、有効な承認が記録されるまで終了にならない。** `finish` の後の工程も始まらない。
+有効な承認は、直近の開き直し・手で終えた回答待ち・質問の出し直しより後の最新の回答が承認で、回答者に提示した対象が今の対象と
+一致するものである。承認ゲートを持たない工程の `finish` は、そのまま終了になる。
+
+| `finish` の時点 | 結果 |
+| --- | --- |
+| 同じ対象の有効な承認がある | 終了を書く。設計の工程で承認した設計 PR が未マージなら、何も書かずに断る（承認したコミットをマージして打ち直す） |
+| 有効な承認が無い | `ok` で「回答を待つ」を返し、回答待ちにする。`ndf progress next <ID>` が `gate` と回答のコマンドを返す |
+
+- **回答待ちの後の順序。** 設計は、承認を記録する → 承認した HEAD の設計 PR をマージする（`ndf answer head <ID> --gate design` の値を
+  `ndf ci merge` の `--expect-head` へ渡す）→ `next` が終了を書く。未マージのまま `next` を打つと、承認を残して `stopped`（`precondition`）で止まる。
+  承認した HEAD が既にマージ済みなら、マージは打たない
+- **デプロイは、リリースの前に承認を取る。** `ndf progress question <ID> デプロイ` → 承認を記録する → リリースする → 出力を添えて `finish`。
+  承認の前にリリースが済んでいた場合の回答は追認になる（`approval-answer.md` の「追認」）
+- **設計の MVV 判定は `finish` が打つ。** 有効な承認が無ければ、進め方（`pace`）によらず打ち、`next` の承認資料の「MVV 判定」の欄に載せる。
+  出力の `mvv_gate` は書かない（書いても使わず、警告にする）。`fast`・`auto` で判定が省けると決めたときは、次の `next` が `service:mvv` の承認を記録する
+  （`development-workflow` の `references/pace.md`）
+- **デプロイの `finish` は、PR のリリース記録と CD の実行の結果を確かめる。** 合わなければ何も書かずに断る。記録を読む PR は
+  `--record-pr <番号>` で指定し、省けば文脈の `release_pr`、無ければ `pr` を読む。リリースしないで終えるときは `--no-release` を付ける。
+  記録と CD の条件は `release` の `references/release-steps.md` の「[手で終えるデプロイの工程](../release/references/release-steps.md#手で終えるデプロイの工程)」にある
+- `check` も `--no-release` を受ける。`check` が確かめるのは出力の形だけで、承認・リリース記録・CD は見ない
+
+### 工程を開き直す
+
+**開き直した工程は未着手に戻り、`next` がそこから流し直す。** 開き直しより前の記録は消えないが、前のステップの結果・出力・承認は
+次の判断に使わない（設計承認で外した課題だけは残る）。記録は `ndf progress show <ID>`（時刻と理由）と `ndf answer list <ID>`
+（すべての回答）で読める。承認ゲートを持つ工程では、改めて承認を求める。
+
+| `--later` | 開き直す工程 |
+| --- | --- |
+| `reopen` | 指定の工程と、後ろの工程のうち進みのあるもの。無効と中止の工程は変えない（`--no-release` で終えたことで無効になった工程は有効に戻す） |
+| `keep` | 指定の工程だけ。`next` は残した終了の工程を飛ばして先へ進む |
+
+- **終えた承認ゲートの工程への変更要求・却下の回答でも開き直る**（`approval-answer.md`）
+- **結果の `items` に開き直した工程が並ぶ。** マージ・リリースを済ませた工程が含まれれば、`warnings` に「取り消されない」が出る
+- **開き直す工程の承認は、PR の上でも取り消し、マージキューに入った PR はキューから外す。** 取り消せなければ何も開き直さずに断る。
+  同じ承認を別のアカウントの証跡が持つときは、結果の文が示すアカウントで打ち直す
+- **工程の作業が流れている間は開き直せない**（`ndf progress wait <ID>` で終わりを待つ）。完了・中止したスプリントは開き直せない
+- **マージ済みの設計 PR を持つ設計の工程を開き直すと、`next` は現在のベースから作った別の作業場所で作り直し、新しい設計 PR を出す。**
+  後ろの工程へ戻る前に、元の作業場所へベースをマージして残りのコミットを移し、作った作業場所を片付ける。衝突などで止まったら結果の文に従う。
+  消せずに残った作業場所とブランチは `warnings` に載る。`git branch -D` は人の承認が要る（共通原則の C4）
+- **断る結果の `summary` は、理由と代わりに打てるコマンドを持つ。** そのコマンドに従う
 
 ## スプリントを閉じる
 

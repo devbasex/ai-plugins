@@ -90,9 +90,10 @@
 | 経路 | 欄を組む者 | 読む値 |
 | --- | --- | --- |
 | プランの経路（判定のステップ `design-mvv`・`release-mvv` を持つプラン） | NDF のコード（プランの承認資料） | 待っている工程の判定のステップの記録の `outputs.mvv_gate` |
-| supervisor の経路（プランを使わずに supervisor が工程を進める） | supervisor（このセクションの手順） | 自分が打った `ndf records mvv gate --machine` の結果 JSON（作業ディレクトリの `mvv-gate-<区分>.json`）の `outputs.mvv_gate`。打ち方は [agent-layers.md](agent-layers.md) の supervisor が守る規則 17・18 |
+| supervisor の経路の設計承認ゲート | NDF のコード（`ndf progress finish` の後の `next` が返す承認資料） | `finish` が打った判定の結果（[pace.md の「手で終える設計の工程」](pace.md#手で終える設計の工程)） |
+| supervisor の経路のリリース承認ゲート（プランを使わずに supervisor が工程を進める） | supervisor（このセクションの手順） | 自分が打った `ndf records mvv gate --machine` の結果 JSON（作業ディレクトリの `mvv-gate-<区分>.json`）の `outputs.mvv_gate`。打ち方は [agent-layers.md](agent-layers.md) の supervisor が守る規則 17 |
 
-このセクションの手順は supervisor の経路のものである。プランの経路の資料は NDF のコードが組み、次の 2 点だけをこの手順と共用する。
+このセクションの手順は supervisor の経路のリリース承認ゲートのものである。プランの経路の資料は NDF のコードが組み、次の 2 点だけをこの手順と共用する。
 
 - 記録済みの判定の `pr`・`head` を、質問の PR と、質問の対象を取得したときの head（`q.target.head`）に照らす（下の「判定した PR と head を照らす」の表）
 - 判定の全文があり、PR にコメントを書けなかった（`noted` が真でない）ときは、全文を読める場所が無いと伝え、承認せずに「変更を求める」の回答で判定のやり直しを求める文を載せる。`mvv-gate-<区分>.json` は supervisor の経路だけが作るファイルなので、プランの資料では案内しない
