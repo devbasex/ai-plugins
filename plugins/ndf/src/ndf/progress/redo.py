@@ -283,15 +283,14 @@ def _confirm_merged(st: store.Store, v: Machine, rec: Record, heads_of: Optional
 # --- 今の作業場所へのマージ --------------------------------------------------------------------------------
 
 
-def _movable(g: Git, rec: Record, base_commit: str) -> tuple[list[str], list[str]]:
+def _movable(g: Git, rec: Record, tip: Optional[str], base_commit: str) -> tuple[list[str], list[str]]:
     """作業場所のブランチのコミットのうち、今の作業場所へ移すもの（古い順）と、そのうちのマージコミット。作業場所を作って
     いなければ無し。ブランチの第 1 親をたどるので、マージコミット（作業中にベースをマージして衝突を解いたものなど）も移す。
 
-    ブランチ名からは対象を決めない（同じ名前で作り直された別の作業のコミットを移さない）。NDF が作った作業場所と確かめられた
-    worktree の HEAD からたどり、確かめられなければ `Stop`。"""
-    if not rec["created"]:
+    ブランチ名からは対象を決めない（同じ名前で作り直された別の作業のコミットを移さない）。`tip` は、NDF が作った作業場所と
+    確かめた worktree の HEAD（`_check_workspace`）で、作業場所を作っていなければ None。"""
+    if tip is None:
         return [], []
-    tip = _check_workspace(g, rec)
     listed = g.run("rev-list", "--reverse", "--first-parent", "--parents", tip, f"^{rec['start']}", f"^{base_commit}", "^HEAD")
     rows = [line.split() for line in listed.splitlines()]
     commits = redo_decide.commits_to_move([r[0] for r in rows], [m["head"] for m in rec["merged"]], [])
@@ -432,12 +431,14 @@ def take_in(st: store.Store, v: Machine, rec: Record, heads_of: Optional[PullsOf
             raise Stop("precondition", f"{g.cwd} がブランチ {rec['branch']} に居ない。戻してから ndf progress next を打つ")
         plan = rec["take_in"]
         if plan is None:
+            # 作り直し用の作業場所を確かめられなければ、GitHub の照会・fetch・記録の追記の前に止まる
+            tip = _check_workspace(g, rec) if rec["created"] else None
             rec = _confirm_merged(st, v, rec, heads_of)
             fetched = g.fetch_branch(rec["remote"], rec["base"])
             if fetched.returncode != 0:
                 raise Stop("transient", f"{rec['remote']} の {rec['base']} の fetch に失敗した: {mask_urls(fetched.stderr.strip())}")
             base_commit = g.rev_parse(f"refs/remotes/{rec['remote']}/{rec['base']}")
-            commits, merges = _movable(g, rec, base_commit)
+            commits, merges = _movable(g, rec, tip, base_commit)
             start_head = rec["picked_from"] if "picked_from" in rec else g.rev_parse("HEAD")
             plan = {"base_commit": base_commit, "commits": commits, "merges": merges, "start_head": start_head}
             rec = _save_redo(st, v.machine_id, v.rev, {**rec, "take_in": plan})
