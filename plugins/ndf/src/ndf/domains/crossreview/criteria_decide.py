@@ -38,6 +38,8 @@ REVIEWER, FIXER = "reviewer", "fixer"
 # 指摘の行の欄のうち、このモジュールと判定役の判断も読むもの。指摘に一度でも示された保護の種類と、判定役の確認の結果、
 # その中の「確認で下げた」を表す欄（#4363。書くのは `journal`）
 PROTECT, CHECK, LOWERED = "protect", "check", "lowered"
+# 指摘の行の欄のうち、相手役が挙げた元の重要度（#4014）
+RAISED_SEVERITY = "raised_severity"
 # 修正担当の会話を保存するかのキー（#4013）
 FIXER_SESSIONS = "fixer_sessions"
 # 必ず人の承認が要る操作の番号（`P1`・`C7`。MVV の項目の `Value 5`・`Vision` と見分ける）
@@ -97,7 +99,7 @@ def heaviest_light() -> str:
 
 
 def _has_impact(impact: object) -> bool:
-    """起きることの 1 文を持つか（空白を除いて空でない文字列。`journal._text` と同じ規則）。"""
+    """起きることの 1 文を持つか（空白を除いて空でない文字列。`raised_decide.nonblank_text` と同じ規則）。"""
     return isinstance(impact, str) and bool(impact.strip())
 
 

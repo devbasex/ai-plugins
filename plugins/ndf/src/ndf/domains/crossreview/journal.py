@@ -1,7 +1,8 @@
 """指摘のジャーナル（`drive.py` から分けた。#3941）。
 
 相手役の指摘を番号を付けて重ねずに入れ、判定役の確認の結果・修正担当の結果・前の実行から引き継いだ指摘・再発を読み込み、
-直さずに残す指摘（#3780 の線引き。`leftover_decide`）に `parked` を付け、終わり方の判定（`finish_decide`）へ渡す形にする。状態ファイルの `findings` の行の形を持つのはここだけである。
+直さずに残す指摘（#3780 の線引き。`leftover_decide`）に `parked` を付け、終わり方の判定（`finish_decide`）へ渡す形にする。状態ファイルの `findings` の行の形を持つのは、ここと、
+相手役の報告の読み取りと保護の種類・下げた扱いの規則を持つ `raised_decide` だけである。
 """
 
 from __future__ import annotations
@@ -15,14 +16,22 @@ from typing import Any, NamedTuple, Optional
 from ndf.core.converge import oscillation
 from ndf.domains.crossreview import criteria_decide, leftover_decide, prior_decide, store, verify_decide
 from ndf.domains.crossreview import finish_decide as fin
+from ndf.domains.crossreview.raised_decide import (
+    add_protect as _protect,
+    askable as _askable,
+    inherit_protect as _inherit_protect,
+    is_lowered as _lowered,
+    located as _located,
+    named_any as _named_any,
+    place_of as _place,
+    raised_of as _raised,
+    restore_lowered as _restore_lowered,
+    nonblank_text as _text,
+    unlower as _unlower,
+)
 from ndf.domains.crossreview.report_decide import BY_NDF, JUDGED, MARKS, MVV, PINNED, REDLINE_ITEMS, UNPINNED
 from ndf.domains.records import jsonl
 from ndf.domains.records.mvv_decide import DEFERS, REVIEW_DEFER, REVIEW_FIXED_AT, State
-
-
-def _text(value: object) -> Optional[str]:
-    """空でない文字列ならそのまま、ほかは None（理由・セクションの無い指摘）。"""
-    return value if isinstance(value, str) and value.strip() else None
 
 
 # --- ジャーナル -------------------------------------------------------------------------------
@@ -41,8 +50,6 @@ PROTECT = criteria_decide.PROTECT
 CHECK = criteria_decide.CHECK
 # 直さずに残す指摘の欄（#3780）
 PARKED = leftover_decide.PARKED
-# `CHECK` の中の欄。下げた指摘が出し直しで下げた扱いを抜けた（#4363）
-UNLOWERED = "unlowered"
 # 指摘がプロジェクト MVV に反するときの欄のうち、手元の状態ファイルだけに持つもの（#4076。記録のコメントにも載せる欄は
 # `report_decide.MARKS`、必ず人の承認が要る操作に当たるかの欄は `finish_decide.REDLINE`）。識別子は、どの MVV かを表す文字列である
 # MVV が変わって外した判定の並び（追記だけ）
@@ -92,43 +99,6 @@ def citation_key(error: Mapping[str, Any]) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _located(item: Mapping[str, Any]) -> dict[str, Any]:
-    """相手役が返した重要度と位置（`severity`・`path`・`line`。#3941）のうち、形の合うものだけ。"""
-    out: dict[str, Any] = {}
-    severity = criteria_decide.severity_of(item.get("severity"))
-    if severity is not None:
-        out["severity"] = severity
-    path = _text(item.get("path"))
-    if path is not None:
-        out["path"] = leftover_decide.plain_path(path)
-        line = item.get("line")
-        if type(line) is int and line > 0:
-            out["line"] = line
-    return out
-
-
-def _raised(item: dict[str, Any], named: Optional[str] = None) -> dict[str, Any]:
-    """相手役の 1 件（反する MVV の項目は `named`）から、行に足す位置・下げた後の重要度（`severity`）・元の重要度
-    （`raised_severity`。尺度に無い・無いときは null）・起きることの 1 文（`impact`）・保護の種類（`protect`）。後の 2 つは
-    あるときだけ持つ。#4014・#4363"""
-    raised = criteria_decide.severity_of(item.get("severity"))
-    out = {k: v for k, v in _located(item).items() if k != "severity"}
-    effective = criteria_decide.effective_severity(raised, item.get("impact"), redline=criteria_decide.redline(named))
-    out |= {"severity": effective, "raised_severity": raised}
-    impact = _text(item.get("impact"))
-    if impact is not None:
-        out["impact"] = impact.strip()
-    kinds = criteria_decide.protect_of(item.get(PROTECT))
-    if kinds:
-        out[PROTECT] = list(kinds)
-    return out
-
-
-def _place(item: Mapping[str, Any]) -> dict[str, Any]:
-    """相手役の 1 件の位置（`path`・`line`）。"""
-    return {k: v for k, v in _located(item).items() if k != "severity"}
-
-
 def _move(row: dict[str, Any], place: Mapping[str, Any], round_no: int) -> None:
     """指摘の行の位置（`path`・`line`）を、ラウンド `round_no` の出し直しの `place` に置き換える。`round`（指摘が出たラウンド）は
     変えず、違えば位置の基準のラウンドを `PLACED_ROUND` に残す（行番号は、そのラウンドの head のものである）。`place` に
@@ -150,12 +120,6 @@ def _post_place(places: Sequence[Mapping[str, Any]], touched: leftover_decide.To
         places,
         key=lambda p: (leftover_decide.on_commentable_line(p, touched), leftover_decide.on_touched_line(p, touched), "path" in p),
     )
-
-
-def _named_any(item: dict[str, Any]) -> bool:
-    """相手役が `mvv` に何か書いたか（キーが無い・null・空白だけなら偽）。"""
-    value = item.get("mvv")
-    return value is not None and bool(str(value).strip())
 
 
 def _blocking(row: dict[str, Any]) -> bool:
@@ -255,93 +219,6 @@ def _mvv_warnings(round_no: int, unknown: Sequence[str], unexplained: Sequence[s
         names = "・".join(dict.fromkeys(unexplained))
         out.append(f"round {round_no} の MVV に反する指摘 {names} に起きること（impact）が無いが、重さを下げずに扱った")
     return out
-
-
-def _lowered(row: Mapping[str, Any]) -> bool:
-    """判定役の確認で下げた指摘か。"""
-    check = row.get(CHECK)
-    return isinstance(check, Mapping) and bool(check.get(criteria_decide.LOWERED))
-
-
-def _protect(row: dict[str, Any], kinds: object) -> None:
-    """指摘に保護の種類を足す（足すものが無ければ何もしない。足した値は外さない）。"""
-    added = criteria_decide.protect_of(kinds)
-    if added:
-        row[PROTECT] = list(criteria_decide.protect_of([*store.list_of(row, PROTECT), *added]))
-
-
-def _inherit_protect(row: dict[str, Any], kinds: object) -> bool:
-    """前の実行が残した保護の種類を指摘に合わせ、変わったら真。この保存先で確認により下げていた指摘は、下げた扱いを解除して
-    元の重要度へ戻す（保護の対象は確認を理由に下げない。#4363）。"""
-    before = dict(row)
-    _protect(row, kinds)
-    if PROTECT in row and _lowered(row):
-        row[CHECK] = row[CHECK] | {criteria_decide.LOWERED: False, UNLOWERED: True}
-        _restore_lowered(row)
-    return before != row
-
-
-def _other_content(row: Mapping[str, Any], item: Mapping[str, Any], named: Optional[str], *, line: bool = False) -> bool:
-    """出し直し `item`（反する MVV の項目は `named`）が重い報告で、内容（本文・起きることの 1 文・パス・見出し。`line` が真なら
-    行の番号も）が行 `row` と違うか。行の番号は修正でずれるので、下げた指摘の出し直しでは比べない。#4363"""
-    new = _raised(dict(item), named)
-    if not criteria_decide.blocking(new["severity"]):
-        return False
-    told = {**new, "text": str(item["text"]).strip(), "section": _text(item.get("section"))}
-    return any(told.get(k) != row.get(k) for k in ("text", "impact", "path", "section", *(("line",) if line else ())))
-
-
-def _askable(row: dict[str, Any], reports: Sequence[Mapping[str, Any]], items: Sequence[str], back: bool) -> bool:
-    """新しく出たか戻った行 `row` を判定役へ渡す候補にするか。`reports` はこのラウンドのその指摘の出し直し、`back` は戻った行。
-
-    戻った行は 1 文を今回のものに置き換える。今回の 1 文が無ければ前の 1 文と重さを持ち続けるが、渡さない（前の経路の
-    1 文で下げないため）。保護の種類を挙げた報告があるか、行と内容の違う重い報告がある指摘も、1 つの否定でほかの報告まで
-    下げないように渡さない。必ず人の承認が要る操作の行は `verify_decide.select` が除く。#4363"""
-    if back:
-        told = next((t for i in reports if (t := _text(i.get("impact")))), None)
-        if told is None:
-            return False
-        row["impact"] = told.strip()
-    return not any(
-        criteria_decide.protect_of(i.get(PROTECT)) or _other_content(row, i, criteria_decide.mvv_item(i.get("mvv"), items), line=True)
-        for i in reports
-    )
-
-
-def _unlower(by_key: Mapping[Any, dict[str, Any]], raised: Sequence[Mapping[str, Any]], items: Sequence[str]) -> None:
-    """判定役の確認で下げた指摘のうち、このラウンドの出し直し `raised` のどれかが保護の種類か、MVV の項目か必ず人の承認が
-    要る操作を挙げたもの、または内容の違う重い報告（`_other_content`）のものは、下げた扱いを解除する。内容の違う重い報告が
-    あれば、重要度を元の重要度（最低 major）へ戻す。本文と位置は行のまま変えない。
-
-    重要度を重ねる前に解除するので、同じラウンドのほかの出し直しの重要度は、処理の順によらず重ねられる。分類は
-    `_classify`、保護の対象を元の重要度へ戻すのは `_restore_lowered` が行う。#4363"""
-    lowered = {key for key, row in by_key.items() if _lowered(row)}
-    for item in raised:
-        text = item.get("text")
-        key = oscillation.finding_key(text.strip()) if isinstance(text, str) and text.strip() else None
-        if key not in lowered:
-            continue
-        row = by_key[key]
-        named = criteria_decide.mvv_item(item.get("mvv"), items)
-        differs = _other_content(row, item, named)
-        if differs or named is not None or criteria_decide.protect_of(item.get(PROTECT)):
-            row[CHECK] |= {criteria_decide.LOWERED: False, UNLOWERED: True}
-        if differs:
-            row["severity"] = criteria_decide.at_least_blocking(criteria_decide.severity_of(row.get("raised_severity")))
-
-
-def _restore_lowered(row: dict[str, Any]) -> None:
-    """下げた扱いを抜けた指摘が保護の種類を持てば、元の重要度（最低 major）まで上げる（今の重さのほうが重ければそのまま）。
-
-    出し直しのたびに当て直すので、戻した後に元の重要度が上がっても、MVV の項目だけの出し直しが先に下げた扱いを抜けても、
-    出し直しの順で重さが変わらない。固定する前の重さも上げ、MVV が変わって固定を外しても下げた値にしない。#4363"""
-    check = row.get(CHECK)
-    if PROTECT not in row or not isinstance(check, Mapping) or not check.get(UNLOWERED):
-        return
-    restored = criteria_decide.at_least_blocking(criteria_decide.severity_of(row.get("raised_severity")))
-    for key in ("severity", UNPINNED):
-        if key in row:
-            row[key] = criteria_decide.heavier(criteria_decide.severity_of(row[key]), restored)
 
 
 class Checked(NamedTuple):
