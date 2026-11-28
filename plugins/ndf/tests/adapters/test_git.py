@@ -550,7 +550,7 @@ def test_name_status_log_reads_every_commit_with_parents_and_old_blobs(monkeypat
     c1, c2, c3, old, new = ("1" * 40, "2" * 40, "3" * 40, "a" * 40, "b" * 40)
     out = (
         f"\x01{c3} {c2} {c1}\0\n:100644 000000 {old} {'0' * 40} D\0issues/日本 語.md\0:000000 100644 {'0' * 40} {new} A\0b.md\0"
-        f"\x01{c2} {c1}\0\x01{c1} \0"
+        f"\x01{c2} {c1} {c3} {c1}\0diff: warning: Skipping remerge-diff for octopus merges.\n\x01{c1} \0"
     ).encode("utf-8")
     seen: list[list[str]] = []
 
@@ -559,9 +559,9 @@ def test_name_status_log_reads_every_commit_with_parents_and_old_blobs(monkeypat
         return subprocess.CompletedProcess(cmd, 0, out, b"")
 
     monkeypatch.setattr(git.subprocess, "run", fake_run)
-    assert git.Git().name_status_log([c3], [c1]) == [
-        (c3, (c2, c1), [("D", "issues/日本 語.md", old), ("A", "b.md", "0" * 40)]),
-        (c2, (c1,), []),
+    assert git.Git().name_status_log([c3], [c1], Path("objects")) == [
+        (c3, (c2, c1), [("D", "issues/日本 語.md", old, "100644"), ("A", "b.md", "0" * 40, "000000")]),
+        (c2, (c1, c3, c1), []),
         (c1, (), []),
     ]
     assert len(seen) == 1
@@ -569,8 +569,49 @@ def test_name_status_log_reads_every_commit_with_parents_and_old_blobs(monkeypat
     assert "--diff-merges=remerge" in seen[0]
 
 
+def test_name_status_log_runs_in_a_git_dir_without_the_user_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # 利用者の設定を読めば、再マージが外部のマージドライバーを起動し、部分クローンは欠けたオブジェクトを取得する
+    seen: dict[str, str] = {}
+
+    def fake_run(cmd, **kwargs):
+        env = kwargs["env"]
+        seen.update(env, alternates=(Path(env["GIT_DIR"]) / "objects" / "info" / "alternates").read_text(encoding="utf-8"))
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(git.subprocess, "run", fake_run)
+    git.Git(tmp_path).name_status_log(["1" * 40], [], tmp_path / "objects")
+    assert seen["GIT_CONFIG_GLOBAL"] == os.devnull and seen["GIT_CONFIG_NOSYSTEM"] == "1"
+    assert seen["GIT_COMMON_DIR"] == seen["GIT_DIR"] and seen["GIT_OBJECT_DIRECTORY"].startswith(seen["GIT_DIR"])
+    assert seen["GIT_NO_LAZY_FETCH"] == "1"
+    assert seen["alternates"] == f"{tmp_path / 'objects'}\n"
+    assert not Path(seen["GIT_DIR"]).exists()
+
+
+@pytest.mark.parametrize("parents", [["1" * 40], ["1" * 40, "2" * 40]])
+def test_name_status_log_on_an_old_git_reads_only_histories_without_merges(monkeypatch: pytest.MonkeyPatch, parents) -> None:
+    head = "3" * 40
+
+    def fake_run(cmd, **kwargs):
+        if "--diff-merges=remerge" in cmd:
+            return subprocess.CompletedProcess(cmd, 128, b"", b"fatal: unknown value for --diff-merges: remerge\n")
+        return subprocess.CompletedProcess(cmd, 0, f"\x01{head} {' '.join(parents)}\0".encode(), b"")
+
+    monkeypatch.setattr(git.subprocess, "run", fake_run)
+    if len(parents) > 1:
+        with pytest.raises(git.GitVersionError, match="2.36"):
+            git.Git().name_status_log([head], [], Path("objects"))
+    else:
+        assert git.Git().name_status_log([head], [], Path("objects")) == [(head, tuple(parents), [])]
+
+
+def test_name_status_log_stops_when_git_reports_an_error_with_exit_code_0(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(git.subprocess, "run", lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, b"", b"error: unable to create\n"))
+    with pytest.raises(git.GitError, match="unable to create"):
+        git.Git().name_status_log(["1" * 40], [], Path("objects"))
+
+
 @pytest.mark.parametrize(("include", "exclude"), [(["HEAD"], []), (["a" * 40], ["origin/main"]), (["a" * 40 + "..x"], []), ([], [])])
 def test_name_status_log_takes_only_full_shas(monkeypatch: pytest.MonkeyPatch, include, exclude) -> None:
     monkeypatch.setattr(git.subprocess, "run", lambda *a, **k: pytest.fail("git を起動した"))
     with pytest.raises(ValueError):
-        git.Git().name_status_log(include, exclude)
+        git.Git().name_status_log(include, exclude, Path("objects"))
