@@ -76,12 +76,15 @@ class _History:
                 self.modes[t.path, t.commit] = t.mode
         # 親が 3 つ以上のマージは、再マージの差分が出ない
         self.octopus = [commit for commit, above in parents.items() if len(above) > 2]
-        self.reachable = functools.cache(self._walk)
+        self.reachable = functools.cache(lambda starts: _walk(starts, self.parents_of))
         self.ancestors = functools.cache(lambda commit: self.reachable(self.parents_of(commit)))
         specs = list(dict.fromkeys(self._specs(tip)))
         self.found = dict(zip(specs, read(specs))) if specs else {}
         self.index = functools.cache(self._index)
         self.touches.extend(self._octopus_adds())
+        self.by_path: dict[str, list[Touch]] = {}
+        for t in self.touches:
+            self.by_path.setdefault(t.path, []).append(t)
         # 読み先のコミットに残るパスは、消した後で戻したので候補にしない
         if tip is not None:
             for path in [p for p in self.deletions if self.entry(tip, p) is not None]:
@@ -173,28 +176,33 @@ class _History:
         if len(held) == len(parents):
             return True
         lacking = self.reachable(tuple(p for p in parents if p not in held))
-        return any(self._changed(path, self.reachable((parent,)) - lacking, blob) for parent, blob in held.items())
+        firsts = self._first_changes(path, lacking)
+        for parent, blob in held.items():
+            side = self.reachable((parent,))
+            # 変える前の内容。`blob` がそれと同じなら、戻したので変えていない
+            before = {t.old for t in firsts if t.commit in side}
+            if before and before != {blob}:
+                return True
+        return False
 
-    def _changed(self, path: str, side: frozenset[str], blob: str) -> bool:
-        """`side` のコミットが `path` を変えて、`blob` が変える前の内容と違うか（戻していれば変えていない）。"""
-        touched = [t for t in self.touches if t.path == path and t.commit in side]
-        first = {t.old for t in touched if not any(o.commit in self.ancestors(t.commit) for o in touched)}
-        return bool(touched) and first != {blob}
+    def _first_changes(self, path: str, lacking: frozenset[str]) -> list[Touch]:
+        """`lacking`（祖先で閉じた集合）の外で `path` を最初に変えた変更。変更の組は比べず、子の側へ履歴を 1 回たどる。"""
+        touched = [t for t in self.by_path.get(path, ()) if t.commit not in lacking]
+        below = [child for t in touched for child in self.children.get(t.commit, ())]
+        later = _walk(below, lambda commit: self.children.get(commit, ()))
+        return [t for t in touched if t.commit not in later]
+
+    @functools.cached_property
+    def children(self) -> Mapping[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        for commit, above in self.parents.items():
+            for parent in above:
+                out.setdefault(parent, []).append(commit)
+        return out
 
     def parents_of(self, commit: str) -> tuple[str, ...]:
         """調べた範囲の外のコミットは、親を持たないものとして読む。"""
         return self.parents[commit] if commit in self.parents else ()
-
-    def _walk(self, starts: tuple[str, ...]) -> frozenset[str]:
-        """`starts` とその祖先（調べた範囲の中）。"""
-        seen: set[str] = set()
-        todo = list(starts)
-        while todo:
-            commit = todo.pop()
-            if commit not in seen:
-                seen.add(commit)
-                todo.extend(self.parents_of(commit))
-        return frozenset(seen)
 
     def on_history(self, path: str, heads: Sequence[str], fallback: Sequence[str]) -> list[str]:
         """`path` を削除したコミットのうち `heads` の履歴にあるもの。1 つも無いときだけ `fallback` の履歴のもの。"""
@@ -206,13 +214,16 @@ class _History:
                 return commits
         return []
 
-    def is_old_version(self, path: str, number: int, commits: Sequence[str]) -> bool:
+    def is_old_version(self, path: str, number: int, commits: Sequence[str], starts: Starts) -> bool:
         """統合・分割で消えた旧版か。後の削除のすべてで引き継ぎ先を確かめられたときだけ真。
 
-        ほかの削除より前の削除（消して戻した経過）は見ない。
+        ほかの削除より前の削除（消して戻した経過）は見ない。後で足されたファイルは、`commits` を集めたのと同じ履歴
+        （`on_history` の優先順位）の中だけで数える。
         """
+        heads = self.reachable(tuple(starts.heads))
+        read = heads if any(c in heads for c in commits) else self.reachable(tuple(starts.fallback))
         latest = [c for c in commits if not any(c in self.ancestors(later) for later in commits)]
-        added = [t.commit for t in self.touches if t.status == "A" and t.path != path and number in _issues(t.path)]
+        added = [t.commit for t in self.touches if t.status == "A" and t.commit in read and t.path != path and number in _issues(t.path)]
         replaced = []
         for c in latest:
             later = [a for a in added if c in self.ancestors(a)]
@@ -228,7 +239,7 @@ class _History:
         """
         found = {p: self.on_history(p, starts.heads, starts.fallback) for p in self.deletions if number in _issues(p)}
         found = {p: commits for p, commits in found.items() if commits}
-        left = {p: commits for p, commits in found.items() if not self.is_old_version(p, number, commits)}
+        left = {p: commits for p, commits in found.items() if not self.is_old_version(p, number, commits, starts)}
         if found and not left and starts.tip is not None and not self.successors(starts.tip, number):
             raise _undecidable(f"#{number} の引き継ぎ先がどれも消えている", {p: self.deletions[p] for p in found})
         return left
@@ -255,6 +266,18 @@ class _History:
                     raise _not_regular(path, parent)
                 return Deleted(path, parent, got[1])
         raise _undecidable("削除直前の内容を持つコミットが無い（マージの解消で両側の直しを消した）", candidates)
+
+
+def _walk(starts: Iterable[str], step: Callable[[str], Iterable[str]]) -> frozenset[str]:
+    """`starts` と、`step`（親か子）をたどって届くコミット。"""
+    seen: set[str] = set()
+    todo = list(starts)
+    while todo:
+        commit = todo.pop()
+        if commit not in seen:
+            seen.add(commit)
+            todo.extend(step(commit))
+    return frozenset(seen)
 
 
 def _issues(path: str) -> frozenset[int]:

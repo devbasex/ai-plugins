@@ -236,6 +236,14 @@ def test_final_version_takes_a_file_added_by_an_octopus_merge_as_the_replacement
     assert _pick(touches, parents, _Objects(table)) == {7: history.Deleted(PAIR, "m", b"2")}
 
 
+def test_final_version_ignores_a_replacement_added_outside_the_history_of_the_deletion() -> None:
+    # head で消した後、配布の側だけのマージが別の要求仕様書を足した。引き継ぎとは数えない
+    parents = {"h": ("p",), "m": ("h", "b", "c")}
+    read = _Objects({"one": b"1", f"p:{SINGLE}": b"1", f"m:{PAIR}": b"2"})
+    got = _pick([history.Touch("h", SINGLE, "D", "one")], parents, read, fallback=("m",))
+    assert got == {7: history.Deleted(SINGLE, "p", b"1")}
+
+
 def test_final_version_stops_when_the_replacements_form_a_cycle() -> None:
     # 一方は単独版を消して統合版を残し、他方は統合版を消して単独版を残して、合流で両方が消えた
     touches = [history.Touch("x", SINGLE, "D", "one"), history.Touch("y", PAIR, "D", "two")]
