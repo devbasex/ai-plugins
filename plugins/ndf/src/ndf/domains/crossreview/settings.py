@@ -105,17 +105,45 @@ def _inside(path: Path, tree: Path) -> bool:
     return path == tree or tree in path.parents
 
 
+# リンクをたどって読んでいる間に通常のファイルへ切り替わったとき、判定からやり直す回数の上限（超えたらリンクとして扱う）
+_SWITCH_RETRIES = 3
+
+
+def _linked(path: Path) -> bool:
+    """設定のファイル `path` か、その親の `.ndf` がシンボリックリンクか。"""
+    return path.parent.is_symlink() or path.is_symlink()
+
+
+def _read_settings_file(path: Path) -> tuple[bytes, Path, bool]:
+    """設定のファイル `path` の中身・たどった先の実体のパス・リンクを通して読んだか。
+
+    リンクでなければ `_read_unlinked` の中身を使う。リンクならたどった先を読み、読んだ後もリンクのままかを確かめる。
+    読んでいる間に通常のファイルへ切り替わっていれば、読んだ中身がどちらの経路のものか決まらないので、判定から
+    やり直す（切り替えと重なった起動で、通常のファイルに書いた上限を捨てない）。"""
+    for _ in range(_SWITCH_RETRIES):
+        raw = _read_unlinked(path)
+        if raw is not None:
+            return raw, Path(os.path.realpath(path.parent.parent)) / path.parent.name / path.name, False
+        real = Path(os.path.realpath(path))
+        raw = real.read_bytes()
+        if _linked(path):
+            return raw, real, True
+    return raw, real, True
+
+
 def _read_unlinked(path: Path) -> Optional[bytes]:
     """設定のファイル `path` を、親の `.ndf` と `path` のどちらもシンボリックリンクでないときだけ読む。どちらかがリンクなら None。
 
-    `.ndf` と `path` を、リンクをたどらずに（`O_NOFOLLOW`）順に開き、開けたファイルの記述子から読む。リンクでないと
-    確かめたファイルと読んだファイルが同じになるので、読む前と後の確かめの間に切り戻しと再切り替えが挟まっても、
-    途中のリンク先の中身を読まない（#2468）。"""
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
-    base = os.open(path.parent.parent, flags | os.O_DIRECTORY)
+    `.ndf` をリンクをたどらずに（`O_NOFOLLOW`）開き、開いた `.ndf` の記述子を起点に `path` を同じくリンクをたどらずに
+    開いて、その記述子から読む。パス名で開き直さないので、リンクでないと確かめたファイルと読んだファイルが同じになり、
+    確かめの間に切り戻しと再切り替えが挟まっても、途中のリンク先の中身を読まない（#2468）。ディレクトリは `O_PATH` で
+    開き、通過の権限だけで一覧を読む権限の無い `.ndf` でも読める（`O_PATH` が無い環境では読み取りで開く）。"""
+    flags = getattr(os, "O_CLOEXEC", 0)
+    walk = flags | getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY
+    base = os.open(path.parent.parent, walk)
     try:
         try:
-            parent = os.open(path.parent.name, flags | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=base)
+            parent = os.open(path.parent.name, walk | os.O_NOFOLLOW, dir_fd=base)
         except OSError as exc:
             if exc.errno in (errno.ELOOP, errno.ENOTDIR):
                 return None
@@ -124,7 +152,7 @@ def _read_unlinked(path: Path) -> Optional[bytes]:
         os.close(base)
     try:
         try:
-            fd = os.open(path.name, flags | os.O_NOFOLLOW, dir_fd=parent)
+            fd = os.open(path.name, flags | os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent)
         except OSError as exc:
             if exc.errno == errno.ELOOP:
                 return None
@@ -156,13 +184,7 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
     try:
         # 信頼できる置き方かは、読んだファイルそのもので決める（リンクでないと確かめた記述子から読む）。リンクなら
         # たどった先を読み、limits は検証もしない
-        raw = _read_unlinked(path)
-        linked = raw is None
-        if linked:
-            real = Path(os.path.realpath(path))
-            raw = real.read_bytes()
-        else:
-            real = Path(os.path.realpath(path.parent.parent)) / path.parent.name / path.name
+        raw, real, linked = _read_settings_file(path)
         parsed = json.loads(raw.decode("utf-8"))
     except (OSError, ValueError) as exc:
         raise criteria_decide.ReviewDeclInvalid(f"{path} を読めない: {exc}") from exc

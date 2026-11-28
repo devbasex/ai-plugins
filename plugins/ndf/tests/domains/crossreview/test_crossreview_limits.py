@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 from pathlib import Path
@@ -171,7 +172,8 @@ def test_issue_2468_a_linked_ndf_without_review_json_is_marked_linked(tmp_path: 
 
 
 def test_issue_2468_a_switch_from_a_link_while_reading_does_not_take_the_old_limits(tmp_path: Path, monkeypatch) -> None:
-    """読んでいる間に `.ndf` のリンクが通常のディレクトリへ置き換わっても、読んだ前のリンク先の `limits` は使わない。"""
+    """読んでいる間に `.ndf` のリンクが通常のディレクトリへ置き換わっても、読んだ前のリンク先の `limits` は使わず、
+    判定からやり直して、切り替わった後の通常のファイルの `limits` を使う。"""
     main, holder = tmp_path / "main", tmp_path / "wt"
     _declare(holder, {"version": 1, "focus": [], "limits": {"rounds": 999, "usd": 999}})
     _link_settings(main, holder, "dir")
@@ -179,37 +181,47 @@ def test_issue_2468_a_switch_from_a_link_while_reading_does_not_take_the_old_lim
 
     def switch_then_read(self: Path) -> bytes:
         got = read(self)
-        (main / ".ndf").unlink()
-        _declare(main, {"version": 1, "focus": []})
+        if (main / ".ndf").is_symlink():
+            (main / ".ndf").unlink()
+            _declare(main, {"version": 1, "focus": [], "limits": {"usd": 5}})
         return got
 
     monkeypatch.setattr(Path, "read_bytes", switch_then_read)
     got = settings.read_settings(main, tmp_path / "wt")
-    assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 20), True)
+    assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 5), False)
 
 
 def test_issue_2468_a_switch_back_and_forth_while_reading_does_not_take_the_link_target_limits(tmp_path: Path, monkeypatch) -> None:
     """読む前と後は通常のディレクトリでも、その間に切り戻しと再切り替えが挟まったときは、途中のリンク先の `limits` を使わない
-    （リンクでないと確かめたディレクトリのファイルを読む）。"""
+    （リンクでないと確かめたディレクトリのファイルを読む）。切り替えは `review.json` を開くどの経路（`os.open`・`io.open`）でも
+    起こし、実際に起きたことも確かめる。"""
     main, holder = tmp_path / "main", tmp_path / "wt"
     _declare(holder, {"version": 1, "focus": [], "limits": {"rounds": 999, "usd": 999}})
     _declare(main, {"version": 1, "focus": [], "limits": {"rounds": 2}})
-    real_open = os.open
+    swaps: list[str] = []
 
-    def swap_around_open(name, flags, *args, **kwargs):  # type: ignore[no-untyped-def]
-        if name != "review.json":
-            return real_open(name, flags, *args, **kwargs)
-        ndf, kept = main / ".ndf", main / ".ndf.new"
-        os.replace(ndf, kept)
-        ndf.symlink_to(holder / ".ndf")
-        try:
-            return real_open(name, flags, *args, **kwargs)
-        finally:
-            ndf.unlink()
-            os.replace(kept, ndf)
+    def swapping(real):  # type: ignore[no-untyped-def]
+        def opener(name, *args, **kwargs):  # type: ignore[no-untyped-def]
+            busy = bool(swaps) and swaps[-1] == "busy"
+            if busy or isinstance(name, int) or Path(os.fsdecode(name)).name != "review.json":
+                return real(name, *args, **kwargs)
+            ndf, kept = main / ".ndf", main / ".ndf.new"
+            swaps.append("busy")
+            os.replace(ndf, kept)
+            ndf.symlink_to(holder / ".ndf")
+            try:
+                return real(name, *args, **kwargs)
+            finally:
+                ndf.unlink()
+                os.replace(kept, ndf)
+                swaps[-1] = "swapped"
 
-    monkeypatch.setattr(os, "open", swap_around_open)
+        return opener
+
+    monkeypatch.setattr(os, "open", swapping(os.open))
+    monkeypatch.setattr(io, "open", swapping(io.open))
     got = settings.read_settings(main, tmp_path / "wt")
+    assert swaps and set(swaps) == {"swapped"}
     assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(2, 3600, 20), False)
 
 

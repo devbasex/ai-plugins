@@ -112,7 +112,7 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `limits_of` | `criteria_decide.py` | 新設 | `limits_of(raw: Mapping[str, Any], where: str) -> ProjectLimits` | `version: 1` の `limits` を読み、形の違いは `ReviewDeclInvalid` |
-| `read_settings` | `settings.py` | 変更 | シグネチャは変えない | `ReviewSettings.limits` に読んだ値を入れる。`.ndf` ディレクトリか `review.json` がシンボリックリンクなら、`limits` のキーの有無も値も見ずに既定を入れ、`ReviewSettings.limits_linked` を真にする。`review.json` が無くても `.ndf` がリンクなら `limits_linked` を真にする。リンクかは読み込むファイルそのもので調べる。`.ndf` と `review.json` をリンクをたどらない指定（`O_NOFOLLOW`）で順に開き、どちらも開けたときだけ、そのファイル記述子から読んだ中身の `limits` を使う。開けなければリンクとして扱い、リンクをたどって読む。`fixer_sessions` の判定は変えない |
+| `read_settings` | `settings.py` | 変更 | シグネチャは変えない | `ReviewSettings.limits` に読んだ値を入れる。`.ndf` ディレクトリか `review.json` がシンボリックリンクなら、`limits` のキーの有無も値も見ずに既定を入れ、`ReviewSettings.limits_linked` を真にする。`review.json` が無くても `.ndf` がリンクなら `limits_linked` を真にする。リンクかは読み込むファイルそのもので調べる。まず `.ndf` をリンクをたどらない指定（`O_NOFOLLOW`）で開く。次に、開いた `.ndf` のファイル記述子を起点に（`dir_fd`）、`review.json` を同じ指定で開く。パス名で開き直さないのは、確かめたファイルと読むファイルを同じにするためである。どちらも開けたときだけ、`review.json` のファイル記述子から読んだ中身の `limits` を使う。ディレクトリは `O_PATH` で開き、通過の権限だけを持つ実行者でも読めるようにする。開けなければリンクとして扱い、リンクをたどって読む。リンクをたどって読んだ後に `.ndf` も `review.json` もリンクでなくなっていれば、読んでいる間に切り替わったので、判定から 3 回までやり直す。3 回とも切り替わればリンクとして扱う。`fixer_sessions` の判定は変えない |
 | `outside_checkout` | `settings.py` | 変更 | シグネチャは変えない | `budget_states` も worktree の外にあることを確かめ、実体のパスに置き換える |
 
 リンクを通した設定の `limits` を読まないのは、リンク先が PR の書き換えられる場所かもしれず、そこからは上限の値もキーの有無も採用しないためである。リンク先が PR の外かを調べないのは、途中のリンクまで調べるには OS のパスの解決をまねる処理が要るためである。リンクかどうかだけで決めれば、数行の確認で足りる。リンクのときに `invalid` で止めず既定を使うのは、PR がリンク先に `limits` を足しただけで、それまで重点を読めていた設定のレビューが始まらなくなるのを避けるためである。
@@ -126,7 +126,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `limits_of` | 形が違う | 負の数・文字列・知らないキー・真偽値 | 値の検査 | 止める | `invalid`（今の `focus` の誤りと同じ） | 設定を直して打ち直す |
-| `read_settings` | メインディレクトリの `.ndf` か `review.json` がシンボリックリンク | リンク先や途中が PR の書き換えられる場所なら、PR が上限を変えられる | `.ndf` と `review.json` の `is_symlink`（リンク先は調べない） | `limits` を読まずに既定を使い、レビューは続ける | 無し（重点は従来どおり読む） | 上限を書くなら、通常のディレクトリとファイルとして置く |
+| `read_settings` | メインディレクトリの `.ndf` か `review.json` がシンボリックリンク | リンク先や途中が PR の書き換えられる場所なら、PR が上限を変えられる | `.ndf` と `review.json` を `O_NOFOLLOW` で開けるか（`review.json` は開いた `.ndf` のファイル記述子を起点に開く。リンク先は調べない） | `limits` を読まずに既定を使い、レビューは続ける | 無し（重点は従来どおり読む） | 上限を書くなら、通常のディレクトリとファイルとして置く |
 | `outside_checkout` | 保存先が worktree の中 | `--budget-state` の指定 | 実体のパスの比較 | 止める | `precondition` | 外の保存先を渡す |
 
 ### 内部のデータと定数
