@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional, Protocol
 
 from ndf import identity
-from ndf.adapters.git import Git, picked_marker, worktree_identity
+from ndf.adapters.git import Git, picked_marker, same_worktree
 from ndf.adapters.github import Pull
 from ndf.contracts import facts
 from ndf.core.branch_strategy import Strategy
@@ -139,7 +139,8 @@ def _clean_branch(main: Git, main_dir: Path, branch: str, rec: Record, merge: st
 
 def remove_one(main: Git, branch: str, path: Path, rec: Record, delete_from: Git) -> None:
     """ブランチ `branch` の worktree `path` を外し（未コミットは残す・追跡外は退避・`--force` なし）、`delete_from` の HEAD を
-    基準に `git branch -d` でブランチを消す。worktree が既に無ければ（前の片付けが途中で止まった）、ブランチだけを消す。"""
+    基準に `git branch -d` でブランチを消す。worktree が無いときは `_delete_branch` に進むので、呼び出し側はブランチを消して
+    よいことを先に確かめる。"""
     real = os.path.realpath(path)
     item = next((i for i in main.worktrees() if os.path.realpath(i.path) == real and i.branch == branch), None)
     if item is None or _remove_worktree(main, item, rec):
@@ -160,8 +161,9 @@ def _redo_refusal(main: Git, redo: Mapping[str, Any], taken_over: bool) -> Optio
     """作り直し用の作業場所を消さない理由（消してよければ None）。`mainlock` の中で、外す直前に呼ぶ。
 
     作業場所を後の開き直しの記録が引き継いでいないことと、この作り直しの今の作業場所へのマージが済んでいることが要る。
-    記録のパスがあれば、記録のブランチの worktree で、NDF が作ったときの識別の値（`worktree_identity`）と同じであること。パスが無ければ（前の片付けが worktree を外した後に止まった）、
-    ブランチだけを確かめる。移す先（元の作業場所）の worktree が今も記録のブランチを checkout していて、ブランチの独自の
+    記録のパスがあれば、記録のブランチの worktree で、NDF が作ったときの識別の値（`worktree_identity`）と同じであること。
+    ブランチが残るのに worktree が無ければ、そのブランチが NDF の作ったものか（利用者が同じ名前で作り直していないか）を
+    確かめられないので消さない。移す先（元の作業場所）の worktree が今も記録のブランチを checkout していて、ブランチの独自の
     コミットがすべて、記録のマージ済みの PR の HEAD までか、移す先のブランチに入っていること。"""
     if not redo.get("needed") or not redo.get("created"):
         return "NDF が作った記録が無い"
@@ -174,12 +176,13 @@ def _redo_refusal(main: Git, redo: Mapping[str, Any], taken_over: bool) -> Optio
     item = next((i for i in trees if os.path.realpath(i.path) == path), None)
     if (item is None and os.path.lexists(path)) or (item is not None and item.branch != branch):
         return f"記録のパス {path} がブランチ {branch} の worktree でない"
-    if item is not None and os.path.lexists(path):
-        made = redo.get("identity")
-        if made is None or worktree_identity(item.path) != made:
-            return f"記録のパス {path} の worktree は、NDF が作ったものと確かめられない（外した後に作り直されている）"
+    present = item is not None and os.path.lexists(path)
+    if present and not same_worktree(Path(path), redo.get("identity")):
+        return f"記録のパス {path} の worktree は、NDF が作ったものと確かめられない（外した後に作り直されたか、識別の値を読めない）"
     if not main.has_ref(f"refs/heads/{branch}"):
         return None if item is None else f"ブランチ {branch} が無いのに worktree {path} がある"
+    if not present:
+        return f"worktree {path} が無く、ブランチ {branch} が NDF の作ったものと確かめられない。要らなければ中身を確かめて git branch -d {branch}"
     target, into = os.path.realpath(redo["worktree"]), redo["branch"]
     if not any(os.path.realpath(i.path) == target and i.branch == into for i in trees):
         return f"マージする先の作業場所 {target} がブランチ {into} を checkout していない。戻してから打ち直す"
@@ -197,14 +200,15 @@ def _redo_refusal(main: Git, redo: Mapping[str, Any], taken_over: bool) -> Optio
 RedoRead = Optional[tuple[Mapping[str, Any], bool]]
 
 
-def remove_redo(main: Git, read: Callable[[], RedoRead]) -> tuple[Record, Optional[Mapping[str, Any]]]:
+def remove_redo(main: Git, read: Callable[[], RedoRead], wait: bool = True) -> tuple[Record, Optional[Mapping[str, Any]]]:
     """`read` が返す作り直しの記録の作業場所とブランチを外し、クリーンアップの記録と読んだ作り直しの記録（無ければ None で、何もしない）を返す。
 
     NDF が作り、後の記録が引き継いでおらず、今の作業場所へのマージが済み、全コミットがマージ済みの PR か今の作業場所に入っている
     ときだけ消す。`read` は `mainlock` の中で 1 回だけ呼び、条件を確かめてそのまま外す（待つ間に引き継がれたか作り直された
-    worktree を対象にしない）。満たさなければ何も消さず、`stopped` に理由を書く。"""
+    worktree を対象にしない）。満たさなければ何も消さず、`stopped` に理由を書く。`wait` が偽なら排他を待たず、
+    取れなければすぐに `filelock.Timeout`。"""
     rec = Record()
-    with mainlock.held(main):
+    with mainlock.held(main, None if wait else 0):
         got = read()
         if got is None:
             return rec, None

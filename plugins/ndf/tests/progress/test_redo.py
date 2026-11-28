@@ -470,15 +470,16 @@ def _remove(world, tid: str, rec: dict) -> dict:
     return redo.run_ndf(words, world.main)
 
 
-def test_removing_again_after_the_worktree_is_gone_handles_the_branch(world, st, env, capsys):
+def test_a_branch_left_without_its_worktree_is_not_removed(world, st, env, capsys):
     tid, rec = _redone(world, st, env, capsys)
     lanes.turn(st, tid, world.main, env.env)
     assert not Path(rec["workspace"]["path"]).exists()
 
     got = _remove(world, tid, rec)
 
-    assert got["status"] == "ok", got
-    assert any(i["kind"] == "branch" and i["name"] == rec["workspace"]["branch"] for i in got["items"]), got
+    # squash のマージで残ったブランチは、利用者が作り直したものと見分けられないので、打ち直しでも消さない
+    assert got["status"] == "stopped" and rec["workspace"]["branch"] in got["cause"]["detail"], got
+    assert _git(world.main, "branch", "--list", rec["workspace"]["branch"])
 
 
 def test_nothing_is_removed_when_the_sprint_worktree_moved_to_another_branch(world, st, env, capsys, monkeypatch):

@@ -2,7 +2,8 @@
 
 マージ済みの設計を開き直すと、現在のベースから作業場所を作り（`ndf worktree create`）、設計の工程の入力 `worktree`・`branch` を
 そこへ差し替える。後ろの工程へ戻る前に、ベースを今の作業場所へマージし、マージされていないコミットを `cherry-pick -x` で移して
-から、作業場所を外す（`ndf worktree remove`）。記録は事象 `redo_recorded` で、読み方は `redo_decide` が持つ。
+から、作業場所を外す（`ndf worktree remove`）。打ち直しで直る理由で外せなければ、後ろの工程は止めずに、次の工程の前と
+完了の前にもう一度外す。記録は事象 `redo_recorded` で、読み方は `redo_decide` が持つ。
 止まるときは `Stop`（流れの中の口は `progress` の `stopped` の結果）を返し、打ち直すと記録の所から続ける。
 """
 
@@ -13,7 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
-from ndf.adapters.git import Git, GitError, mask_urls, picked_marker, untracked_in_the_way, worktree_identity
+from ndf.adapters.git import Git, GitError, mask_urls, picked_marker, same_worktree, untracked_in_the_way, worktree_identity
 from ndf.adapters.github import GitHubError, Pull
 from ndf.contracts import causes, facts, result
 from ndf.progress import command, invoke, model, redo_decide, stages, store
@@ -115,7 +116,8 @@ def redo_record(st: store.Store, v: Machine, cwd: Path, pull_of: Optional[PullOf
     """直近の開き直しの記録を返す。無ければ開き直しの時点の `design_pr` を 1 回読み、要否を決めて記録する（不要も記録する）。
 
     開き直していない（か、PR を読む口が無い）なら None。直前の作り直しの作業場所が、今の作業場所へまだマージしていないまま
-    残っていれば、PR を読まずにその作業場所を引き継ぐ（そこで出した設計 PR も続けて使う）。ほかの前の作業場所は先に片付ける。"""
+    残っていれば、PR を読まずにその作業場所を引き継ぐ（そこで出した設計 PR も続けて使う）。片付けが残る前の作業場所は
+    `return_to_sprint` が片付ける。"""
     names = redo_decide.design_names(v.snap)
     number = redo_decide.reopen_number(v.events, names, v.rev)
     if number is None:
@@ -156,10 +158,6 @@ def redo_record(st: store.Store, v: Machine, cwd: Path, pull_of: Optional[PullOf
         raise Stop("transient", f"作り直すかを決めるための設計 PR #{pr} を読めない: {exc}") from None
     except command.FactUnknown as exc:
         raise Stop("precondition", str(exc)) from None
-    for old in held.values():
-        # 後の記録へ引き継いだ作業場所は、引き継いだ記録の片付けが扱う
-        if not stages.taken_over(held, old):
-            discard_workspace(st, v, cwd, old)
     return _save_redo(st, v.machine_id, v.rev, rec)
 
 
@@ -179,10 +177,18 @@ def _taken_names(g: Git, remote: str, path: Path, branch: str) -> list[str]:
     return [*found, f"保存先 {path}"] if path.exists() else found
 
 
-def _check_workspace(g: Git, workspace: Mapping[str, str]) -> None:
+def _check_workspace(g: Git, rec: Record) -> None:
+    """記録済みの作業場所を使う前に、記録のパスとブランチの worktree で、NDF が作ったものであることを確かめる。"""
+    workspace = rec["workspace"]
     path = os.path.realpath(workspace["path"])
     if not any(os.path.realpath(w.path) == path and w.branch == workspace["branch"] for w in g.worktrees()):
         raise Stop("precondition", f"作り直し用の作業場所 {workspace['path']} がブランチ {workspace['branch']} の worktree でない")
+    if not same_worktree(Path(path), rec.get("identity")):
+        raise Stop(
+            "precondition",
+            f"作り直し用の作業場所 {workspace['path']} は、NDF が作ったものと確かめられない（外した後に作り直されたか、"
+            "識別の値を読めない）ので使わない",
+        )
 
 
 def _plan_workspace(st: store.Store, v: Machine, main: Path, rec: Record) -> Record:
@@ -209,7 +215,7 @@ def ensure_workspace(st: store.Store, v: Machine, cwd: Path, rec: Record) -> Rec
         return rec
     main = _main_worktree(cwd)
     if rec["created"]:
-        _check_workspace(Git(main), rec["workspace"])
+        _check_workspace(Git(main), rec)
         return rec
     rec = _plan_workspace(st, v, main, rec)
     branch = rec["workspace"]["branch"]
@@ -436,19 +442,33 @@ def take_in(st: store.Store, v: Machine, rec: Record, heads_of: Optional[PullsOf
     return _save_redo(st, v.machine_id, v.rev, {**rec, "take_in": {**plan, "empty": empty}, "done": True})
 
 
-def discard_workspace(st: store.Store, v: Machine, cwd: Path, rec: Record) -> list[str]:
+def check_resumed(v: Machine, stage: stages.StageDef, cwd: Path) -> Optional[dict[str, Any]]:
+    """実行中の設計の工程の続きを流す前に、使う作業場所を確かめ直す。使えなければ `stopped` の結果。"""
+    rec = for_stage(v, stage)
+    if rec is None or not rec["needed"] or not rec["created"] or rec["done"]:
+        return None
+    try:
+        _check_workspace(Git(_main_worktree(cwd)), rec)
+    except Stop as exc:
+        return result.stopped(TOOL, exc.kind, exc.detail)
+    return None
+
+
+def discard_workspace(st: store.Store, v: Machine, cwd: Path, rec: Record, wait: bool) -> list[str]:
     """作り直し用の作業場所を `ndf worktree remove` で外し、残ったものを記録して警告で返す。済んでいれば何もしない。
 
-    打ち直しで直る失敗（排他を待ちきれないなど）は何も記録せずに `Stop` し、打ち直しがもう一度片付ける。"""
+    打ち直しで直る失敗（排他を取れないなど）は何も記録せずに `Stop` し、次の呼び出しがもう一度片付ける。`wait` が偽なら
+    メインディレクトリの排他を待たない。"""
     if not rec["needed"] or not rec["created"] or "left" in rec:
         return []
     main = _main_worktree(cwd)
-    got = run_ndf(_worktree_words(main, "remove", "--machine", v.machine_id, "--redo", str(rec["redo"])), main)
+    words = ["remove", "--machine", v.machine_id, "--redo", str(rec["redo"]), *([] if wait else ["--no-wait"])]
+    got = run_ndf(_worktree_words(main, *words), main)
     if got is None or got["status"] != result.OK:
         why = got["summary"] if got is not None else "ndf worktree remove の結果を読めない"
         kind = causes.kind_of(got.get("cause")) if got is not None else None
         if kind is not None and causes.has(kind) and causes.row(kind).route == "retry":
-            raise Stop(kind, f"作り直し用の作業場所 {rec['workspace']['path']} を片付けられない（ndf progress next で打ち直す）: {why}")
+            raise Stop(kind, f"作り直し用の作業場所 {rec['workspace']['path']} の片付けが未完了: {why}")
         left = [f"作り直し用の作業場所 {rec['workspace']['path']}（ブランチ {rec['workspace']['branch']}）を残した: {why}"]
     else:
         left = list(got["warnings"]) if "warnings" in got else []
@@ -466,20 +486,35 @@ def _due(v: Any, rec: Record) -> bool:
     return rec["needed"] and not rec["done"] and ended
 
 
+def _uncleaned(held: Mapping[int, Record]) -> list[Record]:
+    """今の作業場所へのマージが済み、作業場所の片付けが残る記録。後の記録へ引き継いだ作業場所は、引き継いだ記録で扱う。"""
+    return [r for r in held.values() if r["needed"] and r["created"] and r["done"] and "left" not in r and not stages.taken_over(held, r)]
+
+
 def return_to_sprint(d: Driving, v: Any, stage: Optional[stages.StageDef] = None) -> Optional[dict[str, Any]]:
     """後ろの工程 `stage` を流す前とスプリントを完了する前（`stage` 無し）に、今の作業場所へマージして片付ける。
-    設計の工程では何もしない。止まれば `stopped` の結果。"""
-    rec = current(v)
-    if rec is None or not rec["needed"] or (stage is not None and _is_design(stage)):
+    設計の工程では何もしない。止まれば `stopped` の結果。
+
+    打ち直しで直る片付けの失敗は、後ろの工程の前では排他を待たずに警告にして先へ進み、次の呼び出しが片付け直す。
+    完了の前は排他を待ち、それでも片付かなければ完了させずに、打ち直す手（`next`）を返す。"""
+    if stage is not None and _is_design(stage):
         return None
+    held = redo_decide.redo_records(v.events, v.rev)
+    rec = current(v)
     try:
-        if _due(v, rec):
-            rec = take_in(d.st, v, rec, d.env.pulls_of_head)
-        if rec["done"]:
-            for text in discard_workspace(d.st, v, d.cwd, rec):
-                d.warn(text)
+        if rec is not None and _due(v, rec):
+            held[rec["redo"]] = take_in(d.st, v, rec, d.env.pulls_of_head)
     except Stop as exc:
         return result.stopped(TOOL, exc.kind, exc.detail)
+    completing = stage is None
+    for old in _uncleaned(held):
+        try:
+            for text in discard_workspace(d.st, v, d.cwd, old, completing):
+                d.warn(text)
+        except Stop as exc:
+            if completing:
+                return result.stopped(TOOL, exc.kind, exc.detail, next=result.command(TOOL, "next", v.machine_id))
+            d.warn(f"{exc.detail}（次の工程の前か完了の前に片付け直す）")
     return None
 
 

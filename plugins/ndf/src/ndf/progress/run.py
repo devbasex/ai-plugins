@@ -527,7 +527,7 @@ def _resume(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]:
     """実行中の行の続き。`next` なら作業を起動し、`work` なら次のステップか工程の終わりを流す。"""
     assert m.stage is not None
     # 開き直しの後ろに残した実行中の工程（`--later keep`）も流す前にマージする。`next` は起動の前に打ち、停止と解き方を返す
-    stopped = redo.return_to_sprint(d, v, m.stage)
+    stopped = redo.return_to_sprint(d, v, m.stage) or redo.check_resumed(v, m.stage, d.cwd)
     if stopped is not None:
         return stopped
     if not d.inline:

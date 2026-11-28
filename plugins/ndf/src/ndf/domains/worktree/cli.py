@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import os
 from pathlib import Path
 from typing import Any, Callable
@@ -96,6 +97,7 @@ def _parser() -> argparse.ArgumentParser:
     r = sub.add_parser(cleanup_decide.REMOVE, help=COMMANDS[cleanup_decide.REMOVE])
     r.add_argument("--machine", required=True, help="作り直しを記録したステートマシンの ID")
     r.add_argument("--redo", required=True, type=int, help="`ndf progress show <ID>` の履歴にある `redo_recorded` の `payload.redo` の値")
+    r.add_argument("--no-wait", action="store_true", help="メインディレクトリの排他を待たず、取れなければすぐに止まる")
     t = sub.add_parser("trash", help=COMMANDS["trash"])
     t.add_argument("--ref", required=True, help="本番に出たコミット（タグ・本番チャネル）")
     t.add_argument("--yes", action="store_true", help="--only の退避先を消す。人が候補を見て承認したときだけ付ける")
@@ -209,7 +211,8 @@ def _redo_read(cwd: Path, machine_id: str, number: int) -> merged.RedoRead:
 
 def _remove(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
     try:
-        rec, found = merged.remove_redo(Git(where.main_dir), lambda: _redo_read(args.cwd, args.machine, args.redo))
+        read = functools.partial(_redo_read, args.cwd, args.machine, args.redo)
+        rec, found = merged.remove_redo(Git(where.main_dir), read, not args.no_wait)
     except durable.StoreStopped as exc:
         return result.stopped(TOOL, exc.kind, f"ステートマシンの記録を読めない: {exc}")
     except Timeout as exc:

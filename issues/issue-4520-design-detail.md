@@ -594,17 +594,18 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 | `redirect_inputs` | `progress/redo.py` | 新設 | `(rec: Record \| None, inputs: Mapping) -> dict` | 設計の工程の `worktree`・`branch` を差し替える |
 | `note_merged` | `progress/redo.py` | 新設 | `(st: Store, v: View, rec: Record \| None, heads_of: PullsOfHead \| None) -> list[str]` | 作り直し用の作業場所でマージのステップが終わったら、そのブランチからマージ済みと GitHub で確かめた PR の番号と、GitHub の head の SHA を記録に足す。読めなければ未確認と記録して警告を返し、`take_in` が移すコミットを決める前に読み直す（読めなければ `transient` で止まる。読み直さないと、squash や rebase でマージ済みのコミットをもう一度移して衝突する） |
 | `take_in` | `progress/redo.py` | 新設 | `(d: Drive, v: View, rec: Record) -> dict \| None` | ベースの固定、マージ、`cherry-pick -x` を行う。止まれば `stopped` の結果を返す |
-| `discard` | `progress/redo.py` | 新設 | `(d: Drive, rec: Record) -> list[str]` | `ndf worktree remove --machine <ID> --redo <開き直しの番号>` を打ち、残ったものを警告にする |
+| `discard` | `progress/redo.py` | 新設 | `(d: Drive, rec: Record) -> list[str]` | `ndf worktree remove --machine <ID> --redo <開き直しの番号>` を打ち、残ったものを警告にする。完了の前でなければ `--no-wait` を付ける |
 | `remove_one` | `domains/worktree/merged.py` | 新設 | `(main: Git, branch: str, path: Path, rec: Record) -> None` | 今の外し方（未コミットは残す・追跡外は退避・`--force` なし）と `git branch -d` |
 | `remove_redo` | `domains/worktree/merged.py` | 新設 | `(main: Git, read: Callable[[], RedoRead]) -> tuple[Record, Mapping \| None]` | メインディレクトリの排他を取ってから `read` を 1 回呼び、対象の記録と、後の記録が作業場所を引き継いでいるかを受け取る。記録からパスとブランチを引き、下の「`remove_redo` の確認」をすべて満たせば `remove_one` を呼ぶ。満たさなければ何も消さない |
 
 - `remove_redo` の確認
   - NDF が作ったことの記録があり、後の記録が作業場所を引き継いでおらず、取り込みが完了している
-  - 作り直し側のパスが残っていれば、記録のブランチを checkout していることを確認する。パスが無ければ、ブランチの片付けだけを続ける
-  - 残っている worktree の `.git` ファイルの inode と更新時刻（`adapters/git.py` の `worktree_identity`）が、`ensure_workspace` が作成時に記録した値と一致する。同じパスとブランチで作り直された worktree を外さないためである
+  - 作り直し側のパスが残っていれば、記録のブランチを checkout していることを確認する
+  - 残っている worktree の `.git` ファイルの inode と更新時刻（`adapters/git.py` の `worktree_identity`）が、`ensure_workspace` が作成時に記録した値と一致する（`same_worktree`）。作成時の値が無いか、現在の値を読めない場合も、一致しないと扱う。同じパスとブランチで作り直された worktree を外さないためである。同じ確認を、`ensure_workspace` が記録済みの作業場所を使う前と、`check_resumed` が実行中の設計の工程を続ける前にも行う
+  - ブランチが残っているのに worktree が無ければ、何も消さない
   - ブランチを片付ける前に、取り込み先も記録のパスで記録のブランチを checkout していることを確認する
   - ブランチのコミットがすべて、記録のマージ済みの PR か今の作業場所に入っている
-- `domains/worktree/cli.py` に `ndf worktree remove --machine <ID> --redo <開き直しの番号>` を足す。パスとブランチは引数で受けず、`remove_redo` が記録から引く
+- `domains/worktree/cli.py` に `ndf worktree remove --machine <ID> --redo <開き直しの番号> [--no-wait]` を足す。`--no-wait` はメインディレクトリの排他を待たない。パスとブランチは引数で受けず、`remove_redo` が記録から引く
 - 設計の工程の入力の差し替えは、`_start_once`・`_run_step`・`hand_finish` が同じ `redirect_inputs` を通る
 - `run.py` の呼ぶ順
   - `_start_once`: 設計の工程では `redo_record` と `ensure_workspace`、後ろの工程では `take_in` と `discard` を、工程を始める前に呼ぶ
@@ -622,7 +623,7 @@ docs/                    glossary/glossary.json  glossary/ndf-workflow.md  gloss
 | `take_in` | 取り込むコミットのパスに追跡していないファイル（無視するものを含む）がある | 利用者の手元のファイル | マージ・cherry-pick の前に、その操作が足すか変えるパス（マージは分岐点からの差分、cherry-pick は第 1 親との差分）と追跡していないファイルを照合する（`adapters/git.py` の `untracked_in_the_way`。収束ループの同期と共に使う） | 止める。git は無視するファイルを黙って上書きする（`--no-overwrite-ignore` が効くのは fast-forward だけ。2026-11-28 に git 2.53.0 で確かめた） | `stopped`（`precondition`）とパス | 移すか消して打ち直す |
 | `take_in` | 途中の状態が残る | 中断 | git の状態 | 止める | `stopped`。`--continue` か `--abort` と、解消の結果が空のときの `git commit --allow-empty --no-edit` を案内 | 打ち直せる |
 | `take_in` | 解けない衝突 | 両側の変更 | マージと cherry-pick | 止める | `stopped`（`precondition`）と衝突したファイル | 取りやめて元に戻す |
-| `discard` | メインディレクトリの排他を待ちきれないなど、打ち直しで直る失敗 | 別の処理が排他を持っている | `ndf worktree remove` の結果の `cause`（停止理由の表のルートが `retry`。排他は `transient`） | 止める。片付けた結果（`left`）を記録しない | `stopped` と理由 | `ndf progress next` を打ち直すと、もう一度片付ける |
+| `discard` | メインディレクトリの排他を待ちきれないなど、打ち直しで直る失敗 | 別の処理が排他を持っている | `ndf worktree remove` の結果の `cause`（停止理由の表のルートが `retry`。排他は `transient`） | 片付けた結果（`left`）を記録しない。後ろの工程の前では排他を待たずに工程を始め、完了の前では排他を待ってから完了を止める | 後ろの工程の前は `warnings` に理由。完了の前は `stopped`・理由・`next` の手 | 次の工程の前か完了の前に、もう一度片付ける |
 | `discard` | worktree かブランチが残る | squash・rebase・未コミット | コマンドの結果 | 既定値で続ける | `warnings` に名前と消すコマンド | 利用者が決める |
 
 ### 並行と排他

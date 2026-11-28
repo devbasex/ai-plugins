@@ -151,6 +151,11 @@ def worktree_identity(path: Path) -> Optional[str]:
     return f"{found.st_ino}:{found.st_mtime_ns}"
 
 
+def same_worktree(path: Path, made: Optional[str]) -> bool:
+    """worktree `path` が、識別の値 `made`（`worktree_identity`）を記録したときのものか。値が無いか読めなければ偽。"""
+    return made is not None and worktree_identity(path) == made
+
+
 def mask_urls(text: str) -> str:
     """git の誤りの文から、URL の認証情報とクエリを伏せる（結果 JSON・ログに出すため）。"""
     return _URL_QUERY.sub(r"\1***", _URL_USERINFO.sub("***@", text))

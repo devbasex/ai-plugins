@@ -253,6 +253,10 @@
         "--redo": {
           "type": "integer",
           "description": "`ndf progress show <ID>` の履歴にある `redo_recorded` の `payload.redo` の値"
+        },
+        "--no-wait": {
+          "type": "boolean",
+          "description": "メインディレクトリの排他を待たず、取れなければすぐに止まる"
         }
       },
       "required": [
