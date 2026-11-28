@@ -176,7 +176,7 @@ class _History:
         if len(held) == len(parents):
             return True
         lacking = self.reachable(tuple(p for p in parents if p not in held))
-        firsts = self._first_changes(path, lacking)
+        firsts = self._first_changes(path, self.reachable(tuple(held)) - lacking)
         for parent, blob in held.items():
             side = self.reachable((parent,))
             # 変える前の内容。`blob` がそれと同じなら、戻したので変えていない
@@ -185,11 +185,17 @@ class _History:
                 return True
         return False
 
-    def _first_changes(self, path: str, lacking: frozenset[str]) -> list[Touch]:
-        """`lacking`（祖先で閉じた集合）の外で `path` を最初に変えた変更。変更の組は比べず、子の側へ履歴を 1 回たどる。"""
-        touched = [t for t in self.by_path.get(path, ()) if t.commit not in lacking]
-        below = [child for t in touched for child in self.children.get(t.commit, ())]
-        later = _walk(below, lambda commit: self.children.get(commit, ()))
+    def _first_changes(self, path: str, scope: frozenset[str]) -> list[Touch]:
+        """`scope` の中で、`path` を変えた祖先を持たない変更。変更の組は比べず、`scope` の中を子の側へ 1 回たどる。
+
+        `scope` は、ある祖先で閉じた集合から別の祖先で閉じた集合を除いたもの（間のコミットが抜けない）。
+        """
+
+        def below(commit: str) -> list[str]:
+            return [child for child in self.children.get(commit, ()) if child in scope]
+
+        touched = [t for t in self.by_path.get(path, ()) if t.commit in scope]
+        later = _walk([child for t in touched for child in below(t.commit)], below)
         return [t for t in touched if t.commit not in later]
 
     @functools.cached_property
