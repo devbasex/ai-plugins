@@ -403,8 +403,13 @@ contracts/
   - 単発のプランでは、`findings` を省略した場合は指摘ファイルを渡さない。指定した場合は、その引数をレビューの起動に追加する
 - 既定のレビューの起動は、`core/route.review_command` で `design-pr-review` も `--purpose design` にする（設計書のセクションごとの詳細レビューを当てる）
 - `reviewed_repo`・`reviewed_pr`・`reviewed_head` は、`invoke.template_values` が入力の `reviewed` の `repo`・`pr`・`head` から入れる。作業場所の既定のリモートがレビューしたリポジトリと違っても、同じ PR の CI を待つためである。文脈の `design_pr` は使わない
-- 設定で差し替えたレビューの起動（`workflow.launch.review`）にも、後ろへ `--follow-base --findings <ファイル>` を足す。契約は「結果の `outputs.reviewed` を返す」である。返さない起動は、`design-pr-review` のステップが止まる。この契約と直し方は、`params.json` の `review` の説明と変更履歴に書く。旧い形の起動を受ける互換の処理は持たない
-- `invoke.template_values` は、`design-pr-review` を組むとき、そのプランの実行の保存先の `findings.json` に `{"items": [...]}` を書く。変更要求の指摘（`StageRun.notes`）があればその本文を 1 件入れ、無ければ空にする。cross-review は渡された項目を「足すべき内容」として扱う。修正担当が全項目に「直した」か「見送り（理由つき）」の結果を付けるまで、収束にしない
+- 設定で差し替えたレビューの起動（`workflow.launch.review`）も、同じステップで打つ。後ろに `--follow-base` と、差し込み `findings` の引数を足す。`findings` が空なら、指摘を渡す引数は足さない
+  - 差し替えた起動の契約は「結果の `outputs.reviewed` を返す」である。返さない起動は、`design-pr-review` のステップが止まる
+  - この契約と直し方は、`params.json` の `review` の説明と変更履歴に書く。旧い形の起動を受ける互換の処理は持たない
+- 工程から組むプランの指摘ファイル `findings.json` は、`invoke.plan_path` がプランを描くたびに、その時点の変更要求の指摘（`StageRun.notes`）から書き直す
+  - 書く場所はそのプランの実行の保存先で、形は `{"items": [...]}` である。指摘があればその本文を 1 件入れ、無ければ空にする
+  - `invoke.template_values` は、差し込み `findings` にこのファイルを指す引数を入れるだけで、ファイルは書かない。打ち直しは `values.json` に保存した差し込みを使い、`template_values` を呼ばないことがある。ここで書くと前の指摘が残り、利用者の最新の変更要求がレビューに届かない
+  - cross-review は渡された項目を「足すべき内容」として扱う。修正担当が全項目に「直した」か「見送り（理由つき）」の結果を付けるまで、収束にしない
 - 変更要求の項目の本文には「利用者の変更要求である。反映して直したと記録する。反映できないときは、区分 `needs_user` の見送りにして理由を書く」を添える。`needs_user` の見送りがあるレビューは承認を自動で省かず、承認資料に反映していない要求と理由が載る。cross-review に渡すほかの追加の指摘は、理由を書いて見送れば直さずに収束できる。利用者の変更要求を同じ扱いにすると、直していない設計が承認へ出るので、それを防ぐためである
 - `invoke.PRODUCTION_GATE` に `design-merge-approved` を足し、値は `design-merge` と同じ `STALE` にする。この値は `ndf ci merge --production-gate` に渡る。マージ先が本番へ自動で反映され、承認の記録が無いときに、`approval_stale` で止める指定である
 - `invoke._approved_target` は、`approved["design_target"]["review"]` があれば、承認の値を記録の値で埋める。`design-merge-approved` は、記録が無ければ差し込みとマージの方式を決める前に `approval_stale` で止める。承認の値は `approved_repo`・`approved_pr`・`approved_head`・`approved_base` である

@@ -399,12 +399,15 @@ def test_a_stale_merge_found_before_the_start_returns_to_the_review(st, machine,
     def prepare(r, work_dir, cwd):
         raise invoke.ApprovalRecordMissing("承認の記録が無い")
 
-    machine.fake.script["design-merge-approved"] = _stale("design-merge-approved")
     machine.fake.calls.clear()
 
-    flow.turn(machine.tid, dataclasses.replace(machine.env, prepare=prepare))
+    def launch(st_, tid, cwd):
+        pytest.fail("作業を起動した")
 
-    assert [c.step for c in machine.fake.calls] == ["design-merge-approved"]
+    out = flow.turn(machine.tid, dataclasses.replace(machine.env, prepare=prepare, launch=launch))
+
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "approval_stale")
+    assert machine.fake.calls == []
     _fail_and_retry(st, machine, "design-merge-approved")
 
 

@@ -408,7 +408,7 @@ def _start(d: Drive, v: View, s: stages.StageDef) -> Optional[dict[str, Any]]:
 
 
 def _start_once(d: Drive, v: View, s: stages.StageDef) -> Optional[dict[str, Any]]:
-    """`_start` の本体（起点を 1 回だけ求める範囲の中で打つ）。"""
+    """`_start` の本体（起点を 1 回だけ求める範囲の中で打つ）。承認の記録の欠けは作業を起動せず、開始・未了化・失敗を 1 回で書く。"""
     m = Move(Action.START, s)
     try:
         off = _when_off(d, v, s)
@@ -423,26 +423,27 @@ def _start_once(d: Drive, v: View, s: stages.StageDef) -> Optional[dict[str, Any
         inputs = invoke.resolve_inputs(s, stages.carried_inputs(s, v.context(), {} if prog.redo else prog.done))
     except invoke.StageInputError as exc:
         return result.stopped(TOOL, exc.kind, str(exc), items=exc.items, metrics=_metrics(v, m))
+    started = model.EventDraft(STARTED, ACTOR, s.name, payload={"inputs": inputs}, rev=v.rev)
     failed = _prepare(d, v, s, inputs)
+    if failed is not None and failed["cause"]["kind"] == APPROVAL_STALE and design_record.applies(v.snap, s):
+        step = s.steps[0] if prog.redo else prog.next_step(s)
+        assert step is not None  # 差し込みを組んで止まるのは、次に流すステップがあるときだけ
+        d.write(started, *_step_draft(v, s, step, prog, invoke.StageResult(failed, {})))  # 未了化は実行中の工程にだけ書ける
+        return None
     if failed is not None:
-        cause = failed["cause"]
+        cause, items = failed["cause"], failed["items"] if "items" in failed else []
         wait = cause["retry_after"] if "retry_after" in cause else None
-        items = failed["items"] if "items" in failed else []
         detail = f"工程 {s.name} の{cause['detail']}"
         return result.stopped(TOOL, cause["kind"], detail, retry_after=wait, items=items, metrics=_metrics(v, m))
-    d.write(model.EventDraft(STARTED, ACTOR, s.name, payload={"inputs": inputs}, rev=v.rev))
+    d.write(started)
     return None if d.inline else _launched(d, v, m)
 
 
 def _prepare(d: Drive, v: View, s: stages.StageDef, inputs: dict[str, Any]) -> Optional[dict[str, Any]]:
     """試行の始まりに、前の試行の値（`values.json` と課題のコピー）を工程のすべてのステップの保存先から消し（消せなければ
     precondition）、次に流すステップがプランならその差し込みを組んで確かめる（#3908 の決定 2・4）。組めなければ `invoke.plan_failure` の結果、組めれば None。
-
     次に流すステップは、出力の失敗で初めから流し直す（`redo`）なら最初のステップ、ほかは終わっていない最初のステップである。
     2 つ目以降のプランのステップは前のステップが作った値を差し込みに使うので、ここでは組まず、流すときに `plan_path` が組む。
-
-    承認の記録を照らす工程（`design_record.applies`）が `approval_stale` で組めないときは None を返して工程を始める。流すときに
-    同じ理由で止まり、`_step_draft` がレビューと承認を未了に戻す（未了に戻す事象は実行中の工程にしか書けない）。
     """
     try:
         issue_values.clear_values(step_dir(d, v, s, st) for st in s.steps)
@@ -461,8 +462,7 @@ def _prepare(d: Drive, v: View, s: stages.StageDef, inputs: dict[str, Any]) -> O
         failed = invoke.plan_failure(run.name, exc)
         if failed is None:
             raise
-        stale = failed["cause"]["kind"] == APPROVAL_STALE and design_record.applies(v.snap, s)
-        return None if stale else failed
+        return failed
     return None
 
 
