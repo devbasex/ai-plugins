@@ -140,27 +140,43 @@ def test_issue_2468_declared_limits_replace_the_defaults(tmp_path: Path) -> None
     assert settings.read_settings(tmp_path / "main", tmp_path / "wt").limits == criteria_decide.ProjectLimits(2, 3600, 50)
 
 
-@pytest.mark.parametrize("link", ["dir", "file"])
-@pytest.mark.parametrize("limits", [{"rounds": 999, "usd": 999}, {}])
-def test_issue_2468_limits_inside_the_reviewed_worktree_are_invalid(
-    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, link: str, limits: dict
-) -> None:
-    """メインディレクトリの `.ndf` か `review.json` の実体が worktree の中なら、`limits` キーのある設定は起動の前に止める。
-    キーが無ければ重点を読む。"""
-    _declare(wt, {"version": 1, "focus": [], "limits": limits})
+def _link_into(main: Path, wt: Path, link: str, body: dict) -> Path:
+    """`main` の設定を worktree `wt` を通るリンクにし、`body` を置いたファイルのディレクトリを返す。`dir`・`file` は実体が
+    `wt` の中、`via` は `wt` の中のリンクを経由して外に着く。"""
+    holder = main.parent / "outside" if link == "via" else wt
+    _declare(holder, body)
+    if link == "via":
+        wt.mkdir(parents=True, exist_ok=True)
+        (wt / ".ndf").symlink_to(holder / ".ndf")
     if link == "dir":
-        (repos.main / ".ndf").symlink_to(wt / ".ndf")
+        main.mkdir(parents=True, exist_ok=True)
+        (main / ".ndf").symlink_to(wt / ".ndf")
     else:
-        (repos.main / ".ndf").mkdir()
-        (repos.main / ".ndf" / "review.json").symlink_to(wt / ".ndf" / "review.json")
+        (main / ".ndf").mkdir(parents=True)
+        (main / ".ndf" / "review.json").symlink_to(wt / ".ndf" / "review.json")
+    return holder
+
+
+@pytest.mark.parametrize("link", ["dir", "file", "via"])
+@pytest.mark.parametrize("limits", [{"rounds": 999, "usd": 999}, {}])
+def test_issue_2468_limits_reached_through_the_reviewed_worktree_are_invalid(tmp_path: Path, link: str, limits: dict) -> None:
+    """リンクの解決の経路が worktree を通る設定は、`limits` キーがあれば拒む。キーが無ければ重点を読む。"""
+    main, wt = tmp_path / "main", tmp_path / "wt"
+    holder = _link_into(main, wt, link, {"version": 1, "focus": [], "limits": limits})
     with pytest.raises(criteria_decide.ReviewDeclInvalid, match="limits"):
-        settings.read_settings(repos.main, wt)
+        settings.read_settings(main, wt)
+    _declare(holder, {"version": 1, "focus": ["重点"]})
+    assert settings.read_settings(main, wt).focus == ("重点",)
+
+
+def test_issue_2468_limits_through_the_reviewed_worktree_stop_the_run_before_any_launch(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    _link_into(repos.main, wt, "file", {"version": 1, "focus": [], "limits": {}})
     fake = Fake(tmp_path / "st", {})
     _, got = _run(capsys, monkeypatch, fake, wt)
     assert (got["status"], got["cause"]["kind"]) == ("stopped", "invalid")
     assert fake.calls == []
-    _declare(wt, {"version": 1, "focus": ["重点"]})
-    assert settings.read_settings(repos.main, wt).focus == ("重点",)
 
 
 def test_issue_2468_limits_in_a_link_outside_the_reviewed_worktree_are_read(repos: Repos, wt: Path, tmp_path: Path) -> None:
