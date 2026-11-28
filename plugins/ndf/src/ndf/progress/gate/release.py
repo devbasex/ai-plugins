@@ -16,7 +16,8 @@ from typing import Any, Optional
 from ndf.contracts.worker_kinds import DELIVERY, PRODUCT_VERSION, STORE_KINDS, store_kind_of
 from ndf.core import production_delivery, production_merge
 from ndf.progress import lane, model, plan, run, store
-from ndf.progress.gate.answering import Answer, Observe, Post, answer, no_observe, no_post
+from ndf.progress.gate import requests
+from ndf.progress.gate.answering import Answer, Observe, Post, answer, in_lane, no_observe, no_post
 from ndf.progress.gate.asking import (
     ORGANIZER_ANSWERS,
     RELEASE_GATE,
@@ -34,8 +35,6 @@ from ndf.progress.gate.asking import (
 from ndf.progress.plan import external
 
 # 外のオーガナイザーの回答 → 承認ゲートの回答
-# リクエストを出したときに見た対象の保存先（承認資料の隣）
-SEEN_SUFFIX = ".seen.json"
 
 
 def _request_fields(v: run.View, q: Question, lane_name: Optional[str]) -> dict[str, Any]:
@@ -52,7 +51,7 @@ def _request_fields(v: run.View, q: Question, lane_name: Optional[str]) -> dict[
 
 def _seen_path(root: Path, q: Question) -> Path:
     """リクエストを出したときに見た対象の保存先（提示ごと。`q.target` は提示した承認の対象）。"""
-    return material_path(root, q).with_name(presented_id(q) + SEEN_SUFFIX)
+    return material_path(root, q).with_name(presented_id(q) + requests.SEEN_SUFFIX)
 
 
 def _as_presented(root: Path, q: Question) -> Question:
@@ -67,6 +66,7 @@ def request_release(st: store.Store, v: run.View, q: Question, env: Mapping[str,
     レーンならリクエストの事象（`plan.open_request`）。どちらでもなければ出さない（人が `ndf answer` で回答する）。
     リクエストを出したときに見た対象は承認資料の隣に残し、回答を書くときの見た対象にする。`q.target` は提示した承認の
     対象（`present` が `write_material` の後に渡す）で、リクエストの ID と見た対象の保存先は提示ごとに分かれる。
+    出す前に事象 `request_issued` を追記し（開き直しの取り下げが読む。`requests`）、出し先が無くても記録する。
     手で終えた回答待ちでは出さない。
     """
     # 手で終えた回答待ちは手で行ったデプロイを閉じるためのものなので、まとめたリリースのリクエストを出さない
@@ -78,17 +78,25 @@ def request_release(st: store.Store, v: run.View, q: Question, env: Mapping[str,
         seen.write_text(json.dumps(q.target.as_dict()) + "\n", encoding="utf-8")
     root = external.organizer_dir(env)
     if root is not None:
-        return _file_request(v, q, env, root)
+        return _file_request(st, v, q, env, root)
+    sink = "plan" if in_lane(st, v.machine_id) else "none"
+    requests.record_issued(st, v, q, requests.Sent(sink, _request_fields(v, q, None)))
     return _plan_request(st, v, q)
 
 
-def _file_request(v: run.View, q: Question, env: Mapping[str, str], root: Path) -> dict[str, Any]:
+def _file_request(st: store.Store, v: run.View, q: Question, env: Mapping[str, str], root: Path) -> dict[str, Any]:
     """外のオーガナイザーの下のリクエストのファイルを書き、出した先を返す。バージョンは `NDF_VERSION`、無ければプラグインのバージョン。"""
     version = env["NDF_VERSION"] if env.get("NDF_VERSION") else lane.ndf_version()
     if version is None:
         raise model.Refused("NDF のバージョンが読めず、リリースのリクエストの ndf_version を書けない")
     body = external.request_body(_request_fields(v, q, env.get("NDF_ORGANIZER_LANE")), version)
-    return {"kind": "file", "id": request_id(q), "path": str(external.write_request(root, body))}
+    sent = requests.Sent("file", body, external.request_path(root, request_id(q)))
+    requests.record_issued(st, v, q, sent)
+    path, created = external.write_request(root, body)
+    # 新しく作れたときだけ「作った」と記録する（先にある同じ中身のファイルは、利用者が置いたコピーかもしれない）
+    if created:
+        requests.record_issued(st, v, q, sent, created=True)
+    return {"kind": "file", "id": request_id(q), "path": str(path)}
 
 
 def _plan_request(st: store.Store, v: run.View, q: Question) -> Optional[dict[str, Any]]:

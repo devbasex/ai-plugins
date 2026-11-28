@@ -1,11 +1,13 @@
-"""サブコマンド `ndf progress` の、工程を手で扱う `finish`・`check`・`retry`（`ndf.progress.command` から分けた）。
+"""サブコマンド `ndf progress` の、工程を手で扱う `finish`・`check`・`retry`・`question`・`request-status`
+（`ndf.progress.command` から分けた）。
 
-引数の形は `command.parser` が持つ。`main` はこの 3 つを受け、ほかのサブコマンドは `command` へ渡す。
+引数の形は `command.parser` が持つ。`main` はこれらを受け、ほかのサブコマンドは `command` へ渡す。
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import time
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
@@ -18,7 +20,7 @@ from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import result
 from ndf.core import merge_approval
 from ndf.progress import approval_decide, command, definition, delivery_decide, invoke, model, reopening, run, stages, store
-from ndf.progress.gate import delivery_check
+from ndf.progress.gate import delivery_check, requests
 from ndf.progress.gate.answering import github_observe, shared_hub
 from ndf.progress.gate.asking import check_stage_pr, gate_result, gate_stage, off_wait_question, pr_url, question, show_question
 from ndf.progress.gate.rechecking import standing
@@ -82,7 +84,7 @@ def _retry_refusal(machine_id: str, stage: str, state: str, later: Optional[str]
 
 
 def _reopen_stage(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
-    """終了した工程を開き直し、進捗記録を書き直す。PR の承認の取り消しは、DB の追記より先に行う。
+    """終了した工程を開き直し、進捗記録を書き直す。PR の承認の取り消しとリクエストの取り下げは、DB の追記より先に行う。
 
     読み取りから追記までは、回答と共有する排他（`store.approval_lock`）の中で行う。"""
     with store.approval_lock(st, a.machine_id):
@@ -93,18 +95,28 @@ def _reopen_stage(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str
 
 
 def _append_reopen(a: argparse.Namespace, st: store.Store, revoke: reopening.Revoke) -> tuple[reopening.Reopen, list[int]]:
-    """承認を取り消してから開き直しを追記する。追記がぶつかって打ち直すときは、取り消す対象が変わった場合だけ PR を読み直す。"""
+    """承認を取り消し、出したリクエストを取り下げてから、開き直しを追記する。追記がぶつかって打ち直すときは、取り消す対象と
+    取り下げる記録が変わった場合だけ、もう一度行う。"""
     attempts = command.append_attempts()
     revoked: list[merge_approval.Revocation] = []
+    withdrawn: list[requests.Issued] = []
+    left: list[str] = []
     for attempt in range(1, attempts + 1):
         v = run.read(st, a.machine_id)
         planned = reopening.plan_reopen(v, a.stage, later=a.later, reason=a.reason, trigger=_trigger(a))
         if planned.revoke != revoked:
             reopening.revoke_approvals(planned, revoke)
             revoked = planned.revoke
+        records = requests.issued(v, [stage for stage, _ in planned.gates])
+        if records != withdrawn:
+            left, withdrawn = requests.withdraw_files(records), records
         try:
             with store.transaction(st) as conn:
+                _, held = requests.plan_requests(conn, a.machine_id)
                 seqs = store.append_events(conn, a.machine_id, planned.drafts, v.events[-1].seq)
+                requests.close_plan_requests(conn, v, planned.gates)
+            known = [str(r.body.get("id")) for r in held]
+            planned.warnings.extend([*left, *requests.unrecorded_requests(v, planned.gates, st.root, os.environ, known)])
             return planned, seqs
         except store.Conflict:
             if attempt == attempts:
@@ -525,10 +537,22 @@ def _cmd_check(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, 
     return result.result(command.TOOL, result.OK, f"{a.stage} の出力は規約に合う", metrics=metrics)
 
 
+def request_status(st: store.Store, machine_id: str, ident: str) -> dict[str, Any]:
+    """リリースのリクエストの ID が、今の質問のものかを `metrics.valid` で返す。何も書かず、GitHub を読まない。"""
+    valid = requests.current_request(run.read(st, machine_id), st.root) == ident
+    summary = f"リクエスト {ident} は今の質問の{'ものである' if valid else 'ものでない（承認を求めず、捨てる）'}"
+    return result.result(command.TOOL, result.OK, summary, metrics={"machine_id": machine_id, "request_id": ident, "valid": valid})
+
+
+def _cmd_request_status(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
+    return request_status(st, a.machine_id, a.request_id)
+
+
 COMMANDS: dict[str, command.Command] = {
     **command._answer_commands((_cmd_retry, _cmd_finish)),
     "check": _cmd_check,
     "question": _cmd_off_wait,
+    "request-status": _cmd_request_status,
 }
 
 

@@ -49,6 +49,8 @@ DEFINITION_MIGRATED = _event_kind("definition_migrated")
 # 読んだ記録の PR。`NO_RELEASE` は、それで無効にした工程の事象の `cause` でもある（このデプロイを開き直すと有効に戻す）
 NO_RELEASE, NO_RELEASE_REASON = "no_release", "no_release_reason"
 AFTER_RELEASE, RECORD_PR = model.AFTER_RELEASE, "record_pr"
+# 出したリリースのリクエストの記録（ステートマシン全体の事象。`gate.requests`）
+REQUEST_ISSUED = _event_kind("request_issued")
 # 工程を無効にする事象の種類
 DISABLED = _event_kind("disabled")
 # 移行で並べ替える工程（定義の id）。クリーンアップをデプロイの直後へ移す

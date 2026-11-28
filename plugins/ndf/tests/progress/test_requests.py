@@ -1,0 +1,315 @@
+"""出したリリースのリクエストの記録・取り下げ・有効性の問い合わせ（#4520 の決定 9）。
+
+ステートマシンの DB と外のオーガナイザーの保存先は本物で、作業（プラン）と GitHub は偽物にする。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import merge_hub
+import pytest
+from plan_decls import REPO, decl, doc
+from result_json import last_result
+
+from ndf.progress import command, gate, lane, plan, run, store
+from ndf.progress.gate import answering, asking, finishing, release, requests, targets
+from ndf.progress.plan import external
+
+ISSUE = 4520
+DESIGN = "設計"
+DEPLOY = "デプロイ"
+ISSUED = "request_issued"
+
+
+def _load(name: str):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+lanes = _load("lanes")
+
+
+@pytest.fixture
+def env(repo, monkeypatch):
+    values = lanes.values(repo, "sprint/s1")
+    hub = merge_hub.MergeHub()
+    e = run.Env(
+        facts=lambda words, ctx, cwd: {w: True for w in words},
+        launch=lambda st_, tid, cwd: None,
+        invoker=lambda r, cwd, work_dir, answer: lanes.ok_result(r, values),
+        prepare=lambda r, work_dir, cwd: None,
+        records=lambda cwd: lanes._NoRecords(),
+        sleep=lambda s: None,
+    )
+    monkeypatch.setattr(finishing, "github_records", lambda cwd: lanes._NoRecords())
+    monkeypatch.setattr(finishing, "shared_hub", lambda cwd: lambda: hub)
+    monkeypatch.delenv("NDF_ORGANIZER_DIR", raising=False)
+    return SimpleNamespace(env=e, hub=hub)
+
+
+def _new(capsys, *extra: str) -> str:
+    code = command.main(["new", "s1", "--mode", "standard", "--issues", str(ISSUE), *extra])
+    out = last_result(capsys.readouterr().out)
+    assert code == 0, out
+    return out["metrics"]["machine_id"]
+
+
+def _lane_sprint(st, capsys) -> tuple[str, str]:
+    with store.transaction(st) as conn:
+        pid = plan.create_plan(conn, REPO, doc(decl("a", [[ISSUE], [2]])), True)
+        view, _ = lane.read_plan(conn, pid)
+    tid = _new(capsys, "--parent", view.lanes["a"].machine_id)
+    with store.transaction(st) as conn:
+        lane.start_row(conn, pid, "a", "r1", tid)
+    return pid, tid
+
+
+def _at_release(st, tid, repo, env):
+    """設計を承認し、リリース承認ゲートの待ちまで流してその質問を返す。"""
+    assert lanes.turn(st, tid, repo, env.env)["status"] == "gate"
+    lanes.answer(st, tid, DESIGN, "approved", "承認する")
+    assert lanes.turn(st, tid, repo, env.env)["status"] == "gate"
+    q = gate.waiting(run.read(st, tid))
+    assert q is not None and q.gate == "release"
+    return q
+
+
+def _organizer(tmp_path: Path, name: str = "org") -> dict:
+    return {"NDF_ORGANIZER_DIR": str(tmp_path / name), "NDF_ORGANIZER_LANE": "a", "NDF_VERSION": "11.0.0"}
+
+
+def _send(st, tid, q, env: dict) -> dict | None:
+    return gate.request_release(st, run.read(st, tid), q, env)
+
+
+def _issued(st, tid) -> list[dict]:
+    return [e.draft.payload for e in run.read(st, tid).events if e.draft.kind == ISSUED]
+
+
+def _present(st, q, target) -> None:
+    path = asking.presented_path(st.root, q)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(target.as_dict()))
+
+
+def _retry(capsys, tid: str, stage: str = DESIGN, later: str = "reopen") -> dict:
+    finishing.main(["retry", tid, stage, "--reason", "変更を求められた", "--later", later])
+    return last_result(capsys.readouterr().out)
+
+
+def _status(capsys, tid: str, ident: str) -> dict:
+    finishing.main(["request-status", tid, ident])
+    return last_result(capsys.readouterr().out)
+
+
+def _warned(out: dict, *needles: str) -> bool:
+    return any(all(n in w for n in needles) for w in out.get("warnings", []))
+
+
+def test_a_file_request_is_recorded_before_and_after_it_is_written(repo, st, env, capsys, tmp_path):
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    anchor = gate.waiting(run.read(st, tid)).id
+
+    sent = _send(st, tid, q, _organizer(tmp_path))
+    _send(st, tid, q, _organizer(tmp_path))
+
+    got = _issued(st, tid)
+    assert [(p["sink"], p["created"]) for p in got] == [("file", False), ("file", True)]
+    body = json.loads(Path(sent["path"]).read_text())
+    assert all(p["path"] == sent["path"] and p["id"] == sent["id"] and p["stage"] == DEPLOY and p["gate_id"] == q.id for p in got)
+    assert {**got[-1]["body"], "at": None} == {**body, "at": None}
+    # 記録は工程の行の事象でないので、質問は変わらない
+    assert gate.waiting(run.read(st, tid)).id == anchor
+
+
+def test_a_request_outside_a_lane_and_organizer_is_recorded_without_a_sink(repo, st, env, capsys):
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    assert _send(st, tid, q, {}) is None
+    assert [(p["sink"], p["path"]) for p in _issued(st, tid)] == [("none", None)]
+
+
+def test_reopening_removes_the_request_files_of_every_destination(repo, st, env, capsys, tmp_path):
+    """打った側に `NDF_ORGANIZER_DIR` が無くても、記録にある発行先をすべて消す。"""
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    paths = [Path(_send(st, tid, q, _organizer(tmp_path, name))["path"]) for name in ("org1", "org2")]
+
+    out = _retry(capsys, tid)
+
+    assert out["status"] == "ok", out
+    assert not any(p.exists() for p in paths)
+    assert not _warned(out, "リクエスト")
+
+
+def test_keeping_the_later_stages_leaves_their_request(repo, st, env, capsys, tmp_path):
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    path = Path(_send(st, tid, q, _organizer(tmp_path))["path"])
+
+    assert _retry(capsys, tid, later="keep")["status"] == "ok"
+
+    assert path.exists()
+
+
+@pytest.mark.parametrize("case", ["copied_before", "rewritten", "collected"])
+def test_reopening_leaves_files_it_cannot_prove_it_wrote(repo, st, env, capsys, tmp_path, case):
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    organizer = _organizer(tmp_path)
+    if case == "copied_before":
+        # 出す前から同じ中身のファイルがあれば、NDF が作った記録は残らない
+        body = external.request_body(release._request_fields(run.read(st, tid), q, "a"), "11.0.0")
+        external.write_request(Path(organizer["NDF_ORGANIZER_DIR"]), body)
+    sent = _send(st, tid, q, organizer)
+    path = Path(sent["path"])
+    if case == "rewritten":
+        path.write_text(json.dumps({**json.loads(path.read_text()), "lane": "z"}))
+    elif case == "collected":
+        path.unlink()
+    held = path.read_text() if path.exists() else None
+
+    out = _retry(capsys, tid)
+
+    assert out["status"] == "ok", out
+    assert (path.read_text() if path.exists() else None) == held
+    assert _warned(out, sent["id"], str(path)), out
+
+
+def test_a_request_file_that_cannot_be_removed_stops_the_reopen(repo, st, env, capsys, tmp_path, monkeypatch):
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    path = Path(_send(st, tid, q, _organizer(tmp_path))["path"])
+    before = run.read(st, tid).events
+    real = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self == path:
+            raise PermissionError("消せない")
+        real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    out = _retry(capsys, tid)
+    assert out["cause"]["kind"] == "refused" and str(path) in out["cause"]["detail"], out
+    assert run.read(st, tid).events == before
+
+    monkeypatch.setattr(Path, "unlink", real)
+    assert _retry(capsys, tid)["status"] == "ok"
+    assert not path.exists()
+
+
+def test_reopening_closes_the_open_request_on_the_plan(repo, st, env, capsys):
+    pid, tid = _lane_sprint(st, capsys)
+    q = _at_release(st, tid, repo, env)
+    sent = _send(st, tid, q, {})
+    assert [p["sink"] for p in _issued(st, tid)] == ["plan"]
+
+    out = _retry(capsys, tid)
+
+    assert out["status"] == "ok", out
+    with store.transaction(st) as conn:
+        view, _ = lane.read_plan(conn, pid)
+    assert view.requests[sent["request"]].closed is not None
+    assert not _warned(out, "リクエスト")
+
+
+def test_a_change_request_on_an_earlier_stage_withdraws_the_release_request(repo, st, env, capsys, tmp_path, monkeypatch):
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    path = Path(_send(st, tid, q, _organizer(tmp_path))["path"])
+    monkeypatch.setattr(answering, "check_stage_pr", lambda *a: None)
+    off = asking.off_wait_question(run.read(st, tid), DESIGN, pr=None)
+    # `ndf progress question` が提示した設計 PR を置く
+    shown = gate.Target(head="d1", base="main", repo="o/r", pr=7, presentation="p1")
+    _present(st, off, shown)
+    notes = tmp_path / "notes.md"
+    notes.write_text("直す\n")
+
+    out = gate.answer(st, tid, gate.Answer(off.id, "request_changes", "直す", "human:reviewer", "k-change", notes, seen=shown))
+
+    assert out["status"] == "ok" and DEPLOY in [i["stage"] for i in out["items"]], out
+    assert not path.exists()
+
+
+def test_a_request_from_before_the_record_is_left_and_reported(repo, st, env, capsys, tmp_path, monkeypatch):
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    organizer = _organizer(tmp_path)
+    with monkeypatch.context() as m:
+        m.setattr(release.requests, "record_issued", lambda *a, **k: None)
+        sent = _send(st, tid, q, organizer)
+    monkeypatch.setenv("NDF_ORGANIZER_DIR", organizer["NDF_ORGANIZER_DIR"])
+
+    out = _retry(capsys, tid)
+
+    assert out["status"] == "ok", out
+    assert Path(sent["path"]).exists()
+    assert _warned(out, sent["id"], "発行先の記録が無い", sent["path"]), out
+
+
+def test_request_status_is_true_only_for_the_id_of_the_current_question(repo, st, env, capsys, tmp_path, monkeypatch):
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    # 記録の無い改修前のリクエストも、今の質問のものなら真
+    with monkeypatch.context() as m:
+        m.setattr(release.requests, "record_issued", lambda *a, **k: None)
+        first = _send(st, tid, q, _organizer(tmp_path))
+    before = run.read(st, tid).events
+    out = _status(capsys, tid, first["id"])
+    assert out["status"] == "ok" and out["metrics"]["valid"] is True, out
+    assert run.read(st, tid).events == before
+    assert _status(capsys, tid, "lane-release-other")["metrics"]["valid"] is False
+    # 資料を出し直した後は、前の ID は偽
+    shown = gate.Target(head="h2", base="main", repo="o/r", pr=8, presentation="p2")
+    _present(st, q, shown)
+    assert _status(capsys, tid, first["id"])["metrics"]["valid"] is False
+    current = requests.current_request(run.read(st, tid), st.root)
+    assert current != first["id"] and _status(capsys, tid, current)["metrics"]["valid"] is True
+
+
+def test_request_status_is_false_after_the_reopen_even_when_the_file_remains(repo, st, env, capsys, tmp_path):
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    sent = _send(st, tid, q, _organizer(tmp_path))
+    path = Path(sent["path"])
+    path.write_text(json.dumps({**json.loads(path.read_text()), "lane": "z"}))
+
+    assert _retry(capsys, tid)["status"] == "ok"
+
+    assert path.exists()
+    assert _status(capsys, tid, sent["id"])["metrics"]["valid"] is False
+
+
+def test_request_status_does_not_read_github(repo, st, env, capsys, monkeypatch):
+    """GitHub を読まない。"""
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    monkeypatch.setattr(targets.TargetReader, "read", lambda *a, **k: pytest.fail("GitHub を読んだ"))
+    assert _status(capsys, tid, gate.request_id(q))["metrics"]["valid"] is True
+    assert env.hub.calls == []
+
+
+def test_an_answer_without_a_trail_also_reports_a_request_from_before_the_record(repo, st, env, capsys, tmp_path, monkeypatch):
+    """証跡を書かない回答（対象の結び付かない質問）の開き直しでも、記録の無いリクエストを知らせる。"""
+    tid = _new(capsys)
+    q = _at_release(st, tid, repo, env)
+    with monkeypatch.context() as m:
+        m.setattr(release.requests, "record_issued", lambda *a, **k: None)
+        sent = _send(st, tid, q, _organizer(tmp_path))
+    monkeypatch.setattr(answering, "check_stage_pr", lambda *a: None)
+    monkeypatch.setattr(asking.approval_decide, "target_pr", lambda *a: None)
+    off = asking.off_wait_question(run.read(st, tid), DESIGN, pr=None)
+    notes = tmp_path / "notes.md"
+    notes.write_text("直す\n")
+
+    out = gate.answer(st, tid, gate.Answer(off.id, "request_changes", "直す", "human:reviewer", "k-bare", notes))
+
+    assert out["status"] == "ok" and _warned(out, sent["id"], "発行先の記録が無い"), out
