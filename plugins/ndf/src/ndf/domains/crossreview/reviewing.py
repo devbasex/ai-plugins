@@ -231,7 +231,7 @@ def _full_request(
     if written is not None:
         full = written
     else:
-        full = prep.diff if prep.scope.base is None else _full_diff(run, round_no, prep)
+        full = _full_diff(run, round_no, prep)
     fresh = prep._replace(scope=scope_decide.Scope(scope_decide.FULL, None, prep.scope.unreviewed), diff=full, previous=None)
     return full, review_prompt(run, round_no, fresh, remarks), _prompt_diffs(run, fresh)
 
@@ -299,7 +299,7 @@ def kept(run: ReviewingRun, round_no: int, prep: Prepared, basis: scope_decide.B
     keys = held["filled"]
     read = None
     if keys is not None:
-        full = prep.diff if prep.scope.base is None else _full_diff(run, round_no, prep)
+        full = _full_diff(run, round_no, prep)
         read = FilledRead(full, frozenset(keys["keys"]), frozenset(keys["others"]))
     # 結果の無い席の理由は、起動し直した結果で作り直す
     unread = {seat: seats.Unread("", "", "") for seat in held["unread"]}
@@ -316,7 +316,10 @@ def _prompt_diffs(run: ReviewingRun, prep: Prepared) -> tuple[Path, ...]:
 
 
 def _full_diff(run: ReviewingRun, round_no: int, prep: Prepared) -> Path:
-    """`--base` からの全差分のファイル。根拠の確かめのために同じラウンドで書いてあれば、それを使う（PR 4461 の r1-2）。"""
+    """`--base` からの全差分のファイル。ラウンドの範囲が全差分ならラウンドの差分を使う。根拠の確かめのために同じラウンドで
+    書いてあれば、それを使う（PR 4461 の r1-2）。"""
+    if prep.scope.base is None:
+        return prep.diff
     target = run.last_target
     if target is not None and target.full_diff is not None and (target.merge_base, target.head) == (prep.base, prep.head):
         return target.full_diff
