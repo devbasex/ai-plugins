@@ -233,9 +233,9 @@ gh run list --workflow <workflow のファイル名> --branch <本番ブラン�
 
 CD の実行を読むのは、本番ブランチの設定が workflow を指す場合である。読む workflow は次のとおり決まる。
 
-- `release.deliveries` があれば、本番チャネルに当たる行のうち、出力の `delivery.target` と同じ行の `result.workflow` を読む。
-  `channel: production` の行と、`channel` を省いた行が本番チャネルに当たる。`channel: base`（検証用）の行は、届け先の名前が
-  同じでも読まない。当たる行が無ければ断り、行に workflow が無ければ CD は読まない
+- `release.deliveries` があれば、`channel` が `production`・省略・`null` で、`target` が出力の `delivery.target` と一致する行を、
+  設定の順に調べる。`channel: base`（検証用）の行は、届け先の名前が同じでも調べない。該当する行が無ければ断る。
+  該当する行のうち、`result.workflow` が指定された最初の行の workflow の実行を読む。どの該当行にも指定が無ければ、CD の実行は読まない
 - `deliveries` が無ければ `release.cd.workflow` を読む
 対象は、リリースの PR のマージコミットに対する本番ブランチの実行（`push`、無ければ `workflow_dispatch` の最新）である。
 

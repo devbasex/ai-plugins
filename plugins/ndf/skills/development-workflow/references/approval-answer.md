@@ -69,7 +69,7 @@ pace と MVV 判定の有無を問わない。利用者へ新しい確認は求�
 
 | 承認ゲート | 順序 |
 | --- | --- |
-| 設計 Pull Request のマージ | `終えた工程` を `ndf progress finish` で終える（設計の工程は回答待ちになる）→ `ndf progress next` の承認資料（「MVV 判定」の欄を持つ）と supervisor の `承認資料` を表の下の項目で比べ、承認の対象が一致するときだけ、両方を示して `next` が返した回答のコマンドで問う → 回答を記録する → [progress-tracking の「回答待ちの後の順序」](../../progress-tracking/SKILL.md#承認ゲートを持つ工程を手で終える)に従い、`ndf ci merge --pr <承認した PR> --approved-head <承認した HEAD> --approved-base <承認したマージ先>` を打つ（承認した HEAD が既にマージ済みなら打たない）→ `ndf progress next`。`fast`・`auto` で `finish` が承認を省くと返したときは、問わずに `next` を打つ（`next` が承認を記録する。打ち直しとマージの案内は結果に従う） |
+| 設計 Pull Request のマージ | `終えた工程` を `ndf progress finish` で終える（設計の工程は回答待ちになる）→ `ndf progress next` の承認資料（「MVV 判定」の欄を持つ）と supervisor の `承認資料` を表の下の項目で比べ、承認の対象が一致するときだけ、両方を示して `next` が返した回答のコマンドで問う → 回答を記録する → [progress-tracking の「回答待ちの後の順序」](../../progress-tracking/SKILL.md#承認ゲートを持つ工程を手で終える)に従い、`ndf ci merge --pr <承認した PR> --approved-head <承認した HEAD> --approved-base <承認したマージ先> --production-gate stale` を打つ（承認した HEAD が既にマージ済みなら打たない。`approval_stale` が返ったら、同じ節の手順に従い `ndf progress next` で設計承認ゲートを今の対象で問い直す）→ `ndf progress next`。`fast`・`auto` で `finish` が承認を省くと返したときは、問わずに `next` を打つ（`next` が承認を記録する。打ち直しとマージの案内は結果に従う） |
 | 本番系へ届く操作（デプロイのリリース） | `ndf progress question <ステートマシン> デプロイ` を打つ → その承認資料と supervisor の `承認資料` を表の下の項目で比べ、承認の対象が一致するときだけ、両方を示して問う → 回答を記録する → 事前の承認なら、次のフェーズがリリースし、その出力を添えて `finish`。追認（承認資料に「事前の承認ではない」と出た質問への回答）なら、リリースのフェーズを起動せず、下の「[追認](#追認承認の前に起きたリリース)」に従ってデプロイの工程を閉じる |
 
 **`operation` の設計が返す、外部の本番系への操作の承認ゲートには、`ndf progress question <ステートマシン> デプロイ` を打たない。**
@@ -103,11 +103,30 @@ PR の URL を添えて、対象が合わないことを利用者へ報告する
 前にリリースの承認があっても回答待ちになる。
 
 1. `ndf progress next <ステートマシン>` を打つ。返る承認資料には「リリースせずにこの工程を終える」とその理由が載る
-2. その資料でリリースしない理由を示し、`AskUserQuestion`（`metadata.source` は `ndf-gate:2`）で問う。`ndf progress question` は打たない
+2. その資料と `routes` を使い、リリースせずに工程を終えてよいかを利用者へ問う。`ndf progress question` は打たない。
+   問い方は実行のしかたで違い、どれも同じ資料と `routes` を使う
+   - **人が会話している実行**: [asking.md の「ランタイムごとの扱い」](asking.md#ランタイムごとの扱い)に従う。Claude Code では `AskUserQuestion` に区分 `ndf-gate:2` を付け、ほかのランタイムでは区分の名前を質問の先頭に書く
+   - **人のいない実行（Factory など）**: 問わずに、[asking.md の「人のいない実行」](asking.md#人のいない実行)のセグメントの報告で、承認資料の中身を判断の材料として返す
 3. 回答を、`next` が返した `routes` のコマンドで記録する（このファイルの冒頭の手順）
-4. 承認を記録したら、`ndf progress next` を打つ。`next` がデプロイの工程を終える。リリースのフェーズは起動しない
+4. 承認を記録したら `ndf progress next <ステートマシン>` を打ち、デプロイの工程が終わったことを結果で確かめてから先へ進む。
+   `next` は終了を書く直前にリリース記録を確かめ直すので、承認を記録しても工程が終わらないことがある。リリースのフェーズは起動しない
+
+   | `next` の結果 | すること |
+   | --- | --- |
+   | デプロイの工程が終わった（`ndf progress show <ステートマシン>` で終了） | 後の工程へ進む |
+   | `stopped` で、記録を読めない（結果の `next` にコマンドが載る） | 原因（GitHub を読めないなど）を直し、載ったコマンドで打ち直す |
+   | `stopped`（`precondition`）で、リリースの確かめに合わない | 理由のとおりリリース記録を直してから `next` を打ち直す |
+   | `stopped`（`precondition`）で、承認の用途が今の記録と違う（リリースしない理由が承認の後に変わった） | 結果が示す `ndf progress retry <ステートマシン> デプロイ --reason <理由> --later keep` で工程を開き直し、`finish --no-release` で手で終え直す。今の理由の資料で、手順 1 から承認を得直す |
+   | 回答待ちに戻った（承認の後に承認の対象が変わった） | 返った資料と `routes` で、手順 2 から問い直す |
 
 変更要求・却下と記録の失敗は、ほかの承認ゲートと同じく冒頭の手順に従い、工程を閉じない。
+
+**人が会話している実行では、今の CLI ではこの質問を読み手役の確認に通せない。** 承認ゲートの質問は、読み手役が確認した記録と
+合う文で出す（[approval-request.md の「読み手役の確認」](approval-request.md#読み手役の確認)。Claude Code では合わない質問を hook が止める）。
+ところが、手で終えた回答待ちでは工程の読み手役のステップが流れず、やり直しの `ndf progress reread` も断る。
+`ndf records reading check --gate release` が作る決まった形の質問は、リリースの PR を承認してリリースしてよいかを問うもので、
+リリースせずに終える承認とは中身が違う。そのため `ndf records reading check --gate release --pr <番号> --questions-out <ファイル>` が
+記録の不足を返したら、hook を外さず、質問の文も書き換えずに止まる。問えないことと承認資料のパスを利用者へ報告する。
 
 ## 追認（承認の前に起きたリリース）
 

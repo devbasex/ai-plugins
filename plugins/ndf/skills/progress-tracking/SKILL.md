@@ -113,7 +113,11 @@ ndf progress show <ステートマシンの ID>
   未マージのまま `next` を打つと、承認を残して `stopped`（`precondition`）で止まる。承認した HEAD が既にマージ済みなら、マージは打たない。
   `ndf ci merge` には、承認した HEAD を `--approved-head`、承認したマージ先を `--approved-base` に組で渡す。
   HEAD は `ndf answer head <ID> --gate design` の `metrics.head` から取る。マージ先は、承認した質問の承認資料と同じディレクトリの
-  `<質問の id>.target.json` の `base` から取る（質問の id は、打った `ndf answer` の `--gate` の値）
+  `<質問の id>.target.json` の `base` から取る（質問の id は、打った `ndf answer` の `--gate` の値）。
+  `--production-gate stale` も渡す（工程の `design-merge` と同じ）。省くと、承認の証跡が無いときに、回答のコマンドを持たない別の承認待ちで止まる
+- **`ndf ci merge` が `approval_stale` を返したら、`ndf progress next <ID>` で設計承認ゲートを問い直す。** 本番へ反映されないとして
+  承認した後に、マージ先の設定が変わって本番へ反映され得るマージになった場合などに返る。`next` は承認の対象（本番へ反映されるかを含む）が
+  変わったと判断して回答待ちへ戻し、今の対象の承認資料と回答のコマンドを返す。その資料で利用者へ問い、回答を記録してからマージし直す
 - **デプロイは、リリースの前に承認を取る。** 問う前に承認の対象を照らす条件と、回答を記録した後の進み方は、`development-workflow` の
   `references/approval-answer.md` の「回答を待っていない工程へ回答する」と「supervisor の承認ゲートの回答」に従う。
   承認の前にリリースが済んでいた場合の回答は追認になる（同じファイルの「追認」）
