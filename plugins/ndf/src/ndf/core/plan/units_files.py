@@ -660,9 +660,17 @@ def _markdown_table(head: Sequence[str], rows: Sequence[Sequence[str]]) -> list[
     return [inputs_decide.pipe_row([inputs_decide.cell(c) for c in row]) for row in lines]
 
 
+_ISSUE_INDEX: list[Any] = [(), {}]
+"""直前の `views` の写しとその索引（単位 → 最小の課題の番号）。表は行ごとに同じ `views` で `_namer` を呼ぶので、索引は表ごとに 1 回だけ作る。
+同じ `views` かは、各単位が同じオブジェクトかで確かめる（呼び出し側が中身を差し替えても古い索引を使わない）。"""
+
+
 def _namer(of: ud.View, views: Sequence[ud.View]):
     """`of` のファイルから見た単位の表記。別のファイルの単位は、そのファイルの最小の課題の番号を添える。"""
-    issue = {(v.file, v.name): min(v.issues, default=0) for v in views}
+    snapshot, issue = _ISSUE_INDEX
+    if len(snapshot) != len(views) or any(a is not b for a, b in zip(snapshot, views)):
+        issue = {(v.file, v.name): min(v.issues, default=0) for v in views}
+        _ISSUE_INDEX[:] = [tuple(views), issue]
 
     def name(key: tuple[str, str], note: str = "") -> str:
         notes = ([] if key[0] == of.file else [f"#{issue[key]}"]) + ([note] if note else [])
