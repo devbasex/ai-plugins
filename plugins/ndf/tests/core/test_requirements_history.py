@@ -193,6 +193,49 @@ def test_final_version_follows_a_deletion_carried_by_an_octopus_merge() -> None:
     assert _pick(touches, parents, read) == {7: history.Deleted(SINGLE, "a1", b"NEW")}
 
 
+def test_final_version_stops_when_an_octopus_merge_discards_a_version_the_side_returned_to() -> None:
+    # a の側は直して、別の内容にしてから直した内容へ戻した。y の側は別の直しを消した
+    touches = [
+        history.Touch("a1", SINGLE, "M", "v0"),
+        history.Touch("a2", SINGLE, "M", "v1"),
+        history.Touch("a3", SINGLE, "M", "v2"),
+        history.Touch("y1", SINGLE, "M", "v0"),
+        history.Touch("y", SINGLE, "D", "v3"),
+    ]
+    parents = {"h": ("a3", "y", "c"), "a3": ("a2",), "a2": ("a1",), "a1": ("b",), "y": ("y1",), "y1": ("b",), "c": ("b",)}
+    read = _Objects({"v0": b"0", "v1": b"1", "v2": b"2", "v3": b"3", f"a3:{SINGLE}": b"1", f"c:{SINGLE}": b"0", f"y1:{SINGLE}": b"3"})
+    with pytest.raises(RequirementsError, match="3 親以上"):
+        _pick(touches, parents, read)
+
+
+def test_final_version_follows_a_deletion_before_the_start_point_through_an_octopus_merge() -> None:
+    # B は範囲の外で要求仕様書を消した起点。t1 と t2 は消す前の A から分かれて触っていない
+    read = _Objects({"v0": b"0", f"t1:{SINGLE}": b"0", f"t2:{SINGLE}": b"0"})
+    assert _pick([], {"h": ("B", "t1", "t2"), "t1": ("A",), "t2": ("A",)}, read) == {}
+
+
+def test_final_version_ignores_an_octopus_merge_of_the_fallback_when_the_heads_deleted_the_file() -> None:
+    read = _Objects({"one": b"1", f"p:{SINGLE}": b"1", f"a:{SINGLE}": b"1", f"b:{SINGLE}": b"1", f"c:{SINGLE}": b"1"})
+    got = _pick([history.Touch("h", SINGLE, "D", "one")], {"h": ("p",), "s": ("a", "b", "c")}, read, fallback=("s",))
+    assert got == {7: history.Deleted(SINGLE, "p", b"1")}
+
+
+def test_final_version_ignores_a_link_an_octopus_merge_kept() -> None:
+    # マージはリンクに触れず、後で通常ファイルに直してから消した
+    touches = [history.Touch("x", SINGLE, "T", "link", "120000"), history.Touch("h", SINGLE, "D", "one")]
+    table = {"link": b"target", "one": b"1", f"x:{SINGLE}": b"1"}
+    table.update({f"{c}:{SINGLE}": b"target" for c in "mabc"})
+    read = _Objects(table, {f"{c}:{SINGLE}": "120000" for c in "mabc"})
+    assert _pick(touches, {"h": ("x",), "x": ("m",), "m": ("a", "b", "c")}, read) == {7: history.Deleted(SINGLE, "x", b"1")}
+
+
+def test_final_version_takes_a_file_added_by_an_octopus_merge_as_the_replacement() -> None:
+    touches = [history.Touch("d", SINGLE, "D", "one"), history.Touch("h", PAIR, "D", "two")]
+    parents = {"h": ("m",), "m": ("d", "b", "c"), "d": ("p",), "b": ("p",), "c": ("p",)}
+    table = {"one": b"1", "two": b"2", f"p:{SINGLE}": b"1", f"b:{SINGLE}": b"1", f"c:{SINGLE}": b"1", f"m:{PAIR}": b"2"}
+    assert _pick(touches, parents, _Objects(table)) == {7: history.Deleted(PAIR, "m", b"2")}
+
+
 def test_final_version_stops_when_the_replacements_form_a_cycle() -> None:
     # 一方は単独版を消して統合版を残し、他方は統合版を消して単独版を残して、合流で両方が消えた
     touches = [history.Touch("x", SINGLE, "D", "one"), history.Touch("y", PAIR, "D", "two")]
