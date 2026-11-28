@@ -254,7 +254,7 @@ def _released_port(env, repo):
     return delivery_check.released(lambda: env.hub)
 
 
-def _reply(st, tid, repo, env, shown: dict, key: str = "k-1", value: str = "approved") -> dict:
+def _reply(st, tid, repo, env, shown: dict, key: str = "k-1", value: str = "approved", released=None) -> dict:
     """デプロイの質問へ回答する（`ndf answer` と同じに、実行済みの証拠を読む口を渡し、証跡の投稿を数える）。"""
     argv = shown["routes"][value]["argv"]
     seen = gate.Target(**{manual._FLAGS[f]: v for f, v in zip(argv, argv[1:]) if f in manual._FLAGS})
@@ -262,7 +262,9 @@ def _reply(st, tid, repo, env, shown: dict, key: str = "k-1", value: str = "appr
     env.reader.forget()
     posted: list = []
     observe = answering.github_observe(repo, st.root, reader=env.reader)
-    out = gate.answer(st, tid, a, observe, lambda row: posted.append(row) or True, answering.Outward(released=_released_port(env, repo)))
+    out = gate.answer(
+        st, tid, a, observe, lambda row: posted.append(row) or True, answering.Outward(released=released or _released_port(env, repo))
+    )
     return {**out, "posted": posted}
 
 
@@ -406,6 +408,7 @@ def test_an_answer_after_a_release_without_a_finish_is_a_ratification(repo, st, 
     replied = _reply(st, tid, repo, env, shown)
 
     assert replied["posted"] == [] and _answers(st, tid)[-1]["after_release"] is True
+    assert _answers(st, tid)[-1]["seen"]["after_release"] is True
     assert gate.approved_head(run.read(st, tid), "release") is None
     assert _deploy(capsys, repo, tid)["status"] == "ok" and manual._state(st, tid, DEPLOY) == "finished"
 
@@ -436,6 +439,22 @@ def test_an_answer_is_refused_when_its_purpose_differs_from_the_presented_one(re
     again = _question(capsys, tid)
     assert "追認" not in Path(again["presentation_path"]).read_text(encoding="utf-8")
     assert _reply(st, tid, repo, env, again)["status"] == "ok" and "after_release" not in _answers(st, tid)[-1]
+
+
+def test_the_presented_purpose_is_not_read_again_from_a_rewritten_material(repo, st, env, capsys):
+    tid = _new(capsys, repo, env, st)
+    _record(env)
+    shown = _question(capsys, tid)
+
+    def rewritten(v, stage):
+        # 回答を確かめる間に、別の呼び出しが同じパスの資料を事前の承認の資料へ差し替える
+        Path(shown["presentation_path"]).write_text("事前の承認の資料\n", encoding="utf-8")
+        return False
+
+    with pytest.raises(model.Refused, match="提示した用途と違う"):
+        _reply(st, tid, repo, env, shown, released=rewritten)
+
+    assert _answers(st, tid) == []
 
 
 def test_a_reopened_deploy_is_not_finished_with_the_record_of_the_previous_run(repo, st, env, capsys):

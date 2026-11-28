@@ -55,6 +55,7 @@ class Target:
     反映され得るか（判定の部品の `reaches_production`）。マージの承認の証跡はこの組に結び付ける（#4409 の決定 7）。
     `presentation` は資料を書いた（出し直した）ときに発行した提示の識別子（`write_material`）。分からなければ None。
     `body`・`title` は PR の本文と題の sha256（承認の質問の文は題から作る。#4446）。分からなければ None。
+    `after_release` は提示した資料が追認を示すか（リリース承認ゲートの提示だけが持つ。#4520）。提示の識別子と同じ記録に置く。
     `merged` は今の対象を読んだときだけ入る。
     """
 
@@ -67,6 +68,8 @@ class Target:
     presentation: Optional[str] = None
     body: Optional[str] = None
     title: Optional[str] = None
+    # 提示の用途。対象の中身ではないので比較に使わない
+    after_release: Optional[bool] = field(default=None, compare=False)
     # 今読んだ PR がマージ済みか。見た対象の中身ではないので、記録にも比較にも使わない
     merged: bool = field(default=False, compare=False)
     # 今読んだ PR の head のブランチと、それがフォークにあるか（記録にも比較にも使わない）
@@ -87,6 +90,7 @@ class Target:
         """見た対象を記録する形（事象の payload の `seen` と、リクエストの隣の `.seen.json`）。承認の対象の値は分かるときだけ置く。"""
         extra = {"repo": self.repo, "pr": self.pr, "base": self.base, "production": self.production, "presentation": self.presentation}
         seen = {"head": self.head, "material_sha256": self.material, "body_sha256": self.body, "title_sha256": self.title}
+        extra["after_release"] = self.after_release
         return {**seen, **{k: v for k, v in extra.items() if v is not None}}
 
     @classmethod
@@ -106,6 +110,7 @@ class Target:
             raw.get("presentation") if isinstance(raw.get("presentation"), str) and raw.get("presentation") else None,
             raw.get("body_sha256"),
             raw.get("title_sha256"),
+            after_release=raw.get("after_release") if isinstance(raw.get("after_release"), bool) else None,
         )
 
     def presented(self, now: "Target") -> "Target":
@@ -547,16 +552,22 @@ def _write_pair(root: Path, v: run.View, q: Question, private: bool) -> Path:
     """`write_material` の本体（承認資料と提示した対象の組を書く）。"""
     path = material_path(root, q)
     shown = presented_path(root, q)
-    if presented_stale(root, q) or (path.exists() and says_after_release(path) != _shows_after_release(v, q)):
+    shows = _shows_after_release(v, q)
+    held = read_presented(root, q).after_release
+    stale = presented_stale(root, q) or (path.exists() and says_after_release(path) != shows) or (held is not None and held != shows)
+    if stale:
         path.unlink(missing_ok=True)
-        shown.unlink(missing_ok=True)
+        # 提示した対象は消さずに置き換える。書き直す間に読んだ回答が、提示の無い質問への回答として通らないためである
+        if q.target.binding() is None:
+            shown.unlink(missing_ok=True)
     if not path.exists():
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with _private_temp(path.parent, material(v, q, private=private)) as tmp:
             with contextlib.suppress(FileExistsError):  # noqa: NDF402 ファイル: 同時に走った別の呼び出しが先に置いた資料を使う
                 os.link(tmp, path)
-    if q.target.binding() is not None and not shown.exists():
-        issued = replace(q.target, material=None, presentation=uuid.uuid4().hex[:12])
+    if q.target.binding() is not None and (stale or not shown.exists()):
+        purpose = shows if q.gate == RELEASE_GATE else None
+        issued = replace(q.target, material=None, presentation=uuid.uuid4().hex[:12], after_release=purpose)
         with _private_temp(shown.parent, json.dumps(issued.as_dict(), ensure_ascii=False) + "\n") as tmp:
             os.replace(tmp, shown)
     return path
