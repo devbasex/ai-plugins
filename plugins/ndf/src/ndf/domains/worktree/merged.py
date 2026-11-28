@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional, Protocol
 
 from ndf import identity
-from ndf.adapters.git import Git, picked_marker
+from ndf.adapters.git import Git, picked_marker, worktree_identity
 from ndf.adapters.github import Pull
 from ndf.contracts import facts
 from ndf.core.branch_strategy import Strategy
@@ -160,7 +160,7 @@ def _redo_refusal(main: Git, redo: Mapping[str, Any], taken_over: bool) -> Optio
     """作り直し用の作業場所を消さない理由（消してよければ None）。`mainlock` の中で、外す直前に呼ぶ。
 
     作業場所を後の開き直しの記録が引き継いでいないことと、この作り直しの今の作業場所へのマージが済んでいることが要る。
-    記録のパスがあれば、記録のブランチの worktree であること。パスが無ければ（前の片付けが worktree を外した後に止まった）、
+    記録のパスがあれば、記録のブランチの worktree で、NDF が作ったときの識別の値（`worktree_identity`）と同じであること。パスが無ければ（前の片付けが worktree を外した後に止まった）、
     ブランチだけを確かめる。移す先（元の作業場所）の worktree が今も記録のブランチを checkout していて、ブランチの独自の
     コミットがすべて、記録のマージ済みの PR の HEAD までか、移す先のブランチに入っていること。"""
     if not redo.get("needed") or not redo.get("created"):
@@ -174,6 +174,10 @@ def _redo_refusal(main: Git, redo: Mapping[str, Any], taken_over: bool) -> Optio
     item = next((i for i in trees if os.path.realpath(i.path) == path), None)
     if (item is None and os.path.lexists(path)) or (item is not None and item.branch != branch):
         return f"記録のパス {path} がブランチ {branch} の worktree でない"
+    if item is not None and os.path.lexists(path):
+        made = redo.get("identity")
+        if made is None or worktree_identity(item.path) != made:
+            return f"記録のパス {path} の worktree は、NDF が作ったものと確かめられない（外した後に作り直されている）"
     if not main.has_ref(f"refs/heads/{branch}"):
         return None if item is None else f"ブランチ {branch} が無いのに worktree {path} がある"
     target, into = os.path.realpath(redo["worktree"]), redo["branch"]

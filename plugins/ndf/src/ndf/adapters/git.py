@@ -139,6 +139,18 @@ def tracking_refspec(remote: str, name: str) -> str:
     return f"+refs/heads/{name}:refs/remotes/{remote}/{name}"
 
 
+def worktree_identity(path: Path) -> Optional[str]:
+    """worktree `path` の `.git` ファイルの inode と更新時刻（ナノ秒）。読めなければ None。
+
+    `git worktree add` が作るファイルなので、外して同じパスとブランチで作り直した worktree は違う値になる。
+    """
+    try:
+        found = os.stat(Path(path) / ".git")
+    except OSError:  # noqa: NDF401 ファイル: 読めない worktree は同じものと確かめられないので None
+        return None
+    return f"{found.st_ino}:{found.st_mtime_ns}"
+
+
 def mask_urls(text: str) -> str:
     """git の誤りの文から、URL の認証情報とクエリを伏せる（結果 JSON・ログに出すため）。"""
     return _URL_QUERY.sub(r"\1***", _URL_USERINFO.sub("***@", text))

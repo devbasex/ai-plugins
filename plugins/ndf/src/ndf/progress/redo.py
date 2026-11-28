@@ -13,9 +13,9 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
-from ndf.adapters.git import Git, GitError, mask_urls, picked_marker, untracked_in_the_way
+from ndf.adapters.git import Git, GitError, mask_urls, picked_marker, untracked_in_the_way, worktree_identity
 from ndf.adapters.github import GitHubError, Pull
-from ndf.contracts import facts, result
+from ndf.contracts import causes, facts, result
 from ndf.progress import command, invoke, model, redo_decide, stages, store
 
 TOOL = __package__.rpartition(".")[2]
@@ -223,8 +223,10 @@ def ensure_workspace(st: store.Store, v: Machine, cwd: Path, rec: Record) -> Rec
     if not got["items"][0]["new_branch"]:
         _save_redo(st, v.machine_id, v.rev, {**rec, "workspace": None})
         raise Stop("precondition", f"ブランチ {branch} が既にあったので使わない。中身を確かめて外してから ndf progress next を打つ")
-    start = Git(Path(rec["workspace"]["path"])).rev_parse("HEAD")
-    return _save_redo(st, v.machine_id, v.rev, {**rec, "created": True, "start": start})
+    made = Path(rec["workspace"]["path"])
+    start = Git(made).rev_parse("HEAD")
+    # 片付けで、同じパスとブランチで作り直された worktree と見分ける
+    return _save_redo(st, v.machine_id, v.rev, {**rec, "created": True, "start": start, "identity": worktree_identity(made)})
 
 
 def note_merged(st: store.Store, v: Machine, rec: Optional[Record], heads_of: Optional[PullsOfHead]) -> list[str]:
@@ -435,13 +437,18 @@ def take_in(st: store.Store, v: Machine, rec: Record, heads_of: Optional[PullsOf
 
 
 def discard_workspace(st: store.Store, v: Machine, cwd: Path, rec: Record) -> list[str]:
-    """作り直し用の作業場所を `ndf worktree remove` で外し、残ったものを記録して警告で返す。済んでいれば何もしない。"""
+    """作り直し用の作業場所を `ndf worktree remove` で外し、残ったものを記録して警告で返す。済んでいれば何もしない。
+
+    打ち直しで直る失敗（排他を待ちきれないなど）は何も記録せずに `Stop` し、打ち直しがもう一度片付ける。"""
     if not rec["needed"] or not rec["created"] or "left" in rec:
         return []
     main = _main_worktree(cwd)
     got = run_ndf(_worktree_words(main, "remove", "--machine", v.machine_id, "--redo", str(rec["redo"])), main)
     if got is None or got["status"] != result.OK:
         why = got["summary"] if got is not None else "ndf worktree remove の結果を読めない"
+        kind = causes.kind_of(got.get("cause")) if got is not None else None
+        if kind is not None and causes.has(kind) and causes.row(kind).route == "retry":
+            raise Stop(kind, f"作り直し用の作業場所 {rec['workspace']['path']} を片付けられない（ndf progress next で打ち直す）: {why}")
         left = [f"作り直し用の作業場所 {rec['workspace']['path']}（ブランチ {rec['workspace']['branch']}）を残した: {why}"]
     else:
         left = list(got["warnings"]) if "warnings" in got else []

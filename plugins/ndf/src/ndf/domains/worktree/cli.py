@@ -21,6 +21,8 @@ import os
 from pathlib import Path
 from typing import Any, Callable
 
+from filelock import Timeout
+
 from ndf import cli, identity
 from ndf.adapters import github as github_mod
 from ndf.adapters.git import Git, GitError
@@ -210,6 +212,8 @@ def _remove(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
         rec, found = merged.remove_redo(Git(where.main_dir), lambda: _redo_read(args.cwd, args.machine, args.redo))
     except durable.StoreStopped as exc:
         return result.stopped(TOOL, exc.kind, f"ステートマシンの記録を読めない: {exc}")
+    except Timeout as exc:
+        return result.stopped(TOOL, "transient", f"ほかの処理が排他を持っていて取れないので片付けない（打ち直す）: {exc}")
     if found is None:
         return result.stopped(TOOL, "refused", f"このリポジトリのステートマシン {args.machine} に作り直し {args.redo} の記録が無い")
     if rec.stopped is not None:
