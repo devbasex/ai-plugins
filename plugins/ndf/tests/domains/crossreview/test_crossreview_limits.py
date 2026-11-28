@@ -219,6 +219,32 @@ def test_issue_2468_a_switch_back_while_checking_presence_reads_the_absent_setti
     assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 20), True)
 
 
+def test_issue_2468_a_switch_and_back_inside_the_presence_check_reads_the_absent_setting(tmp_path: Path, monkeypatch) -> None:
+    """`review.json` の無いリンクの `.ndf` で、有無の判定の途中に切り替えと切り戻しが挟まり、前後ともリンクのまま
+    リンク切れと見えても、判定からやり直し、「設定が無い」状態として読む（`invalid` で止めない）。"""
+    main, holder = tmp_path / "main", tmp_path / "outside"
+    (holder / ".ndf").mkdir(parents=True)
+    _link_settings(main, holder, "dir")
+    present = participants.setting_present
+    switched: list[bool] = []
+
+    def switch_and_back_mid_check(path: Path) -> bool:
+        if switched:
+            return present(path)
+        switched.append(True)
+        (main / ".ndf").unlink()
+        _declare(main, {"version": 1, "focus": [], "limits": {"usd": 5}})
+        (main / ".ndf" / "review.json").unlink()
+        (main / ".ndf").rmdir()
+        (main / ".ndf").symlink_to(holder / ".ndf")
+        raise participants.SettingUnreadable(f"{path} はリンク切れで、設定を読めない")
+
+    monkeypatch.setattr(participants, "setting_present", switch_and_back_mid_check)
+    got = settings.read_settings(main, tmp_path / "wt")
+    assert switched
+    assert (got.limits, got.limits_linked) == (criteria_decide.ProjectLimits(None, 3600, 20), True)
+
+
 def test_issue_2468_a_switch_back_between_presence_and_read_reads_the_absent_setting(tmp_path: Path, monkeypatch) -> None:
     """有無を確かめた後、読む前に `review.json` の無いリンクの `.ndf` へ切り戻されて読めなくても、判定からやり直し、
     切り戻した後の「設定が無い」状態として読む（`invalid` で止めない）。"""

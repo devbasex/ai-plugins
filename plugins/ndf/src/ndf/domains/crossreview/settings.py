@@ -170,14 +170,16 @@ def _absent(path: Path) -> Optional[bool]:
 
     「無い」と決めた前後で `.ndf` の置き方が変わっていれば、リンクから通常のディレクトリへの切り替えと重なり、切り替えで
     現れたファイルを見落とすことがあるので、判定からやり直す（切り替えで書いた上限を既定で置き換えない）。読めないと
-    決めた前後で `.ndf` の置き方が変わった場合も、やり直す。切り戻しと重なると、新しい通常のファイルを見た後で切り戻した
-    リンク先に `review.json` が無く、リンク切れと見えるためである（設定が無い元の状態を `invalid` で止めない）。"""
-    for _ in range(_SWITCH_RETRIES):
+    決めた場合は、`.ndf` の置き方が前後で同じでも、上限の回数まで判定からやり直し、最後も読めなければ止める。判定の
+    途中に切り替えと切り戻しが挟まると、新しい通常のファイルを `lstat` で見た後で、切り戻したリンク先に `review.json` が
+    無く、前後ともリンクのままリンク切れと見えるためである（設定が無い元の状態を `invalid` で止めない）。本当に読めない
+    設定は何度見ても読めないので、やり直しても止まる。"""
+    for attempt in range(_SWITCH_RETRIES):
         before = path.parent.is_symlink()
         try:
             present = participants.setting_present(path)
         except participants.SettingUnreadable as exc:
-            if path.parent.is_symlink() != before:
+            if attempt + 1 < _SWITCH_RETRIES:
                 continue
             raise criteria_decide.ReviewDeclInvalid(str(exc)) from exc
         if present:
