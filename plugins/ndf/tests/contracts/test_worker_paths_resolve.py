@@ -664,8 +664,19 @@ def test_acl_lets_change_darwin_is_true_when_it_cannot_tell(monkeypatch):
     assert worker_paths_open.acl_lets_change_darwin(0) is True
 
 
-@pytest.mark.parametrize(("group", "members", "shared"), [("me", [], False), ("devs", [], True), ("me", ["other"], True)])
-def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_path, monkeypatch, group, members, shared):
+@pytest.mark.parametrize(
+    ("group", "members", "sharer", "listed", "shared"),
+    [
+        ("me", [], False, True, False),
+        ("devs", [], False, True, True),
+        ("me", ["other"], False, True, True),
+        # PR 4781 の r1-4: 明示のメンバーに載らずに同じ gid を主グループにする別の利用者
+        ("me", [], True, True, True),
+        # PR 4781 の r2-1: 一覧が全件だと分からない名前サービス（SSSD など）
+        ("me", [], False, False, True),
+    ],
+)
+def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_path, monkeypatch, group, members, sharer, listed, shared):
     # PR 4307 の r8-3: Ubuntu の既定（利用者と同名の個人グループ・umask 002）のグループの書き込みは差し替えの余地に数えない
     from types import SimpleNamespace
 
@@ -674,8 +685,12 @@ def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_pa
     work.chmod(0o775)
     (work / "f").write_text("本文", encoding="utf-8")
     gid = work.stat().st_gid
+    users = [SimpleNamespace(pw_name="me", pw_uid=os.geteuid(), pw_gid=gid)]
+    if sharer:
+        users.append(SimpleNamespace(pw_name="other", pw_uid=os.geteuid() + 1, pw_gid=gid))
     monkeypatch.setattr(worker_paths_open.os, "getegid", lambda: gid)
-    monkeypatch.setattr(worker_paths_open.pwd, "getpwall", lambda: [SimpleNamespace(pw_name="me", pw_uid=os.geteuid())])
+    monkeypatch.setattr(worker_paths_open, "_accounts_listed", lambda: listed)
+    monkeypatch.setattr(worker_paths_open.pwd, "getpwall", lambda: users)
     monkeypatch.setattr(worker_paths_open.grp, "getgrall", lambda: [SimpleNamespace(gr_name=group, gr_gid=gid, gr_mem=members)])
     with worker_paths.open_workdir(work) as wd:
         if shared:
@@ -683,6 +698,26 @@ def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_pa
                 worker_paths.check_unshared(wd, "f")
         else:
             worker_paths.check_unshared(wd, "f")
+
+
+@pytest.mark.parametrize(
+    ("text", "listed"),
+    [
+        ("passwd: files systemd\ngroup: files [SUCCESS=merge] systemd\n", True),
+        ("passwd: files sss\ngroup: files sss\n", False),
+        ("passwd: files\ngroup: files ldap  # 既定\n", False),
+        ("passwd: files\n", False),
+        (None, True),
+    ],
+)
+def test_accounts_listed_only_for_sources_that_list_every_account(tmp_path, monkeypatch, text, listed):
+    # PR 4781 の r2-1: 参照元が files と systemd だけのときに限り、一覧をすべてのアカウントとグループとみなす
+    conf = tmp_path / "nsswitch.conf"
+    if text is not None:
+        conf.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(worker_paths_open, "_NSSWITCH", conf)
+    monkeypatch.setattr(worker_paths_open.sys, "platform", "linux")
+    assert worker_paths_open._accounts_listed() is listed
 
 
 @pytest.mark.parametrize("remade", [False, True])

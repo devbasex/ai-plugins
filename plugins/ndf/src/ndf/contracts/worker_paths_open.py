@@ -374,8 +374,9 @@ def _private_group(gid: int) -> bool:
     個人グループは、呼んだ利用者の主グループで、利用者と同じ名前で、ほかの利用者を明示のメンバーに持たず、ほかの利用者の
     主グループでもないグループである（主グループの利用者はメンバーの一覧に載らずにグループの権限を持つ）。
     引けない（名前の無い gid・利用者）なら偽（共有のグループとみなす）。macOS の `staff` のような共有の主グループは名前が違うので偽。
+    アカウントとグループの一覧が全件だと分からない環境（`_accounts_listed` が偽）でも偽にする。
     """
-    if gid != os.getegid():
+    if gid != os.getegid() or not _accounts_listed():
         return False
     me = os.geteuid()
     # 引けないことを例外にしないよう一覧から探す（ここへ来るのはグループの書き込みのある親だけなので、一覧を読むのはまれ）
@@ -385,6 +386,35 @@ def _private_group(gid: int) -> bool:
         return False
     groups = [g for g in grp.getgrall() if g.gr_gid == gid]
     return bool(names and groups) and groups[0].gr_name == names[0] and set(groups[0].gr_mem) <= {names[0]}
+
+
+# 一覧（`getpwall`・`getgrall`）がすべてのアカウントとグループを返す、名前サービスの参照元（glibc の nsswitch）
+_LISTED_SOURCES = frozenset({"files", "systemd"})
+_NSSWITCH = Path("/etc/nsswitch.conf")
+
+
+def _accounts_listed() -> bool:
+    """`pwd.getpwall()`・`grp.getgrall()` がすべてのアカウントとグループを返すと分かるか。
+
+    SSSD・LDAP・NIS などは、個別には引けても一覧に出さないことがある（SSSD の既定は一覧の取得を無効にする）。一覧に
+    出ないアカウントが同じ gid を主グループに持つと、個人グループと見誤って書き込みを許すので、参照元が `files` と
+    `systemd` だけのときに限って真にする。設定ファイルが無い Linux は glibc の既定の `files` とみなす。macOS は
+    Directory Services から引くので偽。読めない・行が無いときも偽（共有のグループとみなす側へ倒す）。
+    """
+    if sys.platform == "darwin":
+        return False
+    try:
+        text = _NSSWITCH.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 設定の無い Linux は glibc の既定の files だけを引く
+        return True
+    except OSError:  # noqa: NDF401 ファイル: 参照元が分からなければ一覧を全件とみなさない（共有のグループとみなす側へ倒す）
+        return False
+    sources: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        name, sep, rest = line.partition("#")[0].partition(":")
+        if sep and name.strip() in ("passwd", "group"):
+            sources[name.strip()] = [word for word in rest.split() if not word.startswith("[")]
+    return all(db in sources and sources[db] and set(sources[db]) <= _LISTED_SOURCES for db in ("passwd", "group"))
 
 
 # Linux の POSIX ACL の拡張属性（`system.posix_acl_access`）の項目の種類と、書き込みの権限（<linux/posix_acl.h>）
@@ -676,6 +706,29 @@ def open_subdir(wd: WorkDir, name: str, *, create: bool = False) -> Iterator[Wor
     try:
         _check_created(fd, path)
         yield WorkDir(path, fd, made)
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def open_existing_subdir(wd: WorkDir, name: str) -> Iterator[WorkDir]:
+    """`wd` の直下の既存のディレクトリ `name` を、作らず、リンクをたどらずに `wd.fd` から開き、抜けるときに閉じる。
+
+    読むだけの手が使う。`open_subdir` と違って所有者を問わない（root の持ち物の読み取り専用のチェックアウトも開く）ので、
+    ほかの利用者が差し替えられないことは呼ぶ側が `check_unshared` で確かめる。無ければ `FileNotFoundError`、リンクか
+    ディレクトリでなければ `EntryUnsafe`（`symlink`・`other`）。
+    """
+    path = wd.path / name
+    try:
+        fd = _lookup(wd.fd, name)
+    except OSError as e:
+        if e.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise EntryUnsafe(str(path), _refused_kind(wd.fd, name)) from None
+        raise
+    if fd is None:
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
+    try:
+        yield WorkDir(path, fd)
     finally:
         os.close(fd)
 
