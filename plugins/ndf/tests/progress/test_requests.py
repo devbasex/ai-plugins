@@ -310,6 +310,35 @@ def test_a_file_put_at_the_path_after_the_check_is_not_removed(tmp_path, monkeyp
     assert [p.name for p in tmp_path.iterdir()] == [path.name]
 
 
+def test_a_file_that_cannot_be_put_back_stops_the_reopen_until_the_path_is_free(tmp_path):
+    """移した先の違うファイルは、元のパスを上書きせずに残し、空いてから戻す。"""
+    path = tmp_path / "request.json"
+    path.write_text("後から置いたファイル")
+    aside = tmp_path / f"{requests.ASIDE_PREFIX}{path.name}-x"
+    aside.mkdir()
+    (aside / path.name).write_text("移したファイル")
+    record = requests.Issued(DEPLOY, "r1", path, {}, False)
+
+    with pytest.raises(model.Refused, match=aside.name):
+        requests.withdraw_files([record], tmp_path / "state")
+    assert path.read_text() == "後から置いたファイル" and (aside / path.name).read_text() == "移したファイル"
+
+    path.unlink()
+    requests.withdraw_files([record], tmp_path / "state")
+
+    assert path.read_text() == "移したファイル" and not aside.exists()
+
+
+def test_a_regular_file_named_like_the_aside_directory_is_left(tmp_path):
+    path = tmp_path / "request.json"
+    other = tmp_path / f"{requests.ASIDE_PREFIX}{path.name}-x"
+    other.write_text("利用者のファイル")
+
+    warnings = requests.withdraw_files([requests.Issued(DEPLOY, "r1", path, {}, False)], tmp_path / "state")
+
+    assert other.read_text() == "利用者のファイル" and any(str(path) in w for w in warnings)
+
+
 @pytest.mark.parametrize("stop", [PermissionError, KeyboardInterrupt])
 def test_a_moved_request_is_removed_by_the_next_reopen(tmp_path, monkeypatch, stop):
     """移した後に削除できないか止まったファイルは、打ち直しで消し、一時ディレクトリも残さない。"""

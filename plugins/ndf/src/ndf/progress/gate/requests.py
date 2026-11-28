@@ -156,7 +156,8 @@ def withdraw_files(records: Sequence[Issued], work: Path) -> list[str]:
 
     前の取り下げが途中で止まって移した先に残ったファイル（`_resume_moved`）は、先に片付ける。
 
-    リクエストのファイルを消せなければ `model.Refused`（呼び手は何も記録しない。打ち直すと残りを消す）。作成の記録の
+    リクエストのファイルを消せないか、移したファイルを元のパスへ戻せなければ `model.Refused`（呼び手は何も記録しない。
+    打ち直すと残りを扱う）。作成の記録の
     ファイルを消せないだけなら、パスを警告にして続ける（リクエストは扱い終えている）。"""
     files: dict[Path, list[Issued]] = {}
     for r in records:
@@ -192,9 +193,12 @@ def _resume_moved(path: Path, held: Sequence[Issued]) -> tuple[bool, list[str]]:
     """前の取り下げが移した後に止まった（プロセスの停止か削除の失敗）ファイルを片付け、（消したか, 警告）を返す。
 
     移した先のファイルは作成の記録 `held` と照らし、NDF が作ったものは消す（消せなければ `model.Refused`）。違うものは
-    元のパスへ戻す。空の一時ディレクトリは消す。"""
+    元のパスへ戻す（戻せなければ `model.Refused`）。空の一時ディレクトリは消す。名前が同じでも実ディレクトリでないものは
+    取り下げが作ったものではないので触らない。"""
     removed, warnings = False, []
     for aside in sorted(path.parent.glob(f"{glob.escape(_aside_prefix(path))}*")):
+        if aside.is_symlink() or not aside.is_dir():
+            continue
         taken = aside / path.name
         if taken.exists():
             found = external.read_request(taken)
@@ -224,15 +228,21 @@ def _unlink_moved(taken: Path, what: str) -> None:
 
 
 def _put_back(taken: Path, path: Path, what: str) -> str:
-    """照らしたものと違うファイルを元のパスへ戻し、警告を返す。"""
-    left = f"{what} は未取り下げ: 照らした後に置き直されたか変えられたので消していない"
+    """照らしたものと違うファイルを元のパスへ戻し、警告を返す。
+
+    戻せなければ `model.Refused`。開き直しを記録するとこの発行先は扱われなくなり、ファイルが移した先に残り続ける。"""
     try:
-        # ハードリンクは、元のパスに別のファイルがあれば置き換えずに失敗する
-        os.link(taken, path)
+        # 戻した直後に止まった分は同じ実体なので、移した先の名前を外すだけでよい
+        if not (path.exists() and path.samefile(taken)):
+            # ハードリンクは、元のパスに別のファイルがあれば置き換えずに失敗する
+            os.link(taken, path)
         taken.unlink()
     except OSError as exc:
-        left += f"（元のパスへ戻し切れず {taken} に残した: {type(exc).__name__}）"
-    return left
+        raise model.Refused(
+            f"{what} の照らしたものと違うファイルを元のパスへ戻せないので、開き直さない"
+            f"（ファイルは {taken} に残した。元のパスを空けるか、このファイルを移してから打ち直す）: {exc}"
+        ) from None
+    return f"{what} は未取り下げ: 照らした後に置き直されたか変えられたので消していない"
 
 
 def _withdraw_path(path: Path, held: Sequence[Issued]) -> Optional[str]:
@@ -256,7 +266,8 @@ def _withdraw_path(path: Path, held: Sequence[Issued]) -> Optional[str]:
 
 
 def _remove_checked(path: Path, what: str, gone: str, checked: Mapping[str, int]) -> Optional[str]:
-    """照らしたファイル（`checked`）だけを消す。残したか無ければ警告を返し、移せないか消せなければ `model.Refused`。
+    """照らしたファイル（`checked`）だけを消す。残したか無ければ警告を返し、移せないか、消すことも戻すことも
+    できなければ `model.Refused`。
 
     照らした後で同じパスへ別のファイルが置かれうるので、パスを直接は消さない。専用の一時ディレクトリへ移し、移した実体が
     照らしたものと同じときだけ消す。移した後に止まった分は、打ち直しの `_resume_moved` が片付ける。"""
