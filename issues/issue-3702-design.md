@@ -760,7 +760,7 @@ flowchart TB
 - **プロジェクトごとに違うもの**: 大きさの目安と上限を `.ndf/project.json` の `workflow.review_units` で受ける
 - **当たるモード**: 工程の並びが変わるのは `standard`・`legacy-refactor`。単位のファイルと確かめは、実装計画に単位を書くすべてのモードに当たる
 - **壊れうる箇所**:
-  - `standard`・`legacy-refactor` で工程「ドキュメントレビュー」を無効にする宣言（`workflow.stages`）は、断られるようになる
+  - `standard`・`legacy-refactor` で工程「ドキュメントレビュー」を無効にする宣言（`workflow.stages`）は、断られるようになる。断りの理由に直し方（`.ndf/project.json` の項目を消す。承認ゲートの無いモードで外すときは `ndf progress new` の `--disable`）を載せる
   - 工程「設計」の出力から `standard`・`legacy-refactor` の `mvv_gate` が無くなり、ドキュメントレビューが持つ。出力を読む側とテストを同じ単位で直す
   - 手順や変更の中には、工程「設計」の終わりに設計 PR がマージ済みだと仮定するものがある。これらは、ドキュメントレビューの後を前提にするように直す。[#4295](https://github.com/devbasex/ai-plugins/issues/4295) の設計は、並行で進める作業ごとに計画の時点で予想した「触るファイル」の一覧を、設計書の触るファイルの一覧へ置き換える。置き換える時点はドキュメントレビュー（設計 PR のマージ）の後なので、この順と合う
   - `.ndf/project.json` の `workflow.launch.review` でレビューの起動を差し替えたプロジェクトは、起動を直すまで `standard`・`legacy-refactor` のドキュメントレビューで止まる。設計 PR のレビューは、起動の後ろに `--follow-base`・`--findings` を足して打ち、結果の `outputs.reviewed` を読むためである。直し方は、設定を削って既定の起動に戻すか、起動に 2 つの引数を受けさせ、`--follow-base` を受けたら PR の今の宛先を比較元にして、結果の `outputs.reviewed` に `{"repo","pr","head","base"}` を返すことである

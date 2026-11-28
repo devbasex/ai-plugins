@@ -209,6 +209,15 @@ def test_plan_omitted_and_the_review_values_are_in_the_sprint_context():
     plan = definition.load_definition("standard").stage("計画")
     assert definition.validate_stage_output(plan, {"steps": [], "summary": "x", "outputs": {"plan_omitted": [3702]}}) == []
     assert definition.validate_stage_output(plan, {"steps": [], "summary": "x", "outputs": {"plan_omitted": [0]}})
+    assert definition.validate_stage_output(plan, {"steps": [], "summary": "x"})
+
+
+@pytest.mark.parametrize("mode", ["operation", "documentation"])
+def test_the_plan_of_the_implement_phase_finishes_without_plan_omitted_and_still_writes_it(mode):
+    plan = definition.load_definition(mode).stage("計画")
+    assert definition.validate_stage_output(plan, {"steps": [], "summary": "x"}) == []
+    draft, dropped = stages.outputs_draft(plan, 1, {"plan_omitted": [3702]}, "conductor")
+    assert draft is not None and draft.payload == {"outputs": {"plan_omitted": [3702]}} and dropped == []
 
 
 def test_gate_steps_name_which_gate_they_are():

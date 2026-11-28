@@ -459,6 +459,8 @@ def test_gate_stage_cannot_be_disabled_by_the_project_ndf_settings(repo, capsys,
     )
     code, out = _new(capsys, last_result)
     assert out["cause"]["kind"] == "refused" and "デプロイ" in out["cause"]["detail"]
+    # 利用者が直せるように、消す設定の場所を返す
+    assert "workflow.stages" in out["cause"]["detail"]
     assert code != 0
 
 

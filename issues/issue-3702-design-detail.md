@@ -376,7 +376,7 @@ contracts/
 | `document-review`（`standard`・`legacy-refactor`） | `issues`・`worktree`・`branch`・`mode` | `pace`・`mvv_ref`・`mvv_gate`・`design_pr`・`plan_omitted`・`reviewed`・`design_units` | `mvv_gate`・`reviewed`・`design_units` |
 | `document-review`（`documentation`） | `worktree`・`branch`（今のまま） | 同上 | 無し |
 | `plan-design`（`phase: design`） | `issues`・`worktree`・`mode` | — | `plan_omitted` |
-| `plan`（今のまま） | — | — | `plan_omitted` を足す |
+| `plan`（今のまま） | — | — | `plan_omitted` を足す。`optional_outputs` にも書き、無くても工程を終えられる（手で記録する今の完了の条件を変えない） |
 | `implement` | 今のまま | `branch`（#4369）・`plan_omitted` | 今のまま |
 
 - `context.schema.json` に `plan_omitted`（1 以上の整数の配列）と、`reviewed`・`design_units`（object か null）を足す
