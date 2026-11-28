@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Literal, NamedTuple, Optional
 
 from ndf.contracts.worker_paths_open import ACL_FIRST_ENTRY as _ACL_FIRST_ENTRY
+from ndf.contracts.worker_paths_open import POSIX_ACL_ACCESS as _ACL_ACCESS
 from ndf.contracts.worker_paths_open import ACL_TYPE_EXTENDED as _ACL_TYPE_EXTENDED
 from ndf.contracts.worker_paths_open import darwin_acl_lib as _darwin_acl_lib
 from ndf.contracts.worker_paths_open import others_write as _others_write
@@ -568,9 +569,6 @@ def _fill_data(wd: WorkDir, fd: int, name: str, data: bytes, existing: Optional[
         if private:
             os.fchmod(f.fileno(), stat.S_IMODE(os.fstat(f.fileno()).st_mode) & 0o755)
         f.write(data)
-
-
-_ACL_ACCESS = "system.posix_acl_access"
 
 
 def _refuse_acl(wd: WorkDir, name: str, existing: os.stat_result) -> None:

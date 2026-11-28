@@ -14,6 +14,7 @@ import grp
 import os
 import pwd
 import stat
+import struct
 import sys
 from collections.abc import Iterable, Iterator
 from contextvars import ContextVar
@@ -321,7 +322,9 @@ def _entry_fixed(parent: int, child: Optional[os.stat_result]) -> bool:
     （`/tmp` など）、項目が root か呼んだ利用者の持ち物なら真（ほかの利用者は消せない）。macOS の拡張 ACL はモードと別に
     項目の作成・削除と ACL・所有者の変更を許せるので、それを許す項目が親にあるか、確かめられなければ偽にする
     （`acl_lets_change_darwin`）。Linux の POSIX ACL は名前付きの項目の書き込みをマスク（モードのグループのビット）で
-    抑えるので、モードのビットで足りる。`child` が None なら、まだ無い名前を含むどの項目もとみなし、sticky bit では真にしない。
+    抑える。マスクに書き込みがある（グループのビットが立つ）のに個人グループとして許すときは、マスクが名前付きの項目の
+    書き込みを抑えないので、開いた記述子の ACL を見て、ほかの利用者かグループへ書き込みを許す項目があれば偽にする
+    （`acl_lets_write_linux`）。`child` が None なら、まだ無い名前を含むどの項目もとみなし、sticky bit では真にしない。
     """
     me = os.geteuid()
     up = os.fstat(parent)
@@ -330,7 +333,7 @@ def _entry_fixed(parent: int, child: Optional[os.stat_result]) -> bool:
     if sys.platform == "darwin" and acl_lets_change_darwin(parent):
         return False
     if not others_write(up):
-        return True
+        return not (up.st_mode & 0o020 and hasattr(os, "getxattr") and acl_lets_write_linux(parent))
     return child is not None and bool(up.st_mode & stat.S_ISVTX) and child.st_uid in (0, me)
 
 
@@ -366,16 +369,53 @@ def _known_private_group(gid: int) -> bool:
 
 
 def _private_group(gid: int) -> bool:
-    """`gid` が呼んだ利用者だけの個人グループ（呼んだ利用者の主グループで、利用者と同じ名前で、ほかの利用者を項目に持たない）なら真。
+    """`gid` が呼んだ利用者だけの個人グループなら真。
 
+    個人グループは、呼んだ利用者の主グループで、利用者と同じ名前で、ほかの利用者を明示のメンバーに持たず、ほかの利用者の
+    主グループでもないグループである（主グループの利用者はメンバーの一覧に載らずにグループの権限を持つ）。
     引けない（名前の無い gid・利用者）なら偽（共有のグループとみなす）。macOS の `staff` のような共有の主グループは名前が違うので偽。
     """
     if gid != os.getegid():
         return False
+    me = os.geteuid()
     # 引けないことを例外にしないよう一覧から探す（ここへ来るのはグループの書き込みのある親だけなので、一覧を読むのはまれ）
-    names = [u.pw_name for u in pwd.getpwall() if u.pw_uid == os.geteuid()]
+    users = pwd.getpwall()
+    names = [u.pw_name for u in users if u.pw_uid == me]
+    if any(u.pw_gid == gid and u.pw_uid != me for u in users):
+        return False
     groups = [g for g in grp.getgrall() if g.gr_gid == gid]
     return bool(names and groups) and groups[0].gr_name == names[0] and set(groups[0].gr_mem) <= {names[0]}
+
+
+# Linux の POSIX ACL の拡張属性（`system.posix_acl_access`）の項目の種類と、書き込みの権限（<linux/posix_acl.h>）
+POSIX_ACL_ACCESS = "system.posix_acl_access"
+_ACL_USER = 0x02
+_ACL_GROUP = 0x08
+_ACL_MASK = 0x10
+_ACL_WRITE = 0x02
+# 拡張属性の形（先頭のバージョン 4 バイトと、種類 2 バイト・権限 2 バイト・id 4 バイトの項目。リトルエンディアン）
+_ACL_HEAD = struct.Struct("<I")
+_ACL_ENTRY = struct.Struct("<HHI")
+
+
+def acl_lets_write_linux(fd: int) -> bool:
+    """Linux で開いたディレクトリ `fd` の POSIX ACL に、呼んだ利用者のほかへ書き込みを許す名前付きの項目があるか。
+
+    マスクが書き込みを抑える項目は数えない。名前付きのグループは相手を問わず数える。ACL の無いファイル（`ENODATA`）と
+    ACL に対応しないファイルシステムは偽、確かめられない・形が読めなければ真（たどらない・使わない側へ倒す）。
+    `O_PATH` の記述子も読めるよう `/proc/self/fd` を経て引く。
+    """
+    try:
+        raw = os.getxattr(f"/proc/self/fd/{fd}", POSIX_ACL_ACCESS)
+    except OSError as e:
+        return e.errno not in (errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP)
+    if len(raw) < _ACL_HEAD.size or (len(raw) - _ACL_HEAD.size) % _ACL_ENTRY.size:
+        return True
+    entries = [_ACL_ENTRY.unpack_from(raw, at) for at in range(_ACL_HEAD.size, len(raw), _ACL_ENTRY.size)]
+    if any(tag == _ACL_MASK and not perm & _ACL_WRITE for tag, perm, _ in entries):
+        return False
+    me = os.geteuid()
+    return any(perm & _ACL_WRITE and (tag == _ACL_GROUP or (tag == _ACL_USER and ident != me)) for tag, perm, ident in entries)
 
 
 def check_unshared(wd: WorkDir, name: Optional[str] = None) -> None:
