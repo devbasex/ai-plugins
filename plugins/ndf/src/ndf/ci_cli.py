@@ -288,20 +288,32 @@ def _target_changed(args: argparse.Namespace, pull: github_mod.Pull) -> Optional
     `base_conflict` を受けた呼び手はマージ先を作業ブランチへマージするので、対象の違いを先に返す（#3702）。
     """
     if args.base is not None and pull.state != "open" and not pull.merged:
-        detail = f"#{pull.number} はマージされないまま閉じている"
-        return result.stopped(TOOL, "precondition", detail, instance=pull.head_sha, items=_pr_item_list(pull.number))
-    detail: Optional[str] = None
-    if args.head is not None and not git.sha_matches(args.head, pull.head_sha):
-        detail = f"#{pull.number} の HEAD {pull.head_sha[:12]} が待つ HEAD {args.head[:12]} と違う"
-    elif args.base is not None and pull.base_ref != args.base:
-        detail = f"#{pull.number} のマージ先 {pull.base_ref} が期待するマージ先 {args.base} と違う"
-    kind = "approval_stale"
-    if detail is not None:
-        detail = f"{detail}（承認ゲートから質問し直す）"
-    elif args.base is not None and not pull.merged and pull.mergeable is False:
+        kind, detail = "precondition", f"#{pull.number} はマージされないまま閉じている"
+    elif (mismatch := _target_mismatch(args, pull)) is not None:
+        kind, detail = "approval_stale", f"{mismatch}（承認ゲートから質問し直す）"
+    elif _base_conflicts(args, pull):
         kind, detail = "base_conflict", f"#{pull.number} がマージ先 {args.base} と衝突している"
     else:
         return None
+    return _pr_stopped(pull, kind, detail)
+
+
+def _target_mismatch(args: argparse.Namespace, pull: github_mod.Pull) -> Optional[str]:
+    """読んだ PR の HEAD かマージ先が `--head`・`--base` と違えば、その説明。HEAD の違いを先に見る。どちらも合えば None。"""
+    if args.head is not None and not git.sha_matches(args.head, pull.head_sha):
+        return f"#{pull.number} の HEAD {pull.head_sha[:12]} が待つ HEAD {args.head[:12]} と違う"
+    if args.base is not None and pull.base_ref != args.base:
+        return f"#{pull.number} のマージ先 {pull.base_ref} が期待するマージ先 {args.base} と違う"
+    return None
+
+
+def _base_conflicts(args: argparse.Namespace, pull: github_mod.Pull) -> bool:
+    """`--base` を受けた起動で、マージされていない PR がマージ先と衝突している（計算中の None は衝突としない）。"""
+    return args.base is not None and not pull.merged and pull.mergeable is False
+
+
+def _pr_stopped(pull: github_mod.Pull, kind: str, detail: str) -> dict:
+    """PR で止まる結果。`instance` に PR の HEAD、`items` に PR を載せる。"""
     return result.stopped(TOOL, kind, detail, instance=pull.head_sha, items=_pr_item_list(pull.number))
 
 
