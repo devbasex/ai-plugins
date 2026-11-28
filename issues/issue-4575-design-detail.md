@@ -70,7 +70,7 @@ domains/loop/     cli.py  control_decide.py
 | `progress/plan/cli.py` | 変更 | `start`・`run`・`row resumed`・`status` の引数と結果 | `handoff`・`recovery` | モジュール | `_cmd_create`・`_cmd_run`・`_row_resumed`・`_cmd_status`・`_detach_run`・`parser`（変更） |
 | `domains/relay/hub_decide.py` | 変更 | 記録の無いラッパーを区別する | なし | `Running` | `unrecorded`（新設）、`mixed`（変更） |
 | `domains/relay/registry.py` | 変更 | バージョンの記録の待ちと停止の時刻の記録 | `hub_decide`・`signals` | モジュール | `settled`・`read_stops`・`record_stop`・`stopped_since`（新設）、`running`・`_version`（変更） |
-| `domains/relay/hub.py` | 変更 | 対象が動いていれば止めずに断る置き換えと、断りの項目 | `registry`・`contracts.conductor_input`・`core.repo_identity` | `Context` | `_unready`・`_occupied`・`_same_work`・`_resend`（新設）、`submit`・`handle`・`spawn`・`restart`・`_seated_ok`・`_unknown_to_older_hub`・`_carries_cap`（変更） |
+| `domains/relay/hub.py` | 変更 | 対象が動いていれば止めずに断る置き換えと、断りの項目 | `registry`・`contracts.conductor_input`・`core.repo_identity` | `Context` | `_unready`・`_occupied`・`_same_work`・`_resend`・`_repeated`（新設）、`submit`・`handle`・`spawn`・`restart`・`_seated_ok`・`_unknown_to_older_hub`・`_carries_cap`（変更） |
 | `domains/relay/cli.py` | 変更 | `spawn` の引数と `ls` の `stops` | `hub`・`core.repo_identity` | モジュール | `_hub`・`_parser`・`_spawn_flags_error`（変更） |
 | `domains/relay/wrapper.py` | 変更 | ロックの直後に状態を書く | `registry` | `Wrapper` | `run`（変更） |
 | `progress/store.py` | 変更 | 書き込みのロックを取らずに読む経路 | なし | モジュール | `open_readonly`（新設） |
@@ -83,7 +83,7 @@ domains/loop/     cli.py  control_decide.py
 | --- | --- |
 | `contracts/workflow/progress.json` | 事象 `{"level": "lane", "kind": "row_recovery_requested", "actors": ["organizer", "durable"], "scope": "row", "from": ["running"]}` |
 | `contracts/limits/relay.version-wait.json`（新設） | `seconds` 5・`interval` 0.1 |
-| `contracts/limits/parallel-run.handoff.json`（新設） | `seconds` 120・`interval` 0.5・`max_interval` 10（引き継ぎが対象を調べ直す間隔の上限）・`wait_max` 1800（取り消した後のロックの待ちの上限）。`seconds` は `durable.lock-wait`（300 秒）より短くする |
+| `contracts/limits/parallel-run.handoff.json`（新設） | `seconds` 120（引き渡しの期限。DBOS の起動と回復を含む長さ）・`interval` 0.5・`max_interval` 10（引き継ぎが対象を調べ直す間隔の上限）・`wait_max` 1800（取り消した後のロックの待ちの上限）。`seconds` は `durable.lock-wait`（300 秒）より短くする |
 | `contracts/limits/relay.stop-record.json`（新設） | `seconds` 604800（7 日） |
 | `contracts/schemas/io/` の `lanes.result`・`relay.result`・`loop.result`・`progress.result` | 手で直す（設計書の「入出力のスキーマ」） |
 | `contracts/schemas/io/` の `*.args`、`docs/contracts/` | `ndf check --write-spec` で生成し直す |
@@ -691,7 +691,7 @@ tmux に無い対象は次の表のとおりに扱う。`signalled` は停止シ
 
 `history` は変えない（認証の入れ直しの回数と、知らせに載せる試みの回数の元である）。
 
-`stale` は、設計書の「起動する直前の確かめ」の表の順に当てる。材料の `Facts` は `recovery.facts_for` が読んだ値（計画の状態・順番表・`wakeable`・工程の実行の有無・質問の有無）である。
+`stale` は、設計書の「起動する直前の確かめ」の表の順に当てる。材料の `Facts` は `recovery.facts_for` が読んだ値で、項目は 計画の状態・順番表・`wakeable`・工程の実行の有無・質問の有無 の 5 つである（型の定義は実装で `run_types.py` に置く）。
 
 `woken` が真の読み直しは、メッセージで起こされた読み直しである。待ちの手と回数は次の表のとおりに扱う。
 
@@ -739,6 +739,8 @@ tmux に無い対象は次の表のとおりに扱う。`signalled` は停止シ
 | `woken`・`waits_from` | `_tick_waits` | `run_decide.py` を読んだ | 期限の判定と待ちの抽出は無いので書く |
 
 ## 耐久ワークフローと読み取り（`progress/plan/run`・`recovery`）
+
+以降の表には、`recovery.py` の関数のほかに、`handoff.py` の関数（`handover_state`・`notify_organizer`・`clear_handover`）も載せる。置き場は表の「ファイル」の列のとおりで、地図の `handoff.py` の行と同じである。
 
 満たす決定: 決定 1・3・4・6、受け入れ条件 1・3・5・11・13、非機能の運用・保守性
 
