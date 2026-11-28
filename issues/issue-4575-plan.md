@@ -24,10 +24,11 @@
 ### Task 2: 起動の直後のバージョンの確認
 
 - **対象ファイル:**
-  - `domains/relay/registry.py`・`hub.py`・`wrapper.py`
+  - `domains/relay/registry.py`・`hub.py`・`cli.py`・`wrapper.py`
   - `contracts/limits/relay.version-wait.json`
+  - `contracts/schemas/io/relay.args.schema.json`（生成）
   - `tests/domains/relay/`
-- **変更内容:** `settled`・`unrecorded`、ハブの起動と再起動の読み直し（記録待ちの要求を列に残し、別の名前への要求を先に処理する `drain`）、ラッパーがロックの直後に状態を書く。やり直しでは旧版の一覧を読まず、今のバージョンの一覧を 1 周の中で共有する。利用者の `ndf relay stop` が、ラッパーが動いていなくても、行が無くても登録簿に止めた時刻（`stopped_at`）を書く
+- **変更内容:** `settled`・`unrecorded`、ハブの起動と再起動の読み直し（記録待ちの要求を列に残し、別の名前への要求を先に処理して 1 周で戻る `drain` と、周をまたぐ控えの `deferred.json`）、旧版の一覧から置き換え対象を除いてから判定すること、ラッパーがロックの直後に状態を書く。やり直しでは旧版の一覧を読まず、今のバージョンの一覧を 1 周の中で共有する。利用者の `ndf relay stop` が、ラッパーが動いていなくても登録簿に止めた時刻（`stopped_at`）を書く（行が無ければ、状態の保存先があるときだけ時刻だけの行を作る）。`stop --forget` と、`spawn --instructed-at` の `stopped` の断り
 - **満たす受け入れ条件:** 14
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -41,7 +42,7 @@
   - `contracts/schemas/io/relay.result.schema.json`
   - `tests/domains/relay/test_relay_hub.py`
   - `tests/progress/test_plan_run.py`・`test_lane_launch.py`
-- **変更内容:** `no-seat` の断りと、起動の許可を通した打ち直し。打ち直しは同じステップで選んだ導入先を使う（`launch.replace` の `entry`）
+- **変更内容:** `no-seat` の断りと、起動の許可を通した打ち直し。打ち直しは同じステップで選んだ導入先を使う（`launch.replace` の `entry`）。`read_spawn` が `stopped` も読み分ける
 - **満たす受け入れ条件:** 13
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -52,7 +53,7 @@
   - `progress/lane/__init__.py`・`types.py`・`fold.py`・`liveness.py`
   - `progress/plan/run_decide.py`
   - `tests/progress/test_lane.py`・`test_lane_liveness.py`・`test_plan_run.py`
-- **変更内容:** 事象と畳み込み（指示の時刻、リクエストを閉じた時刻）、`request_recovery`、`classify`（指示の後の停止、まとめたリリースの回答の載せ待ち）、`working_result`、型の項目、`with_recovery` の計画の状態の置き換え、`_settle` と起動し直しの候補、上限待ちの理由と数の知らせ、成功した作業の「起動に失敗した」の取り下げ。指示を書く呼び手はまだ無いので、利用者から見た動きは変わらない
+- **変更内容:** 事象と畳み込み（指示の時刻、リクエストを閉じた時刻）、`request_recovery`、`classify`（指示の後の停止、まとめたリリースの回答の載せ待ち）、`working_result`、型の項目、`with_recovery` の計画の状態の置き換え、`_settle` と起動し直しの候補（無効になった上限待ちの除去を含む）、上限待ちの理由と数の知らせ、成功した作業の「起動に失敗した」の取り下げ、`stopped` の結果を止めたままにすること、回答を渡した印（`delivered`）と `Launch.answer`。指示を書く呼び手はまだ無いので、利用者から見た動きは変わらない
 - **満たす受け入れ条件:** 3・6・8・9・10・11・12 の判断の側、不変条件 I1・I2・I3
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -65,7 +66,7 @@
   - `contracts/schemas/io/loop.args.schema.json`（生成）
   - `tests/progress/test_plan_run.py`・`test_lane_launch.py`
   - `tests/domains/loop/`
-- **変更内容:** `_recovering`・`_observed_state`・`_sprint_state`・`_perform` が `settled` を渡すこと・`first_input`・起動の直前の確かめ（ラッパーと計画の中止）・`_log_recovery`・`_log_wait`、`takeover_command`、`loop start --takeover`。順番表へ指示を直に書いたテストで、起動し直しを端から端まで確かめる
+- **変更内容:** `_recovering`・`_observed_state`・`_sprint_state`・`_perform` が `settled` を渡すこと・`first_input`・起動の直前の確かめ（ラッパーと計画の中止）・指示の時刻を添えた続きの起動と `stopped` の返り・`halt` の `--forget`・`_log_recovery`・`_log_wait`、`takeover_command`、作業を始める入力の断りの後の子の記録の中止、`loop start --takeover`。順番表へ指示を直に書いたテストで、起動し直しを端から端まで確かめる
 - **満たす受け入れ条件:** 2・3・7・8・9・11、非機能の運用・保守性
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -74,11 +75,11 @@
 - **対象ファイル:**
   - `core/durable.py`
   - `progress/plan/__init__.py`・`cli.py`・`run.py`（`advance`・`detach`）
-  - `progress/lane/__init__.py`（`record_resumed`・`read_answer`）・`types.py`・`fold.py`（`resumed_answer_seq`）・`launch.py`（回答の後の入力の文・`goal_prompt`）
+  - `progress/lane/__init__.py`（`record_resumed`・`read_answer`・`_answers_of`・`checked_write`）・`types.py`・`fold.py`（`resumed_answer_seq`）・`launch.py`（回答の後の入力の文・`goal_prompt`）
   - `contracts/schemas/io/lanes.result.schema.json`
   - `tests/core/test_durable.py`
   - `tests/progress/test_plan.py`
-- **変更内容:** `start` が実行中を受け付けて指示を書く、実行のキーのロックを試して起動する、`run --instructed`、`session` の `before`。`row resumed` が計画の排他を取ってから回答を読み、印にその回答の番号を載せ、番号と本文を返す。回答の後の入力がその本文を使う。読み取り専用の `row answer --seq` を足し、目標を設定して続ける入力が受け取ったことのある回答を読み直す。ロックと起動は差し替える
+- **変更内容:** `start` が実行中を受け付けて指示を書く、実行のキーのロックを試して起動する、`run --instructed`、`session` の `before`。`row resumed` が計画の排他の中で前の印より後の回答をすべて読み、印に最新の回答の番号を載せ、`answered_seq` と `answers` を返す。回答の後の入力がその回答を使う。読み取り専用の `row answer --seq` を足し、目標を設定して続ける入力が、まだ渡していない印の回答だけを読み直す。ロックと起動は差し替える
 - **満たす受け入れ条件:** 1・4・5・12
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
