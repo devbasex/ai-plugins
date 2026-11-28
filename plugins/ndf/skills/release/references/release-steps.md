@@ -201,12 +201,32 @@ workflow を置かないリポジトリ（ほかの CI・手元）では、workf
 書いた記録は `ndf release-steps records --pr <PR>` で読む。`record` は書く token の書き手が読み手に信用されるか（write 以上の権限）を
 先に確かめ、信用されなければ 1 件も書かずに `precondition`（3）で止まる。`github.token` で書いた記録は読まれない。
 
-**CD の結果は、CD の workflow の実行の結果で読む。** `release.deliveries` の行の `result.workflow` が名指す workflow の、本番ブランチへの
-マージのコミットの実行を見る。
+**CD の結果は、CD の workflow の実行の結果で読む。** どの workflow のどの実行を読むかは、次の「CD の照会の規則」で決める。
+
+### CD の照会の規則
+
+リリースの工程（SKILL.md の「済んだことを確かめる」）と `ndf progress finish`（下の「手で終えるデプロイの工程」）は、どちらもこの規則で
+CD を照会する。入力は、本番の届け先と、本番ブランチに入ったコミットの 2 つである。入力の出所は、それぞれの節に書いてある。
+
+1. **設定は本番ブランチの `.ndf/project.json` から読む。** 作業ブランチの設定は読まない。本番と作業ブランチで CD の定義が違うと、
+   本番で動いていない workflow を照会してしまうためである。`ndf progress finish` も本番ブランチの設定を読む
+2. **照会する workflow を届け先ごとに決める。** 設定の `branch_strategy.release.deliveries` があれば、届け先と同じ `target` の行の
+   `result.workflow` を使う。同じ `target` の行が無ければ、設定の誤りとして止まる。行に `result.workflow` が無ければ、その届け先の CD は照会しない。
+   `deliveries` が無ければ、届け先を問わず `release.cd.workflow` を使う
+3. **同じ workflow は 1 回だけ照会する。** 複数の届け先が同じ workflow を指すなら、本番ブランチとコミットも同じなので、1 回の照会の結果を
+   その届け先すべてに使う
+4. **実行を 1 件選ぶ。** 本番ブランチに入ったコミットに対する実行のうち、`event` が `push` のものの最新（`createdAt` が最も新しいもの）を選ぶ。
+   `push` の実行が無い場合だけ、`workflow_dispatch` の最新を選ぶ。ほかのイベントの実行は数えない。別のイベントの実行が成功していても、
+   `push` の実行の結果を優先する
 
 ```bash
-gh run list --workflow <workflow のファイル名> --branch <本番ブランチ> --commit <マージのコミット> --json databaseId,status,conclusion,url
+gh run list --workflow <workflow のファイル名> --branch <本番ブランチ> --commit <本番ブランチに入ったコミット> --limit 100 \
+  --json databaseId,event,createdAt,status,conclusion,url
 ```
+
+`--limit` を付けるのは、既定の 20 件では同じコミットの実行が多いときに `push` の実行が漏れうるためである。
+
+届け先が複数あるときは、届け先ごとに下の表の値を決め、1 つでも失敗があれば失敗として扱う。
 
 | 値 | 意味 | 続き |
 | --- | --- | --- |
@@ -231,9 +251,8 @@ gh run list --workflow <workflow のファイル名> --branch <本番ブラン�
 | 受ける段階 | workflow の記録と、`段階: 本番` の手の記録。`反映失敗`・`検証` は断る。バージョンの読めない `反映失敗` が選んだ記録より後にあっても断る |
 | 開き直した工程 | 直近の開き直しより後に書いたコメントの記録だけを数える。PR の本文は数えないので、記録はコメントで置き直す |
 
-CD の実行を読むのは、本番ブランチの設定が workflow を指す場合である。`release.deliveries` があれば出力の `delivery.target` と同じ行の
-`result.workflow`（行が無ければ断り、行に workflow が無ければ CD は読まない）、`deliveries` が無ければ `release.cd.workflow` を読む。
-対象は、リリースの PR のマージコミットに対する本番ブランチの実行（`push`、無ければ `workflow_dispatch` の最新）である。
+CD の実行は、上の「[CD の照会の規則](#cd-の照会の規則)」で読む。`finish` が規則へ渡す入力は、本番の届け先が出力の `delivery.target`、
+本番ブランチに入ったコミットがリリースの PR のマージコミットである。規則で届け先の行が無いときは、止まる代わりに `finish` を断る。
 
 | CD の実行 | `finish` の扱い |
 | --- | --- |
