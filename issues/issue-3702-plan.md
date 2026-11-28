@@ -10,7 +10,7 @@
 
 ## 着手の前提
 
-https://github.com/devbasex/ai-plugins/issues/4369 の実装が `main` に入ってから始める（設計の決定 2）。2026-11-27 の時点では入っていない（詳細設計の PR https://github.com/devbasex/ai-plugins/pull/4567 がレビュー中）。始めるときに `origin/main` を取り込み、詳細設計の「#4369 の」関数の名前と引数を実物に合わせる。
+https://github.com/devbasex/ai-plugins/issues/4369 の実装が `main` に入ってから始める（設計の決定 2）。2026-11-27 に PR https://github.com/devbasex/ai-plugins/pull/4567 で入った。始めるときに `origin/main` を取り込み、詳細設計の「#4369 の」関数の名前と引数を実物に合わせる。
 
 ## 修正対象
 
@@ -140,7 +140,7 @@ https://github.com/devbasex/ai-plugins/issues/4369 の実装が `main` に入っ
   - `plugins/ndf/src/ndf/core/plan/review_units_decide.py`
   - `plugins/ndf/src/ndf/progress/units_invoke.py`
   - `plugins/ndf/tests/progress/test_units_invoke.py`
-- **変更内容:** `Unit` の欄、`lineup_from_files`、`prepare` の「始める前」の 1〜5 と、6 の実装計画を省いた課題を課題ごとの単位にする分岐、`unit.md` の担当タスクの本文、代表の課題。この変更より前に作ったスプリントで単位のファイルが無いものは、#4369 の表の経路のままにする（決定 10）（先に要る: Task 6・8）
+- **変更内容:** `Unit` の欄、`lineup_from_files`、`prepare` の「始める前」の 1〜5 と、6 の実装計画を省いた課題を課題ごとの単位にする分岐、`unit.md` の担当タスクの本文、代表の課題。この変更より前に作ったスプリントで、定義に `per_unit` があり、単位のファイルが無く単位の欄があるものは、#4369 の表の経路のままにする（決定 10）（先に要る: Task 6・8）
 - **満たす受け入れ条件:** 3・4
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -279,7 +279,7 @@ Task 16 は欠番である。この変更より前に作ったスプリントは
   - `plugins/ndf/skills/development-workflow/references/approval-request.md`
   - `plugins/ndf/skills/development-workflow/references/stage-notes.md`
   - `plugins/ndf/skills/issue-plan-strategy/references/execution-plan.md`
-- **変更内容:** 詳細設計の「手順書」の表の 8 ファイル（先に要る: Task 18）
+- **変更内容:** 詳細設計の「手順書」の表の 8 ファイル（先に要る: Task 18）。この変更より前に作ったスプリントを supervisor が単位ごとに流す今の手順は、`agent-layers.md` に残す
 - **満たす受け入れ条件:** 1・2・4
 - **進め方:** テスト駆動を適用しない（`.md` の文言を照合するテストは書かない）。`ndf check` で確かめる
 
@@ -338,7 +338,7 @@ Task 16 は欠番である。この変更より前に作ったスプリントは
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（プレリファクタリング） | しない | 行数の上限に近いのは `progress/run.py`（965 行。足すのは 25 行まで）と `progress/command.py`（987 行。足すのは 10 行まで）で、新しい処理は別のファイルに置く。`adapters/github.py`（1,000 行）は #4369 の実装が分ける。分かれていなければ、Task 5 の初めに分ける |
+| 実装の前（プレリファクタリング） | しない | 行数の上限に近いのは `progress/run.py`（965 行。足すのは 25 行まで）と `progress/command.py`（987 行。足すのは 10 行まで）で、新しい処理は別のファイルに置く。`adapters/github.py` は #4369 の実装で分かれた（920 行） |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `progress/units_invoke.py`・`units_queue.py`・`units_guard.py` の状態の読み書き、`design_record` と `gate` の対象の比較、`inputs_decide.design_handlings` と `domains/materials/collect.design_rows` の表の読み取り | 複数の単位が同じ形の処理を足す |
 
