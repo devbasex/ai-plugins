@@ -35,6 +35,7 @@ plugins/ndf/
 │   │   ├── scope_decide.py, round_scope.py, reviewed_pr.py
 │   │   ├── finish_decide.py, report_decide.py
 │   │   └── settings.py, criteria_decide.py, cli.py
+│   ├── contracts/ worker_paths.py, worker_paths_open.py
 │   └── core/
 │       ├── plan/ queue_decide.py, queue_run.py, cli.py
 │       └── route/__init__.py
@@ -70,7 +71,8 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 変更 | 上限で終わった起動の読んだ PR を返す | `store` | モジュール | 新設: `of_record` / 変更: `read_by_all_this_run` |
 | `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py` | 変更 | 終わり方 `limit` と上限の結果の表 | `leftover_decide` | `Review`・`Limited` | 新設: `_limit_verdict` / 変更: `_finish`・`summary_of`・`as_review` |
 | `plugins/ndf/src/ndf/domains/crossreview/report_decide.py` | 変更 | 出直し・上限・読めない費用を表と注意に出す | `leftover_decide` | モジュール | 変更: `final_of`・`_finding_rows`・`_round_rows` |
-| `plugins/ndf/src/ndf/domains/crossreview/settings.py` | 変更 | `limits` と `--budget-state` を持つ | `criteria_decide`・`limits` | `RunConfig`・`ReviewSettings` | 変更: `read_settings`・`outside_checkout` |
+| `plugins/ndf/src/ndf/domains/crossreview/settings.py` | 変更 | `limits` と `--budget-state` を持つ | `criteria_decide`・`limits`・`worker_paths` | `RunConfig`・`ReviewSettings` | 変更: `read_settings`・`outside_checkout` |
+| `plugins/ndf/src/ndf/contracts/worker_paths.py`・`worker_paths_open.py` | 変更 | リンクをたどる数の上限を公開し、`settings.py` と共有する | 無し | 定数 `MAX_LINKS` | — |
 | `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py` | 変更 | `.ndf/review.json` の `limits` の形を確かめる | `contracts` | `ProjectLimits` | 新設: `limits_of` |
 | `plugins/ndf/src/ndf/domains/crossreview/cli.py` | 変更 | `--budget-state` を受け、結果と `--reviewed-out` に上限を反映する | `drive`・`finish_decide` | モジュール | 変更: `_run_parser`・`_run_config`・`_write_reviewed`・`_report` |
 | `plugins/ndf/src/ndf/core/plan/queue_decide.py` | 変更 | 停止の回数を数え、流さない判断をする | 無し | `Outcome` | 新設: `next_stop`・`refused_repeat` |
@@ -142,7 +144,7 @@ plugins/ndf/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `limits_of` | `criteria_decide.focus_of`・`fixer_sessions_of`、`review.schema.json` | `grep -rn "def .*limits_of\|def focus_of\|def fixer_sessions_of" --include=*.py src/ndf` | 同じ読み方（`version: 1` の後に呼び、`ReviewDeclInvalid`）にそろえる。`checks.ratchet.limits_of` は別の物（ラチェットの基準） |
-| `_read_resolved`（`settings.py`。`read_settings` が使うリンクの解決） | `contracts/worker_paths_open.py` の `_Walk`（`enter`・`up`・`to_root`）と `open_resolved`、`os.path.realpath`、Linux の `openat2` | `_Walk` と `open_resolved` はコードを読み、`openat2` と `realpath` は公式の文書で返す値を確かめた | 再利用せず、パスの解決の規則だけをそろえる。理由は下に書く |
+| `_read_resolved`（`settings.py`。`read_settings` が使うリンクの解決） | `contracts/worker_paths_open.py` の `_Walk`（`enter`・`up`・`to_root`）と `open_resolved`、`os.path.realpath`、Linux の `openat2` | `_Walk` と `open_resolved` はコードを読み、`openat2` と `realpath` は公式の文書で返す値を確かめた | 解決の処理は再利用せず、パスの解決の規則とリンクの数の上限をそろえる。理由は下に書く |
 
 リンクの解決を再利用しない理由は、次のとおりである。
 
@@ -159,14 +161,14 @@ plugins/ndf/
 - 相対パスのリンク先は、リンクのあるディレクトリから解く
 - 絶対パスのリンク先は、開いていたディレクトリの記述子をすべて閉じ、`/` から解き直す
 - `..` は、リンクを解いた後の 1 つ上のディレクトリへ戻る。`/` の `..` は `/` のままである
-- たどるリンクは 40 個までで、超えたら `ELOOP` にする
+- たどるリンクの数の上限は、`_Walk` と同じ定数 `worker_paths.MAX_LINKS`（Linux と同じ値）を参照し、超えたら `ELOOP` にする
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `limits_of` | 3 キーを読む | `limits` の無い `version: 1` が読める（受け入れ条件 6）。1 つだけ | `rounds` が 0・小数・真偽値、`seconds` が 0・負、知らないキー |
-| `read_settings` | worktree を通らず外を指すリンクの `limits` を読む。経路が worktree を通っても、`limits` キーがなく `fixer_sessions` が `true` でなければ、`focus` を読み込んで処理を続ける | 経路が worktree を通る場合、`limits` が空のオブジェクトでもキーがあれば拒む | 実体が worktree の中の `limits` と、worktree の中のリンクを経由して外に着く `limits`（空のオブジェクトを含む）は `invalid`。先頭が `//` のリンクも同じ。リンクでないことを確認した後、開く前に同じ名前がリンクに置き換わった場合は `invalid` で停止する。確認した時点でリンクだった場合は、リンク先を解決して設定を検査する。絶対パスのリンク先の `/..` は `/` として解く |
+| `read_settings` | worktree を通らず外を指すリンクの `limits` を読む。そのリンクが読み込みの前からある場合は、リンク先の設定を読む。絶対パスのリンク先が `/../` で始まる場合も、残りのパスを `/` から解決して設定を読む。経路が worktree を通っても、`limits` キーがなく `fixer_sessions` が `true` でなければ、`focus` を読み込んで処理を続ける | 経路が worktree を通る場合、`limits` が空のオブジェクトでもキーがあれば拒む | 実体が worktree の中の `limits` と、worktree の中のリンクを経由して外に着く `limits`（空のオブジェクトを含む）は `invalid`。先頭が `//` のリンクも同じ。リンクでないことを確認した後、開く前に同じ名前がリンクに置き換わった場合は `invalid` で停止する |
 | `outside_checkout` | 外の保存先はそのまま | 同じ保存先を 2 回 | worktree の中のリンクは `precondition` |
 
 ## 使った量と上限の判断（budget_decide）

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 from ndf.adapters import git
-from ndf.contracts import facts, limits
+from ndf.contracts import facts, limits, worker_paths
 from ndf.core.converge import participants
 from ndf.domains.crossreview import criteria_decide, scope_decide
 from ndf.domains.crossreview import finish_decide as fin
@@ -129,6 +129,14 @@ def _read_regular(name: str, parent: int) -> bytes:
         os.close(fd)
 
 
+def _restart(dirs: list[tuple[int, Path]], path: Path) -> None:
+    """開いた記述子をすべて閉じ、絶対パス `path` の起点だけを積む。OS と同じく起点から解き直す
+    （手前の記述子を残すと、起点の `..` でリンク元へ戻る）。"""
+    while dirs:
+        os.close(dirs.pop()[0])
+    dirs.append((os.open(_root(path), _PASS_DIR), _root(path)))
+
+
 def _read_resolved(path: Path) -> tuple[bytes, tuple[Path, ...]]:
     """`path` をリンクを 1 つずつたどって開き、中身と、途中で引いた名前（リンクを含み、最後が読んだ実体）を返す。
 
@@ -139,8 +147,9 @@ def _read_resolved(path: Path) -> tuple[bytes, tuple[Path, ...]]:
     rest = list(absolute.parts[1:])
     looked: list[Path] = []
     links = 0
-    dirs = [(os.open(_root(absolute), _PASS_DIR), _root(absolute))]
+    dirs: list[tuple[int, Path]] = []
     try:
+        _restart(dirs, absolute)
         while rest:
             part = rest.pop(0)
             if part == ".." and len(dirs) > 1:
@@ -157,12 +166,10 @@ def _read_resolved(path: Path) -> tuple[bytes, tuple[Path, ...]]:
             if target is None:
                 return _read_regular(part, parent), tuple(looked)
             links += 1
-            if links > 40:  # Linux がパスの解決でたどるリンクの数と同じ。解決の途中で輪になったリンクで回り続けない
+            if links > worker_paths.MAX_LINKS:  # 解決の途中で輪になったリンクで回り続けない
                 raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path))
-            if target.is_absolute():  # OS と同じく起点から解き直す。手前の記述子を残すと、起点の `..` でリンク元へ戻る
-                while dirs:
-                    os.close(dirs.pop()[0])
-                dirs.append((os.open(_root(target), _PASS_DIR), _root(target)))
+            if target.is_absolute():
+                _restart(dirs, target)
             rest[:0] = target.parts[1:] if target.is_absolute() else target.parts
         raise OSError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))
     finally:
