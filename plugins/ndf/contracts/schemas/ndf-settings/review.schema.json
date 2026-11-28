@@ -115,7 +115,7 @@
   "$defs": {
     "limits": {
       "type": "object",
-      "description": "上限。rounds はラウンド数、seconds はラウンドにかかった秒の和、usd は読めた claude の費用の和（ドル）",
+      "description": "上限。rounds はラウンド数、seconds はラウンドにかかった秒の和、usd は読めた claude の費用の和（ドル）。seconds と usd は正の有限の数（倍精度の最大値以下）だけを受ける。1e309 のように JSON の読み込みで無限大になる値は maximum で拒む",
       "additionalProperties": false,
       "properties": {
         "rounds": {
@@ -124,11 +124,13 @@
         },
         "seconds": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "exclusiveMinimum": 0,
+          "maximum": 1.7976931348623157e+308
         },
         "usd": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "exclusiveMinimum": 0,
+          "maximum": 1.7976931348623157e+308
         }
       }
     },
