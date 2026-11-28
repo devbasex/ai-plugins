@@ -360,7 +360,7 @@ def prepare(
     `options.fresh` は前の回に戻らず、耐久の記録の保存先に無い番号の回を選ぶ（#1592）。打ち直しの引数（`again`）には入れず、
     承認の回答はその回へ届く。`options.rerun_stopped` は、続ける回が停止して終わっていれば次の番号の回を選ぶ（判断は
     呼び手が持つ状態の保存先のロックの中で行う。承認ゲートで待つ回・進行中の回・完了した回は続ける。#2468）。
-    開始点が無ければ、止まったステップから流す（先頭から流し直さない）。補った開始点は `run.json` に印を付けて残し、
+    開始点が無ければ、止まったステップから流す（先頭から流し直さない）。補った開始点は `run.json` に記録を付けて残し、
     開始点を省いた次の打ち直しも、完了していなければ同じ開始点の回を続ける（承認ゲートの後・中断の後）
     """
     opts = options if options is not None else RunOptions()
@@ -602,7 +602,7 @@ def _record_run(inv: Invocation, end_head: Optional[str] = None) -> None:
     heads += [h for h in (inv.head, end_head) if h is not None and h not in heads]
     row: dict[str, Any] = {"key": inv.key, "name": inv.plan.name, "digest": inv.digest, "start": inv.start, "round": inv.round_no}
     row["heads"] = heads
-    # 同じ回への回答（routes の `--from` 付きのコマンド）でも、補った開始点の印を消さない（#2468）
+    # 同じ回への回答（routes の `--from` 付きのコマンド）でも、補った開始点の記録を消さない（#2468）
     if inv.start_filled or (same and record is not None and record.get("start_filled")):
         row["start_filled"] = True
     write_json(path, row)

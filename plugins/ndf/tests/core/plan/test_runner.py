@@ -224,7 +224,7 @@ def test_prepare_rerun_stopped_uses_the_newer_stopped_step_over_an_inherited_sta
 
 
 def test_answer_with_the_filled_start_keeps_the_mark_and_the_round(in_repo):
-    """補った開始点の回へ routes の `--from` 付きのコマンドで回答しても印は残り、開始点を省いたキューの再開が同じ回を選ぶ。"""
+    """補った開始点の回へ routes の `--from` 付きのコマンドで回答しても記録は残り、開始点を省いたキューの再開が同じ回を選ぶ。"""
     rel = H.write_plan(in_repo, "p", [H.py_step("a", "pass"), H.py_step("b", "pass")])
     digest = model.load(in_repo / rel).digest()
     head = _head_of(in_repo)
