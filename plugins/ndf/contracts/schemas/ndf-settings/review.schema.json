@@ -37,7 +37,7 @@
     },
     "limits": {
       "$ref": "#/$defs/limits",
-      "description": "version 1 だけで書ける。cross-review の上限（#2468）。limits はオブジェクトです。rounds は 1 以上の整数、seconds と usd は 0 より大きい数です。rounds はラウンド数の上限、seconds はラウンドにかかった時間の合計の上限（秒。小数も書ける）、usd は計測できた Claude の費用の合計の上限（米ドル。小数も書ける）。0 や負の数は書けず、費用を 0 にする設定は無い。どのキーも省ける。seconds と usd を省くと NDF の既定（contracts/limits/ の cross-review.max-seconds・cross-review.max-usd）を使い、rounds を省くとプロジェクトのラウンド数の上限を置かない。ndf cross-review run と ndf cross-review review-scope はどちらも形を検証し、形が違えば invalid で停止する（run は相手役を起動する前に停止する）。このキーは、.ndf ディレクトリと review.json を通常のディレクトリとファイルとして置いたときだけ読む。どちらかがシンボリックリンクなら、リンク先は PR が書き換えられることがあるので、リンク先によらずキーの有無も値も見ずに既定を使う。今の実装は読み込みと検証までで、設定した値に達してもレビューは停止しない（停止の処理は後の変更で追加する）"
+      "description": "version 1 だけで書ける。cross-review の上限（#2468）。limits はオブジェクトです。rounds は 1 以上の整数、seconds と usd は 0 より大きい数です。rounds はラウンド数の上限、seconds はラウンドにかかった時間の合計の上限（秒。小数も書ける）、usd は計測できた Claude の費用の合計の上限（米ドル。小数も書ける）。0 や負の数は書けず、費用を 0 にする設定は無い。どのキーも省ける。seconds と usd を省くと NDF の既定（contracts/limits/ の cross-review.max-seconds・cross-review.max-usd）を使い、rounds を省くとプロジェクトのラウンド数の上限を置かない。.ndf と review.json がどちらもシンボリックリンクでない場合に限り、ndf cross-review run と ndf cross-review review-scope は limits を検証し、形が違えば invalid で停止する（run は相手役を起動する前に停止する）。どちらかがシンボリックリンクなら、リンク先は PR が書き換えられることがあるので、リンク先によらずキーの有無も値も見ずに既定を使い、形が違っても停止しない。上限を変えたいときは、.ndf と review.json を通常のディレクトリとファイルとして置いてから書く。今の実装は読み込みと検証までで、設定した値に達してもレビューは停止しない（停止の処理は後の変更で追加する）"
     },
     "profile": {
       "$ref": "#/$defs/profile",
