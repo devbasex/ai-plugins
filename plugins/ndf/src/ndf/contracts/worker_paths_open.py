@@ -444,38 +444,30 @@ _NSSWITCH = Path("/etc/nsswitch.conf")
 # 補助グループの所属（`initgroups`）は、行が無ければ `group` の参照元を使う
 _ACCOUNT_DATABASES = ("passwd", "group")
 _NSS_DATABASES = (*_ACCOUNT_DATABASES, "initgroups")
-# glibc 2.39 が名前を認識するデータベース（nss/databases.def）。認識する行の参照元の構文が不正だと、glibc は設定の
-# 全体を読み込まない。`sudoers` など認識しない名前の行は読み飛ばす
+# glibc 2.39 が名前を認識するデータベース（nss/databases.def）。名前を認識する行の参照元の並びに構文の誤りがあると、
+# glibc は設定の全体を読み込まない。`sudoers` など名前を認識しない行は、中身を問わず読み飛ばす
 _GLIBC_DATABASES = frozenset(
     (
         *_NSS_DATABASES,
         "aliases",
         "ethers",
+        "group_compat",
         "gshadow",
         "hosts",
         "netgroup",
         "networks",
+        "passwd_compat",
         "protocols",
         "publickey",
         "rpc",
         "services",
         "shadow",
+        "shadow_compat",
     )
 )
-# glibc の設定行の解析（nss_database.c の process_line）と同じ区切り。データベースの名前は空白か `:` までで、その後の
-# 空白と `:` の並びを飛ばした残りが参照元の並びである（`initgroups files` のように `:` が無くても読む）。空白は
-# glibc の `isspace` と同じ文字に限る
-_NSS_LINE = re.compile(rf"[{_C_SPACE}]*([^{_C_SPACE}:]+)[{_C_SPACE}:]+(.*)", re.DOTALL)
-# glibc の参照元の並びの構文（nss_action_parse.c）。参照元の名前は空白か `[` までで、その後に `[状態=動作 ...]` の
-# 条件を置ける（`!` で否定できる。大文字と小文字は区別しない）。この形に合わない行は glibc が読めないとみなす。
-# 名前に `]` を含む行も読めないとみなし、名前どうしの区切りを空白か `]` の直後に限る（一致しない行で後戻りが増えない）
-_NSS_SOURCE = rf"[^{_C_SPACE}\[\]]+"
-_NSS_CONDITION = (
-    rf"\[(?:[{_C_SPACE}]*!?[{_C_SPACE}]*(?:success|notfound|unavail|tryagain)[{_C_SPACE}]*=[{_C_SPACE}]*"
-    rf"(?:return|continue|merge))+[{_C_SPACE}]*\]"
-)
-_NSS_ENTRY = rf"{_NSS_SOURCE}(?:[{_C_SPACE}]*{_NSS_CONDITION})*"
-_NSS_SOURCES = re.compile(rf"[{_C_SPACE}]*{_NSS_ENTRY}(?:(?:[{_C_SPACE}]+|(?<=\])){_NSS_ENTRY})*[{_C_SPACE}]*", re.IGNORECASE)
+# 参照元の条件 `[状態=動作]` に書ける状態と動作（nss_action_parse.c。glibc は ASCII の大文字と小文字を区別しない）
+_NSS_STATUSES = frozenset(("SUCCESS", "NOTFOUND", "UNAVAIL", "TRYAGAIN"))
+_NSS_ACTIONS = frozenset(("RETURN", "CONTINUE", "MERGE"))
 
 
 def _accounts_listed() -> bool:
@@ -485,14 +477,14 @@ def _accounts_listed() -> bool:
     出ないアカウントが同じ gid を主グループや補助グループに持つと、個人グループと見誤って書き込みを許す。そのため
     `/etc/nsswitch.conf` の `passwd`・`group`・`initgroups`（無ければ `group` と同じ）の参照元が `files` だけで、
     条件（角括弧）が無いときに限って真にする。条件は列挙の成功時の動作（`[SUCCESS=continue]` など）でその参照元の
-    列挙を途中で打ち切ることがあるので、どの条件も認めない。データベースの名前は glibc と同じく小文字の名前と完全に
-    一致する行だけを使う（`Passwd` のような行を glibc は使わず、既定の参照元を使う）。`sudoers` など glibc が名前を
-    認識しない行は中身を問わず飛ばす。`hosts` など glibc が名前を認識するほかのデータベースの行は、参照元の構文が
-    不正だと glibc が設定の全体を読み込まないので、`#` を含むか構文が読めなければ偽にする。同じ名前の行が複数あればすべてを確かめる（glibc がどれを使っても共有の
-    グループとみなす側へ倒す）。行の境界と空白も glibc に合わせる。改行を変換せずに読み、改行（`\n`）だけで区切り、
-    単独の CR は行の中の空白として扱う。先頭の空白の後が `#` の行はコメントとして飛ばす。名前を認識する行の
-    途中の `#` と、改行で終わらない最後の行（glibc は読まない）は、glibc が参照元をどう読むかを確定できないので偽にする。
-    設定ファイルが無い・読めない・行が無い・形が読めないときと macOS（Directory Services から引く）は偽にする。
+    列挙を途中で打ち切ることがあるので、どの条件も認めない。同じ名前の行が複数あればすべてを確かめる（glibc が
+    どれを使っても共有のグループとみなす側へ倒す）。
+    行は glibc 2.39 の読み方（nss_database.c の nss_database_reload_1 と process_line）をそのまま移して読む。改行を
+    変換せずに読み、改行（`\n`）だけで区切る。データベースの名前は空白か `:` までで、名前を認識しない行（`#` で
+    始まるコメントの行、`sudoers`、大文字を含む `Passwd` など）は読み飛ばす。名前を認識する行は、`hosts` なども
+    含めて参照元の並びを glibc と同じ規則で解析し（`_nss_sources`）、構文が誤っていれば glibc が設定の全体を読み
+    込まないので偽にする。改行で終わらない最後の行（glibc は読まない）も、空白だけか `#` で始まる行でなければ偽にする。
+    設定ファイルが無い・読めない・`passwd` か `group` の行が無いときと macOS（Directory Services から引く）は偽にする。
     glibc の既定の参照元はビルドによって違い（`compat` もある）、設定が無いと実際の参照元を確かめられないためである。
     """
     if sys.platform == "darwin":
@@ -502,38 +494,87 @@ def _accounts_listed() -> bool:
         text = _NSSWITCH.read_bytes().decode("utf-8", errors="surrogateescape")
     except OSError:  # noqa: NDF401 ファイル: 参照元が分からなければ一覧を全件とみなさない（共有のグループとみなす側へ倒す）
         return False
-    lines: dict[str, list[str]] = {}
     *complete, last = text.split("\n")
-    if _nss_content(last):
+    stripped_last = last.strip(_C_SPACE)
+    if stripped_last and not stripped_last.startswith("#"):
         return False
+    lines: dict[str, list[list[tuple[str, bool]]]] = {}
     for line in complete:
-        if not _nss_content(line):
+        # glibc は改行を含めた 1 行を C の文字列として読むので、NUL より後ろは見ない
+        rest = (line + "\n").split("\0", 1)[0].lstrip(_C_SPACE)
+        end = 0
+        while end < len(rest) and rest[end] not in _C_SPACE and rest[end] != ":":
+            end += 1
+        name = rest[:end]
+        if end == len(rest) or name not in _GLIBC_DATABASES:
             continue
-        matched = _NSS_LINE.fullmatch(line)
-        if matched is None:
-            continue
-        name = matched.group(1)
-        if name.split("#")[0] not in _GLIBC_DATABASES:
-            continue
-        if "#" in line or _NSS_SOURCES.fullmatch(matched.group(2)) is None:
+        sources = _nss_sources(rest[end:].lstrip(_C_SPACE + ":"))
+        if sources is None:
             return False
         if name in _NSS_DATABASES:
-            lines.setdefault(name, []).append(matched.group(2))
+            lines.setdefault(name, []).append(sources)
     if not all(db in lines for db in _ACCOUNT_DATABASES):
         return False
-    return all(_listed_sources(spec) for db in _NSS_DATABASES for spec in lines.get(db, ()))
+    return all(
+        bool(sources) and all(source == (_LISTED_SOURCE, False) for source in sources)
+        for db in _NSS_DATABASES
+        for sources in lines.get(db, ())
+    )
 
 
-def _nss_content(line: str) -> bool:
-    """nsswitch の 1 行が、空白だけの行でもコメントの行（先頭の空白の後が `#`）でもないか。"""
-    stripped = line.strip(_C_SPACE)
-    return bool(stripped) and not stripped.startswith("#")
+def _nss_sources(spec: str) -> Optional[list[tuple[str, bool]]]:
+    """nsswitch の 1 行の参照元の並びを glibc 2.39 の nss_action_parse と同じ規則で読み、（名前, 条件の有無）を返す。
+
+    glibc が構文の誤りとして設定の全体を捨てる並びなら None。参照元の名前は空白か `[` までで（`#` も名前の一部）、
+    その後に `[状態=動作 ...]` の条件を置ける（`!` は状態の名前の直前にだけ書ける）。状態と動作の名前は、空白・`=`・`]`
+    までを 1 語として、ASCII の大文字と小文字を区別せずに照合する。参照元の名前を読む位置に `[` があれば、glibc は
+    そこで読むのをやめて残りを捨てる。空の並びも glibc は受け付ける。左から 1 回だけ走査するので、長さに比例して終わる。
+    """
+    sources: list[tuple[str, bool]] = []
+    at = 0
+    while True:
+        at = _skip_space(spec, at)
+        start = at
+        while at < len(spec) and spec[at] not in _C_SPACE and spec[at] != "[":
+            at += 1
+        if at == start:
+            return sources
+        name = spec[start:at]
+        at = _skip_space(spec, at)
+        if at == len(spec) or spec[at] != "[":
+            sources.append((name, False))
+            continue
+        at = _skip_space(spec, at + 1)
+        while True:
+            if at < len(spec) and spec[at] == "!":
+                at += 1
+            at, status = _nss_word(spec, at)
+            at = _skip_space(spec, at)
+            if status not in _NSS_STATUSES or at == len(spec) or spec[at] != "=":
+                return None
+            at, action = _nss_word(spec, _skip_space(spec, at + 1))
+            if action not in _NSS_ACTIONS:
+                return None
+            at = _skip_space(spec, at)
+            if at < len(spec) and spec[at] == "]":
+                break
+        sources.append((name, True))
+        at += 1
 
 
-def _listed_sources(spec: str) -> bool:
-    """nsswitch の 1 行の参照元の並びが、`files` だけでできていて条件（角括弧）を持たないか。"""
-    sources = [source for source in re.split(f"[{_C_SPACE}]+", spec) if source]
-    return bool(sources) and all(source == _LISTED_SOURCE for source in sources)
+def _skip_space(spec: str, at: int) -> int:
+    while at < len(spec) and spec[at] in _C_SPACE:
+        at += 1
+    return at
+
+
+def _nss_word(spec: str, at: int) -> tuple[int, str]:
+    """`spec` の `at` から、空白・`=`・`]` の手前までの語を読み、（次の位置, ASCII の大文字にした語）を返す。"""
+    start = at
+    while at < len(spec) and spec[at] not in _C_SPACE and spec[at] not in "=]":
+        at += 1
+    word = spec[start:at]
+    return at, word.upper() if word.isascii() else ""
 
 
 # Linux の POSIX ACL の拡張属性（`system.posix_acl_access`）の項目の種類と、書き込みの権限（<linux/posix_acl.h>）
