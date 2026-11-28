@@ -807,6 +807,19 @@ def _round(run: _Run, round_no: int, launch: Launcher) -> Optional[str]:
     record["verdict"] = _verdict(run, open_, handed)
     if record["verdict"] != CHANGES_REQUIRED:
         return record["verdict"]
+    return _fix_required(run, round_no, prep.head, record, open_, handed, launch)
+
+
+def _fix_required(
+    run: _Run,
+    round_no: int,
+    head: str,
+    record: dict[str, Any],
+    open_: Sequence[dict[str, Any]],
+    handed: Sequence[fin.Handed],
+    launch: Launcher,
+) -> Optional[str]:
+    """修正必須のラウンドで修正担当を起動し、結果を送る。終わり方か、次へ進むなら None。"""
     _save(run)
     fix = fixer.run_fixer(run, round_no, open_, handed, launch)
     if fix is None:
@@ -816,7 +829,7 @@ def _round(run: _Run, round_no: int, launch: Launcher) -> Optional[str]:
     record["fix"] = fix
     _save(run)
     fixer.consume(store.fix_result_path(run.cfg.state_dir, run.ref), round_no)
-    if not fixer.send_fix(run, round_no, prep.head, fix):
+    if not fixer.send_fix(run, round_no, head, fix):
         return fin.ERROR
     if "pushed" in fix:
         run.pushed.add(run.sent)
