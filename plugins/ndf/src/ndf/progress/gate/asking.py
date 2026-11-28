@@ -553,8 +553,9 @@ def _write_pair(root: Path, v: run.View, q: Question, private: bool) -> Path:
     path = material_path(root, q)
     shown = presented_path(root, q)
     shows = _shows_after_release(v, q)
-    held = read_presented(root, q).after_release
-    stale = presented_stale(root, q) or (path.exists() and says_after_release(path) != shows) or (held is not None and held != shows)
+    held = read_presented(root, q)
+    purpose_moved = held.after_release is not None and held.after_release != shows
+    stale = presented_stale(q, held) or purpose_moved or (path.exists() and says_after_release(path) != shows)
     if stale:
         path.unlink(missing_ok=True)
         # 提示した対象は消さずに置き換える。書き直す間に読んだ回答が、提示の無い質問への回答として通らないためである
@@ -603,14 +604,15 @@ def _presented_target_moved(held: Target, now: Target) -> bool:
     return not then.same(current) or held.production != now.production
 
 
-def presented_stale(root: Path, q: Question) -> bool:
+def presented_stale(q: Question, held: Target) -> bool:
     """質問の資料と提示した対象を `q.target` で書き直す必要があるか（承認の対象を持たない質問は書き直さない）。
 
-    提示した対象が無い（旧版で書いた資料・対象を書く前に落ちた資料は、何を示したかを確かめられない）か、提示した承認の
-    対象（マージ先・HEAD）か「本番へ反映されるか」が今と違えば真（待ちの間に PR が動いた）。"""
+    `held` は読んだ提示した対象（`read_presented`）。提示した対象が無い（旧版で書いた資料・対象を書く前に落ちた資料は、
+    何を示したかを確かめられない）か、提示した承認の対象（マージ先・HEAD）か「本番へ反映されるか」が今と違えば真
+    （待ちの間に PR が動いた）。"""
     if q.target.binding() is None:
         return False
-    return not presented_path(root, q).exists() or _presented_target_moved(read_presented(root, q), q.target)
+    return held.binding() is None or _presented_target_moved(held, q.target)
 
 
 def presented_path(root: Path, q: Question) -> Path:
