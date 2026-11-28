@@ -72,7 +72,7 @@ contracts/
 | `src/ndf/progress/gate/design.py` | 新設 | 承認ゲートで記録を今の PR と比べ、承認の回答に添える値を作る | `design_record`・`asking` | `outdated`・`reset`・`moved_after_answer`・`answer_extra` |
 | `src/ndf/progress/gate/asking.py` | 変更 | 質問の PR をレビューした PR にし、承認資料に単位の表・警告・省いた課題を載せる | `design_record`・`units_files` | `question`・`material`（変更） |
 | `src/ndf/progress/stage_inputs.py` | 変更 | `ndf records mvv gate --machine` の入力を同じ工程の済んだステップから組む | `folding`・`stages` | `stage_inputs_of`（変更） |
-| `src/ndf/ci_cli.py` | 変更 | `ndf ci merge --verify-merged`・`ndf ci watch --head` | — | `_merge_pull`・`_watch`（変更） |
+| `src/ndf/ci_cli.py` | 変更 | `ndf ci merge --verify-merged`・`ndf ci watch --head --base` | — | `_merge_pull`・`_watch`（変更） |
 | `src/ndf/adapters/git.py` | 変更 | push の URL を読み、解析し、git がもう一度書き換えるかを返す | — | `github_target`・`Git.push_urls`・`Git.rewrites_again` |
 | `src/ndf/adapters/github.py` | 変更 | `pulls` に REST への読み替えを止める指定 | — | `pulls`（変更） |
 | `src/ndf/domains/crossreview/{cli,drive,settings}.py` | 変更 | `--follow-base` と結果の `outputs.reviewed` | — | `_sync`・`_reusable`・`cmd_run`（変更） |
@@ -394,7 +394,7 @@ contracts/
 | テンプレート | 差し込み | ステップ |
 | --- | --- | --- |
 | `design-pr-review`（新設） | `repo`・`worktree`・`branch`・`remote`・`design_pr`・`review`・`findings` | `review`（`{{review}} --follow-base {{findings}}`。`incomplete` は `push` へ）・`push` |
-| `docs-ci`（新設） | `repo`・`worktree`・`branch`・`remote`・`base`・`worker`・`reviewed_repo`・`reviewed_pr`・`reviewed_head`・`required`・`tests`・`ci_budget` | `conflict-check`（レビューした PR がマージ先と衝突していないかを見る）→ `ci`（`ndf ci watch --repo {{reviewed_repo}} --pr {{reviewed_pr}} --head {{reviewed_head}} --required={{required}} --test={{tests}} --budget {{ci_budget}}`）。CI の失敗は直さずに工程を止める。衝突していれば `base-sync`（解けなければ `fix-base`）→ `push`（断られれば `fix-push`）→ `ci` と進む |
+| `docs-ci`（新設） | `repo`・`worktree`・`branch`・`remote`・`base`・`worker`・`reviewed_repo`・`reviewed_pr`・`reviewed_head`・`required`・`tests`・`ci_budget` | `ci`（`ndf ci watch --repo {{reviewed_repo}} --pr {{reviewed_pr}} --head {{reviewed_head}} --base {{base}} --required={{required}} --test={{tests}} --budget {{ci_budget}}`）。CI の失敗は直さずに工程を止める。`ci` が `base_conflict` を返せば `base-sync`（解けなければ `fix-base`）→ `push`（断られれば `fix-push`）→ `ci` と進む |
 | `design-merge-approved`（新設） | `repo`・`approved_repo`・`approved_pr`・`approved_head`・`approved_base`・`merge_method`・`production_gate` | `merge`（`ndf ci merge --repo --pr --approved-head --approved-base --method --production-gate --verify-merged`）。`probe` を置かない |
 | `impl`（変更） | 変えない | `done-check` の次に `guard`（`ndf progress units guard --issue {{issue}} {{acceptance}} --base {{base}} --branch {{branch}} --unit-file={{unit_file}}`）を足す。`done-check` を先にするのは、マージ済みのプランの打ち直しを、終わったスプリントを探さない `guard` で止めないためである。この順では、`guard` が止めるプランでも先に GitHub を 1 回照会する。`guard` を先にする案は採らない。止める起動の照会は省けるが、マージ済みかを調べずに止めるので、打ち直しが失敗になる。この照会は `guard` を足す前の `done-check` と同じもので、通るプランの照会の回数はどちらの順でも変わらない |
 
@@ -419,10 +419,18 @@ contracts/
 | `--repo` を渡さず、番号だけを渡す | cross-review の中の `git remote get-url` は増えないが、`gh` が読んだ PR と違うリポジトリの同じ番号の PR をレビューすることがある |
 | PR を作るステップが `--repo` で設定のリモートを指定する | このステップはほかのテンプレートも使う。後に続く確かめや CI の待ちも `gh` の決めたリポジトリを読むので、すべて変えることになり、この単位の範囲を越える |
 
-- `docs-ci` が衝突を確かめるのは、承認の後のマージで初めて衝突が分かる状態を避けるためである。詳細設計や実装計画を書き足す間に、マージ先で同じファイルが変わることがある
-  - 衝突を解いて push すると、PR の HEAD が `reviewed_head` と変わる。続く `ci` が `approval_stale` を返し、レビューと CI をやり直す
-  - `base` には、`invoke.template_values` が `reviewed.base`（レビューしたマージ先）を入れる。`base-sync` と `fix-base` がマージするブランチである
-  - `docs-ci` を 1 回流すごとに、`gh pr view` の起動が 1 回増える。衝突を確かめるステップは、ほかのマージのテンプレートと共通の部品を使い、見る PR だけをレビューした PR にする
+- `docs-ci` は承認の前に衝突を確かめる。詳細設計や実装計画を書き足す間にマージ先で同じファイルが変わることがあり、確かめないと承認の後のマージで初めて衝突が分かるためである
+  - 衝突は `ndf ci watch --base` が見つける。衝突を解いて push すると、PR の HEAD が `reviewed_head` と変わる。次の `ci` が `approval_stale` を返し、レビューと CI をやり直す
+  - `ci` は、HEAD かマージ先がレビューの結果と違えば、衝突していても `approval_stale` を返す。`base-sync` へ進むと、レビューの後に変わった前のマージ先のコミットが設計 PR に入るためである
+  - `base` には、`invoke.template_values` が `reviewed.base`（レビューしたマージ先）を入れる。`ci` が PR のマージ先と比べる値であり、`base-sync` と `fix-base` がマージするブランチである
+  - 衝突の確かめ方は、次の 2 案から選んだ
+
+| 案 | 追加の起動と照会 | 採否と理由 |
+| --- | --- | --- |
+| `ci watch` が読む PR の情報で判定する（`--base`） | 無し。待ちの開始時の取得と、必須チェックが通った時点の読み直しを使う | 採る。1 回の取得で HEAD・マージ先・衝突をそろえて確かめられる。取得に失敗すれば `ci` が失敗し、成功にならない |
+| ほかのテンプレートと共通のステップ `conflict-check` を `ci` の前に置く | `docs-ci` 1 回につき、`gh pr view` の起動と PR の照会が 1 回ずつ増える | 採らない。同じ PR の情報を 2 回読む。共通のステップは、`gh` が失敗して出力が空でも成功し、HEAD とマージ先もレビューの結果と比べないので、`docs-ci` 用の処理を書き足すことになる |
+
+  - GitHub がマージできるかを計算し終えていない間（`mergeable_state` が `unknown`）は、衝突として扱わずに待つ。必須チェックが通った時点の読み直しで衝突が分かれば `base_conflict` を返す。この時点でも `unknown` なら成功にする
 - `reviewed_repo`・`reviewed_pr`・`reviewed_head` は、`invoke.template_values` が入力の `reviewed` の `repo`・`pr`・`head` から入れる。作業場所の既定のリモートがレビューしたリポジトリと違っても、同じ PR の CI を待つためである。文脈の `design_pr` は使わない
 - 設定で差し替えたレビューの起動（`workflow.launch.review`）も、同じステップで打つ。後ろに `--follow-base` と、差し込み `findings` の引数を足す。`findings` が空なら、指摘を渡す引数は足さない
   - 差し替えた起動の契約は「結果の `outputs.reviewed` を返す」である。返さない起動は、`design-pr-review` のステップが止まる
@@ -445,7 +453,7 @@ contracts/
 | 場所 | 失敗 | 扱い |
 | --- | --- | --- |
 | `design-pr-review` | `outputs.reviewed` が無いか null | `progress/invoke` がこのステップを `approval_stale` で止め、`run._step_draft` が `reset_drafts` を書く。保存先が新しくなるので、`retry` の後はレビューから流れる。同じ保存先のままだと終わった回の結果が返る |
-| `docs-ci` | PR の HEAD が `reviewed_head` と違う（開始と成功の確定の時点） | `approval_stale`。ステップを未了に戻し、レビューから流し直す |
+| `docs-ci` | PR の HEAD かマージ先がレビューの結果と違う（開始と成功の確定の時点） | `approval_stale`。ステップを未了に戻し、レビューから流し直す |
 | `docs-ci` | PR がマージ先と衝突している | レビューしたマージ先を作業ブランチへマージして push する。HEAD が変わるので `approval_stale` になり、レビューから流し直す |
 | `docs-ci` | 必須のチェックの失敗 | 工程を止める。直して push すると head が変わるので、打ち直しは記録の照合でレビューからになる |
 | `design-merge-approved` | head か base が承認と違う（未マージ） | `approval_stale`。ステップを未了に戻し、レビューから流し直す |
@@ -472,7 +480,7 @@ contracts/
 | `_reusable` | 同上 | 変更 | 変えない | 起動の引数によらず、前のラウンドに記録した比較元のブランチ（`mvv.mvv_branch`）が今回と違えば偽 |
 | `cmd_run` | `domains/crossreview/cli.py` | 変更 | 変えない | `--follow-base` を受け、結果の `outputs.reviewed` を載せる（下の「結果の `outputs.reviewed`」） |
 | `_merge_pull` | `ci_cli.py` | 変更 | 変えない | `--verify-merged` があり、マージ済みの PR の head か base が承認の値と違えば `refused` |
-| `_watch` | 同上 | 変更 | 変えない | `--head <SHA>` があれば、待ちの開始時と必須チェックが通った時点に PR の HEAD を読み、指定した SHA と違えば `approval_stale` |
+| `_watch` | 同上 | 変更 | 変えない | `--head <SHA>` があれば、待ちの開始時と必須チェックが通った時点に PR の HEAD を読み、指定した SHA と違えば `approval_stale`。`--base <ブランチ>` があれば同じ時点にマージ先を比べ、違えば `approval_stale`、同じで衝突していれば `base_conflict` |
 | `pulls` | `adapters/github.py` | 変更 | `(numbers, spare=(), *, rest_fallback: bool = True)` | 偽なら REST へ読み替えない |
 
 - `RunConfig`（`settings.py`）に `follow_base: bool = False` を足し、`--follow-base` を渡した起動だけ真にする
@@ -595,7 +603,9 @@ contracts/
 
 `ndf ci watch --head <SHA>` が返すチェック結果は、指定した SHA のものである。待ちの開始時と、必須チェックが通った時点に PR の HEAD を読み、指定した SHA と違えば `approval_stale` を返す。取得したチェック結果がどの SHA のものかを確かめるだけでは足りない。結果は指定した SHA に固定して読んでいるので、PR の HEAD が動いても一致し、成功を返してしまうためである。
 
-必須チェックが通った時点で、PR を 1 回読み直す（`GitHub.pull()` 1 回）。読み直しで HEAD の変更が分かり、`approval_stale` を返す場合も、この取得は発生する。REST の一次の上限に当たって GraphQL で読み替える場合は、API の要求がさらに 1 回増える。必須チェックが失敗した起動と、待ちの予算を使い切った起動は読み直さない。読み直しの回数はコマンドの契約（`--head` の説明）にも書く。
+必須チェックが通った時点で、PR を 1 回読み直す（`GitHub.pull()` 1 回）。読み直しで HEAD の変更が分かり、`approval_stale` を返す場合も、この取得は発生する。`--base` の確かめも同じ取得を使い、取得は増えない。REST の一次の上限に当たって GraphQL で読み替える場合は、API の要求がさらに 1 回増える。必須チェックが失敗した起動と、待ちの予算を使い切った起動は読み直さない。読み直しの回数はコマンドの契約（`--head` の説明）にも書く。
+
+`ndf ci watch --base <ブランチ>` は、レビューの後にマージ先が変わった PR を成功にせず、変わる前のマージ先を作業ブランチへマージさせないための引数である。そのため、HEAD かマージ先の違いは衝突より先に返す。
 
 | 案 | 追加の PR の取得 | 採否と理由 |
 | --- | --- | --- |
@@ -608,7 +618,7 @@ contracts/
 | PR のマージ先を読めない | 今の `_merge_target` と同じく `precondition` |
 | `--follow-base` で読んだラウンドが無いか、PR を確かめられない | `outputs.reviewed` を null にする。結果の種類は今のまま |
 
-単体テストの観点: 起動の間にマージ先が変われば全差分を読み直して新しい名前を書く。`--verify-merged` なしのマージ済みは今のまま `ok`。`ndf ci watch --head` は、待つ間に HEAD が変われば成功にしない。`rest_fallback=False` は利用枠の失敗をそのまま上げる。
+単体テストの観点: 起動の間にマージ先が変われば全差分を読み直して新しい名前を書く。`--verify-merged` なしのマージ済みは今のまま `ok`。`ndf ci watch --head` は、待つ間に HEAD が変われば成功にしない。`--base` は、マージ先が違えば衝突していても `approval_stale`、同じマージ先との衝突は開始時でも成功の確定の時点でも `base_conflict` にする。`rest_fallback=False` は利用枠の失敗をそのまま上げる。
 
 ## 単位を流す処理（`progress/units_invoke.py`・`units_queue.py`）
 

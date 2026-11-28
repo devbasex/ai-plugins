@@ -70,6 +70,12 @@ def _watch_parser(sub: Any) -> None:
         "必須チェックが通った起動は、approval_stale を返す場合も含めて PR の取得が 1 回増える"
         "（REST の上限に当たって GraphQL で読み替えるときは、API の要求がさらに 1 回増える）",
     )
+    w.add_argument(
+        "--base",
+        help="PR の期待するマージ先。待ちの開始時と、必須チェックが通った時点に読んだ PR で確かめ、マージ先が違えば approval_stale、"
+        "このマージ先と衝突していれば（mergeStateStatus が DIRTY）base_conflict を返す。HEAD とマージ先の違いは衝突より先に返す。"
+        "--head も渡した起動は同じ PR の取得を使い、取得は増えない",
+    )
     w.set_defaults(run=_watch)
 
 
@@ -237,9 +243,9 @@ def _watch(args: argparse.Namespace) -> dict:
     watch = Watch(_unread, args.budget, on_round=_progress, decided=lambda r: classifier.cause(r) == "test_failed")
     hub = GitHub(args.repo if args.repo else git.Git().remote_repo(), github_mod.client(remaining=watch.remaining))
     pull = hub.pull(args.pr)
-    moved = _moved_head(args, pull)
-    if moved is not None:
-        return moved
+    changed = _target_changed(args, pull)
+    if changed is not None:
+        return changed
     if args.head is not None:
         # 一致を確かめた PR の HEAD の完全な SHA にチェックの読み取りを固定する（作業場所の HEAD を追わない。#3702）
         reader = HeadReader(hub, pull, None, args.required, args.test, pinned=pull.head_sha)
@@ -248,20 +254,33 @@ def _watch(args: argparse.Namespace) -> dict:
     watch.reader = reader
     watched = watch.run()
     kind = watched.cause_by(classifier)
-    if kind is None and args.head is not None:
+    if kind is None and (args.head is not None or args.base is not None):
         # 必須チェックが通ったら PR を読み直す（チェックは承認した SHA に固定して読むので、PR の HEAD が動いても通る。#3702）
-        moved = _moved_head(args, hub.pull(args.pr))
-        if moved is not None:
-            return moved
+        changed = _target_changed(args, hub.pull(args.pr))
+        if changed is not None:
+            return changed
     return _report(args, reader.pull, hub, watched, kind)
 
 
-def _moved_head(args: argparse.Namespace, pull: github_mod.Pull) -> Optional[dict]:
-    """`--head` があり、読んだ PR の HEAD がそれと違えば `approval_stale` の結果。無いか同じなら None。"""
-    if args.head is None or git.sha_matches(args.head, pull.head_sha):
+def _target_changed(args: argparse.Namespace, pull: github_mod.Pull) -> Optional[dict]:
+    """読んだ PR を `--head`・`--base` と照らす。HEAD かマージ先が違えば `approval_stale`、`--base` を受けて衝突していれば
+    `base_conflict` の結果。当たらなければ None。
+
+    `base_conflict` を受けた呼び手はマージ先を作業ブランチへマージするので、対象の違いを先に返す（#3702）。
+    """
+    detail: Optional[str] = None
+    if args.head is not None and not git.sha_matches(args.head, pull.head_sha):
+        detail = f"#{pull.number} の HEAD {pull.head_sha[:12]} が待つ HEAD {args.head[:12]} と違う"
+    elif args.base is not None and pull.base_ref != args.base:
+        detail = f"#{pull.number} のマージ先 {pull.base_ref} が期待するマージ先 {args.base} と違う"
+    kind = "approval_stale"
+    if detail is not None:
+        detail = f"{detail}（承認ゲートから質問し直す）"
+    elif args.base is not None and pull.merge_state == "dirty":
+        kind, detail = "base_conflict", f"#{pull.number} がマージ先 {args.base} と衝突している"
+    else:
         return None
-    detail = f"#{pull.number} の HEAD {pull.head_sha[:12]} が待つ HEAD {args.head[:12]} と違う（承認ゲートから質問し直す）"
-    return result.stopped(TOOL, "approval_stale", detail, instance=pull.head_sha, items=_pr_item_list(pull.number))
+    return result.stopped(TOOL, kind, detail, instance=pull.head_sha, items=_pr_item_list(pull.number))
 
 
 def _report(args: argparse.Namespace, pull: github_mod.Pull, hub: GitHub, watched: WatchResult, kind: Optional[str]) -> dict:

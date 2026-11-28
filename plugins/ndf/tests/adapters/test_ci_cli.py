@@ -893,6 +893,40 @@ def test_issue_3702_watch_head_is_approval_stale_when_the_pr_moves(monkeypatch, 
     assert last_result(capsys.readouterr().out)["cause"]["kind"] == "approval_stale"
 
 
+def _serve_targets(monkeypatch: pytest.MonkeyPatch, targets: list[tuple[str, str]]) -> None:
+    """PR を読むたびに `targets` の次の（マージ先, mergeable_state）を返す（尽きたら最後）。HEAD は変えず、チェックは通る。"""
+    runs = [run("pytest", rid=1), run("doc-lint", rid=2)]
+    left = list(targets)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/pulls/7"):
+            base, state = left.pop(0) if len(left) > 1 else left[0]
+            return httpx.Response(200, json={**PULL, "base": {"ref": base}, "mergeable_state": state})
+        if path.endswith("/check-runs"):
+            return httpx.Response(200, json={"total_count": len(runs), "check_runs": runs})
+        return httpx.Response(404, json={"message": "not found"})
+
+    monkeypatch.setattr(github, "client", lambda **_: offline_client(handler))
+
+
+@pytest.mark.parametrize(
+    ("targets", "kind"),
+    [
+        ([("main", "dirty")], "approval_stale"),
+        ([("develop", "clean"), ("main", "clean")], "approval_stale"),
+        ([("develop", "dirty")], "base_conflict"),
+        ([("develop", "unknown"), ("develop", "dirty")], "base_conflict"),
+    ],
+    ids=["retargeted-and-dirty", "retargeted-at-success", "dirty-at-start", "dirty-at-success"],
+)
+def test_issue_3702_watch_base_checks_the_target_before_the_conflict(monkeypatch, capsys, last_result, targets, kind: str) -> None:
+    """`--base` があれば、マージ先が違えば approval_stale、同じマージ先との衝突は base_conflict で、成功にしない。"""
+    _serve_targets(monkeypatch, targets)
+    assert ci_cli.main([*ARGS, "--head", HEAD, "--base", "develop"]) == causes.exit_code(kind)
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == kind
+
+
 def test_issue_3702_watch_without_head_reads_the_pr_once(monkeypatch, capsys, last_result) -> None:
     """引数が無ければ今のまま、成功の確定で PR を読み直さない。"""
     read = _serve_heads(monkeypatch, [HEAD, OTHER_HEAD], [run("pytest", rid=1), run("doc-lint", rid=2)])

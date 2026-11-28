@@ -78,9 +78,9 @@ def test_conflicted_pr_is_synced_instead_of_waiting_for_ci():
 
 def test_docs_ci_syncs_a_conflicted_pr_and_returns_to_review():
     """#3702: 承認の前の衝突は解いて push し、HEAD が変わった CI の待ちを approval_stale にしてレビューへ戻す。"""
-    script = {"conflict-check": [stopped("base_conflict")], "ci": [stopped("approval_stale")]}
+    script = {"ci": [stopped("base_conflict"), stopped("approval_stale")]}
     visited, state = walk(plan_of("docs_ci"), script)
-    assert visited == ["conflict-check", "base-sync", "push", "ci"]
+    assert visited == ["ci", "base-sync", "push", "ci"]
     assert (state.status, state.kind) == (STOPPED, "approval_stale")
 
 
