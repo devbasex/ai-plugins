@@ -230,6 +230,19 @@ class Checked(NamedTuple):
     record: str = ""
 
 
+def _raise_severity(known: dict[str, Any], new: Mapping[str, Any]) -> None:
+    """出し直された指摘 `new` で、既にある行 `known` の重要度（元の重要度・今の重要度・固定する前の重要度）を重い方へ更新する。"""
+    if "raised_severity" in known:
+        raised = criteria_decide.severity_of(known["raised_severity"])
+        known["raised_severity"] = criteria_decide.heavier_raised(raised, new["raised_severity"])
+    if not criteria_decide.is_lowered(known):
+        severity = criteria_decide.heavier(criteria_decide.severity_of(known.get("severity")), new["severity"])
+        if severity is not None:
+            known["severity"] = severity
+    if UNPINNED in known:
+        known[UNPINNED] = criteria_decide.heavier(criteria_decide.severity_of(known[UNPINNED]), new["severity"])
+
+
 class FindingJournal:
     """指摘のジャーナル（id から行の辞書。状態ファイルの findings に並べる形のまま持つ）と、その規則。
 
@@ -365,15 +378,7 @@ class FindingJournal:
         if known.get("outcome") == fin.FIXED or _skip_is_void(known, named, mvv):
             self._revive(known, new, _text(item.get("section")), round_no)
         _protect(known, new.get(PROTECT))
-        if "raised_severity" in known:
-            raised = criteria_decide.severity_of(known["raised_severity"])
-            known["raised_severity"] = criteria_decide.heavier_raised(raised, new["raised_severity"])
-        if not criteria_decide.is_lowered(known):
-            severity = criteria_decide.heavier(criteria_decide.severity_of(known.get("severity")), new["severity"])
-            if severity is not None:
-                known["severity"] = severity
-        if UNPINNED in known:
-            known[UNPINNED] = criteria_decide.heavier(criteria_decide.severity_of(known[UNPINNED]), new["severity"])
+        _raise_severity(known, new)
         _restore_lowered(known)
         if "impact" not in known and "impact" in new:
             known["impact"] = new["impact"]
