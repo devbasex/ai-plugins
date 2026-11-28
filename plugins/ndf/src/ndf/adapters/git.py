@@ -66,6 +66,8 @@ NO_PROMPT = {"GIT_TERMINAL_PROMPT": "0"}
 # 部分クローン（`--filter`）で手元に無いオブジェクトを、読み取りの途中でリモートから取得させない環境変数。
 # `GIT_NO_LAZY_FETCH` を読まないバージョン（2.43.0・2.44.0 など）も、通信の手段を 1 つも許さなければ取得が通信の前に失敗する
 NO_LAZY_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
+# 手元のオブジェクトを、取得せず置換参照も読まずに読む指定。返すコミットの id と読んだ中身を一致させる
+LOCAL_OBJECTS = {**NO_LAZY_FETCH, "GIT_NO_REPLACE_OBJECTS": "1"}
 # ref・リモートの名前を option として読ませない区切り（3364-7）。`--` が pathspec の区切りになるサブコマンド
 # （diff・log・rev-parse）と、`--` を受けないもの（merge）は `END_OF_OPTIONS`（git 2.24 以降）を ref の
 # 前に置き、checkout は SHA へ解決してから渡し、`--` の後を ref として読むもの（merge-base・show-ref・remote・fetch）は `--` の後に置く。`-` で始まる値は option にならず、ref として読めずに失敗する
@@ -248,8 +250,7 @@ def _isolated_env(root: Path, objects: Path, id_length: int) -> dict[str, str]:
     (root / "config").write_text(config, encoding="utf-8")
     (root / "objects" / "info" / "alternates").write_bytes(os.fsencode(objects) + b"\n")
     return {
-        **NO_LAZY_FETCH,
-        "GIT_NO_REPLACE_OBJECTS": "1",
+        **LOCAL_OBJECTS,
         "GIT_DIR": str(root),
         "GIT_COMMON_DIR": str(root),
         "GIT_WORK_TREE": str(root / "tree"),
@@ -349,6 +350,19 @@ class Git:
         """手元に無いオブジェクトをリモートから取得しない `Git`（`NO_LAZY_FETCH`）。欠けたオブジェクトは、git のバージョンと操作により、無いものとして読むか `GitError`。"""
         return cls(cwd, functools.partial(run_git, env=NO_LAZY_FETCH), NO_LAZY_FETCH)
 
+    def local_objects(self) -> Git:
+        """同じ作業場所で、手元に無いオブジェクトを取得せず、置換参照を読まない `Git`（`LOCAL_OBJECTS`）。
+
+        返すコミットの id と、そのコミットから読んだ中身を一致させ、読み出しにリモートの照会を加えないため。差し替えた `runner`
+        （テスト）はそのまま使う。
+        """
+        env = {**(self.env if self.env is not None else {}), **LOCAL_OBJECTS}
+        runner = self.runner
+        # `offline` の起動の関数は `run_git` に環境変数を束ねたもので、その値は `self.env` と同じ
+        if runner is run_git or (isinstance(runner, functools.partial) and runner.func is run_git):
+            runner = functools.partial(run_git, env=env)
+        return dataclasses.replace(self, runner=runner, env=env)
+
     def attempt(self, *args: str) -> Completed:
         """git を起動して結果をそのまま返す（失敗でも例外にしない。成否を読むのは呼び手）。"""
         return self.runner(list(args), self.cwd)
@@ -418,11 +432,12 @@ class Git:
         return [got[1] if got is not None and got[0] == "blob" else None for got in self.objects(*names)]
 
     def tree_entries(self, commit: str, prefix: str) -> list[tuple[str, str, str, str]]:
-        """`commit` のツリーの `prefix` の下のすべてのファイルの（モード・種類・id・パス）。git の起動は 1 回。
+        """`commit` のツリーの `prefix`（`/` で終わるディレクトリ）の直下のすべてのエントリの（モード・種類・id・パス）。git の起動は 1 回。
 
+        ディレクトリとサブモジュールのエントリも並べ、その下へは降りない（ファイルの名前のディレクトリを呼ぶ側が見分けるため）。
         パスはリポジトリの根からで、作業場所がサブディレクトリでも変わらない。`prefix` が無ければ空の並び。
         """
-        raw = self.run_bytes("ls-tree", "-r", "-z", FULL_TREE, END_OF_OPTIONS, commit, "--", prefix)
+        raw = self.run_bytes("ls-tree", "-z", FULL_TREE, END_OF_OPTIONS, commit, "--", prefix)
         out = []
         for record in raw.decode("utf-8", "surrogateescape").split("\0"):
             if record:

@@ -53,14 +53,22 @@ def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]
     """作業場所の `issues/` から、番号を名前に含む要求仕様書をパスごとのバイト列で返す（追跡していないファイルを含む）。
 
     ほかの利用者が用意・差し替え・書き換えできる名前は、内容を読まずに `RequirementsError("precondition")` で止まる。
+    作業場所の根は祖先のリンクを検査しながら開き（`open_resolved`）、`issues/` はその記述子からリンクをたどらずに開く。
+    `issues/` と祖先をほかの利用者が差し替えられないことは、候補を列挙する前に確かめる（候補を外されて、履歴や起点の古い
+    要求仕様書へ進まないため）。`issues/` が無いときも、根に作られ・戻されないことを確かめてから無いとみなす。
     """
-    folder = Path(root).resolve() / _FOLDER
+    folder = Path(root) / _FOLDER
     try:
-        with worker_paths.open_workdir(folder) as wd, worker_paths.reuse_group_checks():
-            names = _names(wd, numbers)
-            if not names:
+        with contextlib.ExitStack() as stack:
+            top = stack.enter_context(worker_paths.open_resolved(Path(root)))
+            stack.enter_context(worker_paths.reuse_group_checks())
+            try:
+                wd = stack.enter_context(worker_paths.open_subdir(top, _FOLDER))
+            except FileNotFoundError:
+                worker_paths.check_unshared(top)
                 return {}
             worker_paths.check_unshared(wd)
+            names = _names(wd, numbers)
             worker_paths.check_owned(wd, names)
             # オーナー・書き込み権限・ACL は、本文を読むのと同じ記述子で確かめる
             found = {posixpath.join(_FOLDER, name): worker_paths.read_bytes(wd, name, trusted=True) for name in names}
@@ -88,7 +96,12 @@ def _unsafe(folder: str, reason: str) -> RequirementsError:
 
 
 def tree_candidates(git: Git, commit: str, numbers: frozenset[int]) -> dict[str, bytes]:
-    """`commit` のツリーから、番号を名前に含む要求仕様書をパスごとのバイト列で返す。通常ファイルでなければ止まる。"""
+    """`commit` のツリーから、番号を名前に含む要求仕様書をパスごとのバイト列で返す。通常ファイルでなければ止まる。
+
+    `issues/` の直下をディレクトリも含めて並べるので、要求仕様書と同じ名前のディレクトリも通常ファイルでないとして止まる。
+    置換参照を読まず、手元に無いオブジェクトは取得せずに `git fetch` を案内して止まる（`Git.local_objects`）。
+    """
+    git = git.local_objects()
     with _git_stops():
         entries = [e for e in git.tree_entries(commit, f"{_FOLDER}/") if requirements_history.named_issues(e[3]) & numbers]
         for mode, _, _, path in entries:
@@ -110,18 +123,28 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
     （作業場所と履歴と起点は読まない）。同じ要求仕様書を指す番号は同じ `Doc` を指す。読めないときは `RequirementsError`。
     """
     root, git, repo, base, remote = Place(**place)
+    # 返すコミットの id と読んだ中身を一致させ、部分クローンでもリモートへ取りに行かない
+    git = git.local_objects()
     left = set(numbers)
     found: dict[int, Doc] = {}
 
     def take(candidates: Mapping[str, bytes], source: str, commit: Optional[str]) -> None:
+        # ファイル名の解析は候補ごとに 1 回にし、番号から候補のパスを引く
+        by_number: dict[int, list[str]] = {}
+        for path in sorted(candidates):
+            for number in requirements_history.named_issues(path) & left:
+                by_number.setdefault(number, []).append(path)
         docs: dict[str, Doc] = {}
         for number in sorted(left):
-            paths = sorted(path for path in candidates if number in requirements_history.named_issues(path))
+            paths = by_number[number] if number in by_number else []
             if len(paths) > 1:
                 if commit is None:
                     how = f"内容を確かめて残すほうを選び、もう片方は {_FOLDER}/ の外へ退避して打ち直す（追跡していないファイルは消すと戻せない）"
                 elif ref is not None:
-                    how = f"指定したコミット {commit} に両方ある。片方を消したコミットを指定して打ち直す"
+                    how = (
+                        f"指定したコミット {commit} に両方ある。残す要求仕様書を確かめ、#{number} の要求仕様書がその 1 本だけに"
+                        "なっているコミットを指定して打ち直す"
+                    )
                 else:
                     how = f"起点のコミット {commit} に両方ある。残すほうだけを作業場所の {_FOLDER}/ に置いて打ち直す"
                 raise RequirementsError("precondition", f"#{number} の要求仕様書が 2 本ある: {'、'.join(paths)}。{how}")
