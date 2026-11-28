@@ -444,10 +444,38 @@ _NSSWITCH = Path("/etc/nsswitch.conf")
 # 補助グループの所属（`initgroups`）は、行が無ければ `group` の参照元を使う
 _ACCOUNT_DATABASES = ("passwd", "group")
 _NSS_DATABASES = (*_ACCOUNT_DATABASES, "initgroups")
+# glibc 2.39 が名前を認識するデータベース（nss/databases.def）。認識する行の参照元の構文が不正だと、glibc は設定の
+# 全体を読み込まない。`sudoers` など認識しない名前の行は読み飛ばす
+_GLIBC_DATABASES = frozenset(
+    (
+        *_NSS_DATABASES,
+        "aliases",
+        "ethers",
+        "gshadow",
+        "hosts",
+        "netgroup",
+        "networks",
+        "protocols",
+        "publickey",
+        "rpc",
+        "services",
+        "shadow",
+    )
+)
 # glibc の設定行の解析（nss_database.c の process_line）と同じ区切り。データベースの名前は空白か `:` までで、その後の
 # 空白と `:` の並びを飛ばした残りが参照元の並びである（`initgroups files` のように `:` が無くても読む）。空白は
 # glibc の `isspace` と同じ文字に限る
 _NSS_LINE = re.compile(rf"[{_C_SPACE}]*([^{_C_SPACE}:]+)[{_C_SPACE}:]+(.*)", re.DOTALL)
+# glibc の参照元の並びの構文（nss_action_parse.c）。参照元の名前は空白か `[` までで、その後に `[状態=動作 ...]` の
+# 条件を置ける（`!` で否定できる。大文字と小文字は区別しない）。この形に合わない行は glibc が読めないとみなす。
+# 名前に `]` を含む行も読めないとみなし、名前どうしの区切りを空白か `]` の直後に限る（一致しない行で後戻りが増えない）
+_NSS_SOURCE = rf"[^{_C_SPACE}\[\]]+"
+_NSS_CONDITION = (
+    rf"\[(?:[{_C_SPACE}]*!?[{_C_SPACE}]*(?:success|notfound|unavail|tryagain)[{_C_SPACE}]*=[{_C_SPACE}]*"
+    rf"(?:return|continue|merge))+[{_C_SPACE}]*\]"
+)
+_NSS_ENTRY = rf"{_NSS_SOURCE}(?:[{_C_SPACE}]*{_NSS_CONDITION})*"
+_NSS_SOURCES = re.compile(rf"[{_C_SPACE}]*{_NSS_ENTRY}(?:(?:[{_C_SPACE}]+|(?<=\])){_NSS_ENTRY})*[{_C_SPACE}]*", re.IGNORECASE)
 
 
 def _accounts_listed() -> bool:
@@ -458,10 +486,11 @@ def _accounts_listed() -> bool:
     `/etc/nsswitch.conf` の `passwd`・`group`・`initgroups`（無ければ `group` と同じ）の参照元が `files` だけで、
     条件（角括弧）が無いときに限って真にする。条件は列挙の成功時の動作（`[SUCCESS=continue]` など）でその参照元の
     列挙を途中で打ち切ることがあるので、どの条件も認めない。データベースの名前は glibc と同じく小文字の名前と完全に
-    一致する行だけを読み、`sudoers` など glibc が名前の照合で無視する行は中身を問わず飛ばす（`Passwd` のような行も
-    glibc は使わず、既定の参照元を使う）。同じ名前の行が複数あればすべてを確かめる（glibc がどれを使っても共有の
+    一致する行だけを使う（`Passwd` のような行を glibc は使わず、既定の参照元を使う）。`sudoers` など glibc が名前を
+    認識しない行は中身を問わず飛ばす。`hosts` など glibc が名前を認識するほかのデータベースの行は、参照元の構文が
+    不正だと glibc が設定の全体を読み込まないので、`#` を含むか構文が読めなければ偽にする。同じ名前の行が複数あればすべてを確かめる（glibc がどれを使っても共有の
     グループとみなす側へ倒す）。行の境界と空白も glibc に合わせる。改行を変換せずに読み、改行（`\n`）だけで区切り、
-    単独の CR は行の中の空白として扱う。先頭の空白の後が `#` の行はコメントとして飛ばす。対象のデータベースの行の
+    単独の CR は行の中の空白として扱う。先頭の空白の後が `#` の行はコメントとして飛ばす。名前を認識する行の
     途中の `#` と、改行で終わらない最後の行（glibc は読まない）は、glibc が参照元をどう読むかを確定できないので偽にする。
     設定ファイルが無い・読めない・行が無い・形が読めないときと macOS（Directory Services から引く）は偽にする。
     glibc の既定の参照元はビルドによって違い（`compat` もある）、設定が無いと実際の参照元を確かめられないためである。
@@ -484,7 +513,9 @@ def _accounts_listed() -> bool:
         if matched is None:
             continue
         name = matched.group(1)
-        if name.split("#")[0] in _NSS_DATABASES and "#" in line:
+        if name.split("#")[0] not in _GLIBC_DATABASES:
+            continue
+        if "#" in line or _NSS_SOURCES.fullmatch(matched.group(2)) is None:
             return False
         if name in _NSS_DATABASES:
             lines.setdefault(name, []).append(matched.group(2))

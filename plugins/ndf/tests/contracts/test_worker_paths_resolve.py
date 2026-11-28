@@ -737,6 +737,10 @@ def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_pa
         ("passwd: files\r\ngroup: files\r\n", True),
         # PR 4781 の r4-3（cross-review の差分）: glibc が名前の照合で無視する行は、途中の `#` があっても判定に使わない
         ("passwd: files\ngroup: files\nsudoers: files # 既定\n", True),
+        # PR 4781 の r5-2（cross-review の差分）: glibc が名前を認識する行は、構文が不正だと設定の全体を読み込まない
+        ("passwd: files\ngroup: files\nhosts: files [NOTFOUND=return] dns\n", True),
+        ("passwd: files\ngroup: files\nhosts: files dns # 既定\n", False),
+        ("passwd: files\ngroup: files\nhosts: files [NOTFOUND=return dns\n", False),
     ],
 )
 def test_accounts_listed_only_for_sources_that_list_every_account(tmp_path, monkeypatch, text, listed):
