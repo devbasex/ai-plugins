@@ -161,7 +161,7 @@
 ### Task 15: 分け方の承認の照合と起動の確かめ
 
 - **対象ファイル:** `works/__init__.py`、`units_guard.py`、`units_sync.py`、`design_record.py`、`core/plan/cli.py`
-- **変更内容:** `approvals_for`・`check_work_start`・`Launch`・`_guard_by_parent`、`sprint_worktree`・`sprint_branch`
+- **変更内容:** `approvals_for`・`check_work_start`・`Launch`・`_guard_by_parent`、`standing_answer`（巻き戻した承認を `approved_of`・`approval_seq_of` が返さない）、`sprint_worktree`・`sprint_branch`
 - **満たす受け入れ条件:** 6・8
 - **進め方:** 更新の前の形の起動の記録で再開できる退行テストから
 

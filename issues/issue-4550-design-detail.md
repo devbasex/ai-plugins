@@ -76,7 +76,7 @@ plugins/ndf/
 | `src/ndf/progress/units_guard.py` | 変更 | 親子の起動の記録と照合 | `store`・`design_record` | `Launch` | `record_launch`・`guard`（変更）、`_guard_by_parent`（新設） |
 | `src/ndf/progress/units_cli.py` | 変更（一覧に無い） | 子に打てば断る。計画のある親は耐久ワークフローを起動 | `works` | — | `run_implement`・`check_plan`（変更） |
 | `src/ndf/progress/units_sync.py` | 変更 | 文脈の `sprint_worktree`・`sprint_branch` を使う | — | — | `_import_documents`（変更） |
-| `src/ndf/progress/design_record.py` | 変更 | 設計の子の承認の記録の取り込み先と、記録の課題の全体との照合 | `units_files` | — | `reapproval_target`（新設）、`mismatches`（呼び方の変更） |
+| `src/ndf/progress/design_record.py` | 変更 | 設計の子の承認の記録の取り込み先、記録の課題の全体との照合、取り消された承認の除外 | `units_files` | — | `reapproval_target`・`standing_answer`（新設）、`approved_of`・`approval_seq_of`（変更）、`mismatches`（呼び方の変更） |
 | `src/ndf/core/plan/cli.py` | 変更 | `units check` が `design_units.branch` に取り込み先を出す | — | — | `units check` の処理（変更） |
 | `src/ndf/progress/gate/answering.py` | 変更 | `--drop` の親への反映、子から親を 2 回辿る | `lane`・`works` | — | `_dropped`・`_carry`・`_take_back`（変更）、`_parent_drops`（新設） |
 | `src/ndf/progress/gate/asking.py` | 変更 | 子の承認ゲートの質問の識別子とレーンの経路 | `lane` | `Question` | `release_request_of`（変更）、`design_question`（新設） |
@@ -589,6 +589,7 @@ plugins/ndf/
 - `SprintPlan` に `needs_plan: Optional[Callable[[int], bool]]`、`fetched: Optional[tuple[str, str]]`、`works_child: bool` を足す
 - `aggregate`
   - 事前条件: 区間の完了に数える実装の作業がすべて完了している（「次の作業を決める関数」）
+  - 事前条件: 承認が要るモードでは、呼び出し元が `approvals_for` で実装対象の課題の承認を確かめ直している（取り消された承認があれば集約しない）
   - 事後条件: スプリントブランチに起点に無いコミットがあるときだけ、`sprint_pr` で PR を開く
   - 副作用: `git fetch`・fast-forward・PR の作成
 
@@ -646,12 +647,19 @@ plugins/ndf/
 | `_guard_by_parent` | 同 | 新設 | `(st, parent: View, branch, base, issues, digest) -> list[str]` | 設計書の手順 2〜5 |
 | `_matches_launch` | 同 | 変更 | 変えない | 旧い形の記録は今のとおり比べる |
 | `_import_documents` | `progress/units_sync.py` | 変更 | 変えない | `sprint_worktree`・`sprint_branch` があれば作業場所と宛先に使う |
-| `reapproval_target` | `progress/design_record.py` | 新設 | `(context: Mapping) -> tuple[str, str]` | 承認した文書の作業場所と取り込み先（無ければ `worktree`・`branch`） |
+| `standing_answer` | `progress/design_record.py` | 新設 | `(v: View) -> Optional[model.Event]` | 今も有効な、設計承認ゲートの最新の回答の事象。回答より後に待ちか未了へ戻されていれば None |
+| `approved_of`・`approval_seq_of` | 同 | 変更 | 変えない | 回答を `standing_answer` から読む |
+| `reapproval_target` | 同 | 新設 | `(context: Mapping) -> tuple[str, str]` | 承認した文書の作業場所と取り込み先（無ければ `worktree`・`branch`） |
 | `release_request_of` | `gate/asking.py` | 変更 | 変えない | 子から親を辿ってレーンの行を引く |
-| `design_question` | 同 | 新設 | `(conn, parent_id: str) -> Optional[dict]` | 待っている子の子の ID・PR・head・回答のルートをまとめた質問の中身。ID は子の ID と提示の識別子の組から作る |
+| `design_question` | 同 | 新設 | `(conn, parent_id: str) -> Optional[dict]` | 承認待ちを知らせた子のうち回答の無いものの、子の ID・PR・head・回答のルートをまとめた質問の中身。無ければ None。ID は子の ID と提示の識別子の組から作る |
 | `_parent_drops` | `gate/answering.py` | 新設 | `(conn, parent_id, child: View, q, a) -> list[EventDraft]` | `--drop` を親の課題と承認の記録へ反映し、レーンの次の行へ繰り越す |
 | `_take_back` | 同 | 変更 | 変えない | 親へは、取り消す回答が外した課題だけを戻す |
 
+- 承認が取り消されたかの確認は `standing_answer` の 1 か所に置く。#3702 の `approved_of` と `approval_seq_of` は最新の回答の事象を選ぶだけで、回答より後の巻き戻しを見ない。この設計では、工程「ドキュメントレビュー」の最新の回答より後（同じ定義の改訂）に、設計承認ゲートまでのステップのどれかに次の記録があれば、回答は無いものとする
+  - 未了に戻す記録（`stages.RESET`）。レビューのやり直し、`approval_stale` での停止、収束の取り消し（`rereview`）が書く
+  - 待ちの記録（`waiting`）。承認した対象が変わって承認の待ちへ戻すときは、回答を消費する前なら未了に戻す記録を書かず、待ちの記録だけを書く
+- ゲートより後のステップ（設計 PR のマージ）の記録は数えない
+- 実装の開始（`approvals_for`・`check_work_start`）、単位の起動の確かめ（`guard`・`_guard_by_parent`）、親の集約（`approvals_for`）は、どれも `approved_of`・`approval_seq_of` を通るので、同じ確認になる
 - `record_launch` の引数をまとめた `Launch`（`issues`・`representative`・`unit_issues`・`unit_file`・`target`・`approvals`）にする。今の 5 引数に 3 つ足すと引数の多い関数の規則に当たるためである。`plan_runs.SprintPlan.launched` の呼び方も合わせて変える
 - `--issue` の一覧の組み立て（代表の課題と受け入れ条件の課題）は #3702 のまま変えない（設計書の「`--issue` の一覧」）
 
@@ -659,18 +667,28 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `approvals_for` | 記録が無い・失効 | 変更要求・やり直し・MVV の回答 | `design_record.approved_of` | 止める（始めない） | 失敗の知らせ | 承認の後に `retry` |
+| `approvals_for` | 記録が無い・失効 | 変更要求・やり直し・MVV の回答 | `design_record.approved_of`（やり直しは `standing_answer`） | 止める（始めない） | 失敗の知らせ | 承認の後に `retry` |
 | `_guard_by_parent` | 起動の記録が無い・違う | 手で打った・別のスプリント | 照合 | 止める | `refused`・終了コード 1 | `units run` の代わりに親の `wait` |
 | `_parent_drops` | 理由が空・親の課題が無くなる | 操作の誤り | 回答のトランザクション | 呼び出し元へ返す | `Refused` | 何も書かない |
 | `release_request_of` | 親がレーンでない | 計画の外 | `lane.sprint_row` | 既定値で続ける（None） | — | — |
 
-`design_question` の質問は、耐久ワークフローが `plan.open_request`（種類 `work_gate`、書き込み元 `workflow`）で開く。開くのは、承認待ちの `work_notice` と同じトランザクションである。読み直しのたびに、最新の提示がどの開いた質問にも無い子があれば、その分を開く。回答の無い子が中止・やり直しになるか、提示の識別子が変われば、質問を閉じる。
+`design_question` の質問は、耐久ワークフローが `plan.open_request`（種類 `work_gate`、書き込み元 `workflow`）でリクエストとして載せる。開いている `work_gate` のリクエストは、スプリントごとに 1 件までである。リクエストの中身は開いた後に書き換えられないので、対象を変えるときは古いリクエストを閉じて新しいリクエストを開く。
+
+耐久ワークフローは、承認待ちの `work_notice` を書くトランザクションと、読み直しの周ごとに、次の順で合わせる。どちらも計画の排他（`lane.lock_plan`）の中で行う。
+
+1. `design_question` で、今の対象（知らせ済みで回答の無い子の、最新の提示）を作る
+2. そのスプリントの開いた `work_gate` のリクエストから、回答の無い子とその提示の識別子を読む。回答の有無は子の事象で判定する
+3. 2 つが同じなら何もしない。一部の子に回答が載っただけなら、回答の済んだ子はどちらにも数えないので同じになる
+4. 違えば（対象に無い子が増えた、回答の無い子が中止・やり直しになった、提示の識別子が変わった）、開いたリクエストを理由つきで閉じ、対象があれば全部を持つ新しいリクエストを 1 件開く。閉じると開くは同じトランザクションである
+5. 対象が無ければ（全部の子に回答が載った）、開いたリクエストを閉じるだけにする
+
+回答の済んだ子の回答は子の事象に残るので、新しいリクエストには載せず、問い直さない。回答の無い子の回答のルートは、提示した時点で固定したコマンドを子から読むので、提示が変わらなければ新しいリクエストでも同じである。ルートはリクエストのキーに依らないので、古いリクエストを見て打った回答も通る。
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `approvals_for`・`check_work_start` | `design_record.approved_of`・`mismatches`、`units_invoke._check_delivered` | #3702 のブランチを読んだ | 使う |
+| `approvals_for`・`check_work_start` | `design_record.approved_of`・`mismatches`、`units_invoke._check_delivered` | #3702 のブランチを読んだ | 使う。`approved_of` は巻き戻しを見ないので `standing_answer` を足す |
 | `_guard_by_parent`・`reapproval_target` | `units_guard.guard`・`_sprints`、`design_record` | 同上 | 手順 1 は `_sprints` を使い、子を親へ置き換える |
 | `design_question`・`_parent_drops` | `plan.open_request`・`ask_request`、`_dropped`・`_carry` | `plan/__init__.py`・`answering.py` を読んだ | `open_request` と `_carry` を使う。`ask_request` はラッパーの名前を要るので使わない |
 
@@ -679,6 +697,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `approvals_for` | 1 つの記録を 2 つの実装の作業が使う | 親の行が終了でも子の記録を読む | 変更要求の後 |
+| `standing_answer` | 承認の後にマージのステップが進んでも有効 | ゲートより後のステップだけの巻き戻しは有効 | 回答の後の未了への戻し、待ちの記録だけの戻し |
 | `guard` | 親の起動と子の起動が通る | 旧い形の記録の再開 | 別のスプリントの子の承認元、`--issue` に代表が無い |
 | `_parent_drops` | 子の全課題を外して設計 PR をマージして終える | 2 つの子の回答の片方を取り消す | 空の理由 |
 
