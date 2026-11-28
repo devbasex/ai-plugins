@@ -228,13 +228,12 @@ def _units_from_files(
             record, source, targets = _approved(g, tree, sprint, start_head)
             limits = ud.Limits(**record["limits"])
             criteria = {int(n): count for n, count in record[ud.CRITERIA_KEY].items()}
-            report = units_files.check_collected(tree, targets, limits, criteria, False)
         else:
             source = start_head
-            collected = units_files.supplemented(tree, issues, sprint.omitted, plans)
+            targets = units_files.supplemented(tree, issues, sprint.omitted, plans)
             limits = units_files.limits_of(units_files.project_of(tree))
             criteria = counted(issues)
-            report = units_files.check_collected(tree, collected, limits, criteria, False)
+        report = units_files.check_collected(tree, targets, limits, criteria, False)
         bad = units_files.findings(report)
         if bad:
             reasons = "; ".join(f"{f.rule} {f.unit}: {f.reason}" for f in bad)
