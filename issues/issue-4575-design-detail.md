@@ -37,6 +37,8 @@ domains/loop/     cli.py  control_decide.py
 | `domains/relay/wrapper.py` | ロックの直後に状態を書く | `Wrapper` | `run`（変更） |
 | `domains/loop/control_decide.py`・`cli.py` | キーの引き継ぎ | モジュール | `start`・`_add_writes`（変更） |
 
+### コード以外で触るファイル
+
 コード以外で触るファイルは次のとおりである（`plugins/ndf/` からの相対）。
 
 | パス | 変える中身 |
@@ -62,7 +64,7 @@ domains/loop/     cli.py  control_decide.py
 - `request_recovery`
   - 事前条件: 呼び手のトランザクションの中。計画の状態は呼び手が確かめる
   - 事後条件: 中止した計画でも書く。未着手と終わった作業には書かない
-  - 副作用: `lock_plan` の後のレーンのステートマシンへの追記。書き手は、`start` が `organizer`、`run` が `workflow`
+  - 副作用: `lock_plan` の後のレーンのステートマシンへの追記。書き込み元は、`start` が `organizer`、`run` が `workflow`
 
 ### 異常系の処理
 
@@ -168,7 +170,10 @@ domains/loop/     cli.py  control_decide.py
 | `_observe` | 変更 | `handled` を `Observe.settled` に載せる |
 | `decide` | 変更 | 読み直しの結果で、`_reopen_closed` の後に `_settle` を呼ぶ |
 
-忘れる記録は、`launched`・`waits`・`tried`・`failed`・`final`・`attempts`・`unreported`・`reported` のうちキーが `cancel:<ID>`・`next:<ID>:`・`goal:<ID>`・`recover:<ID>` のものと、`noticed` のうちそのレーンと作業の止まりのキーである。`history` は変えない（認証の入れ直しの回数の元である）。
+忘れる記録は次の 2 つである。`history` は変えない（認証の入れ直しの回数の元である）。
+
+- `launched`・`waits`・`tried`・`failed`・`final`・`attempts`・`unreported`・`reported` のうち、キーが `cancel:<ID>`・`next:<ID>:`・`goal:<ID>`・`recover:<ID>` のもの
+- `noticed` のうち、そのレーンと作業の止まりのキー
 
 起動し直しの候補は次のとおりである。除くのは起動の候補だけで、起動の期限の数え方（`_tick_waits`）は今と同じである。起動し直しの候補にも、今の `_skip`（起動済み・今の読み直しで打った・失敗が尽きた）を当てる。
 
@@ -279,11 +284,11 @@ domains/loop/     cli.py  control_decide.py
 | 関数 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- |
 | `_seated_ok` | 変更 | 同じ | 行が無いか席が空の断りに `{"refusal": "no-seat", "name": <名前>}` を載せる。別の席は項目なし。`seat` のキーが無い行の扱いは今と同じ |
-| `settled` | 新設 | `settled(read: Callable[[], list[Running]], deadline: float, clock, sleep) -> list[Running]` | `read` の結果の、今の版の保存先のラッパーにバージョンの無いものがあれば、無くなるか期限まで読み直し、最後の結果を返す |
+| `settled` | 新設 | `settled(read: Callable[[], list[Running]], deadline: float, clock, sleep) -> list[Running]` | `read` の結果で、今のバージョンの保存先のラッパーにバージョンの無いものがあれば読み直す。無くなるか期限になれば、最後の結果を返す |
 | `spawn`・`restart` | 変更 | 同じ | 混在の判定に使う一覧を `settled` を通して読む。期限は 1 回の要求で 1 つ |
 | `run` | 変更 | 同じ | ロックの直後に状態を `running`（セグメントなし）で書き、`settled` を通して混在を判定する |
 
-- 旧い NDF 10.x のラッパー（`legacy_running`）は、バージョンが無いまま返る一覧なので待たない。`settled` は今の版の保存先の分だけを読み直しの条件にする
+- 旧い NDF 10.x のラッパー（`legacy_running`）は、バージョンが無いまま返る一覧なので待たない。`settled` は今のバージョンの保存先の分だけを読み直しの条件にする
 - `hub_decide.mixed` は変えない。期限の後もバージョンの無いラッパーは、今の条件で旧い NDF として断られる
 - 上限の秒と間隔は `contracts/limits/relay.version-wait.json` に置く。時計と眠りは、ハブは `Context` のもの、ラッパーは自分のものを渡す
 - 断りの項目の語は `contracts/named_cap` の定数だけに書く

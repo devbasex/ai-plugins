@@ -23,35 +23,60 @@
 
 ### Task 2: 起動の直後のバージョンの確認
 
-- **対象ファイル:** `domains/relay/registry.py`・`hub.py`・`wrapper.py`、`contracts/limits/relay.version-wait.json`、`tests/domains/relay/`
+- **対象ファイル:**
+  - `domains/relay/registry.py`・`hub.py`・`wrapper.py`
+  - `contracts/limits/relay.version-wait.json`
+  - `tests/domains/relay/`
 - **変更内容:** `settled`、ハブの起動と再起動の読み直し、ラッパーがロックの直後に状態を書く
 - **満たす受け入れ条件:** 14
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 3: 席が無い続きの起動
 
-- **対象ファイル:** `domains/relay/hub.py`、`contracts/named_cap.py`、`progress/lane/launch.py`（`read_spawn`）、`progress/plan/run.py`（`launch_lane` の打ち直し）、`contracts/schemas/io/relay.result.schema.json`、`tests/domains/relay/test_relay_hub.py`、`tests/progress/test_plan_run.py`・`test_lane_launch.py`
+- **対象ファイル:**
+  - `domains/relay/hub.py`
+  - `contracts/named_cap.py`
+  - `progress/lane/launch.py`（`read_spawn`）
+  - `progress/plan/run.py`（`launch_lane` の打ち直し）
+  - `contracts/schemas/io/relay.result.schema.json`
+  - `tests/domains/relay/test_relay_hub.py`
+  - `tests/progress/test_plan_run.py`・`test_lane_launch.py`
 - **変更内容:** `no-seat` の断りと、起動の許可を通した打ち直し
 - **満たす受け入れ条件:** 13
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 4: 順番表の指示、分類、判断
 
-- **対象ファイル:** `plugins/ndf/contracts/workflow/progress.json`、`progress/lane/__init__.py`・`types.py`・`fold.py`・`liveness.py`、`progress/plan/run_decide.py`、`tests/progress/test_lane.py`・`test_lane_liveness.py`・`test_plan_run.py`
+- **対象ファイル:**
+  - `plugins/ndf/contracts/workflow/progress.json`
+  - `progress/lane/__init__.py`・`types.py`・`fold.py`・`liveness.py`
+  - `progress/plan/run_decide.py`
+  - `tests/progress/test_lane.py`・`test_lane_liveness.py`・`test_plan_run.py`
 - **変更内容:** 事象と畳み込み、`request_recovery`、`classify`、型の項目、`_settle` と起動し直しの候補。指示を書く呼び手はまだ無いので、利用者から見た動きは変わらない
 - **満たす受け入れ条件:** 3・6・8・9・10・11・12 の判断の側、不変条件 I1・I2・I3
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 5: 起動し直しと開発ループの引き継ぎ
 
-- **対象ファイル:** `progress/plan/run.py`、`progress/lane/launch.py`、`domains/loop/cli.py`・`control_decide.py`、`contracts/schemas/io/loop.args.schema.json`（生成）、`tests/progress/test_plan_run.py`・`test_lane_launch.py`、`tests/domains/loop/`
+- **対象ファイル:**
+  - `progress/plan/run.py`
+  - `progress/lane/launch.py`
+  - `domains/loop/cli.py`・`control_decide.py`
+  - `contracts/schemas/io/loop.args.schema.json`（生成）
+  - `tests/progress/test_plan_run.py`・`test_lane_launch.py`
+  - `tests/domains/loop/`
 - **変更内容:** `_recovering`・`probes`・`first_input`・起動の直前の確かめ・`_log_recovery`、`takeover_command`、`loop start --takeover`。順番表へ指示を直に書いたテストで、起動し直しを端から端まで確かめる
 - **満たす受け入れ条件:** 2・3・7・8・9・11、非機能の運用・保守性
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
 ### Task 6: `start` と `run` の起動し直し
 
-- **対象ファイル:** `core/durable.py`、`progress/plan/__init__.py`・`cli.py`・`run.py`（`advance`・`detach`）、`contracts/schemas/io/lanes.result.schema.json`、`tests/core/test_durable.py`、`tests/progress/test_plan.py`
+- **対象ファイル:**
+  - `core/durable.py`
+  - `progress/plan/__init__.py`・`cli.py`・`run.py`（`advance`・`detach`）
+  - `contracts/schemas/io/lanes.result.schema.json`
+  - `tests/core/test_durable.py`
+  - `tests/progress/test_plan.py`
 - **変更内容:** `start` が実行中を受け付けて指示を書く、実行のキーのロックを試して起動する、`run --instructed`、`session` の `before`。ロックと起動は差し替える
 - **満たす受け入れ条件:** 1・4・5・12
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
@@ -101,7 +126,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
 
 ## 切り戻し手順
 
-新しいバージョンが打った起動し直しを含む途中の耐久の記録は、前のバージョンでは再生できない。そこで、戻す前に計画の耐久ワークフローを終わらせる。耐久の記録のファイルは移さず、消さない。AI が行う場合は、下の中止（`--now`）と版を戻す操作の前に、人の承認を確かめる。
+新しいバージョンが打った起動し直しを含む途中の耐久の記録は、前のバージョンでは再生できない。そこで、戻す前に計画の耐久ワークフローを終わらせる。耐久の記録のファイルは移さず、消さない。AI が行う場合は、下の中止（`--now`）とバージョンを戻す操作の前に、人の承認を確かめる。
 
 1. 新しいバージョンのまま、実行中の計画ごとに `ndf lanes stop <計画名> --reason "切り戻しのため区切り停止"` を打つ
 2. `env -u NDF_PROGRESS_DB ndf plan pending` で、計画の実行が残っていないことを確かめる（`env -u` は、別の DB ではなく手元の耐久の記録を読むためである）
