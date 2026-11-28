@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -14,11 +15,12 @@ import merge_hub
 import pytest
 from result_json import last_result
 
-from ndf.adapters import ci
+from ndf.adapters import ci, git
 from ndf.adapters.github import Authored
-from ndf.core import release_record
-from ndf.progress import delivery_decide, gate, invoke, run
-from ndf.progress.gate import answering, delivery_check, finishing
+from ndf.core import durable, release_record
+from ndf.progress import command as progress_command
+from ndf.progress import delivery_decide, gate, invoke, model, run
+from ndf.progress.gate import answering, delivery_check, finishing, targets
 
 
 def _load(name: str):
@@ -38,6 +40,31 @@ VERSION = "11.0.0"
 SPRINT = 8
 MERGE_SHA = "c" * 40
 NOW = datetime(2026, 11, 28, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    """git を起動しない作業場所（コミットもリモートも無いリポジトリと同じ結果を、git の境界で返す）。"""
+    path = (tmp_path / "work").resolve()
+    (path / ".git").mkdir(parents=True)
+    monkeypatch.chdir(path)
+    answers = {
+        ("rev-parse", "--show-toplevel"): f"{path}\n",
+        ("rev-parse", "--path-format=absolute", "--git-common-dir"): f"{path / '.git'}\n",
+        ("rev-parse", "--is-inside-work-tree"): "true\n",
+        ("symbolic-ref", "--short", "HEAD"): "main\n",
+        ("worktree", "list", "--porcelain", "-z"): f"worktree {path}\0HEAD {'0' * 40}\0branch refs/heads/main\0\0",
+    }
+
+    def start(args, cwd, text, stdin=None, env=None):
+        out = answers.get(tuple(args))
+        made = out if out is not None else ""
+        return subprocess.CompletedProcess(args, 0 if out is not None else 128, made if text else made.encode(), "" if text else b"")
+
+    monkeypatch.setattr(git, "_start", start)
+    monkeypatch.setattr(durable, "store_root", lambda name, cwd: path / ".git" / name / "state")
+    yield path
+    durable.release_store(progress_command.store_root_of(path))
 
 
 def _body(stage: str = "本番（承認済み）", version: str | None = VERSION, sprint: int = SPRINT, cd: str | None = None) -> str:
@@ -394,3 +421,44 @@ def test_a_record_before_the_reopen_leaves_the_next_answer_as_an_approval(repo, 
 
     assert replied["status"] == "ok" and "after_release" not in _answers(st, tid)[-1], replied
     assert gate.approved_head(run.read(st, tid), "release") == merge_hub.HEAD
+
+
+def test_an_answer_is_refused_when_its_purpose_differs_from_the_presented_one(repo, st, env, capsys):
+    tid = _new(capsys, repo, env, st)
+    _record(env)
+    shown = _question(capsys, tid)
+    env.hub.comments_of[SPRINT] = []  # 提示の後に記録を訂正して、本番の記録が見えなくなる
+
+    with pytest.raises(model.Refused, match="提示した用途と違う"):
+        _reply(st, tid, repo, env, shown)
+
+    assert _answers(st, tid) == []
+    again = _question(capsys, tid)
+    assert "追認" not in Path(again["presentation_path"]).read_text(encoding="utf-8")
+    assert _reply(st, tid, repo, env, again)["status"] == "ok" and "after_release" not in _answers(st, tid)[-1]
+
+
+def test_a_reopened_deploy_is_not_finished_with_the_record_of_the_previous_run(repo, st, env, capsys):
+    tid = _new(capsys, repo, env, st)
+    _record(env, at=datetime.now(timezone.utc) - timedelta(days=1))
+    assert _deploy(capsys, repo, tid)["status"] == "ok"
+    finishing.main(["retry", tid, DEPLOY, "--reason", "出し直す", "--later", "keep"])
+    capsys.readouterr()
+
+    refused = _deploy(capsys, repo, tid)
+
+    assert refused["status"] == "stopped" and "開き直しより後" in refused["cause"]["detail"], refused
+    _record(env, at=datetime.now(timezone.utc) + timedelta(minutes=1))
+    assert _deploy(capsys, repo, tid)["status"] == "ok"
+
+
+def test_the_production_settings_are_read_once_with_the_target(repo):
+    (repo / ".ndf").mkdir()
+    (repo / ".ndf" / "project.json").write_text(merge_hub.project_text(merge_hub.strategy()), encoding="utf-8")
+    hub = merge_hub.MergeHub()
+    reader = targets.TargetReader(lambda: hub)
+
+    reader.config("main")  # 承認の対象の読み取り
+    assert delivery_check.declared(reader.config, repo)["branches"]["production"] == "main"
+
+    assert hub.calls.count("branch_file") == 1, hub.calls

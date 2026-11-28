@@ -15,24 +15,27 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import ci
 from ndf.adapters.git import GitError
-from ndf.adapters.github import Authored, GitHub, GitHubError, Pull
+from ndf.adapters.github import Authored, FileAt, GitHub, GitHubError, Pull
 from ndf.contracts.worker_kinds import DELIVERY, PRODUCT_VERSION
 from ndf.core import branch_strategy, production_merge, release_record
 from ndf.progress import command, delivery_decide, model, run
-from ndf.progress.run_view import NO_RELEASE, RECORD_PR
+from ndf.progress.gate.targets import TargetReader
+from ndf.progress.run_view import DEPLOY_STAGE_ID, NO_RELEASE, RECORD_PR
 
 # PR を読む口（承認の対象の読み取りと同じ応答を使い回すときに渡す）
 ReadPull = Callable[[int], Pull]
+# ブランチの `.ndf/project.json` を読む口（`TargetReader.config`）
+ReadConfig = Callable[[str], FileAt]
 
 
-def declared(hub: GitHub, cwd: Path) -> Mapping[str, Any]:
+def declared(read_config: ReadConfig, cwd: Path) -> Mapping[str, Any]:
     """本番ブランチの `.ndf/project.json` の `branch_strategy`。本番ブランチの名前は手元の設定から引き、無ければ空。"""
     local = command.ndf_settings(cwd, production_merge.PROJECT_FILE).get(branch_strategy.SECTION)
     branches = local.get("branches") if isinstance(local, Mapping) else None
     production = branches.get("production") if isinstance(branches, Mapping) else None
     if not isinstance(production, str):
         return {}
-    text = hub.branch_file(production, production_merge.PROJECT_FILE).text
+    text = read_config(production).text
     data = json.loads(text) if text is not None else None
     section = data.get(branch_strategy.SECTION) if isinstance(data, Mapping) else None
     return section if isinstance(section, Mapping) else {}
@@ -54,9 +57,12 @@ def _workflow(strategy: Mapping[str, Any], target: Optional[str]) -> tuple[Optio
     return (workflow if isinstance(workflow, str) and workflow else None), None
 
 
-def _bodies(hub: GitHub, pull: Pull, comments: list[Authored]) -> list[str]:
-    """PR の本文とコメントのうち、信用する書き手のリリース記録の本文（古い順）。"""
-    return [a.body for a in (pull.authored, *comments) if _looks_recorded(a.body) and hub.trusts(a)]
+def _bodies(hub: GitHub, pull: Pull, comments: list[Authored], since: Optional[datetime]) -> list[str]:
+    """PR の本文とコメントのうち、信用する書き手のリリース記録の本文（古い順）。
+
+    開き直した工程（`since`）では、`since` より後に書いたコメントだけを数える。PR の本文は書いた時刻が分からないので数えない。"""
+    found = (pull.authored, *comments) if since is None else [c for c in comments if delivery_decide.written_after(c.created, since)]
+    return [a.body for a in found if _looks_recorded(a.body) and hub.trusts(a)]
 
 
 def _looks_recorded(body: str) -> bool:
@@ -75,21 +81,30 @@ def _conclusion(hub: GitHub, pull: Pull, workflow: str, branch: Optional[str]) -
 
 
 class Wanted(NamedTuple):
-    """確かめる対象。`record_pr` は記録を読む PR、`version` と `target` は出力の出したバージョンと届け先。"""
+    """確かめる対象。`record_pr` は記録を読む PR、`version` と `target` は出力の出したバージョンと届け先、`since` は工程の
+    直近の開き直しの時刻（開き直していなければ None）。"""
 
     record_pr: int
     sprint_pr: int
     version: Optional[str] = None
     target: Optional[str] = None
     no_release: bool = False
+    since: Optional[datetime] = None
 
 
 def confirm(hub: GitHub, wanted: Wanted, strategy: Mapping[str, Any], pull: Optional[ReadPull] = None) -> delivery_decide.Verdict:
     """記録の PR と CD の実行を読み、デプロイの工程を終えてよいかを返す。読めなければ `delivery_decide.Unreadable`。"""
+    got = _judge_records(hub, wanted, strategy, pull)
+    if got.ok or wanted.since is None:
+        return got
+    return got._replace(why=f"{got.why}（開き直した工程は、開き直しより後に書いたコメントの記録だけを数える）")
+
+
+def _judge_records(hub: GitHub, wanted: Wanted, strategy: Mapping[str, Any], pull: Optional[ReadPull]) -> delivery_decide.Verdict:
     read_pull = pull if pull is not None else hub.pull
     number = wanted.record_pr
     try:
-        bodies = _bodies(hub, read_pull(number), hub.comments(number))
+        bodies = _bodies(hub, read_pull(number), hub.comments(number), wanted.since)
         if wanted.no_release:
             return delivery_decide.judge_no_release(bodies, sprint_pr=wanted.sprint_pr)
         found = delivery_decide.pick_records(bodies, sprint_pr=wanted.sprint_pr, version=str(wanted.version))
@@ -124,34 +139,40 @@ def default_record_pr(context: Mapping[str, Any]) -> Optional[int]:
     return released_by if released_by is not None else pull_number(context.get("pr"))
 
 
-def check(
-    hub: Callable[[], GitHub],
-    cwd: Path,
-    context: Mapping[str, Any],
-    record_pr: Optional[int],
-    no_release: bool,
-    pull: Optional[ReadPull] = None,
-) -> delivery_decide.Verdict:
+class Asked(NamedTuple):
+    """`check` が確かめる終え方。`record_pr` は記録を読む PR、`since` は工程の直近の開き直しの時刻。"""
+
+    record_pr: Optional[int]
+    no_release: bool = False
+    since: Optional[datetime] = None
+
+
+def check(hub: Callable[[], GitHub], cwd: Path, context: Mapping[str, Any], asked: Asked, reader: TargetReader) -> delivery_decide.Verdict:
     """文脈（手で終える出力を重ねたもの）の PR・バージョン・届け先で `confirm` を打つ。読めなければ `delivery_decide.Unreadable`。"""
     sprint_pr = pull_number(context.get("pr"))
+    record_pr, no_release, since = asked
     if sprint_pr is None or record_pr is None:
         return delivery_decide.Verdict(False, "スプリントの PR（文脈の pr）が無く、リリース記録を確かめられない")
     delivery = context.get(DELIVERY)
     try:
         made = hub()
-        strategy = {} if no_release else declared(made, cwd)
+        strategy = {} if no_release else declared(reader.config, cwd)
     except (GitHubError, GitError, ValueError) as exc:
         raise delivery_decide.Unreadable("transient", f"本番ブランチの設定を読めない。打ち直す: {exc}") from None
     target = delivery.get("target") if isinstance(delivery, Mapping) else None
-    wanted = Wanted(record_pr, sprint_pr, context.get(PRODUCT_VERSION), target, no_release)
-    return confirm(made, wanted, strategy, pull)
+    wanted = Wanted(record_pr, sprint_pr, context.get(PRODUCT_VERSION), target, no_release, since)
+    return confirm(made, wanted, strategy, reader.pull)
 
 
-def held_check(hub: Callable[[], GitHub], cwd: Path, pull: ReadPull) -> Callable[[run.View, Mapping[str, Any]], delivery_decide.Verdict]:
+def held_check(
+    hub: Callable[[], GitHub], cwd: Path, reader: TargetReader
+) -> Callable[[run.View, Mapping[str, Any]], delivery_decide.Verdict]:
     """回答待ちの後の確かめ直し（`run.Env.confirm`）。`finish` が回答待ちの記録に残した PR を読む。"""
 
     def of(v: run.View, held: Mapping[str, Any]) -> delivery_decide.Verdict:
-        return check(hub, cwd, v.context(), held.get(RECORD_PR), held.get(NO_RELEASE) is True, pull)
+        stage = next(s.name for s in v.snap.stages if s.id == DEPLOY_STAGE_ID)
+        asked = Asked(held.get(RECORD_PR), held.get(NO_RELEASE) is True, stage_reopened_time(v, stage))
+        return check(hub, cwd, v.context(), asked, reader)
 
     return of
 
@@ -170,14 +191,14 @@ def released(hub: Callable[[], GitHub]) -> Callable[[run.View, str], bool]:
             made = hub()
             listed = made.comments(record_pr)
             found = [(c.body, c.created) for c in listed if _looks_recorded(c.body) and made.trusts(c)]
-            return delivery_decide.executed(found, sprint_pr=sprint_pr, since=_reopened_at(v, stage))
+            return delivery_decide.executed(found, sprint_pr=sprint_pr, since=stage_reopened_time(v, stage))
         except (GitHubError, GitError, release_record.UnreadableRecord) as exc:
             raise model.Refused(f"PR #{record_pr} のリリース記録を読めないので、リリースが済んでいるかを確かめられない: {exc}") from None
 
     return of
 
 
-def _reopened_at(v: run.View, stage: str) -> Optional[datetime]:
+def stage_reopened_time(v: run.View, stage: str) -> Optional[datetime]:
     """工程の直近の開き直しの時刻。開き直していなければ None。"""
     cut = v.last_reopened(stage)
     return next((ev.at for ev in v.events if ev.seq == cut), None) if cut else None

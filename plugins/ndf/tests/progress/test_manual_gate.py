@@ -61,7 +61,7 @@ def env(repo, st, monkeypatch):
         records=lambda cwd: lanes._NoRecords(),
         sleep=lambda s: None,
         standing=rechecking.standing(reader, st.root),
-        confirm=delivery_check.held_check(lambda: hub, repo, reader.pull),
+        confirm=delivery_check.held_check(lambda: hub, repo, reader),
         forget=reader.forget,
     )
     monkeypatch.setattr(finishing, "shared_hub", lambda cwd: lambda: hub)

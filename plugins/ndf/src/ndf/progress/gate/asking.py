@@ -412,6 +412,22 @@ def mvv_lines(out: Optional[Mapping[str, Any]], gate: str, pr: Optional[int], he
     return [*lines, *_holds_lines(out, gate, private), *_where_lines(out, private)]
 
 
+def _release_wait(v: run.View, q: Question) -> Optional[Mapping[str, Any]]:
+    """リリース承認ゲートの質問の、手で終えた回答待ちの記録。無ければ None。"""
+    return run.step_progress(v, q.stage).held_finish if q.gate == RELEASE_GATE else None
+
+
+def _shows_after_release(v: run.View, q: Question) -> bool:
+    """質問 `q` の承認資料が追認を示すか。"""
+    held = _release_wait(v, q)
+    return held.get(NO_RELEASE) is not True if held is not None else q.after_release
+
+
+def says_after_release(path: Path) -> bool:
+    """書いた承認資料 `path` が追認を示しているか（回答者に提示した用途）。"""
+    return f"- {AFTER_RELEASE_LINE}。{CLOSES_ONLY_LINE}" in path.read_text(encoding="utf-8").splitlines()
+
+
 def material(v: run.View, q: Question, *, private: bool = True) -> str:
     """承認資料（Markdown）。質問・見る PR と head・出したバージョン（#2554）・未確認の点（#2444）・MVV 判定（#3959）・回答の選択肢を持つ。
 
@@ -424,10 +440,10 @@ def material(v: run.View, q: Question, *, private: bool = True) -> str:
         lines.append(f"- 見る head: {q.target.head}")
     if q.target.base:
         lines.append(f"- マージ先: {q.target.base}")
-    held = run.step_progress(v, q.stage).held_finish if q.gate == RELEASE_GATE else None
+    held = _release_wait(v, q)
     if held is not None and held.get(NO_RELEASE) is True:
         lines.append(f"- {NO_RELEASE_LINE}（理由: {held.get(NO_RELEASE_REASON)}）。{CLOSES_ONLY_LINE}")
-    elif held is not None or q.after_release:
+    elif _shows_after_release(v, q):
         lines.append(f"- {AFTER_RELEASE_LINE}。{CLOSES_ONLY_LINE}")
     elif q.target.production:
         lines.append(f"- {PRODUCTION_LINE}")
@@ -531,7 +547,7 @@ def _write_pair(root: Path, v: run.View, q: Question, private: bool) -> Path:
     """`write_material` の本体（承認資料と提示した対象の組を書く）。"""
     path = material_path(root, q)
     shown = presented_path(root, q)
-    if presented_stale(root, q) or _lacks_after_release(path, q):
+    if presented_stale(root, q) or (path.exists() and says_after_release(path) != _shows_after_release(v, q)):
         path.unlink(missing_ok=True)
         shown.unlink(missing_ok=True)
     if not path.exists():
@@ -566,11 +582,6 @@ PRODUCTION_LINE = merge_approval.PRODUCTION_MATERIAL_LINE
 AFTER_RELEASE_LINE = "リリースは実行済みで、この回答は事前の承認ではない（追認）"
 NO_RELEASE_LINE = "リリースせずにこの工程を終える"
 CLOSES_ONLY_LINE = "回答は工程を閉じるためで、マージの承認にならない"
-
-
-def _lacks_after_release(path: Path, q: Question) -> bool:
-    """実行の前に書いた承認資料が残っていて、追認の質問には使えないか。"""
-    return q.after_release and path.exists() and AFTER_RELEASE_LINE not in path.read_text(encoding="utf-8")
 
 
 def _presented_target_moved(held: Target, now: Target) -> bool:

@@ -53,7 +53,7 @@
         },
         "--no-release": {
           "type": "boolean",
-          "description": "デプロイの工程をリリースしないで終える（デプロイなしの記録が要る）"
+          "description": "リリースしない場合の出力形式を検査する。デプロイなしの記録は `finish` で確かめる"
         },
         "--cwd": {
           "type": "string",

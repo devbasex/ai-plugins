@@ -169,9 +169,14 @@ def judge_no_release(bodies: Sequence[str], *, sprint_pr: int) -> Verdict:
     return Verdict(True, no_release_reason=reason.removeprefix("（").removesuffix("）"))
 
 
-def executed(comments: Sequence[tuple[str, Optional[datetime]]], *, sprint_pr: int, since: Optional[datetime]) -> bool:
-    """`since`（直近の開き直し）より後に書かれた、workflow の記録か本番・反映失敗の手の記録があるか。
+def written_after(at: Optional[datetime], since: Optional[datetime]) -> bool:
+    """`at` に書いた記録を、`since`（直近の開き直し。開き直していなければ None）より後のものと数えるか。
 
     書いた時刻の分からない記録は、後に書かれたものと数える。"""
-    later = [body for body, at in comments if since is None or at is None or at > since]
+    return since is None or at is None or at > since
+
+
+def executed(comments: Sequence[tuple[str, Optional[datetime]]], *, sprint_pr: int, since: Optional[datetime]) -> bool:
+    """`since`（直近の開き直し）より後に書かれた（`written_after`）、workflow の記録か本番・反映失敗の手の記録があるか。"""
+    later = [body for body, at in comments if written_after(at, since)]
     return any(sprint_pr in r.pulls and r.stage.startswith((PRODUCTION, FAILED_STAGE)) for r in _records(later))

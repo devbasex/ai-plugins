@@ -37,6 +37,7 @@ from ndf.progress.gate.asking import (
     presented_id,
     read_presented,
     release_request_of,
+    says_after_release,
     waiting,
     with_presented_pr,
 )
@@ -403,6 +404,24 @@ def _purpose(v: run.View, q: Question, effects: _Effects, released: Released) ->
     return {AFTER_RELEASE: True} if done else {}
 
 
+def _check_presented_purpose(v: run.View, q: Question, effects: _Effects, purpose: dict[str, Any], root: Path) -> None:
+    """待っていないデプロイの質問への回答の用途（追認か事前の承認か）が、提示した資料と違えば `model.Refused`（#4520）。
+
+    提示の後にリリース記録が変わると用途が変わる。追認だけを認めた回答を、事前の承認の証跡にしない。手で終えた回答待ちの
+    用途は記録の事象で決まり、事象が増えると質問の id が変わるので照らさない。"""
+    if not (effects.late and q.gate == RELEASE_GATE and v.snap.stage(q.stage).id == DEPLOY_STAGE_ID):
+        return
+    if run.step_progress(v, q.stage).held_finish is not None:
+        return
+    path = material_path(root, q)
+    if path.exists() and says_after_release(path) != (AFTER_RELEASE in purpose):
+        now = "追認" if AFTER_RELEASE in purpose else "事前の承認"
+        raise model.Refused(
+            f"質問の後にリリース記録が変わり、この回答は{now}になって、提示した用途と違う。"
+            f"ndf progress question {v.machine_id} {q.stage} で資料を出し直し、今の資料で回答し直す"
+        )
+
+
 @dataclass(frozen=True)
 class _Checked:
     """確かめを通った回答。`purpose` はデプロイの工程への回答の用途（`_purpose`）。`planned` は回答に伴う開き直し。"""
@@ -424,6 +443,7 @@ def _check_answer(conn: Any, v: run.View, a: Answer, ports: _Ports, root: Path, 
     by = _trail_by(conn, q, a, seen)
     effects = _effects(v, q, a.value)
     purpose = _purpose(v, q, effects, ports.released)
+    _check_presented_purpose(v, q, effects, purpose, root)
     # 追認とリリースせずに閉じる承認は、マージの事前の承認ではないので証跡を書かない（却下の証跡は書く）
     if purpose and a.value == run.APPROVED:
         by = None

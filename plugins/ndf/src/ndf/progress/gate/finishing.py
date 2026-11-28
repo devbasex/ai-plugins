@@ -219,7 +219,8 @@ def _release_facts(a: argparse.Namespace, v: run.View, read: _StageOutput, cwd: 
         return {}
     context = {**v.context(), **read.outputs}
     record_pr = a.record_pr if a.record_pr is not None else delivery_check.default_record_pr(context)
-    got = delivery_check.check(shared_hub(cwd), cwd, context, record_pr, a.no_release, reader.pull)
+    asked = delivery_check.Asked(record_pr, a.no_release, delivery_check.stage_reopened_time(v, a.stage))
+    got = delivery_check.check(shared_hub(cwd), cwd, context, asked, reader)
     if not got.ok:
         raise model.Refused(f"工程 {a.stage} を終えられない: {got.why}（読んだ PR #{record_pr}。別の PR は --record-pr <番号>）")
     facts: dict[str, Any] = {RECORD_PR: record_pr}

@@ -838,8 +838,10 @@ def parser() -> argparse.ArgumentParser:
     add_stage_target(check, reason=False)
     check.add_argument("--output", required=True, help="確かめる工程の出力の JSON のファイル")
     check.set_defaults(record_pr=None)
-    for ending in (finish, check):
-        ending.add_argument("--no-release", action="store_true", help="デプロイの工程をリリースしないで終える（デプロイなしの記録が要る）")
+    finish.add_argument("--no-release", action="store_true", help="デプロイの工程をリリースしないで終える（デプロイなしの記録が要る）")
+    check.add_argument(
+        "--no-release", action="store_true", help="リリースしない場合の出力形式を検査する。デプロイなしの記録は `finish` で確かめる"
+    )
     asking = sub.add_parser("question", help="承認ゲートの工程の質問・承認資料・回答のコマンドを作る")
     add_stage_target(asking, reason=False)
     asking.add_argument("--pr", type=int, help="設計承認ゲートの対象の PR（文脈に design_pr が無いとき）")
