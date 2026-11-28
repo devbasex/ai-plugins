@@ -118,7 +118,17 @@ gh api "repos/{owner}/{repo}/milestones" --jq '.[] | select(.title | startswith(
 着手の時点では書けない。触るファイルとセクションは課題グループの「触る場所の見込み」からコピーし、確度は `見込み` に
 する。
 
-**実装の行は単位のファイルから置く。** `standard`・`legacy-refactor` では、承認した HEAD のマージと、承認した文書のスプリントブランチへの反映が済んだ見直しで置く。設計の承認の前に置くと、依存の無い行が承認を待たずに起動されるためである。スプリントブランチの作業場所で `ndf plan units check --issue N [--issue N]... [--omitted N]...` を打つ。スプリントの全課題の番号をそれぞれ `--issue` で渡し、実装計画を省いた課題の番号はさらに `--omitted` でも渡す。`--docs` は付けない。実装計画の表は設計 Pull Request ごとに作られ、「マージの順」もその中で 1 から数えられている。全課題で表を突き合わせると、設計 Pull Request が 2 本以上あると番号が一致せず止まることがあるためである。結果の `items`（`kind: unit`）の 1 件につき実装の行（`<バンドル>-実装<N>`）を 1 つ置く。確度は `確定` にする。`operation`・`documentation` は工程「計画」が実装のフェーズなので、設計のレビューが収束した見直しで課題ごとの仮の行を置き、計画の後に置き直す。
+**実装の行は単位のファイルから置く。** `standard`・`legacy-refactor` では、設計 Pull Request ごとに、承認した HEAD のマージと、承認した文書のスプリントブランチへの反映が済んだ見直しで置く。ほかの設計 Pull Request の反映は待たない。設計の承認の前に置くと、依存の無い行が承認を待たずに起動されるためである。
+
+行を置くときは、スプリントブランチの作業場所で、設計 Pull Request 1 本ごとに `ndf plan units check --issue N [--issue N]... [--omitted N]...` を打つ。
+
+- その設計 Pull Request が担当する課題の番号を、それぞれ `--issue` で渡す。実装計画を省いた課題の番号は、さらに `--omitted` でも渡す
+- まだ反映していない設計 Pull Request の課題は渡さない。渡すと、単位のファイルが無いと判定されて `stopped` になる
+- `--docs` は付けない。実装計画の表は、設計の承認の前の確かめで突き合わせている
+
+`check` が成功したら、結果の `items`（`kind: unit`）の 1 件につき実装の行（`<バンドル>-実装<N>`）を 1 つ置き、確度は `確定` にする。別の設計 Pull Request の行と同じファイルを触る場合の依存は、下の「見直す」の順 2 で足す。
+
+`operation`・`documentation` は工程「計画」が実装のフェーズなので、設計のレビューが収束した見直しで課題ごとの仮の行を置く。計画の後に、スプリントの全課題を渡して同じ `check` を打ち、行を置き直す。
 
 | `items` の値 | 実装の行の列 |
 | --- | --- |
@@ -127,7 +137,7 @@ gh api "repos/{owner}/{repo}/milestones" --jq '.[] | select(.title | startswith(
 | `touches` | 触るファイルとセクション（予測で、行の外を変えても失敗にしない） |
 | `after` | 実装の依存。先に要る単位の行の `:マージ` を並べる（依存が無ければ `なし`） |
 
-表の行の順は `order`（実行順）、同じ順なら `merge`（マージの順）にする。単位の流し方は `development-workflow` の [agent-layers.md の「実装のフェーズの単位」](../../development-workflow/references/agent-layers.md#実装のフェーズの単位) にある。
+1 回の `check` の結果から置く行は、表の中で `order`（実行順）の順に並べ、同じ順なら `merge`（マージの順）の順にする。単位の流し方は `development-workflow` の [agent-layers.md の「実装のフェーズの単位」](../../development-workflow/references/agent-layers.md#実装のフェーズの単位) にある。
 
 | 課題 | 実装の行 |
 | --- | --- |
