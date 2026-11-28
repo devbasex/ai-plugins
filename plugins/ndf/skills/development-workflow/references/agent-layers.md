@@ -372,7 +372,7 @@ conductor が読む量は変わらない。
 
 - 事前の承認を記録したら、続けてリリースのフェーズを起動する。記録と起動の間に、PR への push、PR の題・本文の編集、承認資料の出し直し、ほかの作業の待ちを挟まない
 - 本番へ反映されるマージは `ndf ci merge` だけが行う。承認の後に HEAD かマージ先が変わっていれば、マージの承認の証跡と合わずに止まる（[production-merge.md の「マージ先ごとの判定」](production-merge.md#マージ先ごとの判定)）。PR の題・本文と承認資料の変更はこの仕組みでは止まらないので、上の運用で防ぐ
-- 記録と起動の間に何かを挟んだときと、対象か資料が変わったことが supervisor の報告などから分かったときは、起動しない。文書だけの追加に見えても、進めてよいかを conductor は判断しない。supervisor に今の対象で承認資料を作り直させ、`ndf progress question <ステートマシン> デプロイ` を打ち直す。作り直した supervisor の承認資料と、打ち直した `question` の承認資料で、承認の対象（リポジトリ・PR の番号・マージ先・HEAD・本番へ反映されるか）が一致するのを確かめる（値の出所は [approval-answer.md の「supervisor の承認ゲートの回答」](approval-answer.md#supervisor-の承認ゲートの回答)）。一致したら両方を示して問い直す
+- 記録と起動の間に何かを挟んだときと、対象か資料が変わったことが supervisor の報告などから分かったときは、起動しない。文書だけの追加に見えても、進めてよいかを conductor は判断しない。supervisor に今の対象で承認資料を作り直させ、`ndf progress question <ステートマシン> デプロイ` を打ち直す。作り直した supervisor の承認資料と、打ち直した `question` の承認資料で、承認の対象（リポジトリ・PR の番号・マージ先・HEAD・本番へ反映されるか）が一致するのを確かめる（値の出所は [approval-answer.md の「supervisor の承認ゲートの回答」](approval-answer.md#supervisor-の承認ゲートの回答)）。一致したら両方を示して、もう一度質問する
 
 **ステートマシンがあるときは、[approval-answer.md の「supervisor の承認ゲートの回答」](approval-answer.md#supervisor-の承認ゲートの回答)の順に従う。**
 その順が、問う・回答を記録する・マージする・`ndf progress next` を打つまでを決めている。
