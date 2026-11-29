@@ -1,0 +1,681 @@
+{
+  "version": 1,
+  "issues": [
+    4304
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "今の振る舞いを縛る退行テスト",
+      "files": [
+        "plugins/ndf/tests/progress/test_plan_run.py",
+        "plugins/ndf/tests/progress/test_lane.py",
+        "plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py",
+        "plugins/ndf/tests/domains/relay/test_relay_wrapper_question.py"
+      ],
+      "lines": 160,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "計画の事象 8 つと書き込み元を足し、リクエストと計画の型に畳み込む",
+      "files": [
+        "plugins/ndf/contracts/workflow/progress.json",
+        "plugins/ndf/src/ndf/progress/lane/types.py",
+        "plugins/ndf/src/ndf/progress/lane/fold.py",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py",
+        "plugins/ndf/tests/progress/test_lane.py",
+        "plugins/ndf/tests/progress/test_plan.py"
+      ],
+      "lines": 320,
+      "criteria": [],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "ndf lanes answer で回答を 1 回で記録する",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/__init__.py",
+        "plugins/ndf/src/ndf/progress/plan/cli.py",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py",
+        "plugins/ndf/src/ndf/domains/hooks/guards/reading_check.py",
+        "plugins/ndf/contracts/hooks/guards.json",
+        "plugins/ndf/contracts/schemas/io/lanes.args.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/progress/test_plan.py"
+      ],
+      "lines": 480,
+      "criteria": [
+        "4304:12"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "ndf relay answer で、開いている質問へ回答の 1 行を渡す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/signals.py",
+        "plugins/ndf/src/ndf/domains/relay/cli.py",
+        "plugins/ndf/src/ndf/domains/relay/switch_decide.py",
+        "plugins/ndf/src/ndf/domains/relay/wrapper.py",
+        "plugins/ndf/contracts/schemas/io/relay.args.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/domains/relay/test_relay_wrapper.py",
+        "plugins/ndf/tests/domains/relay/test_relay_wrapper_question.py",
+        "plugins/ndf/tests/domains/relay/test_relay_cli.py"
+      ],
+      "lines": 420,
+      "criteria": [],
+      "after": [
+        "T1",
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "返送の対象を選び、回答の 1 行を組み立ててラッパーへ渡す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/deliver.py",
+        "plugins/ndf/tests/progress/test_plan_deliver.py"
+      ],
+      "lines": 330,
+      "criteria": [],
+      "after": [
+        "T3",
+        "T4"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "耐久ワークフローが回答を返送し、受け取りを見てリクエストを閉じる",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py",
+        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/contracts/limits/parallel-run.deliver.json",
+        "plugins/ndf/tests/progress/test_plan_run.py"
+      ],
+      "lines": 450,
+      "criteria": [
+        "4304:2"
+      ],
+      "after": [
+        "T5"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "PR をマージしたスプリントの触る場所を外す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py",
+        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/src/ndf/progress/lane/rules.py",
+        "plugins/ndf/skills/development-workflow/references/parallel-checks.md",
+        "plugins/ndf/tests/progress/test_plan_run.py",
+        "plugins/ndf/tests/progress/test_lane.py"
+      ],
+      "lines": 380,
+      "criteria": [
+        "4304:5"
+      ],
+      "after": [
+        "T6"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "重なりの知らせに既定の順序を付ける",
+      "files": [
+        "plugins/ndf/src/ndf/progress/lane/rules.py",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py",
+        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/tests/progress/test_lane.py",
+        "plugins/ndf/tests/progress/test_plan_run.py"
+      ],
+      "lines": 330,
+      "criteria": [],
+      "after": [
+        "T7"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "まとめたリリースの進みと次の 1 つを決める関数と、組み直しの桁",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py",
+        "plugins/ndf/src/ndf/progress/plan/cli.py",
+        "plugins/ndf/contracts/schemas/io/lanes.args.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/progress/test_plan_release_assemble.py",
+        "plugins/ndf/tests/progress/test_plan.py"
+      ],
+      "lines": 520,
+      "criteria": [],
+      "after": [
+        "T3",
+        "T17"
+      ]
+    },
+    {
+      "id": "T10",
+      "title": "耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てる",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py",
+        "plugins/ndf/contracts/templates/lanes-release.json",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py",
+        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/tests/progress/test_plan_release_assemble.py",
+        "plugins/ndf/tests/progress/test_plan_run.py"
+      ],
+      "lines": 700,
+      "criteria": [],
+      "after": [
+        "T8",
+        "T9"
+      ]
+    },
+    {
+      "id": "T11",
+      "title": "承認の後のマージの起動・結果の記録・片付けを進める",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py",
+        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/src/ndf/progress/gate/release.py",
+        "plugins/ndf/src/ndf/domains/release/record.py",
+        "plugins/ndf/src/ndf/domains/release/cli.py",
+        "plugins/ndf/contracts/schemas/io/release-steps.args.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/domains/release/test_release_record.py",
+        "plugins/ndf/tests/progress/test_plan_release_assemble.py",
+        "plugins/ndf/tests/progress/test_plan_run.py"
+      ],
+      "lines": 520,
+      "criteria": [
+        "4304:8"
+      ],
+      "after": [
+        "T10"
+      ]
+    },
+    {
+      "id": "T12",
+      "title": "認証の変数の一覧を環境変数のコントラクトの 1 か所に持つ",
+      "files": [
+        "plugins/ndf/contracts/domains/env.json",
+        "plugins/ndf/src/ndf/domains/relay/account_registry.py",
+        "plugins/ndf/docs/contracts/env.md"
+      ],
+      "lines": 180,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T13",
+      "title": "見守りプロセスの判断と、起動し直しの環境",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/keep_decide.py",
+        "plugins/ndf/src/ndf/progress/plan/keep.py",
+        "plugins/ndf/contracts/limits/parallel-run.keep.json",
+        "plugins/ndf/tests/progress/test_plan_keep.py"
+      ],
+      "lines": 620,
+      "criteria": [],
+      "after": [
+        "T12"
+      ]
+    },
+    {
+      "id": "T14",
+      "title": "並列の進行の番号を持ち、ndf lanes status が形の番号を返す",
+      "files": [
+        "plugins/ndf/src/ndf/core/durable.py",
+        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/src/ndf/progress/plan/cli.py",
+        "plugins/ndf/tests/progress/test_plan_run.py",
+        "plugins/ndf/tests/progress/test_plan.py"
+      ],
+      "lines": 160,
+      "criteria": [],
+      "after": [
+        "T11"
+      ]
+    },
+    {
+      "id": "T15",
+      "title": "見守りプロセスが耐久ワークフローを起動し直し、新しいバージョンへ移る",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/keep.py",
+        "plugins/ndf/src/ndf/progress/plan/cli.py",
+        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py",
+        "plugins/ndf/src/ndf/progress/lane/launch.py",
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/docs/contracts/files.md",
+        "plugins/ndf/contracts/schemas/io/lanes.args.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/progress/test_plan_keep.py",
+        "plugins/ndf/tests/progress/test_plan.py"
+      ],
+      "lines": 680,
+      "criteria": [
+        "4304:6"
+      ],
+      "after": [
+        "T13",
+        "T14"
+      ]
+    },
+    {
+      "id": "T16",
+      "title": "見守りプロセスが居ないことを ndf lanes wait が警告で返す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/wait.py",
+        "plugins/ndf/src/ndf/progress/plan/wait_decide.py",
+        "plugins/ndf/src/ndf/progress/plan/cli.py",
+        "plugins/ndf/contracts/schemas/io/lanes.args.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/progress/test_plan_wait.py"
+      ],
+      "lines": 220,
+      "criteria": [],
+      "after": [
+        "T15"
+      ]
+    },
+    {
+      "id": "T17",
+      "title": "レーンの区分の無い質問と、読み手役の記録の無い質問を拒否する",
+      "files": [
+        "plugins/ndf/src/ndf/domains/hooks/guards/ask.py",
+        "plugins/ndf/src/ndf/domains/hooks/guards/reading_check.py",
+        "plugins/ndf/src/ndf/domains/relay/signals.py",
+        "plugins/ndf/src/ndf/domains/relay/cli.py",
+        "plugins/ndf/contracts/limits/relay.lanes-ask.json",
+        "plugins/ndf/contracts/hooks/guards.json",
+        "plugins/ndf/contracts/schemas/io/relay.args.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py",
+        "plugins/ndf/tests/domains/hooks/test_reading_check.py",
+        "plugins/ndf/tests/domains/relay/test_relay_cli.py"
+      ],
+      "lines": 650,
+      "criteria": [
+        "4304:1"
+      ],
+      "after": [
+        "T3",
+        "T4"
+      ]
+    },
+    {
+      "id": "T18",
+      "title": "ndf lanes decided で、レーンが自分で決めた質問を記録する",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/__init__.py",
+        "plugins/ndf/src/ndf/progress/plan/cli.py",
+        "plugins/ndf/skills/development-workflow/references/asking.md",
+        "plugins/ndf/contracts/schemas/io/lanes.args.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/progress/test_plan.py"
+      ],
+      "lines": 280,
+      "criteria": [
+        "4304:3"
+      ],
+      "after": [
+        "T16",
+        "T17"
+      ]
+    },
+    {
+      "id": "T19",
+      "title": "載せられない質問を打ち直し、上限と拒否の上限で止まりにする",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/switch_decide.py",
+        "plugins/ndf/src/ndf/domains/relay/wrapper.py",
+        "plugins/ndf/src/ndf/domains/relay/signals.py",
+        "plugins/ndf/src/ndf/domains/relay/hub.py",
+        "plugins/ndf/src/ndf/progress/lane/liveness.py",
+        "plugins/ndf/tests/domains/relay/test_relay_wrapper_question.py",
+        "plugins/ndf/tests/domains/relay/test_relay_wrapper.py",
+        "plugins/ndf/tests/progress/test_lane_liveness.py"
+      ],
+      "lines": 520,
+      "criteria": [
+        "4304:4"
+      ],
+      "after": [
+        "T17"
+      ]
+    },
+    {
+      "id": "T20",
+      "title": "外のオーガナイザーへ、レーンの今の値と重なり・停止の知らせを書く",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/external.py",
+        "plugins/ndf/src/ndf/progress/gate/release.py",
+        "plugins/ndf/src/ndf/domains/relay/wrapper.py",
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/contracts/domains/entrypoints.json",
+        "plugins/ndf/docs/contracts/files.md",
+        "plugins/ndf/tests/progress/test_plan_external.py",
+        "plugins/ndf/tests/domains/relay/test_relay_wrapper.py"
+      ],
+      "lines": 560,
+      "criteria": [
+        "4304:7"
+      ],
+      "after": [
+        "T11",
+        "T15",
+        "T19"
+      ]
+    },
+    {
+      "id": "T21",
+      "title": "オーガナイザーの手順書を新しいコマンドの手順へ書き換え、用語を足す",
+      "files": [
+        "plugins/ndf/skills/development-workflow/references/parallel.md",
+        "docs/glossary/glossary.json",
+        "docs/glossary.md"
+      ],
+      "lines": 260,
+      "criteria": [],
+      "after": [
+        "T18",
+        "T20"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "退行テスト",
+      "tasks": [
+        "T1"
+      ],
+      "after": []
+    },
+    {
+      "name": "事象の型",
+      "tasks": [
+        "T2"
+      ],
+      "after": [
+        {
+          "unit": "退行テスト",
+          "reason": "同じテストのファイル（test_lane.py）に、先に置いた退行テストがある。今の事象の並びを読めることを先に縛る"
+        }
+      ]
+    },
+    {
+      "name": "回答の記録",
+      "tasks": [
+        "T3"
+      ],
+      "after": [
+        {
+          "unit": "事象の型",
+          "reason": "回答の記録が、足した事象 request_answered とリクエストの型の項目 answer を使う"
+        }
+      ]
+    },
+    {
+      "name": "ラッパーへの回答の受け渡し",
+      "tasks": [
+        "T4"
+      ],
+      "after": [
+        {
+          "unit": "退行テスト",
+          "reason": "同じテストのファイル（test_relay_wrapper_question.py）に、先に置いた退行テストがある"
+        },
+        {
+          "unit": "回答の記録",
+          "reason": "どちらもサブコマンドを足し、再生成するコマンドの説明（docs/contracts/commands.md）を書き換える"
+        }
+      ]
+    },
+    {
+      "name": "返送の部品",
+      "tasks": [
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "回答の記録",
+          "reason": "返送の対象を、回答の記録（Request.answer と row_answered の番号）から選ぶ"
+        },
+        {
+          "unit": "ラッパーへの回答の受け渡し",
+          "reason": "ラッパーへ渡す関数が ndf relay answer を打つ"
+        }
+      ]
+    },
+    {
+      "name": "返送の手",
+      "tasks": [
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "返送の部品",
+          "reason": "耐久ステップが deliver.py の関数を呼ぶ"
+        }
+      ]
+    },
+    {
+      "name": "触る場所を外す",
+      "tasks": [
+        "T7"
+      ],
+      "after": [
+        {
+          "unit": "返送の手",
+          "reason": "同じファイル（run_decide.py・run.py）に手を足す。手の優先順位は返送の次である"
+        }
+      ]
+    },
+    {
+      "name": "既定の順序",
+      "tasks": [
+        "T8"
+      ],
+      "after": [
+        {
+          "unit": "触る場所を外す",
+          "reason": "同じファイル（rules.py・run_decide.py・run.py）に手を足す。手の優先順位は触る場所を外す手の次である"
+        }
+      ]
+    },
+    {
+      "name": "リリースの組み立ての判断",
+      "tasks": [
+        "T9"
+      ],
+      "after": [
+        {
+          "unit": "回答の記録",
+          "reason": "リリースの進みを、release_ready の回答の記録から決める。同じファイル（plan/__init__.py・cli.py）も触る"
+        },
+        {
+          "unit": "レーンの質問の拒否",
+          "reason": "どちらもサブコマンドか引数を足し、再生成するコマンドの説明（docs/contracts/commands.md）を書き換える"
+        }
+      ]
+    },
+    {
+      "name": "リリースの組み立て",
+      "tasks": [
+        "T10"
+      ],
+      "after": [
+        {
+          "unit": "リリースの組み立ての判断",
+          "reason": "組み立てを進める関数が、進みと次の 1 つを決める関数を呼ぶ"
+        },
+        {
+          "unit": "既定の順序",
+          "reason": "同じファイル（run_decide.py・run.py）に手を足す。手の優先順位は既定の順序の次である"
+        }
+      ]
+    },
+    {
+      "name": "リリースの結果の記録",
+      "tasks": [
+        "T11"
+      ],
+      "after": [
+        {
+          "unit": "リリースの組み立て",
+          "reason": "承認の後の手が、組み立てが開いた release_ready と Ports を使う"
+        }
+      ]
+    },
+    {
+      "name": "認証の変数の一覧",
+      "tasks": [
+        "T12"
+      ],
+      "after": []
+    },
+    {
+      "name": "見守りプロセスの判断と環境",
+      "tasks": [
+        "T13"
+      ],
+      "after": [
+        {
+          "unit": "認証の変数の一覧",
+          "reason": "起動し直しの環境を、環境変数のコントラクトの列 keeper から作る"
+        }
+      ]
+    },
+    {
+      "name": "並列の進行の番号",
+      "tasks": [
+        "T14"
+      ],
+      "after": [
+        {
+          "unit": "リリースの結果の記録",
+          "reason": "5 つの手を足し終えた並びに番号を付ける。同じファイル（run.py）も触る"
+        }
+      ]
+    },
+    {
+      "name": "見守りプロセスの本体",
+      "tasks": [
+        "T15"
+      ],
+      "after": [
+        {
+          "unit": "見守りプロセスの判断と環境",
+          "reason": "本体が判断の関数と起動し直しの環境を使う"
+        },
+        {
+          "unit": "並列の進行の番号",
+          "reason": "移る前に ndf lanes status の formats を読む"
+        }
+      ]
+    },
+    {
+      "name": "待ちの警告",
+      "tasks": [
+        "T16"
+      ],
+      "after": [
+        {
+          "unit": "見守りプロセスの本体",
+          "reason": "見守りプロセスの生死（keep.alive・keep.ensure）を読む"
+        }
+      ]
+    },
+    {
+      "name": "レーンの質問の拒否",
+      "tasks": [
+        "T17"
+      ],
+      "after": [
+        {
+          "unit": "回答の記録",
+          "reason": "区分の接頭辞を、回答の記録が guards.json に置いた値から読む。同じファイル（reading_check.py）も触る"
+        },
+        {
+          "unit": "ラッパーへの回答の受け渡し",
+          "reason": "同じファイル（signals.py・relay/cli.py）に関数とサブコマンドを足す"
+        }
+      ]
+    },
+    {
+      "name": "自分で決めた質問の記録",
+      "tasks": [
+        "T18"
+      ],
+      "after": [
+        {
+          "unit": "レーンの質問の拒否",
+          "reason": "記録の後に ndf relay denials-reset を打つ。リクエストへコピーする source・reading は guard が書く"
+        },
+        {
+          "unit": "待ちの警告",
+          "reason": "同じファイル（plan/cli.py・lanes.args.schema.json）にサブコマンドを足す"
+        }
+      ]
+    },
+    {
+      "name": "載せられない質問の止まり",
+      "tasks": [
+        "T19"
+      ],
+      "after": [
+        {
+          "unit": "レーンの質問の拒否",
+          "reason": "ラッパーが、guard の書く denied.json を読んで止める"
+        }
+      ]
+    },
+    {
+      "name": "外のオーガナイザーとのファイル",
+      "tasks": [
+        "T20"
+      ],
+      "after": [
+        {
+          "unit": "載せられない質問の止まり",
+          "reason": "停止の知らせを、ラッパーの状態が止まりになった時点で書く"
+        },
+        {
+          "unit": "見守りプロセスの本体",
+          "reason": "同じファイル（ndf-files.json・files.md）に行を足す"
+        },
+        {
+          "unit": "リリースの結果の記録",
+          "reason": "同じファイル（gate/release.py）を触る"
+        }
+      ]
+    },
+    {
+      "name": "手順書と用語集",
+      "tasks": [
+        "T21"
+      ],
+      "after": [
+        {
+          "unit": "自分で決めた質問の記録",
+          "reason": "手順書に書くコマンドを、実装した後に実行して確かめる"
+        },
+        {
+          "unit": "外のオーガナイザーとのファイル",
+          "reason": "手順書に書くコマンドと知らせの種類を、実装した後に確かめる"
+        }
+      ]
+    }
+  ]
+}
