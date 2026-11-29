@@ -225,8 +225,8 @@ def write_merge_row(
     却下のときは投稿せずに `UserRejected`。
     利用者の却下はどのコマンド（`ndf ci answer`・`ndf answer`）で書いても、後からの承認に上書きさせない。同じ 1 回の読み取りで確かめる。
 
-    `answered_at` は記録済みの承認の送り直しで渡す、その承認を記録した時刻。渡すと `yield_to_user` の代わりに、その時刻より後に
-    書かれた利用者の却下があるときだけ `UserRejected`（`_rejected_after`）。却下の前の承認と、却下の後の承認し直しを分ける。
+    `answered_at` は記録済みの承認の送り直しで渡す、その承認を記録した時刻。渡すと `yield_to_user` の代わりに、その時刻の秒より後か
+    同じ秒に、権限を確かめられる書き手が書いた利用者の却下があるときだけ `UserRejected`（`_rejected_after`）。却下の前の承認と、却下の後の承認し直しを分ける。
 
     `viewer` のアカウント ID が読めていなければ、重なりを確かめられないので投稿せずに `TrailError`（`merge_rows` が投げる）。"""
     if row.answer not in ANSWERS or row.by not in BY_CHOICES:
@@ -235,7 +235,9 @@ def write_merge_row(
     found = list(_unedited_rows(hub.comments(row.target.number)))
     rows = _written_by(found, viewer)
     refused = (
-        _rejected_after(found, row.target, answered_at) if answered_at is not None else yield_to_user and _user_rejected(rows, row.target)
+        _rejected_after(hub, found, viewer, row.target, answered_at)
+        if answered_at is not None
+        else yield_to_user and _user_rejected(rows, row.target)
     )
     if refused:
         posted = frozenset(pointer for _, r in found if r.answer == APPROVED for pointer in (r.record_id, r.url) if pointer)
@@ -252,14 +254,27 @@ def _user_rejected(rows: Sequence[MergeRow], target: MergeTarget) -> bool:
     return latest == [REJECTED]
 
 
-def _rejected_after(found: Sequence[tuple[Authored, MergeRow]], target: MergeTarget, answered_at: datetime) -> bool:
-    """`target` への利用者の却下のうち、`answered_at` より後に書かれたものが `found` にあるか。書き手のアカウントは問わない。
+def _rejected_after(
+    hub: GitHub, found: Sequence[tuple[Authored, MergeRow]], viewer: Viewer, target: MergeTarget, answered_at: datetime
+) -> bool:
+    """`target` への利用者の却下のうち、`answered_at` の秒より後か同じ秒に、権限を確かめられる書き手が書いたものが
+    `found` にあるか。
 
     `ndf ci answer` は打った token のアカウントで書くので、利用者の個人の token で書いた却下は、送り直す GitHub App の token の
-    アカウントとは照らせない。照らせない却下で承認を書かせるのでなく、送り直しを止めて利用者に今の対象を問い直す（止まるだけで、
-    承認を数えることはない）。作成の時刻が分からない却下は、後に書かれたものとして扱う。"""
+    アカウントとは照らせない。そのため書き手は `viewer` に限らず、対象リポジトリへの write 以上の権限を持つ書き手
+    （`GitHub.trusts`）も数える。権限を確かめられない書き手（第三者）のコメントでは止めない（利用者が判断を変えていないのに
+    承認を取り直させない）。
+
+    GitHub REST の `created_at` は秒単位で、`answered_at` は秒未満を持つ。先後を決められない同じ秒の却下は後に書かれたものとして
+    扱い、古い承認を最新の証跡にしない。作成の時刻が分からない却下も後に書かれたものとして扱う。権限の照会は、ほかの条件に
+    当たる却下にだけ行う。"""
+    since = answered_at.replace(microsecond=0)
     return any(
-        r.by == USER_BY and r.answer == REJECTED and r.target.same(target) and (c.created is None or c.created > answered_at)
+        r.by == USER_BY
+        and r.answer == REJECTED
+        and r.target.same(target)
+        and (c.created is None or c.created >= since)
+        and (same_writer(c, viewer) or hub.trusts(c))
         for c, r in found
     )
 

@@ -821,17 +821,17 @@ def _resend_recorded_approval(st, tid, repo, env, write):
     gate.answer(st, tid, a, answering.github_observe(repo, st.root, reader=env.reader), write)
 
 
-def _user_rejection(env, author_id: int, created: datetime | None) -> Authored:
+def _user_rejection(env, author_id: int, created: datetime | None, association: str = "OWNER") -> Authored:
     """利用者の却下の証跡のコメント（`ndf ci answer` が `author_id` のアカウントで書いた）。"""
     target = merge_approval.MergeTarget(merge_hub.REPO, DESIGN_PR, "main", merge_hub.HEAD)
     body = merge_approval.render_merge_row(merge_approval.MergeRow("rejected", "user", target, True, "ci-answer"))
-    return Authored("someone", "OWNER", body, author_id=author_id, created=created)
+    return Authored("someone", association, body, author_id=author_id, created=created)
 
 
 @pytest.mark.parametrize("after", [False, True])
 def test_a_resend_yields_only_to_a_rejection_written_after_the_approval_by_any_account(repo, st, env, capsys, after):
-    """記録済みの承認の送り直しは、その承認を記録した後の利用者の却下なら、送り直す token と別のアカウントが書いた却下でも
-    断る（`ndf ci answer` を個人の token で打った却下を見落とさない）。承認より前の却下（承認し直す前の却下）では断らない。"""
+    """記録済みの承認の送り直しは、その承認を記録した後の利用者の却下なら、送り直す token と別の、write 以上の権限を持つ
+    アカウントが書いた却下でも断る（`ndf ci answer` を個人の token で打った却下を見落とさない）。承認より前の却下（承認し直す前の却下）では断らない。"""
     tid = _held_design(st, capsys, repo, env)
     _answer(st, tid, repo, env, _next(st, tid, repo, env), post=lambda row, resend=None: True)
     at = [ev for ev in run.read(st, tid).events if ev.draft.kind == run.ANSWERED][-1].at
@@ -848,6 +848,32 @@ def test_a_resend_yields_only_to_a_rejection_written_after_the_approval_by_any_a
 
     judged = merge_approval.merge_judgment(merge_approval.merge_rows(env.hub, DESIGN_PR, env.hub.viewer()), target)
     assert (judged is None) is after
+
+
+def test_a_resend_ignores_a_later_rejection_by_an_account_without_write_permission(repo, st, env, capsys):
+    """権限を確かめられない書き手（第三者）が承認の後に書いた却下では送り直しを止めず、利用者に承認を取り直させない。"""
+    tid = _held_design(st, capsys, repo, env)
+    _answer(st, tid, repo, env, _next(st, tid, repo, env), post=lambda row, resend=None: True)
+    at = [ev for ev in run.read(st, tid).events if ev.draft.kind == run.ANSWERED][-1].at
+    env.hub.comments_of[DESIGN_PR] = [_user_rejection(env, env.hub.account_id + 1, at + timedelta(minutes=1), "NONE")]
+    write = answering.github_post(repo, hub=lambda: env.hub)
+    target = merge_approval.MergeTarget(merge_hub.REPO, DESIGN_PR, "main", merge_hub.HEAD)
+
+    _resend_recorded_approval(st, tid, repo, env, write)
+
+    assert merge_approval.merge_judgment(merge_approval.merge_rows(env.hub, DESIGN_PR, env.hub.viewer()), target) is not None
+
+
+def test_a_resend_yields_to_a_rejection_in_the_same_second_as_the_approval(repo, st, env, capsys):
+    """REST の作成時刻は秒単位なので、承認を記録したのと同じ秒の却下（秒未満を切り捨てた時刻）でも送り直しを止める。"""
+    tid = _held_design(st, capsys, repo, env)
+    _answer(st, tid, repo, env, _next(st, tid, repo, env), post=lambda row, resend=None: True)
+    at = [ev for ev in run.read(st, tid).events if ev.draft.kind == run.ANSWERED][-1].at
+    env.hub.comments_of[DESIGN_PR] = [_user_rejection(env, env.hub.account_id + 1, at.replace(microsecond=0))]
+    write = answering.github_post(repo, hub=lambda: env.hub)
+
+    with pytest.raises(model.Refused, match="ndf progress question"):
+        _resend_recorded_approval(st, tid, repo, env, write)
 
 
 def test_a_resend_without_the_account_id_asks_for_working_credentials_not_a_new_approval(repo, st, env, capsys):
