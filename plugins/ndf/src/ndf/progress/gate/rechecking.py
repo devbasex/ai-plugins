@@ -104,7 +104,7 @@ def standing(reader: TargetReader, root: Path) -> approval_decide.StandingOf:
         carried = read_accepted_head(run.work_root(root, v.machine_id), q.id) if seen.production is False else None
         found = approval_decide.differences(p, got.target.as_dict(), gate=gate, carried_head=carried)
         moved = _material_moved(root, q, seen)
-        return approval_decide.Standing([*found, *([moved] if moved else [])], got.merged, got.target.head, got.target.base, got.target.repo)
+        return approval_decide.Standing([*found, *([moved] if moved else [])], got.merged, got.target.head, got.target.base)
 
     return of
 

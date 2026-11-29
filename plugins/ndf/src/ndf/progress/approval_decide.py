@@ -33,14 +33,12 @@ DESIGN_GATE = next(g for g in model.table()["gates"] if g == "design")
 
 
 class Standing(NamedTuple):
-    """承認の回答を今の対象に照らした結果。`differences` が空なら有効、`merged` は PR がマージ済みか、`head` は今の head。
-    `repo` は照らした PR のベースリポジトリ（`<所有者>/<リポジトリ>`。マージの `--repo` に渡す）。"""
+    """承認の回答を今の対象に照らした結果。`differences` が空なら有効、`merged` は PR がマージ済みか、`head` は今の head。"""
 
     differences: list[str]
     merged: bool
     head: Optional[str] = None
     base: Optional[str] = None
-    repo: Optional[str] = None
 
 
 def merged_otherwise(seen: Any, head: Optional[str], base: Optional[str]) -> str:

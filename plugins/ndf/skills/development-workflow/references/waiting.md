@@ -59,7 +59,6 @@
 | `ndf plan next` | 同じプランと状態の保存先で `ndf plan wait <プラン> [--state-dir <next に渡した保存先>]` を `run_in_background: true` で 1 回起動する（承認ゲートの結果の `next` がこの形）。止まり・承認ゲート・終わりで終わる（下のセクション） |
 | `ndf plan queue` | 同じプランの並びで `ndf plan wait <プラン>...` を `run_in_background: true` で 1 回起動する。プランの止まり・承認ゲート・終わりで終わる（下のセクション） |
 | Pull Request の CI とマージ | `ndf ci watch --pr <PR 番号> --required <必須のチェック> --budget <秒>` を `run_in_background: true` で 1 回起動し、通れば `ndf ci merge --branch <head のブランチ>` でマージする。マージの承認を得た後に限る。起動の前に `gh pr view <PR 番号> --json statusCheckRollup,reviewDecision,mergeable` で、直すもの（失敗したチェック・未解決のスレッド）と衝突が無いかを 1 回で確かめる。チェックの照会と `gh pr merge` を手でつながない |
-| マージキューに入った Pull Request（`ndf ci merge` が `ci_pending` を返し、結果に `metrics` が無く、文が「マージキューへ入れた」と述べる） | `--required` を付けた `ndf ci merge` は、キューへ入れる前のチェック待ちでも `ci_pending` を返す。その場合は結果に `metrics.rounds` があるので、上の「Pull Request のチェック」の行で待つ。キューへ入れたときは、下の「[マージキューに入った PR](#マージキューに入った-pr)」のループを `run_in_background: true` で 1 回起動する。マージ・キューからの取り外し・待ちの上限を終了コードで分けて返す |
 | 判断の要らない NDF の手順を続けて打つ（`queue` の後の `wait` など） | 1 行ずつ打たず、手順をプランのステップにして `ndf plan next <プラン>` を 1 回打つ。承認ゲートか止まる所まで続けて進め、理由と続きのコマンドを `next` に返す。長く待つ手順を含むなら `run_in_background: true` で起動する |
 | キューの後に続けるプラン（リリースなど） | 手でパイプラインを組まず、`queue <実装のプラン>... --then <後続のプラン>` で渡す。後続は前のプランがすべて `完了` のときだけ流れ、1 本でも `止まった` / `承認ゲート` なら `流さなかった` と理由が結果に残る。リリースプランを `new release --prs-from-queue` で作れば、実装の PR の番号を知らずに渡せる |
 
@@ -316,53 +315,6 @@ bash -c 'until [ -e "$1.done" ]; do [ "$SECONDS" -lt "$2" ] || exit 124; sleep 5
 - 中間通知でない通知（報告の見出しが無く、バックグラウンドの処理も残っていない）は、今のまま
   「報告が無いまま終わったとき」の規則で扱う
 - 待つ間に問い合わせを繰り返さない。起動は 1 回で、通知も 1 回である（「許す待ち方」）
-
-### マージキューに入った PR
-
-**マージキューの結果は、PR の状態とキューへの所属を 1 回の照会で読むループで待つ。** `ndf ci merge` は、PR をキューへ入れると
-`ci_pending` で返り、その後のマージを待たない。キューから外れても PR は `OPEN` のままなので、PR の状態（`state`）だけでは
-「キューで待っている」と「キューから外れた」を区別できない。そのため、キューへの所属（`isInMergeQueue`）も同じ照会で読む。
-
-**同じキュー投入に対して待機ループを起動し直さない。** 1 回のキュー投入の待ちは、上限の 3600 秒を 1 本のループで使い切る。
-起動し直すと上限が延び、待ちの費用（時間と照会の回数）が上限を越えて増える。照会の失敗が 1 回だけなら、同じ上限の中で次の照会を待つ。
-利用者が入れ直すよう指示して PR をキューへ入れ直したときは、新しいキュー投入として、上限 3600 秒の新しいループを起動する。
-前のループの残り時間は引き継がない。入れ直すかを決めるのは利用者なので、上限が延びるのは利用者が選んだ分だけである。
-
-**照会の 1 回ごとに、残りの秒数を上限として課す。** GitHub が応答しなくても、ループは上限で終わる。上限は bash だけで課す。
-`timeout` コマンドは macOS の標準環境に無いため使わない。照会をバックグラウンドで動かし、見張りの処理が残りの秒数を過ぎたら照会を止める。
-
-```bash
-# Bash の run_in_background: true で起動する（フォアグラウンドで打たない）。引数は所有者・リポジトリ・PR の番号・上限の秒数（3600）
-bash -c 'f=0; while :; do t=$(($4-SECONDS)); [ "$t" -gt 0 ] || exit 124; s=$(gh api graphql -f query="query(\$o:String!,\$r:String!,\$n:Int!){repository(owner:\$o,name:\$r){pullRequest(number:\$n){state isInMergeQueue}}}" -f o="$1" -f r="$2" -F n="$3" -q ".data.repository.pullRequest | \"\(.state) \(.isInMergeQueue)\"" & p=$!; (trap "kill \$z 2>/dev/null; exit 0" TERM; sleep "$t" & z=$!; wait "$z"; kill "$p" 2>/dev/null) >/dev/null 2>&1 & w=$!; wait "$p"; c=$?; kill "$w" 2>/dev/null; exit "$c"); c=$?; [ "$SECONDS" -lt "$4" ] || exit 124; if [ "$c" -ne 0 ]; then f=$((f+1)); [ "$f" -lt 2 ] || exit 2; else f=0; case "$s" in "MERGED "*) exit 0;; "OPEN true") ;; *) echo "$s"; exit 3;; esac; fi; t=$(($4-SECONDS)); [ "$t" -gt 0 ] || exit 124; sleep $((t<60?t:60)); done' _ <所有者> <リポジトリ> <PR の番号> 3600; rc=$?; echo "exit=$rc"; exit "$rc"
-```
-
-| 終了コード | PR の状態 | 待った側がすること |
-| --- | --- | --- |
-| 0 | マージされた | マージを待っていた操作へ進む |
-| 3（出力が `OPEN false`） | キューから外れ、開いたまま残った | 外れた理由を読む（下のエンジニア向けの補足）。キューへ入れ直してよいかは、呼び出し元の手順が決める |
-| 3（出力が `CLOSED false`） | マージされずに閉じられた | マージしない。PR の URL を添えて、閉じられたことを報告する |
-| 2 | GitHub を 2 回続けて読めなかった | ループを起動し直さず、読めない理由と PR の URL を報告する |
-| 124 | 上限の 3600 秒を過ぎた（キューで待っているか、照会が応答しなかった） | ループを起動し直さず、上限まで待ってもマージされなかったことと PR の URL を報告する |
-
-**待つ間は、そのマージに依存する操作だけを止め、ほかの作業を進める。** ループを起動したら、同じスプリントのマージに依存しない作業、
-ほかのレーン、supervisor の作業へ進む（MVV の Value 5「速く届く」）。conductor 自身が進める作業を持たないときは、マージを待っていることを
-オーガナイザーへ伝える。
-
-#### エンジニア向けの補足
-
-外れた理由と外した人は、次の照会で読める（[RemovedFromMergeQueueEvent](https://docs.github.com/en/graphql/reference/objects#removedfrommergequeueevent) ）。`reason` には、CI の失敗・衝突・手での取り外しなどが入り、`actor` は外した人かアプリである。
-
-```bash
-gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){timelineItems(last:1,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{... on RemovedFromMergeQueueEvent{createdAt reason actor{login}}}}}}}' -f o=<所有者> -f r=<リポジトリ> -F n=<PR の番号> -q '.data.repository.pullRequest.timelineItems.nodes'
-```
-
-見張りの処理は、照会ごとに残りの秒数の `sleep` を 1 回だけ起動し、眠り終えたら照会を止める。照会が先に終わると、見張りの処理へ TERM を送り、
-見張りの処理は `trap` で自分の `sleep` を止めてから終わるので、処理は残らない。`sleep` の起動は照会 1 回につき 1 回で、照会が応答しなくても増えない。
-macOS の標準の bash 3.2 には `wait -n` が無いため、照会と期限のどちらが先に終わったかは、この `trap` で扱う。
-締切は、照会の回数や `sleep` の回数でなく、シェルの経過秒数 `SECONDS` で判定する。照会が成功しても、結果を読む前に同じ締切を確かめ、
-上限を過ぎていれば結果によらず 124 で終わる。上限の後に届いた `MERGED` で、後続の工程を始めないためである。
-
-照会は 60 秒ごとに 1 回で、上限の 3600 秒まで待っても約 60 回である。ループはバックグラウンドで動くので、待つ間に会話の文脈を読み直す呼び出しは増えない（上の「待ちの費用」）。
 
 ## バックグラウンドの作業を止める
 

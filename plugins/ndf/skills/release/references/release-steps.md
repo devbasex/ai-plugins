@@ -237,19 +237,7 @@ CD の実行を読むのは、本番ブランチの設定が workflow を指す�
   設定の順に調べる。`channel: base`（検証用）の行は、届け先の名前が同じでも調べない。該当する行が無ければ断る。
   該当する行のうち、`result.workflow` が指定された最初の行の workflow の実行を読む。どの該当行にも指定が無ければ、CD の実行は読まない
 - `deliveries` が無ければ `release.cd.workflow` を読む
-対象は、リリースの PR のマージコミットに対する本番ブランチの実行のうち 1 件である。`push` で起きた実行のうち作成時刻（`created_at`）が
-最も新しいものを選び、`push` の実行が無いときだけ `workflow_dispatch` で起きた実行の最新を選ぶ。ほかのイベントの実行は数えない。
-
-`finish` と同じ実行を手で選ぶときは、`finish` が読むのと同じ実行の一覧を次のコマンドで読み、上の順でイベントを選ぶ。
-`<リポジトリ>` は `finish` が照会する `<所有者>/<リポジトリ>` である。
-
-```bash
-gh api --paginate "repos/<リポジトリ>/actions/workflows/<workflow のファイル名>/runs?branch=<本番ブランチ>&head_sha=<マージコミット>&per_page=100" \
-  --jq '.workflow_runs[] | {id, event, status, conclusion, created_at, updated_at, run_attempt, html_url}'
-```
-
-1 ページに 100 件まで返るので、ふつうは API の呼び出し 1 回で済む。`gh run list --workflow` は、一覧の前に workflow 自体を API で
-読むので呼び出しが増える。また、既定で 20 件までしか返さないので、優先される `push` の実行が一覧から落ちることがある。
+対象は、リリースの PR のマージコミットに対する本番ブランチの実行（`push`、無ければ `workflow_dispatch` の最新）である。
 
 | CD の実行 | `finish` の扱い |
 | --- | --- |

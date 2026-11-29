@@ -133,11 +133,7 @@
         },
         "--budget": {
           "type": "number",
-          "description": "--required で待つ合計の秒。--no-wait とは同時に渡せない"
-        },
-        "--no-wait": {
-          "type": "boolean",
-          "description": "--required のチェックを 1 回だけ読み、結論が出ていなければ待たずに ci_pending で返す（ランナーの割り当ての待ちでも待たない）。--budget とは同時に渡せない（--required には、--budget か --no-wait の一方だけを渡す）"
+          "description": "--required で待つ合計の秒"
         }
       },
       "required": [

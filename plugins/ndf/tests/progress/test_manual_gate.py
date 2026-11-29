@@ -186,14 +186,6 @@ def test_an_approval_lets_next_go_on_after_the_design_pr_is_merged(repo, st, env
     assert stopped["status"] == "stopped" and stopped["cause"]["kind"] == "precondition", stopped
     assert "マージ" in stopped["cause"]["detail"] and _state(st, tid, DESIGN) == "running"
     assert _state(st, tid, DETAIL) == "pending" and env.calls == []
-    # マージの引数は、有効と判定した承認の対象から返す
-    # repo は照らした PR のベースリポジトリ（マージとチェック待ちの --repo に渡す）
-    assert {k: stopped["metrics"].get(k) for k in ("repo", "pr", "head", "base")} == {
-        "repo": merge_hub.REPO,
-        "pr": DESIGN_PR,
-        "head": merge_hub.HEAD,
-        "base": "main",
-    }
 
     _merge(env)
     out = _next(st, tid, repo, env)
