@@ -115,6 +115,17 @@ def test_requirements_links_are_decoded_and_may_name_new_files_at_the_root():
     assert (paths["Dockerfile"]["exists"], paths[".gitignore"]["exists"]) == (False, False)
 
 
+def test_links_that_do_not_resolve_inside_the_repository_are_not_new_candidates():
+    """GitHub のサイトのページや、リポジトリに無いディレクトリを指すリンクは、本文でも要求仕様書でも新規の候補にしない。"""
+    body = "[組織](/orgs/example) と [設定画面](settings/profile) と [新規](conf/new.toml)。"
+    text = REQ.replace("## 受け入れ条件", "[外の置き場](../orgs/example) と [新規](../lib/new.py)。\n\n## 受け入れ条件")
+    paths = {f["path"]: f for f in collect.issue_materials(7, body, FILES, [], _doc(text))["files"]}
+    assert not {"orgs/example", "/orgs/example", "settings/profile"} & set(paths)
+    assert (paths["conf/new.toml"]["exists"], paths["conf/new.toml"]["source"]) == (False, "本文")
+    assert (paths["lib/new.py"]["exists"], paths["lib/new.py"]["source"]) == (False, "要求仕様書")
+    assert collect.issue_materials(7, "[組織](/orgs/example)", FILES, [], None)["files_found"] == 0
+
+
 def test_tracked_names_skip_names_that_are_not_utf8():
     assert collect.tracked_names(b"a.py\0\xff\xfe.py\0docs/\xe8\xa8\xad.md\0") == ["a.py", "docs/設.md"]
 
@@ -128,6 +139,17 @@ def test_design_files_skip_links_that_leave_the_work_tree(tmp_path):
     (root / "issues" / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
     names = ["issues/issue-7-design-外.md", "issues/issue-7-design.md"]
     assert collect.design_files(root, 7, names) == [("issues/issue-7-design.md", ["lib/extra.py", "src/app.py"])]
+
+
+def test_design_files_do_not_follow_a_linked_parent_directory(tmp_path):
+    """途中のディレクトリがリンクなら、作業ツリーの外の文書を読まない（確かめた後に名前を差し替えられた場合と同じ）。"""
+    root = tmp_path / "repo"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
+    (root / "issues").symlink_to(outside)
+    assert collect.design_files(root, 7, ["issues/issue-7-design.md"]) == []
 
 
 def test_without_requirements_kind_and_interface_are_not_stated():

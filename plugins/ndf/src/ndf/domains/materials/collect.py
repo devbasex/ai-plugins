@@ -9,8 +9,10 @@ markdown-it-py で 1 本につき 1 回だけ読み、コードの囲みの中�
 
 from __future__ import annotations
 
+import os
 import posixpath
 import re
+import stat
 import urllib.parse
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path, PurePosixPath
@@ -166,10 +168,12 @@ def _from_folder(href: str, folder: str) -> Optional[str]:
     return joined + "/" if href.endswith("/") else joined
 
 
-def raw_candidates(doc: Parsed, folder: str = "") -> list[tuple[str, str, bool]]:
+def raw_candidates(doc: Parsed, folder: Optional[str] = None) -> list[tuple[str, str, bool]]:
     """文書の code span の中身とリンク先を整えて (パス, セクションの見出し, リンクか) で返す（出てくる順）。
 
-    `folder` は文書を置いたディレクトリ（リポジトリの根からのパス）で、渡すとリンク先をそこから解く。code span は根からのパスとして読む。
+    `folder` は文書を置いたディレクトリ（リポジトリの根からのパス。根なら `""`）で、リンク先をそこから解く。`None` は
+    リポジトリの外の文書（課題の本文）で、リンク先を根から解く。課題の本文の `/` で始まるリンク（`/orgs/example` など）は
+    GitHub のサイトのページを指すので拾わない。どちらでも根の外へ出るリンク先は拾わない。code span は根からのパスとして読む。
     空白を含む code span は語とみなして拾わない。リンク先はデコードしたパスなので、空白を含むファイル名も拾う。
     """
     out: list[tuple[str, str, bool]] = []
@@ -177,8 +181,10 @@ def raw_candidates(doc: Parsed, folder: str = "") -> list[tuple[str, str, bool]]
         s: Optional[str] = LINE_SUFFIX.sub("", text.strip().removeprefix("./"))
         if not s or (not link and any(ch.isspace() for ch in s)) or s[0] in "-$#" or "://" in s:
             continue
-        if link and folder:
-            s = _from_folder(s, folder)
+        if link:
+            if folder is None and s.startswith("/"):
+                continue
+            s = _from_folder(s, folder or "")
             if s is None:
                 continue
         out.append((s, _section_of(doc.heads, line), link))
@@ -191,13 +197,18 @@ def exists_in(path: str, files: list[str], fileset: set[str]) -> bool:
     return base in fileset or any(f.startswith(base + "/") for f in files)
 
 
-def looks_new(path: str, link: bool = False) -> bool:
-    """新しく作るファイル・ディレクトリに見えるもの。リンク先はすべて、code span は `/` を含み拡張子を持つか `/` で終わるもの。
+def looks_new(path: str, files: list[str], fileset: set[str], link: bool = False) -> bool:
+    """新しく作るファイル・ディレクトリに見えるもの。リンク先は置くディレクトリが根か追跡されたディレクトリのもの、
+    code span は `/` を含み拡張子を持つか `/` で終わるもの。
 
     code span は識別子や語（`foo.bar` など）と見分けるため `/` と拡張子（か末尾の `/`）を要する。リンク先はファイルを
     指すと明示されているので、直下の新しいファイル（`config.toml`）や拡張子の無いファイル（`Dockerfile`・`.gitignore`）も当たる。
+    ただし置くディレクトリがリポジトリに無いリンク先（`orgs/example` など）は、リポジトリの中のパスとして解けないので当たらない。
     """
-    return link or ("/" in path and (path.endswith("/") or PurePosixPath(path).suffix != ""))
+    if link:
+        parent = posixpath.dirname(path.rstrip("/"))
+        return parent == "" or exists_in(parent, files, fileset)
+    return "/" in path and (path.endswith("/") or PurePosixPath(path).suffix != "")
 
 
 def is_test(path: str) -> bool:
@@ -253,7 +264,7 @@ def issue_materials(number: int, body: str, files: list[str], designs: list[tupl
     """
     fileset = set(files)
     seen: dict[str, dict[str, Any]] = {}
-    texts = [(parse(body), "", "本文")]
+    texts: list[tuple[Parsed, Optional[str], str]] = [(parse(body), None, "本文")]
     req: Optional[Parsed] = None
     if doc is not None:
         req = parse(doc.body)
@@ -263,7 +274,7 @@ def issue_materials(number: int, body: str, files: list[str], designs: list[tupl
             if path in seen:
                 continue
             exists = exists_in(path, files, fileset)
-            if exists or looks_new(path, link):
+            if exists or looks_new(path, files, fileset, link):
                 seen[path] = {"path": path, "exists": exists, "source": source, "section": section}
     for design, paths in designs:
         for path in paths:
@@ -299,29 +310,49 @@ def tracked_names(raw: bytes) -> list[str]:
     return out
 
 
-def _inside_file(root: Path, rel: str) -> Optional[Path]:
-    """`root` の下の `rel` を、リンクをたどった先が作業ツリーの中の通常ファイルのときだけ返す。外を指すリンク・通常ファイルでないものは None。"""
-    top = root.resolve()
-    try:
-        real = (root / rel).resolve(strict=True)
-    except (OSError, RuntimeError):
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+
+
+def _read_inside(root: Path, rel: str) -> Optional[bytes]:
+    """作業ツリーの根の記述子から `rel` の各段をリンクをたどらずに開き、開いた記述子が通常ファイルのときだけ中身を返す。
+
+    確かめたパスを開き直すと、その間に名前を差し替えられて作業ツリーの外を読むため、確かめと読み出しを同じ記述子で行う。
+    途中か末尾がリンク・通常ファイルでないもの・開けないものは None。FIFO で止まらないよう `O_NONBLOCK` で開く。
+    """
+    parts = PurePosixPath(rel).parts
+    if not parts or any(p in ("", ".", "..") for p in parts):
         return None
-    return real if real.is_relative_to(top) and real.is_file() else None
+    fds: list[int] = []
+    try:
+        fds.append(os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC))
+        for part in parts[:-1]:
+            fds.append(os.open(part, _DIR_FLAGS, dir_fd=fds[-1]))
+        fds.append(os.open(parts[-1], _FILE_FLAGS, dir_fd=fds[-1]))
+        if not stat.S_ISREG(os.fstat(fds[-1]).st_mode):
+            return None
+        with os.fdopen(os.dup(fds[-1]), "rb") as fh:
+            return fh.read()
+    except OSError:
+        return None
+    finally:
+        for fd in fds:
+            os.close(fd)
 
 
 def design_files(root: Path, number: int, files: Iterable[str]) -> list[tuple[str, list[str]]]:
     """課題の設計文書（`issues/issue-<番号>-design*.md`）ごとの、その課題の触るファイル。読めない文書は飛ばす。
 
-    作業ツリーの中の通常ファイルだけを読む。外を指すリンクを読むと、利用者のほかのファイルの表が材料と下書きに載るためである。
+    作業ツリーの中の通常ファイルだけを、リンクをたどらずに読む。外を指すリンクを読むと、利用者のほかのファイルの表が材料と下書きに載るためである。
     """
     out: list[tuple[str, list[str]]] = []
     for rel in sorted(f for f in files if (m := DESIGN_FILE.match(f)) is not None and int(m.group(1)) == number):
-        real = _inside_file(root, rel)
-        if real is None:
+        raw = _read_inside(root, rel)
+        if raw is None:
             continue
         try:
-            text = real.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):  # noqa: S112 ファイル: 読めない設計文書は材料にしない（旧い design_files と同じ）
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:  # noqa: S112 ファイル: 読めない設計文書は材料にしない（旧い design_files と同じ）
             continue
         paths = design_rows(text, number)
         if paths:
