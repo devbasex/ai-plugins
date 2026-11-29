@@ -113,34 +113,60 @@ ndf progress show <ステートマシンの ID>
   未マージのまま `next` を打つと、承認を残して `stopped`（`precondition`）で止まる。この停止はマージが済んでいないことだけを示し、承認が失効したことは示さない。
   そのため、`precondition` だけを理由に承認を取り直さない。マージ先がマージキューを持つと、`ndf ci merge` は PR をキューへ入れて
   `ci_pending` で返す。キューへ入れた時点の承認は有効だが、待つ間に PR の題・本文が変わると、その承認はもう使えない。
-  GitHub のキューは HEAD が変わると PR を外すが、題・本文が変わっても外さずにマージする。そのため、待つ間は PR の状態・キューにあるか・HEAD・マージ先・題・本文をまとめて読み、
-  どれかが変わった時点で待ちを終えて確かめる。GitHub への照会は 60 秒に 1 回（GraphQL の 1 回）で、1 回の待ちの上限は 1 時間である。
+  GitHub のキューは HEAD が変わると PR を外すが、題・本文が変わっても外さずにマージする。
+  **下の待ちは、キューの間に PR が承認した値から変わったことを後から見つけるためのもので、承認が失効した PR のマージを防ぐ手段ではない。**
+  照会は 60 秒に 1 回なので、題・本文が変わってから次の照会までに GitHub がマージすることがある。承認資料だけが変わった場合は、この待ちでは見つからない。
+  マージキューの経路で、マージの前に題・本文・承認資料の一致を強制する仕組みは今の NDF に無い。
+  待つ間は PR の状態・キューにあるか・HEAD・マージ先・題・本文をまとめて読み、承認した値と比べる。比べる元は、待ちを起動した後に初めて読んだ値ではなく、承認した値である。
+  初めて読んだ値を元にすると、キューへ入れてから初めて読むまでの変更が見つからず、待ち直すたびに同じ見落としが起きるためである。
+  GitHub への照会は 60 秒に 1 回（GraphQL の 1 回）で、照会が 60 回に達したら待ちを終える（1 回の待ちは約 1 時間）。
+  承認した値は、次のとおり環境変数で渡す。
+
+  | 変数 | 渡す値 |
+  | --- | --- |
+  | `H` | 承認した HEAD（下で `ndf ci merge` の `--approved-head` に渡す値と同じく、`ndf answer head <ID> --gate design` の `metrics.head`） |
+  | `B` | 承認したマージ先（下の表の `--approved-base` の取り所） |
+  | `T`・`D` | 人の回答では、打った `ndf answer` のコマンド（引継ぎ文書に残したもの）の `--title-sha256`・`--body-sha256`。MVV 判定が書いた承認は題・本文の sha256 を `ndf answer list` に出さないので `-` を渡し、題・本文は比べない（再投入の前の `next` が比べる） |
+
   次のコマンドを `run_in_background: true` で起動する（Codex などは [waiting.md の「許す待ち方」](../development-workflow/references/waiting.md#許す待ち方)）。
 
   ```sh
-  timeout 3600 sh -c '
+  H=<承認した HEAD> B=<承認したマージ先> T=<題の sha256 か -> D=<本文の sha256 か -> timeout 3660 sh -c '
     read_pr() { gh api graphql -F n=<PR の番号> -f o=<所有者> -f r=<リポジトリ名> \
       -f query="query(\$o:String!,\$r:String!,\$n:Int!){repository(owner:\$o,name:\$r){pullRequest(number:\$n){state isInMergeQueue headRefOid baseRefName title body}}}" \
-      --jq ".data.repository.pullRequest|[.state,.isInMergeQueue,.headRefOid,.baseRefName,.title,.body]|@json"; }
-    now=$(read_pr) || exit 2; first=$now
-    case $now in "[\"OPEN\",true,"*) ;; *) echo "$now"; exit 0 ;; esac
-    while [ "$now" = "$first" ]; do sleep 60; now=$(read_pr) || exit 2; done
-    echo "$now"'
+      --jq ".data.repository.pullRequest|[.state,.isInMergeQueue,.headRefOid,.baseRefName,.title,(.body // \"\")]|@json"; }
+    sha() { printf %s "$now" | jq -j "$1" | sha256sum | cut -d" " -f1; }
+    same() { [ "$(printf %s "$now" | jq -r ".[2]")" = "$H" ] && [ "$(printf %s "$now" | jq -r ".[3]")" = "$B" ] &&
+      { [ "$T" = - ] || [ "$(sha ".[4]")" = "$T" ]; } && { [ "$D" = - ] || [ "$(sha ".[5]")" = "$D" ]; }; }
+    i=0; last=
+    while :; do
+      now=$(read_pr) || { echo "$last"; exit 2; }
+      last=$now
+      case $now in "[\"OPEN\",true,"*) same || { echo "$now"; exit 0; } ;; *) echo "$now"; exit 0 ;; esac
+      i=$((i+1)); [ $i -ge 60 ] && { echo "$now"; exit 3; }
+      sleep 60
+    done'
   ```
 
-  出力の最後の行は、最後に読んだ PR の値（状態・キューにあるか・HEAD・マージ先・題・本文の JSON の配列）である。
+  出力の最後の行は、最後に読めた PR の値（状態・キューにあるか・HEAD・マージ先・題・本文の JSON の配列）である。PR を一度も読めずに終わった（終了コード 2）ときは空行になる。
   待つ間は、この設計 PR に依らない作業（空いているレーンへの着手など）を進める。進める作業が無ければ、設計 PR のマージキューを待っていることを利用者への報告に書く。
   通知を受けたら、PR を読み直さずに、終了コードと出力の最後の行を次の表の上から当てはめる。
 
   | 待ちの終わり方 | すること |
   | --- | --- |
-  | 状態が `MERGED` | `next` を打つ |
+  | 状態が `MERGED` | `next` を打つ。`gate` が返れば、承認した対象から変わった後にマージされている。マージは戻さず、そのことと PR の URL を利用者へ報告し、返った承認資料で問う |
   | 状態が `CLOSED` | 理由を確かめて利用者へ報告し、止まる |
   | 状態が `OPEN` で、キューに無い（外れた） | 下の「再投入の前の確かめ」を踏む |
-  | 状態が `OPEN` でキューにあり、HEAD・マージ先・題・本文のどれかが変わった | `ndf progress next <ID>` を 1 回打つ。`gate` が返れば承認は失効しているので、マージを打たずに PR をキューから外す（`gh api graphql -f query='mutation($id:ID!){dequeuePullRequest(input:{id:$id}){clientMutationId}}' -f id=<PR の node id>`。node id は `gh pr view <PR の番号> --json id -q .id`。`next` が先に外していれば、キューに無いと断られるだけである）。外したら、返った承認資料で利用者へ質問し直す（`approval-answer.md` の手順）。承認した設計 PR が未マージだという `stopped`（`precondition`）が返れば、承認は有効なので、同じ待ちを起動し直す |
-  | 上限に達した（終了コード 124）か、PR を読めなかった（終了コード 2） | 確かめる変化が無いので、`next` も `ndf ci merge` も打たずに、同じ待ちを起動し直す |
+  | 状態が `OPEN` でキューにあり、HEAD・マージ先・題・本文のどれかが承認した値と違う（終了コード 0） | `ndf progress next <ID>` を 1 回打つ。`gate` が返れば承認は失効しているので、マージを打たずに PR をキューから外す（`gh api graphql -f query='mutation($id:ID!){dequeuePullRequest(input:{id:$id}){clientMutationId}}' -f id=<PR の node id>`。node id は `gh pr view <PR の番号> --json id -q .id`。`next` が先に外していれば、キューに無いと断られるだけである）。外したら、返った承認資料で利用者へ質問し直す（`approval-answer.md` の手順）。承認した設計 PR が未マージだという `stopped`（`precondition`）が返れば、承認は有効なので、同じ待ちを起動し直す |
+  | 照会が 60 回に達した（終了コード 3。最後の照会で PR はキューにあり、承認した値のままだった）か、PR を読めなかった（終了コード 2）か、外側の `timeout` が切った（終了コード 124） | 確かめる変化が無いので、`next` も `ndf ci merge` も打たずに、同じ待ちを起動し直す |
 
-  **待ちを起動し直すのは、理由によらず合わせて 3 回まで（最初の待ちと合わせて最長 4 時間）とする。** 超えたら、待ちを起動せず、設計 PR がキューに残っていることと PR の URL を利用者へ報告して止まる。
+  **待ちを起動し直すのは、理由によらず合わせて 3 回まで（最初の待ちと合わせて最長約 4 時間）とする。** 超えたら待ちを起動せずに止まり、PR の URL と、最後の待ちの終わり方で分けた次の内容を利用者へ報告する。
+  「設計 PR がキューに残っている」と報告してよいのは、最後の待ちが終了コード 3 で終わったときだけである。
+
+  | 最後の待ちの終わり方 | 報告する内容 |
+  | --- | --- |
+  | 終了コード 3 | 最後の照会の時点で、設計 PR は承認した値のままマージキューに残っていた |
+  | 終了コード 2 か 124 | キューの今の状態は確かめられていない。最後に読めた値（終了コード 2 の出力の最後の行。空行なら、その待ちでは一度も読めていない）と、読めなかった理由 |
 
   **再投入の前の確かめ。** キューから外れて PR が開いたまま残ったときと、`ndf ci merge` をまだ打っていなかったときは、打つ前に `ndf progress next <ID>` を 1 回打ち、承認が今も有効かを確かめる。
   `ndf ci merge` は HEAD とマージ先しか確かめず、PR の題・本文や承認資料だけが変わっても止まらないためである。`next` は承認したときの題・本文・承認資料も今の対象と比べる。
