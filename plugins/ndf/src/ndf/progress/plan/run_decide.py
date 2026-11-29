@@ -55,7 +55,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, fields, replace
 from datetime import datetime, timezone
 from typing import Any, NamedTuple, Optional, Union
@@ -371,7 +371,7 @@ class Exhausted(NamedTuple):
     final: tuple[str, ...]
 
 
-def exhausted(state: RunState, eligible: Sequence[Launch]) -> Exhausted:
+def exhausted(state: RunState, eligible: Sequence[Launch], due: Collection[str]) -> Exhausted:
     """続きの起動（中止・回答の後の next・/goal の入れ直し）が `failed` に入ったレーンの名前（計画の並びの順）。`continuing` が予定から
     外したレーンで、続きの入力がまだ届いていない。中止した計画ではリクエストを書かないので、この耐久ワークフローの間は打ち直されず、
     `cancel_failed` で終えた後に `ndf lanes run` を打ち直すと試し直す。実行中か区切りで止めた計画では「起動に失敗した」のリクエストを
@@ -382,18 +382,25 @@ def exhausted(state: RunState, eligible: Sequence[Launch]) -> Exhausted:
     には現れない。そのため、失敗した `/goal` のキー（`goal:<スプリントの ID>`）を写しの実行中の作業のスプリントの ID と照らし、
     そのレーンも返す。中止した計画では `/goal` を入れ直さず、中止の起動が続きを受け持つので照らさない。
 
-    いま続きの起動が予定されたレーン（`continuing` が返すレーン）は返さない。たとえば前に `/goal` の入れ直しに失敗したスプリントに
-    回答が載ると、回答の後の next が予定に入る。過去の失敗でそのレーンを使い切ったと数えると、上限の待ちの内訳が自動で進む起動を
-    「リクエストを閉じるまで打ち直されない」と案内してしまうためである。
+    いま続きの起動が予定されたレーン（`due`。`continuing` が同じ `eligible` から求めた値で、ここでは求め直さない）は返さない。
+    たとえば前に `/goal` の入れ直しに失敗したスプリントに回答が載ると、回答の後の next が予定に入る。過去の失敗でそのレーンを
+    使い切ったと数えると、上限の待ちの内訳が自動で進む起動を「リクエストを閉じるまで打ち直されない」と案内してしまうためである。
+
+    失敗した `/goal` のキーは、そのレーンに `eligible` の続きの起動（今の回答に対応する next など）が無いときだけ使う。続きの起動が
+    あれば、そのキーで分類する。前に打ち直しても起動できない失敗で止まった `/goal` が残っていても、今の next が打ち直せる失敗で
+    使い切ったなら、リクエストを閉じれば打ち直されるためである。
 
     `final` には、使い切った起動のキーが打ち直しても起動できない失敗（`RunState.final`）のレーンを入れる。`_reopen_closed` はその
     キーを候補に戻さないので、リクエストを閉じる案内と分けるためである。"""
-    failed, final = set(state.failed), set(state.final)
-    scheduled = {a.lane for a in eligible if a.continues and a.key not in failed}
-    keys = [(a.lane, a.key) for a in eligible if a.continues and a.key in failed]
+    failed, final, scheduled = set(state.failed), set(state.final), set(due)
+    ahead = [a for a in eligible if a.continues]
+    current = {a.lane for a in ahead}
+    keys = [(a.lane, a.key) for a in ahead if a.key in failed]
     snap = state.snapshot
     if snap is not None and snap.state != CANCELLED:
-        keys += [(lane, f"{GOAL_PREFIX}{sid}") for lane, _row, sid in snap.running if f"{GOAL_PREFIX}{sid}" in failed]
+        keys += [
+            (lane, f"{GOAL_PREFIX}{sid}") for lane, _row, sid in snap.running if lane not in current and f"{GOAL_PREFIX}{sid}" in failed
+        ]
     gave_up = [(lane, key) for lane, key in keys if lane not in scheduled]
     lanes = tuple(dict.fromkeys(lane for lane, _key in gave_up))
     return Exhausted(lanes, tuple(dict.fromkeys(lane for lane, key in gave_up if key in final)))
@@ -405,7 +412,8 @@ def _candidates(state: RunState, policy: Policy) -> list[Launch]:
     両方に使う。"""
     skip = _skip(state)
     eligible = _eligible(state, policy)
-    due, spent = continuing(state, eligible), exhausted(state, eligible)
+    due = continuing(state, eligible)
+    spent = exhausted(state, eligible, due)
     return [replace(a, due=due, spent=spent.lanes, final=spent.final) for a in eligible if a.key not in skip]
 
 

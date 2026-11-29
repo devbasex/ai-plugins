@@ -398,16 +398,25 @@ def own_only_detail(parts: Split, total: int, cap: int) -> str:
             lead + f"登録簿に別の作業の席が残る {held} 本は、続きの起動が席の確かめで断られ、食い違いを解くまで枠を占め続ける。"
             "登録を実行中の作業の席に戻せば、そのレーンは上限の判定を経ずに続きを起動できるので、上限を変えなくても、"
             "次の待ちの理由が示す対処で起動できるようになる。"
-            f"登録の席を空にした場合は、そのレーンも起動の許可が要るレーンに変わるので、上限を {parts.need_cap} 以上へ引き上げるまで"
-            f"起動できない。食い違いを解かずに上限を {parts.need_cap} 以上へ引き上げた場合も、ほかのレーンが必要な数の枠を空けるまでは"
-            "次の待ちの理由が示す対処（待機や復旧）が要り、別の席が残るレーンの続きの起動は届かないので、登録の食い違いは別に解く必要がある"
+            "登録の席を空にした場合は、そのレーンも起動の許可が要るレーンに変わる。次の対処は修正後の内訳で決まるので、次の待ちの理由に"
+            f"従う。別の席が残るレーンをすべて空にした場合は、上限を {parts.need_cap} 以上へ引き上げるまで起動できない。"
+            f"食い違いを解かずに上限を {parts.need_cap} 以上へ引き上げた場合も、ほかのレーンが必要な数の枠を空けるまでは次の待ちの理由が示す対処（待機や復旧）が要り、別の席が残るレーンの続きの起動は届かないので、登録の食い違いは別に解く必要がある"
         )
     elif parts.action == RECOVER:
         resume = "" if parts.cancelled else "か、席が残るレーンを再開する"
-        # いまの上限のまま閉じて稼働中の数を減らせるのは、席が残る `reopen` だけ（席の無いものは閉じた後の打ち直しも許可で待つ）
-        reopen = "か、「起動に失敗した」のリクエストを閉じて続きの起動を打ち直させる" if parts.seated_reopen else ""
+        # いまの上限のまま閉じて稼働中の数を減らせるのは、席が残る `reopen` だけ（席の無いものは閉じた後の打ち直しも許可で待つ）。
+        # 末尾の案内は席の有無を問わずに並べるので、枠を空けられるレーンの名前はここに書く
+        reopen = (
+            f"か、レーン {', '.join(parts.seated_reopen)} の「起動に失敗した」のリクエストを閉じて続きの起動を打ち直させる"
+            if parts.seated_reopen
+            else ""
+        )
         if parts.seated_final:
-            reopen += "か、打ち直しても同じになる失敗で止まったレーンの原因を除いて再開を指示する"
+            # 再開の指示は `ndf lanes start` が実行中の計画に指示を書く版から使える（`_reopen_note`）
+            reopen += (
+                f"か、打ち直しても同じになる失敗で止まったレーン {', '.join(parts.seated_final)} の原因を除いて、"
+                "再開の指示を書ける版で再開を指示する"
+            )
         text = (
             lead + f"作業中のレーンと続きの起動が予定されたレーンだけでは {parts.free} 本空かないので、"
             f"停止状態のレーンを復旧するか、作業の無いラッパーを止める{resume}{reopen}必要がある。"
@@ -446,15 +455,18 @@ def _reopen_note(parts: Split) -> str:
     食い違いを解いてからリクエストを閉じるよう書く。
 
     打ち直しても起動できない失敗（`RunState.final`。`Split.final`・`Split.clash_final`）は、リクエストを閉じても `_reopen_closed` が
-    候補に戻さないので、閉じる案内をしない。代わりに、原因を除き、ラッパーが動いていれば止めてから `ndf lanes start` で再開を指示する
-    よう書く。再開の指示で消えたレーンに分類されると、耐久ワークフローが前の起動の記録（`final` を含む）を忘れて起動し直すためである。"""
+    候補に戻さないので、閉じる案内をしない。この版の `ndf lanes start` は実行中の計画を断り、区切りで止めた計画を再開しても耐久
+    ワークフローは前の起動の記録（`final` を含む）を残したまま続くので、再開で起動し直せるとは書かない。原因を除いても今の
+    `ndf lanes run` の間は打ち直されないことと、前の起動の記録を忘れて起動し直す再開の指示は `ndf lanes start` が実行中の計画に
+    再開の指示を書く版で使えることを書く（#4575 の Task 6）。"""
     close = (
         "「起動に失敗した」のリクエスト（区切りで止めた計画では再開した後に開く）を `ndf lanes request close` で閉じると、"
         "耐久ワークフローが続きの起動を打ち直す"
     )
     restart = (
-        "リクエストの理由を読んで原因を除き、ラッパーが動いていれば `ndf relay stop <名前>` で止めてから "
-        "`ndf lanes start <計画のファイル>` で再開を指示すると、耐久ワークフローが前の起動の記録を忘れて起動し直す"
+        "リクエストの理由を読んで原因を除く。原因を除いても、今の `ndf lanes run` の間は打ち直されない。この版の `ndf lanes start` は実行中の計画を"
+        "断り、区切りで止めた計画を再開しても前の起動の記録は残る。前の起動の記録を忘れて起動し直す再開の指示は、`ndf lanes start` が"
+        "実行中の計画に再開の指示を書く版で使える"
     )
     final_clash = set(parts.clash_final)
     retry_clash = tuple(name for name in parts.clash if name not in final_clash)
@@ -513,18 +525,14 @@ def lanes_of(
     決め直さない。打ち直しの回数を使い切った起動は起動を決める側が外すので、上限の待ちの内訳と起動の対象が食い違わない。`spent` は、
     中止の起動を使い切ったレーンの名前で、起動を決める側（`run_decide.exhausted`。起動の手の `Launch.spent`）が決めた値を渡す。
     `final` は `spent` のうち打ち直しても起動できない失敗で止まったレーンの名前（`Launch.final`）。"""
-    lanes = tuple((launch.view_wrapper(view, name), any(r.state == RUNNING for r in rows[name])) for name in view.lanes)
-    seats = tuple(
-        (launch.view_wrapper(view, name), f"{view.lanes[name].machine_id}:{r.key}")
-        for name in view.lanes
-        for r in rows[name]
-        if r.state == RUNNING
-    )
-    wanted, gave_up, hopeless = set(due), set(spent), set(final)
-    scheduled = tuple(launch.view_wrapper(view, name) for name in view.lanes if name in wanted)
-    exhausted = tuple(launch.view_wrapper(view, name) for name in view.lanes if name in gave_up)
-    stopped = tuple(launch.view_wrapper(view, name) for name in view.lanes if name in hopeless)
+    # ラッパーの名前は直列化とハッシュで求めるので、レーンごとに 1 回だけ求めて各項目で使い回す
     names = tuple((launch.view_wrapper(view, name), name) for name in view.lanes)
+    lanes = tuple((wrapper, any(r.state == RUNNING for r in rows[name])) for wrapper, name in names)
+    seats = tuple((wrapper, f"{view.lanes[name].machine_id}:{r.key}") for wrapper, name in names for r in rows[name] if r.state == RUNNING)
+    wanted, gave_up, hopeless = set(due), set(spent), set(final)
+    scheduled = tuple(wrapper for wrapper, name in names if name in wanted)
+    exhausted = tuple(wrapper for wrapper, name in names if name in gave_up)
+    stopped = tuple(wrapper for wrapper, name in names if name in hopeless)
     return PlanLanes(
         view.machine_id,
         lanes,

@@ -667,7 +667,8 @@ def test_4575_a_scheduled_lane_refused_by_another_seat_shows_the_mismatch_instea
     assert (parts.foreign, parts.blocked, parts.working, parts.action, parts.need_cap) == (("w-b",), (), (), machine.RESOLVE_SEAT, 2)
     assert "上限を変えても起動できず登録の食い違いを確かめる必要があるレーン: w-b。" in got
     assert "登録を実行中の作業の席に戻せば、そのレーンは上限の判定を経ずに続きを起動できるので、上限を変えなくても" in got
-    assert "登録の席を空にした場合は、そのレーンも起動の許可が要るレーンに変わるので、上限を 2 以上へ引き上げるまで起動できない。" in got
+    assert "登録の席を空にした場合は、そのレーンも起動の許可が要るレーンに変わる。次の対処は修正後の内訳で決まるので、" in got
+    assert "別の席が残るレーンをすべて空にした場合は、上限を 2 以上へ引き上げるまで起動できない。" in got
     # 有効な席に戻せば、b は作業中に数えられ、上限を変えずに待てばよい
     valid = _split(own, {"w-b": {**listed["w-b"], "seat": "lane-b:r2"}}, "w-a", 1)
     assert (valid.foreign, valid.working, valid.action, valid.need_cap) == ((), ("w-b",), machine.WAIT, None)
@@ -709,7 +710,7 @@ def test_4575_a_used_up_continuing_launch_whose_seat_is_fixed_waits_for_the_requ
     got = machine.own_only_detail(valid, 1, 1)
     assert (valid.reopen, valid.foreign, valid.working, valid.action, valid.need_cap) == (("w-b",), (), (), machine.RECOVER, None)
     assert "「起動に失敗した」のリクエストを閉じるまで打ち直されないレーン: w-b。" in got
-    assert "「起動に失敗した」のリクエストを閉じて続きの起動を打ち直させる必要がある。" in got
+    assert "レーン w-b の「起動に失敗した」のリクエストを閉じて続きの起動を打ち直させる必要がある。" in got
     assert got.endswith(
         "。続きの起動を使い切ったレーン w-b は、「起動に失敗した」のリクエスト（区切りで止めた計画では再開した後に開く）を "
         "`ndf lanes request close` で閉じると、耐久ワークフローが続きの起動を打ち直す）"
@@ -720,7 +721,7 @@ def test_4575_a_used_up_continuing_launch_whose_seat_is_fixed_waits_for_the_requ
 
 def test_4575_a_final_continuing_failure_is_not_told_to_be_retried_by_closing_the_request():
     """実行中の計画で、b の続きの起動が打ち直しても起動できない失敗で止まれば、リクエストを閉じても打ち直されないので、`reopen` に
-    入れず、閉じる案内もせず、原因を除いて再開を指示する手順を書く。"""
+    入れず、閉じる案内もしない。この版の `ndf lanes start` は実行中の計画を断るので、再開で起動し直せるとも書かない。"""
     own = machine.PlanLanes(
         "plan:own", (("w-a", True), ("w-b", True)), seats=(("w-b", "lane-b:r2"),), plan="p6", spent=("w-b",), final=("w-b",)
     )
@@ -728,11 +729,12 @@ def test_4575_a_final_continuing_failure_is_not_told_to_be_retried_by_closing_th
     got = machine.own_only_detail(parts, 1, 1)
     assert (parts.final, parts.reopen, parts.working, parts.action) == (("w-b",), (), (), machine.RECOVER)
     assert "リクエストを閉じて続きの起動を打ち直させる" not in got
-    assert "打ち直しても同じになる失敗で止まったレーンの原因を除いて再開を指示する必要がある。" in got
+    assert "打ち直しても同じになる失敗で止まったレーン w-b の原因を除いて、再開の指示を書ける版で再開を指示する必要がある。" in got
     assert got.endswith(
         "。続きの起動が打ち直しても同じになる失敗で止まったレーン w-b は、リクエストを閉じても打ち直されない。リクエストの理由を読んで"
-        "原因を除き、ラッパーが動いていれば `ndf relay stop <名前>` で止めてから `ndf lanes start <計画のファイル>` で再開を指示すると、"
-        "耐久ワークフローが前の起動の記録を忘れて起動し直す）"
+        "原因を除く。原因を除いても、今の `ndf lanes run` の間は打ち直されない。この版の `ndf lanes start` は実行中の計画を断り、"
+        "区切りで止めた計画を再開しても前の起動の記録は残る。前の起動の記録を忘れて起動し直す再開の指示は、`ndf lanes start` が"
+        "実行中の計画に再開の指示を書く版で使える）"
     )
 
 

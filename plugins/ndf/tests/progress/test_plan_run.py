@@ -924,6 +924,18 @@ def test_4575_a_final_continuing_failure_is_handed_over_apart_from_a_retryable_o
     assert (act.spent, act.final) == (("b", "c"), ("b",))
 
 
+def test_4575_a_final_past_goal_does_not_make_a_retryable_answer_launch_final():
+    """同じスプリントで前の `/goal` の入れ直しが打ち直しても起動できない失敗で止まっていても、今の回答の後の next が打ち直せる失敗で
+    使い切ったなら、リクエストを閉じれば打ち直されるので、b を使い切ったレーンに載せ、打ち直されないレーンには載せない。"""
+    pol = Policy(poll=5, attempts=1)
+    snap = run_decide.Snapshot.of(
+        _snap(running=[("a", "r1", "s1"), ("b", "r1", "s2")], answered=[("a", "r1", "s1", 1), ("b", "r1", "s2", 1)])
+    )
+    state = RunState(snapshot=snap, failed=("goal:s2", "next:s2:1"), final=("goal:s2",))
+    act = run_decide._candidates(state, pol)[0]
+    assert (act.due, act.spent, act.final) == (("a",), ("b",), ())
+
+
 def test_4575_the_candidates_build_the_eligible_launches_once_for_the_schedule_too(monkeypatch):
     """起動の候補と続きの起動の予定は、計画の状態に合う手を 1 回だけ作って両方に使う（`/goal` の打てる回数を数え直さない）。"""
     calls = []
