@@ -1163,21 +1163,26 @@ sequenceDiagram
   - `ndf document-rebuild gate` と `ndf records reading check` の設定の照会（`release_config.read_pair`）は、どちらも PR の題・本文・コメント・HEAD を読む `pull_view` の直後に打つので、リリースのゲートと質問の照合を 1 回ずつ打つと、GraphQL がこれまでより計 2 回増える。`pull_view` の要求に載せないのは、`read_pair` がマージ先の設定を `refs/heads/{マージ先}` の式で、HEAD の設定を `{HEAD の SHA}:.ndf/project.json` の式で読み、その 2 つの値を `pull_view` の応答から得るためである。代わりの案は 2 つある。(a) `pullRequest` の選択の中で `baseRef.target` と `headRef.target` の `file(path:)` から 2 つの設定を読み、`pull_view` と `read_pair` を 1 回の GraphQL にまとめる。各コマンドの照会は増えず、照会の間に PR が更新される `PairMoved` も起きなくなる。ただし、`read_pair` の応答の形（`branch_file` と同じ `FileAt`・既定のブランチ・従来の保護の最新化の要否）を `pullRequest` の下の選択から組み直すことになり、`ndf ci merge`・`present`・`answer`・CD の判定の照会（同じ `read_pair` を使う）も同時に変わる。(b) `records reading check` は質問を組み直さず、`document-rebuild gate` が書いた質問の控えを読む。照会は増えないが、控えを書いた後に PR の HEAD の設定が変わっても、古い質問と照らして通してしまう。この設計は、照会の形をすべての呼び出し元でそろえることと、質問の照合が今の設定を読むことを優先して、+1 ずつを払う。(a) は `read_pair` のすべての呼び出し元がそろう実装の後（スプリントの終わりの cross-refactoring）に、1 回にまとめられるかを確かめる
   - MVV 判定で承認する設定（`pace: fast`・`auto`）では、`answer --by mvv` も正本に 3 行を書くために設定の照会を 1 回打つ。利用者の `answer` の行と同じ +1 で、合計は変わらない
   - PR 自身が配布の設定を変えるかは、設定の照会の同じ GraphQL の中で HEAD の `.ndf/project.json` も読んで見分けるので、照会は増えない。2 つのリリースの設定が違うときだけ、比較の GET（REST）が資料・質問・提示を組むコマンドごとに 1 回増える
-  - 資料の届き方の行は、メインディレクトリのファイルでなく、資料に記すコミットの `.ndf/` から読む（実装計画の Task 2 の表）。このため、資料を組むたびに、設定を読む Git の起動（`cat-file --batch`）が 1 回増える。一方、集計範囲の終点の参照は 1 度だけコミットの SHA へ解決し、設定・集計・資料の HEAD に共用する。これまで資料の HEAD を求めるために打っていた解決の 1 回は、これで要らなくなる。経路ごとの Git の起動の増減は次のとおりである
+  - 資料の届き方の行は、メインディレクトリのファイルでなく、資料に記すコミットの `.ndf/` から読む（実装計画の Task 2 の表）。このため、資料を組むたびに、設定を読む Git の起動（`cat-file --batch`）が 1 回増える。表の「範囲の終点の設定 +1」がこの 1 回である。一方、集計範囲の終点の参照は 1 度だけコミットの SHA へ解決し、設定・集計・資料の HEAD に共用する。これまで資料の HEAD を求めるために打っていた解決の 1 回は、これで要らなくなる。これとは別に、`materials` と `assemble` の CLI は、リリース方式・ブランチとタグの命名・バージョンの保存先を、メインディレクトリの HEAD のコミットの設定から読む（`_committed_strategy`）。このため、どの方式でも、打つたびに `cat-file --batch` がもう 1 回増える。表の「CLI の設定 +1」がこの 1 回である。経路ごとの Git の起動の増減は次のとおりである
 
     | 経路 | Git の起動の増減 | 内訳 |
     | --- | --- | --- |
-    | `release-steps materials`（`trunk`・`merge_base_branch`） | 0 | 設定の読み取り +1。範囲の終点の解決は、作業場所の HEAD との照合と資料の HEAD で 2 回打っていたのを 1 回にまとめて −1 |
-    | `release-steps materials`（`release_branch`） | 0 | 設定の読み取り +1。一時の作業場所で組んだコミットは SHA で受け取るので、資料の HEAD の解決が −1 |
-    | `release-steps materials`（`production_pr`） | +1 | 設定の読み取り +1。PR の HEAD の参照の解決は、資料の HEAD を求めていた解決を前へ移したもので、増減は無い |
-    | `release-steps assemble`（`trunk`・`merge_base_branch`） | +1 | 設定の読み取り +1。範囲の終点の解決は、資料の HEAD を求めていた解決を前へ移したもの。最終名のブランチの作成は、版上げのコミットを積むブランチの作成を検査の後へ移したもので、増減は無い |
-    | `release-steps assemble`（`release_branch`） | 0 | 設定の読み取り +1、資料の HEAD の解決 −1 |
+    | `release-steps materials`（`trunk`・`merge_base_branch`） | +1 | CLI の設定 +1。範囲の終点の設定 +1。範囲の終点の解決は、作業場所の HEAD との照合と資料の HEAD で 2 回打っていたのを 1 回にまとめて −1 |
+    | `release-steps materials`（`release_branch`） | +1 | CLI の設定 +1。範囲の終点の設定 +1。一時の作業場所で組んだコミットは SHA で受け取るので、資料の HEAD の解決が −1 |
+    | `release-steps materials`（`production_pr`） | +2 | CLI の設定 +1。範囲の終点の設定 +1。PR の HEAD の参照の解決は、資料の HEAD を求めていた解決を前へ移したもので、増減は無い |
+    | `release-steps assemble`（`trunk`・`merge_base_branch`） | +2 | CLI の設定 +1。範囲の終点の設定 +1。範囲の終点の解決は、資料の HEAD を求めていた解決を前へ移したもの。最終名のブランチの作成は、版上げのコミットを積むブランチの作成を検査の後へ移したもので、増減は無い |
+    | `release-steps assemble`（`release_branch`） | +1 | CLI の設定 +1。範囲の終点の設定 +1、資料の HEAD の解決 −1 |
     | `release-steps assemble` で、版上げのコミットが `.ndf/` の設定を変えたとき | 上の行に +1 | 版上げのコミットの設定を、push の前に読み直して検査する |
 
     設定をコミットから読むのは、作業場所の未コミットの変更を資料へ入れず、旧いキーとスキーマの検査も資料に記すコミットの設定に掛けるためである。代わりの案と、採らない理由は次のとおりである
     - (a) メインディレクトリか作業場所のファイルを読む: Git の起動は増えない。ただし、未コミットの変更や、資料に記すコミットと違う設定から届け先を組んでしまう
     - (b) 既にある Git の読み取りに設定の blob を同梱する: 範囲の集計が打つ `diff`・`log`・`rev-parse` は blob の中身を返さない。同じコミットを読む保存先のバージョンの読み取りは、保存先の種類ごとに形が違う（`plugin` はマニフェスト、`tag` はタグ）。そこへ載せると、保存先のアダプターが設定の読み取りまで抱える。参照の解決と設定の読み取りを 1 回の `cat-file --batch` にまとめる案もある。しかし、この案では行ごとに参照を解決し直すので、2 つの行の間で参照が進むと、別のコミットを読みうる
     - (c) GitHub の設定の照会（`branch_file`）で読む: `release_branch` の集計と、push の前の `assemble` が読むコミットは、まだ GitHub に無いので読めない
+
+    CLI の設定を HEAD のコミットから読むのは、作られる版上げの PR と承認資料を、利用者が編集中の未コミットの設定で変えないためである。同じコミットから打てば、同じ PR と資料になる。代わりの案と、採らない理由は次のとおりである
+    - (d) メインディレクトリのファイルを読む（これまでの `_strategy`）: Git の起動は増えない。ただし、未コミットの方式や命名の変更で、版上げの PR と資料が変わる
+    - (e) 範囲の終点の設定と 1 回の `cat-file --batch` で読む: 範囲の終点のコミットは、CLI の設定で決めたリリース方式によって決まる（`release_branch` は一時の作業場所で組んだコミット、`production_pr` は PR の HEAD）。そのため、CLI の設定を読む時点では終点が決まっておらず、同じ起動に載せられない
+    - (f) 共通の git ディレクトリを求める起動（`rev-parse --git-common-dir`）と 1 回にまとめる: `rev-parse` は blob の中身を返さない
   - 却下を記録した `answer` は、正本の投稿の後に `hub.dequeue` を呼ぶ。そのため、却下 1 回につき GraphQL の読み取り（`isInMergeQueue` と PR の ID）が 1 回と、外す意図と外した結果の記録のコメント（REST の書き込み +2）が増える。PR がキューにあれば、外す変更（GraphQL）がさらに 1 回増える。記録を書くのは、却下の読み直しと外す変更の間に再承認で入れ直された項目を、新しい承認の待ちが入れ直せるようにするためである。却下は承認に比べてまれなので、承認の経路の費用は変わらない。却下の投稿の前に打つ設定の照会の `isInMergeQueue` で代えないのは、照会の後にキューへ追加された PR を見落とすためである（「却下とキューへの追加が重なるとき」）。承認の記録では増えない
   - `ndf ci merge` は、`merge.method: merge-queue` でキューへ追加したときだけ、追加の後にコメントの一覧を 1 回読み直す（却下との重なりを見つけるため）。直接マージする `direct`・`strict` では増えない
   - `--approved-config` を受けた `ndf ci merge` は、キューへ追加した後、PR がキューを出るまで、設定の照会（GraphQL）を N 回読む。N は待つ長さで決まる。間隔は方針 `test-triage.check-wait` である。上限は、キューへ追加した時刻から数える `ci_budget` の既定の秒で、打ち直しても延びない。これまでは `ci_pending` で終わり、キューの完了をだれも確かめていなかった分である。CLI の起動は増えない（同じ `ndf ci merge` の中で待つ）が、その CLI がキューの完了まで動き続ける
