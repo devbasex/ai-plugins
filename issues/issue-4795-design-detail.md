@@ -456,7 +456,7 @@ plugins/ndf/
 | `present` | 同上 | 変更 | `(hub: GitHub, number: int, material: str, pair: ConfigPair, merger: Merger, reask: bool = False) -> Presented` | 却下の保留の確かめ → 古い形の分岐 → 資料の照合 → 提示を省く判定 → 提示の順に進む |
 | `Shown` | 同上 | 変更 | `NamedTuple(head, material_sha256=None, presentation: Optional[int]=None, after: Optional[str]=None, judged: Optional[Fixed]=None)` | 回答のコマンドが運ぶ値 |
 | `Answered` | 同上 | 新設 | `NamedTuple(judgment, merge_approval: Optional[str], dequeue: Optional[str], origin: int)` | `answer` と `resume` の結果 |
-| `answer` | 同上 | 変更 | `(hub: GitHub, number: int, value: str, by: str, shown: Shown, pair: ConfigPair, merger: Merger, writer: str = WRITER_ANSWER) -> Answered` | 照合し、正本を書き、有効かを読み直す。却下なら、写しより先に `hub.dequeue` を直接呼んでキューから外す（`dequeue_recorded` は使わない）。その後に写しを作る |
+| `answer` | 同上 | 変更 | `(hub: GitHub, number: int, value: str, by: str, shown: Shown, pair: ConfigPair, merger: Merger, writer: str = WRITER_ANSWER) -> Answered` | 照合し、正本を書き、有効かを読み直す。却下なら、写しより先に `dequeue_recorded`（`entry_at` なし、根拠は却下の正本）でキューから外す。その後に写しを作る |
 | `resume` | 同上 | 新設 | `(hub: GitHub, number: int, origin: int, pair: ConfigPair, merger: Merger) -> Answered` | 元の回答から写しだけを補い、却下なら `dequeue_recorded` で確かめた項目にだけキューから外す |
 | `rejected_hold` | 同上 | 新設 | `(comments: Sequence[Authored], viewer: Viewer, pair: ConfigPair, merger: Merger) -> Optional[int]` | 設計文書の「資料の照合で止まる場合の却下の再開」の 5 つの条件がそろえば、却下の正本の ID を返す |
 | `judged` | 同上 | 変更 | `(hub: GitHub, pull: Pull, now: Now, human_only: bool = False) -> Read` | CD の判定に判定の時点の値を渡す |
@@ -474,11 +474,13 @@ plugins/ndf/
   - 副作用: 提示するときだけ投稿 1 回。古い形の記録があるときだけタイムラインの GraphQL 1 回
 - `answer`
   - 事前条件: `by == "user"` なら `shown.presentation` と `shown.after` がある。`by == "mvv"` なら `shown.judged` がある
-  - 事後条件: 照合（提示が最新か・4 行・書き手）が 1 つでも通らなければ、どちらの証跡も書かずに `TrailError`（MVV 判定は `JudgmentStale`）。正本を書いた後の読み直しで自分が有効な最新の回答でなければ写しを書かずに `TrailError`。却下では、写しより先に `hub.dequeue` を `entry_at` なしで直接呼ぶ。`dequeue_recorded` は呼ばず、外す意図と結果の記録も書かない。外す処理と写しの投稿は、片方が失敗してももう片方を試みる
-    - 直接呼んでよい理由: この呼び出しは、却下の正本を書き、読み直しで却下が有効な最新の回答だと確かめた直後に行う。そのため、その時点でキューにある項目は、どれも却下より前の承認から入ったもので、外すのが正しい。項目を確かめて守る相手（却下より後の承認で入れ直した項目）がまだ無いので、追加時刻の確認も、新しい承認の側が入れ直すための意図と結果の記録も要らない（設計文書の「確かめた項目にだけ外す」の、渡す値が無い呼び出し）。`resume` は、時間を置いて打たれ、その間に後の承認で入れ直された項目がありうるので、`dequeue_recorded` を使う
-  - 副作用: 正本・写しの投稿と、却下のときだけキューの GraphQL
+  - 事後条件: 照合（提示が最新か・4 行・書き手）が 1 つでも通らなければ、どちらの証跡も書かずに `TrailError`（MVV 判定は `JudgmentStale`）。正本を書いた後の読み直しで自分が有効な最新の回答でなければ写しを書かずに `TrailError`。却下では、写しより先に `dequeue_recorded` を `entry_at` なしで呼び、根拠（`basis`）に却下の正本の ID を渡す。外す意図と外した結果の記録は `resume` と同じく書く。外す処理と写しの投稿は、片方が失敗してももう片方を試みる
+    - `dequeue_recorded` を使う理由: 却下を読み直してから外す変更を送るまでの間にも、利用者が再承認し、そのマージのコマンドが PR をキューへ入れ直すことがある。コメントの読み直しと GitHub の外す変更は別の要求なので、その間の入れ直しを防げない。外す意図と結果を記録しておけば、新しい承認の待ちが、設計文書の「確かめた項目にだけ外す」の条件で自分の項目が外されたと分かり、1 回だけ入れ直せる。根拠が却下なので、却下より前の承認の待ちは、承認が今は有効でないため入れ直さない
+    - `entry_at` を渡さない理由: 却下の前に読んだ照会の追加時刻は、却下の後にキューにある項目を確かめる値にならない。照会の後に入った却下より前の承認の項目も外す必要があるので、項目を確かめずに外し、守る相手の回復は上の記録に任せる
+  - 副作用: 正本・写しの投稿と、却下のときだけキューの GraphQL と外す意図・結果の投稿 2 回
 - `resume`
   - 事後条件: 写しの対象と `reaches` は元の提示が固定した値から取る。却下では、4 行の照合が通らなくても、後の承認が無ければ `dequeue_recorded` で確かめた項目にだけ外す。後の承認があれば `superseded`
+  - 事後条件（失敗のとき）: 写しの投稿と外す処理のどちらか、または両方が失敗したら、`next` を返さない。`--resume` を返すのは最初の `answer` だけで、`--resume` の結果からは打ち直しを返さない。GitHub の障害や権限の不足が続くとき、CLI の起動と GitHub への要求を繰り返さずに、止まった理由を利用者へ届けるためである。両方が失敗したときは、`outputs.merge_approval: failed` と `outputs.dequeue: failed` を両方返し、理由には外す処理の失敗を先に書く（PR がキューに残ると本番へマージされうるため）
 
 ### 異常系の処理
 
@@ -492,8 +494,8 @@ plugins/ndf/
 | `answer` | MVV 判定の後に変わった | HEAD・マージ先・設定 | `--presented`・`--judged-*` と `pair` の比較 | 止める（`JudgmentStale`） | `stopped`（`approval_stale`）と `routes.retry` | 工程が流し直す |
 | `answer` | 写しを書けない | REST の失敗 | `write_answer_row` | 正本を残して止める | `stopped`、`outputs.merge_approval: failed`、`next` に `--resume` | `--resume` で補う |
 | `resume` | 写しをまた書けない | REST の失敗が続く | `write_answer_row` | 正本を残して止める | `stopped`、`outputs.merge_approval: failed`、`next` 無し。理由に正本が残ることと写しを補うコマンドを書く | 自動では打ち直さない。原因を直した後に理由のコマンドか `present` から続ける |
-| `answer` | キューから外せない | GraphQL の失敗 | `hub.dequeue`（直接の呼び出し） | 正本を残し、写しの投稿を試みてから止める | `stopped`、`outputs.dequeue: failed`、`next` に却下への `--resume` | `--resume` で外す（`--resume` は `dequeue_recorded` を使う） |
-| `resume` | キューから外せない | GraphQL の失敗 | `dequeue_recorded` | 正本を残して止める | `stopped`、`outputs.dequeue: failed`、`next` に却下への `--resume` | `--resume` で外す |
+| `answer` | キューから外せない | GraphQL の失敗・外す意図の記録の失敗 | `dequeue_recorded` | 正本を残し、写しの投稿を試みてから止める | `stopped`、`outputs.dequeue: failed`、`next` に却下への `--resume`（写しも失敗していれば、同じ `--resume` が両方を補う） | `--resume` を 1 回打つ |
+| `resume` | キューから外せない（写しの投稿も失敗した場合を含む） | GraphQL の失敗・外す意図の記録の失敗が続く | `dequeue_recorded` | 正本を残して止める | `stopped`、`outputs.dequeue: failed`、`next` 無し。理由に、PR がキューに残っている（マージされうる）こと、外す処理の失敗の内容、原因を直した後に打つ `answer --resume <元の回答のコメントの ID>` を書く。写しも失敗していれば `outputs.merge_approval: failed` を併せて返す | 自動では打ち直さない。会話のセッションは理由を利用者へ伝え、原因を直した後に理由のコマンドを 1 回打つ |
 | `answer`・`resume` | 外す前にマージされた | キューが先に完了した | `Dequeued.merged` | 止める（`TrailError`） | 理由にマージコミットの SHA | 戻せない。利用者へ伝える |
 
 ### 処理の手順
@@ -539,8 +541,8 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `cmd_present`（`test_trail.py`） | 処理の手順の表の 5 行の出力が `result.schema.json` と `result.answer_errors` を満たす | `--reask` で新しいコメントを書かない | 資料が古いと `TrailError` |
-| `answer`（`test_trail.py`） | 承認で正本と写しが 1 件ずつ | 再送で正本が増えない | 照合・書き手・先の回答・MVV 判定の後の変化・写しの失敗・外せないの各行 |
-| `resume` | 写しだけを 1 件書く | 2 回目で `already` | 打ち直しの間の却下で `TrailError`。後の承認があると `superseded`。写しの投稿の失敗では `next` を返さない |
+| `answer`（`test_trail.py`） | 承認で正本と写しが 1 件ずつ。却下で、偽の GitHub に届く要求の順が「正本の投稿 → 読み直し → 外す意図の投稿 → 照会 → 外す → 結果の投稿 → 写しの投稿」 | 再送で正本が増えない。却下の読み直しの後、外す変更の前に承認 B のコマンドが PR を入れ直す順で、外した結果の記録が残り、B の待ちが 1 回だけ入れ直す | 照合・書き手・先の回答・MVV 判定の後の変化・写しの失敗・外せないの各行 |
+| `resume` | 写しだけを 1 件書く | 2 回目で `already` | 打ち直しの間の却下で `TrailError`。後の承認があると `superseded`。写しの投稿の失敗では `next` を返さない。外す処理だけが失敗しても `next` を返さない（`answer` の外す処理の失敗から `--resume` を打ち、そこでも失敗させる順で、`--resume` が 1 回だけ打たれる）。写しと外す処理の両方を失敗させると、`next` 無しで `merge_approval`・`dequeue` の両方が `failed` になる |
 | `judge`（`test_release_approval.py`） | 4 行が同じ利用者の承認を数える | 3 行を持つ MVV 判定を提示の ID なしで数える | 設定の版・主体・マージ先が違えば数えず、`stale` を返す |
 
 ## workflow の起動と待ち（`release-steps dispatch-merge`）
