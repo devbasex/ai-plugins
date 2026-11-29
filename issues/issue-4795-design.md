@@ -140,9 +140,11 @@ graph TD
 | PR のマージ先が設定の本番のブランチと異なる（形・`tag`・`github_release` によらない） | 「{マージ先} へマージ」だけ。届く先の括弧も `after_merge` も付けない | `develop` 宛ての PR で `develop へマージ` |
 | 形が `package-plugin` で、`tag` が値を持ち `github_release` が真 | 「タグと GitHub Release を作って公開」 | ai-plugins（今と同じ） |
 | 形が `package-plugin` で、`tag` が値を持ち `github_release` が偽 | 「タグを作って公開」 | — |
-| 形が `package-plugin` 以外で、`tag` が値を持つ | 形の行の `approve`（今と同じ文） | `service` で「本番ブランチへマージして環境へ反映」 |
+| 形が `package-plugin` 以外で、`tag` が値を持ち `github_release` が真 | 形の行の `approve` に「し、タグと GitHub Release を作る」を続ける | `service` で「本番ブランチへマージして環境へ反映し、タグと GitHub Release を作る」 |
+| 形が `package-plugin` 以外で、`tag` が値を持ち `github_release` が偽 | 形の行の `approve` に「し、タグを作る」を続ける | `service` で「本番ブランチへマージして環境へ反映し、タグを作る」 |
 | `tag` が `null`（形・`github_release` によらない） | 「{マージ先} へマージ（届く先: {本番の自動の届け先の `target` を `・` で並べたもの}）」の後に、形の行の `after_merge` があれば「し、{after_merge}」を続ける。届け先が無ければ括弧を付けない | `package-plugin` で `main へマージ（届く先: main ブランチ（install.sh が取得）・GitHub Pages のインストーラ）`。`mobile` で `main へマージし、アプリをストアの審査に提出` |
 
+- `package-plugin` 以外の形でも、`tag` が値を持てばタグと GitHub Release の有無を文に入れる。マージの後の公開（`tagging._publish_at`）は、形を問わず、`tag` の書式でタグを作り、`github_release` が真なら GitHub Release も作るためである。これまでの `approve` の固定の文だけでは、承認する人が読まないタグと GitHub Release の作成まで承認した扱いになる
 - `tag` が `null` で `github_release` が真の設定は、GitHub Release を問わない。`release-steps publish` が、タグの書式が無いと GitHub Release を作らずに `not_applicable` で止まるためである（「今の姿」）。この設計では公開処理を変えない
 - 受け入れ条件 1・2（タグも GitHub Release も問わず、ブランチ名と届け先を含む）は、`tag` が `null` のすべての形に当てる。形によって条件を外さない
 - 表の {マージ先} は、対象の PR の実際のマージ先（`base_ref`）である。質問を組むコードの呼び出し元が PR から読んで渡し、設定の本番のブランチ名で置き換えない
@@ -833,7 +835,7 @@ sequenceDiagram
 
 | 代表のリポジトリ | 設定の要点 | 直した後に起きること | この種類で扱えなくなること |
 | --- | --- | --- | --- |
-| Web サービス | 形は `service`。本番ブランチへのマージで CD が環境へ反映する | `tag` を持てば質問の文は今と同じ。`tag` が `null` なら、本番のブランチ名と届け先を含む文になる。承認を 1 回記録すれば、workflow が扱う設定は workflow が、それ以外は `ndf ci merge` がマージする | 無し |
+| Web サービス | 形は `service`。本番ブランチへのマージで CD が環境へ反映する | `tag` を持てば、今の文に、作るタグ（`github_release` が真なら GitHub Release も）を続けた文になる。`tag` が `null` なら、本番のブランチ名と届け先を含む文になる。承認を 1 回記録すれば、workflow が扱う設定は workflow が、それ以外は `ndf ci merge` がマージする | 無し |
 | モバイルアプリ | 形は `mobile`。届け先は手動の行（ストアへの提出） | `tag` が `null` なら「{本番のブランチ} へマージし、アプリをストアの審査に提出」を問う。届け先が手動だけなので、写しは書かず `not_required` と返る | 無し |
 | 業務文書だけ | 形は `document`。置き先のシステムへ提出する | `tag` が `null` なら、本番のブランチ名に「置き先のシステムへ提出」を続けて問う。承認の記録の動きは `service` と同じ規則で決まる | 無し |
 
@@ -851,7 +853,7 @@ sequenceDiagram
 | 条件 1（`github_release` だけが真） | `tag` が `null` で `github_release` が真の設定で、質問と資料が GitHub Release を問わない | GitHub Release の作成を問うと落ちる |
 | 条件 3 | `tag` と `github_release` がそろう `package-plugin` の設定で、質問と「承認する」の説明が今と同じ文になる。資料の届き方は「タグと GitHub Release を作って公開」と、`pickup` の取得経路（パッケージの登録先やマーケットプレイス）の両方を含む | 常にマージで届く文を返す、資料から取得経路を落とすと落ちる |
 | 条件 1・2（マージ先） | マージ先が設定の本番のブランチでない PR で、質問が PR の実際のマージ先を問い、本番のブランチ名と届く先を含まない | 設定の本番のブランチ名を問うと落ちる |
-| 条件 3 の外の組み合わせ | `package-plugin` で `tag` だけを持つ設定で、タグだけを問う | 両方を問う文のままだと落ちる |
+| 条件 3 の外の組み合わせ | `package-plugin` で `tag` だけを持つ設定で、タグだけを問う。`service` で `tag` と `github_release` がそろう設定では `approve` の文に「タグと GitHub Release を作る」が続き、`tag` だけなら「タグを作る」が続く。資料の届き方の行も同じ文になる | 両方を問う文のままだと落ちる。`package-plugin` 以外で `approve` の文だけを返し、タグと GitHub Release を問わないと落ちる |
 | 条件 4 | 形が `None`・表に無い名前・`desktop` で `FormMissing` になる | 既定の文へ落とすと落ちる |
 | 条件 5・8 | 主体が `ndf ci merge` の設定で、`release-steps answer --by user` の後、`ndf ci merge` の承認の判定が承認を返す。`outputs.merge_approval` が `written` | 写しを書かないと落ちる |
 | 条件 5（MVV 判定） | `--by mvv` の回答は、提示が無くても、資料の SHA-256 も `--presentation` も受けずに正本だけを書き、`not_required` を返す | MVV 判定にも提示の照合をかけて止まる、写しを書くと落ちる |
