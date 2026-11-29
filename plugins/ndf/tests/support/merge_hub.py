@@ -112,6 +112,10 @@ class MergeHub:
                 out[key] = None
         return found, out, []
 
+    def trusts(self, authored: Authored) -> bool:
+        """書き手の関係が `OWNER` のコメントを信用する（`GitHub.trusts` の代わり）。"""
+        return authored.association == "OWNER"
+
     def viewer(self) -> Viewer:
         return Viewer(self.login, self.account_id)
 
@@ -162,10 +166,7 @@ class MergeHub:
 
 
 class ReleaseHub(MergeHub):
-    """`release-steps present`・`answer` も打てる偽物。書き手の関係が `OWNER` のコメントを信用する（`GitHub.trusts` の代わり）。"""
-
-    def trusts(self, authored: Authored) -> bool:
-        return authored.association == "OWNER"
+    """`release-steps present`・`answer` も打てる偽物。信用する書き手の扱い（`trusts`）は `MergeHub` と同じ。"""
 
 
 def _pull_node(p: Pull) -> dict[str, Any]:
