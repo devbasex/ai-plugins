@@ -286,6 +286,13 @@ def _pointed(decl: Mapping[str, Any], sprint_plans: Mapping[str, Mapping[str, An
     return sprint_plans[decl["sprint_plan"]] if "sprint_plan" in decl else None
 
 
+def _sprint_input_errors(
+    decls: Sequence[Mapping[str, Any]], given: Mapping[str, Mapping[str, Any]], existing: Collection[str] = ()
+) -> list[str]:
+    """渡したスプリント実行計画の I31〜I33 と、レーンとの対応の I34 に当たる箇所（create_plan と add_lane で共通）。"""
+    return [e for sp in given.values() for e in sprint_plan_errors(sp)] + link_errors(decls, given, existing)
+
+
 def _lane_added(
     repo: str,
     plan_name: str,
@@ -319,7 +326,7 @@ def create_plan(
     names = [d["name"] for d in doc["lanes"]]
     dup = sorted({n for n in names if names.count(n) > 1})
     _refuse_if([f"レーン名が重なる: {', '.join(dup)}"] if dup else [])
-    _refuse_if([e for sp in given.values() for e in sprint_plan_errors(sp)] + link_errors(doc["lanes"], given))
+    _refuse_if(_sprint_input_errors(doc["lanes"], given))
     seeds = {d["name"]: lane_seeds(d, given) for d in doc["lanes"]}
     works = {d["name"]: _work_keys(seeds[d["name"]]) for d in doc["lanes"] if "sprint_plan" in d}
     resolved = {d["name"]: resolve_after(_after_of(d), works) for d in doc["lanes"]}
@@ -482,7 +489,7 @@ def add_lane(
     before = _errors_now(conn, pid)
     given = {} if sprint_plan is None else {sprint_plan.doc["name"]: sprint_plan.doc}
     existing = [spec.sprint_plan for spec in view.lanes.values() if spec.sprint_plan is not None]
-    _refuse_if([e for sp in given.values() for e in sprint_plan_errors(sp)] + link_errors([decl], given, existing))
+    _refuse_if(_sprint_input_errors([decl], given, existing))
     after, errs = resolve_after(_after_of(decl), _works_by_lane(view, rows), _gone_works(view, rows))
     _refuse_if(errs)
     changed: dict[str, list[str]] = {}
