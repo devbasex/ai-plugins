@@ -268,7 +268,7 @@ def _live(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]]) -> list[tupl
 
 
 def _answered_item(name: str, row: lane.LaneRow, sid: Any) -> tuple[Any, ...] | None:
-    """回答の後の続きの項目 `(レーン名, 作業の鍵, 子の ID, 回答の番号)`。続きを待たない作業は None。"""
+    """回答の後の続きの項目 `(レーン名, 作業のキー, 子の ID, 回答の番号)`。続きを待たない作業は None。"""
     return (name, row.key, sid, row.answered_seq) if row.awaiting_next else None
 
 
@@ -333,8 +333,7 @@ def _recovering(
     生死の判定が読んでいれば打ち直さない。判定が一覧を読まない計画でも、一度は確かめる）。"""
     with _conn(spec) as conn:
         view, rows = lane.read_view(conn, spec["plan_id"])
-    listing = found.wrappers()
-    cancelled = view.state == run_decide.CANCELLED
+    read = _Reread(spec, found, found.wrappers(), observed, view.state == run_decide.CANCELLED)
     asking = {r.lane for r in view.open_requests() if r.body.get("kind") in ASKING_KINDS}
     done = set(settled)
     active = {str(r.sprint_id): (name, r) for name, r in _live(view, rows)}
@@ -346,27 +345,30 @@ def _recovering(
         if sid in answered or pending:
             answered[sid] = _answered_item(name, r, sid)
         if pending:
-            works.append(_work_of(spec, found, listing, observed, name, r, sid, cancelled, name in asking))
+            works.append(_work_of(read, name, r, sid, name in asking))
     ended = tuple(sid for sid in targets if sid not in active)
     return Recovered(works, answered, ended, tuple(view.lanes), view.state, lane.wakeable_lanes(view, rows))
 
 
-def _work_of(
-    spec: dict[str, Any],
-    found: liveness.Probes,
-    listing: Mapping[str, Mapping[str, Any]] | None,
-    observed: Mapping[str, Mapping[str, Any] | None],
-    name: str,
-    row: lane.LaneRow,
-    sid: str,
-    cancelled: bool,
-    held: bool,
-) -> dict[str, Any]:
-    """済んでいない再開の指示のある実行中の作業 1 件を分類し、`Recovered.works` の記録を組み立てる。`listing` はラッパーの
-    一覧（読めなければ None）、`held` はそのレーンに質問かリリース承認のリクエストが開いているか。"""
-    running = listing is not None and liveness.wrapper_running(listing.get(found.wrapper_name(name)))
-    sprint = functools.partial(_sprint_of, spec, sid, observed)
-    kind = liveness.classify(liveness.Materials(listing is not None, running, cancelled, row.awaiting_next, held, sprint))
+@dataclass(frozen=True)
+class _Reread:
+    """`_recovering` の 1 回の読み直しで、分類する作業のすべてが共有する値。`listing` はラッパーの一覧（読めなければ None）、
+    `cancelled` は計画が中止されたか。"""
+
+    spec: dict[str, Any]
+    found: liveness.Probes
+    listing: Mapping[str, Mapping[str, Any]] | None
+    observed: Mapping[str, Mapping[str, Any] | None]
+    cancelled: bool
+
+
+def _work_of(read: _Reread, name: str, row: lane.LaneRow, sid: str, held: bool) -> dict[str, Any]:
+    """済んでいない再開の指示のある実行中の作業 1 件を分類し、`Recovered.works` の記録を組み立てる。`held` はそのレーンに
+    質問かリリース承認のリクエストが開いているか。"""
+    listing = read.listing
+    running = listing is not None and liveness.wrapper_running(listing.get(read.found.wrapper_name(name)))
+    sprint = functools.partial(_sprint_of, read.spec, sid, read.observed)
+    kind = liveness.classify(liveness.Materials(listing is not None, running, read.cancelled, row.awaiting_next, held, sprint))
     return {
         "lane": name,
         "row": row.key,
