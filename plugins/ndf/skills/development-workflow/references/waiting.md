@@ -333,7 +333,7 @@ bash -c 'until [ -e "$1.done" ]; do [ "$SECONDS" -lt "$2" ] || exit 124; sleep 5
 
 ```bash
 # Bash の run_in_background: true で起動する（フォアグラウンドで打たない）。引数は所有者・リポジトリ・PR の番号・上限の秒数（3600）
-bash -c 'f=0; while :; do t=$(($4-SECONDS)); [ "$t" -gt 0 ] || exit 124; s=$(gh api graphql -f query="query(\$o:String!,\$r:String!,\$n:Int!){repository(owner:\$o,name:\$r){pullRequest(number:\$n){state isInMergeQueue}}}" -f o="$1" -f r="$2" -F n="$3" -q ".data.repository.pullRequest | \"\(.state) \(.isInMergeQueue)\"" & p=$!; (k=0; while [ "$k" -lt "$t" ] && kill -0 "$p" 2>/dev/null; do sleep 1; k=$((k+1)); done; kill "$p" 2>/dev/null) >/dev/null 2>&1 & wait "$p"); c=$?; [ "$c" -eq 0 ] || [ "$SECONDS" -lt "$4" ] || exit 124; if [ "$c" -ne 0 ]; then f=$((f+1)); [ "$f" -lt 2 ] || exit 2; else f=0; case "$s" in "MERGED "*) exit 0;; "OPEN true") ;; *) echo "$s"; exit 3;; esac; fi; t=$(($4-SECONDS)); [ "$t" -gt 0 ] || exit 124; sleep $((t<60?t:60)); done' _ <所有者> <リポジトリ> <PR の番号> 3600; rc=$?; echo "exit=$rc"; exit "$rc"
+bash -c 'f=0; while :; do t=$(($4-SECONDS)); [ "$t" -gt 0 ] || exit 124; s=$(gh api graphql -f query="query(\$o:String!,\$r:String!,\$n:Int!){repository(owner:\$o,name:\$r){pullRequest(number:\$n){state isInMergeQueue}}}" -f o="$1" -f r="$2" -F n="$3" -q ".data.repository.pullRequest | \"\(.state) \(.isInMergeQueue)\"" & p=$!; (trap "kill \$z 2>/dev/null; exit 0" TERM; sleep "$t" & z=$!; wait "$z"; kill "$p" 2>/dev/null) >/dev/null 2>&1 & w=$!; wait "$p"; c=$?; kill "$w" 2>/dev/null; exit "$c"); c=$?; [ "$SECONDS" -lt "$4" ] || exit 124; if [ "$c" -ne 0 ]; then f=$((f+1)); [ "$f" -lt 2 ] || exit 2; else f=0; case "$s" in "MERGED "*) exit 0;; "OPEN true") ;; *) echo "$s"; exit 3;; esac; fi; t=$(($4-SECONDS)); [ "$t" -gt 0 ] || exit 124; sleep $((t<60?t:60)); done' _ <所有者> <リポジトリ> <PR の番号> 3600; rc=$?; echo "exit=$rc"; exit "$rc"
 ```
 
 | 終了コード | PR の状態 | 待った側がすること |
@@ -356,8 +356,11 @@ bash -c 'f=0; while :; do t=$(($4-SECONDS)); [ "$t" -gt 0 ] || exit 124; s=$(gh 
 gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){timelineItems(last:1,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{... on RemovedFromMergeQueueEvent{createdAt reason actor{login}}}}}}}' -f o=<所有者> -f r=<リポジトリ> -F n=<PR の番号> -q '.data.repository.pullRequest.timelineItems.nodes'
 ```
 
-見張りの処理は、1 秒ごとに照会が終わったかを確かめ、残りの秒数を過ぎると照会を止める。照会が先に終わると、見張りの処理も 1 秒以内に終わるので、
-処理は残らない。照会が失敗して上限も過ぎていれば、止められたか失敗したかによらず、上限に達したとして 124 で終わる。
+見張りの処理は、照会ごとに残りの秒数の `sleep` を 1 回だけ起動し、眠り終えたら照会を止める。照会が先に終わると、見張りの処理へ TERM を送り、
+見張りの処理は `trap` で自分の `sleep` を止めてから終わるので、処理は残らない。`sleep` の起動は照会 1 回につき 1 回で、照会が応答しなくても増えない。
+macOS の標準の bash 3.2 には `wait -n` が無いため、照会と期限のどちらが先に終わったかは、この `trap` で扱う。
+締切は、照会の回数や `sleep` の回数でなく、シェルの経過秒数 `SECONDS` で判定する。照会が成功しても、結果を読む前に同じ締切を確かめ、
+上限を過ぎていれば結果によらず 124 で終わる。上限の後に届いた `MERGED` で、後続の工程を始めないためである。
 
 照会は 60 秒ごとに 1 回で、上限の 3600 秒まで待っても約 60 回である。ループはバックグラウンドで動くので、待つ間に会話の文脈を読み直す呼び出しは増えない（上の「待ちの費用」）。
 
