@@ -99,6 +99,17 @@ def _strategy(args: argparse.Namespace) -> branch_strategy.Strategy:
     return branch_strategy.load(_main_dir(args))
 
 
+def _committed_strategy(args: argparse.Namespace) -> branch_strategy.Strategy:
+    """メインディレクトリの HEAD のコミットのブランチ戦略の設定（`assemble`・`materials` が使う）。
+
+    リリース方式・ブランチとタグの命名・バージョンの保存先は、作られる版上げの PR と承認資料を決めるので、利用者が編集中の未コミットの
+    設定を読まない。同じコミットから打てば、同じ PR と資料になる（PR 4854 の r5-5）。git の外では `--root` のファイルを読む。"""
+    common = _root_common_dir(args)
+    if common is None:
+        return branch_strategy.load(Path(args.root))
+    return branch_strategy.load_at_commit(git_mod.Git(common.parent), "HEAD")
+
+
 def _remote_name(args: argparse.Namespace) -> str:
     """メインディレクトリの設定のリモート名（#3615 の決定 9）。"""
     return git_mod.remote_of(_main_dir(args))
@@ -116,7 +127,7 @@ def _target(args: argparse.Namespace, remote: str) -> assemble.Target:
 
 def cmd_assemble(args: argparse.Namespace) -> dict:
     remote = _remote_name(args)
-    return assembled(assemble.assemble(Path(args.root), _hub(args, remote), _target(args, remote), _strategy(args)))
+    return assembled(assemble.assemble(Path(args.root), _hub(args, remote), _target(args, remote), _committed_strategy(args)))
 
 
 def assembled(built: assemble.Built) -> dict:
@@ -129,7 +140,7 @@ def assembled(built: assemble.Built) -> dict:
 
 def cmd_materials(args: argparse.Namespace) -> dict:
     remote = _remote_name(args)
-    facts = assemble.collect(Path(args.root), _hub(args, remote), _target(args, remote), _strategy(args))
+    facts = assemble.collect(Path(args.root), _hub(args, remote), _target(args, remote), _committed_strategy(args))
     text = materials_decide.render(facts)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")

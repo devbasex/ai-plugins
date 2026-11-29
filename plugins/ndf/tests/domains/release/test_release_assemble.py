@@ -224,6 +224,56 @@ def test_pr_4854_collect_ignores_uncommitted_setting(tmp_path: Path) -> None:
     assert "新しい配布先" not in [d.target for d in facts.deliveries]
 
 
+def test_pr_4854_cli_reads_the_committed_strategy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 4854 の r5-5: `materials`・`assemble` の CLI は、メインディレクトリの未コミットの設定でなく HEAD のコミットの設定を読む。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    editing = _plugin_on_develop()
+    editing["release"] = {**editing["release"], "form": "desktop"}  # 扱わない形。読めば止まる
+    write_json(work / ".ndf" / "project.json", {"version": 1, "branch_strategy": editing})
+    read = release_cli._committed_strategy(argparse.Namespace(root=str(work)))
+    assert read.section == STRATEGY.section
+    monkeypatch.setattr(release_cli, "_hub", lambda args, remote=None: _hub())
+    out = tmp_path / "materials.md"
+    argv = ["materials", "--root", str(work), "--base", "develop", "--production", "main", "--channel", "production", "--out", str(out)]
+    assert release_cli.main(argv) == 0 and "1.2.4" in out.read_text(encoding="utf-8")
+
+
+def test_pr_4854_relative_remote_url_reaches_the_same_remote(tmp_path: Path) -> None:
+    """PR 4854 の r5-6: 相対パスのリモートでも、照会と送信を打った作業場所から行い、一時の作業場所から解決し損ねない。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    git_sandbox.sh(work, "remote", "set-url", "origin", "../origin.git")
+    built = assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+    assert git_sandbox.sh(work, "rev-parse", "origin/release/v1.2.4").strip() == built.facts.head
+    assert git_sandbox.sh(tmp_path / "origin.git", "rev-parse", "release/v1.2.4").strip() == built.facts.head
+
+
+def test_pr_4854_initialized_submodule_is_checked_out_for_steps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 4854 の r5-7: 打った作業場所で初期化済みのサブモジュールは、一時の作業場所にも固定したコミットで現れ、手順が使える。"""
+    tool = init_repo(tmp_path / "tool")
+    (tool / "bump.sh").write_text("echo bump\n", encoding="utf-8")
+    git_sandbox.sh(tool, "add", "-A")
+    git_sandbox.sh(tool, "commit", "-q", "-m", "tool")
+    _origin_with_change(tmp_path, test_only=False)
+    seed = clone(tmp_path, tmp_path / "origin.git", "seed-sub")
+    git_sandbox.sh(seed, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(tool), "vendor/tool")
+    git_sandbox.sh(seed, "commit", "-q", "-m", "submodule")
+    git_sandbox.sh(seed, "push", "-q", "origin", "develop")
+    sub_work = clone(tmp_path, tmp_path / "origin.git", "work-sub")
+    git_sandbox.sh(sub_work, "config", "protocol.file.allow", "always")
+    git_sandbox.sh(sub_work, "submodule", "update", "--init", "-q")
+    step = decl_mod.Step("tool", "production", ("unused",), ("AGENTS.md",))
+    monkeypatch.setattr(assemble.decl_mod, "load", lambda _root: decl_mod.NdfSettings(steps=(step,)))
+    monkeypatch.setattr(
+        assemble.decl_mod,
+        "run_step",
+        lambda root, _step, _version: (root / "AGENTS.md").write_text(
+            (root / "vendor" / "tool" / "bump.sh").read_text(encoding="utf-8"), encoding="utf-8"
+        ),
+    )
+    built = assemble.assemble(sub_work, _hub(), _target("production", "patch"), STRATEGY)
+    assert git_sandbox.sh(sub_work, "show", f"{built.facts.head}:AGENTS.md") == "echo bump\n"
+
+
 def test_pr_4854_broken_setting_from_a_step_leaves_nothing_and_reruns_in_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """PR 4854 の r1-3・r2-3・r2-4・r3-2・r3-3・r4-2・r4-5: 手順が書いた設定が検査に落ちれば、送らず PR も作らず、手元の
     リリースブランチも一時の作業場所（手順が書いた無視するファイルを含む）も残さない。打った作業場所はブランチもファイルも

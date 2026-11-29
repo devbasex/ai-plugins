@@ -15,8 +15,8 @@
    開発版はベースブランチ宛て）を作り、承認資料を PR の本文に書く
 
 送る前に止まっても送った後でも、一時の作業場所を無視するファイルごと消し、今回作ったリリースブランチを消す。打った作業場所
-（`--root`）は取得と参照の解決にだけ使い、ブランチもファイルも変えないので、組み立ての間に利用者が作ったファイルは消えず、
-手順を直せば同じ作業場所で打ち直せる。
+（`--root`）はリモートに触れる操作（取得・照会・送信）と参照の解決にだけ使い、ブランチもファイルも変えないので、組み立ての
+間に利用者が作ったファイルは消えず、手順を直せば同じ作業場所で打ち直せる。
 
 バージョンアップの PR を作らないリリース方式（`production_pr`・版数を持たない `merge_base_branch`）では組み立てず `NoReleasePr`。
 ブランチの名前のバージョンは、バージョンを上げる単位のうち `--plugin` で渡したもの（省けば単位の順の先頭）のバージョンである。
@@ -284,7 +284,7 @@ def _since_by_unit(
     fork: Optional[str],
     published: gather.RemoteTags,
 ) -> dict[str, str]:
-    """単位ごとの範囲の起点（I4）。単位は保存先の `units()`。"""
+    """単位ごとの範囲の起点（I4）。単位は保存先の `units()`。タグを取得するので、`repo_git` には打った作業場所を渡す。"""
     found = store.units()
     production_ref = target.ref(target.production)
     if setting.kind in (SpanKind.TRUNK, SpanKind.UNITS):
@@ -364,7 +364,14 @@ def _reach(section: Mapping, target: Target) -> tuple[forms_decide.ApprovalFacts
 
 
 def _facts(
-    root: Path, hub: GitHub, target: Target, setting: _Setting, until: str, fork: Optional[str], shown: Optional[str] = None
+    root: Path,
+    hub: GitHub,
+    target: Target,
+    setting: _Setting,
+    until: str,
+    fork: Optional[str],
+    shown: Optional[str] = None,
+    remote_git: Optional[git_mod.Git] = None,
 ) -> _Read:
     """作業場所（HEAD が範囲の終点）から承認資料の材料を読む。バージョンを持つ設定で上げるものが無ければ `NothingToRelease`。
 
@@ -378,15 +385,21 @@ def _facts(
     （`production_pr` では本番の PR の HEAD、ほかはリリースのコミットを載せる元）で、承認の質問も同じ PR の HEAD の設定から
     組む（`reading.pull_release_facts`）。メインディレクトリの設定で組むと、配布先を変える PR では資料に変更前の配布先が、
     質問に変更後の配布先が載る（PR 4854 の r2-1）。どの方式でも `until` のコミットの中身を読み、作業場所の未コミットの
-    変更は使わない。`assemble` は版上げのコミットが設定を変えたときだけ、そのコミットの設定から組み直す（r3-1）。"""
+    変更は使わない。`assemble` は版上げのコミットが設定を変えたときだけ、そのコミットの設定から組み直す（r3-1）。
+
+    `remote_git` はリモートに触れる操作（タグの照会と取得）を打つ作業場所で、`root` が一時の作業場所のときは打った作業場所を
+    渡す。相対パスのリモートの URL は打った場所を基準に解決されるので、一時の作業場所からは同じリモートを指せない（PR 4854 の
+    r5-6）。省けば `root` で打つ。"""
     repo_git = git_mod.Git(root)
+    net_git = remote_git or repo_git
     approval, deliveries = _reach(_head_section(repo_git, until), target)
     decl = decl_mod.load(root)
-    published = gather.RemoteTags(repo_git, target.remote)  # 起点・出し済みのバージョン・タグの今のバージョンで 1 回だけ読む
+    published = gather.RemoteTags(net_git, target.remote)  # 起点・出し済みのバージョン・タグの今のバージョンで 1 回だけ読む
     store = store_mod.only_published(store_mod.load(root, setting.strategy, hub.repo), published.names)
     found = store.units()
     setting.formats.require_unit_names(u.name for u in found)
-    since_by_unit = _since_by_unit(repo_git, target, setting, store, fork, published)
+    # 起点はタグとリモート追跡の参照（作業場所の間で共有する）から読むので、取得と同じ打った作業場所で読む
+    since_by_unit = _since_by_unit(net_git, target, setting, store, fork, published)
     paths_by_since = {s: repo_git.changed_files(s, until) for s in set(since_by_unit.values())}
     change_list = gather.changes(paths_by_since, since_by_unit, found, decl)
     scope = gather.Scope(repo_git, store, found, since_by_unit, until)
@@ -427,7 +440,7 @@ def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> mate
             _units_errors(),
             units.scratch(repo_git, target.remote, target.production, selected, _provisional(setting.formats)) as made,
         ):
-            return _facts(made.path, hub, target, setting, made.head, None).facts
+            return _facts(made.path, hub, target, setting, made.head, None, remote_git=repo_git).facts
     shown, until, fork = _span(repo_git, target, setting.kind, hub)
     if setting.kind != SpanKind.PR and repo_git.rev_parse("HEAD") != until:
         raise AssembleError(f"worktreeの HEAD が {shown} の HEAD でない（範囲の終点で打つ）")
@@ -458,7 +471,12 @@ def _workspace(repo_git: git_mod.Git, commit: str) -> Iterator[_Work]:
 
     抜けるときは成功でも失敗でも、作業場所を無視するファイルごと消し、今回作ったリリースブランチを消す（送った後は手元に
     要らない）。利用者の作業場所は読みも書きもしないので、組み立ての間に利用者が作ったファイルは消えず、版上げの手順が
-    書いたキャッシュや生成物は次の実行に残らない。片付けの失敗では元の例外を隠さないよう、結果は読まない。"""
+    書いたキャッシュや生成物は次の実行に残らない。片付けの失敗では元の例外を隠さないよう、結果は読まない。
+
+    `worktree add` はサブモジュールを展開しない。`commit` が `.gitmodules` を持つときだけ、打った作業場所で初期化済みの
+    サブモジュール（共有の設定に URL があるもの）を、`commit` が固定したコミットで取り出す（`--init` を付けないので、初期化して
+    いないサブモジュールは取り出さない）。版上げの手順がサブモジュールのツールを使う利用先でも、打った作業場所と同じ
+    ツールで動く（PR 4854 の r5-7）。"""
     parent = Path(tempfile.mkdtemp(prefix=WORK_PREFIX))
     path = parent / "work"
     work = _Work(path, git_mod.Git(path))
@@ -466,6 +484,10 @@ def _workspace(repo_git: git_mod.Git, commit: str) -> Iterator[_Work]:
         added = repo_git.attempt("worktree", "add", "--quiet", "--detach", "--", str(path), commit)
         if added.returncode != 0:
             raise AssembleError(f"組み立ての一時の作業場所を作れない: {added.stderr.strip()}")
+        if (path / ".gitmodules").is_file():
+            subs = work.git.attempt("submodule", "update", "--quiet", "--recursive")
+            if subs.returncode != 0:
+                raise AssembleError(f"組み立ての一時の作業場所にサブモジュールを取り出せない: {subs.stderr.strip()}")
         yield work
     finally:
         removed = repo_git.attempt("worktree", "remove", "--force", "--", str(path))
@@ -499,7 +521,9 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy, *, tod
     """リリースブランチを組み立てて PR を作る。材料は範囲の終点を取り出してから読む。`today` は CHANGELOG の見出しの日付。
 
     組み立ては範囲の終点から作る一時の作業場所で行い、送る前に止まっても送った後でも、その作業場所と作ったブランチを消す
-    （`_workspace`）。`root` の作業場所は取得と参照の解決にだけ使い、ブランチもファイルも変えない。"""
+    （`_workspace`）。`root` の作業場所はリモートに触れる操作と参照の解決にだけ使い、ブランチもファイルも変えない。
+
+    `strategy` は CLI がメインディレクトリの HEAD のコミットから読んだ設定で、未コミットの編集を含まない（PR 4854 の r5-5）。"""
     setting = _setting(strategy)
     if setting.kind == SpanKind.PR or not setting.versioned:
         raise NoReleasePr(
@@ -517,7 +541,7 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy, *, tod
     with _workspace(repo_git, span[1]) as work:
         if pins is not None:
             span = (None, _build_units(work.git, pins, _provisional(setting.formats)), None)
-        branch, version, title, facts = _build(hub, target, setting, work, today, span, pins)
+        branch, version, title, facts = _build(hub, target, setting, work, today, span, pins, repo_git)
     number, url = _open_pr(hub, branch, target.pr_base, title, materials_decide.render(facts))
     return Built(branch, version, number, url, facts)
 
@@ -530,11 +554,16 @@ def _build(
     today: Callable[[], date],
     span: tuple[Optional[str], str, Optional[str]],
     pins: Optional[units.Pins],
+    repo_git: git_mod.Git,
 ) -> tuple[str, str, str, materials_decide.Facts]:
     """一時の作業場所 `work`（HEAD が範囲の終点 `span`）でリリースブランチを組み、検査を通ったコミットを送る。
-    返すのはブランチ名・次のバージョン・PR の題・資料の材料。"""
+    返すのはブランチ名・次のバージョン・PR の題・資料の材料。
+
+    リモートに触れる操作（タグ・リリースブランチの照会と送信）は、取得と同じ打った作業場所 `repo_git` で行う。相対パスの
+    リモートの URL は打った場所を基準に解決されるためである（PR 4854 の r5-6）。作業場所は同じオブジェクトを共有するので、
+    送るのは一時の作業場所で作ったコミットの SHA である。"""
     shown, until, fork = span
-    read = _facts(work.path, hub, target, setting, until, fork, shown)
+    read = _facts(work.path, hub, target, setting, until, fork, shown, remote_git=repo_git)
     facts = read.facts
     if target.is_production:
         opened = open_releases(hub, target, setting.formats)
@@ -543,7 +572,7 @@ def _build(
             raise ReleaseOpen(f"{target.production} 宛てのリリースの PR {listed} が開いている（閉じた後に打ち直す）")
     branch_unit = _select_branch_unit(facts.planned, target.plugin)
     branch = setting.formats.branch_of(branch_unit.next)
-    if work.git.attempt("ls-remote", "--exit-code", "--heads", "--", target.remote, branch).returncode == 0:
+    if repo_git.attempt("ls-remote", "--exit-code", "--heads", "--", target.remote, branch).returncode == 0:
         raise AssembleError(f"{target.remote} に {branch} が既にある（前の組み立ての PR を先に片付ける）")
     if pins is not None:  # 計画と同じ SHA から、名前だけ本物のリリースブランチで組み直す
         facts = facts._replace(head=_build_units(work.git, pins, branch))
@@ -563,5 +592,5 @@ def _build(
     if _touches_setting(committed):
         approval, deliveries = _reach(_head_section(work.git, head), target)
         facts = facts._replace(approval=approval, deliveries=deliveries)
-    work.git.run("push", "--quiet", "--", target.remote, f"HEAD:refs/heads/{branch}")
+    repo_git.run("push", "--quiet", "--", target.remote, f"{head}:refs/heads/{branch}")
     return branch, branch_unit.next, title, facts._replace(head=head, instructions=tuple(sorted({*facts.instructions, *written})))

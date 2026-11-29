@@ -321,7 +321,9 @@ def test_trunk_changelog_section_of_each_unit_lists_only_its_own_range(tmp_path:
 def test_unsupported_form_stops_every_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     """受け入れ条件 13: 扱わない形では materials・assemble・publish が precondition で止まり、形の名前と表の在りかを出す。"""
     work = _web(tmp_path, {"src/b.ts": "b\n"})
-    write_json(work / ".ndf" / "project.json", {"version": 1, "branch_strategy": _with_release("web-develop", form="desktop")})
+    # materials・assemble はメインディレクトリの HEAD のコミットの設定を読むので、扱わない形の設定はコミットする（PR 4854 の r5-5）
+    desktop = {"version": 1, "branch_strategy": _with_release("web-develop", form="desktop")}
+    commit_files(work, {".ndf/project.json": json.dumps(desktop) + "\n"}, "扱わない形にする")
     monkeypatch.setattr(release_cli, "_hub", lambda args, remote=None: _hub())
     target = ["--base", "develop", "--production", "main", "--channel", "production"]
     for argv in (["materials", *target], ["assemble", *target], ["publish", "--revision", "HEAD"]):
