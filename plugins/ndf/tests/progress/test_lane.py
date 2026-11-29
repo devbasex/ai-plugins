@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from ndf.progress import lane, model, plan, store
-from ndf.progress.lane import rules
+from ndf.progress.lane import fold, rules
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
@@ -498,3 +498,19 @@ def test_works_with_the_same_touches_share_one_error_with_the_paths_once():
     assert lane.plan_errors(view, rows) == [
         "同時に動き得る行 a/r1・b/r1 / a/r1・b/r2 / a/r2・b/r1 / a/r2・b/r2 の触る場所が重なる（I13）: src/・src/"
     ]
+
+
+def test_a_closed_request_that_has_only_the_release_is_read_as_it_is():
+    """`request_closed` の payload が `release` だけの過去の記録を、閉じた理由と回答として読む（#4304 の退行テスト）。"""
+    release = {"result": "released", "version": "10.28.0", "release": "https://github.com/o/r/pull/900", "batch": ["request-1"]}
+    drafts = [
+        model.EventDraft("created", "organizer", fold.PLAN_ROW, state="running", payload={"name": "p6", "rules": [], "formats": {}}),
+        model.EventDraft(
+            "request_opened", "workflow", "request-1", reason="リリースしたい", payload={"lane": "a", "body": {"kind": "release"}}
+        ),
+        model.EventDraft("request_closed", "organizer", "request-1", reason="出した", payload={"release": release}),
+    ]
+    at = datetime(2026, 11, 1, tzinfo=UTC)
+    view = fold.fold_plan("m1", [model.Event(i, at, d) for i, d in enumerate(drafts, 1)])
+    request = view.requests["request-1"]
+    assert (request.lane, request.body, request.closed, request.release) == ("a", {"kind": "release"}, "出した", release)

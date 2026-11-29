@@ -50,6 +50,24 @@ def test_question_that_cannot_reach_the_plan_keeps_the_reason(tmp_path, monkeypa
     assert [(r["ok"], "壊れた" in r["reason"]) for r in log_rows(w) if r["kind"] == "plan_question"] == [(False, True)]
 
 
+def test_a_question_put_on_the_plan_request_is_waited_on(tmp_path, monkeypatch):
+    # #4304 の退行テスト: 計画のリクエストへ載せられた質問は待ちになる。子は止めず、状態の理由は転送の文だけ
+    states = []
+    real = wrapper.Wrapper._write_state
+
+    def spy(self, state, reason):
+        states.append((state, reason))
+        return real(self, state, reason)
+
+    monkeypatch.setattr(wrapper.Wrapper, "_write_state", spy)
+    child = AskingChild({1: "q"}, exit_at=6)
+    ended, _, w = run_wrapper(tmp_path, [child], ask_plan=lambda path: "")
+    assert ended.cause == "" and child.killed is None
+    assert ("waiting", switch_decide.FORWARD.format(id="q")) in states
+    assert [reason for state, reason in states if state == "stalled"] == []
+    assert [r["ok"] for r in log_rows(w) if r["kind"] == "plan_question"] == [True]
+
+
 def test_i1_forwarded_question_keeps_the_child_alive_past_the_marker_until_it_is_answered(tmp_path):
     # I1・受け入れ条件 1（要求仕様の「事象」の再現）: マーカーを書いた子が質問を出したまま生き続けても switch が出ない。
     # hook が質問を消した（12 回目の見回り）後に初めて切り替える
