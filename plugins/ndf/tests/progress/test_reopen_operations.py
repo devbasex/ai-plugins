@@ -5,13 +5,13 @@
 
 from __future__ import annotations
 
-import importlib.util
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import merge_hub
 import pytest
+from progress_records import Records, load_sibling
 from result_json import last_result
 
 from ndf.adapters.github import Authored, GitHubError
@@ -26,29 +26,7 @@ ISSUE = 4520
 DESIGN = "設計"
 
 
-def _load(name: str):
-    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-lanes = _load("lanes")
-
-
-class Records:
-    def __init__(self) -> None:
-        self.bodies: dict[int, str] = {}
-        self.broken = False
-
-    def read(self, number: int) -> str:
-        if self.broken:
-            raise GitHubError("書けない", 502)
-        return self.bodies.get(number, "本文\n")
-
-    def write(self, number: int, body: str) -> None:
-        self.bodies[number] = body
+lanes = load_sibling(__file__, "lanes")
 
 
 @pytest.fixture
