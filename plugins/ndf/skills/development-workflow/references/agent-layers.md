@@ -74,11 +74,8 @@ context window を埋めるときは、**読解だけを worker へ出す**。�
 **実装のフェーズの supervisor は、実行計画の実装の行（レビューの単位 1 つ）ごとに実装のプランを 1 本組む。** 下は課題 1 の条件 1・2 を満たす単位の例で、`acceptance` のステップは `ndf loop acceptance check --issue 1 --criteria 1:1 --criteria 1:2 --criteria-digest 1:<条件一覧のハッシュ値> --run <実行を指す値> --mode standard` になる。条件一覧のハッシュ値は、実装計画のハッシュ値の行（`ndf records requirements stamp` が書く）か `ndf records requirements show --issue 1` の `criteria_digest` の値、実行を指す値は工程の文脈の `run`（工程の外で手で組むなら `ndf loop acceptance new-run` が発行する値）である。 単位の名前・含むタスク・満たす受け入れ条件は実装計画の「レビューの単位」の欄から読む。準備のタスクを含む単位を最初に流してスプリントブランチへマージし、残りの単位はその後に始める（残りはスプリントブランチから切るので、マージの前に始めると準備の変更を含まない）。
 
 ```sh
-ndf route render implement --set branch=<単位のブランチ> --set base=<スプリントブランチ> --set issue=1 \
-  --set run=<実行を指す値> --set mode=standard \
-  --add acceptance=--issue --add acceptance=1 --add acceptance=--criteria --add acceptance=1:1 --add acceptance=--criteria --add acceptance=1:2 \
-  --add acceptance=--criteria-digest --add acceptance=1:<条件一覧のハッシュ値> --add acceptance=--run --add acceptance=<実行を指す値> \
-  --add acceptance=--mode --add acceptance=standard --out <プラン>
+ndf route render implement --set branch=<単位のブランチ> --set base=<スプリントブランチ> --set issue=1 --set run=<実行を指す値> --set mode=standard \
+  --add acceptance=--issue --add acceptance=1 --add acceptance=--criteria --add acceptance=1:1 --add acceptance=--criteria --add acceptance=1:2 --add acceptance=--criteria-digest --add acceptance=1:<条件一覧のハッシュ値> --add acceptance=--run --add acceptance=<実行を指す値> --add acceptance=--mode --add acceptance=standard --out <プラン>
 ```
 
 - **`acceptance` は並び全体を `--add` で 1 つずつ渡す。** `--issue` と `--run` を必ず含め（含まない並びはプランを組む時点で断られる）、`--criteria <課題>:<条件>` は値 1 つごとに繰り返し、条件で絞る課題ごとに `--criteria-digest <課題>:<条件一覧のハッシュ値>` を添える。課題を束ねた単位は課題ごとの `--issue` を渡す（例 `--issue 3 --issue 4`）。渡さなければ `--issue <issue> --run <run> [--mode <mode>]` が補われ、その課題の条件をすべて照らす。`issue` には単位の課題のうち番号の最も小さいもの（代表の課題）を渡し、PR の題と本文もこの課題から作る
