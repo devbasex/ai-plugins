@@ -407,7 +407,7 @@ sequenceDiagram
   - これまで CD の workflow がリリースの承認の証跡（正本）を数えたのは、`release/v<版>` のリリースの PR のマージだけだった。写しを数える `ndf ci merge` は、それ以外の本番へ反映される PR（`release.cd` が `null` の利用先の本番宛てのマージ、ai-plugins の版を上げない `main` 宛ての PR）もマージできる。写しは正本の権限の範囲に収まらない
   - `--by user` は呼び出し側が申告する値である。利用者が実際に回答したことを、`answer` は確かめられない。会話のセッションの AI が、利用者の回答なしに `present` → `answer --by user` → `ndf ci merge` を続けて打てば、本番へ反映されるマージが通る。これを止めるのは、手順書の「利用者が会話で回答した後にだけ打つ」という文だけである
   - 会話の回答を人が確定したと機械で確かめる記録は、会話のセッションには無い。これまでの経路の `ndf plan next --answer … --by human` も、回答した者は呼び出し側の申告で、同じ確かめ方である。したがって、この経路の確かめは、これまでの工程の承認ゲートより弱くはないが、強くもない
-  - この危険を受け入れるかは、設計の承認で利用者が決める（Value 15 の「承認ゲートの承認を確定するのは人だけ」との関係）。受け入れる根拠は、承認者になりすます AI を脅威に数えない取り決め（[#2773](https://github.com/devbasex/ai-plugins/issues/2773) ）と、承認は会話の回答で足り、端末の操作を利用者に求めない方針（Value 1）である。受け入れない場合の代わりの案は、本番へ反映されるマージの承認を、人が自分のアカウントで打つ操作（GitHub のレビューの承認か、人のマージ）に限ることである。この場合は設定の `approval.via: review` か `merge.actor: human` を使い、この設計の写しは作らない
+  - この危険を受け入れるかは C2 に当たるため、利用者が決める（「人へ残す判断」の表。Value 15 の「承認ゲートの承認を確定するのは人だけ」との関係）。受け入れる根拠は、承認者になりすます AI を脅威に数えない取り決め（[#2773](https://github.com/devbasex/ai-plugins/issues/2773) ）と、承認は会話の回答で足り、端末の操作を利用者に求めない方針（Value 1）である。受け入れない場合の代わりの案は、本番へ反映されるマージの承認を、人が自分のアカウントで打つ操作（GitHub のレビューの承認か、人のマージ）に限ることである。この場合は設定の `approval.via: review` か `merge.actor: human` を使い、この設計の写しは作らない
   - 権限の無い人の書き込みは、証跡を数える条件（token と同じアカウントが書き、編集されていない）で、これまでどおり防ぐ
   - 正本と写しは、回答した提示のコメントと元の回答を指す。だれが・どの提示に・どの経路で回答したかは記録に残る（Value 15 の 3 つ目）
 - 2 つの集約へ続けて書くため、2 つ目だけが失敗する場合がある。正本を残し、打ち直しで写しだけを補う。写しが欠けている間は、`ndf ci merge` は承認待ちで止まるだけで、誤って数えない
@@ -546,6 +546,12 @@ sequenceDiagram
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
 | #4795 | 実装する | — | `plugins/ndf/contracts/domains/release-forms.json`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`.ndf/project.json`、`plugins/ndf/src/ndf/domains/release/forms_decide.py`、`plugins/ndf/src/ndf/domains/release/land.py`、`plugins/ndf/src/ndf/domains/release/materials_decide.py`、`plugins/ndf/src/ndf/domains/release/route_decide.py`、`plugins/ndf/src/ndf/domains/release/approval_decide.py`、`plugins/ndf/src/ndf/domains/records/reading.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/domains/docrebuild/cli.py`、`plugins/ndf/src/ndf/core/merge_approval.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/domains/release/trail.py`、`plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/skills/release/SKILL.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/skills/release/references/release-workflow.md`、`plugins/ndf/skills/release/assets/workflows/ndf-release.yml`、`plugins/ndf/skills/development-workflow/references/production-merge.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`plugins/ndf/tests/domains/release/test_release_forms.py`、`plugins/ndf/tests/domains/release/test_release_materials.py`、`plugins/ndf/tests/domains/records/test_reading_docs.py`、`plugins/ndf/tests/domains/release/test_trail.py`、`plugins/ndf/tests/adapters/test_ci_cli_target.py` |
+
+## 人へ残す判断
+
+| 判断 | 番号 | なぜ当たるか |
+| --- | --- | --- |
+| 本番へ反映されるマージの承認の証跡を、`release-steps answer` が写しとして書き、`ndf ci merge` が数える経路を足すか（決定 2 の「代償」） | C2 | 本番へ反映されるマージを通せる経路が増え、誰が何をできるかが変わる。これまで証跡を数えたのは CD の workflow がリリースの PR をマージするときだけで、写しはそれ以外の本番へ反映される PR のマージも通せる。受け入れない場合は `approval.via: review` か `merge.actor: human` を使い、写しを作らない |
 
 ## 未確認のまま残ること
 
