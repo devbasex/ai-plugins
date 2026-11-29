@@ -1321,13 +1321,6 @@
       "pending_source": "issues/issue-4550-design.md"
     },
     {
-      "term": "行の依存",
-      "context": "ndf-parallel",
-      "meaning": "導入予定（#4550）の、レーンの行が持つ先に終わる行の並び（<レーン>/<行>）。導入後は、スプリント実行計画の作業の依存を展開の時点で行のキーへ置き換えた値で、依存の先の行がすべて終わるまでその行は起動されない",
-      "source": "",
-      "pending_source": "issues/issue-4550-design.md"
-    },
-    {
       "term": "バンドル",
       "context": "ndf-parallel",
       "meaning": "1 本の設計 Pull Request で決める課題の集合",

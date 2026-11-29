@@ -9,7 +9,6 @@
 | スプリント実行計画 | `sprint_plan` | 導入予定（#4550）のスプリント実行計画。導入後は、課題のまとまりごとのスプリントを作業として JSON に並べ（形はスキーマ sprint-plan.schema.json）、計画全体の目標を goal に、各作業に対象の課題・触る場所・先に終わる作業を書く。並列開発計画のレーンが名前で指すか、単独で ndf lanes init または ndf lanes start に渡し、作成の時点で作業がレーンの行へ展開される | — | — | — |
 | 並列開発計画 | `parallel_plan` | 計画の保存先のリポジトリに置き、同時に進めるレーンの一覧と、レーンに共通の決まりを書く JSON の計画（形はスキーマ parallel-plan.schema.json。レーンは別のリポジトリでもよい）。オーガナイザーが読む。名前（計画名）を持つ | — | — | — |
 | 計画の作業 | `plan_work` | 導入予定（#4550）のスプリント実行計画に並べる 1 件。導入後は、課題のまとまり 1 つを流すスプリント 1 つで、耐久ワークフローがレーンの行として起動する | — | — | — |
-| 行の依存 | — | 導入予定（#4550）の、レーンの行が持つ先に終わる行の並び（<レーン>/<行>）。導入後は、スプリント実行計画の作業の依存を展開の時点で行のキーへ置き換えた値で、依存の先の行がすべて終わるまでその行は起動されない | — | — | — |
 | バンドル | `bundle` | 1 本の設計 Pull Request で決める課題の集合 | — | — | `docs/specifications/ndf-execution-plan-and-parallel-capacity.md` |
 | 課題グループ | — | マイルストーンの説明に書く、触る場所の見込みと依存で分けた課題の集合。スプリント実行計画を書くときの作業の候補。導入予定（#4550）の JSON の形では、課題グループ 1 つを作業 1 つ（works[].issues）にし、課題グループの依存を作業の after にする | — | — | `docs/specifications/ndf-execution-plan-and-parallel-capacity.md` |
 | 変更重複 | — | 2 つの Pull Request が同じファイルを触ること。セクション（見出し）・関数の単位で程度を分ける | — | — | `docs/specifications/ndf-execution-plan-and-parallel-capacity.md` |
