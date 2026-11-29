@@ -7,15 +7,19 @@
 要求の工程の作業（worker）は要求仕様書のパスの一覧を返す。工程の出力を照らすところ（工程を流すプラン・
 `ndf progress new --requirements`・`finish`・`check`）は、規約で照らす前に `checked_output` を通す。対象の Issue ごとにパスがあることを
 確かめ、メインディレクトリ（設計の決定 3 の書き先）のファイルを読み、パスと内容の SHA-256 の組にする。担当はハッシュを書かない。
+変換の前の出力は入力の規約（`workflow/stage-io.schema.json` の `requirements-given`。要求仕様書のパスの文字列の並び）で、
+変換した後の出力は工程の出力の規約（`stage-out`。パスと SHA-256 の組）で照らす。
 """
 
 from __future__ import annotations
 
+import functools
 import hashlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf.adapters.git import Git, GitError
 from ndf.contracts import internal
 from ndf.core import issue_docs, requirements_docs
 from ndf.core.requirements_decide import DIGEST_CHARS, RequirementsError
@@ -24,6 +28,8 @@ from ndf.progress import definition, model, stages
 STAGE = "要求と受け入れ条件"  # 出力に要求仕様書のパスを持つ工程（工程表の行名）
 DOCS = internal.REQUIREMENTS_DOCS  # 要求仕様書のパスと SHA-256 の組を持つ文脈のキー
 RUN = "run"  # 1 回の作業を指す 12 桁の値を持つ文脈のキー
+# 変換の前の出力の規約（要求仕様書のパスの文字列の並び。SHA-256 は持たない）
+GIVEN = definition.URI_ROOT + "workflow/stage-io.schema.json#/$defs/requirements-given"
 
 
 def run_mark(machine_id: str) -> str:
@@ -37,10 +43,17 @@ def context_run(context: Mapping[str, Any], machine_id: str) -> str:
     return found if isinstance(found, str) else run_mark(machine_id)
 
 
-def _given_paths(value: Any) -> list[str]:
-    """出力の `requirements_docs` のパス。記録済みの組（`path` と `sha256`）を渡し直してもパスだけを読む。"""
-    items = value if isinstance(value, list) else []
-    return [item.get("path") if isinstance(item, Mapping) else item for item in items]
+@functools.cache
+def requirements_root(cwd: Path) -> Path:
+    """`cwd` のリポジトリのメインディレクトリ（`git worktree list` の先頭の worktree）。失敗は `GitError`。
+
+    git の共通ディレクトリの親とは限らない（サブモジュール・`--separate-git-dir`）ので、git の worktree の情報から求める。
+    同じ `cwd` には 1 プロセスで 1 回だけ git を打ち、要求仕様書を読む経路（工程を流すプラン・`ndf progress new`・`finish`・`check`）で使い回す。
+    """
+    found = Git(cwd).worktrees()
+    if not found:
+        raise GitError(f"{cwd} のメインディレクトリが worktree の一覧に無い")
+    return found[0].path
 
 
 def recorded_docs(root: Path, issues: Sequence[int], paths: Sequence[str]) -> list[dict[str, str]]:
@@ -63,35 +76,45 @@ def recorded_docs(root: Path, issues: Sequence[int], paths: Sequence[str]) -> li
     return [{"path": p, "sha256": hashlib.sha256(found[p]).hexdigest()} for p in wanted]
 
 
-def converted(stage: stages.StageDef, outputs: Mapping[str, Any], root: Path, issues: Sequence[int]) -> tuple[dict[str, Any], list[str]]:
+def converted(stage: stages.StageDef, output: Mapping[str, Any], cwd: Path, issues: Sequence[int]) -> tuple[dict[str, Any], list[str]]:
     """工程の出力の `outputs` のうち、要求の工程の `requirements_docs` をパスと SHA-256 の組にしたものと、誤りの一覧。
 
-    ほかの工程と、キーを持たない出力はそのまま返す（キーの欠けは規約で照らすところが取り場所とともに返す）。パスの欠け・読めないファイルは
-    誤りを返し、値を空の並びにする（規約で照らすところが同じ誤りを形の違いとして重ねないため）。"""
+    `output` は工程の出力の全体（`outputs` が object のもの）。ほかの工程と、キーを持たない出力はそのまま返す（キーの欠けは規約で照らすところが
+    取り場所とともに返す）。変換の前に入力の規約（`GIVEN`）で照らし、合わなければ変換しない。形の誤り・パスの欠け・読めないファイルは
+    誤りを返し、値を空の並びにする（規約で照らすところが同じ誤りを形の違いとして重ねないため）。
+    要求仕様書は `cwd` のメインディレクトリ（`requirements_root`）から読み、この工程の出力のときだけ git を打つ。"""
+    outputs = output["outputs"]
     if stage.name != STAGE or DOCS not in outputs:
         return dict(outputs), []
+    given = definition.validate_io(GIVEN, output)
+    if given:
+        return {**outputs, DOCS: []}, [f"変換の前の出力（requirements-given）: {e}" for e in given]
     try:
-        return {**outputs, DOCS: recorded_docs(root, issues, _given_paths(outputs[DOCS]))}, []
+        root = requirements_root(cwd)
+    except (GitError, OSError) as exc:
+        return {**outputs, DOCS: []}, [f"{DOCS}: メインディレクトリを求められない: {exc}"]
+    try:
+        return {**outputs, DOCS: recorded_docs(root, issues, outputs[DOCS])}, []
     except definition.WorkflowDefError as exc:
         return {**outputs, DOCS: []}, exc.errors
 
 
 def checked_output(
-    stage: stages.StageDef, output: Any, root: Path, issues: Sequence[int]
+    stage: stages.StageDef, output: Any, cwd: Path, issues: Sequence[int]
 ) -> tuple[Any, list[str], list[tuple[str, Optional[str]]]]:
     """工程の出力を `converted` に通してから工程の出力の規約で照らし、（照らした出力, 誤り, 欠けたキーと取り場所の組）を返す。
 
-    `root` は要求仕様書を読むメインディレクトリ、`issues` は対象の Issue（要求の工程のときだけ使う）。"""
+    `cwd` はメインディレクトリを求める位置（リポジトリの中）、`issues` は対象の Issue（どちらも要求の工程のときだけ使う）。"""
     errs: list[str] = []
     if isinstance(output, Mapping) and isinstance(output.get("outputs"), Mapping):
-        outputs, errs = converted(stage, output["outputs"], root, issues)
+        outputs, errs = converted(stage, output, cwd, issues)
         output = {**output, "outputs": outputs}
     found, missing = definition.check_stage_output(stage, output)
     return output, errs + found, missing
 
 
 def creation_finish(
-    snap: stages.Snapshot, path: str, output: Any, root: Path, issues: Sequence[int]
+    snap: stages.Snapshot, path: str, output: Any, cwd: Path, issues: Sequence[int]
 ) -> tuple[list[tuple[str, str]], dict[str, Any]]:
     """`--requirements` の出力（`path` から読んだ `output`）を `checked_output` で確かめ、終了のマーカーを付ける工程の一覧と
     文脈へ足す `requirements_docs` を返す。
@@ -101,7 +124,7 @@ def creation_finish(
     if not found:
         raise definition.WorkflowDefError([f"--requirements: モード {snap.mode} に要求と受け入れ条件の工程が無い"])
     stage = found[0]
-    checked, errs, _ = checked_output(stage, output, root, issues)
+    checked, errs, _ = checked_output(stage, output, cwd, issues)
     if errs:
         raise definition.WorkflowDefError([f"{stage.name} の出力が規約に合わない: {e}" for e in errs])
     return [(stage.name, path)], {DOCS: checked["outputs"][DOCS]}

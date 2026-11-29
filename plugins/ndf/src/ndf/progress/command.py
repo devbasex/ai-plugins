@@ -87,7 +87,7 @@ def repo_id(cwd: Path, root: Path) -> str:
         return _without_userinfo(Git(cwd).remote_url())
     except GitError:
         # リモートの無いリポジトリはメインディレクトリで識別する
-        return str(durable.store_main(root))
+        return str(root.parents[2])
 
 
 def read_json(path: Path, failure: str = "を JSON として読めない") -> Any:
@@ -583,12 +583,12 @@ def _new_doc(snap: stages.Snapshot, context: dict[str, Any], enabled: Mapping[st
 
 
 def _prepare_new(
-    a: argparse.Namespace, cwd: Path, snap: stages.Snapshot, main: Path, carry: Carry | None = None, repo: str = ""
+    a: argparse.Namespace, cwd: Path, snap: stages.Snapshot, carry: Carry | None = None, repo: str = ""
 ) -> tuple[dict[str, Any], list[model.EventDraft]]:
     """引数の --disable と文脈を確かめ、保存する定義の改訂の文書と最初の事象の下書きを作る。
 
     出力のキーを持つ工程を無効にしたら、そのキーを `carry`（`--carry` の中止したステートマシン）の文脈から写す。
-    `--requirements` の要求仕様書は `main`（メインディレクトリ）から読む。"""
+    `--requirements` の要求仕様書は `cwd` のメインディレクトリから読む。"""
     disables = dict(item.split("=", 1) for item in a.disable)
     unknown = stages.unknown_stages(snap, disables)
     if unknown:
@@ -597,7 +597,7 @@ def _prepare_new(
     finished, docs = [], {}
     if a.requirements is not None:
         given = read_json(Path(a.requirements))
-        finished, docs = requirements_stage.creation_finish(snap, a.requirements, given, main, a.issues)
+        finished, docs = requirements_stage.creation_finish(snap, a.requirements, given, cwd, a.issues)
     run_of = requirements_stage.context_run(machine_context(carry.current), a.carry) if carry else None
     context = {"issues": a.issues, "mode": a.mode, "pace": a.pace, "mvv_ref": mvv_ref(cwd), **_carried(a, snap, disables, carry, repo)}
     context.update({**docs, "run": run_of or requirements_stage.run_mark(model.machine_id("sprint", repo, a.name))})
@@ -632,7 +632,7 @@ def _sprint_new(
 ) -> tuple[stages.Snapshot, dict[str, Any], list[model.EventDraft]]:
     snap = definition.load_definition(a.mode)
     carry = _read_carry(st, a.carry) if a.carry is not None else None
-    doc, drafts = _prepare_new(a, cwd, snap, durable.store_main(st.root), carry, repo)
+    doc, drafts = _prepare_new(a, cwd, snap, carry, repo)
     return snap, doc, drafts
 
 
@@ -694,7 +694,7 @@ def _cmd_retry(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, 
 
 
 def _read_stage_output(
-    a: argparse.Namespace, st: store.Store
+    a: argparse.Namespace, cwd: Path, st: store.Store
 ) -> tuple[Any, stages.StageDef, list[str], list[tuple[str, Optional[str]]], Current]:
     """`finish` と `check` の共通の前半。出力を読み、工程の定義を引き、`requirements_stage.checked_output` で照らした出力・誤り・
     欠けたキーと取り場所の組と、読んだステートマシンを返す。要求の工程の要求仕様書はメインディレクトリから読む。"""
@@ -703,12 +703,12 @@ def _read_stage_output(
         current = read_current(conn, a.machine_id)
     stage = current.snapshot.stage(a.stage)
     issues = machine_context(current)["issues"] if stage.name == requirements_stage.STAGE else ()
-    checked, errs, missing = requirements_stage.checked_output(stage, output, durable.store_main(st.root), issues)
+    checked, errs, missing = requirements_stage.checked_output(stage, output, cwd, issues)
     return checked, stage, errs, missing, current
 
 
-def _cmd_finish(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
-    output, stage, errs, _missing, current = _read_stage_output(a, st)
+def _cmd_finish(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
+    output, stage, errs, _missing, current = _read_stage_output(a, cwd, st)
     if errs:
         raise model.Refused(f"{a.stage} の出力が規約に合わない: {'; '.join(errs)}")
     outputs = output["outputs"] if "outputs" in output else {}
@@ -732,9 +732,9 @@ def _cmd_finish(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str,
     )
 
 
-def _cmd_check(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
+def _cmd_check(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
     """工程の出力を `finish` と同じ規則（要求の工程は対象の Issue ごとのパスの有無と要求仕様書の読み取りも）で確かめ、書かずに返す。`metrics.outputs` は工程の定義のキー、`warnings` は `finish` が捨てるキー。"""
-    output, stage, errs, missing_keys, _current = _read_stage_output(a, st)
+    output, stage, errs, missing_keys, _current = _read_stage_output(a, cwd, st)
     metrics = {"machine_id": a.machine_id, "stage": a.stage, "outputs": list(stage.outputs)}
     if errs:
         missing = [{"kind": "missing", "key": k, "source": source} for k, source in missing_keys]

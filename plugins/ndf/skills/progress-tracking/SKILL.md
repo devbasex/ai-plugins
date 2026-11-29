@@ -69,7 +69,7 @@ ndf progress show <ステートマシンの ID>
 | --- | --- |
 | 工程を飛ばす・飛ばしを戻す | `ndf progress disable <ID> <工程> --reason "<理由>"`・`ndf progress enable <ID> <工程> --reason "<理由>"` |
 | 工程をやり直す | `ndf progress retry <ID> <工程> --reason "<理由>"` |
-| プランの外で済ませた工程を終える（supervisor で回したフェーズの工程を含む） | `ndf progress finish <ID> <工程> --output <工程の出力の JSON> --reason "<理由>"`。出力の `outputs` に要る文脈のキーは `show` の各行の `outputs`、型は [context.schema.json](../../contracts/workflow/context.schema.json) |
+| プランの外で済ませた工程を終える（supervisor で回したフェーズの工程を含む） | `ndf progress finish <ID> <工程> --output <工程の出力の JSON> --reason "<理由>"`。出力の `outputs` に要る文脈のキーは `show` の各行の `outputs`、型は [context.schema.json](../../contracts/workflow/context.schema.json)。要求と受け入れ条件の工程の `requirements_docs` だけは要求仕様書のパスの文字列の並びで書き、SHA-256 は書かない（形は [stage-io.schema.json](../../contracts/workflow/stage-io.schema.json) の `requirements-given`） |
 | スプリントを中止する | `ndf progress cancel <ID> --reason "<理由>"` |
 
 **どのサブコマンドも `--cwd <パス>` で対象のリポジトリを渡せる。** 既定はカレントディレクトリで、git の外で打つと止まる。

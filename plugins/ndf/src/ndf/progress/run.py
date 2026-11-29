@@ -881,7 +881,7 @@ def _finish_stage(d: Drive, v: View, s: stages.StageDef) -> None:
     `finish` と同じく `requirements_stage.checked_output` を通す（要求の工程は要求仕様書を読み、パスと SHA-256 の組にして書く）。"""
     out, merged = _stage_output(s, step_progress(v, s.name))
     issues = v.context()["issues"] if s.name == requirements_stage.STAGE else ()
-    out, errs, gaps = requirements_stage.checked_output(s, out, durable.store_main(d.st.root), issues)
+    out, errs, gaps = requirements_stage.checked_output(s, out, d.cwd, issues)
     merged = {**merged, **(out["outputs"] if "outputs" in out else {})}
     if errs:
         why = f"工程 {s.name} の出力が規約に合わない: {'; '.join(errs)}"
