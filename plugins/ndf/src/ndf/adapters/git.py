@@ -416,7 +416,7 @@ class Git:
         `-z` で NUL 区切りに読む。改行区切りでは、既定の `core.quotePath` が日本語・タブ・引用符を含むパスを
         引用・エスケープした文字列のまま返し、呼び手が実際のファイルを開けない。
         """
-        return [p for p in self.run("diff", "--name-only", "-z", *options, END_OF_OPTIONS, f"{base}...{head}").split("\0") if p]
+        return _nul_paths(self.run("diff", "--name-only", "-z", *options, END_OF_OPTIONS, f"{base}...{head}"))
 
     def changed_lines(self, base: str, head: str, exclude: Iterable[str] = ()) -> int:
         """`base..head` の first-parent の各コミットの変更行数の和。`exclude` のコミットの分は数えない（#3087）。
@@ -521,9 +521,14 @@ class Git:
             raise GitError(f"{remote} の {name} をマージできない: {mask_urls(done.stderr.strip())}")
 
 
+def _nul_paths(text: str) -> list[str]:
+    """`-z` の出力（NUL 区切りのパス一覧）を空の項目を除いて読む。"""
+    return [p for p in text.split("\0") if p]
+
+
 def tracked_files(g: "Git", commit: str) -> list[str]:
     """コミットのツリーの追跡ファイル。"""
-    return [p for p in g.run("ls-tree", "-r", "--name-only", "-z", commit).split("\0") if p]
+    return _nul_paths(g.run("ls-tree", "-r", "--name-only", "-z", commit))
 
 
 def untracked_in_the_way(g: "Git", commit: str, since: Optional[str] = None) -> list[str]:
@@ -535,7 +540,7 @@ def untracked_in_the_way(g: "Git", commit: str, since: Optional[str] = None) -> 
     マージと cherry-pick は無視するファイルを黙って上書きするので、収束ループの同期とロールバック（#4566）、開き直した設計の
     作り直し（#4520）が前に確かめる。
     """
-    untracked = [p for p in g.run("ls-files", "--others", "-z").split("\0") if p]
+    untracked = _nul_paths(g.run("ls-files", "--others", "-z"))
     if not untracked:
         return []
     changed = tracked_files(g, commit) if since is None else g.changed_files(since, commit, "--diff-filter=d")
