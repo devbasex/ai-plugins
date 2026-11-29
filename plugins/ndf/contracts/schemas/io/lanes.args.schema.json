@@ -36,7 +36,7 @@
         },
         "plan_file": {
           "type": "string",
-          "description": "並列開発計画か、単独のスプリント実行計画のファイル。スプリント実行計画を使う場合は、`init` で計画を登録し、結果の `metrics.plan` に返る計画名を `ndf lanes status <計画名>` に渡して状態を確認します。`start` による起動は後続の変更で対応します",
+          "description": "並列開発計画か、単独のスプリント実行計画のファイル",
           "x-ndf-positional": true
         },
         "sprint_plan_files": {
@@ -518,12 +518,41 @@
         },
         "plan_file": {
           "type": "string",
+          "description": "並列開発計画か、単独のスプリント実行計画のファイル（保存済みの計画を名前で選ぶときは、代わりに --resume を渡す）",
           "x-ndf-positional": true
+        },
+        "sprint_plan_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "先頭に並列開発計画を渡すときは、レーンが参照するスプリント実行計画のファイルをすべて続けて渡す。先頭にスプリント実行計画を渡すときは、追加のファイルを渡さない",
+          "x-ndf-positional": true
+        },
+        "--resume": {
+          "type": "string",
+          "description": "ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画のファイルと一緒には渡さない"
         }
       },
       "required": [
-        "subcommand",
-        "plan_file"
+        "subcommand"
+      ],
+      "dependentRequired": {
+        "sprint_plan_files": [
+          "plan_file"
+        ]
+      },
+      "oneOf": [
+        {
+          "required": [
+            "plan_file"
+          ]
+        },
+        {
+          "required": [
+            "--resume"
+          ]
+        }
       ]
     },
     {

@@ -51,7 +51,7 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 | `plugins/ndf/src/ndf/progress/lane/types.py` | 変更 | 行に作業の名前と作業の触る場所を、レーンに目標と指したスプリント実行計画を、計画にファイルの要約を持たせる | — | `LaneSpec`・`LaneRow`・`PlanView`（変更）、`RowSeed`（新設） | — |
 | `plugins/ndf/src/ndf/progress/lane/fold.py` | 変更 | 事象の新しい欄を畳み込む。欄の無い古い事象は空として読む | `lane/types.py` | モジュール `ndf.progress.lane.fold` | 変更: `_spec`・`_plan_base`・`_row_from` |
 | `plugins/ndf/src/ndf/progress/lane/__init__.py` | 変更 | レーンを作るときに、行ごとの作業の名前と触る場所を書く | `lane/types.py`・`store` | モジュール `ndf.progress.lane` | 変更: `create_lane`。`RowSeed` を再公開する |
-| `plugins/ndf/src/ndf/progress/lane/rules.py` | 変更 | I13 を、触る場所の出どころの組ごとに 1 回だけ比べて判定する | `lane/types.py` | モジュール `ndf.progress.lane.rules` | 新設: `_row_touches`・`_origins`。変更: `_touch_hits`・`_concurrent_pairs`・`_touch_errors` |
+| `plugins/ndf/src/ndf/progress/lane/rules.py` | 変更 | I13 を、同じリポジトリ内で比較対象になる `touches` の組ごとに計画全体で 1 回だけ比べて判定する | `lane/types.py` | モジュール `ndf.progress.lane.rules` | 新設: `_row_touches`・`_origins`。変更: `_touch_hits`・`_concurrent_pairs`・`_touch_errors` |
 | `plugins/ndf/src/ndf/checks/words.py` | 変更 | 廃止した語の検査で、項目の名前と `deprecated_except` の語に当たる出現を外す | `ndf.checks.model` | `BannedWords`（変更） | 新設: `_exempt_from`・`_exempted`。変更: `banned_words`・`_check_source`（`check` は渡す値が増えるだけ） |
 | `plugins/ndf/src/ndf/checks/rules.json` | 変更 | `words.examples` に `skills/issue-plan-strategy/references/sprint-plan.md` と語を足す | — | — | — |
 | `plugins/ndf/src/ndf/domains/records/glossary_decide.py` | 変更 | 意味の説明の検査（`deprecated_in_meanings`）でも、`deprecated_except` の語を隠してから探す | — | モジュール `glossary_decide` | 変更: `_live` |
@@ -257,14 +257,17 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `start_from` | `plan/__init__.py` | 新設 | `(conn: sa.Connection, repo: str, inputs: PlanInputs) -> str` | 設計書の「`start` の動き」の手順 3・4 を行う。計画が無ければ作って始め、あれば要約を比べてから `start_plan` で始めるか再開する |
-| `source_mismatch` | `plan/__init__.py` | 新設 | `(saved: Optional[Mapping[str, Any]], inputs: PlanInputs) -> Optional[str]` | 保存済みの `source` と渡したファイルの要約を比べる。違えば理由の文を、同じか `saved` が無ければ `None` を返す |
+| `source_mismatch` | `plan/__init__.py` | 新設 | `(saved: Optional[Mapping[str, Any]], inputs: PlanInputs) -> Optional[str]` | 保存済みの `source` と渡したファイルの要約を比べる。違えば理由の文を、同じなら `None` を返す。`saved` が無ければ、渡したファイルの形式によらず理由の文を返す（下の事後条件） |
 | `resume_plan` | `plan/__init__.py` | 新設 | `(conn: sa.Connection, repo: str, name: str) -> str` | ファイルを読まずに、保存済みの計画を名前で選び、`start_plan` で始めるか再開する |
 
 - `start_from`
-  - 事前条件: `inputs` は `read_inputs` が返した値である（設計書の手順 1・2 は済んでいる）
+  - 事前条件: `inputs` は `read_inputs` が返した値である（設計書の手順 1・2 は済んでいる）。保存済みの計画を探す前に、全ファイルを 1 回ずつ読んで検証し、要約を求めてある
   - 副作用: ステートマシンの DB へ書く（作成か `plan_started`）
 - `source_mismatch`
-  - 事後条件: `None` を返すのは、`saved` が無い（前の版で作った計画）か、先頭の種類と要約が同じで、続くスプリント実行計画の名前の集まりと名前ごとの要約が同じときだけである。続くファイルを渡した順は比べない
+  - 事後条件: `None` を返すのは、`saved` があり、先頭の種類と要約が同じで、続くスプリント実行計画の名前の集まりと名前ごとの要約が同じときだけである。続くファイルを渡した順は比べない
+  - `saved` が無い（前の版で作った計画）場合は、渡したファイルが作成に使ったものと同じかを確かめられないので、従来の形式のファイル（スプリント実行計画を指すレーンの無い並列開発計画 1 つだけ）を渡したときも含め、保存済みの計画が前のバージョンの NDF で作られたことと `ndf lanes start --resume <計画名>` の案内を含む理由の文を返す。ファイルの指定だけで、保存済みの別の課題を起動しないためである
+- `resume_plan`
+  - 計画の有無と状態は `lane.read_plan` の 1 回の読み取りで確かめ、読んだ `view` を `start_plan` に渡す（計画のメタデータを読み直さない）。計画が無ければ、`lane.read_plan` の断りを「計画 `<名前>` は無い。作るときはファイルを渡す」に置き換えて返す
 
 `PlanView` に `source` を持たせるので、`start_from` は `lane.read_plan` の値から `source` を読む。
 
@@ -272,16 +275,16 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `start_from` | 同じ名前の別の計画がある | 先頭の種類か要約、続くファイルの名前の集まりか要約のどれかが違う | `source_mismatch` | 呼び出し元へ返す（`PlanInputError`） | 停止の結果 `invalid`。「同じ名前の別の計画がある」と、保存済みの計画の種類と、`ndf lanes start --resume <計画名>` を返す | 何も書かない。正しいファイルか `--resume` で打ち直せる |
+| `start_from` | 同じ名前の別の計画がある | 先頭の種類か要約、続くファイルの名前の集まりか要約のどれかが違う。または、`source` の無い前の版の計画にファイルを渡した（形式によらない） | `source_mismatch` | 呼び出し元へ返す（`PlanInputError`） | 停止の結果 `invalid`。「同じ名前の別の計画がある」と、保存済みの計画の種類と、`ndf lanes start --resume <計画名>` を返す | 何も書かない。保存済みの計画が要約（`source`）を持ち、要約が異なる場合は、作成に使ったファイルで打ち直せる。保存済みの計画が要約を持たない（前の版の NDF で作った）場合は、ファイルを渡すと何度でも断るので、保存済みの計画を続けるときは `--resume` で計画名を指定する |
 | `start_from` | 始められない状態 | 計画が実行中・完了・中止 | `start_plan`（今と同じ） | 呼び出し元へ返す（`model.Refused`） | 停止の結果 `refused`（今と同じ文） | 同上 |
-| `resume_plan` | 計画が無い | その名前の計画のステートマシンが無い | `store.read_machine` | 呼び出し元へ返す（`model.Refused`）。作らない | 停止の結果 `refused`。「計画 `<名前>` は無い。作るときはファイルを渡す」 | 何も書かない |
+| `resume_plan` | 計画が無い | その名前の計画のステートマシンが無い | `lane.read_plan` | 呼び出し元へ返す（`model.Refused`）。作らない | 停止の結果 `refused`。「計画 `<名前>` は無い。作るときはファイルを渡す」 | 何も書かない |
 | `resume_plan` | 始められない状態 | 同上 | `start_plan` | 同上 | 同上 | 同上 |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `start_from` | 同じファイルを渡すと再開する。続く 2 つのファイルの順だけを入れ替えても再開する | `source` の無い前の版の計画は、名前だけで再開する | 単独の `s1` を作った後、名前が `s1` で中身の違うスプリント実行計画か並列開発計画を渡すと、何も書かずに断る。計画がある `start` に、単独のスプリント実行計画と続くファイルを渡すと断る（`read_inputs` が先に断る） |
+| `start_from` | 同じファイルを渡すと再開する。続く 2 つのファイルの順だけを入れ替えても再開する | `source` の無い前の版の計画に、同じ名前の従来の形式の並列開発計画・スプリント実行計画・スプリント実行計画を指すレーンを持つ並列開発計画のどれを渡しても、`source_mismatch` が `--resume` を案内する文を返す（`source_mismatch` を直接呼んで確かめ、DB を開かない）。従来の形式のファイルを `start_from` に渡すと何も書かずに断り、`resume_plan` なら名前で再開する | 単独の `s1` を作った後、名前が `s1` で中身の違うスプリント実行計画か並列開発計画を渡すと、何も書かずに断る。計画がある `start` に、単独のスプリント実行計画と続くファイルを渡すと断る（`read_inputs` が先に断る） |
 | `resume_plan` | 区切りで止めた `s1` の元のファイルを手直しした後も、`--resume s1` で保存済みの行のまま再開する | — | その名前の計画が無ければ、何も作らずに断る |
 
 ## レーンの追加と作業の行の移動
@@ -392,12 +395,12 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 | `_origins` | `lane/rules.py` | 新設 | `(name: str, spec: LaneSpec, rows: list[LaneRow]) -> dict[tuple[str, ...], tuple[tuple[str, ...], list[LaneRow]]]` | レーンの終わっていない行を、触る場所の出どころのキーでまとめる。キー → 触る場所と行の並び |
 | `_touch_hits` | `lane/rules.py` | 変更 | `(xs: tuple[str, ...], ys: tuple[str, ...]) -> list[str]` | 2 つの触る場所の並びの重なる組を返す（引数をレーンから触る場所の並びに変える） |
 | `_concurrent_pairs` | `lane/rules.py` | 変更 | `(edges, a: str, xs: list[LaneRow], b: str, ys: list[LaneRow]) -> list[str]` | 渡した 2 つの行の並びのうち、同時に動き得る組を返す（引数をレーン全体から行の並びに変える） |
-| `_touch_errors` | `lane/rules.py` | 変更 | 今と同じ | 設計書の「触る場所の比較は、出どころの組ごとに 1 回にし、重なる組だけ同時に動き得るかを調べる」の 3 つの手順で判定する |
+| `_touch_errors` | `lane/rules.py` | 変更 | 今と同じ | 設計書の「触る場所の比較は、触る場所の並びの組ごとに 1 回にし、重なる組だけ同時に動き得るかを調べる」の 4 つの手順で判定する |
 
 - `_origins`
   - 事後条件: 作業から作った行のキーは `(レーン, 作業の名前)`、それ以外の行のキーは `(レーン,)` である。終わっていない行を 1 つも持たないキーは返さない
 - `_touch_errors`
-  - 事後条件: 旧い形の行だけの 2 つのレーンでは、`_touch_hits` を 1 回だけ呼ぶ。重ならなければ `_concurrent` を呼ばない。誤りの文の形（`同時に動き得る行 … の触る場所が重なる（I13）: …`）は今と同じで、重なったキーの組ごとに 1 件である
+  - 事後条件: 旧い形の行だけの 2 つのレーンでは、`_touch_hits` を 1 回だけ呼ぶ。重ならなければ `_concurrent` を呼ばない。誤りの文の形（`同時に動き得る行 … の触る場所が重なる（I13）: …`）は今と同じで、レーンの組と触る場所の並びの組ごとに 1 件である。1 件の中では、同時に動き得る行の組をキーの組ごとに ` / ` で区切って並べ、重なるパスの一覧は 1 回だけ載せる（設計書の同じ節の手順 4）。`_origins` はレーンごとに 1 回だけ呼ぶ。同じレーンの中で触る場所の並びが同じキーは、`_touch_hits` の 1 回の比較にまとめる。触る場所の並びの組（先のレーンの並び, 後のレーンの並び）ごとに `_touch_hits` を 1 回だけ呼び、重なった組についてだけ、その組を持つすべてのレーンの組を列挙して結果を当てる。レーンの組の一覧は、比べる前に展開して保持しない。結果は保持せず、キャッシュも使わない（理由は設計書の同じ節の実測）。返す誤りの順は、レーンの組・並びの組の順で、レーンの組ごとに比べた場合と同じである
 
 `next_row`・`change_errors`・`_order_graph` は変えない（設計書の「構成要素」）。
 
@@ -407,17 +410,18 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 | --- | --- | --- |
 | `_touch_errors` | 2 つのレーンの実効のリポジトリが違う | 飛ばす（触る場所を比べない） |
 | `_touch_errors` | 同じリポジトリで、キーの組の触る場所が重ならない | そのキーの組の `_concurrent` を呼ばない |
-| `_touch_errors` | 同じリポジトリで、キーの組の触る場所が重なり、同時に動き得る行の組がある | 誤りを 1 件足す |
+| `_touch_errors` | 同じリポジトリで、キーの組の触る場所が重なり、同時に動き得る行の組がある | そのレーンの組と触る場所の並びの組の誤り 1 件に、行の組を足す（パスの一覧は 1 件に 1 回） |
 | `_touch_errors` | 同じリポジトリで、キーの組の触る場所が重なり、どの行の組にも前後の鎖がある | 誤りにしない |
 
-- 計算量の注意: 触る場所の比較の回数は、2 つのレーンの出どころのキーの数の積である。作業の組の数を超えない。`_concurrent` を呼ぶのは、重なったキーの組に属する行の組だけである
+- 計算量の注意: 触る場所の比較の回数は、同じリポジトリ内で比較対象になる `touches` の組の数で、計画全体で同じ組を 1 回だけ比べる。レーンの組ごとに見ても、2 つのレーンの異なる触る場所の並びの数の積を超えない。作業の組の数も超えない。同じ触る場所の並びの組は、レーンの組をまたいで 1 回しか比べない。`_concurrent` を呼ぶのは、重なった組に属する行の組だけである
+- メモリの注意: レーンの組の一覧は、比べる前に展開して保持しない。レーン数の二乗に比例してメモリが増えるためである（設計書の同じ節の実測）。パスの比較結果は保持せず、その並びの組の結果を当て終えたら破棄する。検査を通して持つのは、レーンごとのまとめ（行の数に比例する）と、触る場所の並びの番号ごとにその並びを持つレーンの一覧（各レーンが持つ並びの数の合計に比例する）である。ある並び x の比較の間だけ、x を持つ最初のレーンより後ろのレーンに現れる並びの番号の一覧（同じリポジトリの並びの数に比例する）を持つ。レーンの組は、触る場所が重なった並びの組についてだけ、並びを持つレーンの一覧から列挙する。返却するエラーは検査終了まで保持し、その件数は衝突する（レーンの組, 触る場所の並びの組）の数に比例する。1 件に並ぶ行の組は作業の組の数に比例するが、パスの一覧は 1 件に 1 回だけ載せる。1 件に載る行の組の数え方と、前後関係がある組を除く規則は、設計書の「並列開発計画（変える箇所）」の節の例による
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_touch_errors` | 設計書の A1・A2・B の例で断らない | 作業から作った行と、同じレーンに `row add` で足した行が混ざると、足した行はレーンの `touches` で比べる | B の触る場所を `src/` にすると、A2 との組で断る |
-| `_touch_errors`（比較の回数） | 旧い形の行を 3 件ずつ持つ同じリポジトリの 2 つのレーンで、`_touch_hits` が 1 回だけ呼ばれる | 触る場所が重ならなければ、`_concurrent` が 1 回も呼ばれない | — |
+| `_touch_errors`（比較の回数） | 旧い形の行を 3 件ずつ持つ同じリポジトリの 2 つのレーンで、`_touch_hits` が 1 回だけ呼ばれる。触る場所が同じ作業を 3 件ずつ持つ 2 つのレーンと、別の触る場所の 3 つ目のレーンでは、`_origins` が 3 回、`_touch_hits` が 2 回呼ばれる（1 つ目と 3 つ目、2 つ目と 3 つ目のレーンの組は同じ並びの組なので、1 回の比較の結果を両方に当てる） | 触る場所が重ならなければ、`_concurrent` が 1 回も呼ばれない | — |
 
 ## ndf lanes の引数
 
@@ -438,7 +442,9 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_cmd_create` | `--resume` とファイルを両方渡した・`start` にどちらも無い | 引数の組み合わせの誤り | `_cmd_create` の頭 | 呼び出し元へ返す（`PlanInputError`） | 停止の結果 `invalid` | 何も書かない |
+| `_check_start` | `--resume` とファイルを両方渡した・`start` にどちらも無い | 引数の組み合わせの誤り | `_dispatch` が保存先を準備する（旧い形を退避しうる）前の `_check_start` | 呼び出し元へ返す（`PlanInputError`） | 停止の結果 `invalid` | 何も書かない |
+| `_check_start` | `--resume` の計画が無い | 保存先が無いか空・その名前の計画のステートマシンが無い | 保存先を変えずに読む `store.open_existing` と、計画のステートマシンの 1 行だけを読む `store.read_machine`（計画の状態は再開するトランザクションで 1 回だけ読む） | 呼び出し元へ返す（`model.Refused`）。保存先を準備しない。求めたリポジトリの識別は `_where` へ渡し、git を打ち直さない | 停止の結果 `refused`。「計画 `<名前>` は無い。作るときはファイルを渡す」 | 何も書かない |
+| `_check_start` | `--resume` の再開に保存先の移行が要る | 保存先が旧い形・DB の表が今のバージョンでない | `store.open_existing`（`StoreNotReady`） | 呼び出し元へ返す（`StoreNotReady`）。退避しない | 停止の結果 `precondition`。保存先の用意か移行が要ることと、保存先を用意するコマンドが旧い形を退避することを返す | 何も書かない |
 | `_replace_ref` | `/` の無い値 | `--replace lfac` など | argparse の `type` | argparse が使い方の誤りとして止める | 今の使い方の誤りと同じ（`causes.exit_code("invalid")`） | 同上 |
 | `_cmd_lane_add` | `--replace` を、`sprint_plan` を持たないレーンの設定で打った | 移す先が作業から作る行でない | `_replace_target` | 呼び出し元へ返す（`model.Refused`） | 停止の結果 `refused` | 同上 |
 

@@ -16,7 +16,8 @@
 
 1. `ndf lanes start <計画のファイル>` を打つ。計画のステートマシンが無ければ検査を通して作り（誤りがあれば何も作らずに止まる。
    検査は [parallel-plan.md](../../issue-plan-strategy/references/parallel-plan.md) の「検査」）、計画を始めて `ndf lanes run <計画名>` を
-   切り離して起動する（`metrics.run_pid`。出力は計画の記録の保存先の `run.log`）。区切りで止めた計画なら、止めた所から続ける
+   切り離して起動する（`metrics.run_pid`。出力は計画の記録の保存先の `run.log`）。保存済みの計画を続けるときは、ファイルを渡さず
+   `ndf lanes start --resume <計画名>` を打つ（下の「止める」）
 2. `ndf lanes wait p1` を背景で打ち、完了の通知を待つ（[waiting.md](waiting.md) の形。前景の sleep で待たない）
 3. 返った `items`（知らせ）ごとに下の表のとおりに対応し、`items` の有無にかかわらず `metrics.new_stalls` にも対応してから、
    結果の `next`（`ndf lanes wait p1 --after <番号> [--known-stalls ...]`）をバックグラウンドで打ち直す。`next` の `--known-stalls` は、今回の
@@ -193,7 +194,10 @@
 ## 止める
 
 `ndf lanes stop p1 --reason <理由>` は区切りで止める。実行中の行は終わりまで流し、次の行を起動しない。実行中の行が無くなると
-耐久ワークフローは `paused` で終わり、`ndf lanes start <計画のファイル>` を打ち直すと止めた所から続く。
+耐久ワークフローは `paused` で終わる。止めた計画を続けるときは、`ndf lanes start --resume <計画名>` を打つと止めた所から続く。
+`--resume` は計画のファイルを読まず、保存済みのレーンと行をそのまま使うので、前のバージョンの NDF で作った計画も、元のファイルが手元に無い
+計画も続けられる。計画のファイルを渡す `start` は、保存済みの計画を作ったときのファイルと中身が違えば断り、前のバージョンの NDF で作った計画には
+ファイルの中身によらず断る。
 
 `--now` を付けると中止する。未着手の行を中止にし、実行中のスプリントは耐久ワークフローがそのレーンの conductor を
 `ndf progress cancel` → `ndf lanes row end --outcome cancelled`（開発ループの行は先に `ndf loop stop <レーン> --by organizer --now`）の入力で起動して中止させる。

@@ -390,6 +390,54 @@ def start_plan(conn: sa.Connection, pid: str, view: Optional[lane.PlanView] = No
     _append(conn, pid, [model.EventDraft("plan_started", "organizer")])
 
 
+def source_mismatch(saved: Optional[Mapping[str, Any]], inputs: PlanInputs) -> Optional[str]:
+    """保存済みの計画の `source` と、渡したファイルの要約が違えば理由の文を返す（#4550）。
+
+    先頭は種類と要約を、続くスプリント実行計画は名前 → 要約の対応として比べる（渡した順は比べない）。同じ要約のときは None。
+    `saved` が無い前のバージョンの計画は、渡したファイルが作成に使ったものと同じか確かめられないので、ファイルの形式によらず断り、
+    保存済みの計画を名前で選ぶ `--resume` を案内する。ファイルの指定だけで保存済みの別の作業を起動しないためである。
+    """
+    if saved is not None and dict(saved) == source_of(inputs):
+        return None
+    name = inputs.head.doc["name"]
+    made = "前のバージョンの NDF で並列開発計画" if saved is None else PLAN_LABELS[saved["kind"]]
+    return (
+        f"同じ名前の別の計画 {name} がある（保存済みの計画は{made}から作った）。"
+        f"保存済みの計画を続けるときは ndf lanes start --resume {name} を打つ"
+    )
+
+
+def start_from(conn: sa.Connection, repo: str, inputs: PlanInputs) -> str:
+    """渡したファイルから計画を始める。計画が無ければ作って始め、あれば要約を比べてから始めるか再開する（#4550）。"""
+    doc, sprint_plans = plan_doc_of(inputs)
+    pid = plan_id(repo, doc["name"])
+    if store.read_machine(conn, pid) is None:
+        return create_plan(conn, repo, doc, True, sprint_plans, source_of(inputs))
+    view, _ = lane.read_plan(conn, pid)
+    reason = source_mismatch(view.source, inputs)
+    if reason is not None:
+        raise PlanInputError(reason)
+    start_plan(conn, pid, view)
+    return pid
+
+
+def saved_plan(conn: sa.Connection, repo: str, name: str) -> tuple[str, lane.PlanView]:
+    """保存済みの計画を名前で読む（書かない）。無ければ `model.Refused`（#4550）。"""
+    pid = plan_id(repo, name)
+    try:
+        view, _ = lane.read_plan(conn, pid)
+    except model.Refused:
+        raise model.Refused(f"計画 {name} は無い。作るときはファイルを渡す") from None
+    return pid, view
+
+
+def resume_plan(conn: sa.Connection, repo: str, name: str) -> str:
+    """ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画が無ければ作らずに断る（#4550）。"""
+    pid, view = saved_plan(conn, repo, name)
+    start_plan(conn, pid, view)
+    return pid
+
+
 def _close_request(request: Optional[str], reason: str) -> list[model.EventDraft]:
     return [model.EventDraft("request_closed", "organizer", request, reason=reason)] if request else []
 

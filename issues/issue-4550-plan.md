@@ -17,7 +17,7 @@
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 計画のファイルを読む（`read_plan_file`・`read_inputs` ほか）・検査（`sprint_plan_errors`・`link_errors`）・展開（`work_order`・`lane_seeds`・`resolve_after`）・作成（`create_plan`）・再開（`start_from`・`resume_plan`）・追加と移動（`add_lane`・`_replace_target`・`_replace_afters`・`change_lane`・`move_row`）・状態の出力（`_row_item`・`_lane_items`） |
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | `init`・`start`・`lane add` の引数と `--resume`・`--replace` |
 | `plugins/ndf/src/ndf/progress/lane/types.py`・`fold.py`・`__init__.py` | `RowSeed` と新しい欄、その畳み込み、`create_lane` の種 |
-| `plugins/ndf/src/ndf/progress/lane/rules.py` | I13 を行の触る場所で、出どころの組ごとに 1 回だけ比べる |
+| `plugins/ndf/src/ndf/progress/lane/rules.py` | I13 を行の触る場所で判定する。同じリポジトリ内で比較対象になる `touches` の組を集め、同じ組は計画全体で 1 回だけ比べる |
 | `plugins/ndf/src/ndf/checks/words.py`・`rules.json`、`plugins/ndf/src/ndf/domains/records/glossary_decide.py` | 廃止した語の検査で、項目の名前と `deprecated_except` の語を外す。`words.examples` に `sprint-plan.md` を足す |
 | `plugins/ndf/tests/progress/test_plan.py`・`test_lane.py`・`plugins/ndf/tests/support/plan_decls.py` | 上の振る舞いのテストと、スプリント実行計画を組み立てるテストの共通部品 |
 | `plugins/ndf/tests/checks/test_words.py`・`plugins/ndf/tests/domains/records/test_glossary.py` | 廃止した語の検査のテスト |
@@ -105,7 +105,7 @@
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実際の行数 |
 | --- | --- | --- | --- | --- |
 | u1-create | Task 1・2・3 | 4550:2・3 | 約 600 | 693（追加 650・削除 43） |
-| u2-rules-resume | Task 4・5 | 4550:3 | 約 300 | （実装の後に書き足す） |
+| u2-rules-resume | Task 4・5 | 4550:3 | 約 300 | 338（追加 238・削除 100） |
 | u3-lane-add | Task 6・7 | 4550:3 | 約 550 | （実装の後に書き足す） |
 | u4-words | Task 8 | 4550:1 | 約 150 | （実装の後に書き足す） |
 | u5-skills | Task 9 | 4550:1・2 | 約 600 | （実装の後に書き足す） |
