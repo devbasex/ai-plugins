@@ -43,14 +43,14 @@
 | `tests/progress/test_lane.py`・`test_plan.py`・`test_plan_run.py`・`test_plan_wait.py`・`test_run_hold.py`（新設）・`test_plan_idle.py`（新設） | 詳細設計書の節ごとの「単体テストの観点」 |
 | `tests/progress/test_definition.py` | 設計書の「設計の結果」に無いファイルを足す。`load_phases` と工程の定義の `phase` の検査は、今の工程の定義の読み込みを縛る試験と同じファイルに置くのが読みやすいため |
 
-見込みの行数は追加と削除の和で、再生成で作る `plugins/ndf/docs/contracts/env.md` と `docs/glossary.md` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contracts/env.md' ':(exclude)docs/glossary.md' ':(exclude)issues/issue-*'`）。
+見込みの行数は、追加と削除の和である。再生成で作る `plugins/ndf/docs/contracts/env.md` と `docs/glossary.md` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contracts/env.md' ':(exclude)docs/glossary.md' ':(exclude)issues/issue-*'`）。
 
 ## タスク分解
 
 ### Task 1: 今の工程の順と開発ループの行の after を縛る退行テスト
 
 - **対象ファイル:** `tests/progress/test_run_hold.py`（新設）・`tests/progress/test_lane.py`
-- **変更内容:** 機能追加の最初のタスクとして、変えてはいけない今の振る舞いを先に縛る。`after` を持たないレーン・`after` を始めから満たすレーンのスプリントの行・計画の外のスプリント（`--parent` 無し）が、実装の手前で待たずに工程を流すこと、開発ループの行が `after` を満たすまで始まらないことを試験にする。今のコードで通る
+- **変更内容:** 機能追加の最初のタスクとして、変えてはいけない今の振る舞いを先に縛る。`after` を持たないレーン・`after` を始めから満たすレーンのスプリントの行・計画の外のスプリント（`--parent` 無し）が、実装の手前で待たずに工程を流すことを試験にする。開発ループの行が `after` を満たすまで始まらないことも試験にする。今のコードで通る
 - **満たす受け入れ条件:** 4050:6・4050:7
 - **進め方:** 今の振る舞いで通る試験を書いてコミットする。以後のタスクで落ちたら、そのタスクの変更が振る舞いを壊している
 

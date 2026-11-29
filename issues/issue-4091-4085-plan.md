@@ -32,9 +32,9 @@
 
 設計書の「設計の結果」の触るファイルのうち、`src/ndf/progress/lane/launch.py`（`quiet`）・`src/ndf/domains/relay/hub.py`・`tmux.py`・`cli.py` と `tests/domains/relay/test_relay_hub.py`・`test_relay_cli.py` はこの計画で触らない。設計書の決定 8 で、ハブの排他の中での確かめ（`quiet`・`probe`）と手動の再起動の扱いを #4103 へ分けたためである。この計画の実装は、取り直しの起動の結果が「起動しなかった」と確定しない限り取り直し中のまま数える（安全側）。
 
-`plugins/ndf/src/ndf/progress/plan/__init__.py` は設計書の「設計の結果」にあり、詳細設計書の地図に無い。`ndf lanes status` の行の `seat`（詳細設計書の「手順書と契約」の `commands.md` の行）を出すのが `plan/__init__.py` の `_row_item` なので、Task 6 で触る。
+`plugins/ndf/src/ndf/progress/plan/__init__.py` は設計書の「設計の結果」にあり、詳細設計書の地図に無い。`ndf lanes status` の行の `seat`（詳細設計書の「手順書と契約」の `commands.md` の行）は `plan/__init__.py` の `_row_item` が出す。そのため Task 6 で触る。
 
-見込みの行数は追加と削除の和で、再生成で作る `docs/glossary.md` と工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)docs/glossary.md' ':(exclude)issues/issue-*'`）。
+見込みの行数は、追加と削除の和である。再生成で作る `docs/glossary.md` と工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)docs/glossary.md' ':(exclude)issues/issue-*'`）。
 
 ## タスク分解
 
