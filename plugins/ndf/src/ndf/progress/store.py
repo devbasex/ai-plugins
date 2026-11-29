@@ -19,7 +19,7 @@ import fcntl
 import hashlib
 import logging
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import UTC, datetime
@@ -140,6 +140,30 @@ class RestoreUnsupported(durable.StoreStopped):
 
 class Conflict(Exception):
     """事象の番号がぶつかった（同時の追記。I2）。読み直して判定し直す。"""
+
+
+# 番号のぶつかり（同時の追記）で読み直して書き直す回数の方針（contracts/limits/）
+APPEND = "progress.append"
+# サブコマンド ndf progress が事象を書くときの書き手（contracts/workflow/progress.json の actors の conductor）
+ACTOR = "conductor"
+
+
+def append_attempts() -> int:
+    """番号のぶつかりで読み直して書き直す回数。"""
+    return int(limits.value(APPEND, "attempts"))
+
+
+def retrying_transaction(st: Store, write: Callable[[Any], list[int]]) -> list[int]:
+    """`write(conn)` を 1 つのトランザクションで打つ。番号がぶつかれば（`Conflict`）`append_attempts` 回まで打ち直す。"""
+    attempts = append_attempts()
+    for attempt in range(1, attempts + 1):
+        try:
+            with transaction(st) as conn:
+                return write(conn)
+        except Conflict:
+            if attempt == attempts:
+                raise
+    raise AssertionError("到達しない")
 
 
 # --- 接続先とロック ------------------------------------------------------------------------

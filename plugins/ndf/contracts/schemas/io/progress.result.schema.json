@@ -123,6 +123,10 @@
             1
           ],
           "description": "差分に振る舞いを決める文書があれば 1（docs-only）"
+        },
+        "moved": {
+          "type": "integer",
+          "description": "この呼び出しで移した要求仕様書の数（move-requirements）"
         }
       }
     },
@@ -206,7 +210,19 @@
           },
           "path": {
             "type": "string",
-            "description": "保存先のパス（保存先を使えずに止まったとき）"
+            "description": "保存先のパス（保存先を使えずに止まったとき）か、要求仕様書のリポジトリの根からのパス（move-requirements）"
+          },
+          "sha256": {
+            "type": "string",
+            "description": "要求の工程が記録した要求仕様書の SHA-256（move-requirements）"
+          },
+          "moved": {
+            "type": "boolean",
+            "description": "この呼び出しで移したか。前の呼び出しで移し終えていれば false（move-requirements）"
+          },
+          "kept": {
+            "type": "string",
+            "description": "上書きせずに残したファイルの場所（move-requirements が precondition で止まったとき）"
           },
           "error": {
             "type": "string",

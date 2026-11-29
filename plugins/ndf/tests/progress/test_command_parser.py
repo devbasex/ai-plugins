@@ -34,6 +34,7 @@ def test_subcommands_keep_their_order():
         "docs-only",
         "gathered",
         "reread",
+        "move-requirements",
     ]
 
 
