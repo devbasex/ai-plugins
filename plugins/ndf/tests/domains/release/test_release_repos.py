@@ -107,10 +107,12 @@ def test_web_service_tests_only_change_is_not_released(tmp_path: Path) -> None:
 
 
 def test_remote_name_comes_from_the_setting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """受け入れ条件 11・I8: リモート名は `.ndf/worktree.json` の `remote` から求め、`origin` を書かない。"""
+    """受け入れ条件 11・I8: リモート名は `.ndf/worktree.json` の `remote` から求め、`origin` を書かない。`materials`・`assemble` は
+    HEAD のコミットの設定から読む（PR 4854 の t4731591604）ので、設定はコミットする。"""
     work = _web(tmp_path, {"src/b.ts": "b\n"}, remote="upstream")
     write_json(work / ".ndf" / "project.json", {"version": 1, "branch_strategy": WEB})
-    write_json(work / ".ndf" / "worktree.json", {"version": 1, "remote": "upstream"})
+    commit_files(work, {".ndf/worktree.json": json.dumps({"version": 1, "remote": "upstream"}) + "\n"}, "remote")
+    git_sandbox.sh(work, "push", "-q", "upstream", "HEAD:develop")  # 範囲の終点（ベースブランチの HEAD）を手元の HEAD にそろえる
     seen: list[str | None] = []
     monkeypatch.setattr(release_cli, "_hub", lambda args, remote=None: seen.append(remote) or _hub(5))
     out = tmp_path / "materials.md"

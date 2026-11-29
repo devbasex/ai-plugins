@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 import shutil
+import sys
 import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -84,7 +85,10 @@ _CHANNEL_NAMES = {version_decide.PRODUCTION: "stable", version_decide.DEV: "dev"
 
 @dataclass(frozen=True)
 class Target:
-    """組み立ての指定。`units` は `release_branch` で集めるスプリントブランチ、`pr` は `production_pr` の本番の PR。"""
+    """組み立ての指定。`units` は `release_branch` で集めるスプリントブランチ、`pr` は `production_pr` の本番の PR。
+
+    `push_repo` は送り先であるべき GitHub のリポジトリ（`<所有者>/<リポジトリ>`）。渡せば、送る前に `remote` の push の送り先が
+    すべてこのリポジトリかを確かめる（CLI は PR を作るリポジトリを渡す。PR 4854 の t4731591604）。"""
 
     channel: str
     level: str
@@ -94,6 +98,7 @@ class Target:
     plugin: Optional[str] = None
     units: tuple[str, ...] = ()
     pr: Optional[int] = None
+    push_repo: Optional[str] = None
 
     @property
     def is_production(self) -> bool:
@@ -197,7 +202,7 @@ def _span(repo_git: git_mod.Git, target: Target, kind: SpanKind, hub: GitHub) ->
     head = target.ref(f"pull/{target.pr}")
     done = repo_git.fetch(target.remote, f"+refs/pull/{target.pr}/head:refs/remotes/{head}")
     if done.returncode != 0:
-        raise git_mod.GitError(f"{target.remote} の #{target.pr} の先頭を取得できない: {done.stderr.strip()}")
+        raise git_mod.GitError(f"{target.remote} の #{target.pr} の先頭を取得できない: {git_mod.mask_urls(done.stderr.strip())}")
     sha = repo_git.rev_parse(head)
     return head, sha, repo_git.merge_base(target.ref(target.production), sha)
 
@@ -474,6 +479,7 @@ class _Work:
     path: Path
     git: git_mod.Git
     made: Optional[str] = None
+    added: bool = False
 
 
 @contextmanager
@@ -482,7 +488,8 @@ def _workspace(repo_git: git_mod.Git, commit: str) -> Iterator[_Work]:
 
     抜けるときは成功でも失敗でも、作業場所を無視するファイルごと消し、今回作ったリリースブランチを消す（送った後は手元に
     要らない）。利用者の作業場所は読みも書きもしないので、組み立ての間に利用者が作ったファイルは消えず、版上げの手順が
-    書いたキャッシュや生成物は次の実行に残らない。片付けの失敗では元の例外を隠さないよう、結果は読まない。
+    書いたキャッシュや生成物は次の実行に残らない。片付けは今回のものだけに限り、外せなかったものは消さずに標準エラーへ
+    パスと理由を出す（`_clean_up`）。元の例外は隠さない。
 
     `worktree add` はサブモジュールを展開しない。`commit` が `.gitmodules` を持つときだけ、打った作業場所で初期化済みの
     サブモジュール（共有の設定に URL があるもの）を、`commit` が固定したコミットで取り出す（`--init` を付けないので、初期化して
@@ -494,19 +501,73 @@ def _workspace(repo_git: git_mod.Git, commit: str) -> Iterator[_Work]:
     try:
         added = repo_git.attempt("worktree", "add", "--quiet", "--detach", "--", str(path), commit)
         if added.returncode != 0:
-            raise AssembleError(f"組み立ての一時の作業場所を作れない: {added.stderr.strip()}")
+            raise AssembleError(f"組み立ての一時の作業場所を作れない: {git_mod.mask_urls(added.stderr.strip())}")
+        work.added = True
         if (path / ".gitmodules").is_file():
             subs = work.git.attempt("submodule", "update", "--quiet", "--recursive")
             if subs.returncode != 0:
-                raise AssembleError(f"組み立ての一時の作業場所にサブモジュールを取り出せない: {subs.stderr.strip()}")
+                raise AssembleError(f"組み立ての一時の作業場所にサブモジュールを取り出せない: {git_mod.mask_urls(subs.stderr.strip())}")
         yield work
     finally:
-        removed = repo_git.attempt("worktree", "remove", "--force", "--", str(path))
-        shutil.rmtree(parent, ignore_errors=True)
+        for line in _clean_up(repo_git, work, parent):
+            print(line, file=sys.stderr)
+
+
+def _clean_up(repo_git: git_mod.Git, work: _Work, parent: Path) -> list[str]:
+    """一時の作業場所と今回作ったリリースブランチを片付け、片付けられずに残したものとその理由を返す（空なら残りは無い）。
+
+    - 作業場所は `worktree remove` でそのパスだけを外す。外せなければディレクトリも登録も残す。`worktree prune` は打たない
+      （パスを選べず、利用者のほかの作業場所の登録まで消しうる。PR 4854 の t4731591592）
+    - ブランチは作業場所を外した後に消す。外す前に読んだ今回の値と比べ（`update-ref -d <参照> <値>`）、値が動いた・別の
+      作業場所が取り出した・作業場所を外せなかったときは残す（PR 4854 の t4731591300・t4731591599）"""
+    ref = f"refs/heads/{work.made}" if work.made is not None else None
+    oid = _branch_value(repo_git, ref) if ref is not None else None
+    if work.added:
+        removed = repo_git.attempt("worktree", "remove", "--force", "--", str(work.path))
         if removed.returncode != 0:
-            repo_git.attempt("worktree", "prune")
-        if work.made is not None:
-            repo_git.attempt("update-ref", "-d", f"refs/heads/{work.made}")
+            why = git_mod.mask_urls(removed.stderr.strip())
+            left = [f"組み立ての一時の作業場所 {work.path} を外せないので残した（{why}）。`git worktree remove --force {work.path}` で外す"]
+            return left + ([f"{work.made} はその作業場所が取り出しているので残した"] if ref is not None else [])
+    shutil.rmtree(parent, ignore_errors=True)
+    if ref is None:
+        return []
+    if oid is None:
+        return [f"{work.made} の値を読めないので残した"]
+    try:
+        used = any(w.branch == work.made for w in repo_git.worktrees())
+    except git_mod.GitError:  # 使用中か確かめられなければ消さずに残す
+        used = True
+    if used:
+        return [f"{work.made} を別の作業場所が取り出している（か確かめられない）ので残した"]
+    deleted = repo_git.attempt("update-ref", "-d", ref, oid)
+    if deleted.returncode != 0:
+        return [f"{work.made} が今回の値 {oid} から動いたので残した（{git_mod.mask_urls(deleted.stderr.strip())}）"]
+    return []
+
+
+def _branch_value(repo_git: git_mod.Git, ref: str) -> Optional[str]:
+    """参照 `ref` の今の値（読めなければ None）。"""
+    try:
+        return repo_git.commit_or_none(ref)
+    except git_mod.GitError:  # noqa: NDF401 外部コマンド: 値を読めなければ消さずに残す
+        return None
+
+
+def _require_push_to(repo_git: git_mod.Git, target: Target) -> None:
+    """`target.push_repo` を渡したとき、`target.remote` の push の送り先（`pushurl`・`pushInsteadOf` を反映）がすべてそのリポジトリ
+    でなければ `AssembleError`（PR 4854 の t4731591604）。送り先を読めない・GitHub の URL でないものも違うとみなす。
+
+    手順を流しブランチを作る前に確かめ、違えば何も送らずに止まる。文言には URL でなく `<所有者>/<リポジトリ>` だけを出す。"""
+    want = target.push_repo
+    if want is None:
+        return
+    try:
+        found = repo_git.push_repos(target.remote)
+    except git_mod.GitError as exc:
+        raise AssembleError(f"{target.remote} の push の送り先を読めない（送らない）: {exc}") from None
+    if not found or any(r is None or r.lower() != want.lower() for r in found):
+        shown = ", ".join(r or "（GitHub のリポジトリでない）" for r in found) or "（無し）"
+        raise AssembleError(f"{target.remote} の push の送り先 {shown} が PR を作る {want} でない（送らない）")
 
 
 def _create_branch(work: _Work, branch: str) -> None:
@@ -524,7 +585,7 @@ def _create_branch(work: _Work, branch: str) -> None:
         work.made = branch
     raise AssembleError(
         f"手元に {branch} を作れない（同名のブランチが残っていれば消し、post-checkout の hook が落ちたなら直してから打ち直す）: "
-        f"{created.stderr.strip()}"
+        f"{git_mod.mask_urls(created.stderr.strip())}"
     )
 
 
@@ -581,6 +642,7 @@ def _build(
             raise ReleaseOpen(f"{target.production} 宛てのリリースの PR {listed} が開いている（閉じた後に打ち直す）")
     branch_unit = _select_branch_unit(facts.planned, target.plugin)
     branch = setting.formats.branch_of(branch_unit.next)
+    _require_push_to(repo_git, target)
     if repo_git.attempt("ls-remote", "--exit-code", "--heads", "--", target.remote, branch).returncode == 0:
         raise AssembleError(f"{target.remote} に {branch} が既にある（前の組み立ての PR を先に片付ける）")
     if pins is not None:  # 計画と同じ SHA から、名前だけ本物のリリースブランチで組み直す

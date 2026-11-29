@@ -68,7 +68,7 @@
     - 版上げ PR の HEAD は版上げのコミットを含み、保存先のバージョンは既に次の版である。そこで、版数計画の前の版はマージ先の先端の保存先から読む。次の版の読み方は、保存先の種類で分ける。HEAD の保存先から計画し直さないのは、上げ済みの版をもう 1 度上げた計画が資料に載るためである
       - 版数をファイルに書く保存先（`version_store.kind` が `plugin`・`json`・`pubspec`）では、次の版を HEAD の保存先から読む
       - 版数をファイルに書かない `version_store.kind: tag` では、HEAD の保存先（`TagStore`）から読まない。版上げ PR の承認の時点では次の版のタグがまだ公開されておらず、`TagStore` は前の版を返すためである。代わりに、既存のリリース記録（`record.py` の `released`）と同じく、PR の head のブランチ名をリリースブランチの書式（`NameFormats.branch_version`）で読んで次の版を戻す。単位が 2 つ以上のときは、ブランチ名に載らない単位の次の版を、版上げのコミットの単位ごとの行（`record_decide.approved_units`）から読む。head のブランチ名が書式に合わないときは、資料を作らずに止まる
-  - `assemble.assemble` の片付けは、今回の組み立て専用の一時の作業場所の中に閉じる。これまでの形は、打った作業場所でリリースブランチを組み、失敗すると `git clean` で未追跡のファイルを消していた。この形では、組み立ての間に利用者が作った未追跡のファイルまで消え、`.gitignore` に当たる手順の生成物やキャッシュは消えずに次の実行に残る。一時の作業場所なら、無視するファイルを含めて丸ごと消せ、利用者の作業場所には触れない。費用は、版上げ 1 回につき次の表のとおりである。どのリリース方式でも子の Git が 1 回増え、所要時間は約 0.6〜0.8 秒増える。直接の起動は、`trunk`・`merge_base_branch` では 1 回減り、`release_branch` では変わらない。`release_branch` では、`post-checkout` のフックを設定した利用先で、フックの起動も 1 回増える。表の列の意味は次のとおりである
+  - `assemble.assemble` の片付けは、今回の組み立て専用の一時の作業場所の中に閉じる。これまでの形は、打った作業場所でリリースブランチを組み、失敗すると `git clean` で未追跡のファイルを消していた。この形では、組み立ての間に利用者が作った未追跡のファイルまで消え、`.gitignore` に当たる手順の生成物やキャッシュは消えずに次の実行に残る。一時の作業場所なら、無視するファイルを含めて丸ごと消せ、利用者の作業場所には触れない。費用は、版上げ 1 回につき次の表のとおりである。どのリリース方式でも子の Git が 1 回増え、所要時間は約 0.6〜0.8 秒増える。直接の起動は、`trunk`・`merge_base_branch` では 1 回増え、`release_branch` では 2 回増える（今回の参照の値と使用中の作業場所を確かめて消す 2 回。表の下の箇条）。`release_branch` では、`post-checkout` のフックを設定した利用先で、フックの起動も 1 回増える。表の列の意味は次のとおりである
     - 直接の起動: NDF が打つ Git の数
     - 子の起動: Git が中で起動する Git の数。`worktree add` は、取り出しのために子の `git reset --hard` を 1 回起動する（[Git の worktree の取り出しの実装](https://github.com/git/git/blob/v2.53.0/builtin/worktree.c#L373-L382)。Git 2.53.0 の `GIT_TRACE` でも 1 回だけと確かめた）
     - フック: `post-checkout` のフックを設定した利用先で起動する回数。フックは HEAD を切り替える操作と `worktree add` の取り出しの後に動く（[post-checkout の仕様](https://git-scm.com/docs/githooks#_post_checkout)）
@@ -77,11 +77,12 @@
     | リリース方式 | 形 | 成功したときの直接の起動 | 子の起動 | フック | 所要時間（形で違う操作だけ） |
     | --- | --- | --- | --- | --- | --- |
     | `trunk`・`merge_base_branch` | これまで（打った作業場所で組み、失敗したら戻す） | 5 回（打つ前の確かめの `status`・`symbolic-ref`・`rev-parse`、終点への `switch --detach`、`switch --create`） | 0 回 | 2 回（`switch --detach`・`switch --create`） | `switch --detach` が 0.16 秒 |
-    | `trunk`・`merge_base_branch` | この計画（一時の作業場所で組む） | 4 回（`worktree add`・`switch --create`・`worktree remove`・ブランチを消す `update-ref`） | 1 回（`reset --hard`） | 2 回（`worktree add`・`switch --create`） | `worktree add` が 0.65 秒、`worktree remove` が 0.12 秒。差し引き約 0.6 秒増える |
+    | `trunk`・`merge_base_branch` | この計画（一時の作業場所で組む） | 6 回（`worktree add`・`switch --create`・ブランチの値を読む `rev-parse`・`worktree remove`・使用中を見る `worktree list`・値を比べて消す `update-ref`） | 1 回（`reset --hard`） | 2 回（`worktree add`・`switch --create`） | `worktree add` が 0.65 秒、`worktree remove` が 0.12 秒。差し引き約 0.6 秒増える |
     | `release_branch` | これまで | 6 回（打つ前の確かめの 3 回、スプリントを集める `units.build` の切り替え 2 回、`switch --create`） | 0 回 | 3 回（`units.build` の切り替え 2 回・`switch --create`） | 形で違う操作は無い（`units.build` は両方の形にある） |
-    | `release_branch` | この計画 | 6 回（`worktree add`、`units.build` の切り替え 2 回、`switch --create`・`worktree remove`・`update-ref`） | 1 回（`reset --hard`） | 4 回（`worktree add`・`units.build` の切り替え 2 回・`switch --create`） | `worktree add` と `worktree remove` の分の約 0.8 秒増える |
+    | `release_branch` | この計画 | 8 回（`worktree add`、`units.build` の切り替え 2 回、`switch --create`・`rev-parse`・`worktree remove`・`worktree list`・`update-ref`） | 1 回（`reset --hard`） | 4 回（`worktree add`・`units.build` の切り替え 2 回・`switch --create`） | `worktree add` と `worktree remove` の分の約 0.8 秒増える |
 
     - 失敗したときに足す起動も違う。これまでの形は 3 回（戻す `switch`・`clean`・ブランチを消す `update-ref`）で、戻す `switch` でフックも 1 回動いた。この計画では、`switch --create` が失敗してブランチを作ったか分からないときだけ 1 回（`symbolic-ref`）足し、フックは動かない
+    - 片付けは今回のものだけに限る（PR 4854 の t4731591592・t4731591300・t4731591599）。一時の作業場所は `worktree remove` でそのパスだけを外し、外せなければディレクトリも登録もリリースブランチも残して、パスと理由を標準エラーに出す。パスを選べない `worktree prune` は、利用者のほかの作業場所の登録まで消しうるので打たない。リリースブランチは、外す前に読んだ今回の値と比べて消し（`update-ref -d <参照> <値>`）、外した後に値が動いたか、別の作業場所が取り出していれば残す。値と使用中の確かめで、ブランチを作った回は直接の起動が 2 回増える。代わりの案の `git branch -D` は使用中の作業場所を見て止まるが、値を比べられず、外した後に動いた参照を消す
     - 範囲の終点が `.gitmodules` を持つときだけ、初期化済みのサブモジュールを取り出す `submodule update` の直接の起動が 1 回と、その子の起動（サブモジュールの取得と切り替え）が足される（下の箇条）。`.gitmodules` が無ければ、ファイルの有無を見るだけで Git は起動しない
     - workflow は毎回新しく取り出した作業場所で打つので、増える時間は組み立てのジョブの時間の上限（80 分）に比べて小さい
     - 代わりの案は 2 つある。(a) 打った作業場所で組み、実行の前後の未追跡と無視するファイルの一覧を比べて、増えたものだけを消す。一覧を取る `status --ignored` が 2 回増え、利用者が同じ間に作ったファイルとは見分けられない。(b) 打った作業場所で組み、未追跡のファイルを消さない。打ち直すと手順の生成物が残り、`writes` の外のファイルとして止まる。どちらも「NDF が作ったものだけを片付ける」を満たさないので、一時の作業場所を選ぶ

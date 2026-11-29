@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
+import shutil
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
@@ -17,7 +20,7 @@ from ndf.domains.release import cli as release_cli
 from ndf.domains.release import ndf_settings as decl_mod
 from ndf.domains.release import version_store as store_mod
 
-from ._fakes import FakeHub, clone, init_repo, section, write_json
+from ._fakes import FakeHub, clone, commit_files, init_repo, section, write_json
 
 
 def _plugin_on_develop() -> dict:
@@ -581,3 +584,135 @@ def test_issue_3172_no_empty_release_after_release_when_only_a_closed_pull_remai
         with pytest.raises(assemble.NothingToRelease):
             assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
         assert hub.requests == []
+
+
+def test_pr_4854_symlinked_setting_in_the_commit_is_not_followed(tmp_path: Path) -> None:
+    """PR 4854 の t4731490688: 資料に記すコミットの `.ndf/project.json` がシンボリックリンクなら、リンク先の別の設定を読まずに止まる。"""
+    repo = init_repo(tmp_path / "linked")
+    write_json(repo / "other" / "project.json", {"version": 1, "branch_strategy": _plugin_on_develop()})
+    (repo / ".ndf").mkdir()
+    (repo / ".ndf" / "project.json").symlink_to(Path("..") / "other" / "project.json")
+    git_sandbox.sh(repo, "add", "-A")
+    git_sandbox.sh(repo, "commit", "-q", "-m", "linked")
+    with pytest.raises(assemble.branch_strategy.StrategyError):
+        assemble._head_section(git_mod.Git(repo), "HEAD")
+
+
+def _interfering(monkeypatch: pytest.MonkeyPatch, after_remove: Callable[[], None]) -> None:
+    """一時の作業場所を外した直後に `after_remove` を流す（別の作業場所が同じ参照に触れた状態を、子のプロセスを増やさずに作る）。"""
+    held = git_mod.Git.attempt
+
+    def attempt(self: git_mod.Git, *args: str) -> git_mod.Completed:
+        done = held(self, *args)
+        if args[:2] == ("worktree", "remove") and done.returncode == 0:
+            after_remove()
+        return done
+
+    monkeypatch.setattr(git_mod.Git, "attempt", attempt)
+
+
+def test_pr_4854_moved_release_ref_is_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """PR 4854 の t4731591599: 一時の作業場所を外した後に参照が別の値へ動いたら、今回の値と比べて消さずに残し、理由を出す。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    other = git_sandbox.sh(work, "rev-parse", "main").strip()
+    _interfering(monkeypatch, lambda: git_sandbox.sh(work, "update-ref", "refs/heads/release/v1.2.4", other))
+    assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+    assert git_sandbox.sh(work, "rev-parse", "refs/heads/release/v1.2.4").strip() == other
+    assert "release/v1.2.4" in capsys.readouterr().err
+
+
+def test_pr_4854_release_ref_used_by_another_worktree_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PR 4854 の t4731591300・t4731591599: 外した後に別の作業場所がリリースブランチを取り出していれば、参照を消さずに残す。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    taken = tmp_path / "taken"
+    _interfering(monkeypatch, lambda: git_sandbox.sh(work, "worktree", "add", "-q", str(taken), "release/v1.2.4"))
+    assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+    assert git_sandbox.sh(taken, "branch", "--show-current").strip() == "release/v1.2.4"
+    assert git_sandbox.sh(work, "branch", "--list", "release/v1.2.4").strip() != ""
+    assert "release/v1.2.4" in capsys.readouterr().err
+
+
+def test_pr_4854_failed_worktree_removal_leaves_the_path_and_prunes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PR 4854 の t4731591592: 一時の作業場所を外せなければ、ほかの作業場所の登録を消す `worktree prune` を打たず、パスと理由を残す。
+    その作業場所が取り出したリリースブランチも消さない。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    stale = tmp_path / "stale"
+    git_sandbox.sh(work, "worktree", "add", "-q", "--detach", str(stale))
+    shutil.rmtree(stale)  # 利用者の作業場所で、ディレクトリだけが一時に見えない（prune なら登録が消える）
+    held = git_mod.Git.attempt
+    calls: list[tuple[str, ...]] = []
+
+    def attempt(self: git_mod.Git, *args: str) -> git_mod.Completed:
+        calls.append(args)
+        if args[:2] == ("worktree", "remove"):
+            return git_mod.Completed(1, "", "fatal: 外せない")
+        return held(self, *args)
+
+    monkeypatch.setattr(git_mod.Git, "attempt", attempt)
+    assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+    monkeypatch.setattr(git_mod.Git, "attempt", held)
+    assert not [c for c in calls if c[:2] == ("worktree", "prune")]
+    assert f"worktree {stale}" in git_sandbox.sh(work, "worktree", "list", "--porcelain")
+    err = capsys.readouterr().err
+    left = next(
+        Path(line.split()[1])
+        for line in git_sandbox.sh(work, "worktree", "list", "--porcelain").splitlines()
+        if line.startswith("worktree ") and assemble.WORK_PREFIX in line
+    )
+    assert left.name == "work" and left.parent.name in err and "外せない" in err
+    assert git_sandbox.sh(work, "branch", "--list", "release/v1.2.4").strip() != ""
+    git_sandbox.sh(work, "worktree", "remove", "--force", str(left))
+    shutil.rmtree(left.parent, ignore_errors=True)
+
+
+def test_pr_4854_failed_worktree_add_masks_urls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 4854 の t4731591601: 一時の作業場所を作れないときの Git の診断は、URL の認証情報とクエリを伏せてから結果に載せる。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    held = git_mod.Git.attempt
+
+    def attempt(self: git_mod.Git, *args: str) -> git_mod.Completed:
+        if args[:2] == ("worktree", "add"):
+            return git_mod.Completed(128, "", "fatal: https://user:secret@example.invalid/r.git?token=leak")
+        return held(self, *args)
+
+    monkeypatch.setattr(git_mod.Git, "attempt", attempt)
+    with pytest.raises(assemble.AssembleError) as caught:
+        assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+    assert "secret" not in str(caught.value) and "leak" not in str(caught.value)
+
+
+def test_pr_4854_push_to_another_repository_stops_before_steps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 4854 の t4731591604: push の送り先が PR を作るリポジトリでなければ、手順を流さず、送らず、PR も作らずに止まる。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    git_sandbox.sh(work, "remote", "set-url", "--push", "origin", "https://github.com/someone/else.git")
+    ran: list[str] = []
+    step = decl_mod.Step("never", "production", ("unused",), ())
+    monkeypatch.setattr(assemble.decl_mod, "load", lambda _root: decl_mod.NdfSettings(steps=(step,)))
+    monkeypatch.setattr(assemble.decl_mod, "run_step", lambda _root, s, _version: ran.append(s.name))
+    hub = _hub()
+    target = dataclasses.replace(_target("production", "patch"), push_repo="o/r")
+    with pytest.raises(assemble.AssembleError, match="someone/else"):
+        assemble.assemble(work, hub, target, STRATEGY)
+    assert ran == [] and not [r for r in hub.requests if r[0] == "POST"]
+    assert git_sandbox.sh(work, "branch", "--list", "release/v1.2.4").strip() == ""
+
+
+def test_pr_4854_push_to_the_same_repository_passes(tmp_path: Path) -> None:
+    """PR 4854 の t4731591604: push の送り先がすべて PR を作るリポジトリなら（大文字と小文字は区別しない）通る。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    git_sandbox.sh(work, "remote", "set-url", "--push", "origin", "https://github.com/O/R.git")
+    target = dataclasses.replace(_target("production", "patch"), push_repo="o/r")
+    assemble._require_push_to(git_mod.Git(work), target)
+
+
+def test_pr_4854_cli_reads_the_committed_remote(tmp_path: Path) -> None:
+    """PR 4854 の t4731591604: `assemble`・`materials` の送り先のリモート名は、メインディレクトリの作業中の `.ndf/worktree.json`
+    でなく HEAD のコミットの設定から読む。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    commit_files(work, {".ndf/worktree.json": json.dumps({"version": 1, "remote": "origin"}) + "\n"}, "remote")
+    write_json(work / ".ndf" / "worktree.json", {"version": 1, "remote": "elsewhere"})
+    assert release_cli._committed_remote(argparse.Namespace(root=str(work))) == "origin"
