@@ -27,7 +27,7 @@ pace と MVV 判定の有無を問わない。利用者へ新しい確認は求�
 
 | 回答を待っているもの | 承認 | 変更要求 |
 | --- | --- | --- |
-| スプリントのステートマシン（`ndf progress`）。回答を待っていない承認ゲートの工程は、下の手順で先に質問を作る | 提示時の `routes.approved` の `ndf answer` に `--reason <要約> --by human --key <冪等のキー>` を補って打つ | 提示時の `routes.request_changes` の `ndf answer` に `--reason <要約> --by human --key <冪等のキー> [--notes <指摘ファイル>]` を補って打つ |
+| スプリントのステートマシン（`ndf progress`）。回答を待っていない承認ゲートの工程は、下の手順で先に質問を作る | 提示時の `routes.approved` の `ndf answer` に `--reason <要約> --by human --key <冪等のキー>` を補って打つ | 変更要求の内容を空でないファイルに書き、提示時の `routes.request_changes` の `ndf answer` に `--reason <要約> --by human --key <冪等のキー> --notes <指摘ファイル>` を補って打つ。`--notes` は省けない。省くか空のファイルを渡すと回答は断られ、工程は開き直らない |
 | プラン自身（`ndf plan`） | 提示時の `routes.approved` の `ndf plan next` をそのまま打つ | 提示時の `routes` にある変更要求に当たる回答（テンプレートのプランでは `rejected`）の `ndf plan next` をそのまま打つ |
 | ステートマシンが無い（単発の変更など） | 記録しない。回答と要約を conductor の報告に書く | 同じ |
 
@@ -132,7 +132,7 @@ supervisor の手動のフェーズ（レポートの `次のフェーズ`）を
 
 | 承認ゲート | 順序 |
 | --- | --- |
-| 設計 Pull Request のマージ | `終えた工程` を `ndf progress finish` で終える。この後は `finish` の結果で分かれる（表の下の「設計の `finish` の結果」）。回答待ちになったら → `ndf progress next` の承認資料（「MVV 判定」の欄を持つ）と supervisor の `承認資料` を表の下の項目で比べ、承認の対象が一致するときだけ、下の「[手で終えた設計の質問を読み手役の確認に通す](#手で終えた設計の質問を読み手役の確認に通す)」の質問で、両方を示して問う → `next` が返した回答のコマンドで回答を記録する → [progress-tracking の「回答待ちの後の順序」](../../progress-tracking/SKILL.md#承認ゲートを持つ工程を手で終える)に従い、`ndf ci merge --pr <承認した PR> --approved-head <承認した HEAD> --approved-base <承認したマージ先> --production-gate stale` を打つ（承認した HEAD が既にマージ済みなら打たない。`approval_stale` か `precondition` で止まったときの進め方は、同じセクションにだけ書いてある）→ `ndf progress next` を打ち、[agent-layers.md の「`next` の結果に従う」](agent-layers.md#conductor--supervisor)のとおりに進む（`next` が作業を起動したら、表の下の「工程の作業を待つ」のとおりに待つ） |
+| 設計 Pull Request のマージ | `終えた工程` を `ndf progress finish` で終える。この後は `finish` の結果で分かれる（表の下の「設計の `finish` の結果」）。回答待ちになったら → `ndf progress next` の承認資料（「MVV 判定」の欄を持つ）と supervisor の `承認資料` を表の下の項目で比べ、承認の対象が一致するときだけ、下の「[手で終えた設計の質問を読み手役の確認に通す](#手で終えた設計の質問を読み手役の確認に通す)」の質問で、両方を示して問う → `next` が返した回答のコマンドで回答を記録する → [progress-tracking の「回答待ちの後の順序」](../../progress-tracking/SKILL.md#承認ゲートを持つ工程を手で終える)に従い、`ndf ci merge --pr <承認した PR> --approved-head <承認した HEAD> --approved-base <承認したマージ先> --production-gate stale` を打つ（承認した HEAD が既にマージ済みなら打たない。`approval_stale` か `precondition` で止まったときの進め方は、同じセクションにだけ書いてある）→ `ndf progress next` を打ち、[「承認ゲートを持つ工程の `finish` の結果」の「`next` の結果に従う」](#承認ゲートを持つ工程の-finish-の結果)のとおりに進む（`next` が作業を起動したら、表の下の「工程の作業を待つ」のとおりに待つ） |
 | 本番系へ届く操作（デプロイのリリース） | `ndf progress question <ステートマシン> デプロイ` を打つ → その承認資料と supervisor の `承認資料` を表の下の項目で比べ、承認の対象が一致するときだけ、両方を示して問う → 回答を記録する → 事前の承認なら、次のフェーズがリリースし、その出力を添えて `finish`。追認（承認資料に「事前の承認ではない」と出た質問への回答）なら、リリースのフェーズを起動せず、下の「[追認](#追認承認の前に起きたリリース)」に従ってデプロイの工程を閉じる |
 
 **工程の作業を待つ。** `next` が作業を起動すると、結果の `next` に `ndf progress wait <ステートマシン>` が載る。
@@ -145,20 +145,20 @@ Claude Code では `run_in_background: true` で起動して完了通知を受�
 | `wait` の結果 | すること |
 | --- | --- |
 | `stopped`（`wait_timeout`。作業はまだ動いている） | 結果の `next` に載った `wait` を、同じ待ち方でもう一度起動する |
-| `gate`（承認ゲートで回答を待つ） | 利用者へ問う前に `ndf progress next <ステートマシン>` を 1 回打ち、[agent-layers.md の「`next` の結果に従う」](agent-layers.md#conductor--supervisor)の表で分ける。`wait` は状態を読むだけで、有効な先の承認を使うことも MVV 判定の承認を書くこともしない。`wait` の `routes` の回答コマンドも、提示した承認資料に結び付いていない。そのため `wait` の結果のまま問うと、問わずに進められる承認ゲートでも利用者に判断を求めてしまう。`next` も `gate` を返したときだけ、上の表の承認ゲートの手順へ進む |
+| `gate`（承認ゲートで回答を待つ） | 利用者へ問う前に `ndf progress next <ステートマシン>` を 1 回打ち、[「承認ゲートを持つ工程の `finish` の結果」の「`next` の結果に従う」](#承認ゲートを持つ工程の-finish-の結果)の表で分ける。`wait` は状態を読むだけで、有効な先の承認を使うことも MVV 判定の承認を書くこともしない。`wait` の `routes` の回答コマンドも、提示した承認資料に結び付いていない。そのため `wait` の結果のまま問うと、問わずに進められる承認ゲートでも利用者に判断を求めてしまう。`next` も `gate` を返したときだけ、上の表の承認ゲートの手順へ進む |
 | `stopped`（`wait_timeout` 以外。工程の失敗など） | まず結果の理由と文を読む。通常の工程の失敗は結果に `next` を持たず、`routes` に流し直す（`retry`）・手で終える（`finish`）・中止する（`cancel`）の 3 つを返すので、理由に合うものを選んで打つ。承認の後に対象が変わった停止（`approval_stale`）は `routes` と `next` の両方を返すので、文のとおり `routes` の `retry` を打ってから `next` を打つ。ほかの形で `next` だけがあれば、そのコマンドに従う |
-| `ok` | 結果の `next` にコマンドがあればそれを打ち、無ければ工程の流れは終わっている。[agent-layers.md の「`next` の結果に従う」](agent-layers.md#conductor--supervisor)のとおりに進む |
+| `ok` | 結果の `next` にコマンドがあればそれを打ち、無ければ工程の流れは終わっている。[「承認ゲートを持つ工程の `finish` の結果」の「`next` の結果に従う」](#承認ゲートを持つ工程の-finish-の結果)のとおりに進む |
 
 **設計の `finish` の結果は、次の表のどれに当たるかを結果の文と `next` の有無で見分ける。** `ndf progress show` は打たない。
 先に記録した設計の承認（上の「回答を待っていない工程へ回答する」）が今の対象にも有効なら、`finish` は回答待ちにしない。
 承認の後に設計 PR の HEAD かマージ先が変わっていれば、先の承認は使われない。そのとき `finish` は今の対象で MVV 判定を打ち直すので、結果は 1 行目とは限らない。
 `fast`・`auto` では、今の対象が省く条件を満たせば 2 行目を返す。どちらの場合も表の行で分け、人へ問うのは回答待ち（1 行目）の場合だけとする。
-[agent-layers.md の `finish` の表](agent-layers.md#conductor--supervisor)も、同じく結果の文で分ける。
+[「承認ゲートを持つ工程の `finish` の結果」の表](#承認ゲートを持つ工程の-finish-の結果)も、同じく結果の文で分ける。
 
 | `finish` の結果 | すること |
 | --- | --- |
 | 回答待ちにした（「回答を待つ」と述べ、結果の `next` が `ndf progress next`） | 上の表の順で、`next` の承認資料を取って問う |
-| `fast`・`auto` で承認を省くと返した（「MVV 判定が承認を省く」と述べる） | 問わずに `next` を打つ。`next` が承認を記録するが、設計 PR はマージしない。その後は [agent-layers.md の「`next` の結果に従う」](agent-layers.md#conductor--supervisor)の表で分け、未マージの停止ならマージしてから `next` を打つ |
+| `fast`・`auto` で承認を省くと返した（「MVV 判定が承認を省く」と述べる） | 問わずに `next` を打つ。`next` が承認を記録するが、設計 PR はマージしない。その後は [「承認ゲートを持つ工程の `finish` の結果」の「`next` の結果に従う」](#承認ゲートを持つ工程の-finish-の結果)の表で分け、未マージの停止ならマージしてから `next` を打つ |
 | 終了を書いた（`manual_finished` を書いたと述べ、結果に `next` が無い。先に記録した承認が有効で、承認した設計 PR がマージ済み） | 問わず、マージも打たずに `next` を打つ |
 | 断った（承認した設計 PR がマージされていないと述べる。先に記録した承認は有効） | 問わない。[progress-tracking の「回答待ちの後の順序」](../../progress-tracking/SKILL.md#承認ゲートを持つ工程を手で終える)と同じ引数で `ndf ci merge` を打ってマージし、`finish` を打ち直す |
 
@@ -245,7 +245,7 @@ PR の URL を添えて、対象が合わないことを利用者へ報告する
    - **`gate` の結果に `outputs.review_again` があれば、読み手役の確認は記録されていない。** 前の `gate` が読み手役の直しを push し、その直しの設計のレビューが済んでいないためである。
      `--no-doc-fix` を付けても、`gate` はこの再レビュー待ちを先に扱う。このまま `check` と `gate` を繰り返しても記録はできず、利用者へ問えないまま CLI の起動と CI の確認だけが増える。
      自動の流れと同じく、`outputs.review_again.commit` のコミットの設計 PR に設計のレビュー（ドキュメントレビュー。`cross-review`）を掛け、指摘を直す。
-     設計 PR の HEAD が変わるので、`ndf progress next <ステートマシン>` を打ち直して、今の対象の承認資料と `routes` を受け取る（`gate` 以外が返れば、[agent-layers.md の「`next` の結果に従う」](agent-layers.md#conductor--supervisor)に従う）。
+     設計 PR の HEAD が変わるので、`ndf progress next <ステートマシン>` を打ち直して、今の対象の承認資料と `routes` を受け取る（`gate` 以外が返れば、[「承認ゲートを持つ工程の `finish` の結果」の「`next` の結果に従う」](#承認ゲートを持つ工程の-finish-の結果)に従う）。
      そのうえで、同じコミットを `--reviewed <outputs.review_again.commit>` に渡して `gate` を打ち直す
    - `--no-doc-fix` を付けるのは、読み手役に文書を直させると設計 PR の HEAD が進み、`next` の承認資料と supervisor の `承認資料` の対象が今の対象と合わなくなるためである。
      読み手役が残した文は、PR のコメントの承認資料に載る
