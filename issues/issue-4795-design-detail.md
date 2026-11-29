@@ -554,7 +554,7 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `merge_done_candidates` | `domains/release/approval_decide.py` | 新設 | `(comments: Sequence[Authored], number: int, head: str, approval: int) -> list[DoneRecord]` | (a)〜(c) を満たす編集されていない後処理の完了の記録 |
-| `merge_done` | 同上 | 新設 | `(candidates: Sequence[DoneRecord], runs: Mapping[int, Optional[RunFacts]], workflow_path: str) -> Optional[DoneRecord]` | (d) を満たす記録（読めなかった実行は数えない）。実行の `path` は `workflow_path` と比べる。`workflow_path` は呼び出し元が、照会で読んだマージ先の設定の `release.cd.workflow` から `.github/workflows/<値>` として組む（起動の `dispatch_workflow`・一覧の `workflow_runs` に渡す値と同じ設定から取る） |
+| `merge_done` | 同上 | 新設 | `(candidates: Sequence[DoneRecord], runs: Mapping[int, Optional[RunFacts]], workflow_path: str) -> Optional[DoneRecord]` | (d) を満たす記録（読めなかった実行は数えない）。実行の `path` を最初の `@` で分け、前の部分（`@` が無ければ全体）を `workflow_path` と比べる。`@` の後の ref は比べない（GitHub の実行の API は `path` を `.github/workflows/build.yml@main` の形で返すことがある）。`workflow_path` は呼び出し元が、照会で読んだマージ先の設定の `release.cd.workflow` から `.github/workflows/<値>` として組む（起動の `dispatch_workflow`・一覧の `workflow_runs` に渡す値と同じ設定から取る） |
 | `dispatch_slots` | 同上 | 新設 | `(comments: Sequence[Authored], viewer: Viewer, approval: int) -> DispatchSlots` | 有効な再開の記録と、枠・再開ごとの有効な意図の記録（`first_per_key` を呼ぶ） |
 | `DispatchState` | `domains/release/dispatch_decide.py` | 新設 | `NamedTuple(pull: PullState, runs: tuple[RunFacts, ...], slots: DispatchSlots, responses: Mapping[int, Optional[int]], done: Optional[DoneRecord], valid: Optional[bool], deadline: Optional[str], now: str, flags: Flags)` | 判定に要る値をすべて持つ |
 | `Action` | 同上 | 新設 | `NamedTuple(kind: str, send: bool, slot: Optional[str], outputs: dict, next: Optional[tuple[str, ...]], cause: Optional[str], detail: str)` | 起動するか・何を返すか |
@@ -668,7 +668,7 @@ plugins/ndf/
 | `deadline_of` | 再開の記録が無い一覧で、最初の意図の記録から期限を決める | 再開の前の意図の記録が期限を過ぎた一覧で `--reopen` を打つと、再開の後の自分の意図の記録から期限を決める。再開の後に `--deadline` 無しで打ち直すと、再開の後の最初の意図の記録から同じ期限になる | `--reopen` に再開の前の `--deadline` を渡しても使わない |
 | `decide` | 設計文書の「`dispatch-merge` の打ち直し」の試験の箇条 | 2 ページ目の実行・`waiting`・`pending`・`updated_at` と `mergedAt` が同じ秒 | 上限・期限・取り消し・`approval_stale` の各行 |
 | `send_once` | 起動の要求が 1 回 | 残りの枠が 1 回で 2 つが並ぶ順 | 意図の記録を書けないと送らない |
-| `merge_done` | 成果物がそろう記録を数える。`cd.workflow` に `ndf-release.yml` 以外の名前（`release-cd.yml`）を宣言した設定でも数える | 期限切れの印 `expired` が真でも数える | 指す実行が無い・別の承認・`failure`・成果物が無い・読めない・実行の `path` が宣言した workflow と違う |
+| `merge_done` | 成果物がそろう記録を数える。`cd.workflow` に `ndf-release.yml` 以外の名前（`release-cd.yml`）を宣言した設定でも数える。公式の応答の形（`path` が `.github/workflows/release-cd.yml@main`）の値を、一覧の応答と実行の詳細の応答の両方から渡しても数える | 期限切れの印 `expired` が真でも数える。`@` の無い `path` でも数える | 指す実行が無い・別の承認・`failure`・成果物が無い・読めない・実行の `path` のファイルの部分が宣言した workflow と違う（`.github/workflows/other.yml@main`） |
 | `after_run`・`after_queue`・`after_listed` | 完了の表の各行 | キューで待つ間の期限切れの後のマージ | 稼働状況が `major_outage` で起動しない |
 | `cancel_cause_of` | 3 つの形 | 空の注記 | 合わない注記で `unknown` |
 
