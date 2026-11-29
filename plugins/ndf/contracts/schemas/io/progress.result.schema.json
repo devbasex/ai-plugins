@@ -78,6 +78,10 @@
           "type": "string",
           "description": "モード（show）"
         },
+        "repo": {
+          "type": "string",
+          "description": "有効な承認の対象の設計 PR のベースリポジトリ（<所有者>/<リポジトリ>。pr と同じとき）"
+        },
         "pr": {
           "type": "integer",
           "description": "有効な承認の対象の設計 PR の番号（next が未マージの設計 PR の前で precondition で止まったとき）"

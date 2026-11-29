@@ -112,21 +112,32 @@ ndf progress show <ステートマシンの ID>
 - **回答待ちの後の順序。** 設計は、承認を記録する → `ndf progress next <ID>` で承認がまだ有効かを確かめ、マージの引数を受け取る →
   その引数で設計 PR を `ndf ci merge` でマージする → `next` が終了を書く。
   設計 PR が未マージのまま `next` を打つと、`next` は最新の回答を今の承認の対象（リポジトリ・PR の番号・マージ先・本番へ反映されるか・HEAD）と照らす。
-  有効なら、承認を残して `stopped`（`precondition`）で止まり、マージする PR の番号・HEAD・マージ先を結果の `metrics.pr`・`metrics.head`・`metrics.base` に返す。
+  有効なら、承認を残して `stopped`（`precondition`）で止まり、マージする PR のリポジトリ・番号・HEAD・マージ先を結果の `metrics.repo`・`metrics.pr`・`metrics.head`・`metrics.base` に返す。
   人の承認でも、`fast`・`auto` の MVV 判定の承認でも、同じ形で返る。この停止はマージが済んでいないことだけを示し、承認が失効したことは示さない。
   そのため、`precondition` だけを理由に承認を取り直さない。承認した HEAD が既にマージ済みなら、`next` が終了を書くので、マージは打たない。
+
+  **マージの前に `next` で確かめる理由。** `next` は PR とマージ先の設定を GitHub から読むので、初回のマージの前に GitHub API の呼び出しが 2 回増える。
+  `ndf ci merge` も同じ 2 つを別に読む。それでも `next` を打つのは、承認の後にマージ先の設定が変わって本番へ反映されるかが変わったことを、
+  マージの前に見つけるためである。手元の記録だけを読む方法（以前の `ndf answer head` と回答の一覧・`target.json` の読み比べ）は API を呼ばないが、
+  この変化を見つけられず、AI が回答を選んで比べる手間も残る。代わりの案と比べた結果は次のとおりである。
+
+  | 案 | API の呼び出し | 採らない理由 |
+  | --- | --- | --- |
+  | 手元の記録だけで確かめる（以前の形） | 増えない | 本番へ反映されるかの変化を見つけられない。本番へ反映されないとして承認した PR を、反映される設定のままマージし得る |
+  | `ndf ci merge` が承認の記録を読み、自分で読んだ PR とマージ先の設定で照らす | 増えない | `ndf ci merge` がステートマシンの記録と排他を読む形に変える必要があり、手順書を直すこの変更の範囲を超える |
+  | `next` で確かめ、返した引数でマージする（この手順） | 初回のマージごとに 2 回 | 採る。増えるのは人が承認した設計 PR のマージ 1 件につき 2 回で、マージの CI の時間に比べて小さい |
 
   **`ndf ci merge` の打ち方。** 設計 PR のマージは、初回も打ち直しも次の形で打つ。supervisor の経路（`development-workflow` の
   `references/approval-answer.md` の「supervisor の承認ゲートの回答」）も、この形を使う。
 
   ```bash
-  ndf ci merge --pr <metrics.pr> --approved-head <metrics.head> --approved-base <metrics.base> --production-gate stale \
+  ndf ci merge --repo <metrics.repo> --pr <metrics.pr> --approved-head <metrics.head> --approved-base <metrics.base> --production-gate stale \
     --required <チェック 1> --required <チェック 2> --no-wait
   ```
 
   | 引数 | 渡す値 |
   | --- | --- |
-  | `--pr`・`--approved-head`・`--approved-base` | 直前に打った `ndf progress next <ID>` の `precondition` の結果の `metrics.pr`・`metrics.head`・`metrics.base`。前に打った `ndf ci merge` の値と違っても、この値を使う |
+  | `--repo`・`--pr`・`--approved-head`・`--approved-base` | 直前に打った `ndf progress next <ID>` の `precondition` の結果の `metrics.repo`・`metrics.pr`・`metrics.head`・`metrics.base`。`--repo` を省くと `ndf ci merge` は打った場所の origin を使うので、`next` が照らしたリポジトリと違う場所では、同じ番号の別の PR をマージし得る。チェックを待った後は、前に打った `ndf ci merge` の値と違っても、この値を使う。利用者が入れ直しを認めた後だけは、下の「ループの結果」の表のとおり PR を照らす |
   | `--production-gate stale` | いつも渡す（工程の `design-merge` と同じ）。省くと、承認の証跡が無いときに、回答のコマンドを持たない別の承認待ちで止まる |
   | `--required` | プロジェクトの `.ndf/project.json` の `ci.required_checks` に書かれたチェックの名前を、1 つずつ渡す |
   | `--no-wait` | `--required` を渡すときは必ず付ける。`--budget` は渡さない。2 つを同時に渡すと、`ndf ci merge` はチェックを読む前に終了コード 2 で止まる |
@@ -143,7 +154,7 @@ ndf progress show <ステートマシンの ID>
   同じ `ci_pending` が返るので、結果の形で見分ける。キューへ入れたときは結果に `metrics` が無く、文が「マージキューへ入れた」と述べる。
   チェック待ちのときは `metrics.rounds` がある。チェック待ちの `ci_pending` が返ったら、次の手順を繰り返す。
 
-  1. `ndf ci watch --pr <metrics.pr> --repo <所有者>/<リポジトリ> --required <チェック 1> --required <チェック 2> --budget <秒>` を、
+  1. `ndf ci watch --pr <metrics.pr> --repo <metrics.repo> --required <チェック 1> --required <チェック 2> --budget <秒>` を、
      設計 PR のブランチをチェックアウトしていない場所（設計 PR の worktree の外）でバックグラウンドで起動する（待ち方は `development-workflow` の
      `references/waiting.md` の「Pull Request のチェック」）。`ndf ci watch` は、起動した場所が PR のブランチをチェックアウトしていると、
      PR の HEAD がその場所の HEAD に追いつくまで待つ。その場所に push していないコミットがあると、承認した HEAD のチェックが通っても
@@ -158,7 +169,7 @@ ndf progress show <ステートマシンの ID>
 
   | `next` の結果 | すること |
   | --- | --- |
-  | `stopped`（`precondition`）で、承認した設計 PR がマージされていないと述べる | 確かめを通った。結果の `metrics.pr`・`metrics.head`・`metrics.base` をマージの引数にする |
+  | `stopped`（`precondition`）で、承認した設計 PR がマージされていないと述べる | 確かめを通った。結果の `metrics.repo`・`metrics.pr`・`metrics.head`・`metrics.base` をマージの引数にする |
   | 設計の工程が終わった（`ndf progress show <ID>` で終了） | PR は既にマージされている。マージを打たずに先へ進む |
   | 回答待ちに戻った（承認の後に対象が変わった） | 確かめを通らない。マージを打たず、下の表の「承認した対象が今と違う」の行のとおりに問う |
   | ほかの結果（却下か変更要求の回答で工程を断った・工程を開き直した など） | 確かめを通らない。マージを打たず、結果に従う |
@@ -172,7 +183,7 @@ ndf progress show <ステートマシンの ID>
   | マージされた（終了コード 0） | `next` を打つ |
   | キューから外れ、PR が開いたまま残った（終了コード 3、出力が `OPEN false`）。外れた理由は CI の失敗か衝突 | 外れた理由は、waiting.md の同じセクションの補足の照会で読む。キューへ入れ直さず、設計 PR を直す。直すと HEAD が変わるので `next` を打ち、回答待ちに戻ったら、下の表の「承認した対象が今と違う」の行のとおりに問う |
   | 同じく開いたまま残り、外れた理由が CI の失敗でも衝突でもない（人が GitHub 上で外した・理由を読めない など） | 自動ではキューへ入れ直さず、`next` も打たない。外れた理由と外した人（読めたとき）、PR の URL を利用者へ報告し、入れ直すかを問う |
-  | 利用者が入れ直すよう回答した | 入れ直す直前に、上の「打ち直す前の承認の確かめ」を行う。確かめを通ったときだけ、確かめで受け取った引数で、上の「`ndf ci merge` の打ち方」のとおりに打ち、結果ごとに次の操作を選ぶ。「マージキューへ入れた」と述べる `ci_pending`（`metrics` が無い）のときだけ、新しいキュー投入として、`references/waiting.md` の「マージキューに入った PR」の手順に従い新しいループを起動する。`metrics.rounds` のある `ci_pending` なら、上の手順 1 から必須チェックを待つ。マージ済みなら `next` を打つ。ほかの停止は、その結果に従う（`approval_stale` は下の表） |
+  | 利用者が入れ直すよう回答した | 入れ直す直前に、上の「打ち直す前の承認の確かめ」を行う。確かめを通っても、結果の `metrics.repo` と `metrics.pr` が、利用者が入れ直しを認めた PR と違えば、入れ直さない。利用者が認めたのはその PR の入れ直しで、別の PR には使えない。その場合は、新しい対象の PR と URL を利用者へ報告し、新しい対象をマージするかは `next` の結果に従って進める（未マージなら上の「`ndf ci merge` の打ち方」から、回答待ちなら下の表の「承認した対象が今と違う」の行から）。確かめを通り、PR も同じときだけ、確かめで受け取った引数で、上の「`ndf ci merge` の打ち方」のとおりに打ち、結果ごとに次の操作を選ぶ。「マージキューへ入れた」と述べる `ci_pending`（`metrics` が無い）のときだけ、新しいキュー投入として、`references/waiting.md` の「マージキューに入った PR」の手順に従い新しいループを起動する。`metrics.rounds` のある `ci_pending` なら、上の手順 1 から必須チェックを待つ。マージ済みなら `next` を打つ。ほかの停止は、その結果に従う（`approval_stale` は下の表） |
   | 確かめを通らなかった（承認の後に却下か変更要求を記録した・開き直した・対象が変わった など） | 有効な承認はもう無いので、キューへ入れ直さない。確かめの表のとおりに進め、回答待ちに戻ったら、下の表の「承認した対象が今と違う」の行のとおりに問う |
   | マージされずに閉じられた・待ちの上限を過ぎた（終了コード 124）・GitHub を続けて読めなかった（終了コード 2） | `next` を打たず、ループを起動し直さず、ループの出力と PR の URL を利用者へ報告する |
 
@@ -202,8 +213,10 @@ ndf progress show <ステートマシンの ID>
   | 状況 | すること |
   | --- | --- |
   | 承認した対象が今と違う（HEAD かマージ先が違う。または、証跡が無く、`next` が回答待ちに戻った） | 回答待ちに戻っていなければ `ndf progress next <ID>` を打つ。回答待ちに戻ると、`next` は今の対象の承認資料と回答のコマンドを返す。前の読み手役の確認の記録は前の対象のものなので、問う前に、`development-workflow` の `references/approval-answer.md` の「手で終えた設計の質問を読み手役の確認に通す」で確認を通し、書き出された質問を利用者へ出し、回答を記録する。その後、下の「マージの引数の取り直し」のとおりに `ndf ci merge` を打つ |
-  | 証跡が無く、`next` が `precondition` で止まり（承認は今も有効）、引継ぎ文書に承認のキーがある | 下の「証跡だけを書き直す」 |
-  | 証跡が無く、上のどれにも当たらない（キーが分からない など） | 下の「質問し直す」 |
+  | 証跡が無く、`next` が `precondition` で止まって未マージの設計 PR を示し、`metrics.pr`・`metrics.head`・`metrics.base` がそろい、引継ぎ文書に承認のキーがある | 下の「証跡だけを書き直す」 |
+  | 証跡が無く、`next` が「証跡だけを書き直す」の行と同じ形で止まったが、引継ぎ文書に承認のキーが無い | 下の「質問し直す」 |
+  | `next` が設計の工程を終了にした（証跡を確かめている間に、ほかの担当が PR をマージした） | 証跡を書き直さず、承認も問い直さない。マージを打たずに先へ進む |
+  | `next` がほかの理由で止まった（後続の工程の開始の条件で `precondition` を返した・未マージの設計 PR を示さない など） | 証跡を書き直さず、承認も問い直さない。`next` の結果に従う |
 
   **証跡だけを書き直す。** 利用者へ質問し直さない。引継ぎ文書に残した `ndf answer` のコマンドを、そのまま打ち直す（`--key`・`--gate`・`--result`・`--by`・`--reason` を変えない）。
   回答は 2 行にならず、欠けた証跡だけが PR へ書かれる。そのうえで同じ引数の `ndf ci merge` を打ち直し、`next` を打つ。
@@ -215,7 +228,7 @@ ndf progress show <ステートマシンの ID>
   その後、次の「マージの引数の取り直し」のとおりに `ndf ci merge` を打ち、`next` を打つ。
 
   **マージの引数の取り直し。** 新しい回答を記録した後は、前の `ndf ci merge` と同じ引数で打たない。前の引数は承認し直す前の HEAD と
-  マージ先を持つので、また `approval_stale` で止まる。`ndf progress next <ID>` を打ち、`precondition` の結果の `metrics.pr`・`metrics.head`・`metrics.base` を、
+  マージ先を持つので、また `approval_stale` で止まる。`ndf progress next <ID>` を打ち、`precondition` の結果の `metrics.repo`・`metrics.pr`・`metrics.head`・`metrics.base` を、
   上の「`ndf ci merge` の打ち方」のとおりに渡す
 - **デプロイは、リリースの前に承認を取る。** 問う前に承認の対象を照らす条件と、回答を記録した後の進み方は、`development-workflow` の
   `references/approval-answer.md` の「回答を待っていない工程へ回答する」と「supervisor の承認ゲートの回答」に従う。
