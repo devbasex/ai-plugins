@@ -595,6 +595,10 @@ def test_a_running_row_from_before_the_seats_continues_and_gets_its_seat(ctx):
     # 席を持たずに今のバージョンが起動した行（seat が null）は、続きの起動に使えない
     assert hub.submit(ctx, {"kind": "spawn", "name": "t2", "role": "lane", "plan": "p6"}).ok
     assert hub.submit(ctx, _replace("t2", seated=True, role="lane", plan="p6")).cause == "refused"
+    # 断られた頼む側は、上限の判定を受ける置き換え（--seated なし）で席を書き、その後の続きの起動が通る（#4836）
+    assert hub.submit(ctx, _replace("t2", role="lane", plan="p6")).ok
+    assert registry.read_registry(hub.hub_dir(ctx.state_dir))["t2"]["seat"] == "lane:x:r1"
+    assert hub.submit(ctx, _replace("t2", seated=True, role="lane", plan="p6")).ok
 
 
 def test_a_replace_answered_by_an_older_hub_is_written_again_until_this_hub_handles_it(ctx, monkeypatch):

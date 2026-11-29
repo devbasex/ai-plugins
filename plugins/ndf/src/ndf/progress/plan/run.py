@@ -301,12 +301,16 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
         # `held` は起動の許可が数えた、実行中の行を持つレーン（ラッパーの生死を問わない。ハブが動いているラッパーとの和集合を数える。決定 3）
         return launch.replace(spec["repo"], spec["plan"], lane_name, Path(spec["cwd"]), first, launch.Seat(seat, seated, held))
 
+    def admitted() -> dict[str, Any]:
+        wrapper = launch.wrapper_name(spec["repo"], spec["plan"], lane_name)
+        where = machine.PlanPlace(spec["plan_id"], spec["cwd"], spec["plan"])
+        return machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where)
+
     if act.continues:
-        # 動いているレーンの続き（中止・回答の後の next・/goal の入れ直し）は、行を始めた起動の席を使い、上限で待たせない
-        return go(seated=True)
-    wrapper = launch.wrapper_name(spec["repo"], spec["plan"], lane_name)
-    where = machine.PlanPlace(spec["plan_id"], spec["cwd"], spec["plan"])
-    return machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where)
+        # 動いているレーンの続き（中止・回答の後の next・/goal の入れ直し）は、行を始めた起動の席を使い、上限で待たせない。
+        # ハブが席で断ったら（登録簿の行が席を持たない・行が無い）、行を始める起動と同じ許可を通して席を書き直す（#4836）
+        return launch.continued(lambda: go(seated=True), admitted)
+    return admitted()
 
 
 def write_report(conn: Any, plan_id: str, notice: Report) -> str | None:
