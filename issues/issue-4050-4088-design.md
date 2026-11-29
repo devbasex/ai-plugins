@@ -92,7 +92,7 @@ flowchart TD
 - `ndf progress next` は、順序を満たした工程を選び、新しいフェーズに入る手前で、計画のロック（`lock_plan`）を取った中でそのフェーズの排他の規則を確かめて、入る（`row_entered`）か待つ（`row_held`）かを 1 回で書く。待つ行はオーガナイザーへ知らされ、待つ先が無くなった後に耐久ワークフローが既存の席のまま起動し直す
 - `after` は実装のフェーズの手前でだけ確かめるので、設計は計画のどの行でも、空いたスロットがあればすぐに始まる。ただし、`after` の起点にまだ始まっていない行が残る行は、空きが 2 以上のときだけ始める（起点のためにスロットを 1 つ残す。理由は「フェーズの境の判定と、待つ間のスロット」）。待つ間に空いたスロットには、計画が持つ「空いた時間にやることの一覧」の先頭から、耐久ワークフローが別の Issue の設計を新しいレーンとして流す
 - 一覧を書けるのはオーガナイザーだけで、書き手は呼び出し元の環境変数のマーカーから決める。作り直しは計画に変化が無く決まった時間を越えていなければ前の一覧を使い回し、GitHub を読まない
-- クリーンアップは実装のマージの直後に置き、確定仕様化はデプロイの後ろへ移す。リリース・検証・振り返り・棚卸しは今のとおりレーンの conductor が流し、リリースだけは今のまとめたリリースでオーガナイザーが 1 本にまとめる
+- クリーンアップは実装のマージの直後（本番の承認を取るリポジトリではデプロイの直後で、今の位置のまま）に置く。確定仕様化の位置は変えない（デプロイの後ろへ移すことは #4881 へ分けた。決定 19）。リリース・検証・振り返り・棚卸しは今のとおりレーンの conductor が流し、リリースだけは今のまとめたリリースでオーガナイザーが 1 本にまとめる
 
 ### 7 つのフェーズと排他
 
@@ -110,7 +110,7 @@ flowchart TD
 
 - **クリーンアップはフェーズを立てない。** そのレーン自身のブランチと worktree しか触らないので排他を持たない。工程の定義から `phase` を外し、どのモードでもマージの直後（本番の承認を取るリポジトリではスプリントの PR をマージするデプロイの直後）に置く（決定 19）
 - **`after` が効くのは実装のフェーズだけである。** 開発ループの行（`kind: loop`）は今のとおり行を始める条件として `after` を使い、フェーズの排他の外に置く（決定 10）
-- **計画の外のスプリント（`--parent` 無し）は排他を持たない。** この設計で足す `Env.hold` は計画の外では何もしないので、どのフェーズにも待たずに入る。変わるのは工程の並び（決定 19）だけである
+- **計画の外のスプリント（`--parent` 無し）は排他を持たない。** この設計で足す `Env.hold` は計画の外では何もしないので、どのフェーズにも待たずに入る。工程の並びも変えない（決定 19）ので、今と同じく流れる
 - **フェーズにいる行（占有）は、最後の `row_entered` のフェーズにいて、その後に `row_held` を持たない実行中の行である。** 待ちに入った行はどのフェーズも占めないので、待ちの輪は起きない（I14）
 - **要求仕様の「フェーズの分け方」の表にある、検証の「環境ごとに 1 本」と棚卸しの「リポジトリで 1 本ずつ」は、この設計では機械で守らない。** 守る仕組み（オーガナイザーがまとめて割り当てる #4211）は 2026-11-29 に「やらない」として閉じたので、今と同じくレーンの conductor が排他なしで流す（決定 21）
 
@@ -132,19 +132,17 @@ flowchart TD
 - **行の中で同時に動く工程は 1 つである。** `decide` は、`requires` を満たした未着手の工程を定義の並びの順に候補にし、排他が許す最初の工程を始める。確定仕様化が登録の重なりで待つ間は、順序の許す検証を先に流す
 - **承認ゲートの回答を待つ間は、今のとおり別の工程を始めない。** 待つ間に後ろの工程を流す仕組み（#4210）は 2026-11-29 に「やらない」として閉じた（決定 21）
 
-工程の並びも順序に合わせて直す。Pull Request より前の並びは変えない。
+工程の並びは、この設計では変えない。今の並びは上の順序を満たす（確定仕様化は実装の後にあり、棚卸しは振り返りと確定仕様化の後にある）。確定仕様化をデプロイの後ろへ移すことは #4881 へ分けた（決定 19）。
 
-| モード | 今の並び（Pull Request より後） | 直した後の並び（Pull Request より後） |
+| モード | 今の並び（Pull Request より後） | この設計の後の並び |
 | --- | --- | --- |
-| `standard` | 確定仕様化 → デプロイ → クリーンアップ → リリース後テスト → 振り返り → 棚卸し | デプロイ → クリーンアップ → 確定仕様化 → リリース後テスト → 振り返り → 棚卸し |
-| `documentation` | 確定仕様化 → デプロイ → クリーンアップ → 体裁レビュー → リリース後テスト → 振り返り → 棚卸し | デプロイ → クリーンアップ → 確定仕様化 → 体裁レビュー → リリース後テスト → 振り返り → 棚卸し |
-| `operation` | 確定仕様化 → デプロイ → クリーンアップ → リリース後テスト → 振り返り → 棚卸し | デプロイ → クリーンアップ → 確定仕様化 → リリース後テスト → 振り返り → 棚卸し |
+| `standard` | 変えない（確定仕様化の位置は #4881） |
+| `documentation` | 変えない（確定仕様化の位置は #4881） |
+| `operation` | 変えない（確定仕様化の位置は #4881） |
 | `legacy-refactor` | デプロイ → クリーンアップ → リリース後テスト → 振り返り → 棚卸し | 変えない |
 | `light` | デプロイ → クリーンアップ → 棚卸し | 変えない |
 
-今の並びは `contracts/workflow/modes/*.json` の工程の名前の並び（main の `2d4ab4ebe`）で、5 つのモードのすべてでクリーンアップがデプロイの直後にあり、そこがマージの直後に当たる。そのため、直す対象は確定仕様化を持つ 3 つのモード（`standard`・`documentation`・`operation`）だけである（2026-11-30 に直した。本番の承認を取るリポジトリでは、スプリントの PR は工程「Pull Request」でマージせず、デプロイ（`release-merge`）でマージする（確定仕様 #4409 の決定 6）。そのため「マージの直後」はデプロイの直後に当たり、クリーンアップを Pull Request の直後へ移すと開いた PR で止まる。設計の意図の「マージの直後」は変えない）。
-
-確定仕様化は今、実装の worktree とブランチを入力に取る。クリーンアップが先に消すので、自分の worktree を基のブランチから作る形へ変える（決定 19）。
+今の並びは `contracts/workflow/modes/*.json` の工程の名前の並び（main の `2d4ab4ebe`）で、5 つのモードのすべてでクリーンアップがデプロイの直後にあり、そこがマージの直後に当たる（本番の承認を取るリポジトリでは、スプリントの PR は工程「Pull Request」でマージせず、デプロイ（`release-merge`）でマージする。確定仕様 #4409 の決定 6）。そのため、クリーンアップの位置も変えない。確定仕様化は今のとおり実装の worktree とブランチを入力に取り、スプリントの PR に確定仕様を載せて、デプロイでまとめてマージする。
 
 ### 文脈の依存と担い手
 
@@ -383,15 +381,15 @@ flowchart TD
 - **代償**: 登録の外のファイルを書いても機械では断らない。登録の外の重なりは基のブランチのマージキューで衝突として現れる
 - 根拠: Value 5「速く届く」・Value 13「確かめたことだけが済んだとされる」（MVV バージョン 11）
 
-### 決定 19: クリーンアップをマージの直後に置くため、クリーンアップからフェーズを外してマージの直後（本番の承認を取るリポジトリではデプロイの直後）に置き、確定仕様化をデプロイの後ろへ移す
+### 決定 19: クリーンアップをマージの直後に置くため、クリーンアップからフェーズを外してマージの直後（本番の承認を取るリポジトリではデプロイの直後）に置く。確定仕様化の位置は変えない
 
 - **質問**: 本文の「クリーンアップはフェーズを立てずにマージの直後に置く」と「リリースの後のフェーズ（確定仕様化を含む）」を、今の工程の並び（確定仕様化 → デプロイ → クリーンアップ）とどう合わせるか
-- **選んだ案**: クリーンアップの工程の定義から `phase` を外し（`ndf.schema.json` の `required` から `phase` を外す）、全モードでマージの直後に置く。本番の承認を取るリポジトリではスプリントの PR をデプロイでマージするので、今の位置（デプロイの直後）がそのままマージの直後に当たる。確定仕様化はデプロイの後ろ（クリーンアップの後ろ）へ移す。確定仕様化は実装の worktree とブランチを入力に取らず、自分の worktree を基のブランチから作る（`plan-to-spec` のプランが今の確定仕様化の PR と同じく出す）
+- **選んだ案**: クリーンアップの工程の定義から `phase` を外し（`ndf.schema.json` の `required` から `phase` を外す）、全モードでマージの直後に置く。本番の承認を取るリポジトリではスプリントの PR をデプロイでマージするので、今の位置（デプロイの直後）がそのままマージの直後に当たる。確定仕様化は今の位置（デプロイの前）に残し、今のとおり実装の worktree とブランチを入力に取って、確定仕様をスプリントの PR に載せる
 - 採らなかった案: クリーンアップを Pull Request の直後へ移す（本番の承認を取るリポジトリでは、スプリントの PR が開いたままなのでクリーンアップが止まる。確定仕様 #4409 の決定 6）
 - 経緯: 2026-11-30 に直した。本番の承認を取るリポジトリでは、スプリントの PR は工程「Pull Request」でマージせず、デプロイ（`release-merge`）でマージする（確定仕様 #4409 の決定 6）。そのため「マージの直後」はデプロイの直後に当たり、クリーンアップを Pull Request の直後へ移すと開いた PR で止まる。設計の意図の「マージの直後」は変えない
-- 採らなかった案: 確定仕様化をデプロイの前に残す（本文が確定仕様化をリリースの後のフェーズと決めた。確定仕様化の待ちがリリースを後ろへずらす）
+- 採らなかった案: このスプリントで確定仕様化をデプロイの後ろ（クリーンアップの後ろ）へ移す（2026-11-30 に #4881 https://github.com/devbasex/ai-plugins/issues/4881 へ分けた。確定仕様化に自分の worktree とブランチを渡す経路が設計に無い。本番の承認を取るリポジトリでは、デプロイの後ろの確定仕様化が自分の PR をマージする仕組みも無く、その仕組みは承認ゲートの数の方針に関わるため、利用者の判断を要する）
 - 採らなかった案: クリーンアップに `phase` の値を足す（8 つ目のフェーズになり、本文の「フェーズを立てず」に反する）
-- **代償**: 本番の承認を取るリポジトリでは、実装の worktree がリリースの承認の待ちの間も残る。確定仕様はリリースしたバージョンに入らず、その後の確定仕様化の Pull Request で基のブランチへ入る（確定仕様はリポジトリの知識で、リリース対象に入らない）。工程の並びの変更は計画の外のスプリントにも当たる
+- **代償**: 本番の承認を取るリポジトリでは、実装の worktree がリリースの承認の待ちの間も残る。確定仕様化は今のとおりデプロイの前に流れるので、本文の「確定仕様化はリリースの後のフェーズ」は、フェーズの表の順序（`requires`）の上でだけ成り立ち、工程の並びでは #4881 まで成り立たない。確定仕様化の待ちは、#4881 までリリースを後ろへずらしうる
 - 根拠: Value 6「使うほど散らからない」・Value 5「速く届く」（MVV バージョン 11）
 
 ### 決定 20: 担い手の取り決めを 1 か所に残すため、文脈の依存と担い手をフェーズの表に値で持ち、切り離す仕組みは作らない
@@ -406,7 +404,7 @@ flowchart TD
 ### 決定 21: 同じ仕組みの穴が続いた 2 つを #4050 から外し、#4050 はフェーズの表・順序・確定仕様化の排他を先に届ける
 
 - **質問**: 設計 PR #4198 の cross-review の 3 ラウンドで、回答の待ちを越える流し方と、検証と棚卸しの委譲とまとめにだけ、毎ラウンド新しい重い穴が出た。#4050 に残して直し続けるか、外すか
-- **選んだ案**: 外す（#4210・#4211 に分けた）。#4210・#4211 は 2026-11-29 の棚卸しで「やらない」として閉じたので、どちらの仕組みもどこでも作らない。#4050 が届けるものは次の 5 つである。7 つのフェーズの表（排他・順序・文脈の依存と担い手の値）、`after` を実装の手前で確かめること、確定仕様化の登録と排他、クリーンアップと確定仕様化の位置、空いた時間にやることの一覧と割り当て。検証と棚卸しの排他（環境ごとに 1 本・リポジトリで 1 本ずつ）は、守る仕組みが無くなったので `none` とし、今と同じく機械で守らない
+- **選んだ案**: 外す（#4210・#4211 に分けた）。#4210・#4211 は 2026-11-29 の棚卸しで「やらない」として閉じたので、どちらの仕組みもどこでも作らない。#4050 が届けるものは次の 5 つである。7 つのフェーズの表（排他・順序・文脈の依存と担い手の値）、`after` を実装の手前で確かめること、確定仕様化の登録と排他、クリーンアップの位置、空いた時間にやることの一覧と割り当て。検証と棚卸しの排他（環境ごとに 1 本・リポジトリで 1 本ずつ）は、守る仕組みが無くなったので `none` とし、今と同じく機械で守らない
 - 採らなかった案: #4050 に残して直し続ける（1 つの仕組みの穴を毎ラウンド直すと、ほかの部分の承認と実装が止まる）
 - 採らなかった案: 検証と棚卸しを行ごとの占有で 1 本ずつ待たせる（利用者が閉じた #4211 の目的を、別の形で作り直すことになる。今も排他なしで回っている）
 - **代償**: 本文の「リリースの承認を待つ間も確定仕様化は進める」と「検証・棚卸しをレーンから切り離してまとめる」と、表の検証・棚卸しの排他は成り立たない。#4050 の本文の受け入れ条件 18・20 は範囲外になる
@@ -495,10 +493,10 @@ flowchart TD
 
 ## 影響と危険
 
-- **働く範囲**: NDF を導入したすべてのリポジトリの並列の計画（`--parallel`）。計画の外のスプリントは工程の並び（決定 19）だけが変わり、`after` を持たず一覧を作らない計画は排他の判定も変わらない
+- **働く範囲**: NDF を導入したすべてのリポジトリの並列の計画（`--parallel`）。計画の外のスプリントは工程の並びも変わらず（決定 19）、`after` を持たず一覧を作らない計画は排他の判定も変わらない
 - **プロジェクトごとに違うもの**: 基のブランチは、ブランチ戦略の設定（`.ndf/project.json` の `branch_strategy`）から読む。リモートは、`.ndf/worktree.json` の `remote`（`Git.remote()`）から読む。マイルストーンの連番が無いリポジトリは名前の昇順で並ぶ。使い回しの秒（決定 24）と、作り直しの待ちを知らせるまでの秒（モデル文書の I7 と、「データ構造」の知らせ `relist_pending`）は、プロジェクトごとには変えない。上限の設定（`contracts/limits/parallel-run.idle-reuse.json`・`parallel-run.relist.json`）の値を使う
 - **当たるモード**: 5 つのモードのすべて。どのモードも設計のフェーズの工程を持ち、実装の手前で待つ。リリースの後に持つフェーズは、モードごとに次のとおりである。`standard`・`documentation`・`operation` は確定仕様化・検証・振り返り・棚卸し、`legacy-refactor` は検証・振り返り・棚卸し、`light` は棚卸しだけを持つ。持たないフェーズは、順序の上で終わったとみなす。割り当て（耐久ワークフローが、空いた時間にやることの一覧の先頭の課題を新しいレーンとして計画へ足すこと。決定 8）で足すレーンは、課題の種類によらず `standard` のモードで流す
-- **工程の並びの変更は計画の外にも当たる**: 確定仕様化をデプロイの後（クリーンアップの後ろ）へ移す。これは工程の定義（`contracts/workflow/modes/*.json`）の変更である。そのため、計画の外のスプリントも新しい並びで流れる。`pace: fast` で確定仕様化・振り返り・棚卸しをスプリントの終わりのプランへ移す今の扱い（`references/pace.md`）は変えない
+- **工程の並びは変えない**: 確定仕様化をデプロイの後ろへ移すことは #4881 へ分けた（決定 19）。計画の外のスプリントも今の並びで流れる。`pace: fast` で確定仕様化・振り返り・棚卸しをスプリントの終わりのプランへ移す今の扱い（`references/pace.md`）は変えない
 - **同じファイルを触る別の変更**: 実装の PR の時点で開いた PR の変更ファイルを確かめ直し、重なれば先にマージされた方の上で rebase する。#4050 の実装は、待ちの行かどうかを `LaneRow.holding` の 1 か所だけで判定する。そのため、#4091 が後から入るときにこの判定を読めば、実装の待ちだけでなく 7 つのフェーズのどの待ちの行も、席を返す対象にできる
 - **壊れうる箇所**: 待つ行はラッパーを止めないので、#4091 が入るまで待つ行がスロットを使い続け、全スロットが待つ行で埋まると一覧の設計は流れない（決定 15）。割り当てで足したレーンは、オーガナイザーが `touches`・`after` を合わせるまで実装を保守的に待つ（決定 8）。一覧の作り直しは GitHub の読み取りを使い、使い回しの間は最大で決まった秒だけ GitHub の変化が遅れて入る（決定 24）
 
@@ -541,7 +539,7 @@ flowchart TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4050 | 実装する | — | `plugins/ndf/contracts/workflow/phases.json`（新設）、`plugins/ndf/contracts/workflow/ndf.schema.json`、`plugins/ndf/contracts/workflow/stages/cleanup.json`、`plugins/ndf/contracts/workflow/stages/plan-to-spec.json`、`plugins/ndf/contracts/workflow/stages/layout-review.json`、`plugins/ndf/contracts/workflow/stages/release-verification.json`、`plugins/ndf/contracts/workflow/stages/retrospective.json`、`plugins/ndf/contracts/workflow/stages/backlog.json`、`plugins/ndf/contracts/workflow/modes/standard.json`、`plugins/ndf/contracts/workflow/modes/documentation.json`、`plugins/ndf/contracts/workflow/modes/operation.json`、`plugins/ndf/contracts/workflow/modes/legacy-refactor.json`、`plugins/ndf/contracts/workflow/modes/light.json`、`plugins/ndf/contracts/templates/plan-to-spec.json`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/contracts/limits/parallel-run.idle-reuse.json`（新設）、`plugins/ndf/contracts/limits/parallel-run.relist.json`（新設）、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/contracts/schemas/io/progress.args.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/src/ndf/progress/definition.py`、`plugins/ndf/src/ndf/progress/stages.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/model.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/progress/gate/answering.py`、`plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/wait_decide.py`、`plugins/ndf/src/ndf/progress/plan/idle.py`（新設）、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/agent-layers.md`、`plugins/ndf/skills/development-workflow/references/context-window.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`、`plugins/ndf/skills/plan-to-spec/SKILL.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_wait.py`、`plugins/ndf/tests/progress/test_run_hold.py`（新設）、`plugins/ndf/tests/progress/test_plan_idle.py`（新設） |
+| #4050 | 実装する | — | `plugins/ndf/contracts/workflow/phases.json`（新設）、`plugins/ndf/contracts/workflow/ndf.schema.json`、`plugins/ndf/contracts/workflow/stages/cleanup.json`、`plugins/ndf/contracts/workflow/stages/plan-to-spec.json`、`plugins/ndf/contracts/workflow/stages/layout-review.json`、`plugins/ndf/contracts/workflow/stages/release-verification.json`、`plugins/ndf/contracts/workflow/stages/retrospective.json`、`plugins/ndf/contracts/workflow/stages/backlog.json`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/contracts/limits/parallel-run.idle-reuse.json`（新設）、`plugins/ndf/contracts/limits/parallel-run.relist.json`（新設）、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/contracts/schemas/io/progress.args.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/src/ndf/progress/definition.py`、`plugins/ndf/src/ndf/progress/stages.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/model.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/progress/gate/answering.py`、`plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/wait_decide.py`、`plugins/ndf/src/ndf/progress/plan/idle.py`（新設）、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/agent-layers.md`、`plugins/ndf/skills/development-workflow/references/context-window.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`、`plugins/ndf/skills/plan-to-spec/SKILL.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_wait.py`、`plugins/ndf/tests/progress/test_run_hold.py`（新設）、`plugins/ndf/tests/progress/test_plan_idle.py`（新設） |
 
 ## 未確認のまま残ること
 
