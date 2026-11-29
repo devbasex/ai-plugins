@@ -469,9 +469,19 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
     got = go(seated=True, chosen=chosen)
     if not got.get("no_seat"):
         return got
-    # 登録簿に席が無い（手で起動したレーンなど）。起動の許可（レーン数の上限の判定）を通して、席の指定を外して打ち直す。導入先は
-    # 選び直さない（#4575 の決定 6）。上限に当たれば起動の待ちで、失敗に数えない。起動し直しは、許可が数えるために読んだ一覧で
-    # もう一度確かめてから打つ
+    return _retry_without_seat(own, wrapper, where, act.recovery, lambda held: go(held, chosen=chosen))
+
+
+def _retry_without_seat(
+    own: machine.PlanLanes,
+    wrapper: str,
+    where: machine.PlanPlace,
+    recovery: bool,
+    go: Callable[[tuple[str, ...]], dict[str, Any]],
+) -> dict[str, Any]:
+    """登録簿に席が無い（手で起動したレーンなど）続きの起動の打ち直し。起動の許可（レーン数の上限の判定）を通して、席の指定を
+    外して打ち直す。導入先は選び直さない（#4575 の決定 6）。上限に当たれば起動の待ちで、失敗に数えない。起動し直し（`recovery`）
+    は、許可が数えるために読んだ一覧でもう一度確かめてから打つ。結果には `no_seat` を付ける。"""
     seen: list[Mapping[str, Mapping[str, Any]] | None] = []
 
     def listed() -> Mapping[str, Mapping[str, Any]] | None:
@@ -479,8 +489,8 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
         return seen[-1]
 
     def again(held: tuple[str, ...]) -> dict[str, Any]:
-        skipped = _relaunch_check(seen[-1], wrapper) if act.recovery and seen else None
-        return skipped if skipped is not None else go(held, chosen=chosen)
+        skipped = _relaunch_check(seen[-1], wrapper) if recovery and seen else None
+        return skipped if skipped is not None else go(held)
 
     retried = machine.admitted(own, wrapper, listed, again, where)
     return {**retried, "no_seat": True}
