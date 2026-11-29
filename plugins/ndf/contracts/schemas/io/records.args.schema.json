@@ -434,6 +434,69 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "requirements show",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--issue": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "要求仕様書を読む Issue の番号（繰り返せる）"
+        },
+        "--ref": {
+          "type": "string",
+          "description": "そのコミットかブランチのツリーだけを読む"
+        },
+        "--base": {
+          "type": "string",
+          "description": "起点のベースブランチ（既定は設定のスプリントの PR のマージ先）"
+        },
+        "--out": {
+          "type": "string",
+          "description": "本文を要求仕様書と同じファイル名で書くディレクトリ（0600 で置く）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--issue"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "requirements stamp",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--plan": {
+          "type": "string",
+          "description": "条件一覧のハッシュ値の行を書く実装計画（作業場所の issues/ の issue-<番号>-plan.md）"
+        },
+        "--base": {
+          "type": "string",
+          "description": "起点のベースブランチ（既定は設定のスプリントの PR のマージ先）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--plan"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "spec finalize",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

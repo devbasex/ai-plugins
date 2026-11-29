@@ -1,0 +1,224 @@
+"""`ndf records requirements show`・`stamp`（`ndf.domains.records.requirements_cmd`）のテスト（#4735 の詳細設計の「読むコマンド」）。"""
+
+from __future__ import annotations
+
+import stat
+from pathlib import Path
+
+import git_sandbox
+import pytest
+
+from ndf import cli
+from ndf.contracts import result, worker_paths
+from ndf.core import requirements_decide as rd
+from ndf.domains.records import requirements_cmd
+
+REQ = "issues/issue-7-requirements.md"
+PLAN = "issues/issue-7-plan.md"
+
+
+def _doc(number: int = 7, criteria: str = "- [ ] 甲が動く\n- [ ] 乙が動く\n") -> str:
+    return f"# 要求\n\n元の Issue: https://github.com/o/r/issues/{number}\n\n## 受け入れ条件\n\n{criteria}"
+
+
+def _plan(cell: str = "1・2") -> str:
+    return "\n".join(
+        [
+            "# 7: 計画",
+            "",
+            "## タスク分解",
+            "",
+            "### Task 1: 作業",
+            "",
+            "## レビューの単位",
+            "",
+            "| 単位 | 含むタスク | 満たす受け入れ条件 |",
+            "| --- | --- | --- |",
+            f"| 本体 | Task 1 | {cell} |",
+            "",
+        ]
+    )
+
+
+def _commit(repo: Path, message: str) -> str:
+    git_sandbox.sh(repo, "add", "-A")
+    git_sandbox.sh(repo, "commit", "--allow-empty", "-qm", message)
+    return git_sandbox.sh(repo, "rev-parse", "HEAD", strip=True)
+
+
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    root = tmp_path / "r"
+    root.mkdir()
+    git_sandbox.sh(root, "init", "-q", "-b", "main")
+    git_sandbox.sh(root, "remote", "add", "origin", "https://github.com/o/r.git")
+    git_sandbox.sh(root, "update-ref", "refs/remotes/origin/main", _commit(root, "root"))
+    (root / "issues").mkdir()
+    (root / REQ).write_text(_doc(), encoding="utf-8")
+    return root
+
+
+def _run(capsys: pytest.CaptureFixture[str], last_result, repo: Path, *argv: str) -> tuple[int, dict]:
+    code = cli.main(["records", "--cwd", str(repo), "requirements", *argv])
+    got = last_result(capsys.readouterr().out)
+    assert result.errors(got, code) == []
+    return code, got
+
+
+def _show(capsys, last_result, repo: Path, *argv: str) -> tuple[int, dict]:
+    return _run(capsys, last_result, repo, "show", "--base", "main", *argv)
+
+
+def _stamp(capsys, last_result, repo: Path, plan: str = PLAN) -> tuple[int, dict]:
+    return _run(capsys, last_result, repo, "stamp", "--base", "main", "--plan", plan)
+
+
+def test_show_returns_one_item_for_the_repeated_number(repo: Path, capsys, last_result) -> None:
+    code, got = _show(capsys, last_result, repo, "--issue", "7", "--issue", "7")
+    assert code == 0
+    (item,) = got["items"]
+    digest = rd.criteria_list_digest(rd.criteria_of(_doc()))
+    assert item == {"path": REQ, "source": "worktree", "commit": None, "issue": 7, "criteria_digest": digest, "body": _doc()}
+
+
+def test_show_with_ref_reads_only_the_tree_of_the_commit(repo: Path, capsys, last_result) -> None:
+    at = _commit(repo, "add")
+    (repo / REQ).write_text(_doc(criteria="- [ ] 直した\n"), encoding="utf-8")
+    _, got = _show(capsys, last_result, repo, "--issue", "7", "--ref", at)
+    (item,) = got["items"]
+    assert (item["source"], item["commit"], item["body"]) == ("tree", at, _doc())
+
+
+def test_show_names_the_missing_numbers_as_gaps(repo: Path, capsys, last_result) -> None:
+    code, got = _show(capsys, last_result, repo, "--issue", "7", "--issue", "9")
+    assert (code != 0, got["cause"]["kind"]) == (True, "incomplete")
+    assert [gap["name"] for gap in got["gaps"]] == ["#9"]
+
+
+def test_show_passes_the_cause_of_the_reading(repo: Path, capsys, last_result) -> None:
+    (repo / REQ).write_text(_doc(number=8), encoding="utf-8")
+    code, got = _show(capsys, last_result, repo, "--issue", "7")
+    assert (code != 0, got["cause"]["kind"]) == (True, "check_failed")
+
+
+def test_show_without_a_base_and_a_strategy_stops(repo: Path, capsys, last_result) -> None:
+    code, got = _run(capsys, last_result, repo, "show", "--issue", "7")
+    assert (code != 0, got["cause"]["kind"]) == (True, "precondition")
+
+
+def test_show_out_writes_the_body_owner_only_and_returns_the_path(repo: Path, tmp_path: Path, capsys, last_result) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "issue-7-requirements.md").write_text("前", encoding="utf-8")
+    (out / "issue-7-requirements.md").chmod(0o644)
+    _, got = _show(capsys, last_result, repo, "--issue", "7", "--out", str(out))
+    (item,) = got["items"]
+    assert "body" not in item
+    written = Path(item["body_path"])
+    assert written == out / "issue-7-requirements.md"
+    assert written.read_text(encoding="utf-8") == _doc()
+    assert stat.S_IMODE(written.stat().st_mode) == 0o600
+
+
+def test_show_out_refuses_the_issues_folder_of_the_worktree(repo: Path, tmp_path: Path, capsys, last_result) -> None:
+    (tmp_path / "alias").symlink_to(repo / "issues")
+    at = _commit(repo, "add")
+    (repo / REQ).write_text(_doc(criteria="- [ ] 未コミットの直し\n"), encoding="utf-8")
+    for out in (repo / "issues", tmp_path / "alias"):
+        code, got = _show(capsys, last_result, repo, "--issue", "7", "--ref", at, "--out", str(out))
+        assert (code != 0, got["cause"]["kind"]) == (True, "precondition")
+    assert "未コミットの直し" in (repo / REQ).read_text(encoding="utf-8")
+
+
+def test_show_out_writes_nothing_when_a_name_is_a_link(repo: Path, tmp_path: Path, capsys, last_result) -> None:
+    (repo / "issues" / "issue-8-requirements.md").write_text(_doc(number=8), encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+    target = tmp_path / "target"
+    target.write_text("利用者の中身", encoding="utf-8")
+    (out / "issue-8-requirements.md").symlink_to(target)
+    code, got = _show(capsys, last_result, repo, "--issue", "7", "--issue", "8", "--out", str(out))
+    assert (code != 0, got["cause"]["kind"]) == (True, "precondition")
+    assert sorted(p.name for p in out.iterdir()) == ["issue-8-requirements.md"]
+    assert target.read_text(encoding="utf-8") == "利用者の中身"
+
+
+def test_stamp_writes_the_digest_line_and_returns_the_cited_sentences(repo: Path, capsys, last_result) -> None:
+    (repo / PLAN).write_text(_plan(), encoding="utf-8")
+    code, got = _stamp(capsys, last_result, repo)
+    assert code == 0
+    digest = rd.criteria_list_digest(rd.criteria_of(_doc()))
+    assert [(i["issue"], i["number"], i["text"], i["criteria_digest"]) for i in got["items"]] == [
+        (7, 1, "甲が動く", digest),
+        (7, 2, "乙が動く", digest),
+    ]
+    text = (repo / PLAN).read_text(encoding="utf-8")
+    assert f"受け入れ条件のハッシュ値: #7={digest}\n" in text
+    assert text.replace(f"受け入れ条件のハッシュ値: #7={digest}\n\n", "") == _plan()
+
+
+def test_stamp_replaces_the_old_digest_line(repo: Path, capsys, last_result) -> None:
+    (repo / PLAN).write_text(_plan(), encoding="utf-8")
+    _stamp(capsys, last_result, repo)
+    (repo / REQ).write_text(_doc(criteria="- [ ] 乙が動く\n- [ ] 甲が動く\n"), encoding="utf-8")
+    _, got = _stamp(capsys, last_result, repo)
+    text = (repo / PLAN).read_text(encoding="utf-8")
+    assert text.count("受け入れ条件のハッシュ値:") == 1
+    assert f"#7={got['items'][0]['criteria_digest']}" in text
+
+
+def test_stamp_writes_the_file_numbers_when_no_criterion_is_cited(repo: Path, capsys, last_result) -> None:
+    (repo / PLAN).write_text(_plan("無し"), encoding="utf-8")
+    code, got = _stamp(capsys, last_result, repo)
+    assert (code, got["items"]) == (0, [])
+    assert "受け入れ条件のハッシュ値: #7=" in (repo / PLAN).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        (REQ, None),
+        ("issues/issue-7-design.md", _plan()),
+        ("issues/issue-8-plan.md", _plan("7:1")),
+        ("docs/issue-7-plan.md", _plan()),
+        (PLAN, "# 単位のセクションが無い\n"),
+        (PLAN, _plan("3")),
+    ],
+)
+def test_stamp_refuses_what_is_not_a_plan_of_the_issue(repo: Path, capsys, last_result, name: str, content: str | None) -> None:
+    if content is not None:
+        (repo / name).parent.mkdir(exist_ok=True)
+        (repo / name).write_text(content, encoding="utf-8")
+    before = (repo / name).read_bytes()
+    code, got = _stamp(capsys, last_result, repo, name)
+    assert (code != 0, got["cause"]["kind"]) == (True, "invalid")
+    assert (repo / name).read_bytes() == before
+
+
+def test_stamp_refuses_a_link_to_a_plan(repo: Path, tmp_path: Path, capsys, last_result) -> None:
+    real = tmp_path / "issue-7-plan.md"
+    real.write_text(_plan(), encoding="utf-8")
+    (repo / PLAN).symlink_to(real)
+    code, got = _stamp(capsys, last_result, repo)
+    assert (code != 0, got["cause"]["kind"]) == (True, "precondition")
+    assert real.read_text(encoding="utf-8") == _plan()
+
+
+def test_stamp_writes_nothing_when_the_plan_changed_after_reading(
+    repo: Path, capsys, last_result, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / PLAN).write_text(_plan(), encoding="utf-8")
+    real = worker_paths.read_bytes
+    calls: list[str] = []
+
+    def read(wd, name, **kw):
+        calls.append(name)
+        if name.endswith("-plan.md") and calls.count(name) == 2:
+            (repo / PLAN).write_text(_plan("1"), encoding="utf-8")
+        return real(wd, name, **kw)
+
+    monkeypatch.setattr(requirements_cmd.worker_paths, "read_bytes", read)
+    code, got = _stamp(capsys, last_result, repo)
+    assert (code != 0, got["cause"]["kind"]) == (True, "precondition")
+    assert (repo / PLAN).read_text(encoding="utf-8") == _plan("1")

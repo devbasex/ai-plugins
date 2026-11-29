@@ -1,0 +1,215 @@
+"""`ndf records requirements show`・`stamp` のエントリポイント（#4735 の決定 2・決定 10。詳細設計の「読むコマンド」）。
+
+`show` は Issue の番号から要求仕様書を読み、要求仕様書 1 本につき 1 要素の結果 JSON を返す。読み先の順と検査は
+`core.requirements_docs` が持つ。`--out` を渡すと本文を所有者だけが読める権限（0600）でそのディレクトリへ書き、本文の
+代わりにパスを返す。要求の正を置くディレクトリ（作業場所とメインディレクトリの `issues/`）へは書かない。
+
+`stamp` は実装計画が指す受け入れ条件の番号を読み、要求仕様書を 1 回読んで、条件一覧のハッシュ値の行を実装計画へ書く。同じ
+読み出しから、番号ごとの条件の文を返す（担当は番号が意図した条件を指すかを、この文で確かめる）。
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import os
+import posixpath
+from collections.abc import Iterator, Sequence
+from pathlib import Path
+from typing import Any, NoReturn
+
+from ndf import cli
+from ndf.adapters.git import Git
+from ndf.contracts import result, worker_paths
+from ndf.core import branch_strategy, issue_docs, requirements_docs
+from ndf.core.plan import review_units_decide
+from ndf.core.requirements_decide import Doc, RequirementsError
+
+TOOL = cli.tool_of(f"{__package__}.cli")
+# 要求仕様書と実装計画を置くディレクトリ
+_FOLDER = posixpath.dirname(issue_docs.requirements_path(1))
+
+
+def add_parsers(sub: Any) -> None:
+    """`records requirements show`・`stamp` の引数を登録する。"""
+    r = sub.add_parser("requirements").add_subparsers(dest="action", required=True)
+    show = r.add_parser("show")
+    show.add_argument("--issue", type=int, action="append", required=True, help="要求仕様書を読む Issue の番号（繰り返せる）")
+    where = show.add_mutually_exclusive_group()
+    where.add_argument("--ref", default=None, help="そのコミットかブランチのツリーだけを読む")
+    show.add_argument("--base", default=None, help="起点のベースブランチ（既定は設定のスプリントの PR のマージ先）")
+    show.add_argument("--out", type=Path, default=None, help="本文を要求仕様書と同じファイル名で書くディレクトリ（0600 で置く）")
+    show.set_defaults(handler=_show)
+    stamp = r.add_parser("stamp")
+    stamp.add_argument("--plan", required=True, help="条件一覧のハッシュ値の行を書く実装計画（作業場所の issues/ の issue-<番号>-plan.md）")
+    stamp.add_argument("--base", default=None, help="起点のベースブランチ（既定は設定のスプリントの PR のマージ先）")
+    stamp.set_defaults(handler=_stamp)
+
+
+class _Stop(Exception):
+    """結果 JSON の停止の種類と説明。"""
+
+    def __init__(self, kind: str, detail: str) -> None:
+        super().__init__(detail)
+        self.kind = kind
+        self.detail = detail
+
+
+def _place(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    """`requirements_docs.lookup` が受ける読む場所（`Place` の項目）。ベースブランチを省けば設定から読む。"""
+    git = Git(root)
+    remote = git.remote()
+    base = args.base
+    if base is None:
+        try:
+            base = branch_strategy.load(root).pr_target("sprint")
+        except branch_strategy.StrategyError as exc:
+            raise _Stop("precondition", f"ベースブランチを決められない: {exc.reason}。--base を渡す") from None
+    return {"root": root, "git": git, "repo": git.remote_repo(remote), "base": base, "remote": remote}
+
+
+@contextlib.contextmanager
+def _stops() -> Iterator[None]:
+    """読み書きの失敗を `_Stop` にする。要求仕様書の読み出しの失敗はそのまま通す。"""
+    try:
+        yield
+    except worker_paths.EntryUnsafe as exc:
+        raise _Stop("precondition", f"{exc.name} を安全に読み書きできない（{exc.kind}）。権限を直して打ち直す") from None
+    except (worker_paths.EntryError, OSError) as exc:
+        raise _Stop("precondition", f"読み書きできない: {exc}。権限を直して打ち直す") from None
+
+
+def _stopped(exc: Exception) -> dict[str, Any]:
+    if isinstance(exc, RequirementsError):
+        # 結果のコントラクトは、gaps を incomplete の停止にだけ許す
+        gaps = {"gaps": exc.gaps} if exc.cause == "incomplete" else {}
+        return result.stopped(TOOL, exc.cause, exc.detail, **gaps)
+    assert isinstance(exc, _Stop)
+    return result.stopped(TOOL, exc.kind, exc.detail)
+
+
+def _item(doc: Doc, body_path: str | None) -> dict[str, Any]:
+    item: dict[str, Any] = {"path": doc.path, "source": doc.source, "commit": doc.commit, "issue": doc.issue}
+    item["criteria_digest"] = doc.criteria_digest
+    if body_path is None:
+        item["body"] = doc.body
+    else:
+        item["body_path"] = body_path
+    return item
+
+
+def _show(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    """読み先を選んで要求仕様書を読み、要求仕様書 1 本につき 1 要素の結果 JSON を返す。"""
+    try:
+        place = _place(args, root)
+        docs = requirements_docs.find(args.issue, ref=args.ref, **place)
+        written: dict[str, str] = {}
+        if args.out is not None:
+            with _stops():
+                written = write_out(args.out, docs, _requirement_folders(place["git"], root))
+    except (RequirementsError, _Stop) as exc:
+        return _stopped(exc)
+    items = [_item(doc, written.get(doc.path)) for doc in docs]
+    return result.result(TOOL, result.OK, f"要求仕様書を {len(items)} 本読んだ", items)
+
+
+def _requirement_folders(git: Git, root: Path) -> list[Path]:
+    """要求の正を置くディレクトリ（作業場所とメインディレクトリの `issues/`）のうち、あるもの。"""
+    tops = [root, *(entry.path for entry in git.worktrees()[:1])]
+    return [folder for folder in dict.fromkeys(Path(top) / _FOLDER for top in tops) if folder.is_dir()]
+
+
+def write_out(out: Path, docs: Sequence[Doc], sources: Sequence[Path]) -> dict[str, str]:
+    """本文を `out` へ要求仕様書と同じファイル名で、所有者だけが読める権限（0600）で書き、パスごとの書いた先を返す。
+
+    `out` は 1 回だけ開き、開いた記述子が `sources`（要求の正を置くディレクトリ）のどれかと同じディレクトリなら、1 本も
+    書かずに止まる（過去の内容で未コミットの要求仕様書を置き換えないため）。ほかの利用者が中の名前を作れず差し替えられない
+    ことと、すべての書き先がリンク・ディレクトリ・特殊ファイルでないことを、1 本目を書く前に確かめる。返す前に、書いた名前と
+    祖先が差し替えられないことを確かめる（後の処理はパスから開き直すため）。
+    """
+    with worker_paths.open_workdir(out, create=True) as wd:
+        here = worker_paths.dir_id(wd)
+        for folder in sources:
+            st = os.stat(folder)
+            if (st.st_dev, st.st_ino) == here:
+                raise _Stop("precondition", f"--out の {out} は要求仕様書を置くディレクトリ {folder} なので書かない。別の出力先を渡す")
+        worker_paths.check_unshared(wd)
+        names = {doc.path: posixpath.basename(doc.path) for doc in docs}
+        for name in names.values():
+            worker_paths.check_writable(wd, name)
+        for doc in docs:
+            worker_paths.write_file(wd, names[doc.path], doc.body, owner_only=True)
+        for name in names.values():
+            worker_paths.check_unshared(wd, name)
+        return {path: str(wd.path / name) for path, name in names.items()}
+
+
+def _stamp(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    """`stamp_plan` を呼び、番号ごとの条件の文を結果 JSON で返す。"""
+    try:
+        place = _place(args, root)
+        del place["root"]
+        items = stamp_plan(root, args.plan, **place)
+    except (RequirementsError, _Stop) as exc:
+        return _stopped(exc)
+    return result.result(TOOL, result.OK, f"{args.plan} に受け入れ条件のハッシュ値を書いた（条件 {len(items)} 件）", items)
+
+
+def _not_a_plan(detail: str) -> NoReturn:
+    raise _Stop("invalid", f"{detail}。作業場所の issues/ の実装計画（issue-<番号>-plan.md）を渡す")
+
+
+def _plan_name(root: Path, plan: str) -> str:
+    """`plan`（作業場所の根からの相対か絶対のパス）が作業場所の `issues/` の直下を指せば、そのファイル名。違えば止まる。"""
+    given = Path(plan) if Path(plan).is_absolute() else root / plan
+    if os.path.realpath(given.parent) != os.path.realpath(root / _FOLDER):
+        _not_a_plan(f"{plan} は作業場所 {root} の {_FOLDER}/ の直下に無い")
+    if not issue_docs.plan_issues(f"{_FOLDER}/{given.name}"):
+        _not_a_plan(f"{plan} は実装計画の名前でない")
+    return given.name
+
+
+def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote: str) -> list[dict[str, Any]]:
+    """実装計画 `plan` のハッシュ値の行を、1 回の読み出しから作った条件一覧のハッシュ値で書き直し、指す条件ごとの文を返す。
+
+    実装計画は作業場所の `issues/` の通常ファイルで、名前が実装計画の形で「レビューの単位」のセクションを持つものだけを受ける。
+    条件を指す Issue の番号がファイル名の番号と 1 つも重ならない計画も受けない（どれも `invalid`。何も書かない）。
+    単位の表がどの条件も指さなければ、ファイル名の番号のハッシュ値を書く。置き換える直前に読み直し、最初に読んだ内容と違えば
+    何も書かずに `precondition` で止まる。変えるのはハッシュ値の行だけである。
+    """
+    name = _plan_name(root, plan)
+    path = f"{_FOLDER}/{name}"
+    numbers = issue_docs.plan_issues(path)
+    with _stops(), worker_paths.open_resolved(root) as top, worker_paths.open_existing_subdir(top, _FOLDER) as wd:
+        worker_paths.check_unshared(wd)
+        raw = worker_paths.read_bytes(wd, name, trusted=True)
+        if raw is None:
+            _not_a_plan(f"{plan} が無い")
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            _not_a_plan(f"{plan} を UTF-8 で読めない")
+        if not review_units_decide.has_units(text):
+            _not_a_plan(f"{plan} に「{review_units_decide.UNITS_HEADING}」のセクションが無い")
+        try:
+            cited = review_units_decide.cited_criteria(review_units_decide.PlanDoc(path, numbers, text))
+        except review_units_decide.UnitsUnreadable as exc:
+            _not_a_plan("・".join(exc.reasons))
+        issues = sorted({issue for issue, _ in cited}) or sorted(numbers)
+        if not numbers & set(issues):
+            _not_a_plan(f"{plan} の単位の表は、ファイル名の Issue（#{'・#'.join(map(str, sorted(numbers)))}）の条件を指さない")
+        docs = {doc.issue: doc for doc in requirements_docs.find(issues, root=root, git=git, repo=repo, base=base, remote=remote)}
+        lacking = [f"#{issue}:{n}" for issue, n in cited if not 1 <= n <= len(docs[issue].criteria)]
+        if lacking:
+            _not_a_plan(f"{plan} が指す条件 {'・'.join(lacking)} は要求仕様書に無い")
+        new = review_units_decide.stamped(text, {issue: docs[issue].criteria_digest for issue in issues})
+        if worker_paths.read_bytes(wd, name, trusted=True) != raw:
+            raise _Stop("precondition", f"{plan} が読んだ後に変わったので書かない。打ち直す")
+        if new != text:
+            worker_paths.write_file(wd, name, new)
+    return [_criterion(docs[issue], n) for issue, n in cited]
+
+
+def _criterion(doc: Doc, number: int) -> dict[str, Any]:
+    c = doc.criteria[number - 1]
+    return {"issue": doc.issue, "number": c.number, "text": c.text, "path": doc.path, "criteria_digest": doc.criteria_digest}

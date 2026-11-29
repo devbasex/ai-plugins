@@ -103,6 +103,9 @@ DONE_SUFFIX = ".done"
 
 RESULT_SUFFIX = ".result.json"
 
+# `write_file` が新しい inode に付けるアクセス権: 既存のファイルからコピーする・コピーして書き込みを所有者だけにする・0600
+_Access = Literal["copy", "private", "owner_only"]
+
 
 class NameInvalid(ValueError):
     """worker の名前が `[A-Za-z0-9._-]` の 1〜64 文字でない。"""
@@ -472,12 +475,14 @@ def check_writable(wd: WorkDir, name: str) -> Optional[os.stat_result]:
     return existing
 
 
-def write_file(wd: WorkDir, name: str, text: str, *, private: bool = False) -> None:
+def write_file(wd: WorkDir, name: str, text: str, *, private: bool = False, owner_only: bool = False) -> None:
     """私有の一時ディレクトリに作った新しい inode を `name` へ公開する。既存のファイルを開かず、切り詰めない。
 
     `private` なら、公開する前に新しい inode からグループとほかの利用者の書き込み権限を外す（既存のファイルからコピーした
     モードにも当てる）。`read_file(owned=True)` で読み直す値（`values.json`）と起動指示を、umask や前のファイルの
     アクセス権によらず、書き換えられない状態で公開するため。
+    `owner_only` なら、公開する前に新しい inode を所有者だけが読み書きできる権限（0600）にし、置き換える既存のファイルの
+    アクセス権を引き継がない（要求仕様書の写しを、前のファイルのグループの読み取り権限で読めるようにしない。#4735）。
 
     置き換えを許すのは、呼んだ利用者が書き込める既存のファイルだけである（読み取り専用なら `PermissionError`）。
     作業ディレクトリの権限（グループ書き込み・sticky bit の有無）だけでは拒まず、置き換えを拒まれる組（`check_writable`）を
@@ -496,12 +501,14 @@ def write_file(wd: WorkDir, name: str, text: str, *, private: bool = False) -> N
     だけをコピーして置き換えると読める人が広がりうるためである（拡張 ACL のあるファイルでは、モードのグループのビットは
     所有グループの権限ではなく ACL のマスクである）。
     """
-    with staged_write(wd, name, text, private=private):
+    with staged_write(wd, name, text, private=private, owner_only=owner_only):
         pass
 
 
 @contextlib.contextmanager
-def staged_write(wd: WorkDir, name: str, text: str, *, retire: Iterable[str] = (), private: bool = False) -> Iterator[dict[str, str]]:
+def staged_write(
+    wd: WorkDir, name: str, text: str, *, retire: Iterable[str] = (), private: bool = False, owner_only: bool = False
+) -> Iterator[dict[str, str]]:
     """`write_file` の一時ファイルを作ってアクセス権まで設定し、`retire` の名前を退けてから本体を走らせ、本体が終えたら `name` へ公開する。
 
     置き換えを拒む条件（読み取り専用・`EntryUnsafe`（`owner`・`acl`）など）は退ける前に上がる。`retire` の名前は
@@ -510,7 +517,7 @@ def staged_write(wd: WorkDir, name: str, text: str, *, retire: Iterable[str] = (
     退けている途中・本体・公開（sticky bit の所有者の制約などで `os.replace` が落ちる）のどれかが上げれば、退けた名前を
     元の名前が空いているときだけ元へ戻し（`_restore_retired`）、一時ファイルを片付けて上げ直す。元の名前が埋まっている
     （退けた後に別の手が同じ名前へ書いた）などで戻せなかった名前があれば、上書きせずに一時ディレクトリごと残し、
-    元の例外を原因にした `RetiredKept`（回収先のパスを持つ）を上げる。`private` は `write_file` と同じ。
+    元の例外を原因にした `RetiredKept`（回収先のパスを持つ）を上げる。`private` と `owner_only` は `write_file` と同じ。
     """
     existing = check_writable(wd, name)
     data = text.encode("utf-8")
@@ -525,7 +532,7 @@ def staged_write(wd: WorkDir, name: str, text: str, *, retire: Iterable[str] = (
         owned = _tmp_owned(tmp, tmp_fd)
         fd = os.open("data", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=tmp_fd)
         created = True
-        _fill_data(wd, fd, name, data, existing, private=private)
+        _fill_data(wd, fd, name, data, existing, access="owner_only" if owner_only else "private" if private else "copy")
         yield _retire_all(wd, tmp_fd, retire, retired)
         os.replace("data", name, src_dir_fd=tmp_fd, dst_dir_fd=wd.fd)
         created = False
@@ -569,18 +576,22 @@ def _tmp_owned(tmp: str, tmp_fd: int) -> os.stat_result:
     return st
 
 
-def _fill_data(wd: WorkDir, fd: int, name: str, data: bytes, existing: Optional[os.stat_result], *, private: bool = False) -> None:
+def _fill_data(wd: WorkDir, fd: int, name: str, data: bytes, existing: Optional[os.stat_result], *, access: _Access = "copy") -> None:
     """開いた一時ファイル `fd` から継いだ拡張 ACL を外し、置き換える既存のファイルのアクセス権をコピーしてから中身を書き、閉じる。
 
     置き換える既存のファイルが拡張 ACL を持つなら、何も退けない・公開しないうちに `EntryUnsafe`（`acl`）で止まる。
-    `private` なら、コピーした後のモードからグループとほかの利用者の書き込みのビットを外す（同じ記述子に対する `fchmod`）。
+    `access` が `private` なら、コピーした後のモードからグループとほかの利用者の書き込みのビットを外す（同じ記述子に対する
+    `fchmod`）。`owner_only` なら、既存のファイルのアクセス権をコピーせずに 0600 にする（コピーしないので、既存のファイルの
+    ACL も問わない）。
     """
     with os.fdopen(fd, "wb") as f:
         _drop_inherited_acl(f.fileno(), name)  # 無い名前へ作るときも親の既定の ACL を継ぐ
-        if existing is not None:
+        if access == "owner_only":
+            os.fchmod(f.fileno(), 0o600)
+        elif existing is not None:
             _refuse_acl(wd, name, existing)
             _inherit_access(f.fileno(), name, existing)
-        if private:
+        if access == "private":
             os.fchmod(f.fileno(), stat.S_IMODE(os.fstat(f.fileno()).st_mode) & 0o755)
         f.write(data)
 
