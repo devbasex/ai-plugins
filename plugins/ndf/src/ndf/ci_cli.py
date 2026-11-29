@@ -517,10 +517,7 @@ def _merged(
     if outcome.kind == merge_approval.STALE_KIND:
         return _stale(target, outcome.detail)
     if outcome.kind == github_merge.TARGET_MOVED:
-        # 承認の対象を持つ呼び手（承認ゲートの後のマージ・stale）は、初めの読み取りで見つけたときと同じく承認を取り直す
-        if args.approved_head is not None or args.production_gate == production_merge.STALE:
-            return _stale(target, f"{outcome.detail}（承認ゲートから質問し直す）")
-        return result.stopped(TOOL, "refused", outcome.detail, instance=outcome.head_sha, items=items)
+        return _moved(args, target, outcome.detail, outcome.head_sha)
     if outcome.merged:
         metrics: dict[str, Any] = {"merge": "merged", "verdict": verdict.value}
         if approved_by is not None:
@@ -528,6 +525,14 @@ def _merged(
         return result.result(TOOL, result.OK, outcome.detail, items=_pr_item_list(target.number, outcome.merge_sha), metrics=metrics)
     kind = outcome.kind if outcome.kind is not None else "unknown"
     return result.stopped(TOOL, kind, outcome.detail, instance=outcome.head_sha, items=items)
+
+
+def _moved(args: argparse.Namespace, target: merge_approval.MergeTarget, detail: str, head_sha: Optional[str]) -> dict:
+    """読んだ後に PR の HEAD かマージ先が動いたときの結果（直前の確かめの `TARGET_MOVED` と `read_pair` の `PairMoved`）。
+    承認の対象を持つ呼び手（承認ゲートの後のマージ・stale）は、初めの読み取りで見つけたときと同じく承認を取り直す。"""
+    if args.approved_head is not None or args.production_gate == production_merge.STALE:
+        return _stale(target, f"{detail}（承認ゲートから質問し直す）")
+    return result.stopped(TOOL, "refused", detail, instance=head_sha, items=_pr_item_list(target.number))
 
 
 class _Rejudge:
@@ -686,11 +691,26 @@ def _refused(pull: Pull, detail: str) -> dict:
 
 
 def _fast_forward(
-    hub: GitHub, pull: Pull, pair: release_config.ConfigPair, plan: _Plan, tip: str, rejudge: _Rejudge, bound: bool
+    hub: GitHub,
+    pull: Pull,
+    pair: release_config.ConfigPair,
+    plan: _Plan,
+    tip: str,
+    rejudge: _Rejudge,
+    bound: bool,
+    expect_head: Optional[str],
 ) -> MergeOutcome:
-    """規則の無い `strict` の早送り。直前に設定と PR を読み直し（`read_pair`）、設定が変わったか提示に結び付いたマージなら `_Rejudge`
-    で照らしてから、照合した HEAD `tip` から本番のブランチが動いていないときだけ進める（`merge_method.fast_forward`）。"""
-    again = release_config.read_pair(hub, pull.number, pull.base_ref, pull.head_sha)
+    """規則の無い `strict` の早送り。`GitHub.merge` を通らないので、先に同じ `github_merge.preflight` で、マージ済み・作業場所か
+    承認の HEAD `expect_head` と PR の HEAD の食い違い・決めていない残リスクの行を断る。直前に設定と PR を読み直し（`read_pair`。
+    PR が動いていれば `TARGET_MOVED`）、設定が変わったか提示に結び付いたマージなら `_Rejudge` で照らしてから、照合した HEAD
+    `tip` から本番のブランチが動いていないときだけ進める（`merge_method.fast_forward`）。"""
+    early = github_merge.preflight(pull, pull.number, expect_head)
+    if early is not None:
+        return early
+    try:
+        again = release_config.read_pair(hub, pull.number, pull.base_ref, pull.head_sha)
+    except release_config.PairMoved as exc:
+        return MergeOutcome(False, github_merge.TARGET_MOVED, str(exc), pull.head_sha)
     if again.base.oid != pair.base.oid or bound:
         stop = rejudge(again.base.text)
         if stop is not None:
@@ -751,7 +771,10 @@ def _merge(args: argparse.Namespace) -> dict:
         return failed
     if args.approved_head is not None:
         head = args.approved_head
-    pair = release_config.read_pair(hub, pull.number, pull.base_ref, pull.head_sha)
+    try:
+        pair = release_config.read_pair(hub, pull.number, pull.base_ref, pull.head_sha)
+    except release_config.PairMoved as exc:
+        return _moved(args, target, str(exc), pull.head_sha)
     verdict = _verdict_of(hub, pull.base_ref, pair.base.text, pair.base.repo)
     bound = _bound_of(args, pull, pair)
     # 照合と証跡の判定は同じ 1 回の一覧を使う（提示に結び付いたマージでは、承認が要らない判定でも読む）
@@ -767,7 +790,7 @@ def _merge(args: argparse.Namespace) -> dict:
         return refused
     rejudge = _Rejudge(hub, pull, target, verdict, approved_by, pair.base.text, args.approved_config, bound)
     if plan.tip is not None:
-        outcome = _fast_forward(hub, pull, pair, plan, plan.tip, rejudge, bound is not None)
+        outcome = _fast_forward(hub, pull, pair, plan, plan.tip, rejudge, bound is not None, head)
     else:
         expect = MergeExpect(pull, pull.base_ref, pull.head_sha, PROJECT_FILE, pair.base.oid, rejudge, always=bound is not None)
         outcome = hub.merge(pull.number, expect_head=head if head is not None else pull.head_sha, method=args.method, expect=expect)

@@ -535,3 +535,48 @@ def test_4795_a_fast_forward_rechecks_the_answer_right_before_moving_the_ref(mon
     hub.branch_file_with = reread  # type: ignore[method-assign]
     assert ci_cli.main(_merge_cmd(*args)) == causes.exit_code("approval_stale")
     assert hub.refs == []
+
+
+def test_4795_a_fast_forward_refuses_an_undecided_premerge_risk(monkeypatch, capsys, last_result) -> None:
+    """早送りも `GitHub.merge` と同じ先の確認を通る: 本文に決めていない「マージの前に決める」行が残れば、参照を動かさない。"""
+    section = _section(method="strict", commit="rebase")
+    hub = _bound_hub(monkeypatch, section)
+    args = _bound(hub, section)
+    hub.pulls_of[7] = hub.pulls_of[7]._replace(body="- [ ] 残リスク: 検証が止まっている。マージの前に決める\n")
+    assert ci_cli.main(_merge_cmd(*args)) == causes.exit_code("refused")
+    assert hub.refs == [] and "マージの前に決める" in last_result(capsys.readouterr().out)["cause"]["detail"]
+
+
+def test_4795_a_fast_forward_refuses_a_pull_head_other_than_the_worktree_head(monkeypatch, capsys, last_result) -> None:
+    """`--branch` の早送りは、作業場所の HEAD と PR の HEAD が違えば参照を動かさない。"""
+    section = _section(method="strict", commit="rebase", deliveries="manual")
+    hub = _bound_hub(monkeypatch, section)
+    hub.pulls_of[7] = hub.pulls_of[7]._replace(head_sha="e" * 40)
+    assert ci_cli.main(["merge", "--branch", "sprint/x", "--method", "merge"]) == causes.exit_code("refused")
+    assert hub.refs == [] and "e" * 12 in last_result(capsys.readouterr().out)["cause"]["detail"]
+
+
+@pytest.mark.parametrize(
+    ("moved_at", "approved", "kind"), [(1, True, "approval_stale"), (2, True, "approval_stale"), (1, False, "refused")]
+)
+def test_4795_a_pull_that_moves_while_reading_the_pair_stops_like_a_moved_target(
+    monkeypatch, capsys, last_result, moved_at, approved, kind
+) -> None:
+    """設定と PR を読む間（初めの読み取り・早送りの直前の読み直し）に PR の HEAD が動けば、`unknown` でなく、直前の確かめで
+    動いたときと同じく、承認の対象を持つ呼び出しは `approval_stale`、ほかは `refused` で止まる。"""
+    section = _section(method="strict", commit="rebase", deliveries="manual")
+    hub = _bound_hub(monkeypatch, section)
+    args = _bound(hub, section)
+    calls = {"n": 0}
+    real = hub.branch_file_with
+
+    def reread(*a: object, **k: object):  # type: ignore[no-untyped-def]
+        calls["n"] += 1
+        if calls["n"] == moved_at:
+            hub.pulls_of[7] = hub.pulls_of[7]._replace(head_sha="e" * 40)
+        return real(*a, **k)  # type: ignore[arg-type]
+
+    hub.branch_file_with = reread  # type: ignore[method-assign]
+    cmd = _merge_cmd(*args) if approved else ["merge", "--pr", "7", "--method", "merge"]
+    assert ci_cli.main(cmd) == causes.exit_code(kind)
+    assert hub.refs == [] and _cause(capsys, last_result) == kind
