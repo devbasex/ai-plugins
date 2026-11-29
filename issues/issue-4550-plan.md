@@ -19,7 +19,10 @@
 | `plugins/ndf/src/ndf/progress/lane/types.py`・`fold.py`・`__init__.py` | `RowSeed` と新しい欄、その畳み込み、`create_lane` の種 |
 | `plugins/ndf/src/ndf/progress/lane/rules.py` | I13 を行の触る場所で、出どころの組ごとに 1 回だけ比べる |
 | `plugins/ndf/src/ndf/checks/words.py`・`rules.json`、`plugins/ndf/src/ndf/domains/records/glossary_decide.py` | 廃止した語の検査で、項目の名前と `deprecated_except` の語を外す。`words.examples` に `sprint-plan.md` を足す |
-| `plugins/ndf/tests/progress/test_plan.py`・`test_lane.py` | 上の振る舞いのテスト |
+| `plugins/ndf/tests/progress/test_plan.py`・`test_lane.py`・`plugins/ndf/tests/support/plan_decls.py` | 上の振る舞いのテストと、スプリント実行計画を組み立てるテストの共通部品 |
+| `plugins/ndf/tests/checks/test_words.py`・`plugins/ndf/tests/domains/records/test_glossary.py` | 廃止した語の検査のテスト |
+| `plugins/ndf/contracts/schemas/io/lanes.result.schema.json` | `items` の要素に `goal` を足す |
+| `plugins/ndf/contracts/schemas/io/lanes.args.schema.json`・`plugins/ndf/docs/contracts/commands.md` | `ndf check --write-spec` で作り直す生成物 |
 | `plugins/ndf/skills/` の手順書（詳細設計書の「手順書」の表） | 2 つの計画の名前・書き方・始め方・置き場・Markdown の表からの移し方。`execution-plan.md` を消して `sprint-plan.md` を置く |
 | 名前だけを直すファイル（設計書の「構成要素」の表）・確定仕様・用語集・`README.md`・`docs/ndf-parallel-model.md` | 旧い名前を新しい名前に置き換える。振る舞いは変えない |
 
@@ -41,7 +44,7 @@
 
 ### Task 3: 2 つの計画から計画を作り、状態に作業の名前と目標を出す
 
-- **対象ファイル:** `lane/types.py`・`lane/fold.py`・`lane/__init__.py`（`RowSeed`・`create_lane`・`_spec`・`_plan_base`・`_row_from`）・`plan/__init__.py`（`sprint_plan_errors`・`link_errors`・`single_plan_doc`・`work_order`・`lane_seeds`・`source_of`・`resolve_after`・`_works_by_lane`・`lane_payload`・`plan_payload`・`_lane_kind`・`create_plan`・`_row_item`・`_lane_items`）・`plan/cli.py`（`parser` の `init`・`_cmd_create` の `init`）・`test_plan.py`・`test_lane.py`
+- **対象ファイル:** `lane/types.py`・`lane/fold.py`・`lane/__init__.py`（`RowSeed`・`create_lane`・`_spec`・`_plan_base`・`_row_from`）・`plan/__init__.py`（`sprint_plan_errors`・`link_errors`・`single_plan_doc`・`work_order`・`lane_seeds`・`source_of`・`resolve_after`・`_works_by_lane`・`lane_payload`・`plan_payload`・`_lane_kind`・`create_plan`・`_row_item`・`_lane_items`）・`plan/cli.py`（`parser` の `init`・`_cmd_create` の `init`）・`lanes.result.schema.json`・生成物（`lanes.args.schema.json`・`commands.md`）・`test_plan.py`・`test_lane.py`・`tests/support/plan_decls.py`
 - **変更内容:** 詳細設計書の「計画の作成（検査と展開）」「レーンの型と畳み込み」「状態の出力」と、「ndf lanes の引数」のうち `init` の分
 - **満たす受け入れ条件:** 3
 - **進め方:** 失敗するテスト（並列開発計画とスプリント実行計画を `init` に渡すと `status` にレーン・作業の名前・目標が出て、行が I35 の順に並び、`wakeable_lanes` が最初の作業の行を返す。I31〜I34 で断ってステートマシンが残らない。単独のスプリント実行計画でレーン 1 つの計画ができる）→ 通す最小実装 → 整理
@@ -76,10 +79,10 @@
 
 ### Task 8: 廃止した語の検査で、項目の名前と `deprecated_except` を外す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/checks/words.py`（`BannedWords`・`_exempt_from`・`_exempted`・`banned_words`・`_check_source`）・`plugins/ndf/src/ndf/domains/records/glossary_decide.py`（`_live`）・`plugins/ndf/src/ndf/checks/rules.json`（`words.examples`）
+- **対象ファイル:** `plugins/ndf/src/ndf/checks/words.py`（`BannedWords`・`_exempt_from`・`_exempted`・`banned_words`・`_check_source`）・`plugins/ndf/src/ndf/domains/records/glossary_decide.py`（`_live`）・`plugins/ndf/src/ndf/checks/rules.json`（`words.examples`）・`plugins/ndf/tests/checks/test_words.py`・`plugins/ndf/tests/domains/records/test_glossary.py`
 - **変更内容:** 詳細設計書の「廃止した語の検査」のとおり。用語集に旧い名前を載せるのは Task 10 で行う
 - **満たす受け入れ条件:** 1
-- **進め方:** 失敗するテスト（設計書の「影響と危険」の代表例）→ 通す最小実装 → 整理。テストのファイルは下の「リスクと対処」の 1 行目を見る
+- **進め方:** 失敗するテスト（設計書の「影響と危険」の代表例。`tests/checks/test_words.py`・`tests/domains/records/test_glossary.py`）→ 通す最小実装 → 整理
 
 ### Task 9: 手順書を新しい名前と形で書き直す
 
@@ -122,7 +125,7 @@
 
 | リスク | 対処 |
 | --- | --- |
-| 設計書の「設計の結果」に無いファイルが、実装で変わる。CLI の引数を変えると `ndf check --write-spec` が作り直す `plugins/ndf/contracts/schemas/io/lanes.args.schema.json` と `plugins/ndf/docs/contracts/commands.md` が変わる。レーンの項目に `goal` を足すには、`items` の要素を閉じている `plugins/ndf/contracts/schemas/io/lanes.result.schema.json` が変わる。廃止した語の検査のテストは `plugins/ndf/tests/checks/test_words.py` と `plugins/ndf/tests/domains/records/test_glossary.py` に置くのが今の置き場で、テストの共通部品は `plugins/ndf/tests/support/plan_decls.py` にある | 設計承認ゲートで、これらを「設計の結果」の触るファイルへ足すかを確かめる。足すと決まるまで、該当するタスク（Task 3・5・6・7 の CLI と出力、Task 8 のテスト）の差分は、このファイルの一覧を理由に添えて出す |
+| 生成物と、閉じた結果のスキーマを直し忘れる。CLI の引数を変えると、`ndf check --write-spec` が `plugins/ndf/contracts/schemas/io/lanes.args.schema.json` と `plugins/ndf/docs/contracts/commands.md` を作り直す。レーンの項目に `goal` を足すと、`items` の要素を閉じている `plugins/ndf/contracts/schemas/io/lanes.result.schema.json` に通らない（どれも設計書の「設計の結果」に足した） | Task 3・5・6・7 で `parser` を直したら `ndf check --write-spec` を打ち、生成物を同じコミットに入れる（手で直さない）。Task 3 で `lanes.result.schema.json` に `goal` を足し、`status` の結果がスキーマに通ることをテストで確かめる。テストは今の置き場（`tests/checks/test_words.py`・`tests/domains/records/test_glossary.py`、共通部品は `tests/support/plan_decls.py`）に置く |
 | 名前の置き換えが約 100 ファイルに及び、同じファイルを触る別のブランチと衝突する | u6 を最後に置き、マージの前にベースを取り込む。衝突した箇所は同じ置き換えを当て直す（設計書の「影響と危険」） |
 | `create_plan`・`add_lane` の引数を足すと、今のテスト（`test_lane_machine.py`・`test_plan_wait.py` など）が呼ぶ形と食い違う | 足す引数はどれも省ける形（既定値 `None`）にし、今の呼び出しを変えない。Task 1 の退行テストと全体のテストで確かめる |
 | `lane add --replace` の書く順を誤ると、断ったときに元の行が中止のまま残る | 詳細設計書の手順 a〜g の順で書き、設計書の「テスト設計」の、断った後に元の行が未着手のまま残る場合をすべてテストにする |

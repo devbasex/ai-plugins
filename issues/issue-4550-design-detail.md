@@ -15,6 +15,10 @@ plugins/ndf/
 ├── contracts/workflow/
 │   ├── sprint-plan.schema.json *        スプリント実行計画の形
 │   └── parallel-plan.schema.json        並列開発計画の形と、共通の $defs
+├── contracts/schemas/io/
+│   ├── lanes.args.schema.json           ndf lanes の引数（ndf check --write-spec が作り直す）
+│   └── lanes.result.schema.json         ndf lanes の結果（レーンの項目に goal を足す）
+├── docs/contracts/commands.md           サブコマンドの引数の表（ndf check --write-spec が作り直す）
 ├── src/ndf/progress/
 │   ├── plan/
 │   │   ├── __init__.py                  計画のファイルを読む・検査・展開・作成・再開・レーンの追加と移動・状態の出力
@@ -28,7 +32,11 @@ plugins/ndf/
 │   ├── words.py                         廃止した語の検査（項目の名前と deprecated_except を外す）
 │   └── rules.json                       words.examples に sprint-plan.md を足す
 ├── src/ndf/domains/records/glossary_decide.py   意味の説明の検査でも deprecated_except を外す
-└── tests/progress/{test_plan.py,test_lane.py}
+└── tests/
+    ├── progress/{test_plan.py,test_lane.py}
+    ├── checks/test_words.py
+    ├── domains/records/test_glossary.py
+    └── support/plan_decls.py
 docs/glossary/glossary.json              廃止した語と deprecated_except を載せる
 ```
 
@@ -49,6 +57,12 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 | `plugins/ndf/src/ndf/domains/records/glossary_decide.py` | 変更 | 意味の説明の検査（`deprecated_in_meanings`）でも、`deprecated_except` の語を隠してから探す | — | モジュール `glossary_decide` | 変更: `_live` |
 | `plugins/ndf/tests/progress/test_plan.py` | 変更 | 計画の作成・再開・追加・移動・状態の出力と、2 つのスキーマを縛る | `ndf.progress.plan` | — | — |
 | `plugins/ndf/tests/progress/test_lane.py` | 変更 | 畳み込みと I13 の判定と比較の回数を縛る | `ndf.progress.lane` | — | — |
+| `plugins/ndf/tests/checks/test_words.py` | 変更 | 廃止した語の検査の代表例（項目の名前・`deprecated_except`・`words.examples`）を縛る | `ndf.checks.words` | — | — |
+| `plugins/ndf/tests/domains/records/test_glossary.py` | 変更 | 意味の説明の検査で `deprecated_except` の語を数えないことを縛る | `glossary_decide` | — | — |
+| `plugins/ndf/tests/support/plan_decls.py` | 変更 | スプリント実行計画と `sprint_plan` のレーンの設定を組み立てる手を足す | — | — | 新設: `sprint_doc`・`work`・`sprint_decl`（テストの共通部品） |
+| `plugins/ndf/contracts/schemas/io/lanes.result.schema.json` | 変更 | `ndf lanes` の結果の `items` の要素に `goal`（文字列か `null`）を足す。行の要素は閉じていないので `work` は足さなくても通る | — | — | — |
+| `plugins/ndf/contracts/schemas/io/lanes.args.schema.json` | 変更（生成） | `init`・`start`・`lane add` の新しい引数を載せる。`parser` を直した後に `ndf check --write-spec` で作り直し、手で直さない | `plan/cli.py` の `parser` | — | — |
+| `plugins/ndf/docs/contracts/commands.md` | 変更（生成） | `ndf lanes` の引数の表。同上 | 同上 | — | — |
 | `docs/glossary/glossary.json` | 変更 | 2 つの計画の項目に、`deprecated`・`deprecated_except` と、実装した後の `source` を書く | — | — | — |
 
 **手順書と名前だけを直すファイルは、関数を持たないので地図の表に並べない。** 直す中身は下の「手順書」と「名前だけを直すファイル」の節に書く。ファイルの一覧は、設計書の「設計の結果」の表と「構成要素」の「名前だけを直すファイル」の表にある。
@@ -428,6 +442,8 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 | `_replace_ref` | `/` の無い値 | `--replace lfac` など | argparse の `type` | argparse が使い方の誤りとして止める | 今の使い方の誤りと同じ（`causes.exit_code("invalid")`） | 同上 |
 | `_cmd_lane_add` | `--replace` を、`sprint_plan` を持たないレーンの設定で打った | 移す先が作業から作る行でない | `_replace_target` | 呼び出し元へ返す（`model.Refused`） | 停止の結果 `refused` | 同上 |
 
+`parser` を直した後に `ndf check --write-spec` を打ち、引数のスキーマ（`lanes.args.schema.json`）と引数の表（`docs/contracts/commands.md`）を作り直す。どちらも手で直さない。
+
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
@@ -452,6 +468,8 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 | `_lane_items` | `plan/__init__.py` | 変更 | 今と同じ | レーンの項目に `goal`（無ければ `null`）を足す |
 
 `after` は今どおり保存した行のキーで出す。行の `work` も出るので、同じ作業を指す `after` を、次の `set` に作業の名前で書き直せる。
+
+`ndf lanes` の結果のスキーマ（`lanes.result.schema.json`）は、`items` の要素に載せてよい欄を限っている。そのため、レーンの項目の `goal` を `{"type": ["string", "null"]}` として足す。行の要素（`rows` の要素）は閉じていない（`{"type": "object"}`）ので、`work` のためにスキーマを変えない。
 
 ### ログと記録の出力
 
@@ -515,6 +533,8 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 | --- | --- | --- | --- |
 | `check`（`words`） | 「スプリント実行計画を書く」「テスト実行計画を見直す」「SQL の実行計画を読む」は当たらない | `words.examples` に書いたファイルの「`実行計画`」は当たらない | 「実行計画を書く」は当たる。`words.examples` に書いていないファイルの「`実行計画`」は当たる |
 | `deprecated_in_meanings` | 意味の説明の「テスト実行計画」は当たらない | — | 意味の説明の「実行計画」は当たる |
+
+`check`（`words`）のテストは `tests/checks/test_words.py`、`deprecated_in_meanings` のテストは `tests/domains/records/test_glossary.py` に置く（今の置き場）。
 
 ## 手順書
 
