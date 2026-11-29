@@ -189,6 +189,47 @@ def _batch_entry(stream: Any) -> Any:
     return kind, parse_tree(body, len(line.split()[0]) // 2) if kind == "tree" else body
 
 
+class _Worker:
+    """別のスレッドで 1 回だけ動かす処理。開始の途中で中断されても、取り消すか終わりを待つかを決めて後始末できる。
+
+    `threading.Thread.start` は、スレッドを起動した後にも開始の完了を待つ。その待ちで中断されると、スレッドがこれから動くか
+    どうかも、`join` できるかどうかも呼び出し側から分からない（開始の完了の前の `join` は `RuntimeError`）。そこで、処理を
+    始めるか取り消すかを同じロックで決め、処理の終わりは `join` でなく自前の印で待つ。
+    """
+
+    def __init__(self, target: Callable[[], None]) -> None:
+        self._target = target
+        self._lock = threading.Lock()
+        self._state = "new"
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def _run(self) -> None:
+        with self._lock:
+            if self._state == "cancelled":
+                return
+            self._state = "running"
+        try:
+            self._target()
+        finally:
+            self._done.set()
+
+    def wait(self) -> None:
+        """処理の終わりを待つ。`start` が戻った後だけに使う。"""
+        self._done.wait()
+
+    def stop(self) -> None:
+        """処理をまだ始めていなければ取り消し、始めていれば終わりを待つ。`start` の前・途中・後のどこで中断されても使える。"""
+        with self._lock:
+            if self._state == "new":
+                self._state = "cancelled"
+                return
+        self._done.wait()
+
+
 class _Batch:
     """起動したままの `cat-file --batch` 1 つ。標準エラーは別のスレッドで読み続け、終わったときの誤りの文に使う。
 
@@ -198,12 +239,18 @@ class _Batch:
 
     def __init__(self, args: tuple[str, ...], cwd: Optional[Path], env: Optional[Mapping[str, str]]) -> None:
         self.args = args
-        pipe = subprocess.PIPE
-        self.proc: subprocess.Popen[bytes] = _launch(subprocess.Popen, list(args), cwd, env, stdin=pipe, stdout=pipe, stderr=pipe)
         self.errors: list[bytes] = []
         self.ended: Optional[int] = None
-        self.drain = threading.Thread(target=self._collect, daemon=True)
-        self.drain.start()
+        self.drain = _Worker(self._collect)
+        pipe = subprocess.PIPE
+        self.proc: subprocess.Popen[bytes] = _launch(subprocess.Popen, list(args), cwd, env, stdin=pipe, stdout=pipe, stderr=pipe)
+        try:
+            self.drain.start()
+        except BaseException:
+            # 標準エラーを読むスレッドの開始で中断されると、呼び出し側は `_Batch` を受け取れず後始末できないので、ここで
+            # 起動した git を終わらせてパイプを閉じてから、元の中断を通す
+            self.abort()
+            raise
 
     def _collect(self) -> None:
         assert self.proc.stderr is not None
@@ -232,7 +279,7 @@ class _Batch:
             if len(data) <= getattr(select, "PIPE_BUF", 512):
                 send()
             else:
-                writer = threading.Thread(target=send, daemon=True)
+                writer = _Worker(send)
                 writer.start()
             for _ in names:
                 got = _batch_entry(stdout)
@@ -245,23 +292,24 @@ class _Batch:
             self.abort(writer)
             raise
         if writer is not None:
-            writer.join()
+            writer.wait()
         if failure or len(out) < len(names):
             raise self._failure()
         return out
 
-    def abort(self, writer: Optional[threading.Thread] = None) -> None:
-        """git を終わらせ、書き込みと標準エラーのスレッドを回収してパイプを閉じる。例外は送らない。中断のときに使う。"""
+    def abort(self, writer: Optional[_Worker] = None) -> None:
+        """git を終わらせ、書き込みと標準エラーのスレッドを止めてパイプを閉じる。例外は送らない。中断のときに使う。
+
+        スレッドの開始の前・途中・後のどこで中断されても同じ後始末をする（`_Worker.stop`）。
+        """
         if self.ended is not None:
             return
         self.proc.kill()
-        # git が終わると書き込みは失敗（`BrokenPipeError`）で戻り、標準エラーは終わりまで読める。開始の前に中断された
-        # スレッドは `join` すると `RuntimeError` になり元の中断を隠すので、開始したスレッドだけを回収する
-        if writer is not None and writer.ident is not None:
-            writer.join()
+        # git が終わると書き込みは失敗（`BrokenPipeError`）で戻り、標準エラーは終わりまで読める
+        if writer is not None:
+            writer.stop()
         self.ended = self.proc.wait()
-        if self.drain.ident is not None:
-            self.drain.join()
+        self.drain.stop()
         for stream in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
             try:
                 if stream is not None:
@@ -284,7 +332,7 @@ class _Batch:
         # 途中で止まった読み出しの残りを読み捨てる（git が標準出力への書き込みで止まらないように）
         self.proc.stdout.read()
         self.ended = self.proc.wait()
-        self.drain.join()
+        self.drain.wait()
         return self.ended
 
     def _stderr(self) -> str:

@@ -406,31 +406,53 @@ class _InterruptedBatch(_FakeBatch):
         return -9
 
 
-@pytest.mark.parametrize("where", ["writer-start", "read"])
-def test_object_reader_kills_git_and_keeps_the_interrupt(monkeypatch: pytest.MonkeyPatch, where: str) -> None:
-    # 一括読み出しの中断（書き込みのスレッドの開始の途中・応答の読み出しの途中）では、git を終わらせてから終わりを待ち、
-    # パイプを閉じて、元の中断をそのまま通す（後始末の誤りで置き換えない）
+@pytest.mark.parametrize(
+    ("where", "stage"),
+    [
+        ("drain", "launch"),
+        ("drain", "started"),
+        ("drain", "after"),
+        ("writer", "launch"),
+        ("writer", "started"),
+        ("writer", "after"),
+        ("read", ""),
+    ],
+)
+def test_object_reader_kills_git_and_keeps_the_interrupt(monkeypatch: pytest.MonkeyPatch, where: str, stage: str) -> None:
+    # 一括読み出しの中断（標準エラーを読むスレッドと書き込みのスレッドの開始の前・起動した後の開始の完了の待ち・開始の後、
+    # 応答の読み出しの途中）では、どこで中断されても git を終わらせてから終わりを待ち、パイプを閉じて、元の中断をそのまま
+    # 通す（後始末の誤りで置き換えない）
     _FakeBatch.started, _FakeBatch.out, _InterruptedBatch.events = [], b"", []
     monkeypatch.setattr(subprocess, "Popen", _InterruptedBatch)
-    if where == "writer-start":
-        # 標準エラーを読むスレッドは開始させ、次の書き込みのスレッドの開始で中断する
-        real_start, calls = threading.Thread.start, []
+    names = ["HEAD:a"]
+    if where != "read":
+        # 標準エラーを読むスレッド（1 本目）か書き込みのスレッド（2 本目）の `start` で中断する
+        real_start, calls, target = threading.Thread.start, [], 1 if where == "drain" else 2
 
         def start(self) -> None:
             calls.append(self)
-            if len(calls) > 1:
+            if len(calls) != target:
+                return real_start(self)
+            if stage == "launch":
                 raise KeyboardInterrupt
+            if stage == "started":
+                # スレッドを起動した後の、開始の完了を待つところで中断する（スレッドはこの後に動き出す）
+                def interrupted(timeout=None):
+                    raise KeyboardInterrupt
+
+                self._started.wait = interrupted
             real_start(self)
+            raise KeyboardInterrupt
 
         monkeypatch.setattr(threading.Thread, "start", start)
-        names = [f"HEAD:{i:05d}" for i in range(1000)]  # `PIPE_BUF` より長い入力で、書き込みのスレッドを使わせる
+        if where == "writer":
+            names = [f"HEAD:{i:05d}" for i in range(1000)]  # `PIPE_BUF` より長い入力で、書き込みのスレッドを使わせる
     else:
 
         def interrupted(stream):
             raise KeyboardInterrupt
 
         monkeypatch.setattr(git, "_batch_entry", interrupted)
-        names = ["HEAD:a"]
     with pytest.raises(KeyboardInterrupt):
         with git.Git(Path("/w")).object_reader() as read:
             read(*names)
