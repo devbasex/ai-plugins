@@ -18,14 +18,19 @@
       }
     },
     "stage-out": {
-      "description": "工程の出力。共通の項目（stage-report）に、文脈へ書く outputs を足す",
+      "description": "工程の出力。共通の項目（stage-report）に、文脈へ書く outputs（stage-outputs）を足す",
       "allOf": [
         {"$ref": "#/$defs/stage-report"},
-        {"type": "object", "properties": {"outputs": {"$ref": "context.schema.json", "description": "工程が文脈へ書くキーと値"}}}
+        {"$ref": "#/$defs/stage-outputs"}
       ]
     },
+    "stage-outputs": {
+      "type": "object",
+      "description": "工程の出力のうち、文脈へ書く outputs だけを照らす規約。要求と受け入れ条件の工程は、共通の項目を変換の前に requirements-given で照らしたので、変換した後はこれで outputs だけを照らす",
+      "properties": {"outputs": {"$ref": "context.schema.json", "description": "工程が文脈へ書くキーと値"}}
+    },
     "requirements-given": {
-      "description": "要求と受け入れ条件の工程の、変換する前の出力（手で書く出力と作業の結果を集めた出力）。outputs.requirements_docs は要求仕様書のパスの文字列の並びで、SHA-256 は書かない。工程の出力を照らすコマンド（工程を流すプラン・ndf progress new --requirements・finish・check）は、変換の前に outputs だけを requirements-given-outputs で照らしてからファイルを読み、パスと SHA-256 の組（context.schema.json の requirements_docs）にして stage-out で照らす。共通の項目（steps と summary）は stage-out で 1 回だけ照らす（ndf.progress.requirements_stage.converted）",
+      "description": "要求と受け入れ条件の工程の、変換する前の出力（手で書く出力と作業の結果を集めた出力）。outputs.requirements_docs は要求仕様書のパスの文字列の並びで、SHA-256 は書かない。工程の出力を照らすコマンド（工程を流すプラン・ndf progress new --requirements・finish・check）は、ファイルを読む前に出力の全体をこれで照らし、合えばファイルを読んでパスと SHA-256 の組（context.schema.json の requirements_docs）にして、outputs だけを stage-outputs で照らす。共通の項目（steps と summary）はこれで 1 回だけ照らす（ndf.progress.requirements_stage.checked_output）",
       "allOf": [
         {"$ref": "#/$defs/stage-report"},
         {"type": "object", "properties": {"outputs": {"$ref": "#/$defs/requirements-given-outputs"}}}
@@ -33,7 +38,7 @@
     },
     "requirements-given-outputs": {
       "type": "object",
-      "description": "要求と受け入れ条件の工程の、変換する前の outputs。requirements_docs のほかのキーは変換した後に stage-out で照らす",
+      "description": "要求と受け入れ条件の工程の、変換する前の outputs。requirements_docs のほかのキーは変換した後に stage-outputs で照らす",
       "properties": {
         "requirements_docs": {"type": "array", "items": {"$ref": "context.schema.json#/$defs/requirements_path"}, "description": "要求仕様書のリポジトリの根からのパスの並び"}
       }

@@ -285,6 +285,18 @@ def test_checked_output_turns_the_paths_into_pairs_and_reports_a_file_that_is_no
     assert any("読めない" in e for e in errs) and not any("object" in e for e in errs), errs
 
 
+def test_an_output_without_the_summary_is_refused_before_reading_any_file(repo, monkeypatch):
+    """共通の項目の誤りは、メインディレクトリを求めて要求仕様書を読む前に 1 回だけ返す。"""
+    stage = definition.load_definition("standard").stage(STAGE)
+    path = _doc(repo)
+    monkeypatch.setattr(
+        requirements_stage, "requirements_root", lambda _cwd: pytest.fail("summary の欠けた出力でメインディレクトリを求めた")
+    )
+    monkeypatch.setattr(requirements_stage.requirements_docs, "worktree_candidates", lambda *_a: pytest.fail("要求仕様書を読んだ"))
+    _, errs, _ = requirements_stage.checked_output(stage, {"steps": [], "outputs": {"requirements_docs": [path]}}, repo, [ISSUE])
+    assert len([e for e in errs if "summary" in e]) == 1, errs
+
+
 def test_the_context_takes_only_pairs_of_a_path_and_its_sha256():
     path = issue_docs.requirements_path(ISSUE)
     assert contracts.schema_errors({"issues": [ISSUE], "requirements_docs": [path]}, definition.CONTEXT)

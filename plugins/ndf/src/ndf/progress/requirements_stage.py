@@ -7,8 +7,9 @@
 要求の工程の作業（worker）は要求仕様書のパスの一覧を返す。工程の出力を照らすところ（工程を流すプラン・
 `ndf progress new --requirements`・`finish`・`check`）は、規約で照らす前に `checked_output` を通す。対象の Issue ごとにパスがあることを
 確かめ、メインディレクトリ（設計の決定 3 の書き先）のファイルを読み、パスと内容の SHA-256 の組にする。担当はハッシュを書かない。
-変換の前は `outputs` だけを入力の規約（`workflow/stage-io.schema.json` の `requirements-given-outputs`。要求仕様書のパスの文字列の並び）で、
-変換した後の出力の全体は工程の出力の規約（`stage-out`。パスと SHA-256 の組）で照らす。共通の項目（`steps`・`summary`）は後者だけが照らす。
+ファイルを読む前に出力の全体を変換の前の規約（`workflow/stage-io.schema.json` の `requirements-given`。共通の項目の `steps`・`summary` と、
+要求仕様書のパスの文字列の並び）で照らし、合わなければ読まない。変換した後は `outputs` だけを `stage-outputs`（パスと SHA-256 の組）で照らす。
+共通の項目は変換の前の 1 回だけ照らす。
 """
 
 from __future__ import annotations
@@ -30,8 +31,10 @@ from ndf.progress.settings_roots import settings_root
 STAGE = "要求と受け入れ条件"  # 出力に要求仕様書のパスを持つ工程（工程表の行名）
 DOCS = internal.REQUIREMENTS_DOCS  # 要求仕様書のパスと SHA-256 の組を持つ文脈のキー
 RUN = "run"  # 1 回の作業を指す 12 桁の値を持つ文脈のキー
-# 変換の前の outputs の規約（要求仕様書のパスの文字列の並び。SHA-256 は持たない）。steps と summary は変換の後の stage-out だけが照らす
-GIVEN = definition.URI_ROOT + "workflow/stage-io.schema.json#/$defs/requirements-given-outputs"
+# 変換の前の出力の全体の規約（steps・summary と、要求仕様書のパスの文字列の並び。SHA-256 は持たない）。ファイルを読む前に照らす
+GIVEN = definition.URI_ROOT + "workflow/stage-io.schema.json#/$defs/requirements-given"
+# 変換した後に outputs だけを照らす規約（共通の項目は GIVEN で照らし済み）
+OUTPUTS = definition.URI_ROOT + "workflow/stage-io.schema.json#/$defs/stage-outputs"
 
 
 def run_mark(machine_id: str) -> str:
@@ -82,20 +85,22 @@ def recorded_docs(root: Path, issues: Sequence[int], paths: Sequence[str]) -> li
     return [{"path": p, "sha256": hashlib.sha256(found[p]).hexdigest()} for p in wanted]
 
 
-def converted(stage: stages.StageDef, output: Mapping[str, Any], cwd: Path, issues: Sequence[int]) -> tuple[dict[str, Any], list[str]]:
-    """工程の出力の `outputs` のうち、要求の工程の `requirements_docs` をパスと SHA-256 の組にしたものと、誤りの一覧。
+def carries_docs(stage: stages.StageDef, output: Any) -> bool:
+    """`output` が要求の工程の出力で、`outputs` に `requirements_docs` を持つか（変換するのはこのときだけ）。"""
+    return stage.name == STAGE and isinstance(output, Mapping) and isinstance(output.get("outputs"), Mapping) and DOCS in output["outputs"]
 
-    `output` は工程の出力の全体（`outputs` が object のもの）。ほかの工程と、キーを持たない出力はそのまま返す（キーの欠けは規約で照らすところが
-    取り場所とともに返す）。変換の前に `outputs` だけを入力の規約（`GIVEN`）で照らし、合わなければ変換しない（共通の項目の
-    `steps`・`summary` は、変換した後に工程の出力の規約で 1 回だけ照らす）。形の誤り・パスの欠け・読めないファイルは
-    誤りを返し、値を空の並びにする（規約で照らすところが同じ誤りを形の違いとして重ねないため）。
+
+def converted(output: Mapping[str, Any], cwd: Path, issues: Sequence[int]) -> tuple[dict[str, Any], list[str]]:
+    """要求の工程の出力（`carries_docs` が真のもの）の `outputs` のうち、`requirements_docs` をパスと SHA-256 の組にしたものと、誤りの一覧。
+
+    ファイルを読む前に出力の全体を変換の前の規約（`GIVEN`。共通の項目の `steps`・`summary` を含む）で照らし、合わなければ
+    メインディレクトリを求めず、ファイルも読まない。形の誤り・パスの欠け・読めないファイルは誤りを返し、値を空の並びにする
+    （変換した後に `outputs` を照らすところが、同じ誤りを形の違いとして重ねないため）。
     要求仕様書は `cwd` のメインディレクトリ（`requirements_root`）から読み、この工程の出力のときだけ git を打つ。"""
     outputs = output["outputs"]
-    if stage.name != STAGE or DOCS not in outputs:
-        return dict(outputs), []
-    given = definition.validate_io(GIVEN, outputs)
+    given = definition.validate_io(GIVEN, output)
     if given:
-        return {**outputs, DOCS: []}, [f"変換の前の outputs（requirements-given-outputs）: {e}" for e in given]
+        return {**outputs, DOCS: []}, [f"変換の前の出力（requirements-given）: {e}" for e in given]
     try:
         root = requirements_root(cwd)
     except (GitError, OSError) as exc:
@@ -109,14 +114,17 @@ def converted(stage: stages.StageDef, output: Mapping[str, Any], cwd: Path, issu
 def checked_output(
     stage: stages.StageDef, output: Any, cwd: Path, issues: Sequence[int]
 ) -> tuple[Any, list[str], list[tuple[str, Optional[str]]]]:
-    """工程の出力を `converted` に通してから工程の出力の規約で照らし、（照らした出力, 誤り, 欠けたキーと取り場所の組）を返す。
+    """工程の出力を照らし、（照らした出力, 誤り, 欠けたキーと取り場所の組）を返す。
 
-    `cwd` はメインディレクトリを求める位置（リポジトリの中）、`issues` は対象の Issue（どちらも要求の工程のときだけ使う）。"""
-    errs: list[str] = []
-    if isinstance(output, Mapping) and isinstance(output.get("outputs"), Mapping):
-        outputs, errs = converted(stage, output, cwd, issues)
-        output = {**output, "outputs": outputs}
-    found, missing = definition.check_stage_output(stage, output)
+    要求の工程の `requirements_docs` を持つ出力は `converted` に通し（共通の項目はそこで 1 回照らす）、変換した後は
+    `outputs` だけを `OUTPUTS` で照らす。ほかの出力は工程の出力の規約で照らす。`cwd` はメインディレクトリを求める位置
+    （リポジトリの中）、`issues` は対象の Issue（どちらも要求の工程のときだけ使う）。"""
+    if not carries_docs(stage, output):
+        found, missing = definition.check_stage_output(stage, output)
+        return output, found, missing
+    outputs, errs = converted(output, cwd, issues)
+    output = {**output, "outputs": outputs}
+    found, missing = definition.check_stage_output(stage, output, OUTPUTS)
     return output, errs + found, missing
 
 

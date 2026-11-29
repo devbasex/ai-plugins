@@ -199,9 +199,12 @@ def _validate_stage(
     return validate_io(ref, obj) + [_missing_line(part, k, s) for k, s in missing], missing
 
 
-def check_stage_output(stage: stages.StageDef, obj: Any) -> tuple[list[str], list[tuple[str, Optional[str]]]]:
-    """工程の出力を確かめ、誤りと、欠けた文脈のキーと取り場所の組（工程の定義の `outputs` の順）を返す。"""
-    return _validate_stage(stage, obj, stage.output_ref, stage.outputs, "outputs", "出力")
+def check_stage_output(stage: stages.StageDef, obj: Any, ref: Optional[str] = None) -> tuple[list[str], list[tuple[str, Optional[str]]]]:
+    """工程の出力を確かめ、誤りと、欠けた文脈のキーと取り場所の組（工程の定義の `outputs` の順）を返す。
+
+    `ref` を渡すと、工程の出力の規約の代わりにそれで照らす（共通の項目を先に照らした要求の工程が、`outputs` だけを照らす）。"""
+    found = ref if ref is not None and stage.output_ref is not None else stage.output_ref
+    return _validate_stage(stage, obj, found, stage.outputs, "outputs", "出力")
 
 
 def validate_stage_output(stage: stages.StageDef, obj: Any) -> list[str]:
