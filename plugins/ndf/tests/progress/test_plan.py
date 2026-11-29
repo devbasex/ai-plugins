@@ -650,7 +650,8 @@ def test_cli_start_resume_restarts_the_saved_plan_after_its_file_was_edited(no_g
     s1 = sprint_doc("s1", work("one", [7]), work("two", [8]))
     path = tmp_path / "s1.json"
     _cli(capsys, "start", str(_write(path, s1)))
-    _cli(capsys, "stop", "s1", "--reason", "区切り")
+    _, out = _cli(capsys, "stop", "s1", "--reason", "区切り")
+    assert out["next"]["argv"][1:] == [plan.TOOL, "start", "--resume", "s1"] and "ask" not in out["next"]
     _write(path, sprint_doc("s1", work("one", [7])))
     code, out = _cli(capsys, "start", str(path))
     assert out["cause"]["kind"] == "invalid"

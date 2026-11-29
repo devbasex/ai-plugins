@@ -443,7 +443,7 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_check_start` | `--resume` とファイルを両方渡した・`start` にどちらも無い | 引数の組み合わせの誤り | `_dispatch` が保存先を準備する（旧い形を退避しうる）前の `_check_start` | 呼び出し元へ返す（`PlanInputError`） | 停止の結果 `invalid` | 何も書かない |
-| `_check_start` | `--resume` の計画が無い | 保存先が無いか空・その名前の計画のステートマシンが無い | 保存先を変えずに読む `store.open_existing` と `saved_plan` | 呼び出し元へ返す（`model.Refused`）。保存先を準備しない | 停止の結果 `refused`。「計画 `<名前>` は無い。作るときはファイルを渡す」 | 何も書かない |
+| `_check_start` | `--resume` の計画が無い | 保存先が無いか空・その名前の計画のステートマシンが無い | 保存先を変えずに読む `store.open_existing` と、計画のステートマシンの 1 行だけを読む `store.read_machine`（計画の状態は再開するトランザクションで 1 回だけ読む） | 呼び出し元へ返す（`model.Refused`）。保存先を準備しない。求めたリポジトリの識別は `_where` へ渡し、git を打ち直さない | 停止の結果 `refused`。「計画 `<名前>` は無い。作るときはファイルを渡す」 | 何も書かない |
 | `_check_start` | `--resume` の再開に保存先の移行が要る | 保存先が旧い形・DB の表が今のバージョンでない | `store.open_existing`（`StoreNotReady`） | 呼び出し元へ返す（`StoreNotReady`）。退避しない | 停止の結果 `precondition`。保存先の用意か移行が要ることと、保存先を用意するコマンドが旧い形を退避することを返す | 何も書かない |
 | `_replace_ref` | `/` の無い値 | `--replace lfac` など | argparse の `type` | argparse が使い方の誤りとして止める | 今の使い方の誤りと同じ（`causes.exit_code("invalid")`） | 同上 |
 | `_cmd_lane_add` | `--replace` を、`sprint_plan` を持たないレーンの設定で打った | 移す先が作業から作る行でない | `_replace_target` | 呼び出し元へ返す（`model.Refused`） | 停止の結果 `refused` | 同上 |

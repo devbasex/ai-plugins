@@ -14,7 +14,7 @@ ndf lanes status <計画>                          計画とレーンのステ�
 ndf lanes lane add <計画> <lane.json> [--request <リクエスト>]
 ndf lanes set <計画> <レーン> [--touches <場所>...] [--after <先>...] --reason <理由> [--request <リクエスト>]
 ndf lanes move <計画> <元のレーン> <行> <先のレーン> --reason <理由>
-ndf lanes stop <計画> [--now] --reason <理由>       区切りで止める（--now はすぐ中止する）。再開は start を打ち直す
+ndf lanes stop <計画> [--now] --reason <理由>       区切りで止める（--now はすぐ中止する）。再開は start --resume <計画> を打つ
 ndf lanes request close <計画> <リクエスト> --reason <理由>
 ndf lanes question <計画> --wrapper <ラッパーの名前> --question <question.json>
                                                  レーンの質問（AskUserQuestion）をリクエストとして載せる（中継のラッパーが打つ）
@@ -70,7 +70,6 @@ from ndf.progress.plan import (
     record_release,
     released_where,
     resume_plan,
-    saved_plan,
     source_of,
     start_from,
     status_of,
@@ -98,6 +97,8 @@ def _check_start(a: argparse.Namespace, cwd: Path) -> None:
     """保存先を準備する（旧い形を退避しうる）前に、`start` の引数の組み合わせと `--resume` の計画があるかを確かめる（#4550）。
 
     計画は保存先を変えずに読む（`store.open_existing`）。保存先が無いか空なら計画も無いとして断り、移行が要る形なら退避せずに止まる。
+    ここでは計画のステートマシンがあるかだけを 1 行で読み、状態は再開するトランザクション（`resume_plan`）で 1 回だけ読む。
+    求めたリポジトリの識別は `a.known_repo` に置き、`_where` が git を打ち直さずに使う。
     """
     if a.resume is None:
         if a.plan_file is None:
@@ -111,12 +112,15 @@ def _check_start(a: argparse.Namespace, cwd: Path) -> None:
         raise model.Refused(f"計画 {a.resume} は無い。作るときはファイルを渡す")
     try:
         with store.open_existing(url, root) as st, store.transaction(st) as conn:
-            saved_plan(conn, command.repo_id(cwd, st.root), a.resume)
+            repo = command.repo_id(cwd, st.root)
+            if store.read_machine(conn, plan_id(repo, a.resume)) is None:
+                raise model.Refused(f"計画 {a.resume} は無い。作るときはファイルを渡す")
     except store.StoreNotReady:
         raise store.StoreNotReady(
             f"計画 {a.resume} を再開する前に、ステートマシンの保存先の用意か移行が要る（保存先は変えずに止めた）。"
             "保存先を用意するコマンド（ndf lanes status など）は、旧い形の保存先を退避する"
         ) from None
+    a.known_repo = repo
 
 
 def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
@@ -181,11 +185,14 @@ def _cmd_stop(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str
 
 
 def _pause(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
-    """区切りで止める。実行中の行は終わりまで流れ、再開は同じ名前で `start` を打ち直す。"""
+    """区切りで止める。実行中の行は終わりまで流れ、再開は `start --resume <計画>` で同じ名前の計画を選ぶ。
+
+    計画のファイルを渡す `start` は、前のバージョンで作った計画とファイルの要約が合わない計画を断るので、`next` はファイルを要しない形にする。
+    """
     running = pause_plan(conn, _pid(conn, repo, a.plan), a.reason)
     out = _ok(f"計画 {a.plan} を区切りで止めた（終わりまで流す実行中のスプリント {len(running)}）", running=running)
     out["items"] = [{"sprint_id": s} for s in running]
-    out["next"] = result.command(TOOL, "start", ask=("plan-file",))
+    out["next"] = result.command(TOOL, "start", "--resume", a.plan)
     return out
 
 
@@ -447,9 +454,14 @@ def parser() -> argparse.ArgumentParser:
     return ap
 
 
-def _where(cwd: Path) -> run.Where:
-    """計画の保存先を求め、チェックアウトの保存先を用意する。"""
+def _where(cwd: Path, repo: str | None = None) -> run.Where:
+    """計画の保存先を求め、チェックアウトの保存先を用意する。
+
+    リポジトリの識別を前処理で求めてあれば（`repo`）、DB を開いて git を打ち直さずに使う。
+    """
     root, url = command.prepare_checkout_store(cwd)
+    if repo is not None:
+        return run.Where(root=root, url=url, repo=repo, cwd=cwd)
     with store.open_store(url, root) as st:
         return run.Where(root=root, url=url, repo=command.repo_id(cwd, st.root), cwd=cwd)
 
@@ -475,7 +487,7 @@ def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
         check(a, cwd)
     if a.action in SESSIONS:
         return SESSIONS[a.action](a, _where(cwd))
-    where = _where(cwd)
+    where = _where(cwd, getattr(a, "known_repo", None))
     before = _BEFORE.get(a.action)
     if before is not None:
         before(a, cwd)
