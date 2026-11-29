@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import fnmatch
+import functools
 import graphlib
 import itertools
 from collections.abc import Mapping
@@ -163,6 +164,10 @@ def _concurrent_pairs(
     return [f"{a}/{x.key}・{b}/{y.key}" for x, y in itertools.product(xs, ys) if _concurrent(edges, (a, x.key), (b, y.key))]
 
 
+# I13 の検査 1 回の中で使い回す、触る場所の並びの組の比較結果の件数の上限（#4550。根拠は設計書の I13 の節の実測）
+TOUCH_HITS_KEPT = 8
+
+
 def _touch_hits(xs: tuple[str, ...], ys: tuple[str, ...]) -> list[str]:
     """2 つの触る場所の並びの重なる組。"""
     return sorted({f"{x}・{y}" for x, y in itertools.product(xs, ys) if touch_hit(x, y)})
@@ -190,10 +195,12 @@ def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
     """同時に動き得る行の組（前後の鎖が無い別のレーンの行どうし）の間で、触る場所が重なる組（I13）。
 
     レーンごとに 1 回だけ、出どころを触る場所の並びでまとめる（触る場所 → 出どころごとの行の並び）。
-    触る場所の重なりは、触る場所の並びの組ごとに 1 回だけ比べ、比べた結果はその組の判定の間だけ持つ。
+    触る場所の重なりは、触る場所の並びの組ごとに比べる。比べた結果は最近の `TOUCH_HITS_KEPT` 件だけ持ち、
+    別のレーンの組で同じ並びの組が現れたら使い回す。
     重なった組の行だけで同時に動き得るかを調べ、誤りは出どころの組ごとに 1 件にする（#4550）。
     """
     edges, errs = _order_graph(view, lanes), []
+    hits_of = functools.lru_cache(maxsize=TOUCH_HITS_KEPT)(lambda xs, ys: _touch_hits(xs, ys))
     groups: dict[str, dict[tuple[str, ...], list[list[LaneRow]]]] = {}
 
     def group_of(name: str) -> dict[tuple[str, ...], list[list[LaneRow]]]:
@@ -208,7 +215,7 @@ def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
         if not _same_repo(view, a, b):
             continue
         for (xs, origins_a), (ys, origins_b) in itertools.product(group_of(a).items(), group_of(b).items()):
-            hits = _touch_hits(xs, ys)
+            hits = hits_of(xs, ys)
             if not hits:
                 continue
             for rows_a, rows_b in itertools.product(origins_a, origins_b):
