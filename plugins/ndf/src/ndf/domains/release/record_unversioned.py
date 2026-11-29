@@ -29,7 +29,15 @@ from ndf.adapters.github import Authored, GitHub, GitHubError, Pull
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits
 from ndf.core import branch_strategy
-from ndf.domains.release import acceptance_record, acceptance_record_decide, delivery_confirm, names_decide, record, record_decide, record_read
+from ndf.domains.release import (
+    acceptance_record,
+    acceptance_record_decide,
+    delivery_confirm,
+    names_decide,
+    record,
+    record_decide,
+    record_read,
+)
 from ndf.domains.release.record import KEPT, WRITTEN, RecordError, Written
 from ndf.domains.release.record_read import Selection
 from ndf.domains.release.record_share import Prefix, _read_share, _share_path, drop_share, share_dir, shared_prefix, sweep_shares

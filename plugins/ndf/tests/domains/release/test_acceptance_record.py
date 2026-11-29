@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -84,7 +83,10 @@ def test_record_pull_carries_both_tables_and_pulls_without_lines_carry_their_ref
     first, second = got.runs
     assert (first.pr, first.issues, first.run, first.mode, first.base) == (11, (7, 9), RUN, "standard", "base-of-11")
     assert [t["requirements"] for t in first.tables] == ["issues/issue-7-requirements.md", "issues/issue-9-requirements.md"]
-    assert {r["criterion"]: (r["kind"], r["means"]) for r in first.tables[0]["rows"]} == {C1: ("マージ前", "test_a"), C2: ("マージ前", "test_b")}
+    assert {r["criterion"]: (r["kind"], r["means"]) for r in first.tables[0]["rows"]} == {
+        C1: ("マージ前", "test_a"),
+        C2: ("マージ前", "test_b"),
+    }
     assert first.tables[1]["rows"] == [{"criterion": C3, "kind": "リリース後", "means": ""}]
     # 「通した工程」の行が無い PR は Refs と closing keywords の Issue を持ち、実行とモードは空
     assert (second.issues, second.run, second.mode, second.tables) == ((7, 8, 10), "", "", ())
