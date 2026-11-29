@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import json
 import subprocess
 from datetime import UTC, datetime
@@ -17,7 +16,7 @@ from ndf.contracts import causes, internal
 from ndf.core import durable
 from ndf.progress import command, definition, lane, model, plan, store
 from ndf.progress.lane import fold
-from ndf.progress.lane import launch, liveness
+from ndf.progress.lane import launch
 from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import run as plan_run
 from plan_decls import REPO, doc, sprint_decl, sprint_doc, work
@@ -135,25 +134,6 @@ def test_cli_refuses_a_plan_file_that_names_a_removed_limit(repo, capsys, tmp_pa
     _cli(capsys, "start", _plan_file(tmp_path / "ok.json", _doc(one)))
     code, out = _cli(capsys, "lane", "add", "p6", lane_path)
     assert out["cause"]["kind"] == "invalid" and "plans" in out["summary"]
-
-
-@pytest.fixture
-def no_git(tmp_path, monkeypatch, detached, no_wait_no_child):
-    """Git も `ndf relay ls` も子のプロセスで打たない作業ディレクトリ（`git init` しない）。保存先とリポジトリの識別を固定の値にし、
-    生死の材料をラッパーの無い一覧にする。待ちと子のプロセスの起動は、呼ばれたら落ちる偽にする。"""
-    work = tmp_path / "work"
-    work.mkdir()
-    monkeypatch.chdir(work)
-    root = tmp_path / "store"
-    monkeypatch.setattr(command, "store_root_of", lambda _cwd: root)
-    monkeypatch.setattr(command, "repo_id", lambda _cwd, _root: "https://example.invalid/o/work")
-
-    def probes(repo, name):
-        return liveness.Probes(functools.partial(launch.wrapper_name, repo, name), lambda: {}, lambda _sid: None)
-
-    monkeypatch.setattr(plan_run, "probes", probes)
-    yield work
-    durable.release_store(root)
 
 
 @pytest.mark.parametrize(
@@ -352,14 +332,6 @@ def test_status_is_built_from_the_two_tables(opened):
 
 
 @pytest.fixture
-def detached(monkeypatch):
-    """`start` が切り離して起動する `lanes run` の呼び出し（起動せずに記録する）。"""
-    calls = []
-    monkeypatch.setattr(plan_run, "detach", lambda name, cwd: calls.append((name, cwd)) or 4242)
-    return calls
-
-
-@pytest.fixture
 def repo(tmp_path, monkeypatch, detached):
     path = tmp_path / "work"
     path.mkdir()
@@ -542,10 +514,11 @@ def test_the_two_plans_make_lanes_whose_rows_are_the_works_in_order(opened, tmp_
 
 
 def test_a_row_made_from_a_work_is_not_moved_to_another_lane(opened, refused):
-    # 移す先へは入力しか渡せず、作業の名前・触る場所と、その行を待つ after が移らない（移し方は lane add --replace で入る）
+    # I37: 移す先へは入力しか渡せず、作業の名前・触る場所と、その行を待つ after が移らない。移し方は lane add --replace を案内する
     with store.transaction(opened) as conn:
         pid = plan.create_plan(conn, REPO, P1, True, {"s2400": S2400})
-    assert "review-scope" in refused(opened, lambda conn: plan.move_row(conn, pid, ("lfac", "r1"), "ldoc", "ldoc で流す"))
+    reason = refused(opened, lambda conn: plan.move_row(conn, pid, ("lfac", "r1"), "ldoc", "ldoc で流す"))
+    assert "review-scope" in reason and "lane add --replace" in reason
     _, rows = _view(opened, pid)
     assert [r.state for r in rows["lfac"]] == ["pending", "pending"] and len(rows["ldoc"]) == 1
 

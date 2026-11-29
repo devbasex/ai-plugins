@@ -279,26 +279,58 @@ def source_of(inputs: PlanInputs) -> dict[str, Any]:
     return {"kind": inputs.head.kind, "digest": inputs.head.digest, "sprint_plans": {n: f.digest for n, f in inputs.sprint_plans.items()}}
 
 
-def resolve_after(refs: Sequence[str], works: Mapping[str, Mapping[str, str]]) -> tuple[list[str], list[str]]:
+def resolve_after(
+    refs: Sequence[str], works: Mapping[str, Mapping[str, str]], gone: Optional[Mapping[str, Mapping[str, str]]] = None
+) -> tuple[list[str], list[str]]:
     """`after` のうち作業のレーン（`works` のレーン → 作業の名前 → 行のキー）を指す `<レーン>/<作業の名前>` を行のキーへ置き換える。
 
     作業のレーンでは `/` の後ろを常に作業の名前として読む（行のキーでは指せない）。ほかのレーンを指す値とレーン全体を指す値は
-    そのまま残す。置き換えた並びと誤りを返す。
+    そのまま残す。`gone`（レーン → 中止した行の作業の名前 → 案内の文）に当たる値は、中止した行を指すので断り、案内を添える。
+    置き換えた並びと誤りを返す。
     """
     out, errs = [], []
     for ref in refs:
         name, _, rest = ref.partition("/")
         key = works[name].get(rest) if rest and name in works else None
-        if rest and name in works and key is None:
+        hint = gone[name].get(rest) if rest and gone is not None and name in gone else None
+        if hint is not None and key is None:
+            errs.append(f"after の先 {ref} は中止した行を指す。{hint}（I21）")
+        elif rest and name in works and key is None:
             errs.append(f"after の先 {ref} がレーンの作業に無い（I21）")
         out.append(ref if key is None else f"{name}/{key}")
     return out, errs
 
 
 def _works_by_lane(view: lane.PlanView, rows: lane.Lanes) -> dict[str, dict[str, str]]:
-    """保存済みの、スプリント実行計画を指すレーンごとの作業の名前 → 行のキー。"""
+    """保存済みの、スプリント実行計画を指すレーンごとの、中止していない行の作業の名前 → 行のキー。
+
+    中止した行は after を満たしたとみなされるので、名前で指せる先から外す（`--replace` で移した作業を元のレーンの名前で
+    指すと、移した先の作業を待たずに起動するため。#4550）。
+    """
     pointing = [name for name, spec in view.lanes.items() if spec.sprint_plan is not None]
-    return {name: {r.work: r.key for r in rows[name] if r.work is not None} for name in pointing}
+    return {name: {r.work: r.key for r in rows[name] if r.work is not None and r.state != lane.CANCELLED} for name in pointing}
+
+
+def _gone_works(view: lane.PlanView, rows: lane.Lanes) -> dict[str, dict[str, str]]:
+    """スプリント実行計画を指すレーンごとの、中止した行の作業の名前 → 案内の文。
+
+    同じ課題の集まりを持つ終わっていない作業の行が別のレーンにあれば（`--replace` で移した先）、その `<レーン>/<作業の名前>` を案内する。
+    """
+    pointing = [name for name, spec in view.lanes.items() if spec.sprint_plan is not None]
+    out: dict[str, dict[str, str]] = {}
+    for name in pointing:
+        for r in rows[name]:
+            if r.work is None or r.state != lane.CANCELLED:
+                continue
+            moved = [
+                f"{n}/{m.work}"
+                for n in pointing
+                if n != name
+                for m in rows[n]
+                if m.work is not None and m.live and m.issues() == r.issues()
+            ]
+            out.setdefault(name, {})[r.work] = f"作業は {', '.join(moved)} へ移したので、そちらを指す" if moved else "この作業は中止した"
+    return out
 
 
 # --- 計画のステートマシンの読み書き（オーガナイザーと耐久ワークフロー） -----------------------------------------
@@ -450,34 +482,117 @@ def _check_request(view: lane.PlanView, request: Optional[str]) -> None:
         raise model.Refused(f"計画 {view.name} に開いているリクエスト {request} は無い")
 
 
-def add_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], request: Optional[str] = None) -> str:
-    """動いている計画へレーンを足す（オーガナイザー）。応えたリクエストがあれば同じトランザクションで閉じる。"""
+def _replace_target(
+    view: lane.PlanView, rows: lane.Lanes, src: tuple[str, str], decl: Mapping[str, Any], sprint_plan: Optional[Mapping[str, Any]]
+) -> lane.LaneRow:
+    """`--replace` の手順 1・2: 指した行が未着手で、足すレーンが作業 1 つのスプリント実行計画を指し、作業の課題の集まりと
+    実効のリポジトリが元の行と同じかを確かめ、元の行を返す（#4550）。当たった条件はまとめて断る。
+    """
+    from_lane, key = src
+    row = next((r for r in rows[from_lane] if r.key == key), None) if from_lane in view.lanes else None
+    if row is None:
+        raise model.Refused(f"計画 {view.name} にレーン {from_lane} の行 {key} は無い")
+    errs = [] if row.state == lane.PENDING else [f"行 {from_lane}/{key} は{model.label(row.state)}で、実行中か終わった行は移さない"]
+    works = [] if sprint_plan is None else sprint_plan["works"]
+    if "sprint_plan" not in decl:
+        errs.append(f"--replace で足すレーン {decl['name']} はスプリント実行計画を指すレーンにする")
+    elif len(works) != 1:
+        errs.append(f"--replace で渡すスプリント実行計画 {decl['sprint_plan']} の作業はちょうど 1 つにする（{len(works)} ある）")
+    elif set(works[0]["issues"]) != row.issues():
+        errs.append(f"作業 {works[0]['name']} の課題の集まりが、行 {from_lane}/{key} の課題の集まりと違う")
+    here = decl["repo"] if "repo" in decl else view.repo
+    if here != view.lane_repo(from_lane):
+        errs.append(f"足すレーン {decl['name']} のリポジトリ {here} が、元のレーン {from_lane} のリポジトリと違う")
+    _refuse_if(errs)
+    return row
+
+
+def _replace_afters(view: lane.PlanView, rows: lane.Lanes, src: tuple[str, str], dest: str) -> tuple[list[str], dict[str, list[str]]]:
+    """`--replace` の手順 3: 足すレーンへ加える `after` と、レーン → 書き直した後の `after` 全体（#4550）。
+    足すレーンは、元のレーンで元の行より前にある終わっていない行と、元のレーンの満たされていない `after` を待つ。
+    別のレーンの、元の行を指す `after` は移動先の行へ付け替え、元のレーン全体を指す `after` には移動先の行を加える。
+    元の行より後ろに未着手の行があれば、元のレーンも移動先の行を待つ。値はどれも行のキーで書く。
+    """
+    from_lane, key = src
+    # 移動先の行は、足すレーンの最初の行（作業がちょうど 1 つなので 1 行だけ。キーは create_lane が付ける r1）
+    moved = f"{dest}/{lane.ROW_PREFIX}1"
+    keys = [r.key for r in rows[from_lane]]
+    at = keys.index(key)
+    spec = view.lanes[from_lane]
+    waits = [f"{from_lane}/{r.key}" for r in rows[from_lane][:at] if r.live]
+    waits += [a for a in spec.after if not lane.after_met(a, rows)]
+    changed: dict[str, list[str]] = {}
+    for name, other in view.lanes.items():
+        if name == from_lane:
+            continue
+        after = [moved if a == f"{from_lane}/{key}" else a for a in other.after]
+        after += [moved] if from_lane in other.after else []
+        if after != list(other.after):
+            changed[name] = list(dict.fromkeys(after))
+    if any(r.state == lane.PENDING for r in rows[from_lane][at + 1 :]):
+        changed[from_lane] = [*spec.after, moved]
+    return waits, changed
+
+
+def add_lane(
+    conn: sa.Connection,
+    pid: str,
+    decl: dict[str, Any],
+    request: Optional[str] = None,
+    sprint_plan: Optional[PlanFile] = None,
+    replace: Optional[tuple[str, str]] = None,
+) -> str:
+    """動いている計画へレーンを足す（オーガナイザー）。応えたリクエストがあれば同じトランザクションで閉じる。
+
+    スプリント実行計画を指すレーンは、渡したスプリント実行計画 `sprint_plan` の作業から行を作り、I34 を計画に既にあるレーンと
+    合わせて確かめる。`after` の作業の名前は行のキーへ置き換える。`replace`（元のレーン, 行）があれば、元の行の中止・`after` の
+    付け替えと待ち・レーンの追加を同じトランザクションで書き、どれかが決まりに当たればすべてを戻す（#4550）。
+    """
     lane.lock_plan(conn, pid)
-    view, _ = lane.read_plan(conn, pid)
+    view, rows = lane.read_view(conn, pid)
     meta = store.read_machine(conn, pid)
     if decl["name"] in view.lanes:
         raise model.Refused(f"計画 {view.name} にレーン {decl['name']} は既にある")
     _check_request(view, request)
-    # スプリント実行計画のファイルを受け取るまで（#4550 の後の変更）、それを指すレーンは渡されていない計画として断る
-    _refuse_if(link_errors([decl], {}))
     before = _errors_now(conn, pid)
+    given = {} if sprint_plan is None else {sprint_plan.doc["name"]: sprint_plan.doc}
+    existing = [spec.sprint_plan for spec in view.lanes.values() if spec.sprint_plan is not None]
+    _refuse_if([e for sp in given.values() for e in sprint_plan_errors(sp)] + link_errors([decl], given, existing))
+    after, errs = resolve_after(_after_of(decl), _works_by_lane(view, rows), _gone_works(view, rows))
+    _refuse_if(errs)
+    changed: dict[str, list[str]] = {}
+    if replace is not None:
+        _replace_target(view, rows, replace, decl, _pointed(decl, given))
+        waits, changed = _replace_afters(view, rows, replace, decl["name"])
+        after = list(dict.fromkeys([*after, *waits]))
+    seeds = lane_seeds(decl, given)
     tid = model.machine_id("lane", meta["repo"], lane.lane_table_name(view.name, decl["name"]))
-    drafts = [model.EventDraft("lane_added", "organizer", decl["name"], payload=lane_payload(decl, tid))]
+    body = lane_payload({**decl, "after": after}, tid, _pointed(decl, given), seeds)
+    drafts = [model.EventDraft("lane_added", "organizer", decl["name"], payload=body)]
+    why = f"行 {replace[0]}/{replace[1]} をレーン {decl['name']} へ移す" if replace is not None else None
+    drafts += [model.EventDraft("lane_changed", "organizer", n, reason=why, payload={"after": a}) for n, a in changed.items()]
     _append(conn, pid, drafts + _close_request(request, f"レーン {decl['name']} を足した"))
-    lane.create_lane(conn, (meta["repo"], view.name, decl["name"]), pid, lane_seeds(decl, {}))
+    lane.create_lane(conn, (meta["repo"], view.name, decl["name"]), pid, seeds)
+    if replace is not None:
+        # 行の状態は checked_write を通して書く。付け替えた後の after で、元の行を別のレーンが指さないこと（I18）も確かめる
+        lane.cancel_row(conn, pid, replace[0], replace[1], lane.RowChange("organizer", why))
     _refuse_if(_new_errors(conn, pid, before))
     return tid
 
 
 def change_lane(conn: sa.Connection, pid: str, name: str, changes: dict[str, Any], reason: str, request: Optional[str] = None) -> None:
-    """レーンの触る場所・after を変える。決まりで新しく当たれば断る。"""
+    """レーンの触る場所・after を変える。after の作業の名前は行のキーへ置き換えて書く（#4550）。決まりで新しく当たれば断る。"""
     lane.lock_plan(conn, pid)
-    view, _ = lane.read_plan(conn, pid)
+    view, rows = lane.read_view(conn, pid)
     if name not in view.lanes:
         raise model.Refused(f"計画 {view.name} にレーン {name} は無い")
     if not changes:
         raise model.Refused("変える値が無い")
     _check_request(view, request)
+    if "after" in changes:
+        after, errs = resolve_after(changes["after"], _works_by_lane(view, rows), _gone_works(view, rows))
+        _refuse_if(errs)
+        changes = {**changes, "after": after}
     before = _errors_now(conn, pid)
     drafts = [model.EventDraft("lane_changed", "organizer", name, reason=reason, payload=changes)]
     _append(conn, pid, drafts + _close_request(request, reason))
@@ -494,8 +609,11 @@ def move_row(conn: sa.Connection, pid: str, src: tuple[str, str], dest: str, rea
     if row is None:
         raise model.Refused(f"レーン {from_lane} に行 {key} は無い")
     if row.work is not None:
-        # 移す先へ渡すのは入力だけで、作業の名前・触る場所と、この行を待つ after を移せない（#4550。移し方は lane add --replace で入る）
-        raise model.Refused(f"レーン {from_lane} の行 {key} は作業 {row.work} から作った行で、move で移せない")
+        # I37: 移す先へ渡すのは入力だけで、作業の名前・触る場所と、この行を待つ after を移せない（#4550）
+        raise model.Refused(
+            f"レーン {from_lane} の行 {key} は作業 {row.work} から作った行で、移せない。"
+            f"その作業を新しいスプリント実行計画にして lane add --replace {from_lane}/{key} で足す"
+        )
     lane.cancel_row(conn, pid, from_lane, key, lane.RowChange("organizer", f"レーン {dest} へ移す: {reason}"))
     return lane.add_row(conn, pid, dest, row.input, lane.RowChange("organizer", f"レーン {from_lane} の行 {key} から移した: {reason}"))
 
