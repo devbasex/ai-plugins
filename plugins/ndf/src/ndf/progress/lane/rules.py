@@ -104,12 +104,19 @@ def _after_sources(ref: str, lanes: Lanes, ended: bool) -> list[tuple[str, str]]
     あるのは、その時点で終わっていた起点の行だけだからである（決定 14）。
     """
     lane, row = _target(ref)
-    rows = [r for r in _rows_of(lanes, lane) if row is None or r.key == row]
+    return [(lane, key) for key in _after_source_keys(_rows_of(lanes, lane), row, ended)]
+
+
+def _after_source_keys(rows: list[LaneRow], row: Optional[str], ended: bool) -> list[str]:
+    """`after` の起点のレーンの行 `rows` から、起点の行の名前を絞り込む（規則は `_after_sources`）。
+
+    行の指定（`row`）で終わっていない行も採るときは、順番表に無い名前でもそのまま返す（無い名前は `_after_errors` が知らせる）。
+    """
     if ended:
-        return [(lane, r.key) for r in rows if r.state in DONE_STATES]
+        return [r.key for r in rows if (row is None or r.key == row) and r.state in DONE_STATES]
     if row is not None:
-        return [(lane, row)]
-    return [(lane, rows[-1].key)] if rows else []
+        return [row]
+    return [rows[-1].key] if rows else []
 
 
 def _order_graph(view: PlanView, lanes: Lanes) -> dict[tuple[str, str], set[tuple[str, str]]]:
