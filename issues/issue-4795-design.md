@@ -573,12 +573,14 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
      | `merge.method` | マージの前の確かめ | 通らないとき |
      | --- | --- | --- |
      | `direct` | `land.ruleset_mismatch` で、本番のブランチに merge queue が無いこと | 送らずに `refused` で止まる |
-     | `strict` | `land.ruleset_mismatch` で、ruleset か従来のブランチ保護のどちらかが最新のマージを求めること（2 つを合成した `up_to_date`）。加えて `check_production_pr` の `strict` の確かめ（head が本番の HEAD を含む） | 送らずに `refused` で止まり、PR を本番の HEAD に追いつかせることを返す |
+     | `strict`（本番のブランチに ruleset か従来のブランチ保護がある） | `land.ruleset_mismatch` で、ruleset か従来のブランチ保護のどちらかが最新のマージを求めること（2 つを合成した `up_to_date`）。加えて `check_production_pr` の `strict` の確かめ（head が本番の HEAD を含む） | 送らずに `refused` で止まり、PR を本番の HEAD に追いつかせることを返す |
+     | `strict`（本番のブランチに ruleset も従来のブランチ保護も無い） | `check_production_pr` の `strict` の確かめ（head が本番の HEAD を含む）だけ。最新のマージを GitHub に求めない | 送らずに `refused` で止まり、PR を本番の HEAD に追いつかせることを返す |
      | `merge-queue` | `land.ruleset_mismatch` で、merge queue があり、キューのマージの方式が `merge.commit` と同じこと | 送らずに `refused` で止まる。キューを経ずに直接マージしない |
 
      表の確かめに使う事実（キューの有無・キューのマージの方式・最新のマージの要否）は、規則の一覧だけを読む関数から得る。最新のマージの要否だけは、従来のブランチ保護の値と合成する（決定 2 の同じ箇所）。`strict` の「head が本番の HEAD を含む」は比較の GET 1 回で見る（決定 2 の「`ndf ci merge` のマージの方式の確かめの読み取り」）
 
-     確かめが通れば、`direct` と `strict` は `--method` の方式でマージする。`merge-queue` では、通常のマージの要求（REST の `PUT /pulls/{番号}/merge`）を送らず、キューへの追加（GraphQL の `enqueuePullRequest`。`github_merge.ENQUEUE_MUTATION`）だけを送る
+     確かめが通れば、`direct` と、規則がある `strict` は `--method` の方式でマージする。規則が無い `strict` は、これまでの `Lander.land` の早送りの経路（`Lander._fast_forward`。確かめた本番の HEAD から本番のブランチが進んでいないときだけ、承認したコミットを早送りで入れる）を使う。GitHub の保護ルールを使わず、NDF の `strict` で本番の HEAD を守る利用先（private リポジトリの Free プランなど）が、承認と検査を終えた PR をリリースできるようにするためである。`ndf ci merge` もこの経路を `land.py` と共有し、2 か所に書かない。これまでの動作は `test_strict_without_ruleset_fast_forwards_only_a_head_that_contains_the_tip` が固定しており、この設計でも変えない
+     `merge-queue` では、通常のマージの要求（REST の `PUT /pulls/{番号}/merge`）を送らず、キューへの追加（GraphQL の `enqueuePullRequest`。`github_merge.ENQUEUE_MUTATION`）だけを送る
    - `require_method` は、キューのマージの方式を確かめるフラグで、キューへの追加だけを送る指定ではない。これまでの `GitHub.merge` は、このフラグが真でも通常のマージを先に送る。merge queue を迂回できる認証情報で実行すると、この要求がそのまま通り、キューの検査を経ずに本番のブランチへ反映される。そこで、`GitHub.merge` に、通常のマージを送らずにキューへの追加だけを送る経路を足す
    - キューへの追加だけを送る経路は、`merge.method: merge-queue` を宣言した本番ブランチ宛てのマージに使う。`release-steps merge`（`land.py`）では、本番の PR をマージする `Lander._merge` の呼び出しがこれに当たる。`Lander._sync` が本番からベースへ戻す PR をマージするときも同じ `_merge` を通るが、戻す PR はそのマージ先（ベースブランチ）の規則で処理し、キューの経路を選ばない。経路は `_merge` の中で固定せず、呼び出し元がマージ先と `merge.method` から決めて渡す
    - 試験では、本番のブランチにだけキューがあり、ベースブランチにキューが無い設定で `release-steps merge` を通し、本番の PR はキューへの追加だけで入り、戻す PR は通常のマージで入ることを確かめる
@@ -711,7 +713,7 @@ sequenceDiagram
     | `ndf ci merge` | 初めの判定で打つ設定の照会（`branch_file_with`）に、本番のブランチの `branchProtectionRule { requiresStrictStatusChecks }` を載せる。規則の一覧の `up_to_date` と論理和で合成する | 0（同じ GraphQL の要求に載る） |
 
     - 合成は `merge_facts` と同じ規則（どちらかが求めれば求める）にし、2 つの経路で同じ関数を使う（Value 11）
-    - 試験では、最新化を従来の保護だけで求め、merge queue 以外の規則を ruleset に置いた設定で、`strict` の PR が `ndf ci merge` と `release-steps merge` の両方で止まらずにマージへ進むことを確かめる。ruleset と従来の保護のどちらも最新化を求めない設定では、両方の経路で `refused` に止まることも確かめる
+    - 試験では、最新化を従来の保護だけで求め、merge queue 以外の規則を ruleset に置いた設定で、`strict` の PR が `ndf ci merge` と `release-steps merge` の両方で止まらずにマージへ進むことを確かめる。ruleset か従来の保護があり、どちらも最新化を求めない設定では、両方の経路で `refused` に止まることも確かめる。ruleset も従来の保護も無い設定では、両方の経路が、head が本番の HEAD を含むときだけ早送りで入れ、含まなければ `refused` に止まることを確かめる
   - **費用と所要時間の大小は未計測である**: 上の表は、設計の時点で数えた呼び出しの回数である。これまで、会話のセッションは単発のプランを手で組んでマージしていた（CLI の起動と、その手順を組むための LLM の token が要る）。この回避が無くなる分は、増える GraphQL と REST の呼び出しより大きいと見込んでいるが、仮説であり測っていない。実装の後に、同じ設定（`cd: null`・自動の届け先・`ndf_ci_merge`）で、これまでの回避の手順と新しい手順を 1 件ずつ通し、呼び出しの回数・所要時間・LLM の token を比べて確かめる（Value 13）。比べた結果は実装の PR の本文に載せ、それまで費用が減ったとは書かない
 - **写しに持つ値**: 写しに設定の版とマージする主体も書く案と、元の提示のコメントから読む案を比べ、後者を選んだ。`ndf ci merge` は、元の回答と提示を特定するために、同じコメントの一覧の中で提示のコメントを既に読んでいる。写しに値を重ねても、読み取りの回数も速さも変わらず、同じ事実を 2 か所に持つだけになる（Value 8 の「正本の外に写した値は、実測した根拠を書いてから足す」）。写しが持つのは、元の回答のコメントの ID と、これまでの証跡の行（承認の対象・本番へ反映されるか）だけである
 - **代償**: マージの承認の証跡を書く経路が 1 つ増え、その経路は新しい権限になる。
@@ -868,7 +870,7 @@ sequenceDiagram
 | 古い形の MVV 判定 | 3 行を持たない MVV 判定の正本だけがある版上げ PR で、`approval-check` が承認と数えず、`routes.retry` と `next` でリリース承認ゲートを流し直すと、3 行を持つ正本が書かれてマージへ進む | 古い MVV 判定を照らさずに数える、取り直しの経路が無いと落ちる |
 | 古い形の承認の書き手 | 古い形の承認を token と別のアカウントが記録した PR で `present` を打つと、写しを補うコマンドを返さずに今のアカウントで新しく提示する | 書き手を見ずに写しを補うコマンドを返すと落ちる |
 | マージの方式の確かめの読み取り | `direct`・`merge-queue` の確かめで送る REST は規則の一覧だけで、ruleset の ID ごとの GET・ブランチの GET・従来の保護の GET を送らない。`strict` では比較の GET を 1 回だけ足す | 確かめに `rule_facts` 全体を使う、本番の HEAD を別に読むと落ちる |
-| `strict` の最新化の合成 | 最新化を従来のブランチ保護だけで求め、ほかの規則を ruleset に置いた設定で、`strict` の PR が `ndf ci merge` と `release-steps merge` の両方でマージへ進む。どちらも求めない設定では両方で `refused` に止まる | 規則の一覧だけで最新化の要否を決めて止まる、2 つの経路で判定が分かれると落ちる |
+| `strict` の最新化の合成 | 最新化を従来のブランチ保護だけで求め、ほかの規則を ruleset に置いた設定で、`strict` の PR が `ndf ci merge` と `release-steps merge` の両方でマージへ進む。規則があり、どちらも求めない設定では両方で `refused` に止まる。規則が 1 つも無い設定では、両方とも head が本番の HEAD を含むときだけ早送りで入れる | 規則の一覧だけで最新化の要否を決めて止まる、2 つの経路で判定が分かれる、規則が無い `strict` を一律に `refused` にすると落ちる |
 | 条件 9、I5 | リリースの承認の証跡だけの PR は `ndf ci merge` が数えず、マージの承認の証跡だけの PR は CD の承認の判定が数えない | 片方を他方の判定が数えると落ちる |
 | 条件 10 | 実装 PR の差分で、タグ・GitHub Release とマージする主体に触れる手順書の行が設定の値で場合分けされているか、レビューする人が読んで確かめる（`.md` の文言を固定するテストは書かない） | — |
 
