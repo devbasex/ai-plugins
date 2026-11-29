@@ -29,6 +29,7 @@ from ndf.contracts.worker_kinds import PRODUCT_VERSION, store_kind_of
 from ndf.core import branch_strategy, production_delivery
 from ndf.progress import lane, model, store
 from ndf.progress.lane import launch, liveness, machine
+from ndf.progress.plan import run_decide
 
 # 結果 JSON の tool の名前（サブコマンドのモジュール `cli` の名前から引く）。`ndf.cli` を `cli` の名で束ねると、
 # 副モジュール `ndf.progress.plan.cli` を読む前の `from ndf.progress.plan import cli` が `ndf.cli` を返す
@@ -361,11 +362,14 @@ def release_counts(view: lane.PlanView) -> dict[str, int]:
 def closed_requests(view: lane.PlanView) -> list[dict[str, Any]]:
     """閉じたリクエストと回答（#3128）。レーンはまとめたリリースの回答（バージョン・リリース記録の PR）をここから読み、自分で探さない。
 
-    `reason` は開いたときの理由（「起動に失敗した」なら失敗の理由。閉じた後も上限の待ちの理由の文から ID で読む。#4575）、
-    `closed` は閉じた理由、`release` はまとめたリリースの回答（採らずに閉じたリクエストは None）。
+    `closed` は閉じた理由、`release` はまとめたリリースの回答（採らずに閉じたリクエストは None）。「起動に失敗した」のリクエスト
+    （中身の `kind` が `launch_failed`）にだけ、耐久ワークフローが記録した具体的な失敗の原因 `detail` を載せる。開いたときの理由は
+    「レーン X を起動できない」という定型文で原因を含まないので、上限の待ちの理由の文が閉じたリクエストの ID から原因を読む先をここに
+    する（#4575）。ほかの種類のリクエストには足さず、`status` を読むたびに入力へ加わる量を増やさない。
     """
     return [
-        {"request": r.key, "lane": r.lane, "kind": r.body.get("kind"), "reason": r.reason, "closed": r.closed, "release": r.release}
+        {"request": r.key, "lane": r.lane, "kind": r.body.get("kind"), "closed": r.closed, "release": r.release}
+        | ({"detail": r.body.get("detail")} if r.body.get("kind") == run_decide.LAUNCH_FAILED else {})
         for r in view.requests.values()
         if r.closed is not None
     ]

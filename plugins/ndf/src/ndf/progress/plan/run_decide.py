@@ -99,7 +99,8 @@ class Launch:
     止まったレーンの名前で、リクエストを閉じても打ち直されない。上限の待ちの理由で、閉じる案内と再開の指示の案内を分けるために渡す。
     `keys` は `spent` のレーンの（レーン, 使い切った起動のキー）で、上限の待ちの理由に、閉じるリクエストを特定する起動のキーと
     リクエストの ID を載せるために渡す。同じレーンに古い `/goal` の失敗と今の next の失敗のリクエストが並んでも取り違えないためである。
-    どれも手の同一性（比較とキー）には含めない。"""
+    `pending` は `keys` のキーのうち、今回の失敗の知らせをまだ書いていない（`RunState.unreported` にある）もので、同じキーの過去の
+    閉じたリクエストを今回の失敗のリクエストとして案内しないために渡す。どれも手の同一性（比較とキー）には含めない。"""
 
     lane: str
     row: str
@@ -112,6 +113,7 @@ class Launch:
     spent: tuple[str, ...] = field(default=(), compare=False)
     final: tuple[str, ...] = field(default=(), compare=False)
     keys: tuple[tuple[str, str], ...] = field(default=(), compare=False)
+    pending: tuple[str, ...] = field(default=(), compare=False)
 
     @property
     def key(self) -> str:
@@ -369,11 +371,13 @@ def continuing(state: RunState, eligible: Sequence[Launch]) -> tuple[str, ...]:
 
 class Exhausted(NamedTuple):
     """続きの起動を使い切ったレーン（`lanes`）と、そのうち打ち直しても起動できない失敗で止まったレーン（`final`）。どちらも計画の並びの順。
-    `keys` は（レーン, 使い切った起動のキー）の並びで、`lanes` のレーンごとに 1 つ。"""
+    `keys` は（レーン, 使い切った起動のキー）の並びで、`lanes` のレーンごとに 1 つ。`pending` は `keys` のキーのうち、今回の失敗の
+    知らせをまだ書いていないもの（`RunState.unreported`。区切りで止めた計画では再開まで書かない）。"""
 
     lanes: tuple[str, ...]
     final: tuple[str, ...]
     keys: tuple[tuple[str, str], ...] = ()
+    pending: tuple[str, ...] = ()
 
 
 def _resumed(state: RunState) -> set[str]:
@@ -416,7 +420,11 @@ def exhausted(state: RunState, eligible: Sequence[Launch], due: Collection[str])
     誤るためである。
 
     `final` には、使い切った起動のキーが打ち直しても起動できない失敗（`RunState.final`）のレーンを入れる。`_reopen_closed` はその
-    キーを候補に戻さないので、リクエストを閉じる案内と分けるためである。"""
+    キーを候補に戻さないので、リクエストを閉じる案内と分けるためである。
+
+    `pending` には、使い切った起動のキーのうち、今回の失敗の知らせをまだ書いていない（`RunState.unreported`）ものを入れる。閉じた
+    リクエストを打ち直した後に同じキーが区切りで止めた計画で再び失敗すると、知らせは再開まで書かれず、同じキーの閉じたリクエストは
+    前の失敗のものになるためである。"""
     failed, final, scheduled = set(state.failed), set(state.final), set(due)
     ahead = [a for a in eligible if a.continues]
     current = {a.lane for a in ahead}
@@ -430,8 +438,13 @@ def exhausted(state: RunState, eligible: Sequence[Launch], due: Collection[str])
     gave_up = [(lane, key) for lane, key in keys if lane not in scheduled]
     first = tuple(dict.fromkeys(lane for lane, _key in gave_up))
     picked = dict(reversed(gave_up))
+    chosen = tuple((lane, picked[lane]) for lane in first)
+    waiting = {u.key for u in state.unreported}
     return Exhausted(
-        first, tuple(dict.fromkeys(lane for lane, key in gave_up if key in final)), tuple((lane, picked[lane]) for lane in first)
+        first,
+        tuple(dict.fromkeys(lane for lane, key in gave_up if key in final)),
+        chosen,
+        tuple(key for _lane, key in chosen if key in waiting),
     )
 
 
@@ -443,7 +456,11 @@ def _candidates(state: RunState, policy: Policy) -> list[Launch]:
     eligible = _eligible(state, policy)
     due = continuing(state, eligible)
     spent = exhausted(state, eligible, due)
-    return [replace(a, due=due, spent=spent.lanes, final=spent.final, keys=spent.keys) for a in eligible if a.key not in skip]
+    return [
+        replace(a, due=due, spent=spent.lanes, final=spent.final, keys=spent.keys, pending=spent.pending)
+        for a in eligible
+        if a.key not in skip
+    ]
 
 
 def _finish(state: RunState, outcome: str) -> loop.Next[Act, RunState]:

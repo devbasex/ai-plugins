@@ -771,7 +771,7 @@ def test_4575_the_request_to_close_is_named_by_the_lane_in_the_plan_the_launch_k
     shut = replace(own, closed=("req:4",))
     got = machine.own_only_detail(_split(shut, {"w-b": {**_seat("w-b", "lane-b:r2"), "running": True}}, "w-a", 1), 1, 1)
     assert "w-b（計画のレーン b・起動のキー next:s2:1・閉じたリクエスト req:4）" in got
-    assert "`ndf lanes status p6` の `closed_requests` から同じ ID の行を探し、`reason` で読む）" in got
+    assert "`ndf lanes status p6` の `closed_requests` から同じ ID の行を探し、`detail` で読む）" in got
 
 
 def test_4575_the_lanes_of_a_plan_give_the_open_request_of_the_used_up_launch_and_not_an_older_one():
@@ -819,6 +819,28 @@ def test_4575_the_lanes_of_a_plan_give_the_closed_request_when_no_request_of_the
     own = machine.lanes_of(view, {"b": []}, spent=("b",), final=("b",), keys=(("b", "next:s2:1"),))
     assert own.keys == ((launch.view_wrapper(view, "b"), "next:s2:1", "req:2"),) and own.closed == ("req:2",)
     assert (machine.lanes_of(view, {"b": []}).keys, machine.lanes_of(view, {"b": []}).closed) == ((), ())
+
+
+def test_4575_the_lanes_of_a_plan_do_not_give_a_past_closed_request_for_a_failure_not_reported_yet():
+    """閉じて打ち直した起動が区切りで止めた計画で再び失敗し、知らせがまだ書かれていなければ（`pending`）、同じキーの前の失敗の
+    閉じたリクエストを選ばず、ID を空（まだ書かれていない）にして、閉じたリクエストにも数えない。"""
+    spec = lane.LaneSpec(name="b", machine_id="lane-b", kind="sprint", touches=("src/b",))
+    requests = {
+        "req:2": lane.Request("req:2", "b", {"kind": "launch_failed", "launch": "next:s2:1"}, "レーン b を起動できない", closed="閉じた"),
+    }
+    view = lane.PlanView(
+        machine_id="plan:own",
+        name="p6",
+        state="paused",
+        rules=(),
+        formats={},
+        ndf_version=None,
+        lanes={"b": spec},
+        requests=requests,
+        repo=REPO,
+    )
+    own = machine.lanes_of(view, {"b": []}, spent=("b",), keys=(("b", "next:s2:1"),), pending=("next:s2:1",))
+    assert own.keys == ((launch.view_wrapper(view, "b"), "next:s2:1", ""),) and own.closed == ()
 
 
 def test_4575_a_final_lane_with_another_seat_keeps_its_slot_after_the_seat_is_restored():

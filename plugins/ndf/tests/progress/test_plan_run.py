@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+from datetime import UTC, datetime
 
 import pytest
 
@@ -922,6 +924,34 @@ def test_4575_a_final_continuing_failure_is_handed_over_apart_from_a_retryable_o
     state = RunState(snapshot=snap, failed=("next:s2:1", "next:s3:1"), final=("next:s2:1",))
     act = run_decide._candidates(state, pol)[0]
     assert (act.spent, act.final, act.keys) == (("b", "c"), ("b",), (("b", "next:s2:1"), ("c", "next:s3:1")))
+
+
+def test_4575_a_used_up_launch_whose_notice_is_not_written_yet_is_handed_over_as_pending():
+    """区切りで止めた計画で、閉じて打ち直した b の回答の後の起動が再び使い切られ、その知らせが再開まで書かれずに残れば、そのキーを
+    知らせをまだ書いていない起動として起動の許可へ渡す（同じキーの前の失敗の閉じたリクエストを今回のものとして案内しないため）。"""
+    pol = Policy(poll=5, attempts=1)
+    snap = run_decide.Snapshot.of(_snap(state="paused", answered=[("a", "r1", "s1", 1), ("b", "r1", "s2", 1)]))
+    held = RunState(snapshot=snap, failed=("next:s2:1",), unreported=(Report("b", "next:s2:1", "x"),))
+    act = run_decide._candidates(held, pol)[0]
+    assert (act.keys, act.pending) == ((("b", "next:s2:1"),), ("next:s2:1",))
+    act = run_decide._candidates(replace(held, unreported=()), pol)[0]
+    assert (act.keys, act.pending) == ((("b", "next:s2:1"),), ())
+
+
+def test_4575_a_closed_launch_failure_gives_its_recorded_detail_through_status(opened):
+    """起動の失敗の知らせを書いて閉じると、`status` の `closed_requests` の同じ ID の行に、開いたときの定型文と異なる具体的な原因
+    （`detail`）が載る。ほかの種類の閉じたリクエストには `detail` も開いたときの理由も足さない。"""
+    pid = _create(opened, _doc(_decl("a", [[1]])))
+    with store.transaction(opened) as conn:
+        key = run.write_report(conn, pid, Report("a", "next:s1:1", "上限の設定を読めない", run.LAUNCH_FAILED))
+        other = plan.open_request(conn, pid, {"lane": "a", "kind": "release"}, "リリースしたい", "workflow")
+        plan.close_request(conn, pid, key, "直した")
+        plan.close_request(conn, pid, other, "見送った")
+        got = {r["request"]: r for r in plan.status(conn, pid, datetime.now(UTC))["metrics"]["closed_requests"]}
+        reason = lane.read_plan(conn, pid)[0].requests[key].reason
+    assert reason == "レーン a を起動できない"
+    assert got[key]["detail"] == "上限の設定を読めない" and "reason" not in got[key]
+    assert "detail" not in got[other] and "reason" not in got[other]
 
 
 def test_4575_a_final_past_goal_does_not_make_a_retryable_answer_launch_final():

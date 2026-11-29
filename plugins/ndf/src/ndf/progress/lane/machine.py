@@ -546,7 +546,7 @@ def _reopen_note(parts: Split) -> str:
         # 閉じたリクエストは、再開しても `_reopen_closed` が開き直さないので、記録した失敗の理由を読む場所を書く
         text += (
             f"。「閉じたリクエスト」と書いたものは計画を再開しても開き直されないので、記録した失敗の理由は `ndf lanes status {parts.plan}` の"
-            " `closed_requests` から同じ ID の行を探し、`reason` で読む"
+            " `closed_requests` から同じ ID の行を探し、`detail` で読む"
         )
     return text
 
@@ -584,6 +584,7 @@ def lanes_of(
     spent: Collection[str] = (),
     final: Collection[str] = (),
     keys: Collection[Sequence[str]] = (),
+    pending: Collection[str] = (),
 ) -> PlanLanes:
     """読んだ計画のレーン（ラッパーの名前・実行中の行を持つか・実行中の行の席）。`due` は、耐久ワークフローが続きの起動を打つ
     （打ち直す）レーンの名前で、起動を決める側（`run_decide.continuing`。起動の手の `Launch.due`）が決めた値を渡す。ここでは行から
@@ -591,7 +592,8 @@ def lanes_of(
     中止の起動を使い切ったレーンの名前で、起動を決める側（`run_decide.exhausted`。起動の手の `Launch.spent`）が決めた値を渡す。
     `final` は `spent` のうち打ち直しても起動できない失敗で止まったレーンの名前（`Launch.final`）。`keys` は `spent` のレーンの
     （レーンの名前, 使い切った起動のキー）（`Launch.keys`）で、読んだ計画のリクエストのうち中身の `launch` がそのキーのものの ID を
-    添える（`_request_ids`。開いたものを優先し、無ければ閉じた最後のもの）。`keys` が空なら（起動の許可が集計にだけ使う他の計画や
+    添える（`_request_ids`。開いたものを優先し、無ければ閉じた最後のもの）。`pending` は `keys` のキーのうち今回の失敗の知らせを
+    まだ書いていないもの（`Launch.pending`）で、ID を空（まだ書かれていない）にする。`keys` が空なら（起動の許可が集計にだけ使う他の計画や
     `ndf lanes status`）リクエストを走査しない。計画は起動の許可の前に読んでいるので、読み取りは増えない。"""
     # ラッパーの名前は直列化とハッシュで求めるので、レーンごとに 1 回だけ求めて各項目で使い回す
     names = tuple((launch.view_wrapper(view, name), name) for name in view.lanes)
@@ -601,7 +603,7 @@ def lanes_of(
     scheduled = tuple(wrapper for wrapper, name in names if name in wanted)
     exhausted = tuple(wrapper for wrapper, name in names if name in gave_up)
     stopped = tuple(wrapper for wrapper, name in names if name in hopeless)
-    used, closed = _request_ids(view, names, keys) if keys else ((), ())
+    used, closed = _request_ids(view, names, keys, pending) if keys else ((), ())
     return PlanLanes(
         view.machine_id,
         lanes,
@@ -618,13 +620,16 @@ def lanes_of(
 
 
 def _request_ids(
-    view: PlanView, names: Sequence[tuple[str, str]], keys: Collection[Sequence[str]]
+    view: PlanView, names: Sequence[tuple[str, str]], keys: Collection[Sequence[str]], pending: Collection[str] = ()
 ) -> tuple[tuple[tuple[str, str, str], ...], tuple[str, ...]]:
     """使い切った起動のキー `keys` ごとの（ラッパーの名前, キー, リクエストの ID）と、そのうち閉じたリクエストの ID。
 
-    開いたリクエストを優先し、無ければ閉じた最後のリクエストを選ぶ。どちらも無ければ ID は空文字列（まだ書いていない）。照合する
-    キーがある計画でだけ呼び、走査はリクエストの履歴を 1 回だけにする。"""
-    wanted = {key for _, key in keys}
+    開いたリクエストを優先し、無ければ閉じた最後のリクエストを選ぶ。どちらも無ければ ID は空文字列（まだ書いていない）。今回の失敗の
+    知らせをまだ書いていないキー（`pending`）は、同じキーの過去のリクエストが残っていても ID を空文字列にする。閉じたリクエストを打ち
+    直した後の失敗で、前の失敗のリクエストを今回のものとして案内しないためである。照合するキーがある計画でだけ呼び、走査はリクエストの
+    履歴を 1 回だけにする。"""
+    later = set(pending)
+    wanted = {key for _, key in keys if key not in later}
     opened: dict[str, str] = {}
     shut: dict[str, str] = {}
     for r in view.requests.values():
