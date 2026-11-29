@@ -371,7 +371,7 @@ def _items_text(schema: Any, base: SchemaFile | None = None) -> str:
 
 
 def _command(command: CommandSpec, root: Path | None) -> list[str]:
-    """サブコマンド 1 つの節。`root` は規約を読んだ `contracts` のディレクトリで、結果のスキーマの `$ref` をここから解く。"""
+    """サブコマンド 1 つのセクション。`root` は規約を読んだ `contracts` のディレクトリで、結果のスキーマの `$ref` をここから解く。"""
     links = f"[引数のスキーマ](../../{args_rel(command.name)})・[結果のスキーマ](../../{result_rel(command.name)})"
     out = [f"## `{ENTRY} {command.name}`\n", f"{SURFACE_WORDS[command.surface]}。{links}\n"]
     if command.args is None:

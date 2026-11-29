@@ -370,7 +370,7 @@ def test_a_linked_worktree_of_a_submodule_uses_the_core_worktree_owned_by_the_sa
 
     monkeypatch.setattr(git_layout.Git, "attempt", attempt)
     assert _root(monkeypatch, lane) == sub.resolve()
-    # include で読み込む値は Git が作業ツリーの位置に使わないので、展開せずに読む
+    # include で読み込む値は Git がworktreeの位置に使わないので、展開せずに読む
     assert called == [(f"--git-dir={common.resolve()}", "config", "--no-includes", "--show-scope", "--get-all", "core.worktree")]
 
 
