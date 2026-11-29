@@ -198,7 +198,8 @@ plugins/ndf/src/ndf/
 | `worktree_candidates` | 作業場所の根を開けない | 作業場所が消えた・移された | `open_resolved` の `FileNotFoundError` | 止める（要求仕様書が無いとはみなさない） | `precondition` | 作業場所を戻して打ち直せる |
 | `tree_candidates` | エントリのモードが 100644・100755 でない | リンクやサブモジュール | `tree_entries` の結果 | 止める | `precondition` | 直したコミットで打ち直せる |
 | `tree_candidates`・`lookup` | ツリーや本文が手元に無い | 部分クローンなど | git の読み出しの失敗か、読めないオブジェクト | 止める（要求仕様書が無いとはみなさない） | `precondition`。git の失敗を示す 1 行。取得の案内は持たない | 利用者が取得して打ち直せる |
-| `lookup` | git を読めない・起点のリモート追跡ブランチが無い・履歴が浅い | 取得前、浅い clone | `GitError`・`commit_or_none` が None・`git rev-parse --is-shallow-repository` | 止める | `precondition`。`git fetch` か `--unshallow` を案内する | 取得して打ち直せる |
+| `lookup`・`branch_deleted` | git を読めない・起点のリモート追跡ブランチが無い・起点と `HEAD` が異なるのに履歴が浅い | 取得前、浅い clone | `GitError`・`commit_or_none` が None・`git rev-parse --is-shallow-repository` | 止める | `precondition`。`git fetch` か `--unshallow` を案内する | 取得して打ち直せる |
+| `lookup`・`branch_deleted` | 起点と `HEAD` が同じ浅い clone | 要求仕様書が無い段階の初回のモード判定（ブランチを切った直後） | `git rev-parse` の HEAD の SHA が起点と一致 | 止めない。削除を探す範囲（`<起点>..HEAD`）が空なので履歴を読まず、`lookup` は起点のツリー（順 3）へ進む | 無し | 不要 |
 | `lookup` | 履歴を読む git が 2.36 より前 | `--diff-merges=remerge` を受けない git | `GitError`（ほかの git の失敗と見分けない。決定 13） | 止める | `precondition`。git の失敗を示す行の後に、`git --version` が 2.36 より前なら git を更新し、そうでなければ `git fetch` で取得するよう案内する | git を更新して打ち直せる |
 | `find` | 見つからない番号がある | 要求の工程を通っていない | `Lookup.missing` | 止める | `incomplete`。番号を `gaps` に載せる | 要求仕様書を書いて打ち直せる |
 
@@ -253,7 +254,7 @@ plugins/ndf/src/ndf/
 | `parse_doc` | 番号の URL があれば `Doc` | 別のリポジトリの Issue の URL の行があっても読める | 番号の URL の行が無い、または同じリポジトリのほかの番号の URL の行もあると `check_failed` |
 | `worktree_candidates` | 追跡していないファイルも読む | `issue-78-requirements.md` と `issue-7-8-requirements.md` は番号 7 に当たらない | リンク・ほかの利用者が書ける・ACL の項目（`has_acl` を差し替え）で内容を返さない |
 | `tree_candidates` | 通常ファイルを読む | 100755 も読む | リンクのエントリで止まる |
-| `lookup` | 順 1・順 2・順 3 のそれぞれで読める | ローカルのベースブランチが古くても起点より前の削除は返らない | 浅い clone で止まる。読めないツリーを無いとして次の読み先へ進まない |
+| `lookup` | 順 1・順 2・順 3 のそれぞれで読める | ローカルのベースブランチが古くても起点より前の削除は返らない | 起点と `HEAD` が異なる浅い clone で止まる。起点と `HEAD` が同じ浅い clone では止まらず起点のツリーから読む。読めないツリーを無いとして次の読み先へ進まない |
 | `needs_requirements` | `standard` は真 | 空の文字列は真 | `legacy-refactor` だけが偽 |
 | `find` | 2 つの番号は要素 2 つ | 同じ番号を重ねると要素 1 つ | 見つからない番号で `incomplete` |
 
@@ -333,7 +334,7 @@ plugins/ndf/src/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `final_version` | 同じパスを 2 回消すと、最も後の削除の直前の内容 | squash で配布コミットの削除が古い内容を持つと、PR の head の最終版。要求仕様書を変えていないコミットとマージを挟んでも、後の削除を選ぶ | 前後の分からない削除で内容が違えば止まる。探した順の最初の削除を返さない |
-| `branch_deleted` | このブランチで消した版を返す | 起点より前の削除は拾わない | 浅い clone で止まる |
+| `branch_deleted` | このブランチで消した版を返す | 起点より前の削除は拾わない。起点と `HEAD` が同じ浅い clone では履歴を読まず空を返す | 起点と `HEAD` が異なる浅い clone で止まる |
 | `release_docs` | リリースブランチで直した版を返す。未マージの `strict` の squash でも読める | マージの後にベースブランチが進んでも同じ版 | git の起動が PR と Issue の数にも削除の候補の数にもよらず各 1 回以下で、`git merge-base` を打たない（`Git` を差し替えて数える） |
 | `final_version`（マージの解消） | 片側が消し、他方が直した後のマージで競合を削除で解消すると、直した版を返し、`commit` はその版を持つ親になる | 片側が直してから消し、他方が触らないか元の内容へ戻したマージ（競合が無い）では、消した側の版を返す | 両側が別々に直した内容をマージで消すと、`precondition` で止まる |
 

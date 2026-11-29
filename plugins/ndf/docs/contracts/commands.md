@@ -231,7 +231,7 @@
 
 | 呼び方 | 引数 |
 | --- | --- |
-| `ndf materials` | `--issue`（array of integer・必須）: 課題の番号（1 つ以上）<br>`--root`（string・任意・既定 `"."`）: リポジトリの作業場所<br>`--out`（string・任意）: 判定の根拠のファイルの下書きを書く先 |
+| `ndf materials` | `--issue`（array of integer・必須）: 課題の番号（1 つ以上）<br>`--root`（string・任意・既定 `"."`）: リポジトリの作業場所（中のディレクトリでもよい）<br>`--out`（string・任意）: 判定の根拠のファイルの下書きを書く先 |
 
 結果の `metrics`: `gaps`（integer）・`issues`（integer）・`out`（string）。`items` の要素: `files`（array of object）・`files_found`（integer）・`kind`（string か null）・`number`（integer）・`public_interface`（object）
 
