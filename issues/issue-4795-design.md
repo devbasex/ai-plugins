@@ -250,7 +250,7 @@ graph TD
     - 回数: 同じ承認で、取り消し（`cancelled`）以外で終わった実行の数が、上限（`contracts/limits/release.dispatch-retry.json` の回数。1 にする）を超えたら起動しない。PR が本番へ入った後に、戻す PR や記録を補う実行が失敗した場合も数える。PR がマージ済みかで数え方を分けると、マージの後に同じ原因で失敗し続ける実行が回数に入らず、通算の期限まで起動し直すためである。取り消しは同じ承認の重複の後始末なので数えない
     - 起動を決めるのは、`done` に当たる実行（成功で終わり PR がマージ済み）が無いときだけなので、数える実行はどれも、目的を果たさずに終わった実行である
     - 通算の期限: 同じ承認の最初の実行の作成時刻から、`ci_budget` の既定の秒（`--wait-run` の上限と同じ値）を過ぎたら起動しない
-    - どちらかに当たれば、起動の要求を送らずに `stopped` で終え、`next` を返さない。理由には、最後に完了した実行の URL と、原因を直した後に資料を作り直して承認を取り直すことを書く。新しい承認は別のコメントの ID を持つので、回数と期限はその承認の実行から数え直す
+    - どちらかに当たれば、起動の要求を送らずに `stopped` で終え、`next` を返さない。理由には、最後に完了した実行の URL と、原因を直した後に資料を作り直して承認を取り直すことを書く。停止の種別は `ci_pending` にしない（手順 4 の表で、期限切れと見分けるため）。新しい承認は別のコメントの ID を持つので、回数と期限はその承認の実行から数え直す
     - 試験では、同じ承認で失敗した実行が 2 件ある一覧で `dispatch-merge` を打つと起動の要求を送らずに `stopped` を返すこと、取り消された実行だけでは上限に数えないことを確かめる。PR がマージ済みで、マージの後の処理を補う実行が 2 件とも失敗した一覧でも、起動の要求を送らずに `stopped` を返すことを確かめる
 - そこで、`dispatch-merge` は、PR が未マージのときは、上の表で起動を決める前に、`--approval` の承認が今も有効かを判定する。判定は CD と同じ関数（`approval_decide.judge`。「CD の workflow が正本を数える条件」）で、承認と数えた正本が `--approval` のコメントであるかを見る
   - 有効でなければ、起動の要求を送らずに `approval_stale` で止まり、`outputs.stale`（`user`・`mvv`。「古い承認の理由の返し方」）を返す。会話のセッションは、手順 4 の表で資料を作り直して承認を取り直す。先の実行が承認待ちで終わったかを実行の記録から読み取る必要は無い
@@ -284,7 +284,7 @@ graph TD
 - 起動の要求は、応答に実行の ID と URL を返す指定（`return_run_details: true`）を入れて送る（上の本文）。成功の応答は 2 つの形のどちらかで、どちらも受ける
   - `200` で `workflow_run_id` と `html_url` を持つ応答（github.com）: その値を `outputs.run_id`・`outputs.run_url` で返す（[GitHub REST API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event) ）
   - `204` で本文の無い応答（`return_run_details` を宣言しない [GitHub Enterprise Server 3.19](https://docs.github.com/en/enterprise-server@3.19/rest/actions/workflows#create-a-workflow-dispatch-event) など）: 実行の ID が分からない。この場合に起動の要求を送り直せるコマンド（`--wait-run` を付けない `dispatch-merge`）を `next` に返すと、会話のセッションが打ち直したとき、初めの実行が一覧に載る前なら起動の要求と実行が 1 回ずつ増える。そこで、`next` には起動の要求を送らない `ndf release-steps dispatch-merge --repo <R> --pr <N> --approval <ID> --wait-listed --deadline <期限の時刻>` を返す
-  - `--wait-listed` は起動の要求を送らない。同じ承認の実行が実行の一覧に載るまで一覧を読み直し（見分け方は上の「`dispatch-merge` の打ち直し」と同じ）、載ったらその実行を `--wait-run` と同じく完了まで待つ。読み直しの間隔と上限は `--wait-run` と同じ（下の箇条）。上限まで載らなければ、`stopped` で終え、`next` を返さない。理由には、起動を要求したが実行が見つからないことと、Actions の画面で確かめることを書く
+  - `--wait-listed` は起動の要求を送らない。同じ承認の実行が実行の一覧に載るまで一覧を読み直し（見分け方は上の「`dispatch-merge` の打ち直し」と同じ）、載ったらその実行を `--wait-run` と同じく完了まで待つ。読み直しの間隔と上限は `--wait-run` と同じ（下の箇条）。上限まで載らなければ、`stopped`（`ci_pending`）で終え、`next` を返さない。理由には、起動を要求したが実行が見つからないことと、Actions の画面で確かめることを書く。承認を取り直さずに確かめ直す経路は、下の「期限切れや実行が見つからない後の確かめ直し」にある
   - `running`・`done` でも、一覧で見つけた実行の ID と URL を同じ項目で返す
   - 試験では、`204` の応答で `outputs.run_id` を返さずに `next` に `--wait-listed` を返すこと、`--wait-listed` が起動の要求を 1 回も送らないことを確かめる
 - `dispatched` と `running` の結果は、`next` に `ndf release-steps dispatch-merge --repo <R> --pr <N> --approval <ID> --wait-run <実行の ID> --deadline <期限の時刻>` を返す。会話のセッションは、これを待ちのコマンドとして背景で 1 回起動する（`waiting.md` の待ち方）
@@ -309,6 +309,12 @@ graph TD
   - `--wait-queue` は起動の要求を送らない。PR がキューから出るまで、PR の状態（`merged`・`isInMergeQueue`）を GraphQL で読む。間隔は `--wait-run` と同じループで、上限は受けた `--deadline` である
   - PR がキューから出たら（マージされたか、キューの検査で外れたか）、`--wait-queue` を付けない `dispatch-merge` と同じ判定（承認の有効性・上の表・起動し直しの上限）をその場で行い、その結果を返す。マージされた後に戻す PR や記録が残っていれば、表の「マージ済み・成功で終わった実行が無い」の行で起動し、`dispatched` と `--wait-run` の `next` を返す。キューから外れて未マージなら、承認が有効なときだけ起動し直す
   - 上限に当たったら、`--wait-run` と同じく `stopped`（`ci_pending`）で `next` を返さない
+- **期限切れや実行が見つからない後の確かめ直し**: 待ちの期限切れと、起動した実行が一覧に見つからない停止は、配布の内容も承認も変わっていない。ここで承認を取り直させると、ワークフローの都合で利用者に操作を求めることになる（Value 1）。そこで、同じ承認のまま、今の状態を確かめ直す経路を持つ
+  - 会話のセッションは、セッションを入れ替えた後や利用者が進み具合を尋ねたときに、同じ `--approval` で待ちのフラグを付けない `dispatch-merge` を 1 回打つ。自動で繰り返しては打たない
+  - `dispatch-merge` は、PR が未マージなら、まず承認が今も有効かを見る（上の「`dispatch-merge` の打ち直し」と同じ判定）。有効でなければ `approval_stale` を返す。承認を取り直すのはこの場合だけである
+  - 有効なら、実行の一覧と PR の状態から上の表のとおり返す。マージまで済んでいれば `done` を返す。期限を過ぎた後に未完了の実行かキューの PR があれば、待ちのコマンドを返しても直ちに期限に当たるだけなので、`next` を返さずに `stopped`（`ci_pending`）で今の実行の URL と状態を返す。同じ承認の実行がまだ 1 件も無ければ（見つからなかった起動が実行を作っていなかった場合）、期限も起動し直しの上限もまだ数え始めていないので、表のとおり起動の要求を送る
+  - 期限を過ぎた後に実行が失敗で終わっていたときは、起動し直しの上限に当たった場合と同じく `stopped` で `next` を返さない
+  - 試験では、`--wait-run` が期限で止まった後に、実行が成功で終わって PR がマージされた状態で待ちのフラグを付けない `dispatch-merge` を打つと、承認を取り直さずに `done` を返すことを確かめる。まだ実行中なら、起動の要求を送らずに `next` 無しの `stopped` を返すことも確かめる
 
   - CD の `outputs.stale` は Actions の実行の記録にしか残らず、会話のセッションからは読めない。`--wait-run` は、CD と同じ関数で自分で判定し直して `outputs.stale` を返すので、実行の記録を読まずに手順 4 の表へ進める
 - `outputs.run_id`（整数）と `outputs.run_url`（文字列）は、`result.schema.json` の `outputs` に足す
@@ -858,7 +864,8 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
    | `answer`（却下）がキューから外せずに `TrailError` | 却下は記録した。PR がキューに残っている | 結果の `next`（却下への `answer --resume`）に `--by user` を足して打つ |
    | `dispatch-merge`（`--wait-run` を含む）が `approval_stale` と `outputs.stale: user` | 承認の後に HEAD・マージ先・設定の版のどれかが変わった | 上の「`ndf ci merge` が `approval_stale`」の行と同じく、資料と質問を作り直して提示し、手順 2 で回答を取り直す |
    | `dispatch-merge`（`--wait-run`・`--wait-listed`・`--wait-queue` を含む）が `stopped`（`approval_stale` 以外）で `next` がある | 実行が失敗した（PR がマージ済みで戻す PR か記録が残った場合を含む） | 結果の `next`（起動し直すかを決める `dispatch-merge`）を打つ |
-   | `dispatch-merge`（待ちのコマンドを含む）が `stopped` で `next` が無い | 同じ承認での起動し直しの上限か、通算の待ちの期限に当たった。または、起動した実行が一覧に見つからない | 理由の実行の URL を利用者に伝え、自動では打ち直さない。原因を直した後は、上の「`ndf ci merge` が `approval_stale`」の行と同じく資料と質問を作り直して提示し、手順 2 で回答を取り直す |
+   | `dispatch-merge`（待ちのコマンドを含む）が `stopped`（`ci_pending`）で `next` が無い | 通算の待ちの期限に当たったか、起動した実行が一覧に見つからない。配布の内容も承認も変わっていない | 理由の実行の URL を利用者に伝え、自動では打ち直さない。承認は取り直さない。セッションを入れ替えた後や利用者が進み具合を尋ねたときに、同じ `--approval` で待ちのフラグを付けない `dispatch-merge` を 1 回打ち、結果のとおりに進む（「期限切れや実行が見つからない後の確かめ直し」）。`approval_stale` が返ったときだけ、上の `approval_stale` の行へ進む |
+   | `dispatch-merge`（待ちのコマンドを含む）が `stopped`（`ci_pending` 以外）で `next` が無い | 同じ承認での起動し直しの上限に当たった（期限を過ぎた後に実行が失敗した場合を含む） | 理由の実行の URL を利用者に伝え、自動では打ち直さない。原因を直した後は、上の「`ndf ci merge` が `approval_stale`」の行と同じく資料と質問を作り直して提示し、手順 2 で回答を取り直す |
    | 会話のセッションが工程の外で起動した CD（`release-steps merge`）が、`outputs.stale: mvv` を返して承認待ち（`dispatch-merge` の経路では `--wait-run` が同じ `outputs.stale: mvv` を返す） | 更新の前の MVV 判定か、判定の後に設定が変わった MVV 判定しか無い。工程の外なので、MVV 判定を取り直す工程が無い | `release-steps materials` を今と同じ引数に `--out <ファイル>` を添えて打ち、`ndf document-rebuild gate` で質問を組み直す。`present --material <ファイル>` で提示し、手順 2 で利用者の回答（`--by user`）を取る |
 
 
