@@ -43,18 +43,16 @@ class Found(NamedTuple):
 
 class Verdict(NamedTuple):
     """デプロイの工程を終えてよいか。`why` は足りないもの、`cd_result` は読んだ CD の結果（読まなければ None）、
-    `no_release_reason` はリリースしないで終える記録の理由。`waits` は、待てば判定が変わり得る断り（リリース記録がまだ無い・
-    CD の実行が無いか終わっていない）か。打ち直すかを呼び手が断りの文で決めずに済むよう、判定した側が決める。"""
+    `no_release_reason` はリリースしないで終える記録の理由。"""
 
     ok: bool
     why: str = ""
     cd_result: Optional[str] = None
     no_release_reason: Optional[str] = None
-    waits: bool = False
 
 
 class Unreadable(Exception):
-    """記録・CD の実行・設定を読めないか、待てば変わる理由で断った（`Verdict.waits`）。`kind` は結果の `cause.kind`。"""
+    """記録・CD の実行・設定を読めない。`kind` は結果の `cause.kind`。"""
 
     def __init__(self, kind: str, detail: str) -> None:
         super().__init__(detail)
@@ -140,7 +138,6 @@ def _cd_result(record: Found, ended: Optional[str]) -> Verdict:
         False,
         "CD の実行の結果が分からない（実行が無いか、完了していない）。完了を待って打ち直すか、"
         f"`CD の結果: {UNCONFIRMED}` を持つ手のリリース記録を置く",
-        waits=True,
     )
 
 
@@ -149,7 +146,7 @@ def judge_delivery(found: Sequence[Found], runs: Optional[Mapping[Optional[int],
 
     `runs` はリリースの PR（手の記録は None）→ 選んだ実行の結論。CD を読まないなら None。"""
     if not found:
-        return Verdict(False, "スプリントの PR とバージョンのリリース記録が無い。リリース記録を置いてから打ち直す", waits=True)
+        return Verdict(False, "スプリントの PR とバージョンのリリース記録が無い。リリース記録を置いてから打ち直す")
     refused = next((r for r in found if not r.stage.startswith(PRODUCTION)), None)
     if refused is not None:
         return Verdict(False, f"最新のリリース記録が本番でない（段階: {refused.stage}）。本番の記録を置いてから打ち直す")

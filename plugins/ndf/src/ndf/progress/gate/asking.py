@@ -612,9 +612,7 @@ def _write_pair(root: Path, v: run.View, q: Question, private: bool) -> Path:
     if q.target.binding() is not None and (stale or not shown.exists()):
         purpose = shows if q.gate == RELEASE_GATE else None
         issued = replace(q.target, material=None, presentation=uuid.uuid4().hex[:12], after_release=purpose)
-        # 提示の前に読んだマージの状態も同じ記録に置く。承認の対象の比較（`as_dict`）には入れない
-        saved = {**issued.as_dict(), PRESENTED_MERGED: q.target.merged}
-        with _private_temp(shown.parent, json.dumps(saved, ensure_ascii=False) + "\n") as tmp:
+        with _private_temp(shown.parent, json.dumps(issued.as_dict(), ensure_ascii=False) + "\n") as tmp:
             os.replace(tmp, shown)
     return path
 
@@ -633,9 +631,6 @@ def _private_temp(directory: Path, text: str) -> Iterator[str]:
 
 # 提示した承認の対象の保存先（承認資料の隣）
 PRESENTED_SUFFIX = ".target.json"
-# 提示した対象の記録の、提示の前に対象を読んだ時点で PR がマージ済みだったか。conductor が起動の前に、今のマージが提示の
-# 後に起きたかを決めるのに使う（ファイルの更新時刻は対象を読んだ後なので、その間のマージを提示の前と取り違える）
-PRESENTED_MERGED = "merged"
 # 承認資料の、本番へ反映され得ることを示す行（`ndf ci ask` の承認資料と同じ文）
 PRODUCTION_LINE = merge_approval.PRODUCTION_MATERIAL_LINE
 # デプロイの工程を閉じるための質問の承認資料の行（回答はマージの承認の証跡を書かない。#4520）

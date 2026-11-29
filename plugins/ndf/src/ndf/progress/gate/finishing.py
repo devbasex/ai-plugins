@@ -15,10 +15,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters import ci
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub, GitHubError
-from ndf.contracts import facts as contract_facts
 from ndf.contracts import result
 from ndf.core import merge_approval
 from ndf.progress import approval_decide, command, definition, delivery_decide, invoke, model, redo, reopening, run, stages, store
@@ -255,12 +253,7 @@ def _release_facts(a: argparse.Namespace, v: run.View, read: _StageOutput, cwd: 
     asked = delivery_check.Asked(record_pr, a.no_release, delivery_check.stage_reopened_time(v, a.stage))
     got = delivery_check.check(shared_hub(cwd), cwd, context, asked, reader)
     if not got.ok:
-        why = f"工程 {a.stage} を終えられない: {got.why}（読んだ PR #{record_pr}。別の PR は --record-pr <番号>）"
-        if got.waits:
-            # 待てば変わる断りは、打ち直す呼び手が文でなく停止理由で見分けられるようにする。CD の実行とその記録の待ちなので、
-            # CI の判定の表の「まだ結論が出ていない」の停止理由を使う
-            raise delivery_decide.Unreadable(str(contract_facts.value(ci.VERDICTS, ci.Verdict.PENDING, "cause")), why)
-        raise model.Refused(why)
+        raise model.Refused(f"工程 {a.stage} を終えられない: {got.why}（読んだ PR #{record_pr}。別の PR は --record-pr <番号>）")
     facts: dict[str, Any] = {RECORD_PR: record_pr}
     if a.no_release:
         facts.update({NO_RELEASE: True, NO_RELEASE_REASON: got.no_release_reason})

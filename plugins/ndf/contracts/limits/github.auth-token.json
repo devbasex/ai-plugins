@@ -1,7 +1,0 @@
-{
-  "summary": "環境変数に認証の値が無いときに打つ gh auth token の待ちの上限の秒。越えたら認証が無いのと同じく GitHubError で止め、待ちの上限を持つ呼び手（デプロイの工程の finish を打ち直すループなど）の期限を越えさせない",
-  "seconds": 30,
-  "read_by": [
-    "ndf.adapters.github"
-  ]
-}

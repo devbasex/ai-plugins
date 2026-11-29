@@ -113,14 +113,11 @@ def token() -> str:
     found = next((os.environ[name] for name in TOKEN_ENV if os.environ.get(name)), None)
     if found:
         return found
-    wait = limits.seconds("github.auth-token")
     try:
         cli_floor.refuse_old("gh", "gh", GitHubError)
-        done = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, check=False, timeout=wait)
+        done = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, check=False)
     except OSError as exc:
         raise GitHubError(f"gh を起動できない: {exc}") from None
-    except subprocess.TimeoutExpired:
-        raise GitHubError(f"gh auth token が {wait:g} 秒で終わらない（認証情報の保管先が応答しない）") from None
     if done.returncode != 0 or not done.stdout.strip():
         raise GitHubError("GitHub の認証が無い（GH_TOKEN も gh auth token も無い）")
     return done.stdout.strip()
