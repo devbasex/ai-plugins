@@ -239,12 +239,12 @@ graph TD
   | PR の状態 | 同じ承認の実行 | 振る舞い | `outputs.dispatch` |
   | --- | --- | --- | --- |
   | どれでも | 未完了の実行がある | 起動の要求を送らず、下の箇条の順で選んだ 1 件の実行の URL と ID を返す | `running` |
-  | マージ済み | 成功（`conclusion` が `success`）で終わった実行がある | 起動の要求を送らず、その実行の URL を返す | `done` |
-  | マージ済み | 成功で終わった実行が無い | 起動の要求を送る。起動した `release-steps merge` は、マージ済みからの再開（`Lander._resume_merged`）で、ベースへ戻す PR のマージと、不足した記録を補う | `dispatched` |
+  | マージ済み | PR のマージより後に成功（`conclusion` が `success`）で終わった実行がある | 起動の要求を送らず、その実行の URL を返す | `done` |
+  | マージ済み | PR のマージより後に成功で終わった実行が無い（マージより前に成功で終わった実行だけの場合を含む） | 起動の要求を送る。起動した `release-steps merge` は、マージ済みからの再開（`Lander._resume_merged`）で、ベースへ戻す PR のマージと、不足した記録を補う | `dispatched` |
   | 未マージで、キューにある | 完了した実行だけか、無い | 起動の要求を送らず、`next` にキューの完了を待つ `--wait-queue`（下の「起動した実行の特定と結果の受け取り」）を返す | `queued` |
   | 未マージで、キューに無い | 完了した実行だけか、無い（成功で終わった実行を含む） | 起動の要求を送る（同じ承認でのマージのやり直し） | `dispatched` |
 
-  - PR がマージ済みというだけでは `done` にしない。本番の PR をマージした直後に workflow が止まると、ベースへ戻す PR と記録が残るためである。`release-steps merge` は、マージ・ベースへ戻す PR のマージ・記録のすべてを終えたときだけ成功で終わる。この設計はこの終わり方を前提にし、試験で確かめる
+  - PR がマージ済みというだけでは `done` にしない。本番の PR をマージした直後に workflow が止まると、ベースへ戻す PR と記録が残るためである。成功で終わった実行も、PR のマージより前に終わったものは数えない。キューへ追加して成功で終わった実行は、キューがマージするより前に終わるので、戻す PR と記録を済ませていないためである。実行の終わった時刻は一覧の `updated_at`、PR のマージの時刻は PR の状態と同じ GraphQL で読む `mergedAt` で比べ、読み取りは増えない。`release-steps merge` は、マージ・ベースへ戻す PR のマージ・記録のすべてを終えたときだけ成功で終わる。この設計はこの終わり方を前提にし、試験で確かめる
   - 成功で終わったのに PR が未マージなのは、キューへ追加した後にキューの検査で外れた場合か、`release-steps merge` が承認待ちで何もせずに終わった場合である。前者だけを同じ承認で起動し直す。後者を起動し直しても同じ理由で止まり、起動の要求と workflow の実行が 1 回ずつむだになる（Value 2）
   - **同じ承認での起動し直しの上限**: 承認が有効なまま原因の残る失敗が続くと、表の `dispatched` の行と `--wait-run` を繰り返し、同じ承認のたびに起動の要求・ランナーの実行・待ちの CLI が 1 回ずつ増える（Value 2 の「繰り返しの上限に当たれば手を広げずにやめる」）。そこで、同じ承認の実行が既に 1 件以上完了している（起動し直しになる）ときは、起動の要求を送る前に次の 2 つを見る。どちらも、表を決めるために読んだ実行の一覧から数え、読み取りは増えない
     - 回数: 同じ承認で、取り消し（`cancelled`）以外で終わった実行の数が、上限（`contracts/limits/release.dispatch-retry.json` の回数。1 にする）を超えたら起動しない。PR が本番へ入った後に、戻す PR や記録を補う実行が失敗した場合も数える。PR がマージ済みかで数え方を分けると、マージの後に同じ原因で失敗し続ける実行が回数に入らず、通算の期限まで起動し直すためである。取り消しは同じ承認の重複の後始末なので数えない
@@ -259,9 +259,9 @@ graph TD
   - 試験では、承認の後にマージ先の設定を変えてから `dispatch-merge` を打つと、起動の要求を送らずに `approval_stale` と `outputs.stale: user` を返すことを確かめる。先の実行が成功で終わって PR が未マージでも、承認が有効でなければ起動し直さないことも確かめる
 - 起動の要求を送ってから実行が一覧に載るまでの数秒の間に打ち直した場合は、この確かめでは見分けられない。その場合に備え、テンプレートの workflow に、承認ごとの `concurrency`（`group` を `ndf-merge-<PR の番号>-<回答の正本のコメントの ID>` にし、`cancel-in-progress` は偽）を足す。[GitHub Actions の同時実行制御](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency) では、同じ `group` の実行中の 1 件は続き、待機できるのは 1 件だけで、待機中の実行は後から起動した実行で置き換わる（取り消される）
   - `group` に承認の ID まで入れるのは、置き換わって取り消されるのを同じ承認の重複した実行だけにするためである。最初に起動した実行は実行中のまま続き、取り消されない
-  - 待機していた実行は、先の実行が終わった後に動く。`concurrency` は重なりを直列にするだけで、2 件目の起動の要求とランナーの実行は防げない。そこで、共通の workflow（`ndf-release-reusable.yml`）の `merge` のジョブの最初のステップ（NDF の導入とチェックアウトより前）で、自分より前に作られた同じ `display_title` の実行が `success` で終わっていて、PR がマージ済みなら、それ以降のステップを飛ばして成功で終える。先の実行が失敗で終わったか、PR が未マージなら、これまでどおり `release-steps merge` へ進む。このステップの契約は次のとおりにする
+  - 待機していた実行は、先の実行が終わった後に動く。`concurrency` は重なりを直列にするだけで、2 件目の起動の要求とランナーの実行は防げない。そこで、共通の workflow（`ndf-release-reusable.yml`）の `merge` のジョブの最初のステップ（NDF の導入とチェックアウトより前）で、自分より前に作られた同じ `display_title` の実行が、PR のマージより後に `success` で終わっていれば、それ以降のステップを飛ばして成功で終える（PR のマージより前に終わった実行では飛ばさない。理由は上の表の「マージ済み」の 2 行と同じ）。先の実行が失敗で終わったか、PR が未マージなら、これまでどおり `release-steps merge` へ進む。このステップの契約は次のとおりにする
   - 動かす実行: `inputs.approval` が空でない `merge` の実行だけ（`if: inputs.approval != ''`）。空の実行（`merge_on` を書かない設定の手動の起動、ai-plugins の承認のコメントでの起動）では動かさず、読み取りも増やさない。初回の実行でも動く（自分が初回かは一覧を読むまで分からないため）
-  - 読むもの: (1) 実行の一覧 `GET /repos/{repo}/actions/workflows/{自分の workflow}/runs?event=workflow_dispatch&status=success&per_page=100`。自分の実行の作成時刻より前に作られ、`display_title` が自分と 1 字も違わない実行を探す。(2) 見つかったときだけ、PR の `GET /repos/{repo}/pulls/{番号}` の `merged`。実行の一覧の応答は PR がマージ済みかを持たないので、PR の状態は (2) で決める。見つからなければ (2) を打たない
+  - 読むもの: (1) 実行の一覧 `GET /repos/{repo}/actions/workflows/{自分の workflow}/runs?event=workflow_dispatch&status=success&per_page=100`。自分の実行の作成時刻より前に作られ、`display_title` が自分と 1 字も違わない実行を探す。(2) 見つかったときだけ、PR の `GET /repos/{repo}/pulls/{番号}` の `merged` と `merged_at`。実行の一覧の応答は PR がマージ済みかを持たないので、PR の状態は (2) で決め、見つかった実行の `updated_at` が `merged_at` より後かを比べる。見つからなければ (2) を打たない
   - トークンと権限: どちらも `github.token`（`GH_TOKEN: ${{ github.token }}`）で読む。`release_token` は書き込みの記録の信用に使う値で、読み取りに使う理由が無い。非公開のリポジトリで実行の一覧を読むには Actions の読み取りの権限が要る（[GitHub の実行一覧 API](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow) ）。そこで、共通の workflow の `merge` のジョブの `permissions` に `actions: read` を足す。呼び出される側のジョブの権限は、呼び出す側のジョブの権限を超えられない（[再利用可能な workflow の権限](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations) ）ので、テンプレート（`ndf-release.yml`）の `release` のジョブの `permissions` にも `actions: read` を足す。PR の読み取りは、既にある `pull-requests: write` で足りる
   - 移行: 権限を足したテンプレートは、上の「従来のテンプレートからの移行」の (1) で置き換える workflow に含める。置き換えずに `merge_on: dispatch` を書いた利用先では `approval` の入力の宣言が無く、起動の要求自体が拒まれるので、このステップが権限の無いまま動くことは無い
   - 読み取りに失敗したら（権限の不足を含む）、飛ばさずに `release-steps merge` へ進む。重複した実行は `release-steps merge` がマージ済みからの再開として扱うので、マージは重ならない。止めずに進むので、権限が足りないまま更新した利用先でも、承認後のマージは止まらない
@@ -283,16 +283,20 @@ graph TD
 
 - 起動の要求は、応答に実行の ID と URL を返す指定（`return_run_details: true`）を入れて送る（上の本文）。成功の応答は 2 つの形のどちらかで、どちらも受ける
   - `200` で `workflow_run_id` と `html_url` を持つ応答（github.com）: その値を `outputs.run_id`・`outputs.run_url` で返す（[GitHub REST API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event) ）
-  - `204` で本文の無い応答（`return_run_details` を宣言しない [GitHub Enterprise Server 3.19](https://docs.github.com/en/enterprise-server@3.19/rest/actions/workflows#create-a-workflow-dispatch-event) など）: 実行の ID が分からない。この場合に起動の要求を送り直せるコマンド（`--wait-run` を付けない `dispatch-merge`）を `next` に返すと、会話のセッションが打ち直したとき、初めの実行が一覧に載る前なら起動の要求と実行が 1 回ずつ増える。そこで、`next` には起動の要求を送らない `ndf release-steps dispatch-merge --repo <R> --pr <N> --approval <ID> --wait-listed --deadline <期限の時刻>` を返す
-  - `--wait-listed` は起動の要求を送らない。同じ承認の実行が実行の一覧に載るまで一覧を読み直し（見分け方は上の「`dispatch-merge` の打ち直し」と同じ）、載ったらその実行を `--wait-run` と同じく完了まで待つ。読み直しの間隔と上限は `--wait-run` と同じ（下の箇条）。上限まで載らなければ、`stopped`（`ci_pending`）で終え、`next` を返さない。理由には、起動を要求したが実行が見つからないことと、Actions の画面で確かめることを書く。承認を取り直さずに確かめ直す経路は、下の「期限切れや実行が見つからない後の確かめ直し」にある
+  - `204` で本文の無い応答（`return_run_details` を宣言しない [GitHub Enterprise Server 3.19](https://docs.github.com/en/enterprise-server@3.19/rest/actions/workflows#create-a-workflow-dispatch-event) など）: 実行の ID が分からない。この場合に起動の要求を送り直せるコマンド（`--wait-run` を付けない `dispatch-merge`）を `next` に返すと、会話のセッションが打ち直したとき、初めの実行が一覧に載る前なら起動の要求と実行が 1 回ずつ増える。そこで、`next` には起動の要求を送らない `ndf release-steps dispatch-merge --repo <R> --pr <N> --approval <ID> --wait-listed` を返す（`--deadline` を付けない理由は下の「期限の起点」）
+  - `--wait-listed` は起動の要求を送らない。同じ承認の実行が実行の一覧に載るまで一覧を読み直し（見分け方は上の「`dispatch-merge` の打ち直し」と同じ）、載ったらその実行を `--wait-run` と同じく完了まで待つ。読み直しの間隔は `--wait-run` と同じ（下の箇条）。載るまで読み直す上限は、`--deadline` を受けていればその時刻、受けていなければこのコマンドを始めた時刻に `ci_budget` の既定の秒を足した時刻とする。上限まで載らなければ、`stopped`（`ci_pending`）で終え、`next` を返さない。理由には、起動を要求したが実行が見つからないことと、Actions の画面で確かめることを書く。承認を取り直さずに確かめ直す経路は、下の「期限切れや実行が見つからない後の確かめ直し」にある
   - `running`・`done` でも、一覧で見つけた実行の ID と URL を同じ項目で返す
   - 試験では、`204` の応答で `outputs.run_id` を返さずに `next` に `--wait-listed` を返すこと、`--wait-listed` が起動の要求を 1 回も送らないことを確かめる
-- `dispatched` と `running` の結果は、`next` に `ndf release-steps dispatch-merge --repo <R> --pr <N> --approval <ID> --wait-run <実行の ID> --deadline <期限の時刻>` を返す。会話のセッションは、これを待ちのコマンドとして背景で 1 回起動する（`waiting.md` の待ち方）
+- `dispatched` と `running` の結果は、`next` に `ndf release-steps dispatch-merge --repo <R> --pr <N> --approval <ID> --wait-run <実行の ID> --deadline <期限の時刻>` を返す。ただし、同じ承認の最初の実行を自分が起動した `dispatched` では、`--deadline` を付けない（下の「期限の起点」）。会話のセッションは、これを待ちのコマンドとして背景で 1 回起動する（`waiting.md` の待ち方）
 - `--wait-run` は起動の要求を送らない。指定した実行が完了するまで、実行の状態を読む（`GET /repos/{repo}/actions/runs/{実行の ID}`）。読む間隔は、`ndf ci watch` の待ち（`adapters/ci.py` の待ちのループ）と同じ方針 `test-triage.check-wait`（最初の間隔・倍率・頭打ち）にし、同じループを使う。待つ上限は、同じく `contracts/templates/params.json` の `ci_budget` の既定の秒で、同じ承認の最初の実行の作成時刻から数える（上の「同じ承認での起動し直しの上限」の通算の期限と同じ時刻）。打ち直しや起動し直しで新しい `--wait-run` を打っても、上限は延びない
-  - `GET /repos/{repo}/actions/runs/{実行の ID}` が返すのは指定した実行の作成時刻だけで、同じ承認の最初の実行の作成時刻ではない。そこで、期限の時刻は待ちのコマンドが自分で求めず、`next` を組む `dispatch-merge` が `--deadline <期限の時刻（ISO 8601）>` で渡す。`--wait-run`・`--wait-listed`・`--wait-queue` はどれもこの値だけを期限に使う
-  - `dispatch-merge` は、表を決めるために読んだ実行の一覧から、同じ承認の実行のうち最も早い作成時刻を取り、`ci_budget` の既定の秒を足して期限にする。同じ承認の実行が一覧に無く、自分が起動の要求を送ったときは、要求を送る直前の時刻を起点にする。最初の実行はその後に作られるので、期限が延びる側へはずれない。一覧の読み取りは表を決める 1 回を使い、増えない
-  - 待ちのコマンドが別の待ちへ移るとき（`--wait-run` が取り消しを見つけて同じ承認の実行を引き直すとき、`--wait-listed` が載った実行を待つとき）は、受けた `--deadline` をそのまま使う。引き直しの一覧の読み取り（取り消し 1 回につき REST 1 回）は、これまでの契約のとおりで、期限のための読み取りは増えない
-  - 待ちのコマンドが `next` に待ちのフラグを付けない `dispatch-merge` を返したときは、その `dispatch-merge` が一覧から期限を決め直す。同じ承認の最初の実行から数えるので、同じ時刻になる
+  - **期限の起点**: 同じ承認のどのコマンドも、起点を「同じ承認の最初の実行の作成時刻」の 1 つに決め、そこに `ci_budget` の既定の秒を足した時刻を期限にする。この時刻は実行の一覧に残るので、初回でも、打ち直しでも、会話のセッションを入れ替えた後の再開でも、同じ値になる。起点を確かめられない場合だけ、下の箇条のとおり別の値を使うか、期限を使わずに返す
+  - 期限は `--deadline <期限の時刻（ISO 8601）>` で渡す。`--deadline` を受けたコマンドは、その値をそのまま使い、決め直さない。`next` に待ちのコマンドか、待ちのフラグを付けない `dispatch-merge` を返すときは、受けた値か自分で決めた値を `--deadline` に入れる。`GET /repos/{repo}/actions/runs/{実行の ID}` は指定した実行の作成時刻しか返さないので、`--deadline` を受けた `--wait-run` は起点を求め直さない
+  - `--deadline` を受けない `dispatch-merge` は、表を決めるために読んだ実行の一覧から、同じ承認の実行のうち最も早い作成時刻を起点にする。一覧の読み取りは表を決める 1 回を使い、増えない。会話のセッションを入れ替えた後の確かめ直し（下の「期限切れや実行が見つからない後の確かめ直し」）も、同じ一覧から同じ起点を得る
+  - 一覧に同じ承認の実行が無く、自分が起動の要求を送ったときは、最初の実行は自分が起動した実行である。まだ作成時刻を読めないので、`next` の待ちのコマンドに `--deadline` を付けない。`--deadline` を受けない `--wait-run` は、最初に読む実行の状態の `created_at` を起点にする。`--deadline` を受けない `--wait-listed` は、一覧に載った実行の作成時刻を起点にする。どちらも待つために読む値を使うので、読み取りは増えない。これらの待ちが以後に返す `next` には、決めた期限を `--deadline` で付ける
+  - 一覧に同じ承認の実行が無く、PR がキューにある（表の `queued` の行）ときは、起動しないので実行の作成時刻が得られない。このときは、PR がキューへ追加された時刻（PR の状態と同じ GraphQL で読む `mergeQueueEntry { enqueuedAt }`）を起点にし、`--wait-queue` の `next` に `--deadline` で渡す。キューへ追加した後の `ndf ci merge` の待ちと同じ起点で、読み取りは増えない
+  - 同じ承認の実行が一覧に無く、PR がキューにも無く、起動もしないとき（下の `--recheck`）は、待たないので期限を使わない
+  - 待ちのコマンドが別の待ちへ移るとき（`--wait-run` が取り消しを見つけて同じ承認の実行を引き直すとき、`--wait-listed` が載った実行を待つとき）は、受けた `--deadline` か、上の箇条で決めた期限をそのまま使う。引き直しの一覧の読み取り（取り消し 1 回につき REST 1 回）は、これまでの契約のとおりで、期限のための読み取りは増えない
+  - 受けた `--deadline` を過ぎた `dispatch-merge` は、表で起動の要求を送る行に当たっても送らず、`stopped`（`ci_pending`）で `next` を返さない。送っても、その後の待ちが直ちに期限に当たるだけだからである
 
   完了したら、PR の状態（設定の照会と同じ GraphQL 1 回で `merged`・`isInMergeQueue` を読む）と実行の結論で次のとおり返す
 
@@ -321,6 +325,8 @@ graph TD
 - 試験では、起動の応答の実行の ID が `outputs.run_id` と `next` の `--wait-run` に入ること、`--wait-run` が実行の結論と PR の状態ごとに上の表のとおり返すことを確かめる。実行が失敗で終わり PR がマージ済みのとき、`next` の `dispatch-merge` が起動の要求を送り、`release-steps merge` がマージ済みからの再開へ進むことを確かめる。`queued` の後の `--wait-queue` が、PR がマージされた場合と、キューから外れた場合のそれぞれで上の表のとおり返すことを確かめる。待ちは偽の時計で進め、本物の時間を待たない
   - 実行が終わった時点で PR が未マージでキューにある状態で `--wait-run` を完了させると、`queued` と `--wait-queue` の `next` を返し、起動し直しの `dispatch-merge` を返さないことを確かめる
   - 同じ承認で 1 件目の実行が失敗し、`dispatch-merge` が起動し直した 2 件目の実行を `--wait-run` で待つとき、`next` の `--deadline` が 1 件目の作成時刻から数えた時刻のままで、延びないことを確かめる
+  - 最初の起動の後に `--deadline` を付けずに返した `--wait-run` と `--wait-listed` が、待つ実行の作成時刻から期限を決めることを確かめる。その後に `--deadline` を付けずに打った `dispatch-merge` が、一覧から同じ期限を得ることも確かめる
+  - 同じ承認の実行が一覧に無いまま PR がキューにある状態で `dispatch-merge` を打つと、`--wait-queue` の `next` の `--deadline` が、キューへの追加時刻から数えた時刻になることを確かめる
 
 **リポジトリと PR 番号の固定**: `present` は、提示に使ったベースリポジトリ（`--repo` か、メインディレクトリの設定のリモートから解決した PR のベースリポジトリ）と PR 番号を、自分と `answer` が返すすべてのコマンドに `--repo <ベースリポジトリ> --pr <番号>` で入れる。対象は、回答のコマンド（`answer`）、写しを補うコマンド（`answer --resume`）、マージのコマンド（`ndf ci merge`・`dispatch-merge`）である。
 
