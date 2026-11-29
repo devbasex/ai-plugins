@@ -31,10 +31,15 @@ def _target(ref: str) -> tuple[str, Optional[str]]:
     return lane, (row if row else None)  # noqa: NDF501 ファイル: 計画の参照に行の名前が無ければレーン全体を指す
 
 
+def _rows_matching(rows: list[LaneRow], row: Optional[str]) -> list[LaneRow]:
+    """`after` の参照が指す行。行の名前（`row`）が無ければレーンの全行。"""
+    return [r for r in rows if row is None or r.key == row]
+
+
 def after_met(ref: str, lanes: Lanes) -> bool:
     """`after` の 1 つが満たされたか。行なら完了か中止、レーンなら全行が完了か中止。"""
     lane, row = _target(ref)
-    rows = [r for r in _rows_of(lanes, lane) if row is None or r.key == row]
+    rows = _rows_matching(_rows_of(lanes, lane), row)
     return bool(rows) and all(r.state in DONE_STATES for r in rows)
 
 
@@ -115,7 +120,7 @@ def _after_source_keys(rows: list[LaneRow], row: Optional[str], ended: bool) -> 
     行の指定（`row`）で終わっていない行も採るときは、順番表に無い名前でもそのまま返す（無い名前は `_after_errors` が知らせる）。
     """
     if ended:
-        return [r.key for r in rows if (row is None or r.key == row) and r.state in DONE_STATES]
+        return [r.key for r in _rows_matching(rows, row) if r.state in DONE_STATES]
     if row is not None:
         return [row]
     return [rows[-1].key] if rows else []
@@ -371,7 +376,7 @@ def _after_depth(view: PlanView) -> dict[str, int]:
 def _source_pending(ref: str, lanes: Lanes) -> bool:
     """`after` の 1 つが指す起点に、まだ始めていない行が残るか。"""
     lane, row = _target(ref)
-    return any(r.state == PENDING for r in _rows_of(lanes, lane) if row is None or r.key == row)
+    return any(r.state == PENDING for r in _rows_matching(_rows_of(lanes, lane), row))
 
 
 def wakeable_lanes(view: PlanView, lanes: Lanes, free: Optional[int] = None) -> list[tuple[str, str]]:
