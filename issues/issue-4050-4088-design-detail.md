@@ -271,6 +271,22 @@ plugins/ndf/
 | 登録した行の確定仕様化が途中で落ちた | 行は `spec` を占めたまま。打ち直しの `next` は同じ工程を続け、登録し直さない。行が中止されれば占有は消える |
 | 確定仕様化を終えた行が、次のフェーズに入る前に応答を終えた | 次の `next` で次のフェーズの `row_entered` を書くか行が終わるまで、確定仕様化を占める。同じ登録を待つ行は、そのときの読み直しで起動し直される |
 
+### 既存の部品の再利用
+
+確かめたのは main の `2d4ab4ebe`（2026-11-29）である。この節の後の表も同じ。
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `load_phases` | 工程の定義を読む `contracts.load_json`（`definition.py` の `_stage_docs` が使う）と、輪の検査の `graphlib.TopologicalSorter(...).prepare()`（`rules._after_errors` が使う） | `grep -n 'load_json\|contracts_dir' src/ndf/progress/definition.py`・`grep -rn 'TopologicalSorter' src/ndf` | 使う。読み込みも輪の検査も、今の 2 か所と同じ部品で書く |
+| `PhaseDef`・`HoldResult`・`HoldItem` | `stages.py`・`lane/types.py` の今の型 | `grep -n '@dataclass' src/ndf/progress/stages.py src/ndf/progress/lane/types.py` | 同じ中身の型は無い。今の型と同じく `@dataclass(frozen=True)` で足す |
+| `_phase_done`・`_entered` | `run.decide` が工程の状態を読む `View.rows` と `model.is_terminal` | `grep -n '^def ' src/ndf/progress/run.py`・`decide` の本文を読んだ | フェーズで工程を束ねて読む関数は無い。工程ごとの状態は `decide` と同じ `v.rows` と `model.is_terminal` で読む |
+| `Env.hold`・`Env.hold_all` | `Env.ended`（`lane_env` がレーンの関数へつなぐ欄。既定は何もしない） | `grep -n 'class Env' -A14 src/ndf/progress/run.py` | 使う。`ended` と同じ形の欄（既定は None を返す）として足す |
+| `phase_of`・`occupants` | `rules._live_lanes`・`_same_repo`・`_rows_of` | `grep -n '^def ' src/ndf/progress/lane/rules.py` | 使う。同じリポジトリかは `_same_repo` で、レーンの行は `_rows_of` で読む |
+| `spec_overlaps` | `rules.touch_hit`（`touches` の重なりの判定） | 同上 | 使う。確定仕様の登録の重なりも `touches` と同じ規則で比べる |
+| `phase_wait` | 規則から判定の関数を引く表 | `grep -rn 'exclusion\|phase_wait' src/ndf`（0 件） | 該当する部品は無い。判定の関数は、それぞれ `implementation_wait`・`spec_overlaps` を引く |
+| `enter_phase`・`hold_phases` | `lane.lock_plan`・`checked_write`・`sprint_row`、計画へ書く `plan._append` | `grep -n '^def ' src/ndf/progress/lane/__init__.py src/ndf/progress/plan/__init__.py` | 使う。排他は `lock_plan`、行の事象は `checked_write`、行の引き当ては `sprint_row` で行う |
+| `LaneRow.holding` | `LaneRow` の今の性質（`live`・`active`・`awaiting_next`） | `grep -n '@property' src/ndf/progress/lane/types.py` | 待ちの番号を比べる性質は無い。今の性質と同じ `@property` で足す |
+
 ### 単体テストの観点
 
 - `load_phases`: 値が次の 3 つと同じ。輪を作る表・表に無い `id` を指す表で断る
@@ -361,6 +377,17 @@ plugins/ndf/
 | `begin_implementation` と `lanes set`・`lane add`・`row add`・割り当て | 計画とレーンのステートマシン | 手順 3〜5 を 1 つのトランザクションにし、`lock_plan` の中で依存の確かめと書き込みを行う。Git の読み取りは排他の外（手順 2）だけ | 開始の前に落ちれば何も書かれず、待ちの行のまま起動し直しの候補に残る |
 | `begin_implementation` と耐久ワークフローの読み直し | 計画とレーンのステートマシン | 今の `lock_plan` | 読み直しは書いた後の状態を次の周で読む |
 
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `implementation_wait` | `rules.after_met`（`after` の 1 つを満たしたかの判定） | `grep -n '^def ' src/ndf/progress/lane/rules.py` | 使う。`after` の値ごとに `after_met` を呼ぶ |
+| `begin_implementation` | `lane.sprint_row`・`lock_plan`・`checked_write`、`Git.fetch_branch`・`Git.rev_parse` | `grep -n '^def ' src/ndf/progress/lane/__init__.py`・`grep -n 'def fetch_branch\|def rev_parse' src/ndf/adapters/git.py` | 使う。取得は `Git.fetch_branch`（宛先を明示した refspec）で、参照の読み取りは `Git.rev_parse` で行う |
+| `review_drift` | `lane._mark`（`record_resumed`・`record_answer` が行へ事象を 1 件書く形） | `sed -n '/^def _mark/,/^def record_answer/p' src/ndf/progress/lane/__init__.py` | 使う。`row_drift_reviewed` の組み立てを `_mark` に渡す |
+| `changed_paths` | `Git.changed_files(base, head, *options)`（`git diff --name-only -z <base>...<head>`） | `grep -n 'def changed_files\|def diff_between' src/ndf/adapters/git.py` | 使う。`base_sha` は取得した `<ref>` の祖先なので、3 点（`...`）の差分は 2 点（`..`）と同じになる。`-z` で読むので、日本語を含むパスも引用されない形で返る。打てなかったときの例外を `changed_paths` が受けて None を返す |
+| `drift` | `rules.touch_hit` | `grep -n 'def touch_hit' src/ndf/progress/lane/rules.py` | 使う |
+| `LaneRow.implementing`・`design_phase`・`awaiting_review` | `LaneRow` の今の性質 | `grep -n '@property' src/ndf/progress/lane/types.py` | 同じ判定の性質は無い。今の性質と同じ `@property` で足す |
+
 ### 単体テストの観点
 
 - `implementation_wait`: 行を指す `after`・レーンを指す `after`・行の無いレーンを指す `after`（満たさない）の 3 通り。`idle` を持ち `touches` が空のレーンは `after` を満たしてもマーカーを返す
@@ -433,6 +460,13 @@ plugins/ndf/
 - ラッパーの conductor がそのまま打つ `next`
 - オーガナイザーが打つ `next`
 - `work`
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `Env.peek` | `Env.ended`・`Env.in_lane`（`lane_env` が差し込む欄）と `lane.sprint_row` | `grep -n 'class Env' -A14 src/ndf/progress/run.py` | 使う。同じ形の欄として足し、レーンでは `sprint_row` で行を読む |
+| `_hold_report`・`_register_report`・`_drift_report` | 結果を組む `run._cmd`（次の手のコマンド）・`_metrics`・`_failed_report`（`result.stopped` の組み方） | `grep -n '^def _' src/ndf/progress/run.py` | 使う。`next` のコマンドは `_cmd`、`metrics` は `_metrics` を元に組み、結果の形は `_failed_report` と同じく `ndf.contracts.result` の関数で作る |
 
 ### 単体テストの観点
 
@@ -510,6 +544,14 @@ plugins/ndf/
 | 割り当てとオーガナイザーの `lane add`・`idle set`・`plan pause` | 計画のステートマシン | `assign_idle` の手順 1〜3 を 1 つのトランザクションにし、`lock_plan` の中で計画の状態と一覧の先頭を確かめ直す | 割り当ては `lane_added` 1 件で、課題が計画の行に入るので、再開しても同じ課題を 2 回足さない（手順 2 の確かめで外れる） |
 | 割り当てとほかの計画の起動 | マシンのスロット | 割り当てはスロットを使わない。行の開始は今の `admit.lock` | 次の読み直しで数え直す |
 | `complete_plan` と `refresh` の書き込み | 計画のステートマシン | どちらも `lock_plan` の中で読み直してから書く | 作り直しが先なら完了が外れ、完了が先なら作り直しが断られる |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `_assignable` | `run_decide._candidates`（計画の行の起動の手を作る） | `grep -n '^def ' src/ndf/progress/plan/run_decide.py` | `_candidates` は割り当ての判定を持たないので、そのままは使えない。`decide` が `_candidates` の結果が空のときだけ `_assignable` を呼ぶ |
+| `still_skipped` | 起動の失敗を覚える `RunState.failed` と、知らせを閉じたら外す規則 | `grep -n 'failed' src/ndf/progress/plan/run_decide.py` | `failed` は起動の手のキー（文字列）で持ち、一覧の項目の世代を持たないので使えない。`assign_failed` を別の欄に置き、この関数で世代を比べる |
+| `assign_idle` | 耐久ステップの `@durable.step` と、その形の `launch_lane`。レーンを足す `plan.add_lane` | `grep -n '@durable.step\|def launch_lane' src/ndf/progress/plan/run.py`・`grep -n 'def add_lane' src/ndf/progress/plan/__init__.py` | 使う。`launch_lane` と同じ形の耐久ステップにし、書き込みは `add_lane` で行う |
 
 ### 単体テストの観点
 
@@ -599,6 +641,19 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `refresh` | 読んだマイルストーン・項目の数・除いた数（計画の行・設計あり）・使い回したか | 結果 JSON の `metrics` | GitHub の token |
 | `assign_idle` | 割り当てた課題とレーンの名前 | 計画の `run.log` と `lane_added` の中身 | — |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `order` | 棚卸しの `ndf.domains.backlog.rank_decide.milestone_order`（マイルストーンを名前の先頭の連番の昇順に並べ、連番の無いものを後ろへ回す） | `grep -rn 'def milestone_order' src/ndf` | 使えない。`ndf.progress` は上の層の `ndf.domains` を import できない（`src/ndf/checks/rules.json` の `layers`）。連番の読み方も違い、`milestone_order` は先頭の任意の桁の数字を、`order` は先頭の 2 桁と空白を連番と読む |
+| `refresh` | `GitHub.nodes`（一括の読み取り）、`GitHub.open_heads`（開いた PR の一覧）、`GitHub._pages`（REST の一覧のページ送り。上限は `github.list-pages`）、棚卸しの `issues_gh.open_issues`、`Git.fetch_branch`、上限の設定を読む `limits.seconds`（`liveness` が `parallel-run.idle` を読む形） | `grep -n '    def ' src/ndf/adapters/github.py`・`grep -rn 'def open_issues' src/ndf`・`grep -rn 'limits.seconds' src/ndf/progress` | `nodes`・`Git.fetch_branch`・`limits.seconds` は使う。`open_heads` は head の SHA だけを返しブランチの名前を持たないので使えず、同じ `/pulls` の一覧を読んで `head.ref` を採る。`open_issues` は `ndf.domains` にあり、リポジトリの開いた課題をすべて読むので使えない。マイルストーンの課題の一覧と PR の一覧のページ送りは `_pages` と同じ規則で読む（未確認: `_pages` は `GitHub` の内部の関数で、今のコードでは `GitHub` の外から呼ぶ箇所が無い。公開の関数を足すなら `adapters/github.py` を設計の結果の触るファイルに足す必要がある） |
+| `adjust` | 計画のステートマシンへ書く `plan._append` | `grep -n '^def _append' src/ndf/progress/plan/__init__.py` | 使う |
+| `current`・`show` | 空きを数える `lane.machine.count` と上限の `named_cap.read` | `grep -n 'def count' src/ndf/progress/lane/machine.py` | `show` の空きは `count` と `named_cap.read` で求める。一覧を畳み込む部品は無いので、`current` は `fold_idle` の結果を読む |
+| `relist_pending` | `snapshot_of` が開いた知らせを `view.open_requests()` と `NOTICE_FIELDS` の項目で読む形 | `grep -n 'reported' src/ndf/progress/plan/run.py` | 使う。同じ突き合わせで知らせ `relist:<番号>` が閉じたかを読む |
+| `design_issues` | 設計書の名前から課題の番号を取り出す `ndf.core.issue_docs.design_issues`（正規表現 `DESIGN_FILE`。#4337 の決定 2 で「設計書のパスの形・名前に含む課題の番号を 1 か所で持つ」とした関数で、`ndf loop design-tests`・ドキュメント再構成・`records design check` が読む）と、設計ブランチの接頭辞の `model.branch_prefix` | `grep -rn 'design\.md\|-design' --include=*.py src/ndf`・`sed -n '1,40p' src/ndf/core/issue_docs.py` | 設計ブランチの側は `branch_prefix` を使う。設計文書の側は規則が違う。`issue_docs.design_issues` は `-design[^/]*\.md` で `-design-detail.md`・`-design-model.md` も数え、モデル文書の「設計文書の番号」は `-design.md` だけを数える（未確認: 既存の関数へ寄せて規則をそろえるか、規則を分けたまま新設するかは、モデル文書の規則と構成要素を変える設計の判断になる） |
+| `caller_actor` | `launch_records.unattended`（AI の子・人のいない実行・計画のレーン・外のオーガナイザーのレーンを見分ける） | `grep -n 'def unattended' src/ndf/adapters/launch_records.py` | 使う。(3) の判定はこの関数だけで行い、マーカーの一覧を写さない |
+| `_cmd_idle` | `plan/cli.py` の `_cmd_*` の振り分け | `grep -n '^def _cmd_' src/ndf/progress/plan/cli.py` | 使う。今の `_cmd_*` と同じ振り分けの表に足す |
 
 ### 単体テストの観点
 
