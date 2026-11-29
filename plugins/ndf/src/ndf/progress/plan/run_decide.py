@@ -62,7 +62,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, fields, replace
 from datetime import datetime, timezone
 from typing import Any, NamedTuple, Optional, Union
@@ -450,18 +450,18 @@ def _forget(state: RunState, work: dict[str, Any]) -> RunState:
     その作業の止まりの知らせのキー（`noticed`）を取り除く。`history` は目標の再設定の起動の回数の元なので変えない。"""
     sid, stall = work["sid"], liveness.notice_prefix(work["lane"], work["row"])
 
-    def keep(keys: tuple[str, ...]) -> tuple[str, ...]:
-        return tuple(k for k in keys if not _of_work(k, sid))
+    def keep(items: tuple[Any, ...], key: Callable[[Any], str] = lambda k: k) -> tuple[Any, ...]:
+        return tuple(i for i in items if not _of_work(key(i), sid))
 
     return replace(
         state,
         launched=keep(state.launched),
-        waits=tuple((k, n) for k, n in state.waits if not _of_work(k, sid)),
+        waits=keep(state.waits, lambda w: w[0]),
         tried=keep(state.tried),
-        attempts=tuple((k, n) for k, n in state.attempts if not _of_work(k, sid)),
+        attempts=keep(state.attempts, lambda a: a[0]),
         failed=keep(state.failed),
         final=keep(state.final),
-        unreported=tuple(u for u in state.unreported if not _of_work(u.key, sid)),
+        unreported=keep(state.unreported, lambda u: u.key),
         reported=keep(state.reported),
         noticed=tuple(k for k in state.noticed if not k.startswith(stall)),
     )
