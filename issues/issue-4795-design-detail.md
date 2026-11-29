@@ -410,13 +410,15 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `ConfigPair` | `core/release_config.py` | 新設 | `NamedTuple(base: FileAt, head: FileAt, pull: PullState, default_branch: str, strict_protected: bool)` | 1 回の応答から取った 2 つの設定と PR の状態 |
 | `PullState` | 同上 | 新設 | `NamedTuple(number, base_ref, head_ref, head_sha, merged, in_queue, merged_at, enqueued_at: Optional[str])` | 照会で読んだ PR の状態 |
-| `read_pair` | 同上 | 新設 | `(hub: GitHub, number: int, base_ref: str, head_sha: str) -> ConfigPair` | `branch_file_with` に HEAD の `.ndf/project.json`・PR の状態・既定のブランチ・従来の保護の `requiresStrictStatusChecks` を別名で載せて 1 回で読む |
+| `read_pair` | 同上 | 新設 | `(hub: GitHub, number: int, base_ref: str, head_sha: str) -> ConfigPair` | `branch_file_with` に HEAD の `.ndf/project.json`・PR の状態・既定のブランチ・従来の保護の `requiresStrictStatusChecks` を別名で載せて 1 回で読む。返すのは、応答の PR の状態と、その状態の `base_ref`・`head_sha` で読んだ設定の本文の組だけである |
+| `PairMoved` | 同上 | 新設 | `class PairMoved(GitHubError)` | 照会に使った `base_ref`・`head_sha` が、同じ応答の PR の状態と違った |
 | `reaches_production` | 同上 | 新設 | `(pair: ConfigPair, repo: str) -> bool` | マージ先と HEAD の両方の設定を `production_merge.judge` で判定し、どちらかが反映されるなら真 |
 | `release_differs` | 同上 | 新設 | `(pair: ConfigPair) -> bool` | 2 つの設定の `branch_strategy.release` が違うか |
 
 - `read_pair`
   - 副作用: GraphQL 1 回（`branch_file_with` の 1 回目の要求に収まる件数で選択を組む）
   - 事後条件: どのコマンドも、同じコマンドの中で 2 回目を打たない。本文と oid は同じ応答から取る
+  - 事後条件: 照会に使った `base_ref`・`head_sha` が、応答の `pull.base_ref`・`pull.head_sha` と 1 字も違えば、`ConfigPair` を返さずに `PairMoved` を送出する。照会の本文は呼び出し元が先に読んだ ref と SHA で選ぶので、その間に PR が更新されると、新しい PR の状態と古い HEAD の設定の組が返りうるためである。組が食い違ったまま返すと、利用者は新しい HEAD への質問として古い HEAD の届け先を示されたまま承認できる。照会は打ち直さず、呼び出し元が止まって、利用者か会話のセッションがコマンドを打ち直す
 
 ### 異常系の処理
 
@@ -424,6 +426,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `read_pair` | 照会の失敗 | ネットワーク・認証 | `branch_file_with` | 呼び出し元へ返す（`GitHubError`） | 呼び出し元ごとの失敗 | 打ち直せる |
 | `read_pair` | PR の状態が読めない | 応答に `pullRequest` が無い | 関数の中 | 止める（`GitHubError` を送出） | 同上 | 打ち直せる |
+| `read_pair` | 照会の間に PR が変わった | 呼び出し元が ref と SHA を読んだ後に、マージ先の付け替えか push があった | 応答の PR の状態と引数の比較 | 止める（`PairMoved`） | `present`・`answer`・`materials` は `stopped`（`refused`）、`ndf ci merge` は `TARGET_MOVED`、CD の判定は承認待ち。どれも理由に「照会の間に PR が更新された。打ち直す」と書く | そのまま打ち直せる（打ち直すと新しい ref と SHA で読む） |
 | `reaches_production` | 設定が読めない・本番の設定が無い | `unknown`・`unset` | `production_merge.judge` | 真を返す（反映されるとみなす） | 無し | — |
 
 ### 既存の部品の再利用
@@ -438,7 +441,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `read_pair`（`test_github_branch_file_with.py`） | 偽の GraphQL に届く要求が 1 回 | 選択の件数が上限の 1 つ手前 | 応答に PR が無いと送出する |
+| `read_pair`（`test_github_branch_file_with.py`） | 偽の GraphQL に届く要求が 1 回 | 選択の件数が上限の 1 つ手前 | 応答に PR が無いと送出する。応答の PR の `head_sha` か `base_ref` が引数と違うと `PairMoved` を送出し、組を返さない |
 | `reaches_production` | マージ先が手動だけで HEAD が自動を足すと真 | 両方とも手動だけで偽 | 片方が `unknown` で真 |
 
 ## 提示と回答（`trail.py`・`approval_decide.py`・`release/cli.py`）
