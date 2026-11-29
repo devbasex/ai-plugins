@@ -32,7 +32,7 @@
 | I4 | 計画 | 開発ループの行と、`after` を持たないレーンの行は、実装の手前で待たない | 今の振る舞いをテストで縛る |
 | I5 | 計画 | 触る場所の検査（I13）と課題の重なり（I19）の規則は変えない。スプリントの行では、レーン全体を指す `after` の辺を「実装の開始（`row_entered`（`implement`））」の前後で引く。「辺」は I13 の検査が前後の鎖として読むグラフの、行から行への向きである。起点（`after` が指すレーンか行）の末尾から辺を引く先は、設計中の行（未着手の行と、`row_started` に `gated` を持ちまだ実装の開始を記録していない実行中の行）だけである。ほかの行へは、起点の終わった行からだけ引く（決定 14） | 書き込みを断る（今のとおり） |
 | I6 | 計画 | 一覧の項目は、計画のどの行（終わった行を含む）にも無い課題だけである。割り当てたレーンの追加と一覧から外すことは同じトランザクションで行う | 読むときに計画の行の課題を除く |
-| I7 | 計画 | 1 回の読み直しで割り当てるのは高々 1 本で、計画の行で始められるもの（始める行・起動し直し）と終わったレーンを止める手があればそちらを先にする（決定 26）。一覧が空でないうちは計画を完了にしない。一覧を使う計画は、最後の行の終わりの後に取得を始めた作り直し（`idle_listed` の `ended_seq` が最後の `lane_row_ended` 以上）が済むまで完了にしない。済まないまま決まった時間を越えたら知らせ `relist_pending` を 1 回出す。作り直しは取得の世代（取得を始めたときに読んだ計画の最後の事象の番号と時刻）を記録し、排他の中で最後の `idle_listed` より古い世代の取得結果は書かない | 割り当てを打たない・完了を打たない |
+| I7 | 計画 | 1 回の読み直しで割り当てるのは高々 1 本で、計画の行で始められるもの（始める行・起動し直し）と終わったレーンを止める手があればそちらを先にする（決定 26）。一覧が空でないうちは計画を完了にしない。一覧を使う計画は、最後の行の終わりの後に取得を始めた作り直し（`idle_listed` の `ended_seq` が最後の `lane_row_ended` 以上）が済むまで完了にしない。済まないまま決まった時間（上限の設定 `contracts/limits/parallel-run.relist.json` の `seconds`、既定 600）を越えたら、耐久ワークフローが知らせ `relist_pending` を 1 回出す（下の「データ構造」の知らせの行）。作り直しは取得の世代（取得を始めたときに読んだ計画の最後の事象の番号と時刻）を記録し、排他の中で最後の `idle_listed` より古い世代の取得結果は書かない | 割り当てを打たない・完了を打たない |
 | I8 | 計画 | 範囲外（#4091。決定 15）。承認ゲートの回答を待つ行は、今のとおりラッパーが動いたまま稼働中に数える | — |
 | I9 | レーン | 実装の開始の記録（`row_entered`（`implement`））は 1 行に高々 1 件で、`after` と `touches` の検査と同じ計画の排他の中で書く。記録の後に実装の工程を始める | 検査を通らなければ書かず、待ちを書く |
 | I10 | 計画 | 1 回の読み直しで 1 行に打つ続きの手（回答の後の next・待ちの起動し直し・中止）は高々 1 つである。回答の後の next と待ちの起動し直しが同じ行で両方当たれば回答の後の next だけを打つ。続きの手はどれも、行を始めた起動の席のまま上限の判定を通さずに起動する（決定 15） | 手を 1 つに絞る |
@@ -75,7 +75,7 @@
 | フェーズの排他の判定（`rules.phase_wait`、新設） | 規則 → 判定の関数の表を引き、行がそのフェーズに入れないときの待つ先（`after_touches` は `implementation_wait`、`registered_paths` は登録の重なる行。ほかの規則は空）を返す（決定 16） |
 | 実装の待ちの判定（`rules.implementation_wait`、新設） | 行のレーンの `after` のうち満たしていない値と、一覧から割り当てたレーンの未確定の `touches` のマーカーを返す |
 | フェーズに入る記録（`lane.enter_phase`・`lane.hold_phases`、新設） | 計画の排他の中で `phase_wait` を確かめ、空なら `row_entered` を書き、そうでなければ書かずに待ちの候補を返す。候補の全部が待つときだけ `hold_phases` が排他の中で確かめ直して `row_held` と `lane_held` を 1 回で書く。実装のフェーズの枝は、変わったファイルと確認の要否を持つ |
-| 行を始める判定（`rules.next_row`・`wakeable_lanes`） | スプリントの行は `after` を見ずに始める。開発ループの行は今のとおり `after` を見る |
+| 行を始める判定（`rules.next_row`・`wakeable_lanes`） | スプリントの行は `after` を見ずに始める。ただし、`after` の起点のレーンにまだ始まっていない行が残るスプリントの行は、マシン全体の空きが 2 以上のときだけ始める（待つ行は席を返さないので、起点のためにスロットを 1 つ残す。決定 15 の代償）。開発ループの行は今のとおり `after` を見る |
 | 順序のグラフ（`rules._order_graph`） | スプリントの行のレーン全体を指す `after` の辺を、行ごとに、行の開始でなくその行の実装の開始の記録で切り替える |
 | 行の終わりの知らせ（`lane.end_row`） | `row_ended` と同じトランザクションで計画に `lane_row_ended` を書く |
 | 工程を始める箇所（`run._start`・`Env.hold`・`Env.hold_all`・`Env.peek`） | 行がまだ入っていないフェーズの工程を始める手前で `Env.hold` を呼ぶ。候補の全部が待つときだけ `Env.hold_all` で待ちを書き、待ちの結果を返す（`work` の続けての流しも止める）。確認が要る記録（`row_entered`（`implement`）の `review`）があり判断の記録が無ければ、工程を始めずに確認の結果を返す。CLI の `ndf progress wait` も `Env` を受け取り、`Env.peek` で行を DB だけで読む |
@@ -88,6 +88,7 @@
 | 書き手の判別（`plan/cli.py` の `caller_actor`、新設） | 環境変数のマーカー（`NDF_RELAY_PLAN`・`NDF_LANES_RUN`・`launch_records.unattended`）から書き手を決める（決定 23） |
 | 設計文書と設計ブランチの番号（`model.design_issues`、新設） | 設計文書の名前と設計ブランチの head から課題の番号を取り出す唯一の関数 |
 | 待ちの知らせ（`wait_decide.NOTICE_KINDS`） | `lane_held`・`lane_row_ended` を知らせに足す |
+| 作り直しの待ちの知らせ（`run_decide._after_observe`・`idle.relist_pending`・`plan.run` の `NOTICE_FIELDS`） | 一覧を使う計画で、最後の行の終わりの後の作り直しが決まった時間を越えても済まないとき、知らせ `relist_pending` を 1 回だけ書く（I7） |
 | 状態の表示（`plan._lane_items`） | レーンの `touches` と、行のフェーズと待ちを出す |
 | オーガナイザーの手順（`references/parallel.md`） | #4050 が提供する振る舞いだけを書く（決定 25） |
 
@@ -97,7 +98,7 @@
 flowchart TD
   subgraph K["コントラクト"]
     PT["フェーズの表 phases.json<br>と読み込み"]
-    LM["使い回しの秒<br>parallel-run.idle-reuse"]
+    LM["使い回しの秒・作り直しの待ちの秒<br>parallel-run.idle-reuse・relist"]
   end
   subgraph SP["スプリントの進行（ndf progress）"]
     DC["decide"]
@@ -131,7 +132,7 @@ flowchart TD
 
 **変えるのは次の 4 つで、行の状態は増やさない（待つ行は `running` のまま）。**
 
-- フェーズの表と上限の設定を 1 つずつ新設する
+- フェーズの表を 1 つと上限の設定を 2 つ新設する
 - 事象を 7 つ足す（レーンの `row_held`・`row_entered`・`row_drift_reviewed`、計画の `lane_held`・`lane_row_ended`・`idle_listed`・`idle_adjusted`）
 - 1 つの書き手を広げる（`lane_added` に `workflow`）
 - 1 つの中身を足す（`row_started` の `gated`）
@@ -151,6 +152,8 @@ flowchart TD
 | `row_started`（中身を足す） | レーン | conductor（今のとおり） | 今の中身に `gated: true`（フェーズの待ちを持つバージョンで始めた行）を足す | 行の `gated`。無い実行中の行は更新の前に始めた行で、I13 のグラフでは実装を始めた行と同じく扱う（安全側。決定 14） |
 | フェーズの表（新設。`contracts/workflow/phases.json`。事象ではない） | コントラクト | — | フェーズごとに `id`（`design`・`implement`・`release`・`spec`・`verify`・`retrospective`・`backlog`）・`name`（表示名）・`shared`（触る共有のものの 1 文）・`exclusion`（`none`・`after_touches`・`registered_paths`・`organizer_batch`）・`context`（`none`・`weak`・`medium`・`strong`）・`carrier`（`lane`・`organizer`）・`requires`（同じ行の中で先に終わっている必要があるフェーズの並び）。並びが表示の順 | `definition.py` が読み込み、工程の定義の `phase` がこの `id` のどれかか、無い（クリーンアップ）ことを確かめる。`ndf.schema.json` の `phase` の `enum` はこの表の `id` に合わせ、`required` から外す |
 | 使い回しの秒（新設。`contracts/limits/parallel-run.idle-reuse.json`） | 上限の設定 | — | `seconds`（既定 1800）・`read_by`（`ndf.progress.plan.idle`） | `refresh` が使い回しの判定で読む（I20） |
+| 作り直しの待ちの秒（新設。`contracts/limits/parallel-run.relist.json`） | 上限の設定 | — | `seconds`（既定 600。回答の後の next を止まりとみなす秒 `parallel-run.answer-next` と同じ長さで、オーガナイザーの手が遅れていると読む猶予）・`read_by`（`ndf.progress.plan.run`） | 耐久ワークフローの写し（`snapshot_of`）が、最後の `lane_row_ended` の時刻からこの秒を越えたかを求める（I7） |
+| 知らせ `relist_pending`（新しい事象ではない。計画の今の事象 `request_opened` の中身） | 計画 | workflow（耐久ワークフロー。今の `launch_failed`・`halt_failed` の知らせと同じ書き手） | `kind: relist_pending`・`relist`（`relist:<最後の lane_row_ended の番号>`）・`detail`（最後に終わった行と、打つコマンド `ndf lanes idle refresh <計画>`） | オーガナイザーへは、今の `request_opened` の知らせとして `ndf lanes wait` が返す。オーガナイザーは作り直してから、作り直しを待たないと決めたときは作り直さずに `ndf lanes request close` で閉じる。閉じると `idle.relist_pending` が偽になる |
 
 **今の一覧は、最後の `idle_listed` の項目から、計画のどれかの行の課題と `exclude` の課題を除き、`pin` の課題を `pin` を書いた順で先頭へ出したものである**（I6）。割り当ては `lane_added` で項目の課題を計画の行に入れるので、一覧から外す事象を別に持たない。
 
@@ -311,8 +314,8 @@ sequenceDiagram
 
 | 受け入れ条件・不変条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
-| #4050 の 1 | `after: [A]` の B のスプリントの行が、A の行が実行中で `touches` が重なっても `wakeable_lanes` に入り、耐久ワークフローが始めて設計のフェーズを流す。A と B が両方とも未着手のときに B を先に始めても `row start` が I13 で断られない。B の先頭の行が実装を始めた後に A へ未着手の行を足し、B の 2 行目を設計へ起動しても断られない | スプリントの行でも `after` を見るように戻すと落ちる。グラフの切り替えを行の開始のままにすると、B を先に始める順で落ちる。切り替えを先頭の行だけで決めると 2 行目で落ちる |
-| #4050 の 2・I1・I2 | `next` が最初の `implement` の工程（`standard` は実装、`light` は最初の工程）を始めず `held` を返し、`row_held` が 1 件。打ち直しても 1 件のまま。`ndf progress work` が境まで進むと止まり、`ndf progress wait` が `held` を `next` 無しで返す。一覧から割り当てたレーンは、`after` を満たしても `touches` が空なら待つ | 工程の名前で区切ると `light` と `operation` で落ちる。打ち直しのたびに書くと 2 件目で落ちる。未確定の `touches` を見ないと落ちる |
+| #4050 の 1 | `after: [A]` の B のスプリントの行が、A の行が実行中で `touches` が重なっても `wakeable_lanes` に入り、耐久ワークフローが始めて設計のフェーズを流す。A と B が両方とも未着手のときに B を先に始めても `row start` が I13 で断られない。上限 1・計画の並び B、A では A を先に始め、B は A の行が始まった後に始める。B の先頭の行が実装を始めた後に A へ未着手の行を足し、B の 2 行目を設計へ起動しても断られない | スプリントの行でも `after` を見るように戻すと落ちる。グラフの切り替えを行の開始のままにすると、B を先に始める順で落ちる。切り替えを先頭の行だけで決めると 2 行目で落ちる。空きで絞らずに B を先に始めると、上限 1 で A が始まらずに落ちる |
+| #4050 の 2・I1・I2 | `next` が最初の `implement` の工程（`standard`・`legacy-refactor`・`light` は実装、`operation`・`documentation` は計画）を始めず `held` を返し、`row_held` が 1 件。打ち直しても 1 件のまま。`ndf progress work` が境まで進むと止まり、`ndf progress wait` が `held` を `next` 無しで返す。一覧から割り当てたレーンは、`after` を満たしても `touches` が空なら待つ | 工程の名前で区切ると `light` と `operation` で落ちる。打ち直しのたびに書くと 2 件目で落ちる。未確定の `touches` を見ないと落ちる |
 | #4050 の 4・I9・I10 | 待つ先が空になった読み直しで、起動し直しの手が既存の席のまま（上限の判定を通さず、上限 1 をその行自身が使っていても）1 回だけ打たれる。空になる前は打たれない。`lanes set` で `touches` だけを合わせた後の読み直しで打たれる。起動が `attempts` 回続けて失敗するとオーガナイザーへ 1 回知らせ、打ち直さない。依存を確かめた後、`row_entered`（`implement`）を書く前に `lanes set` で満たしていない `after` を足すと、実装を始めず待ちになる。回答の後の next と待ちの起動し直しが同じ行で当たると手が 1 つ | 上限の判定を通すと上限 1 のテストで永久に待って落ちる。同じ待ちで 2 回打つと落ちる。`row_resumed` で待ちを解くと中断のテストで落ちる。確かめと記録を別のトランザクションにすると割り込みのテストで落ちる |
 | #4050 の 5 | 待ちの間に `touches` に当たるファイルを基のブランチへ足した後の `next` の `drift` にそのファイルが載り、当たらないファイルは載らない。待たなかった行は `drift` を持たない。`drift` が空でないとき最初の `next` は工程を始めず、`--drift-reviewed` の後にだけ始める。待ち始める前に追跡参照が古くても、待ち始める前に入った変更は載らない。リモート名が `origin` でない作業場所でも同じ | `base_sha` を見ずに全差分を出すと落ちる。取得せずに `rev-parse` すると古い参照のテストで落ちる。`origin` を決め打ちすると別名のリモートで落ちる |
 | #4050 の 6・I4 | `after` の無いレーン・満たしたレーン・計画の外のスプリントで、工程の順と `next` の結果が今と同じ（工程の並びの変更を除く） | 待ちの判定が `after` の有無に依らず書くと落ちる |
@@ -320,7 +323,7 @@ sequenceDiagram
 | #4050 の 8 | `ndf lanes status` のレーンに `touches`、待ちの行に `held`（待つ先・工程・時刻）が載る。`row_resumed` の後も `held` は残り、`row_entered`（`implement`）の後に消える | `row_held` の有無だけで決めると実装を始めた後の行で落ちる。`row_resumed` で消すと起動し直しの後に落ちた行で落ちる |
 | #4050 の 9 | 差し替えた GitHub で、`refresh` が計画の行に無く設計の無い開いた Issue だけを、先頭へ出した項目 → 連番 → 番号の順で並べ、外した項目を作り直しでも外したまま。まとめた設計文書（`issue-4049-4050-design.md`）の課題、設計ブランチの開いた PR の課題、一覧に混じった PR を除く。書き込みの呼び出しが 0 回 | 計画の行の課題を除かないと落ちる。設計 PR の開いた課題を残すと落ちる。並びを番号だけにすると連番の違う 2 件で落ちる |
 | #4050 の 10・I6・I18 | `show` が先頭へ出した項目を先に出し、割り当てで計画に入った課題を除き、`free` が上限 − 稼働中の数。conductor・workflow の書き手で `idle_listed`・`idle_adjusted` を書くと断られる | 書き手を見ないと落ちる |
-| #4088 の 4・I18 | 書き手のマーカーごとに CLI の `ndf lanes idle set`・`refresh` を打つ。`NDF_RELAY_PLAN`・`NDF_LANES_RUN`・`NDF_AI_CHILD` のどれかがある環境では `refused`、どれも無い環境では通る。`ndf lanes run` が起動した子のプロセスが `NDF_LANES_RUN` を受け継ぐ | `NDF_RELAY_PLAN` だけを見ると `NDF_LANES_RUN` の環境で落ちる。`ndf lanes run` がマーカーを置かないと子のプロセスのテストで落ちる。CLI が書き手を `organizer` に決め打ちすると落ちる |
+| #4088 の 4・I18 | 書き手のマーカーごとに CLI の `ndf lanes idle set`・`refresh` を打つ。`NDF_RELAY_PLAN`・`NDF_LANES_RUN`・`NDF_AI_CHILD`・`NDF_FACTORY_RUN`・`NDF_ORGANIZER_DIR` のどれかがある環境では `refused`、どれも無い環境では通る。`ndf lanes run` が起動した子のプロセスが `NDF_LANES_RUN` を受け継ぐ | `NDF_RELAY_PLAN` だけを見ると `NDF_LANES_RUN` の環境で落ちる。`ndf lanes run` がマーカーを置かないと子のプロセスのテストで落ちる。CLI が書き手を `organizer` に決め打ちすると落ちる |
 | #4050 の 11 | 実装の待ちに入ると `wait` が `lane_held` を 1 回返し、同じ番号の後の `wait` では返さない。行が終わると `wait` が `lane_row_ended` を返す | `NOTICE_KINDS` に足さないと落ちる。行の終わりで計画へ書かないと落ちる |
 | #4050 の 12・I7 | 空き 1 以上・一覧が空でない・始める行が無い読み直しで、先頭の課題のレーンが 1 本足され（`touches` 空・`after` は同じリポジトリの終わっていないレーンのすべて）、一覧から外れる。空き 0・一覧が空・`paused`・中止・始める行がある読み直しでは足さない。足したレーンは次の読み直しで設計から始まる。観測の後に `idle set --pin` か `plan pause` が入ると、割り当ては書かずに読み直しへ戻る。断られた課題は知らせが 1 回・打ち直しが 0 回で、次の読み直しで一覧の次の項目が割り当てられる | 割り当てを始める行より先にすると落ちる。1 回で 2 本足すと落ちる。`after` を空にすると I13 の検査で落ちる。観測のスナップショットから足すと割り込みのテストで落ちる |
 | #4088 の 3・I7 | 上限 1 で最後の行を終えたラッパーが動いていて一覧に次の課題があるスナップショットで、耐久ワークフローが先にそのラッパーを止め、止めた後の読み直しで割り当てを打つ。最後の行の後、作り直しが済むまで計画を完了しない | 割り当ての分岐を先に見ると空き 0 で眠り続けて落ちる。作り直しの前の空のスナップショットで閉じると落ちる |
