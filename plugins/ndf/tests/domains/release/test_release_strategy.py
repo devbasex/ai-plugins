@@ -391,12 +391,17 @@ def test_issue_3671_present_does_not_ask_again_when_the_head_has_an_answer() -> 
     assert shown.asked and approval_decide.REQUEST_MARK in hub.comments(7)[-1].body
 
 
-@pytest.mark.parametrize("writer", [trail.WRITER_LAND, trail.WRITER_GITHUB])
-def test_issue_3671_only_the_answer_writer_writes_the_answer(writer: str) -> None:
+@pytest.mark.parametrize(
+    ("writer", "changed"), [(trail.WRITER_LAND, {"merge": {"actor": "human"}}), (trail.WRITER_GITHUB, {"approval": {"via": "review"}})]
+)
+def test_issue_3671_only_the_answer_writer_writes_the_answer(writer: str, changed: dict) -> None:
     """#3671: 書き手が回答の手順でない設定では、回答の証跡を書かない（書き手を 2 つにしない）。"""
     hub = FakeHub(pulls={7: pull(head=H1)})
+    got = section("web-develop")
+    for key, value in changed.items():
+        got[key] = {**got[key], **value}
     with pytest.raises(trail.TrailError, match=writer):
-        trail.answer(hub, 7, "approved", trail.USER_BY, presented=trail.Shown(H1), writer=writer)
+        trail.answer(hub, 7, "approved", trail.USER_BY, presented=trail.Shown(H1), strategy=Strategy(got))
     assert hub.comments(7) == []
 
 

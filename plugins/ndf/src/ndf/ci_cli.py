@@ -257,8 +257,15 @@ def _judge_pr(hub: GitHub, pull: Pull) -> tuple[Verdict, Optional[str]]:
 
 
 def _approval(hub: GitHub, target: merge_approval.MergeTarget) -> Optional[merge_approval.MergeRow]:
-    """今の承認の対象への有効な承認の証跡（決定 7 の「証跡の判定」）。無ければ None。"""
-    return merge_approval.merge_judgment(merge_approval.merge_rows(hub, target.number, hub.viewer()), target)
+    """今の承認の対象への有効な承認の証跡（決定 7 の「証跡の判定」）。無ければ None。
+
+    `release-steps answer` が作った写しは、同じ一覧の SSOT と提示から元の回答を判定してから数える（#4795 の I1）。"""
+    viewer = hub.viewer()
+    if viewer.account_id <= 0:
+        raise merge_approval.TrailError(merge_approval.NO_LOGIN)
+    comments = hub.comments(target.number)
+    rows = merge_approval.counted_rows(comments, viewer)
+    return merge_approval.merge_judgment(rows, target, merge_approval.origin_states(comments, viewer, target))
 
 
 def _approval_material(target: merge_approval.MergeTarget, production: bool) -> str:
@@ -643,28 +650,6 @@ def _unchanged_target(args: argparse.Namespace, hub: GitHub, shown: dict) -> tup
     return now, None
 
 
-def _write_answer(hub: GitHub, record: dict, shown: dict, target: merge_approval.MergeTarget) -> dict:
-    """確かめを通った回答をマージの承認の証跡に書き、結果 JSON を組む。"""
-    answer = record.get("answer")
-    production = shown.get("production") is True
-    # 本番へ反映されないマージの承認は読む側が無いので、コメントを読まず投稿もしない。
-    # 却下は書く（同じ対象への先の承認を、設定が自動反映へ戻った後も取り消す）
-    if not production and answer == approval_words.APPROVED:
-        summary = f"#{target.number} は本番へ反映されないので、回答 {answer} の証跡は書かない"
-        metrics = {"answer": answer, "written": False}
-        return result.result(TOOL, result.OK, summary, items=_pr_item_list(target.number), metrics=metrics)
-    row = merge_approval.MergeRow(
-        str(answer),
-        merge_approval.USER_BY,
-        target,
-        production,
-        f"{record.get('run')}:{record.get('step')}:{record.get('presented_id')}",
-    )
-    written = merge_approval.write_merge_row(hub, row, hub.viewer())
-    summary = f"#{target.number} へ回答 {answer} のマージの承認の証跡を{'書いた' if written else '既に書いてあった'}"
-    return result.result(TOOL, result.OK, summary, items=_pr_item_list(target.number), metrics={"answer": answer, "written": written})
-
-
 def _answer(args: argparse.Namespace) -> dict:
     """プランの実行が書いた回答の記録を、提示した承認の対象と今の PR に照らしてから、マージの承認の証跡に書く
     （本番へ反映されないマージの承認は、照らすだけで書かない）。
@@ -680,7 +665,18 @@ def _answer(args: argparse.Namespace) -> dict:
     target, stopped = _unchanged_target(args, hub, shown)
     if target is None:
         return stopped
-    return _write_answer(hub, record, shown, target)
+    answer, production = str(record.get("answer")), shown.get("production") is True
+    record_id = f"{record.get('run')}:{record.get('step')}:{record.get('presented_id')}"
+    row = merge_approval.MergeRow(answer, merge_approval.USER_BY, target, production, record_id)
+    # 書くかの規則（本番へ反映されない承認は書かない・却下は書く・同じ記録は重ねない）は write_answer_row が持つ（決定 3）
+    written = merge_approval.write_answer_row(hub, row, hub.viewer(), production)
+    summaries = {
+        merge_approval.WRITTEN: f"#{target.number} へ回答 {answer} のマージの承認の証跡を書いた",
+        merge_approval.ALREADY: f"#{target.number} へ回答 {answer} のマージの承認の証跡を既に書いてあった",
+        merge_approval.NOT_REQUIRED: f"#{target.number} は本番へ反映されないので、回答 {answer} の証跡は書かない",
+    }
+    metrics = {"answer": answer, "written": written == merge_approval.WRITTEN}
+    return result.result(TOOL, result.OK, summaries[written], items=_pr_item_list(target.number), metrics=metrics)
 
 
 def main(argv: list[str]) -> int:
