@@ -1,4 +1,4 @@
-"""レビューした HEAD と、実際に読んだ PR の確認（`drive.py` から分けた。#4369）。
+"""レビューした HEAD と、実際に読んだ PR の確認と、差分の比較元と MVV を読むブランチの決め方（`drive.py` から分けた。#4369・#3702）。
 
 `--reviewed-pr-out` を受けた呼び手は、ここが返した PR だけを「レビューが読んだ PR」として扱う。確かめられない回は None を返す。
 """
@@ -6,9 +6,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import Any, Optional, Protocol
+from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import git
+from ndf.core.converge import worktree
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import store, threads
 from ndf.domains.crossreview.settings import DriveStopped, RunConfig
@@ -120,3 +121,48 @@ def check_base_source(cfg: RunConfig, reader_for: Optional[Callable[[int], threa
             f"リモート {remote} の取得元（{fetched or '不明'}）が PR #{pr} のベースリポジトリ {target or '（不明）'} と"
             f"一致すると確かめられないので、マージ先 {branch} を比較元にできない",
         )
+
+
+def _merge_target(cfg: RunConfig, reader_for: Optional[Callable[[int], threads.Reader]]) -> str:
+    """PR のマージ先のブランチを GitHub から読む。読めなければ担当の起動前に止める。
+
+    `--base` がコミット（SHA・タグなど）のとき（理由は `worktree.fetch_base`）と `follow_base` の起動（#3702）だけ使う。
+    """
+    pr = store.state_pr(cfg.state_dir, cfg.pr).current_pr
+    if reader_for is None:
+        raise DriveStopped("precondition", f"PR #{pr} のマージ先のブランチを読む口が無い")
+    try:
+        return reader_for(pr).base()
+    except Exception as exc:
+        # 認証・通信・応答のどの失敗でも、MVV と比較元を決められないので止める
+        raise DriveStopped("precondition", f"PR #{pr} のマージ先のブランチを読めないので、MVV と比較元を決められない: {exc}") from exc
+
+
+class Based(NamedTuple):
+    """起動の始めの同期の結果と、MVV を読むブランチ・差分の比較元のコミット・使ったリモート名。"""
+
+    synced: worktree.SyncResult
+    branch: str
+    commit: str
+    remote: str
+
+
+def synced_base(cfg: RunConfig, g: git.Git, reader_for: Optional[Callable[[int], threads.Reader]]) -> Based:
+    """PR のブランチと MVV を読むブランチを 1 回で取得して同期する（ブランチの決め方は `worktree.fetch_base`）。
+
+    `--base` がブランチなら、その先頭のコミットが MVV を読む先で、差分の比較元でもある。コミットなら、比較元はそのコミットの
+    まま、MVV は PR のマージ先から読む（スプリントブランチへ単位の PR を集めた後のレビューは、集めた時点のコミットを渡す）。
+    `follow_base` なら `--base` を使わず PR の今のマージ先を取得し、MVV を読む先と比較元にする（#3702）。
+    """
+    remote = g.remote()
+
+    def sync(branch: str) -> worktree.SyncResult:
+        return worktree.sync_worktree(g, cfg.branch, remote, base_branch=branch)
+
+    if cfg.follow_base:
+        branch = _merge_target(cfg, reader_for)
+        check_base_source(cfg, reader_for, g, remote, branch)
+        synced = sync(branch)
+        return Based(synced, branch, synced.base, remote)
+    synced, base = worktree.fetch_base(g, cfg.base, remote, sync, lambda: _merge_target(cfg, reader_for))
+    return Based(synced, base.branch, base.commit if base.commit is not None else synced.base, remote)

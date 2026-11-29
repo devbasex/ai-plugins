@@ -20,7 +20,7 @@ from ndf.contracts import result
 from ndf.core import branch_strategy
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import units_files
-from ndf.progress import command, design_record, run_view, store
+from ndf.progress import command, design_record, run_view, settings_roots, store
 from ndf.progress.units_invoke import DESIGN_SYNC_FILE, released_branches
 
 # 反映する文書の名前（名前の番号の並びが課題）
@@ -99,7 +99,7 @@ def destination_errors(
 
 def _worktree_strategy(git: Git) -> branch_strategy.Strategy:
     root = git.toplevel()
-    return branch_strategy.of_project(command.ndf_settings_in(root, command.PROJECT_FILE))
+    return branch_strategy.of_project(settings_roots.ndf_settings_in(root, command.PROJECT_FILE))
 
 
 def outgoing_errors(git: Git, tip: str, head: str, allowed: Sequence[str]) -> list[str]:

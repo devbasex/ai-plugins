@@ -32,7 +32,6 @@ import argparse
 import contextlib
 import contextvars
 import functools
-import json
 import subprocess
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
@@ -48,7 +47,7 @@ from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, facts, internal, limits, result
 from ndf.core import branch_strategy, durable
 from ndf.progress import definition, model, stages, store
-from ndf.progress.settings_roots import roots_once, settings_root
+from ndf.progress.settings_roots import ndf_settings, ndf_settings_path, read_json, settings_file_at, roots_once, settings_root
 from ndf.testing import means
 
 # 結果 JSON の tool の名前はサブコマンドの名前（パッケージの名前）と同じ
@@ -91,34 +90,6 @@ def repo_id(cwd: Path, root: Path) -> str:
     except GitError:
         # リモートの無いリポジトリはメインディレクトリで識別する
         return str(root.parents[2])
-
-
-def read_json(path: Path, failure: str = "を JSON として読めない") -> Any:
-    """`path` の JSON。読めなければ `"{path} {failure}: 理由"` の `ContractError`。"""
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise contracts.ContractError(f"{path} {failure}: {exc}") from exc
-
-
-def ndf_settings_path(cwd: Path, name: str) -> Path:
-    """リポジトリの根の設定のファイルのパス。"""
-    return settings_root(cwd) / name
-
-
-def _read_ndf_settings(path: Path) -> dict[str, Any]:
-    raw = read_json(path, "を読めない") if path.exists() else {}
-    return raw if isinstance(raw, dict) else {}
-
-
-def ndf_settings(cwd: Path, name: str) -> dict[str, Any]:
-    """リポジトリの根の設定のファイル。無いか、オブジェクトでなければ空。JSON として読めなければ `ContractError`。"""
-    return _read_ndf_settings(ndf_settings_path(cwd, name))
-
-
-def ndf_settings_in(root: Path, name: str) -> dict[str, Any]:
-    """解決済みのリポジトリの根 `root` の設定のファイル（`ndf_settings` と同じ読み方で、根を git で求め直さない）。"""
-    return _read_ndf_settings(root / name)
 
 
 # --- 工程の定義の条件（`when`）の語のうち、ステートマシンの外（git の差分と設定のファイル・スプリントの文脈）から求める語 ---
@@ -407,7 +378,7 @@ def facts_of(words: tuple[str, ...], context: Mapping[str, Any], cwd: Path) -> d
 def _declared(cwd: Path) -> dict[str, Any]:
     """`.ndf/project.json` の `workflow.stages`（工程の名前 → 有効と理由）。ファイルか項目が無ければ空。"""
     path = ndf_settings_path(cwd, PROJECT_FILE)
-    raw = _read_ndf_settings(path)
+    raw = settings_file_at(path)
     workflow = raw.get("workflow")
     declared = workflow.get("stages") if isinstance(workflow, dict) else None
     if not isinstance(declared, dict):

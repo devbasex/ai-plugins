@@ -15,7 +15,7 @@ from ndf import contracts, identity
 from ndf.adapters.git import Completed, Git, GitError
 from ndf.contracts import causes
 from ndf.core import durable
-from ndf.progress import command, definition, invoke, model, stages, store
+from ndf.progress import command, definition, invoke, model, settings_roots, stages, store
 
 pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
 
@@ -607,7 +607,7 @@ def test_settings_root_resolves_each_workdir_once_inside_roots_once(tmp_path, mo
     with command.roots_once():
         with command.roots_once():  # 入れ子は外の範囲を引き継ぐ
             assert command.settings_root(tmp_path) == tmp_path
-        assert command.ndf_settings_path(tmp_path / ".", "x.json") == tmp_path / "x.json"
+        assert settings_roots.ndf_settings_path(tmp_path / ".", "x.json") == tmp_path / "x.json"
     assert len(calls) == 1
     assert command.settings_root(tmp_path) == tmp_path and len(calls) == 2
 

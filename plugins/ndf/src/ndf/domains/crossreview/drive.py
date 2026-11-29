@@ -245,52 +245,7 @@ class _Prior(NamedTuple):
     pr: Optional[threads.ReadPr] = None
 
 
-def _merge_target(cfg: RunConfig, reader_for: Optional[ReaderFor]) -> str:
-    """PR のマージ先のブランチを GitHub から読む。読めなければ担当の起動前に止める。
-
-    `--base` がコミット（SHA・タグなど）のとき（理由は `worktree.fetch_base`）と `follow_base` の起動（#3702）だけ使う。
-    """
-    pr = store.state_pr(cfg.state_dir, cfg.pr).current_pr
-    if reader_for is None:
-        raise DriveStopped("precondition", f"PR #{pr} のマージ先のブランチを読む口が無い")
-    try:
-        return reader_for(pr).base()
-    except Exception as exc:
-        # 認証・通信・応答のどの失敗でも、MVV と比較元を決められないので止める
-        raise DriveStopped("precondition", f"PR #{pr} のマージ先のブランチを読めないので、MVV と比較元を決められない: {exc}") from exc
-
-
-class _Based(NamedTuple):
-    """起動の始めの同期の結果と、MVV を読むブランチ・差分の比較元のコミット・使ったリモート名。"""
-
-    synced: worktree.SyncResult
-    branch: str
-    commit: str
-    remote: str
-
-
-def _sync(cfg: RunConfig, g: git.Git, reader_for: Optional[ReaderFor]) -> _Based:
-    """PR のブランチと MVV を読むブランチを 1 回で取得して同期する（ブランチの決め方は `worktree.fetch_base`）。
-
-    `--base` がブランチなら、その先頭のコミットが MVV を読む先で、差分の比較元でもある。コミットなら、比較元はそのコミットの
-    まま、MVV は PR のマージ先から読む（スプリントブランチへ単位の PR を集めた後のレビューは、集めた時点のコミットを渡す）。
-    `follow_base` なら `--base` を使わず PR の今のマージ先を取得し、MVV を読む先と比較元にする（#3702）。
-    """
-    remote = g.remote()
-
-    def sync(branch: str) -> worktree.SyncResult:
-        return worktree.sync_worktree(g, cfg.branch, remote, base_branch=branch)
-
-    if cfg.follow_base:
-        branch = _merge_target(cfg, reader_for)
-        reviewed_pr.check_base_source(cfg, reader_for, g, remote, branch)
-        synced = sync(branch)
-        return _Based(synced, branch, synced.base, remote)
-    synced, base = worktree.fetch_base(g, cfg.base, remote, sync, lambda: _merge_target(cfg, reader_for))
-    return _Based(synced, base.branch, base.commit if base.commit is not None else synced.base, remote)
-
-
-def _snapshot(cfg: RunConfig, based: _Based) -> mvv.Snapshot:
+def _snapshot(cfg: RunConfig, based: reviewed_pr.Based) -> mvv.Snapshot:
     """同期で取得したコミットの MVV を読む。読めなければ、MVV を確かめないレビューにならないよう担当の起動前に止める（#4076）。"""
     try:
         return mvv.of_base(cfg.worktree, based.branch, based.synced.base, cfg.worktree)
@@ -301,7 +256,7 @@ def _snapshot(cfg: RunConfig, based: _Based) -> mvv.Snapshot:
 def _start(cfg: RunConfig, reader_for: Optional[ReaderFor], clean: report_decide.Cleaner) -> _Run:
     worktree.registration(cfg.worktree)
     g = git.Git(cfg.worktree)
-    based = _sync(cfg, g, reader_for)
+    based = reviewed_pr.synced_base(cfg, g, reader_for)
     synced = based.synced
     if synced.conflicts:
         raise DriveStopped("precondition", worktree.conflict_detail(synced))

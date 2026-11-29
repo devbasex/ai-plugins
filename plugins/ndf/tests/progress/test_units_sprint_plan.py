@@ -1,4 +1,4 @@
-"""工程「実装」の呼び出しに持たせるスプリントの保存した状態（`run.sprint_plan`。#3702 の決定 11）。"""
+"""工程「実装」の呼び出しに持たせるスプリントの保存した状態（`units_guard.sprint_plan`。#3702 の決定 11）。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ndf.progress import design_record, model, run, run_view, stages
+from ndf.progress import design_record, model, run, run_view, stages, units_guard
 
 
 def _view(gated: bool, optional: tuple[str, ...], per_unit: bool = True) -> tuple[run_view.View, stages.StageDef]:
@@ -49,7 +49,7 @@ def context(monkeypatch):
 def test_the_implement_stage_gets_the_approval_and_the_omitted_plans(tmp_path, gated, record):
     view, impl = _view(gated, ("branch", "plan_omitted"))
 
-    got = run.sprint_plan(view, impl, tmp_path)
+    got = units_guard.sprint_plan(view, impl, tmp_path)
 
     assert got is not None
     assert (got.required, got.record, got.omitted, got.new_definition) == (gated, record, (4,), True)
@@ -60,6 +60,6 @@ def test_the_implement_stage_gets_the_approval_and_the_omitted_plans(tmp_path, g
 def test_an_older_definition_is_told_apart_and_other_stages_get_nothing(tmp_path):
     view, impl = _view(False, ("branch",))
 
-    assert run.sprint_plan(view, impl, tmp_path).new_definition is False
+    assert units_guard.sprint_plan(view, impl, tmp_path).new_definition is False
     view, impl = _view(False, ("branch",), per_unit=False)
-    assert run.sprint_plan(view, impl, tmp_path) is None
+    assert units_guard.sprint_plan(view, impl, tmp_path) is None

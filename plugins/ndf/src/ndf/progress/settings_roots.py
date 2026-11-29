@@ -1,4 +1,4 @@
-"""設定を読むリポジトリの根を、1 回の判定の中で作業場所ごとに 1 回だけ求める（#4513）。
+"""設定を読むリポジトリの根を、1 回の判定の中で作業場所ごとに 1 回だけ求め、根の設定のファイルを読む（#4513）。
 
 工程の条件の判定（`ndf.progress.command`）は、ブランチ戦略の設定と `docs`・`test` の設定を同じ作業場所の根から読む。
 """
@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import json
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
+from ndf import contracts
 from ndf.adapters.git import Git
 
 # `roots_once` の中で求めた根: 作業場所 → 根。範囲の外では None で、覚えない
@@ -47,3 +49,31 @@ def settings_root(cwd: Path) -> Path:
     if key not in held:
         held[key] = Git(cwd).toplevel()
     return held[key]
+
+
+def read_json(path: Path, failure: str = "を JSON として読めない") -> Any:
+    """`path` の JSON。読めなければ `"{path} {failure}: 理由"` の `ContractError`。"""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise contracts.ContractError(f"{path} {failure}: {exc}") from exc
+
+
+def ndf_settings_path(cwd: Path, name: str) -> Path:
+    """リポジトリの根の設定のファイルのパス。"""
+    return settings_root(cwd) / name
+
+
+def settings_file_at(path: Path) -> dict[str, Any]:
+    raw = read_json(path, "を読めない") if path.exists() else {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def ndf_settings(cwd: Path, name: str) -> dict[str, Any]:
+    """リポジトリの根の設定のファイル。無いか、オブジェクトでなければ空。JSON として読めなければ `ContractError`。"""
+    return settings_file_at(ndf_settings_path(cwd, name))
+
+
+def ndf_settings_in(root: Path, name: str) -> dict[str, Any]:
+    """解決済みのリポジトリの根 `root` の設定のファイル（`ndf_settings` と同じ読み方で、根を git で求め直さない）。"""
+    return settings_file_at(root / name)

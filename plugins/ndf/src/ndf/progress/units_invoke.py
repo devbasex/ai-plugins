@@ -44,7 +44,8 @@ from ndf.core.plan import runner as plan_runner
 from ndf.core.plan.review_units_decide import PlanDoc, Unit, UnitsUnreadable, acceptance_args, has_units, lineup, unit_key
 from ndf.core.plan.transition_decide import USAGE_LIMIT
 from ndf.progress import issue_values, refactor_values, units_flow, units_queue
-from ndf.progress.command import PROJECT_FILE, ndf_settings_in
+from ndf.progress.command import PROJECT_FILE
+from ndf.progress.settings_roots import ndf_settings_in
 from ndf.progress.issue_values import UNITS_DIR, UNITS_FILE
 from ndf.progress.plan_runs import SprintPlan, StageResult, StageRun, UnitsStopped
 from ndf.testing import scoped

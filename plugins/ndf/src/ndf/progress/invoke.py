@@ -68,7 +68,8 @@ from ndf.progress import (
     stages,
     units_invoke,
 )
-from ndf.progress.command import PROJECT_FILE, FactUnknown, ndf_settings, unreviewed_range
+from ndf.progress.command import PROJECT_FILE, FactUnknown, unreviewed_range
+from ndf.progress.settings_roots import ndf_settings
 from ndf.progress.input_errors import (  # 呼び手は invoke の名前で受ける
     ApprovalRecordMissing,  # noqa: F401
     KindInputsMissing,  # noqa: F401
