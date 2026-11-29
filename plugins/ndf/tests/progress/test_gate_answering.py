@@ -11,7 +11,7 @@ import pytest
 
 from ndf.adapters.github import GitHubError, Viewer
 from ndf.core import merge_approval
-from ndf.progress import carry, command, folding, gate, model, run
+from ndf.progress import carry, command, gate, model, run
 from ndf.progress.gate import answering, asking
 
 import scenes
