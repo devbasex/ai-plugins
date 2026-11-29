@@ -12,6 +12,7 @@ import os
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
@@ -115,12 +116,13 @@ def github_observe(cwd: Path, root: Path, hub: Optional[Callable[[], GitHub]] = 
 
 
 class Post(Protocol):
-    """マージの承認の証跡を書く口（行を渡し、書いたら真、重なる証跡が既にあれば偽）。`resend` は DB に記録済みの回答の送り直し。"""
+    """マージの承認の証跡を書く口（行を渡し、書いたら真、重なる証跡が既にあれば偽）。`resend` は DB に記録済みの回答の
+    送り直しで、その回答を記録した時刻（新しい回答は None）。"""
 
-    def __call__(self, row: merge_approval.MergeRow, *, resend: bool = False) -> bool: ...
+    def __call__(self, row: merge_approval.MergeRow, *, resend: Optional[datetime] = None) -> bool: ...
 
 
-def no_post(row: merge_approval.MergeRow, *, resend: bool = False) -> bool:
+def no_post(row: merge_approval.MergeRow, *, resend: Optional[datetime] = None) -> bool:
     """証跡を書かない口（PR を読まないテストと、承認の対象を持たない質問）。"""
     return False
 
@@ -131,22 +133,30 @@ def github_post(cwd: Path, hub: Optional[Callable[[], GitHub]] = None) -> Post:
     `observe` と同じ GitHub を渡せば、設定の読み取りで読んだ利用者を使い、利用者の読み取りを増やさない。
     書けない（利用者のアカウント ID を読めない・値が不正）なら `model.Refused`（回答は記録しない）。
 
-    記録済みの承認の送り直し（`resend`）は、同じ対象への利用者の最新の証跡が却下なら書かずに `model.Refused`。
-    `ndf ci answer` で書いた却下はステートマシンに残らないので、送り直しが古い承認を却下より新しい行にしないよう、
-    重なりを確かめるのと同じコメントの読み取りで、`ndf ci merge` が数えるのと同じ証跡（token の利用者の未編集のコメント）を見る。"""
+    記録済みの承認の送り直し（`resend`）は、その承認を記録した後に同じ対象への利用者の却下が書かれていれば、書かずに
+    `model.Refused`。`ndf ci answer` で書いた却下はステートマシンに残らず、利用者の個人の token で書けば送り直す token と
+    アカウントが違うので、重なりを確かめるのと同じコメントの読み取りで、書き手を問わずに却下の行を見る
+    （`merge_approval._rejected_after`）。承認より前の却下では断らない。
+
+    送り直しで token のアカウント ID を読めないときの `model.Refused` は、利用者の却下と別の文で返す（承認し直しても直らない）。"""
     get_hub = shared_hub(cwd, hub)
 
-    def post(row: merge_approval.MergeRow, *, resend: bool = False) -> bool:
+    def post(row: merge_approval.MergeRow, *, resend: Optional[datetime] = None) -> bool:
         made = get_hub()
-        guard = resend and row.answer == approval_words.APPROVED
+        since = resend if row.answer == approval_words.APPROVED else None
         try:
-            return merge_approval.write_merge_row(made, row, made.viewer(), latest_only=not resend, yield_to_user=guard)
+            return merge_approval.write_merge_row(made, row, made.viewer(), latest_only=resend is None, answered_at=since)
         except merge_approval.UserRejected as exc:
             raise model.Refused(
-                f"記録済みの承認の証跡を送り直さない: {exc}。利用者が後から却下したので、"
+                f"記録済みの承認の証跡を送り直さない: {exc}。利用者が承認の後に却下したので、"
                 "ndf progress question で今の対象の質問を作り、利用者へ問い直す"
             ) from None
         except merge_approval.TrailError as exc:
+            if resend is not None:
+                raise model.Refused(
+                    f"記録済みの回答の証跡を送り直せない: {exc}。回答の記録はそのまま残っている。利用者へ問い直さず、"
+                    "証跡を書ける認証を用意してから、同じ引数の ndf answer で送り直す"
+                ) from None
             raise model.Refused(f"マージの承認の証跡を書けないので、回答を記録しない: {exc}") from None
 
     return post
@@ -358,7 +368,7 @@ def _relayed_by_organizer(conn: Any, q: Question, a: Answer) -> bool:
     return ORGANIZER_ANSWERS.get(str(reply.get("result"))) == a.value
 
 
-def _post_trail(q: Question, a: Answer, seen: Target, by: str, post: Post, *, resend: bool = False) -> None:
+def _post_trail(q: Question, a: Answer, seen: Target, by: str, post: Post, *, resend: Optional[datetime] = None) -> None:
     """照らした承認の対象と提示ごとの識別子（`presented_id`）で証跡の行を作り、`post` で書く。
 
     同じ提示への送り直しだけが重なりとして書かれない。資料を出し直した後の回答は、出し直す前の提示の証跡があっても書く。"""
@@ -367,8 +377,8 @@ def _post_trail(q: Question, a: Answer, seen: Target, by: str, post: Post, *, re
         return
     record = presented_id(replace(q, target=seen))
     row = merge_approval.MergeRow(_TRAIL_ANSWERS[a.value], by, target, seen.production is True, record)
-    if resend:
-        post(row, resend=True)
+    if resend is not None:
+        post(row, resend=resend)
     else:
         post(row)
 
@@ -738,7 +748,7 @@ def _ensure_trail(conn: Any, v: run.View, held: model.Event, a: Answer, post: Po
         target=seen,
     )
     by = _trail_by(conn, q, replace(a, by=str(p.get("by"))), seen)
-    return _no_trail if by is None else partial(_post_trail, q, a, seen, by, post, resend=True)
+    return _no_trail if by is None else partial(_post_trail, q, a, seen, by, post, resend=held.at)
 
 
 def _same(held: model.Event, a: Answer, machine_id: str) -> dict[str, Any]:

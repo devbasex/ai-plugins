@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
+from datetime import datetime
 from typing import Callable, Iterable, Iterator, NamedTuple, Sequence
 
 from ndf import identity
@@ -205,7 +206,14 @@ def _points_at(approvals: frozenset[str], row: MergeRow) -> bool:
 
 
 def write_merge_row(
-    hub: GitHub, row: MergeRow, viewer: Viewer, *, latest_only: bool | None = None, preface: str = "", yield_to_user: bool = False
+    hub: GitHub,
+    row: MergeRow,
+    viewer: Viewer,
+    *,
+    latest_only: bool | None = None,
+    preface: str = "",
+    yield_to_user: bool = False,
+    answered_at: datetime | None = None,
 ) -> bool:
     """重なる証跡が無ければ投稿して真、あれば投稿せずに偽（送り直しで重ならない）。値が不正なら `TrailError`。
 
@@ -217,13 +225,19 @@ def write_merge_row(
     却下のときは投稿せずに `UserRejected`。
     利用者の却下はどのコマンド（`ndf ci answer`・`ndf answer`）で書いても、後からの承認に上書きさせない。同じ 1 回の読み取りで確かめる。
 
+    `answered_at` は記録済みの承認の送り直しで渡す、その承認を記録した時刻。渡すと `yield_to_user` の代わりに、その時刻より後に
+    書かれた利用者の却下があるときだけ `UserRejected`（`_rejected_after`）。却下の前の承認と、却下の後の承認し直しを分ける。
+
     `viewer` のアカウント ID が読めていなければ、重なりを確かめられないので投稿せずに `TrailError`（`merge_rows` が投げる）。"""
     if row.answer not in ANSWERS or row.by not in BY_CHOICES:
         raise TrailError(f"#{row.target.number} の証跡の回答 {row.answer!r}・担い手 {row.by!r} を書けない")
     _require_login(viewer)
     found = list(_unedited_rows(hub.comments(row.target.number)))
     rows = _written_by(found, viewer)
-    if yield_to_user and _user_rejected(rows, row.target):
+    refused = (
+        _rejected_after(found, row.target, answered_at) if answered_at is not None else yield_to_user and _user_rejected(rows, row.target)
+    )
+    if refused:
         posted = frozenset(pointer for _, r in found if r.answer == APPROVED for pointer in (r.record_id, r.url) if pointer)
         raise UserRejected(f"#{row.target.number} の同じ承認の対象（マージ先と HEAD）に利用者の却下がある", posted)
     if _already_written(rows, row, latest_only):
@@ -236,6 +250,18 @@ def _user_rejected(rows: Sequence[MergeRow], target: MergeTarget) -> bool:
     """`target` への利用者の最新の行（`rows` は古い順）が却下か。"""
     latest = [r.answer for r in rows if r.by == USER_BY and r.target.same(target)][-1:]
     return latest == [REJECTED]
+
+
+def _rejected_after(found: Sequence[tuple[Authored, MergeRow]], target: MergeTarget, answered_at: datetime) -> bool:
+    """`target` への利用者の却下のうち、`answered_at` より後に書かれたものが `found` にあるか。書き手のアカウントは問わない。
+
+    `ndf ci answer` は打った token のアカウントで書くので、利用者の個人の token で書いた却下は、送り直す GitHub App の token の
+    アカウントとは照らせない。照らせない却下で承認を書かせるのでなく、送り直しを止めて利用者に今の対象を問い直す（止まるだけで、
+    承認を数えることはない）。作成の時刻が分からない却下は、後に書かれたものとして扱う。"""
+    return any(
+        r.by == USER_BY and r.answer == REJECTED and r.target.same(target) and (c.created is None or c.created > answered_at)
+        for c, r in found
+    )
 
 
 def _already_written(rows: Sequence[MergeRow], row: MergeRow, latest_only: bool | None) -> bool:

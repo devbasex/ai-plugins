@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib.util
 import json
 from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -811,6 +812,55 @@ def test_resending_a_recorded_approval_does_not_outrun_a_later_user_rejection(re
 
     judged = merge_approval.merge_judgment(merge_approval.merge_rows(env.hub, DESIGN_PR, env.hub.viewer()), target)
     assert (judged is None) is rejected_later
+
+
+def _resend_recorded_approval(st, tid, repo, env, write):
+    """証跡の欠けた記録済みの承認を、一覧の値で送り直す（`ndf answer` の打ち直し）。"""
+    listed = gate.answers(run.read(st, tid))[-1]
+    a = gate.Answer(listed["gate_id"], listed["answer"], "回答", listed["by"], listed["key"])
+    gate.answer(st, tid, a, answering.github_observe(repo, st.root, reader=env.reader), write)
+
+
+def _user_rejection(env, author_id: int, created: datetime | None) -> Authored:
+    """利用者の却下の証跡のコメント（`ndf ci answer` が `author_id` のアカウントで書いた）。"""
+    target = merge_approval.MergeTarget(merge_hub.REPO, DESIGN_PR, "main", merge_hub.HEAD)
+    body = merge_approval.render_merge_row(merge_approval.MergeRow("rejected", "user", target, True, "ci-answer"))
+    return Authored("someone", "OWNER", body, author_id=author_id, created=created)
+
+
+@pytest.mark.parametrize("after", [False, True])
+def test_a_resend_yields_only_to_a_rejection_written_after_the_approval_by_any_account(repo, st, env, capsys, after):
+    """記録済みの承認の送り直しは、その承認を記録した後の利用者の却下なら、送り直す token と別のアカウントが書いた却下でも
+    断る（`ndf ci answer` を個人の token で打った却下を見落とさない）。承認より前の却下（承認し直す前の却下）では断らない。"""
+    tid = _held_design(st, capsys, repo, env)
+    _answer(st, tid, repo, env, _next(st, tid, repo, env), post=lambda row, resend=None: True)
+    at = [ev for ev in run.read(st, tid).events if ev.draft.kind == run.ANSWERED][-1].at
+    written = at + timedelta(minutes=1) if after else at - timedelta(days=1)
+    env.hub.comments_of[DESIGN_PR] = [_user_rejection(env, env.hub.account_id + 1, written)]
+    write = answering.github_post(repo, hub=lambda: env.hub)
+    target = merge_approval.MergeTarget(merge_hub.REPO, DESIGN_PR, "main", merge_hub.HEAD)
+
+    if after:
+        with pytest.raises(model.Refused, match="ndf progress question"):
+            _resend_recorded_approval(st, tid, repo, env, write)
+    else:
+        _resend_recorded_approval(st, tid, repo, env, write)
+
+    judged = merge_approval.merge_judgment(merge_approval.merge_rows(env.hub, DESIGN_PR, env.hub.viewer()), target)
+    assert (judged is None) is after
+
+
+def test_a_resend_without_the_account_id_asks_for_working_credentials_not_a_new_approval(repo, st, env, capsys):
+    """送り直しで token のアカウント ID を読めないときは、利用者の却下と別の理由で断り、問い直しでなく認証の用意を求める。"""
+    tid = _held_design(st, capsys, repo, env)
+    _answer(st, tid, repo, env, _next(st, tid, repo, env), post=lambda row, resend=None: True)
+    env.hub.account_id = 0
+    write = answering.github_post(repo, hub=lambda: env.hub)
+
+    with pytest.raises(model.Refused, match="利用者へ問い直さず") as got:
+        _resend_recorded_approval(st, tid, repo, env, write)
+
+    assert "ndf progress question" not in str(got.value)
 
 
 def test_a_held_stage_accepts_an_ai_approval_of_a_merge_that_does_not_reach_production(repo, st, env, capsys):
