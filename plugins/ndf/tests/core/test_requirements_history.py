@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 
 import git_sandbox
@@ -94,6 +95,14 @@ def test_final_version_ignores_other_numbers_without_reading() -> None:
     touches = [history.Touch("h", "issues/issue-78-requirements.md", "D", "x"), history.Touch("h", PAIR, "D", "y")]
     assert _pick(touches, {"h": ("p",)}, blobs) == {}
     assert blobs.calls == []
+
+
+def test_final_version_does_not_take_a_name_with_several_numbers_as_a_successor() -> None:
+    # 消した後で番号を複数持つ名前を足しても、番号の要求仕様書の削除から選ぶ（引き継ぎ先を調べない）
+    touches = [history.Touch("d", SINGLE, "D", "one"), history.Touch("h", PAIR, "A", "0" * 4)]
+    read = _Objects({"one": b"1", f"p:{SINGLE}": b"1", f"h:{PAIR}": b"2"})
+    got = _pick(touches, {"h": ("d",), "d": ("p",)}, read, tip="h")
+    assert got == {7: history.Deleted(SINGLE, "p", b"1")}
 
 
 def test_final_version_keeps_the_choice_of_each_number() -> None:
@@ -296,4 +305,42 @@ def test_branch_deleted_reports_a_git_failure_as_a_precondition(tmp_path: Path) 
 
     with pytest.raises(RequirementsError) as caught:
         history.branch_deleted(git.Git(runner=runner), "a" * 40, frozenset({7}))
+    assert caught.value.cause == "precondition"
+    # 古い git は取得しても直らないので、取得の前にバージョンを確かめさせる
+    assert str(caught.value).index("2.36") < str(caught.value).index("git fetch")
+
+
+class _Recorded:
+    """`branch_deleted` に渡す `Git` の代わり。履歴は記録した `git log` の出力を本物の解析に通し、本文は `_Objects` から返す。"""
+
+    def __init__(self, head: str, log: bytes, read: _Objects) -> None:
+        self.head, self.log, self.read = head, log, read
+
+    def history_start(self):
+        return False, Path("objects"), self.head
+
+    @contextlib.contextmanager
+    def isolated(self, objects, id_length):
+        yield self
+
+    def name_status_log(self, include, exclude):
+        return git.parse_name_status_log(self.log.decode("utf-8", "surrogateescape"))
+
+    def objects(self, *specs):
+        return self.read(specs)
+
+
+def test_branch_deleted_stops_when_an_octopus_merge_drops_the_edited_file() -> None:
+    # ブランチで v1 を v2 に直し、親が 3 つのマージ m で消した履歴を、実際の git が出した形のまま渡す。
+    # git は親が 3 つ以上のマージの再マージの差分を出さず、削除が記録に残らない（#4735 の決定 13 の実験）
+    base, edit, b, c, m, v1, v2 = ("0" * 39 + "1", "e" * 40, "b" * 40, "c" * 40, "d" * 40, "1" * 40, "2" * 40)
+    log = (
+        f"\x01{m} {edit} {b} {c}\0diff: warning: Skipping remerge-diff for octopus merges.\n"
+        f"\x01{c} {base}\0\n:000000 100644 {'0' * 40} {'3' * 40} A\0c.txt\0"
+        f"\x01{b} {base}\0\n:000000 100644 {'0' * 40} {'4' * 40} A\0b.txt\0"
+        f"\x01{edit} {base}\0\n:100644 100644 {v1} {v2} M\0{SINGLE}\0"
+    ).encode("utf-8")
+    read = _Objects({v1: b"v1\n", v2: b"v2\n", f"{edit}:{SINGLE}": b"v2\n", f"{b}:{SINGLE}": b"v1\n", f"{c}:{SINGLE}": b"v1\n"})
+    with pytest.raises(RequirementsError, match="3 親以上") as caught:
+        history.branch_deleted(_Recorded(m, log, read), base, frozenset({7}))
     assert caught.value.cause == "precondition"

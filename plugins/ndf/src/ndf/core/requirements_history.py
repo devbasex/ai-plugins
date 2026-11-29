@@ -1,7 +1,8 @@
 """履歴から要求仕様書の最終版を選ぶ（#4735 の決定 2。設計書の「消えた要求仕様書の最終版の選び方」）。
 
-squash マージと確定仕様化で要求仕様書はツリーから消えるので、消した側の内容を git の履歴から選ぶ。見つけた順では
-決めず、調べる履歴をすべて読んでから 1 つに決める。決められなければ `RequirementsError("precondition")` で止まる。
+squash マージと確定仕様化で要求仕様書はツリーから消えるので、消した側の内容を git の履歴から選ぶ。要求仕様書と Issue は
+1 対 1 なので（決定 11）、番号ごとに読むのは番号のパスの削除だけである。見つけた順では決めず、調べる履歴をすべて読んでから
+1 つに決める。決められなければ `RequirementsError("precondition")` で止まる。
 祖先の判定は読み出した親の表をメモリ上でたどるので、削除の候補が増えても git の起動は増えない。
 履歴と本文は利用者の設定と置換参照を読まない同じ環境（`Git.isolated`）で読み、手元に無いオブジェクトは取得せずに止まる。
 """
@@ -13,12 +14,12 @@ import posixpath
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters.git import REGULAR_MODES, Git, GitError, GitVersionError
+from ndf.adapters.git import REGULAR_MODES, Git, GitError
 from ndf.core import issue_docs
 from ndf.core.requirements_decide import RequirementsError
 
 # 要求仕様書を置くディレクトリ
-_FOLDER = posixpath.dirname(issue_docs.requirements_path([1]))
+_FOLDER = posixpath.dirname(issue_docs.requirements_path(1))
 
 _Read = Callable[[Sequence[str]], list[Optional[tuple[str, Any]]]]
 
@@ -65,7 +66,7 @@ class _History:
     ) -> None:
         self.parents = parents
         self.numbers = numbers
-        self.touches = [t for t in touches if _issues(t.path) & numbers]
+        self.touches = [t for t in touches if _doc_number(t.path) in numbers]
         # パスごとの、削除したコミットと削除直前の blob の id
         self.deletions: dict[str, dict[str, str]] = {}
         # （パス・削除したコミット）ごとの削除直前のモード
@@ -80,7 +81,6 @@ class _History:
         self.ancestors = functools.cache(lambda commit: self.reachable(self.parents_of(commit)))
         specs = list(dict.fromkeys(self._specs(tip)))
         self.found = dict(zip(specs, read(specs))) if specs else {}
-        self.index = functools.cache(self._index)
         self.touches.extend(self._octopus_adds())
         self.by_path: dict[str, list[Touch]] = {}
         for t in self.touches:
@@ -93,13 +93,11 @@ class _History:
     def _specs(self, tip: Optional[str]) -> Iterable[str]:
         """通常ファイルの削除直前の内容と、比べるコミットの要求仕様書のディレクトリのツリー。
 
-        比べるのは、削除したコミットと親が 3 つ以上のマージとそれぞれの親、後で要求仕様書を足したコミット、`tip`。
+        比べるのは、削除したコミットと親が 3 つ以上のマージとそれぞれの親、`tip`。
         """
         yield from (self.deletions[path][commit] for (path, commit), mode in self.modes.items() if mode in REGULAR_MODES)
         deleted = [commit for commits in self.deletions.values() for commit in commits]
         commits = [at for commit in (*deleted, *self.octopus) for at in (commit, *self.parents_of(commit))]
-        if deleted:
-            commits.extend(t.commit for t in self.touches if t.status == "A")
         if commits and tip is not None:
             commits.append(tip)
         yield from (f"{at}:{_FOLDER}" for at in dict.fromkeys(commits))
@@ -112,46 +110,29 @@ class _History:
         """`commit` のツリーの `path` の（モード・id）。無ければ None。"""
         return self.tree(commit).get(posixpath.basename(path))
 
-    def _index(self, commit: str) -> Mapping[int, list[tuple[str, str]]]:
-        """`commit` のツリーの要求仕様書の、番号ごとの（パス・モード）。ツリーの走査はコミットごとに 1 回。"""
-        out: dict[int, list[tuple[str, str]]] = {}
-        for name, (mode, _) in self.tree(commit).items():
-            path = posixpath.join(_FOLDER, name)
-            for number in _issues(path):
-                out.setdefault(number, []).append((path, mode))
-        return out
-
-    def paths(self, commit: str, number: int) -> list[str]:
-        """`commit` のツリーにある、`number` を持つ要求仕様書のパス。有無を見るだけで、モードは問わない。"""
-        index = self.index(commit)
-        return [path for path, _ in index[number]] if number in index else []
-
-    def successors(self, commit: str, number: int, path: str = "") -> list[str]:
-        """`path` を引き継ぐ先になる、`commit` のツリーの `number` の要求仕様書。通常ファイルでなければ止まる。"""
-        index = self.index(commit)
-        out = []
-        for other, mode in index[number] if number in index else []:
-            if other != path:
-                if mode not in REGULAR_MODES:
-                    raise _not_regular(other, commit)
-                out.append(other)
-        return out
+    def held(self, commit: str) -> set[str]:
+        """`commit` のツリーにある、調べる番号の要求仕様書のパスの集合。有無を見るだけで、モードは問わない。順序は呼び出し元が決める。"""
+        return {path for path in map(issue_docs.requirements_path, self.numbers) if self.entry(commit, path) is not None}
 
     def _octopus_adds(self) -> list[Touch]:
         """親が 3 つ以上のマージで足された要求仕様書（全部の親に無く、マージにある）。再マージの差分が出ないのでツリーから拾う。"""
         out = []
         for merge in self.octopus:
-            before = {p for parent in self.parents_of(merge) for n in self.numbers for p in self.paths(parent, n)}
-            after = {p for n in self.numbers for p in self.paths(merge, n)}
+            # 親ごとに同じ集合へ足し、親の数だけ集合を同時に持たない
+            before: set[str] = set()
+            for parent in self.parents_of(merge):
+                before.update(self.held(parent))
+            after = self.held(merge)
             out.extend(Touch(merge, path, "A", "0" * len(merge)) for path in sorted(after - before))
         return out
 
     def check_octopus(self, number: int, starts: Starts) -> None:
         """親が 3 つ以上のマージが `number` の要求仕様書を消し、消した内容を特定できなければ止まる。"""
+        path = issue_docs.requirements_path(number)
         for merge in self.octopus:
-            if self.paths(merge, number):
+            if self.entry(merge, path) is not None:
                 continue
-            for path in sorted({p for parent in self.parents_of(merge) for p in self.paths(parent, number)}):
+            if any(self.entry(parent, path) is not None for parent in self.parents_of(merge)):
                 if self._undecided(merge, path, starts):
                     raise _undecidable("3 親以上のマージは再マージの差分が出ず、消した内容を特定できない", {path: {merge: ""}})
 
@@ -222,36 +203,6 @@ class _History:
                 return commits
         return []
 
-    def is_old_version(self, path: str, number: int, commits: Sequence[str], starts: Starts) -> bool:
-        """統合・分割で消えた旧版か。後の削除のすべてで引き継ぎ先を確かめられたときだけ真。
-
-        ほかの削除より前の削除（消して戻した経過）は見ない。後で足されたファイルは、`commits` を集めたのと同じ履歴
-        （`on_history` の優先順位）の中だけで数える。
-        """
-        heads = self.reachable(tuple(starts.heads))
-        read = heads if any(c in heads for c in commits) else self.reachable(tuple(starts.fallback))
-        latest = [c for c in commits if not any(c in self.ancestors(later) for later in commits)]
-        added = [t.commit for t in self.touches if t.status == "A" and t.commit in read and t.path != path and number in _issues(t.path)]
-        replaced = []
-        for c in latest:
-            later = [a for a in added if c in self.ancestors(a)]
-            # 後で足されたファイルも、通常ファイルでなければ止まる
-            found = [p for at in (c, *later) for p in self.successors(at, number, path)]
-            replaced.append(bool(found or later))
-        return bool(latest) and all(replaced)
-
-    def remaining(self, number: int, starts: Starts) -> dict[str, list[str]]:
-        """`number` の旧版でないパスと、読む履歴にあるそのパスの削除コミット。
-
-        削除があるのに全部が旧版で、`tip` にも `number` の要求仕様書が無ければ、引き継ぎが循環しているので止まる。
-        """
-        found = {p: self.on_history(p, starts.heads, starts.fallback) for p in self.deletions if number in _issues(p)}
-        found = {p: commits for p, commits in found.items() if commits}
-        left = {p: commits for p, commits in found.items() if not self.is_old_version(p, number, commits, starts)}
-        if found and not left and starts.tip is not None and not self.successors(starts.tip, number):
-            raise _undecidable(f"#{number} の引き継ぎ先がどれも消えている", {p: self.deletions[p] for p in found})
-        return left
-
     def last_content(self, path: str, commits: Sequence[str]) -> Deleted:
         """`commits`（`path` を削除したコミット）の削除直前の内容。"""
         deleted = self.deletions[path]
@@ -288,9 +239,9 @@ def _walk(starts: Iterable[str], step: Callable[[str], Iterable[str]]) -> frozen
     return frozenset(seen)
 
 
-def _issues(path: str) -> frozenset[int]:
+def _doc_number(path: str) -> Optional[int]:
     # 末尾に改行を持つ名前は `cat-file` の指定の行を崩すので読まない
-    return issue_docs.requirements_issues(path) if path.endswith(".md") else frozenset()
+    return issue_docs.requirements_issue(path) if path.endswith(".md") else None
 
 
 def _undecidable(reason: str, candidates: Mapping[str, Mapping[str, str]]) -> RequirementsError:
@@ -318,10 +269,9 @@ def final_version(
     out: dict[int, Deleted] = {}
     for number in sorted(numbers):
         history.check_octopus(number, starts)
-        left = history.remaining(number, starts)
-        if len(left) > 1:
-            raise _undecidable(f"#{number} の要求仕様書が 2 つ以上残る", {p: history.deletions[p] for p in left})
-        for path, commits in left.items():
+        path = issue_docs.requirements_path(number)
+        commits = history.on_history(path, starts.heads, starts.fallback) if path in history.deletions else []
+        if commits:
             out[number] = history.last_content(path, commits)
     return out
 
@@ -340,7 +290,9 @@ def branch_deleted(git: Git, base: str, numbers: frozenset[int]) -> dict[int, De
             touches = [Touch(commit, path, status, old, mode) for commit, _, files in log for status, path, old, mode in files]
             parents = {commit: above for commit, above, _ in log}
             return final_version(touches, parents, numbers, Starts([head], tip=head), lambda specs: local.objects(*specs))
-    except GitVersionError as exc:
-        raise RequirementsError("precondition", str(exc)) from None
     except GitError as exc:
-        raise RequirementsError("precondition", f"{exc}。`git fetch` で取得してから打ち直す") from None
+        # 古い git（`--diff-merges=remerge` を受けない）は見分けない（決定 13）。取得しても直らないので、先にバージョンを確かめさせる
+        raise RequirementsError(
+            "precondition",
+            f"{exc}。`git --version` が 2.36 より前なら git を 2.36 以上へ更新し、そうでなければ `git fetch` で取得してから打ち直す",
+        ) from None

@@ -598,27 +598,18 @@ def _log_once(include: list[str]) -> list:
         return local.name_status_log(include, [])
 
 
-@pytest.mark.parametrize("parents", [["1" * 40], ["1" * 40, "2" * 40]])
-def test_name_status_log_on_an_old_git_reads_only_histories_without_merges(monkeypatch: pytest.MonkeyPatch, parents) -> None:
-    head = "3" * 40
+def test_name_status_log_on_an_old_git_stops_without_retrying(monkeypatch: pytest.MonkeyPatch) -> None:
+    # git 2.36 以上が必須。`--diff-merges=remerge` を受けない git では別の指定で打ち直さない（#4735 の決定 13）
     seen: list[list[str]] = []
 
     def fake_run(cmd, **kwargs):
         seen.append(cmd)
-        if any(a.startswith("--diff-merges") for a in cmd):
-            return subprocess.CompletedProcess(cmd, 128, b"", b"fatal: unrecognized argument: --diff-merges=remerge\n")
-        return subprocess.CompletedProcess(cmd, 0, f"\x01{head} {' '.join(parents)}\0".encode(), b"")
+        return subprocess.CompletedProcess(cmd, 128, b"", b"fatal: unrecognized argument: --diff-merges=remerge\n")
 
     monkeypatch.setattr(git.subprocess, "run", fake_run)
-    monkeypatch.setattr(git, "_remerge_missing", False)
-    for _ in range(2):
-        if len(parents) > 1:
-            with pytest.raises(git.GitVersionError, match="2.36"):
-                _log_once([head])
-        else:
-            assert _log_once([head]) == [(head, tuple(parents), [])]
-    # 指定を受けないと分かった後は、起動は 1 回ずつ
-    assert len(seen) == 3
+    with pytest.raises(git.GitError, match="diff-merges"):
+        _log_once(["3" * 40])
+    assert len(seen) == 1
 
 
 def test_name_status_log_stops_when_git_reports_an_error_with_exit_code_0(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -111,7 +111,7 @@ plugins/ndf/src/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `REQUIREMENTS_PATH` | `core/issue_docs.py` | 新設（定数） | `re.Pattern[str]`（`^issues/issue-([1-9]\d*)-requirements\.md$`） | 要求仕様書のパスの形。番号は 1 つで、先頭に 0 を付けない |
+| `REQUIREMENTS_PATH` | `core/issue_docs.py` | 新設（定数） | `re.Pattern[str]`（`issues/issue-([1-9][0-9]*)-requirements\.md`。`fullmatch` でパス全体を照合する） | 要求仕様書のパスの形。番号は 1 つで、先頭に 0 を付けない。数字は ASCII だけで、全角数字と末尾に改行を付けたパスは当たらない |
 | `requirements_issue` | `core/issue_docs.py` | 新設 | `(path: str) -> Optional[int]` | パスが要求仕様書の形なら名前の番号を返し、違えば None を返す |
 | `requirements_path` | `core/issue_docs.py` | 新設 | `(number: int) -> str` | 番号の要求仕様書のパスを返す |
 | `origin_issues` | `core/issue_docs.py` | 新設 | `(text: str, repo: str) -> frozenset[int]` | 最初の `##` より前の `元の Issue: https://github.com/<repo>/issues/<N>` の行から番号の集合を返す |
@@ -131,7 +131,7 @@ plugins/ndf/src/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `requirements_issue` | `issues/issue-7-requirements.md` → `7` | `issue-78-requirements.md` は `78` で 7 に当たらない | `issue-7-8-requirements.md`・`issue-007-requirements.md`・設計書のパスは None |
+| `requirements_issue` | `issues/issue-7-requirements.md` → `7` | `issue-78-requirements.md` は `78` で 7 に当たらない | `issue-7-8-requirements.md`・`issue-007-requirements.md`・全角数字の名前・末尾に改行を付けたパス・設計書のパスは None |
 | `origin_issues` | 2 行で `{7, 8}` | 最初の `##` の後の行は数えない | 別のリポジトリの URL は数えない |
 
 ## 要求仕様書の読み出し（`core/requirements_decide.py`・`core/requirements_docs.py`）
@@ -182,6 +182,7 @@ plugins/ndf/src/ndf/
 | `tree_candidates` | エントリのモードが 100644・100755 でない | リンクやサブモジュール | `tree_entries` の結果 | 止める | `precondition` | 直したコミットで打ち直せる |
 | `tree_candidates`・`lookup` | ツリーや本文が手元に無い | 部分クローンなど | git の読み出しの失敗か、読めないオブジェクト | 止める（要求仕様書が無いとはみなさない） | `precondition`。git の失敗を示す 1 行。取得の案内は持たない | 利用者が取得して打ち直せる |
 | `lookup` | git を読めない・起点のリモート追跡ブランチが無い・履歴が浅い | 取得前、浅い clone | `GitError`・`commit_or_none` が None・`git rev-parse --is-shallow-repository` | 止める | `precondition`。`git fetch` か `--unshallow` を案内する | 取得して打ち直せる |
+| `lookup` | 履歴を読む git が 2.36 より前 | `--diff-merges=remerge` を受けない git | `GitError`（ほかの git の失敗と見分けない。決定 13） | 止める | `precondition`。git の失敗を示す行の後に、`git --version` が 2.36 より前なら git を更新し、そうでなければ `git fetch` で取得するよう案内する | git を更新して打ち直せる |
 | `find` | 見つからない番号がある | 要求の工程を通っていない | `Lookup.missing` | 止める | `incomplete`。番号を `gaps` に載せる | 要求仕様書を書いて打ち直せる |
 
 ### 処理の手順
@@ -252,12 +253,12 @@ plugins/ndf/src/ndf/
   - 親が 3 つ以上のマージの扱いは、下の「親が 3 つ以上のマージ」の箇条書きのとおり
   - `read`（`Git.objects` の形）は 1 回だけ呼び、blob とツリーを同じ一括読み出しで読む。指定は次の 2 種類で、重複を除いて 1 回ずつ並べる
     - 通常ファイルの削除ごとの `old`
-    - ツリーの指定 `<SHA>:issues`（`issues` は要求仕様書のディレクトリ）。SHA は、削除したコミット、その全部の親、`tip`、親が 3 つ以上のマージの確かめを残す場合はそのマージとその親である。親のツリーが要るのは、`commit` に削除直前の blob を持つ親を選ぶためである
+    - ツリーの指定 `<SHA>:issues`（`issues` は要求仕様書のディレクトリ）。SHA は、削除したコミット、その全部の親、`tip`、親が 3 つ以上のマージとその親である。親のツリーが要るのは、`commit` に削除直前の blob を持つ親を選ぶためである
   - 2 親のマージでは再マージの差分（`name_status_log` の `--diff-merges=remerge`）を使う。エントリは競合の解消で人が変えた分だけで、片側の削除がそのまま伝わったマージには無い。親の blob の一致から削除の伝播を推定しない
   - 両側が別々に直した内容を競合の解消で消した場合、`old` は git が作り直したマージの結果で、リポジトリに無い。`read` が None を返すので、`precondition` で止まる
 - 親が 3 つ以上のマージ（再マージの差分が出ないので、対象のパスについて親とマージ結果のツリーを照合する）
-  - **この確かめは、実装のときに実験して残すかを決める（決定 13）。** 親が 3 つ以上のマージが要求仕様書を消す履歴を実際の git で作り、この確かめがある場合と無い場合の `final_version` の結果を比べる。外すと違う内容を返す場合は次の判定を残し、返さない場合は判定とそのテストを外す。結果は実装の PR に書く
-  - 残す場合、全部の親に無く、マージにある要求仕様書は、そのマージで足された変更として下の判定の中で数える
+  - **この確かめは残す。** 外すと直した版の代わりに起点の古い版を読むので、次の判定を持つ。実験の手順と結果は設計書の決定 13 にある
+  - 全部の親に無く、マージにある要求仕様書は、そのマージで足された変更として下の判定の中で数える
   - マージの結果に番号の要求仕様書が無ければ、親にあったパスごとに、次のどちらかで `precondition` を返す
     - すべての親がそのパスを持つ
     - パスを持つ親の側だけにある、そのパスの変更が残っている。パスを持つ親ごとに、次の順で判定する
@@ -289,7 +290,7 @@ plugins/ndf/src/ndf/
 | `final_version` | ほか | 止める（順 3） |
 
 - 計算量の注意: 祖先の判定と、head の履歴に削除コミットがあるかの判定は、`parents` をメモリ上でたどる。`git merge-base` は打たないので、削除の候補が増えても Git の起動は増えない。`parents` を作る `git log` はパスで絞らない。パスで絞ると、要求仕様書を変えていないコミットが出力から落ち、親をたどれなくなるためである。要求仕様書のパスへの絞り込みは、出力を読んだ後に行う
-- 親が 3 つ以上のマージの確かめを残す場合に、「同じパスを変えた祖先を持たない変更」を集めるときは、変更をパスごとにまとめる。調べる範囲は、パスを持つ親とその祖先の和集合から、パスを持たない親とその祖先を除いたコミットである。変更の抽出も、変更のあったコミットから子の側へ 1 回たどる走査も、この範囲の中に限る。マージとパスの組ごとの処理量は、子の側へのたどりが範囲のコミット数に比例し、親ごとの照合が親の数と変更の件数の積に比例する。同じパスの変更を 2 件ずつ比べる方法は、変更の件数の二乗で祖先の判定が増えるので採らない
+- 親が 3 つ以上のマージの確かめで「同じパスを変えた祖先を持たない変更」を集めるときは、変更をパスごとにまとめる。調べる範囲は、パスを持つ親とその祖先の和集合から、パスを持たない親とその祖先を除いたコミットである。変更の抽出も、変更のあったコミットから子の側へ 1 回たどる走査も、この範囲の中に限る。マージとパスの組ごとの処理量は、子の側へのたどりが範囲のコミット数に比例し、親ごとの照合が親の数と変更の件数の積に比例する。同じパスの変更を 2 件ずつ比べる方法は、変更の件数の二乗で祖先の判定が増えるので採らない
 
 ### 既存の部品の再利用
 
@@ -899,7 +900,7 @@ plugins/ndf/src/ndf/
   - `Git.isolated` の中で打つ。利用者とリポジトリの設定・属性・置換参照を読まない一時の git ディレクトリで、オブジェクトは alternates で読み、再マージが作るオブジェクトは一時ディレクトリに書く。再マージは外部のマージドライバーを起動し得て、結果が手元の設定で変わるためである。本文を読む `cat-file` も同じ環境で打つので、置換参照で本文が変わらず、取得先の設定が無い部分クローンの欠けたオブジェクトは取得せずに無いと分かる。格納先が読み取り専用でも読める
   - 終了コードが 0 でも標準エラーに `error:`・`fatal:` の行があれば `GitError`（再マージの失敗はマージの見出しを落とすことがある）
   - 起動は 1 回である。git 2.36 以上を必須にする。古い git は `--diff-merges=remerge` を受けないので `GitError` になり、別の指定で打ち直さない（決定 13）
-  - 親が 3 つ以上のマージコミットには差分が出ず、省いた警告の行は読み飛ばして親は残す。消えたファイルの扱いは「親が 3 つ以上のマージ」の実験で決める
+  - 親が 3 つ以上のマージコミットには差分が出ず、省いた警告の行は読み飛ばして親は残す。消えたファイルは「親が 3 つ以上のマージ」の確かめで扱う
   - `--raw --no-abbrev` を付けて、消えた内容を変更前の blob の id で受け取る
 
 ### 異常系の処理
@@ -914,7 +915,7 @@ plugins/ndf/src/ndf/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `Git.tree_entries` | `domains/project/check.py` の `ls-tree -r HEAD` | `grep -rn ls-tree src/ndf` | 使えない（各所で直に打っている）。アダプターに 1 つ置く |
-| `Git.name_status_log` | `Git.log_of` | `adapters/git.py` を読んだ | 使えない（リビジョンを 1 つしか受けず、`--end-of-options` の後に置く）。`Git.run_bytes` を直に使う |
+| `Git.name_status_log` | `Git.log_of` | `adapters/git.py` を読んだ | 使えない（リビジョンを 1 つしか受けず、`--end-of-options` の後に置く）。`Git.run_bytes` も使えない（終了コードが 0 のときは標準出力しか返さず、終了コードが 0 でも標準エラーの `error:`・`fatal:` の行で止める判定ができない）。モジュールの `_start` で git を 1 回起動し、終了コード・標準出力・標準エラーを受け取ってから、上の箇条書きの順に判定する |
 | `Git.missing_objects` | `Git.blobs`（`cat-file --batch`） | 同上 | 使えない（内容まで読む）。同じ `run_bytes` を使う |
 | `Git.fetch_commits` | `Git.fetch` | 同上 | 使う（refspec に SHA を渡す） |
 | `read_bytes`・`has_acl` | `_open_file`・`_has_acl`・`_has_acl_darwin` | `contracts/worker_paths.py` を読んだ | 使う（公開する名前を足す） |
@@ -935,6 +936,9 @@ plugins/ndf/src/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `requirements_of` | `domains/docrebuild/drive.py` | 変更 | 今のまま | 設計書の名前の番号ごとに、`issue_docs.requirements_path(番号)` の通常ファイルを組にする |
+| `gate_doc` | `domains/docrebuild/gate.py` | 新設 | `(path: str) -> bool` | 設計承認の前に読み手役に読ませる文書（要求仕様書・設計書・詳細設計書）かを判定する。要求仕様書は `issue_docs.requirements_issue` で判定し、cross-review と同じファイルを要求仕様書として扱う |
+
+これまで設計承認の文書の選別（`GATE_DOCS`）は、要求仕様書の名前の形を独自の正規表現で持っていたので、番号を複数持つ名前や全角数字の名前も要求仕様書として読み手役に渡していた。この設計では `gate_doc` が要求仕様書の判定を `issue_docs.requirements_issue` に任せ、同じ PR で cross-review と設計承認が別のファイルを要求仕様書として扱わないようにする。
 
 組にするファイルの名前は今と変えない。`issues/` がシンボリックリンクなら組にせず、組にするファイルは通常ファイルであることを確かめる。作業場所の外を読み手役に渡さないためである。
 
@@ -943,6 +947,7 @@ plugins/ndf/src/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `requirements_of` | `issue-7-8-design.md` と、番号 7 と 8 の要求仕様書が組になる | `issue-7-8-requirements.md` と番号の一部（`78`）は組にしない | リンクと、リンクの `issues/` の中は組にしない |
+| `gate_doc` | 要求仕様書は、番号が 1 つのファイルを読ませる。設計書と詳細設計書は、番号が 1 つでも複数でも読ませる | `issue-7-8-requirements.md`・全角数字・先頭に 0 を付けた名前は要求仕様書として読ませない | 実装計画は読ませない |
 
 ## worker の起動指示（`contracts/worker/`・`core/worker.py`）
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Optional
+
 import pytest
 
 from ndf.core import issue_docs
@@ -44,22 +46,28 @@ def test_plan_issues_reads_the_numbers_in_the_name(path: str, numbers: set[int])
 
 
 @pytest.mark.parametrize(
-    ("path", "numbers"),
+    ("path", "number"),
     [
-        ("issues/issue-75-requirements.md", {75}),
-        ("issues/issue-7-8-requirements.md", set()),
-        ("issues/issue-7-design.md", set()),
-        ("issues/issue-7-plan.md", set()),
-        ("issues/sub/issue-7-requirements.md", set()),
-        ("docs/issue-7-requirements.md", set()),
+        ("issues/issue-75-requirements.md", 75),
+        ("issues/issue-78-requirements.md", 78),
+        ("issues/issue-7-8-requirements.md", None),
+        ("issues/issue-007-requirements.md", None),
+        ("issues/issue-0-requirements.md", None),
+        ("issues/issue-7-design.md", None),
+        ("issues/issue-7-plan.md", None),
+        ("issues/sub/issue-7-requirements.md", None),
+        ("docs/issue-7-requirements.md", None),
+        ("issues/issue-1\uff12-requirements.md", None),
+        ("issues/issue-12-requirements.md\n", None),
     ],
 )
-def test_requirements_issues_reads_the_single_number_in_the_name(path: str, numbers: set[int]) -> None:
-    assert issue_docs.requirements_issues(path) == frozenset(numbers)
+def test_requirements_issue_reads_the_single_number_in_the_name(path: str, number: Optional[int]) -> None:
+    assert issue_docs.requirements_issue(path) == number
 
 
-def test_requirements_path_matches_what_is_written() -> None:
-    assert issue_docs.requirements_issues(issue_docs.REQUIREMENTS_FILE.format(number=12)) == frozenset({12})
+def test_requirements_path_is_read_back_as_the_same_number() -> None:
+    assert issue_docs.requirements_path(12) == "issues/issue-12-requirements.md"
+    assert issue_docs.requirements_issue(issue_docs.requirements_path(12)) == 12
 
 
 def _origin(number: int, repo: str = "o/r") -> str:
