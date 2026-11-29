@@ -456,9 +456,18 @@ def _unstash(place: _Place, why: str) -> NoReturn:
 def _read_checked(wd: worker_paths.WorkDir, name: str) -> Optional[bytes]:
     """`wd` の `name` を、記録のときと同じ検査で読む。無ければ None。
 
-    `wd` から根までをほかの利用者が差し替えられないことを確かめ（`check_unshared`）、種類とオーナーを開く前にも確かめる
-    （`trusted`。デバイスファイルは開くだけで副作用があり得る）。退避先・移送元・移送先のどれを読むときもこれを使う。"""
+    `wd` から根までをほかの利用者が差し替えられないことを確かめ（`check_unshared`）、`_read_held` で読む。祖先をたどり直すのは、
+    まだ確かめていない記述子（新しく開いた移送先）を読むときと、復旧の案内にパスを返す場所を照らすとき（`_holds_record`）だけである。
+    案内したパスは利用者が開き直すので、案内する時点の連鎖を確かめ直す。"""
     worker_paths.check_unshared(wd)
+    return _read_held(wd, name)
+
+
+def _read_held(wd: worker_paths.WorkDir, name: str) -> Optional[bytes]:
+    """`check_unshared` で確かめて開いたまま持っている `wd`（`_stash_dir` の退避先・`move_one` の移送元・`_write_worktree` の移送先）の
+    `name` を、種類とオーナーを開く前にも確かめて読む（`trusted`。デバイスファイルは開くだけで副作用があり得る）。無ければ None。
+
+    同じ記述子から読むので、確かめた後に祖先の名前を差し替えられても読むのは確かめたディレクトリの中である（祖先をたどり直さない）。"""
     return worker_paths.read_bytes(wd, name, trusted=True)
 
 
@@ -503,7 +512,7 @@ def _return_stash(place: _Place, why: str) -> NoReturn:
 
 def _stash_verified(place: _Place) -> Optional[bytes]:
     """退避ファイルを記録のときと同じ検査（`trusted`）を通して読み、記録の SHA-256 と同じならそのバイト列。違えば None。"""
-    data = _read_checked(place.stash, place.name)
+    data = _read_held(place.stash, place.name)
     return data if _matches(data, place.sha256) else None
 
 
@@ -516,11 +525,13 @@ def _written_here(place: _Place) -> bool:
 def _write_worktree(place: _Place, data: bytes) -> None:
     """順 4: 記録と照らしたバイト列を worktree へ書く。未コミットの別の内容があれば書かずに戻して止まる。
 
-    親は worktree の根の記述子からリンクをたどらずに開く。新しい本文は所有者だけが読める権限で書き、置き換える旧版の
-    アクセス権を引き継がない（移送元より読める人を広げない）。"""
+    親は worktree の根の記述子からリンクをたどらずに開き、既存のファイルを読む前と書く前に、親から根までをほかの利用者が
+    差し替えられないことを確かめる（`check_unshared`。外れれば書かずに戻して止まる）。既存のファイルは種類とオーナーを開く前に確かめる。
+    新しい本文は所有者だけが読める権限で書き、置き換える旧版のアクセス権を引き継がない（移送元より読める人を広げない）。"""
     with _worktree_dir(place.target.worktree, place.path, create=True) as wd:
         assert wd is not None
-        current = worker_paths.read_bytes(wd, place.name)
+        worker_paths.check_unshared(wd)
+        current = _read_held(wd, place.name)
         if current is not None and current != data and place.path in place.target.dirty:
             _return_stash(place, f"作業場所 {place.target.worktree} の同じパスに未コミットの別の内容がある")
         if current != data:
@@ -546,7 +557,7 @@ def _restore_main(place: _Place) -> None:
         if _main_holds_record(place):
             raise _Halt("元の名前に移す前の要求仕様書が残っている。完了にしない")
     elif not worker_paths.create_file(place.main, place.name, blob):
-        if _read_checked(place.main, place.name) != blob:
+        if _read_held(place.main, place.name) != blob:
             raise _Halt("元の名前に別の内容のファイルができている。戻さない")
     _record_move(place, MoveStep.DONE)
 
@@ -610,7 +621,7 @@ def _written_resume(place: _Place, moved_to: Optional[str], stashed: bool) -> Op
 
 def _main_holds_record(place: _Place) -> bool:
     """メインディレクトリの元の名前に、記録した内容があるか。"""
-    return _matches(_read_checked(place.main, place.name), place.sha256)
+    return _matches(_read_held(place.main, place.name), place.sha256)
 
 
 def move_one(st: store.Store, machine_id: str, target: MoveTarget, entry: Mapping[str, str]) -> dict[str, Any]:

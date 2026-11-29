@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -903,15 +904,34 @@ def test_links_back_tells_an_unregistered_worktree_from_an_unreadable_registrati
         requirements_stage._links_back(gitdir, worktree)
 
 
-def test_an_unreadable_registration_is_a_read_failure_not_an_invalid_target(tmp_path):
-    # 読み取りの失敗（OSError）は、move_requirements が識別子のファイルの失敗と同じく precondition で返す
+def test_an_unreadable_registration_stops_as_a_precondition_and_keeps_the_original(tmp_path, monkeypatch):
+    # 子プロセスを起動しない: .git の構造を一時ディレクトリに作り、記録した要求仕様書を move_requirements へ直接渡す
     main = tmp_path / "main"
     (main / ".git").mkdir(parents=True)
     wt, admin = tmp_path / "wt", main / ".git" / "worktrees" / "wt"
     _linked(wt, admin, main / ".git")
     (admin / "gitdir").mkdir()
-    with pytest.raises(OSError):
-        requirements_stage.move_target(main.resolve(), wt, [MOVED])
+    (main / MOVED).parent.mkdir(parents=True)
+    (main / MOVED).write_bytes(BODY)
+    docs = [{"path": MOVED, "sha256": hashlib.sha256(BODY).hexdigest()}]
+    monkeypatch.setattr(requirements_stage, "_machine_context", lambda st, machine_id: {requirements_stage.DOCS: docs})
+    monkeypatch.setattr(requirements_stage, "requirements_root", lambda cwd: main.resolve())
+    out = requirements_stage.move_requirements(argparse.Namespace(machine_id="m", to=wt), tmp_path, None)
+    assert out["cause"]["kind"] == "precondition", out
+    assert (main / MOVED).read_bytes() == BODY and not list((main / MOVED).parent.glob(f"{requirements_stage.STASH_PREFIX}*"))
+
+
+def test_a_shared_parent_in_the_worktree_is_refused_before_reading_or_writing(tmp_path):
+    main_dir, stash_dir, wt = tmp_path / "main", tmp_path / "stash", tmp_path / "wt"
+    for d in (main_dir, stash_dir, wt / Path(MOVED).parent):
+        d.mkdir(parents=True)
+    (wt / Path(MOVED).parent).chmod(0o777)  # ほかの利用者が名前を作り・差し替えられる親
+    target = requirements_stage.MoveTarget(main_dir, tmp_path, wt, f"{wt}#x", (MOVED,))
+    with requirements_stage.worker_paths.open_workdir(main_dir) as main, requirements_stage.worker_paths.open_workdir(stash_dir) as stash:
+        place = requirements_stage._Place(None, "m", MOVED, hashlib.sha256(BODY).hexdigest(), target, main, stash)
+        with pytest.raises(requirements_stage.worker_paths.EntryUnsafe):
+            requirements_stage._write_worktree(place, BODY)
+    assert not (wt / MOVED).exists()
 
 
 @pytest.mark.parametrize(("body", "found"), [(BODY, True), (b"# edited\n", False)])
