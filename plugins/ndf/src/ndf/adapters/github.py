@@ -475,11 +475,11 @@ class GitHub:
 
     def comments(self, number: int) -> list[Authored]:
         """Issue（か PR）のコメントを古い順にすべて読む（`github.list-pages` ページまで。超えたら `GitHubError`）。"""
-        return [Authored.from_rest(c) for c in self._pages(self._comments_path(number))]
+        return [c for page in self.comment_pages(number) for c in page]
 
     def comment_pages(self, number: int) -> Iterator[list[Authored]]:
         """`comments` と同じ一覧を 1 ページ（100 件）ずつ返す。呼び手がやめれば、後のページは読まない。"""
-        for page in self._each_page(self._comments_path(number)):
+        for page in self._each_page(f"/repos/{self.repo}/issues/{int(number)}/comments"):
             yield [Authored.from_rest(c) for c in page]
 
     def commits_pulls(self, shas: Sequence[str]) -> dict[str, Optional[list[int]]]:
@@ -529,10 +529,6 @@ class GitHub:
             return self
         config = dataclasses.replace(self.api.config, timeout=type(self.api.config.timeout)(timeout))
         return GitHub(self.repo, Client(self.api.auth, config=config), gate=self.gate)
-
-    def _comments_path(self, number: int) -> str:
-        """`comments` と `comment_pages` が読む Issue（か PR）のコメント一覧の REST のパス。"""
-        return f"/repos/{self.repo}/issues/{int(number)}/comments"
 
     def commit_parents(self, sha: str) -> list[str]:
         """コミット `sha` の親の SHA（第 1 親から順）。"""
