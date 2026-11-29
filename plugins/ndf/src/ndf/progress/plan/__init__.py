@@ -14,9 +14,10 @@
 
 from __future__ import annotations
 
+import graphlib
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -143,27 +144,157 @@ def lane_inputs(decl: dict[str, Any]) -> list[dict[str, Any]]:
     return list(decl["rows"]) if "rows" in decl else [decl["input"]]
 
 
-def _lane_kind(decl: dict[str, Any]) -> str:
-    return lane_inputs(decl)[0]["kind"]
+def _lane_kind(decl: Mapping[str, Any]) -> str:
+    """レーンの種類。スプリント実行計画を指すレーンは、作業がスプリント 1 つなので sprint。"""
+    return "sprint" if "sprint_plan" in decl else lane_inputs(dict(decl))[0]["kind"]
 
 
-def lane_payload(decl: dict[str, Any], machine_id: str) -> dict[str, Any]:
-    """計画のステートマシンのレーンの行（`lane_added` の値）。"""
-    body = {"machine_id": machine_id, "kind": _lane_kind(decl), "touches": decl["touches"]}
-    body["after"] = list(decl["after"]) if "after" in decl else []
+def lane_payload(decl: Mapping[str, Any], machine_id: str, sprint_plan: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
+    """計画のステートマシンのレーンの行（`lane_added` の値）。
+
+    スプリント実行計画 `sprint_plan` を指すレーンは、触る場所を作業の触る場所の和にし、指した計画の名前と目標を足す（#4550）。
+    """
+    touches = (
+        decl["touches"] if sprint_plan is None else list(dict.fromkeys(t for w in work_order(sprint_plan["works"]) for t in w["touches"]))
+    )
+    body = {"machine_id": machine_id, "kind": _lane_kind(decl), "touches": touches}
+    body["after"] = _after_of(decl)
     if "repo" in decl:
         body["repo"] = decl["repo"]
+    if sprint_plan is not None:
+        body.update(sprint_plan=sprint_plan["name"], goal=sprint_plan["goal"])
     return body
 
 
-def plan_payload(doc: dict[str, Any]) -> dict[str, Any]:
-    """計画そのものの行（規則・形の番号・NDF のバージョン）。"""
-    return {
+def plan_payload(doc: Mapping[str, Any], source: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
+    """計画そのものの行（規則・形の番号・NDF のバージョン）。`source` は作成に渡した計画のファイルの種類と要約（#4550）。"""
+    body = {
         "name": doc["name"],
         "rules": doc["rules"],
         "formats": lane.current_formats(),
         "ndf_version": lane.ndf_version(),
     }
+    if source is not None:
+        body["source"] = dict(source)
+    return body
+
+
+# --- 2 つの計画の検査と、作業から行への展開（#4550） ------------------------------------------------------------
+
+
+def _repeated(pairs: Iterable[tuple[Any, str]]) -> dict[Any, list[str]]:
+    """（値, その値を持つもの）の組から、2 つ以上に現れた値と、その値を持つものの並び。"""
+    found: dict[Any, list[str]] = {}
+    for value, holder in pairs:
+        found.setdefault(value, []).append(holder)
+    return {k: v for k, v in found.items() if len(v) > 1}
+
+
+def _after_of(item: Mapping[str, Any]) -> list[str]:
+    """レーンか作業の `after`（任意の欄。書かなければ待たない）。"""
+    return list(item["after"]) if "after" in item else []
+
+
+def sprint_plan_errors(doc: Mapping[str, Any]) -> list[str]:
+    """1 つのスプリント実行計画の I31（作業の名前の重なり）・I32（依存の先と輪）・I33（課題の重なり）に当たる箇所。"""
+    head, works = f"スプリント実行計画 {doc['name']}", doc["works"]
+    names = {w["name"] for w in works}
+    errs = [f"{head} の作業の名前が重なる（I31）: {n}" for n in _repeated((w["name"], w["name"]) for w in works)]
+    errs += [
+        f"{head} の作業 {w['name']} の after の先 {a} が計画の作業に無い（I32）" for w in works for a in _after_of(w) if a not in names
+    ]
+    try:
+        graphlib.TopologicalSorter({w["name"]: set(_after_of(w)) & names for w in works}).prepare()
+    except graphlib.CycleError as exc:
+        errs.append(f"{head} の作業の after が輪になる（I32）: {' → '.join(exc.args[1])}")
+    issues = _repeated((n, w["name"]) for w in works for n in dict.fromkeys(w["issues"]))
+    errs += [f"{head} の 2 つの作業 {'・'.join(ws)} に同じ課題 #{n} が入る（I33）" for n, ws in sorted(issues.items())]
+    return errs
+
+
+def link_errors(decls: Sequence[Mapping[str, Any]], given: Mapping[str, Mapping[str, Any]], existing: Collection[str] = ()) -> list[str]:
+    """レーンと渡したスプリント実行計画の対応の I34 の (1)・(2)・(3) に当たる箇所。
+
+    `existing` は計画に既にあるレーンが指すスプリント実行計画の名前で、(2) の数え上げにだけ使う。
+    """
+    pointing = [(d["sprint_plan"], d["name"]) for d in decls if "sprint_plan" in d]
+    errs = [f"レーン {lane_name} が指すスプリント実行計画 {sp} が渡されていない（I34）" for sp, lane_name in pointing if sp not in given]
+    twice = _repeated([*((sp, "計画に既にあるレーン") for sp in existing), *pointing])
+    errs += [f"スプリント実行計画 {sp} を 2 つのレーン {'・'.join(ls)} が指す（I34）" for sp, ls in twice.items()]
+    pointed = {sp for sp, _ in pointing}
+    errs += [f"渡したスプリント実行計画 {sp} をどのレーンも指さない（I34）" for sp in given if sp not in pointed]
+    return errs
+
+
+def single_plan_doc(sprint_plan: Mapping[str, Any]) -> dict[str, Any]:
+    """単独のスプリント実行計画から組む、そのスプリント実行計画を指すレーン 1 つの並列開発計画（計画名とレーン名は同じ名前）。"""
+    name = sprint_plan["name"]
+    return {"version": 1, "name": name, "rules": [], "lanes": [{"name": name, "sprint_plan": name}]}
+
+
+def work_order(works: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """作業を行の並びにする（I35）。依存の先がすべて並んだ作業のうち、ファイルの並びで最も前のものを 1 つずつ選ぶ。
+
+    `static_order()` は並べられる作業どうしの順をファイルの並びに揃えると約束しないので使わない。輪と指す先の無い依存は
+    `sprint_plan_errors` が先に断る。
+    """
+    rest, placed, done = list(works), [], set()
+    while rest:
+        nxt = rest.pop(next(i for i, w in enumerate(rest) if set(_after_of(w)) <= done))
+        placed.append(nxt)
+        done.add(nxt["name"])
+    return placed
+
+
+def _work_input(work: Mapping[str, Any]) -> dict[str, Any]:
+    """作業から作る行の入力（今の 1 スプリントの行と同じ形）。"""
+    inp: dict[str, Any] = {"kind": "sprint", "issues": list(work["issues"])}
+    if "args" in work:
+        inp["args"] = list(work["args"])
+    return inp
+
+
+def lane_seeds(decl: Mapping[str, Any], sprint_plans: Mapping[str, Mapping[str, Any]]) -> list[lane.RowSeed]:
+    """レーンの最初の行の種。スプリント実行計画を指すレーンは作業を I35 の順に並べて作り、それ以外は `lane_inputs` から作る。"""
+    if "sprint_plan" not in decl:
+        return [lane.RowSeed(inp) for inp in lane_inputs(dict(decl))]
+    works = work_order(sprint_plans[decl["sprint_plan"]]["works"])
+    return [lane.RowSeed(_work_input(w), w["name"], tuple(w["touches"])) for w in works]
+
+
+def plan_doc_of(inputs: PlanInputs) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    """作成に渡す並列開発計画とスプリント実行計画（名前 → 中身）。先頭がスプリント実行計画なら、レーン 1 つの計画を組む（決定 6）。"""
+    head = inputs.head.doc
+    if inputs.head.kind == SPRINT_PLAN:
+        return single_plan_doc(head), {head["name"]: head}
+    return head, {n: f.doc for n, f in inputs.sprint_plans.items()}
+
+
+def source_of(inputs: PlanInputs) -> dict[str, Any]:
+    """計画の `created` に書く、作成に渡した計画のファイル（先頭の種類と要約・続くスプリント実行計画の名前 → 要約）。"""
+    return {"kind": inputs.head.kind, "digest": inputs.head.digest, "sprint_plans": {n: f.digest for n, f in inputs.sprint_plans.items()}}
+
+
+def resolve_after(refs: Sequence[str], works: Mapping[str, Mapping[str, str]]) -> tuple[list[str], list[str]]:
+    """`after` のうち作業のレーン（`works` のレーン → 作業の名前 → 行のキー）を指す `<レーン>/<作業の名前>` を行のキーへ置き換える。
+
+    作業のレーンでは `/` の後ろを常に作業の名前として読む（行のキーでは指せない）。ほかのレーンを指す値とレーン全体を指す値は
+    そのまま残す。置き換えた並びと誤りを返す。
+    """
+    out, errs = [], []
+    for ref in refs:
+        name, _, rest = ref.partition("/")
+        key = works[name].get(rest) if rest and name in works else None
+        if rest and name in works and key is None:
+            errs.append(f"after の先 {ref} がレーンの作業に無い（I21）")
+        out.append(ref if key is None else f"{name}/{key}")
+    return out, errs
+
+
+def _works_by_lane(view: lane.PlanView, rows: lane.Lanes) -> dict[str, dict[str, str]]:
+    """保存済みの、スプリント実行計画を指すレーンごとの作業の名前 → 行のキー。"""
+    pointing = [name for name, spec in view.lanes.items() if spec.sprint_plan is not None]
+    return {name: {r.work: r.key for r in rows[name] if r.work is not None} for name in pointing}
 
 
 # --- 計画のステートマシンの読み書き（オーガナイザーと耐久ワークフロー） -----------------------------------------
@@ -196,20 +327,49 @@ def _errors_now(conn: sa.Connection, pid: str) -> set[str]:
     return set(_plan_errors(conn, pid))
 
 
-def create_plan(conn: sa.Connection, repo: str, doc: dict[str, Any], start: bool) -> str:
-    """計画のステートマシンと各レーンのステートマシン（最初の順番表）を 1 つのトランザクションで作る。決まりに当たれば何も残さない。"""
+def _work_keys(seeds: Sequence[lane.RowSeed]) -> dict[str, str]:
+    """作業から作る行の種の、作業の名前 → `create_lane` が付ける行のキー。"""
+    return {s.work: k for s, k in zip(seeds, lane.first_keys(seeds), strict=True) if s.work is not None}
+
+
+def _pointed(decl: Mapping[str, Any], sprint_plans: Mapping[str, Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
+    """レーンが指すスプリント実行計画の中身（指さないレーンは None）。"""
+    return sprint_plans[decl["sprint_plan"]] if "sprint_plan" in decl else None
+
+
+def create_plan(
+    conn: sa.Connection,
+    repo: str,
+    doc: dict[str, Any],
+    start: bool,
+    sprint_plans: Optional[Mapping[str, Mapping[str, Any]]] = None,
+    source: Optional[Mapping[str, Any]] = None,
+) -> str:
+    """計画のステートマシンと各レーンのステートマシン（最初の順番表）を 1 つのトランザクションで作る。決まりに当たれば何も残さない。
+
+    スプリント実行計画を指すレーンは、`sprint_plans`（名前 → 中身）の作業から最初の順番表を作る。書く前に I31〜I34 と
+    `after` の作業の名前の置き換えを確かめ、`source`（作成に渡したファイルの種類と要約）を計画の `created` に書く（#4550）。
+    """
+    given = {} if sprint_plans is None else dict(sprint_plans)
     name = doc["name"]
     pid = plan_id(repo, name)
     names = [d["name"] for d in doc["lanes"]]
     dup = sorted({n for n in names if names.count(n) > 1})
     _refuse_if([f"レーン名が重なる: {', '.join(dup)}"] if dup else [])
+    _refuse_if([e for sp in given.values() for e in sprint_plan_errors(sp)] + link_errors(doc["lanes"], given))
+    seeds = {d["name"]: lane_seeds(d, given) for d in doc["lanes"]}
+    works = {d["name"]: _work_keys(seeds[d["name"]]) for d in doc["lanes"] if "sprint_plan" in d}
+    resolved = {d["name"]: resolve_after(_after_of(d), works) for d in doc["lanes"]}
+    _refuse_if([e for _, errs in resolved.values() for e in errs])
     lane_ids = {d["name"]: model.machine_id("lane", repo, lane.lane_table_name(name, d["name"])) for d in doc["lanes"]}
-    drafts = [model.EventDraft("created", "organizer", lane.PLAN_ROW, payload=plan_payload(doc))]
-    drafts += [model.EventDraft("lane_added", "organizer", d["name"], payload=lane_payload(d, lane_ids[d["name"]])) for d in doc["lanes"]]
+    drafts = [model.EventDraft("created", "organizer", lane.PLAN_ROW, payload=plan_payload(doc, source))]
+    for d in doc["lanes"]:
+        body = lane_payload({**d, "after": resolved[d["name"]][0]}, lane_ids[d["name"]], _pointed(d, given))
+        drafts.append(model.EventDraft("lane_added", "organizer", d["name"], payload=body))
     drafts += [model.EventDraft("plan_started", "organizer")] if start else []
     store.create_machine(conn, ("plan", repo, name), None, None, drafts)
     for d in doc["lanes"]:
-        lane.create_lane(conn, (repo, name, d["name"]), pid, lane_inputs(d))
+        lane.create_lane(conn, (repo, name, d["name"]), pid, seeds[d["name"]])
     _refuse_if(_new_errors(conn, pid, set()))
     return pid
 
@@ -242,11 +402,13 @@ def add_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], request: Optio
     if decl["name"] in view.lanes:
         raise model.Refused(f"計画 {view.name} にレーン {decl['name']} は既にある")
     _check_request(view, request)
+    # スプリント実行計画のファイルを受け取るまで（#4550 の後の変更）、それを指すレーンは渡されていない計画として断る
+    _refuse_if(link_errors([decl], {}))
     before = _errors_now(conn, pid)
     tid = model.machine_id("lane", meta["repo"], lane.lane_table_name(view.name, decl["name"]))
     drafts = [model.EventDraft("lane_added", "organizer", decl["name"], payload=lane_payload(decl, tid))]
     _append(conn, pid, drafts + _close_request(request, f"レーン {decl['name']} を足した"))
-    lane.create_lane(conn, (meta["repo"], view.name, decl["name"]), pid, lane_inputs(decl))
+    lane.create_lane(conn, (meta["repo"], view.name, decl["name"]), pid, lane_seeds(decl, {}))
     _refuse_if(_new_errors(conn, pid, before))
     return tid
 
@@ -462,7 +624,14 @@ def answer_next_grace() -> float:
 
 
 def _row_item(row: lane.LaneRow, now: datetime) -> dict[str, Any]:
-    item = {"row": row.key, "state": row.state, "label": model.label(row.state), "input": row.input, "sprint_id": row.sprint_id}
+    item = {
+        "row": row.key,
+        "state": row.state,
+        "label": model.label(row.state),
+        "input": row.input,
+        "sprint_id": row.sprint_id,
+        "work": row.work,
+    }
     if row.awaiting_next:
         item["awaiting_next"] = {
             "since": row.answered_at.isoformat() if row.answered_at else None,
@@ -512,6 +681,7 @@ def _lane_items(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], now: d
         {
             "lane": name,
             "state": lane.lane_state(view, rows, name),
+            "goal": spec.goal,
             "after": list(spec.after),
             "rows": [_row_item(r, now) for r in rows[name]],
         }

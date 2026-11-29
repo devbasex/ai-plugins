@@ -36,6 +36,15 @@
         },
         "plan_file": {
           "type": "string",
+          "description": "並列開発計画か、単独のスプリント実行計画のファイル",
+          "x-ndf-positional": true
+        },
+        "sprint_plan_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "並列開発計画のレーンが指すスプリント実行計画のファイル",
           "x-ndf-positional": true
         }
       },

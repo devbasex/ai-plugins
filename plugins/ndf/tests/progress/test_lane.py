@@ -50,6 +50,8 @@ def test_plan_and_lane_tables_hold_lanes_and_the_first_order(opened):
     assert [(r.key, r.state, sorted(r.issues())) for r in rows["a"]] == [("r1", "pending", [1]), ("r2", "pending", [2])]
     assert view.lanes["b"].after == ("a/r1",)
     assert lane.wakeable_lanes(view, rows) == [("a", "r1")]
+    # スプリント実行計画を使わない計画の事象は、#4550 で足した欄を持たず、空として読む
+    assert (view.source, view.lanes["a"].sprint_plan, view.lanes["a"].goal, rows["a"][0].work, rows["a"][0].touches) == (None,) * 5
 
 
 @pytest.mark.parametrize(

@@ -513,6 +513,96 @@ def test_the_digest_of_a_plan_ignores_key_order_only():
     assert plan.plan_digest(reordered) == plan.plan_digest(S2400) != plan.plan_digest({**S2400, "goal": "別の目標"})
 
 
+# --- 2 つの計画から組む（#4550 の受け入れ条件 3） ------------------------------------------------------------
+
+
+def test_the_two_plans_make_lanes_whose_rows_are_the_works_in_order(opened, tmp_path):
+    inputs = plan.read_inputs([_write(tmp_path / "p1.json", P1), _write(tmp_path / "s2400.json", S2400)])
+    source = plan.source_of(inputs)
+    assert source == {"kind": "parallel_plan", "digest": plan.plan_digest(P1), "sprint_plans": {"s2400": plan.plan_digest(S2400)}}
+    with store.transaction(opened) as conn:
+        pid = plan.create_plan(conn, REPO, P1, True, {"s2400": S2400}, source)
+        out = plan.status(conn, pid, datetime.now(UTC))
+    items = {i["lane"]: i for i in out["items"]}
+    assert (items["lfac"]["goal"], items["lroot"]["goal"]) == (S2400["goal"], None)
+    assert [(r["row"], r["work"], r["input"]) for r in items["lfac"]["rows"]] == [
+        ("r1", "review-scope", {"kind": "sprint", "issues": [3004, 3001]}),
+        ("r2", "issue-3010", {"kind": "sprint", "issues": [3010], "args": ["--mode", "light"]}),
+    ]
+    # 別のレーンの after は作業の名前で書き、行のキーで保存する
+    assert [r["work"] for r in items["ldoc"]["rows"]] == [None] and items["ldoc"]["after"] == ["lfac/r1"]
+    view, rows = _view(opened, pid)
+    assert view.source == source and view.lanes["lfac"].sprint_plan == "s2400"
+    assert view.lanes["lfac"].touches == ("plugins/ndf/skills/cross-review/", "docs/") and rows["lfac"][1].touches == ("docs/",)
+    assert plan._works_by_lane(view, rows) == {"lfac": {"review-scope": "r1", "issue-3010": "r2"}}
+    # 耐久ワークフローは、先のレーンが終われば作業の最初の行を起動する
+    _run_sprint(opened, pid, "lroot", "r1", "s-root")
+    view, rows = _view(opened, pid)
+    assert lane.wakeable_lanes(view, rows) == [("lfac", "r1")]
+
+
+def test_works_are_lined_up_after_what_they_wait_for_then_by_the_file_order():
+    # I35: ファイルの並びが b・a・c で b が c の後なら、a・c・b に並ぶ
+    works = [work("b", [1], after=("c",)), work("a", [2]), work("c", [3])]
+    assert [w["name"] for w in plan.work_order(works)] == ["a", "c", "b"]
+    assert [w["name"] for w in plan.work_order(works[1:])] == ["a", "c"]
+
+
+def test_after_names_a_work_of_a_sprint_plan_lane_by_its_name():
+    works = {"lfac": {"review-scope": "r1", "issue-3010": "r2"}}
+    assert plan.resolve_after(["lfac/review-scope", "lfac", "ldoc/r2"], works) == (["lfac/r1", "lfac", "ldoc/r2"], [])
+    # 作業のレーンの行はキーで指せない（r1 という作業が無ければ断る）
+    _, errs = plan.resolve_after(["lfac/r1"], works)
+    assert len(errs) == 1 and "lfac/r1" in errs[0] and "I21" in errs[0]
+
+
+def test_a_lone_sprint_plan_is_built_into_a_plan_of_one_lane():
+    built = plan.single_plan_doc(sprint_doc("s1", work("a", [1])))
+    assert built == {"version": 1, "name": "s1", "rules": [], "lanes": [{"name": "s1", "sprint_plan": "s1"}]}
+    assert contracts.schema_errors(built, plan.PLAN_SCHEMA) == []
+
+
+_ONE = {"s1": sprint_doc("s1", work("a", [1]))}
+
+
+@pytest.mark.parametrize(
+    ("body", "sprint_plans", "rule"),
+    [
+        (_doc(sprint_decl("x", "s1")), {"s1": sprint_doc("s1", work("a", [1]), work("a", [2]))}, "I31"),
+        (_doc(sprint_decl("x", "s1")), {"s1": sprint_doc("s1", work("a", [1], after=("z",)))}, "I32"),
+        (_doc(sprint_decl("x", "s1")), {"s1": sprint_doc("s1", work("a", [1], after=("b",)), work("b", [2], after=("a",)))}, "I32"),
+        (_doc(sprint_decl("x", "s1")), {"s1": sprint_doc("s1", work("a", [1]), work("b", [1]))}, "I33"),
+        (_doc(sprint_decl("x", "s1")), {}, "I34"),
+        (_doc(sprint_decl("x", "s1"), sprint_decl("y", "s1")), _ONE, "I34"),
+        (_doc(_decl("x", [[2]])), _ONE, "I34"),
+        (_doc(sprint_decl("x", "s1"), _decl("y", [[2]], touches=("docs/",), after=("x/r1",))), _ONE, "I21"),
+    ],
+    ids=["same-work-name", "after-nowhere", "after-cycle", "same-issue", "not-given", "two-lanes", "not-pointed", "row-key"],
+)
+def test_creation_from_plans_that_disagree_leaves_nothing(opened, refused, body, sprint_plans, rule):
+    assert rule in refused(opened, lambda conn: plan.create_plan(conn, REPO, body, True, sprint_plans))
+    with store.transaction(opened) as conn:
+        assert store.read_machine(conn, plan.plan_id(REPO, "p6")) is None
+
+
+def test_cli_init_makes_a_plan_from_the_two_plans_or_from_a_lone_sprint_plan(no_git, capsys, tmp_path):
+    code, out = _cli(capsys, "init", str(_write(tmp_path / "p1.json", P1)), str(_write(tmp_path / "s2400.json", S2400)))
+    assert code == 0 and out["metrics"]["plan"] == "p1"
+    _, out = _cli(capsys, "status", "p1")
+    assert [r["work"] for i in out["items"] if i["lane"] == "lfac" for r in i["rows"]] == ["review-scope", "issue-3010"]
+    # 単独のスプリント実行計画は、同じ名前のレーン 1 つの計画になる（組んだ計画は I34 の (4) に当てない）
+    lone = sprint_doc("s1", work("only", [7]))
+    code, out = _cli(capsys, "init", str(_write(tmp_path / "s1.json", lone)))
+    assert code == 0 and out["metrics"]["plan"] == "s1"
+    _, out = _cli(capsys, "status", "s1")
+    assert [(i["lane"], i["goal"], [r["work"] for r in i["rows"]]) for i in out["items"]] == [("s1", lone["goal"], ["only"])]
+    # 単独のスプリント実行計画に続けてファイルを渡すと、何も作らずに断る
+    code, out = _cli(capsys, "init", str(_write(tmp_path / "s2.json", sprint_doc("s2", work("a", [8])))), str(tmp_path / "s1.json"))
+    assert out["cause"]["kind"] == "invalid" and code == causes.exit_code("invalid")
+    _, out = _cli(capsys, "status", "s2")
+    assert out["cause"]["kind"] == "refused"
+
+
 def test_cli_status_of_an_unknown_plan_is_refused(repo, capsys):
     code, out = _cli(capsys, "status", "nothing")
     assert out["cause"]["kind"] == "refused" and code != 0

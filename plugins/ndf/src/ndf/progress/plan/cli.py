@@ -1,6 +1,9 @@
 """サブコマンド `ndf lanes`: 計画のステートマシンとレーンのステートマシンを読み書きする（#3097）。
 
-ndf lanes init <plan.json>                       計画の検査を通し、計画のステートマシンと各レーンのステートマシンを未着手で作る
+ndf lanes init <計画のファイル> [<スプリント実行計画のファイル>...]
+                                                 計画の検査を通し、計画のステートマシンと各レーンのステートマシンを未着手で作る。
+                                                 先頭は並列開発計画（レーンが指すスプリント実行計画を続けて渡す）か、
+                                                 単独のスプリント実行計画（レーン 1 つの計画にする。続けて渡さない）
 ndf lanes start <plan.json>                      init と同じに作り（作ってあれば読み）、計画を始めて耐久ワークフローを切り離して起動する
 ndf lanes run <計画>                             計画を進める耐久ワークフローを前で流す（start が切り離して打つ）
 ndf lanes wait <計画> [--after <番号>]           計画の知らせ（リクエスト・終わり・止まり）を、渡した番号より後からすべて待って返す
@@ -57,10 +60,13 @@ from ndf.progress.plan import (
     create_plan,
     move_row,
     pause_plan,
+    plan_doc_of,
     plan_id,
     read_doc,
+    read_inputs,
     record_release,
     released_where,
+    source_of,
     start_plan,
     status_of,
     stop_plan,
@@ -84,11 +90,15 @@ def _pid(conn: sa.Connection, repo: str, name: str) -> str:
 
 
 def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
-    doc = read_doc(Path(a.plan_file), PLAN_SCHEMA, "計画の設定")
     start = a.action == "start"
+    if start:
+        doc, sprint_plans, source = read_doc(Path(a.plan_file), PLAN_SCHEMA, "計画の設定"), {}, None
+    else:
+        inputs = read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
+        (doc, sprint_plans), source = plan_doc_of(inputs), source_of(inputs)
     existing = store.read_machine(conn, plan_id(repo, doc["name"]))
     if existing is None:
-        pid = create_plan(conn, repo, doc, start)
+        pid = create_plan(conn, repo, doc, start, sprint_plans, source)
     elif start:
         pid = existing["id"]
         start_plan(conn, pid)
@@ -329,8 +339,10 @@ def _row_parser(sub: Any) -> None:
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog=f"ndf {TOOL}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="action", required=True)
-    for name in ("init", "start"):
-        sub.add_parser(name).add_argument("plan_file")
+    init = sub.add_parser("init")
+    init.add_argument("plan_file", help="並列開発計画か、単独のスプリント実行計画のファイル")
+    init.add_argument("sprint_plan_files", nargs="*", help="並列開発計画のレーンが指すスプリント実行計画のファイル")
+    sub.add_parser("start").add_argument("plan_file")
     sub.add_parser("status").add_argument("plan")
     sub.add_parser("run").add_argument("plan")
     wt = sub.add_parser("wait")
