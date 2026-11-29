@@ -209,7 +209,7 @@ graph TD
 **従来のテンプレートからの移行**: これまでの導入手順は、テンプレートを利用先の `.github/workflows/` へコピーさせていた。NDF を更新しても、コピー済みの workflow に `approval` の入力は足されない。GitHub は宣言に無い入力を受けると起動の要求を拒むので、更新の前の workflow へ `dispatch-merge` が `approval` を送ると、承認を記録した後のマージへ進めない。そこで、この設計では、`approval` を送るかを宣言の `merge_on: dispatch` だけで決める。
 
 - `merge_on` を書かない設定は、更新の前のテンプレートとみなし、`dispatch-merge` を返さない。会話のセッションは、これまでの手動の起動（`approval` を送らない）でマージを進める。この場合は同じ承認での起動の重なりを防げないが、これまでと同じ振る舞いである
-- 移行の手順は次の 2 つで、この順に行う。(1) 利用先の workflow を、この設計で更新したテンプレートで置き換える（`approval`・`dispatch` の入力・`run-name`・`concurrency` が入る）。(2) `.ndf/project.json` の `release.cd` に `merge_on: dispatch` を書く。順を逆にすると、(1) までの間 `dispatch-merge` が拒まれる
+- 移行の手順は次の 2 つで、この順に行う。(1) 利用先の workflow を、この設計で更新したテンプレートで置き換える（`approval`・`dispatch` の入力・`run-name` が入り、`uses:` の参照を承認ごとの `concurrency` を持つ NDF のタグへ上げる）。(2) `.ndf/project.json` の `release.cd` に `merge_on: dispatch` を書く。順を逆にすると、(1) までの間 `dispatch-merge` が拒まれる
 - `release-workflow.md` の手順 4 と、テンプレートの説明に、この 2 つの手順を書く。NDF の更新の変更履歴の「移行の手順」にも載せる
 - 試験では、`release.cd` があり `merge_on` を書かない設定で、`present` と承認の `answer` が `outputs.merger: workflow_dispatch` を返し、`next` に `dispatch-merge` を返さないことを確かめる。作業場所の `origin` をフォークにした同じ設定で、`present --repo <上流>` と承認の `answer` が `outputs.repo` に上流のリポジトリを返すことも確かめる
 - `--repo` を省くと、`gh workflow run` は作業場所の `origin` のリポジトリの workflow を起動する。`origin` がフォークの作業場所では、フォークの workflow に上流の PR の番号を渡し、承認した上流の PR のマージへ進めない
@@ -279,13 +279,22 @@ graph TD
   - 有効なら、上の表のとおりに進む。成功で終わったのに未マージの実行があれば、キューの検査で外れた場合とみなして起動し直す
   - 判定に使うコメントの一覧の読み取り（REST）が 1 回増える。設定は、既定のブランチを読む照会の応答（マージ先の本文と oid）を使い、増やさない。増える読み取りは、むだな起動の要求と workflow の実行（ランナーの起動と NDF の導入を含む）より小さい
   - 試験では、承認の後にマージ先の設定を変えてから `dispatch-merge` を打つと、起動の要求を送らずに `approval_stale` と `outputs.stale: user` を返すことを確かめる。先の実行が成功で終わって PR が未マージでも、承認が有効でなければ起動し直さないことも確かめる
-- 起動の要求を送ってから実行が一覧に載るまでの数秒の間に打ち直した場合は、この確かめでは見分けられない。その場合に備え、テンプレートの workflow に、承認ごとの `concurrency`（`group` を `ndf-merge-<PR の番号>-<回答の正本のコメントの ID>` にし、`cancel-in-progress` は偽）を足す。[GitHub Actions の同時実行制御](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency) では、同じ `group` の実行中の 1 件は続き、待機できるのは 1 件だけで、待機中の実行は後から起動した実行で置き換わる（取り消される）
+- 起動の要求を送ってから実行が一覧に載るまでの数秒の間に打ち直した場合は、この確かめでは見分けられない。その場合に備え、承認ごとの `concurrency`（`cancel-in-progress` は偽）を足す。[GitHub Actions の同時実行制御](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency) では、同じ `group` の実行中の 1 件は続き、待機できるのは 1 件だけで、待機中の実行は後から起動した実行で置き換わる（取り消される）
   - `group` に承認の ID まで入れるのは、置き換わって取り消されるのを同じ承認の重複した実行だけにするためである。最初に起動した実行は実行中のまま続き、取り消されない
+  - **置き場は共通の workflow（`.github/workflows/ndf-release-reusable.yml`）である。** これまでの共通の workflow は、最上位の `concurrency` の `group` を `ndf-release-<リポジトリ>-<step>` にしており、`merge` の実行はリポジトリに 1 つのグループに入る。テンプレートの側にだけ承認ごとのグループを足しても、呼ばれた共通の workflow のこのグループで、別の PR や別の承認の待機中の実行が後から起動した実行に置き換わり、先の PR のマージが止まる。そこで、共通の workflow の `group` を次のとおりに変える
+    - `step` が `merge` で `approval` があるとき: `ndf-merge-<リポジトリ>-<PR の番号>-<approval>`
+    - `step` が `merge` で `approval` が無いとき（`merge_on` を書かない設定の手動の起動）: `ndf-merge-<リポジトリ>-<PR の番号>`。PR ごとに分け、別の PR の待機中の実行を取り消さない
+    - `assemble` と `publish` はこれまでの式のまま変えない
+  - テンプレート（`ndf-release.yml`）には `concurrency` を足さない。呼び出し側と呼ばれる側で同じ `group` を使うと、呼ばれる側の実行が、同じグループにいる呼び出し側の実行の終わりを待つ形になり、進まないためである。テンプレートは `run-name` と入力だけを足し、承認ごとのグループは、テンプレートの `uses:` の参照（NDF のタグ）を上げると共通の workflow から入る
+  - **取り消しを見つけた後の再開**: グループを承認ごとに分けた後も、待機中の実行が取り消されるのは、同じ承認の後の実行に置き換わった場合か、人が Actions の画面で取り消した場合である。`--wait-run` が、待っている実行の `conclusion` が `cancelled` だと読んだときは、次の順に決める
+    1. 同じ承認の実行を一覧から引き直す（下の箇条）。未完了の実行があれば、その実行を待ちに移す（置き換わった場合）
+    2. 未完了の実行が無ければ、起動の要求は送らず、`stopped` と、`next` に待ちのフラグを付けない `dispatch-merge`（受けた `--deadline` を引き継ぐ）を返す。会話のセッションは手順 4 の表の「`next` がある」の行のとおりに打つ。起動し直すかと回数は、その `dispatch-merge` が「同じ承認での起動し直しの上限」で決める（取り消された実行の要求も回数に数える）
+  - 試験では、同じリポジトリの別の PR（または同じ PR の別の承認）の実行が待機している間に、もう 1 件の `merge` を起動しても、先の実行が取り消されないことを、共通の workflow の `concurrency` の式を展開して確かめる（workflow の定義を読む試験で、実行はしない）。テンプレートに `concurrency` が無いことも同じ試験で確かめる
   - 待機していた実行は、先の実行が終わった後に動く。`concurrency` は重なりを直列にするだけで、2 件目の起動の要求とランナーの実行は防げない。そこで、`--approval` を受けた `release-steps merge` は、マージの判定より前に、同じ承認の後処理の完了の記録（上の箇条）が PR にあるかを `approval_decide.merge_done` で見る。記録があれば、マージの判定へ進まずに成功で終える。成功で終わった先の実行があるだけでは終えない（理由は上の表の「マージ済み」の 2 行と同じ）。記録が無ければ、これまでどおりマージの判定へ進む。この確かめの契約は次のとおりにする
   - 置き場: workflow には条件を書かず、NDF の CLI の中で、`dispatch-merge` と `--wait-run` と同じ関数を呼ぶ。workflow の手順で同じ条件を `gh api` と `jq` で書き直すと、`hub.trusts` の規則（`OWNER` をそのまま信用し、権限を照会するのは `MEMBER`・`COLLABORATOR` だけ）と、書き手ごとに権限を照会する手順とで、同じ記録の判定が食い違うためである
   - 動かす実行: `--approval` を受けた `release-steps merge` だけ。`--approval` を受けない実行（`merge_on` を書かない設定の手動の起動、ai-plugins の承認のコメントでの起動）では見ず、読み取りも増やさない。初回の実行でも見る（自分が初回かは記録を読むまで分からないため）
   - 読むもの: マージの判定のために読む PR のコメントの一覧を先に読み、その一覧を関数に渡す。記録が見つかったときだけ、書き手の権限を `hub.trusts` で照会する。トークンは `release-steps merge` がこれまで使うものを使い、workflow の権限は足さない
-  - 移行: workflow の手順は増えないので、上の「従来のテンプレートからの移行」の (1) で置き換える workflow の中身は、`approval`・`dispatch` の入力・`run-name`・`concurrency` だけである
+  - 移行: workflow の手順は増えないので、上の「従来のテンプレートからの移行」の (1) で置き換える workflow の中身は、`approval`・`dispatch` の入力・`run-name` と、`uses:` の参照の NDF のタグだけである（`concurrency` は共通の workflow の側にある）
   - 読み取りに失敗したら、記録が無いものとしてマージの判定へ進む。重複した実行は `release-steps merge` がマージ済みからの再開として扱うので、マージは重ならない。止めずに進むので、読み取りが失敗しても承認後のマージは止まらない
   - 起動の要求そのものを排他にする案（ロックを取ってから送る）は採らない。下の「起動の要求の記録」があれば、打ち直しのほとんどは、実行が一覧に載る前でも要求を送らずに済む。残るのは、同じ承認の 2 つの `dispatch-merge` が、どちらも意図の記録を書く前に一覧とコメントを読んだ場合だけで、その重なりは `concurrency` と上の `release-steps merge` の確かめで後片付けされる。ロックは、取ったまま止まったときの後始末が要る
   - 費用: 一覧に載る前に打ち直した場合と `--redispatch` で起動し直した場合は、起動の要求と、NDF を導入して `release-steps merge` の最初の確かめで終わるランナーの実行が、1 回ずつ増える。NDF の導入より前に終える案（workflow の手順で判定する）より、重複した実行のランナーの時間が NDF の導入の分だけ長い。この重複は上の 2 つの場合だけに起き、ふだんのリリースでは起きないので、判定を 1 か所に置くことを優先する。マージの判定は増えない
