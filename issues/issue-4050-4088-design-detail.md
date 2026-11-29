@@ -27,7 +27,7 @@
 | I13（触る場所の検査） | 同時に動きうる 2 本の行が、同じ場所を書き換えないこと | 計画とレーンの行から前後の鎖のグラフ（`rules._order_graph`。行の並びと `after` を辺にする）を組む。鎖でつながらない（同時に動きうる）同じリポジトリの別のレーンの行どうしで、レーンの `touches` が重なる書き込みを断る。起動の判定には使わず、レーンと計画への書き込み（`checked_write`）が書いた後の状態で確かめる | `src/ndf/progress/lane/rules.py` の `_touch_errors`・`src/ndf/progress/lane/__init__.py` の `checked_write` |
 | I19（課題の重なり） | 1 つの課題を 2 本のレーンが同時に扱わないこと | 同じ課題を、終わっていない 2 つのレーンに置く書き込みを断る | `src/ndf/progress/lane/rules.py` の `_issue_errors`（`checked_write` が `plan_errors` から呼ぶ） |
 
-この設計で I13 について変えるのは、グラフの辺を引く時点（行の開始から実装の開始へ）だけである（決定 14・I5）。
+この設計で I13 について変えるのは、前後の鎖のグラフで、起点のレーンの末尾から辺を引く相手の行を選ぶ条件だけである。これまでは行を始めたかで選んでいたが、この設計では実装を始めたかで選ぶ（決定 14・I5）。グラフは今のとおり書き込みのたびに組み直す。
 
 ## 地図
 
@@ -49,6 +49,7 @@ plugins/ndf/
 │   └── schemas/io/progress.args.schema.json # ndf progress next の --spec-paths・--drift-reviewed
 ├── docs/contracts/commands.md              # ndf lanes idle・status・wait、ndf progress next の結果と引数
 ├── docs/contracts/env.md                   # NDF_LANES_RUN（ndf check --write-spec が env.json から作る）
+├── src/ndf/adapters/github.py              # GitHub.pages*（REST の一覧を _pages と同じ規則で外から読む）
 ├── src/ndf/progress/
 │   ├── model.py                            # design_branch_issues*（設計ブランチの番号）
 │   ├── definition.py                       # phases.json の読み込みと phase・requires の検査
@@ -126,8 +127,8 @@ plugins/ndf/
 ```
 
 - 排他の規則（`exclusion`）は設計文書の決定 16 の 4 種類である。検証と棚卸しは `none` で、機械では排他を守らない（決定 21）
-- `context`・`carrier` は #4050 の本文の「コンテキストの依存と担い手」の表と同じ値で、振る舞いが値に従うのはリリースだけである（決定 20）
-- 検証と棚卸しの `carrier` は `organizer` でも、#4050 ではレーンの conductor が流す。`carrier` の値で振る舞いを変えるのはリリースだけで、リリースでは今のまとめたリリース（行がリリースのリクエストを書き、オーガナイザーが 1 本にまとめる）が `organizer` に当たる。検証と棚卸しの `organizer` は、本文の表の「レーンから切り離してオーガナイザーが担ってよい」という性質を記録した値である。切り離して担う仕組み（#4211）は「やらない」として閉じたので、この値は振る舞いに使わない。値を読むのは `load_phases` の読み込みの検査と表示だけである（決定 20・決定 21）
+- `context`・`carrier` は #4050 の本文の「コンテキストの依存と担い手」の表と同じ値を持つ記録の値で、コードはこの値で分岐しない（決定 20）
+- 検証と棚卸しの `carrier` は `organizer` でも、#4050 ではレーンの conductor が流す。値のとおりに流れるのはリリースだけである。リリースは今のまとめたリリース（行がリリースのリクエストを書き、オーガナイザーが 1 本にまとめる）のまま流れ、それが値 `organizer` に合っている。値を読んで流し方を決めるのではない。検証と棚卸しの `organizer` は、本文の表の「レーンから切り離してオーガナイザーが担ってよい」という性質を記録した値である。切り離して担う仕組み（#4211）は「やらない」として閉じたので、この値は振る舞いに使わない。値を読むのは `load_phases` の読み込みの検査と表示だけである（決定 20・決定 21）
 - 検証と棚卸しの排他（検証は環境ごとに 1 本、棚卸しはリポジトリで 1 本ずつ）は、どの部品も守らない。今の main と同じく、別のレーンの行が同時に検証や棚卸しへ入ることがある（決定 21）
 
 工程の定義の `phase` の付け替え（`contracts/workflow/stages/*.json`）:
@@ -175,19 +176,19 @@ plugins/ndf/
 
 次のときは消さずに止めて理由を返す。Pull Request が開いたまま・閉じたがマージされていない・ローカルに先頭より新しいコミットがある・(2) の祖先関係が偽・worktree に未コミットの変更がある。
 
-再試行の「マージ済みなら作り直す」も同じ判定を使う。GitHub の読み取りは、(1) の後片付けと再試行の判定で 1 回ずつで、ほかの経路では増えない。
+再試行の「マージ済みなら作り直す」も同じ判定を使う。GitHub の読み取りは、(1) の後片付けと再試行の判定で 1 回ずつである。中止の経路も、集めた worktree があるときだけ 1 回読む（下の「中止された行の作業場所」）。ほかの経路では増えない。
 
 ##### 中止された行の作業場所
 
 **確定仕様化の途中で中止された行の worktree とブランチは、行を中止にするコマンドが、ブランチ名の規則で見つけて消す。** これまで、`ndf lanes` の中止（`lanes row cancel`・`lanes row end --outcome cancelled`）は計画の記録を書くだけで、worktree に触れていなかった。既存の片付け（`ndf worktree cleanup`。`domains/worktree/cleanup.py`）も、Pull Request の無いブランチを残す。そのため、中止の経路を足さないと、確定仕様化の worktree とブランチが残り続ける。
 
-見つける手掛かりは、行の入力にある課題の番号（`row.input["issues"]`）とブランチ名の規則 `spec/<課題の番号>-` だけにする。worktree の場所とブランチ名を事象に書き足さない。worktree は Skill の手順が作り、その名前は計画の記録の外で決まるためである。名前の規則は Skill の手順で固定されている。
+見つける手掛かりは、行の入力にある課題の番号（`row.input["issues"]`）とブランチ名の規則 `spec/<課題の番号>-` だけにする。worktree の場所とブランチ名を事象に書き足さない。worktree は Skill の手順が作り、その名前は計画の記録の外で決まるためである。この設計では、ブランチ名の規則 `spec/<課題の番号>-<主題>` を `plan-to-spec` の Skill の手順に書いて固定する（上の「確定仕様化の作業場所」と、節「手順書と契約」）。
 
 この設計では、次のように消す。
 
 1. 片付けるのは、行を中止にする 2 つのコマンド（`lanes row end --outcome cancelled`・`lanes row cancel`）である。実行中の行は、conductor が `ndf progress cancel` の後に `lanes row end --outcome cancelled` を打って終わる（`launch.cancel_commands`）。オーガナイザーの中止（`cancel_pending`）も、実行中の行はこの経路で終わる。`lanes row cancel` は行の状態を確かめずに中止を書くので、同じ片付けを打つ。プロセスの中で `cancel_row` を呼ぶ経路（設計承認ゲートの回答・行の移動）は、確定仕様化より前の行だけを扱うので、片付けを足さない
 2. 計画の記録を書くトランザクションを抜けた後に、メインディレクトリの `git worktree list` から、ブランチが `spec/<行の課題の番号>-` で始まる worktree を集める（`spec_leftovers`）。排他の中では Git を読まない
-3. 集めた worktree ごとに、上の (1)・(2) と同じ判定（`spec_verdict`）で消すかを決める。消してよければ、テンプレートの後片付けと同じく `git worktree remove`（`--force` 無し）と `git branch -D` で消す（`remove_spec`）。(2) の祖先関係を確かめる基のブランチの追跡参照 `<ref>` は、行の入力には無いので、中止のコマンドが実装のフェーズと同じ `BaseRef`（`Git.remote()` とブランチ戦略の設定から組む。`origin` を決め打ちしない）で決めて `remove_spec` へ渡す。`<ref>` が無いか `git merge-base --is-ancestor` が打てないときは、祖先関係が偽（`ahead` が真）とみなして消さない
+3. 集めた worktree ごとに、上の (1)・(2) と同じ判定（`spec_verdict`）で消すかを決める。消してよければ、テンプレートの後片付けと同じく `git worktree remove`（`--force` 無し）と `git branch -D` で消す（`remove_spec`）。(2) の祖先関係を確かめる基のブランチの追跡参照 `<ref>` は、行の入力には無いので、中止のコマンドが実装のフェーズと同じ `BaseRef`（`Git.remote()` とブランチ戦略の設定から組む。`origin` を決め打ちしない）で決めて `remove_spec` へ渡す。`<ref>` が無いか `git merge-base --is-ancestor` が打てないときは、ブランチに基のブランチに無いコミットがあるとみなし（`ahead` を真にする）、(2) としては消さない。(1) の判定は Pull Request の `state` と `headRefOid` で決めるので、この扱いに左右されない
 4. 判定が「止める」になったもの（開いた Pull Request・マージされずに閉じた Pull Request・push していないコミット・未コミットの変更）は消さない。理由を結果の `items` に載せ、中止そのものは成功にする。中身が基のブランチにも Pull Request にも無いブランチを消すかは人が決める
 
 GitHub は、集めた worktree が 1 つ以上あるときだけ読む。集めたブランチの Pull Request の `state`・`headRefOid` を、まとめて 1 回で読む。集めたものが無ければ、`git worktree list` の 1 回だけで終わる。中止は確定仕様化を流していない行でも打つので、ふだんの中止で GitHub の読み取りは増えない。
@@ -420,7 +421,7 @@ GitHub は、集めた worktree が 1 つ以上あるときだけ読む。集め
 - `_order_graph`（終わった行を経由する経路）: A・B が同じ場所を触り、A と B は実装を始めた実行中、C は実装の前に中止した行とする。`lanes set` で C の `after` に A を足し、続けて B の `after` に C を足す。このとき、B の `touches` を A と重ねる書き込みが I13 で断られる（終わった C へ A の末尾から辺を引くと A→C→B の経路ができて通り、落ちる）
 - `_order_graph`（更新をまたぐ行）: B は `gated` を持たない `row_started` の実行中の行、A は実行中の行とする。後から B の `after` に A を足して `touches` を重ねると、I13 で断られる（`implementing` の有無だけで設計中と読むと通って落ちる）。同じ組で、`gated` を持つ B（設計中）なら今の規則どおり通る
 - `_order_graph`: A と B が同じ場所を触り `B.after=[A]`、両方が未着手のとき、B の `row start` も、続く A の `row start` も I13 で断られない。B の先頭の行が実装を始めた後に、A へ未着手の行を足す。その A を待つ B の 2 行目を `row start` で設計へ進めても断られない。2 行目が `running` の間も、A の末尾から 2 行目への辺が残る
-- `begin_implementation`: 待つ先がある初回は `HoldItem`（`base_sha` 付き）を返して書かず、`hold_phases` が書いた後の打ち直しは Git を打たずに今の待ちを返す。依存が解けた後は `row_entered`（`implement`）を 1 回だけ書き、`row_resumed` だけでは待ちのまま。手順 2 と 3 の間に `lanes set` で満たしていない `after` を足すと開始を書かない。`after` が空の行と、`after` がすべて満たされた待ったことの無い行では、Git の呼び出し（`Git.remote()`・`git worktree list` を含む）が 0 回である。取得が失敗する作業場所でも実装を始める。取得の失敗で何も書かない。計画の外のスプリントは `outside`。手順 2 の `Git.fetch_branch`（差し替えて止める）の間に行を中止すると、`row_held`・`row_entered`（`implement`）を書かずに `Begin(ended="cancelled")` を返す。`next` は工程を起動しない
+- `begin_implementation`: 待つ先がある初回は `HoldItem`（`base_sha` 付き）を返して書かず、`hold_phases` が書いた後の打ち直しは Git を打たずに今の待ちを返す。依存が解けた後は `row_entered`（`implement`）を 1 回だけ書き、`row_resumed` だけでは待ちのまま。手順 2 と 3 の間に `lanes set` で満たしていない `after` を足すと開始を書かない。`after` が空の行と、`after` がすべて満たされた待ったことの無い行では、Git の呼び出し（`Git.remote()`・`git worktree list` を含む）が 0 回である。そのため、これらの行は取得が失敗する作業場所でも実装を始める。待つ先がある行は、取得が失敗すると待ちも開始も書かない（異常系の表の 2 行目）。計画の外のスプリントは `outside`。手順 2 の `Git.fetch_branch`（差し替えて止める）の間に行を中止すると、`row_held`・`row_entered`（`implement`）を書かずに `Begin(ended="cancelled")` を返す。`next` は工程を起動しない
 - `drift` の算出: 待ちの間に `touches` に当たるファイルを基のブランチへ入れると、待ちが解けた `next` の `drift` にそのファイルが載り、当たらないファイルは載らない。手順 2 と 3 の間に `lanes set` で `touches` を広げると、広げた先に当たる変更も `drift` に載る。差分を読めず null で記録した後に conductor を起動し直しても、`--drift-reviewed` まで工程を起動しない
 - `changed_paths`・`drift`: 対象は、fetch refspec が基のブランチを追跡しない clone（`remote.<名前>.fetch` を別のブランチだけにした作業場所）である。そこでも、取得の後の `<ref>` が取得したコミットを指す。待ちの `base_sha` と一覧の `ls-tree` は同じ参照を読む（`git fetch <remote> <branch>` にすると古い追跡参照を読むか参照が無くて落ちる）。待ち始める前に追跡参照が古かった作業場所でも、取得した後の参照が `base_sha` になる。リモート名が `upstream` の作業場所で同じ結果
 - `end_row`: `row_ended` と `lane_row_ended` が同じトランザクションで 1 件ずつ
