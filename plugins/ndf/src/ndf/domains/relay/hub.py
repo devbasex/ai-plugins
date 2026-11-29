@@ -368,15 +368,16 @@ def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, r
     席を書く前のバージョンが書いた行（`seat` のキーが無い）は、役と計画が要求と同じなら通し、起動の後に席を書く。更新の前から実行中の行の
     続き（回答の後の next・/goal の入れ直し・中止）を断らないためである。頼む側は実行中の行を読んでから続きの起動を打つ。
 
-    行が無いか席が空で断るときは `items` に `no-seat` の項目を載せ、頼む側に起動の許可を通した打ち直しを促す。別の席を持つ行は、
-    項目なしで断る（#4575 の決定 6）。
+    行が無いか席が空で断るときは `items` に `no-seat` の項目を載せ、頼む側に起動の許可を通した打ち直しを促す。別の席を持つ行と、
+    役か計画が違う `seat` のキーの無い行は、項目なしで断る（後者は今と同じ扱い。別の作業の行を打ち直しで置き換えさせない。#4575 の決定 6）。
     """
     entry = entries.get(name)
-    if entry is not None and "seat" not in entry and all(entry.get(k) == req.get(k) for k in ("role", "plan")):
+    legacy = entry is not None and "seat" not in entry
+    if legacy and all(entry.get(k) == req.get(k) for k in ("role", "plan")):
         return None
     if entry is None or entry.get("seat") != seat:
         held = None if entry is None else entry.get("seat")
-        items = [] if held else [{"refusal": named_cap.NO_SEAT, "name": name}]
+        items = [] if held or legacy else [{"refusal": named_cap.NO_SEAT, "name": name}]
         return Outcome(
             False, f"{name} の席 {seat} は登録簿に無い（登録簿の席: {held}）。--seated を外して上限の判定を受ける", "refused", items
         )

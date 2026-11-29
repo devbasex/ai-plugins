@@ -22,8 +22,10 @@ def _other(tmp_path, name):
 
 
 def _run_with_sleep(tmp_path, children, sleep, monkeypatch):
-    """眠りを `sleep` に差し替えて走らせる（混在の判定の待ちは `time.sleep` で眠る）。"""
+    """眠りを `sleep` に差し替えて走らせる（混在の判定の待ちは `time.sleep` で眠る）。CLI の下限の確かめも差し替え、手元の
+    `PATH` にある `claude --version` を打たない（合否をインストールの状況に依存させない）。"""
     monkeypatch.setattr(wrapper.time, "sleep", sleep)
+    monkeypatch.setattr(wrapper.cli_floor, "require", lambda *a, **k: None)
     spawn = Spawner(children)
     w = wrapper.Wrapper(make_settings(tmp_path), spawn=spawn, clock=clock_ticks())
     try:

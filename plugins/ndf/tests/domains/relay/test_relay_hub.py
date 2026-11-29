@@ -585,13 +585,16 @@ def test_a_replacing_start_counts_the_seats_the_admission_held(ctx):
 
 
 def test_a_running_row_from_before_the_seats_continues_and_gets_its_seat(ctx):
-    """席を書く前のバージョンが書いた行（seat のキーが無い）は、役と計画が同じ続きの起動を通して席を書く。役か計画が違えば断る。"""
+    """席を書く前のバージョンが書いた行（seat のキーが無い）は、役と計画が同じ続きの起動を通して席を書く。役か計画が違えば、
+    `no-seat` の項目なしで断る（頼む側に打ち直しで別の作業の行を置き換えさせない。#4575 の決定 6）。"""
     assert hub.submit(ctx, {"kind": "spawn", "name": "t1", "role": "lane", "plan": "p6"}).ok
     entries = registry.read_registry(hub.hub_dir(ctx.state_dir))
     assert entries["t1"]["seat"] is None
     entries["t1"].pop("seat")
     registry.save_registry(hub.hub_dir(ctx.state_dir), entries)
-    assert hub.submit(ctx, _replace("t1", seated=True, role="lane", plan="other")).cause == "refused"
+    for other in ({"role": "lane", "plan": "other"}, {"role": "other", "plan": "p6"}):
+        got = hub.submit(ctx, _replace("t1", seated=True, **other))
+        assert (got.cause, got.items) == ("refused", [])
     assert hub.submit(ctx, _replace("t1", seated=True, role="lane", plan="p6")).ok
     assert registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]["seat"] == "lane:x:r1"
     # 席を持たずに今のバージョンが起動した行（seat が null）は、続きの起動に使えない
