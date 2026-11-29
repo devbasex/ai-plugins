@@ -449,9 +449,11 @@ class Git:
         revs = [END_OF_OPTIONS, *include, *(f"^{sha}" for sha in exclude)]
         done = self._raw_log(revs)
         stderr = done.stderr.decode("utf-8", "replace")
+        diagnosis = [line for line in stderr.splitlines() if line.startswith(("error:", "fatal:"))]
         # 再マージの失敗は、終了コード 0 のままマージの見出しを落とすことがある
-        if done.returncode != 0 or any(line.startswith(("error:", "fatal:")) for line in stderr.splitlines()):
-            raise _failed(("log",), done.returncode, stderr)
+        if done.returncode != 0 or diagnosis:
+            # 失敗の文は診断の行だけにする。トレース（GIT_TRACE）の行は実行ごとの時刻を持つ
+            raise _failed(("log",), done.returncode, "\n".join(diagnosis) if diagnosis else stderr)
         return parse_name_status_log(done.stdout.decode("utf-8", "surrogateescape"))
 
     def _raw_log(self, revs: Sequence[str]) -> subprocess.CompletedProcess[Any]:

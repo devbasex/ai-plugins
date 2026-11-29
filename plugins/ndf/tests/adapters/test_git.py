@@ -612,6 +612,15 @@ def test_name_status_log_on_an_old_git_stops_without_retrying(monkeypatch: pytes
     assert len(seen) == 1
 
 
+def test_name_status_log_failure_carries_only_the_diagnosis(monkeypatch: pytest.MonkeyPatch) -> None:
+    # トレースの行は実行ごとの時刻を持つので、失敗の文には載せない
+    err = b"03:29:24.123456 git.c:455 trace: built-in: git log\nfatal: unrecognized argument: --diff-merges=remerge\n"
+    monkeypatch.setattr(git.subprocess, "run", lambda cmd, **k: subprocess.CompletedProcess(cmd, 128, b"", err))
+    with pytest.raises(git.GitError) as caught:
+        _log_once(["3" * 40])
+    assert "diff-merges=remerge" in str(caught.value) and "trace" not in str(caught.value)
+
+
 def test_name_status_log_stops_when_git_reports_an_error_with_exit_code_0(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(git.subprocess, "run", lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, b"", b"error: unable to create\n"))
     with pytest.raises(git.GitError, match="unable to create"):
