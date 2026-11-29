@@ -779,7 +779,7 @@ def _held_item(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], name: s
     held = row.held if row.held is not None else {}
     return {
         "phase": list(row.held_phase),
-        "waiting": {p: lane.phase_wait(view, rows, name, row, p, row.held_paths) for p in row.held_phase},
+        "waiting": lane.held_waits(view, rows, name, row),
         "stage": held.get("stage"),
         "since": row.held_at.isoformat() if row.held_at else None,
     }
