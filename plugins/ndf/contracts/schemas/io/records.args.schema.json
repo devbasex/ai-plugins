@@ -72,6 +72,55 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "close-release",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--pr": {
+          "type": "integer",
+          "description": "記録の PR（リリース記録と対応の記録を持つ PR）の番号"
+        },
+        "--version": {
+          "type": "string",
+          "description": "閉じるリリースの値（リリース記録の version）。渡した値の記録だけから代表とテストの記録を選ぶ"
+        },
+        "--release": {
+          "type": "integer",
+          "description": "本番の PR の番号。渡すとその本番の PR の記録だけから選ぶ"
+        },
+        "--unit": {
+          "type": "string",
+          "description": "リリースの単位の名前（単位が 2 つ以上のリリース）。渡すとその単位の記録だけから選ぶ"
+        },
+        "--stage": {
+          "type": "string",
+          "enum": [
+            "デプロイ",
+            "リリース後テスト",
+            "振り返り"
+          ],
+          "description": "最終工程（閉じる条件 3 の記録の求め方が決まる）"
+        },
+        "--require": {
+          "type": "boolean",
+          "description": "リリース後テストの記録が無ければ閉じない"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--pr",
+        "--version",
+        "--stage"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "design check",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

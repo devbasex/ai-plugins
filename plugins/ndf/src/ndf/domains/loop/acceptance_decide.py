@@ -10,12 +10,11 @@
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, NamedTuple, Optional
+from typing import Any, Optional
 
 from ndf.core.plan import inputs_decide as inputs
-from ndf.core.requirements_decide import DIGEST_CHARS, Criterion, Doc
+from ndf.core.requirements_decide import Criterion, Doc
 
 # 数えない行の理由
 STALE = "条件の文が変わった（行の条件のハッシュ値が今の条件と合わない）"
@@ -94,70 +93,10 @@ def read_back(run: str, path: str, rows: Mapping[int, Check]) -> dict[int, Optio
     return {n: got.get(n) for n in rows}
 
 
-class CopyRow(NamedTuple):
-    """対応の記録の `tables` の 1 行（`criterion` は条件のハッシュ値）。表示用の番号と書式は持たない。"""
-
-    criterion: str
-    kind: str
-    means: str
-
-
 def table_text(table: inputs.RunTable) -> str:
     """表 1 つを `### 実行 <実行を指す値> / <パス>` の見出しつきの Markdown にする（行は表の順。`inputs.read_tables` が元へ戻す）。"""
     rows = [f"| {r.number} | {r.kind} | {inputs.cell(r.means) if r.kind == PRE_MERGE else NO_MEANS} | {r.version} |" for r in table.rows]
     return "\n".join([f"{inputs.RUN_HEADING} {table.run} / {table.path}", "", *_head_lines(inputs.RUN_HEAD), *rows])
-
-
-def table_digest(text: str) -> str:
-    """退避するコメントの識別子に使う、表の文の SHA-256 の先頭 `DIGEST_CHARS` 桁。"""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:DIGEST_CHARS]
-
-
-def _row_set(rows: Iterable[tuple[str, str, str]]) -> set[tuple[str, str, str]]:
-    """（条件のハッシュ値・区分・手段）の集合。リリース後の行の手段は比べない。"""
-    return {(version, kind, "" if kind == POST_RELEASE else means) for version, kind, means in rows}
-
-
-def same_rows(table: inputs.RunTable, copy: Sequence[CopyRow]) -> bool:
-    """本文の表の行と対応の記録のコピーの行が、（条件のハッシュ値・区分・手段）の集合として同じか。番号・行の順・書式は比べない。"""
-    return _row_set((r.version, r.kind, r.means) for r in table.rows) == _row_set(copy)
-
-
-def _cut_markdown(lines: Sequence[str], span: tuple[int, int]) -> str:
-    """範囲の行を、末尾の空行を除いてつないだ元の文。"""
-    found = list(lines[span[0] : span[1]])
-    while found and not found[-1].strip():
-        found.pop()
-    return "\n".join(found)
-
-
-def table_sources(body: str) -> dict[tuple[str, str], str]:
-    """{(実行を指す値, 要求仕様書のパス): 本文から切り出した表の元の Markdown（見出しから、末尾の空行を除く）}。退避する文に使う。"""
-    lines = inputs.body_lines(body)
-    return {key: _cut_markdown(lines, span) for key, span in inputs.run_table_spans(lines).items()}
-
-
-def without_tables(
-    body: str, same: Mapping[tuple[str, str], Sequence[CopyRow]], saved: Mapping[tuple[str, str], str]
-) -> tuple[str, list[tuple[str, str]]]:
-    """`same` の組は `same_rows` が真の表を、`saved` の組は元の Markdown（`table_sources`）が同じ表を消した本文と、消せなかった組。
-
-    本文に無い組は消し終えたものとして扱い、消せなかった組に入れない。消すのは組の見出しから次の見出しの前までで、ほかは変えない。"""
-    lines = inputs.body_lines(body)
-    spans = inputs.run_table_spans(lines)
-    tables = inputs.read_tables(body) if same else {}
-    drop: list[tuple[int, int]] = []
-    left: list[tuple[str, str]] = []
-    for key in dict.fromkeys([*same, *saved]):
-        span = spans.get(key)
-        if span is None:
-            continue
-        if (key in same and same_rows(tables[key], same[key])) or (key in saved and _cut_markdown(lines, span) == saved[key]):
-            drop.append(span)
-        else:
-            left.append(key)
-    removed = {i for start, end in drop for i in range(start, end)}
-    return "\n".join(line for i, line in enumerate(lines) if i not in removed), left
 
 
 def doc_item(doc: Doc, table: Optional[inputs.RunTable], run: str) -> dict[str, Any]:

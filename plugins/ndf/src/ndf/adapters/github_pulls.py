@@ -134,6 +134,8 @@ class Authored(NamedTuple):
     author_id: int = 0
     # コメントの ID（REST の `id`。自分が書いたコメントを消すのに使う。#4580）。無ければ 0
     comment_id: int = 0
+    # 投稿の時刻（REST の `created_at`。最後のリリース記録より後の振り返りかを比べる。#4735）。無ければ空
+    created_at: str = ""
 
     @classmethod
     def from_rest(cls, raw: dict) -> Authored:
@@ -144,7 +146,14 @@ class Authored(NamedTuple):
         comment_id = raw.get("id")
         comment_id = comment_id if isinstance(comment_id, int) and not isinstance(comment_id, bool) else 0
         return cls(
-            _login(user), text_of(raw["author_association"]).upper(), text_of(raw["body"]), url, edited, account_id_of(user), comment_id
+            _login(user),
+            text_of(raw["author_association"]).upper(),
+            text_of(raw["body"]),
+            url,
+            edited,
+            account_id_of(user),
+            comment_id,
+            created if isinstance(created, str) else "",
         )
 
 

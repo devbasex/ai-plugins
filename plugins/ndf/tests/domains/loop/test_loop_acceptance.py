@@ -16,6 +16,7 @@ from ndf.core.requirements_decide import Doc, RequirementsError, parse_doc
 from ndf.domains.loop import acceptance
 from ndf.domains.loop import acceptance_decide as acc
 from ndf.domains.loop import cli as loop_cli
+from ndf.domains.release import acceptance_prune as prune_tables
 
 RUN = "5d1c9e0a44b7"
 OTHER_RUN = "0123456789ab"
@@ -327,25 +328,25 @@ def test_table_text_round_trips_through_read_tables():
 def test_table_digest_is_the_first_12_hex_of_sha256():
     import hashlib
 
-    assert acc.table_digest("表") == hashlib.sha256("表".encode()).hexdigest()[:12]
+    assert prune_tables.table_digest("表") == hashlib.sha256("表".encode()).hexdigest()[:12]
 
 
 def test_same_rows_ignores_number_order_and_format_but_not_version_kind_or_means():
-    copy = [acc.CopyRow(V2, "リリース後", ""), acc.CopyRow(V1, "マージ前", "a | b")]
-    assert acc.same_rows(TABLE_A, copy)
+    copy = [prune_tables.CopyRow(V2, "リリース後", ""), prune_tables.CopyRow(V1, "マージ前", "a | b")]
+    assert prune_tables.same_rows(TABLE_A, copy)
     renumbered = TABLE_A._replace(rows=tuple(r._replace(number=r.number + 5) for r in reversed(TABLE_A.rows)))
-    assert acc.same_rows(renumbered, copy)
-    assert not acc.same_rows(TABLE_A, [acc.CopyRow(V2, "リリース後", ""), acc.CopyRow(V1, "マージ前", "c")])
-    assert not acc.same_rows(TABLE_A, [acc.CopyRow(V2, "マージ前", "x"), acc.CopyRow(V1, "マージ前", "a | b")])
-    assert not acc.same_rows(TABLE_A, [acc.CopyRow(V2, "リリース後", ""), acc.CopyRow(V2, "マージ前", "a | b")])
+    assert prune_tables.same_rows(renumbered, copy)
+    assert not prune_tables.same_rows(TABLE_A, [prune_tables.CopyRow(V2, "リリース後", ""), prune_tables.CopyRow(V1, "マージ前", "c")])
+    assert not prune_tables.same_rows(TABLE_A, [prune_tables.CopyRow(V2, "マージ前", "x"), prune_tables.CopyRow(V1, "マージ前", "a | b")])
+    assert not prune_tables.same_rows(TABLE_A, [prune_tables.CopyRow(V2, "リリース後", ""), prune_tables.CopyRow(V2, "マージ前", "a | b")])
 
 
 def test_without_tables_removes_matching_tables_and_returns_the_ones_left():
     body = _checks_body(TABLE_A, TABLE_B, tail="\n## 関連\n\ny\n")
-    saved_b = acc.table_sources(body)[(RUN_B, DOC)]
+    saved_b = prune_tables.table_sources(body)[(RUN_B, DOC)]
     assert saved_b.startswith(f"### 実行 {RUN_B} / {DOC}")
-    copy_a = [acc.CopyRow(V1, "マージ前", "a | b"), acc.CopyRow(V2, "リリース後", "")]
-    out, left = acc.without_tables(body, {(RUN_A, DOC): copy_a}, {(RUN_B, DOC): saved_b})
+    copy_a = [prune_tables.CopyRow(V1, "マージ前", "a | b"), prune_tables.CopyRow(V2, "リリース後", "")]
+    out, left = prune_tables.without_tables(body, {(RUN_A, DOC): copy_a}, {(RUN_B, DOC): saved_b})
     assert left == []
     assert inputs.read_tables(out) == {}
     assert out.startswith("## 目的\n\nx\n\n## 受け入れ条件の確認\n")
@@ -354,10 +355,10 @@ def test_without_tables_removes_matching_tables_and_returns_the_ones_left():
 
 def test_without_tables_keeps_tables_that_changed_and_ignores_pairs_already_gone():
     body = _checks_body(TABLE_A, TABLE_B)
-    saved_b = acc.table_sources(body)[(RUN_B, DOC)]
+    saved_b = prune_tables.table_sources(body)[(RUN_B, DOC)]
     changed = body.replace("| 1 | マージ前 | t |", "| 1 | マージ前 | u |")
-    out, left = acc.without_tables(
-        changed, {(RUN_A, DOC): [acc.CopyRow(V1, "マージ前", "other")], ("ffffffffffff", DOC): []}, {(RUN_B, DOC): saved_b}
+    out, left = prune_tables.without_tables(
+        changed, {(RUN_A, DOC): [prune_tables.CopyRow(V1, "マージ前", "other")], ("ffffffffffff", DOC): []}, {(RUN_B, DOC): saved_b}
     )
     assert out == changed
     assert left == [(RUN_A, DOC), (RUN_B, DOC)]
