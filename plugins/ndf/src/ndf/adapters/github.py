@@ -475,7 +475,7 @@ class GitHub:
 
     def comments(self, number: int) -> list[Authored]:
         """Issue（か PR）のコメントを古い順にすべて読む（`github.list-pages` ページまで。超えたら `GitHubError`）。"""
-        return [Authored.from_rest(c) for c in self._pages(f"/repos/{self.repo}/issues/{int(number)}/comments")]
+        return [Authored.from_rest(c) for c in self.pages(f"/repos/{self.repo}/issues/{int(number)}/comments")]
 
     def commits_pulls(self, shas: Sequence[str]) -> dict[str, Optional[list[int]]]:
         """コミットごとに紐づく PR の番号（`associatedPullRequests`）を `github.graphql-batch` 件ずつ 1 回のクエリで読む（#4580）。
@@ -551,20 +551,16 @@ class GitHub:
 
     def reviews(self, number: int) -> list[dict]:
         """PR のレビューを REST の形のまま古い順にすべて読む（`approval.via: review` の承認の判定が使う）。"""
-        return self._pages(f"/repos/{self.repo}/pulls/{int(number)}/reviews")
+        return self.pages(f"/repos/{self.repo}/pulls/{int(number)}/reviews")
 
     def open_heads(self, base: str) -> list[tuple[int, str]]:
         """`base` 宛ての開いた PR の番号と head の SHA（番号の昇順）。承認したがキューへ入れていない版上げの PR を探す（決定 18）。
 
         一覧の応答は `merged`・`mergeable_state` を持たないため `Pull` にしない。"""
-        rows = self._pages(f"/repos/{self.repo}/pulls", {"state": "open", "base": base})
+        rows = self.pages(f"/repos/{self.repo}/pulls", {"state": "open", "base": base})
         return sorted((int(p["number"]), text_of(p["head"]["sha"])) for p in rows)
 
     def pages(self, path: str, query: Optional[dict] = None) -> list[dict]:
-        """配列を返す REST の一覧をすべて読む（ページ送りと上限は `_pages` のまま。GitHub の外の読み手が使う）。"""
-        return self._pages(path, query)
-
-    def _pages(self, path: str, query: Optional[dict] = None) -> list[dict]:
         """配列を返す REST の一覧を、短いページが来るまで読む。`github.list-pages` ページを超えたら途中で切らずに止まる。
         `query` はページの指定に足す絞り込み。"""
         pages = _page_cap("github.list-pages")
@@ -580,7 +576,7 @@ class GitHub:
     def branch_rules(self, branch: str) -> list[dict]:
         """ブランチに当たる規則（`GET /rules/branches/<名前>`）を全ページ読む。`github.list-pages` ページを超えたら `GitHubError`
         （必須のチェックの規則が後ろのページにあっても落とさない。#3506）。"""
-        return [r for r in self._pages(f"/repos/{self.repo}/rules/branches/{quote(branch, safe='')}") if isinstance(r, dict)]
+        return [r for r in self.pages(f"/repos/{self.repo}/rules/branches/{quote(branch, safe='')}") if isinstance(r, dict)]
 
     def rule_facts(self, branch: str) -> Optional[RuleFacts]:
         """本番ブランチの ruleset と従来のブランチ保護から、有無・承認の数・merge queue の有無・最新のマージの要否・
@@ -677,7 +673,7 @@ class GitHub:
 
     def statuses(self, sha: str) -> list[dict]:
         """コミットの commit status の全件（`GET /commits/<sha>/statuses`。書き手の `creator` を持つ。#3506）。"""
-        return [s for s in self._pages(f"/repos/{self.repo}/commits/{sha}/statuses") if isinstance(s, dict)]
+        return [s for s in self.pages(f"/repos/{self.repo}/commits/{sha}/statuses") if isinstance(s, dict)]
 
     def bot_app(self, login: str) -> Optional[int]:
         """GitHub App の bot（`<slug>[bot]`）が属するアプリの ID。bot でない・アプリが無ければ None（#3506）。"""
