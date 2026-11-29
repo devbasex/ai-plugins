@@ -92,10 +92,11 @@ class _Table(NamedTuple):
 
 
 class _Doc(NamedTuple):
-    """本文の最上位（コードブロック・引用・箇条の外）の見出しと表。"""
+    """本文の最上位（コードブロック・引用・箇条の外）の見出しと表と、段落の行の番号（0 始まり）。"""
 
     headings: tuple[_Heading, ...]
     tables: tuple[_Table, ...]
+    paragraphs: frozenset[int]
 
 
 class _Scope(NamedTuple):
@@ -112,6 +113,7 @@ def _parse(text: str) -> _Doc:
     tokens = _MARKDOWN.parse("\n".join(lines))
     headings: list[_Heading] = []
     tables: list[_Table] = []
+    paragraphs: set[int] = set()
     for i, token in enumerate(tokens):
         if token.level != 0 or token.map is None:
             continue
@@ -122,7 +124,14 @@ def _parse(text: str) -> _Doc:
             # 2 行目は区切りの行
             rows = [inputs_decide.split_row(line) for line in (lines[start], *lines[start + 2 : end])]
             tables.append(_Table(start, rows))
-    return _Doc(tuple(headings), tuple(tables))
+        elif token.type == "paragraph_open":
+            paragraphs.update(range(start, end))
+    return _Doc(tuple(headings), tuple(tables), frozenset(paragraphs))
+
+
+def parse_plan(text: str) -> _Doc:
+    """実装計画の本文を 1 回だけ解析した結果。`cited_criteria` と `stamped` に渡すと、同じ本文を解析し直さない。"""
+    return _parse(text)
 
 
 def _unit_headings(doc: _Doc) -> list[_Heading]:
@@ -262,6 +271,8 @@ def _row_unit(row: Mapping[str, str], scope: _Scope) -> tuple[int, Unit]:
 def _unit_rows(doc: _Doc) -> list[dict[str, str]]:
     """単位の表のデータ行を {列の名前: セル} にしたもの。足りないセルは空。"""
     headings = _unit_headings(doc)
+    if not headings:
+        raise _Bad(f"「{UNITS_HEADING}」のセクションが無い")
     if len(headings) > 1:
         raise _Bad(f"「{UNITS_HEADING}」の見出しが 2 つ以上ある")
     table = _first_table(doc, _section(doc, headings[0]))
@@ -343,15 +354,16 @@ def has_units(text: str) -> bool:
     return bool(_unit_headings(_parse(text)))
 
 
-def cited_criteria(plan: PlanDoc) -> tuple[tuple[int, range], ...]:
+def cited_criteria(plan: PlanDoc, parsed: Optional[_Doc] = None) -> tuple[tuple[int, range], ...]:
     """単位の表の「満たす受け入れ条件」の要素ごとの (課題, 条件の番号の範囲) を表の順に返す。
 
     範囲は展開しない。呼び手は範囲の端を要求仕様書の条件の数に照らしてから `expand_spans` で展開する（桁の多い番号を
     誤って書いた範囲を、照らす前に展開してメモリを使い切らないため）。スプリントの課題と条件の数には照らさない
-    （照らすのは `lineup`）。表を読めなければ `UnitsUnreadable`。
+    （照らすのは `lineup`）。単位の見出しが無いか、表を読めなければ `UnitsUnreadable`。`parsed` は `parse_plan` の結果で、
+    渡せば本文を解析し直さない。
     """
     try:
-        rows = _unit_rows(_parse(plan.text))
+        rows = _unit_rows(_parse(plan.text) if parsed is None else parsed)
     except _Bad as exc:
         raise UnitsUnreadable([f"{plan.path}: {exc}"]) from None
     out: list[tuple[int, range]] = []
@@ -366,30 +378,41 @@ def cited_criteria(plan: PlanDoc) -> tuple[tuple[int, range], ...]:
     return tuple(out)
 
 
-def _version_lines(lines: Sequence[str]) -> list[tuple[int, re.Match[str]]]:
-    """囲みと HTML コメントの外の、ハッシュ値の行の (添字, 一致)。行末の空白と CR は数えない。"""
-    found = ((i, _VERSION_LINE.fullmatch(line.rstrip())) for i, line in inputs_decide.outside_fences(lines))
+def _first_section(doc: _Doc, count: int) -> int:
+    """最初の `##` 以下の見出しの行の番号。無ければ `count`（行の数）。"""
+    return next((h.at for h in doc.headings if h.level >= 2), count)
+
+
+def _version_lines(doc: _Doc, lines: Sequence[str]) -> list[tuple[int, re.Match[str]]]:
+    """冒頭のメタデータの領域（最初の `##` 以下の見出しより前）の最上位の段落にある、ハッシュ値の行の (添字, 一致)。
+
+    本文の囲み・HTML のブロック（`<pre>` など）・箇条・引用に書いた書式の例は、領域の中でも読まない。行末の空白と CR は数えない。
+    """
+    end = _first_section(doc, len(lines))
+    found = ((i, _VERSION_LINE.fullmatch(lines[i].rstrip())) for i in sorted(doc.paragraphs) if i < end)
     return [(i, m) for i, m in found if m]
 
 
 def criteria_versions(text: str) -> dict[int, str]:
     """`受け入れ条件のハッシュ値: #<番号>=<値>` の行を課題ごとの値にする。同じ課題の行が 2 つ以上あれば後の行の値。"""
-    return {int(m[1]): m[2] for _, m in _version_lines(inputs_decide.body_lines(text))}
+    return {int(m[1]): m[2] for _, m in _version_lines(_parse(text), inputs_decide.body_lines(text))}
 
 
-def stamped(text: str, digests: Mapping[int, str]) -> str:
+def stamped(text: str, digests: Mapping[int, str], parsed: Optional[_Doc] = None) -> str:
     """ハッシュ値の行を `digests` の行（課題の番号の順）に置き換えた実装計画の文。ほかの行は変えない。
 
-    ハッシュ値の行があれば、最初の行の位置に置き、ほかのハッシュ値の行は消す。無ければ最初の `##` 以下の見出しの前に、空行で区切って置く。
+    読み書きするのは冒頭のメタデータの領域（`_version_lines`）のハッシュ値の行だけである。あれば、最初の行の位置に置き、
+    ほかのハッシュ値の行は消す。無ければ最初の `##` 以下の見出しの前に、空行で区切って置く。`parsed` は `parse_plan` の結果で、
+    渡せば本文を解析し直さない。
     """
+    doc = _parse(text) if parsed is None else parsed
     lines = text.split("\n")
     block = [VERSION_LINE.format(issue=issue, digest=digests[issue]) for issue in sorted(digests)]
-    hits = [i for i, _ in _version_lines(lines)]
+    hits = [i for i, _ in _version_lines(doc, lines)]
     if hits:
         kept = [line for i, line in enumerate(lines) if i not in set(hits)]
         return "\n".join([*kept[: hits[0]], *block, *kept[hits[0] :]])
-    heads = [h.at for h in _parse(text).headings if h.level >= 2]
-    at = heads[0] if heads else len(lines)
+    at = _first_section(doc, len(lines))
     lead = [""] if at > 0 and lines[at - 1].strip() else []
     return "\n".join([*lines[:at], *lead, *block, "", *lines[at:]])
 

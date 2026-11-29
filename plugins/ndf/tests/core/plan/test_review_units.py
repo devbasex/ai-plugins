@@ -286,3 +286,15 @@ def test_stamped_replaces_the_lines_in_place_and_keeps_the_rest() -> None:
 
 def test_criteria_versions_skip_the_lines_in_a_code_block() -> None:
     assert units.criteria_versions("```\n受け入れ条件のハッシュ値: #7=aaaaaaaaaaaa\n```\n") == {}
+
+
+def test_the_digest_lines_are_read_and_written_only_before_the_first_section() -> None:
+    example = "<pre>\n受け入れ条件のハッシュ値: #7=aaaaaaaaaaaa\n</pre>"
+    text = f"# 7: 計画\n\n{example}\n\n## 説明\n\n受け入れ条件のハッシュ値: #7=bbbbbbbbbbbb\n"
+    assert units.criteria_versions(text) == {}
+    got = units.stamped(text, {7: "c" * 12})
+    assert (
+        got
+        == f"# 7: 計画\n\n{example}\n\n受け入れ条件のハッシュ値: #7=cccccccccccc\n\n## 説明\n\n受け入れ条件のハッシュ値: #7=bbbbbbbbbbbb\n"
+    )
+    assert units.criteria_versions(got) == {7: "c" * 12}

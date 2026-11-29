@@ -86,7 +86,9 @@ def test_show_returns_one_item_for_the_repeated_number(repo: Path, capsys, last_
 def test_show_with_ref_reads_only_the_tree_of_the_commit(repo: Path, capsys, last_result) -> None:
     at = _commit(repo, "add")
     (repo / REQ).write_text(_doc(criteria="- [ ] 直した\n"), encoding="utf-8")
-    _, got = _show(capsys, last_result, repo, "--issue", "7", "--ref", at)
+    # 設定（.ndf/project.json）も --base も無くても読める
+    code, got = _run(capsys, last_result, repo, "show", "--issue", "7", "--ref", at)
+    assert code == 0
     (item,) = got["items"]
     assert (item["source"], item["commit"], item["body"]) == ("tree", at, _doc())
 
@@ -195,6 +197,13 @@ def test_stamp_refuses_what_is_not_a_plan_of_the_issue(repo: Path, capsys, last_
     code, got = _stamp(capsys, last_result, repo, name)
     assert (code != 0, got["cause"]["kind"]) == (True, "invalid")
     assert (repo / name).read_bytes() == before
+
+
+def test_stamp_refuses_a_path_through_a_missing_folder(repo: Path, capsys, last_result) -> None:
+    (repo / PLAN).write_text(_plan(), encoding="utf-8")
+    code, got = _stamp(capsys, last_result, repo, "no-such-parent/../issues/issue-7-plan.md")
+    assert (code != 0, got["cause"]["kind"]) == (True, "invalid")
+    assert (repo / PLAN).read_text(encoding="utf-8") == _plan()
 
 
 def test_stamp_refuses_a_link_to_a_plan(repo: Path, tmp_path: Path, capsys, last_result) -> None:

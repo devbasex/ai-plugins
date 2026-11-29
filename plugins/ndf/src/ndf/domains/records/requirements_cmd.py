@@ -64,11 +64,12 @@ def _place(args: argparse.Namespace, root: Path) -> tuple[dict[str, Any], Path]:
     """`requirements_docs.lookup` が受ける読む場所（`Place` の項目）と、メインディレクトリ。ベースブランチを省けば設定から読む。
 
     メインディレクトリはリモート名と一緒に Git アダプターから受け取り、`--out` の保護（`_requirement_folders`）にも使う。
+    `--ref` はそのツリーだけを読み、起点のベースブランチを使わないので、設定を読まない（設定が無くても読める）。
     """
     git = Git(root)
     main, remote = git.main_and_remote()
     base = args.base
-    if base is None:
+    if base is None and getattr(args, "ref", None) is None:
         try:
             base = branch_strategy.load(root).pr_target("sprint")
         except branch_strategy.StrategyError as exc:
@@ -129,12 +130,12 @@ def _requirement_folders(root: Path, main: Path) -> list[Path]:
 def write_out(out: Path, docs: Sequence[Doc], sources: Sequence[Path]) -> dict[str, str]:
     """本文を `out` へ要求仕様書と同じファイル名で、所有者だけが読める権限（0600）で書き、パスごとの書いた先を返す。
 
-    `out` は 1 回だけ開き、開いた記述子が `sources`（要求の正を置くディレクトリ）のどれかと同じディレクトリなら、1 本も
+    `out` は信頼できる祖先のリンク（macOS の `/var`→`/private/var` など）を解いて 1 回だけ開き（`open_or_create`）、開いた記述子が `sources`（要求の正を置くディレクトリ）のどれかと同じディレクトリなら、1 本も
     書かずに止まる（過去の内容で未コミットの要求仕様書を置き換えないため）。ほかの利用者が中の名前を作れず差し替えられない
     ことと、すべての書き先がリンク・ディレクトリ・特殊ファイルでないことを、1 本目を書く前に確かめる。返す前に、書いた名前と
     祖先が差し替えられないことを確かめる（後の処理はパスから開き直すため）。
     """
-    with worker_paths.open_workdir(out, create=True) as wd:
+    with worker_paths.open_or_create(out) as wd:
         here = worker_paths.dir_id(wd)
         for folder in sources:
             st = os.stat(folder)
@@ -166,14 +167,28 @@ def _not_a_plan(detail: str) -> NoReturn:
     raise _Stop("invalid", f"{detail}。作業場所の issues/ の実装計画（issue-<番号>-plan.md）を渡す")
 
 
-def _plan_name(root: Path, plan: str) -> str:
-    """`plan`（作業場所の根からの相対か絶対のパス）が作業場所の `issues/` の直下を指せば、そのファイル名。違えば止まる。"""
+def _plan_name(root: Path, plan: str) -> tuple[Path, str]:
+    """`plan`（作業場所の根からの相対か絶対のパス）の親のディレクトリと、実装計画の形のファイル名。名前が違えば止まる。
+
+    親が作業場所の `issues/` かは、`_check_parent` が開いた `issues/` の記述子と突き合わせて確かめる。
+    """
     given = Path(plan) if Path(plan).is_absolute() else root / plan
-    if os.path.realpath(given.parent) != os.path.realpath(root / _FOLDER):
-        _not_a_plan(f"{plan} は作業場所 {root} の {_FOLDER}/ の直下に無い")
     if not issue_docs.plan_issues(f"{_FOLDER}/{given.name}"):
         _not_a_plan(f"{plan} は実装計画の名前でない")
-    return given.name
+    return given.parent, given.name
+
+
+def _check_parent(root: Path, plan: str, parent: Path, wd: worker_paths.WorkDir) -> None:
+    """渡したパスの親を OS に引かせ、開いた作業場所の `issues/`（`wd`）と同じディレクトリでなければ止まる。
+
+    文字列の上で `..` を打ち消さないので、無いディレクトリを経たパス（`no-such-parent/../issues/...`）は受けない。
+    """
+    try:
+        st = os.stat(parent)
+    except OSError:
+        _not_a_plan(f"{plan} の親のディレクトリを開けない")
+    if (st.st_dev, st.st_ino) != worker_paths.dir_id(wd):
+        _not_a_plan(f"{plan} は作業場所 {root} の {_FOLDER}/ の直下に無い")
 
 
 def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote: str) -> list[dict[str, Any]]:
@@ -185,10 +200,11 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
     照らしてから展開する。置き換える直前に読み直し、最初に読んだ内容と違えば何も書かずに `precondition` で止まる。
     置き換えは `write_file`（同じディレクトリの一時ファイルから `os.replace`）で行う。変えるのはハッシュ値の行だけである。
     """
-    name = _plan_name(root, plan)
+    parent, name = _plan_name(root, plan)
     path = f"{_FOLDER}/{name}"
     numbers = issue_docs.plan_issues(path)
     with _stops(), worker_paths.open_resolved(root) as top, worker_paths.open_existing_subdir(top, _FOLDER) as wd:
+        _check_parent(root, plan, parent, wd)
         worker_paths.check_unshared(wd)
         raw = worker_paths.read_bytes(wd, name, trusted=True)
         if raw is None:
@@ -197,10 +213,10 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
             _not_a_plan(f"{plan} を UTF-8 で読めない")
-        if not review_units_decide.has_units(text):
-            _not_a_plan(f"{plan} に「{review_units_decide.UNITS_HEADING}」のセクションが無い")
+        # 見出しの確かめ・表の読み出し・ハッシュ値の行の置き換えは、この 1 回の解析を使い回す
+        parsed = review_units_decide.parse_plan(text)
         try:
-            cited = review_units_decide.cited_criteria(review_units_decide.PlanDoc(path, numbers, text))
+            cited = review_units_decide.cited_criteria(review_units_decide.PlanDoc(path, numbers, text), parsed)
         except review_units_decide.UnitsUnreadable as exc:
             _not_a_plan("・".join(exc.reasons))
         issues = sorted({issue for issue, _ in cited}) or sorted(numbers)  # 範囲は展開しない
@@ -210,7 +226,7 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
         lacking = [_span_text(issue, span) for issue, span in cited if span.start < 1 or span.stop - 1 > len(docs[issue].criteria)]
         if lacking:
             _not_a_plan(f"{plan} が指す条件 {'・'.join(lacking)} は要求仕様書に無い")
-        new = review_units_decide.stamped(text, {issue: docs[issue].criteria_digest for issue in issues})
+        new = review_units_decide.stamped(text, {issue: docs[issue].criteria_digest for issue in issues}, parsed)
         if worker_paths.read_bytes(wd, name, trusted=True) != raw:
             raise _Stop("precondition", f"{plan} が読んだ後に変わったので書かない。打ち直す")
         if new != text:
