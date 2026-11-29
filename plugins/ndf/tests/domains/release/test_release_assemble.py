@@ -229,6 +229,60 @@ def test_pr_4854_broken_setting_from_a_step_stops_before_push(tmp_path: Path, mo
     assert git_sandbox.sh(work, "ls-remote", "--heads", "origin", "release/v1.2.4").strip() == ""
 
 
+def test_pr_4854_failed_check_leaves_no_branch_and_reruns_in_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 4854 の r2-3・r2-4: 検査に落ちた実行は最終名のブランチを手元にも残さず、手順を直して同じ作業場所で打ち直せる。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    step = decl_mod.Step("deliveries", "production", ("unused",), (".ndf/project.json",))
+    monkeypatch.setattr(assemble.decl_mod, "load", lambda _root: decl_mod.NdfSettings(steps=(step,)))
+    monkeypatch.setattr(assemble.decl_mod, "run_step", lambda root, _step, _version: write_json(root / ".ndf" / "project.json", None))
+    with pytest.raises(assemble.branch_strategy.StrategyError):
+        assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+    assert git_sandbox.sh(work, "branch", "--list", "release/v1.2.4").strip() == ""
+    fixed = _new_delivery()
+    monkeypatch.setattr(
+        assemble.decl_mod,
+        "run_step",
+        lambda root, _step, _version: write_json(root / ".ndf" / "project.json", {"version": 1, "branch_strategy": fixed}),
+    )
+    built = assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+    assert built.branch == "release/v1.2.4"
+    assert git_sandbox.sh(work, "rev-parse", "origin/release/v1.2.4").strip() == built.facts.head
+
+
+def test_pr_4854_renamed_setting_stops_before_push(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 4854 の r2-1: 手順が設定のファイルを別名へ移せば、移動元の消失を見つけ、送らず PR も作らずに止まる。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    step = decl_mod.Step("rename", "production", ("unused",), (".ndf/",))
+    monkeypatch.setattr(assemble.decl_mod, "load", lambda _root: decl_mod.NdfSettings(steps=(step,)))
+    monkeypatch.setattr(
+        assemble.decl_mod,
+        "run_step",
+        lambda root, _step, _version: (root / ".ndf" / "project.json").rename(root / ".ndf" / "project.old.json"),
+    )
+    hub = _hub()
+    with pytest.raises(assemble.branch_strategy.StrategyError):
+        assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
+    assert not [r for r in hub.requests if r[0] == "POST"]
+    assert git_sandbox.sh(work, "ls-remote", "--heads", "origin", "release/v1.2.4").strip() == ""
+
+
+def test_pr_4854_head_is_the_commit_the_setting_was_read_from(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 4854 の r2-2: 設定を読んだ後にリモート追跡の参照が進んでも、資料の HEAD は設定を読んだコミットのまま。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    read_from = git_sandbox.sh(work, "rev-parse", "origin/develop").strip()
+    moved = git_sandbox.sh(work, "commit-tree", "-p", read_from, "-m", "ほかの取得で進んだ", f"{read_from}^{{tree}}").strip()
+    held = assemble.branch_strategy.load_at_commit
+
+    def read_then_move(g: git_mod.Git, commit: str) -> Strategy:
+        got = held(g, commit)
+        git_sandbox.sh(work, "update-ref", "refs/remotes/origin/develop", moved)
+        return got
+
+    monkeypatch.setattr(assemble.branch_strategy, "load_at_commit", read_then_move)
+    facts = assemble.collect(work, _hub(), _target("production", "patch"), STRATEGY)
+    assert facts.head == read_from != moved
+
+
 def test_pr_4854_unchanged_setting_is_read_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """PR 4854 の r1-7: 版上げのコミットが設定を変えなければ、設定を読み直さない。"""
     work = _origin_with_change(tmp_path, test_only=False)
