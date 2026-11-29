@@ -69,7 +69,7 @@ graph TD
 この設計では次のようにする。
 
 - 質問と選択肢の説明、承認資料の届き方が示す操作を、設定の `tag`・`github_release`・PR の実際のマージ先・本番の自動の届け先から決める。タグを作らない設定では、マージ先のブランチと届け先を問う文になる
-- 承認資料・質問・提示・回答・マージの分岐は、どれもマージ先から読んだ `.ndf/project.json` の本文と、同じ応答の blob の oid（設定の版）を使う。手元の設定は読まない
+- 承認資料・質問・提示・回答・マージの分岐は、どれも 1 回の GraphQL の照会で読んだ `.ndf/project.json` を使い、手元の設定は読まない。マージを許す規則と設定の版（blob の oid）はマージ先の設定から、マージ後に起きる操作（質問の {操作}・資料の届き方）は PR の HEAD の設定から取る
 - 承認資料は、資料を作ったときのマージ先と設定の版を行に持つ。`release-steps present` は、資料の行が提示の時点の値と違えば提示しない
 - `release-steps present` は、提示のコメントに、マージ先・本番へ反映されるか・設定の版・マージする主体も固定する。回答の経路には提示のコメントの ID を入れる。`answer` はその提示の固定した値を回答の時点の値と照らし、違えば書かない
 - 利用者の回答の正本は `ndf:release-approval` の証跡 1 つにする。マージする主体が `ndf ci merge` のときだけ、`answer` が正本から `ndf:merge-approval` の写しを作る。写しには元の回答のコメントの ID だけを足し、設定の版とマージする主体は写さない。`ndf ci merge` は、写しが「今の HEAD への最新の提示への、最新の回答」から作られ、元の提示が固定した値がマージの時点と同じときだけ数える
@@ -102,7 +102,7 @@ graph TD
 | I2 | リリースの承認の証跡 | 回答が指した提示で固定したマージ先・本番へ反映されるか・設定の版・マージする主体が、回答の時点（`answer --resume` の時点も含む）とマージの直前（`ndf ci merge`・CD の workflow）で 1 つでも違えば、その回答を承認として扱わない。承認資料のマージ先と設定の版が提示の時点の値と違えば、提示しない。MVV 判定の回答は提示を指さないので、正本自身に書いたマージ先・設定の版・マージする主体を、マージの直前の値と照らす | 回答の時点は `TrailError` で止まり、資料の作り直しと提示し直しを求める。マージの直前は承認待ちで止まる |
 | I3 | 両方 | 利用者の回答の正本はリリースの承認の証跡 1 件である。マージの承認の証跡は、その正本から作る写しで、写しの記録の識別子は元の回答のコメントの ID から作る。写しの書き込みに失敗しても、正本は消さない | 打ち直しで写しだけを補う（「`release-steps answer` の結果」の表） |
 | I4 | マージの承認の証跡 | 写しを書くのは、マージする主体が `ndf ci merge` で、マージが本番へ反映されるときだけである（却下は反映されるかによらず書く）。「本番へ反映されるか」は、PR の種類によらず `production_merge.reaches_production` の判定で決める。設定を読めない（`unknown`）・本番の設定が無い（`unset`）ときも、`ndf ci merge` と同じく反映されるとみなす | 写しを書かずに `not_required` と返す |
-| I5 | 両方 | CD の workflow は `ndf:merge-approval` をリリースの承認に数えず、`ndf ci merge` は `ndf:release-approval` を承認に数えない。`ndf ci merge` がリリースの承認の証跡を読むのは、写しを数えないと決めるためだけである | 数えた側の検査が通らない |
+| I5 | 両方 | CD の workflow は `ndf:merge-approval` をリリースの承認に数えず、`ndf ci merge` は `ndf:release-approval` を承認に数えない。`ndf ci merge` がリリースの承認の証跡を読むのは、写しを数えないと決めるためと、デプロイの工程で古い MVV 判定を見つけて止まるためだけである | 数えた側の検査が通らない |
 
 ### ドメインイベント
 
@@ -179,9 +179,29 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 | `release.cd.merge_on` | 起動のしかた | `present` が返すもの |
 | --- | --- | --- |
 | `approval_comment` | 承認の証跡のコメントで workflow が起動し、マージする | `outputs.merger` が `workflow`。会話のセッションは何も打たない |
-| `dispatch`（既定） | 会話のセッションが承認の記録の後に workflow を起動する | `outputs.merger` が `workflow_dispatch`。承認の後のマージのコマンドは `ndf release-steps dispatch-merge --repo <ベースリポジトリ> --pr <番号>` である（下の「`present` と `answer` の結果」） |
+| `dispatch`（既定） | 会話のセッションが承認の記録の後に workflow を起動する | `outputs.merger` が `workflow_dispatch`。承認の後のマージのコマンドは `ndf release-steps dispatch-merge --repo <ベースリポジトリ> --pr <番号> --approval <回答の正本のコメントの ID>` である（下の「`present` と `answer` の結果」） |
 
-- `dispatch-merge` は、この設計で足すサブコマンドである。マージ先の設定の `cd.workflow` を、`step=merge`・`pr=<番号>` の入力で起動する要求（REST の `POST /actions/workflows/{workflow}/dispatches`）を 1 回送る。`gh workflow run` を直接返さないのは、結果 JSON のコマンドの先頭が `ndf` に限られる（`result.schema.json` の `command`）ためである。会話のセッションが打つ CLI は 1 回で、`gh workflow run` を打つ場合と回数は変わらない
+- `dispatch-merge` は、この設計で足すサブコマンドである。マージ先の設定の `cd.workflow` を起動する要求（REST の `POST /repos/{repo}/actions/workflows/{workflow}/dispatches`）を、同じ承認に対して 1 回だけ送る。`gh workflow run` を直接返さないのは、結果 JSON のコマンドの先頭が `ndf` に限られる（`result.schema.json` の `command`）ためである。会話のセッションが打つ CLI は 1 回で、`gh workflow run` を打つ場合と回数は変わらない
+- この要求は、起動する workflow のファイルを読むブランチ（`ref`）を必須とする（[GitHub REST API](https://docs.github.com/ja/rest/actions/workflows#create-a-workflow-dispatch-event) ）。`ref` には、ベースリポジトリの既定のブランチを使う。利用者が手で起動していた `gh workflow run` も、`--ref` を省くと既定のブランチを使うためである。既定のブランチの名前は、設定を読む `branch_file` の照会に `defaultBranchRef { name }` を載せて同じ要求で得る（`branch_file_with`）。照会の回数は増えない
+- 送る本文は `{"ref": "<既定のブランチ>", "inputs": {"step": "merge", "pr": "<番号>", "approval": "<回答の正本のコメントの ID>"}}` である。`inputs` の値はどれも文字列で送る。`approval` は下の打ち直しの判定に使う入力で、テンプレート（`ndf-release.yml`）の `workflow_dispatch` の `inputs` に足す。GitHub は宣言に無い入力を受けると要求を拒むためである
+- 試験では、`dispatch-merge` が送る要求の宛先と本文が上の形になることと、`ref` が照会の応答の既定のブランチから取られることを確かめる
+
+**`dispatch-merge` の打ち直し**: 承認の記録の直後にセッションが入れ替わると、会話のセッションは手順 1 の `present` を打ち直し、同じ承認から `dispatch-merge` をもう一度打つ。そのたびに workflow を起動すると、同じ承認からマージの実行が重なる。そこで、`dispatch-merge` は起動の前に、同じ承認で起動した実行があるかを確かめる。
+
+- `present` と `answer` が返す `dispatch-merge` のコマンドに、`--approval <回答の正本のコメントの ID>` を入れる
+- テンプレートの workflow は、実行の名前（`run-name`）を `ndf merge pr=<番号> approval=<回答の正本のコメントの ID>` にする（`step` が `merge` のときだけ）。名前から PR・承認を特定できるので、起動した実行を API の一覧で見分けられる。承認の正本は PR と HEAD に結び付くので、この 2 つで PR・HEAD・承認の記録が決まる
+- `dispatch-merge` は、起動の前に workflow の実行の一覧（`GET /repos/{repo}/actions/workflows/{workflow}/runs?event=workflow_dispatch`）を 1 回読み、同じ名前の実行を探す。次の表で振る舞いを決める
+
+  | 同じ名前の実行 | 振る舞い | `outputs.dispatch` |
+  | --- | --- | --- |
+  | 無い | 起動の要求を送る | `dispatched` |
+  | 待ち・実行中（`queued`・`in_progress`）か、成功で終わった | 起動の要求を送らず、その実行の URL を返す | `running`・`done` |
+  | 失敗・取り消しで終わった | 起動の要求を送る（同じ承認でのマージのやり直し） | `dispatched` |
+
+- 照会と同じ要求で PR がマージ済みと分かれば、実行の一覧も読まず、起動の要求も送らずに `done` を返す
+- 起動の要求を送ってから実行が一覧に載るまでの数秒の間に打ち直した場合は、この確かめでは見分けられない。その場合に備え、テンプレートの workflow に、PR ごとの `concurrency`（`group` に PR の番号を入れ、`cancel-in-progress` は偽）を足す。後から起動した実行は先の実行の終了を待ち、`release-steps merge` がマージ済み・キューにある PR を見て何もせずに終わる
+- `outputs.dispatch` は、`result.schema.json` の `outputs` に、値を列挙した文字列として足す
+- 試験では、同じ `--approval` で `dispatch-merge` を 2 回打つと、起動の要求が 1 回だけ送られ、2 回目は `running` を返すことを確かめる。先の実行が失敗で終わっていれば、2 回目が起動の要求を送ることも確かめる
 
 **リポジトリと PR 番号の固定**: `present` は、提示に使ったベースリポジトリ（`--repo` か、メインディレクトリの設定のリモートから解決した PR のベースリポジトリ）と PR 番号を、自分と `answer` が返すすべてのコマンドに `--repo <ベースリポジトリ> --pr <番号>` で入れる。対象は、回答のコマンド（`answer`）、写しを補うコマンド（`answer --resume`）、マージのコマンド（`ndf ci merge`・`dispatch-merge`）である。
 
@@ -204,10 +224,19 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 
 本番へ反映されるかと設定の版は、マージ先の `.ndf/project.json` を読む 1 回の GraphQL の照会（`branch_file`。本文と blob の oid を同時に返す）から得る。この照会は、下の「承認資料と提示の時点の照合」のため、マージする主体によらず提示ごとに 1 回打つ。
 
-**設定の取得元**: 承認資料・質問・提示・回答・マージの分岐は、どれも同じ取得元の設定を使う。手元の設定がマージ先より古いと、古い届け先で組んだ資料に最新の oid を添え、照合を通ってしまうためである。
+**設定の取得元**: 承認資料・質問・提示・回答・マージの分岐は、どのコマンドでも同じ規則で設定の取得元を決める。コマンドごとに取得元が違うと、同じ PR の質問と資料が別の届け先を示すためである。また、手元の設定がマージ先より古いと、古い届け先で組んだ資料に最新の oid を添え、照合を通ってしまう。
 
-- `release-steps materials`・`release-steps assemble`（版上げ PR の本文に資料を書く）・`present`・`answer`・`ndf document-rebuild gate`（質問を組む）は、コマンドごとに `branch_file` を 1 回打ち、その応答の本文を解いた設定と、同じ応答の oid を使う。ブランチ戦略・形・届け先・マージする主体は、この本文から決める
-- これまでの `release-steps` の `_strategy`（メインディレクトリの `.ndf/project.json` を読む）は、資料・質問・提示・回答では使わない。`assemble` は、版上げ・CHANGELOG の組み立てにはこれまでどおり起動したコミットの設定を使い、資料の行だけをマージ先の応答から組む。メインディレクトリを読んでいた理由（作業場所の設定を PR の変更で差し替えられないようにする）は、マージ先の設定でも満たせる
+どのコマンドも、`branch_file` の 1 回の照会で、マージ先と PR の HEAD の `.ndf/project.json` を並べて読む（下の「PR 自身が配布の設定を変える場合」）。そのうえで、値ごとに次の取得元を使う。
+
+| 値 | 取得元 |
+| --- | --- |
+| マージを許す規則（ブランチ戦略・承認の方式・マージする主体・`merge.method`・`merge.commit`・必須のチェック・本番へ反映されるか） | マージ先の設定 |
+| 資料と提示の「設定の版:」の oid | マージ先の設定の blob の oid |
+| マージ後に起きる操作（質問の {操作}・選択肢の説明・資料の届き方の行） | PR の HEAD の設定 |
+
+- この規則を当てるコマンドは、`release-steps materials`・`release-steps assemble`（版上げ PR の本文に資料を書く）・`present`・`answer`・`ndf document-rebuild gate`（質問を組む）である。どれも照会を 1 回だけ打ち、その応答の本文と oid を使う
+- これまでの `release-steps` の `_strategy`（メインディレクトリの `.ndf/project.json` を読む）は、資料・質問・提示・回答では使わない。メインディレクトリを読んでいた理由（作業場所の設定を PR の変更で差し替えられないようにする）は、マージを許す規則をマージ先の設定から取ることで満たせる
+- `assemble` は、版上げ・CHANGELOG の組み立てにはこれまでどおり起動したコミットの設定を使う。資料の行は、上の表の規則で組む。`assemble` が作る版上げのコミットは `.ndf/project.json` を変えないので、PR の HEAD の設定は起動したコミットの設定と同じである
 - 資料に書く「設定の版:」の oid は、資料の本文を組んだのと同じ応答の oid である。本文を別の場所から読み、oid だけをマージ先から取る実装はしない
 
 **PR 自身が配布の設定を変える場合**: マージ後の操作は、マージ先の設定ではなく、マージした後のコミットの設定で決まる。`.github/workflows/release-cd.yml` の `publish` は、マージで入ったコミットを取り出し、その `.ndf/project.json` でタグと GitHub Release を作る。PR が `.ndf/project.json` のリリースの設定（`branch_strategy.release` の `form`・`tag`・`github_release`・`deliveries`・`cd`）を変えると、マージ先の設定だけで組んだ資料と質問は、マージ後に起きる操作と食い違う。そこで、設定を 2 つの役割に分けて読む。
@@ -227,9 +256,12 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 | 資料を組むコマンド | 使う場面 | `present` への渡し方 |
 | --- | --- | --- |
 | `release-steps materials` | 版上げ PR の外で資料を作り直すとき（提示の後に設定やマージ先が変わったときなど） | `--material <ファイル>` |
-| `release-steps assemble` | ai-plugins の正式版を出す通常の手順。版上げ PR を作り、その本文に資料を書く | `--material` を省く。`present` は PR の本文を資料として読む（これまでの `cmd_present` と同じ） |
+| `release-steps assemble` | ai-plugins の正式版を出す通常の手順。版上げ PR を作り、その本文に資料を書く | `ndf document-rebuild gate` が出した最終の資料（`outputs.material.path`）を `--material <ファイル>` で渡す |
 
-- 版上げ PR では、`assemble` が作った資料を対象にする。`assemble` も、`materials` と同じく、マージ先から `branch_file` で取得した設定の本文と oid で届き方と「マージ先:」「設定の版:」の行を組む。`gate`（質問）と `present` には、この PR の本文を渡す。`present` は資料をどちらのコマンドが組んだかで分けず、行の照合だけで受け付ける
+- 版上げ PR では、`assemble` が作った資料を出発点にする。`assemble` も、`materials` と同じく「設定の取得元」の表の規則で、届き方の行（PR の HEAD の設定）と「マージ先:」「設定の版:」の行（マージ先の設定）を組む
+- `assemble` が PR の本文に書いた資料は、`ndf document-rebuild gate` の入力である。利用者が読むのは、`gate` が読み手役の修正と承認用の追記を加えて `outputs.material.path` に出した資料である。そこで、版上げ PR でも `present` には `--material` でこの最終の資料を渡す。PR の本文を直接読ませると、利用者が読んだ資料と、提示のコメントに記録する資料の SHA-256 が食い違う
+- `present` は資料をどちらのコマンドが組んだかで分けず、行の照合だけで受け付ける
+- 試験では、`assemble` → `ndf document-rebuild gate` → `present --material <outputs.material.path>` の順に打ち、提示のコメントに記録した資料の SHA-256 が、`gate` が出した資料の SHA-256 と一致することを確かめる
 - 工程の承認ゲートの資料はこの行を持たないので、`present` は提示せずに `TrailError` で止まる。設計 PR のマージの承認は工程の承認ゲートで扱い、`release-steps` の正本も写しも作らない（決定 4）。本番へ反映されるかの判定（`production_merge.reaches_production`）を PR の種類で分けないのは、写しを書く関数の中の規則であり、`release-steps` の入口を設計 PR へ広げるものではない
 
 **提示ごとの ID**: 承認の対象は、HEAD と資料の SHA-256 だけでは決まらない。同じ資料でも、マージ先や設定を変えた後に提示し直せば別の承認の対象になる。そこで、提示ごとの ID を提示のコメントの ID（GitHub が付ける番号）にし、次のように使う。
@@ -260,6 +292,7 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 | `outputs.merger` | 文字列。「マージする主体」の表の値の 5 つのどれか | `present` と `answer` の成功の結果すべて |
 | `outputs.merge_approval` | 文字列。`written`・`already`・`not_required`・`failed` | `answer` の結果 |
 | `outputs.state` | 文字列。既存の回答の承認か却下か（今の項目） | 既存の回答がある `present` と、`answer` の結果 |
+| `outputs.dequeue` | 文字列。`removed`・`not_queued`・`failed`・`merged`（「キューに入った後の却下」） | 却下を記録する `answer`（`--resume` を含む）の結果 |
 
 `outputs.merger` と `outputs.merge_approval` は、`result.schema.json` の `outputs` に、値を列挙した文字列として足す。`present` が成功したときは、どの場合も `outputs.writer` と `outputs.merger` を返す。これまでの `cmd_present` は、質問を出す経路で `outputs.head` だけを返していた。この設計では、次の表のとおりに返す。
 
@@ -269,7 +302,7 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 | 質問を出した（新しく提示した） | `GATE` | 回答の手順の値 | `workflow`・`workflow_dispatch`・`ndf_ci_merge` | — | `approved`・`rejected` | 無し（マージのコマンドは `answer` の結果が返す） |
 | 既存の回答が承認で、I4 が写しを要求し、その写しが欠けている（主体が `ndf_ci_merge`） | `OK` | 回答の手順の値 | `ndf_ci_merge` | `approved` | 無し | 写しを補うコマンド |
 | 既存の回答が承認で、写しがあるか要らない | `OK` | 回答の手順の値 | 上と同じ値のどれか | `approved` | 無し | `merger` が `workflow_dispatch`・`ndf_ci_merge` ならマージのコマンド。`workflow` なら無し |
-| 既存の回答が却下 | `OK` | 回答の手順の値 | 上と同じ値のどれか | `rejected` | 無し | 無し（却下の写しが欠けていれば、写しを補うコマンド） |
+| 既存の回答が却下 | `OK` | 回答の手順の値 | 上と同じ値のどれか | `rejected` | 無し | 却下の写しが欠けているか、PR がキューにある（照会の `isInMergeQueue` が真）なら、却下への `answer --resume`。どちらでもなければ無し |
 
 `answer`（`--resume` を含む）は、次のとおりに返す。
 
@@ -278,9 +311,10 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 | 承認を記録した（写しを書いた・既にある・要らない） | `OK` | `approved` | `written`・`already`・`not_required` | `merger` が `workflow_dispatch`・`ndf_ci_merge` ならマージのコマンド |
 | 却下を記録した | `OK` | `rejected` | `written`・`already`・`not_required` | 無し |
 | 正本を書き、写しの投稿に失敗した | `stopped`（`TrailError`） | — | `failed` | 写しを補うコマンド |
+| 却下の正本を書き、キューから外す要求に失敗した | `stopped`（`TrailError`） | — | 写しの結果（`written`・`already`・`not_required`・`failed`） | 却下への `answer --resume`。`outputs.dequeue` は `failed` |
 | 正本を書く前に止まった | `stopped`（`TrailError`） | — | — | 無し |
 
-- 試験では、新しく提示した `present`、既存の回答がある `present` の 3 つの行、`answer` の 4 つの行の実際の出力を、`result.schema.json` と `result.answer_errors` で検証する
+- 試験では、新しく提示した `present`、既存の回答がある `present` の 3 つの行、`answer` の 5 つの行の実際の出力を、`result.schema.json` と `result.answer_errors` で検証する
 
 ### `release-steps answer` の振る舞い
 
@@ -288,7 +322,12 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 
 **MVV 判定の回答（`--by mvv`）**: 提示を照らさず、写しも作らない。これまでの `trail.answer` のとおり、資料の SHA-256 も `--presentation` も受けず、提示が無くても今の HEAD で正本だけを書く。`pace: fast`・`auto` のリリース承認は、この経路で通ってきた。マージの承認の証跡は、MVV 判定の記録のコメントが書く。`outputs.merge_approval` はいつも `not_required` である。
 
-- 記録できることと、CD が承認として数えることは、別の条件で決める。記録の側は「回答した提示:」の行を求めない。その代わり、`answer --by mvv` は `branch_file` を 1 回打ち、判定した時点のマージ先・設定の版・マージする主体の 3 行を正本に書く
+- 記録できることと、CD が承認として数えることは、別の条件で決める。記録の側は「回答した提示:」の行を求めない。その代わり、正本に、MVV 判定が評価したマージ先・設定の版・マージする主体の 3 行を書く
+- 3 行の値は、MVV 判定が評価した対象で決める。`answer` が自分で読んだ今の値を書くと、判定の後にマージ先や設定が変わったとき、その届け先を評価していない判定に新しい値が結び付くためである
+  - MVV 判定は承認資料を読んで判定する。資料には「マージ先:」「設定の版:」の行がある（「承認資料と提示の時点の照合」）。そこで、`answer --by mvv` のコマンドに、判定が読んだ資料のこの 2 行の値を `--judged-base <マージ先>`・`--judged-config <設定の版>` で入れる。コマンドを組むのは、MVV 判定の結果から回答を記録する経路（リリース承認ゲートの工程）である
+  - `answer --by mvv` は `branch_file` を 1 回打ち、今のマージ先と設定の版を `--judged-base`・`--judged-config` と照らす。1 つでも違えば、正本を書かずに `TrailError` で止まり、理由に「MVV 判定の後にマージ先か設定が変わった。判定を取り直す」と書く。止まった後の再開は、下の「古い形の MVV 判定の正本」と同じ経路（`approval_stale` の停止から `routes.retry`）である
+  - 一致したときだけ、照らした値を正本の 3 行に書く。マージする主体は、同じ設定の本文と同じ PR から決まるので（「承認が要らない判定に変わった場合」）、照らした設定の本文から決めた値を書く
+- 試験では、MVV 判定が資料を読んだ後、`answer --by mvv` の前に、HEAD を変えずにマージ先の設定の届け先を変えると、`answer --by mvv` が正本を書かずに止まることを確かめる
 - CD の workflow は、MVV 判定の正本を、提示への回答としてではなく、この 3 行で照らして数える（「CD の workflow が正本を数える条件」）。提示が無いので、利用者の回答の条件（回答した提示の ID が最新の提示を指す）は当てない
 - リリース承認ゲートは、これまでどおり省かない。MVV 判定の記録は、承認ゲートが MVV 判定で承認を確定する設定（`pace: fast`・`auto`）での回答であり、この設計はその設定の扱いを変えない
 
@@ -313,11 +352,19 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 
 **キューに入った後の却下**: 却下の記録だけでは、既に merge queue に入った PR は止まらない。`ndf ci merge` はキューへ追加すると `ci_pending` を返して終わり、その後はキューが検査を終えるとマージする。`release.cd` が `null` の設定には、却下のコメントを受けてキューから外す workflow も無い。承認を取り消した後にマージの判定が 1 回も呼ばれなくても、取り消した承認でマージさせないため、却下を書く側がキューから外す。
 
-- `answer` は、却下を記録するとき、回答の照合で読んだ PR（`hub.pull`。キューにあるかを持つ `Pull.queued`）がキューにあれば、正本と写しを書いた後に `hub.dequeue` で外す。`ndf ci merge` が承認の無い PR を外す `_dequeue_queued` と同じ関数を使う。読み取りは増えず、キューにある PR でだけ GraphQL の変更を 1 回送る
-- 外す要求が失敗したら、正本と写しを残したまま `TrailError` で止まり、`next` に同じ却下への `answer --resume` を入れる。却下への `--resume` は、写しが欠けていれば補い、PR がキューにあれば外す
+- **キューにあるかの読み方**: これまでの `hub.pull` は REST で PR を読み、`Pull.from_rest` は `queued` を偽のままにする（REST の応答はキューにあるかを持たない）。そのため、REST で読んだ PR では、キューにある PR も「キューに無い」と判定される。この設計では、`answer` と `present` が設定を読む `branch_file` の照会（`branch_file_with`）に、PR の `isInMergeQueue` を載せ、その値でキューにあるかを決める。照会は同じ 1 回の要求のままで、呼び出しは増えない。`hub.pull` の REST の読み取りの値は、キューの判定に使わない
+- **外す順と結果**: `answer` は、却下の正本を記録したら、写しの投稿より先に、PR がキューにあれば `hub.dequeue` で外す。`ndf ci merge` が承認の無い PR を外す `_dequeue_queued` と同じ関数を使う。キューにある PR でだけ GraphQL の変更を 1 回送る
+  - キューから外す処理と写しの投稿は、互いの失敗で飛ばさない。片方が失敗しても、もう片方を試みる。写しの投稿の失敗で止まる処理（「`release-steps answer` の振る舞い」の表の後の箇条）も、却下ではキューから外す処理を試みた後に止まる
+  - 結果には、写しの結果（`outputs.merge_approval`）と別に、キューの結果を `outputs.dequeue` で返す。値は `removed`（外した）・`not_queued`（キューに無かった）・`failed`（外す要求が失敗した）・`merged`（外す前にマージされた）のどれかである。`result.schema.json` の `outputs` に、値を列挙した文字列として足す
+  - どちらかが失敗したら、正本を残したまま `TrailError` で止まり、`next` に同じ却下への `answer --resume` を入れる
+- **却下への `--resume`**: 写しが欠けていれば補い、PR がキューにあれば外す。キューから外す処理は、提示の 4 行の照合が通らなくても行う。外すのは誤ったマージを防ぐ側の操作で、照合が通らないこと（設定やマージ先が変わった）は外さない理由にならないためである。写しの補いは、これまでどおり照合が通るときだけ行う
 - 主体が workflow（`workflow`・`workflow_dispatch`）でも同じく外す。`release-steps merge` がキューへ追加した後の却下も、キューの完了を止める必要があるためである
 - 外す前にキューがマージを終えていた場合は戻せない。`answer` は `TrailError` で止まり、理由に「却下を記録する前にマージされた（マージのコミット）」と書き、利用者へそのまま伝える。却下とキューの完了が重なる短い間は、この設計でも防げない
-- 試験では、`ndf ci merge` がキューへ追加した後に `answer --answer rejected --by user` を打つと、PR がキューから外れ、続く判定が承認と数えないことを確かめる
+- セッションを入れ替えた後の再開は、`present` が引き継ぐ。既存の回答が却下で、PR がキューにある（照会の `isInMergeQueue` が真）とき、`present` は `next` に却下への `answer --resume` を返す（「`present` と `answer` の結果」の表）
+- 試験では次を確かめる
+  - `ndf ci merge` がキューへ追加した後に `answer --answer rejected --by user` を打つと、PR がキューから外れ、続く判定が承認と数えない。PR を REST で読む通常の経路（`GitHub.pull` が `Pull.from_rest` を返す）でも外れる
+  - 却下の写しの投稿を失敗させても、PR がキューから外れ、結果に `outputs.merge_approval: failed` と `outputs.dequeue: removed` が並ぶ
+  - 外す要求を失敗させた後、セッションを入れ替えたつもりで `present` を同じ資料で打つと、`outputs.state: rejected` と、却下への `answer --resume` の `next` が返る。それを打つと PR がキューから外れる
 
 **写しだけを補う打ち直し（`--resume`）**: 正本の後で写しが失敗したときの打ち直しは、ふつうの回答と区別する。区別しないと、打ち直すまでの間に利用者が却下を記録した場合に、古い承認の打ち直しが「新しい回答」として正本を書き、却下を上書きしてしまう。
 
@@ -355,9 +402,10 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 
 - `present` と `answer` が返す `ndf ci merge` のコマンドに、`--approved-config <提示が固定した設定の版>` を入れる。このコマンドを返すのは、提示が固定したマージする主体が `ndf_ci_merge` のときだけである
 - `ndf ci merge` は、`--approved-config` を受けたら、初めの判定で読んだマージ先の設定の oid と、`_approved_by` を呼ぶ前に照らす。違えば、承認が要るかによらず `approval_stale` で止まる。理由には、資料と質問を作り直して提示し直すことを書く
-- `_Rejudge` も、読み直した oid が `--approved-config` と違えば、承認が要らない判定に変わっていても進めずに止まる（初めの判定と同じ `approval_stale`）。照合の位置は、`needs_approval(again)` で早く戻る分岐より前である
+- 止まる前に、PR がキューにあれば `_dequeue_queued` で外す。これまで `_dequeue_queued` を通るのは `_approved_by` の中と `_held_mismatch` の後だけで、この照合はそれより前で返るためである。外さないと、キューへ追加した後に設定が変わって利用者がマージを打ち直したとき、`approval_stale` を返しても、PR はキューに残り、失効した承認でマージされる
+- `_Rejudge` も、読み直した oid が `--approved-config` と違えば、承認が要らない判定に変わっていても進めずに止まる（初めの判定と同じ `approval_stale`）。照合の位置は、`needs_approval(again)` で早く戻る分岐より前である。止まる前に、初めの判定と同じくキューから外す
 - 設定の版が同じなら、マージする主体は同じ本文と同じ PR から決まるので、別の値として渡さない。決め直した主体が `ndf_ci_merge` でなければ、同じく `approval_stale` で止まる
-- 試験では、提示の後にマージ先の設定の届け先を自動から手動だけへ変え、同じ HEAD・マージ先のまま返されたコマンドを打つと、初めの判定で止まることを確かめる。設定の変更をマージの直前の確かめ（`_Rejudge`）の時点に起こした場合も止まることを確かめる
+- 試験では、提示の後にマージ先の設定の届け先を自動から手動だけへ変え、同じ HEAD・マージ先のまま返されたコマンドを打つと、初めの判定で止まることを確かめる。設定の変更をマージの直前の確かめ（`_Rejudge`）の時点に起こした場合も止まることを確かめる。どちらも、PR がキューにある状態から打つと、止まる前に PR がキューから外れることを確かめる
 
 却下は、次のどれかがあれば、元の回答の投稿より前の承認をすべて取り消す。この条件には、上の「元の回答が承認である」を当てない。
 
@@ -423,6 +471,12 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
 
 - CD の判定（`approval-check`・`release-steps merge`）と `ndf ci merge` は、3 行を持たない MVV 判定の正本を承認と数えない。`release-steps merge` は承認待ちで止まり、理由に「更新の前の MVV 判定で、判定した時点の設定を確かめられない。リリース承認ゲートを流し直して判定を取り直す」と書く
 - 取り直しは既存のリリース承認ゲートで行う。更新の時点で保留中だった `pace: fast`・`auto` のリリースは、工程が止まった結果の経路を順に打つ。(1) `routes.retry`（`ndf progress retry <工程の ID> <リリース承認ゲートの工程> --reason approval_stale`）。(2) 結果の `next`（`ndf progress next <工程の ID>`）。流し直したゲートが、今の HEAD とマージ先の設定で MVV 判定を出し直し、新しい `answer --by mvv` が 3 行を持つ正本を書く。設計 PR の `approval_stale` からの再開（決定 4 の表の 2 行目）と同じ経路である
+- `routes.retry` が返るのは、工程に原因 `approval_stale` の失敗が記録されたときだけである（`progress/run.py` の `_failed_report`）。CD が止まっただけでは工程に失敗は記録されない。そこで、CD の停止を次のとおり工程へ記録する
+  - 記録する工程は、リリース承認ゲートを持つデプロイの工程（`deploy`）である。記録するステップは、同じ工程でマージを確かめる `release` のプランの `release-merge`（`ndf ci merge --production-gate stale`）である
+  - `release-merge` は、PR を CD が扱う（マージする主体が `workflow`・`workflow_dispatch`）とき、CD の判定と同じ関数（`approval_decide.judge`）で最新の正本を照らす。3 行を持たない MVV 判定の正本、または 3 行が今の値と違う MVV 判定の正本しか無ければ、`approval_stale` で止まる。工程はこの停止を原因 `approval_stale` の失敗として記録し、結果に `routes.retry`（工程 `deploy`）と `next` が返る
+  - 判定に使うコメントの一覧と設定の照会は、`ndf ci merge` が既に読む 1 回ずつを使う
+- 工程の外で CD が止まった場合（デプロイの工程が無い、または既に終わったリリース）は、工程に記録する先が無い。`release-steps merge` は承認待ちの理由に「工程の外の古い MVV 判定。利用者の回答で承認を取り直す」と書く。会話のセッションは、「承認からマージまでの手順」の手順 4 の表のとおり、資料を作り直して `present` から利用者の回答（`--by user`）で承認を取り直す。MVV 判定は工程の中でしか出せないので、工程の外では人の承認に切り替える
+- 試験では、デプロイの工程で CD が扱う版上げ PR に 3 行を持たない MVV 判定の正本だけがあるとき、`release-merge` が `approval_stale` で止まり、工程の結果に `routes.retry` が返ることを確かめる
 - MVV 判定は AI の判定なので、取り直しても人の回答は失われない。人の回答（`--by user`）の引き継ぎは、上の「古い形の承認を引き継ぐ条件」で扱う
 - 試験では、3 行を持たない MVV 判定の正本だけがある版上げ PR で、`approval-check` が承認と数えず、`routes.retry` と `next` を打つと 3 行を持つ正本が書かれてマージへ進むことを確かめる
 
@@ -438,14 +492,14 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
 
 会話のセッションがリリースの PR を承認してマージするときは、次の順に打つ。単発のプランを手で組む操作は含まない。
 
-1. `ndf release-steps present --repo <ベースリポジトリ> --pr <番号>` を打つ（版上げ PR 以外では `--material <承認資料>` を添える）。`outputs.writer` が回答の手順でなければ（`approval.via: review`・`merge.actor: human`）、今の経路（GitHub のレビュー・人のマージ）で進め、以下を打たない。回答の手順なら、結果で次のように分ける
+1. `ndf release-steps present --repo <ベースリポジトリ> --pr <番号> --material <承認資料>` を打つ。承認資料には、版上げ PR を含めて、`ndf document-rebuild gate` が出した最終の資料（`outputs.material.path`）を渡す。`outputs.writer` が回答の手順でなければ（`approval.via: review`・`merge.actor: human`）、今の経路（GitHub のレビュー・人のマージ）で進め、以下を打たない。回答の手順なら、結果で次のように分ける
 
    | `present` の結果 | 進む先 |
    | --- | --- |
    | `GATE`（新しく提示した） | 利用者に質問し、手順 2 |
    | `OK`、`outputs.state` が `approved`、`next` が写しを補うコマンド | 利用者に問い直さず、`next` に `--by user` を足して打つ。その結果で手順 3 |
    | `OK`、`outputs.state` が `approved`、`next` がマージのコマンドか無し | 利用者に問い直さず、手順 3 |
-   | `OK`、`outputs.state` が `rejected` | `next`（却下の写しを補うコマンド）があれば `--by user` を足して打ち、マージへ進まずに終える |
+   | `OK`、`outputs.state` が `rejected` | `next`（却下への `answer --resume`。写しを補い、PR がキューにあれば外す）があれば `--by user` を足して打つ。マージへは進まない。`next` が無いか、打った結果が `OK` なら終える |
    | `stopped` | 手順 4 の表 |
 
    セッションを入れ替えた後や、回答を記録した直後に止まった後も、同じ資料でこの手順 1 から打てば、既存の回答を失わずに続く（Value 3）
@@ -455,7 +509,7 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
 3. `answer`（`--resume` を含む）か手順 1 の `present` が `OK` で、`outputs.state` が `approved` のときだけ、`outputs.merger` で分けて進める。`rejected` のときと、止まったときは、マージのコマンドを打たない
    - この条件を手順に置くのは、`ndf ci merge` が承認の要らない判定（届け先が手動の行だけで、本番へ自動で反映されない）では証跡を読まずにマージするためである（`ci_cli.py` の `_approved_by`）。却下の写しを書いても、手順 3 を打てばマージされる
    - `workflow`: 承認のコメントで workflow がマージするので、何も打たない
-   - `workflow_dispatch`: 結果の `next`（`ndf release-steps dispatch-merge --repo <ベースリポジトリ> --pr <番号>`）を打つ
+   - `workflow_dispatch`: 結果の `next`（`ndf release-steps dispatch-merge --repo <ベースリポジトリ> --pr <番号> --approval <回答の正本のコメントの ID>`）を打つ。同じ承認で打ち直しても、起動済みの実行があれば起動し直さない（「`dispatch-merge` の打ち直し」）
    - `ndf_ci_merge`: 結果の `next` に入った、次の形のコマンドを打つ。`present` と `answer` が組んで返すので、会話のセッションは引数を組み立てない
 
    ```text
@@ -471,10 +525,10 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
      | `merge.method` | マージの前の確かめ | 通らないとき |
      | --- | --- | --- |
      | `direct` | `land.ruleset_mismatch` で、本番のブランチに merge queue が無いこと | 送らずに `refused` で止まる |
-     | `strict` | `land.ruleset_mismatch` で、ruleset があれば最新のマージを求めること。加えて `check_production_pr` の `strict` の確かめ（head が本番の HEAD を含む） | 送らずに `refused` で止まり、PR を本番の HEAD に追いつかせることを返す |
+     | `strict` | `land.ruleset_mismatch` で、ruleset か従来のブランチ保護のどちらかが最新のマージを求めること（2 つを合成した `up_to_date`）。加えて `check_production_pr` の `strict` の確かめ（head が本番の HEAD を含む） | 送らずに `refused` で止まり、PR を本番の HEAD に追いつかせることを返す |
      | `merge-queue` | `land.ruleset_mismatch` で、merge queue があり、キューのマージの方式が `merge.commit` と同じこと | 送らずに `refused` で止まる。キューを経ずに直接マージしない |
 
-     表の確かめに使う事実（キューの有無・キューのマージの方式・最新のマージの要否）は、規則の一覧だけを読む関数から得る。`strict` の「head が本番の HEAD を含む」は比較の GET 1 回で見る（決定 2 の「`ndf ci merge` のマージの方式の確かめの読み取り」）
+     表の確かめに使う事実（キューの有無・キューのマージの方式・最新のマージの要否）は、規則の一覧だけを読む関数から得る。最新のマージの要否だけは、従来のブランチ保護の値と合成する（決定 2 の同じ箇所）。`strict` の「head が本番の HEAD を含む」は比較の GET 1 回で見る（決定 2 の「`ndf ci merge` のマージの方式の確かめの読み取り」）
 
      確かめが通れば、`direct` と `strict` は `--method` の方式でマージする。`merge-queue` では、通常のマージの要求（REST の `PUT /pulls/{番号}/merge`）を送らず、キューへの追加（GraphQL の `enqueuePullRequest`。`github_merge.ENQUEUE_MUTATION`）だけを送る
    - `require_method` は、キューのマージの方式を確かめるフラグで、キューへの追加だけを送る指定ではない。これまでの `GitHub.merge` は、このフラグが真でも通常のマージを先に送る。merge queue を迂回できる認証情報で実行すると、この要求がそのまま通り、キューの検査を経ずに本番のブランチへ反映される。そこで、`GitHub.merge` に、通常のマージを送らずにキューへの追加だけを送る経路を足す
@@ -491,6 +545,7 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
    | `ndf ci merge` が `approval_stale`、CD の判定が承認待ち、`answer`・`answer --resume` が提示の 4 行の照合で `TrailError`、`present` が資料の行の照合で `TrailError` | HEAD・マージ先・設定の版のどれかが変わった | 今の対象で資料と質問を作り直す（`release-steps materials` を今と同じ引数に `--out <ファイル>` を添えて打ち、`ndf document-rebuild gate` で質問を組む）。作り直した資料を `present --material <ファイル>` で提示し、手順 2 で回答を取り直す |
    | `answer` が提示の書き手の違いで `TrailError` | 提示を別のアカウントが書いた | マージを打つ token と同じアカウントで、同じ資料の `present` を打ち直す（新しく提示され、手順 2） |
    | `answer`（却下）がキューから外せずに `TrailError` | 却下は記録した。PR がキューに残っている | 結果の `next`（却下への `answer --resume`）に `--by user` を足して打つ |
+   | `release-steps merge` が「工程の外の古い MVV 判定」で承認待ち | 工程の外で、更新の前か判定の後に設定が変わった MVV 判定しか無い | 3 行目と同じく資料と質問を作り直し、`present --material <ファイル>` で提示して、利用者の回答を取る |
 
 
 ## 処理の流れ
@@ -547,14 +602,22 @@ sequenceDiagram
   | `ndf document-rebuild gate`（質問を組む。資料と別のコマンドで打つ標準の経路） | 設定の照会 +1 | 設定の照会 +1 | 設定の照会 +1 |
   | `release-steps present`（資料と照らし、提示に固定する） | 設定の照会 +1 | 設定の照会 +1 | 設定の照会 +1 |
   | `release-steps answer`（提示と照らす） | 設定の照会 +1。写しの投稿 +1（本番へ反映されるときだけ）。コメントの一覧 0 | 設定の照会 +1 | 設定の照会 +1 |
-  | マージの起動 | 0（これまでも `ndf ci merge` を打つ） | CLI の起動 +1、Actions の起動の要求 +1（これまでは利用者が手で起動していた操作を会話のセッションが打つ） | 0 |
+  | マージの起動 | 0（これまでも `ndf ci merge` を打つ） | CLI の起動 +1、Actions の起動の要求 +1（これまでは利用者が手で起動していた操作を会話のセッションが打つ）、実行の一覧の読み取り（REST）+1、設定の照会 +1 | 0 |
   | マージの判定 | `ndf ci merge`: 設定の照会 0（初めの判定の照会を使う）。規則の一覧の読み取り（REST）+1（ページ数ぶん）、`strict` では比較（REST）+1 | `approval-check` と `release-steps merge` の判定: 設定の照会 各 +1。規則の読み取り 0（`release-steps merge` はこれまでも `rule_facts` を読む） | 同左 |
-  | 合計 | 設定の照会 +4、投稿 +1、REST +1（`strict` は +2） | 設定の照会 +6、CLI +1、Actions の起動の要求 +1 | 設定の照会 +6 |
+  | 合計 | 設定の照会 +4、投稿 +1、REST +1（`strict` は +2） | 設定の照会 +7、CLI +1、Actions の起動の要求 +1、REST +1 | 設定の照会 +6 |
 
   - MVV 判定で承認する設定（`pace: fast`・`auto`）では、`answer --by mvv` も正本に 3 行を書くために設定の照会を 1 回打つ。利用者の `answer` の行と同じ +1 で、合計は変わらない
   - PR 自身が配布の設定を変えるかは、設定の照会の同じ GraphQL の中で HEAD の `.ndf/project.json` も読んで見分けるので、照会は増えない。2 つのリリースの設定が違うときだけ、比較の GET（REST）が資料・質問・提示を組むコマンドごとに 1 回増える
-  - 却下をキューから外す要求（GraphQL の変更 1 回）は、却下を記録したときに PR がキューにある場合だけ送る。PR の状態は回答の照合で既に読んでいるので、読み取りは増えない
-  - `dispatch-merge` は、これまでの `gh workflow run` と同じく CLI の起動 1 回と Actions の起動の要求 1 回で、上の表の「マージの起動」の行に含まれる
+  - 却下をキューから外す要求（GraphQL の変更 1 回）は、却下を記録したときに PR がキューにある場合だけ送る。キューにあるかは、`answer` と `present` が既に打つ設定の照会に PR の `isInMergeQueue` を載せて読むので、読み取りは増えない
+  - `dispatch-merge` は、これまでの `gh workflow run` と同じく CLI の起動 1 回と Actions の起動の要求 1 回を使う。これに、`cd.workflow` と既定のブランチを読む設定の照会 1 回と、起動済みの実行を探す一覧の読み取り 1 回が加わる。どれも上の表の「マージの起動」の行に含めた
+  - 起動済みの承認を再開する（同じ承認で `dispatch-merge` を打ち直す）場合の費用を、2 つの案で比べた。一覧を読む案を選ぶ
+
+    | 案 | 打ち直し 1 回で増えるもの | 採るか |
+    | --- | --- | --- |
+    | 起動済みの実行を一覧で探し、あれば再利用する（この設計） | 設定の照会 1 回と一覧の読み取り（REST）1 回。起動の要求も workflow の実行も増えない | 採る |
+    | 確かめずに起動の要求を送り直す | 設定の照会 1 回、起動の要求 1 回、workflow の実行 1 回（ランナーの起動と NDF の導入を含む）。2 つ目の実行はマージ済みの PR を見て何もせずに終わる | 採らない。役に立たない実行に Actions の時間を使う（Value 2） |
+
+    初回の `dispatch-merge` でも一覧の読み取りが 1 回増える。打ち直しが無ければ読まずに済む回数だが、セッションが入れ替わったかを `dispatch-merge` は知らないので、毎回読む。読み取り 1 回は workflow の実行 1 回より小さい
   - 更新の前の古い形の提示や却下がある PR だけ、タイムラインの照会（GraphQL 1 回）が、それを判定するコマンドごとに増える（「更新の前に提示・回答したリリース」の「照会の回数」）
 
   | 古い形の記録を判定するコマンド | `ndf_ci_merge` | `workflow_dispatch`・`workflow` |
@@ -586,10 +649,20 @@ sequenceDiagram
     | --- | --- | --- |
     | 規則の一覧（`GET /rules/branches/<本番>`） | 1 回以上 | 要る。merge queue の規則（キューのマージの方式を含む）と、最新のマージを求める規則はここに載る |
     | ruleset の ID ごとの GET | ruleset の数 | 要らない。読むのは迂回の可否で、承認の数の照合（`_approval_mismatch`）にだけ使う |
-    | ブランチの GET と従来の保護の GET | 1〜2 回 | 要らない。merge queue は ruleset にしか無く、この設計の `strict` の確かめは ruleset の規則を見る |
+    | ブランチの GET と従来の保護の GET | 1〜2 回 | REST では要らない。merge queue は ruleset にしか無い。ただし `strict` の最新化は従来のブランチ保護でも求められるので、その値（`requiresStrictStatusChecks`）は設定の照会の GraphQL に載せて読む |
     | 本番の HEAD の GET と比較の GET（`_production_facts`） | 2 回 | 比較の 1 回だけ要る。`GET /compare/<本番のブランチ>...<head>` はブランチ名を受けるので、本番の HEAD を先に読まなくてよい |
 
     この比較から、共有する関数は `rule_facts` から分け、規則の一覧だけを読んでマージの方式の事実（キューの有無・キューのマージの方式・最新のマージの要否）を返す関数にする。`land.ruleset_mismatch` のマージの方式の判定もこの関数の値を使い、承認の数の照合は今の `rule_facts` のまま残す。`strict` の確かめは比較の GET 1 回で行う。これで、増える読み取りは `direct`・`merge-queue` で 1 回（規則の一覧が 1 ページのとき）、`strict` で 2 回になる
+
+    最新のマージの要否は、規則の一覧だけでは決まらない。従来のブランチ保護も、必須のチェックの `strict` で最新化を求められるためである。これまでの `github_rules.merge_facts` は、ruleset と従来の保護の両方の `up_to_date` を論理和で合成している。規則の一覧の値だけで判定すると、最新化を従来の保護で求め、ほかの規則を ruleset に置く利用先では、HEAD が最新でも `strict` の設定の不一致で止まる。そこで、最新のマージの要否は次のとおり合成する
+
+    | 経路 | 従来の保護の最新化の読み方 | 増える読み取り |
+    | --- | --- | --- |
+    | `release-steps merge`（CD） | これまでどおり `rule_facts` が読み、`merge_facts` で合成した `up_to_date` を、共有する関数の判定にそのまま渡す | 0 |
+    | `ndf ci merge` | 初めの判定で打つ設定の照会（`branch_file_with`）に、本番のブランチの `branchProtectionRule { requiresStrictStatusChecks }` を載せる。規則の一覧の `up_to_date` と論理和で合成する | 0（同じ GraphQL の要求に載る） |
+
+    - 合成は `merge_facts` と同じ規則（どちらかが求めれば求める）にし、2 つの経路で同じ関数を使う（Value 11）
+    - 試験では、最新化を従来の保護だけで求め、merge queue 以外の規則を ruleset に置いた設定で、`strict` の PR が `ndf ci merge` と `release-steps merge` の両方で止まらずにマージへ進むことを確かめる。ruleset と従来の保護のどちらも最新化を求めない設定では、両方の経路で `refused` に止まることも確かめる
   - **費用と所要時間の大小は未計測である**: 上の表は、設計の時点で数えた呼び出しの回数である。これまで、会話のセッションは単発のプランを手で組んでマージしていた（CLI の起動と、その手順を組むための LLM の token が要る）。この回避が無くなる分は、増える GraphQL と REST の呼び出しより大きいと見込んでいるが、仮説であり測っていない。実装の後に、同じ設定（`cd: null`・自動の届け先・`ndf_ci_merge`）で、これまでの回避の手順と新しい手順を 1 件ずつ通し、呼び出しの回数・所要時間・LLM の token を比べて確かめる（Value 13）。比べた結果は実装の PR の本文に載せ、それまで費用が減ったとは書かない
 - **写しに持つ値**: 写しに設定の版とマージする主体も書く案と、元の提示のコメントから読む案を比べ、後者を選んだ。`ndf ci merge` は、元の回答と提示を特定するために、同じコメントの一覧の中で提示のコメントを既に読んでいる。写しに値を重ねても、読み取りの回数も速さも変わらず、同じ事実を 2 か所に持つだけになる（Value 8 の「正本の外に写した値は、実測した根拠を書いてから足す」）。写しが持つのは、元の回答のコメントの ID と、これまでの証跡の行（承認の対象・本番へ反映されるか）だけである
 - **代償**: マージの承認の証跡を書く経路が 1 つ増え、その経路は新しい権限になる。
@@ -658,7 +731,7 @@ sequenceDiagram
 ## 影響と危険
 
 - **働く範囲**: NDF の製品全体（利用先のリポジトリでも働く）。ai-plugins 自身では、版上げの PR の質問の文と証跡は変わらない。版を上げない `main` 宛ての PR では、`release-steps answer` が写しを 1 件足す
-- **プロジェクトごとに違うもの**: 設定（`branch_strategy.release` の `form`・`tag`・`github_release`・`cd`（新しい `merge_on` を含む）・`deliveries`、`approval.via`・`merge.actor`・`merge.method`・`merge.commit`・`release_strategy`、`ci.required_checks`）で受ける。プロジェクトごとの値を受ける引数は足さない。足す引数（`answer` の `--presentation`・`--resume`）は、`present` が返す経路に入る値だけである
+- **プロジェクトごとに違うもの**: 設定（`branch_strategy.release` の `form`・`tag`・`github_release`・`cd`（新しい `merge_on` を含む）・`deliveries`、`approval.via`・`merge.actor`・`merge.method`・`merge.commit`・`release_strategy`、`ci.required_checks`）で受ける。プロジェクトごとの値を受ける引数は足さない。足す引数（`answer` の `--presentation`・`--resume`・`--judged-base`・`--judged-config`、`dispatch-merge` の `--approval`）は、`present`・`answer`・MVV 判定の経路が返すコマンドに入る値だけである
 - **当たるモード**: リリース承認ゲートを持つモード（`standard`・`light` ほか）
 - **壊れうる箇所**:
   - `release-steps answer` を呼ぶ既存の経路（オーガナイザーのまとめたリリース・`waiting.md` の手順）で、結果の `outputs` が増え、同じ回答の打ち直しが正本を重ねなくなる。読む側は `state` だけを読むので影響しない。実装で呼び出し元を検索して確かめる
@@ -698,12 +771,13 @@ sequenceDiagram
 | 条件 5（MVV 判定） | `--by mvv` の回答は、提示が無くても、資料の SHA-256 も `--presentation` も受けずに正本だけを書き、`not_required` を返す | MVV 判定にも提示の照合をかけて止まる、写しを書くと落ちる |
 | 条件 5（マージの方式） | 手順の `ndf ci merge` が `--method` に `merge.commit` を受け、GitHub が複数の方式を許していても宣言の方式でマージする。`merge-queue` でキューの方式が `merge.commit` と違えば投入の前に止まる | 許された方式の先頭を選ぶと落ちる |
 | 条件 5（マージの進め方と GitHub の食い違い） | 本番宛ての PR で、`merge-queue` を宣言してキューが無い・`direct` を宣言してキューがある・`strict` で head が本番の HEAD を含まない、の 3 つで、`ndf ci merge` がマージの要求を送らずに `refused` で止まる。`merge-queue` を宣言してキューがあり方式も同じときは、通常のマージの要求（REST の `PUT /pulls/{番号}/merge`）を 1 回も送らず、キューへの追加だけを送る（`release-steps merge` も同じ） | キューを経ずに直接マージする、キューの前に通常のマージを送る、宣言と違う進め方でマージすると落ちる |
-| 条件 5（workflow の起動） | `release.cd.merge_on` が `dispatch` なら `present` が `outputs.merger: workflow_dispatch` を返し、承認の `answer` が `--repo` に提示したベースリポジトリを持つ `dispatch-merge` を `next` に返す。`dispatch-merge` は、そのリポジトリの `cd.workflow` を `step=merge` で起動する要求を 1 回送る。`approval_comment` なら `workflow` を返して `next` を返さない。主体が `ndf_ci_merge` なら `next` に `--repo <提示したベースリポジトリ>` と `--approved-config` を持つ `ndf ci merge` を返す | 起動のしかたを分けない、`--repo` を落とすと落ちる |
+| 条件 5（workflow の起動） | `release.cd.merge_on` が `dispatch` なら `present` が `outputs.merger: workflow_dispatch` を返し、承認の `answer` が `--repo` に提示したベースリポジトリを持つ `dispatch-merge` を `next` に返す。`dispatch-merge` は、そのリポジトリの `cd.workflow` を、`ref` に照会の応答の既定のブランチ、`inputs` に `step=merge`・`pr`・`approval` を入れた本文で起動する要求を 1 回送る。同じ `--approval` で打ち直すと、起動済みの実行を返して要求を送らない（先の実行が失敗で終わったときだけ送る）。`approval_comment` なら `workflow` を返して `next` を返さない。主体が `ndf_ci_merge` なら `next` に `--repo <提示したベースリポジトリ>` と `--approved-config` を持つ `ndf ci merge` を返す | 起動のしかたを分けない、`--repo` を落とす、本文に `ref` が無い、同じ承認の打ち直しで起動の要求をもう 1 回送ると落ちる |
 | `present` の結果 | 「`present` の結果」の表の 4 つの場合のそれぞれで、`outputs.writer`・`outputs.merger`・`routes` が表のとおりになる。質問を出した場合も `writer` と `merger` を返す | 質問を出す経路で `writer` を返さないと落ちる |
 | 提示を省く条件（書き手） | 主体が `ndf_ci_merge` で、回答済みの提示か回答を token と別のアカウントが書いていると、HEAD・資料・4 行が同じでも `present` が新しく提示する | 書き手を見ずに提示を省くと落ちる |
 | 主体の値（CD） | `merge_on: dispatch` の設定で利用者が承認すると、提示の「マージする主体:」が `workflow_dispatch` になり、`approval-check` と `release-steps merge` が承認と数える。`approval_comment` でも同じ。提示が `workflow_dispatch` で判定の時点が `ndf_ci_merge` なら数えない | `dispatch` の承認を数えない、または主体の違いを見ないと落ちる |
 | CD の対象とマージの設定 | 承認のコメントで CD が起動した後に PR のマージ先を本番以外へ変えると、`release-steps merge` がマージせずに承認待ちで止まる。`release-steps merge` の本番のブランチ・承認の方式・マージの方式は、判定で読んだマージ先の設定から決まる | 起動時の `Strategy` の非本番の経路で照合を通さずにマージすると落ちる |
 | MVV 判定の正本（CD） | `answer --by mvv` が正本にマージ先・設定の版・マージする主体の 3 行を書き、CD の判定が提示の ID なしで数える。書いた後にマージ先の設定を変えると数えない | 提示の ID を求めて MVV 判定を数えない、または 3 行を照らさずに数えると落ちる |
+| MVV 判定の値の固定 | `answer --by mvv` が書く 3 行は、判定が読んだ資料の「マージ先:」「設定の版:」（`--judged-base`・`--judged-config`）の値になる。判定の後、回答の前に HEAD を変えずに設定を変えると、正本を書かずに止まる。デプロイの工程で古い MVV 判定しか無いと、`release-merge` が `approval_stale` で止まり、工程の結果に `routes.retry` が返る | `answer` が回答の時点に読んだ値を判定の値として書く、CD の停止が工程に記録されず `routes.retry` が返らないと落ちる |
 | 写しの失敗からの再開 | 写しの投稿が失敗した `answer` が `outputs.merge_approval: failed` と写しを補うコマンドの `next` を返し、それを打つと写しが書かれて `written` が返る | 写しを補うコマンドを返さないと落ちる |
 | 条件 7（却下の後のマージ） | 届け先が手動の行だけの設定で利用者が却下すると、`answer` の結果が承認でなく、手順書の分岐が手順 3（`ndf ci merge`・`workflow_dispatch`）へ進まない。`answer` の結果の `state` が却下を示す | 却下でも承認と同じ結果を返すと落ちる（手順書の分岐はレビューで確かめる） |
 | 条件 5（必須のチェック） | 手順の `ndf ci merge` に `ci.required_checks` の名前を `--required` で渡すと、承認した HEAD のチェックが通るまでマージしない。空の宣言では `--required` を渡さず、待たずにマージする | 宣言があるのに待たずにマージすると落ちる |
@@ -733,18 +807,19 @@ sequenceDiagram
 | I3（新しい回答） | 同じ HEAD・同じ提示へ承認 → 却下 → 承認と回答すると、正本が 3 件、写しが元の回答ごとに別の識別子で書かれ、最新の承認だけが数えられる | 識別子が重なって写しを書かない、または古い承認を数えると落ちる |
 | I4 | `reaches_production` が真の設定（自動で反映される本番宛て）と偽の設定（`manual` の届け先だけ・本番でないマージ先）を対にして、承認は前者だけ写しを書き、後者は `not_required`。設定を読めない（`unknown`）・本番の設定が無い（`unset`）ときは写しを書く。却下はどちらでも書く。書き込み関数の判定は PR の種類で分けない（`ndf ci answer` で設計 PR の回答を書く場合も同じ判定） | 反映されない承認も書く、設定不明で書かない、却下を書かないと落ちる |
 | 決定 4（設計 PR の入口） | 工程の承認ゲートの承認資料（`- 見る head:` の行を持ち、「マージ先:」「設定の版:」の行を持たない）を `release-steps present` に渡すと、提示のコメントを書かずに `TrailError` で止まり、回答の経路を返さない。したがって設計 PR には `release-steps answer` の正本も写しも作られない | 設計 PR の資料を提示できる、または写しを書くと落ちる |
-| 版上げ PR の資料（`assemble`） | `release-steps assemble` が作った版上げ PR の本文が「マージ先:」「設定の版:」の行を持ち、`present` を `--material` 無しで打つと、その本文を資料として提示し、回答の経路を返す。手元の設定がマージ先より古くても、行はマージ先の応答の値になる | `materials` の出力だけを受け付けて版上げ PR の提示を拒む、`assemble` が手元の設定で行を組むと落ちる |
+| 版上げ PR の資料（`assemble`） | `release-steps assemble` が作った版上げ PR の本文が「マージ先:」「設定の版:」の行を持つ。それを `ndf document-rebuild gate` に通し、出た資料（`outputs.material.path`）を `present --material` に渡すと提示し、回答の経路を返す。提示のコメントの資料の SHA-256 は、`gate` が出した資料の SHA-256 と一致する。手元の設定がマージ先より古くても、行はマージ先の応答の値になる | `materials` の出力だけを受け付けて版上げ PR の提示を拒む、`assemble` が手元の設定で行を組む、提示の SHA-256 が PR の本文から計算されて `gate` の資料と食い違うと落ちる |
 | PR 自身が配布の設定を変える | PR の HEAD の `.ndf/project.json` がマージ先とタグの設定・届け先で違うとき、質問の {操作} と届き方の行が HEAD の設定から組まれ、資料に変更前と変更後の操作の行が載る。マージを許す規則（主体・`merge.method`・必須のチェック）はマージ先の設定のまま。HEAD がマージ先の先端を含まなければ資料を組まずに止まる | マージ先の設定だけで質問を組む、HEAD の設定でマージを許す規則を決めると落ちる |
-| 結果の契約 | 新しく提示した `present`、既存の回答がある `present`（写しを補う・承認・却下の 3 つ）、`answer` の 4 つの場合の実際の出力が、`result.schema.json` を満たし、`result.answer_errors` が空になる | `OK` に `routes` を持たせる、`routes` のキーに回答の語彙に無い名前を使う、`argv[0]` が `ndf` でないコマンドを返す、`outputs` にスキーマに無いキーを足すと落ちる |
+| 結果の契約 | 新しく提示した `present`、既存の回答がある `present`（写しを補う・承認・却下の 3 つ）、`answer` の 5 つの場合の実際の出力が、`result.schema.json` を満たし、`result.answer_errors` が空になる | `OK` に `routes` を持たせる、`routes` のキーに回答の語彙に無い名前を使う、`argv[0]` が `ndf` でないコマンドを返す、`outputs` にスキーマに無いキーを足すと落ちる |
 | リポジトリの固定 | 作業場所の `origin` をフォークにして `present --repo <上流>` を打つと、回答・写しを補う・マージのコマンドがすべて `--repo <上流>` を持ち、それを打つと上流の PR に正本と写しが書かれる | どれかのコマンドが `--repo` を落とすと落ちる |
 | 写しを補うコマンドを返す条件 | 手動の届け先だけのリポジトリで承認を記録した後に `present` を打ち直すと、写しを補うコマンドを返さずにマージのコマンドを返す | 写しの要否を見ずに写しを補うコマンドを返すと落ちる |
 | 回答済みからの再開 | 承認を記録した後に `present` を同じ資料で打つと、利用者に問わずに `outputs.state: approved` とマージのコマンドを返す。却下を記録した後なら `rejected` でマージのコマンドを返さない | 回答済みでマージへ進む経路を返さない、却下でマージのコマンドを返すと落ちる |
-| 承認が要らない判定への変化 | 提示の後にマージ先の設定の届け先を自動から手動だけへ変えると、同じ HEAD・マージ先のまま返された `ndf ci merge` が、初めの判定でも `_Rejudge` の時点でも `approval_stale` で止まる | 承認が要らない判定の早い戻りで `--approved-config` を照らさずにマージすると落ちる |
-| キューに入った後の却下 | `ndf ci merge` がキューへ追加して `ci_pending` を返した後に却下を記録すると、`answer` が PR をキューから外す。外す要求が失敗すると `next` に却下への `answer --resume` を返す | 却下を記録してもキューに残すと落ちる |
+| 承認が要らない判定への変化 | 提示の後にマージ先の設定の届け先を自動から手動だけへ変えると、同じ HEAD・マージ先のまま返された `ndf ci merge` が、初めの判定でも `_Rejudge` の時点でも `approval_stale` で止まる。PR がキューにあれば、止まる前に外す | 承認が要らない判定の早い戻りで `--approved-config` を照らさずにマージする、`approval_stale` を返して PR をキューに残すと落ちる |
+| キューに入った後の却下 | `ndf ci merge` がキューへ追加して `ci_pending` を返した後に却下を記録すると、`answer` が PR をキューから外す。PR を REST で読む通常の経路でも外れる。却下の写しの投稿が失敗しても外れる。外す要求が失敗すると `next` に却下への `answer --resume` を返し、その後に `present` を打ち直しても同じ `answer --resume` が `next` に返る | 却下を記録してもキューに残す、REST の `queued` の既定の偽でキューに無いと判定する、写しの失敗で外す処理を飛ばす、却下済みでキューにある PR の `present` が `next` を返さないと落ちる |
 | 戻す PR のマージ | 本番のブランチにだけキューがある設定で `release-steps merge` を通すと、本番の PR はキューへの追加だけで入り、ベースへ戻す PR は通常のマージで入る | 戻す PR にもキューの経路を選んで止まると落ちる |
 | 古い形の MVV 判定 | 3 行を持たない MVV 判定の正本だけがある版上げ PR で、`approval-check` が承認と数えず、`routes.retry` と `next` でリリース承認ゲートを流し直すと、3 行を持つ正本が書かれてマージへ進む | 古い MVV 判定を照らさずに数える、取り直しの経路が無いと落ちる |
 | 古い形の承認の書き手 | 古い形の承認を token と別のアカウントが記録した PR で `present` を打つと、写しを補うコマンドを返さずに今のアカウントで新しく提示する | 書き手を見ずに写しを補うコマンドを返すと落ちる |
 | マージの方式の確かめの読み取り | `direct`・`merge-queue` の確かめで送る REST は規則の一覧だけで、ruleset の ID ごとの GET・ブランチの GET・従来の保護の GET を送らない。`strict` では比較の GET を 1 回だけ足す | 確かめに `rule_facts` 全体を使う、本番の HEAD を別に読むと落ちる |
+| `strict` の最新化の合成 | 最新化を従来のブランチ保護だけで求め、ほかの規則を ruleset に置いた設定で、`strict` の PR が `ndf ci merge` と `release-steps merge` の両方でマージへ進む。どちらも求めない設定では両方で `refused` に止まる | 規則の一覧だけで最新化の要否を決めて止まる、2 つの経路で判定が分かれると落ちる |
 | 条件 9、I5 | リリースの承認の証跡だけの PR は `ndf ci merge` が数えず、マージの承認の証跡だけの PR は CD の承認の判定が数えない | 片方を他方の判定が数えると落ちる |
 | 条件 10 | 実装 PR の差分で、タグ・GitHub Release とマージする主体に触れる手順書の行が設定の値で場合分けされているか、レビューする人が読んで確かめる（`.md` の文言を固定するテストは書かない） | — |
 
