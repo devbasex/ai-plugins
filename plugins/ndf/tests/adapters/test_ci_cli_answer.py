@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from ndf import ci_cli
+from ndf.adapters import github
 from ndf.contracts import causes
 from ndf.core import merge_approval
 
@@ -127,7 +128,26 @@ def test_answer_writes_the_trail_row_of_the_record_and_the_current_pr(hub, tmp_p
     shown = _shown(repo=merge_hub.REPO.upper(), number="7", production=production)
     results = [_answer(tmp_path, capsys, last_result, _record(answer=answer), shown) for _ in range(2)]
     assert [code for code, _ in results] == [0, 0]
-    assert [found["metrics"] for _, found in results] == [{"answer": answer, "written": True}, {"answer": answer, "written": False}]
+    # 却下は書くたびに PR をマージキューから外す（打ち直しでも外すことだけはやり直す）
+    queue = {"dequeued": True} if answer == "rejected" else {}
+    assert [found["metrics"] for _, found in results] == [
+        {"answer": answer, "written": True, **queue},
+        {"answer": answer, "written": False, **queue},
+    ]
+    assert hub.dequeued == ([7, 7] if answer == "rejected" else [])
     assert results[0][1]["items"] == [{"kind": "pr", "number": 7}]
     target = merge_approval.MergeTarget(merge_hub.REPO, 7, "main", merge_hub.HEAD)
     assert merge_approval.merge_rows(hub, 7, hub.viewer()) == [merge_approval.MergeRow(answer, "user", target, production, RECORD_ID)]
+
+
+def test_answer_reports_a_rejection_it_could_not_take_out_of_the_merge_queue(hub, tmp_path, capsys, last_result):
+    """却下を書いた後に PR をマージキューから外せなければ、却下は記録したと分かる形で stopped を返す（キューは止まっていない）。"""
+    hub.dequeue_error = github.GitHubError("forbidden", status=403)
+
+    code, found = _answer(tmp_path, capsys, last_result, _record(answer="rejected"), _shown())
+
+    assert code != 0 and found["status"] == "stopped"
+    assert found["metrics"] == {"answer": "rejected", "written": True, "dequeued": False}
+    assert "マージキューから外せなかった" in found["cause"]["detail"]
+    target = merge_approval.MergeTarget(merge_hub.REPO, 7, "main", merge_hub.HEAD)
+    assert merge_approval.merge_rows(hub, 7, hub.viewer()) == [merge_approval.MergeRow("rejected", "user", target, True, RECORD_ID)]

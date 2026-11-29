@@ -52,6 +52,8 @@ def test_merge_does_not_use_an_approval_rejected_later_by_a_trusted_account(monk
 
     assert code == causes.exit_code("approval_stale") and hub.merged == []
     assert found["cause"]["kind"] == "approval_stale"
+    # 証跡の欠けでなく利用者の却下による失効だと、結果から見分けられる（手順書は問い直しへ進む）
+    assert found["metrics"]["user_rejected"] is True and "却下" in found["cause"]["detail"]
 
 
 @pytest.mark.parametrize("association", ["OWNER", "NONE"])
@@ -82,3 +84,24 @@ def test_merge_stops_when_the_later_rejecting_account_permission_cannot_be_read(
     assert code == causes.exit_code("precondition") and hub.merged == [] and hub.dequeued == [7]
     assert "権限を確かめられない" in found["cause"]["detail"]
     assert hub.calls.count("permission") == 1
+
+
+def test_merge_reports_a_rejection_by_the_same_account_as_user_rejected(monkeypatch, capsys, last_result):
+    """同じアカウントが書いた利用者の却下で承認が無いときも、証跡の欠けと分けて `user_rejected` を返す。"""
+    hub = _hub(monkeypatch)
+    _row(hub, "approved")
+    _row(hub, "rejected")
+
+    code, found = _run(capsys, last_result)
+
+    assert code == causes.exit_code("approval_stale") and found["metrics"]["user_rejected"] is True
+
+
+def test_merge_does_not_report_a_missing_trail_as_user_rejected(monkeypatch, capsys, last_result):
+    """証跡が無いだけのときは `user_rejected` を持たず、文は「承認の証跡が無い」と述べる。"""
+    _hub(monkeypatch)
+
+    code, found = _run(capsys, last_result)
+
+    assert code == causes.exit_code("approval_stale") and "user_rejected" not in found["metrics"]
+    assert "承認の証跡が無い" in found["cause"]["detail"]

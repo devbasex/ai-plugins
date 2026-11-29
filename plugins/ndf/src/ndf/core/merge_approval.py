@@ -174,32 +174,43 @@ def _unedited_rows(comments: Iterable[Authored]) -> Iterator[tuple[Authored, Mer
             yield c, row._replace(url=c.url)
 
 
-def merge_approval_of(hub: GitHub, target: MergeTarget, viewer: Viewer) -> MergeRow | None:
-    """`ndf ci merge` が数える、`target` への有効な承認の証跡。無ければ None。
+class Judged(NamedTuple):
+    """`merge_approval_of` の結果。`row` は数える承認の証跡（無ければ None）。`user_rejected` は、承認が無く、`target` への
+    利用者の最新の回答が却下であること（利用者の却下で承認が失効したか、承認されていない）。呼び手はこれで、承認を
+    取り直す（利用者へ問い直す）か、欠けた証跡だけを送り直すかを分ける。"""
+
+    row: MergeRow | None
+    user_rejected: bool = False
+
+
+def merge_approval_of(hub: GitHub, target: MergeTarget, viewer: Viewer) -> Judged:
+    """`ndf ci merge` が数える、`target` への有効な承認の証跡（`Judged`）。
 
     `viewer` が書いた証跡から `merge_judgment` で選んだ承認のコメントより後に、利用者の却下を `viewer` か write 以上の権限を
-    持つ別のアカウントが書いていれば、承認は無効として None を返す。利用者は `ndf ci answer` を個人の token で打てるので、
+    持つ別のアカウントが書いていれば、承認は無効として、`user_rejected` を真にして返す。利用者は `ndf ci answer` を個人の token で打てるので、
     実行役の token の証跡だけを見ると、利用者が却下した後も投稿済みの承認でマージしてしまうためである。
+    承認が無いときも、`viewer` が書いた利用者の最新の回答が却下なら `user_rejected` を真にする。
     コメントの一覧は作成の順に並ぶので、同じ秒の却下も並びで先後を決める。照会は送り直しと同じく、条件に当たる書き手ごとに 1 回。
 
     その書き手の権限を今の token で読めなければ `WriterPermissionUnknown`（権限の無い書き手として扱わず、マージへ進ませない）。
     `viewer` のアカウント ID が読めていなければ `TrailError`（`NO_LOGIN`）。"""
     _require_login(viewer)
     found = list(_unedited_rows(hub.comments(target.number)))
-    row = merge_judgment(_written_by(found, viewer), target)
+    mine = _written_by(found, viewer)
+    row = merge_judgment(mine, target)
     if row is None:
-        return None
+        return Judged(None, _user_rejected(mine, target))
     at = next(i for i, (_, r) in enumerate(found) if r is row)
     refused, unknown = _trusted_rejection(hub, found[at + 1 :], viewer, target)
     if refused:
-        return None
+        return Judged(None, True)
     if unknown:
         raise WriterPermissionUnknown(
             f"#{target.number} の承認の後に {'・'.join(unknown)} が書いた却下について、今の認証では書き手の対象リポジトリでの"
             "権限を確かめられないので、承認がまだ有効かを決められない。PR へのコメントの投稿と、リポジトリのコラボレーターの権限の照会の"
             "両方ができる、同じアカウントの認証で打ち直す"
         )
-    return row
+    return Judged(row)
 
 
 def merge_judgment(rows: Sequence[MergeRow], now: MergeTarget) -> MergeRow | None:

@@ -256,9 +256,9 @@ def _judge_pr(hub: GitHub, pull: Pull) -> tuple[Verdict, Optional[str]]:
     return _verdict_of(hub, pull.base_ref, found.text, found.repo), found.oid
 
 
-def _approval(hub: GitHub, target: merge_approval.MergeTarget) -> Optional[merge_approval.MergeRow]:
-    """今の承認の対象への有効な承認の証跡（決定 7 の「証跡の判定」）。承認の後に利用者が別のアカウントで書いた却下でも無効になる
-    （`merge_approval.merge_approval_of`）。無ければ None。"""
+def _approval(hub: GitHub, target: merge_approval.MergeTarget) -> merge_approval.Judged:
+    """今の承認の対象への有効な承認の証跡と、利用者の最新の回答が却下か（決定 7 の「証跡の判定」）。承認の後に利用者が
+    別のアカウントで書いた却下でも無効になる（`merge_approval.merge_approval_of`）。"""
     return merge_approval.merge_approval_of(hub, target, hub.viewer())
 
 
@@ -329,22 +329,32 @@ def _asking(target: merge_approval.MergeTarget, verdict: Verdict, out: Optional[
     return result.result(TOOL, result.GATE, summary, items=items, metrics=metrics, routes=routes, presentation_path=material)
 
 
-def _stale(target: merge_approval.MergeTarget, detail: str, verdict: Optional[Verdict] = None) -> dict:
-    """承認の取り直しで止まる結果。再試行のコマンドは工程の実行側が組む（状態機械の ID と工程を知らないため）。"""
+def _stale(target: merge_approval.MergeTarget, detail: str, verdict: Optional[Verdict] = None, *, user_rejected: bool = False) -> dict:
+    """承認の取り直しで止まる結果。再試行のコマンドは工程の実行側が組む（状態機械の ID と工程を知らないため）。
+
+    `user_rejected` は、利用者の最新の回答が却下なので証跡を数えなかったこと（`metrics.user_rejected`。手順書はこれで、
+    欠けた証跡の送り直しでなく、利用者への問い直しを選ぶ）。"""
     metrics: dict[str, Any] = {"gate": GATE_NAME}
     if verdict is not None:
         metrics["verdict"] = verdict.value
+    if user_rejected:
+        metrics["user_rejected"] = True
     return result.stopped(TOOL, "approval_stale", detail, instance=target.head, items=_pr_item_list(target.number), metrics=metrics)
 
 
-def _unapproved(args: argparse.Namespace, target: merge_approval.MergeTarget, verdict: Verdict) -> dict:
-    """承認が要って有効な証跡が無いときの結果（`--production-gate` の値で決まる。マージはしていない）。"""
+def _unapproved(args: argparse.Namespace, target: merge_approval.MergeTarget, verdict: Verdict, *, user_rejected: bool = False) -> dict:
+    """承認が要って有効な証跡が無いときの結果（`--production-gate` の値で決まる。マージはしていない）。
+
+    `user_rejected` が真なら、`stale` の結果は、利用者の却下で承認が失効したと述べ、`metrics.user_rejected` を持つ。"""
     where = f"#{target.number}（{target.base} 宛て、HEAD {target.head[:12]}）"
     if args.production_gate == production_merge.DEFER:
         metrics = {"gate": GATE_NAME, "merge": "deferred", "verdict": verdict.value}
         summary = f"{where} は本番チャネルへの承認の証跡が無いので、マージをリリース承認ゲートの後へ先送りした"
         return result.result(TOOL, result.OK, summary, items=_pr_item_list(target.number), metrics=metrics)
     if args.production_gate == production_merge.STALE:
+        if user_rejected:
+            detail = f"{where} は、利用者が承認の後に却下したので、承認が失効した（承認ゲートから質問し直す）"
+            return _stale(target, detail, verdict, user_rejected=True)
         return _stale(target, f"{where} に、今の HEAD とマージ先への本番チャネルの承認の証跡が無い（承認ゲートから質問し直す）", verdict)
     return _asking(target, verdict, args.presented_out, f"{where} は本番チャネルへのマージなので承認の回答を待つ")
 
@@ -457,16 +467,16 @@ def _approved_by(
         return None, None
     unreadable: Optional[dict] = None
     try:
-        row = _approval(hub, target)
+        judged = _approval(hub, target)
     except merge_approval.TrailError as exc:
         # token の利用者を読めない、または承認の後の却下の書き手の権限を読めず、証跡を数えられない。承認し直しても変わらないので
         # approval_stale にせず precondition で止まる
-        row = None
+        judged = merge_approval.Judged(None)
         unreadable = result.stopped(TOOL, "precondition", str(exc), instance=target.head, items=_pr_item_list(target.number))
-    if row is not None:
-        return row.by, None
+    if judged.row is not None:
+        return judged.row.by, None
     _dequeue_queued(hub, pull)
-    return None, unreadable if unreadable is not None else _unapproved(args, target, verdict)
+    return None, unreadable if unreadable is not None else _unapproved(args, target, verdict, user_rejected=judged.user_rejected)
 
 
 def _failed_checks(args: argparse.Namespace, hub: GitHub, pull: Pull) -> Optional[dict]:
@@ -483,12 +493,18 @@ def _failed_checks(args: argparse.Namespace, hub: GitHub, pull: Pull) -> Optiona
 
 
 def _merged(
-    args: argparse.Namespace, target: merge_approval.MergeTarget, outcome: MergeOutcome, verdict: Verdict, approved_by: Optional[str]
+    args: argparse.Namespace,
+    target: merge_approval.MergeTarget,
+    outcome: MergeOutcome,
+    verdict: Verdict,
+    approved_by: Optional[str],
+    *,
+    user_rejected: bool = False,
 ) -> dict:
-    """`GitHub.merge` の結果から結果 JSON を組む。"""
+    """`GitHub.merge` の結果から結果 JSON を組む。`user_rejected` は、判定し直したときに利用者の最新の回答が却下だったか。"""
     items = _pr_item_list(target.number)
     if outcome.kind == _REJUDGED:
-        return _unapproved(args, target, Verdict(outcome.detail))
+        return _unapproved(args, target, Verdict(outcome.detail), user_rejected=user_rejected)
     if outcome.kind == github_merge.TARGET_MOVED:
         # 承認の対象を持つ呼び手（承認ゲートの後のマージ・stale）は、初めの読み取りで見つけたときと同じく承認を取り直す
         if args.approved_head is not None or args.production_gate == production_merge.STALE:
@@ -514,6 +530,7 @@ class _Rejudge:
     def __init__(self, hub: GitHub, pull: Pull, target: merge_approval.MergeTarget, verdict: Verdict, approved_by: Optional[str]) -> None:
         self._hub, self._pull, self._target = hub, pull, target
         self.verdict, self.approved_by = verdict, approved_by
+        self.user_rejected = False
 
     def __call__(self, text: Optional[str]) -> Optional[MergeOutcome]:
         again = _verdict_of(self._hub, self._pull.base_ref, text, self._hub.repo)
@@ -522,14 +539,15 @@ class _Rejudge:
             self.verdict, self.approved_by = again, None
             return None
         try:
-            row = _approval(self._hub, self._target)
+            judged = _approval(self._hub, self._target)
         except merge_approval.TrailError as exc:
             # 初めの判定と同じく、token の利用者を読めなければ precondition（approval_stale にしない）。
             # キューにある PR は、`GitHub.merge` が確かめの応答の最新のキューの状態で外す
             return MergeOutcome(False, "precondition", str(exc), self._pull.head_sha)
-        if row is not None:
-            self.verdict, self.approved_by = again, row.by
+        if judged.row is not None:
+            self.verdict, self.approved_by = again, judged.row.by
             return None
+        self.user_rejected = judged.user_rejected
         return MergeOutcome(False, _REJUDGED, again.value, self._pull.head_sha)
 
 
@@ -584,7 +602,7 @@ def _merge(args: argparse.Namespace) -> dict:
     rejudge = _Rejudge(hub, pull, target, verdict, approved_by)
     expect = MergeExpect(pull, pull.base_ref, pull.head_sha, PROJECT_FILE, oid, rejudge)
     outcome = hub.merge(pull.number, expect_head=head if head is not None else pull.head_sha, method=args.method, expect=expect)
-    return _merged(args, target, outcome, rejudge.verdict, rejudge.approved_by)
+    return _merged(args, target, outcome, rejudge.verdict, rejudge.approved_by, user_rejected=rejudge.user_rejected)
 
 
 def _ask_approval(args: argparse.Namespace) -> dict:
@@ -646,7 +664,7 @@ def _unchanged_target(args: argparse.Namespace, hub: GitHub, shown: dict) -> tup
 
 
 def _write_answer(hub: GitHub, record: dict, shown: dict, target: merge_approval.MergeTarget) -> dict:
-    """確かめを通った回答をマージの承認の証跡に書き、結果 JSON を組む。"""
+    """確かめを通った回答をマージの承認の証跡に書き、結果 JSON を組む。却下は PR をマージキューからも外す（`_leave_queue_on_rejection`）。"""
     answer = record.get("answer")
     production = shown.get("production") is True
     # 本番へ反映されないマージの承認は読む側が無いので、コメントを読まず投稿もしない。
@@ -664,7 +682,35 @@ def _write_answer(hub: GitHub, record: dict, shown: dict, target: merge_approval
     )
     written = merge_approval.write_merge_row(hub, row, hub.viewer())
     summary = f"#{target.number} へ回答 {answer} のマージの承認の証跡を{'書いた' if written else '既に書いてあった'}"
-    return result.result(TOOL, result.OK, summary, items=_pr_item_list(target.number), metrics={"answer": answer, "written": written})
+    metrics: dict[str, Any] = {"answer": answer, "written": written}
+    if answer == approval_words.REJECTED:
+        stopped = _leave_queue_on_rejection(hub, target, summary, metrics)
+        if stopped is not None:
+            return stopped
+    return result.result(TOOL, result.OK, summary, items=_pr_item_list(target.number), metrics=metrics)
+
+
+def _leave_queue_on_rejection(hub: GitHub, target: merge_approval.MergeTarget, summary: str, metrics: dict[str, Any]) -> Optional[dict]:
+    """却下を書いた PR をマージキューから外す（入っていなければ何もしない）。外せたら `metrics` に `dequeued` を足して None。
+
+    却下の証跡は次の `ndf ci merge` が読むまでキューを止めないので、キューに入った PR を GitHub がその前にマージしないよう、
+    却下を書いた同じ呼び出しで外す。提示した承認の対象が今の PR と同じことは `_unchanged_target` が確かめているので、
+    キューにある PR は却下した対象である。外せなければ、却下は記録したことと、キューは止まっていないことを分けて返す
+    （`dequeued` が偽の stopped。打ち直すと、証跡は重ねて書かずに外すことだけをやり直す）。"""
+    try:
+        hub.dequeue(target.number)
+    except github_mod.GitHubError as exc:
+        kind = "infra_wait" if exc.retry_after is not None else "unknown"
+        detail = (
+            f"{summary}が、#{target.number} をマージキューから外せなかったので、キューに入っていれば GitHub がマージし得る: {exc}。"
+            "マージキューを操作できる認証で、同じ引数の ndf ci answer を打ち直す"
+        )
+        items = _pr_item_list(target.number)
+        return result.stopped(
+            TOOL, kind, detail, instance=target.head, retry_after=exc.retry_after, items=items, metrics={**metrics, "dequeued": False}
+        )
+    metrics["dequeued"] = True
+    return None
 
 
 def _answer(args: argparse.Namespace) -> dict:

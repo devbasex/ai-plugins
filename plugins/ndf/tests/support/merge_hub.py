@@ -65,6 +65,8 @@ class MergeHub:
 
     # 真なら MEMBER・COLLABORATOR の書き手の権限を読めない token（照会が 403・404）
     permissions_unreadable: bool = False
+    # あれば、マージキューから外す要求がこの失敗で終わる
+    dequeue_error: Optional[Exception] = None
 
     def trusts(self, authored: Authored) -> bool:
         return authored.association == "OWNER"
@@ -130,6 +132,8 @@ class MergeHub:
         return {}
 
     def dequeue(self, number: int, keep: Optional[Callable[[str, str], bool]] = None) -> None:
+        if self.dequeue_error is not None:
+            raise self.dequeue_error
         now = self.pulls_of.get(number)
         if keep is not None and now is not None and keep(now.base_ref, now.head_sha):
             return
