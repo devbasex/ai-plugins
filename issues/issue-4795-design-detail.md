@@ -211,7 +211,8 @@ plugins/ndf/
 | `collect` | `domains/release/assemble.py` | 変更 | `(root: Path, hub: GitHub, target: Target, strategy: Strategy, config: ConfigPair \| BaseConfig) -> materials_decide.Facts` | 届き方の材料を HEAD の設定から、マージ先と設定の版をマージ先の設定から取る。既にある PR では `config`（`ConfigPair`）の両側から、PR を作る前の集計では手元で固定したコミットの設定と `config`（`BaseConfig`）から取る |
 
 - `collect`
-  - 事前条件: 既にある PR の資料（`--pr` を渡した `materials`。リリース方式を問わない）と `assemble` では、`config` は資料の HEAD と同じ HEAD で読んだ照会の応答（`ConfigPair`）である。`assemble` では、検査を通ったコミットを push した後の PR の HEAD で読む
+  - 事前条件: 既にある PR の資料（`--pr` を渡した `materials`。リリース方式を問わない）と `assemble` では、`config` は資料の HEAD と同じ HEAD で読んだ照会の応答（`ConfigPair`）である。`assemble` では、検査を通ったコミットを push し、PR を作った後に、その PR の番号で読む。`read_pair` は PR 番号が要るためである
+  - 事前条件: `assemble` は、push の前に、2 つのリリースの設定の差とマージ先の先端を含むことを、版上げのコミットの固定した SHA について確かめ終えている。確かめ方は PR を作る前の集計と同じで、`BaseConfig`（`read_base`）と手元の Git（`merge-base --is-ancestor`）を使う。PR を作った後に初めて確かめると、追いついていない版上げを拒んだ後もリモートに PR が残り、打ち直しがその PR で止まるためである
   - 事前条件: PR を作る前の集計（`--pr` を渡さない `release_branch`・`trunk`・`merge_base_branch` の `materials`）では、HEAD は手元で固定した未公開のコミットで、GitHub の照会では読めない。`config` はマージ先の設定と先端の SHA だけを読んだ `BaseConfig` で、HEAD の設定は手元のコミットから git の 1 回の起動で読む
   - 事後条件: 2 つのリリースの設定が違い（`release_differs`）、HEAD がマージ先の先端を含まなければ `TrailError`
   - `release_differs` には、マージ先と HEAD の `branch_strategy` のセクションを渡す。マージ先のセクションは、どちらの経路でも照会で読んだ `config.base` の本文を `branch_strategy.of_project` で検証して取る。HEAD のセクションは、`ConfigPair` では `config.head` の本文を同じく検証して取り、`BaseConfig` では届き方を組むために手元のコミットから読んだ設定（`branch_strategy.load_at_commit`）をそのまま使う。HEAD の設定を読み直さないので、git の起動も照会も増えない
@@ -221,7 +222,9 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `collect`（既にある PR と `assemble`。`ConfigPair`） | マージした後の設定が決まらない | PR が配布の設定を変え、マージ先に追いついていない | `release_config.release_differs` と比較の GET（`GitHub.compare_contains`） | 止める（`TrailError`） | `release-steps` の `refused`。理由に PR をマージ先に追いつかせること | 追いついた後に打ち直す |
+| `collect`（既にある PR。`ConfigPair`） | マージした後の設定が決まらない | PR が配布の設定を変え、マージ先に追いついていない | `release_config.release_differs` と比較の GET（`GitHub.compare_contains`） | 止める（`TrailError`） | `release-steps` の `refused`。理由に PR をマージ先に追いつかせること | 追いついた後に打ち直す |
+| `assemble`（push の前。`BaseConfig`） | マージした後の設定が決まらない | 版上げのコミットが配布の設定を変え、マージ先の先端を含まない。先端の SHA が手元に無い場合も含む | `release_config.release_differs` と手元の Git（`merge-base --is-ancestor`） | 止める（`TrailError`）。push も PR の作成もしない | `release-steps` の `refused`。理由に、版上げの元のブランチをマージ先に追いつかせること | リモートに何も残らないので、追いついた後に `assemble` を打ち直す |
+| `assemble`（PR の作成の後。`ConfigPair`） | PR の本文の資料を組めない | 照会の失敗、応答の HEAD が push した SHA と違う、push の後にマージ先が進んで先端を含まなくなった | `read_pair`・`release_config.release_differs`・`GitHub.compare_contains` | 止める。PR の本文は書かない | 照会の失敗は `release-steps` の失敗、ほかは `refused`。どちらも結果に PR 番号を返す | `assemble` は打ち直さない（リモートにリリースブランチが既にあるとして止まる）。先端を含まなくなったときは PR をマージ先に追いつかせる。その後、返った PR 番号で `materials --pr` を打って資料を作り直し、その資料で提示する |
 | `collect`（PR を作る前の集計。`BaseConfig`） | マージした後の設定が決まらない | 手元で固定した HEAD が配布の設定を変え、マージ先の先端を含まない。先端の SHA が手元に無い場合も含む | `release_config.release_differs` と手元の Git（`merge-base --is-ancestor`） | 止める（`TrailError`） | `release-steps` の `refused`。理由に、集計の元のブランチをマージ先に追いつかせること | 追いついた後に打ち直す |
 | `collect` | 比較を読めない | REST の失敗 | `compare_contains` | 呼び出し元へ返す（`GitHubError`） | `release-steps` の失敗 | 打ち直せる |
 
