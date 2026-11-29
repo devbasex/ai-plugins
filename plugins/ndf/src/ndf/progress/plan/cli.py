@@ -352,6 +352,20 @@ _SPRINT_PLAN_FILES_HELP = (
 )
 
 
+def _start_args(begin: argparse.ArgumentParser) -> None:
+    """start の引数。"""
+    # 計画のファイルを渡して始めるか、--resume で保存済みの計画を選ぶ。引数のスキーマでもどちらか一方だけを通す（`checks.spec_args`）
+    either = ("plan_file", "--resume")
+    head = begin.add_argument("plan_file", nargs="?", help=_PLAN_FILE_HELP + "（保存済みの計画を名前で選ぶときは、代わりに --resume を渡す）")
+    head.ndf_one_of = either
+    rest = begin.add_argument("sprint_plan_files", nargs="*", help=_SPRINT_PLAN_FILES_HELP)
+    rest.ndf_requires = ("plan_file",)
+    resume = begin.add_argument(
+        "--resume", metavar="計画", help="ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画のファイルと一緒には渡さない"
+    )
+    resume.ndf_one_of = either
+
+
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog=f"ndf {TOOL}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="action", required=True)
@@ -359,10 +373,7 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("plan_file", help=_PLAN_FILE_HELP)
     init.add_argument("sprint_plan_files", nargs="*", help=_SPRINT_PLAN_FILES_HELP)
     init.set_defaults(resume=None)
-    begin = sub.add_parser("start")
-    begin.add_argument("plan_file", nargs="?", help=_PLAN_FILE_HELP + "（--resume を渡すときは省く）")
-    begin.add_argument("sprint_plan_files", nargs="*", help=_SPRINT_PLAN_FILES_HELP)
-    begin.add_argument("--resume", metavar="計画", help="ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する")
+    _start_args(sub.add_parser("start"))
     sub.add_parser("status").add_argument("plan")
     sub.add_parser("run").add_argument("plan")
     wt = sub.add_parser("wait")

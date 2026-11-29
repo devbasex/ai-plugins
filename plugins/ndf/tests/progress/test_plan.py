@@ -668,6 +668,23 @@ def test_cli_start_takes_either_files_or_resume(no_git, capsys, argv):
     assert out["cause"]["kind"] == "invalid" and code == causes.exit_code("invalid")
 
 
+@pytest.mark.parametrize(
+    ("args", "ok"),
+    [
+        ({"plan_file": "p.json"}, True),
+        ({"plan_file": "p.json", "sprint_plan_files": ["s.json"]}, True),
+        ({"--resume": "s1"}, True),
+        ({}, False),
+        ({"plan_file": "p.json", "--resume": "s1"}, False),
+        ({"sprint_plan_files": ["s.json"], "--resume": "s1"}, False),
+    ],
+    ids=["file", "files", "resume", "neither", "both", "files-with-resume"],
+)
+def test_args_schema_of_start_takes_either_files_or_resume_like_the_cli(args, ok):
+    errs = contracts.schema_errors({"subcommand": "start", **args}, "schemas/io/lanes.args.schema.json")
+    assert (errs == []) is ok
+
+
 def test_cli_start_resumes_a_plan_that_init_made_from_the_existing_form(no_git, capsys, tmp_path):
     # init は既存形式（input・rows だけ）の計画にも source を書く。スプリント実行計画を使わない計画は、同じファイルで start できる
     doc = {

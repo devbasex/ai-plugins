@@ -47,6 +47,8 @@ class Arg:
     repeated: bool = False
     # この引数を渡すときに一緒に要る引数の名前（action の属性 `ndf_requires`。argparse は引数の依存を表せない）
     requires: tuple[str, ...] = ()
+    # この引数を含み、どれか 1 つだけを渡す引数の名前の組（action の属性 `ndf_one_of`。argparse は位置引数とオプションの排他を表せない）
+    one_of: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -185,6 +187,7 @@ def arg_of(action: argparse.Action) -> Arg | None:
         remainder=positional and action.nargs == argparse.REMAINDER,
         repeated=array and _is_repeated(action),
         requires=tuple(getattr(action, "ndf_requires", ())),
+        one_of=tuple(getattr(action, "ndf_one_of", ())),
     )
 
 

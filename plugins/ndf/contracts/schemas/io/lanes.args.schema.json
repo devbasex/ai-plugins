@@ -518,7 +518,7 @@
         },
         "plan_file": {
           "type": "string",
-          "description": "並列開発計画か、単独のスプリント実行計画のファイル（--resume を渡すときは省く）",
+          "description": "並列開発計画か、単独のスプリント実行計画のファイル（保存済みの計画を名前で選ぶときは、代わりに --resume を渡す）",
           "x-ndf-positional": true
         },
         "sprint_plan_files": {
@@ -531,11 +531,28 @@
         },
         "--resume": {
           "type": "string",
-          "description": "ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する"
+          "description": "ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画のファイルと一緒には渡さない"
         }
       },
       "required": [
         "subcommand"
+      ],
+      "dependentRequired": {
+        "sprint_plan_files": [
+          "plan_file"
+        ]
+      },
+      "oneOf": [
+        {
+          "required": [
+            "plan_file"
+          ]
+        },
+        {
+          "required": [
+            "--resume"
+          ]
+        }
       ]
     },
     {
