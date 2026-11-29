@@ -154,7 +154,7 @@ def merge_project(
     answers: dict[str, Any],
     written_before: dict[str, Any],
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """新しい `project.json` と出力の行。`analysis` は書いた値の指紋（`written`）だけにし、旧い形の項目（`analysis_record.OLD_ITEMS`）を取り除く。
+    """新しい `project.json` と出力の行。`analysis` は書いた値の指紋（`written`）だけにし、旧い形の項目（`analysis_record.old_items`。旧版の解析が書いたままの `issues` を含む）を取り除く。
     `written_before` は前の指紋。"""
     doc = dict(existing) if existing else {"version": 1}
     written, rows = {}, []
@@ -166,7 +166,7 @@ def merge_project(
         rows += got
         if ours:
             written[key] = value_digest(value)
-    for key in analysis_record.OLD_ITEMS:
+    for key in analysis_record.old_items(existing):
         doc.pop(key, None)
     doc.pop("analysis", None)
     doc["analysis"] = {"written": written}

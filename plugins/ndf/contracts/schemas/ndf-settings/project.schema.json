@@ -67,7 +67,7 @@
         }
       ],
       "default": null,
-      "description": "課題の保存先（primary と others）。人が書き、解析（M7）は書かない。ndf cross-review run と ndf cross-review report は、メインディレクトリの primary が github のときだけ、残した指摘を起票する（#3780）"
+      "description": "課題の保存先（primary と others）。人が書き、解析（M7）は書かない。メインディレクトリの issues.primary が github の場合、ndf cross-review run と ndf cross-review report は、起票の条件を満たす指摘だけを GitHub Issues に登録する（起票の条件は skills/cross-review/docs/01-state-and-review.md の「残す指摘の線引き」）。旧版の解析が書いたまま人が直していない値は、未設定と扱う（#3780）"
     },
     "materials": {
       "anyOf": [

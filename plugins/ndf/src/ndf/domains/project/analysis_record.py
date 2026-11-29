@@ -4,7 +4,9 @@
 記録に対応する設定の指紋（`written_digest`）・書き出しの途中のマーカー（`pending`）。記録のディレクトリは中に置いた `.gitignore` で
 git から外す。旧い形のキーは、`analysis` の `written` 以外・`test_duration`・読み手の無い 5 項目（`UNREAD_ITEMS`。#4521）・
 `ci.workflows`・`ci.provider` である。課題の保存先の設定（`issues`）は、cross-review が残した指摘を起票するかを決めるのに読む
-（`crossreview.leftover.primary_of`。#3780）ので、解析は書かないが取り除かず、人の書いた値を残す。
+（`crossreview.leftover.primary_of`。#3780）ので、解析は書かないが取り除かず、人の書いた値を残す。旧版の解析が書いて人が直していない
+`issues`（値が `analysis.written.issues` の指紋と合う）は、起票を有効にする操作ではないので旧い形のキーに数え、取り除く。
+起票を有効にするには、利用者が `issues.primary` を書き直す。
 """
 
 from __future__ import annotations
@@ -29,6 +31,18 @@ UNREAD_ITEMS = ("languages", "services", "checks", "ndf_policies", "instructions
 OLD_ITEMS = ("test_duration", *UNREAD_ITEMS)
 
 
+def analysis_wrote(doc: Optional[dict[str, Any]], key: str) -> bool:
+    """設定の項目 `key` の値が、前の `write` が書いたまま（`analysis.written` の指紋と合う）か。"""
+    digest = written_digests(doc).get(key)
+    return isinstance(doc, dict) and key in doc and isinstance(digest, str) and digest == value_digest(doc[key])
+
+
+def old_items(doc: Optional[dict[str, Any]]) -> tuple[str, ...]:
+    """`doc` から項目ごと消す旧い形のキー。旧版の解析が書いたままの `issues` を含める。"""
+    # 課題の保存先は、旧版の解析が書いたままのときだけ旧い形に数える（人が直した値は残す。#3780）
+    return (*OLD_ITEMS, "issues") if analysis_wrote(doc, "issues") else OLD_ITEMS
+
+
 def strip_item(key: str, value: Any) -> tuple[Any, list[str]]:
     """設定の 1 項目の値から旧い形のキーを取り除いた値と、取り除いたキーの名前。入力を書き換えない。"""
     if isinstance(value, dict):
@@ -42,8 +56,9 @@ def strip_legacy(doc: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """設定から旧い形のキーを取り除いたコピーと、見つけたキーの名前（設定のキーの順）。入力を書き換えない。"""
     out: dict[str, Any] = {}
     names: list[str] = []
+    old = old_items(doc)
     for key, value in doc.items():
-        if key in OLD_ITEMS:
+        if key in old:
             names.append(key)
         elif key == "analysis" and isinstance(value, dict):
             names += [f"analysis.{k}" for k in value if k != "written"]
