@@ -190,9 +190,9 @@ def _origins(name: str, spec: LaneSpec, rows: list[LaneRow]) -> dict[tuple[str, 
 def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
     """同時に動き得る行の組（前後の鎖が無い別のレーンの行どうし）の間で、触る場所が重なる組（I13）。
 
-    レーンごとに 1 回だけ、出どころを触る場所の並びでまとめ、（リポジトリ, 触る場所の並び）に番号を振る。
+    レーンごとに 1 回だけ、出どころを触る場所の並びでまとめ、触る場所の並びに番号を振る（リポジトリをまたいで共有する）。
     並びの番号ごとに、それを持つレーン（`live` の中の位置, レーンの中の位置）を引けるようにする。
-    触る場所の重なりは、触る場所の並びの組（先のレーンの並び, 後のレーンの並び）ごとに 1 回だけ比べ、
+    触る場所の重なりは、触る場所の並びの組（先のレーンの並び, 後のレーンの並び）ごとに計画全体で 1 回だけ比べ、
     重なった組についてだけ、同じリポジトリでその組を持つレーンの組を列挙して結果を当てる。
     比べた結果は保持せず、次の組へ進む前に捨てる。レーンの組の一覧は展開して持たない。
     重なった組の行だけで同時に動き得るかを調べ、誤りは出どころの組ごとに 1 件にする。
@@ -201,7 +201,8 @@ def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
     edges = _order_graph(view, lanes)
     repo_of = {name: view.lane_repo(name) for name in live}
     shared = collections.Counter(repo_of.values())
-    ids: dict[tuple[Any, tuple[str, ...]], int] = {}
+    # 触る場所の並び → 番号。リポジトリをまたいで共有し、同じ並びの組の比較を 1 回にする
+    ids: dict[tuple[str, ...], int] = {}
     groups: dict[str, list[tuple[int, list[list[LaneRow]]]]] = {}
     # 触る場所の並びの番号 → それを持つ（`live` の中の位置, レーンの中の位置）。位置の昇順に並ぶ
     holders: dict[int, list[tuple[int, int]]] = {}
@@ -214,23 +215,28 @@ def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
         by_touches: dict[tuple[str, ...], list[list[LaneRow]]] = {}
         for touches, rows in _origins(name, view.lanes[name], lanes[name]).values():
             by_touches.setdefault(touches, []).append(rows)
-        groups[name] = [(ids.setdefault((repo_of[name], t), len(ids)), origins) for t, origins in by_touches.items()]
+        groups[name] = [(ids.setdefault(t, len(ids)), origins) for t, origins in by_touches.items()]
         for xi, (x, _) in enumerate(groups[name]):
             holders.setdefault(x, []).append((pos, xi))
     keys = list(ids)
     found: list[tuple[tuple[int, int, int, int, int, int], str]] = []
     for x, firsts in holders.items():
-        # 組になり得る後の並び: 同じリポジトリで、x を持つ最初のレーンより後のレーンが持つ並び（重複は 1 つ）
-        later = (pb for pb in members[keys[x][0]] if pb > firsts[0][0])
+        # リポジトリごとの、x を持つ最初のレーンの位置（firsts は位置の昇順）
+        start: dict[Any, int] = {}
+        for pa, _ in firsts:
+            start.setdefault(repo_of[live[pa]], pa)
+        # 組になり得る後の並び: 各リポジトリで、x を持つ最初のレーンより後のレーンが持つ並び（重複は 1 つ）
+        later = (pb for repo, p0 in start.items() for pb in members[repo] if pb > p0)
         for y in dict.fromkeys(yy for pb in later for yy, _ in groups[live[pb]]):
             seconds = holders[y]
-            hits = _touch_hits(keys[x][1], keys[y][1])
+            hits = _touch_hits(keys[x], keys[y])
             if not hits:
                 continue
             for pa, xi in firsts:
                 a = live[pa]
                 for pb, yi in seconds:
-                    if pa >= pb:
+                    # 結果を当てるのは同じリポジトリのレーンの組だけ
+                    if pa >= pb or repo_of[live[pb]] != repo_of[a]:
                         continue
                     b = live[pb]
                     for i, rows_a in enumerate(groups[a][xi][1]):
