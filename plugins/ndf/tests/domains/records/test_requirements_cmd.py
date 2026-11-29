@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import stat
 from pathlib import Path
 
@@ -312,6 +313,20 @@ def test_stamp_keeps_a_recovery_folder_it_did_not_make(plain: Path) -> None:
     assert e.value.kind == "precondition"
     assert sorted(p.name for p in left.iterdir()) == ["data", "note", "record"]
     assert (plain / PLAN).read_text(encoding="utf-8") == _plan()
+
+
+def test_stamp_points_at_the_free_space_when_the_record_is_cut_short(plain: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 記録の短い書き込みは権限でなく容量や上限で起きるので、権限を直す案内を出さない。計画は更新しない（PR 4831 r13-4）
+    real_write = os.write
+    # 記録の先頭行の書き込みだけを短くする（ロックのファイルの受け持ちの一覧は書き切る）
+    monkeypatch.setattr(
+        os, "write", lambda fd, text: real_write(fd, text[:3] if bytes(text).startswith(b"ndf-replace-unchanged") else text)
+    )
+    with pytest.raises(requirements_cmd._Stop) as e:
+        _stamp_plain(plain)
+    assert e.value.kind == "precondition" and "空き容量" in e.value.detail and "権限" not in e.value.detail
+    assert (plain / PLAN).read_text(encoding="utf-8") == _plan()
+    assert not (plain / "issues" / worker_paths_swap.recovery_dirname("issue-7-plan.md")).exists()
 
 
 def test_stamp_lock_place_does_not_follow_the_state_variables(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

@@ -43,6 +43,7 @@ from ndf.contracts.worker_paths_open import exchange as _exchange
 __all__ = [
     "ContentChanged",
     "InterruptedSwap",
+    "RecordIncomplete",
     "SwapBusy",
     "SwapGuard",
     "drop_interrupted",
@@ -58,6 +59,16 @@ __all__ = [
 _RECORD = "record"
 _HEADER = b"ndf-replace-unchanged 1\n"
 _PARTS = frozenset({_RECORD, "data"})
+
+
+class RecordIncomplete(OSError):
+    """復旧用のディレクトリの記録を書き切れなかった（短い書き込み）。入れ替えへ進まず、計画は読んだときのまま。
+
+    空き容量やファイルの大きさの上限（クォータ・`ulimit -f`）でも起きるので、呼び手は権限の失敗と分けて案内する。
+    """
+
+    def __init__(self, written: int, wanted: int) -> None:
+        super().__init__(errno.EIO, f"復旧用のディレクトリの記録を書き終えられない（{written}/{wanted} バイト）")
 
 
 class ContentChanged(EntryError):
@@ -376,7 +387,7 @@ def _inode_line(st: os.stat_result) -> bytes:
 def _write_record(tmp_fd: int, text: bytes, *, create: bool) -> None:
     """復旧用のディレクトリの記録を作る（`create`）か、行を足す。1 回の `write` で書く。
 
-    書けた長さが `text` に足りなければ `OSError` を上げ、入れ替えへ進まない（呼び手の後始末が準備中の出力として消す）。
+    書けた長さが `text` に足りなければ `RecordIncomplete` を上げ、入れ替えへ進まない（呼び手の後始末が準備中の出力として消す）。
     短い書き込みのまま入れ替えると、後始末の前に止まったとき、打ち直しても途中で切れた記録として止まり続けるためである。
     """
     flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC | (os.O_CREAT | os.O_EXCL if create else os.O_APPEND)
@@ -384,7 +395,7 @@ def _write_record(tmp_fd: int, text: bytes, *, create: bool) -> None:
     try:
         written = os.write(fd, text)
         if written != len(text):
-            raise OSError(errno.EIO, f"復旧用のディレクトリの記録を書き終えられない（{written}/{len(text)} バイト）")
+            raise RecordIncomplete(written, len(text))
     finally:
         os.close(fd)
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import os
 import posixpath
 import pwd
@@ -77,6 +78,11 @@ def _place(args: argparse.Namespace, root: Path) -> tuple[dict[str, Any], Path]:
     return {"root": root, "git": git, "repo": git.remote_repo(remote), "base": base, "remote": remote}, main
 
 
+# 書き先の容量や大きさの上限で書けなかったことを示す errno と、そのときの案内
+_SPACE_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EFBIG})
+_SPACE_HINT = "保存先の空き容量と、ファイルの大きさの上限（クォータ・ulimit -f）を確かめて打ち直す"
+
+
 @contextlib.contextmanager
 def _stops() -> Iterator[None]:
     """読み書きの失敗を `_Stop` にする。要求仕様書の読み出しの失敗はそのまま通す。"""
@@ -84,7 +90,14 @@ def _stops() -> Iterator[None]:
         yield
     except worker_paths.EntryUnsafe as exc:
         raise _Stop("precondition", f"{exc.name} を安全に読み書きできない（{exc.kind}）。権限を直して打ち直す") from None
-    except (worker_paths.EntryError, OSError) as exc:
+    except worker_paths_swap.RecordIncomplete as exc:
+        # 短い書き込みは権限でなく、空き容量やファイルの大きさの上限で起きる。権限を直しても打ち直しは通らない
+        raise _Stop("precondition", f"{exc.strerror}。記録を書き切れず、計画は更新していない。{_SPACE_HINT}") from None
+    except OSError as exc:
+        if exc.errno in _SPACE_ERRNOS:
+            raise _Stop("precondition", f"書き切れない: {exc}。{_SPACE_HINT}") from None
+        raise _Stop("precondition", f"読み書きできない: {exc}。権限を直して打ち直す") from None
+    except worker_paths.EntryError as exc:
         raise _Stop("precondition", f"読み書きできない: {exc}。権限を直して打ち直す") from None
 
 
