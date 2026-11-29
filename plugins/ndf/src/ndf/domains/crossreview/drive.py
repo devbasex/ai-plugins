@@ -25,6 +25,8 @@
    人の承認を待つ指摘として残す（#4076）。前々ラウンドの指摘が戻っていれば振動で止める
 5. 修正担当（claude）を起動し、修正の結果ファイル（`store.fix_result_path`）の指摘ごとの「直した」「見送った（理由）」を
    ジャーナルへ読み込む。修正のコミットを `push.push_fix` で送る（拒まれたら 1 回だけマージする。#2440）
+   ラウンドの始め（相手役の起動の前）に、PR の HEAD の CI の必須のチェックを 1 回だけ読み（待たない）、分かっている失敗を
+   修正担当へ渡す。指摘が無くても CI が落ちていれば修正担当を起動する（`round_ci`。#4850 の決定 7）
 6. 修正の後（修正が要らなければ 4 の後）に、差分に関連するテストを `round_tests` で選んで手元で実行する（`test.ci.only` によらない）。
    落ちれば修正担当に直させて送り、`cross-review.test-fix-attempts` の回数を使い切っても落ちれば `test_failed` で終える。テストが
    通るまで次のラウンドの相手役を起動しない。テストの修正が入ったラウンドは収束にしない。テストを実行できなければ（空き待ち・
@@ -53,6 +55,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import agents, git, run_log
+from ndf.adapters.github import GitHubError
 from ndf.contracts import limits
 from ndf.core import issue_docs
 from ndf.core.converge import oscillation, worktree
@@ -70,6 +73,7 @@ from ndf.domains.crossreview import (
     reviewed_pr,
     resume_decide,
     reviewing,
+    round_ci,
     round_scope,
     round_tests,
     scope_decide,
@@ -103,6 +107,10 @@ NO_STATE_WITH_RECORD = (
 DOC_LINES = "cross-review.design-doc-lines"
 # ラウンドの記録のテストの修正の並びのキー（#4850 の決定 6）
 TEST_FIXES = "test_fixes"
+# ラウンドの記録の CI の読み取りのキー（#4850 の決定 7）
+CI_KEY = "ci"
+# CI の結果を読めないときの注意（待たずに進む。#4850 の決定 7）
+CI_UNREAD = "CI の結果を読めない（待たずに進み、次のラウンドで読み直す）: {error}"
 SUITES_DIFFER = f"PR が `{round_tests.PROJECT_FILE}` の `test.suites` を変えているが、関連するテストはマージ先の設定で実行した（PR の設定はマージの後から使う）"
 
 
@@ -187,6 +195,9 @@ class _Run:
     local_ok: bool = False
     # ラウンドテストを実行できずに止まったときの停止理由と詳細（#4850 の決定 6）
     stop: Optional[tuple[str, str]] = None
+    # CI を読む口を作る（無ければ読まない）と、この起動で読んだ確定した CI の結果（HEAD ごと。#4850 の決定 7）
+    ci_for: Optional[Callable[[], Optional[round_ci.CiPort]]] = None
+    ci_seen: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def mvv_items(self) -> tuple[str, ...]:
@@ -661,10 +672,13 @@ def _round(run: _Run, round_no: int, launch: Launcher) -> Optional[str]:
     """1 ラウンドを回す。終わり方（`finish_decide` の FINALS）か、次へ進むなら None。"""
     rounds = run.data.setdefault(store.ROUNDS, [])
     prep = _prepare_round(run, round_no)
+    ci_record = _read_ci(run, round_no, prep.head)
     got = _round_results(run, round_no, prep, launch)
     unread = {s: u.hint for s, u in got.unread.items()}
     checked = _enter_raised(run, round_no, prep, got, launch)
     record = _round_record(run, round_no, prep)
+    if ci_record is not None:
+        record[CI_KEY] = ci_record
     if checked.record:  # 中断した起動の出力も保存先に残るので、このラウンドの起動の保存できた出力を名指す（回答の有無は表さない）
         record[verify_decide.ROUND_KEY] = checked.record
     rounds.append(record)
@@ -683,6 +697,9 @@ def _round(run: _Run, round_no: int, launch: Launcher) -> Optional[str]:
         run.data.update({store.REVIEWED_MVV: run.mvv, store.REVIEWED_BASE_BRANCH: run.mvv_branch, store.REVIEWED_BASE_COMMIT: prep.base})
     pending = run.journal.pending(run.cfg.handed)
     record["verdict"] = _verdict(run, *pending)
+    if record["verdict"] == fin.CONVERGED and round_ci.ci_input(ci_record).failed:
+        # 指摘が無くても、分かっている CI の失敗は修正担当に直させる（収束にしない。#4850 の受け入れ条件 16）
+        record["verdict"] = CHANGES_REQUIRED
     if record["verdict"] == CHANGES_REQUIRED:
         ended = _fix_required(run, round_no, prep.head, record, pending, launch)
         if ended is not None:
@@ -691,6 +708,21 @@ def _round(run: _Run, round_no: int, launch: Launcher) -> Optional[str]:
         return record["verdict"]
     # 修正の後（修正が要らなければレビューの後）に関連するテストを通す。通るまで次のラウンドの相手役を起動しない（#4850 の条件 12）
     return _after_tests(run, round_no, record, prep.scope.base or prep.base, launch)
+
+
+def _read_ci(run: _Run, round_no: int, head: str) -> Optional[dict[str, Any]]:
+    """ラウンドの始めに PR の HEAD の CI を 1 回だけ読む（待たない）。口が無い・必須のチェックが無ければ None。読めなければ
+    注意に 1 行残して None（次のラウンドで読み直す）。"""
+    port = run.ci_for() if run.ci_for is not None else None
+    if port is None:
+        return None
+    previous = store.last_round(run.data).get(CI_KEY)
+    try:
+        names = round_ci.ci_names(run.cfg.worktree)
+        return round_ci.read_round_ci(port, head, names, run.ci_seen, previous if isinstance(previous, dict) else None)
+    except GitHubError as exc:
+        run.warnings.append(f"round {round_no}: " + CI_UNREAD.format(error=exc))
+        return None
 
 
 def _after_tests(run: _Run, round_no: int, record: dict[str, Any], start: str, launch: Launcher) -> Optional[str]:
@@ -732,6 +764,8 @@ def _round_tests(run: _Run, round_no: int, record: dict[str, Any], start: str, l
     earlier = _round_test_records(run)
     previous = [t for t in earlier if t is not record.get(fin.TESTS)]
     carried = round_tests.carried_of(previous[-1] if previous else None, digest)
+    # CI で落ちたテストのファイルも関連するテストに足す（#4850 の決定 7）
+    carried = list(dict.fromkeys([*carried, *round_ci.ci_input(record.get(CI_KEY)).files]))
     unsent: list[bool] = []
 
     def fix(failed: Sequence[round_tests.Executed]) -> bool:
@@ -810,10 +844,12 @@ def _fix_required(
     launch: Launcher,
 ) -> Optional[str]:
     """修正必須のラウンドで修正担当を起動し、結果を送る。`pending` は修正担当へ渡す未解決の指摘とまだ決めていない足すべき内容
-    （`FindingJournal.pending`）。終わり方か、次へ進むなら None。"""
+    （`FindingJournal.pending`）。ラウンドの始めに読んだ CI の失敗（`record["ci"]`）も渡す。終わり方か、次へ進むなら None。"""
     open_, handed = pending
+    ci_failed = round_ci.ci_input(record.get(CI_KEY))
+    extra = fixer.FixInput(ci_failed=ci_failed.failed, ci_tests=ci_failed.tests)
     _save(run)
-    fix = fixer.run_fixer(run, round_no, open_, handed, launch)
+    fix = fixer.run_fixer(run, round_no, open_, handed, launch, extra)
     if fix is None:
         # 修正必須のまま残すと、次の起動が修正の記録の欠けで止まり続ける。errored で残し、次の起動で修正担当をもう一度起動する
         record["verdict"] = fin.ERROR
@@ -852,11 +888,13 @@ def drive(
     launch: Launcher = agents.run_agent,
     reader_for: Optional[carry.ReaderFor] = None,
     clean: report_decide.Cleaner = run_log.redact,
+    ci_for: Optional[Callable[[], Optional[round_ci.CiPort]]] = None,
 ) -> Outcome:
     """ラウンドを上限まで回し、要約を書いて返す。始められなければ `DriveStopped`・`worktree.WorktreeUnregistered`。
     `reader_for` は PR のコメントを読む口を作る（省けば読まない）。引き継ぎの確かめに要るもの（スレッドと PR コメント）は
     いつも読み、PR のマージ先は `--base` がコミットのときだけスレッドと同じ応答から読み、相手役へ渡す参考資料の残り（レビューコメントとレビュー本文）は相手役を初めて起動する直前に 1 回だけ読む（前回の結果を返すときと、判定待ちの結果だけで終わるときは読まない。PR 3944 の r2-10・#4363）。
-    `clean` は、結果と MVV の記録に残す自由記述を伏せる処理（省けば秘密だけを伏せる）。"""
+    `clean` は、結果と MVV の記録に残す自由記述を伏せる処理（省けば秘密だけを伏せる）。`ci_for` は CI を読む口を作る（省けば
+    CI を読まない。#4850 の決定 7）。"""
     cfg = settings.outside_checkout(cfg)
     try:
         cfg.state_dir.mkdir(parents=True, exist_ok=True)
@@ -864,6 +902,7 @@ def drive(
         # 既存の通常ファイル・書き込めない場所を渡されても、トレースバックでなく前提の欠けとして返す（PR 3944 の r13-1）
         raise DriveStopped("precondition", f"状態の保存先 {cfg.state_dir} を作れない: {exc}") from exc
     run = _start(cfg, reader_for, clean)
+    run.ci_for = ci_for
     try:
         return _drive_rounds(run, launch, reader_for)
     finally:

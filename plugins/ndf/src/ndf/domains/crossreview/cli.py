@@ -56,6 +56,7 @@ from ndf.domains.crossreview import (
     repo,
     report_decide,
     reviewed_pr,
+    round_ci,
     scope_decide,
     store,
     threads,
@@ -103,6 +104,7 @@ class Hub(NamedTuple):
     publishing: Callable[[int], ContextManager[Any]] = lambda pr: contextlib.nullcontext()
     leftovers: Optional[Callable[[int], leftover.Port]] = None
     repo: str = ""  # 接続先のリポジトリ（`<所有者>/<リポジトリ>`）
+    ci: Optional[Callable[[], round_ci.CiPort]] = None  # CI を読む口を作る（無ければ CI を読まない。#4850 の決定 7）
 
 
 def _github_hub(repo_arg: Optional[str], state_repo: Optional[str], cwd: Path) -> Hub:
@@ -146,7 +148,7 @@ def _github_hub(repo_arg: Optional[str], state_repo: Optional[str], cwd: Path) -
         # 利用者の読み取りはスレッドの書き手の確認と同じ `GitHub.viewer` を使う（1 回だけ読む）
         return leftover.GitHubIssues(hub, publisher, gh.GitHubError, hub.viewer, block=gate.block)
 
-    return Hub(comment, port, port, clean, publishing, leftovers, slug)
+    return Hub(comment, port, port, clean, publishing, leftovers, slug, lambda: round_ci.GitHubCi(hub, cwd))
 
 
 # PR へ書く口を作る（テストは偽物に差し替える。#3939）
@@ -714,10 +716,17 @@ def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[s
     return _emit_verdict(verdict, got.mvv, items=items, metrics=metrics, warnings=warnings, process=list(got.process))
 
 
+def _ci_port(hub: Hub) -> Optional[round_ci.CiPort]:
+    """PR の口の CI を読む口（無ければ None）。"""
+    return hub.ci() if hub.ci is not None else None
+
+
 def _drive_or_stop(cfg: RunConfig, hub_once: Callable[[], Hub]) -> drive.Outcome | int:
     """収束ループを回す。止まったら結果を出した終了コードを返す。"""
     try:
-        return drive.drive(cfg, LAUNCH, lambda pr: hub_once().reader(pr), lambda texts: hub_once().clean(texts))
+        return drive.drive(
+            cfg, LAUNCH, lambda pr: hub_once().reader(pr), lambda texts: hub_once().clean(texts), ci_for=lambda: _ci_port(hub_once())
+        )
     except worktree.WorktreeUnregistered as exc:
         return _unregistered(exc, str(exc.worktree))
     except worktree.SyncRefused as exc:

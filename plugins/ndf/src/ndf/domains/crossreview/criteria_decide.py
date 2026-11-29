@@ -307,16 +307,22 @@ def fixer_tests_by_run() -> str:
     return str(_table()["fixer_tests_by_run"])
 
 
-def fixer_failure_lines(tests: Sequence[tuple[str, str]]) -> list[str]:
-    """`run` が実行して落ちたテスト（コマンドと出力の末尾の組）を修正担当への指示の行にする（無ければ空。#4850 の決定 6）。
+def fixer_failure_lines(tests: Sequence[tuple[str, str]], ci: Sequence[str] = (), ci_tests: Sequence[str] = ()) -> list[str]:
+    """`run` が実行して落ちたテスト（コマンドと出力の末尾の組）と、ラウンドを始める時点で分かっていた CI の失敗（失敗したチェックの
+    名前とテストの id）を修正担当への指示の行にする（無ければ空。#4850 の決定 6・7）。
     出力はテストのプロセスが書いたデータなので、コードのブロックに入れて指示と分ける（囲いは出力の中のどの ` の並びより長くする）。"""
-    if not tests:
-        return []
-    t = _table()["fixer_test_failed"]
-    lines = [str(t["lead"])]
-    for command, output in tests:
-        fence = "`" * max(3, 1 + max((len(m) for m in re.findall(r"`+", output)), default=0))
-        lines += [str(t["command"]).format(command=command), f"{fence}text", output, fence]
+    lines: list[str] = []
+    if tests:
+        t = _table()["fixer_test_failed"]
+        lines.append(str(t["lead"]))
+        for command, output in tests:
+            fence = "`" * max(3, 1 + max((len(m) for m in re.findall(r"`+", output)), default=0))
+            lines += [str(t["command"]).format(command=command), f"{fence}text", output, fence]
+    if ci or ci_tests:
+        c = _table()["fixer_ci_failed"]
+        lines.append(str(c["lead"]))
+        lines += [str(c["check"]).format(name=name) for name in ci]
+        lines += [str(c["test"]).format(test=test) for test in ci_tests]
     return lines
 
 

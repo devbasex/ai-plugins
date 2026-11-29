@@ -258,7 +258,7 @@ def _in_process_run(
     made: list = []
     review = fin.Review(fin.CONVERGED, 1, (_held(fin.SKIPPED, "needs_user"),))
 
-    def fake_drive(cfg_, launch, reader, clean):
+    def fake_drive(cfg_, launch, reader, clean, ci_for=None):
         reader(7)
         return drive.Outcome(review, state / "summary.json", (), (), head, reviewed_pr=read)
 

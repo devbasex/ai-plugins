@@ -259,6 +259,15 @@ def test_issue_4850_failure_lines_carry_the_command_and_the_output_as_data() -> 
     assert criteria_decide.fixer_failure_lines([]) == []
 
 
+def test_issue_4850_failure_lines_carry_the_failed_ci_checks_and_tests() -> None:
+    """受け入れ条件 16: CI で失敗したチェックの名前と失敗したテストの id を、ローカルのテストの失敗の後ろに並べる。"""
+    t = criteria_decide._table()["fixer_ci_failed"]
+    lines = criteria_decide.fixer_failure_lines([], ["lint"], ["tests/test_a.py::test_x"])
+    assert lines == [t["lead"], t["check"].format(name="lint"), t["test"].format(test="tests/test_a.py::test_x")]
+    local = criteria_decide.fixer_failure_lines([("pytest", "E")])
+    assert criteria_decide.fixer_failure_lines([("pytest", "E")], ["lint"]) == [*local, t["lead"], t["check"].format(name="lint")]
+
+
 def test_review_json_focus_reaches_both_prompts(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     (repos.main / ".ndf").mkdir(exist_ok=True)
     (repos.main / ".ndf" / "review.json").write_text(json.dumps({"version": 1, "focus": ["処理の回数"]}), encoding="utf-8")
