@@ -163,7 +163,7 @@ MB = (7, "backlog")
 def _world() -> tuple[FakeHub, FakeGit]:
     """計画の行の課題 10・11 は 63 にあり、--milestone で 01 と連番の無い backlog を足す。"""
     issues = {
-        63: [_issue(n, M63) for n in (10, 11, 4049, 4050, 4051, 4052, 2489, 4053, 4054, 4055, 900, 30)] + [_issue(31, M63, pull=True)],
+        63: [_issue(n, M63) for n in (10, 11, 4049, 4050, 9051, 4052, 2489, 4053, 4054, 4055, 900, 30)] + [_issue(31, M63, pull=True)],
         1: [_issue(5, M01), _issue(40, M01)],
         7: [_issue(3, MB)],
     }
@@ -172,7 +172,7 @@ def _world() -> tuple[FakeHub, FakeGit]:
     )]  # fmt: skip
     paths = [
         "issues/issue-4049-4050-design.md",
-        "issues/issue-4051-design-detail.md",
+        "issues/issue-9051-design-detail.md",
         "issues/issue-4052-x-design.md",
         "issues/issue-30-plan.md",
     ]
@@ -224,7 +224,7 @@ def test_refresh_lists_open_issues_without_plan_rows_or_designs_in_priority_orde
     pid = _plan(opened)
     fake, git = _world()
     out = _refresh(opened, pid, fake, git, extra=(1, 7))
-    # 計画の行（10・11）・設計文書（4049・4050・4051）・設計 PR（2489・4053・4054・4055）・混じった PR（31）を除く
+    # 計画の行（10・11）・設計文書（4049・4050・9051）・設計 PR（2489・4053・4054・4055）・混じった PR（31）を除く
     assert out["status"] == "ok" and out["metrics"]["reused"] is False
     assert _issues_of(out) == [5, 40, 30, 900, 4052, 3]
     assert fake.writes() == 0
