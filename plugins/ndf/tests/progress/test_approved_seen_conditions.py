@@ -214,3 +214,78 @@ def test_an_uncounted_mvv_approval_is_read_by_approved_seen_only(machine, st):
     assert model.mvv_answer_void(v.events[-1].draft.payload, "design")
     assert _seen(v, root=st.root) == SEEN
     assert gate.approved_head(v, "design", st.root) is None
+
+
+# `gate.approved_head` が最後の回答の head を読む形（I-001: 全回答を組み直さずに読む前に固定する）
+
+
+def test_the_head_comes_from_the_last_answer_of_the_kind(machine, st):
+    v = machine(_answered(seen={**SEEN, "head": "h1"}), _answered(seen={**SEEN, "head": "h2"}))
+    assert gate.approved_head(v, "design", st.root) == "h2"
+
+
+def test_an_answer_of_another_kind_after_it_is_not_read(machine, st):
+    v = machine(_answered(), _answered(DEPLOY, "release", "release-gate", seen={**SEEN, "head": "h9"}))
+    assert gate.approved_head(v, "design", st.root) == "h1"
+    assert gate.approved_head(v, "release", st.root) == "h9"
+
+
+def test_the_last_answer_of_the_kind_on_another_stage_is_read(machine, st):
+    v = machine(_answered(), _answered(DETAIL, seen={**SEEN, "head": "h3"}))
+    assert gate.approved_head(v, "design", st.root) == "h3"
+
+
+@pytest.mark.parametrize("answer", ["rejected", "changes_requested", "other"])
+def test_a_last_answer_that_is_not_an_approval_gives_none(machine, st, answer):
+    v = machine(_answered(answer=answer))
+    assert gate.approved_head(v, "design", st.root) is None
+
+
+@pytest.mark.parametrize("head", [None, ""])
+def test_an_approval_without_a_head_gives_none(machine, st, head):
+    v = machine(_answered(seen={**SEEN, "head": head}))
+    assert gate.approved_head(v, "design", st.root) is None
+
+
+def test_an_approval_whose_seen_has_no_head_key_gives_none(machine, st):
+    v = machine(_answered(seen={k: SEEN[k] for k in SEEN if k != "head"}))
+    assert gate.approved_head(v, "design", st.root) is None
+
+
+def test_a_head_that_is_not_a_string_is_given_as_a_string(machine, st):
+    v = machine(_answered(seen={**SEEN, "head": 5}))
+    assert gate.approved_head(v, "design", st.root) == "5"
+
+
+def test_without_a_root_the_carried_head_is_not_read(machine, st):
+    v = machine(_answered())
+    write_accepted_head(work_root(st.root, v.machine_id), "g1", "h2")
+    assert gate.approved_head(v, "design") == "h1"
+
+
+@pytest.mark.parametrize("gate_id", [None, ""])
+def test_without_a_gate_id_the_carried_head_is_not_read(machine, st, gate_id):
+    v = machine(_answered(gate_id=gate_id))
+    write_accepted_head(work_root(st.root, v.machine_id), "g1", "h2")
+    assert gate.approved_head(v, "design", st.root) == "h1"
+
+
+def test_the_carried_head_is_read_by_the_last_answers_gate_id(machine, st):
+    v = machine(_answered(), _answered(gate_id="g2", seen={**SEEN, "head": "h3"}))
+    root = work_root(st.root, v.machine_id)
+    write_accepted_head(root, "g1", "h2")
+    assert gate.approved_head(v, "design", st.root) == "h3"
+    write_accepted_head(root, "g2", "h4")
+    assert gate.approved_head(v, "design", st.root) == "h4"
+
+
+def test_a_carried_head_does_not_revive_a_void_answer(machine, st):
+    v = machine(_answered(), _posting())
+    write_accepted_head(work_root(st.root, v.machine_id), "g1", "h2")
+    assert gate.approved_head(v, "design", st.root) is None
+
+
+def test_a_carried_head_does_not_revive_a_rejection(machine, st):
+    v = machine(_answered(answer="rejected"))
+    write_accepted_head(work_root(st.root, v.machine_id), "g1", "h2")
+    assert gate.approved_head(v, "design", st.root) is None
