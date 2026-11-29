@@ -40,6 +40,8 @@ _TASK_TITLE = re.compile(r"Task ([0-9]+)(?![0-9])")
 # だけで、どのセクションにも属さないので、最初の `##` の見出しの前に置く
 VERSION_LINE = "受け入れ条件のハッシュ値: #{issue}={digest}"
 _VERSION_LINE = re.compile(r"受け入れ条件のハッシュ値: #([1-9][0-9]*)=([0-9a-f]+)")
+# どの単位も扱わない条件の行（「レビューの単位」の表の後に置く）。`単位の外: #<番号>:<条件の番号>（<区分>、<記録する担当>）`
+_OUTSIDE_LINE = re.compile(rf"単位の外: #([1-9][0-9]*):([1-9][0-9]*)（({'|'.join(inputs_decide.KINDS)})、([^（）]+)）")
 
 
 class PlanDoc(NamedTuple):
@@ -62,6 +64,8 @@ class Unit(NamedTuple):
     tasks: tuple[int, ...]
     criteria: tuple[tuple[int, int], ...]
     supplemented: bool
+    # 単位の条件が指す Issue ごとの条件一覧のハッシュ値（#4735 の決定 10。`legacy-refactor` の並びと補った単位は空）
+    digests: tuple[tuple[int, str], ...] = ()
 
 
 class UnitsUnreadable(Exception):
@@ -417,11 +421,55 @@ def stamped(text: str, digests: Mapping[int, str], parsed: Optional[_Doc] = None
     return "\n".join([*lines[:at], *lead, *block, "", *lines[at:]])
 
 
-def lineup(plans: Sequence[PlanDoc], criteria: Mapping[int, int], issues: Sequence[int]) -> tuple[Unit, ...]:
+def outside_units(text: str) -> tuple[tuple[int, int, str, str], ...]:
+    """`単位の外: #<番号>:<条件の番号>（<区分>、<記録する担当>）` の行を (Issue, 条件の番号, 区分, 担当) で返す。囲みの中は読まない。"""
+    lines = inputs_decide.body_lines(text)
+    found = (_OUTSIDE_LINE.fullmatch(line.strip()) for _, line in inputs_decide.outside_fences(lines))
+    return tuple((int(m[1]), int(m[2]), m[3], m[4].strip()) for m in found if m)
+
+
+def _digest_lacks(
+    plans: Sequence[PlanDoc], ordered: Sequence[Unit], criteria: Mapping[int, int], sprint: frozenset[int], digests: Mapping[int, str]
+) -> list[str]:
+    """実装計画のハッシュ値の行が今の条件一覧と違う Issue と、どの単位にも単位の外にも無い条件の理由。"""
+    reasons: list[str] = []
+    assigned = {pair for unit in ordered for pair in unit.criteria}
+    for plan in plans:
+        assigned |= {(issue, number) for issue, number, _, _ in outside_units(plan.text)}
+    for plan in plans:
+        held = criteria_versions(plan.text)
+        targets = sorted((plan.issues | {i for u in ordered if u.plan == plan.path for i, _ in u.criteria}) & sprint)
+        for issue in targets:
+            now = digests[issue] if issue in digests else None
+            if now is not None and (held[issue] if issue in held else None) != now:
+                state = "無い" if issue not in held else f"今の値と違う（実装計画は {held[issue]}）"
+                reasons.append(
+                    f"{plan.path}: #{issue} の受け入れ条件のハッシュ値の行が{state}。今の値は {now}。"
+                    f"番号を確かめて `ndf records requirements stamp --plan {plan.path}` を打ち直す"
+                )
+    covered = frozenset(i for plan in plans for i in plan.issues)
+    left = [
+        f"#{i}:{n}" for i in sorted(covered & sprint) for n in range(1, (criteria[i] if i in criteria else 0) + 1) if (i, n) not in assigned
+    ]
+    if left:
+        reasons.append(f"どの単位にも「単位の外」の行にも無い受け入れ条件: {'・'.join(left)}")
+    return reasons
+
+
+def _with_digests(unit: Unit, digests: Mapping[int, str]) -> Unit:
+    issues = sorted({issue for issue, _ in unit.criteria})
+    return unit._replace(digests=tuple((issue, digests[issue]) for issue in issues if issue in digests))
+
+
+def lineup(
+    plans: Sequence[PlanDoc], criteria: Mapping[int, int], issues: Sequence[int], digests: Optional[Mapping[int, str]] = None
+) -> tuple[Unit, ...]:
     """全実装計画の表を読み、表の無い課題を 1 単位として補い、流す順に並べる。
 
-    `plans` はスプリントの課題の実装計画、`criteria` はスプリントの課題ごとの受け入れ条件の数。読めない所があれば、
-    すべての実装計画を読み終えてから理由をまとめて `UnitsUnreadable` にする。
+    `plans` はスプリントの課題の実装計画、`criteria` はスプリントの課題ごとの受け入れ条件の数。`digests` は課題ごとの今の
+    条件一覧のハッシュ値（要求仕様書から作る。`legacy-refactor` は None）で、渡せば実装計画のハッシュ値の行と照らし、どの単位にも
+    「単位の外」の行にも無い条件を断り、単位に値を持たせる。読めない所があれば、すべての実装計画を読み終えてから理由をまとめて
+    `UnitsUnreadable` にする。
     """
     sprint = frozenset(issues)
     with_units = sorted((p for p in plans if has_units(p.text)), key=lambda p: (min(p.issues), p.path))
@@ -438,16 +486,23 @@ def lineup(plans: Sequence[PlanDoc], criteria: Mapping[int, int], issues: Sequen
         first = seen.setdefault((unit.issue, unit.name), unit.plan)
         if first != unit.plan:
             reasons.append(f"{unit.plan}: 単位 {unit.name} の代表の課題と名前が {first} の単位と重なる（ブランチ名が重なる）")
+    if digests is not None and not reasons:
+        reasons += _digest_lacks(with_units, ordered, criteria, sprint, digests)
     if reasons:
         raise UnitsUnreadable(reasons)
-    return ordered
+    return ordered if digests is None else tuple(_with_digests(unit, digests) for unit in ordered)
 
 
-def acceptance_args(unit: Unit) -> list[str]:
-    """単位の `ndf loop acceptance check` の引数の並び（#4369 の決定 9）。"""
+def acceptance_args(unit: Unit, run: str, mode: str = "") -> list[str]:
+    """単位の `ndf loop acceptance check` の引数の並び（#4369 の決定 9・#4735 の決定 10）。
+
+    `run` は実行を指す値、`mode` は工程の入力のモード（空なら渡さない）。条件で絞る単位は、条件が指す Issue ごとの
+    `--criteria-digest` を持つ。"""
+    tail = ["--run", run, *(["--mode", mode] if mode else [])]
     if unit.supplemented:
-        return ["--issue", str(unit.issue)]
+        return ["--issue", str(unit.issue), *tail]
     if not unit.criteria:
-        return ["--issue", str(unit.issue), "--no-criteria"]
+        return ["--issue", str(unit.issue), "--no-criteria", *tail]
     args = [arg for number in sorted({issue for issue, _ in unit.criteria}) for arg in ("--issue", str(number))]
-    return [*args, *[arg for issue, number in unit.criteria for arg in ("--criteria", f"{issue}:{number}")]]
+    args += [arg for issue, number in unit.criteria for arg in ("--criteria", f"{issue}:{number}")]
+    return [*args, *[arg for issue, digest in unit.digests for arg in ("--criteria-digest", f"{issue}:{digest}")], *tail]

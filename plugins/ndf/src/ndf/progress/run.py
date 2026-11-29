@@ -427,7 +427,7 @@ def _start_once(d: Drive, v: View, s: stages.StageDef) -> Optional[dict[str, Any
         d.write(model.EventDraft("skipped", ACTOR, s.name, reason=f"条件 {off} が偽", payload={"when": off}, rev=v.rev))
         return None
     try:
-        inputs = invoke.resolve_inputs(s, v.context())
+        inputs = invoke.resolve_inputs(s, v.input_context())
     except invoke.StageInputError as exc:
         return result.stopped(TOOL, exc.kind, str(exc), items=exc.items, metrics=_metrics(v, m))
     failed = _prepare(d, v, s, inputs)
@@ -846,7 +846,7 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
     if skipped is not None:
         return skipped
     try:
-        inputs = invoke.resolve_inputs(s, v.context())
+        inputs = invoke.resolve_inputs(s, v.input_context())
     except invoke.StageInputError as exc:
         return [_failed(s, step.id, v.rev, exc.kind, str(exc))]
     answers = StageAnswers(v, s.name)

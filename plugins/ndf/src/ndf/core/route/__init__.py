@@ -64,7 +64,7 @@ from ndf.contracts import causes, exit_codes, limits, result, worker_kinds
 from ndf.contracts.exit_codes import OK
 from ndf.contracts.routing import END
 from ndf.core import branch_strategy
-from ndf.core.route import local_tests
+from ndf.core.route import acceptance_args, local_tests
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import model, steps
 from ndf.testing import declared, scoped
@@ -89,11 +89,8 @@ REPEAT_LIMIT = "supervise.step-rerun"
 # 作業場所を省いたときの保存先（リポジトリの根の下）
 WORKTREES = ".worktrees"
 _PARAM = re.compile(r"\{\{([a-z_][a-z0-9_]*)\}\}")
-# 受け入れ条件の確かめ（`ndf loop acceptance check`）の引数の旗。`--issue` は必ず含め、どちらも後に値を 1 つ持つ
-ACCEPTANCE_ISSUE = "--issue"
-ACCEPTANCE_FLAGS = (ACCEPTANCE_ISSUE, "--criteria")
 # 補い（`launch_values`）が値を作る差し込み → 作るのに読む差し込み。ステップで使わなくても、補いの元としてテンプレートが受ける
-LAUNCH_SOURCES = {"acceptance": ("issue",)}
+LAUNCH_SOURCES = {"acceptance": ("issue", "run", "mode")}
 # 設定（`workflow.launch.review`）が無いときの `{{review}}`: 設計のテンプレートは purpose design、ほかは code の
 # `ndf cross-review run` を、ステップを打つ時点でブランチの PR の番号を読んで `--pr` に足して打つ。設計のプランは PR を
 # プランの中（pr のステップ）で作るため、組む時点に番号が無い。打つ時点で読めば、PR を作った後の番号で組める
@@ -765,9 +762,9 @@ def _review_value(t: Template, values: Mapping[str, Value]) -> Optional[list[str
 def launch_values(t: Template, values: Mapping[str, Value], *, issues: Sequence[str] = ()) -> dict[str, Value]:
     """テンプレートが使う差し込みのうち値の無い `review`・`acceptance` の補い（単発の経路と工程から組む経路で共有する）。
 
-    `review` は `review_launch` で組み、`acceptance` は `issue` があれば `--issue <issue>`（課題の条件をすべて照らす）。
-    課題をまとめた単位（`issues` が 2 つ以上）は、課題ごとの `--issue` を番号の順に並べる（#3908 の決定 7。代表の課題
-    （`issue`）だけでは残りの課題の条件を検証しない）。決まらない差し込みは含めない。
+    `review` は `review_launch` で組み、`acceptance` は `issue` があれば `--issue <issue>`（課題の条件をすべて照らす）に、値
+    `run`・`mode` の `--run`・`--mode` を足す（`acceptance_args.default_args`）。課題をまとめた単位（`issues` が 2 つ以上）は、
+    課題ごとの `--issue` を番号の順に並べる（#3908 の決定 7）。決まらない差し込みは含めない。
     """
     out: dict[str, Value] = {}
     if _omitted(t, values, "review"):
@@ -776,24 +773,18 @@ def launch_values(t: Template, values: Mapping[str, Value], *, issues: Sequence[
             out["review"] = review
     issue = values.get("issue")
     if _omitted(t, values, "acceptance") and isinstance(issue, str) and issue:
-        named = sorted({issue, *issues}, key=int) if len(issues) > 1 else [issue]
-        out["acceptance"] = [arg for n in named for arg in (ACCEPTANCE_ISSUE, n)]
+        out["acceptance"] = acceptance_args.default_args(issue, issues, values)
     return out
 
 
 def check_acceptance(values: Mapping[str, Value]) -> None:
-    """渡した `acceptance` の並びに `--issue` が無いか、`--issue`・`--criteria` の後に値が無ければ `RouteError`。
+    """渡した `acceptance` の並びに `--issue`・`--run` が無いか、旗の後に値が無ければ `RouteError`（`acceptance_args.lack`）。
 
-    既定の補いは値を渡さなかったときだけ働くため、`--issue` の欠けた並びはプランを組む時点に断る（#3879 決定 6）。
+    既定の補いは値を渡さなかったときだけ働くため、欠けた並びはプランを組む時点に断る（#3879 決定 6）。
     """
-    found = values.get("acceptance")
-    if not isinstance(found, list):
-        return
-    if ACCEPTANCE_ISSUE not in found:
-        raise RouteError(f"acceptance に {ACCEPTANCE_ISSUE} が無い: {' '.join(found)}")
-    for i, arg in enumerate(found):
-        if arg in ACCEPTANCE_FLAGS and (i + 1 == len(found) or found[i + 1].startswith("--")):
-            raise RouteError(f"acceptance の {arg} の後に値が無い: {' '.join(found)}")
+    reason = acceptance_args.lack(values.get("acceptance"))
+    if reason is not None:
+        raise RouteError(reason)
 
 
 def launched(t: Template, values: Mapping[str, Value], *, issues: Sequence[str] = ()) -> tuple[dict[str, Value], dict[str, Value]]:

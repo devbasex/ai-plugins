@@ -29,12 +29,13 @@ from ndf.adapters import github, github_pulls
 from ndf.adapters.git import HEADS, Git, mask_urls
 from ndf.cli import ndf_command
 from ndf.contracts import facts, result, worker_paths
-from ndf.core import branch_strategy, json_pointer, route
+from ndf.core import branch_strategy, json_pointer, requirements_docs, route
 from ndf.core.issue_docs import plan_issues
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import inputs_decide
 from ndf.core.plan import runner as plan_runner
 from ndf.core.plan.review_units_decide import PlanDoc, Unit, UnitsUnreadable, acceptance_args, has_units, lineup
+from ndf.core.requirements_decide import Doc, RequirementsError, needs_requirements
 from ndf.progress import issue_values, plan_runs, refactor_values
 from ndf.progress.command import PROJECT_FILE, ndf_settings_in
 from ndf.progress.issue_values import UNITS_DIR, UNITS_FILE
@@ -159,7 +160,7 @@ def prepare(run: StageRun, work_dir: Path, cwd: Path) -> Optional[Lineup]:
         # 単位の経路を続けるときだけ、進めた先のコミットの設定でリリース先（I4）と単位の PR で待つチェックを決め直す
         project = ndf_settings_in(root, PROJECT_FILE)
         branch = _checked_branch(run, branch, project)
-    units = _read_units(g, remote, plans, issues)
+    units = _read_units(g, remote, plans, issues, _mode_of(run), root)
     pushed = g.attempt("push", "-q", "--no-follow-tags", "--", remote, f"HEAD:{HEADS}{branch}")
     if pushed.returncode != 0:
         raise UnitsStopped("precondition", f"{remote} の {branch} へ送れない: {mask_urls(pushed.stderr.strip())}")
@@ -285,19 +286,53 @@ def _catch_up(g: Git, remote: str, branch: str, head: str, tip: str) -> bool:
     return True
 
 
-def _read_units(g: Git, remote: str, plans: Sequence[PlanDoc], issues: Sequence[int]) -> tuple[Unit, ...]:
-    """課題の本文から受け入れ条件の数を数え、すべての実装計画の表を読む。本文は数えるためだけに使い、ほかへ渡さない。"""
-    hub = github.GitHub(g.remote_repo(remote), github.client())
-    bodies = hub.nodes(issues, "issueOrPullRequest", github.BODY_FIELDS)
-    counts = {n: _criteria_count(bodies[n]) for n in issues}
+def _mode_of(run: StageRun) -> str:
+    """工程の入力のモード（無ければ空。空は要求仕様書を持つモードとして扱う）。"""
+    held = run.inputs["mode"] if "mode" in run.inputs else ""
+    return held if isinstance(held, str) else ""
+
+
+def _run_of(run: StageRun) -> str:
+    """工程の入力の実行を指す値（文脈の `run`。旧いステートマシンは ID から導いた値が入る）。無ければ止める。"""
+    held = run.inputs["run"] if "run" in run.inputs else None
+    if not isinstance(held, str) or not held:
+        raise UnitsStopped("precondition", "工程の入力に実行を指す値（run）が無く、受け入れ条件の確認の記録を単位とスプリントで結べない")
+    return held
+
+
+def _requirements(g: Git, remote: str, issues: Sequence[int], root: Path) -> dict[int, Doc]:
+    """Issue ごとの要求仕様書（起点は設定のスプリントの PR のマージ先）。読めなければ要求仕様書の読み出しと同じ停止理由で止める。"""
     try:
-        return lineup(plans, counts, issues)
+        base = branch_strategy.load(root).pr_target("sprint")
+        docs = requirements_docs.find(issues, root=root, git=g, repo=g.remote_repo(remote), base=base, remote=remote)
+    except branch_strategy.StrategyError as exc:
+        raise UnitsStopped("precondition", f"要求仕様書を読む起点を決められない: {exc.reason}") from None
+    except RequirementsError as exc:
+        raise UnitsStopped(exc.cause, exc.detail) from None
+    return {doc.issue: doc for doc in docs}
+
+
+def _read_units(g: Git, remote: str, plans: Sequence[PlanDoc], issues: Sequence[int], mode: str, root: Path) -> tuple[Unit, ...]:
+    """受け入れ条件の数と条件一覧のハッシュ値を要求仕様書から作り、すべての実装計画の表を読む。
+
+    `legacy-refactor` は要求仕様書を持たないので、今までどおり Issue の本文から数だけを数え、ハッシュ値の行を求めない。"""
+    digests: Optional[dict[int, str]] = None
+    if needs_requirements(mode):
+        docs = _requirements(g, remote, issues, root)
+        counts = {n: len(docs[n].criteria) for n in issues}
+        digests = {n: docs[n].criteria_digest for n in issues}
+    else:
+        hub = github.GitHub(g.remote_repo(remote), github.client())
+        bodies = hub.nodes(issues, "issueOrPullRequest", github.BODY_FIELDS)
+        counts = {n: _body_count(bodies[n]) for n in issues}
+    try:
+        return lineup(plans, counts, issues, digests)
     except UnitsUnreadable as exc:
         raise UnitsStopped("invalid", "実装計画のレビューの単位を読めない: " + "; ".join(exc.reasons)) from None
 
 
-def _criteria_count(node: Mapping[str, Any]) -> int:
-    """課題の本文の受け入れ条件の数（`ndf loop acceptance check` と同じ数え方）。本文が無ければ 0。"""
+def _body_count(node: Mapping[str, Any]) -> int:
+    """Issue の本文の受け入れ条件の数（`legacy-refactor` の数え方）。本文が無ければ 0。"""
     body = node["body"] if "body" in node else None
     return len(inputs_decide.criteria(body)) if isinstance(body, str) else 0
 
@@ -314,7 +349,12 @@ def _unit_ci(project: Mapping[str, Any], branch: str) -> dict[str, Any]:
 
 
 def _unit_json(unit: Unit) -> dict[str, Any]:
-    return {**unit._asdict(), "tasks": list(unit.tasks), "criteria": [list(c) for c in unit.criteria]}
+    return {
+        **unit._asdict(),
+        "tasks": list(unit.tasks),
+        "criteria": [list(c) for c in unit.criteria],
+        "digests": [list(d) for d in unit.digests],
+    }
 
 
 def unit_branch(sprint: str, unit: Unit) -> str:
@@ -416,6 +456,9 @@ def run_stage(run: StageRun, work_dir: Path, cwd: Path, ports: Ports) -> Optiona
     """
     held = plan_files.read_json(work_dir / UNITS_FILE)
     found = _held_lineup(held) if held is not None else prepare(run, work_dir, cwd)
+    if held is not None and found is not None and _stale_digests(run, cwd, found):
+        # 並びを作った後に条件一覧が変わった。実装計画から並びを作り直す（直っていなければ同じ理由で止まる）
+        found = prepare(run, work_dir, cwd)
     if found is None:
         return None
     ctx = _unit_context(run, work_dir, cwd, found)
@@ -462,12 +505,30 @@ def _last_unit_pull(
     return found[branch]
 
 
+def _stale_digests(run: StageRun, cwd: Path, found: Lineup) -> bool:
+    """`units.json` の単位が持つ条件一覧のハッシュ値が、今の要求仕様書の値と違うか。値を持たない並びは読まない。"""
+    held = {issue: digest for unit in found.units for issue, digest in unit.digests}
+    if not held:
+        return False
+    g = Git(_work_location(run, cwd))
+    docs = _requirements(g, g.remote(), sorted(held), g.toplevel())
+    return any(docs[issue].criteria_digest != digest for issue, digest in held.items())
+
+
 def _held_lineup(held: Mapping[str, Any]) -> Optional[Lineup]:
     """`prepare` が書いた並び。これまでの経路なら None。"""
     if held["route"] != "units":
         return None
     units = tuple(
-        Unit(**{**u, "tasks": tuple(u["tasks"]), "criteria": tuple((int(i), int(n)) for i, n in u["criteria"])}) for u in held["units"]
+        Unit(
+            **{
+                **u,
+                "tasks": tuple(u["tasks"]),
+                "criteria": tuple((int(i), int(n)) for i, n in u["criteria"]),
+                "digests": tuple((int(i), str(d)) for i, d in (u["digests"] if "digests" in u else [])),
+            }
+        )
+        for u in held["units"]
     )
     return Lineup(units, dict(held["unit_ci"]))
 
@@ -686,13 +747,14 @@ def unit_run(ctx: Context, unit: Unit, worktree: Path, round_dir: Path, start: O
     issued = issue_values.issue_values(ctx.run.inputs, ctx.work_dir, worktree, number=unit.issue, repo=ctx.repo)
     if issued is None:
         raise UnitsStopped("precondition", f"課題 #{unit.issue} の作成者に書き込み権限が無く、題と本文を作業へ渡さない")
-    unit_file = "" if unit.supplemented else str(_write_unit_file(round_dir, unit))
+    run_mark = _run_of(ctx.run)
+    unit_file = "" if unit.supplemented else str(_write_unit_file(round_dir, unit, run_mark))
     overrides: dict[str, route.Value] = {
         **issued,
         "branch": unit_branch(ctx.branch, unit),
         "base": ctx.branch,
         "remote": ctx.remote,
-        "acceptance": acceptance_args(unit),
+        "acceptance": acceptance_args(unit, run_mark, _mode_of(ctx.run)),
         "review": route.unit_review_launch(ctx.repo, ctx.review),
         "unit_file": unit_file,
     }
@@ -708,14 +770,19 @@ def unit_run(ctx: Context, unit: Unit, worktree: Path, round_dir: Path, start: O
     return replace(plain, inputs=inputs, overrides=overrides, template=template, env_extra=env, start=start)
 
 
-def _write_unit_file(round_dir: Path, unit: Unit) -> Path:
-    """単位の範囲の指示（決定 8）を回の保存先へ書き直す。条件は番号だけを書き、課題の本文は写さない。"""
+def _write_unit_file(round_dir: Path, unit: Unit, run_mark: str) -> Path:
+    """単位の範囲の指示（決定 8）を回の保存先へ書き直す。条件は番号だけを書き、課題の本文は写さない。
+
+    確認の記録（`ndf loop acceptance record`）に渡す実行を指す値と、条件が指す Issue ごとの条件一覧のハッシュ値も書く（#4735）。"""
     criteria = "、".join(f"課題 #{i} の {n}" for i, n in unit.criteria) if unit.criteria else "無し"
+    digests = "、".join(f"#{i}={d}" for i, d in unit.digests) if unit.digests else "無し"
     text = f"""# レビューの単位: {unit.name}
 
 - 実装計画: {unit.plan}
 - 含むタスク: {"、".join(f"Task {t}" for t in unit.tasks)}
 - 満たす受け入れ条件: {criteria}
+- 実行を指す値（record と check の --run）: {run_mark}
+- 条件一覧のハッシュ値（record の --criteria-digest）: {digests}
 
 この PR は、上の単位のタスクだけを実装する。後の単位のタスクは実装しない。
 
@@ -767,10 +834,37 @@ def sprint_pr(ctx: Context, ports: Ports, landed: Optional[github_pulls.MergedPu
     if tip != head:
         _check_sprint_branch(g, ctx)
         raise UnitsStopped("precondition", _tip_mismatch(g, ctx, tip, head))
+    _all_recorded(ctx)
     t = route.templates()["pr"]
     template = replace(t, plan=route.without_steps(route.expanded(t), SPRINT_PR_DROP))
     run = replace(ctx.run.plain(), name=t.name, template=template, overrides={"remote": ctx.remote}, env_extra={GH_REPO_ENV: ctx.repo})
     return ports.call_plan(run, ctx.work_dir / SPRINT_PR_DIR)
+
+
+def _all_recorded(ctx: Context) -> None:
+    """すべての単位のマージの後に、全 Issue の全条件を、Issue の本文の 1 回の照会で実際の記録と照らす（#4735 の決定 10）。
+
+    単位の外の条件や、飛ばしたマージ済みの単位の条件に記録が無ければ、条件を挙げて `incomplete` で止める。区分 `リリース後`
+    の行は検証の結果が無くても記録ありに数える。`legacy-refactor` は要求仕様書も本文も読まない。"""
+    if not needs_requirements(_mode_of(ctx.run)):
+        return
+    run_mark = _run_of(ctx.run)
+    issues = sorted({int(n) for n in ctx.run.inputs["issues"]})
+    docs = _requirements(Git(ctx.sprint), ctx.remote, issues, ctx.sprint)
+    got = github.GitHub(ctx.repo, github.client()).nodes(issues, "issueOrPullRequest", github.BODY_FIELDS)
+    left: list[str] = []
+    for issue in issues:
+        doc = docs[issue]
+        body = got[issue]["body"] if issue in got and isinstance(got[issue].get("body"), str) else ""
+        table = inputs_decide.read_tables(body).get((run_mark, doc.path))
+        counted = inputs_decide.counted(table, [(c.number, c.digest) for c in doc.criteria])
+        left += [f"#{issue}:{c.number}" for c in doc.criteria if c.number not in counted]
+    if left:
+        detail = (
+            f"スプリントの PR の前に、実行 {run_mark} の確認の区分の記録が無い受け入れ条件がある: {'・'.join(left)}。"
+            "実装が要る条件は新しい名前の単位に割り当て、要らない条件は確かめ直して `ndf loop acceptance record` で書いてから打ち直す"
+        )
+        raise UnitsStopped("incomplete", detail)
 
 
 def _check_sprint_branch(g: Git, ctx: Context) -> None:

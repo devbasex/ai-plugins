@@ -945,3 +945,13 @@ def test_the_place_after_writing_is_reported_only_where_the_recorded_content_is(
         place = requirements_stage._Place(None, "m", MOVED, hashlib.sha256(BODY).hexdigest(), target, main, stash)
         assert requirements_stage._held_at(place) is None
         assert requirements_stage._written_at(place) == ((wt / MOVED) if found else None)
+
+
+@pytest.mark.parametrize(("held", "expected"), [({}, "derived"), ({"run": "0123456789ab"}, "0123456789ab")])
+def test_the_input_context_gives_the_run_also_to_an_old_machine(held: dict, expected: str) -> None:
+    # 工程の任意の入力 `run` は、値を持たない旧いステートマシンでも ID から導いた同じ値になる（#4735 の決定 10）
+    from ndf.progress.run_view import View
+
+    view = View("m-1", 1, None, {"context": {"issues": [7], **held}}, [])  # type: ignore[arg-type]
+    want = requirements_stage.run_mark("m-1") if expected == "derived" else expected
+    assert view.input_context()["run"] == want and view.input_context()["issues"] == [7]

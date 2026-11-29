@@ -225,19 +225,69 @@ def test_lineup_rejects_units_that_share_the_issue_and_the_name() -> None:
     assert "A" in "\n".join(caught.value.reasons)
 
 
+RUN = "5d1c9e0a44b7"
+
+
 @pytest.mark.parametrize(
     ("unit", "args"),
     [
         (
-            units.Unit("A", 7, "p", (1,), ((8, 2), (7, 1)), False),
-            ["--issue", "7", "--issue", "8", "--criteria", "8:2", "--criteria", "7:1"],
+            units.Unit("A", 7, "p", (1,), ((8, 2), (7, 1)), False, ((7, "a" * 12), (8, "b" * 12))),
+            ["--issue", "7", "--issue", "8", "--criteria", "8:2", "--criteria", "7:1"]
+            + ["--criteria-digest", f"7:{'a' * 12}", "--criteria-digest", f"8:{'b' * 12}", "--run", RUN, "--mode", "standard"],
         ),
-        (units.Unit("A", 7, "p", (1,), (), False), ["--issue", "7", "--no-criteria"]),
-        (units.Unit("issue-9", 9, "", (), (), True), ["--issue", "9"]),
+        (units.Unit("A", 7, "p", (1,), (), False), ["--issue", "7", "--no-criteria", "--run", RUN, "--mode", "standard"]),
+        (units.Unit("issue-9", 9, "", (), (), True), ["--issue", "9", "--run", RUN, "--mode", "standard"]),
     ],
 )
 def test_acceptance_args_follow_the_unit(unit: units.Unit, args: list[str]) -> None:
-    assert units.acceptance_args(unit) == args
+    assert units.acceptance_args(unit, RUN, "standard") == args
+
+
+def test_acceptance_args_without_a_mode_leave_the_mode_out() -> None:
+    assert units.acceptance_args(units.Unit("issue-9", 9, "", (), (), True), RUN) == ["--issue", "9", "--run", RUN]
+
+
+# --- 条件一覧のハッシュ値と単位の外の条件（#4735 の決定 10） ---
+
+DIGEST = "3f9a0c1b7d2e"
+
+
+def _stamped(table: str, *extra: str, digest: str | None = DIGEST) -> units.PlanDoc:
+    text = _text(table) + "".join(f"\n{line}\n" for line in extra)
+    return _plan(units.stamped(text, {7: digest}) if digest is not None else text)
+
+
+def test_lineup_with_digests_gives_the_units_the_digest_of_their_issues() -> None:
+    plan = _stamped(_table(HEAD, "| A | Task 1 | 1 |", "| B | Task 2 | 2 |"))
+    found = units.lineup([plan], {7: 2}, [7], {7: DIGEST})
+    assert [u.digests for u in found] == [((7, DIGEST),), ((7, DIGEST),)]
+    # legacy-refactor（digests を渡さない）は今のまま
+    assert [u.digests for u in units.lineup([plan], {7: 2}, [7])] == [(), ()]
+
+
+@pytest.mark.parametrize(("digest", "part"), [(None, "無い"), ("0" * 12, "今の値と違う")])
+def test_lineup_with_digests_stops_on_a_missing_or_stale_digest_line(digest: str | None, part: str) -> None:
+    plan = _stamped(_table(HEAD, "| A | Task 1〜2 | 1〜2 |"), digest=digest)
+    with pytest.raises(units.UnitsUnreadable) as caught:
+        units.lineup([plan], {7: 2}, [7], {7: DIGEST})
+    assert part in caught.value.reasons[0] and DIGEST in caught.value.reasons[0] and "stamp --plan" in caught.value.reasons[0]
+
+
+def test_lineup_with_digests_stops_on_a_criterion_no_unit_takes() -> None:
+    plan = _stamped(_table(HEAD, "| A | Task 1〜2 | 1 |"))
+    with pytest.raises(units.UnitsUnreadable) as caught:
+        units.lineup([plan], {7: 3}, [7], {7: DIGEST})
+    assert caught.value.reasons == ("どの単位にも「単位の外」の行にも無い受け入れ条件: #7:2・#7:3",)
+    outside = _stamped(
+        _table(HEAD, "| A | Task 1〜2 | 1 |"), "単位の外: #7:2（リリース後、conductor）", "単位の外: #7:3（マージ前、conductor）"
+    )
+    assert [u.name for u in units.lineup([outside], {7: 3}, [7], {7: DIGEST})] == ["A"]
+
+
+def test_outside_units_reads_the_lines_outside_code_blocks() -> None:
+    text = "単位の外: #7:2（リリース後、conductor）\n```text\n単位の外: #7:3（マージ前、conductor）\n```\n単位の外: #7:4（未定、x）\n"
+    assert units.outside_units(text) == ((7, 2, "リリース後", "conductor"),)
 
 
 def test_the_example_of_the_implementation_plan_skill_is_readable_once_named() -> None:
