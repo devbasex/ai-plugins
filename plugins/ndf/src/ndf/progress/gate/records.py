@@ -17,7 +17,7 @@ from ndf import identity
 from ndf.contracts import facts
 from ndf.progress import approval_decide, invoke, model, run
 from ndf.progress.gate.asking import REJECTING, Answer, Question, Target, sprint_issues
-from ndf.progress.run_view import AFTER_RELEASE, closes_only, read_accepted_head
+from ndf.progress.run_view import AFTER_RELEASE, read_accepted_head
 
 # --- 変更要求の記録 ---------------------------------------------------------------------------------
 
@@ -137,10 +137,7 @@ def approved_head(v: run.View, kind: str, root: Optional[Path] = None) -> Option
     if not got:
         return None
     p = run.event_payload(got[-1])
-    if closes_only(p) or model.mvv_answer_void(p, kind) or approval_decide.saw_another_pr(v, str(got[-1].draft.row_key), p):
-        return None
-    posted_on = [e for e in v.events if e.draft.row_key == got[-1].draft.row_key]
-    if approval_decide.rejection_posted_after(posted_on, kind, got[-1].seq):
+    if model.mvv_answer_void(p, kind) or not approval_decide.latest_stands(v, str(got[-1].draft.row_key), got[-1]):
         return None
     last = next(a for a in answers(v) if a["seq"] == got[-1].seq)
     if last["answer"] != run.APPROVED:

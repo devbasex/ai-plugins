@@ -190,6 +190,18 @@ def saw_another_pr(v: View, stage: str, answer: Mapping[str, Any]) -> bool:
     return number is not None and number != held
 
 
+def latest_stands(v: View, stage: str, answered: model.Event) -> bool:
+    """工程 `stage` の最新の回答 `answered` が、承認として読める形のままか。
+
+    工程を閉じるだけの確認（`closes_only`）・工程の今の対象と違う PR を見た回答（`saw_another_pr`）・回答の後に却下か
+    変更要求の投稿を試みた記録がある回答（`rejection_posted_after`）は読まない。読む側（`run_approval.approved_seen`・
+    `gate.records.approved_head`）が同じ条件で決める。"""
+    p = event_payload(answered)
+    if closes_only(p) or saw_another_pr(v, stage, p):
+        return False
+    return not rejection_posted_after(v.stage_events(stage), p.get("gate"), answered.seq)
+
+
 def _target_of(seen: Any, head: Any = None) -> Optional[merge_approval.MergeTarget]:
     """本番へ反映される承認の対象（事象の `seen` か判定の `target`）。そろっていなければ None（証跡を書かない承認）。"""
     if not isinstance(seen, Mapping) or seen.get("production") is not True:
