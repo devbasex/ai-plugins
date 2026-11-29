@@ -95,6 +95,22 @@ def test_issue_materials_reads_kind_and_interface_from_the_requirements(tmp_path
     assert paths["lib/extra.py"]["source"] == "設計"
 
 
+def test_requirements_links_are_decoded_and_may_name_new_files_at_the_root():
+    """リンク先はパス成分をデコードして照合し、リンクで明示した直下の新しいファイルも候補に残す。"""
+    text = REQ.replace(
+        "## 受け入れ条件",
+        "[日本語](../docs/設定%20一覧.md) と [空白](<../docs/my file.md>) と [クエリ](../lib/req_link.py?plain=1#L3) と"
+        " [直下の新規](../config.toml) と [メール](mailto:a@example.com) と [外](https://example.com/x.md)。\n\n## 受け入れ条件",
+    )
+    files = [*FILES, "docs/設定 一覧.md", "docs/my file.md"]
+    paths = {f["path"]: f for f in collect.issue_materials(7, "", files, [], _doc(text))["files"]}
+    assert paths["docs/設定 一覧.md"]["exists"] is True
+    assert paths["docs/my file.md"]["exists"] is True
+    assert paths["lib/req_link.py"]["exists"] is True
+    assert (paths["config.toml"]["exists"], paths["config.toml"]["source"]) == (False, "要求仕様書")
+    assert not {"a@example.com", "mailto:a@example.com", "x.md"} & set(paths)
+
+
 def test_without_requirements_kind_and_interface_are_not_stated():
     """要求仕様書が無ければ、本文に種類と影響があっても `記載なし` で、候補は本文から拾う。"""
     got = collect.issue_materials(7, BODY, FILES, [], None)
@@ -203,8 +219,8 @@ class _FakeGit:
         return self.cwd
 
     def run(self, *args: str) -> str:
-        assert args == ("ls-files",)
-        return "src/app.py\n"
+        assert args == ("ls-files", "-z")
+        return "src/app.py\0"
 
     def main_and_remote(self) -> tuple[Path, str]:
         return self.cwd, "origin"

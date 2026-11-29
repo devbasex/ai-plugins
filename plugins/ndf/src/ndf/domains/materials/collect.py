@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+import urllib.parse
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, Optional
@@ -97,8 +98,22 @@ def _section_of(heads: list[Head], line: int) -> str:
     return next((h.title for h in reversed(heads) if h.line <= line), "")
 
 
+def _link_path(href: str) -> Optional[str]:
+    """リンク先の URL のパス成分をパーセントデコードして返す。URI スキーム・ホストつき・パスが空（`#` だけなど）は None。
+
+    markdown-it はリンク先の日本語や空白をパーセントエンコードするので、追跡されたファイルのパスと照合する前に戻す。
+    クエリとフラグメントは落とす。
+    """
+    if URI_SCHEME.match(href):
+        return None
+    parts = urllib.parse.urlsplit(href)
+    if parts.netloc:
+        return None
+    return urllib.parse.unquote(parts.path) or None
+
+
 def _inline_refs(tokens: list[Token]) -> list[tuple[int, str, bool]]:
-    """インラインの code span の中身とリンク先を (行, 文字列, リンクか) で並べる。"""
+    """インラインの code span の中身とリンク先のパスを (行, 文字列, リンクか) で並べる。パスの無いリンクは並べない。"""
     found: list[tuple[int, str, bool]] = []
     for tok in tokens:
         if tok.type != "inline" or tok.children is None:
@@ -107,8 +122,9 @@ def _inline_refs(tokens: list[Token]) -> list[tuple[int, str, bool]]:
             if child.type == "code_inline":
                 found.append((_line(tok), child.content, False))
             elif child.type == "link_open":
-                href = str(child.attrGet("href"))
-                found.append((_line(tok), href.split("#", 1)[0] if href.split("#", 1)[0] else href, True))
+                path = _link_path(str(child.attrGet("href")))
+                if path is not None:
+                    found.append((_line(tok), path, True))
     return found
 
 
@@ -149,21 +165,22 @@ def _from_folder(href: str, folder: str) -> Optional[str]:
     return joined + "/" if href.endswith("/") else joined
 
 
-def raw_candidates(doc: Parsed, folder: str = "") -> list[tuple[str, str]]:
-    """文書の code span の中身とリンク先を整えて (パス, セクションの見出し) で返す（出てくる順）。
+def raw_candidates(doc: Parsed, folder: str = "") -> list[tuple[str, str, bool]]:
+    """文書の code span の中身とリンク先を整えて (パス, セクションの見出し, リンクか) で返す（出てくる順）。
 
     `folder` は文書を置いたディレクトリ（リポジトリの根からのパス）で、渡すとリンク先をそこから解く。code span は根からのパスとして読む。
+    空白を含む code span は語とみなして拾わない。リンク先はデコードしたパスなので、空白を含むファイル名も拾う。
     """
-    out: list[tuple[str, str]] = []
+    out: list[tuple[str, str, bool]] = []
     for line, text, link in sorted(_inline_refs(doc.tokens), key=lambda t: t[0]):
         s: Optional[str] = LINE_SUFFIX.sub("", text.strip().removeprefix("./"))
-        if not s or any(ch.isspace() for ch in s) or s[0] in "-$#" or "://" in s:
+        if not s or (not link and any(ch.isspace() for ch in s)) or s[0] in "-$#" or "://" in s:
             continue
         if link and folder:
             s = _from_folder(s, folder)
             if s is None:
                 continue
-        out.append((s, _section_of(doc.heads, line)))
+        out.append((s, _section_of(doc.heads, line), link))
     return out
 
 
@@ -173,9 +190,13 @@ def exists_in(path: str, files: list[str], fileset: set[str]) -> bool:
     return base in fileset or any(f.startswith(base + "/") for f in files)
 
 
-def looks_new(path: str) -> bool:
-    """`/` を含み、拡張子を持つか `/` で終わる（新しく作るファイル・ディレクトリ）。識別子や語は当たらない。"""
-    return "/" in path and (path.endswith("/") or PurePosixPath(path).suffix != "")
+def looks_new(path: str, link: bool = False) -> bool:
+    """拡張子を持つか `/` で終わり（新しく作るファイル・ディレクトリ）、`/` を含むかリンクで明示されたもの。
+
+    code span は識別子や語（`foo.bar` など）と見分けるため `/` を要する。リンク先はファイルを指すと明示されているので、
+    リポジトリの直下の新しいファイル（`config.toml` など）も当たる。
+    """
+    return (link or "/" in path) and (path.endswith("/") or PurePosixPath(path).suffix != "")
 
 
 def is_test(path: str) -> bool:
@@ -237,11 +258,11 @@ def issue_materials(number: int, body: str, files: list[str], designs: list[tupl
         req = parse(doc.body)
         texts.append((req, posixpath.dirname(doc.path), "要求仕様書"))
     for text, folder, source in texts:
-        for path, section in raw_candidates(text, folder):
+        for path, section, link in raw_candidates(text, folder):
             if path in seen:
                 continue
             exists = exists_in(path, files, fileset)
-            if exists or looks_new(path):
+            if exists or looks_new(path, link):
                 seen[path] = {"path": path, "exists": exists, "source": source, "section": section}
     for design, paths in designs:
         for path in paths:
