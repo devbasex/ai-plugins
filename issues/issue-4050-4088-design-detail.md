@@ -191,7 +191,7 @@ plugins/ndf/
 | `Env.hold` | `run.py` | 新設の欄 | `Callable[[Any, str, StageDef, str, Optional[list[str]]], Optional[HoldResult]]`（接続・スプリント・工程・フェーズ・登録。既定は常に None） | フェーズの最初の工程を始める手前で呼ぶ唯一のインターフェース（実装のフェーズも同じ）。None は計画の外で、工程をそのまま始める |
 | `Env.hold_all` | `run.py` | 新設の欄 | `Callable[[Any, str, list[HoldItem]], HoldResult]` | 候補の全部が待つときだけ呼ぶ。レーンでは `lane.hold_phases`。計画の外では呼ばれない（`hold` が None を返すので待ちが起きない） |
 | `HoldResult` | `lane/types.py` | 新設（型） | `enter`・`held: Optional[HoldItem]`・`register: bool`・`review: bool`・`drift: Optional[list[str]]`・`ended: Optional[str]`・`retry: Optional[str]` のどれか 1 つを持つ | `enter` は `row_entered` を書いた（実装なら `drift` を持つ）、`held` は待つ先（書いていない）、`register` は確定仕様化の登録が無い、`review` は変わったファイルの確認待ち、`ended` は行の状態、`retry` は `hold_all` が確かめ直すと待つ先が空いた工程 |
-| `HoldItem` | `lane/types.py` | 新設（型） | `(stage, phase, waiting: list[str], paths: Optional[list[str]], ref, base_sha)` | 待ちを書く前の 1 候補。`ref`・`base_sha` は実装の枝で `begin_implementation` の手順 2 が排他の外で読んだ値（ほかのフェーズは None） |
+| `HoldItem` | `lane/types.py` | 新設（型） | `(stage, phase, waiting: list[str], paths: Optional[list[str]], ref, base_sha)` | 待ちを書く前の 1 候補。`ref`・`base_sha` は実装のフェーズの分岐で `begin_implementation` の手順 2 が排他の外で読んだ値（ほかのフェーズは None） |
 | `lane_env` | `gate/answering.py` | 変更 | 変えない | `hold` に `lane.enter_phase`、`hold_all` に `lane.hold_phases`、`peek` に行を DB だけで読む関数、`--drift-reviewed` に `lane.review_drift` をつなぐ。実装のフェーズの Git の部品（`BaseRef` を組む関数と `Git` を作る関数）は、呼ばずに `enter_phase` へ渡す |
 | `phase_of` | `lane/rules.py` | 新設 | `(row: LaneRow) -> Optional[str]` | 行が占めるフェーズ。実行中で、最後の `row_entered` が最後の `row_held` より新しければその `phase`、そうでなければ None（I14）。確定仕様化を終えた行は、次のフェーズの `row_entered` か行の終わりで占めなくなる |
 | `occupants` | `lane/rules.py` | 新設 | `(view, lanes, lane: str, phase: str) -> list[str]` | 同じリポジトリ（`_same_repo`）の別のレーンの実行中の行のうち `phase_of` が `phase` の行を `<レーン>/<行>` で返す。開発ループの行（`kind: loop`）は数えない。使うのは `spec_overlaps` だけ |
@@ -291,14 +291,14 @@ plugins/ndf/
 ### 単体テストの観点
 
 - `load_phases`: 値が次の 3 つと同じ。輪を作る表・表に無い `id` を指す表で断る
-  - 7 つの `id` と `requires` が、本文の図
+  - 7 つの `id` と `requires` が、#4050 の本文の「フェーズの順序」の図
   - `exclusion` が、設計文書の「7 つのフェーズと排他」の表
   - `context`・`carrier` が、本文の「コンテキストの依存と担い手」の表
 - `decide`: `standard` の行で、デプロイがリリース承認ゲートの回答を待つ間は、確定仕様化を候補に入れずに `GATE` を返す。回答の消費の後にデプロイが終わると、確定仕様化が候補に入る。振り返りは検証の前に候補に入らない。棚卸しは振り返りと確定仕様化の両方が終わるまで候補に入らない。`light` の棚卸しは確定仕様化が無くても候補に入る。クリーンアップは Pull Request の直後に候補に入り、クリーンアップが終わるまでデプロイも確定仕様化も候補に入らない。確定仕様化が待つ間に検証を始めた行は、検証が動いている間は検証を返す
 - 旧形式のスプリント: 対象は、`phases` を持たず `close` の工程を持つスナップショットの進行中のスプリント（確定仕様化 → デプロイ → クリーンアップの並び）である。再開すると、今の並びのまま最後まで進み、`Env.hold` が 0 回呼ばれる。確定仕様化は実装の worktree を消される前に流れる。`requires` を引いて落ちない
 - `phase_of`・`occupants`: `row_held` を後に持つ行は占めない。確定仕様化の後に検証の `row_entered` を書いた行は確定仕様化を占めない。別のリポジトリのレーンと開発ループの行を数えない
 - `spec_overlaps`: 別のファイルの登録は重ならず、glob（`docs/specifications/*.md`）と具体のパスは重なる。空の登録（`none`）は重ならない
-- `enter_phase`・`hold_phases`: `register` は記録を書かない。候補を調べる `enter_phase` は待ちを書かず、確定仕様化が重なって検証に入れる行は `row_held`・`lane_held` を 1 件も書かない。全候補が待つときだけ 1 件書き、打ち直しても増えない。`hold_phases` の確かめ直しで待つ先が空いた工程は書かずに入り直す。`--spec-paths` で登録して待った行を、`--spec-paths` 無しの `next` で起動し直すと、保存済みの登録で入り、`register` を返さない。待つ間に `--spec-paths` で登録を `a.md` から `b.md` に直すと、新しい `row_held`（`paths: [b.md]`）が書かれる。その行は、`a.md` を占めていた行が出ても起動し直さない。`b.md` を占めていた行が出たときに起動し直して `b.md` で入る（フェーズの並びだけで重複を判定すると古い登録で入って落ちる）。実装の枝の `enter_phase` は外側で `lock_plan` を取らない（`Git.fetch_branch` を差し替えて止めた間に、別の接続の `lanes set` が待たずに通る）
+- `enter_phase`・`hold_phases`: `register` は記録を書かない。候補を調べる `enter_phase` は待ちを書かず、確定仕様化が重なって検証に入れる行は `row_held`・`lane_held` を 1 件も書かない。全候補が待つときだけ 1 件書き、打ち直しても増えない。`hold_phases` の確かめ直しで待つ先が空いた工程は書かずに入り直す。`--spec-paths` で登録して待った行を、`--spec-paths` 無しの `next` で起動し直すと、保存済みの登録で入り、`register` を返さない。待つ間に `--spec-paths` で登録を `a.md` から `b.md` に直すと、新しい `row_held`（`paths: [b.md]`）が書かれる。その行は、`a.md` を占めていた行が出ても起動し直さない。`b.md` を占めていた行が出たときに起動し直して `b.md` で入る（フェーズの並びだけで重複を判定すると古い登録で入って落ちる）。実装のフェーズの分岐の `enter_phase` は外側で `lock_plan` を取らない（`Git.fetch_branch` を差し替えて止めた間に、別の接続の `lanes set` が待たずに通る）
 - `holding`: 実装を始めた後に確定仕様化を待つ行が `holding` である。重なりが解けると `snapshot_of` の `released` に載り、`status` が `held` を出し、`judge` が `HELD` を返す。確定仕様化に入ると 3 つとも外れる
 - 確定仕様化の作業場所: 確定仕様の Pull Request をマージした後・書くことが無かった後のどちらでも、`spec/<番号>-<主題>` の worktree とローカルのブランチが残らない。スカッシュマージ（基のブランチに別のコミットとして入り、ブランチの先頭が基の祖先でない）の後も消える。差し替えた `gh pr view` が `MERGED` と同じ `headRefOid` を返せば、止まらずに消える（`git branch -d` に任せると未マージと読んで止まり落ちる）。`MERGED` でもローカルに Pull Request に無いコミットがあれば消さずに止まる。落ちた後の打ち直しは残ったマージ前のブランチを再利用し、スカッシュマージ済みのブランチは作り直す。push していないコミットを持つブランチを再利用し、worker が何も変えなかったとする。その場合は、`changes-check` が差分無しと読んでも消さずに止まる（差分だけで (2) と決めるとコミットを消して落ちる）
 
@@ -319,7 +319,7 @@ plugins/ndf/
 | `review_drift` | `lane/__init__.py` | 新設 | `(conn, sprint_id: str, reason: str) -> None` | 実装の開始を記録し `review` が真の行に `row_drift_reviewed` を書く。記録が無い・`review` が偽・既に書いた行は書かない |
 | `changed_paths` | `lane/__init__.py` | 新設 | `(git: Git, base_sha: str, head_sha: str) -> Optional[list[str]]` | 計画の排他の外で `git diff --name-only <base_sha>..<head_sha>` を 1 回打ち、変わったパスを返す。読めなければ None |
 | `drift` | `lane/__init__.py` | 新設 | `(paths: Optional[Sequence[str]], touches: Sequence[str]) -> Optional[list[str]]` | 計画の排他の中で、`changed_paths` の結果のうち最新の `touches` のどれかと `touch_hit` で当たるものを昇順で返す。`paths` が None なら None。Git を読まない |
-| `start_row` | `lane/__init__.py` | 変更 | 変えない | `row_started` の中身に `gated: true` を足す（更新の前に始めた実行中の行と見分ける） |
+| `start_row` | `lane/__init__.py` | 変更 | 変えない | `row_started` の中身に `gated: true` を足す（この設計を入れたバージョンへ NDF を更新する前に始めた実行中の行と見分ける） |
 | `end_row` | `lane/__init__.py` | 変更 | 変えない | `row_ended` と同じトランザクションで、計画に `lane_row_ended`（`lane`・`row`・`outcome`）を書く |
 | `LaneRow.implementing` | `lane/types.py` | 新設 | `@property -> bool` | `implementing_seq > 0` |
 | `LaneRow.gated` | `lane/types.py` | 新設（欄） | `bool` | 行の `row_started` の中身の `gated`。無い行（更新の前に始めた行）は偽 |
@@ -344,7 +344,7 @@ plugins/ndf/
 
 - 事前条件: 呼び手は `store.run_lock`（スプリントごと）を持っている
 - 事後条件: 開始を返したとき、`row_entered`（`implement`）は 1 件だけあり、書いた時点の最新の計画で `implementation_wait` が空だった（I9）
-- 副作用: Git は 2 の (c)・(d) だけで打つ。`Git.fetch_branch` と `git rev-parse` を高々 1 回ずつ、(d) で `git diff` を高々 1 回（すべて排他の外）。(a)・(b) の行は `Git.remote()` も含めて Git を 1 回も打たない（やり直しの 1 回を除く）
+- 副作用: Git は 2 の (c)・(d) だけで打つ。`Git.fetch_branch` と `git rev-parse` を高々 1 回ずつ、(d) で `git diff` を高々 1 回（すべて排他の外）。(a)・(b) の行は、`Git.remote()` も含めて Git を 1 回も打たない。例外は、(b) の行が手順 4 のやり直しで 1 から読み直した 1 回である
 
 計画の排他を取るほかの書き込み（`lanes set`・`lane add`・`row add`・割り当て）は、どれも今の `checked_write` か `lock_plan` を通る。手順 3〜5 が 1 つのトランザクションなので、これらは次のどちらかになる。
 
@@ -407,7 +407,7 @@ plugins/ndf/
 
 満たす決定: 決定 2・決定 6・決定 16・決定 17・決定 18、受け入れ条件 2・5・6・19
 
-`Env.hold` の契約は節「フェーズの表・順序・排他」の関数表の 1 つだけで、実装のフェーズも確定仕様化もほかのフェーズも同じインターフェースを通る。この節は、それを `next`・`work`・`wait`・`status` がどう使うかと、実装の枝の結果の読み方だけを書く。
+`Env.hold` の契約は節「フェーズの表・順序・排他」の関数表の 1 つだけで、実装のフェーズも確定仕様化もほかのフェーズも同じインターフェースを通る。この節は、それを `next`・`work`・`wait`・`status` がどう使うかと、実装のフェーズの分岐の結果の読み方だけを書く。
 
 ### 関数の仕様
 
@@ -496,7 +496,7 @@ plugins/ndf/
 
 ## 起動の手と割り当て（`plan/run`・`plan/run_decide`）
 
-満たす決定: 決定 8・決定 15・決定 26、受け入れ条件 4・12、#4088 の 3 点（上限 1 で最後の行を終えたラッパーが残ると、割り当てを先に見て空きが 0 のまま眠り続ける）、不変条件 I6・I7・I10
+満たす決定: 決定 8・決定 15・決定 26、受け入れ条件 4・12、#4088 の 3 点目（上限 1 で最後の行を終えたラッパーが残ると、割り当てを先に見て空きが 0 のまま眠り続ける）、不変条件 I6・I7・I10
 
 ### 関数の仕様
 
@@ -560,7 +560,7 @@ plugins/ndf/
 - 回答の後の next と待ちの起動し直しが同じ行で当たるスナップショットで、手が 1 つ（回答の後の next）
 - 割り当ての条件（手が無い・`running`・`free >= 1`・一覧に失敗していない課題がある）のどれかが欠けると打たない。1 回の判断で 1 本
 - 最後の既存の行が終わって空きができた読み直しで、一覧が残っていれば `Complete` でなく割り当てを打つ。一覧が空なら `Complete`
-- 全行の終わりと止める手（#4088 の 3 点）: 対象は、上限 1 で最後の行を終えたラッパーが一覧に動いて載り、一覧に次の課題があるスナップショットである。`_after_observe` は先に終わったレーンを止める手を打ち、止めた後の読み直しで割り当てを打つ（割り当ての分岐を先に見ると `free` が 0 で `Sleep` を繰り返して落ちる）。止める手が尽きたら `halt_failed` を割り当てより先に知らせる
+- 全行の終わりと止める手（#4088 の 3 点目）: 対象は、上限 1 で、最後の行を終えたラッパーがまだ動いていて、空いた時間にやることの一覧に次の課題があるスナップショットである。`_after_observe` は先に終わったレーンを止める手を打ち、止めた後の読み直しで割り当てを打つ（割り当ての分岐を先に見ると `free` が 0 で `Sleep` を繰り返して落ちる）。止める手が尽きたら `halt_failed` を割り当てより先に知らせる
 - 作り直しの知らせと一覧の残り: 対象は、最後の行の後に `refresh` が失敗し、古い一覧に課題が残り `free` が 0 のスナップショットである。そこでも、作り直しの待ちの秒を越えると知らせ `relist_pending` が 1 回だけ開き、3 回の観測を通して 2 回開かない（判定を割り当ての分岐の後に置くと毎回 `Sleep` で落ちる）
 - 一覧を使う計画で最後の行が終わった直後、作り直しの前の空の一覧のスナップショットで `Complete` を打っても、`complete_plan` は `plan_completed` を書かない。作り直しが候補を足した後の読み直しで割り当てを打つ。作り直しが空の一覧を書いた後なら閉じる。`Complete` の観測と `complete_plan` の間に作り直しが候補を足すと、`complete_plan` が排他の中の読み直しで外れる。閉じた後の `refresh` は書かない。`idle_listed` を持たない計画は今のとおり閉じる
 - 作り直しの待ち: 最後の行が終わり一覧が空で作り直しが済んでいないスナップショットでは、`_after_observe` が `Complete` を打たずに `Sleep(policy.poll)` を打つ。知らせが開いている間は閉じない。作り直さずに知らせを `ndf lanes request close <計画> <リクエストのキー>`（採番されたキー）で閉じたとする。そのときは `relist_pending` が偽になり、前の一覧で閉じる（知らせのキー `relist:<番号>` でリクエストを引くと待ちが解けずに落ちる）
@@ -573,7 +573,7 @@ plugins/ndf/
 
 ## 空いた時間にやることの一覧（`plan/idle`・`cli`）
 
-満たす決定: 決定 7・決定 23・決定 24、受け入れ条件 9・10、#4088 の 4 点（一覧の書き手を `NDF_RELAY_PLAN` の有無だけで決めると、耐久ワークフローの起動経路から打った CLI がオーガナイザーとして書ける）・5 点（一覧の作り直しが `wait` の時間切れのたびに GitHub を読み直す）、不変条件 I6・I7・I18・I20
+満たす決定: 決定 7・決定 23・決定 24、受け入れ条件 9・10、#4088 の 4 点目（一覧の書き手を `NDF_RELAY_PLAN` の有無だけで決めると、耐久ワークフローの起動経路から打った CLI がオーガナイザーとして書ける）・5 点目（一覧の作り直しが `wait` の時間切れのたびに GitHub を読み直す）、不変条件 I6・I7・I18・I20
 
 ### 関数の仕様
 
@@ -661,13 +661,13 @@ plugins/ndf/
 
 - `order`: 連番 `01`・`63`・連番無しの 3 つのマイルストーンと、同じマイルストーンの番号の前後
 - `refresh`: 計画の行の課題・設計文書のある課題・設計 PR の開いた課題を除く。まとめた設計文書 `issue-4049-4050-design.md` は両方を除き、詳細設計だけを持つ（`issue-4050-design-detail.md` だけの）課題も除く。`issue-4050-x-design.md` だけの課題は除かない。一括の一覧が、head が `design/issue-2489`・`design/4050-parallel-design-ahead`・`design/4049-4050-x` の開いた PR を返す。このとき #2489・#4049・#4050 を除く。`design/feature-x` は除かない。マイルストーンの一覧に混じった PR を項目に入れない。差し替えた GitHub の書き込みの呼び出しが 0 回。読み取りの呼び出しが、同じ課題を 3 行に持つ 12 行の計画・2 ページのマイルストーン・2 ページの PR の一覧で、束 1 + ページ 2 + ページ 2 の 5 回。読めなければ・取得できなければ `idle_listed` を書かない。リモート名が `upstream` の作業場所で `upstream/<基>` を読む。計画の行の課題がどれもマイルストーンを持たないとき、`--milestone` 無しなら `precondition` で止まり、`--milestone <番号>` を付けるとその指定だけで一覧を作る
-- `refresh` の使い回し（#4088 の 5 点・I20）: 差し替えた GitHub と時計で、計画に事象の無いまま `refresh` を続けて 5 回打つ。GitHub の読み取りと基のブランチの取得は最初の 1 回分だけで、2 回目以降は `metrics.reused` が真で `idle_listed` を書かない。時計を使い回しの秒より先へ進めた次の `refresh` は作り直す。計画に事象（`lane_row_ended` など）が載った後の `refresh` は秒によらず作り直す
+- `refresh` の使い回し（#4088 の 5 点目・I20）: 差し替えた GitHub と時計で、計画に事象の無いまま `refresh` を続けて 5 回打つ。GitHub の読み取りと基のブランチの取得は最初の 1 回分だけで、2 回目以降は `metrics.reused` が真で `idle_listed` を書かない。時計を使い回しの秒より先へ進めた次の `refresh` は作り直す。計画に事象（`lane_row_ended` など）が載った後の `refresh` は秒によらず作り直す
 - 作り直しの取得の始まり: `refresh` が取得を始めた後（差し替えた GitHub の読み取りの中）に最後の行が終わり、その `refresh` が空の一覧を行の終わりより後の番号で書く。それでも `ended_seq` が行の終わりより古いので、`complete_plan` は閉じない。行の終わりの後に取得を始めた `refresh` が書いた後に閉じる
 - 作り直しの取得の世代: 取得 A を始めた後に最後の行が終わり、その後に始めた取得 B が候補 X を含む一覧を書き、続けて A が終わる。このとき A は書かずに `superseded` を返し、今の一覧に X が残り、次の観測で X を割り当てる（書いた順で採ると A が B を置き換えて X を失い落ちる）
 - `design_branch_issues`: 上の head のそれぞれと、数字の無い head（`design/feature-x`。空集合を返す）
 - `GitHub.pages`: 差し替えた REST で、短いページで止まり、上限のページを超えると `GitHubError` で止まる（`_pages` の今のテストと同じ入力）
 - `current`: `pin` が先頭、`exclude` が作り直しの後も外れたまま、割り当てで計画に入った課題が消える
-- 書き手の検査（#4088 の 4 点・I18）: `conductor` と `workflow` の `idle_listed`・`idle_adjusted` は断られる（事象を直接作る）。加えて、CLI の `ndf lanes idle set`・`refresh` は、次の環境変数のどれか 1 つを持つ環境で打つと `refused`、どれも無い環境では通る
+- 書き手の検査（#4088 の 4 点目・I18）: `conductor` と `workflow` の `idle_listed`・`idle_adjusted` は断られる（事象を直接作る）。加えて、CLI の `ndf lanes idle set`・`refresh` は、次の環境変数のどれか 1 つを持つ環境で打つと `refused`、どれも無い環境では通る
   - 環境変数: `NDF_RELAY_PLAN`・`NDF_LANES_RUN`・`NDF_AI_CHILD`・`NDF_FACTORY_RUN`・`NDF_ORGANIZER_DIR`
   - `NDF_RELAY_PLAN` だけを見ると、`NDF_LANES_RUN` の環境で落ちる。CLI が書き手を `organizer` に決め打ちすると落ちる
 
@@ -692,7 +692,7 @@ plugins/ndf/
 
 ## 手順書と契約（`parallel.md` ほか）
 
-満たす決定: 決定 1・決定 7・決定 8・決定 10・決定 16〜19・決定 23〜25、受け入れ条件 13・14、#4088 の 7 点（手順書の変更表が、範囲の外の #4091 の振る舞いを `parallel.md` に書かせていた）
+満たす決定: 決定 1・決定 7・決定 8・決定 10・決定 16〜19・決定 23〜25、受け入れ条件 13・14、#4088 の 7 点目（手順書の変更表が、範囲の外の #4091 の振る舞いを `parallel.md` に書かせていた）
 
 手順書とコントラクトには、#4050 が提供する振る舞いだけを書く（決定 25）。
 
@@ -711,7 +711,7 @@ plugins/ndf/
 
 ## 範囲の外（この文書では作らないもの）
 
-**次の仕組みは #4050 で作らない。** この文書のどの節にも、これらの関数・事象・欄は無い。#4050 の部品は今の形のまま使う（右の列）。
+**次の仕組みは #4050 で作らない。** この文書のどの節にも、これらの関数・事象・欄は無い。#4050 は、これらの仕組みが触るはずだった今の部品を、今の形のまま使う（右の列）。
 
 | 仕組み | 持つ課題 | #4050 での形 |
 | --- | --- | --- |

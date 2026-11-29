@@ -2,6 +2,16 @@
 
 設計文書（[issue-4050-4088-design.md](./issue-4050-4088-design.md)）のうち、ドメインモデル・構成要素・データ構造・入出力のコントラクト・処理の流れ・テスト設計・外部の調査をこの文書に分けた。決定の番号は設計文書の「決定の記録」を指す。パスは `plugins/ndf/` からの相対で書く。
 
+この文書を読む前に、次の 3 つを押さえておく。
+
+| 知りたいこと | ある場所 |
+| --- | --- |
+| フェーズ・フェーズの待ち・空いた時間にやることの一覧・割り当てなど、この設計の語 | 設計文書の「用語」 |
+| 計画・レーン・行・ラッパー・耐久ワークフロー・スロットと席など、並列の計画の今の語と、前提にする今の不変条件（I13 触る場所の検査・I19 課題の重なり） | 詳細設計（[issue-4050-4088-design-detail.md](./issue-4050-4088-design-detail.md) ）の「読む前に: 用語と、前提にする不変条件」 |
+| 「テスト設計」の受け入れ条件の番号（「#4050 の 1」など） | 要求仕様のコピー（[issue-4050-requirements.md](./issue-4050-requirements.md) ・[issue-4088-requirements.md](./issue-4088-requirements.md) ）の番号 |
+
+**この文書の本文は、この設計に沿って実装した後の姿を書く。** 変える前の振る舞いを指すときは「今の」「今のとおり」と書く。
+
 ## ドメインモデル
 
 ### コンテキスト
@@ -80,7 +90,7 @@
 | 行の終わりの知らせ（`lane.end_row`） | `row_ended` と同じトランザクションで計画に `lane_row_ended` を書く |
 | 工程を始める箇所（`run._start`・`Env.hold`・`Env.hold_all`・`Env.peek`） | 行がまだ入っていないフェーズの工程を始める手前で `Env.hold` を呼ぶ。候補の全部が待つときだけ `Env.hold_all` で待ちを書き、待ちの結果を返す（`work` の続けての流しも止める）。確認が要る記録（`row_entered`（`implement`）の `review`）があり判断の記録が無ければ、工程を始めずに確認の結果を返す。CLI の `ndf progress wait` も `Env` を受け取り、`Env.peek` で行を DB だけで読む |
 | レーンへのつなぎ（`answering.lane_env`） | `Env.hold` に `lane.enter_phase`（実装の枝は変わったファイルの算出を含み、取得とリモートの解決は Git が要ると決まったときだけ呼ぶ）、`hold_all` に `lane.hold_phases`、`peek` に行を DB だけで読む関数をつなぐ |
-| 生死の判定（`liveness`） | 待ちの行を記録だけで `held` と判定し（スプリントもラッパーも読まない）、止まりとして知らせない |
+| 生死の判定（`liveness`） | 待ちの行を記録だけで `held` と判定し（スプリントもラッパーも読まない）、止まった行として知らせない |
 | 起動の手（`run_decide._launches`・`_after_observe`） | 待つ先が空になった待ちの行のレーンの conductor を、既存の席のまま起動し直す手を足す。1 行に続きの手を 1 つに絞る（I10）。全行が終わったときも、終わったレーンを止める手を割り当て・作り直しの待ち・完了より先に見る（決定 26） |
 | 割り当ての手（`run_decide`・`plan.run` の `assign_idle`、新設） | 計画の行で始められるものが無く空きがある読み直しで、計画の排他の中で確かめ直した一覧の先頭を新しいレーンとして足し、一覧から外す。失敗した課題を観測をまたいで覚えて飛ばす |
 | 耐久ワークフローの起動（`plan.run` の `run`・`detach`） | 起動の最初に自分のプロセスの環境へ `NDF_LANES_RUN=<計画>` を置く（決定 23） |
@@ -155,7 +165,7 @@ flowchart TD
 | 作り直しの待ちの秒（新設。`contracts/limits/parallel-run.relist.json`） | 上限の設定 | — | `seconds`（既定 600。回答の後の next を止まりとみなす秒 `parallel-run.answer-next` と同じ長さで、オーガナイザーの手が遅れていると読む猶予）・`read_by`（`ndf.progress.plan.run`） | 耐久ワークフローの写し（`snapshot_of`）が、最後の `lane_row_ended` の時刻からこの秒を越えたかを求める（I7） |
 | 知らせ `relist_pending`（新しい事象ではない。計画の今の事象 `request_opened` の中身） | 計画 | workflow（耐久ワークフロー。今の `launch_failed`・`halt_failed` の知らせと同じ書き手） | `kind: relist_pending`・`relist`（`relist:<最後の lane_row_ended の番号>`）・`detail`（最後に終わった行と、打つコマンド `ndf lanes idle refresh <計画>`） | オーガナイザーへは、今の `request_opened` の知らせとして `ndf lanes wait` が返す。オーガナイザーは作り直してから、作り直しを待たないと決めたときは作り直さずに `ndf lanes request close` で閉じる。閉じると `idle.relist_pending` が偽になる |
 
-**今の一覧は、最後の `idle_listed` の項目から、計画のどれかの行の課題と `exclude` の課題を除き、`pin` の課題を `pin` を書いた順で先頭へ出したものである**（I6）。割り当ては `lane_added` で項目の課題を計画の行に入れるので、一覧から外す事象を別に持たない。
+**その時点で有効な一覧は、最後の `idle_listed` の項目から、計画のどれかの行の課題と `exclude` の課題を除き、`pin` の課題を `pin` を書いた順で先頭へ出したものである**（I6）。割り当ては `lane_added` で項目の課題を計画の行に入れるので、一覧から外す事象を別に持たない。
 
 **優先順位**（`idle_listed` を書くときの並び）: (1) マイルストーンの連番（名前の先頭の 2 桁）の昇順。連番の無いマイルストーンは後ろで、名前の昇順 (2) 課題の番号の昇順。`pin` は読むときに (1) より前へ出す。
 
@@ -169,7 +179,7 @@ flowchart TD
 ```
 
 - `next` を持たない（続けて打つコマンドが無い）。打ち直すと、待ちを書き足さずに同じ形を返す（I2）
-- `ndf progress work` が境に着いたときも同じ形で止まる。`ndf progress wait` と `ndf progress next` の手の組み立ては、次の工程が境で行が待ちの行なら、同じ形（`next` 無し）を返す
+- `ndf progress work` がフェーズの境（行がまだ入っていないフェーズの最初の工程）に着いたときも、同じ形で止まる。`ndf progress wait` と `ndf progress next` の手の組み立ては、次の工程がフェーズの境で、行が待ちの行なら、同じ形（`next` 無し）を返す
 - 待ちが解けて `drift` が空でないとき（読めず null のときも）、`next` は `row_entered`（`implement`）に `review: true` を書いて工程を始めずに確認の結果を返す。打ち直しても、起動し直されても、記録の `review` から同じ結果を返す
 
 ```json
