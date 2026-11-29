@@ -27,7 +27,7 @@
 | `src/ndf/progress/plan/external.py` | 知らせ（`organizer-notice`）とレーンの今の値（`organizer-lane`）の書き込みと、重なりの判定 |
 | `src/ndf/progress/lane/__init__.py` | `record_answer` が書き込み元を引数で受ける |
 | `src/ndf/progress/lane/rules.py` | `default_order`、外した行を計画の検査の比較から除く |
-| `src/ndf/progress/lane/fold.py`・`types.py` | 事象 7 つの畳み込みと、`Request`・`PlanView` の項目 |
+| `src/ndf/progress/lane/fold.py`・`types.py` | 事象 8 つの畳み込みと、`Request`・`PlanView` の項目 |
 | `src/ndf/progress/gate/release.py` | 結果の記録（`release_recorded`）を、リクエストが開いたままでも回答として返す |
 | `src/ndf/core/durable.py` | `app_version`・`launch`・`session` が番号（`revision`）を受ける |
 | `src/ndf/domains/hooks/guards/ask.py`・`reading_check.py` | レーンの質問の拒否（`_lane_denial`）と、検査の結果の語（`outcome_of`） |
@@ -37,7 +37,7 @@
 | `src/ndf/domains/release/record.py`・`cli.py` | `ndf release-steps records --landed` |
 | `src/ndf/domains/relay/cli.py` | `ndf relay answer`・`ndf relay denials-reset` |
 | `src/ndf/domains/relay/account_registry.py` | 定数 5 つを `env.json` の列から得る。組の定義 7 つを削除する |
-| `contracts/workflow/progress.json` | 事象 7 つ、書き込み元 `keeper`、今の事象 3 つの書き込み元 |
+| `contracts/workflow/progress.json` | 事象 8 つ、書き込み元 `keeper`、今の事象 3 つの書き込み元 |
 | `contracts/limits/parallel-run.keep.json`・`parallel-run.deliver.json`（新設）、`relay.lanes-ask.json` | 起動し直し・返送・質問の打ち直しと拒否の上限 |
 | `contracts/templates/lanes-release.json`（新設） | まとめたリリースの組み立てのプラン |
 | `contracts/domains/env.json`・`ndf-files.json`・`entrypoints.json`、`contracts/hooks/guards.json` | 列 `keeper` と 36 行、足すファイルの行、guard の説明と区分の接頭辞 |
@@ -79,14 +79,14 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
 - **満たす受け入れ条件:** 無し（以後のタスクの退行を見つけるためのテスト）
 - **進め方:** 今の振る舞いで通るテストを書いてコミットする。以後のタスクで落ちたら、そのタスクの変更が振る舞いを壊している
 
-### Task 2: 計画の事象 7 つと書き込み元を足し、リクエストと計画の型に畳み込む
+### Task 2: 計画の事象 8 つと書き込み元を足し、リクエストと計画の型に畳み込む
 
 - **対象ファイル:**
   - `contracts/workflow/progress.json`
   - `src/ndf/progress/lane/types.py`・`fold.py`
   - `src/ndf/progress/plan/__init__.py`
   - `tests/progress/test_lane.py`・`test_plan.py`
-- **変更内容:** 詳細設計書の「事象と上限のコントラクト」のうち、事象と型の部分。事象 `request_answered`・`answer_delivered`・`release_recorded`・`touches_released`・`lane_decided`・`release_assembly_started`・`release_dispatched` と書き込み元 `keeper` を足す。`lane_changed`・`request_opened`・`row_answered` の書き込み元を変える。`Request`・`PlanView` に項目を足して畳み込む。`ndf lanes status` の `metrics` に `decided` と、開いたリクエストごとの `answer`・`delivered` を載せる。上限のファイルは、使うタスクで足す
+- **変更内容:** 詳細設計書の「事象と上限のコントラクト」のうち、事象と型の部分。事象 `request_answered`・`answer_delivered`・`release_recorded`・`touches_released`・`touches_restored`・`lane_decided`・`release_assembly_started`・`release_dispatched` と書き込み元 `keeper` を足す。`lane_changed`・`request_opened`・`row_answered` の書き込み元を変える。`Request`・`PlanView` に項目を足して畳み込む。`ndf lanes status` の `metrics` に `decided` と、開いたリクエストごとの `answer`・`delivered` を載せる。上限のファイルは、使うタスクで足す
 - **満たす受け入れ条件:** 無し（以後のタスクが使う事象と型）
 - **進め方:** 失敗するテスト（新しい事象の畳み込み・定義に無い書き込み元を断る）→ 通す最小実装 → 整理
 
@@ -147,7 +147,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
   - `src/ndf/progress/lane/rules.py`
   - `skills/development-workflow/references/parallel-checks.md`
   - `tests/progress/test_plan_run.py`・`test_lane.py`
-- **変更内容:** 手 `Release`、`merged_rows`、耐久ステップ `release_touches`、`_concurrent_pairs`・`_touch_errors` が外した行を比較から除くこと。計画の検査の I13 の説明を手順書に足す。**最初に、マージを先送りしたスプリントの記録で、工程の結果の `metrics.merge` と `release-merge` の成功を、スプリントのステートマシンのどの事象から読むかを確かめる**（詳細設計書の「耐久ワークフローの手」の未確認の点）
+- **変更内容:** 手 `Release`、`merged_rows`、耐久ステップ `release_touches`、`_concurrent_pairs`・`_touch_errors` が外した行を比較から除くこと。工程を開き直したスプリントは、開き直しより前のマージの記録を数えず、`touches_restored` で比較へ戻す。計画の検査の I13 の説明を手順書に足す。**最初に、マージを先送りしたスプリントの記録で、工程の結果の `metrics.merge` と `release-merge` の成功を、スプリントのステートマシンのどの事象から読むかを確かめる**（詳細設計書の「耐久ワークフローの手」の未確認の点）
 - **満たす受け入れ条件:** 4304:5
 - **進め方:** 記録の確認 → 失敗するテスト（設計書の「テスト設計」の受け入れ条件 5・I6 の行）→ 通す最小実装 → 整理
 
