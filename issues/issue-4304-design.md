@@ -392,10 +392,11 @@ stateDiagram-v2
    2. 組み立ての起動: `cd.workflow` を `step=assemble` で起動する。桁は、下の「組み直しの桁」で決める
    3. 版上げの PR を待つ
    4. CHANGELOG の組み直し: worker が版上げの PR のブランチで CHANGELOG の本文を書き、コミットして push する。このステップは常に要る。`assemble` が書くのは見出しと PR の題だけで、利用者向けの本文と移行の手順は、各 PR の本文の「利用者向けの変化」「移行の手順」「置き換える箇条」から組み直すためである（`release` の `release-steps.md` の「CHANGELOG の本文」）。#4279 が直るまでは、同じステップで、出し済みの PR の混入も取り除く。HEAD が動くので、承認資料より前に置く
-   5. 承認資料の用意
-   6. `ndf document-rebuild gate --gate release`
-   7. `ndf records reading check`
-   8. `ndf release-steps present`
+   5. 手引きに沿った書き足し: リリースの手順の設定（`.ndf/release.json`）で、本番の組み立てで流す手順（`stage: production`）に手引き（`steps[].guide`）があれば、worker が版上げの PR のブランチで手引きを読み、判断の要る部分を書き足して、コミットして push する。`assemble` は手引きを読まないためである（`release` の `release-steps.md`）。手引きを持つ手順が無ければ、worker を起動せずに次へ進む。HEAD が動くので、これも承認資料より前に置く
+   6. 承認資料の用意
+   7. `ndf document-rebuild gate --gate release`
+   8. `ndf records reading check`
+   9. `ndf release-steps present`
 3. プランが終わると、耐久ワークフローが `release_ready` のリクエストを開く。途中で止まれば `release_stuck` を開く
 4. オーガナイザーは利用者へ問うて、`ndf lanes answer --by human` を打つ。このコマンドがリリースの承認の証跡を書く（今の `ndf release-steps answer --by user`）
 5. 承認なら、耐久ワークフローは `cd.workflow` を `step=merge`（`pr` は版上げの PR の番号）で起動し、マージと CD の結果を待つ。配布するテンプレートの workflow は承認のコメントでは起動しないためである。承認のコメントで先にマージされていた場合、この起動はマージ済みの PR の記録を補うだけで終わる。承認されなければ `rejected` とする。どちらの場合も、まとめた各リクエストへ `release_recorded` を書き、それぞれのレーンの作業へ回答を載せる。記録し終えたら `release_ready` を閉じる。この時点では各リクエストを閉じない。`rejected` では、その後に版上げの PR とブランチを片付ける。片付けに失敗しても、記録は残り、組み直さない
@@ -420,7 +421,7 @@ stateDiagram-v2
 ## 影響と危険
 
 - **働く範囲**: NDF を導入したすべてのリポジトリの並列の計画。見守りプロセスと返送は 1 台の中で働く。外のオーガナイザーの下では、質問の guard・ファイルの書き込みだけが働く
-- **プロジェクトごとに違うもの**: リリースの組み立て方は、設定（`.ndf/project.json` の `branch_strategy.release`）から読む。上限は `contracts/limits/` の値で、引数は足さない
+- **プロジェクトごとに違うもの**: リリースの組み立て方は、設定（`.ndf/project.json` の `branch_strategy.release`）から読む。書き足しの手引きは、リリースの手順の設定（`.ndf/release.json` の `steps[].guide`）から読む。上限は `contracts/limits/` の値で、引数は足さない
 - **当たるモード**: オーガナイザーはモードを持たない。レーンのスプリントのモードは変えない
 - **同じファイルを触る別の変更**: #4295 と #4050 の実装が `progress/plan/run.py`・`run_decide.py`・`progress/lane/rules.py`・`progress.json`・`parallel.md` を変える。先にマージされた側に合わせて直す。決定 10 の規則は #4295 の知らせの形（`reorderable`・`design_files`）に依存し、その形が実装で変われば合わせる
 - **壊れうる箇所と扱い**:
@@ -478,6 +479,7 @@ stateDiagram-v2
 | I11・レーンからの回答 | `NDF_RELAY_PLAN` を持つ環境と `NDF_ORGANIZER_DIR` を持つ環境のそれぞれで、`ndf lanes answer`（`--by human` と `--by organizer`）を打つと断られ、事象も証跡も増えない | レーンの環境の確かめを外すと落ちる。片方の変数だけ見ると落ちる |
 | I1・まとめたリリースの結果 | 結果の記録の後、返送に失敗させると、各リクエストは開いたまま残る。`delivery_failed` を閉じると返送し直す。`release_ready` は結果の記録の後に閉じる | 記録と同時にリクエストを閉じると落ちる。閉じた `delivery_failed` の後に返送し直さないと落ちる |
 | まとめたリリースの起動と組み直し | 承認の記録の後に `step=merge` の起動が 1 回出る。組み直しでは、版上げの PR を閉じ、計画が作ったブランチを削除してから組み立てる。先頭が記録の HEAD と違うブランチは削除せず `release_stuck` になり、記録の HEAD は変わらない。そのブランチが無くなった後に閉じると組み立てへ進む。`rejected` では、片付けより先に `release_recorded` と `release_ready` のクローズが済み、削除できなければ `release_leftover` になる。それが開いている間と閉じた後に、却下したリリースを組み直さない。`--level minor` で閉じて組み直した後、`--level` なしで閉じても minor のままである（GitHub と workflow の呼び出しは差し替える） | 承認の後にマージを起動しないと落ちる。片付けずに組み立てると落ちる。条件に当たらないブランチを削除すると落ちる。記録の HEAD を今の値で置き換えると落ちる。片付けを記録より先にすると落ちる。却下したリリースを組み直すと落ちる。桁が patch に戻ると落ちる |
+| まとめたリリースの手引き | 組み立てのプランは、`stage: production` の手順が `guide` を持つ設定では、承認資料の用意より前に、その手引きのパスを渡した書き足しのステップを持つ。`guide` が無い設定と `.ndf/release.json` が無い設定では、このステップの worker を起動しない（プランの組み立ての結果を確かめ、worker は起動しない） | `guide` を読まないと落ちる。手引きのパスをコードに書くと落ちる。書き足しを承認資料の後に置くと落ちる。`guide` が無いのに worker を起動すると落ちる |
 | まとめたリリースの設定 | `approval.via: review`・`merge.actor: human`・`approval.target: production_pr`・`release_branch`・`version_store.kind: none`・CD の workflow 無しの設定では、組み立ての手が出ない | どれかで組み立てると落ちる |
 | 受け入れ条件 3・I3 | 計画のレーンの会話と外のオーガナイザーのレーンの会話で区分の無い質問を出すと拒否され、シグナルファイルもリクエストもできない。拒否の理由は、区分を付けて出し直す案内が先頭にあり、決めて記録する案内がその後にある。`ndf lanes decided` が計画に記録を残す。レーンでない会話では、今のとおり通る | レーンで通すようにすると落ちる。区分の案内を落とすか後ろへ回すと落ちる。レーンでない会話で拒否すると落ちる |
 | 受け入れ条件 4・I4 | `ndf lanes question` を失敗させ続けると、見回りごとに打ち直され、上限の後に子が止まり、ラッパーの状態が止まりになり、理由に質問の保存先が載る。止まった後に成功すれば、リクエストが 1 件だけできる。同じ理由の拒否が続いて `denials` を越えた場合も止まりになる。文を毎回変えた区分の無い質問は、通算が `denials_total` を越えると止まりになる。別々の区分の無い質問が 1 回ずつ拒否されて毎回 `ndf lanes decided`（外のオーガナイザーのレーンでは `ndf relay denials-reset`）で記録した場合と、拒否の後に区分つきの質問が通った場合は、止まりにならない（打ち直しと上限は、ラッパーと guard の判断の関数に回数を与えて確かめ、時間を待たない） | 打ち直さないようにすると落ちる。上限の後も子を動かし続けると落ちる。止まった後に載せ直さないと落ちる。打ち直しでリクエストが 2 件になると落ちる。回数を戻さないと落ちる。外のオーガナイザーのレーンの拒否の理由から `denials-reset` の手順を落とすと落ちる。通算を数えないと落ちる |
