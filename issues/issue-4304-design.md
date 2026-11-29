@@ -375,7 +375,7 @@ stateDiagram-v2
   2. アカウントと認証と接続先の変数も取り除く。呼び出し元はレーンのことがあり、残すとレーンのアカウントを引き継ぐためである。対象は、`env.json` の `child` が `account-set`・`account-drop` の行、アカウントとキーの指定（`NDF_CLAUDE_ACCOUNT`・`NDF_CLAUDE_API_KEY_NAME`・`NDF_CLAUDE_API_KEY_GENERATION`・`NDF_CLAUDE_KEY_ACCOUNT`）、従量の接続で比べる変数（`account_registry.METERED_CHECKED`）、従量の接続の設定を持つ `NDF_SUPERVISE_CLAUDE_FALLBACK`、下の「残す変数」である。ただし AWS の鍵（`AWS_KEY_ENV`）はアプリの配布などにも使うので、`start` の環境と呼び出し元の環境のどちらも AWS を使う提供元（Bedrock など）を選んでいなければ、取り除かない
   3. `start` で残した値を入れる。`start` の時点で未設定だった変数は、取り除いたままにする
 - 残す変数は、次の 2 つに限り、ほかは保存しない。1 つは、環境変数のコントラクト（`contracts/domains/env.json`）に持たせる固定の一覧で、最初の中身は `CLAUDE_CONFIG_DIR`・`NDF_SHARED_CONFIG_DIR`・`CODEX_HOME`・`NDF_STATE_HOME`・`XDG_STATE_HOME`・`XDG_CONFIG_HOME`・`GH_CONFIG_DIR`・`NDF_CLAUDE_ACCOUNT`・`CLAUDE_CODE_PLUGIN_CACHE_DIR` である。もう 1 つは、従量の接続で比べる変数のうち秘密でないもの（提供元の選択・接続先・地域など。`METERED_CHECKED` から `SECRET_ENV` を除く）である。`GH_TOKEN` のように値そのものが秘密の変数は、どちらにも入れない
-- 秘密の値は残せない。そのため、`start` の環境に、選ばれている提供元と認証の方式が実際に使う秘密の変数があった計画では、その名前だけを記録し、サブコマンドは見守りプロセスを起動し直さない。数える変数は次の表のとおりである。違う認証と課金先でレーンが起動しないようにするためである。
+- 秘密の値は残せない。そのため、`start` の環境に、選ばれている提供元と認証の方式が実際に使う秘密の変数があった計画では、その名前だけを記録し、サブコマンドは見守りプロセスを起動し直さない。違う認証と課金先でレーンが起動しないようにするためである。数える変数は次の表のとおりである。
 
   | `start` の環境で選んでいる提供元 | 数える秘密の変数 |
   | --- | --- |
