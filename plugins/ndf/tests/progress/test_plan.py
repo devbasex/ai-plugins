@@ -550,35 +550,108 @@ def test_a_row_made_from_a_work_is_not_moved_to_another_lane(opened, refused):
     assert [r.state for r in rows["lfac"]] == ["pending", "pending"] and len(rows["ldoc"]) == 1
 
 
-def test_cli_start_does_not_resume_a_plan_that_init_made_from_the_two_plans(no_git, capsys, tmp_path):
-    # start は渡したファイルと保存済みの計画を比べないので、作業から作った計画は、比べる再開が入るまで起動しない
+_OTHER_P1 = {
+    "version": 1,
+    "name": "p1",
+    "rules": [],
+    "lanes": [{"name": "x", "touches": ["src/"], "input": {"kind": "loop", "loop": "lx"}}],
+}
+
+
+def _refused_as_another_plan(out: dict, code: int, name: str, kind_label: str) -> None:
+    assert out["cause"]["kind"] == "invalid" and code == causes.exit_code("invalid")
+    assert "同じ名前の別の計画" in out["summary"] and kind_label in out["summary"] and f"--resume {name}" in out["summary"]
+
+
+def test_cli_start_refuses_another_plan_of_the_same_name_as_a_plan_init_made(no_git, capsys, tmp_path):
+    # 作業から作った計画に、同じ名前の別の並列開発計画を渡すと、保存済みの計画を起動せずに断る
     _cli(capsys, "init", str(_write(tmp_path / "p1.json", P1)), str(_write(tmp_path / "s2400.json", S2400)))
-    other = {
-        "version": 1,
-        "name": "p1",
-        "rules": [],
-        "lanes": [{"name": "x", "touches": ["src/"], "input": {"kind": "loop", "loop": "lx"}}],
-    }
-    code, out = _cli(capsys, "start", _plan_file(tmp_path / "other.json", other))
-    assert out["cause"]["kind"] == "refused" and code != 0
+    code, out = _cli(capsys, "start", _plan_file(tmp_path / "other.json", _OTHER_P1))
+    _refused_as_another_plan(out, code, "p1", "並列開発計画")
     _, out = _cli(capsys, "status", "p1")
     assert out["metrics"]["state"] == "pending"
 
 
-def test_cli_start_refuses_a_file_whose_lane_points_to_a_sprint_plan_before_resuming_the_same_name(no_git, capsys, tmp_path):
-    # start はスプリント実行計画のファイルを受け取らない。同名の既存形式の計画が保存済みでも、それを起動せずに断る
-    old = {
-        "version": 1,
-        "name": "p1",
-        "rules": [],
-        "lanes": [{"name": "x", "touches": ["src/"], "input": {"kind": "loop", "loop": "lx"}}],
-    }
-    code, _ = _cli(capsys, "init", _plan_file(tmp_path / "old.json", old))
+def test_cli_start_refuses_a_file_whose_lane_points_to_a_sprint_plan_against_a_plan_of_the_existing_form(no_git, capsys, tmp_path):
+    # 既存形式で作った同じ名前の計画があると、スプリント実行計画を指す計画のファイルは別の計画として断る
+    code, _ = _cli(capsys, "init", _plan_file(tmp_path / "old.json", _OTHER_P1))
     assert code == 0
-    code, out = _cli(capsys, "start", _plan_file(tmp_path / "p1.json", P1))
-    assert out["cause"]["kind"] == "refused" and code != 0 and "I34" in out["summary"]
+    code, out = _cli(capsys, "start", str(_write(tmp_path / "p1.json", P1)), str(_write(tmp_path / "s2400.json", S2400)))
+    _refused_as_another_plan(out, code, "p1", "並列開発計画")
     _, out = _cli(capsys, "status", "p1")
     assert out["metrics"]["state"] == "pending"
+
+
+_TWO_SPRINT_PLANS = {"version": 1, "name": "p2", "rules": [], "lanes": [sprint_decl("la", "sa"), sprint_decl("lb", "sb")]}
+
+
+def test_cli_start_resumes_with_the_same_files_in_any_order_after_them(no_git, capsys, tmp_path):
+    head = str(_write(tmp_path / "p2.json", _TWO_SPRINT_PLANS))
+    sa_ = str(_write(tmp_path / "sa.json", sprint_doc("sa", work("a", [1], ("src/a/",)))))
+    sb_ = str(_write(tmp_path / "sb.json", sprint_doc("sb", work("b", [2], ("src/b/",)))))
+    code, out = _cli(capsys, "start", head, sa_, sb_)
+    assert code == 0 and out["metrics"]["state"] == "running"
+    _cli(capsys, "stop", "p2", "--reason", "区切り")
+    code, out = _cli(capsys, "start", head, sb_, sa_)
+    assert code == 0 and out["metrics"]["state"] == "running"
+
+
+def test_cli_start_refuses_another_plan_of_the_name_of_a_lone_sprint_plan(no_git, capsys, tmp_path):
+    s1 = sprint_doc("s1", work("only", [7]))
+    path = str(_write(tmp_path / "s1.json", s1))
+    code, _ = _cli(capsys, "init", path)
+    assert code == 0
+    changed = str(_write(tmp_path / "s1-changed.json", {**s1, "goal": "別の目標"}))
+    parallel = _plan_file(tmp_path / "s1-parallel.json", {**_OTHER_P1, "name": "s1"})
+    for other in (changed, parallel):
+        code, out = _cli(capsys, "start", other)
+        _refused_as_another_plan(out, code, "s1", "スプリント実行計画")
+    # 単独のスプリント実行計画に続けてファイルを渡すと、計画があっても先に断る
+    code, out = _cli(capsys, "start", path, str(_write(tmp_path / "s2.json", sprint_doc("s2", work("a", [8])))))
+    assert out["cause"]["kind"] == "invalid" and "単独のスプリント実行計画" in out["summary"]
+    _, out = _cli(capsys, "status", "s1")
+    assert out["metrics"]["state"] == "pending"
+    code, out = _cli(capsys, "start", path)
+    assert code == 0 and out["metrics"]["state"] == "running"
+
+
+def test_start_resumes_a_plan_of_an_older_version_by_its_name_only(opened, tmp_path):
+    # source を持たない前のバージョンの計画は、名前だけで再開する
+    body = _doc(_decl("a", [[1]]))
+    with store.transaction(opened) as conn:
+        pid = plan.create_plan(conn, REPO, body, False)
+    inputs = plan.read_inputs([_write(tmp_path / "p6.json", _doc(_decl("b", [[2]])))])
+    with store.transaction(opened) as conn:
+        assert plan.start_from(conn, REPO, inputs) == pid
+    view, rows = _view(opened, pid)
+    assert view.state == "running" and list(rows) == ["a"]
+
+
+def test_cli_start_resume_restarts_the_saved_plan_after_its_file_was_edited(no_git, capsys, tmp_path):
+    s1 = sprint_doc("s1", work("one", [7]), work("two", [8]))
+    path = tmp_path / "s1.json"
+    _cli(capsys, "start", str(_write(path, s1)))
+    _cli(capsys, "stop", "s1", "--reason", "区切り")
+    _write(path, sprint_doc("s1", work("one", [7])))
+    code, out = _cli(capsys, "start", str(path))
+    assert out["cause"]["kind"] == "invalid"
+    code, out = _cli(capsys, "start", "--resume", "s1")
+    assert code == 0 and out["metrics"]["state"] == "running"
+    _, out = _cli(capsys, "status", "s1")
+    assert [r["work"] for r in out["items"][0]["rows"]] == ["one", "two"]
+
+
+def test_cli_start_resume_does_not_make_a_plan_that_is_not_saved(no_git, capsys):
+    code, out = _cli(capsys, "start", "--resume", "nothing")
+    assert out["cause"]["kind"] == "refused" and code != 0 and "nothing" in out["summary"]
+    _, out = _cli(capsys, "status", "nothing")
+    assert out["cause"]["kind"] == "refused"
+
+
+@pytest.mark.parametrize("argv", [["start"], ["start", "x.json", "--resume", "s1"]], ids=["neither", "both"])
+def test_cli_start_takes_either_files_or_resume(no_git, capsys, argv):
+    code, out = _cli(capsys, *argv)
+    assert out["cause"]["kind"] == "invalid" and code == causes.exit_code("invalid")
 
 
 def test_cli_start_resumes_a_plan_that_init_made_from_the_existing_form(no_git, capsys, tmp_path):
