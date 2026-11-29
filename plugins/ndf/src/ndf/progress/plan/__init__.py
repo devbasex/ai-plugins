@@ -421,13 +421,19 @@ def start_from(conn: sa.Connection, repo: str, inputs: PlanInputs) -> str:
     return pid
 
 
-def resume_plan(conn: sa.Connection, repo: str, name: str) -> str:
-    """ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画が無ければ作らずに断る（#4550）。"""
+def saved_plan(conn: sa.Connection, repo: str, name: str) -> tuple[str, lane.PlanView]:
+    """保存済みの計画を名前で読む（書かない）。無ければ `model.Refused`（#4550）。"""
     pid = plan_id(repo, name)
     try:
         view, _ = lane.read_plan(conn, pid)
     except model.Refused:
         raise model.Refused(f"計画 {name} は無い。作るときはファイルを渡す") from None
+    return pid, view
+
+
+def resume_plan(conn: sa.Connection, repo: str, name: str) -> str:
+    """ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画が無ければ作らずに断る（#4550）。"""
+    pid, view = saved_plan(conn, repo, name)
     start_plan(conn, pid, view)
     return pid
 

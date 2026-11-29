@@ -488,8 +488,8 @@ def test_cross_lane_writes_of_one_plan_wait_for_each_other_on_postgresql(pg_url,
 
 
 def test_works_with_the_same_touches_share_one_error_with_the_paths_once():
-    # PR 4852 のレビュー r1-4: 同じ触る場所を持つ作業の組が並んでも、重なるパスの一覧はレーンと触る場所の並びの組ごとに 1 回だけ載せ、
-    # 作業の組は ` / ` で区切って残す
+    # 同じ触る場所を持つ作業の組が並んでも、重なるパスの一覧はレーンと触る場所の並びの組ごとに 1 回だけ載せ、作業の組は ` / ` で区切って残す
+    # （https://github.com/devbasex/ai-plugins/pull/4852 のレビュー: 作業の組ごとに誤りを 1 件にすると、同じパスの一覧を繰り返して結果が大きくなる）
     view = _view(_spec("a", ("src/",)), _spec("b", ("src/",)))
     rows = {
         "a": [_work_row("r1", "a1", ("src/",)), _work_row("r2", "a2", ("src/",))],

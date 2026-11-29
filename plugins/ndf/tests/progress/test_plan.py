@@ -617,7 +617,8 @@ def test_cli_start_refuses_another_plan_of_the_name_of_a_lone_sprint_plan(no_git
 
 def test_start_refuses_a_file_for_a_plan_of_an_older_version_and_points_to_resume(opened, tmp_path):
     # source を持たない前のバージョンの計画は、渡したファイルが作成に使ったものか確かめられないので、従来の形式のファイルでも
-    # 何も書かずに断り、--resume を案内する（PR 4852 のレビュー r1-3）。--resume なら名前で再開する
+    # 何も書かずに断り、--resume を案内する。--resume なら名前で再開する
+    # （https://github.com/devbasex/ai-plugins/pull/4852 のレビュー: source の無い計画に同じ名前のファイルを渡すと、名前だけで保存済みの別の計画が起動する）
     body = _doc(_decl("a", [[1]]))
     with store.transaction(opened) as conn:
         pid = plan.create_plan(conn, REPO, body, False)
@@ -666,10 +667,52 @@ def test_cli_start_resume_does_not_make_a_plan_that_is_not_saved(no_git, capsys)
     assert out["cause"]["kind"] == "refused"
 
 
+@pytest.fixture
+def prepared(monkeypatch):
+    """保存先の準備（旧い形の退避を含む `command.prepare_checkout_store`）を呼んだ作業ディレクトリを記録する（呼び出しはそのまま通す）。"""
+    calls: list[Path] = []
+    real = command.prepare_checkout_store
+
+    def record(cwd: Path) -> tuple[Path, str]:
+        calls.append(cwd)
+        return real(cwd)
+
+    monkeypatch.setattr(command, "prepare_checkout_store", record)
+    return calls
+
+
 @pytest.mark.parametrize("argv", [["start"], ["start", "x.json", "--resume", "s1"]], ids=["neither", "both"])
-def test_cli_start_takes_either_files_or_resume(no_git, capsys, argv):
+def test_cli_start_takes_either_files_or_resume(no_git, prepared, capsys, argv):
+    # 引数の組み合わせの誤りは、保存先を準備する前に断る
+    # （https://github.com/devbasex/ai-plugins/pull/4852 のレビュー: 引数なしとファイル・--resume の併用を、旧い形の保存先を退避しうる準備の後で断っていた）
     code, out = _cli(capsys, *argv)
     assert out["cause"]["kind"] == "invalid" and code == causes.exit_code("invalid")
+    assert prepared == []
+
+
+def test_cli_start_resume_refuses_a_missing_plan_before_preparing_the_store(no_git, prepared, capsys, tmp_path):
+    # 保存先が無くても、別の計画だけがあっても、無い計画の --resume は保存先を準備せずに断る
+    # （https://github.com/devbasex/ai-plugins/pull/4852 のレビュー: 無い計画の --resume を、保存先の準備と書き込める DB を開いた後で断っていた）
+    root = tmp_path / "store"
+    code, out = _cli(capsys, "start", "--resume", "nothing")
+    assert out["cause"]["kind"] == "refused" and "nothing" in out["summary"]
+    assert prepared == [] and not root.exists()
+    _cli(capsys, "init", str(_write(tmp_path / "s1.json", sprint_doc("s1", work("one", [7])))))
+    prepared.clear()
+    code, out = _cli(capsys, "start", "--resume", "nothing")
+    assert out["cause"]["kind"] == "refused" and "nothing" in out["summary"] and prepared == []
+
+
+def test_cli_start_resume_stops_before_retiring_a_store_of_an_older_form(no_git, prepared, capsys, tmp_path):
+    # 再開に保存先の移行が要るなら、退避する前に移行が要ることを伝えて止まる
+    # （https://github.com/devbasex/ai-plugins/pull/4852 のレビュー: --resume が、旧い形の保存先を退避してから計画を探していた）
+    root = tmp_path / "store"
+    root.mkdir()
+    old = root / "state.db"
+    old.write_text("旧い形の保存先", encoding="utf-8")
+    code, out = _cli(capsys, "start", "--resume", "s1")
+    assert out["cause"]["kind"] == "precondition" and "移行" in out["summary"] and code != 0
+    assert prepared == [] and sorted(root.iterdir()) == [old]
 
 
 @pytest.mark.parametrize(

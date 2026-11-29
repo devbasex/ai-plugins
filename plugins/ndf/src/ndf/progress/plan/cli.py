@@ -70,6 +70,7 @@ from ndf.progress.plan import (
     record_release,
     released_where,
     resume_plan,
+    saved_plan,
     source_of,
     start_from,
     status_of,
@@ -93,13 +94,34 @@ def _pid(conn: sa.Connection, repo: str, name: str) -> str:
     return pid
 
 
+def _check_start(a: argparse.Namespace, cwd: Path) -> None:
+    """保存先を準備する（旧い形を退避しうる）前に、`start` の引数の組み合わせと `--resume` の計画があるかを確かめる（#4550）。
+
+    計画は保存先を変えずに読む（`store.open_existing`）。保存先が無いか空なら計画も無いとして断り、移行が要る形なら退避せずに止まる。
+    """
+    if a.resume is None:
+        if a.plan_file is None:
+            raise PlanInputError("start には計画のファイルか --resume <計画名> を渡す")
+        return
+    if a.plan_file is not None:
+        raise PlanInputError("start に計画のファイルと --resume を一緒に渡さない（どちらか一方を渡す）")
+    root = command.store_root_of(cwd)
+    url = store.default_url(root)
+    if store.sqlite_path(url) is not None and (not root.is_dir() or not identity.holds_data(root)):
+        raise model.Refused(f"計画 {a.resume} は無い。作るときはファイルを渡す")
+    try:
+        with store.open_existing(url, root) as st, store.transaction(st) as conn:
+            saved_plan(conn, command.repo_id(cwd, st.root), a.resume)
+    except store.StoreNotReady:
+        raise store.StoreNotReady(
+            f"計画 {a.resume} を再開する前に、ステートマシンの保存先の用意か移行が要る（保存先は変えずに止めた）。"
+            "保存先を用意するコマンド（ndf lanes status など）は、旧い形の保存先を退避する"
+        ) from None
+
+
 def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
     if a.resume is not None:
-        if a.plan_file is not None:
-            raise PlanInputError("start に計画のファイルと --resume を一緒に渡さない（どちらか一方を渡す）")
         pid = resume_plan(conn, repo, a.resume)
-    elif a.plan_file is None:
-        raise PlanInputError("start には計画のファイルか --resume <計画名> を渡す")
     else:
         inputs = read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
         pid = start_from(conn, repo, inputs) if a.action == "start" else _init(conn, repo, inputs)
@@ -443,7 +465,14 @@ _AFTER: dict[str, Callable[[dict[str, Any], Path], None]] = {"start": _detach_ru
 _BEFORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {"release": _read_delivered}
 
 
+# 保存先を準備する前に打つ、サブコマンドごとの前処理（保存先を変えずに断れる誤りを先に断る）
+_BEFORE_STORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {"start": _check_start}
+
+
 def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
+    check = _BEFORE_STORE.get(a.action)
+    if check is not None:
+        check(a, cwd)
     if a.action in SESSIONS:
         return SESSIONS[a.action](a, _where(cwd))
     where = _where(cwd)
