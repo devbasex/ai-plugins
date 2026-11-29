@@ -242,6 +242,9 @@ def open_request(conn: sa.Connection, pid: str, body: dict[str, Any], reason: st
 
 # レーンの質問（AskUserQuestion）のリクエストの種類（中継のラッパーが `ndf lanes question` で書く。#3035）
 QUESTION_KIND = "lane_question"
+# レーンのリリース承認のリクエストの種類（`ndf.progress.gate` が書く。リクエストの ID の頭にも使う）。再開の指示の分類も読むので、
+# `progress.gate` から読む向きの輪を作らないようここに置く（#4575）
+RELEASE_KIND = "lane-release"
 
 
 def lane_of_wrapper(view: lane.PlanView, wrapper: str) -> Optional[str]:

@@ -596,3 +596,24 @@ def test_4575_replace_launches_with_the_given_entry_without_choosing_again(tmp_p
     chosen = tmp_path / "bin" / "ndf"
     assert launch.replace("o/r", "p6", "a", tmp_path, "入力", launch.Seat("s", entry=chosen))["ok"]
     assert calls[0][0] == str(chosen)
+
+
+def test_4575_takeover_comes_first_in_the_inputs_of_a_loop_row():
+    """#4575 の決定 8: 開発ループの起動し直しは引き継ぎを並びの先頭に置く。回答の後は引き継ぎ・row resumed・loop get の順。"""
+    took = launch.takeover_command("s1", "lr")
+    assert took["argv"][1:] == ["loop", "start", "lr", "--row", "s1", "--takeover"] and took["ask"] == ["session"]
+    assert [c["argv"][1:3] for c in launch.resume_commands("s1", "lr", takeover=True)] == [
+        ["loop", "start"],
+        ["lanes", "row"],
+        ["loop", "get"],
+    ]
+    text = launch.goal_prompt("p6", "lr", "s1", "lr", takeover=True)
+    assert text.startswith("/goal /ndf:development-workflow --loop lr -- ")
+    assert json.loads(text[text.index("[") :]) == [took, {"argv": [launch.result.ENTRY, "loop", "get", "lr"]}]
+
+
+def test_4575_takeover_is_not_added_to_a_sprint_row_or_without_the_flag():
+    """スプリントの作業は引き継ぎを持たない。`takeover` が偽なら開発ループの並びも今と同じ。"""
+    assert launch.resume_commands("s1", takeover=True) == launch.resume_commands("s1")
+    assert launch.goal_prompt("p6", "a", "s1", takeover=True) == launch.goal_prompt("p6", "a", "s1")
+    assert launch.resume_commands("s1", "lr") == launch.resume_commands("s1", "lr", takeover=False)

@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import functools
-import hashlib
 import json
 import subprocess
 import time
@@ -31,7 +30,6 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import process_group
 from ndf.contracts import causes, facts, limits, result
 from ndf.contracts.worker_kinds import Recorded
 from ndf.core import durable
@@ -66,9 +64,9 @@ REJECTED = answer_word("rejected")
 # 外から待つ問い合わせの間隔と、作業が排他を取るまでの待ちの間隔（どちらも設定の値）
 WAIT_POLL = plan_cli.WAIT_POLL
 LOCK_POLL = durable.POLL
-# 作業の保存先（チェックアウトの保存先の下）と、起動した作業が排他を取るまで置く起動のマーカー（作業の保存先の下）
-WORK_DIR = "progress-work"
-LAUNCH_FILE = "launched.json"
+# 作業の保存先と起動のマーカー（どちらも `store` が持つ。計画の耐久ワークフローも工程の処理の確かめに使う。#4575）
+WORK_DIR, LAUNCH_FILE = store.WORK_DIR, store.LAUNCH_FILE
+work_root, launch_path, is_live = store.work_root, store.launch_path, store.is_live
 
 
 # --- ステートマシンの読み書き ---------------------------------------------------------------------
@@ -341,11 +339,6 @@ class Env:
     in_lane: Callable[[store.Store, str], bool] = lambda _st, _machine_id: False
 
 
-def work_root(root: Path, machine_id: str) -> Path:
-    """ステートマシンごとの作業の保存先（プランの実行の保存先と作業の記録）。名前はステートマシンの識別子の sha256 の頭。"""
-    return root / WORK_DIR / hashlib.sha256(machine_id.encode()).hexdigest()[: model.REPO_KEY_LENGTH]
-
-
 def resync(st: store.Store, machine_id: str, cwd: Path, env: Env) -> dict[str, Any]:
     v = read(st, machine_id)
     items, errors = sync_records(v, cwd, env.records)
@@ -470,11 +463,6 @@ def _prepare(d: Drive, v: View, s: stages.StageDef, inputs: dict[str, Any]) -> O
     return None
 
 
-def launch_path(root: Path, machine_id: str) -> Path:
-    """起動のマーカー。`next` が作業を起動した後、作業が排他を取るまでの間だけ置く（中身は作業の組の番号）。"""
-    return work_root(root, machine_id) / LAUNCH_FILE
-
-
 def _launched(d: Drive, v: View, m: Move) -> dict[str, Any]:
     """作業を起動し、排他を持ったまま起動のマーカーを書く。作業が排他を取るまでの間も `is_live` が生きているとみなす。"""
     assert m.stage is not None
@@ -583,26 +571,6 @@ def advance(st: store.Store, machine_id: str, cwd: Path, env: Env) -> dict[str, 
     with store.run_lock(st, machine_id):
         migrate_definition(st, machine_id)
         return _drive(Drive(st, machine_id, cwd, env, inline=False))
-
-
-def _launching(st: store.Store, machine_id: str) -> bool:
-    """起動した作業がまだ排他を取っていないか（起動のマーカーがあり、マーカーの組が生きている）。"""
-    try:
-        raw = json.loads(launch_path(st.root, machine_id).read_text(encoding="utf-8"))
-    except (OSError, ValueError):  # noqa: NDF401 ファイル: マーカーが無い・書きかけなら起動した作業は無い
-        return False
-    pid = raw.get("pid") if isinstance(raw, dict) else None
-    return isinstance(pid, int) and pid > 0 and process_group.group_alive(pid)
-
-
-def is_live(st: store.Store, machine_id: str) -> bool:
-    """同じステートマシンを流す作業（か `next`）が動いているか。排他を取れないか、起動した作業がまだ排他を取っていなければ動いている。"""
-    try:
-        with store.run_lock(st, machine_id):
-            held = _launching(st, machine_id)
-    except model.Refused:
-        held = True
-    return held
 
 
 def hand(st: store.Store, v: View) -> Optional[dict[str, Any]]:

@@ -24,6 +24,8 @@
 - 認証の失敗で `/goal` が外れたレーンを再起動する: 入力の先頭に `/goal` を置き、`ndf progress next <スプリントの ID>` で
   止まった所から続ける（`goal_prompt`。#3243）。開発ループの行は `ndf loop get <レーン>` で続ける。アカウントが
   使えるかは `account_ok` が自分のサブコマンド（`ndf relay account show`）で読む
+- 再開の指示（#4575）による開発ループの行の起動し直しと、指示を受けた行の回答の後の起動は、並びの先頭に
+  `ndf loop start <レーン> --row <ID> --session <S> --takeover` を置き、消えた会話が持つオーナーのキーを引き継ぐ（決定 8）
 
 ラッパーの名前は `<計画>-<レーン>-<要約>` に固定し、同じレーンを 2 本起動しない（ラッパーが動いていれば `spawn` が断る）。
 要約はリポジトリ・計画・レーンの 3 つから作る。ラッパーの登録簿は利用者単位で共通なので、別のリポジトリが同じ
@@ -236,10 +238,24 @@ def cancel_commands(sprint_id: str, loop: Optional[str] = None) -> list[dict[str
     return [*halt, cancel, end]
 
 
-def resume_commands(sprint_id: str, loop: Optional[str] = None) -> list[dict[str, Any]]:
-    """回答が載った行で、回答の後の next のマーカーを書いてから続けるコマンドの並び（`loop` は開発ループの行のループの名前）。"""
+def takeover_command(sprint_id: str, loop: str) -> dict[str, Any]:
+    """開発ループのオーナーのキーを、消えた会話から引き継ぐコマンド（#4575 の決定 8）。`--session` は起動された conductor が
+    自分のセッションで埋める。作業を実行中にした後、ループを始める前に消えた作業では、このコマンドがループを始める。"""
+    return result.command("loop", "start", loop, "--row", sprint_id, "--takeover", ask=("session",))
+
+
+def _taking_over(sprint_id: str, loop: Optional[str], takeover: bool) -> list[dict[str, Any]]:
+    """`takeover` かつ開発ループの行なら、並びの先頭に置く引き継ぎ。ほかは空（スプリントの行にはキーが無い）。"""
+    return [takeover_command(sprint_id, loop)] if takeover and loop is not None else []
+
+
+def resume_commands(sprint_id: str, loop: Optional[str] = None, takeover: bool = False) -> list[dict[str, Any]]:
+    """回答が載った行で、回答の後の next のマーカーを書いてから続けるコマンドの並び（`loop` は開発ループの行のループの名前）。
+
+    `takeover` なら、開発ループの行は引き継ぎを `row resumed` より前に置く。先に `row resumed` を打つと回答の後の起動の
+    候補から外れ、続くキーの取得に失敗すると同じ回答では起動し直せない（#4575）。"""
     mark = result.command("lanes", "row", "resumed", sprint_id)
-    return [mark, _going_on(sprint_id, loop)]
+    return [*_taking_over(sprint_id, loop, takeover), mark, _going_on(sprint_id, loop)]
 
 
 # 再起動の入力の先頭に置く、claude の目標を入れる命令（#3243）
@@ -269,10 +285,12 @@ def start_prompt(plan: str, lane: str, lane_table: str, row: LaneRow) -> str:
     return f"{_goal_line(_workflow_args(lane, row))} {GOAL_END}。{prompt(plan, lane, commands)}"
 
 
-def goal_prompt(plan: str, lane: str, sprint_id: str, loop: Optional[str] = None) -> str:
-    """認証の失敗で `/goal` が外れたレーンを再起動する入力。目標を入れ直し、スプリントを止まった所から続ける。"""
+def goal_prompt(plan: str, lane: str, sprint_id: str, loop: Optional[str] = None, takeover: bool = False) -> str:
+    """認証の失敗で `/goal` が外れたレーンを再起動する入力（再開の指示による起動し直しも使う。#4575）。目標を入れ直し、
+    スプリントを止まった所から続ける。`takeover` なら、開発ループの行は引き継ぎを並びの先頭に置く。"""
     args = ["--loop", loop] if loop is not None else []
-    return f"{_goal_line(args)} {GOAL_END}。{prompt(plan, lane, [_going_on(sprint_id, loop)])}"
+    commands = [*_taking_over(sprint_id, loop, takeover), _going_on(sprint_id, loop)]
+    return f"{_goal_line(args)} {GOAL_END}。{prompt(plan, lane, commands)}"
 
 
 def prompt(plan: str, lane: str, commands: list[dict[str, Any]]) -> str:
