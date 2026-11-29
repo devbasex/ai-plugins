@@ -851,6 +851,18 @@ def test_4795_the_queue_check_passes_a_bound_entry_with_the_approved_config(monk
     assert _queue_check(hub) == 0
 
 
+def test_4795_the_queue_check_ignores_a_forged_binding_by_a_writer_without_write_access(monkeypatch) -> None:
+    """write の権限の無い人が同じ追加時刻の結び付けを後から書いても、本物の結び付けで照らして通す（偽の記録で必須チェックを落とせない）。"""
+    from ndf.adapters.github import Authored
+    from ndf.core import merge_approval
+
+    hub, bound = _queued_and_bound(monkeypatch)
+    hub.made += 1
+    forged = merge_approval.render_entry(int(bound[-1]) + 1, int(bound[3]), "c1", hub.entries[7])
+    hub.comments_of[7].append(Authored("someone", "NONE", forged, author_id=hub.account_id + 1, comment_id=hub.made))
+    assert _queue_check(hub) == 0
+
+
 @pytest.mark.parametrize(("base_oid", "group_oid"), [("c2", "c2"), ("c1", "c9")])
 def test_4795_the_queue_check_fails_when_an_earlier_entry_changed_the_config(monkeypatch, base_oid, group_oid) -> None:
     """キューの先に設定を変える PR があると、`base_sha` かグループのコミットの oid が承認と違い、失敗で終える。"""

@@ -326,20 +326,29 @@ def _fail(number: int, detail: str) -> dict:
     return result.stopped(TOOL, "refused", f"#{number} のキューの検査: {detail}", items=_items(number))
 
 
-def _entries_by_any(seen: Sequence[Authored], entry_at: Optional[str]) -> Optional[merge_approval.QueueEntry]:
-    """どの書き手のものも含め、追加時刻 `entry_at` を持つ最も新しい結び付け（書き手は呼び手が提示・回答の書き手と照らす）。"""
-    writers = {c.author_id for c in seen if merge_approval.ENTRY_MARK in c.body and c.author_id > 0}
+def _trusted_writers(seen: Sequence[Authored], mark: str, trusts: Callable[[Authored], bool]) -> set[int]:
+    """印 `mark` を含むコメントの書き手のうち、write 以上の権限を持つ（`trusts` を通る）アカウントの ID。
+
+    追加時刻は PR の公開情報なので、権限の無い人が同じ時刻の偽の記録を書けば本物より優先されてしまう。書き手をここで絞る。"""
+    return {c.author_id for c in seen if mark in c.body and c.author_id > 0 and trusts(c)}
+
+
+def _entries_by_any(
+    seen: Sequence[Authored], entry_at: Optional[str], trusts: Callable[[Authored], bool]
+) -> Optional[merge_approval.QueueEntry]:
+    """信用する書き手（`trusts`）の結び付けのうち、追加時刻 `entry_at` を持つ最も新しいもの（書き手は呼び手が提示・回答の書き手と照らす）。"""
+    writers = _trusted_writers(seen, merge_approval.ENTRY_MARK, trusts)
     found = [e for w in writers if (e := merge_approval.entry_binding(merge_approval.queue_records_of(seen, w), entry_at))]
     return max(found, key=lambda e: e.comment_id) if found else None
 
 
-def _recent_enqueue(seen: Sequence[Authored], entry_at: Optional[str]) -> bool:
-    """今の項目の追加時刻より前の、結び付けを待つ上限の秒以内に投稿された有効な追加の記録があるか。"""
+def _recent_enqueue(seen: Sequence[Authored], entry_at: Optional[str], trusts: Callable[[Authored], bool]) -> bool:
+    """今の項目の追加時刻より前の、結び付けを待つ上限の秒以内に、信用する書き手（`trusts`）が投稿した有効な追加の記録があるか。"""
     at = epoch_of(entry_at)
     if at is None:
         return False
     window = float(limits.value(RETRY, "binding_seconds"))
-    writers = {c.author_id for c in seen if merge_approval.ENQUEUE_MARK in c.body and c.author_id > 0}
+    writers = _trusted_writers(seen, merge_approval.ENQUEUE_MARK, trusts)
     for writer in writers:
         records = merge_approval.queue_records_of(seen, writer)
         valid = {e.comment_id for a in {e.approval for e in records.enqueues} for e in merge_approval.valid_enqueues(records, a)}
@@ -353,12 +362,14 @@ def _recent_enqueue(seen: Sequence[Authored], entry_at: Optional[str]) -> bool:
 def _binding(hub: GitHub, number: int, entry_at: Optional[str]) -> tuple[Optional[merge_approval.QueueEntry], Sequence[Authored]]:
     """項目に結び付いた承認と、読んだコメントの一覧。結び付けが無く追加の記録が新しければ、現れるまで読み直して待つ。"""
     seen = hub.comments(number)
-    entry = _entries_by_any(seen, entry_at)
-    if entry is not None or not _recent_enqueue(seen, entry_at):
+    entry = _entries_by_any(seen, entry_at, hub.trusts)
+    if entry is not None or not _recent_enqueue(seen, entry_at, hub.trusts):
         return entry, seen
     until = (epoch_of(entry_at) or clock()) + float(limits.value(RETRY, "binding_seconds"))
-    seen, _ = poll(lambda: hub.comments(number), lambda found: _entries_by_any(found, entry_at) is not None, until, clock, sleep)
-    return _entries_by_any(seen, entry_at), seen
+    seen, _ = poll(
+        lambda: hub.comments(number), lambda found: _entries_by_any(found, entry_at, hub.trusts) is not None, until, clock, sleep
+    )
+    return _entries_by_any(seen, entry_at, hub.trusts), seen
 
 
 def add_queue_check(sub: Any, hub_of: Callable[[argparse.Namespace], GitHub]) -> None:
