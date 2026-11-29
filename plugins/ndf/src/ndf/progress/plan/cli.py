@@ -134,8 +134,8 @@ def _refuse_unmatched_start(view: lane.PlanView, pid: str) -> None:
     計画の計画と、並列開発計画がスプリント実行計画を参照する計画だけを断る。`init` は既存形式（`input`・`rows` だけ）の計画にも
     `source` を保存するので、`source` の有無では区別しない。
     """
-    source = view.source or {}
-    if source.get("kind") == SPRINT_PLAN or source.get("sprint_plans"):
+    source = view.source
+    if source is not None and (source.get("kind") == SPRINT_PLAN or source.get("sprint_plans")):
         raise model.Refused(
             f"計画 {view.name} はスプリント実行計画を使って作ったので、start で再開できない（中身を比べる再開は後の変更で入る）",
             current_id=pid,
