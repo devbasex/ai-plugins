@@ -168,11 +168,11 @@ def test_4795_a_pull_to_another_branch_asks_only_that_merge() -> None:
         ({"form": "service", "tag": "v{version}", "github_release": True}, "main へマージし、タグと GitHub Release を作成"),
         (
             {"form": "service", "tag": "v{version}", "github_release": True, "deliveries": [PORTAL]},
-            "main へマージし、タグと GitHub Release を作成し、マージの後に手動で配布（届け先: 社内ポータル）",
+            "main へマージし、タグと GitHub Release を作成し、マージの後に手動でリリース（届け先: 社内ポータル）",
         ),
         (
             {"form": "service", "tag": "v{version}", "deliveries": [PORTAL]},
-            "main へマージし、タグを作成し、マージの後に手動で配布（届け先: 社内ポータル）",
+            "main へマージし、タグを作成し、マージの後に手動でリリース（届け先: 社内ポータル）",
         ),
     ],
     ids=[
@@ -209,23 +209,23 @@ def test_4795_a_tagged_service_names_the_branch_and_each_production_target() -> 
 @pytest.mark.parametrize(
     ("kw", "want"),
     [
-        ({"form": "mobile", "deliveries": [STORE]}, "main へマージし、マージの後に手動で配布（届け先: App Store）"),
+        ({"form": "mobile", "deliveries": [STORE]}, "main へマージし、マージの後に手動でリリース（届け先: App Store）"),
         ({"form": "mobile"}, "main へマージ"),
         (
             {"form": "mobile", "deliveries": [{**STORE, "target": "社内のダウンロードサイト"}]},
-            "main へマージし、マージの後に手動で配布（届け先: 社内のダウンロードサイト）",
+            "main へマージし、マージの後に手動でリリース（届け先: 社内のダウンロードサイト）",
         ),
         (
             {"form": "service", "tag": "v{version}", "github_release": True, "deliveries": [AUTO[0], PORTAL]},
-            "main へマージして環境へ反映（届く先: main ブランチ（install.sh が取得））し、タグと GitHub Release を作成し、マージの後に手動で配布（届け先: 社内ポータル）",
+            "main へマージして環境へ反映（届く先: main ブランチ（install.sh が取得））し、タグと GitHub Release を作成し、マージの後に手動でリリース（届け先: 社内ポータル）",
         ),
         (
             {"deliveries": [AUTO[0], PORTAL]},
-            "main へマージ（届く先: main ブランチ（install.sh が取得））し、マージの後に手動で配布（届け先: 社内ポータル）",
+            "main へマージ（届く先: main ブランチ（install.sh が取得））し、マージの後に手動でリリース（届け先: 社内ポータル）",
         ),
         (
             {"tag": "v{version}", "github_release": True, "deliveries": [AUTO[0], PORTAL]},
-            "main へマージ（届く先: main ブランチ（install.sh が取得））し、タグと GitHub Release を作って公開し、マージの後に手動で配布（届け先: 社内ポータル）",
+            "main へマージ（届く先: main ブランチ（install.sh が取得））し、タグと GitHub Release を作って公開し、マージの後に手動でリリース（届け先: 社内ポータル）",
         ),
     ],
     ids=["mobile-store", "mobile-none", "mobile-site", "service-mixed", "package-mixed", "package-tag-mixed"],

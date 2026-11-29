@@ -61,10 +61,10 @@ def test_the_questions_and_the_material_hashes_are_fixed_by_their_inputs() -> No
     assert "metadata" not in q
     (q,) = reading.gate_questions("release", 9, "11.0.34 のリリース", _facts(form="mobile", deliveries=[STORE]))
     assert q["question"] == (
-        "リリースの Pull Request #9（11.0.34 のリリース）を承認し、main へマージし、マージの後に手動で配布（届け先: App Store）してよいですか"
+        "リリースの Pull Request #9（11.0.34 のリリース）を承認し、main へマージし、マージの後に手動でリリース（届け先: App Store）してよいですか"
     )
     assert q["options"][0]["description"] == (
-        "リリースの Pull Request を承認し、main へマージし、マージの後に手動で配布（届け先: App Store）します"
+        "リリースの Pull Request を承認し、main へマージし、マージの後に手動でリリース（届け先: App Store）します"
     )
     key = rd.question_key(reading.gate_questions("release", 9, "題", _facts(form="service")))
     assert key == rd.question_key(reading.gate_questions("release", 9, "  題\n", _facts(form="service")))

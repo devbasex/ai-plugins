@@ -139,7 +139,7 @@ def operation(f: ApprovalFacts) -> str:
 
     本番でないマージ先は、そのマージ先へのマージだけを問う。本番宛ては、マージと自動の反映・タグの作成・手動の届け先の
     3 つを起きる順に並べ、無い部分は飛ばす。マージの部分の後には「し、」、「作成し」「公開し」で終えたタグの部分の後には
-    「、」を挟む（「作成しし、」にしない）。どの部分も「作成」「公開」「配布（…）」のように「する」を付けられる語で終え、
+    「、」を挟む（「作成しし、」にしない）。どの部分も「作成」「公開」「リリース（…）」のように「する」を付けられる語で終え、
     質問の「{操作}してよいですか」と選択肢の「{操作}します」に入れても文が崩れないようにする（PR 4854 の r1-3）。
     同じ引数から同じ文を返す。"""
     if f.base != f.production:
@@ -148,7 +148,7 @@ def operation(f: ApprovalFacts) -> str:
     if f.tag is not None:
         text += "し、" + _tag_part(f, followed=bool(f.manual))
     if f.manual:
-        text += ("、" if f.tag is not None else "し、") + f"マージの後に手動で配布（届け先: {'・'.join(d.target for d in f.manual)}）"
+        text += ("、" if f.tag is not None else "し、") + f"マージの後に手動でリリース（届け先: {'・'.join(d.target for d in f.manual)}）"
     return text
 
 
