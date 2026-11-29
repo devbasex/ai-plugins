@@ -242,8 +242,12 @@ class MoveTarget:
 
     @functools.cached_property
     def dirty(self) -> frozenset[str]:
-        """移送先で HEAD と違うパス（`Git.changed_among`。チェックアウトの規則を通すので、変えていない旧版は含まない）。"""
-        return frozenset(Git(self.worktree).changed_among(*self.paths))
+        """移送先で HEAD と違うパス（`Git.changed_among`。チェックアウトの規則を通すので、変えていない旧版は含まない）。
+
+        git は渡したパスのファイルを呼んだ利用者の権限で読むので、渡す前に全パスを `_git_may_read` で確かめ、通ったパスだけを
+        1 回の `status` で照らす。通らないパスは `_write_worktree` が同じ検査で書かずに止めるので、ここでは照らさずに外す。"""
+        safe = _git_may_read(self.worktree, self.paths)
+        return frozenset(Git(self.worktree).changed_among(*safe)) if safe else frozenset()
 
 
 def move_target(main_dir: Path, to: Path, paths: Sequence[str]) -> MoveTarget:
@@ -369,6 +373,33 @@ def _worktree_dir(worktree: Path, path: str, *, create: bool) -> Iterator[Option
                 break
             wd = stack.enter_context(worker_paths.open_subdir(wd, part, create=create))
         yield wd
+
+
+def _git_may_read(worktree: Path, paths: Sequence[str]) -> tuple[str, ...]:
+    """`paths` のうち、移送先の親と既存のファイルが順 4 と同じ検査を通るもの（git に読ませてよいもの）。
+
+    親ごとに 1 回、`_worktree_dir` で開いて `check_unshared` で確かめ、既存のファイルは `read_bytes(trusted=True)` で種類と持ち主を
+    開く前に確かめる。親が無いパスは読むファイルが無いので通す。どちらかが外れたパスは返さない。"""
+    by_parent: dict[PurePosixPath, list[str]] = {}
+    for path in paths:
+        by_parent.setdefault(PurePosixPath(path).parent, []).append(path)
+    safe: list[str] = []
+    for group in by_parent.values():
+        try:
+            with _worktree_dir(worktree, group[0], create=False) as wd:
+                if wd is None:
+                    safe.extend(group)
+                    continue
+                worker_paths.check_unshared(wd)
+                for path in group:
+                    try:
+                        worker_paths.read_bytes(wd, PurePosixPath(path).name, trusted=True)
+                    except _FAILURES:  # noqa: NDF401 ファイル: 検査を通らないファイルは git に読ませない（順 4 が書かずに止める）
+                        continue
+                    safe.append(path)
+        except _FAILURES:  # noqa: NDF401 ファイル: 差し替えられる親の下のパスは git に読ませない（順 4 が書かずに止める）
+            continue
+    return tuple(safe)
 
 
 def _last_step(st: store.Store, machine_id: str, path: str, sha256: str) -> tuple[Optional[MoveStep], Optional[str]]:
@@ -525,8 +556,9 @@ def _written_here(place: _Place) -> bool:
 def _write_worktree(place: _Place, data: bytes) -> None:
     """順 4: 記録と照らしたバイト列を worktree へ書く。未コミットの別の内容があれば書かずに戻して止まる。
 
-    親は worktree の根の記述子からリンクをたどらずに開き、既存のファイルを読む前と書く前に、親から根までをほかの利用者が
-    差し替えられないことを確かめる（`check_unshared`。外れれば書かずに戻して止まる）。既存のファイルは種類とオーナーを開く前に確かめる。
+    親は worktree の根の記述子からリンクをたどらずに開く。開いたら、既存のファイルを読む前に 1 回、親から根までをほかの利用者が
+    差し替えられないことを確かめ（`check_unshared`。外れれば書かずに戻して止まる）、書き込みにも同じ記述子を使う。
+    既存のファイルは種類とオーナーを開く前に確かめる。
     新しい本文は所有者だけが読める権限で書き、置き換える旧版のアクセス権を引き継がない（移送元より読める人を広げない）。"""
     with _worktree_dir(place.target.worktree, place.path, create=True) as wd:
         assert wd is not None
