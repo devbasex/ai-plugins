@@ -13,6 +13,7 @@ from typing import Any, NamedTuple, Optional
 
 from markdown_it import MarkdownIt
 
+from ndf.core import route
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import store
 from ndf.domains.records import mvv_decide
@@ -21,7 +22,7 @@ FULL = "full"
 SINCE = "since"
 # ラウンドの記録のキー（そのラウンドの比較基点。`--base` と HEAD の merge-base の SHA。ブランチ名だと参照先が動いても
 # 同じ値になり、変わった PR の全差分を見落とす。PR 3944 の r2-1）
-BASE = "base"
+BASE = route.BASE
 # ラウンドの記録のキー（そのラウンドを読んだ相手役の並び。PR 3944 の r2-2）
 REVIEWERS = "reviewers"
 # ラウンドの記録のキー（そのラウンドに claude が座っている、埋めた席の並び。`Filled.record()` の形。#3955）

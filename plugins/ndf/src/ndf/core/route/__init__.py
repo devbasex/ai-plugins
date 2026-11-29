@@ -98,8 +98,10 @@ LAUNCH_SOURCES = {"acceptance": ("issue",)}
 # テンプレート → そのテンプレートの既定の `{{review}}` と省いた `{{base}}` だけが読む差し込み（扱いは `LAUNCH_SOURCES` と同じ）。
 # 設計 PR のレビューは、PR の番号から既定のレビューの起動を組み、設計の検査の起点（`base`）を PR の今のマージ先にする
 REVIEW_SOURCES = {"design-pr-review": ("design_pr",)}
+# 比較の起点の差し込みの名前。cross-review のラウンドの記録も、その回の比較基点を同じ名前のキーで持つ
+BASE = "base"
 # `REVIEW_SOURCES` のテンプレートで、補いが元の差し込みを読む差し込み
-REVIEW_FILLED = frozenset({"review", "base"})
+REVIEW_FILLED = frozenset({"review", BASE})
 
 Value = Union[str, list[str]]
 

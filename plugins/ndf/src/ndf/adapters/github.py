@@ -33,7 +33,6 @@ from githubkit import GitHub as Client
 from githubkit.exception import GraphQLFailed, PrimaryRateLimitExceeded, RateLimitExceeded, RequestError, RequestFailed
 
 from ndf.adapters import cli_floor, github_limits, github_merge, github_pulls, write_gate
-from ndf.adapters import github_queries as queries
 from ndf.adapters.github_limits import GRAPHQL, REST, RetryWithin
 from ndf.adapters.github_merge import MERGE_QUEUE_PENDING, FileAt, MergeExpect, MergeOutcome
 
@@ -311,8 +310,8 @@ class GitHub:
         """
         out: dict[str, Any] = {}
         for keys in _batches(list(selections), batch):
-            chunk = {queries.alias(i): selections[k] for i, k in enumerate(keys)}
-            data = self.repository(queries.aliased_query(chunk))
+            chunk = {github_pulls.alias(i): selections[k] for i, k in enumerate(keys)}
+            data = self.repository(github_pulls.aliased_query(chunk))
             out.update({k: data[alias] if alias in data else None for alias, k in zip(chunk, keys)})
         return out
 
@@ -380,7 +379,7 @@ class GitHub:
         variables: dict[str, Any] = {"head": branch, "base": base, "after": None}
         found: list[Pull] = []
         for _ in range(pages):
-            conn = self.repository(queries.OPEN_HEAD_PAGE, variables)["pullRequests"]
+            conn = self.repository(github_pulls.OPEN_HEAD_PAGE, variables)["pullRequests"]
             found += [p for p in (Pull.from_graphql(n) for n in conn["nodes"]) if not p.cross_repository]
             if len(found) >= enough or not conn["pageInfo"]["hasNextPage"]:
                 return found[:enough]
@@ -620,7 +619,7 @@ class GitHub:
             "query($owner: String!, $name: String!, $labels: [String!], $states: [IssueState!]) {"
             " repository(owner: $owner, name: $name) { issues(labels: $labels, states: $states) { totalCount } } }"
         )
-        repo = self.repository(query, queries.issue_filter(labels, state))
+        repo = self.repository(query, github_pulls.issue_filter(labels, state))
         return int(repo["issues"]["totalCount"])
 
     def issue_numbers(self, labels: Sequence[str] = (), state: str = "OPEN") -> list[int]:
@@ -629,10 +628,10 @@ class GitHub:
         読んだ件数が `totalCount` と合わなければ `GitHubError`。`github.list-pages` ページを超えたら途中で切らずに止まる。
         """
         pages = _page_cap("github.list-pages")
-        variables: dict[str, Any] = {**queries.issue_filter(labels, state), "after": None}
+        variables: dict[str, Any] = {**github_pulls.issue_filter(labels, state), "after": None}
         numbers: list[int] = []
         for _ in range(pages):
-            conn = self.repository(queries.ISSUE_PAGE, variables)["issues"]
+            conn = self.repository(github_pulls.ISSUE_PAGE, variables)["issues"]
             numbers.extend(int(n["number"]) for n in conn["nodes"])
             if not conn["pageInfo"]["hasNextPage"]:
                 if len(numbers) != int(conn["totalCount"]):
@@ -649,8 +648,8 @@ class GitHub:
         wanted = sorted({r for r in repos if "/" in r})
         out: dict[str, str] = {}
         for chunk in _batches(wanted):
-            data = self.graphql(queries.visibility_query(chunk), {})
-            out.update({repo: queries.visibility_of(data, i) for i, repo in enumerate(chunk)})
+            data = self.graphql(github_pulls.visibility_query(chunk), {})
+            out.update({repo: github_pulls.visibility_of(data, i) for i, repo in enumerate(chunk)})
         return out
 
     def allowed_merge_methods(self, branch: str) -> list[str]:
@@ -724,7 +723,7 @@ class GitHub:
         同じ要求で token の利用者も読み、`viewer` が要求を増やさずに返せるよう残す。応答の `viewer` が空でも、空として残す
         （読めなかった結果を同じ実行の中で読み直さない）。
         """
-        data = self.graphql(queries.BRANCH_FILE, {**self._owner_name(), "expr": f"{base}:{path}"})
+        data = self.graphql(github_pulls.BRANCH_FILE, {**self._owner_name(), "expr": f"{base}:{path}"})
         self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
         return github_merge.file_at(self._repository_of(data), "object")
 
@@ -744,9 +743,9 @@ class GitHub:
         names = list(selections)
         size = int(limits.value("github.graphql-batch", "count"))
         first = names[: max(size - 1, 0)]
-        chunk = {queries.alias(i): selections[k] for i, k in enumerate(first)}
+        chunk = {github_pulls.alias(i): selections[k] for i, k in enumerate(first)}
         body = " ".join(f"{alias}: {sel}" for alias, sel in chunk.items())
-        data = self.graphql(queries.branch_file_query(body), {**self._owner_name(), "expr": f"{base}:{path}"})
+        data = self.graphql(github_pulls.branch_file_query(body), {**self._owner_name(), "expr": f"{base}:{path}"})
         self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
         repo = self._repository_of(data)
         out: dict[str, Any] = {k: repo[alias] if alias in repo else None for alias, k in zip(chunk, first)}
@@ -779,7 +778,7 @@ class GitHub:
         """
         if not self._viewer:
             try:
-                data = self.graphql(queries.VIEWER, {})
+                data = self.graphql(github_pulls.VIEWER, {})
             except GitHubError as exc:
                 if exc.quota is not None or exc.passing:
                     raise
