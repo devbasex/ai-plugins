@@ -195,6 +195,8 @@ class Snapshot:
     relaunch: list[Any] = field(default_factory=list)
     stall_requests: list[Any] = field(default_factory=list)
     halts: list[Any] = field(default_factory=list)
+    # フェーズの待ちが解けた行（#4050）。待ちを持つ前のバージョンが記録した写しには無いので、空で補って読む
+    released: list[Any] = field(default_factory=list)
 
     @classmethod
     def of(cls, doc: dict[str, Any]) -> Snapshot:
@@ -304,6 +306,11 @@ def with_halts(snap: dict[str, Any], halts: Sequence[tuple[str, str]]) -> dict[s
     return replace(Snapshot.of(snap), halts=[list(h) for h in halts]).as_dict()
 
 
+def with_released(snap: dict[str, Any], released: Sequence[tuple[str, str, str, int]]) -> dict[str, Any]:
+    """写しへ、フェーズの待ちが解けてまだフェーズに入っていない行の（レーン, 行, スプリントの ID, 待ちの事象の番号）を載せる（#4050）。"""
+    return replace(Snapshot.of(snap), released=[list(r) for r in released]).as_dict()
+
+
 def _skip(state: RunState) -> set[str]:
     return set(state.launched) | set(state.tried) | set(state.failed)
 
@@ -315,10 +322,15 @@ def _snap(state: RunState) -> Snapshot:
 
 
 def _launches(snap: Snapshot) -> list[Launch]:
-    """写しから作る起動の手。終わったレーンのラッパーを止める手・起動できる行を始める手・回答の後の next を打たせる手・
-    実行中のスプリントを中止させる手（それぞれ計画の並びの順）。"""
+    """写しから作る起動の手。終わったレーンのラッパーを止める手・起動できる行を始める手・回答の後の next を打たせる手と
+    待ちが解けた行を起動し直す手・実行中のスプリントを中止させる手（それぞれ計画の並びの順）。
+
+    待ちが解けた行の起動し直しは、回答の後の next と同じ続きの起動（行を始めた席のまま。上限の判定を通さない）で、
+    キーは待ちの事象の番号を含む。同じスプリントに回答の後の next があれば作らない（1 行に続きの手は 1 つ。#4050 の I10）。"""
     starts = [Launch(lane, row) for lane, row in snap.wakeable]
     resumes = [Launch(lane, row, resume=sid, seq=seq) for lane, row, sid, seq in snap.answered]
+    answered = {sid for _, _, sid, _ in snap.answered}
+    resumes += [Launch(lane, row, resume=sid, seq=seq) for lane, row, sid, seq in snap.released if sid not in answered]
     halts = [Launch(lane, row, halt=True) for lane, row in snap.halts]
     goals = [Launch(lane, row, goal=sid) for lane, row, sid in snap.relaunch]
     return halts + starts + resumes + goals + [Launch(lane, row, cancel=sid) for lane, row, sid in snap.running]

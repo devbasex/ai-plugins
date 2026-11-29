@@ -50,6 +50,7 @@ from ndf.progress.lane.types import (
     COMPLETED as COMPLETED,
     DONE_STATES as DONE_STATES,
     LANE_HELD as LANE_HELD,
+    LANE_ROW_ENDED as LANE_ROW_ENDED,
     ROW_ENTERED as ROW_ENTERED,
     ROW_DRIFT_REVIEWED as ROW_DRIFT_REVIEWED,
     ROW_HELD as ROW_HELD,
@@ -305,6 +306,8 @@ def end_row(conn: sa.Connection, sprint_id: str, outcome: str, actor: str) -> Op
 
     スプリントのステートマシンの `completed` か `cancelled` を書いたのと同じトランザクションの中で呼ぶ。
     レーンの行が無ければ None。同じスプリントの行が既に終わっていれば書かずに同じ結果を返す（冪等）。
+    行を終えたら、計画へ知らせ `lane_row_ended`（レーン・行・終わり方）を同じトランザクションで書く（#4050）。
+    終わった（完了か中止の）計画のステートマシンへは書けないので、知らせを書かない（中止した計画の実行中の行の終わり）。
     """
     found = sprint_row(conn, sprint_id)
     if found is None:
@@ -313,6 +316,10 @@ def end_row(conn: sa.Connection, sprint_id: str, outcome: str, actor: str) -> Op
     if row.state == RUNNING:
         draft = model.EventDraft("row_ended", actor, row.key, state=outcome, payload={"sprint_id": sprint_id})
         checked_write(conn, plan_id, lane, [draft])
+        view, plan_events = read_plan(conn, plan_id)
+        if view.state not in DONE_STATES:
+            notice = {"lane": lane, "row": row.key, "outcome": outcome}
+            store.append_events(conn, plan_id, [model.EventDraft(LANE_ROW_ENDED, actor, lane, payload=notice)], plan_events[-1].seq)
     view, rows = _lane_rows(conn, plan_id, lane)
     return next_row(view, rows, lane)
 

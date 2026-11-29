@@ -18,6 +18,8 @@ DONE_STATES = (COMPLETED, CANCELLED)
 WAITING_AFTER = "waiting_after"
 # フェーズへの出入りの事象（#4050）。行がフェーズに入った・候補の全部が待った（レーン）と、待ちの知らせ（計画）
 ROW_ENTERED, ROW_HELD, LANE_HELD = "row_entered", "row_held", "lane_held"
+# 行の終わりの知らせ（計画。`row_ended` と同じトランザクションで書く。#4050）
+LANE_ROW_ENDED = "lane_row_ended"
 # 待つ間に変わったファイルを conductor が読んで続けると判断した事象（#4050 の E7a）
 ROW_DRIFT_REVIEWED = "row_drift_reviewed"
 
