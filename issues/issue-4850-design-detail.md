@@ -143,7 +143,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
   - 事後条件: 新しい保存先に状態ファイルがあり、`rounds[]` のすべてに `run: 1`・`kind: normal` が書かれ（`rounds_decide.normalize_legacy`）、選ばなかった候補の未解決の指摘が足されている。元のファイルは残る
   - 副作用: 11.0.54 までの保存先（`ndf.progress.run_view.work_root` の親の `progress-work/`）を `cross-review-pr*-state.json` で探して読み、新しい保存先へ状態ファイル・番号の対応・修正の結果ファイルを書く
 - `sweep`
-  - 事後条件: 消したのは、最終更新から `cross-review.state-keep-days` を過ぎ、`pr_closed` が真を返した PR の保存先だけである。`pr_closed` が偽か None を返した保存先には `swept.json`（`{"checked_at": <時刻>}`）が書かれ、日数が過ぎるまで `pr_closed` を呼ばない
+  - 事後条件: 消したのは、最終更新から `cross-review.state-keep-days` を過ぎ、`pr_closed` が真を返した PR の保存先だけである。`pr_closed` が偽か None を返した保存先には `swept.json`（`{"checked_at": <時刻>}`）が書かれ、`checked_at` から `cross-review.state-keep-days` の日数が過ぎるまで `pr_closed` を呼ばない
   - 副作用: GitHub の PR の GET（`pr_closed` の中）・ディレクトリの削除・`swept.json` の書き込み
 
 ### 異常系の処理
@@ -263,7 +263,15 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
   - 事前条件: `extension_left` は、この修正を相手役が読む延長のラウンドを、今のラウンドの後にあといくつ回せるかの数。呼び出し元の `drive._drive_rounds` が `max_rounds - extension_used` から、`slot.kind` が `extension` なら 1 を引いて渡す（今のラウンドはまだ `rounds[]` に記録されておらず、`extension_used` に入っていないため。設計文書「実行の通し番号と枠」）。`normal`・`retry` のラウンドでは引かない
   - 事後条件: `slot.last` が真で `critical` が真なら、`extension_left` が 0 のとき `STOP`、1 以上のとき `FIX`
 - `next_slot`
-  - 事後条件: 通常の枠が残れば `kind: normal` で、`last` は残りが 1 のときだけ真。`extend` が真（前のラウンドが critical で延長へ進む）なら `kind: extension`・`last: True`。通常の枠が 0 で再開で `retry_used` が 0 なら `kind: retry`・`last: True`。止まったラウンドが延長で延長の枠が残れば `kind: extension`
+  - 事後条件: 条件ごとに次の値を返す
+
+    | 条件 | 返す値 |
+    | --- | --- |
+    | 通常の枠が残っている | `kind: normal`。`last` は残りが 1 のときだけ真 |
+    | `extend` が真（前のラウンドが critical で延長へ進む） | `kind: extension`・`last: True` |
+    | 通常の枠が 0 で、再開の起動であり、`retry_used` が 0 | `kind: retry`・`last: True` |
+    | 止まったラウンドが延長のラウンドで、延長の枠が残っている | `kind: extension` |
+
 - `ending`
   - 事後条件: 次のとおり（上から順に当てる）
     - どのラウンドでも、テストが `failed` のままなら、下の 2 つより先に `test_failed`
@@ -284,7 +292,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `plan` | 最後のラウンドが `changes_required` で修正の記録を持たない（新しい規則のラウンド） | `RESUME`（`errored` と同じ行。取り込み待ちの結果ファイルは `_ingest_pending` が先に取り込むので、ここに来るのは取り込みの後に修正の記録が無いときだけ） |
+| `plan` | 最後のラウンドが `changes_required` で修正の記録を持たない（この設計で回したラウンド。`last` を持つので、決定 13 で移したラウンドと見分けられる） | `RESUME`（`errored` と同じ行。取り込み待ちの結果ファイルは `_ingest_pending` が先に取り込むので、ここに来るのは取り込みの後に修正の記録が無いときだけ） |
 | `pre_fix` | `critical` が偽で `needs_fix` も偽 | `PreFix.TEST`（修正担当を起動しない） |
 | `ending` | 修正の前の判定が `TEST` で、テストの修正が入った | 修正の入ったラウンドとして扱う（収束にしない） |
 
@@ -513,7 +521,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | `execute` | 実行したコマンドの成否（起動を数える差し替え） | 同じ HEAD・設定・コマンドの成功は起動しない | `Stopped` は `NotRun`、127・126 と `OSError` は `deps_missing`、時間切れは失敗 |
 | `status_of` | 決定 6 の表の 5 行 | 成功の suite と `unrunnable` のファイルが混ざると `passed` | — |
 | `carried_of` | 失敗したファイルを引き継ぐ | 設定が変わると `unrunnable` のファイルも引き継ぐ | 前の記録が無ければ空 |
-| `run_round_tests` | 失敗 → 修正 → 成功 | テストの修正で変えた実装のファイルのテストが加わる | 2 回直しても失敗すれば `failed`。`test.ci.only` が真でも `scope_command` を実行し、`command` は実行しない |
+| `run_round_tests` | 失敗 → 修正 → 成功 | テストの修正で変えた実装のファイルのテストが加わる | 2 回直しても失敗すれば `failed`。`test.ci.only` が真でも、suite の `scope_command`（選んだテストのファイルだけを実行するコマンド）を実行し、suite の全体を実行する `command` は実行しない（理由は設計文書の決定 5） |
 
 ## CI の失敗の読み取り（`round_ci`）
 
@@ -751,7 +759,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | `_parked_reason` | `leftover_decide.py` | 変更（責務） | 今のまま | `PARKED_BASE`・`PARKED_UNKNOWN` の理由を返す |
 
 - `blame_lines` の副作用: `git blame` の起動（ファイルごとに 1 回）
-- `drive._origins` は、レビューの範囲が前のラウンドの head からの差分であるラウンドだけで呼ぶ。`blame_lines` の結果を `rounds[-2]["fixes"]` と照らして、設計文書の決定 10 の 4 つ（`fix`・`change`・`earlier`・`unknown`）に分け、`record["origins"]` に数を書く
+- `drive._origins` は、レビューの範囲が前のラウンドの head からの差分であるラウンドだけで呼ぶ。`blame_lines` の結果を、前のラウンド（今のラウンドの 1 つ前の番号のラウンド）の `fixes` と照らして、設計文書の決定 10 の 4 つ（`fix`・`change`・`earlier`・`unknown`）に分け、`record["origins"]` に数を書く
 
 ### 異常系の処理
 
