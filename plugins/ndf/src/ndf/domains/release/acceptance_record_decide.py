@@ -16,8 +16,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
-from typing import Any, NamedTuple, Optional, Protocol
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, NamedTuple, Optional, Protocol, TypeVar
 
 from ndf import contracts, identity
 from ndf.core.plan.inputs_decide import TableRow
@@ -44,6 +44,10 @@ class Commented(Protocol):
 
     @property
     def edited(self) -> bool: ...
+
+
+# `candidate_comments` が受け取って返すコメントの型
+C = TypeVar("C", bound=Commented)
 
 
 class RowCopy(NamedTuple):
@@ -147,6 +151,22 @@ def chosen_run(m: AcceptanceMap, issue: int) -> Optional[RunEntry]:
     return max(found, key=lambda r: (r.merged_at == "", r.merged_at))
 
 
+def oldest_base(m: AcceptanceMap) -> Optional[str]:
+    """最も古くマージされた PR の `base`（`merged_at` が空の PR は最も新しいとみなす）。実行が無ければ None。"""
+    if not m.runs:
+        return None
+    return min(m.runs, key=lambda r: (r.merged_at == "", r.merged_at)).base
+
+
+def copy_rows(run: RunEntry, path: str) -> tuple[RowCopy, ...]:
+    """実行 `run` の、要求仕様書 `path` の確認の表のコピーの行。表が無ければ行の無い並び。"""
+    for table in run.tables:
+        got = TableCopy(**table)
+        if got.requirements == path:
+            return tuple(RowCopy(**row) for row in got.rows)
+    return ()
+
+
 def map_issues(m: AcceptanceMap) -> list[int]:
     """対応の記録が指す Issue（小さい順）。"""
     return sorted({n for r in m.runs for n in r.issues})
@@ -208,12 +228,35 @@ def _candidate(body: str, version: str, unit: Optional[str]) -> Optional[tuple[A
     return got[ACCEPTANCE_KEY], "reason" in got
 
 
+def _may_hold(body: str, version: str, unit: Optional[str]) -> bool:
+    """コメント 1 件が値 `version`・単位 `unit` の対応の記録の候補か。JSON が読めない記録も候補にする（信用する書き手なら
+    `valid_maps` が `UnreadableRecord` で止まる）。"""
+    try:
+        return _candidate(body, version, unit) is not None
+    except record_decide.UnreadableRecord:  # noqa: NDF401 利用者の入力: 書き手を照会してから valid_maps が扱う
+        return True
+
+
+def candidate_comments(comments: Sequence[C], version: str, unit: Optional[str], trusts: Callable[[C], bool]) -> list[tuple[C, bool]]:
+    """`valid_maps` に渡す組（古い順）。値 `version`・単位 `unit` の対応の記録の候補だけを残し、その書き手だけを `trusts` で照会する
+    （候補でないコメントの書き手の権限は照会しない）。"""
+    return [(c, trusts(c)) for c in comments if _may_hold(c.body, version, unit)]
+
+
 def valid_map(comments: Sequence[tuple[Commented, bool]], version: str, unit: Optional[str]) -> Optional[AcceptanceMap]:
     """信用する書き手（組の 2 つ目が真）の、値 `version`・単位 `unit` の対応の記録のうち、訂正が無ければ最初、あれば最も新しい
     訂正を選ぶ（`comments` は古い順）。無ければ None。対応の記録を持つコメントが投稿の後に編集されているか、選んだ記録の
     形が違えば `AcceptanceError`。"""
+    return valid_maps(comments, version, unit)[1]
+
+
+def valid_maps(
+    comments: Sequence[tuple[Commented, bool]], version: str, unit: Optional[str]
+) -> tuple[Optional[AcceptanceMap], Optional[AcceptanceMap]]:
+    """（訂正の前の最初の記録、`valid_map` が選ぶ記録）。最初の記録が無く訂正だけがあれば、1 つ目は訂正の最初のもの。"""
     first: Optional[Any] = None
     corrected: Optional[Any] = None
+    earliest: Optional[Any] = None
     for comment, trusted in comments:
         got = _candidate(comment.body, version, unit) if trusted else None
         if got is None:
@@ -221,14 +264,25 @@ def valid_map(comments: Sequence[tuple[Commented, bool]], version: str, unit: Op
         if comment.edited:
             raise AcceptanceError(f"値 {version} の対応の記録のコメントが投稿の後に編集されている。編集されたコメントは読まない")
         raw, is_correction = got
+        earliest = raw if earliest is None else earliest
         if is_correction:
             corrected = raw
         elif first is None:
             first = raw
     chosen = corrected if corrected is not None else first
     if chosen is None:
-        return None
-    made = map_of(chosen, version, unit)
+        return None, None
+    return _typed(first if first is not None else earliest, version, unit), _typed(chosen, version, unit)
+
+
+def _typed(raw: Any, version: str, unit: Optional[str]) -> AcceptanceMap:
+    made = map_of(raw, version, unit)
     if made is None:
         raise AcceptanceError(f"値 {version} の対応の記録の形が違う（スキーマ {ACCEPTANCE_SCHEMA}）")
     return made
+
+
+def target_rows(first: Optional[AcceptanceMap], chosen: AcceptanceMap) -> list[dict[str, Any]]:
+    """`records` の `acceptance_targets`: Issue ごとの確認対象のハッシュ値と、最初の記録（訂正の前）から変わったか足されたか。"""
+    before = first.targets if first is not None else {}
+    return [{"issue": n, "target": t, "changed": n not in before or before[n] != t} for n, t in sorted(chosen.targets.items())]

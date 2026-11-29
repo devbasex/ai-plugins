@@ -196,6 +196,19 @@ def test_valid_map_takes_the_first_record_or_the_latest_correction_of_trusted_wr
     assert acceptance_record_decide.valid_map([(_comment(first), False)], VERSION, None) is None
 
 
+def test_candidate_comments_asks_only_the_writers_of_acceptance_candidates() -> None:
+    held, other, plain = _acceptance_body("1" * 40), _acceptance_body("5" * 40, version="9.9.9"), "了解です"
+    asked: list[str] = []
+
+    def trusts(c: Authored) -> bool:
+        asked.append(c.body)
+        return True
+
+    comments = [_comment(plain, "member"), _comment(other, "member"), _comment(held, "octocat")]
+    got = acceptance_record_decide.candidate_comments(comments, VERSION, None, trusts)
+    assert asked == [held] and [c.body for c, _ in got] == [held]
+
+
 def test_valid_map_stops_on_an_edited_or_broken_record() -> None:
     with pytest.raises(AcceptanceError, match="編集"):
         acceptance_record_decide.valid_map([(_comment(_acceptance_body("1" * 40), edited=True), True)], VERSION, None)
@@ -241,3 +254,94 @@ def test_record_acceptance_writes_nothing_with_an_untrusted_token(
     got = _run_cli(capsys, monkeypatch, hub)
     assert got["status"] == "stopped" and got["cause"]["kind"] == "precondition"
     assert hub.comments_of == {}
+
+
+def _read(hub: FakeHub, issues: list[int] | None = None, bodies: bool = True) -> dict:
+    from ndf.contracts import result
+    from ndf.domains.release import record_read
+
+    got = record_read.read_release(hub, 11, record_read.Selection(VERSION, None, None), bodies, issues)
+    # 書き手（cmd_records）の結果のコントラクトに合う
+    assert result.result("release-steps", result.OK, "d", outputs=got)["outputs"] == got
+    return got
+
+
+def test_records_takes_the_issues_and_targets_from_the_acceptance_without_reading_bodies() -> None:
+    hub = _hub()
+    record.write(hub, RELEASE, "main")
+    written = len(hub.requests)
+    got = _read(hub)
+    # Refs だけの PR（#12）の Issue も入る。PR の本文と権限は読まない
+    assert got["issues"] == [7, 8, 9, 10] and got["bodies"] is None and len(hub.requests) == written
+    assert [(t["issue"], t["changed"]) for t in got["acceptance_targets"]] == [(7, False), (8, False), (9, False), (10, False)]
+    assert sorted(p["issue"] for p in got["to_test"]) == [7, 8, 9, 10]
+    # 古い一覧を --issues に渡しても、記録の一覧を使う
+    assert sorted(p["issue"] for p in _read(hub, [7], bodies=False)["to_test"]) == [7, 8, 9, 10]
+
+
+def test_records_marks_issues_whose_target_a_correction_changed_or_added() -> None:
+    hub = _hub()
+    record.write(hub, RELEASE, "main")
+    held = _map(hub)
+    fixed = held._replace(targets={**held.targets, 9: "999999999999", 11: "111111111111"})
+    hub.comments_of[11].append(_comment(acceptance_record_decide.render_acceptance(fixed, 11, "直した")))
+    got = _read(hub)
+    assert {t["issue"]: t["changed"] for t in got["acceptance_targets"]} == {7: False, 8: False, 9: True, 10: False, 11: True}
+
+
+def test_records_without_acceptance_has_no_issues_key() -> None:
+    hub = _hub()
+    hub.comments_of[11] = [_comment("## リリース記録\n\n段階: 本番\nバージョン: 1.2.3 → 1.2.4\nスプリント: PR #11 / #12\n")]
+    got = _read(hub, [7], bodies=False)
+    assert "issues" not in got and "acceptance_targets" not in got
+
+
+def _doc(issue: int, body: str):
+    from ndf.core.requirements_decide import Doc
+
+    return Doc(f"issues/issue-{issue}-requirements.md", "release", MERGE, issue, body, (), "0" * 12)
+
+
+def _correct(hub: FakeHub, docs: dict, included: tuple[int, ...] = (11, 12)) -> AcceptanceMap:
+    """`docs` は（PR #12 の head, Issue）ごとの要求仕様書の本文。読み比べは記録の値で決まる内容を返す。"""
+
+    def read(mapping, numbers):
+        head = next((r.head for r in mapping.runs if r.pr == 12), "")
+        return [_doc(n, docs[head, n]) for n in sorted(numbers) if (head, n) in docs]
+
+    given = acceptance_record.Given(11, VERSION, MERGE, RELEASE, included, None, "直した")
+    state, made, url = acceptance_record.record_acceptance(hub, given, lambda h: None, read)
+    assert state == acceptance_record.WRITTEN and url
+    return made
+
+
+def test_record_acceptance_correction_keeps_targets_whose_reading_did_not_change() -> None:
+    hub = _hub()
+    record.write(hub, RELEASE, "main")
+    before = _map(hub)
+    docs = {("head-of-12", 7): "七", ("head-of-12", 8): "八", ("fixed-12", 7): "七", ("fixed-12", 8): "直した八"}
+    # 読み比べが同じなら、訂正しても前の確認対象のハッシュ値を引き継ぐ
+    same = _correct(hub, docs)
+    assert same.targets == before.targets and _map(hub) == same
+    # #12 の head を直すと、#12 を選ぶ Issue（#8・#10）だけが新しい値になる。#11 を選ぶ #7・#9 は引き継ぐ。元の記録は残る
+    hub.node_data[12] = {**hub.node_data[12], "headRefOid": "fixed-12"}
+    changed = _correct(hub, docs)
+    assert {n: changed.targets[n] == before.targets[n] for n in changed.targets} == {7: True, 8: False, 9: True, 10: False}
+    assert _map(hub).targets == changed.targets and len(hub.comments(11)) == 3
+    # #12 を外すと、#12 だけが持っていた Issue（#8・#10）は記録から外れる
+    assert sorted(_correct(hub, docs, (11,)).targets) == [7, 9]
+
+
+def test_record_acceptance_correction_needs_a_record_to_correct() -> None:
+    hub = _hub()
+    given = acceptance_record.Given(11, VERSION, MERGE, RELEASE, (11, 12), None, "直した")
+    with pytest.raises(AcceptanceError, match="訂正する"):
+        acceptance_record.record_acceptance(hub, given, lambda h: None, lambda m, n: [])
+    assert hub.comments_of == {}
+
+
+def test_oldest_base_is_the_base_of_the_first_merge_and_an_unmerged_squash_is_newest() -> None:
+    m = _acc(_run(2, "2026-11-03T00:00:00Z", 7), _run(4, "", 7), _run(1, "2026-11-02T00:00:00Z", 9))
+    assert acceptance_record_decide.oldest_base(m) == "b1"
+    assert acceptance_record_decide.oldest_base(_acc(_run(4, "", 7))) == "b4"
+    assert acceptance_record_decide.oldest_base(_acc()) is None

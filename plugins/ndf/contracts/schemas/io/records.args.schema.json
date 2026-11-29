@@ -504,6 +504,18 @@
           "type": "string",
           "description": "そのコミットかブランチのツリーだけを読む"
         },
+        "--release": {
+          "type": "integer",
+          "description": "リリース記録の PR。その対応の記録が指す本番へ入れた内容を読む（--version と一緒に）"
+        },
+        "--version": {
+          "type": "string",
+          "description": "--release のリリース記録の値"
+        },
+        "--unit": {
+          "type": "string",
+          "description": "--release のリリースの単位の名前（単位が 2 つ以上のときだけ）"
+        },
         "--base": {
           "type": "string",
           "description": "起点のベースブランチ（既定は設定のスプリントの PR のマージ先）"

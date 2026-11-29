@@ -351,3 +351,119 @@ def test_branch_deleted_stops_when_an_octopus_merge_drops_the_edited_file() -> N
     with pytest.raises(RequirementsError, match="3 親以上") as caught:
         history.branch_deleted(_Recorded(m, log, read), base, frozenset({7}))
     assert caught.value.cause == "precondition"
+
+
+REPO = "o/r"
+
+
+def _doc(number: int, text: str) -> str:
+    return f"元の Issue: https://github.com/{REPO}/issues/{number}\n\n{text}"
+
+
+class _Release:
+    """2 本のスプリント PR を squash でマージし、未マージの squash で本番へ入れた origin と、main だけを持つ clone。
+
+    #7 はスプリント PR 1 で v1 → v2 に直してから確定仕様化で消し、#8 はスプリント PR 2 で足して本番の直前に直す。本番へ
+    入れたコミット `commit` はどのブランチにも無く、その後に main で #8 を別の内容に直す。
+    """
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.origin = tmp_path / "origin"
+        self.origin.mkdir()
+        o = self.origin
+        git_sandbox.sh(o, "init", "-q", "-b", "main")
+        git_sandbox.sh(o, "config", "uploadpack.allowAnySHA1InWant", "true")
+        (o / "README").write_text("r\n")
+        self.base = _commit(o, "base")
+        git_sandbox.sh(o, "checkout", "-q", "-b", "s1")
+        _write(o, _doc(7, "v1\n"))
+        _commit(o, "add 7")
+        _write(o, _doc(7, "v2\n"))
+        self.fixed = _commit(o, "fix 7")
+        (o / SINGLE).unlink()
+        (o / "code1").write_text("1\n")
+        self.head1 = _commit(o, "spec 7")
+        self.sq1 = self._squash("s1")
+        git_sandbox.sh(o, "checkout", "-q", "-b", "s2")
+        _write(o, _doc(8, "v1\n"), OTHER)
+        self.head2 = _commit(o, "add 8")
+        self.sq2 = self._squash("s2")
+        git_sandbox.sh(o, "checkout", "-q", "--detach")
+        _write(o, _doc(8, "v2\n"), OTHER)
+        self.commit = _commit(o, "release fix 8")
+        git_sandbox.sh(o, "checkout", "-q", "main")
+        _write(o, _doc(8, "later\n"), OTHER)
+        _commit(o, "later 8")
+        self.clone = tmp_path / "clone"
+        git_sandbox.sh(tmp_path, "clone", "-q", "--single-branch", "--branch", "main", o.as_uri(), str(self.clone))
+
+    def _squash(self, branch: str) -> str:
+        git_sandbox.sh(self.origin, "checkout", "-q", "main")
+        git_sandbox.sh(self.origin, "merge", "-q", "--squash", branch, identity=True)
+        return _commit(self.origin, f"squash {branch}")
+
+    def mapping(self) -> dict:
+        run = {"run": "", "mode": "", "tables": []}
+        return {
+            "commit": self.commit,
+            "runs": [
+                {"pr": 1, "head": self.head1, "base": self.base, "merged_at": "2026-01-01T00:00:00Z", "issues": [7], **run},
+                {"pr": 2, "head": self.head2, "base": self.sq1, "merged_at": "2026-01-02T00:00:00Z", "issues": [8], **run},
+            ],
+            "targets": [],
+        }
+
+
+def _bodies(docs) -> dict:
+    return {d.issue: (d.source, d.commit, d.body) for d in docs}
+
+
+def test_release_docs_reads_the_released_version_after_squash_and_spec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    rel = _Release(tmp_path)
+    docs = history.release_docs(git.Git(rel.clone), "origin", rel.mapping(), frozenset({7, 8}), REPO, rel.base)
+    # #7 は消える直前に PR の head の側で直した内容、#8 は本番の直前に直した内容（後で main が進んでも同じ）
+    assert _bodies(docs) == {7: ("release", rel.fixed, _doc(7, "v2\n")), 8: ("release", rel.commit, _doc(8, "v2\n"))}
+    # 取得した後は手元にあるので、打ち直しても同じ内容を返す
+    assert _bodies(history.release_docs(git.Git(rel.clone), "origin", rel.mapping(), frozenset({7, 8}), REPO, rel.base)) == _bodies(docs)
+
+
+def test_release_docs_leaves_out_numbers_found_nowhere(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    rel = _Release(tmp_path)
+    assert [d.issue for d in history.release_docs(git.Git(rel.origin), "origin", rel.mapping(), frozenset({8, 9}), REPO, rel.base)] == [8]
+    assert history.release_docs(git.Git(rel.origin), "origin", rel.mapping(), frozenset(), REPO, rel.base) == []
+
+
+def test_release_docs_stops_when_the_recorded_commits_cannot_be_fetched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    rel = _Release(tmp_path)
+    git_sandbox.sh(rel.clone, "remote", "set-url", "origin", (tmp_path / "nowhere").as_uri())
+    with pytest.raises(RequirementsError, match="取得できない") as caught:
+        history.release_docs(git.Git(rel.clone), "origin", rel.mapping(), frozenset({7}), REPO, rel.base)
+    assert caught.value.cause == "precondition"
+
+
+def test_release_docs_starts_git_once_per_step_regardless_of_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    rel = _Release(tmp_path)
+    started: list[list[str]] = []
+    launch = git._launch
+
+    def counted(spawn, args, cwd, env, **io_options):
+        started.append([a for a in args if not a.startswith("-")][:1] + [a for a in args if a.startswith("--batch")])
+        return launch(spawn, args, cwd, env, **io_options)
+
+    monkeypatch.setattr(git, "_launch", counted)
+    history.release_docs(git.Git(rel.clone), "origin", rel.mapping(), frozenset({7, 8, 9}), REPO, rel.base)
+    # 有無の確かめ・取得・git log・ツリーの一覧・内容の読み出しが各 1 回（HEAD の解決を除く）。merge-base は打たない
+    assert sorted(map(tuple, started)) == sorted(
+        [
+            ("rev-parse",),
+            ("cat-file", "--batch-check"),
+            ("fetch",),
+            ("ls-tree",),
+            ("core.attributesFile=/dev/null",),
+            ("cat-file", "--batch"),
+        ]
+    )

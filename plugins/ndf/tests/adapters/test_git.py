@@ -812,3 +812,30 @@ def test_tree_entries_lists_only_the_given_paths_from_any_directory(tmp_path: Pa
     assert git.Git(repo).tree_entries(head) == []
     with pytest.raises(git.GitError):
         git.Git(repo).tree_entries("0" * 40, "issues/a b.md")
+
+
+def test_missing_objects_returns_only_the_absent_paths_even_with_parent_and_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    repo, base = _init_repo(tmp_path, {"base.md": "base\n"})
+    (repo / "issues").mkdir()
+    (repo / "issues" / "a.md").write_text("a\n")
+    git_sandbox.sh(repo, "add", "-A")
+    git_sandbox.sh(repo, "commit", "-qm", "files")
+    head = git_sandbox.sh(repo, "rev-parse", "HEAD", strip=True)
+    specs = [f"{head}:issues", f"{head}:issues/a.md", f"{head}:issues/none.md", f"{base}:issues", "f" * 40]
+    # 親のディレクトリと子のファイルを一緒に渡しても、指定ごとに判定する
+    assert git.Git(repo).missing_objects(specs) == {f"{head}:issues/none.md", f"{base}:issues", "f" * 40}
+    assert git.Git(repo).missing_objects([]) == frozenset()
+
+
+def test_fetch_commits_takes_only_full_shas() -> None:
+    calls = []
+
+    def runner(args, cwd):
+        calls.append(args)
+        return git.Completed(0, "", "")
+
+    assert git.Git(runner=runner).fetch_commits("origin", ["a" * 40]).returncode == 0
+    assert calls == [["fetch", "-q", "--no-tags", "--", "origin", "a" * 40]]
+    with pytest.raises(ValueError):
+        git.Git(runner=runner).fetch_commits("origin", ["main"])

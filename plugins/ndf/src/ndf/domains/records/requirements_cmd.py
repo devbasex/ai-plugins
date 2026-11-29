@@ -23,13 +23,15 @@ from pathlib import Path
 from typing import Any, NoReturn, Optional
 
 from ndf import cli, identity
-from ndf.adapters import github_pulls
+from ndf.adapters import github, github_pulls
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHubError
 from ndf.contracts import result, worker_paths
 from ndf.core import branch_strategy, issue_docs, requirements_docs
 from ndf.core.plan import review_units_decide
 from ndf.core.requirements_decide import Doc, RequirementsError, needs_requirements
+from ndf.domains.release import acceptance_record
+from ndf.domains.release.acceptance_record_decide import AcceptanceError
 from ndf.progress import issue_values
 
 TOOL = cli.tool_of(f"{__package__}.cli")
@@ -46,6 +48,7 @@ def add_parsers(sub: Any) -> None:
     show.add_argument("--issue", type=int, action="append", required=True, help="要求仕様書を読む Issue の番号（繰り返せる）")
     where = show.add_mutually_exclusive_group()
     where.add_argument("--ref", default=None, help="そのコミットかブランチのツリーだけを読む")
+    add_release_options(show, where, "その対応の記録が指す本番へ入れた内容を読む")
     show.add_argument("--base", default=None, help="起点のベースブランチ（既定は設定のスプリントの PR のマージ先）")
     show.add_argument(
         "--out",
@@ -70,7 +73,14 @@ def add_parsers(sub: Any) -> None:
     body.set_defaults(handler=_pr_body)
 
 
-class _Stop(Exception):
+def add_release_options(p: argparse.ArgumentParser, where: Any, what: str) -> None:
+    """`--release`（`where` の排他のグループに）・`--version`・`--unit` を登録する（`acceptance show` と共有する）。"""
+    where.add_argument("--release", type=int, default=None, help=f"リリース記録の PR。{what}（--version と一緒に）")
+    p.add_argument("--version", default=None, help="--release のリリース記録の値")
+    p.add_argument("--unit", default=None, help="--release のリリースの単位の名前（単位が 2 つ以上のときだけ）")
+
+
+class Stop(Exception):
     """結果 JSON の停止の種類と説明。"""
 
     def __init__(self, kind: str, detail: str) -> None:
@@ -82,29 +92,29 @@ class _Stop(Exception):
 def _place(args: argparse.Namespace, root: Path) -> tuple[dict[str, Any], Path]:
     """`requirements_docs.lookup` が受ける読む場所（`Place` の項目）と、メインディレクトリ。ベースブランチを省けば設定から読む。
 
-    メインディレクトリはリモート名と一緒に Git アダプターから受け取り、`--out` の保護（`_requirement_folders`）にも使う。
-    `--ref` はそのツリーだけを読み、起点のベースブランチを使わないので、設定を読まない（設定が無くても読める）。
+    メインディレクトリはリモート名と一緒に Git アダプターから受け取り、`--out` の保護（`requirement_folders`）にも使う。
+    `--ref` と `--release` は起点のベースブランチを使わないので、設定を読まない（設定が無くても読める）。
     """
     git = Git(root)
     main, remote = git.main_and_remote()
     base = args.base
-    if base is None and getattr(args, "ref", None) is None:
+    if base is None and getattr(args, "ref", None) is None and getattr(args, "release", None) is None:
         try:
             base = branch_strategy.load(root).pr_target("sprint")
         except branch_strategy.StrategyError as exc:
-            raise _Stop("precondition", f"ベースブランチを決められない: {exc.reason}。--base を渡す") from None
+            raise Stop("precondition", f"ベースブランチを決められない: {exc.reason}。--base を渡す") from None
     return {"root": root, "git": git, "repo": git.remote_repo(remote), "base": base, "remote": remote}, main
 
 
 @contextlib.contextmanager
 def _stops() -> Iterator[None]:
-    """読み書きの失敗を `_Stop` にする。要求仕様書の読み出しの失敗はそのまま通す。"""
+    """読み書きの失敗を `Stop` にする。要求仕様書の読み出しの失敗はそのまま通す。"""
     try:
         yield
     except worker_paths.EntryUnsafe as exc:
-        raise _Stop("precondition", f"{exc.name} を安全に読み書きできない（{exc.kind}）。権限を直して打ち直す") from None
+        raise Stop("precondition", f"{exc.name} を安全に読み書きできない（{exc.kind}）。権限を直して打ち直す") from None
     except (worker_paths.EntryError, OSError) as exc:
-        raise _Stop("precondition", f"読み書きできない: {exc}。権限を直して打ち直す") from None
+        raise Stop("precondition", f"読み書きできない: {exc}。権限を直して打ち直す") from None
 
 
 def _stopped(exc: Exception) -> dict[str, Any]:
@@ -112,7 +122,7 @@ def _stopped(exc: Exception) -> dict[str, Any]:
         # 結果のコントラクトは、gaps を incomplete の停止にだけ許す
         gaps = {"gaps": exc.gaps} if exc.cause == "incomplete" else {}
         return result.stopped(TOOL, exc.cause, exc.detail, **gaps)
-    assert isinstance(exc, _Stop)
+    assert isinstance(exc, Stop)
     return result.stopped(TOOL, exc.kind, exc.detail)
 
 
@@ -130,18 +140,41 @@ def _show(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     """読み先を選んで要求仕様書を読み、要求仕様書 1 本につき 1 要素の結果 JSON を返す。"""
     try:
         place, main = _place(args, root)
-        docs = requirements_docs.find(args.issue, ref=args.ref, **place)
+        if args.release is not None:
+            docs = release_requirements(args, place)
+        else:
+            docs = requirements_docs.find(args.issue, ref=args.ref, **place)
         written: dict[str, str] = {}
         if args.out is not None:
             with _stops():
-                written = write_out(args.out, docs, _requirement_folders(root, main))
-    except (RequirementsError, _Stop) as exc:
+                written = write_out(args.out, docs, requirement_folders(root, main))
+    except (RequirementsError, Stop) as exc:
         return _stopped(exc)
     items = [_item(doc, written.get(doc.path)) for doc in docs]
     return result.result(TOOL, result.OK, f"要求仕様書を {len(items)} 本読んだ", items)
 
 
-def _requirement_folders(root: Path, main: Path) -> list[Path]:
+def hub_of(repo: str) -> github.GitHub:
+    """`repo` の GitHub。テストが差し替える。"""
+    return github.GitHub(repo, github.client())
+
+
+def release_requirements(args: argparse.Namespace, place: dict[str, Any]) -> list[Doc]:
+    """リリース記録の PR `--release` の値 `--version`（・単位 `--unit`）の対応の記録が指す、本番へ入れた要求仕様書。
+
+    `--version` が無い・記録が無いか編集されている・GitHub を読めないときは止まる。"""
+    if args.version is None:
+        raise Stop("invalid", "--release には --version が要る")
+    try:
+        mapped = acceptance_record.read_map(hub_of(place["repo"]), args.release, args.version, args.unit)
+    except AcceptanceError as exc:
+        raise Stop("precondition", str(exc)) from None
+    except GitHubError as exc:
+        raise Stop("precondition", f"#{args.release} のリリース記録を読めない: {exc}") from None
+    return acceptance_record.released_docs(place["git"], place["remote"], mapped, args.issue, place["repo"])
+
+
+def requirement_folders(root: Path, main: Path) -> list[Path]:
     """要求の正を置くディレクトリ（作業場所とメインディレクトリの `issues/`）のうち、あるもの。"""
     return [folder for folder in dict.fromkeys(top / _FOLDER for top in (root, main)) if folder.is_dir()]
 
@@ -159,7 +192,7 @@ def write_out(out: Path, docs: Sequence[Doc], sources: Sequence[Path]) -> dict[s
         for folder in sources:
             st = os.stat(folder)
             if (st.st_dev, st.st_ino) == here:
-                raise _Stop("precondition", f"--out の {out} は要求仕様書を置くディレクトリ {folder} なので書かない。別の出力先を渡す")
+                raise Stop("precondition", f"--out の {out} は要求仕様書を置くディレクトリ {folder} なので書かない。別の出力先を渡す")
         worker_paths.check_unshared(wd)
         names = {doc.path: posixpath.basename(doc.path) for doc in docs}
         for name in names.values():
@@ -177,13 +210,13 @@ def _stamp(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         place, _ = _place(args, root)
         del place["root"]
         items = stamp_plan(root, args.plan, **place)
-    except (RequirementsError, _Stop) as exc:
+    except (RequirementsError, Stop) as exc:
         return _stopped(exc)
     return result.result(TOOL, result.OK, f"{args.plan} に受け入れ条件のハッシュ値を書いた（条件 {len(items)} 件）", items)
 
 
 def _not_a_plan(detail: str) -> NoReturn:
-    raise _Stop("invalid", f"{detail}。作業場所の issues/ の実装計画（issue-<番号>-plan.md）を渡す")
+    raise Stop("invalid", f"{detail}。作業場所の issues/ の実装計画（issue-<番号>-plan.md）を渡す")
 
 
 def _plan_name(root: Path, plan: str) -> tuple[Path, str]:
@@ -247,7 +280,7 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
             _not_a_plan(f"{plan} が指す条件 {'・'.join(lacking)} は要求仕様書に無い")
         new = review_units_decide.stamped(text, {issue: docs[issue].criteria_digest for issue in issues}, parsed)
         if worker_paths.read_bytes(wd, name, trusted=True) != raw:
-            raise _Stop("precondition", f"{plan} が読んだ後に変わったので書かない。打ち直す")
+            raise Stop("precondition", f"{plan} が読んだ後に変わったので書かない。打ち直す")
         if new != text:
             worker_paths.write_file(wd, name, new)
     return [_criterion(docs[issue], n) for issue, n in review_units_decide.expand_spans(cited)]
@@ -268,7 +301,7 @@ def remote_head(git: Git, remote: str, branch: str) -> Optional[str]:
     try:
         return git.remote_head(remote, branch)
     except GitError as exc:
-        raise _Stop("precondition", f"{exc}。リモートに届くか確かめて打ち直す") from None
+        raise Stop("precondition", f"{exc}。リモートに届くか確かめて打ち直す") from None
 
 
 def gh_repo_view(root: Path) -> str:
@@ -276,7 +309,7 @@ def gh_repo_view(root: Path) -> str:
     try:
         return github_pulls.default_repo(root, GitHubError)
     except GitHubError as exc:
-        raise _Stop("precondition", f"{exc}。`gh repo set-default` で設定して打ち直す") from None
+        raise Stop("precondition", f"{exc}。`gh repo set-default` で設定して打ち直す") from None
 
 
 def exec_next(argv: Sequence[str]) -> None:
@@ -297,16 +330,16 @@ def _checked_docs(args: argparse.Namespace, root: Path, issues: Sequence[int]) -
     tip = remote_head(git, args.remote, args.branch)
     if tip != head:
         detail = f"{args.remote} の {args.branch} の head（{tip or '無し'}）が作業場所の HEAD（{head}）と違う。手元とリモートをそろえて push してから打ち直す"
-        raise _Stop("precondition", detail)
+        raise Stop("precondition", detail)
     target = os.environ.get(GH_REPO) or gh_repo_view(root)
     if _repo_name(target) != _repo_name(repo):
         detail = f"gh の作り先 {target} が {args.remote} のリポジトリ {repo} と違う。`gh repo set-default {repo}` か {GH_REPO} でそろえて打ち直す"
-        raise _Stop("precondition", detail)
+        raise Stop("precondition", detail)
     docs = requirements_docs.find(issues, ref=head, root=root, git=git, repo=repo, base="", remote=args.remote)
     held = requirements_docs.worktree_candidates(root, frozenset(issues))
     changed = [doc.path for doc in docs if held.get(doc.path) != doc.body.encode("utf-8")]
     if changed:
-        raise _Stop("precondition", f"作業場所の {'・'.join(changed)} が head（{head}）の内容と違う。コミットして push してから打ち直す")
+        raise Stop("precondition", f"作業場所の {'・'.join(changed)} が head（{head}）の内容と違う。コミットして push してから打ち直す")
     return docs, repo
 
 
@@ -325,7 +358,7 @@ def _pr_body(args: argparse.Namespace, root: Path) -> dict[str, Any]:
                 worker_paths.check_writable(wd, args.out.name)
                 worker_paths.write_file(wd, args.out.name, issue_values.requirements_refs(docs, issues, repo), private=True)
                 worker_paths.check_unshared(wd, args.out.name)
-        except (RequirementsError, _Stop) as exc:
+        except (RequirementsError, Stop) as exc:
             return _stopped(exc)
     if rest:
         try:

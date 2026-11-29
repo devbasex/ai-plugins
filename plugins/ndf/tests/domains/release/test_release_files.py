@@ -418,6 +418,7 @@ def test_release_steps_parser_current_behavior() -> None:
             ("--release-pr", False, None, None, int, "_StoreAction"),
             ("--included", True, None, None, int, "_AppendAction"),
             opt("--unit"),
+            opt("--reason"),
         ],
         "verification-record": common + [pr, req("--record")],
         "records": common

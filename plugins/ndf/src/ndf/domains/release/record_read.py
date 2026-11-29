@@ -13,7 +13,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.adapters.github import Authored, GitHub
 from ndf.adapters.github_pulls import closing_keyword_issues
-from ndf.domains.release import record_decide
+from ndf.domains.release import acceptance_record_decide, record_decide
 
 
 class Selection(NamedTuple):
@@ -167,14 +167,26 @@ def read_release(hub: GitHub, number: int, select: Selection, bodies: bool, issu
     手順 5: 代表は、渡した値（無ければ最後の有効な記録の値）の記録のうち、対象の一覧を持つものは正の一覧と同じものだけから、最後の 1 件。
     手順 6: `bodies` なら代表の `included` の PR ごとに本文を読み、書き手を照会して `trusted` を付ける。代表が無ければ読まない。
     `to_test` は `bodies` か `issues` のときだけ返す。課題は `issues`、無ければ信用する書き手の本文の closing keywords から集める。
-    照会できない書き手が候補か本文にいれば、何も選ばずに `PermissionUnknown`。"""
-    got = candidates(hub, number, select)
+    照会できない書き手が候補か本文にいれば、何も選ばずに `PermissionUnknown`。
+
+    代表の値と単位の対応の記録（#4735）があれば、対象の Issue を記録から `issues` で、確認対象のハッシュ値を `acceptance_targets`
+    で返す。このときは PR の本文と書き手の権限を読まず（`bodies` は null）、`to_test` は `issues` と同じ一覧から常に作る。"""
+    comments = hub.comments(number)
+    got = candidates(hub, number, select, comments=comments)
     version = select.version if select.version is not None else (got.releases[-1].version if got.releases else None)
     targets = got.authoritative.get(version) if version is not None else None
     rep = record_decide.representative([r for r in got.releases if r.version == version], targets)
     if rep is None:  # 正の一覧の記録が無い（後の正でない記録だけ・負けた側の記録だけ）。正の一覧は返す
         return _records_outputs(select, targets=list(targets) if targets is not None else None, verifications=got.verifications)
     releases = [r for r in got.releases if (r.version, r.unit) == (rep.version, rep.unit)]
+    first, mapped = acceptance_record_decide.valid_maps(
+        acceptance_record_decide.candidate_comments(comments, rep.version, rep.unit, hub.trusts), rep.version, rep.unit
+    )
+    extra: dict[str, Any] = {}
+    if mapped is not None:
+        issues = acceptance_record_decide.map_issues(mapped)
+        bodies = False
+        extra = {"issues": issues, "acceptance_targets": acceptance_record_decide.target_rows(first, mapped)}
     views = [_body_view(hub, n) for n in rep.included] if bodies else []
     pairs = None
     if bodies or issues is not None:
@@ -183,6 +195,7 @@ def read_release(hub: GitHub, number: int, select: Selection, bodies: bool, issu
         pairs = record_decide.to_test(_released_targets(got.releases, rep, targets), numbers, checks)
     return _records_outputs(
         select,
+        **extra,
         release=rep.as_json(),
         releases=_unique([r.as_json() for r in releases]),
         targets=list(targets) if rep.targets is not None and targets is not None else None,
