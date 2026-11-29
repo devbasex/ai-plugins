@@ -788,7 +788,7 @@ def test_issue_3780_a_rerun_checks_the_target_once_and_reuses_the_comment_while_
     state_dir = tmp_path / "st"
     store.write_object(state_dir / store.STATE_NAME.format(pr=7), _left_state())
     cfg = types.SimpleNamespace(state_dir=state_dir, pr=7, main=tmp_path)
-    got = types.SimpleNamespace(review=types.SimpleNamespace(findings=[], final=fin.CONVERGED), warnings=[], reused=True)
+    got = types.SimpleNamespace(review=types.SimpleNamespace(findings=[], final=fin.CONVERGED, tests=None), warnings=[], reused=True)
 
     def rerun() -> list[str]:
         return cli._report(store.Held(7, -1, Path()), cfg, got, lambda: cli.HUB(None, "o/r", tmp_path))[1]
@@ -820,7 +820,7 @@ def test_issue_3780_a_rerun_files_after_the_skip_is_resolved(tmp_path: Path, mon
     state_dir = tmp_path / "st"
     store.write_object(state_dir / store.STATE_NAME.format(pr=7), {**_left_state(), "target_repo": "o/r"})
     cfg = types.SimpleNamespace(state_dir=state_dir, pr=7, main=tmp_path)
-    got = types.SimpleNamespace(review=types.SimpleNamespace(findings=[], final=fin.CONVERGED), warnings=[], reused=True)
+    got = types.SimpleNamespace(review=types.SimpleNamespace(findings=[], final=fin.CONVERGED, tests=None), warnings=[], reused=True)
     (tmp_path / ".ndf").mkdir()
     settings_file = tmp_path / ".ndf" / "project.json"
     settings_file.write_text(json.dumps({"issues": {"primary": "markdown" if before == "markdown" else "github"}}), encoding="utf-8")

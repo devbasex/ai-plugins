@@ -14,6 +14,8 @@
   反する指摘（`mvv`）と、NDF が機械で確かめて作った指摘（`by_ndf`。MVV の根拠の記述の誤り）の未解決は、欠けの種類を分ける。
   最後の head で根拠の記述を確かめられなかったとき・PR に届いていないコミットに誤りがあるときも同じ種類の欠けにし、この種類が 1 件でもあれば、次の工程へ進まない
   `mvv_unresolved` で止まる（#4076）
+- ラウンドテストがテストの修正の回数を使い切っても落ちた（`test_failed`）ら、収束にも責了にもせず `test_failed` で止まる。
+  テストを実行できなかった（`Review.stop`。`wait_timeout`・`infra_wait`・`deps_missing`）ら、欠けによらずその停止理由で止まる（#4850 の決定 6）
 - 一部の相手役が起動し直しても結果を残さなかった（`incomplete_reviewers`。#3941）ら、欠けによらず `work_stopped` で止まる
   （読めなかった相手役の分を収束に数えない）
 - 承認ゲートの判定に要る MVV の記録の行（`redline`・`deferred`）を書けなかったら、どの終わり方より優先して `mvv_record_failed`
@@ -42,9 +44,15 @@ MAX_ROUNDS = "max_rounds"
 # 前々ラウンドの指摘が前ラウンドで消えて戻った（`ndf.core.converge.oscillation`）
 OSCILLATING = "oscillating"
 ERROR = "errored"
-# 一部の相手役が起動し直しても結果を残さなかった（#3941）
-INCOMPLETE_REVIEWERS = "incomplete_reviewers"
-FINALS = (CONVERGED, MAX_ROUNDS, OSCILLATING, ERROR, INCOMPLETE_REVIEWERS)
+# 一部の相手役が起動し直しても結果を残さなかった（#3941）と、ラウンドテストがテストの修正の回数を使い切っても落ちた
+# （停止理由の表の種類と同じ名前。#4850 の決定 6）
+INCOMPLETE_REVIEWERS, TEST_FAILED = "incomplete_reviewers", "test_failed"
+FINALS = (CONVERGED, MAX_ROUNDS, OSCILLATING, ERROR, INCOMPLETE_REVIEWERS, TEST_FAILED)
+# 要約の欄（終わり方より先に当てる停止理由の種類と詳細・最後のラウンドテストの記録）。後者はラウンドの記録の欄の名前でもある
+STOP, TESTS = "stop", "tests"
+# ラウンドテストの記録の `status`（`round_tests` が決める）と、収束の妨げにならない状態（#4850 の決定 6・不変条件 I3）
+TEST_PASSED, TEST_FAILURE, TEST_NONE, TEST_UNRUNNABLE, TEST_NOT_RUN = "passed", "failed", "none", "unrunnable", "not_run"
+TESTS_SETTLED = (TEST_PASSED, TEST_NONE, TEST_UNRUNNABLE)
 # 欠けの種類
 GAP_UNRESOLVED = "unresolved_finding"
 GAP_UNHANDLED = "unhandled_finding"
@@ -97,13 +105,16 @@ class Handed(NamedTuple):
 class Review(NamedTuple):
     """収束ループの終わり方・終えたラウンドの数・指摘。`mvv_checked` は、終わり方を決めた head で PR の足した根拠の記述を
     確かめられたか（承認済みの MVV が無ければ真）。`unsent_citations` は、修正を送れずに手元に残ったコミットで見つけた誤りの件数
-    （中身は PR に無いので指摘にしない）。"""
+    （中身は PR に無いので指摘にしない）。`stop` はラウンドテストを実行できずに止まったときの停止理由（`wait_timeout`・`infra_wait`・
+    `deps_missing`）と詳細で、欠けの判定より先に当てる。`tests` は最後のラウンドテストの記録（`rounds[].tests`。無ければ None。#4850）。"""
 
     final: str
     rounds: int
     findings: tuple[Finding, ...]
     mvv_checked: bool = True
     unsent_citations: int = 0
+    stop: Optional[tuple[str, str]] = None
+    tests: Optional[dict[str, Any]] = None
 
 
 class Verdict(NamedTuple):
@@ -236,6 +247,8 @@ def _finish(review: Review, handed: Sequence[Handed], stop_on_hold: bool) -> Ver
     bad = _bad_input(review)
     if bad is not None:
         return Verdict(STOPPED, "invalid", bad, (), (), ())
+    if review.stop is not None:
+        return Verdict(STOPPED, review.stop[0], f"ラウンドテストを実行できずに止まった: {review.stop[1]}", (), (), ())
     if review.final == ERROR and review.rounds == 0:
         return Verdict(STOPPED, "work_stopped", "収束ループが 1 ラウンドも終えずに誤りで終わった", (), (), ())
     decisions, gaps = _handed(handed, review.findings)
@@ -244,6 +257,9 @@ def _finish(review: Review, handed: Sequence[Handed], stop_on_hold: bool) -> Ver
     if review.final == INCOMPLETE_REVIEWERS:
         summary = f"{review.rounds} ラウンドで {review.final}（相手役が起動し直しても差分を読めなかった。理由は warnings）。{counts}"
         return Verdict(STOPPED, "work_stopped", summary, tuple(gaps), tuple(decisions), ())
+    if review.final == TEST_FAILED:
+        summary = f"{review.rounds} ラウンドで {review.final}（テストの修正の回数を使い切っても関連するテストが落ちる。コマンドは items）。{counts}"
+        return Verdict(STOPPED, TEST_FAILED, summary, tuple(gaps), tuple(decisions), ())
     left = _mvv_left(gaps, review.findings)
     if left:
         summary = f"{review.rounds} ラウンドで {review.final}。MVV に関わる未解決が残る: {'・'.join(left)}。{counts}・欠け {len(gaps)} 件"
@@ -297,7 +313,11 @@ def as_review(data: Mapping[str, Any]) -> Review:
     unsent = data.get(UNSENT_CITATIONS)
     count = unsent if type(unsent) is int else 0
     done = rounds if type(rounds) is int else 0
-    return Review(str(data.get("final")), done, as_findings(findings), data.get(MVV_CHECKED) is not False, count)
+    stop = data.get(STOP)
+    stopped = (str(stop[0]), str(stop[1])) if isinstance(stop, list) and len(stop) == 2 else None
+    tests = data.get(TESTS)
+    review = Review(str(data.get("final")), done, as_findings(findings), data.get(MVV_CHECKED) is not False, count)
+    return review._replace(stop=stopped, tests=tests if isinstance(tests, dict) else None)
 
 
 def summary_of(review: Review, pr: int) -> dict[str, Any]:
@@ -309,6 +329,8 @@ def summary_of(review: Review, pr: int) -> dict[str, Any]:
         MVV_CHECKED: review.mvv_checked,
         UNSENT_CITATIONS: review.unsent_citations,
         "pr": pr,
+        **({STOP: list(review.stop)} if review.stop is not None else {}),
+        **({TESTS: review.tests} if review.tests is not None else {}),
     }
 
 

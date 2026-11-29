@@ -47,7 +47,8 @@
               "ingest",
               "scope",
               "finding",
-              "comment"
+              "comment",
+              "test"
             ],
             "description": "項目の種類"
           },
@@ -68,7 +69,7 @@
               "string",
               "null"
             ],
-            "description": "PR の head の SHA（pr）か、送った HEAD（push。送れなければ null）"
+            "description": "PR の head の SHA（pr）か、送った HEAD（push。送れなければ null）か、テストした HEAD（test）"
           },
           "branch": {
             "type": "string",
@@ -129,7 +130,7 @@
               "string",
               "null"
             ],
-            "description": "送れなかった理由（push）"
+            "description": "送れなかった理由（push）か、テストを実行できなかった停止理由（test。wait_timeout・infra_wait・deps_missing）"
           },
           "origin_pr": {
             "type": "integer",
@@ -176,6 +177,18 @@
               "comment"
             ],
             "description": "直さずに残した指摘の残し方（finding。残していない指摘は持たない。#3780）"
+          },
+          "suite": {
+            "type": "string",
+            "description": "テストの suite の名前（test）"
+          },
+          "command": {
+            "type": "string",
+            "description": "落ちたか実行できなかったテストのコマンド（test。#4850）"
+          },
+          "passed": {
+            "type": "boolean",
+            "description": "テストが成功したか（test。載せるのは成功していないコマンドだけ）"
           }
         },
         "required": [

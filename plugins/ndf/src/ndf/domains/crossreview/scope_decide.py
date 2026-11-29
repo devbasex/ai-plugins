@@ -364,6 +364,18 @@ def read_by_all_head(state: Mapping[str, Any], basis: Basis = Basis()) -> Option
     return head if _matches(r, basis) and isinstance(head, str) and head else None
 
 
+def reusable_record(record: Mapping[str, Any], basis: Basis, head: str, digest: str) -> bool:
+    """前回の結果を返せる記録か（#4850 の決定 6・不変条件 I3）。収束で終わったラウンドで、その head が今の HEAD、記録が `basis` に
+    合い（`_matches`）、そのラウンドテストの記録が同じ head・同じ設定のハッシュ `digest` で成功か対象なしか手段なしのときだけ真。
+    テストの記録の無い記録（ラウンドテストを足す前に書いた記録）は偽で、テストを実行し直す。"""
+    if record.get("verdict") != fin.CONVERGED or record.get("head") != head or not _matches(record, basis):
+        return False
+    tests = record.get(fin.TESTS)
+    if not isinstance(tests, Mapping):
+        return False
+    return tests.get("head") == head and tests.get("settings") == digest and tests.get("status") in fin.TESTS_SETTLED
+
+
 def review_scope(every_section: bool, round_no: int, prev_head: Optional[str], sections: Iterable[str], reviewed: Collection[str]) -> Scope:
     """ラウンド `round_no`（1 から）の範囲。`every_section`（設計の PR）なら、`reviewed`（前のラウンドまでに詳細レビューを
     通ったセクション）に無いセクションが残る間は全差分を見る。"""

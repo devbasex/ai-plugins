@@ -56,7 +56,7 @@ def test_issue_3780_changed_base_reads_from_the_previous_head_and_the_new_pr_fil
     state_dir, head = _read_against_target(repos, wt, tmp_path, capsys, monkeypatch)
     rewind_target(repos)
     record, diff, got = _second_round(capsys, monkeypatch, state_dir, wt, "--base", "origin/target")
-    assert record["scope"] == "since" and "warnings" not in got
+    assert record["scope"] == "since" and round_scope.UNCOMPARABLE not in got.get("warnings", [])
     assert "+fix.txt の中身" in diff and "+unread.txt の中身" in diff and "+足した" in diff
     assert "read.txt の中身" not in diff.replace("unread.txt の中身", "")
 
@@ -90,7 +90,7 @@ def test_issue_3780_merged_base_changes_outside_the_pr_are_not_read(repos: Repos
     commit(repos.other, "doc.md", "# 設計\n\n## セクション A\n\n本文\n\n## セクション B\n\n直した\n", "直し")
     _push_commits(repos, "fix.txt")
     record, diff, got = _second_round(capsys, monkeypatch, state_dir, wt)
-    assert record["scope"] == "since" and "warnings" not in got
+    assert record["scope"] == "since" and round_scope.UNCOMPARABLE not in got.get("warnings", [])
     assert "+直した" in diff and "+fix.txt の中身" in diff and "outside.txt" not in diff
 
 

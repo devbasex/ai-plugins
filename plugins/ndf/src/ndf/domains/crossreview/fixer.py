@@ -21,7 +21,6 @@ from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.journal import FindingJournal
 from ndf.domains.crossreview.settings import RunConfig
 from ndf.domains.records import mvv as mvv_records
-from ndf.testing import declared, scoped
 
 # 修正担当に許す Tool
 FIXER_TOOLS = "Read,Edit,Write,Bash,Grep,Glob"
@@ -37,6 +36,14 @@ RESUME_MARGIN = "cross-review.fixer.resume-margin"
 
 # 担当の起動（テストは偽物に差し替える）
 Launcher = Callable[[agents.Launch], agents.AgentStatus]
+
+
+class FixInput(NamedTuple):
+    """指摘のほかに修正担当へ渡すもの。`test_failures` は `run` が実行して落ちたテスト（コマンドと出力の末尾の組）、`tests_only` は
+    テストの修正だけを頼む起動か（指摘と足すべき内容を渡さない。#4850 の決定 6）。"""
+
+    test_failures: tuple[tuple[str, str], ...] = ()
+    tests_only: bool = False
 
 
 class FixRun(Protocol):
@@ -68,10 +75,14 @@ def _where(f: dict[str, Any]) -> str:
     return f"（{'・'.join(parts)}）" if parts else ""
 
 
-def _fix_prompt(run: FixRun, open_: Sequence[dict[str, Any]], handed: Sequence[fin.Handed], result_path: Path) -> str:
-    lines = [
-        f"PR #{run.ref.current_pr} の worktree {run.cfg.worktree} で、次を 1 件ずつ直すか、理由を添えて見送る。直したらコミットする（push しない）。"
-    ]
+def _fix_prompt(
+    run: FixRun, open_: Sequence[dict[str, Any]], handed: Sequence[fin.Handed], result_path: Path, extra: FixInput = FixInput()
+) -> str:
+    where = f"PR #{run.ref.current_pr} の worktree {run.cfg.worktree} で、"
+    if extra.tests_only:
+        lines = [f"{where}下の「失敗したテスト」を直す。直したらコミットする（push しない）。"]
+    else:
+        lines = [f"{where}次を 1 件ずつ直すか、理由を添えて見送る。直したらコミットする（push しない）。"]
     lines += [f"- {f['id']}: {f['text']}" + _where(f) + criteria_decide.fixer_impact(f) for f in open_]
     lines += [f"- {h.id}: 足すべき内容 {h.text}" for h in handed]
     shape = (
@@ -86,9 +97,9 @@ def _fix_prompt(run: FixRun, open_: Sequence[dict[str, Any]], handed: Sequence[f
         lines.append(criteria_decide.fixer_requirements_copy())
     block = criteria_decide.document_block(criteria_decide.FIXER, run.documents)
     lines += block if run.distinction else map(writing.without_distinction, block)
-    # 修正担当は hook の無い起動なので、テストを CI に寄せる決まりは指示で伝える（#4030）
-    if scoped.ci_only(declared.test_section(run.cfg.worktree)):
-        lines.append(criteria_decide.fixer_ci_only())
+    # テストは run が選んで実行する（修正担当は hook の無い起動なので、指示で伝える。#4030・#4850 の決定 5）
+    lines.append(criteria_decide.fixer_tests_by_run())
+    lines += criteria_decide.fixer_failure_lines(extra.test_failures)
     lines.append(f"終えたら {result_path} へ JSON {shape} を書く。すべての id を載せる。")
     return "\n".join(lines)
 
@@ -183,15 +194,23 @@ def merge_fix(state_dir: Path, pr: int, path: Path, handed: Sequence[fin.Handed]
 
 
 def run_fixer(
-    run: FixRun, round_no: int, open_: Sequence[dict[str, Any]], handed: Sequence[fin.Handed], launch: Launcher
+    run: FixRun,
+    round_no: int,
+    open_: Sequence[dict[str, Any]],
+    handed: Sequence[fin.Handed],
+    launch: Launcher,
+    extra: FixInput = FixInput(),
 ) -> Optional[dict[str, Any]]:
-    """修正担当を起動して結果を読み込む。結果ファイルが無ければ注意に載せて None。
+    """修正担当を起動して結果を読み込む。結果ファイルが無ければ注意に載せて None。`extra` は指摘のほかに渡すもの
+    （`tests_only` なら `open_` と `handed` を渡さない）。
     起動の前に残っている結果ファイルは退避する（前の起動の結果を今のラウンドの結果と読み違えない）。修正担当が
     DONE で終わらなくても（タイムアウトなど）結果ファイルを書き終えていればマージする（直した・見送ったを失わない）。"""
     result_path = store.fix_result_path(run.cfg.state_dir, run.ref)
     if result_path.is_file():
         consume(result_path, round_no, "stale-round")
-    prompt = _fix_prompt(run, open_, handed, result_path)
+    if extra.tests_only:
+        open_, handed = (), ()
+    prompt = _fix_prompt(run, open_, handed, result_path, extra)
     status, how = _launch_fixer(run, round_no, prompt, result_path, launch)
     if not result_path.is_file():
         warning = f"round {round_no} の修正担当が結果を書かなかった（{status.state}: {status.shown}）"

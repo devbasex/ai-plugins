@@ -778,6 +778,7 @@ def _report(
     記録を公開できていれば書き直さない（PR 3944 の r2-10・r3-2。URL があるだけでは、最新のラウンドの公開に失敗した後の
     古い記録かもしれない）。"""
     items: list[dict[str, Any]] = [{"kind": "finding", "id": f.id, "outcome": f.outcome} for f in got.review.findings]
+    items += report_decide.test_items(got.review.tests)
     warnings = list(got.warnings)
     ref = store.state_pr(cfg.state_dir, cfg.pr)
     data = store.read_state(ref)

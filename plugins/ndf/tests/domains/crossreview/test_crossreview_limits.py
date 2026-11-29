@@ -5,16 +5,19 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from ndf import contracts
 from ndf.adapters import agents
-from ndf.domains.crossreview import criteria_decide, drive, settings, store
+from ndf.domains.crossreview import criteria_decide, drive, round_tests, settings, store
 from ndf.domains.crossreview import finish_decide as fin
 
-from ._repos import Repos, commit
+from ._judge import is_judge
+from ._repos import BRANCH, Repos, commit, sh
 from .test_crossreview_run import PR, Fake, _push_to_pr, _run, _state
 
 
@@ -62,6 +65,149 @@ def test_a_rerun_after_convergence_reviews_the_added_diff(repos: Repos, wt: Path
     assert state["pr"] == PR
     assert [r["verdict"] for r in state["rounds"]] == [fin.CONVERGED, fin.CONVERGED]
     assert state["rounds"][0]["head"] != state["rounds"][1]["head"]
+
+
+# --- ラウンドテスト（#4850 の条件 12・13・14・20） ------------------------------------------------
+#
+# 相手役・修正担当・テストのコマンドは差し替え、起動の順を 1 本の並び（`events`）に残す。テストのコマンドは起動しない。
+
+SUITES = [{"name": "unit", "command": "pytest", "scope_command": "pytest {paths}", "paths": ["tests"]}]
+
+
+@pytest.fixture
+def tested(repos: Repos, tmp_path: Path) -> Path:
+    """マージ先に `test.ci.only` が真のテストの設定・実装・そのテストがあり、PR が実装を変える worktree。"""
+    project = json.dumps({"test": {"suites": SUITES, "ci": {"only": True}}})
+    commit(repos.main, ".ndf/project.json", project, "テストの設定")
+    commit(repos.main, "lib/foo.py", "def f():\n    return 1\n", "実装")
+    commit(repos.main, "tests/test_foo.py", "from lib import foo\n", "テスト")
+    sh(repos.main, "push", "-q", "origin", "HEAD:refs/heads/main", f"HEAD:refs/heads/{BRANCH}")
+    sh(repos.other, "pull", "-q", "--rebase", "origin", BRANCH)
+    commit(repos.other, "lib/foo.py", "def f():\n    return 2\n", "実装を変える")
+    _push_to_pr(repos)
+    return repos.add_worktree(tmp_path / "wt")
+
+
+class Ordered(Fake):
+    """起動を `events` に残す偽物（相手役は `review`、修正担当は `fix`。判定役は残さない）。"""
+
+    def __init__(self, *args: Any, **named: Any):
+        super().__init__(*args, **named)
+        self.events: list[str] = []
+
+    def __call__(self, spec: agents.Launch) -> agents.AgentStatus:
+        if not is_judge(spec):
+            with self._lock:  # 相手役は並べて起動される
+                self.events.append("fix" if spec.agent == "claude" and "--restricted" not in spec.argv else "review")
+        return super().__call__(spec)
+
+
+def _commands(monkeypatch: pytest.MonkeyPatch, fake: Ordered, codes: list[int]) -> list[str]:
+    """テストのコマンドの起動を差し替え、`codes` の終了コードを順に返す（尽きたら成功）。起動したコマンドの並びを返す。"""
+    ran: list[str] = []
+
+    def run_command(command: str, cwd: Path, timeout: float, *, suites: Any = None, env: Any = None) -> subprocess.CompletedProcess[str]:
+        ran.append(command)
+        fake.events.append("test")
+        code = codes.pop(0) if codes else 0
+        return subprocess.CompletedProcess(command, code, "E assert 1 == 2\n", "")
+
+    monkeypatch.setattr(round_tests.slots, "run_command", run_command)
+    monkeypatch.setattr(round_tests, "launchable", lambda *_args, **_named: None)
+    return ran
+
+
+def test_issue_4850_12_the_next_round_review_waits_until_the_round_tests_pass(tested: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """条件 12: 1 ラウンドは レビュー → 修正 → テストとその修正 の順に進み、テストが通るまで次のラウンドの相手役を起動しない。"""
+    fake = Ordered(tmp_path / "st", {"codex": [["実装が違う"], []], "kiro": [[], []]})
+    ran = _commands(monkeypatch, fake, [1])
+    code, got = _run(capsys, monkeypatch, fake, tested, "--max-rounds", "2")
+    assert (code, got["status"]) == (0, "ok")
+    assert fake.events == ["review", "review", "fix", "test", "fix", "test", "review", "review"]
+    assert ran == ["pytest tests/test_foo.py", "pytest tests/test_foo.py"]
+    first, second = _state(fake.state_dir)["rounds"]
+    assert (first["verdict"], first["tests"]["status"], first["tests"]["fix_attempts"]) == (drive.CHANGES_REQUIRED, "passed", 1)
+    assert len(first[drive.TEST_FIXES]) == 1 and second["verdict"] == fin.CONVERGED
+
+
+def test_issue_4850_12_13_tests_that_stay_red_end_in_test_failed_without_another_review(
+    tested: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """条件 12・13: テストの修正の回数を使い切っても落ちれば、指摘が 0 件でも収束せず `test_failed` で終わり、次のラウンドの
+    相手役を起動しない。落ちたコマンドは items に載る。"""
+    fake = Ordered(tmp_path / "st", {})
+    _commands(monkeypatch, fake, [1, 1, 1])
+    code, got = _run(capsys, monkeypatch, fake, tested, "--max-rounds", "3")
+    assert (code, got["status"], got["cause"]["kind"]) == (1, "stopped", fin.TEST_FAILED)
+    assert fake.events == ["review", "review", "test", "fix", "test", "fix", "test"]
+    assert {"kind": "test", "suite": "unit", "command": "pytest tests/test_foo.py", "head": _head(tested), "passed": False} in got["items"]
+    [record] = _state(fake.state_dir)["rounds"]
+    assert (record["verdict"], record["tests"]["status"], record["tests"]["fix_attempts"]) == (fin.TEST_FAILED, "failed", 2)
+    assert store.read_object(fake.state_dir / drive.SUMMARY_NAME)["final"] == fin.TEST_FAILED
+
+
+def test_issue_4850_13_a_test_fix_in_a_round_without_findings_is_not_convergence(tested: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """条件 13・不変条件 I3: 指摘が 0 件でも、テストの修正が入ったラウンドは収束にしない（相手役がまだ読んでいない）。"""
+    fake = Ordered(tmp_path / "st", {})
+    _commands(monkeypatch, fake, [1])
+    code, got = _run(capsys, monkeypatch, fake, tested, "--max-rounds", "1")
+    assert (code, got["status"]) == (0, "ok")
+    assert store.read_object(fake.state_dir / drive.SUMMARY_NAME)["final"] == fin.MAX_ROUNDS
+    assert _state(fake.state_dir)["rounds"][-1]["verdict"] == drive.CHANGES_REQUIRED
+
+
+def test_issue_4850_14_ci_only_runs_only_the_related_tests_by_scope_command(tested: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """条件 14: `test.ci.only` が真でも、差分に関連するテストのファイルだけを suite の `scope_command` で実行し、suite の全体の
+    `command` は実行しない。"""
+    fake = Ordered(tmp_path / "st", {})
+    ran = _commands(monkeypatch, fake, [])
+    _run(capsys, monkeypatch, fake, tested, "--max-rounds", "1")
+    assert ran == ["pytest tests/test_foo.py"]
+
+
+def test_issue_4850_14_a_pr_whose_author_cannot_write_is_not_tested_locally(tested: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
+    """決定 5: フォークの PR はテストのコマンドを起動せず、選んだファイルを手元で実行していないと記録と注意に残す。"""
+    hub.port.access = (True, "write")
+    fake = Ordered(tmp_path / "st", {})
+    ran = _commands(monkeypatch, fake, [])
+    code, got = _run(capsys, monkeypatch, fake, tested, "--max-rounds", "1")
+    assert (code, ran) == (0, [])
+    tests = _state(fake.state_dir)["rounds"][-1]["tests"]
+    assert (tests["untrusted"], tests["status"], tests["unrunnable"]) == (True, "unrunnable", ["tests/test_foo.py"])
+    assert f"round 1: {round_tests.UNTRUSTED_NOTE}" in got["warnings"]
+
+
+def test_issue_4850_20_a_round_without_findings_and_passing_tests_converges(tested: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """条件 20: 指摘が 0 件でテストが通るラウンドは、今と同じく収束で終わる。同じ HEAD で打ち直すと、テストの記録ごと前回の結果を返す。"""
+    fake = Ordered(tmp_path / "st", {})
+    _commands(monkeypatch, fake, [])
+    code, got = _run(capsys, monkeypatch, fake, tested, "--max-rounds", "1")
+    assert (code, got["status"], fake.events) == (0, "ok", ["review", "review", "test"])
+    assert _state(fake.state_dir)["rounds"][-1]["verdict"] == fin.CONVERGED
+    again = Ordered(fake.state_dir, {})
+    _commands(monkeypatch, again, [])
+    _run(capsys, monkeypatch, again, tested, "--max-rounds", "1")
+    assert again.events == []
+
+
+def test_issue_4850_tests_that_cannot_start_stop_and_resume_from_the_tests(tested: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """決定 6: 起動できないテスト（終了コード 127）は修正担当を起動せずに `deps_missing` で止まり、同じ HEAD で打ち直すと相手役を
+    起動せずにそのラウンドテストから続ける。"""
+    fake = Ordered(tmp_path / "st", {})
+    _commands(monkeypatch, fake, [127])
+    code, got = _run(capsys, monkeypatch, fake, tested, "--max-rounds", "1")
+    assert (code != 0, got["status"], got["cause"]["kind"], fake.events) == (True, "stopped", "deps_missing", ["review", "review", "test"])
+    assert _state(fake.state_dir)["rounds"][-1]["tests"]["status"] == "not_run"
+    again = Ordered(fake.state_dir, {})
+    _commands(monkeypatch, again, [])
+    code, got = _run(capsys, monkeypatch, again, tested, "--max-rounds", "1")
+    assert (code, got["status"], again.events) == (0, "ok", ["test"])
+    [record] = _state(fake.state_dir)["rounds"]
+    assert (record["verdict"], record["tests"]["status"]) == (fin.CONVERGED, "passed")
+
+
+def _head(work: Path) -> str:
+    return sh(work, "rev-parse", "HEAD").strip()
 
 
 # --- 上限の設定（.ndf/review.json の limits） ------------------------------------------------------

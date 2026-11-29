@@ -517,6 +517,10 @@ def _rounds_without_heads(state: dict) -> list[dict]:
     return out
 
 
+def _unmapped(round_no: int, n: int) -> str:
+    return f"round {round_no}: 変えたファイルのうち {n} 件に対応するテストが無い"
+
+
 def test_run_records_the_journal_process_and_summary(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     fake = Recording(
         tmp_path / "st", {"codex": [["セクション B の根拠が無い"], []], "kiro": [["セクション B の根拠が無い", "語の定義"], []]}
@@ -535,7 +539,8 @@ def test_run_records_the_journal_process_and_summary(wt: Path, tmp_path: Path, c
         {"run": "round 2 codex", "result": "指摘 0 件"},
         {"run": "round 2 kiro", "result": "指摘 0 件"},
     ]
-    assert "warnings" not in got
+    # 文書と修正のファイルには対応するテストが無いので、ラウンドテストは none で、その数だけが注意に載る（#4850 の決定 6）
+    assert got["warnings"] == [_unmapped(1, 2), _unmapped(2, 1)]
     state = _state(fake.state_dir)
     assert _findings(state) == [
         _entry("r1-1", "codex", "セクション B の根拠が無い", fin.FIXED, 1),
@@ -544,12 +549,16 @@ def test_run_records_the_journal_process_and_summary(wt: Path, tmp_path: Path, c
     assert state["pr"] == PR
     assert state["reviewed_sections"] == ["doc.md#セクション A", "doc.md#セクション B", "doc.md#設計"]
     fix = {"fixed": ["r1-1", "r1-2"], "reported": 2}
-    assert _rounds_without_heads(state) == [
+    rounds = _rounds_without_heads(state)
+    assert [r.pop("tests")["status"] for r in rounds] == ["none", "none"]
+    assert rounds == [
         {"fix": fix, "judge_output": "round1-verify", "round": 1, "scope": "full", "verdict": drive.CHANGES_REQUIRED},
         {"round": 2, "scope": "since", "verdict": fin.CONVERGED},
     ]
     made_by_reviewer = {"mvv": None, "redline": False, "by_ndf": False, "defer": None, "parked": False}
-    assert store.read_object(fake.state_dir / drive.SUMMARY_NAME) == {
+    summary = store.read_object(fake.state_dir / drive.SUMMARY_NAME)
+    assert summary.pop("tests")["status"] == "none"
+    assert summary == {
         "final": fin.CONVERGED,
         "findings": [
             {
@@ -604,7 +613,7 @@ def test_run_reopens_a_fixed_finding_that_returns(wt: Path, tmp_path: Path, caps
     fake = Recording(tmp_path / "st", {"codex": [["一つ目"], ["一つ目"]], "kiro": [[], []]})
     code, got = _run(capsys, monkeypatch, fake, wt, "--max-rounds", "2")
     assert (code, got["summary"]) == (0, "2 ラウンドで max_rounds。指摘 1 件（直した 1・見送った 0・未解決 0）")
-    assert got["warnings"] == ["収束ループは max_rounds で終わった（欠けは 0 件）"]
+    assert got["warnings"] == [_unmapped(1, 2), _unmapped(2, 2), "収束ループは max_rounds で終わった（欠けは 0 件）"]
     assert [p["run"] for p in got["process"]] == [
         "round 1 codex",
         "round 1 kiro",

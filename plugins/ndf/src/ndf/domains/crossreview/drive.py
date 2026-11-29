@@ -25,6 +25,10 @@
    人の承認を待つ指摘として残す（#4076）。前々ラウンドの指摘が戻っていれば振動で止める
 5. 修正担当（claude）を起動し、修正の結果ファイル（`store.fix_result_path`）の指摘ごとの「直した」「見送った（理由）」を
    ジャーナルへ読み込む。修正のコミットを `push.push_fix` で送る（拒まれたら 1 回だけマージする。#2440）
+6. 修正の後（修正が要らなければ 4 の後）に、差分に関連するテストを `round_tests` で選んで手元で実行する（`test.ci.only` によらない）。
+   落ちれば修正担当に直させて送り、`cross-review.test-fix-attempts` の回数を使い切っても落ちれば `test_failed` で終える。テストが
+   通るまで次のラウンドの相手役を起動しない。テストの修正が入ったラウンドは収束にしない。テストを実行できなければ（空き待ち・
+   メモリ・起動できない）その停止理由で止まり、同じ HEAD と条件で打ち直すとそのラウンドテストから続ける（#4850 の決定 5・6）
 
 相手役へ渡す資料と指示の組み立て、起動し直しと席の埋めは `reviewing` が持つ。判定役を起動するラウンドは、起動の直前に相手役の
 結果を判定待ちのラウンド（`pending_review`）として保存する。ラウンドの記録を作る前に中断した打ち直しは、同じ対象と足すべき内容なら
@@ -33,7 +37,7 @@
 状態ファイルへ rounds・reviewed_sections・ジャーナル（findings）をラウンドごとに書き、終わったら、最後のコミットの根拠の記述を
 確かめてから `summary.json`（`finish_decide` が読む形）を書き、MVV に反するとした指摘を MVV の記録に残す（#4076）。始めに worktree の管理情報を確かめ（#3109）、origin の先頭へ合わせ（#2440）、
 前の起動が残した修正の結果ファイルを読み込む（#2770）。別の保存先で始めた起動は、前の実行が PR に開いたまま残した
-自分の指摘のスレッドと、最新の記録のコメントに残ったスレッドの無い未解決の指摘を引き継ぐ（`carry`。#3941）。最後のラウンドが収束で、その head と比較基点（`--base` と HEAD の
+自分の指摘のスレッドと、最新の記録のコメントに残ったスレッドの無い未解決の指摘を引き継ぐ（`carry`。#3941）。最後のラウンドが収束で、そのラウンドテストが同じ head・設定で通っていて、その head と比較基点（`--base` と HEAD の
 merge-base の SHA）と MVV とレビューの単位の指示が今と同じで、今回の相手役が全員そのラウンドを読んでいれば、相手役を起動せずに前回の結果を返す（#3941）。修正の結果は状態ファイルへ書いてから結果ファイルを
 ラウンドの名前へ移し、送る（push が例外で止まっても、次の起動が記録から再開できる）。前の起動が送れなかった修正の
 コミットが残っていれば、始めに送ってから進む。
@@ -67,6 +71,7 @@ from ndf.domains.crossreview import (
     resume_decide,
     reviewing,
     round_scope,
+    round_tests,
     scope_decide,
     seats,
     settings,
@@ -96,6 +101,9 @@ NO_STATE_WITH_RECORD = (
 )
 # 設計文書の行数の上限
 DOC_LINES = "cross-review.design-doc-lines"
+# ラウンドの記録のテストの修正の並びのキー（#4850 の決定 6）
+TEST_FIXES = "test_fixes"
+SUITES_DIFFER = f"PR が `{round_tests.PROJECT_FILE}` の `test.suites` を変えているが、関連するテストはマージ先の設定で実行した（PR の設定はマージの後から使う）"
 
 
 class Outcome(NamedTuple):
@@ -172,6 +180,13 @@ class _Run:
     filled: list[Filled] = field(default_factory=list)
     input_dir: Optional[Path] = None
     repo_key: Optional[str] = None  # シートの値を選ぶためのリポジトリのキー（最初に要った時に 1 回だけ解決する。#2944）
+    # ラウンドテストの設定（マージ先から最初に要った時に 1 回だけ読む）と、PR のコードを手元で実行してよいか（#4850 の決定 5）
+    suites: Any = None
+    env_allow: Sequence[str] = ()
+    test_digest: Optional[str] = None
+    local_ok: bool = False
+    # ラウンドテストを実行できずに止まったときの停止理由と詳細（#4850 の決定 6）
+    stop: Optional[tuple[str, str]] = None
 
     @property
     def mvv_items(self) -> tuple[str, ...]:
@@ -320,7 +335,10 @@ def _summary(run: _Run, final: str, rounds: int, reused: bool = False) -> Outcom
     if not reused:  # 前回の結果を返すだけの打ち直しは、別の費用を負う先に指標を書かない
         experiment.record(run.data, list(run.journal.rows.values()), run.seats, final)
     path = run.cfg.state_dir / SUMMARY_NAME
-    review = fin.Review(final, rounds, run.journal.findings(), check.checked, check.unsent)
+    tests = store.last_round(run.data).get(fin.TESTS)
+    review = fin.Review(
+        final, rounds, run.journal.findings(), check.checked, check.unsent, run.stop, tests if isinstance(tests, dict) else None
+    )
     store.write_object(path, fin.summary_of(review, run.ref.origin_pr))
     results, failed = drive_mvv._mvv_results(run)
     read = reviewed_pr.read_by_all_this_run(run.data, rounds)
@@ -665,9 +683,122 @@ def _round(run: _Run, round_no: int, launch: Launcher) -> Optional[str]:
         run.data.update({store.REVIEWED_MVV: run.mvv, store.REVIEWED_BASE_BRANCH: run.mvv_branch, store.REVIEWED_BASE_COMMIT: prep.base})
     pending = run.journal.pending(run.cfg.handed)
     record["verdict"] = _verdict(run, *pending)
-    if record["verdict"] != CHANGES_REQUIRED:
+    if record["verdict"] == CHANGES_REQUIRED:
+        ended = _fix_required(run, round_no, prep.head, record, pending, launch)
+        if ended is not None:
+            return ended
+    elif record["verdict"] != fin.CONVERGED:
         return record["verdict"]
-    return _fix_required(run, round_no, prep.head, record, pending, launch)
+    # 修正の後（修正が要らなければレビューの後）に関連するテストを通す。通るまで次のラウンドの相手役を起動しない（#4850 の条件 12）
+    return _after_tests(run, round_no, record, prep.scope.base or prep.base, launch)
+
+
+def _after_tests(run: _Run, round_no: int, record: dict[str, Any], start: str, launch: Launcher) -> Optional[str]:
+    """ラウンドテストを回し、終わり方か、次へ進むなら None を返す。テストが落ちたままなら `test_failed`、テストの修正を送れなければ
+    `errored`。レビューの判定が収束でも、テストの修正が入ったラウンドは収束にせず、次のラウンドの相手役にその差分を読ませる
+    （不変条件 I3）。"""
+    reviewed = record["verdict"]
+    status = _round_tests(run, round_no, record, start, launch)
+    if status == fin.ERROR or status == fin.TEST_FAILURE:
+        record["verdict"] = fin.ERROR if status == fin.ERROR else fin.TEST_FAILED
+        return record["verdict"]
+    if reviewed == fin.CONVERGED and record.get(TEST_FIXES):
+        record["verdict"] = CHANGES_REQUIRED
+    return fin.CONVERGED if record["verdict"] == fin.CONVERGED else None
+
+
+def _test_settings(run: _Run) -> str:
+    """ラウンドテストの設定をマージ先のコミットから 1 回だけ読み、設定のハッシュを返す。PR が `test.suites` を変えていれば注意に載せる。"""
+    if run.test_digest is None:
+        run.suites, differs = round_tests.approved_suites(run.g, run.cfg.base_commit)
+        run.env_allow = round_tests.approved_env_allow(run.g, run.cfg.base_commit)
+        run.test_digest = round_tests.settings_hash(run.suites, run.env_allow)
+        if differs:
+            run.warnings.append(SUITES_DIFFER)
+    return run.test_digest
+
+
+def _round_test_records(run: _Run) -> list[dict[str, Any]]:
+    """状態ファイルのラウンドテストの記録の並び（古い順）。"""
+    rows = (r.get(fin.TESTS) for r in store.list_of(run.data, store.ROUNDS) if isinstance(r, dict))
+    return [t for t in rows if isinstance(t, dict)]
+
+
+def _round_tests(run: _Run, round_no: int, record: dict[str, Any], start: str, launch: Launcher) -> str:
+    """`start..HEAD` に関連するテストを `round_tests.run_round_tests` で通し、記録を `record["tests"]` に置いて `status` を返す。
+    落ちたテストは修正担当に直させて送る（送れなければ `errored` を返す）。テストを実行できなければ記録を残して `DriveStopped` の
+    代わりに `run.stop` を置き、`errored` を返す。前のラウンドで成功していないテストは引き継ぐ。"""
+    digest = _test_settings(run)
+    earlier = _round_test_records(run)
+    previous = [t for t in earlier if t is not record.get(fin.TESTS)]
+    carried = round_tests.carried_of(previous[-1] if previous else None, digest)
+    unsent: list[bool] = []
+
+    def fix(failed: Sequence[round_tests.Executed]) -> bool:
+        sent = _fix_tests(run, round_no, record, failed, launch)
+        if sent is None:
+            unsent.append(True)
+        return bool(sent)
+
+    noted = len(run.warnings)
+    try:
+        record[fin.TESTS] = round_tests.run_round_tests(run, start, carried, fix, earlier)
+    except round_tests.NotRun as exc:
+        record[fin.TESTS] = exc.record
+        run.stop = (exc.cause, f"{exc.command}: {exc.detail}")
+        run.note(
+            round_no, "tests", f"実行できない（{exc.cause}）", f"round {round_no} の関連するテストを実行できない（{exc.cause}）: {exc}"
+        )
+        return fin.ERROR
+    finally:
+        # ラウンドテストの注意はどのラウンドのものかを頭に付ける（ラウンドごとに同じ形の文が並ぶ）
+        run.warnings[noted:] = [w if w.startswith("round ") else f"round {round_no}: {w}" for w in run.warnings[noted:]]
+    status = str(record[fin.TESTS]["status"])
+    if status != fin.TEST_NONE:  # 関連するテストの無いラウンドは過程に書かない
+        run.note(round_no, "tests", status)
+    return fin.ERROR if unsent else status
+
+
+def _fix_tests(
+    run: _Run, round_no: int, record: dict[str, Any], failed: Sequence[round_tests.Executed], launch: Launcher
+) -> Optional[bool]:
+    """落ちたテストを修正担当に直させて送る。直した結果を書かなければ偽、送れなければ None（呼び手は `errored` で終える）。
+    修正の記録は `record["test_fixes"]` に足し、指摘の修正の無いラウンドでは `record["fix"]` にも置く（次の起動が修正の記録の
+    欠けで止まらず、送れなかったコミットを送り直せる）。"""
+    before = run.g.rev_parse("HEAD")
+    _save(run)
+    extra = fixer.FixInput(tuple((e.command, e.output) for e in failed), tests_only=True)
+    fix = fixer.run_fixer(run, round_no, (), (), launch, extra)
+    if fix is None:
+        return False
+    record.setdefault(TEST_FIXES, []).append(fix)
+    record.setdefault("fix", fix)
+    _save(run)
+    fixer.consume(store.fix_result_path(run.cfg.state_dir, run.ref), round_no, f"tests{len(record[TEST_FIXES])}-round")
+    if not fixer.send_fix(run, round_no, before, fix):
+        return None
+    if "pushed" in fix:
+        run.pushed.add(run.sent)
+    return True
+
+
+def _tests_resume(run: _Run) -> bool:
+    """最後のラウンドがテストを実行できずに止まり（`not_run`）、今の HEAD がそのテストの HEAD で、レビューの条件も同じか
+    （真なら、相手役を起動せずにそのラウンドテストから続ける。#4850 の決定 6 の「`not_run` の再開」）。"""
+    record = store.last_round(run.data)
+    tests = record.get(fin.TESTS)
+    if record.get("verdict") != fin.ERROR or not isinstance(tests, dict) or tests.get("status") != fin.TEST_NOT_RUN:
+        return False
+    head = run.g.rev_parse("HEAD")
+    return tests.get("head") == head and scope_decide.same_review(record, _basis(run, head, run.cfg.may_fill))
+
+
+def _resume_tests(run: _Run, launch: Launcher) -> Optional[str]:
+    """止まったラウンドテストから続ける。レビューの判定は、指摘の修正の記録があれば修正が要った、無ければ収束だった。"""
+    record = store.last_round(run.data)
+    record["verdict"] = CHANGES_REQUIRED if "fix" in record else fin.CONVERGED
+    round_no = int(record.get("round") or len(store.list_of(run.data, store.ROUNDS)))
+    return _after_tests(run, round_no, record, str(record[fin.TESTS].get("from") or record.get(scope_decide.BASE)), launch)
 
 
 def _fix_required(
@@ -705,11 +836,12 @@ def _reusable(run: _Run) -> bool:
     まだ読んでいないので回し直す（#4369）。PR を巻き直した後（#3780）と、そのラウンドが読んだ PR が違うとき（#4369。識別子の記録が無い
     ラウンドは、読んだ PR の確認を求める起動だけが違うとみなす）は回し直す。MVV が違えば、今の MVV に反しないかをまだ
     確かめていないので回し直す（#4076）。"""
-    if store.last_round(run.data).get("verdict") != fin.CONVERGED:
+    last = store.last_round(run.data)
+    if last.get("verdict") != fin.CONVERGED:
         return False
     head = run.g.rev_parse("HEAD")
-    # 前回埋めた席を欠けた相手役の代わりにも数える（名指しが 1 者なら数えない。#3955）
-    if scope_decide.read_by_all_head(run.data, _basis(run, head, run.cfg.may_fill)) != head:
+    # 前回埋めた席を欠けた相手役の代わりにも数える（名指しが 1 者なら数えない。#3955）。テストの記録も同じ head・設定で要る（#4850）
+    if not scope_decide.reusable_record(last, _basis(run, head, run.cfg.may_fill), head, _test_settings(run)):
         return False
     open_, handed = run.journal.pending(run.cfg.handed)
     return not open_ and not handed
@@ -753,6 +885,7 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.Reader
     prior = carry.read_prior(prs, run.warnings)
     _note_lost_progress(run, prior)
     run.read_pr = reviewed_pr.seen(run, prior.pr)
+    run.local_ok = _local_ok(prs, run.warnings)
     # 保存済みのラウンドがどのリポジトリの PR のものか確かめられないので、後で読んだ PR へ結び直さない（#3780）
     if store.repo_of(run.data) is None and store.list_of(run.data, store.ROUNDS):
         raise DriveStopped("precondition", store.target_unknown(cfg.state_dir))
@@ -781,13 +914,36 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.Reader
     seats.fill_refused(run)
     if experiment.start_run(run.data):
         _save(run)  # 実行の ID は、席の起動で止まっても打ち直しで同じ値にする
-    final, done = fin.MAX_ROUNDS, 0
+    return _rounds_from(run, launch)
+
+
+def _rounds_from(run: _Run, launch: Launcher) -> Outcome:
+    """止まったラウンドテストを続けてから（`_tests_resume`）、ラウンドを上限まで回して要約を返す。"""
+    final, done, resumed = fin.MAX_ROUNDS, 0, 0
+    if _tests_resume(run):
+        ended, resumed = _resume_tests(run, launch), 1
+        _save(run)
+        if ended is not None:
+            return _summary(run, ended, resumed)
+    cfg = run.cfg
     first = len(store.list_of(run.data, store.ROUNDS)) + 1
     for round_no in range(first, first + cfg.max_rounds):
         ended = _round(run, round_no, launch)
-        done = len(store.list_of(run.data, store.ROUNDS)) - first + 1
+        done = len(store.list_of(run.data, store.ROUNDS)) - first + 1 + resumed
         _save(run)
         if ended is not None:
             final = ended
             break
     return _summary(run, final, done)
+
+
+def _local_ok(prs: Optional[threads.Reader], warnings: list[str]) -> bool:
+    """PR のコードを手元で実行してよいか（フォークでなく、作者が書き込みの権限を持つ）。PR を読めなければ実行しない側へ倒す。"""
+    if prs is None:
+        return False
+    try:
+        cross, permission = prs.author_access()
+    except Exception as exc:  # noqa: BLE001 ネットワーク: 読めなければ手元で実行しない（テストは CI に任せる）
+        warnings.append(f"PR の作者の権限を読めない（関連するテストを手元で実行しない）: {exc}")
+        return False
+    return round_tests.may_run_locally(cross, permission)
