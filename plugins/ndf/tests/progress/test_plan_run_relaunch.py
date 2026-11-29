@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import json
-from contextlib import contextmanager
 
 import pytest
 
@@ -17,7 +16,7 @@ from ndf.progress import command, lane, plan, store
 from ndf.progress.lane import launch, liveness
 from ndf.progress.plan import run, run_decide
 from ndf.progress.plan.run_decide import Done, Launch, Observe, Policy, Report, RunState, Sleep, Withdraw
-from plan_decls import REPO
+from plan_decls import NO_SEAT, REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
 
@@ -424,61 +423,25 @@ def test_4575_a_loop_row_takes_over_the_key_only_after_an_instruction(opened, wh
 # --- 起動のステップ -----------------------------------------------------------------------------------
 
 
-class _Lane:
-    machine_id = "lane:a"
-
-
-class _View:
-    lanes = {"a": _Lane()}
-
-
 @pytest.fixture
-def relaunch(monkeypatch, tmp_path):
+def relaunch(monkeypatch, tmp_path, fake_launch_lane):
     """`launch_lane` の読み取りを偽にし、ラッパーの一覧（`table`）・`replace` の呼び出し・`run.log` を差し替える。"""
-    from ndf import identity
-    from ndf.contracts import named_cap
-
-    seen = {"table": {}, "replace": [], "ls": 0}
-    answers: list[dict] = []
-
-    @contextmanager
-    def conn(_spec):
-        yield None
-
-    def wrappers(run=None, activity=False):
-        seen["ls"] += 1
-        return seen["table"]
-
-    def replace(repo, plan_name, lane_name, cwd, first, seat):
-        seen["replace"].append(seat)
-        return answers.pop(0)
-
+    fake = fake_launch_lane()
     log_dir = tmp_path / "record"
-    monkeypatch.setattr(run, "_conn", conn)
-    monkeypatch.setattr(run, "first_input", lambda c, pid, act: "入力")
-    monkeypatch.setattr(run.lane, "read_view", lambda c, pid: (_View(), {}))
-    monkeypatch.setattr(run.machine, "lanes_of", lambda view, rows: run.machine.PlanLanes("plan:own", (("w-b", True),)))
     monkeypatch.setattr(run, "record_dir", lambda cwd, plan_name: log_dir)
-    monkeypatch.setattr(launch, "installed_entry", lambda cwd: tmp_path / "bin" / "ndf")
-    monkeypatch.setattr(launch, "replace", replace)
-    monkeypatch.setattr(launch, "wrappers", wrappers)
-    spec = {"repo": "o/r", "plan": "p6", "cwd": str(tmp_path), "plan_id": "plan:own"}
     wrapper = launch.wrapper_name("o/r", "p6", "a")
 
     def launch_with(how, *results, cap=3):
-        named_cap.write(identity.load().state_dir, cap)
-        answers[:] = list(results)
-        return run.launch_lane.__wrapped__(spec, "a", "r1", how)
+        return fake.launch_with(how, *results, cap=cap)
 
     def log():
         path = log_dir / run.RUN_LOG
         return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
 
-    return launch_with, seen, wrapper, log
+    return launch_with, fake.seen, wrapper, log
 
 
 GOAL = {"goal": "s1", "recovery": True}
-NO_SEAT = {"ok": False, "no_seat": True, "detail": "席が無い"}
 
 
 def test_4575_a_relaunch_is_logged_once_in_the_run_log(relaunch):

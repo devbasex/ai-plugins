@@ -14,7 +14,7 @@ from ndf.progress import lane, plan, store
 from ndf.progress.lane import launch, liveness
 from ndf.progress.plan import run, run_decide
 from ndf.progress.plan.run_decide import Complete, Done, Launch, Observe, Policy, Report, RunState, Sleep, Withdraw
-from plan_decls import REPO
+from plan_decls import NO_SEAT, REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
 
@@ -769,55 +769,15 @@ def test_4575_a_record_without_recovery_items_replays_into_the_same_acts():
 # --- #4575 の Task 3: 席が無い続きの起動は、起動の許可を通して席の指定を外して打ち直す（決定 6・受け入れ条件 13） ----------------
 
 
-class _Lane:
-    machine_id = "lane:a"
-
-
-class _View:
-    lanes = {"a": _Lane()}
-
-
 @pytest.fixture
-def lane_launch(monkeypatch, tmp_path):
+def lane_launch(fake_launch_lane):
     """`launch_lane` の読み取りを偽にし、`installed_entry` と `replace` の呼び出しを数える。`replace` は `answers` を順に返す。"""
-    from contextlib import contextmanager
-
-    from ndf import identity
-    from ndf.contracts import named_cap
-
-    seen = {"entry": 0, "replace": []}
-    answers: list[dict] = []
-
-    @contextmanager
-    def conn(_spec):
-        yield None
-
-    def chosen(cwd):
-        seen["entry"] += 1
-        return tmp_path / "bin" / "ndf"
-
-    def replace(repo, plan_name, lane_name, cwd, first, seat):
-        seen["replace"].append((seat, seat.entry))
-        return answers.pop(0)
-
-    monkeypatch.setattr(run, "_conn", conn)
-    monkeypatch.setattr(run, "first_input", lambda c, pid, act: "入力")
-    monkeypatch.setattr(run.lane, "read_view", lambda c, pid: (_View(), {}))
-    monkeypatch.setattr(run.machine, "lanes_of", lambda view, rows: run.machine.PlanLanes("plan:own", (("w-b", True),)))
-    monkeypatch.setattr(launch, "installed_entry", chosen)
-    monkeypatch.setattr(launch, "replace", replace)
-    monkeypatch.setattr(launch, "wrappers", lambda run=None, activity=False: {})
-    spec = {"repo": "o/r", "plan": "p6", "cwd": str(tmp_path), "plan_id": "plan:own"}
+    fake = fake_launch_lane(record=lambda seat: (seat, seat.entry))
 
     def launch_with(cap, *results, how=None):
-        named_cap.write(identity.load().state_dir, cap)
-        answers[:] = list(results)
-        return run.launch_lane.__wrapped__(spec, "a", "r1", {"resume": "s1", "seq": 3} if how is None else how)
+        return fake.launch_with({"resume": "s1", "seq": 3} if how is None else how, *results, cap=cap)
 
-    return launch_with, seen, tmp_path / "bin" / "ndf"
-
-
-NO_SEAT = {"ok": False, "no_seat": True, "detail": "席が無い"}
+    return launch_with, fake.seen, fake.entry
 
 
 def test_4575_a_continuing_start_without_a_seat_is_launched_through_the_admission(lane_launch):
