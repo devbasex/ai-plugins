@@ -34,14 +34,14 @@
 ### Task 3: 席が無い続きの起動
 
 - **対象ファイル:**
-  - `domains/relay/hub.py`・`cli.py`（`spawn --unseated`）
+  - `domains/relay/hub.py`
   - `contracts/named_cap.py`
   - `progress/lane/launch.py`（`read_spawn`）
   - `progress/plan/run.py`（`launch_lane` の打ち直し）
   - `contracts/schemas/io/relay.result.schema.json`
-  - `tests/domains/relay/test_relay_hub.py`・`test_relay_hub_seat.py`・`_hub_fakes.py`（ハブのテストが行数の上限を超えるので、席なしのテストと共有の偽物を分ける）
+  - `tests/domains/relay/test_relay_hub.py`
   - `tests/progress/test_plan_run.py`・`test_lane_launch.py`
-- **変更内容:** `no-seat` の断りと、起動の許可を通した打ち直し。打ち直しは同じステップで選んだ導入先を使う（`launch.replace` に渡す `Seat` の `entry`）。打ち直しは断りの項目の登録の識別子を `--unseated` に渡し、種別 `replace-unseated` で、旧版のハブが読まない受付箱（`requests-v3`）へ書く。ハブは、別のラッパーのバージョンの記録を待つ前に、排他の中で今の登録の識別子が同じで今も席なしかを確かめる（応答の後に同じ名前で登録した別の作業を置き換えない。確かめる時点の正本は設計書の[「席が無い続きの起動」](./issue-4575-design.md#席が無い続きの起動)の本文）
+- **変更内容:** `no-seat` の断りと、起動の許可を通した打ち直し。打ち直しは同じステップで選んだ導入先を使う（`launch.replace` に渡す `Seat` の `entry`）
 - **満たす受け入れ条件:** 13
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -77,7 +77,7 @@
   - `contracts/schemas/io/lanes.result.schema.json`
   - `tests/core/test_durable.py`
   - `tests/progress/test_plan.py`
-- **変更内容:** `start` が実行中を受け付けて指示を書く、実行のキーのロックを試して起動する、`run --instructed`、`session` の `before`。ロックと起動は差し替える。`status` の `machine_waits` は、続きの起動が上限の判定へ進むレーン（登録が席なしに当たるレーン。ラッパーの生死では決めない）にも、起動の許可と同じ集計で `machine_wait` を載せる。この待ちは試行の履歴を見ない推定なので、`estimated: true` を付けて起動できるレーンの待ちと区別する。ほかの計画を読むのは、そうしたレーンか起動できるレーンがあるときだけにする（詳細設計の `machine_waits`）
+- **変更内容:** `start` が実行中を受け付けて指示を書く、実行のキーのロックを試して起動する、`run --instructed`、`session` の `before`。ロックと起動は差し替える
 - **満たす受け入れ条件:** 1・4・5・12
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -86,10 +86,7 @@
 - **対象ファイル:** `plugins/ndf/skills/development-workflow/references/parallel.md`
 - **変更内容:** 詳細設計書の「手順書」の項目に沿って再開の手順を書く。設計書の決定 9 で外した仕組みの代わりに手で行う、次の対処を含める
   - 停止する時機: `start` の後に `ndf relay stop` で止めたレーンは、指示が済むまで戻る
-  - 上限待ちの確認: 席が無く上限を待つレーンは、対象の計画の `ndf lanes status` の `machine_wait` で確かめ、その理由ごとに対処する（詳細設計書の「手順書」の 1 つ目）
-    - `machine-lanes`: 枠が空くのを待つ。上限の引き上げか実行環境の移動が要るときだけ人に判断を求め、引き上げる値は人の指示を受けてから変える
-    - `lock`: 起動の排他の一時的な待ちなので、人に尋ねずに読み直す
-    - `observe`: `ndf relay ls` を読めるかを確かめる
+  - 上限待ちの確認: 席が無く上限を待つレーンは、`ndf relay ls` で確かめて枠を空ける
   - 起動失敗のリクエスト: 「起動に失敗した」のリクエストは、オーガナイザーが閉じる
   - リリース承認のリクエスト: 回答せずに閉じない
 - **満たす受け入れ条件:** 15

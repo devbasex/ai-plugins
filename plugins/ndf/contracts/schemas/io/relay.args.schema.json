@@ -659,10 +659,6 @@
         "--seated": {
           "type": "boolean",
           "description": "行を始めた起動の席を使う続きの起動（本数を判定しない）"
-        },
-        "--unseated": {
-          "type": "string",
-          "description": "席なし（no-seat）で断られた続きの起動の打ち直し。値は断りの項目の registration（登録の識別子）で、ハブは今の登録の識別子が同じで今も席なしかを確かめてから本数を判定する"
         }
       },
       "required": [
