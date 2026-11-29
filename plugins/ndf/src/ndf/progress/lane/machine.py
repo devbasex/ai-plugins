@@ -79,11 +79,13 @@ class PlanLanes:
 
 @dataclass(frozen=True)
 class Count:
-    """マシンの数え方の結果。`total` は数えたラッパーの数、`lanes` は数えたラッパー、`unreadable` は読めない計画。"""
+    """マシンの数え方の結果。`total` は数えたラッパーの数、`lanes` は数えたラッパー、`unreadable` は読めない計画、
+    `working` は数えたラッパーのうち一覧で動いているもの（残りは、ラッパーが動いていないが実行中の作業を持つレーン）。"""
 
     total: int
     lanes: tuple[str, ...]
     unreadable: tuple[str, ...]
+    working: tuple[str, ...] = ()
 
 
 class PlanPlace(NamedTuple):
@@ -110,7 +112,7 @@ def count(plans: Sequence[PlanLanes], listed: Mapping[str, Mapping[str, Any]], s
     running = {name for name, row in listed.items() if liveness.wrapper_running(row)}
     seen = (live | running) - {skip}
     unreadable = tuple(sorted({p.key for p in plans if not p.readable}))
-    return Count(len(seen), tuple(sorted(seen)), unreadable)
+    return Count(len(seen), tuple(sorted(seen)), unreadable, tuple(sorted(seen & running)))
 
 
 def admit(total: int, cap: int) -> bool:
@@ -121,9 +123,9 @@ def admit(total: int, cap: int) -> bool:
 def waiting(reason: str, got: Optional[Count], cap: Optional[int], own_only: bool = False) -> dict[str, Any]:
     """起動せずに待たせた起動の結果（耐久ワークフローは失敗に数えない）。排他の待ちは数えていないので数と上限が null。
 
-    `own_only` が真（上限に当たり、数えたレーンがどれも自分の計画のもの）なら、本体に `own_only` を載せ、理由に起動できるようになる条件を足す。
-    ほかの計画や手で起動した会話を止めても起動できないことを、理由の文だけで分かるようにする（#4575 の決定 6）。数えたレーンが動いて
-    いれば作業を終えると起動でき、ラッパーが無くどれも起動を待っていれば上限を引き上げるまで起動できないので、両方を書く。"""
+    `own_only` が真（上限に当たり、数えたレーンがどれも自分の計画のもの）なら、本体に `own_only` を載せ、理由に `own_only_detail` の
+    内訳と起動できるようになる条件を足す。ほかの計画や手で起動した会話を止めても起動できないことと、待てばよいか上限を引き上げるかを、
+    オーガナイザーが一覧を照合せずに理由の文だけで判断できるようにする（#4575 の決定 6）。"""
     total = got.total if got is not None else None
     body = {"reason": reason, "machine_lanes": total, "cap": cap, "unreadable": list(got.unreadable) if got is not None else []}
     detail = {
@@ -133,11 +135,29 @@ def waiting(reason: str, got: Optional[Count], cap: Optional[int], own_only: boo
     }[reason]
     if own_only and reason == RULE:
         body["own_only"] = True
-        detail += (
-            f"（数えた {total} 本はどれもこの計画のレーン。そのレーンが作業を終えるか、上限を引き上げると起動できる。"
-            "数えたレーンのラッパーが無く、どれも起動を待っているなら、上限を引き上げるまで起動できない）"
-        )
+        detail += own_only_detail(got, cap)
     return {"ok": False, "waiting": body, "detail": detail}
+
+
+def own_only_detail(got: Count, cap: int) -> str:
+    """数えたレーンがどれも自分の計画のものだったときに、待ちの理由へ足す文。
+
+    数えたレーンを、一覧でラッパーが動いているもの（作業を終えると枠を空ける）と、ラッパーが動いていないが実行中の作業を持つもの
+    （作業が残る間は枠を占め続ける）に分けて名前を載せる。後者の本数にこのレーンの 1 本を足して上限に収まれば、作業中のレーンが
+    終えるのを待てば起動できる。収まらなければ、待っても起動できないので、上限をいくつへ引き上げればよいかを書く。"""
+    working = set(got.working)
+    idle = [name for name in got.lanes if name not in working]
+    lead = (
+        f"（数えた {got.total} 本はどれもこの計画のレーン。"
+        f"ラッパーが作業中のレーン: {', '.join(got.working) or 'なし'}。"
+        f"ラッパーが動いていないが実行中の作業を持つレーン: {', '.join(idle) or 'なし'}。"
+    )
+    if admit(len(idle), cap):
+        return lead + "作業中のレーンが作業を終えると起動できる）"
+    return (
+        lead + f"作業中のレーンが終えても、ラッパーが動いていない {len(idle)} 本とこのレーンで上限 {cap} を超えるので、"
+        f"上限を {len(idle) + 1} 以上へ引き上げるまで起動できない）"
+    )
 
 
 def over_cap(got: Count, limit: int, observed: bool, own: Collection[str] = ()) -> Optional[dict[str, Any]]:

@@ -38,7 +38,7 @@ def test_count_adds_each_live_lane_and_each_running_wrapper_once_but_not_the_lan
 def test_count_takes_wrappers_of_any_role_and_wrappers_outside_the_registry():
     """オーガナイザーのような計画に無いラッパーも、登録簿に無く錠だけを持つラッパーも 1 本と数える（受け入れ条件 7）。"""
     listed = {"org": {"name": "org", "running": True, "role": "organizer"}, "bare": {"name": "bare", "running": True, "registered": False}}
-    assert machine.count([OWN], listed, "w-a") == machine.Count(2, ("bare", "org"), ())
+    assert machine.count([OWN], listed, "w-a") == machine.Count(2, ("bare", "org"), (), ("bare", "org"))
 
 
 def test_a_live_lane_whose_wrapper_stopped_keeps_its_seat():
@@ -558,6 +558,21 @@ def test_4575_a_cap_filled_by_the_own_plan_alone_says_it_holds_until_the_cap_is_
         got = machine.admitted(own, lane_wrapper, lambda: {}, lambda _held: {"ok": True, "detail": ""}, _place())
         assert got["waiting"]["own_only"] is True and got["waiting"]["reason"] == machine.RULE
         assert "（数えた 2 本はどれもこの計画のレーン。" in got["detail"]
+        assert "上限を 3 以上へ引き上げるまで起動できない" in got["detail"]
+
+
+def test_4575_the_own_only_detail_says_to_wait_when_the_lanes_without_a_wrapper_fit_the_cap():
+    """上限 2 で、ラッパーが作業中のレーン 1 本とラッパーが動いていないレーン 1 本を数えたら、作業中のレーンが終えるのを待てばよい。"""
+    got = machine.own_only_detail(machine.Count(2, ("w-a", "w-b"), (), ("w-a",)), 2)
+    assert "ラッパーが作業中のレーン: w-a。" in got and "ラッパーが動いていないが実行中の作業を持つレーン: w-b。" in got
+    assert got.endswith("作業中のレーンが作業を終えると起動できる）")
+
+
+def test_4575_the_own_only_detail_says_to_raise_the_cap_when_the_lanes_without_a_wrapper_still_fill_it():
+    """上限 1 で、作業中 1 本とラッパーが消えた 2 本を数えたら、作業中の 1 本が終えても残り 2 本が枠を占めるので、上限を 3 以上にする。"""
+    got = machine.own_only_detail(machine.Count(3, ("w-a", "w-b", "w-c"), (), ("w-a",)), 1)
+    assert "ラッパーが動いていないが実行中の作業を持つレーン: w-b, w-c。" in got
+    assert "ラッパーが動いていない 2 本とこのレーンで上限 1 を超えるので、上限を 3 以上へ引き上げるまで起動できない" in got
 
 
 def test_4575_a_lane_of_another_plan_in_the_count_is_not_own_only(monkeypatch):
