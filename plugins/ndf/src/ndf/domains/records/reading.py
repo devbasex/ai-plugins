@@ -425,7 +425,7 @@ def check(
         raise HeadUnknown(f"GitHub に PR が無い: #{number}")
     questions = gate_questions(gate, number, view.title, release_form(root) if gate == "release" else None)
     target = checked_target(view)
-    changed = moved(target, expected or {})
+    changed = moved(target, expected) if expected is not None else []
     if changed:  # 承認資料が古い。記録を探す前に止める
         return Checked([], questions, target, changed)
     key, found = rd.question_key(questions), rows()
