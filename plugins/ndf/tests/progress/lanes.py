@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Optional
 
 from ndf.contracts import result
 from ndf.progress import gate, invoke, run, store
@@ -47,9 +48,9 @@ def answer(st: store.Store, tid: str, stage: str, value: str, reason: str, notes
     return gate.answer(st, tid, gate.Answer(q.id, value, reason, "human:test", key, notes))
 
 
-def turn(st: store.Store, tid: str, cwd: Path, env: run.Env) -> dict:
-    """`next` を打ち、作業を起動したらその作業を同じプロセスで流す。"""
-    out = run.advance(st, tid, cwd, env)
+def turn(st: store.Store, tid: str, cwd: Path, env: run.Env, spec_paths: Optional[list[str]] = None) -> dict:
+    """`next` を打ち、作業を起動したらその作業を同じプロセスで流す。`spec_paths` は `next --spec-paths` の登録。"""
+    out = run.advance(st, tid, cwd, env, spec_paths)
     if out["status"] == "ok" and "next" in out and out["next"]["argv"][2] == "wait":
         out = run.work(st, tid, cwd, env)
     return out

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
@@ -298,6 +298,18 @@ def phase_done(v: View, phase: str) -> bool:
     return all(model.is_terminal(stage_state(v, s)) for s in v.snap.stages if s.phase == phase)
 
 
+RETRO_STAGE_ID = "retrospective"
+
+
+def _retro_enabled(v: View) -> bool:
+    """振り返りの工程がステートマシンにあって終わったか。無い・無効・中止なら偽（#3092 の前提 4）。"""
+    rows = v.rows
+    return any(s.id == RETRO_STAGE_ID and s.name in rows and rows[s.name].state == FINISHED for s in v.snap.stages)
+
+
+TABLE_FACTS: dict[str, Callable[[View], bool]] = {"retro_enabled": _retro_enabled}  # ステートマシンから求める条件の語
+
+
 def phase_started(v: View, s: stages.StageDef) -> bool:
     """行が工程 `s` のフェーズの工程を 1 つでも始めたか（スプリントの記録で読み、計画の記録を読まない）。"""
     return any(ev.draft.kind == STARTED for t in v.snap.stages if t.phase == s.phase for ev in v.row_events(t.name))
@@ -338,19 +350,27 @@ def at_phase_border(v: View, s: stages.StageDef) -> bool:
 
 @dataclass(frozen=True)
 class PhaseChoice:
-    """候補から決めたこと（どれか 1 つ）。`stage` は始める工程、`held` は全候補が待つときの待ち、`ended` は終わった行の状態。"""
+    """候補から決めたこと（どれか 1 つ）。`stage` は始める工程、`held` は全候補が待つときの待ち、`ended` は終わった行の状態、
+    `register` は書くパスの登録が無くて入れない工程（確定仕様化）、`refused` は境でない手に付いた登録の誤り。"""
 
     stage: Optional[stages.StageDef] = None
     held: Optional[Mapping[str, Any]] = None
     ended: Optional[str] = None
+    register: Optional[stages.StageDef] = None
+    refused: Optional[str] = None
 
 
-def _border_hold(st: store.Store, machine_id: str, v: View, s: stages.StageDef, env: Any) -> Any:
+def registered_border(v: View, s: stages.StageDef) -> bool:
+    """工程 `s` が、入る前に書くパスの登録が要るフェーズ（確定仕様化）の境か。"""
+    return at_phase_border(v, s) and v.snap.phases is not None and s.phase is not None and v.snap.phases[s.phase].registered
+
+
+def _border_hold(st: store.Store, machine_id: str, v: View, s: stages.StageDef, env: Any, paths: Optional[list[str]]) -> Any:
     if not at_phase_border(v, s):
         return None
     assert s.phase is not None
     with store.transaction(st) as conn:
-        return env.hold(conn, machine_id, s, s.phase, None)
+        return env.hold(conn, machine_id, s, s.phase, paths if registered_border(v, s) else None)
 
 
 def _border_pick(got: Any, s: stages.StageDef) -> Optional[PhaseChoice]:
@@ -360,26 +380,39 @@ def _border_pick(got: Any, s: stages.StageDef) -> Optional[PhaseChoice]:
     return PhaseChoice(ended=got.ended) if got.ended is not None else None
 
 
-def choose_phase(st: store.Store, machine_id: str, v: View, candidates: Sequence[stages.StageDef], env: Any) -> PhaseChoice:
+def choose_phase(
+    st: store.Store, machine_id: str, v: View, candidates: Sequence[stages.StageDef], env: Any, paths: Optional[list[str]] = None
+) -> PhaseChoice:
     """候補を前から順に見て、フェーズの境で待たない最初の工程を選ぶ。全候補が待てば `Env.hold_all` で待ちを 1 回書く。
 
+    `paths` は確定仕様化に入る登録（`--spec-paths`）で、候補に確定仕様化の境が無ければ引数の誤りにする。登録が無くて入れない
+    候補（register）は待ちとして書かず、ほかの候補が入れなければ全候補の後で登録を求める。
     確かめ直すと待つ先が空いた候補（retry）は `Env.hold` を 1 回だけ打ち直し、また待てば書かずに待ちを返す。
     """
-    held = []
+    if paths is not None and not any(registered_border(v, s) for s in candidates):
+        return PhaseChoice(refused="--spec-paths は確定仕様化に入る手前の next にだけ付ける")
+    held, register = [], None
     for s in candidates:
-        got = _border_hold(st, machine_id, v, s, env)
+        got = _border_hold(st, machine_id, v, s, env, paths)
         picked = _border_pick(got, s)
         if picked is not None:
             return picked
-        held.append(got.held)
+        if got.register:
+            register = register or s
+        else:
+            held.append(got.held)
+    if register is not None:
+        return PhaseChoice(register=register)
     with store.transaction(st) as conn:
         got = env.hold_all(conn, machine_id, held)
     if got.retry is not None:
         s = next(c for c in candidates if c.name == got.retry)
-        again = _border_hold(st, machine_id, v, s, env)
+        again = _border_hold(st, machine_id, v, s, env, paths)
         picked = _border_pick(again, s)
         if picked is not None:
             return picked
+        if again.register:
+            return PhaseChoice(register=s)
         item = again.held
         return PhaseChoice(held={"phase": [item.phase], "waiting": {item.phase: list(item.waiting)}, "stage": [item.stage]})
     return PhaseChoice(ended=got.ended) if got.ended is not None else PhaseChoice(held=got.record)
@@ -394,8 +427,18 @@ def peek_phase(st: store.Store, v: View, s: Optional[stages.StageDef], env: Any)
     return got.record if got is not None else None
 
 
-def phase_report(tool: str, metrics: Mapping[str, Any], got: PhaseChoice) -> dict[str, Any]:
-    """工程を始めない PhaseChoice の結果。待ちは `next` を持たない（待ちが解けると耐久ワークフローが起動し直す）。"""
+def phase_report(tool: str, metrics: Mapping[str, Any], got: PhaseChoice, machine_id: str = "") -> dict[str, Any]:
+    """工程を始めない PhaseChoice の結果。待ちは `next` を持たない（待ちが解けると耐久ワークフローが起動し直す）。
+
+    登録の求めは、記録を書かずに、書く確定仕様のパスを `--spec-paths` で登録する `next` を返す。
+    """
+    if got.refused is not None:
+        return result.stopped(tool, "precondition", got.refused, metrics=dict(metrics))
+    if got.register is not None:
+        s = got.register
+        summary = f"工程 {s.name} に入る前に、書く確定仕様のパスを登録する（`--spec-paths <パス>...`。重なりを見ないなら none）"
+        nxt = result.command(tool, "next", machine_id, ask=("spec-paths",))
+        return result.result(tool, result.OK, summary, metrics={**metrics, "register": {"phase": s.phase, "stage": s.name}}, next=nxt)
     if got.ended is not None:
         detail = f"スプリントのレーンの行は{model.label(got.ended)}で、工程を始めない"
         return result.stopped(tool, "precondition", detail, metrics=dict(metrics))
@@ -405,3 +448,20 @@ def phase_report(tool: str, metrics: Mapping[str, Any], got: PhaseChoice) -> dic
         f"工程 {'・'.join(got.held['stage'])} の手前でフェーズの待ちに入った（{waiting}）。応答を終える（耐久ワークフローが起動し直す）"
     )
     return result.result(tool, result.OK, summary, metrics={**metrics, "held": dict(got.held)})
+
+
+def add_spec_paths(ap: Any) -> None:
+    """`next` の `--spec-paths`（確定仕様化に入る前に登録する、書く確定仕様のパス）。"""
+    ap.add_argument(
+        "--spec-paths",
+        nargs="+",
+        metavar="PATH",
+        help="確定仕様化に入る前に登録する、書く確定仕様のパス（glob 可）。重なりを見ないなら none",
+    )
+
+
+def spec_paths_arg(values: Optional[Sequence[str]]) -> Optional[list[str]]:
+    """`--spec-paths` の値。付いていなければ None、`none` だけなら重なりを見ない空の登録。"""
+    if values is None:
+        return None
+    return [] if list(values) == ["none"] else list(values)

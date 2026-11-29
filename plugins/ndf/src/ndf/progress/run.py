@@ -48,6 +48,7 @@ from ndf.progress.run_view import (
     ORGANIZER,
     STARTED,
     STEP_EVENT,
+    TABLE_FACTS,
     StageAnswers,
     View,
     completion_sync_drafts,
@@ -365,6 +366,7 @@ class Drive:
     env: Env
     inline: bool
     warnings: list[str] = field(default_factory=list)
+    spec_paths: Optional[list[str]] = None  # 確定仕様化に入る登録（`next --spec-paths`。空は重なりを見ない none）
 
     def write(self, *drafts: model.EventDraft) -> None:
         _write(self.st, self.machine_id, *drafts)
@@ -385,18 +387,6 @@ def _forced(v: View, stage: str) -> bool:
     return last == "enabled"
 
 
-RETRO_STAGE_ID = "retrospective"
-
-
-def _retro_enabled(v: View) -> bool:
-    """振り返りの工程がステートマシンにあって終わったか。無い・無効・中止なら偽（#3092 の前提 4）。"""
-    rows = v.rows
-    return any(s.id == RETRO_STAGE_ID and s.name in rows and rows[s.name].state == FINISHED for s in v.snap.stages)
-
-
-TABLE_FACTS: dict[str, Callable[[View], bool]] = {"retro_enabled": _retro_enabled}  # ステートマシンから求める条件の語
-
-
 def _when_off(d: Drive, v: View, s: stages.StageDef) -> Optional[str]:
     """定義の条件の最初の偽の語。全て真・conductor が戻した・設定が有効にした行は None。求められなければ `command.FactUnknown`。"""
     if not s.when or _forced(v, s.name) or stages.enabled_by_project(v.doc["enablement"], s.name):
@@ -411,8 +401,9 @@ def _start(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]:
     """候補のうちフェーズの境で待たない最初の工程を始める（`run_view.choose_phase`）。条件が偽なら無効として飛ばし、入力が欠けるか形が違えば始めずに止まる。"""
     with command.base_refs_once():
         # 条件の判定と差し込みの組み立てが同じ起点を使う。求めるのは 1 回だけにする（#3908 の r2-5）
-        got = run_view.choose_phase(d.st, d.machine_id, v, m.candidates, d.env)
-        return _start_once(d, v, got.stage) if got.stage is not None else run_view.phase_report(TOOL, _metrics(v, m), got)
+        got = run_view.choose_phase(d.st, d.machine_id, v, m.candidates, d.env, d.spec_paths)
+        d.spec_paths = None if got.refused is None else d.spec_paths  # 登録は境の 1 回で使い切る（後の手へ持ち越さない）
+        return _start_once(d, v, got.stage) if got.stage is not None else run_view.phase_report(TOOL, _metrics(v, m), got, v.machine_id)
 
 
 def _start_once(d: Drive, v: View, s: stages.StageDef) -> Optional[dict[str, Any]]:
@@ -607,13 +598,13 @@ def working_report(machine_id: str) -> dict[str, Any]:  # 流す作業が動い�
     return result.result(TOOL, result.OK, summary, metrics={"machine_id": machine_id}, next=_cmd("wait", machine_id))
 
 
-def advance(st: store.Store, machine_id: str, cwd: Path, env: Env) -> dict[str, Any]:
-    """`next`: 排他を取り、終わるか待つか作業を起動するまで手を進める。作業が動いていれば `wait` を返す。"""
+def advance(st: store.Store, machine_id: str, cwd: Path, env: Env, spec_paths: Optional[list[str]] = None) -> dict[str, Any]:
+    """`next`: 排他を取り、終わるか待つか作業を起動するまで手を進める。作業が動いていれば `wait` を返す。`spec_paths` は `--spec-paths`。"""
     if is_live(st, machine_id):
         return working_report(machine_id)
     with store.run_lock(st, machine_id):
         migrate_definition(st, machine_id)
-        return _drive(Drive(st, machine_id, cwd, env, inline=False))
+        return _drive(Drive(st, machine_id, cwd, env, inline=False, spec_paths=spec_paths))
 
 
 def launching(st: store.Store, machine_id: str) -> bool:
@@ -931,7 +922,7 @@ def work(st: store.Store, machine_id: str, cwd: Path, env: Env) -> dict[str, Any
 
 
 def _cmd_next(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
-    return advance(st, a.machine_id, cwd, a.env)
+    return advance(st, a.machine_id, cwd, a.env, run_view.spec_paths_arg(a.spec_paths))
 
 
 def _cmd_wait(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
@@ -976,6 +967,7 @@ def parser() -> argparse.ArgumentParser:
         ("show", "ステートマシンを表示する"),
     ):
         sub.add_parser(name, help=text).add_argument("machine_id")
+    run_view.add_spec_paths(sub.choices["next"])
     w = sub.add_parser("wait", help="工程を流す作業の終わりを待つ")
     w.add_argument("machine_id")
     w.add_argument("--timeout", type=float, default=plan_cli.wait_default_seconds())

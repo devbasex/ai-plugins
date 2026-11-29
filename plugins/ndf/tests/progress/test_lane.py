@@ -466,16 +466,10 @@ def _hold(st, sid, items):
         return lane.hold_phases(conn, sid, items)
 
 
-@pytest.fixture
-def spec_occupied(monkeypatch):
-    """確定仕様化（registered_paths）を、ほかのレーンの行が占める間は待つ判定に差し替える（判定の中身は後の単位が持つ）。"""
-    monkeypatch.setitem(lane.rules.EXCLUSION_WAITS, "registered_paths", lambda v, ls, name, row, ph, paths: lane.occupants(v, ls, name, ph))
-
-
 def test_a_row_that_enters_a_phase_occupies_it_once_and_a_retyped_next_writes_nothing_more(opened):
     pid, a, b = _two_running(opened)
-    assert _enter(opened, b, "spec") == lane.HoldResult(enter=True)
-    assert _enter(opened, b, "spec") == lane.HoldResult(enter=True)
+    assert _enter(opened, b, "spec", paths=["docs/b.md"]) == lane.HoldResult(enter=True)
+    assert _enter(opened, b, "spec") == lane.HoldResult(enter=True)  # 占めている行の打ち直しは登録し直さない
     assert _kinds(opened, pid, "b").count(lane.ROW_ENTERED) == 1
     view, rows = _rows(opened, pid)
     assert lane.phase_of(rows["b"][0]) == "spec" and lane.occupants(view, rows, "a", "spec") == ["b/r1"]
@@ -484,7 +478,7 @@ def test_a_row_that_enters_a_phase_occupies_it_once_and_a_retyped_next_writes_no
 
 def test_a_row_moves_out_of_a_phase_when_it_enters_the_next_one(opened):
     pid, a, b = _two_running(opened)
-    _enter(opened, b, "spec")
+    _enter(opened, b, "spec", paths=["docs/b.md"])
     _enter(opened, b, "verify")
     view, rows = _rows(opened, pid)
     assert lane.occupants(view, rows, "a", "spec") == [] and lane.occupants(view, rows, "a", "verify") == ["b/r1"]
@@ -492,7 +486,7 @@ def test_a_row_moves_out_of_a_phase_when_it_enters_the_next_one(opened):
 
 def test_a_loop_row_and_an_ended_row_occupy_no_phase(opened):
     pid, a, b = _two_running(opened)
-    _enter(opened, b, "spec")
+    _enter(opened, b, "spec", paths=["docs/b.md"])
     with store.transaction(opened) as conn:
         lane.end_row(conn, b, "completed", "workflow")
     view, rows = _rows(opened, pid)
@@ -501,9 +495,9 @@ def test_a_loop_row_and_an_ended_row_occupy_no_phase(opened):
     assert lane.phase_of(loop) == "spec" and lane.occupants(view, {**rows, "b": [loop]}, "a", "spec") == []
 
 
-def test_a_candidate_that_waits_writes_nothing_and_only_the_all_held_record_is_written_once(opened, spec_occupied):
+def test_a_candidate_that_waits_writes_nothing_and_only_the_all_held_record_is_written_once(opened):
     pid, a, b = _two_running(opened)
-    _enter(opened, a, "spec")
+    _enter(opened, a, "spec", paths=["docs/*.md"])
     got = _enter(opened, b, "spec", "確定仕様化", ["docs/a.md"])
     assert got == lane.HoldResult(held=lane.HoldItem("確定仕様化", "spec", ("a/r1",), ("docs/a.md",)))
     assert lane.ROW_HELD not in _kinds(opened, pid, "b") and lane.LANE_HELD not in _kinds(opened, pid)
@@ -516,27 +510,27 @@ def test_a_candidate_that_waits_writes_nothing_and_only_the_all_held_record_is_w
     assert rows["b"][0].holding and lane.phase_of(rows["b"][0]) is None
 
 
-def test_a_new_registration_while_waiting_writes_a_new_hold(opened, spec_occupied):
+def test_a_new_registration_while_waiting_writes_a_new_hold(opened):
     pid, a, b = _two_running(opened)
-    _enter(opened, a, "spec")
+    _enter(opened, a, "spec", paths=["docs/*.md"])
     _hold(opened, b, [_enter(opened, b, "spec", "確定仕様化", ["docs/a.md"]).held])
     _hold(opened, b, [_enter(opened, b, "spec", "確定仕様化", ["docs/b.md"]).held])
     _, rows = _rows(opened, pid)
     assert _kinds(opened, pid, "b").count(lane.ROW_HELD) == 2 and rows["b"][0].held_paths == ("docs/b.md",)
 
 
-def test_a_candidate_whose_wait_cleared_before_the_record_retries_instead_of_holding(opened, spec_occupied):
+def test_a_candidate_whose_wait_cleared_before_the_record_retries_instead_of_holding(opened):
     pid, a, b = _two_running(opened)
-    _enter(opened, a, "spec")
+    _enter(opened, a, "spec", paths=["docs/*.md"])
     item = _enter(opened, b, "spec", "確定仕様化", ["docs/a.md"]).held
     _enter(opened, a, "verify")
     assert _hold(opened, b, [item]) == lane.HoldResult(retry="確定仕様化")
     assert lane.ROW_HELD not in _kinds(opened, pid, "b")
 
 
-def test_a_held_row_stops_holding_when_it_enters_and_an_ended_row_is_reported(opened, spec_occupied):
+def test_a_held_row_stops_holding_when_it_enters_and_an_ended_row_is_reported(opened):
     pid, a, b = _two_running(opened)
-    _enter(opened, a, "spec")
+    _enter(opened, a, "spec", paths=["docs/*.md"])
     _hold(opened, b, [_enter(opened, b, "spec", "確定仕様化", ["docs/a.md"]).held])
     _enter(opened, a, "verify")
     assert _enter(opened, b, "spec", "確定仕様化", ["docs/a.md"]) == lane.HoldResult(enter=True)
@@ -551,3 +545,52 @@ def test_a_sprint_outside_a_plan_has_no_phase_record(opened):
     with store.transaction(opened) as conn:
         sid = store.create_machine(conn, ("sprint", REPO, "alone"), None, None, [])
     assert _enter(opened, sid, "spec") is None
+
+
+# --- 確定仕様化の登録と重なり（#4050 の Task 5） -----------------------------------------------------------
+
+
+def test_spec_overlaps_matches_a_glob_with_a_concrete_path_and_keeps_other_files_and_none_apart(opened):
+    pid, a, b = _two_running(opened)
+    _enter(opened, b, "spec", paths=["docs/specifications/*.md"])
+    view, rows = _rows(opened, pid)
+    assert lane.spec_overlaps(view, rows, "a", ["docs/specifications/x.md"]) == ["b/r1"]
+    assert lane.spec_overlaps(view, rows, "a", ["docs/other/x.md"]) == []
+    assert lane.spec_overlaps(view, rows, "a", []) == []  # 重なりを見ない登録（none）
+    assert lane.spec_overlaps(view, rows, "b", ["docs/specifications/x.md"]) == []  # 自分のレーンは数えない
+
+
+def test_the_first_next_at_the_spec_asks_for_a_registration_and_writes_nothing(opened):
+    pid, a, b = _two_running(opened)
+    before = _kinds(opened, pid, "b")
+    assert _enter(opened, b, "spec", "確定仕様化") == lane.HoldResult(register=True)
+    assert _kinds(opened, pid, "b") == before and _kinds(opened, pid).count(lane.LANE_HELD) == 0
+
+
+def test_two_rows_whose_registrations_do_not_overlap_enter_the_spec_together(opened):
+    pid, a, b = _two_running(opened)
+    assert _enter(opened, a, "spec", paths=["docs/a.md"]) == lane.HoldResult(enter=True)
+    assert _enter(opened, b, "spec", paths=["docs/b.md"]) == lane.HoldResult(enter=True)
+    _, rows = _rows(opened, pid)
+    assert rows["a"][0].spec_paths == ("docs/a.md",) and rows["b"][0].spec_paths == ("docs/b.md",)
+
+
+def test_a_row_registering_the_same_path_waits_until_the_first_leaves_the_spec(opened):
+    pid, a, b = _two_running(opened)
+    _enter(opened, a, "spec", paths=["docs/a.md"])
+    got = _enter(opened, b, "spec", "確定仕様化", ["docs/a.md"])
+    assert got == lane.HoldResult(held=lane.HoldItem("確定仕様化", "spec", ("a/r1",), ("docs/a.md",)))
+    _hold(opened, b, [got.held])
+    _enter(opened, a, "verify")
+    # 待ちから起動し直した next（登録を持たない）は、保存済みの登録で入る
+    assert _enter(opened, b, "spec", "確定仕様化") == lane.HoldResult(enter=True)
+    _, rows = _rows(opened, pid)
+    assert rows["b"][0].spec_paths == ("docs/a.md",)
+
+
+def test_a_row_registering_none_enters_without_waiting(opened):
+    pid, a, b = _two_running(opened)
+    _enter(opened, a, "spec", paths=["docs/*.md"])
+    assert _enter(opened, b, "spec", paths=[]) == lane.HoldResult(enter=True)
+    view, rows = _rows(opened, pid)
+    assert rows["b"][0].spec_paths == () and lane.spec_overlaps(view, rows, "b", ["docs/a.md"]) == ["a/r1"]

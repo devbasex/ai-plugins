@@ -87,6 +87,8 @@ class LaneRow:
     phase: Optional[str] = None
     entered_seq: int = 0
     entered: dict[str, int] = field(default_factory=dict)
+    # 確定仕様化に入ったときの登録（書く確定仕様のパス。空は重なりを見ない登録 none）
+    spec_paths: tuple[str, ...] = ()
     # 最後の row_held の番号・時刻・中身と、待ったフェーズの並び・確定仕様化の登録
     held_seq: int = 0
     held_at: Optional[datetime] = None
@@ -149,12 +151,14 @@ class HoldResult:
     """フェーズの境の結果（どれか 1 つを持つ）。
 
     `enter` は入った（`row_entered` を書いたか、既に入っていた）、`held` は待つ先がある候補（書いていない）、
+    `register` は確定仕様化に入る登録（書く確定仕様のパス）が無い（書いていない）、
     `record` は候補の全部が待つときの `row_held` の中身（`seq` を足す）、`ended` は終わった行の状態、
     `retry` は確かめ直すと待つ先が空いた候補の工程である。
     """
 
     enter: bool = False
     held: Optional[HoldItem] = None
+    register: bool = False
     record: Optional[dict[str, Any]] = None
     ended: Optional[str] = None
     retry: Optional[str] = None
