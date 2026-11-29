@@ -9,9 +9,10 @@ import json
 
 import pytest
 
-from ndf.core import loop
-from ndf.progress import lane, plan, store
+from ndf.core import durable, loop
+from ndf.progress import command, lane, plan, store
 from ndf.progress.lane import launch, liveness
+from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import run, run_decide
 from ndf.progress.plan.run_decide import Complete, Done, Launch, Observe, Policy, Report, RunState, Sleep, Withdraw
 from plan_decls import REPO
@@ -514,6 +515,26 @@ def test_snapshot_lists_a_running_row_whose_answer_has_no_next_and_drops_it_afte
         lane.record_resumed(conn, sid, "conductor")
     assert '"resumed"' in text and '"next"' in text and sid in text
     assert _snapshot(opened, pid)["answered"] == []
+
+
+def test_a_row_answered_only_by_the_answered_command_is_launched_to_continue(st, repo, capsys):
+    """`ndf lanes answered` だけで回答した行には、回答の後の起動の手が出る（#4304 の退行テスト）。"""
+    rid = command.repo_id(repo, command.store_root_of(repo))
+    with store.transaction(st) as conn:
+        pid = plan.create_plan(conn, rid, _doc(_decl("a", [[1]])), True)
+        sid = _start(conn, pid, "a", "r1")
+    assert plan_cli.main(["answered", sid, "--answer", "はい"]) == 0
+    capsys.readouterr()
+    snap = _snapshot(st, pid)
+    ((_, _, _, seq),) = snap["answered"]
+    act, _, _ = _step(RunState(), Done(Observe(), snap))
+    assert act == Launch("a", "r1", resume=sid, seq=seq)
+
+
+def test_the_app_version_name_and_the_format_stay_as_they_are():
+    """実行の記録を引き継ぐ名前と形の番号は変えない（#4304 の退行テスト）。"""
+    assert durable.FORMAT == 1
+    assert durable.app_version("plan-p6") == "format-1-run-319290dd2f46e4f3a95767a69d09d414"
 
 
 def test_snapshot_relaunches_a_stalled_wrapper_only_while_the_account_is_usable(opened):
