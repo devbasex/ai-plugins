@@ -421,7 +421,8 @@ def _reading_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     """承認の質問を作り直して `--questions-out` へ書き、記録と突き合わせる（#4446 の「承認を問う側の手順」の 1）。"""
     material = (root / args.material.expanduser()) if args.material is not None else None
     try:
-        missing, questions, target = reading.check(args.gate, args.pr, material, root, _repo_hub)
+        expected = {k: getattr(args, k) for k in reading.TARGET_KEYS}
+        missing, questions, target, changed = reading.check(args.gate, args.pr, material, root, _repo_hub, expected)
         (root / args.questions_out.expanduser()).write_text(
             json.dumps({"questions": questions}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
@@ -432,8 +433,6 @@ def _reading_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     except (github_mod.GitHubError, reading.HeadUnknown) as exc:
         return result.stopped(TOOL, "unknown", f"承認する PR を GitHub から読めない: {exc}")
     shown = {"target": target}
-    expected = {k: getattr(args, k) for k in reading.TARGET_KEYS}
-    changed = reading.moved(target, expected)
     if changed:  # 承認資料が古い。記録の有無より先に知らせる（資料と回答のコマンドを取り直してから打ち直す）
         detail = "承認資料で見た対象と今の PR が違う: " + "・".join(changed)
         return result.stopped(TOOL, "precondition", detail, items=[{"changed": key} for key in changed], metrics=shown)

@@ -242,6 +242,8 @@ def test_check_returns_the_target_it_read_and_names_what_differs_from_the_materi
     target = {"head": HEAD, "base": "main", "title_sha256": reading.sha256("題"), "body_sha256": reading.sha256("本文")}
     given = {k: ("x" if k in changed else v) for k, v in target.items()}
     flags = [a for k, v in given.items() for a in (f"--{k.replace('_', '-')}", v)]
+    if changed:  # 対象が違えば、記録を探さない（記録の PR のブランチの git fetch もしない）
+        monkeypatch.setattr(reading, "rows", lambda: pytest.fail("対象が違うのに記録を読んだ"))
     code = cli.main(
         ["records", "--cwd", str(repo), "reading", "check", "--gate", "design", "--pr", "7", "--questions-out", "q.json", *flags]
     )
