@@ -323,13 +323,17 @@ bash -c 'until [ -e "$1.done" ]; do [ "$SECONDS" -lt "$2" ] || exit 124; sleep 5
 `ci_pending` で返り、その後のマージを待たない。キューから外れても PR は `OPEN` のままなので、PR の状態（`state`）だけでは
 「キューで待っている」と「キューから外れた」を区別できない。そのため、キューへの所属（`isInMergeQueue`）も同じ照会で読む。
 
-**1 つの PR のキューの待ちは、上限の 3600 秒を 1 回のループで使い切る。** ループは、照会の 1 回ごとに残りの秒数を `timeout` で課すので、
-GitHub が応答しなくても上限で終わる。照会の失敗が 1 回だけなら、同じ上限の中で次の照会を待つ。終わったループは起動し直さない。
-起動し直すと上限が延び、待ちの費用（時間と照会の回数）が上限を越えて増える。
+**同じキュー投入に対して待機ループを起動し直さない。** 1 回のキュー投入の待ちは、上限の 3600 秒を 1 本のループで使い切る。
+起動し直すと上限が延び、待ちの費用（時間と照会の回数）が上限を越えて増える。照会の失敗が 1 回だけなら、同じ上限の中で次の照会を待つ。
+利用者が入れ直すよう指示して PR をキューへ入れ直したときは、新しいキュー投入として、上限 3600 秒の新しいループを起動する。
+前のループの残り時間は引き継がない。入れ直すかを決めるのは利用者なので、上限が延びるのは利用者が選んだ分だけである。
+
+**照会の 1 回ごとに、残りの秒数を上限として課す。** GitHub が応答しなくても、ループは上限で終わる。上限は bash だけで課す。
+`timeout` コマンドは macOS の標準環境に無いため使わない。照会をバックグラウンドで動かし、見張りの処理が残りの秒数を過ぎたら照会を止める。
 
 ```bash
 # Bash の run_in_background: true で起動する（フォアグラウンドで打たない）。引数は所有者・リポジトリ・PR の番号・上限の秒数（3600）
-bash -c 'f=0; while :; do t=$(($4-SECONDS)); [ "$t" -gt 0 ] || exit 124; s=$(timeout "$t" gh api graphql -f query="query(\$o:String!,\$r:String!,\$n:Int!){repository(owner:\$o,name:\$r){pullRequest(number:\$n){state isInMergeQueue}}}" -f o="$1" -f r="$2" -F n="$3" -q ".data.repository.pullRequest | \"\(.state) \(.isInMergeQueue)\""); c=$?; [ "$c" -ne 124 ] || exit 124; if [ "$c" -ne 0 ]; then f=$((f+1)); [ "$f" -lt 2 ] || exit 2; else f=0; case "$s" in "MERGED "*) exit 0;; "OPEN true") ;; *) echo "$s"; exit 3;; esac; fi; t=$(($4-SECONDS)); [ "$t" -gt 0 ] || exit 124; sleep $((t<60?t:60)); done' _ <所有者> <リポジトリ> <PR の番号> 3600; rc=$?; echo "exit=$rc"; exit "$rc"
+bash -c 'f=0; while :; do t=$(($4-SECONDS)); [ "$t" -gt 0 ] || exit 124; s=$(gh api graphql -f query="query(\$o:String!,\$r:String!,\$n:Int!){repository(owner:\$o,name:\$r){pullRequest(number:\$n){state isInMergeQueue}}}" -f o="$1" -f r="$2" -F n="$3" -q ".data.repository.pullRequest | \"\(.state) \(.isInMergeQueue)\"" & p=$!; (k=0; while [ "$k" -lt "$t" ] && kill -0 "$p" 2>/dev/null; do sleep 1; k=$((k+1)); done; kill "$p" 2>/dev/null) >/dev/null 2>&1 & wait "$p"); c=$?; [ "$c" -eq 0 ] || [ "$SECONDS" -lt "$4" ] || exit 124; if [ "$c" -ne 0 ]; then f=$((f+1)); [ "$f" -lt 2 ] || exit 2; else f=0; case "$s" in "MERGED "*) exit 0;; "OPEN true") ;; *) echo "$s"; exit 3;; esac; fi; t=$(($4-SECONDS)); [ "$t" -gt 0 ] || exit 124; sleep $((t<60?t:60)); done' _ <所有者> <リポジトリ> <PR の番号> 3600; rc=$?; echo "exit=$rc"; exit "$rc"
 ```
 
 | 終了コード | PR の状態 | 待った側がすること |
@@ -351,6 +355,9 @@ bash -c 'f=0; while :; do t=$(($4-SECONDS)); [ "$t" -gt 0 ] || exit 124; s=$(tim
 ```bash
 gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){timelineItems(last:1,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{... on RemovedFromMergeQueueEvent{createdAt reason actor{login}}}}}}}' -f o=<所有者> -f r=<リポジトリ> -F n=<PR の番号> -q '.data.repository.pullRequest.timelineItems.nodes'
 ```
+
+見張りの処理は、1 秒ごとに照会が終わったかを確かめ、残りの秒数を過ぎると照会を止める。照会が先に終わると、見張りの処理も 1 秒以内に終わるので、
+処理は残らない。照会が失敗して上限も過ぎていれば、止められたか失敗したかによらず、上限に達したとして 124 で終わる。
 
 照会は 60 秒ごとに 1 回で、上限の 3600 秒まで待っても約 60 回である。ループはバックグラウンドで動くので、待つ間に会話の文脈を読み直す呼び出しは増えない（上の「待ちの費用」）。
 
