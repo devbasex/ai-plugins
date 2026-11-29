@@ -475,11 +475,11 @@ class GitHub:
 
     def comments(self, number: int) -> list[Authored]:
         """Issue（か PR）のコメントを古い順にすべて読む（`github.list-pages` ページまで。超えたら `GitHubError`）。"""
-        return [Authored.from_rest(c) for c in self._pages(f"/repos/{self.repo}/issues/{int(number)}/comments")]
+        return [Authored.from_rest(c) for c in self._pages(self._comments_path(number))]
 
     def comment_pages(self, number: int) -> Iterator[list[Authored]]:
         """`comments` と同じ一覧を 1 ページ（100 件）ずつ返す。呼び手がやめれば、後のページは読まない。"""
-        for page in self._each_page(f"/repos/{self.repo}/issues/{int(number)}/comments"):
+        for page in self._each_page(self._comments_path(number)):
             yield [Authored.from_rest(c) for c in page]
 
     def commits_pulls(self, shas: Sequence[str]) -> dict[str, Optional[list[int]]]:
@@ -530,6 +530,10 @@ class GitHub:
         config = dataclasses.replace(self.api.config, timeout=type(self.api.config.timeout)(timeout))
         return GitHub(self.repo, Client(self.api.auth, config=config), gate=self.gate)
 
+    def _comments_path(self, number: int) -> str:
+        """`comments` と `comment_pages` が読む Issue（か PR）のコメント一覧の REST のパス。"""
+        return f"/repos/{self.repo}/issues/{int(number)}/comments"
+
     def commit_parents(self, sha: str) -> list[str]:
         """コミット `sha` の親の SHA（第 1 親から順）。"""
         body = self.rest("GET", f"/repos/{self.repo}/git/commits/{quote(sha, safe='')}")
@@ -549,12 +553,17 @@ class GitHub:
         pages = _page_cap(spec.cap)
         rows: list[dict] = []
         for page in range(1, pages + 1):
-            narrow = dict(query) if query is not None else {}
-            body = self.rest("GET", path, params={**narrow, "per_page": PER_PAGE, "page": page})
-            rows.extend(body[spec.rows])
-            if len(rows) >= int(body[spec.total]) or not body[spec.rows]:
+            body = self._get_page(path, query, page)
+            got = body[spec.rows]
+            rows.extend(got)
+            if len(rows) >= int(body[spec.total]) or not got:
                 return rows
         raise _too_many_pages(spec.what, pages, spec.cap)
+
+    def _get_page(self, path: str, query: Optional[dict], page: int) -> Any:
+        """一覧の `page` ページ目を `PER_PAGE` 件ずつで読む。`query` はページの指定に足す絞り込み。"""
+        narrow = dict(query) if query is not None else {}
+        return self.rest("GET", path, params={**narrow, "per_page": PER_PAGE, "page": page})
 
     def reviews(self, number: int) -> list[dict]:
         """PR のレビューを REST の形のまま古い順にすべて読む（`approval.via: review` の承認の判定が使う）。"""
@@ -575,9 +584,8 @@ class GitHub:
     def _each_page(self, path: str, query: Optional[dict] = None) -> Iterator[list[dict]]:
         """`_pages` の一覧を 1 ページずつ読む。"""
         pages = _page_cap("github.list-pages")
-        narrow = dict(query) if query is not None else {}
         for page in range(1, pages + 1):
-            body = self.rest("GET", path, params={**narrow, "per_page": PER_PAGE, "page": page})
+            body = self._get_page(path, query, page)
             yield body
             if len(body) < PER_PAGE:
                 return

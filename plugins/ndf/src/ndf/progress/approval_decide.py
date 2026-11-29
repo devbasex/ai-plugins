@@ -191,6 +191,18 @@ def saw_another_pr(v: View, stage: str, answer: Mapping[str, Any]) -> bool:
     return number is not None and number != held
 
 
+def latest_stands(v: View, stage: str, answered: model.Event) -> bool:
+    """工程 `stage` の最新の回答 `answered` が、承認として読める形のままか。
+
+    工程を閉じるだけの確認（`closes_only`）・工程の今の対象と違う PR を見た回答（`saw_another_pr`）・回答の後に却下か
+    変更要求の投稿を試みた記録がある回答（`rejection_posted_after`）は読まない。読む側（`run_approval.approved_seen`・
+    `gate.records.approved_head`）が同じ条件で決める。"""
+    p = event_payload(answered)
+    if closes_only(p) or saw_another_pr(v, stage, p):
+        return False
+    return not rejection_posted_after(v.stage_events(stage), p.get("gate"), answered.seq)
+
+
 def _answer_target_of(seen: Any, head: Any = None) -> Optional[merge_approval.MergeTarget]:
     """本番へ反映される承認の対象（事象の `seen` か判定の `target`）。そろっていなければ None（証跡を書かない承認）。"""
     if not isinstance(seen, Mapping) or seen.get("production") is not True:
@@ -261,6 +273,11 @@ def revocations(since: Mapping[str, Sequence[model.Event]], machine_id: str, nam
     return held
 
 
+def _approvals_cut(rows: Sequence[model.Event]) -> int:
+    """工程の事象の列で、直近の承認の境界（`ends_approvals`）の事象の番号（無ければ 0）。"""
+    return max((ev.seq for ev in rows if ends_approvals(ev)), default=0)
+
+
 def _unrecorded(rows: Sequence[model.Event]) -> list[tuple[merge_approval.MergeTarget, str]]:
     """工程の事象の列で、証跡の投稿を試みて承認の回答が記録されていない承認の対象と記録の識別子（古い順）。
 
@@ -268,7 +285,7 @@ def _unrecorded(rows: Sequence[model.Event]) -> list[tuple[merge_approval.MergeT
 
     回答は証跡を投稿した後の DB の確定に失敗しうるので、投稿の前の記録（`APPROVAL_POSTING`）から指す。直近の承認の境界より
     前の記録は数えない（境界へ移るときに取り消してある）。"""
-    cut = max((ev.seq for ev in rows if ends_approvals(ev)), default=0)
+    cut = _approvals_cut(rows)
     answered = (event_payload(ev) for ev in rows if ev.draft.kind == ANSWERED)
     recorded = {trail_record_id(p) for p in answered if p.get("answer") == invoke.APPROVED}
     posted = (event_payload(ev) for ev in rows if ev.seq > cut and ev.draft.kind == APPROVAL_POSTING)
@@ -280,8 +297,8 @@ def _unrecorded(rows: Sequence[model.Event]) -> list[tuple[merge_approval.MergeT
 def stage_revocations(v: View, stage: str) -> list[merge_approval.Revocation]:
     """工程の直近の承認の境界（`ends_approvals`）より後の承認（回答が記録されていない投稿を含む）の取り消し。手で終えた回答待ちか質問の出し直しで境界が移るときに、
     移る前に渡す。境界より前の承認は、その境界へ移るときに取り消してある。"""
-    rows = [ev for ev in v.events if ev.draft.row_key == stage]
-    cut = max((ev.seq for ev in rows if ends_approvals(ev)), default=0)
+    rows = v.stage_events(stage)
+    cut = _approvals_cut(rows)
     return revocations({stage: [ev for ev in rows if ev.seq > cut]}, v.machine_id, [stage])
 
 

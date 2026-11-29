@@ -26,7 +26,6 @@ from ndf.progress.run_view import (
     STEP_EVENT,
     StageAnswers,
     View,
-    closes_only,
     event_payload,
     no_release_disables,
     read_accepted_head,
@@ -325,18 +324,15 @@ def approved_seen(answers: StageAnswers, root: Path) -> Optional[dict[str, Any]]
     ev = answers.approved()
     if ev is None:
         return None
+    if not approval_decide.latest_stands(answers.view, answers.stage, ev):
+        return None
     p = event_payload(ev)
-    if closes_only(p) or approval_decide.saw_another_pr(answers.view, answers.stage, p):
-        return None
-    rows = [e for e in answers.view.events if e.draft.row_key == answers.stage]
-    if approval_decide.rejection_posted_after(rows, p.get("gate"), ev.seq):
-        return None
     seen = p.get("seen")
     if not isinstance(seen, dict):
         return None
     gate_id = p.get("gate_id")
     carried = None
     if seen.get("production") is False and gate_id:
-        carried = read_accepted_head(work_root(root, answers.machine_id), str(gate_id))
+        carried = read_accepted_head(work_root(root, answers.view.machine_id), str(gate_id))
     record = {k: p[k] for k in (design_record.TARGET_KEY,) if isinstance(p.get(k), dict)}
     return {**seen, **({"head": carried} if carried else {}), **record}

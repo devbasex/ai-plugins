@@ -79,7 +79,7 @@ class TargetReader:
             return Reading(seen, pull.merged, pull.head_ref, pull.cross_repository)
         verdict = production_merge.judge_project_text(found.text, pull.base_ref, source_repo=found.repo, repo=hub.repo)
         production = production_merge.reaches_production(verdict)
-        bound = Target(seen.head, None, q.pr_repo or hub.repo, pull.number, pull.base_ref, production, body=seen.body, title=seen.title)
+        bound = replace(seen, repo=q.pr_repo or hub.repo, pr=pull.number, base=pull.base_ref, production=production)
         return Reading(bound, pull.merged, pull.head_ref, pull.cross_repository)
 
     def _branch_config(self, hub: GitHub, repo: Optional[str], branch: str) -> Any:
