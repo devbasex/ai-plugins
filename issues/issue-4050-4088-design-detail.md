@@ -39,7 +39,7 @@ plugins/ndf/
 │   ├── workflow/phases.json*               # 7 つのフェーズの exclusion・requires・context・carrier
 │   ├── workflow/ndf.schema.json            # phase の enum を phases.json の id に。required から外す
 │   ├── workflow/stages/*.json              # phase の値。クリーンアップは phase 無し。確定仕様化の工程の定義の inputs から worktree・branch を外す
-│   ├── workflow/modes/*.json               # 5 つのモードで、クリーンアップを Pull Request の直後、確定仕様化をデプロイの後ろへ
+│   ├── workflow/modes/*.json               # 3 つのモードで、確定仕様化をデプロイ → クリーンアップの後ろへ
 │   ├── templates/plan-to-spec.json         # 確定仕様化の worktree を終わりに片付ける（作るのは plan-to-spec の Skill の手順）
 │   ├── workflow/progress.json              # 事象 7 つ（row_held・row_entered・row_drift_reviewed・lane_held・lane_row_ended・idle_listed・idle_adjusted）、lane_added の書き手、row_started の gated
 │   ├── limits/parallel-run.idle-reuse.json* # 一覧を使い回す秒（決定 24）
@@ -147,7 +147,7 @@ plugins/ndf/
 
 `contracts/workflow/ndf.schema.json` の `phase` は、`enum` を 7 つの `id` にし、`required` から外す。`description` は「工程が属するフェーズ（`phases.json` の `id`）。無い工程はフェーズの境にならない」にする。
 
-工程の並び（`contracts/workflow/modes/*.json`）は、5 つのモードのすべてで直す。クリーンアップを Pull Request の直後へ、確定仕様化をデプロイの後ろへ移す（決定 19。並びの表は設計文書の「フェーズの順序」）。
+工程の並び（`contracts/workflow/modes/*.json`）は、確定仕様化を持つ 3 つのモードで直す。クリーンアップはマージの直後（本番の承認を取るリポジトリではデプロイの直後で、今の位置のまま）に置き、確定仕様化をクリーンアップの後ろへ移す（決定 19。並びの表は設計文書の「フェーズの順序」。2026-11-30 に #4409 の決定 6 と合わせて直した）。
 
 #### 確定仕様化の作業場所（`plan-to-spec.json`）
 
@@ -316,7 +316,7 @@ GitHub は、集めた worktree が 1 つ以上あるときだけ読む。集め
   - 7 つの `id` と `requires` が、#4050 の本文の「フェーズの順序」の図
   - `exclusion` が、設計文書の「7 つのフェーズと排他」の表
   - `context`・`carrier` が、本文の「コンテキストの依存と担い手」の表
-- `decide`: `standard` の行で、デプロイがリリース承認ゲートの回答を待つ間は、確定仕様化を候補に入れずに `GATE` を返す。回答の消費の後にデプロイが終わると、確定仕様化が候補に入る。振り返りは検証の前に候補に入らない。棚卸しは振り返りと確定仕様化の両方が終わるまで候補に入らない。`light` の棚卸しは確定仕様化が無くても候補に入る。クリーンアップは Pull Request の直後に候補に入り、クリーンアップが終わるまでデプロイも確定仕様化も候補に入らない。確定仕様化が待つ間に検証を始めた行は、検証が動いている間は検証を返す
+- `decide`: `standard` の行で、デプロイがリリース承認ゲートの回答を待つ間は、確定仕様化を候補に入れずに `GATE` を返す。回答の消費の後にデプロイが終わると、確定仕様化が候補に入る。振り返りは検証の前に候補に入らない。棚卸しは振り返りと確定仕様化の両方が終わるまで候補に入らない。`light` の棚卸しは確定仕様化が無くても候補に入る。クリーンアップはデプロイの直後に候補に入り、クリーンアップが終わるまで確定仕様化は候補に入らない。確定仕様化が待つ間に検証を始めた行は、検証が動いている間は検証を返す
 - 旧形式のスプリント: 対象は、`phases` を持たず `close` の工程を持つスナップショットの進行中のスプリント（確定仕様化 → デプロイ → クリーンアップの並び）である。再開すると、今の並びのまま最後まで進み、`Env.hold` が 0 回呼ばれる。確定仕様化は実装の worktree を消される前に流れる。`requires` を引いて落ちない
 - `phase_of`・`occupants`: `row_held` を後に持つ行は占めない。確定仕様化の後に検証の `row_entered` を書いた行は確定仕様化を占めない。別のリポジトリのレーンと開発ループの行を数えない
 - `spec_overlaps`: 別のファイルの登録は重ならず、glob（`docs/specifications/*.md`）と具体のパスは重なる。空の登録（`none`）は重ならない

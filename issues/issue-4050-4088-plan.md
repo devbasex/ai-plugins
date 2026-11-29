@@ -17,7 +17,7 @@
 | `contracts/workflow/phases.json`（新設） | 7 つのフェーズの排他・順序（`requires`）・文脈の依存・担い手 |
 | `contracts/workflow/ndf.schema.json` | `phase` の enum を `phases.json` の id にし、required から外す |
 | `contracts/workflow/stages/*.json`（`cleanup`・`plan-to-spec`・`layout-review`・`release-verification`・`retrospective`・`backlog`） | `phase` の値。クリーンアップは `phase` 無し。確定仕様化の inputs から worktree・branch を外す |
-| `contracts/workflow/modes/*.json`（5 つ） | クリーンアップを Pull Request の直後、確定仕様化をデプロイの後ろへ |
+| `contracts/workflow/modes/*.json`（5 つ） | クリーンアップはマージの直後（本番の承認を取るリポジトリではデプロイの直後で、今の位置のまま）、確定仕様化をデプロイの後ろへ |
 | `contracts/templates/plan-to-spec.json` | 確定仕様化の worktree を終わりに片付ける |
 | `contracts/workflow/progress.json` | 事象 7 つ（`row_held`・`row_entered`・`row_drift_reviewed`・`lane_held`・`lane_row_ended`・`idle_listed`・`idle_adjusted`）、`lane_added` の書き手、`row_started` の `gated` |
 | `contracts/limits/parallel-run.idle-reuse.json`・`parallel-run.relist.json`（新設） | 一覧を使い回す秒と、作り直しの待ちを知らせるまでの秒 |
@@ -56,8 +56,8 @@
 
 ### Task 2: フェーズの表と工程の並び
 
-- **対象ファイル:** `contracts/workflow/phases.json`（新設）・`ndf.schema.json`・`stages/*.json`（6 つ）・`modes/*.json`（5 つ）・`contracts/templates/plan-to-spec.json`・`src/ndf/progress/stages.py`・`definition.py`・`tests/progress/test_definition.py`
-- **変更内容:** 詳細設計書の節「フェーズの表・順序・排他」の契約の形と `load_phases`・`_stage_def`。フェーズの表に無い `phase` の値と、輪を作る `requires` を読み込みで断る。全モードでクリーンアップを Pull Request の直後、確定仕様化をデプロイの後ろへ移す。旧形式のスプリント（`phases` を持たないスナップショット）は今の並びのまま最後まで進める
+- **対象ファイル:** `contracts/workflow/phases.json`（新設）・`ndf.schema.json`・`stages/*.json`（6 つ）・`modes/*.json`（5 つ）・`contracts/templates/plan-to-spec.json`・`src/ndf/progress/stages.py`・`definition.py`・`src/ndf/domains/worktree/spec.py`（新設）・`tests/progress/test_definition.py`
+- **変更内容:** 詳細設計書の節「フェーズの表・順序・排他」の契約の形と `load_phases`・`_stage_def`。フェーズの表に無い `phase` の値と、輪を作る `requires` を読み込みで断る。全モードでクリーンアップをマージの直後（本番の承認を取るリポジトリではデプロイの直後で、今の位置のまま）に置き、確定仕様化をデプロイの後ろへ移す（2026-11-30 に #4409 の決定 6 と合わせて直した）。確定仕様化の作業場所の判定と削除（`src/ndf/domains/worktree/spec.py` の `spec_verdict`・`remove_spec`）もここで足す。`plan-to-spec.json` のテンプレートの後片付けが前提にするため（2026-11-30 に足した）。旧形式のスプリント（`phases` を持たないスナップショット）は今の並びのまま最後まで進める
 - **満たす受け入れ条件:** 4050:17
 - **進め方:** 失敗するテスト（`load_phases` の値と断る表・全モードの並び）→ 通す最小実装 → 整理
 
