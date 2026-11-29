@@ -216,8 +216,7 @@
     "primary": "github",
     "others": [
       "markdown"
-    ],
-    "auto_file": true
+    ]
   },
   "materials": {
     "unknown": "答えが無い"

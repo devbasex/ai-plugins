@@ -21,6 +21,7 @@ from ndf.adapters import git
 from ndf.adapters.github import BOT_SUFFIX, Viewer
 from ndf.adapters.github_pulls import PER_PAGE, Authored, account_id_of
 from ndf.contracts import limits
+from ndf.core.branch_strategy import digest_of
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import leftover_decide, report_decide, settings, store, threads
 from ndf.domains.crossreview.leftover_decide import CARRIED_URLS, PARKED, Filed, Listed
@@ -36,17 +37,15 @@ UNRECORDED = "issue_unrecorded"
 SKIPPED = "issue_skipped"
 # 起票先を GitHub にする `.ndf/project.json` の `issues.primary` の値
 GITHUB = "github"
-# 自動の起票を許可する `.ndf/project.json` の `issues` のキー。課題の保存先（`primary`）とは別に、利用者が true と書いて許可する。
-# 旧版の解析はこのキーを書かないので、旧版の質問への回答だけで起票が有効にならない（#3780）
-AUTO_FILE = "auto_file"
-_PROJECT = settings.settings_path(Path(), "project").as_posix()
 # `issues.primary` が未設定（読めない・`unknown` を含む）のときの注意
 UNDECLARED = (
-    f"直さずに残した指摘を起票していない（起票するには {_PROJECT} の issues.primary を {GITHUB} にし、issues.{AUTO_FILE} を true にする）"
+    f"直さずに残した指摘を起票していない（起票するには {settings.settings_path(Path(), 'project').as_posix()} の "
+    f"issues.primary を {GITHUB} に設定する）"
 )
-# 起票先は GitHub だが、自動の起票を許可していないときの注意
-NOT_ALLOWED = (
-    f"直さずに残した指摘を起票していない（自動の起票を許可していない。起票するには {_PROJECT} の issues.{AUTO_FILE} を true にする）"
+# `issues` が旧版の解析が書いたまま（人が起票を有効にしていない）のときの注意
+ANALYZED = (
+    f"直さずに残した指摘を起票していない（issues は旧版の解析が書いた値で、起票を有効にする設定ではない。起票するには "
+    f"{settings.settings_path(Path(), 'project').as_posix()} の issues.primary を {GITHUB} に書き直す）"
 )
 # 起票の記録の URL が指す Issue を、GraphQL でまとめて読むときの欄
 ISSUE_FIELDS = "url body createdAt authorAssociation author { __typename login ... on User { databaseId } ... on Bot { databaseId } }"
@@ -104,22 +103,30 @@ class Port(Protocol):
 
 
 def primary_of(main: Optional[Path]) -> tuple[Optional[str], Optional[str]]:
-    """メインディレクトリ `main` の `.ndf/project.json` の起票先と、起票を見送る注意。起票先は `issues.primary` で、
-    `github` は `issues.auto_file` が true のときだけ返す（false・無いときは None と `NOT_ALLOWED`）。`github` 以外の保存先は
-    注意なしで返す。未設定（読めない・`unknown` を含む）は None と `UNDECLARED`。"""
-    issues: Any = None
+    """メインディレクトリ `main` の `.ndf/project.json` の `issues.primary` と、未設定（読めない・`unknown` を含む）のときの注意。
+    旧版の解析が書いたままの `issues`（`analysis.written.issues` の指紋と合う）は、利用者が起票を有効にした値ではないので未設定と扱う。"""
+    value: Any = None
     if main is not None:
         try:
             read = json.loads(settings.settings_path(main, "project").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             read = None
         issues = read.get("issues") if isinstance(read, Mapping) else None
-    value = issues.get("primary") if isinstance(issues, Mapping) else None
-    if not (isinstance(value, str) and value and value != "unknown"):
-        return None, UNDECLARED
-    if value == GITHUB and issues.get(AUTO_FILE) is not True:
-        return None, NOT_ALLOWED
-    return value, None
+        if issues is not None and _analysis_wrote(read, issues):
+            return None, ANALYZED
+        value = issues.get("primary") if isinstance(issues, Mapping) else None
+    if isinstance(value, str) and value and value != "unknown":
+        return value, None
+    return None, UNDECLARED
+
+
+def _analysis_wrote(doc: Mapping[str, Any], issues: Any) -> bool:
+    """`issues` の値が、前の `ndf project write` が書いた指紋（`analysis.written.issues`）と合うか。解析の書き出しが同じ
+    見分けで旧い形に数える（`project.analysis_record.analysis_wrote`。cross-review の子からは読めないので、同じ指紋の関数で照らす）。"""
+    analysis = doc.get("analysis")
+    written = analysis.get("written") if isinstance(analysis, Mapping) else None
+    digest = written.get("issues") if isinstance(written, Mapping) else None
+    return isinstance(digest, str) and digest == digest_of(issues)
 
 
 def unconfirmed_target(main: Path, state_repo: Optional[str], make: Callable[[Path], git.Git] = git.Git) -> Optional[str]:

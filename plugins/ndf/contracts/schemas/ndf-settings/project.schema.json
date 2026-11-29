@@ -67,7 +67,7 @@
         }
       ],
       "default": null,
-      "description": "課題の保存先（primary と others）と、自動の起票の許可（auto_file）。人が書き、解析（M7）は書かない。メインディレクトリの issues.primary が github で issues.auto_file が true の場合だけ、ndf cross-review run と ndf cross-review report は、起票の条件を満たす指摘を GitHub Issues に登録する（起票の条件は skills/cross-review/docs/01-state-and-review.md の「残す指摘の線引き」）。旧版の解析は auto_file を書かないので、旧版の質問への回答だけでは起票しない（#3780）"
+      "description": "課題の保存先（primary と others）。人が書き、解析（M7）は書かない。メインディレクトリの issues.primary が github の場合、ndf cross-review run と ndf cross-review report は、起票の条件を満たす指摘だけを GitHub Issues に登録する（起票の条件は skills/cross-review/docs/01-state-and-review.md の「残す指摘の線引き」）。旧版の解析が書いたまま人が直していない値は、未設定と扱う（#3780）"
     },
     "materials": {
       "anyOf": [
@@ -205,7 +205,7 @@
     },
     {
       "by": "ndf cross-review run",
-      "when": "残した指摘を起票するかを決めるときに issues.primary と issues.auto_file をメインディレクトリから読む（ndf cross-review report も同じ。#3780）"
+      "when": "残した指摘を起票するかを決めるときに issues.primary をメインディレクトリから読む（ndf cross-review report も同じ。#3780）"
     }
   ],
   "examples": [
@@ -1788,12 +1788,6 @@
           },
           "title": "Others",
           "type": "array"
-        },
-        "auto_file": {
-          "default": false,
-          "description": "cross-review が直さずに残した指摘を、primary が github のときに GitHub Issues へ自動で起票するか。利用者が true と書いて許可する（#3780）",
-          "title": "Auto File",
-          "type": "boolean"
         }
       },
       "required": [
