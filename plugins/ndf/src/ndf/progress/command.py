@@ -12,8 +12,10 @@ ndf progress cancel <ステートマシンの ID> --reason <理由>
 ndf progress restore --from <バックアップ>
 ndf progress docs-only --base <ベースブランチ> [--remote <リモート名>]
 ndf progress gathered [--branch <スプリントブランチ>] [--remote <リモート名>]
+ndf progress units run <ステートマシンの ID>   # 工程「実装」だけを流す（`ndf.progress.units_cli`）
 
-どのサブコマンドも今の位置（`--cwd`。既定はカレントディレクトリ）のリポジトリを対象にする。
+どのサブコマンドも今の位置（`--cwd`。既定はカレントディレクトリ）のリポジトリを対象にする。`--cwd` を指定したときは、結果の後続コマンド
+（`next`・`routes` の `ndf progress` と `ndf answer`）にも同じ指定を足し、別の場所からそのまま打てるようにする。
 
 結果は結果 JSON の 1 行で返す。このサブコマンドを打つのはレーンの conductor で、書く事象の書き手は conductor になる。
 `check` だけは何も書かず、工程の出力を書いた supervisor が `finish` と同じ規則で確かめるために打つ。
@@ -30,7 +32,6 @@ import argparse
 import contextlib
 import contextvars
 import functools
-import json
 import subprocess
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
@@ -46,7 +47,7 @@ from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, facts, internal, limits, result
 from ndf.core import branch_strategy, durable
 from ndf.progress import definition, model, stages, store
-from ndf.progress.settings_roots import roots_once, settings_root
+from ndf.progress.settings_roots import ndf_settings, ndf_settings_path, read_json, settings_file_at, roots_once, settings_root
 from ndf.testing import means
 
 # 結果 JSON の tool の名前はサブコマンドの名前（パッケージの名前）と同じ
@@ -89,34 +90,6 @@ def repo_id(cwd: Path, root: Path) -> str:
     except GitError:
         # リモートの無いリポジトリはメインディレクトリで識別する
         return str(root.parents[2])
-
-
-def read_json(path: Path, failure: str = "を JSON として読めない") -> Any:
-    """`path` の JSON。読めなければ `"{path} {failure}: 理由"` の `ContractError`。"""
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise contracts.ContractError(f"{path} {failure}: {exc}") from exc
-
-
-def ndf_settings_path(cwd: Path, name: str) -> Path:
-    """リポジトリの根の設定のファイルのパス。"""
-    return settings_root(cwd) / name
-
-
-def _read_ndf_settings(path: Path) -> dict[str, Any]:
-    raw = read_json(path, "を読めない") if path.exists() else {}
-    return raw if isinstance(raw, dict) else {}
-
-
-def ndf_settings(cwd: Path, name: str) -> dict[str, Any]:
-    """リポジトリの根の設定のファイル。無いか、オブジェクトでなければ空。JSON として読めなければ `ContractError`。"""
-    return _read_ndf_settings(ndf_settings_path(cwd, name))
-
-
-def ndf_settings_in(root: Path, name: str) -> dict[str, Any]:
-    """解決済みのリポジトリの根 `root` の設定のファイル（`ndf_settings` と同じ読み方で、根を git で求め直さない）。"""
-    return _read_ndf_settings(root / name)
 
 
 # --- 工程の定義の条件（`when`）の語のうち、ステートマシンの外（git の差分と設定のファイル・スプリントの文脈）から求める語 ---
@@ -405,7 +378,7 @@ def facts_of(words: tuple[str, ...], context: Mapping[str, Any], cwd: Path) -> d
 def _declared(cwd: Path) -> dict[str, Any]:
     """`.ndf/project.json` の `workflow.stages`（工程の名前 → 有効と理由）。ファイルか項目が無ければ空。"""
     path = ndf_settings_path(cwd, PROJECT_FILE)
-    raw = _read_ndf_settings(path)
+    raw = settings_file_at(path)
     workflow = raw.get("workflow")
     declared = workflow.get("stages") if isinstance(workflow, dict) else None
     if not isinstance(declared, dict):
@@ -576,8 +549,9 @@ def _check_carry(a: argparse.Namespace, carry: Carry, repo: str) -> dict[str, An
 def _carried(a: argparse.Namespace, snap: stages.Snapshot, disables: Mapping[str, str], carry: Carry | None, repo: str) -> dict[str, Any]:
     """無効にした工程の定義の `outputs` のキーを、中止した写し元の文脈から取る。写せなければ `WorkflowDefError`。
 
-    `--carry` を渡したら、写すキーが無くても写し元を確かめる（黙って受けない）。"""
-    keyed = [(s.name, key) for s in snap.stages if s.name in disables for key in s.outputs]
+    `optional_outputs` のキーは写し元にあれば写す。`--carry` を渡したら、写すキーが無くても写し元を確かめる（黙って受けない）。"""
+    disabled = [s for s in snap.stages if s.name in disables]
+    keyed = [(s.name, key) for s in disabled for key in s.outputs if key not in s.optional_outputs]
     if carry is None:
         if not keyed:
             return {}
@@ -589,7 +563,7 @@ def _carried(a: argparse.Namespace, snap: stages.Snapshot, disables: Mapping[str
     missing = [f"{name} の {key}" for name, key in keyed if key not in source]
     if missing:
         raise definition.WorkflowDefError([f"--carry のステートマシンの文脈に無い出力のキー: {', '.join(missing)}"])
-    return {key: source[key] for _, key in keyed}
+    return {key: source[key] for s in disabled for key in s.outputs if key in source}
 
 
 def _new_doc(snap: stages.Snapshot, context: dict[str, Any], enabled: Mapping[str, stages.Enablement]) -> dict[str, Any]:
@@ -847,7 +821,8 @@ def add_stage_target(p: argparse.ArgumentParser, *, reason: bool = True) -> None
         p.add_argument("--reason", required=True)
 
 
-def parser() -> argparse.ArgumentParser:
+def parser(extra: Iterable[Callable[[Any], None]] = ()) -> argparse.ArgumentParser:
+    """`extra` は、上の層が持つサブコマンドを並びへ足す関数（`units_cli.add_parsers`）。"""
     ap = argparse.ArgumentParser(prog=f"ndf {TOOL}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="action", required=True)
     new = sub.add_parser("new", help="スプリントのステートマシンを作る")
@@ -885,6 +860,8 @@ def parser() -> argparse.ArgumentParser:
         "machine_id"
     )  # 受けるのは gate.entry
     add_cwd(sub.choices.values())
+    for add in extra:
+        add(sub)
     return ap
 
 
@@ -993,8 +970,10 @@ def run_main(ap: argparse.ArgumentParser, dispatch: Callable[[argparse.Namespace
         out = dispatch(a, _target_cwd(a))
     except STOPPABLE as exc:
         out = stopped_from(exc)
+    if getattr(a, "cwd", None) is not None:
+        result.carry_cwd(out, _target_cwd(a), (TOOL, "answer"))
     return result.emit(out)
 
 
-def main(argv: list[str]) -> int:
-    return run_main(parser(), _dispatch, argv)
+def main(argv: list[str], extra: Iterable[Callable[[Any], None]] = ()) -> int:
+    return run_main(parser(extra), _dispatch, argv)

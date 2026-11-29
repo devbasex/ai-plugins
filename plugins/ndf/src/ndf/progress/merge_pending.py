@@ -104,8 +104,9 @@ def _stopped_at_merge(report: Mapping[str, Any]) -> bool:
 
 
 def _key(values: Mapping[str, route.Value]) -> list[Any]:
-    """方式を決める値の並び。方式は `repo`・`base`・`remote` だけで決まり、課題の値に依らない。
+    """方式を決める値の並び。方式は `repo`・マージ先（`route.merge_base`）・`remote`・`approved_repo` だけで決まり、課題の値に依らない。
 
     目印に記録しておいた方式が、この試行の値で決めたものかを比べるために使う。
     """
-    return [values.get(k) for k in ("repo", "base", "remote")]
+    held = [values.get("repo"), route.merge_base(values), values.get("remote")]
+    return [*held, values["approved_repo"]] if "approved_repo" in values else held

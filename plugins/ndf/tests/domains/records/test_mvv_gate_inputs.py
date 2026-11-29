@@ -47,8 +47,8 @@ def test_the_flat_plan_input_keeps_todays_outcome(repo: Path, notes: list[tuple[
 
 def test_the_gate_steps_are_steps_of_the_named_stage_documents() -> None:
     for gate_name, step_id in mvv_gate.GATE_STEPS.items():
-        doc = contracts.load_json(f"workflow/stages/{mvv_gate.GATE_STAGES[gate_name]}.json")
-        assert step_id in [name for task in doc["do"] for name in task]
+        docs = [contracts.load_json(f"workflow/stages/{name}.json") for name in mvv_gate.GATE_STAGES[gate_name]]
+        assert any(step_id in [name for task in doc["do"] for name in task] for doc in docs)
 
 
 def test_env_inputs_returns_the_plan_input_unchanged(repo: Path) -> None:
@@ -60,7 +60,7 @@ def test_env_inputs_returns_the_plan_input_unchanged(repo: Path) -> None:
     ("change", "kind"),
     [
         ({"unknown": 1}, "invalid"),
-        ({"design_pr": 4}, "invalid"),
+        ({"pr": 4}, "invalid"),
         ({"pace": "slow"}, "invalid"),
         ({"mode": None}, "input_missing"),
     ],
@@ -181,9 +181,7 @@ def test_both_entrypoints_judge_the_same_pr_with_the_same_input(
     out_file.write_text(json.dumps({"steps": [], "summary": "用意した", "outputs": {"worktree": str(repo), "branch": "design/x"}}))
     assert command.main(["finish", tid, "作業場所の用意", "--output", str(out_file), "--reason", "手で"]) == 0
     # 文脈の design_pr は判定する PR と違っても読まない（両方とも worktree のブランチの PR を判定する）
-    out_file.write_text(
-        json.dumps({"steps": [], "summary": "設計", "outputs": {"design_pr": 99, "mvv_gate": mm.gate_outcome("design", None, False, [])}})
-    )
+    out_file.write_text(json.dumps({"steps": [], "summary": "設計", "outputs": {"design_pr": 99}}))
     assert command.main(["finish", tid, "設計", "--output", str(out_file), "--reason", "手で"]) == 0
     capsys.readouterr()
     monkeypatch.setattr(cli, "_hub", _hub(5, DOCS))
@@ -198,7 +196,7 @@ def test_both_entrypoints_judge_the_same_pr_with_the_same_input(
     by_machine = _cli_gate(repo, capsys, "design", "--machine", tid)
     monkeypatch.setenv("NDF_STAGE_INPUT", json.dumps(seen[0]))
     by_env = _cli_gate(repo, capsys, "design")
-    assert seen[0] == seen[1] and "design_pr" not in seen[0]
+    assert seen[0] == seen[1] and seen[0]["design_pr"] == 99 and {n for n, _ in notes} == {5}
     # 今回のコメントの URL だけが違う（どちらの起動もコメントを 1 件書く）
     same = [{**out["outputs"]["mvv_gate"], "note_url": None} for out in (by_machine, by_env)]
     assert same[0] == same[1] and by_env["outputs"]["mvv_gate"]["skip"] is True
@@ -329,7 +327,7 @@ def test_expect_pr_without_the_pr_in_the_context_is_input_missing(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.chdir(repo)
-    assert command.main(["new", "s1", "--mode", "standard", "--issues", "3959", "--pace", "fast"]) == 0
+    assert command.main(["new", "s1", "--mode", "light", "--issues", "3959", "--pace", "fast"]) == 0
     tid = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["metrics"]["machine_id"]
     monkeypatch.delenv("NDF_STAGE_INPUT", raising=False)
     _no_judging(monkeypatch)

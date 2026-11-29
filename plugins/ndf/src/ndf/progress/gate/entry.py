@@ -42,7 +42,8 @@ from ndf.contracts.worker_kinds import (
     work_kinds,
 )
 from ndf.core import branch_strategy, route
-from ndf.progress import command, invoke, model, run, store
+from ndf.progress import command, invoke, model, run, store, units_cli
+from ndf.progress.gate import design
 from ndf.progress.gate.answering import (
     Answer,
     Observe,
@@ -60,10 +61,12 @@ from ndf.progress.gate.answering import (
 from ndf.progress.gate.asking import (
     RELEASE_GATE,
     TOOL,
+    Question,
     Target,
     gate_result,
     present_material,
     question,
+    waiting,
 )
 from ndf.progress.gate.records import answers, approved_head
 from ndf.progress.gate.release import request_release, take_reply
@@ -87,6 +90,9 @@ def present(
     # その head の資料があり、提示した対象も変わっていなければ、書き直さない（#3959）
     first = question(v, m, repo=repo)
     seen = observe(first)
+    why = design.outdated(v, first, seen)
+    if why is not None:
+        return _restart(st, v, first, out, why)
     asked = replace(first, target=replace(seen, material=None))
     # 資料・そのハッシュ・提示の識別子（リリースのリクエストの ID に使う）は、同じ排他の中でまとめて受け取る
     path, sha, held = present_material(st.root, v, asked, private=st.private)
@@ -100,6 +106,21 @@ def present(
     if sent is not None:
         metrics["release_request"] = sent
     return command.with_warnings(gate_result(q, metrics, path), before=warned)
+
+
+def _restart(st: store.Store, v: run.View, q: Question, out: Mapping[str, Any], why: str) -> dict[str, Any]:
+    """承認の記録が今の PR に当てられないので、資料を出さずに工程の先頭へ戻し、`ndf progress next` を案内する（#3702）。
+
+    読んだ後に待ちが変わっていれば何も書かない。"""
+
+    def build(now: run.View) -> list[model.EventDraft]:
+        held = waiting(now)
+        return design.reset(now, held, why) if held is not None and held.id == q.id else []
+
+    run.append(st, v.machine_id, build)
+    summary = f"{why}。承認資料は出さず、{design.RESTARTED}"
+    got = result.result(TOOL, result.OK, summary, metrics=out.get("metrics"), next=result.command("progress", "next", v.machine_id))
+    return command.with_warnings(got, before=list(out["warnings"]) if "warnings" in out else [])
 
 
 # --- サブコマンド ndf answer ----------------------------------------------------------------------------
@@ -560,6 +581,7 @@ def parser() -> argparse.ArgumentParser:
         help="利用者に示した承認資料を識別する値。提示時に承認対象の PR が特定され、routes にこの値が入っている場合は必須。提示時のコマンドから値をそのまま渡す（資料を出し直すと変わる）",
     )
     ap.add_argument("--drop", type=int, nargs="*", default=[], help="設計承認ゲートで外す課題の番号")
+    command.add_cwd([ap])
     return ap
 
 
@@ -654,14 +676,26 @@ def main(argv: list[str]) -> int:
     return command.run_main(parser(), lambda a, cwd: command.with_store(cwd, _cmd_give, a), argv)
 
 
+def _progress_units(argv: list[str]) -> int:
+    """`ndf progress units`。`ndf progress next` と同じ `Env` を `units_cli` へ渡す。"""
+    env = lane_env(run.Env(facts=command.facts_of))
+    return command.run_main(
+        command.parser((units_cli.add_parsers,)),
+        lambda a, cwd: units_cli.handle_units(run.with_env(a, env), cwd),
+        argv,
+    )
+
+
 def progress_main(argv: list[str]) -> int:
     """サブコマンド `ndf progress`（サブコマンドの表の `progress` の行が `ndf.progress.gate.progress_cli` を指す）。
 
     `reread` は承認ゲートの待ちの出し直し（#4446）。工程を流すサブコマンド（next・wait・answer・resync・work・show）は、スプリントの完了と同じトランザクションでレーンの行を
-    終える `Env`（`lane_env`。決定 17）で流す。ほか（new・disable など）は `command` へ渡す。P1b（`run`）はレーンを読まない
+    終える `Env`（`lane_env`。決定 17）で流し、`units`（`units_cli`）にも同じ `Env` を渡す。ほか（new・disable など）は `command` へ渡す。P1b（`run`）はレーンを読まない
     """
     if argv and argv[0] in run.COMMANDS:
         return command.run_main(run.parser(), lambda a, cwd: command.with_store(cwd, _progress, a), argv)
     if argv and argv[0] == "reread":
         return command.run_main(reread_parser(), lambda a, cwd: command.with_store(cwd, _cmd_reread, a), argv[1:])
-    return command.main(argv)
+    if argv and argv[0] == "units":
+        return _progress_units(argv)
+    return command.main(argv, (units_cli.add_parsers,))

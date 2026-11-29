@@ -9,8 +9,8 @@ from typing import Any
 import pytest
 
 from ndf.adapters import publish
-from ndf.adapters.github import PUBLIC, GitHub, GitHubError, Viewer
-from ndf.adapters.github_pulls import PER_PAGE
+from ndf.adapters.github import GitHub, GitHubError, Viewer
+from ndf.adapters.github_pulls import PER_PAGE, PUBLIC
 from ndf.domains.crossreview import leftover, leftover_decide, report_decide, store
 from ndf.domains.crossreview.leftover_decide import Filed, Listed
 

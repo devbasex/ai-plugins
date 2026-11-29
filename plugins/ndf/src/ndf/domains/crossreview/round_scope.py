@@ -1,13 +1,13 @@
 """差分の起点に使える前のラウンドの head を git で確かめる（記録が今回の条件に合うかは `scope_decide`）。
 
-実装の PR の起点は `read_since`（相手役・読んだ PR・履歴だけを照らす。#3780）、設計の PR の起点は `previous_head`
+実装の PR の起点は `read_since`（相手役・読んだ PR・比較元のブランチ・履歴だけを照らす。#3780・#3702）、設計の PR の起点は `previous_head`
 （比較基点・重点・MVV なども照らす）が決める。`run` と `review-scope` は同じ関数を使う。範囲と文書の指摘の重要度の
 制限（#4285）は同じ head を使う。別の条件で決まると、全差分を読み直す相手役に「前に読んだ文」の制限がかかる。
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import git
@@ -71,6 +71,38 @@ def line_origin(g: git.Git, state: Mapping[str, Any], head: str, confirmed: Opti
     """線引きの起点（相手役の全員が結果を返した最後のラウンドの比較基点と head。#3780）。読んだ顔ぶれと PR は問わないので、
     読んでいない相手役がいて全差分を読むラウンドにも残る。`confirmed` は差分の起点の head（`read_origin` が確かめ済み）。"""
     return read_origin(g, state, scope_decide.Basis(), head, confirmed)
+
+
+def reviewed(g: git.Git, state: Mapping[str, Any], basis: scope_decide.Basis, every_section: bool) -> set[str]:
+    """今の起動で引き継げる詳細レビューの記録（`scope_decide.reviewed_for`）。`run` と `review-scope` の両方がこれを呼ぶ。
+    git を起動するのは、詳細レビューを求める起動（`every_section`。設計の PR）で、記録の起点が今の起点と違い、引き継ぐ候補が
+    あるときだけである（PR 4638 の r4-2・r5-1・r6-2）。ほかの起動は範囲に記録を使わないので、起点が違えば本文を比べずに外す。"""
+    if not every_section:
+        return scope_decide.reviewed_for(state, basis)
+    return scope_decide.reviewed_for(state, basis, lambda start, now, kept: _base_texts(g, start, now, kept))
+
+
+def _base_texts(g: git.Git, start: str, now: str, kept: Collection[str]) -> Optional[dict[str, tuple[Optional[str], Optional[str]]]]:
+    """2 つの起点の間で変わったファイルのうち、`kept` のセクションを含む文書の、両方の起点の本文。変わったファイルの名前と
+    変わり方を 1 回、該当する文書があればその本文を 1 回読む（git の起動は 1〜2 回）。`review-scope` と同じく手元のオブジェクト
+    だけを読み、部分クローンで欠けた blob をリモートから取得しない（PR 4638 の r1-8）。どちらかの起点が手元に無い・変わり方から
+    あるはずの本文が欠けているなどで読めなければ None（記録を引き継がずに詳細レビューへ回す）。"""
+    local = git.Git.offline(g.cwd)
+    try:
+        fields = local.diff_between(start, now, "--name-status", "-z", changes.NO_RENAMES, "--no-relative").split("\0")
+        status = dict(zip(fields[1::2], fields[0::2]))
+        paths = [p for p in status if p and any(s.startswith(f"{p}#") for s in kept)]
+        if not paths:
+            return {}
+        got = local.blobs(*(f"{c}:{p}" for p in paths for c in (start, now)))
+    except git.GitError:  # noqa: NDF401 外部コマンド: 起点が手元に無いなどで読めなければ、引き継がずに詳細レビューへ回す
+        return None
+    for i, p in enumerate(paths):
+        # 追加（A）なら記録の起点に、削除（D）なら今の起点に本文が無い。ほかに無い本文は手元に無い blob なので、無いファイルと読まない
+        if (got[2 * i] is None) != (status[p] == "A") or (got[2 * i + 1] is None) != (status[p] == "D"):
+            return None
+    text = [b.decode("utf-8", errors="replace") if b is not None else None for b in got]
+    return {p: (text[2 * i], text[2 * i + 1]) for i, p in enumerate(paths)}
 
 
 def descended(g: git.Git, scope: scope_decide.Scope, head: str) -> scope_decide.Scope:

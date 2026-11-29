@@ -177,7 +177,7 @@ def _read_span(row: Mapping[str, Any]) -> Optional[tuple[str, int, int, int]]:
     return path, start, count, total
 
 
-def _covers(ranges: list[tuple[int, int, int]]) -> bool:
+def _spans_whole_file(ranges: list[tuple[int, int, int]]) -> bool:
     """読んだ範囲（最初の行・行の数・ファイルの行の数）を合わせると、1 行目から最後の行まで途切れないか。"""
     need = 1
     for start, count, _ in sorted(ranges):
@@ -195,7 +195,7 @@ def whole_reads(lines: Iterable[str], workdir: Path) -> frozenset[Path]:
         found = _read_span(_stream_row(line))
         if found is not None:
             ranges.setdefault(found[0], []).append(found[1:])
-    return frozenset(Path(os.path.normpath(Path(workdir, path))) for path, got in ranges.items() if _covers(got))
+    return frozenset(Path(os.path.normpath(Path(workdir, path))) for path, got in ranges.items() if _spans_whole_file(got))
 
 
 def _recordable_row(row: Mapping[str, Any]) -> Optional[dict[str, Any]]:

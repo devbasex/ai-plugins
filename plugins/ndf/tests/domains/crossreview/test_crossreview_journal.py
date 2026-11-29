@@ -105,7 +105,7 @@ def test_apply_fix_takes_decided_outcomes_and_ignores_unknown_ids() -> None:
             "round": 2,
             "outcome": fin.SKIPPED,
             "reason": "後で",
-            "by": "rebuild",
+            "by": "handed",
             "defer": "filed",
         },
     ]

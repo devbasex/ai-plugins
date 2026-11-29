@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -17,12 +18,22 @@ import strategy_fixture
 from ndf.adapters import git, github
 from ndf.contracts import result
 from ndf.core import durable
+from ndf.core.plan import review_units_decide, units_files
+from ndf.core.plan import units_decide as ud
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import runner as plan_runner
 from ndf.core.plan.review_units_decide import Unit
-from ndf.progress import issue_values, plan_runs, units_invoke
+from ndf.progress import (
+    design_record,
+    issue_values,
+    plan_runs,
+    units_flow,
+    units_invoke,
+)
 from ndf.progress.plan_runs import StageRun
-from ndf.progress.units_invoke import RoundState
+from ndf.progress.units_flow import RoundState
+
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
 
 BRANCH = "sprint/s1"
 PROJECT = {"ci": {"required_checks": ["pytest"]}}
@@ -364,10 +375,10 @@ def test_the_round_state_reads_the_latest_round_with_a_run_record(tmp_path):
     unit_dir = tmp_path / "u"
     _round(unit_dir, 1, _stopped_at("review"))
     second = _round(unit_dir, 2, result.result("plan", result.OK, "通った"), reviewed_head="a" * 40 + "\n", stopped_head="b" * 40)
-    (second / units_invoke.MERGE_FILE).write_text(json.dumps({"kind": "ci_pending"}), encoding="utf-8")
+    (second / units_flow.MERGE_FILE).write_text(json.dumps({"kind": "ci_pending"}), encoding="utf-8")
     (unit_dir / "3").mkdir()  # 記録の無い空の回は数えない
 
-    got = units_invoke.round_state(unit_dir)
+    got = units_flow.round_state(unit_dir)
 
     assert got.round_dir == second and got.ran
     assert got.done is not None and got.done["status"] == result.OK
@@ -375,7 +386,7 @@ def test_the_round_state_reads_the_latest_round_with_a_run_record(tmp_path):
 
 
 def test_the_round_state_without_rounds_points_at_the_first_round(tmp_path):
-    got = units_invoke.round_state(tmp_path / "u")
+    got = units_flow.round_state(tmp_path / "u")
 
     assert got == RoundState(tmp_path / "u" / "1", False, None, None, None, None)
 
@@ -383,7 +394,7 @@ def test_the_round_state_without_rounds_points_at_the_first_round(tmp_path):
 def test_the_round_state_of_an_interrupted_round_has_no_result(tmp_path):
     first = _round(tmp_path / "u", 1, None)
 
-    got = units_invoke.round_state(tmp_path / "u")
+    got = units_flow.round_state(tmp_path / "u")
 
     assert got.round_dir == first and got.ran and got.done is None and got.stopped_head is None
 
@@ -406,6 +417,7 @@ OK_DONE = result.result("plan", result.OK, "通った")
         (_state(None, ran=False), HEAD, True, ("run", False, None)),
         (_state(OK_DONE, merge="ci_pending", reviewed=HEAD, stopped_head=HEAD), HEAD, True, ("merge", False, None)),
         (_state(OK_DONE, merge="infra_wait", reviewed=HEAD, stopped_head=HEAD), HEAD, True, ("merge", False, None)),
+        (_state(OK_DONE, reviewed=HEAD), HEAD, True, ("merge", False, None)),
         # マージを待つ回でも、HEAD がレビューした HEAD と違えばレビューからやり直す
         (_state(OK_DONE, merge="ci_pending", reviewed=OTHER, stopped_head=OTHER), HEAD, True, ("run", True, "test")),
         (_state(OK_DONE, merge="refused", reviewed=HEAD, stopped_head=HEAD), HEAD, True, ("run", True, "push")),
@@ -419,6 +431,8 @@ OK_DONE = result.result("plan", result.OK, "通った")
         (_state(_stopped_at("ci"), stopped_head=HEAD), HEAD, True, ("run", False, None)),
         (_state(_stopped_at("test"), stopped_head=OTHER), HEAD, True, ("run", False, None)),
         (_state(_stopped_at("work"), stopped_head=None), HEAD, True, ("run", False, None)),
+        # 実装のプランの確かめで止まった回は、後のステップから始めずに確かめから流し直す（#3702）
+        (_state(_stopped_at("guard"), stopped_head=OTHER), HEAD, True, ("run", False, None)),
         (_state(None), HEAD, True, ("run", False, None)),
         (_state(result.result("plan", result.GATE, "待つ")), HEAD, True, ("run", False, None)),
     ],
@@ -426,6 +440,7 @@ OK_DONE = result.result("plan", result.OK, "通った")
         "回が無い",
         "CI の待ちでマージだけ",
         "基盤の待ちでマージだけ",
+        "成功の後の中断でマージだけ",
         "マージの待ちで HEAD が違う",
         "マージを拒まれ HEAD が同じ",
         "マージを拒まれ HEAD が違う",
@@ -438,11 +453,327 @@ OK_DONE = result.result("plan", result.OK, "通った")
         "テストより後で止まり HEAD が同じ",
         "テストで止まった",
         "作業で止まった",
+        "実装のプランの確かめで止まった",
         "結果の無い中断",
         "承認の待ち",
     ],
 )
 def test_resume_of_follows_the_table(state, head, local_tests, expected):
-    got = units_invoke.resume_of(state, head, local_tests)
+    got = units_flow.resume_of(state, head, local_tests)
 
     assert (got.action, got.new_round, got.start) == expected
+
+
+# --- 単位のファイルから流す（#3702） --------------------------------------------------------------
+
+UNIT_FILE_PATH = "issues/issue-3-plan.units.json"
+LIMITS = ud.Limits(target=400, max=1000)
+CRITERIA = {3: 2, 4: 1}
+FILE_PLAN = """# 3: 実装計画
+
+## タスク分解
+
+### Task 1: 読む
+- 読み手の本文
+
+### Task 2: 書く
+- 書き手の本文
+
+#### 注意
+- 書き手の注意
+
+### Task 3: 下ごしらえ
+- 下ごしらえの本文
+
+## レビューの単位
+"""
+
+
+def _task(tid: str, *after: str, criteria=(), lines: int = 10) -> dict:
+    return {"id": tid, "title": tid, "files": [f"src/{tid}.py"], "lines": lines, "criteria": list(criteria), "after": list(after)}
+
+
+def _unit_doc(lines: int = 10) -> dict:
+    """単位 2 つ。ファイルの並びは「書き手」が先だが、「書き手」は「読み手」を先に要る。読み手の中では T3 が T1 に先立つ。"""
+    return {
+        "version": 1,
+        "issues": [3],
+        "tasks": [_task("T1", "T3", criteria=["3:1"]), _task("T2", "T1", criteria=["3:2"], lines=lines), _task("T3")],
+        "units": [
+            {"name": "書き手", "tasks": ["T2"], "after": [{"unit": "読み手", "reason": "読んだ値を書く"}]},
+            {"name": "読み手", "tasks": ["T1", "T3"], "after": []},
+        ],
+    }
+
+
+def _commit_files(repo: Path, doc: dict | None = None, plan: str = FILE_PLAN) -> str:
+    (repo / "issues").mkdir(exist_ok=True)
+    (repo / PLAN).write_text(plan, encoding="utf-8")
+    if doc is not None:
+        (repo / UNIT_FILE_PATH).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    _git(repo, "add", "issues")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "units")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _approval(repo: Path, head: str, work_root: Path, *, omitted=(4,), context_omitted=None) -> plan_runs.SprintPlan:
+    """コミット `head` を確かめて承認した記録を持つスプリントの状態（記録の形は `design_record.build`）。"""
+    report = units_files.check(units_files.Tree(repo, head), [3, 4], list(omitted), LIMITS, CRITERIA, False)
+    assert units_files.stop_findings(report) == []
+    units = units_files.design_units_of(report, head, BRANCH, [3, 4], LIMITS)
+    record = design_record.build({"repo": "o/r", "pr": 1, "head": head, "base": "main"}, units)
+    held = tuple(omitted if context_omitted is None else context_omitted)
+    context = {"issues": [3, 4], "plan_omitted": list(held)}
+    return plan_runs.SprintPlan(
+        required=True,
+        record=record,
+        differences=lambda tree: design_record.mismatches(record, tree, context),
+        omitted=held,
+        new_definition=True,
+        work_root=work_root,
+    )
+
+
+def _with(run: StageRun, sprint_plan: plan_runs.SprintPlan) -> StageRun:
+    return replace(run, sprint=sprint_plan)
+
+
+def _stopped(run: StageRun, work: Path, repo: Path) -> plan_runs.UnitsStopped:
+    with pytest.raises(plan_runs.UnitsStopped) as raised:
+        units_invoke.prepare(run, work, repo)
+    assert not (work / issue_values.UNITS_FILE).exists()
+    return raised.value
+
+
+def test_the_lineup_from_files_follows_the_merge_order_and_keeps_the_tasks_of_each_unit():
+    two = {**_unit_doc(), "issues": [3, 5]}
+    two["tasks"] = [{**t, "issue": 5 if t["id"] == "T2" else 3} for t in two["tasks"]]
+    files = [ud.parse(two, "issues/issue-3-5-plan.units.json"), ud.single(4)]
+    views = ud.judge(files, LIMITS, {3: 2, 4: 1, 5: 1}, propose=False).views
+
+    reader, omitted, writer = units_files.lineup_from_files(views, files)
+
+    assert (reader.name, reader.issue, reader.plan, reader.supplemented) == ("読み手", 3, "issues/issue-3-5-plan.md", False)
+    assert reader.tasks == (3, 1) and reader.task_ids == (("T3", 3), ("T1", 3))
+    assert reader.criteria == ((3, 1),) and reader.after == ()
+    assert (omitted.name, omitted.issue, omitted.plan, omitted.supplemented, omitted.tasks) == ("issue-4", 4, "", True, ())
+    assert (writer.name, writer.issue, writer.after) == ("書き手", 5, ("3:読み手",))
+    assert reader.merge < omitted.merge < writer.merge
+
+
+def test_unit_files_replace_the_table_and_an_issue_without_one_becomes_its_own_unit(sprint, tmp_path):
+    head = _commit_files(sprint, _unit_doc())
+    work = tmp_path / "w"
+
+    got = units_invoke.prepare(_run(sprint), work, sprint)
+
+    assert got is not None and got.source == head
+    assert [(u.name, u.issue, u.supplemented) for u in got.units] == [("読み手", 3, False), ("issue-4", 4, True), ("書き手", 3, False)]
+    assert units_invoke._held_lineup(_units_file(work)) == got._replace(bodies=None)
+    assert _remote_head(sprint) == head
+
+
+def test_a_sprint_made_after_this_change_stops_when_a_table_has_no_unit_file(sprint, tmp_path):
+    _commit_plan(sprint, PLAN_WITH_UNITS)
+    run = _with(_run(sprint), plan_runs.SprintPlan(new_definition=True))
+
+    stopped = _stopped(run, tmp_path / "w", sprint)
+
+    assert stopped.kind == "invalid" and "単位のファイル" in stopped.detail
+
+
+def test_a_table_beside_unit_files_of_other_issues_stops_instead_of_joining_it_into_one_unit(sprint, tmp_path):
+    _commit_files(sprint, _unit_doc())
+    (sprint / "issues" / "issue-4-plan.md").write_text(PLAN_WITH_UNITS, encoding="utf-8")
+    _git(sprint, "add", "issues")
+    _git(sprint, "commit", "-q", "-m", "plan 4")
+
+    stopped = _stopped(_run(sprint), tmp_path / "w", sprint)
+
+    assert stopped.kind == "invalid" and "#4" in stopped.detail
+
+
+def test_an_uncommitted_unit_file_stops(sprint, tmp_path):
+    (sprint / "issues").mkdir()
+    (sprint / UNIT_FILE_PATH).write_text(json.dumps(_unit_doc()), encoding="utf-8")
+
+    stopped = _stopped(_run(sprint), tmp_path / "w", sprint)
+
+    assert stopped.kind == "precondition" and UNIT_FILE_PATH in stopped.detail
+
+
+@pytest.mark.parametrize(
+    ("doc", "plan", "word"),
+    [
+        (_unit_doc(lines=1001), FILE_PLAN, "U6"),
+        ({"version": 1}, FILE_PLAN, UNIT_FILE_PATH),
+        (_unit_doc(), FILE_PLAN.replace("### Task 3: 下ごしらえ", "### 下ごしらえ"), "Task 3"),
+    ],
+    ids=["上限を超える", "形が違う", "タスクの本文が無い"],
+)
+def test_unit_files_that_fail_the_check_stop(sprint, tmp_path, git_calls, doc, plan, word):
+    _commit_files(sprint, doc, plan)
+
+    stopped = _stopped(_run(sprint), tmp_path / "w", sprint)
+
+    assert stopped.kind == "invalid" and word in stopped.detail
+    assert [c for c in git_calls if c[0] == "push"] == []
+
+
+def test_an_approval_without_a_record_stops_before_touching_the_remote(sprint, tmp_path, git_calls):
+    run = _with(_run(sprint), plan_runs.SprintPlan(required=True, new_definition=True))
+
+    stopped = _stopped(run, tmp_path / "w", sprint)
+
+    assert stopped.kind == "precondition" and "ndf progress restore" in stopped.detail
+    assert [c for c in git_calls if c[0] in ("fetch", "push")] == []
+
+
+def test_approved_omitted_plans_flow_as_one_unit_per_issue(sprint, tmp_path):
+    head = _commit_files(sprint, plan=PLAN_WITHOUT_UNITS)
+    run = _with(_run(sprint), _approval(sprint, head, tmp_path, omitted=(3, 4)))
+
+    got = units_invoke.prepare(run, tmp_path / "w", sprint)
+
+    assert got is not None and [(u.name, u.supplemented) for u in got.units] == [("issue-3", True), ("issue-4", True)]
+    assert _Hub.read == []
+
+
+def test_the_approved_documents_must_be_in_the_sprint_branch(sprint, tmp_path):
+    start = _git(sprint, "rev-parse", "HEAD")
+    head = _commit_files(sprint, _unit_doc())
+    approval = _approval(sprint, head, tmp_path)
+    # 承認した中身が、記録の head を祖先に持たない別のコミットとしてスプリントブランチに載った
+    _git(sprint, "reset", "-q", "--hard", start)
+    taken = _commit_files(sprint, _unit_doc(), FILE_PLAN + "\n")
+    _git(sprint, "push", "-q", "-f", "origin", f"HEAD:refs/heads/{BRANCH}")
+
+    stopped = _stopped(_with(_run(sprint), approval), tmp_path / "w", sprint)
+
+    assert stopped.kind == "precondition" and head in stopped.detail
+
+    # 承認した文書を送ったコミットの記録があれば通る
+    (tmp_path / "design-sync.json").write_text(json.dumps({"record_head": head, "commit": taken}), encoding="utf-8")
+
+    assert units_invoke.prepare(_with(_run(sprint), approval), tmp_path / "w", sprint) is not None
+
+
+@pytest.mark.parametrize("change", ["中身", "消す", "省いた課題"])
+def test_a_change_after_the_approval_stops(sprint, tmp_path, git_calls, change):
+    head = _commit_files(sprint, _unit_doc())
+    approval = _approval(sprint, head, tmp_path, context_omitted=() if change == "省いた課題" else None)
+    if change == "中身":
+        _commit_files(sprint, _unit_doc(lines=11))
+    elif change == "消す":
+        _git(sprint, "rm", "-q", UNIT_FILE_PATH, PLAN)
+        _git(sprint, "commit", "-q", "-m", "rm")
+
+    stopped = _stopped(_with(_run(sprint), approval), tmp_path / "w", sprint)
+
+    assert stopped.kind == "refused" and "承認" in stopped.detail
+    assert [c for c in git_calls if c[0] == "push"] == []
+
+
+def test_the_unit_instruction_holds_the_approved_task_bodies_in_dependency_order(sprint, tmp_path, monkeypatch):
+    head = _commit_files(sprint, _unit_doc())
+    approval = _approval(sprint, head, tmp_path)
+    # 承認の後に本文を書き換え、実際の行数を足す（どちらも開始は止めない）
+    done = _unit_doc()
+    done["units"][1]["actual_lines"] = 12
+    _commit_files(sprint, done, FILE_PLAN.replace("読み手の本文", "承認していない本文"))
+    work = tmp_path / "w"
+    found = units_invoke.prepare(_with(_run(sprint), approval), work, sprint)
+    assert found is not None and found.source == head
+    monkeypatch.setattr(issue_values, "issue_values", lambda *a, **k: {})
+    # 開始前の確かめで読んだ本文を引き継ぎ、起動のために読み直さない
+    monkeypatch.setattr(units_files, "task_texts", lambda *a: pytest.fail("本文を読み直した"))
+    ctx = units_invoke._unit_context(_run(sprint), work, sprint, found)
+
+    run = units_invoke.unit_run(ctx, found.units[0], sprint, tmp_path / "round", None)
+
+    text = Path(run.env_extra[units_invoke.UNIT_FILE_ENV]).read_text(encoding="utf-8")
+    assert "Task 3（課題 #3）、Task 1（課題 #3）" in text
+    assert text.index("下ごしらえの本文") < text.index("読み手の本文")
+    assert "承認していない本文" not in text and "書き手の本文" not in text
+    assert run.overrides["acceptance"] == ["--issue", "3", "--criteria", "3:1"]
+
+
+def test_the_task_bodies_are_cut_at_the_next_task():
+    bodies = review_units_decide.task_bodies(FILE_PLAN)
+
+    assert sorted(bodies) == [1, 2, 3]
+    assert bodies[2] == "### Task 2: 書く\n- 書き手の本文\n\n#### 注意\n- 書き手の注意"
+    assert bodies[3] == "### Task 3: 下ごしらえ\n- 下ごしらえの本文"
+
+
+def test_a_task_heading_that_appears_twice_has_no_body():
+    plan = FILE_PLAN.replace("### Task 2: 書く", "### Task 1: 書く")
+
+    assert review_units_decide.task_bodies(plan)[1] is None
+
+
+# --- 単位のファイルからの読み取り（`_units_from_files`）の 2 経路 -----------------------------------------------
+
+
+def _from_files(repo: Path, sprint_plan: plan_runs.SprintPlan, counted, plans=()):
+    g = git.Git(repo)
+    return units_invoke._units_from_files(g, g.toplevel(), sprint_plan, [3, 4], list(plans), counted)
+
+
+def test_units_from_files_without_approval_reads_the_start_head_and_counts_the_criteria(sprint):
+    head = _commit_files(sprint, _unit_doc())
+    asked: list[list[int]] = []
+
+    units, source, checked, bodies = _from_files(sprint, plan_runs.SprintPlan(), lambda ns: asked.append(list(ns)) or dict(CRITERIA))
+
+    assert asked == [[3, 4]]
+    assert source == head and checked == head
+    assert [(u.name, u.issue, u.supplemented) for u in units] == [("読み手", 3, False), ("issue-4", 4, True), ("書き手", 3, False)]
+    assert bodies == {
+        units_files.unit_key(3, "読み手"): ["### Task 3: 下ごしらえ\n- 下ごしらえの本文", "### Task 1: 読む\n- 読み手の本文"],
+        units_files.unit_key(3, "書き手"): ["### Task 2: 書く\n- 書き手の本文\n\n#### 注意\n- 書き手の注意"],
+    }
+
+
+def test_units_from_files_with_approval_reads_bodies_at_the_record_head_without_counting(sprint, tmp_path):
+    head = _commit_files(sprint, _unit_doc())
+    approval = _approval(sprint, head, tmp_path)
+    later = _commit_files(sprint, _unit_doc(), FILE_PLAN.replace("読み手の本文", "承認していない本文"))
+
+    units, source, checked, bodies = _from_files(sprint, approval, lambda ns: pytest.fail("記録があるのに数え直した"))
+
+    assert source == head and checked == later
+    assert [(u.name, u.supplemented) for u in units] == [("読み手", False), ("issue-4", True), ("書き手", False)]
+    assert bodies[units_files.unit_key(3, "読み手")][1] == "### Task 1: 読む\n- 読み手の本文"
+
+
+def test_units_from_files_with_approval_judges_by_the_limits_of_the_record(sprint, tmp_path):
+    head = _commit_files(sprint, _unit_doc())
+    approval = _approval(sprint, head, tmp_path)
+    record = {**approval.record, "limits": {"target": 1, "max": 5}}
+
+    with pytest.raises(plan_runs.UnitsStopped) as raised:
+        _from_files(sprint, replace(approval, record=record), lambda ns: pytest.fail("数え直した"))
+
+    assert raised.value.kind == "invalid" and raised.value.detail.startswith("単位のファイルが確かめを通らない: ")
+
+
+def test_units_from_files_without_approval_judges_by_the_counted_criteria(sprint):
+    _commit_files(sprint, _unit_doc())
+
+    with pytest.raises(plan_runs.UnitsStopped) as raised:
+        _from_files(sprint, plan_runs.SprintPlan(), lambda ns: {3: 1, 4: 1})
+
+    assert raised.value.kind == "invalid" and raised.value.detail.startswith("単位のファイルが確かめを通らない: ")
+    assert "3:2" in raised.value.detail
+
+
+def test_units_from_files_turns_an_unreadable_file_into_an_invalid_stop(sprint):
+    _commit_files(sprint, _unit_doc())
+    plans = [review_units_decide.PlanDoc("issues/issue-4-plan.md", {4}, PLAN_WITH_UNITS)]
+
+    with pytest.raises(plan_runs.UnitsStopped) as raised:
+        _from_files(sprint, plan_runs.SprintPlan(), lambda ns: dict(CRITERIA), plans)
+
+    assert raised.value.kind == "invalid" and raised.value.detail.startswith("単位のファイルを読めない: ")
+    assert "#4" in raised.value.detail

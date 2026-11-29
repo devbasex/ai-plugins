@@ -36,8 +36,6 @@ FINDINGS_SHAPE = (
 # 既存のコメント 1 件と全体の字数の上限
 REMARK_CHARS = "cross-review.remark-chars"
 REMARKS_TOTAL = "cross-review.remarks-total"
-# 判定待ちの記録のうち、前のバージョンが持たないことのあるキー（欠けた記録は使わない）
-PENDING_KEYS = frozenset(("handed", "unread", "full_seats"))
 
 
 class ReviewingRun(seats.SeatRun, Protocol):
@@ -282,9 +280,9 @@ def pending(run: ReviewingRun, record: Mapping[str, Any], prep: Prepared, got: R
 def kept(run: ReviewingRun, round_no: int, prep: Prepared, basis: scope_decide.Basis) -> Optional[Reviewed]:
     """判定待ちで残ったラウンドが、今回のラウンドと同じ番号・head・範囲・詳細レビューを求めるセクション・足すべき内容で、
     `basis` に合えば、その相手役の結果と席を返す。合わなければ None。返す結果の `unread` は結果の無い席で、呼び手がその席だけを
-    起動する（空なら相手役を起動しない）。振動の判定の履歴（`run.history`）も、保存してあれば戻す（持たない記録も、相手役の結果は使う）。キー（`PENDING_KEYS`）の欠けた前のバージョンの記録は合わないとする。"""
+    起動する（空なら相手役を起動しない）。振動の判定の履歴（`run.history`）も、保存してあれば戻す（持たない記録も、相手役の結果は使う）。前のバージョンが持たないことのあるキー（`handed`・`unread`・`full_seats`）の欠けた記録は合わないとする。"""
     held = run.data.get(store.PENDING_REVIEW)
-    if not isinstance(held, Mapping) or not PENDING_KEYS <= held.keys():
+    if not isinstance(held, Mapping) or not {"handed", "unread", "full_seats"} <= held.keys():
         return None
     record = held["record"]
     seated = store.list_of(record, scope_decide.REVIEWERS)

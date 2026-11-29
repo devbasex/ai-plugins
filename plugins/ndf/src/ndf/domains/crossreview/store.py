@@ -30,6 +30,10 @@ ROUNDS = "rounds"
 REVIEWED = "reviewed_sections"
 # `reviewed_sections` のセクションを読んだときの MVV を見分ける値（#4076）
 REVIEWED_MVV = "reviewed_mvv"
+# `reviewed_sections` のセクションを読んだときの比較元のブランチ（PR のマージ先に合わせる起動だけが比べる。#3702）
+REVIEWED_BASE_BRANCH = "reviewed_base_branch"
+# `reviewed_sections` を読んだときの差分の起点（`--base` と HEAD の merge-base の SHA。起点が違えば、2 つの起点で本文が同じセクションだけ引き継ぐ。#3702・PR 4638 の r4-1・r5-1）
+REVIEWED_BASE_COMMIT = "reviewed_base_commit"
 FINDINGS = "findings"
 # 相手役の結果を受け取り、まだラウンドの記録にしていないラウンド（判定役の待ちで中断した打ち直しが使う。#4363）
 PENDING_REVIEW = "pending_review"

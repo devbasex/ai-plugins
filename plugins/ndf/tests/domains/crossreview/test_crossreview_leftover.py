@@ -17,9 +17,9 @@ from ._judge import holding
 from ._repos import Repos
 from .test_crossreview_journal import ITEMS, V11, _told
 from .test_crossreview_mvv import _push_base, mvv_state  # noqa: F401
-from .test_crossreview_ranges import _read_against_target
+from .test_crossreview_ranges import _read_against_target, rewind_target
 from .test_crossreview_run import IMPACT, Fake, _run, _state
-from .test_crossreview_scope import _head, _lines, _write
+from .test_crossreview_new_in_pr import _head, _lines, _write
 
 # a.py の 10 行目だけを変えたラウンド（PR の差分には 2〜13 行目が載る）
 TOUCHED = Touched(frozenset({"a.py"}), {"a.py": frozenset({10})}, {"a.py": frozenset(range(2, 14))})
@@ -574,13 +574,15 @@ def test_issue_3780_the_judge_is_asked_the_kinds_of_an_unchanged_mvv_major(
     assert len(fake.judged) == 2 and fake.calls.count("claude") == fixes
 
 
-@pytest.mark.parametrize(("base", "fixes"), [pytest.param("origin/target", 0, id="same-base"), pytest.param("origin/main", 1, id="added")])
+@pytest.mark.parametrize(("rewound", "fixes"), [pytest.param(False, 0, id="same-base"), pytest.param(True, 1, id="added")])
 def test_issue_3780_a_base_change_that_adds_files_is_not_sorted(
-    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, base: str, fixes: int
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, rewound: bool, fixes: int
 ) -> None:
-    """比較先を変えて新しく PR の変更になったファイルがあるラウンドは、線引きしない。"""
+    """比較基点が動いて新しく PR の変更になったファイルがあるラウンドは、線引きしない。"""
     state_dir, _ = _read_against_target(repos, wt, tmp_path, capsys, monkeypatch)
+    if rewound:
+        rewind_target(repos)
     fake = Fake(state_dir, {"codex": [[_said("古い行の指摘")]], "kiro": []})
-    code, got = _run(capsys, monkeypatch, fake, wt, "--base", base)
+    code, got = _run(capsys, monkeypatch, fake, wt, "--base", "origin/target")
     assert code == 0, got
     assert fake.calls.count("claude") == fixes

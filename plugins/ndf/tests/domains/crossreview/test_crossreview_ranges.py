@@ -42,21 +42,37 @@ def _read_against_target(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeyp
     return state_dir, head
 
 
+def rewind_target(repos: Repos) -> None:
+    """比較先のブランチ `target` の名前はそのままで、先頭を main へ戻す（比較基点のコミットだけが動く）。"""
+    sh(repos.origin, "update-ref", "refs/heads/target", sh(repos.origin, "rev-parse", "main").strip())
+    sh(repos.main, "fetch", "-q", "origin")
+
+
 def test_issue_3780_changed_base_reads_from_the_previous_head_and_the_new_pr_files(
     repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
 ) -> None:
-    """#3780: 比較先を変えた 2 ラウンド目は前の head からの差分を読み、新しく PR の変更になったファイルを足す。"""
+    """#3780: 比較先のブランチの名前が同じで比較基点のコミットが動いた 2 ラウンド目は、前の head からの差分を読み、新しく PR の
+    変更になったファイルを足す。"""
     state_dir, head = _read_against_target(repos, wt, tmp_path, capsys, monkeypatch)
-    record, diff, got = _second_round(capsys, monkeypatch, state_dir, wt)
+    rewind_target(repos)
+    record, diff, got = _second_round(capsys, monkeypatch, state_dir, wt, "--base", "origin/target")
     assert record["scope"] == "since" and "warnings" not in got
     assert "+fix.txt の中身" in diff and "+unread.txt の中身" in diff and "+足した" in diff
     assert "read.txt の中身" not in diff.replace("unread.txt の中身", "")
 
 
+def test_issue_3780_a_changed_base_branch_gives_the_full_diff(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """#3702 に合わせる: 比較先のブランチの名前が変われば、新しい比較先から入った変更を見落とさないよう全差分を読む。"""
+    state_dir, _ = _read_against_target(repos, wt, tmp_path, capsys, monkeypatch)
+    record, diff, _ = _second_round(capsys, monkeypatch, state_dir, wt)
+    assert record["scope"] == "full" and "+read.txt の中身" in diff
+
+
 def test_issue_3780_bases_that_cannot_be_compared_give_the_full_diff(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     state_dir, _ = _read_against_target(repos, wt, tmp_path, capsys, monkeypatch)
+    rewind_target(repos)
     monkeypatch.setattr(changes, "new_in_pr", lambda *a: None)
-    record, diff, got = _second_round(capsys, monkeypatch, state_dir, wt)
+    record, diff, got = _second_round(capsys, monkeypatch, state_dir, wt, "--base", "origin/target")
     assert record["scope"] == "full" and "+read.txt の中身" in diff
     assert any("全差分" in w for w in got["warnings"])
 

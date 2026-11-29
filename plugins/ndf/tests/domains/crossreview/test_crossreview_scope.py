@@ -18,17 +18,26 @@ from .test_crossreview_run import Recording, _run
 A, B = "issues/d.md#セクション A", "issues/d.md#セクション B"
 # ラウンドの記録の比較基点（`--base` と HEAD の merge-base の SHA。PR 3944 の r2-1）。状態ファイルを書く前に本物の SHA へ置き換える
 MB = "<merge-base>"
+# 詳細レビューを `--base origin/main` の比較元と、その merge-base の起点で通した記録（比較元が違う記録は引き継がない。#3702）
+ON_MAIN = {store.REVIEWED_BASE_BRANCH: "main", store.REVIEWED_BASE_COMMIT: MB}
 
 
 def _with_merge_base(data, sha: str):
-    """状態ファイルの中身の `MB` を本物の merge-base の SHA へ置き換え、`run` と同じく既定の相手役をラウンドに記録する
-    （`review-scope` も今回の相手役で決める。PR 3944 の r3-4）。"""
+    """状態ファイルの中身の `MB`（詳細レビューの記録の起点も）を本物の merge-base の SHA へ置き換え、`run` と同じく既定の相手役と `--base origin/main` の
+    比較元のブランチをすべてのラウンドに記録する（`review-scope` も今回の相手役と比較元で決める。PR 3944 の r3-4・PR 4638 の r1-1）。"""
     if isinstance(data, dict) and isinstance(data.get("rounds"), list):
         seats = list(participants.assign())
-        rounds = [{"reviewers": seats, **r} if isinstance(r, dict) else r for r in data["rounds"]]
-        rounds = [{**r, "base": sha} if isinstance(r, dict) and r.get("base") == MB else r for r in rounds]
-        return {**data, "rounds": rounds}
+        rounds = [_on_main(r, seats, sha if r.get("base") == MB else r.get("base")) if isinstance(r, dict) else r for r in data["rounds"]]
+        start = {store.REVIEWED_BASE_COMMIT: sha} if data.get(store.REVIEWED_BASE_COMMIT) == MB else {}
+        return {**data, "rounds": rounds, **start}
     return data
+
+
+def _on_main(r: dict, seats: list[str], base: object) -> dict:
+    """ラウンドの記録に、既定の相手役と比較基点と、MVV を読んだ（比較元の）ブランチ `main` を足す（記録の値を優先する）。
+    比較基点の無い記録には比較基点を足さない。"""
+    mvv = {scope_decide.MVV_BRANCH: "main", **(r.get(scope_decide.MVV) or {})}
+    return {"reviewers": seats, **r, **({"base": base} if base is not None else {}), scope_decide.MVV: mvv}
 
 
 def test_issue_3780_1_a_round_before_the_pr_was_remade_is_not_an_origin() -> None:
@@ -70,6 +79,22 @@ def test_sections_skip_headings_inside_code_blocks() -> None:
     assert scope_decide.sections_of("d.md", text) == ["d.md#題", "d.md#セクション A"]
 
 
+def test_pr_4638_r7_1_setext_headings_are_sections_and_parents() -> None:
+    """PR 4638 の r7-1: 下線の Setext 見出しもセクションと親の見出しに数え、親が変わったセクションは引き継がない。
+    front matter とコードブロックの中の下線は見出しでない。"""
+    text = "---\ntitle: x\n---\n本番\n====\n## 実行手順\n手順\n\n```\n例\n---\n```\n注意\n----\n"
+    assert scope_decide.sections_of("d.md", text) == ["d.md#本番", "d.md#実行手順", "d.md#注意"]
+    before, after = "本番\n====\n## 実行手順\n手順\n", "検証\n====\n## 実行手順\n手順\n"
+    assert scope_decide._changed_sections("d.md", before, after) == {"d.md#本番", "d.md#検証", "d.md#実行手順"}
+
+
+def test_pr_4638_r1_9_headings_follow_commonmark() -> None:
+    """PR 4638 の r1-9: インデントしたコードの直後の `---` は見出しでなく、囲みの中の別種の囲みでコードブロックを閉じない。
+    引用とリストの中の `#` も見出しでない。"""
+    text = "# 題\n\n    コード\n---\n\n````\n```\n# 例\n```\n````\n## B\n> # 引用\n- # 項目\n"
+    assert scope_decide.sections_of("d.md", text) == ["d.md#題", "d.md#B"]
+
+
 def test_issue_3181_design_pr_keeps_the_full_diff_until_every_section_had_a_detailed_review() -> None:
     """#3181: 設計の PR は、詳細レビューを通らないセクションが残る間は 2 ラウンド目以降も全差分を見る。"""
     got = scope_decide.review_scope(True, 2, "abc1234", [A, B], {A})
@@ -93,7 +118,8 @@ def test_issue_3181_cli_reads_sections_of_changed_documents(repos: Repos, tmp_pa
     store.write_object(
         state / store.STATE_NAME.format(pr=8),
         _with_merge_base(
-            {store.ORIGIN_KEY: 8, "rounds": [{"round": 1, "head": sha, "base": MB}], store.REVIEWED: ["issues/d.md#設計", A]}, sha
+            {store.ORIGIN_KEY: 8, "rounds": [{"round": 1, "head": sha, "base": MB}], store.REVIEWED: ["issues/d.md#設計", A], **ON_MAIN},
+            sha,
         ),
     )
     base = ["review-scope", str(wt), "--state-dir", str(state), "--pr", "8", "--base", "origin/main"]
@@ -210,7 +236,7 @@ def test_scope_of_an_implementation_pr_says_why_it_could_not_compare_the_bases(s
 def test_scope_of_a_design_pr_keeps_the_full_diff_when_the_base_changed(scope_run) -> None:
     """#3780: 設計の PR の起点の条件は変えない（比較基点が違えば全差分）。"""
     rounds = [{"round": 1, "head": "def", "base": "def"}]
-    got = scope_run("design", {"pr": 8, "rounds": rounds, store.REVIEWED: _SECTIONS})[1]
+    got = scope_run("design", {"pr": 8, "rounds": rounds, store.REVIEWED: _SECTIONS, **ON_MAIN})[1]
     assert got["items"] == [_scope(scope_decide.FULL, None, [])]
 
 
@@ -230,7 +256,7 @@ def test_scope_of_a_design_pr_treats_a_broken_reviewed_list_as_empty(scope_run) 
 
 def test_scope_of_a_design_pr_narrows_to_the_last_head_once_every_section_was_reviewed(scope_run) -> None:
     rounds = [{"round": 1, "head": "abc", "base": MB}, {"round": 2, "head": "def", "base": MB}]
-    code, got = scope_run("design", {"pr": 8, "rounds": rounds, store.REVIEWED: _SECTIONS})
+    code, got = scope_run("design", {"pr": 8, "rounds": rounds, store.REVIEWED: _SECTIONS, **ON_MAIN})
     assert got["summary"] == "round 3 の範囲は since（詳細レビューを通らないセクション 0 件）"
     assert got["items"] == [_scope(scope_decide.SINCE, scope_run.heads["def"], [])]
 
@@ -243,7 +269,9 @@ def test_scope_that_is_full_does_not_ask_git_for_the_last_head(scope_run, monkey
     rounds = [{"round": 1, "head": "abc", "base": MB}]
     assert scope_run("design", {"pr": 8, "rounds": rounds})[1]["items"] == [_scope(scope_decide.FULL, None, _SECTIONS)]
     assert asked == []
-    assert scope_run("design", {"pr": 8, "rounds": rounds, store.REVIEWED: _SECTIONS})[1]["items"][0]["scope"] == scope_decide.SINCE
+    assert (
+        scope_run("design", {"pr": 8, "rounds": rounds, store.REVIEWED: _SECTIONS, **ON_MAIN})[1]["items"][0]["scope"] == scope_decide.SINCE
+    )
     assert len(asked) == 1
 
 
@@ -403,6 +431,77 @@ def test_sections_reviewed_under_another_mvv_are_reviewed_again(recorded: str | 
     assert got == (scope_decide.Scope(scope_decide.SINCE, "h1", ()) if reviewed else scope_decide.Scope(scope_decide.FULL, None, (A, B)))
 
 
+@pytest.mark.parametrize(
+    ("recorded", "now", "reviewed"), [("main", "main", {A, B}), ("main", "sprint/y", set()), (None, "main", set()), ("main", None, {A, B})]
+)
+def test_issue_3702_sections_reviewed_against_another_target_are_reviewed_again(
+    recorded: str | None, now: str | None, reviewed: set[str]
+) -> None:
+    """MVV が同じでも、前と違う比較元のブランチで詳細レビューを通ったセクションは、まだ通っていないセクションとして並ぶ。"""
+    state = {store.REVIEWED: [A, B], store.REVIEWED_MVV: APPROVED}
+    if recorded:
+        state[store.REVIEWED_BASE_BRANCH] = recorded
+    assert scope_decide.reviewed_of(state, APPROVED, now) == reviewed
+
+
+# 起点 m1 と m2 の文書の本文。セクション A は同じで、セクション B だけが違う（m1 で 0、m2 で 1）
+_BASE_TEXTS = {"issues/d.md": ("# セクション A\n値は 0\n# セクション B\n値は 0\n", "# セクション A\n値は 0\n# セクション B\n値は 1\n")}
+
+# 起点 m1 と m2 の文書の本文。セクション B は本文が同じで、親の見出しだけが「本番」から「検証」へ変わる
+_MOVED_TEXTS = {
+    "issues/d.md": ("# 本番\n## セクション B\n手順\n# 検証\n## セクション A\n", "# 本番\n# 検証\n## セクション B\n手順\n## セクション A\n")
+}
+
+
+@pytest.mark.parametrize(
+    ("recorded", "base", "texts", "reviewed"),
+    [
+        ("m1", "m1", None, {A, B}),
+        ("m1", "m2", {}, {A, B}),
+        ("m1", "m2", _BASE_TEXTS, {A}),
+        ("m2", "m1", _BASE_TEXTS, {A}),
+        ("m1", "m2", None, set()),
+        (None, "m1", {}, set()),
+        # 本文が同じセクション B を、別の親の見出しの下へ移した（適用先が変わる。r6-1）
+        ("m1", "m2", _MOVED_TEXTS, {A}),
+    ],
+)
+def test_pr_4638_r5_1_sections_are_kept_while_their_text_at_both_starts_is_the_same(
+    recorded: str | None, base: str, texts: dict[str, tuple[str, str]] | None, reviewed: set[str]
+) -> None:
+    """詳細レビューの記録は、記録の起点が今の起点と同じならすべて引き継ぎ、違えば 2 つの起点で本文が同じセクションだけ引き継ぐ
+    （`--base` がブランチかコミットか、起点が祖先かは問わない。r4-1・r5-1）。間で文書が変わっていなければすべて引き継ぎ、
+    本文を読めないときと起点の記録が無いときは外す。"""
+    state = {store.REVIEWED: [A, B], store.REVIEWED_MVV: APPROVED, store.REVIEWED_BASE_BRANCH: "main"}
+    if recorded:
+        state[store.REVIEWED_BASE_COMMIT] = recorded
+    basis = scope_decide.Basis(base, mvv=APPROVED, base_branch="main")
+    asked: list[tuple[str, str]] = []
+
+    def read(start: str, now: str, kept: object) -> dict[str, tuple[str, str]] | None:
+        asked.append((start, now))
+        return texts
+
+    assert scope_decide.reviewed_for(state, basis, read) == reviewed
+    # 起点が同じなら、本文を読まない（git を起動しない。r4-2）
+    assert asked == ([] if recorded in (None, base) else [(recorded, base)])
+
+
+@pytest.mark.parametrize(("recorded", "head"), [("main", "h1"), ("sprint/y", None), (None, None)])
+def test_issue_3702_round_base_branch_is_read_from_the_mvv_record(recorded: str | None, head: str | None) -> None:
+    """PR 4638 の r1-4・r1-5: ラウンドの比較元のブランチは MVV を読んだブランチの記録で照らす（前のバージョンが書いたラウンドも使える）。"""
+    mvv = {"id": "absent:::"} if recorded is None else {"id": "absent:::", scope_decide.MVV_BRANCH: recorded}
+    state = {"rounds": [{"round": 1, "head": "h1", "verdict": "converged", scope_decide.MVV: mvv}]}
+    assert scope_decide.read_by_all_head(state, scope_decide.Basis(base_branch="main")) == head
+
+
+def test_issue_3702_changed_base_sends_every_section_to_the_detailed_review(scope_run) -> None:
+    """PR 4638 の r3-1: `--base` を変えた起動は、前の比較元で通ったセクションも詳細レビューに通す（`run` と同じ範囲を返す）。"""
+    rounds = [{"round": 1, "head": "abc", "base": MB}]
+    state = {"pr": 8, "rounds": rounds, store.REVIEWED: _SECTIONS, store.REVIEWED_BASE_BRANCH: "sprint/y"}
+    assert scope_run("design", state)[1]["items"] == [_scope(scope_decide.FULL, None, _SECTIONS)]
+
+
 def test_branch_the_mvv_was_read_from_is_the_last_recorded_one() -> None:
     rounds = [{scope_decide.MVV: {"id": APPROVED, "mvv_branch": "main"}}, {"round": 2}, "壊れたラウンド"]
     assert scope_decide.mvv_branch({"rounds": rounds}) == "main"
@@ -416,7 +515,8 @@ def test_scope_uses_the_same_reviewers_as_run(repos: Repos, tmp_path: Path, caps
     state = tmp_path / "state"
     state.mkdir()
     sha = sh(wt, "merge-base", "origin/main", "HEAD").strip()
-    rounds = [{"round": 1, "head": sha, "base": sha, "reviewers": ["codex"], "verdict": "changes_required"}]
+    mvv = {scope_decide.MVV_BRANCH: "main"}
+    rounds = [{"round": 1, "head": sha, "base": sha, "reviewers": ["codex"], "verdict": "changes_required", scope_decide.MVV: mvv}]
     store.write_object(state / store.STATE_NAME.format(pr=8), {store.ORIGIN_KEY: 8, "rounds": rounds})
     base = ["review-scope", str(wt), "--state-dir", str(state), "--pr", "8", "--base", "origin/main", "--purpose", "check"]
     assert run_cli(capsys, *base, "--reviewer", "codex")[1]["items"][0]["scope"] == scope_decide.SINCE
@@ -568,334 +668,21 @@ def test_issue_3955_filled_seats_and_previous_seats() -> None:
     assert scope_decide.read_by_all_head({"rounds": [swapped]}, scope_decide.Basis(reviewers=("codex", "claude"), stand_in=True)) is None
 
 
-# --- 起点と、新しく PR の変更になったファイル（#3780 の Task 4）---------------------------------------
-
-
-def _record(**changed: object) -> dict:
-    return {"round": 1, "head": "h1", "base": "b1", "reviewers": ["codex", "kiro"], "verdict": "changes_required", **changed}
-
-
-NOW = scope_decide.Basis("b2", ("codex", "kiro"), ("今の重点",), APPROVED, unit="u2", pr="o/r#1")
-
-
-def test_origin_record_ignores_the_conditions_that_only_matter_for_reuse() -> None:
-    """#3780: 比較基点・重点・単位の指示・MVV・根拠の確認が違っても、差分の起点には前のラウンドを使う。"""
-    row = _record(focus=["前の重点"], unit="u1", pr="o/r#1", mvv={"id": "approved:10:a:c"})
-    assert scope_decide.origin_record({"rounds": [row]}, NOW) == row
-    after = {"rounds": [row, _record(head="h2", verdict=fin.INCOMPLETE_REVIEWERS)]}
-    assert scope_decide.origin_record(after, NOW) == row
-
-
-@pytest.mark.parametrize(
-    "rounds",
-    [
-        [],
-        ["x"],
-        [_record(pr="o/r#1", reviewers=["codex"])],
-        [_record(pr="o/r#2")],
-        [_record()],
-        [_record(pr="o/r#1", head="")],
-        [_record(pr="o/r#1", verdict=fin.INCOMPLETE_REVIEWERS)],
-    ],
-)
-def test_origin_record_is_none_when_something_was_never_read(rounds: list) -> None:
-    """#3780: 全員が読んだラウンドが無い・読んでいない相手役がいる・読んだ PR が違うときは起点が無い。"""
-    assert scope_decide.origin_record({"rounds": rounds}, NOW) is None
-
-
-def _head(cwd: Path) -> str:
-    return sh(cwd, "rev-parse", "HEAD").strip()
-
-
-def test_origin_needs_an_ancestor_head_and_line_origin_does_not_ask_who_read(wt: Path) -> None:
-    base = _head(wt)
-    first = commit(wt, "a.txt", "1\n", "一")
-    head = commit(wt, "a.txt", "2\n", "二")
-    g = git.Git.offline(wt)
-    row = _record(head=first, base=base, reviewers=["codex"])
-    both = scope_decide.Basis(reviewers=("codex", "kiro"))
-    assert round_scope.read_origin(g, {"rounds": [row]}, scope_decide.Basis(reviewers=("codex",)), head) == changes.Range(base, first)
-    assert round_scope.read_origin(g, {"rounds": [row]}, both, head) is None
-    assert round_scope.line_origin(g, {"rounds": [row]}, head) == changes.Range(base, first)
-    sh(wt, "reset", "-q", "--hard", base)
-    other = commit(wt, "b.txt", "x\n", "巻き直し")
-    for gone in (row, _record(head="0" * 40, base=base), {k: v for k, v in row.items() if k != "base"}):
-        assert round_scope.read_origin(g, {"rounds": [gone]}, scope_decide.Basis(), other) is None
-        assert round_scope.line_origin(g, {"rounds": [gone]}, other) is None
-
-
-def _write(wt: Path, files: dict[str, str | bytes | None], message: str) -> str:
-    """ファイルをまとめて書いて（None は消す）コミットする。"""
-    for name, text in files.items():
-        path = wt / name
-        if text is None:
-            path.unlink()
-        else:
-            path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
-    sh(wt, "add", "-A")
-    sh(wt, "commit", "-q", "--allow-empty", "-m", message)
-    return _head(wt)
-
-
-def _lines(*changed: tuple[int, str]) -> str:
-    """30 行の文書。`(番号, 本文)` の行だけを置き換える。"""
-    rows = [f"line {n}" for n in range(1, 31)]
-    for n, text in changed:
-        rows[n - 1] = text
-    return "".join(f"{r}\n" for r in rows)
-
-
-def _start(wt: Path, files: dict) -> str:
-    """比較先の始まりのコミットを作る（ブランチ `target` がここを指し、PR は今の HEAD で進む）。"""
-    base = _write(wt, files, "比較先")
-    sh(wt, "branch", "-f", "target", base)
-    return base
-
-
-def _move_base(wt: Path, files: dict) -> str:
-    """比較先のブランチを進める（PR のブランチは動かさない）。"""
-    pr = sh(wt, "symbolic-ref", "--short", "HEAD").strip()
-    sh(wt, "checkout", "-q", "target")
-    moved = _write(wt, files, "比較先が進む")
-    sh(wt, "checkout", "-q", pr)
-    return moved
-
-
-def _merge_target(wt: Path) -> None:
-    sh(wt, "merge", "-q", "--no-edit", "target")
-
-
-def _new(wt: Path, previous: changes.Range, base: str) -> tuple[str, ...] | None:
-    return changes.new_in_pr(git.Git.offline(wt), previous, changes.Range(base, _head(wt)), {})
-
-
-def test_clean_merge_of_the_base_adds_no_new_files(wt: Path) -> None:
-    """#3780: 競合の無いベースブランチのマージでは、足して渡すファイルは無い（前に変えた箇所の行がずれても）。"""
-    base = _start(wt, {"a.txt": _lines(), "gone.txt": "a\nb\n", "old.txt": _lines(), "blob.bin": b"\0one"})
-    head = _write(
-        wt,
-        {
-            "a.txt": _lines((20, "pr が変えた")).replace("line 25\n", ""),
-            "gone.txt": None,
-            "old.txt": None,
-            "new.txt": _lines(),
-            "blob.bin": b"\0two",
-            "added.bin": b"\0new",
-            "empty.txt": "",
-        },
-        "PR",
-    )
-    moved = _move_base(wt, {"a.txt": "top 1\ntop 2\n" + _lines(), "other.txt": "x\n"})
-    _merge_target(wt)
-    assert _new(wt, changes.Range(base, head), moved) == ()
-
-
-def test_fixes_in_the_same_round_as_a_base_merge_are_not_new(wt: Path) -> None:
-    """#3780: 今回渡す差分で読む直し（消した箇所への追加・隣の行の書き換え）は、新しい変更に数えない。"""
-    base = _start(wt, {"a.txt": _lines()})
-    head = _write(wt, {"a.txt": _lines((11, "pr が変えた 11")).replace("line 20\n", "")}, "PR")
-    moved = _move_base(wt, {"other.txt": "x\n"})
-    _merge_target(wt)
-    fixed = _lines((10, "直し 10"), (11, "pr が変えた 11"), (20, "同じ場所へ足した"))
-    _write(wt, {"a.txt": "上に足した\n" + fixed}, "直し")
-    assert _new(wt, changes.Range(base, head), moved) == ()
-
-
-def test_files_that_became_pr_changes_by_switching_the_base(wt: Path) -> None:
-    """#3780: 比較先を変えて PR の変更になった内容（行・実行権限・バイナリ）のあるファイルを返し、既読のファイルは返さない。"""
-    older = _write(wt, {"a.txt": _lines(), "run.sh": "echo\n", "blob.bin": b"\0one", "read.txt": "1\n"}, "古い比較先")
-    _write(wt, {"a.txt": _lines((3, "比較先が足した")), "blob.bin": b"\0two"}, "比較先の変更")
-    sh(wt, "update-index", "--chmod=+x", "run.sh")
-    sh(wt, "commit", "-q", "-m", "実行権限")
-    base = _head(wt)
-    sh(wt, "update-index", "--chmod=+x", "run.sh")
-    head = commit(wt, "read.txt", "2\n", "PR")
-    assert _new(wt, changes.Range(base, head), older) == ("a.txt", "blob.bin", "run.sh")
-
-
-def test_the_same_text_added_elsewhere_in_the_file_is_new(wt: Path) -> None:
-    """#3780: 読んだ行と同じ文でも、別の位置の追加は新しい変更である（本文だけを比べない）。"""
-    older = _write(wt, {"a.txt": _lines()}, "古い比較先")
-    base = _write(wt, {"a.txt": _lines((5, "line 5\n    log()"))}, "比較先が足した")
-    head = _write(wt, {"a.txt": _lines((5, "line 5\n    log()"), (25, "line 25\n    log()"))}, "PR")
-    assert _new(wt, changes.Range(base, head), older) == ("a.txt",)
-
-
-def test_conflict_resolved_back_to_the_previous_head_is_new(wt: Path) -> None:
-    """#3780: ベースのマージの競合を前の head の内容に戻したファイルは、前の head からの差分に出ないので返す。"""
-    base = _start(wt, {"a.txt": _lines()})
-    head = _write(wt, {"a.txt": _lines((10, "pr"))}, "PR")
-    moved = _move_base(wt, {"a.txt": _lines((10, "base"))})
-    sh(wt, "merge", "-q", "--no-edit", "-X", "ours", "target")
-    assert (wt / "a.txt").read_text(encoding="utf-8") == _lines((10, "pr"))
-    assert _new(wt, changes.Range(base, head), moved) == ("a.txt",)
-
-
-def test_a_mode_only_fix_does_not_count_a_binary_as_read(wt: Path) -> None:
-    """#3780: 今回渡す差分が権限だけを変えるバイナリは中身が渡らないので、読んだ blob と違えば返す。"""
-    base = _start(wt, {"blob.bin": b"\0one"})
-    head = _write(wt, {"blob.bin": b"\0pr"}, "PR")
-    moved = _move_base(wt, {"blob.bin": b"\0base"})
-    sh(wt, "merge", "-q", "--no-edit", "-X", "ours", "target")
-    sh(wt, "update-index", "--chmod=+x", "blob.bin")
-    sh(wt, "commit", "-q", "-m", "実行権限")
-    assert _new(wt, changes.Range(base, head), moved) == ("blob.bin",)
-
-
-@pytest.mark.parametrize("replaced", [None, "pr"], ids=["removed", "replaced"])
-def test_a_read_removal_stays_read_when_a_line_is_put_in_its_place(wt: Path, replaced: str | None) -> None:
-    """#3780: ベースの別の行が変わっても、読んだ削除の跡へ足した行や、読んだ置き換えの書き直しは新しい変更に数えない。"""
-    base = _start(wt, {"a.txt": _lines()})
-    first = _lines().replace("line 20\n", "") if replaced is None else _lines((20, replaced))
-    head = _write(wt, {"a.txt": first}, "PR")
-    moved = _move_base(wt, {"a.txt": _lines((2, "base"))})
-    _merge_target(wt)
-    _write(wt, {"a.txt": _lines((2, "base"), (20, "直し"))}, "直し")
-    assert _new(wt, changes.Range(base, head), moved) == ()
-
-
-def test_a_removal_added_by_the_base_next_to_a_read_one_is_new(wt: Path) -> None:
-    """#3780: ベースが同じ文の行を増やし、読んだ削除と同じ箇所の削除が読んだ件数を超えれば返す。"""
-    base = _start(wt, {"a.txt": _lines()})
-    head = _write(wt, {"a.txt": _lines().replace("line 20\n", "")}, "PR")
-    moved = _move_base(wt, {"a.txt": _lines((20, "line 20\nline 20"))})
-    sh(wt, "merge", "-q", "--no-edit", "-X", "ours", "target")
-    _write(wt, {"a.txt": _lines((20, "同じ場所へ足した"))}, "直し")
-    assert _new(wt, changes.Range(base, head), moved) == ("a.txt",)
-
-
-def _hunks(body: str) -> tuple[changes.Hunk, ...]:
-    return tuple(changes._file_blocks(f"diff --git a/a.txt b/a.txt\n{body}")[0][1])
-
-
-def _delta(body: str) -> changes._Delta:
-    entry = changes._Entry("M", "a.txt", "a.txt", ("100644", "100644"), ("1", "2"))
-    return changes._Delta({"a.txt": entry}, frozenset(), {"a.txt": _hunks(body)})
-
-
-# (既読の差分, 今回渡す差分, 今の PR の差分, 未読があるか)
-_REMOVALS = {
-    # ベースが `X` を今回消す `A` の後ろへ移した。移す前の位置で読んだ `X` の削除には当てない
-    "moved-by-the-base": (
-        "@@ -1,4 +1,3 @@\n P\n-X\n A\n Z\n",
-        "@@ -1,3 +1,3 @@\n P\n-A\n+R\n Z\n",
-        "@@ -1,4 +1,3 @@\n P\n-A\n-X\n+R\n Z\n",
-        True,
-    ),
-    # 今回の差分は `R1` の前の `A` を消し、今の PR の差分は `R2` の前の `A` を消す
-    "same-text-at-another-position": (
-        "",
-        "@@ -1,3 +1,4 @@\n P\n-A\n+R1\n+R2\n Z\n",
-        "@@ -1,5 +1,4 @@\n P\n R1\n-A\n R2\n Z\n",
-        True,
-    ),
-    "same-position": (
-        "",
-        "@@ -1,3 +1,4 @@\n P\n-A\n+R1\n+R2\n Z\n",
-        "@@ -1,3 +1,4 @@\n P\n-A\n+R1\n+R2\n Z\n",
-        False,
-    ),
-    # 読んだのは改行のある `x` の削除で、今の PR の差分は改行の無い `x` を消す
-    "newline-at-the-end": (
-        "@@ -1 +1 @@\n-x\n+y\n",
-        "",
-        "@@ -1 +1 @@\n-x\n\\ No newline at end of file\n+y\n",
-        True,
-    ),
-    # 種別の変更（通常のファイル → シンボリックリンク）は、削除と追加が同じ位置の別の hunk になる
-    "type-change": (
-        "",
-        "@@ -1,2 +0,0 @@\n-P\n-Q\n@@ -0,0 +1 @@\n+t\n\\ No newline at end of file\n",
-        "@@ -1,2 +0,0 @@\n-P\n-Q\n@@ -0,0 +1 @@\n+t\n\\ No newline at end of file\n",
-        False,
-    ),
-}
-
-
-def _binary(before: str, after: str) -> changes._Delta:
-    entry = changes._Entry("M", "a.bin", "a.bin", ("100644", "100644"), (before, after))
-    return changes._Delta({"a.bin": entry}, frozenset({"a.bin"}), {})
-
-
-@pytest.mark.parametrize(
-    ("seen", "since", "now", "unread"),
-    [
-        (("B", "A"), ("A", "C"), ("B", "C"), False),
-        (("X", "A"), ("A", "C"), ("A", "C"), False),
-        # ベースも同じバイナリを変え、今の PR の変更前の blob はどの差分にも無い
-        (("X", "A"), ("A", "C"), ("B", "C"), True),
-    ],
-    ids=["read-before", "passed-before", "before-changed-by-the-base"],
-)
-def test_a_binary_is_read_only_when_both_of_its_blobs_were_given(seen: tuple, since: tuple, now: tuple, unread: bool) -> None:
-    """#3780: バイナリは、今の PR の変更前後の blob ID が読んだ差分か今回渡す差分にあるときだけ読んだとみなす。"""
-    kinds = frozenset({_binary(*now).entries["a.bin"].kind})
-    assert changes._has_unread("a.bin", kinds, _binary(*now), _binary(*seen), _binary(*since)) is unread
-
-
-@pytest.mark.parametrize(("seen", "since", "now", "unread"), list(_REMOVALS.values()), ids=list(_REMOVALS))
-def test_a_removal_is_matched_in_order_and_at_the_position_of_the_current_fix(seen: str, since: str, now: str, unread: bool) -> None:
-    """#3780: 消した行は範囲の中の順序で照らし、今回渡す差分の削除には今の head の位置も合わせる（差分を入力にして確かめる）。"""
-    assert changes._has_unread_lines("a.txt", _delta(now), _delta(seen), _delta(since)) is unread
-
-
-def test_a_commit_that_is_not_local_gives_none_or_a_git_error(wt: Path) -> None:
-    """比べるコミットが無ければ、`new_in_pr` は None を返し（呼び手は全差分にする）、`since_diff` は例外を返す。"""
-    head = _head(wt)
-    previous, current = changes.Range("0" * 40, head), changes.Range(head, head)
-    assert changes.new_in_pr(git.Git.offline(wt), previous, current, {}) is None
-    with pytest.raises(git.GitError):
-        changes.since_diff(git.Git.offline(wt), previous, current, (), {})
-
-
-def test_since_diff_is_limited_to_pr_files_and_appends_the_new_ones(wt: Path) -> None:
-    """#3780: 前の head からの差分は PR が変えるファイルだけにし、新しく PR の変更になったファイルは今の PR の差分も続ける。"""
-    base = _start(wt, {"a[1].txt": _lines(), "old.txt": _lines()})
-    head = _write(wt, {"a[1].txt": _lines((10, "pr")), "old.txt": None, "名前.txt": _lines()}, "PR")
-    moved = _move_base(wt, {"other.txt": "マージしただけ\n"})
-    _merge_target(wt)
-    _write(wt, {"a[1].txt": _lines((10, "直し"))}, "直し")
-    previous, current = changes.Range(base, head), changes.Range(moved, _head(wt))
-    g = git.Git.offline(wt)
-    plain = changes.since_diff(g, previous, current, (), {})
-    assert "+直し" in plain and "other.txt" not in plain and "名前.txt" not in plain
-    added = changes.since_diff(g, previous, current, ("名前.txt",), {})
-    assert added.startswith(plain)
-    assert "rename from old.txt" in added[len(plain) :] and "a[1].txt" not in added[len(plain) :]
-
-
-def test_the_listing_read_by_new_in_pr_is_not_read_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    """#3780: 同じ `listed` を渡した `since_diff` は、`new_in_pr` が読んだ一覧を読み直さない（git の応答を差し替える）。"""
-    listed_spans: list[str] = []
-
-    def run_bytes(self: git.Git, *args: str, **kw: object) -> bytes:
-        if "--raw" in args:
-            listed_spans.append(args[-1])
-        return b""
-
-    monkeypatch.setattr(git.Git, "run_bytes", run_bytes)
-    previous, current = changes.Range("b1", "h1"), changes.Range("b2", "h2")
-    listed: changes.Listings = {}
-    assert changes.new_in_pr(git.Git(), previous, current, listed) == ()
-    assert changes.since_diff(git.Git(), previous, current, (), listed) == ""
-    assert listed_spans == ["b1...h1", "b2...h2", "h1..h2"]
-
-
-def test_since_diff_of_the_same_base_reads_no_listing(monkeypatch: pytest.MonkeyPatch) -> None:
-    """#3780: 比較基点が同じなら、変わったファイルの一覧を読まずに前の head からの差分を作る（git の応答を差し替える）。"""
-    calls: list[tuple[str, ...]] = []
-
-    def run_bytes(self: git.Git, *args: str, **kw: object) -> bytes:
-        calls.append(args)
-        return b""
-
-    monkeypatch.setattr(git.Git, "run_bytes", run_bytes)
-    assert changes.since_diff(git.Git(), changes.Range("b", "h1"), changes.Range("b", "h2"), (), {}) == ""
-    assert len(calls) == 1 and "--raw" not in calls[0] and "h1...h2" in calls[0]
-
-
-def test_since_diff_without_pr_files_is_empty(wt: Path) -> None:
-    """絞るファイルが無いときに、パスの指定の無い `git diff`（全差分）を打たない。"""
-    base = _head(wt)
-    moved = commit(wt, "other.txt", "x\n", "比較先")
-    assert changes.since_diff(git.Git.offline(wt), changes.Range(base, base), changes.Range(moved, moved), (), {}) == ""
+def test_pr_4638_r1_8_base_texts_read_offline_and_drop_missing_blobs(repos: Repos, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 4638 の r1-8: 起点どうしの本文は手元のオブジェクトだけで読み（`NO_LAZY_FETCH`）、変わり方からあるはずの本文が欠けて
+    いれば（部分クローンで手元に無い blob）、無いファイルと読まずに None を返す。"""
+    from ndf.adapters import git
+
+    wt = repos.add_worktree(tmp_path / "pr8")
+    start = sh(wt, "rev-parse", "HEAD").strip()
+    commit(wt, "doc.md", "# 設計\n\n## セクション A\n\n変えた\n", "変える")
+    now = sh(wt, "rev-parse", "HEAD").strip()
+    envs: list[object] = []
+    start_git = git._start
+    monkeypatch.setattr(git, "_start", lambda args, *rest, **named: envs.append(named.get("env")) or start_git(args, *rest, **named))
+    kept = {"doc.md#セクション A"}
+    got = round_scope._base_texts(git.Git(wt), start, now, kept)
+    assert got == {"doc.md": ("# 設計\n\n## セクション A\n\n本文\n", "# 設計\n\n## セクション A\n\n変えた\n")}
+    assert len(envs) == 2 and all(e == git.NO_LAZY_FETCH for e in envs)
+    monkeypatch.setattr(git.Git, "blobs", lambda self, *names: [None] * len(names))
+    assert round_scope._base_texts(git.Git(wt), start, now, kept) is None

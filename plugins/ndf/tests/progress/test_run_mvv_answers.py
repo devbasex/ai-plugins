@@ -17,6 +17,8 @@ from result_json import last_result
 from ndf.contracts import result
 from ndf.progress import command, gate, invoke, model, run
 
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 ISSUE = 3959
 JUDGED = "a" * 40
 

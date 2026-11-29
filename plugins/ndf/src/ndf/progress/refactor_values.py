@@ -12,6 +12,7 @@ from typing import Any, Optional
 
 from ndf.adapters.git import Git
 from ndf.core import branch_strategy, issue_docs, route
+from ndf.core.route import launch_scripts
 from ndf.core.plan import inputs_decide as plan_inputs
 from ndf.core.plan import review_units_decide as review_units
 from ndf.progress import command
@@ -86,7 +87,7 @@ def _default_launch(values: Mapping[str, route.Value], project: Mapping[str, Any
         base = branch_strategy.of_project(project).pr_target("sprint")
     except branch_strategy.StrategyError as exc:
         raise route.RouteError(f"base を決められない: {exc.reason}") from None
-    return route.refactor_launch(branch, command.base_ref(Git(Path(worktree)), base), gate)
+    return launch_scripts.refactor_launch(branch, command.base_ref(Git(Path(worktree)), base), gate)
 
 
 def fill(

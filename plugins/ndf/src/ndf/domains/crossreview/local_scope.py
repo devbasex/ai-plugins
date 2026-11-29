@@ -43,10 +43,12 @@ class ScopeSettings(Protocol):
 
 
 class _LocalBase(NamedTuple):
-    """取得済みの参照だけから決めた、差分の比較元のコミットと、MVV を読む参照（決められなければ None）。"""
+    """取得済みの参照だけから決めた、差分の比較元のコミットと、MVV を読む参照（決められなければ None）と、`run` がラウンドに
+    記録する比較元のブランチ（決められなければ None。詳細レビューの記録を同じ比較元のものだけ使う。#3702）。"""
 
     commit: str
     mvv_ref: Optional[str]
+    branch: Optional[str] = None
 
 
 def _local_base(g: git.Git, remote: str, base: str, branch: Optional[str]) -> _LocalBase:
@@ -58,15 +60,16 @@ def _local_base(g: git.Git, remote: str, base: str, branch: Optional[str]) -> _L
     tracking = f"refs/remotes/{remote}"
     commit = base if git.FULL_SHA.match(base) else None
     if commit is None:
+        name = base.removeprefix(f"{remote}/")
         try:
-            tip = g.rev_parse(f"{tracking}/{base.removeprefix(f'{remote}/')}")
-            return _LocalBase(tip, tip)
+            tip = g.rev_parse(f"{tracking}/{name}")
+            return _LocalBase(tip, tip, name)
         except git.GitError:
             commit = g.commit_named(base)
     if commit is None:
         # リモートに無い手元だけのブランチ。`run` は止まるので、MVV を読む先も無い
         return _LocalBase(base, None)
-    return _LocalBase(commit, f"{tracking}/{branch}" if branch is not None else None)
+    return _LocalBase(commit, f"{tracking}/{branch}" if branch is not None else None, branch)
 
 
 def _local_mvv(wt: Path, ref: Optional[str]) -> tuple[str, list[str]]:
@@ -90,11 +93,12 @@ def _local_sections(g: git.Git, base: str, wt: Path) -> tuple[list[str], Optiona
 
 
 def _implementation(
-    g: git.Git, data: Mapping[str, Any], seats: tuple[str, ...], current: changes.Range
+    g: git.Git, data: Mapping[str, Any], seats: tuple[str, ...], current: changes.Range, branch: Optional[str]
 ) -> tuple[scope_decide.Scope, list[str]]:
-    """実装の PR の範囲と注意（`run` と同じ `round_scope.read_since`。#3780）。"""
+    """実装の PR の範囲と注意（`run` と同じ `round_scope.read_since`。#3780。比較元のブランチ `branch` も照らす。#3702）。"""
     number, rewound = scope_decide.current_number(data), scope_decide.is_rewound(data)
-    since = round_scope.read_since(g, data, scope_decide.Basis(reviewers=seats, number=number, rewound=rewound), current)
+    basis = scope_decide.Basis(reviewers=seats, number=number, rewound=rewound, base_branch=branch)
+    since = round_scope.read_since(g, data, basis, current)
     if since is not None and not since.comparable:
         return scope_decide.Scope(scope_decide.FULL, None, ()), [round_scope.UNCOMPARABLE]
     prev = None if since is None else since.previous.head
@@ -120,13 +124,14 @@ def decide(
         # 全差分に決まっているので、範囲を変えない MVV を読まない
         return scope_decide.Scope(scope_decide.FULL, None, ()), [unread]
     if not every_section():
-        return _implementation(g, data, resolved.seats.names, changes.Range(merge_base, "HEAD"))
+        return _implementation(g, data, resolved.seats.names, changes.Range(merge_base, "HEAD"), based.branch)
     now, unsure = _local_mvv(wt, based.mvv_ref)
     unit = scope_decide.unit_id(resolved.unit)
     number = scope_decide.current_number(data)
     seats, focus, rewound = resolved.seats.names, resolved.settings.focus, scope_decide.is_rewound(data)
-    basis = scope_decide.Basis(merge_base, seats, focus, now, unit=unit, number=number, rewound=rewound)
-    prev, reviewed = scope_decide.read_by_all_head(data, basis), scope_decide.reviewed_of(data, basis.mvv)
+    # `run` と同じく比較元のブランチも照らす（`--base` を替えた打ち直しは全差分。PR 4638 の r1-1）
+    basis = scope_decide.Basis(merge_base, seats, focus, now, unit=unit, number=number, rewound=rewound, base_branch=based.branch)
+    prev, reviewed = scope_decide.read_by_all_head(data, basis), round_scope.reviewed(g, data, basis, True)
     found = scope_decide.review_scope(True, len(rounds) + 1, prev, sections, reviewed)
     got = round_scope.descended(g, found, "HEAD")
     return got, unsure if rounds else []

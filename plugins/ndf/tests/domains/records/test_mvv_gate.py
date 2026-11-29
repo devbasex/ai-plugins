@@ -204,10 +204,10 @@ def _inputs(**extra: Any) -> dict[str, Any]:
 
 
 def _hub(number: int, case: dict[str, Any]):
-    return lambda root, remote=None: Hub(number, case)
+    return lambda root, remote=None, repo=None: Hub(number, case)
 
 
-def _no_hub(root: Path, remote: Optional[str] = None) -> Hub:
+def _no_hub(root: Path, remote: Optional[str] = None, repo: Optional[str] = None) -> Hub:
     raise AssertionError("判定を打たないときは GitHub を読まない")
 
 
@@ -356,7 +356,7 @@ def test_the_base_is_fetched_once_and_the_diff_is_read_from_the_base_commit(repo
         return {"files": DOCS["files"]}
 
     monkeypatch.setattr(hub, "rest", advance_then_answer)
-    out = mvv_gate.gate(repo, "design", _inputs(), lambda root, remote: hub, Ask(FOLLOW))
+    out = mvv_gate.gate(repo, "design", _inputs(), lambda root, remote, repo: hub, Ask(FOLLOW))
     assert fetched == [("origin", "+refs/heads/main:refs/remotes/origin/main")]
     assert hub.paths == [f"/repos/o/r/compare/{base}...{HEAD}"] and out["skip"] is True
 
@@ -390,7 +390,7 @@ def test_an_unchanged_pr_is_read_again_only_before_the_retry_and_the_note(
 ) -> None:
     # LLM の 1 回目の起動の前には読み直さない。読み直しはコメントを書く直前の 1 回と、打ち直すときはその直前の 1 回
     hub, ask = Hub(5, DOCS), Ask(FOLLOW, retry=retry)
-    out = mvv_gate.gate(no_git, "design", _inputs(), lambda root, remote: hub, ask)
+    out = mvv_gate.gate(no_git, "design", _inputs(), lambda root, remote, repo: hub, ask)
     assert (hub.reads, ask.launches, out["verdict"], [n for n, _ in notes]) == (reads, launches, FOLLOW, [5])
 
 
@@ -574,7 +574,7 @@ def test_a_record_of_a_newer_version_stops_instead_of_asking_a_human(repo: Path,
 
 
 def _raising(exc: Exception) -> Any:
-    def open_hub(root: Path, remote: str) -> Hub:
+    def open_hub(root: Path, remote: str, slug: str) -> Hub:
         raise exc
 
     return open_hub
@@ -606,7 +606,7 @@ def test_the_mode_without_the_gate_is_told_first(tmp_path: Path) -> None:
 
 
 def test_the_release_gate_needs_the_pr_in_the_context(repo: Path) -> None:
-    out = mvv_gate.gate(repo, "release", _inputs(), lambda root, remote: SimpleNamespace(), Ask(FOLLOW))
+    out = mvv_gate.gate(repo, "release", _inputs(), lambda root, remote, repo: SimpleNamespace(), Ask(FOLLOW))
     assert out["skip"] is False and _stopped(out) == "no_pr"
     assert "pr" in _failures()[0]["cause"]
 

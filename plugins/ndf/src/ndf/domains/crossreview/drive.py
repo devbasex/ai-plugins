@@ -58,6 +58,7 @@ from ndf.domains.crossreview import (
     changes,
     criteria_decide,
     experiment,
+    fix_check,
     fixer,
     fixgate_decide,
     leftover_decide,
@@ -107,7 +108,9 @@ class Outcome(NamedTuple):
     相手役を起動せずに前回の収束を返したか（記録のコメントを書き直さない。PR 3944 の r2-10）。`mvv` は結果 JSON の `outputs.mvv`
     （承認済みのプロジェクト MVV が無ければ None。#4076）。`mvv_record_failed` は承認ゲートの判定に要る記録の行を書けなかったとき
     の、書けなかった行（`key`・`outcome`）と固定の注意（`finish_decide.finish` の `record_failed`。#3959）。`reviewed_pr` は
-    `reviewed_head` を head に持つと確かめた、実際に読んだ PR（`<所有者>/<リポジトリ>#<番号>`。確かめられなければ None。#4369）。"""
+    `reviewed_head` を head に持つと確かめた、実際に読んだ PR（`<所有者>/<リポジトリ>#<番号>`。確かめられなければ None。#4369）。
+    `reviewed_base` は `reviewed_head` を読んだラウンドの比較元のブランチ（`reviewed_head` が None なら None。`--follow-base` の
+    起動の結果の `outputs.reviewed` に載せる。#3702）。"""
 
     review: fin.Review
     summary_path: Path
@@ -118,6 +121,7 @@ class Outcome(NamedTuple):
     mvv: Optional[dict[str, Any]] = None
     mvv_record_failed: Optional[dict[str, Any]] = None
     reviewed_pr: Optional[str] = None
+    reviewed_base: Optional[str] = None
 
 
 @dataclass
@@ -138,7 +142,8 @@ class _Run:
     unread_reviews: Optional[Callable[[], Sequence[prior_decide.Remark]]] = None
     # 起動の始めにベースブランチ（`--base` がコミットなら PR のマージ先）から読んだプロジェクト MVV（#4076）
     snapshot: Optional[mvv.Snapshot] = None
-    # MVV を見分ける値と、MVV を読んだブランチ（ラウンドの記録に残す。#4076）
+    # MVV を見分ける値と、MVV を読んだブランチ（ラウンドの記録に残す。#4076）。後者は差分の比較元のブランチでもある
+    # （`follow_base` なら PR の今のマージ先。#3702）
     mvv: Optional[str] = None
     mvv_branch: Optional[str] = None
     # PR に届いたと分かっている最後のコミット（始めの同期で取得した先頭か、この起動で送ったコミット）
@@ -160,6 +165,8 @@ class _Run:
     # この起動で最後に起動した修正担当の記録と、1 ラウンドの文脈の増分の最大（状態ファイルへは書かない。#4013）
     fixer_last: Optional[resume_decide.Previous] = None
     fixer_growth: int = 0
+    # レビューする PR の GitHub の `<所有者>/<リポジトリ>`（読む口を作れなければ None。MVV の記録のキー）
+    target_repo: Optional[str] = None
     documents: bool = False  # PR の全差分に Markdown のファイルがあるか（文書の基準を指示に入れる。#4285）
     distinction: bool = False  # 設計書か要求仕様のコピーを変えるか（偽なら書き分けの小見出しを外す。#4543）
     requirements_copy: bool = False  # 要求仕様のコピーを変えるか（修正担当への指示に扱いを足す。#4543）
@@ -230,46 +237,7 @@ def _resend(run: _Run, synced: worktree.SyncResult) -> None:
         raise DriveStopped("work_stopped", f"前の起動の round {round_no} の修正を送れない: {run.warnings[-1]}")
 
 
-def _merge_target(cfg: RunConfig, reader_for: Optional[carry.ReaderFor]) -> str:
-    """PR のマージ先のブランチを GitHub から読む。読めなければ担当の起動前に止める。
-
-    `--base` がコミット（SHA・タグなど）のときだけ使う（理由は `worktree.fetch_base` にある）。
-    """
-    pr = store.state_pr(cfg.state_dir, cfg.pr).current_pr
-    if reader_for is None:
-        raise DriveStopped("precondition", f"PR #{pr} のマージ先のブランチを読む口が無い（--base がコミットなので要る）")
-    try:
-        return reader_for(pr).base()
-    except Exception as exc:
-        # 認証・通信・応答のどの失敗でも、MVV を決められないので止める
-        raise DriveStopped("precondition", f"PR #{pr} のマージ先のブランチを読めないので、MVV を決められない: {exc}") from exc
-
-
-class _Based(NamedTuple):
-    """起動の始めの同期の結果と、MVV を読むブランチ・差分の比較元のコミット・使ったリモート名。"""
-
-    synced: worktree.SyncResult
-    branch: str
-    commit: str
-    remote: str
-
-
-def _sync(cfg: RunConfig, g: git.Git, reader_for: Optional[carry.ReaderFor]) -> _Based:
-    """PR のブランチと MVV を読むブランチを 1 回で取得して同期する（ブランチの決め方は `worktree.fetch_base`）。
-
-    `--base` がブランチなら、その先頭のコミットが MVV を読む先で、差分の比較元でもある。コミットなら、比較元はそのコミットの
-    まま、MVV は PR のマージ先から読む（スプリントブランチへ単位の PR を集めた後のレビューは、集めた時点のコミットを渡す）。
-    """
-    remote = g.remote()
-
-    def sync(branch: str) -> worktree.SyncResult:
-        return worktree.sync_worktree(g, cfg.branch, remote, base_branch=branch)
-
-    synced, base = worktree.fetch_base(g, cfg.base, remote, sync, lambda: _merge_target(cfg, reader_for))
-    return _Based(synced, base.branch, base.commit if base.commit is not None else synced.base, remote)
-
-
-def _snapshot(cfg: RunConfig, based: _Based) -> mvv.Snapshot:
+def _snapshot(cfg: RunConfig, based: reviewed_pr.Based) -> mvv.Snapshot:
     """同期で取得したコミットの MVV を読む。読めなければ、MVV を確かめないレビューにならないよう担当の起動前に止める（#4076）。"""
     try:
         return mvv.of_base(cfg.worktree, based.branch, based.synced.base, cfg.worktree)
@@ -280,7 +248,7 @@ def _snapshot(cfg: RunConfig, based: _Based) -> mvv.Snapshot:
 def _start(cfg: RunConfig, reader_for: Optional[carry.ReaderFor], clean: report_decide.Cleaner) -> _Run:
     worktree.registration(cfg.worktree)
     g = git.Git(cfg.worktree)
-    based = _sync(cfg, g, reader_for)
+    based = reviewed_pr.synced_base(cfg, g, reader_for)
     synced = based.synced
     if synced.conflicts:
         raise DriveStopped("precondition", worktree.conflict_detail(synced))
@@ -403,30 +371,13 @@ def _check_unsent(run: _Run, head: str) -> Optional[int]:
     return len(errors)
 
 
-def _fixes_checked(run: _Run) -> tuple[Optional[str], mvv.HoldIndex]:
-    """今の PR で、直した通常の指摘を記録の保留と照らし終えた時刻（無ければ None）と、保留の候補（無ければ未確認）。"""
-    pr = run.ref.current_pr
-    held = run.data.get(store.MVV_FIXES_CHECKED)
-    if not (isinstance(held, dict) and held.get("pr") == pr):
-        return None, mvv.HoldIndex(pr)
-    at = held["at"] if isinstance(held.get("at"), str) else None
-    size, keys = held.get("size"), held.get("keys")
-    if type(size) is not int or not isinstance(keys, list):
-        return at, mvv.HoldIndex(pr)
-    return at, mvv.HoldIndex(pr, size, {k for k in keys if isinstance(k, str)})
-
-
-def _checked_state(pr: int, at: Optional[str], index: mvv.HoldIndex) -> dict[str, Any]:
-    return {"pr": pr, "at": at, "size": index.size, "keys": sorted(index.keys)}
-
-
 def _record_mvv(
     run: _Run, snap: mvv.Snapshot, rows: Sequence[Mapping[str, Any]], clean: Optional[report_decide.Cleaner]
 ) -> mvv.ReviewWrite:
     """MVV の記録を書き、結果を返す。書けなければ固定の注意を足し、伏せた原因（保存先の絶対パスを含む）は手元の状態ファイルだけに残す。"""
     step = "メインディレクトリの解決"
-    since, index = _fixes_checked(run)
-    before = _checked_state(run.ref.current_pr, since, index)
+    since, index = fix_check.read_fix_check(run.data, run.ref.current_pr)
+    before = fix_check.fix_check_state(run.ref.current_pr, since, index)
     # 前の起動より後に直した通常の指摘があれば、照らし終えた時刻を進めて状態ファイルに残す（同じ秒の中でも前後を見分ける）
     fresh = any(f.plain and f.outcome == fin.FIXED for f in md.judged_findings(rows, snap.identity, holds=True, since=since))
     checked = jsonl.now_exact()
@@ -434,9 +385,10 @@ def _record_mvv(
         # 起動の始めに解決した主 worktree を使う（`git worktree list` を打ち直さない）
         repo = mvv.repo_key(run.cfg.worktree) if run.cfg.main is None else str(run.cfg.main)
         step = "記録の書き込み"
-        got = mvv.record_review(mvv.ReviewTarget(repo, run.ref.current_pr, run.sent), snap, rows, clean, since, index)
+        target = mvv.ReviewTarget(repo, run.ref.current_pr, run.sent, run.target_repo)
+        got = mvv.record_review(target, snap, rows, clean, since, index)
         if got.cause is None:
-            run.data[store.MVV_FIXES_CHECKED] = _checked_state(run.ref.current_pr, checked if fresh else since, index)
+            run.data[store.MVV_FIXES_CHECKED] = fix_check.fix_check_state(run.ref.current_pr, checked if fresh else since, index)
     except (mvv.MvvError, identity.IdentityError, internal.InternalError, OSError, UnicodeDecodeError) as exc:
         # 記録を書く前に止まった。どの行が記録にあるか分からないので、必須の行をすべて欠けとする
         got = mvv.unwritable(snap, rows, mvv.failure_cause(step, exc))
@@ -490,7 +442,10 @@ def _summary(run: _Run, final: str, rounds: int, reused: bool = False) -> Outcom
     read = reviewed_pr.read_by_all_this_run(run.data, rounds)
     # 注意を足すことがあるので、`run.warnings` を写す前に確かめる
     pr = reviewed_pr.confirmed(run, read)
-    return Outcome(review, path, tuple(run.warnings), tuple(run.process), read, reused, results, failed, pr)
+    # PR の今のマージ先を比較元にした起動は、レビューした HEAD がそのマージ先を読んだ PR の head と確かめられたときだけ比較元を
+    # 出す（別の PR のマージ先を HEAD と組にして承認へ渡さない。PR 4638 の r1-7）
+    base = run.mvv_branch if read is not None and (pr is not None or not run.cfg.follow_base) else None
+    return Outcome(review, path, tuple(run.warnings), tuple(run.process), read, reused, results, failed, pr, base)
 
 
 def _oversized_docs(run: _Run, docs: dict[str, str]) -> None:
@@ -513,7 +468,7 @@ class _Ranges(NamedTuple):
 
 
 def _round_ranges(run: _Run, current: changes.Range) -> _Ranges:
-    """目的ごとの差分の起点。設計の PR は収束の使い回しと同じ条件、実装の PR は相手役・読んだ PR・履歴だけで決める（#3780）。"""
+    """目的ごとの差分の起点。設計の PR は収束の使い回しと同じ条件、実装の PR は相手役・読んだ PR・比較先のブランチ・履歴だけで決める（#3780・#3702）。"""
     basis = _basis(run, current.head)
     if run.cfg.every_section:
         return _Ranges(round_scope.previous_head(run.g, run.data, basis, current.head))
@@ -563,11 +518,11 @@ def _prepare_round(run: _Run, round_no: int) -> reviewing.Prepared:
     run.documents = any(p.endswith(".md") for p in changed.files)
     run.distinction = any(issue_docs.design_issues(p) or issue_docs.requirements_issues(p) for p in changed.files)
     run.requirements_copy = any(issue_docs.requirements_issues(p) for p in changed.files)
-    reviewed = scope_decide.reviewed_of(run.data, run.mvv)
     sections = changes.sections(changed.docs)
     head = run.g.rev_parse("HEAD")
     merge_base = _merge_base(run, head)
     current = changes.Range(merge_base, head)
+    reviewed = round_scope.reviewed(run.g, run.data, _basis(run, head), cfg.every_section)
     ranges = _round_ranges(run, current)
     scope = scope_decide.review_scope(cfg.every_section, round_no, ranges.prev, sections, reviewed)
     diff, since = _round_diffs(run, round_no, scope, ranges, current)
@@ -604,14 +559,24 @@ def _merge_base(run: _Run, head: str) -> str:
 
 
 def _basis(run: _Run, head: str, stand_in: bool = False) -> scope_decide.Basis:
-    """前のラウンドを差分の起点や収束の再利用に使える条件（今回の値。席は今の席）。"""
+    """前のラウンドを差分の起点や収束の再利用に使える条件（今回の値。席は今の席。比較元のブランチも照らす。PR 4638 の r1-1）。"""
     unit = scope_decide.unit_id(run.cfg.unit)
     # 確認できた識別子はいつも照らす。確認を求める起動は、読んだ PR が無ければラウンドの前に止まっている
     pr = None if run.read_pr is None else run.read_pr.ident
     base, focus = _merge_base(run, head), run.cfg.settings.focus
     number, rewound = run.ref.current_pr, run.ref.current_pr != run.ref.origin_pr
     return scope_decide.Basis(
-        base, tuple(run.seats), focus, run.mvv, stand_in, unit, pr, number, pr_optional=not run.cfg.check_pr, rewound=rewound
+        base,
+        tuple(run.seats),
+        focus,
+        run.mvv,
+        stand_in,
+        unit,
+        pr,
+        number,
+        pr_optional=not run.cfg.check_pr,
+        rewound=rewound,
+        base_branch=run.mvv_branch,
     )
 
 
@@ -740,7 +705,7 @@ def _round_record(run: _Run, round_no: int, prep: reviewing.Prepared) -> dict[st
     return record
 
 
-def _reviewed(run: _Run, round_no: int, prep: reviewing.Prepared, launch: Launcher) -> reviewing.Reviewed:
+def _round_results(run: _Run, round_no: int, prep: reviewing.Prepared, launch: Launcher) -> reviewing.Reviewed:
     """相手役の結果。判定待ちで残った同じ対象のラウンドがあれば使い、結果の無い席か、残っていなければ全部の席を起動して
     受け取る（#4363）。"""
     held = reviewing.kept(run, round_no, prep, _basis(run, prep.head, run.cfg.may_fill))
@@ -794,7 +759,7 @@ def _round(run: _Run, round_no: int, launch: Launcher) -> Optional[str]:
     """1 ラウンドを回す。終わり方（`finish_decide` の FINALS）か、次へ進むなら None。"""
     rounds = run.data.setdefault(store.ROUNDS, [])
     prep = _prepare_round(run, round_no)
-    got = _reviewed(run, round_no, prep, launch)
+    got = _round_results(run, round_no, prep, launch)
     unread = {s: u.hint for s, u in got.unread.items()}
     checked = _enter_raised(run, round_no, prep, got, launch)
     record = _round_record(run, round_no, prep)
@@ -813,7 +778,7 @@ def _round(run: _Run, round_no: int, launch: Launcher) -> Optional[str]:
         return fin.INCOMPLETE_REVIEWERS
     if prep.scope.kind == scope_decide.FULL:
         run.data[store.REVIEWED] = sorted(prep.reviewed | set(prep.sections))
-        run.data[store.REVIEWED_MVV] = run.mvv
+        run.data.update({store.REVIEWED_MVV: run.mvv, store.REVIEWED_BASE_BRANCH: run.mvv_branch, store.REVIEWED_BASE_COMMIT: prep.base})
     pending = run.journal.pending(run.cfg.handed)
     record["verdict"] = _verdict(run, *pending)
     if record["verdict"] != CHANGES_REQUIRED:
@@ -894,6 +859,7 @@ def drive(
 def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.ReaderFor]) -> Outcome:
     cfg = run.cfg
     prs = carry.reader(cfg, reader_for, run.warnings)
+    run.target_repo = prs.repo() if prs is not None else None
     prior = carry.read_prior(prs, run.warnings)
     run.read_pr = reviewed_pr.seen(run, prior.pr)
     # 保存済みのラウンドがどのリポジトリの PR のものか確かめられないので、後で読んだ PR へ結び直さない（#3780）

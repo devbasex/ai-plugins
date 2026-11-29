@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import sys
 import uuid
@@ -54,9 +55,7 @@ _REJUDGED = "production_gate"
 PRODUCTION_LINE = merge_approval.PRODUCTION_MATERIAL_LINE
 
 
-def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="ndf ci", description="CI の結果を読み、停止理由の種類で返す")
-    sub = p.add_subparsers(dest="command", required=True)
+def _watch_parser(sub: Any) -> None:
     w = sub.add_parser("watch", help="PR の HEAD の必須のチェックの結論が出るまで待つ")
     w.add_argument("--pr", type=int, required=True)
     w.add_argument("--repo", help="<所有者>/<リポジトリ>。省けば作業場所の origin")
@@ -65,7 +64,30 @@ def _parser() -> argparse.ArgumentParser:
     w.add_argument("--budget", type=float, required=True, help="待ちの合計の秒（ランナーの割り当ての待ちは数えない）")
     w.add_argument("--after-merge", action="store_true", help="マージの段階が落ちた後の判定")
     w.add_argument("--merge-failed", action="append", default=[], help="マージの段階が落ちたと読んだチェックの名前")
+    w.add_argument(
+        "--head",
+        help="待つ PR の HEAD の SHA。チェック結果はこの SHA のものだけを読み、作業場所の HEAD は追わない。"
+        "待ちの開始時と、必須チェックが通った時点に PR の HEAD を読み、この SHA と違えば approval_stale を返す。"
+        "必須チェックが通った起動は、approval_stale を返す場合も含めて PR の取得が 1 回増える"
+        "（REST の上限に当たって GraphQL で読み替えるときは、API の要求がさらに 1 回増える）",
+    )
+    base = w.add_argument(
+        "--base",
+        help="PR の期待するマージ先。--head と組で渡す（無ければ invalid）。--head と同じ PR の取得で確かめ、マージ先が違えば "
+        "approval_stale、このマージ先と衝突していれば（REST の mergeable が false。GraphQL では CONFLICTING）base_conflict を返す。"
+        "HEAD とマージ先の違いは衝突より先に返す。マージされずに閉じた PR は precondition を返し、マージ済みの PR は衝突の有無を読まず待たない。必須チェックが通った時点で GitHub が衝突の有無を計算中（REST の mergeable が null。"
+        "GraphQL では UNKNOWN）なら、決まるまで --budget の残りで PR を読み直し（読み直すたびに取得が 1 回増える。読み直す前に、"
+        "待っている対象と残りの秒を標準エラーへ出す）、決まらなければ infra_wait を返す",
+    )
+    # --base は --head と組でだけ受ける。引数のスキーマの dependentRequired へ写る（`checks.spec_args`）
+    base.ndf_requires = ("--head",)
     w.set_defaults(run=_watch)
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="ndf ci", description="CI の結果を読み、停止理由の種類で返す")
+    sub = p.add_subparsers(dest="command", required=True)
+    _watch_parser(sub)
     m = sub.add_parser(
         "merge",
         help="PR を、前段の確かめ（決めていない残リスク・HEAD の食い違い・本番チャネルへの承認の証跡）を通してマージする",
@@ -76,7 +98,7 @@ def _parser() -> argparse.ArgumentParser:
         type=int,
         help="PR の番号。--branch か --base を添えると、まず PR がその指定に合うかを確かめる。"
         "head のブランチ名かマージ先が指定と違う PR、フォークからの PR、マージされずに閉じた PR は refused で止まる。"
-        "--branch と --base を両方省くと、この確かめを省く。確かめを通った後も、省いた後も、次に PR がマージ済みかを調べる。マージ済みなら、マージ操作をせずに ok を返す。"
+        "--branch と --base を両方省くと、この確かめを省く。確かめを通った後も、省いた後も、次に PR がマージ済みかを調べる。マージ済みの場合はマージ操作を省く。--verify-merged の指定がなければ ok を返す。指定があれば、承認した HEAD とマージ先に PR が合うかを確かめ、違えば refused を返す。"
         "作業場所が無いときは、--branch を省き、--pr と --repo を渡す",
     )
     m.add_argument("--base", help="期待するマージ先。対象の PR のマージ先が違えばマージしない")
@@ -92,6 +114,12 @@ def _parser() -> argparse.ArgumentParser:
     m.add_argument("--approved-head", help="工程の承認ゲートで承認した HEAD（--approved-base と組で渡す）")
     m.add_argument("--approved-base", help="工程の承認ゲートで承認したマージ先")
     m.add_argument("--presented-out", help="stop で止まるときに承認の対象を書くファイル（ndf ci answer が読む）")
+    m.add_argument(
+        "--verify-merged",
+        action="store_true",
+        help="--pr・--approved-head・--approved-base と組で渡す。指定した PR がマージ済みの場合も、HEAD とマージ先が承認時の値と"
+        "同じかを確かめる。値が違えば refused で止まる",
+    )
     m.add_argument(
         "--required",
         action="append",
@@ -120,6 +148,11 @@ def _progress(reading: Reading, elapsed: float) -> None:
     waiting = reading.running + reading.queued + (reading.missing if not reading.settled else [])
     if waiting:
         print(f"CI を待っている（{int(elapsed)} 秒）: {', '.join(waiting)}", file=sys.stderr)
+
+
+def _mergeability_progress(pull: github_mod.Pull, left: float) -> None:
+    """衝突の有無の読み直しを待つ間の 1 行。"""
+    print(f"CI は通った。#{pull.number} の衝突の判定を待っている（予算の残り {int(left)} 秒）", file=sys.stderr)
 
 
 def _item(name: str, outcome: str, test: bool, job: Optional[int] = None) -> dict:
@@ -179,18 +212,28 @@ def local_head(head_ref: str, repo: Optional[git.Git] = None) -> Optional[str]:
         return None
 
 
+@dataclasses.dataclass(eq=False)
 class HeadReader:
     """PR の HEAD のコミットの必須のチェックを読む `Watch.reader`。
 
     `local`（作業場所の HEAD）を渡すと、PR の HEAD がそれに追いつくまでは PR を読み直し、結論の出ていない読み取り
     （待っているものは `BEHIND`）を返す。push の直後は GitHub の PR がまだ前のコミットを指し、そのまま読むと前の
     コミットの結果を返すため。待ちの間隔と予算は `Watch` が持つ。読んだ PR は `pull` に残る（結果 JSON が使う）。
+
+    `pinned`（`--head` と一致を確かめた PR の HEAD の完全な SHA）を渡すと、`local` を使わず、そのコミットのチェックだけを読む。
+    作業場所の未送信のコミットを待ったり、待つ間に PR が動いた先のコミットの結果を読んだりしないため（#3702）。
     """
 
-    def __init__(self, hub: GitHub, pull: github_mod.Pull, local: Optional[str], required: list[str], tests: list[str]) -> None:
-        self.hub, self.pull, self.local, self.required, self.tests = hub, pull, local, required, tests
+    hub: GitHub
+    pull: github_mod.Pull
+    local: Optional[str]
+    required: list[str]
+    tests: list[str]
+    pinned: Optional[str] = None
 
     def __call__(self) -> Reading:
+        if self.pinned is not None:
+            return read(self.hub.check_runs(self.pinned), self.required, self.tests)
         if self.local is not None and self.pull.head_sha != self.local:
             self.pull = self.hub.pull(self.pull.number)
             if self.pull.head_sha != self.local:
@@ -199,23 +242,109 @@ class HeadReader:
 
 
 def _watch(args: argparse.Namespace) -> dict:
+    if args.base is not None and args.head is None:
+        return result.stopped(TOOL, "invalid", "--base は --head と組で渡す")
     # 上限の解除が待ちの残りを越えるなら githubkit の中で眠らず、`infra_wait` と `retry_after` で返す。
     # 残りは Watch と同じ数え方（ランナーの割り当ての待ちを予算に数えない）で読む
     # 読み手は PR の HEAD が分かってから差し込む（PR を読む API の呼び出しも同じ予算に入れる）
     # マージの段階がテストのチェックの落ちを読んでいれば、読み直しが pending でも理由は `test_failed` に決まるので待たない
     classifier = Classifier(args.test, args.merge_failed if args.after_merge else None)
     watch = Watch(_unread, args.budget, on_round=_progress, decided=lambda r: classifier.cause(r) == "test_failed")
-    hub = GitHub(args.repo if args.repo else git.Git().remote_repo(), github_mod.client(remaining=watch.remaining))
+    hub = GitHub(_target_repo(args), github_mod.client(remaining=watch.remaining))
     pull = hub.pull(args.pr)
-    reader = HeadReader(hub, pull, local_head(pull.head_ref), args.required, args.test)
+    changed = _target_changed(args, pull)
+    if changed is not None:
+        return changed
+    if args.head is not None:
+        # 一致を確かめた PR の HEAD の完全な SHA にチェックの読み取りを固定する（作業場所の HEAD を追わない。#3702）
+        reader = HeadReader(hub, pull, None, args.required, args.test, pinned=pull.head_sha)
+    else:
+        reader = HeadReader(hub, pull, local_head(pull.head_ref), args.required, args.test)
     watch.reader = reader
     watched = watch.run()
-    return _report(args, reader.pull, hub, watched, watched.cause_by(classifier))
+    kind = watched.cause_by(classifier)
+    if kind is None and args.head is not None:
+        watched, unconfirmed = _confirmed(args, hub, watch, watched)
+        if unconfirmed is not None:
+            return {**unconfirmed, "metrics": _wait_metrics(watched)}
+    return _report(args, reader.pull, hub, watched, kind)
+
+
+def _confirmed(args: argparse.Namespace, hub: GitHub, watch: Watch, watched: WatchResult) -> tuple[WatchResult, Optional[dict]]:
+    """必須チェックが通った後に PR を読み直し、経過の秒を付け直した待ちの結果と、成功を返せなければその停止結果（返せれば None）。"""
+    # 必須チェックが通ったら PR を読み直す（チェックは承認した SHA に固定して読むので、PR の HEAD が動いても通る。#3702）
+    try:
+        unconfirmed = _confirm_target(args, hub, watch)
+    except github_mod.GitHubError as exc:
+        # 読み直しが API の上限などで失敗した停止にも、呼び手で経過の秒を載せる
+        unconfirmed = _github_stopped(exc)
+    # 経過の秒は、成功でも停止でも、衝突の判定の読み直しを待った分を含める
+    return dataclasses.replace(watched, elapsed=watch.clock() - watch.started), unconfirmed
+
+
+def _target_changed(args: argparse.Namespace, pull: github_mod.Pull) -> Optional[dict]:
+    """読んだ PR を `--head`・`--base` と照らす。HEAD かマージ先が違えば `approval_stale`、`--base` を受けて衝突していれば
+    `base_conflict` の結果。当たらなければ None。`--base` を受けた起動は先に PR の状態を確かめ、マージされずに閉じた PR は
+    `precondition` の結果を返す。マージ済みの PR は衝突を読まない。
+
+    `base_conflict` を受けた呼び手はマージ先を作業ブランチへマージするので、対象の違いを先に返す（#3702）。
+    """
+    if args.base is not None and pull.state != "open" and not pull.merged:
+        kind, detail = "precondition", f"#{pull.number} はマージされないまま閉じている"
+    elif (mismatch := _target_mismatch(args, pull)) is not None:
+        kind, detail = "approval_stale", f"{mismatch}（承認ゲートから質問し直す）"
+    elif _base_conflicts(args, pull):
+        kind, detail = "base_conflict", f"#{pull.number} がマージ先 {args.base} と衝突している"
+    else:
+        return None
+    return _pr_stopped(pull, kind, detail)
+
+
+def _target_mismatch(args: argparse.Namespace, pull: github_mod.Pull) -> Optional[str]:
+    """読んだ PR の HEAD かマージ先が `--head`・`--base` と違えば、その説明。HEAD の違いを先に見る。どちらも合えば None。"""
+    if args.head is not None and not git.sha_matches(args.head, pull.head_sha):
+        return f"#{pull.number} の HEAD {pull.head_sha[:12]} が待つ HEAD {args.head[:12]} と違う"
+    if args.base is not None and pull.base_ref != args.base:
+        return f"#{pull.number} のマージ先 {pull.base_ref} が期待するマージ先 {args.base} と違う"
+    return None
+
+
+def _base_conflicts(args: argparse.Namespace, pull: github_mod.Pull) -> bool:
+    """`--base` を受けた起動で、マージされていない PR がマージ先と衝突している（計算中の None は衝突としない）。"""
+    return args.base is not None and not pull.merged and pull.mergeable is False
+
+
+def _pr_stopped(pull: github_mod.Pull, kind: str, detail: str) -> dict:
+    """PR で止まる結果。`instance` に PR の HEAD、`items` に PR を載せる。"""
+    return result.stopped(TOOL, kind, detail, instance=pull.head_sha, items=_pr_item_list(pull.number))
+
+
+def _undecided(args: argparse.Namespace, pull: github_mod.Pull) -> bool:
+    """`--base` を受けた起動で、読んだ PR が開いていて対象のまま、衝突の有無を GitHub がまだ決めていない（裏で計算中）。"""
+    return args.base is not None and pull.state == "open" and _target_changed(args, pull) is None and pull.mergeable is None
+
+
+def _confirm_target(args: argparse.Namespace, hub: GitHub, watch: Watch) -> Optional[dict]:
+    """成功を返す前に PR を読み直して `_target_changed` で確かめる。成功を返せるなら None、返せなければその結果。
+
+    衝突の有無が決まらない間は成功にせず、待ちの予算の残りで読み直す。予算内に決まらなければ、打ち直せる `infra_wait` を
+    返す（#3702）。
+    """
+    pull = watch.until(lambda: hub.pull(args.pr), lambda p: not _undecided(args, p), on_wait=_mergeability_progress)
+    if not _undecided(args, pull):
+        return _target_changed(args, pull)
+    detail = f"#{pull.number} がマージ先 {args.base} と衝突しているかを、GitHub が待ちの予算内に決めなかった"
+    return result.stopped(TOOL, "infra_wait", detail, instance=pull.head_sha, items=_pr_item_list(pull.number))
+
+
+def _wait_metrics(watched: WatchResult) -> dict[str, Any]:
+    """結果 JSON の `metrics` の、待ちの計測値。"""
+    return {"rounds": watched.rounds, "elapsed": round(watched.elapsed, 1), "queued_for": round(watched.queued_for, 1)}
 
 
 def _report(args: argparse.Namespace, pull: github_mod.Pull, hub: GitHub, watched: WatchResult, kind: Optional[str]) -> dict:
     """待ちの結果と停止理由の種類（通っていれば None）から結果 JSON を組む。"""
-    metrics: dict[str, Any] = {"rounds": watched.rounds, "elapsed": round(watched.elapsed, 1), "queued_for": round(watched.queued_for, 1)}
+    metrics = _wait_metrics(watched)
     if kind == "test_failed":
         metrics.update(_failed_metrics(hub, watched.reading, Path.cwd()))
     items = _items(watched.reading, args.test)
@@ -225,8 +354,13 @@ def _report(args: argparse.Namespace, pull: github_mod.Pull, hub: GitHub, watche
     return result.stopped(TOOL, kind, detail, instance=pull.head_sha, items=items, metrics=metrics)
 
 
+def _target_repo(args: argparse.Namespace) -> str:
+    """対象のリポジトリ名。`--repo` があればそれ、無ければ作業場所の remote から決める。"""
+    return args.repo if args.repo else git.Git().remote_repo()
+
+
 def _hub(args: argparse.Namespace) -> GitHub:
-    return GitHub(args.repo if args.repo else git.Git().remote_repo(), github_mod.client())
+    return GitHub(_target_repo(args), github_mod.client())
 
 
 def _open_pull(hub: GitHub, branch: str) -> Optional[Pull]:
@@ -397,6 +531,11 @@ def _numbered_target(hub: GitHub, args: argparse.Namespace) -> Pull | dict:
         detail = f"#{pull.number} の{foreign}"
         return result.stopped(TOOL, "refused", detail, instance=pull.head_sha, items=_pr_item_list(pull.number))
     if pull.merged:
+        mismatch = _approved_mismatch(args, pull) if args.verify_merged else None
+        if mismatch is not None:
+            # マージ済みの PR は承認し直しても戻せないので、approval_stale でなく refused で止まる（#3702）
+            detail = f"マージ済みの #{pull.number} の{mismatch}"
+            return result.stopped(TOOL, "refused", detail, instance=pull.head_sha, items=_pr_item_list(pull.number, pull.merge_sha))
         summary = f"#{pull.number} は既にマージ済み"
         return result.result(TOOL, result.OK, summary, items=_pr_item_list(pull.number, pull.merge_sha), metrics={"merge": "already"})
     if pull.state != "open":
@@ -498,7 +637,8 @@ def _merged(
             metrics["approved_by"] = approved_by
         return result.result(TOOL, result.OK, outcome.detail, items=_pr_item_list(target.number, outcome.merge_sha), metrics=metrics)
     kind = outcome.kind if outcome.kind is not None else "unknown"
-    return result.stopped(TOOL, kind, outcome.detail, instance=outcome.head_sha, items=items)
+    metrics = {"behind": True} if outcome.behind else {}
+    return result.stopped(TOOL, kind, outcome.detail, instance=outcome.head_sha, items=items, metrics=metrics)
 
 
 class _Rejudge:
@@ -537,6 +677,9 @@ def _invalid_args(args: argparse.Namespace) -> Optional[dict]:
         return result.stopped(TOOL, "invalid", "--branch か --pr のどちらかを渡す")
     if (args.approved_head is None) != (args.approved_base is None):
         return result.stopped(TOOL, "invalid", "--approved-head と --approved-base は組で渡す")
+    if args.verify_merged and (args.pr is None or args.approved_head is None):
+        # 番号を渡さない経路は開いている PR しか探さないので、マージ済みの PR を承認の値と照らせない（#3702）
+        return result.stopped(TOOL, "invalid", "--verify-merged は --pr・--approved-head・--approved-base と組で渡す")
     if args.required and args.budget is None:
         return result.stopped(TOOL, "invalid", "--required を渡すときは --budget も渡す")
     return None
@@ -683,13 +826,18 @@ def _answer(args: argparse.Namespace) -> dict:
     return _write_answer(hub, record, shown, target)
 
 
+def _github_stopped(exc: github_mod.GitHubError) -> dict:
+    """GitHub の要求の失敗で止まる結果。`retry_after` があれば打ち直せる `infra_wait`。"""
+    kind = "infra_wait" if exc.retry_after is not None else "unknown"
+    return result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)
+
+
 def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
     try:
         out = args.run(args)
     except github_mod.GitHubError as exc:
-        kind = "infra_wait" if exc.retry_after is not None else "unknown"
-        out = result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)
+        out = _github_stopped(exc)
     except git.GitError as exc:
         out = result.stopped(TOOL, "precondition", str(exc))
     except merge_approval.TrailError as exc:
