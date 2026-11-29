@@ -584,7 +584,7 @@ class Git:
     def unmerged_entries(self) -> dict[tuple[str, str], tuple[str, str]]:
         """インデックスの衝突の項目。（パス, ステージの番号。2 はマージされる側、3 はマージする側）→（モード, オブジェクト）。"""
         found: dict[tuple[str, str], tuple[str, str]] = {}
-        for line in self.run("ls-files", "-u", "-z").split("\0"):
+        for line in _nul_paths(self.run("ls-files", "-u", "-z")):
             meta, _, name = line.partition("\t")
             if name:
                 mode, oid, stage = meta.split()
@@ -623,7 +623,7 @@ def _nul_paths(text: str) -> list[str]:
     return [p for p in text.split("\0") if p]
 
 
-def tracked_files(g: "Git", commit: str) -> list[str]:
+def tracked_files(g: Git, commit: str) -> list[str]:
     """コミットのツリーの追跡ファイル。"""
     return _nul_paths(g.run("ls-tree", "-r", "--name-only", "-z", commit))
 
