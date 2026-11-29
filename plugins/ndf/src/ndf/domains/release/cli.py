@@ -169,25 +169,41 @@ def cmd_materials(args: argparse.Namespace) -> dict:
 
 
 def cmd_present(args: argparse.Namespace) -> dict:
-    writer = trail.trail_writer(_strategy(args), merged_by_human=False)
+    strategy = _strategy(args)
+    writer = trail.trail_writer(strategy, merged_by_human=False)
     if writer != trail.WRITER_ANSWER:
         # 証跡の書き手が回答の手順でなければ問わない（GitHub のレビューか人のマージが承認を持つ。#3671）
+        merger = route_decide.Merger.REVIEW if strategy.approval_via == "review" else route_decide.Merger.HUMAN
         return result.result(
-            TOOL, result.OK, f"#{args.pr} の承認の証跡の書き手は {writer} で、承認ゲートで問わない", outputs={"writer": writer}
+            TOOL,
+            result.OK,
+            f"#{args.pr} の承認の証跡の書き手は {writer} で、承認ゲートで問わない",
+            outputs={"writer": writer, "merger": merger.value},
         )
     hub = _hub(args)
     material = Path(args.material).read_text(encoding="utf-8") if args.material else hub.pull(args.pr).body
-    shown = trail.present(hub, args.pr, material)
+    shown = trail.present(hub, args.pr, material, strategy)
     head, sha = shown.head, trail.material_digest(material)
+    merger = str(shown.merger)  # 設定を渡したので主体は決まっている
     if not shown.asked:
         detail = f"#{args.pr}（{head[:12]}）には今の HEAD への回答が既にあり、質問を送らない: {shown.judgment.detail}"
-        return result.result(TOOL, result.OK, detail, outputs={"head": head, "state": shown.judgment.state, "writer": writer})
+        outputs = {"head": head, "state": shown.judgment.state, "writer": writer, "merger": merger}
+        answered = shown.judgment.trail
+        if shown.copy_missing and answered is not None:
+            detail = f"{detail}。マージの承認の証跡の写しが欠けているので、写しを補う"
+            return result.result(TOOL, result.OK, detail, outputs=outputs, next=resume_command(hub.repo, args.pr, answered.comment_id))
+        upcoming = (
+            merge_command(hub.repo, args.pr, head, shown.base)
+            if shown.judgment.approved and shown.merger == route_decide.Merger.NDF_CI_MERGE
+            else None
+        )
+        return result.result(TOOL, result.OK, detail, outputs=outputs, next=upcoming)
     return result.result(
         TOOL,
         result.GATE,
         f"#{args.pr}（{head[:12]}）の承認資料を提示した。回答を待つ",
         routes=present_routes(args.pr, head, sha),
-        outputs={"head": head},
+        outputs={"head": head, "writer": writer, "merger": merger},
     )
 
 
@@ -201,24 +217,51 @@ def present_routes(pr: int, head: str, material_sha256: str) -> dict:
     }
 
 
+def resume_command(repo: str, pr: int, origin: int) -> dict:
+    """SSOT `origin` から写しだけを補う `answer --resume`（担い手は打つ側が埋める）。"""
+    return result.command(TOOL, "answer", "--repo", repo, "--pr", str(pr), "--resume", str(origin), ask=("by",))
+
+
+def merge_command(repo: str, pr: int, head: str, base: str) -> dict:
+    """承認した HEAD とマージ先を固定した `ndf ci merge`（主体が `ndf_ci_merge` のときに次に打つ）。"""
+    return result.command("ci", "merge", "--repo", repo, "--pr", str(pr), "--approved-head", head, "--approved-base", base)
+
+
 def cmd_answer(args: argparse.Namespace) -> dict:
-    writer = trail.trail_writer(_strategy(args), merged_by_human=False)
-    judgment = trail.answer(_hub(args), args.pr, args.answer, args.by, trail.Shown(args.presented, args.material_sha256), writer)
-    return result.result(TOOL, result.OK, f"#{args.pr} の回答が証跡に届いた: {judgment.detail}", outputs={"state": judgment.state})
+    strategy = _strategy(args)
+    if args.resume is None and (args.answer is None or args.presented is None):
+        return result.stopped(TOOL, "invalid", "--resume が無いときは --answer と --presented を渡す")
+    hub = _hub(args)
+    try:
+        if args.resume is not None:
+            got = trail.resume(hub, args.pr, args.resume, args.by, strategy)
+        else:
+            shown = trail.Shown(args.presented, args.material_sha256)
+            got = trail.answer(hub, args.pr, args.answer, args.by, shown, strategy)
+    except trail.CopyFailed as exc:
+        # SSOT は残っている。写しだけを補う打ち直しは最初の answer だけが返す（--resume の失敗からは繰り返さない）
+        upcoming = None if exc.resumed else resume_command(hub.repo, args.pr, exc.origin)
+        outputs = {"merge_approval": merge_approval.FAILED, **({"merger": exc.merger.value} if exc.merger is not None else {})}
+        return result.stopped(TOOL, "refused", str(exc), outputs=outputs, next=upcoming)
+    outputs = {"state": got.judgment.state, "merge_approval": got.merge_approval}
+    if got.merger is not None:
+        outputs["merger"] = got.merger.value
+    merges = got.approved and got.merger == route_decide.Merger.NDF_CI_MERGE
+    upcoming = merge_command(hub.repo, args.pr, got.judgment.trail.sha, got.base) if merges and got.judgment.trail else None
+    summary = f"#{args.pr} の回答が証跡に届いた: {got.judgment.detail}（マージの承認の証跡の写し: {got.merge_approval}）"
+    if got.merger is not None and got.merger != route_decide.Merger.NDF_CI_MERGE:
+        # この設定では ndf ci merge がマージしないので、写しを書かずに断る（条件 8。届いたと返してマージが止まらない）
+        summary = f"{summary}。この設定ではマージする主体が {got.merger.value} で、ndf ci merge の承認には使わない"
+    return result.result(TOOL, result.OK, summary, outputs=outputs, next=upcoming)
 
 
 def cmd_approval_check(args: argparse.Namespace) -> dict:
     hub = _hub(args)
     pull = hub.pull(args.pr)
-    if pull.base_ref != args.production:
-        return result.stopped(TOOL, "not_applicable", f"#{args.pr} は本番ブランチ {args.production} 宛てでない（{pull.base_ref}）")
-    strategy = _strategy(args)
-    formats = names_decide.formats_of(strategy.section["release"])
-    if strategy.release_strategy == "trunk" and not formats.is_release_branch(pull.head_ref):
-        # trunk ではスプリントの PR も本番宛てになる。承認を取るのは版上げの PR（head がリリースブランチの書式）だけで、
-        # ほかは証跡を読まず commit status も付けない（10 系の approval-check と同じ。#3672）
-        detail = f"#{args.pr} は版上げの PR でない（head {pull.head_ref}。リリースブランチの書式 {formats.branch} に合わない）"
-        return result.stopped(TOOL, "not_applicable", detail)
+    # 扱わない PR は証跡を読まず commit status も付けない（10 系の approval-check と同じ。規則は `present` の主体の決定と共有する）
+    reason = route_decide.unhandled_reason(_strategy(args), args.production, pull.base_ref, pull.head_ref)
+    if reason is not None:
+        return result.stopped(TOOL, "not_applicable", f"#{args.pr} は{reason}")
     got = trail.check(hub, args.pr)
     return result.result(
         TOOL, result.OK, f"#{args.pr} の承認の判定: {got.judgment.detail}", outputs={"state": got.judgment.state, "head": got.pull.head_sha}
@@ -489,8 +532,13 @@ def _material(p: argparse.ArgumentParser) -> None:
 
 
 def _answer_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--answer", choices=approval_decide.ANSWERS, required=True)
-    p.add_argument("--presented", required=True, help="提示した HEAD の SHA（present の outputs.head）")
+    p.add_argument("--answer", choices=approval_decide.ANSWERS, help="回答（--resume が無いときは必須）")
+    p.add_argument("--presented", help="提示した HEAD の SHA（present の outputs.head。--resume が無いときは必須）")
+    p.add_argument(
+        "--resume",
+        type=int,
+        help="写しだけを補う元の回答のコメントの ID（answer か present の next が返す。SSOT は書かない。#4795）",
+    )
     p.add_argument(
         "--material-sha256", help="回答した承認資料のファイル全体の SHA-256（--by user で必須。present の routes が固定する。#4446）"
     )

@@ -8,11 +8,15 @@ import pytest
 
 from ndf import ci_cli
 from ndf.adapters import github
-from ndf.contracts import causes
+from ndf.contracts import causes, exit_codes, result
+from ndf.core.branch_strategy import Strategy
 
 import merge_hub
+import strategy_fixture
 
 BASE = "sprint/x"
+# 承認待ちで止まったときの終了コード（`ndf ci merge` の gate）
+GATE_EXIT = exit_codes.first_code(result.GATE)
 HEAD_REF = "unit/a"
 
 
@@ -158,13 +162,8 @@ APPROVED = ["merge", "--pr", "7", "--approved-head", merge_hub.HEAD, "--approved
 
 def _issue_4795_hub(monkeypatch: pytest.MonkeyPatch) -> merge_hub.MergeHub:
     """起票の設定を `main` に持ち、`main` 宛ての PR #7 を持つ偽の GitHub を `ndf ci merge` に使わせる。"""
-
-    class TrustingHub(merge_hub.MergeHub):
-        def trusts(self, authored: github.Authored) -> bool:
-            return authored.association == "OWNER"
-
     section = {"branches": {"base": "main", "production": "main"}, "release": ISSUE_4795_RELEASE}
-    hub = TrustingHub(pulls_of={7: merge_hub.pull()}, files={"main": (merge_hub.project_text(section), "c1")})
+    hub = merge_hub.ReleaseHub(pulls_of={7: merge_hub.pull()}, files={"main": (merge_hub.project_text(section), "c1")})
 
     class FakeGit:
         def __init__(self, *_: object) -> None:
@@ -182,19 +181,90 @@ def _issue_4795_hub(monkeypatch: pytest.MonkeyPatch) -> merge_hub.MergeHub:
     return hub
 
 
-@pytest.mark.xfail(
-    strict=True, reason="#4795 の事象 2: release-steps answer の記録を ndf ci merge が数えない（Task 4 で直し、xfail を外す）"
-)
-def test_4795_a_user_answer_of_release_steps_lets_ndf_ci_merge_merge(monkeypatch) -> None:
-    """要求仕様の再現手順 3・4: `release-steps present` → `answer --by user` の後に、`ndf ci merge` が承認待ち（10）で止まらずにマージする。"""
+def _issue_4795_strategy() -> Strategy:
+    """会話のセッションが `ndf ci merge` でマージする設定（`cd: null`）に、起票のリリースの設定を入れたもの。"""
+    got = strategy_fixture.section("web-trunk")
+    got["release"] = {**got["release"], **ISSUE_4795_RELEASE}
+    return Strategy(got)
+
+
+def _material(note: str = "") -> str:
     from ndf.domains.release import trail
 
-    hub = _issue_4795_hub(monkeypatch)
-    material = f"# 承認資料\n\n{trail.approval_decide.HEAD_LINE} `{merge_hub.HEAD}`\n"
+    return f"# 承認資料\n\n{trail.approval_decide.HEAD_LINE} `{merge_hub.HEAD}`\n{note}"
+
+
+def _answer(hub: merge_hub.MergeHub, value: str, material: str, copy: bool = True) -> object:
+    """`release-steps present` → `answer --by user`。`copy` が偽なら主体を渡さない（写しを書かない古い経路）。"""
+    from ndf.domains.release import trail
+
     trail.present(hub, 7, material)
-    trail.answer(hub, 7, "approved", "user", trail.Shown(merge_hub.HEAD, trail.material_digest(material)))
+    shown = trail.Shown(merge_hub.HEAD, trail.material_digest(material))
+    return trail.answer(hub, 7, value, "user", shown, strategy=_issue_4795_strategy() if copy else None)
+
+
+def test_4795_a_user_answer_of_release_steps_lets_ndf_ci_merge_merge(monkeypatch) -> None:
+    """要求仕様の再現手順 3・4（条件 5・8）: `release-steps present` → `answer --by user` の後に、`ndf ci merge` が承認待ち（10）で
+    止まらずにマージする。"""
+    hub = _issue_4795_hub(monkeypatch)
+    assert _answer(hub, "approved", _material()).merge_approval == "written"
     assert ci_cli.main(APPROVED) == 0
     assert hub.merged == [7]
+
+
+def test_4795_a_release_trail_alone_is_not_counted_by_ndf_ci_merge(monkeypatch) -> None:
+    """条件 9・I5: リリースの承認の証跡（`ndf:release-approval`）だけの PR は、`ndf ci merge` が承認と数えない。"""
+    hub = _issue_4795_hub(monkeypatch)
+    assert _answer(hub, "approved", _material(), copy=False).merge_approval == "not_required"
+    assert ci_cli.main(APPROVED) == GATE_EXIT
+    assert hub.merged == []
+
+
+def test_4795_a_copy_of_an_answer_to_an_older_presentation_is_not_counted(monkeypatch) -> None:
+    """I1: 提示し直すと、前の提示への回答から作った写しを数えない。"""
+    hub = _issue_4795_hub(monkeypatch)
+    _answer(hub, "approved", _material())
+    from ndf.domains.release import trail
+
+    assert trail.present(hub, 7, _material("足した判断の材料\n")).asked
+    assert ci_cli.main(APPROVED) == GATE_EXIT
+    assert hub.merged == []
+
+
+def test_4795_a_presentation_by_another_trusted_account_voids_the_copy(monkeypatch) -> None:
+    """I1: 書き込み権限を持つ別のアカウントが同じ HEAD へ新しい資料で提示し直しても、前の提示への承認の写しを数えない
+    （最新の提示は `approval_decide.judge` と同じく、信用する書き手の提示から決める）。"""
+    hub = _issue_4795_hub(monkeypatch)
+    _answer(hub, "approved", _material())
+    from ndf.domains.release import trail
+
+    hub.account_id = 2
+    assert trail.present(hub, 7, _material("足した判断の材料\n")).asked
+    hub.account_id = 1
+    assert ci_cli.main(APPROVED) == GATE_EXIT
+    assert hub.merged == []
+
+
+def test_4795_a_later_rejection_revokes_the_copied_approval(monkeypatch) -> None:
+    """I1: 承認の後の却下は、写しにも SSOT にも書かれ、先の承認の写しを数えない。SSOT の却下だけでも取り消す。"""
+    for copy in (True, False):
+        hub = _issue_4795_hub(monkeypatch)
+        _answer(hub, "approved", _material())
+        from ndf.domains.release import trail
+
+        shown = trail.Shown(merge_hub.HEAD, trail.material_digest(_material()))
+        trail.answer(hub, 7, "rejected", "user", shown, strategy=_issue_4795_strategy() if copy else None)
+        assert ci_cli.main(APPROVED) == GATE_EXIT
+        assert hub.merged == []
+
+
+def test_4795_a_copy_written_by_another_account_is_not_counted(monkeypatch) -> None:
+    """I1: 写しと元の回答を token と別のアカウントが書いていれば数えない。"""
+    hub = _issue_4795_hub(monkeypatch)
+    _answer(hub, "approved", _material())
+    hub.account_id = 2
+    assert ci_cli.main(APPROVED) == GATE_EXIT
+    assert hub.merged == []
 
 
 def test_4795_a_design_gate_answer_by_human_lets_ndf_ci_merge_merge(monkeypatch, tmp_path) -> None:

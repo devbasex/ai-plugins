@@ -23,7 +23,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Sequence
 from typing import NamedTuple
 
@@ -33,42 +32,28 @@ from ndf.core import release_approval
 # 回答の語・担い手の語・提示したコミットの行（`core.approval_words`）。REJECTED は読む側（`trail`・`domains.loop.cli`）へ見せるために読む
 from ndf.core.approval_words import ANSWERS, APPROVED, BY_LINE, HEAD_LINE, MVV_BY, REJECTED, USER_BY  # noqa: F401
 
+# 証跡と提示の形と読み書き（`core.release_approval` へ移した。`ndf ci merge` も写しの元の回答を読むため）
+from ndf.core.release_approval import (  # noqa: F401
+    ANSWER_LINE,
+    ANSWERED_LINE,
+    COMMIT_LINE,
+    MATERIAL_LINE,
+    REQUEST_MARK,
+    TRAIL_MARK,
+    Presentation,
+    Trail,
+    latest_presentation,
+    parse,
+    parse_request,
+    render_request,
+    render_trail,
+)
+
 _NS = identity.FIXED_WORDS["workflow_namespace"]
-# 証跡のマーカーと、承認資料の提示のマーカー（提示は証跡に数えない）
-TRAIL_MARK = f"<!-- {_NS}:release-approval -->"
-REQUEST_MARK = f"<!-- {_NS}:release-approval-request -->"
 # 承認の判定を PR の HEAD へ付ける commit status の名前
 STATUS_CONTEXT = f"{_NS}/release-approval"
 # 判定
 STALE, MISSING = "stale", "missing"
-# 証跡の行の見出し
-ANSWER_LINE = "回答:"
-COMMIT_LINE = "承認したコミット:"
-MATERIAL_LINE = "提示した資料:"
-ANSWERED_LINE = "回答した資料:"
-_SHA = re.compile(r"\b([0-9a-f]{40})\b")
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
-
-
-class Trail(NamedTuple):
-    """読んだ証跡 1 件。`order` はコメントの並び（古い順の番号）。`material` は利用者が回答した資料の SHA-256（無ければ None）。"""
-
-    order: int
-    author: str
-    answer: str
-    sha: str
-    by: str | None = None
-    material: str | None = None
-
-
-class Presentation(NamedTuple):
-    """読んだ提示 1 件（`order` はコメントの並び、`head` は提示したコミット、`material` は資料の SHA-256。形が違えば None）。
-    `hashed` は行 `提示した資料:` を持つか（持たないのは旧いバージョンの提示だけ）。"""
-
-    order: int
-    head: str
-    material: str | None
-    hashed: bool
 
 
 class Judgment(NamedTuple):
@@ -83,24 +68,6 @@ class Judgment(NamedTuple):
         return self.state == APPROVED
 
 
-def render_trail(answer: str, sha: str, by: str, material_sha256: str | None = None) -> str:
-    """証跡のコメントの本文。担い手が利用者のときだけ、回答した資料の SHA-256 の行を足す（#4446）。"""
-    if answer not in ANSWERS:
-        raise ValueError(f"回答は {', '.join(ANSWERS)} のどれか（渡された値: {answer!r}）")
-    if not _SHA.fullmatch(sha):
-        raise ValueError(f"承認したコミットは 40 桁の SHA（渡された値: {sha!r}）")
-    answered = f"{ANSWERED_LINE} `{material_sha256}`\n" if by == USER_BY and material_sha256 else ""
-    return f"{TRAIL_MARK}\n## リリースの承認\n\n{ANSWER_LINE} {answer}\n{COMMIT_LINE} `{sha}`\n{BY_LINE} {by}\n{answered}"
-
-
-def render_request(material: str, head: str, material_sha256: str) -> str:
-    """承認資料の提示のコメントの本文（証跡に数えない）。提示したコミットと資料の SHA-256 の行を持つ（#4446）。"""
-    return f"{REQUEST_MARK}\n{HEAD_LINE} `{head}`\n{MATERIAL_LINE} `{material_sha256}`\n\n{material.rstrip()}\n"
-
-
-_line_value = release_approval.line_value
-
-
 def material_head(material: str) -> str | None:
     """承認資料が対象にしたコミット（行 `HEAD_LINE` の値の先頭の 40 桁の SHA）。無い・形が違えば None。
 
@@ -108,31 +75,6 @@ def material_head(material: str) -> str | None:
     """
     fixed = release_approval.material_fixed(material)
     return fixed.head if fixed is not None else None
-
-
-def _sha256_of(body: str, label: str) -> str | None:
-    got = _line_value(body, label)
-    return got if got is not None and _SHA256.fullmatch(got) else None
-
-
-def parse(order: int, author: str, body: str) -> Trail | None:
-    """コメント 1 件を証跡として読む。証跡でない・形が違えば None（提示のコメントも None）。"""
-    if TRAIL_MARK not in body or REQUEST_MARK in body:
-        return None
-    answer, commit = _line_value(body, ANSWER_LINE), _line_value(body, COMMIT_LINE)
-    if answer not in ANSWERS or commit is None or not _SHA.fullmatch(commit):
-        return None
-    return Trail(order, author, answer, commit, _line_value(body, BY_LINE), _sha256_of(body, ANSWERED_LINE))
-
-
-def parse_request(order: int, author: str, body: str) -> Presentation | None:
-    """コメント 1 件を提示として読む（提示したコミットと資料の SHA-256）。提示でない・形が違えば None。"""
-    if REQUEST_MARK not in body:
-        return None
-    head = material_head(body)
-    if head is None:
-        return None
-    return Presentation(order, head, _sha256_of(body, MATERIAL_LINE), _line_value(body, MATERIAL_LINE) is not None)
 
 
 def trails(comments: Iterable[tuple[str, str, bool]]) -> list[Trail]:
@@ -153,12 +95,6 @@ def presentations(comments: Iterable[tuple[str, str, bool]]) -> list[Presentatio
         if got is not None:
             out.append(got)
     return out
-
-
-def latest_presentation(presented: Sequence[Presentation], head: str) -> Presentation | None:
-    """今の HEAD `head` への最新の提示。無ければ None。"""
-    on_head = [p for p in presented if p.head == head]
-    return max(on_head, key=lambda p: p.order) if on_head else None
 
 
 def _counted(t: Trail, latest: Presentation | None, legacy: bool) -> bool:

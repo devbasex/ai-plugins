@@ -126,3 +126,15 @@ def read_base(hub: GitHub, base_ref: str) -> BaseConfig:
 def release_differs(base: Mapping[str, Any], head: Mapping[str, Any]) -> bool:
     """マージ先と HEAD の `branch_strategy` のセクション（検査済み）で、リリースの設定（`release`）が違うか（キーの順は見ない）。"""
     return json.dumps(base.get("release"), sort_keys=True) != json.dumps(head.get("release"), sort_keys=True)
+
+
+def pair_reaches(pair: ConfigPair, repo: str) -> bool:
+    """マージ先と PR の HEAD の両方の設定で判定し、どちらかでマージが本番へ反映されるなら真（#4795 の I4）。
+
+    設定を読めない（`unknown`）・本番の設定が無い（`unset`）ときも、`ndf ci merge` と同じく反映されるとみなす。"""
+    return any(
+        production_merge.reaches_production(
+            production_merge.judge_project_text(found.text, pair.pull.base_ref, source_repo=found.repo, repo=repo)
+        )
+        for found in (pair.base, pair.head)
+    )

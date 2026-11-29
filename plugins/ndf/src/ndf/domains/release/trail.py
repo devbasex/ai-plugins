@@ -20,6 +20,11 @@
 回答は提示した HEAD へのもので、回答するときに HEAD が動いていれば書かずに断る（見ていないコミットを承認しない）。
 今の HEAD への最新の提示と同じ資料への回答が既にあれば、提示（質問）を送らない（同じ質問を繰り返さない。#3671）。
 資料が違えば、回答があっても提示し直す。利用者の回答は提示した資料の SHA-256 を持ち、最新の提示と違えば書かない（#4446）。
+
+マージする主体（`route_decide.merger_of`）が `ndf ci merge` なら、`answer` は利用者の回答の SSOT（`ndf:release-approval`）を書いた
+後に、同じ回答からマージの承認の証跡（`ndf:merge-approval`）の写しを作る（#4795 の決定 2）。写しを書くかの規則は
+`merge_approval.write_answer_row` が持つ（本番へ反映されない承認は書かない。I4）。写しの投稿に失敗したら SSOT は残し、
+`resume`（`answer --resume <SSOT のコメントの ID>`）で写しだけを補う（I3）。
 """
 
 from __future__ import annotations
@@ -30,13 +35,18 @@ from enum import StrEnum
 from typing import NamedTuple
 
 from ndf import identity
-from ndf.adapters.github import WRITE_PERMISSIONS, Authored, GitHub, GitHubError, Pull, text_of
+from collections.abc import Sequence
+from typing import Optional, TypeVar
+
+from ndf.adapters.github import WRITE_PERMISSIONS, Authored, GitHub, GitHubError, Pull, Viewer, text_of
 from ndf.adapters.publish import Publisher
 from ndf.contracts import facts
+from ndf.core import merge_approval, release_approval, release_config
 from ndf.core.branch_strategy import Strategy
 from ndf.core.merge_approval import BY_LINE, MVV_BY, USER_BY, TrailError
 from ndf.core.production_merge import PROJECT_FILE
-from ndf.domains.release import approval_decide
+from ndf.domains.release import approval_decide, route_decide
+from ndf.domains.release.route_decide import Merger
 
 # 迂回の記録のマーカーと行の見出し（旧いプラグインと同じ文字列。作り直しは旧いプラグインを読み込まないため別に持つ）
 ADMIN_MARK = f"<!-- {identity.FIXED_WORDS['workflow_namespace']}:admin-merge -->"
@@ -77,9 +87,12 @@ def trail_writer(strategy: Strategy, merged_by_human: bool) -> str:
 
 
 class Read(NamedTuple):
+    """PR・判定・提示と、判定に使ったコメントの一覧（`comments`。写しの有無を確かめる呼び手が読み直さずに使う）。"""
+
     pull: Pull
     judgment: approval_decide.Judgment
     presented: tuple[approval_decide.Presentation, ...] = ()
+    comments: tuple[Authored, ...] = ()
 
 
 def material_digest(material: str) -> str:
@@ -115,13 +128,23 @@ def read(hub: GitHub, number: int, human_only: bool = False) -> Read:
     return judged(hub, hub.pull(number), human_only)
 
 
-def judged(hub: GitHub, pull: Pull, human_only: bool = False) -> Read:
+_Read = TypeVar("_Read", approval_decide.Trail, approval_decide.Presentation)
+
+
+def _with_ids(got: list[_Read], found: Sequence[Authored]) -> list[_Read]:
+    """読んだ証跡か提示に、元のコメントの ID・書き手のアカウント ID・編集の有無を持たせる（`order` はコメントの並び）。"""
+    return [x._replace(comment_id=found[x.order].comment_id, author_id=found[x.order].author_id, edited=found[x.order].edited) for x in got]
+
+
+def judged(hub: GitHub, pull: Pull, human_only: bool = False, found: Optional[Sequence[Authored]] = None) -> Read:
     """読んだ PR `pull` と、信用する書き手の証跡からの判定（PR を読み直さない。読んだばかりの呼び手が使う）。
-    `human_only` は `read` と同じ。"""
-    found = hub.comments(pull.number)
+    `human_only` は `read` と同じ。`found` を渡せば、コメントを読み直さずにその一覧で判定する。"""
+    if found is None:
+        found = hub.comments(pull.number)
     comments = [(c.author, c.body, _counts(hub, c, human_only)) for c in found]
-    shown = approval_decide.presentations((c.author, c.body, not c.edited and hub.trusts(c)) for c in found)
-    return Read(pull, approval_decide.judge(approval_decide.trails(comments), shown, pull.head_sha), tuple(shown))
+    shown = _with_ids(approval_decide.presentations((c.author, c.body, not c.edited and hub.trusts(c)) for c in found), found)
+    trails = _with_ids(approval_decide.trails(comments), found)
+    return Read(pull, approval_decide.judge(trails, shown, pull.head_sha), tuple(shown), tuple(found))
 
 
 def user_judgment_at(hub: GitHub, number: int, sha: str) -> approval_decide.Judgment | None:
@@ -131,25 +154,34 @@ def user_judgment_at(hub: GitHub, number: int, sha: str) -> approval_decide.Judg
 
 
 class Presented(NamedTuple):
-    """提示の結果。`asked` が偽なら質問を送っていない（今の HEAD への回答が既にある `judgment` を返す）。"""
+    """提示の結果。`asked` が偽なら質問を送っていない（今の HEAD への回答が既にある `judgment` を返す）。
+
+    `merger` はマージする主体（設定を渡さなければ None）、`base` は PR のマージ先。`copy_missing` は、既にある回答について
+    I4 が写しを求め、その写しが欠けているか（真なら呼び手が写しを補う `answer --resume` を返す）。"""
 
     head: str
     asked: bool
     judgment: approval_decide.Judgment
+    merger: Optional[Merger] = None
+    base: str = ""
+    copy_missing: bool = False
 
 
-def present(hub: GitHub, number: int, material: str) -> Presented:
+def present(hub: GitHub, number: int, material: str, strategy: Optional[Strategy] = None) -> Presented:
     """承認資料を提示する。今の HEAD への最新の提示が同じ資料で、それへの回答が既にあれば提示せず、その判定を返す
     （同じ質問を繰り返さない。#3671）。資料が違えば回答があっても提示し直す（#4446）。
 
     資料が対象にしたコミット（行 `approval_decide.HEAD_LINE`）が PR の今の HEAD でなければ、提示せずに `TrailError`
     （資料の後に積んだ変更を含まない資料から、新しい HEAD を承認させない。資料を組み直してから提示する）。
+    設定 `strategy` を渡すと、マージする主体を決め、既にある回答の写しが欠けていないかを確かめる。
     """
     got = read(hub, number)
     pull, sha = got.pull, material_digest(material)
+    merger = route_decide.merger_of(strategy, pull.base_ref, pull.head_ref) if strategy is not None else None
     latest = approval_decide.latest_presentation(got.presented, pull.head_sha)
     if got.judgment.state in approval_decide.ANSWERS and latest is not None and latest.material == sha:
-        return Presented(pull.head_sha, False, got.judgment)
+        missing = merger == Merger.NDF_CI_MERGE and _copy_missing(hub, pull, got.judgment.trail, got.comments)
+        return Presented(pull.head_sha, False, got.judgment, merger, pull.base_ref, missing)
     shown = approval_decide.material_head(material)
     if shown != pull.head_sha:
         target = shown[:12] if shown else "（資料に無い）"
@@ -160,7 +192,25 @@ def present(hub: GitHub, number: int, material: str) -> Presented:
             f"#{number} の承認資料に、PR へ書く前に伏せる値（秘密など）がある。示す本文と回答の資料が違わないように、"
             "ndf document-rebuild gate が返した資料で提示し直す"
         )
-    return Presented(pull.head_sha, True, got.judgment)
+    return Presented(pull.head_sha, True, got.judgment, merger, pull.base_ref)
+
+
+def _reaches(hub: GitHub, pull: Pull) -> bool:
+    """マージが本番へ反映されるか（マージ先と PR の HEAD の設定を 1 回の照会で読み、論理和を取る。I4）。"""
+    return release_config.pair_reaches(release_config.read_pair(hub, pull.number, pull.base_ref, pull.head_sha), hub.repo)
+
+
+def _copy_missing(hub: GitHub, pull: Pull, answered: Optional[approval_decide.Trail], found: Sequence[Authored]) -> bool:
+    """既にある利用者の回答 `answered` について、I4 が写しを求め、その写しが欠けているか。token の利用者が書いた回答だけを見る
+    （別のアカウントの回答から作った写しは `ndf ci merge` が数えない）。写しは判定に使ったコメントの一覧 `found` から探す
+    （PR のコメントを読み直さない）。"""
+    viewer = hub.viewer()
+    if answered is None or answered.by != USER_BY or answered.comment_id <= 0 or answered.author_id != viewer.account_id:
+        return False
+    if answered.answer == approval_decide.APPROVED and not _reaches(hub, pull):
+        return False
+    record = merge_approval.copy_record(answered.comment_id)
+    return not any(r.record_id == record for r in merge_approval.counted_rows(found, viewer))
 
 
 class Shown(NamedTuple):
@@ -170,17 +220,88 @@ class Shown(NamedTuple):
     material_sha256: str | None = None
 
 
-def answer(hub: GitHub, number: int, value: str, by: str, presented: Shown, writer: str = WRITER_ANSWER) -> approval_decide.Judgment:
-    """回答を証跡に書き、届いたことを読み直して確かめる。
+class Answered(NamedTuple):
+    """`answer` と `resume` の結果。`merge_approval` は写しの結果（`merge_approval.WRITTEN` など）、`origin` は SSOT のコメントの ID、
+    `merger` はマージする主体（設定を渡さなければ None）、`base` は PR のマージ先。"""
 
-    `writer` は設定から決めた書き手（`trail_writer`）。回答の手順でなければ書かずに `TrailError`（書き手を 1 つに保つ。#3671）。
-    利用者の回答（`--by user`）は回答した資料の SHA-256 が要り、今の HEAD への最新の提示の資料と違えば書かない。MVV 判定の
-    回答は資料の SHA-256 を受けず、提示が無くても今の HEAD で書く（#4446）。
-    """
+    judgment: approval_decide.Judgment
+    merge_approval: str
+    origin: int
+    merger: Optional[Merger] = None
+    base: str = ""
+
+    @property
+    def approved(self) -> bool:
+        return self.judgment.approved
+
+
+class CopyFailed(TrailError):
+    """SSOT は書いたが、写しの投稿に失敗した。`origin` は SSOT のコメントの ID、`resumed` は `resume` の打ち直しで失敗したか。"""
+
+    def __init__(self, detail: str, origin: int, resumed: bool, merger: Optional[Merger] = None) -> None:
+        super().__init__(detail)
+        self.origin, self.resumed, self.merger = origin, resumed, merger
+
+
+def _refuse_writer(number: int, strategy: Optional[Strategy]) -> None:
+    """設定から決めた書き手（`trail_writer`）が回答の手順でなければ、書かずに `TrailError`（書き手を 1 つに保つ。#3671）。
+    設定を渡さなければ回答の手順とみなす。"""
+    writer = trail_writer(strategy, merged_by_human=False) if strategy is not None else WRITER_ANSWER
     if writer != WRITER_ANSWER:
         raise TrailError(
             f"#{number} の承認の証跡の書き手は {writer} で、リリース承認ゲートの回答を書かない（設定の approval.via・merge.actor）"
         )
+
+
+def _viewer(hub: GitHub, number: int) -> Viewer:
+    """写しを書く token の利用者。アカウント ID を読めなければ、どちらの証跡も書く前に `TrailError`（I3）。"""
+    viewer = hub.viewer()
+    if viewer.account_id <= 0:
+        raise TrailError(f"#{number}: {merge_approval.NO_LOGIN}")
+    return viewer
+
+
+class _Copying(NamedTuple):
+    """写しを書く前提。`viewer` は token の利用者、`reaches` はマージが本番へ反映されるか（I4）。
+    `seen` は読んだばかりのコメントの一覧（既にある写しを探す。PR のコメントを読み直さない）。"""
+
+    viewer: Viewer
+    reaches: bool
+    seen: Sequence[Authored] = ()
+
+
+def _copying(hub: GitHub, pull: Pull) -> _Copying:
+    """写しを書く前提を読む。利用者を読めなければ、どちらの証跡も書く前に `TrailError`（I3）。"""
+    return _Copying(_viewer(hub, pull.number), _reaches(hub, pull))
+
+
+def _write_copy(hub: GitHub, pull: Pull, value: str, origin: int, copying: _Copying, resumed: bool) -> str:
+    """SSOT `origin` から写しを書く。既にある写しは、読んだばかりのコメントの一覧 `copying.seen` から探す（PR のコメントを読み直さない）。
+    投稿に失敗したら `CopyFailed`（SSOT は残す）。"""
+    target = merge_approval.MergeTarget(hub.repo, pull.number, pull.base_ref, pull.head_sha)
+    row = merge_approval.MergeRow(value, USER_BY, target, copying.reaches, merge_approval.copy_record(origin), origin)
+    try:
+        return merge_approval.write_answer_row(hub, row, copying.viewer, copying.reaches, copying.seen)
+    except GitHubError as exc:
+        redo = f"ndf release-steps answer --repo {hub.repo} --pr {pull.number} --resume {origin} --by user"
+        detail = (
+            f"#{pull.number} の回答の SSOT（コメント {origin}）は書いたが、マージの承認の証跡の写しを書けない: {exc}。"
+            f"SSOT は残っている。原因を直した後に {redo} で写しだけを補う"
+        )
+        raise CopyFailed(detail, origin, resumed, Merger.NDF_CI_MERGE) from exc
+
+
+def answer(hub: GitHub, number: int, value: str, by: str, presented: Shown, strategy: Optional[Strategy] = None) -> Answered:
+    """回答を証跡に書き、届いたことを読み直して確かめる。
+
+    設定 `strategy` から決めた書き手（`trail_writer`）が回答の手順でなければ書かずに `TrailError`（書き手を 1 つに保つ。#3671）。
+    利用者の回答（`--by user`）は回答した資料の SHA-256 が要り、今の HEAD への最新の提示の資料と違えば書かない。MVV 判定の
+    回答は資料の SHA-256 を受けず、提示が無くても今の HEAD で書く（#4446）。
+
+    設定 `strategy` を渡し、マージする主体が `ndf ci merge` なら、利用者の回答の SSOT を書いた後に写しを作る。token の利用者を
+    読めなければ SSOT も書かずに止まり、写しの投稿だけが失敗したら SSOT を残して `CopyFailed`（I3）。
+    """
+    _refuse_writer(number, strategy)
     head, material_sha256 = presented
     if by == MVV_BY and material_sha256 is not None:
         raise TrailError(f"#{number} への MVV 判定の回答は資料の SHA-256 を受けない（人に資料を示さずに通す経路）")
@@ -195,11 +316,48 @@ def answer(hub: GitHub, number: int, value: str, by: str, presented: Shown, writ
             raise TrailError(
                 f"#{number} の回答の資料 {str(material_sha256)[:12]} が最新の提示 {shown} と違う（提示し直した資料に回答を取り直す）"
             )
-    Publisher(hub).comment(number, approval_decide.render_trail(value, pull.head_sha, by, material_sha256))
+    merger = route_decide.merger_of(strategy, pull.base_ref, pull.head_ref) if strategy is not None else None
+    copying = by == USER_BY and merger == Merger.NDF_CI_MERGE
+    # 写しを書く前提（利用者・本番へ反映されるか）は、SSOT を書く前に読む（読めずに止まっても SSOT だけが残らない）
+    plan = _copying(hub, pull) if copying else None
+    posted = Publisher(hub).comment(number, approval_decide.render_trail(value, pull.head_sha, by, material_sha256))
     after = read(hub, number)
     if after.judgment.state != value or after.pull.head_sha != pull.head_sha:
         raise TrailError(f"#{number} へ書いた回答 {value} が判定に届いていない（判定: {after.judgment.detail}）")
-    return after.judgment
+    if plan is None:
+        return Answered(after.judgment, merge_approval.NOT_REQUIRED, posted.comment_id, merger, pull.base_ref)
+    if after.judgment.trail is None or after.judgment.trail.comment_id != posted.comment_id:
+        raise TrailError(f"#{number} にこの回答を問うた後に別の回答が記録された。present を打ち直して今の回答を確かめる")
+    copied = _write_copy(hub, pull, value, posted.comment_id, plan._replace(seen=after.comments), resumed=False)
+    return Answered(after.judgment, copied, posted.comment_id, merger, pull.base_ref)
+
+
+def resume(hub: GitHub, number: int, origin: int, by: str, strategy: Strategy) -> Answered:
+    """SSOT `origin` から写しだけを補う（`answer --resume`。SSOT は書かない。I3）。
+
+    写しを作るのは、元の回答が今の HEAD への最新の提示への有効な最新の回答で、利用者の回答で、token の利用者が書き、
+    編集されていないときだけ。その間に別の回答か提示があれば、どちらの証跡も書かずに `TrailError`。主体が `ndf ci merge` で
+    なければ写しは要らない（`NOT_REQUIRED`）。投稿にまた失敗したら `CopyFailed`（`resumed` が真。打ち直しを返さない）。"""
+    _refuse_writer(number, strategy)
+    if by != USER_BY:
+        raise TrailError(f"#{number} の写しを補うのは利用者（{USER_BY}）の回答だけ（渡された担い手: {by}）")
+    pull = hub.pull(number)
+    merger = route_decide.merger_of(strategy, pull.base_ref, pull.head_ref)
+    found = hub.comments(number)
+    got = judged(hub, pull, found=found)
+    if merger != Merger.NDF_CI_MERGE:
+        return Answered(got.judgment, merge_approval.NOT_REQUIRED, origin, merger, pull.base_ref)
+    viewer = _viewer(hub, number)
+    now = merge_approval.MergeTarget(hub.repo, number, pull.base_ref, pull.head_sha)
+    state = merge_approval.origin_states(found, viewer, now, hub.trusts).get(origin)
+    trail = next((t for i, c in enumerate(found) if c.comment_id == origin and (t := release_approval.trail_of(c, i))), None)
+    if state is None or not state.effective or trail is None:
+        raise TrailError(
+            f"#{number} の元の回答（コメント {origin}）は、今の HEAD {pull.head_sha[:12]} への最新の提示への有効な最新の回答でない"
+            "（その後に回答か提示があった）。present を打ち直して今の回答を確かめる"
+        )
+    copied = _write_copy(hub, pull, trail.answer, origin, _Copying(viewer, _reaches(hub, pull), found), resumed=True)
+    return Answered(got.judgment, copied, origin, merger, pull.base_ref)
 
 
 def post_status(hub: GitHub, sha: str, judgment: approval_decide.Judgment) -> None:

@@ -29,11 +29,16 @@
           "enum": [
             "approved",
             "rejected"
-          ]
+          ],
+          "description": "回答（--resume が無いときは必須）"
         },
         "--presented": {
           "type": "string",
-          "description": "提示した HEAD の SHA（present の outputs.head）"
+          "description": "提示した HEAD の SHA（present の outputs.head。--resume が無いときは必須）"
+        },
+        "--resume": {
+          "type": "integer",
+          "description": "写しだけを補う元の回答のコメントの ID（answer か present の next が返す。SSOT は書かない。#4795）"
         },
         "--material-sha256": {
           "type": "string",
@@ -51,8 +56,6 @@
       "required": [
         "subcommand",
         "--pr",
-        "--answer",
-        "--presented",
         "--by"
       ]
     },

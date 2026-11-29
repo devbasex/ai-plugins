@@ -9,13 +9,24 @@
 | `release_branch` | `release_pr` | 有り（選んだスプリントを集めたリリースブランチ） | production → production | 有り |
 | `trunk` | `release_pr` | 有り（版数と CHANGELOG だけ） | production → production | 無し |
 | `trunk` | `production_pr` | 無し（スプリントの PR が本番の PR を兼ねる） | — | 無し |
+
+マージする主体（`merger_of`。#4795）は、`release-steps present`・`answer` が使う。表の上の行ほど優先する。
+
+| 条件 | 主体（`Merger`） |
+| --- | --- |
+| `approval.via` が `review` | `review`（GitHub のレビューと今の経路のマージ） |
+| `merge.actor` が `human` | `human` |
+| `release.cd` があり、PR を CD の workflow が扱う（`cd_handles`） | `release.cd.merge_on` が `approval_comment` なら `workflow`、ほかは `workflow_dispatch` |
+| 上のどれにも当たらない | `ndf_ci_merge`（会話のセッションが打つ `ndf ci merge`） |
 """
 
 from __future__ import annotations
 
-from typing import NamedTuple
+from enum import StrEnum
+from typing import NamedTuple, Optional
 
 from ndf.core.branch_strategy import Strategy
+from ndf.domains.release import names_decide
 
 
 class Route(NamedTuple):
@@ -61,3 +72,45 @@ def landing_of(strategy: Strategy) -> Landing:
         strategy.merge_commit,
         strategy.merge_admin is True and strategy.merge_method == "direct",
     )
+
+
+class Merger(StrEnum):
+    """マージする主体（モジュールの説明の表の値。`present` の `outputs.merger` と提示のコメントが使う）。"""
+
+    REVIEW = "review"
+    HUMAN = "human"
+    WORKFLOW = "workflow"
+    WORKFLOW_DISPATCH = "workflow_dispatch"
+    NDF_CI_MERGE = "ndf_ci_merge"
+
+
+def unhandled_reason(strategy: Strategy, production: str, base_ref: str, head_ref: str) -> Optional[str]:
+    """CD の workflow が PR（マージ先 `base_ref`・head `head_ref`）を扱わない理由（`release-steps approval-check` と同じ規則）。
+    扱うなら None。`production` は本番ブランチ（`approval-check` は workflow が渡す値、`cd_handles` は設定の値）。
+
+    `trunk` ではスプリントの PR も本番宛てになる。承認を取るのは版上げの PR（head がリリースブランチの書式）だけである（#3672）。"""
+    if base_ref != production:
+        return f"本番ブランチ {production} 宛てでない（{base_ref}）"
+    formats = names_decide.formats_of(strategy.section["release"])
+    if strategy.release_strategy == "trunk" and not formats.is_release_branch(head_ref):
+        return f"版上げの PR でない（head {head_ref}。リリースブランチの書式 {formats.branch} に合わない）"
+    return None
+
+
+def cd_handles(strategy: Strategy, base_ref: str, head_ref: str) -> bool:
+    """PR を CD の workflow が扱うか（`release.cd` があり、`unhandled_reason` が無い）。"""
+    if strategy.section["release"].get("cd") is None:
+        return False
+    return unhandled_reason(strategy, strategy.production, base_ref, head_ref) is None
+
+
+def merger_of(strategy: Strategy, base_ref: str, head_ref: str) -> Merger:
+    """マージする主体（モジュールの説明の表を上から当てる）。"""
+    if strategy.approval_via == "review":
+        return Merger.REVIEW
+    if strategy.merge_actor == "human":
+        return Merger.HUMAN
+    if cd_handles(strategy, base_ref, head_ref):
+        cd = strategy.section["release"]["cd"]
+        return Merger.WORKFLOW if cd.get("merge_on") == "approval_comment" else Merger.WORKFLOW_DISPATCH
+    return Merger.NDF_CI_MERGE

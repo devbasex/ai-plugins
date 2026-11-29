@@ -389,8 +389,9 @@ def test_release_steps_parser_current_behavior() -> None:
         "answer": common
         + [
             pr,
-            req("--answer", choices=("approved", "rejected")),
-            req("--presented"),
+            opt("--answer", choices=("approved", "rejected")),
+            opt("--presented"),
+            ("--resume", False, None, None, int, "_StoreAction"),
             opt("--material-sha256"),
             req("--by", choices=("user", "mvv")),
         ],

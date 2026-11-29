@@ -7,11 +7,12 @@ PR・マージ先のブランチごとの設定（`.ndf/project.json` の本文�
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from ndf.adapters import github_merge
-from ndf.adapters.github import Authored, FileAt, MergeExpect, MergeOutcome, Pull, Viewer
+from ndf.adapters.github import Authored, FileAt, GitHubError, MergeExpect, MergeOutcome, Pull, Viewer
 
 REPO = "o/r"
 HEAD = "a" * 40
@@ -60,6 +61,11 @@ class MergeHub:
     # コミット → 必須のチェック `pytest` の結論。無いコミットは success
     conclusions: dict[str, str] = field(default_factory=dict)
     checked: list[str] = field(default_factory=list)
+    # PR の HEAD のコミット → 設定の (本文, oid)（`release_config.read_pair` の HEAD の設定）。無いコミットはマージ先の設定と同じ
+    head_files: dict[str, tuple[Optional[str], Optional[str]]] = field(default_factory=dict)
+    # 書いたコメントの数（コメントの ID に使う）と、本文にこの文字列を含む投稿を失敗させる（写しの投稿の失敗を作る）
+    made: int = 0
+    failing_posts: tuple[str, ...] = ()
 
     def check_runs(self, sha: str) -> list[dict]:
         self.calls.append("check_runs")
@@ -90,8 +96,25 @@ class MergeHub:
         return FileAt(self.file_repo or self.repo, text, oid)
 
     def branch_file_with(self, base: str, path: str, selections: dict[str, str]) -> tuple[FileAt, dict[str, Any], list[Any]]:
-        """`branch_file` と同じ値に、選択ごとの None（読めない）と、失敗した後続の要求の空の並びを添える。"""
-        return self.branch_file(base, path), {k: None for k in selections}, []
+        """`branch_file` と同じ値に、選択ごとの応答と、失敗した後続の要求の空の並びを添える。PR の状態（`pullRequest(number)`）と
+        HEAD の設定（`object(expression)`）だけに応じ、ほかの選択は None（読めない）にする。"""
+        found = self.branch_file(base, path)
+        out: dict[str, Any] = {}
+        for key, sel in selections.items():
+            number = re.search(r"pullRequest\(number: (\d+)\)", sel)
+            expr = re.search(r'object\(expression: "([0-9a-f]{40}):', sel)
+            if number and int(number.group(1)) in self.pulls_of:
+                out[key] = _pull_node(self.pulls_of[int(number.group(1))])
+            elif expr:
+                text, oid = self.head_files.get(expr.group(1), self.files.get(base, (None, None)))
+                out[key] = {"oid": oid, "text": text} if oid is not None else None
+            else:
+                out[key] = None
+        return found, out, []
+
+    def trusts(self, authored: Authored) -> bool:
+        """書き手の関係が `OWNER` のコメントを信用する（`GitHub.trusts` の代わり）。"""
+        return authored.association == "OWNER"
 
     def viewer(self) -> Viewer:
         return Viewer(self.login, self.account_id)
@@ -106,9 +129,13 @@ class MergeHub:
     def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> Any:
         if method == "POST" and path.endswith("/comments"):
             self.calls.append("post_comment")
+            if any(mark in payload["body"] for mark in self.failing_posts):
+                raise GitHubError("コメントを投稿できない（偽の失敗）")
             number = int(path.split("/")[-2])
-            self.comments_of.setdefault(number, []).append(Authored(self.login, "OWNER", payload["body"], author_id=self.account_id))
-            return {"html_url": f"https://example.invalid/{number}"}
+            self.made += 1
+            made = Authored(self.login, "OWNER", payload["body"], author_id=self.account_id, comment_id=self.made)
+            self.comments_of.setdefault(number, []).append(made)
+            return {"html_url": f"https://example.invalid/{number}", "id": self.made}
         return {}
 
     def dequeue(self, number: int) -> None:
@@ -136,3 +163,17 @@ class MergeHub:
         self.merged.append(number)
         self.pulls_of[number] = self.pulls_of[number]._replace(merged=True, state="closed")
         return MergeOutcome(True, None, f"#{number} をマージした", now.head_sha)
+
+
+class ReleaseHub(MergeHub):
+    """`release-steps present`・`answer` も打てる偽物。信用する書き手の扱い（`trusts`）は `MergeHub` と同じ。"""
+
+
+def _pull_node(p: Pull) -> dict[str, Any]:
+    """`Pull.from_graphql` が読む形の PR の状態。"""
+    return {
+        "number": p.number, "state": p.state.upper(), "merged": p.merged, "headRefOid": p.head_sha, "headRefName": p.head_ref,
+        "baseRefName": p.base_ref, "body": p.body, "mergeStateStatus": p.merge_state.upper(), "author": {"login": p.author},
+        "authorAssociation": p.association, "mergeCommit": None, "title": "", "isInMergeQueue": p.queued,
+        "isCrossRepository": p.cross_repository, "mergedAt": None, "mergeQueueEntry": None,
+    }  # fmt: skip
