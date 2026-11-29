@@ -161,6 +161,11 @@
 
 - **対象ファイル:** `src/ndf/progress/run.py`（`stale_routes`・`_failed_report`・`carry_path`）・`src/ndf/progress/command.py`（`_retry_carry`）・`src/ndf/progress/gate/answering.py`（`answer`・`_post_trail`・`github_post`・`carried_answer`）・`tests/adapters/test_ci_cli_target.py`
 - **変更内容:** `approval_stale` の結果に控えの場所と `--carry` を返し、`retry --carry` で控えを工程の状態へ取り込み、流し直したゲートで控えの 6 つの値を照らして回答を記録する。Task 1 の (3) の xfail の印を外す。Task 1 で設計の想定と違う原因が見つかっていれば、このタスクに入らず `判断が要る` で戻す
+- **実装の前に決めたこと（2026-11-29、単位の作業者の確かめを受けて conductor が決めた）:** 設計書の決定 4 が前提にした振る舞いが、今のコードで 2 点成り立たなかった。次のとおり決めたので、このタスクは `判断が要る` で戻さずに、下の 2 点を含めて実装する
+  - **`approval_stale` の後の流し直しで承認ゲートが質問し直さない件:** `approval_stale` で失敗した工程を `retry` で始め直すときは、承認ゲートのステップと、その前の読み手役のステップの記録を未了に戻す（`src/ndf/progress/folding.py` の `_started`。同じ 2 つを未了に戻す前例は `answering._reopen_unbound`）。設計 PR を作るステップは流し直さない。工程の最初のステップから流し直す案は、設計 PR の作成とレビューをやり直す費用が大きいので採らない。`_failed_report` の要約（「next で承認ゲートから質問し直す」）は、この直しで実際の振る舞いと合う
+  - **承認資料の全文の SHA-256 が流し直すたびに変わる件:** 承認資料から `- 質問の id:` の行を外す（`src/ndf/progress/gate/asking.py`。id は結果 JSON の `metrics.gate.id` が持つ）。同じ対象・同じ内容の資料は同じ SHA-256 になる。取り違えは提示の識別子（`presentation`）が防いでいるので弱まらない。照合の時だけ行を除く案は、照合の規則が 2 つになるので採らない。控えをやめる案は、決定 4 の「問い直さない」を崩すので採らない
+  - **控えに写す質問の文と資料の出所:** `approval_stale` で止まった結果に、今の対象で組んだ質問の文と承認資料（パスと SHA-256）を載せる。会話のセッションはそれを利用者に見せ、控えへ写す
+  - 対象ファイルに `src/ndf/progress/folding.py` と `src/ndf/progress/gate/asking.py` を足す。設計書（`issues/issue-4795-design.md` の決定 4）と詳細設計の「設計 PR の回答の控え」の節も、この単位で上の 3 点に合わせて直す
 - **満たす受け入れ条件:** 6
 - **進め方:** テスト設計の「条件 6」「条件 6（待つステップが無い）」「決定 4（設計 PR の入口）」の行の試験を先に書く → 通す最小実装 → 整理
 
