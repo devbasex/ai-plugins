@@ -171,6 +171,8 @@ class SpecModel:
     manual_ids: tuple[str, ...]
     skill_io_ids: tuple[str, ...]
     public: PublicIds = field(default_factory=frozenset)
+    # 規約を読んだ `contracts` のディレクトリ。描画がほかのファイルへの `$ref` をここから解く（`load` の後は保存先が元へ戻るため）
+    contracts_root: Path | None = None
 
     @property
     def orders(self) -> dict[str, str]:
@@ -242,6 +244,7 @@ def _load(plugin_root: Path) -> SpecModel:
         manual_ids=tuple(sorted(facts.ids("manual-args"))),
         skill_io_ids=tuple(sorted(facts.ids("skill-io"))),
         public=public,
+        contracts_root=contracts.contracts_dir(),
     )
 
 
