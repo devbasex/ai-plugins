@@ -132,31 +132,49 @@ def all_running(state_dir: Path, environ: Mapping[str, str]) -> list[hub_decide.
 
 
 def settled(
-    read: Callable[[], list[hub_decide.Running]], deadline: float, clock: Callable[[], float], sleep: Callable[[float], None]
+    read: Callable[[], list[hub_decide.Running]],
+    deadline: float,
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
+    waits: Callable[[list[hub_decide.Running]], bool],
 ) -> list[hub_decide.Running]:
-    """今のバージョンの保存先のラッパーの一覧（`read`）を、バージョンの無いものが無くなるか `deadline`（`clock` の時刻）になるまで
-    読み直し、最後の結果を返す。起動したばかりのラッパーは錠を取った直後にバージョンを書くので、短く待てば記録が現れる（#4575 の決定 7）。
+    """今のバージョンの保存先のラッパーの一覧（`read`）を、`waits` が偽になるか `deadline`（`clock` の時刻）になるまで読み直し、
+    最後の結果を返す。最初の結果で `waits` が偽なら読み直さない。起動したばかりのラッパーは錠を取った直後にバージョンを書くので、
+    短く待てば記録が現れる（#4575 の決定 7）。
 
     旧い NDF 10.x のラッパーはいつもバージョンが無いので、渡さない（`for_mix` が分けて読む）。"""
     interval = limits.value(VERSION_WAIT, "interval")
     got = read()
-    while any(r.version is None for r in got) and clock() < deadline:
+    while waits(got) and clock() < deadline:
         sleep(interval)
         got = read()
     return got
 
 
 def for_mix(
-    state_dir: Path, environ: Mapping[str, str], skip: Optional[str], clock: Callable[[], float], sleep: Callable[[float], None]
+    state_dir: Path,
+    environ: Mapping[str, str],
+    version: str,
+    skip: Optional[str],
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
 ) -> list[hub_decide.Running]:
-    """バージョンの混在の判定（`hub_decide.mixed`）に渡す、置き換え対象 `skip` を除いた稼働の一覧（#4575 の決定 7）。
+    """バージョンの混在の判定（`hub_decide.mixed`）が読める稼働の一覧。置き換え対象 `skip` も含めて返し、混在の判定では呼び手が除く。
+    本数の上限の判定と置き換え対象の稼働の確認も、この一覧を使う（読み直した最新の一覧で判定する。#4575 の決定 7）。
 
-    先に旧い NDF 10.x の保存先を読み、対象を除いた後に残れば、今のバージョンの保存先は待たずに読む（混在で断ることが決まっている）。
-    残らなければ、今のバージョンの保存先を `settled` で記録を待って読む。ハブ（起動・再起動）とラッパー自身が同じ順で判定する。"""
-    legacy = [r for r in legacy_running(environ) if r.name != skip]
+    各保存先は 1 回ずつ読み、次のすべてに当たるときだけ今のバージョンの保存先を `settled` で読み直す。
+    - 旧い NDF 10.x の保存先に、`skip` 以外のラッパーが無い（あれば混在で断ることが決まっている）
+    - 今のバージョンの保存先に、`skip` 以外でバージョンが未記録のラッパーがある
+    - 記録済みの `skip` 以外のラッパーだけでは、混在で断ることが決まらない
+    ハブ（起動・再起動）とラッパー自身が同じ順で判定する。"""
+    legacy = legacy_running(environ)
+    if any(r.name != skip for r in legacy):
+        return running(state_dir) + legacy
 
-    def read() -> list[hub_decide.Running]:
-        return [r for r in running(state_dir) if r.name != skip]
+    def waits(got: list[hub_decide.Running]) -> bool:
+        others = [r for r in got if r.name != skip]
+        recorded = [r for r in others if r.version is not None]
+        return len(recorded) < len(others) and hub_decide.mixed(version, recorded).ok
 
-    current = read() if legacy else settled(read, clock() + limits.seconds(VERSION_WAIT), clock, sleep)
+    current = settled(lambda: running(state_dir), clock() + limits.seconds(VERSION_WAIT), clock, sleep, waits)
     return current + legacy

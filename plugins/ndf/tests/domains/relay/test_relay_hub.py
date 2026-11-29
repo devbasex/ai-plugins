@@ -768,6 +768,34 @@ def test_4575_a_wrapper_that_never_records_its_version_is_refused_at_the_deadlin
     assert ctx.monotonic.now >= limits.seconds(registry.VERSION_WAIT)
 
 
+def test_4575_the_cap_counts_a_wrapper_that_recorded_its_version_while_waiting(ctx, hold_lock):
+    """記録を待つ間にバージョンを書いたラッパーは、本数の上限でも数える（待った後の一覧で上限を判定する）。"""
+    named_cap.write(ctx.state_dir, 1)
+    fd = _bare(hold_lock, ctx, "t2")
+
+    def sleep(seconds):
+        registry.write_state(registry.wrapper_dir(ctx.state_dir, "t2"), {"version": VERSION, "state": "running"})
+
+    ctx.sleep = sleep
+    try:
+        got = hub.submit(ctx, {"kind": "spawn", "name": "t1"})
+    finally:
+        os.close(fd)
+    assert got.cause == "refused" and got.items[0]["refusal"] == named_cap.REFUSAL and ctx.tmux.started == []
+
+
+def test_4575_a_recorded_wrapper_of_another_major_is_refused_without_waiting(ctx, hold_lock):
+    """記録済みの別メジャーのラッパーで断ることが決まれば、未記録のラッパーがいても待たない。"""
+    _spawned(ctx, "t2")
+    registry.write_state(registry.wrapper_dir(ctx.state_dir, "t2"), {"version": "10.9.0", "state": "running"})
+    fd = _bare(hold_lock, ctx, "t3")
+    try:
+        got = hub.submit(ctx, {"kind": "spawn", "name": "t1"})
+    finally:
+        os.close(fd)
+    assert got.cause == "precondition" and "t2（10.9.0）" in got.summary and ctx.monotonic.now == 0
+
+
 def test_4575_an_old_ndf_lock_is_refused_without_waiting(ctx, hold_lock, tmp_path):
     """旧い NDF 10.x のロックは、バージョンが未記録のラッパーが同時にいても待たずに断る。"""
     old = hold_lock(tmp_path / "old" / "relay" / "20261113T1" / registry.LOCK_FILE)
@@ -841,16 +869,20 @@ def _reads(*answers):
 R = hub.hub_decide.Running
 
 
+def _unrecorded(got):
+    return any(r.version is None for r in got)
+
+
 def test_4575_settled_reads_again_until_the_version_is_recorded():
     read, calls = _reads([R("t2", None)], [R("t2", VERSION)])
     clock = Clock()
-    got = registry.settled(read, 5.0, clock, clock.sleep)
+    got = registry.settled(read, 5.0, clock, clock.sleep, _unrecorded)
     assert got == [R("t2", VERSION)] and len(calls) == 2
 
 
 def test_4575_settled_gives_up_at_the_deadline_with_the_last_read():
     read, calls = _reads([R("t2", None)])
     clock = Clock()
-    got = registry.settled(read, 0.5, clock, clock.sleep)
+    got = registry.settled(read, 0.5, clock, clock.sleep, _unrecorded)
     assert got == [R("t2", None)] and clock.now >= 0.5
     assert len(calls) == 1 + round(0.5 / limits.value(registry.VERSION_WAIT, "interval"))

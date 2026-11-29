@@ -276,14 +276,19 @@ def _next_name(taken: set[str]) -> str:
 def spawn(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     """新しく起動する。`replace` なら同じ名前のラッパーを、止める前に上限を判定してから置き換える（#3989 の決定 7）。"""
     entries = registry.read_registry(hub_dir(ctx.state_dir))
-    running = registry.all_running(ctx.state_dir, ctx.environ)
     replacing, seated, seat = req.get("kind") == REPLACE, bool(req.get("seated")), req.get("seat")
+    asked = str(req.get("name") or "")
+    if asked:
+        registry.wrapper_dir(ctx.state_dir, asked)  # 名前の形を記録を待つ前に確かめる（違えば RegistryError）
+    skip = asked if replacing and asked else None
+    # 混在の判定・本数の上限・対象の稼働は、記録を待った後の同じ一覧で判定する（#4575 の決定 7）
+    running = registry.for_mix(ctx.state_dir, ctx.environ, ctx.version, skip, ctx.monotonic, ctx.sleep)
     names = {r.name for r in running}
-    name = str(req.get("name") or _next_name(names | set(entries)))
+    name = asked or _next_name(names | set(entries))
     registry.wrapper_dir(ctx.state_dir, name)  # 名前の形を tmux を起動する前に確かめる（違えば RegistryError）
     target = name in names or ctx.tmux.has(name)
     # 置き換えでは対象を除いてバージョンの混在を判定する（対象だけが旧版なら置き換えで直る）
-    others = registry.for_mix(ctx.state_dir, ctx.environ, name if replacing else None, ctx.monotonic, ctx.sleep)
+    others = [r for r in running if r.name != skip]
     refused = _refused(hub_decide.mixed(ctx.version, others), "precondition")
     if refused is not None:
         return refused
@@ -384,8 +389,9 @@ def restart(ctx: Context, name: str) -> Outcome:
     entry = entries.get(name)
     if entry is None:
         return Outcome(False, f"{name} は登録簿に無い。spawn で起動する", "invalid")
-    running = registry.all_running(ctx.state_dir, ctx.environ)
-    others = registry.for_mix(ctx.state_dir, ctx.environ, name, ctx.monotonic, ctx.sleep)
+    # 混在の判定・本数の上限・対象の稼働は、記録を待った後の同じ一覧で判定する（#4575 の決定 7）
+    running = registry.for_mix(ctx.state_dir, ctx.environ, ctx.version, name, ctx.monotonic, ctx.sleep)
+    others = [r for r in running if r.name != name]
     refused = _refused(hub_decide.mixed(ctx.version, others), "precondition")
     if refused is not None:
         return refused
