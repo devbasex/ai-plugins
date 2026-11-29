@@ -1299,7 +1299,7 @@
     {
       "term": "スプリント実行計画",
       "context": "ndf-parallel",
-      "meaning": "課題のまとまりごとのスプリントを作業として並べ、作業ごとの課題・触る場所・依存と目標を書く JSON の計画（形はスキーマ sprint-plan.schema.json）。並列開発計画のレーンが名前で指すか単独で ndf lanes init・start に渡し、作成の時点で作業がレーンの行へ展開される",
+      "meaning": "課題のまとまりごとのスプリントを作業として並べる JSON の計画（形はスキーマ sprint-plan.schema.json）。計画全体の目標を goal に書き、各作業に対象の課題・触る場所・先に終わる作業を書く。並列開発計画のレーンが名前で指すか単独で ndf lanes init・start に渡し、作成の時点で作業がレーンの行へ展開される",
       "code": "sprint_plan",
       "source": "",
       "deprecated": [
@@ -1343,7 +1343,7 @@
     {
       "term": "課題グループ",
       "context": "ndf-parallel",
-      "meaning": "マイルストーンの説明に書く、触る場所の見込みと依存で分けた課題の集合。スプリント実行計画のバンドルの初期値",
+      "meaning": "マイルストーンの説明に書く、触る場所の見込みと依存で分けた課題の集合。スプリント実行計画を書くときの作業の候補で、課題グループ 1 つを作業 1 つ（works[].issues）にし、課題グループの依存を作業の after にする",
       "source": "docs/specifications/ndf-execution-plan-and-parallel-capacity.md"
     },
     {
@@ -5021,7 +5021,7 @@
     {
       "term": "レーン",
       "context": "ndf-parallel",
-      "meaning": "並列開発計画の下で、名前つきのラッパー 1 本が進める開発の流れ。最初の入力は開発ループかスプリントの 1 つ。レーンのリポジトリは計画の保存先と違ってもよい（別のリポジトリのレーン）。名前は役割を含めず、役割は計画の設定の入力で読む。物理層のラッパーとフロー層の流れの組",
+      "meaning": "並列開発計画の下で、名前つきのラッパー 1 本が進める開発の流れ。最初の入力には、初期の 1 行（input）、行の一覧（rows）、またはスプリント実行計画の名前（sprint_plan）を指定できる。参照したスプリント実行計画の作業は、順に起動する行へ展開する。レーンのリポジトリは計画の保存先と違ってもよい（別のリポジトリのレーン）。名前は役割を含めず、役割は計画の設定の入力で読む。物理層のラッパーとフロー層の流れの組",
       "source": "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md",
       "deprecated": [
         "ライン"
@@ -6910,7 +6910,7 @@
     {
       "term": "レビューの単位",
       "context": "ndf-branch-strategy",
-      "meaning": "1 本の PR にまとめ、1 回のコードレビューを掛ける変更のまとまり。実装計画の欄が決め、スプリント実行計画の実装の行 1 つ・実装のプラン 1 本・単位の PR 1 本になる（旧い意味の PR の種類ごとのレビューの組は #3881 が扱う）",
+      "meaning": "1 本の PR にまとめ、1 回のコードレビューを掛ける変更のまとまり。実装計画の欄が決め、実装のプラン 1 本・単位の PR 1 本になる。スプリント実行計画はスプリントの単位で作業を並べ、レビューの単位はスプリントの中の実装計画が決める（旧い意味の PR の種類ごとのレビューの組は #3881 が扱う）",
       "source": "docs/specifications/ndf-review-units-and-refactoring-timing.md"
     },
     {
@@ -8557,7 +8557,7 @@
     {
       "term": "計画の時点の判定",
       "context": "ndf-workflow",
-      "meaning": "開発計画（並列開発計画・スプリント実行計画・開発ループの周）の行に載せる課題ごとのモードと根拠（judgments）。行のモードはここからコードが決め、スプリントでは ndf progress new の --mode に渡る参考の値になる",
+      "meaning": "並列開発計画の行と開発ループの周に載せる、課題ごとのモードと根拠（judgments）。行のモードはここからコードが決め、スプリントでは ndf progress new の --mode に渡る参考の値になる。スプリント実行計画の作業は judgments を持たず、モードは作業の args の --mode で指定するか、スプリントの判定に任せる",
       "source": "",
       "pending_source": "issues/issue-4517-design.md"
     },
