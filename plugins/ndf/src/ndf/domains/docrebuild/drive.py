@@ -186,16 +186,16 @@ def _root() -> Path:
 
 
 def _target_line(t: Target, requirements: Mapping[str, Sequence[str]]) -> str:
-    """対象 1 件の行。設計書には、その設計書と組になる要求仕様のコピーを次の行に添える（無ければ「無し」）。"""
+    """対象 1 件の行。設計書には、その設計書と組になる要求仕様書を次の行に添える（無ければ「無し」）。"""
     line = f"- `{t.path}`（{t.kind}）"
     if t.kind != "design":
         return line
     paired = "・".join(f"`{r}`" for r in requirements[t.path]) if t.path in requirements else "無し"
-    return f"{line}\n  - 組になる要求仕様のコピー: {paired}"
+    return f"{line}\n  - 組になる要求仕様書: {paired}"
 
 
 def prompt_text(targets: Sequence[Target], requirements: Mapping[str, Sequence[str]], skill: Path) -> str:
-    """起動指示のテンプレートへ対象（設計書ごとの要求仕様のコピーを添える）と手順書のパスを差し込む。読めなければ `Precondition`。"""
+    """起動指示のテンプレートへ対象（設計書ごとの要求仕様書を添える）と手順書のパスを差し込む。読めなければ `Precondition`。"""
     path = _root() / PROMPT_TEMPLATE
     try:
         template = string.Template(path.read_text(encoding="utf-8"))

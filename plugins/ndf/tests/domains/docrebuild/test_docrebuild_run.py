@@ -398,7 +398,7 @@ def test_drive_pairs_requirements_with_each_design(tmp_path: Path) -> None:
     fake = FakeGit({"HEAD": HEAD, "refs/remotes/origin/main": BASE_SHA}, diff=[design])
     worker = FakeWorker(_report(readers=[_reader(design)]))
     assert _run(tmp_path, fake, worker, issues=(7,))["status"] == "ok"
-    line = next(ln for ln in worker.prompt.splitlines() if "組になる要求仕様のコピー:" in ln)
+    line = next(ln for ln in worker.prompt.splitlines() if "組になる要求仕様書:" in ln)
     assert "`issues/issue-7-requirements.md`" in line and "`issues/issue-8-requirements.md`" in line
 
 
