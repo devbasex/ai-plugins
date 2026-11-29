@@ -608,7 +608,7 @@ GitHub の読み出しと DB の書き込みは `plan/touches.py`、判断は `p
 | `record_designs` | 必要な記載が無い、`design_pr` が無い、未マージ | `Scope.files` が `None` など | 同上 | `files: null` を 1 度だけ書く | 事象の `reason` | 同じ行は読み直さない |
 | `record_diffs` | 一覧・ファイル・head とマージ先の読み直しの失敗、head かマージ先の変化 | `FetchError`、head かマージ先の不一致 | `record_diffs` | 読み残しに残して再試行。終わった行は I6 の表の区分で失敗に数える | `run.log` に 1 行 | 次の周で読み直す |
 | `observe_cycle`・`compare` | クローンのリポジトリの名前を読めない | クローンが無い、宣言したリモートが無い、URL が GitHub でない（`GitError`） | `observe_cycle` | クローンの絶対パスをリポジトリの値にして比較を続け、`seen` を進める。自分の計画の行は、設計の記録と最後の観測を理由付きの `files: null` で 1 度だけ書く | `run.log` に 1 行。`files: null` の理由は事象に残る | 打ち直した耐久ワークフローが名前を読み直す。`files: null` を書いた行は読み直さない |
-| `compare` | ほかの計画を読めない | DB が無い・形が違う | `other_views` | その計画を飛ばして続け、自分の `seen` は進める。その計画が `owed` に無ければ、進める前の自分の `seen` を境界として足す。周ごとに `failures` を数える | `run.log` に 1 行。上限に届いたまま完了した計画は、`plan_completed` の `unverified` と計画の状態の表示に出る | 次の周で読み直す。読めた周に、その計画との組だけ境界から比べ、比べ終えたら `owed` から外す。上限に届くまで計画は完了しない |
+| `compare` | ほかの計画を読めない | DB が無い・形が違う・残り時間の間にその DB のロックを取れない（`StoreBusy`） | `other_views` | その計画を飛ばして続け、自分の `seen` は進める。その計画が `owed` に無ければ、進める前の自分の `seen` を境界として足す。周ごとに `failures` を数える | `run.log` に 1 行。上限に届いたまま完了した計画は、`plan_completed` の `unverified` と計画の状態の表示に出る | 次の周で読み直す。読めた周に、その計画との組だけ境界から比べ、比べ終えたら `owed` から外す。上限に届くまで計画は完了しない |
 | `compare` | 周の締め切りに届いた | 読み出しを始める前に残り時間が無い、自分の DB への追記の待ちが残り時間を超えた（SQLite の `busy_timeout`、PostgreSQL の `lock_timeout`・`statement_timeout`） | `compare` | 何も書かずに打ち切る。ほかの計画の DB の待ちが残り時間を超えたときは打ち切らず、その計画を読めないとして続ける（上の行） | `run.log` に 1 行 | 比較済みの事象番号と `owed` が進まないので、次の周の 1 回目の比較が同じ範囲を比べる |
 | `observe_cycle` | 書き込みの衝突・断り | `store.Conflict`・`store.StoreBusy`・`model.Refused`（計画が止まった） | `observe_cycle` | この周を打ち切る | `run.log` に 1 行 | 比較済みの事象番号が進まないので次の周で同じ比較をする |
 
