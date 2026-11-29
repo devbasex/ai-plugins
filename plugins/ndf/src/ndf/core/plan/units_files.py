@@ -1,4 +1,4 @@
-"""単位のファイル・実装計画・上限の読み手と、実装計画の表の書き手（issues/issue-3702-design-detail.md の「単位のファイルの読み書き」、設計の決定 3・7・11）。
+"""単位のファイル・実装計画・上限の読み手と、実装計画の表の書き手（docs/specifications/ndf-review-units-file-and-design-gate.md の「単位のファイル」と「コマンド `ndf plan units`」、#3702 の決定 3・7・11）。
 
 単位のファイルは `issues/issue-<番号の並び>-plan.units.json` で、組の実装計画は同じ番号の並びの `-plan.md` である。読み元は
 worktree かコミット（`Tree`）で、判定は `units_decide.judge` に渡す。ファイルは書き換えない（表は全文を返し、書くのは呼び手）。

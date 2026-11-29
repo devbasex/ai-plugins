@@ -1,4 +1,4 @@
-"""単位のファイルの読み書き（`ndf.core.plan.units_files`）のテスト（issues/issue-3702-design-detail.md の「単位のファイルの読み書き」）。"""
+"""単位のファイルの読み書き（`ndf.core.plan.units_files`）のテスト（docs/specifications/ndf-review-units-file-and-design-gate.md の「単位のファイル」と「コマンド `ndf plan units`」）。"""
 
 from __future__ import annotations
 

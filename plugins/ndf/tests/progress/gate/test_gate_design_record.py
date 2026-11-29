@@ -1,4 +1,4 @@
-"""承認ゲートと承認の記録のつなぎ（issues/issue-3702-design-detail.md の「承認ゲートとのつなぎ」）。
+"""承認ゲートと承認の記録のつなぎ（docs/specifications/ndf-review-units-file-and-design-gate.md の「承認の記録」）。
 
 配る standard の定義でステートマシンを流す。設計承認ゲートは工程「ドキュメントレビュー」にある。
 """

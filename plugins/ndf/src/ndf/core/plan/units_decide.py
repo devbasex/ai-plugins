@@ -1,4 +1,4 @@
-"""単位の判定（純粋な関数。issues/issue-3702-design-detail.md の「単位の判定」、設計の決定 4・5・6）。
+"""単位の判定（純粋な関数。docs/specifications/ndf-review-units-file-and-design-gate.md の「単位の判定」、#3702 の決定 4・5・6）。
 
 単位のファイル（`contracts/workflow/review-units.schema.json`）から、実行順・マージの順などの導く値と、規則 U1〜U6 の違反・W1 の警告、
 大きすぎる単位の分け方の案を返す。ファイル・git・環境変数を読まない。例外は投げず、判定できないことは `Finding` で返す。

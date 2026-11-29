@@ -6919,19 +6919,19 @@
       "term": "単位のファイル",
       "context": "ndf-branch-strategy",
       "meaning": "実装計画と組の JSON ファイル。タスクとレビューの単位の SSOT で、実装計画の単位の表はここから作る",
-      "source": "issues/issue-3702-design.md"
+      "source": "docs/specifications/ndf-review-units-file-and-design-gate.md"
     },
     {
       "term": "実行順",
       "context": "ndf-branch-strategy",
       "meaning": "レビューの単位の依存の深さを表す番号。先に要る単位の実行順の最大に 1 を足した値である。単位は、先に要る単位をすべてマージしたら始める",
-      "source": "issues/issue-3702-design.md"
+      "source": "docs/specifications/ndf-review-units-file-and-design-gate.md"
     },
     {
       "term": "分け方の案",
       "context": "ndf-branch-strategy",
       "meaning": "大きさの目安や上限を超えたレビューの単位を、タスクの依存の順に区切り直した案",
-      "source": "issues/issue-3702-design.md"
+      "source": "docs/specifications/ndf-review-units-file-and-design-gate.md"
     },
     {
       "term": "つなぎ目",

@@ -1,4 +1,4 @@
-"""単位の判定（`ndf.core.plan.units_decide`）のテスト（issues/issue-3702-design-detail.md の「単位の判定」）。"""
+"""単位の判定（`ndf.core.plan.units_decide`）のテスト（docs/specifications/ndf-review-units-file-and-design-gate.md の「単位の判定」）。"""
 
 from __future__ import annotations
 

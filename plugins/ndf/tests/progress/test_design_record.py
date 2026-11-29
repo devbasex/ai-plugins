@@ -1,4 +1,4 @@
-"""承認の記録（`ndf.progress.design_record`）のテスト（issues/issue-3702-design-detail.md の「承認の記録」）。"""
+"""承認の記録（`ndf.progress.design_record`）のテスト（docs/specifications/ndf-review-units-file-and-design-gate.md の「承認の記録」）。"""
 
 from __future__ import annotations
 

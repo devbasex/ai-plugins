@@ -1,4 +1,4 @@
-"""送り先を確かめ、承認した文書をスプリントブランチへ反映する（#3702 の決定 1・11。issues/issue-3702-design-detail.md の「送り先の確かめ」と「処理の手順」）。
+"""送り先を確かめ、承認した文書をスプリントブランチへ反映する（#3702 の決定 1・11。docs/specifications/ndf-review-units-file-and-design-gate.md の「承認した文書の反映」）。
 
 工程のステップ `design-sync`（`ndf progress units sync`）が打つ。push は手元の HEAD までのコミットをすべて公開するので、
 承認の記録と合う送り先にだけ、新しく送るコミットを限って送る。取得と push の相手は確かめた URL で、リモート名を渡さない
