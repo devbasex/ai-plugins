@@ -881,6 +881,16 @@ def test_4575_a_cancel_that_used_up_its_attempts_is_not_scheduled_for_the_cap_re
     assert act == Launch("a", "r1", cancel="s1") and (act.due, act.spent) == (("a",), ("b",))
 
 
+def test_4575_a_used_up_answer_launch_is_kept_as_used_up_in_a_running_plan():
+    """実行中の計画で、b の回答の後の起動が打ち直しの回数を使い切れば、予定から外し、使い切ったレーンとして起動の許可へ渡す
+    （登録簿に別の席が残るかを確かめるため）。"""
+    pol = Policy(poll=5, attempts=1)
+    snap = run_decide.Snapshot.of(_snap(answered=[("a", "r1", "s1", 1), ("b", "r1", "s2", 1)]))
+    state = RunState(snapshot=snap, failed=("next:s2:1",))
+    (act,) = run_decide._candidates(state, pol)
+    assert act == Launch("a", "r1", resume="s1", seq=1) and (act.due, act.spent) == (("a",), ("b",))
+
+
 def test_4575_the_candidates_build_the_eligible_launches_once_for_the_schedule_too(monkeypatch):
     """起動の候補と続きの起動の予定は、計画の状態に合う手を 1 回だけ作って両方に使う（`/goal` の打てる回数を数え直さない）。"""
     calls = []
