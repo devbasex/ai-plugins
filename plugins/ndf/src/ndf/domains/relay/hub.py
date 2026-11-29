@@ -370,18 +370,26 @@ def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, r
 
     行が無いか席が空で断るときは `items` に `no-seat` の項目を載せ、頼む側に起動の許可を通した打ち直しを促す。別の席を持つ行と、
     役か計画が違う `seat` のキーの無い行は、項目なしで断る（後者は今と同じ扱い。別の作業の行を打ち直しで置き換えさせない。#4575 の決定 6）。
+    `--seated` を外す案内は `no-seat` のときだけ理由に書き、項目なしの断りでは不一致の中身と確かめる先（`ndf relay ls`）を書く。
     """
     entry = entries.get(name)
     legacy = entry is not None and "seat" not in entry
     if legacy and all(entry.get(k) == req.get(k) for k in ("role", "plan")):
         return None
-    if entry is None or entry.get("seat") != seat:
-        held = None if entry is None else entry.get("seat")
-        items = [] if held or legacy else [{"refusal": named_cap.NO_SEAT, "name": name}]
-        return Outcome(
-            False, f"{name} の席 {seat} は登録簿に無い（登録簿の席: {held}）。--seated を外して上限の判定を受ける", "refused", items
-        )
-    return None
+    if entry is not None and entry.get("seat") == seat:
+        return None
+    # `--seated` を外す案内は `no-seat` のときだけ出す。別の作業の行を持つ名前では、外すと上限に空きがあればその作業のラッパーを
+    # 止めて置き換えるので、不一致の中身と確かめる先だけを示す
+    check = f"`ndf relay ls` で {name} の登録（role・plan・seat）を確かめる。別の作業のレーンなら止めずに残す"
+    if legacy:
+        got = {k: entry.get(k) for k in ("role", "plan")}
+        asked = {k: req.get(k) for k in ("role", "plan")}
+        return Outcome(False, f"{name} の登録は席を書く前の版のもので、役割・計画 {got} が要求 {asked} と違う。{check}", "refused")
+    held = None if entry is None else entry.get("seat")
+    if held:
+        return Outcome(False, f"{name} の登録の席は {held} で、要求の席 {seat} と違う。{check}", "refused")
+    items = [{"refusal": named_cap.NO_SEAT, "name": name}]
+    return Outcome(False, f"{name} の登録に席 {seat} が無い（登録が無いか席が空）。--seated を外して上限の判定を受ける", "refused", items)
 
 
 def _preflight(ctx: Context, name: str, entry: Mapping[str, Any]) -> Optional[Outcome]:

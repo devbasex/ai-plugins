@@ -507,6 +507,8 @@ def test_a_continuing_start_without_the_same_seat_is_refused(ctx, name, seat):
     got = hub.submit(ctx, _replace(name, seat=seat, seated=True))
     assert got.cause == "refused" and "席" in got.summary and len(ctx.tmux.started) == 1
     assert got.items == ([] if name == "t1" else [{"refusal": named_cap.NO_SEAT, "name": name}])
+    # `--seated` を外す案内は `no-seat` のときだけ出す（別の席の行で外すと、別の作業のラッパーを置き換える）
+    assert ("--seated" in got.summary) == (name != "t1")
 
 
 def test_a_replacing_start_registers_no_starts(ctx):
@@ -595,6 +597,8 @@ def test_a_running_row_from_before_the_seats_continues_and_gets_its_seat(ctx):
     for other in ({"role": "lane", "plan": "other"}, {"role": "other", "plan": "p6"}):
         got = hub.submit(ctx, _replace("t1", seated=True, **other))
         assert (got.cause, got.items) == ("refused", [])
+        # 別の作業の行では `--seated` を外す案内を出さない（外すと上限に空きがあれば別の作業を置き換える）
+        assert "--seated" not in got.summary and "ndf relay ls" in got.summary
     assert hub.submit(ctx, _replace("t1", seated=True, role="lane", plan="p6")).ok
     assert registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]["seat"] == "lane:x:r1"
     # 席を持たずに今のバージョンが起動した行（seat が null）は、続きの起動に使えない
