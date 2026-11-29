@@ -252,7 +252,9 @@ def _shipped_validator(rel: str) -> Draft202012Validator:
     if pointer:
         if "$defs" not in schema:
             raise ContractError(f"スキーマ {path} に $defs が無い（{rel} を引けない）")
-        schema = {"$schema": schema.get("$schema"), "$defs": schema["$defs"], "$ref": f"#{pointer}"}
+        # `$id` も残し、`$defs` の中のほかのファイルへの `$ref` を元のファイルと同じ基準で解く（#4735）
+        base = {"$id": schema["$id"]} if "$id" in schema else {}
+        schema = {"$schema": schema.get("$schema"), **base, "$defs": schema["$defs"], "$ref": f"#{pointer}"}
     return Draft202012Validator(schema, registry=_SHIPPED_REGISTRY)
 
 

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from ndf import contracts
 from ndf.contracts import internal
 from ndf.core import issue_docs
 from ndf.progress import command, definition, model, requirements_stage, stages, store
@@ -229,3 +230,58 @@ def test_finish_on_a_finished_stage_of_a_machine_saved_before_the_update_keeps_t
     context, _ = _stored(tid)
     assert context["requirements_docs"] == [_recorded(path)]
     assert _state(capsys, last_result, tid) == "finished"
+
+
+# --- 同じ検査を通すところ（工程を流すプラン・finish・check。PR 4842 のレビュー r1-3・r1-5・r1-7・r1-11） ----------------
+
+
+def test_finish_again_with_the_same_docs_writes_nothing(repo, capsys, tmp_path, last_result):
+    path = _doc(repo)
+    _, made = _new(capsys, last_result, "s1", "--requirements", str(_output(tmp_path, [path])))
+    tid = made["metrics"]["machine_id"]
+    _, before = _stored(tid)
+    for name in ("again.json", "third.json"):
+        code, out = _finish(capsys, last_result, tid, _output(tmp_path, [path], name))
+        assert code == 0 and out["metrics"]["seqs"] == [], out
+    _, after = _stored(tid)
+    assert len(after) == len(before)
+
+
+def test_check_on_the_requirements_stage_refuses_a_missing_path_and_writes_nothing(repo, capsys, tmp_path, last_result):
+    first, second = _doc(repo), _doc(repo, ISSUE + 1)
+    _, made = _run(capsys, last_result, "new", "s1", "--mode", "standard", "--issues", str(ISSUE), str(ISSUE + 1))
+    tid = made["metrics"]["machine_id"]
+    _, before = _stored(tid)
+    code, out = _run(capsys, last_result, "check", tid, STAGE, "--output", str(_output(tmp_path, [first])))
+    assert code != 0 and out["status"] == "stopped" and second in out["cause"]["detail"], out
+    code, out = _run(capsys, last_result, "check", tid, STAGE, "--output", str(_output(tmp_path, [first, second], "both.json")))
+    assert code == 0 and out["status"] == "ok", out
+    _, after = _stored(tid)
+    assert len(after) == len(before)
+
+
+def test_show_returns_the_run_of_the_machine(repo, capsys, last_result):
+    _, made = _new(capsys, last_result, "s1")
+    tid = made["metrics"]["machine_id"]
+    _, shown = _run(capsys, last_result, "show", tid)
+    assert shown["metrics"]["run"] == requirements_stage.run_mark(tid)
+
+
+def test_checked_output_turns_the_paths_into_pairs_and_reports_a_file_that_is_not_there(repo):
+    stage = definition.load_definition("standard").stage(STAGE)
+    path = _doc(repo)
+    out, errs, missing = requirements_stage.checked_output(
+        stage, {"steps": [], "summary": "s", "outputs": {"requirements_docs": [path]}}, repo, [ISSUE]
+    )
+    assert errs == [] and missing == [] and out["outputs"]["requirements_docs"] == [_recorded(path)]
+    (repo / path).unlink()
+    _, errs, _ = requirements_stage.checked_output(
+        stage, {"steps": [], "summary": "s", "outputs": {"requirements_docs": [path]}}, repo, [ISSUE]
+    )
+    assert any("読めない" in e for e in errs) and not any("object" in e for e in errs), errs
+
+
+def test_the_context_takes_only_pairs_of_a_path_and_its_sha256():
+    path = issue_docs.requirements_path(ISSUE)
+    assert contracts.schema_errors({"issues": [ISSUE], "requirements_docs": [path]}, definition.CONTEXT)
+    assert contracts.schema_errors({"issues": [ISSUE], "requirements_docs": [_recorded(path)]}, definition.CONTEXT) == []

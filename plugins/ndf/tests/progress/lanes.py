@@ -9,7 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from ndf.contracts import result
-from ndf.progress import gate, invoke, run, store
+from ndf.core import issue_docs
+from ndf.progress import gate, invoke, requirements_stage, run, store
 
 
 def values(cwd: Path, branch: str) -> dict:
@@ -21,8 +22,6 @@ def values(cwd: Path, branch: str) -> dict:
         "pr": 8,
         "delivery": {"target": "t", "kind": "auto", "trigger": "cd", "channel": "production", "versioned": True},
         "product_version": "11.0.0",
-        # 要求と受け入れ条件の工程が書いた要求仕様書のパス（#4735）
-        "requirements_docs": ["issues/issue-1-requirements.md"],
         # すべての単位の PR を集めた時点のコミット（工程「実装」の出力。#3879）
         "gathered": "0" * 40,
         # 承認ゲートの直前の MVV 判定（進め方 normal は省かない）
@@ -30,9 +29,20 @@ def values(cwd: Path, branch: str) -> dict:
     }
 
 
+def written_docs(root: Path, issues: list[int]) -> list[str]:
+    """要求と受け入れ条件の工程の作業のように、対象の Issue の要求仕様書を `root` に書き、そのパスを返す（#4735）。"""
+    paths = [issue_docs.requirements_path(n) for n in issues]
+    for path in paths:
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(f"# 要求仕様書\n\n{path}\n", encoding="utf-8")
+    return paths
+
+
 def ok_result(r: invoke.StageRun, values: dict) -> invoke.StageResult:
-    """定義した出力を `values` から持つ ok の結果。"""
-    outputs = {k: values[k] for k in r.outputs}
+    """定義した出力を `values` から持つ ok の結果。要求仕様書のパスは、`values` の作業場所に書いてから返す。"""
+    outputs = {k: values[k] for k in r.outputs if k != requirements_stage.DOCS}
+    if requirements_stage.DOCS in r.outputs:
+        outputs[requirements_stage.DOCS] = written_docs(Path(values["worktree"]), r.inputs["issues"])
     return invoke.finished(r, result.result("plan", "ok", f"{r.step} を終えた", outputs=outputs or None))
 
 

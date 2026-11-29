@@ -36,7 +36,7 @@ from ndf.contracts import causes, facts, limits, result
 from ndf.contracts.worker_kinds import Recorded
 from ndf.core import durable
 from ndf.core.plan import cli as plan_cli
-from ndf.progress import command, definition, invoke, issue_values, model, stages, store
+from ndf.progress import command, definition, invoke, issue_values, model, requirements_stage, stages, store
 from ndf.progress.folding import REQUEST_CHANGES, StepProgress, answer_word, step_progress
 from ndf.progress.records import Records, github_records, sync_records
 from ndf.progress.run_view import (
@@ -876,9 +876,13 @@ def _stage_output(s: stages.StageDef, prog: StepProgress) -> tuple[dict[str, Any
 
 
 def _finish_stage(d: Drive, v: View, s: stages.StageDef) -> None:
-    """全ステップが終わった工程の出力を工程の出力の規約で照らし、合えば出力を文脈へ書いて終了のマーカーを付ける。"""
+    """全ステップが終わった工程の出力を工程の出力の規約で照らし、合えば出力を文脈へ書いて終了のマーカーを付ける。
+
+    `finish` と同じく `requirements_stage.checked_output` を通す（要求の工程は要求仕様書を読み、パスと SHA-256 の組にして書く）。"""
     out, merged = _stage_output(s, step_progress(v, s.name))
-    errs, gaps = definition.check_stage_output(s, out)
+    issues = v.context()["issues"] if s.name == requirements_stage.STAGE else ()
+    out, errs, gaps = requirements_stage.checked_output(s, out, durable.store_main(d.st.root), issues)
+    merged = {**merged, **(out["outputs"] if "outputs" in out else {})}
     if errs:
         why = f"工程 {s.name} の出力が規約に合わない: {'; '.join(errs)}"
         d.write(_failed(s, None, v.rev, "bad_report", definition.gap_failure_detail(out["steps"], lambda: [k for k, _ in gaps], why)))

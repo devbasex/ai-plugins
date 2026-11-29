@@ -26,7 +26,7 @@ from ndf.adapters import git as git_mod
 from ndf.adapters import github
 from ndf.contracts import result
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
-from ndf.core import durable, route
+from ndf.core import durable, issue_docs, route
 from ndf.core.plan import model, transition_decide
 from ndf.core.plan.transition_decide import ANSWERED, AwaitAnswer, Outcome, RunStep
 from ndf.progress import command, gate, invoke, issue_values, run, store
@@ -114,9 +114,11 @@ def _flow(repo: Path, monkeypatch, hub: merge_hub.MergeHub) -> SimpleNamespace:
         "pr": SPRINT_PR,
         "product_version": "11.0.0",
         "gathered": gathered,
-        # 要求と受け入れ条件の工程が書いた要求仕様書のパス（#4735）
-        "requirements_docs": ["issues/issue-1-requirements.md"],
     }
+    # 要求と受け入れ条件の工程が書いた要求仕様書（#4735）。工程の出力を照らすところがメインディレクトリから読む
+    values["requirements_docs"] = [issue_docs.requirements_path(ISSUE)]
+    (repo / "issues").mkdir(exist_ok=True)
+    (repo / values["requirements_docs"][0]).write_text("# 要求仕様書\n", encoding="utf-8")
     values["delivery"] = {"target": "t", "kind": "auto", "trigger": "cd", "channel": "production", "versioned": True}
     plans: list[str] = []
     # 工程が流したプランの名前と、そのとき既にマージされていた PR

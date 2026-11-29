@@ -357,7 +357,14 @@ def test_new_stores_the_context_the_enablement_and_the_parent(repo, capsys, last
     assert table["parent_id"] == "lane:abc:l1" and table["level"] == "sprint" and table["name"] == "s1"
     # MVV の設定が無いリポジトリでは、承認済み MVV の参照は null（#3745）
     run_mark = requirements_stage.run_mark(out["metrics"]["machine_id"])
-    assert doc["context"] == {"version": internal.version(), "issues": [1, 2], "mode": "standard", "pace": "fast", "mvv_ref": None, "run": run_mark}
+    assert doc["context"] == {
+        "version": internal.version(),
+        "issues": [1, 2],
+        "mode": "standard",
+        "pace": "fast",
+        "mvv_ref": None,
+        "run": run_mark,
+    }
     assert doc["version"] == internal.version() and doc["definition_version"] == "1.0.0"
     assert doc["mode"] == "standard" and [s["name"] for s in doc["stages"]] == [r["stage"] for r in out["items"]]
     en = doc["enablement"]

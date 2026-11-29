@@ -4,9 +4,9 @@
 新しいステートマシンは ID の SHA-256 の先頭 12 桁を文脈に持ち、`--carry` は引き継ぎ元の値をコピーする。
 値を持たない旧いステートマシンは、読むときに ID から同じ式で導く。
 
-要求の工程の出力は要求仕様書のパスの一覧である。出力を文脈へ書くコマンド（`ndf progress new --requirements`・
-`ndf progress finish`）が、対象の Issue ごとにパスがあることを確かめ、ファイルを読み、パスと内容の SHA-256 の組にして持つ。
-担当はハッシュを書かない。
+要求の工程の作業（worker）は要求仕様書のパスの一覧を返す。工程の出力を照らすところ（工程を流すプラン・
+`ndf progress new --requirements`・`finish`・`check`）は、規約で照らす前に `checked_output` を通す。対象の Issue ごとにパスがあることを
+確かめ、メインディレクトリ（設計の決定 3 の書き先）のファイルを読み、パスと内容の SHA-256 の組にする。担当はハッシュを書かない。
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ def context_run(context: Mapping[str, Any], machine_id: str) -> str:
 def _given_paths(value: Any) -> list[str]:
     """出力の `requirements_docs` のパス。記録済みの組（`path` と `sha256`）を渡し直してもパスだけを読む。"""
     items = value if isinstance(value, list) else []
-    return [item["path"] if isinstance(item, Mapping) else item for item in items]
+    return [item.get("path") if isinstance(item, Mapping) else item for item in items]
 
 
 def recorded_docs(root: Path, issues: Sequence[int], paths: Sequence[str]) -> list[dict[str, str]]:
@@ -63,15 +63,37 @@ def recorded_docs(root: Path, issues: Sequence[int], paths: Sequence[str]) -> li
     return [{"path": p, "sha256": hashlib.sha256(found[p]).hexdigest()} for p in wanted]
 
 
-def with_docs(outputs: Mapping[str, Any], root: Path, issues: Sequence[int]) -> dict[str, Any]:
-    """要求の工程の出力の `requirements_docs` を、パスと SHA-256 の組にした出力。"""
-    return {**outputs, DOCS: recorded_docs(root, issues, _given_paths(outputs.get(DOCS)))}
+def converted(stage: stages.StageDef, outputs: Mapping[str, Any], root: Path, issues: Sequence[int]) -> tuple[dict[str, Any], list[str]]:
+    """工程の出力の `outputs` のうち、要求の工程の `requirements_docs` をパスと SHA-256 の組にしたものと、誤りの一覧。
+
+    ほかの工程と、キーを持たない出力はそのまま返す（キーの欠けは規約で照らすところが取り場所とともに返す）。パスの欠け・読めないファイルは
+    誤りを返し、値を空の並びにする（規約で照らすところが同じ誤りを形の違いとして重ねないため）。"""
+    if stage.name != STAGE or DOCS not in outputs:
+        return dict(outputs), []
+    try:
+        return {**outputs, DOCS: recorded_docs(root, issues, _given_paths(outputs[DOCS]))}, []
+    except definition.WorkflowDefError as exc:
+        return {**outputs, DOCS: []}, exc.errors
+
+
+def checked_output(
+    stage: stages.StageDef, output: Any, root: Path, issues: Sequence[int]
+) -> tuple[Any, list[str], list[tuple[str, Optional[str]]]]:
+    """工程の出力を `converted` に通してから工程の出力の規約で照らし、（照らした出力, 誤り, 欠けたキーと取り場所の組）を返す。
+
+    `root` は要求仕様書を読むメインディレクトリ、`issues` は対象の Issue（要求の工程のときだけ使う）。"""
+    errs: list[str] = []
+    if isinstance(output, Mapping) and isinstance(output.get("outputs"), Mapping):
+        outputs, errs = converted(stage, output["outputs"], root, issues)
+        output = {**output, "outputs": outputs}
+    found, missing = definition.check_stage_output(stage, output)
+    return output, errs + found, missing
 
 
 def creation_finish(
     snap: stages.Snapshot, path: str, output: Any, root: Path, issues: Sequence[int]
 ) -> tuple[list[tuple[str, str]], dict[str, Any]]:
-    """`--requirements` の出力（`path` から読んだ `output`）を要求の工程の出力の規約で確かめ、終了のマーカーを付ける工程の一覧と
+    """`--requirements` の出力（`path` から読んだ `output`）を `checked_output` で確かめ、終了のマーカーを付ける工程の一覧と
     文脈へ足す `requirements_docs` を返す。
 
     その工程を持たないモードでは別の工程へマーカーを付けず、引数の誤りとして断る。"""
@@ -79,19 +101,24 @@ def creation_finish(
     if not found:
         raise definition.WorkflowDefError([f"--requirements: モード {snap.mode} に要求と受け入れ条件の工程が無い"])
     stage = found[0]
-    errs = definition.validate_stage_output(stage, output)
+    checked, errs, _ = checked_output(stage, output, root, issues)
     if errs:
         raise definition.WorkflowDefError([f"{stage.name} の出力が規約に合わない: {e}" for e in errs])
-    docs = with_docs(output["outputs"], root, issues)[DOCS]
-    return [(stage.name, path)], {DOCS: docs}
+    return [(stage.name, path)], {DOCS: checked["outputs"][DOCS]}
 
 
 def finish_requirements(
-    rev: int, events: list[model.Event], done: model.EventDraft, draft: Optional[model.EventDraft]
+    rev: int, events: list[model.Event], done: model.EventDraft, draft: Optional[model.EventDraft], created: Mapping[str, Any]
 ) -> list[model.EventDraft]:
-    """要求の工程への `finish` が書く事象。完了済みなら出力の記録（`draft`）だけ、未完了なら終了のマーカー（`done`）も書く。"""
+    """要求の工程への `finish` が書く事象。未完了なら終了のマーカー（`done`）と出力の記録（`draft`）を書く。
+
+    完了済みなら出力の記録だけを書き、文脈（作成の時点の値 `created` に記録を重ねたもの）が既に同じ値なら何も書かない
+    （同じ `finish` の打ち直しで記録を増やさない）。"""
     row = model.fold(events, rev).get(STAGE)
     outputs = [draft] if draft is not None else []
-    if row is not None and row.state == model.rules()[("sprint", done.kind)].state:
-        return outputs
-    return [done, *outputs]
+    if row is None or row.state != model.rules()[("sprint", done.kind)].state:
+        return [done, *outputs]
+    context = stages.compose_context(created, stages.recorded_outputs(events, rev))
+    if draft is not None and draft.payload is not None and all(context.get(k) == v for k, v in draft.payload["outputs"].items()):
+        return []
+    return outputs

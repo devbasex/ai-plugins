@@ -415,6 +415,11 @@ def store_root(name: str, cwd: Path) -> Path:
     return Path(out).resolve() / name / "state"
 
 
+def store_main(root: Path) -> Path:
+    """`store_root` が返した保存先 `root` から求めるメインディレクトリ（git の共通ディレクトリの親）。git を打ち直さない。"""
+    return root.parents[2]
+
+
 @contextmanager
 def run_lock(root: Path, run_key: str, database_url: str | None = None, wait: bool = True) -> Iterator[Any]:
     """実行のキーの排他。SQLite は `dbos/<キーの名前>.lock` の flock、PostgreSQL は DB 側の advisory lock。
