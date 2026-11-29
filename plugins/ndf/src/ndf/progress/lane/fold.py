@@ -10,7 +10,7 @@ from dataclasses import replace
 from typing import Any, Optional
 
 from ndf.progress import model
-from ndf.progress.lane.types import PENDING, PLAN_ROW, LaneRow, LaneSpec, PlanView, Request
+from ndf.progress.lane.types import PENDING, PLAN_ROW, ROW_ENTERED, ROW_HELD, LaneRow, LaneSpec, PlanView, Request
 
 
 # 記録に残る 11.0.13 までのレーンの plans・計画の max_lanes・max_plans は読まない（#3989 の決定 2）
@@ -86,6 +86,13 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
         return replace(row, answered_seq=ev.seq, answered_at=ev.at)
     if d.kind == "row_resumed":
         return replace(row, resumed_seq=ev.seq)
+    if d.kind == ROW_ENTERED:
+        phase = d.payload["phase"]
+        return replace(row, phase=phase, entered_seq=ev.seq, entered={**row.entered, phase: ev.seq})
+    if d.kind == ROW_HELD:
+        paths = d.payload.get("paths")
+        held = (tuple(d.payload["phase"]), None if paths is None else tuple(paths))
+        return replace(row, held_seq=ev.seq, held_at=ev.at, held=dict(d.payload), held_phase=held[0], held_paths=held[1])
     sprint = d.payload.get("sprint_id") if d.payload else None
     if d.state is None:
         return row

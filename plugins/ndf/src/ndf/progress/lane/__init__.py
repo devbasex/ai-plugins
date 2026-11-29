@@ -33,6 +33,9 @@ from ndf.progress.lane.rules import (
     change_errors as change_errors,
     lane_state as lane_state,
     next_row as next_row,
+    occupants as occupants,
+    phase_of as phase_of,
+    phase_wait as phase_wait,
     plan_complete as plan_complete,
     plan_errors as plan_errors,
     touch_hit as touch_hit,
@@ -42,6 +45,11 @@ from ndf.progress.lane.types import (
     CANCELLED as CANCELLED,
     COMPLETED as COMPLETED,
     DONE_STATES as DONE_STATES,
+    LANE_HELD as LANE_HELD,
+    ROW_ENTERED as ROW_ENTERED,
+    ROW_HELD as ROW_HELD,
+    HoldItem as HoldItem,
+    HoldResult as HoldResult,
     PAUSED as PAUSED,
     PENDING as PENDING,
     PLAN_ROW as PLAN_ROW,
@@ -321,6 +329,75 @@ def record_answer(conn: sa.Connection, sprint_id: str, answer: dict[str, Any]) -
 def record_resumed(conn: sa.Connection, sprint_id: str, actor: str) -> Optional[int]:
     """conductor が回答の後の `ndf progress next` を打ったマーカー。レーンの外なら None。"""
     return _mark(conn, sprint_id, lambda r: model.EventDraft("row_resumed", actor, r.key))
+
+
+# フェーズの境の事象の書き手（フェーズに入るのは、行の conductor が打つ `ndf progress next`・`work`）
+PHASE_ACTOR = "conductor"
+
+
+def _locked_row(conn: sa.Connection, sprint_id: str) -> Optional[tuple[PlanView, dict[str, list[LaneRow]], str, LaneRow]]:
+    """計画の排他を取り、スプリントを持つレーンの行を最新の計画で読み直す。計画の外のスプリントなら None。"""
+    found = sprint_row(conn, sprint_id)
+    if found is None:
+        return None
+    plan_id, name, row = found
+    lock_plan(conn, plan_id)
+    view, rows = read_view(conn, plan_id)
+    return view, rows, name, _row(rows[name], row.key, name)
+
+
+def enter_phase(conn: sa.Connection, sprint_id: str, stage: str, phase: str, paths: Optional[list[str]]) -> Optional[HoldResult]:
+    """行がフェーズの最初の工程を始める手前: 待つ先が無ければ `row_entered` を書いて入る。あれば書かずに候補を返す（#4050）。
+
+    待ちの記録は、候補の全部が待つと決まったときに `hold_phases` だけが書く。既にそのフェーズを占める行は書かずに入る
+    （打ち直しで増やさない）。計画の外のスプリントなら None。
+    """
+    found = _locked_row(conn, sprint_id)
+    if found is None:
+        return None
+    view, rows, name, row = found
+    if row.state != RUNNING:
+        return HoldResult(ended=row.state)
+    if phase_of(row) == phase:
+        return HoldResult(enter=True)
+    registered = None if paths is None else tuple(paths)
+    waiting = phase_wait(view, rows, name, row, phase, registered)
+    if waiting:
+        return HoldResult(held=HoldItem(stage, phase, tuple(waiting), registered))
+    payload: dict[str, Any] = {"phase": phase, "stage": stage, **({"paths": list(registered)} if registered is not None else {})}
+    checked_write(conn, view.machine_id, name, [model.EventDraft(ROW_ENTERED, PHASE_ACTOR, row.key, payload=payload)])
+    return HoldResult(enter=True)
+
+
+def hold_phases(conn: sa.Connection, sprint_id: str, items: list[HoldItem]) -> HoldResult:
+    """候補の全部が待つとき: 最新の計画で確かめ直し、`row_held` と計画の `lane_held` を 1 回だけ書く（I2。#4050）。
+
+    待つ先が空いた候補があれば書かずに `retry`。同じフェーズの並びを同じ登録で待つ行は、書かずに今の待ちを返す。
+    """
+    found = _locked_row(conn, sprint_id)
+    if found is None:
+        raise model.Refused(f"スプリント {sprint_id} は計画のレーンの行に無く、待ちを書けない")
+    view, rows, name, row = found
+    if row.state != RUNNING:
+        return HoldResult(ended=row.state)
+    waiting: dict[str, list[str]] = {}
+    for item in items:
+        now = phase_wait(view, rows, name, row, item.phase, item.paths)
+        if not now:
+            return HoldResult(retry=item.stage)
+        waiting[item.phase] = now
+    phases = tuple(i.phase for i in items)
+    paths = next((i.paths for i in items if i.paths is not None), None)
+    if row.holding and row.held is not None and row.held_phase == phases and row.held_paths == paths:
+        return HoldResult(record={**row.held, "seq": row.held_seq})
+    payload: dict[str, Any] = {"phase": list(phases), "waiting": waiting, "stage": [i.stage for i in items]}
+    if paths is not None:
+        payload["paths"] = list(paths)
+    (seq,) = checked_write(conn, view.machine_id, name, [model.EventDraft(ROW_HELD, PHASE_ACTOR, row.key, payload=payload)])
+    notice = {"lane": name, "row": row.key, "phase": list(phases), "waiting": waiting, "held_seq": seq}
+    plan_events = store.read_events(conn, view.machine_id)
+    store.append_events(conn, view.machine_id, [model.EventDraft(LANE_HELD, PHASE_ACTOR, name, payload=notice)], plan_events[-1].seq)
+    return HoldResult(record={**payload, "seq": seq})
 
 
 def cancel_pending(conn: sa.Connection, view: PlanView, reason: str) -> list[str]:

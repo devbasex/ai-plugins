@@ -8,10 +8,10 @@ from __future__ import annotations
 import fnmatch
 import graphlib
 import itertools
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Optional
 
-from ndf.progress import model
+from ndf.progress import definition, model
 from ndf.progress.lane.types import CANCELLED, COMPLETED, DONE_STATES, PENDING, RUNNING, WAITING_AFTER, Lanes, LaneRow, LaneSpec, PlanView
 
 
@@ -252,3 +252,46 @@ def lane_state(view: PlanView, lanes: Lanes, lane: str) -> str:
     if nxt is not None:
         return WAITING_AFTER if nxt["waiting_after"] else PENDING
     return COMPLETED if any(r.state == COMPLETED for r in rows) else CANCELLED
+
+
+# --- フェーズの排他（#4050） ---------------------------------------------------------------------------
+
+
+def phase_of(row: LaneRow) -> Optional[str]:
+    """行が占めるフェーズ。実行中で、最後の `row_entered` が最後の `row_held` より新しければそのフェーズ（I14）。"""
+    if row.state != RUNNING or row.entered_seq <= row.held_seq:
+        return None
+    return row.phase
+
+
+def occupants(view: PlanView, lanes: Lanes, lane: str, phase: str) -> list[str]:
+    """同じリポジトリの別のレーンで、`phase` を占める実行中のスプリントの行（`<レーン>/<行>`）。開発ループの行は数えない。"""
+    return [
+        f"{name}/{r.key}"
+        for name in view.lanes
+        if name != lane and _same_repo(view, name, lane)
+        for r in _rows_of(lanes, name)
+        if r.input.get("kind") != "loop" and phase_of(r) == phase
+    ]
+
+
+PhaseWait = Callable[[PlanView, Lanes, str, LaneRow, str, Optional[tuple[str, ...]]], list[str]]
+
+
+def _no_wait(view: PlanView, lanes: Lanes, lane: str, row: LaneRow, phase: str, paths: Optional[tuple[str, ...]]) -> list[str]:
+    return []
+
+
+# 排他の規則（phases.json の exclusion）→ 待つ先を求める判定。実装の after と touches（after_touches）と
+# 確定仕様化の登録の重なり（registered_paths）の判定は、それぞれの待ちを入れるときにここへ置く。それまでは待たない
+EXCLUSION_WAITS: dict[str, PhaseWait] = {
+    "none": _no_wait,
+    "organizer_batch": _no_wait,
+    "after_touches": _no_wait,
+    "registered_paths": _no_wait,
+}
+
+
+def phase_wait(view: PlanView, lanes: Lanes, lane: str, row: LaneRow, phase: str, paths: Optional[tuple[str, ...]]) -> list[str]:
+    """行が `phase` に入る前に待つ先。フェーズの表の排他の規則から判定を引く。空なら入ってよい。"""
+    return EXCLUSION_WAITS[definition.load_phases()[phase].exclusion](view, lanes, lane, row, phase, paths)
