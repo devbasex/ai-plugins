@@ -181,16 +181,20 @@ def _seed_payload(seed: RowSeed) -> dict[str, Any]:
     return payload
 
 
+def lane_key(repo: str, plan: str, lane: str) -> tuple[str, str, str]:
+    """レーンのステートマシンの ID の組（種類・リポジトリ・表の名前）。"""
+    return ("lane", repo, lane_table_name(plan, lane))
+
+
 def create_lane(conn: sa.Connection, key: tuple[str, str, str], plan_id: str, seeds: Sequence[RowSeed]) -> str:
     """レーンのステートマシンを作り、最初の順番表の行を未着手で書く（作るのはオーガナイザー）。`key` は（リポジトリ, 計画, レーン）。
 
     計画の決まりの検査は、呼び手（計画のステートマシンの関数）が全レーンを作った後に 1 度だけ行う。
     """
-    repo, plan, lane = key
     drafts = [
         model.EventDraft("row_added", "organizer", k, payload=_seed_payload(s)) for k, s in zip(first_keys(seeds), seeds, strict=True)
     ]
-    return store.create_machine(conn, ("lane", repo, lane_table_name(plan, lane)), plan_id, None, drafts)
+    return store.create_machine(conn, lane_key(*key), plan_id, None, drafts)
 
 
 def first_keys(seeds: Sequence[RowSeed]) -> list[str]:
