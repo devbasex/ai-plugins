@@ -265,18 +265,18 @@ docs/glossary.md
 
 - `plan`
   - 事前条件: `rounds` は `store.progress_broken` を通った並び。`reserve` は上限の宣言 `cross-review.extension-rounds` の値（2）。`rejections` は `--gate-rejections` の値（省略は 0）、`recorded_rejections` は状態の `gate_rejections`（無ければ 0）。`reusable` は `drive._reusable` の結果
-  - 事後条件: `RoundPlan.rejections` は `max(rejections, recorded_rejections)` で、`drive` はこの値を状態の `gate_rejections` に書く。`RoundPlan.reserve` は `reserve + RoundPlan.rejections`。`normal_used`・`extension_used` は記録済みのラウンドの `kind` ごとの数で、記録から数え直すので戻らない。`rejections` が `recorded_rejections` より大きければ、`start` は `REJECTED`（前回の結果を返す条件を満たしていても）
+  - 事後条件: `RoundPlan.rejections` は `max(rejections, recorded_rejections)` で、`drive` はこの値を状態の `gate_rejections` に書く。`RoundPlan.reserve` は `reserve + RoundPlan.rejections`。`normal_used`・`extension_used` は記録済みのラウンドの `kind` ごとの数で、記録から数え直すので戻らない。`rejections` が `recorded_rejections` より大きければ、`start` は `REJECTED`（前回の結果を返す条件を満たしていても）。`start` が `RESUME` のとき、`stopped_kind` と `stopped_extended` に止まったラウンドの `kind` と `extended`（通常ラウンドなら None）を書く
 - `pre_fix`
   - 事前条件: `reserve_left` は、この修正を相手役が読む延長ラウンドを今のラウンドの後にあといくつ回せるかの数。呼び出し元の `drive._drive_rounds` が `RoundPlan.reserve - extension_used` から、`slot.kind` が `extension` なら 1 を引いて渡す（今のラウンドはまだ `rounds[]` に記録されておらず、`extension_used` に入っていないため）
   - 事後条件: `slot.last` が真で `critical` が真なら、`reserve_left` が 0 のときだけ `STOP`、1 以上なら `FIX`
 - `next_slot`
-  - 事前条件: `extend` は延長ラウンドを足す理由（`rerun`・`rejected`・`resume`・`critical`）か None。同じ起動の中では、前のラウンドの `pre_fix` が `FIX` で `slot.last` が真なら `critical`。起動の最初の呼び出しでは、`RoundPlan.start` が `RERUN` なら `rerun`、`REJECTED` なら `rejected`。`RESUME` で止まったラウンドが修正の記録を持つ `changes_required` で `last` が真なら `critical`
+  - 事前条件: `extend` は延長ラウンドを足す理由（`rerun`・`rejected`・`resume`・`critical`）か None。同じ起動の中では、前のラウンドの `pre_fix` が `FIX` で `slot.last` が真なら `critical`。起動の最初の呼び出しでは、`RoundPlan.start` が `RERUN` なら `rerun`、`REJECTED` なら `rejected`。`RESUME` で止まったラウンドが修正の記録を持つ `changes_required` で `last` が真なら `critical`。それ以外の `RESUME` で `RoundPlan.stopped_kind` が `extension` なら、`RoundPlan.stopped_extended`（止まった延長ラウンドの `extended` の値）。こうして、延長ラウンドで止まった後の再開は、通常ラウンドが残っていても延長ラウンドを 1 つ足す（設計文書「ラウンドの数え方」の起動の扱いの表）
   - 事後条件: 次の値を返す。表は上から順に当てる
 
     | 条件 | 返す値 |
     | --- | --- |
     | `extend` が None で、通常ラウンドが残っている | `kind: normal`。`last` は残りが 1 のときだけ真 |
-    | `extend` が None で、通常ラウンドが残らない（`RESUME` の再開） | `extend` を `resume` として下の行を当てる |
+    | `extend` が None で、通常ラウンドが残らない（通常ラウンドで止まった後の `RESUME` の再開） | `extend` を `resume` として下の行を当てる |
     | `extend` があり、予備延長枠が残っている | `kind: extension`・`extended: <extend>`・`last: True` |
     | `extend` があり、予備延長枠が残らない | None（`drive` は `max_rounds`・`incomplete` で返す） |
 
@@ -317,7 +317,7 @@ docs/glossary.md
 | --- | --- | --- | --- |
 | `Slot` | 型（`round: int`・`kind: str`・`extended: Optional[str]`・`last: bool`） | `rounds_decide.py` | — |
 | `Start` | 型。設計文書「ラウンドの数え方」の起動の扱いの表に 1 つずつ対応する。`PENDING` は判定待ちのラウンドのやり直し、`FIRST` は最初の起動、`REUSE` は相手役を起動せずに前回の結果を返す起動、`REJECTED` は変更要求の後の掛け直し、`RERUN` は終わった後の掛け直し、`RESUME` は途中で止まった後の再開 | `rounds_decide.py` | — |
-| `RoundPlan` | 型（`start`・`normal`・`reserve`・`rejections`・`normal_used`・`extension_used`・`stopped_kind`。`normal` は `max_rounds`、`stopped_kind` は `RESUME` のときに止まったラウンドの `kind`） | `rounds_decide.py` | — |
+| `RoundPlan` | 型（`start`・`normal`・`reserve`・`rejections`・`normal_used`・`extension_used`・`stopped_kind`・`stopped_extended`。`normal` は `max_rounds`。`stopped_kind` と `stopped_extended` は `RESUME` のときに止まったラウンドの `kind` と `extended` で、`next_slot` が延長ラウンドの再開を見分けるのに使う） | `rounds_decide.py` | — |
 | `PreFix` | 型（`STOP`・`FIX`・`TEST`） | `rounds_decide.py` | — |
 | `NORMAL`・`EXTENSION` | 定数（`rounds[].kind` の値） | `rounds_decide.py` | — |
 | `RERUN`・`REJECTED_BY_GATE`・`RESUMED`・`CRITICAL_FIXED` | 定数（`rounds[].extended` の値 `rerun`・`rejected`・`resume`・`critical`） | `rounds_decide.py` | — |
@@ -340,7 +340,7 @@ docs/glossary.md
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `plan` | 起動の扱いの表の行ごとに 1 件（設計文書の例の各行を含む） | 上限 4 で通常 3 を記録して `changes_required`・修正あり・`last` 偽 → `RESUME` で通常の残り 1。`rejections` が記録より 1 大きければ、前回の結果を返す条件を満たしていても `REJECTED`。`rejections` が記録より小さければ記録の値を使う | `last` を持たない移したラウンドの `changes_required` は `RERUN` |
-| `next_slot` | 通常ラウンドの `--max-rounds` 番目だけ `last` が真 | 通常 2 で収束した後の `rerun` は、通常ラウンドが残っていても `kind: extension`。通常 4 の後の `RESUME` は `extended: resume`。延長 2 を記録した後は、変更要求が無ければ None、変更要求 1 なら `extended: rejected` を 1 つ返す | `extend` が `critical` で予備延長枠が 0 なら `ValueError` |
+| `next_slot` | 通常ラウンドの `--max-rounds` 番目だけ `last` が真 | 通常 2 で収束した後の `rerun` は、通常ラウンドが残っていても `kind: extension`。通常 4 の後の `RESUME` は `extended: resume`。通常 2・延長 1（`rerun`）で延長ラウンドが `errored` の後の `RESUME` は、通常ラウンドが残っていても `kind: extension`・`extended: rerun`。延長 2 を記録した後は、変更要求が無ければ None、変更要求 1 なら `extended: rejected` を 1 つ返す | `extend` が `critical` で予備延長枠が 0 なら `ValueError` |
 | `critical_like` | critical の行・重要度の無い行・足すべき内容のどれか 1 つで真 | major だけなら偽 | 尺度に無い重要度は真 |
 | `pre_fix` | 判定 1〜3 の各行 | 予備延長枠 2 で critical がある最後のラウンドについて、次の 3 件。通常ラウンドの最後で延長の記録 0（`reserve_left` 2）なら `FIX`。延長ラウンドで延長の記録 0（今のラウンドを引いて `reserve_left` 1）なら `FIX`。延長ラウンドで延長の記録 1（今のラウンドを引いて `reserve_left` 0）なら `STOP` | — |
 | `ending` | 「最後のラウンドと責了」の表の 4 行 | 指摘 0 件でテストの修正だけが入った最後のラウンドは `signed_off` | 自己レビューが無ければ `errored` |

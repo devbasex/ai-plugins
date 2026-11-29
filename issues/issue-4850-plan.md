@@ -86,7 +86,7 @@
 ### Task 7: ラウンドを PR を通して通常ラウンドと延長ラウンドで数え、掛け直しは延長ラウンドを 1 つ足す
 
 - **対象ファイル:** `rounds_decide.py`（新設）、`drive.py`、`contracts/limits/cross-review.extension-rounds.json`（新設）、テスト `test_crossreview_rounds.py`（新設）・`test_crossreview_max_rounds.py`・`test_crossreview_resume.py`・`test_crossreview_scope.py`
-- **変更内容:** `rounds_decide` の `plan`・`next_slot`・`critical_like`・`pre_fix`・`ending`・`tests_resume` を作り、`drive` の `drive`・`_start`・`_drive_rounds`・`_round`・`_round_record`・`_save`・`_keeping`・`_ingest_pending` を、PR を通した通常ラウンドと延長ラウンドの数で回す形にする（決定 2・4）。通常ラウンドは `--max-rounds` まで、延長ラウンドは予備延長枠（上限の宣言 `cross-review.extension-rounds` の 2 に、`--gate-rejections` と状態の `gate_rejections` の大きいほうを足した数）まで回す。終わった後の掛け直しと変更要求の後の掛け直しは延長ラウンドを 1 つ足し、途中で止まった後の再開は通常ラウンドの残り（残らなければ延長ラウンド）を回す。予備延長枠が残らないときは、修正担当を起動せずに人へ戻す。`cli._run_parser` に `--gate-rejections` を足す
+- **変更内容:** `rounds_decide` の `plan`・`next_slot`・`critical_like`・`pre_fix`・`ending`・`tests_resume` を作り、`drive` の `drive`・`_start`・`_drive_rounds`・`_round`・`_round_record`・`_save`・`_keeping`・`_ingest_pending` を、PR を通した通常ラウンドと延長ラウンドの数で回す形にする（決定 2・4）。通常ラウンドは `--max-rounds` まで、延長ラウンドは予備延長枠（上限の宣言 `cross-review.extension-rounds` の 2 に、`--gate-rejections` と状態の `gate_rejections` の大きいほうを足した数）まで回す。終わった後の掛け直しと変更要求の後の掛け直しは延長ラウンドを 1 つ足し、通常ラウンドの途中で止まった後の再開は通常ラウンドの残り（残らなければ延長ラウンド）を回し、延長ラウンドの途中で止まった後の再開は、止まった延長ラウンドの `extended` を引き継いで延長ラウンドを 1 つ足す。予備延長枠が残らないときは、修正担当を起動せずに人へ戻す。`cli._run_parser` に `--gate-rejections` を足す
 - **満たす受け入れ条件:** 1・2・3・4・9。不変条件 I2
 - **進め方:** 失敗するテスト（`rounds_decide` は判定の表どおりに単体テストで縛る）→ 通す最小実装 → 整理
 
