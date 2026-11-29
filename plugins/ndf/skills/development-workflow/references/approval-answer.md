@@ -96,18 +96,30 @@ PR の URL を添えて、対象が合わないことを利用者へ報告する
 
 ### 手で終えた設計の質問を読み手役の確認に通す
 
-**`finish` で回答待ちにした設計の質問は、利用者に問う前に、conductor が読み手役の確認を通す。** 自動の流れでは、承認ゲートの 1 つ前のステップ
-`design-reading` が読み手役に質問を読ませて記録する。手で終えた回答待ちではこのステップが流れず、やり直しの `ndf progress reread` も断る。
+**`finish` で回答待ちにした設計の質問と、`ndf progress question` で出し直した設計の質問は、利用者に問う前に、conductor が読み手役の確認を通す。** 自動の流れでは、承認ゲートの 1 つ前のステップ
+`design-reading` が読み手役に質問を読ませて記録する。手で終えた回答待ちと出し直した質問ではこのステップが流れず、やり直しの `ndf progress reread` も断る。
 記録が無いまま質問を出すと、Claude Code では記録と合わない質問として hook が止める。そのため、工程の外の承認と同じコマンドを直接打つ
 （[approval-request.md の「承認ゲートの質問」](approval-request.md#承認ゲートの質問)）。
 
-1. `ndf document-rebuild gate --gate design --pr <設計 PR> --no-doc-fix --state-dir <作業ディレクトリ> --out <結果のファイル>` を打つ。
+1. **記録を先に確かめる。** `ndf records reading check --gate design --pr <設計 PR> --questions-out <ファイル>` を打つ。成功したら、今の対象の記録が
+   既にあるので、手順 2 を飛ばし、書き出された質問を手順 3 で使う。`stopped` の `precondition` の語が `no_record`・`head_moved`・`material_changed`・`no_pr` のときだけ、
+   手順 2 へ進む。`unknown`（GitHub から PR を読めない）なら、理由を報告して、承認を求める手順をそこで止める
+2. **読み手役の確認を打つ。** 設計 PR の HEAD をチェックアウトし、未コミットの変更が無い worktree へ移って、そこで
+   `ndf document-rebuild gate --gate design --pr <設計 PR> --no-doc-fix --state-dir <結果を置くディレクトリ> --out <結果のファイル>` を打つ。
+   `gate` は、打った場所の HEAD が PR の head と同じで、変更が残っていないことを確かめ、違えば `stopped` で止まる。`--state-dir` は結果を置く場所で、
+   確かめる worktree の指定ではない。コミットの対象にならないよう、worktree の外のディレクトリを渡す。
    `--no-doc-fix` を付けるのは、読み手役に文書を直させると設計 PR の HEAD が進み、`next` の承認資料と supervisor の `承認資料` の対象が今の対象と合わなくなるためである。
-   読み手役が残した文は、PR のコメントの承認資料に載る
-2. `ndf records reading check --gate design --pr <設計 PR> --questions-out <ファイル>` を打ち、書き出された質問を 1 字も変えずに出す
-   （`metadata.source` は `ndf-gate:1`）。合わないときと `gate` が止まったときの進め方は、approval-request.md の同じセクションの手順 2 の
-   「会話のセッションのリリース」と同じく `gate` を打ち直す。PR の題か本文を直したときは対象が変わるので、`ndf progress next` から読み直す
-3. 回答は、`next` が返した `routes` のコマンドで記録する。読み手役の確認は質問の文を確かめるだけで、回答の記録の先は変えない
+   読み手役が残した文は、PR のコメントの承認資料に載る。`gate` が成功したら手順 1 のコマンドを打ち直し、書き出された質問を使う
+
+   `gate` が `stopped`（`precondition`）で止まったときは、理由で進め方が分かれる。
+
+   | `gate` の止まり方 | すること |
+   | --- | --- |
+   | 読み手役が PR の題か本文の直しを求めた（変更要求） | 先に、結果の文が指す箇所を PR の題か本文で直す。同じ `gate` をそのまま打ち直さない。直さずに打ち直すと、変更要求の後の打ち直しとして直す前の本文を固定し、同じ文のまま進む。直したら承認の対象が変わるので、`ndf progress next <ID>` から承認資料と回答のコマンドを取り直し、手順 1 から確認をやり直す |
+   | 打った場所の HEAD が PR の head と違う・変更が残っている | 設計 PR の HEAD をチェックアウトしたクリーンな worktree へ移り、同じコマンドを打ち直す |
+   | そのほか | 結果の文に従って原因を直し、同じコマンドを打ち直す |
+3. **質問を出す。** 手順 1 で書き出された質問を 1 字も変えずに出す（`metadata.source` は `ndf-gate:1`）。
+   回答は、`next` が返した `routes` のコマンドで記録する（`question` で出し直したときは、その結果の回答のコマンド）。読み手役の確認は質問の文を確かめるだけで、回答の記録の先は変えない
 
 ## デプロイなしで終える承認
 
@@ -152,18 +164,22 @@ PR の URL を添えて、対象が合わないことを利用者へ報告する
 手の記録）がある工程の質問と、リリースの後に `finish` して回答待ちになった工程の質問が、これに当たる。
 
 - 承認資料に「事前の承認ではない」と出る。記録した回答は `ndf answer list` に「追認」と出る
-- **済んだリリースのリリース記録は、既定の PR（文脈の `release_pr`、無ければ `pr`）のコメントに置く。** `question` が事前の承認か追認かを決めるときは、
-  既定の PR のコメントの記録だけを読む。PR の本文の記録と、`--record-pr` で指定する別の PR の記録は読まない。一方、`finish` はそれらも読む。
-  記録を PR の本文か別の PR にだけ置くと、`question` は済んだリリースを見つけずに事前の承認として問う。利用者の追認が事前の承認として記録され、
-  同じリリースのフェーズがもう一度起動される。記録が既定の PR のコメントに無ければ、`question` を打つ前に、同じ内容の記録をそこへコメントで置く。
-  置いた後は、`finish` にも `--record-pr` を付けず、`question` と同じ既定の PR の記録で閉じる
+- **リリース記録が既定の PR（文脈の `release_pr`、無ければ `pr`）のコメントに無いときは、`question` を打たず、先に `finish` を打つ。**
+  `question` が事前の承認か追認かを決めるときは、既定の PR のコメントの記録だけを読む。PR の本文の記録と、`--record-pr` で指定する別の PR の記録は読まない。
+  そのため、記録が本文か別の PR にだけあるときに `question` を打つと、済んだリリースを見つけずに事前の承認として問う。利用者の追認が事前の承認として記録され、
+  同じリリースのフェーズがもう一度起動される。この場合は、記録のある PR を `--record-pr <番号>` で指定して `ndf progress finish` を打つ（出力 JSON は下の表の 2 行目と同じ）。
+  `finish` はその PR の記録と CD の実行を確かめてから回答待ちにし、記録を読んだ PR を回答待ちに残す。続く `ndf progress next` は追認の質問を返し、追認の後の `next` も同じ PR の記録を確かめ直す（下の表の 1 行目）
+- **リリース記録を、別の PR から既定の PR へ写さない。** 写しても、元の記録の確かめは引き継がれない。理由は次の 3 つである
+  - 手で置いた記録は、記録を置いた PR をリリースの PR として CD の実行を照会する。写した先の PR のマージコミットで照会するので、元のリリースの CD を確かめられない
+  - 記録の書き手が信用できるかは、コメントを書いたアカウントで判定する。写すと、元の書き手でなく、写したアカウントの権限で判定される
+  - 開き直しより後の記録かは、コメントを書いた時刻で判定する。写すと、開き直しの前のリリース記録も、今回の実行の記録として数えられる
 - 追認の承認はマージの承認の証跡を書かず、そのデプロイの工程を閉じる判定だけが使う
 - 追認を記録した後は、リリースのフェーズを起動しない。工程の閉じ方は、追認の前に `finish` を打ったかで分かれる
 
   | 工程の状態 | 閉じ方 |
   | --- | --- |
   | リリースの後に `finish` して回答待ちになっていた | 追認を記録し、`ndf progress next <ステートマシン>` を打つ。`next` が済んだリリースのリリース記録を確かめ直して終了を書く。`finish` は打ち直さない（回答待ちの工程への `finish` は断られる） |
-  | `finish` の前に質問し、先に追認を記録した | デプロイの工程の出力 JSON を用意し、`outputs` に `product_version`（済んだリリースのバージョン）・`delivery`（届け先）・`mvv_gate` の 3 つを入れる。`mvv_gate` が無いと `finish` は断る。`mvv_gate` は、保存したリリースの MVV 判定の結果から写す（supervisor の経路では `mvv-gate-release.json` の `outputs.mvv_gate`。[agent-layers.md](agent-layers.md) の supervisor が守る規則 15・17。プランで判定した場合は、`ndf progress show <ステートマシン>` の `metrics.history` で `payload.step` が `release-mvv` の最後の記録の `payload.report.outputs.mvv_gate`）。出力の形は工程の出力の規約（[stage-io.schema.json](../../../contracts/workflow/stage-io.schema.json) の `stage-out`）に従う。そのうえで `ndf progress finish <ステートマシン> デプロイ --output <出力 JSON> --reason <理由>` で閉じる。`--record-pr` は付けない（上の、記録を既定の PR のコメントに置く項目） |
+  | `finish` の前に質問し、先に追認を記録した | デプロイの工程の出力 JSON を用意し、`outputs` に `product_version`（済んだリリースのバージョン）・`delivery`（届け先）・`mvv_gate` の 3 つを入れる。`mvv_gate` が無いと `finish` は断る。`mvv_gate` は、保存したリリースの MVV 判定の結果から写す（supervisor の経路では `mvv-gate-release.json` の `outputs.mvv_gate`。[agent-layers.md](agent-layers.md) の supervisor が守る規則 15・17。プランで判定した場合は、`ndf progress show <ステートマシン>` の `metrics.history` で `payload.step` が `release-mvv` の最後の記録の `payload.report.outputs.mvv_gate`）。出力の形は工程の出力の規約（[stage-io.schema.json](../../../contracts/workflow/stage-io.schema.json) の `stage-out`）に従う。そのうえで `ndf progress finish <ステートマシン> デプロイ --output <出力 JSON> --reason <理由>` で閉じる。この行に当たるのは、記録が既定の PR のコメントにある場合だけなので、`--record-pr` は付けない |
 
   記録と CD の確かめは `release` の `references/release-steps.md` の「手で終えるデプロイの工程」、承認の扱いは `progress-tracking` の「承認ゲートを持つ工程を手で終える」にある
 - 質問の後にリリース記録が増えるか直されて、事前の承認か追認かが変わると、回答は断られる。`question` を打ち直す
