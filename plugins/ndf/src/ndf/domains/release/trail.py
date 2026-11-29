@@ -262,10 +262,12 @@ def _viewer(hub: GitHub, number: int) -> Viewer:
 
 
 class _Copying(NamedTuple):
-    """写しを書く前提。`viewer` は token の利用者、`reaches` はマージが本番へ反映されるか（I4）。"""
+    """写しを書く前提。`viewer` は token の利用者、`reaches` はマージが本番へ反映されるか（I4）。
+    `seen` は読んだばかりのコメントの一覧（既にある写しを探す。PR のコメントを読み直さない）。"""
 
     viewer: Viewer
     reaches: bool
+    seen: Sequence[Authored] = ()
 
 
 def _copying(hub: GitHub, pull: Pull) -> _Copying:
@@ -273,13 +275,13 @@ def _copying(hub: GitHub, pull: Pull) -> _Copying:
     return _Copying(_viewer(hub, pull.number), _reaches(hub, pull))
 
 
-def _write_copy(hub: GitHub, pull: Pull, value: str, origin: int, copying: _Copying, resumed: bool, seen: Sequence[Authored]) -> str:
-    """SSOT `origin` から写しを書く。既にある写しは、読んだばかりのコメントの一覧 `seen` から探す（PR のコメントを読み直さない）。
+def _write_copy(hub: GitHub, pull: Pull, value: str, origin: int, copying: _Copying, resumed: bool) -> str:
+    """SSOT `origin` から写しを書く。既にある写しは、読んだばかりのコメントの一覧 `copying.seen` から探す（PR のコメントを読み直さない）。
     投稿に失敗したら `CopyFailed`（SSOT は残す）。"""
     target = merge_approval.MergeTarget(hub.repo, pull.number, pull.base_ref, pull.head_sha)
     row = merge_approval.MergeRow(value, USER_BY, target, copying.reaches, merge_approval.copy_record(origin), origin)
     try:
-        return merge_approval.write_answer_row(hub, row, copying.viewer, copying.reaches, seen)
+        return merge_approval.write_answer_row(hub, row, copying.viewer, copying.reaches, copying.seen)
     except GitHubError as exc:
         redo = f"ndf release-steps answer --repo {hub.repo} --pr {pull.number} --resume {origin} --by user"
         detail = (
@@ -326,7 +328,7 @@ def answer(hub: GitHub, number: int, value: str, by: str, presented: Shown, stra
         return Answered(after.judgment, merge_approval.NOT_REQUIRED, posted.comment_id, merger, pull.base_ref)
     if after.judgment.trail is None or after.judgment.trail.comment_id != posted.comment_id:
         raise TrailError(f"#{number} にこの回答を問うた後に別の回答が記録された。present を打ち直して今の回答を確かめる")
-    copied = _write_copy(hub, pull, value, posted.comment_id, plan, resumed=False, seen=after.comments)
+    copied = _write_copy(hub, pull, value, posted.comment_id, plan._replace(seen=after.comments), resumed=False)
     return Answered(after.judgment, copied, posted.comment_id, merger, pull.base_ref)
 
 
@@ -354,7 +356,7 @@ def resume(hub: GitHub, number: int, origin: int, by: str, strategy: Strategy) -
             f"#{number} の元の回答（コメント {origin}）は、今の HEAD {pull.head_sha[:12]} への最新の提示への有効な最新の回答でない"
             "（その後に回答か提示があった）。present を打ち直して今の回答を確かめる"
         )
-    copied = _write_copy(hub, pull, trail.answer, origin, _Copying(viewer, _reaches(hub, pull)), resumed=True, seen=found)
+    copied = _write_copy(hub, pull, trail.answer, origin, _Copying(viewer, _reaches(hub, pull), found), resumed=True)
     return Answered(got.judgment, copied, origin, merger, pull.base_ref)
 
 
