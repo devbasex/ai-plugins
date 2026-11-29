@@ -691,8 +691,8 @@ def _write_answer(hub: GitHub, record: dict, shown: dict, target: merge_approval
 def _write_rejection(hub: GitHub, row: merge_approval.MergeRow, target: merge_approval.MergeTarget) -> dict:
     """却下の証跡を書き、PR をマージキューから外して結果 JSON を組む（`_leave_queue_on_rejection`）。
 
-    打ち直しで、投稿済みの却下の後に同じアカウントが同じ対象を承認し直していれば、キューを操作しない
-    （`metrics.superseded`。利用者が承認し直して入れたキューを、古い却下の打ち直しで外さない）。"""
+    打ち直しで、投稿済みの却下の後に同じ対象が承認し直され、その承認を `ndf ci merge` が今も数え得るなら、キューを操作しない
+    （`metrics.superseded`。承認し直したのが実行役の認証でも、その承認で入れたキューを、古い却下の打ち直しで外さない）。"""
     written, superseded = merge_approval.write_rejection(hub, row, hub.viewer())
     summary = f"#{target.number} へ回答 {row.answer} のマージの承認の証跡を{'書いた' if written else '既に書いてあった'}"
     metrics: dict[str, Any] = {"answer": row.answer, "written": written}
@@ -706,19 +706,26 @@ def _write_rejection(hub: GitHub, row: merge_approval.MergeRow, target: merge_ap
 
 
 def _leave_queue_on_rejection(hub: GitHub, target: merge_approval.MergeTarget, summary: str, metrics: dict[str, Any]) -> Optional[dict]:
-    """却下した対象の PR がマージキューにあれば外す。却下した対象がキューに無くなったら `metrics` に `dequeued` を足して None。
+    """却下した対象の PR がマージキューにあれば外す。却下した対象がキューに無くなり、ほかに伝えることが無ければ
+    `metrics` に `dequeued` を足して None。それ以外は呼び手がそのまま返す結果。
 
     却下の証跡は次の `ndf ci merge` が読むまでキューを止めないので、キューに入った PR を GitHub がその前にマージしないよう、
     却下を書いた同じ呼び出しで外す。回答を確かめた後にも HEAD かマージ先が変わり得るので、キューの状態と同じ 1 回の照会で
     読んだ今の HEAD とマージ先が却下した対象と違えば外さない（利用者が却下していない変更のマージを止めない）。
 
     止まった結果は次の 2 つで、どちらも却下は記録したことと、マージを止められなかったことを分けて返す（`dequeued` が偽）。
-    - キューに無く、PR がもうマージされていた（却下の投稿の後に GitHub がマージした）: `precondition`
+    - キューに無く、却下した対象の PR がもうマージされていた（却下の投稿の後に GitHub がマージした）: `precondition`
     - 外す要求が失敗した: 打ち直しの案内つき。打ち直しは、投稿済みの却下を同じアカウントで確かめるので、同じアカウントの
-      認証でだけ証跡を重ねない（別のアカウントで打つと、同じ却下をそのアカウントの証跡としてもう一度投稿する）"""
+      認証でだけ証跡を重ねない（別のアカウントで打つと、同じ却下をそのアカウントの証跡としてもう一度投稿する）
+
+    却下した対象と違う HEAD かマージ先でマージされていたら、却下した対象はマージされていないことを述べた成功を返す
+    （`merged_other`）。外したときは、外す要求が PR 単位で、照会の後に別の HEAD かマージ先で入り直した登録も外れ得ることを
+    結果の文で知らせる（`github.GitHub.dequeue`）。"""
     items = _pr_item_list(target.number)
+    seen: dict[str, str] = {}
 
     def keep(base: str, head: str) -> bool:
+        seen.update(base=base, head=head)
         return not merge_approval.MergeTarget(target.repo, target.number, base, head).same(target)
 
     try:
@@ -736,7 +743,19 @@ def _leave_queue_on_rejection(hub: GitHub, target: merge_approval.MergeTarget, s
     if state == github_mod.DEQUEUE_MERGED:
         detail = f"{summary}が、#{target.number} はその前に GitHub がマージしていたので、マージを止められなかった"
         return result.stopped(TOOL, "precondition", detail, instance=target.head, items=items, metrics={**metrics, "dequeued": False})
+    if state == github_mod.DEQUEUE_MERGED_OTHER:
+        summary += (
+            f"。#{target.number} は却下した対象とは別の状態（{seen.get('base', '')} 宛て、HEAD {seen.get('head', '')[:12]}）で"
+            "マージ済みだった。却下した対象はマージされていない"
+        )
+        return result.result(TOOL, result.OK, summary, items=items, metrics={**metrics, "dequeued": True, "merged_other": True})
     metrics["dequeued"] = True
+    if state == github_mod.DEQUEUE_LEFT:
+        summary += (
+            f"。#{target.number} をマージキューから外した（GitHub の外す操作は PR を単位にするので、キューを読んだ後に別の HEAD か"
+            "マージ先で入り直していれば、その登録も外れる。その場合は承認し直してから ndf ci merge で入れ直す）"
+        )
+        return result.result(TOOL, result.OK, summary, items=items, metrics=metrics)
     return None
 
 

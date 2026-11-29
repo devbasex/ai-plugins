@@ -279,11 +279,37 @@ def write_merge_row(
 def write_rejection(hub: GitHub, row: MergeRow, viewer: Viewer) -> tuple[bool, bool]:
     """`ndf ci answer` の却下 `row` を `write_merge_row` と同じく書き、投稿したかと、その却下がもう効いていないかを返す。
 
-    効いていないのは、投稿済みの同じ却下の後に、`viewer` が同じ対象への承認を書き直し、その承認が今も数えられるとき
-    （`merge_judgment`）。打ち直しで、利用者が承認し直してキューに入れた PR を外さないためである。投稿の確かめと同じ
+    効いていないのは、投稿済みの同じ却下の後に同じ対象への承認が書き直され、その承認を `ndf ci merge` が今も数え得るとき
+    （`_approved_again`）。打ち直しで、利用者か実行役が承認し直してキューに入れた PR を外さないためである。投稿の確かめと同じ
     1 回の読み取りで決める。新しく投稿したときは、その却下が最新なのでいつも効いている。"""
-    written, rows = _write_unless_held(hub, row, viewer)
-    return written, (not written) and merge_judgment(rows, row.target) is not None
+    written, found = _write_unless_held(hub, row, viewer)
+    return written, (not written) and _approved_again(hub, found, viewer, row.target)
+
+
+def _approved_again(hub: GitHub, found: Sequence[tuple[Authored, MergeRow]], viewer: Viewer, target: MergeTarget) -> bool:
+    """`found`（古い順）に、`target` への承認を `ndf ci merge` が今も数え得る書き手がいるか。
+
+    書き手は `viewer` に限らない。`ndf ci merge` は打つアカウントが書いた証跡を数えるので、利用者の個人の token で却下を書いた後に、
+    実行役の token で承認し直してキューへ入れることがあるためである。書き手ごとに `merge_approval_of` と同じく、その書き手の証跡で
+    選んだ承認の後に、権限を確かめた書き手の利用者の却下が無ければ数え得るとする。`viewer` でない書き手は write 以上の権限を
+    確かめた者だけを数え（キューへ入れられない第三者の承認でキューを残さない）、権限を読めない書き手と、承認の後の却下の書き手の
+    権限を読めないときは数えない（キューから外すのは戻せるが、残すと却下した対象を GitHub がマージし得る）。"""
+    by_writer: defaultdict[int, list[tuple[Authored, MergeRow]]] = defaultdict(list)
+    for c, r in found:
+        if c.author_id > 0:
+            by_writer[c.author_id].append((c, r))
+    for written in by_writer.values():
+        chosen = merge_judgment([r for _, r in written], target)
+        if chosen is None:
+            continue
+        author = written[-1][0]
+        if not same_writer(author, viewer) and hub.trust_known(author) is not True:
+            continue
+        at = next(i for i, (_, r) in enumerate(found) if r is chosen)
+        refused, unknown = _trusted_rejection(hub, found[at + 1 :], Viewer(author.author, author.author_id), target)
+        if not refused and not unknown:
+            return True
+    return False
 
 
 def _write_unless_held(
@@ -295,8 +321,8 @@ def _write_unless_held(
     preface: str = "",
     yield_to_user: bool = False,
     answered_at: datetime | None = None,
-) -> tuple[bool, list[MergeRow]]:
-    """`write_merge_row` の本体。投稿したかと、読んだ `viewer` の証跡の行（古い順。投稿した行は含まない）を返す。"""
+) -> tuple[bool, list[tuple[Authored, MergeRow]]]:
+    """`write_merge_row` の本体。投稿したかと、読んだ証跡の行とそのコメント（書き手を問わず古い順。投稿した行は含まない）を返す。"""
     if row.answer not in ANSWERS or row.by not in BY_CHOICES:
         raise TrailError(f"#{row.target.number} の証跡の回答 {row.answer!r}・担い手 {row.by!r} を書けない")
     _require_login(viewer)
@@ -318,9 +344,9 @@ def _write_unless_held(
             "権限を確かめられない"
         )
     if _already_written(rows, row, latest_only):
-        return False, rows
+        return False, found
     Publisher(hub).comment(row.target.number, preface + render_merge_row(row))
-    return True, rows
+    return True, found
 
 
 def _user_rejected(rows: Sequence[MergeRow], target: MergeTarget) -> bool:

@@ -164,6 +164,16 @@ def test_answer_tells_a_rejection_could_not_stop_a_pr_merged_before_the_queue_wa
     assert "マージを止められなかった" in found["cause"]["detail"] and hub.dequeued == []
 
 
+def test_answer_tells_that_a_target_other_than_the_rejected_one_was_merged(hub, tmp_path, capsys, last_result):
+    """却下を書いた後、却下した対象と違う HEAD の PR がマージ済みなら、却下した対象はマージされていないと分けて返す。"""
+    hub.queue_at_dequeue = merge_hub.pull(head=merge_hub.OTHER, merged=True)
+
+    code, found = _answer(tmp_path, capsys, last_result, _record(answer="rejected"), _shown())
+
+    assert code == 0 and found["metrics"] == {"answer": "rejected", "written": True, "dequeued": True, "merged_other": True}
+    assert "却下した対象はマージされていない" in found["summary"] and hub.dequeued == []
+
+
 def test_answer_does_not_take_out_a_pr_queued_on_a_target_that_was_not_rejected(hub, tmp_path, capsys, last_result):
     """回答を確かめた後に HEAD が変わってキューに入っていれば、却下していない変更のマージは止めない。"""
     hub.queue_at_dequeue = merge_hub.pull(head=merge_hub.OTHER, queued=True)
@@ -178,6 +188,20 @@ def test_retrying_a_rejection_after_the_user_approved_again_leaves_the_queue_alo
     """投稿済みの却下を打ち直しても、その後に同じ対象が承認し直されていれば、キューを操作しない（証跡も重ねない）。"""
     _answer(tmp_path, capsys, last_result, _record(answer="rejected"), _shown())
     _answer(tmp_path, capsys, last_result, _record(presented_id="pid-2"), _shown(presented_id="pid-2"))
+    comments = len(hub.comments_of[7])
+
+    code, found = _answer(tmp_path, capsys, last_result, _record(answer="rejected"), _shown())
+
+    assert code == 0 and found["metrics"] == {"answer": "rejected", "written": False, "superseded": True}
+    assert hub.dequeued == [7] and len(hub.comments_of[7]) == comments
+
+
+def test_retrying_a_rejection_counts_an_approval_written_again_by_another_account(hub, tmp_path, capsys, last_result):
+    """個人の認証で書いた却下の後に、実行役の認証が同じ対象を承認し直していれば、個人の認証での打ち直しもキューを操作しない。"""
+    _answer(tmp_path, capsys, last_result, _record(answer="rejected"), _shown())
+    hub.login, hub.account_id = "runner[bot]", 2
+    _answer(tmp_path, capsys, last_result, _record(presented_id="pid-2"), _shown(presented_id="pid-2"))
+    hub.login, hub.account_id = "octocat", 1
     comments = len(hub.comments_of[7])
 
     code, found = _answer(tmp_path, capsys, last_result, _record(answer="rejected"), _shown())

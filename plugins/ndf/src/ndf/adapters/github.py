@@ -56,7 +56,7 @@ TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN")
 # GitHub App の bot の login の末尾（`<アプリの slug>[bot]`。commit status の書き手からアプリを引く。#3506）
 BOT_SUFFIX = "[bot]"
 # `GitHub.dequeue` の結果: 外した・キューに無い・キューに無くマージ済み・`keep` が真なので残した
-DEQUEUE_LEFT, DEQUEUE_ABSENT, DEQUEUE_MERGED, DEQUEUE_KEPT = "left", "absent", "merged", "kept"
+DEQUEUE_LEFT, DEQUEUE_ABSENT, DEQUEUE_MERGED, DEQUEUE_KEPT, DEQUEUE_MERGED_OTHER = "left", "absent", "merged", "kept", "merged_other"
 # マージの拒否を、拒否の後に読み直した `mergeStateStatus` で種類へ分ける（SF4）。標準エラーの文は読まない
 _REFUSAL_KINDS = {"dirty": "base_conflict", "blocked": "not_ci", "behind": "not_ci", "draft": "not_ci"}
 # マージ先の設定の読み取りに、token の利用者の login とアカウント ID（`viewer`）も同じ 1 回の要求で載せる（承認の証跡の書き手を照らす。#4409）
@@ -963,13 +963,20 @@ class GitHub:
     def dequeue(self, number: int, keep: Optional[Callable[[str, str], bool]] = None) -> str:
         """PR `number` をマージキューから外し、結果（`DEQUEUE_*`）を返す。入っていなければ何もせず、マージ済みなら
         `DEQUEUE_MERGED`、そうでなければ `DEQUEUE_ABSENT`。`keep` があれば、キューの状態と同じ 1 回の問い合わせで読んだ
-        今のマージ先と HEAD を渡し、真なら外さずに `DEQUEUE_KEPT`。外したら `DEQUEUE_LEFT`。"""
+        今のマージ先と HEAD を渡し、真なら外さずに `DEQUEUE_KEPT`。マージ済みで `keep` が真なら（`keep` の照らす対象と違う
+        マージ先か HEAD がマージされた）`DEQUEUE_MERGED_OTHER`。外したら `DEQUEUE_LEFT`。
+
+        GitHub の外す要求（`dequeuePullRequest`）は PR の ID しか受けず、キューの登録の HEAD やマージ先を指定できない。
+        照会の後、外す要求までの間に同じ PR が別の HEAD かマージ先でキューへ入り直すと、その登録も外れる（呼び手が結果で知らせる）。"""
         node = self.repository(github_merge.IN_MERGE_QUEUE_QUERY, {"number": int(number)})["pullRequest"]
         if not isinstance(node, dict):
             return DEQUEUE_ABSENT
+        moved = keep is not None and keep(text_of(node["baseRefName"]), text_of(node["headRefOid"]))
         if not node["isInMergeQueue"]:
-            return DEQUEUE_MERGED if node.get("merged") is True else DEQUEUE_ABSENT
-        if keep is not None and keep(text_of(node["baseRefName"]), text_of(node["headRefOid"])):
+            if node.get("merged") is not True:
+                return DEQUEUE_ABSENT
+            return DEQUEUE_MERGED_OTHER if moved else DEQUEUE_MERGED
+        if moved:
             return DEQUEUE_KEPT
         self._leave_queue(node["id"])
         return DEQUEUE_LEFT

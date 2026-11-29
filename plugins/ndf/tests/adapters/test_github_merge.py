@@ -248,6 +248,20 @@ def _dequeue_takes_out_only_a_queued_pr(verify, dequeued, state):
     assert wire.seen == [("GRAPHQL", "verify"), *[("GRAPHQL", "dequeue")] * len(dequeued)]
 
 
+def _dequeue_tells_a_merge_of_another_target(moved):
+    """マージ済みの PR も `keep` で照らし、照らす対象と違うマージ先か HEAD がマージされたなら `DEQUEUE_MERGED_OTHER`（照会を足さない）。"""
+    wire = Wire(verify={"pullRequest": {**_verify_data(base="release")["pullRequest"], "merged": True}})
+    seen: list[tuple[str, str]] = []
+
+    def keep(base: str, head: str) -> bool:
+        seen.append((base, head))
+        return moved
+
+    assert _hub(wire).dequeue(7, keep=keep) == (github.DEQUEUE_MERGED_OTHER if moved else github.DEQUEUE_MERGED)
+    assert seen == [("release", HEAD)] and wire.dequeued_ids == []
+    assert [s for s in wire.seen if s[0] == "GRAPHQL"] == [("GRAPHQL", "verify")]
+
+
 def _dequeue_keeps_a_pr_queued_on_another_target(keeps):
     """`keep` には、キューの状態と同じ照会で読んだマージ先と HEAD を渡し、真なら外さない（照会を足さない）。"""
     wire = Wire(verify=_verify_data(base="release", in_queue=True))
@@ -371,6 +385,10 @@ def _viewer_after_branch_file_sends_no_request(viewer, want):
         *[
             scenes.scene(_dequeue_keeps_a_pr_queued_on_another_target, id=f"dequeue_keeps_a_pr_queued_on_another_target-{label}", keeps=k)
             for label, k in [("kept", True), ("left", False)]
+        ],
+        *[
+            scenes.scene(_dequeue_tells_a_merge_of_another_target, id=f"dequeue_tells_a_merge_of_another_target-{label}", moved=m)
+            for label, m in [("other", True), ("same", False)]
         ],
         scenes.scene(
             _branch_file_reads_text_and_oid_with_the_repository_name, id="branch_file_reads_text_and_oid_with_the_repository_name"

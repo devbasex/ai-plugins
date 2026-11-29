@@ -138,9 +138,10 @@ class MergeHub:
         if self.dequeue_error is not None:
             raise self.dequeue_error
         now = self.queue_at_dequeue or self.pulls_of.get(number)
+        moved = keep is not None and now is not None and keep(now.base_ref, now.head_sha)
         if now is not None and now.merged:
-            return github.DEQUEUE_MERGED
-        if keep is not None and now is not None and keep(now.base_ref, now.head_sha):
+            return github.DEQUEUE_MERGED_OTHER if moved else github.DEQUEUE_MERGED
+        if moved:
             return github.DEQUEUE_KEPT
         self.dequeued.append(number)
         return github.DEQUEUE_LEFT
