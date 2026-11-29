@@ -671,6 +671,10 @@
         "--record": {
           "type": "string",
           "description": "リリース後テストの記録の JSON（スキーマ release-verification）"
+        },
+        "--records": {
+          "type": "string",
+          "description": "直前に保存した release-steps records の出力のファイル。行の target に確認対象のハッシュ値を書く（対応の記録がある値で必須）"
         }
       },
       "required": [

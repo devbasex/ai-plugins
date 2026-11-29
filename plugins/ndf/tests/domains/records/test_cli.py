@@ -24,7 +24,18 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
+# `close-check --verification` はデプロイを飛ばした実行の ID を要る（#4735）。実行の確かめは `test_close_skipped_deploy` が見る
+MACHINE = "sprint:000000000000:s1"
+
+
+@pytest.fixture(autouse=True)
+def _deploy_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(records_cli, "_skipped_deploy", lambda root, machine_id, issue, record: None)
+
+
 def _run(capsys: pytest.CaptureFixture[str], last_result, *argv: str) -> tuple[int, dict]:
+    if "--verification" in argv and "--skipped-deploy" not in argv:
+        argv = (*argv, "--skipped-deploy", MACHINE)
     code = cli.main(["records", *argv])
     got = last_result(capsys.readouterr().out)
     assert result.errors(got, code) == []

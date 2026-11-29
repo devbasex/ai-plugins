@@ -53,6 +53,10 @@
           "type": "string",
           "description": "release-steps records --version の出力（結果 JSON）を保存したファイル。届け先ごとに判定する"
         },
+        "--skipped-deploy": {
+          "type": "string",
+          "description": "デプロイを飛ばした実行のステートマシンの ID（--verification と一緒に必須。記録の state_machine と同じ値）"
+        },
         "--require": {
           "type": "boolean",
           "description": "記録が無ければ閉じない"

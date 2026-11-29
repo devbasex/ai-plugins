@@ -15,7 +15,7 @@
                                                    # 番号の無い「人へ残す判断」の行を止める設計の検査（#2912）
     ndf records preflight                          # 手順 0 の 3 つの確かめ（worktree の設定・設定・MVV）
     ndf records cleanup-stage <PR番号>...           # クリーンアップを終えた PR が閉じる課題に工程の記録を付ける
-    ndf records close-check <課題> [--verification <JSON> | --records <records の出力>] [--require]   # 課題を閉じてよいか（流れの設定の close を読む）
+    ndf records close-check <課題> [--verification <JSON> --skipped-deploy <ID> | --records <records の出力>] [--require]   # 課題を閉じてよいか（流れの設定の close を読む）
     ndf records gws-check                          # gws の認証を確かめる
     ndf records reading prompt|add --file <JSON>   # 読み手役への指示・確認の記録
     ndf records reading check --gate <design|release> --pr <番号> [--material <ファイル>] --questions-out <ファイル>
@@ -34,6 +34,7 @@ import os
 import secrets
 import stat
 import sys
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 from typing import Any, Callable
@@ -61,7 +62,7 @@ from ndf.domains.records import (
     usage,
 )
 from ndf.core import branch_strategy, durable, start_point
-from ndf.progress import command, definition, flow, invoke, model, stage_inputs
+from ndf.progress import command, definition, flow, invoke, model, stage_inputs, store
 from ndf.progress.invoke import INPUT_ENV
 from ndf.domains.records import glossary_decide as gd
 from ndf.domains.records import spec_decide as sd
@@ -350,8 +351,8 @@ def _cleanup_stage(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     return result.result(TOOL, result.OK, f"クリーンアップの工程を {recorded} 件の課題に記録した", items)
 
 
-def _verification_rows(path: Path) -> tuple[Any, str | None]:
-    """リリース後テストの記録を読んで形を確かめ、(issues, 止める理由) を返す。"""
+def _verification_record(path: Path) -> tuple[Any, str | None]:
+    """リリース後テストの記録を読んで形を確かめ、(記録, 止める理由) を返す。"""
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -359,7 +360,35 @@ def _verification_rows(path: Path) -> tuple[Any, str | None]:
     errs = contracts.schema_errors(record, contracts.schema_path(VERIFICATION))
     if errs:
         return None, "リリース後テストの記録の形が違う: " + "; ".join(errs)
-    return record["issues"], None
+    return record, None
+
+
+# デプロイの工程（定義の stage の名前）と、工程を飛ばした行の状態（`progress.json` の `skipped` と `disable` の状態）
+DEPLOY_STAGE = "デプロイ"
+SKIPPED_STATE = command.TOGGLE_KINDS["disable"]
+
+
+def _skipped_deploy(root: Path, machine_id: str, issue: int, record: Mapping[str, Any]) -> str | None:
+    """`machine_id` の実行がデプロイの工程を飛ばし、課題がその入力にあり、記録の `state_machine` が同じ ID かを確かめる（#4735 の決定 2）。
+
+    確かめられなければ止める理由を返す。確認対象のハッシュ値を照らさない判定（`--verification`）を、リリースのある課題と前の実行の記録に使わないため。"""
+    try:
+        store_root = command.store_root_of(root)
+        with store.open_existing(store.default_url(store_root), store_root) as st, store.transaction(st) as conn:
+            meta = store.read_machine(conn, machine_id)
+            if meta is None or meta["repo"] != command.repo_id(root, store_root):
+                return f"ステートマシン {machine_id} はこのリポジトリに無い"
+            current = command.read_current(conn, machine_id)
+    except (model.Refused, store.StoreNotReady) as exc:
+        return f"ステートマシン {machine_id} を読めない: {exc}"
+    row = model.fold(current.events, current.rev).get(DEPLOY_STAGE)
+    if row is None or row.state != SKIPPED_STATE:
+        return f"ステートマシン {machine_id} はデプロイの工程を飛ばした実行でない。リリースのある実行は --records を渡す"
+    if issue not in command.machine_context(current)["issues"]:
+        return f"#{issue} はステートマシン {machine_id} の入力の課題に無い"
+    if record.get("state_machine") != machine_id:
+        return f"リリース後テストの記録の state_machine が {machine_id} でない（前の実行の記録で閉じない）"
+    return None
 
 
 def _records_view(path: Path) -> tuple[dict[str, Any] | None, str | None]:
@@ -388,6 +417,8 @@ def _pair_error(args: argparse.Namespace, root: Path) -> str | None:
     """引数の組の誤り（両方の記録・バージョンの無いリポジトリでの --verification）。"""
     if args.records is not None and args.verification is not None:
         return "--records と --verification は一緒に渡さない"
+    if (args.verification is None) != (args.skipped_deploy is None):
+        return "--verification と --skipped-deploy <ステートマシンの ID> は一緒に渡す（デプロイを飛ばした実行だけが --verification を使う）"
     if args.verification is not None and _without_versions(root):
         return (
             "バージョンの保存先が none のリポジトリでは --verification を受けない。"
@@ -396,16 +427,22 @@ def _pair_error(args: argparse.Namespace, root: Path) -> str | None:
     return None
 
 
-def _judged(args: argparse.Namespace, enforced: bool) -> tuple[close_decide.Verdict | None, str | None]:
+def _judged(args: argparse.Namespace, root: Path, condition: close_decide.Condition) -> tuple[close_decide.Verdict | None, str | None]:
     """渡した記録で判定する（`--records` なら `records_verdict`、ほかは `verdict`）。読めなければ (None, 止める理由)。"""
+    enforced = condition.enforced
     if args.records is not None:
         view, err = _records_view(args.records)
-        return (close_decide.records_verdict(args.issue, view, enforced), None) if view is not None else (None, err)
+        if view is None:
+            return None, err
+        return close_decide.records_verdict(args.issue, view, enforced, condition.excluded), None
     rows = None
     if args.verification is not None:
-        rows, err = _verification_rows(args.verification)
+        record, err = _verification_record(args.verification)
+        if err is None:
+            err = _skipped_deploy(root, args.skipped_deploy, args.issue, record)
         if err is not None:
             return None, err
+        rows = record["issues"]
     return close_decide.verdict(args.issue, rows, enforced), None
 
 
@@ -418,7 +455,7 @@ def _close_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     err = _pair_error(args, root)
     if err is not None:
         return result.stopped(TOOL, "precondition", err)
-    got, err = _judged(args, conditions[flow.require_flag_condition()].enforced)
+    got, err = _judged(args, root, conditions[flow.require_flag_condition()])
     if got is None:
         return result.stopped(TOOL, "precondition", err or "記録を読めない")
     item = {"issue": args.issue, "closable": got.decided == close_decide.CLOSE, "reason": got.reason}
@@ -689,6 +726,11 @@ def _add_close_check(sub: Any) -> None:
         type=Path,
         default=None,
         help="release-steps records --version の出力（結果 JSON）を保存したファイル。届け先ごとに判定する",
+    )
+    k.add_argument(
+        "--skipped-deploy",
+        default=None,
+        help="デプロイを飛ばした実行のステートマシンの ID（--verification と一緒に必須。記録の state_machine と同じ値）",
     )
     k.add_argument("--require", action="store_true", help="記録が無ければ閉じない")
     k.set_defaults(handler=_close_check)

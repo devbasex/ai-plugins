@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf.domains.release import record_decide
@@ -91,10 +91,58 @@ def verdict(issue: int, verification: Optional[Iterable[Mapping[str, Any]]], enf
     return Verdict(CLOSE, "リリース後テストに不合格と保留の行が無い", got.passed)
 
 
-def _last_check(view: Mapping[str, Any], rep: Mapping[str, Any]) -> Optional[list[Mapping[str, Any]]]:
-    """代表と `version`・`unit` が同じテストの記録のうち、最後の 1 件の行（無ければ None）。"""
-    same = record_decide.verifications_of(view["verifications"], rep.get("version"), rep.get("unit"))
-    return list(same[-1]["issues"]) if same else None
+# 数える行が無く、確認対象のハッシュ値が今と違う行か持たない行がある課題を閉じない理由（#4735）
+WAITING_RETEST = "再検証待ち（確認対象のハッシュ値が今と同じテストの行が無く、違う行か持たない行だけがある）"
+# 訂正で確認対象が変わったか足された課題で、今の値の行がまだ無い
+WAITING_CORRECTED = "再検証待ち（訂正で確認対象が変わったか足され、今の値のテストの行がまだ無い）"
+
+
+class Targets(NamedTuple):
+    """`records` の `acceptance_targets`（対応の記録がある値だけ）。`values` は課題ごとのハッシュ値、`changed` は訂正で変わったか足された課題。"""
+
+    values: dict[int, str]
+    changed: frozenset[int]
+
+
+def acceptance_targets_of(view: Mapping[str, Any]) -> Optional[Targets]:
+    """`records` の出力の `acceptance_targets`。無ければ None（対応の記録が無い値は今の判定のまま）。"""
+    rows = view.get("acceptance_targets")
+    if not isinstance(rows, list):
+        return None
+    return Targets({r["issue"]: r["target"] for r in rows}, frozenset(r["issue"] for r in rows if r.get("changed")))
+
+
+def current_rows(issue: int, rows: Sequence[Mapping[str, Any]], target: Optional[str]) -> tuple[list[Mapping[str, Any]], bool]:
+    """課題の行のうち確認対象のハッシュ値が `target` と同じ行と、違う行か持たない行があるか。`target` が None なら数える行は無い。"""
+    mine = _rows_of(issue, rows)
+    same = [r for r in mine if target is not None and r.get("target") == target]
+    return same, len(same) != len(mine)
+
+
+def _waiting(issue: int, held: Targets, stale: bool, checks: Sequence[Mapping[str, Any]], enforced: bool, excluded: bool) -> Optional[str]:
+    """数える行の無い課題を閉じない理由（設計（分割）の `close-check` の表の 2〜4 行目）。当たらなければ None（今の扱い）。"""
+    if stale:
+        return WAITING_RETEST
+    if enforced:
+        return "その課題の確認対象のハッシュ値が今と同じリリース後テストの行が無い"
+    if not excluded and issue in held.changed and checks:
+        return WAITING_CORRECTED
+    return None
+
+
+def _versioned_verdict(issue: int, checks: Sequence[Mapping[str, Any]], held: Optional[Targets], enforced: bool, excluded: bool) -> Verdict:
+    """バージョン番号を持つ代表の判定。対応の記録があれば、課題の数える行を持つ最後の 1 件の行で出す。"""
+    if held is None:
+        return verdict(issue, list(checks[-1]["issues"]) if checks else None, enforced)
+    target = held.values.get(issue)
+    counted = [current_rows(issue, c["issues"], target) for c in checks]
+    last = next((rows for rows, _stale in reversed(counted) if rows), None)
+    if last is not None:
+        return verdict(issue, last, enforced)
+    why = _waiting(issue, held, any(stale for _rows, stale in counted), checks, enforced, excluded)
+    if why is not None:
+        return Verdict(KEEP, why, False)
+    return verdict(issue, [] if checks else None, enforced)
 
 
 class Reflection(NamedTuple):
@@ -121,16 +169,21 @@ def _confirmed_by(counted: list[record_decide.Record], name: str) -> Optional[st
     return None
 
 
-def records_verdict(issue: int, view: Mapping[str, Any], enforced: bool) -> Verdict:
+def records_verdict(issue: int, view: Mapping[str, Any], enforced: bool, excluded: bool = False) -> Verdict:
     """`release-steps records --version` の outputs 1 つから、課題を閉じてよいか（設計書の「close-check の結果」）。
 
     バージョン付きの代表（`targets` を持たない）は、同じ値・単位の最後のテストの記録 1 件を `verdict` で判定し、`release` は None。
     バージョンの無い代表は、反映がそろったかを見てから、対象の届け先ごとに `record_decide.pair_verdict` で判定する
-    （悪い方を優先する: 反映がそろわない → 不合格 → 保留 → 行の無い届け先 → 合格）。"""
+    （悪い方を優先する: 反映がそろわない → 不合格 → 再検証待ち → 保留 → 行の無い届け先 → 合格）。
+
+    `acceptance_targets` があれば（対応の記録がある値。#4735）、確認対象のハッシュ値が今と同じ行だけを数える。数える行が無い課題は
+    `_waiting` の順で閉じない。`excluded` は設定でリリース後テストの条件を外したか（外せば訂正の後の再検証を求めない）。"""
     rep_json = view["release"]
     targets = tuple(view["targets"]) if view["targets"] is not None else None
+    held = acceptance_targets_of(view)
     if rep_json is not None and targets is None:
-        return verdict(issue, _last_check(view, rep_json), enforced)._replace(release=None)
+        checks = record_decide.verifications_of(view["verifications"], rep_json.get("version"), rep_json.get("unit"))
+        return _versioned_verdict(issue, checks, held, enforced, excluded)._replace(release=None)
     rep = record_decide.parse_record_json(rep_json) if rep_json is not None else None
     if rep is None or targets is None:
         missing = [] if targets is None else list(targets)
@@ -141,17 +194,47 @@ def records_verdict(issue: int, view: Mapping[str, Any], enforced: bool) -> Verd
     if not reflection.complete:
         return Verdict(KEEP, f"反映がそろっていない（まだの届け先: {', '.join(reflection.missing)}）", False, release)
     checks = record_decide.verifications_of(view["verifications"], rep.version, rep.unit)
-    return _targets_verdict(issue, checks, targets, enforced, release)
+    waits: dict[str, str] = {}
+    if held is not None:
+        checks, waits = _stale_waits(issue, checks, targets, held, excluded)
+    return _targets_verdict(issue, checks, targets, enforced, release, waits)
+
+
+def _stale_waits(
+    issue: int, checks: list[Mapping[str, Any]], targets: tuple[str, ...], held: Targets, excluded: bool
+) -> tuple[list[Mapping[str, Any]], dict[str, str]]:
+    """数える行だけにしたテストの記録と、数える行が無い届け先のうち閉じない理由のある届け先（届け先 → 理由）。
+
+    数える行が無い届け先では、その組の行はどれもハッシュ値が今と違うか持たない（`_waiting` の `stale`）。"""
+    counted = record_decide.current_checks(checks, held.values)
+    waits: dict[str, str] = {}
+    for t in targets:
+        if record_decide.pair_verdict(counted, t, issue) is not None:
+            continue
+        why = _waiting(issue, held, bool(record_decide.pair_rows(checks, t, issue)), checks, False, excluded)
+        if why is not None:
+            waits[t] = why
+    return counted, waits
 
 
 def _targets_verdict(
-    issue: int, checks: list[Mapping[str, Any]], targets: tuple[str, ...], enforced: bool, release: dict[str, Any]
+    issue: int,
+    checks: list[Mapping[str, Any]],
+    targets: tuple[str, ...],
+    enforced: bool,
+    release: dict[str, Any],
+    waits: Mapping[str, str],
 ) -> Verdict:
-    """反映がそろったバージョンの無い代表の、対象の届け先ごとの判定（悪い方を優先する: 不合格 → 保留 → 行の無い届け先 → 合格）。"""
+    """反映がそろったバージョンの無い代表の、対象の届け先ごとの判定（悪い方を優先する: 不合格 → 再検証待ち → 保留 → 行の無い届け先 → 合格）。
+
+    `waits` は数える行が無く閉じない理由のある届け先（`_stale_waits`。対応の記録の無い値では空）。"""
     got = {t: record_decide.pair_verdict(checks, t, issue) for t in targets}
     failed = [t for t, v in got.items() if v == "failed"]
     if failed:
         return Verdict(KEEP, f"リリース後テストが不合格の届け先がある: {', '.join(failed)}", False, release)
+    if waits:
+        listed = ", ".join(f"{t}（{why}）" for t, why in waits.items())
+        return Verdict(KEEP, f"再検証待ちの届け先がある: {listed}", False, release)
     waiting = [t for t, v in got.items() if v == "not_run"]
     if waiting:
         return Verdict(ASK, f"保留（not_run）の届け先がある: {', '.join(waiting)}。閉じるかを人が決める", False, release)

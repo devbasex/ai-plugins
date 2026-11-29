@@ -420,7 +420,7 @@ def test_release_steps_parser_current_behavior() -> None:
             opt("--unit"),
             opt("--reason"),
         ],
-        "verification-record": common + [pr, req("--record")],
+        "verification-record": common + [pr, req("--record"), opt("--records")],
         "records": common
         + [
             pr,

@@ -364,9 +364,21 @@ def cmd_verification_record(args: argparse.Namespace) -> dict:
     payload = json.loads(Path(args.record).read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
         raise record.RecordError(f"{args.record} はオブジェクトの JSON でない")
+    targets = None
+    if args.records is not None:
+        try:
+            targets = acceptance_record.saved_targets(args.records)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            return result.stopped(
+                TOOL, "precondition", f"--records の {args.records} を読めない: {exc}。release-steps records から打ち直す"
+            )
+        if targets is None:
+            return result.stopped(
+                TOOL, "precondition", f"--records の {args.records} に acceptance_targets が無い（対応の記録が無い値は渡さない）"
+            )
     try:
-        url = record.write_verification(_hub(args), args.pr, payload, lambda: _release_names(args), _unversioned_store(args))
-    except (record.RecordElsewhere, record.RetestWithoutReason) as exc:
+        url = record.write_verification(_hub(args), args.pr, payload, lambda: _release_names(args), _unversioned_store(args), targets)
+    except (record.RecordElsewhere, record.RetestWithoutReason, record.RecordsRequired) as exc:
         return result.stopped(TOOL, "precondition", str(exc), items=exc.items)
     return result.result(TOOL, result.OK, f"#{args.pr} へリリース後テストの記録を書いた: {url}")
 
@@ -537,6 +549,10 @@ def _unversioned(p: argparse.ArgumentParser) -> None:
 
 def _verification(p: argparse.ArgumentParser) -> None:
     p.add_argument("--record", required=True, help="リリース後テストの記録の JSON（スキーマ release-verification）")
+    p.add_argument(
+        "--records",
+        help="直前に保存した release-steps records の出力のファイル。行の target に確認対象のハッシュ値を書く（対応の記録がある値で必須）",
+    )
 
 
 def _records_selection(p: argparse.ArgumentParser) -> None:
