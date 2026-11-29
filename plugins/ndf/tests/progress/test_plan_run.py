@@ -891,6 +891,16 @@ def test_4575_a_used_up_answer_launch_is_kept_as_used_up_in_a_running_plan():
     assert act == Launch("a", "r1", resume="s1", seq=1) and (act.due, act.spent) == (("a",), ("b",))
 
 
+def test_4575_a_failed_goal_relaunch_is_kept_as_used_up_though_it_is_no_longer_a_candidate():
+    """実行中の計画で、b の `/goal` の入れ直しが失敗して使い切られると、その手は候補から外れ、生死の判定も再起動の候補に載せないが、
+    実行中の作業のスプリントの ID と照らして、b を使い切ったレーンとして起動の許可へ渡す（登録簿に別の席が残るかを確かめるため）。"""
+    pol = Policy(poll=5, attempts=1)
+    snap = run_decide.Snapshot.of(_snap(running=[("a", "r1", "s1"), ("b", "r1", "s2")], answered=[("a", "r1", "s1", 1)]))
+    state = RunState(snapshot=snap, failed=("goal:s2",))
+    (act,) = run_decide._candidates(state, pol)
+    assert act == Launch("a", "r1", resume="s1", seq=1) and (act.due, act.spent) == (("a",), ("b",))
+
+
 def test_4575_the_candidates_build_the_eligible_launches_once_for_the_schedule_too(monkeypatch):
     """起動の候補と続きの起動の予定は、計画の状態に合う手を 1 回だけ作って両方に使う（`/goal` の打てる回数を数え直さない）。"""
     calls = []

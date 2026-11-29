@@ -113,6 +113,11 @@ class Split:
       レーンは `spent` にも載せる（打ち直さないことと別の席が残ることは別の事実なので、両方を理由に書く）。`spent` に無い分（`held`）は、
       食い違いを解くまで枠を占め続けるので、要る上限に数える。実行中か区切りで止めた計画で続きの起動を使い切ったレーンも、続きの入力が
       届いていないので、ラッパーが動いていても作業中に数えずここに入れる
+    - `reopen`: 実行中か区切りで止めた計画で続きの起動を使い切り、登録簿に別の席が残らない。オーガナイザーが「起動に失敗した」の
+      リクエストを閉じるまで耐久ワークフローは打ち直さないので、ラッパーが動いていても作業中に数えない。席が残れば、閉じた後の
+      打ち直しは上限の判定を経ずに通るので、復旧と同じにオーガナイザーの操作が要るレーンに数える。席が無ければ、打ち直しも起動の
+      許可を通るので、起動の許可が要る本数に数える。登録簿の席を直した `foreign` のレーンもここへ移るので、席の有無と打ち直せるかを
+      別に分けたことになる
     - `working`: ラッパーが作業中（動いていて停止状態でなく、下の `blocked` でない）。作業を終えると稼働中の数が減る
     - `blocked`: ラッパーは動いていて停止状態でないが、席が無く、続きの起動（中止・回答の後の next など）が予定されている。その入力を
       受け取るには起動の許可を通してラッパーを置き換える必要があり、置き換えるまで自力では作業を終えないので、起動の許可が要る
@@ -129,7 +134,8 @@ class Split:
     `free` は起動に要る、稼働中の数を減らす本数、`action` は対処、`need_cap` は上限の引き上げが要るとき（`raise-cap`）と、登録の
     食い違いを解くか上限を引き上げるかが要るとき（`resolve-seat`）の要る上限の値。
     `cancelled` と `plan` は、計画が中止されているかと計画の名前で、理由の文の案内に使う。`held` は `foreign` のうち `spent` に無い
-    本数、`clash` は `spent` と `foreign` の両方に載るレーンで、分類のときに 1 回だけ求め、理由の文と待ちの本体が使い回す。"""
+    本数、`clash` は続きの起動を使い切ったうえで `foreign` にも載るレーン（中止した計画では `spent` と `foreign` の両方に載るレーン）で、
+    分類のときに 1 回だけ求め、理由の文と待ちの本体が使い回す。"""
 
     working: tuple[str, ...]
     due: tuple[str, ...]
@@ -148,6 +154,7 @@ class Split:
     foreign: tuple[str, ...] = ()
     held: int = 0
     clash: tuple[str, ...] = ()
+    reopen: tuple[str, ...] = ()
 
 
 class PlanPlace(NamedTuple):
@@ -190,8 +197,10 @@ def waiting(reason: str, got: Optional[Count], cap: Optional[int], parts: Option
     ようになる条件を足す（`own_only_detail`）。ほかの計画や手で起動した会話を止めても起動できないことと、待つか・復旧か再開をするか・上限を
     引き上げるかを、オーガナイザーが一覧を突き合わせずに理由の文だけで判断できるようにする（#4575 の決定 6）。本体には名前を載せない
     ので、待ちが変わったかを比べる側は本体の値（理由・本数・上限・対処）を使い、内訳の名前の入れ替わりを変化に数えない。
-    登録簿に別の席が残る本数 `foreign_lanes` と中止の起動を使い切った本数 `spent_lanes` も本体に載せる。対処と要る上限が同じでも、
-    この 2 つが変われば、食い違いを解いたときに足りる上限や、打ち直す前に要る手順の案内が変わるためである。"""
+    登録簿に別の席が残る本数 `foreign_lanes` と中止の起動を使い切った本数 `spent_lanes`、続きの起動を使い切ったうえで別の席も残る
+    本数 `clash_lanes` も本体に載せる。対処と要る上限が同じでも、これらが変われば、食い違いを解いたときに足りる上限や、打ち直す前に
+    要る手順の案内が変わるためである。前の 2 つの本数が同じでも、両方に載るレーンの本数が変われば案内が変わるので、重なりの本数を
+    別に載せる（レーンの名前は比べない）。"""
     total = got.total if got is not None else None
     body = {"reason": reason, "machine_lanes": total, "cap": cap, "unreadable": list(got.unreadable) if got is not None else []}
     detail = {
@@ -202,20 +211,28 @@ def waiting(reason: str, got: Optional[Count], cap: Optional[int], parts: Option
     if parts is not None and reason == RULE and got is not None:
         need = {"need_cap": parts.need_cap} if parts.need_cap is not None else {}
         body.update(
-            {"own_only": True, "action": parts.action, **need, "foreign_lanes": len(parts.foreign), "spent_lanes": len(parts.spent)}
+            {
+                "own_only": True,
+                "action": parts.action,
+                **need,
+                "foreign_lanes": len(parts.foreign),
+                "spent_lanes": len(parts.spent),
+                "clash_lanes": len(parts.clash),
+            }
         )
         detail += own_only_detail(parts, got.total, cap)
     return {"ok": False, "waiting": body, "detail": detail}
 
 
 # 待ちが変わったかを比べる値（`wait_values`）。内訳の名前を含む `detail` と、名前を並べる `unreadable` は含めない
-WAIT_FIELDS = ("reason", "machine_lanes", "cap", "own_only", "action", "need_cap", "foreign_lanes", "spent_lanes")
+WAIT_FIELDS = ("reason", "machine_lanes", "cap", "own_only", "action", "need_cap", "foreign_lanes", "spent_lanes", "clash_lanes")
 
 
 def wait_values(body: Mapping[str, Any]) -> str:
     """待ちの本体（`waiting` の `waiting`）から、待ちが変わったかを比べる値を取り出した JSON の文字列。
 
-    理由・本数・上限・対処と、別の席が残る本数・中止の起動を使い切った本数が同じなら、内訳に載る名前が入れ替わっても同じ文字列になる。中止した計画の `run.log` へ上限の待ちの行を
+    理由・本数・上限・対処と、別の席が残る本数・中止の起動を使い切った本数・その両方に載る本数が同じなら、内訳に載る名前が入れ替わっても
+    同じ文字列になる。中止した計画の `run.log` へ上限の待ちの行を
     足すかを、前の値と比べて決めるために使う（#4575 の決定 6）。"""
     return json.dumps({k: body.get(k) for k in WAIT_FIELDS}, ensure_ascii=False, sort_keys=True)
 
@@ -234,7 +251,9 @@ def own_only_split(got: Count, cap: int, own: PlanLanes, listed: Mapping[str, Ma
     終えても、これらのレーンどうしが互いの起動を塞ぐので、上限をその本数へ引き上げるまで起動できない。実行中の行を持たない停止状態の
     ラッパーは、止めるだけで稼働中の数が減るので、許可を要する本数に数えない。登録簿に別の作業の席が残るレーンは、上限を変えても
     続きの起動が席の確かめで断られ、食い違いを解くまで枠を占め続ける。実行中か区切りで止めた計画で続きの起動を使い切ったレーンも、
-    続きの入力が届いていないので、別の席が残るかを確かめる。許可を要する本数が上限以内でも、これを足すと超えるなら、
+    続きの入力が届いていないので、別の席が残るかを確かめる。別の席が残らなければ（登録を直した後を含む）、「起動に失敗した」の
+    リクエストを閉じるまで打ち直されないレーン（`reopen`）に入れ、作業中に数えない。そのうち席が無いレーンは、閉じた後の打ち直しも
+    起動の許可を通るので、許可を要する本数に数える。許可を要する本数が上限以内でも、別の席が残るレーンを足すと超えるなら、
     登録の食い違いを解くか、上限を足した本数へ引き上げるまで起動できない（`resolve-seat`）。許可を要する本数が上限を超えるときの
     要る上限にも、これを足す。どちらも超えなければ、起動に要る減らす本数（数えた本数 + 1 − 上限）を、許可を経ずに稼働中の数を
     減らせるレーンで必ず賄える。作業中のレーンと続きの起動が予定されたレーンだけで足りれば待てばよい。足りなければ、停止状態のレーンの
@@ -250,8 +269,10 @@ def own_only_split(got: Count, cap: int, own: PlanLanes, listed: Mapping[str, Ma
     # 中止を打ち直さないことと、登録簿が別の席を持つことは別の事実なので、使い切った続きの起動のレーンも席を確かめ、両方に載せる
     foreign = {name for name in (counted & (scheduled | used_up)) - has_seat if named_cap.held_seat(listed.get(name))}
     held = foreign - spent
-    clash = foreign & spent
-    rest = counted - spent - foreign
+    clash = foreign & used_up
+    # 実行中か区切りで止めた計画で使い切った続きの起動は、リクエストを閉じるまで打ち直されない。席の有無とは別に、打ち直せるかで分ける
+    reopen = used_up - spent - foreign
+    rest = counted - spent - foreign - reopen
     running = got.running & rest
     stalled = {name for name in running if listed[name].get("state") == liveness.WRAPPER_STALLED}
     active = running - stalled
@@ -264,7 +285,8 @@ def own_only_split(got: Count, cap: int, own: PlanLanes, listed: Mapping[str, Ma
     stray = stalled - has_seat - rowful
     stuck = stalled - has_seat - stray
     free = got.total + 1 - cap
-    gated = len(bare) + len(stuck) + len(blocked) + len(spent) + 1
+    # 席の無い `reopen` は、リクエストを閉じた後の打ち直しも起動の許可を通る
+    gated = len(bare) + len(stuck) + len(blocked) + len(spent) + len(reopen - has_seat) + 1
     # 別の席が残るレーンは、食い違いを解くまで続きの起動が断られて枠を占め続けるので、要る上限に足す
     occupied = gated + len(held)
     if gated > cap:
@@ -291,6 +313,7 @@ def own_only_split(got: Count, cap: int, own: PlanLanes, listed: Mapping[str, Ma
         _ordered(foreign),
         len(held),
         _ordered(clash),
+        _ordered(reopen),
     )
 
 
@@ -322,6 +345,11 @@ def own_only_detail(parts: Split, total: int, cap: int) -> str:
         "登録簿に別の作業の席が残り、続きの起動が席の確かめで断られるので、上限を変えても起動できず登録の食い違いを確かめる必要がある"
         f"レーン: {names(parts.foreign)}。"
     )
+    if not parts.cancelled:
+        # 中止した計画にはリクエストを書かないので、リクエストを閉じるまで打ち直されないレーンは載せない
+        lead += (
+            f"続きの起動が打ち直しの回数を使い切り、「起動に失敗した」のリクエストを閉じるまで打ち直されないレーン: {names(parts.reopen)}。"
+        )
     held = parts.held
     if parts.action == RAISE_CAP and parts.need_cap is not None:
         gated = parts.need_cap - 1 - held
@@ -348,33 +376,54 @@ def own_only_detail(parts: Split, total: int, cap: int) -> str:
         )
     elif parts.action == RECOVER:
         resume = "" if parts.cancelled else "か、席が残るレーンを再開する"
+        reopen = "か、「起動に失敗した」のリクエストを閉じて続きの起動を打ち直させる" if parts.reopen else ""
         text = (
             lead + f"作業中のレーンと続きの起動が予定されたレーンだけでは {parts.free} 本空かないので、"
-            f"停止状態のレーンを復旧するか、作業の無いラッパーを止める{resume}必要がある。"
+            f"停止状態のレーンを復旧するか、作業の無いラッパーを止める{resume}{reopen}必要がある。"
             f"作業を終えたレーンと止めた作業の無いラッパーが、あわせて {parts.free} 本になると起動できる"
         )
     else:
         text = lead + f"作業中のレーンか続きの起動が予定されたレーンのうち {parts.free} 本が作業を終えると起動できる"
-    # 中止の起動を使い切ったレーンの打ち直しの案内は、上限の待ちの対処によらず出す
-    return text + _spent_note(parts) + "）"
+    # 続きの起動を使い切ったレーンの打ち直しの案内は、上限の待ちの対処によらず出す
+    note = _spent_note(parts) if parts.cancelled else _reopen_note(parts)
+    return text + note + "）"
 
 
 def _spent_note(parts: Split) -> str:
-    """中止の起動を使い切ったレーンの、打ち直しの案内。登録簿に別の席が残るレーン（`Split.clash`）は、打ち直しても中止が席の確かめで
-    断られるので、打ち直しの案内とは別に、先に登録の食い違いを解くよう書く。重なりは `own_only_split` が求めた値を使う。"""
+    """中止した計画で中止の起動を使い切ったレーンの、打ち直しの案内。登録簿に別の席が残るレーン（`Split.clash`）は、打ち直しても中止が
+    席の確かめで断られるので、先に登録の食い違いを解くよう書き、解いた後に打ち直す時期も書く（食い違いを解いても、今の
+    `ndf lanes run` が終わるまでは打ち直さないため）。重なりは `own_only_split` が求めた値を使う。"""
     clash = parts.clash
     retry = parts.spent if not clash else _ordered(set(parts.spent) - set(clash))
+    after = "ほかのレーンの中止が終わって `ndf lanes run` が `cancel_failed` で終わった後に"
     text = ""
     if retry:
         lanes = "中止の起動を使い切ったレーン" if not clash else f"中止の起動を使い切ったレーンのうち {', '.join(retry)} "
-        text += (
-            f"。{lanes}は、ほかのレーンの中止が終わって `ndf lanes run` が `cancel_failed` で終わった後に、"
-            f"`ndf lanes run {parts.plan}` を打ち直すと中止を試し直す"
-        )
+        text += f"。{lanes}は、{after}、`ndf lanes run {parts.plan}` を打ち直すと中止を試し直す"
     if clash:
         text += (
             f"。中止の起動を使い切ったレーンのうち {', '.join(clash)} は、登録簿に別の作業の席が残るので、"
-            f"`ndf lanes run {parts.plan}` を打ち直しても中止が席の確かめで断られる。打ち直す前に登録の食い違いを解く必要がある"
+            f"`ndf lanes run {parts.plan}` を打ち直しても中止が席の確かめで断られる。打ち直す前に登録の食い違いを解く必要がある。"
+            f"解いた後も、{after}、`ndf lanes run {parts.plan}` を打ち直すと中止を試し直す"
+        )
+    return text
+
+
+def _reopen_note(parts: Split) -> str:
+    """実行中か区切りで止めた計画で続きの起動を使い切ったレーンの、打ち直しの案内。耐久ワークフローは「起動に失敗した」のリクエストを
+    閉じるまで打ち直さないので、登録簿の席を直しただけでは続きの入力が届かない。別の席が残るレーン（`Split.clash`）には、先に登録の
+    食い違いを解いてからリクエストを閉じるよう書く。"""
+    close = (
+        "「起動に失敗した」のリクエスト（区切りで止めた計画では再開した後に開く）を `ndf lanes request close` で閉じると、"
+        "耐久ワークフローが続きの起動を打ち直す"
+    )
+    text = ""
+    if parts.reopen:
+        text += f"。続きの起動を使い切ったレーン {', '.join(parts.reopen)} は、{close}"
+    if parts.clash:
+        text += (
+            f"。続きの起動を使い切ったレーンのうち {', '.join(parts.clash)} は、登録簿に別の作業の席が残るので、リクエストを閉じても"
+            f"続きの起動が席の確かめで断られる。先に登録の食い違いを解き、その後に{close}"
         )
     return text
 

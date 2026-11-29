@@ -367,9 +367,17 @@ def exhausted(state: RunState, eligible: Sequence[Launch]) -> tuple[str, ...]:
     外したレーンで、続きの入力がまだ届いていない。中止した計画ではリクエストを書かないので、この耐久ワークフローの間は打ち直されず、
     `cancel_failed` で終えた後に `ndf lanes run` を打ち直すと試し直す。実行中か区切りで止めた計画では「起動に失敗した」のリクエストを
     閉じるまで打たれない。どちらの計画でも、起動の許可は登録簿に別の席が残るかをこのレーンでも確かめる（席の確かめで断られて使い切った
-    レーンを、自力で枠を空けるレーンに数えないため）。`eligible` は `continuing` と同じ手を使う。"""
+    レーンを、自力で枠を空けるレーンに数えないため）。`eligible` は `continuing` と同じ手を使う。
+
+    失敗した `/goal` の入れ直しは、`_eligible` が打てる回数で除き、次の読み直しでは生死の判定も再起動の候補に載せないので、`eligible`
+    には現れない。そのため、失敗した `/goal` のキー（`goal:<スプリントの ID>`）を写しの実行中の作業のスプリントの ID と照らし、
+    そのレーンも返す。中止した計画では `/goal` を入れ直さず、中止の起動が続きを受け持つので照らさない。"""
     failed = set(state.failed)
-    return tuple(dict.fromkeys(a.lane for a in eligible if a.continues and a.key in failed))
+    lanes = [a.lane for a in eligible if a.continues and a.key in failed]
+    snap = state.snapshot
+    if snap is not None and snap.state != CANCELLED:
+        lanes += [lane for lane, _row, sid in snap.running if f"{GOAL_PREFIX}{sid}" in failed]
+    return tuple(dict.fromkeys(lanes))
 
 
 def _candidates(state: RunState, policy: Policy) -> list[Launch]:

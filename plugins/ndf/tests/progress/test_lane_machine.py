@@ -692,7 +692,30 @@ def test_4575_a_used_up_continuing_launch_refused_by_another_seat_is_not_called_
     own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True)), seats=(("w-b", "lane-b:r2"),), plan="p6", spent=("w-b",))
     listed = {"w-b": {**_seat("w-b", "lane-b:r1"), "running": True}}
     parts = _split(own, listed, "w-a", 1)
+    got = machine.own_only_detail(parts, 1, 1)
     assert (parts.foreign, parts.spent, parts.working, parts.action, parts.need_cap) == (("w-b",), (), (), machine.RESOLVE_SEAT, 2)
+    assert got.endswith(
+        "先に登録の食い違いを解き、その後に「起動に失敗した」のリクエスト（区切りで止めた計画では再開した後に開く）を "
+        "`ndf lanes request close` で閉じると、耐久ワークフローが続きの起動を打ち直す）"
+    )
+
+
+def test_4575_a_used_up_continuing_launch_whose_seat_is_fixed_waits_for_the_request_to_be_closed():
+    """実行中の計画で、続きの起動を使い切った b の登録を有効な席に戻しても、「起動に失敗した」のリクエストを閉じるまで打ち直されないので、
+    ラッパーが動いていても作業中に数えず、待つのでなく、リクエストを閉じる操作を案内する。席を空にした場合は、閉じた後の打ち直しも
+    起動の許可を通るので、上限の引き上げが要る。"""
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True)), seats=(("w-b", "lane-b:r2"),), plan="p6", spent=("w-b",))
+    valid = _split(own, {"w-b": {**_seat("w-b", "lane-b:r2"), "running": True}}, "w-a", 1)
+    got = machine.own_only_detail(valid, 1, 1)
+    assert (valid.reopen, valid.foreign, valid.working, valid.action, valid.need_cap) == (("w-b",), (), (), machine.RECOVER, None)
+    assert "「起動に失敗した」のリクエストを閉じるまで打ち直されないレーン: w-b。" in got
+    assert "「起動に失敗した」のリクエストを閉じて続きの起動を打ち直させる必要がある。" in got
+    assert got.endswith(
+        "。続きの起動を使い切ったレーン w-b は、「起動に失敗した」のリクエスト（区切りで止めた計画では再開した後に開く）を "
+        "`ndf lanes request close` で閉じると、耐久ワークフローが続きの起動を打ち直す）"
+    )
+    empty = _split(own, {"w-b": {**_seat("w-b", None), "running": True}}, "w-a", 1)
+    assert (empty.reopen, empty.working, empty.action, empty.need_cap) == (("w-b",), (), machine.RAISE_CAP, 2)
 
 
 def test_4575_a_stalled_wrapper_whose_seat_remains_and_whose_launch_is_scheduled_is_waited_for():
@@ -853,7 +876,8 @@ def test_4575_a_spent_cancel_whose_registry_holds_another_seat_keeps_both_facts(
     got = machine.own_only_detail(parts, 1, 1)
     assert (parts.spent, parts.foreign, parts.action, parts.need_cap) == (("w-b",), ("w-b",), machine.RAISE_CAP, 2)
     assert "中止を打ち直さないレーン: w-b。" in got and "登録の食い違いを確かめる必要があるレーン: w-b。" in got
-    assert "打ち直す前に登録の食い違いを解く必要がある）" in got and "打ち直すと中止を試し直す" not in got
+    assert "`ndf lanes run p6` を打ち直しても中止が席の確かめで断られる。打ち直す前に登録の食い違いを解く必要がある。" in got
+    assert "リクエスト" not in got
 
 
 def test_4575_a_spent_cancel_is_guided_even_when_the_others_are_waited_for():
@@ -872,7 +896,30 @@ def test_4575_a_spent_cancel_is_guided_even_when_the_others_are_waited_for():
     parts = _split(own, listed, "w-a", 2)
     got = machine.own_only_detail(parts, 2, 2)
     assert (parts.spent, parts.foreign, parts.clash, parts.due, parts.action) == (("w-b",), ("w-b",), ("w-b",), ("w-c",), machine.WAIT)
-    assert got.endswith("打ち直す前に登録の食い違いを解く必要がある）") and "1 本が作業を終えると起動できる。中止の起動を使い切った" in got
+    assert "1 本が作業を終えると起動できる。中止の起動を使い切った" in got
+    # 食い違いを解いても今の `ndf lanes run` の間は打ち直さないので、打ち直す時期も書く
+    assert got.endswith(
+        "打ち直す前に登録の食い違いを解く必要がある。解いた後も、ほかのレーンの中止が終わって `ndf lanes run` が "
+        "`cancel_failed` で終わった後に、`ndf lanes run p6` を打ち直すと中止を試し直す）"
+    )
+
+
+def test_4575_the_wait_values_change_when_the_lanes_in_both_groups_change():
+    """上限 1 で a が中止を待ち、b が中止の起動を使い切り、c に別の席が残る状態から、b にも別の席が残り、c の席を空にすると、
+    別の席が残る本数と使い切った本数はどちらも 1 で、対処と要る上限も同じだが、両方に載る本数が変わるので比べる値は変わる。"""
+    lanes = (("w-a", True), ("w-b", True), ("w-c", True))
+    own = machine.PlanLanes(
+        "plan:own", lanes, seats=(("w-b", "lane-b:r2"), ("w-c", "lane-c:r2")), plan="p6", due=("w-a", "w-c"), cancelled=True, spent=("w-b",)
+    )
+    before = {"w-b": _seat("w-b", "lane-b:r2"), "w-c": _seat("w-c", "lane-c:r1")}
+    after = {"w-b": _seat("w-b", "lane-b:r1"), "w-c": _seat("w-c", None)}
+    one, two = (
+        machine.waiting(machine.RULE, machine.count([own], listed, "w-a"), 1, _split(own, listed, "w-a", 1)) for listed in (before, after)
+    )
+    keys = ("action", "need_cap", "foreign_lanes", "spent_lanes")
+    assert [one["waiting"][k] for k in keys] == [two["waiting"][k] for k in keys] == [machine.RAISE_CAP, 3, 1, 1]
+    assert (one["waiting"]["clash_lanes"], two["waiting"]["clash_lanes"]) == (0, 1)
+    assert machine.wait_values(one["waiting"]) != machine.wait_values(two["waiting"])
 
 
 def test_4575_the_split_reuses_the_running_wrappers_the_count_judged(monkeypatch):
