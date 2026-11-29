@@ -310,9 +310,18 @@ class StageAnswers:
         if ev is not None and ev.draft.row_key == self.stage and ends_approvals(ev):
             self._events, ev = iter(()), None
         if ev is None:
-            self._approved = None if self._approved is _UNSEEN else self._approved
-            self._gate = None if self._gate is _UNSEEN else self._gate
+            self._finish()
             return False
+        self._record(ev)
+        return True
+
+    def _finish(self) -> None:
+        """走査を終える。覚えていない値を None にする。"""
+        self._approved = None if self._approved is _UNSEEN else self._approved
+        self._gate = None if self._gate is _UNSEEN else self._gate
+
+    def _record(self, ev: model.Event) -> None:
+        """たどった事象 1 件を照らし、最初に当たった承認の回答とリリース承認ゲートへの回答を覚える。"""
         if ev.draft.kind == ANSWERED and ev.draft.row_key == self.stage:
             p = event_payload(ev)
             if self._approved is _UNSEEN and p.get("answer") == invoke.APPROVED:
@@ -320,7 +329,6 @@ class StageAnswers:
             if self._gate is _UNSEEN and p.get("kind") == invoke.LISTEN and p.get("gate") == model.release_gate():
                 self._gate = (ev, self._newer)
         self._newer = ev
-        return True
 
     def approved(self) -> Optional[model.Event]:
         """工程の最新の承認の回答の事象。無ければ None。"""
