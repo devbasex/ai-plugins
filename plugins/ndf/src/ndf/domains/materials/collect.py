@@ -20,7 +20,7 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
 from ndf import contracts
-from ndf.contracts import worker_paths
+from ndf.contracts import facts, worker_paths
 from ndf.core.plan.inputs_decide import files_cell
 from ndf.core.requirements_decide import Doc
 from ndf.domains.relay import signals
@@ -29,9 +29,10 @@ LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?$")
 # リンク先の書き出しの URI スキーム（`mailto:` など。ファイルのパスではない）
 URI_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 TEST_FORMS = ("test_{}.", "{}_test.", "{}.test.", "{}.spec.")
-# 設計文書の保存先（課題の番号ごと）と、触るファイルを持つセクション
-DESIGN_FOLDER = "issues"
-DESIGN_FILE = re.compile(r"^issues/issue-(\d+)-design[^/]*\.md$")
+# 設計文書の保存先（保存先の表 `contracts/domains/locations.json` の項目 `issues`。追跡パスとの突き合わせとディレクトリを開く処理の
+# 両方がここを使う）と、触るファイルを持つセクション
+DESIGN_FOLDER = facts.value("locations", "issues", "path")
+DESIGN_FILE = re.compile(rf"^{re.escape(DESIGN_FOLDER)}/issue-(\d+)-design[^/]*\.md$")
 RESULTS_HEADING = "設計の結果"
 ISSUE_CELL = re.compile(r"^#(\d+)$")
 KIND_HEADING = "種類"
@@ -339,29 +340,31 @@ def tracked_names(raw: bytes) -> list[str]:
     return out
 
 
-def design_files(root: Path, number: int, files: Iterable[str]) -> list[tuple[str, list[str]]]:
-    """課題の設計文書（`issues/issue-<番号>-design*.md`）ごとの、その課題の触るファイル。読めない文書は飛ばす。
+def design_files(root: Path, numbers: Iterable[int], files: Iterable[str]) -> dict[int, list[tuple[str, list[str]]]]:
+    """課題ごとの、設計文書（`issues/issue-<番号>-design*.md`）と、その文書にある課題の触るファイル。読めない文書は飛ばす。
 
     要求仕様書の読み出し（`requirements_docs.worktree_candidates`）と同じく、作業ツリーの根を祖先のリンクを検査しながら開き
     （`worker_paths.open_resolved`）、その記述子から `issues/` をリンクをたどらずに開く。`issues/` から根までの項目をほかの
     利用者が差し替えられないこと（`check_unshared`）を確かめてから、その記述子を起点に文書を読む（`read_bytes`）。
-    根か祖先を差し替えられると、作業ツリーの外の文書の表が材料と下書きに載るためである。ディレクトリは検索権限だけで開くので、
-    一覧を読めないディレクトリの下の文書も読む。差し替えられうる `issues/` や、リンク・通常ファイルでない文書は読まない。
+    根か祖先を差し替えられると、作業ツリーの外の文書の表が材料と下書きに載るためである。`issues/` を開いて確かめるのは、課題の
+    数によらず 1 回だけで、すべての課題の文書をその記述子から読む。ディレクトリは検索権限だけで開くので、一覧を読めない
+    ディレクトリの下の文書も読む。差し替えられうる `issues/` の下の文書は読まず、リンク・通常ファイルでない文書は飛ばす。
     """
-    wanted = sorted(f for f in files if (m := DESIGN_FILE.match(f)) is not None and int(m.group(1)) == number)
-    if not wanted:
-        return []
-    out: list[tuple[str, list[str]]] = []
+    wanted = {n: sorted(f for f in files if (m := DESIGN_FILE.match(f)) is not None and int(m.group(1)) == n) for n in numbers}
+    out: dict[int, list[tuple[str, list[str]]]] = {n: [] for n in wanted}
+    if not any(wanted.values()):
+        return out
     try:
         with worker_paths.open_resolved(Path(root)) as top, worker_paths.open_existing_subdir(top, DESIGN_FOLDER) as wd:
             worker_paths.check_unshared(wd)
-            for rel in wanted:
-                text = _read_design(wd, posixpath.basename(rel))
-                paths = design_rows(text, number) if text is not None else []
-                if paths:
-                    out.append((rel, paths))
+            for n, rels in wanted.items():
+                for rel in rels:
+                    text = _read_design(wd, posixpath.basename(rel))
+                    paths = design_rows(text, n) if text is not None else []
+                    if paths:
+                        out[n].append((rel, paths))
     except (worker_paths.EntryError, OSError):  # noqa: S110 ファイル: 安全に読めない設計文書は材料にしない
-        return []
+        return {n: [] for n in wanted}
     return out
 
 
@@ -387,13 +390,16 @@ def gather(root: Path, numbers: list[int], files: list[str], body_of: Callable[[
     items: list[dict[str, Any]] = []
     gaps: list[dict[str, str]] = []
     known = tracked(files)
+    bodies: list[tuple[int, str]] = []
     for n in numbers:
         try:
-            body = body_of(n)
+            bodies.append((n, body_of(n)))
         except (OSError, ValueError) as exc:
             gaps.append({"kind": "材料", "name": f"#{n}", "reason": f"課題の本文を読めない: {exc}"})
-            continue
-        items.append(issue_materials(n, body, known, design_files(root, n, files), docs.get(n)))
+    # 設計文書の保存先は、本文を読めた課題の分をまとめて 1 回だけ開いて確かめる
+    designs = design_files(root, (n for n, _ in bodies), files)
+    for n, body in bodies:
+        items.append(issue_materials(n, body, known, designs[n], docs.get(n)))
     return Gathered(items, gaps)
 
 

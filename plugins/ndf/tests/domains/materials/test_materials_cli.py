@@ -78,7 +78,7 @@ def _doc(text: str = REQ, number: int = 7) -> rd.Doc:
 def test_issue_materials_reads_kind_and_interface_from_the_requirements(tmp_path):
     (tmp_path / "issues").mkdir()
     (tmp_path / "issues" / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
-    designs = collect.design_files(tmp_path, 7, FILES)
+    designs = collect.design_files(tmp_path, [7], FILES)[7]
     assert designs == [("issues/issue-7-design.md", ["lib/extra.py", "src/app.py"])]
     # 報告の本文の種類と影響（不具合・変わらない）は使わない
     got = collect.issue_materials(7, BODY, FILES, designs, _doc())
@@ -154,7 +154,7 @@ def test_design_files_skip_links_that_leave_the_work_tree(tmp_path):
     (root / "issues" / "issue-7-design-外.md").symlink_to(outside)
     (root / "issues" / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
     names = ["issues/issue-7-design-外.md", "issues/issue-7-design.md"]
-    assert collect.design_files(root, 7, names) == [("issues/issue-7-design.md", ["lib/extra.py", "src/app.py"])]
+    assert collect.design_files(root, [7], names) == {7: [("issues/issue-7-design.md", ["lib/extra.py", "src/app.py"])]}
 
 
 def test_design_files_do_not_follow_a_linked_parent_directory(tmp_path):
@@ -165,7 +165,7 @@ def test_design_files_do_not_follow_a_linked_parent_directory(tmp_path):
     outside.mkdir()
     (outside / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
     (root / "issues").symlink_to(outside)
-    assert collect.design_files(root, 7, ["issues/issue-7-design.md"]) == []
+    assert collect.design_files(root, [7], ["issues/issue-7-design.md"]) == {7: []}
 
 
 def test_design_files_are_not_read_from_a_directory_others_can_replace(tmp_path):
@@ -174,9 +174,23 @@ def test_design_files_are_not_read_from_a_directory_others_can_replace(tmp_path)
     (tmp_path / "issues" / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
     (tmp_path / "issues").chmod(0o777)
     try:
-        assert collect.design_files(tmp_path, 7, FILES) == []
+        assert collect.design_files(tmp_path, [7], FILES) == {7: []}
     finally:
         (tmp_path / "issues").chmod(0o755)
+
+
+def test_design_files_check_the_folder_once_for_many_issues(tmp_path, monkeypatch):
+    """複数の課題をまとめて集めても、設計文書の保存先を開いて確かめるのは 1 回だけである。"""
+    (tmp_path / "issues").mkdir()
+    (tmp_path / "issues" / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
+    (tmp_path / "issues" / "issue-8-design.md").write_text(DESIGN.replace("#7", "#8"), encoding="utf-8")
+    calls: list[object] = []
+    real = collect.worker_paths.check_unshared
+    monkeypatch.setattr(collect.worker_paths, "check_unshared", lambda wd: (calls.append(wd), real(wd))[1])
+    got = collect.design_files(tmp_path, [7, 8], [*FILES, "issues/issue-8-design.md"])
+    assert [rel for rel, _ in got[7]] == ["issues/issue-7-design.md"]
+    assert [rel for rel, _ in got[8]] == ["issues/issue-8-design.md"]
+    assert len(calls) == 1
 
 
 def test_design_files_are_read_with_search_permission_only(tmp_path):
@@ -185,7 +199,7 @@ def test_design_files_are_read_with_search_permission_only(tmp_path):
     (tmp_path / "issues" / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
     (tmp_path / "issues").chmod(0o311)
     try:
-        assert collect.design_files(tmp_path, 7, FILES) == [("issues/issue-7-design.md", ["lib/extra.py", "src/app.py"])]
+        assert collect.design_files(tmp_path, [7], FILES) == {7: [("issues/issue-7-design.md", ["lib/extra.py", "src/app.py"])]}
     finally:
         (tmp_path / "issues").chmod(0o755)
 
