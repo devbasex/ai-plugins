@@ -1041,6 +1041,7 @@ contracts/
   - `release_dispatched`: `Request.dispatched` に中身を置く。`ready` を持つ `release_stuck` の `request_closed` で、その `release_ready` の `dispatched` を空に戻す
   - `answer_delivered`: `Request.delivered` に `via` を置く
   - `release_recorded`: `Request.release` に `result`・`version`・`release`・`batch`（`released` では `store`・`delivery` も）を置く。今の `request_closed` の中身の `release` も、今のとおり同じ項目へ置く
+  - `request_closed` の中身に `release` が無ければ、この設計では `Request.release` を今の値のまま保つ。今の畳み込みは、中身に `release` が無いと None で上書きする。この設計では、`release_recorded` の後に、返送を終えたリクエストを中身に `release` の無い `request_closed` で閉じる。上書きを残すと、`ndf lanes status` の閉じたリクエストと `release_counts` から、バージョンとリリース記録の PR が消える
   - `touches_released`: `PlanView.released` に（レーン, `row`）を足す
   - `lane_decided`: `PlanView.decided` に中身を足す
   - `request_closed` の `level`: `Request.level` に置く
@@ -1070,7 +1071,7 @@ contracts/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_fold_plan_event` | 新設の 7 つの事象が、それぞれの項目に畳み込まれる。`release_stuck` を閉じると `dispatched` が空に戻る | この設計の前の事象の並び（`request_closed` の `release` だけ）を今のとおり読める | — |
+| `_fold_plan_event` | 新設の 7 つの事象が、それぞれの項目に畳み込まれる。`release_stuck` を閉じると `dispatched` が空に戻る。`release_recorded` の後に `release` を持たない `request_closed` を畳み込んでも、`Request.release` の結果が残る | この設計の前の事象の並び（`request_closed` の `release` だけ）を今のとおり読める | — |
 | 事象の書き込み元 | 表の書き込み元は書ける | — | 定義に無い書き込み元（`request_answered` を `workflow` で書くなど）は断られる |
 
 ## 手順書
