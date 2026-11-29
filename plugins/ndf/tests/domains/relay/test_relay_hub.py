@@ -566,6 +566,42 @@ def test_a_restart_of_a_stopped_target_counts_every_running_wrapper(ctx):
     assert hub.submit(ctx, {"kind": "restart", "name": "t1"}).ok
 
 
+# 現状固定（I-001）: restart の上限の断りの理由は、対象を除いた本数と上限を書き、対象を止めないことを添える
+@pytest.mark.parametrize("stopped, cap, others", [(False, 2, 2), (True, 1, 2)])
+def test_a_restart_refused_by_the_cap_says_the_others_and_keeps_the_target(ctx, stopped, cap, others):
+    named_cap.write(ctx.state_dir, 3)
+    _spawned(ctx, "t1", "t2", "t3")
+    if stopped:
+        assert hub.submit(ctx, {"kind": "stop", "name": "t1"}).ok
+    named_cap.write(ctx.state_dir, cap)
+    got = hub.submit(ctx, {"kind": "restart", "name": "t1"})
+    assert (got.ok, got.cause) == (False, "refused")
+    assert got.summary == f"対象を除いて {others} 本が動いており、上限 {cap} 本を超える。対象は止めない"
+    assert got.items == [{"refusal": "max-named", "running": others, "cap": cap}]
+    assert ctx.tmux.has("t1") is not stopped and len(ctx.tmux.started) == 3
+
+
+# 現状固定（I-001）: バージョンが未記録の対象は数えも差し引きもしない（他の 2 本だけを数え、上限 3 なら通る）
+def test_a_restart_of_an_unrecorded_target_counts_only_the_others(ctx):
+    named_cap.write(ctx.state_dir, 3)
+    _spawned(ctx, "t1", "t2", "t3")
+    (registry.wrapper_dir(ctx.state_dir, "t1") / registry.STATE_FILE).unlink()
+    named_cap.write(ctx.state_dir, 2)
+    got = hub.submit(ctx, {"kind": "restart", "name": "t1"})
+    assert got.summary == "対象を除いて 2 本が動いており、上限 2 本を超える。対象は止めない"
+    assert got.items == [{"refusal": "max-named", "running": 2, "cap": 2}] and ctx.tmux.has("t1")
+    named_cap.write(ctx.state_dir, 3)
+    assert hub.submit(ctx, {"kind": "restart", "name": "t1"}).ok
+
+
+# 現状固定（I-001）: restart は要求の held を数えない（置き換えの起動と違い、動いているラッパーだけで判定する）
+def test_a_restart_ignores_held_names_in_the_request(ctx):
+    named_cap.write(ctx.state_dir, 2)
+    _spawned(ctx, "t1", "t2")
+    got = hub.submit(ctx, {"kind": "restart", "name": "t1", "held": ["x1", "x2"]})
+    assert got.ok, got.summary
+
+
 def test_a_replacing_start_of_a_name_not_running_counts_every_running_wrapper(ctx):
     _spawned(ctx, "t1", "t2")
     got = hub.submit(ctx, _replace("t3"))
