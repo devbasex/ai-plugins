@@ -9,7 +9,7 @@ import pytest
 from ndf.core.plan import inputs_decide
 from ndf.core import requirements_decide as rd
 
-PATH = "issues/issue-7-8-requirements.md"
+PATH = "issues/issue-7-requirements.md"
 ORIGIN = "元の Issue: https://github.com/o/r/issues/{}\n"
 
 
@@ -309,18 +309,19 @@ def test_criteria_list_digest_follows_the_order_of_the_versions() -> None:
 
 
 def test_parse_doc_reads_the_issues_and_the_criteria() -> None:
-    text = _doc_text(8, 7)
+    text = _doc_text(7)
     doc = _parse(text.encode())
-    assert (doc.path, doc.source, doc.commit, doc.issues, doc.body) == (PATH, "tree", "a" * 40, (7, 8), text)
+    assert (doc.path, doc.source, doc.commit, doc.issues, doc.body) == (PATH, "tree", "a" * 40, (7,), text)
     assert [c.text for c in doc.criteria] == ["甲", "乙"]
     assert doc.criteria_digest == rd.criteria_list_digest(doc.criteria)
 
 
 def test_parse_doc_stops_when_an_origin_line_is_missing() -> None:
     with pytest.raises(rd.RequirementsError) as got:
-        _parse(_doc_text(7).encode())
+        # 別の Issue の行だけでは足りない
+        _parse(_doc_text(8).encode())
     assert got.value.cause == "check_failed"
-    assert [g["name"] for g in got.value.gaps] == ["#8"]
+    assert [g["name"] for g in got.value.gaps] == ["#7"]
     assert all(g["kind"] and g["reason"] for g in got.value.gaps)
 
 
@@ -336,6 +337,6 @@ def test_needs_requirements_is_false_only_for_legacy_refactor(mode: str, want: b
 
 
 def test_lookup_keeps_the_found_documents_and_the_missing_numbers() -> None:
-    doc = _parse(_doc_text(7, 8).encode())
-    found = rd.Lookup({7: doc, 8: doc}, (9,))
-    assert found.docs[7] is found.docs[8] and found.missing == (9,)
+    doc = _parse(_doc_text(7).encode())
+    found = rd.Lookup({7: doc}, (9,))
+    assert found.docs[7] is doc and found.missing == (9,)
