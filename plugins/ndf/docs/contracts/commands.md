@@ -159,7 +159,7 @@
 | `ndf lanes run` | `plan`（string・必須・位置） |
 | `ndf lanes set` | `plan`（string・必須・位置）<br>`lane`（string・必須・位置）<br>`--touches`（array of string・任意）<br>`--after`（array of string・任意）<br>`--request`（string・任意）<br>`--reason`（string・必須） |
 | `ndf lanes start` | `plan_file`（string・必須・位置） |
-| `ndf lanes status` | `plan`（string・必須・位置） |
+| `ndf lanes status` | `plan`（string・必須・位置）<br>`--request`（string・任意・既定 `""`） |
 | `ndf lanes stop` | `plan`（string・必須・位置）<br>`--now`（boolean・任意）: 区切りを待たずに中止する（未着手の行を中止にし、実行中のスプリントを中止させる）<br>`--reason`（string・必須） |
 | `ndf lanes wait` | `plan`（string・必須・位置）<br>`--after`（integer・任意・既定 `0`）: 計画のステートマシンの事象の番号（前の wait の next が渡す）<br>`--known-stalls`（array of string・任意）: 知らせ済みの止まり（<レーン>/<行>） |
 

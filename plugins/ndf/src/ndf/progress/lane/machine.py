@@ -545,8 +545,9 @@ def _reopen_note(parts: Split) -> str:
     if parts.closed and text:
         # 閉じたリクエストは、再開しても `_reopen_closed` が開き直さないので、記録した失敗の理由を読む場所を書く
         text += (
-            f"。「閉じたリクエスト」と書いたものは計画を再開しても開き直されないので、記録した失敗の理由は `ndf lanes status {parts.plan}` の"
-            " `closed_requests` から同じ ID の行を探し、`detail` で読む"
+            f"。「閉じたリクエスト」と書いたものは計画を再開しても開き直されないので、記録した失敗の理由は"
+            f" `ndf --output-format=json lanes status {parts.plan} --request <ID>` を実行し、`metrics.closed_requests` の同じ ID の行の"
+            " `detail` で読む"
         )
     return text
 

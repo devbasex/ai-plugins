@@ -939,19 +939,21 @@ def test_4575_a_used_up_launch_whose_notice_is_not_written_yet_is_handed_over_as
 
 
 def test_4575_a_closed_launch_failure_gives_its_recorded_detail_through_status(opened):
-    """起動の失敗の知らせを書いて閉じると、`status` の `closed_requests` の同じ ID の行に、開いたときの定型文と異なる具体的な原因
-    （`detail`）が載る。ほかの種類の閉じたリクエストには `detail` も開いたときの理由も足さない。"""
+    """起動の失敗の知らせを書いて閉じると、ID を渡した `status` の `closed_requests` の同じ ID の行に、開いたときの定型文と異なる
+    具体的な原因（`detail`）が載る。ID を渡さない `status` と、ほかの種類の閉じたリクエストには `detail` も開いたときの理由も足さない。"""
     pid = _create(opened, _doc(_decl("a", [[1]])))
     with store.transaction(opened) as conn:
         key = run.write_report(conn, pid, Report("a", "next:s1:1", "上限の設定を読めない", run.LAUNCH_FAILED))
         other = plan.open_request(conn, pid, {"lane": "a", "kind": "release"}, "リリースしたい", "workflow")
         plan.close_request(conn, pid, key, "直した")
         plan.close_request(conn, pid, other, "見送った")
-        got = {r["request"]: r for r in plan.status(conn, pid, datetime.now(UTC))["metrics"]["closed_requests"]}
+        got = {r["request"]: r for r in plan.status(conn, pid, datetime.now(UTC), request=key)["metrics"]["closed_requests"]}
+        plain = plan.status(conn, pid, datetime.now(UTC))["metrics"]["closed_requests"]
         reason = lane.read_plan(conn, pid)[0].requests[key].reason
     assert reason == "レーン a を起動できない"
     assert got[key]["detail"] == "上限の設定を読めない" and "reason" not in got[key]
     assert "detail" not in got[other] and "reason" not in got[other]
+    assert all("detail" not in r and "reason" not in r for r in plain)
 
 
 def test_4575_a_final_past_goal_does_not_make_a_retryable_answer_launch_final():

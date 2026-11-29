@@ -528,6 +528,10 @@
         "plan": {
           "type": "string",
           "x-ndf-positional": true
+        },
+        "--request": {
+          "type": "string",
+          "default": ""
         }
       },
       "required": [

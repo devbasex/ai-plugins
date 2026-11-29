@@ -359,17 +359,18 @@ def release_counts(view: lane.PlanView) -> dict[str, int]:
     return {k: got.count(k) for k in RELEASE_RESULTS}
 
 
-def closed_requests(view: lane.PlanView) -> list[dict[str, Any]]:
+def closed_requests(view: lane.PlanView, request: str = "") -> list[dict[str, Any]]:
     """閉じたリクエストと回答（#3128）。レーンはまとめたリリースの回答（バージョン・リリース記録の PR）をここから読み、自分で探さない。
 
-    `closed` は閉じた理由、`release` はまとめたリリースの回答（採らずに閉じたリクエストは None）。「起動に失敗した」のリクエスト
-    （中身の `kind` が `launch_failed`）にだけ、耐久ワークフローが記録した具体的な失敗の原因 `detail` を載せる。開いたときの理由は
-    「レーン X を起動できない」という定型文で原因を含まないので、上限の待ちの理由の文が閉じたリクエストの ID から原因を読む先をここに
-    する（#4575）。ほかの種類のリクエストには足さず、`status` を読むたびに入力へ加わる量を増やさない。
+    `closed` は閉じた理由、`release` はまとめたリリースの回答（採らずに閉じたリクエストは None）。`request` に ID を渡したときだけ、
+    その ID が「起動に失敗した」のリクエスト（中身の `kind` が `launch_failed`）なら、その行に耐久ワークフローが記録した具体的な失敗の
+    原因 `detail` を載せる。開いたときの理由は「レーン X を起動できない」という定型文で原因を含まないので、上限の待ちの理由の文が
+    閉じたリクエストの ID から原因を読む先をここにする（#4575）。ID を渡さない通常の `status` には載せず、閉じた失敗が増えても
+    状態を読むたびに入力へ加わる量を増やさない。
     """
     return [
         {"request": r.key, "lane": r.lane, "kind": r.body.get("kind"), "closed": r.closed, "release": r.release}
-        | ({"detail": r.body.get("detail")} if r.body.get("kind") == run_decide.LAUNCH_FAILED else {})
+        | ({"detail": r.body.get("detail")} if request and r.key == request and r.body.get("kind") == run_decide.LAUNCH_FAILED else {})
         for r in view.requests.values()
         if r.closed is not None
     ]
@@ -463,16 +464,22 @@ def _stall_warnings(items: list[dict[str, Any]], verdicts: dict[str, Any]) -> li
 
 
 def _plan_metrics(
-    pid: str, view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], stalls: list[str], machine_sum: Optional[dict[str, Any]] = None
+    pid: str,
+    view: lane.PlanView,
+    rows: dict[str, list[lane.LaneRow]],
+    stalls: list[str],
+    machine_sum: Optional[dict[str, Any]] = None,
+    request: str = "",
 ) -> dict[str, Any]:
-    """計画全体の集計（結果 JSON の metrics）。`machine_sum` はマシンの稼働中の数と上限（生死を読んだときだけ）。"""
+    """計画全体の集計（結果 JSON の metrics）。`machine_sum` はマシンの稼働中の数と上限（生死を読んだときだけ）。
+    `request` は原因 `detail` を載せる閉じたリクエストの ID（`closed_requests`）。"""
     body = {
         "plan_id": pid,
         "plan": view.name,
         "state": view.state,
         "wakeable": [list(w) for w in lane.wakeable_lanes(view, rows)],
         "open_requests": [{"request": r.key, "lane": r.lane, "reason": r.reason} for r in view.open_requests()],
-        "closed_requests": closed_requests(view),
+        "closed_requests": closed_requests(view, request),
         "complete": lane.plan_complete(view, rows),
         "stalled": len(stalls),
         "releases": release_counts(view),
@@ -482,7 +489,7 @@ def _plan_metrics(
     return body
 
 
-def status(conn: sa.Connection, pid: str, now: datetime, probes: Optional[liveness.Probes] = None) -> dict[str, Any]:
+def status(conn: sa.Connection, pid: str, now: datetime, probes: Optional[liveness.Probes] = None, request: str = "") -> dict[str, Any]:
     """計画の状態を、計画のステートマシンとレーンのステートマシンの 2 つから作る（受け入れ条件 4）。閉じたリクエストの回答も載せる（#3128）。
 
     `probes` があれば、実行中の行を持つレーンの生死（`liveness`）を載せ、止まり（`stalled`・`ended`・`idle_conductor`）を `warnings` に
@@ -491,9 +498,10 @@ def status(conn: sa.Connection, pid: str, now: datetime, probes: Optional[livene
 
     生死の材料は同じステートマシンの DB を開くサブコマンドを打つので、`probes` を渡すのはトランザクションの外で読む
     `status_of` を使う呼び手だけにする（CLI はステートマシンを読んでトランザクションを閉じてから `status_of` を呼ぶ）。
+    `request` に閉じた「起動に失敗した」のリクエストの ID を渡すと、その行にだけ記録した失敗の原因 `detail` を載せる（#4575）。
     """
     view, rows = lane.read_view(conn, pid)
-    return status_of(pid, view, rows, now, probes)
+    return status_of(pid, view, rows, now, probes, request)
 
 
 def status_of(
@@ -502,6 +510,7 @@ def status_of(
     rows: dict[str, list[lane.LaneRow]],
     now: datetime,
     probes: Optional[liveness.Probes] = None,
+    request: str = "",
 ) -> dict[str, Any]:
     """読んだ計画とレーンのステートマシンから状態を作る（`status` の本体。生死とマシンの上限は `probes` で観測する）。"""
     verdicts = liveness.judge_lanes(rows, probes) if probes is not None else {}
@@ -514,6 +523,6 @@ def status_of(
         if name in waits:
             item["machine_wait"] = waits[name]
     stalls = _stall_warnings(items, verdicts)
-    metrics = _plan_metrics(pid, view, rows, stalls, machine_sum)
+    metrics = _plan_metrics(pid, view, rows, stalls, machine_sum, request)
     summary = f"計画 {view.name} は{model.label(view.state)}（レーン {len(items)}・止まり {len(stalls)}）"
     return result.result(TOOL, result.OK, summary, items=items, metrics=metrics, warnings=stalls)

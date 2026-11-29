@@ -4,7 +4,8 @@ ndf lanes init <plan.json>                       計画の検査を通し、計�
 ndf lanes start <plan.json>                      init と同じに作り（作ってあれば読み）、計画を始めて耐久ワークフローを切り離して起動する
 ndf lanes run <計画>                             計画を進める耐久ワークフローを前で流す（start が切り離して打つ）
 ndf lanes wait <計画> [--after <番号>]           計画の知らせ（リクエスト・終わり・止まり）を、渡した番号より後からすべて待って返す
-ndf lanes status <計画>                          計画とレーンのステートマシンから計画の状態を出す
+ndf lanes status <計画> [--request <リクエスト>]  計画とレーンのステートマシンから計画の状態を出す。--request に閉じた
+                                                 「起動に失敗した」のリクエストの ID を渡すと、その行にだけ失敗の原因 detail を載せる
 ndf lanes lane add <計画> <lane.json> [--request <リクエスト>]
 ndf lanes set <計画> <レーン> [--touches <場所>...] [--after <先>...] --reason <理由> [--request <リクエスト>]
 ndf lanes move <計画> <元のレーン> <行> <先のレーン> --reason <理由>
@@ -107,7 +108,7 @@ def _cmd_status(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
             pid = _pid(conn, where.repo, a.plan)
             view, rows = lane.read_view(conn, pid)
         warnings = list(st.warnings)
-    out = status_of(pid, view, rows, datetime.now(UTC), run.probes(where.repo, a.plan))
+    out = status_of(pid, view, rows, datetime.now(UTC), run.probes(where.repo, a.plan), a.request)
     if warnings:
         out.setdefault("warnings", []).extend(warnings)
     return out
@@ -331,7 +332,9 @@ def parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="action", required=True)
     for name in ("init", "start"):
         sub.add_parser(name).add_argument("plan_file")
-    sub.add_parser("status").add_argument("plan")
+    stp = sub.add_parser("status")
+    stp.add_argument("plan")
+    stp.add_argument("--request", default="")
     sub.add_parser("run").add_argument("plan")
     wt = sub.add_parser("wait")
     wt.add_argument("plan")
