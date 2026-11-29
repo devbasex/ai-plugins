@@ -6,6 +6,11 @@
 承認資料は、対象のコミット（`approval_words.HEAD_LINE`）に並べて、資料を組んだときに読んだ PR のマージ先（`BASE_LINE`）と、
 マージ先の `.ndf/project.json` の blob の oid（`CONFIG_LINE`）を書く。資料を組んだ後に設定かマージ先が変わると、承認する人は
 古い届け先を読んで回答するので、読み手役の確かめ（`ndf document-rebuild gate`）と提示は、この 3 行を今の値と照らす。
+
+提示のコメントは、資料の前の見出しの部分に、提示の時点の 4 行（マージ先・本番へ反映されるか・設定のバージョン・マージする主体。
+`Fixed`）とリポジトリ・PR 番号を固定する。回答は「回答した提示:」で提示のコメントの ID を、「前の回答:」で回答を問うた時点の
+有効な最新の回答を持ち、`answer` はこの 4 行を回答の時点の値と照らす（I2）。MVV 判定の回答は、判定が読んだ資料のマージ先・
+設定のバージョンと、マージする主体の 3 行を持つ。
 """
 
 from __future__ import annotations
@@ -16,7 +21,7 @@ from typing import NamedTuple, Optional
 
 from ndf import identity
 from ndf.adapters.github import Authored
-from ndf.core.approval_words import ANSWERS, BY_LINE, HEAD_LINE, REJECTED, USER_BY
+from ndf.core.approval_words import ANSWERS, BY_LINE, HEAD_LINE, MVV_BY, REJECTED, USER_BY
 
 _NS = identity.FIXED_WORDS["workflow_namespace"]
 # 証跡（SSOT）のマーカーと、承認資料の提示のマーカー（提示は証跡に数えない）
@@ -29,12 +34,38 @@ MATERIAL_LINE = "提示した資料:"
 ANSWERED_LINE = "回答した資料:"
 # 回答のコマンドが問うた時点の有効な最新の回答（コメントの ID か `none`）。無い回答は投稿の順で直前の回答を前の回答とみなす
 AFTER_LINE = "前の回答:"
+# 回答した提示（提示のコメントの ID）
+PRESENTATION_LINE = "回答した提示:"
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 # 承認資料のマージ先と設定のバージョン（マージ先の設定の blob の oid）の行の見出し
 BASE_LINE = "マージ先:"
 CONFIG_LINE = "設定のバージョン:"
+# 提示が固定するほかの行（本番へ反映されるか・マージする主体・リポジトリ・PR 番号）
+PRODUCTION_LINE = "本番へ反映される:"
+MERGER_LINE = "マージする主体:"
+REPO_LINE = "リポジトリ:"
+NUMBER_LINE = "PR:"
+_YES, _NO = "はい", "いいえ"
 _SHA = re.compile(r"\b([0-9a-f]{40})\b")
+
+
+class Fixed(NamedTuple):
+    """提示が固定した 4 行（マージ先・本番へ反映されるか・設定のバージョン・マージする主体）。MVV 判定のSSOTは `production` を使わない。"""
+
+    base: str
+    production: bool
+    config: str
+    merger: str
+
+
+# `fixed_mismatch` が返す、違う行の名前（`Fixed` の項目の順）
+_FIXED_LINES = (BASE_LINE, PRODUCTION_LINE, CONFIG_LINE, MERGER_LINE)
+
+
+def fixed_mismatch(fixed: Fixed, now: Fixed) -> list[str]:
+    """`fixed` と `now` で違う行の見出し（`workflow` と `workflow_dispatch` も別の値として比べる）。同じなら空。"""
+    return [name for name, a, b in zip(_FIXED_LINES, fixed, now, strict=True) if a != b]
 
 
 class Trail(NamedTuple):
@@ -52,11 +83,15 @@ class Trail(NamedTuple):
     author_id: int = 0
     edited: bool = False
     after: Optional[int] = None
+    # 回答した提示のコメントの ID（行が無い古い形は None）と、MVV 判定が判定したマージ先・設定のバージョン・主体（無ければ None）
+    presentation: Optional[int] = None
+    judged: Optional[Fixed] = None
 
 
 class Presentation(NamedTuple):
     """読んだ提示 1 件（`order` はコメントの並び、`head` は提示したコミット、`material` は資料の SHA-256。形が違えば None）。
-    `hashed` は行 `提示した資料:` を持つか（持たないのは旧いバージョンの提示だけ）。"""
+    `hashed` は行 `提示した資料:` を持つか（持たないのは旧いバージョンの提示だけ）。`fixed`・`repo`・`number` は提示が固定した
+    4 行・リポジトリ・PR 番号（4 行が無い古い形は None）。"""
 
     order: int
     head: str
@@ -65,6 +100,9 @@ class Presentation(NamedTuple):
     comment_id: int = 0
     author_id: int = 0
     edited: bool = False
+    fixed: Optional[Fixed] = None
+    repo: Optional[str] = None
+    number: Optional[int] = None
 
 
 class Chain(NamedTuple):
@@ -95,6 +133,15 @@ def material_lines(head: str, base: str, config: str) -> list[str]:
     return [f"{HEAD_LINE} `{head}`", f"{BASE_LINE} `{base}`", f"{CONFIG_LINE} `{config}`"]
 
 
+def material_wrong(material: str, head: str, base: str, config: Optional[str]) -> list[str]:
+    """承認資料の対象のコミット・マージ先・設定のバージョンの行のうち、今の値と違うものの説明。同じなら空。行が無い資料も違うとみなす
+    （設計 PR の承認資料は 2 行を持たない）。"""
+    fixed = material_fixed(material)
+    got = (fixed.head, fixed.base, fixed.config) if fixed is not None else (None, None, None)
+    names = (HEAD_LINE, BASE_LINE, CONFIG_LINE)
+    return [f"{name} {g or '（行が無い）'}（今は {n}）" for name, g, n in zip(names, got, (head, base, config), strict=True) if g != n]
+
+
 def material_fixed(material: str) -> Optional[MaterialFixed]:
     """承認資料の 3 行を読む。対象のコミットの行が無い・先頭が 40 桁の SHA でなければ None。
 
@@ -107,19 +154,54 @@ def material_fixed(material: str) -> Optional[MaterialFixed]:
     return MaterialFixed(found.group(1), line_value(material, BASE_LINE), line_value(material, CONFIG_LINE))
 
 
-def render_trail(answer: str, sha: str, by: str, material_sha256: Optional[str] = None) -> str:
-    """証跡のコメントの本文。担い手が利用者のときだけ、回答した資料の SHA-256 の行を足す（#4446）。"""
+class Answering(NamedTuple):
+    """利用者の回答が結び付く提示のコメントの ID と、問うた時点の有効な最新の回答のコメントの ID（0 は `none`）。"""
+
+    presentation: int
+    after: int
+
+
+def render_trail(
+    answer: str,
+    sha: str,
+    by: str,
+    material_sha256: Optional[str] = None,
+    answering: Optional[Answering] = None,
+    judged: Optional[Fixed] = None,
+) -> str:
+    """証跡のコメントの本文。担い手が利用者のときだけ、回答した資料の SHA-256 の行を足す（#4446）。
+
+    利用者の回答は「回答した提示:」と「前の回答:」（`answering`）を、MVV 判定の回答は判定した
+    マージ先・設定のバージョン・マージする主体（`judged`）の 3 行を持つ（#4795）。"""
     if answer not in ANSWERS:
         raise ValueError(f"回答は {', '.join(ANSWERS)} のどれか（渡された値: {answer!r}）")
     if not _SHA.fullmatch(sha):
         raise ValueError(f"承認したコミットは 40 桁の SHA（渡された値: {sha!r}）")
-    answered = f"{ANSWERED_LINE} `{material_sha256}`\n" if by == USER_BY and material_sha256 else ""
-    return f"{TRAIL_MARK}\n## リリースの承認\n\n{ANSWER_LINE} {answer}\n{COMMIT_LINE} `{sha}`\n{BY_LINE} {by}\n{answered}"
+    lines = [f"{ANSWERED_LINE} `{material_sha256}`"] if by == USER_BY and material_sha256 else []
+    if answering is not None:
+        lines += [f"{PRESENTATION_LINE} {int(answering.presentation)}", f"{AFTER_LINE} {int(answering.after) or 'none'}"]
+    if judged is not None:
+        lines += [f"{BASE_LINE} `{judged.base}`", f"{CONFIG_LINE} `{judged.config}`", f"{MERGER_LINE} {judged.merger}"]
+    tail = "".join(f"{line}\n" for line in lines)
+    return f"{TRAIL_MARK}\n## リリースの承認\n\n{ANSWER_LINE} {answer}\n{COMMIT_LINE} `{sha}`\n{BY_LINE} {by}\n{tail}"
 
 
-def render_request(material: str, head: str, material_sha256: str) -> str:
-    """承認資料の提示のコメントの本文（証跡に数えない）。提示したコミットと資料の SHA-256 の行を持つ（#4446）。"""
-    return f"{REQUEST_MARK}\n{HEAD_LINE} `{head}`\n{MATERIAL_LINE} `{material_sha256}`\n\n{material.rstrip()}\n"
+def render_request(material: str, head: str, material_sha256: str, fixed: Optional[Fixed] = None, repo: str = "", number: int = 0) -> str:
+    """承認資料の提示のコメントの本文（証跡に数えない）。提示したコミットと資料の SHA-256 の行を持つ（#4446）。
+
+    `fixed` を渡すと、資料の前の見出しの部分に 4 行とリポジトリ・PR 番号を書く（#4795）。資料も「マージ先:」などの行を持つので、
+    読む側（`parse_request`）は資料の前の見出しの部分だけを読む。"""
+    head_lines = [f"{HEAD_LINE} `{head}`", f"{MATERIAL_LINE} `{material_sha256}`"]
+    if fixed is not None:
+        head_lines += [
+            f"{BASE_LINE} `{fixed.base}`",
+            f"{PRODUCTION_LINE} {_YES if fixed.production else _NO}",
+            f"{CONFIG_LINE} `{fixed.config}`",
+            f"{MERGER_LINE} {fixed.merger}",
+            f"{REPO_LINE} `{repo}`",
+            f"{NUMBER_LINE} {int(number)}",
+        ]
+    return REQUEST_MARK + "\n" + "\n".join(head_lines) + f"\n\n{material.rstrip()}\n"
 
 
 def _sha256_of(body: str, label: str) -> Optional[str]:
@@ -135,6 +217,17 @@ def _after_of(body: str) -> Optional[int]:
     return int(got) if got is not None and got.isdigit() else None
 
 
+def _int_of(body: str, label: str) -> Optional[int]:
+    got = line_value(body, label)
+    return int(got) if got is not None and got.isdigit() else None
+
+
+def _judged_of(body: str) -> Optional[Fixed]:
+    """MVV 判定のSSOTの 3 行。1 行でも無ければ None。"""
+    base, config, merger = line_value(body, BASE_LINE), line_value(body, CONFIG_LINE), line_value(body, MERGER_LINE)
+    return Fixed(base, False, config, merger) if base and config and merger else None
+
+
 def parse(order: int, author: str, body: str) -> Optional[Trail]:
     """コメント 1 件を証跡として読む。証跡でない・形が違えば None（提示のコメントも None）。"""
     if TRAIL_MARK not in body or REQUEST_MARK in body:
@@ -142,17 +235,35 @@ def parse(order: int, author: str, body: str) -> Optional[Trail]:
     answer, commit = line_value(body, ANSWER_LINE), line_value(body, COMMIT_LINE)
     if answer not in ANSWERS or commit is None or not _SHA.fullmatch(commit):
         return None
-    return Trail(order, author, answer, commit, line_value(body, BY_LINE), _sha256_of(body, ANSWERED_LINE), after=_after_of(body))
+    by = line_value(body, BY_LINE)
+    return Trail(
+        order, author, answer, commit, by, _sha256_of(body, ANSWERED_LINE), after=_after_of(body),
+        presentation=_int_of(body, PRESENTATION_LINE), judged=_judged_of(body) if by != USER_BY else None,
+    )  # fmt: skip
+
+
+def _fixed_of(header: str) -> Optional[Fixed]:
+    """提示の見出しの部分の 4 行。1 行でも無い・形が違えば None（古い形の提示）。"""
+    base, production = line_value(header, BASE_LINE), line_value(header, PRODUCTION_LINE)
+    config, merger = line_value(header, CONFIG_LINE), line_value(header, MERGER_LINE)
+    if not base or production not in (_YES, _NO) or not config or not merger:
+        return None
+    return Fixed(base, production == _YES, config, merger)
 
 
 def parse_request(order: int, author: str, body: str) -> Optional[Presentation]:
-    """コメント 1 件を提示として読む（提示したコミットと資料の SHA-256）。提示でない・形が違えば None。"""
+    """コメント 1 件を提示として読む（提示したコミットと資料の SHA-256、固定した 4 行・リポジトリ・PR 番号）。
+    提示でない・形が違えば None。固定した行は資料の前の見出しの部分だけから読む（資料も同じ見出しの行を持つ）。"""
     if REQUEST_MARK not in body:
         return None
-    fixed = material_fixed(body)
+    header = body.split("\n\n", 1)[0]
+    fixed = material_fixed(header)
     if fixed is None:
         return None
-    return Presentation(order, fixed.head, _sha256_of(body, MATERIAL_LINE), line_value(body, MATERIAL_LINE) is not None)
+    return Presentation(
+        order, fixed.head, _sha256_of(header, MATERIAL_LINE), line_value(header, MATERIAL_LINE) is not None,
+        fixed=_fixed_of(header), repo=line_value(header, REPO_LINE), number=_int_of(header, NUMBER_LINE),
+    )  # fmt: skip
 
 
 def trail_of(c: Authored, order: int) -> Optional[Trail]:
@@ -173,15 +284,21 @@ def latest_presentation(presented: Sequence[Presentation], head: str) -> Optiona
     return max(on_head, key=lambda p: p.order) if on_head else None
 
 
+def _answers(t: Trail, presentation: Presentation) -> bool:
+    """回答 `t` が提示 `presentation` への回答か。「回答した提示:」を持つ回答はその ID で、持たない古い形の利用者の回答は同じ資料の
+    SHA-256 で結び付ける。MVV 判定の回答は、提示より後の同じ HEAD への回答を、その提示への回答とみなす（問うた後の別の回答）。"""
+    if t.sha != presentation.head or t.order <= presentation.order:
+        return False
+    if t.presentation is not None:
+        return t.by == USER_BY and t.presentation == presentation.comment_id
+    if t.by == MVV_BY:
+        return True
+    return t.by == USER_BY and t.material is not None and t.material == presentation.material
+
+
 def answers_to(answers: Sequence[Trail], presentation: Presentation) -> list[Trail]:
-    """提示 `presentation` への利用者の回答（同じ HEAD・その提示より後・同じ資料の SHA-256）を投稿の順に。"""
-    got = [
-        t
-        for t in answers
-        if t.by == USER_BY and t.sha == presentation.head and t.order > presentation.order and t.material is not None
-        and t.material == presentation.material
-    ]  # fmt: skip
-    return sorted(got, key=lambda t: t.order)
+    """提示 `presentation` への回答（`_answers`）を投稿の順に。"""
+    return sorted((t for t in answers if _answers(t, presentation)), key=lambda t: t.order)
 
 
 def answer_chain(answers: Sequence[Trail], presentation: Presentation) -> Chain:

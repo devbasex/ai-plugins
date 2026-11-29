@@ -16,11 +16,13 @@ from typing import Any
 from ndf.adapters import ci
 from ndf.adapters.github import MERGE_QUEUE_PENDING, Authored, GitHubError, MergeOutcome, Pull
 from ndf.core.branch_strategy import Strategy
-from ndf.core import merge_approval
+from ndf.core import merge_approval, release_approval
 from ndf.domains.release import approval_decide, land, trail
 from ndf.domains.release import cli as release_cli
 
 from ._fakes import HEAD, OTHER, FakeHub, pull, section, strategy
+
+import merge_hub
 
 
 MAT = trail.material_digest("資料")
@@ -79,13 +81,24 @@ def test_judge_reports_stale_and_missing() -> None:
         approval_decide.render_trail("maybe", HEAD, "x")
 
 
+TRUNK = strategy("web-trunk")
+
+
+def _material(head: str = HEAD) -> str:
+    """対象のコミット・マージ先・設定のバージョン（`merge_hub` の既定の c1）の 3 行を持つ承認資料（#4795）。"""
+    return "\n".join(release_approval.material_lines(head, "main", "c1")) + "\n"
+
+
+def _answer_routes(hub: Any, material: str) -> trail.Shown:
+    shown = trail.present(hub, 7, material, TRUNK)
+    return trail.Shown(shown.head, trail.material_digest(material), shown.presentation, shown.after)
+
+
 def test_known_bug_answer_after_reapproval_reaches_the_record() -> None:
     """リリース 8 の事例: HEAD が動いた後の承認し直しの回答が、今の HEAD への承認として判定に届く。"""
-    hub = FakeHub(pulls={7: pull(head=HEAD)}, comments_of={7: _asked("approved", OTHER)})
+    hub = merge_hub.ReleaseHub(comments_of={7: _asked("approved", OTHER)})
     assert trail.read(hub, 7).judgment.state == approval_decide.STALE
-    material = f"{approval_decide.HEAD_LINE} `{HEAD}`\n"
-    trail.present(hub, 7, material)
-    got = trail.answer(hub, 7, "approved", trail.USER_BY, presented=trail.Shown(HEAD, trail.material_digest(material)))
+    got = trail.answer(hub, 7, "approved", trail.USER_BY, _answer_routes(hub, _material()), TRUNK)
     assert got.approved and trail.read(hub, 7).judgment.approved
 
 
@@ -93,39 +106,38 @@ def test_answer_is_refused_when_it_does_not_reach_the_record() -> None:
     """書いた回答が読み直しで見えなければ、回答したつもりで進めずに止める。"""
     hub = FakeHub(pulls={7: pull(head=HEAD)}, drop_comments=True)
     with pytest.raises(trail.TrailError, match="届いていない"):
-        trail.answer(hub, 7, "approved", trail.MVV_BY, presented=trail.Shown(HEAD))
+        trail.answer(hub, 7, "approved", trail.MVV_BY, trail.Shown(HEAD), TRUNK)
 
 
 def test_answer_is_refused_when_head_moved_or_the_material_is_not_the_latest_presented() -> None:
-    hub = FakeHub(pulls={7: pull(head=HEAD)})
+    hub = merge_hub.ReleaseHub()
     with pytest.raises(trail.TrailError, match="動いた"):
-        trail.answer(hub, 7, "approved", trail.MVV_BY, presented=trail.Shown(OTHER))
+        trail.answer(hub, 7, "approved", trail.MVV_BY, trail.Shown(OTHER), TRUNK)
     # #4446: MVV 判定の回答は資料のハッシュを受けず、利用者の回答は最新の提示の資料のハッシュが要る
     with pytest.raises(trail.TrailError, match="受けない"):
-        trail.answer(hub, 7, "approved", trail.MVV_BY, presented=trail.Shown(HEAD, MAT))
+        trail.answer(hub, 7, "approved", trail.MVV_BY, trail.Shown(HEAD, MAT), TRUNK)
     for given in (None, trail.material_digest("前の資料")):
-        with pytest.raises(trail.TrailError, match="最新の提示"):
-            trail.answer(hub, 7, "approved", trail.USER_BY, presented=trail.Shown(HEAD, given))
+        with pytest.raises(trail.TrailError, match="最新の"):
+            trail.answer(hub, 7, "approved", trail.USER_BY, trail.Shown(HEAD, given, 1, 0), TRUNK)
     assert hub.comments(7) == []
 
 
 def test_present_refuses_material_for_another_commit() -> None:
     """資料が対象にしたコミットが今の HEAD でなければ提示しない。HEAD と同じなら提示して HEAD を返す。"""
-    for shown in (OTHER, None):
-        hub = FakeHub(pulls={7: pull(head=HEAD)})
-        material = "# 資料\n" if shown is None else f"{approval_decide.HEAD_LINE} `{shown}`\n"
+    for material in (_material(OTHER), "# 資料\n"):
+        hub = merge_hub.ReleaseHub()
         with pytest.raises(trail.TrailError):
-            trail.present(hub, 7, material)
+            trail.present(hub, 7, material, TRUNK)
         assert hub.comments_of == {}
-    hub = FakeHub(pulls={7: pull(head=HEAD)})
-    material = f"{approval_decide.HEAD_LINE} `{HEAD}`\n"
-    shown = trail.present(hub, 7, material)
+    hub = merge_hub.ReleaseHub()
+    material = _material()
+    shown = trail.present(hub, 7, material, TRUNK)
     assert shown.head == HEAD and shown.asked
     assert approval_decide.REQUEST_MARK in hub.comments_of[7][0].body
     # #4446: 同じ資料に回答があれば提示し直さず、資料が違えば回答があっても提示し直し、前の資料への回答では進まない
-    trail.answer(hub, 7, "approved", trail.USER_BY, presented=trail.Shown(HEAD, trail.material_digest(material)))
-    assert not trail.present(hub, 7, material).asked
-    assert trail.present(hub, 7, material + "足した判断の材料\n").asked and not trail.read(hub, 7).judgment.approved
+    trail.answer(hub, 7, "approved", trail.USER_BY, trail.Shown(HEAD, trail.material_digest(material), shown.presentation, 0), TRUNK)
+    assert not trail.present(hub, 7, material, TRUNK).asked
+    assert trail.present(hub, 7, material + "足した判断の材料\n", TRUNK).asked and not trail.read(hub, 7).judgment.approved
 
 
 @pytest.mark.parametrize("tail", ["", "（版上げの PR の HEAD）", " 組み立ての後に 1 件足した"])

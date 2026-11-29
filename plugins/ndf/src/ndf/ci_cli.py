@@ -340,7 +340,9 @@ def _stale(target: merge_approval.MergeTarget, detail: str, verdict: Optional[Ve
     metrics: dict[str, Any] = {"gate": GATE_NAME}
     if verdict is not None:
         metrics["verdict"] = verdict.value
-    return result.stopped(TOOL, "approval_stale", detail, instance=target.head, items=_pr_item_list(target.number), metrics=metrics)
+    return result.stopped(
+        TOOL, merge_approval.STALE_KIND, detail, instance=target.head, items=_pr_item_list(target.number), metrics=metrics
+    )
 
 
 def _unapproved(args: argparse.Namespace, target: merge_approval.MergeTarget, verdict: Verdict) -> dict:

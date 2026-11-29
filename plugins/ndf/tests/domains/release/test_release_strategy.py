@@ -17,7 +17,10 @@ import pytest
 from ndf.adapters.github import Authored
 from ndf.adapters.github_rules import RuleFacts
 from ndf.core.branch_strategy import Strategy
+from ndf.core import release_approval
 from ndf.domains.release import approval_decide, land, route_decide, trail
+
+import merge_hub
 
 from ._fakes import KINDS, FakeHub, pull, section, strategy
 
@@ -380,15 +383,16 @@ def test_trail_writer_one_per_case_3671() -> None:
 
 def test_issue_3671_present_does_not_ask_again_when_the_head_has_an_answer() -> None:
     """#3671: 今の head への回答が既にあれば、承認資料を提示せず（質問を送らず）その判定を返す。古い head の回答なら問う。"""
-    material = f"{approval_decide.HEAD_LINE} `{H1}`\n"
-    hub = FakeHub(pulls={7: pull(head=H1)})
-    trail.present(hub, 7, material)
-    trail.answer(hub, 7, "approved", trail.USER_BY, presented=trail.Shown(H1, trail.material_digest(material)))
-    shown = trail.present(hub, 7, material)
-    assert not shown.asked and shown.judgment.approved and len(hub.comments(7)) == 2
-    hub = FakeHub(pulls={7: pull(head=H1)}, comments_of={7: _asked("approved", H2)})
-    shown = trail.present(hub, 7, material)
-    assert shown.asked and approval_decide.REQUEST_MARK in hub.comments(7)[-1].body
+    material = "\n".join(release_approval.material_lines(H1, "main", "c1")) + "\n"
+    trunk = strategy("web-trunk")
+    hub = merge_hub.ReleaseHub(pulls_of={7: merge_hub.pull(head=H1)})
+    asked = trail.present(hub, 7, material, trunk)
+    shown = trail.Shown(H1, trail.material_digest(material), asked.presentation, 0)
+    trail.answer(hub, 7, "approved", trail.USER_BY, shown, trunk)
+    again = trail.present(hub, 7, material, trunk)
+    assert not again.asked and again.judgment.approved and len(hub.comments(7)) == 3
+    hub = merge_hub.ReleaseHub(pulls_of={7: merge_hub.pull(head=H1)}, comments_of={7: _asked("approved", H2)})
+    assert trail.present(hub, 7, material, trunk).asked and approval_decide.REQUEST_MARK in hub.comments(7)[-1].body
 
 
 @pytest.mark.parametrize(

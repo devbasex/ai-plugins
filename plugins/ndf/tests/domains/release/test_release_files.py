@@ -385,7 +385,7 @@ def test_release_steps_parser_current_behavior() -> None:
     expected = {
         "assemble": common + target,
         "materials": common + target + [opt("--out")],
-        "present": common + [pr, opt("--material")],
+        "present": common + [pr, opt("--material"), ("--reask", False, False, None, None, "_StoreTrueAction")],
         "answer": common
         + [
             pr,
@@ -393,6 +393,10 @@ def test_release_steps_parser_current_behavior() -> None:
             opt("--presented"),
             ("--resume", False, None, None, int, "_StoreAction"),
             opt("--material-sha256"),
+            ("--presentation", False, None, None, int, "_StoreAction"),
+            opt("--after"),
+            opt("--judged-base"),
+            opt("--judged-config"),
             req("--by", choices=("user", "mvv")),
         ],
         "approval-check": common + [pr, req("--production")],
