@@ -5,8 +5,8 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
-import os
 import stat
 import subprocess
 from dataclasses import dataclass, field
@@ -557,7 +557,24 @@ def test_allowed_env_without_allow_keeps_the_default_list():
 
 
 def test_run_command_passes_the_given_environment(tmp_path, monkeypatch):
-    """`env` を受けたら、その辞書にスロットの変数を足して子へ渡す（親の環境を渡さない）。"""
+    """`env` を受けたら、その辞書にスロットの変数を足して子へ渡す（親の環境を渡さない）。子のプロセスは起動しない。"""
     monkeypatch.setenv("GH_TOKEN", "secret")
-    done = slots.run_command('printf "%s" "${GH_TOKEN-none}"', tmp_path, 30, suites=[], env={"PATH": os.environ["PATH"]})
-    assert done.stdout == "none"
+    seen: dict[str, Any] = {}
+
+    class FakePopen:
+        returncode = 0
+
+        def __init__(self, command: str, **kwargs: Any) -> None:
+            seen["env"] = kwargs["env"]
+
+        def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+            return "", ""
+
+    @contextlib.contextmanager
+    def fake_gate(command: Any, cwd: Path, *, options: Any = None):
+        yield slots.Held(env={"NDF_TEST_SLOT": "1"})
+
+    monkeypatch.setattr(slots.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(slots, "gate", fake_gate)
+    slots.run_command("pytest tests", tmp_path, 30, suites=[], env={"PATH": "/bin"})
+    assert seen["env"] == {"PATH": "/bin", "NDF_TEST_SLOT": "1"}
