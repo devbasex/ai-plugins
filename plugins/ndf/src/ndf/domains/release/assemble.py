@@ -31,6 +31,7 @@ from typing import NamedTuple, Optional
 from ndf.adapters import git as git_mod
 from ndf.adapters.github import PER_PAGE, GitHub, text_of
 from ndf.adapters.publish import Publisher
+from ndf.core import branch_strategy
 from ndf.core.branch_strategy import Strategy
 from ndf.domains.release import (
     changelog_decide,
@@ -318,9 +319,9 @@ def _unit_trailers(read: _Read) -> str:
     return "".join(f"{record_decide.unit_trailer(p.plugin, p.next, read.numbers_by_unit[p.plugin])}\n" for p in planned)
 
 
-def _deliveries(strategy: Strategy) -> list:
+def _deliveries(section: Mapping) -> list:
     """設定の届け先の行（`release.deliveries`。スキーマで任意のキーで、無ければ空）。"""
-    release = strategy.section["release"]
+    release = section["release"]
     return release["deliveries"] if "deliveries" in release else []
 
 
@@ -328,8 +329,14 @@ def _facts(root: Path, hub: GitHub, target: Target, setting: _Setting, until: st
     """作業場所（HEAD が範囲の終点）から承認資料の材料を読む。バージョンを持つ設定で上げるものが無ければ `NothingToRelease`。
 
     変わったファイルと含む PR は、同じ範囲の起点ごとに 1 回だけ読み、バージョンの判定・指示書の集計・単位ごとの含む PR で共有する。
-    `production_pr` では承認の対象の本番の PR（`--pr`）を含む PR に必ず入れ、件名に番号が無くても CI を集める。"""
+    `production_pr` では承認の対象の本番の PR（`--pr`）を含む PR に必ず入れ、件名に番号が無くても CI を集める。
+
+    届き方と届け先の行は、メインディレクトリの設定でなく範囲の終点 `until` の設定から組む。`until` はリリースの PR の HEAD
+    （`production_pr` では本番の PR の HEAD、ほかはリリースのコミットを載せる元）で、承認の質問も同じ PR の HEAD の設定から
+    組む（`reading.pull_release_facts`）。メインディレクトリの設定で組むと、配布先を変える PR では資料に変更前の配布先が、
+    質問に変更後の配布先が載る（PR 4854 の r2-1）。"""
     repo_git = git_mod.Git(root)
+    head_section = branch_strategy.load_at_ref(root, until, repo_git).section
     decl = decl_mod.load(root)
     published = gather.RemoteTags(repo_git, target.remote)  # 起点・出し済みのバージョン・タグの今のバージョンで 1 回だけ読む
     store = store_mod.only_published(store_mod.load(root, setting.strategy, hub.repo), published.names)
@@ -353,9 +360,9 @@ def _facts(root: Path, hub: GitHub, target: Target, setting: _Setting, until: st
         tuple(change_list),
         tuple(changes_decide.instruction_changes(paths)),
         repo_git.rev_parse(until),
-        forms_decide.facts_of(setting.strategy.section, target.pr_base),
+        forms_decide.facts_of(head_section, target.pr_base),
         setting.versioned,
-        forms_decide.deliveries_of(_deliveries(setting.strategy), target.channel),
+        forms_decide.deliveries_of(_deliveries(head_section), target.channel),
     )
     by_unit = {p.plugin: numbers_by_since[since_by_unit[p.plugin]] for p in planned}
     return _Read(facts, store, by_unit)

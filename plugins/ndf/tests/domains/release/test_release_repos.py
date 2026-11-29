@@ -29,11 +29,15 @@ from ndf.domains.release import units as units_mod
 from ._fakes import FakeHub, commit_files, configure, pull, section, write_json
 
 
-def _seed(tmp_path: Path, files: dict[str, str]) -> Path:
+def _seed(tmp_path: Path, files: dict[str, str], config: dict | None = None) -> Path:
+    """`files` を最初のコミットに入れた main の seed。`config` を渡せば `.ndf/project.json` もコミットする（資料の届き方は
+    範囲の終点の設定から組むので、`collect`・`assemble` に渡す設定と同じものを入れる）。"""
     seed = tmp_path / "seed"
     seed.mkdir()
     git_sandbox.sh(seed, "init", "-q", "-b", "main")
     configure(seed)
+    if config is not None:
+        files = {**files, ".ndf/project.json": json.dumps({"version": 1, "branch_strategy": config}) + "\n"}
     commit_files(seed, files, "init")
     return seed
 
@@ -77,7 +81,7 @@ WEB = _with_release("web-develop", tag="v{version}", github_release=True, cd={"w
 
 
 def _web(tmp_path: Path, changed: dict[str, str], remote: str = "origin") -> Path:
-    seed = _seed(tmp_path, {"package.json": json.dumps({"name": "app", "version": "1.2.2"}) + "\n", "src/a.ts": "a\n"})
+    seed = _seed(tmp_path, {"package.json": json.dumps({"name": "app", "version": "1.2.2"}) + "\n", "src/a.ts": "a\n"}, WEB)
     git_sandbox.sh(seed, "branch", "develop")
     _merge_pr(seed, "develop", 5, changed)
     return _publish(tmp_path, seed, "develop", remote)
@@ -123,9 +127,9 @@ FLUTTER = _with_release(
 )
 
 
-def _units_origin(tmp_path: Path, files: dict[str, str], tag: str | None = None) -> Path:
-    """本番（main）と、PR #6 をマージしたスプリントブランチ sprint/a を持つ origin の、main を取り出した clone。"""
-    seed = _seed(tmp_path, files)
+def _units_origin(tmp_path: Path, files: dict[str, str], config: dict, tag: str | None = None) -> Path:
+    """本番（main）と、PR #6 をマージしたスプリントブランチ sprint/a を持つ origin の、main を取り出した clone（設定 `config`）。"""
+    seed = _seed(tmp_path, files, config)
     if tag is not None:
         git_sandbox.sh(seed, "tag", tag)
     git_sandbox.sh(seed, "branch", "sprint/a")
@@ -136,7 +140,7 @@ def _units_origin(tmp_path: Path, files: dict[str, str], tag: str | None = None)
 
 def test_flutter_collects_selected_sprints_and_writes_pubspec(tmp_path: Path) -> None:
     """受け入れ条件 4・12: 選んだスプリントを本番の HEAD へ集め、pubspec.yaml の前と次を出し、ビルド番号を上げて書く。"""
-    work = _units_origin(tmp_path, {"pubspec.yaml": "name: app\nversion: 1.2.2+7\n", "lib/a.dart": "a\n"})
+    work = _units_origin(tmp_path, {"pubspec.yaml": "name: app\nversion: 1.2.2+7\n", "lib/a.dart": "a\n"}, FLUTTER)
     target = assemble.Target("production", "patch", "develop", "main", "origin", units=("sprint/a",))
     facts = assemble.collect(work, _hub(6), target, Strategy(FLUTTER))
     assert [p[:3] for p in facts.planned] == [("r", "1.2.2", "1.2.3")] and [p.number for p in facts.pulls] == [6]
@@ -150,7 +154,7 @@ def test_flutter_collects_selected_sprints_and_writes_pubspec(tmp_path: Path) ->
 
 def test_release_branch_without_units_stops(tmp_path: Path) -> None:
     """材料の収集（collect）と組み立て（assemble）のどちらのエントリポイントも、--units が空なら同じ文言で止まり PR を作らない。"""
-    work = _units_origin(tmp_path, {"pubspec.yaml": "version: 1.0.0\n"})
+    work = _units_origin(tmp_path, {"pubspec.yaml": "version: 1.0.0\n"}, FLUTTER)
     target = assemble.Target("production", "patch", "develop", "main", "origin")
     for entry in (assemble.collect, assemble.assemble):
         hub = _hub()
@@ -164,12 +168,14 @@ ND_FACTORY = _with_release(
     "mobile", form="service", version_store={"kind": "tag"}, tag="v{version}", github_release=False, cd={"workflow": "ndf-release.yml"}
 )
 ND_FACTORY["branches"] = {"production": "main", "base": "qa/dev"}
-ND_FACTORY["release"]["deliveries"] = [{"target": "本番", "kind": "manual", "trigger": "手で反映する", "channel": "production"}]
+ND_FACTORY["release"]["deliveries"] = [
+    {"target": "本番", "kind": "manual", "trigger": "手で反映する", "channel": "production", "versioned": False}
+]
 
 
 def test_nd_factory_copy_reads_the_previous_tag_and_builds_without_a_version_file(tmp_path: Path) -> None:
     """受け入れ条件 3・4・5: タグだけの保存先で、前のバージョンを v1.2.2 から読み、次のタグの名前は v1.2.3 になる。"""
-    work = _units_origin(tmp_path, {"README.md": "x\n", "lib/a.dart": "a\n"}, tag="v1.2.2")
+    work = _units_origin(tmp_path, {"README.md": "x\n", "lib/a.dart": "a\n"}, ND_FACTORY, tag="v1.2.2")
     target = assemble.Target("production", "patch", "qa/dev", "main", "origin", units=("sprint/a",))
     facts = assemble.collect(work, _hub(6), target, Strategy(ND_FACTORY))
     tagged = git_sandbox.sh(work, "rev-parse", "v1.2.2^{commit}").strip()
@@ -182,7 +188,7 @@ def test_nd_factory_copy_reads_the_previous_tag_and_builds_without_a_version_fil
 # 業務文書だけ（trunk の production_pr、版数なし）
 def test_docs_range_is_the_production_pull_and_has_no_version(tmp_path: Path) -> None:
     """受け入れ条件 12: 本番の PR を範囲にして空にならない。バージョンの行は出さず、組み立ては作らない。"""
-    seed = _seed(tmp_path, {"docs/a.md": "a\n"})
+    seed = _seed(tmp_path, {"docs/a.md": "a\n"}, section("docs"))
     git_sandbox.sh(seed, "switch", "-q", "-c", "feat/9")
     head = commit_files(seed, {"docs/b.md": "b\n"}, "書いた")
     git_sandbox.sh(seed, "switch", "-q", "main")
@@ -211,6 +217,7 @@ def test_trunk_collects_each_unit_from_its_previous_tag(tmp_path: Path) -> None:
             "pa/.claude-plugin/plugin.json": json.dumps({"name": "a", "version": "1.0.0"}),
             "pb/.claude-plugin/plugin.json": json.dumps({"name": "b", "version": "2.0.0"}),
         },
+        section("plugin"),
     )
     git_sandbox.sh(seed, "tag", "a--v1.0.0")
     commit_files(seed, {"pa/x.py": "x\n", "pb/y.py": "y\n"}, "両方を直した")
@@ -239,6 +246,7 @@ def test_trunk_starts_after_an_untagged_newer_version(tmp_path: Path) -> None:
             "pa/.claude-plugin/plugin.json": json.dumps({"name": "a", "version": "1.0.0"}),
             "pb/.claude-plugin/plugin.json": json.dumps({"name": "b", "version": "1.0.0"}),
         },
+        section("plugin"),
     )
     git_sandbox.sh(seed, "tag", "a--v1.0.0")
     git_sandbox.sh(seed, "tag", "b--v1.0.0")
@@ -269,6 +277,7 @@ def test_trunk_origin_ignores_a_tag_only_in_the_local_clone(tmp_path: Path) -> N
             ".claude-plugin/marketplace.json": json.dumps(manifest),
             "pa/.claude-plugin/plugin.json": json.dumps({"name": "a", "version": "1.0.0"}),
         },
+        section("plugin"),
     )
     git_sandbox.sh(seed, "tag", "a--v1.0.0")
     commit_files(seed, {"pa/x.py": "x\n"}, "a を直した (#11)")
@@ -289,6 +298,7 @@ def test_trunk_changelog_section_of_each_unit_lists_only_its_own_range(tmp_path:
             "pb/.claude-plugin/plugin.json": json.dumps({"name": "b", "version": "2.0.0"}),
             "CHANGELOG.md": "# 変更履歴\n",
         },
+        section("plugin"),
     )
     git_sandbox.sh(seed, "tag", "a--v1.0.0")
     commit_files(seed, {"pa/x.py": "x\n", "pb/y.py": "y\n"}, "両方を直した (#10)")
@@ -414,7 +424,7 @@ def test_assemble_writes_changelog_and_runs_steps_from_the_release_settings(tmp_
         "CHANGELOG.md": "# 使わない\n",
         ".ndf/release.json": json.dumps(settings) + "\n",
     }
-    seed = _seed(tmp_path, files)
+    seed = _seed(tmp_path, files, WEB)
     git_sandbox.sh(seed, "branch", "develop")
     _merge_pr(seed, "develop", 5, {"src/b.ts": "b\n"})
     work = _publish(tmp_path, seed, "develop")

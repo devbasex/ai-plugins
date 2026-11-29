@@ -152,6 +152,30 @@ def test_collect_current_behavior(tmp_path: Path) -> None:
     assert git_sandbox.sh(work, "status", "--porcelain") == ""
 
 
+def test_pr_4854_reach_comes_from_the_release_head_setting(tmp_path: Path) -> None:
+    """PR 4854 の r2-1: 資料の届き方と届け先は、メインディレクトリの設定でなく範囲の終点（リリースの PR の HEAD）の設定から組む。
+
+    承認の質問は PR の HEAD の設定から組むので、配布先を変える PR でも資料と質問が同じ配布先を示す。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    changed = _plugin_on_develop()
+    changed["release"]["deliveries"] = [
+        {
+            "target": "新しい配布先",
+            "kind": "auto",
+            "trigger": "main へのマージ",
+            "branch": "main",
+            "channel": "production",
+            "versioned": False,
+        }
+    ]
+    write_json(work / ".ndf" / "project.json", {"version": 1, "branch_strategy": changed})
+    git_sandbox.sh(work, "commit", "-q", "-am", "配布先を変えた")
+    git_sandbox.sh(work, "push", "-q", "origin", "develop")
+    facts = assemble.collect(work, _hub(), _target("production", "patch"), STRATEGY)
+    assert facts.approval == forms_decide.facts_of(changed, "main") != forms_decide.facts_of(STRATEGY.section, "main")
+    assert [d.target for d in facts.deliveries] == ["新しい配布先"]
+
+
 def test_collect_dev_channel_plans_dev_version(tmp_path: Path) -> None:
     """現状固定（collect）: 開発版のチャネルは接尾辞の付いた次のバージョンを計画する。"""
     work = _origin_with_change(tmp_path, test_only=False)

@@ -40,7 +40,9 @@
 ### Task 3: 承認資料の届き方と「マージ先:」「設定の版:」の行
 
 - **対象ファイル:** `src/ndf/domains/release/forms_decide.py`（`reach_line`）・`src/ndf/domains/release/materials_decide.py`・`src/ndf/domains/release/assemble.py`・`src/ndf/core/release_approval.py`（新設。この時点では `MaterialFixed`・`material_fixed` だけ）・`src/ndf/domains/docrebuild/gate.py`（`material_mismatch`）・`tests/domains/release/test_release_materials.py`
-- **変更内容:** 資料の届き方の行を質問と同じ承認の事実から組む切り替え（`reach_line(f: ApprovalFacts)` と `materials_decide.Facts.approval`）は、列 `reach` を消す Task 2 の単位で同時に済ませた（消した時点で資料からタグと GitHub Release の作成が消えないようにするため。この時点の `assemble.collect` は手元の設定とリリースの PR のマージ先から事実を組む）。このタスクでは「マージ先:」「設定の版:」と、PR 自身が配布の設定を変えるときの変更前と変更後の行を書く。`assemble.collect` は手元の設定でなく照会の応答から材料を集める。`gate` は読み手役の前に資料の 3 行を照らす
+- **変更内容:** 資料の届き方の行を質問と同じ承認の事実から組む切り替え（`reach_line(f: ApprovalFacts)` と `materials_decide.Facts.approval`）は、列 `reach` を消す Task 2 の単位で同時に済ませた。消した時点で、資料からタグと GitHub Release の作成が消えないようにするためである。
+  - 設定の取得元も同じ単位で切り替えた。Task 2 の単位の `assemble.collect` は、届き方と届け先の行を、範囲の終点（リリースの PR の HEAD）の設定から `git show` で読んで組む。メインディレクトリの設定で組むと、配布先を変える PR では、資料に変更前の配布先が、質問に変更後の配布先が載るためである
+  - このタスクでは「マージ先:」「設定の版:」と、PR 自身が配布の設定を変えるときの変更前と変更後の行を書く。`assemble.collect` は、設定を `git show` でなく照会の応答から読むように変える。`gate` は、読み手役に読ませる前に、資料の 3 行を照らし合わせる
 - **満たす受け入れ条件:** 1・2・3
 - **進め方:** テスト設計の「I2（設定の取得元）」「版上げ PR の資料（`assemble`）」「PR 自身が配布の設定を変える」の行の試験を先に書く → 通す最小実装 → 整理
 

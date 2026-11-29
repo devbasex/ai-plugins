@@ -36,7 +36,7 @@ class Facts(NamedTuple):
     changes: tuple[changes_decide.Change, ...]
     instructions: tuple[str, ...]
     head: str
-    # 届き方の行を質問と同じ操作で組む承認の事実（#4795。Task 3 で照会の応答の HEAD の設定から取るように変える）
+    # 届き方の行を質問と同じ操作で組む承認の事実（#4795）。質問と同じく、リリースの PR の HEAD の設定から組む
     approval: forms_decide.ApprovalFacts
     versioned: bool
     deliveries: tuple[forms_decide.Delivery, ...] = ()
