@@ -24,9 +24,6 @@ KEEP_NO_PR = "no_pr"
 KEEP_OPEN = "open_pr"
 KEEP_UNMERGED = "closed_unmerged"
 KEEP_SPRINT = "sprint_unreleased"
-# 確定仕様化の作業場所だけが使う残す理由（`spec.spec_verdict`。#4050 の決定 19）
-KEEP_AHEAD = "unpushed_commits"
-KEEP_NEWER = "local_newer"
 # 理由の説明（結果の items に載せる）
 REASONS = {
     REMOVE: "PR がマージ済みで、変更が残っていない",
@@ -37,8 +34,6 @@ REASONS = {
     KEEP_NO_PR: "ブランチの PR が無い",
     KEEP_OPEN: "開いた PR がある",
     KEEP_UNMERGED: "PR がマージされずに閉じた（消すかは人が決める）",
-    KEEP_AHEAD: "PR が無く、基のブランチに無いコミットがある（消すかは人が決める）",
-    KEEP_NEWER: "マージした PR に無いローカルのコミットがある",
     KEEP_SPRINT: "選んで集めるリリース方式のスプリントブランチで、本番チャネルに含まれるまで残す（merged_decide.sprint_keep）",
 }
 
