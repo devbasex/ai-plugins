@@ -915,7 +915,7 @@ plugins/ndf/src/ndf/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `Git.tree_entries` | `domains/project/check.py` の `ls-tree -r HEAD` | `grep -rn ls-tree src/ndf` | 使えない（各所で直に打っている）。アダプターに 1 つ置く |
-| `Git.name_status_log` | `Git.log_of` | `adapters/git.py` を読んだ | 使えない（リビジョンを 1 つしか受けず、`--end-of-options` の後に置く）。`Git.run_bytes` を直に使う |
+| `Git.name_status_log` | `Git.log_of` | `adapters/git.py` を読んだ | 使えない（リビジョンを 1 つしか受けず、`--end-of-options` の後に置く）。`Git.run_bytes` も使えない（終了コードが 0 以外なら一律の `GitError` を投げ、成功しても標準出力しか返さないので、古い git の判定と、終了コードが 0 のときの標準エラーの検査ができない）。モジュールの `_start` で git を 1 回起動し、終了コード・標準出力・標準エラーを受け取ってから、上の箇条書きの順に診断する |
 | `Git.missing_objects` | `Git.blobs`（`cat-file --batch`） | 同上 | 使えない（内容まで読む）。同じ `run_bytes` を使う |
 | `Git.fetch_commits` | `Git.fetch` | 同上 | 使う（refspec に SHA を渡す） |
 | `read_bytes`・`has_acl` | `_open_file`・`_has_acl`・`_has_acl_darwin` | `contracts/worker_paths.py` を読んだ | 使う（公開する名前を足す） |
