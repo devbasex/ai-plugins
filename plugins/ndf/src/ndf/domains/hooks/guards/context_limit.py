@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Optional
 
 from ndf import identity
-from ndf.adapters import git as git_mod
+from ndf.adapters import git_layout
 from ndf.domains.hooks import tables
 from ndf.domains.hooks.context import DQUOTE_ESCAPABLE, context_tokens
 from ndf.domains.hooks.guards.shell import background_call
@@ -60,7 +60,7 @@ _METACHARS = frozenset(" \t\n;&|()<>")
 def _main(cwd: str) -> Optional[str]:
     """`cwd` を含むリポジトリのメインディレクトリの実パス。求められないか `.ndf` のディレクトリが無ければ None。"""
     root = _repo_root(Path(os.path.realpath(cwd)))
-    main = git_mod.main_of(root) if root is not None else None
+    main = git_layout.main_of(root) if root is not None else None
     return str(main) if main is not None and (main / identity.FIXED_WORDS["ndf_settings_dir"]).is_dir() else None
 
 

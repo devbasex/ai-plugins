@@ -11,7 +11,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
 from ndf import contracts
-from ndf.adapters import git as git_mod
+from ndf.adapters import git_layout
 from ndf.checks import spec_model
 from ndf.contracts import internal
 from ndf.core import issue_docs
@@ -368,7 +368,7 @@ def test_a_linked_worktree_of_a_submodule_uses_the_core_worktree_owned_by_the_sa
         called.append(args)
         return _done(0, shown)
 
-    monkeypatch.setattr(git_mod.Git, "attempt", attempt)
+    monkeypatch.setattr(git_layout.Git, "attempt", attempt)
     assert _root(monkeypatch, lane) == sub.resolve()
     assert called == [(f"--git-dir={common.resolve()}", "config", "--show-scope", "--get-all", "core.worktree")]
 
@@ -378,15 +378,15 @@ def test_a_linked_worktree_without_a_main_worktree_of_the_same_git_dir_is_refuse
     common.mkdir()
     lane = tmp_path / "lane"
     _linked(lane, common / "worktrees" / "lane", common)
-    monkeypatch.setattr(git_mod.Git, "attempt", lambda _self, *a: _done(1, ""))
+    monkeypatch.setattr(git_layout.Git, "attempt", lambda _self, *a: _done(1, ""))
     with pytest.raises(requirements_stage.GitError):
         _root(monkeypatch, lane)
 
 
 def test_the_main_directory_of_a_normal_checkout_is_found_without_reading_the_git_dir(tmp_path, monkeypatch):
     (tmp_path / ".git").mkdir()
-    monkeypatch.setattr(git_mod, "layout_of", lambda _root: pytest.fail("通常のチェックアウトで管理領域を読んだ"))
-    assert git_mod.main_of(tmp_path) == tmp_path
+    monkeypatch.setattr(git_layout, "layout_of", lambda _root: pytest.fail("通常のチェックアウトで管理領域を読んだ"))
+    assert git_layout.main_of(tmp_path) == tmp_path
 
 
 @pytest.mark.parametrize("run", ["0123456789ab\n", "0123456789a", "0123456789abc"])
@@ -397,8 +397,8 @@ def test_the_context_and_the_result_of_show_refuse_a_run_that_is_not_12_hex_digi
     )
 
 
-def test_the_run_of_the_result_of_show_resolves_from_the_location_of_the_shipped_schema():
-    """配布したスキーマをファイルの URL で開く検証器（JSON Schema 2020-12 の参照解決）でも、`metrics.run` の `$ref` を解ける。"""
+def test_the_run_of_the_result_of_show_resolves_from_the_location_of_the_schema_file():
+    """同梱のスキーマをファイルの URL で開く検証器（JSON Schema 2020-12 の参照解決）でも、`metrics.run` の `$ref` を解ける。"""
     shipped = contracts.contracts_dir() / "schemas" / "io" / "progress.result.schema.json"
     schema = {**json.loads(shipped.read_text(encoding="utf-8")), "$id": shipped.resolve().as_uri(), "allOf": []}
     registry = Registry(
