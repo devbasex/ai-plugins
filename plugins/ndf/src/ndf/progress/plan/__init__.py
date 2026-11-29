@@ -393,16 +393,26 @@ def start_plan(conn: sa.Connection, pid: str, view: Optional[lane.PlanView] = No
 def source_mismatch(saved: Optional[Mapping[str, Any]], inputs: PlanInputs) -> Optional[str]:
     """保存済みの計画の `source` と、渡したファイルの要約が違えば理由の文を返す（#4550）。
 
-    先頭は種類と要約を、続くスプリント実行計画は名前 → 要約の対応として比べる（渡した順は比べない）。`saved` が無い前のバージョンの
-    計画と、同じ要約のときは None。
+    先頭は種類と要約を、続くスプリント実行計画は名前 → 要約の対応として比べる（渡した順は比べない）。同じ要約のときは None。
+    `saved` が無い前のバージョンの計画は、渡したファイルが従来の形式（スプリント実行計画を使わない並列開発計画）のときだけ名前で
+    再開する。新しい形式のファイルは、前のバージョンの計画とは別の計画として断る。
     """
-    if saved is None or dict(saved) == source_of(inputs):
+    if saved is None and _legacy_form(inputs):
+        return None
+    if saved is not None and dict(saved) == source_of(inputs):
         return None
     name = inputs.head.doc["name"]
+    made = "前のバージョンの NDF で並列開発計画" if saved is None else PLAN_LABELS[saved["kind"]]
     return (
-        f"同じ名前の別の計画 {name} がある（保存済みの計画は{PLAN_LABELS[saved['kind']]}から作った）。"
+        f"同じ名前の別の計画 {name} がある（保存済みの計画は{made}から作った）。"
         f"保存済みの計画を続けるときは ndf lanes start --resume {name} を打つ"
     )
+
+
+def _legacy_form(inputs: PlanInputs) -> bool:
+    """渡したファイルが、前のバージョンでも作れた形（スプリント実行計画を指すレーンの無い並列開発計画 1 つ）か。"""
+    head = inputs.head
+    return head.kind == PARALLEL_PLAN and not inputs.sprint_plans and not any("sprint_plan" in d for d in head.doc["lanes"])
 
 
 def start_from(conn: sa.Connection, repo: str, inputs: PlanInputs) -> str:

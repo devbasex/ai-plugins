@@ -627,6 +627,20 @@ def test_start_resumes_a_plan_of_an_older_version_by_its_name_only(opened, tmp_p
     assert view.state == "running" and list(rows) == ["a"]
 
 
+@pytest.mark.parametrize("given", ["sprint_plan", "parallel_without_file"])
+def test_start_refuses_a_new_form_against_a_plan_of_an_older_version(opened, tmp_path, given):
+    # source を持たない前のバージョンの計画に、新しい形式の同じ名前のファイルを渡すと、保存済みの計画を起動せずに断る
+    name = doc()["name"]
+    with store.transaction(opened) as conn:
+        pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]])), False)
+    body = sprint_doc(name, work("w", [2])) if given == "sprint_plan" else _doc(sprint_decl("x", "s1"))
+    inputs = plan.read_inputs([_write(tmp_path / "new.json", body)])
+    with store.transaction(opened) as conn, pytest.raises(plan.PlanInputError, match=f"--resume {name}"):
+        plan.start_from(conn, REPO, inputs)
+    view, _ = _view(opened, pid)
+    assert view.state == "pending"
+
+
 def test_cli_start_resume_restarts_the_saved_plan_after_its_file_was_edited(no_git, capsys, tmp_path):
     s1 = sprint_doc("s1", work("one", [7]), work("two", [8]))
     path = tmp_path / "s1.json"
