@@ -278,20 +278,12 @@ def occupants(view: PlanView, lanes: Lanes, lane: str, phase: str) -> list[str]:
 PhaseWait = Callable[[PlanView, Lanes, str, LaneRow, str, Optional[tuple[str, ...]]], list[str]]
 
 
-def _no_wait(view: PlanView, lanes: Lanes, lane: str, row: LaneRow, phase: str, paths: Optional[tuple[str, ...]]) -> list[str]:
-    return []
-
-
-# 排他の規則（phases.json の exclusion）→ 待つ先を求める判定。実装の after と touches（after_touches）と
-# 確定仕様化の登録の重なり（registered_paths）の判定は、それぞれの待ちを入れるときにここへ置く。それまでは待たない
-EXCLUSION_WAITS: dict[str, PhaseWait] = {
-    "none": _no_wait,
-    "organizer_batch": _no_wait,
-    "after_touches": _no_wait,
-    "registered_paths": _no_wait,
-}
+# 排他の規則（phases.json の exclusion）→ 待つ先を求める判定。表に無い規則（none・organizer_batch と、判定をまだ
+# 置いていない実装の after と touches・確定仕様化の登録の重なり）は待たない
+EXCLUSION_WAITS: dict[str, PhaseWait] = {}
 
 
 def phase_wait(view: PlanView, lanes: Lanes, lane: str, row: LaneRow, phase: str, paths: Optional[tuple[str, ...]]) -> list[str]:
     """行が `phase` に入る前に待つ先。フェーズの表の排他の規則から判定を引く。空なら入ってよい。"""
-    return EXCLUSION_WAITS[definition.load_phases()[phase].exclusion](view, lanes, lane, row, phase, paths)
+    rule = definition.load_phases()[phase].exclusion
+    return EXCLUSION_WAITS[rule](view, lanes, lane, row, phase, paths) if rule in EXCLUSION_WAITS else []

@@ -99,7 +99,7 @@ class LaneRow:
         """待ちが解けていない行か。最後の row_held の後に、待ったフェーズのどれにも入っていない実行中の行（#4050）。"""
         if self.state != RUNNING or self.held_seq == 0:
             return False
-        return all(self.entered.get(p, 0) < self.held_seq for p in self.held_phase)
+        return all(p not in self.entered or self.entered[p] < self.held_seq for p in self.held_phase)
 
     @property
     def live(self) -> bool:

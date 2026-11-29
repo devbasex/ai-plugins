@@ -6,12 +6,14 @@
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 from pathlib import Path
 
 import pytest
 
-from ndf.progress import command, gate, lane, plan, run, store
+from ndf.progress import command, gate, lane, model, plan, run, store
+from ndf.progress.lane import rules
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
@@ -103,3 +105,130 @@ def test_a_sprint_that_needs_no_wait_flows_through_implementation_in_the_definit
     assert done["status"] == "ok" and done["metrics"]["state"] == "completed"
     snap = run.read(st, tid).snap
     assert _started(st, tid) == [s.name for s in snap.stages]
+
+
+# --- 順序を満たした工程の候補とフェーズの境（Task 4） -------------------------------------------------------
+
+
+def _finish(st, tid, *names: str) -> None:
+    """工程を conductor の手で終わったことにする（未着手の行の manual_finished）。"""
+    rev = run.read(st, tid).rev
+    run.append(st, tid, lambda _v: [model.EventDraft("manual_finished", "conductor", n, reason="試験", rev=rev) for n in names])
+
+
+def _candidates(st, tid) -> list[str]:
+    m = run.decide(run.read(st, tid))
+    assert m.action == run.Action.START
+    return [s.name for s in m.candidates]
+
+
+def _phase_stages(st, tid, *phases: str) -> list[str]:
+    return [s.name for s in run.read(st, tid).snap.stages if s.phase in phases]
+
+
+def test_decide_offers_the_stages_whose_required_phases_are_done_in_the_definition_order(st, capsys):
+    tid = _new(capsys, "--mode", "standard")
+    _finish(st, tid, *_phase_stages(st, tid, "design"))
+    assert _candidates(st, tid)[0] == "実装"
+    _finish(st, tid, *_phase_stages(st, tid, "implement"))
+    assert _candidates(st, tid) == ["確定仕様化", "デプロイ", "クリーンアップ"]
+    _finish(st, tid, "確定仕様化", "デプロイ")
+    assert _candidates(st, tid) == ["クリーンアップ"]
+    _finish(st, tid, "クリーンアップ")
+    assert _candidates(st, tid) == ["リリース後テスト"]
+    _finish(st, tid, "リリース後テスト")
+    assert _candidates(st, tid) == ["振り返り"]
+    _finish(st, tid, "振り返り")
+    assert _candidates(st, tid) == ["棚卸し"]
+
+
+def test_the_backlog_of_light_is_offered_without_a_spec_and_a_retrospective(st, capsys):
+    tid = _new(capsys)
+    _finish(st, tid, *_phase_stages(st, tid, "design", "implement", "release"), "クリーンアップ")
+    assert _candidates(st, tid) == ["棚卸し"]
+
+
+def _plan_of(st, *names: str, issues=(ISSUE, 2)):
+    """同じリポジトリのレーン（触る場所と課題は重ならない）の計画を作り、（計画の ID, 名前 → レーンのステートマシン）を返す。"""
+    decls = [_decl(n, [[i]], touches=(f"src/{n}",)) for n, i in zip(names, issues, strict=False)]
+    with store.transaction(st) as conn:
+        pid = plan.create_plan(conn, REPO, _doc(*decls), True)
+        view, _ = lane.read_plan(conn, pid)
+    return pid, {n: view.lanes[n].machine_id for n in names}
+
+
+def _row_sprint(st, capsys, pid, machines, name, issue):
+    code = command.main(["new", f"s-{name}", "--mode", "light", "--issues", str(issue), "--parent", machines[name]])
+    out = last_result(capsys.readouterr().out)
+    assert code == 0, out
+    tid = out["metrics"]["machine_id"]
+    with store.transaction(st) as conn:
+        lane.start_row(conn, pid, name, "r1", tid)
+    return tid
+
+
+def _lane_kinds(st, pid, name=None):
+    with store.transaction(st) as conn:
+        view, rows = lane.read_view(conn, pid)
+        mid = view.machine_id if name is None else view.lanes[name].machine_id
+        return [e.draft.kind for e in store.read_events(conn, mid)], rows
+
+
+def test_env_hold_is_asked_only_before_the_first_stage_of_each_phase(st, repo, env, capsys):
+    pid, machines = _plan_of(st, "a")
+    tid = _row_sprint(st, capsys, pid, machines, "a", ISSUE)
+    flowing = gate.lane_env(env)
+    asked = []
+    real = flowing.hold
+    flowing = dataclasses.replace(flowing, hold=lambda conn, sid, s, ph, paths: asked.append((s.name, ph)) or real(conn, sid, s, ph, paths))
+    assert lanes.turn(st, tid, repo, flowing)["metrics"]["stage"] == "デプロイ"
+    assert asked == [("要求と受け入れ条件", "design"), ("実装", "implement"), ("デプロイ", "release")]
+    kinds, rows = _lane_kinds(st, pid, "a")
+    assert kinds.count(lane.ROW_ENTERED) == 3 and lane.ROW_HELD not in kinds and rows["a"][0].phase == "release"
+
+
+def test_two_rows_of_one_repository_at_the_release_gate_wait_for_nothing_and_one_release_closes_both(st, repo, env, capsys):
+    # 4050:21: リリースはまとめたリリース（organizer_batch）で、フェーズの境で待たない
+    pid, machines = _plan_of(st, "a", "b")
+    tids = {n: _row_sprint(st, capsys, pid, machines, n, i) for n, i in (("a", ISSUE), ("b", 2))}
+    flowing = gate.lane_env(env)
+    keys = []
+    for tid in tids.values():
+        out = lanes.turn(st, tid, repo, flowing)
+        assert out["status"] == "gate" and out["metrics"]["stage"] == "デプロイ" and "held" not in out["metrics"]
+        q = gate.waiting(run.read(st, tid))
+        keys.append(gate.request_release(st, run.read(st, tid), q, {})["request"])
+    plan_kinds, rows = _lane_kinds(st, pid)
+    assert lane.LANE_HELD not in plan_kinds and all(lane.ROW_HELD not in _lane_kinds(st, pid, n)[0] for n in tids)
+    with store.transaction(st) as conn:
+        plan.record_release(conn, pid, keys, plan.ReleaseAnswer(plan.RELEASED, "まとめて出した", "11.0.0", "https://x/pull/9"))
+    for tid in tids.values():
+        assert gate.take_reply(st, tid, {})["status"] == "ok"
+        assert lanes.turn(st, tid, repo, flowing)["metrics"]["state"] == "completed"
+
+
+@pytest.fixture
+def release_occupied(monkeypatch):
+    """リリースを、ほかのレーンの行が占める間は待つ判定に差し替える（待ちの経路を通すための偽の規則）。"""
+    monkeypatch.setitem(rules.EXCLUSION_WAITS, "organizer_batch", lambda v, ls, name, row, ph, paths: lane.occupants(v, ls, name, ph))
+
+
+def test_a_row_that_waits_at_a_phase_returns_the_hold_from_next_work_and_wait_and_writes_it_once(st, repo, env, capsys, release_occupied):
+    pid, machines = _plan_of(st, "a", "b")
+    a = _row_sprint(st, capsys, pid, machines, "a", ISSUE)
+    b = _row_sprint(st, capsys, pid, machines, "b", 2)
+    flowing = gate.lane_env(env)
+    assert lanes.turn(st, a, repo, flowing)["status"] == "gate"
+    held = lanes.turn(st, b, repo, flowing)
+    assert held["status"] == "ok" and "next" not in held
+    assert held["metrics"]["held"]["phase"] == ["release"] and held["metrics"]["held"]["waiting"] == {"release": ["a/r1"]}
+    assert held["metrics"]["held"]["stage"] == ["デプロイ"]
+    again = run.advance(st, b, repo, flowing)
+    waited = run.wait(st, b, 1.0, sleep=lambda _s: None, env=flowing)
+    assert again["metrics"]["held"] == held["metrics"]["held"] == waited["metrics"]["held"] and "next" not in waited
+    assert run.wait(st, b, 1.0, sleep=lambda _s: None)["next"]["argv"][2] == "next"  # Env を渡さない wait は待ちを知らない
+    assert _lane_kinds(st, pid, "b")[0].count(lane.ROW_HELD) == 1
+    with store.transaction(st) as conn:
+        lane.end_row(conn, a, "cancelled", "workflow")
+    out = lanes.turn(st, b, repo, flowing)
+    assert out["status"] == "gate" and out["metrics"]["stage"] == "デプロイ"

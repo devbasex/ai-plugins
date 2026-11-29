@@ -25,7 +25,7 @@ import sqlalchemy as sa
 
 from ndf import identity
 from ndf.core import durable
-from ndf.progress import model, store
+from ndf.progress import command, model, store
 from ndf.progress.lane.fold import fold_lane as fold_lane
 from ndf.progress.lane.fold import fold_plan as fold_plan
 from ndf.progress.lane.rules import (
@@ -332,7 +332,7 @@ def record_resumed(conn: sa.Connection, sprint_id: str, actor: str) -> Optional[
 
 
 # フェーズの境の事象の書き手（フェーズに入るのは、行の conductor が打つ `ndf progress next`・`work`）
-PHASE_ACTOR = "conductor"
+PHASE_ACTOR = command.ACTOR
 
 
 def _locked_row(conn: sa.Connection, sprint_id: str) -> Optional[tuple[PlanView, dict[str, list[LaneRow]], str, LaneRow]]:
@@ -398,6 +398,19 @@ def hold_phases(conn: sa.Connection, sprint_id: str, items: list[HoldItem]) -> H
     plan_events = store.read_events(conn, view.machine_id)
     store.append_events(conn, view.machine_id, [model.EventDraft(LANE_HELD, PHASE_ACTOR, name, payload=notice)], plan_events[-1].seq)
     return HoldResult(record={**payload, "seq": seq})
+
+
+def peek_hold(conn: sa.Connection, sprint_id: str) -> Optional[HoldResult]:
+    """書かずに今の待ちを読む。待ちの行で、待ったフェーズのどれもまだ待つ先を持てば、最新の計画で求め直した待つ先を返す。"""
+    found = sprint_row(conn, sprint_id)
+    if found is None or not found[2].holding or found[2].held is None:
+        return None
+    plan_id, name, row = found
+    view, rows = read_view(conn, plan_id)
+    waiting = {p: phase_wait(view, rows, name, row, p, row.held_paths) for p in row.held_phase}
+    if not all(waiting.values()):
+        return None
+    return HoldResult(record={**row.held, "waiting": waiting, "seq": row.held_seq})
 
 
 def cancel_pending(conn: sa.Connection, view: PlanView, reason: str) -> list[str]:

@@ -10,14 +10,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf.contracts import result
 from ndf.contracts.worker_kinds import DELIVERY, PRODUCT_VERSION, Recorded, recorded_of
-from ndf.progress import invoke, model, stages
+from ndf.progress import invoke, model, stages, store
 from ndf.progress.records import failure_summary
 
 ACTOR = invoke.ACTOR
@@ -282,3 +282,122 @@ def released_answer(answers: StageAnswers) -> Optional[Recorded]:
     outputs = result.outputs_of(q)
     store_kind = q.get("release_store")
     return recorded_of(outputs.get(PRODUCT_VERSION), outputs.get(DELIVERY), store_kind if isinstance(store_kind, str) else None)
+
+
+# --- フェーズの境（#4050） ---------------------------------------------------------------------------
+# 順序（requires）を満たした工程の候補と、フェーズの最初の工程の手前で入るか待つかの判定。外との接点は `run.Env` の
+# `hold`・`hold_all`・`peek` だけで、レーン（`ndf.progress.lane`）を import しない。計画の外では `hold` が None を返す
+
+
+def stage_state(v: View, s: stages.StageDef) -> Optional[str]:
+    return v.rows[s.name].state if s.name in v.rows else None
+
+
+def phase_done(v: View, phase: str) -> bool:
+    """フェーズの工程がすべて終わったか（完了・無効・中止）。モードに工程の無いフェーズは真。"""
+    return all(model.is_terminal(stage_state(v, s)) for s in v.snap.stages if s.phase == phase)
+
+
+def phase_started(v: View, s: stages.StageDef) -> bool:
+    """行が工程 `s` のフェーズの工程を 1 つでも始めたか（スプリントの記録で読み、計画の記録を読まない）。"""
+    return any(ev.draft.kind == STARTED for t in v.snap.stages if t.phase == s.phase for ev in v.row_events(t.name))
+
+
+def phase_offered(v: View, s: stages.StageDef) -> bool:
+    """未着手の工程 `s` が候補になるか: フェーズの requires がすべて終わり、同じフェーズの前の工程が終わっている。"""
+    assert v.snap.phases is not None and s.phase is not None
+    before = [t for t in v.snap.stages[: v.snap.stages.index(s)] if t.phase == s.phase]
+    requires = v.snap.phases[s.phase].requires
+    return all(phase_done(v, r) for r in requires) and all(model.is_terminal(stage_state(v, t)) for t in before)
+
+
+def phase_candidates(v: View) -> tuple[stages.StageDef, ...]:
+    """始めてよい未着手の工程を定義の並びの順に返す。フェーズの無い工程（クリーンアップ）は足してそこで止める。
+
+    フェーズの表を持たない旧形式のスナップショットは、今のとおり定義の並びで最初の終わっていない工程だけを返す。
+    """
+    out: list[stages.StageDef] = []
+    for s in v.snap.stages:
+        if model.is_terminal(stage_state(v, s)):
+            continue
+        if v.snap.phases is None or s.phase is None:
+            return (*out, s)
+        if phase_offered(v, s):
+            out.append(s)
+    return tuple(out)
+
+
+def at_phase_border(v: View, s: stages.StageDef) -> bool:
+    """工程 `s` が、行がまだ入っていないフェーズの最初の工程か。フェーズの表の無い旧形式とフェーズの無い工程は偽。"""
+    return v.snap.phases is not None and s.phase is not None and not phase_started(v, s)
+
+
+@dataclass(frozen=True)
+class PhaseChoice:
+    """候補から決めたこと（どれか 1 つ）。`stage` は始める工程、`held` は全候補が待つときの待ち、`ended` は終わった行の状態。"""
+
+    stage: Optional[stages.StageDef] = None
+    held: Optional[Mapping[str, Any]] = None
+    ended: Optional[str] = None
+
+
+def _border_hold(st: store.Store, machine_id: str, v: View, s: stages.StageDef, env: Any) -> Any:
+    if not at_phase_border(v, s):
+        return None
+    assert s.phase is not None
+    with store.transaction(st) as conn:
+        return env.hold(conn, machine_id, s, s.phase, None)
+
+
+def _border_pick(got: Any, s: stages.StageDef) -> Optional[PhaseChoice]:
+    """1 つの候補の `Env.hold` の結果。入る（か計画の外）なら始め、終わった行なら止まる。待つなら None。"""
+    if got is None or got.enter:
+        return PhaseChoice(stage=s)
+    return PhaseChoice(ended=got.ended) if got.ended is not None else None
+
+
+def choose_phase(st: store.Store, machine_id: str, v: View, candidates: Sequence[stages.StageDef], env: Any) -> PhaseChoice:
+    """候補を前から順に見て、フェーズの境で待たない最初の工程を選ぶ。全候補が待てば `Env.hold_all` で待ちを 1 回書く。
+
+    確かめ直すと待つ先が空いた候補（retry）は `Env.hold` を 1 回だけ打ち直し、また待てば書かずに待ちを返す。
+    """
+    held = []
+    for s in candidates:
+        got = _border_hold(st, machine_id, v, s, env)
+        picked = _border_pick(got, s)
+        if picked is not None:
+            return picked
+        held.append(got.held)
+    with store.transaction(st) as conn:
+        got = env.hold_all(conn, machine_id, held)
+    if got.retry is not None:
+        s = next(c for c in candidates if c.name == got.retry)
+        again = _border_hold(st, machine_id, v, s, env)
+        picked = _border_pick(again, s)
+        if picked is not None:
+            return picked
+        item = again.held
+        return PhaseChoice(held={"phase": [item.phase], "waiting": {item.phase: list(item.waiting)}, "stage": [item.stage]})
+    return PhaseChoice(ended=got.ended) if got.ended is not None else PhaseChoice(held=got.record)
+
+
+def peek_phase(st: store.Store, v: View, s: Optional[stages.StageDef], env: Any) -> Optional[Mapping[str, Any]]:
+    """次に始める工程 `s` がフェーズの境なら、書かずに今の待ち（`row_held` の中身）を読む。待っていない・`env` が無ければ None。"""
+    if s is None or env is None or not at_phase_border(v, s):
+        return None
+    with store.transaction(st) as conn:
+        got = env.peek(conn, v.machine_id)
+    return got.record if got is not None else None
+
+
+def phase_report(tool: str, metrics: Mapping[str, Any], got: PhaseChoice) -> dict[str, Any]:
+    """工程を始めない PhaseChoice の結果。待ちは `next` を持たない（待ちが解けると耐久ワークフローが起動し直す）。"""
+    if got.ended is not None:
+        detail = f"スプリントのレーンの行は{model.label(got.ended)}で、工程を始めない"
+        return result.stopped(tool, "precondition", detail, metrics=dict(metrics))
+    assert got.held is not None
+    waiting = "・".join(f"{p}: {', '.join(w)}" for p, w in got.held["waiting"].items())
+    summary = (
+        f"工程 {'・'.join(got.held['stage'])} の手前でフェーズの待ちに入った（{waiting}）。応答を終える（耐久ワークフローが起動し直す）"
+    )
+    return result.result(tool, result.OK, summary, metrics={**metrics, "held": dict(got.held)})
