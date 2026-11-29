@@ -11,7 +11,7 @@
 
 詳細設計書の「地図」から引き写した。パスの起点は、断りが無ければ `plugins/ndf/src/ndf/domains/crossreview/` である。`*` は新設を表す。関数ごとの中身は詳細設計書の各節にある。
 
-地図に無いファイルを 2 つ足す。`drive_mvv.py` と `cli_report.py` は、`drive.py`（902 行）と `cli.py`（998 行）をファイルの上限（`plugins/ndf/src/ndf/checks/rules.json` の `max_lines` 1,000 行）の内に収めるために、Task 1 で作る移し先である。移すのは設計が触らない関数の群なので、詳細設計書の関数の仕様は変わらない。ただし `_post_report`・`_publish`・`_file_leftovers` は Task 1 の後は `cli_report.py` にあり、Task 3 はそこで変える。
+地図に無いファイルを 2 つ足す。`drive_mvv.py` と `cli_report.py` は、Task 1 で作る移し先である。`drive.py`（902 行）と `cli.py`（998 行）を、ファイルの上限（`plugins/ndf/src/ndf/checks/rules.json` の `max_lines` 1,000 行）の内に収めるためである。移すのは設計が触らない関数の群なので、詳細設計書の関数の仕様は変わらない。ただし `_post_report`・`_publish`・`_file_leftovers` は Task 1 の後は `cli_report.py` にあり、Task 3 はそこで変える。
 
 | ファイル | 変える中身 | Task |
 | --- | --- | --- |
@@ -35,7 +35,7 @@
 どのタスクにも当たる決まりは次のとおりである。
 
 - テストは設計書の「テスト設計」と詳細設計書の「単体テストの観点」から書く。テストのパスは `plugins/ndf/tests/` の下である。地図に無い既存のテストファイルは、変える関数の観点を足すために触る
-- 引数・結果 JSON を変えるタスクは、同じタスクで `plugins/ndf/contracts/schemas/io/` の対応するスキーマを直し、`ndf check --write-spec` で `plugins/ndf/docs/contracts/commands.md` を作り直す。保存先を足すタスクは、同じタスクで `plugins/ndf/docs/contracts/files.md` を直す
+- 引数・結果 JSON を変えるタスクは、同じタスクで `plugins/ndf/contracts/schemas/io/` の対応するスキーマを直す。あわせて、`ndf check --write-spec` で `plugins/ndf/docs/contracts/commands.md` を作り直す。保存先を足すタスクは、同じタスクで `plugins/ndf/docs/contracts/files.md` を直す
 - 1 ファイルの上限は 1,000 行、関数の上限は 60 行（`plugins/ndf/src/ndf/checks/rules.json`）である
 - 各タスクの終わりに、変えた範囲のテストと `ndf check` を通す
 - 最初のタスクは、変更の種類（機能追加）に従って、今の振る舞いを縛る退行テストから始める。Task 1 は振る舞いを変えないので、既存のテストが変わらずに通ることで確かめる

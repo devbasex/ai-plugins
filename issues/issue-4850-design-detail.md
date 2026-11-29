@@ -1,6 +1,6 @@
 # #4850 の詳細設計: cross-review のレビューを決まった回数で終え、終えた時点で関連するテストを成功させる
 
-設計文書 [issue-4850-design.md](./issue-4850-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。決定の中身・状態ファイルのキー・処理の流れの図は設計文書にあり、ここでは繰り返さずに節と決定の番号で指す。
+設計文書 [issue-4850-design.md](./issue-4850-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。決定の中身・状態ファイルのキー・処理の流れの図は設計文書にあり、ここでは繰り返さずに節と決定の番号で指す。責了・実行と通し番号・枠・相手役と席・元の番号などの語の意味も、設計文書の「用語」「処理の流れ」「データ構造」にある。
 
 この詳細設計では、関数を次の 3 つの方針で分ける。
 
@@ -171,10 +171,10 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `resolve` | `pr_dir(pr)` に状態ファイルがある | その状態ファイル |
-| `resolve` | 無く、`alias_path(pr)` が読めてその `pr` の保存先に状態ファイルがある | 対応の元の番号の状態ファイル |
-| `resolve` | どれにも当たらず既定の配置で、11.0.54 の候補に `pr` か `current_pr` が渡された番号のものがある | 候補の `pr` を元の番号にした、まだ無い状態ファイルのパス（`open_state` が移す） |
-| `resolve` | どれにも当たらない | 渡された番号を元の番号にした、まだ無い状態ファイルのパス |
+| `resolve` | 引き方の 1: `pr_dir(pr)` に状態ファイルがある | その状態ファイル |
+| `resolve` | 引き方の 2: 無く、`alias_path(pr)` が読めてその `pr` の保存先に状態ファイルがある | 対応の元の番号の状態ファイル |
+| `resolve` | 引き方の 3: どれにも当たらず既定の配置で、11.0.54 の候補に `pr` か `current_pr` が渡された番号のものがある | 候補の `pr` を元の番号にした、まだ無い状態ファイルのパス（`open_state` が移す） |
+| `resolve` | 引き方の 3: どれにも当たらない | 渡された番号を元の番号にした、まだ無い状態ファイルのパス |
 | `open_state` | 新しい保存先に状態ファイルがあり、`progress_broken` が None | そのまま読む。番号の対応の `seq` が `current_seq` より大きければ続きを書く |
 | `open_state` | 状態ファイルがあり、`progress_broken` が理由を返す | 退避して空の状態 |
 | `open_state` | 状態ファイルが無く、`migrate_legacy` がコピーした | コピーした状態（`progress_broken` を当て、壊れていれば退避して空の状態） |
@@ -262,7 +262,10 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 - `next_slot`
   - 事後条件: 通常の枠が残れば `kind: normal` で、`last` は残りが 1 のときだけ真。`extend` が真（前のラウンドが critical で延長へ進む）なら `kind: extension`・`last: True`。通常の枠が 0 で再開で `retry_used` が 0 なら `kind: retry`・`last: True`。止まったラウンドが延長で延長の枠が残れば `kind: extension`
 - `ending`
-  - 事後条件: 最後でないラウンドは、修正かテストの修正が入れば None（`changes_required` のまま次へ）、入らずテストが通れば `converged`。最後のラウンドは `PreFix.STOP` なら `max_rounds`、critical で修正が入れば None（延長へ）、critical でなく修正が入りテストが通り自己レビューがあれば `signed_off`、自己レビューが無ければ `errored`、修正が入らずテストが通れば `converged`。テストが `failed` のままなら `test_failed`
+  - 事後条件: 次のとおり
+    - 最後でないラウンド: 修正かテストの修正が入れば None（`changes_required` のまま次へ）、入らずテストが通れば `converged`
+    - 最後のラウンド: `PreFix.STOP` なら `max_rounds`。critical で修正が入れば None（延長へ）。critical でなく、修正が入りテストが通り、自己レビューがあれば `signed_off`、自己レビューが無ければ `errored`。修正が入らずテストが通れば `converged`
+    - テストが `failed` のままなら `test_failed`
 
 ### 異常系の処理
 
@@ -283,7 +286,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | `ending` | 修正の前の判定が `TEST` で、テストの修正が入った | 修正の入ったラウンドとして扱う（収束にしない） |
 
 - 繰り返しの終わる条件: `drive._drive_rounds` は `next_slot` が None を返すか、`ending` が終わり方を返したときに止まる。`next_slot` は枠の数から決まるので、1 つの実行の総数は通常の枠と延長の枠と再開の枠（1）の和を超えない
-- 承認の場で決定 4 の切り替え先が選ばれたときは、`plan` と `next_slot` の 2 つだけを変える（通し番号 1 の延長の枠と `retry` を 0 にする）
+- 設計の承認で、決定 4 の切り替え先（設計文書の「設計の承認で確かめること」の 1 行目）が選ばれたときに限り、`plan` と `next_slot` の 2 つだけを変える（通し番号 1 の延長の枠と `retry` を 0 にする）
 
 ### 内部のデータと定数
 
@@ -336,7 +339,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 
 - `merged_since`
   - 事前条件: `start` は HEAD の祖先。`base` は `--base`（`--follow-base` なら PR の今のマージ先）を取得したコミット
-  - 事後条件: `b = merge-base(head, base)` が `start` の祖先なら、`MergedDiff.text` は `<start>..<head>` の差分で、`tree` は None。祖先でなければ `git merge-tree --write-tree --name-only --no-messages <start> <b>` のツリーから HEAD への差分で、衝突したファイルは `<start>..<head>` の差分に置き換え、`unknown` にそのファイルの塊の HEAD の行の範囲を持つ
+  - 事後条件: `b = merge-base(head, base)` が `start` の祖先なら、`MergedDiff.text` は `<start>..<head>` の差分で、`tree` は None。祖先でなければ、`git merge-tree --write-tree --name-only --no-messages <start> <b>` のツリーから HEAD への差分である。衝突したファイルは `<start>..<head>` の差分に置き換え、`unknown` にそのファイルの塊の HEAD の行の範囲を持つ
   - 副作用: `git merge-base`・`git merge-tree`・`git diff` の起動（作業場所と index は変えない）
 
 ### 異常系の処理
@@ -540,7 +543,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | `CiPort` | 型（Protocol: `check_runs(sha) -> list[dict]`・`failed_tests(checks) -> FailedTests`） | `round_ci.py` | — |
 | `CiInput` | 型（`failed: tuple[str, ...]`・`tests: tuple[str, ...]`・`files: tuple[str, ...]`） | `round_ci.py` | — |
 
-テストのチェックの名前は、プランの値 `tests` と同じく既定で空である（`contracts/templates/params.json`。プロジェクトの設定から埋める経路は無い）。空のときは、失敗した必須のチェックをすべて「テスト以外」として名前だけを修正担当へ渡し、`failed_tests_of` は呼ばない。
+テストのチェックの名前は、プランの値 `tests` と同じく既定で空である（`contracts/templates/params.json`。プロジェクトの設定から埋める経路は無い）。この設計では、空のときは、失敗した必須のチェックをすべて「テスト以外」として名前だけを修正担当へ渡し、`failed_tests_of` は呼ばない。
 
 ### 既存の部品の再利用
 
@@ -743,7 +746,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | `_parked_reason` | `leftover_decide.py` | 変更（責務） | 今のまま | `PARKED_BASE`・`PARKED_UNKNOWN` の理由を返す |
 
 - `blame_lines` の副作用: `git blame` の起動（ファイルごとに 1 回）
-- `drive._origins` は、範囲が前の head からの差分のラウンドだけで呼び、`blame_lines` の結果を `rounds[-2]["fixes"]` と照らして `fix`・`change`・`earlier`・`unknown` に分け、`record["origins"]` に数を書く
+- `drive._origins` は、レビューの範囲が前のラウンドの head からの差分であるラウンドだけで呼ぶ。`blame_lines` の結果を `rounds[-2]["fixes"]` と照らして、設計文書の決定 10 の 4 つ（`fix`・`change`・`earlier`・`unknown`）に分け、`record["origins"]` に数を書く
 
 ### 異常系の処理
 
