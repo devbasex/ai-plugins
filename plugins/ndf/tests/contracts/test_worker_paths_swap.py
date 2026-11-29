@@ -212,6 +212,55 @@ def test_short_write_of_the_record_stops_before_the_swap(workdir, monkeypatch):
     assert _leftovers(d) == ["f"]
 
 
+@pytest.mark.parametrize("with_data", [False, True])
+def test_record_cut_in_the_inode_line_is_dropped_only_when_tracked(workdir, tmp_path, with_data):
+    # 短い書き込みで inode の行が切れた記録は、入れ替えの前に止まったものなので、受け持ちの一覧で NDF が作ったと
+    # 確かめられ、`data` が無いか切れた行の指す inode なら、打ち直したときに片付ける（PR 4831 r14-3・r14-4・r14-5）
+    d, _ = workdir
+    locks = tmp_path / "locks"
+    left = d / worker_paths_swap.recovery_dirname("f")
+    left.mkdir(mode=0o700)
+    cut = b"1"
+    if with_data:
+        (left / "data").write_bytes(b"")
+        cut = f"{(left / 'data').stat().st_dev} {(left / 'data').stat().st_ino}".encode()[:-1]
+    (left / "record").write_bytes(b"ndf-replace-unchanged 1\nf\n" + cut)
+    with worker_paths.open_workdir(d) as wd:
+        with worker_paths_swap.swap_lock(wd, "f", locks) as guard:
+            assert worker_paths_swap.interrupted_swap(wd, "f", guard=guard).kind == "unknown"
+        assert left.is_dir()
+        _marked_by_killed_run(wd, locks, "f", left)
+        with worker_paths_swap.swap_lock(wd, "f", locks) as guard:
+            assert worker_paths_swap.interrupted_swap(wd, "f", guard=guard) is None
+    assert _leftovers(d) == []
+    assert _leftovers(locks) == []
+
+
+def test_short_write_keeps_the_failure_when_the_cleanup_also_fails(workdir, monkeypatch):
+    # 短い書き込みの後に片付けも落ちたら、短い書き込みのほうを上げ、片付けの失敗と残ったディレクトリを添える（PR 4831 r14-1）
+    d, _ = workdir
+    (d / "f").write_text("前", encoding="utf-8")
+    real_write, real_unlink = os.write, os.unlink
+
+    def short(fd, data):
+        return real_write(fd, bytes(data)[:-1] if bytes(data).startswith(b"ndf-replace-unchanged") else data)
+
+    def unlink(path, *, dir_fd=None):
+        if path == "record":
+            raise PermissionError(13, "Permission denied")
+        return real_unlink(path, dir_fd=dir_fd)
+
+    monkeypatch.setattr(worker_paths_swap.os, "write", short)
+    monkeypatch.setattr(worker_paths_swap.os, "unlink", unlink)
+    left = d / worker_paths_swap.recovery_dirname("f")
+    with worker_paths.open_workdir(d) as wd, pytest.raises(worker_paths_swap.RecordIncomplete) as e:
+        worker_paths_swap.replace_unchanged(wd, "f", "前".encode(), "後")
+    assert e.value.path == left / "record"
+    behind = worker_paths_swap.left_behind(e.value)
+    assert behind is not None and behind.path == left and isinstance(behind.error, PermissionError)
+    assert (d / "f").read_text(encoding="utf-8") == "前"
+
+
 def _left_swapped(d: Path, monkeypatch) -> Path:
     """入れ替えた直後に止まった残りを作り、その復旧用のディレクトリを返す。"""
     (d / "f").write_text("前", encoding="utf-8")
@@ -408,8 +457,9 @@ def test_swap_lock_reads_the_record_once_and_keeps_a_truncated_one(workdir, tmp_
     locks = tmp_path / "locks"
     left = d / worker_paths_swap.recovery_dirname("f")
     left.mkdir(mode=0o700)
-    (left / "record").write_bytes(b"ndf-replace-unchanged 1\nf\n1 2")
     (left / "data").write_text("利用者の中身", encoding="utf-8")
+    # 切れた inode の行が `data` の inode を指さない（`data` は NDF が作った準備中の出力と確かめられない）
+    (left / "record").write_bytes(b"ndf-replace-unchanged 1\nf\n" + f"{(left / 'data').stat().st_dev + 1} 2".encode())
     real = worker_paths_swap._read_plain
     reads = []
 

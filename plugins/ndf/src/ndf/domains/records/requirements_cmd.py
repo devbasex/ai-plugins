@@ -92,13 +92,28 @@ def _stops() -> Iterator[None]:
         raise _Stop("precondition", f"{exc.name} を安全に読み書きできない（{exc.kind}）。権限を直して打ち直す") from None
     except worker_paths_swap.RecordIncomplete as exc:
         # 短い書き込みは権限でなく、空き容量やファイルの大きさの上限で起きる。権限を直しても打ち直しは通らない
-        raise _Stop("precondition", f"{exc.strerror}。記録を書き切れず、計画は更新していない。{_SPACE_HINT}") from None
+        raise _Stop("precondition", f"{exc.strerror}。記録を書き切れず、計画は更新していない。{_SPACE_HINT}{_left_note(exc)}") from None
     except OSError as exc:
+        # 書き込みの失敗には、書けなかったファイルのパスが付く（`worker_paths_swap` が付ける）
         if exc.errno in _SPACE_ERRNOS:
-            raise _Stop("precondition", f"書き切れない: {exc}。{_SPACE_HINT}") from None
-        raise _Stop("precondition", f"読み書きできない: {exc}。権限を直して打ち直す") from None
+            raise _Stop("precondition", f"書き切れない: {exc}。{_SPACE_HINT}{_left_note(exc)}") from None
+        raise _Stop("precondition", f"読み書きできない: {exc}。権限を直して打ち直す{_left_note(exc)}") from None
     except worker_paths.EntryError as exc:
         raise _Stop("precondition", f"読み書きできない: {exc}。権限を直して打ち直す") from None
+
+
+def _left_note(exc: OSError) -> str:
+    """書き込みの失敗の後に片付けられず残った復旧用のディレクトリがあれば、その場所と片付けの失敗を知らせる文（無ければ空）。
+
+    次の `stamp` が残りを片付けるので、利用者がするのは、そのディレクトリを消せる状態に戻すことだけである。
+    """
+    left = worker_paths_swap.left_behind(exc)
+    if left is None:
+        return ""
+    return (
+        f"。あわせて、復旧用のディレクトリ {left.path} を片付けられなかった（{left.error}）。"
+        "打ち直すと NDF が片付けるので、そのディレクトリの中を消せる権限に戻してから打ち直す"
+    )
 
 
 def _stopped(exc: Exception) -> dict[str, Any]:

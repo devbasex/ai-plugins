@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import os
+import re
 import stat
 from pathlib import Path
 
@@ -327,6 +329,48 @@ def test_stamp_points_at_the_free_space_when_the_record_is_cut_short(plain: Path
     assert e.value.kind == "precondition" and "空き容量" in e.value.detail and "権限" not in e.value.detail
     assert (plain / PLAN).read_text(encoding="utf-8") == _plan()
     assert not (plain / "issues" / worker_paths_swap.recovery_dirname("issue-7-plan.md")).exists()
+
+
+def test_stamp_keeps_both_failures_when_the_cleanup_after_a_short_write_fails(plain: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 短い書き込みの後に片付けも落ちたら、容量の案内と書けなかった記録のパスに、残ったディレクトリの場所を添える。
+    # 消せる状態に戻して打ち直すと、NDF が残りを片付けて計画を更新する（PR 4831 r14-1・r14-2・r14-3・r14-4）
+    left = plain / "issues" / worker_paths_swap.recovery_dirname("issue-7-plan.md")
+    real_write, real_unlink = os.write, os.unlink
+    inode_line = re.compile(rb"[0-9]+ [0-9]+\n")
+    # inode の行の書き込みだけを短くし、記録の削除だけを落とす
+    monkeypatch.setattr(os, "write", lambda fd, text: real_write(fd, text[:4] if inode_line.fullmatch(bytes(text)) else text))
+
+    def unlink(path, *, dir_fd=None):
+        if path == "record":
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return real_unlink(path, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+    with pytest.raises(requirements_cmd._Stop) as e:
+        _stamp_plain(plain)
+    detail = e.value.detail
+    assert e.value.kind == "precondition" and "空き容量" in detail
+    assert str(left / "record") in detail and f"復旧用のディレクトリ {left} を片付けられなかった" in detail
+    assert sorted(p.name for p in left.iterdir()) == ["record"]
+    assert (plain / PLAN).read_text(encoding="utf-8") == _plan()
+    monkeypatch.setattr(os, "write", real_write)
+    monkeypatch.setattr(os, "unlink", real_unlink)
+    _stamp_plain(plain)
+    assert not left.exists()
+    assert "受け入れ条件のハッシュ値: #7=" in (plain / PLAN).read_text(encoding="utf-8")
+
+
+def test_stamp_names_the_file_it_could_not_write_for_lack_of_space(plain: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 容量の不足で書けなかったときは、書けなかったファイルのパスを添える（ホームと作業場所が別のファイルシステムでも直す先が分かる。PR 4831 r14-2）
+    def full(fd, data, offset):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(os, "pwrite", full)
+    with pytest.raises(requirements_cmd._Stop) as e:
+        _stamp_plain(plain)
+    assert e.value.kind == "precondition" and "空き容量" in e.value.detail
+    assert "swap-" in e.value.detail and ".lock" in e.value.detail
+    assert (plain / PLAN).read_text(encoding="utf-8") == _plan()
 
 
 def test_stamp_lock_place_does_not_follow_the_state_variables(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

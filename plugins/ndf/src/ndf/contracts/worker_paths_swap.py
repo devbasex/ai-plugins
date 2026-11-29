@@ -11,6 +11,7 @@ import errno
 import fcntl
 import hashlib
 import os
+import re
 import stat
 from collections.abc import Iterator
 from pathlib import Path
@@ -43,11 +44,13 @@ from ndf.contracts.worker_paths_open import exchange as _exchange
 __all__ = [
     "ContentChanged",
     "InterruptedSwap",
+    "LeftBehind",
     "RecordIncomplete",
     "SwapBusy",
     "SwapGuard",
     "drop_interrupted",
     "interrupted_swap",
+    "left_behind",
     "lock_name",
     "recovery_dirname",
     "replace_unchanged",
@@ -59,16 +62,53 @@ __all__ = [
 _RECORD = "record"
 _HEADER = b"ndf-replace-unchanged 1\n"
 _PARTS = frozenset({_RECORD, "data"})
+# 短い書き込みで切れた inode の行（`<デバイス> <inode>` の先頭部分で、改行の前まで）
+_INODE_PREFIX = re.compile(rb"[0-9]+( [0-9]*)?")
 
 
 class RecordIncomplete(OSError):
     """復旧用のディレクトリの記録を書き切れなかった（短い書き込み）。入れ替えへ進まず、計画は読んだときのまま。
 
     空き容量やファイルの大きさの上限（クォータ・`ulimit -f`）でも起きるので、呼び手は権限の失敗と分けて案内する。
+    `path` は書き切れなかった記録のパスで、どのファイルシステムの容量か上限を直せばよいかを知らせるために持つ。
     """
 
-    def __init__(self, written: int, wanted: int) -> None:
-        super().__init__(errno.EIO, f"復旧用のディレクトリの記録を書き終えられない（{written}/{wanted} バイト）")
+    def __init__(self, written: int, wanted: int, path: Path) -> None:
+        super().__init__(errno.EIO, f"復旧用のディレクトリの記録 {path} を書き終えられない（{written}/{wanted} バイト）")
+        self.path = path
+
+
+class LeftBehind(NamedTuple):
+    """書き込みの失敗の後に片付けられず残った復旧用のディレクトリ（`path`）と、片付けの失敗（`error`）。"""
+
+    path: Path
+    error: OSError
+
+
+# 書き込みの失敗（OSError）に、片付けの失敗を添える属性の名前
+_LEFT_ATTR = "ndf_left_behind"
+
+
+def left_behind(exc: BaseException) -> Optional[LeftBehind]:
+    """`replace_unchanged` が上げた書き込みの失敗に、片付けられず残った復旧用のディレクトリが添えてあれば返す。"""
+    left = getattr(exc, _LEFT_ATTR, None)
+    return left if isinstance(left, LeftBehind) else None
+
+
+@contextlib.contextmanager
+def _naming(path: Path) -> Iterator[None]:
+    """中の `OSError` にファイルの名前が無ければ、`path` を名前に付けて上げ直す（errno と、errno ごとの例外の型は変えない）。
+
+    `write`・`pwrite` の失敗は名前を持たないので、容量の不足を案内するときに、どこの容量を直せばよいかを示せないためである。
+    """
+    try:
+        yield
+    except RecordIncomplete:
+        raise
+    except OSError as exc:
+        if exc.filename is not None or exc.errno is None:
+            raise
+        raise OSError(exc.errno, exc.strerror, str(path)) from exc
 
 
 class ContentChanged(EntryError):
@@ -129,26 +169,31 @@ def _swap_into_name(wd: WorkDir, name: str, read: _Read, data: bytes, guard: Opt
     作る順は、ディレクトリ → `guard` の受け持ちの一覧 → 記録（先頭行と名前）→ `data` → 記録に `data` の inode の行 → 中身 → 入れ替え である。
     記録に inode の行が無い、または `data` が記録の inode のままなら、入れ替えの前か戻した後なので、打ち直したときに
     準備した出力として消せる（`interrupted_swap`）。
+    書き込みが失敗（`OSError`）した後の片付けも失敗したときは、書き込みの失敗を上げ、片付けの失敗と残ったディレクトリを
+    添える（`left_behind`）。片付けの失敗で置き換えると、呼び手は容量や上限の不足を案内できないためである。
     """
     tmp = recovery_dirname(name)
-    os.mkdir(tmp, 0o700, dir_fd=wd.fd)
+    folder = wd.path / tmp
+    with _naming(folder):
+        os.mkdir(tmp, 0o700, dir_fd=wd.fd)
     tmp_fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=wd.fd)
-    published = False
     owned: Optional[os.stat_result] = None
     kept_error: Optional[RetiredKept] = None
     try:
         owned = _tmp_owned(tmp, tmp_fd)
         if guard is not None:
             guard.track(owned)
-        _write_record(tmp_fd, _record_head(name), create=True)
-        fd = os.open("data", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=tmp_fd)
+        _write_record(tmp_fd, _record_head(name), create=True, at=folder / _RECORD)
+        with _naming(folder / "data"):
+            fd = os.open("data", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=tmp_fd)
         try:
             ours = os.fstat(fd)
-            _write_record(tmp_fd, _inode_line(ours), create=False)
+            _write_record(tmp_fd, _inode_line(ours), create=False, at=folder / _RECORD)
         except BaseException:
             os.close(fd)
             raise
-        _fill_data(wd, fd, name, data, read.st)
+        with _naming(folder / "data"):
+            _fill_data(wd, fd, name, data, read.st)
         try:
             _exchange(tmp_fd, "data", wd.fd, name)
             outcome = _verify_swapped(wd, tmp_fd, name, read, ours)
@@ -163,14 +208,32 @@ def _swap_into_name(wd: WorkDir, name: str, read: _Read, data: bytes, guard: Opt
             raise kept_error from ContentChanged(name)
         if outcome == "swapped_back":
             raise ContentChanged(name)
-        published = True
-    finally:
-        # 一時の名前 `data` は、公開できたときは外れた古い inode、戻したときは新しい inode を指すので、どちらも片付けで消す。
+    except BaseException as exc:
+        # 一時の名前 `data` は、戻したときは新しい inode を指すので片付けで消す。
         # 外れた側を残すとき（`kept_error`）はディレクトリを消さずに記述子だけを閉じる
         if kept_error is None:
-            _clean_swap_dir(wd, tmp_fd, tmp, owned, published=published)
+            _clean_after_failure(wd, tmp_fd, tmp, owned, exc)
         else:
             os.close(tmp_fd)
+        raise
+    # 公開できたときの一時の名前 `data` は外れた古い inode を指すので、片付けで消す
+    _clean_swap_dir(wd, tmp_fd, tmp, owned, published=True)
+
+
+def _clean_after_failure(wd: WorkDir, tmp_fd: int, tmp: str, owned: Optional[os.stat_result], failure: BaseException) -> None:
+    """入れ替えの前か戻した後に失敗したときに、復旧用のディレクトリを片付ける。
+
+    失敗が書き込みの失敗（`OSError`。短い書き込みの `RecordIncomplete` を含む）で、片付けも `OSError` で落ちたら、
+    片付けの失敗と残ったディレクトリのパスを `failure` に添えて戻る（呼び手は `failure` を上げ直す）。
+    ほかの失敗の後に片付けが落ちたときは、これまでどおり片付けの失敗を上げる。
+    """
+    if not isinstance(failure, OSError):
+        _clean_swap_dir(wd, tmp_fd, tmp, owned, published=False)
+        return
+    try:
+        _clean_swap_dir(wd, tmp_fd, tmp, owned, published=False)
+    except OSError as cleanup:
+        setattr(failure, _LEFT_ATTR, LeftBehind(wd.path / tmp, cleanup))
 
 
 def recovery_dirname(name: str) -> str:
@@ -209,10 +272,12 @@ class SwapGuard:
     ディレクトリ（実行の途中に利用者が作ったものなど）は受け持たず、消さない。
     """
 
-    def __init__(self, wd: WorkDir, name: str, fd: int) -> None:
+    def __init__(self, wd: WorkDir, name: str, fd: int, path: Optional[Path] = None) -> None:
         self._wd = wd
         self._name = name
         self._fd = fd
+        # ロックのファイルのパス。一覧を書けなかったときに、どこの容量か上限を直せばよいかを知らせるために持つ
+        self._path = path
         self._mine = _parse_marks(_read_fd(fd))
 
     def track(self, st: os.stat_result) -> None:
@@ -283,8 +348,9 @@ class SwapGuard:
         return {key} if _same_inode(_lstat_or_none(self._wd, dirname), st) else set()
 
     def _save(self) -> None:
-        os.ftruncate(self._fd, 0)
-        os.pwrite(self._fd, b"".join(f"{dev} {ino}\n".encode("ascii") for dev, ino in sorted(self._mine)), 0)
+        with _naming(self._path) if self._path is not None else contextlib.nullcontext():
+            os.ftruncate(self._fd, 0)
+            os.pwrite(self._fd, b"".join(f"{dev} {ino}\n".encode("ascii") for dev, ino in sorted(self._mine)), 0)
 
 
 def _parse_marks(data: bytes) -> set[tuple[int, int]]:
@@ -332,7 +398,7 @@ def swap_lock(wd: WorkDir, name: str, locks: Path) -> Iterator[SwapGuard]:
         # 一覧を読めずに落ちたら None のままで、ロックのファイルを消さない（前の実行の一覧を次の実行へ残す）
         guard: Optional[SwapGuard] = None
         try:
-            guard = SwapGuard(wd, name, fd)
+            guard = SwapGuard(wd, name, fd, place.path / lock)
             guard.settle()
             yield guard
         finally:
@@ -384,20 +450,21 @@ def _inode_line(st: os.stat_result) -> bytes:
     return f"{st.st_dev} {st.st_ino}\n".encode("ascii")
 
 
-def _write_record(tmp_fd: int, text: bytes, *, create: bool) -> None:
-    """復旧用のディレクトリの記録を作る（`create`）か、行を足す。1 回の `write` で書く。
+def _write_record(tmp_fd: int, text: bytes, *, create: bool, at: Path) -> None:
+    """復旧用のディレクトリの記録（パスは `at`）を作る（`create`）か、行を足す。1 回の `write` で書く。
 
     書けた長さが `text` に足りなければ `RecordIncomplete` を上げ、入れ替えへ進まない（呼び手の後始末が準備中の出力として消す）。
     短い書き込みのまま入れ替えると、後始末の前に止まったとき、打ち直しても途中で切れた記録として止まり続けるためである。
     """
     flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC | (os.O_CREAT | os.O_EXCL if create else os.O_APPEND)
-    fd = os.open(_RECORD, flags, 0o600, dir_fd=tmp_fd)
-    try:
-        written = os.write(fd, text)
-        if written != len(text):
-            raise RecordIncomplete(written, len(text))
-    finally:
-        os.close(fd)
+    with _naming(at):
+        fd = os.open(_RECORD, flags, 0o600, dir_fd=tmp_fd)
+        try:
+            written = os.write(fd, text)
+        finally:
+            os.close(fd)
+    if written != len(text):
+        raise RecordIncomplete(written, len(text), at)
 
 
 def _clean_swap_dir(wd: WorkDir, tmp_fd: int, tmp: str, owned: Optional[os.stat_result], *, published: bool) -> None:
@@ -510,6 +577,8 @@ def interrupted_swap(wd: WorkDir, name: str, *, guard: Optional[SwapGuard] = Non
     ただし記録が先頭行を書き終えていない（空を含む）ときは、NDF が作ったと記録から分からないので、ディレクトリの inode が
     `guard` の受け持ちの一覧にあるときだけ消し、無ければ `unknown` にする。
     記録の inode の行があり、`data` が無いか記録の inode のまま（入れ替えの前か戻した後に止まった）。
+    inode の行が短い書き込みで切れていて、ディレクトリの inode が `guard` の受け持ちの一覧にあり、`data` が無いか、
+    `data` の inode の行が切れた行で始まる（短い書き込みの後の片付けが終わらなかった）。
     `data` が記録の inode と違えば、入れ替えで外れた計画なので `swapped` で返す。オーナーが違う・リンク・記録が無い・
     記録が読めない・記録とほかの名前があるなど、NDF が作った形と確かめられなければ、何も消さずに `unknown` で返す。
     中身の無いディレクトリも、作ったのが NDF か利用者かを見分ける記録が無いので `unknown` にする。NDF の実行が
@@ -568,6 +637,9 @@ def _left_state(fd: int, parts: set[str], head: bytes, *, tracked: bool) -> Lite
     `prepared` は入れ替えの前か戻した後（`data` は準備した出力か無い）、`swapped` は入れ替えで外れた計画が `data` にある。
     記録が NDF の先頭行を書き終えていない（空を含む）ときは、作ったのが NDF か利用者かを記録から見分けられないので、
     ディレクトリの inode が受け持ちの一覧にある（`tracked`）ときだけ `prepared` にする。
+    inode の行が改行で終わらない（短い書き込みで切れた）ときは、入れ替えは inode の行を書き終えてから行うので、
+    `data` は無いか準備中の出力で、失う編集は無い。受け持ちの一覧で NDF が作ったと確かめられ、`data` が無いか、
+    `data` の inode の行が切れた行で始まるときだけ `prepared` にする。
     """
     record = _read_plain(fd, _RECORD)
     if not parts <= _PARTS or record is None:
@@ -579,7 +651,15 @@ def _left_state(fd: int, parts: set[str], head: bytes, *, tracked: bool) -> Lite
         complete = record == head
         return "prepared" if head.startswith(record) and (complete or "data" not in parts) else "unknown"
     line = record[len(head) :]
-    if not record.startswith(head) or not line.endswith(b"\n") or line.count(b"\n") != 1:
+    if not record.startswith(head):
+        return "unknown"
+    if not line.endswith(b"\n"):
+        # `data` があるときは、その inode の行が切れた行で始まるときだけ NDF が作った準備中の出力とみなす
+        if not tracked or not _INODE_PREFIX.fullmatch(line):
+            return "unknown"
+        cut = _lstat_at(fd, "data")
+        return "prepared" if cut is None or (stat.S_ISREG(cut.st_mode) and _inode_line(cut).startswith(line)) else "unknown"
+    if line.count(b"\n") != 1:
         return "unknown"
     data_st = _lstat_at(fd, "data")
     if data_st is None or line == _inode_line(data_st):
