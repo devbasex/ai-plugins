@@ -375,7 +375,7 @@ contracts/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `snapshot_of` | 回答を記録したレーンの作業が `answered` に無く、`deliveries` にある | `ndf lanes answered` だけで回答したレーンの作業は `answered` に残る。`delivery_failed` が開いていても `answered` に戻らない | — |
+| `snapshot_of` | 回答を記録したレーンの作業が `answered` に無く、`deliveries` にある | 今あるコマンド `ndf lanes answered` だけで回答したレーンの作業は `answered` に残る。`delivery_failed` が開いていても `answered` に戻らない | — |
 | `merged_rows` | マージの記録があるスプリントを返す | 先送り（`deferred`）だけなら返さず、`release-merge` の成功の後は返す。開発ループのレーンの作業は返さない | — |
 | `deliver` | 質問が開いているラッパーには `ndf relay answer` が 1 回、そうでなければ起動し直しが 1 回出る | 開いた質問のあるラッパーを起動し直さない | 異常系の表の `deliver` の行ごと |
 | `order` | 後の側のレーンに `rule` 付きの `lane_changed` が書かれ、知らせが閉じる | 効くレーンが無い知らせは、理由付きで閉じるだけ | 輪になる組は何も書かない |
@@ -518,7 +518,7 @@ contracts/
 | --- | --- | --- | --- | --- | --- | --- |
 | `advance_assembly` | プランのステップが止まった | `assemble` の失敗・CI の失敗・worker の失敗・読み手役の確認の不一致 | `ports.plan_result` の `status` が `ok` でない | 止める（`release_stuck` を開く） | `release_stuck` のリクエスト。中身に止まったステップと理由 | オーガナイザーが理由を直して閉じると、次の観測で組み立て直す |
 | `advance_assembly` | 設定を読めない | `.ndf/project.json` が無い・形が違う | `ports.strategy` の例外 | 既定値で続ける（組み立ての対象でないとして何もしない） | `ndf lanes status` の `warnings` に 1 行 | 今の手順のままオーガナイザーが進める |
-| `cleanup` | ブランチの先頭が記録の HEAD と違う | ほかの人がコミットを積んだ | `ports.branch_head` と記録の比較 | 止める（削除しない） | 組み直しの前なら `release_stuck`、`rejected` の後なら `release_leftover`。中身にブランチ名・記録の HEAD・今の HEAD | オーガナイザーが「残ったブランチの扱い」を行って閉じる |
+| `cleanup` | ブランチの先頭が記録の HEAD と違う | ほかの人がコミットを積んだ | `ports.branch_head` と記録の比較 | 止める（削除しない） | 組み直しの前なら `release_stuck`、`rejected` の後なら `release_leftover`。中身にブランチ名・記録の HEAD・今の HEAD | オーガナイザーが、設計書の「まとめたリリース」の「残ったブランチの扱い」を行って閉じる |
 | `cleanup` | PR がマージ済み | 承認のコメントで先にマージされた | `ports.pull` の状態 | 既定値で続ける（削除しない。片付いたとして返す） | 無し | — |
 | `cleanup` | ブランチが既に無い | 手で削除した | `ports.branch_head` が None | 既定値で続ける（片付いたとして返す） | 無し | — |
 | `advance_settle` | マージの起動か CD が失敗 | workflow の失敗・承認が古い | `ports.pull` と workflow の結果 | 止める（`release_stuck` を開く。`release_ready` は開いたまま） | `release_stuck` のリクエスト | 閉じると、次の観測で `merge` から進め直す。マージ済みなら `record` へ進む |
@@ -925,7 +925,7 @@ contracts/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `decide` | 処理の手順の表の行ごと | `ask_failures` が上限の 1 つ手前では `forward`、上限で `ask_stalled` | — |
-| `Wrapper._on_wait_like` | 失敗した質問を次の見回りで打ち直す | 止まった後に成功すると、リクエストが 1 件だけできる | 上限の後も子が動いていれば落ちる |
+| `Wrapper._on_wait_like` | 失敗した質問を次の見回りで打ち直す | 止まった後に成功すると、リクエストが 1 件だけできる | 上限の後も子が動いていれば、テストが落ちる |
 | `Wrapper._on_ask_stalled` | 状態が止まりで、理由に保存した質問のパスがある | 外のオーガナイザーのレーンでは停止の知らせが 1 件書かれる | 異常系の表の行 |
 | `write_answer`・`_answer` | 同じ ID の質問が開いていれば書く | — | ID が違う・質問が無い・ラッパーが動いていないは `no_question` |
 | `Wrapper._on_answer` | 回答の 1 行を最初の入力に、同じ会話の起動が 1 回出る | — | 続けられなければ `answer.json` を消し、質問を残す |
