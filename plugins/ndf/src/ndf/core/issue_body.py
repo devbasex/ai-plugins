@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -18,7 +18,7 @@ from filelock import FileLock, Timeout
 
 from ndf import identity
 from ndf.adapters.git import Git
-from ndf.adapters.github import GitHub
+from ndf.adapters.github import BODY_FIELDS, GitHub
 from ndf.contracts import limits
 
 
@@ -39,8 +39,23 @@ class GitHubBodies:
     def read(self, number: int) -> str:
         return self.hub.issue_body(number).body
 
+    def read_many(self, numbers: Iterable[int]) -> dict[int, Optional[str]]:
+        """番号ごとの本文を 1 回の GraphQL のクエリ（`github.graphql-batch` 件ごと）でまとめて読む。
+
+        返す辞書は渡した番号の順に並べる。Issue でも PR でもない・本文が文字列でない番号は None。照会の失敗は `GitHubError`。
+        """
+        wanted = [int(n) for n in numbers]
+        got = self.hub.nodes(wanted, "issueOrPullRequest", BODY_FIELDS)
+        return {n: _body_of(got.get(n)) for n in wanted}
+
     def write(self, number: int, body: str) -> None:
         self.hub.rest("PATCH", f"/repos/{self.hub.repo}/issues/{int(number)}", {"body": body})
+
+
+def _body_of(node: object) -> Optional[str]:
+    """照会の節点の本文。節点が無い・本文が文字列でなければ None。"""
+    body = node.get("body") if isinstance(node, dict) else None
+    return body if isinstance(body, str) else None
 
 
 class Rewritten(NamedTuple):

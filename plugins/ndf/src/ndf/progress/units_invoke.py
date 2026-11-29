@@ -29,7 +29,7 @@ from ndf.adapters import github, github_pulls
 from ndf.adapters.git import HEADS, Git, GitError, mask_urls
 from ndf.cli import ndf_command
 from ndf.contracts import facts, result, worker_paths
-from ndf.core import branch_strategy, json_pointer, requirements_docs, route
+from ndf.core import branch_strategy, issue_body, json_pointer, requirements_docs, route
 from ndf.core.issue_docs import plan_issues
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import inputs_decide
@@ -323,8 +323,7 @@ def _read_units(g: Git, remote: str, plans: Sequence[PlanDoc], issues: Sequence[
         counts = {n: len(docs[n].criteria) for n in issues}
         digests = {n: docs[n].criteria_digest for n in issues}
     else:
-        hub = github.GitHub(g.remote_repo(remote), github.client())
-        bodies = hub.nodes(issues, "issueOrPullRequest", github.BODY_FIELDS)
+        bodies = issue_body.GitHubBodies(github.GitHub(g.remote_repo(remote), github.client())).read_many(issues)
         counts = {n: _body_count(bodies[n]) for n in issues}
     try:
         return lineup(plans, counts, issues, digests)
@@ -332,10 +331,9 @@ def _read_units(g: Git, remote: str, plans: Sequence[PlanDoc], issues: Sequence[
         raise UnitsStopped("invalid", "実装計画のレビューの単位を読めない: " + "; ".join(exc.reasons)) from None
 
 
-def _body_count(node: Mapping[str, Any]) -> int:
+def _body_count(body: Optional[str]) -> int:
     """Issue の本文の受け入れ条件の数（`legacy-refactor` の数え方）。本文が無ければ 0。"""
-    body = node["body"] if "body" in node else None
-    return len(inputs_decide.criteria(body)) if isinstance(body, str) else 0
+    return len(inputs_decide.criteria(body)) if body is not None else 0
 
 
 def _unit_ci(project: Mapping[str, Any], branch: str) -> dict[str, Any]:
@@ -852,11 +850,11 @@ def _all_recorded(ctx: Context) -> None:
     run_mark = _run_of(ctx.run)
     issues = sorted({int(n) for n in ctx.run.inputs["issues"]})
     docs = _requirements(Git(ctx.sprint), ctx.remote, issues, ctx.sprint)
-    got = github.GitHub(ctx.repo, github.client()).nodes(issues, "issueOrPullRequest", github.BODY_FIELDS)
+    got = issue_body.GitHubBodies(github.GitHub(ctx.repo, github.client())).read_many(issues)
     left: list[str] = []
     for issue in issues:
         doc = docs[issue]
-        body = got[issue]["body"] if issue in got and isinstance(got[issue].get("body"), str) else ""
+        body = got[issue] or ""
         table = inputs_decide.read_tables(body).get((run_mark, doc.path))
         counted = inputs_decide.counted(table, [(c.number, c.digest) for c in doc.criteria])
         left += [f"#{issue}:{c.number}" for c in doc.criteria if c.number not in counted]

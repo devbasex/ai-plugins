@@ -1,7 +1,7 @@
-"""Issue の本文をまとめて読む 3 つの呼び出し元の、今の振る舞いの固定（I-001: `GitHubBodies.read_many` へ寄せる前）。
+"""Issue の本文をまとめて読む 3 つの呼び出し元の、今の振る舞いの固定（I-001: `GitHubBodies.read_many` へ寄せた後も保つ）。
 
 `acceptance.read_bodies`・`units_invoke._read_units`（`legacy-refactor`）・`units_invoke._all_recorded` は、それぞれ
-`GitHub.nodes(issues, "issueOrPullRequest", BODY_FIELDS)` を 1 回打ち、本文が読めない番号を別々に扱う。寄せた後もこの扱いを保つ。
+`GitHubBodies.read_many` で `GitHub.nodes(issues, "issueOrPullRequest", BODY_FIELDS)` を 1 回打ち、本文が読めない番号を別々に扱う。
 """
 
 from __future__ import annotations
@@ -124,13 +124,15 @@ def test_legacy_units_count_the_criteria_of_each_body_and_count_unreadable_bodie
     assert hub["hub"].calls == [("nodes", ([3, 4, 5], "issueOrPullRequest", github.BODY_FIELDS))]
 
 
-def test_legacy_units_fail_on_a_number_the_batch_does_not_return(monkeypatch, hub):
-    # `GitHub.nodes` は求めた番号を必ず載せるので起きないが、今は番号が無ければ KeyError になる
+def test_legacy_units_count_a_number_the_batch_does_not_return_as_zero(monkeypatch, hub):
+    # `GitHub.nodes` は求めた番号を必ず載せるので起きないが、載らない番号も読めない本文と同じく 0 件に数える
     hub["hub"] = Hub({3: {"body": ""}})
-    monkeypatch.setattr(units_invoke, "lineup", lambda *a: ())
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(units_invoke, "lineup", lambda plans, counts, issues, digests: seen.update(counts=counts) or ())
 
-    with pytest.raises(KeyError):
-        units_invoke._read_units(SimpleNamespace(remote_repo=lambda remote: "o/r"), "r", (), [3, 4], "legacy-refactor", Path("."))
+    units_invoke._read_units(SimpleNamespace(remote_repo=lambda remote: "o/r"), "r", (), [3, 4], "legacy-refactor", Path("."))
+
+    assert seen == {"counts": {3: 0, 4: 0}}
 
 
 def test_units_with_requirements_do_not_read_the_bodies(monkeypatch, hub):

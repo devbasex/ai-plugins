@@ -64,11 +64,11 @@ def read_bodies(cwd: Path, issues: Sequence[int]) -> dict[int, str]:
     """
     if len(issues) == 1:
         return {issues[0]: read_body(cwd, issues[0])}
-    got = _hub(cwd).nodes(issues, "issueOrPullRequest", github.BODY_FIELDS)
-    unread = sorted(n for n in issues if n not in got or not isinstance(got[n].get("body"), str))
+    got = issue_body.GitHubBodies(_hub(cwd)).read_many(issues)
+    unread = sorted(n for n, body in got.items() if body is None)
     if unread:
         raise acc.AcceptanceError(f"Issue {', '.join(f'#{n}' for n in unread)} の本文を読めない")
-    return {n: got[n]["body"] for n in issues}
+    return {n: body for n, body in got.items() if body is not None}
 
 
 def write_body(cwd: Path, issue: int, body: str) -> None:
