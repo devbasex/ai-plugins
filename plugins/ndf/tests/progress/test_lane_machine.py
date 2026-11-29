@@ -544,3 +544,32 @@ def test_cap_reads_the_machine_setting_before_the_env_of_the_relay_hub(monkeypat
     named_cap.write(identity.load().state_dir, None)
     with pytest.raises(named_cap.NamedCapError):
         machine.cap({"NDF_RELAY_MAX_NAMED": "0"})
+
+
+# --- #4575: 同じ計画のレーンだけで上限に達したことを待ちの理由に載せる（決定 6・受け入れ条件 13） -------------------------
+
+
+def test_4575_a_cap_filled_by_the_own_plan_alone_says_it_holds_until_the_cap_is_raised(monkeypatch):
+    """3 レーンが実行中でラッパーが無い計画で上限を 2 にすると、どのレーンの待ちも own_only で、理由に上限を戻すまで解けないと載る。"""
+    _all_listed(monkeypatch)
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True), ("w-c", True)))
+    named_cap.write(identity.load().state_dir, 2)
+    for lane_wrapper in ("w-a", "w-b", "w-c"):
+        got = machine.admitted(own, lane_wrapper, lambda: {}, lambda _held: {"ok": True, "detail": ""}, _place())
+        assert got["waiting"]["own_only"] is True and got["waiting"]["reason"] == machine.RULE
+        assert got["detail"].endswith("（数えた 2 本はどれもこの計画のレーンで、上限を戻すまで解けない）")
+
+
+def test_4575_a_lane_of_another_plan_in_the_count_is_not_own_only(monkeypatch):
+    _all_listed(monkeypatch)
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True)))
+    named_cap.write(identity.load().state_dir, 2)
+    got = machine.admitted(own, "w-a", lambda: {"o-a": _row()}, lambda _held: {"ok": True, "detail": ""}, _place())
+    assert "own_only" not in got["waiting"] and "上限を戻すまで" not in got["detail"]
+
+
+def test_4575_an_unreadable_list_does_not_say_own_only():
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True)))
+    named_cap.write(identity.load().state_dir, 1)
+    got = machine.admitted(own, "w-a", lambda: None, lambda _held: {"ok": True, "detail": ""}, _place())
+    assert got["waiting"]["reason"] == machine.OBSERVE and "own_only" not in got["waiting"]

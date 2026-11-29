@@ -18,7 +18,10 @@
 - 一覧は登録簿の行に加え、登録簿に無く錠を持つラッパーも `registered: false` で載せる（ハブが数えるラッパーをすべて載せる）
 - 起動が「起動した」を返すのは、ラッパーの錠が取られ、tmux のセッションが残っているときだけ（#2563）
 - ラッパーの保存先（プラグインの `bin/ndf`）が無ければ、理由と打ち直しのコマンドを返す（#2583）
-- バージョンの違うラッパーが動いていれば起動しない（3341-2。`hub_decide.mixed`）
+- バージョンの違うラッパーが動いていれば起動しない（3341-2。`hub_decide.mixed`）。バージョンが未記録の今のバージョンの保存先のラッパーは
+  起動の途中のこともあるので、記録を短く待ってから判定する（`registry.version_mix`。#4575 の決定 7）
+- 登録簿に行が無いか席が空の続きの起動は、`items` に `{"refusal": "no-seat", "name"}` を載せて断る。頼む側は起動の許可を通して
+  打ち直す（#4575 の決定 6）
 - 再起動の結果に、待ちを抱えた実行の一覧（`ndf plan pending`）を載せる（docs/specifications/ndf-rebuild.md の決定 86）
 - リクエストには頼んだ側の導入（プラグインの根とバージョン）を載せ、起動・再起動はリレーハブ自身ではなくその導入の
   `bin/ndf` とバージョンで行う（#3909。更新前に起動したコマンドがリレーハブでも、新しい導入を選んだ頼みを旧版で起動しない）。
@@ -280,8 +283,7 @@ def spawn(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     registry.wrapper_dir(ctx.state_dir, name)  # 名前の形を tmux を起動する前に確かめる（違えば RegistryError）
     target = name in names or ctx.tmux.has(name)
     # 置き換えでは対象を除いてバージョンの混在を判定する（対象だけが旧版なら置き換えで直る）
-    others = [r for r in running if r.name != name] if replacing else running
-    refused = _refused(hub_decide.mixed(ctx.version, others), "precondition")
+    refused = _mixed(ctx, name if replacing else None)
     if refused is not None:
         return refused
     if target and not replacing:
@@ -344,13 +346,20 @@ def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, r
 
     席を書く前のバージョンが書いた行（`seat` のキーが無い）は、役と計画が要求と同じなら通し、起動の後に席を書く。更新の前から実行中の行の
     続き（回答の後の next・/goal の入れ直し・中止）を断らないためである。頼む側は実行中の行を読んでから続きの起動を打つ。
+
+    行が無いか席が空で断るときは `items` に `no-seat` の項目を載せ、頼む側に起動の許可を通した打ち直しを促す。別の席を持つ行は、
+    項目なしで断る（#4575 の決定 6）。
     """
     entry = entries.get(name)
     if entry is not None and "seat" not in entry and all(entry.get(k) == req.get(k) for k in ("role", "plan")):
         return None
     if entry is None or entry.get("seat") != seat:
         held = None if entry is None else entry.get("seat")
-        return Outcome(False, f"{name} の席 {seat} は登録簿に無い（登録簿の席: {held}）。--seated を外して上限の判定を受ける", "refused")
+        # 行が無いか席が空なら、頼む側は起動の許可を通して打ち直す（#4575 の決定 6）。別の席を持つ行は項目なしで断る
+        items = [{"refusal": named_cap.NO_SEAT, "name": name}] if not held else []
+        return Outcome(
+            False, f"{name} の席 {seat} は登録簿に無い（登録簿の席: {held}）。--seated を外して上限の判定を受ける", "refused", items
+        )
     return None
 
 
@@ -376,10 +385,10 @@ def restart(ctx: Context, name: str) -> Outcome:
     if entry is None:
         return Outcome(False, f"{name} は登録簿に無い。spawn で起動する", "invalid")
     running = registry.all_running(ctx.state_dir, ctx.environ)
-    others = [r for r in running if r.name != name]
-    refused = _refused(hub_decide.mixed(ctx.version, others), "precondition")
+    refused = _mixed(ctx, name)
     if refused is not None:
         return refused
+    # 対象の稼働とレーン数は、対象を除く前の一覧で判定する（除いた一覧では動いている対象を止めずに起動してしまう）
     target = any(r.name == name for r in running)
     limit = _max_named(ctx)
     lanes = hub_decide.Lanes(_own_count(running), limit, target)
@@ -425,6 +434,12 @@ def _await_exit(ctx: Context, name: str, running: bool) -> Optional[Outcome]:
         return None
     stopped = stop(ctx, name)
     return None if stopped.ok else stopped
+
+
+def _mixed(ctx: Context, skip: Optional[str]) -> Optional[Outcome]:
+    """置き換え対象 `skip` を除いたバージョンの混在の判定（`registry.version_mix`）。バージョンが未記録のラッパーの記録は、ハブの排他を持ったまま
+    短く待つ（#4575 の決定 7）。断るなら precondition の結果、進めるなら None。"""
+    return _refused(registry.version_mix(ctx.state_dir, ctx.environ, ctx.version, skip, ctx.monotonic, ctx.sleep), "precondition")
 
 
 def _refused(d: hub_decide.Decision, cause: str) -> Optional[Outcome]:
@@ -478,6 +493,8 @@ def _launch(ctx: Context, name: str, entry: Mapping[str, Any], env: Mapping[str,
     refused = _preflight(ctx, name, entry)
     if refused is not None:
         return refused
+    # 前の起動の状態ファイルを消す。残すと、起動したばかりのラッパーが書くまで前回のバージョンが読める（#4575 の決定 7）
+    (registry.wrapper_dir(ctx.state_dir, name) / registry.STATE_FILE).unlink(missing_ok=True)
     ndf = identity.entrypoint(ctx.plugin_root)
     cwd = _workdir(ctx, entry)
     args = [str(a) for a in entry.get("args") or []]  # noqa: NDF501 利用者の入力: 引数が無ければ claude の既定

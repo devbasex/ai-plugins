@@ -40,7 +40,6 @@ from ndf.domains.relay import (
     account_decide,
     account_registry,
     accounts,
-    hub_decide,
     install,
     launch_inputs,
     launch_target,
@@ -79,6 +78,8 @@ MAJOR_CHANGED_INSTALL_LINE = (
     f"{{root}}/bin/{identity.FINAL_NAME} relay install を打ってから claude を打ち直す"
 )
 NO_UPDATE_REASON = "同じ会話を続ける手では更新しない"
+# 錠を取った直後に書く状態の理由（セグメントはまだ無い。#4575 の決定 7）
+STARTING_REASON = "錠を取った。バージョンの混ざりを確かめる"
 # 停止で次のセグメントを保留したときに一度だけ端末へ出す 1 行（カットポイントの案内「ndf-relay: の 1 行が出たら従う」が待つ行）
 HALT_LINE = f"ndf-relay: 次のセグメントを起動しない（{STOP_REASON}）。このまま続けるか、/exit する"
 NO_CWD = "作業ディレクトリ {cwd} が無い"
@@ -313,9 +314,11 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         with signals.held(self.dir / registry.LOCK_FILE, 0) as got:
             if not got:
                 return Ended("refused", f"{self.s.name} のラッパーは既に動いている")
-            others = [r for r in registry.all_running(self.s.state_dir, self.s.environ) if r.name != self.s.name]
-            mix = hub_decide.mixed(self.s.version, others)
+            # ほかのラッパーを確かめる前に自分のバージョンを書き、同時に起動したラッパーに旧い NDF と読ませない（#4575 の決定 7）
+            self._write_state("running", STARTING_REASON)
+            mix = registry.version_mix(self.s.state_dir, self.s.environ, self.s.version, self.s.name, self.clock, time.sleep)
             if not mix.ok:
+                self._write_state("stopped", mix.reason)
                 return Ended("precondition", mix.reason)
             try:
                 with wrapper_winsize.following(lambda: None if self.section is None else self.section.child):

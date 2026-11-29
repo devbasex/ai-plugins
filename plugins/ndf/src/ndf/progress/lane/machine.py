@@ -118,8 +118,11 @@ def admit(total: int, cap: int) -> bool:
     return total + 1 <= cap
 
 
-def waiting(reason: str, got: Optional[Count], cap: Optional[int]) -> dict[str, Any]:
-    """起動せずに待たせた起動の結果（耐久ワークフローは失敗に数えない）。排他の待ちは数えていないので数と上限が null。"""
+def waiting(reason: str, got: Optional[Count], cap: Optional[int], own_only: bool = False) -> dict[str, Any]:
+    """起動せずに待たせた起動の結果（耐久ワークフローは失敗に数えない）。排他の待ちは数えていないので数と上限が null。
+
+    `own_only` が真（上限に当たり、数えたレーンがどれも自分の計画のもの）なら、本体に `own_only` を載せ、理由に上限を戻すまで
+    解けないことを足す。ほかの計画や手で起動した会話を止めても解けないことを、理由の文だけで分かるようにする（#4575 の決定 6）。"""
     total = got.total if got is not None else None
     body = {"reason": reason, "machine_lanes": total, "cap": cap, "unreadable": list(got.unreadable) if got is not None else []}
     detail = {
@@ -127,15 +130,20 @@ def waiting(reason: str, got: Optional[Count], cap: Optional[int]) -> dict[str, 
         LOCK: "マシンの起動の排他を取れないので、次の読み直しまで起動を待つ",
         OBSERVE: f"ラッパーの一覧を読めず、自分の計画の稼働中のレーン {total} 本にこのレーンを足すと上限 {cap} を超えるので起動を待つ",
     }[reason]
+    if own_only and reason == RULE:
+        body["own_only"] = True
+        detail += f"（数えた {total} 本はどれもこの計画のレーンで、上限を戻すまで解けない）"
     return {"ok": False, "waiting": body, "detail": detail}
 
 
-def over_cap(got: Count, limit: int, observed: bool) -> Optional[dict[str, Any]]:
+def over_cap(got: Count, limit: int, observed: bool, own: Collection[str] = ()) -> Optional[dict[str, Any]]:
     """数えた結果 `got` と上限 `limit` から待たせるかを決める。収まれば None、超えれば待たせた起動の結果（`waiting`）。
-    `observed` はラッパーの一覧を読めたか（読めなければ待ちの理由を `OBSERVE` にする）。"""
+    `observed` はラッパーの一覧を読めたか（読めなければ待ちの理由を `OBSERVE` にする）。`own` は自分の計画のラッパーの名前で、
+    数えたラッパーがすべてそこにあれば、待ちの理由にそのことを載せる（`waiting` の `own_only`）。"""
     if admit(got.total, limit):
         return None
-    return waiting(RULE if observed else OBSERVE, got, limit)
+    own_only = bool(got.lanes) and set(got.lanes) <= set(own)
+    return waiting(RULE if observed else OBSERVE, got, limit, own_only)
 
 
 def cap(environ: Optional[Mapping[str, str]] = None, state_dir: Optional[Path] = None) -> int:
@@ -317,7 +325,7 @@ def admitted(
             # 一覧を読めなければ、ほかの計画を数えられないので自分の計画の実行中の行だけで決める
             plans, seen = (machine_plans(own, table), table) if table is not None else ([own], {})
             got = count(plans, seen, lane_wrapper)
-            held = over_cap(got, limit, table is not None)
+            held = over_cap(got, limit, table is not None, [name for name, _ in own.lanes])
             if held is not None:
                 return held
             try:

@@ -19,10 +19,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from ndf import identity
-from ndf.contracts import facts
+from ndf.contracts import facts, limits
 from ndf.domains.relay import hub_decide, signals
 
 NAME_RE = signals.NAME_RE
@@ -31,6 +31,8 @@ STATE_FILE = "wrapper.json"
 LOG_FILE = "log.jsonl"
 # リレーハブの保存先（`hub.hub_dir`）の下の登録簿
 REGISTRY_FILE = "registry.json"
+# バージョンを記録していないラッパーの記録を読み直して待つ上限と間隔の設定（#4575 の決定 7）
+VERSION_WAIT = "relay.version-wait"
 
 
 class RegistryError(ValueError):
@@ -127,3 +129,56 @@ def legacy_running(environ: Mapping[str, str]) -> list[hub_decide.Running]:
 
 def all_running(state_dir: Path, environ: Mapping[str, str]) -> list[hub_decide.Running]:
     return running(state_dir) + legacy_running(environ)
+
+
+def settled_versions(
+    read: Callable[[], list[hub_decide.Running]],
+    first: list[hub_decide.Running],
+    major: Optional[str],
+    deadline: float,
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> list[hub_decide.Running]:
+    """混在の判定に渡す、今のバージョンの保存先のラッパーの一覧（#4575 の決定 7）。
+
+    `read` は今のバージョンの保存先のラッパーを読む関数で、`first` は呼び手が待たずに読んだ最初の結果である。メジャーバージョンが
+    `major` と違う記録があれば、読み直さずにバージョンの無いものを除いて返す（断りの理由に、起動の途中の同じバージョンのラッパーを
+    旧い NDF として載せない）。違うものが無くバージョンの無いものがあれば、`deadline`（`clock` の時刻）まで読み直す。どちらも
+    無くなるか期限を過ぎれば、最後の結果をそのまま返す。
+    """
+    interval = limits.value(VERSION_WAIT, "interval")
+    got = first
+    while True:
+        if any(r.version is not None and hub_decide._major(r.version) != major for r in got):
+            return [r for r in got if r.version is not None]
+        if all(r.version is not None for r in got) or clock() >= deadline:
+            return got
+        sleep(interval)
+        got = read()
+
+
+def version_mix(
+    state_dir: Path,
+    environ: Mapping[str, str],
+    version: str,
+    skip: Optional[str],
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> hub_decide.Decision:
+    """バージョンの混在の判定（`hub_decide.mixed`）を、置き換え対象 `skip` を除いて次の順に行う（#4575 の決定 7）。
+
+    1. 旧い NDF 10.x のラッパーがあれば、待たずに断る
+    2. 今のバージョンの保存先を待たずに 1 回読み、`settled_versions` でバージョンが未記録のラッパーの記録を `relay.version-wait` の秒まで待つ
+
+    ハブとラッパー自身が同じ順で判定する。置き換え対象を除いた一覧は混在の判定だけに使い、対象の稼働とレーン数は呼び手が除く前の
+    一覧で判定する。
+    """
+    legacy = [r for r in legacy_running(environ) if r.name != skip]
+    if legacy:
+        return hub_decide.mixed(version, legacy)
+
+    def read() -> list[hub_decide.Running]:
+        return [r for r in running(state_dir) if r.name != skip]
+
+    deadline = clock() + limits.seconds(VERSION_WAIT)
+    return hub_decide.mixed(version, settled_versions(read, read(), hub_decide._major(version), deadline, clock, sleep))

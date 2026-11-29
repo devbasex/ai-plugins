@@ -27,6 +27,8 @@
   レーンが動き出したらリクエストを閉じる（#2585）
 - 最後の行が終わったレーンのラッパーがまだ動いていれば止める（#3173）。止められなければリクエスト（中身の `kind` は
   `halt_failed`）で知らせる
+- 登録簿に席が無い続きの起動（手で起動したレーンなど）は、リレーハブが `no-seat` で断る。行を始める起動と同じ起動の許可を通して、
+  席の指定を外して打ち直す。上限に当たれば起動の待ちで、「起動に失敗した」のリクエストを開かない（#4575 の決定 6）
 - 行を始める起動は、マシン全体のプランの本数の上限（`ndf.progress.lane.machine`。#2999）に収まるときだけ打つ。
   マシンの起動の排他の中で、同じマシンで動いているレーンのプランの本数を数えてから起動し、収まらなければその読み直しでは
   起動せずに待たせる（起動の失敗に数えない）
@@ -296,17 +298,24 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
     except launch.Unsupported as exc:
         return {"ok": False, "final": True, "detail": str(exc)}
 
-    def go(held: tuple[str, ...] = (), seated: bool = False) -> dict[str, Any]:
+    def go(held: tuple[str, ...] = (), seated: bool = False, chosen: Path | None = None) -> dict[str, Any]:
         # 前の行を終えた conductor のラッパーも同じ名前で残るので、置き換えて起動する。止めるのはハブが上限を判定した後（#3989 の決定 7）。
         # `held` は起動の許可が数えた、実行中の行を持つレーン（ラッパーの生死を問わない。ハブが動いているラッパーとの和集合を数える。決定 3）
-        return launch.replace(spec["repo"], spec["plan"], lane_name, Path(spec["cwd"]), first, launch.Seat(seat, seated, held))
+        return launch.replace(spec["repo"], spec["plan"], lane_name, Path(spec["cwd"]), first, launch.Seat(seat, seated, held, chosen))
 
-    if act.continues:
-        # 動いているレーンの続き（中止・回答の後の next・/goal の入れ直し）は、行を始めた起動の席を使い、上限で待たせない
-        return go(seated=True)
     wrapper = launch.wrapper_name(spec["repo"], spec["plan"], lane_name)
     where = machine.PlanPlace(spec["plan_id"], spec["cwd"], spec["plan"])
-    return machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where)
+    if not act.continues:
+        return machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where)
+    # 動いているレーンの続き（中止・回答の後の next・/goal の入れ直し）は、行を始めた起動の席を使い、上限で待たせない
+    chosen = launch.installed_entry(Path(spec["cwd"]))
+    got = go(seated=True, chosen=chosen)
+    if not got.get("no_seat"):
+        return got
+    # 登録簿に席が無い（手で起動したレーンなど）。起動の許可（レーン数の上限の判定）を通して、席の指定を外して打ち直す。導入先は
+    # 選び直さない（#4575 の決定 6）。上限に当たれば起動の待ちで、失敗に数えない
+    retried = machine.admitted(own, wrapper, lambda: launch.wrappers(), lambda held: go(held, chosen=chosen), where)
+    return {**retried, "no_seat": True}
 
 
 def write_report(conn: Any, plan_id: str, notice: Report) -> str | None:
