@@ -1302,9 +1302,6 @@
       "meaning": "課題のまとまりごとのスプリントを作業として並べる JSON の計画（形はスキーマ sprint-plan.schema.json）。計画全体の目標を goal に書き、各作業に対象の課題・触る場所・先に終わる作業を書く。並列開発計画のレーンが名前で指すか単独で ndf lanes init・start に渡し、作成の時点で作業がレーンの行へ展開される",
       "code": "sprint_plan",
       "source": "",
-      "deprecated": [
-        "実行計画"
-      ],
       "pending_source": "issues/issue-4550-design.md"
     },
     {
@@ -1313,9 +1310,6 @@
       "meaning": "計画の保存先のリポジトリに置き、同時に進めるレーンの一覧と、レーンに共通の決まりを書く JSON の計画（形はスキーマ parallel-plan.schema.json。レーンは別のリポジトリでもよい）。オーガナイザーが読む。名前（計画名）を持つ",
       "code": "parallel_plan",
       "source": "",
-      "deprecated": [
-        "並列の計画"
-      ],
       "pending_source": "issues/issue-4550-design.md"
     },
     {
