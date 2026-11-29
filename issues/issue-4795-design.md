@@ -179,7 +179,15 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 | `release.cd.merge_on` | 起動のしかた | `present` が返すもの |
 | --- | --- | --- |
 | `approval_comment` | 承認の証跡のコメントで workflow が起動し、マージする | `outputs.merger` が `workflow`。会話のセッションは何も打たない |
-| `dispatch`（既定） | 会話のセッションが承認の記録の後に workflow を起動する | `outputs.merger` が `workflow_dispatch`。承認の後のマージのコマンドは `ndf release-steps dispatch-merge --repo <ベースリポジトリ> --pr <番号> --approval <回答の正本のコメントの ID>` である（下の「`present` と `answer` の結果」） |
+| `dispatch` | 会話のセッションが承認の記録の後に workflow を起動する。workflow は、この設計で更新したテンプレート（`approval` の入力を宣言する）である | `outputs.merger` が `workflow_dispatch`。承認の後のマージのコマンドは `ndf release-steps dispatch-merge --repo <ベースリポジトリ> --pr <番号> --approval <回答の正本のコメントの ID>` である（下の「`present` と `answer` の結果」） |
+| 書かない（`release.cd` はある） | これまでどおり、承認の後に `step=merge` を手で起動する。workflow は更新の前のテンプレートかもしれない | `outputs.merger` が `workflow_dispatch`。`next` は返さない。会話のセッションは、`release-workflow.md` の手順 4 のとおり `gh workflow run <cd.workflow> -f step=merge -f pr=<番号>` を自分で打つ（`approval` の入力を送らない） |
+
+**従来のテンプレートからの移行**: これまでの導入手順は、テンプレートを利用先の `.github/workflows/` へコピーさせていた。NDF を更新しても、コピー済みの workflow に `approval` の入力は足されない。GitHub は宣言に無い入力を受けると起動の要求を拒むので、更新の前の workflow へ `dispatch-merge` が `approval` を送ると、承認を記録した後のマージへ進めない。そこで、この設計では、`approval` を送るかを宣言の `merge_on: dispatch` だけで決める。
+
+- `merge_on` を書かない設定は、更新の前のテンプレートとみなし、`dispatch-merge` を返さない。会話のセッションは、これまでの手動の起動（`approval` を送らない）でマージを進める。この場合は同じ承認での起動の重なりを防げないが、これまでと同じ振る舞いである
+- 移行の手順は次の 2 つで、この順に行う。(1) 利用先の workflow を、この設計で更新したテンプレートで置き換える（`approval` の入力・`run-name`・`concurrency` が入る）。(2) `.ndf/project.json` の `release.cd` に `merge_on: dispatch` を書く。順を逆にすると、(1) までの間 `dispatch-merge` が拒まれる
+- `release-workflow.md` の手順 4 と、テンプレートの説明に、この 2 つの手順を書く。NDF の更新の変更履歴の「移行の手順」にも載せる
+- 試験では、`release.cd` があり `merge_on` を書かない設定で、`present` と承認の `answer` が `outputs.merger: workflow_dispatch` を返し、`next` に `dispatch-merge` を返さないことを確かめる
 
 - `dispatch-merge` は、この設計で足すサブコマンドである。マージ先の設定の `cd.workflow` を起動する要求（REST の `POST /repos/{repo}/actions/workflows/{workflow}/dispatches`）を、同じ承認に対して 1 回だけ送る。`gh workflow run` を直接返さないのは、結果 JSON のコマンドの先頭が `ndf` に限られる（`result.schema.json` の `command`）ためである。会話のセッションが打つ CLI は 1 回で、`gh workflow run` を打つ場合と回数は変わらない
 - この要求は、起動する workflow のファイルを読むブランチ（`ref`）を必須とする（[GitHub REST API](https://docs.github.com/ja/rest/actions/workflows#create-a-workflow-dispatch-event) ）。`ref` には、ベースリポジトリの既定のブランチを使う。利用者が手で起動していた `gh workflow run` も、`--ref` を省くと既定のブランチを使うためである。既定のブランチの名前は、設定を読む `branch_file` の照会に `defaultBranchRef { name }` を載せて同じ要求で得る（`branch_file_with`）。照会の回数は増えない
@@ -208,8 +216,8 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 - 省くと、各コマンドは作業場所の `origin` からリポジトリを解決する。`origin` がフォークの作業場所では、フォークの同じ番号の PR を参照し、上流の PR への承認を記録できず、承認した上流の PR もマージしない
 - `answer` と `answer --resume` も、受けた `--repo` を、自分が返すコマンドへそのまま引き継ぐ
 - 試験では、作業場所の `origin` をフォークにし、`present --repo <上流>` が返すすべてのコマンドが上流のリポジトリを指すことと、それを打つと上流の PR に正本と写しが書かれることを確かめる
-- 既定を `dispatch` にするのは、利用先向けのテンプレートがこの起動のしかただからである。ai-plugins は自分の `.ndf/project.json` に `approval_comment` を書く
-- 設定のスキーマ（`contracts/schemas/ndf-settings/project.schema.json`）に値を足し、`release-workflow.md` の手順 4 と、テンプレートの説明に、どちらの値を書くかを足す
+- `merge_on` に既定の値を置かないのは、コピー済みの workflow が `approval` の入力を宣言しているかを、NDF が宣言の外から知れないためである（「従来のテンプレートからの移行」）。ai-plugins は自分の `.ndf/project.json` に `approval_comment` を書く
+- 設定のスキーマ（`contracts/schemas/ndf-settings/project.schema.json`）に、既定を持たない値として足し、`release-workflow.md` の手順 4 と、テンプレートの説明に、どちらの値を書くかを足す
 
 ### 提示のコメント
 
@@ -301,14 +309,14 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 | 回答の手順で承認しない（`approval.via: review`・`merge.actor: human`） | `OK` | 今の値（回答の手順でない値） | `review`・`human` | — | 無し | 無し |
 | 質問を出した（新しく提示した） | `GATE` | 回答の手順の値 | `workflow`・`workflow_dispatch`・`ndf_ci_merge` | — | `approved`・`rejected` | 無し（マージのコマンドは `answer` の結果が返す） |
 | 既存の回答が承認で、I4 が写しを要求し、その写しが欠けている（主体が `ndf_ci_merge`） | `OK` | 回答の手順の値 | `ndf_ci_merge` | `approved` | 無し | 写しを補うコマンド |
-| 既存の回答が承認で、写しがあるか要らない | `OK` | 回答の手順の値 | 上と同じ値のどれか | `approved` | 無し | `merger` が `workflow_dispatch`・`ndf_ci_merge` ならマージのコマンド。`workflow` なら無し |
+| 既存の回答が承認で、写しがあるか要らない | `OK` | 回答の手順の値 | 上と同じ値のどれか | `approved` | 無し | `merger` が `ndf_ci_merge` か、`workflow_dispatch` で `merge_on: dispatch` ならマージのコマンド。`workflow` なら無し |
 | 既存の回答が却下 | `OK` | 回答の手順の値 | 上と同じ値のどれか | `rejected` | 無し | 却下の写しが欠けているか、PR がキューにある（照会の `isInMergeQueue` が真）なら、却下への `answer --resume`。どちらでもなければ無し |
 
 `answer`（`--resume` を含む）は、次のとおりに返す。
 
 | 場合 | 結果の種別 | `outputs.state` | `outputs.merge_approval` | `next` |
 | --- | --- | --- | --- | --- |
-| 承認を記録した（写しを書いた・既にある・要らない） | `OK` | `approved` | `written`・`already`・`not_required` | `merger` が `workflow_dispatch`・`ndf_ci_merge` ならマージのコマンド |
+| 承認を記録した（写しを書いた・既にある・要らない） | `OK` | `approved` | `written`・`already`・`not_required` | `merger` が `ndf_ci_merge` か、`workflow_dispatch` で `merge_on: dispatch` ならマージのコマンド |
 | 却下を記録した | `OK` | `rejected` | `written`・`already`・`not_required` | 無し |
 | 正本を書き、写しの投稿に失敗した | `stopped`（`TrailError`） | — | `failed` | 写しを補うコマンド |
 | 却下の正本を書き、キューから外す要求に失敗した | `stopped`（`TrailError`） | — | 写しの結果（`written`・`already`・`not_required`・`failed`） | 却下への `answer --resume`。`outputs.dequeue` は `failed` |
@@ -509,7 +517,7 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
 3. `answer`（`--resume` を含む）か手順 1 の `present` が `OK` で、`outputs.state` が `approved` のときだけ、`outputs.merger` で分けて進める。`rejected` のときと、止まったときは、マージのコマンドを打たない
    - この条件を手順に置くのは、`ndf ci merge` が承認の要らない判定（届け先が手動の行だけで、本番へ自動で反映されない）では証跡を読まずにマージするためである（`ci_cli.py` の `_approved_by`）。却下の写しを書いても、手順 3 を打てばマージされる
    - `workflow`: 承認のコメントで workflow がマージするので、何も打たない
-   - `workflow_dispatch`: 結果の `next`（`ndf release-steps dispatch-merge --repo <ベースリポジトリ> --pr <番号> --approval <回答の正本のコメントの ID>`）を打つ。同じ承認で打ち直しても、起動済みの実行があれば起動し直さない（「`dispatch-merge` の打ち直し」）
+   - `workflow_dispatch`: 結果の `next`（`ndf release-steps dispatch-merge --repo <ベースリポジトリ> --pr <番号> --approval <回答の正本のコメントの ID>`）を打つ。同じ承認で打ち直しても、起動済みの実行があれば起動し直さない（「`dispatch-merge` の打ち直し」）。`next` が無ければ（`merge_on` を書かない設定）、`release-workflow.md` の手順 4 のとおり `gh workflow run <cd.workflow> -f step=merge -f pr=<番号>` を打つ（「従来のテンプレートからの移行」）
    - `ndf_ci_merge`: 結果の `next` に入った、次の形のコマンドを打つ。`present` と `answer` が組んで返すので、会話のセッションは引数を組み立てない
 
    ```text
