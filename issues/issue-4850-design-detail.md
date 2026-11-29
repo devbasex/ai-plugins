@@ -89,7 +89,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | `src/ndf/core/route/launch_scripts.py` | 変更 | 既定のレビューの起動から `--state-dir` を外す | — | モジュール `launch_scripts` | 変更: `review_command`。削除: `REVIEW_STATE` |
 | `contracts/templates/impl.json` | 変更 | 差分のレビューのステップをやめ、`review` の成功で未解決のフラグを消す | — | — | ステップ `review`・`review-head`・`head-reviewed`・`resolved` を変更、`review-delta`・`mark-delta-unresolved` を削除 |
 | `contracts/data/review-criteria.json` | 変更 | 修正担当への定型文を置き換える | — | — | キー `fixer_ci_only` を `fixer_tests_by_run` に置き換え、`fixer_test_failed`・`fixer_ci_failed`・`fixer_self_review` を足す |
-| `contracts/domains/locations.json` | 変更 | 状態の保存先の行を足す | — | — | 行 `cross-review-state`（`root: main`・`path: .ndf/cross-review`・`tracked: false`） |
+| `contracts/domains/locations.json` | 変更 | 状態の保存先の行を足す | — | — | 行 `cross-review-state`（`root: main`・`path: .ndf/cross-review`・`tracked: false`。`root: main` は、既定ブランチの worktree（メインディレクトリ）の根を起点にし、どの worktree から読み書きしても同じ位置になる） |
 | `contracts/limits/cross-review.state-keep-days.json` | 新設 | 古い保存先を消すまでの日数（30） | — | — | `count` |
 | `contracts/limits/cross-review.state-lock.json` | 新設 | 状態のロックを待つ上限の秒（900） | — | — | `lock` |
 | `contracts/limits/cross-review.test-fix-attempts.json` | 新設 | テストの修正を試す回数（2） | — | — | `count` |
@@ -271,7 +271,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
     | 通常の枠が残っている | `kind: normal`。`last` は残りが 1 のときだけ真 |
     | `extend` が真（前のラウンドが critical で延長へ進む）で、延長の枠が残っている | `kind: extension`・`last: True` |
     | `extend` が真で、延長の枠を使い切り、予備延長枠が残っている | `kind: reserve`・`last: True` |
-    | 通常の枠が 0 で、再開の起動であり、`retry_used` が 0 | `kind: retry`・`last: True` |
+    | 通常の枠が 0 で、再開の起動であり、下の 2 行（延長か予備延長のラウンドからの再開で、延長の枠か予備延長枠が残る）に当たらず、`retry_used` が 0 | `kind: retry`・`last: True` |
     | 再開の起動で、止まったラウンドが延長か予備延長のラウンドで、延長の枠が残っている | `kind: extension`・`last: True` |
     | 再開の起動で、止まったラウンドが延長か予備延長のラウンドで、延長の枠を使い切り、予備延長枠が残っている | `kind: reserve`・`last: True` |
 
@@ -309,8 +309,8 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | `Slot` | 型（`round: int`・`run: int`・`kind: str`・`last: bool`） | `rounds_decide.py` | — |
-| `Start` | 型（`PENDING`・`FIRST`・`REUSE`・`CONTINUE`・`RESUME`） | `rounds_decide.py` | — |
-| `RunPlan` | 型（`start`・`run`・`normal`・`reserve`・`normal_used`・`extension_used`・`reserve_used`・`retry_used`・`max_rounds`・`stopped_kind`） | `rounds_decide.py` | — |
+| `Start` | 型。設計文書「実行の通し番号と枠」の表の「起動の扱い」に 1 つずつ対応する。`PENDING` は判定待ちのラウンドのやり直し、`FIRST` は最初の実行、`REUSE` は相手役を起動せずに前回の結果を返す起動、`CONTINUE` は続きの実行（終わった後。通し番号を 1 進める）、`RESUME` は同じ実行の再開（途中で止まった後。通し番号を変えない） | `rounds_decide.py` | — |
+| `RunPlan` | 型（`start`・`run`・`normal`・`reserve`・`normal_used`・`extension_used`・`reserve_used`・`retry_used`・`max_rounds`・`stopped_kind`。`stopped_kind` は、`RESUME` のときに止まったラウンドの `kind`） | `rounds_decide.py` | — |
 | `PreFix` | 型（`STOP`・`FIX`・`TEST`） | `rounds_decide.py` | — |
 | `NORMAL`・`EXTENSION`・`RESERVE`・`RETRY` | 定数（`rounds[].kind` の値） | `rounds_decide.py` | — |
 | `CRITICAL` | 定数（重要度の名前） | `contracts/data/review-criteria.json` の重要度の尺度から `criteria_decide` が読む | — |
