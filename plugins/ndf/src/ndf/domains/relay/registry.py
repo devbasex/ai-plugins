@@ -236,3 +236,18 @@ def for_mix(
     if decided(current):
         current = [r for r in current if r.version is not None or r.name == skip]
     return current + legacy
+
+
+def checked_mix(
+    state_dir: Path,
+    environ: Mapping[str, str],
+    version: str,
+    skip: Optional[str],
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> tuple[list[hub_decide.Running], hub_decide.Decision]:
+    """稼働の一覧（`for_mix`）と、`skip` を除いた一覧でのバージョンの混在の判定（`hub_decide.mixed`）。一覧は `skip` も含めて返す
+    （本数の上限の判定と対象の稼働の確認に使う）。"""
+    running = for_mix(state_dir, environ, version, skip, clock, sleep)
+    others = [r for r in running if r.name != skip]
+    return running, hub_decide.mixed(version, others)

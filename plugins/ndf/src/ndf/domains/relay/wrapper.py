@@ -40,7 +40,6 @@ from ndf.domains.relay import (
     account_decide,
     account_registry,
     accounts,
-    hub_decide,
     install,
     launch_inputs,
     launch_target,
@@ -322,9 +321,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
             # ほかのラッパーを確かめる前に自分のバージョンを書き、同時に起動したラッパーに旧い NDF と読ませない。判定を通るまでは
             # `starting` と書き、ハブに起動したと返させない（#4575 の決定 7）
             self._write_state(registry.STARTING, STARTING_REASON)
-            found = registry.for_mix(self.s.state_dir, self.s.environ, self.s.version, self.s.name, self.clock, time.sleep)
-            others = [r for r in found if r.name != self.s.name]
-            mix = hub_decide.mixed(self.s.version, others)
+            _, mix = registry.checked_mix(self.s.state_dir, self.s.environ, self.s.version, self.s.name, self.clock, time.sleep)
             if not mix.ok:
                 self._write_state("stopped", mix.reason)
                 return Ended("precondition", mix.reason)

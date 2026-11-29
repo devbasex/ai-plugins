@@ -313,14 +313,13 @@ def _spawn_admitted(
         registry.wrapper_dir(ctx.state_dir, asked)  # 名前の形を記録を待つ前に確かめる（違えば RegistryError）
     skip = asked if replacing else None
     # 混在の判定・本数の上限・対象の稼働は、記録を待った後の同じ一覧で判定する（#4575 の決定 7）
-    running = registry.for_mix(ctx.state_dir, ctx.environ, ctx.version, skip, ctx.monotonic, ctx.sleep)
+    # 置き換えでは対象を除いてバージョンの混在を判定する（対象だけが旧版なら置き換えで直る）
+    running, mix = registry.checked_mix(ctx.state_dir, ctx.environ, ctx.version, skip, ctx.monotonic, ctx.sleep)
     names = {r.name for r in running}
     name = asked if asked is not None else _next_name(names | set(entries))
     registry.wrapper_dir(ctx.state_dir, name)  # 名前の形を tmux を起動する前に確かめる（違えば RegistryError）
     target = name in names or ctx.tmux.has(name)
-    # 置き換えでは対象を除いてバージョンの混在を判定する（対象だけが旧版なら置き換えで直る）
-    others = [r for r in running if r.name != skip]
-    refused = _refused(hub_decide.mixed(ctx.version, others), "precondition")
+    refused = _refused(mix, "precondition")
     if refused is not None:
         return refused
     if target and not replacing:
@@ -424,9 +423,8 @@ def restart(ctx: Context, name: str) -> Outcome:
     if entry is None:
         return Outcome(False, f"{name} は登録簿に無い。spawn で起動する", "invalid")
     # 混在の判定・本数の上限・対象の稼働は、記録を待った後の同じ一覧で判定する（#4575 の決定 7）
-    running = registry.for_mix(ctx.state_dir, ctx.environ, ctx.version, name, ctx.monotonic, ctx.sleep)
-    others = [r for r in running if r.name != name]
-    refused = _refused(hub_decide.mixed(ctx.version, others), "precondition")
+    running, mix = registry.checked_mix(ctx.state_dir, ctx.environ, ctx.version, name, ctx.monotonic, ctx.sleep)
+    refused = _refused(mix, "precondition")
     if refused is not None:
         return refused
     target = any(r.name == name for r in running)
