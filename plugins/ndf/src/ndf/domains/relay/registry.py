@@ -18,10 +18,9 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Optional
-
-import psutil
 
 from ndf import identity
 from ndf.contracts import facts, limits
@@ -132,10 +131,19 @@ def _version(directory: Path) -> Optional[str]:
 
 
 def _writer_alive(pid: Any) -> bool:
-    """状態を書いたラッパーの pid のプロセスがまだあれば真。pid が記録されていなければ確かめられないので真とする。"""
+    """状態を書いたラッパーの pid のプロセスがまだあれば真。pid が記録されていなければ確かめられないので真とする。
+
+    pid は `os.getpid()` で記録したプロセスの ID なので、スレッドの ID と見分ける必要が無い。`kill(pid, 0)` だけで確かめ、
+    `/proc` を読まない（終了処理の途中で pid が残る起動は、呼び手が `stopped` の状態で見分ける）。"""
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return True
-    return psutil.pid_exists(pid)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:  # noqa: NDF401 プロセス: 書いたラッパーは終わっている
+        return False
+    except PermissionError:  # noqa: NDF401 プロセス: ほかの利用者のプロセスとして動いている
+        return True
+    return True
 
 
 def legacy_root(environ: Mapping[str, str]) -> Path:

@@ -502,7 +502,12 @@ def test_a_state_left_by_an_ended_wrapper_gives_no_version_while_the_hub_clears_
     registry.write_state(ended, {"version": "10.9.0", "pid": 111})
     registry.write_state(alive, {"version": "10.9.0", "pid": 222})
 
-    monkeypatch.setattr(registry.psutil, "pid_exists", lambda pid: pid != 111)
+    def kill(pid, sig):
+        assert sig == 0
+        if pid == 111:
+            raise ProcessLookupError(pid)
+
+    monkeypatch.setattr(registry.os, "kill", kill)
     held = [hold_lock(ended / registry.LOCK_FILE), hold_lock(alive / registry.LOCK_FILE)]
     try:
         got = registry.running(state)
