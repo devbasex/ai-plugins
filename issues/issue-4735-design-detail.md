@@ -219,9 +219,11 @@ plugins/ndf/src/ndf/
     1. `git log` の結果から、作業場所で見つからなかった番号ごとに削除の記録の有無を確かめる
     2. 削除の記録が無い番号があれば、履歴の本文を読む前に起点のツリーを一覧にする。一覧は、履歴と同じ環境（`Git.isolated`）で、作業場所で見つからなかった番号のパスをすべて渡して 1 回だけ取る。削除の記録が無い番号の本文は、履歴の本文と同じ最初の読み出しに入れる。履歴で見つかる番号の起点の本文は読まない
     3. 削除直前の本文と比べるツリーを読み、最終版を選ぶ
-    4. 最終版に選ばれなかった番号（このブランチで消した後に戻した、など）が残れば、起点のツリーをまだ一覧にしていないときだけ、その番号のパスで `ls-tree` を 1 回打つ。該当する通常ファイルがあれば、その本文のうちまだ読んでいないものだけを、同じ `cat-file` へ追加で頼む。履歴で読んだ削除直前の内容と同じ id の本文は、読んだ結果を使う
+    4. 削除の記録があるのに最終版に選ばれなかった番号（このブランチで消した後に戻した、など）が残れば、起点のツリーをまだ一覧にしていないときだけ、その番号のパスで `ls-tree` を 1 回打つ。該当する通常ファイルがあれば、その本文のうちまだ読んでいないものだけを、同じ `cat-file` へ追加で頼む。履歴で読んだ削除直前の内容と同じ id の本文は、読んだ結果を使う。削除の記録が無い番号は手順 2 で起点の本文を指定済みなので、この手順では扱わない（指定を二度組み立てないため）
   - 全番号に削除の記録があり、履歴で全番号を解決できれば、`ls-tree` は 0 回で終わる
-  - 比べた案: (1) 履歴を読み終えてから、残った番号の起点の本文を別の `cat-file` で読む案は、履歴と起点の両方を読む照会で `cat-file` の起動が 2 回になる。(2) すべての番号の起点のツリーを履歴の前に読んでまとめる案は、`cat-file` は 1 回で済むが、全部が履歴で見つかる照会でも `ls-tree` が 1 回増え、起点に残る本文を番号の数だけ余分に読み、起点を読めないとその照会も止まる。(3) 削除の記録がある番号の起点の本文も、戻した場合に備えて同じ読み出しで先に読む案は、`cat-file` を 1 回に保てる。しかし、履歴で見つかる番号の起点の本文を照会のたびに読むので、読むバイト数とメモリが増える。この設計は、`cat-file` を開いたまま、選ぶ前と選んだ後に必要な分だけを頼む。そのため (1) の起動も (2) と (3) の余分な読み出しも足さない。代わりに、名前を 1 件ずつ書いて結果を読むので、名前ごとにパイプの往復が 1 回ある（まとめて書くと、git の出力がパイプに溜まって入力を受けなくなり、止まることがあるためである）
+  - 比べた案: (1) 履歴を読み終えてから、残った番号の起点の本文を別の `cat-file` で読む案は、履歴と起点の両方を読む照会で `cat-file` の起動が 2 回になる。(2) すべての番号の起点のツリーを履歴の前に読んでまとめる案は、`cat-file` は 1 回で済むが、全部が履歴で見つかる照会でも `ls-tree` が 1 回増え、起点に残る本文を番号の数だけ余分に読み、起点を読めないとその照会も止まる。(3) 削除の記録がある番号の起点の本文も、戻した場合に備えて同じ読み出しで先に読む案は、`cat-file` を 1 回に保てる。しかし、履歴で見つかる番号の起点の本文を照会のたびに読むので、読むバイト数とメモリが増える。この設計は、`cat-file` を開いたまま、選ぶ前と選んだ後に必要な分だけを頼む。そのため (1) の起動も (2) と (3) の余分な読み出しも足さない。
+  - 名前の送り方: 1 回の読み出しで要る名前は、まとめて `cat-file` の標準入力へ送る。当初は名前を 1 件送るたびに応答を待つ方式にしていたが、名前ごとにパイプの往復が 1 回あり、履歴の本文が多い照会ほど時間がかかるのでやめた。まとめて送ると、git が標準出力のパイプを満たして入力を読まなくなり、書く側と互いに待ち続けることがある。これを防ぐため、送る量がパイプの容量の最小値（`PIPE_BUF`）以下なら、そのまま書く（前の読み出しの応答は読み終えているので、書き込みで止まらない）。それより長ければ、別のスレッドで書きながら、元のスレッドで応答を読む。標準エラーも別のスレッドで読み続け、git が標準エラーのパイプを満たして止まらないようにする
+  - 中断のとき: 読み出しの途中で中断（`KeyboardInterrupt` など）されると、書くスレッドが標準入力を書いている途中で止まっていることがある。この状態で標準入力を閉じようとすると、閉じる処理が書くスレッドの終わりを待ち、照会が終わらない。そのため、中断のときは標準入力を閉じる前に git を終わらせ、書くスレッドと標準エラーを読むスレッドを回収してから、例外をそのまま通す。こうすると `Git.isolated` の一時ディレクトリの後始末まで進む
 
 ### 内部のデータと定数
 
@@ -268,7 +270,7 @@ plugins/ndf/src/ndf/
 | `Starts` | `core/requirements_history.py` | 新設（型） | `NamedTuple(heads: Sequence[str], fallback: Sequence[str] = (), tip: Optional[str] = None)` | 履歴をたどる始点と、読み先のコミット（`tip`） |
 | `final_version` | `core/requirements_history.py` | 新設 | `(touches: Sequence[Touch], parents: Mapping[str, tuple[str, ...]], numbers: frozenset[int], starts: Starts, read: Callable[[Sequence[str]], list[Optional[tuple[str, Any]]]]) -> dict[int, Deleted]` | 設計文書の「消えた要求仕様書の最終版の選び方」の順 1〜3 で、番号ごとに 1 つの削除直前の内容を選ぶ |
 | `branch_deleted` | `core/requirements_history.py` | 新設 | `(git: Git, base: str, numbers: frozenset[int]) -> dict[int, Deleted]` | `<base>..HEAD` で消えた要求仕様書の最終版を番号ごとに返す |
-| `branch_deleted_reading` | `core/requirements_history.py` | 新設 | `(git: Git, base: str, numbers: frozenset[int], also: Callable[[Git, frozenset[int]], Sequence[str]], after: Callable[[Git, frozenset[int]], Sequence[str]] = ...) -> tuple[dict[int, Deleted], dict[str, Optional[tuple[str, Any]]]]` | `branch_deleted` の結果と、`also`・`after` が同じ環境で返す指定のオブジェクトを、`cat-file` の起動 1 回以下で返す。`also` は履歴に削除の記録が無い番号を受け、そうした番号が無ければ呼ばない。`also` の指定は履歴の本文と同じ最初の読み出しに入れる。`after` は最終版に選ばれなかった番号を受け、そうした番号が無ければ呼ばない。`after` の指定のうちまだ読んでいないものは、同じ `cat-file` へ追加で頼む。2 つ目の値は、読んだ `also`・`after` の指定と履歴の本文をすべて含み、同じ指定は 1 回だけ読む。番号のパスへの絞り込みは `final_version` と共有する 1 か所（`_within`）で 1 回だけ行い、`Touch` は絞り込みを通った変更だけに作る |
+| `branch_deleted_reading` | `core/requirements_history.py` | 新設 | `(git: Git, base: str, numbers: frozenset[int], also: Callable[[Git, frozenset[int]], Sequence[str]], after: Callable[[Git, frozenset[int]], Sequence[str]] = ...) -> tuple[dict[int, Deleted], dict[str, Optional[tuple[str, Any]]]]` | `branch_deleted` の結果と、`also`・`after` が同じ環境で返す指定のオブジェクトを、`cat-file` の起動 1 回以下で返す。`also` は履歴に削除の記録が無い番号を受け、そうした番号が無ければ呼ばない。`also` の指定は履歴の本文と同じ最初の読み出しに入れる。`after` は、削除の記録があり、かつ最終版に選ばれなかった番号を受け、そうした番号が無ければ呼ばない。削除の記録が無い番号は `also` が受け持つので `after` には渡さない。`after` の指定のうちまだ読んでいないものは、同じ `cat-file` へ追加で頼む。2 つ目の値は、読んだ `also`・`after` の指定と履歴の本文をすべて含み、同じ指定は 1 回だけ読む。番号のパスへの絞り込みは `final_version` と共有する 1 か所（`_within`）で 1 回だけ行い、`Touch` は絞り込みを通った変更だけに作る |
 | `release_docs` | `core/requirements_history.py` | 新設 | `(git: Git, remote: str, mapping: Mapping[str, Any], numbers: frozenset[int], repo: str) -> list[Doc]` | 対応の記録の配布コミットと PR の head から、配布した要求仕様書を読む |
 
 - `final_version`
@@ -913,7 +915,7 @@ plugins/ndf/src/ndf/
 | `Git.name_status_log` | 同上 | 新設 | `(self, include: Sequence[str], exclude: Sequence[str]) -> list[tuple[str, tuple[str, ...], list[tuple[str, str, str, str]]]]` | `git log` で、範囲のすべてのコミットの（コミット・親・（状態・パス・変更前の blob とモード）の並び）を返す。引数と形式は下の箇条書き |
 | `Git.history_start` | 同上 | 新設 | `(self) -> tuple[bool, Path, str]` | `git rev-parse` 1 回で（浅いか・オブジェクトの保存先・HEAD の SHA）を返す |
 | `Git.objects` | 同上 | 新設 | `(self, *names: str) -> list[Optional[tuple[str, Any]]]` | `git cat-file --batch` 1 回で（種類・中身）を返す。ツリーは名前ごとの（モード・id）の表。`blobs` はこれを呼ぶ |
-| `Git.object_reader` | 同上 | 新設 | `(self) -> ContextManager[Callable[..., list[Optional[tuple[str, Any]]]]]` | `Git.objects` と同じ形で読む関数を返す。何回呼んでも 1 つの `git cat-file --batch` へ追加で頼み、起動は 1 回だけ。1 回も頼まなければ起動しない。前に読んだ結果を見てから次に読むものを決めるときに使う。名前は 1 件ずつ書いて結果を読む |
+| `Git.object_reader` | 同上 | 新設 | `(self) -> ContextManager[Callable[..., list[Optional[tuple[str, Any]]]]]` | `Git.objects` と同じ形で読む関数を返す。何回呼んでも 1 つの `git cat-file --batch` へ追加で頼み、起動は 1 回だけ。1 回も頼まなければ起動しない。前に読んだ結果を見てから次に読むものを決めるときに使う。1 回の呼び出しの名前はまとめて送り、長い入力は別のスレッドで書きながら応答を読む（理由とパイプの詰まりの防ぎ方は、上の「名前の送り方」）。例外で抜けるときは git を終わらせてから例外を通す |
 | `Git.missing_objects` | 同上 | 新設 | `(self, specs: Sequence[str]) -> frozenset[str]` | `git cat-file --batch-check` 1 回で、`missing` と返る指定の集合を返す |
 | `Git.fetch_commits` | 同上 | 新設 | `(self, remote: str, shas: Sequence[str]) -> Completed` | SHA を指定した 1 回の `git fetch` |
 | `read_bytes` | `contracts/worker_paths.py` | 新設 | `(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = False) -> Optional[bytes]` | `read_file` と同じ検査でバイト列を返す（`read_file` はこれを呼んで復号する）。`trusted` が真なら、種類と持ち主を開く前に確かめ、開いた記述子で種類・持ち主・書き込み権限・ACL を確かめる。呼び出し側は先に `check_unshared(wd)` を呼ぶ |

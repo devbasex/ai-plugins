@@ -201,7 +201,7 @@ class _Batch:
         pipe = subprocess.PIPE
         self.proc: subprocess.Popen[bytes] = _launch(subprocess.Popen, list(args), cwd, env, stdin=pipe, stdout=pipe, stderr=pipe)
         self.errors: list[bytes] = []
-        self.ended: Optional[tuple[int, str]] = None
+        self.ended: Optional[int] = None
         self.drain = threading.Thread(target=self._collect, daemon=True)
         self.drain.start()
 
@@ -227,25 +227,51 @@ class _Batch:
         # 前の頼みの応答はすべて読み終えているので、パイプの容量の最小値（`PIPE_BUF`）以下の入力は書き込みで止まらない。
         # それより長い入力は、git が標準出力で止まっても詰まらないように、読むのと並行して別のスレッドで書く
         writer = None
-        if len(data) <= getattr(select, "PIPE_BUF", 512):
-            send()
-        else:
-            writer = threading.Thread(target=send, daemon=True)
-            writer.start()
         out = []
-        for _ in names:
-            got = _batch_entry(stdout)
-            if got is _ENDED:
-                break
-            out.append(got)
+        try:
+            if len(data) <= getattr(select, "PIPE_BUF", 512):
+                send()
+            else:
+                writer = threading.Thread(target=send, daemon=True)
+                writer.start()
+            for _ in names:
+                got = _batch_entry(stdout)
+                if got is _ENDED:
+                    break
+                out.append(got)
+        except BaseException:
+            # 読み出しの途中の中断（KeyboardInterrupt など）。書き込みのスレッドが標準入力のロックを持ったまま、git の
+            # 標準出力の読み出しを待って止まっていることがあるので、入力を閉じる前に git を終わらせてスレッドを回収する
+            self.abort(writer)
+            raise
         if writer is not None:
             writer.join()
         if failure or len(out) < len(names):
             raise self._failure()
         return out
 
-    def _finish(self) -> tuple[int, str]:
-        """入力を閉じて、残りの出力を捨てて git の終わりを待ち、（終了コード・標準エラー）を返す。2 回目からは同じ値を返す。"""
+    def abort(self, writer: Optional[threading.Thread] = None) -> None:
+        """git を終わらせ、書き込みと標準エラーのスレッドを回収してパイプを閉じる。例外は送らない。中断のときに使う。"""
+        if self.ended is not None:
+            return
+        self.proc.kill()
+        # git が終わると書き込みは失敗（`BrokenPipeError`）で戻り、標準エラーは終わりまで読める
+        if writer is not None:
+            writer.join()
+        self.ended = self.proc.wait()
+        self.drain.join()
+        for stream in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except OSError:
+                pass
+
+    def _finish(self) -> int:
+        """入力を閉じて、残りの出力を捨てて git の終わりを待ち、終了コードを返す。2 回目からは同じ値を返す。
+
+        標準エラーは読み続けるだけで、復号は誤りを作るとき（`_stderr`）に行う。
+        """
         if self.ended is not None:
             return self.ended
         assert self.proc.stdin is not None and self.proc.stdout is not None
@@ -255,22 +281,24 @@ class _Batch:
             pass
         # 途中で止まった読み出しの残りを読み捨てる（git が標準出力への書き込みで止まらないように）
         self.proc.stdout.read()
-        returncode = self.proc.wait()
+        self.ended = self.proc.wait()
         self.drain.join()
-        self.ended = returncode, b"".join(self.errors).decode("utf-8", "replace")
         return self.ended
+
+    def _stderr(self) -> str:
+        return b"".join(self.errors).decode("utf-8", "replace")
 
     def _failure(self) -> GitError:
         """git が途中で終わったときの誤り。"""
-        return _failed(self.args, *self._finish())
+        return _failed(self.args, self._finish(), self._stderr())
 
     def close(self) -> None:
         """git を閉じる。終了コードが 0 でなければ `GitError`（途中で終わって誤りを送った後は、もう送らない）。"""
         if self.ended is not None:
             return
-        returncode, stderr = self._finish()
+        returncode = self._finish()
         if returncode != 0:
-            raise _failed(self.args, returncode, stderr)
+            raise _failed(self.args, returncode, self._stderr())
 
 
 def sha_matches(expected: str, actual: str) -> bool:
@@ -517,7 +545,8 @@ class Git:
         """`objects` と同じ形で読む関数を返す。何回呼んでも 1 つの `cat-file --batch` へ追加で頼み、起動は 1 回だけ。
 
         前に読んだ結果を見てから次に読むものを決めるときに使う。1 回の呼び出しの `names` はまとめて送り、応答を 1 件ずつ
-        待たない。1 回も呼ばなければ起動しない。抜けるときに git を閉じ、終了コードが 0 でなければ `GitError`。
+        待たない。1 回も呼ばなければ起動しない。抜けるときに git を閉じ、終了コードが 0 でなければ `GitError`。例外で抜けるときは
+        git を終わらせてから例外をそのまま通す。
         """
         batch: Optional[_Batch] = None
 
@@ -531,9 +560,13 @@ class Git:
 
         try:
             yield read
-        finally:
+        except BaseException:
+            # 中断や呼び出し側の誤りで抜けるときは、終わりを待たずに git を終わらせる（外側の一時ディレクトリの後始末まで進めるため）
             if batch is not None:
-                batch.close()
+                batch.abort()
+            raise
+        if batch is not None:
+            batch.close()
 
     def blobs(self, *names: str) -> list[Optional[bytes]]:
         """blob の元のバイト列を、何件でも git を 1 回だけ起動して `names` の順に返す。無い・blob でないものは None。"""
