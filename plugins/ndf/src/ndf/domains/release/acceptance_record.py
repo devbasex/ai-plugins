@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
@@ -134,6 +135,19 @@ def build_map(hub: GitHub, rec: record_decide.Record, release: Optional[Pull], c
 def trusted_comments(hub: GitHub, number: int) -> list[tuple[Authored, bool]]:
     """PR `number` のコメント（古い順）と、書き手を信用するか。"""
     return [(c, hub.trusts(c)) for c in hub.comments(number)]
+
+
+def saved_targets(path: str) -> Optional[dict[int, str]]:
+    """保存した `records` の出力（結果 JSON か、その `outputs`）の Issue ごとの確認対象のハッシュ値。対応の記録が無ければ None。
+
+    読めなければ `OSError`・`ValueError`、形が違えば `KeyError`・`TypeError`・`ValueError`。"""
+    with open(path, encoding="utf-8") as f:
+        got = json.load(f)
+    outputs = got["outputs"] if isinstance(got, dict) and isinstance(got.get("outputs"), dict) else got
+    rows = outputs.get("acceptance_targets") if isinstance(outputs, dict) else None
+    if not isinstance(rows, list):
+        return None
+    return {int(r["issue"]): str(r["target"]) for r in rows}
 
 
 def read_map(hub: GitHub, pr: int, version: str, unit: Optional[str]) -> AcceptanceMap:

@@ -82,6 +82,47 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "acceptance prune",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--issue": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "閉じた Issue（繰り返せる）"
+        },
+        "--release": {
+          "type": "integer",
+          "description": "リリース記録の PR。その対応の記録のコピーと同じ表を消し、ほかはコメントへ残してから消す（--version と一緒に）"
+        },
+        "--version": {
+          "type": "string",
+          "description": "--release のリリース記録の値"
+        },
+        "--unit": {
+          "type": "string",
+          "description": "--release のリリースの単位の名前（単位が 2 つ以上のときだけ）"
+        },
+        "--no-release": {
+          "type": "boolean",
+          "description": "リリース記録の無い実行（デプロイを飛ばした実行）。表をすべてコメントへ残してから消す"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--issue"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "acceptance record",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

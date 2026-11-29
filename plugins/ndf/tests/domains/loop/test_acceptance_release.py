@@ -9,9 +9,11 @@ from typing import Any, Callable
 
 import pytest
 
-from ndf.adapters.github import Authored
+from ndf.adapters.github import Authored, GitHubError
 from ndf.contracts import result
+from ndf.core.plan import inputs_decide as inputs
 from ndf.core.requirements_decide import Doc, parse_doc
+from ndf.domains.loop import acceptance_decide as acc
 from ndf.domains.loop import cli as loop_cli
 from ndf.domains.records import requirements_cmd
 from ndf.domains.release import acceptance_record
@@ -140,3 +142,158 @@ def test_show_release_without_a_chosen_run_returns_no_rows(show) -> None:
     show.state["hub"] = _Hub(m)
     (item,) = show(8, targets=m)["items"]
     assert (item["pr"], item["run"], item["checks"]) == (25, "", [])
+
+
+# --- `ndf loop acceptance prune`（#4735 の Task 16。設計（分割）の「閉じるときの表の整理」） ---
+
+STRAY = "abcdefabcdef"
+
+
+def _issue_table(run: str, doc: Doc, *rows: tuple[str, str, str]) -> str:
+    table = inputs.RunTable(run, doc.path, tuple(inputs.TableRow(k, m, c, i + 1) for i, (c, k, m) in enumerate(rows)))
+    return acc.table_text(table)
+
+
+def _body(*tables: str) -> str:
+    return "報告の本文\n\n## 受け入れ条件の確認\n\n" + "\n\n".join(tables) + "\n\n## 進行\n\n- [x] 実装\n"
+
+
+# #7 の実行 RUN の表は対応の記録のコピー（#22）と同じ行の集合（番号と順は違う）。実行 STRAY の表は記録に無い
+COPIED = _issue_table(RUN, DOCS[7], ("ffffffffffff", "マージ前", "直す前"), (DOCS[7].criteria[1].digest, "リリース後", ""))
+STRAY_TABLE = _issue_table(STRAY, DOCS[7], (DOCS[7].criteria[0].digest, "マージ前", "test_a"))
+
+
+class _PruneHub(_Hub):
+    """本文の読み書きとコメントの投稿を数える GitHub。`on_comments` はコメントを読んだ直後に本文を変える（画面からの編集）。"""
+
+    def __init__(self, *maps: ard.AcceptanceMap) -> None:
+        super().__init__(*maps)
+        self.issue_bodies: dict[int, str] = {}
+        self.issue_comments: dict[int, list[Authored]] = {}
+        self.calls: list[tuple[str, int]] = []
+        self.on_comments: Callable[[], None] = lambda: None
+        self.fail_writes = 0
+
+    def comments(self, number: int) -> list[Authored]:
+        if number == 30:
+            return super().comments(number)
+        self.calls.append(("comments", number))
+        got = list(self.issue_comments.get(number, []))
+        self.on_comments()
+        return got
+
+    def trusts(self, authored: Authored) -> bool:
+        return authored.author == "octocat"
+
+    def issue_body(self, number: int) -> Authored:
+        self.calls.append(("read", number))
+        return Authored("octocat", "OWNER", self.issue_bodies[number])
+
+    def visibilities(self, repos: Any) -> dict[str, str]:
+        return {r: "PRIVATE" for r in repos}
+
+    def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> Any:
+        number = int(path.split("/")[5])
+        if method == "PATCH":
+            self.calls.append(("write", number))
+            if self.fail_writes:
+                self.fail_writes -= 1
+                raise GitHubError("一時的な失敗")
+            self.issue_bodies[number] = payload["body"]
+            return {}
+        if method == "POST" and path.endswith("/comments"):
+            self.calls.append(("post", number))
+            self.issue_comments.setdefault(number, []).append(Authored("octocat", "OWNER", payload["body"], f"https://c/{number}"))
+            return {"html_url": f"https://c/{number}", "id": 1}
+        return {"visibility": "private", "private": True}
+
+
+@pytest.fixture
+def prune(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, last_result) -> Callable[..., dict]:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "remote", "add", "origin", "https://github.com/o/r.git"], check=True)
+    hub = _PruneHub(_map())
+    monkeypatch.setattr(requirements_cmd, "hub_of", lambda repo: hub)
+
+    def run(*argv: str) -> dict:
+        loop_cli.main(["--cwd", str(tmp_path), "acceptance", "prune", *argv])
+        got = last_result(capsys.readouterr().out)
+        assert result.errors(got) == []
+        return got
+
+    run.hub = hub  # type: ignore[attr-defined]
+    return run
+
+
+RELEASE_ARGS = ("--release", "30", "--version", VERSION)
+
+
+def test_prune_removes_a_copied_table_with_one_read_and_one_write(prune) -> None:
+    prune.hub.issue_bodies[7] = _body(COPIED)
+    got = prune("--issue", "7", *RELEASE_ARGS)
+    assert got["status"] == "ok" and got["items"][0]["removed"] == [{"run": RUN, "path": DOCS[7].path}]
+    assert "受け入れ条件の確認" in prune.hub.issue_bodies[7] and "### 実行" not in prune.hub.issue_bodies[7]
+    assert "- [x] 実装" in prune.hub.issue_bodies[7]
+    assert prune.hub.calls == [("read", 7), ("write", 7)]
+
+
+def test_prune_saves_a_table_without_a_copy_then_removes_both_in_one_write(prune) -> None:
+    prune.hub.issue_bodies[7] = _body(COPIED, STRAY_TABLE)
+    got = prune("--issue", "7", *RELEASE_ARGS)
+    (item,) = got["items"]
+    assert [(s["run"], s["url"]) for s in item["saved"]] == [(STRAY, "https://c/7")] and item["left"] == []
+    (comment,) = prune.hub.issue_comments[7]
+    assert comment.body.startswith(f"<!-- ndf:acceptance-table {acc.table_digest(STRAY_TABLE)} -->") and STRAY_TABLE in comment.body
+    assert "### 実行" not in prune.hub.issue_bodies[7]
+    assert prune.hub.calls == [("read", 7), ("comments", 7), ("post", 7), ("read", 7), ("write", 7)]
+    # 打ち直しは表が無いので、本文の読み 1 回で終わる
+    prune.hub.calls.clear()
+    assert prune("--issue", "7", *RELEASE_ARGS)["items"][0]["removed"] == []
+    assert prune.hub.calls == [("read", 7)]
+
+
+def test_prune_without_a_release_saves_every_table_and_skips_a_trusted_saved_copy(prune) -> None:
+    prune.hub.issue_bodies[7] = _body(COPIED)
+    # 前の回で投稿に成功して本文の更新に失敗した（信用する書き手の同じ識別子と表がある）なら、投稿を省く
+    saved = f"<!-- ndf:acceptance-table {acc.table_digest(COPIED)} -->\n\n{COPIED}\n"
+    prune.hub.issue_comments[7] = [Authored("stranger", "NONE", saved), Authored("octocat", "OWNER", saved, "https://c/old")]
+    got = prune("--issue", "7", "--no-release")
+    assert got["items"][0]["saved"] == [{"run": RUN, "path": DOCS[7].path, "url": "https://c/old"}]
+    assert ("post", 7) not in prune.hub.calls and "### 実行" not in prune.hub.issue_bodies[7]
+    # 信用しない書き手の同じ識別子では省かない
+    prune.hub.issue_bodies[8] = _body(COPIED)
+    prune.hub.issue_comments[8] = [Authored("stranger", "NONE", saved)]
+    prune("--issue", "8", "--no-release")
+    assert ("post", 8) in prune.hub.calls
+
+
+def test_prune_keeps_a_table_edited_while_saving(prune) -> None:
+    prune.hub.issue_bodies[7] = _body(STRAY_TABLE)
+    edited = STRAY_TABLE.replace("test_a", "test_z")
+
+    def edit() -> None:
+        prune.hub.issue_bodies[7] = _body(edited)
+
+    prune.hub.on_comments = edit
+    (item,) = prune("--issue", "7", *RELEASE_ARGS)["items"]
+    assert item["left"] == [{"run": STRAY, "path": DOCS[7].path}] and edited in prune.hub.issue_bodies[7]
+
+
+def test_prune_changes_nothing_without_a_readable_record_or_a_choice(prune) -> None:
+    prune.hub.issue_bodies[7] = _body(COPIED)
+    got = prune("--issue", "7", "--release", "30", "--version", "9.9.9")
+    assert got["cause"]["kind"] == "precondition" and prune.hub.calls == []
+    # --release も --no-release も無ければ引数の誤りで、何も読まず何も変えない
+    with pytest.raises(SystemExit):
+        prune("--issue", "7")
+    assert prune.hub.calls == [] and prune.hub.issue_bodies[7] == _body(COPIED)
+
+
+def test_prune_resumes_from_the_body_update_after_a_failure_following_the_post(prune) -> None:
+    prune.hub.issue_bodies[7] = _body(STRAY_TABLE)
+    prune.hub.fail_writes = 1
+    got = prune("--issue", "7", *RELEASE_ARGS)
+    assert got["cause"]["kind"] == "incomplete" and got["gaps"][0]["name"] == "#7" and "### 実行" in prune.hub.issue_bodies[7]
+    # 打ち直しは投稿を省いて本文の更新から続く
+    assert prune("--issue", "7", *RELEASE_ARGS)["status"] == "ok"
+    assert [c for c in prune.hub.calls if c[0] == "post"] == [("post", 7)] and "### 実行" not in prune.hub.issue_bodies[7]

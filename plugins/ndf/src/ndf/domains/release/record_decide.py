@@ -363,7 +363,7 @@ def complete_of(releases: Sequence[Record], representative: Record, targets: tup
     return not missing, missing
 
 
-def _pair_rows(verifications: Sequence[Mapping[str, Any]], environment: str | None, issue: int) -> list[Mapping[str, Any]]:
+def pair_rows(verifications: Sequence[Mapping[str, Any]], environment: str | None, issue: int) -> list[Mapping[str, Any]]:
     """届け先 `environment`（None は届け先を問わない）と課題 `issue` の組の行（古い順）。"""
     rows = []
     for v in verifications:
@@ -380,7 +380,7 @@ def pair_verdict(verifications: Sequence[Mapping[str, Any]], environment: str | 
 
     最後に `retest_reason` を持つ行より前の行を捨て、残りを投稿の順によらずに合わせる。不合格が 1 つでもあれば不合格、
     無ければ合格が 1 つでもあれば合格（保留は合格を打ち消さない）、保留だけなら保留。"""
-    rows = _pair_rows(verifications, environment, issue)
+    rows = pair_rows(verifications, environment, issue)
     start = max((i for i, r in enumerate(rows) if r.get("retest_reason")), default=0)
     results = {r.get("result") for r in rows[start:]}
     if not results:
@@ -392,9 +392,36 @@ def pair_verdict(verifications: Sequence[Mapping[str, Any]], environment: str | 
     return "not_run"
 
 
-def to_test(released: Sequence[str | None], issues: Sequence[int], verifications: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """テストを始めてよい届け先と課題の組（行が無い組と保留の組。届け先の順・課題の順）。`released` は反映の記録がある届け先。"""
-    return [{"environment": e, "issue": n} for e in released for n in issues if pair_verdict(verifications, e, n) in (None, "not_run")]
+def current_checks(verifications: Iterable[Mapping[str, Any]], targets: Mapping[int, str] | None) -> list[Mapping[str, Any]]:
+    """`targets`（Issue ごとの確認対象のハッシュ値。対応の記録がある値だけ）があれば、各テストの記録の行を、`target` がその Issue の
+    今の値と同じ行だけにした並び（古い順を保つ。#4735）。ハッシュ値を持たない行と、対象に無い Issue の行は数えない。`targets` が None なら
+    そのまま。"""
+    if targets is None:
+        return list(verifications)
+    out: list[Mapping[str, Any]] = []
+    for v in verifications:
+        issues = v.get("issues")
+        rows = [r for r in (issues if isinstance(issues, list) else ()) if isinstance(r, dict) and _current_row(r, targets)]
+        out.append({**v, "issues": rows})
+    return out
+
+
+def _current_row(row: Mapping[str, Any], targets: Mapping[int, str]) -> bool:
+    number = row.get("number")
+    return isinstance(number, int) and number in targets and row.get("target") == targets[number]
+
+
+def to_test(
+    released: Sequence[str | None],
+    issues: Sequence[int],
+    verifications: Sequence[Mapping[str, Any]],
+    targets: Mapping[int, str] | None = None,
+) -> list[dict[str, Any]]:
+    """テストを始めてよい届け先と課題の組（行が無い組と保留の組。届け先の順・課題の順）。`released` は反映の記録がある届け先。
+
+    `targets` があれば、確認対象のハッシュ値が今と同じ行だけを数える（`current_checks`）。"""
+    checks = current_checks(verifications, targets)
+    return [{"environment": e, "issue": n} for e in released for n in issues if pair_verdict(checks, e, n) in (None, "not_run")]
 
 
 def _first_parent_messages(commits: Sequence[Mapping[str, Any]], head: str) -> list[str]:

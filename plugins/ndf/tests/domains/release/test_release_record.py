@@ -202,10 +202,10 @@ def _verification(version: str = VERSION) -> dict:
 def test_issue_3128_verification_goes_to_the_record_pull_and_both_are_read() -> None:
     hub = _hub()
     made, _ = record.write(hub, RELEASE, "main")
-    record.write_verification(hub, 11, _verification())
+    record.write_verification(hub, 11, _verification(), targets={3487: "a" * 12})
     got = record.read(hub, 11)
     assert got.release is not None and got.release._replace(acceptance=None) == made
-    assert got.verifications == (_verification(),)
+    assert got.verifications == ({**_verification(), "issues": [{**_verification()["issues"][0], "target": "a" * 12}]},)
     # リリースの PR（main 宛て）はリリース記録を持たないので書かない
     with pytest.raises(record.RecordError):
         record.write_verification(hub, RELEASE, _verification())
@@ -992,8 +992,9 @@ def test_after_release_steps_do_not_stop_on_a_distribution_id_that_is_not_a_vers
     code = release_cli.main(["verification-record", "--root", str(tmp_path), "--pr", "11", "--record", str(path)])
     assert code == 0, capsys.readouterr().out
     (posted,) = record.read(hub, 11).verifications
-    posted_file = tmp_path / "posted.json"
-    posted_file.write_text(json.dumps(posted), encoding="utf-8")
-    args = records_cli._parser().parse_args(["close-check", "4513", "--verification", str(posted_file), "--require"])
+    (tmp_path / "posted.json").write_text(json.dumps(posted), encoding="utf-8")
+    monkeypatch.setattr(records_cli, "_skipped_deploy", lambda *given: None)  # デプロイを飛ばした実行（#4735）
+    argv = ["close-check", "4513", "--verification", str(tmp_path / "posted.json"), "--skipped-deploy", "m", "--require"]
+    args = records_cli._parser().parse_args(argv)
     out = records_cli._close_check(args, tmp_path)
     assert out["status"] == "ok" and out["items"][0]["closable"] is True

@@ -245,6 +245,36 @@
             "type": "string",
             "description": "本文を書いたファイル（acceptance show --release --out）"
           },
+          "removed": {
+            "type": "array",
+            "description": "本文から消した確認の表（acceptance prune）",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["run", "path"],
+              "properties": {"run": {"type": "string"}, "path": {"type": "string"}}
+            }
+          },
+          "saved": {
+            "type": "array",
+            "description": "コメントに残してから消した確認の表と、そのコメントの URL（acceptance prune）",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["run", "path", "url"],
+              "properties": {"run": {"type": "string"}, "path": {"type": "string"}, "url": {"type": "string"}}
+            }
+          },
+          "left": {
+            "type": "array",
+            "description": "退避の間に本文で変わり、消さずに残した確認の表（acceptance prune。次の prune が同じ手順で扱う）",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["run", "path"],
+              "properties": {"run": {"type": "string"}, "path": {"type": "string"}}
+            }
+          },
           "checks": {
             "type": "array",
             "description": "数えた記録。条件のハッシュ値が今の条件と合う行（acceptance show）",

@@ -242,6 +242,72 @@ def test_records_verdict_on_a_versioned_record_judges_only_the_last_check() -> N
     assert got.decided == cd.KEEP and got.release is None
 
 
+# #4735 の Task 16: 対応の記録がある値では、確認対象のハッシュ値が今と同じ行だけを数える
+NOW, OLD = "111111111111", "000000000000"
+VERSIONED = {"version": "1.2.3", "release": 20, "included": [11]}
+
+
+def _rows(*rows: tuple[int, str, str | None]) -> list[dict[str, Any]]:
+    return [{"number": n, "result": r, "evidence": "e"} | ({"target": t} if t else {}) for n, r, t in rows]
+
+
+def _versioned(*checks: list[dict[str, Any]], changed: tuple[int, ...] = ()) -> dict[str, Any]:
+    """バージョン番号を持つ代表と、#7・#8 の確認対象のハッシュ値を持つ `records` の出力。"""
+    targets = [{"issue": n, "target": NOW, "changed": n in changed} for n in (7, 8)]
+    verifications = [{"version": "1.2.3", "issues": rows} for rows in checks]
+    return {"release": VERSIONED, "releases": [VERSIONED], "targets": None, "verifications": verifications, "acceptance_targets": targets}
+
+
+def test_current_rows_splits_the_rows_of_the_current_target() -> None:
+    rows = _rows((7, "passed", NOW), (7, "failed", OLD), (7, "failed", None), (8, "failed", NOW))
+    assert cd.current_rows(7, rows, NOW) == (rows[:1], True)
+    assert cd.current_rows(8, rows, NOW) == (rows[3:], False)
+    assert cd.current_rows(7, rows, None) == ([], True)
+
+
+def test_records_verdict_judges_the_last_check_with_rows_of_the_current_target() -> None:
+    # 後のテストの記録に今のハッシュ値の #7 の行が無ければ、今の値の行を持つ最後の 1 件で判定する
+    view = _versioned(_rows((7, "passed", NOW)), _rows((7, "failed", OLD), (8, "passed", NOW)))
+    got = cd.records_verdict(7, view, True)
+    assert (got.decided, got.verified, got.release) == (cd.CLOSE, True, None)
+
+
+@pytest.mark.parametrize(
+    ("checks", "changed", "enforced", "excluded", "decided", "reason"),
+    [
+        # ハッシュ値の違う行か持たない行だけなら「再検証待ち」
+        ([_rows((7, "passed", OLD))], (), False, False, cd.KEEP, cd.WAITING_RETEST),
+        ([_rows((7, "passed", None))], (), False, False, cd.KEEP, cd.WAITING_RETEST),
+        # 行が無く --require なら閉じない
+        ([_rows((8, "passed", NOW))], (), True, False, cd.KEEP, None),
+        # 訂正で変わったか足された Issue は、同じリリースにテストの記録があれば今の値の行ができるまで閉じない
+        ([_rows((8, "passed", NOW))], (7,), False, False, cd.KEEP, cd.WAITING_CORRECTED),
+        ([_rows((8, "passed", NOW))], (7,), False, True, cd.CLOSE, None),
+        ([], (7,), False, False, cd.CLOSE, None),
+        ([_rows((8, "passed", NOW))], (), False, False, cd.CLOSE, None),
+    ],
+)
+def test_records_verdict_without_rows_of_the_current_target(
+    checks: list, changed: tuple[int, ...], enforced: bool, excluded: bool, decided: str, reason: str | None
+) -> None:
+    got = cd.records_verdict(7, _versioned(*checks, changed=changed), enforced, excluded)
+    assert got.decided == decided and got.verified is False
+    if reason is not None:
+        assert got.reason == reason
+
+
+def test_records_verdict_without_versions_waits_on_a_target_with_only_stale_rows() -> None:
+    def check(environment: str, target: str) -> dict[str, Any]:
+        return {"version": VALUE, "environments": [environment], "issues": _rows((7, "passed", target))}
+
+    acceptance = [{"issue": 7, "target": NOW, "changed": False}]
+    view = _view([BOTH], check(WEB, NOW), check(WORKER, OLD)) | {"acceptance_targets": acceptance}
+    got = cd.records_verdict(7, view, False)
+    assert got.decided == cd.KEEP and WORKER in got.reason and cd.WAITING_RETEST in got.reason
+    view = _view([BOTH], check(WEB, NOW), check(WORKER, NOW)) | {"acceptance_targets": acceptance}
+    assert cd.records_verdict(7, view, True).decided == cd.CLOSE
+
+
 REQUIRED = CloseRule(True, None)
 EXCLUDED = CloseRule(False, "監視で確かめる")
 

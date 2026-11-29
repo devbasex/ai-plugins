@@ -74,6 +74,18 @@ class NotRecordPull(RecordElsewhere):
         self.items = [{"kind": "pull", "number": holder}]
 
 
+class RecordsRequired(RecordError):
+    """対応の記録がある値のテストの記録に、`records` の出力（`--records`）が無い（#4735）。行に確認対象のハッシュ値を書けない。"""
+
+    items: list[dict[str, Any]] = []
+
+    def __init__(self, number: int, version: str) -> None:
+        super().__init__(
+            f"#{number} に値 {version} の対応の記録がある。行に確認対象のハッシュ値を書くため、release-steps records の出力を保存して "
+            "--records に渡す"
+        )
+
+
 class RetestWithoutReason(RecordError):
     """今の判定が不合格の届け先と課題の組をテストし直す行に、理由（`retest_reason`）が無い（#4580）。`items` はその組。"""
 
@@ -364,8 +376,12 @@ def write_verification(
     payload: Mapping[str, Any],
     names: Callable[[], tuple[Optional[str], names_decide.NameFormats]] = _no_names,
     unversioned: bool = False,
+    targets: Optional[Mapping[int, str]] = None,
 ) -> str:
     """リリース後テストの記録を、同じバージョンのリリース記録を持つ PR `number` へ書く。書いたコメントの URL を返す。
+
+    `targets` は `records` の出力の Issue ごとの確認対象のハッシュ値（#4735）。あれば各行の `target` に書き、再テストの理由の検査は
+    ハッシュ値が今と同じ行だけを見る。無いのに PR `number` が値の対応の記録を持てば `RecordsRequired` で何も書かない。
 
     形がスキーマ `release-verification` に合わない・PR が同じバージョンの信用するリリース記録を持たない・書く token が
     信用されなければ `RecordError`。記録を持たないときだけ `names()` で本番ブランチと書式を読み、`number` がリリースの PR で
@@ -375,8 +391,12 @@ def write_verification(
     errors = contracts.schema_errors(dict(payload), VERIFICATION_SCHEMA)
     if errors:
         raise RecordError(f"リリース後テストの記録の形が違う: {'; '.join(errors)}")
+    if targets is None:
+        _require_no_acceptance(hub, number, payload["version"], payload.get("unit"))
+    else:
+        payload = _with_targets(payload, targets)
     if unversioned:
-        _check_unversioned(hub, number, payload)
+        _check_unversioned(hub, number, payload, targets)
     else:
         version = payload["version"]
         found = record_decide.records(_trusted_bodies(hub, number))
@@ -386,14 +406,35 @@ def write_verification(
     return Publisher(hub).comment(number, record_decide.render_verification(payload)).url
 
 
-def _check_unversioned(hub: GitHub, number: int, payload: Mapping[str, Any]) -> None:
+def _require_no_acceptance(hub: GitHub, number: int, version: str, unit: Optional[str]) -> None:
+    """PR `number` が値 `version`・単位 `unit` の対応の記録を持てば `RecordsRequired`（編集された記録も持つものとして扱う）。"""
+    candidates_of = acceptance_record_decide.candidate_comments(hub.comments(number), version, unit, hub.trusts)
+    try:
+        held = acceptance_record_decide.valid_maps(candidates_of, version, unit)[1] is not None
+    except acceptance_record_decide.AcceptanceError:
+        held = True
+    if held:
+        raise RecordsRequired(number, version)
+
+
+def _with_targets(payload: Mapping[str, Any], targets: Mapping[int, str]) -> dict[str, Any]:
+    """行ごとに `target` へ確認対象のハッシュ値を書いた記録。対応の記録に無い Issue の行があれば `RecordError`。"""
+    outside = sorted({row["number"] for row in payload["issues"] if row["number"] not in targets})
+    if outside:
+        listed = "・".join(f"#{n}" for n in outside)
+        raise RecordError(f"{listed} は --records の対応の記録の対象に無い。対象の Issue だけを書くか、records から打ち直す")
+    return {**payload, "issues": [{**row, "target": targets[row["number"]]} for row in payload["issues"]]}
+
+
+def _check_unversioned(hub: GitHub, number: int, payload: Mapping[str, Any], held: Optional[Mapping[int, str]] = None) -> None:
     """バージョン番号を持たないリポジトリのテストの記録を書く前の確かめ（#4580）。どれかに当たれば `RecordError` で何も書かない。
 
     1. `environments` がある
     2. 同じ値・同じ単位のリリース記録が PR `number` にある。値に単位が 2 つ以上あれば `unit` が要る
     3. PR `number` が記録の PR（代表の `included` のうち最小）である。違えば `NotRecordPull`
     4. `environments` のどれも、正の一覧にあり反映の記録がある（`record_decide.complete_of` で数える記録）
-    5. 今の判定（`record_decide.pair_verdict`）が不合格の組の行は `retest_reason` を持つ。無ければ `RetestWithoutReason`"""
+    5. 今の判定（`record_decide.pair_verdict`）が不合格の組の行は `retest_reason` を持つ。無ければ `RetestWithoutReason`。
+       `held`（Issue ごとの確認対象のハッシュ値）があれば、ハッシュ値が今と同じ行だけで判定する（#4735）"""
     version, unit, environments = payload["version"], payload.get("unit"), payload.get("environments")
     _require_environments(environments)
     got = candidates(hub, number, Selection(version, None, None))
@@ -403,7 +444,7 @@ def _check_unversioned(hub: GitHub, number: int, payload: Mapping[str, Any]) -> 
     rep = _unversioned_representative(number, version, unit, mine, targets)
     _require_record_pull(number, version, rep)
     _require_reflected(environments, mine, rep, targets)
-    _require_retest_reasons(got, unit, environments, payload["issues"])
+    _require_retest_reasons(got, unit, environments, payload["issues"], held)
 
 
 def _require_environments(environments: Any) -> None:
@@ -442,9 +483,11 @@ def _require_reflected(environments: Any, mine: list, rep: Any, targets: Any) ->
         raise RecordError(f"反映の記録が無い届け先がある（{', '.join(outside)}）。先にその届け先の release-steps record を打つ")
 
 
-def _require_retest_reasons(got: Any, unit: Optional[str], environments: Any, issues: Any) -> None:
-    """確かめ 5: 今の判定が不合格の組の行は `retest_reason` を持つ。"""
-    checks = [v for v in got.verifications if v.get("unit") == unit]
+def _require_retest_reasons(
+    got: Any, unit: Optional[str], environments: Any, issues: Any, targets: Optional[Mapping[int, str]] = None
+) -> None:
+    """確かめ 5: 今の判定が不合格の組の行は `retest_reason` を持つ。`targets` があれば、ハッシュ値が今と同じ行だけで判定する。"""
+    checks = record_decide.current_checks([v for v in got.verifications if v.get("unit") == unit], targets)
     failed = [
         (e, row["number"])
         for e in environments

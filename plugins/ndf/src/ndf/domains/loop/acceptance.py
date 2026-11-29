@@ -344,3 +344,11 @@ def add_parsers(sub: Any) -> None:
             "--base", default=None, help="要求仕様書を読む起点のベースブランチ（既定は設定のスプリントの PR のマージ先）"
         )
     inner.add_parser("new-run", help="手で作業するときの実行を指す値を発行する").set_defaults(handler=_new_run)
+    pr = inner.add_parser("prune", help="閉じた Issue の本文から確認の表を消す（対応の記録にコピーの無い表はコメントへ残す）")
+    pr.set_defaults(handler=acceptance_release.prune)
+    pr.add_argument("--issue", action="append", type=int, required=True, help="閉じた Issue（繰り返せる）")
+    whence = pr.add_mutually_exclusive_group(required=True)
+    requirements_cmd.add_release_options(pr, whence, "その対応の記録のコピーと同じ表を消し、ほかはコメントへ残してから消す")
+    whence.add_argument(
+        "--no-release", action="store_true", help="リリース記録の無い実行（デプロイを飛ばした実行）。表をすべてコメントへ残してから消す"
+    )
