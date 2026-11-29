@@ -534,32 +534,12 @@ def checks_table_spans(lines: Sequence[str]) -> list[tuple[int, int]]:
     return spans
 
 
-def opened_comment(lines: Sequence[str], row: int) -> list[str]:
-    """行 `row`（行の最初の文字がコメントの外の行）が開いたまま終える HTML コメントの、`<!--` から行末まで。無ければ空。
-
-    その行を書き換える側が、後ろに残すコメントの開きにする（後続のコメントの行を本文に出さない）。
-    """
-    tokens = _block_tokens(lines)
-    html = _span(tokens, "html_block")
-    _, _, inside, _, opened = _scan_line(row, lines[row].replace("\r", " "), False, row in html, _inline_marks(lines, tokens))
-    return [lines[row][opened:]] if inside else []
-
-
 def _table_line(line: str, after_row: bool) -> bool:
     """表の続きの行か。`|` で始まる行のほか、表の行の直後の区切りの行（`--- | ---` のように先頭の `|` を省いた形）も含める。
 
     区切りの行で表を分けると、見出しとデータ行が別の表になり、データ行を先頭の表の列の順で読み違える（#3886 の r7-1）。"""
     stripped = line.strip()
     return stripped.startswith("|") or (after_row and "|" in stripped and _is_rule(stripped))
-
-
-def checks_table_span(lines: Sequence[str]) -> Optional[tuple[int, int]]:
-    """`## 受け入れ条件の確認` のセクションの、囲みの外の最初の表の行の範囲（終わりは含まない）。セクション・表が無ければ None。
-
-    書き換える（`acceptance_decide.recorded_body`）のはこの表だけ。読む（`check_rows`）ときもこの表の番号を後続の表より
-    優先するので、書き換えた行が後続の表の古い行で上書きされない（#3886 の r4-1）。"""
-    spans = checks_table_spans(lines)
-    return spans[0] if spans else None
 
 
 def _is_rule(line: str) -> bool:
@@ -571,7 +551,7 @@ def _is_rule(line: str) -> bool:
 def check_rows(body: str, head: Sequence[str], valid: Callable[[list[str]], bool] = lambda row: True) -> list[tuple[int, list[str]]]:
     """`## 受け入れ条件の確認` の表のデータ行を、(条件の番号, `head` の列の順に並べたセル) で上から返す。
 
-    `head` の先頭は番号の列。最初の表（`checks_table_span`）の最初の行を見出し、次の行を区切りとして読む。最初の表が無いか、
+    `head` の先頭は番号の列。最初の表の最初の行を見出し、次の行を区切りとして読む。最初の表が無いか、
     見出しに `head` の列が 1 つでも無ければ空。後続の表は、見出し（最初の行の次が区切りの行）があれば、`head` の列が
     そろうときだけその見出しの列で読み、そろわない表は別の表として読み飛ばす（#3886 の r6-2）。見出しの無い表だけを最初の
     表の見出しの列の順で読む。後続の表からは、それより前の表で `valid` な記録の得られた番号の行を除いて足す（重複は先頭の表を

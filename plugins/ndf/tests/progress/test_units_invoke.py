@@ -107,7 +107,8 @@ def git_calls(monkeypatch):
 
 
 def _run(repo: Path, **inputs) -> StageRun:
-    held = {"issues": [3, 4], "worktree": str(repo), "branch": BRANCH, **inputs}
+    # 既定は Issue の本文から条件を数える legacy-refactor（要求仕様書を読む経路は mode を渡して試す。#4735）
+    held = {"issues": [3, 4], "worktree": str(repo), "branch": BRANCH, "mode": "legacy-refactor", **inputs}
     return StageRun("plan", "impl", held, (), "s", "implement", per_unit=True)
 
 

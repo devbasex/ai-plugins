@@ -75,6 +75,7 @@
       "properties": {
         "issues": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 1}},
         "mode": {"type": "string", "minLength": 1},
+        "run": {"type": "string", "minLength": 12, "maxLength": 12, "pattern": "^[0-9a-f]{12}$", "description": "1 回の作業を指す 12 桁の値（ndf loop acceptance new-run が発行する）"},
         "pace": {"type": "string", "minLength": 1},
         "worktree": {"type": "string", "minLength": 1},
         "branch": {"type": "string", "minLength": 1},

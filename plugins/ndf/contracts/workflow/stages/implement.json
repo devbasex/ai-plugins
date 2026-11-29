@@ -31,7 +31,8 @@
         "mode"
       ],
       "optional_inputs": [
-        "branch"
+        "branch",
+        "run"
       ],
       "outputs": [
         "gathered"

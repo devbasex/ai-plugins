@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 from ndf.core.plan.inputs_decide import (
     DesignResult,
@@ -93,7 +92,7 @@ def test_a_cell_delegating_files_to_a_split_document_stops():
     assert files_cell("`a.py`、`b.py`") == (("a.py", "b.py"), ())
 
 
-# --- 現状固定（I-003: acceptance_decide.read_checks と check_kinds の重複を寄せる前に、両方の読み方を記録する） ---
+# --- 現状固定（I-003: check_kinds の表の読み方を記録する。acceptance_decide.read_checks は #4735 で組ごとの表へ移した） ---
 
 CHECKS_TABLE = """## 受け入れ条件の確認
 
@@ -122,37 +121,30 @@ CHECKS_TABLE = """## 受け入れ条件の確認
 """
 
 
-def test_current_read_checks_and_check_kinds_over_the_same_table():
-    from ndf.domains.loop.acceptance_decide import Check, read_checks
+def test_current_check_kinds_over_the_same_table():
     from ndf.core.plan.inputs_decide import check_kinds
 
-    # 列の順は見出しで決まる。同じ番号は後の行が勝つ。手段の無いマージ前の行は read_checks だけが読まない。
+    # 列の順は見出しで決まる。同じ番号は後の行が勝つ。
     # 小見出しの後の行は別の表。見出しが無ければ最初の表の列の順で読み、最初の表に無い番号だけを足す（#3886 の r4-1・r5-1）
-    assert read_checks(CHECKS_TABLE) == {
-        1: Check("マージ前", "`pytest t.py`"),
-        2: Check("リリース後", ""),
-        7: Check("リリース後", ""),
-    }
     assert check_kinds(CHECKS_TABLE) == {1: "マージ前", 2: "リリース後", 3: "マージ前", 4: "マージ前", 7: "リリース後"}
 
 
-def test_current_read_checks_and_check_kinds_without_a_usable_table():
-    from ndf.domains.loop.acceptance_decide import Check, read_checks
+def test_current_check_kinds_without_a_usable_table():
     from ndf.core.plan.inputs_decide import check_kinds
 
-    # 手段の列が無い表: read_checks は空、check_kinds は読む（CRLF も読む）
+    # 手段の列が無い表も読む（CRLF も読む）
     no_means = "## 受け入れ条件の確認\r\n\r\n| 条件 | 区分 |\r\n| --- | --- |\r\n| 1 | マージ前 |\r\n"
-    assert (read_checks(no_means), check_kinds(no_means)) == ({}, {1: "マージ前"})
+    assert check_kinds(no_means) == {1: "マージ前"}
     # 見出しの行だけ・セクションが無い・見出しが違う
     for body in (
         "## 受け入れ条件の確認\n| 条件 | 区分 | 手段 |\n",
         "",
         "## 受け入れ条件の確認(旧)\n\n| 条件 | 区分 | 手段 |\n|---|---|---|\n| 1 | リリース後 | x |\n",
     ):
-        assert (read_checks(body), check_kinds(body)) == ({}, {})
+        assert check_kinds(body) == {}
     # 見出しの行末の空白は許す
     trailing = "## 受け入れ条件の確認 \n\n| 条件 | 区分 | 手段 |\n|---|---|---|\n| 1 | リリース後 | x |\n"
-    assert (read_checks(trailing), check_kinds(trailing)) == ({1: Check("リリース後", "")}, {1: "リリース後"})
+    assert check_kinds(trailing) == {1: "リリース後"}
 
 
 # --- 現状固定（I-016: section_lines と design_tests_decide の囲みの読み方の重複を寄せる前に、両方の読み方を記録する） ---
@@ -189,75 +181,3 @@ def test_current_design_target_lines_fences_and_sections():
         ("テスト設計", 13, "`y`"),
         ("決定の記録", 17, "`w`"),
     ]
-
-
-# --- HTML コメントの中の記入例（#4735 の r2-1・r2-2） ---
-
-_COMMENTED = "<!-- 記入例\n```md\n```\n## 受け入れ条件の確認\n\n| 条件 | 区分 | 手段 |\n| --- | --- | --- |\n| 1 | マージ前 | 例 |\n-->\n"
-
-
-def test_the_example_in_an_html_comment_is_not_a_record():
-    from ndf.domains.loop.acceptance_decide import read_checks
-
-    assert read_checks(_COMMENTED) == {}
-
-
-def test_recorded_body_keeps_the_html_comment_and_replaces_the_real_table():
-    from ndf.domains.loop.acceptance_decide import read_checks, recorded_body
-
-    real = "## 受け入れ条件\n\n- [ ] 甲\n\n## 受け入れ条件の確認\n\n| 条件 | 区分 | 手段 |\n| --- | --- | --- |\n| 1 | マージ前 | 古い |\n"
-    got = recorded_body(_COMMENTED + "\n" + real, {1: "新しい"}, [])
-    assert got.startswith(_COMMENTED)
-    assert "古い" not in got
-    assert read_checks(got)[1].means == "新しい"
-
-
-@pytest.mark.parametrize("opening", ["<details>\n<!--\n", "<details>\n<!--\n\n", "<details><!--\n"])
-def test_the_example_in_a_comment_inside_an_html_block_is_not_a_record(opening):
-    from ndf.domains.loop.acceptance_decide import read_checks
-
-    example = "## 受け入れ条件の確認\n\n| 条件 | 区分 | 手段 |\n| --- | --- | --- |\n| 1 | マージ前 | 例 |\n"
-    assert read_checks(f"{opening}{example}-->\n</details>\n") == {}
-
-
-def test_the_row_in_a_comment_following_the_table_is_not_a_record():
-    from ndf.domains.loop.acceptance_decide import read_checks
-
-    table = "## 受け入れ条件の確認\n\n| 条件 | 区分 | 手段 |\n| --- | --- | --- |\n| 1 | マージ前 | pytest | <!--\n| 2 | マージ前 | 未実行 |\n-->\n"
-    assert list(read_checks(table)) == [1]
-
-
-# --- 確認の表の範囲とコメント（PR #4767 の r3-3・r4-4・r5-2） ---
-
-_TABLE = "## 受け入れ条件の確認\n\n| 条件 | 区分 | 手段 |\n| --- | --- | --- |\n"
-
-
-@pytest.mark.parametrize("opening", ["<details>\n<!--", "<details><!--", "<details>\n  <!--", "<details>\n<!-- 注 -->\n<!--"])
-def test_recorded_body_does_not_replace_the_table_in_a_comment_after_a_tag(opening):
-    from ndf.domains.loop.acceptance_decide import recorded_body
-
-    commented = f"## 受け入れ条件\n\n- [ ] 甲\n\n{opening}\n{_TABLE}| 1 | マージ前 | 例 |\n-->\n</details>\n"
-    got = recorded_body(commented, {1: "新しい"}, [])
-    assert got.startswith(commented.rstrip("\n"))
-    assert got.count("新しい") == 1
-
-
-@pytest.mark.parametrize(
-    "tail",
-    [
-        " <!--\n| 2 | マージ前 | 記入例 |\n-->\n",
-        " <!-- メモ\n| 2 | マージ前 | 記入例 |\n-->\n",
-        "\n<!--\n| 2 | マージ前 | 記入例 |\n-->\n",
-        " <!-- 注 --> <!--\n| 2 | マージ前 | 記入例 |\n-->\n",
-    ],
-)
-def test_recorded_body_keeps_the_comment_that_follows_the_table(tail):
-    from ndf.domains.loop.acceptance_decide import read_checks, recorded_body
-
-    body = f"## 受け入れ条件\n\n- [ ] 甲\n\n{_TABLE}| 1 | マージ前 | 古い |{tail}"
-    got = recorded_body(body, {1: "新しい"}, [])
-    comment = tail[tail.rindex("<!--") :]
-    assert got.endswith("\n" + comment)
-    assert "古い" not in got
-    assert list(read_checks(got)) == [1]
-    assert recorded_body(got, {1: "新しい"}, []) == got

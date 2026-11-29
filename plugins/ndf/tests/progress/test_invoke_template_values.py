@@ -33,8 +33,11 @@ def _sprint_repo(tmp_path: Path) -> Path:
     return repo
 
 
+RUN = "5d1c9e0a44b7"
+
+
 def _impl_run(repo: Path, issues: list[int], **extra) -> invoke.StageRun:
-    inputs = {"issues": issues, "worktree": str(repo), "mode": "light", **extra}
+    inputs = {"issues": issues, "worktree": str(repo), "mode": "light", "run": RUN, **extra}
     return invoke.StageRun(invoke.PLAN, "impl", inputs, (), "none", "impl")
 
 
@@ -56,11 +59,12 @@ def _values(tmp_path: Path, run: invoke.StageRun, repo: Path) -> dict:
 
 
 def test_one_issue_fills_the_acceptance_of_the_issue_and_the_default_review(tmp_path, filled):
-    # 課題が 1 つなら、課題から写した issue で acceptance を --issue <issue> に補い、review は <リモート>/<base> から組む
+    # 課題が 1 つなら、課題から写した issue で acceptance を --issue <issue> に補い、review は <リモート>/<base> から組む。
+    # 工程の入力の実行を指す値とモードを --run・--mode に渡す（#4735 の決定 10）
     repo = _sprint_repo(tmp_path)
     got = _values(tmp_path, _impl_run(repo, [3092]), repo)
     assert filled == [3092]
-    assert got["issue"] == "3092" and got["acceptance"] == ["--issue", "3092"]
+    assert got["issue"] == "3092" and got["acceptance"] == ["--issue", "3092", "--run", RUN, "--mode", "light"]
     assert got["review"] == route.review_launch("impl", "sprint/s1", "origin/develop")
 
 
@@ -75,7 +79,7 @@ def test_the_launch_values_are_the_same_as_the_single_route_on_the_same_values(t
 
 def test_an_acceptance_given_as_an_input_is_kept_as_is(tmp_path, filled):
     # 入力で渡した acceptance は補いで上書きしない（課題が 1 つでも --issue <issue> に戻さない）
-    given = ["--issue", "3092", "--criteria", "3092:1"]
+    given = ["--issue", "3092", "--criteria", "3092:1", "--criteria-digest", "3092:3f9a0c1b7d2e", "--run", RUN]
     repo = _sprint_repo(tmp_path)
     got = _values(tmp_path, _impl_run(repo, [3092], acceptance=given), repo)
     assert got["acceptance"] == given
@@ -109,15 +113,16 @@ def test_several_issues_fill_the_acceptance_with_an_issue_flag_for_each_issue(tm
     repo = _sprint_repo(tmp_path)
     got = _values(tmp_path, _impl_run(repo, [4, 3]), repo)
     assert got["issue"] == "3" and got["title"] == "#3 の題"
-    assert got["acceptance"] == ["--issue", "3", "--issue", "4"]
+    assert got["acceptance"] == ["--issue", "3", "--issue", "4", "--run", RUN, "--mode", "light"]
 
 
 def test_a_valid_acceptance_of_several_issues_fills_the_title_from_the_representative_issue(tmp_path, filled):
     # #3908 の決定 7: 形の合う acceptance なら検査を通り、title・body_file は代表の課題（番号の最も小さい #3）から決まる
     repo = _sprint_repo(tmp_path)
-    got = _values(tmp_path, _impl_run(repo, [4, 3], acceptance=["--issue", "3", "--issue", "4"]), repo)
+    given = ["--issue", "3", "--issue", "4", "--run", RUN]
+    got = _values(tmp_path, _impl_run(repo, [4, 3], acceptance=given), repo)
     assert filled == [3] and got["title"] == "#3 の題"
-    assert got["acceptance"] == ["--issue", "3", "--issue", "4"]
+    assert got["acceptance"] == given
 
 
 def test_a_missing_project_value_stops_before_reading_the_issue(tmp_path, filled):

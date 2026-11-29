@@ -13,7 +13,7 @@
     ndf loop get <名前> [--field <名前>]                      # 読むだけ。次の 1 手を next に返す
     ndf loop close-plan --pace <P> --route <ステップ>... [--mvv] [--record-pr <N>] [--retrospective-due]
     ndf loop review-args --purpose design|code --pr <N> --state-dir <D> --base <B>
-    ndf loop acceptance record|show|check --issue <N> ...      # 受け入れ条件の確認の区分（#2144・#1682。`acceptance`）
+    ndf loop acceptance record|show|check|new-run --issue <N> --run <値> ...  # 受け入れ条件の確認の区分（#2144・#1682・#4735。`acceptance`）
     ndf loop design-tests (--issue <N>... | --design <パス>...)   # 設計に名前の出るテストが HEAD にあるか（#2118。`design_tests`）
     ndf loop check-trigger --base <B> [--head <H>] [--exclude <SHA>...] [--threshold <N>]   # 検査のトリガーの行数（#3087。`check_trigger`）
 

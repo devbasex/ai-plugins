@@ -208,7 +208,7 @@ def test_impl_acceptance_defaults_to_the_issue():
     del given["acceptance"]
     plan = route.render(t, {**given, **route.launch_values(t, given)})
     step = next(s for s in plan["steps"] if s["id"] == "acceptance")
-    assert step["run"] == ["ndf", "loop", "acceptance", "check", "--issue", "12"]
+    assert step["run"] == ["ndf", "loop", "acceptance", "check", "--issue", "12", "--run", given["run"], "--mode", given["mode"]]
 
 
 def test_refactor_launch_wraps_the_refactor_run_with_the_branch_and_the_base():
@@ -269,12 +269,12 @@ def test_impl_acceptance_of_several_issues_repeats_the_issue_flag():
     given = values("implement", issue="12")
     del given["acceptance"]
     got = route.launch_values(t, given, issues=["30", "12"])
-    assert got["acceptance"] == ["--issue", "12", "--issue", "30"]
+    assert got["acceptance"] == ["--issue", "12", "--issue", "30", "--run", given["run"], "--mode", given["mode"]]
     route.check_acceptance(got)
 
 
 def test_impl_acceptance_takes_the_list_as_given():
-    acceptance = ["--issue", "1", "--criteria", "1:1", "--criteria", "1:2"]
+    acceptance = ["--issue", "1", "--criteria", "1:1", "--criteria", "1:2", "--criteria-digest", "1:3f9a0c1b7d2e", "--run", "5d1c9e0a44b7"]
     step = _impl_steps(acceptance=acceptance)["acceptance"]
     assert step["run"] == ["ndf", "loop", "acceptance", "check", *acceptance]
 

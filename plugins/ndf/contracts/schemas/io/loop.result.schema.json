@@ -207,6 +207,93 @@
             "type": "string",
             "description": "マージ前に確かめた手段（acceptance）"
           },
+          "path": {
+            "type": "string",
+            "description": "要求仕様書のパス（acceptance show）"
+          },
+          "source": {
+            "type": "string",
+            "description": "要求仕様書の読み先（acceptance show。ndf records requirements show と同じ値）"
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "要求仕様書を読んだコミット。作業場所なら null（acceptance show）"
+          },
+          "criteria_digest": {
+            "type": "string",
+            "description": "条件一覧のハッシュ値（acceptance show）"
+          },
+          "run": {
+            "type": "string",
+            "description": "記録を読んだ実行を指す値（acceptance show）"
+          },
+          "checks": {
+            "type": "array",
+            "description": "数えた記録。条件のハッシュ値が今の条件と合う行（acceptance show）",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "number",
+                "kind",
+                "means",
+                "digest"
+              ],
+              "properties": {
+                "number": {
+                  "type": "integer",
+                  "description": "今の条件の番号"
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "確認の区分"
+                },
+                "means": {
+                  "type": "string",
+                  "description": "マージ前に確かめた手段（リリース後は空）"
+                },
+                "digest": {
+                  "type": "string",
+                  "description": "条件のハッシュ値"
+                }
+              }
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "description": "数えない行と理由（acceptance show）",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "number",
+                "kind",
+                "digest",
+                "reason"
+              ],
+              "properties": {
+                "number": {
+                  "type": "integer",
+                  "description": "表に書かれた番号"
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "確認の区分"
+                },
+                "digest": {
+                  "type": "string",
+                  "description": "行の条件のハッシュ値"
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "数えない理由"
+                }
+              }
+            }
+          },
           "doc": {
             "type": "string",
             "description": "名前を拾った設計文書（design-tests）"

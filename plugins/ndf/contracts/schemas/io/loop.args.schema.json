@@ -21,23 +21,60 @@
           "items": {
             "type": "integer"
           },
-          "description": "照らす課題（繰り返せる）"
+          "description": "照らす Issue（繰り返せる）"
+        },
+        "--mode": {
+          "type": "string",
+          "description": "工程の入力のモード。legacy-refactor なら突き合わせずに ok を返す"
+        },
+        "--criteria-digest": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "'<Issue>:<条件一覧のハッシュ値>'。--criteria で条件を絞る Issue に要る"
         },
         "--criteria": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "'<課題>:<条件の番号>'。その課題はこの条件だけを照らす"
+          "description": "'<Issue>:<条件の番号>'。その Issue はこの条件だけを照らす"
         },
         "--no-criteria": {
           "type": "boolean",
           "description": "受け入れ条件を持たないレビュー単位では、記録を確認せずに ok を返す。--criteria と同時には指定できない"
+        },
+        "--run": {
+          "type": "string",
+          "description": "実行を指す値（12 桁の 16 進）"
+        },
+        "--base": {
+          "type": "string",
+          "description": "要求仕様書を読む起点のベースブランチ（既定は設定のスプリントの PR のマージ先）"
         }
       },
       "required": [
         "subcommand",
-        "--issue"
+        "--issue",
+        "--run"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "acceptance new-run",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        }
+      },
+      "required": [
+        "subcommand"
       ]
     },
     {
@@ -51,6 +88,14 @@
         "--cwd": {
           "type": "string",
           "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--issue": {
+          "type": "integer",
+          "description": "要求仕様書の番号の Issue"
+        },
+        "--criteria-digest": {
+          "type": "string",
+          "description": "条件を確かめたときの条件一覧のハッシュ値（ndf records requirements show の値）"
         },
         "--pre-merge": {
           "type": "array",
@@ -66,13 +111,20 @@
           },
           "description": "リリースの後でしか確かめられない条件の番号"
         },
-        "--issue": {
-          "type": "integer"
+        "--run": {
+          "type": "string",
+          "description": "実行を指す値（12 桁の 16 進）"
+        },
+        "--base": {
+          "type": "string",
+          "description": "要求仕様書を読む起点のベースブランチ（既定は設定のスプリントの PR のマージ先）"
         }
       },
       "required": [
         "subcommand",
-        "--issue"
+        "--issue",
+        "--criteria-digest",
+        "--run"
       ]
     },
     {
@@ -88,12 +140,25 @@
           "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
         },
         "--issue": {
-          "type": "integer"
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "読む Issue（繰り返せる）"
+        },
+        "--run": {
+          "type": "string",
+          "description": "実行を指す値（12 桁の 16 進）"
+        },
+        "--base": {
+          "type": "string",
+          "description": "要求仕様書を読む起点のベースブランチ（既定は設定のスプリントの PR のマージ先）"
         }
       },
       "required": [
         "subcommand",
-        "--issue"
+        "--issue",
+        "--run"
       ]
     },
     {

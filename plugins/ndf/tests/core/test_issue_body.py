@@ -14,10 +14,13 @@ from filelock import FileLock, Timeout
 
 from ndf.adapters.github import Authored, GitHubError
 from ndf.core import issue_body
+from ndf.core.requirements_decide import parse_doc
 from ndf.domains.loop import acceptance
 from ndf.domains.records import cleanup_stage
 from ndf.progress import records
 
+RUN = "5d1c9e0a44b7"
+REQUIREMENTS = "元の Issue: https://github.com/o/r/issues/1\n\n## 受け入れ条件\n\n- [ ] 条件\n".encode()
 PROGRESS = f"本文\n\n{records.ISSUE_SECTION}\n\n- [ ] クリーンアップ\n{records.SECTION_END}\n"
 
 
@@ -254,12 +257,21 @@ def test_the_three_writers_take_the_same_lock_and_keep_each_others_sections(
     stages = [SimpleNamespace(name="クリーンアップ")]
     view: Any = SimpleNamespace(rows={}, snap=SimpleNamespace(mode="standard", stages=stages), context=lambda: {"issues": [1]})
     assert records.sync_records(view, cwd, lambda _: store)[1] == []
-    record = SimpleNamespace(cwd=cwd, issue=1, pre_merge=["1=pytest"], post_release=[])
+    doc = parse_doc("issues/issue-1-requirements.md", REQUIREMENTS, source="worktree", commit=None, repo="o/r")
+    monkeypatch.setattr(acceptance, "find_docs", lambda _cwd, ns, base: {1: doc})
+    record = SimpleNamespace(
+        cwd=cwd, issue=1, run=RUN, criteria_digest=doc.criteria_digest, base=None, pre_merge=["1=pytest"], post_release=[]
+    )
     assert acceptance._record(record)["status"] == "ok"  # type: ignore[arg-type]
     assert cleanup_stage.record_cleanup_stage(Hub(store), [10], cwd)[0]["result"] == "recorded"  # type: ignore[arg-type]
     assert store.unlocked == []
     assert [kind for kind, _ in store.calls].count("write") == 3
-    for kept in ("## 受け入れ条件\n", records.ISSUE_SECTION, "- [x] クリーンアップ", "| 1 | マージ前 | pytest |"):
+    for kept in (
+        "## 受け入れ条件\n",
+        records.ISSUE_SECTION,
+        "- [x] クリーンアップ",
+        f"| 1 | マージ前 | pytest | {doc.criteria[0].digest} |",
+    ):
         assert kept in store.bodies[1]
 
 

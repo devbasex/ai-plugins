@@ -16,7 +16,7 @@ from typing import Any, Optional
 
 from ndf.contracts import result
 from ndf.contracts.worker_kinds import DELIVERY, PRODUCT_VERSION, Recorded, recorded_of
-from ndf.progress import invoke, model, stages
+from ndf.progress import invoke, model, requirements_stage, stages
 
 ACTOR = invoke.ACTOR
 # 回答の事象を書く書き手（progress.json の actors のキー。回答した者は payload の by に分けて残す）
@@ -89,6 +89,13 @@ class View:
     def context(self) -> dict[str, Any]:
         """スプリントの文脈。作成の時点の値に、工程が書いた出力（`outputs_recorded`）を順に重ねる。"""
         return stages.compose_context(self.doc["context"], stages.recorded_outputs(self.events, self.rev))
+
+    def input_context(self) -> dict[str, Any]:
+        """工程の入力を解く文脈。`run`（実行を指す値）を持たない旧いステートマシンは、ID から導いた値を足す
+        （`requirements_stage.context_run`。工程の任意の入力 `run` が、単位ごとの確認とスプリント PR の前の全件の確認で同じ
+        値になる。#4735）。"""
+        found = self.context()
+        return {**found, requirements_stage.RUN: requirements_stage.context_run(found, self.machine_id)}
 
 
 def event_payload(ev: model.Event) -> dict[str, Any]:

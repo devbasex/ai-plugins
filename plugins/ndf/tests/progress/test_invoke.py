@@ -315,7 +315,7 @@ def test_impl_with_an_acceptance_of_several_issues_does_not_ask_for_the_issue(tm
     monkeypatch.setattr(issue_values, "issue_text", lambda location, n, repo=None: (f"#{n} の題", f"#{n} の本文"))
     monkeypatch.setattr(route, "default_merge_method", lambda repo, base, remote=None, **_: "squash")
     run = _stage_run_of("impl", repo, [4, 3])
-    run = replace(run, inputs={**run.inputs, "acceptance": ["--issue", "3", "--issue", "4"]})
+    run = replace(run, inputs={**run.inputs, "acceptance": ["--issue", "3", "--issue", "4", "--run", "5d1c9e0a44b7"]})
     work = tmp_path / "w"
     work.mkdir()
     got = invoke.template_values(route.choose("implement"), run, work, repo, project=PROJECT, local_tests=True)
@@ -406,9 +406,9 @@ def test_the_impl_plan_checks_the_acceptance_records_of_the_issue_after_the_work
     # #1682: 実装のプランは worker の後に、課題の受け入れ条件の確認の区分を照らす（記録の無い条件が残れば止まる）
     plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, "impl")
     ids = [s["id"] for s in plan["steps"]]
-    check = next(s for s in plan["steps"] if s["id"] == "acceptance")
+    got = next(s for s in plan["steps"] if s["id"] == "acceptance")["run"]
     assert ids[ids.index("work") + 1] == "acceptance"
-    assert check["run"] == ["ndf", "loop", "acceptance", "check", "--issue", "3092"]
+    assert got[:7] == ["ndf", "loop", "acceptance", "check", "--issue", "3092", "--run"] and got[8:] == ["--mode", "light"]
 
 
 def test_review_without_a_ndf_settings_runs_cross_review_with_the_pr_made_before_the_step(tmp_path, monkeypatch):
