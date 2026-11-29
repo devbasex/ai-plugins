@@ -270,8 +270,8 @@ docs/glossary.md
   - 事前条件: `reserve_left` は、この修正を相手役が読む延長ラウンドを今のラウンドの後にあといくつ回せるかの数。呼び出し元の `drive._drive_rounds` が `RoundPlan.reserve - extension_used` から、`slot.kind` が `extension` なら 1 を引いて渡す（今のラウンドはまだ `rounds[]` に記録されておらず、`extension_used` に入っていないため）
   - 事後条件: `slot.last` が真で `critical` が真なら、`reserve_left` が 0 のときだけ `STOP`、1 以上なら `FIX`
 - `next_slot`
-  - 事前条件: `extend` は延長ラウンドを足す理由（`rerun`・`rejected`・`resume`・`critical`）か None。同じ起動の中では、前のラウンドの `pre_fix` が `FIX` で `slot.last` が真なら `critical`。起動の最初の呼び出しでは、`RoundPlan.start` が `RERUN` なら `rerun`、`REJECTED` なら `rejected`。`RESUME` で止まったラウンドが修正の記録を持つ `changes_required` で `last` が真なら `critical`。それ以外の `RESUME` で `RoundPlan.stopped_kind` が `extension` なら、`RoundPlan.stopped_extended`（止まった延長ラウンドの `extended` の値）。こうして、延長ラウンドで止まった後の再開は、通常ラウンドが残っていても延長ラウンドを 1 つ足す（設計文書「ラウンドの数え方」の起動の扱いの表）。引き継いだ値は `critical` のことがある。たとえば通常 4 ラウンド目と延長 1 で critical を直し、延長 2（`critical`）が相手役の CLI の誤りで `errored` になった後の再開では、`extend` は `critical` で予備延長枠の残りは 2 − 2 = 0 になる。このとき修正担当は `pre_fix` を通っており、止まった延長ラウンドの相手役はもう起動されていたので、実装の誤りではない。下の表のとおり None を返して人へ戻す
-  - 不変条件の確かめ: `extend` が `critical` で予備延長枠が 0 のときに `ValueError` を送るのは、`done` の最後のラウンドが修正の記録を持つ `changes_required` のとき（修正を読む延長ラウンドを今から足す場合）だけである。`pre_fix` は予備延長枠が残るときだけ `FIX` を返すので、この組み合わせは `pre_fix` を通さずに修正担当を起動したことを示す。最後のラウンドが `errored`・`incomplete_reviewers`、またはテストが `not_run` の延長ラウンドなら（止まった延長ラウンドの値を引き継いだ場合）、`ValueError` を送らずに None を返す
+  - 事前条件: 呼び出し元の `drive._drive_rounds` は、起動の最初に `_tests_resume` を `next_slot` より先に当てる。`_tests_resume` が真なら `next_slot` を呼ばず、止まったラウンドの記録の `round`・`kind`・`extended`・`last` のまま、そのラウンドのテストから続ける（ラウンドを足さないので予備延長枠を使わず、残りが 0 でも続ける）。したがって `next_slot` が受け取る `done` の最後のラウンドが `not_run` なら、`_tests_resume` は偽である。`extend` は延長ラウンドを足す理由（`rerun`・`rejected`・`resume`・`critical`）か None。同じ起動の中では、前のラウンドの `pre_fix` が `FIX` で `slot.last` が真なら `critical`。起動の最初の呼び出しでは、`RoundPlan.start` が `RERUN` なら `rerun`、`REJECTED` なら `rejected`。`RESUME` で止まったラウンドが修正の記録を持つ `changes_required` で `last` が真なら `critical`。それ以外の `RESUME` で `RoundPlan.stopped_kind` が `extension` なら、`RoundPlan.stopped_extended`（止まった延長ラウンドの `extended` の値）。こうして、延長ラウンドで止まった後の再開は、通常ラウンドが残っていても延長ラウンドを 1 つ足す（設計文書「ラウンドの数え方」の起動の扱いの表）。引き継いだ値は `critical` のことがある。たとえば通常 4 ラウンド目と延長 1 で critical を直し、延長 2（`critical`）が相手役の CLI の誤りで `errored` になった後の再開では、`extend` は `critical` で予備延長枠の残りは 2 − 2 = 0 になる。このとき修正担当は `pre_fix` を通っており、止まった延長ラウンドの相手役はもう起動されていたので、実装の誤りではない。下の表のとおり None を返して人へ戻す
+  - 不変条件の確かめ: `extend` が `critical` で予備延長枠が 0 のときに `ValueError` を送るのは、`done` の最後のラウンドが修正の記録を持つ `changes_required` のとき（修正を読む延長ラウンドを今から足す場合）だけである。`pre_fix` は予備延長枠が残るときだけ `FIX` を返すので、この組み合わせは `pre_fix` を通さずに修正担当を起動したことを示す。最後のラウンドが `errored`・`incomplete_reviewers`、または `_tests_resume` が偽の `not_run` の延長ラウンドなら（止まった延長ラウンドの値を引き継いだ場合）、`ValueError` を送らずに None を返す。`_tests_resume` が真になる `not_run` の再開は `next_slot` より先に当たり、予備延長枠を使わないので、ここには来ない
   - 事後条件: 次の値を返す。表は上から順に当てる
 
     | 条件 | 返す値 |
@@ -279,7 +279,7 @@ docs/glossary.md
     | `extend` が None で、通常ラウンドが残っている | `kind: normal`。`last` は残りが 1 のときだけ真 |
     | `extend` が None で、通常ラウンドが残らない（通常ラウンドで止まった後の `RESUME` の再開） | `extend` を `resume` として下の行を当てる |
     | `extend` があり、予備延長枠が残っている | `kind: extension`・`extended: <extend>`・`last: True` |
-    | `extend` があり、予備延長枠が残らない | None（`drive` は `max_rounds`・`incomplete` で返す）。延長ラウンドの再開で `critical` を引き継いだときも同じ。`ValueError` を送るのは上の「不変条件の確かめ」の場合だけ |
+    | `extend` があり、予備延長枠が残らない | None（`drive` は `max_rounds`・`incomplete` で返す）。延長ラウンドの再開で `critical` を引き継いだとき（最後のラウンドが `errored`・`incomplete_reviewers`、または `_tests_resume` が偽の `not_run`）も同じ。`ValueError` を送るのは上の「不変条件の確かめ」の場合だけ |
 
     延長ラウンドは、どれも最後のラウンドなので `last` は真である（設計文書の「最後のラウンドと責了」の表）
 
@@ -341,7 +341,7 @@ docs/glossary.md
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `plan` | 起動の扱いの表の行ごとに 1 件（設計文書の例の各行を含む） | 上限 4 で通常 3 を記録して `changes_required`・修正あり・`last` 偽 → `RESUME` で通常の残り 1。`rejections` が記録より 1 大きければ、前回の結果を返す条件を満たしていても `REJECTED`。`rejections` が記録より小さければ記録の値を使う | `last` を持たない移したラウンドの `changes_required` は `RERUN` |
-| `next_slot` | 通常ラウンドの `--max-rounds` 番目だけ `last` が真 | 通常 2 で収束した後の `rerun` は、通常ラウンドが残っていても `kind: extension`。通常 4 の後の `RESUME` は `extended: resume`。通常 2・延長 1（`rerun`）で延長ラウンドが `errored` の後の `RESUME` は、通常ラウンドが残っていても `kind: extension`・`extended: rerun`。延長 2 を記録した後は、変更要求が無ければ None、変更要求 1 なら `extended: rejected` を 1 つ返す。通常 4・延長 1（`critical`）・延長 2（`critical`、`errored`）の後の `RESUME`（`extend` は引き継いだ `critical`、予備延長枠の残り 0）は None で、`ValueError` にならない | 最後のラウンドが修正の記録を持つ `changes_required` で、`extend` が `critical`、予備延長枠が 0 なら `ValueError` |
+| `next_slot` | 通常ラウンドの `--max-rounds` 番目だけ `last` が真 | 通常 2 で収束した後の `rerun` は、通常ラウンドが残っていても `kind: extension`。通常 4 の後の `RESUME` は `extended: resume`。通常 2・延長 1（`rerun`）で延長ラウンドが `errored` の後の `RESUME` は、通常ラウンドが残っていても `kind: extension`・`extended: rerun`。延長 2 を記録した後は、変更要求が無ければ None、変更要求 1 なら `extended: rejected` を 1 つ返す。通常 4・延長 1（`critical`）・延長 2（`critical`、`errored`）の後の `RESUME`（`extend` は引き継いだ `critical`、予備延長枠の残り 0）は None で、`ValueError` にならない。通常 4・延長 1（`critical`）・延長 2（`critical`、テストが `not_run`・`wait_timeout`）の後に同じ HEAD・同じ条件で再開すると、`_drive_rounds` は `next_slot` を呼ばずに延長 2 のテストから続け、`max_rounds`・`incomplete` にならない。同じ例でコミットを足して再開したとき（`_tests_resume` が偽）は None | 最後のラウンドが修正の記録を持つ `changes_required` で、`extend` が `critical`、予備延長枠が 0 なら `ValueError` |
 | `critical_like` | critical の行・重要度の無い行・足すべき内容のどれか 1 つで真 | major だけなら偽 | 尺度に無い重要度は真 |
 | `pre_fix` | 判定 1〜3 の各行 | 予備延長枠 2 で critical がある最後のラウンドについて、次の 3 件。通常ラウンドの最後で延長の記録 0（`reserve_left` 2）なら `FIX`。延長ラウンドで延長の記録 0（今のラウンドを引いて `reserve_left` 1）なら `FIX`。延長ラウンドで延長の記録 1（今のラウンドを引いて `reserve_left` 0）なら `STOP` | — |
 | `ending` | 「最後のラウンドと責了」の表の 4 行 | 指摘 0 件でテストの修正だけが入った最後のラウンドは `signed_off` | 自己レビューが無ければ `errored` |
@@ -652,7 +652,7 @@ docs/glossary.md
 | --- | --- | --- | --- | --- |
 | `drive` | `drive.py` | 変更（シグネチャ） | `(cfg: RunConfig, launch: Launcher = …, reader_for: … = None, clean: … = …, *, held: store.Held, opened: store.Opened, ci_for: Optional[Callable[[], round_ci.CiPort]] = None) -> Outcome` | ロックの文脈と開いた状態を受け取り、ラウンドを計画どおりに回す |
 | `_start` | `drive.py` | 変更（シグネチャ） | `(cfg, reader_for, clean, held: store.Held, opened: store.Opened) -> _Run` | `store.state_pr`・`store.read_state` の代わりに `opened` を使い、`opened.warnings` を注意へ足す |
-| `_drive_rounds` | `drive.py` | 変更（責務） | 今のまま | `rounds_decide.plan` で起動の扱いを決め、`next_slot` が None か終わり方が出るまで `_round` を回す |
+| `_drive_rounds` | `drive.py` | 変更（責務） | 今のまま | `rounds_decide.plan` で起動の扱いを決める。起動の最初に `_tests_resume` が真なら、`next_slot` を呼ばずに止まったラウンドの記録の値で `_round` をテストから回す。その後は `next_slot` が None か終わり方が出るまで `_round` を回す |
 | `_round` | `drive.py` | 変更（シグネチャ） | `(run: _Run, slot: rounds_decide.Slot, launch: Launcher) -> Optional[str]` | 範囲・CI の読み取り・レビュー・修正の前の判定・修正・テスト・終わり方の順に進める |
 | `_fix_required` | `drive.py` | 変更（シグネチャ） | `(run, slot, head, record, pending, launch, extra: fixer.FixInput) -> bool` | 修正担当を起動して送る。送れれば真、送れなければ `record["verdict"]` を `errored` にして偽 |
 | `_round_tests` | `drive.py` | 新設 | `(run: _Run, slot: rounds_decide.Slot, record: dict[str, Any], start: str, launch: Launcher) -> str` | `round_tests.run_round_tests` を呼び、テストの修正を `_fix_required` に頼み、記録を `record["tests"]` に置いて `status` を返す |
@@ -703,6 +703,7 @@ docs/glossary.md
 
 `_tests_resume` が真のときは、1〜4 を飛ばして 5 から始める。
 
+- `_drive_rounds` の起動の最初の判断: `_tests_resume` を `next_slot` より先に当てる。真なら止まったラウンドの記録の `round`・`kind`・`extended`・`last` で `_round` を呼び、予備延長枠を使わない（残りが 0 でも続ける）
 - `_drive_rounds` の繰り返しの終わる条件: `_round` が終わり方を返したとき、`rounds_decide.next_slot` が None を返したとき（終わり方は `max_rounds`）
 - `_reusable` は `plan` の前に呼び、`plan` へ真偽を渡す。真なら相手役を起動せずに `_summary(…, reused=True)` を返す（今のまま）
 
