@@ -82,10 +82,18 @@ def test_strip_legacy_takes_the_old_keys_out():
     assert OLD_DOC == before
 
 
-def test_strip_legacy_takes_the_six_unread_items_out_even_when_their_shape_is_wrong():
-    keys = ["languages", "services", "issues", "checks", "ndf_policies", "instructions"]
+def test_strip_legacy_takes_the_five_unread_items_out_even_when_their_shape_is_wrong():
+    keys = ["languages", "services", "checks", "ndf_policies", "instructions"]
     got, names = analysis_record.strip_legacy({"version": 1, **{k: "形の違う値" for k in keys}})
     assert (got, names) == ({"version": 1}, keys)
+    assert contracts.schema_errors(got, check.SCHEMA) == []
+
+
+def test_strip_legacy_keeps_the_issue_store_that_cross_review_reads():
+    """cross-review の起票は `issues.primary` を読む（#3780）ので、解析の書き出しで消さない。"""
+    doc = {"version": 1, "issues": {"primary": "github", "others": ["markdown"]}}
+    got, names = analysis_record.strip_legacy(doc)
+    assert (got, names) == (doc, [])
     assert contracts.schema_errors(got, check.SCHEMA) == []
 
 
