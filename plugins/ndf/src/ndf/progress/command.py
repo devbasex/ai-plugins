@@ -888,7 +888,7 @@ def parser() -> argparse.ArgumentParser:
         add_stage_target(verb)
         if name == "retry":
             verb.add_argument(
-                "--carry", action="store_true", help="会話で受けた設計 PR の回答の控えがあれば、工程の状態へ取り込んで流し直す"
+                "--carry", action="store_true", help="会話で受けた設計 PR の回答を書いたファイルがあれば、工程の状態へ読み込んで流し直す"
             )
     finish = sub.add_parser("finish", help="工程に finish を書く")
     add_stage_target(finish)

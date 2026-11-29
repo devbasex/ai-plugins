@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf.core import actors
 from ndf.progress import model
 
 # 控えが持つ値（回答の値・照らす 6 つの値・回答を受けた事情）。1 つでも欠ければ引き継がない
@@ -29,8 +31,24 @@ def sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def one_line(value: str) -> bool:
+    """改行を含まないか（末尾の改行も含むと数える）。PR の証跡や回答の記録の 1 行へ載せる値に使う。"""
+    return len((value + ".").splitlines()) == 1
+
+
+def _datetime_errors(value: str) -> list[str]:
+    """ISO 8601 の日時でない誤り。`fromisoformat` は区切りに任意の 1 字を受けるので、`T` を求める。"""
+    if "T" not in value:
+        return ["received_at が ISO 8601 の日時でない（T が無い）"]
+    try:
+        datetime.fromisoformat(value)
+    except ValueError as exc:
+        return [f"received_at が ISO 8601 の日時でない: {exc}"]
+    return []
+
+
 def errors(data: Any) -> list[str]:
-    """控えの形の誤り。回答者（actor）などが空の控えも誤りとして返す（引き継がずに質問し直す）。"""
+    """控えの形の誤り。回答者（actor）などが空か、経路が人の回答でないものも誤りとして返す（引き継がずに質問し直す）。"""
     if not isinstance(data, dict):
         return ["控えが JSON のオブジェクトでない"]
     out = [f"{k} が無いか空の文字列でない" for k in REQUIRED_STRINGS if not (isinstance(data.get(k), str) and data[k])]
@@ -39,6 +57,16 @@ def errors(data: Any) -> list[str]:
         out.append("pr が整数でない")
     if isinstance(data.get("answer"), str) and data["answer"] not in ANSWERS:
         out.append(f"answer が {'・'.join(ANSWERS)} のどれでもない")
+    # 次の値は証跡や回答の記録の 1 行へ載る。改行を通すと、偽の行を足せる（回答の原文 `text` は PR へ書かないので問わない）
+    for k in ("actor", "public_actor", "route", "received_at"):
+        held = data.get(k)
+        if isinstance(held, str) and not one_line(held):
+            out.append(f"{k} が 1 行でない")
+    route, received = data.get("route"), data.get("received_at")
+    if isinstance(route, str) and route and route != actors.HUMAN:
+        out.append(f"route が {actors.HUMAN} でない")
+    if isinstance(received, str) and received:
+        out.extend(_datetime_errors(received))
     return out
 
 
@@ -56,5 +84,5 @@ def read(file: Path) -> tuple[Optional[dict[str, Any]], Optional[str], Optional[
         return None, None, f"控えが JSON でない: {exc}"
     bad = errors(data)
     if bad:
-        return None, None, "控えの値が足りない: " + "・".join(bad)
+        return None, None, "控えの値の誤り: " + "・".join(bad)
     return data, sha256(text), None

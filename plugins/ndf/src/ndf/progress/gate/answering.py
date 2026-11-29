@@ -196,7 +196,8 @@ class Carry:
 def live_carry(v: run.View, stage: str) -> Optional[tuple[dict[str, Any], str, int]]:
     """工程 `stage` で、今も引き継げる控え（内容・SHA-256・取り込んだ `retry` の事象の番号）。無ければ None。
 
-    最後の `retry` が控えを持ち、その後に控えを使った回答・使わないと決めた記録が無いときだけ返す。"""
+    最後の `retry` が控えを持ち、その後に回答（控えを使ったかによらない）も、使わないと決めた記録も無いときだけ返す。
+    後から人が直接出した変更要求や却下を、古い承認で上書きしないためである。"""
     found: Optional[tuple[dict[str, Any], str, int]] = None
     for ev in v.row_events(stage):
         p = run.event_payload(ev)
@@ -204,9 +205,7 @@ def live_carry(v: run.View, stage: str) -> Optional[tuple[dict[str, Any], str, i
             held = p.get("carry")
             ok = isinstance(held, dict) and isinstance(held.get("data"), dict) and isinstance(held.get("sha256"), str)
             found = (held["data"], held["sha256"], ev.seq) if ok else None
-        elif (ev.draft.kind == run.ANSWERED and isinstance(p.get("carried"), dict)) or (
-            ev.draft.kind == run.STEP_EVENT and p.get("status") == CARRY_DROPPED
-        ):
+        elif ev.draft.kind == run.ANSWERED or (ev.draft.kind == run.STEP_EVENT and p.get("status") == CARRY_DROPPED):
             found = None
     return found
 
@@ -232,7 +231,7 @@ def carried_answer(v: run.View, q: Question, viewer: Optional[Viewer] = None, en
     if carry.errors(data) or any(then != cur or cur is None for then, cur in now.values()):
         return None
     mine = (env if env is not None else os.environ).get("NDF_PUBLIC_ACTOR")
-    return Carry(str(data["answer"]), sha, seq, data, viewer, mine if mine else NOT_PUBLIC)
+    return Carry(str(data["answer"]), sha, seq, data, viewer, mine if mine and carry.one_line(mine) else NOT_PUBLIC)
 
 
 def drop_carry(st: store.Store, machine_id: str, q: Question, why: str) -> None:

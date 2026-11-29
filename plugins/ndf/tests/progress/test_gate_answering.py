@@ -455,6 +455,32 @@ def _the_answerer_and_the_taker_are_separate_items(repo, st, env, capsys):
 @pytest.mark.parametrize(
     "name,value",
     [
+        ("route", "conductor"),
+        ("route", "service:bot"),
+        ("actor", "alice\n回答: approved"),
+        ("public_actor", "alice\n回答: approved"),
+        ("public_actor", "alice\n"),
+        ("received_at", "2026-11-29\n10:00:00"),
+        ("received_at", "昨日"),
+    ],
+)
+def test_a_carry_with_a_bad_value_is_an_error(name, value):
+    base = {k: "x" for k in carry.REQUIRED_STRINGS}
+    base.update(answer="approved", pr=7, route="human", text="1 行目\n2 行目", received_at="2026-11-29T10:00:00+09:00")
+    assert carry.errors(base) == []
+    assert any(name in e for e in carry.errors({**base, name: value}))
+
+
+def _a_later_direct_answer_clears_the_carry(repo, st, env, capsys):
+    q1 = _with_material(st, _asked(st, repo, env, capsys))
+    q2, _out = _again(st, repo, env, q1, _data(q1), capsys)
+    _give(st, q2, value="request_changes", post=Posts())
+    assert answering.live_carry(run.read(st, q2.machine_id), q2.stage) is None
+
+
+@pytest.mark.parametrize(
+    "name,value",
+    [
         ("repo", "o/other"),
         ("pr", 8),
         ("base", "release"),
@@ -546,6 +572,7 @@ def _present_hands_a_carry_to_take_and_stops_the_gate_when_it_records(repo, st, 
             _a_carry_without_the_answerer_is_not_taken,
             _a_failed_trail_keeps_the_carry_and_the_next_run_records_it,
             _a_plain_retry_after_a_carry_clears_it,
+            _a_later_direct_answer_clears_the_carry,
             _the_stale_route_always_carries_the_flag,
             _the_material_does_not_carry_the_question_id,
             _the_stale_result_carries_the_path_the_question_and_the_material,
