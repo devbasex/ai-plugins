@@ -15,12 +15,11 @@ from __future__ import annotations
 
 import functools
 import hashlib
-import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.adapters.git import Git, GitError
+from ndf.adapters.git import GitError
 from ndf.contracts import internal
 from ndf.adapters import git as git_mod
 from ndf.core import issue_docs, requirements_docs
@@ -50,26 +49,17 @@ def context_run(context: Mapping[str, Any], machine_id: str) -> str:
 def requirements_root(cwd: Path) -> Path:
     """`cwd` のリポジトリのメインディレクトリ。求められなければ `GitError`。
 
-    メインディレクトリから打てば `--show-toplevel` の位置（`settings_root`。`roots_once` の中なら設定を読む経路と 1 回の起動を共有する）を使う。
-    linked worktree から打てば、`.git` が同じ共通管理ディレクトリを指すと確かめた候補を使う（`ndf.adapters.git.main_of` と同じ判定）。候補は共通管理ディレクトリの親で、
-    サブモジュールのようにそれが当たらないときだけ `core.worktree` を読む。`git worktree list` の先頭は共通管理ディレクトリから `/.git` を
-    除いた値なので、`--separate-git-dir` やサブモジュールではメインディレクトリを指さない（一覧は取らない）。同じ `cwd` には 1 プロセスで 1 回だけ求める。
+    `--show-toplevel` の位置（`settings_root`。`roots_once` の中なら設定を読む経路と 1 回の起動を共有する）から、メインディレクトリの
+    判定と候補の選び方を `ndf.adapters.git.main_of` に任せる。共通管理ディレクトリの親が同じ Git 管理領域に属さない linked worktree
+    （サブモジュールや、管理領域を別の場所に置いたリポジトリ）だけ、`configured_main` で `core.worktree` を読む（起動 1 回）。
+    `git worktree list` の先頭は共通管理ディレクトリから `/.git` を除いた値なので、`--separate-git-dir` やサブモジュールでは
+    メインディレクトリを指さない（一覧は取らない）。同じ `cwd` には 1 プロセスで 1 回だけ求める。
     """
     top = settings_root(cwd)
-    found = git_mod.layout_of(top)
+    found = git_mod.main_of(top, git_mod.configured_main)
     if found is None:
-        raise GitError(f"{top} の Git 管理領域を読めない")
-    if found.gitdir == found.common:
-        return top
-    if git_mod.owned(found.common.parent, found.common):
-        return found.common.parent
-    # サブモジュールなどの linked worktree だけ、メインディレクトリの位置を共通管理ディレクトリの設定から読む（起動 1 回）
-    done = Git(cwd).attempt("config", "--file", str(found.common / "config"), "--get", "core.worktree")
-    if done.returncode == 0 and done.stdout.strip():
-        candidate = Path(os.path.realpath(found.common / done.stdout.strip()))
-        if git_mod.owned(candidate, found.common):
-            return candidate
-    raise GitError(f"{cwd} のメインディレクトリを、同じ Git 管理領域 {found.common} に属すると確かめられない")
+        raise GitError(f"{cwd} のメインディレクトリを、同じ Git 管理領域に属すると確かめられない")
+    return found
 
 
 def recorded_docs(root: Path, issues: Sequence[int], paths: Sequence[str]) -> list[dict[str, str]]:
