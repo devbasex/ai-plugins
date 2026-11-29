@@ -653,11 +653,28 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
 
 **古い形の承認を引き継ぐ条件**: 古い形の提示は設定の版を持たず、資料は手元の設定から組まれていた。提示の後にマージ先や設定のファイルが変わっていないことを確かめても、資料がその設定で組まれたことは証明できない。そこで、資料に示した内容そのものを今の設定と照らす。
 
-- 引き継ぐのは、次の 2 つが両方成り立つときだけである。(1) 古い形の提示のコメントに載った資料の「届き方:」の行が、新しく提示するときと同じ規則（「設定の取得元」と「PR 自身が配布の設定を変える場合」）で組んだ「届き方:」の行と 1 字も違わない。つまり、PR の HEAD の設定（`branch_file` の同じ応答の本文）から組んだ行と照らし、マージ先の設定だけで組んだ行とは照らさない。(2) 提示の投稿より後に、PR のマージ先が変わっていない（PR のタイムラインに `BaseRefChangedEvent` が無い）
-- マージ先と HEAD のリリースの設定が違う PR（PR 自身が配布の設定を変える PR）では、(1) を照らさずに引き継がない。理由は 2 つある。1 つは、HEAD がマージ先の今の先端を含まないと、マージした後に効く設定が決まらない（新しく提示するときは資料を組まずに止まる場合）ことである。もう 1 つは、新しい形の資料が載せる「配布の設定の変更:」の行が古い形の資料に無く、承認者が変更を読んだとは言えないことである。マージ先の設定と一致するだけで引き継ぐと、承認者に示していない届け先へ配布する
-- 2 つの設定が同じ PR では、HEAD の設定から組んだ行とマージ先の設定から組んだ行は同じになる。(1) は、この場合にだけ照らす
+これまでの資料の「## 届き方」の節は、2 種類の行でできていた。形の固定の文の 1 行（`- 届き方: {形の表示名}: {形の表の列 reach}`）と、届け先ごとの行（`- {target}（自動|手動）: {trigger}`。`forms_decide.delivery_line`）である。新しい形の行とは文面が違う。たとえば `package-plugin` の固定の文は、これまで「タグと GitHub Release を作り、…」で、新しい行は「タグと GitHub Release を作って公開。…」になる。行全体を 1 字ずつ比べると、配布の設定が変わっていなくても、標準の古い資料はどれも引き継げない。そこで、古い文面が示した操作と届け先を取り出し、今の設定で起きる操作と比べる。
+
+- 古い文面の読み方は、これまでの形の表の列 `reach` の文ごとに、その文が承認者へ示した操作を、契約の表 `contracts/domains/release-forms-legacy.json`（この設計で足す）に固定する。列 `reach` はこの設計で消すので、古い文を読む表はここだけに置く。表の行は、これまでの `reach` の 5 つの文と次の値である
+
+  | 形 | これまでの `reach` の文 | 示した操作（タグ・GitHub Release） | 示した届け先 |
+  | --- | --- | --- | --- |
+  | `package-plugin` | タグと GitHub Release を作り、パッケージの登録先やマーケットプレイスから利用者が取得する | タグと GitHub Release を作る | 届け先の行のとおり |
+  | `service` | 本番ブランチへのマージの後に、設定の deliveries が指す CD が環境へ反映する | 作らない | 届け先の行のとおり（自動の行が 1 つ以上） |
+  | `mobile` | ストアへ提出し、審査の後に公開する（提出は deliveries の手動の行） | 作らない | 届け先の行のとおり（手動の行が 1 つ以上） |
+  | `procedure` | 設定の deliveries の手動の行の手順で配る | 作らない | 届け先の行のとおり（手動の行が 1 つ以上） |
+  | `document` | 置き先のシステムへ提出する（deliveries の行） | 作らない | 届け先の行のとおり |
+
+- 引き継ぐのは、次の 4 つがすべて成り立つときだけである
+  1. 古い資料の形の固定の文の行が、表のどれかの行の「形の表示名」と「これまでの `reach` の文」に 1 字も違わずに一致し、その形が今の設定の形と同じ。一致する行が無ければ、示した操作を読めないので引き継がない
+  2. 表の行が示した操作が、今の設定で起きる操作と同じ。タグと GitHub Release を作ると示した行は、今の設定の `tag` が値を持ち `github_release` が真のときだけ一致する。作らないと示した行は、`tag` が `null` のときだけ一致する。マージ先は本番のブランチでなければならない（古い資料は本番のチャネルの資料だけを引き継ぐ。資料の題の `（production）` で見分ける）
+  3. 古い資料の届け先の行の集まり（`target`・自動か手動か・`trigger` の組）が、今の設定から同じ `delivery_line` で組んだ届け先の行の集まりと同じ（順は問わない）。表の「示した届け先」の括弧の条件も満たす
+  4. 提示の投稿より後に、PR のマージ先が変わっていない（PR のタイムラインに `BaseRefChangedEvent` が無い）
+- 今の設定は、新しく提示するときと同じ規則（「設定の取得元」と「PR 自身が配布の設定を変える場合」）で読む。つまり、PR の HEAD の設定（`branch_file` の同じ応答の本文）と照らし、マージ先の設定だけとは照らさない
+- マージ先と HEAD のリリースの設定が違う PR（PR 自身が配布の設定を変える PR）では、照らさずに引き継がない。理由は 2 つある。1 つは、HEAD がマージ先の今の先端を含まないと、マージした後に効く設定が決まらない（新しく提示するときは資料を組まずに止まる場合）ことである。もう 1 つは、新しい形の資料が載せる「配布の設定の変更:」の行が古い形の資料に無く、承認者が変更を読んだとは言えないことである。マージ先の設定と一致するだけで引き継ぐと、承認者に示していない届け先へ配布する
+- 試験には、NDF 11.0.52 の `materials_decide.render` が出した資料そのもの（ai-plugins の `package-plugin`・タグと GitHub Release あり・届け先 2 行の資料と、`tag: null` の `service`・自動の届け先 1 行の資料）を写した固定のファイルを使う。今の設定が同じなら引き継ぎ、`tag` か `github_release` か届け先の行を 1 つ変えると引き継がないことを確かめる。新しい形の届き方の行を組み直して比べる実装は、この試験で落ちる
 - 引き継ぐときは、マージ先・設定の版・マージする主体は、判定の時点の値を提示が固定した値とみなす
-- 引き継げないときは承認と数えない。`present` は新しい形の資料で提示し直し、利用者に問い直す。届き方の文はこの設計で変わる（「質問の文・選択肢の説明・承認資料の届き方」）ので、多くの古い形の承認は問い直しになる。利用者が見ていない届け先へ配布するより、問い直すほうを選ぶ
+- 引き継げないときは承認と数えない。`present` は新しい形の資料で提示し直し、利用者に問い直す。利用者が見ていない届け先へ配布するより、問い直すほうを選ぶ。配布の設定が変わっていない標準の古い資料は、上の 4 つの条件で引き継ぐ
 
 **`present` の古い形の分岐**: 最新の提示が古い形で、上の規則で結び付く回答があるときは、`present` は渡された新しい形の資料を照らす前に、この分岐で判定する。
 
@@ -853,7 +870,7 @@ sequenceDiagram
   | `release-steps approval-check`・`release-steps merge` | — | タイムライン 各 +1 |
   | 合計 | タイムライン +2（`--resume` を打てば +3） | タイムライン +3 |
 
-  古い形の承認を引き継ぐときに資料の「届き方:」の行を組み直すのは、そのコマンドが既に打った設定の照会の本文から組むので、照会は増えない
+  古い形の承認を引き継ぐときに今の設定の届け先の行と操作を組むのは、そのコマンドが既に打った設定の照会の本文から組むので、照会は増えない
 
   照会を減らす代わりの案と比べた。
 
@@ -979,7 +996,7 @@ sequenceDiagram
   - CD の workflow の判定（`approval_decide.judge`・`land.approval_state`）が、提示の固定した値と判定の時点の設定を照らすようになる。`release-steps merge` の `Lander` は、起動時の `Strategy` ではなく、判定で読んだマージ先の設定から本番のブランチ・承認の方式・マージの方式を決める。`GitHub.merge` に、キューへの追加だけを送る経路が増える。ai-plugins の版上げの PR も、回答の後に `.ndf/project.json` を変えると承認を取り直す
   - 質問の文を組む呼び出し元が 2 つある（`docrebuild/gate.py` と `reading.check`）。どちらも同じ関数を通し、引数の型を同時に変える
   - 表の列 `approve` の持ち方が変わり、列 `reach` を消して `pickup` を足すため、列を行ごとに必須と見る既存のテストが変わる
-  - `answer --by user` に `--presentation` が要るようになる。`present` の `routes` を使わずに `answer` を組む呼び出し元（オーガナイザーのまとめたリリース・`waiting.md` の手順）は、実装で検索して `routes` から組むように直す。更新の前に古い形の提示へ回答済みで、まだ写しや CD のマージが済んでいないリリースは、`present` を打ち直すと、資料の届き方の行が今の設定と同じでマージ先も変わっていなければ、写しを補うコマンド（`ndf_ci_merge`）か、CD の判定がそのまま承認と数える（workflow）。届き方の文はこの設計で変わるので、多くは新しい形の資料で問い直しになる
+  - `answer --by user` に `--presentation` が要るようになる。`present` の `routes` を使わずに `answer` を組む呼び出し元（オーガナイザーのまとめたリリース・`waiting.md` の手順）は、実装で検索して `routes` から組むように直す。更新の前に古い形の提示へ回答済みで、まだ写しや CD のマージが済んでいないリリースは、`present` を打ち直すと、資料の届き方の節が示した操作と届け先が今の設定と同じでマージ先も変わっていなければ（「古い形の承認を引き継ぐ条件」）、写しを補うコマンド（`ndf_ci_merge`）か、CD の判定がそのまま承認と数える（workflow）。違えば、新しい形の資料で問い直しになる
   - 承認資料に「マージ先:」「設定の版:」の行が増える。資料を組む呼び出し元（`release-steps materials`・`ndf document-rebuild gate`）は、PR の `base_ref` と設定の oid を読んで渡す
   - ai-plugins の `.ndf/project.json` の `release.cd` に `merge_on: approval_comment` を書く（利用者の設定の書き換え。実装の PR の中でコミットし、リリース承認で見る）
 
@@ -1038,7 +1055,7 @@ sequenceDiagram
 | I2（資料と提示） | 資料を作った後、提示の前に設定の版かマージ先が変わると、`present` が提示せずに `TrailError` で止まる | 古い資料の SHA-256 と新しい設定の版を同じ提示に記録すると落ちる |
 | I2（提示ごとの ID） | 同じ HEAD で提示して回答があった後に設定を変えると、古い設定の版を持つ資料の `present` は `TrailError` で止まる。同じ HEAD で資料を作り直して `present` を打つと、新しい提示のコメント（新しい ID）が書かれる。古い提示の ID を持つ `--presentation` の回答は、`answer` が書かずに止まる | 古い資料のまま提示できる、提示を省く、または古い提示への回答で新しい設定を承認すると落ちる |
 | I2（打ち直しの照合） | 正本を書いて写しが失敗した後に、HEAD を変えずにマージ先の設定かマージ先を変えると、`answer --resume` がどちらの証跡も書かずに `TrailError` で止まる。変えなければ、写しの対象と本番へ反映されるかを元の提示の値から取って写しを書く | 打ち直しの時点の値で写しを作ると落ちる |
-| I2（古い形の提示） | 「回答した提示:」の行が無い古い形の回答が、その前で最も新しい提示（今の HEAD への最新の提示）に結び付く。資料の「届き方:」の行が今の設定から組んだ行と同じで、マージ先が変わっていなければ、`present` が新しい形の資料の照合をせずに写しを補うコマンド（`ndf_ci_merge`）を返し、CD の判定が承認と数える（workflow）。届き方の行が違うか、マージ先が変わっていれば、どちらも承認と数えず、`present` が新しい形の資料で提示し直す。PR の HEAD がマージ先とリリースの設定で違えば、古い資料の届き方の行がマージ先の設定から組んだ行と同じでも引き継がない | 古い形の承認を常に断る、届き方を照らさずに引き継ぐ、マージ先の設定だけで組んだ行と照らして引き継ぐ、提示より前の回答を結び付けると落ちる |
+| I2（古い形の提示） | 「回答した提示:」の行が無い古い形の回答が、その前で最も新しい提示（今の HEAD への最新の提示）に結び付く。NDF 11.0.52 が出した資料そのものの届き方の節が示した操作と届け先（「古い形の承認を引き継ぐ条件」の 4 つ）が今の設定と同じで、マージ先が変わっていなければ、`present` が新しい形の資料の照合をせずに写しを補うコマンド（`ndf_ci_merge`）を返し、CD の判定が承認と数える（workflow）。`tag`・`github_release`・届け先の行のどれかが違うか、マージ先が変わっていれば、どちらも承認と数えず、`present` が新しい形の資料で提示し直す。PR の HEAD がマージ先とリリースの設定で違えば、古い資料がマージ先の設定と一致しても引き継がない | 古い形の承認を常に断る、新しい形の届き方の行と 1 字ずつ比べて標準の古い資料を断る、届き方を照らさずに引き継ぐ、マージ先の設定だけと照らして引き継ぐ、提示より前の回答を結び付けると落ちる |
 | I1（古い形の却下） | 古い形の提示へのマージ先 A 宛ての却下の後に、マージ先を B へ変えて提示し直して承認すると、`ndf ci merge` と CD の判定は B への承認を数える。タイムラインを読めないときは、却下より前の同じ HEAD への承認を取り消す | A 宛ての却下で B への承認を取り消す、またはマージ先を特定できないのに承認と数えると落ちる |
 | I3（書く前に止まる） | 利用者のアカウント ID を読めないとき、正本も写しも書かず `TrailError` で止まる | 正本だけ書いて「届いた」と返すと落ちる |
 | I3（提示の書き手） | 主体が `ndf ci merge` で、提示のコメントを token と別のアカウントが書いていると、`answer` が正本も写しも書かずに `TrailError` で止まり、同じアカウントでの提示し直しを理由に書く | 写しを書いて `written` を返すと落ちる |
@@ -1072,7 +1089,7 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4795 | 実装する | — | `plugins/ndf/contracts/domains/release-forms.json`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/limits/release.dispatch-retry.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`.ndf/project.json`、`plugins/ndf/src/ndf/domains/release/forms_decide.py`、`plugins/ndf/src/ndf/domains/release/land.py`、`plugins/ndf/src/ndf/domains/release/assemble.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/domains/release/materials_decide.py`、`plugins/ndf/src/ndf/domains/release/route_decide.py`、`plugins/ndf/src/ndf/domains/release/approval_decide.py`、`plugins/ndf/src/ndf/domains/records/reading.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/domains/docrebuild/cli.py`、`plugins/ndf/src/ndf/core/merge_approval.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/domains/release/trail.py`、`plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/skills/release/SKILL.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/skills/release/references/release-workflow.md`、`plugins/ndf/skills/release/assets/workflows/ndf-release.yml`、`.github/workflows/ndf-release-reusable.yml`、`plugins/ndf/skills/development-workflow/references/production-merge.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`plugins/ndf/tests/domains/release/test_release_forms.py`、`plugins/ndf/tests/domains/release/test_release_materials.py`、`plugins/ndf/tests/domains/records/test_reading_docs.py`、`plugins/ndf/tests/domains/release/test_trail.py`、`plugins/ndf/tests/adapters/test_ci_cli_target.py` |
+| #4795 | 実装する | — | `plugins/ndf/contracts/domains/release-forms.json`、`plugins/ndf/contracts/domains/release-forms-legacy.json`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/limits/release.dispatch-retry.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`.ndf/project.json`、`plugins/ndf/src/ndf/domains/release/forms_decide.py`、`plugins/ndf/src/ndf/domains/release/land.py`、`plugins/ndf/src/ndf/domains/release/assemble.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/domains/release/materials_decide.py`、`plugins/ndf/src/ndf/domains/release/route_decide.py`、`plugins/ndf/src/ndf/domains/release/approval_decide.py`、`plugins/ndf/src/ndf/domains/records/reading.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/domains/docrebuild/cli.py`、`plugins/ndf/src/ndf/core/merge_approval.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/domains/release/trail.py`、`plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/skills/release/SKILL.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/skills/release/references/release-workflow.md`、`plugins/ndf/skills/release/assets/workflows/ndf-release.yml`、`.github/workflows/ndf-release-reusable.yml`、`plugins/ndf/skills/development-workflow/references/production-merge.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`plugins/ndf/tests/domains/release/test_release_forms.py`、`plugins/ndf/tests/domains/release/test_release_materials.py`、`plugins/ndf/tests/domains/records/test_reading_docs.py`、`plugins/ndf/tests/domains/release/test_trail.py`、`plugins/ndf/tests/adapters/test_ci_cli_target.py` |
 
 ## 人へ残す判断
 
