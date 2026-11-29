@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import hashlib
 import os
@@ -215,22 +216,43 @@ class SwapGuard:
 
         消せなかった空のディレクトリは一覧に残し、次の実行が同じディレクトリだと確かめてから消し直す。受け持つディレクトリに
         中身があれば一覧から外す（`interrupted_swap` が中の記録から見分けるので、ここで覚えておく必要が無い）。
+        一覧から外すのは、名前が無い・ディレクトリでないものへ置き換わった・inode が一覧に無いと確かめたときだけである。
+        権限が無いなどで開けない・中を読めないときは、確かめられないので一覧をそのまま残す（権限を戻して打ち直せば片付く）。
         """
-        left: set[tuple[int, int]] = set()
+        if not self._mine:
+            return True
         dirname = recovery_dirname(self._name)
-        with _opened_tmp(self._wd, dirname) as opened:
-            if opened is not None:
-                left = self._remove_owned(opened[0], dirname, opened[1])
+        try:
+            fd = os.open(dirname, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=self._wd.fd)
+        except OSError as exc:
+            # 無い名前（ENOENT）と、ディレクトリでないもの（ENOTDIR）・リンク（ELOOP）への置き換えは、受け持つものが無いと分かる
+            gone = exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP)
+            left = set() if gone else set(self._mine)
+        else:
+            try:
+                left = self._remove_owned(fd, dirname)
+            finally:
+                os.close(fd)
         if left != self._mine:
             self._mine = left
             self._save()
         return not left
 
-    def _remove_owned(self, fd: int, dirname: str, st: os.stat_result) -> set[tuple[int, int]]:
-        """開いた復旧用のディレクトリが受け持つ空のものなら消す。消えずに残れば、その（デバイス, inode）を返す。"""
+    def _remove_owned(self, fd: int, dirname: str) -> set[tuple[int, int]]:
+        """開いた復旧用のディレクトリが受け持つ空のものなら消す。消えずに残れば、その（デバイス, inode）を返す。
+
+        受け持つ inode でも、オーナーか権限が変わっている・中を読めないときは消さずに残す（確かめられないので一覧から外さない）。
+        """
+        st = os.fstat(fd)
         key = (st.st_dev, st.st_ino)
-        if key not in self._mine or os.listdir(fd):
+        if key not in self._mine:
             return set()
+        try:
+            _tmp_owned(dirname, fd)
+            if os.listdir(fd):
+                return set()
+        except (EntryUnsafe, OSError):  # 確かめられないので一覧に残し、次の実行が確かめ直す
+            return {key}
         with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 消せなければ一覧に残し、次の実行が消し直す
             _remove_opened_dir(self._wd, fd, dirname, st)
         return {key} if _same_inode(_lstat_or_none(self._wd, dirname), st) else set()

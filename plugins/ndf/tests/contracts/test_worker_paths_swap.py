@@ -339,6 +339,33 @@ def test_swap_lock_keeps_the_record_until_the_folder_is_removed(workdir, tmp_pat
     assert _leftovers(locks) == []
 
 
+def test_swap_lock_keeps_the_record_while_the_folder_cannot_be_opened(workdir, tmp_path, monkeypatch):
+    # 受け持つ空のディレクトリを権限エラーで一時的に開けなくても、一覧を消さずに残し、開けるように戻せば片付く（PR 4831 r6-4）
+    d, _ = workdir
+    locks = tmp_path / "locks"
+    left = d / worker_paths_swap.recovery_dirname("f")
+    left.mkdir(mode=0o700)
+    real = os.open
+
+    def denied(path, *args, **kwargs):
+        if path == left.name:
+            raise PermissionError(path)
+        return real(path, *args, **kwargs)
+
+    with worker_paths.open_workdir(d) as wd:
+        _marked_by_killed_run(wd, locks, "f", left)
+        with monkeypatch.context() as m:
+            m.setattr(worker_paths_swap.os, "open", denied)
+            with worker_paths_swap.swap_lock(wd, "f", locks):
+                pass
+        assert _leftovers(d) == [left.name]
+        assert _leftovers(locks) == [worker_paths_swap.lock_name(wd, "f")]
+        with worker_paths_swap.swap_lock(wd, "f", locks):
+            assert worker_paths_swap.interrupted_swap(wd, "f") is None
+    assert _leftovers(d) == []
+    assert _leftovers(locks) == []
+
+
 def test_tmp_location_on_macos_reads_the_path_of_the_descriptor(workdir, monkeypatch):
     # macOS では /proc/self/fd が無いので F_GETPATH で今のパスを引き、同じ inode かを照らして返す（PR 4831 r1-8）
     import fcntl

@@ -179,13 +179,37 @@ def _plan_name(root: Path, plan: str) -> str:
 
 
 def lock_place() -> Path:
-    """`stamp` のロックのファイルの保存先。呼んだ利用者の、OS のアカウント情報にあるホームの下の状態の既定の保存先である。
+    """`stamp` のロックのファイルの保存先。
 
-    同じ計画を書き換える実行がすべて同じロックを取るよう、環境変数（`NDF_STATE_HOME`・`XDG_STATE_HOME`・`HOME`）で
-    変わる `identity.load().state_dir` を使わない。保存先が違う実行どうしが別々のロックを取ると、後の実行が先の実行の入れ替えの
-    途中にある復旧用のディレクトリを、止まった残りと読み違えて消すためである。
+    既定は、呼んだ利用者の OS のアカウント情報にあるホームの下の、状態の既定の保存先（`<ホーム>/.local/state/<プラグイン名>`）である。
+    アカウント情報に実効 UID の項目が無い（任意の UID で動かすコンテナ）か、その保存先を作れない・書けない（読み取り専用の
+    ホーム）ときは、UID ごとの共有の保存先 `/tmp/<プラグイン名>-stamp-<UID>` を使う。共有の保存先をほかの利用者が先に
+    作っていれば、`swap_lock` の `check_unshared` が止める。
+    同じ計画を書き換える実行がすべて同じロックを取るよう、どちらを選ぶかは UID のアカウント情報とホームの書き込みの可否だけで
+    決め、環境変数（`NDF_STATE_HOME`・`XDG_STATE_HOME`・`HOME`・`TMPDIR`）を読まない。保存先が違う実行どうしが別々のロックを
+    取ると、後の実行が先の実行の入れ替えの途中にある復旧用のディレクトリを、止まった残りと読み違えて消すためである。
     """
-    return Path(pwd.getpwuid(os.geteuid()).pw_dir) / ".local" / "state" / identity.load().name
+    uid = os.geteuid()
+    name = identity.load().name
+    try:
+        home = Path(pwd.getpwuid(uid).pw_dir)
+    except KeyError:  # アカウント情報に無い UID は、UID ごとの共有の保存先を使う
+        return _SHARED_TMP / f"{name}-stamp-{uid}"
+    place = home / ".local" / "state" / name
+    return place if _can_create_in(place) else _SHARED_TMP / f"{name}-stamp-{uid}"
+
+
+# アカウント情報のホームを使えないときの、UID ごとの保存先の親。環境変数（TMPDIR）を読まない（`adapters/write_gate.py` と同じ）
+_SHARED_TMP = Path("/tmp")
+
+
+def _can_create_in(place: Path) -> bool:
+    """`place` か、その最も近いある祖先に、呼んだ利用者が書き込めるか（読み取り専用のファイルシステムでは偽）。"""
+    effective = os.access in os.supports_effective_ids
+    for at in (place, *place.parents):
+        if os.path.lexists(at):
+            return os.path.isdir(at) and os.access(at, os.W_OK | os.X_OK, effective_ids=effective)
+    return False
 
 
 def _check_lock_place(root: Path, main: Path) -> None:
@@ -197,7 +221,8 @@ def _check_lock_place(root: Path, main: Path) -> None:
     for top in dict.fromkeys(os.path.realpath(t) for t in (root, main)):
         if os.path.commonpath([locks, top]) == top:
             raise _Stop(
-                "precondition", f"stamp のロックの保存先 {locks} が作業場所 {top} の中にある。ホームを作業場所の外へ移してから打ち直す"
+                "precondition",
+                f"stamp のロックの保存先 {locks} が作業場所 {top} の中にある。保存先が作業場所の外になるよう、作業場所の場所を変えてから打ち直す",
             )
 
 

@@ -321,7 +321,32 @@ def test_stamp_lock_place_does_not_follow_the_state_variables(monkeypatch: pytes
     monkeypatch.setenv("NDF_STATE_HOME", str(tmp_path / "b"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "c"))
     monkeypatch.setenv("HOME", str(tmp_path / "d"))
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "e"))
     assert _LOCK_PLACE() == first
+
+
+@pytest.mark.parametrize("account", ["missing", "read_only"])
+def test_stamp_lock_place_falls_back_to_a_place_per_uid(account: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # アカウント情報に無い UID（任意の UID のコンテナ）も、書けないホームも、落ちずに UID ごとの共有の保存先を使う（PR 4831 r6-6・r6-10）
+    home = tmp_path / "home"
+    home.mkdir()
+
+    def account_of(uid: int):
+        if account == "missing":
+            raise KeyError(uid)
+        return type("Entry", (), {"pw_dir": str(home)})()
+
+    monkeypatch.setattr(requirements_cmd.pwd, "getpwuid", account_of)
+    monkeypatch.setattr(requirements_cmd, "_can_create_in", lambda place: False)
+    got = _LOCK_PLACE()
+    assert got == Path("/tmp") / f"{requirements_cmd.identity.load().name}-stamp-{requirements_cmd.os.geteuid()}"
+
+
+def test_stamp_lock_place_uses_the_account_home_when_it_is_writable(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(requirements_cmd.pwd, "getpwuid", lambda uid: type("Entry", (), {"pw_dir": str(home)})())
+    assert _LOCK_PLACE() == home / ".local" / "state" / requirements_cmd.identity.load().name
 
 
 def test_stamp_stops_when_the_lock_place_is_in_the_worktree(repo: Path, capsys, last_result, monkeypatch: pytest.MonkeyPatch) -> None:
