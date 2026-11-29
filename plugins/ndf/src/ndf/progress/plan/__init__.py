@@ -104,7 +104,7 @@ def plan_payload(doc: Mapping[str, Any], source: Optional[Mapping[str, Any]] = N
 # --- 2 つの計画の検査と、作業から行への展開（#4550） ------------------------------------------------------------
 
 
-def _repeated(pairs: Iterable[tuple[Any, str]]) -> dict[Any, list[str]]:
+def _values_held_twice(pairs: Iterable[tuple[Any, str]]) -> dict[Any, list[str]]:
     """（値, その値を持つもの）の組から、2 つ以上に現れた値と、その値を持つものの並び。"""
     found: dict[Any, list[str]] = {}
     for value, holder in pairs:
@@ -121,7 +121,7 @@ def sprint_plan_errors(doc: Mapping[str, Any]) -> list[str]:
     """1 つのスプリント実行計画の I31（作業の名前の重なり）・I32（依存の先と輪）・I33（課題の重なり）に当たる箇所。"""
     head, works = f"スプリント実行計画 {doc['name']}", doc["works"]
     names = {w["name"] for w in works}
-    errs = [f"{head} の作業の名前が重なる（I31）: {n}" for n in _repeated((w["name"], w["name"]) for w in works)]
+    errs = [f"{head} の作業の名前が重なる（I31）: {n}" for n in _values_held_twice((w["name"], w["name"]) for w in works)]
     errs += [
         f"{head} の作業 {w['name']} の after の先 {a} が計画の作業に無い（I32）" for w in works for a in _after_of(w) if a not in names
     ]
@@ -129,7 +129,7 @@ def sprint_plan_errors(doc: Mapping[str, Any]) -> list[str]:
         graphlib.TopologicalSorter({w["name"]: set(_after_of(w)) & names for w in works}).prepare()
     except graphlib.CycleError as exc:
         errs.append(f"{head} の作業の after が輪になる（I32）: {' → '.join(exc.args[1])}")
-    issues = _repeated((n, w["name"]) for w in works for n in dict.fromkeys(w["issues"]))
+    issues = _values_held_twice((n, w["name"]) for w in works for n in dict.fromkeys(w["issues"]))
     errs += [f"{head} の 2 つの作業 {'・'.join(ws)} に同じ課題 #{n} が入る（I33）" for n, ws in sorted(issues.items())]
     return errs
 
@@ -141,7 +141,7 @@ def link_errors(decls: Sequence[Mapping[str, Any]], given: Mapping[str, Mapping[
     """
     pointing = [(d["sprint_plan"], d["name"]) for d in decls if "sprint_plan" in d]
     errs = [f"レーン {lane_name} が指すスプリント実行計画 {sp} が渡されていない（I34）" for sp, lane_name in pointing if sp not in given]
-    twice = _repeated([*((sp, "計画に既にあるレーン") for sp in existing), *pointing])
+    twice = _values_held_twice([*((sp, "計画に既にあるレーン") for sp in existing), *pointing])
     errs += [f"スプリント実行計画 {sp} を 2 つのレーン {'・'.join(ls)} が指す（I34）" for sp, ls in twice.items()]
     pointed = {sp for sp, _ in pointing}
     errs += [f"渡したスプリント実行計画 {sp} をどのレーンも指さない（I34）" for sp in given if sp not in pointed]
