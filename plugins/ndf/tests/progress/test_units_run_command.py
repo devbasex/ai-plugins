@@ -24,9 +24,11 @@ from ndf.progress import (
     gate,
     invoke,
     run,
+    stages,
     store,
     units_cli,
 )
+from ndf.progress.gate import finishing
 
 pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
 
@@ -58,8 +60,16 @@ def _ready(capsys, repo: Path, tmp_path: Path, *, done=BEFORE_IMPL) -> str:
     stage_defs = definition.load_definition("standard")
     for stage in ("要求と受け入れ条件", "作業場所の用意", *done):
         outputs = {k: values[k] for k in stage_defs.stage(stage).outputs}
+        if stage_defs.stage(stage).gates:
+            # 手で終えた承認ゲートの工程は承認を待つ（#4520）。ここでは出力を書き、承認を済ませた終了（変更の前の
+            # `manual_finished`）として扱う
+            root = command.store_root_of(repo)
+            with store.open_store(store.default_url(root), root) as st:
+                drafts = [run.model.EventDraft(stages.OUTPUTS_EVENT, "conductor", stage, payload={"outputs": outputs}, rev=1)]
+                run._write(st, tid, *drafts, run.model.EventDraft("manual_finished", "conductor", stage, reason="手で行った", rev=1))
+            continue
         out.write_text(json.dumps({"steps": [], "summary": "手で行った", **({"outputs": outputs} if outputs else {})}))
-        assert command.main(["finish", tid, stage, "--output", str(out), "--reason", "手で行った"]) == 0, capsys.readouterr().out
+        assert finishing.main(["finish", tid, stage, "--output", str(out), "--reason", "手で行った"]) == 0, capsys.readouterr().out
     capsys.readouterr()
     return tid
 
@@ -117,7 +127,7 @@ def test_a_failed_units_run_stays_failed_until_retry(repo, st, flow, capsys, tmp
     again = units_cli.run_implement(st, tid, repo, flow.env)
     assert again["cause"] == first["cause"] and [step for step, _ in flow.calls] == ["implement"]
     assert run.advance(st, tid, repo, flow.env)["cause"] == first["cause"]
-    assert command.main(["retry", tid, IMPL, "--reason", "直した"]) == 0
+    assert finishing.main(["retry", tid, IMPL, "--reason", "直した"]) == 0
     assert units_cli.run_implement(st, tid, repo, flow.env)["status"] == "ok"
     assert [step for step, _ in flow.calls] == ["implement", "implement", "gathered"]
 

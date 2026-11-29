@@ -240,5 +240,7 @@
 | [ndf-project-flow-close-and-unversioned-records.md](ndf-project-flow-close-and-unversioned-records.md) | 課題を閉じる条件（リリース後テストの記録・振り返りの行）を `workflow.close` で理由つきで外すことと、`close-check` の `conditions`・`verified`・`--records`。バージョン番号を持たないリポジトリで、出したコミットを指す値を `release-steps record --version` が確かめて届け先ごとに書くリリース記録（push の時点の届け先の設定・CD の結果と実環境の確認・正の対象の一覧と訂正・並行した書き込みの戻し）、書き手の権限を確かめる閉じる手順の読み取り、判定に使う行。#4580 の 1 回目のリリース分で、種類の既定とモードごとの要否は #4657。手順は progress-tracking・release・release-verification の SKILL.md が正 |
 | [ndf-launch-permissions-and-approval.md](ndf-launch-permissions-and-approval.md) | 非対話の `claude -p` の起動が読み込む Tool と MCP の絞り込み、起動の設定（`.ndf/launch.json`）の承認と候補の反映、安全装置を外す指定の条件と `ndf delegate-run`、起動ごとの使用量の行、実測と受け入れる限界（#1959） |
 | [ndf-launch-model-experiment.md](ndf-launch-model-experiment.md) | 工程ごとのモデルと effort の選択肢の実験。値の優先・単位の割り付け・効果指標・値の引き上げ・起動できない組・出現率の計算と打ち切り・`ndf models report`、cache の実測と受け入れる限界（#2944） |
+| [ndf-stage-reopen-and-approval-hold.md](ndf-stage-reopen-and-approval-hold.md) | 終えた工程の開き直し（`retry --later`・終了の工程への変更要求と却下）、手で終えた承認ゲートの工程の回答待ち（`finish_held`）、待っていない工程への質問と回答（`ndf progress question`）、有効な承認の条件、開き直しで PR の承認の証跡を取り消してマージキューから外すこと、排他と送り直し、手の経路の設計の MVV 判定と証跡（#4520）。語「開き直し」「有効な承認」の SSOT |
+| [ndf-stage-reopen-delivery-and-redo.md](ndf-stage-reopen-delivery-and-redo.md) | 手の経路のデプロイの工程のリリース記録と CD の結果の確かめ、追認、`--no-release`、出したリリースのリクエストの記録と取り下げ（`request_issued`・`ndf progress request-status`）、マージ済みの設計の作り直し用の作業場所の作成・取り込み・片付け（`redo_recorded`・`ndf worktree remove`）（#4520） |
 
 Skill の挙動仕様はここに置かない。Skill に関する詳細は対象 Skill の `SKILL.md` を参照する。

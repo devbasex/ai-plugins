@@ -475,7 +475,12 @@ class GitHub:
 
     def comments(self, number: int) -> list[Authored]:
         """Issue（か PR）のコメントを古い順にすべて読む（`github.list-pages` ページまで。超えたら `GitHubError`）。"""
-        return [Authored.from_rest(c) for c in self._pages(f"/repos/{self.repo}/issues/{int(number)}/comments")]
+        return [c for page in self.comment_pages(number) for c in page]
+
+    def comment_pages(self, number: int) -> Iterator[list[Authored]]:
+        """`comments` と同じ一覧を 1 ページ（100 件）ずつ返す。呼び手がやめれば、後のページは読まない。"""
+        for page in self._each_page(f"/repos/{self.repo}/issues/{int(number)}/comments"):
+            yield [Authored.from_rest(c) for c in page]
 
     def commits_pulls(self, shas: Sequence[str]) -> dict[str, Optional[list[int]]]:
         """コミットごとに紐づく PR の番号（`associatedPullRequests`）を `github.graphql-batch` 件ずつ 1 回のクエリで読む（#4580）。
@@ -538,16 +543,23 @@ class GitHub:
         path = f"/repos/{self.repo}/compare/{quote(base, safe='')}...{quote(head, safe='')}"
         return self._counted_pages(path, _Counted("commits", "total_commits", "github.list-pages", f"{base}...{head} のコミットが"))
 
-    def _counted_pages(self, path: str, spec: _Counted) -> list[dict]:
-        """件数のキーを持つ REST の一覧を、行が件数に届くか空のページが来るまで読む。`spec.cap` ページを超えたら途中で切らずに止まる。"""
+    def _counted_pages(self, path: str, spec: _Counted, query: Optional[dict] = None) -> list[dict]:
+        """件数のキーを持つ REST の一覧を、行が件数に届くか空のページが来るまで読む。`spec.cap` ページを超えたら途中で切らずに止まる。
+        `query` はページの指定に足す絞り込み。"""
         pages = _page_cap(spec.cap)
         rows: list[dict] = []
         for page in range(1, pages + 1):
-            body = self.rest("GET", path, params={"per_page": PER_PAGE, "page": page})
-            rows.extend(body[spec.rows])
-            if len(rows) >= int(body[spec.total]) or not body[spec.rows]:
+            body = self._get_page(path, query, page)
+            got = body[spec.rows]
+            rows.extend(got)
+            if len(rows) >= int(body[spec.total]) or not got:
                 return rows
         raise _too_many_pages(spec.what, pages, spec.cap)
+
+    def _get_page(self, path: str, query: Optional[dict], page: int) -> Any:
+        """一覧の `page` ページ目を `PER_PAGE` 件ずつで読む。`query` はページの指定に足す絞り込み。"""
+        narrow = dict(query) if query is not None else {}
+        return self.rest("GET", path, params={**narrow, "per_page": PER_PAGE, "page": page})
 
     def reviews(self, number: int) -> list[dict]:
         """PR のレビューを REST の形のまま古い順にすべて読む（`approval.via: review` の承認の判定が使う）。"""
@@ -563,14 +575,16 @@ class GitHub:
     def _pages(self, path: str, query: Optional[dict] = None) -> list[dict]:
         """配列を返す REST の一覧を、短いページが来るまで読む。`github.list-pages` ページを超えたら途中で切らずに止まる。
         `query` はページの指定に足す絞り込み。"""
+        return [row for page in self._each_page(path, query) for row in page]
+
+    def _each_page(self, path: str, query: Optional[dict] = None) -> Iterator[list[dict]]:
+        """`_pages` の一覧を 1 ページずつ読む。"""
         pages = _page_cap("github.list-pages")
-        rows: list[dict] = []
-        narrow = dict(query) if query is not None else {}
         for page in range(1, pages + 1):
-            body = self.rest("GET", path, params={**narrow, "per_page": PER_PAGE, "page": page})
-            rows.extend(body)
+            body = self._get_page(path, query, page)
+            yield body
             if len(body) < PER_PAGE:
-                return rows
+                return
         raise _too_many_pages(f"{path} が", pages, "github.list-pages")
 
     def branch_rules(self, branch: str) -> list[dict]:
@@ -701,6 +715,13 @@ class GitHub:
     def workflow_run(self, run_id: int) -> dict:
         """ワークフローの実行（`GET /actions/runs/<id>`。`path` が `.github/workflows/<ファイル>@<ref>` の形）の本文。"""
         return self.rest("GET", f"/repos/{self.repo}/actions/runs/{int(run_id)}")
+
+    def commit_workflow_runs(self, workflow: str, *, branch: str, head_sha: str) -> list[dict]:
+        """workflow のファイル名 `workflow` の、ブランチ `branch` のコミット `head_sha` に対する、起動のイベントを問わない実行の
+        一覧を読み切る（#4520。push の実行だけを 1 ページ読むのは `workflow_runs`）。"""
+        path = f"/repos/{self.repo}/actions/workflows/{quote(workflow, safe='')}/runs"
+        spec = _Counted("workflow_runs", "total_count", "github.list-pages", f"{workflow} の実行が")
+        return self._counted_pages(path, spec, {"branch": branch, "head_sha": head_sha})
 
     def run_artifacts(self, run_id: int) -> list[dict]:
         """ワークフローの実行の成果物の一覧を `total_count` に届くまで読む（`github.list-pages` ページまで）。"""
@@ -934,8 +955,12 @@ class GitHub:
         node = self.repository(github_merge.IN_MERGE_QUEUE_QUERY, {"number": int(number)})["pullRequest"]
         return isinstance(node, dict) and node["isInMergeQueue"] is True
 
-    def dequeue(self, number: int) -> None:
-        """PR `number` をマージキューから外す（入っていなければ何もしない）。"""
+    def dequeue(self, number: int, keep: Optional[Callable[[str, str], bool]] = None) -> None:
+        """PR `number` をマージキューから外す（入っていなければ何もしない）。`keep` があれば、キューの状態と同じ 1 回の
+        問い合わせで読んだ今のマージ先と HEAD を渡し、真なら外さない。"""
         node = self.repository(github_merge.IN_MERGE_QUEUE_QUERY, {"number": int(number)})["pullRequest"]
-        if isinstance(node, dict) and node["isInMergeQueue"]:
-            self._leave_queue(node["id"])
+        if not (isinstance(node, dict) and node["isInMergeQueue"]):
+            return
+        if keep is not None and keep(*github_pulls.target_of(node)):
+            return
+        self._leave_queue(node["id"])

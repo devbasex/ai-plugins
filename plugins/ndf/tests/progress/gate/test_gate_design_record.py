@@ -16,7 +16,7 @@ import pytest
 
 from ndf.adapters.git import Git
 from ndf.contracts import result
-from ndf.progress import definition, gate, invoke, model, run, run_view, stage_inputs
+from ndf.progress import approval_decide, definition, gate, invoke, model, run, run_view, stage_inputs
 from ndf.progress import design_record as dr
 
 REVIEW = "ドキュメントレビュー"
@@ -116,14 +116,19 @@ def machine(monkeypatch, repo, work, st, env, lane_sprint, flow):
     review = definition.load_definition("standard").stage(REVIEW)
     fake = Fake(repo, work, {step.id for step in review.steps}, _load_lanes())
     _, tid = lane_sprint("--issues", "7", "8")
-    fenv = run.Env(**{**vars(env), "invoker": fake})
+    fenv = run.Env(**{**vars(env), "invoker": fake, "standing": _unread})
     return SimpleNamespace(tid=tid, fake=fake, env=fenv, head=work, turn=lambda: flow.turn(tid, fenv))
+
+
+def _unread(v, gate_kind, pr, answered) -> approval_decide.Standing:
+    """対象を読まない偽の作業の照らす口。記録した承認を有効な先の承認として使わない（#4520 の先の承認の再利用の前の扱い）。"""
+    return approval_decide.Standing(["対象を読まない偽の作業"], False)
 
 
 def _observe(m, **change):
     """今の設計 PR を読む口（`change` で head・base などを差し替える）。"""
 
-    def observe(q, *, material=True):
+    def observe(q, *, material=True, config=False):
         got = {**m.fake.reviewed, **change}
         return gate.Target(got["head"], None, got["repo"], got["pr"], got["base"], False)
 
