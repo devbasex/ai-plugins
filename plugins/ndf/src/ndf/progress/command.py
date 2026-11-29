@@ -645,7 +645,8 @@ def _cmd_new(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any
         repo = repo_id(cwd, st.root)
     else:
         repo = repo_id(cwd, st.root)  # 写し元の確かめ（--carry）と保存で同じ識別子を使う
-        snap, doc, drafts = _sprint_new(a, cwd, st, repo)
+        with roots_once():  # 設定の読み出しと、要求仕様書を読むメインディレクトリの判定で、根を 1 回だけ求める
+            snap, doc, drafts = _sprint_new(a, cwd, st, repo)
     with store.transaction(st) as conn:
         tid = store.create_machine(conn, ("sprint", repo, a.name), a.parent, doc, drafts)
         current = read_current(conn, tid)

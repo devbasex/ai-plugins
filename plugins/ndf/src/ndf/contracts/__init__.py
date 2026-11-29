@@ -267,6 +267,11 @@ def _retrieve(uri: str) -> Resource:
 _SHIPPED_REGISTRY: Registry = Registry(retrieve=_retrieve)
 
 
+def shipped_registry() -> Registry:
+    """同梱のスキーマどうしの `$ref` を解く登録簿（`contracts` の下の相対パスで引く）。結果のスキーマの検証器も使う（#4735）。"""
+    return _SHIPPED_REGISTRY
+
+
 @cached_reader
 def _schema_validator(rel: str) -> Draft202012Validator:
     """`rel` の検証器。スキーマ自体も確かめる。"""

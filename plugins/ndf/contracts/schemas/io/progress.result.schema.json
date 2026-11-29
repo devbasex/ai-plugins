@@ -75,9 +75,8 @@
           "description": "モード（show）"
         },
         "run": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{12}$",
-          "description": "1 回の作業を指す 12 桁の値（show。形は workflow/context.schema.json の run）。文脈の run で、値を持たない旧いステートマシンは ID から導く。手で確かめた結果を記録する担当が読む"
+          "$ref": "workflow/context.schema.json#/$defs/run",
+          "description": "1 回の作業を指す 12 桁の値（show。形は workflow/context.schema.json の $defs/run）。文脈の run で、値を持たない旧いステートマシンは ID から導く。手で確かめた結果を記録する担当が読む"
         },
         "history": {
           "type": "array",

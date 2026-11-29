@@ -411,8 +411,10 @@ def _without_result_ref(schema: dict[str, Any]) -> dict[str, Any]:
 
 @contracts.cached_reader
 def result_validator(name: str) -> Draft202012Validator | None:
-    """サブコマンド `name` の結果のスキーマ（結果のコントラクトへの `$ref` を外したもの）の検証器。スキーマが無ければ `None`。"""
+    """サブコマンド `name` の結果のスキーマ（結果のコントラクトへの `$ref` を外したもの）の検証器。スキーマが無ければ `None`。
+
+    同梱のほかのスキーマへの `$ref`（`workflow/context.schema.json#/$defs/run` など）は同梱の登録簿で解き、同じ制約を写さずに参照する。"""
     path = contracts.contracts_dir() / IO_SCHEMA_DIR / io_schema_rel(name, "result")
     if not path.is_file():
         return None
-    return Draft202012Validator(_without_result_ref(_checked_schema(path)))
+    return Draft202012Validator(_without_result_ref(_checked_schema(path)), registry=contracts.shipped_registry())

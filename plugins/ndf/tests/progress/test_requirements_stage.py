@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from ndf import contracts
+from ndf.checks import spec_model
 from ndf.contracts import internal
 from ndf.core import issue_docs
 from ndf.progress import command, definition, model, requirements_stage, stages, store
@@ -285,3 +286,71 @@ def test_the_context_takes_only_pairs_of_a_path_and_its_sha256():
     path = issue_docs.requirements_path(ISSUE)
     assert contracts.schema_errors({"issues": [ISSUE], "requirements_docs": [path]}, definition.CONTEXT)
     assert contracts.schema_errors({"issues": [ISSUE], "requirements_docs": [_recorded(path)]}, definition.CONTEXT) == []
+
+
+# --- メインディレクトリの求め方（git を起動せず、`.git` の配置だけを作る） --------------------------------------
+
+
+def _linked(top: Path, gitdir: Path, common: Path) -> None:
+    """`top` を、`gitdir`（共通管理ディレクトリ `common` を指す）の linked worktree にする。"""
+    top.mkdir(parents=True)
+    gitdir.mkdir(parents=True)
+    (top / ".git").write_text(f"gitdir: {gitdir}\n")
+    (gitdir / "commondir").write_text(f"{common}\n")
+
+
+def _root(monkeypatch, top: Path) -> Path:
+    monkeypatch.setattr(requirements_stage, "settings_root", lambda _cwd: top)
+    return requirements_stage.requirements_root.__wrapped__(top)
+
+
+def test_the_main_worktree_with_a_separate_git_dir_is_its_own_toplevel(tmp_path, monkeypatch):
+    top, gitdir = tmp_path / "main", tmp_path / "gd"
+    top.mkdir()
+    gitdir.mkdir()
+    (top / ".git").write_text(f"gitdir: {gitdir}\n")
+    assert _root(monkeypatch, top) == top
+
+
+def test_a_linked_worktree_uses_the_parent_of_the_common_dot_git(tmp_path, monkeypatch):
+    main = tmp_path / "main"
+    (main / ".git").mkdir(parents=True)
+    lane = tmp_path / "lane"
+    _linked(lane, main / ".git" / "worktrees" / "lane", main / ".git")
+    assert _root(monkeypatch, lane) == main.resolve()
+
+
+def test_a_linked_worktree_of_a_submodule_uses_the_core_worktree_owned_by_the_same_git_dir(tmp_path, monkeypatch):
+    common = tmp_path / "super" / ".git" / "modules" / "sub"
+    sub = tmp_path / "super" / "sub"
+    sub.mkdir(parents=True)
+    common.mkdir(parents=True)
+    (sub / ".git").write_text(f"gitdir: {common}\n")
+    lane = tmp_path / "lane"
+    _linked(lane, common / "worktrees" / "lane", common)
+    called = []
+
+    def attempt(_self, *args):
+        called.append(args)
+        return type("Done", (), {"returncode": 0, "stdout": "../../../sub\n"})()
+
+    monkeypatch.setattr(requirements_stage.Git, "attempt", attempt)
+    assert _root(monkeypatch, lane) == sub.resolve() and len(called) == 1
+
+
+def test_a_linked_worktree_without_a_main_worktree_of_the_same_git_dir_is_refused(tmp_path, monkeypatch):
+    common = tmp_path / "gd"
+    common.mkdir()
+    lane = tmp_path / "lane"
+    _linked(lane, common / "worktrees" / "lane", common)
+    monkeypatch.setattr(requirements_stage.Git, "attempt", lambda _self, *a: type("Done", (), {"returncode": 1, "stdout": ""})())
+    with pytest.raises(requirements_stage.GitError):
+        _root(monkeypatch, lane)
+
+
+@pytest.mark.parametrize("run", ["0123456789ab\n", "0123456789a", "0123456789abc"])
+def test_the_context_and_the_result_of_show_refuse_a_run_that_is_not_12_hex_digits(run):
+    assert contracts.schema_errors({"issues": [ISSUE], "run": run}, definition.CONTEXT)
+    assert any(
+        list(e.absolute_path) == ["metrics", "run"] for e in spec_model.result_validator("progress").iter_errors({"metrics": {"run": run}})
+    )

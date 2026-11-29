@@ -533,6 +533,70 @@ def parse_worktree_list(text: str) -> list[WorktreeEntry]:
     return [e for e in (_entry(record) for record in text.split("\0\0")) if e is not None]
 
 
+# --- `.git` の配置からメインディレクトリを求める（git を起動しない）------------------------------------------------
+# `git worktree list` の先頭は共通管理ディレクトリから末尾の `/.git` を除いた値なので、`--separate-git-dir` やサブモジュールでは
+# メインディレクトリを指さない（Git 2.53.0 の worktree.c の get_main_worktree）。ここでは `.git` が同じ共通管理ディレクトリを
+# 指すと確かめた候補だけをメインディレクトリとみなす（文脈の量の guard と要求の工程が使う）。
+
+
+# worktree の `.git` ファイルの前置き（`gitdir: <Git 管理領域>`）
+_GITDIR_PREFIX = "gitdir:"
+
+
+class GitLayout(NamedTuple):
+    """worktree の Git 管理領域（`gitdir`）と、その共通管理ディレクトリ（`common`。メインディレクトリなら `gitdir` と同じ）。"""
+
+    gitdir: Path
+    common: Path
+
+
+def gitdir_of(dot: Path) -> Optional[Path]:
+    """`.git`（`dot`）が指す Git 管理領域の実パス。ディレクトリならそれ自身、`gitdir: <X>` のファイルなら `X`（`.git` を持つ
+    ディレクトリから解く）。読めない・形が違えば None。"""
+    if dot.is_dir():
+        return Path(os.path.realpath(dot))
+    try:
+        line = dot.read_text(encoding="utf-8").strip()
+    except OSError:  # noqa: NDF401 ファイル: .git を読めなければ Git 管理領域は求められない
+        return None
+    if not line.startswith(_GITDIR_PREFIX):
+        return None
+    return Path(os.path.realpath(dot.parent / line[len(_GITDIR_PREFIX) :].strip()))
+
+
+def layout_of(root: Path) -> Optional[GitLayout]:
+    """`.git` を持つ `root` の Git 管理領域と共通管理ディレクトリ。`commondir` の無い管理領域（メインディレクトリ。`--separate-git-dir`
+    とサブモジュールを含む）は共通管理ディレクトリを自身とする。求められなければ None。"""
+    gitdir = gitdir_of(root / ".git")
+    if gitdir is None:
+        return None
+    marker = gitdir / "commondir"
+    if not marker.exists():
+        return GitLayout(gitdir, gitdir)
+    try:
+        text = marker.read_text(encoding="utf-8")
+    except OSError:  # noqa: NDF401 ファイル: commondir を読めなければ共通管理ディレクトリは求められない
+        return None
+    return GitLayout(gitdir, Path(os.path.realpath(gitdir / text.strip())))
+
+
+def owned(candidate: Path, common: Path) -> bool:
+    """`candidate` の `.git` が、共通管理ディレクトリ `common` を Git 管理領域として指すか（`candidate` がそのメインディレクトリか）。"""
+    return gitdir_of(candidate / ".git") == common
+
+
+def main_of(root: Path) -> Optional[Path]:
+    """`.git` を持つ `root` のメインディレクトリ。linked worktree なら、共通管理ディレクトリの親が同じ管理領域に属するときだけ、
+    その親を返す。求められなければ None（サブモジュールの linked worktree は `core.worktree` が要る）。"""
+    found = layout_of(root)
+    if found is None:
+        return None
+    if found.gitdir == found.common:
+        return root
+    parent = found.common.parent
+    return parent if owned(parent, found.common) else None
+
+
 def parse_status_z(text: str) -> list[str]:
     """`git status --porcelain -z` の出力のパス。改名と複製（状態の先頭が `R`・`C`）は続く項目の変更前のパスも並べる。"""
     fields = text.split("\0")
