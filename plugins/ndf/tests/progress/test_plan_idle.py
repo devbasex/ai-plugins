@@ -15,15 +15,12 @@ import httpx
 import pytest
 from githubkit import GitHub as Client
 
-from ndf import identity
 from ndf.adapters import github
 from ndf.contracts import causes, limits
-from ndf.core import durable
 from ndf.progress import lane, model, plan, store
 from ndf.progress.lane.types import BaseRef, IdleFold, Request
 from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import idle
-from ndf.progress.plan import run as plan_run
 from plan_decls import REPO, decl, doc
 from result_json import last_result
 
@@ -456,16 +453,14 @@ def test_caller_actor_reads_the_markers_of_who_is_not_the_organizer(environ, act
 
 
 @pytest.fixture
-def repo(tmp_path, monkeypatch):
-    path = tmp_path / "work"
-    path.mkdir()
-    subprocess.run(["git", "init", "-q", str(path)], check=True)
-    monkeypatch.chdir(path)
-    monkeypatch.setattr(plan_run, "detach", lambda _name, _cwd: 4242)
-    (path / "plan.json").write_text(json.dumps(doc(decl("a", [[10]]))), encoding="utf-8")
-    assert plan_cli.main(["init", str(path / "plan.json")]) == 0
-    yield path
-    durable.release_store(durable.store_root(identity.load().name, path))
+def where(root, tmp_path, monkeypatch):
+    """CLI が使う計画の保存先。計画はプロセスの中で作り、`_where` を差し替えて git を起動しない。"""
+    url = store.default_url(root)
+    with store.open_store(url, root) as st:
+        _plan(st, [decl("a", [[10]])])
+    at = plan_cli.run.Where(root=root, url=url, repo=REPO, cwd=tmp_path)
+    monkeypatch.setattr(plan_cli, "_where", lambda _cwd: at)
+    return at
 
 
 def _cli(capsys, *argv: str) -> tuple[int, dict]:
@@ -474,16 +469,16 @@ def _cli(capsys, *argv: str) -> tuple[int, dict]:
     return code, last_result(capsys.readouterr().out)
 
 
-@pytest.mark.parametrize("marker", MARKERS)
-def test_cli_refuses_set_and_refresh_from_anyone_but_the_organizer(repo, capsys, monkeypatch, marker):
+def test_cli_refuses_set_and_refresh_from_anyone_but_the_organizer(where, capsys, monkeypatch):
+    # マーカーごとの書き手は test_caller_actor_reads_the_markers_of_who_is_not_the_organizer が確かめる。ここは CLI の経路だけ
     monkeypatch.setattr(idle, "relist", lambda *a, **k: pytest.fail("書き手を確かめる前に作り直した"))
-    monkeypatch.setenv(marker, "p6")
+    monkeypatch.setenv("NDF_RELAY_PLAN", "p6")
     for argv in (["idle", "set", "p6", "--pin", "5", "--reason", "急ぐ"], ["idle", "refresh", "p6"]):
         code, out = _cli(capsys, *argv)
         assert out["cause"]["kind"] == "refused" and code == causes.exit_code("refused")
 
 
-def test_lanes_run_marks_itself_and_its_children_as_the_workflow(repo, capsys, monkeypatch):
+def test_lanes_run_marks_itself_and_its_children_as_the_workflow(where, capsys, monkeypatch):
     # 目印の環境変数を消すクリーンアップを登録してから、起動の経路が置くかを見る
     monkeypatch.setenv("NDF_LANES_RUN", "")
     seen = []
@@ -501,7 +496,7 @@ def test_lanes_run_marks_itself_and_its_children_as_the_workflow(repo, capsys, m
         assert out["cause"]["kind"] == "refused"
 
 
-def test_cli_lets_the_organizer_set_refresh_and_show(repo, capsys, monkeypatch):
+def test_cli_lets_the_organizer_set_refresh_and_show(where, capsys, monkeypatch):
     seen = []
 
     def fake_refresh(st, pid, source, extra, actor, now):
