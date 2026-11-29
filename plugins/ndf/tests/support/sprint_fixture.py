@@ -5,9 +5,11 @@ from __future__ import annotations
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import strategy_fixture
 
+from ndf.adapters import github
 from ndf.core import route
 from ndf.progress import gate
 
@@ -28,6 +30,31 @@ def with_remote(repo: Path) -> Path:
     subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
     subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", str(remote)], check=True)
     return remote
+
+
+def with_github_remote(repo: Path, slug: str = "o/r") -> None:
+    """作業場所にリモート origin（GitHub の `slug` の URL。取得はしない）を足す。設計 PR のマージ先はこのリモートの
+    リポジトリから読む（`route.design_pr_base`。#3702）。"""
+    subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", f"https://github.com/{slug}.git"], check=True)
+
+
+def with_design_pr_base(monkeypatch, base: str = "main") -> list[tuple[str, int]]:
+    """設計 PR のマージ先を読む GitHub の問い合わせ（`GitHub.pull`）を、マージ先 `base` を返す偽物に替える。
+
+    問い合わせた `(リポジトリ, PR の番号)` を返り値の並びに集める。"""
+    asked: list[tuple[str, int]] = []
+
+    class Hub:
+        def __init__(self, slug: str, client: object) -> None:
+            self.slug = slug
+
+        def pull(self, number: int) -> SimpleNamespace:
+            asked.append((self.slug, number))
+            return SimpleNamespace(base_ref=base)
+
+    monkeypatch.setattr(github, "GitHub", Hub)
+    monkeypatch.setattr(github, "client", lambda *a, **k: None)
+    return asked
 
 
 def with_worker(monkeypatch) -> None:

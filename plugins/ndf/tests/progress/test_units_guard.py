@@ -248,13 +248,13 @@ def test_the_sprint_plan_records_a_launch_only_under_an_approval(repo, st, make,
         view = run.view(conn, tid)
     stage = dataclasses.replace(next(s for s in view.snap.stages if s.id == "implement"), per_unit=True)
 
-    held = run.sprint_plan(view, stage, st.root)
+    held = units_guard.sprint_plan(view, stage, st.root)
     assert held is not None and held.launched is not None
     held.launched(UNIT, SPRINT, issues=[ISSUE], unit_file=unit_file)
     assert _guard(repo, st, unit_file=unit_file) == []
 
     del approved[tid]
-    unapproved = run.sprint_plan(view, stage, st.root)
+    unapproved = units_guard.sprint_plan(view, stage, st.root)
     assert unapproved is not None and unapproved.launched is None
     assert plan_runs.SprintPlan().launched is None
 

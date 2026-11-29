@@ -17,6 +17,7 @@ import pytest
 import sprint_fixture
 import strategy_fixture
 
+from ndf.adapters import git
 from ndf.contracts import result, worker_kinds
 from ndf.core import durable, loop, route, worker_outcome
 from ndf.core.route import launch_scripts
@@ -78,6 +79,9 @@ def _sprint(repo: Path, monkeypatch, gathered: str, defaults: dict = DEFAULTS, p
     monkeypatch.setattr(route, "params", lambda: patched)
     monkeypatch.setattr(route, "default_merge_method", lambda repo, base, remote=None, **_: "squash")
     monkeypatch.setattr(issue_values, "issue_text", lambda location, n, repo=None: (f"#{n} の題", f"#{n} の本文"))
+    # 設計 PR のレビューはマージ先を GitHub から読む（#3702）。origin は取得に使う裸のリポジトリか無いので、リポジトリ名を偽る
+    monkeypatch.setattr(git.Git, "remote_repo", lambda self, remote=None: "o/r")
+    sprint_fixture.with_design_pr_base(monkeypatch)
     values = {"worktree": str(repo), "branch": BRANCH, "design_pr": 7, "pr": 8, "product_version": "11.0.0", "gathered": gathered}
     values["delivery"] = {"target": "t", "kind": "auto", "trigger": "cd", "channel": "production", "versioned": True}
     # 工程「計画」と、設計の PR のレビュー・単位の確かめの出力（#3702）
@@ -329,6 +333,9 @@ def planned(repo, monkeypatch):
     monkeypatch.setattr(route, "params", lambda: patched)
     monkeypatch.setattr(route, "default_merge_method", lambda repo, base, remote=None, **_: "squash")
     monkeypatch.setattr(issue_values, "issue_text", lambda location, n, repo=None: (f"#{n} の題", f"#{n} の本文"))
+    # 設計 PR のレビューはマージ先を origin の GitHub のリポジトリから読む（#3702）
+    sprint_fixture.with_github_remote(repo)
+    sprint_fixture.with_design_pr_base(monkeypatch)
     return repo
 
 
@@ -373,12 +380,17 @@ def _rendered(run_: invoke.StageRun, repo: Path, work: Path) -> dict:
     ("notes", "count"),
     [(None, 0), ("単位を分け直す", 1)],
 )
-def test_design_pr_review_plan_follows_the_base_and_hands_the_change_request(planned, tmp_path, notes, count):
-    run_ = _review_run(planned, "design-pr-review", "design-pr-review", notes=notes)
+def test_design_pr_review_plan_follows_the_base_and_hands_the_change_request(planned, tmp_path, monkeypatch, notes, count):
+    sprint_fixture.with_design_pr_base(monkeypatch, "sprint/x")
+    run_ = _review_run(planned, "design-pr-review", "design-pr-review", notes=notes, inputs={"design_pr": 12})
     steps_ = _rendered(run_, planned, tmp_path)
-    assert list(steps_) == ["review", "push"]
-    assert steps_["review"]["run"] == ["ndf-review", "--follow-base", "--findings", "{state_dir}/findings.json"]
-    assert steps_["review"]["on_cause"] == {"incomplete": "push"}
+    assert list(steps_) == ["review", "design-check", "design-check-repeat", "design-check-fix", "review-fixed", "push", "fix-push"]
+    reviewed = ["ndf-review", "--follow-base", "--findings", "{state_dir}/findings.json"]
+    assert steps_["review"]["run"] == steps_["review-fixed"]["run"] == reviewed
+    assert steps_["review"]["on_cause"] == {"incomplete": "design-check"}
+    # 設計の検査の起点は、ブランチ戦略のマージ先（develop）でなく設計 PR の今のマージ先である
+    check = steps_["design-check"]["run"]
+    assert check[check.index("--base") + 1] == "sprint/x"
     items = json.loads((tmp_path / "findings.json").read_text(encoding="utf-8"))["items"]
     assert len(items) == count
     if notes is not None:
@@ -388,14 +400,27 @@ def test_design_pr_review_plan_follows_the_base_and_hands_the_change_request(pla
     assert json.loads((tmp_path / "findings.json").read_text(encoding="utf-8")) == {"items": []}
 
 
-def test_design_pr_review_launches_the_default_review_with_the_design_purpose(planned, tmp_path):
+def test_design_pr_review_launches_the_default_review_with_the_design_purpose(planned, tmp_path, monkeypatch):
     strategy_fixture.write(planned, "web-develop", PROJECT_WITHOUT_REVIEW)
+    asked = sprint_fixture.with_design_pr_base(monkeypatch, "sprint/x")
     run_ = _review_run(planned, "design-pr-review", "design-pr-review", inputs={"design_pr": 12})
     review = _rendered(run_, planned, tmp_path)["review"]["run"]
     assert review[review.index("--purpose") + 1] == "design"
     # ブランチ名でなく、決まった番号の PR を読む
     assert review[2:4] == [launch_scripts.REVIEW_WITH_PR_URL, "12"]
     assert review[-3:] == ["--follow-base", "--findings", "{state_dir}/findings.json"]
+    # マージ先は origin のリポジトリの同じ番号の PR から読む
+    assert asked == [("o/r", 12)]
+
+
+def test_design_pr_review_without_the_design_pr_stops_before_running_the_plan(planned, tmp_path):
+    # 番号が無ければプランを組まずに止まる（#3702 の詳細設計）。値の誤りの invalid で、承認を取り直す approval_stale にしない
+    run_ = _review_run(planned, "design-pr-review", "design-pr-review")
+
+    got = invoke.invoke(run_, planned, tmp_path, runner=lambda argv, cwd, env: pytest.fail("プランを流した"))
+
+    assert (got.status, got.cause["kind"]) == ("stopped", "invalid")
+    assert "レビューする設計 PR の番号が無い" in got.report["summary"]
 
 
 PROJECT_WITHOUT_REVIEW = {**PROJECT, "workflow": {"launch": {k: v for k, v in PROJECT["workflow"]["launch"].items() if k != "review"}}}
@@ -468,6 +493,8 @@ def test_a_design_pr_review_without_the_reviewed_target_stops_as_approval_stale(
         out = result.result("plan", "ok", "終えた", outputs=outputs)
         return subprocess.CompletedProcess(argv, 0, json.dumps(out) + "\n", "")
 
-    got = invoke.invoke(_review_run(planned, "design-pr-review", step), planned, tmp_path, runner=runner)
+    run_ = _review_run(planned, "design-pr-review", step, inputs={"design_pr": 12})
+
+    got = invoke.invoke(run_, planned, tmp_path, runner=runner)
 
     assert (got.status, got.cause["kind"] if got.cause else None) == (("stopped", "approval_stale") if stale else ("ok", None))
