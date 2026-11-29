@@ -134,8 +134,11 @@
             "description": "工程（new・show）"
           },
           "phase": {
-            "type": "string",
-            "description": "工程のフェーズ（new・show）"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "工程のフェーズ（new・show）。null はフェーズの境にならない工程（クリーンアップ）"
           },
           "state": {
             "type": [

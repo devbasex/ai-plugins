@@ -16,9 +16,7 @@
 | --- | --- |
 | `contracts/workflow/phases.json`（新設） | 7 つのフェーズの排他・順序（`requires`）・文脈の依存・担い手 |
 | `contracts/workflow/ndf.schema.json` | `phase` の enum を `phases.json` の id にし、required から外す |
-| `contracts/workflow/stages/*.json`（`cleanup`・`plan-to-spec`・`layout-review`・`release-verification`・`retrospective`・`backlog`） | `phase` の値。クリーンアップは `phase` 無し。確定仕様化の inputs から worktree・branch を外す |
-| `contracts/workflow/modes/*.json`（5 つ） | クリーンアップを Pull Request の直後、確定仕様化をデプロイの後ろへ |
-| `contracts/templates/plan-to-spec.json` | 確定仕様化の worktree を終わりに片付ける |
+| `contracts/workflow/stages/*.json`（`cleanup`・`plan-to-spec`・`layout-review`・`release-verification`・`retrospective`・`backlog`） | `phase` の値。クリーンアップは `phase` 無し。確定仕様化の inputs は変えない |
 | `contracts/workflow/progress.json` | 事象 7 つ（`row_held`・`row_entered`・`row_drift_reviewed`・`lane_held`・`lane_row_ended`・`idle_listed`・`idle_adjusted`）、`lane_added` の書き手、`row_started` の `gated` |
 | `contracts/limits/parallel-run.idle-reuse.json`・`parallel-run.relist.json`（新設） | 一覧を使い回す秒と、作り直しの待ちを知らせるまでの秒 |
 | `contracts/domains/env.json`・`docs/contracts/env.md` | `NDF_LANES_RUN` の行（`env.md` は `ndf check --write-spec` で作り直す） |
@@ -56,10 +54,10 @@
 
 ### Task 2: フェーズの表と工程の並び
 
-- **対象ファイル:** `contracts/workflow/phases.json`（新設）・`ndf.schema.json`・`stages/*.json`（6 つ）・`modes/*.json`（5 つ）・`contracts/templates/plan-to-spec.json`・`src/ndf/progress/stages.py`・`definition.py`・`tests/progress/test_definition.py`
-- **変更内容:** 詳細設計書の節「フェーズの表・順序・排他」の契約の形と `load_phases`・`_stage_def`。フェーズの表に無い `phase` の値と、輪を作る `requires` を読み込みで断る。全モードでクリーンアップを Pull Request の直後、確定仕様化をデプロイの後ろへ移す。旧形式のスプリント（`phases` を持たないスナップショット）は今の並びのまま最後まで進める
+- **対象ファイル:** `contracts/workflow/phases.json`（新設）・`ndf.schema.json`・`stages/*.json`（6 つ）・`src/ndf/progress/stages.py`・`definition.py`・`tests/progress/test_definition.py`
+- **変更内容:** 詳細設計書の節「フェーズの表・順序・排他」の契約の形と `load_phases`・`_stage_def`。フェーズの表に無い `phase` の値と、輪を作る `requires` を読み込みで断る。クリーンアップは全モードで今の位置（デプロイの直後。本番の承認を取るリポジトリではそこがマージの直後に当たる）に置き、工程の並び（`modes/*.json`）と確定仕様化の inputs は変えない（2026-11-30 に #4409 の決定 6 と合わせて直した）。確定仕様化をデプロイの後ろへ移すことと、確定仕様化の作業場所の判定と削除（`spec.py`）は、2026-11-30 に #4881 https://github.com/devbasex/ai-plugins/issues/4881 へ分けた（worktree の渡し方と、本番の承認を取るリポジトリでの確定仕様の PR のマージの仕組みが設計に無く、後者は承認ゲートの方針に関わるため）。旧形式のスプリント（`phases` を持たないスナップショット）は今の並びのまま最後まで進める
 - **満たす受け入れ条件:** 4050:17
-- **進め方:** 失敗するテスト（`load_phases` の値と断る表・全モードの並び）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（`load_phases` の値と断る表・全モードの工程の `phase`）→ 通す最小実装 → 整理
 
 ### Task 3: フェーズに入るか待つかをレーンに記録する
 
@@ -78,7 +76,7 @@
 ### Task 5: 確定仕様化に入る前に書くパスを登録させ、重なる行を待たせる
 
 - **対象ファイル:** `src/ndf/progress/lane/rules.py`・`__init__.py`・`types.py`・`src/ndf/progress/run.py`・`contracts/schemas/io/progress.args.schema.json`・`skills/plan-to-spec/SKILL.md`・`tests/progress/test_lane.py`・`tests/progress/test_run_hold.py`
-- **変更内容:** `rules.spec_overlaps`、`LaneRow.spec_paths`、`run.py` の `_register_report` と `next --spec-paths`。確定仕様化に着いた行の最初の `next` は記録を書かずに登録を求める。`none` の登録は重ならない。`plan-to-spec` の Skill に、基のブランチから自分の worktree を作ることと、書く確定仕様のパスを最初に決めることを書く
+- **変更内容:** `rules.spec_overlaps`、`LaneRow.spec_paths`、`run.py` の `_register_report` と `next --spec-paths`。確定仕様化に着いた行の最初の `next` は記録を書かずに登録を求める。`none` の登録は重ならない。`plan-to-spec` の Skill に、書く確定仕様のパスを最初に決めることを書く（自分の worktree を作ることは #4881 へ分けた）
 - **満たす受け入れ条件:** 4050:19
 - **進め方:** 失敗するテスト（`spec_overlaps` の glob と具体のパス・登録の求め・重ならない 2 本が同時に入る）→ 通す最小実装 → 整理
 

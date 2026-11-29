@@ -39,12 +39,24 @@ class StepDef:
 
 
 @dataclass(frozen=True)
-class StageDef:
-    """工程（工程表の行）。`name` が行のキー、`id` は工程の文書の名前。"""
+class PhaseDef:
+    """フェーズの表（`workflow/phases.json`）の 1 行。`context`・`carrier` は記録の値で、振る舞いを分けない（#4050）。"""
 
     id: str
     name: str
-    phase: str
+    exclusion: str
+    requires: tuple[str, ...]
+    context: str
+    carrier: str
+
+
+@dataclass(frozen=True)
+class StageDef:
+    """工程（工程表の行）。`name` が行のキー、`id` は工程の文書の名前。`phase` が None の工程（クリーンアップ）はフェーズの境にならない。"""
+
+    id: str
+    name: str
+    phase: Optional[str]
     steps: tuple[StepDef, ...]
     when: tuple[str, ...] = ()
     per_issue: bool = False
@@ -94,6 +106,8 @@ class Snapshot:
     sha256: str
     height: int
     stages: tuple[StageDef, ...]
+    # 作ったときのフェーズの表の写し。None は #4050 の前に作った旧形式のスナップショットで、工程を定義の並びのまま流す
+    phases: Optional[dict[str, PhaseDef]] = None
 
     def stage(self, name: str) -> StageDef:
         for s in self.stages:
@@ -146,13 +160,15 @@ def snapshot_dict(snap: Snapshot) -> dict[str, Any]:
         "sha256": snap.sha256,
         "height": snap.height,
         "stages": [_stage_dict(s) for s in snap.stages],
+        **({"phases": [{**vars(p), "requires": list(p.requires)} for p in snap.phases.values()]} if snap.phases is not None else {}),
     }
 
 
 def snapshot_from(raw: Mapping[str, Any]) -> Snapshot:
     """`snapshot_dict` の逆。`raw` は核（`internal.read_record` の `stage-snapshot`）を通した今の形。"""
     defs = tuple(_stage_from(s) for s in raw["stages"])
-    return Snapshot(raw["mode"], raw["definition_version"], raw["sha256"], raw["height"], defs)
+    phases = {p["id"]: PhaseDef(**{**p, "requires": tuple(p["requires"])}) for p in raw["phases"]} if "phases" in raw else None
+    return Snapshot(raw["mode"], raw["definition_version"], raw["sha256"], raw["height"], defs, phases)
 
 
 # --- 順序の決まり（I8〜I10） ---------------------------------------------------------------

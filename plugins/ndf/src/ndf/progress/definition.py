@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import graphlib
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -36,6 +37,8 @@ CONTEXT = model.CONTEXT
 X_SOURCE = "x-source"
 MODES_DIR = "workflow/modes"
 STAGES_DIR = "workflow/stages"
+# 7 つのフェーズの表（#4050）
+PHASES = "workflow/phases.json"
 # 規約の束へ入れるスキーマの保存先（contracts からのパス）
 SCHEMA_DIRS = ("workflow", contracts.SCHEMAS)
 # 入出力の規約の参照の接頭辞（この後ろが contracts からのパス）
@@ -411,6 +414,33 @@ def _mode_keys(stage_id: str, meta: Mapping[str, Any], ran: set[str]) -> dict[st
     return held
 
 
+def phases_from(doc: Mapping[str, Any]) -> dict[str, stages.PhaseDef]:
+    """フェーズの表の文書を行にする。`requires` が表に無い `id` を指すか輪を作れば `WorkflowDefError`。"""
+    rows = {
+        p["id"]: stages.PhaseDef(p["id"], p["name"], p["exclusion"], tuple(p["requires"]), p["context"], p["carrier"])
+        for p in doc["phases"]
+    }
+    errs = [f"フェーズ {k} の requires が表に無いフェーズ {r} を指す" for k, p in rows.items() for r in p.requires if r not in rows]
+    if not errs:
+        try:
+            graphlib.TopologicalSorter({k: p.requires for k, p in rows.items()}).prepare()
+        except graphlib.CycleError as exc:
+            errs.append(f"フェーズの requires が輪を作る: {' → '.join(exc.args[1])}")
+    if errs:
+        raise WorkflowDefError(errs)
+    return rows
+
+
+def load_phases() -> dict[str, stages.PhaseDef]:
+    """フェーズの表（`workflow/phases.json`）を読み、`requires` の先と輪を確かめて返す。"""
+    return phases_from(contracts.load_json(PHASES))
+
+
+def _phase_errors(defs: Iterable[stages.StageDef], phases: Mapping[str, stages.PhaseDef]) -> list[str]:
+    """フェーズの表に無い `phase` を持つ工程（I16。新しいスナップショットを作るときだけ確かめる）。"""
+    return [f"工程 {s.name} の phase {s.phase} がフェーズの表に無い" for s in defs if s.phase is not None and s.phase not in phases]
+
+
 def _stage_def(doc: Mapping[str, Any], mode: str) -> stages.StageDef:
     meta = _ndf_meta(doc)
     name = meta["stage"]
@@ -418,7 +448,7 @@ def _stage_def(doc: Mapping[str, Any], mode: str) -> stages.StageDef:
     return stages.StageDef(
         id=doc["document"]["name"],
         name=name,
-        phase=meta["phase"],
+        phase=meta.get("phase"),
         steps=steps,
         when=tuple(meta["when"]) if "when" in meta else (),
         per_issue=bool(meta.get("per_issue")),
@@ -473,8 +503,10 @@ def build(mode_doc: Mapping[str, Any], stage_docs: Mapping[str, Any]) -> stages.
     if errs:
         raise WorkflowDefError(errs)
     defs = tuple(_stage_def(stage_docs[ref], mode) for _, ref in called)
+    phases = load_phases()
     errs = (
-        stages.check_unique_stage_names(defs)
+        _phase_errors(defs, phases)
+        + stages.check_unique_stage_names(defs)
         + stages.check_gate_conditions(defs)
         + stages.check_order([st for s in defs for st in s.steps])
     )
@@ -482,7 +514,7 @@ def build(mode_doc: Mapping[str, Any], stage_docs: Mapping[str, Any]) -> stages.
         raise WorkflowDefError(errs)
     doc = mode_doc["document"]
     digest = _digest(mode_doc, [stage_docs[ref] for _, ref in called])
-    return stages.Snapshot(doc["name"], doc["version"], digest, _ndf_meta(mode_doc)["height"], defs)
+    return stages.Snapshot(doc["name"], doc["version"], digest, _ndf_meta(mode_doc)["height"], defs, phases)
 
 
 def modes() -> list[str]:
@@ -511,7 +543,7 @@ def stage_io(name: str) -> stages.StageDef:
     return stages.StageDef(
         id=doc["document"]["name"],
         name=meta["stage"],
-        phase=meta["phase"],
+        phase=meta.get("phase"),
         steps=(),
         inputs=tuple(meta["inputs"]) if "inputs" in meta else (),
         optional_inputs=tuple(meta["optional_inputs"]) if "optional_inputs" in meta else (),
