@@ -172,6 +172,46 @@ def test_empty_folder_without_a_record_is_kept(workdir):
     assert left.is_dir()
 
 
+@pytest.mark.parametrize("record", [b"", b"ndf-replace"])
+def test_folder_with_a_record_lacking_the_header_is_dropped_only_when_tracked(workdir, tmp_path, record):
+    # 先頭行を書き終えていない記録（空を含む）は作ったのが NDF か利用者かを見分けられないので、
+    # 受け持ちの一覧に無ければ消さず、一覧にあるときだけ片付ける（PR 4831 r12-3）
+    d, _ = workdir
+    locks = tmp_path / "locks"
+    left = d / worker_paths_swap.recovery_dirname("f")
+    left.mkdir(mode=0o700)
+    (left / "record").write_bytes(record)
+    with worker_paths.open_workdir(d) as wd:
+        with worker_paths_swap.swap_lock(wd, "f", locks) as guard:
+            assert worker_paths_swap.interrupted_swap(wd, "f", guard=guard).kind == "unknown"
+        assert (left / "record").read_bytes() == record
+        _marked_by_killed_run(wd, locks, "f", left)
+        with worker_paths_swap.swap_lock(wd, "f", locks) as guard:
+            assert worker_paths_swap.interrupted_swap(wd, "f", guard=guard) is None
+    assert _leftovers(d) == []
+    assert _leftovers(locks) == []
+
+
+def test_short_write_of_the_record_stops_before_the_swap(workdir, monkeypatch):
+    # 記録を書き終えられなければ入れ替えへ進まず、計画を変えずに失敗し、復旧用のディレクトリも残さない（PR 4831 r12-4）
+    d, _ = workdir
+    (d / "f").write_text("前", encoding="utf-8")
+    real = os.write
+
+    def short(fd, data):
+        if bytes(data).startswith(b"ndf-replace-unchanged"):
+            return real(fd, bytes(data)[:-1])
+        return real(fd, data)
+
+    monkeypatch.setattr(worker_paths_swap.os, "write", short)
+    calls = _hook_exchange(monkeypatch)
+    with worker_paths.open_workdir(d) as wd, pytest.raises(OSError):
+        worker_paths_swap.replace_unchanged(wd, "f", "前".encode(), "後")
+    assert calls == []
+    assert (d / "f").read_text(encoding="utf-8") == "前"
+    assert _leftovers(d) == ["f"]
+
+
 def _left_swapped(d: Path, monkeypatch) -> Path:
     """入れ替えた直後に止まった残りを作り、その復旧用のディレクトリを返す。"""
     (d / "f").write_text("前", encoding="utf-8")

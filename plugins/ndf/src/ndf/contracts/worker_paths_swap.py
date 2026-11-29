@@ -211,6 +211,10 @@ class SwapGuard:
             self._mine.add(key)
             self._save()
 
+    def tracks(self, st: os.stat_result) -> bool:
+        """復旧用のディレクトリ `st` が受け持ちの一覧にあるか（この実行か前の実行が作った、または中身を消し始めたか）。"""
+        return (st.st_dev, st.st_ino) in self._mine
+
     def forget(self, st: os.stat_result) -> None:
         """復旧用のディレクトリ `st` を受け持ちの一覧から外す。`interrupted_swap` が有効な記録から入れ替えで外れた側と見分けたときに呼ぶ。"""
         key = (st.st_dev, st.st_ino)
@@ -370,11 +374,17 @@ def _inode_line(st: os.stat_result) -> bytes:
 
 
 def _write_record(tmp_fd: int, text: bytes, *, create: bool) -> None:
-    """復旧用のディレクトリの記録を作る（`create`）か、行を足す。1 回の `write` で書く。"""
+    """復旧用のディレクトリの記録を作る（`create`）か、行を足す。1 回の `write` で書く。
+
+    書けた長さが `text` に足りなければ `OSError` を上げ、入れ替えへ進まない（呼び手の後始末が準備中の出力として消す）。
+    短い書き込みのまま入れ替えると、後始末の前に止まったとき、打ち直しても途中で切れた記録として止まり続けるためである。
+    """
     flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC | (os.O_CREAT | os.O_EXCL if create else os.O_APPEND)
     fd = os.open(_RECORD, flags, 0o600, dir_fd=tmp_fd)
     try:
-        os.write(fd, text)
+        written = os.write(fd, text)
+        if written != len(text):
+            raise OSError(errno.EIO, f"復旧用のディレクトリの記録を書き終えられない（{written}/{len(text)} バイト）")
     finally:
         os.close(fd)
 
@@ -486,6 +496,8 @@ def interrupted_swap(wd: WorkDir, name: str, *, guard: Optional[SwapGuard] = Non
     有効な記録が残るので一覧から外す。`unknown` のときは一覧を変えない）。中身のあるディレクトリを一覧に残すか外すかを記録から決めるのは、ここだけである。
     `wd` の直下を列挙せず、名前から決まる 1 つの場所だけを見る。NDF が作ったと示す記録があり、次の形の残りは、失う編集が
     無いので消して None を返す。記録が NDF の先頭行と `name` までで止まっている（`data` を作った直後に止まった）。
+    ただし記録が先頭行を書き終えていない（空を含む）ときは、NDF が作ったと記録から分からないので、ディレクトリの inode が
+    `guard` の受け持ちの一覧にあるときだけ消し、無ければ `unknown` にする。
     記録の inode の行があり、`data` が無いか記録の inode のまま（入れ替えの前か戻した後に止まった）。
     `data` が記録の inode と違えば、入れ替えで外れた計画なので `swapped` で返す。オーナーが違う・リンク・記録が無い・
     記録が読めない・記録とほかの名前があるなど、NDF が作った形と確かめられなければ、何も消さずに `unknown` で返す。
@@ -503,7 +515,7 @@ def interrupted_swap(wd: WorkDir, name: str, *, guard: Optional[SwapGuard] = Non
             return unknown
         fd, owned = opened
         parts = set(os.listdir(fd))
-        state = _left_state(fd, parts, _record_head(name))
+        state = _left_state(fd, parts, _record_head(name), tracked=guard is not None and guard.tracks(owned))
         if state == "unknown":
             # 受け持ちの一覧にあれば残す（利用者が足された項目を取り除いた後に、空のディレクトリを片付けられるようにする）
             return unknown
@@ -539,16 +551,20 @@ def drop_interrupted(wd: WorkDir, left: InterruptedSwap, *, guard: Optional[Swap
     return _lstat_or_none(wd, left.dirname) is None
 
 
-def _left_state(fd: int, parts: set[str], head: bytes) -> Literal["prepared", "swapped", "unknown"]:
+def _left_state(fd: int, parts: set[str], head: bytes, *, tracked: bool) -> Literal["prepared", "swapped", "unknown"]:
     """復旧用のディレクトリ `fd` の記録と `data` から、どこで止まったかを決める（`interrupted_swap`）。
 
     `prepared` は入れ替えの前か戻した後（`data` は準備した出力か無い）、`swapped` は入れ替えで外れた計画が `data` にある。
+    記録が NDF の先頭行を書き終えていない（空を含む）ときは、作ったのが NDF か利用者かを記録から見分けられないので、
+    ディレクトリの inode が受け持ちの一覧にある（`tracked`）ときだけ `prepared` にする。
     """
     record = _read_plain(fd, _RECORD)
     if not parts <= _PARTS or record is None:
         return "unknown"
     if len(record) <= len(head):
         # 記録を書き終える前か、inode の行を足す前に止まった。`data` を作るのは記録の先頭行を書いた後である
+        if not record.startswith(_HEADER) and not tracked:
+            return "unknown"
         complete = record == head
         return "prepared" if head.startswith(record) and (complete or "data" not in parts) else "unknown"
     line = record[len(head) :]
