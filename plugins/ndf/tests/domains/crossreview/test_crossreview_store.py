@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ndf.domains.crossreview import cli, fixgate_decide, store
+from ndf.domains.crossreview import cli, fixgate_decide, repo, store
 
 from ._repos import run_cli
 
@@ -176,6 +176,16 @@ def test_issue_4850_default_layout_is_per_pr_under_the_main_directory(tmp_path: 
     explicit = store.layout_for(tmp_path / "st", "o/r", tmp_path)
     assert explicit.pr_dir(1) == explicit.pr_dir(2) == tmp_path / "st"
     assert explicit.lock_path(7) == tmp_path / "st" / "locks" / "pr-7.lock"
+
+
+@pytest.mark.parametrize("slug", ["../..", "../x", "o/..", "./r", "o/r/x", "o\\x/r", "o/", "/r", "o r/x"])
+def test_issue_4850_repository_that_points_outside_the_store_is_refused(tmp_path: Path, slug: str) -> None:
+    """`--repo` の部品が `.`・`..`・パスの区切り・英数字と `-`・`_`・`.` の外の字を含むと、保存先の外へ書かないよう止まる。"""
+    with pytest.raises(repo.RepoUnresolved, match="形"):
+        store.layout_for(None, slug, tmp_path)
+    with pytest.raises(repo.RepoUnresolved, match="形"):
+        repo.resolve_target_repo(slug, None, tmp_path)
+    assert store.layout_for(None, "my-org/repo.name_2", tmp_path).base.is_relative_to(tmp_path / ".ndf" / "cross-review")
 
 
 def test_issue_4850_broken_alias_is_treated_as_absent_with_a_warning(tmp_path: Path) -> None:

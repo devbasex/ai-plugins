@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import facts, limits
+from ndf.domains.crossreview import repo
 
 STATE_NAME = "cross-review-pr{pr}-state.json"
 FIX_RESULT_NAME = "fix-pr{pr}-result.json"
@@ -180,10 +181,11 @@ def state_pr(state_dir: Path, pr: int) -> StateRef:
 
 def layout_for(state_dir: Optional[Path], repo_slug: str, main: Path) -> Layout:
     """`--state-dir` があればそれを PR の保存先そのものにし、無ければ表の行 `cross-review-state` の下の
-    `<所有者>/<リポジトリ>`（小文字）を根にした配置。"""
+    `<所有者>/<リポジトリ>`（小文字）を根にした配置。`repo_slug` の部品が `.`・`..`・パスの区切りなどで保存先の外を
+    指しうる形なら `repo.RepoUnresolved`。"""
     if state_dir is not None:
         return Layout(state_dir, True)
-    owner, _, name = repo_slug.lower().partition("/")
+    owner, _, name = repo.require_valid(repo_slug, "対象").lower().partition("/")
     return Layout(main / facts.value("locations", "cross-review-state", "path") / owner / name, False)
 
 
