@@ -100,7 +100,8 @@ def test_requirements_links_are_decoded_and_may_name_new_files_at_the_root():
     text = REQ.replace(
         "## 受け入れ条件",
         "[日本語](../docs/設定%20一覧.md) と [空白](<../docs/my file.md>) と [クエリ](../lib/req_link.py?plain=1#L3) と"
-        " [直下の新規](../config.toml) と [メール](mailto:a@example.com) と [外](https://example.com/x.md)。\n\n## 受け入れ条件",
+        " [直下の新規](../config.toml) と [メール](mailto:a@example.com) と [外](https://example.com/x.md) と"
+        " [接続先](//[host:port]/docs) と [拡張子なし](../Dockerfile) と [隠し](../.gitignore)。\n\n## 受け入れ条件",
     )
     files = [*FILES, "docs/設定 一覧.md", "docs/my file.md"]
     paths = {f["path"]: f for f in collect.issue_materials(7, "", files, [], _doc(text))["files"]}
@@ -109,6 +110,24 @@ def test_requirements_links_are_decoded_and_may_name_new_files_at_the_root():
     assert paths["lib/req_link.py"]["exists"] is True
     assert (paths["config.toml"]["exists"], paths["config.toml"]["source"]) == (False, "要求仕様書")
     assert not {"a@example.com", "mailto:a@example.com", "x.md"} & set(paths)
+    # ホストつきのリンクは解析せずに落とし、拡張子の無いリンク先も新しいファイルの候補に残す
+    assert not {p for p in paths if "host" in p}
+    assert (paths["Dockerfile"]["exists"], paths[".gitignore"]["exists"]) == (False, False)
+
+
+def test_tracked_names_skip_names_that_are_not_utf8():
+    assert collect.tracked_names(b"a.py\0\xff\xfe.py\0docs/\xe8\xa8\xad.md\0") == ["a.py", "docs/設.md"]
+
+
+def test_design_files_skip_links_that_leave_the_work_tree(tmp_path):
+    root = tmp_path / "repo"
+    (root / "issues").mkdir(parents=True)
+    outside = tmp_path / "outside.md"
+    outside.write_text(DESIGN, encoding="utf-8")
+    (root / "issues" / "issue-7-design-外.md").symlink_to(outside)
+    (root / "issues" / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
+    names = ["issues/issue-7-design-外.md", "issues/issue-7-design.md"]
+    assert collect.design_files(root, 7, names) == [("issues/issue-7-design.md", ["lib/extra.py", "src/app.py"])]
 
 
 def test_without_requirements_kind_and_interface_are_not_stated():
@@ -218,9 +237,9 @@ class _FakeGit:
     def toplevel(self) -> Path:
         return self.cwd
 
-    def run(self, *args: str) -> str:
+    def run_bytes(self, *args: str) -> bytes:
         assert args == ("ls-files", "-z")
-        return "src/app.py\0"
+        return b"src/app.py\0"
 
     def main_and_remote(self) -> tuple[Path, str]:
         return self.cwd, "origin"

@@ -74,8 +74,8 @@ def main(argv: list[str]) -> int:
         return result.emit(result.stopped(TOOL, "precondition", f"作業ツリーの根を求められない: {exc}"))
     repo = git.Git(root)
     try:
-        # 日本語や空白を含むパスを引用符で囲ませないため、NUL 区切りで受け取る
-        files = [f for f in repo.run("ls-files", "-z").split("\0") if f]
+        # 日本語や空白を含むパスを引用符で囲ませないため、NUL 区切りのバイト列で受け取る
+        files = collect.tracked_names(repo.run_bytes("ls-files", "-z"))
     except git.GitError as exc:
         return result.emit(result.stopped(TOOL, "precondition", f"追跡されたファイルの一覧を読めない: {exc}"))
     try:

@@ -102,9 +102,10 @@ def _link_path(href: str) -> Optional[str]:
     """リンク先の URL のパス成分をパーセントデコードして返す。URI スキーム・ホストつき・パスが空（`#` だけなど）は None。
 
     markdown-it はリンク先の日本語や空白をパーセントエンコードするので、追跡されたファイルのパスと照合する前に戻す。
-    クエリとフラグメントは落とす。
+    クエリとフラグメントは落とす。ホストつき（`//` で始まる）は解析の前に落とす。`//[host:port]/docs` のような記入例を
+    `urlsplit` に渡すと `ValueError` になり、材料の収集の全体が止まるためである。
     """
-    if URI_SCHEME.match(href):
+    if URI_SCHEME.match(href) or href.startswith("//"):
         return None
     parts = urllib.parse.urlsplit(href)
     if parts.netloc:
@@ -191,12 +192,12 @@ def exists_in(path: str, files: list[str], fileset: set[str]) -> bool:
 
 
 def looks_new(path: str, link: bool = False) -> bool:
-    """拡張子を持つか `/` で終わり（新しく作るファイル・ディレクトリ）、`/` を含むかリンクで明示されたもの。
+    """新しく作るファイル・ディレクトリに見えるもの。リンク先はすべて、code span は `/` を含み拡張子を持つか `/` で終わるもの。
 
-    code span は識別子や語（`foo.bar` など）と見分けるため `/` を要する。リンク先はファイルを指すと明示されているので、
-    リポジトリの直下の新しいファイル（`config.toml` など）も当たる。
+    code span は識別子や語（`foo.bar` など）と見分けるため `/` と拡張子（か末尾の `/`）を要する。リンク先はファイルを
+    指すと明示されているので、直下の新しいファイル（`config.toml`）や拡張子の無いファイル（`Dockerfile`・`.gitignore`）も当たる。
     """
-    return (link or "/" in path) and (path.endswith("/") or PurePosixPath(path).suffix != "")
+    return link or ("/" in path and (path.endswith("/") or PurePosixPath(path).suffix != ""))
 
 
 def is_test(path: str) -> bool:
@@ -285,12 +286,41 @@ def design_rows(text: str, number: int) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def tracked_names(raw: bytes) -> list[str]:
+    """`git ls-files -z` の出力を名前の並びにする。UTF-8 で読めない名前は落とし、ほかの名前の照合を続ける。"""
+    out: list[str] = []
+    for name in raw.split(b"\0"):
+        try:
+            text = name.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if text:
+            out.append(text)
+    return out
+
+
+def _inside_file(root: Path, rel: str) -> Optional[Path]:
+    """`root` の下の `rel` を、リンクをたどった先が作業ツリーの中の通常ファイルのときだけ返す。外を指すリンク・通常ファイルでないものは None。"""
+    top = root.resolve()
+    try:
+        real = (root / rel).resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    return real if real.is_relative_to(top) and real.is_file() else None
+
+
 def design_files(root: Path, number: int, files: Iterable[str]) -> list[tuple[str, list[str]]]:
-    """課題の設計文書（`issues/issue-<番号>-design*.md`）ごとの、その課題の触るファイル。読めない文書は飛ばす。"""
+    """課題の設計文書（`issues/issue-<番号>-design*.md`）ごとの、その課題の触るファイル。読めない文書は飛ばす。
+
+    作業ツリーの中の通常ファイルだけを読む。外を指すリンクを読むと、利用者のほかのファイルの表が材料と下書きに載るためである。
+    """
     out: list[tuple[str, list[str]]] = []
     for rel in sorted(f for f in files if (m := DESIGN_FILE.match(f)) is not None and int(m.group(1)) == number):
+        real = _inside_file(root, rel)
+        if real is None:
+            continue
         try:
-            text = (root / rel).read_text(encoding="utf-8")
+            text = real.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):  # noqa: S112 ファイル: 読めない設計文書は材料にしない（旧い design_files と同じ）
             continue
         paths = design_rows(text, number)

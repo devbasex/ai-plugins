@@ -482,7 +482,7 @@ def test_lookup_stops_on_a_shallow_clone(repo: Path, tmp_path: Path) -> None:
     clone = tmp_path / "clone"
     git_sandbox.sh(tmp_path, "clone", "-q", "--depth", "1", repo.as_uri(), str(clone))
     # 起点（origin/main）と HEAD が同じなら履歴を調べないので、HEAD を先へ進めて削除を探す範囲を作る
-    _commit(clone, "local")
+    git_sandbox.sh(clone, "commit", "--allow-empty", "-qm", "local")
     assert "--unshallow" in _stops(lambda: _lookup(clone)).detail
 
 
