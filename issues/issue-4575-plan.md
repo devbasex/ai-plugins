@@ -34,14 +34,14 @@
 ### Task 3: 席が無い続きの起動
 
 - **対象ファイル:**
-  - `domains/relay/hub.py`
+  - `domains/relay/hub.py`・`cli.py`（`spawn --unseated`）
   - `contracts/named_cap.py`
   - `progress/lane/launch.py`（`read_spawn`）
   - `progress/plan/run.py`（`launch_lane` の打ち直し）
   - `contracts/schemas/io/relay.result.schema.json`
   - `tests/domains/relay/test_relay_hub.py`
   - `tests/progress/test_plan_run.py`・`test_lane_launch.py`
-- **変更内容:** `no-seat` の断りと、起動の許可を通した打ち直し。打ち直しは同じステップで選んだ導入先を使う（`launch.replace` に渡す `Seat` の `entry`）
+- **変更内容:** `no-seat` の断りと、起動の許可を通した打ち直し。打ち直しは同じステップで選んだ導入先を使う（`launch.replace` に渡す `Seat` の `entry`）。打ち直しは `--unseated` を付け、ハブは置き換えの直前に排他の中で今の登録が今も席なしかを確かめる（応答の後に同じ名前で登録した別の作業を置き換えない）
 - **満たす受け入れ条件:** 13
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 

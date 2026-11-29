@@ -42,7 +42,8 @@ domains/loop/     cli.py  control_decide.py
 | `progress/plan/cli.py` | `start` と `run` | モジュール | `_cmd_create`・`_dispatch`・`_detach_run`・`_cmd_run`・`parser`、`STOPPABLE`・`_STOPPED`（変更） |
 | `core/durable.py` | DBOS の起動の前の処理 | モジュール | `session`（変更） |
 | `contracts/named_cap.py` | 断りの項目の語 | モジュール | 定数 `NO_SEAT`（新設） |
-| `domains/relay/hub.py` | 席が無い断り、記録を待つ混在の判定、前の起動の状態ファイルの移動、混在の判定を通ったことの確認 | モジュール | `_seated_ok`・`spawn`・`restart`・`_launch`・`_confirm`（変更） |
+| `domains/relay/hub.py` | 席が無い断り、席なしの後の打ち直しの確かめ、記録を待つ混在の判定、前の起動の状態ファイルの移動、混在の判定を通ったことの確認 | モジュール | `_unseated_ok`（新設）、`_seated_ok`・`spawn`・`restart`・`_launch`・`_confirm`（変更） |
+| `domains/relay/cli.py` | 席なしの後の打ち直しの引数 | モジュール | `_hub`・`_parser`・`_spawn_flags_error`、`OWN_FLAGS`（変更。`spawn --unseated`） |
 | `domains/relay/registry.py` | バージョンの記録の読み直し | モジュール | `settled`・`for_mix`・`start_seen`、型 `StartSeen`、定数 `STARTING`・`START_UNKNOWN`（新設） |
 | `domains/relay/wrapper.py` | ロックの直後に状態を書く | `Wrapper` | `run`・`_loop`（変更） |
 | `domains/loop/control_decide.py`・`cli.py` | キーの引き継ぎ | モジュール | `start`・`_add_writes`（変更） |
@@ -56,7 +57,7 @@ domains/loop/     cli.py  control_decide.py
 | `contracts/workflow/progress.json` | 事象 `{"level": "lane", "kind": "row_recovery_requested", "actors": ["organizer", "workflow"], "scope": "row", "from": ["running"]}` |
 | `contracts/limits/relay.version-wait.json`（新設） | `seconds` 5・`interval` 0.1 |
 | `contracts/schemas/io/` の `lanes.result`・`relay.result` | 手で直す（`run_pid` に null、`refusal` に `no-seat`） |
-| `contracts/schemas/io/` の `*.args`、`docs/contracts/` | `ndf check --write-spec` で生成し直す（`lanes run --instructed`、`loop start --takeover`） |
+| `contracts/schemas/io/` の `*.args`、`docs/contracts/` | `ndf check --write-spec` で生成し直す（`lanes run --instructed`、`loop start --takeover`、`relay spawn --unseated`） |
 | `skills/development-workflow/references/parallel.md` | 再開の手順と `start` の記述 |
 | `docs/glossary/` と `docs/glossary.md`（リポジトリの根から） | 「消えたレーン」「再開の指示」（設計の段階で追加済み） |
 
@@ -338,7 +339,8 @@ domains/loop/     cli.py  control_decide.py
 
 | 関数 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- |
-| `_seated_ok` | 変更 | 同じ | 続きの起動を通すか断るかを、登録簿のそのレーンの行で決める。行の `seat` が要求の席と一致すれば、上限を判定せずに続きの起動を許可する。残る場合は次のように扱う。(1) `seat` のキーが無い行（席を書く前の版が書いた行）は、役割と計画が要求と一致すれば通し、起動の後に席を書く。一致しなければ項目を載せずに断る。(2) `seat` に別の席が入っていれば、項目を載せずに断る。(3) `seat` の値が `null`（キーはあるが空）で、登録の役割か計画が値を持ち、要求と違えば、別の作業の行として項目を載せずに断る。(4) 行が無いか、`seat` が `null` で役割と計画が要求と違わない（手で起動して役割も計画も無い行を含む）なら、`{"refusal": "no-seat", "name": <名前>}` を載せて断る。キーの欠落を `null` と同じに扱わず、(3) を (4) より先に見るのは、役割や計画が違う行に `no-seat` を返すと、頼む側の自動の打ち直しが別の作業のラッパーを置き換えるためである。(1)〜(3) の断りの理由には、不一致の中身（登録の席、または役割と計画）と、`ndf relay ls` で登録を確かめることを書く。(4) の理由には、上限の判定を伴う打ち直しは計画の起動の経路（`ndf lanes run`）が行うことだけを書き、`--seated` を外す指示は書かない。`--seated` を外すのは頼む側（`run.launch_lane`）の契約で、外すときは起動の許可（`machine.admitted`）を通し、許可が数えた `--held` を渡す。利用者が `ndf relay spawn` から `--seated` だけを外して打ち直すと、許可を通らず `--held` も渡らないので、ラッパーが消えても実行中の作業を持つレーンが数に入らず、上限を超えて起動できてしまう |
+| `_seated_ok` | 変更 | 同じ | 続きの起動を通すか断るかを、登録簿のそのレーンの行で決める。登録ごとの扱いの正本は設計書の[「席が無い続きの起動」](./issue-4575-design.md#席が無い続きの起動)の表で、ここはその実装の順を書く。行の `seat` が要求の席と一致すれば、上限を判定せずに続きの起動を許可する。残る場合は次のように扱う。(1) `seat` のキーが無い行（席を書く前の版が書いた行）は、役割と計画が要求と一致すれば通し、起動の後に席を書く。一致しなければ項目を載せずに断る。(2) `seat` に別の席が入っていれば、項目を載せずに断る。(3) `seat` の値が `null`（キーはあるが空）で、登録の役割か計画が値を持ち、要求と違えば、別の作業の行として項目を載せずに断る。(4) 行が無いか、`seat` が `null` で役割と計画が要求と違わない（手で起動して役割も計画も無い行を含む）なら、`{"refusal": "no-seat", "name": <名前>}` を載せて断る。キーの欠落を `null` と同じに扱わず、(3) を (4) より先に見るのは、役割や計画が違う行に `no-seat` を返すと、頼む側の自動の打ち直しが別の作業のラッパーを置き換えるためである。(1)〜(3) の断りの理由には、不一致の中身（登録の席、または役割と計画）と、`ndf relay ls` で登録を確かめることを書く。(4) の理由には、上限の判定を伴う打ち直しは計画の起動の経路（`ndf lanes run`）が行うことだけを書き、`--seated` を外す指示は書かない。`--seated` を外すのは頼む側（`run.launch_lane`）の契約で、外すときは起動の許可（`machine.admitted`）を通し、許可が数えた `--held` を渡す。利用者が `ndf relay spawn` から `--seated` だけを外して打ち直すと、許可を通らず `--held` も渡らないので、ラッパーが消えても実行中の作業を持つレーンが数に入らず、上限を超えて起動できてしまう |
+| `_unseated_ok` | 新設 | `_unseated_ok(entries, name, seat, req) -> Optional[Outcome]` | `--unseated`（`no-seat` の後の打ち直し）の要求で、上限の判定の前に呼ぶ。`entries` はハブの排他の中で読んだ今の登録簿である。`_seated_ok` が今も `no-seat` を返す登録なら None を返し、上限の判定へ進ませる。そうでなければ（応答の後に別の作業が同じ名前で登録した）、置き換えずに項目なしで断り、理由に今の登録と `ndf relay ls` で確かめることを書く。頼む側（`run.launch_lane`）は `launch.Seat` の `unseated` でこの形を打つ |
 | `settled` | 新設 | `settled(read: Callable[[], list[Running]], deadline: float, clock, sleep, waits: Callable[[list[Running]], bool]) -> list[Running]` | `read` は、現行バージョン（11.x）の保存先のラッパーだけを返す関数（`registry.running`）である。`waits` が結果に対して真なら（待つべき未記録のラッパーがあれば）読み直す。偽になるか期限になれば、最後の結果を返す。何を待つかは `for_mix` が `waits` で決める |
 | `for_mix` | 新設 | `for_mix(state_dir, environ, version, skip: Optional[str], clock, sleep) -> list[Running]` | 混在の判定・本数の上限・置き換え対象の稼働の確認に使う、置き換え対象 `skip` を含む最新の一覧を返す。旧い NDF 10.x の保存先（`legacy_running`）と現行バージョンの保存先を 1 回ずつ読む。`skip` 以外でバージョンが未記録の現行のラッパーがあり、`skip` 以外の記録済みのラッパーと 10.x のラッパーだけでは混在で断ることが決まらないときだけ、現行の保存先を `settled` で読み直す。読み直したときは 10.x の保存先も読み直す。記録済みのラッパーまたは 10.x のラッパーだけで混在を確定できたときは、`skip` 以外の未記録の現行のラッパーを案内から外す（確定した不一致だけを停止の対象として案内する）。期限まで未記録だったラッパーが断る根拠になる場合は、一覧に残す。待つ期限は 1 回の呼び出しで共通の 1 つである |
 | `spawn`・`restart` | 変更 | 同じ | `for_mix` が返す一覧を 1 つ持ち、次の 3 つの判定に使い分ける。バージョンの記録の待ちと混在の判定では、置き換え対象（`restart` の対象と `spawn --replace` の名前）を除く。本数の上限では、置き換え対象を除いて数える。差し引くのは、上限の集計に入れた対象（バージョンの記録のあるもの）だけである。対象の稼働の確認（止めてから起動するか）には、対象を含む一覧を使う。待つ間はハブの排他を持ったままである（設計書の決定 7） |
@@ -372,6 +374,7 @@ domains/loop/     cli.py  control_decide.py
 | `run` | 状態を書いた後に混在を判定する | 同じメジャーは通る。判定の間に届いた停止で、`running` を書かずに、子を起動せずに止まる | 違うメジャーは断る |
 | `_confirm`・`restart` | 判定を通った状態で起動したと返す | 状態が `starting` のままなら起動したと返さない。`stopped` が書かれるか、状態を書いた後にロックが空けば、期限を待たずに記録された理由で断る。バージョンが未記録の対象の再起動は、上限で対象を差し引かない | — |
 | `_seated_ok` | `seat` が要求の席と一致すれば通る。行なしと、`seat` が `null` で役割と計画が要求と違わない行は `no-seat` で、理由に `--seated` を外す指示が無く、計画の起動の経路が打ち直すと書く | `seat` のキーの無い行は、役割と計画が一致すれば通って席が書かれ、一致しなければ項目なしで断る。`seat` が `null` でも、登録の役割か計画が要求と違えば項目なしで断る | 別の席と、役割か計画の違う行（キーの無い行・`seat` が `null` の行）は項目なしで、理由に不一致の中身と `ndf relay ls` がある |
+| `_unseated_ok` | 登録が今も席なしなら、上限の判定を通って置き換え、席が書かれる | — | `no-seat` の後に、同じ名前が別の席・別の役割・別の計画で登録されていれば、上限に空きがあっても置き換えずに項目なしで断る |
 
 ## 開発ループ（`domains/loop`）
 
