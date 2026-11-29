@@ -465,14 +465,8 @@ def lane_env(env: run.Env, cwd: Optional[Path] = None, base: Optional[Callable[[
     )
 
 
-def base_ref_of(cwd: Path) -> lane.BaseRef:
-    """実装の待ちが読む基のブランチ: 作業場所のリモート名と、ブランチ戦略のスプリントの PR のマージ先。"""
-    remote = Git(cwd).remote()
-    try:
-        branch = command.strategy(cwd).pr_target("sprint")
-    except command.FactUnknown as exc:
-        raise GitError(str(exc)) from exc
-    return lane.BaseRef(remote, branch, f"{remote}/{branch}")
+# 実装の待ちが読む基のブランチ（一覧の作り直しと同じ関数）
+base_ref_of = lane.base_ref_of
 
 
 def in_lane(st: store.Store, machine_id: str) -> bool:
