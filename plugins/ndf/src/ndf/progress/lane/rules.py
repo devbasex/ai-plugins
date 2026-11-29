@@ -156,31 +156,51 @@ def _concurrent(edges: Mapping[tuple[str, str], set[tuple[str, str]]], x: tuple[
     return y not in _reach(edges, x) and x not in _reach(edges, y)
 
 
-def _concurrent_pairs(edges: Mapping[tuple[str, str], set[tuple[str, str]]], lanes: Lanes, a: str, b: str) -> list[str]:
-    """レーン a と b の終わっていない行のうち、同時に動き得る組。"""
-    return [
-        f"{a}/{x.key}・{b}/{y.key}"
-        for x, y in itertools.product([r for r in lanes[a] if r.live], [r for r in lanes[b] if r.live])
-        if _concurrent(edges, (a, x.key), (b, y.key))
-    ]
+def _concurrent_pairs(
+    edges: Mapping[tuple[str, str], set[tuple[str, str]]], a: str, xs: list[LaneRow], b: str, ys: list[LaneRow]
+) -> list[str]:
+    """レーン a の行 xs と、レーン b の行 ys のうち、同時に動き得る組。"""
+    return [f"{a}/{x.key}・{b}/{y.key}" for x, y in itertools.product(xs, ys) if _concurrent(edges, (a, x.key), (b, y.key))]
 
 
-def _touch_hits(la: LaneSpec, lb: LaneSpec) -> list[str]:
-    """2 つのレーンの触る場所の重なる組。"""
-    return sorted({f"{x}・{y}" for x, y in itertools.product(la.touches, lb.touches) if touch_hit(x, y)})
+def _touch_hits(xs: tuple[str, ...], ys: tuple[str, ...]) -> list[str]:
+    """2 つの触る場所の並びの重なる組。"""
+    return sorted({f"{x}・{y}" for x, y in itertools.product(xs, ys) if touch_hit(x, y)})
+
+
+def _row_touches(spec: LaneSpec, row: LaneRow) -> tuple[str, ...]:
+    """行の触る場所。作業から作った行は作業の触る場所、それ以外の行はレーンの `touches`（#4550）。"""
+    return row.touches if row.work is not None and row.touches is not None else spec.touches
+
+
+def _origins(name: str, spec: LaneSpec, rows: list[LaneRow]) -> dict[tuple[str, ...], tuple[tuple[str, ...], list[LaneRow]]]:
+    """レーンの終わっていない行を、触る場所の出どころのキーでまとめる（キー → 触る場所と行の並び）。
+
+    作業から作った行のキーは（レーン, 作業の名前）、それ以外の行はレーンの `touches` を共有するので（レーン,）。
+    """
+    found: dict[tuple[str, ...], tuple[tuple[str, ...], list[LaneRow]]] = {}
+    for row in rows:
+        if row.live:
+            key = (name, row.work) if row.work is not None else (name,)
+            found.setdefault(key, (_row_touches(spec, row), []))[1].append(row)
+    return found
 
 
 def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
-    """同時に動き得る行の組（前後の鎖が無い別のレーンの行どうし）の間で、触る場所が重なる組（I13）。"""
+    """同時に動き得る行の組（前後の鎖が無い別のレーンの行どうし）の間で、触る場所が重なる組（I13）。
+
+    触る場所は出どころの組ごとに 1 回だけ比べ、重なった組の行だけで同時に動き得るかを調べる（#4550）。
+    """
     edges, errs = _order_graph(view, lanes), []
     for a, b in itertools.combinations(live, 2):
-        la, lb = view.lanes[a], view.lanes[b]
-        hits = _touch_hits(la, lb)
-        if not hits or not _same_repo(view, a, b):
+        if not _same_repo(view, a, b):
             continue
-        pairs = _concurrent_pairs(edges, lanes, a, b)
-        if pairs:
-            errs.append(f"同時に動き得る行 {', '.join(pairs)} の触る場所が重なる（I13）: {', '.join(hits)}")
+        groups_a, groups_b = _origins(a, view.lanes[a], lanes[a]), _origins(b, view.lanes[b], lanes[b])
+        for (xs, rows_a), (ys, rows_b) in itertools.product(groups_a.values(), groups_b.values()):
+            hits = _touch_hits(xs, ys)
+            pairs = _concurrent_pairs(edges, a, rows_a, b, rows_b) if hits else []
+            if pairs:
+                errs.append(f"同時に動き得る行 {', '.join(pairs)} の触る場所が重なる（I13）: {', '.join(hits)}")
     return errs
 
 

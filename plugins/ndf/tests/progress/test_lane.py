@@ -423,6 +423,43 @@ def test_old_rows_compare_touches_once_per_lane_pair(monkeypatch, touches, concu
     assert (len(hits), len(pairs)) == (1, concurrent)
 
 
+# --- I13 を行の触る場所で判定する（#4550: 作業から作った行は作業の触る場所で比べる） -------------------------------
+
+
+def _work_row(key, work, touches, state="pending"):
+    return lane.LaneRow(key=key, input={"kind": "sprint", "issues": []}, state=state, work=work, touches=tuple(touches))
+
+
+@pytest.mark.parametrize(
+    ("b_touches", "errors"),
+    [(("docs/",), []), (("src/",), ["同時に動き得る行 a/r2・b/r1 の触る場所が重なる（I13）: src/・src/"])],
+    ids=["b-touches-docs", "b-touches-src"],
+)
+def test_rows_made_from_works_compare_the_touches_of_their_works(b_touches, errors):
+    # 設計書の例: A1 が docs/、A2 が src/ を触り、B は A1 の後に動く。B と同時に動き得るのは A2 だけ
+    view = _view(_spec("a", ("docs/", "src/")), _spec("b", b_touches, after=("a/r1",)))
+    rows = {"a": [_work_row("r1", "a1", ("docs/",)), _work_row("r2", "a2", ("src/",))], "b": _lane_rows("pending")}
+    assert lane.plan_errors(view, rows) == errors
+
+
+def test_a_row_added_to_a_lane_of_works_compares_the_touches_of_the_lane():
+    # row add で足した行は作業を持たないので、レーンの touches（docs/・src/）で比べる
+    view = _view(_spec("a", ("docs/", "src/")), _spec("b", ("src/",), after=("a/r1",)))
+    added = lane.LaneRow(key="r2", input={"kind": "sprint", "issues": []}, state="pending")
+    rows = {"a": [_work_row("r1", "a1", ("docs/",)), added], "b": _lane_rows("pending")}
+    assert lane.plan_errors(view, rows) == ["同時に動き得る行 a/r2・b/r1 の触る場所が重なる（I13）: src/・src/"]
+    rows["a"][1] = _work_row("r2", "a2", ("docs/",))
+    assert lane.plan_errors(view, rows) == []
+
+
+def test_rows_of_works_compare_touches_once_per_pair_of_works(monkeypatch):
+    # 比較は出どころ（作業か、レーンの touches）の組ごとに 1 回。終わった作業の行は数えない
+    hits = _counted(monkeypatch, "_touch_hits")
+    rows = {"a": [_work_row("r1", "a1", ("docs/",), "completed"), _work_row("r2", "a2", ("src/",))], "b": _lane_rows("pending", "pending")}
+    lane.plan_errors(_view(_spec("a", ("docs/", "src/")), _spec("b", ("lib/",))), rows)
+    assert len(hits) == 1
+
+
 def test_cross_lane_writes_of_one_plan_wait_for_each_other_on_postgresql(pg_url, root):
     """PostgreSQL では、計画の決まりを確かめて書く操作が計画のキーで直列になる（別レーンへの同時の書き込みが互いを見る）。"""
     import sqlalchemy as sa
