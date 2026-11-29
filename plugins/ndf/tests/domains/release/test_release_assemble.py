@@ -163,12 +163,12 @@ def test_collect_current_behavior(tmp_path: Path) -> None:
 def test_pr_4854_reach_comes_from_the_release_head_setting(tmp_path: Path) -> None:
     """PR 4854 の r2-1: 資料の届き方と届け先は、メインディレクトリの設定でなく範囲の終点（リリースの PR の HEAD）の設定から組む。
 
-    承認の質問は PR の HEAD の設定から組むので、配布先を変える PR でも資料と質問が同じ配布先を示す。"""
+    承認の質問は PR の HEAD の設定から組むので、届け先を変える PR でも資料と質問が同じ届け先を示す。"""
     work = _origin_with_change(tmp_path, test_only=False)
     changed = _plugin_on_develop()
     changed["release"]["deliveries"] = [
         {
-            "target": "新しい配布先",
+            "target": "新しい届け先",
             "kind": "auto",
             "trigger": "main へのマージ",
             "branch": "main",
@@ -177,21 +177,21 @@ def test_pr_4854_reach_comes_from_the_release_head_setting(tmp_path: Path) -> No
         }
     ]
     write_json(work / ".ndf" / "project.json", {"version": 1, "branch_strategy": changed})
-    git_sandbox.sh(work, "commit", "-q", "-am", "配布先を変えた")
+    git_sandbox.sh(work, "commit", "-q", "-am", "届け先を変えた")
     git_sandbox.sh(work, "push", "-q", "origin", "develop")
     facts = assemble.collect(work, _hub(), _target("production", "patch"), STRATEGY)
     assert facts.approval == forms_decide.facts_of(changed, "main") != forms_decide.facts_of(STRATEGY.section, "main")
-    assert [d.target for d in facts.deliveries] == ["新しい配布先"]
+    assert [d.target for d in facts.deliveries] == ["新しい届け先"]
 
 
 def test_pr_4854_body_reach_comes_from_the_release_commit_setting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """PR 4854 の r3-1: 手順の writes が配布先を変えたとき、PR 本文の届き方と届け先は組み立て後のコミットの設定から組む。
+    """PR 4854 の r3-1: 手順の writes が届け先を変えたとき、PR 本文の届き方と届け先は組み立て後のコミットの設定から組む。
 
-    承認の質問はその PR の HEAD の設定から組むので、本文にも変更後の配布先が載る。手順は子のプロセスを起動せずに差し替える。"""
+    承認の質問はその PR の HEAD の設定から組むので、本文にも変更後の届け先が載る。手順は子のプロセスを起動せずに差し替える。"""
     work = _origin_with_change(tmp_path, test_only=False)
     changed = _plugin_on_develop()
     changed["release"]["deliveries"] = [
-        {"target": "新しい配布先", "kind": "manual", "trigger": "手で反映する", "channel": "production", "versioned": False}
+        {"target": "新しい届け先", "kind": "manual", "trigger": "手で反映する", "channel": "production", "versioned": False}
     ]
     step = decl_mod.Step("deliveries", "production", ("unused",), (".ndf/project.json",))
     monkeypatch.setattr(assemble.decl_mod, "load", lambda _root: decl_mod.NdfSettings(steps=(step,)))
@@ -203,15 +203,15 @@ def test_pr_4854_body_reach_comes_from_the_release_commit_setting(tmp_path: Path
     hub = _hub()
     built = assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
     assert built.facts.approval == forms_decide.facts_of(changed, "main")
-    assert [d.target for d in built.facts.deliveries] == ["新しい配布先"]
+    assert [d.target for d in built.facts.deliveries] == ["新しい届け先"]
     body = next(p for m, path, p in hub.requests if m == "PATCH")["body"]
-    assert "新しい配布先" in body
+    assert "新しい届け先" in body
 
 
 def _new_delivery() -> dict:
     changed = _plugin_on_develop()
     changed["release"]["deliveries"] = [
-        {"target": "新しい配布先", "kind": "manual", "trigger": "手で反映する", "channel": "production", "versioned": False}
+        {"target": "新しい届け先", "kind": "manual", "trigger": "手で反映する", "channel": "production", "versioned": False}
     ]
     return changed
 
@@ -221,7 +221,7 @@ def test_pr_4854_collect_ignores_uncommitted_setting(tmp_path: Path) -> None:
     work = _origin_with_change(tmp_path, test_only=False)
     write_json(work / ".ndf" / "project.json", {"version": 1, "branch_strategy": _new_delivery()})
     facts = assemble.collect(work, _hub(), _target("production", "patch"), STRATEGY)
-    assert "新しい配布先" not in [d.target for d in facts.deliveries]
+    assert "新しい届け先" not in [d.target for d in facts.deliveries]
 
 
 def test_pr_4854_cli_reads_the_committed_strategy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -249,17 +249,20 @@ def test_pr_4854_relative_remote_url_reaches_the_same_remote(tmp_path: Path) -> 
 
 def test_pr_4854_initialized_submodule_is_checked_out_for_steps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """PR 4854 の r5-7: 打った作業場所で初期化済みのサブモジュールは、一時の作業場所にも固定したコミットで現れ、手順が使える。"""
+    # ローカルのパスのサブモジュールは既定（protocol.file.allow=user）で取り出せない。親の手元の設定はサブモジュールの子の clone
+    # が読まないので、テストの準備と本体の取り出しの両方の子プロセスに届く環境変数の設定で許す
+    for key, value in {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "protocol.file.allow", "GIT_CONFIG_VALUE_0": "always"}.items():
+        monkeypatch.setenv(key, value)
     tool = init_repo(tmp_path / "tool")
     (tool / "bump.sh").write_text("echo bump\n", encoding="utf-8")
     git_sandbox.sh(tool, "add", "-A")
     git_sandbox.sh(tool, "commit", "-q", "-m", "tool")
     _origin_with_change(tmp_path, test_only=False)
     seed = clone(tmp_path, tmp_path / "origin.git", "seed-sub")
-    git_sandbox.sh(seed, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(tool), "vendor/tool")
+    git_sandbox.sh(seed, "submodule", "add", "-q", str(tool), "vendor/tool")
     git_sandbox.sh(seed, "commit", "-q", "-m", "submodule")
     git_sandbox.sh(seed, "push", "-q", "origin", "develop")
     sub_work = clone(tmp_path, tmp_path / "origin.git", "work-sub")
-    git_sandbox.sh(sub_work, "config", "protocol.file.allow", "always")
     git_sandbox.sh(sub_work, "submodule", "update", "--init", "-q")
     step = decl_mod.Step("tool", "production", ("unused",), ("AGENTS.md",))
     monkeypatch.setattr(assemble.decl_mod, "load", lambda _root: decl_mod.NdfSettings(steps=(step,)))

@@ -138,6 +138,23 @@ class _Setting:
     versioned: bool
 
 
+@dataclass(frozen=True)
+class _Run:
+    """1 回の実行で共用するもの: GitHub の窓口・組み立ての指定・設定から決めたもの。"""
+
+    hub: GitHub
+    target: Target
+    setting: _Setting
+
+
+class _Span(NamedTuple):
+    """範囲: 文言に書く終点の名前（無ければ None）・解決済みの終点のコミットの SHA・本番ブランチとの分岐点（無ければ None）。"""
+
+    shown: Optional[str]
+    until: str
+    fork: Optional[str]
+
+
 def _require_channel(strategy: Strategy, channel: str) -> None:
     """チャネル `channel` が設定の `channels` で使えなければ `AssembleError`（本番は `stable`、開発版は `dev` の行が要る）。"""
     name = _CHANNEL_NAMES[channel]
@@ -296,8 +313,7 @@ def _since_by_unit(
 
 def _plan(
     scope: gather.Scope,
-    target: Target,
-    setting: _Setting,
+    run: _Run,
     change_list: Sequence[changes_decide.Change],
     decl: decl_mod.NdfSettings,
     published: gather.RemoteTags,
@@ -306,6 +322,7 @@ def _plan(
     """バージョンを上げる単位の計画（出し済みのバージョンを繰り上げる）。上げるものが無ければ `NothingToRelease`。
 
     `shown` は文言に書く範囲の終点（参照の名前か、参照の無いときは SHA）。"""
+    target, setting = run.target, run.setting
     planned = gather.clear_shipped(
         gather.plan_bumps(scope, change_list, decl, target.level, target.channel),
         gather.shipped(scope.repo_git, published, scope.store, setting.formats, scope.units, target.ref(target.production)),
@@ -363,33 +380,26 @@ def _reach(section: Mapping, target: Target) -> tuple[forms_decide.ApprovalFacts
     return forms_decide.facts_of(section, target.pr_base), forms_decide.deliveries_of(_deliveries(section), target.channel)
 
 
-def _facts(
-    root: Path,
-    hub: GitHub,
-    target: Target,
-    setting: _Setting,
-    until: str,
-    fork: Optional[str],
-    shown: Optional[str] = None,
-    remote_git: Optional[git_mod.Git] = None,
-) -> _Read:
+def _facts(root: Path, run: _Run, span: _Span, remote_git: Optional[git_mod.Git] = None) -> _Read:
     """作業場所（HEAD が範囲の終点）から承認資料の材料を読む。バージョンを持つ設定で上げるものが無ければ `NothingToRelease`。
 
-    `until` は解決済みのコミットの SHA で、設定・集計・資料の HEAD に共用する（参照を読み直すと、その間に別の worktree の
-    取得で参照が進み、設定と資料の HEAD が別のコミットを指しうる。PR 4854 の r2-2）。`shown` は文言に書く終点の名前。
+    `span.until` は解決済みのコミットの SHA で、設定・集計・資料の HEAD に共用する（参照を読み直すと、その間に別の worktree の
+    取得で参照が進み、設定と資料の HEAD が別のコミットを指しうる。PR 4854 の r2-2）。`span.shown` は文言に書く終点の名前。
 
     変わったファイルと含む PR は、同じ範囲の起点ごとに 1 回だけ読み、バージョンの判定・指示書の集計・単位ごとの含む PR で共有する。
     `production_pr` では承認の対象の本番の PR（`--pr`）を含む PR に必ず入れ、件名に番号が無くても CI を集める。
 
     届き方と届け先の行は、メインディレクトリの設定でなく範囲の終点 `until` の設定から組む。`until` はリリースの PR の HEAD
     （`production_pr` では本番の PR の HEAD、ほかはリリースのコミットを載せる元）で、承認の質問も同じ PR の HEAD の設定から
-    組む（`reading.pull_release_facts`）。メインディレクトリの設定で組むと、配布先を変える PR では資料に変更前の配布先が、
-    質問に変更後の配布先が載る（PR 4854 の r2-1）。どの方式でも `until` のコミットの中身を読み、作業場所の未コミットの
+    組む（`reading.pull_release_facts`）。メインディレクトリの設定で組むと、届け先を変える PR では資料に変更前の届け先が、
+    質問に変更後の届け先が載る（PR 4854 の r2-1）。どの方式でも `until` のコミットの中身を読み、作業場所の未コミットの
     変更は使わない。`assemble` は版上げのコミットが設定を変えたときだけ、そのコミットの設定から組み直す（r3-1）。
 
     `remote_git` はリモートに触れる操作（タグの照会と取得）を打つ作業場所で、`root` が一時の作業場所のときは打った作業場所を
     渡す。相対パスのリモートの URL は打った場所を基準に解決されるので、一時の作業場所からは同じリモートを指せない（PR 4854 の
     r5-6）。省けば `root` で打つ。"""
+    hub, target, setting = run.hub, run.target, run.setting
+    shown, until, fork = span
     repo_git = git_mod.Git(root)
     net_git = remote_git or repo_git
     approval, deliveries = _reach(_head_section(repo_git, until), target)
@@ -403,7 +413,7 @@ def _facts(
     paths_by_since = {s: repo_git.changed_files(s, until) for s in set(since_by_unit.values())}
     change_list = gather.changes(paths_by_since, since_by_unit, found, decl)
     scope = gather.Scope(repo_git, store, found, since_by_unit, until)
-    planned = _plan(scope, target, setting, change_list, decl, published, shown or until) if setting.versioned else []
+    planned = _plan(scope, run, change_list, decl, published, shown or until) if setting.versioned else []
     used = sorted({since_by_unit[p.plugin] for p in planned} or set(since_by_unit.values()))
     numbers_by_since = {s: frozenset(gather.included(repo_git, s, until, target.production, setting.formats)) for s in used}
     numbers = set().union(*numbers_by_since.values())
@@ -433,6 +443,7 @@ def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> mate
     """
     setting = _setting(strategy)
     _require_channel(strategy, target.channel)
+    run = _Run(hub, target, setting)
     repo_git = git_mod.Git(root)
     if setting.kind == SpanKind.UNITS:
         selected = target.required_units()
@@ -440,11 +451,11 @@ def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> mate
             _units_errors(),
             units.scratch(repo_git, target.remote, target.production, selected, _provisional(setting.formats)) as made,
         ):
-            return _facts(made.path, hub, target, setting, made.head, None, remote_git=repo_git).facts
+            return _facts(made.path, run, _Span(None, made.head, None), remote_git=repo_git).facts
     shown, until, fork = _span(repo_git, target, setting.kind, hub)
     if setting.kind != SpanKind.PR and repo_git.rev_parse("HEAD") != until:
         raise AssembleError(f"worktreeの HEAD が {shown} の HEAD でない（範囲の終点で打つ）")
-    return _facts(root, hub, target, setting, until, fork, shown).facts
+    return _facts(root, run, _Span(shown, until, fork)).facts
 
 
 def _build_units(repo_git: git_mod.Git, pins: units.Pins, branch: str) -> str:
@@ -535,24 +546,22 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy, *, tod
     if setting.kind == SpanKind.UNITS:
         with _units_errors():
             pins = units.pin(repo_git, target.remote, target.production, target.required_units())
-        span: tuple[Optional[str], str, Optional[str]] = (None, pins.production, None)
+        span = _Span(None, pins.production, None)
     else:
-        span = _span(repo_git, target, setting.kind, hub)
+        span = _Span(*_span(repo_git, target, setting.kind, hub))
     with _workspace(repo_git, span[1]) as work:
         if pins is not None:
-            span = (None, _build_units(work.git, pins, _provisional(setting.formats)), None)
-        branch, version, title, facts = _build(hub, target, setting, work, today, span, pins, repo_git)
+            span = _Span(None, _build_units(work.git, pins, _provisional(setting.formats)), None)
+        branch, version, title, facts = _build(_Run(hub, target, setting), work, today, span, pins, repo_git)
     number, url = _open_pr(hub, branch, target.pr_base, title, materials_decide.render(facts))
     return Built(branch, version, number, url, facts)
 
 
 def _build(
-    hub: GitHub,
-    target: Target,
-    setting: _Setting,
+    run: _Run,
     work: _Work,
     today: Callable[[], date],
-    span: tuple[Optional[str], str, Optional[str]],
+    span: _Span,
     pins: Optional[units.Pins],
     repo_git: git_mod.Git,
 ) -> tuple[str, str, str, materials_decide.Facts]:
@@ -562,8 +571,8 @@ def _build(
     リモートに触れる操作（タグ・リリースブランチの照会と送信）は、取得と同じ打った作業場所 `repo_git` で行う。相対パスの
     リモートの URL は打った場所を基準に解決されるためである（PR 4854 の r5-6）。作業場所は同じオブジェクトを共有するので、
     送るのは一時の作業場所で作ったコミットの SHA である。"""
-    shown, until, fork = span
-    read = _facts(work.path, hub, target, setting, until, fork, shown, remote_git=repo_git)
+    hub, target, setting = run.hub, run.target, run.setting
+    read = _facts(work.path, run, span, remote_git=repo_git)
     facts = read.facts
     if target.is_production:
         opened = open_releases(hub, target, setting.formats)

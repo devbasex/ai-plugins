@@ -190,7 +190,7 @@ def test_4795_combinations_outside_condition_3(kw, want) -> None:
 
 
 def test_4795_a_tagged_service_names_the_branch_and_each_production_target() -> None:
-    """r1-3: タグ付きの service でも、実際の本番のブランチ名と設定の target を問い、届け先が違えば質問も変わる。"""
+    """r1-3: タグ付きの service でも、実際の本番のブランチ名と設定の target を質問に入れ、届け先が違えば質問も変わる。"""
     tokyo = {"target": "本番（東京）", "kind": "auto", "trigger": "deploy.yml", "branch": "release", "channel": "production"}
     osaka = {**tokyo, "target": "本番（大阪）"}
     section = {"base": "develop", "production": "release"}
