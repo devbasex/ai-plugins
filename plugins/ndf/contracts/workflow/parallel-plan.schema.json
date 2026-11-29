@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "parallel-plan.schema.json",
-  "title": "開発計画の設定",
-  "description": "ndf lanes init・start が読む計画の設定（plan.json）と、ndf lanes lane add が読むレーンの設定（#/$defs/lane）。設定は入力で、計画の状態は計画のステートマシンとレーンのステートマシンが持つ",
+  "title": "並列開発計画",
+  "description": "ndf lanes init・start が読む並列開発計画と、ndf lanes lane add が読むレーンの設定（#/$defs/lane）。設定は入力で、計画の状態は計画のステートマシンとレーンのステートマシンが持つ。名前・触る場所・課題・作業の依存の並びの定義（$defs）は、スプリント実行計画（sprint-plan.schema.json）も参照する",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "name", "rules", "lanes"],
@@ -14,18 +14,29 @@
   },
   "$defs": {
     "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+    "touches": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "触る場所（パスか glob）"},
+    "issues": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 1}, "description": "課題のまとまり（先頭が代表の課題）"},
+    "after_names": {"type": "array", "items": {"$ref": "#/$defs/name"}, "description": "先に終わる、同じ計画の兄弟の名前"},
     "lane": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "touches"],
-      "oneOf": [{"required": ["rows"]}, {"required": ["input"]}],
+      "required": ["name"],
+      "oneOf": [{"required": ["rows"]}, {"required": ["input"]}, {"required": ["sprint_plan"]}],
+      "if": {"required": ["sprint_plan"]},
+      "then": {"not": {"required": ["touches"]}},
+      "else": {"required": ["touches"]},
       "properties": {
         "name": {"$ref": "#/$defs/name"},
-        "touches": {"type": "array", "items": {"type": "string", "minLength": 1}},
-        "after": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "<レーン>（そのレーンの全行の後）か <レーン>/<行のキー>（その行の後）"},
+        "touches": {"$ref": "#/$defs/touches", "description": "レーンの触る場所（sprint_plan のレーンは書かない。作業の触る場所を使う）"},
+        "after": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "description": "<レーン>（そのレーンの全行の後）か <レーン>/<行のキー>（その行の後）。sprint_plan のレーンの行は <レーン>/<作業の名前> で指す"
+        },
         "repo": {"type": "string", "minLength": 1, "description": "レーンのリポジトリ。課題と触る場所の重なりは同じリポジトリのレーンの間だけで見る"},
         "input": {"$ref": "#/$defs/input", "description": "最初の順番表が 1 行のときの書き方"},
-        "rows": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/input"}, "description": "最初の順番表（行はスプリント 1 つ）"}
+        "rows": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/input"}, "description": "最初の順番表（行はスプリント 1 つ）"},
+        "sprint_plan": {"$ref": "#/$defs/name", "description": "最初の順番表を作業から作るスプリント実行計画の名前（ファイルは続けて渡す）"}
       }
     },
     "input": {
@@ -36,7 +47,7 @@
           "required": ["kind", "issues"],
           "properties": {
             "kind": {"const": "sprint"},
-            "issues": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 1}},
+            "issues": {"$ref": "#/$defs/issues"},
             "args": {"type": "array", "items": {"type": "string"}}
           }
         },

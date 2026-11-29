@@ -13,14 +13,14 @@ import sqlalchemy as sa
 
 from ndf import cli, contracts, identity
 from ndf.adapters.git import GitError
-from ndf.contracts import causes
+from ndf.contracts import causes, internal
 from ndf.core import durable
 from ndf.progress import command, definition, lane, model, plan, store
 from ndf.progress.lane import fold
 from ndf.progress.lane import launch, liveness
 from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import run as plan_run
-from plan_decls import REPO, doc
+from plan_decls import REPO, doc, sprint_decl, sprint_doc, work
 from plan_decls import decl as _decl
 from result_json import last_result
 
@@ -397,6 +397,120 @@ def test_a_plan_file_of_a_newer_version_is_told_from_the_wrong_shape(capsys, mon
     code = cli.main(["lanes", "init", str(path)])
     out = last_result(capsys.readouterr().out)
     assert out["cause"]["kind"] == kind and code == causes.exit_code(kind)
+
+
+# --- 2 つの計画のファイル（#4550 の受け入れ条件 2） -----------------------------------------------------------
+
+# 設計書の「データ構造」の 2 つの例
+S2400 = sprint_doc(
+    "s2400",
+    work("review-scope", [3004, 3001], ("plugins/ndf/skills/cross-review/",)),
+    work("issue-3010", [3010], ("docs/",), after=("review-scope",), args=["--mode", "light"]),
+)
+P1 = {
+    "version": 1,
+    "name": "p1",
+    "rules": ["マージの衝突は base-sync で解く"],
+    "lanes": [
+        {"name": "lroot", "input": {"kind": "loop", "loop": "lroot"}, "touches": ["plugins/ndf/"]},
+        sprint_decl("lfac", "s2400", after=("lroot",)),
+        {"name": "ldoc", "input": {"kind": "sprint", "issues": [3020]}, "touches": ["README.md"], "after": ["lfac/review-scope"]},
+    ],
+}
+
+
+def _both(touches=("src/",), name="a-1"):
+    """同じ触る場所と名前を、並列開発計画のレーンとスプリント実行計画の作業に書いた 2 つの文書。"""
+    lanes = _doc({"name": name, "touches": list(touches), "input": {"kind": "sprint", "issues": [1]}})
+    return (lanes, plan.PLAN_SCHEMA), (sprint_doc("s1", work(name, [1], touches)), plan.SPRINT_PLAN_SCHEMA)
+
+
+@pytest.mark.parametrize(
+    ("touches", "name", "ok"),
+    [((), "a-1", True), (("src/",), "a-1", True), (("",), "a-1", False), (("src/",), "A_1", False)],
+    ids=["empty", "path", "empty-string", "bad-name"],
+)
+def test_the_two_plans_take_the_common_items_the_same_way(touches, name, ok):
+    got = [contracts.schema_errors(body, schema) == [] for body, schema in _both(touches, name)]
+    assert got == [ok, ok]
+
+
+def test_the_examples_of_the_two_plans_pass_their_schemas():
+    assert contracts.schema_errors(S2400, plan.SPRINT_PLAN_SCHEMA) == [] and contracts.schema_errors(P1, plan.PLAN_SCHEMA) == []
+
+
+@pytest.mark.parametrize(
+    "lane_decl",
+    [
+        {**sprint_decl("x", "s1"), "touches": ["src/"]},
+        {**sprint_decl("x", "s1"), "input": {"kind": "sprint", "issues": [1]}, "touches": ["src/"]},
+        {"name": "x", "touches": ["src/"]},
+        {"name": "x", "input": {"kind": "sprint", "issues": [1]}},
+    ],
+    ids=["sprint-plan-with-touches", "sprint-plan-and-input", "no-first-input", "input-without-touches"],
+)
+def test_a_lane_takes_exactly_one_first_input_and_touches_only_without_a_sprint_plan(lane_decl):
+    assert contracts.schema_errors(lane_decl, plan.LANE_SCHEMA) != []
+
+
+def _write(path: Path, body) -> Path:
+    path.write_text(body if isinstance(body, str) else json.dumps(body), encoding="utf-8")
+    return path
+
+
+def test_a_plan_file_is_read_as_the_kind_its_top_items_name(tmp_path):
+    sprint = plan.read_plan_file(_write(tmp_path / "s.json", S2400))
+    parallel = plan.read_plan_file(_write(tmp_path / "p.json", P1))
+    assert (sprint.kind, sprint.doc, sprint.digest) == ("sprint_plan", S2400, plan.plan_digest(S2400))
+    assert (parallel.kind, parallel.path) == ("parallel_plan", tmp_path / "p.json")
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["{", {"version": 1, "name": "x"}, {**S2400, "lanes": P1["lanes"]}, {**S2400, "goal": ""}, {**P1, "name": "P 1"}],
+    ids=["broken-json", "no-kind", "both-kinds", "wrong-sprint-plan", "wrong-parallel-plan"],
+)
+def test_a_plan_file_that_cannot_be_read_is_refused_as_input(tmp_path, body):
+    with pytest.raises(plan.PlanInputError):
+        plan.read_plan_file(_write(tmp_path / "x.json", body))
+
+
+@pytest.mark.parametrize("body", [S2400, P1], ids=["sprint-plan", "parallel-plan"])
+def test_a_newer_plan_file_is_told_before_its_shape(tmp_path, body):
+    # 形も違う（name が誤り）が、形のバージョンの確かめが先に当たる
+    with pytest.raises(internal.InternalError) as got:
+        plan.read_plan_file(_write(tmp_path / "x.json", {**body, "version": 2, "name": "X"}))
+    assert got.value.kind == "precondition"
+
+
+def test_plan_inputs_are_the_head_and_the_sprint_plans_after_it(tmp_path):
+    other = sprint_doc("s2401", work("one", [3030]))
+    got = plan.read_inputs([_write(tmp_path / "p.json", P1), _write(tmp_path / "a.json", S2400), _write(tmp_path / "b.json", other)])
+    assert got.head.kind == "parallel_plan" and {n: f.doc for n, f in got.sprint_plans.items()} == {"s2400": S2400, "s2401": other}
+    alone = plan.read_inputs([_write(tmp_path / "p.json", P1)])
+    assert alone.head.doc == P1 and alone.sprint_plans == {}
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "error"),
+    [
+        (S2400, sprint_doc("s2401", work("one", [1])), plan.PlanInputError),
+        (P1, P1, plan.PlanInputError),
+        (P1, sprint_doc("p1", work("one", [1])), model.Refused),
+    ],
+    ids=["after-a-lone-sprint-plan", "parallel-plan-after-the-head", "same-name"],
+)
+def test_plan_inputs_refuse_a_wrong_line_of_files(tmp_path, first, second, error):
+    paths = [_write(tmp_path / "1.json", first), _write(tmp_path / "2.json", second)]
+    with pytest.raises(error) as got:
+        plan.read_inputs(paths)
+    if error is model.Refused:
+        assert "p1" in got.value.reason and str(paths[0]) in got.value.reason and str(paths[1]) in got.value.reason
+
+
+def test_the_digest_of_a_plan_ignores_key_order_only():
+    reordered = json.loads(json.dumps(dict(reversed(list(S2400.items())))))
+    assert plan.plan_digest(reordered) == plan.plan_digest(S2400) != plan.plan_digest({**S2400, "goal": "別の目標"})
 
 
 def test_cli_status_of_an_unknown_plan_is_refused(repo, capsys):
