@@ -85,11 +85,11 @@ docs/glossary.md
 | `src/ndf/domains/crossreview/journal.py` | 変更 | 確かめ直しの対象・回答による「直した」・マージ先の帰属による `parked`・出所を指摘の行へ書く | `leftover_decide`・`changes` | `FindingJournal` | 新設: `recheck_rows`・`apply_resolved`・`park_merged`・`mark_origins` |
 | `src/ndf/domains/crossreview/leftover_decide.py` | 変更 | `parked` の理由に、マージ先の変更の 2 つ（`PARKED_BASE`・`PARKED_UNKNOWN`）を足す | — | モジュール `leftover_decide` | 変更: `_parked_reason` |
 | `src/ndf/domains/crossreview/report_decide.py` | 変更 | 記録のコメントと結果 JSON に責了・テスト・出所・枠を載せる | — | モジュール `report_decide` | 新設: `result_outputs`。変更: `comment`・`_round_rows`・`final_of` |
-| `src/ndf/testing/related.py` | 新設 | 変えたファイルから対応するテストのファイルを選ぶ（cross-review と cross-refactoring が共用） | `ndf.adapters.git` | モジュール `related`、`PickedTests` | `is_test_file`・`module_names`・`imports_of`・`names_match`・`tests_for_change`・`picked_in` |
+| `src/ndf/testing/related.py` | 新設 | 変えたファイルから対応するテストのファイルを選ぶ（cross-review と cross-refactoring が共用）。git は読まない（規則 child-deps）。追跡されるファイルの一覧は呼び出し元が渡す | — | モジュール `related`、`PickedTests` | `is_test_file`・`module_names`・`imports_of`・`names_match`・`tests_for_change`・`picked_in` |
 | `src/ndf/testing/means.py` | 変更 | テストの設定のハッシュを外から呼べるようにする | — | モジュール `means` | 変更: `_digest` を `suites_digest` に改名して公開 |
 | `src/ndf/testing/slots.py` | 変更 | テストのコマンドへ渡す環境変数を許可の一覧に絞れるようにする（設計文書の決定 5「PR のコードを手元で実行する条件」） | — | モジュール `slots` | 新設: `child_env`。変更: `run_command`（引数 `env` を足す） |
 | `src/ndf/domains/crossrefactor/tests_decide.py` | 変更 | 選び方の本体を `related` へ移し、cross-refactoring だけの関数を残す | `ndf.testing.related` | モジュール `tests_decide` | 削除（`related` へ移す）: `is_test_file`・`module_names`・`imports_of`・`_imported`・`_stem`・`names_match`・`PickedTests`・`_tests_of`・`_parsed_imports`・`_import_index`・`tests_for_change` |
-| `src/ndf/domains/crossrefactor/scope.py` | 変更 | 作業場所からテストを選ぶ処理を `related.picked_in` を呼ぶだけにする | `ndf.testing.related` | モジュール `scope` | 変更: `tests_for_change` |
+| `src/ndf/domains/crossrefactor/scope.py` | 変更 | 作業場所からテストを選ぶ処理を、`tracked(work, ["."])` で追跡されるファイルを一覧にして `related.picked_in` へ渡すだけにする | `ndf.testing.related` | モジュール `scope` | 変更: `tests_for_change` |
 | `src/ndf/core/route/launch_scripts.py` | 変更 | 既定のレビューの起動から `--state-dir` を外し、工程の世代を `--gate-rejections` で渡す（設計文書の決定 4） | — | モジュール `launch_scripts` | 変更: `review_command`。削除: `REVIEW_STATE` |
 | `src/ndf/progress/plan_runs.py` | 変更 | プランの組み立てに、工程の世代（`StepProgress.generation`。承認ゲートの `request_changes` で 1 つ上がる）をレビューの起動の引数として渡す | — | モジュール `plan_runs` | 変更: プランの引数（`args`）に `gate_rejections` を足す |
 | `contracts/templates/impl.json` | 変更 | 差分のレビューのステップをやめ、`review` の成功で未解決のフラグを消す | — | — | ステップ `review`・`review-head`・`head-reviewed`・`resolved` を変更、`review-delta`・`mark-delta-unresolved` を削除。決定 14 を範囲に入れると決まったときは、`review` の前に、マージ先が進んでいればマージするステップと `ci` の待ちを置く。入れるかは、設計文書の「設計の承認で確かめること」の点 5 で、設計の承認のときに承認する人が決める（実装計画の Task 15「レビューの前にマージ先のマージと CI の待ちを置く」） |
@@ -421,11 +421,12 @@ docs/glossary.md
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `is_test_file`・`module_names`・`imports_of`・`names_match`・`tests_for_change`・`PickedTests` | `testing/related.py` | 新設（`crossrefactor/tests_decide.py` から移す。中身は変えない） | 今の `tests_decide` のまま | 今の `tests_decide` の docstring のとおり |
-| `picked_in` | `testing/related.py` | 新設（`crossrefactor/scope.py` の `tests_for_change` の本体を移す） | `(work: Path, changed: Sequence[str]) -> PickedTests` | 作業場所の追跡されるテストのファイルを読み、`tests_for_change` で選ぶ |
-| `tests_for_change` | `crossrefactor/scope.py` | 変更（責務） | 今のまま | `related.picked_in` を呼ぶだけにする |
+| `picked_in` | `testing/related.py` | 新設（`crossrefactor/scope.py` の `tests_for_change` の本体を移す） | `(work: Path, changed: Sequence[str], tracked: Iterable[str]) -> PickedTests` | 呼び出し元が渡した追跡されるファイル `tracked` のうちテストのファイルを `work` から読み、`tests_for_change` で選ぶ。git は呼ばない（`ndf.testing` は `ndf.adapters.git` を読まない。規則 child-deps） |
+| `tests_for_change` | `crossrefactor/scope.py` | 変更（責務） | 今のまま | `related.picked_in(work, changed, tracked(work, ["."]))` を返すだけにする。一覧にできないときは今の `tracked` のとおり `ScopeError` |
 | `suites_digest` | `testing/means.py` | 変更（`_digest` の改名と公開） | `(suites: list[Mapping[str, Any]]) -> str` | 今の `_digest` のまま |
 
 - 移した名前は `tests_decide` から `from ndf.testing.related import ...` で読み、`crossrefactor` のほかのモジュール（`drive.py`・`verify.py`・`cli.py`）の呼び方を変えない
+- 追跡されるファイルの一覧づくりと、その失敗（`GitError`）の扱いは呼び出し元の責務である。cross-review では `round_tests.select` が `g.run("ls-files", "-z")` で一覧にして `picked_in(work, changed, tracked)` と呼び、`GitError` を `precondition` に変える。cross-refactoring では `scope.tests_for_change` が `scope.tracked` で一覧にする（`GitError` は `ScopeError` に変わる）
 - `picked_in` は選んだファイルを辞書順に並べる（今の `tests_for_change` の `sorted`）。同じ差分とテストの一覧から、同じ並びが返る（条件 15）
 
 ### 異常系の処理
@@ -433,14 +434,14 @@ docs/glossary.md
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `picked_in` | テストのファイルを読めない | 権限・バイナリ | 今の `_read` が None を返す | 既定値で続ける（名前の対応だけで選ぶ。`PickedTests.unreadable` に載る） | `round_tests` が `warnings` に載せる | 無し |
-| `picked_in` | 追跡されるファイルを一覧にできない | git の誤り | `GitError` | 呼び出し元へ返す | `round_tests` が `precondition` に変える | 打ち直せる |
+| `round_tests.select`（呼び出し元） | 追跡されるファイルを一覧にできない | git の誤り | `picked_in` を呼ぶ前の `git ls-files` の `GitError`（`picked_in` は git を呼ばないので、この失敗は起きない） | 止める | `round_tests` が `precondition` に変える | 打ち直せる |
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `related` の 6 つ | `crossrefactor/tests_decide.py` | `grep -rn "tests_for_change\|is_test_file" src/ndf` | 移す（外部の調査の LIB3） |
-| `picked_in` | `crossrefactor/scope.py` の `tracked`・`_read` | `scope.py` を読んだ | 移す |
+| `picked_in` | `crossrefactor/scope.py` の `tracked`・`_read` | `scope.py` を読んだ | `_read` は移す。`tracked` は git を呼ぶので `scope.py` に残し、一覧を引数で受ける |
 
 ### 単体テストの観点
 
@@ -472,7 +473,8 @@ docs/glossary.md
   - 引数の出どころ: `drive` が `run` の起動の始めに 1 回だけ、`gh pr view --json isCrossRepository,author` と `gh api repos/{owner}/{repo}/collaborators/{login}/permission` を読み、結果を `_Run` に持つ。ラウンドごとには読み直さない。読み取りに失敗したときは `permission` を None として渡す（実行しない側へ倒す）
 - `select`
   - 事後条件: `Selection.files` は `related.picked_in` の結果と `carried` の和を辞書順に並べたもの。`runs` は `scoped.scoped_runs(suites, files)`、`unrunnable` は、`files` のうち `scoped_runs` のどのコマンドにも入らなかった残りのファイルで、テストのファイルであるもの。`unmapped` は `PickedTests.unmapped` の数
-  - 副作用: `git diff --name-only --no-renames <start> <head>` の起動・テストのファイルの読み取り
+  - 事前条件: `related.picked_in` は git を呼ばないので、`select` が `git ls-files -z` で追跡されるファイルを一覧にして `tracked` に渡す
+  - 副作用: `git diff --name-only --no-renames <start> <head>` と `git ls-files -z` の起動・テストのファイルの読み取り
 - `launchable`
   - 事後条件: 先頭が `名前=値` か、先頭の語が `$`・`` ` ``・`'`・`"`・`\`・`~`・`*`・`?`・`[` を含むか、シェルの組み込みか予約語なら None（確かめない）。`/` を含まない名前は `shutil.which(名前, path=path_env)` が None なら理由を返す。`/` を含むパスは `os.access(パス, X_OK)` が偽なら理由を返す。語の切り出しは `shlex.split` で、切り出せなければ None
 - `execute`
@@ -497,7 +499,7 @@ docs/glossary.md
 | `execute` | 中断（Ctrl+C） | 利用者の操作 | `KeyboardInterrupt` | 呼び出し元へ返す（そのまま送る） | 今の中断と同じ | スロットは返してある。打ち直すと続きから |
 | `run_round_tests` | 回数を使い切っても失敗 | テストの修正が通らない | 試した回数と `cross-review.test-fix-attempts` の比較 | 呼び出し元へ返す（`status: failed`） | `drive` が `test_failed` で終える。`items` に失敗したコマンド | 修正のコミットは `drive` が push する |
 | `run_round_tests` | `fix` が偽を返した | 修正担当が結果を書かない・送れない | `fix` の戻り値 | 呼び出し元へ返す（`status: failed`。試した回数に数える） | 同上 | 同上 |
-| `select` | 差分のファイルを一覧にできない | git の誤り | `GitError` | 止める | `precondition` | 打ち直せる |
+| `select` | 差分のファイルか追跡されるファイルを一覧にできない | git の誤り | `GitError`（`git diff`・`git ls-files`） | 止める | `precondition` | 打ち直せる |
 
 ### 処理の手順
 
