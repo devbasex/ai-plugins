@@ -572,7 +572,8 @@ graph TD
 | --- | --- | --- | --- | --- |
 | 承認を記録した（写しを書いた・既にある・要らない） | `OK` | `approved` | `written`・`already`・`not_required` | `merger` が `ndf_ci_merge` か、`workflow_dispatch` で `merge_on: dispatch` ならマージのコマンド |
 | 却下を記録した | `OK` | `rejected` | `written`・`already`・`not_required` | 無し |
-| 正本を書き、写しの投稿に失敗した | `stopped`（`TrailError`） | — | `failed` | 写しを補うコマンド |
+| 正本を書き、写しの投稿に失敗した（`--resume` でない `answer`） | `stopped`（`TrailError`） | — | `failed` | 写しを補うコマンド |
+| `--resume` で、写しの投稿にまた失敗した | `stopped`（`TrailError`） | — | `failed` | 無し。理由に、正本が残っていること、写しを補うコマンド（`answer --resume <元の回答のコメントの ID>`）、投稿の失敗の内容を書く |
 | 却下の正本を書き、キューから外す要求に失敗した | `stopped`（`TrailError`） | — | 写しの結果（`written`・`already`・`not_required`・`failed`） | 却下への `answer --resume`。`outputs.dequeue` は `failed` |
 | 正本を書く前に止まった | `stopped`（`TrailError`） | — | — | 無し |
 
@@ -1008,7 +1009,8 @@ graph TD
    セッションを入れ替えた後や、回答を記録した直後に止まった後も、同じ資料でこの手順 1 から打てば、既存の回答を失わずに続く（Value 3）
 2. 利用者が会話で回答したら、`present` の `routes` から回答に当たるコマンド（`approved` か `rejected`。`--presentation` を含む）を選び、`--by user` を足して打つ。利用者の回答が無いまま打たない
    - 正本だけを書いて写しの投稿に失敗したとき、`answer` は `TrailError` で止まる。結果には、`outputs.merge_approval: failed` と、写しを補うコマンド（`answer --resume <元の回答のコメントの ID>`）の `next` を入れて返す。この場合は `next` に `--by user` を足して打ち、写しだけを補う。利用者に問い直さない（正本に回答は残っている）
-   - `answer --resume` が `outputs.merge_approval` に `written` か `already` を返したら、手順 3 へ進む。写しの投稿にまた失敗したら、同じ `next` を打ち直す。ほかの理由の `TrailError` で止まったら、手順 4 の表へ進む
+   - `answer --resume` が `outputs.merge_approval` に `written` か `already` を返したら、手順 3 へ進む。ほかの理由の `TrailError` で止まったら、手順 4 の表へ進む
+   - 写しの投稿の自動の打ち直しは、承認 1 件につき 1 回までにする。`answer --resume` で写しの投稿にまた失敗すると、CLI は `next` を返さずに止まり、理由に正本が残っていることと、写しを補うコマンドと、失敗の内容を書く。会話のセッションは打ち直さず、その理由を利用者に伝えて自動の実行を終える。投稿が続けて失敗する間（GitHub の障害や token の権限の不足など）に打ち直すと、失敗のたびに CLI の起動と投稿の要求が 1 回ずつ増え、止まる所が無いためである（Value 2）。上限は手順書の指示ではなく CLI の結果で決める。最初の `answer` だけが `next` に `--resume` を返し、`--resume` は返さないので、手順書を読み違えても 2 回目の打ち直しは起きない。原因を直した後は、理由に書いた写しを補うコマンドを打つか、同じ資料で手順 1 から打てば続く（`present` が写しの欠けを見つけて `--resume` を返す）
 3. `answer`（`--resume` を含む）か手順 1 の `present` が `OK` で、`outputs.state` が `approved` のときだけ、`outputs.merger` で分けて進める。`rejected` のときと、止まったときは、マージのコマンドを打たない
    - この条件を手順に置くのは、`ndf ci merge` が承認の要らない判定では証跡を読まずにマージするためである（`ci_cli.py` の `_approved_by`）。承認の要らない判定は、届け先が手動の行だけで、本番へ自動で反映されないときである。この設計では、`present` と `answer` が返すコマンドに `--approval` を入れ、`ndf ci merge` が最新の有効な回答と照らす。そのため、別のセッションに残った古い承認のコマンドを打っても止まる（「承認を却下へ変えた後に古いマージのコマンドを打つ場合」）。手順の条件は、この照合の前に、むだなコマンドを打たないためにも残す
    - `workflow`: 承認のコメントで workflow がマージするので、何も打たない

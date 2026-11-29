@@ -490,6 +490,7 @@ plugins/ndf/
 | `answer` | 別の回答が先に記録された | 再送の間に利用者が回答した | `answer_chain` | 止める（`TrailError`） | `present` を打ち直す案内 | 書いた正本は消さない |
 | `answer` | MVV 判定の後に変わった | HEAD・マージ先・設定 | `--presented`・`--judged-*` と `pair` の比較 | 止める（`JudgmentStale`） | `stopped`（`approval_stale`）と `routes.retry` | 工程が流し直す |
 | `answer` | 写しを書けない | REST の失敗 | `write_answer_row` | 正本を残して止める | `stopped`、`outputs.merge_approval: failed`、`next` に `--resume` | `--resume` で補う |
+| `resume` | 写しをまた書けない | REST の失敗が続く | `write_answer_row` | 正本を残して止める | `stopped`、`outputs.merge_approval: failed`、`next` 無し。理由に正本が残ることと写しを補うコマンドを書く | 自動では打ち直さない。原因を直した後に理由のコマンドか `present` から続ける |
 | `answer`・`resume` | キューから外せない | GraphQL の失敗 | `hub.dequeue`・`dequeue_recorded` | 正本を残して止める | `stopped`、`outputs.dequeue: failed`、`next` に却下への `--resume` | `--resume` で外す |
 | `answer`・`resume` | 外す前にマージされた | キューが先に完了した | `Dequeued.merged` | 止める（`TrailError`） | 理由にマージコミットの SHA | 戻せない。利用者へ伝える |
 
@@ -537,7 +538,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `cmd_present`（`test_trail.py`） | 処理の手順の表の 5 行の出力が `result.schema.json` と `result.answer_errors` を満たす | `--reask` で新しいコメントを書かない | 資料が古いと `TrailError` |
 | `answer`（`test_trail.py`） | 承認で正本と写しが 1 件ずつ | 再送で正本が増えない | 照合・書き手・先の回答・MVV 判定の後の変化・写しの失敗・外せないの各行 |
-| `resume` | 写しだけを 1 件書く | 2 回目で `already` | 打ち直しの間の却下で `TrailError`。後の承認があると `superseded` |
+| `resume` | 写しだけを 1 件書く | 2 回目で `already` | 打ち直しの間の却下で `TrailError`。後の承認があると `superseded`。写しの投稿の失敗では `next` を返さない |
 | `judge`（`test_release_approval.py`） | 4 行が同じ利用者の承認を数える | 3 行を持つ MVV 判定を提示の ID なしで数える | 設定の版・主体・マージ先が違えば数えず、`stale` を返す |
 
 ## workflow の起動と待ち（`release-steps dispatch-merge`）
