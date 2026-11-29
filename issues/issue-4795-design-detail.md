@@ -795,7 +795,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `method_refusal`（`test_github_rules.py`） | 4 つの方式で通る組み合わせ | 最新化を従来の保護だけで求める `strict` | キューが無い `merge-queue`・キューがある `direct`・先端を含まない `strict` |
-| `queue_checkable` | 3 条件がそろう | GitHub Enterprise Server の Actions の ID | `HEADGREEN`・発行元が無い・`sha` の無い `workflows` の規則 |
+| `queue_checkable` | 3 条件がそろう。`merge_group` だけにした版では、`merge_group` だけを起動の条件に持つ固定した定義を、条件 2 の無い規則の一覧で通す | GitHub Enterprise Server の Actions の ID | `HEADGREEN`・発行元が無い・`sha` の無い `workflows` の規則。`merge_group` だけにした版では、`pull_request` も持つ固定した定義を条件 3 で拒む |
 | `fast_forward` | 先端を含む HEAD を進め、送った `updateRefs` が `beforeOid` に照合した先端を持つ | 偽の PR のマージ先を付け替えても本番だけが進む | 先端が進むと拒まれる。先端が PR の HEAD の祖先へ進んだ場合（`force: false` だけなら早送りとして通る場合）も拒まれる |
 
 ## CD の判定とマージ（`land.py`）
@@ -964,7 +964,7 @@ plugins/ndf/
 | --- | --- |
 | `skills/release/assets/workflows/ndf-release.yml` | `workflow_dispatch` の `inputs` に `approval`・`dispatch`（どちらも文字列・省略可）。呼び出すジョブ（`jobs.release`）の `with:` に `approval: ${{ inputs.approval || '' }}` を足し、受け付けた承認の ID を共通の workflow へ渡す（`dispatch` は `run-name` にだけ使い、渡さない）。`run-name` を `ndf merge pr=<番号> approval=<ID> dispatch=<ID>`（`step` が `merge` のときだけ）。呼び出すジョブの `permissions` に `actions: read`。`uses:` の参照を新しい NDF のタグへ上げる。`concurrency` は足さない |
 | `/.github/workflows/ndf-release-reusable.yml` | `workflow_call` の `inputs` に `approval`。最上位の `concurrency` の `group` を、`merge` で `approval` があれば `ndf-merge-<リポジトリ>-<PR>-<approval>`、無ければ `ndf-merge-<リポジトリ>-<PR>` にする（`cancel-in-progress: false`）。`merge` のジョブに `actions: read` と `env: APPROVAL: ${{ inputs.approval }}`。`APPROVAL` が空でないときだけ、`^[0-9]+$` の確かめを行い、`release-steps merge` に `--approval "$APPROVAL"` を足す。空のときは確かめを行わず、`--approval` も渡さない。空のときの扱い（`merge_on` ごとに進むか `invalid` で止まるか）は CLI が決める。テンプレートを先に更新し、`merge_on: dispatch` をまだ書いていない利用先で、承認のコメントでの起動と従来の手動の起動を止めないためである。`APPROVAL` が空でなければ、後の `release-steps record` の手順を、マージの手順の成否と出力によらず飛ばす（手順の `if` は `inputs.approval == ''` を条件に含める。「CD の判定とマージ」の `Lander._finish`）。出力 `done_comment` があるときだけ成果物を上げる手順 |
-| `skills/release/assets/workflows/ndf-release-queue-check.yml` | `on: pull_request` と `merge_group`。ジョブ名 `ndf-release-config`。`merge_group` のときだけ NDF を導入して `ndf ci queue-check --repo … --group-head … --group-base … --head-ref …` を打つ。`pull_request` では成功で終える。実装の前に、設計文書の「未確認のまま残ること」の「必須のチェックを別に求める必要」を確かめる。`merge_group` だけで起動する定義で、失敗の項目がマージされず、通常の PR がキューに入ってマージされることを両方確かめたときだけ、`pull_request` の起動と、`queue_checkable` の条件 2（必須のチェックと発行元の固定）を外し、下の「キューの検査」の試験の行も `on` が `merge_group` だけの形に直す |
+| `skills/release/assets/workflows/ndf-release-queue-check.yml` | `on: pull_request` と `merge_group`。ジョブ名 `ndf-release-config`。`merge_group` のときだけ NDF を導入して `ndf ci queue-check --repo … --group-head … --group-base … --head-ref …` を打つ。`pull_request` では成功で終える。実装の前に、設計文書の「未確認のまま残ること」の「必須のチェックを別に求める必要」を確かめる。`merge_group` だけで起動する定義で、失敗の項目がマージされず、通常の PR がキューに入ってマージされることを両方確かめたときだけ、設計文書のその行の (a)〜(d) を同じ PR でそろえて変える。`pull_request` の起動と、`queue_checkable` の条件 2（必須のチェックと発行元の固定）を外し、条件 3 が固定した定義に求める起動の条件を `merge_group` だけにし、下の「キューの検査」の試験の行も `on` が `merge_group` だけの形に直す。条件 3 だけを残すと、配ったテンプレートを固定した利用先で `ndf ci merge` が `refused` を返す |
 
 ### 単体テストの観点
 
