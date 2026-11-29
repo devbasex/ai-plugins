@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
+from filelock import FileLock
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
@@ -16,6 +19,8 @@ from ndf.checks import spec_model
 from ndf.contracts import internal
 from ndf.core import issue_docs
 from ndf.progress import command, definition, model, requirements_stage, stages, store
+from ndf.progress.gate import entry
+from ndf.progress.requirements_stage import MoveStep
 
 ISSUE = 3369
 STAGE = requirements_stage.STAGE
@@ -408,3 +413,235 @@ def test_the_run_of_the_result_of_show_resolves_from_the_location_of_the_schema_
     validator = Draft202012Validator(schema, registry=registry)
     assert [e.message for e in validator.iter_errors({"metrics": {"run": "0123456789ab"}})] == []
     assert any(list(e.absolute_path) == ["metrics", "run"] for e in validator.iter_errors({"metrics": {"run": "0123456789a"}}))
+
+
+# --- 要求仕様書の移送（`ndf progress move-requirements`。受け入れ条件 2） ---------------------------------------
+
+MOVED = issue_docs.requirements_path(ISSUE)
+OLD = "# 要求仕様書（コミット済みの旧版）\n".encode()
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *args], check=True, capture_output=True)
+
+
+def _write(root: Path, body: bytes) -> None:
+    (root / MOVED).parent.mkdir(parents=True, exist_ok=True)
+    (root / MOVED).write_bytes(body)
+
+
+def _machine(repo: Path, tmp_path: Path, capsys, last_result, *, tracked: bool = False) -> tuple[str, Path]:
+    """要求仕様書 `BODY` を記録したステートマシンと、別のブランチの worktree。`tracked` なら旧版をコミットしておく。"""
+    if tracked:
+        _write(repo, OLD)
+        _git(repo, "add", MOVED)
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "init")
+    wt = tmp_path / "wt"
+    _git(repo, "worktree", "add", "-q", "-b", "sprint/x", str(wt))
+    _write(repo, BODY)
+    out = tmp_path / "req.json"
+    out.write_text(json.dumps({"steps": [], "summary": "要求を書いた", "outputs": {"requirements_docs": [MOVED]}}))
+    code = command.main(["new", "s1", "--mode", "standard", "--issues", str(ISSUE), "--requirements", str(out)])
+    made = last_result(capsys.readouterr().out)
+    assert code == 0, made
+    return made["metrics"]["machine_id"], wt
+
+
+def _move(capsys, last_result, tid: str, wt: Path) -> tuple[int, dict]:
+    code = entry.progress_main(["move-requirements", tid, "--to", str(wt)])
+    return code, last_result(capsys.readouterr().out)
+
+
+def _steps(tid: str) -> list[str]:
+    root = command.store_root_of(Path.cwd())
+    with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
+        events = store.read_events(conn, tid)
+    return [e.draft.payload["step"] for e in events if e.draft.kind == requirements_stage.MOVE_EVENT]
+
+
+def _stash(repo: Path, tid: str) -> Path:
+    return repo / "issues" / f"{requirements_stage.STASH_PREFIX}{requirements_stage.run_mark(tid)}-{Path(MOVED).name}"
+
+
+# --- 再開する順 ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("last", "stashed", "step"),
+    [
+        (None, False, 1),
+        (None, True, 2),
+        (MoveStep.STASHED, True, 2),
+        (MoveStep.STASHED, False, 1),
+        (MoveStep.WRITTEN, True, 5),
+        (MoveStep.WRITTEN, False, 6),
+        (MoveStep.DONE, True, 0),
+        (MoveStep.DONE, False, 0),
+    ],
+)
+def test_resume_step_follows_the_table_of_the_design(last, stashed, step):
+    assert requirements_stage.resume_step(last, stashed) == step
+
+
+# --- 移す ---------------------------------------------------------------------------------------------
+
+
+def test_an_untracked_document_is_moved_with_the_recorded_bytes(repo, tmp_path, capsys, last_result):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code == 0, out
+    assert (wt / MOVED).read_bytes() == BODY
+    assert not (repo / MOVED).exists() and not _stash(repo, tid).exists()
+    assert _steps(tid) == ["stashed", "written", "done"]
+    assert out["items"] == [{"path": MOVED, "sha256": hashlib.sha256(BODY).hexdigest(), "moved": True}]
+
+
+def test_a_tracked_document_is_moved_and_the_main_directory_gets_the_committed_content_back(repo, tmp_path, capsys, last_result):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result, tracked=True)
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code == 0, out
+    assert (wt / MOVED).read_bytes() == BODY  # コミット済みの旧版は置き換える
+    assert (repo / MOVED).read_bytes() == OLD
+
+
+def test_a_second_run_after_the_move_changes_nothing(repo, tmp_path, capsys, last_result):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    _move(capsys, last_result, tid, wt)
+    _write(repo, "後から書いた別の内容\n".encode())
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code == 0 and out["items"][0]["moved"] is False
+    assert (repo / MOVED).read_bytes() == "後から書いた別の内容\n".encode()
+    assert _steps(tid) == ["stashed", "written", "done"]
+
+
+def test_a_machine_without_recorded_documents_moves_nothing(repo, tmp_path, capsys, last_result):
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "init")
+    command.main(["new", "s1", "--mode", "standard", "--issues", str(ISSUE)])
+    tid = last_result(capsys.readouterr().out)["metrics"]["machine_id"]
+    code, out = _move(capsys, last_result, tid, tmp_path)
+    assert code == 0 and out["items"] == []
+
+
+# --- 移さずに止まる -----------------------------------------------------------------------------------
+
+
+def test_a_document_rewritten_after_the_record_is_put_back_and_not_moved(repo, tmp_path, capsys, last_result):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    _write(repo, BODY + "直した\n".encode())
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code != 0 and out["cause"]["kind"] == "precondition"
+    assert (repo / MOVED).read_bytes() == BODY + "直した\n".encode()
+    assert not (wt / MOVED).exists() and not (_stash(repo, tid) / Path(MOVED).name).exists()
+
+
+def test_uncommitted_other_content_in_the_worktree_is_not_overwritten(repo, tmp_path, capsys, last_result):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    _write(wt, "手で書いた\n".encode())
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code != 0 and out["cause"]["kind"] == "precondition"
+    assert (wt / MOVED).read_bytes() == "手で書いた\n".encode()
+    assert (repo / MOVED).read_bytes() == BODY
+
+
+def test_a_missing_original_stops_with_precondition(repo, tmp_path, capsys, last_result):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    (repo / MOVED).unlink()
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code != 0 and out["cause"]["kind"] == "precondition"
+
+
+def test_a_second_launch_waits_for_nobody_and_stops_with_store_in_use(repo, tmp_path, capsys, last_result):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    lock = requirements_stage.lock_path(repo, tid, MOVED)
+    with FileLock(str(lock)):
+        code, out = _move(capsys, last_result, tid, wt)
+    assert code != 0 and out["cause"]["kind"] == "store_in_use"
+    assert (repo / MOVED).read_bytes() == BODY
+
+
+# --- 中断からの再開 -----------------------------------------------------------------------------------
+
+
+def test_a_run_interrupted_right_after_the_link_finishes_the_move(repo, tmp_path, capsys, last_result):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result, tracked=True)
+    stash = _stash(repo, tid)
+    stash.mkdir(mode=0o700)
+    os.link(repo / MOVED, stash / Path(MOVED).name)
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code == 0, out
+    assert (wt / MOVED).read_bytes() == BODY and (repo / MOVED).read_bytes() == OLD
+
+
+def test_another_file_left_as_unlinking_goes_back_to_the_original_name(repo, tmp_path, capsys, last_result):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    stash = _stash(repo, tid)
+    stash.mkdir(mode=0o700)
+    (repo / MOVED).rename(stash / (Path(MOVED).name + requirements_stage.UNLINKING))
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code != 0 and out["cause"]["kind"] == "precondition"
+    assert (repo / MOVED).read_bytes() == BODY and not (wt / MOVED).exists()
+
+
+class _Interrupted(Exception):
+    pass
+
+
+def _interrupt_once(monkeypatch, name: str) -> None:
+    """`requirements_stage.<name>` を、最初の 1 回だけ打たずに中断させる。"""
+    original = getattr(requirements_stage, name)
+    calls = []
+
+    def once(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise _Interrupted
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(requirements_stage, name, once)
+
+
+def test_a_run_interrupted_after_writing_resumes_from_dropping_the_stash(repo, tmp_path, capsys, last_result, monkeypatch):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    _interrupt_once(monkeypatch, "_drop_stash")
+    with pytest.raises(_Interrupted):
+        entry.progress_main(["move-requirements", tid, "--to", str(wt)])
+    capsys.readouterr()
+    assert _steps(tid) == ["stashed", "written"]
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code == 0, out
+    assert (wt / MOVED).read_bytes() == BODY and not (repo / MOVED).exists()
+    assert _steps(tid) == ["stashed", "written", "done"]
+
+
+def test_a_run_interrupted_after_restoring_the_main_directory_ends_as_done(repo, tmp_path, capsys, last_result, monkeypatch):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result, tracked=True)
+    original = requirements_stage._record_move
+
+    def no_done(place, step):
+        if step is MoveStep.DONE:
+            raise _Interrupted
+        original(place, step)
+
+    monkeypatch.setattr(requirements_stage, "_record_move", no_done)
+    with pytest.raises(_Interrupted):
+        entry.progress_main(["move-requirements", tid, "--to", str(wt)])
+    capsys.readouterr()
+    monkeypatch.setattr(requirements_stage, "_record_move", original)
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code == 0, out
+    assert (repo / MOVED).read_bytes() == OLD and _steps(tid) == ["stashed", "written", "done"]
+
+
+def test_content_written_to_the_original_name_before_the_restore_is_not_overwritten(repo, tmp_path, capsys, last_result, monkeypatch):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result, tracked=True)
+    original = requirements_stage._restore_main
+
+    def written_first(place):
+        _write(repo, "並行する試行が書いた\n".encode())
+        original(place)
+
+    monkeypatch.setattr(requirements_stage, "_restore_main", written_first)
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code != 0 and out["cause"]["kind"] == "precondition"
+    assert (repo / MOVED).read_bytes() == "並行する試行が書いた\n".encode()
+    assert (wt / MOVED).read_bytes() == BODY

@@ -63,6 +63,7 @@ __all__ = [
     "check_removable",
     "check_unshared",
     "check_writable",
+    "create_file",
     "dir_id",
     "entry_state",
     "has_acl",
@@ -413,6 +414,32 @@ def _publish_lock(wd: WorkDir, name: str) -> None:
             _drop_inherited_acl(fd, name)
         with contextlib.suppress(FileExistsError):  # noqa: NDF402 ファイル: 間に別の追記が公開したロックを使う
             os.link("data", name, src_dir_fd=tmp_fd, dst_dir_fd=wd.fd, follow_symlinks=False)
+    finally:
+        _clean_tmp(wd, tmp_fd, tmp, owned, created=created, published=True)
+
+
+def create_file(wd: WorkDir, name: str, data: bytes) -> bool:
+    """`name` が無いときだけ `data` のファイルを作る。作れば真、名前が埋まっていれば何も変えずに偽。
+
+    私有の一時ディレクトリに書いてから `os.link` で公開する（既にある名前を上書きしない）。公開の前に親から継いだ拡張 ACL を外し、
+    アクセス権は作成のときの umask に従う（コミット済みの内容へ戻すファイルを、ほかの追跡ファイルと同じ権限で作るため。#4735）。
+    """
+    _check_name(name)
+    tmp, tmp_fd = _make_tmp_dir(wd)
+    owned: Optional[os.stat_result] = None
+    created = False
+    try:
+        owned = _tmp_owned(tmp, tmp_fd)
+        fd = os.open("data", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644, dir_fd=tmp_fd)
+        created = True
+        with os.fdopen(fd, "wb") as f:
+            _drop_inherited_acl(f.fileno(), name)
+            f.write(data)
+        try:
+            os.link("data", name, src_dir_fd=tmp_fd, dst_dir_fd=wd.fd, follow_symlinks=False)
+        except FileExistsError:  # noqa: NDF401 ファイル: 名前が埋まっていることを偽で呼ぶ側へ返す
+            return False
+        return True
     finally:
         _clean_tmp(wd, tmp_fd, tmp, owned, created=created, published=True)
 

@@ -871,3 +871,13 @@ def test_open_existing_subdir_opens_without_creating_or_following_a_link(workdir
             with worker_paths.open_existing_subdir(wd, "link"):
                 pass
     assert not (d / "none").exists()
+
+
+def test_create_file_creates_only_when_the_name_is_empty(tmp_path):
+    d = tmp_path / "w"
+    d.mkdir()
+    with worker_paths.open_workdir(d) as wd:
+        assert worker_paths.create_file(wd, "a.md", b"one") is True
+        assert worker_paths.create_file(wd, "a.md", b"two") is False
+    assert (d / "a.md").read_bytes() == b"one"
+    assert sorted(p.name for p in d.iterdir()) == ["a.md"]  # 一時ディレクトリを残さない

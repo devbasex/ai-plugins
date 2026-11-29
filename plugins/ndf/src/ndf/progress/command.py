@@ -43,7 +43,7 @@ import sqlalchemy as sa
 from ndf import contracts, identity
 from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
-from ndf.contracts import causes, facts, internal, limits, result
+from ndf.contracts import causes, facts, internal, result
 from ndf.core import branch_strategy, durable
 from ndf.progress import definition, model, requirements_stage, stages, store
 from ndf.progress.settings_roots import roots_once, settings_root
@@ -51,9 +51,7 @@ from ndf.testing import means
 
 # 結果 JSON の tool の名前はサブコマンドの名前（パッケージの名前）と同じ
 TOOL = __package__.rpartition(".")[2]
-ACTOR = "conductor"
-# 番号のぶつかり（同時の追記）で読み直して書き直す回数の方針（contracts/limits/）
-APPEND = "progress.append"
+ACTOR = store.ACTOR
 PROJECT_FILE = identity.FIXED_WORDS["ndf_settings_dir"] + "/project.json"
 # プロジェクト MVV の設定（表 ndf-files の mvv。スプリントの文脈の mvv_ref の出所）
 MVV_FILE = identity.FIXED_WORDS["ndf_settings_dir"] + "/" + facts.value("ndf-files", "mvv", "path")
@@ -448,22 +446,8 @@ def read_current(conn: Any, machine_id: str) -> Current:
     return Current(rev, raw, stages.snapshot_from(raw), store.read_events(conn, machine_id))
 
 
-def append_attempts() -> int:
-    """番号のぶつかりで読み直して書き直す回数。"""
-    return int(limits.value(APPEND, "attempts"))
-
-
-def retrying_transaction(st: store.Store, write: Callable[[Any], list[int]]) -> list[int]:
-    """`write(conn)` を 1 つのトランザクションで打つ。番号がぶつかれば（`store.Conflict`）`append_attempts` 回まで打ち直す。"""
-    attempts = append_attempts()
-    for attempt in range(1, attempts + 1):
-        try:
-            with store.transaction(st) as conn:
-                return write(conn)
-        except store.Conflict:
-            if attempt == attempts:
-                raise
-    raise AssertionError("到達しない")
+# 追記の打ち直し（`requirements_stage` も使うので store が持つ）。呼び手は今の名前で読む
+append_attempts, retrying_transaction = store.append_attempts, store.retrying_transaction
 
 
 def _append(
