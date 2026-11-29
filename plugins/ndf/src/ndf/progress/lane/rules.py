@@ -189,31 +189,32 @@ def _origins(name: str, spec: LaneSpec, rows: list[LaneRow]) -> dict[tuple[str, 
 def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
     """同時に動き得る行の組（前後の鎖が無い別のレーンの行どうし）の間で、触る場所が重なる組（I13）。
 
-    行のまとめはレーンごとに 1 回だけ作り、触る場所の重なりは触る場所の並びの組ごとに 1 回だけ比べて、この検査の中で使い回す。
-    重なった組の行だけで同時に動き得るかを調べる（#4550）。
+    レーンごとに 1 回だけ、出どころを触る場所の並びでまとめる（触る場所 → 出どころごとの行の並び）。
+    触る場所の重なりは、触る場所の並びの組ごとに 1 回だけ比べ、比べた結果はその組の判定の間だけ持つ。
+    重なった組の行だけで同時に動き得るかを調べ、誤りは出どころの組ごとに 1 件にする（#4550）。
     """
     edges, errs = _order_graph(view, lanes), []
-    groups: dict[str, list[tuple[tuple[str, ...], list[LaneRow]]]] = {}
-    hit_memo: dict[tuple[tuple[str, ...], tuple[str, ...]], list[str]] = {}
+    groups: dict[str, dict[tuple[str, ...], list[list[LaneRow]]]] = {}
 
-    def group_of(name: str) -> list[tuple[tuple[str, ...], list[LaneRow]]]:
+    def group_of(name: str) -> dict[tuple[str, ...], list[list[LaneRow]]]:
         if name not in groups:
-            groups[name] = list(_origins(name, view.lanes[name], lanes[name]).values())
+            by_touches: dict[tuple[str, ...], list[list[LaneRow]]] = {}
+            for touches, rows in _origins(name, view.lanes[name], lanes[name]).values():
+                by_touches.setdefault(touches, []).append(rows)
+            groups[name] = by_touches
         return groups[name]
-
-    def hits_of(xs: tuple[str, ...], ys: tuple[str, ...]) -> list[str]:
-        if (xs, ys) not in hit_memo:
-            hit_memo[(xs, ys)] = _touch_hits(xs, ys)
-        return hit_memo[(xs, ys)]
 
     for a, b in itertools.combinations(live, 2):
         if not _same_repo(view, a, b):
             continue
-        for (xs, rows_a), (ys, rows_b) in itertools.product(group_of(a), group_of(b)):
-            hits = hits_of(xs, ys)
-            pairs = _concurrent_pairs(edges, a, rows_a, b, rows_b) if hits else []
-            if pairs:
-                errs.append(f"同時に動き得る行 {', '.join(pairs)} の触る場所が重なる（I13）: {', '.join(hits)}")
+        for (xs, origins_a), (ys, origins_b) in itertools.product(group_of(a).items(), group_of(b).items()):
+            hits = _touch_hits(xs, ys)
+            if not hits:
+                continue
+            for rows_a, rows_b in itertools.product(origins_a, origins_b):
+                pairs = _concurrent_pairs(edges, a, rows_a, b, rows_b)
+                if pairs:
+                    errs.append(f"同時に動き得る行 {', '.join(pairs)} の触る場所が重なる（I13）: {', '.join(hits)}")
     return errs
 
 

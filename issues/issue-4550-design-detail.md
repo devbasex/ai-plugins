@@ -51,7 +51,7 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 | `plugins/ndf/src/ndf/progress/lane/types.py` | 変更 | 行に作業の名前と作業の触る場所を、レーンに目標と指したスプリント実行計画を、計画にファイルの要約を持たせる | — | `LaneSpec`・`LaneRow`・`PlanView`（変更）、`RowSeed`（新設） | — |
 | `plugins/ndf/src/ndf/progress/lane/fold.py` | 変更 | 事象の新しい欄を畳み込む。欄の無い古い事象は空として読む | `lane/types.py` | モジュール `ndf.progress.lane.fold` | 変更: `_spec`・`_plan_base`・`_row_from` |
 | `plugins/ndf/src/ndf/progress/lane/__init__.py` | 変更 | レーンを作るときに、行ごとの作業の名前と触る場所を書く | `lane/types.py`・`store` | モジュール `ndf.progress.lane` | 変更: `create_lane`。`RowSeed` を再公開する |
-| `plugins/ndf/src/ndf/progress/lane/rules.py` | 変更 | I13 を、触る場所の出どころの組ごとに 1 回だけ比べて判定する | `lane/types.py` | モジュール `ndf.progress.lane.rules` | 新設: `_row_touches`・`_origins`。変更: `_touch_hits`・`_concurrent_pairs`・`_touch_errors` |
+| `plugins/ndf/src/ndf/progress/lane/rules.py` | 変更 | I13 を、レーンの組ごとに触る場所の並びの組につき 1 回だけ比べて判定する | `lane/types.py` | モジュール `ndf.progress.lane.rules` | 新設: `_row_touches`・`_origins`。変更: `_touch_hits`・`_concurrent_pairs`・`_touch_errors` |
 | `plugins/ndf/src/ndf/checks/words.py` | 変更 | 廃止した語の検査で、項目の名前と `deprecated_except` の語に当たる出現を外す | `ndf.checks.model` | `BannedWords`（変更） | 新設: `_exempt_from`・`_exempted`。変更: `banned_words`・`_check_source`（`check` は渡す値が増えるだけ） |
 | `plugins/ndf/src/ndf/checks/rules.json` | 変更 | `words.examples` に `skills/issue-plan-strategy/references/sprint-plan.md` と語を足す | — | — | — |
 | `plugins/ndf/src/ndf/domains/records/glossary_decide.py` | 変更 | 意味の説明の検査（`deprecated_in_meanings`）でも、`deprecated_except` の語を隠してから探す | — | モジュール `glossary_decide` | 変更: `_live` |
@@ -392,12 +392,12 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 | `_origins` | `lane/rules.py` | 新設 | `(name: str, spec: LaneSpec, rows: list[LaneRow]) -> dict[tuple[str, ...], tuple[tuple[str, ...], list[LaneRow]]]` | レーンの終わっていない行を、触る場所の出どころのキーでまとめる。キー → 触る場所と行の並び |
 | `_touch_hits` | `lane/rules.py` | 変更 | `(xs: tuple[str, ...], ys: tuple[str, ...]) -> list[str]` | 2 つの触る場所の並びの重なる組を返す（引数をレーンから触る場所の並びに変える） |
 | `_concurrent_pairs` | `lane/rules.py` | 変更 | `(edges, a: str, xs: list[LaneRow], b: str, ys: list[LaneRow]) -> list[str]` | 渡した 2 つの行の並びのうち、同時に動き得る組を返す（引数をレーン全体から行の並びに変える） |
-| `_touch_errors` | `lane/rules.py` | 変更 | 今と同じ | 設計書の「触る場所の比較は、出どころの組ごとに 1 回にし、重なる組だけ同時に動き得るかを調べる」の 3 つの手順で判定する |
+| `_touch_errors` | `lane/rules.py` | 変更 | 今と同じ | 設計書の「触る場所の比較は、触る場所の並びの組ごとに 1 回にし、重なる組だけ同時に動き得るかを調べる」の 4 つの手順で判定する |
 
 - `_origins`
   - 事後条件: 作業から作った行のキーは `(レーン, 作業の名前)`、それ以外の行のキーは `(レーン,)` である。終わっていない行を 1 つも持たないキーは返さない
 - `_touch_errors`
-  - 事後条件: 旧い形の行だけの 2 つのレーンでは、`_touch_hits` を 1 回だけ呼ぶ。重ならなければ `_concurrent` を呼ばない。誤りの文の形（`同時に動き得る行 … の触る場所が重なる（I13）: …`）は今と同じで、重なったキーの組ごとに 1 件である
+  - 事後条件: 旧い形の行だけの 2 つのレーンでは、`_touch_hits` を 1 回だけ呼ぶ。重ならなければ `_concurrent` を呼ばない。誤りの文の形（`同時に動き得る行 … の触る場所が重なる（I13）: …`）は今と同じで、重なったキーの組ごとに 1 件である。`_origins` はレーンごとに 1 回だけ呼ぶ。同じレーンの中で触る場所の並びが同じキーは、`_touch_hits` の 1 回の比較にまとめる。比べた結果は、その触る場所の並びの組の判定が終わったら捨てる（検査の終わりまで残さない。理由は設計書の同じ節）
 
 `next_row`・`change_errors`・`_order_graph` は変えない（設計書の「構成要素」）。
 
@@ -410,14 +410,15 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 | `_touch_errors` | 同じリポジトリで、キーの組の触る場所が重なり、同時に動き得る行の組がある | 誤りを 1 件足す |
 | `_touch_errors` | 同じリポジトリで、キーの組の触る場所が重なり、どの行の組にも前後の鎖がある | 誤りにしない |
 
-- 計算量の注意: 触る場所の比較の回数は、2 つのレーンの出どころのキーの数の積である。作業の組の数を超えない。`_concurrent` を呼ぶのは、重なったキーの組に属する行の組だけである
+- 計算量の注意: 触る場所の比較の回数は、レーンの組ごとに、2 つのレーンの異なる触る場所の並びの数の積である。作業の組の数を超えない。`_concurrent` を呼ぶのは、重なった組に属する行の組だけである
+- メモリの注意: 検査を通して持つのは、レーンごとのまとめ（行の数に比例する）だけである。比べた結果は組ごとに捨てるので、作業の数の積に比例する量は持たない
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_touch_errors` | 設計書の A1・A2・B の例で断らない | 作業から作った行と、同じレーンに `row add` で足した行が混ざると、足した行はレーンの `touches` で比べる | B の触る場所を `src/` にすると、A2 との組で断る |
-| `_touch_errors`（比較の回数） | 旧い形の行を 3 件ずつ持つ同じリポジトリの 2 つのレーンで、`_touch_hits` が 1 回だけ呼ばれる | 触る場所が重ならなければ、`_concurrent` が 1 回も呼ばれない | — |
+| `_touch_errors`（比較の回数） | 旧い形の行を 3 件ずつ持つ同じリポジトリの 2 つのレーンで、`_touch_hits` が 1 回だけ呼ばれる。触る場所が同じ作業を 3 件ずつ持つ 2 つのレーンと、別の触る場所の 3 つ目のレーンでは、`_origins` が 3 回、`_touch_hits` がレーンの組ごとに 1 回（計 3 回）呼ばれる | 触る場所が重ならなければ、`_concurrent` が 1 回も呼ばれない | — |
 
 ## ndf lanes の引数
 
