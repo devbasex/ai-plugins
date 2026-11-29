@@ -111,7 +111,7 @@ plugins/ndf/src/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `REQUIREMENTS_PATH` | `core/issue_docs.py` | 新設（定数） | `re.Pattern[str]`（`^issues/issue-([1-9]\d*)-requirements\.md$`） | 要求仕様書のパスの形。番号は 1 つで、先頭に 0 を付けない |
+| `REQUIREMENTS_PATH` | `core/issue_docs.py` | 新設（定数） | `re.Pattern[str]`（`issues/issue-([1-9][0-9]*)-requirements\.md`。`fullmatch` でパス全体を照合する） | 要求仕様書のパスの形。番号は 1 つで、先頭に 0 を付けない。数字は ASCII だけで、全角数字と末尾に改行を付けたパスは当たらない |
 | `requirements_issue` | `core/issue_docs.py` | 新設 | `(path: str) -> Optional[int]` | パスが要求仕様書の形なら名前の番号を返し、違えば None を返す |
 | `requirements_path` | `core/issue_docs.py` | 新設 | `(number: int) -> str` | 番号の要求仕様書のパスを返す |
 | `origin_issues` | `core/issue_docs.py` | 新設 | `(text: str, repo: str) -> frozenset[int]` | 最初の `##` より前の `元の Issue: https://github.com/<repo>/issues/<N>` の行から番号の集合を返す |
@@ -131,7 +131,7 @@ plugins/ndf/src/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `requirements_issue` | `issues/issue-7-requirements.md` → `7` | `issue-78-requirements.md` は `78` で 7 に当たらない | `issue-7-8-requirements.md`・`issue-007-requirements.md`・設計書のパスは None |
+| `requirements_issue` | `issues/issue-7-requirements.md` → `7` | `issue-78-requirements.md` は `78` で 7 に当たらない | `issue-7-8-requirements.md`・`issue-007-requirements.md`・全角数字の名前・末尾に改行を付けたパス・設計書のパスは None |
 | `origin_issues` | 2 行で `{7, 8}` | 最初の `##` の後の行は数えない | 別のリポジトリの URL は数えない |
 
 ## 要求仕様書の読み出し（`core/requirements_decide.py`・`core/requirements_docs.py`）
@@ -256,7 +256,7 @@ plugins/ndf/src/ndf/
   - 2 親のマージでは再マージの差分（`name_status_log` の `--diff-merges=remerge`）を使う。エントリは競合の解消で人が変えた分だけで、片側の削除がそのまま伝わったマージには無い。親の blob の一致から削除の伝播を推定しない
   - 両側が別々に直した内容を競合の解消で消した場合、`old` は git が作り直したマージの結果で、リポジトリに無い。`read` が None を返すので、`precondition` で止まる
 - 親が 3 つ以上のマージ（再マージの差分が出ないので、対象のパスについて親とマージ結果のツリーを照合する）
-  - **この確かめは残す（決定 13 の実験）。** 実験では、ブランチで v1 を v2 に直した後、親が 3 つ以上のマージ（`git merge --no-commit` の後に `git rm`）で消すと、確かめがあれば `precondition` で止まり、無ければ `final_version` が `{}` を返して読み出しが起点の v1 へ進んだ。外すと違う内容を返すので、次の判定を持つ
+  - **この確かめは残す。** 外すと直した版の代わりに起点の古い版を読むので、次の判定を持つ。実験の手順と結果は設計書の決定 13 にある
   - 全部の親に無く、マージにある要求仕様書は、そのマージで足された変更として下の判定の中で数える
   - マージの結果に番号の要求仕様書が無ければ、親にあったパスごとに、次のどちらかで `precondition` を返す
     - すべての親がそのパスを持つ

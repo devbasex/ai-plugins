@@ -57,6 +57,8 @@ def test_plan_issues_reads_the_numbers_in_the_name(path: str, numbers: set[int])
         ("issues/issue-7-plan.md", None),
         ("issues/sub/issue-7-requirements.md", None),
         ("docs/issue-7-requirements.md", None),
+        ("issues/issue-1\uff12-requirements.md", None),
+        ("issues/issue-12-requirements.md\n", None),
     ],
 )
 def test_requirements_issue_reads_the_single_number_in_the_name(path: str, number: Optional[int]) -> None:

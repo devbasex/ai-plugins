@@ -110,16 +110,16 @@ class _History:
         """`commit` のツリーの `path` の（モード・id）。無ければ None。"""
         return self.tree(commit).get(posixpath.basename(path))
 
-    def held(self, commit: str) -> list[str]:
-        """`commit` のツリーにある、調べる番号の要求仕様書のパス。有無を見るだけで、モードは問わない。"""
-        return [path for path in map(issue_docs.requirements_path, sorted(self.numbers)) if self.entry(commit, path) is not None]
+    def held(self, commit: str) -> set[str]:
+        """`commit` のツリーにある、調べる番号の要求仕様書のパスの集合。有無を見るだけで、モードは問わない。順序は呼び出し元が決める。"""
+        return {path for path in map(issue_docs.requirements_path, self.numbers) if self.entry(commit, path) is not None}
 
     def _octopus_adds(self) -> list[Touch]:
         """親が 3 つ以上のマージで足された要求仕様書（全部の親に無く、マージにある）。再マージの差分が出ないのでツリーから拾う。"""
         out = []
         for merge in self.octopus:
-            before = {p for parent in self.parents_of(merge) for p in self.held(parent)}
-            after = set(self.held(merge))
+            before = set().union(*map(self.held, self.parents_of(merge)))
+            after = self.held(merge)
             out.extend(Touch(merge, path, "A", "0" * len(merge)) for path in sorted(after - before))
         return out
 

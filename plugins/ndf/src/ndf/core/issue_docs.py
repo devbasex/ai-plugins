@@ -17,9 +17,10 @@ DESIGN_FILE = re.compile(r"^issues/issue-(\d+(?:-\d+)*)-design[^/]*\.md$")
 PLAN_FILE = "issues/issue-{number}-plan.md"
 # 読む側の実装計画のパス。名前の番号の並びは設計書と同じ
 PLAN_PATH = re.compile(r"^issues/issue-(\d+(?:-\d+)*)-plan\.md$")
-# 要求仕様書（Issue と 1 対 1。#4735 の決定 11）のパスの書式と、読む側の形。番号は 1 つで、先頭に 0 を付けない
+# 要求仕様書（Issue と 1 対 1。#4735 の決定 11）のパスの書式と、読む側の形。番号は 1 つで、先頭に 0 を付けない。
+# 数字は ASCII だけ（`\d` は全角数字にも当たる）で、`fullmatch` でパス全体と合うかを見る（`$` は末尾の改行の前にも当たる）
 REQUIREMENTS_FILE = "issues/issue-{number}-requirements.md"
-REQUIREMENTS_PATH = re.compile(r"^issues/issue-([1-9]\d*)-requirements\.md$")
+REQUIREMENTS_PATH = re.compile(r"issues/issue-([1-9][0-9]*)-requirements\.md")
 
 
 def _name_numbers(pattern: re.Pattern[str], path: str) -> frozenset[int]:
@@ -42,7 +43,7 @@ def requirements_issue(path: str) -> Optional[int]:
 
     番号を複数持つ名前（`issue-7-8-requirements.md`）と、先頭に 0 を付けた名前は要求仕様書でない。
     """
-    m = REQUIREMENTS_PATH.match(path)
+    m = REQUIREMENTS_PATH.fullmatch(path)
     return int(m.group(1)) if m else None
 
 

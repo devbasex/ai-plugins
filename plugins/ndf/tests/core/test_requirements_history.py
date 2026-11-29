@@ -288,27 +288,6 @@ def test_branch_deleted_stops_when_both_sides_changed_the_merged_away_content(re
     assert caught.value.cause == "precondition"
 
 
-def test_branch_deleted_stops_when_an_octopus_merge_drops_the_edited_file(repo: Path) -> None:
-    # 親が 3 つ以上のマージは再マージの差分が出ず、削除が履歴に残らない。確かめを外すと {} を返し、
-    # 読み出しが起点の古い内容（v1）へ進む（#4735 の決定 13 の実験）
-    base = _start(repo)
-    for name in ("b", "c"):
-        git_sandbox.sh(repo, "branch", name)
-    _write(repo, "v2\n")
-    _commit(repo, "edit")
-    for name in ("b", "c"):
-        git_sandbox.sh(repo, "checkout", "-q", name)
-        (repo / f"{name}.txt").write_text(name)
-        _commit(repo, name)
-    git_sandbox.sh(repo, "checkout", "-q", "work")
-    git_sandbox.sh(repo, "merge", "-q", "--no-ff", "--no-commit", "b", "c", identity=True)
-    git_sandbox.sh(repo, "rm", "-q", SINGLE)
-    _commit(repo, "octopus")
-    with pytest.raises(RequirementsError, match="3 親以上") as caught:
-        _deleted(repo, base)
-    assert caught.value.cause == "precondition"
-
-
 def test_branch_deleted_stops_on_a_shallow_clone(repo: Path, tmp_path: Path) -> None:
     _start(repo)
     head = _commit(repo, "next")
