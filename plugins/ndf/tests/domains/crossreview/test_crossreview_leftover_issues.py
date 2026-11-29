@@ -13,7 +13,6 @@ from ndf.adapters.github import PUBLIC, GitHub, GitHubError, Viewer
 from ndf.adapters.github_pulls import PER_PAGE
 from ndf.domains.crossreview import leftover, leftover_decide, report_decide, store
 from ndf.domains.crossreview.leftover_decide import Filed, Listed
-from ndf.domains.project.items import value_digest
 
 REPO = "o/r"
 PR_URL = f"https://github.com/{REPO}/pull/7"
@@ -586,18 +585,6 @@ def test_issue_3780_a_carried_url_of_a_deleted_issue_is_dropped(protect: list, c
         pytest.param({"issues": {"primary": "github"}}, "github", False, id="github"),
         pytest.param({"issues": {"primary": "markdown", "others": ["github"]}}, "markdown", False, id="markdown"),
         pytest.param({"issues": {"primary": "unknown"}}, None, True, id="unknown"),
-        pytest.param(
-            {"issues": {"primary": "github"}, "analysis": {"written": {"issues": value_digest({"primary": "github"})}}},
-            None,
-            True,
-            id="written-by-the-old-analysis",
-        ),
-        pytest.param(
-            {"issues": {"primary": "github"}, "analysis": {"written": {"issues": value_digest({"primary": "markdown"})}}},
-            "github",
-            False,
-            id="edited-by-a-person",
-        ),
         pytest.param({"issues": None}, None, True, id="null"),
         pytest.param({}, None, True, id="no-issues"),
         pytest.param("{", None, True, id="broken"),

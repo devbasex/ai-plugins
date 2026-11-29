@@ -97,16 +97,6 @@ def test_strip_legacy_keeps_the_issue_store_that_cross_review_reads():
     assert contracts.schema_errors(got, check.SCHEMA) == []
 
 
-def test_strip_legacy_takes_the_issue_store_the_old_analysis_wrote_out():
-    """旧版の解析が書いて人が直していない `issues` は起票の許可ではないので、旧い形に数えて取り除く（#3780）。"""
-    issues = {"primary": "github", "others": []}
-    doc = {"version": 1, "issues": issues, "analysis": {"written": {"issues": value_digest(issues)}}}
-    got, names = analysis_record.strip_legacy(doc)
-    assert (got, names) == ({"version": 1, "analysis": {"written": {"issues": value_digest(issues)}}}, ["issues"])
-    edited = {**doc, "issues": {"primary": "github", "others": ["markdown"]}}
-    assert analysis_record.strip_legacy(edited)[1] == []
-
-
 def test_strip_legacy_leaves_a_new_settings_as_it_is():
     new = {"version": 1, "test": {"suites": []}, "ci": {}, "materials": {"unknown": "回答が無い"}, "analysis": {"written": {}}}
     got, names = analysis_record.strip_legacy(new)

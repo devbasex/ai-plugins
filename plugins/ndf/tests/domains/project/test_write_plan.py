@@ -244,15 +244,6 @@ def test_plan_removes_the_dropped_items_even_when_edited_by_hand(no_git):
     assert check.judge(no_git, False).kind == check.FRESH
 
 
-def test_plan_removes_the_issue_store_the_old_analysis_wrote(no_git):
-    """旧版の解析が書いたままの issues は起票の許可ではないので、古いとして取り除く。人が書き直すまで起票しない（#3780）。"""
-    existing = {"version": 1, "issues": ISSUES, "analysis": {"written": {"issues": value_digest(ISSUES)}}}
-    _put(no_git, "project", json.dumps(existing))
-    assert check.judge(no_git, False) == check.Judged(check.STALE, ["旧い形の値が設定にある: issues"])
-    doc = _new(_plan(no_git, existing=existing), PROJECT)
-    assert "issues" not in doc and "issues" not in doc["analysis"]["written"]
-
-
 @pytest.mark.parametrize("dry_run", [False, True])
 def test_the_diff_names_the_dropped_items_without_their_values(no_git, capsys, dry_run):
     assigned, paired = "password=" + "hunter2hunter2", "p4ssw0rd-of-the-pair"

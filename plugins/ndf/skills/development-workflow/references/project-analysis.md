@@ -141,16 +141,8 @@ clone した全員と CI で同じ値のまま効き、変える Pull Request �
 | --- | --- |
 | `analysis` の `written` 以外のキー・`test_duration`・`ci.workflows`・`ci.provider` | 解析の記録と、読む仕組みの無い計測値 |
 | `languages`・`services`・`checks`・`ndf_policies`・`instructions` の 5 項目 | 読む仕組みの無い項目 |
-| 旧版の解析が書いたままの `issues`（下の段落） | 自動起票を有効にする操作ではない、課題の保存先の質問への旧い回答 |
 
-課題の保存先（`issues`）は、人が書いた値だけを `write` の後も残す。cross-review（`ndf cross-review run` と `ndf cross-review report`）は、`issues.primary` が `github` のときに、残した指摘のうち起票の条件を満たすものを GitHub Issues に登録するためである。
-
-旧版の解析が書いて人が直していない `issues`（値が `analysis.written.issues` の指紋と合う）は、旧い形のキーに数える。旧版では課題の保存先の質問への回答として書いた値で、自動起票を有効にする操作ではないためである。
-
-- `ndf project check` は、理由に `issues` を挙げて 3 で終わる
-- `write` は、値と指紋を取り除く
-- 取り除くまでの間も、cross-review はこの値で起票しない
-- 自動起票を有効にするときは、利用者が `write` の後に `.ndf/project.json` の `issues.primary` を `github` と書いてコミットする
+課題の保存先（`issues`）は、解析は書かないが取り除かない。cross-review は、残した指摘を GitHub に起票するかを `issues.primary` で決める（値が `github` のときだけ起票する）。そのため、人が書いた値を `write` の後も残す。
 
 手順 0 の 3 手を通すと、`write` は次のように移す。
 

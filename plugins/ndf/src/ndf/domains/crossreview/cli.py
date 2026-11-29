@@ -757,7 +757,7 @@ def _reusable_record(reused: bool, data: Mapping[str, Any], now: str, filer: Fil
                 published = note == skipped
             else:
                 # 設定が変わって起票できるようになった打ち直しは、確認せずに公開し直す
-                published = skipped not in (None, leftover.UNDECLARED, leftover.ANALYZED) and _filing_target(data, main)[1] == skipped
+                published = skipped not in (None, leftover.UNDECLARED) and _filing_target(data, main)[1] == skipped
     return published, skipped
 
 
