@@ -84,6 +84,13 @@ def test_no_lane_is_assigned_without_a_free_slot_a_list_or_a_running_plan(snap):
     assert not isinstance(act, run_decide.Assign)
 
 
+def test_no_second_lane_is_assigned_while_an_assigned_lane_has_not_started():
+    """一覧から足したレーンが未着手の間は、空きがあっても次の課題を足さない（足しても同じく空きで絞られて始まらない）。"""
+    snap = run_decide.with_idle(_snap(running=[("a", "r1", "s1")]), IDLE, 10, 1, None, ["i5"])
+    act, _, _ = _step(RunState(), Done(Observe(), snap))
+    assert act == Sleep(30.0)
+
+
 def test_a_row_that_can_start_goes_before_the_list():
     act, _, _ = _step(RunState(), Done(Observe(), _snap(wakeable=[("a", "r2")], idle=IDLE, listed_seq=10, free=3)))
     assert act == Launch("a", "r2")
@@ -210,6 +217,25 @@ def test_assign_idle_adds_the_head_as_a_lane_after_the_unfinished_lanes(opened, 
     # 一覧から外れ、同じ手を打ち直しても 2 本目を足さない
     assert [i.issue for i in idle.current(view, rows)] == [6]
     assert run.assign_idle(_assign_spec(progress_url, root, pid), 5, seq, seq, []) == {"ok": False, "stale": True}
+
+
+def test_with_one_free_slot_an_assigned_lane_waiting_on_a_pending_source_stops_further_assignment(opened, progress_url, root, monkeypatch):
+    """上限 2・a が r1 を実行中で r2 が未着手・b が after a/r2 のとき、空き 1 で足した i5 も空きで絞られる。次の読み直しで
+    i6 を足さず、空きが 2 になって a/r2 か i5 が始まるのを待つ（決定 15 と一覧の割り当て）。"""
+    monkeypatch.setattr(machine, "cap", lambda *a, **k: 2)
+    pid = _create(opened, _doc(_decl("a", [[1], [3]]), _decl("b", [[2]], touches=("src/b",), after=("a/r2",))))
+    with store.transaction(opened) as conn:
+        _start(conn, pid, "a", "r1")
+        seq = _list_idle(conn, pid, [5, 6])
+    snap = _snapshot(opened, pid)
+    assert snap["free"] == 1 and snap["wakeable"] == [] and snap["assigned"] == []
+    act, state, _ = _step(RunState(launched=("a/r1",)), Done(Observe(), snap))
+    assert act == run_decide.Assign(5, seq, seq)
+    assert run.assign_idle(_assign_spec(progress_url, root, pid), 5, seq, seq, []) == {"ok": True, "lane": "i5"}
+    snap = _snapshot(opened, pid)
+    assert snap["free"] == 1 and snap["wakeable"] == [] and snap["assigned"] == ["i5"]
+    act, _, _ = _step(state, Done(Observe(), snap))
+    assert not isinstance(act, run_decide.Assign)
 
 
 def test_assign_idle_is_stale_after_an_adjustment_or_a_pause(opened, progress_url, root):

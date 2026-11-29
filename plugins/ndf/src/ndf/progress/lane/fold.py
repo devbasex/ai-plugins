@@ -38,6 +38,7 @@ def _spec(name: str, body: Mapping[str, Any]) -> LaneSpec:
         touches=tuple(body["touches"]),
         after=tuple(body["after"]),
         repo=body.get("repo"),
+        idle=None if body.get("idle") is None else int(body["idle"]),
     )
 
 

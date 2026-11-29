@@ -55,6 +55,8 @@ class LaneSpec:
     touches: tuple[str, ...]
     after: tuple[str, ...] = ()
     repo: Optional[str] = None
+    # 一覧から割り当てたレーンの課題（`lane_added` の `idle`。人が足したレーンは None。#4050 の Task 12）
+    idle: Optional[int] = None
 
 
 @dataclass(frozen=True)

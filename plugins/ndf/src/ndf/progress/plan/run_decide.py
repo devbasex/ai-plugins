@@ -235,6 +235,8 @@ class Snapshot:
     listed_seq: int = 0
     relist: Optional[dict[str, Any]] = None
     free: Optional[int] = None
+    # 一覧から割り当てて、まだ行を始めていないレーン（#4050 の Task 12）。前のバージョンが記録した写しには無いので、空で補う
+    assigned: list[Any] = field(default_factory=list)
 
     @classmethod
     def of(cls, doc: dict[str, Any]) -> Snapshot:
@@ -357,9 +359,12 @@ def with_idle(
     listed_seq: int,
     free: Optional[int],
     relist: Optional[dict[str, Any]] = None,
+    assigned: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """写しへ、空いた時間にやることの一覧の（課題, 項目の世代）・一覧の世代・マシンの空き・作り直しの待ちを載せる（#4050 の Task 12）。"""
-    got = replace(Snapshot.of(snap), idle=[list(i) for i in items], listed_seq=listed_seq, free=free, relist=relist)
+    """写しへ、空いた時間にやることの一覧の（課題, 項目の世代）・一覧の世代・マシンの空き・作り直しの待ち・一覧から割り当てて
+    まだ行を始めていないレーンを載せる（#4050 の Task 12）。"""
+    snapshot = Snapshot.of(snap)
+    got = replace(snapshot, idle=[list(i) for i in items], listed_seq=listed_seq, free=free, relist=relist, assigned=list(assigned))
     return got.as_dict()
 
 
@@ -375,8 +380,12 @@ def still_skipped(items: Sequence[Sequence[int]], failed: Sequence[Sequence[int]
 
 
 def _assignable(snap: Snapshot, acts: list[Launch], failed: Sequence[tuple[int, int]]) -> Optional[Assign]:
-    """手が 1 つも無く、計画が動いていて、マシンの空きが 1 以上なら、一覧のうち飛ばさない最初の課題を足す手（#4050 の受け入れ条件 12）。"""
-    if acts or snap.state != RUNNING or snap.free is None or snap.free < 1:
+    """手が 1 つも無く、計画が動いていて、マシンの空きが 1 以上なら、一覧のうち飛ばさない最初の課題を足す手（#4050 の受け入れ条件 12）。
+
+    前に一覧から割り当てたレーンがまだ行を始めていなければ足さない。足すレーンの `after` は終わっていないレーンのすべてで、
+    空きが 2 未満のあいだは前のレーンと同じく空きで絞られる（決定 15）ので、足しても始まらず、読み直しのたびに一覧の課題が
+    未着手のレーンとして積み上がる。"""
+    if acts or snap.state != RUNNING or snap.free is None or snap.free < 1 or snap.assigned:
         return None
     skip = still_skipped(snap.idle, failed)
     left = [(int(i), int(s)) for i, s in snap.idle if int(i) not in skip]
