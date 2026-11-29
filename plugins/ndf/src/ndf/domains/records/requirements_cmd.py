@@ -212,7 +212,7 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
         if lacking:
             _not_a_plan(f"{plan} が指す条件 {'・'.join(lacking)} は要求仕様書に無い")
         new = review_units_decide.stamped(text, {issue: docs[issue].criteria_digest for issue in issues})
-        _write_plan(wd, name, raw, new if new != text else None, plan)
+        _replace_plan(wd, name, raw, new if new != text else None, plan)
     return [_criterion(docs[issue], n) for issue, n in review_units_decide.expand_spans(cited)]
 
 
@@ -221,7 +221,7 @@ def _span_text(issue: int, span: range) -> str:
     return f"#{issue}:{span.start}" if last == span.start else f"#{issue}:{span.start}〜{last}"
 
 
-def _write_plan(wd: worker_paths.WorkDir, name: str, raw: bytes, new: str | None, plan: str) -> None:
+def _replace_plan(wd: worker_paths.WorkDir, name: str, raw: bytes, new: str | None, plan: str) -> None:
     """計画 `name` が最初に読んだ `raw` のままなら `new` で置き換える（`new` が None なら確かめるだけ）。変わっていれば `precondition`。"""
     try:
         if new is not None:
