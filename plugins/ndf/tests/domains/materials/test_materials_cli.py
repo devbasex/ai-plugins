@@ -6,8 +6,10 @@ import json
 import subprocess
 from pathlib import Path
 
+import git_sandbox
 import pytest
 
+from ndf.core import requirements_decide as rd
 from ndf.domains.materials import cli, collect
 
 BODY = """## 種類
@@ -37,32 +39,74 @@ DESIGN = """# 設計
 | #7 | 実装する | — | `lib/extra.py`、`src/app.py` |
 | #8 | 実装する | — | `other.py` |
 """
-FILES = ["src/app.py", "tests/test_app.py", "conf/app.toml", "lib/extra.py", "issues/issue-7-design.md"]
+REQ = """# 要求
+
+元の Issue: https://github.com/o/r/issues/7
+
+## 種類
+
+機能追加
+
+## 影響
+
+| 対象 | 影響 |
+| --- | --- |
+| 公開インタフェース | 変わる（引数を足す） |
+
+## 対象範囲
+
+`lib/req_only.py` と `src/app.py` を使う。
+
+## 受け入れ条件
+
+- [ ] 動く
+"""
+FILES = ["src/app.py", "tests/test_app.py", "conf/app.toml", "lib/extra.py", "lib/req_only.py", "issues/issue-7-design.md"]
 
 
-def test_issue_materials_reads_candidates_kind_and_interface(tmp_path):
+def _doc(text: str = REQ, number: int = 7) -> rd.Doc:
+    return rd.parse_doc(f"issues/issue-{number}-requirements.md", text.encode(), source="worktree", commit=None, repo="o/r")
+
+
+def test_issue_materials_reads_kind_and_interface_from_the_requirements(tmp_path):
     (tmp_path / "issues").mkdir()
     (tmp_path / "issues" / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
     designs = collect.design_files(tmp_path, 7, FILES)
     assert designs == [("issues/issue-7-design.md", ["lib/extra.py", "src/app.py"])]
-    got = collect.issue_materials(7, BODY, FILES, designs)
-    assert got["kind"] == "不具合"
-    assert got["public_interface"] == {"value": "変わらない", "cell": "変わらない"}
+    # 報告の本文の種類と影響（不具合・変わらない）は使わない
+    got = collect.issue_materials(7, BODY, FILES, designs, _doc())
+    assert got["kind"] == "機能追加"
+    assert got["public_interface"] == {"value": "変わる", "cell": "変わる（引数を足す）"}
     paths = {f["path"]: f for f in got["files"]}
-    assert set(paths) == {"src/app.py", "conf/app.toml", "src/new_mod.py", "lib/extra.py"}
+    assert set(paths) == {"src/app.py", "conf/app.toml", "src/new_mod.py", "lib/req_only.py", "lib/extra.py"}
     assert paths["src/app.py"]["tests"] == ["tests/test_app.py"]
-    assert paths["src/app.py"]["section"] == "対象範囲"
+    assert (paths["src/app.py"]["source"], paths["src/app.py"]["section"]) == ("本文", "対象範囲")
+    assert (paths["lib/req_only.py"]["source"], paths["lib/req_only.py"]["section"]) == ("要求仕様書", "対象範囲")
     assert paths["src/new_mod.py"]["exists"] is False
     assert paths["lib/extra.py"]["source"] == "設計"
 
 
+def test_without_requirements_kind_and_interface_are_not_stated():
+    """要求仕様書が無ければ、本文に種類と影響があっても `記載なし` で、候補は本文から拾う。"""
+    got = collect.issue_materials(7, BODY, FILES, [], None)
+    assert got["kind"] == "記載なし"
+    assert got["public_interface"] == {"value": "記載なし", "cell": ""}
+    assert {f["path"] for f in got["files"]} == {"src/app.py", "conf/app.toml", "src/new_mod.py"}
+
+
+def test_requirements_without_the_kind_section_reads_null():
+    got = collect.issue_materials(7, "", [], [], _doc(REQ.replace("## 種類\n\n機能追加\n\n", "")))
+    assert got["kind"] is None
+    assert got["public_interface"]["value"] == "変わる"
+
+
 def test_empty_body_has_no_candidates():
-    got = collect.issue_materials(1, "", [], [])
-    assert got == {"number": 1, "kind": None, "public_interface": {"value": "記載なし", "cell": ""}, "files": [], "files_found": 0}
+    got = collect.issue_materials(1, "", [], [], None)
+    assert got == {"number": 1, "kind": "記載なし", "public_interface": {"value": "記載なし", "cell": ""}, "files": [], "files_found": 0}
 
 
 def test_draft_leaves_row_mode_condition_empty(tmp_path):
-    items = [collect.issue_materials(7, BODY, FILES, [])]
+    items = [collect.issue_materials(7, BODY, FILES, [], None)]
     out = tmp_path / "j" / "judgments.json"
     collect.write_draft(out, collect.draft(items))
     data = json.loads(out.read_text(encoding="utf-8"))
@@ -76,32 +120,67 @@ def test_gather_puts_unreadable_issues_in_gaps(tmp_path):
             raise ValueError("無い番号")
         return BODY
 
-    found = collect.gather(tmp_path, [1, 2], FILES, body_of)
-    assert [i["number"] for i in found.items] == [1]
+    found = collect.gather(tmp_path, [1, 2, 7], FILES, body_of, {7: _doc()})
+    assert [(i["number"], i["kind"]) for i in found.items] == [(1, "記載なし"), (7, "機能追加")]
     assert found.gaps[0]["name"] == "#2"
 
 
-def _repo(path: Path) -> Path:
-    subprocess.run(["git", "init", "-q", str(path)], check=True)
-    (path / "src").mkdir()
-    (path / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
-    subprocess.run(["git", "-C", str(path), "add", "."], check=True)
-    return path
-
-
-def test_main_collects_and_writes_the_draft(tmp_path, monkeypatch, capsys, last_result):
-    repo = _repo(tmp_path / "repo")
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """リモート追跡ブランチと設定を持ち、作業場所に #7 の要求仕様書を置いたリポジトリ。"""
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    root = tmp_path / "repo"
+    root.mkdir()
+    git_sandbox.sh(root, "init", "-q", "-b", "main")
+    git_sandbox.sh(root, "remote", "add", "origin", "https://github.com/o/r.git")
+    (root / "src").mkdir()
+    (root / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    git_sandbox.sh(root, "add", "-A")
+    git_sandbox.sh(root, "commit", "-qm", "root")
+    git_sandbox.sh(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (root / "issues").mkdir()
+    (root / "issues" / "issue-7-requirements.md").write_text(REQ, encoding="utf-8")
+    monkeypatch.setattr(cli.branch_strategy, "load", lambda _root: _Strategy())
     monkeypatch.setattr(cli, "_body_reader", lambda _repo: lambda n: BODY)
+    return root
+
+
+class _Strategy:
+    @staticmethod
+    def pr_target(kind: str) -> str:
+        assert kind == "sprint"
+        return "main"
+
+
+def test_main_reads_the_requirements_and_writes_the_draft(repo, tmp_path, capsys, last_result):
     out = tmp_path / "draft.json"
-    assert cli.main(["--issue", "7", "--root", str(repo), "--out", str(out)]) == 0
+    assert cli.main(["--issue", "7", "8", "--root", str(repo), "--out", str(out)]) == 0
     got = last_result(capsys.readouterr().out)
-    assert got["metrics"] == {"issues": 1, "gaps": 0, "out": str(out)}
+    assert got["metrics"] == {"issues": 2, "gaps": 0, "out": str(out)}
+    # #7 は要求仕様書から、要求仕様書の無い #8 は `記載なし`（本文の種類と影響は使わない）
+    assert [(i["number"], i["kind"], i["public_interface"]["value"]) for i in got["items"]] == [
+        (7, "機能追加", "変わる"),
+        (8, "記載なし", "記載なし"),
+    ]
     assert out.is_file()
 
 
-def test_main_reports_gaps_as_incomplete(tmp_path, monkeypatch, capsys, last_result):
-    repo = _repo(tmp_path / "repo")
+def test_main_stops_when_the_requirements_lack_the_origin_url(repo, capsys, last_result):
+    (repo / "issues" / "issue-7-requirements.md").write_text(REQ.replace("元の Issue: https://github.com/o/r/issues/7\n", ""), encoding="utf-8")
+    assert cli.main(["--issue", "7", "--root", str(repo)]) != 0
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "check_failed"
 
+
+def test_main_stops_without_the_base_branch(repo, monkeypatch, capsys, last_result):
+    def missing(_root):
+        raise cli.branch_strategy.StrategyError("設定が無い")
+
+    monkeypatch.setattr(cli.branch_strategy, "load", missing)
+    assert cli.main(["--issue", "7", "--root", str(repo)]) == 3
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "precondition"
+
+
+def test_main_reports_gaps_as_incomplete(repo, monkeypatch, capsys, last_result):
     def reader(_repo):
         def body_of(n: int) -> str:
             raise ValueError("届かない")

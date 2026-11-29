@@ -1,7 +1,8 @@
-"""課題の本文・追跡されたファイルの一覧・設計文書から、モードの判定の材料を組む（#3569。旧い `mode-materials.py` の移し先）。
+"""課題の本文・要求仕様書・追跡されたファイルの一覧・設計文書から、モードの判定の材料を組む（#3569・#4735 の決定 7）。
 
-課題ごとに、種類・公開インタフェースの変更の有無（本文の「影響」の表）・触るファイルの候補・候補ごとのテストのファイルを
-組む。判定表の行は選ばない（行を選ぶのは conductor）。候補は code span とリンク先からだけ取り、取れなければ候補 0 件と
+課題ごとに、種類・公開インタフェースの変更の有無（要求仕様書の「影響」の表）・触るファイルの候補・候補ごとのテストのファイルを
+組む。種類と公開インタフェースは要求仕様書だけから読み、要求仕様書が無ければ `記載なし` にする（報告の本文は読まない）。
+候補は報告の本文と要求仕様書の両方から拾う。判定表の行は選ばない（行を選ぶのは conductor）。候補は code span とリンク先からだけ取り、取れなければ候補 0 件と
 出す（推して埋めない）。Markdown は markdown-it-py で読み、コードの囲みの中は読まない。
 """
 
@@ -17,6 +18,7 @@ from markdown_it.token import Token
 
 from ndf import contracts
 from ndf.core.plan.inputs_decide import files_cell
+from ndf.core.requirements_decide import Doc
 from ndf.domains.relay import signals
 
 LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?$")
@@ -187,23 +189,31 @@ def public_interface(body: str) -> dict[str, str]:
     return {"value": NOT_STATED, "cell": ""}
 
 
-def issue_materials(number: int, body: str, files: list[str], designs: list[tuple[str, list[str]]]) -> dict[str, Any]:
-    """1 つの課題の材料。`designs` は (設計文書のパス, その課題の「触るファイル」) の並び。"""
+def issue_materials(
+    number: int, body: str, files: list[str], designs: list[tuple[str, list[str]]], doc: Optional[Doc]
+) -> dict[str, Any]:
+    """1 つの課題の材料。`designs` は (設計文書のパス, その課題の「触るファイル」) の並び、`doc` はその課題の要求仕様書。
+
+    種類と公開インタフェースは `doc` から読み、`doc` が無ければ両方 `記載なし`。候補は本文 → 要求仕様書 → 設計の順に拾う。
+    """
     fileset = set(files)
     seen: dict[str, dict[str, Any]] = {}
-    for path, section in raw_candidates(body):
-        if path in seen:
-            continue
-        exists = exists_in(path, files, fileset)
-        if not exists and not looks_new(path):
-            continue
-        seen[path] = {"path": path, "exists": exists, "source": "本文", "section": section}
-    for doc, paths in designs:
+    texts = [(body, "本文")] + ([(doc.body, "要求仕様書")] if doc is not None else [])
+    for text, source in texts:
+        for path, section in raw_candidates(text):
+            if path in seen:
+                continue
+            exists = exists_in(path, files, fileset)
+            if exists or looks_new(path):
+                seen[path] = {"path": path, "exists": exists, "source": source, "section": section}
+    for design, paths in designs:
         for path in paths:
             if path not in seen:
-                seen[path] = {"path": path, "exists": exists_in(path, files, fileset), "source": "設計", "section": doc}
+                seen[path] = {"path": path, "exists": exists_in(path, files, fileset), "source": "設計", "section": design}
     out = [{**f, "tests": tests_of(f["path"], files, fileset) if f["exists"] else []} for f in seen.values()]
-    return {"number": number, "kind": issue_kind(body), "public_interface": public_interface(body), "files": out, "files_found": len(out)}
+    kind = issue_kind(doc.body) if doc is not None else NOT_STATED
+    interface = public_interface(doc.body) if doc is not None else {"value": NOT_STATED, "cell": ""}
+    return {"number": number, "kind": kind, "public_interface": interface, "files": out, "files_found": len(out)}
 
 
 def design_rows(text: str, number: int) -> list[str]:
@@ -231,8 +241,13 @@ def design_files(root: Path, number: int, files: Iterable[str]) -> list[tuple[st
     return out
 
 
-def gather(root: Path, numbers: list[int], files: list[str], body_of: Callable[[int], str]) -> Gathered:
-    """課題ごとの材料と、本文を読めなかった課題を返す。`body_of` は本文を返し、読めなければ `OSError`・`ValueError`。"""
+def gather(
+    root: Path, numbers: list[int], files: list[str], body_of: Callable[[int], str], docs: Mapping[int, Doc]
+) -> Gathered:
+    """課題ごとの材料と、本文を読めなかった課題を返す。`body_of` は本文を返し、読めなければ `OSError`・`ValueError`。
+
+    `docs` は番号ごとの要求仕様書で、無い番号は要求仕様書なしとして扱う。
+    """
     items: list[dict[str, Any]] = []
     gaps: list[dict[str, str]] = []
     for n in numbers:
@@ -241,7 +256,7 @@ def gather(root: Path, numbers: list[int], files: list[str], body_of: Callable[[
         except (OSError, ValueError) as exc:
             gaps.append({"kind": "材料", "name": f"#{n}", "reason": f"課題の本文を読めない: {exc}"})
             continue
-        items.append(issue_materials(n, body, files, design_files(root, n, files)))
+        items.append(issue_materials(n, body, files, design_files(root, n, files), docs.get(n)))
     return Gathered(items, gaps)
 
 
