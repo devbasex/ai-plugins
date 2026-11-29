@@ -853,17 +853,28 @@ def test_a_busy_store_after_restoring_the_old_version_reports_the_worktree_as_th
     assert Path(out["items"][-1]["kept"]).resolve() == (wt / MOVED).resolve()
 
 
+def _registered_without_git(repo: Path, tmp_path: Path, capsys, last_result, monkeypatch) -> tuple[str, str, Path]:
+    """要求仕様書を記録したステートマシンと、`git worktree add` を打たずに linked worktree の管理領域を返すようにしたディレクトリ。"""
+    path = _doc(repo)
+    _, made = _new(capsys, last_result, "s1", "--requirements", str(_output(tmp_path, [path])))
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    main, layout_of = git_layout.layout_of(repo), git_layout.layout_of
+    linked = git_layout.GitLayout(main.common / "worktrees" / "wt", main.common)
+    monkeypatch.setattr(git_layout, "layout_of", lambda root: linked if Path(root).resolve() == wt.resolve() else layout_of(root))
+    return path, made["metrics"]["machine_id"], wt
+
+
 def test_an_unusable_registration_file_stops_with_a_reason_before_any_change(repo, tmp_path, capsys, last_result, monkeypatch):
-    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    path, tid, wt = _registered_without_git(repo, tmp_path, capsys, last_result, monkeypatch)
+    monkeypatch.setattr(requirements_stage, "_links_back", lambda gitdir, worktree: True)
     monkeypatch.setattr(requirements_stage, "_registration_id", _refused)
     code, out = _move(capsys, last_result, tid, wt)
     assert code != 0 and out["cause"]["kind"] == "precondition", out
-    assert (repo / MOVED).read_bytes() == BODY and not _stash(repo, tid).exists()
+    assert (repo / path).read_bytes() == BODY and not _stash(repo, tid).exists()
 
 
-def test_a_failed_write_of_the_registration_draft_leaves_no_draft(repo, tmp_path, capsys, last_result, monkeypatch):
-    _, wt = _machine(repo, tmp_path, capsys, last_result)
-    admin = Path((wt / ".git").read_text(encoding="utf-8").removeprefix("gitdir:").strip())
+def test_a_failed_write_of_the_registration_draft_leaves_no_draft(tmp_path, monkeypatch):
     original = Path.write_text
 
     def half_written(self, *args, **kwargs):
@@ -874,5 +885,39 @@ def test_a_failed_write_of_the_registration_draft_leaves_no_draft(repo, tmp_path
 
     monkeypatch.setattr(Path, "write_text", half_written)
     with pytest.raises(OSError):
-        requirements_stage.move_target(repo, wt, [MOVED])
-    assert not list(admin.glob(f"{requirements_stage.REGISTRATION}*"))
+        requirements_stage._registration_id(tmp_path)
+    assert not list(tmp_path.glob(f"{requirements_stage.REGISTRATION}*"))
+
+
+# --- 登録の読み取りの失敗・書いた後の本文の場所の確かめ（PR 4853 のレビュー r1-2・r1-5） ---------------------------
+
+
+def test_links_back_tells_an_unregistered_worktree_from_an_unreadable_registration(tmp_path):
+    gitdir, worktree = tmp_path / "admin", tmp_path / "wt"
+    gitdir.mkdir()
+    worktree.mkdir()
+    assert requirements_stage._links_back(gitdir, worktree) is False
+    (gitdir / "gitdir").mkdir()
+    with pytest.raises(OSError):
+        requirements_stage._links_back(gitdir, worktree)
+
+
+def test_an_unreadable_registration_stops_as_a_precondition_not_as_an_invalid_target(repo, tmp_path, capsys, last_result, monkeypatch):
+    path, tid, wt = _registered_without_git(repo, tmp_path, capsys, last_result, monkeypatch)
+    monkeypatch.setattr(requirements_stage, "_links_back", _refused)
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code != 0 and out["cause"]["kind"] == "precondition", out
+    assert (repo / path).read_bytes() == BODY and not _stash(repo, tid).exists()
+
+
+@pytest.mark.parametrize(("body", "found"), [(BODY, True), (b"# edited\n", False)])
+def test_the_place_after_writing_is_reported_only_where_the_recorded_content_is(tmp_path, body, found):
+    main_dir, stash_dir, wt = tmp_path / "main", tmp_path / "stash", tmp_path / "wt"
+    for d in (main_dir, stash_dir, wt / Path(MOVED).parent):
+        d.mkdir(parents=True)
+    (wt / MOVED).write_bytes(body)
+    target = requirements_stage.MoveTarget(main_dir, tmp_path, wt, f"{wt}#x", (MOVED,))
+    with requirements_stage.worker_paths.open_workdir(main_dir) as main, requirements_stage.worker_paths.open_workdir(stash_dir) as stash:
+        place = requirements_stage._Place(None, "m", MOVED, hashlib.sha256(BODY).hexdigest(), target, main, stash)
+        assert requirements_stage._held_at(place) is None
+        assert requirements_stage._written_at(place) == ((wt / MOVED) if found else None)
