@@ -13,7 +13,7 @@ import pytest
 
 from ndf.adapters import git, markdown
 from ndf.contracts import result
-from ndf.domains.crossreview import changes, drive, fixer, reviewing, store
+from ndf.domains.crossreview import changes, drive, drive_mvv, fixer, reviewing, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.changes import DiffFile, Target
 from ndf.domains.records import mvv
@@ -633,7 +633,7 @@ def test_state_is_not_saved_again_when_the_last_check_changes_nothing(repos: Rep
     _push_base(repos)
     _push_pr(repos, "doc.md", "# 設計", WRONG)
     order: list[Any] = []
-    save, check = drive._save, drive._check_final_head
+    save, check = drive._save, drive_mvv._check_final_head
 
     def checked(*args: Any) -> Any:
         calls = count_git(monkeypatch)
@@ -643,7 +643,7 @@ def test_state_is_not_saved_again_when_the_last_check_changes_nothing(repos: Rep
         return got
 
     monkeypatch.setattr(drive, "_save", lambda run: order.append("save") or save(run))
-    monkeypatch.setattr(drive, "_check_final_head", checked)
+    monkeypatch.setattr(drive_mvv, "_check_final_head", checked)
     _base(capsys, monkeypatch, Fixer(tmp_path / "st", wt, ("doc.md", f"# 設計\n{RIGHT}\n")), wt)
     last = len(order) - 1 - order[::-1].index("check")
     assert order[last - 1 : last + 2] == ["save", "check", []]
