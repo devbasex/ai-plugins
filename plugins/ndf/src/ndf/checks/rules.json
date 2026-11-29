@@ -126,6 +126,10 @@
         "words": ["実装レビュー"],
         "reason": "旧 projects-sync.sh（M7）が受ける工程名。入れ替えまでは呼び先の工程表の名前を渡す"
       },
+      "skills/issue-plan-strategy/references/sprint-plan.md": {
+        "words": ["実行計画", "並列の計画"],
+        "reason": "「Markdown の表から移す」の手順で、移す前の表を旧い名前で指す（#4550）"
+      },
       "skills/merged/SKILL.md": {
         "words": ["後片付け"],
         "reason": "旧 projects-sync.sh（M7）が受ける工程名。入れ替えまでは呼び先の工程表の名前を渡す"
