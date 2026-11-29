@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import pytest
 
-from ndf.domains.crossrefactor import scope, tests_decide
+from ndf.domains.crossrefactor import scope
+from ndf.testing import related
 from ndf.testing import scoped
 
 FILES = {
@@ -44,12 +45,12 @@ def test_source_without_a_test_is_unmapped(gitwork):
 
 
 def test_touched_test_file_selects_itself():
-    got = tests_decide.tests_for_change(["tests/test_foo.py"], {"tests/test_foo.py": "import x\n"})
+    got = related.tests_for_change(["tests/test_foo.py"], {"tests/test_foo.py": "import x\n"})
     assert got.files == ("tests/test_foo.py",)
 
 
 def test_unreadable_test_is_reported_and_still_matched_by_name():
-    got = tests_decide.tests_for_change(["lib/foo.py"], {"tests/test_foo.py": "def broken(:\n", "tests/test_x.py": None})
+    got = related.tests_for_change(["lib/foo.py"], {"tests/test_foo.py": "def broken(:\n", "tests/test_x.py": None})
     assert got.files == ("tests/test_foo.py",)
     assert got.unreadable == ("tests/test_foo.py", "tests/test_x.py")
 
@@ -78,11 +79,11 @@ def test_fill_paths_quotes_and_requires_the_slot():
     ],
 )
 def test_test_file_names_follow_the_shared_table(path, expected):
-    assert tests_decide.is_test_file(path) is expected
+    assert related.is_test_file(path) is expected
 
 
 def test_module_names_of_a_package():
-    assert tests_decide.module_names("src/ndf/domains/x/__init__.py") == frozenset({"src.ndf.domains.x", "ndf.domains.x", "domains.x", "x"})
+    assert related.module_names("src/ndf/domains/x/__init__.py") == frozenset({"src.ndf.domains.x", "ndf.domains.x", "domains.x", "x"})
 
 
 # 現状固定: imports_of の各分岐（import / from / 相対 / 入れ子 / 構文の誤り）
@@ -105,9 +106,9 @@ def test_module_names_of_a_package():
     ],
 )
 def test_imports_of_current_behavior(source, expected):
-    assert tests_decide.imports_of(source) == expected
+    assert related.imports_of(source) == expected
 
 
 def test_imports_of_raises_syntax_error():
     with pytest.raises(SyntaxError):
-        tests_decide.imports_of("def broken(:\n")
+        related.imports_of("def broken(:\n")

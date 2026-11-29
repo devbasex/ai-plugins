@@ -61,3 +61,10 @@ def test_the_digest_changes_with_the_command_and_not_with_other_keys():
 def test_total_minutes_is_a_positive_number(value, want):
     project = {"test": {"suites": []} | ({} if value is None else {"local_total_minutes": value})}
     assert means.total_minutes(project) == want
+
+
+def test_suites_digest_is_the_digest_of_the_local_test_means():
+    suites = [SUITE, {"name": "it", "command": "pytest it", "paths": ["it"]}]
+    got = means.decide({"test": {"suites": suites}})
+    assert means.suites_digest(suites) == got.digest
+    assert means.suites_digest(suites) != means.suites_digest(suites[:1])
