@@ -79,7 +79,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | `src/ndf/domains/crossreview/reviewing.py` | 変更 | 相手役への指示に確かめ直しの指摘を足し、席ごとの `resolved` を返す | `seats`・`journal`・`changes` | モジュール `reviewing`、`Reviewed`・`Prepared` | 変更: `review_prompt`・`review_round`・`_fill_seats`・`pending`・`kept`・`write_since_diff` |
 | `src/ndf/domains/crossreview/seats.py` | 変更 | 相手役の回答から `resolved` を読む | `ndf.core.converge.participants` | モジュール `seats`、`_SeatResult` | 変更: `_seat_result`・`launch_reviewers` |
 | `src/ndf/domains/crossreview/journal.py` | 変更 | 確かめ直しの対象・回答による「直した」・マージ先の帰属による `parked`・出所を指摘の行へ書く | `leftover_decide`・`changes` | `FindingJournal` | 新設: `recheck_rows`・`apply_resolved`・`park_merged`・`mark_origins` |
-| `src/ndf/domains/crossreview/leftover_decide.py` | 変更 | `parked` の理由に、マージ先の変更の 2 つを足す | — | モジュール `leftover_decide` | 変更: `_parked_reason` |
+| `src/ndf/domains/crossreview/leftover_decide.py` | 変更 | `parked` の理由に、マージ先の変更の 2 つ（`PARKED_BASE`・`PARKED_UNKNOWN`）を足す | — | モジュール `leftover_decide` | 変更: `_parked_reason` |
 | `src/ndf/domains/crossreview/report_decide.py` | 変更 | 記録のコメントと結果 JSON に責了・テスト・出所・枠を載せる | — | モジュール `report_decide` | 新設: `result_outputs`。変更: `comment`・`_round_rows`・`final_of` |
 | `src/ndf/testing/related.py` | 新設 | 変えたファイルから対応するテストのファイルを選ぶ（cross-review と cross-refactoring が共用） | `ndf.adapters.git` | モジュール `related`、`PickedTests` | `is_test_file`・`module_names`・`imports_of`・`names_match`・`tests_for_change`・`picked_in` |
 | `src/ndf/testing/means.py` | 変更 | テストの設定のハッシュを外から呼べるようにする | — | モジュール `means` | 変更: `_digest` を `suites_digest` に改名して公開 |
@@ -259,7 +259,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 
 - `plan`
   - 事前条件: `rounds` は `store.progress_broken` を通った並び。`reusable` は `drive._reusable` の結果
-  - 事後条件: `RunPlan.normal` は通常の枠（通し番号 1 は `max_rounds`、ほかは 1）、`RunPlan.reserve` は予備延長枠の大きさ（`(max_rounds + 1) // 2`。`max_rounds` の半分を切り上げた数で、3 と 4 で 2）。`normal_used`・`extension_used`・`reserve_used`・`retry_used` は同じ `run` の記録済みのラウンドの `kind` ごとの数。枠は記録から数え直すので、再開で戻らない
+  - 事後条件: `RunPlan.normal` は通常の枠（通し番号 1 は `max_rounds`、ほかは 1）、`RunPlan.reserve` は予備延長枠の大きさ（`(max_rounds + 1) // 2`。`max_rounds` の半分を切り上げた数で、3 と 4 で 2）。延長の枠の大きさは、どの通し番号の実行でも `max_rounds` で、`RunPlan` には持たずに `max_rounds` から求める。`normal_used`・`extension_used`・`reserve_used`・`retry_used` は同じ `run` の記録済みのラウンドの `kind` ごとの数。枠は記録から数え直すので、再開で戻らない
 - `pre_fix`
   - 事前条件: `extension_left` は、この修正を相手役が読む延長のラウンドを、今のラウンドの後にあといくつ回せるかの数。呼び出し元の `drive._drive_rounds` が `max_rounds - extension_used` から、`slot.kind` が `extension` なら 1 を引いて渡す（今のラウンドはまだ `rounds[]` に記録されておらず、`extension_used` に入っていないため。設計文書「実行の通し番号と枠」）。`reserve_left` は、同じく予備延長のラウンドの数で、`RunPlan.reserve - reserve_used` から、`slot.kind` が `reserve` なら 1 を引いて渡す。`normal`・`retry` のラウンドではどちらも引かない
   - 事後条件: `slot.last` が真で `critical` が真なら、`extension_left` と `reserve_left` がどちらも 0 のときだけ `STOP`、どちらかが 1 以上のとき `FIX`。延長の枠を使い切っただけ（`extension_left` が 0 で `reserve_left` が 1 以上）では `STOP` にしない
@@ -272,14 +272,16 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
     | `extend` が真（前のラウンドが critical で延長へ進む）で、延長の枠が残っている | `kind: extension`・`last: True` |
     | `extend` が真で、延長の枠を使い切り、予備延長枠が残っている | `kind: reserve`・`last: True` |
     | 通常の枠が 0 で、再開の起動であり、`retry_used` が 0 | `kind: retry`・`last: True` |
-    | 止まったラウンドが延長か予備延長のラウンドで、延長の枠が残っている | `kind: extension` |
-    | 止まったラウンドが延長か予備延長のラウンドで、延長の枠を使い切り、予備延長枠が残っている | `kind: reserve` |
+    | 再開の起動で、止まったラウンドが延長か予備延長のラウンドで、延長の枠が残っている | `kind: extension`・`last: True` |
+    | 再開の起動で、止まったラウンドが延長か予備延長のラウンドで、延長の枠を使い切り、予備延長枠が残っている | `kind: reserve`・`last: True` |
+
+    延長と予備延長のラウンドは、どれも最後のラウンドなので `last` は真である（設計文書の「実行の通し番号と枠」の `last` の表）
 
 - `ending`
   - 事後条件: 次のとおり（上から順に当てる）
     - どのラウンドでも、テストが `failed` のままなら、下の 2 つより先に `test_failed`
     - 最後でないラウンド: 修正かテストの修正が入れば None（`changes_required` のまま次へ）、入らずテストが通れば `converged`
-    - 最後のラウンド: `PreFix.STOP` なら `max_rounds`。critical で修正が入れば None（延長か予備延長へ）。critical でなく、修正が入りテストが通り、自己レビューがあれば `signed_off`、自己レビューが無ければ `errored`。修正が入らずテストが通れば `converged`
+    - 最後のラウンド: `PreFix.STOP` なら終わり方 `max_rounds`（上限に達して止まる終わり方の値。引数の `max_rounds` とは別）。critical で修正が入れば None（延長か予備延長へ）。critical でなく、修正が入りテストが通り、自己レビューがあれば `signed_off`、自己レビューが無ければ `errored`。修正が入らずテストが通れば `converged`
 
 ### 異常系の処理
 
@@ -465,9 +467,10 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
   - 事前条件: `head` は作業場所の今の HEAD
   - 事後条件: 同じ `head`・同じ `digest`・同じコマンドの文字列で `passed` の記録が `previous` にあるコマンドは、実行せずに `reused: True`・`passed: True` で返す
   - 事前条件: `run.local_ok` が真。偽なら `execute` を呼ばず、`run_round_tests` が選んだファイルをすべて `unrunnable` に入れ、`untrusted: True` の記録を作る
-  - 副作用: `slots.run_command(command, worktree, timeout, suites=run.suites, env=slots.child_env(os.environ))` の起動（テストのスロットの取得とテストのプロセス）。`suites` はマージ先から読んだ設定で、作業場所の設定を読み直さない
+  - 副作用: `slots.run_command(command, worktree, timeout, suites=run.suites, env=slots.child_env(os.environ, allow=run.env_allow))` の起動（テストのスロットの取得とテストのプロセス）。`suites` と `env_allow` はマージ先から読んだ設定で、作業場所の設定を読み直さない
 - `slots.child_env`
-  - 事後条件: 引数の環境のうち、許可の一覧（`PATH`・`HOME`・`USER`・`LOGNAME`・`SHELL`・`LANG`・`LANGUAGE`・`LC_*`・`TERM`・`TZ`・`TMPDIR`・`XDG_CACHE_HOME`・`XDG_DATA_HOME`・`VIRTUAL_ENV`）の名前の変数だけを持つ新しい辞書を返す。`run_command` は、`env` を受けたときはその辞書にテストのスロットの変数（`held.env`）を足して子へ渡し、`env` を省いたときは今のとおり `os.environ` を渡す（cross-refactoring の呼び出しは変えない）
+  - 引数: `allow` は、マージ先の設定の `test.env_allow`（変数の名前の並び。末尾の `*` を許す）。`approved_suites` が `test.suites` を読むのと同じマージ先のコミットから読む。宣言が無ければ空
+  - 事後条件: 引数の環境のうち、既定の許可の一覧（`PATH`・`HOME`・`USER`・`LOGNAME`・`SHELL`・`LANG`・`LANGUAGE`・`LC_*`・`TERM`・`TZ`・`TMPDIR`・`XDG_CACHE_HOME`・`XDG_DATA_HOME`・`VIRTUAL_ENV`）か `allow` に当たる名前の変数だけを持つ新しい辞書を返す（設計文書の決定 5「子のプロセスへ渡す環境変数を絞る」）。`run_command` は、`env` を受けたときはその辞書にテストのスロットの変数（`held.env`）を足して子へ渡し、`env` を省いたときは今のとおり `os.environ` を渡す（cross-refactoring の呼び出しは変えない）
 - `run_round_tests`
   - 事後条件: 返す記録は設計文書「データ構造」の `rounds[].tests` の形で、`head` は最後にテストした HEAD。`status` が `passed`・`none`・`unrunnable` なら、最後の `head` で選んだ集合の全体が成功か再利用である（I3）
   - 副作用: `fix` の中の修正担当の起動とコミット
@@ -503,7 +506,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `TestRun` | 型（Protocol: `cfg.worktree`・`g`・`warnings`・`note`・`suites`（マージ先から読んだ `test.suites`）・`local_ok`（`may_run_locally` の結果）） | `round_tests.py` | — |
+| `TestRun` | 型（Protocol: `cfg.worktree`・`g`・`warnings`・`note`・`suites`（マージ先から読んだ `test.suites`）・`env_allow`（同じコミットから読んだ `test.env_allow`）・`local_ok`（`may_run_locally` の結果）） | `round_tests.py` | — |
 | `Selection` | 型（`runs`・`files`・`unrunnable`・`unmapped`・`carried`） | `round_tests.py` | — |
 | `Executed` | 型（`suite`・`command`・`files`・`head`・`code`・`passed`・`reused`） | `round_tests.py` | — |
 | `NotRun` | 型（例外。`cause: str`・`command: str`・`detail: str`） | `round_tests.py` | — |
