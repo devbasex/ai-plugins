@@ -345,3 +345,111 @@ def test_oldest_base_is_the_base_of_the_first_merge_and_an_unmerged_squash_is_ne
     assert acceptance_record_decide.oldest_base(m) == "b1"
     assert acceptance_record_decide.oldest_base(_acc(_run(4, "", 7))) == "b4"
     assert acceptance_record_decide.oldest_base(_acc()) is None
+
+
+# --- 信用する書き手の有効な対応の記録を探す処理（read_map・record_acceptance・record_unversioned._holder_acceptance）の振る舞い
+
+
+def _unit_body(commit: str, unit: str | None, reason: str | None = None) -> str:
+    m = _acc(_run(1, "2026-11-02T00:00:00Z", 7), commit=commit)._replace(unit=unit)
+    m = m._replace(targets=acceptance_record_decide.first_targets(m))
+    return acceptance_record_decide.render_acceptance(m, 11, reason)
+
+
+def test_read_map_returns_the_trusted_record_and_the_latest_correction() -> None:
+    hub = _hub()
+    hub.comments_of[11] = [
+        _comment(_acceptance_body("9" * 40), "stranger"),
+        _comment(_acceptance_body("1" * 40)),
+        _comment(_acceptance_body("2" * 40)),
+    ]
+    assert acceptance_record.read_map(hub, 11, VERSION, None).commit == "1" * 40
+    hub.comments_of[11].append(_comment(_acceptance_body("3" * 40, "直した")))
+    hub.comments_of[11].append(_comment(_acceptance_body("8" * 40, "偽の訂正"), "stranger"))
+    assert acceptance_record.read_map(hub, 11, VERSION, None).commit == "3" * 40
+    assert hub.node_reads == []
+
+
+def test_read_map_stops_without_a_trusted_record_of_the_value_and_unit() -> None:
+    hub = _hub()
+    hub.comments_of[11] = [_comment(_acceptance_body("1" * 40), "stranger"), _comment(_acceptance_body("2" * 40, version="9.9.9"))]
+    with pytest.raises(AcceptanceError, match=f"#11 に値 {VERSION}の対応の記録が無い。release-steps record-acceptance を打つ"):
+        acceptance_record.read_map(hub, 11, VERSION, None)
+    hub.comments_of[11] = [_comment(_unit_body("1" * 40, None)), _comment(_unit_body("2" * 40, "b"))]
+    with pytest.raises(AcceptanceError, match=f"#11 に値 {VERSION}・単位 aの対応の記録が無い"):
+        acceptance_record.read_map(hub, 11, VERSION, "a")
+    assert acceptance_record.read_map(hub, 11, VERSION, "b").commit == "2" * 40
+    assert acceptance_record.read_map(hub, 11, VERSION, None).commit == "1" * 40
+
+
+def test_read_map_stops_on_an_edited_trusted_record_but_not_on_an_edited_untrusted_one() -> None:
+    hub = _hub()
+    hub.comments_of[11] = [_comment(_acceptance_body("1" * 40), "stranger", edited=True), _comment(_acceptance_body("2" * 40))]
+    assert acceptance_record.read_map(hub, 11, VERSION, None).commit == "2" * 40
+    hub.comments_of[11].insert(0, _comment(_acceptance_body("3" * 40), edited=True))
+    with pytest.raises(AcceptanceError, match="編集"):
+        acceptance_record.read_map(hub, 11, VERSION, None)
+
+
+def _given(unit: str | None = None, reason: str | None = None) -> acceptance_record.Given:
+    return acceptance_record.Given(11, VERSION, MERGE, RELEASE, (11, 12), unit, reason)
+
+
+def test_record_acceptance_keeps_a_trusted_record_of_the_same_unit_without_reading_or_writing() -> None:
+    hub = _hub()
+    hub.comments_of[11] = [_comment(_unit_body("1" * 40, "a"))]
+    state, held, url = acceptance_record.record_acceptance(hub, _given("a"), lambda h: pytest.fail("書かない"))
+    assert (state, held.commit, held.unit, url) == (acceptance_record.KEPT, "1" * 40, "a", "")
+    assert hub.node_reads == [] and len(hub.comments(11)) == 1
+
+
+def test_record_acceptance_writes_when_the_held_record_is_untrusted_or_of_another_unit() -> None:
+    for comments, unit in (([_comment(_acceptance_body("1" * 40), "stranger")], None), ([_comment(_unit_body("1" * 40, "b"))], "a")):
+        hub = _hub()
+        hub.comments_of[11] = list(comments)
+        state, made, url = acceptance_record.record_acceptance(hub, _given(unit), lambda h: None)
+        assert state == acceptance_record.WRITTEN and url and made.commit == MERGE and made.unit == unit
+        assert len(hub.comments(11)) == 2
+        assert acceptance_record.read_map(hub, 11, VERSION, unit) == made
+
+
+def test_record_acceptance_correction_ignores_an_untrusted_record_to_correct() -> None:
+    hub = _hub()
+    hub.comments_of[11] = [_comment(_acceptance_body("1" * 40), "stranger")]
+    with pytest.raises(AcceptanceError, match="訂正する"):
+        acceptance_record.record_acceptance(hub, _given(reason="直した"), lambda h: None, lambda m, n: [])
+    assert len(hub.comments(11)) == 1 and hub.node_reads == []
+
+
+def _holder(hub: FakeHub) -> Any:
+    from ndf.domains.release import record_unversioned
+
+    shape = record_unversioned._Shape(hub.pull(RELEASE), MERGE, (11, 12), 11, None, ())  # type: ignore[arg-type]
+    return record_unversioned._holder_acceptance(hub, shape, VERSION)
+
+
+def test_holder_acceptance_is_none_when_the_holder_has_a_trusted_record_of_the_value() -> None:
+    hub = _hub()
+    hub.comments_of[11] = [_comment(_acceptance_body("1" * 40))]
+    assert _holder(hub) is None and hub.node_reads == []
+
+
+def test_holder_acceptance_builds_when_the_held_record_is_untrusted_another_value_or_a_unit() -> None:
+    for comments in (
+        [_comment(_acceptance_body("1" * 40), "stranger")],
+        [_comment(_acceptance_body("1" * 40, version="9.9.9"))],
+        [_comment(_unit_body("1" * 40, "a"))],
+    ):
+        hub = _hub()
+        hub.comments_of[11] = list(comments)
+        got = _holder(hub)
+        assert got is not None and got["commit"] == MERGE
+        assert [r["pr"] for r in got["runs"]] == [11, 12]
+        assert len(hub.comments(11)) == 1
+
+
+def test_holder_acceptance_stops_on_an_edited_trusted_record() -> None:
+    hub = _hub()
+    hub.comments_of[11] = [_comment(_acceptance_body("1" * 40), edited=True)]
+    with pytest.raises(AcceptanceError, match="編集"):
+        _holder(hub)
