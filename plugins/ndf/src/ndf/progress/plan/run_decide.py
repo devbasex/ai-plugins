@@ -124,6 +124,20 @@ def _goal_sprint(key: str) -> Optional[str]:
     return key.removeprefix(GOAL_PREFIX) if key.startswith(GOAL_PREFIX) else None
 
 
+def _continue_key(
+    *, goal: Optional[str] = None, recovery: bool = False, cancel: Optional[str] = None, resume: Optional[str] = None, seq: int = 0
+) -> Optional[str]:
+    """続きの起動（目標の再設定・起動し直し・中止・回答の後の next）のキー。どれにも当たらなければ None。
+    `Launch.key` と `_of_work` の両方がここからキーを作る。"""
+    if goal:
+        return _goal_key(goal, recovery)
+    if cancel:
+        return _cancel_key(cancel)
+    if resume:
+        return _next_key(resume, seq)
+    return None
+
+
 @dataclass(frozen=True)
 class Launch:
     """レーン `lane` の conductor を、行 `row` を始める入力で起動する手。`cancel` があればそのスプリントを中止する入力、
@@ -143,13 +157,8 @@ class Launch:
     def key(self) -> str:
         if self.halt:
             return f"halt:{self.lane}/{self.row}"
-        if self.goal:
-            return _goal_key(self.goal, self.recovery)
-        if self.cancel:
-            return _cancel_key(self.cancel)
-        if self.resume:
-            return _next_key(self.resume, self.seq)
-        return f"{self.lane}/{self.row}"
+        continued = _continue_key(goal=self.goal, recovery=self.recovery, cancel=self.cancel, resume=self.resume, seq=self.seq)
+        return continued if continued is not None else f"{self.lane}/{self.row}"
 
     @property
     def continues(self) -> bool:
@@ -419,7 +428,8 @@ def _instruction(work: dict[str, Any]) -> str:
 
 def _of_work(key: str, sid: str) -> bool:
     """起動のキーが、スプリント `sid` の続きの起動（回答の後・中止・目標の再設定・起動し直し）のものか。"""
-    return key.startswith(_next_stem(sid)) or key in (_cancel_key(sid), _goal_key(sid), _goal_key(sid, recovery=True))
+    exact = (_continue_key(cancel=sid), _continue_key(goal=sid), _continue_key(goal=sid, recovery=True))
+    return key.startswith(_next_stem(sid)) or key in exact
 
 
 def _open_works(state: RunState) -> list[dict[str, Any]]:
