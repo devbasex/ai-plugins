@@ -182,6 +182,7 @@ plugins/ndf/src/ndf/
 | `tree_candidates` | エントリのモードが 100644・100755 でない | リンクやサブモジュール | `tree_entries` の結果 | 止める | `precondition` | 直したコミットで打ち直せる |
 | `tree_candidates`・`lookup` | ツリーや本文が手元に無い | 部分クローンなど | git の読み出しの失敗か、読めないオブジェクト | 止める（要求仕様書が無いとはみなさない） | `precondition`。git の失敗を示す 1 行。取得の案内は持たない | 利用者が取得して打ち直せる |
 | `lookup` | git を読めない・起点のリモート追跡ブランチが無い・履歴が浅い | 取得前、浅い clone | `GitError`・`commit_or_none` が None・`git rev-parse --is-shallow-repository` | 止める | `precondition`。`git fetch` か `--unshallow` を案内する | 取得して打ち直せる |
+| `lookup` | 履歴を読む git が 2.36 より前 | `--diff-merges=remerge` を受けない git | `GitVersionError` | 止める | `precondition`。git を 2.36 以上へ更新するよう案内する（`git fetch` は案内しない） | git を更新して打ち直せる |
 | `find` | 見つからない番号がある | 要求の工程を通っていない | `Lookup.missing` | 止める | `incomplete`。番号を `gaps` に載せる | 要求仕様書を書いて打ち直せる |
 
 ### 処理の手順
@@ -898,7 +899,7 @@ plugins/ndf/src/ndf/
   - `--diff-merges=remerge` は、マージを git が自動でやり直した結果と、実際のマージコミットとの差分を出す。付けないと、マージコミットは SHA と親だけが出て、競合の解消で足したファイルと消したファイルを拾えない。親ごとの差分（`separate`）は、どの親との差分かが書式に出ず、片側の変更が伝わっただけのエントリと区別できないので使わない
   - `Git.isolated` の中で打つ。利用者とリポジトリの設定・属性・置換参照を読まない一時の git ディレクトリで、オブジェクトは alternates で読み、再マージが作るオブジェクトは一時ディレクトリに書く。再マージは外部のマージドライバーを起動し得て、結果が手元の設定で変わるためである。本文を読む `cat-file` も同じ環境で打つので、置換参照で本文が変わらず、取得先の設定が無い部分クローンの欠けたオブジェクトは取得せずに無いと分かる。格納先が読み取り専用でも読める
   - 終了コードが 0 でも標準エラーに `error:`・`fatal:` の行があれば `GitError`（再マージの失敗はマージの見出しを落とすことがある）
-  - 起動は 1 回である。git 2.36 以上を必須にする。古い git は `--diff-merges=remerge` を受けないので `GitError` になり、別の指定で打ち直さない（決定 13）
+  - 起動は 1 回である。git 2.36 以上を必須にする。古い git は `--diff-merges=remerge` を受けないので `GitVersionError`（`GitError` の子）になり、別の指定で打ち直さない（決定 13）。`branch_deleted` はこれを `precondition` にし、git を 2.36 以上へ更新するよう案内する。取得し直しても読めないので、ほかの `GitError` と違って `git fetch` は案内しない
   - 親が 3 つ以上のマージコミットには差分が出ず、省いた警告の行は読み飛ばして親は残す。消えたファイルは「親が 3 つ以上のマージ」の確かめで扱う
   - `--raw --no-abbrev` を付けて、消えた内容を変更前の blob の id で受け取る
 
@@ -935,6 +936,9 @@ plugins/ndf/src/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `requirements_of` | `domains/docrebuild/drive.py` | 変更 | 今のまま | 設計書の名前の番号ごとに、`issue_docs.requirements_path(番号)` の通常ファイルを組にする |
+| `gate_doc` | `domains/docrebuild/gate.py` | 新設 | `(path: str) -> bool` | 設計承認の前に読み手役に読ませる文書（要求仕様書・設計書・詳細設計書）かを判定する。要求仕様書は `issue_docs.requirements_issue` で判定し、cross-review と同じファイルを要求仕様書として扱う |
+
+これまで設計承認の文書の選別（`GATE_DOCS`）は、要求仕様書の名前の形を独自の正規表現で持っていたので、番号を複数持つ名前や全角数字の名前も要求仕様書として読み手役に渡していた。この設計では `gate_doc` が要求仕様書の判定を `issue_docs.requirements_issue` に任せ、同じ PR で cross-review と設計承認が別のファイルを要求仕様書として扱わないようにする。
 
 組にするファイルの名前は今と変えない。`issues/` がシンボリックリンクなら組にせず、組にするファイルは通常ファイルであることを確かめる。作業場所の外を読み手役に渡さないためである。
 
@@ -943,6 +947,7 @@ plugins/ndf/src/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `requirements_of` | `issue-7-8-design.md` と、番号 7 と 8 の要求仕様書が組になる | `issue-7-8-requirements.md` と番号の一部（`78`）は組にしない | リンクと、リンクの `issues/` の中は組にしない |
+| `gate_doc` | 番号 1 つの要求仕様書・設計書・詳細設計書を読ませる | `issue-7-8-requirements.md`・全角数字・先頭に 0 を付けた名前は要求仕様書として読ませない | 実装計画は読ませない |
 
 ## worker の起動指示（`contracts/worker/`・`core/worker.py`）
 

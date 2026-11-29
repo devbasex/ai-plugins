@@ -607,7 +607,7 @@ def test_name_status_log_on_an_old_git_stops_without_retrying(monkeypatch: pytes
         return subprocess.CompletedProcess(cmd, 128, b"", b"fatal: unrecognized argument: --diff-merges=remerge\n")
 
     monkeypatch.setattr(git.subprocess, "run", fake_run)
-    with pytest.raises(git.GitError, match="diff-merges"):
+    with pytest.raises(git.GitVersionError, match="2.36"):
         _log_once(["3" * 40])
     assert len(seen) == 1
 

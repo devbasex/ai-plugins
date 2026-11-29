@@ -82,6 +82,10 @@ class GitError(Exception):
     """git が失敗した・出力が読めない・引数が誤り。"""
 
 
+class GitVersionError(GitError):
+    """今の git のバージョンでは読めない（指定を受けない）。"""
+
+
 class RemoteError(GitError):
     """リモート名を決められない（設定の値の誤り・スキーマの既定が読めない）。"""
 
@@ -439,7 +443,7 @@ class Git:
 
         `isolated` の `Git` で呼ぶ（ほかでは `ValueError`）。git の起動は 1 回。マージコミットの変更は、git が自動でやり直した
         マージとの差分（競合の解消で人が変えた分）だけになる（親が 3 つ以上なら差分は出ない）。この指定は git 2.36 からで、
-        古い git は指定を受けないので `GitError` で止まる（打ち直さない。#4735 の決定 13）。
+        古い git は指定を受けないので `GitVersionError` で止まる（打ち直さない。#4735 の決定 13）。
         `include`・`exclude` は完全な SHA だけを受け、違えば起動せずに `ValueError`。
         """
         if not include or not all(_OBJECT_ID.fullmatch(sha) for sha in (*include, *exclude)):
@@ -450,6 +454,8 @@ class Git:
         done = self._raw_log(revs)
         stderr = done.stderr.decode("utf-8", "replace")
         # 再マージの失敗は、終了コード 0 のままマージの見出しを落とすことがある
+        if done.returncode != 0 and "--diff-merges" in stderr:
+            raise GitVersionError(f"要求仕様書の履歴を読むには git 2.36 以上が要る。git を更新して打ち直す: {stderr.strip()}")
         if done.returncode != 0 or any(line.startswith(("error:", "fatal:")) for line in stderr.splitlines()):
             raise _failed(("log",), done.returncode, stderr)
         return parse_name_status_log(done.stdout.decode("utf-8", "surrogateescape"))

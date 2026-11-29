@@ -14,7 +14,7 @@ import posixpath
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters.git import REGULAR_MODES, Git, GitError
+from ndf.adapters.git import REGULAR_MODES, Git, GitError, GitVersionError
 from ndf.core import issue_docs
 from ndf.core.requirements_decide import RequirementsError
 
@@ -118,7 +118,10 @@ class _History:
         """親が 3 つ以上のマージで足された要求仕様書（全部の親に無く、マージにある）。再マージの差分が出ないのでツリーから拾う。"""
         out = []
         for merge in self.octopus:
-            before = set().union(*map(self.held, self.parents_of(merge)))
+            # 親ごとに同じ集合へ足し、親の数だけ集合を同時に持たない
+            before: set[str] = set()
+            for parent in self.parents_of(merge):
+                before.update(self.held(parent))
             after = self.held(merge)
             out.extend(Touch(merge, path, "A", "0" * len(merge)) for path in sorted(after - before))
         return out
@@ -287,5 +290,8 @@ def branch_deleted(git: Git, base: str, numbers: frozenset[int]) -> dict[int, De
             touches = [Touch(commit, path, status, old, mode) for commit, _, files in log for status, path, old, mode in files]
             parents = {commit: above for commit, above, _ in log}
             return final_version(touches, parents, numbers, Starts([head], tip=head), lambda specs: local.objects(*specs))
+    except GitVersionError as exc:
+        # 取得しても直らないので、`git fetch` を案内しない
+        raise RequirementsError("precondition", str(exc)) from None
     except GitError as exc:
         raise RequirementsError("precondition", f"{exc}。`git fetch` で取得してから打ち直す") from None
