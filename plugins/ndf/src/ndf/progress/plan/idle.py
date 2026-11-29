@@ -23,7 +23,7 @@ from typing import Any, Optional
 import sqlalchemy as sa
 
 from ndf.adapters import github
-from ndf.adapters.git import Git
+from ndf.adapters.git import Git, mask_urls
 from ndf.contracts import limits, named_cap, result
 from ndf.core import issue_docs
 from ndf.progress import lane, model, store
@@ -220,10 +220,13 @@ def _reuse_seconds(warnings: list[str]) -> Optional[float]:
         return None
 
 
-def _fresh_enough(view: PlanView, events: Sequence[model.Event], now: datetime, warnings: list[str]) -> bool:
-    """最後の `idle_listed` の後に事象が無く、その取得の始まりから使い回しの秒を越えていないか（I20）。"""
+def _fresh_enough(view: PlanView, events: Sequence[model.Event], extra: Sequence[int], now: datetime, warnings: list[str]) -> bool:
+    """最後の `idle_listed` の後に事象が無く、渡されたマイルストーンをすべて読んでおり、取得の始まりから使い回しの秒を越えていないか（I20）。"""
     body = view.idle.listed
     if body is None or not events or view.idle.listed_seq != events[-1].seq:
+        return False
+    # 前の一覧で読んでいないマイルストーンを足されたら、その課題を入れるために作り直す
+    if not {int(m) for m in extra} <= {int(m) for m in body.get("milestones", ())}:
         return False
     within = _reuse_seconds(warnings)
     return within is not None and (now - datetime.fromisoformat(body["fetched_at"])).total_seconds() <= within
@@ -246,7 +249,7 @@ def _design_numbers(source: Source) -> set[int]:
     gh, git, base = source.gh, source.git, source.base
     done = git.fetch_branch(base.remote, base.branch)
     if done.returncode != 0:
-        raise Stop("work_stopped", f"基のブランチ {base.ref} の取得に失敗した（{done.stderr.strip()}）")
+        raise Stop("work_stopped", f"基のブランチ {base.ref} の取得に失敗した（{mask_urls(done.stderr.strip())}）")
     paths = git.run("ls-tree", "--name-only", base.ref, "issues/").splitlines()
     docs = {n for p in paths for n in issue_docs.design_issues(p.strip())}
     heads = [str(p["head"]["ref"]) for p in gh.pages(f"/repos/{gh.repo}/pulls", {"state": "open"})]
@@ -264,17 +267,21 @@ def _open_issues(gh: github.GitHub, milestone: int) -> list[IdleItem]:
     return out
 
 
-def _read_start(st: store.Store, pid: str, now: datetime, warnings: list[str]) -> tuple[Optional[dict[str, Any]], _Start]:
+def _read_start(
+    st: store.Store, pid: str, extra: Sequence[int], now: datetime, warnings: list[str]
+) -> tuple[Optional[dict[str, Any]], _Start]:
     """使い回せれば前の一覧の結果を、使い回せなければ取得の始まりを返す（排他の外で読む）。"""
     with store.transaction(st) as conn:
         view, events = lane.read_plan(conn, pid)
         rows = lane.folded(lane.read_lanes(conn, view))
     start = _Start(_ended_seq(events), events[-1].seq if events else 0, now.isoformat(), frozenset(_in_plan(rows)))
-    if not _fresh_enough(view, events, now, warnings):
+    if not _fresh_enough(view, events, extra, now, warnings):
         return None, start
     items = current(view, rows)
     metrics = {"plan_id": pid, "reused": True, "listed_at": view.idle.listed["listed_at"] if view.idle.listed else None}
-    out = result.result(TOOL, result.OK, f"一覧 {len(items)} 件。計画に変化が無いので前の一覧を使った", items=_items_out(items, view), metrics=metrics)
+    out = result.result(
+        TOOL, result.OK, f"一覧 {len(items)} 件。計画に変化が無いので前の一覧を使った", items=_items_out(items, view), metrics=metrics
+    )
     return out, start
 
 
@@ -292,7 +299,7 @@ def relist(st: store.Store, pid: str, source: Source, extra_milestones: Sequence
     """
     model.check_writer("plan", IDLE_LISTED, actor)
     warnings: list[str] = []
-    reused, start = _read_start(st, pid, now(), warnings)
+    reused, start = _read_start(st, pid, extra_milestones, now(), warnings)
     if reused is not None:
         return reused
     try:
@@ -314,7 +321,9 @@ def relist(st: store.Store, pid: str, source: Source, extra_milestones: Sequence
         "fetch_seq": start.fetch_seq,
         "fetched_at": start.fetched_at,
     }
-    return _record(st, pid, actor, body, {"milestones": milestones, "items": len(items), "found": len(found), "designed": len(designed)}, warnings)
+    return _record(
+        st, pid, actor, body, {"milestones": milestones, "items": len(items), "found": len(found), "designed": len(designed)}, warnings
+    )
 
 
 def _record(st: store.Store, pid: str, actor: str, body: dict[str, Any], counts: dict[str, Any], warnings: list[str]) -> dict[str, Any]:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -111,15 +112,16 @@ def _hub(fake: FakeHub) -> github.GitHub:
 class FakeGit:
     """取得と `git ls-tree` を回答する。`paths` は基のブランチの `issues/` のパス。"""
 
-    def __init__(self, paths: list[str], code: int = 0) -> None:
+    def __init__(self, paths: list[str], code: int = 0, stderr: str = "fatal: no remote") -> None:
         self.paths = paths
         self.code = code
+        self.stderr = stderr
         self.fetched: list[tuple[str, str]] = []
         self.listed: list[tuple[str, ...]] = []
 
     def fetch_branch(self, remote: str, name: str) -> subprocess.CompletedProcess:
         self.fetched.append((remote, name))
-        return subprocess.CompletedProcess(["git", "fetch"], self.code, "", "fatal: no remote" if self.code else "")
+        return subprocess.CompletedProcess(["git", "fetch"], self.code, "", self.stderr if self.code else "")
 
     def run(self, *args: str) -> str:
         self.listed.append(args)
@@ -315,6 +317,18 @@ def test_refresh_reuses_the_list_while_the_plan_is_unchanged_and_fresh(opened):
     assert len(git.fetched) == 3
 
 
+def test_refresh_rebuilds_when_a_milestone_not_read_before_is_added(opened):
+    pid = _plan(opened)
+    fake, git = _world()
+    clock = Clock()
+    first = _refresh(opened, pid, fake, git, clock, extra=(1,))
+    assert 3 not in _issues_of(first)
+    added = _refresh(opened, pid, fake, git, clock, extra=(1, 7))
+    assert added["metrics"]["reused"] is False and 3 in _issues_of(added) and len(git.fetched) == 2
+    # 読んだマイルストーンの一部だけなら使い回す
+    assert _refresh(opened, pid, fake, git, clock, extra=(7,))["metrics"]["reused"] is True
+
+
 def _plan_events(st, pid):
     with store.transaction(st) as conn:
         return lane.read_plan(conn, pid)
@@ -334,6 +348,14 @@ def test_refresh_stops_without_writing_when_github_or_the_fetch_fails(opened):
     assert out["status"] == "stopped" and out["cause"]["kind"] == "work_stopped"
     view, _ = _view(opened, pid)
     assert view.idle.listed is None
+
+
+def test_refresh_masks_the_remote_credentials_in_a_failed_fetch(opened):
+    pid = _plan(opened)
+    fake, _ = _world()
+    failing = FakeGit([], code=128, stderr="fatal: unable to access 'https://x-access-token:ghs_secret@github.com/o/r.git/'")
+    out = _refresh(opened, pid, fake, failing, extra=(1,))
+    assert out["status"] == "stopped" and "ghs_secret" not in json.dumps(out, ensure_ascii=False)
 
 
 def test_refresh_reads_the_base_through_the_configured_remote(opened):
@@ -459,6 +481,24 @@ def test_cli_refuses_set_and_refresh_from_anyone_but_the_organizer(repo, capsys,
     for argv in (["idle", "set", "p6", "--pin", "5", "--reason", "急ぐ"], ["idle", "refresh", "p6"]):
         code, out = _cli(capsys, *argv)
         assert out["cause"]["kind"] == "refused" and code == causes.exit_code("refused")
+
+
+def test_lanes_run_marks_itself_and_its_children_as_the_workflow(repo, capsys, monkeypatch):
+    # 印を消す後片付けを登録してから、起動の経路が置くかを見る
+    monkeypatch.setenv("NDF_LANES_RUN", "")
+    seen = []
+
+    def fake_advance(where, name, pol):
+        seen.append(plan_cli.caller_actor(os.environ))
+        return {"outcome": "completed", "launched": [], "failed": [], "errors": []}
+
+    monkeypatch.setattr(plan_cli.run, "advance", fake_advance)
+    code, _ = _cli(capsys, "run", "p6")
+    assert code == 0 and seen == ["workflow"] and os.environ["NDF_LANES_RUN"] == "p6"
+    monkeypatch.setattr(idle, "relist", lambda *a, **k: pytest.fail("書き手を確かめる前に作り直した"))
+    for argv in (["idle", "set", "p6", "--pin", "5", "--reason", "急ぐ"], ["idle", "refresh", "p6"]):
+        code, out = _cli(capsys, *argv)
+        assert out["cause"]["kind"] == "refused"
 
 
 def test_cli_lets_the_organizer_set_refresh_and_show(repo, capsys, monkeypatch):
