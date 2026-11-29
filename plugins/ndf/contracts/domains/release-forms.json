@@ -6,12 +6,12 @@
     "label": {"type": "string", "summary": "形の名前（承認資料に出す）"},
     "supported": {"type": "boolean", "summary": "release-steps が扱うか"},
     "why": {"type": "string", "summary": "扱わない理由と、扱う予定のバージョン（supported が偽の行だけ）", "optional": true},
-    "approve": {"type": "string", "summary": "本番ブランチへのマージで自動に反映される形が、承認の質問で問うマージと反映の文（設定に tag があり、本番の自動の届け先があるときだけ使う。#4795 の決定 1）", "optional": true},
+    "approve": {"type": "string", "summary": "本番ブランチへのマージで自動に反映される形が、承認の質問の「{マージ先} へマージして」の後に入れる反映の語（設定に tag があり、本番の自動の届け先があるときだけ使い、届く先の括弧が続く。#4795 の決定 1）", "optional": true},
     "pickup": {"type": "string", "summary": "マージやタグの後に利用者が自分で取りに行く経路（承認資料の届き方の行の最後に続ける。#4795 の決定 1）", "optional": true}
   },
   "rows": [
     {"id": "package-plugin", "label": "パッケージ・プラグイン", "supported": true, "pickup": "パッケージの登録先やマーケットプレイスから利用者が取得する"},
-    {"id": "service", "label": "サービス", "supported": true, "approve": "本番ブランチへマージして環境へ反映"},
+    {"id": "service", "label": "サービス", "supported": true, "approve": "環境へ反映"},
     {"id": "desktop", "label": "デスクトップアプリ", "supported": false, "why": "署名と公証の確認、自動更新の配信の確かめを release-steps が持たず、届いたことを確かめる手段が決まっていない。11.x で扱う"},
     {"id": "mobile", "label": "モバイルアプリ", "supported": true},
     {"id": "procedure", "label": "手順・設定", "supported": true},

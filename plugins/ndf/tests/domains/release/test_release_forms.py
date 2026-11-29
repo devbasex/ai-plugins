@@ -28,7 +28,8 @@ def test_table_rows_match_the_schema_enum() -> None:
 def test_supported_forms_return_their_row(name: str) -> None:
     form = forms_decide.form_of(name)
     assert form.id == name and form.supported
-    assert forms_decide.reach_line(form).startswith("- 届き方: ")
+    section = {"branches": {"base": "develop", "production": "main"}, "release": {"form": name}}
+    assert forms_decide.reach_line(forms_decide.facts_of(section, "main")).startswith(f"- 届き方: {form.label}: main へマージ")
 
 
 def test_only_service_has_approve_and_only_package_plugin_has_pickup_and_no_row_has_reach() -> None:
@@ -158,9 +159,12 @@ def test_4795_a_pull_to_another_branch_asks_only_that_merge() -> None:
         ({"tag": "v{version}"}, "main へマージし、タグを作って公開"),
         (
             {"form": "service", "tag": "v{version}", "github_release": True, "deliveries": AUTO},
-            "本番ブランチへマージして環境へ反映し、タグと GitHub Release を作る",
+            "main へマージして環境へ反映（届く先: main ブランチ（install.sh が取得）・GitHub Pages のインストーラ）し、タグと GitHub Release を作る",
         ),
-        ({"form": "service", "tag": "v{version}", "deliveries": AUTO}, "本番ブランチへマージして環境へ反映し、タグを作る"),
+        (
+            {"form": "service", "tag": "v{version}", "deliveries": AUTO},
+            "main へマージして環境へ反映（届く先: main ブランチ（install.sh が取得）・GitHub Pages のインストーラ）し、タグを作る",
+        ),
         ({"form": "service", "tag": "v{version}", "github_release": True}, "main へマージし、タグと GitHub Release を作る"),
         (
             {"form": "service", "tag": "v{version}", "github_release": True, "deliveries": [PORTAL]},
@@ -185,6 +189,23 @@ def test_4795_combinations_outside_condition_3(kw, want) -> None:
     assert _op(**kw) == want
 
 
+def test_4795_a_tagged_service_names_the_branch_and_each_production_target() -> None:
+    """r1-3: タグ付きの service でも、実際の本番のブランチ名と設定の target を問い、届け先が違えば質問も変わる。"""
+    tokyo = {"target": "本番（東京）", "kind": "auto", "trigger": "deploy.yml", "branch": "release", "channel": "production"}
+    osaka = {**tokyo, "target": "本番（大阪）"}
+    section = {"base": "develop", "production": "release"}
+    got = [
+        forms_decide.operation(
+            forms_decide.facts_of({"branches": section, "release": {"form": "service", "tag": "v{version}", "deliveries": rows}}, "release")
+        )
+        for rows in ([tokyo], [tokyo, osaka])
+    ]
+    assert got == [
+        "release へマージして環境へ反映（届く先: 本番（東京））し、タグを作る",
+        "release へマージして環境へ反映（届く先: 本番（東京）・本番（大阪））し、タグを作る",
+    ]
+
+
 @pytest.mark.parametrize(
     ("kw", "want"),
     [
@@ -196,7 +217,7 @@ def test_4795_combinations_outside_condition_3(kw, want) -> None:
         ),
         (
             {"form": "service", "tag": "v{version}", "github_release": True, "deliveries": [AUTO[0], PORTAL]},
-            "本番ブランチへマージして環境へ反映し、タグと GitHub Release を作り、マージの後に手動で届ける（届け先: 社内ポータル）",
+            "main へマージして環境へ反映（届く先: main ブランチ（install.sh が取得））し、タグと GitHub Release を作り、マージの後に手動で届ける（届け先: 社内ポータル）",
         ),
         (
             {"deliveries": [AUTO[0], PORTAL]},

@@ -144,7 +144,7 @@ def test_collect_current_behavior(tmp_path: Path) -> None:
         (changes_decide.Change("kit", ("tools/kit/a.py",), ()),),
         (),
         git_sandbox.sh(work, "rev-parse", "origin/develop").strip(),
-        forms_decide.form_of("package-plugin"),
+        forms_decide.facts_of(STRATEGY.section, "main"),
         True,
     )
     assert hub.requests == []

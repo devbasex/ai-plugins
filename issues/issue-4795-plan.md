@@ -40,7 +40,7 @@
 ### Task 3: 承認資料の届き方と「マージ先:」「設定の版:」の行
 
 - **対象ファイル:** `src/ndf/domains/release/forms_decide.py`（`reach_line`）・`src/ndf/domains/release/materials_decide.py`・`src/ndf/domains/release/assemble.py`・`src/ndf/core/release_approval.py`（新設。この時点では `MaterialFixed`・`material_fixed` だけ）・`src/ndf/domains/docrebuild/gate.py`（`material_mismatch`）・`tests/domains/release/test_release_materials.py`
-- **変更内容:** 資料の届き方の行を質問と同じ承認の事実から組み、「マージ先:」「設定の版:」と、PR 自身が配布の設定を変えるときの変更前と変更後の行を書く。`assemble.collect` は手元の設定でなく照会の応答から材料を集める。`gate` は読み手役の前に資料の 3 行を照らす
+- **変更内容:** 資料の届き方の行を質問と同じ承認の事実から組む切り替え（`reach_line(f: ApprovalFacts)` と `materials_decide.Facts.approval`）は、列 `reach` を消す Task 2 の単位で同時に済ませた（消した時点で資料からタグと GitHub Release の作成が消えないようにするため。この時点の `assemble.collect` は手元の設定とリリースの PR のマージ先から事実を組む）。このタスクでは「マージ先:」「設定の版:」と、PR 自身が配布の設定を変えるときの変更前と変更後の行を書く。`assemble.collect` は手元の設定でなく照会の応答から材料を集める。`gate` は読み手役の前に資料の 3 行を照らす
 - **満たす受け入れ条件:** 1・2・3
 - **進め方:** テスト設計の「I2（設定の取得元）」「版上げ PR の資料（`assemble`）」「PR 自身が配布の設定を変える」の行の試験を先に書く → 通す最小実装 → 整理
 
@@ -145,7 +145,7 @@
 | --- | --- | --- |
 | 実装の前（プレリファクタリング） | しない | 触るファイルで最も大きいのは `progress/command.py` 1,000 行・`adapters/github.py` 994 行・`progress/run.py` 988 行で、#436 の 3,706 行の 1 ファイルのような集中は無い。同じファイルを触るタスクが最も多いのは `adapters/github.py`・`trail.py`・`release/cli.py` の各 3〜4 / 14（約 2〜3 割）。テストは `adapters.github` を 56 ファイル・886 件、`progress.command` を 24 ファイル・481 件、`core.merge_approval` を 8 ファイル・114 件、`records.reading` を 6 ファイル・115 件が覆う。新しい責務は新設のモジュール（`core/release_approval.py`・`core/release_config.py`・`core/merge_method.py`・`ci_queue.py`・`dispatch.py`・`dispatch_decide.py`）へ置く設計で、既存の大きいファイルへは積まない |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
-| スプリントの終わり（cross-refactoring） | `adapters/github.py`（Task 7・9・11 が GitHub の読み書きを足す）、`release/cli.py` と `trail.py`（Task 4・5・6・9・10・11 が引数と結果の組み立てを足す）、`ci_queue.py` と `dispatch.py` の待ちのループ（どちらも `adapters/ci.poll` を使う同じ形の処理） | 複数の単位が同じファイルに同じ形の処理を足すため、単位をまたぐ重複が出やすい |
+| スプリントの終わり（cross-refactoring） | `adapters/github.py`（Task 7・9・11 が GitHub の読み書きを足す）、`release/cli.py` と `trail.py`（Task 4・5・6・9・10・11 が引数と結果の組み立てを足す）、`ci_queue.py` と `dispatch.py` の待ちのループ（どちらも `adapters/ci.poll` を使う同じ形の処理）、`pull_view` と `release_config.read_pair` を 1 回の GraphQL にまとめられるか（設計書の「決定 2」の費用の比較の代わりの案 (a)） | 複数の単位が同じファイルに同じ形の処理を足すため、単位をまたぐ重複が出やすい。`read_pair` の呼び出し元は Task 2・3・5・7・10 にまたがり、全部がそろってから応答の形を 1 つに決めるため |
 
 ## リスクと対処
 

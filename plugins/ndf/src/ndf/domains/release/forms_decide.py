@@ -55,11 +55,6 @@ def form_of(name: str) -> Form:
     return form
 
 
-def reach_line(form: Form) -> str:
-    """承認資料の届き方の 1 行（受け取り方 `pickup` を持たない形は形の名前だけ）。"""
-    return f"- 届き方: {form.label}: {form.pickup}" if form.pickup else f"- 届き方: {form.label}"
-
-
 class Delivery(NamedTuple):
     """設定の届け先（`release.deliveries`）の 1 行のうち、承認資料に載せるもの。"""
 
@@ -138,12 +133,25 @@ def operation(f: ApprovalFacts) -> str:
 
 
 def _merge_part(f: ApprovalFacts) -> str:
-    """並べる順の 1（マージと自動の反映）。形の approve は、tag があり自動の届け先があるときだけ使う。"""
-    if f.tag is not None and f.form.approve and f.automatic:
-        return f.form.approve
-    if f.automatic:
-        return f"{f.base} へマージ（届く先: {'・'.join(d.target for d in f.automatic)}）"
-    return f"{f.base} へマージ"
+    """並べる順の 1（マージと自動の反映）。形の approve は、tag があり自動の届け先があるときだけ「へマージして」の後に入れる。
+
+    マージ先と自動の届け先はいつも文に入れる。固定の文だけでは、どのブランチへのマージがどの環境への反映を始めるかを
+    承認する人が質問から読めないためである（#4795 の r1-3）。"""
+    if not f.automatic:
+        return f"{f.base} へマージ"
+    targets = "・".join(d.target for d in f.automatic)
+    if f.tag is not None and f.form.approve:
+        return f"{f.base} へマージして{f.form.approve}（届く先: {targets}）"
+    return f"{f.base} へマージ（届く先: {targets}）"
+
+
+def reach_line(f: ApprovalFacts) -> str:
+    """承認資料の届き方の 1 行「- 届き方: {表示名}: {操作}。{受け取り方}」（`pickup` が無ければ「。」以下を付けない）。
+
+    操作は質問と同じ `operation` で組む。資料と質問が別の文になると、承認する人がタグと GitHub Release の作成を資料から
+    読めなくなるためである（#4795 の決定 1）。"""
+    text = f"- 届き方: {f.form.label}: {operation(f)}"
+    return f"{text}。{f.form.pickup}" if f.form.pickup else text
 
 
 def _tag_part(f: ApprovalFacts, followed: bool) -> str:

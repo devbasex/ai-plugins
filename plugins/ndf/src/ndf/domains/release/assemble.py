@@ -353,7 +353,7 @@ def _facts(root: Path, hub: GitHub, target: Target, setting: _Setting, until: st
         tuple(change_list),
         tuple(changes_decide.instruction_changes(paths)),
         repo_git.rev_parse(until),
-        setting.form,
+        forms_decide.facts_of(setting.strategy.section, target.pr_base),
         setting.versioned,
         forms_decide.deliveries_of(_deliveries(setting.strategy), target.channel),
     )

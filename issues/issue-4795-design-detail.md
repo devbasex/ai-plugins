@@ -86,7 +86,7 @@ plugins/ndf/
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| 列 `approve` | 設定値 | `contracts/domains/release-forms.json` | `service` の行だけ「本番ブランチへマージして環境へ反映」。ほかの行は持たない |
+| 列 `approve` | 設定値 | `contracts/domains/release-forms.json` | `service` の行だけ「環境へ反映」（「{マージ先} へマージして」の後に入れ、届く先の括弧を続ける）。ほかの行は持たない |
 | 列 `pickup` | 設定値 | 同上 | `package-plugin` の行だけ「パッケージの登録先やマーケットプレイスから利用者が取得する」 |
 | 古い文面の 5 行 | 設定値 | `contracts/domains/release-forms-legacy.json` | 設計文書の「古い形の承認を引き継ぐ条件」の表のとおり。列は `form`・`text`・`tag`（真偽）・`github_release`（真偽）・`deliveries`（`any`・`automatic`・`manual`） |
 | `retry`・`reopen`・`requeue` | 閾値 | `contracts/limits/release.dispatch-retry.json` | どれも 1 |
@@ -121,7 +121,7 @@ plugins/ndf/
   - 事前条件: `section` は `branch_strategy.load` が検証したセクションの辞書である
   - 事後条件: `form` が設定に無い・表に無い・扱わない形なら `FormUnsupported` を送出する。`automatic` と `manual` は、本番のチャネルに当たる届け先（`reaches(row, "production")`）を `kind` で分けたもので、設定の並びを保つ
 - `operation`
-  - 事後条件: `base != production` なら「{base} へマージ」だけを返す。それ以外は「並べる順」の 1〜3 を「し、」でつなぐ。1 は `tag` があり `approve` を持ち `automatic` があるときだけ `approve`、それ以外で `automatic` があれば「{base} へマージ（届く先: {target を・で並べたもの}）」、無ければ「{base} へマージ」。2 は `tag` があるときだけで、`package-plugin` は「…を作って公開」、ほかは「…を作る」。後ろに 3 が続けば語尾を「作り」「公開し」にする。3 は `manual` があるときだけ
+  - 事後条件: `base != production` なら「{base} へマージ」だけを返す。それ以外は「並べる順」の 1〜3 を「し、」でつなぐ。1 は `tag` があり `approve` を持ち `automatic` があるときだけ「{base} へマージして{approve}（届く先: {target を・で並べたもの}）」、それ以外で `automatic` があれば「{base} へマージ（届く先: {target を・で並べたもの}）」、無ければ「{base} へマージ」。2 は `tag` があるときだけで、`package-plugin` は「…を作って公開」、ほかは「…を作る」。後ろに 3 が続けば語尾を「作り」「公開し」にする。3 は `manual` があるときだけ
   - 同じ引数から同じ文字列を返す（`gate_questions` の約束を保つ）
 - `legacy_reach_matches`
   - 事後条件: 形の行の文が古い文面の表の行と 1 字も違わず一致し、その行の `tag`・`github_release` が今の事実と一致し、届け先の行の集まり（`delivery_line` で組んだもの）が順を問わず一致するときだけ真。マージ先が本番でなければ偽
@@ -139,7 +139,7 @@ plugins/ndf/
 | --- | --- | --- |
 | `operation` | `base` が本番でない | `develop へマージ` |
 | `operation` | `package-plugin`・`tag` あり・`github_release` 真・自動 2 行 | `main へマージ（届く先: main ブランチ（install.sh が取得）・GitHub Pages のインストーラ）し、タグと GitHub Release を作って公開` |
-| `operation` | `service`・`tag` あり・自動あり・手動あり | `本番ブランチへマージして環境へ反映し、タグと GitHub Release を作り、マージの後に手動で届ける（届け先: 社内ポータル）` |
+| `operation` | `service`・`tag` あり・自動あり・手動あり | `main へマージして環境へ反映（届く先: 本番環境）し、タグと GitHub Release を作り、マージの後に手動で届ける（届け先: 社内ポータル）` |
 | `operation` | `tag` が `null`（`github_release` によらない）・自動なし・手動なし | `main へマージ` |
 
 ### 既存の部品の再利用

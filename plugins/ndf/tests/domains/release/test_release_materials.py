@@ -48,7 +48,13 @@ def _facts(
     versioned: bool = True,
 ) -> materials_decide.Facts:
     planned = (version_decide.Planned("kit", "1.2.3", "1.2.4", SINCE),) if versioned else ()
-    return materials_decide.Facts("production", planned, pulls, changes, instructions, "c" * 40, forms_decide.form_of(form), versioned)
+    approval = _approval(form)
+    return materials_decide.Facts("production", planned, pulls, changes, instructions, "c" * 40, approval, versioned)
+
+
+def _approval(form: str = "package-plugin", **release) -> forms_decide.ApprovalFacts:
+    section = {"branches": {"base": "develop", "production": "main"}, "release": {"form": form, **release}}
+    return forms_decide.facts_of(section, "main")
 
 
 def test_issue_2655_check_results_come_from_each_pull() -> None:
@@ -83,7 +89,7 @@ def test_issue_2601_3110_material_sections() -> None:
 def test_issue_3615_materials_show_reach_versions_and_since() -> None:
     """承認資料に届き方の行と、単位ごとの「前 → 次」と範囲の起点が出る。"""
     text = materials_decide.render(_facts((), ()))
-    assert forms_decide.reach_line(forms_decide.form_of("package-plugin")) in text
+    assert forms_decide.reach_line(_approval()) in text
     assert f"- kit: 1.2.3 → 1.2.4（範囲の起点 {SINCE[:12]}）" in text
 
 
@@ -91,7 +97,16 @@ def test_issue_3615_materials_without_a_version_have_no_version_section() -> Non
     """バージョンを持たない設定（保存先 none）では「バージョン」のセクションを出さず、届き方は出す。"""
     text = materials_decide.render(_facts((), (), form="document", versioned=False))
     assert "## バージョン" not in text and "## 届き方" in text
-    assert forms_decide.reach_line(forms_decide.form_of("document")) in text
+    assert forms_decide.reach_line(_approval("document")) in text
+
+
+def test_4795_r1_1_materials_of_a_tagged_plugin_keep_the_tag_and_release() -> None:
+    """r1-1: タグと GitHub Release を作る設定の package-plugin では、資料の届き方に質問と同じ操作と取得の経路が出る。"""
+    approval = _approval(tag="v{version}", github_release=True)
+    facts = _facts((), ())._replace(approval=approval)
+    line = "- 届き方: パッケージ・プラグイン: main へマージし、タグと GitHub Release を作って公開。パッケージの登録先やマーケットプレイスから利用者が取得する"
+    assert forms_decide.reach_line(approval) == line and line in materials_decide.render(facts)
+    assert "タグ" not in forms_decide.reach_line(_approval())
 
 
 def test_issue_3615_materials_show_the_deliveries_of_the_channel() -> None:
