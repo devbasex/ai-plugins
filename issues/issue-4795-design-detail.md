@@ -501,7 +501,7 @@ plugins/ndf/
 | `resume` | 写しをまた書けない | REST の失敗が続く | `write_answer_row` | 正本を残して止める | `stopped`、`outputs.merge_approval: failed`、`next` 無し。理由に正本が残ることと写しを補うコマンドを書く | 自動では打ち直さない。原因を直した後に理由のコマンドか `present` から続ける |
 | `answer` | キューから外せない | 外す変更（GraphQL）の失敗 | `dequeue_recorded` | 正本を残し、写しの投稿を試みてから止める | `stopped`、`outputs.dequeue: failed`、`next` に却下への `--resume`（写しも失敗していれば、同じ `--resume` が両方を補う） | `--resume` を 1 回打つ |
 | `answer`・`resume` | 外す意図か結果の記録だけを書けない | REST の失敗 | `dequeue_recorded` の `record` | 外す変更の結果で決める。記録の失敗だけでは止めない | `outputs.dequeue` は外す変更の結果（`removed` など）。理由に記録を書けなかったことを書く。写しが書けていれば `next` を返さない | 外された項目の承認のコマンドは自動では入れ直さない。そのマージのコマンドを打ち直せばキューへ入れ直せる |
-| `resume` | キューから外せない（写しの投稿も失敗した場合を含む） | 外す変更（GraphQL）の失敗が続く | `dequeue_recorded` | 正本を残して止める | `stopped`、`outputs.dequeue: failed`、`next` 無し。理由に、PR がキューに残っている（マージされうる）こと、外す処理の失敗の内容、原因を直した後に打つ `answer --resume <元の回答のコメントの ID>` を書く。写しも失敗していれば `outputs.merge_approval: failed` を併せて返す | 自動では打ち直さない。会話のセッションは理由を利用者へ伝え、原因を直した後に理由のコマンドを 1 回打つ |
+| `resume` | キューから外せない（写しの投稿も失敗した場合を含む） | 外す変更（GraphQL）の失敗が続く | `dequeue_recorded` | 正本を残して止める | `stopped`、`outputs.dequeue: failed`、`next` 無し。理由に、PR がキューに残っている（マージされうる）こと、外す処理の失敗の内容、原因を直した後に打つ `answer --resume <元の回答のコメントの ID>` を書く。失敗の種類を `outputs.dequeue_cause`（`transient`・`permission`・`other`。`result.schema.json` の列挙に足す）で返す。`GitHubError` の HTTP の状態が 401・403 か、GraphQL のエラーの種類が権限の不足なら `permission`、通信の失敗・5xx なら `transient`、それ以外は `other` とする。写しも失敗していれば `outputs.merge_approval: failed` を併せて返す | CLI は続けて打ち直さない。`transient` なら、会話のセッションが GitHub の稼働状況で復旧を確かめた後に、理由のコマンドを 1 回打つ（設計文書の手順 4 の表）。`permission`・`other` は利用者へ戻す |
 | `answer`・`resume` | 外す前にマージされた | キューが先に完了した | `Dequeued.merged` | 止める（`TrailError`） | 理由にマージコミットの SHA | 戻せない。利用者へ伝える |
 
 ### 処理の手順
@@ -548,7 +548,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `cmd_present`（`test_trail.py`） | 処理の手順の表の 5 行の出力が `result.schema.json` と `result.answer_errors` を満たす | `--reask` で新しいコメントを書かない | 資料が古いと `TrailError` |
 | `answer`（`test_trail.py`） | 承認で正本と写しが 1 件ずつ。却下で、偽の GitHub に届く要求の順が「正本の投稿 → 読み直し → 外す意図の投稿 → 照会 → 外す → 結果の投稿 → 写しの投稿」 | 再送で正本が増えない。却下の読み直しの後、外す変更の前に承認 B のコマンドが PR を入れ直す順で、外した結果の記録が残り、B の待ちが 1 回だけ入れ直す | 照合・書き手・先の回答・MVV 判定の後の変化・写しの失敗・外せないの各行。却下で外す意図の投稿だけが失敗する偽の GitHub でも、外す変更が届いて `outputs.dequeue: removed` を返し、理由に記録の失敗が載り、`--resume` を返さない |
-| `resume` | 写しだけを 1 件書く | 2 回目で `already` | 打ち直しの間の却下で `TrailError`。後の承認があると `superseded`。写しの投稿の失敗では `next` を返さない。外す処理だけが失敗しても `next` を返さない（`answer` の外す処理の失敗から `--resume` を打ち、そこでも失敗させる順で、`--resume` が 1 回だけ打たれる）。写しと外す処理の両方を失敗させると、`next` 無しで `merge_approval`・`dequeue` の両方が `failed` になる |
+| `resume` | 写しだけを 1 件書く | 2 回目で `already` | 打ち直しの間の却下で `TrailError`。後の承認があると `superseded`。写しの投稿の失敗では `next` を返さない。外す処理だけが失敗しても `next` を返さない（`answer` の外す処理の失敗から `--resume` を打ち、そこでも失敗させる順で、`--resume` が 1 回だけ打たれる）。写しと外す処理の両方を失敗させると、`next` 無しで `merge_approval`・`dequeue` の両方が `failed` になる。外す変更が 502 で失敗すると `dequeue_cause: transient`、403 で失敗すると `permission` を返す |
 | `judge`（`test_release_approval.py`） | 4 行が同じ利用者の承認を数える | 3 行を持つ MVV 判定を提示の ID なしで数える | 設定の版・主体・マージ先が違えば数えず、`stale` を返す |
 
 ## workflow の起動と待ち（`release-steps dispatch-merge`）
