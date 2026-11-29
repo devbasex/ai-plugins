@@ -87,9 +87,12 @@ def trail_writer(strategy: Strategy, merged_by_human: bool) -> str:
 
 
 class Read(NamedTuple):
+    """PR・判定・提示と、判定に使ったコメントの一覧（`comments`。写しの有無を確かめる呼び手が読み直さずに使う）。"""
+
     pull: Pull
     judgment: approval_decide.Judgment
     presented: tuple[approval_decide.Presentation, ...] = ()
+    comments: tuple[Authored, ...] = ()
 
 
 def material_digest(material: str) -> str:
@@ -141,7 +144,7 @@ def judged(hub: GitHub, pull: Pull, human_only: bool = False, found: Optional[Se
     comments = [(c.author, c.body, _counts(hub, c, human_only)) for c in found]
     shown = _with_ids(approval_decide.presentations((c.author, c.body, not c.edited and hub.trusts(c)) for c in found), found)
     trails = _with_ids(approval_decide.trails(comments), found)
-    return Read(pull, approval_decide.judge(trails, shown, pull.head_sha), tuple(shown))
+    return Read(pull, approval_decide.judge(trails, shown, pull.head_sha), tuple(shown), tuple(found))
 
 
 def user_judgment_at(hub: GitHub, number: int, sha: str) -> approval_decide.Judgment | None:
@@ -177,7 +180,7 @@ def present(hub: GitHub, number: int, material: str, strategy: Optional[Strategy
     merger = route_decide.merger_of(strategy, pull.base_ref, pull.head_ref) if strategy is not None else None
     latest = approval_decide.latest_presentation(got.presented, pull.head_sha)
     if got.judgment.state in approval_decide.ANSWERS and latest is not None and latest.material == sha:
-        missing = merger == Merger.NDF_CI_MERGE and _copy_missing(hub, pull, got.judgment.trail)
+        missing = merger == Merger.NDF_CI_MERGE and _copy_missing(hub, pull, got.judgment.trail, got.comments)
         return Presented(pull.head_sha, False, got.judgment, merger, pull.base_ref, missing)
     shown = approval_decide.material_head(material)
     if shown != pull.head_sha:
@@ -197,16 +200,17 @@ def _reaches(hub: GitHub, pull: Pull) -> bool:
     return release_config.pair_reaches(release_config.read_pair(hub, pull.number, pull.base_ref, pull.head_sha), hub.repo)
 
 
-def _copy_missing(hub: GitHub, pull: Pull, answered: Optional[approval_decide.Trail]) -> bool:
+def _copy_missing(hub: GitHub, pull: Pull, answered: Optional[approval_decide.Trail], found: Sequence[Authored]) -> bool:
     """既にある利用者の回答 `answered` について、I4 が写しを求め、その写しが欠けているか。token の利用者が書いた回答だけを見る
-    （別のアカウントの回答から作った写しは `ndf ci merge` が数えない）。"""
+    （別のアカウントの回答から作った写しは `ndf ci merge` が数えない）。写しは判定に使ったコメントの一覧 `found` から探す
+    （PR のコメントを読み直さない）。"""
     viewer = hub.viewer()
     if answered is None or answered.by != USER_BY or answered.comment_id <= 0 or answered.author_id != viewer.account_id:
         return False
     if answered.answer == approval_decide.APPROVED and not _reaches(hub, pull):
         return False
     record = merge_approval.copy_record(answered.comment_id)
-    return not any(r.record_id == record for r in merge_approval.counted_rows(hub.comments(pull.number), viewer))
+    return not any(r.record_id == record for r in merge_approval.counted_rows(found, viewer))
 
 
 class Shown(NamedTuple):
@@ -269,12 +273,13 @@ def _copying(hub: GitHub, pull: Pull) -> _Copying:
     return _Copying(_viewer(hub, pull.number), _reaches(hub, pull))
 
 
-def _write_copy(hub: GitHub, pull: Pull, value: str, origin: int, copying: _Copying, resumed: bool) -> str:
-    """SSOT `origin` から写しを書く。投稿に失敗したら `CopyFailed`（SSOT は残す）。"""
+def _write_copy(hub: GitHub, pull: Pull, value: str, origin: int, copying: _Copying, resumed: bool, seen: Sequence[Authored]) -> str:
+    """SSOT `origin` から写しを書く。既にある写しは、読んだばかりのコメントの一覧 `seen` から探す（PR のコメントを読み直さない）。
+    投稿に失敗したら `CopyFailed`（SSOT は残す）。"""
     target = merge_approval.MergeTarget(hub.repo, pull.number, pull.base_ref, pull.head_sha)
     row = merge_approval.MergeRow(value, USER_BY, target, copying.reaches, merge_approval.copy_record(origin), origin)
     try:
-        return merge_approval.write_answer_row(hub, row, copying.viewer, copying.reaches)
+        return merge_approval.write_answer_row(hub, row, copying.viewer, copying.reaches, seen)
     except GitHubError as exc:
         redo = f"ndf release-steps answer --repo {hub.repo} --pr {pull.number} --resume {origin} --by user"
         detail = (
@@ -321,7 +326,7 @@ def answer(hub: GitHub, number: int, value: str, by: str, presented: Shown, stra
         return Answered(after.judgment, merge_approval.NOT_REQUIRED, posted.comment_id, merger, pull.base_ref)
     if after.judgment.trail is None or after.judgment.trail.comment_id != posted.comment_id:
         raise TrailError(f"#{number} にこの回答を問うた後に別の回答が記録された。present を打ち直して今の回答を確かめる")
-    copied = _write_copy(hub, pull, value, posted.comment_id, plan, resumed=False)
+    copied = _write_copy(hub, pull, value, posted.comment_id, plan, resumed=False, seen=after.comments)
     return Answered(after.judgment, copied, posted.comment_id, merger, pull.base_ref)
 
 
@@ -349,7 +354,7 @@ def resume(hub: GitHub, number: int, origin: int, by: str, strategy: Strategy) -
             f"#{number} の元の回答（コメント {origin}）は、今の HEAD {pull.head_sha[:12]} への最新の提示への有効な最新の回答でない"
             "（その後に回答か提示があった）。present を打ち直して今の回答を確かめる"
         )
-    copied = _write_copy(hub, pull, trail.answer, origin, _Copying(viewer, _reaches(hub, pull)), resumed=True)
+    copied = _write_copy(hub, pull, trail.answer, origin, _Copying(viewer, _reaches(hub, pull)), resumed=True, seen=found)
     return Answered(got.judgment, copied, origin, merger, pull.base_ref)
 
 
