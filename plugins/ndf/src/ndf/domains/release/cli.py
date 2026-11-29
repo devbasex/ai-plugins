@@ -36,7 +36,8 @@ from ndf.adapters import git as git_mod
 from ndf.adapters import github as github_mod
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_kinds
-from ndf.core import branch_strategy, merge_approval
+from ndf.core import branch_strategy, merge_approval, requirements_history
+from ndf.core.requirements_decide import RequirementsError
 from ndf.domains.release import (
     acceptance_record,
     acceptance_record_decide,
@@ -329,14 +330,31 @@ def cmd_record(args: argparse.Namespace) -> dict:
     return result.result(TOOL, result.OK, detail, [w.item() for w in written], outputs=outputs)
 
 
+def _release_reader(args: argparse.Namespace, repo: str) -> acceptance_record.ReadDocs:
+    """本番へ入れた要求仕様書を `--root` の作業場所の git で読む関数（訂正の読み比べに使う。要求仕様書の失敗は `precondition`）。"""
+
+    def read(m: acceptance_record_decide.AcceptanceMap, numbers: frozenset[int]) -> list[Any]:
+        git = git_mod.Git(Path(args.root))
+        try:
+            return requirements_history.release_docs(
+                git, _remote_name(args), m.as_json(), numbers, repo, acceptance_record_decide.oldest_base(m)
+            )
+        except RequirementsError as exc:
+            raise acceptance_record_decide.AcceptanceError(f"本番へ入れた要求仕様書を読めない: {exc.detail}") from None
+
+    return read
+
+
 def cmd_record_acceptance(args: argparse.Namespace) -> dict:
     given = acceptance_record.given_of(args)
-    state, made, url = acceptance_record.record_acceptance(_hub(args), given, record.require_trusted_writer)
+    hub = _hub(args)
+    state, made, url = acceptance_record.record_acceptance(hub, given, record.require_trusted_writer, _release_reader(args, hub.repo))
     issues = acceptance_record_decide.map_issues(made)
     items: list[dict[str, Any]] = [{"kind": "pull", "number": given.pr, "result": state}]
     if url:
         items.append({"kind": "comment", "url": url})
-        detail = f"#{given.pr} へ値 {given.version} の対応の記録を書いた（Issue {len(issues)} 件・含めた PR {len(made.runs)} 本）"
+        what = "対応の記録の訂正" if given.reason is not None else "対応の記録"
+        detail = f"#{given.pr} へ値 {given.version} の{what}を書いた（Issue {len(issues)} 件・含めた PR {len(made.runs)} 本）"
     else:
         detail = f"#{given.pr} に値 {given.version} の有効な対応の記録が既にあり、書かなかった"
     return result.result(TOOL, result.OK, detail, items)

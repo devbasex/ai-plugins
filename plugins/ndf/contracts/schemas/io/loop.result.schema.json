@@ -228,7 +228,22 @@
           },
           "run": {
             "type": "string",
-            "description": "記録を読んだ実行を指す値（acceptance show）"
+            "description": "記録を読んだ実行を指す値（acceptance show。--release で実行が無いか値が空なら空）"
+          },
+          "pr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "区分を読んだ実行の PR。その Issue の実行が無ければ null（acceptance show --release）"
+          },
+          "body": {
+            "type": "string",
+            "description": "本番へ入れた要求仕様書の本文（acceptance show --release。--out のときは body_path）"
+          },
+          "body_path": {
+            "type": "string",
+            "description": "本文を書いたファイル（acceptance show --release --out）"
           },
           "checks": {
             "type": "array",
@@ -269,7 +284,6 @@
               "type": "object",
               "additionalProperties": false,
               "required": [
-                "number",
                 "kind",
                 "digest",
                 "reason"
@@ -277,7 +291,7 @@
               "properties": {
                 "number": {
                   "type": "integer",
-                  "description": "表に書かれた番号"
+                  "description": "表に書かれた番号（show --release の対応の記録のコピーは番号を持たない）"
                 },
                 "kind": {
                   "type": "string",

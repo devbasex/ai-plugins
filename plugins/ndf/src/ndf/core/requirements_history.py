@@ -9,15 +9,22 @@ squash マージと確定仕様化で要求仕様書はツリーから消える�
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import posixpath
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any, NamedTuple, Optional, TypeVar
 
-from ndf.adapters.git import REGULAR_MODES, Git, GitError
+from ndf import contracts
+from ndf.adapters.git import REGULAR_MODES, Git, GitError, LogEntry, mask_urls
 from ndf.core import issue_docs
-from ndf.core.requirements_decide import RequirementsError
+from ndf.core.requirements_decide import Doc, RequirementsError, parse_doc
 
+# 結果 JSON の `source` の値。並びはスキーマの列挙のとおりで、最後の `release` はリリースで本番へ入れた内容の読み出しが使う
+SOURCES: tuple[str, ...] = tuple(
+    contracts.load_json("schemas/io/records.result.schema.json")["properties"]["items"]["items"]["properties"]["source"]["enum"]
+)
+RELEASE = SOURCES[-1]
 # 要求仕様書を置くディレクトリ
 _FOLDER = posixpath.dirname(issue_docs.requirements_path(1))
 
@@ -322,42 +329,153 @@ def branch_deleted_reading(
     git を読めない・履歴が浅いときは `RequirementsError("precondition")`。`also`・`after` が送る `RequirementsError` はそのまま通す。
     HEAD が `base` と同じコミットなら削除を探す範囲は空なので、履歴を読まず、浅い履歴でも止まらない（`also` の指定だけを読む）。
     """
-    try:
+    with _git_stops():
         shallow, objects, head = git.history_start()
         same = head == base
         if shallow and not same:
-            raise RequirementsError("precondition", "履歴が浅いので消えた要求仕様書を探せない。`git fetch --unshallow` の後で打ち直す")
-        with git.isolated(objects, len(head)) as local, local.object_reader() as reader:
+            raise _shallow()
+        with git.isolated(objects, len(head)) as local:
             log = [] if same else local.name_status_log([head], [base])
-            # 照会の番号のパスだけを 1 回で絞り、削除の記録の有無と最終版の選択の両方に使う。`Touch` は絞った変更だけに作る
-            wanted = _paths(numbers)
-            files = _within(((commit, f) for commit, _, changed in log for f in changed), wanted, lambda item: item[1][1])
-            touches = [Touch(commit, path, status, old, mode) for commit, (status, path, old, mode) in files]
-            removed = {t.path for t in touches if t.status == "D"}
-            rest = frozenset(n for path, n in wanted.items() if path not in removed)
-            extra = list(dict.fromkeys(also(local, rest))) if rest else []
-            parents = {commit: above for commit, above, _ in log}
-            read: dict[str, Optional[tuple[str, Any]]] = {}
+            return _read_history(local, log, numbers, Starts([head], tip=head), also, after)
 
-            def objects_with_extra(specs: Sequence[str]) -> list[Optional[tuple[str, Any]]]:
-                asked = set(specs)
-                names = [*specs, *(name for name in extra if name not in asked)]
-                got = reader(*names)
-                read.update(zip(names, got))
-                return got[: len(specs)]
 
-            history = _History(touches, parents, numbers, objects_with_extra, head)
-            deleted = _choose(history, numbers, Starts([head], tip=head))
-            # 削除の記録が無い番号の指定は `also` で組み立て済みなので、`after` には渡さない
-            left = numbers - deleted.keys() - rest
-            later = list(dict.fromkeys(after(local, frozenset(left)))) if left else []
-            # 履歴の本文を読まなかった（読む候補が無かった）ときは、`also` の指定もここで読む
-            more = [name for name in dict.fromkeys([*extra, *later]) if name not in read]
-            read.update(zip(more, reader(*more)))
-            return deleted, read
+def _read_history(
+    local: Git,
+    log: Sequence[LogEntry],
+    numbers: frozenset[int],
+    starts: Starts,
+    also: Callable[[Git, frozenset[int]], Sequence[str]],
+    after: Callable[[Git, frozenset[int]], Sequence[str]],
+) -> tuple[dict[int, Deleted], dict[str, Optional[tuple[str, Any]]]]:
+    """`log`（`name_status_log` の結果）から番号ごとの最終版を選び、`also`・`after` の指定と一緒に `cat-file` の起動 1 回以下で読む。
+
+    `branch_deleted_reading` と `release_docs` が共有する。引数の意味は `branch_deleted_reading` と同じ。
+    """
+    with local.object_reader() as reader:
+        # 照会の番号のパスだけを 1 回で絞り、削除の記録の有無と最終版の選択の両方に使う。`Touch` は絞った変更だけに作る
+        wanted = _paths(numbers)
+        files = _within(((commit, f) for commit, _, changed in log for f in changed), wanted, lambda item: item[1][1])
+        touches = [Touch(commit, path, status, old, mode) for commit, (status, path, old, mode) in files]
+        removed = {t.path for t in touches if t.status == "D"}
+        rest = frozenset(n for path, n in wanted.items() if path not in removed)
+        extra = list(dict.fromkeys(also(local, rest))) if rest else []
+        parents = {commit: above for commit, above, _ in log}
+        read: dict[str, Optional[tuple[str, Any]]] = {}
+
+        def objects_with_extra(specs: Sequence[str]) -> list[Optional[tuple[str, Any]]]:
+            asked = set(specs)
+            names = [*specs, *(name for name in extra if name not in asked)]
+            got = reader(*names)
+            read.update(zip(names, got))
+            return got[: len(specs)]
+
+        history = _History(touches, parents, numbers, objects_with_extra, starts.tip)
+        deleted = _choose(history, numbers, starts)
+        # 削除の記録が無い番号の指定は `also` で組み立て済みなので、`after` には渡さない
+        left = numbers - deleted.keys() - rest
+        later = list(dict.fromkeys(after(local, frozenset(left)))) if left else []
+        # 履歴の本文を読まなかった（読む候補が無かった）ときは、`also` の指定もここで読む
+        more = [name for name in dict.fromkeys([*extra, *later]) if name not in read]
+        read.update(zip(more, reader(*more)))
+        return deleted, read
+
+
+def _shallow() -> RequirementsError:
+    return RequirementsError("precondition", "履歴が浅いので消えた要求仕様書を探せない。`git fetch --unshallow` の後で打ち直す")
+
+
+@contextlib.contextmanager
+def _git_stops() -> Iterator[None]:
+    """git の失敗を `precondition` にする。"""
+    try:
+        yield
     except GitError as exc:
         # 古い git（`--diff-merges=remerge` を受けない）は見分けない（決定 13）。取得しても直らないので、先にバージョンを確かめさせる
         raise RequirementsError(
             "precondition",
             f"{exc}。`git --version` が 2.36 より前なら git を 2.36 以上へ更新し、そうでなければ `git fetch` で取得してから打ち直す",
         ) from None
+
+
+class _Shas(NamedTuple):
+    """対応の記録の SHA。`heads` は PR の head（`release_head` と `runs` の `head`）、`starts` は `git log` の始点、`oldest` は最も古く
+    マージされた PR の `base`（無ければ None）。"""
+
+    commit: str
+    heads: tuple[str, ...]
+    starts: tuple[str, ...]
+    oldest: Optional[str]
+
+
+def _shas(mapping: Mapping[str, Any], oldest: Optional[str]) -> _Shas:
+    """対応の記録（`acceptance` の JSON）から、読み出しに使う SHA を取り出す。"""
+    runs = mapping["runs"]
+    release_head = mapping["release_head"] if "release_head" in mapping and mapping["release_head"] else None
+    heads: tuple[str, ...] = tuple(dict.fromkeys([*([release_head] if release_head else []), *(str(r["head"]) for r in runs)]))
+    starts: tuple[str, ...] = tuple(dict.fromkeys([str(mapping["commit"]), *heads, *(str(r["base"]) for r in runs)]))
+    return _Shas(mapping["commit"], heads, starts, oldest)
+
+
+def release_docs(git: Git, remote: str, mapping: Mapping[str, Any], numbers: frozenset[int], repo: str, oldest: Optional[str]) -> list[Doc]:
+    """対応の記録 `mapping`（`acceptance` の JSON）の本番へ入れたコミットと PR の head から、本番へ入れた要求仕様書を番号の順に返す。
+
+    履歴は、最も古くマージされた PR の `base`（`oldest`。呼び出し元が記録から選ぶ。無ければ None）より後を読む。
+
+    本番へ入れたコミットのツリーにあればその内容、確定仕様化で消えていれば PR の head の履歴（無ければ本番へ入れたコミットの
+    履歴）の削除直前の内容を返す。どちらにも無い番号は返さない（呼び出し元が番号の差で扱う）。手元に無い SHA だけを、SHA を
+    指定した `git fetch` 1 回で取得し、取得できなければ `precondition`。git の起動は、有無の確かめ・取得・`git log`・ツリーの
+    一覧・内容の読み出しの各 1 回以下で、PR と Issue の数によらない。手元のブランチとベースブランチは読まない。
+    """
+    if not numbers:
+        return []
+    shas = _shas(mapping, oldest)
+    paths = [issue_docs.requirements_path(n) for n in sorted(numbers)]
+    with _git_stops():
+        shallow, objects, _ = git.history_start()
+        if shallow:
+            raise _shallow()
+        with git.isolated(objects, len(shas.commit)) as local:
+            _fetch_lacking(git, local, remote, shas.starts)
+            listed = {path: (mode, object_id) for mode, _, object_id, path in local.tree_entries(shas.commit, *paths)}
+            log = local.name_status_log(shas.starts, [shas.oldest] if shas.oldest else [])
+            in_tree = [object_id for mode, object_id in listed.values() if mode in REGULAR_MODES]
+            starts = Starts(shas.heads, (shas.commit,), shas.commit)
+            deleted, read = _read_history(local, log, numbers, starts, lambda _l, _r: in_tree, lambda _l, _r: in_tree)
+    return _release_found(shas.commit, numbers, listed, deleted, read, repo)
+
+
+def _fetch_lacking(git: Git, local: Git, remote: str, shas: Sequence[str]) -> None:
+    """`shas` のうち手元に無いものだけを、SHA を指定した 1 回の `git fetch` で取得する。取得できなければ `precondition`。"""
+    lacking = local.missing_objects(shas)
+    if not lacking:
+        return
+    done = git.fetch_commits(remote, sorted(lacking))
+    if done.returncode != 0:
+        detail = f"記録のコミット {'・'.join(sorted(lacking))} を {remote} から取得できない: {mask_urls(done.stderr.strip())}"
+        raise RequirementsError("precondition", f"{detail}。取得できる環境で打ち直す")
+
+
+def _release_found(
+    commit: str,
+    numbers: frozenset[int],
+    listed: Mapping[str, tuple[str, str]],
+    deleted: Mapping[int, Deleted],
+    read: Mapping[str, Optional[tuple[str, Any]]],
+    repo: str,
+) -> list[Doc]:
+    """`release_docs` の番号ごとの `Doc`。ツリーにあればツリーの内容、無ければ消えた最終版。"""
+    out = []
+    for number in sorted(numbers):
+        path = issue_docs.requirements_path(number)
+        if path in listed:
+            mode, object_id = listed[path]
+            if mode not in REGULAR_MODES:
+                raise _not_regular(path, commit)
+            got = read.get(object_id)
+            if got is None or got[0] != "blob":
+                raise RequirementsError("precondition", f"コミット {commit} の {path} の内容が手元に無い。`git fetch` の後で打ち直す")
+            out.append(parse_doc(path, got[1], source=RELEASE, commit=commit, repo=repo))
+        elif number in deleted:
+            gone = deleted[number]
+            out.append(parse_doc(gone.path, gone.raw, source=RELEASE, commit=gone.commit, repo=repo))
+    return out

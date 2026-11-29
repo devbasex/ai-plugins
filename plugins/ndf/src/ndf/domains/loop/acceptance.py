@@ -3,6 +3,7 @@
     ndf loop acceptance record  --issue <N> --run <実行を指す値> --criteria-digest <条件一覧のハッシュ値>
                                 [--pre-merge '<条件の番号>=<手段>']... [--post-release <条件の番号>]...
     ndf loop acceptance show    --issue <N>... --run <実行を指す値>
+    ndf loop acceptance show    --issue <N>... --release <記録の PR> --version <値> [--unit <単位>] --records <records の出力> [--out <ディレクトリ>]
     ndf loop acceptance check   --issue <N>... --run <実行を指す値> [--mode <モード>]
                                 [--criteria '<Issue>:<条件の番号>']... [--criteria-digest '<Issue>:<条件一覧のハッシュ値>']... | --no-criteria
     ndf loop acceptance new-run
@@ -13,6 +14,7 @@
   Issue ごとのロックの中で読み・書き・読み直し、消されていれば上限まで当て直す（`ndf.core.issue_body.rewrite`）
 - check: 記録の無い条件が残れば、条件ごとの欠け（gaps）を付けて incomplete で止まる。`--criteria` に組のある Issue は
   その条件だけを照らし、その Issue の `--criteria-digest` が要る。`--no-criteria` と `--mode legacy-refactor` は何も読まずに ok
+- show --release: 本番へ入れた要求仕様書と、リリースの対応の記録のコピーの区分を返す（`acceptance_release.show_release`）
 - new-run: 手で作業する担当のための、実行を指す値を発行する（打つたびに違う値）
 
 本文の読み書きは打った場所（`--cwd`）のリモートの GitHub に対して行う。規則は `acceptance_decide` が持つ。
@@ -35,6 +37,8 @@ from ndf.core import branch_strategy, issue_body, requirements_docs
 from ndf.core.plan import inputs_decide as inputs
 from ndf.core.requirements_decide import DIGEST_CHARS, Criterion, Doc, RequirementsError, needs_requirements
 from ndf.domains.loop import acceptance_decide as acc
+from ndf.domains.loop import acceptance_release
+from ndf.domains.records import requirements_cmd
 
 # 結果の tool は親のサブコマンド `ndf loop` の名前
 TOOL = cli.tool_of(f"{__package__}.cli")
@@ -42,8 +46,6 @@ TOOL = cli.tool_of(f"{__package__}.cli")
 REAPPLY = "loop.acceptance-reapply"
 # 実行を指す値と条件一覧のハッシュ値の形
 _HEX = re.compile(rf"[0-9a-f]{{{DIGEST_CHARS}}}")
-# 数えない行の理由
-_STALE = "条件の文が変わった（行の条件のハッシュ値が今の条件と合わない）"
 
 
 def _hub(cwd: Path) -> github.GitHub:
@@ -198,32 +200,17 @@ def _record(a: argparse.Namespace) -> dict[str, Any]:
 
 
 def _show(a: argparse.Namespace) -> dict[str, Any]:
+    if a.release is not None:
+        return acceptance_release.show_release(a)
     _check_run(a.run)
     try:
         docs = find_docs(a.cwd, a.issue, a.base)
     except RequirementsError as exc:
         return _doc_stop(exc)
     bodies = read_bodies(a.cwd, a.issue)
-    items = [_doc_item(doc, inputs.read_tables(bodies[n]).get((a.run, doc.path)), a.run) for n, doc in docs.items()]
+    items = [acc.doc_item(doc, inputs.read_tables(bodies[n]).get((a.run, doc.path)), a.run) for n, doc in docs.items()]
     counted = sum(len(i["checks"]) for i in items)
     return result.result(TOOL, result.OK, f"要求仕様書 {len(items)} 本・実行 {a.run} の記録 {counted} 件", items)
-
-
-def _doc_item(doc: Doc, table: Optional[inputs.RunTable], run: str) -> dict[str, Any]:
-    """要求仕様書 1 本の、読むコマンドと同じ要素と、数えた記録（`checks`）・数えない行（`skipped`）。"""
-    checks = inputs.counted(table, _digest_pairs(doc.criteria))
-    current = {c.digest for c in doc.criteria}
-    stale = [row for row in table.rows if row.version not in current] if table is not None else []
-    return {
-        "path": doc.path,
-        "source": doc.source,
-        "commit": doc.commit,
-        "issue": doc.issue,
-        "criteria_digest": doc.criteria_digest,
-        "run": run,
-        "checks": [{"number": n, "kind": c.kind, "means": c.means, "digest": c.version} for n, c in sorted(checks.items())],
-        "skipped": [{"number": r.number, "kind": r.kind, "digest": r.version, "reason": _STALE} for r in stale],
-    }
 
 
 def _issue_pair(flag: str, v: str, issues: list[int], value: re.Pattern[str]) -> tuple[int, str]:
@@ -328,9 +315,14 @@ def add_parsers(sub: Any) -> None:
     )
     r.add_argument("--pre-merge", action="append", default=[], help="'<条件の番号>=<手段（テスト名・実行したコマンド）>'")
     r.add_argument("--post-release", action="append", type=int, default=[], help="リリースの後でしか確かめられない条件の番号")
-    s = inner.add_parser("show", help="本文の記録を読む")
+    s = inner.add_parser("show", help="本文の記録か、本番へ入れた内容の対応の記録を読む")
     s.set_defaults(handler=_show)
     s.add_argument("--issue", action="append", type=int, required=True, help="読む Issue（繰り返せる）")
+    where = s.add_mutually_exclusive_group(required=True)
+    where.add_argument("--run", help="実行を指す値（12 桁の 16 進）。Issue の本文の表を読む")
+    requirements_cmd.add_release_options(s, where, "その対応の記録のコピーと本番へ入れた要求仕様書を読む")
+    s.add_argument("--records", default=None, help="--release と一緒に、直前に保存した release-steps records の出力のファイル")
+    s.add_argument("--out", type=Path, default=None, help="--release で読んだ要求仕様書の本文の出力先ディレクトリ（権限は 0600）")
     c = inner.add_parser("check", help="記録の無い受け入れ条件があれば incomplete で止まる")
     c.set_defaults(handler=_check)
     c.add_argument("--issue", action="append", type=int, required=True, help="照らす Issue（繰り返せる）")
@@ -346,7 +338,8 @@ def add_parsers(sub: Any) -> None:
         help="受け入れ条件を持たないレビュー単位では、記録を確認せずに ok を返す。--criteria と同時には指定できない",
     )
     for name in ("record", "show", "check"):
-        inner.choices[name].add_argument("--run", required=True, help="実行を指す値（12 桁の 16 進）")
+        if name != "show":
+            inner.choices[name].add_argument("--run", required=True, help="実行を指す値（12 桁の 16 進）")
         inner.choices[name].add_argument(
             "--base", default=None, help="要求仕様書を読む起点のベースブランチ（既定は設定のスプリントの PR のマージ先）"
         )

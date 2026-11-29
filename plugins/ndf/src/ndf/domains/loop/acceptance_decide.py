@@ -12,10 +12,13 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterable, Mapping, Sequence
-from typing import NamedTuple, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf.core.plan import inputs_decide as inputs
-from ndf.core.requirements_decide import DIGEST_CHARS, Criterion
+from ndf.core.requirements_decide import DIGEST_CHARS, Criterion, Doc
+
+# 数えない行の理由
+STALE = "条件の文が変わった（行の条件のハッシュ値が今の条件と合わない）"
 
 # リリース後の行の手段の欄
 NO_MEANS = "—"
@@ -155,3 +158,20 @@ def without_tables(
             left.append(key)
     removed = {i for start, end in drop for i in range(start, end)}
     return "\n".join(line for i, line in enumerate(lines) if i not in removed), left
+
+
+def doc_item(doc: Doc, table: Optional[inputs.RunTable], run: str) -> dict[str, Any]:
+    """要求仕様書 1 本の、読むコマンドと同じ要素と、数えた記録（`checks`）・数えない行（`skipped`）。"""
+    checks = inputs.counted(table, [(c.number, c.digest) for c in doc.criteria])
+    current = {c.digest for c in doc.criteria}
+    stale = [row for row in table.rows if row.version not in current] if table is not None else []
+    return {
+        "path": doc.path,
+        "source": doc.source,
+        "commit": doc.commit,
+        "issue": doc.issue,
+        "criteria_digest": doc.criteria_digest,
+        "run": run,
+        "checks": [{"number": n, "kind": c.kind, "means": c.means, "digest": c.version} for n, c in sorted(checks.items())],
+        "skipped": [{"number": r.number, "kind": r.kind, "digest": r.version, "reason": STALE} for r in stale],
+    }

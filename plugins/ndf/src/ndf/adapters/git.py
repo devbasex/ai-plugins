@@ -645,6 +645,23 @@ class Git:
         if batch is not None:
             batch.close()
 
+    def missing_objects(self, specs: Sequence[str]) -> frozenset[str]:
+        """`git cat-file --batch-check` 1 回で、`specs`（`<コミット>:<パス>` か id）のうち `missing` と返るものの集合を返す。
+
+        親子のパスを一緒に渡しても、指定ごとに判定する（`ls-tree` と違い、親が出力から消えない）。`specs` が空なら起動しない。
+        """
+        if not specs:
+            return frozenset()
+        raw = self.run_bytes("cat-file", "--batch-check", stdin="".join(f"{s}\n" for s in specs).encode("utf-8", "surrogateescape"))
+        lines = raw.decode("utf-8", "surrogateescape").split("\n")
+        return frozenset(spec for spec, line in zip(specs, lines) if line == f"{spec} missing")
+
+    def fetch_commits(self, remote: str, shas: Sequence[str]) -> Completed:
+        """`shas`（完全な SHA）を refspec に渡した 1 回の `git fetch`。ブランチの名前と `refs/pull/` を使わない。結果はそのまま返す。"""
+        if not shas or not all(_OBJECT_ID.fullmatch(sha) for sha in shas):
+            raise ValueError(f"完全な SHA でない: {list(shas)!r}")
+        return self.fetch(remote, *shas)
+
     def blobs(self, *names: str) -> list[Optional[bytes]]:
         """blob の元のバイト列を、何件でも git を 1 回だけ起動して `names` の順に返す。無い・blob でないものは None。"""
         return [got[1] if got is not None and got[0] == "blob" else None for got in self.objects(*names)]

@@ -551,6 +551,10 @@
         "--unit": {
           "type": "string",
           "description": "リリースの単位の名前（単位が 2 つ以上のときだけ）"
+        },
+        "--reason": {
+          "type": "string",
+          "description": "有効な対応の記録を訂正する理由（訂正の記録を追記し、元の記録は残す）"
         }
       },
       "required": [

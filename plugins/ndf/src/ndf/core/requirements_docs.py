@@ -16,16 +16,13 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf import contracts
 from ndf.adapters.git import REGULAR_MODES, Git, GitError
 from ndf.contracts import worker_paths
 from ndf.core import issue_docs, requirements_history
-from ndf.core.requirements_decide import Doc, Lookup, RequirementsError, parse_doc
+from ndf.core.requirements_decide import Doc, Lookup, RequirementsError, missing_gaps, parse_doc
 
-# 結果 JSON の `source` の値。並びはスキーマの列挙のとおりで、最後の `release` はリリースしたバージョンの読み出しが使う
-SOURCES: tuple[str, ...] = tuple(
-    contracts.load_json("schemas/io/records.result.schema.json")["properties"]["items"]["items"]["properties"]["source"]["enum"]
-)
+# 結果 JSON の `source` の値（`requirements_history.SOURCES`）
+SOURCES = requirements_history.SOURCES
 _WORKTREE, _HISTORY, _TREE = SOURCES[:3]
 # 要求仕様書を置くディレクトリ
 _FOLDER = posixpath.dirname(issue_docs.requirements_path(1))
@@ -253,7 +250,7 @@ def find(numbers: Sequence[int], **kw: Any) -> list[Doc]:
     got = lookup(numbers, **kw)
     if got.missing:
         reason = "要求仕様書が無い"
-        gaps = [{"kind": "requirements", "name": f"#{n}", "reason": reason} for n in got.missing]
+        gaps = missing_gaps(got.missing, reason)
         listed = "・".join(f"#{n}" for n in got.missing)
         raise RequirementsError("incomplete", f"{reason}（{listed}）。要求仕様書を書いて打ち直す", gaps)
     return [got.docs[n] for n in dict.fromkeys(numbers)]

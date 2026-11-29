@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Sequence
-from typing import NamedTuple, Optional
+from collections.abc import Iterable, Sequence
+from typing import Any, NamedTuple, Optional
 
 from ndf.core import issue_docs
 from ndf.core.plan import inputs_decide
@@ -33,6 +33,11 @@ class Criterion(NamedTuple):
     number: int
     text: str
     digest: str
+
+
+def missing_gaps(numbers: Iterable[int], reason: str) -> list[dict[str, Any]]:
+    """要求仕様書が無い番号ごとの欠け（結果 JSON の gaps の 1 件）。"""
+    return [{"kind": "requirements", "name": f"#{n}", "reason": reason} for n in numbers]
 
 
 class Doc(NamedTuple):

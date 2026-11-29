@@ -220,7 +220,7 @@ def test_stamp_refuses_a_huge_span_by_the_number_of_criteria_without_expanding_i
     (tmp_path / PLAN).write_text(_plan("1〜999999999999"), encoding="utf-8")
     doc = rd.parse_doc(REQ, _doc().encode("utf-8"), source="worktree", commit=None, repo="o/r")
     monkeypatch.setattr(requirements_cmd.requirements_docs, "find", lambda numbers, **kw: [doc])
-    with pytest.raises(requirements_cmd._Stop) as e:
+    with pytest.raises(requirements_cmd.Stop) as e:
         requirements_cmd.stamp_plan(tmp_path, PLAN, git=Git(tmp_path), repo="o/r", base="main", remote="origin")
     assert e.value.kind == "invalid"
     assert (tmp_path / PLAN).read_text(encoding="utf-8") == _plan("1〜999999999999")
@@ -363,5 +363,49 @@ def test_remote_head_reads_only_the_branch_of_the_same_name(repo: Path, tmp_path
     assert requirements_cmd.remote_head(git, str(bare), "feat/x") is None
     git_sandbox.sh(repo, "push", "-q", str(bare), "HEAD:refs/heads/feat/x")
     assert requirements_cmd.remote_head(git, str(bare), "feat/x") == head
-    with pytest.raises(requirements_cmd._Stop):
+    with pytest.raises(requirements_cmd.Stop):
         requirements_cmd.remote_head(git, str(tmp_path / "none"), "feat/x")
+
+
+class _Hub:
+    """対応の記録のコメントだけを返す GitHub の代わり。"""
+
+    repo = "o/r"
+
+    def __init__(self, bodies: list[str]) -> None:
+        from ndf.adapters.github import Authored
+
+        self.items = [Authored("octocat", "OWNER", b) for b in bodies]
+
+    def comments(self, number: int):
+        return list(self.items)
+
+    def trusts(self, authored) -> bool:
+        return True
+
+
+def _acceptance(commit: str, head: str, base: str) -> str:
+    from ndf.domains.release import acceptance_record_decide as ard
+
+    run = ard.RunEntry(21, head, base, "2026-11-01T00:00:00Z", (7,), "5d1c9e0a44b7", "standard", ())
+    m = ard.AcceptanceMap(commit, None, None, (run,), {}, "1.0.0", None)
+    return ard.render_acceptance(m._replace(targets=ard.first_targets(m)), 30)
+
+
+def test_show_with_release_reads_the_version_deleted_after_release(
+    repo: Path, capsys, last_result, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = git_sandbox.sh(repo, "rev-parse", "HEAD", strip=True)
+    kept = _commit(repo, "add")
+    (repo / REQ).unlink()
+    gone = _commit(repo, "spec")
+    monkeypatch.setattr(requirements_cmd, "hub_of", lambda repo_name: _Hub([_acceptance(gone, gone, base)]))
+    # 作業場所と起点のツリーには無いが、確定仕様化の前の内容を記録の SHA から読む。設定も --base も要らない
+    code, got = _run(capsys, last_result, repo, "show", "--issue", "7", "--release", "30", "--version", "1.0.0")
+    assert code == 0
+    (item,) = got["items"]
+    assert (item["source"], item["commit"], item["body"]) == ("release", kept, _doc())
+    code, got = _run(capsys, last_result, repo, "show", "--issue", "7", "--release", "30", "--version", "9.9.9")
+    assert (code != 0, got["cause"]["kind"]) == (True, "precondition")
+    code, got = _run(capsys, last_result, repo, "show", "--issue", "7", "--release", "30")
+    assert (code != 0, got["cause"]["kind"]) == (True, "invalid")
