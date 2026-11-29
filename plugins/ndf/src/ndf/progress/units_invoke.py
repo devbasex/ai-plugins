@@ -195,11 +195,12 @@ def _fetched_tip(g: Git, remote: str, branch: str) -> Optional[tuple[str, str]]:
         head, tip = g.commits_of("HEAD", f"refs/remotes/{remote}/{branch}")
         return head, tip
     try:
-        if g.remote_head(remote, branch) is None:
-            return None
+        found: Optional[str] = g.remote_head(remote, branch)
         why = ""
     except GitError as exc:
-        why = str(exc)
+        found, why = "", str(exc)
+    if found is None:
+        return None
     raise UnitsStopped("precondition", f"{remote} の {branch} を取得できない: {mask_urls(fetched.stderr.strip()) or why}")
 
 
