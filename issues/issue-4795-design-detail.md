@@ -208,12 +208,13 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `Facts` | `domains/release/materials_decide.py` | 変更 | `NamedTuple(channel, planned, pulls, changes, instructions, head, versioned, approval: ApprovalFacts, config_oid: str, before: Optional[str] = None)` | `form`・`deliveries` を `approval` にまとめ、設定の版と、マージ先の設定で組んだ変更前の {操作} を持つ |
 | `render` | 同上 | 変更 | `(facts: Facts) -> str` | HEAD の行の後に「マージ先:」「設定の版:」の行を書き、届き方を `reach_line(facts.approval)` で書く。`before` があれば「- 配布の設定の変更:」の行を足す |
-| `collect` | `domains/release/assemble.py` | 変更 | `(root: Path, hub: GitHub, target: Target, strategy: Strategy, config: ConfigPair) -> materials_decide.Facts` | 届き方の材料を `config` の HEAD の設定から、マージ先と設定の版を `config` のマージ先から取る |
+| `collect` | `domains/release/assemble.py` | 変更 | `(root: Path, hub: GitHub, target: Target, strategy: Strategy, config: ConfigPair \| BaseConfig) -> materials_decide.Facts` | 届き方の材料を HEAD の設定から、マージ先と設定の版をマージ先の設定から取る。既にある PR では `config`（`ConfigPair`）の両側から、PR を作る前の集計では手元で固定したコミットの設定と `config`（`BaseConfig`）から取る |
 
 - `collect`
-  - 事前条件: `config` は資料の HEAD と同じ HEAD で読んだ照会の応答である（`assemble` では組み立てとコミットの後の PR の HEAD）
+  - 事前条件: 既にある PR の資料（`--pr` を渡した `materials`。リリース方式を問わない）と `assemble` では、`config` は資料の HEAD と同じ HEAD で読んだ照会の応答（`ConfigPair`）である。`assemble` では、検査を通ったコミットを push した後の PR の HEAD で読む
+  - 事前条件: PR を作る前の集計（`--pr` を渡さない `release_branch`・`trunk`・`merge_base_branch` の `materials`）では、HEAD は手元で固定した未公開のコミットで、GitHub の照会では読めない。`config` はマージ先の設定と先端の SHA だけを読んだ `BaseConfig` で、HEAD の設定は手元のコミットから git の 1 回の起動で読む
   - 事後条件: 2 つのリリースの設定が違い（`release_differs`）、HEAD がマージ先の先端を含まなければ `TrailError`
-  - 副作用: 2 つの設定が違うときだけ比較の GET を 1 回（`GitHub.compare_contains`）
+  - 副作用: 2 つの設定が違うときだけ、HEAD がマージ先の先端を含むかを 1 回確かめる。`ConfigPair` では比較の GET（`GitHub.compare_contains`）、`BaseConfig` では手元の Git（`merge-base --is-ancestor`）を使う。比較の API は GitHub にある HEAD しか比べられないためである。`BaseConfig` の先端の SHA が手元に無ければ、含まないとして止まる
 
 ### 異常系の処理
 
@@ -418,6 +419,8 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `ConfigPair` | `core/release_config.py` | 新設 | `NamedTuple(base: FileAt, head: FileAt, pull: PullState, default_branch: str, strict_protected: bool)` | 1 回の応答から取った 2 つの設定と PR の状態 |
 | `PullState` | 同上 | 新設 | `NamedTuple(number, base_ref, head_ref, head_sha, merged, in_queue, merged_at, enqueued_at: Optional[str])` | 照会で読んだ PR の状態 |
+| `BaseConfig` | 同上 | 新設 | `NamedTuple(base: FileAt, base_ref: str, tip_sha: str)` | PR を作る前の集計で読む、マージ先の設定と先端の SHA。PR がまだ無いので HEAD の設定と PR の状態を持たない |
+| `read_base` | 同上 | 新設 | `(hub: GitHub, base_ref: str) -> BaseConfig` | `branch_file_with` にマージ先の先端の oid を別名で載せ、マージ先の `.ndf/project.json` と先端の SHA を 1 回で読む |
 | `read_pair` | 同上 | 新設 | `(hub: GitHub, number: int, base_ref: str, head_sha: str) -> ConfigPair` | `branch_file_with` に HEAD の `.ndf/project.json`・PR の状態・既定のブランチ・従来の保護の `requiresStrictStatusChecks` を別名で載せて 1 回で読む。返すのは、応答の PR の状態と、その状態の `base_ref`・`head_sha` で読んだ設定の本文の組だけである |
 | `PairMoved` | 同上 | 新設 | `class PairMoved(GitHubError)` | 照会に使った `base_ref`・`head_sha` が、同じ応答の PR の状態と違った |
 | `reaches_production` | 同上 | 新設 | `(pair: ConfigPair, repo: str) -> bool` | マージ先と HEAD の両方の設定を `production_merge.judge` で判定し、どちらかが反映されるなら真 |

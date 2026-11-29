@@ -516,12 +516,13 @@ graph TD
 - 2 つのリリースの設定が同じなら、質問と資料は今の設計のとおりで変わらない
 - 違うときは、質問の {操作} と届き方の行を HEAD の設定から組み、資料に「- 配布の設定の変更: この PR はマージ後の操作を変える（変更前: {マージ先の設定での操作}。変更後: {HEAD の設定での操作}）」の行を足す。承認する人は、変更後の操作を承認の対象として読む
 - 違ううえに、PR の HEAD がマージ先の今の先端を含まないときは、資料を組まずに `TrailError` で止まり、PR をマージ先に追いつかせることを返す。マージ先でも設定が変わっていると、マージした後の設定は HEAD の設定とも一致しないためである。含むかは比較の API（`GET /compare/{マージ先}...{HEAD}`）1 回で見る。この照会は、2 つの設定が違うときだけ打つ
+  - 比較の API は、GitHub にある HEAD（既にある PR の HEAD と、push の後の `assemble` の版上げのコミット）にだけ使う。PR を作る前の `materials` の HEAD は手元で固定した未公開のコミットで、GitHub では比べられない。この場合は、マージ先の設定と先端の SHA を照会で読み、手元の HEAD がその SHA を含むかを Git（`merge-base --is-ancestor`）で確かめる。手元にその SHA が無ければ、含まないとして同じく止まる
 
 **扱う PR**: `release-steps present` が提示するのは、`materials_decide.render` が組んだ資料だけである。この設計の資料は、HEAD・「マージ先:」・「設定の版:」の行を持つ。資料を組むコマンドは 2 つある。
 
 | 資料を組むコマンド | 使う場面 | `present` への渡し方 |
 | --- | --- | --- |
-| `release-steps materials` | 版上げ PR の外で資料を作り直すとき（提示の後に設定やマージ先が変わったときなど） | `--material <ファイル>` |
+| `release-steps materials` | 版上げ PR の外で資料を作り直すとき（提示の後に設定やマージ先が変わったときなど）。既にある PR の資料を作り直すときは、リリース方式を問わず `--pr <PR 番号>` を渡し、その PR の今の HEAD とマージ先を読む。`--pr` を渡さないと PR を作る前の集計になり、版上げ PR の今の HEAD を読まない | `--material <ファイル>` |
 | `release-steps assemble` | ai-plugins の正式版を出す通常の手順。版上げ PR を作り、その本文に資料を書く | `ndf document-rebuild gate` が出した最終の資料（`outputs.material.path`）を `--material <ファイル>` で渡す |
 
 - 版上げ PR では、`assemble` が作った資料を出発点にする。`assemble` も、`materials` と同じく「設定の取得元」の表の規則で、届き方の行（PR の HEAD の設定）と「マージ先:」「設定の版:」の行（マージ先の設定）を組む
@@ -1080,7 +1081,7 @@ graph TD
    | --- | --- | --- |
    | `answer` が `outputs.merge_approval: failed` | 写しだけが欠けている | 結果の `next`（写しを補うコマンド）に `--by user` を足して打ち、手順 3 |
    | `ndf ci merge` が承認待ち（終了コード 10） | 写しが欠けているか、その間に提示か回答が変わった | 同じ資料で手順 1 の `present` を打ち直し、手順 1 の表で分ける。写しだけが欠けていれば写しを補うコマンドが返り、提示か回答が変わっていれば新しく提示した `GATE` が返る |
-   | `ndf ci merge` が `approval_stale`、CD の判定が承認待ち、`answer`・`answer --resume` が提示の 4 行の照合で `TrailError`、`present` が資料の行の照合で `TrailError` | HEAD・マージ先・設定の版のどれかが変わった | 今の対象で資料と質問を作り直す（`release-steps materials` を今と同じ引数に `--out <ファイル>` を添えて打ち、`ndf document-rebuild gate` で質問を組む）。作り直した資料を `present --material <ファイル>` で提示し、手順 2 で回答を取り直す |
+   | `ndf ci merge` が `approval_stale`、CD の判定が承認待ち、`answer`・`answer --resume` が提示の 4 行の照合で `TrailError`、`present` が資料の行の照合で `TrailError` | HEAD・マージ先・設定の版のどれかが変わった | 今の対象で資料と質問を作り直す（`release-steps materials` を今と同じ引数に、止まった PR の番号の `--pr <PR 番号>` と `--out <ファイル>` を添えて打ち、`ndf document-rebuild gate` で質問を組む）。作り直した資料を `present --material <ファイル>` で提示し、手順 2 で回答を取り直す |
    | `answer` が提示の書き手の違いで `TrailError` | 提示を別のアカウントが書いた | マージを打つ token と同じアカウントで、同じ資料の `present` を打ち直す（新しく提示され、手順 2） |
    | `answer` が「問うた後に別の回答が記録された」で `TrailError` | 結果を受け取れなかった回答を再送する間に、利用者が別の回答を記録した | 同じ資料で手順 1 の `present` を打ち直し、記録済みの回答（`outputs.state`）を利用者に伝える。利用者が回答を改めるときは `present --reask` の `routes` で手順 2 |
    | `answer`（却下）がキューから外せずに `TrailError` で、`next` がある | 却下は記録した。PR がキューに残っている | 結果の `next`（却下への `answer --resume`）に `--by user` を足して打つ |
