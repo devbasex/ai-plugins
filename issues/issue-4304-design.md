@@ -1,0 +1,434 @@
+# 並列の計画: オーガナイザーが問うている間も不調の間も、レーンの進行管理が機械で進む（#4304）
+
+これまで、並列の計画では、回答の返送・触る場所の付け替え・まとめたリリースの組み立て・耐久ワークフローの起動し直しを、オーガナイザーのセッションが手で打っていたため、オーガナイザーが利用者へ問うている間と不調の間は、どのレーンの進行管理も止まっていた（ [要求仕様](./issue-4304-requirements.md) ）。この設計では、手順の決まった進行管理を、計画を進める耐久ワークフロー（`ndf lanes run`）と `ndf lanes` のコマンドへ移し、オーガナイザーには利用者との会話・承認ゲートの質問・計画の変更の受け付けだけを残す。この設計では、耐久ワークフローが落ちたときとプラグインのバージョンが上がったときは、見守りプロセス（`ndf lanes keep`）が起動し直すようにする。比べた案は決定の記録（ [issue-4304-design-decisions.md](./issue-4304-design-decisions.md) ）に、調べた標準と製品は末尾の「外部の調査」にある。
+
+## 今の姿
+
+何が起きたか・目的・受け入れ条件は要求仕様（ [issue-4304-requirements.md](./issue-4304-requirements.md) 、正は #4304 の本文）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。この章に書くのは、この設計で変える前（これまで）の状態である。
+
+この文書の「レーン」は同時に進める開発作業の列、「行」はレーンの中の 1 件の作業（スプリントか開発ループ）、「ラッパー」はレーンの Claude Code のセッションを起動して見回る中継のプロセス（`ndf relay`）を指す。
+
+```mermaid
+graph TD
+    U[利用者] -->|会話と承認| O[オーガナイザーのセッション]
+    O -->|手で打つ: 回答の記録と返送・<br/>触る場所と after の付け替え・<br/>リリースの組み立て・起動し直し| P[計画のステートマシン]
+    W[耐久ワークフロー<br/>ndf lanes run] -->|レーンの起動・生死の判定・<br/>計画の完了| P
+    W -->|起動する| L[レーンのラッパーと conductor]
+    L -->|質問とリリースのリクエスト| P
+```
+
+これまでの担当は次のとおりだった。太字の行が、この設計で担当を変える仕事である。
+
+| 仕事 | これまでの担当 | 根拠 |
+| --- | --- | --- |
+| レーンの起動・生死の判定・計画の完了 | 耐久ワークフロー | `plugins/ndf/src/ndf/progress/plan/run_decide.py` の手（`Observe`・`Launch`・`Complete`・`Report`・`Withdraw`・`Sleep`） |
+| **回答の記録・レーンへの返送・リクエストのクローズ** | オーガナイザーが `ndf answer` → `ndf lanes answered` → `ndf lanes request close` を順に打っていた | `plugins/ndf/skills/development-workflow/references/parallel.md` の「質問に回答する」 |
+| **区分の無い質問への回答** | レーンの質問が区分の有無によらずリクエストになり、オーガナイザーが回答していた | hook の guard `reading-check` は区分の無い質問を調べずに通し、guard `ask-forward` がそのまま中継へ書いていた（`plugins/ndf/contracts/hooks/guards.json`） |
+| **載せられなかった質問の扱い** | ラッパーが `ndf lanes question` に失敗すると、理由を記録に書くだけで打ち直さず、質問はレーンの画面に残っていた | `plugins/ndf/src/ndf/domains/relay/wrapper.py` の `_on_wait_like`（1 つの質問は 1 回だけ転送する） |
+| **マージした後の触る場所の解放** | レーンの最後の行が終わるまで触る場所が比較に残り、早く空けるにはオーガナイザーが `ndf lanes set` を打っていた | `plugins/ndf/src/ndf/progress/lane/rules.py` の `_live_lanes`（未着手か実行中の行を持つレーンを比べる） |
+| **まとめたリリースの組み立てと結果の記録** | オーガナイザーが組み立て・承認資料・提示・回答・`ndf lanes release`・`ndf lanes answered` を順に打っていた | `parallel.md` の「まとめたリリース」。耐久ワークフローの手にリリースを組み立てるものは無い（上の `run_decide.py` の手の一覧） |
+| **耐久ワークフローが動いているかの確認と起動し直し** | オーガナイザーが `ps` と記録を見て `ndf lanes start` を打ち直していた | `plugins/ndf/src/ndf/progress/plan/run.py` の `detach`（起動は `start` の 1 回だけで、落ちた後に起動し直すものが無い） |
+| 利用者との会話・承認ゲートの質問・計画の変更の受け付け | オーガナイザー | `parallel.md` の「手順」「レーンをまたぐ変更」 |
+
+要求仕様の「今の姿」は、まとめたリリースの組み立てを耐久ワークフローが行っていると書いている。11 系のコードでは上の表のとおりオーガナイザーが手で打っており、この設計は表の状態を出発点にする。
+
+設計承認ゲートの承認は、これまでも設計 PR へのコメントの証跡（マーカー `ndf:merge-approval`）として残り、マージのコマンドはその証跡を読んでいた（`plugins/ndf/src/ndf/core/merge_approval.py`）。リリース承認ゲートの証跡（`ndf:release-approval`）と同じ形である。どちらの承認ゲートも、利用者の回答を受ける入力は `AskUserQuestion` だった。
+
+## 文脈と制約
+
+- 承認ゲートは設計承認ゲートとリリース承認ゲートの 2 つのままにする（要求仕様の前提 3）。承認を確定するのは人だけである（プロジェクト MVV の Value 15）
+- 1 台の中だけの仕組みは最小にとどめ、計画の外にセッションを足さない（要求仕様の「決まったこと」の 1）
+- 耐久ワークフローの分岐は、耐久ステップの結果だけで決める。時刻・外のコマンド・ファイルを読むのは耐久ステップである（`run_decide.py` は DB も時計も読まない純粋な関数）
+- 並列の計画は中継を `ndf relay` の CLI だけで呼び、中継は計画の設定を読まない
+- hook の guard は標準ライブラリだけで書き、締め切りの中で終える。hook は回答を待てない
+- 読み手役の確認の記録を調べる検査（#4285 https://github.com/devbasex/ai-plugins/issues/4285 ）は、guard `reading-check` として既に main にある。この設計は検査の規則を変えない
+- 触る場所をファイル単位にして設計から決める変更（#4295 https://github.com/devbasex/ai-plugins/issues/4295 ）と、工程をフェーズに分けて排他を掛ける変更（#4050 https://github.com/devbasex/ai-plugins/issues/4050 ）は、設計が main にあり、実装はまだ無い。`grep -rn "touches_overlap\|touches_found" plugins/ndf/src` は 0 件だった（2026-11-29）
+- 耐久ワークフローが例外で落ちたまま起動できない不具合（#4298 https://github.com/devbasex/ai-plugins/issues/4298 ）と、CHANGELOG に出し済みの PR が混ざる不具合（#4279 https://github.com/devbasex/ai-plugins/issues/4279 ）は、この設計では直さない
+- 普及のフェーズまで後方互換を求めない（Value 4）。今あるサブコマンドは残すが、手順書は新しいコマンドへ書き換える
+
+## 解き方の全体像
+
+```mermaid
+graph TD
+    U[利用者] -->|会話と承認| O[オーガナイザーのセッション]
+    O -->|回答を 1 コマンドで記録・<br/>計画の変更| P[計画のステートマシン]
+    K[見守りプロセス<br/>ndf lanes keep] -->|起動し直す・<br/>新しいバージョンへ移す| W[耐久ワークフロー<br/>ndf lanes run]
+    W -->|回答の返送・触る場所を外す・<br/>既定の順序・リリースの組み立て| P
+    W -->|起動する・回答を渡す| L[レーンのラッパーと conductor]
+    L -->|区分つきの質問・リリースのリクエスト・<br/>自分で決めた質問の記録| P
+```
+
+- この設計では、オーガナイザーは回答を `ndf lanes answer` の 1 コマンドで記録するだけにする。レーンへの返送とリクエストのクローズは、耐久ワークフローが行う
+- この設計では、区分の無い質問と、読み手役の確認の記録が無い質問は、レーンの中で hook の guard が拒否する。レーンの conductor が自分で決めて `ndf lanes decided` で記録するか、質問を直して出し直す。載せられない質問は、ラッパーが打ち直し、上限を越えたら止まりとして知らせる
+- この設計では、耐久ワークフローが、スプリントの PR をマージした行の触る場所を外し、触る場所の重なりに既定の順序を付け、まとめたリリースを承認の質問の用意まで組み立てる
+- この設計では、見守りプロセスが耐久ワークフローを子として起動し、落ちたら起動し直し、プラグインの新しいバージョンが入ったら新しいバージョンで起動し直す
+- この設計では、外のオーガナイザー（Factory のランナーなど）の下のレーンが、重なりと停止の知らせ、自分の触る場所と `after` の今の値をファイルで書く
+
+## ドメインモデル
+
+この章の不変条件の番号（I1〜I10）は、この文書の中だけの番号である。今ある計画の検査は「計画の検査の I13」のように呼び分ける。
+
+### コンテキスト
+
+| コンテキスト | 何の語が 1 つの意味に決まるか |
+| --- | --- |
+| NDF の並列開発計画（`ndf-parallel`） | 計画・レーン・行・リクエスト・触る場所・見守りプロセス |
+| NDF の中継（`ndf-relay`） | ラッパー・質問シグナルファイル・ラッパーの状態 |
+
+並列開発計画が顧客、中継が供給者の関係（顧客 / 供給者）である。並列開発計画は中継の CLI（`ndf relay`）の結果だけを読み、中継は計画のステートマシンを読まない。
+
+### 集約
+
+| 集約 | オーナー（書き換えてよいもの） | 根 | エンティティ | 値オブジェクト |
+| --- | --- | --- | --- | --- |
+| 計画 | 計画のステートマシンの書き込み（`ndf.progress.plan`）。事象ごとの書き込み元は下の表 | 計画 | レーン・リクエスト | 触る場所・`after`・回答 |
+| レーン | レーンのステートマシンの書き込み（`ndf.progress.lane`） | レーン | 行 | 行の回答 |
+
+計画の事象ごとの書き込み元は 1 つにする（不変条件 I9）。この設計で足す・変える分は次のとおりである。
+
+| 仕事 | 書き込み元 | 事象 |
+| --- | --- | --- |
+| 回答を記録する | オーガナイザー（`ndf lanes answer`） | `request_answered`（新設）と、レーンの `row_answered` |
+| 返送を終えたリクエストを閉じる | 耐久ワークフロー | `request_closed`（今の事象） |
+| 触る場所を外す | 耐久ワークフロー | `touches_released`（新設） |
+| 既定の規則で `after` を足す | 耐久ワークフロー | `lane_changed`（今の事象。書き込み元に耐久ワークフローを足す） |
+| 既定の規則に当たらない `touches`・`after` の変更 | オーガナイザー（`ndf lanes set`） | `lane_changed` |
+| 区分の無い質問を自分で決めた記録 | レーンの conductor（`ndf lanes decided`） | `lane_decided`（新設） |
+| 返送できない・リリースの提示の用意ができた・組み立てられない、の知らせ | 耐久ワークフロー | `request_opened`（今の事象。種類を足す） |
+| 耐久ワークフローを起動し直せない、の知らせ | 見守りプロセス | `request_opened` |
+
+### 不変条件
+
+| # | 集約 | 条件 | 破れたときの扱い |
+| --- | --- | --- | --- |
+| I1 | 計画 | 回答を記録したリクエストは、レーンが回答を受け取った記録（`row_resumed`）ができるまで閉じない | 返送を上限の回数まで打ち直す。尽きたら開いたまま残し、種類 `delivery_failed` のリクエストで知らせる |
+| I2 | 計画 | 1 つのリクエストへの回答の記録は 1 回だけである | 同じ回答の打ち直しは何も書かずに成功で返す。違う回答の打ち直しは断る |
+| I3 | 計画 | 計画のレーンと外のオーガナイザーのレーンでは、区分の無い質問はリクエストにならない | guard が質問を拒否し、決めて記録するコマンドを理由に示す |
+| I4 | 計画 | 計画のレーンの質問は、リクエストになるか、拒否されるか、レーンの止まりとして知らされるかのどれかで終わる | 載せられない質問は見回りごとに打ち直す。上限を越えたらラッパーが子を止め、状態を止まりにする |
+| I5 | 計画 | 計画のレーンと外のオーガナイザーのレーンでは、読み手役の確認の記録が無い区分つきの質問を、拒否の回数によらずリクエストにしない | guard が拒否し続ける |
+| I6 | 計画 | 工程「Pull Request」が終わった行の触る場所は、計画の検査の I13（触る場所の重なり）の比較に入らない | 外した記録（`touches_released`）が無い行は、今のとおり比べる |
+| I7 | 計画 | 同じ計画の耐久ワークフローは 1 本、見守りプロセスも 1 本である | 2 本目は排他を取れず、何もせずに終わる |
+| I8 | 計画 | 見守りプロセスは、記録の形の番号が違うバージョンへ耐久ワークフローを移さない | 移さずに今のバージョンで続け、種類 `run_down` のリクエストで知らせる |
+| I9 | 計画 | 計画の事象ごとに書き込み元は 1 つである。耐久ワークフローが `after` を足すのは、既定の規則に当たる重なりの知らせに応えるときだけである | 事象の定義（`progress.json` の `actors`）に無い書き込み元の書き込みは断る |
+| I10 | 計画 | 組み立て中か承認待ちのまとめたリリースは、1 つの計画に 1 本までである。承認の回答の記録が無いリリースはマージへ進まない | 2 本目は組み立てず、開いているリリースが終わるまでリリースのリクエストを残す |
+
+### ドメインイベント
+
+E1〜E11 は要求仕様の番号を引き継ぐ。E12 と E13 はこの設計で足す。
+
+| # | イベント | 発生元 | 受け手 |
+| --- | --- | --- | --- |
+| E1 | レーンがリクエストを送った | レーンのラッパー（質問）・レーンの `ndf progress`（リリース） | 耐久ワークフロー・オーガナイザー |
+| E2 | リクエストの文を検査した | レーンの hook の guard `reading-check` | レーンの conductor（拒否の理由を受ける） |
+| E3 | オーガナイザーが利用者へ問うた | オーガナイザー | 利用者 |
+| E4 | 利用者が回答した | 利用者 | オーガナイザー |
+| E5 | 回答をレーンへ返し、リクエストを閉じた | 耐久ワークフロー（回答の記録はオーガナイザーの `ndf lanes answer`） | レーンの conductor |
+| E6 | レーンが区分の無い質問を推奨で決めて記録した | レーンの conductor（`ndf lanes decided`） | オーガナイザー（`ndf lanes status` で読む） |
+| E7 | スプリントの PR がマージされた | レーンのスプリントの工程「Pull Request」 | 耐久ワークフロー |
+| E8 | そのレーンの触る場所を外した | 耐久ワークフロー | 計画の検査（`ndf lanes set`・`lane add`） |
+| E9 | 待っていたレーンが起動した | 耐久ワークフロー | レーンの conductor |
+| E10 | 耐久ワークフローが落ちたか、新しいバージョンが入ったことを検知した | 見守りプロセス | 見守りプロセス |
+| E11 | 耐久ワークフローを新しいバージョンで起動し直した | 見守りプロセス | 耐久ワークフロー |
+| E12 | まとめたリリースの提示の用意ができた | 耐久ワークフロー | オーガナイザー |
+| E13 | 触る場所の重なりに既定の順序を付けた | 耐久ワークフロー | 後にしたレーンの conductor |
+
+## 構成要素
+
+| 要素 | 責務 |
+| --- | --- |
+| 計画のコマンド（`progress/plan/cli.py`・`progress/plan/__init__.py`） | サブコマンド `answer`（回答の記録）・`decided`（自分で決めた質問の記録）・`keep`（見守りプロセス）を足す。`start` は `run` の代わりに `keep` を切り離して起動する。どのサブコマンドも、計画が動いているのに見守りプロセスが居なければ起動し直す |
+| 耐久ワークフローの判断（`progress/plan/run_decide.py`） | 手を 5 つ足す。返送（`Deliver`）・触る場所を外す（`Release`）・既定の順序を付ける（`Order`）・リリースを組み立てる（`Assemble`）・リリースの結果を記録する（`Settle`） |
+| 耐久ワークフローの手（`progress/plan/run.py`） | 上の 5 つの手を耐久ステップとして打つ。観測に、行のスプリントの工程「Pull Request」の状態と、回答を記録したリクエストを足す |
+| 返送（新設 `progress/plan/deliver.py`） | 回答の 1 行を組み立て、動いているラッパーへ `ndf relay answer` で渡す。渡せなければ今の起動し直し（回答の後の `Launch`）へ倒す |
+| 既定の順序（`progress/lane/rules.py`） | 重なりの知らせの組から、後にするレーンと足す `after` を決める純粋な関数。I6 の比較の除外もここに置く |
+| まとめたリリースの組み立て（新設 `progress/plan/release_assemble.py` と、プランのテンプレート `contracts/templates/lanes-release.json`） | リリースのリクエストを 1 本にまとめるプランを流し、提示の用意ができたら結果を返す。承認の後は、マージと CD の結果を読んで各リクエストへ記録する |
+| 見守りプロセス（新設 `progress/plan/keep.py`・`progress/plan/keep_decide.py`） | 耐久ワークフローを子として起動し、終わり方と導入済みのバージョンを見て、起動し直す・移す・終わる・知らせるを決める。判断は純粋な関数に分ける |
+| 質問の guard（`domains/hooks/guards/ask.py`・`reading_check.py`） | レーンでは、区分の無い質問を拒否する（I3）。読み手役の記録の無い質問を回数によらず拒否する（I5）。通した質問シグナルファイルに区分と検査の結果を載せる |
+| 中継のラッパー（`domains/relay/wrapper.py`・`switch_decide.py`・`signals.py`・`cli.py`） | 載せられない質問を打ち直し、上限で子を止めて止まりにする（I4）。サブコマンド `ndf relay answer` と回答のシグナルファイルで、開いている質問へ回答を渡す。外のオーガナイザーのレーンでは、止まりを知らせのファイルに書く |
+| 外のオーガナイザーとのファイル（`progress/plan/external.py`・`contracts/domains/ndf-files.json`・`entrypoints.json`） | 知らせ（`organizer-notice`）とレーンの今の値（`organizer-lane`）の行を足し、レーンの側の書き込みを持つ |
+| 事象と上限のコントラクト（`contracts/workflow/progress.json`・`contracts/limits/`） | 事象 3 つと書き込み元を足す。上限 `parallel-run.keep`・`parallel-run.deliver`・`relay.lanes-ask` を足す・変える |
+| 手順書（`skills/development-workflow/references/parallel.md`・`asking.md`・`parallel-checks.md`） | オーガナイザーの手作業を新しいコマンドの手順へ書き換える。レーンの側に、区分の無い質問を決めて記録する手順を足す |
+
+```mermaid
+graph TD
+    subgraph オーガナイザー
+        A[ndf lanes answer]
+    end
+    subgraph 計画の進行
+        K[見守りプロセス] --> R[耐久ワークフローの判断と手]
+        R --> D[返送]
+        R --> G[既定の順序・触る場所を外す]
+        R --> S[まとめたリリースの組み立て]
+    end
+    subgraph レーン
+        H[質問の guard] --> X[中継のラッパー]
+        C[ndf lanes decided]
+    end
+    A --> M[(計画のステートマシン)]
+    C --> M
+    R --> M
+    X -->|ndf lanes question| M
+    D -->|ndf relay answer| X
+    X --> F[外のオーガナイザーとのファイル]
+```
+
+図に含めない要素は、事象と上限のコントラクトと手順書である。
+
+## データ構造
+
+計画のステートマシンは事象の追記だけで状態を持つ。この設計も追記だけを足し、今の値は事象から畳んで求める。既存の事象の形は変えないので、動いている計画の記録はそのまま読める。
+
+| 事象 | 書き込み元 | 行のキー | 中身 | 空の値の意味 |
+| --- | --- | --- | --- | --- |
+| `request_answered`（新設） | オーガナイザー | リクエストのキー | `result`（回答の語）・`reason`・`by`（`human` か `organizer`） | — |
+| `touches_released`（新設） | 耐久ワークフロー | レーンの名前 | `row`（行のキー）・`sprint_id` | — |
+| `lane_decided`（新設） | レーンの conductor | レーンの名前 | `row`・`questions`（質問と選択肢）・`choice`（選んだ選択肢）・`reason` | `row` が空は、行を特定できなかった記録 |
+| `lane_changed`（今の事象） | オーガナイザー・耐久ワークフロー | レーンの名前 | 今の形に `rule`（既定の規則で足したときの規則の名前）を足す | `rule` が無いのは、オーガナイザーが決めた変更 |
+| `request_opened`（今の事象） | 耐久ワークフロー・見守りプロセス | リクエストのキー | 種類 `delivery_failed`・`release_ready`・`release_stuck`・`run_down` を足す（下の「入出力のコントラクト」） | — |
+
+| 機能 | リクエスト | レーンの設定 | 行 |
+| --- | --- | --- | --- |
+| 回答の記録（`ndf lanes answer`） | U | — | U（回答を載せる） |
+| 返送（耐久ワークフロー） | U（閉じる） | — | R |
+| 触る場所を外す | — | U | R |
+| 既定の順序 | U（閉じる） | U | R |
+| 自分で決めた質問の記録 | — | C（記録を足す） | R |
+| まとめたリリース | C・U | — | U（回答を載せる） |
+
+耐久ワークフローの手を足すと、耐久の記録の呼び出しの順が変わる。形の番号（`core/durable.py` の `FORMAT`）を上げ、見守りプロセスは形の違うバージョンへ移さない（I8）。形が変わるバージョンでは、動いている計画を区切りで止めてから（`ndf lanes stop`）入れ替え、`ndf lanes start` で続ける。
+
+## 入出力のコントラクト
+
+### コマンド
+
+| 名前 | 入力 | 出力 | 失敗の形 | 互換性 |
+| --- | --- | --- | --- | --- |
+| `ndf lanes answer <計画> <リクエスト> --result <回答の語> --reason <理由> [--by human\|organizer]` | 開いているリクエストのキーと回答。承認ゲートの質問なら回答の語は承認ゲートの結果のルートのキー、リリースの提示のリクエストなら `approved` か `rejected` | 結果 JSON。承認ゲートの回答（今の `ndf answer` と同じ記録と証跡）・`request_answered`・`row_answered` を書いたこと | リクエストが無い・閉じている・違う回答が既にある（I2）は断って何も書かない。承認ゲートの回答が断られたら（head が動いたなど）、その理由を返し、`request_answered` を書かない | `ndf answer`・`ndf lanes answered`・`ndf lanes request close` は残す。手順書は `answer` だけを案内する |
+| `ndf lanes decided <スプリントのステートマシンの ID> --questions <JSON のファイル> --choice <選んだ選択肢> --reason <理由>` | 自分で決めた質問と選んだ選択肢 | 結果 JSON。`lane_decided` を書いたこと | スプリントを持つ行が無ければ断る | 新設 |
+| `ndf lanes keep <計画>` | 計画の名前 | 計画が終わるまで前で流れる。終わりに結果 JSON | 同じ計画の見守りプロセスが居れば、その pid を示して 0 で終わる（I7） | `ndf lanes run` は残し、見守りプロセスが子として打つ |
+| `ndf relay answer <ラッパーの名前> --tool-use-id <ID> --line <1 行>` | 開いている質問の ID と、会話へ入力する 1 行 | 結果 JSON。ラッパーが受け取ったこと | その ID の質問が開いていない・ラッパーが動いていないは `no_question` で断る | 新設 |
+
+### リクエストの種類
+
+| 種類 | 開く主体 | 中身 | オーガナイザーのすること |
+| --- | --- | --- | --- |
+| `delivery_failed` | 耐久ワークフロー | 元のリクエスト・レーン・試した回数・最後の失敗 | レーンの状態を見て直す。直ると耐久ワークフローが返送し直して閉じる |
+| `release_ready` | 耐久ワークフロー | まとめたリリースのリクエストのキーの並び・版上げの PR・承認資料のパス・質問のファイルのパス・提示した HEAD・資料の SHA-256 | 質問のファイルを 1 字も変えずに `AskUserQuestion`（`ndf-gate:2`）で利用者へ問うて、`ndf lanes answer` を打つ |
+| `release_stuck` | 耐久ワークフロー | まとめたリリースのリクエストのキーの並び・止まったステップ・理由 | 理由を直して閉じる。閉じると耐久ワークフローが組み立て直す |
+| `run_down` | 見守りプロセス | 理由（同じ失敗が続いた・形の番号が違う）・最後の終了コード・`run.log` のパス | 理由を直して `ndf lanes start` を打ち直す |
+
+`touches_overlap`（#4295 の設計が足す種類）の知らせは、既定の規則に当たれば耐久ワークフローが閉じる（決定 10）。
+
+### 質問シグナルファイル
+
+guard `ask-forward` が書く `question.json` に、質問の区分（`source`。`AskUserQuestion` の `metadata.source`）と、読み手役の記録の検査の結果（`reading`。`ok`・`unreadable`・`no_head`）を足す。`ndf lanes question` はこの 2 つをリクエストの中身へコピーする。オーガナイザーは、`reading` が `ok` でないリクエストを、検査を通っていない質問として読める。
+
+回答のシグナルファイル `answer.json`（新設。`ndf relay answer` が書き、ラッパーが読む）は、`tool_use_id`・`line`・`at` を持つ。
+
+### 外のオーガナイザーとのファイル
+
+| id | パス | 書き込み元 | 項目 | 書く時点 |
+| --- | --- | --- | --- | --- |
+| `organizer-notice`（新設） | `notices/<id>.json` | レーンの側（`ndf progress` と中継のラッパー） | `kind`（`touches_overlap` か `lane_stalled`）・`id`・`lane`・`with`（重なった相手のレーン。停止では空の並び）・`files`（重なったファイル。停止では空の並び）・`detail`・`at`・`ndf_version` | 重なり: 自分の今の値を書いた直後に、ほかのレーンの今の値と比べて重なったとき。停止: ラッパーの状態が止まりになったとき |
+| `organizer-lane`（新設） | `lanes/<レーン>.json` | レーンの側（`ndf progress`） | `lane`・`sprint_state`・`touches`（今の触る場所。外した後は空の並び）・`after`（今の `after`）・`at`・`ndf_version` | スプリントの PR を作った・更新した時点（触る場所は PR が変えたファイル）と、マージした時点（空の並び） |
+
+- `organizer-notice` は同じ `id` を上書きしない（今の `organizer-request` と同じ書き方）。`id` は中身から決め、打ち直しで同じ値になる
+- `organizer-lane` はレーンごとの今の値で、変わるたびに一時ファイルからの置き換えで書く
+- 外のオーガナイザーの下では計画のステートマシンが無いので、`after` を変えるのは外のオーガナイザーである。レーンは、既定の規則で自分が後になる重なりを見つけたとき、相手のレーンを `after` に載せた今の値を書き、知らせにも同じ組を載せる。待つかどうかは外のオーガナイザーが決める
+- どちらの行も、エントリポイントの表（`entrypoints.json` の `file-organizer` の `files`）へ足す
+
+## 処理の流れ
+
+### 回答の返送
+
+```mermaid
+sequenceDiagram
+    participant O as オーガナイザー
+    participant P as 計画のステートマシン
+    participant W as 耐久ワークフロー
+    participant L as レーンのラッパー
+    O->>P: ndf lanes answer（回答の記録）
+    W->>P: 観測（回答済みで未返送のリクエスト）
+    W->>L: ndf relay answer（同じ質問が開いているとき）
+    alt 受け取った
+        L->>L: 同じ会話へ回答の 1 行を入力
+    else no_question・失敗
+        W->>L: 回答の後の起動し直し（今の Launch）
+    end
+    L->>P: ndf lanes row resumed（conductor）
+    W->>P: リクエストを閉じる
+    Note over W,P: 上限の回数まで返送できなければ delivery_failed を開く
+```
+
+### 質問のルート
+
+```mermaid
+graph TD
+    Q[レーンの AskUserQuestion] --> C{区分があるか}
+    C -->|無い| D[guard が拒否<br/>conductor が決めて<br/>ndf lanes decided]
+    C -->|ある| R{読み手役の記録が合うか}
+    R -->|合わない| B[guard が拒否<br/>質問を直して出し直す]
+    R -->|合う・調べられない| S[シグナルファイルへ書く]
+    S --> T{ndf lanes question}
+    T -->|載った| OK[リクエスト]
+    T -->|失敗| RT[見回りごとに打ち直す]
+    RT -->|上限を越えた| ST[子を止め、止まりとして知らせる]
+```
+
+### 見守りプロセス
+
+```mermaid
+stateDiagram-v2
+    [*] --> 起動: ndf lanes start か、ほかのサブコマンドが起動する
+    起動 --> 見回り: 耐久ワークフローを子として起動した
+    見回り --> 終わり: 子が計画の終わりで終わった
+    見回り --> 待ち: 子が異常に終わった
+    待ち --> 起動: 間隔を置いた
+    待ち --> 知らせ: 同じ失敗が上限の回数続いた
+    見回り --> 移行: 導入済みのバージョンが子と違い、形の番号が同じ
+    移行 --> 起動: 子を止め、新しいバージョンへ置き換わった
+    見回り --> 知らせ: 導入済みのバージョンの形の番号が違う
+    知らせ --> 見回り: 形の番号の違いを知らせた（今のバージョンで続ける）
+    知らせ --> 終わり: 起動し直しをやめた
+    終わり --> [*]
+```
+
+- 起動し直しの間隔は、初めの値から上限まで倍々に広げる（上限 `parallel-run.keep` の `seconds`・`max_seconds`・`attempts`）
+- 計画の終わりは、今の耐久ワークフローの終わりの語（完了・区切りで止めた・中止・中止を起動できなかった）で見分ける
+- 見守りプロセスが落ちたときは、`ndf lanes` のサブコマンド（オーガナイザーの `status`・`wait`・`answer`、レーンの conductor の `row`、ラッパーの `question`）が起動し直す
+
+### まとめたリリース
+
+1. 耐久ワークフローは、開いたリリースのリクエストがあり、組み立て中か承認待ちのリリースが無ければ、組み立てのプランを流す（I10）
+2. プランは、リリースの設定（`.ndf/project.json` の `branch_strategy.release`）が CD の workflow を持つリポジトリで、組み立ての起動 → 版上げの PR を待つ → 承認資料の用意 → `ndf document-rebuild gate --gate release` → `ndf records reading check` → `ndf release-steps present` の順に打つ。CHANGELOG の組み直しは、#4279 が直るまで worker のステップが行う
+3. プランが終わると、耐久ワークフローが `release_ready` のリクエストを開く。途中で止まれば `release_stuck` を開く
+4. オーガナイザーは利用者へ問うて、`ndf lanes answer` を打つ。このコマンドがリリースの承認の証跡を書く（今の `ndf release-steps answer --by user`）
+5. 耐久ワークフローは、承認ならマージと CD の結果を待ち、まとめた各リクエストへ結果・バージョン・リリース記録の PR を記録して閉じ、各行へ回答を載せて返送する。承認されなければ `rejected` を同じに記録する
+
+CD の workflow を持たないリポジトリ（手で届ける・バージョン番号を持たない）では、耐久ワークフローは組み立てず、今の手順（`parallel.md` の「まとめたリリース」）のままオーガナイザーが進める。
+
+## 決定の記録
+
+決定 1〜12 は [issue-4304-design-decisions.md](./issue-4304-design-decisions.md) にある。
+
+## 影響と危険
+
+- **働く範囲**: NDF を導入したすべてのリポジトリの並列の計画。見守りプロセスと返送は 1 台の中で働く。外のオーガナイザーの下では、質問の guard・ファイルの書き込みだけが働く
+- **プロジェクトごとに違うもの**: リリースの組み立て方は、設定（`.ndf/project.json` の `branch_strategy.release`）から読む。上限は `contracts/limits/` の値で、引数は足さない
+- **当たるモード**: オーガナイザーはモードを持たない。レーンのスプリントのモードは変えない
+- **同じファイルを触る別の変更**: #4295 と #4050 の実装が `progress/plan/run.py`・`run_decide.py`・`progress/lane/rules.py`・`progress.json`・`parallel.md` を変える。先にマージされた側に合わせて直す。決定 10 の規則は #4295 の知らせの形（`reorderable`・`design_files`）に依存し、その形が実装で変われば合わせる
+- **壊れうる箇所と扱い**:
+  - 子を止めて同じ会話を続けたとき、開いていた質問の扱いは実機で確かめていない。実装の最初に確かめ、続けられなければ起動し直しだけにする（決定 5 の倒れ先）
+  - 見守りプロセスが移行で子を止めるのは、耐久ステップの途中のことがある。耐久の記録は最後に終えたステップから続くので、起動の耐久ステップが二重に起動しないこと（今の「済んだ起動を打ち直さない」）をテストで縛る
+  - レーンで質問の拒否を緩めないと、読み手役の記録を作れない質問を出し続けるレーンが進めなくなる。拒否は今の止まりの判定（ラッパーの静かな時間）で止まりとして知らされる
+  - 耐久の記録の形の番号を上げるので、動いている計画は区切りで止めてから入れ替える。手順は `parallel.md` に書く
+
+要求仕様の役割の表（16 個）のうち、この設計で作らないものは次のとおりである。
+
+| 役割 | 扱い | 理由 |
+| --- | --- | --- |
+| 7・8（変えたファイルを拾う・設計から触る場所を置き換える） | #4295 の設計が持つ | 要求仕様の「含まない」 |
+| 11 のうち、止まった原因の分類（本文で問うて止まる・英語で出力する） | 作らない。止まりの検知は今の `lane_stalled` のままにする | 応答の文から原因を機械で決める規則が無い |
+| 13（動いている途中のラッパーのバージョンの入れ替え） | 作らない。行の切れ目と回答の返送の起動し直しでは、今も導入済みのバージョンから起動する（`progress/lane/launch.py` の `installed_entry`） | 動いている途中の入れ替えは作業を中断する |
+| 15（起票）・16（引継ぎ文書を `ndf lanes status` から作る） | 作らない | 受け入れ条件に無く、進行を止める原因でもない |
+
+「何が起きたか」の表の 4 つの手作業は、次のとおりになる（要求仕様の受け入れ条件 11）。
+
+| 手作業 | コマンドで進むようになる手段 | オーガナイザーに残ること |
+| --- | --- | --- |
+| リリース（01:12〜01:22） | 耐久ワークフローが組み立てから承認の質問の用意までを進め、承認の後の記録と返送も行う（決定 11）。CHANGELOG の組み直しは #4279 が直るまで worker のステップが行う | リリース承認ゲートを利用者へ問うて、`ndf lanes answer` を打つ（承認ゲートの質問） |
+| 触る場所の付け替え（01:20） | 設計で確定した触る場所への置き換えは #4295 の設計が、マージした行の触る場所を外すのはこの設計が受け持つ（決定 9） | 無し |
+| 画面の質問への回答（01:30） | 区分の無い質問はレーンが決めて記録する（決定 6）。載せられない質問は打ち直し、上限で止まりとして知らせる（決定 7） | 無し |
+| 実装を始めてよいかの判断（01:42〜01:55） | 実装のフェーズに入る手前の待ちは #4050 の設計が、重なりの知らせは #4295 の設計が受け持つ。順序はこの設計の既定の規則が付ける（決定 10） | `after` が輪になる組だけを決める（計画の変更の受け付け） |
+
+### 代表のリポジトリでの振る舞い
+
+| 代表のリポジトリ | 設定の要点 | 直した後に起きること | この種類で扱えなくなること |
+| --- | --- | --- | --- |
+| Web サービス | CD の workflow でリリースする。並列の計画を使う | 設計・設計の検査・cross-review・MVV 判定は変わらない。並列の計画では、回答の返送・触る場所の解放・リリースの組み立てが機械で進む | 無し |
+| モバイルアプリ | ストアへの提出など、手で届ける経路を持つ | 同上。まとめたリリースは今の手順のままオーガナイザーが進める | 無し |
+| 業務文書だけ | バージョン番号を持たない | 同上。まとめたリリースは今の手順のままオーガナイザーが進める | 無し |
+
+### ai-plugins だけの事情
+
+- 無し（リリースの組み立て方は設定から読み、ai-plugins の CD の workflow の名前をコードと既定に置かない）
+
+## 用語
+
+| 用語 | 意味 | 用語集への反映 |
+| --- | --- | --- |
+| 見守りプロセス | 計画ごとに 1 本動き、耐久ワークフローを子として起動して、落ちたら起動し直し、プラグインの新しいバージョンが入ったら新しいバージョンで起動し直すプロセス（`ndf lanes keep`） | 追加（`ndf-parallel`） |
+| 回答の返送 | オーガナイザーが記録した回答を、耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること | 追加（`ndf-parallel`） |
+| リリースの提示のリクエスト | 耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト（`release_ready`） | 追加（`ndf-parallel`） |
+
+## テスト設計
+
+| 受け入れ条件・不変条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
+| --- | --- | --- |
+| 受け入れ条件 1・I5 | 計画のレーンの会話（`NDF_RELAY_PLAN` を持つ）で、読み手役の記録の無い区分つきの質問を同じ理由で上限より多く出しても、毎回拒否され、質問シグナルファイルが書かれない。記録のある質問は、区分と検査の結果を持つリクエストになる | レーンでも回数で通すようにすると落ちる。拒否した質問を書くようにすると落ちる |
+| 受け入れ条件 2・I1 | `ndf lanes answer` を 1 回打つと、回答が記録される。観測の後、同じ質問が開いているラッパーには `ndf relay answer` が、そうでないレーンには回答の後の起動し直しが打たれ、レーンが受け取った記録の後にリクエストが閉じる | 受け取った記録の前に閉じると落ちる。開いた質問のあるラッパーを起動し直すと落ちる。返送を上限まで失敗させても `delivery_failed` が開かなければ落ちる |
+| I2 | 同じ回答の打ち直しは事象を増やさず、違う回答の打ち直しは断られる | 2 回目を書くようにすると落ちる |
+| 受け入れ条件 3・I3 | 計画のレーンの会話と外のオーガナイザーのレーンの会話で区分の無い質問を出すと拒否され、シグナルファイルもリクエストもできない。`ndf lanes decided` が計画に記録を残す。レーンでない会話では、今のとおり通る | レーンで通すようにすると落ちる。レーンでない会話で拒否すると落ちる |
+| 受け入れ条件 4・I4 | `ndf lanes question` を失敗させ続けると、見回りごとに打ち直され、上限の後に子が止まり、ラッパーの状態が止まりになる。途中で成功すればリクエストが 1 件だけできる | 打ち直さないようにすると落ちる。上限の後も待ち続けると落ちる。打ち直しでリクエストが 2 件になると落ちる |
+| 受け入れ条件 5・I6 | 工程「Pull Request」が終わった行を観測すると `touches_released` が書かれ、同じ場所を触るレーンの追加と `ndf lanes set` が計画の検査の I13 に断られない。工程が終わる前は断られる。開発ループの行は外れない | 外した行を比較に入れると落ちる。工程が終わる前に外すと落ちる |
+| 受け入れ条件 6・I7・I8 | 子が異常に終わると、見守りプロセスが間隔を置いて起動し直す。導入済みのバージョンが変わると、子を止めて新しいエントリポイントで起動し直す。計画の終わりでは起動し直さない。形の番号が違うバージョンへは移らず `run_down` を開く。同じ失敗が上限の回数続くと起動し直しをやめて `run_down` を開く。2 本目の見守りプロセスは何もせずに終わる。見守りプロセスが居ない動いている計画で `ndf lanes status` を打つと、見守りプロセスが起動する | 終わり方を見ずに起動し直すと落ちる。形の番号を確かめずに移ると落ちる。排他を外すと落ちる |
+| 受け入れ条件 7 | 外のオーガナイザーの保存先を持つレーンで、スプリントの PR を作ると今の値のファイルが、マージすると触る場所が空の今の値が、ほかのレーンの今の値と重なると重なりの知らせが、ラッパーが止まりになると停止の知らせが、表の項目どおりに書かれる。表に無い項目を持つファイルは書かれない | 項目を足す・欠くと落ちる。同じ `id` の知らせを上書きすると落ちる |
+| 受け入れ条件 8・I9・I10 | オーガナイザーのコマンドを 1 つも打たない読み直しの列で、回答済みのリクエストの返送・触る場所の解放・リリースの組み立てのプランの起動が進む。組み立て中のリリースがある間は 2 本目を組み立てない。承認の回答の記録が無い `release_ready` ではマージへ進まない。事象の定義に無い書き込み元の書き込みは断られる | 返送や解放をオーガナイザーのコマンドの中だけで行うと落ちる。2 本目を組み立てると落ちる。回答の記録を見ずに進むと落ちる |
+| 決定 10 | `after` が効くレーンを持つ重なりの知らせで、先に実装へ入る側が先になり、後の側に `after` が足されて知らせが閉じる。効くレーンが無い知らせは理由付きで閉じる。輪になる組は開いたまま残る | 輪になる `after` を書くと落ちる。効かないレーンに `after` を足すと落ちる |
+| 受け入れ条件 9・10・11 | 設計承認ゲートで利用者がこの文書の決定 3・決定 1・「影響と危険」の 2 つの表を読んで判定する | — |
+| 受け入れ条件 12 | 今のリリースの承認の証跡のテスト（`plugins/ndf/tests/domains/release/test_release_approval.py`）が通る。`ndf lanes answer` がリリースの提示のリクエストに書く証跡は、`ndf release-steps answer --by user` と同じ形になる | 証跡の行を変えると落ちる |
+
+## 設計の結果
+
+| 課題 | 扱い | 統合先 | 触るファイル |
+| --- | --- | --- | --- |
+| #4304 | 実装する | — | `plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/deliver.py`（新設）、`plugins/ndf/src/ndf/progress/plan/keep.py`（新設）、`plugins/ndf/src/ndf/progress/plan/keep_decide.py`（新設）、`plugins/ndf/src/ndf/progress/plan/release_assemble.py`（新設）、`plugins/ndf/src/ndf/progress/plan/external.py`、`plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/gate/release.py`、`plugins/ndf/src/ndf/core/durable.py`、`plugins/ndf/src/ndf/domains/hooks/guards/ask.py`、`plugins/ndf/src/ndf/domains/hooks/guards/reading_check.py`、`plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/relay/switch_decide.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/entrypoints.json`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/templates/lanes-release.json`（新設）、`plugins/ndf/contracts/limits/parallel-run.keep.json`（新設）、`plugins/ndf/contracts/limits/parallel-run.deliver.json`（新設）、`plugins/ndf/contracts/limits/relay.lanes-ask.json`、`plugins/ndf/docs/contracts/files.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_external.py`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_plan_keep.py`（新設）、`plugins/ndf/tests/progress/test_plan_deliver.py`（新設）、`plugins/ndf/tests/progress/test_plan_release_assemble.py`（新設）、`plugins/ndf/tests/domains/relay/test_relay_wrapper.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`、`plugins/ndf/tests/domains/hooks/test_reading_check.py`、`plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py`（新設） |
+
+## 未確認のまま残ること
+
+| 項目 | 内容 |
+| --- | --- |
+| 2026-11-24 01:30 の質問がリクエストに載らなかった経路 | 当時のラッパーの記録（`log.jsonl`）を確かめていない。載せる呼び出しの失敗・今の子のものでないと判定された質問・中継の変数の名前を引けない場合の 3 つが、質問が画面に残りうる経路である。この設計はどの経路でも止まりとして知らせる形にする。画面に残る質問が 0 件になったかは、リリースの後の並列の計画の記録で分かる |
+| 待ちの短縮の量 | オーガナイザーが問うている間に進んだ返送・解放・組み立ての件数と、レーンの待ちの長さは、リリースの後の並列の計画の `ndf lanes status` の記録で分かる |
+
+## 外部の調査
+
+| 種類 | 調べるか | 理由 |
+| --- | --- | --- |
+| 標準・仕様 | 調べる | 記録と配送を分ける形・プロセスの起動し直し・1 本だけ動かす排他・PR の承認の形に、事実上の標準がある |
+| 主要な製品 | 調べる | 承認を受ける画面と、質問へ機械で回答する手段を、使っている製品がどう持つかを比べる |
+| ライブラリとサービス | 調べる | 見守りプロセスを自前で作る前に、使える監視の仕組みを比べる |
+
+### 標準・仕様
+
+| # | 標準・仕様 | 何を定めているか | 設計への反映 | 出典 |
+| --- | --- | --- | --- | --- |
+| STD1 | Transactional outbox パターン | 状態の更新と送信を 1 つのトランザクションにできないとき、送るものを同じデータベースに記録し、別のプロセスが配送する | 回答の記録と返送を分ける（決定 4） | https://microservices.io/patterns/data/transactional-outbox.html （2026-11-29） |
+| STD2 | systemd.service の `Restart=`・`RestartSec=`・`RestartSteps=`・`RestartMaxDelaySec=` | 異常に終わったサービスを起動し直し、間隔を倍々に広げて上限で止める | 見守りプロセスの起動し直しの間隔と、終わり方で起動し直すかを分ける形（決定 2） | https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html （2026-11-29） |
+| STD3 | GitHub REST API の Pull Request のレビュー | レビューは `commit_id`（見たコミット）と `author_association`（書いた人の権限）を持つ | 承認を見たコミットに結び付ける形は、今の証跡が既に持つ。入力の経路としては採らない（決定 3） | https://docs.github.com/en/rest/pulls/reviews （2026-11-29） |
+| STD4 | Kubernetes の Lease | 同じ役割のプロセスのうち 1 本だけを動かすために、期限付きの占有を使う | 1 台の中ではファイルの排他で足りるので、期限付きの占有は作らない（I7） | https://kubernetes.io/docs/concepts/architecture/leases/ （2026-11-29） |
+
+### 主要な製品
+
+| # | 製品 | どう解いているか | 設計への反映 | 出典 |
+| --- | --- | --- | --- | --- |
+| PRD1 | GitHub Actions の環境の必須レビュアー | デプロイのジョブを、指定した人が Web の画面で承認するまで止める | 承認を受ける画面を製品の側に持つ形である。Factory では Web の画面が同じ役を持つので、1 台の中に別の入力の経路を足さない（決定 3） | https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments （2026-11-29） |
+| PRD2 | Claude Code の hook | `PreToolUse` の hook は `AskUserQuestion` を拒否でき、`updatedInput` の `answers` で質問に回答できる。`defer` は `-p` の実行でだけ使える | 区分の無い質問の拒否に使う（決定 6）。回答の入力には使わない（決定 5） | https://code.claude.com/docs/en/hooks （2026-11-29） |
+| PRD3 | DBOS のワークフロー | 中断したワークフローは最後に終えたステップから続く。例外で終わったワークフローは `ERROR` になり、回復しない。スケジュールは DBOS のプロセスが動かす | 移行で子を止めても続きから進む（決定 2）。例外で終わった落ち方は起動し直しで直らないので、知らせに分ける（#4298） | https://docs.dbos.dev/python/tutorials/workflow-tutorial ・ https://docs.dbos.dev/python/tutorials/scheduled-workflows （2026-11-29） |
+
+### ライブラリとサービス
+
+| # | 候補 | バージョン | ライセンス | 最後のリリースの日付 | 終了のアナウンス | 要件を満たすか | 出典 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| LIB1 | systemd（サービスの監視） | 実行環境による | 確かめていない | 確かめていない | 無し | 満たさない。init が systemd でない実行環境では使えない（この開発環境の `ps -p 1 -o comm=` は `docker-init`） | STD2 の出典・`ps -p 1 -o comm=`（2026-11-29） |
+| LIB2 | supervisor | 4.3.0 | BSD 系（repoze） | 2025-08-23 | 無し | 満たさない。常駐のデーモンと設定ファイルの導入が要り、デーモン自身の起動し直しが別に要る | https://pypi.org/pypi/supervisor/json （2026-11-29） |
+| LIB3 | dbos（依存にある。スケジュールの機能） | 3.4.0（依存の固定）。最新は 3.7.0 | MIT | 2026-11-24（3.7.0） | 無し | 満たさない。スケジュールを動かすプロセスが、落ちた耐久ワークフローのプロセスと同じである | https://pypi.org/pypi/dbos/json ・`plugins/ndf/pyproject.toml`（2026-11-29） |
+
+### 確かめられなかったこと
+
+| 対象 | 試した手段 | 結果と理由 |
+| --- | --- | --- |
+| Pull Request の作成者が、自分の Pull Request をレビューで承認できるか | https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/about-pull-request-reviews | 取得できたが、作成者の承認についての記述を見つけられなかった。実際に承認のレビューを送る確かめは、外へ書き込むので行っていない |
+| systemd のライセンスと最後のリリースの日付 | 試していない | 採らない候補で、判断に使わない |
+
+調べた量: 候補 10 件・取得の試み 11 回。

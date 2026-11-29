@@ -8720,6 +8720,26 @@
       "meaning": "耐久ワークフローが、空きのある読み直しで、空いた時間にやることの一覧の先頭の課題を新しいレーンとして計画へ足すこと",
       "source": "",
       "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "見守りプロセス",
+      "context": "ndf-parallel",
+      "meaning": "並列開発計画ごとに 1 本動き、計画を進める耐久ワークフローを子として起動して、落ちたら起動し直し、プラグインの新しいバージョンが入ったら新しいバージョンで起動し直すプロセス（ndf lanes keep）",
+      "code": "keep",
+      "pending_source": "issues/issue-4304-design.md"
+    },
+    {
+      "term": "回答の返送",
+      "context": "ndf-parallel",
+      "meaning": "オーガナイザーが記録した回答を、計画を進める耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること",
+      "pending_source": "issues/issue-4304-design.md"
+    },
+    {
+      "term": "リリースの提示のリクエスト",
+      "context": "ndf-parallel",
+      "meaning": "計画を進める耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト",
+      "code": "release_ready",
+      "pending_source": "issues/issue-4304-design.md"
     }
   ]
 }
