@@ -273,17 +273,19 @@ def _links_back(gitdir: Path, worktree: Path) -> bool:
 def _registration_id(gitdir: Path) -> str:
     """linked worktree の管理領域 `gitdir` に置いた、登録ごとの識別子。無ければ乱数で作る。
 
-    別の名前に書き終えてから `os.link`（既にあれば失敗する）で置くので、同時に作っても中身の無いファイルを読まず、先に置いた値を使う。"""
+    別の名前に書き終えてから `os.link`（既にあれば失敗する）で置くので、同時に作っても中身の無いファイルを読まず、先に置いた値を使う。
+    下書きは作った時点から、失敗しても消すものとして扱う（書き込みの途中で失敗しても、次の回は別の名前を作るので残すと回収されない）。"""
     marker = gitdir / REGISTRATION
     if not marker.exists():
         mark = uuid.uuid4().hex
         draft = gitdir / f"{REGISTRATION}.{mark}"
-        draft.write_text(mark, encoding="utf-8")
         try:
+            draft.write_text(mark, encoding="utf-8")
             with contextlib.suppress(FileExistsError):  # noqa: NDF402 ファイル: 先に置いた値を下で読む
                 os.link(draft, marker)
         finally:
-            draft.unlink()
+            with contextlib.suppress(FileNotFoundError):  # noqa: NDF402 ファイル: 作る前に失敗していれば消すものが無い
+                draft.unlink()
     found = marker.read_text(encoding="utf-8").strip()
     if not found:
         raise GitError(f"{marker} に worktree の登録の識別子が無い")
@@ -446,10 +448,21 @@ def _unstash(place: _Place, why: str) -> NoReturn:
     raise MoveStopped(place.path, f"{why}。元の名前へ戻した")
 
 
+def _holds_record(wd: worker_paths.WorkDir, name: str, sha256: str) -> bool:
+    """`wd` の `name` に記録した内容（SHA-256 が同じバイト列）があるか。読めなければ偽。"""
+    try:
+        data = worker_paths.read_bytes(wd, name)
+    except _FAILURES:  # noqa: NDF401 ファイル: 読めない場所は本文を保持していると確かめられないので候補から外す
+        return False
+    return data is not None and hashlib.sha256(data).hexdigest() == sha256
+
+
 def _held_at(place: _Place, fallback: Path) -> Path:
-    """本文が残っている場所。退避ファイル、元の名前を外す途中の名前、元の名前の順に探し、どれも無ければ `fallback`。"""
+    """本文が残っている場所。退避ファイル、元の名前を外す途中の名前、元の名前の順に、記録した内容があるかを照らして探す。
+
+    名前があるだけでは選ばない（順 6 で元の名前へ戻したコミット済みの旧版を、本文の場所と取り違えない）。どれにも無ければ `fallback`。"""
     for wd, name in ((place.stash, place.name), (place.stash, place.name + UNLINKING), (place.main, place.name)):
-        if _inode_of(wd, name) is not None:
+        if _holds_record(wd, name, place.sha256):
             return wd.path / name
     return fallback
 
@@ -503,9 +516,14 @@ def _drop_stash(place: _Place) -> None:
 
 
 def _restore_main(place: _Place) -> None:
-    """順 6: 元が追跡ファイルなら、空いた元の名前にコミット済みの内容を作る。同じ内容があれば戻し終えたものとする。"""
+    """順 6: 元が追跡ファイルなら、空いた元の名前にコミット済みの内容を作る。同じ内容があれば戻し終えたものとする。
+
+    元が未追跡なら、元の名前に記録した内容が残っていない（退避を終えた）ことを確かめてから完了を記録する。"""
     blob = place.target.committed[place.path]
-    if blob is not None and not worker_paths.create_file(place.main, place.name, blob):
+    if blob is None:
+        if _main_holds_record(place):
+            raise MoveStopped(place.path, "元の名前に移す前の要求仕様書が残っている。完了にしない", place.main.path / place.name)
+    elif not worker_paths.create_file(place.main, place.name, blob):
         if worker_paths.read_bytes(place.main, place.name) != blob:
             raise MoveStopped(place.path, "元の名前に別の内容のファイルができている。戻さない", place.main.path / place.name)
     _record_move(place, MoveStep.DONE)
@@ -551,15 +569,17 @@ def _continue_move(place: _Place, last: Optional[MoveStep], moved_to: Optional[s
 def _written_resume(place: _Place, moved_to: Optional[str], stashed: bool) -> Optional[MoveStep]:
     """最後の進捗が「書いた」のときに `resume_step` へ渡す進捗。
 
-    退避ファイルの有無にかかわらず、書いた先が今の移送先で、そこに記録した内容があるときだけ「書いた」から続ける。
-    そうでなければ、退避ファイルがあればそこから書き直し（「退避した」）、退避ファイルが無く元の名前に記録した内容が戻っていれば
-    （`_unstash` が戻した後）順 1 から移し直す（進捗なし）。どちらも無ければ止まる。"""
-    if moved_to == place.target.worktree_id and _written_here(place):
-        return MoveStep.WRITTEN
+    退避ファイルがあれば、書いた先が今の移送先でそこに記録した内容があるときだけ「書いた」から続け、ほかは退避ファイルから
+    書き直す（「退避した」）。退避ファイルが無く、元の名前に記録した内容があれば、移送先を見ずに順 1 から移し直す（進捗なし）。
+    別の移送先への書き直しに失敗して `_put_back` が本文を戻した後でも、前の移送先には同じ本文が残っているので、先に移送先を
+    見ると元の名前の本文を退避しないまま順 6 へ進んでしまう。どちらでもなく、今の移送先に記録した内容があるときだけ「書いた」から続ける。"""
+    written = moved_to == place.target.worktree_id
     if stashed:
-        return MoveStep.STASHED
+        return MoveStep.WRITTEN if written and _written_here(place) else MoveStep.STASHED
     if _main_holds_record(place):
         return None
+    if written and _written_here(place):
+        return MoveStep.WRITTEN
     raise MoveStopped(place.path, f"作業場所 {place.target.worktree} に記録した内容が無く、退避したファイルも元のファイルも無い")
 
 
@@ -638,6 +658,8 @@ def move_requirements(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict
         target = move_target(requirements_root(cwd), a.to, [d["path"] for d in docs])
     except MoveInvalid as exc:
         return result.stopped(TOOL, "invalid", str(exc))
+    except (GitError, OSError, UnicodeDecodeError) as exc:  # 管理領域や登録の識別子のファイルを読み書きできない
+        return result.stopped(TOOL, "precondition", f"移送先の登録の識別子を確かめられない: {exc}", metrics=metrics)
     items = []
     try:
         for doc in docs:

@@ -805,3 +805,74 @@ def test_a_failed_put_back_reports_where_the_document_is_kept(repo, tmp_path, ca
     assert code != 0 and out["cause"]["kind"] == "precondition", out
     kept = _stash(repo, tid) / Path(MOVED).name
     assert Path(out["items"][-1]["kept"]).resolve() == kept.resolve() and kept.read_bytes() == BODY
+
+
+# --- 戻した本文からの再開・本文の場所の確かめ・識別子のファイルの失敗（PR 4853 のレビュー r3） -----------------------
+
+
+def _refused(*args, **kwargs):
+    raise PermissionError(13, "Permission denied")
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+def test_a_document_put_back_by_a_failed_rewrite_elsewhere_is_moved_again_to_the_first_worktree(
+    repo, tmp_path, capsys, last_result, monkeypatch, tracked
+):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result, tracked=tracked)
+    other = tmp_path / "wt2"
+    _git(repo, "worktree", "add", "-q", "-b", "sprint/y", str(other))
+    _interrupt_once(monkeypatch, "_drop_stash")
+    with pytest.raises(_Interrupted):
+        entry.progress_main(["move-requirements", tid, "--to", str(wt)])
+    capsys.readouterr()
+    with monkeypatch.context() as m:
+        m.setattr(requirements_stage.worker_paths, "write_file", _refused)
+        code, out = _move(capsys, last_result, tid, other)
+    assert code != 0 and (repo / MOVED).read_bytes() == BODY and not _stash(repo, tid).exists(), out
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code == 0, out
+    assert (wt / MOVED).read_bytes() == BODY and _steps(tid)[-1] == "done"
+    assert (repo / MOVED).read_bytes() == OLD if tracked else not (repo / MOVED).exists()
+
+
+def test_a_busy_store_after_restoring_the_old_version_reports_the_worktree_as_the_place_of_the_document(
+    repo, tmp_path, capsys, last_result, monkeypatch
+):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result, tracked=True)
+    original = requirements_stage._record_move
+
+    def busy_done(place, step):
+        if step is MoveStep.DONE:
+            raise store.StoreBusy("database is locked")
+        original(place, step)
+
+    monkeypatch.setattr(requirements_stage, "_record_move", busy_done)
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code != 0 and out["cause"]["kind"] == "precondition", out
+    assert (repo / MOVED).read_bytes() == OLD
+    assert Path(out["items"][-1]["kept"]).resolve() == (wt / MOVED).resolve()
+
+
+def test_an_unusable_registration_file_stops_with_a_reason_before_any_change(repo, tmp_path, capsys, last_result, monkeypatch):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    monkeypatch.setattr(requirements_stage, "_registration_id", _refused)
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code != 0 and out["cause"]["kind"] == "precondition", out
+    assert (repo / MOVED).read_bytes() == BODY and not _stash(repo, tid).exists()
+
+
+def test_a_failed_write_of_the_registration_draft_leaves_no_draft(repo, tmp_path, capsys, last_result, monkeypatch):
+    _, wt = _machine(repo, tmp_path, capsys, last_result)
+    admin = Path((wt / ".git").read_text(encoding="utf-8").removeprefix("gitdir:").strip())
+    original = Path.write_text
+
+    def half_written(self, *args, **kwargs):
+        if self.name.startswith(f"{requirements_stage.REGISTRATION}."):
+            self.touch()
+            raise OSError(28, "No space left on device")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", half_written)
+    with pytest.raises(OSError):
+        requirements_stage.move_target(repo, wt, [MOVED])
+    assert not list(admin.glob(f"{requirements_stage.REGISTRATION}*"))
