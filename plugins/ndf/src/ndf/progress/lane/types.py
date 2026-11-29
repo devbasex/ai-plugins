@@ -16,6 +16,8 @@ PAUSED = "paused"
 DONE_STATES = (COMPLETED, CANCELLED)
 # レーンの状態の語のうち、行の状態に無いもの（after 待ち）
 WAITING_AFTER = "waiting_after"
+# フェーズへの出入りの事象（#4050）。行がフェーズに入った・候補の全部が待った（レーン）と、待ちの知らせ（計画）
+ROW_ENTERED, ROW_HELD, LANE_HELD = "row_entered", "row_held", "lane_held"
 
 
 @dataclass(frozen=True)
@@ -81,6 +83,23 @@ class LaneRow:
     answered_seq: int = 0
     answered_at: Optional[datetime] = None
     resumed_seq: int = 0
+    # 最後の row_entered のフェーズと番号、フェーズごとの最後の row_entered の番号（#4050）
+    phase: Optional[str] = None
+    entered_seq: int = 0
+    entered: dict[str, int] = field(default_factory=dict)
+    # 最後の row_held の番号・時刻・中身と、待ったフェーズの並び・確定仕様化の登録
+    held_seq: int = 0
+    held_at: Optional[datetime] = None
+    held: Optional[dict[str, Any]] = None
+    held_phase: tuple[str, ...] = ()
+    held_paths: Optional[tuple[str, ...]] = None
+
+    @property
+    def holding(self) -> bool:
+        """待ちが解けていない行か。最後の row_held の後に、待ったフェーズのどれにも入っていない実行中の行（#4050）。"""
+        if self.state != RUNNING or self.held_seq == 0:
+            return False
+        return all(p not in self.entered or self.entered[p] < self.held_seq for p in self.held_phase)
 
     @property
     def live(self) -> bool:
@@ -113,3 +132,29 @@ class LaneRow:
 
 
 Lanes = Mapping[str, list[LaneRow]]
+
+
+@dataclass(frozen=True)
+class HoldItem:
+    """フェーズに入れなかった候補の 1 つ（書く前の待ち）。`waiting` は待つ先、`paths` は確定仕様化の登録。"""
+
+    stage: str
+    phase: str
+    waiting: tuple[str, ...]
+    paths: Optional[tuple[str, ...]] = None
+
+
+@dataclass(frozen=True)
+class HoldResult:
+    """フェーズの境の結果（どれか 1 つを持つ）。
+
+    `enter` は入った（`row_entered` を書いたか、既に入っていた）、`held` は待つ先がある候補（書いていない）、
+    `record` は候補の全部が待つときの `row_held` の中身（`seq` を足す）、`ended` は終わった行の状態、
+    `retry` は確かめ直すと待つ先が空いた候補の工程である。
+    """
+
+    enter: bool = False
+    held: Optional[HoldItem] = None
+    record: Optional[dict[str, Any]] = None
+    ended: Optional[str] = None
+    retry: Optional[str] = None

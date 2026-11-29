@@ -444,8 +444,16 @@ def _same(held: model.Event, a: Answer, machine_id: str, ensure: Callable[[], No
 def lane_env(env: run.Env) -> run.Env:
     """スプリントの完了と同じトランザクションで、スプリントを持つレーンの行を終える `Env`（決定 17。レーンの外なら何もしない）。
 
-    あわせて、スプリントが計画のレーンの行にあるかを読む口（読み手役のステップを済ませる判定。#4446）を足す。"""
-    return replace(env, ended=lambda conn, machine_id: lane.end_row(conn, machine_id, lane.COMPLETED, run.ACTOR), in_lane=in_lane)
+    あわせて、スプリントが計画のレーンの行にあるかを読む口（読み手役のステップを済ませる判定。#4446）と、フェーズの境で
+    入るか待つかをレーンへ書く口・今の待ちを読む口（#4050）を足す。"""
+    return replace(
+        env,
+        ended=lambda conn, machine_id: lane.end_row(conn, machine_id, lane.COMPLETED, run.ACTOR),
+        in_lane=in_lane,
+        hold=lambda conn, machine_id, s, phase, paths: lane.enter_phase(conn, machine_id, s.name, phase, paths),
+        hold_all=lane.hold_phases,
+        peek=lane.peek_hold,
+    )
 
 
 def in_lane(st: store.Store, machine_id: str) -> bool:

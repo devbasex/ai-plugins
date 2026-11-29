@@ -36,7 +36,7 @@ from ndf.contracts.worker_kinds import Recorded
 from ndf.core import durable
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import runner as plan_runner
-from ndf.progress import command, definition, design_record, invoke, issue_values, model, stages, store, units_guard
+from ndf.progress import command, definition, design_record, invoke, issue_values, model, run_view, stages, store, units_guard
 from ndf.progress.folding import KEEP_STEPS, REQUEST_CHANGES, StepProgress, answer_word, stage_output, start_progress, step_progress
 from ndf.progress.records import Records, SyncFailure, github_records, sync_records
 from ndf.progress.run_view import (
@@ -139,6 +139,7 @@ class Move:
     step: Optional[stages.StepDef] = None
     progress: Optional[StepProgress] = None
     event: Optional[model.Event] = None
+    candidates: tuple[stages.StageDef, ...] = ()  # START の候補の工程（定義の並びの順。`run_view.choose_phase`）
 
 
 def _void_answer(v: View, ev: Optional[model.Event], gate: Optional[str]) -> bool:
@@ -179,20 +180,19 @@ def _running_move(v: View, s: stages.StageDef) -> Move:
 
 
 def decide(v: View) -> Move:
-    """事象を畳み込んだ表だけから次の 1 手を決める。終わった行（終了・無効・中止）は飛ばす。"""
+    """事象を畳み込んだ表だけから次の 1 手を決める。終わった行は飛ばし、動いている・失敗した工程を候補（`run_view.phase_candidates`）より先に返す。"""
     if model.is_terminal(v.whole):
         return Move(Action.DONE)
-    rows = v.rows
     for s in v.snap.stages:
-        state = rows[s.name].state if s.name in rows else None
+        state = run_view.stage_state(v, s)
         if model.is_terminal(state):
             continue
         if state == "failed":
             return Move(Action.FAILED, s, event=last_event(v.row_events(s.name), FAILED))
         if state == "running":
             return _running_move(v, s)
-        return Move(Action.START, s)
-    return Move(Action.COMPLETE)
+    offered = run_view.phase_candidates(v)
+    return Move(Action.START, offered[0], candidates=offered) if offered else Move(Action.COMPLETE)
 
 
 # --- 結果 JSON ------------------------------------------------------------------------------
@@ -335,6 +335,10 @@ class Env:
     ended: Callable[[Any, str], Any] = lambda _conn, _machine_id: None  # スプリントの完了と同じトランザクションで打つ
     # スプリントが計画のレーンの行にあるか（読み手役のステップを済ませる判定。レーンは `ndf.progress.gate.lane_env` が読む）
     in_lane: Callable[[store.Store, str], bool] = lambda _st, _machine_id: False
+    # フェーズの境の口（#4050。`run_view.choose_phase`）: 最初の工程の手前（None は計画の外）・全候補が待つとき・書かずに今の待ちを読む
+    hold: Callable[[Any, str, stages.StageDef, str, Optional[list[str]]], Any] = lambda _conn, _mid, _s, _phase, _paths: None
+    hold_all: Callable[[Any, str, list[Any]], Any] = lambda _conn, _mid, _items: None
+    peek: Callable[[Any, str], Any] = lambda _conn, _mid: None
 
 
 def resync(st: store.Store, machine_id: str, cwd: Path, env: Env) -> dict[str, Any]:
@@ -403,11 +407,12 @@ def _when_off(d: Drive, v: View, s: stages.StageDef) -> Optional[str]:
     return off[0] if off else None
 
 
-def _start(d: Drive, v: View, s: stages.StageDef) -> Optional[dict[str, Any]]:
-    """未着手の行を始める。条件が偽なら無効として飛ばし、入力が欠けるか形が違えば始めずに止まる。"""
+def _start(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]:
+    """候補のうちフェーズの境で待たない最初の工程を始める（`run_view.choose_phase`）。条件が偽なら無効として飛ばし、入力が欠けるか形が違えば始めずに止まる。"""
     with command.base_refs_once():
         # 条件の判定と差し込みの組み立てが同じ起点を使う。求めるのは 1 回だけにする（#3908 の r2-5）
-        return _start_once(d, v, s)
+        got = run_view.choose_phase(d.st, d.machine_id, v, m.candidates, d.env)
+        return _start_once(d, v, got.stage) if got.stage is not None else run_view.phase_report(TOOL, _metrics(v, m), got)
 
 
 def _start_once(d: Drive, v: View, s: stages.StageDef) -> Optional[dict[str, Any]]:
@@ -574,7 +579,7 @@ Hand = Callable[[Drive, View, Move], Optional[dict[str, Any]]]
 _HANDS: dict[Action, Hand] = {
     Action.COMPLETE: lambda d, v, _m: _complete(d, v),
     Action.CONSUME: _consume,
-    Action.START: lambda d, v, m: _start(d, v, m.stage) if m.stage is not None else None,
+    Action.START: _start,
     Action.RESUME: _resume,
 }
 
@@ -648,10 +653,11 @@ def wait(
     sleep: Callable[[float], None] = time.sleep,
     *,
     clock: Callable[[], float] = time.monotonic,
+    env: Optional[Env] = None,
 ) -> dict[str, Any]:
     """作業が動いている間だけ待ち、止まったら今の 1 手を返す。上限に当たれば同じ `wait` を打ち直す手を返す。
 
-    `clock` は期限を測る単調な時計（テストが `sleep` と組で差し替える）。
+    `clock` は期限を測る単調な時計（テストが `sleep` と組で差し替える）。`env` があればフェーズの境の待ちも返す（#4050）。
     """
     interval = limits.value(WAIT_POLL, "interval")
     deadline = clock() + timeout
@@ -661,7 +667,9 @@ def wait(
             return result.stopped(TOOL, "wait_timeout", detail, next=_cmd("wait", machine_id))
         sleep(interval)
     v = read(st, machine_id)
-    return report(v, decide(v))
+    m = decide(v)
+    held = run_view.peek_phase(st, v, m.stage if m.action == Action.START else None, env)
+    return run_view.phase_report(TOOL, _metrics(v, m), run_view.PhaseChoice(held=held)) if held is not None else report(v, m)
 
 
 # --- answer --------------------------------------------------------------------------------
@@ -927,7 +935,7 @@ def _cmd_next(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, An
 
 
 def _cmd_wait(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
-    return wait(st, a.machine_id, a.timeout)
+    return wait(st, a.machine_id, a.timeout, env=a.env)
 
 
 def _cmd_answer(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:

@@ -435,3 +435,119 @@ def test_cross_lane_writes_of_one_plan_wait_for_each_other_on_postgresql(pg_url,
         # 先のトランザクションが終われば取れる
         with second.begin():
             lane.lock_plan(second, "plan:r:p6")
+
+
+# --- フェーズの境（#4050） --------------------------------------------------------------------------
+
+
+def _two_running(st):
+    """同じリポジトリの 2 本のレーン a・b の 1 行目を始めた計画（触る場所と課題は重ならない）。"""
+    pid = _create(st, _doc(_decl("a", [[1]]), _decl("b", [[2]], touches=("src/b",))))
+    a, _ = _start(st, pid, "a", "r1", "sa")
+    b, _ = _start(st, pid, "b", "r1", "sb")
+    return pid, a, b
+
+
+def _kinds(st, pid, lane_name=None):
+    """計画（`lane_name` が None）かレーンのステートマシンの事象の種類の並び。"""
+    with store.transaction(st) as conn:
+        view, _ = lane.read_plan(conn, pid)
+        mid = view.machine_id if lane_name is None else view.lanes[lane_name].machine_id
+        return [e.draft.kind for e in store.read_events(conn, mid)]
+
+
+def _enter(st, sid, phase, stage="工程", paths=None):
+    with store.transaction(st) as conn:
+        return lane.enter_phase(conn, sid, stage, phase, paths)
+
+
+def _hold(st, sid, items):
+    with store.transaction(st) as conn:
+        return lane.hold_phases(conn, sid, items)
+
+
+@pytest.fixture
+def spec_occupied(monkeypatch):
+    """確定仕様化（registered_paths）を、ほかのレーンの行が占める間は待つ判定に差し替える（判定の中身は後の単位が持つ）。"""
+    monkeypatch.setitem(lane.rules.EXCLUSION_WAITS, "registered_paths", lambda v, ls, name, row, ph, paths: lane.occupants(v, ls, name, ph))
+
+
+def test_a_row_that_enters_a_phase_occupies_it_once_and_a_retyped_next_writes_nothing_more(opened):
+    pid, a, b = _two_running(opened)
+    assert _enter(opened, b, "spec") == lane.HoldResult(enter=True)
+    assert _enter(opened, b, "spec") == lane.HoldResult(enter=True)
+    assert _kinds(opened, pid, "b").count(lane.ROW_ENTERED) == 1
+    view, rows = _rows(opened, pid)
+    assert lane.phase_of(rows["b"][0]) == "spec" and lane.occupants(view, rows, "a", "spec") == ["b/r1"]
+    assert lane.occupants(view, rows, "b", "spec") == [] and lane.occupants(view, rows, "a", "verify") == []
+
+
+def test_a_row_moves_out_of_a_phase_when_it_enters_the_next_one(opened):
+    pid, a, b = _two_running(opened)
+    _enter(opened, b, "spec")
+    _enter(opened, b, "verify")
+    view, rows = _rows(opened, pid)
+    assert lane.occupants(view, rows, "a", "spec") == [] and lane.occupants(view, rows, "a", "verify") == ["b/r1"]
+
+
+def test_a_loop_row_and_an_ended_row_occupy_no_phase(opened):
+    pid, a, b = _two_running(opened)
+    _enter(opened, b, "spec")
+    with store.transaction(opened) as conn:
+        lane.end_row(conn, b, "completed", "workflow")
+    view, rows = _rows(opened, pid)
+    assert lane.occupants(view, rows, "a", "spec") == []
+    loop = lane.LaneRow("r1", {"kind": "loop"}, lane.RUNNING, "s", phase="spec", entered_seq=3, entered={"spec": 3})
+    assert lane.phase_of(loop) == "spec" and lane.occupants(view, {**rows, "b": [loop]}, "a", "spec") == []
+
+
+def test_a_candidate_that_waits_writes_nothing_and_only_the_all_held_record_is_written_once(opened, spec_occupied):
+    pid, a, b = _two_running(opened)
+    _enter(opened, a, "spec")
+    got = _enter(opened, b, "spec", "確定仕様化", ["docs/a.md"])
+    assert got == lane.HoldResult(held=lane.HoldItem("確定仕様化", "spec", ("a/r1",), ("docs/a.md",)))
+    assert lane.ROW_HELD not in _kinds(opened, pid, "b") and lane.LANE_HELD not in _kinds(opened, pid)
+    first = _hold(opened, b, [got.held])
+    again = _hold(opened, b, [got.held])
+    assert first == again and first.record["phase"] == ["spec"] and first.record["waiting"] == {"spec": ["a/r1"]}
+    assert first.record["stage"] == ["確定仕様化"] and first.record["paths"] == ["docs/a.md"]
+    assert _kinds(opened, pid, "b").count(lane.ROW_HELD) == 1 and _kinds(opened, pid).count(lane.LANE_HELD) == 1
+    _, rows = _rows(opened, pid)
+    assert rows["b"][0].holding and lane.phase_of(rows["b"][0]) is None
+
+
+def test_a_new_registration_while_waiting_writes_a_new_hold(opened, spec_occupied):
+    pid, a, b = _two_running(opened)
+    _enter(opened, a, "spec")
+    _hold(opened, b, [_enter(opened, b, "spec", "確定仕様化", ["docs/a.md"]).held])
+    _hold(opened, b, [_enter(opened, b, "spec", "確定仕様化", ["docs/b.md"]).held])
+    _, rows = _rows(opened, pid)
+    assert _kinds(opened, pid, "b").count(lane.ROW_HELD) == 2 and rows["b"][0].held_paths == ("docs/b.md",)
+
+
+def test_a_candidate_whose_wait_cleared_before_the_record_retries_instead_of_holding(opened, spec_occupied):
+    pid, a, b = _two_running(opened)
+    _enter(opened, a, "spec")
+    item = _enter(opened, b, "spec", "確定仕様化", ["docs/a.md"]).held
+    _enter(opened, a, "verify")
+    assert _hold(opened, b, [item]) == lane.HoldResult(retry="確定仕様化")
+    assert lane.ROW_HELD not in _kinds(opened, pid, "b")
+
+
+def test_a_held_row_stops_holding_when_it_enters_and_an_ended_row_is_reported(opened, spec_occupied):
+    pid, a, b = _two_running(opened)
+    _enter(opened, a, "spec")
+    _hold(opened, b, [_enter(opened, b, "spec", "確定仕様化", ["docs/a.md"]).held])
+    _enter(opened, a, "verify")
+    assert _enter(opened, b, "spec", "確定仕様化", ["docs/a.md"]) == lane.HoldResult(enter=True)
+    _, rows = _rows(opened, pid)
+    assert not rows["b"][0].holding and lane.phase_of(rows["b"][0]) == "spec"
+    with store.transaction(opened) as conn:
+        lane.end_row(conn, b, "cancelled", "workflow")
+    assert _enter(opened, b, "verify") == lane.HoldResult(ended="cancelled")
+
+
+def test_a_sprint_outside_a_plan_has_no_phase_record(opened):
+    with store.transaction(opened) as conn:
+        sid = store.create_machine(conn, ("sprint", REPO, "alone"), None, None, [])
+    assert _enter(opened, sid, "spec") is None
