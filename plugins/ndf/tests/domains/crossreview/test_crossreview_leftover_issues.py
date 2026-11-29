@@ -583,20 +583,16 @@ def test_issue_3780_a_carried_url_of_a_deleted_issue_is_dropped(protect: list, c
 @pytest.mark.parametrize(
     ("decl", "primary", "noted"),
     [
-        pytest.param({"issues": {"primary": "github"}}, "github", False, id="github"),
+        pytest.param({"issues": {"primary": "github", "auto_file": True}}, "github", False, id="github"),
+        pytest.param({"issues": {"primary": "github"}}, None, True, id="github-not-allowed"),
+        pytest.param({"issues": {"primary": "github", "auto_file": False}}, None, True, id="github-refused"),
         pytest.param({"issues": {"primary": "markdown", "others": ["github"]}}, "markdown", False, id="markdown"),
         pytest.param({"issues": {"primary": "unknown"}}, None, True, id="unknown"),
         pytest.param(
             {"issues": {"primary": "github"}, "analysis": {"written": {"issues": value_digest({"primary": "github"})}}},
             None,
             True,
-            id="written-by-the-old-analysis",
-        ),
-        pytest.param(
-            {"issues": {"primary": "github"}, "analysis": {"written": {"issues": value_digest({"primary": "markdown"})}}},
-            "github",
-            False,
-            id="edited-by-a-person",
+            id="answered-on-the-old-version",
         ),
         pytest.param({"issues": None}, None, True, id="null"),
         pytest.param({}, None, True, id="no-issues"),

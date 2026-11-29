@@ -704,6 +704,10 @@ def test_issue_3780_2_the_table_and_the_list_show_how_a_finding_was_left() -> No
     assert listed == {"r2-1": (True, url), "r2-2": (True, None)}
 
 
+# 起票先を GitHub にし、自動の起票を許可した `issues`
+ALLOWED = {"primary": "github", "auto_file": True}
+
+
 def _filing(monkeypatch, hub, repos: Repos, primary: Optional[str] = "github") -> FakeGitHub:
     """起票先を偽の GitHub にし、打った場所をメインディレクトリ（リモートは状態ファイルの対象）にする。"""
     sh(repos.main, "remote", "set-url", "origin", "https://github.com/o/r.git")
@@ -712,7 +716,8 @@ def _filing(monkeypatch, hub, repos: Repos, primary: Optional[str] = "github") -
     hub.leftovers = lambda pr: port
     if primary is not None:
         (repos.main / ".ndf").mkdir(exist_ok=True)
-        (repos.main / ".ndf" / "project.json").write_text(json.dumps({"issues": {"primary": primary}}), encoding="utf-8")
+        issues = {"primary": primary, **({"auto_file": True} if primary == "github" else {})}
+        (repos.main / ".ndf" / "project.json").write_text(json.dumps({"issues": issues}), encoding="utf-8")
     monkeypatch.chdir(repos.main)
     return github
 
@@ -749,13 +754,16 @@ def test_issue_3780_2_nothing_is_filed_unless_the_primary_is_github(
     path = state_dir / store.STATE_NAME.format(pr=7)
     store.write_object(path, _left_state())
     got = _report_of(state_dir, capsys)
-    assert github.calls == [] and any("issues.primary" in w for w in got.get("warnings", ())) is noted
+    assert github.calls == [] and any("issues.auto_file" in w for w in got.get("warnings", ())) is noted
     # 未設定の見送りは理由を、GitHub にしない設定の見送りは null を状態にだけ残す
     state = store.read_object(path)
     assert (state["issue_skipped"] is not None) is noted and "issue_error" not in state["findings"][0]
 
 
-def test_issue_3780_a_rerun_checks_the_target_once_and_reuses_the_comment_while_skipped(tmp_path: Path, monkeypatch, hub) -> None:
+@pytest.mark.parametrize("before", [pytest.param(None, id="not-declared"), pytest.param({"primary": "github"}, id="not-allowed")])
+def test_issue_3780_a_rerun_checks_the_target_once_and_reuses_the_comment_while_skipped(
+    tmp_path: Path, monkeypatch, hub, before: Optional[dict]
+) -> None:
     from ndf.domains.crossreview import cli
 
     github = FakeGitHub()
@@ -771,15 +779,17 @@ def test_issue_3780_a_rerun_checks_the_target_once_and_reuses_the_comment_while_
     def rerun() -> list[str]:
         return cli._report(cfg, got, lambda: cli.HUB(None, "o/r", tmp_path))[1]
 
+    (tmp_path / ".ndf").mkdir()
+    if before is not None:
+        (tmp_path / ".ndf" / "project.json").write_text(json.dumps({"issues": before}), encoding="utf-8")
     rerun()
     warnings = rerun()
-    assert len(hub.comments) == 1 and any("issues.primary" in w for w in warnings) and checked == []
-    # 設定を直せば公開し直して起票する。作成に失敗した後の打ち直しは、公開の中で 1 回だけ確認する
-    (tmp_path / ".ndf").mkdir()
-    (tmp_path / ".ndf" / "project.json").write_text(json.dumps({"issues": {"primary": "github"}}), encoding="utf-8")
+    assert len(hub.comments) == 1 and any("issues.auto_file" in w for w in warnings) and checked == []
+    # 起票を許可すれば公開し直して起票する。作成に失敗した後の打ち直しは、公開の中で 1 回だけ確認する
+    (tmp_path / ".ndf" / "project.json").write_text(json.dumps({"issues": ALLOWED}), encoding="utf-8")
     github.fail[("POST", "repos/o/r/issues")] = 422
     rerun()
-    # 未設定から github への変更は確認せずに公開し直し、リモートの確認は起票の前の 1 回だけ
+    # 未設定・未許可から許可への変更は確認せずに公開し直し、リモートの確認は起票の前の 1 回だけ
     assert checked == ["target"]
     checked.clear()
     rerun()
@@ -801,7 +811,7 @@ def test_issue_3780_a_rerun_files_after_the_skip_is_resolved(tmp_path: Path, mon
     got = types.SimpleNamespace(review=types.SimpleNamespace(findings=[], final=fin.CONVERGED), warnings=[], reused=True)
     (tmp_path / ".ndf").mkdir()
     settings_file = tmp_path / ".ndf" / "project.json"
-    settings_file.write_text(json.dumps({"issues": {"primary": "markdown" if before == "markdown" else "github"}}), encoding="utf-8")
+    settings_file.write_text(json.dumps({"issues": {"primary": "markdown"} if before == "markdown" else ALLOWED}), encoding="utf-8")
 
     def rerun() -> None:
         cli._report(cfg, got, lambda: cli.HUB(None, "o/r", tmp_path))
@@ -810,7 +820,7 @@ def test_issue_3780_a_rerun_files_after_the_skip_is_resolved(tmp_path: Path, mon
     rerun()
     assert len(hub.comments) == 1 and github.issues == []
     note[0] = None
-    settings_file.write_text(json.dumps({"issues": {"primary": "github"}}), encoding="utf-8")
+    settings_file.write_text(json.dumps({"issues": ALLOWED}), encoding="utf-8")
     rerun()
     assert len(hub.comments) == 2 and len(github.issues) == 1
 

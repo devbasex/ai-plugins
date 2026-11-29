@@ -244,13 +244,12 @@ def test_plan_removes_the_dropped_items_even_when_edited_by_hand(no_git):
     assert check.judge(no_git, False).kind == check.FRESH
 
 
-def test_plan_removes_the_issue_store_the_old_analysis_wrote(no_git):
-    """旧版の解析が書いたままの issues は起票の許可ではないので、古いとして取り除く。人が書き直すまで起票しない（#3780）。"""
+def test_plan_keeps_the_issue_store_the_old_analysis_wrote(no_git):
+    """旧版の解析が利用者の回答から書いた issues は、値を残して指紋だけ外す。起票の許可（auto_file）は足さない（#3780）。"""
     existing = {"version": 1, "issues": ISSUES, "analysis": {"written": {"issues": value_digest(ISSUES)}}}
     _put(no_git, "project", json.dumps(existing))
-    assert check.judge(no_git, False) == check.Judged(check.STALE, ["旧い形の値が設定にある: issues"])
     doc = _new(_plan(no_git, existing=existing), PROJECT)
-    assert "issues" not in doc and "issues" not in doc["analysis"]["written"]
+    assert doc["issues"] == ISSUES and "issues" not in doc["analysis"]["written"]
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
