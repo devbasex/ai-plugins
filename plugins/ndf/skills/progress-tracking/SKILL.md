@@ -115,14 +115,22 @@ ndf progress show <ステートマシンの ID>
   HEAD は `ndf answer head <ID> --gate design` の `metrics.head` から取る。マージ先は、承認した質問の承認資料と同じディレクトリの
   `<質問の id>.target.json` の `base` から取る（質問の id は、打った `ndf answer` の `--gate` の値）。
   `--production-gate stale` も渡す（工程の `design-merge` と同じ）。省くと、承認の証跡が無いときに、回答のコマンドを持たない別の承認待ちで止まる
-- **`ndf ci merge` が `approval_stale` を返したら、`ndf progress next <ID>` を打ち、結果で分けて承認を取り直す。** `approval_stale` は、
-  承認の後に対象が変わったときにも、対象は同じでも PR 上に有効な承認の証跡（マーカー `ndf:merge-approval` のコメント）が無いときにも返る。
-  前者の例は、本番へ反映されないとして承認した後に、マージ先の設定が変わって本番へ反映され得るマージになった場合である。
+- **`ndf ci merge` が `approval_stale` を返したら、その結果が示す理由で分けて進める。** 利用者へ問い直すのは、新しい判断が要るときだけである。
+  `approval_stale` は、承認の後に対象が変わったときにも、対象は同じでも PR 上に有効な承認の証跡（マーカー `ndf:merge-approval` のコメント）が
+  無いときにも返る。どちらかは結果で分かる。証跡が無いときは、結果が `metrics.verdict`（マージ先の判定）を持ち、文が「承認の証跡が無い」と述べる。
+  対象が変わったときは `metrics.verdict` が無く、文が承認した HEAD かマージ先が今と違うと述べる。証跡の有無はこの結果で判定済みなので、
+  PR のコメントを読んで確かめ直さない。
 
-  | `next` の結果 | すること |
+  | `ndf ci merge` の結果 | すること |
   | --- | --- |
-  | 回答待ちに戻り、承認資料と回答のコマンドを返した（承認の対象が変わった） | その資料で利用者へ問い、回答を記録してから `ndf ci merge` を打ち直す |
-  | `stopped`（`precondition`）で、承認した設計 PR が未マージだと返した（対象は同じで、証跡が無い） | 同じ `ndf ci merge` を打ち直さない（証跡が無いまま同じ結果になる）。`gh pr view <番号> --comments` で、承認した HEAD とマージ先に結び付く証跡が無いことを確かめる。そのうえで `ndf progress question <ID> 設計 --pr <番号>` で今の対象の質問を作り、利用者へ問う。承認を `ndf answer --by human` で記録すると、記録の前に証跡が書かれる。その後 `ndf ci merge` を打ち直し、`next` を打つ（`development-workflow` の `references/approval-answer.md` の「回答を待っていない工程へ回答する」） |
+  | 証跡が無い（対象は同じ）で、承認を記録した `ndf answer`（`--by human`）の `--key` が分かり、その回答が上の「有効な承認」の条件を今も満たす | 利用者へ問い直さない。記録したときと同じ `ndf answer` を、同じ `--key`・`--gate`・`--result`・`--by` で打ち直す。回答は 2 行にならず、欠けた証跡だけが PR へ書かれる。そのうえで同じ引数の `ndf ci merge` を打ち直し、`next` を打つ |
+  | 証跡が無いが、上の行に当たらない（キーが分からない・後に却下や変更要求を書こうとした・承認の後に開き直した など）。または上の行の打ち直しの後も、また証跡が無いと返した | `ndf progress question <ID> 設計 --pr <番号>` で今の対象の質問を作り、利用者へ問う。承認を `ndf answer --by human` で記録すると、記録の前に証跡が書かれる。その後、下の「マージの引数の取り直し」のとおりに `ndf ci merge` を打ち、`next` を打つ（`development-workflow` の `references/approval-answer.md` の「回答を待っていない工程へ回答する」） |
+  | 対象が変わった（例: 本番へ反映されないとして承認した後に、マージ先の設定が変わって本番へ反映され得るマージになった） | `ndf progress next <ID>` を打つ。回答待ちに戻り、承認資料と回答のコマンドを返すので、その資料で利用者へ問い、回答を記録する。その後、下の「マージの引数の取り直し」のとおりに `ndf ci merge` を打つ |
+
+  **マージの引数の取り直し。** 新しい回答を記録した後は、前の `ndf ci merge` と同じ引数で打たない。前の引数は承認し直す前の HEAD とマージ先を
+  持つので、また `approval_stale` で止まる。新しい承認の PR の番号・HEAD・マージ先を、上の「回答待ちの後の順序」と同じところ
+  （`ndf answer head <ID> --gate design` の `metrics.head` と、新しい質問の `<質問の id>.target.json` の `number` と `base`）から取り直し、
+  `--pr`・`--approved-head`・`--approved-base` に渡してマージする
 - **デプロイは、リリースの前に承認を取る。** 問う前に承認の対象を照らす条件と、回答を記録した後の進み方は、`development-workflow` の
   `references/approval-answer.md` の「回答を待っていない工程へ回答する」と「supervisor の承認ゲートの回答」に従う。
   承認の前にリリースが済んでいた場合の回答は追認になる（同じファイルの「追認」）
