@@ -101,14 +101,24 @@ def require_tree_inside(top: Path, plugin_root: Path) -> None:
                 raise ContractError(f"コントラクト {path} がディレクトリのリンクである")
 
 
+def _path_in(root: Path, rel: str) -> Path:
+    """規約のディレクトリ `root` の下の `<rel>`。`root` を含むプラグイン（`root.parent`）の外を指すなら読む前に断る。"""
+    return require_inside(root / rel, root.parent)
+
+
+def load_json_in(root: Path, rel: str) -> Any:
+    """規約のディレクトリ `root` の下の `<rel>` を読む。プラグインの外を指すリンク・同じキーが 2 つあるものは断る。"""
+    return read_json(_path_in(root, rel))
+
+
 def load_json(rel: str) -> Any:
     """`contracts/<rel>` を読む。同じキーが 2 つあれば断る（後の値で黙って上書きしない）。"""
-    return read_json(require_inside(_dir / rel, _dir.parent))
+    return load_json_in(_dir, rel)
 
 
 def load_text(rel: str) -> str:
     """`contracts/<rel>` の本文（JSON でないファイル。AI への指示に入れる文書など）。"""
-    return _read_text(require_inside(_dir / rel, _dir.parent))
+    return _read_text(_path_in(_dir, rel))
 
 
 def read_json(path: Path) -> Any:
@@ -156,7 +166,7 @@ def item_keys(names: Iterable[str]) -> list[str]:
 
 def _list_keys(rel: str) -> list[str]:
     """`contracts/<rel>/` の項目のキー（`item_keys`）。中身は読まない。"""
-    root = require_inside(_dir / rel, _dir.parent)
+    root = _path_in(_dir, rel)
     if not root.is_dir():
         raise ContractError(f"分けた表のディレクトリ {root} が無い")
     try:
@@ -237,7 +247,7 @@ def load_schema(path: str, root: Path | None = None) -> Mapping[str, Any]:
 
 @cached_reader
 def _schema_in(root: Path, path: str) -> Mapping[str, Any]:
-    return read_json(require_inside(root / path, root.parent))
+    return load_json_in(root, path)
 
 
 def schema_enum(path: str, pointer: str) -> tuple[str, ...]:
