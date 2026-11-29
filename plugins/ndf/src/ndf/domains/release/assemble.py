@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -325,6 +326,36 @@ def _deliveries(section: Mapping) -> list:
     return release["deliveries"] if "deliveries" in release else []
 
 
+def _head_section(root: Path, repo_git: git_mod.Git, ref: Optional[str]) -> Mapping:
+    """リリースの PR の HEAD の設定（`.ndf/project.json` のセクション）。届き方と届け先の行をこの設定から組む。
+
+    `ref` が無ければ、作業場所（HEAD が PR の HEAD）のファイルを読み、git を起動しない。作業場所が PR の HEAD に無い
+    `production_pr` の `collect` だけ、`git show <ref>:.ndf/project.json` を 1 回打つ。読むのは届き方と届け先に要る
+    `.ndf/project.json` だけで、旧い設定のファイルの検査はメインディレクトリの設定を読んだ呼び手が済ませている
+    （PR 4854 の r3-2）。"""
+    if ref is None:
+        path = root / branch_strategy.PROJECT
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise AssembleError(f"`{branch_strategy.PROJECT}` を読めない（{exc}）") from None
+    else:
+        done = repo_git.attempt("show", f"{ref}:{branch_strategy.PROJECT}")
+        if done.returncode != 0:
+            raise AssembleError(f"{ref} の `{branch_strategy.PROJECT}` を読めない: {done.stderr.strip()}")
+        text = done.stdout
+    try:
+        project = json.loads(text)
+    except ValueError as exc:
+        raise AssembleError(f"{ref or '作業場所'} の `{branch_strategy.PROJECT}` を JSON として読めない（{exc}）") from None
+    return branch_strategy.of_project(project).section
+
+
+def _reach(section: Mapping, target: Target) -> tuple[forms_decide.ApprovalFacts, tuple[forms_decide.Delivery, ...]]:
+    """設定のセクションから組む、資料の届き方（`approval`）と届け先（`deliveries`）の欄。"""
+    return forms_decide.facts_of(section, target.pr_base), forms_decide.deliveries_of(_deliveries(section), target.channel)
+
+
 def _facts(root: Path, hub: GitHub, target: Target, setting: _Setting, until: str, fork: Optional[str]) -> _Read:
     """作業場所（HEAD が範囲の終点）から承認資料の材料を読む。バージョンを持つ設定で上げるものが無ければ `NothingToRelease`。
 
@@ -334,9 +365,10 @@ def _facts(root: Path, hub: GitHub, target: Target, setting: _Setting, until: st
     届き方と届け先の行は、メインディレクトリの設定でなく範囲の終点 `until` の設定から組む。`until` はリリースの PR の HEAD
     （`production_pr` では本番の PR の HEAD、ほかはリリースのコミットを載せる元）で、承認の質問も同じ PR の HEAD の設定から
     組む（`reading.pull_release_facts`）。メインディレクトリの設定で組むと、配布先を変える PR では資料に変更前の配布先が、
-    質問に変更後の配布先が載る（PR 4854 の r2-1）。"""
+    質問に変更後の配布先が載る（PR 4854 の r2-1）。`production_pr` のほかは作業場所の HEAD が `until` なので、作業場所の
+    ファイルを読む。`assemble` は版上げのコミットの後に、そのコミットの設定から組み直す（r3-1）。"""
     repo_git = git_mod.Git(root)
-    head_section = branch_strategy.load_at_ref(root, until, repo_git).section
+    approval, deliveries = _reach(_head_section(root, repo_git, until if setting.kind == SpanKind.PR else None), target)
     decl = decl_mod.load(root)
     published = gather.RemoteTags(repo_git, target.remote)  # 起点・出し済みのバージョン・タグの今のバージョンで 1 回だけ読む
     store = store_mod.only_published(store_mod.load(root, setting.strategy, hub.repo), published.names)
@@ -360,9 +392,9 @@ def _facts(root: Path, hub: GitHub, target: Target, setting: _Setting, until: st
         tuple(change_list),
         tuple(changes_decide.instruction_changes(paths)),
         repo_git.rev_parse(until),
-        forms_decide.facts_of(head_section, target.pr_base),
+        approval,
         setting.versioned,
-        forms_decide.deliveries_of(_deliveries(head_section), target.channel),
+        deliveries,
     )
     by_unit = {p.plugin: numbers_by_since[since_by_unit[p.plugin]] for p in planned}
     return _Read(facts, store, by_unit)
@@ -432,6 +464,9 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy, *, tod
     head = _commit_and_push(repo_git, target.remote, branch, message, allowed)
     # 指示書と設定の変化には、組み立てのコミット（手順の writes を含む）で変えたものも足す（承認するコミットの最終差分に合わせる）
     written = changes_decide.instruction_changes(repo_git.changed_files(facts.head, head))
-    facts = facts._replace(head=head, instructions=tuple(sorted({*facts.instructions, *written})))
+    # 届き方と届け先も、手順の writes が配布の設定を変えたときに備え、PR の HEAD（作業場所のコミット）の設定から組み直す（r3-1）
+    approval, deliveries = _reach(_head_section(root, repo_git, None), target)
+    instructions = tuple(sorted({*facts.instructions, *written}))
+    facts = facts._replace(head=head, instructions=instructions, approval=approval, deliveries=deliveries)
     number, url = _open_pr(hub, branch, target.pr_base, title, materials_decide.render(facts))
     return Built(branch, branch_unit.next, number, url, facts)

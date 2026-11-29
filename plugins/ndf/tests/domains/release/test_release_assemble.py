@@ -176,6 +176,30 @@ def test_pr_4854_reach_comes_from_the_release_head_setting(tmp_path: Path) -> No
     assert [d.target for d in facts.deliveries] == ["新しい配布先"]
 
 
+def test_pr_4854_body_reach_comes_from_the_release_commit_setting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 4854 の r3-1: 手順の writes が配布先を変えたとき、PR 本文の届き方と届け先は組み立て後のコミットの設定から組む。
+
+    承認の質問はその PR の HEAD の設定から組むので、本文にも変更後の配布先が載る。手順は子のプロセスを起動せずに差し替える。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    changed = _plugin_on_develop()
+    changed["release"]["deliveries"] = [
+        {"target": "新しい配布先", "kind": "manual", "trigger": "手で反映する", "channel": "production", "versioned": False}
+    ]
+    step = decl_mod.Step("deliveries", "production", ("unused",), (".ndf/project.json",))
+    monkeypatch.setattr(assemble.decl_mod, "load", lambda _root: decl_mod.NdfSettings(steps=(step,)))
+    monkeypatch.setattr(
+        assemble.decl_mod,
+        "run_step",
+        lambda root, _step, _version: write_json(root / ".ndf" / "project.json", {"version": 1, "branch_strategy": changed}),
+    )
+    hub = _hub()
+    built = assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
+    assert built.facts.approval == forms_decide.facts_of(changed, "main")
+    assert [d.target for d in built.facts.deliveries] == ["新しい配布先"]
+    body = next(p for m, path, p in hub.requests if m == "PATCH")["body"]
+    assert "新しい配布先" in body
+
+
 def test_collect_dev_channel_plans_dev_version(tmp_path: Path) -> None:
     """現状固定（collect）: 開発版のチャネルは接尾辞の付いた次のバージョンを計画する。"""
     work = _origin_with_change(tmp_path, test_only=False)
