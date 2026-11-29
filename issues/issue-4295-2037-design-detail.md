@@ -54,7 +54,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/progress/stages.py` | 変更 | ステップの定義が `outputs_as` を持つ | — | `StepDef` | — |
 | `plugins/ndf/src/ndf/progress/definition.py` | 変更 | `outputs_as` を読み、付け替え先を確かめる | `stages` | モジュール | 新設: `_outputs_as_errors`・`modes_with_stage`。変更: `_step_def`・`check_contracts` |
 | `plugins/ndf/src/ndf/progress/run.py` | 変更 | 工程の出力の名前を付け替えてから残す | `stages` | モジュール | 変更: `_stage_output` |
-| `plugins/ndf/contracts/workflow/progress.json` | 変更 | 事象 `touches_found`・`touches_compared`・`touches_retry` を足す | — | 設定 | — |
+| `plugins/ndf/contracts/workflow/progress.json` | 変更 | 事象 `touches_found`・`touches_compared`・`touches_retry` を足し、`plan_completed` に任意の `unverified` を足す | — | 設定 | — |
 | `plugins/ndf/src/ndf/progress/lane/types.py` | 変更 | 行の触る場所と比較の状態の型を持つ | — | `LaneSpec`・`PlanView`・`LaneRow`・`RowTouches`・`ScopeChange`・`DEFAULT_MODE` | 新設: `mode_of` |
 | `plugins/ndf/src/ndf/progress/lane/fold.py` | 変更 | 新しい事象を畳み込む | `types` | モジュール | 新設: `_fold_touches`。変更: `_spec`・`_fold_plan_event`・`fold_plan`・`_row_from` |
 | `plugins/ndf/src/ndf/progress/lane/rules.py` | 変更 | I13 を行の単位で判定し、重なりの組と待ちを求める | `types`、`core/plan/queue_decide` | モジュール | 新設: `designing`・`row_scope`・`covers`・`overlap_pairs`・`ordered_since`・`touches_wait`。変更: `_touch_hits`・`_touch_errors`・`plan_complete` |
@@ -377,7 +377,7 @@ plugins/ndf/
 | `PlanView.scope_log` | `ScopeChange` の並び（事象の順） | 同上 | 空 |
 | `PlanView.retries` | （レーン, 行, `source`）→ 失敗の回数 | 同上 | 空 |
 | `PlanView.fresh_seen` | 最後の `fresh: true` の `touches_compared` の `seen`（ほかの計画を読み直した比較が比べ終えた番号）。計画の完了の判定（I6）に使う | 同上 | 空 |
-| `PlanView.seen`・`PlanView.design_overlaps`・`PlanView.places`・`PlanView.owed` | 最後の `touches_compared` の値。`places` はほかの計画の所在（`plan_id`・`cwd`・`plan`）。`owed` は読めなかったほかの計画の ID → 未比較の事象の境界（自分の計画とレーンのステートマシンの ID → 番号） | 同上 | 空 |
+| `PlanView.seen`・`PlanView.design_overlaps`・`PlanView.places`・`PlanView.owed` | 最後の `touches_compared` の値。`places` はほかの計画の所在（`plan_id`・`cwd`・`plan`）。`owed` は読めなかったほかの計画の ID → `{boundary, failures, reason}`。`boundary` は未比較の事象の境界（自分の計画とレーンのステートマシンの ID → 番号）、`failures` は読めなかった周の回数、`reason` は最後に読めなかった理由 | 同上 | 空 |
 | `PlanView.design_modes` | 工程 `document-review` を持つモードの名前の集まり | 同上 | 空 |
 | `LaneRow.added_seq`・`started_seq`・`started_at`・`ended_at` | 型の項目。レーンのステートマシンの事象の番号と時刻 | 同上 | 0 か `None` |
 | `DEFAULT_MODE` | 定数。`launch.py` から移す | 同上 | `standard` |
@@ -434,7 +434,7 @@ plugins/ndf/
 | `touches_wait` | 同上 | 新設 | `(view: PlanView, lanes: Lanes, lane: str, key: str) -> list[str]` | 行が実装の入口で待つ先を返す（I8・決定 3） |
 | `_touch_hits` | 同上 | 変更 | `(a: Sequence[Touch], b: Sequence[Touch]) -> list[str]` | レーンの型でなく、触る場所の並びを受け、`touches_meet` で比べる |
 | `_touch_errors` | 同上 | 変更 | 変えない | 同時に動き得る行の組ごとに `row_scope` を比べ、設計中の行を外す。誤りの文の形は今のまま |
-| `plan_complete` | 同上 | 変更 | `(view: PlanView, lanes: Lanes, require_final: bool = False) -> bool` | `require_final` なら、始まったスプリントの行すべてに `final_seq` があり、`view.fresh_seen[view.machine_id]` がどの `final_seq` 以上でもあることを足す（I6）。開いた `touches_overlap` は、回答していないリクエストに数えない（決定 7） |
+| `plan_complete` | 同上 | 変更 | `(view: PlanView, lanes: Lanes, require_final: bool = False) -> bool` | `require_final` なら、始まったスプリントの行すべてに `final_seq` があり、`view.fresh_seen[view.machine_id]` がどの `final_seq` 以上でもあり、`view.owed` のどの計画も `failures` が上限（`parallel-run.touches` の `attempts`）に届いているか `owed` が空であることを足す（I6）。開いた `touches_overlap` は、回答していないリクエストに数えない（決定 7） |
 
 - `row_scope`: 設計の記録が一覧（空を含む）で、かつ「終わっていない行で、記録より後にレーンの触る場所の設定を変えた」に当たらなければ記録、ほかは設定。記録から得た値は `Touch(value, literal=True)`、設定から得た値は `Touch(value, literal=False)` にする。設計の記録の値は Git のファイルパスそのものなので、角括弧などの glob の記号を解釈しない
 - `overlap_pairs`
@@ -495,7 +495,7 @@ plugins/ndf/
 | `touches_wait` | 待つ 3 つの印 | `with` にだけ載る行 | `source: diff` の知らせだけなら空 |
 | `_touch_errors` | 記録のファイルが別なら通る。設計の記録の `data/report[1].csv` と `data/report1.csv` は通る | 設計中の行を外す | 印なしは `test_touch_overlap_errors_as_they_are_now` のまま |
 | `ordered_since` | `after` を足して外した組は真 | `seq` より前に外した順序は偽。間のレーンを通した鎖も真 | 別の計画の組は偽 |
-| `plan_complete` | `final_seq` があり、`fresh_seen` が届いていれば真。開いた `touches_overlap` があっても真（`reorderable` を持つ知らせを含む） | 始まらずに中止した行は求めない。`fresh_seen` が `final_seq` の 1 つ前なら偽 | `final_seq` が無ければ偽。ほかの種類の回答していないリクエストがあれば偽 |
+| `plan_complete` | `final_seq` があり、`fresh_seen` が届いていれば真。開いた `touches_overlap` があっても真（`reorderable` を持つ知らせを含む）。`owed` の計画の `failures` が上限に届いていれば真 | 始まらずに中止した行は求めない。`fresh_seen` が `final_seq` の 1 つ前なら偽。`owed` の計画の `failures` が上限の 1 つ前なら偽 | `final_seq` が無ければ偽。ほかの種類の回答していないリクエストがあれば偽 |
 
 ## 触る場所の観測
 
@@ -514,6 +514,11 @@ GitHub の読み出しと DB の書き込みは `plan/touches.py`、判断は `p
 - `Touches` の結果を受けたら、`RunState.touched` を今の読み直しの回数にして、`Sleep(max(0, poll − spent))` を返す。`spent` は観測の 1 周にかかった秒数で、`observe_touches` が戻り値に入れる。耐久の記録に残る値から決めるので、再開しても同じ待ちになる
 - 観測の 1 周は、読み直しの間の待ち（`Sleep(poll)`）の時間を使う。周の締め切りは、周の始めから `min(seconds, poll)` 秒後である。そのため、観測を打った読み直しから次の読み直しまでの間は、観測を打たない読み直しと同じく `poll` 秒を超えない。観測の間に起動できるようになったレーンと生死の変化は、待っている間に起きたものと同じく、次の読み直しで扱う。観測の 1 周がレーンの起動と生死の知らせを、これまでの読み直しの間隔より遅らせることは無い（Value 5）
 - `touches.observe_cycle` は、GitHub を呼ぶ前ごとに締め切りまでの残り時間を求める。残りが無ければ新しい呼び出しを始めず、残りを次の周へ持ち越す。`gh_api` には、その呼び出しの時間切れとして残り時間を渡す。一律に `seconds` を渡すと、周の終わり近くに始めた呼び出しが、締め切りを最大 `seconds` 秒越えるためである。時間切れの呼び出しは `FetchError` として扱い、持ち越した走査と同じく次の周で続ける
+- `compare` にも同じ締め切りを当てる。最後の観測の後の比較は、GitHub を呼ばなくても、マシンの索引と中継の登録簿の読み出し、ほかの計画の DB の読み出し、自分の DB への追記を同期で行う。追記は SQLite の書き込みの待ち（`progress.busy-timeout`、30 秒）で止まりうる。締め切りを当てないと、締め切りの直前に GitHub の応答を受けた周で、この待ちの分だけ次の読み直しが遅れ、重なりの無いレーンの起動と生死の知らせも遅れる。そこで、`compare` は次のようにする
+  - 索引と登録簿を読む前、ほかの計画の DB をそれぞれ読む前、追記のトランザクションを始める前に、残り時間を求める。残りが無ければ、何も書かずに打ち切る
+  - 追記のトランザクションは、接続の `PRAGMA busy_timeout` を残り時間（ミリ秒）にしてから始める。待ちが残り時間を超えれば `store.StoreBusy` になり、異常系の表の「書き込みの衝突・断り」と同じく周を打ち切る
+  - 打ち切った比較は、比較済みの事象番号も `owed` も進めないので、次の周の 1 回目の比較が同じ範囲を比べる。最後の観測を書いた周の 2 回目の比較が打ち切られたときは、計画の完了も次の周の 1 回目の比較まで待つ
+  - 1 回目の比較は周の始めに打つので、締め切りまでの時間をほぼすべて使える。比べる計画が多くても、手元の DB の読み出しは 1 件あたりミリ秒の単位なので、1 回目が毎周打ち切られることは見込まない
 - 比べた案: 観測を別のスレッドか子のプロセスで走らせ、その間も読み直しを続ける。観測中に起動できるようになったレーンを、次の読み直しを待たずに起動できる。採らない。耐久ワークフローの手の順が実行ごとに変わり、再開のときに記録した順をたどれなくなる。また、短くなるのは最大で読み直しの間隔の 1 回分（60 秒）である
 - 前の版が始めた耐久ワークフローの入力は `touches_every` を持たない。0 になり、記録した呼び出しの順は変わらない。その計画の完了は I6 を求めない（`require_final` は入力の `touches_every` が 0 でないときだけ真）。観測は、計画を区切りで止めて再開した次の耐久ワークフローから働く
 - `lanes_workflow` の本体が変わるので `durable.FORMAT_SOURCE_HASH` を書き直す。呼び出しの順は上のとおり変わらないので `FORMAT` は上げない
@@ -528,7 +533,7 @@ GitHub の読み出しと DB の書き込みは `plan/touches.py`、判断は `p
 | `observe_touches` | 同上 | 新設 | `(spec: dict[str, Any]) -> dict[str, Any]` | 耐久ステップ。`touches.observe_cycle` を呼び、件数の要約とかかった秒数 `spent` を返す |
 | `_perform` | 同上 | 変更 | 変えない | `Touches` を `observe_touches` へ振る |
 | `decide` | `progress/plan/run_decide.py` | 変更 | 変えない | 上の組み込み |
-| `complete_plan` | `progress/plan/__init__.py` | 変更 | `(conn, pid: str, require_final: bool = False) -> bool` | 完了の判定へ渡す |
+| `complete_plan` | `progress/plan/__init__.py` | 変更 | `(conn, pid: str, require_final: bool = False) -> bool` | 完了の判定へ渡す。`owed` に残った計画があれば、`plan_completed` の事象の `unverified` に、その計画の ID・`reason`・`failures` を並べて書く。計画の状態の表示（`status`）も `unverified` を出す |
 | `record_touches` | 同上 | 新設 | `(conn, pid: str, drafts: list[model.EventDraft]) -> None` | 計画の排他を取り、観測の事象を追記する |
 | `other_views` | `progress/lane/machine.py` | 新設 | `(own_id: str, places: Iterable[tuple[str, str]]) -> tuple[list[PlanSide], frozenset[str]]` | ほかの計画の畳み込みと、読めなかった計画の ID を返す |
 | `observe_cycle` | `progress/plan/touches.py` | 新設 | `(spec: dict[str, Any], memory: Memory) -> dict[str, Any]` | 観測の 1 周（設計の記録 → 比較 → 差分の記録 → 差分の記録を書いたときだけもう一度比較） |
@@ -564,11 +569,12 @@ GitHub の読み出しと DB の書き込みは `plan/touches.py`、判断は `p
 - `record_designs`: 対象は、レーンに印があり、`kind: sprint` で、`mode_of(row)` が `design_modes` にある行（`designing` の条件のうち記録の有無を除いた 3 つ）。ほかの行は設計の資料を読まず、記録も書かないので、`row_scope` は設定の値を返す
 - `assign`: 設計文書の決定 6 の 4 段の優先で、PR ごとに 1 つの行を選ぶ。段ごとに当たる行を求め、最も上の段の行を採る。同じ段に 2 つ以上あれば（レーンの名前, 行のキー）の辞書順で先の行を採る。`rows` の並びの順は結果に影響しない。`RowTarget` は `pulls`・`design_pr`・`branch`・スプリントブランチを持つ
 - `record_diffs`: `assign` の結果のうち `PlanView` の行の `pulls` に無い PR は、ファイルを読めたかに依らず、その周の `touches_found` の `pulls` に載せる。読み終えた組が無ければ `files: []`・`from: []` で書く
-- `record_diffs`: PR の一覧の読み方、読み残し、ファイルの読み方と head・マージ先の読み直し、一覧の読み取り済み時刻、途中で止めた走査の続け方は、設計文書の決定 6 のとおり。1 周に 1 リポジトリで読む一覧のページは `pages` まで。最後の観測の確認の周（I6 の 1）では、全ページを読んだ後に一覧の 1 ページ目を読み直し、更新時刻が走査の開始の時刻と等しいか後の PR を `assign` で振り分けて読み残しに足す。時刻はどちらも秒の単位なので、等しい時刻も含める。走査の開始の時刻は `gh api -i` の応答の `Date` ヘッダから取る。1 周の 1 リポジトリの追記は、行ごとに 1 件の `touches_found` にする
+- `record_diffs`: PR の一覧の読み方、読み残し、ファイルの読み方と head・マージ先の読み直し、一覧の読み取り済み時刻、途中で止めた走査の続け方は、設計文書の決定 6 のとおり。通常の一覧の取得は、リポジトリごとに 1 周あたり `pages` ページまでとする。最後の観測を確認する周（I6 の 1）は、その上限とは別に、全ページを読んだ後に一覧の 1 ページ目を 1 回読み直す。読み直しでは、更新時刻が走査の開始の時刻と等しいか後の PR を `assign` で振り分けて読み残しに足す。時刻はどちらも秒の単位なので、等しい時刻も含める。走査の開始の時刻は `gh api -i` の応答の `Date` ヘッダから取る。1 周の 1 リポジトリの追記は、行ごとに 1 件の `touches_found` にする
+- `record_diffs`（確認が進まない周）: 全ページを読めたが、読み直した 1 ページ目が 100 件ちょうどで、どれも走査の開始の時刻と等しいか後なら、`final` を書かず、リポジトリの読み取り済み時刻をその周の走査の開始の時刻へ進める。そのリポジトリの最後の観測の済んでいない終わった行ごとに、読み終えられない周として `touches_retry`（`source: diff`）の回数を 1 つ増やし、理由を「確認の読み直しが進まない」にする。上限に届いた行は、その理由とリポジトリを持つ `files: null` で最後の観測を書く（設計文書の I6 の表）
 - `compare`: ほかの計画は、マシンの索引と中継の登録簿の所在に、記録した所在（`PlanView.places`）を足して読む。計画が完了すると索引から外れるため、終わった行の最後の観測を、比べる前に見失わないようにする。再起動で消えないように、所在は `touches_compared` の `places` に書く
   - `places` に無い計画を読んだ周は、重なりが無くても `touches_compared` を書く
-  - `other_views` は、読めなかった所在の計画の ID も返す。`compare` は、読めなかった計画が `owed` に無ければ、進める前の自分の `seen` を境界として `owed` に足す。読めた計画が `owed` にあれば、その計画との組だけ境界を比較済みの事象番号の代わりに使う。`dirty`、`notices` に渡す `scope_log` の範囲、`ordered_since` の `seq` のどれも境界から求める。比べ終えた計画は `owed` から外し、その値を同じトランザクションの `touches_compared` に書く
-  - 完了した計画は、その最後の事象まで比べ終えた周の `places` から外す。読めない所在は残して次の周で読み直す
+  - `other_views` は、読めなかった所在の計画の ID も返す。`compare` は、読めなかった計画が `owed` に無ければ、進める前の自分の `seen` を境界とし、`failures: 1` と理由を付けて `owed` に足す。`owed` にあれば、境界を変えずに、その周で初めて読めなかったときだけ `failures` を 1 つ増やし、理由を書き換える（同じ周の 1 回目と 2 回目の両方で読めなくても 1 回）。読めた計画が `owed` にあれば、その計画との組だけ境界を比較済みの事象番号の代わりに使う。`dirty`、`notices` に渡す `scope_log` の範囲、`ordered_since` の `seq` のどれも境界から求める。比べ終えた計画は `owed` から外し、その値を同じトランザクションの `touches_compared` に書く
+  - 完了した計画を `places` から外すのは、次の 3 つがそろった周だけである。(1) その計画が完了している。(2) その計画の最後の事象まで比べ終えた。(3) その計画の行がどれも、設計文書の「重なりの知らせの組の規則」の「相手に残す条件」から外れた。(3) には、自分の行が自分の最後の差分を比べ終えた（自分の行が終わり、`fresh_seen` がその行の `final_seq` に届いた）ことが入る。(1) と (2) だけで外すと、相手が、自分の最後の観測を書く周の 1 回目の比較より前に完了した順序で落ちる。その周の 1 回目の比較で相手の最後の事象まで読んで `places` から外すと、相手は索引からも消えているので、2 回目の比較で相手を見つけられない。そのため、自分の最後の差分を相手と比べず、同じファイルを変えていても知らせが出ない。読めない所在は残して次の周で読み直す
 - `notices`
   - 「新しく重なり始めたファイル」は、`overlaps` の `scope_files` のうち、次の 3 つのどれかに当たるもの
     - `view.design_overlaps` の同じ組に無い
@@ -586,7 +592,8 @@ GitHub の読み出しと DB の書き込みは `plan/touches.py`、判断は `p
 | `record_designs` | 必要な記載が無い、`design_pr` が無い、未マージ | `Scope.files` が `None` など | 同上 | `files: null` を 1 度だけ書く | 事象の `reason` | 同じ行は読み直さない |
 | `record_diffs` | 一覧・ファイル・head とマージ先の読み直しの失敗、head かマージ先の変化 | `FetchError`、head かマージ先の不一致 | `record_diffs` | 読み残しに残して再試行。終わった行は I6 の表の区分で失敗に数える | `run.log` に 1 行 | 次の周で読み直す |
 | `observe_cycle`・`compare` | クローンのリポジトリの名前を読めない | クローンが無い、宣言したリモートが無い、URL が GitHub でない（`GitError`） | `observe_cycle` | クローンの絶対パスをリポジトリの値にして比較を続け、`seen` を進める。自分の計画の行は、設計の記録と最後の観測を理由付きの `files: null` で 1 度だけ書く | `run.log` に 1 行。`files: null` の理由は事象に残る | 打ち直した耐久ワークフローが名前を読み直す。`files: null` を書いた行は読み直さない |
-| `compare` | ほかの計画を読めない | DB が無い・形が違う | `other_views` | その計画を飛ばして続け、自分の `seen` は進める。その計画が `owed` に無ければ、進める前の自分の `seen` を境界として足す | `run.log` に 1 行 | 次の周で読み直す。読めた周に、その計画との組だけ境界から比べ、比べ終えたら `owed` から外す |
+| `compare` | ほかの計画を読めない | DB が無い・形が違う | `other_views` | その計画を飛ばして続け、自分の `seen` は進める。その計画が `owed` に無ければ、進める前の自分の `seen` を境界として足す。周ごとに `failures` を数える | `run.log` に 1 行。上限に届いたまま完了した計画は、`plan_completed` の `unverified` と計画の状態の表示に出る | 次の周で読み直す。読めた周に、その計画との組だけ境界から比べ、比べ終えたら `owed` から外す。上限に届くまで計画は完了しない |
+| `compare` | 周の締め切りに届いた | 索引・DB の読み出しか追記の待ちが長い | `compare` | 何も書かずに打ち切る | `run.log` に 1 行 | 比較済みの事象番号と `owed` が進まないので、次の周の 1 回目の比較が同じ範囲を比べる |
 | `observe_cycle` | 書き込みの衝突・断り | `store.Conflict`・`store.StoreBusy`・`model.Refused`（計画が止まった） | `observe_cycle` | この周を打ち切る | `run.log` に 1 行 | 比較済みの事象番号が進まないので次の周で同じ比較をする |
 
 どの失敗でも耐久ワークフローは止めず、レーンの起動と生死の判定は続ける。
@@ -637,18 +644,18 @@ GitHub の読み出しと DB の書き込みは `plan/touches.py`、判断は `p
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `decide` | 5 回に 1 回 `Touches`。同じ読み直しでレーンの起動か知らせの手があれば、それらを先に返してから `Touches` を返し、`Touches` の結果の後は `Sleep(poll − spent)`。`spent` が 45 秒なら 15 秒、`poll` 以上なら 0 秒 | `touches_every` が 0 なら返さない。同じ読み直しで 2 回目の `Touches` を返さない | 止めた計画では返さない |
-| `snapshot_of`・`complete_plan` | `final` があり、`fresh_seen` が届いていれば完了 | 入力に `touches_every` が無ければ求めない | 無ければ完了しない |
+| `snapshot_of`・`complete_plan` | `final` があり、`fresh_seen` が届いていれば完了。`owed` の計画が上限に届いて完了すると、`plan_completed` の `unverified` にその計画の ID と理由が載る | 入力に `touches_every` が無ければ求めない | 無ければ完了しない |
 | `observe_cycle` | `gh` を差し替えて 1 周の記録と知らせ。差分の取得を始める前に、設計の記録までの `seen` が書かれている | 打ち直しで知らせが増えない | 追記の衝突で打ち切り、次の周で比べる |
 | `record_designs` | 設定を置き換える。印の無い行は、設計 PR がマージ済みでも読まず、比較は設定の値になる | 上限の 1 回前の失敗と再起動 | 記載が無ければ 1 度だけ `files: null` |
 | `record_diffs` | ファイルと名前を変えた元のパス。確認の周の走査の間に 1 ページ目へ動いた PR を、読み直しで読み残しに足す | 101 件の一覧、取得の上限。ページの上限に届いた走査は、次の周に続きのページから読み、読み終えた周に読み取り済み時刻を続けた走査の開始へ進める。時間の上限に届いた周は新しい呼び出しを始めない | head の変化、読む間のマージ先の変化、記録の後にマージ先だけが変わった PR は読み直す、読み残しの間にマージ先を変えて `Memory` を空にしても同じ行で読む、ページの失敗 |
-| `compare` | 知らせと `seen` が同じトランザクション。最後の観測を書いた周の 2 回目の比較は、ほかの計画を読み直して `fresh: true` で書き、計画がその周に完了する（Task 5）。設計文書のテスト設計の「I6（2 つの計画が同じ周に終わる）」の (a)・(b) の順序で、少なくとも一方に知らせが開く。最後の観測を書いていない周の 2 回目の比較は、索引・登録簿・ほかの計画の DB を読まず（読み出しを数えて確かめる）、1 回目より後に事象のある自分の行だけを比べる。最後の観測を書いた周の読み出しは、ほかの計画が無ければ索引と登録簿の 1 回だけ、K 件あれば DB の読み出しが K 回増える（数えて確かめる）。読めなかった計画を再び読めた周に、境界より後に変わった自分の行がその計画の行と比べられ、`owed` から外れる。読めない間に重なりを解いて戻すと、再発として知らせが開く | 相手を 1 回読んだ後に `Memory` を空にし（再起動）、相手が完了して索引から消えても、記録の所在から最後の観測を読んで知らせを開く | 読めない計画を飛ばす |
+| `compare` | 知らせと `seen` が同じトランザクション。最後の観測を書いた周の 2 回目の比較は、ほかの計画を読み直して `fresh: true` で書き、計画がその周に完了する（Task 5）。設計文書のテスト設計の「I6（2 つの計画が同じ周に終わる）」の (a)・(b) の順序で、少なくとも一方に知らせが開く。最後の観測を書いていない周の 2 回目の比較は、索引・登録簿・ほかの計画の DB を読まず（読み出しを数えて確かめる）、1 回目より後に事象のある自分の行だけを比べる。最後の観測を書いた周の読み出しは、ほかの計画が無ければ索引と登録簿の 1 回だけ、K 件あれば DB の読み出しが K 回増える（数えて確かめる）。読めなかった計画を再び読めた周に、境界より後に変わった自分の行がその計画の行と比べられ、`owed` から外れる。読めない間に重なりを解いて戻すと、再発として知らせが開く | 相手を 1 回読んだ後に `Memory` を空にし（再起動）、相手が完了して索引から消えても、記録の所在から最後の観測を読んで知らせを開く。別の計画 B が、自分の最後の観測を書く周の 1 回目の比較より前に完了して索引から消える順序で、1 回目の比較が B の最後の事象まで読んでも `places` に B が残り、2 回目の比較が B を読み直して、同じファイルを変えた組の知らせが開く。最後の観測を書いた周の 2 回目の比較で B の DB を読めないと、`owed` に B が残って完了せず、次の周に読めれば比べてから完了する。締め切りの残りが 0 になった時点（時計を差し替える）で、DB の読み出しと追記を始めずに打ち切り、次の周に同じ範囲を比べる。追記の接続の `busy_timeout` が残り時間になる | 読めない計画を飛ばす |
 | `gh_api` | 標準出力を返す | `-i` のヘッダと本文の分離。締め切りの 1 秒前に始めた呼び出しには 1 秒の時間切れが渡る（時計と起動を差し替えて確かめる） | 非 0 と時間切れで `FetchError` |
 | `record_touches` | 追記する | — | 番号が違えば `Conflict` |
 | `other_views` | 自分の計画を除く | 同じ計画の 2 つの所在は 1 回 | DB の無い所在を飛ばし、その計画の ID を読めなかった側に返す |
 | `assign` | base と head の振り分け。初回の観測の前に行 A の設計 PR のマージ先を行 B のスプリントブランチへ変えると A だけ。`rows` の並びを入れ替えても同じ。振り分け済みの PR は、マージ先を変えても同じ行。観測の対象の別の行のブランチへ付け替えても元の行だけ。元の行が `rows` に無ければブランチで振り分ける | `doc_prs: base` の設計 PR | フォークの同名ブランチは振り分けない |
 | `pick` | 終わった行が先 | 上限ちょうど | — |
 | `is_final` | 3 条件で真 | `since` が `ended_scan` と等しければ真、1 秒前なら偽。`ended_scan` が無ければ偽 | 一覧を読めない周、確認の読み直しを読めない周、ページか時間の上限で走査を続けた周は偽 |
-| `record_diffs`（確認の読み直し） | PR が 1 本も無いリポジトリで、行が終わると、空の一覧を読み切った周に `listed` が真になり、`final: true` が書かれる | 時刻を固定した入力で、1 ページ目の応答の `Date` と同じ秒に更新された未読の PR が 2 ページ目から 1 ページ目へ動くと、読み直しで読み残しに足され、その周は `final: true` を書かない。1 ページ目が 100 件ちょうどで、どれも `Date` と等しいか後なら `listed` は偽 | — |
+| `record_diffs`（確認の読み直し） | PR が 1 本も無いリポジトリで、行が終わると、空の一覧を読み切った周に `listed` が真になり、`final: true` が書かれる | 時刻を固定した入力で、1 ページ目の応答の `Date` と同じ秒に更新された未読の PR が 2 ページ目から 1 ページ目へ動くと、読み直しで読み残しに足され、その周は `final: true` を書かない。1 ページ目が 100 件ちょうどで、どれも `Date` と等しいか後なら `listed` は偽。その周は読み取り済み時刻を走査の開始の時刻へ進め、`touches_retry` を 1 つ増やし、次の周はその時刻より後に更新された PR だけを読む。これが上限の回数続くと、理由「確認の読み直しが進まない」の `files: null` が書かれる | — |
 | `counted` | 失敗で 1 増える | 成功は、前に失敗があるときだけ 0 を書く | 上限で真 |
 | `notices` | 新規・追加・開き直し。別の計画の組は `reorderable` が空。glob どうしの重なりが続く組の片方の触る場所に無関係なパスを足しても、新しく重なり始めたとはしない | 観測を挟まない再発、回答済みの継続 | 同じ重なりでは何も書かない |
 
