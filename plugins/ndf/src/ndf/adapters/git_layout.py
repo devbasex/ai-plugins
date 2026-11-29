@@ -91,8 +91,10 @@ def configured_main(common: Path) -> Optional[Path]:
 
     Git の設定の適用順に従い、`common/config` と、`extensions.worktreeConfig` が有効なら `common/config.worktree`
     （メインディレクトリの worktree ごとの設定）を読み、後の値を使う。`--git-dir` で `common` を指すので、Git が両方を読む。
-    システムと利用者の設定の `core.worktree` は、Git がリポジトリの位置に使わないので数えない。相対の値は `common` から解く。"""
-    done = Git(common).attempt(f"--git-dir={common}", "config", "--show-scope", "--get-all", "core.worktree")
+    システムと利用者の設定の `core.worktree` は、Git がリポジトリの位置に使わないので数えない。`include` と `includeIf` で
+    読み込む値も、Git が作業ツリーの位置を決めるときには展開しないので、`--no-includes` で読まない（展開すると、読み込んだ値にも
+    元のファイルのスコープが付き、直接書いた値を上書きする）。相対の値は `common` から解く。"""
+    done = Git(common).attempt(f"--git-dir={common}", "config", "--no-includes", "--show-scope", "--get-all", "core.worktree")
     if done.returncode != 0:
         return None
     found = [value for scope, _, value in (line.partition("\t") for line in done.stdout.splitlines()) if scope in _REPO_SCOPES and value]
