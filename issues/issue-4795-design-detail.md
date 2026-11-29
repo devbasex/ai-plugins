@@ -793,15 +793,17 @@ plugins/ndf/
 | `Lander.land` | 同上 | 変更 | `(number: int) -> Landed` | `--approval` があれば最初に後処理の完了の記録を見て、あれば成功で終える |
 | `Lander._merge` | 同上 | 変更 | `(pull, deadline, method, bypass=False, jump=False, queue_only=False) -> Landed` | `queue_only` なら通常のマージを送らずキューへの追加だけを送る |
 | `Lander._sync` | 同上 | 変更 | `(pull, deadline, landed=None) -> Landed` | 戻す PR の経路と方式を、ベースブランチの規則の一覧から決めて `_merge` へ渡す |
-| `Lander._finish` | 同上 | 新設 | `(pull: Pull, done: Landed) -> Landed` | 後処理をすべて終えたときだけ完了の記録を投稿し、`GITHUB_OUTPUT` に `done_comment` を書く |
+| `Lander._finish` | 同上 | 新設 | `(pull: Pull, done: Landed) -> Landed` | リリースの記録（これまで共通の workflow が別のコマンド `release-steps record` で書いたもの）を書き、それを含む後処理をすべて終えたときだけ完了の記録を投稿し、`GITHUB_OUTPUT` に `done_comment` を書く |
 | `cmd_merge` | `domains/release/cli.py` | 変更 | `(args) -> dict` | `--approval` を整数で受け、`merge_on: dispatch` で受けなければ `invalid` |
 
 - `approval_state`
   - 副作用: GraphQL 1 回（`read_pair`）。古い形の記録があるときだけタイムラインの GraphQL 1 回
 - `Lander._finish`
   - 事前条件: `--approval` を受けた実行である
-  - 事後条件: 戻す PR か記録が残っていれば書かない
-  - 副作用: 投稿 1 回、`GITHUB_OUTPUT` への 1 行
+  - 手順: (1) 本番の PR のマージと戻す PR のマージを終えたかを見る。(2) 設定がリリースの記録を求める（これまでの `outputs.records` が真）なら、`cmd_record` と同じ記録の関数（`record.write`。版を持たない設定では `_unversioned_result` と同じ書き込み）を同じプロセスの中で呼ぶ。(3) (1) と (2) がすべて成功したときだけ、後処理の完了の記録を投稿する。(4) 結果に `outputs.recorded: true` を載せる
+  - 事後条件: 戻す PR かリリースの記録のどれかが残っていれば、完了の記録を書かない。完了の記録があるのに、リリースの記録が欠けている状態を作らない。共通の workflow は `outputs.recorded` が真なら `release-steps record` を打たないので、記録の書き込みは 1 か所になる。`--approval` を受けない実行は `recorded` を返さず、これまでどおり共通の workflow が `release-steps record` を打つ
+  - 再開: 記録の関数は、既にある記録を重ねずに書く（`record.write` の `WRITTEN` と既存の区別）。そのため、記録の途中で失敗した実行の後に、マージ済みからの再開（`Lander._resume_merged`）で `_finish` をもう一度通ると、欠けた記録だけを補ってから完了の記録を書く
+  - 副作用: リリースの記録の書き込み（これまで別のコマンドで打った分を移すので、CLI の起動は 1 回減る）、完了の記録の投稿 1 回、`GITHUB_OUTPUT` への 1 行
 
 ### 異常系の処理
 
@@ -810,6 +812,7 @@ plugins/ndf/
 | `approval_state` | 固定した値が違う | 承認の後に設定・マージ先・主体が変わった | `judge` | 承認待ちを返す | `release-steps merge` の承認待ちと `outputs.stale` | 資料を作り直す |
 | `Lander.land` | 完了の記録を読めない | REST の失敗 | `run_artifacts`・`workflow_run` | 記録が無いものとして判定へ進む | 無し | マージ済みからの再開で重ならない |
 | `cmd_merge` | 承認の ID が整数でない・無い | 手で起動した | argparse・設定の値 | 止める | `invalid` | `dispatch-merge` で起動する |
+| `Lander._finish` | リリースの記録を書けない | REST の失敗・記録の前提の不足 | 記録の関数 | 完了の記録を書かず、成果物も上げずに失敗で終える（本番は出ている） | `stopped` と理由 | `dispatch-merge` がマージ済みからの再開で起動し直し、欠けた記録を補ってから完了の記録を書く |
 | `Lander._finish` | 完了の記録を書けない | REST の失敗 | `Publisher.comment` | 成果物を上げずに失敗で終える（本番は出ている） | `stopped` と理由 | `dispatch-merge` がマージ済みからの再開で起動し直し、記録を書き直す |
 
 ### 既存の部品の再利用
@@ -825,6 +828,7 @@ plugins/ndf/
 | `approval_state`（`test_release_approval.py`） | 4 行が同じ承認で承認 | 3 行を持つ MVV 判定 | マージ先を本番以外へ変えると承認待ち |
 | `Lander.land`（`test_release_approval.py`） | 完了の記録がある承認で判定へ進まない | キューへの追加だけで終わった先の実行では判定へ進む | `--approval` が別の承認なら承認待ち |
 | `Lander._sync` | 本番だけにキューがあると戻す PR は通常のマージ | ベースにもキューがあればキューへの追加と、その方式（`squash`） | — |
+| `Lander._finish` | リリースの記録を書いた後に完了の記録を 1 件書き、`recorded` を返す | 記録が既にある再開で、記録を重ねずに完了の記録を書く | リリースの記録の書き込みが失敗すると、完了の記録も `done_comment` も書かない |
 
 ## GitHub の読み書き（`adapters/github.py`・`github_merge.py`・`github_rules.py`・`ci.py`）
 
@@ -933,8 +937,8 @@ plugins/ndf/
 
 | workflow | 足すもの・変えるもの |
 | --- | --- |
-| `skills/release/assets/workflows/ndf-release.yml` | `workflow_dispatch` の `inputs` に `approval`・`dispatch`（どちらも文字列・省略可）。`run-name` を `ndf merge pr=<番号> approval=<ID> dispatch=<ID>`（`step` が `merge` のときだけ）。呼び出すジョブの `permissions` に `actions: read`。`uses:` の参照を新しい NDF のタグへ上げる。`concurrency` は足さない |
-| `/.github/workflows/ndf-release-reusable.yml` | `workflow_call` の `inputs` に `approval`。最上位の `concurrency` の `group` を、`merge` で `approval` があれば `ndf-merge-<リポジトリ>-<PR>-<approval>`、無ければ `ndf-merge-<リポジトリ>-<PR>` にする（`cancel-in-progress: false`）。`merge` のジョブに `actions: read`、`env: APPROVAL`、`^[0-9]+$` の確かめの手順、`release-steps merge --approval "$APPROVAL"`、出力 `done_comment` があるときだけ成果物を上げる手順 |
+| `skills/release/assets/workflows/ndf-release.yml` | `workflow_dispatch` の `inputs` に `approval`・`dispatch`（どちらも文字列・省略可）。呼び出すジョブ（`jobs.release`）の `with:` に `approval: ${{ inputs.approval || '' }}` を足し、受け付けた承認の ID を共通の workflow へ渡す（`dispatch` は `run-name` にだけ使い、渡さない）。`run-name` を `ndf merge pr=<番号> approval=<ID> dispatch=<ID>`（`step` が `merge` のときだけ）。呼び出すジョブの `permissions` に `actions: read`。`uses:` の参照を新しい NDF のタグへ上げる。`concurrency` は足さない |
+| `/.github/workflows/ndf-release-reusable.yml` | `workflow_call` の `inputs` に `approval`。最上位の `concurrency` の `group` を、`merge` で `approval` があれば `ndf-merge-<リポジトリ>-<PR>-<approval>`、無ければ `ndf-merge-<リポジトリ>-<PR>` にする（`cancel-in-progress: false`）。`merge` のジョブに `actions: read` と `env: APPROVAL: ${{ inputs.approval }}`。`APPROVAL` が空でないときだけ、`^[0-9]+$` の確かめを行い、`release-steps merge` に `--approval "$APPROVAL"` を足す。空のときは確かめを行わず、`--approval` も渡さない。空のときの扱い（`merge_on` ごとに進むか `invalid` で止まるか）は CLI が決める。テンプレートを先に更新し、`merge_on: dispatch` をまだ書いていない利用先で、承認のコメントでの起動と従来の手動の起動を止めないためである。`release-steps merge` が `outputs.recorded` を真で返したら、後の `release-steps record` を打たない（下の「CD の判定とマージ」の `Lander._finish`）。出力 `done_comment` があるときだけ成果物を上げる手順 |
 | `skills/release/assets/workflows/ndf-release-queue-check.yml` | `on: pull_request` と `merge_group`。ジョブ名 `ndf-release-config`。`merge_group` のときだけ NDF を導入して `ndf ci queue-check --repo … --group-head … --group-base … --head-ref …` を打つ。`pull_request` では成功で終える |
 
 ### 単体テストの観点
@@ -943,7 +947,8 @@ workflow は動かさず、定義を YAML として読む試験 `tests/skills/te
 
 | 対象 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| 共通の workflow | `inputs.approval` が `run:` に式で現れず `env:` から渡る。数字の確かめの手順が `release-steps merge` の前にある | 別の PR・別の承認の `group` が別になる | — |
+| 共通の workflow | `inputs.approval` が `run:` に式で現れず `env:` から渡る。数字の確かめの手順が `release-steps merge` の前にある | 別の PR・別の承認の `group` が別になる。`APPROVAL` が空のときは数字の確かめを飛ばし、`--approval` を付けずに `release-steps merge` を打つ | — |
+| テンプレートから共通の workflow まで | `workflow_dispatch` の `inputs.approval` が、呼び出すジョブの `with.approval` を通って、共通の workflow の `inputs.approval` と `release-steps merge --approval` の `env` まで同じ名前でつながる（定義を読んでたどる） | `approval` を省いた起動で `with.approval` が空の文字列になる | — |
 | テンプレート | 呼び出すジョブの `permissions` が共通の workflow の `merge` のジョブが求める権限をすべて含む。`concurrency` が無い | — | — |
 | キューの検査 | `on` に 2 つの起動があり、どちらもジョブ名が `ndf-release-config` | — | — |
 
