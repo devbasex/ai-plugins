@@ -19,6 +19,7 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Optional
 
 import sqlalchemy as sa
@@ -358,6 +359,18 @@ def _locked_row(conn: sa.Connection, sprint_id: str) -> Optional[tuple[PlanView,
     lock_plan(conn, plan_id)
     view, rows = read_view(conn, plan_id)
     return view, rows, name, _row(rows[name], row.key, name)
+
+
+def base_ref_of(cwd: Path) -> BaseRef:
+    """基のブランチの参照: 作業場所のリモート名と、ブランチ戦略のスプリントの PR のマージ先（`origin` を決め打ちしない）。
+
+    実装の待ち（`ndf.progress.gate.answering`）と空いた時間にやることの一覧（`ndf lanes idle refresh`）が読む。"""
+    remote = Git(cwd).remote()
+    try:
+        branch = command.strategy(cwd).pr_target("sprint")
+    except command.FactUnknown as exc:
+        raise GitError(str(exc)) from exc
+    return BaseRef(remote, branch, f"{remote}/{branch}")
 
 
 @dataclass(frozen=True)

@@ -65,12 +65,14 @@
     {"level": "plan", "kind": "request_closed", "actors": ["organizer", "workflow"], "scope": "row"},
     {"level": "plan", "kind": "lane_held", "actors": ["conductor"], "scope": "row"},
     {"level": "plan", "kind": "lane_row_ended", "actors": ["workflow", "conductor"], "scope": "row"},
+    {"level": "plan", "kind": "idle_listed", "actors": ["organizer"], "scope": "table"},
+    {"level": "plan", "kind": "idle_adjusted", "actors": ["organizer"], "scope": "table"},
     {"level": "plan", "kind": "plan_started", "actors": ["organizer"], "scope": "table", "state": "running"},
     {"level": "plan", "kind": "plan_paused", "actors": ["organizer"], "scope": "table", "state": "paused"},
     {"level": "plan", "kind": "plan_completed", "actors": ["durable"], "scope": "table", "state": "completed"},
     {"level": "plan", "kind": "plan_cancelled", "actors": ["organizer"], "scope": "table", "state": "cancelled"}
   ],
-  "reason_required": ["disabled", "enabled", "retry", "manual_finished", "scope_changed", "mode_raised", "cancelled", "request_closed"],
+  "reason_required": ["disabled", "enabled", "retry", "manual_finished", "scope_changed", "mode_raised", "cancelled", "request_closed", "idle_adjusted"],
   "gates": {
     "design": "設計 Pull Request のマージ",
     "release": "本番系へ届く操作"

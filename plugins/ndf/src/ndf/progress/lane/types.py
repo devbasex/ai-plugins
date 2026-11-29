@@ -22,6 +22,22 @@ ROW_ENTERED, ROW_HELD, LANE_HELD = "row_entered", "row_held", "lane_held"
 LANE_ROW_ENDED = "lane_row_ended"
 # 待つ間に変わったファイルを conductor が読んで続けると判断した事象（#4050 の E7a）
 ROW_DRIFT_REVIEWED = "row_drift_reviewed"
+# 空いた時間にやることの一覧の事象（計画。#4050 の決定 7）と、一覧を作り直す時点になる行の終わりの知らせ（計画）
+IDLE_LISTED, IDLE_ADJUSTED, LANE_ROW_ENDED = "idle_listed", "idle_adjusted", "lane_row_ended"
+
+
+@dataclass(frozen=True)
+class IdleFold:
+    """計画の一覧の事象の畳み込み（`fold.fold_idle`）。
+
+    `listed` は最後の `idle_listed` の中身（無ければ None）と `listed_seq` はその番号、`adjusted` は課題 → 最後の調整
+    （`pin`・`exclude` と書いた番号。`clear` で消える）、`ended_seq` は最後の `lane_row_ended` の番号（無ければ 0）。
+    """
+
+    listed: Optional[dict[str, Any]] = None
+    listed_seq: int = 0
+    adjusted: dict[int, tuple[str, int]] = field(default_factory=dict)
+    ended_seq: int = 0
 
 
 @dataclass(frozen=True)
@@ -62,6 +78,7 @@ class PlanView:
     lanes: dict[str, LaneSpec] = field(default_factory=dict)
     requests: dict[str, Request] = field(default_factory=dict)
     repo: Optional[str] = None
+    idle: IdleFold = field(default_factory=IdleFold)
 
     def open_requests(self) -> list[Request]:
         return [r for r in self.requests.values() if r.closed is None]

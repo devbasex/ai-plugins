@@ -560,6 +560,10 @@ class GitHub:
         rows = self._pages(f"/repos/{self.repo}/pulls", {"state": "open", "base": base})
         return sorted((int(p["number"]), text_of(p["head"]["sha"])) for p in rows)
 
+    def pages(self, path: str, query: Optional[dict] = None) -> list[dict]:
+        """配列を返す REST の一覧をすべて読む（ページ送りと上限は `_pages` のまま。GitHub の外の読み手が使う）。"""
+        return self._pages(path, query)
+
     def _pages(self, path: str, query: Optional[dict] = None) -> list[dict]:
         """配列を返す REST の一覧を、短いページが来るまで読む。`github.list-pages` ページを超えたら途中で切らずに止まる。
         `query` はページの指定に足す絞り込み。"""

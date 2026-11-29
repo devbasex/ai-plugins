@@ -11,11 +11,15 @@ from typing import Any, Optional
 
 from ndf.progress import definition, model
 from ndf.progress.lane.types import (
+    IDLE_ADJUSTED,
+    IDLE_LISTED,
+    LANE_ROW_ENDED,
     PENDING,
     PLAN_ROW,
     ROW_DRIFT_REVIEWED,
     ROW_ENTERED,
     ROW_HELD,
+    IdleFold,
     LaneRow,
     LaneSpec,
     PlanView,
@@ -81,7 +85,23 @@ def fold_plan(machine_id: str, events: list[model.Event], repo: Optional[str] = 
     view = _plan_base(machine_id, created[0].draft.payload, state, repo)
     for ev in events:
         view = _fold_plan_event(view, ev.draft)
-    return view
+    return replace(view, idle=fold_idle(events))
+
+
+def fold_idle(events: Iterable[model.Event]) -> IdleFold:
+    """計画の事象から、最後の一覧（`idle_listed`）・課題ごとの最後の調整（`idle_adjusted`）・最後の行の終わりの番号を求める。"""
+    got = IdleFold()
+    for ev in events:
+        d = ev.draft
+        if d.kind == IDLE_LISTED:
+            got = replace(got, listed=dict(d.payload), listed_seq=ev.seq)
+        elif d.kind == IDLE_ADJUSTED:
+            issue, how = int(d.payload["issue"]), d.payload["how"]
+            rest = {k: v for k, v in got.adjusted.items() if k != issue}
+            got = replace(got, adjusted=rest if how == "clear" else {**rest, issue: (how, ev.seq)})
+        elif d.kind == LANE_ROW_ENDED:
+            got = replace(got, ended_seq=ev.seq)
+    return got
 
 
 def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
