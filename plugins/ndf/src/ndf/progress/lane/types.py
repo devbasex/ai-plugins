@@ -18,6 +18,8 @@ DONE_STATES = (COMPLETED, CANCELLED)
 WAITING_AFTER = "waiting_after"
 # フェーズへの出入りの事象（#4050）。行がフェーズに入った・候補の全部が待った（レーン）と、待ちの知らせ（計画）
 ROW_ENTERED, ROW_HELD, LANE_HELD = "row_entered", "row_held", "lane_held"
+# 待つ間に変わったファイルを conductor が読んで続けると判断した事象（#4050 の E7a）
+ROW_DRIFT_REVIEWED = "row_drift_reviewed"
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,31 @@ class LaneRow:
     held: Optional[dict[str, Any]] = None
     held_phase: tuple[str, ...] = ()
     held_paths: Optional[tuple[str, ...]] = None
+    # row_started の gated（フェーズの待ちを持つバージョンで始めた行。無い実行中の行は更新の前に始めた行）
+    gated: bool = False
+    # 実装のフェーズの最後の row_entered の番号（実装の開始。0 は未記録）
+    implementing_seq: int = 0
+    # 最初の実装の待ちの（ref, base_sha）。変わったファイルの基準で、後の row_held で上書きしない
+    hold_base: Optional[tuple[str, str]] = None
+    # 実装の row_entered の drift（待った行だけ。読めなければ None）・review と、row_drift_reviewed の有無
+    drift: Optional[tuple[str, ...]] = None
+    review: bool = False
+    drift_reviewed: bool = False
+
+    @property
+    def implementing(self) -> bool:
+        """実装の開始（`row_entered`（`implement`））を記録した行か。"""
+        return self.implementing_seq > 0
+
+    @property
+    def design_phase(self) -> bool:
+        """設計中の行か: 未着手か、`gated` を持ちまだ実装を始めていない実行中の行（I13 のグラフで起点の末尾から辺を引く行。決定 14）。"""
+        return self.state == PENDING or (self.state == RUNNING and self.gated and not self.implementing)
+
+    @property
+    def awaiting_review(self) -> bool:
+        """実装の開始を記録し、変わったファイルの確認（`--drift-reviewed`）を待つ行か。"""
+        return self.implementing and self.review and not self.drift_reviewed
 
     @property
     def holding(self) -> bool:
@@ -144,6 +171,10 @@ class HoldItem:
     phase: str
     waiting: tuple[str, ...]
     paths: Optional[tuple[str, ...]] = None
+    # 実装の待ちだけが持つ基のブランチ・読んだ追跡参照・そのコミット（排他の外で取得して読んだ値）
+    base: Optional[str] = None
+    ref: Optional[str] = None
+    base_sha: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -153,12 +184,26 @@ class HoldResult:
     `enter` は入った（`row_entered` を書いたか、既に入っていた）、`held` は待つ先がある候補（書いていない）、
     `register` は確定仕様化に入る登録（書く確定仕様のパス）が無い（書いていない）、
     `record` は候補の全部が待つときの `row_held` の中身（`seq` を足す）、`ended` は終わった行の状態、
-    `retry` は確かめ直すと待つ先が空いた候補の工程である。
+    `retry` は確かめ直すと待つ先が空いた候補の工程、`review` は変わったファイルの確認待ち（`drift` を持つ）、
+    `failed` は基のブランチを取得できず待ちも開始も書かなかった理由である。`enter` の `drift` は待った行の変わったファイル
+    （待たなかった行は None）。
     """
 
     enter: bool = False
+    review: bool = False
+    drift: Optional[list[str]] = None
+    failed: Optional[str] = None
     held: Optional[HoldItem] = None
     register: bool = False
     record: Optional[dict[str, Any]] = None
     ended: Optional[str] = None
     retry: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class BaseRef:
+    """基のブランチの参照: リモート名・ブランチ・追跡参照（`<remote>/<branch>`）。`origin` を決め打ちしない。"""
+
+    remote: str
+    branch: str
+    ref: str

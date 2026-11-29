@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib.util
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -100,6 +101,7 @@ def test_a_sprint_that_needs_no_wait_flows_through_implementation_in_the_definit
     flowing = gate.lane_env(env)
     first = lanes.turn(st, tid, repo, flowing)
     assert first["status"] == "gate" and first["metrics"]["stage"] == "デプロイ"
+    assert "drift" not in first["metrics"]  # 4050:5: 待たなかった行は変わったファイルを持たない
     lanes.answer(st, tid, "デプロイ", "approved", "人が回答した")
     done = lanes.turn(st, tid, repo, flowing)
     assert done["status"] == "ok" and done["metrics"]["state"] == "completed"
@@ -327,3 +329,138 @@ def test_the_cli_reads_none_as_an_empty_registration():
     assert read("--spec-paths", "none") == []
     assert read("--spec-paths", "x.md", "y.md") == ["x.md", "y.md"]
     assert read() is None
+
+
+# --- 実装の待ちと変わったファイル（Task 6・7。受け入れ条件 4050:1・2・5） ------------------------------------------
+
+
+def _base():
+    """基のブランチの参照を組む部品（lane_env の base）。"""
+    return lane.BaseRef("origin", "main", "origin/main")
+
+
+def _git(cwd: Path, *args: str) -> str:
+    done = subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args], cwd=cwd, check=True, capture_output=True, text=True
+    )
+    return done.stdout.strip()
+
+
+@pytest.fixture
+def remote(repo, tmp_path):
+    """`repo` のリモート `origin`（裸のリポジトリ）。基のブランチ main に最初のコミットを置く。"""
+    bare = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+    _git(repo, "remote", "add", "origin", str(bare))
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "init")
+    _git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+    return bare
+
+
+def _merge(repo: Path, *paths: str) -> str:
+    """基のブランチ main へファイルを足したコミットを入れ、そのコミットを返す。"""
+    for name in paths:
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(name, encoding="utf-8")
+    _git(repo, "add", *paths)
+    _git(repo, "commit", "-q", "-m", "change")
+    _git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _waiting_pair(st, capsys):
+    """B の after が A を指し、touches が重なる計画で、A と B の行を始める（4050:1 の形）。"""
+    decls = [_decl("a", [[ISSUE]], touches=("src/a",)), _decl("b", [[2]], touches=("src/a",), after=("a",))]
+    with store.transaction(st) as conn:
+        pid = plan.create_plan(conn, REPO, _doc(*decls), True)
+        view, _ = lane.read_plan(conn, pid)
+    machines = {n: view.lanes[n].machine_id for n in ("a", "b")}
+    return pid, _row_sprint(st, capsys, pid, machines, "a", ISSUE), _row_sprint(st, capsys, pid, machines, "b", 2)
+
+
+def _end(st, tid) -> None:
+    with store.transaction(st) as conn:
+        lane.end_row(conn, tid, "completed", "workflow")
+
+
+def test_a_row_whose_after_is_running_flows_the_design_and_waits_before_implementation_once(st, repo, env, capsys, remote):
+    # 4050:1・2: B は A を待たずに設計を流し、実装の手前で待ちを 1 回だけ書いて待つ先を返す
+    pid, _a, b = _waiting_pair(st, capsys)
+    flowing = gate.lane_env(env, repo, _base)
+    held = lanes.turn(st, b, repo, flowing)
+    assert held["status"] == "ok" and "next" not in held
+    record = held["metrics"]["held"]
+    assert record["phase"] == ["implement"] and record["waiting"] == {"implement": ["a"]} and record["stage"] == ["実装"]
+    assert record["base_sha"] == _git(repo, "rev-parse", "origin/main") and record["ref"] == "origin/main"
+    assert _started(st, b) == _phase_stages(st, b, "design")
+    again = run.advance(st, b, repo, flowing)
+    waited = run.wait(st, b, 1.0, sleep=lambda _s: None, env=flowing)
+    assert again["metrics"]["held"] == record == waited["metrics"]["held"]
+    assert _lane_kinds(st, pid, "b")[0].count(lane.ROW_HELD) == 1 and "実装" not in _started(st, b)
+
+
+def test_files_that_changed_while_waiting_are_shown_and_implementation_waits_for_the_review(st, repo, env, capsys, remote):
+    # 4050:5: touches に当たるファイルだけが drift に載り、確認（--drift-reviewed）の後にだけ実装を始める
+    pid, a, b = _waiting_pair(st, capsys)
+    flowing = gate.lane_env(env, repo, _base)
+    lanes.turn(st, b, repo, flowing)
+    _end(st, a)
+    _merge(repo, "src/a/x.py", "docs/y.md")
+    asked = run.advance(st, b, repo, flowing)
+    assert asked["status"] == "ok" and asked["metrics"]["drift"] == ["src/a/x.py"] and asked["next"]["ask"] == ["drift-reviewed"]
+    assert asked["next"]["argv"][1:4] == ["progress", "next", b]
+    assert run.advance(st, b, repo, flowing)["metrics"]["drift"] == ["src/a/x.py"]
+    assert run.wait(st, b, 1.0, sleep=lambda _s: None, env=flowing)["metrics"]["drift"] == ["src/a/x.py"]
+    assert "実装" not in _started(st, b) and _lane_kinds(st, pid, "b")[0].count(lane.ROW_ENTERED) == 2  # 設計と実装の 1 件ずつ
+    out = run.advance(st, b, repo, flowing, reviewed="設計の前提は変わらない")
+    assert out["metrics"]["drift"] == ["src/a/x.py"] and "実装" in _started(st, b)
+    assert _lane_kinds(st, pid, "b")[0].count(lane.ROW_DRIFT_REVIEWED) == 1
+
+
+def test_no_changed_file_shows_an_empty_list_and_changes_before_the_wait_are_not_counted(st, repo, env, capsys, remote):
+    _pid, a, b = _waiting_pair(st, capsys)
+    _merge(repo, "src/a/early.py")  # 待ち始める前に入った変更
+    flowing = gate.lane_env(env, repo, _base)
+    lanes.turn(st, b, repo, flowing)
+    _end(st, a)
+    out = run.advance(st, b, repo, flowing)
+    assert out["metrics"]["drift"] == [] and "実装" in _started(st, b)
+
+
+def test_an_unreadable_diff_is_null_and_waits_for_the_review(st, repo, env, capsys, remote, monkeypatch):
+    _pid, a, b = _waiting_pair(st, capsys)
+    flowing = gate.lane_env(env, repo, _base)
+    lanes.turn(st, b, repo, flowing)
+    _end(st, a)
+    monkeypatch.setattr(lane, "changed_since", lambda _git, _base, _head: None)
+    asked = run.advance(st, b, repo, flowing)
+    assert asked["metrics"]["drift"] is None and "読めなかった" in asked["summary"]
+    assert run.advance(st, b, repo, flowing)["metrics"]["drift"] is None and "実装" not in _started(st, b)
+    run.advance(st, b, repo, flowing, reviewed="差分を手で確かめた")
+    assert "実装" in _started(st, b)
+
+
+def test_a_failed_fetch_writes_neither_a_wait_nor_a_start(st, repo, env, capsys, remote):
+    pid, _a, b = _waiting_pair(st, capsys)
+    flowing = gate.lane_env(env, repo, lambda: lane.BaseRef("origin", "missing", "origin/missing"))
+    out = lanes.turn(st, b, repo, flowing)
+    assert out["status"] == "stopped" and out["cause"]["kind"] == "work_stopped" and "missing" in out["summary"]
+    kinds = _lane_kinds(st, pid, "b")[0]
+    assert lane.ROW_HELD not in kinds and kinds.count(lane.ROW_ENTERED) == 1 and "実装" not in _started(st, b)
+
+
+def test_a_row_with_no_unmet_after_does_not_touch_git(st, repo, env, capsys):
+    # (b) の行は Git を 1 回も打たない（基のブランチの部品を呼ぶと落ちる）
+    pid, machines = _plan_of(st, "a")
+    tid = _row_sprint(st, capsys, pid, machines, "a", ISSUE)
+
+    def no_base():
+        raise AssertionError("Git を打った")
+
+    out = lanes.turn(st, tid, repo, gate.lane_env(env, repo, no_base))
+    assert out["status"] == "gate" and "drift" not in out["metrics"]
+
+
+def test_the_cli_takes_the_reason_of_a_drift_review():
+    assert run.parser().parse_args(["next", "m1", "--drift-reviewed", "前提は変わらない"]).drift_reviewed == "前提は変わらない"
+    assert run.parser().parse_args(["next", "m1"]).drift_reviewed is None

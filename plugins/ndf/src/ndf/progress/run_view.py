@@ -351,13 +351,18 @@ def at_phase_border(v: View, s: stages.StageDef) -> bool:
 @dataclass(frozen=True)
 class PhaseChoice:
     """候補から決めたこと（どれか 1 つ）。`stage` は始める工程、`held` は全候補が待つときの待ち、`ended` は終わった行の状態、
-    `register` は書くパスの登録が無くて入れない工程（確定仕様化）、`refused` は境でない手に付いた登録の誤り。"""
+    `register` は書くパスの登録が無くて入れない工程（確定仕様化）、`refused` は境でない手に付いた登録の誤り、
+    `review` は待つ間に変わったファイルの確認を待つ工程（実装）、`failed` は基のブランチを取得できなかった理由。
+    `drift` は待った行の変わったファイル（`stage` と `review` に付く。待たなかった行は None）。"""
 
     stage: Optional[stages.StageDef] = None
     held: Optional[Mapping[str, Any]] = None
     ended: Optional[str] = None
     register: Optional[stages.StageDef] = None
     refused: Optional[str] = None
+    review: Optional[stages.StageDef] = None
+    drift: Optional[list[str]] = None
+    failed: Optional[str] = None
 
 
 def registered_border(v: View, s: stages.StageDef) -> bool:
@@ -374,9 +379,15 @@ def _border_hold(st: store.Store, machine_id: str, v: View, s: stages.StageDef, 
 
 
 def _border_pick(got: Any, s: stages.StageDef) -> Optional[PhaseChoice]:
-    """1 つの候補の `Env.hold` の結果。入る（か計画の外）なら始め、終わった行なら止まる。待つなら None。"""
-    if got is None or got.enter:
+    """1 つの候補の `Env.hold` の結果。入る（か計画の外）なら始め、確認待ち・取得の失敗・終わった行なら止まる。待つなら None。"""
+    if got is None:
         return PhaseChoice(stage=s)
+    if got.enter:
+        return PhaseChoice(stage=s, drift=got.drift)
+    if got.review:
+        return PhaseChoice(review=s, drift=got.drift)
+    if got.failed is not None:
+        return PhaseChoice(failed=got.failed)
     return PhaseChoice(ended=got.ended) if got.ended is not None else None
 
 
@@ -418,13 +429,17 @@ def choose_phase(
     return PhaseChoice(ended=got.ended) if got.ended is not None else PhaseChoice(held=got.record)
 
 
-def peek_phase(st: store.Store, v: View, s: Optional[stages.StageDef], env: Any) -> Optional[Mapping[str, Any]]:
-    """次に始める工程 `s` がフェーズの境なら、書かずに今の待ち（`row_held` の中身）を読む。待っていない・`env` が無ければ None。"""
+def peek_phase(st: store.Store, v: View, s: Optional[stages.StageDef], env: Any) -> Optional[PhaseChoice]:
+    """次に始める工程 `s` がフェーズの境なら、書かずに今の待ち（`row_held` の中身）か確認待ちを読む。無い・`env` が無ければ None。"""
     if s is None or env is None or not at_phase_border(v, s):
         return None
     with store.transaction(st) as conn:
         got = env.peek(conn, v.machine_id)
-    return got.record if got is not None else None
+    if got is None:
+        return None
+    if got.review:
+        return PhaseChoice(review=s, drift=got.drift)
+    return PhaseChoice(held=got.record) if got.record is not None else None
 
 
 def phase_report(tool: str, metrics: Mapping[str, Any], got: PhaseChoice, machine_id: str = "") -> dict[str, Any]:
@@ -442,12 +457,49 @@ def phase_report(tool: str, metrics: Mapping[str, Any], got: PhaseChoice, machin
     if got.ended is not None:
         detail = f"スプリントのレーンの行は{model.label(got.ended)}で、工程を始めない"
         return result.stopped(tool, "precondition", detail, metrics=dict(metrics))
+    if got.failed is not None:
+        return result.stopped(tool, "work_stopped", got.failed, metrics=dict(metrics))
+    if got.review is not None:
+        return drift_report(tool, metrics, got.review, got.drift, machine_id)
     assert got.held is not None
     waiting = "・".join(f"{p}: {', '.join(w)}" for p, w in got.held["waiting"].items())
     summary = (
         f"工程 {'・'.join(got.held['stage'])} の手前でフェーズの待ちに入った（{waiting}）。応答を終える（耐久ワークフローが起動し直す）"
     )
     return result.result(tool, result.OK, summary, metrics={**metrics, "held": dict(got.held)})
+
+
+def drift_report(tool: str, metrics: Mapping[str, Any], s: stages.StageDef, drift: Optional[list[str]], machine_id: str) -> dict[str, Any]:
+    """待つ間に変わったファイルの確認の結果。工程を始めず、確かめて続けると決めたら `--drift-reviewed <理由>` で打つ `next` を返す。
+
+    `drift` が None なのは差分を読めなかった行で、空と区別して返す（何が変わったか分からないので確かめる）。
+    """
+    if drift is None:
+        found = "待つ間に基のブランチで変わったファイルを読めなかった"
+    else:
+        found = f"待つ間に touches に当たるファイルが {len(drift)} 件変わった"
+    summary = f"工程 {s.name} の実装の待ちが解けた。{found}。設計の前提を確かめてから `--drift-reviewed <理由>` で続ける"
+    nxt = result.command(tool, "next", machine_id, ask=("drift-reviewed",))
+    return result.result(tool, result.OK, summary, metrics={**metrics, "drift": drift}, next=nxt)
+
+
+def note_drift_review(st: store.Store, machine_id: str, write: Callable[[Any, str, str], Any], reviewed: Optional[str]) -> None:
+    """`--drift-reviewed` の理由があれば、工程を選ぶ前に変わったファイルの確認を記録する（`Env.review_drift`）。"""
+    if reviewed is not None:
+        with store.transaction(st) as conn:
+            write(conn, machine_id, reviewed)
+
+
+def with_drift(out: dict[str, Any], drift: Optional[list[str]]) -> dict[str, Any]:
+    """実装の待ちが解けて始めた行の結果の `metrics` に、変わったファイルを載せる（待たなかった行の `drift` は None で、載せない）。"""
+    if drift is not None:
+        out["metrics"] = {**(out["metrics"] if "metrics" in out else {}), "drift": drift}
+    return out
+
+
+def add_drift_reviewed(ap: Any) -> None:
+    """`next` の `--drift-reviewed`（待つ間に変わったファイルを読んで、続けると判断した理由）。"""
+    ap.add_argument("--drift-reviewed", metavar="REASON", help="実装の待ちの間に変わったファイルを確かめて、続けると判断した理由")
 
 
 def add_spec_paths(ap: Any) -> None:
