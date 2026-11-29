@@ -327,7 +327,7 @@ def _fail(number: int, detail: str) -> dict:
 
 
 def _trusted_writers(seen: Sequence[Authored], mark: str, trusts: Callable[[Authored], bool]) -> set[int]:
-    """印 `mark` を含むコメントの書き手のうち、write 以上の権限を持つ（`trusts` を通る）アカウントの ID。
+    """マーカー `mark` を含むコメントの書き手のうち、write 以上の権限を持つ（`trusts` を通る）アカウントの ID。
 
     追加時刻は PR の公開情報なので、権限の無い人が同じ時刻の偽の記録を書けば本物より優先されてしまう。書き手をここで絞る。"""
     return {c.author_id for c in seen if mark in c.body and c.author_id > 0 and trusts(c)}
