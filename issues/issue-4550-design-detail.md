@@ -60,7 +60,7 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 | `plugins/ndf/tests/checks/test_words.py` | 変更 | 廃止した語の検査の代表例（項目の名前・`deprecated_except`・`words.examples`）を縛る | `ndf.checks.words` | — | — |
 | `plugins/ndf/tests/domains/records/test_glossary.py` | 変更 | 意味の説明の検査で `deprecated_except` の語を数えないことを縛る | `glossary_decide` | — | — |
 | `plugins/ndf/tests/support/plan_decls.py` | 変更 | スプリント実行計画と `sprint_plan` のレーンの設定を組み立てる手を足す | — | — | 新設: `sprint_doc`・`work`・`sprint_decl`（テストの共通部品） |
-| `plugins/ndf/contracts/schemas/io/lanes.result.schema.json` | 変更 | `ndf lanes` の結果の `items` の要素に `goal`（文字列か `null`）を足す。行の要素は閉じていないので `work` は足さなくても通る | — | — | — |
+| `plugins/ndf/contracts/schemas/io/lanes.result.schema.json` | 変更 | `ndf lanes` の結果の `items` の要素に `goal`（文字列。値が無いレーンではキーを省く）を足す。行の要素は閉じていないので `work` は足さなくても通る | — | — | — |
 | `plugins/ndf/contracts/schemas/io/lanes.args.schema.json` | 変更（生成） | `init`・`start`・`lane add` の新しい引数を載せる。`parser` を直した後に `ndf check --write-spec` で作り直し、手で直さない | `plan/cli.py` の `parser` | — | — |
 | `plugins/ndf/docs/contracts/commands.md` | 変更（生成） | `ndf lanes` の引数の表。同上 | 同上 | — | — |
 | `docs/glossary/glossary.json` | 変更 | 2 つの計画の項目に、`deprecated`・`deprecated_except` と、実装した後の `source` を書く | — | — | — |
@@ -464,12 +464,14 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_row_item` | `plan/__init__.py` | 変更 | 今と同じ | 行の項目に `work`（作業の名前。無ければ `null`）を足す |
-| `_lane_items` | `plan/__init__.py` | 変更 | 今と同じ | レーンの項目に `goal`（無ければ `null`）を足す |
+| `_row_item` | `plan/__init__.py` | 変更 | 今と同じ | スプリント実行計画の作業から作った行だけ、行の項目に `work`（作業の名前）を足す。ほかの行にはキーを置かない |
+| `_lane_items` | `plan/__init__.py` | 変更 | 今と同じ | スプリント実行計画を指すレーンだけ、レーンの項目に `goal`（目標）を足す。ほかのレーンにはキーを置かない |
+
+`work` と `goal` は、値が無いときに `null` を返さず、キーごと省く。従来形式の計画では、どのレーンと行にも値が無いので、空の欄を毎回返さないためである。読む側は、キーが無い場合を値が無い場合として扱う。
 
 `after` は今どおり保存した行のキーで出す。行の `work` も出るので、同じ作業を指す `after` を、次の `set` に作業の名前で書き直せる。
 
-`ndf lanes` の結果のスキーマ（`lanes.result.schema.json`）は、`items` の要素に載せてよい欄を限っている。そのため、レーンの項目の `goal` を `{"type": ["string", "null"]}` として足す。行の要素（`rows` の要素）は閉じていない（`{"type": "object"}`）ので、`work` のためにスキーマを変えない。
+`ndf lanes` の結果のスキーマ（`lanes.result.schema.json`）は、`items` の要素に載せてよい欄を限っている。そのため、レーンの項目の `goal` を `{"type": "string"}` として足す。`goal` は値が無いときにキーごと省くので、`null` を許さない。行の要素（`rows` の要素）は閉じていない（`{"type": "object"}`）ので、`work` のためにスキーマを変えない。
 
 ### ログと記録の出力
 
@@ -482,7 +484,7 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `status_of` | `sprint_plan` のレーンで、行に `work`、レーンに `goal` が出る | `input` のレーンでは、どちらも `null` | 作成で `row_added` に `work` を書かないと、`work` が空になって落ちる（受け入れ条件 3） |
+| `status_of` | `sprint_plan` のレーンで、行に `work`、レーンに `goal` が出る | `input` のレーンには `goal` キーが無く、そのレーンの各行には `work` キーが無い | 作成で `row_added` に `work` を書かないと、`work` が空になって落ちる（受け入れ条件 3） |
 
 ## 廃止した語の検査
 

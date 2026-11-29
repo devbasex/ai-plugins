@@ -24,6 +24,8 @@ def _spec(name: str, body: Mapping[str, Any]) -> LaneSpec:
         touches=tuple(body["touches"]),
         after=tuple(body["after"]),
         repo=body.get("repo"),
+        sprint_plan=body.get("sprint_plan"),
+        goal=body.get("goal"),
     )
 
 
@@ -41,6 +43,7 @@ def _plan_base(machine_id: str, body: Mapping[str, Any], state: str, repo: Optio
         rules=tuple(body["rules"]),
         formats=dict(body["formats"]),
         ndf_version=body.get("ndf_version"),
+        source=body.get("source"),
     )
 
 
@@ -79,7 +82,10 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
     d = ev.draft
     row = rows.get(d.row_key)
     if d.kind == "row_added":
-        return LaneRow(d.row_key, dict(d.payload["input"]), PENDING, reason=d.reason)
+        # 作業から作った行だけが作業の名前と触る場所を持つ（欄の無い事象は None として読む。#4550）
+        touches = d.payload.get("touches")
+        seed = {"work": d.payload.get("work"), "touches": None if touches is None else tuple(touches)}
+        return LaneRow(d.row_key, dict(d.payload["input"]), PENDING, reason=d.reason, **seed)
     if row is None:
         return None
     if d.kind == "row_answered":

@@ -1,7 +1,12 @@
 """サブコマンド `ndf lanes`: 計画のステートマシンとレーンのステートマシンを読み書きする（#3097）。
 
-ndf lanes init <plan.json>                       計画の検査を通し、計画のステートマシンと各レーンのステートマシンを未着手で作る
-ndf lanes start <plan.json>                      init と同じに作り（作ってあれば読み）、計画を始めて耐久ワークフローを切り離して起動する
+ndf lanes init <計画のファイル> [<スプリント実行計画のファイル>...]
+                                                 計画の検査を通し、計画のステートマシンと各レーンのステートマシンを未着手で作る。
+                                                 先頭は並列開発計画（レーンが指すスプリント実行計画を続けて渡す）か、
+                                                 単独のスプリント実行計画（レーン 1 つの計画にする。続けて渡さない）
+                                                 スプリント実行計画を使う場合は、`init` で計画を登録し、結果の `metrics.plan` に返る計画名を `ndf lanes status <計画名>` に渡して状態を確認します。`start` による起動は後続の変更で対応します
+ndf lanes start <plan.json>                      並列開発計画から init と同じに作り（作ってあれば読み）、計画を始めて耐久ワークフローを切り離して起動する。
+                                                 スプリント実行計画を使う場合は、`init` で計画を登録し、結果の `metrics.plan` に返る計画名を `ndf lanes status <計画名>` に渡して状態を確認します。`start` による起動は後続の変更で対応します
 ndf lanes run <計画>                             計画を進める耐久ワークフローを前で流す（start が切り離して打つ）
 ndf lanes wait <計画> [--after <番号>]           計画の知らせ（リクエスト・終わり・止まり）を、渡した番号より後からすべて待って返す
 ndf lanes status <計画>                          計画とレーンのステートマシンから計画の状態を出す
@@ -47,6 +52,7 @@ from ndf.progress.plan import (
     PLAN_SCHEMA,
     RELEASE_RESULTS,
     RELEASED,
+    SPRINT_PLAN,
     TOOL,
     PlanInputError,
     ReleaseAnswer,
@@ -55,12 +61,16 @@ from ndf.progress.plan import (
     change_lane,
     close_request,
     create_plan,
+    link_errors,
     move_row,
     pause_plan,
+    plan_doc_of,
     plan_id,
     read_doc,
+    read_inputs,
     record_release,
     released_where,
+    source_of,
     start_plan,
     status_of,
     stop_plan,
@@ -84,19 +94,54 @@ def _pid(conn: sa.Connection, repo: str, name: str) -> str:
 
 
 def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
-    doc = read_doc(Path(a.plan_file), PLAN_SCHEMA, "計画の設定")
     start = a.action == "start"
+    if start:
+        doc, sprint_plans, source = read_doc(Path(a.plan_file), PLAN_SCHEMA, "計画の設定"), {}, None
+        _refuse_pointing_start(doc)
+    else:
+        inputs = read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
+        (doc, sprint_plans), source = plan_doc_of(inputs), source_of(inputs)
     existing = store.read_machine(conn, plan_id(repo, doc["name"]))
     if existing is None:
-        pid = create_plan(conn, repo, doc, start)
+        pid = create_plan(conn, repo, doc, start, sprint_plans, source)
     elif start:
         pid = existing["id"]
-        start_plan(conn, pid)
+        view, _ = lane.read_plan(conn, pid)
+        _refuse_unmatched_start(view, pid)
+        start_plan(conn, pid, view)
     else:
         raise model.Refused(f"計画 {doc['name']} のステートマシンは既にある", current_id=existing["id"])
     view, _ = lane.read_plan(conn, pid)
     summary = f"計画 {view.name} のステートマシンを作った（{model.label(view.state)}・レーン {len(view.lanes)}）"
     return _ok(summary, plan_id=pid, plan=view.name, state=view.state)
+
+
+def _refuse_pointing_start(doc: dict[str, Any]) -> None:
+    """`start` に渡した計画にスプリント実行計画を参照するレーンがあれば、保存済みの計画を探す前に断る（#4550）。
+
+    `start` はスプリント実行計画のファイルを受け取らない。保存済みの計画を先に探すと、旧形式で `init` 済みの同名の計画が
+    あったときに、渡したファイルの参照先が無いまま同名の別の計画が起動する。新しく作る場合の `create_plan` の検査（I34）と
+    同じ文言で断る。
+    """
+    errs = link_errors(doc["lanes"], {})
+    if errs:
+        raise model.Refused("; ".join(errs))
+
+
+def _refuse_unmatched_start(view: lane.PlanView, pid: str) -> None:
+    """スプリント実行計画を使って `init` で作った計画を、`start` の再開で断る（#4550）。
+
+    `start` は渡したファイルと保存済みの計画の中身を比べないまま、同じ名前の計画を起動する。スプリント実行計画から作った作業の
+    行は、渡したファイルに無い作業が動き出しうる。中身の要約を比べる再開（実装計画の Task 5）を入れるまで、先頭がスプリント実行
+    計画の計画と、並列開発計画がスプリント実行計画を参照する計画だけを断る。`init` は既存形式（`input`・`rows` だけ）の計画にも
+    `source` を保存するので、`source` の有無では区別しない。
+    """
+    source = view.source
+    if source is not None and (source.get("kind") == SPRINT_PLAN or source.get("sprint_plans")):
+        raise model.Refused(
+            f"計画 {view.name} はスプリント実行計画を使って作ったので、start で再開できない（中身を比べる再開は後の変更で入る）",
+            current_id=pid,
+        )
 
 
 def _cmd_status(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
@@ -326,11 +371,28 @@ def _row_parser(sub: Any) -> None:
     resumed.set_defaults(row_handler=_row_resumed, row_by_plan=False)
 
 
+# `ndf lanes init` の先頭の引数の説明（引数のスキーマと commands.md の生成元）
+_PLAN_FILE_HELP = (
+    "並列開発計画か、単独のスプリント実行計画のファイル。スプリント実行計画を使う場合は、`init` で計画を登録し、"
+    "結果の `metrics.plan` に返る計画名を `ndf lanes status <計画名>` に渡して状態を確認します。"
+    "`start` による起動は後続の変更で対応します"
+)
+
+
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog=f"ndf {TOOL}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="action", required=True)
-    for name in ("init", "start"):
-        sub.add_parser(name).add_argument("plan_file")
+    init = sub.add_parser("init")
+    init.add_argument("plan_file", help=_PLAN_FILE_HELP)
+    init.add_argument(
+        "sprint_plan_files",
+        nargs="*",
+        help=(
+            "先頭に並列開発計画を渡すときは、レーンが参照するスプリント実行計画のファイルをすべて続けて渡す。"
+            "先頭にスプリント実行計画を渡すときは、追加のファイルを渡さない"
+        ),
+    )
+    sub.add_parser("start").add_argument("plan_file")
     sub.add_parser("status").add_argument("plan")
     sub.add_parser("run").add_argument("plan")
     wt = sub.add_parser("wait")

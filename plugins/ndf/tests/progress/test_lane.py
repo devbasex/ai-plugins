@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from ndf.progress import lane, model, plan, store
+from ndf.progress.lane import rules
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
@@ -49,6 +50,8 @@ def test_plan_and_lane_tables_hold_lanes_and_the_first_order(opened):
     assert [(r.key, r.state, sorted(r.issues())) for r in rows["a"]] == [("r1", "pending", [1]), ("r2", "pending", [2])]
     assert view.lanes["b"].after == ("a/r1",)
     assert lane.wakeable_lanes(view, rows) == [("a", "r1")]
+    # スプリント実行計画を使わない計画の事象は、#4550 で足した欄を持たず、空として読む
+    assert (view.source, view.lanes["a"].sprint_plan, view.lanes["a"].goal, rows["a"][0].work, rows["a"][0].touches) == (None,) * 5
 
 
 @pytest.mark.parametrize(
@@ -399,6 +402,25 @@ def test_touch_overlap_errors_as_they_are_now(view, rows, errors):
 )
 def test_row_order_chain_as_it_is_now(view, rows, errors):
     assert lane.plan_errors(view, rows) == errors
+
+
+# --- 触る場所の比較の回数（#4550: 旧い形の行だけのレーンでは、レーンの組につき 1 回だけ比べる） ----------------
+
+
+def _counted(monkeypatch, name):
+    """`rules` の関数 `name` の呼び出しを数える（振る舞いは元の関数のまま）。"""
+    calls = []
+    real = getattr(rules, name)
+    monkeypatch.setattr(rules, name, lambda *a: calls.append(a) or real(*a))
+    return calls
+
+
+@pytest.mark.parametrize(("touches", "concurrent"), [(("src/a",), 9), (("src/b",), 0)], ids=["overlap", "apart"])
+def test_old_rows_compare_touches_once_per_lane_pair(monkeypatch, touches, concurrent):
+    hits, pairs = _counted(monkeypatch, "_touch_hits"), _counted(monkeypatch, "_concurrent")
+    rows = {"a": _lane_rows("pending", "pending", "pending"), "b": _lane_rows("pending", "pending", "pending")}
+    lane.plan_errors(_view(_spec("a"), _spec("b", touches)), rows)
+    assert (len(hits), len(pairs)) == (1, concurrent)
 
 
 def test_cross_lane_writes_of_one_plan_wait_for_each_other_on_postgresql(pg_url, root):

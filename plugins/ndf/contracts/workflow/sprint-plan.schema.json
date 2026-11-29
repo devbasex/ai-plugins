@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/sprint-plan.schema.json",
+  "title": "スプリント実行計画",
+  "description": "ndf lanes init・start・lane add が読むスプリント実行計画。作業 1 つは課題のまとまり 1 つを流すスプリント 1 つで、作成の時点でレーンの行へ展開する。名前・触る場所・課題・依存の並びの定義は並列開発計画（parallel-plan.schema.json）の $defs を参照する",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "name", "goal", "works"],
+  "properties": {
+    "version": {"const": 1},
+    "name": {"$ref": "parallel-plan.schema.json#/$defs/name"},
+    "goal": {"type": "string", "minLength": 1, "description": "このスプリント実行計画で達成する 1 つのこと"},
+    "works": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/work"}}
+  },
+  "$defs": {
+    "work": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "issues", "touches"],
+      "properties": {
+        "name": {"$ref": "parallel-plan.schema.json#/$defs/name"},
+        "issues": {"$ref": "parallel-plan.schema.json#/$defs/issues"},
+        "touches": {"$ref": "parallel-plan.schema.json#/$defs/touches"},
+        "after": {"$ref": "parallel-plan.schema.json#/$defs/after_names", "description": "先に終わる作業の名前（作成の時点の行の並び順だけを決める）"},
+        "args": {"type": "array", "items": {"type": "string"}, "description": "スプリントを作るときの引数（--mode など）"}
+      }
+    }
+  }
+}
