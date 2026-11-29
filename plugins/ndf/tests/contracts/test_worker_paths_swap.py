@@ -212,39 +212,101 @@ def test_folder_not_made_by_ndf_is_kept(workdir, record):
     assert (left / "data").read_text(encoding="utf-8") == "利用者の中身"
 
 
-def test_swap_lock_excludes_another_holder_of_the_same_name_only(workdir):
+def test_swap_lock_excludes_another_holder_of_the_same_name_only(workdir, tmp_path):
     # 同じ名前の書き換えと復旧は順に行い、別の名前は待たせない（PR 4831 r2-1・r3-6）
     import fcntl
 
     d, _ = workdir
-    with worker_paths.open_workdir(d) as wd, worker_paths_swap.swap_lock(wd, "f"):
-        lock = d / worker_paths_swap.lock_name("f")
+    locks = tmp_path / "locks"
+    with worker_paths.open_workdir(d) as wd, worker_paths_swap.swap_lock(wd, "f", locks):
+        lock = locks / worker_paths_swap.lock_name(wd, "f")
         assert stat.S_IMODE(lock.stat().st_mode) == 0o600  # 呼んだ利用者だけが開ける（PR 4831 r3-5）
+        assert _leftovers(d) == []  # ロックは作業場所に置かない（PR 4831 r4-4）
         other = os.open(lock, os.O_RDWR)
         try:
             with pytest.raises(BlockingIOError):
                 fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
         finally:
             os.close(other)
-        with worker_paths_swap.swap_lock(wd, "g"):
+        with worker_paths_swap.swap_lock(wd, "g", locks):
             pass
-    assert _leftovers(d) == []  # 抜けるとロックのファイルも消える
+    assert _leftovers(locks) == []  # 抜けるとロックのファイルも消える
 
 
-def test_swap_lock_gives_up_after_the_limit(workdir, monkeypatch):
+def test_swap_lock_gives_up_after_the_limit(workdir, tmp_path, monkeypatch):
     # ほかの実行が持ったまま終わらなければ、上限で待つのをやめて理由を返す（PR 4831 r3-5）。上限を 0 秒にし、本物の時間は待たない
     import fcntl
 
     d, _ = workdir
+    locks = tmp_path / "locks"
     monkeypatch.setattr(worker_paths_swap.limits, "seconds", lambda name: 0.0)
-    with worker_paths.open_workdir(d) as wd:
-        held = worker_paths.open_lock(wd, worker_paths_swap.lock_name("f"))
+    with worker_paths.open_workdir(d) as wd, worker_paths.open_or_create(locks) as place:
+        held = worker_paths.open_lock(place, worker_paths_swap.lock_name(wd, "f"))
         try:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            with pytest.raises(worker_paths_swap.SwapBusy), worker_paths_swap.swap_lock(wd, "f"):
+            with pytest.raises(worker_paths_swap.SwapBusy), worker_paths_swap.swap_lock(wd, "f", locks):
                 pass
         finally:
             os.close(held)
+
+
+def test_swap_lock_reopens_when_the_lock_was_removed_before_opening(workdir, tmp_path, monkeypatch):
+    # 名前があると確かめてから開くまでに先の実行がロックのファイルを消しても、残りの待ち時間の中で開き直す（PR 4831 r4-3）
+    d, _ = workdir
+    locks = tmp_path / "locks"
+    monkeypatch.setattr(worker_paths_swap, "_LOCK_RETRY_SECONDS", 0)
+    real = worker_paths_swap.open_lock
+    calls = []
+
+    def vanished_once(place, lock):
+        calls.append(lock)
+        if len(calls) == 1:
+            raise FileNotFoundError(lock)
+        return real(place, lock)
+
+    monkeypatch.setattr(worker_paths_swap, "open_lock", vanished_once)
+    with worker_paths.open_workdir(d) as wd, worker_paths_swap.swap_lock(wd, "f", locks):
+        pass
+    assert len(calls) == 2
+
+
+def _held_by_killed_run(wd, locks: Path, name: str) -> None:
+    """強制終了した前の実行が、目印を書いたロックのファイルを残した状態を作る。"""
+    with worker_paths.open_or_create(locks) as place:
+        fd = worker_paths.open_lock(place, worker_paths_swap.lock_name(wd, name))
+        try:
+            os.write(fd, b"held\n")
+        finally:
+            os.close(fd)
+
+
+def test_swap_lock_removes_an_empty_folder_left_by_a_killed_run(workdir, tmp_path):
+    # 前の実行が復旧用のディレクトリを作ってから記録を書く前に強制終了しても、打ち直せば片付いて続く（PR 4831 r4-5）
+    d, _ = workdir
+    locks = tmp_path / "locks"
+    (d / worker_paths_swap.recovery_dirname("f")).mkdir(mode=0o700)
+    with worker_paths.open_workdir(d) as wd:
+        _held_by_killed_run(wd, locks, "f")
+        with worker_paths_swap.swap_lock(wd, "f", locks):
+            assert worker_paths_swap.interrupted_swap(wd, "f") is None
+    assert _leftovers(d) == []
+    assert _leftovers(locks) == []
+
+
+def test_swap_lock_removes_the_folder_it_emptied_and_keeps_one_empty_from_the_start(workdir, tmp_path):
+    # この実行が空にした復旧用のディレクトリは抜けるときに消し、取ったときから空のものは作り手が分からないので残す（PR 4831 r4-5）
+    d, _ = workdir
+    locks = tmp_path / "locks"
+    left = d / worker_paths_swap.recovery_dirname("f")
+    with worker_paths.open_workdir(d) as wd:
+        with worker_paths_swap.swap_lock(wd, "f", locks):
+            left.mkdir(mode=0o700)  # 作ってから記録を書く前に割り込みで止まった形
+        assert _leftovers(d) == []
+        left.mkdir(mode=0o700)
+        with worker_paths_swap.swap_lock(wd, "f", locks):
+            assert worker_paths_swap.interrupted_swap(wd, "f").kind == "unknown"
+    assert _leftovers(d) == [left.name]
+    assert _leftovers(locks) == []
 
 
 def test_tmp_location_on_macos_reads_the_path_of_the_descriptor(workdir, monkeypatch):

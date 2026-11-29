@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any, NoReturn
 
-from ndf import cli
+from ndf import cli, identity
 from ndf.adapters.git import Git
 from ndf.contracts import result, worker_paths, worker_paths_swap
 from ndf.core import branch_strategy, issue_docs, requirements_docs
@@ -220,7 +220,8 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
         digests = {issue: docs[issue].criteria_digest for issue in issues}
         new = review_units_decide.stamped(text, digests)
         try:
-            with worker_paths_swap.swap_lock(wd, name):
+            # ロックは作業場所に置かず、呼んだ利用者の状態の保存先に置く（強制終了で残っても `git status` に出さない）
+            with worker_paths_swap.swap_lock(wd, name, identity.load().state_dir):
                 _settle_leftover(wd, name, plan, lambda old: _decoded_stamped(old, digests) == new)
                 _put_stamped(wd, name, raw, new if new != text else None, plan)
         except worker_paths_swap.SwapBusy:

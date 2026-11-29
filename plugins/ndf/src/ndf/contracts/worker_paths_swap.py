@@ -30,9 +30,12 @@ from ndf.contracts.worker_paths import (
     _tmp_location,
     _tmp_owned,
     _unsafe_kind,
+    check_unshared,
     check_writable,
+    dir_id,
     has_acl,
     open_lock,
+    open_or_create,
 )
 from ndf.contracts.worker_paths_open import exchange as _exchange
 
@@ -160,36 +163,49 @@ def recovery_dirname(name: str) -> str:
 
 
 class SwapBusy(EntryError):
-    """`swap_lock` が、待ちの上限（上限の設定の `records.stamp-lock`）の間にロックを取れなかった。何も変えていない。"""
+    """`swap_lock` が、待ちの上限（上限の設定の `records.stamp-lock`）の間にロックを取れなかった。計画も復旧用のディレクトリも変えていない。"""
 
     def __init__(self, name: str, seconds: float) -> None:
         super().__init__(f"{name} をほかの実行が書き換えている（{seconds:g} 秒待っても終わらない）")
         self.name = name
 
 
-# `swap_lock` の待ちの上限の方針。ロックの中は計画 1 本の確かめと入れ替えだけの短い書き込みである
+# `swap_lock` の待ちの上限の方針
 _LOCK_POLICY = "records.stamp-lock"
 # 取り直す間隔（秒）
 _LOCK_RETRY_SECONDS = 0.05
+# ロックを持っている間、ロックのファイルに書いておく目印。取ったときに目印が残っていれば、前に持っていた実行は片付けを
+# 終えずに止まった（強制終了など）ので、空の復旧用のディレクトリはその実行が残したものとして片付ける
+_HELD = b"held\n"
 
 
-def lock_name(name: str) -> str:
-    """`name` の書き換えと復旧を順に行うロックのファイルの名前（`wd` の直下）。復旧用のディレクトリと同じハッシュ値から作る。"""
-    return recovery_dirname(name) + ".lock"
+def lock_name(wd: WorkDir, name: str) -> str:
+    """`wd` の `name` の書き換えと復旧を順に行うロックのファイルの名前（ロックの保存先の直下）。
+
+    保存先は作業場所の外で、多くの作業場所の計画が並ぶので、`wd` の（デバイス, inode）と名前のハッシュ値から作る。
+    """
+    dev, ino = dir_id(wd)
+    return f"swap-{hashlib.sha256(f'{dev}:{ino}:'.encode('ascii') + os.fsencode(name)).hexdigest()[:16]}.lock"
 
 
 @contextlib.contextmanager
-def swap_lock(wd: WorkDir, name: str) -> Iterator[None]:
+def swap_lock(wd: WorkDir, name: str, locks: Path) -> Iterator[None]:
     """`wd` の `name` の書き換えと復旧を、ほかのプロセスと順に行うための排他のロック（`flock`。プロセスが終わると外れる）。
 
     ほかの実行の入れ替えの途中にある復旧用のディレクトリを、止まった残りと読み違えて消さないためにある。
     復旧用のディレクトリは名前ごとに決まるので、ロックも名前ごとに分け、別の名前の書き換えを待たせない。
-    ロックのファイルは呼んだ利用者だけが開ける `open_lock` で開く（ディレクトリを読めるだけの利用者が、同じロックを取って
-    書き換えを止められないようにする）。取れなければ上限の設定の `records.stamp-lock` の秒まで取り直し、それでも取れなければ
-    `SwapBusy`。抜けるときはロックを持ったままファイルを消し、作業場所に残さない。消される前のファイルを開いて待っていた
-    実行は、ロックを取った後に名前がまだ同じファイルを指すかを確かめ、違えば開き直す。
+    ロックのファイルは、作業場所の外の保存先 `locks`（呼び手が渡す、呼んだ利用者の状態の保存先）に置く。作業場所に
+    置くと、強制終了で消せなかったファイルが利用者の `git status` に出るためである。`wd` は `check_unshared` を通るので、
+    名前を作れるのは `wd` のオーナーだけで、利用者ごとの保存先のロックで足りる。
+    ロックのファイルは呼んだ利用者だけが開ける `open_lock` で開く（保存先を読めるだけの利用者が、同じロックを取って
+    書き換えを止められないようにする）。取れない・待つ間に名前が消えたときは上限の設定の `records.stamp-lock` の秒まで
+    取り直し、それでも取れなければ `SwapBusy`。
+    取ったらロックのファイルに目印を書く。取ったときに目印が残っていれば、前の実行が片付けの前に止まったので、復旧用の
+    ディレクトリが空ならその実行が残したものとして消す。抜けるときは、取ったときに無かったか中身があった復旧用のディレクトリが
+    空で残っていれば、この実行が空にしたものとして消す。片付け終えたらロックを持ったままファイルを消す。片付けられなければ
+    目印を残し、次の実行が片付ける。消される前のファイルを開いて待っていた実行は、ロックを取った後に名前がまだ同じファイルを
+    指すかを確かめ、違えば開き直す。
     """
-    lock = lock_name(name)
     limit = limits.seconds(_LOCK_POLICY)
     retrying = tenacity.Retrying(
         stop=tenacity.stop_after_delay(limit),
@@ -197,25 +213,93 @@ def swap_lock(wd: WorkDir, name: str) -> Iterator[None]:
         retry=tenacity.retry_if_result(lambda got: got is None),
         retry_error_callback=lambda state: None,
     )
-    fd = retrying(_lock_once, wd, lock)
-    if fd is None:
-        raise SwapBusy(name, limit)
-    try:
-        yield
-    finally:
+    with open_or_create(locks) as place:
+        check_unshared(place)
+        lock = lock_name(wd, name)
+        fd = retrying(_lock_once, place, lock)
+        if fd is None:
+            raise SwapBusy(name, limit)
+        # 目印を確かめ終える前に落ちたら None のままで、ロックのファイルを消さない（前の実行の目印を次の実行へ残す）
+        empty_at_start: Optional[bool] = None
         try:
-            if _same_inode(_lstat_or_none(wd, lock), os.fstat(fd)):
-                os.unlink(lock, dir_fd=wd.fd)
+            empty_at_start = _settle_held(wd, name, fd)
+            yield
         finally:
-            os.close(fd)  # 閉じるとロックも外れる
+            _release(wd, name, _Held(place, lock, fd), empty_at_start)
+
+
+class _Held(NamedTuple):
+    """`swap_lock` が取ったロック。`place` はロックの保存先、`lock` はファイルの名前、`fd` はロックをかけた記述子。"""
+
+    place: WorkDir
+    lock: str
+    fd: int
+
+
+def _release(wd: WorkDir, name: str, held: _Held, empty_at_start: Optional[bool]) -> None:
+    """この実行が空にした復旧用のディレクトリを片付け、片付いたらロックのファイルを消し、最後に記述子を閉じてロックを外す。"""
+    try:
+        settled = empty_at_start is not None and _drop_emptied(wd, name, keep=empty_at_start)
+        if settled and _same_inode(_lstat_or_none(held.place, held.lock), os.fstat(held.fd)):
+            os.unlink(held.lock, dir_fd=held.place.fd)
+    finally:
+        os.close(held.fd)  # 閉じるとロックも外れる
+
+
+def _settle_held(wd: WorkDir, name: str, fd: int) -> bool:
+    """取ったロック `fd` の目印を見て、前の実行が残した空の復旧用のディレクトリを消し、目印を書く。
+
+    返す値は、この後も残す空のディレクトリがあるか（取ったときに空で、前の実行が残したと言えない＝作り手が分からない）。
+    """
+    left_by_ndf = os.fstat(fd).st_size > 0
+    empty = _recovery_empty(wd, name) is True
+    if empty and left_by_ndf:
+        empty = not _remove_empty(wd, recovery_dirname(name))
+    if not left_by_ndf:
+        os.pwrite(fd, _HELD, 0)
+    return empty
+
+
+def _drop_emptied(wd: WorkDir, name: str, *, keep: bool) -> bool:
+    """抜けるときに、この実行が空にした（または作って記録を書く前に止まった）復旧用のディレクトリを消す。片付いたら真。
+
+    `keep` は取ったときから空だったディレクトリで、作り手が分からないので消さない。確かめられなければ偽（目印を残す）。
+    """
+    try:
+        if keep or _recovery_empty(wd, name) is not True:
+            return True
+        return _remove_empty(wd, recovery_dirname(name))
+    except OSError:  # noqa: NDF401 ファイル: 片付けられなければ目印を残し、次の実行が片付ける
+        return False
+
+
+def _recovery_empty(wd: WorkDir, name: str) -> Optional[bool]:
+    """`name` の復旧用のディレクトリが呼んだ利用者のもので、中身が無ければ真、あれば偽。無い・ほかの形なら None。"""
+    with _opened_tmp(wd, recovery_dirname(name)) as opened:
+        if opened is None:
+            return None
+        return not os.listdir(opened[0])
+
+
+def _remove_empty(wd: WorkDir, dirname: str) -> bool:
+    """呼んだ利用者がオーナーの空のディレクトリ `dirname` を消す。消えたら真。中身があれば消さない。"""
+    with _opened_tmp(wd, dirname) as opened:
+        if opened is not None and not os.listdir(opened[0]):
+            with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 間に名前が足されたディレクトリは消さない
+                _remove_opened_dir(wd, opened[0], dirname, opened[1])
+    return _lstat_or_none(wd, dirname) is None
 
 
 def _lock_once(wd: WorkDir, lock: str) -> Optional[int]:
     """ロックのファイルを開いて 1 回だけ排他のロックを試み、取れて名前がまだそのファイルを指せば記述子を返す。違えば None。
 
-    None のときは記述子を閉じる（ほかの実行が持っている、または待つ間に消された前のファイルだった）。
+    None のときは記述子を閉じる（ほかの実行が持っている、または待つ間に消された前のファイルだった）。名前があると確かめてから
+    開くまでに、先に持っていた実行がロックのファイルを消したときも None（呼び手が残りの待ち時間の中で開き直す）。
     """
-    fd = open_lock(wd, lock)
+    try:
+        fd = open_lock(wd, lock)
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 先の実行が抜けるときに消した。呼び手が開き直す
+        return None
     keep = False
     try:
         try:
@@ -351,9 +435,9 @@ def interrupted_swap(wd: WorkDir, name: str) -> Optional[InterruptedSwap]:
     記録の inode の行があり、`data` が無いか記録の inode のまま（入れ替えの前か戻した後に止まった）。
     `data` が記録の inode と違えば、入れ替えで外れた計画なので `swapped` で返す。オーナーが違う・リンク・記録が無い・
     記録が読めない・記録とほかの名前があるなど、NDF が作った形と確かめられなければ、何も消さずに `unknown` で返す。
-    中身の無いディレクトリも、作ったのが NDF か利用者かを見分ける記録が無いので `unknown` にする。NDF の実行でも、
-    ディレクトリを作ってから記録を書くまでの間と、記録を消してからディレクトリを消すまでの間に止まると残るが、
-    利用者が作ったかもしれないものを消すより、止まって利用者に確かめてもらうほうを選ぶ。
+    中身の無いディレクトリも、作ったのが NDF か利用者かを見分ける記録が無いので `unknown` にする。NDF の実行が
+    ディレクトリを作ってから記録を書くまでの間と、記録を消してからディレクトリを消すまでの間に止まって残した空のディレクトリは、
+    `swap_lock` がロックの目印から見分けて先に片付けるので、ここへは届かない。
     """
     dirname = recovery_dirname(name)
     path = wd.path / dirname
