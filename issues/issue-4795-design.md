@@ -224,7 +224,17 @@ graph TD
     - `release-steps merge` を打つ前に、値が 1 文字以上の数字だけ（`^[0-9]+$`）であることを確かめる。満たさなければ、`release-steps merge` を打たずにジョブを失敗で終える
     - `release-steps merge` も `--approval` を整数として受け、整数でなければ `invalid` で止まる（workflow の外から打つ場合に備える）
   - `release-steps merge` は、`--approval` を受けたら、マージを送る直前の `land.approval_state` の判定で、承認と数えた正本がその ID のコメントであるときだけ進む。数えた正本が別のコメントか、承認と数えなければ、マージせずに承認待ちで止まり、理由に「指定された承認は、この PR の今有効な承認ではない」と書く
-  - `--approval` を受けないとき（`merge_on` を書かない設定の手動の起動）は、これまでどおり最新の有効な承認で判定する
+  - `--approval` を受けないときの扱いは、判定で読んだマージ先の設定の `release.cd.merge_on` で分ける。共通の workflow は値の有無で `--approval` を渡すかを決めるだけで、この分岐を持たない。判定を CLI の 1 か所に置き、`dispatch` を書いたリポジトリでも、値の有無だけで最新の承認へ進む実装にしないためである
+
+    | `merge_on` | `--approval` | `release-steps merge` の扱い |
+    | --- | --- | --- |
+    | `dispatch` | 受けた | 上の箇条のとおり、その ID の承認だけで進む |
+    | `dispatch` | 受けない（`approval` の入力を省いた手動の起動など） | マージの判定へ進まずに `invalid` で止まる。理由に「この設定では承認の ID を指定して起動する。`ndf release-steps dispatch-merge` で起動する」と書く。最新の別の承認で本番へマージしないためである |
+    | 書かない（従来のテンプレート） | 受けない | これまでどおり最新の有効な承認で判定する |
+    | 書かない | 受けた | 上の 1 行目と同じく、その ID の承認だけで進む（ID を指定した起動は、指定のほうを優先する） |
+    | `approval_comment` | どちらでも | これまでどおり（承認のコメントでの起動。`--approval` は渡さない） |
+
+  - 試験では、`merge_on: dispatch` の設定で `--approval` を付けずに `release-steps merge` を打つと、有効な承認があってもマージせずに `invalid` で止まることを確かめる。`merge_on` を書かない設定では、同じ起動が最新の有効な承認でマージへ進むことも確かめる
 - 試験では、`dispatch-merge` が送る要求の宛先と本文が上の形になることと、`ref` が照会の応答の既定のブランチから取られることを確かめる。また、承認 A で起動した `release-steps merge --approval A` の判定の前に、同じ PR へ承認 B を記録すると、マージせずに承認待ちで止まることを確かめる
   - workflow の定義を読む試験で、`inputs.approval` が `run:` の本文に式として現れず `env:` から渡されること、`release-steps merge` の前に数字だけかを確かめるステップがあることを確かめる。`release-steps merge --approval 'x; echo'` が `invalid` で止まることも確かめる
 
