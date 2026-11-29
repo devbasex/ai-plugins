@@ -236,7 +236,7 @@ def next_row(view: PlanView, lanes: Lanes, lane: str) -> Optional[dict[str, Any]
         return None
     row = pending[0]
     sprint = row.input.get("kind") == "sprint"
-    waiting = [] if sprint else [a for a in view.lanes[lane].after if not after_met(a, lanes)]
+    waiting = [] if sprint else implementation_wait(view, lanes, lane)
     return {"lane": lane, "row": row.key, "input": row.input, "waiting_after": waiting}
 
 
