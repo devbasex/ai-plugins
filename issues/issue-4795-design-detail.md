@@ -914,9 +914,9 @@ plugins/ndf/
 | `stale_routes` | 同上 | 変更 | `(machine_id: str, stage: str, carry: bool = False) -> tuple[dict, dict]` | `approval_stale` の `retry` には、控えのファイルの有無によらず `--carry` を付ける。`carry`（控えのファイルがある）が真なら、理由に問い直さないことを書く |
 | `_failed_report` | 同上 | 変更 | `(v: View, m: Move) -> dict` | `approval_stale` の結果に `outputs.carry_path` を足す。取り込み済みの控えのファイルが残っていれば消す |
 | `_retry_carry` | `progress/command.py` | 新設 | `(conn, machine_id: str, stage: str, path: Path) -> Optional[str]` | 控えを読み、流し直しの記録と同じトランザクションで工程の状態に残し、確定の後にファイルを消す。SHA-256 を返す。ファイルが無ければ取り込まずに `None` を返し、`retry` は控え無しで流し直す（失敗にしない） |
-| `carried_answer` | `progress/gate/answering.py` | 新設 | `(v: run.View, q: Question, seen: Target, viewer: Optional[Viewer]) -> Optional[Carry]` | 6 つの値と回答の経路・原文・受け取った時刻がそろう控えを返す。回答者は控えの回答者の値（会話のセッションの申告）から取り、無ければ「未確認」にする。取り込んだ主体は `viewer`（ゲートが既に打つ照会の応答の token の利用者）の login と数値の ID から決め、読めなければ「未確認」にする。2 つは別の項目に置く |
+| `carried_answer` | `progress/gate/answering.py` | 新設 | `(v: run.View, q: Question, seen: Target, viewer: Optional[Viewer]) -> Optional[Carry]` | 6 つの値と回答者の login・回答の経路・原文・受け取った時刻がそろう控えを返す。回答者の login が無い控えは返さない（引き継がずに質問と資料を出し直す）。回答者は控えの login（会話のセッションの申告）と公開用の識別子から取る。取り込んだ主体の公開用の識別子は環境変数 `NDF_PUBLIC_ACTOR` から取り、無ければ `非公開` にする。取り込んだ主体のローカルの記録は `viewer`（ゲートが既に打つ照会の応答の token の利用者）の login と数値の ID から決め、読めなければ「未確認」にする。2 つは別の項目に置く |
 | `answer` | 同上 | 変更 | `(st, machine_id, a: Answer, observe, post) -> dict` | 控えから引き継いだ回答の記録と控えの消去を同じトランザクションで書く |
-| `_post_trail`・`github_post` | 同上 | 変更 | 今のまま | PR の証跡のコメントに、回答者（`<控えの値>（会話のセッションの申告。本人の確認はしていない）` か `未確認（控えに回答者の記録が無い）`）と、取り込んだ主体（`@<login>（ID <数値>。再開した会話のセッションのアカウント）` か `未確認（再開したセッションのアカウントを読めなかった）`）を別の行で書く。回答の経路（`human`）・受け取った時刻・控えの SHA-256 も書く（回答の原文は書かない） |
+| `_post_trail`・`github_post` | 同上 | 変更 | 今のまま | PR の証跡のコメントに、回答者（`<控えの公開用の識別子か 非公開>（会話のセッションの申告）`）と、取り込んだ主体（`<NDF_PUBLIC_ACTOR の値か 非公開>`）を別の行で書く。login と数値の ID は書かない（ローカルの回答の記録にだけ置く。Value 17）。回答の経路（`human`）・受け取った時刻・控えの SHA-256 も書く（回答の原文は書かない） |
 
 - `_retry_carry`
   - 事後条件: DB の書き込みが失敗すればファイルを消さない。消すのに失敗しても `retry` は失敗にしない
@@ -945,7 +945,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_retry_carry`（`test_command.py`） | 取り込むとファイルが消える | 消せないときに次の結果で消える | DB の書き込みの失敗でファイルが残る |
-| `carried_answer`・`answer`（`test_gate_answering.py`） | 6 つの値がそろえば回答を待たずに進み、記録に回答者（控えの値）・取り込んだ主体（偽の `viewer` の login と ID）・回答の経路・原文・時刻・SHA-256・参照が載る | 証跡のコメントに原文が載らない。控えの回答者 A と別のアカウント B の `viewer` で再開すると、回答者が A、取り込んだ主体が B と別の項目に載る。控えに回答者が無いと回答者が、`viewer` が読めないと取り込んだ主体が「未確認」と載る | マージ先か資料の本文が違うと引き継がない。3 つの値のどれかが無いと引き継がない |
+| `carried_answer`・`answer`（`test_gate_answering.py`） | 6 つの値がそろえば回答を待たずに進み、記録に回答者（控えの値）・取り込んだ主体（偽の `viewer` の login と ID）・回答の経路・原文・時刻・SHA-256・参照が載る | 証跡のコメントに原文と、控えの login・`viewer` の login と ID が載らず、公開用の識別子（無ければ `非公開`）だけが載る。控えの回答者 A と別のアカウント B の `viewer` で再開すると、記録の回答者が A、取り込んだ主体が B と別の項目に載る。`viewer` が読めないと取り込んだ主体が「未確認」と載る | マージ先か資料の本文が違うと引き継がない。回答者の login・回答の経路・原文・時刻のどれかが無いと引き継がない |
 | `stale_routes`・`_retry_carry`（`test_run.py`・`test_command.py`） | 控えがあれば `--carry` と問い直さない理由を持つ | 控えが無くても `--carry` を持つ。同じセッションで、控えの無い時点の結果を受けてから控えを書き、その結果の `routes.retry` を打つと控えが取り込まれる | 控えが無いまま `retry --carry` を打つと、失敗せずに控え無しで流し直す |
 
 ## workflow の定義（`ndf-release.yml`・`ndf-release-reusable.yml`・`ndf-release-queue-check.yml`）
