@@ -30,27 +30,33 @@
 後に、同じ回答からマージの承認の証跡（`ndf:merge-approval`）の写しを作る（#4795 の決定 2）。写しを書くかの規則は
 `merge_approval.write_answer_row` が持つ（本番へ反映されない承認は書かない。I4）。写しの投稿に失敗したら SSOT は残し、
 `resume`（`answer --resume <SSOT のコメントの ID>`）で写しだけを補う（I3）。
+
+NDF 11.0.52 までが書いた 4 行を持たない古い形の提示と、「回答した提示:」を持たない回答は、別の分岐（`_legacy`）で扱う。古い資料の
+届き方のセクションが示した操作と届け先が今の設定と同じで、提示の後にマージ先もマージ先の設定のファイルも変わっていないと証明できる
+ときだけ、提示し直さずに承認を引き継ぎ（写しが欠けていれば `answer --resume`）、確かめられなければ新しい形の資料で質問し直す
+（設計の「更新の前に提示・回答したリリース」）。
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from enum import StrEnum
 from typing import NamedTuple
 
 from ndf import identity
-from collections.abc import Sequence
-from typing import Optional, TypeVar
+from collections.abc import Mapping, Sequence
+from typing import Any, Optional, TypeVar
 
-from ndf.adapters.github import WRITE_PERMISSIONS, Authored, GitHub, GitHubError, Pull, Viewer, text_of
+from ndf.adapters.github import WRITE_PERMISSIONS, Authored, FileAt, GitHub, GitHubError, Pull, Viewer, text_of
 from ndf.adapters.publish import Publisher
 from ndf.contracts import facts
-from ndf.core import merge_approval, release_approval, release_config
+from ndf.core import branch_strategy, merge_approval, release_approval, release_config
 from ndf.core.branch_strategy import Strategy
 from ndf.core.merge_approval import BY_LINE, MVV_BY, USER_BY, TrailError
 from ndf.core.production_merge import PROJECT_FILE
-from ndf.domains.release import approval_decide, route_decide
+from ndf.domains.release import approval_decide, forms_decide, route_decide
 from ndf.domains.release.route_decide import Merger
 
 # 迂回の記録のマーカーと行の見出し（旧いプラグインと同じ文字列。作り直しは旧いプラグインを読み込まないため別に持つ）
@@ -224,6 +230,65 @@ def _skips(shown: approval_decide.Presentation, chain: release_approval.Chain, s
     return now.merger != Merger.NDF_CI_MERGE or (_mine(shown.author_id, viewer) and _mine(answered.author_id, viewer))
 
 
+# 古い形の記録のときだけ打つ照会: PR のコメントとマージ先の変更の順と、マージ先で設定のファイルを最後に変えたコミットの PR
+_LEGACY_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!, $ref: String!) { repository(owner: $owner, name: $name) {"
+    " pullRequest(number: $number) { timelineItems(last: 100, itemTypes: [ISSUE_COMMENT, BASE_REF_CHANGED_EVENT]) {"
+    " nodes { __typename ... on IssueComment { databaseId createdAt } ... on BaseRefChangedEvent { createdAt } } } }"
+    f" ref(qualifiedName: $ref) {{ target {{ ... on Commit {{ history(first: 1, path: {json.dumps(PROJECT_FILE)}) {{"
+    " nodes { associatedPullRequests(first: 5) { nodes { baseRefName merged mergedAt } } } } } } } } }"
+)
+
+
+def _timeline(hub: GitHub, number: int, base: str) -> Optional[release_approval.Timeline]:
+    """古い形の記録を照らすタイムライン（照会 1 回）。読めなければ None（引き継がない）。"""
+    try:
+        return release_approval.timeline_of(hub.repository(_LEGACY_QUERY, {"number": number, "ref": f"refs/heads/{base}"}))
+    except GitHubError:  # noqa: NDF401 ネットワーク: 読めないタイムラインでは引き継がず、新しい形の資料で質問し直す
+        return None
+
+
+def _strategy_section(found: FileAt) -> Optional[Mapping[str, Any]]:
+    """照会で読んだ設定の本文の `branch_strategy` のセクション（`load` と同じ検査）。無い・読めなければ None。"""
+    try:
+        project = json.loads(found.text) if found.text is not None else None
+        return branch_strategy.of_project(project).section if isinstance(project, dict) else None
+    except (ValueError, branch_strategy.StrategyError):  # noqa: NDF401 ネットワーク: GitHub から読んだ設定が壊れていれば引き継がない
+        return None
+
+
+def _legacy(hub: GitHub, pull: Pull, got: Read, now: _Now, viewer: Viewer) -> Optional[approval_decide.Trail]:
+    """今の HEAD への最新の提示が 4 行を持たない古い形なら、引き継げる古い形の回答（設計の「古い形の承認を引き継ぐ条件」）。
+
+    結び付く回答（`legacy_presentation_of`）の有効な最新の回答について、次をすべて確かめたときだけ返す。主体が `ndf ci merge`
+    なら提示と回答を token と同じアカウントが書いた。マージ先と PR の HEAD のリリースの設定が同じ。古い資料の届き方のセクションが
+    今の HEAD の設定と同じ操作と届け先を示す。提示の後にマージ先とその設定のファイルが変わっていない（照会 1 回）。
+    どれかが欠ければ None（呼び手が新しい形の資料で質問し直す）。照会は安い確かめがすべて通った後に 1 回だけ打つ。"""
+    latest = approval_decide.latest_presentation(got.presented, pull.head_sha)
+    if latest is None or latest.fixed is not None:
+        return None
+    linked = [t for t in _trails(hub, got.comments) if release_approval.legacy_presentation_of(t, got.presented) == latest]
+    answered = release_approval.answer_chain(linked, latest).latest
+    if answered is None:
+        return None
+    if now.merger == Merger.NDF_CI_MERGE and not (_mine(latest.author_id, viewer) and _mine(answered.author_id, viewer)):
+        return None
+    base, head = _strategy_section(now.pair.base), _strategy_section(now.pair.head)
+    if base is None or head is None or release_config.release_differs(base, head):
+        return None
+    try:
+        reach = forms_decide.facts_of(head, pull.base_ref)
+    except forms_decide.FormUnsupported:  # noqa: NDF401 ネットワーク: GitHub から読んだ設定の形を扱えなければ引き継がない
+        return None
+    lines = forms_decide.legacy_reach_lines(release_approval.presented_material(got.comments[latest.order].body))
+    if lines is None or not forms_decide.legacy_reach_matches(lines, reach):
+        return None
+    timeline = _timeline(hub, pull.number, pull.base_ref)
+    if timeline is None or not release_approval.legacy_settled(timeline, latest.comment_id, pull.base_ref):
+        return None
+    return answered
+
+
 def present(hub: GitHub, number: int, material: str, strategy: Strategy, reask: bool = False) -> Presented:
     """承認資料を提示する。今の HEAD への最新の提示が同じ資料と 4 行で、それへの回答が既にあれば提示せず、その判定を返す
     （同じ質問を繰り返さない。#3671）。資料か 4 行が違えば回答があっても提示し直す（#4446・#4795）。`reask` なら、提示を省く
@@ -231,11 +296,20 @@ def present(hub: GitHub, number: int, material: str, strategy: Strategy, reask: 
 
     資料の対象のコミット・「マージ先:」・「設定のバージョン:」の行が今の PR とマージ先の設定と違えば、提示せずに `TrailError`
     （資料の後の変更を含まない資料から承認させない。工程の承認ゲートの資料は 2 行を持たないので提示しない。決定 4）。
+
+    最新の提示が古い形で、引き継げる回答（`_legacy`）があれば、渡された資料を照らす前に、提示せずにその判定を返す（写しが
+    欠けていれば `copy_missing`）。固定した値とみなすのは今の 4 行（`_legacy` がマージ先と設定が変わっていないと確かめた）。
+    `reask` では引き継がず、新しい形の資料で質問し直す（古い形の提示には回答できない）。
     """
     got = read(hub, number)
     pull, sha = got.pull, material_digest(material)
     now, viewer = _fixed_now(hub, pull, strategy), hub.viewer()
     latest = approval_decide.latest_presentation(got.presented, pull.head_sha)
+    legacy = None if reask else _legacy(hub, pull, got, now, viewer)
+    if latest is not None and legacy is not None:
+        missing = now.merger == Merger.NDF_CI_MERGE and _copy_missing(legacy, got.comments, viewer, now.fixed.production)
+        args = (now.merger, pull.base_ref, missing, latest.comment_id, legacy.comment_id, now.fixed)
+        return Presented(pull.head_sha, False, _judgment_of(legacy), *args)
     chain = _chain(hub, got.comments, latest)
     if latest is not None and chain.latest is not None and _skips(latest, chain, sha, now, viewer):
         answered = chain.latest
@@ -500,15 +574,34 @@ def resume(hub: GitHub, number: int, origin: int, by: str, strategy: Strategy) -
             f"#{number} の元の回答（コメント {origin}）は、今の HEAD {pull.head_sha[:12]} への最新の提示への有効な最新の回答でない"
             "（その後に回答か提示があった）。present を打ち直して今の回答を確かめる"
         )
+    fixed = _origin_fixed(hub, got, trail, strategy, viewer)
+    copied = _write_copy(hub, pull, trail.answer, origin, _Copying(viewer, fixed, found), resumed=True)
+    return Answered(_judgment_of(trail), copied, origin, merger, pull.base_ref)
+
+
+def _origin_fixed(hub: GitHub, got: Read, trail: approval_decide.Trail, strategy: Strategy, viewer: Viewer) -> release_approval.Fixed:
+    """写しの元の回答 `trail` が回答した提示の固定した 4 行（今と違えば `TrailError`。I2）。
+
+    「回答した提示:」を持たない古い形の回答は、`present` と同じ古い形の分岐（`_legacy`）で引き継げるときだけ今の 4 行を返す。
+    提示を固定した値を持ち token と同じアカウントが書いた提示として読めなければ `TrailError`（present を打ち直す）。"""
+    pull, number = got.pull, got.pull.number
+    now = _fixed_now(hub, pull, strategy)
+    if trail.presentation is None:
+        legacy = _legacy(hub, pull, got, now, viewer)
+        if legacy is None or legacy.comment_id != trail.comment_id:
+            raise TrailError(
+                f"#{number} の元の回答（コメント {trail.comment_id}）は古い形の提示への回答で、資料の届き方・マージ先・設定が今と"
+                "同じだと確かめられない。present を打ち直して新しい形の資料で質問し直す"
+            )
+        return now.fixed
     shown = next((p for p in got.presented if p.comment_id == trail.presentation), None)
     if shown is None or shown.fixed is None or not _mine(shown.author_id, viewer):
         raise TrailError(
-            f"#{number} の元の回答（コメント {origin}）が回答した提示を、固定した値を持ち token と同じアカウントが書いた提示として"
-            "読めない。present を打ち直す"
+            f"#{number} の元の回答（コメント {trail.comment_id}）が回答した提示を、固定した値を持ち token と同じアカウントが書いた"
+            "提示として読めない。present を打ち直す"
         )
-    _refuse_changed(number, shown.fixed, _fixed_now(hub, pull, strategy))
-    copied = _write_copy(hub, pull, trail.answer, origin, _Copying(viewer, shown.fixed, found), resumed=True)
-    return Answered(_judgment_of(trail), copied, origin, merger, pull.base_ref)
+    _refuse_changed(number, shown.fixed, now)
+    return shown.fixed
 
 
 def post_status(hub: GitHub, sha: str, judgment: approval_decide.Judgment) -> None:

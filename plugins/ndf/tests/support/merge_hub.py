@@ -66,6 +66,14 @@ class MergeHub:
     # 書いたコメントの数（コメントの ID に使う）と、本文にこの文字列を含む投稿を失敗させる（写しの投稿の失敗を作る）
     made: int = 0
     failing_posts: tuple[str, ...] = ()
+    # 古い形の記録のときだけ打つタイムラインの照会（`repository`）の応答。None なら読めない（`GitHubError`）
+    timeline: Optional[dict[str, Any]] = None
+
+    def repository(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        self.calls.append("timeline")
+        if self.timeline is None:
+            raise GitHubError("タイムラインを読めない（偽の失敗）")
+        return self.timeline
 
     def check_runs(self, sha: str) -> list[dict]:
         self.calls.append("check_runs")
