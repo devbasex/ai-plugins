@@ -37,7 +37,7 @@ from ndf.adapters import git as git_mod
 from ndf.adapters import github as github_mod
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_kinds
-from ndf.core import branch_strategy, merge_approval, release_config
+from ndf.core import branch_strategy, merge_approval, release_approval, release_config
 from ndf.domains.release import (
     approval_decide,
     assemble,
@@ -182,12 +182,12 @@ def cmd_present(args: argparse.Namespace) -> dict:
         )
     hub = _hub(args)
     material = Path(args.material).read_text(encoding="utf-8") if args.material else hub.pull(args.pr).body
-    shown = trail.present(hub, args.pr, material, strategy)
+    shown = trail.present(hub, args.pr, material, strategy, reask=args.reask)
     head, sha = shown.head, trail.material_digest(material)
-    merger = str(shown.merger)  # 設定を渡したので主体は決まっている
+    outputs = {"head": head, "writer": writer, "merger": str(shown.merger), "repo": hub.repo}
     if not shown.asked:
         detail = f"#{args.pr}（{head[:12]}）には今の HEAD への回答が既にあり、質問を送らない: {shown.judgment.detail}"
-        outputs = {"head": head, "state": shown.judgment.state, "writer": writer, "merger": merger}
+        outputs["state"] = shown.judgment.state
         answered = shown.judgment.trail
         if shown.copy_missing and answered is not None:
             detail = f"{detail}。マージの承認の証跡の写しが欠けているので、写しを補う"
@@ -198,21 +198,26 @@ def cmd_present(args: argparse.Namespace) -> dict:
             else None
         )
         return result.result(TOOL, result.OK, detail, outputs=outputs, next=upcoming)
+    verb = "の回答を質問し直す" if shown.after else "を提示した。回答を待つ"
     return result.result(
         TOOL,
         result.GATE,
-        f"#{args.pr}（{head[:12]}）の承認資料を提示した。回答を待つ",
-        routes=present_routes(args.pr, head, sha),
-        outputs={"head": head, "writer": writer, "merger": merger},
+        f"#{args.pr}（{head[:12]}）の承認資料{verb}",
+        routes=present_routes(hub.repo, args.pr, trail.Shown(head, sha, shown.presentation, shown.after)),
+        outputs=outputs,
     )
 
 
-def present_routes(pr: int, head: str, material_sha256: str) -> dict:
+def present_routes(repo: str, pr: int, shown: trail.Shown) -> dict:
     """回答ごとに打つ `answer`。担い手（`by`）は打つ側が埋める（`ask` はキーの名前で、打つ側が `--by <値>` を足す）。
-    提示した資料の SHA-256 を固定する（利用者の回答は最新の提示の資料と照らす。#4446）。"""
-    fixed = ("--presented", head, "--material-sha256", material_sha256)
+    提示した HEAD・資料の SHA-256・提示のコメントの ID・問うた時点の有効な最新の回答（`--after`。無ければ `none`）と、提示した
+    ベースリポジトリ（`--repo`）を固定する（#4446・#4795）。"""
+    fixed = (
+        "--presented", shown.head, "--material-sha256", str(shown.material_sha256), "--presentation", str(shown.presentation),
+        "--after", str(shown.after) if shown.after else "none",
+    )  # fmt: skip
     return {
-        answer: result.command(TOOL, "answer", "--pr", str(pr), "--answer", answer, *fixed, ask=("by",))
+        answer: result.command(TOOL, "answer", "--repo", repo, "--pr", str(pr), "--answer", answer, *fixed, ask=("by",))
         for answer in approval_decide.ANSWERS
     }
 
@@ -227,23 +232,47 @@ def merge_command(repo: str, pr: int, head: str, base: str) -> dict:
     return result.command("ci", "merge", "--repo", repo, "--pr", str(pr), "--approved-head", head, "--approved-base", base)
 
 
+def _after_arg(value: Optional[str]) -> Optional[int]:
+    """`--after` の値（`none` は 0）。無ければ None、形が違えば -1。"""
+    if value is None:
+        return None
+    if value == "none":
+        return 0
+    return int(value) if value.isdigit() and int(value) > 0 else -1
+
+
+def _shown_of(args: argparse.Namespace) -> trail.Shown | str:
+    """回答のコマンドが運ぶ値。引数がそろわなければ理由の文。"""
+    if args.answer is None or args.presented is None:
+        return "--resume が無いときは --answer と --presented を渡す"
+    after = _after_arg(args.after)
+    if args.by == merge_approval.USER_BY and (args.presentation is None or after is None or after < 0):
+        return "--by user は present の routes が固定する --presentation と --after（コメントの ID か none）を渡す"
+    if (args.judged_base is None) != (args.judged_config is None):
+        return "--judged-base と --judged-config は MVV 判定が読んだ資料の 2 行で、両方を渡す"
+    judged = release_approval.Fixed(args.judged_base, False, args.judged_config, "") if args.judged_base is not None else None
+    return trail.Shown(args.presented, args.material_sha256, args.presentation, after, judged)
+
+
 def cmd_answer(args: argparse.Namespace) -> dict:
     strategy = _strategy(args)
-    if args.resume is None and (args.answer is None or args.presented is None):
-        return result.stopped(TOOL, "invalid", "--resume が無いときは --answer と --presented を渡す")
+    shown = _shown_of(args) if args.resume is None else None
+    if isinstance(shown, str):
+        return result.stopped(TOOL, "invalid", shown)
     hub = _hub(args)
     try:
-        if args.resume is not None:
+        if shown is None:
             got = trail.resume(hub, args.pr, args.resume, args.by, strategy)
         else:
-            shown = trail.Shown(args.presented, args.material_sha256)
             got = trail.answer(hub, args.pr, args.answer, args.by, shown, strategy)
     except trail.CopyFailed as exc:
         # SSOT は残っている。写しだけを補う打ち直しは最初の answer だけが返す（--resume の失敗からは繰り返さない）
         upcoming = None if exc.resumed else resume_command(hub.repo, args.pr, exc.origin)
-        outputs = {"merge_approval": merge_approval.FAILED, **({"merger": exc.merger.value} if exc.merger is not None else {})}
+        outputs = {"merge_approval": merge_approval.FAILED, "repo": hub.repo}
+        if exc.merger is not None:
+            outputs["merger"] = exc.merger.value
         return result.stopped(TOOL, "refused", str(exc), outputs=outputs, next=upcoming)
-    outputs = {"state": got.judgment.state, "merge_approval": got.merge_approval}
+    outputs = {"state": got.judgment.state, "merge_approval": got.merge_approval, "repo": hub.repo}
     if got.merger is not None:
         outputs["merger"] = got.merger.value
     merges = got.approved and got.merger == route_decide.Merger.NDF_CI_MERGE
@@ -531,6 +560,14 @@ def _material(p: argparse.ArgumentParser) -> None:
     p.add_argument("--material", help="承認資料のファイル（省けば PR の本文）")
 
 
+def _reask(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--reask",
+        action="store_true",
+        help="回答済みでも新しく提示せず、最新の提示への回答を質問し直す（利用者が会話で回答を改めたとき。#4795）",
+    )
+
+
 def _answer_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--answer", choices=approval_decide.ANSWERS, help="回答（--resume が無いときは必須）")
     p.add_argument("--presented", help="提示した HEAD の SHA（present の outputs.head。--resume が無いときは必須）")
@@ -542,6 +579,12 @@ def _answer_args(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--material-sha256", help="回答した承認資料のファイル全体の SHA-256（--by user で必須。present の routes が固定する。#4446）"
     )
+    p.add_argument("--presentation", type=int, help="回答する提示のコメントの ID（--by user で必須。present の routes が固定する。#4795）")
+    p.add_argument(
+        "--after", help="回答を問うた時点の有効な最新の回答のコメントの ID か none（--by user で必須。present の routes が固定する。#4795）"
+    )
+    p.add_argument("--judged-base", help="MVV 判定が読んだ資料の「マージ先:」の値（--by mvv。--judged-config と一緒に。#4795）")
+    p.add_argument("--judged-config", help="MVV 判定が読んだ資料の「設定のバージョン:」の値（--by mvv。--judged-base と一緒に。#4795）")
     p.add_argument(
         "--by",
         required=True,
@@ -623,7 +666,7 @@ def _branch_arg(p: argparse.ArgumentParser) -> None:
 ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.ArgumentParser], None], ...]] = {
     cmd_assemble: (_target_args,),
     cmd_materials: (_target_args, _materials_out),
-    cmd_present: (_pr, _material),
+    cmd_present: (_pr, _material, _reask),
     cmd_answer: (_pr, _answer_args),
     cmd_approval_check: (_pr, _production),
     cmd_approval_state: (_pr,),
@@ -664,6 +707,7 @@ _ERRORS: tuple[tuple[type[Exception], str], ...] = (
     (tagging.TagMoved, "refused"),
     (assemble.AssembleError, "precondition"),
     (assemble.ReleaseOpen, "refused"),
+    (merge_approval.JudgmentStale, merge_approval.STALE_KIND),
     (trail.TrailError, "refused"),
     (branch_strategy.StrategyError, "precondition"),
     (record.NotReleased, "not_applicable"),

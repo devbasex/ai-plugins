@@ -22,6 +22,7 @@
     {"version": 18, "sha256": "d6ce5e41ede78beac75c1df83da712b2903dbe6ba6bc23edb80b89501293e6df"},
     {"version": 19, "sha256": "dcd52fbe897014b2cef475d6ed32f4902e8ced7972a5c6a2fc774c5fd2b29ed0"},
     {"version": 20, "sha256": "9896eaa05610b4cf8c1d3cdfee66ab37cec97f10cd75ff7276af7c2cf1917d0c"},
-    {"version": 21, "sha256": "9fa547b46fb598f21f0c8e182eee5cca2e299d17b0f6b989309114da83c6e7f5"}
+    {"version": 21, "sha256": "9fa547b46fb598f21f0c8e182eee5cca2e299d17b0f6b989309114da83c6e7f5"},
+    {"version": 22, "sha256": "b4b2dc8d3616acf80d2c8a62690d91da0b1297e5d14d07f6e280c1fcbc8648ff"}
   ]
 }

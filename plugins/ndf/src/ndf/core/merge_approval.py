@@ -30,7 +30,8 @@ MERGE_MARK = f"<!-- {identity.MERGE_MARK_WORD} -->"
 MERGE_HEADING = "## マージの承認の証跡"
 ANSWER_LINE = "回答:"
 TARGET_LINE = "対象:"
-PRODUCTION_LINE = "本番へ反映される:"
+# 「本番へ反映される:」の見出しは提示の行と同じ（`release_approval.PRODUCTION_LINE`）
+PRODUCTION_LINE = release_approval.PRODUCTION_LINE
 RECORD_LINE = "回答の記録:"
 # 写しの元の回答（SSOT のコメントの ID）。写しでない証跡（工程の承認ゲート・MVV 判定・`ndf ci answer`）は持たない
 ORIGIN_LINE = "元の回答:"
@@ -252,3 +253,11 @@ def write_merge_row(hub: GitHub, row: MergeRow, viewer: Viewer) -> bool:
 
 class TrailError(Exception):
     """証跡を書けない・書いた回答が判定に届かない・HEAD が提示から動いた・書き手が回答の手順でない。"""
+
+
+# 承認の後に対象が変わって止まるときの停止理由の種類（`ndf ci merge` と `release-steps answer --by mvv` が返す）
+STALE_KIND = "approval_stale"
+
+
+class JudgmentStale(TrailError):
+    """MVV 判定の後に HEAD・マージ先・設定が変わった（判定を取り直す。`release-steps` は `approval_stale` で止まる。#4795）。"""

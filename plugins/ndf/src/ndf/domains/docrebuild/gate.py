@@ -651,11 +651,7 @@ def material_mismatch(material: str, pair: release_config.ConfigPair) -> Optiona
 
     資料を組んだ後に PR の HEAD・マージ先・マージ先の設定が変わると、資料は古い届け先を示す（#4795 の「承認資料と提示の
     時点の突き合わせ」）。行が無い資料も違うとみなす（設計 PR の資料は行を持たないので、設計ゲートでは呼ばない）。"""
-    fixed = release_approval.material_fixed(material)
-    now = (pair.pull.head_sha, pair.pull.base_ref, pair.base.oid)
-    names = (approval_decide.HEAD_LINE, release_approval.BASE_LINE, release_approval.CONFIG_LINE)
-    got = (fixed.head, fixed.base, fixed.config) if fixed is not None else (None, None, None)
-    wrong = [f"{name} {g or '（行が無い）'}（今は {n}）" for name, g, n in zip(names, got, now) if g != n]
+    wrong = release_approval.material_wrong(material, pair.pull.head_sha, pair.pull.base_ref, pair.base.oid)
     return f"承認資料の行が今の PR とマージ先の設定と違う: {'、'.join(wrong)}" if wrong else None
 
 

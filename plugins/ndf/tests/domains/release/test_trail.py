@@ -168,7 +168,7 @@ def test_merge_row_scenes(request, scene, values):
 
 # --- #4795 の Task 4: マージする主体・写しの書き込み・写しを数える条件 ------------------------------------------------
 
-from typing import Any  # noqa: E402
+from typing import Any, Optional  # noqa: E402
 
 from ndf.adapters.github import GitHubError  # noqa: E402
 from ndf.contracts import result  # noqa: E402
@@ -285,7 +285,13 @@ def test_answer_chain_takes_the_earliest_rejection_when_answers_share_a_parent()
 
 # --- answer と present の結果（release-steps の CLI） --------------------------------------------------------------
 
-MATERIAL = f"# 承認資料\n\n{approval_decide.HEAD_LINE} `{HEAD}`\n"
+
+def _material(head: str = HEAD, base: str = "main", config: str = "c1", extra: str = "") -> str:
+    """`materials_decide.render` と同じく、対象のコミット・マージ先・設定のバージョンの 3 行を持つ承認資料。"""
+    return "# 承認資料\n\n" + "\n".join(release_approval.material_lines(head, base, config)) + "\n" + extra
+
+
+MATERIAL = _material()
 CI_MERGE = _strategy("web-trunk")
 
 
@@ -374,8 +380,8 @@ def test_present_returns_no_routes_when_answer_does_not_record_the_approval(monk
         ({"main": (merge_hub.project_text(merge_hub.strategy(deliveries="manual")), "c1")}, "approved", "not_required"),
         ({"main": (merge_hub.project_text(merge_hub.strategy(deliveries="manual")), "c1")}, "rejected", "written"),
         ({"main": (merge_hub.project_text(merge_hub.strategy(production="release")), "c1")}, "approved", "not_required"),
-        # 設定を読めない（unknown）ときは反映されるとみなして書く
-        ({}, "approved", "written"),
+        # 設定を読めない（unknown）ときは反映されるとみなして書く（資料の「設定のバージョン:」と照らせるよう oid は持たせる）
+        ({"main": ("{", "c1")}, "approved", "written"),
         ({"main": (merge_hub.project_text(merge_hub.strategy()), "c1")}, "approved", "written"),
     ],
 )
@@ -442,9 +448,11 @@ def test_resume_refuses_an_origin_that_is_no_longer_the_latest_answer(monkeypatc
     got = _presented_answer(capsys, last_result, tmp_path)
     hub.failing_posts = ()
     argv = got["next"]["argv"][2:]
-    trail.answer(hub, 7, "rejected", "user", trail.Shown(HEAD, trail.material_digest(MATERIAL)))
+    reask = _steps(capsys, last_result, "present", "--pr", "7", "--material", str(tmp_path / "material.md"), "--reask")
+    _steps(capsys, last_result, *reask["routes"]["rejected"]["argv"][2:], "--by", "user")
     refused = _steps(capsys, last_result, *argv, "--by", "user")
-    assert refused["status"] == "stopped" and [r.answer for r in _copies(hub)] == []
+    # 書かれた写しは後の却下のものだけで、元の承認の写しは補わない
+    assert refused["status"] == "stopped" and [r.answer for r in _copies(hub)] == ["rejected"]
 
 
 def test_answer_without_resume_needs_the_answer_and_the_presented_head(monkeypatch, capsys, last_result) -> None:
@@ -455,7 +463,362 @@ def test_answer_without_resume_needs_the_answer_and_the_presented_head(monkeypat
 
 def test_answer_raises_when_the_copy_cannot_be_posted() -> None:
     hub = merge_hub.ReleaseHub(failing_posts=(merge_approval.MERGE_MARK,))
-    trail.present(hub, 7, MATERIAL)
+    shown = trail.present(hub, 7, MATERIAL, CI_MERGE)
     with pytest.raises(trail.CopyFailed) as caught:
-        trail.answer(hub, 7, "approved", "user", trail.Shown(HEAD, trail.material_digest(MATERIAL)), strategy=CI_MERGE)
+        trail.answer(hub, 7, "approved", "user", _shown(shown), CI_MERGE)
     assert caught.value.origin > 0 and isinstance(caught.value.__cause__, GitHubError)
+
+
+# --- #4795 の Task 5: 提示に固定した値で回答を照らす ---------------------------------------------------------------
+
+from ndf import ci_cli  # noqa: E402
+
+
+def _shown(presented: trail.Presented, material: str = MATERIAL) -> trail.Shown:
+    """`present` の結果から、回答のコマンドが運ぶ値（`routes` と同じ）。"""
+    return trail.Shown(presented.head, trail.material_digest(material), presented.presentation, presented.after)
+
+
+def _present(capsys, last_result, tmp_path, material: str = MATERIAL, *extra: str) -> dict:
+    path = tmp_path / "material.md"
+    path.write_text(material, encoding="utf-8")
+    return _steps(capsys, last_result, "present", "--pr", "7", "--material", str(path), *extra)
+
+
+def _run(capsys, last_result, command: dict, by: str = "user") -> dict:
+    return _steps(capsys, last_result, *command["argv"][2:], "--by", by)
+
+
+def _ci_counts(hub: merge_hub.MergeHub, base: str = "main") -> Optional[merge_approval.MergeRow]:
+    """`ndf ci merge` が今の対象への承認と数える証跡（`ci_cli._approval`）。"""
+    return ci_cli._approval(hub, merge_approval.MergeTarget(hub.repo, 7, base, hub.pulls_of[7].head_sha))
+
+
+def _presentations(hub: merge_hub.MergeHub) -> list[release_approval.Presentation]:
+    return [p for i, c in enumerate(hub.comments_of.get(7, [])) if (p := release_approval.request_in(c, i)) is not None]
+
+
+def _canonical_rows(hub: merge_hub.MergeHub) -> list[release_approval.Trail]:
+    return [t for i, c in enumerate(hub.comments_of.get(7, [])) if (t := release_approval.trail_of(c, i)) is not None]
+
+
+def _post_canonical(hub: merge_hub.MergeHub, value: str, presentation: int, after: int) -> int:
+    """回答の前の照らし合わせを通った後に届いた回答（並行した `answer` の投稿）を、照らし合わせを通さずに置く。"""
+    body = release_approval.render_trail(
+        value, HEAD, "user", trail.material_digest(MATERIAL), release_approval.Answering(presentation, after)
+    )
+    return trail.Publisher(hub).comment(7, body).comment_id
+
+
+def test_present_fixes_the_four_values_the_repo_and_the_pr(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """結果のコントラクト・リポジトリの固定: 提示のコメントに 4 行とリポジトリ・PR 番号を固定し、回答のコマンドが --repo・--presentation・
+    --after を持つ。結果は writer・merger・repo を返す。"""
+    hub = _release_hub(monkeypatch, repo="up/stream")
+    got = _present(capsys, last_result, tmp_path)
+    assert got["status"] == "gate" and got["outputs"] == {"head": HEAD, "writer": "answer", "merger": "ndf_ci_merge", "repo": "up/stream"}
+    (shown,) = _presentations(hub)
+    assert shown.fixed == release_approval.Fixed("main", True, "c1", "ndf_ci_merge") and (shown.repo, shown.number) == ("up/stream", 7)
+    argv = got["routes"]["approved"]["argv"]
+    assert argv[argv.index("--repo") + 1] == "up/stream" and argv[argv.index("--presentation") + 1] == str(shown.comment_id)
+    assert argv[argv.index("--after") + 1] == "none"
+    answered = _run(capsys, last_result, got["routes"]["approved"])
+    assert (
+        answered["outputs"]["repo"] == "up/stream" and answered["next"]["argv"][answered["next"]["argv"].index("--repo") + 1] == "up/stream"
+    )
+    (canonical,) = _canonical_rows(hub)
+    assert (canonical.presentation, canonical.after) == (shown.comment_id, 0)
+
+
+@pytest.mark.parametrize(
+    ("material", "why"),
+    [
+        (_material(base="develop"), "マージ先"),
+        (_material(config="c0"), "設定のバージョン"),
+        (_material(head=OTHER), "提示したコミット"),
+        # 決定 4: 工程の承認ゲートの資料（「マージ先:」「設定のバージョン:」の行が無い）は提示しない
+        (f"- 見る head: `{HEAD}`\n{approval_decide.HEAD_LINE} `{HEAD}`\n", "行が無い"),
+    ],
+)
+def test_present_refuses_a_material_that_does_not_match_now(monkeypatch, capsys, last_result, tmp_path, material, why) -> None:
+    """I2（資料と提示）・決定 4: 資料の HEAD・マージ先・設定のバージョンが今と違えば、提示せず回答の経路も返さない。"""
+    hub = _release_hub(monkeypatch)
+    got = _present(capsys, last_result, tmp_path, material)
+    assert got["status"] == "stopped" and why in got["cause"]["detail"] and "routes" not in got
+    assert hub.comments_of.get(7, []) == []
+
+
+@pytest.mark.parametrize("change", ["config", "base", "production"])
+def test_i2_answer_refuses_when_a_fixed_value_changed_after_presenting(monkeypatch, capsys, last_result, tmp_path, change) -> None:
+    """I2: HEAD が同じまま、提示の後にマージ先・設定のバージョン・本番へ反映されるかが変わると、どちらの証跡も書かない。"""
+    hub = _release_hub(monkeypatch)
+    got = _present(capsys, last_result, tmp_path)
+    if change == "config":
+        hub.files = {"main": (hub.files["main"][0], "c2")}
+    elif change == "base":
+        hub.pulls_of[7] = hub.pulls_of[7]._replace(base_ref="develop")
+        hub.files = {**hub.files, "develop": hub.files["main"]}
+    else:
+        manual = merge_hub.project_text(merge_hub.strategy(deliveries="manual"))
+        hub.files = {"main": (manual, "c1")}
+    refused = _run(capsys, last_result, got["routes"]["approved"])
+    assert refused["status"] == "stopped" and refused["cause"]["kind"] == "refused"
+    assert _canonicals(hub) == [] and _copies(hub) == []
+
+
+def test_i2_a_new_presentation_gets_a_new_id_and_the_old_one_cannot_be_answered(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """I2（提示ごとの ID）: 回答の後に設定が変わると古い資料は提示できず、作り直した資料は新しい提示の ID になり、
+    古い提示への回答のコマンドは書かれない。"""
+    hub = _release_hub(monkeypatch)
+    first = _present(capsys, last_result, tmp_path)
+    _run(capsys, last_result, first["routes"]["approved"])
+    hub.files = {"main": (hub.files["main"][0], "c2")}
+    assert _present(capsys, last_result, tmp_path)["status"] == "stopped"
+    second = _present(capsys, last_result, tmp_path, _material(config="c2"))
+    assert second["status"] == "gate" and second["routes"]["approved"]["argv"] != first["routes"]["approved"]["argv"]
+    assert len(_presentations(hub)) == 2 and _ci_counts(hub) is None
+    before = len(_canonicals(hub))
+    assert _run(capsys, last_result, first["routes"]["rejected"])["status"] == "stopped" and len(_canonicals(hub)) == before
+
+
+@pytest.mark.parametrize("change", [None, "config", "base"])
+def test_i2_resume_checks_the_values_the_presentation_fixed(monkeypatch, capsys, last_result, tmp_path, change) -> None:
+    """I2（打ち直しの照らし合わせ）: 写しの失敗の後にマージ先かその設定が変わると --resume は書かない。変わらなければ、元の提示が
+    固定した対象と本番へ反映されるかで写しを書く。"""
+    hub = _release_hub(monkeypatch, failing_posts=(merge_approval.MERGE_MARK,))
+    got = _run(capsys, last_result, _present(capsys, last_result, tmp_path)["routes"]["approved"])
+    hub.failing_posts = ()
+    if change == "config":
+        hub.files = {"main": (hub.files["main"][0], "c2")}
+    elif change == "base":
+        hub.pulls_of[7] = hub.pulls_of[7]._replace(base_ref="develop")
+        hub.files = {**hub.files, "develop": hub.files["main"]}
+    resumed = _run(capsys, last_result, got["next"])
+    if change is None:
+        assert resumed["outputs"]["merge_approval"] == "written"
+        (copy,) = _copies(hub)
+        assert copy.target.base == "main" and copy.production
+    else:
+        assert resumed["status"] == "stopped" and _copies(hub) == [] and len(_canonicals(hub)) == 1
+
+
+def test_present_skips_only_when_the_writers_are_the_token_account(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """提示を省く条件（書き手）: 主体が ndf_ci_merge で、提示と回答を別のアカウントが書いていれば、同じでも提示し直す。"""
+    hub = _release_hub(monkeypatch)
+    _run(capsys, last_result, _present(capsys, last_result, tmp_path)["routes"]["approved"])
+    assert _present(capsys, last_result, tmp_path)["status"] == "ok"
+    hub.account_id = 2
+    again = _present(capsys, last_result, tmp_path)
+    assert again["status"] == "gate" and len(_presentations(hub)) == 2
+
+
+def test_i3_answer_refuses_a_presentation_written_by_another_account(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """I3（提示の書き手）: 提示を token と別のアカウントが書いていれば、どちらの証跡も書かず、同じアカウントでの提示し直しを返す。"""
+    hub = _release_hub(monkeypatch)
+    got = _present(capsys, last_result, tmp_path)
+    hub.account_id = 2
+    refused = _run(capsys, last_result, got["routes"]["approved"])
+    assert refused["status"] == "stopped" and "同じアカウント" in refused["cause"]["detail"]
+    assert _canonicals(hub) == [] and _copies(hub) == []
+
+
+def test_reask_returns_the_gate_without_a_new_comment(monkeypatch, capsys, last_result, tmp_path) -> None:
+    hub = _release_hub(monkeypatch)
+    _run(capsys, last_result, _present(capsys, last_result, tmp_path)["routes"]["approved"])
+    count = len(hub.comments_of[7])
+    reask = _present(capsys, last_result, tmp_path, MATERIAL, "--reask")
+    (canonical,) = _canonical_rows(hub)
+    argv = reask["routes"]["rejected"]["argv"]
+    assert reask["status"] == "gate" and len(hub.comments_of[7]) == count and argv[argv.index("--after") + 1] == str(canonical.comment_id)
+
+
+def test_i3_a_resent_answer_does_not_overwrite_a_later_answer(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """応答を失った回答の再送: 却下を挟まない再送はSSOTを増やさない。却下の後の再送は書かずに止まり、ndf ci merge が数えない。"""
+    hub = _release_hub(monkeypatch)
+    routes = _present(capsys, last_result, tmp_path)["routes"]
+    _run(capsys, last_result, routes["approved"])
+    again = _run(capsys, last_result, routes["approved"])
+    assert again["status"] == "ok" and again["outputs"]["merge_approval"] == "already" and len(_canonicals(hub)) == 1
+    _run(capsys, last_result, _present(capsys, last_result, tmp_path, MATERIAL, "--reask")["routes"]["rejected"])
+    refused = _run(capsys, last_result, routes["approved"])
+    assert refused["status"] == "stopped" and "別の回答" in refused["cause"]["detail"] and len(_canonicals(hub)) == 2
+    assert _ci_counts(hub) is None
+
+
+def test_i3_another_writer_or_an_mvv_answer_is_not_taken_as_the_resend(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """I3（打ち直しの書き手）: 問うた後に MVV 判定が同じ値を記録すると、古い --after の回答は書かない。--reask の routes なら
+    新しい回答として書き、写しを作る。"""
+    hub = _release_hub(monkeypatch)
+    routes = _present(capsys, last_result, tmp_path)["routes"]
+    _steps(capsys, last_result, "answer", "--pr", "7", "--answer", "approved", "--presented", HEAD, "--by", "mvv")
+    refused = _run(capsys, last_result, routes["approved"])
+    assert refused["status"] == "stopped" and "別の回答" in refused["cause"]["detail"] and _copies(hub) == []
+    got = _run(capsys, last_result, _present(capsys, last_result, tmp_path, MATERIAL, "--reask")["routes"]["approved"])
+    assert got["outputs"]["merge_approval"] == "written" and _ci_counts(hub) is not None
+
+
+def test_i3_each_new_answer_gets_its_own_copy_and_only_the_latest_counts(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """I3（新しい回答）: --reask の routes で承認 → 却下 → 承認と回答すると、SSOT 3 件と別の識別子の写しが書かれ、最新の承認だけを数える。"""
+    hub = _release_hub(monkeypatch)
+    _run(capsys, last_result, _present(capsys, last_result, tmp_path)["routes"]["approved"])
+    for value in ("rejected", "approved"):
+        _run(capsys, last_result, _present(capsys, last_result, tmp_path, MATERIAL, "--reask")["routes"][value])
+    copies = _copies(hub)
+    assert len(_canonicals(hub)) == 3 and len({c.record_id for c in copies}) == 3
+    assert _ci_counts(hub) == copies[-1]
+
+
+def test_i3_a_rejection_posted_first_with_the_same_after_wins(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """I3（同じ --after の重なり。却下が先）: 承認の再送は書かずに止まり、ndf ci merge も present も承認と数えない。"""
+    hub = _release_hub(monkeypatch)
+    routes = _present(capsys, last_result, tmp_path)["routes"]
+    (shown,) = _presentations(hub)
+    _post_canonical(hub, "rejected", shown.comment_id, 0)
+    assert _run(capsys, last_result, routes["approved"])["status"] == "stopped" and _copies(hub) == []
+    assert _ci_counts(hub) is None and _present(capsys, last_result, tmp_path)["outputs"]["state"] == "rejected"
+
+
+def test_i3_a_rejection_posted_between_the_approval_and_its_reread_wins(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """I3（承認が先で、読み直しが却下より後）: 承認の answer は投稿の後の確かめで止まり、写しを書かない。"""
+    hub = _release_hub(monkeypatch)
+    routes = _present(capsys, last_result, tmp_path)["routes"]
+    (shown,) = _presentations(hub)
+    posted = hub.rest
+
+    def racing(method: str, path: str, payload: Any = None, params: Any = None) -> Any:
+        got = posted(method, path, payload, params)
+        if method == "POST" and release_approval.TRAIL_MARK in payload["body"] and "回答: approved" in payload["body"]:
+            _post_canonical(hub, "rejected", shown.comment_id, 0)
+        return got
+
+    hub.rest = racing  # type: ignore[method-assign]
+    refused = _run(capsys, last_result, routes["approved"])
+    assert refused["status"] == "stopped" and "別の回答" in refused["cause"]["detail"] and _copies(hub) == []
+    assert _ci_counts(hub) is None
+
+
+def test_i3_a_rejection_posted_after_the_approval_finished_revokes_its_copy(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """I3（承認が先で、読み直しも却下より先）: 承認の answer は写しを書くが、後に届いた同じ --after の却下が有効になり数えない。"""
+    hub = _release_hub(monkeypatch)
+    routes = _present(capsys, last_result, tmp_path)["routes"]
+    (shown,) = _presentations(hub)
+    assert _run(capsys, last_result, routes["approved"])["outputs"]["merge_approval"] == "written"
+    rejected = _post_canonical(hub, "rejected", shown.comment_id, 0)
+    assert _ci_counts(hub) is None and _present(capsys, last_result, tmp_path)["outputs"]["state"] == "rejected"
+    # 質問し直しの routes は有効な却下を --after に持ち、改めた承認を数える
+    reask = _present(capsys, last_result, tmp_path, MATERIAL, "--reask")["routes"]["approved"]
+    assert reask["argv"][reask["argv"].index("--after") + 1] == str(rejected)
+    assert _run(capsys, last_result, reask)["outputs"]["merge_approval"] == "written" and _ci_counts(hub) is not None
+
+
+@pytest.mark.parametrize("value", ["approved", "rejected"])
+def test_present_after_an_answer_returns_the_state_and_the_next_step(monkeypatch, capsys, last_result, tmp_path, value) -> None:
+    """回答済みからの再開・条件 7（却下の後のマージ）: 承認ならマージのコマンド、却下ならマージのコマンドを返さない。"""
+    _release_hub(monkeypatch)
+    _run(capsys, last_result, _present(capsys, last_result, tmp_path)["routes"][value])
+    again = _present(capsys, last_result, tmp_path)
+    assert again["status"] == "ok" and again["outputs"]["state"] == value and again["outputs"]["repo"] == "o/r"
+    assert (again.get("next") or {}).get("argv", [])[:3] == (["ndf", "ci", "merge"] if value == "approved" else [])
+
+
+def test_a_rejection_with_only_manual_deliveries_is_not_an_approval(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """条件 7（却下の後のマージ）・写しを補うコマンドを返す条件: 手動の届け先だけの設定で、却下の結果は承認でなくマージへ進まない。
+    承認なら、写しが要らないので present は写しを補うコマンドでなくマージのコマンドを返す。"""
+    manual = {"main": (merge_hub.project_text(merge_hub.strategy(deliveries="manual")), "c1")}
+    _release_hub(monkeypatch, files=manual)
+    got = _run(capsys, last_result, _present(capsys, last_result, tmp_path)["routes"]["rejected"])
+    assert got["outputs"]["state"] == "rejected" and "next" not in got
+    approved = _run(capsys, last_result, _present(capsys, last_result, tmp_path, MATERIAL, "--reask")["routes"]["approved"])
+    assert approved["outputs"]["merge_approval"] == "not_required"
+    again = _present(capsys, last_result, tmp_path)
+    assert again["next"]["argv"][:3] == ["ndf", "ci", "merge"] and "--resume" not in again["next"]["argv"]
+
+
+def test_i1_a_new_presentation_on_the_same_head_drops_the_earlier_copy(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """I1（提示し直し）: 同じ HEAD で資料を提示し直し、新しい提示への回答がまだ無いと、前の回答の写しを数えない。"""
+    hub = _release_hub(monkeypatch)
+    _run(capsys, last_result, _present(capsys, last_result, tmp_path)["routes"]["approved"])
+    assert _ci_counts(hub) is not None
+    _present(capsys, last_result, tmp_path, _material(extra="足した判断の材料\n"))
+    assert _ci_counts(hub) is None
+
+
+def test_i1_a_rejection_after_an_approval_of_the_gate_route_revokes_it(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """I1（従来の経路の承認の後の却下）: 工程の承認ゲートの承認の後に release-steps answer で却下すると数えない。"""
+    hub = _release_hub(monkeypatch)
+    trail.Publisher(hub).comment(7, merge_approval.render_merge_row(_row(record="run:step:p")))
+    assert _ci_counts(hub) is not None
+    got = _run(capsys, last_result, _present(capsys, last_result, tmp_path)["routes"]["rejected"])
+    assert got["outputs"]["merge_approval"] == "written" and _ci_counts(hub) is None
+
+
+def test_i1_a_rejection_copied_later_does_not_revoke_a_later_gate_approval(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """I1（却下の写しを後から補う）: 却下の写しが失敗した後に工程の承認ゲートで承認し、却下の写しを補っても、その承認を数える。"""
+    hub = _release_hub(monkeypatch, failing_posts=(merge_approval.MERGE_MARK,))
+    got = _run(capsys, last_result, _present(capsys, last_result, tmp_path)["routes"]["rejected"])
+    hub.failing_posts = ()
+    gate = _row(record="run:step:p")
+    trail.Publisher(hub).comment(7, merge_approval.render_merge_row(gate))
+    assert _run(capsys, last_result, got["next"])["outputs"]["merge_approval"] == "written"
+    counted = _ci_counts(hub)
+    assert counted is not None and counted.record_id == "run:step:p"
+
+
+def test_i1_a_rejection_to_another_base_does_not_revoke_the_approval_to_the_new_base(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """I1（マージ先を変えた後の却下）: マージ先 main への却下の後に develop へ変えて提示し直して承認すると、develop への承認を数える。"""
+    hub = _release_hub(monkeypatch)
+    _run(capsys, last_result, _present(capsys, last_result, tmp_path)["routes"]["rejected"])
+    hub.pulls_of[7] = hub.pulls_of[7]._replace(base_ref="develop")
+    hub.files = {**hub.files, "develop": (merge_hub.project_text(merge_hub.strategy(base="develop", production="develop")), "d1")}
+    got = _run(capsys, last_result, _present(capsys, last_result, tmp_path, _material(base="develop", config="d1"))["routes"]["approved"])
+    assert got["outputs"]["merge_approval"] == "written" and _ci_counts(hub, "develop") is not None
+
+
+def test_an_mvv_answer_records_the_values_it_judged(monkeypatch, capsys, last_result) -> None:
+    """MVV 判定の値の固定: --judged-base・--judged-config の値をSSOTに書く。"""
+    hub = _release_hub(monkeypatch)
+    got = _steps(
+        capsys, last_result, "answer", "--pr", "7", "--answer", "approved", "--presented", HEAD, "--judged-base", "main",
+        "--judged-config", "c1", "--by", "mvv",
+    )  # fmt: skip
+    (canonical,) = _canonical_rows(hub)
+    assert got["status"] == "ok" and canonical.judged == release_approval.Fixed("main", False, "c1", "ndf_ci_merge")
+
+
+@pytest.mark.parametrize("change", ["config", "head", "base"])
+def test_an_mvv_answer_stops_as_stale_when_the_judged_values_changed(monkeypatch, capsys, last_result, change) -> None:
+    """MVV 判定の値の固定: 判定の後に設定・HEAD・マージ先が変わると、SSOTを書かずに approval_stale で止まる。"""
+    hub = _release_hub(monkeypatch)
+    if change == "config":
+        hub.files = {"main": (hub.files["main"][0], "c2")}
+    elif change == "head":
+        hub.pulls_of[7] = hub.pulls_of[7]._replace(head_sha=OTHER)
+    else:
+        hub.pulls_of[7] = hub.pulls_of[7]._replace(base_ref="develop")
+        hub.files = {**hub.files, "develop": hub.files["main"]}
+    got = _steps(
+        capsys, last_result, "answer", "--pr", "7", "--answer", "approved", "--presented", HEAD, "--judged-base", "main",
+        "--judged-config", "c1", "--by", "mvv",
+    )  # fmt: skip
+    assert got["status"] == "stopped" and got["cause"]["kind"] == "approval_stale" and _canonicals(hub) == []
+
+
+def test_answer_by_user_needs_the_presentation_and_the_previous_answer(monkeypatch, capsys, last_result) -> None:
+    _release_hub(monkeypatch)
+    got = _steps(capsys, last_result, "answer", "--pr", "7", "--answer", "approved", "--presented", HEAD, "--by", "user")
+    assert got["status"] == "stopped" and got["cause"]["kind"] == "invalid"
+
+
+def test_fixed_mismatch_names_the_lines_that_differ() -> None:
+    fixed = release_approval.Fixed("main", True, "c1", "workflow")
+    assert release_approval.fixed_mismatch(fixed, fixed) == []
+    now = fixed._replace(base="develop", merger="workflow_dispatch")
+    assert release_approval.fixed_mismatch(fixed, now) == [release_approval.BASE_LINE, release_approval.MERGER_LINE]
+
+
+def test_answer_chain_keeps_a_child_of_the_latest_after_a_late_sibling() -> None:
+    """規則 2 の例: A、A の子 B、A と同じ親 C の順なら B。B の子 D があれば D。"""
+    shown = release_approval.Presentation(1, HEAD, "m" * 64, True, 1, 1, False)
+    a, b, c, d = _answers(("approved", 2), ("rejected", 3), ("rejected", 4), ("approved", 5))
+    chain = [a._replace(after=0), b._replace(after=2), c._replace(after=0), d._replace(after=3)]
+    got = release_approval.answer_chain(chain, shown)
+    assert got.latest is not None and got.latest.comment_id == 5

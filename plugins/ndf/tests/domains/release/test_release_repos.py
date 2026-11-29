@@ -21,7 +21,7 @@ import pytest
 
 from ndf.contracts import result
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import assemble, record_decide
+from ndf.domains.release import assemble, record_decide, trail
 from ndf.adapters import git as git_mod
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release import units as units_mod
@@ -491,7 +491,11 @@ def test_release_steps_outputs_fit_the_result_contract(outputs: dict) -> None:
 def test_present_routes_fit_the_result_contract() -> None:
     # 11.0.1 の present は ask に "--by" を渡し、結果の形の誤りで終了コード 2 になった（#3804）
     got = result.result(
-        "release-steps", result.GATE, "x", routes=release_cli.present_routes(3803, "a" * 40, "b" * 64), outputs={"head": "a" * 40}
+        "release-steps",
+        result.GATE,
+        "x",
+        routes=release_cli.present_routes("o/r", 3803, trail.Shown("a" * 40, "b" * 64, 5, 0)),
+        outputs={"head": "a" * 40},
     )
     assert result.errors(got) == []
     assert all(route["ask"] == ["by"] for route in got["routes"].values())

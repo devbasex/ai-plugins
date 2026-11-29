@@ -189,18 +189,25 @@ def _issue_4795_strategy() -> Strategy:
 
 
 def _material(note: str = "") -> str:
-    from ndf.domains.release import trail
+    from ndf.core import release_approval
 
-    return f"# 承認資料\n\n{trail.approval_decide.HEAD_LINE} `{merge_hub.HEAD}`\n{note}"
+    return "# 承認資料\n\n" + "\n".join(release_approval.material_lines(merge_hub.HEAD, "main", "c1")) + f"\n{note}"
 
 
 def _answer(hub: merge_hub.MergeHub, value: str, material: str, copy: bool = True) -> object:
-    """`release-steps present` → `answer --by user`。`copy` が偽なら主体を渡さない（写しを書かない古い経路）。"""
+    """`release-steps present`（回答済みなら質問し直し）→ `answer --by user`。`copy` が偽なら、写しを書かずに SSOT だけを置く
+    （写しの投稿が届かなかった状態）。"""
+    from ndf.core import release_approval
     from ndf.domains.release import trail
 
-    trail.present(hub, 7, material)
-    shown = trail.Shown(merge_hub.HEAD, trail.material_digest(material))
-    return trail.answer(hub, 7, value, "user", shown, strategy=_issue_4795_strategy() if copy else None)
+    got = trail.present(hub, 7, material, _issue_4795_strategy(), reask=True)
+    shown = trail.Shown(merge_hub.HEAD, trail.material_digest(material), got.presentation, got.after)
+    if not copy:
+        body = release_approval.render_trail(
+            value, merge_hub.HEAD, "user", shown.material_sha256, release_approval.Answering(got.presentation, got.after)
+        )
+        return trail.Publisher(hub).comment(7, body)
+    return trail.answer(hub, 7, value, "user", shown, _issue_4795_strategy())
 
 
 def test_4795_a_user_answer_of_release_steps_lets_ndf_ci_merge_merge(monkeypatch) -> None:
@@ -215,7 +222,7 @@ def test_4795_a_user_answer_of_release_steps_lets_ndf_ci_merge_merge(monkeypatch
 def test_4795_a_release_trail_alone_is_not_counted_by_ndf_ci_merge(monkeypatch) -> None:
     """条件 9・I5: リリースの承認の証跡（`ndf:release-approval`）だけの PR は、`ndf ci merge` が承認と数えない。"""
     hub = _issue_4795_hub(monkeypatch)
-    assert _answer(hub, "approved", _material(), copy=False).merge_approval == "not_required"
+    _answer(hub, "approved", _material(), copy=False)
     assert ci_cli.main(APPROVED) == GATE_EXIT
     assert hub.merged == []
 
@@ -226,7 +233,7 @@ def test_4795_a_copy_of_an_answer_to_an_older_presentation_is_not_counted(monkey
     _answer(hub, "approved", _material())
     from ndf.domains.release import trail
 
-    assert trail.present(hub, 7, _material("足した判断の材料\n")).asked
+    assert trail.present(hub, 7, _material("足した判断の材料\n"), _issue_4795_strategy()).asked
     assert ci_cli.main(APPROVED) == GATE_EXIT
     assert hub.merged == []
 
@@ -239,7 +246,7 @@ def test_4795_a_presentation_by_another_trusted_account_voids_the_copy(monkeypat
     from ndf.domains.release import trail
 
     hub.account_id = 2
-    assert trail.present(hub, 7, _material("足した判断の材料\n")).asked
+    assert trail.present(hub, 7, _material("足した判断の材料\n"), _issue_4795_strategy()).asked
     hub.account_id = 1
     assert ci_cli.main(APPROVED) == GATE_EXIT
     assert hub.merged == []
@@ -250,10 +257,7 @@ def test_4795_a_later_rejection_revokes_the_copied_approval(monkeypatch) -> None
     for copy in (True, False):
         hub = _issue_4795_hub(monkeypatch)
         _answer(hub, "approved", _material())
-        from ndf.domains.release import trail
-
-        shown = trail.Shown(merge_hub.HEAD, trail.material_digest(_material()))
-        trail.answer(hub, 7, "rejected", "user", shown, strategy=_issue_4795_strategy() if copy else None)
+        _answer(hub, "rejected", _material(), copy=copy)
         assert ci_cli.main(APPROVED) == GATE_EXIT
         assert hub.merged == []
 

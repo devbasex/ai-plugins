@@ -44,6 +44,22 @@
           "type": "string",
           "description": "回答した承認資料のファイル全体の SHA-256（--by user で必須。present の routes が固定する。#4446）"
         },
+        "--presentation": {
+          "type": "integer",
+          "description": "回答する提示のコメントの ID（--by user で必須。present の routes が固定する。#4795）"
+        },
+        "--after": {
+          "type": "string",
+          "description": "回答を問うた時点の有効な最新の回答のコメントの ID か none（--by user で必須。present の routes が固定する。#4795）"
+        },
+        "--judged-base": {
+          "type": "string",
+          "description": "MVV 判定が読んだ資料の「マージ先:」の値（--by mvv。--judged-config と一緒に。#4795）"
+        },
+        "--judged-config": {
+          "type": "string",
+          "description": "MVV 判定が読んだ資料の「設定のバージョン:」の値（--by mvv。--judged-base と一緒に。#4795）"
+        },
         "--by": {
           "type": "string",
           "enum": [
@@ -382,6 +398,10 @@
         "--material": {
           "type": "string",
           "description": "承認資料のファイル（省けば PR の本文）"
+        },
+        "--reask": {
+          "type": "boolean",
+          "description": "回答済みでも新しく提示せず、最新の提示への回答を質問し直す（利用者が会話で回答を改めたとき。#4795）"
         }
       },
       "required": [
