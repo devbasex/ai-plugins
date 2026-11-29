@@ -129,13 +129,23 @@ def github_post(cwd: Path, hub: Optional[Callable[[], GitHub]] = None) -> Post:
     """`merge_approval.write_merge_row` を token の利用者（アカウント ID）で呼ぶ口。GitHub は 1 つだけ作る。
 
     `observe` と同じ GitHub を渡せば、設定の読み取りで読んだ利用者を使い、利用者の読み取りを増やさない。
-    書けない（利用者のアカウント ID を読めない・値が不正）なら `model.Refused`（回答は記録しない）。"""
+    書けない（利用者のアカウント ID を読めない・値が不正）なら `model.Refused`（回答は記録しない）。
+
+    記録済みの承認の送り直し（`resend`）は、同じ対象への利用者の最新の証跡が却下なら書かずに `model.Refused`。
+    `ndf ci answer` で書いた却下はステートマシンに残らないので、送り直しが古い承認を却下より新しい行にしないよう、
+    重なりを確かめるのと同じコメントの読み取りで、`ndf ci merge` が数えるのと同じ証跡（token の利用者の未編集のコメント）を見る。"""
     get_hub = shared_hub(cwd, hub)
 
     def post(row: merge_approval.MergeRow, *, resend: bool = False) -> bool:
         made = get_hub()
+        guard = resend and row.answer == approval_words.APPROVED
         try:
-            return merge_approval.write_merge_row(made, row, made.viewer(), latest_only=not resend)
+            return merge_approval.write_merge_row(made, row, made.viewer(), latest_only=not resend, yield_to_user=guard)
+        except merge_approval.UserRejected as exc:
+            raise model.Refused(
+                f"記録済みの承認の証跡を送り直さない: {exc}。利用者が後から却下したので、"
+                "ndf progress question で今の対象の質問を作り、利用者へ問い直す"
+            ) from None
         except merge_approval.TrailError as exc:
             raise model.Refused(f"マージの承認の証跡を書けないので、回答を記録しない: {exc}") from None
 

@@ -6,7 +6,7 @@ ndf answer <ステートマシン> --gate <質問の id> --result <回答> --rea
            [--presentation <見た資料の提示の識別子>]
            [--drop <課題の番号>...]
 ndf answer ask [--gate design|release]   # プランの中の承認ゲート（テンプレートの {{gate}}）。回答を待つ結果 JSON を返す
-ndf answer list <ステートマシン>                 # 書いた回答（選択肢・指摘・理由・回答した者・時刻）を古い順に返す
+ndf answer list <ステートマシン>                 # 書いた回答（冪等のキー・選択肢・指摘・理由・回答した者・時刻・本番へ反映されるか）を古い順に返す
 ndf answer head <ステートマシン> [--gate release] # 承認で見た PR の head（マージの側が --expect-head へ渡して照らす。#2147）
 ndf answer work --state-dir <保存先> [--cwd <作業場所>] <作業名>
                                          # 起動指示を <保存先>/<作業名>.prompt.md へ書いてから ndf worker run へ置き換わる。

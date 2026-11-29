@@ -213,7 +213,8 @@ def write_merge_row(
 
     `preface` は同じコメントの証跡の行の前に置く本文（担い手 `mvv` の行は `MVV_NOTE_HEADING` の見出しが無いと数えない）。
 
-    `yield_to_user` が真なら（担い手が利用者でない承認）、同じ対象への利用者の最新の行が却下のときは投稿せずに `UserRejected`。
+    `yield_to_user` が真なら（担い手が利用者でない承認と、記録済みの利用者の承認の送り直し）、同じ対象への利用者の最新の行が
+    却下のときは投稿せずに `UserRejected`。
     利用者の却下はどのコマンド（`ndf ci answer`・`ndf answer`）で書いても、後からの承認に上書きさせない。同じ 1 回の読み取りで確かめる。
 
     `viewer` のアカウント ID が読めていなければ、重なりを確かめられないので投稿せずに `TrailError`（`merge_rows` が投げる）。"""

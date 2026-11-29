@@ -788,6 +788,31 @@ def test_an_approval_is_written_again_after_a_rejection_of_the_same_target(repo,
     assert merge_approval.merge_judgment(merge_approval.merge_rows(env.hub, DESIGN_PR, env.hub.viewer()), target) is not None
 
 
+@pytest.mark.parametrize("rejected_later", [False, True])
+def test_resending_a_recorded_approval_does_not_outrun_a_later_user_rejection(repo, st, env, capsys, rejected_later):
+    """証跡の欠けた記録済みの承認を同じキーで送り直すと、証跡を書き直す。ただし後から利用者が `ndf ci answer` で同じ対象を
+    却下していれば（ステートマシンには残らない）、書かずに断り、却下より新しい承認にしない。キーと本番への反映は一覧から引ける。"""
+    tid = _held_design(st, capsys, repo, env)
+    _answer(st, tid, repo, env, _next(st, tid, repo, env), post=lambda row, resend=False: True)
+    listed = gate.answers(run.read(st, tid))[-1]
+    assert (listed["key"], listed["production"]) == ("k-1", True)
+    target = merge_approval.MergeTarget(merge_hub.REPO, DESIGN_PR, "main", merge_hub.HEAD)
+    if rejected_later:
+        later = merge_approval.MergeRow("rejected", "user", target, True, "ci-answer")
+        merge_approval.write_merge_row(env.hub, later, env.hub.viewer())
+    write = answering.github_post(repo, hub=lambda: env.hub)
+    a = gate.Answer(listed["gate_id"], listed["answer"], "回答", listed["by"], listed["key"])
+
+    if rejected_later:
+        with pytest.raises(model.Refused, match="ndf progress question"):
+            gate.answer(st, tid, a, answering.github_observe(repo, st.root, reader=env.reader), write)
+    else:
+        gate.answer(st, tid, a, answering.github_observe(repo, st.root, reader=env.reader), write)
+
+    judged = merge_approval.merge_judgment(merge_approval.merge_rows(env.hub, DESIGN_PR, env.hub.viewer()), target)
+    assert (judged is None) is rejected_later
+
+
 def test_a_held_stage_accepts_an_ai_approval_of_a_merge_that_does_not_reach_production(repo, st, env, capsys):
     """手で終えた工程でも、本番へ反映されないマージの承認は conductor の回答を受ける（証跡は書かない）。"""
     env.hub.files["main"] = (merge_hub.project_text(merge_hub.strategy(base="main", production="prod")), "c2")
