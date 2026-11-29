@@ -241,11 +241,26 @@ def _the_dequeue_after_enqueue_uses_the_queue_state_id():
     assert wire.dequeued_ids == ["PR_7"]
 
 
-def _dequeue_takes_out_only_a_queued_pr(verify, dequeued):
+def _dequeue_takes_out_only_a_queued_pr(verify, dequeued, state):
     wire = Wire(verify=verify)
-    _hub(wire).dequeue(7)
+    assert _hub(wire).dequeue(7) == state
     assert wire.dequeued_ids == dequeued
     assert wire.seen == [("GRAPHQL", "verify"), *[("GRAPHQL", "dequeue")] * len(dequeued)]
+
+
+def _dequeue_keeps_a_pr_queued_on_another_target(keeps):
+    """`keep` には、キューの状態と同じ照会で読んだマージ先と HEAD を渡し、真なら外さない（照会を足さない）。"""
+    wire = Wire(verify=_verify_data(base="release", in_queue=True))
+    seen: list[tuple[str, str]] = []
+
+    def keep(base: str, head: str) -> bool:
+        seen.append((base, head))
+        return keeps
+
+    state = _hub(wire).dequeue(7, keep=keep)
+    assert seen == [("release", HEAD)]
+    assert (state, wire.dequeued_ids) == ((github.DEQUEUE_KEPT, []) if keeps else (github.DEQUEUE_LEFT, ["PR_7"]))
+    assert [s for s in wire.seen if s[0] == "GRAPHQL"] == [("GRAPHQL", "verify"), *[("GRAPHQL", "dequeue")] * (not keeps)]
 
 
 def _branch_file_reads_text_and_oid_with_the_repository_name():
@@ -344,12 +359,18 @@ def _viewer_after_branch_file_sends_no_request(viewer, want):
                 id=f"dequeue_takes_out_only_a_queued_pr-{label}",
                 verify=v,
                 dequeued=d,
+                state=st,
             )
-            for label, v, d in [
-                ("queued", _verify_data(in_queue=True), ["PR_7"]),
-                ("not-queued", _verify_data(), []),
-                ("no-pr", {"pullRequest": None}, []),
+            for label, v, d, st in [
+                ("queued", _verify_data(in_queue=True), ["PR_7"], github.DEQUEUE_LEFT),
+                ("not-queued", _verify_data(), [], github.DEQUEUE_ABSENT),
+                ("merged", {"pullRequest": {**_verify_data()["pullRequest"], "merged": True}}, [], github.DEQUEUE_MERGED),
+                ("no-pr", {"pullRequest": None}, [], github.DEQUEUE_ABSENT),
             ]
+        ],
+        *[
+            scenes.scene(_dequeue_keeps_a_pr_queued_on_another_target, id=f"dequeue_keeps_a_pr_queued_on_another_target-{label}", keeps=k)
+            for label, k in [("kept", True), ("left", False)]
         ],
         scenes.scene(
             _branch_file_reads_text_and_oid_with_the_repository_name, id="branch_file_reads_text_and_oid_with_the_repository_name"

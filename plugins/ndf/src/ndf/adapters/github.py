@@ -55,6 +55,8 @@ PULLS_PER_HEAD = 5
 TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN")
 # GitHub App の bot の login の末尾（`<アプリの slug>[bot]`。commit status の書き手からアプリを引く。#3506）
 BOT_SUFFIX = "[bot]"
+# `GitHub.dequeue` の結果: 外した・キューに無い・キューに無くマージ済み・`keep` が真なので残した
+DEQUEUE_LEFT, DEQUEUE_ABSENT, DEQUEUE_MERGED, DEQUEUE_KEPT = "left", "absent", "merged", "kept"
 # マージの拒否を、拒否の後に読み直した `mergeStateStatus` で種類へ分ける（SF4）。標準エラーの文は読まない
 _REFUSAL_KINDS = {"dirty": "base_conflict", "blocked": "not_ci", "behind": "not_ci", "draft": "not_ci"}
 # マージ先の設定の読み取りに、token の利用者の login とアカウント ID（`viewer`）も同じ 1 回の要求で載せる（承認の証跡の書き手を照らす。#4409）
@@ -958,15 +960,19 @@ class GitHub:
         node = self.repository(github_merge.IN_MERGE_QUEUE_QUERY, {"number": int(number)})["pullRequest"]
         return isinstance(node, dict) and node["isInMergeQueue"] is True
 
-    def dequeue(self, number: int, keep: Optional[Callable[[str, str], bool]] = None) -> None:
-        """PR `number` をマージキューから外す（入っていなければ何もしない）。`keep` があれば、キューの状態と同じ 1 回の
-        問い合わせで読んだ今のマージ先と HEAD を渡し、真なら外さない。"""
+    def dequeue(self, number: int, keep: Optional[Callable[[str, str], bool]] = None) -> str:
+        """PR `number` をマージキューから外し、結果（`DEQUEUE_*`）を返す。入っていなければ何もせず、マージ済みなら
+        `DEQUEUE_MERGED`、そうでなければ `DEQUEUE_ABSENT`。`keep` があれば、キューの状態と同じ 1 回の問い合わせで読んだ
+        今のマージ先と HEAD を渡し、真なら外さずに `DEQUEUE_KEPT`。外したら `DEQUEUE_LEFT`。"""
         node = self.repository(github_merge.IN_MERGE_QUEUE_QUERY, {"number": int(number)})["pullRequest"]
-        if not (isinstance(node, dict) and node["isInMergeQueue"]):
-            return
+        if not isinstance(node, dict):
+            return DEQUEUE_ABSENT
+        if not node["isInMergeQueue"]:
+            return DEQUEUE_MERGED if node.get("merged") is True else DEQUEUE_ABSENT
         if keep is not None and keep(text_of(node["baseRefName"]), text_of(node["headRefOid"])):
-            return
+            return DEQUEUE_KEPT
         self._leave_queue(node["id"])
+        return DEQUEUE_LEFT
 
 
 def _issue_filter(labels: Sequence[str], state: str) -> dict[str, Any]:

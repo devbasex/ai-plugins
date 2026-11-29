@@ -270,6 +270,33 @@ def write_merge_row(
     `WriterPermissionUnknown`（承認がまだ有効かを確かめられないので、送り直しを成功させない）。
 
     `viewer` のアカウント ID が読めていなければ、重なりを確かめられないので投稿せずに `TrailError`（`merge_rows` が投げる）。"""
+    written, _ = _write_unless_held(
+        hub, row, viewer, latest_only=latest_only, preface=preface, yield_to_user=yield_to_user, answered_at=answered_at
+    )
+    return written
+
+
+def write_rejection(hub: GitHub, row: MergeRow, viewer: Viewer) -> tuple[bool, bool]:
+    """`ndf ci answer` の却下 `row` を `write_merge_row` と同じく書き、投稿したかと、その却下がもう効いていないかを返す。
+
+    効いていないのは、投稿済みの同じ却下の後に、`viewer` が同じ対象への承認を書き直し、その承認が今も数えられるとき
+    （`merge_judgment`）。打ち直しで、利用者が承認し直してキューに入れた PR を外さないためである。投稿の確かめと同じ
+    1 回の読み取りで決める。新しく投稿したときは、その却下が最新なのでいつも効いている。"""
+    written, rows = _write_unless_held(hub, row, viewer)
+    return written, (not written) and merge_judgment(rows, row.target) is not None
+
+
+def _write_unless_held(
+    hub: GitHub,
+    row: MergeRow,
+    viewer: Viewer,
+    *,
+    latest_only: bool | None = None,
+    preface: str = "",
+    yield_to_user: bool = False,
+    answered_at: datetime | None = None,
+) -> tuple[bool, list[MergeRow]]:
+    """`write_merge_row` の本体。投稿したかと、読んだ `viewer` の証跡の行（古い順。投稿した行は含まない）を返す。"""
     if row.answer not in ANSWERS or row.by not in BY_CHOICES:
         raise TrailError(f"#{row.target.number} の証跡の回答 {row.answer!r}・担い手 {row.by!r} を書けない")
     _require_login(viewer)
@@ -291,9 +318,9 @@ def write_merge_row(
             "権限を確かめられない"
         )
     if _already_written(rows, row, latest_only):
-        return False
+        return False, rows
     Publisher(hub).comment(row.target.number, preface + render_merge_row(row))
-    return True
+    return True, rows
 
 
 def _user_rejected(rows: Sequence[MergeRow], target: MergeTarget) -> bool:

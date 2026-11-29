@@ -345,7 +345,7 @@ def _stale(target: merge_approval.MergeTarget, detail: str, verdict: Optional[Ve
 def _unapproved(args: argparse.Namespace, target: merge_approval.MergeTarget, verdict: Verdict, *, user_rejected: bool = False) -> dict:
     """承認が要って有効な証跡が無いときの結果（`--production-gate` の値で決まる。マージはしていない）。
 
-    `user_rejected` が真なら、`stale` の結果は、利用者の却下で承認が失効したと述べ、`metrics.user_rejected` を持つ。"""
+    `user_rejected` が真なら、`stale` の結果は、同じ対象への利用者の却下が有効なのでマージできないと述べ、`metrics.user_rejected` を持つ。"""
     where = f"#{target.number}（{target.base} 宛て、HEAD {target.head[:12]}）"
     if args.production_gate == production_merge.DEFER:
         metrics = {"gate": GATE_NAME, "merge": "deferred", "verdict": verdict.value}
@@ -353,7 +353,7 @@ def _unapproved(args: argparse.Namespace, target: merge_approval.MergeTarget, ve
         return result.result(TOOL, result.OK, summary, items=_pr_item_list(target.number), metrics=metrics)
     if args.production_gate == production_merge.STALE:
         if user_rejected:
-            detail = f"{where} は、利用者が承認の後に却下したので、承認が失効した（承認ゲートから質問し直す）"
+            detail = f"{where} は、同じ対象への利用者の却下が有効なので、マージできない（承認ゲートから質問し直す）"
             return _stale(target, detail, verdict, user_rejected=True)
         return _stale(target, f"{where} に、今の HEAD とマージ先への本番チャネルの承認の証跡が無い（承認ゲートから質問し直す）", verdict)
     return _asking(target, verdict, args.presented_out, f"{where} は本番チャネルへのマージなので承認の回答を待つ")
@@ -680,35 +680,62 @@ def _write_answer(hub: GitHub, record: dict, shown: dict, target: merge_approval
         production,
         f"{record.get('run')}:{record.get('step')}:{record.get('presented_id')}",
     )
+    if answer == approval_words.REJECTED:
+        return _write_rejection(hub, row, target)
     written = merge_approval.write_merge_row(hub, row, hub.viewer())
     summary = f"#{target.number} へ回答 {answer} のマージの承認の証跡を{'書いた' if written else '既に書いてあった'}"
     metrics: dict[str, Any] = {"answer": answer, "written": written}
-    if answer == approval_words.REJECTED:
-        stopped = _leave_queue_on_rejection(hub, target, summary, metrics)
-        if stopped is not None:
-            return stopped
+    return result.result(TOOL, result.OK, summary, items=_pr_item_list(target.number), metrics=metrics)
+
+
+def _write_rejection(hub: GitHub, row: merge_approval.MergeRow, target: merge_approval.MergeTarget) -> dict:
+    """却下の証跡を書き、PR をマージキューから外して結果 JSON を組む（`_leave_queue_on_rejection`）。
+
+    打ち直しで、投稿済みの却下の後に同じアカウントが同じ対象を承認し直していれば、キューを操作しない
+    （`metrics.superseded`。利用者が承認し直して入れたキューを、古い却下の打ち直しで外さない）。"""
+    written, superseded = merge_approval.write_rejection(hub, row, hub.viewer())
+    summary = f"#{target.number} へ回答 {row.answer} のマージの承認の証跡を{'書いた' if written else '既に書いてあった'}"
+    metrics: dict[str, Any] = {"answer": row.answer, "written": written}
+    if superseded:
+        summary += "が、その後に同じ対象が承認し直されているので、マージキューは操作しない"
+        return result.result(TOOL, result.OK, summary, items=_pr_item_list(target.number), metrics={**metrics, "superseded": True})
+    stopped = _leave_queue_on_rejection(hub, target, summary, metrics)
+    if stopped is not None:
+        return stopped
     return result.result(TOOL, result.OK, summary, items=_pr_item_list(target.number), metrics=metrics)
 
 
 def _leave_queue_on_rejection(hub: GitHub, target: merge_approval.MergeTarget, summary: str, metrics: dict[str, Any]) -> Optional[dict]:
-    """却下を書いた PR をマージキューから外す（入っていなければ何もしない）。外せたら `metrics` に `dequeued` を足して None。
+    """却下した対象の PR がマージキューにあれば外す。却下した対象がキューに無くなったら `metrics` に `dequeued` を足して None。
 
     却下の証跡は次の `ndf ci merge` が読むまでキューを止めないので、キューに入った PR を GitHub がその前にマージしないよう、
-    却下を書いた同じ呼び出しで外す。提示した承認の対象が今の PR と同じことは `_unchanged_target` が確かめているので、
-    キューにある PR は却下した対象である。外せなければ、却下は記録したことと、キューは止まっていないことを分けて返す
-    （`dequeued` が偽の stopped。打ち直すと、証跡は重ねて書かずに外すことだけをやり直す）。"""
+    却下を書いた同じ呼び出しで外す。回答を確かめた後にも HEAD かマージ先が変わり得るので、キューの状態と同じ 1 回の照会で
+    読んだ今の HEAD とマージ先が却下した対象と違えば外さない（利用者が却下していない変更のマージを止めない）。
+
+    止まった結果は次の 2 つで、どちらも却下は記録したことと、マージを止められなかったことを分けて返す（`dequeued` が偽）。
+    - キューに無く、PR がもうマージされていた（却下の投稿の後に GitHub がマージした）: `precondition`
+    - 外す要求が失敗した: 打ち直しの案内つき。打ち直しは、投稿済みの却下を同じアカウントで確かめるので、同じアカウントの
+      認証でだけ証跡を重ねない（別のアカウントで打つと、同じ却下をそのアカウントの証跡としてもう一度投稿する）"""
+    items = _pr_item_list(target.number)
+
+    def keep(base: str, head: str) -> bool:
+        return not merge_approval.MergeTarget(target.repo, target.number, base, head).same(target)
+
     try:
-        hub.dequeue(target.number)
+        state = hub.dequeue(target.number, keep=keep)
     except github_mod.GitHubError as exc:
         kind = "infra_wait" if exc.retry_after is not None else "unknown"
         detail = (
             f"{summary}が、#{target.number} をマージキューから外せなかったので、キューに入っていれば GitHub がマージし得る: {exc}。"
-            "マージキューを操作できる認証で、同じ引数の ndf ci answer を打ち直す"
+            "却下を書いたのと同じアカウントで、マージキューを操作できる権限を持つ認証にしてから、同じ引数の ndf ci answer を打ち直す"
+            "（別のアカウントで打ち直すと、同じ却下の証跡をもう一度投稿する）"
         )
-        items = _pr_item_list(target.number)
         return result.stopped(
             TOOL, kind, detail, instance=target.head, retry_after=exc.retry_after, items=items, metrics={**metrics, "dequeued": False}
         )
+    if state == github_mod.DEQUEUE_MERGED:
+        detail = f"{summary}が、#{target.number} はその前に GitHub がマージしていたので、マージを止められなかった"
+        return result.stopped(TOOL, "precondition", detail, instance=target.head, items=items, metrics={**metrics, "dequeued": False})
     metrics["dequeued"] = True
     return None
 

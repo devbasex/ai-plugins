@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
-from ndf.adapters import github_merge
+from ndf.adapters import github, github_merge
 from ndf.adapters.github import Authored, FileAt, MergeExpect, MergeOutcome, Pull, Viewer
 
 REPO = "o/r"
@@ -67,6 +67,8 @@ class MergeHub:
     permissions_unreadable: bool = False
     # あれば、マージキューから外す要求がこの失敗で終わる
     dequeue_error: Optional[Exception] = None
+    # あれば、マージキューから外す前の照会で読む PR（回答を確かめた後に HEAD・マージ先が変わったか、マージされた PR）
+    queue_at_dequeue: Optional[Pull] = None
 
     def trusts(self, authored: Authored) -> bool:
         return authored.association == "OWNER"
@@ -131,13 +133,17 @@ class MergeHub:
             return {"html_url": f"https://example.invalid/{number}"}
         return {}
 
-    def dequeue(self, number: int, keep: Optional[Callable[[str, str], bool]] = None) -> None:
+    def dequeue(self, number: int, keep: Optional[Callable[[str, str], bool]] = None) -> str:
+        """キューの状態は持たず、マージ済みでなく `keep` が偽なら外したとして記録する（`queue_at_dequeue` があれば、照会で読む PR）。"""
         if self.dequeue_error is not None:
             raise self.dequeue_error
-        now = self.pulls_of.get(number)
+        now = self.queue_at_dequeue or self.pulls_of.get(number)
+        if now is not None and now.merged:
+            return github.DEQUEUE_MERGED
         if keep is not None and now is not None and keep(now.base_ref, now.head_sha):
-            return
+            return github.DEQUEUE_KEPT
         self.dequeued.append(number)
+        return github.DEQUEUE_LEFT
 
     def merge(
         self,

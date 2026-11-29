@@ -151,3 +151,36 @@ def test_answer_reports_a_rejection_it_could_not_take_out_of_the_merge_queue(hub
     assert "マージキューから外せなかった" in found["cause"]["detail"]
     target = merge_approval.MergeTarget(merge_hub.REPO, 7, "main", merge_hub.HEAD)
     assert merge_approval.merge_rows(hub, 7, hub.viewer()) == [merge_approval.MergeRow("rejected", "user", target, True, RECORD_ID)]
+
+
+def test_answer_tells_a_rejection_could_not_stop_a_pr_merged_before_the_queue_was_read(hub, tmp_path, capsys, last_result):
+    """却下を書いた後のキューの照会で、PR がキューに無くもうマージされていれば、却下を記録したこととマージを止められなかったことを返す。"""
+    hub.queue_at_dequeue = merge_hub.pull(merged=True)
+
+    code, found = _answer(tmp_path, capsys, last_result, _record(answer="rejected"), _shown())
+
+    assert code == causes.exit_code("precondition") and found["cause"]["kind"] == "precondition"
+    assert found["metrics"] == {"answer": "rejected", "written": True, "dequeued": False}
+    assert "マージを止められなかった" in found["cause"]["detail"] and hub.dequeued == []
+
+
+def test_answer_does_not_take_out_a_pr_queued_on_a_target_that_was_not_rejected(hub, tmp_path, capsys, last_result):
+    """回答を確かめた後に HEAD が変わってキューに入っていれば、却下していない変更のマージは止めない。"""
+    hub.queue_at_dequeue = merge_hub.pull(head=merge_hub.OTHER, queued=True)
+
+    code, found = _answer(tmp_path, capsys, last_result, _record(answer="rejected"), _shown())
+
+    assert code == 0 and found["metrics"] == {"answer": "rejected", "written": True, "dequeued": True}
+    assert hub.dequeued == []
+
+
+def test_retrying_a_rejection_after_the_user_approved_again_leaves_the_queue_alone(hub, tmp_path, capsys, last_result):
+    """投稿済みの却下を打ち直しても、その後に同じ対象が承認し直されていれば、キューを操作しない（証跡も重ねない）。"""
+    _answer(tmp_path, capsys, last_result, _record(answer="rejected"), _shown())
+    _answer(tmp_path, capsys, last_result, _record(presented_id="pid-2"), _shown(presented_id="pid-2"))
+    comments = len(hub.comments_of[7])
+
+    code, found = _answer(tmp_path, capsys, last_result, _record(answer="rejected"), _shown())
+
+    assert code == 0 and found["metrics"] == {"answer": "rejected", "written": False, "superseded": True}
+    assert hub.dequeued == [7] and len(hub.comments_of[7]) == comments
