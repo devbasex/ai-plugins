@@ -30,6 +30,7 @@ from ndf import identity
 from ndf.adapters import git, github
 from ndf.contracts import limits
 from ndf.domains.crossrefactor import verify
+from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.settings import DriveStopped
 from ndf.testing import declared, means, related, scoped, slots
 
@@ -53,7 +54,7 @@ SHELL_WORDS = frozenset(
 SHELL_CHARS = frozenset("$`'\"\\~*?[();&|<>")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
-PASSED, FAILED, NONE, UNRUNNABLE, NOT_RUN = "passed", "failed", "none", "unrunnable", "not_run"
+PASSED, FAILED, NONE, UNRUNNABLE, NOT_RUN = fin.TEST_PASSED, fin.TEST_FAILURE, fin.TEST_NONE, fin.TEST_UNRUNNABLE, fin.TEST_NOT_RUN
 UNTRUSTED_NOTE = "PR の作者に書き込みの権限が無いか、フォークの PR なので、関連するテストを手元で実行していない。テストは CI に任せる"
 
 

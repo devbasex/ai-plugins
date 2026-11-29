@@ -460,3 +460,69 @@ def test_the_pull_request_stays_identified_when_a_later_thread_page_fails() -> N
     prior = carry.read_prior(port, warnings)
     assert prior.pr == threads.ReadPr("o/r#9", "feat/x", "h0", "o/r") and prior.threads == []
     assert len(warnings) == 1 and "続きを読めない" in warnings[0]
+
+
+# --- ラウンドテストの終わり方と前回の結果（#4850 の決定 6・不変条件 I3） -------------------------------
+
+
+def test_issue_4850_test_failed_stops_with_its_own_cause_and_keeps_the_gaps() -> None:
+    open_ = fin.Finding("r1-1", "止まる", fin.UNRESOLVED, None, "major")
+    verdict = fin.finish(fin.Review(fin.TEST_FAILED, 1, (open_,)))
+    assert (verdict.status, verdict.kind) == (result.STOPPED, fin.TEST_FAILED)
+    assert [g["name"] for g in verdict.gaps] == ["r1-1"]
+    assert fin.finish(fin.Review(fin.TEST_FAILED, 1, ())).kind == fin.TEST_FAILED
+
+
+def test_issue_4850_a_stop_from_the_round_tests_comes_before_every_other_ending() -> None:
+    """テストを実行できずに止まったら、終わり方や欠けによらずその停止理由で止まる。要約を書いて読み戻しても同じ。"""
+    review = fin.Review(fin.ERROR, 1, (), stop=("deps_missing", "pytest: 見つからない"), tests={"status": "not_run"})
+    verdict = fin.finish(fin.as_review(fin.summary_of(review, 7)))
+    assert (verdict.status, verdict.kind) == (result.STOPPED, "deps_missing") and "pytest" in verdict.summary
+    assert fin.as_review(fin.summary_of(review, 7)).tests == {"status": "not_run"}
+
+
+def _converged(tests: object = None, head: str = "h1") -> dict:
+    record = {"verdict": fin.CONVERGED, "head": head}
+    return record if tests is None else {**record, fin.TESTS: tests}
+
+
+@pytest.mark.parametrize("status", fin.TESTS_SETTLED)
+def test_issue_4850_reusable_record_needs_settled_tests_on_the_same_head_and_settings(status: str) -> None:
+    basis = scope_decide.Basis()
+    assert scope_decide.reusable_record(_converged({"head": "h1", "settings": "d", "status": status}), basis, "h1", "d")
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        _converged(),  # ラウンドテストを足す前の記録（テストの記録が無い）
+        _converged({"head": "h0", "settings": "d", "status": "passed"}),
+        _converged({"head": "h1", "settings": "other", "status": "passed"}),
+        _converged({"head": "h1", "settings": "d", "status": "failed"}),
+        _converged({"head": "h1", "settings": "d", "status": "passed"}, head="h0"),
+        {"verdict": drive.CHANGES_REQUIRED, "head": "h1", fin.TESTS: {"head": "h1", "settings": "d", "status": "passed"}},
+    ],
+)
+def test_issue_4850_reusable_record_refuses_a_record_without_matching_tests(record: dict) -> None:
+    assert not scope_decide.reusable_record(record, scope_decide.Basis(), "h1", "d")
+
+
+def _pull(head_repo: object, login: object = "dev") -> dict:
+    return {"head": {"repo": head_repo}, "base": {"repo": {"full_name": "o/r"}}, "user": {"login": login}}
+
+
+@pytest.mark.parametrize(
+    ("pull", "want"),
+    [
+        (_pull({"full_name": "o/r"}), (False, "write")),
+        (_pull({"full_name": "fork/r"}), (True, "write")),
+        (_pull(None), (True, "write")),  # 消したフォークの PR は head の repo が null
+        (_pull({"full_name": "o/r"}, login=None), (False, None)),
+    ],
+)
+def test_issue_4850_the_port_reads_whether_the_pr_is_a_fork_and_the_author_permission(pull: dict, want: tuple) -> None:
+    """決定 5: ラウンドテストを手元で実行してよいかの材料（フォークか・作者の権限）を PR の REST の応答 1 回から読む。"""
+    asked: list[str] = []
+    hub = SimpleNamespace(repo="o/r", rest=lambda method, path: pull, permission=lambda login: asked.append(login) or "write")
+    assert threads.GitHubPort(hub, None, 9, RuntimeError).author_access() == want
+    assert asked == ([] if want[1] is None else ["dev"])

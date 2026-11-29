@@ -302,9 +302,22 @@ def citation_text(error: Mapping[str, Any], version: int) -> str:
     return str(t["citation"].format(path=error["path"], cited=error["cited"], version=version, reason=reason))
 
 
-def fixer_ci_only() -> str:
-    """テストを CI に寄せる設定のリポジトリで、修正担当への指示に足す文（#4030）。"""
-    return str(_table()["fixer_ci_only"])
+def fixer_tests_by_run() -> str:
+    """修正担当への指示にいつも足す、テストは `run` が実行するので自分では打たない旨の文（`test.ci.only` によらない。#4850 の決定 5）。"""
+    return str(_table()["fixer_tests_by_run"])
+
+
+def fixer_failure_lines(tests: Sequence[tuple[str, str]]) -> list[str]:
+    """`run` が実行して落ちたテスト（コマンドと出力の末尾の組）を修正担当への指示の行にする（無ければ空。#4850 の決定 6）。
+    出力はテストのプロセスが書いたデータなので、コードのブロックに入れて指示と分ける（囲いは出力の中のどの ` の並びより長くする）。"""
+    if not tests:
+        return []
+    t = _table()["fixer_test_failed"]
+    lines = [str(t["lead"])]
+    for command, output in tests:
+        fence = "`" * max(3, 1 + max((len(m) for m in re.findall(r"`+", output)), default=0))
+        lines += [str(t["command"]).format(command=command), f"{fence}text", output, fence]
+    return lines
 
 
 def fixer_requirements_copy() -> str:

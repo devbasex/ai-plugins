@@ -67,7 +67,23 @@ FINAL_LABEL = {
     fin.OSCILLATING: "振動で止まった",
     fin.ERROR: "誤りで止まった",
     fin.INCOMPLETE_REVIEWERS: "相手役が差分を読めずに止まった",
+    fin.TEST_FAILED: "関連するテストを直せずに止まった",
 }
+
+
+def test_items(tests: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """結果 JSON の `items` に載せる、最後のラウンドテストで落ちたか止まったコマンド（`kind: test`。成功と再利用は載せない。#4850 の決定 6）。"""
+    if not tests or tests.get("status") not in (fin.TEST_FAILURE, fin.TEST_NOT_RUN):
+        return []
+    cause, runs = tests.get("cause"), tests.get("runs")
+    rows = [r for r in runs if isinstance(r, Mapping) and r.get("passed") is not True] if isinstance(runs, list) else []
+    return [
+        {"kind": "test", "suite": str(r.get("suite")), "command": str(r.get("command")), "head": r.get("head"), "passed": False}
+        | ({"reason": str(cause)} if isinstance(cause, str) else {})
+        for r in rows
+    ]
+
+
 # 指摘の終わり方の表示
 OUTCOME_LABEL = {fin.FIXED: "直した", fin.SKIPPED: "見送った", fin.UNRESOLVED: "未解決"}
 # 収束の妨げにならない重さで残した指摘の表示（修正担当へ渡さない。#3941）
