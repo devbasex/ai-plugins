@@ -31,7 +31,6 @@ from ndf.contracts import limits
 from ndf.core import branch_strategy
 from ndf.domains.release import (
     acceptance_record,
-    acceptance_record_decide,
     delivery_confirm,
     names_decide,
     record,
@@ -586,7 +585,7 @@ def write_unversioned(hub: GitHub, hands: Hands, number: int, production: str, r
 def _holder_acceptance(hub: GitHub, shape: _Shape, version: str) -> Optional[dict[str, Any]]:
     """記録の PR の記録に入れる対応の記録。記録の PR に同じ値の有効な対応の記録があれば None。含めた PR が未マージなら
     `AcceptanceError`（どの PR にも書かない）。"""
-    if acceptance_record_decide.valid_map(acceptance_record.trusted_comments(hub, shape.holder), version, None) is not None:
+    if acceptance_record.held_map(hub, shape.holder, version, None) is not None:
         return None
     rec = record_decide.Record(version, shape.pull.number, shape.included)
     return acceptance_record.build_map(hub, rec, shape.pull, shape.commit).as_json()

@@ -150,9 +150,14 @@ def saved_targets(path: str) -> Optional[dict[int, str]]:
     return {int(r["issue"]): str(r["target"]) for r in rows}
 
 
+def held_map(hub: GitHub, pr: int, version: str, unit: Optional[str]) -> Optional[AcceptanceMap]:
+    """記録の PR `pr` のコメントを 1 回読み、信用する書き手の、値 `version`・単位 `unit` の有効な対応の記録（無ければ None）。"""
+    return valid_map(trusted_comments(hub, pr), version, unit)
+
+
 def read_map(hub: GitHub, pr: int, version: str, unit: Optional[str]) -> AcceptanceMap:
     """記録の PR `pr` のコメントを 1 回読み、値 `version`・単位 `unit` の有効な対応の記録を返す。無ければ `AcceptanceError`。"""
-    found = valid_map(trusted_comments(hub, pr), version, unit)
+    found = held_map(hub, pr, version, unit)
     if found is None:
         where = f"値 {version}" + (f"・単位 {unit}" if unit is not None else "")
         raise AcceptanceError(f"#{pr} に{where}の対応の記録が無い。release-steps record-acceptance を打つ")
@@ -227,7 +232,7 @@ def record_acceptance(
     `AcceptanceError`。返す値は（`WRITTEN` か `KEPT`、対応の記録、書いたコメントの URL（書かなければ空））。書く前に
     `require_writer` で書く token の書き手を確かめる（`record.require_trusted_writer`。`record` がこのモジュールを読むので呼び手が
     渡す）。含めた PR が未マージなら `AcceptanceError`（何も書かない）。"""
-    held = valid_map(trusted_comments(hub, given.pr), given.version, given.unit)
+    held = held_map(hub, given.pr, given.version, given.unit)
     if given.reason is None and held is not None:
         return KEPT, held, ""
     if given.reason is not None and (held is None or read_docs is None):
