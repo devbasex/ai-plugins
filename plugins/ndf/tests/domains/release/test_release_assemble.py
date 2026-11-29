@@ -614,7 +614,7 @@ def _interfering(monkeypatch: pytest.MonkeyPatch, after_remove: Callable[[], Non
 def test_pr_4854_moved_release_ref_is_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     """PR 4854 の t4731591599: 一時の作業場所を外した後に参照が別の値へ動いたら、今回の値と比べて消さずに残し、理由を出す。"""
     work = _origin_with_change(tmp_path, test_only=False)
-    other = git_sandbox.sh(work, "rev-parse", "main").strip()
+    other = git_sandbox.sh(work, "rev-parse", "origin/main").strip()
     _interfering(monkeypatch, lambda: git_sandbox.sh(work, "update-ref", "refs/heads/release/v1.2.4", other))
     assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
     assert git_sandbox.sh(work, "rev-parse", "refs/heads/release/v1.2.4").strip() == other
