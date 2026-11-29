@@ -85,7 +85,7 @@ VERIFY_QUERY = (
 # キューの状態の問い合わせに確かめの項目を足したもの（要求を増やさずに照らす）
 MERGE_QUEUE_VERIFY_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!, $branch: String!, $expr: String!) { repository(owner: $owner, name: $name) { "
-    + _VERIFY_FIELDS.format(extra=" id isMergeQueueEnabled isInMergeQueue mergeQueueEntry {{ enqueuedAt }}")
+    + _VERIFY_FIELDS.format(extra=" id isMergeQueueEnabled isInMergeQueue mergeQueueEntry { enqueuedAt }")
     + " mergeQueue(branch: $branch) { configuration { mergeMethod } } } }"
 )
 # キューから外す前の照会（#4795）。マージ済み・キューに無い・項目が入れ替わったを見分け、外す項目の追加時刻を確かめる

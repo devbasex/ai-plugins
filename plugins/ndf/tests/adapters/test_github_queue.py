@@ -133,6 +133,17 @@ def test_before_enqueue_can_stop_the_request() -> None:
     assert "enqueue" not in wire.seen
 
 
+@pytest.mark.parametrize("query", [github_merge.VERIFY_QUERY, github_merge.MERGE_QUEUE_VERIFY_QUERY])
+def test_verify_queries_have_balanced_single_braces(query: str) -> None:
+    # 偽の hub はクエリの構文を見ないので、`str.format` で組んだ文字列そのものの波括弧を確かめる
+    assert "{{" not in query and "}}" not in query
+    depth = 0
+    for ch in query:
+        depth += {"{": 1, "}": -1}.get(ch, 0)
+        assert depth >= 0
+    assert depth == 0
+
+
 @pytest.mark.parametrize(
     ("base_url", "answer", "want"),
     [
