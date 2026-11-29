@@ -313,6 +313,12 @@ def _spawn_admitted(
     asked = _asked_name(req)
     if asked is not None:
         registry.wrapper_dir(ctx.state_dir, asked)  # 名前の形を記録を待つ前に確かめる（違えば RegistryError）
+    unseated = replacing and bool(req.get("unseated")) and not req.get("seated")
+    if unseated and asked is not None:
+        # 席なしからの打ち直しの確かめは登録簿だけで決まるので、別のラッパーの記録を待つ前に断る（排他を長く持たない）
+        refused = _unseated_ok(entries, asked, str(req.get("seat")), req)
+        if refused is not None:
+            return refused
     skip = asked if replacing else None
     # 混在の判定・本数の上限・対象の稼働は、記録を待った後の同じ一覧で判定する（#4575 の決定 7）
     running = registry.for_mix(ctx.state_dir, ctx.environ, ctx.version, skip, ctx.monotonic, ctx.sleep)
@@ -330,7 +336,7 @@ def _spawn_admitted(
     if req.get("seated"):
         refused = _seated_ok(entries, name, str(req.get("seat")), req)
     else:
-        refused = _unseated_ok(entries, name, str(req.get("seat")), req) if replacing and req.get("unseated") else None
+        refused = _unseated_ok(entries, name, str(req.get("seat")), req) if unseated and asked is None else None
         if refused is None:
             refused = _over_cap(ctx, running, name if replacing else None, _held(req) if replacing else ())
     return (name, target) if refused is None else refused

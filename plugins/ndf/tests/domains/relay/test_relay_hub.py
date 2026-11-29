@@ -768,6 +768,19 @@ def test_4575_a_retry_after_no_seat_keeps_another_work_registered_meanwhile(ctx,
     assert ctx.tmux.has("t1") and len(ctx.tmux.started) == started
 
 
+def test_4575_a_retry_refused_by_the_registry_does_not_wait_for_other_wrappers(ctx, hold_lock):
+    """登録簿だけで断りが決まる打ち直しは、別のラッパーのバージョンの記録を待たずに断る（時計は偽物）。"""
+    assert hub.submit(ctx, {"kind": "spawn", "name": "t1", "role": "other", "plan": "p6"}).ok
+    fd = _bare(hold_lock, ctx, "t2")
+    slept = []
+    ctx.sleep = slept.append
+    try:
+        got = hub.submit(ctx, _replace("t1", unseated=True, role="lane", plan="p6"))
+    finally:
+        os.close(fd)
+    assert (got.cause, got.items, slept) == ("refused", [], [])
+
+
 def _bare(hold_lock, ctx, name):
     """錠だけを持ち、バージョンをまだ書いていないラッパー（起動の途中）。閉じるのは呼んだ側。"""
     return hold_lock(registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE)

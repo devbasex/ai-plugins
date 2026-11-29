@@ -77,7 +77,7 @@
   - `contracts/schemas/io/lanes.result.schema.json`
   - `tests/core/test_durable.py`
   - `tests/progress/test_plan.py`
-- **変更内容:** `start` が実行中を受け付けて指示を書く、実行のキーのロックを試して起動する、`run --instructed`、`session` の `before`。ロックと起動は差し替える。`status` の `machine_waits` は、続きの起動が上限の判定へ進むレーン（登録が席なしに当たるレーン。ラッパーの生死では決めない）にも、起動の許可と同じ集計で `machine_wait` を載せる。ほかの計画を読むのは、そうしたレーンか起動できるレーンがあるときだけにする（詳細設計の `machine_waits`）
+- **変更内容:** `start` が実行中を受け付けて指示を書く、実行のキーのロックを試して起動する、`run --instructed`、`session` の `before`。ロックと起動は差し替える。`status` の `machine_waits` は、続きの起動が上限の判定へ進むレーン（登録が席なしに当たるレーン。ラッパーの生死では決めない）にも、起動の許可と同じ集計で `machine_wait` を載せる。この待ちは試行の履歴を見ない推定なので、`estimated: true` を付けて起動できるレーンの待ちと区別する。ほかの計画を読むのは、そうしたレーンか起動できるレーンがあるときだけにする（詳細設計の `machine_waits`）
 - **満たす受け入れ条件:** 1・4・5・12
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 

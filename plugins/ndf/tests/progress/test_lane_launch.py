@@ -172,6 +172,8 @@ def test_replace_asks_the_hub_to_replace_and_continue_on_the_seat(tmp_path, monk
     """行を始める起動は `--replace --seat`、続きの起動は同じ席に `--seated` を足す（#3989 の決定 7）。"""
     run, calls = _fake_run(stdout=json.dumps({"tool": "relay", "status": "ok", "summary": "起動した"}) + "\n")
     monkeypatch.setattr(launch, "_run", lambda argv, _: run(argv))
+    # 導入先の選択（`claude plugin list` の子プロセス）は引数の検査に要らないので差し替える
+    monkeypatch.setattr(launch, "installed_entry", lambda cwd: tmp_path / "ndf")
     assert launch.replace("o/r", "p6", "a", tmp_path, "入力", seat)["ok"]
     argv = calls[0]
     at = argv.index("--name") + 2
