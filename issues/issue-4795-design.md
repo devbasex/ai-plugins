@@ -318,7 +318,7 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 
 | 項目 | 型と値 | 置く場面 |
 | --- | --- | --- |
-| `routes.approved`・`routes.rejected` | コマンド。`ndf release-steps answer --repo <R> --pr <N> --answer <回答> --presentation <ID> …`（`ask: ["by"]`） | `present` が新しく提示した `GATE` だけ |
+| `routes.approved`・`routes.rejected` | コマンド。`ndf release-steps answer --repo <R> --pr <N> --answer <回答> --presentation <ID> --after <最新の回答のコメントの ID か none> …`（`ask: ["by"]`） | `present` が新しく提示した `GATE` と、`present --reask` の `GATE` |
 | `next` | コマンド。写しを補う `ndf release-steps answer --repo <R> --pr <N> --resume <元の回答のコメントの ID>`（`ask: ["by"]`）か、マージのコマンド（`ndf ci merge …` か `ndf release-steps dispatch-merge …`） | 下の表の行ごと |
 | `outputs.merger` | 文字列。「マージする主体」の表の値の 5 つのどれか | `present` と `answer` の成功の結果すべて |
 | `outputs.merge_approval` | 文字列。`written`・`already`・`not_required`・`failed` | `answer` の結果 |
@@ -373,12 +373,23 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 2. その提示の 4 行（マージ先・本番へ反映されるか・設定の版・マージする主体）が、回答の時点で読み直した値と同じである。1 つでも違えば、どちらの証跡も書かずに `TrailError` で止まる（I2）
 3. マージする主体が `ndf ci merge` なら、token の利用者のアカウント ID を読め、そのアカウントが提示のコメントを書いていて、提示が編集されていない（`same_writer`）。`ndf ci merge` は、別のアカウントが書いた提示への回答から作った写しを数えないためである。ID を読めなければ、正本も写しも投稿する前に `TrailError` で止まる。提示の書き手が違えば、同じく投稿する前に `TrailError` で止まり、理由に「マージを打つ token と同じアカウントで `present` を打ち直す」と書く
 
-照らした後は、次の表で振る舞いを決める。「最新の回答」は、指定した提示への最新の回答のコメントである。
+照らした後は、次の表で振る舞いを決める。「最新の回答」は、指定した提示への最新の回答のコメントである。「`--after` の回答」は、回答のコマンドが持つ `--after <回答のコメントの ID>` が指す回答（`none` なら無し）である（下の「応答を失った回答の再送」）。
 
 | 場合 | 正本（`ndf:release-approval`） | 写し（`ndf:merge-approval`） | `outputs.merge_approval` |
 | --- | --- | --- | --- |
-| 新しい回答（最新の回答が無い、値が違う、または下の「同じ回答の打ち直し」の条件のどれかを欠く） | 投稿する | 主体が `ndf ci merge` なら、投稿した正本から作る | `written`・`not_required` |
-| 同じ回答の打ち直し（最新の回答が同じ値で、`--by user` で、token と同じアカウントが書き、編集されていない） | 投稿しない | 主体が `ndf ci merge` で、その回答の写しが無ければ作る。あれば作らない | `written`・`already`・`not_required` |
+| 新しい回答（最新の回答が `--after` の回答と同じ。`--after none` なら回答が 1 件も無い） | 投稿する | 主体が `ndf ci merge` なら、投稿した正本から作る | `written`・`not_required` |
+| 同じ回答の打ち直し（`--after` の回答より後の回答が 1 件だけで、それが同じ値で、`--by user` で、token と同じアカウントが書き、編集されていない） | 投稿しない | 主体が `ndf ci merge` で、その回答の写しが無ければ作る。あれば作らない | `written`・`already`・`not_required` |
+| 別の回答が先に記録された（上の 2 つのどちらでもない） | 投稿しない | 書かない | — |
+
+**応答を失った回答の再送**: 会話のセッションが `answer` の結果を受け取れなかったとき、同じコマンドを打ち直すと、その間に利用者が記録した回答を上書きするおそれがある。たとえば、承認の結果を失った間に利用者が却下を記録し、その後に承認のコマンドを再送すると、最新の回答（却下）と値が違うので、値だけで比べると新しい回答として承認の正本を書いてしまう。そこで、回答のコマンドに、回答を問うた時点の最新の回答を持たせ、元の操作の再送と、利用者が改めて回答した操作を見分ける。
+
+- `present` が返す回答のコマンド（`routes.approved`・`routes.rejected`）に、`--after <その提示への最新の回答のコメントの ID>` を入れる。回答が無ければ `--after none` である。再送は同じコマンドなので、同じ `--after` を持つ
+- 最新の回答が `--after` の回答と同じなら、そのコマンドの後に記録された回答は無いので、新しい回答として書く
+- `--after` の回答より後に回答が 1 件だけあり、それがこのコマンドと同じ値・同じ書き手で編集されていなければ、そのコマンドが先に書いた回答とみなし、同じ回答の打ち直しとして扱う
+- それ以外（`--after` の回答より後に、違う値の回答か、2 件以上の回答がある）は、利用者がその間に別の回答を記録している。どちらの証跡も書かずに `TrailError` で止まり、理由に「この回答を問うた後に別の回答が記録された。`present` を打ち直して今の回答を確かめる」と書く。会話のセッションは、手順 1 の `present` を打ち直し、記録済みの回答（`outputs.state`）を利用者に伝える
+- 利用者が会話で回答を改めた（承認を却下に変えるなど）ときは、会話のセッションが `present --reask` を打つ。`--reask` は、提示を省く条件（「提示ごとの ID」）を満たしていても、新しい提示のコメントを書かずに、最新の提示への `GATE` を返す。`routes` の `--after` には今の最新の回答が入るので、改めた回答は新しい回答として書かれる。提示を省く条件を満たさなければ、`--reask` を付けない場合と同じく新しく提示する
+- `answer --resume` は元の回答のコメントの ID を受け取れた場合しか使えないので、この見分けに使わない。`--resume` は写しを補うときだけに使う
+- 試験では、承認の `answer` を打った後に結果を捨て、却下を記録してから同じ承認のコマンドを再送すると、正本を書かずに `TrailError` で止まり、`ndf ci merge` が承認と数えないことを確かめる。却下を挟まずに再送すると、正本は増えず、写しが無ければ補われることも確かめる
 
 - 打ち直しの判定では、元の回答の書き手を `hub.trusts`（write 権限を持つ別の人も信用する）では見ない。`merge_approval.same_writer`（GitHub のアカウント ID の一致）で見る。別のアカウントの回答や MVV 判定の回答を、今の token による利用者の承認として写しにしないためである
 - 写しの記録の識別子は `release-approval:<元の回答のコメントの ID>` とする。打ち直しで同じ回答から写しを作り直しても、`write_merge_row` が同じ識別子の写しを重ねない
@@ -615,7 +626,8 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
    | `ndf ci merge` が承認待ち（終了コード 10） | 写しが欠けているか、その間に提示か回答が変わった | 同じ資料で手順 1 の `present` を打ち直し、手順 1 の表で分ける。写しだけが欠けていれば写しを補うコマンドが返り、提示か回答が変わっていれば新しく提示した `GATE` が返る |
    | `ndf ci merge` が `approval_stale`、CD の判定が承認待ち、`answer`・`answer --resume` が提示の 4 行の照合で `TrailError`、`present` が資料の行の照合で `TrailError` | HEAD・マージ先・設定の版のどれかが変わった | 今の対象で資料と質問を作り直す（`release-steps materials` を今と同じ引数に `--out <ファイル>` を添えて打ち、`ndf document-rebuild gate` で質問を組む）。作り直した資料を `present --material <ファイル>` で提示し、手順 2 で回答を取り直す |
    | `answer` が提示の書き手の違いで `TrailError` | 提示を別のアカウントが書いた | マージを打つ token と同じアカウントで、同じ資料の `present` を打ち直す（新しく提示され、手順 2） |
-   | `answer`（却下）がキューから外せずに `TrailError` | 却下は記録した。PR がキューに残っている | 結果の `next`（却下への `answer --resume`）に `--by user` を足して打つ |
+   | `answer` が「問うた後に別の回答が記録された」で `TrailError` | 結果を受け取れなかった回答を再送する間に、利用者が別の回答を記録した | 同じ資料で手順 1 の `present` を打ち直し、記録済みの回答（`outputs.state`）を利用者に伝える。利用者が回答を改めるときは `present --reask` の `routes` で手順 2 |
+| `answer`（却下）がキューから外せずに `TrailError` | 却下は記録した。PR がキューに残っている | 結果の `next`（却下への `answer --resume`）に `--by user` を足して打つ |
    | 会話のセッションが工程の外で起動した CD（`release-steps merge`）が、`outputs.stale: mvv` を返して承認待ち | 更新の前の MVV 判定か、判定の後に設定が変わった MVV 判定しか無い。工程の外なので、MVV 判定を取り直す工程が無い | `release-steps materials` を今と同じ引数に `--out <ファイル>` を添えて打ち、`ndf document-rebuild gate` で質問を組み直す。`present --material <ファイル>` で提示し、手順 2 で利用者の回答（`--by user`）を取る |
 
 
@@ -803,7 +815,7 @@ sequenceDiagram
 ## 影響と危険
 
 - **働く範囲**: NDF の製品全体（利用先のリポジトリでも働く）。ai-plugins 自身では、版上げの PR の質問の文と証跡は変わらない。版を上げない `main` 宛ての PR では、`release-steps answer` が写しを 1 件足す
-- **プロジェクトごとに違うもの**: 設定（`branch_strategy.release` の `form`・`tag`・`github_release`・`cd`（新しい `merge_on` を含む）・`deliveries`、`approval.via`・`merge.actor`・`merge.method`・`merge.commit`・`release_strategy`、`ci.required_checks`）で受ける。プロジェクトごとの値を受ける引数は足さない。足す引数（`answer` の `--presentation`・`--resume`・`--judged-base`・`--judged-config`、`dispatch-merge` の `--approval`）は、`present`・`answer`・MVV 判定の経路が返すコマンドに入る値だけである
+- **プロジェクトごとに違うもの**: 設定（`branch_strategy.release` の `form`・`tag`・`github_release`・`cd`（新しい `merge_on` を含む）・`deliveries`、`approval.via`・`merge.actor`・`merge.method`・`merge.commit`・`release_strategy`、`ci.required_checks`）で受ける。プロジェクトごとの値を受ける引数は足さない。足す引数（`answer` の `--presentation`・`--after`・`--resume`・`--judged-base`・`--judged-config`、`present` の `--reask`、`dispatch-merge` の `--approval`）は、`present`・`answer`・MVV 判定の経路が返すコマンドに入る値だけである
 - **当たるモード**: リリース承認ゲートを持つモード（`standard`・`light` ほか）
 - **壊れうる箇所**:
   - `release-steps answer` を呼ぶ既存の経路（オーガナイザーのまとめたリリース・`waiting.md` の手順）で、結果の `outputs` が増え、同じ回答の打ち直しが正本を重ねなくなる。読む側は `state` だけを読むので影響しない。実装で呼び出し元を検索して確かめる
@@ -876,7 +888,7 @@ sequenceDiagram
 | I3（写しだけ失敗） | 正本の投稿の後で写しの投稿が失敗したとき、正本が残り `TrailError` で止まる。`present` が写しを補うコマンドを `next` に返し、それを打つと、正本は増えず写しが 1 件だけ書かれ `written` が返る。もう 1 回打つと `already` が返る | 打ち直しで正本が重なる、または写しが補われないと落ちる |
 | I3（打ち直しの間の却下） | 写しの失敗の後、打ち直しの前に利用者が却下を記録すると、元の承認を指す `answer --resume` が書かずに `TrailError` で止まり、`ndf ci merge` が承認と数えない | 打ち直しが新しい承認として正本を書くと落ちる |
 | I3（打ち直しの書き手） | 最新の回答が同じ値でも、別のアカウントか MVV 判定が書いた回答なら、`answer` は打ち直しとせず新しい回答として正本を書き、その正本から写しを作る | 元の回答から写しを作ると落ちる |
-| I3（新しい回答） | 同じ HEAD・同じ提示へ承認 → 却下 → 承認と回答すると、正本が 3 件、写しが元の回答ごとに別の識別子で書かれ、最新の承認だけが数えられる | 識別子が重なって写しを書かない、または古い承認を数えると落ちる |
+| I3（新しい回答） | 同じ HEAD・同じ提示へ、回答のたびに `present --reask` の `routes` を使って承認 → 却下 → 承認と回答すると、正本が 3 件、写しが元の回答ごとに別の識別子で書かれ、最新の承認だけが数えられる | 識別子が重なって写しを書かない、または古い承認を数えると落ちる |
 | I4 | `reaches_production` が真の設定（自動で反映される本番宛て）と偽の設定（`manual` の届け先だけ・本番でないマージ先）を対にして、承認は前者だけ写しを書き、後者は `not_required`。設定を読めない（`unknown`）・本番の設定が無い（`unset`）ときは写しを書く。却下はどちらでも書く。書き込み関数の判定は PR の種類で分けない（`ndf ci answer` で設計 PR の回答を書く場合も同じ判定） | 反映されない承認も書く、設定不明で書かない、却下を書かないと落ちる |
 | 決定 4（設計 PR の入口） | 工程の承認ゲートの承認資料（`- 見る head:` の行を持ち、「マージ先:」「設定の版:」の行を持たない）を `release-steps present` に渡すと、提示のコメントを書かずに `TrailError` で止まり、回答の経路を返さない。したがって設計 PR には `release-steps answer` の正本も写しも作られない | 設計 PR の資料を提示できる、または写しを書くと落ちる |
 | 版上げ PR の資料（`assemble`） | `release-steps assemble` が作った版上げ PR の本文が「マージ先:」「設定の版:」の行を持つ。それを `ndf document-rebuild gate` に通し、出た資料（`outputs.material.path`）を `present --material` に渡すと提示し、回答の経路を返す。提示のコメントの資料の SHA-256 は、`gate` が出した資料の SHA-256 と一致する。手元の設定がマージ先より古くても、行はマージ先の応答の値になる | `materials` の出力だけを受け付けて版上げ PR の提示を拒む、`assemble` が手元の設定で行を組む、提示の SHA-256 が PR の本文から計算されて `gate` の資料と食い違うと落ちる |
