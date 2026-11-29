@@ -86,7 +86,7 @@ plugins/ndf/
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| 列 `approve` | 設定値 | `contracts/domains/release-forms.json` | `service` の行だけ「本番ブランチへマージして環境へ反映」。ほかの行は持たない |
+| 列 `approve` | 設定値 | `contracts/domains/release-forms.json` | `service` の行だけ「環境へ反映」（「{マージ先} へマージして」の後に入れ、届く先の括弧を続ける）。ほかの行は持たない |
 | 列 `pickup` | 設定値 | 同上 | `package-plugin` の行だけ「パッケージの登録先やマーケットプレイスから利用者が取得する」 |
 | 古い文面の 5 行 | 設定値 | `contracts/domains/release-forms-legacy.json` | 設計文書の「古い形の承認を引き継ぐ条件」の表のとおり。列は `form`・`text`・`tag`（真偽）・`github_release`（真偽）・`deliveries`（`any`・`automatic`・`manual`） |
 | `retry`・`reopen`・`requeue` | 閾値 | `contracts/limits/release.dispatch-retry.json` | どれも 1 |
@@ -121,7 +121,11 @@ plugins/ndf/
   - 事前条件: `section` は `branch_strategy.load` が検証したセクションの辞書である
   - 事後条件: `form` が設定に無い・表に無い・扱わない形なら `FormUnsupported` を送出する。`automatic` と `manual` は、本番のチャネルに当たる届け先（`reaches(row, "production")`）を `kind` で分けたもので、設定の並びを保つ
 - `operation`
-  - 事後条件: `base != production` なら「{base} へマージ」だけを返す。それ以外は「並べる順」の 1〜3 を「し、」でつなぐ。1 は `tag` があり `approve` を持ち `automatic` があるときだけ `approve`、それ以外で `automatic` があれば「{base} へマージ（届く先: {target を・で並べたもの}）」、無ければ「{base} へマージ」。2 は `tag` があるときだけで、`package-plugin` は「…を作って公開」、ほかは「…を作る」。後ろに 3 が続けば語尾を「作り」「公開し」にする。3 は `manual` があるときだけ
+  - 事後条件: `base != production` なら「{base} へマージ」だけを返す。それ以外は、「並べる順」の 1〜3 のうち、ある部分を次の順に並べて返す
+    1. マージ（いつも入れる）。`tag` があり `approve` を持ち `automatic` があるときは「{base} へマージして{approve}（届く先: {target を・で並べたもの}）」、それ以外で `automatic` があれば「{base} へマージ（届く先: {target を・で並べたもの}）」、無ければ「{base} へマージ」
+    2. タグ（`tag` があるときだけ）。`github_release` が真なら作るものを「タグと GitHub Release」、偽なら「タグ」とする。`package-plugin` は「…を作って公開」、ほかは「…を作成」。後ろに 3 が続くときは、語尾を「作って公開し」「作成し」にする。どの部分も「する」を付けられる語で終え、質問の「{操作}してよいですか」と説明の「{操作}します」に入れても文が崩れないようにする
+    3. 手動の届け先（`manual` があるときだけ）。「マージの後に手動でリリース（届け先: {target を・で並べたもの}）」
+  - 部分のつなぎ方は、設計書の「並べる順」の「つなぎ方」の規則に従う
   - 同じ引数から同じ文字列を返す（`gate_questions` の約束を保つ）
 - `legacy_reach_matches`
   - 事後条件: 形の行の文が古い文面の表の行と 1 字も違わず一致し、その行の `tag`・`github_release` が今の事実と一致し、届け先の行の集まり（`delivery_line` で組んだもの）が順を問わず一致するときだけ真。マージ先が本番でなければ偽
@@ -139,7 +143,7 @@ plugins/ndf/
 | --- | --- | --- |
 | `operation` | `base` が本番でない | `develop へマージ` |
 | `operation` | `package-plugin`・`tag` あり・`github_release` 真・自動 2 行 | `main へマージ（届く先: main ブランチ（install.sh が取得）・GitHub Pages のインストーラ）し、タグと GitHub Release を作って公開` |
-| `operation` | `service`・`tag` あり・自動あり・手動あり | `本番ブランチへマージして環境へ反映し、タグと GitHub Release を作り、マージの後に手動で届ける（届け先: 社内ポータル）` |
+| `operation` | `service`・`tag` あり・自動あり・手動あり | `main へマージして環境へ反映（届く先: 本番環境）し、タグと GitHub Release を作成し、マージの後に手動でリリース（届け先: 社内ポータル）` |
 | `operation` | `tag` が `null`（`github_release` によらない）・自動なし・手動なし | `main へマージ` |
 
 ### 既存の部品の再利用
@@ -204,18 +208,24 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `Facts` | `domains/release/materials_decide.py` | 変更 | `NamedTuple(channel, planned, pulls, changes, instructions, head, versioned, approval: ApprovalFacts, config_oid: str, before: Optional[str] = None)` | `form`・`deliveries` を `approval` にまとめ、設定の版と、マージ先の設定で組んだ変更前の {操作} を持つ |
 | `render` | 同上 | 変更 | `(facts: Facts) -> str` | HEAD の行の後に「マージ先:」「設定の版:」の行を書き、届き方を `reach_line(facts.approval)` で書く。`before` があれば「- 配布の設定の変更:」の行を足す |
-| `collect` | `domains/release/assemble.py` | 変更 | `(root: Path, hub: GitHub, target: Target, strategy: Strategy, config: ConfigPair) -> materials_decide.Facts` | 届き方の材料を `config` の HEAD の設定から、マージ先と設定の版を `config` のマージ先から取る |
+| `collect` | `domains/release/assemble.py` | 変更 | `(root: Path, hub: GitHub, target: Target, strategy: Strategy, config: ConfigPair \| BaseConfig) -> materials_decide.Facts` | 届き方の材料を HEAD の設定から、マージ先と設定の版をマージ先の設定から取る。既にある PR では `config`（`ConfigPair`）の両側から、PR を作る前の集計では手元で固定したコミットの設定と `config`（`BaseConfig`）から取る |
 
 - `collect`
-  - 事前条件: `config` は資料の HEAD と同じ HEAD で読んだ照会の応答である（`assemble` では組み立てとコミットの後の PR の HEAD）
+  - 事前条件: 既にある PR の資料（`--pr` を渡した `materials`。リリース方式を問わない）と `assemble` では、`config` は資料の HEAD と同じ HEAD で読んだ照会の応答（`ConfigPair`）である。`assemble` では、検査を通ったコミットを push し、PR を作った後に、その PR の番号で読む。`read_pair` は PR 番号が要るためである
+  - 事前条件: `assemble` は、push の前に、2 つのリリースの設定の差とマージ先の先端を含むことを、版上げのコミットの固定した SHA について確かめ終えている。確かめ方は PR を作る前の集計と同じで、`BaseConfig`（`read_base`）と手元の Git（`merge-base --is-ancestor`）を使う。PR を作った後に初めて確かめると、追いついていない版上げを拒んだ後もリモートに PR が残り、打ち直しがその PR で止まるためである
+  - 事前条件: PR を作る前の集計（`--pr` を渡さない `release_branch`・`trunk`・`merge_base_branch` の `materials`）では、HEAD は手元で固定した未公開のコミットで、GitHub の照会では読めない。`config` はマージ先の設定と先端の SHA だけを読んだ `BaseConfig` で、HEAD の設定は手元のコミットから git の 1 回の起動で読む
   - 事後条件: 2 つのリリースの設定が違い（`release_differs`）、HEAD がマージ先の先端を含まなければ `TrailError`
-  - 副作用: 2 つの設定が違うときだけ比較の GET を 1 回（`GitHub.compare_contains`）
+  - `release_differs` には、マージ先と HEAD の `branch_strategy` のセクションを渡す。マージ先のセクションは、どちらの経路でも照会で読んだ `config.base` の本文を `branch_strategy.of_project` で検証して取る。HEAD のセクションは、`ConfigPair` では `config.head` の本文を同じく検証して取り、`BaseConfig` では届き方を組むために手元のコミットから読んだ設定（`branch_strategy.load_at_commit`）をそのまま使う。HEAD の設定を読み直さないので、git の起動も照会も増えない
+  - 副作用: 2 つの設定が違うときだけ、HEAD がマージ先の先端を含むかを 1 回確かめる。`ConfigPair` では比較の GET（`GitHub.compare_contains`）、`BaseConfig` では手元の Git（`merge-base --is-ancestor`）を使う。比較の API は GitHub にある HEAD しか比べられないためである。`BaseConfig` の先端の SHA が手元に無ければ、含まないとして止まる
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `collect` | マージした後の設定が決まらない | PR が配布の設定を変え、マージ先に追いついていない | `release_config.release_differs` と比較の GET | 止める（`TrailError`） | `release-steps` の `refused`。理由に PR をマージ先に追いつかせること | 追いついた後に打ち直す |
+| `collect`（既にある PR。`ConfigPair`） | マージした後の設定が決まらない | PR が配布の設定を変え、マージ先に追いついていない | `release_config.release_differs` と比較の GET（`GitHub.compare_contains`） | 止める（`TrailError`） | `release-steps` の `refused`。理由に PR をマージ先に追いつかせること | 追いついた後に打ち直す |
+| `assemble`（push の前。`BaseConfig`） | マージした後の設定が決まらない | 版上げのコミットが配布の設定を変え、マージ先の先端を含まない。先端の SHA が手元に無い場合も含む | `release_config.release_differs` と手元の Git（`merge-base --is-ancestor`） | 止める（`TrailError`）。push も PR の作成もしない | `release-steps` の `refused`。理由に、版上げの元のブランチをマージ先に追いつかせること | リモートに何も残らないので、追いついた後に `assemble` を打ち直す |
+| `assemble`（PR の作成の後。`ConfigPair`） | PR の本文の資料を組めない | 照会の失敗、応答の HEAD が push した SHA と違う、push の後にマージ先が進んで先端を含まなくなった | `read_pair`・`release_config.release_differs`・`GitHub.compare_contains` | 止める。PR の本文は書かない | 照会の失敗は `release-steps` の失敗、ほかは `refused`。どちらも結果に PR 番号を返す | `assemble` は打ち直さない（リモートにリリースブランチが既にあるとして止まる）。先端を含まなくなったときは PR をマージ先に追いつかせる。その後、返った PR 番号で `materials --pr` を打って資料を作り直し、その資料で提示する |
+| `collect`（PR を作る前の集計。`BaseConfig`） | マージした後の設定が決まらない | 手元で固定した HEAD が配布の設定を変え、マージ先の先端を含まない。先端の SHA が手元に無い場合も含む | `release_config.release_differs` と手元の Git（`merge-base --is-ancestor`） | 止める（`TrailError`） | `release-steps` の `refused`。理由に、集計の元のブランチをマージ先に追いつかせること | 追いついた後に打ち直す |
 | `collect` | 比較を読めない | REST の失敗 | `compare_contains` | 呼び出し元へ返す（`GitHubError`） | `release-steps` の失敗 | 打ち直せる |
 
 ### 単体テストの観点
@@ -414,10 +424,12 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `ConfigPair` | `core/release_config.py` | 新設 | `NamedTuple(base: FileAt, head: FileAt, pull: PullState, default_branch: str, strict_protected: bool)` | 1 回の応答から取った 2 つの設定と PR の状態 |
 | `PullState` | 同上 | 新設 | `NamedTuple(number, base_ref, head_ref, head_sha, merged, in_queue, merged_at, enqueued_at: Optional[str])` | 照会で読んだ PR の状態 |
+| `BaseConfig` | 同上 | 新設 | `NamedTuple(base: FileAt, base_ref: str, tip_sha: str)` | PR を作る前の集計で読む、マージ先の設定と先端の SHA。PR がまだ無いので HEAD の設定と PR の状態を持たない |
+| `read_base` | 同上 | 新設 | `(hub: GitHub, base_ref: str) -> BaseConfig` | `branch_file_with` にマージ先の先端の oid を別名で載せ、マージ先の `.ndf/project.json` と先端の SHA を 1 回で読む |
 | `read_pair` | 同上 | 新設 | `(hub: GitHub, number: int, base_ref: str, head_sha: str) -> ConfigPair` | `branch_file_with` に HEAD の `.ndf/project.json`・PR の状態・既定のブランチ・従来の保護の `requiresStrictStatusChecks` を別名で載せて 1 回で読む。返すのは、応答の PR の状態と、その状態の `base_ref`・`head_sha` で読んだ設定の本文の組だけである |
 | `PairMoved` | 同上 | 新設 | `class PairMoved(GitHubError)` | 照会に使った `base_ref`・`head_sha` が、同じ応答の PR の状態と違った |
 | `reaches_production` | 同上 | 新設 | `(pair: ConfigPair, repo: str) -> bool` | マージ先と HEAD の両方の設定を `production_merge.judge` で判定し、どちらかが反映されるなら真 |
-| `release_differs` | 同上 | 新設 | `(pair: ConfigPair) -> bool` | 2 つの設定の `branch_strategy.release` が違うか |
+| `release_differs` | 同上 | 新設 | `(base: Mapping, head: Mapping) -> bool` | マージ先と HEAD の `branch_strategy` のセクション（検証済み）を受け、`release` が違うか。`ConfigPair` と `BaseConfig` のどちらの経路でも、呼び出し元が 2 つのセクションを組んで渡す（`collect` の箇条） |
 
 - `read_pair`
   - 副作用: GraphQL 1 回（`branch_file_with` の 1 回目の要求に収まる件数で選択を組む）
@@ -440,7 +452,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `read_pair` | `GitHub.branch_file_with` | `grep -n 'def branch_file_with' adapters/github.py` | 使う。照会を新しく書かない |
 | `reaches_production` | `production_merge.judge`・`reaches_production` | `grep -n 'def reaches_production' core/production_merge.py` | 使う。2 つの判定の論理和だけを足す |
-| `release_differs` | `branch_strategy.of_project`・`canonical_json` | `grep -n '^def ' core/branch_strategy.py` | 使う（2 つの本文を `of_project` で検証し、`release` のセクションを `canonical_json` で比べる） |
+| `release_differs` | `branch_strategy.of_project`・`load_at_commit`・`canonical_json` | `grep -n '^def ' core/branch_strategy.py` | 使う（`release` のセクションを `canonical_json` で比べる。セクションの検証は、呼び出し元が照会の本文なら `of_project`、手元のコミットなら `load_at_commit` で済ませる） |
 
 ### 単体テストの観点
 

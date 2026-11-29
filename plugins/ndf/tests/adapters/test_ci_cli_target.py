@@ -122,3 +122,94 @@ def test_neither_branch_nor_number_is_invalid(use, capsys, last_result) -> None:
     hub = use(_pull())
     assert ci_cli.main(["merge", "--base", BASE]) == causes.exit_code("invalid")
     assert last_result(capsys.readouterr().out)["cause"]["kind"] == "invalid" and hub.calls == []
+
+
+# --- #4795 の再現（Task 1）: 起票の設定（tag: null・github_release: false・cd: null・自動の届け先 2 行） ---------------
+
+# 起票者が記録した `branch_strategy.release`（要求仕様の「事象」）
+ISSUE_4795_RELEASE = {
+    "form": "package-plugin",
+    "version_store": {"kind": "none"},
+    "tag": None,
+    "github_release": False,
+    "cd": None,
+    "deliveries": [
+        {
+            "target": "main ブランチ（install.sh が取得）",
+            "kind": "auto",
+            "trigger": "main へのマージ",
+            "branch": "main",
+            "channel": "production",
+            "versioned": True,
+        },
+        {
+            "target": "GitHub Pages のインストーラ",
+            "kind": "auto",
+            "trigger": "pages.yml",
+            "branch": "main",
+            "channel": "production",
+            "versioned": False,
+        },
+    ],
+}
+# 起票者が打ったマージのコマンド（`--production-gate` は既定の stop。証跡が無ければ承認待ちの終了コード 10）
+APPROVED = ["merge", "--pr", "7", "--approved-head", merge_hub.HEAD, "--approved-base", "main"]
+
+
+def _issue_4795_hub(monkeypatch: pytest.MonkeyPatch) -> merge_hub.MergeHub:
+    """起票の設定を `main` に持ち、`main` 宛ての PR #7 を持つ偽の GitHub を `ndf ci merge` に使わせる。"""
+
+    class TrustingHub(merge_hub.MergeHub):
+        def trusts(self, authored: github.Authored) -> bool:
+            return authored.association == "OWNER"
+
+    section = {"branches": {"base": "main", "production": "main"}, "release": ISSUE_4795_RELEASE}
+    hub = TrustingHub(pulls_of={7: merge_hub.pull()}, files={"main": (merge_hub.project_text(section), "c1")})
+
+    class FakeGit:
+        def __init__(self, *_: object) -> None:
+            pass
+
+        def rev_parse(self, _rev: str) -> str:
+            return merge_hub.HEAD
+
+        def remote_repo(self) -> str:
+            return merge_hub.REPO
+
+    monkeypatch.setattr(ci_cli.git, "Git", FakeGit)
+    monkeypatch.setattr(ci_cli, "GitHub", lambda *_: hub)
+    monkeypatch.setattr(github, "client", lambda **_: None)
+    return hub
+
+
+@pytest.mark.xfail(
+    strict=True, reason="#4795 の事象 2: release-steps answer の記録を ndf ci merge が数えない（Task 4 で直し、xfail を外す）"
+)
+def test_4795_a_user_answer_of_release_steps_lets_ndf_ci_merge_merge(monkeypatch) -> None:
+    """要求仕様の再現手順 3・4: `release-steps present` → `answer --by user` の後に、`ndf ci merge` が承認待ち（10）で止まらずにマージする。"""
+    from ndf.domains.release import trail
+
+    hub = _issue_4795_hub(monkeypatch)
+    material = f"# 承認資料\n\n{trail.approval_decide.HEAD_LINE} `{merge_hub.HEAD}`\n"
+    trail.present(hub, 7, material)
+    trail.answer(hub, 7, "approved", "user", trail.Shown(merge_hub.HEAD, trail.material_digest(material)))
+    assert ci_cli.main(APPROVED) == 0
+    assert hub.merged == [7]
+
+
+def test_4795_a_design_gate_answer_by_human_lets_ndf_ci_merge_merge(monkeypatch, tmp_path) -> None:
+    """決定 4 の 1 つ目の場合: 工程の承認ゲート（設計 PR）の `--by human` の回答が書く証跡を、起票の設定でも `ndf ci merge` が数える。
+
+    今のコードで通る。設計 PR が止まった原因は工程の承認ゲートの書き込みの規則ではなく、会話だけで回答して工程の承認ゲートを
+    通らなかった場合（決定 4 の 2 つ目の場合）にある、という Task 13 の前提の確かめである。"""
+    from ndf.core import merge_approval
+    from ndf.progress import gate
+    from ndf.progress.gate import answering
+
+    hub = _issue_4795_hub(monkeypatch)
+    seen = gate.Target(merge_hub.HEAD, None, merge_hub.REPO, 7, "main", True)
+    q = gate.Question("q1", "m1", "design", "gate", "design", ("approved", "changes"), pr=7, target=seen)
+    a = gate.Answer(q.id, "approved", "設計を承認", "human", "k-design", seen=seen)
+    answering._post_trail(q, a, seen, merge_approval.USER_BY, gate.github_post(tmp_path, hub=lambda: hub))  # type: ignore[arg-type,return-value]
+    assert ci_cli.main(APPROVED) == 0
+    assert hub.merged == [7]

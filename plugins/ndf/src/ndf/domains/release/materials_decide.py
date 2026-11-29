@@ -6,7 +6,7 @@
   レーンの記録を読まない（並列リリースでも同じ値になる。#2655）。実行されなかったチェックは内訳に出す（#3169）
 - 「利用者向けの変化」はリリース対象のファイルの変化だけで決める。PR 本文の文は読まない（#2601）
 - 「指示書と設定の変化」は指示書と `.ndf/` の下の変化を並べる（C7 の変更を人が見られる。#3110）
-- 「届き方」は設定のリリースの形の行（リリースの形の表の `reach`）と、設定の届け先（`release.deliveries`）のうち
+- 「届き方」は承認の質問と同じ操作（`forms_decide.reach_line`。#4795）と、設定の届け先（`release.deliveries`）のうち
   そのチャネルの行（ストアの提出・業務文書の提出先など）を出す。バージョンを持たない保存先（`none`）では
   「バージョン」のセクションを出さない（#3615）
 """
@@ -36,7 +36,8 @@ class Facts(NamedTuple):
     changes: tuple[changes_decide.Change, ...]
     instructions: tuple[str, ...]
     head: str
-    form: forms_decide.Form
+    # 届き方の行を質問と同じ操作で組む承認の事実（#4795）。質問と同じく、リリースの PR の HEAD の設定から組む
+    approval: forms_decide.ApprovalFacts
     versioned: bool
     deliveries: tuple[forms_decide.Delivery, ...] = ()
 
@@ -107,7 +108,7 @@ def render(facts: Facts) -> str:
         f"{approval_decide.HEAD_LINE} `{facts.head}`",
         "",
         "## 届き方",
-        forms_decide.reach_line(facts.form),
+        forms_decide.reach_line(facts.approval),
         *(forms_decide.delivery_line(d) for d in facts.deliveries),
         "",
         *versions,

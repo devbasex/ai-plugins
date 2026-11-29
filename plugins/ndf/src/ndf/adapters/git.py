@@ -97,9 +97,35 @@ def remote_of(main_dir: Path) -> str:
     if not path.is_file():
         return default_remote()
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
         raise RemoteError(f"{path} を読めない: {exc}") from None
+    return _remote_in(text, str(path))
+
+
+def remote_at_commit(git: Git, commit: str) -> str:
+    """コミット `commit` に記録された `.ndf/worktree.json` の `remote`（作業中の変更を読まない）。無ければ `default_remote()`。
+
+    シンボリックリンクはリンク先を読まず、リンクの中身（パスの文字列）を JSON として読むので `RemoteError` になる。"""
+    try:
+        (blob,) = git.blobs(f"{commit}:{WORKTREE_NDF_SETTINGS}")
+    except GitError as exc:
+        raise RemoteError(f"{commit} の {WORKTREE_NDF_SETTINGS} を読めない: {exc}") from None
+    if blob is None:
+        return default_remote()
+    try:
+        text = blob.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise RemoteError(f"{commit} の {WORKTREE_NDF_SETTINGS} を読めない: {exc}") from None
+    return _remote_in(text, f"{commit}:{WORKTREE_NDF_SETTINGS}")
+
+
+def _remote_in(text: str, label: str) -> str:
+    """`.ndf/worktree.json` の中身 `text` の `remote`。キーが無ければ `default_remote()`。誤りは `RemoteError`。"""
+    try:
+        doc = json.loads(text)
+    except ValueError as exc:
+        raise RemoteError(f"{label} を読めない: {exc}") from None
     if not isinstance(doc, dict) or "remote" not in doc:
         return default_remote()
     value = doc["remote"]

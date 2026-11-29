@@ -17,6 +17,7 @@
 
 `assemble`・`materials`・`publish` は、メインディレクトリのブランチ戦略の設定（リリースの形・バージョンの保存先・名前の書式・
 リリース方式）と、メインディレクトリの `.ndf/worktree.json` の `remote`（リモート名。1 回の実行で 1 度だけ求める）で動く。
+`assemble`・`materials` はどちらもメインディレクトリの HEAD のコミットに記録されたものを読む（作業中の変更を使わない）。
 | `sync-base` | 会話のセッション | `verify.sync_base`（メインディレクトリのベースブランチをそろえる） |
 | `config-snapshot`・`config-check` | 会話のセッション | `verify.snapshot`（利用者の設定のスナップショットと比べ） |
 | `cleanup` | 会話のセッション | `cleanup.sweep`（マージしたブランチの worktree を外す） |
@@ -25,6 +26,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -99,9 +101,31 @@ def _strategy(args: argparse.Namespace) -> branch_strategy.Strategy:
     return branch_strategy.load(_main_dir(args))
 
 
+def _committed_strategy(args: argparse.Namespace) -> branch_strategy.Strategy:
+    """メインディレクトリの HEAD のコミットのブランチ戦略の設定（`assemble`・`materials` が使う）。
+
+    リリース方式・ブランチとタグの命名・バージョンの保存先は、作られる版上げの PR と承認資料を決めるので、利用者が編集中の未コミットの
+    設定を読まない。同じコミットから打てば、同じ PR と資料になる（PR 4854 の r5-5）。git の外では `--root` のファイルを読む。"""
+    common = _root_common_dir(args)
+    if common is None:
+        return branch_strategy.load(Path(args.root))
+    return branch_strategy.load_at_commit(git_mod.Git(common.parent), "HEAD")
+
+
 def _remote_name(args: argparse.Namespace) -> str:
     """メインディレクトリの設定のリモート名（#3615 の決定 9）。"""
     return git_mod.remote_of(_main_dir(args))
+
+
+def _committed_remote(args: argparse.Namespace) -> str:
+    """メインディレクトリの HEAD のコミットの `.ndf/worktree.json` のリモート名（`assemble`・`materials` が使う）。
+
+    送り先は作業中の設定でなく、同じコミットに記録した設定から決める（PR 4854 の t4731591604）。git の外では `--root` の
+    ファイルを読む。"""
+    common = _root_common_dir(args)
+    if common is None:
+        return git_mod.remote_of(Path(args.root))
+    return git_mod.remote_at_commit(git_mod.Git(common.parent), "HEAD")
 
 
 def _hub(args: argparse.Namespace, remote: str | None = None) -> GitHub:
@@ -115,8 +139,11 @@ def _target(args: argparse.Namespace, remote: str) -> assemble.Target:
 
 
 def cmd_assemble(args: argparse.Namespace) -> dict:
-    remote = _remote_name(args)
-    return assembled(assemble.assemble(Path(args.root), _hub(args, remote), _target(args, remote), _strategy(args)))
+    remote = _committed_remote(args)
+    hub = _hub(args, remote)
+    # 送る前に push の送り先が PR を作るリポジトリかを確かめる（PR 4854 の t4731591604）
+    target = dataclasses.replace(_target(args, remote), push_repo=hub.repo)
+    return assembled(assemble.assemble(Path(args.root), hub, target, _committed_strategy(args)))
 
 
 def assembled(built: assemble.Built) -> dict:
@@ -128,8 +155,8 @@ def assembled(built: assemble.Built) -> dict:
 
 
 def cmd_materials(args: argparse.Namespace) -> dict:
-    remote = _remote_name(args)
-    facts = assemble.collect(Path(args.root), _hub(args, remote), _target(args, remote), _strategy(args))
+    remote = _committed_remote(args)
+    facts = assemble.collect(Path(args.root), _hub(args, remote), _target(args, remote), _committed_strategy(args))
     text = materials_decide.render(facts)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")

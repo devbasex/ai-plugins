@@ -20,6 +20,7 @@ from ndf.adapters import publish, run_log
 from ndf.domains.docrebuild import cli, gate, gate_decide
 from ndf.domains.records import reading
 from ndf.domains.records import reading_decide as rd
+from ndf.domains.release import forms_decide
 
 REPO = "o/r"
 BRANCH = "sprint/1-x"
@@ -254,10 +255,14 @@ class World:
             args,
             hub_of=lambda repo: self.hub,
             ci_watch=self.watch,
-            form_of=lambda cwd: "mobile",
+            facts_of=lambda hub, view: (MOBILE, None),
             git_of=lambda cwd: self.git,
             runner=worker,
         )  # type: ignore[arg-type]
+
+
+# リリースのゲートが質問を組む承認の事実（手動の届け先が無いモバイルアプリ。#4795）
+MOBILE = forms_decide.ApprovalFacts(forms_decide.form_of("mobile"), "main", "main", None, False, (), ())
 
 
 def world(tmp_path: Path, docs: Optional[Mapping[str, str]] = None) -> World:
@@ -669,7 +674,8 @@ def test_release_material_route(tmp_path: Path, line_head: str, edit: Any, kind:
     assert got["status"] == "ok" and w.hub.posted == [] and w.hub.fetches == 2
     assert json.loads((w.cwd / "state" / gate.FACTS_FILE).read_text(encoding="utf-8"))["mvv_gate"] == mvv
     questions = json.loads(Path(got["outputs"]["questions"]).read_text(encoding="utf-8"))["questions"]
-    assert questions[0]["question"].endswith("アプリをストアの審査に提出してよいですか")
+    # 質問は渡した承認の事実から組む（手動の届け先が無いモバイルアプリはマージだけを問う。#4795）
+    assert questions[0]["question"].endswith("main へマージしてよいですか")
     assert reading.rows()[-1]["question_key"] == rd.question_key(questions)
 
 
@@ -809,7 +815,7 @@ def _check(w: World, material: Optional[Path] = None, gate_name: str = "design")
 def _patched(w: World, monkeypatch: pytest.MonkeyPatch) -> World:
     """check が作業場所の git とリリースの形の設定を偽物から読むようにする。"""
     monkeypatch.setattr(reading, "Git", lambda root: w.git)
-    monkeypatch.setattr(reading, "release_form", lambda root: "mobile")
+    monkeypatch.setattr(reading, "pull_release_facts", lambda hub, view: (MOBILE, None))
     return w
 
 

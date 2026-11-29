@@ -28,7 +28,8 @@ from ndf.domains.docrebuild import gate_decide as gd
 from ndf.domains.docrebuild.drive import Precondition, Stop
 from ndf.domains.records import mvv, pull_view, reading
 from ndf.domains.records.pull_view import PullView
-from ndf.domains.release import approval_decide
+from ndf.core import release_config
+from ndf.domains.release import approval_decide, forms_decide
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +49,8 @@ TARGET_NAMES = {TITLE: "題", BODY: "本文"}
 MATERIAL_SHA, MATERIAL_FILE_SHA, BODY_SHA = reading.MATERIAL_SHA, reading.MATERIAL_FILE_SHA, reading.BODY_SHA
 
 HubOf = Callable[[str], GitHub]
+# PR の承認の事実と、それを読んだ設定の照会の応答（リリースのゲートだけが呼ぶ。読めなければ `Precondition`。#4795）
+FactsOf = Callable[[GitHub, PullView], tuple[Optional[forms_decide.ApprovalFacts], Optional[release_config.ConfigPair]]]
 CiWatch = Callable[[int, Path], Mapping[str, Any]]
 
 
@@ -342,11 +345,13 @@ def doc_file(run: Run, path: str) -> Path:
     return run.args.cwd / path
 
 
-def plan_reads(run: Run, rows: Sequence[Mapping[str, Any]], form: Optional[str]) -> Plan:
-    """読ませるもの・差分のファイル・直してよいファイルを決める（設計書の「読ませるものの決め方」）。"""
+def plan_reads(run: Run, rows: Sequence[Mapping[str, Any]], facts: Optional[forms_decide.ApprovalFacts]) -> Plan:
+    """読ませるもの・差分のファイル・直してよいファイルを決める（設計書の「読ませるものの決め方」）。
+
+    リリースの質問は、設定の承認の事実 `facts` から組む（#4795。設計ゲートは None）。"""
     args, pr = run.args, run.pr
     try:
-        questions = reading.gate_questions(args.gate, pr.number, pr.title, form)
+        questions = reading.gate_questions(args.gate, pr.number, pr.title, facts)
     except reading.FormMissing as exc:
         raise Precondition(str(exc)) from None
     _put_file(run.state(QUESTIONS_FILE), json.dumps({"questions": questions}, ensure_ascii=False, indent=2) + "\n")
@@ -649,11 +654,13 @@ def drive_gate(
     *,
     hub_of: HubOf,
     ci_watch: CiWatch,
-    form_of: Callable[[Path], Optional[str]],
+    facts_of: FactsOf,
     git_of: Callable[[Path], git.Git] = git.Git,
     runner: drive.Runner = drive._run,
 ) -> dict[str, Any]:
-    """設計書の「処理の流れ」の手順 1〜9 を順に呼び、結果 JSON を返す。"""
+    """設計書の「処理の流れ」の手順 1〜9 を順に呼び、結果 JSON を返す。
+
+    リリースのゲートだけ、PR のマージ先と HEAD の設定を 1 回の照会で読み（`facts_of`）、HEAD の設定から質問を組む（#4795）。"""
     g = git_of(args.cwd)
     try:
         remote = g.remote()
@@ -664,7 +671,8 @@ def drive_gate(
         if again is not None:
             return again
         same_tree(run)
-        plan = plan_reads(run, reading.doc_rows(), form_of(args.cwd) if args.gate == RELEASE else None)
+        facts = facts_of(run.hub, run.pr)[0] if args.gate == RELEASE else None
+        plan = plan_reads(run, reading.doc_rows(), facts)
         log.info("承認の前の確認で読ませるものを決めた", extra={"head": run.pr.head_sha, "targets": len(plan.targets)})
         found: dict[str, Mapping[str, Any]] = {}
         if plan.targets:
