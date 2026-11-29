@@ -44,7 +44,7 @@ graph TD
 
 変更の位置は、図の左の点線（conductor が表を読んで手で起動する経路）と、`ndf lanes init`・`start` が読む入力である。設計に要る今の構造は次のとおりである。
 
-**`実行計画` はコードから読まれていなかった。** メインディレクトリの `issues/execution-plan-<キー>.md` に置く Markdown の表だった。行は、バンドルごとの設計の行と実装の行だった（[execution-plan.md](../plugins/ndf/skills/issue-plan-strategy/references/execution-plan.md)）。conductor が工程の終わりごとに表を読み、依存の済んだ行を手で起動していた。表は行のほかに、次の 2 つの表と、閉じるときの手順を持っていた。
+**`実行計画` はコードから読まれていなかった。** メインディレクトリの `issues/execution-plan-<キー>.md` に置く Markdown の表だった。行は、バンドルごとの設計の行と実装の行だった（`execution-plan.md`。この変更で [sprint-plan.md](../plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md) へ置き換えた）。conductor が工程の終わりごとに表を読み、依存の済んだ行を手で起動していた。表は行のほかに、次の 2 つの表と、閉じるときの手順を持っていた。
 
 | 表・手順 | 何を書くか |
 | --- | --- |
