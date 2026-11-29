@@ -205,6 +205,8 @@ def test_assign_idle_adds_the_head_as_a_lane_after_the_unfinished_lanes(opened, 
     assert list(view.lanes["i5"].touches) == []
     assert list(view.lanes["i5"].after) == ["b"]
     assert [set(r.issues()) for r in rows["i5"]] == [{5}] and rows["i5"][0].input["kind"] == "sprint"
+    # 足したレーンは次の読み直しで、after の b が終わっていなくても行を始める起動になる（スプリントの行は設計から流れる。#4050 の決定 2）
+    assert ("i5", "r1") in lane.wakeable_lanes(view, rows)
     # 一覧から外れ、同じ手を打ち直しても 2 本目を足さない
     assert [i.issue for i in idle.current(view, rows)] == [6]
     assert run.assign_idle(_assign_spec(progress_url, root, pid), 5, seq, seq, []) == {"ok": False, "stale": True}
