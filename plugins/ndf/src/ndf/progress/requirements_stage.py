@@ -213,7 +213,7 @@ class MoveStopped(Exception):
 
 
 class _Halt(Exception):
-    """書いた後（順 5・6）に、記録と照らして止まる理由。`_run_from` が本文の場所を照らして `MoveStopped` にする。"""
+    """書いた後（順 5・6）に、記録と照らして止まるときの停止理由。`_run_from` が本文の場所を照らして `MoveStopped` にする。"""
 
 
 class MoveInvalid(Exception):
