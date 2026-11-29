@@ -17,7 +17,7 @@
 | 開始時の記録 | — | スプリントの目録（`sprint.json`）の `ブランチ運用` に、スプリントを始めたときに書いたブランチ運用の設定の値。スプリントの後の工程はこれを読み、設定を読み直さない | — | — | `docs/specifications/ndf-branch-flow-declaration.md` |
 | 文書の Pull Request のマージ先 | — | 設計 PR と確定仕様化の PR のマージ先。ベースブランチかスプリントブランチで、ブランチ運用の設定が決める | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | リリースの単位 | — | 選んで集めるリリース方式で、リリースが選ぶ 1 つのブランチ。本番チャネルに含まれていないコミットを持つスプリントブランチ | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
-| レビューの単位 | — | 1 本の PR にまとめ、1 回のコードレビューを掛ける変更のまとまり。実装計画の欄が決め、実行計画の実装の行 1 つ・実装のプラン 1 本・単位の PR 1 本になる（旧い意味の PR の種類ごとのレビューの組は #3881 が扱う） | — | — | `docs/specifications/ndf-review-units-and-refactoring-timing.md` |
+| レビューの単位 | — | 1 本の PR にまとめ、1 回のコードレビューを掛ける変更のまとまり。実装計画の欄が決め、実装のプラン 1 本・単位の PR 1 本になる。スプリント実行計画はスプリントの単位で作業を並べ、レビューの単位はスプリントの中の実装計画が決める（旧い意味の PR の種類ごとのレビューの組は #3881 が扱う） | — | — | `docs/specifications/ndf-review-units-and-refactoring-timing.md` |
 | 単位の PR | — | レビューの単位 1 つを載せ、スプリントブランチへ出す PR。実装のプランがこの PR に cross-review を収束まで掛ける | — | — | `docs/specifications/ndf-review-units-and-refactoring-timing.md` |
 | 単位のファイル | — | 実装計画と組の JSON ファイル。タスクとレビューの単位の SSOT で、実装計画の単位の表はここから作る | — | — | `docs/specifications/ndf-review-units-file-and-design-gate.md` |
 | 実行順 | — | レビューの単位の依存の深さを表す番号。先に要る単位の実行順の最大に 1 を足した値である。単位は、先に要る単位をすべてマージしたら始める | — | — | `docs/specifications/ndf-review-units-file-and-design-gate.md` |
