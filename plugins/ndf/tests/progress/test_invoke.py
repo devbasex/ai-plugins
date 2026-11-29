@@ -16,6 +16,7 @@ from ndf import cli
 from ndf.adapters import github
 from ndf.contracts import result
 from ndf.core import route
+from ndf.core.route import launch_scripts
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import records as plan_records
@@ -443,7 +444,7 @@ def test_impl_review_starts_from_the_remote_base_like_the_single_route(tmp_path,
     monkeypatch.setitem(PROJECT, "workflow", {"launch": {"rebuild": held["launch"]["rebuild"]}})
     plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, "impl")
     review = next(s for s in plan["steps"] if s["id"] == "review")
-    assert review["run"][8:] == route.review_launch("impl", "sprint/s1", "origin/develop")
+    assert review["run"][8:] == launch_scripts.review_launch("impl", "sprint/s1", "origin/develop")
 
 
 # 打つ時点にブランチの PR の番号を読み、--pr に足して打つシェルの文
@@ -478,7 +479,7 @@ def test_current_code_review_stage_without_gathered_reviews_from_the_base_branch
     repo = _sprint_repo(tmp_path)
     plan = _code_review_plan(tmp_path, monkeypatch, repo, {"issues": [1], "worktree": str(repo), "branch": "sprint/s1", "mode": "standard"})
     review = next(s for s in plan["steps"] if s["id"] == "review")
-    assert review["run"] == route.review_launch("cross-review", "sprint/s1", "develop")
+    assert review["run"] == launch_scripts.review_launch("cross-review", "sprint/s1", "develop")
 
 
 def _gathered_repo(tmp_path: Path, project: dict | None = None) -> tuple[Path, str]:
@@ -508,7 +509,7 @@ def test_code_review_with_gathered_reviews_from_the_gathered_commit(tmp_path, mo
     repo, gathered = _gathered_repo(tmp_path)
     plan = _code_review_plan(tmp_path, monkeypatch, repo, _seam_context(repo, gathered))
     review = next(s for s in plan["steps"] if s["id"] == "review")
-    assert review["run"] == route.review_launch("cross-review", "sprint/s1", gathered)
+    assert review["run"] == launch_scripts.review_launch("cross-review", "sprint/s1", gathered)
 
 
 def test_code_review_with_gathered_appends_the_base_to_the_launch_of_the_ndf_settings(tmp_path, monkeypatch):

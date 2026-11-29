@@ -17,7 +17,8 @@ import sprint_fixture
 
 from ndf.adapters import git, github, github_pulls
 from ndf.contracts import result
-from ndf.core import durable, route
+from ndf.core import durable
+from ndf.core.route import launch_scripts
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import runner as plan_runner
 from ndf.core.plan.review_units_decide import unit_key
@@ -224,7 +225,7 @@ def test_units_run_in_order_on_their_own_branches_and_each_is_cut_after_the_prev
     steps = [s["id"] for s in first.template.plan["steps"]]
     assert "done-check" not in steps
     assert next(s for s in first.template.plan["steps"] if s["id"] == "ci")["run"][-2:] == ["--repo", "o/r"]
-    assert first.overrides["review"][:5] == ["sh", "-c", route.UNIT_REVIEW, "o/r", "{state_dir}"]
+    assert first.overrides["review"][:5] == ["sh", "-c", launch_scripts.UNIT_REVIEW, "o/r", "{state_dir}"]
     assert first.env_extra == {"GH_REPO": "o/r", "NDF_UNIT_FILE": first.overrides["unit_file"]}
     assert "Task 1" in Path(first.overrides["unit_file"]).read_text(encoding="utf-8") and round_dir.name == "1"
     # 補った単位は単位の指示を持たず、課題の全条件を確かめる

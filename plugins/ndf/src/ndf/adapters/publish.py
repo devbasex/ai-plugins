@@ -24,7 +24,8 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 from ndf.adapters import run_log
-from ndf.adapters.github import PUBLIC, UNKNOWN, GitHub, same_repo
+from ndf.adapters.github import GitHub, same_repo
+from ndf.adapters.github_queries import PUBLIC, UNKNOWN
 
 # 落とした所の固定の文
 PRIVATE_REF_TEXT = "（非公開のリポジトリへの参照）"

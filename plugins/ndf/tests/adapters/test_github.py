@@ -15,7 +15,7 @@ import pytest
 from githubkit.exception import RateLimitExceeded, RequestFailed
 from githubkit.response import Response
 
-from ndf.adapters import git, github, github_merge
+from ndf.adapters import git, github, github_merge, github_queries
 
 from ._github_helpers import RouteServer, graphql_pull_node, hub, pull_json
 
@@ -640,7 +640,7 @@ def test_visibilities_read_every_repo_in_one_query_and_unknown_is_not_public() -
 
     hub, queries = _hub_graphql(answer)
     got = hub.visibilities(["a/pub", "b/priv", "c/gone"])
-    assert got == {"a/pub": "PUBLIC", "b/priv": "PRIVATE", "c/gone": github.UNKNOWN}
+    assert got == {"a/pub": "PUBLIC", "b/priv": "PRIVATE", "c/gone": github_queries.UNKNOWN}
     assert len(queries) == 1
 
 

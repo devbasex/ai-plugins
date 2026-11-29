@@ -9,7 +9,9 @@ import subprocess
 
 import pytest
 
+from ndf.contracts.exit_codes import OK
 from ndf.core import route
+from ndf.core.route import launch_scripts
 from ndf.core.plan import assemble_decide, model
 from ndf.progress import definition
 
@@ -214,8 +216,8 @@ def test_impl_acceptance_defaults_to_the_issue():
 def test_refactor_launch_wraps_the_refactor_run_with_the_branch_and_the_base():
     # #3908 の決定 7: 設定が無いときの {{refactor}}。PR の番号と触るファイルは打つ時点に読むので、包みの位置引数に
     # ブランチ（$0）と起点（$1）を渡し、$2 以降を ndf refactor run の argv にする
-    got = route.refactor_launch("sprint/s1", "origin/develop", ["--required", "test", "lint"])
-    assert got[:5] == ["bash", "-c", route.REFACTOR_WITH_PR, "sprint/s1", "origin/develop"]
+    got = launch_scripts.refactor_launch("sprint/s1", "origin/develop", ["--required", "test", "lint"])
+    assert got[:5] == ["bash", "-c", launch_scripts.REFACTOR_WITH_PR, "sprint/s1", "origin/develop"]
     assert got[5:] == ["ndf", "refactor", "run", "--branch", "sprint/s1", "--base", "origin/develop", "--required", "test", "lint"]
 
 
@@ -243,7 +245,7 @@ def _run_refactor_wrap(tmp_path, gh_body: str) -> list[str]:
     (repo / "a.py").write_text("x = 1\n", encoding="utf-8")
     git("add", "a.py")
     git("commit", "-q", "-m", "add")
-    argv = route.refactor_launch("sprint/s1", "start", ["--required", "test"])
+    argv = launch_scripts.refactor_launch("sprint/s1", "start", ["--required", "test"])
     argv[argv.index("ndf")] = str(entry)
     args = tmp_path / "args"
     env = {**os.environ, "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}", "ARGS_FILE": str(args)}
@@ -299,6 +301,8 @@ def test_document_reviews_use_the_plan_with_the_design_check():
     for mode in ("standard", "legacy-refactor"):
         assert plans(mode) == {"design": "document-review", "docs": "design-pr-review", "code": "cross-review"}
     assert not any("design-check" in str(s) for s in found["cross-review"].plan["steps"])
+    docs = route.render(found["design-pr-review"], values("design_pr_review"))
+    assert "design-check" in [s.id for s in model.parse(docs).steps]
 
 
 def test_rendered_returns_the_same_plan_and_the_kinds_from_one_expansion():
@@ -432,7 +436,7 @@ def test_impl_conflict_check_and_ci_stop_without_a_pr_number(tmp_path, step_id, 
 
 
 def test_impl_default_review_reads_the_saved_pr_number(tmp_path):
-    got = route.review_launch("impl", "u1", "origin/develop")
+    got = launch_scripts.review_launch("impl", "u1", "origin/develop")
     assert "u1" not in got and "{state_dir}/pr-number" in got
     state = _state(tmp_path, "12")
     argv = assemble_decide.fill([*got[:4], "echo", "run"], {"state_dir": str(state)})
@@ -503,7 +507,7 @@ def _run_unit_review(tmp_path, monkeypatch, *, wrote: str, code: int = 0, number
     state = _state(tmp_path, number)
     for name, value in (("ARGS_FILE", str(tmp_path / "review-args")), ("WROTE", wrote), ("CODE", str(code))):
         monkeypatch.setenv(name, value)
-    argv = [*route.unit_review_launch("o/r", [str(_fake_review(tmp_path))]), *extra]
+    argv = [*launch_scripts.unit_review_launch("o/r", [str(_fake_review(tmp_path))]), *extra]
     argv += ["--reviewed-out", str(state / "reviewed-head")]
     return subprocess.run(assemble_decide.fill(argv, {"state_dir": str(state)}), capture_output=True, text=True, check=False), state
 
@@ -548,7 +552,7 @@ def test_unit_review_does_not_launch_without_a_pr_number(tmp_path, monkeypatch, 
 @pytest.mark.parametrize("step_id", ["review", "review-delta"])
 def test_impl_review_steps_with_the_unit_launch_stop_on_another_pr(tmp_path, monkeypatch, step_id):
     """初回と差分のレビューのステップに単位の起動を入れても、後ろに足した引数が届き、違う PR を読めば止まる。"""
-    review = route.unit_review_launch("o/r", [str(_fake_review(tmp_path))])
+    review = launch_scripts.unit_review_launch("o/r", [str(_fake_review(tmp_path))])
     step = step_of(plan_of("implement", review=review), step_id)
     state = _state(tmp_path, "12")
     (state / "reviewed-head").write_text("abc\n", encoding="utf-8")
@@ -563,12 +567,28 @@ def test_impl_review_steps_with_the_unit_launch_stop_on_another_pr(tmp_path, mon
     assert "--reviewed-out" in (tmp_path / "review-args").read_text(encoding="utf-8").splitlines()
 
 
-def test_design_pr_review_pushes_after_an_incomplete_review():
+def test_design_pr_review_checks_the_design_and_pushes_after_an_incomplete_review():
     plan = plan_of("design_pr_review", review=["review"])
 
     visited, _ = walk(plan, {"review": [stopped("incomplete")]})
 
-    assert visited == ["review", "push"]
+    assert visited == ["review", "design-check", "push"]
+
+
+def test_design_pr_review_fixes_a_failed_design_check_and_reviews_the_fixed_version_on_the_pr_base():
+    """main の #2912 と #3702: 設計 PR のレビューも、落ちた設計の検査を worker が直し、直したバージョンを同じ起動でレビューし直す。"""
+    plan = plan_of("design_pr_review", review=["review"], base="sprint/s1")
+    by_id = {s["id"]: s for s in plan["steps"]}
+
+    visited, state = walk(plan, {"design-check": [stopped("check_failed")]})
+
+    assert visited == [
+        "review", "design-check", "design-check-repeat", "design-check-fix", "review-fixed", "design-check", "push",
+    ]  # fmt: skip
+    assert state.status == OK
+    assert by_id["review-fixed"]["run"] == by_id["review"]["run"]
+    check = by_id["design-check"]["run"]
+    assert check[check.index("--base") + 1] == "sprint/s1"
 
 
 def test_a_single_design_pr_review_hands_no_findings_file():
@@ -582,6 +602,6 @@ def test_a_single_design_pr_review_hands_no_findings_file():
 
 @pytest.mark.parametrize(("name", "purpose"), [("design", "design"), ("design-pr-review", "design"), ("impl", "code")])
 def test_review_command_picks_the_purpose_of_the_template(name, purpose):
-    argv = route.review_command(name, "main")
+    argv = launch_scripts.review_command(name, "main")
 
     assert argv[argv.index("--purpose") + 1] == purpose

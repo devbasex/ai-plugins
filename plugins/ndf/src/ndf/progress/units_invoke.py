@@ -35,6 +35,7 @@ from ndf.adapters.git import HEADS, Git, mask_urls
 from ndf.cli import ndf_command
 from ndf.contracts import facts, named_cap, result, worker_paths
 from ndf.core import branch_strategy, json_pointer, route
+from ndf.core.route import launch_scripts
 from ndf.core.issue_docs import plan_issues
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import inputs_decide, units_files
@@ -57,7 +58,7 @@ UNIT_HASH_CHARS = 8
 # 承認した文書を送るコミットの記録（ステートマシンの作業の保存先。`{"record_head", "commit"}`）
 DESIGN_SYNC_FILE = "design-sync.json"
 # 単位の回の保存先の、PR の番号（`impl` の `pr` のステップが書く）と単位の範囲の指示（`unit_run` が書く）のファイル
-PR_NUMBER_FILE = Path(route.PR_NUMBER_FILE).name
+PR_NUMBER_FILE = Path(launch_scripts.PR_NUMBER_FILE).name
 UNIT_FILE = "unit.md"
 # 単位の PR で待つチェックが空のとき、`impl` から外すステップ（`ci` と、その失敗からしか行かないもの。#4369 の決定 13）
 CI_STEPS = ("ci", "repeat-check", "ci-fix", "ci-local", "push-fixed")
@@ -553,7 +554,7 @@ def _review_command(project: Mapping[str, Any], base: str) -> tuple[str, ...]:
     held = launch["review"] if "review" in launch else None
     if isinstance(held, list) and held and all(isinstance(a, str) and a for a in held):
         return tuple(held)
-    return tuple(route.review_command("impl", base))
+    return tuple(launch_scripts.review_command("impl", base))
 
 
 def _watching(ctx: Context, ports: Ports, hub: github.GitHub) -> units_queue.Watching:
@@ -805,7 +806,7 @@ def unit_run(ctx: Context, unit: Unit, worktree: Path, round_dir: Path, start: O
         "base": ctx.branch,
         "remote": ctx.remote,
         "acceptance": acceptance_args(unit),
-        "review": route.unit_review_launch(ctx.repo, ctx.review),
+        "review": launch_scripts.unit_review_launch(ctx.repo, ctx.review),
         "unit_file": unit_file,
     }
     drop = ["done-check"]

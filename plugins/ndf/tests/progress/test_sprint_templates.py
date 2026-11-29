@@ -19,6 +19,7 @@ import strategy_fixture
 
 from ndf.contracts import result, worker_kinds
 from ndf.core import durable, loop, route, worker_outcome
+from ndf.core.route import launch_scripts
 from ndf.core.plan import records, runner, steps, transition_decide
 from ndf.progress import command, definition, gate, invoke, issue_values, run, store
 
@@ -393,7 +394,7 @@ def test_design_pr_review_launches_the_default_review_with_the_design_purpose(pl
     review = _rendered(run_, planned, tmp_path)["review"]["run"]
     assert review[review.index("--purpose") + 1] == "design"
     # ブランチ名でなく、決まった番号の PR を読む
-    assert review[2:4] == [route.REVIEW_WITH_PR_URL, "12"]
+    assert review[2:4] == [launch_scripts.REVIEW_WITH_PR_URL, "12"]
     assert review[-3:] == ["--follow-base", "--findings", "{state_dir}/findings.json"]
 
 

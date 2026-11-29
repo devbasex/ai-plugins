@@ -23,7 +23,7 @@
 
 工程の入力に無い差し込みは、値の性質ごとの出所（`FILL_SOURCES`）から埋める（#3092）。課題の題と本文は課題から写し、
 テストのコマンド・必須のチェック・レビューと組み直しとリファクタリングの起動は `.ndf/project.json` の設定から読み（レビューは設定が
-無ければ `ndf cross-review run` を、打つ時点の PR の番号で組む。`route.review_launch`）、worker と承認ゲートの
+無ければ `ndf cross-review run` を、打つ時点の PR の番号で組む。`launch_scripts.review_launch`）、worker と承認ゲートの
 起動は `params.json` の既定を使う。どこからも決まらない差し込みは、名前と出所を挙げて invalid で止める。
 """
 
@@ -52,6 +52,7 @@ from ndf.contracts.worker_kinds import (
     write_values,
 )
 from ndf.core import durable, production_merge, route
+from ndf.core.route import launch_scripts
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import runner as plan_runner
@@ -401,9 +402,11 @@ def _fill_refs(t: route.Template, values: Mapping[str, route.Value], run: StageR
     return {"refs": issues} if issues else {}
 
 
-# 課題を読んだ後に決まりうる差し込み（課題の出所と、`route.launched` が補う `review`・`acceptance`、課題の後に GitHub に問う
-# `merge_method`）
-AFTER_ISSUE = frozenset({*(n for n, s in FILL_SOURCES.items() if s == FROM_ISSUE), "review", "merge_method", *route.LAUNCH_SOURCES})
+# 課題を読んだ後に決まりうる差し込み（課題の出所と、`route.launched` が補う `review`・`acceptance`・設計 PR のレビューの
+# `base`（`route.REVIEW_FILLED`）、課題の後に GitHub に問う `merge_method`）
+AFTER_ISSUE = frozenset(
+    {*(n for n, s in FILL_SOURCES.items() if s == FROM_ISSUE), "merge_method", *route.LAUNCH_SOURCES, *route.REVIEW_FILLED}
+)
 
 
 def _require_before_issue(name: str, names: Sequence[str], values: Mapping[str, route.Value]) -> None:
@@ -431,7 +434,7 @@ def _fill_review(
         return {}
     _, _, gathered = unreviewed_range(run.inputs, cwd)
     if by_default and isinstance(branch, str):
-        return {"review": route.review_launch(t.name, branch, gathered)}
+        return {"review": launch_scripts.review_launch(t.name, branch, gathered)}
     return {"review": [*review, "--base", gathered]}
 
 
@@ -626,7 +629,7 @@ def _before_pr_number(work_dir: Path, record: Mapping[str, Any], start: str) -> 
     読めずに止まり続ける。`pr` のステップは開いた PR を探して番号を書き、続くステップを順に流す（#4369）。
     """
     impl = "name" in record and str(record["name"]).startswith(IMPL_PLAN_PREFIX)
-    saved = Path(route.PR_NUMBER_FILE.replace("{state_dir}", str(work_dir)))
+    saved = Path(launch_scripts.PR_NUMBER_FILE.replace("{state_dir}", str(work_dir)))
     if not impl or saved.is_file():
         return start
     plan = route.expanded(route.templates()["impl"])
