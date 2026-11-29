@@ -11,9 +11,11 @@ import pytest
 
 from ndf.adapters.github import Authored, GitHubError
 from ndf.contracts import result
+from ndf.core import issue_body
 from ndf.core.plan import inputs_decide as inputs
 from ndf.core.requirements_decide import Doc, parse_doc
 from ndf.domains.loop import acceptance_decide as acc
+from ndf.domains.loop import acceptance_release
 from ndf.domains.loop import cli as loop_cli
 from ndf.domains.records import requirements_cmd
 from ndf.domains.release import acceptance_record
@@ -208,10 +210,29 @@ class _PruneHub(_Hub):
         return {"visibility": "private", "private": True}
 
 
+class _FakeGit:
+    """git を起動しない `git.Git` の代わり。作業場所の根・共通ディレクトリは渡した場所、リポジトリは o/r。"""
+
+    def __init__(self, cwd: Any) -> None:
+        self.cwd = Path(cwd)
+
+    def toplevel(self) -> Path:
+        return self.cwd
+
+    def common_dir(self) -> Path:
+        return self.cwd / ".git"
+
+    def remote(self) -> str:
+        return "origin"
+
+    def remote_repo(self, remote: str | None = None) -> str:
+        return "o/r"
+
+
 @pytest.fixture
 def prune(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, last_result) -> Callable[..., dict]:
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    subprocess.run(["git", "-C", str(tmp_path), "remote", "add", "origin", "https://github.com/o/r.git"], check=True)
+    monkeypatch.setattr(acceptance_release.git, "Git", _FakeGit)
+    monkeypatch.setattr(issue_body, "Git", _FakeGit)
     hub = _PruneHub(_map())
     monkeypatch.setattr(requirements_cmd, "hub_of", lambda repo: hub)
 

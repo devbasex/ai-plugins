@@ -3,23 +3,30 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 
-import git_sandbox
 import pytest
 
 from ndf import cli
+from ndf.adapters import git
 from ndf.contracts import result
+from ndf.core import durable
 from ndf.progress import command, model, store
 
 
 @pytest.fixture
-def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    git_sandbox.isolate_git(tmp_path, monkeypatch)
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """git を起動しない作業ディレクトリ（`git init` しない）。リポジトリの根・保存先・リポジトリの識別を固定の値にする。"""
     root = tmp_path / "r"
-    git_sandbox.sh(tmp_path, "init", "-q", str(root))
+    root.mkdir()
+    saved = tmp_path / "store"
+    monkeypatch.setattr(git.Git, "toplevel", lambda self: root)
+    monkeypatch.setattr(command, "store_root_of", lambda _cwd: saved)
+    monkeypatch.setattr(command, "repo_id", lambda _cwd, _root: "https://example.invalid/o/r")
     monkeypatch.chdir(root)
-    return root
+    yield root
+    durable.release_store(saved)
 
 
 def _machine(repo: Path, capsys: pytest.CaptureFixture[str], name: str, skip_deploy: bool = False) -> str:
