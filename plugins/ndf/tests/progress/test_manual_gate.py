@@ -8,7 +8,7 @@ from __future__ import annotations
 import importlib.util
 import json
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -882,20 +882,30 @@ def test_a_resend_stops_when_the_rejecting_account_permission_cannot_be_read(rep
     assert merge_approval.merge_judgment(merge_approval.merge_rows(env.hub, DESIGN_PR, env.hub.viewer()), target) is None
 
 
-def test_a_resend_with_the_trail_already_posted_needs_no_permission_read(repo, st, env, capsys):
-    """同じ承認の証跡が PR に投稿済みなら、承認の後の却下の書き手の権限を読めなくても、投稿が要らないので断らずに済ませる。"""
-    tid = _held_design(st, capsys, repo, env)
-    _answer(st, tid, repo, env, _next(st, tid, repo, env), post=lambda row, resend=None: True)
-    at = [ev for ev in run.read(st, tid).events if ev.draft.kind == run.ANSWERED][-1].at
-    write = answering.github_post(repo, hub=lambda: env.hub)
-    _resend_recorded_approval(st, tid, repo, env, write)
-    env.hub.comments_of[DESIGN_PR].append(_user_rejection(env, env.hub.account_id + 1, at + timedelta(minutes=1), "MEMBER"))
-    env.hub.permissions_unreadable = True
-    before = len(env.hub.comments_of[DESIGN_PR])
+def test_a_resend_with_the_trail_already_posted_still_stops_on_an_unreadable_rejection():
+    """同じ承認の証跡が PR に投稿済みでも、承認の後の却下の書き手の権限を読めなければ送り直しを成功させない。
+    `ndf ci merge` は別のアカウントの却下を数えないので、成功させると手順書が投稿済みの古い承認でマージへ進む。"""
+    hub = merge_hub.MergeHub(permissions_unreadable=True)
+    target = merge_approval.MergeTarget(merge_hub.REPO, 7, "main", merge_hub.HEAD)
+    answered = datetime(2026, 11, 29, 9, 0, 0, 500000, tzinfo=timezone.utc)
+    approval = merge_approval.MergeRow("approved", "user", target, True, "gate-1")
+    rejection = merge_approval.MergeRow("rejected", "user", target, True, "ci-answer")
+    hub.comments_of[7] = [
+        Authored("octocat", "OWNER", merge_approval.render_merge_row(approval), author_id=hub.account_id, created=answered),
+        Authored(
+            "someone",
+            "MEMBER",
+            merge_approval.render_merge_row(rejection),
+            author_id=hub.account_id + 1,
+            created=answered + timedelta(minutes=1),
+        ),
+    ]
 
-    _resend_recorded_approval(st, tid, repo, env, write)
+    with pytest.raises(merge_approval.WriterPermissionUnknown):
+        merge_approval.write_merge_row(hub, approval, hub.viewer(), latest_only=False, answered_at=answered)
 
-    assert len(env.hub.comments_of[DESIGN_PR]) == before
+    assert len(hub.comments_of[7]) == 2
+    assert "permission" in hub.calls
 
 
 def test_a_resend_yields_to_a_rejection_in_the_same_second_as_the_approval(repo, st, env, capsys):
