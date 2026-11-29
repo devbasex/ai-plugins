@@ -169,6 +169,9 @@ def _failed(args: tuple[str, ...], returncode: int, stderr: str) -> GitError:
     return GitError(mask_urls(f"git {' '.join(args)} が失敗（終了コード {returncode}）: {stderr.strip()}"))
 
 
+# `_Worker` が使うスレッドの型（テストでは起動と開始の完了を差し替える）
+_Thread = threading.Thread
+
 # `_batch_entry` が、git の出力が途中で終わったときに返す印
 _ENDED: Any = object()
 
@@ -195,14 +198,17 @@ class _Worker:
     `threading.Thread.start` は、スレッドを起動した後にも開始の完了を待つ。その待ちで中断されると、スレッドがこれから動くか
     どうかも、`join` できるかどうかも呼び出し側から分からない（開始の完了の前の `join` は `RuntimeError`）。そこで、処理を
     始めるか取り消すかを同じロックで決め、処理の終わりは `join` でなく自前の印で待つ。
+
+    処理を終えたときと取り消したときは `_target` への参照を外す（`_Batch._collect` などの束縛メソッドが持ち主を指したままの
+    循環で、蓄えた出力が循環の回収まで残らないように）。
     """
 
     def __init__(self, target: Callable[[], None]) -> None:
-        self._target = target
+        self._target: Optional[Callable[[], None]] = target
         self._lock = threading.Lock()
         self._state = "new"
         self._done = threading.Event()
-        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread = _Thread(target=self._run, daemon=True)
 
     def start(self) -> None:
         self._thread.start()
@@ -212,9 +218,12 @@ class _Worker:
             if self._state == "cancelled":
                 return
             self._state = "running"
+            target = self._target
         try:
-            self._target()
+            assert target is not None
+            target()
         finally:
+            self._target = None
             self._done.set()
 
     def wait(self) -> None:
@@ -226,6 +235,7 @@ class _Worker:
         with self._lock:
             if self._state == "new":
                 self._state = "cancelled"
+                self._target = None
                 return
         self._done.wait()
 
@@ -310,6 +320,10 @@ class _Batch:
             writer.stop()
         self.ended = self.proc.wait()
         self.drain.stop()
+        self._close_pipes()
+
+    def _close_pipes(self) -> None:
+        """パイプをすべて閉じる（`Popen` の循環の回収を待たずに FD を返す）。閉じるときの誤りは送らない。"""
         for stream in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
             try:
                 if stream is not None:
@@ -320,7 +334,8 @@ class _Batch:
     def _finish(self) -> int:
         """入力を閉じて、残りの出力を捨てて git の終わりを待ち、終了コードを返す。2 回目からは同じ値を返す。
 
-        標準エラーは読み続けるだけで、復号は誤りを作るとき（`_stderr`）に行う。
+        標準エラーは読み続けるだけで、復号は誤りを作るとき（`_stderr`）に行う。git と標準エラーの読み出しが終わったら、
+        パイプをすべて閉じる。
         """
         if self.ended is not None:
             return self.ended
@@ -333,6 +348,7 @@ class _Batch:
         self.proc.stdout.read()
         self.ended = self.proc.wait()
         self.drain.wait()
+        self._close_pipes()
         return self.ended
 
     def _stderr(self) -> str:
