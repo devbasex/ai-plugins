@@ -141,8 +141,7 @@ def _judged_target_moved(d: Hands, v: View, m: Move, draft: model.EventDraft) ->
     if not got.differences:
         return False
     why = "MVV 判定の対象が今と違うので、人へ問う: " + " / ".join(got.differences)
-    wait = {"step": m.step.id, "status": "waiting", "report": None, "generation": m.progress.generation, "reason": why}
-    if _write_after_answers(d, v, model.EventDraft(STEP_EVENT, ACTOR, m.stage.name, payload=wait, rev=v.rev)):
+    if _write_after_answers(d, v, _waiting_draft(v, m, why)):
         d.warn(why)
     return True
 
@@ -184,12 +183,18 @@ def _back_to_waiting(d: Hands, v: View, m: Move, why: str, withheld: Optional[ap
     """工程の承認を取り消して、承認ゲートを待ちへ戻す。呼び手は回答と共有する排他を持つ。
 
     証跡を書かなかった（`withheld`）なら、その PR は載っている承認だけを取り消す。"""
-    assert m.stage is not None and m.step is not None and m.progress is not None
-    wait = {"step": m.step.id, "status": "waiting", "report": None, "generation": m.progress.generation, "reason": why}
+    assert m.stage is not None
     revocations = approval_decide.stage_revocations(v, m.stage.name)
     d.env.revoke(revocations if withheld is None else approval_decide.only_posted(revocations, withheld))
-    d.write(model.EventDraft(STEP_EVENT, ACTOR, m.stage.name, payload=wait, rev=v.rev))
+    d.write(_waiting_draft(v, m, why))
     d.warn(why)
+
+
+def _waiting_draft(v: View, m: Move, why: str) -> model.EventDraft:
+    """承認ゲートのステップを、理由 `why` で人の回答の待ちへ戻す事象。"""
+    assert m.stage is not None and m.step is not None and m.progress is not None
+    wait = {"step": m.step.id, "status": "waiting", "report": None, "generation": m.progress.generation, "reason": why}
+    return model.EventDraft(STEP_EVENT, ACTOR, m.stage.name, payload=wait, rev=v.rev)
 
 
 def _standing(d: Hands, v: View, s: stages.StageDef, step: stages.StepDef, answered: model.Event) -> approval_decide.Standing:
@@ -249,11 +254,10 @@ def consume_held(d: Hands, v: View, m: Move) -> Optional[dict[str, Any]]:
         why = "承認の後に対象が変わった: " + " / ".join(got.differences)
         if got.merged:
             why += approval_decide.merged_otherwise(event_payload(m.event).get("seen"), got.head, got.base)
-        wait = {"step": m.step.id, "status": "waiting", "report": None, "generation": m.progress.generation, "reason": why}
         # 取り消してから境界を進めるまでは、回答の送り直しが取り消した承認を PR へ戻さないように、回答と共有する排他を持つ
         with store.approval_lock(d.st, v.machine_id):
             d.env.revoke(approval_decide.stage_revocations(v, m.stage.name))
-            d.write(model.EventDraft(STEP_EVENT, ACTOR, m.stage.name, payload=wait, rev=v.rev))
+            d.write(_waiting_draft(v, m, why))
         d.warn(why)
         return None
     released: dict[str, Any] = {}
