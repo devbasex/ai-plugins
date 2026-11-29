@@ -36,7 +36,7 @@ plugins/ndf/
 /.ndf/project.json
 ```
 
-依存の向きは、`adapters` ← `core` ← `ci_cli.py`・`ci_queue.py`・`domains` ← `progress` の一方向で、循環は無い。`core` は `domains` を読まない（これまでも、`domains` を読む上位のモジュールは `__main__.py` だけである）。そのため、`ndf ci merge`（`ci_cli.py`）と CD（`domains/release`）の両方が使う規則は `core` に置く。設計文書は回答の連なりの規則と枠の確定の規則を `approval_decide` の名前で書いているが、`ci_cli.py` からも呼ぶので、本体を `core/release_approval.py` に置き、`approval_decide` はそれを呼ぶ。型の関係は設計文書の「ドメインモデル」の集約の表にあり、ここでは描き直さない。
+依存の向きは、`adapters` ← `core` ← `ci_cli.py`・`ci_queue.py`・`domains` ← `progress` の一方向で、循環は無い。`core` は `domains` を読まない（これまでも、`domains` を読む上位のモジュールは `__main__.py` だけである）。そのため、`ndf ci merge`（`ci_cli.py`）と CD（`domains/release`）の両方が使う規則は `core` に置く。設計文書は、回答の連なりの規則と枠の確定の規則を `approval_decide` の名前で書いている。ただし `ci_cli.py` からも呼ぶので、本体を `core/release_approval.py` に置き、`approval_decide` はそれを呼ぶ。型の関係は設計文書の「ドメインモデル」の集約の表にあり、ここでは描き直さない。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -239,7 +239,7 @@ plugins/ndf/
 | `_facts` | `domains/docrebuild/cli.py` | 新設 | `(hub: GitHub, view: PullView) -> tuple[ApprovalFacts, ConfigPair]` | `read_pair` と `facts_of` を呼ぶ。読めなければ `gate.Precondition` |
 
 - `drive_gate`
-  - 事後条件: `--gate release` で `material_mismatch` が理由を返せば、読み手役を起動せずに `stopped` を返し、理由に `release-steps materials` で作り直すことを書く。設計ゲートでは照合しない
+  - 事後条件: `--gate release` で `material_mismatch` が理由を返せば、読み手役を起動せずに `stopped` を返す。理由には `release-steps materials` で作り直すことを書く。設計ゲートでは照合しない
   - 副作用: リリースのゲートだけ GraphQL を 1 回
 
 ### 異常系の処理
@@ -314,7 +314,7 @@ plugins/ndf/
 | `fixed_mismatch` | 同上 | 新設 | `(fixed: Fixed, now: Fixed) -> list[str]` | 違う行の名前を返す（`workflow` と `workflow_dispatch` は互いに別の値として比べる） |
 
 - `answer_chain`
-  - 事前条件: `answers` は同じ提示への回答（`presentation` の ID か、古い形なら `legacy_presentation_of` で結び付いたもの）で、書き手と編集の条件は呼び出し元が先に絞る
+  - 事前条件: `answers` は同じ提示への回答（`presentation` の ID か、古い形なら `legacy_presentation_of` で結び付いたもの）である。書き手と編集の条件は呼び出し元が先に絞る
   - 事後条件: 「前の回答:」が無い回答は投稿の順で直前の回答を親とみなす。規則 2・5 で除いた回答は `members` に入らない。値が混じる集まりでは最も早い却下が有効になる
   - 計算量: 回答の数を n として O(n log n)（集まりごとに並べ替える）
 
@@ -471,7 +471,7 @@ plugins/ndf/
   - 副作用: 提示するときだけ投稿 1 回。古い形の記録があるときだけタイムラインの GraphQL 1 回
 - `answer`
   - 事前条件: `by == "user"` なら `shown.presentation` と `shown.after` がある。`by == "mvv"` なら `shown.judged` がある
-  - 事後条件: 照合（提示が最新か・4 行・書き手）が 1 つでも通らなければ、どちらの証跡も書かずに `TrailError`（MVV 判定は `JudgmentStale`）。正本を書いた後の読み直しで自分が有効な最新の回答でなければ写しを書かずに `TrailError`。却下は写しより先に `dequeue_recorded` を呼ばず `hub.dequeue` を直接呼ぶ（項目を確かめない呼び出し）
+  - 事後条件: 照合（提示が最新か・4 行・書き手）が 1 つでも通らなければ、どちらの証跡も書かずに `TrailError`（MVV 判定は `JudgmentStale`）。正本を書いた後の読み直しで自分が有効な最新の回答でなければ写しを書かずに `TrailError`。却下では、写しより先に `hub.dequeue` を直接呼ぶ。`dequeue_recorded` は呼ばない（項目を確かめない呼び出し）
   - 副作用: 正本・写しの投稿と、却下のときだけキューの GraphQL
 - `resume`
   - 事後条件: 写しの対象と `reaches` は元の提示が固定した値から取る。却下では、4 行の照合が通らなくても、後の承認が無ければ `dequeue_recorded` で確かめた項目にだけ外す。後の承認があれば `superseded`
@@ -787,12 +787,6 @@ plugins/ndf/
   - 事後条件: 戻す PR か記録が残っていれば書かない
   - 副作用: 投稿 1 回、`GITHUB_OUTPUT` への 1 行
 
-### 既存の部品の再利用
-
-| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
-| --- | --- | --- | --- |
-| `Lander._finish`・`Gauged` | `Lander._record`・`trail.write_human_record` | `grep -n 'def _record\|def write_human_record' domains/release/*.py` | 使えない。迂回と人のマージの記録で、承認の ID と実行の ID を書かない。投稿は `Publisher.comment` を使う |
-
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
@@ -801,6 +795,12 @@ plugins/ndf/
 | `Lander.land` | 完了の記録を読めない | REST の失敗 | `run_artifacts`・`workflow_run` | 記録が無いものとして判定へ進む | 無し | マージ済みからの再開で重ならない |
 | `cmd_merge` | 承認の ID が整数でない・無い | 手で起動した | argparse・設定の値 | 止める | `invalid` | `dispatch-merge` で起動する |
 | `Lander._finish` | 完了の記録を書けない | REST の失敗 | `Publisher.comment` | 成果物を上げずに失敗で終える（本番は出ている） | `stopped` と理由 | `dispatch-merge` がマージ済みからの再開で起動し直し、記録を書き直す |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `Lander._finish`・`Gauged` | `Lander._record`・`trail.write_human_record` | `grep -n 'def _record\|def write_human_record' domains/release/*.py` | 使えない。迂回と人のマージの記録で、承認の ID と実行の ID を書かない。投稿は `Publisher.comment` を使う |
 
 ### 単体テストの観点
 
@@ -884,14 +884,6 @@ plugins/ndf/
 - `carried_answer`
   - 事後条件: 6 つの値の 1 つでも違う控えは、照らした時点で工程の状態から消す
 
-### 既存の部品の再利用
-
-| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
-| --- | --- | --- | --- |
-| `carry_path` | 保存先の表の `ndf-tmp` | `grep -n 'ndf-tmp' contracts/domains/locations.json` | 使う。新しい保存先の行を足さない |
-| `_retry_carry` | `answering._carry` | `grep -n 'def _carry' progress/gate/answering.py` | 使えない。課題を次の計画へ引き継ぐ処理で、回答の控えを扱わない。流し直しの記録は今の `retry` の書き込みを使う |
-| `carried_answer` | `answering._check_presented` | `sed -n 177,200p progress/gate/answering.py` | 使う（HEAD と資料の照合はこれを呼び、リポジトリ・PR 番号・マージ先・質問の文の照合を足す） |
-
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
@@ -899,6 +891,14 @@ plugins/ndf/
 | `_retry_carry` | 控えが壊れている | JSON の誤り・値の欠け | 関数の中 | 取り込まずに `retry` だけを進める | `retry` の結果の理由に書く | 質問を出し直す |
 | `_retry_carry` | DB の書き込みの失敗 | 状態の DB の失敗 | トランザクション | 止める（ファイルを残す） | 今の `retry` の失敗 | 同じ `retry --carry` を打ち直す |
 | `answer` | 回答の記録の失敗 | DB の失敗 | トランザクション | 止める（控えを残す） | ゲートの失敗 | `ndf progress next` で再開する |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `carry_path` | 保存先の表の `ndf-tmp` | `grep -n 'ndf-tmp' contracts/domains/locations.json` | 使う。新しい保存先の行を足さない |
+| `_retry_carry` | `answering._carry` | `grep -n 'def _carry' progress/gate/answering.py` | 使えない。課題を次の計画へ引き継ぐ処理で、回答の控えを扱わない。流し直しの記録は今の `retry` の書き込みを使う |
+| `carried_answer` | `answering._check_presented` | `sed -n 177,200p progress/gate/answering.py` | 使う（HEAD と資料の照合はこれを呼び、リポジトリ・PR 番号・マージ先・質問の文の照合を足す） |
 
 ### 単体テストの観点
 
@@ -964,4 +964,4 @@ workflow は動かさず、定義を YAML として読む試験 `tests/skills/te
 | `skills/release/references/release-workflow.md` | 手順 4 に `merge_on` の 2 つの値と移行の 2 つの手順（テンプレートの置き換えの後に `merge_on: dispatch`）。キューの検査のテンプレートの置き方とルールセットの固定 |
 | `skills/development-workflow/references/approval-request.md`・`production-merge.md` | 設定の値による場合分けと、設計 PR を会話で承認したときの控えのファイルの書き方（一時ファイルに書いてから名前を変える）と `retry --carry` |
 
-`release-steps answer` を `present` の `routes` を使わずに組む呼び出し元（オーガナイザーがまとめて出すリリースと `waiting.md` の手順）は、実装の最初に `grep -rn 'release-steps answer' plugins/ndf` で探し、`routes` から組むように直す。見つかったファイルは設計文書の「設計の結果」に足してから直す。
+`release-steps answer` を `present` の `routes` を使わずに組む呼び出し元（オーガナイザーがまとめて出すリリースと `waiting.md` の手順）を、実装の最初に `grep -rn 'release-steps answer' plugins/ndf` で探す。見つかった呼び出し元は `routes` から組むように直す。見つかったファイルは設計文書の「設計の結果」に足してから直す。
