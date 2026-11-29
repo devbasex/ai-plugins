@@ -15,7 +15,7 @@ from typing import Any, NamedTuple, Optional
 
 from jsonschema import Draft202012Validator, FormatChecker
 
-from ndf import contracts
+from ndf import contracts, identity
 
 NAMES = "data/internal-names.json"
 NAMES_SCHEMA = contracts.schema_path("internal-names")
@@ -99,6 +99,48 @@ def _stage_v1(stage: Row) -> Row:
     return {**stage, **{k: [stage_value_key(name) for name in names] for k, names in keys.items()}}
 
 
+# --- バージョン 1 → 2 の移し方 ------------------------------------------------------------------------------
+
+# 要求仕様書のパスと SHA-256 の組の文脈のキー（#4735 の決定 2）。工程の定義の文書の保存先（contracts からのパス）と、キーを持つ部分
+REQUIREMENTS_DOCS = "requirements_docs"
+STAGES_DIR = "workflow/stages"
+# 工程とステップの定義で NDF に固有の属性を置く場所（`metadata.<名前空間>`）
+NDF_META = ("metadata", identity.FIXED_WORDS["workflow_namespace"])
+_DOCS_PARTS = ("outputs", "optional_inputs")
+
+
+@contracts.cached_reader
+def _docs_parts() -> dict[str, tuple[str, ...]]:
+    """今の工程の定義のうち `requirements_docs` を持つもの（工程の文書の名前 → キーを持つ部分）。要求の工程の `outputs` と作業場所の用意の任意の入力。"""
+    found: dict[str, tuple[str, ...]] = {}
+    for path in sorted((contracts.contracts_dir() / STAGES_DIR).glob("*.json")):
+        meta = contracts.load_json(f"{STAGES_DIR}/{path.name}")
+        for key in NDF_META:
+            meta = meta[key]
+        parts = tuple(p for p in _DOCS_PARTS if p in meta and REQUIREMENTS_DOCS in meta[p])
+        if parts:
+            found[path.stem] = parts
+    return found
+
+
+def _snapshot_v2(row: Row) -> Row:
+    """保存した定義の工程に、今の定義が持つ `requirements_docs`（要求の工程の `outputs`・作業場所の用意の任意の入力）を足す。
+
+    更新より前に作った実行でも、`finish` が要求の工程の出力を捨てず、作業場所の用意が読めるようにする。無い工程はそのまま。"""
+    if not isinstance(row.get("stages"), list):
+        return row
+    return {**row, "stages": [_stage_v2(s) if isinstance(s, dict) else s for s in row["stages"]]}
+
+
+def _stage_v2(stage: Row) -> Row:
+    parts = _docs_parts()
+    found = stage.get("id")
+    if found not in parts:
+        return stage
+    added = {p: stage[p] if isinstance(stage.get(p), list) else [] for p in parts[found]}
+    return {**stage, **{p: keys if REQUIREMENTS_DOCS in keys else [*keys, REQUIREMENTS_DOCS] for p, keys in added.items()}}
+
+
 def _loop_event_v1(row: Row) -> Row:
     """`at` は UNIX 時刻の秒で、文字列の `version` はリリースした製品のバージョンだった。"""
     out = {"product_version" if k == "version" and isinstance(v, str) else k: v for k, v in row.items()}
@@ -108,18 +150,18 @@ def _loop_event_v1(row: Row) -> Row:
 
 
 KINDS: dict[str, Kind] = {
-    "usage": Kind(contracts.schema_path("internal/usage"), (dict,)),
-    "mvv-signals": Kind(contracts.schema_path("internal/mvv-signals"), (_signal_v1,), marker="mvv_version"),
-    "mvv-validation": Kind(contracts.schema_path("internal/mvv-validation"), (_time_to_at,)),
-    "context-records": Kind(contracts.schema_path("internal/context-records"), (_decision_v1,)),
-    "context": Kind(CONTEXT, (_context_v1,)),
-    "stage-snapshot": Kind(contracts.schema_path("internal/stage-snapshot"), (_snapshot_v1,)),
-    "loop-event": Kind(contracts.schema_path("internal/loop-event"), (_loop_event_v1,)),
-    "reading-check": Kind(contracts.schema_path("internal/reading-check"), (dict,)),
-    "reading-docs": Kind(contracts.schema_path("internal/reading-docs"), (dict,)),
-    "mvv-gate-failure": Kind(contracts.schema_path("internal/mvv-gate-failure"), (dict,)),
-    "experiment": Kind(contracts.schema_path("internal/experiment"), (dict,)),
-    "experiment-weights": Kind(contracts.schema_path("internal/experiment-weights"), (dict,)),
+    "usage": Kind(contracts.schema_path("internal/usage"), (dict, dict)),
+    "mvv-signals": Kind(contracts.schema_path("internal/mvv-signals"), (_signal_v1, dict), marker="mvv_version"),
+    "mvv-validation": Kind(contracts.schema_path("internal/mvv-validation"), (_time_to_at, dict)),
+    "context-records": Kind(contracts.schema_path("internal/context-records"), (_decision_v1, dict)),
+    "context": Kind(CONTEXT, (_context_v1, dict)),
+    "stage-snapshot": Kind(contracts.schema_path("internal/stage-snapshot"), (_snapshot_v1, _snapshot_v2)),
+    "loop-event": Kind(contracts.schema_path("internal/loop-event"), (_loop_event_v1, dict)),
+    "reading-check": Kind(contracts.schema_path("internal/reading-check"), (dict, dict)),
+    "reading-docs": Kind(contracts.schema_path("internal/reading-docs"), (dict, dict)),
+    "mvv-gate-failure": Kind(contracts.schema_path("internal/mvv-gate-failure"), (dict, dict)),
+    "experiment": Kind(contracts.schema_path("internal/experiment"), (dict, dict)),
+    "experiment-weights": Kind(contracts.schema_path("internal/experiment-weights"), (dict, dict)),
 }
 
 

@@ -27,7 +27,7 @@ from typing import Any, NamedTuple, Optional
 from jsonschema import Draft202012Validator
 
 from ndf import contracts, identity
-from ndf.contracts import result
+from ndf.contracts import internal, result
 from ndf.progress import model, stages
 
 DSL = "workflow/dsl/workflow-1.0.3.json"
@@ -35,7 +35,7 @@ NDF_SCHEMA = model.NDF_SCHEMA
 CONTEXT = model.CONTEXT
 X_SOURCE = "x-source"
 MODES_DIR = "workflow/modes"
-STAGES_DIR = "workflow/stages"
+STAGES_DIR = internal.STAGES_DIR
 # 規約の束へ入れるスキーマの保存先（contracts からのパス）
 SCHEMA_DIRS = ("workflow", contracts.SCHEMAS)
 # 入出力の規約の参照の接頭辞（この後ろが contracts からのパス）
@@ -81,10 +81,20 @@ def _schema_files() -> list[str]:
 
 
 @contracts.cached_reader
+def _schema_defs() -> Mapping[str, Any]:
+    """規約のファイルの束（絶対の `$id` を付けたもの）。1 プロセスに 1 回だけ読み、参照ごとの検証器が共有する（書き換えない）。"""
+    return {rel: {**contracts.load_schema(rel), "$id": URI_ROOT + rel} for rel in _schema_files()}
+
+
+@contracts.cached_reader
 def _io_validator(ref: str) -> Draft202012Validator:
-    """規約のファイルを束にし、絶対の `$id` を付けて、`ref` を引く検証器を作る。"""
-    defs = {rel: {**contracts.load_json(rel), "$id": URI_ROOT + rel} for rel in _schema_files()}
-    bundle = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": URI_ROOT + "bundle.json", "$defs": defs, "$ref": ref}
+    """規約のファイルの束から、`ref` を引く検証器を作る。束は `_schema_defs` を共有し、参照ごとに読み直さない。"""
+    bundle = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": URI_ROOT + "bundle.json",
+        "$defs": _schema_defs(),
+        "$ref": ref,
+    }
     return Draft202012Validator(bundle)
 
 
@@ -94,12 +104,12 @@ def _errors(validator: Draft202012Validator, instance: Any) -> list[str]:
 
 
 def ref_target(ref: str) -> Any:
-    """規約の参照が指す値。指す先が無ければ None。"""
+    """規約の参照が指す値。指す先が無ければ None。ファイルは検証器の束（`_schema_defs`）と同じ `contracts.load_schema` の読み込みを使う。"""
     if not ref.startswith(URI_ROOT):
         return None
     rel, _, pointer = ref[len(URI_ROOT) :].partition("#")
     try:
-        node: Any = contracts.load_json(rel)
+        node: Any = contracts.load_schema(rel)
     except contracts.ContractError:  # noqa: NDF401 ファイル: 読めない規約のファイルは指す先が無いとして返す
         return None
     for part in (p.replace("~1", "/").replace("~0", "~") for p in pointer.split("/") if p):
@@ -199,9 +209,12 @@ def _validate_stage(
     return validate_io(ref, obj) + [_missing_line(part, k, s) for k, s in missing], missing
 
 
-def check_stage_output(stage: stages.StageDef, obj: Any) -> tuple[list[str], list[tuple[str, Optional[str]]]]:
-    """工程の出力を確かめ、誤りと、欠けた文脈のキーと取り場所の組（工程の定義の `outputs` の順）を返す。"""
-    return _validate_stage(stage, obj, stage.output_ref, stage.outputs, "outputs", "出力")
+def check_stage_output(stage: stages.StageDef, obj: Any, ref: Optional[str] = None) -> tuple[list[str], list[tuple[str, Optional[str]]]]:
+    """工程の出力を確かめ、誤りと、欠けた文脈のキーと取り場所の組（工程の定義の `outputs` の順）を返す。
+
+    `ref` を渡すと、工程の出力の規約の代わりにそれで照らす（共通の項目を先に照らした要求の工程が、`outputs` だけを照らす）。"""
+    found = ref if ref is not None and stage.output_ref is not None else stage.output_ref
+    return _validate_stage(stage, obj, found, stage.outputs, "outputs", "出力")
 
 
 def validate_stage_output(stage: stages.StageDef, obj: Any) -> list[str]:
@@ -254,7 +267,7 @@ def _tasks(doc: Mapping[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
 
 
 def _ndf_meta(node: Mapping[str, Any]) -> Any:
-    return dig(node, "metadata", NAMESPACE)
+    return dig(node, *internal.NDF_META)
 
 
 def _context_properties() -> Mapping[str, Any]:

@@ -1,0 +1,410 @@
+"""文脈の `run`（1 回の作業を指す 12 桁の値）と要求の工程の出力（#4735 の決定 2・3・4、受け入れ条件 2・7、不変条件 I3）。"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
+
+from ndf import contracts
+from ndf.adapters import git_layout
+from ndf.checks import spec_model
+from ndf.contracts import internal
+from ndf.core import issue_docs
+from ndf.progress import command, definition, model, requirements_stage, stages, store
+
+ISSUE = 3369
+STAGE = requirements_stage.STAGE
+BODY = "# 要求仕様書\n\n元の Issue: https://github.com/o/r/issues/3369\n".encode()
+
+
+def _run(capsys, last_result, *argv: str) -> tuple[int, dict]:
+    code = command.main(list(argv))
+    return code, last_result(capsys.readouterr().out)
+
+
+def _new(capsys, last_result, name: str = "s1", *extra: str) -> tuple[int, dict]:
+    return _run(capsys, last_result, "new", name, "--mode", "standard", "--issues", str(ISSUE), *extra)
+
+
+def _doc(repo: Path, number: int = ISSUE, body: bytes = BODY) -> str:
+    path = issue_docs.requirements_path(number)
+    (repo / path).parent.mkdir(parents=True, exist_ok=True)
+    (repo / path).write_bytes(body)
+    return path
+
+
+def _output(tmp_path: Path, paths: list[str] | None, name: str = "req.json") -> Path:
+    out = {"steps": [], "summary": "要求を書いた"}
+    if paths is not None:
+        out["outputs"] = {"requirements_docs": paths}
+    f = tmp_path / name
+    f.write_text(json.dumps(out))
+    return f
+
+
+def _stored(tid: str) -> tuple[dict, list[model.Event]]:
+    root = command.store_root_of(Path.cwd())
+    with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
+        current = command.read_current(conn, tid)
+    return command.machine_context(current), current.events
+
+
+def _recorded(path: str, body: bytes = BODY) -> dict:
+    return {"path": path, "sha256": hashlib.sha256(body).hexdigest()}
+
+
+# --- 文脈の run ---------------------------------------------------------------------------------------
+
+
+def test_run_mark_is_the_first_12_digits_of_the_sha256_of_the_machine_id():
+    tid = "sprint:abc:s1"
+    assert requirements_stage.run_mark(tid) == hashlib.sha256(tid.encode()).hexdigest()[:12]
+    assert requirements_stage.run_mark(tid) != requirements_stage.run_mark("sprint:abc:s2")
+
+
+def test_context_run_reads_the_context_and_derives_it_for_an_old_machine():
+    assert requirements_stage.context_run({"run": "0123456789ab"}, "sprint:abc:s1") == "0123456789ab"
+    assert requirements_stage.context_run({"issues": [1]}, "sprint:abc:s1") == requirements_stage.run_mark("sprint:abc:s1")
+
+
+def test_each_new_machine_has_its_own_run(repo, capsys, last_result):
+    _, first = _new(capsys, last_result, "s1")
+    _, second = _new(capsys, last_result, "s2")
+    runs = []
+    for made in (first, second):
+        tid = made["metrics"]["machine_id"]
+        context, _ = _stored(tid)
+        assert context["run"] == requirements_stage.run_mark(tid)
+        runs.append(context["run"])
+    assert runs[0] != runs[1]
+
+
+def _cancel(capsys, last_result, tid: str) -> None:
+    assert _run(capsys, last_result, "cancel", tid, "--reason", "作り直す")[0] == 0
+
+
+def test_carry_copies_the_run_of_the_source(repo, capsys, last_result):
+    _, first = _new(capsys, last_result, "s1")
+    source = first["metrics"]["machine_id"]
+    _cancel(capsys, last_result, source)
+    _, again = _new(capsys, last_result, "s2", "--carry", source)
+    context, _ = _stored(again["metrics"]["machine_id"])
+    assert context["run"] == requirements_stage.run_mark(source)
+
+
+def test_an_old_machine_without_a_run_is_carried_with_the_run_derived_from_its_id(repo, capsys, last_result, monkeypatch):
+    new_doc = command._new_doc
+    with monkeypatch.context() as m:
+        m.setattr(command, "_new_doc", lambda snap, ctx, en: new_doc(snap, {k: v for k, v in ctx.items() if k != "run"}, en))
+        _, first = _new(capsys, last_result, "s1")
+    source = first["metrics"]["machine_id"]
+    old, _ = _stored(source)
+    assert "run" not in old and requirements_stage.context_run(old, source) == requirements_stage.run_mark(source)
+    _cancel(capsys, last_result, source)
+    _, again = _new(capsys, last_result, "s2", "--carry", source)
+    context, _ = _stored(again["metrics"]["machine_id"])
+    assert context["run"] == requirements_stage.run_mark(source)
+
+
+# --- 要求の工程の出力（`--requirements`） --------------------------------------------------------------
+
+
+def test_requirements_at_creation_records_each_path_with_its_sha256(repo, capsys, tmp_path, last_result):
+    path = _doc(repo)
+    code, made = _new(capsys, last_result, "s1", "--requirements", str(_output(tmp_path, [path])))
+    assert code == 0 and made["items"][0]["label"] == "終了"
+    context, _ = _stored(made["metrics"]["machine_id"])
+    assert context["requirements_docs"] == [_recorded(path)]
+
+
+@pytest.mark.parametrize(
+    ("paths", "words"),
+    [
+        (None, "requirements_docs が無い"),
+        ([], "要求仕様書のパスが無い"),
+        (["issues/issue-1-requirements.md"], "対象の Issue の要求仕様書でない"),
+    ],
+)
+def test_requirements_at_creation_refuses_an_output_without_the_path_of_each_issue(repo, capsys, tmp_path, last_result, paths, words):
+    _doc(repo)
+    code, out = _new(capsys, last_result, "s1", "--requirements", str(_output(tmp_path, paths)))
+    assert code == 2 and out["cause"]["kind"] == "invalid"
+    assert any(words in i["error"] for i in out["items"]), out
+    assert _new(capsys, last_result, "s1")[0] == 0  # 何も残さない
+
+
+def test_requirements_at_creation_refuses_a_path_that_is_not_there(repo, capsys, tmp_path, last_result):
+    path = issue_docs.requirements_path(ISSUE)
+    code, out = _new(capsys, last_result, "s1", "--requirements", str(_output(tmp_path, [path])))
+    assert code == 2 and out["cause"]["kind"] == "invalid" and "読めない" in out["items"][0]["error"]
+
+
+# --- 要求の工程への finish ---------------------------------------------------------------------------
+
+
+def _finish(capsys, last_result, tid: str, output: Path) -> tuple[int, dict]:
+    return _run(capsys, last_result, "finish", tid, STAGE, "--output", str(output), "--reason", "工程の外で書いた")
+
+
+def _state(capsys, last_result, tid: str) -> str:
+    _, shown = _run(capsys, last_result, "show", tid)
+    return next(r["state"] for r in shown["items"] if r["stage"] == STAGE)
+
+
+def test_finish_on_a_pending_requirements_stage_finishes_it_and_records_the_docs(repo, capsys, tmp_path, last_result):
+    path = _doc(repo)
+    _, made = _new(capsys, last_result, "s1")
+    tid = made["metrics"]["machine_id"]
+    code, out = _finish(capsys, last_result, tid, _output(tmp_path, [path]))
+    assert code == 0, out
+    assert _state(capsys, last_result, tid) == "finished"
+    context, _ = _stored(tid)
+    assert context["requirements_docs"] == [_recorded(path)]
+
+
+def test_finish_on_a_finished_requirements_stage_records_only_the_outputs(repo, capsys, tmp_path, last_result):
+    path = _doc(repo)
+    _, made = _new(capsys, last_result, "s1", "--requirements", str(_output(tmp_path, [path])))
+    tid = made["metrics"]["machine_id"]
+    _doc(repo, body=BODY + "\n直した\n".encode())
+    _, before = _stored(tid)
+    code, out = _finish(capsys, last_result, tid, _output(tmp_path, [path], "again.json"))
+    assert code == 0, out
+    context, after = _stored(tid)
+    added = after[len(before) :]
+    assert [e.draft.kind for e in added] == [stages.OUTPUTS_EVENT]
+    assert _state(capsys, last_result, tid) == "finished"
+    assert context["requirements_docs"] == [_recorded(path, BODY + "\n直した\n".encode())]
+
+
+def test_finish_refuses_requirements_without_the_path_and_writes_nothing(repo, capsys, tmp_path, last_result):
+    _doc(repo)
+    _, made = _new(capsys, last_result, "s1")
+    tid = made["metrics"]["machine_id"]
+    _, before = _stored(tid)
+    code, out = _finish(capsys, last_result, tid, _output(tmp_path, []))
+    assert code != 0 and out["status"] == "stopped"
+    _, after = _stored(tid)
+    assert len(after) == len(before) and _state(capsys, last_result, tid) == "pending"
+
+
+# --- 更新より前の定義を保存した実行（`_snapshot_v2`） --------------------------------------------------
+
+
+_SNAPSHOT_DICT = stages.snapshot_dict
+
+
+def _without_docs(snap: stages.Snapshot) -> dict:
+    """要求の工程が出力のキーを持たず、作業場所の用意が任意の入力に持たない、更新より前の定義（形のバージョン 1）。"""
+    raw = _SNAPSHOT_DICT(snap)
+    rows = []
+    for s in raw["stages"]:
+        s = {**s, "outputs": [k for k in s["outputs"] if k != "requirements_docs"]}
+        rows.append({**s, "optional_inputs": [k for k in s["optional_inputs"] if k != "requirements_docs"]})
+    return {**raw, "version": 1, "stages": rows}
+
+
+def test_the_saved_definition_of_an_old_machine_gets_the_requirements_docs_key():
+    old = _without_docs(definition.load_definition("standard"))
+    got = stages.snapshot_from(internal.read_record("stage-snapshot", {**old, "context": {"issues": [1]}, "enablement": {}}))
+    assert got.stage(STAGE).outputs == ("requirements_docs",)
+    assert "requirements_docs" in got.stage("作業場所の用意").optional_inputs
+    assert internal.read_record("stage-snapshot", {**old, "stages": [], "context": {"issues": [1]}, "enablement": {}})["stages"] == []
+
+
+def test_finish_on_a_finished_stage_of_a_machine_saved_before_the_update_keeps_the_docs(repo, capsys, tmp_path, last_result, monkeypatch):
+    """要求の工程が完了し、作業場所が無い旧い実行。要求の工程はやり直さず、finish で出力を記録する。"""
+    path = _doc(repo)
+    new_doc = command._new_doc
+    old_keys = ("run", "requirements_docs")
+    with monkeypatch.context() as m:
+        m.setattr(stages, "snapshot_dict", _without_docs)
+        m.setattr(command, "_new_doc", lambda snap, ctx, en: new_doc(snap, {k: v for k, v in ctx.items() if k not in old_keys}, en))
+        _, made = _new(capsys, last_result, "s1", "--requirements", str(_output(tmp_path, [path])))
+    tid = made["metrics"]["machine_id"]
+    old, _ = _stored(tid)
+    assert "requirements_docs" not in old
+    code, out = _finish(capsys, last_result, tid, _output(tmp_path, [path], "again.json"))
+    assert code == 0, out
+    context, _ = _stored(tid)
+    assert context["requirements_docs"] == [_recorded(path)]
+    assert _state(capsys, last_result, tid) == "finished"
+
+
+# --- 同じ検査を通すところ（工程を流すプラン・finish・check。PR 4842 のレビュー r1-3・r1-5・r1-7・r1-11） ----------------
+
+
+def test_finish_again_with_the_same_docs_writes_nothing(repo, capsys, tmp_path, last_result):
+    path = _doc(repo)
+    _, made = _new(capsys, last_result, "s1", "--requirements", str(_output(tmp_path, [path])))
+    tid = made["metrics"]["machine_id"]
+    _, before = _stored(tid)
+    for name in ("again.json", "third.json"):
+        code, out = _finish(capsys, last_result, tid, _output(tmp_path, [path], name))
+        assert code == 0 and out["metrics"]["seqs"] == [], out
+    _, after = _stored(tid)
+    assert len(after) == len(before)
+
+
+def test_check_on_the_requirements_stage_refuses_a_missing_path_and_writes_nothing(repo, capsys, tmp_path, last_result):
+    first, second = _doc(repo), _doc(repo, ISSUE + 1)
+    _, made = _run(capsys, last_result, "new", "s1", "--mode", "standard", "--issues", str(ISSUE), str(ISSUE + 1))
+    tid = made["metrics"]["machine_id"]
+    _, before = _stored(tid)
+    code, out = _run(capsys, last_result, "check", tid, STAGE, "--output", str(_output(tmp_path, [first])))
+    assert code != 0 and out["status"] == "stopped" and second in out["cause"]["detail"], out
+    code, out = _run(capsys, last_result, "check", tid, STAGE, "--output", str(_output(tmp_path, [first, second], "both.json")))
+    assert code == 0 and out["status"] == "ok", out
+    _, after = _stored(tid)
+    assert len(after) == len(before)
+
+
+def test_show_returns_the_run_of_the_machine(repo, capsys, last_result):
+    _, made = _new(capsys, last_result, "s1")
+    tid = made["metrics"]["machine_id"]
+    _, shown = _run(capsys, last_result, "show", tid)
+    assert shown["metrics"]["run"] == requirements_stage.run_mark(tid)
+
+
+def test_checked_output_turns_the_paths_into_pairs_and_reports_a_file_that_is_not_there(repo):
+    stage = definition.load_definition("standard").stage(STAGE)
+    path = _doc(repo)
+    out, errs, missing = requirements_stage.checked_output(
+        stage, {"steps": [], "summary": "s", "outputs": {"requirements_docs": [path]}}, repo, [ISSUE]
+    )
+    assert errs == [] and missing == [] and out["outputs"]["requirements_docs"] == [_recorded(path)]
+    (repo / path).unlink()
+    _, errs, _ = requirements_stage.checked_output(
+        stage, {"steps": [], "summary": "s", "outputs": {"requirements_docs": [path]}}, repo, [ISSUE]
+    )
+    assert any("読めない" in e for e in errs) and not any("object" in e for e in errs), errs
+
+
+def test_an_output_without_the_summary_is_refused_before_reading_any_file(tmp_path, monkeypatch):
+    """共通の項目の誤りは、メインディレクトリを求めて要求仕様書を読む前に 1 回だけ返す（読まないので git もファイルも用意しない）。"""
+    stage = definition.load_definition("standard").stage(STAGE)
+    path = issue_docs.requirements_path(ISSUE)
+    monkeypatch.setattr(
+        requirements_stage, "requirements_root", lambda _cwd: pytest.fail("summary の欠けた出力でメインディレクトリを求めた")
+    )
+    monkeypatch.setattr(requirements_stage.requirements_docs, "worktree_candidates", lambda *_a: pytest.fail("要求仕様書を読んだ"))
+    _, errs, _ = requirements_stage.checked_output(stage, {"steps": [], "outputs": {"requirements_docs": [path]}}, tmp_path, [ISSUE])
+    assert len([e for e in errs if "summary" in e]) == 1, errs
+
+
+def test_the_context_takes_only_pairs_of_a_path_and_its_sha256():
+    path = issue_docs.requirements_path(ISSUE)
+    assert contracts.schema_errors({"issues": [ISSUE], "requirements_docs": [path]}, definition.CONTEXT)
+    assert contracts.schema_errors({"issues": [ISSUE], "requirements_docs": [_recorded(path)]}, definition.CONTEXT) == []
+
+
+# --- メインディレクトリの求め方（git を起動せず、`.git` の配置だけを作る） --------------------------------------
+
+
+def _linked(top: Path, gitdir: Path, common: Path) -> None:
+    """`top` を、`gitdir`（共通管理ディレクトリ `common` を指す）の linked worktree にする。"""
+    top.mkdir(parents=True)
+    gitdir.mkdir(parents=True)
+    (top / ".git").write_text(f"gitdir: {gitdir}\n")
+    (gitdir / "commondir").write_text(f"{common}\n")
+
+
+def _root(monkeypatch, top: Path) -> Path:
+    monkeypatch.setattr(requirements_stage, "settings_root", lambda _cwd: top)
+    return requirements_stage.requirements_root.__wrapped__(top)
+
+
+def test_the_main_worktree_with_a_separate_git_dir_is_its_own_toplevel(tmp_path, monkeypatch):
+    top, gitdir = tmp_path / "main", tmp_path / "gd"
+    top.mkdir()
+    gitdir.mkdir()
+    (top / ".git").write_text(f"gitdir: {gitdir}\n")
+    assert _root(monkeypatch, top) == top
+
+
+def test_a_linked_worktree_uses_the_parent_of_the_common_dot_git(tmp_path, monkeypatch):
+    main = tmp_path / "main"
+    (main / ".git").mkdir(parents=True)
+    lane = tmp_path / "lane"
+    _linked(lane, main / ".git" / "worktrees" / "lane", main / ".git")
+    assert _root(monkeypatch, lane) == main.resolve()
+
+
+def _done(returncode: int, stdout: str):
+    return type("Done", (), {"returncode": returncode, "stdout": stdout})()
+
+
+def _submodule_lane(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """サブモジュール `super/sub`（管理領域は `super/.git/modules/sub`）と、その linked worktree `lane`。"""
+    common = tmp_path / "super" / ".git" / "modules" / "sub"
+    sub = tmp_path / "super" / "sub"
+    sub.mkdir(parents=True)
+    common.mkdir(parents=True)
+    (sub / ".git").write_text(f"gitdir: {common}\n")
+    lane = tmp_path / "lane"
+    _linked(lane, common / "worktrees" / "lane", common)
+    return common, sub, lane
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [
+        "local\t../../../sub\n",  # core.worktree が共通管理ディレクトリの config にある
+        "worktree\t../../../sub\n",  # extensions.worktreeConfig で config.worktree へ移った
+        "local\t../../../gone\nworktree\t../../../sub\n",  # 両方にあれば、Git と同じく後に読む config.worktree が勝つ
+        "global\t../../../gone\nlocal\t../../../sub\n",  # 利用者の設定の値は、Git がリポジトリの位置に使わないので数えない
+    ],
+)
+def test_a_linked_worktree_of_a_submodule_uses_the_core_worktree_owned_by_the_same_git_dir(tmp_path, monkeypatch, shown):
+    common, sub, lane = _submodule_lane(tmp_path)
+    called = []
+
+    def attempt(_self, *args):
+        called.append(args)
+        return _done(0, shown)
+
+    monkeypatch.setattr(git_layout.Git, "attempt", attempt)
+    assert _root(monkeypatch, lane) == sub.resolve()
+    # include で読み込む値は Git がworktreeの位置に使わないので、展開せずに読む
+    assert called == [(f"--git-dir={common.resolve()}", "config", "--no-includes", "--show-scope", "--get-all", "core.worktree")]
+
+
+def test_a_linked_worktree_without_a_main_worktree_of_the_same_git_dir_is_refused(tmp_path, monkeypatch):
+    common = tmp_path / "gd"
+    common.mkdir()
+    lane = tmp_path / "lane"
+    _linked(lane, common / "worktrees" / "lane", common)
+    monkeypatch.setattr(git_layout.Git, "attempt", lambda _self, *a: _done(1, ""))
+    with pytest.raises(requirements_stage.GitError):
+        _root(monkeypatch, lane)
+
+
+def test_the_main_directory_of_a_normal_checkout_is_found_without_reading_the_git_dir(tmp_path, monkeypatch):
+    (tmp_path / ".git").mkdir()
+    monkeypatch.setattr(git_layout, "layout_of", lambda _root: pytest.fail("通常のチェックアウトで管理領域を読んだ"))
+    assert git_layout.main_of(tmp_path) == tmp_path
+
+
+@pytest.mark.parametrize("run", ["0123456789ab\n", "0123456789a", "0123456789abc"])
+def test_the_context_and_the_result_of_show_refuse_a_run_that_is_not_12_hex_digits(run):
+    assert contracts.schema_errors({"issues": [ISSUE], "run": run}, definition.CONTEXT)
+    assert any(
+        list(e.absolute_path) == ["metrics", "run"] for e in spec_model.result_validator("progress").iter_errors({"metrics": {"run": run}})
+    )
+
+
+def test_the_run_of_the_result_of_show_resolves_from_the_location_of_the_schema_file():
+    """同梱のスキーマをファイルの URL で開く検証器（JSON Schema 2020-12 の参照解決）でも、`metrics.run` の `$ref` を解ける。"""
+    shipped = contracts.contracts_dir() / "schemas" / "io" / "progress.result.schema.json"
+    schema = {**json.loads(shipped.read_text(encoding="utf-8")), "$id": shipped.resolve().as_uri(), "allOf": []}
+    registry = Registry(
+        retrieve=lambda uri: Resource.from_contents(json.loads(Path(uri.removeprefix("file://")).read_text(encoding="utf-8")))
+    )
+    validator = Draft202012Validator(schema, registry=registry)
+    assert [e.message for e in validator.iter_errors({"metrics": {"run": "0123456789ab"}})] == []
+    assert any(list(e.absolute_path) == ["metrics", "run"] for e in validator.iter_errors({"metrics": {"run": "0123456789a"}}))
