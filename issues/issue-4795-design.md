@@ -146,20 +146,22 @@ graph TD
 | 条件 | 問う操作 | 例 |
 | --- | --- | --- |
 | PR のマージ先が設定の本番のブランチと異なる（形・`tag`・`github_release` によらない） | 「{マージ先} へマージ」だけ。届く先の括弧も手動の届け先の文も付けない | `develop` 宛ての PR で `develop へマージ` |
-| 形が `package-plugin` で、`tag` が値を持ち `github_release` が真 | 「タグと GitHub Release を作って公開」 | ai-plugins（今と同じ） |
-| 形が `package-plugin` で、`tag` が値を持ち `github_release` が偽 | 「タグを作って公開」 | — |
+| 形が `package-plugin` で、`tag` が値を持ち `github_release` が真 | 下の「並べる順」のとおり、マージと自動の反映、「タグと GitHub Release を作って公開」、手動の届け先の文の順に並べる | ai-plugins で「main へマージ（届く先: main ブランチ（install.sh が取得）・GitHub Pages のインストーラ）し、タグと GitHub Release を作って公開」。自動の届け先が無ければ「main へマージし、タグと GitHub Release を作って公開」 |
+| 形が `package-plugin` で、`tag` が値を持ち `github_release` が偽 | 上の行と同じ順で、「タグと GitHub Release を作って公開」の代わりに「タグを作って公開」を置く | — |
 | 形が `package-plugin` 以外で、`tag` が値を持ち `github_release` が真 | 下の「並べる順」のとおり、マージと自動の反映、「タグと GitHub Release を作る」、手動の届け先の文の順に並べる | 自動の届け先だけの `service` で「本番ブランチへマージして環境へ反映し、タグと GitHub Release を作る」。届け先が手動だけ（`target` が `社内ポータル`）の `service` で「main へマージし、タグと GitHub Release を作り、マージの後に手動で届ける（届け先: 社内ポータル）」。届け先が 1 つも無い `service` で「main へマージし、タグと GitHub Release を作る」 |
 | 形が `package-plugin` 以外で、`tag` が値を持ち `github_release` が偽 | 上の行と同じ順で、「タグと GitHub Release を作る」の代わりに「タグを作る」を置く | 自動の届け先だけの `service` で「本番ブランチへマージして環境へ反映し、タグを作る」。届け先が手動だけ（`target` が `社内ポータル`）の `service` で「main へマージし、タグを作り、マージの後に手動で届ける（届け先: 社内ポータル）」 |
 | `tag` が `null`（形・`github_release` によらない） | 下の「並べる順」の 1 と 3 を並べる。1 は、`approve` を使わず「{マージ先} へマージ（届く先: {本番の自動の届け先の `target` を `・` で並べたもの}）」にし、自動の届け先が無ければ括弧を付けない | `package-plugin` で `main へマージ（届く先: main ブランチ（install.sh が取得）・GitHub Pages のインストーラ）`。`mobile` で手動の行の `target` が `App Store` なら `main へマージし、マージの後に手動で届ける（届け先: App Store）`。手動の行が無い `mobile` なら `main へマージ` |
 
 - **並べる順**: 本番のブランチ宛ての PR の {操作} は、どの形でも次の 3 つの部分をこの順に並べ、「し、」でつなぐ。無い部分は飛ばす。承認者が、起きる順（マージで自動の反映が始まり、マージの後の公開でタグを作り、その後に人が手動で届ける）のとおりに読めるようにするためである
   1. マージと自動の反映: 下の箇条で決める
-  2. タグの作成: `tag` が値を持つときだけ。`github_release` が真なら「タグと GitHub Release を作る」、偽なら「タグを作る」。後ろに 3 が続くときは「作り」で終える。`package-plugin` は、この 1 と 2 の代わりに表の 2・3 行目の文（「タグと GitHub Release を作って公開」など）を使う
+  2. タグの作成: `tag` が値を持つときだけ。`github_release` が真なら「タグと GitHub Release を作る」、偽なら「タグを作る」。後ろに 3 が続くときは「作り」で終える。`package-plugin` は、2 だけを表の 2・3 行目の文（「タグと GitHub Release を作って公開」か「タグを作って公開」）に置き換え、1 は他の形と同じく下の箇条で組む。後ろに 3 が続くときは「公開し」で終える。1 を省かないのは、タグを作る設定でも、マージによる自動の配布（`deliveries` の自動の行）は同じ設定に共存し、省くと承認者がマージで自動に届く先を知らずに承認するためである。受け入れ条件 3 が求めるのは「タグと GitHub Release を作って公開」を含むことで、この文は 2 にそのまま残る
   3. 手動の届け先の文: 本番の手動の行があるときだけ。「マージの後に手動で届ける（届け先: {本番の手動の届け先の `target` を `・` で並べたもの}）」
 - 1 の「マージと自動の反映」は、本番の自動の届け先の有無と形で決める。形の行の `approve` は「環境へ反映」のような自動の反映を固定で述べるので、`tag` が値を持ち、`approve` を持つ形（`service`）で、自動の届け先があるときだけ使う（`tag` が `null` なら、上の表の最後の行のとおり `approve` を使わない）。`approve` を持たない形で自動の届け先があるときは、「{マージ先} へマージ（届く先: {本番の自動の届け先の `target` を `・` で並べたもの}）」とする。自動の届け先が 1 つも無いときは、`approve` を使わず「{マージ先} へマージ」とする。届け先を手動にしている承認者が、マージの後に環境へ自動で反映されると取り違えないためである
 - 自動と手動の届け先が混在する例は次のとおりである
   - `service` で `tag` があり `github_release` が真: 「本番ブランチへマージして環境へ反映し、タグと GitHub Release を作り、マージの後に手動で届ける（届け先: 社内ポータル）」
   - `tag` が `null` の `package-plugin`: 「main へマージ（届く先: main ブランチ（install.sh が取得））し、マージの後に手動で届ける（届け先: 社内ポータル）」
+  - `tag` があり `github_release` が真の `package-plugin`: 「main へマージ（届く先: main ブランチ（install.sh が取得））し、タグと GitHub Release を作って公開し、マージの後に手動で届ける（届け先: 社内ポータル）」
+- 試験では、`tag` があり `github_release` が真の `package-plugin` で、自動の届け先が 2 行ある設定（ai-plugins と同じ）の質問・選択肢の説明・資料の届き方の行が、マージ先と 2 つの届け先の `target` と「タグと GitHub Release を作って公開」をすべて含むことを確かめる
 - `package-plugin` 以外の形でも、`tag` が値を持てばタグと GitHub Release の有無を文に入れる。マージの後の公開（`tagging._publish_at`）は、形を問わず、`tag` の書式でタグを作り、`github_release` が真なら GitHub Release も作るためである。これまでの `approve` の固定の文だけでは、承認する人が読まないタグと GitHub Release の作成まで承認した扱いになる
 - `tag` が `null` で `github_release` が真の設定は、GitHub Release を問わない。`release-steps publish` が、タグの書式が無いと GitHub Release を作らずに `not_applicable` で止まるためである（「今の姿」）。この設計では公開処理を変えない
 - 受け入れ条件 1・2（タグも GitHub Release も問わず、ブランチ名と届け先を含む）は、`tag` が `null` のすべての形に当てる。形によって条件を外さない
