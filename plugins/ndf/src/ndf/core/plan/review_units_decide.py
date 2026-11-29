@@ -210,21 +210,30 @@ def _criteria_item(element: str, issue: Optional[int], scope: _Scope) -> tuple[i
     return issue, numbers
 
 
-def _cell_criteria(cell: str, plan: PlanDoc, item: Callable[[str, Optional[int]], tuple[int, range]]) -> tuple[tuple[int, int], ...]:
-    """条件のセルの (課題, 条件の番号) の並び。要素は `item` で読み、課題を省いた要素は前の要素の課題を受け継ぐ。"""
+def _cell_spans(cell: str, plan: PlanDoc, item: Callable[[str, Optional[int]], tuple[int, range]]) -> list[tuple[int, range]]:
+    """条件のセルの要素ごとの (課題, 条件の番号の範囲)。要素は `item` で読み、課題を省いた要素は前の要素の課題を受け継ぐ。"""
     elements = _cell_elements(cell)
     if elements == [NO_CRITERIA]:
-        return ()
+        return []
     issue = min(plan.issues) if len(plan.issues) == 1 else None
-    out: dict[tuple[int, int], None] = {}
+    out: list[tuple[int, range]] = []
     for element in elements:
         issue, numbers = item(element, issue)
+        out.append((issue, numbers))
+    return out
+
+
+def expand_spans(spans: Sequence[tuple[int, range]]) -> tuple[tuple[int, int], ...]:
+    """(課題, 条件の番号の範囲) の並びを (課題, 条件の番号) に展開する（同じ組は 1 回）。範囲の端は呼び手が先に照らす。"""
+    out: dict[tuple[int, int], None] = {}
+    for issue, numbers in spans:
         out.update(dict.fromkeys((issue, n) for n in numbers))
     return tuple(out)
 
 
 def _criteria_cell(cell: str, scope: _Scope) -> tuple[tuple[int, int], ...]:
-    return _cell_criteria(cell, scope.plan, lambda element, issue: _criteria_item(element, issue, scope))
+    # 範囲の端を条件の数に照らしてから展開する（_criteria_item）
+    return expand_spans(_cell_spans(cell, scope.plan, lambda element, issue: _criteria_item(element, issue, scope)))
 
 
 def _order_cell(row: Mapping[str, str]) -> int:
@@ -334,20 +343,22 @@ def has_units(text: str) -> bool:
     return bool(_unit_headings(_parse(text)))
 
 
-def cited_criteria(plan: PlanDoc) -> tuple[tuple[int, int], ...]:
-    """単位の表の「満たす受け入れ条件」が指す (課題, 条件の番号) を表の順に返す（同じ組は 1 回）。
+def cited_criteria(plan: PlanDoc) -> tuple[tuple[int, range], ...]:
+    """単位の表の「満たす受け入れ条件」の要素ごとの (課題, 条件の番号の範囲) を表の順に返す。
 
-    スプリントの課題と条件の数には照らさない（照らすのは `lineup`）。表を読めなければ `UnitsUnreadable`。
+    範囲は展開しない。呼び手は範囲の端を要求仕様書の条件の数に照らしてから `expand_spans` で展開する（桁の多い番号を
+    誤って書いた範囲を、照らす前に展開してメモリを使い切らないため）。スプリントの課題と条件の数には照らさない
+    （照らすのは `lineup`）。表を読めなければ `UnitsUnreadable`。
     """
     try:
         rows = _unit_rows(_parse(plan.text))
     except _Bad as exc:
         raise UnitsUnreadable([f"{plan.path}: {exc}"]) from None
-    out: dict[tuple[int, int], None] = {}
+    out: list[tuple[int, range]] = []
     reasons: list[str] = []
     for number, row in enumerate(rows, start=1):
         try:
-            out.update(dict.fromkeys(_cell_criteria(row[CRITERIA_COLUMN], plan, _cited_item)))
+            out.extend(_cell_spans(row[CRITERIA_COLUMN], plan, _cited_item))
         except _Bad as exc:
             reasons.append(f"{plan.path}: {number} 行目の{exc}")
     if reasons:

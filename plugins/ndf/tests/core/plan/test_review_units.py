@@ -251,7 +251,14 @@ def test_the_example_of_the_implementation_plan_skill_is_readable_once_named() -
 
 def test_cited_criteria_reads_the_cells_without_the_sprint_and_the_counts() -> None:
     table = _table(HEAD, "| 甲 | Task 1 | 1・8:2〜3 |", "| 乙 | Task 2 | 無し |", "| 丙 | Task 2 | 99 |")
-    assert units.cited_criteria(_plan(_text(table))) == ((7, 1), (8, 2), (8, 3), (7, 99))
+    spans = units.cited_criteria(_plan(_text(table)))
+    assert spans == ((7, range(1, 2)), (8, range(2, 4)), (7, range(99, 100)))
+    assert units.expand_spans(spans) == ((7, 1), (8, 2), (8, 3), (7, 99))
+
+
+def test_cited_criteria_keeps_a_huge_range_unexpanded() -> None:
+    table = _table(HEAD, "| 甲 | Task 1 | 1〜999999999999 |")
+    assert units.cited_criteria(_plan(_text(table))) == ((7, range(1, 1000000000000)),)
 
 
 def test_cited_criteria_stops_on_a_cell_of_the_wrong_shape() -> None:

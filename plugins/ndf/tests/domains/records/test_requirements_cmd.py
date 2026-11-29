@@ -184,6 +184,7 @@ def test_stamp_writes_the_file_numbers_when_no_criterion_is_cited(repo: Path, ca
         ("docs/issue-7-plan.md", _plan()),
         (PLAN, "# 単位のセクションが無い\n"),
         (PLAN, _plan("3")),
+        (PLAN, _plan("1〜999999999999")),
     ],
 )
 def test_stamp_refuses_what_is_not_a_plan_of_the_issue(repo: Path, capsys, last_result, name: str, content: str | None) -> None:

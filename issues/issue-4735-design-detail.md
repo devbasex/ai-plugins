@@ -357,8 +357,8 @@ plugins/ndf/src/ndf/
   - 副作用: `out` を `worker_paths.open_workdir` で 1 回開き、1 本目を書く前に、開いた記述子の（デバイス、inode）が `sources` のどれとも違うことを確かめる。続けて `write_file(..., owner_only=True)` で置き、返す前に `check_unshared` を通す
 - `stamp_plan`
   - 事前条件: `plan` は作業場所の `issues/` の実装計画（`issue_docs.PLAN_PATH` の形で、`review_units_decide.has_units` が真）
-  - 事後条件: 変えるのは `受け入れ条件の版: #<番号>=<版>` の行だけ。置き換える直前に読み直し、最初に読んだ内容と違えば何も書かない
-  - 副作用: 実装計画を `write_file` で置き換える
+  - 事後条件: 変えるのは `受け入れ条件のハッシュ値: #<番号>=<版>` の行だけ。単位の表の条件の範囲は `cited_criteria` から範囲のまま受け、要求仕様書を読んで範囲の端を条件の数に照らしてから `expand_spans` で展開する（桁の多い番号を誤って書いた範囲で、照らす前にメモリを使い切らないため）
+  - 副作用: 書く本文を `worker_paths.staged_write` で一時ファイルに先に用意し、公開（`os.replace`）の直前に実装計画を読み直す。最初に読んだ内容と違えば公開せずに `precondition` で止まる（並行して保存した編集を古い本文で置き換えないため）
 
 ### 異常系の処理
 
@@ -572,7 +572,7 @@ plugins/ndf/src/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `Unit` | `core/plan/review_units_decide.py` | 変更（型） | 今の欄に `digests: tuple[tuple[int, str], ...]` を足す | 単位が指す Issue ごとの条件一覧の版 |
-| `criteria_versions` | `core/plan/review_units_decide.py` | 新設 | `(text: str) -> dict[int, str]` | `受け入れ条件の版: #<番号>=<版>` の行を読む |
+| `criteria_versions` | `core/plan/review_units_decide.py` | 新設 | `(text: str) -> dict[int, str]` | `受け入れ条件のハッシュ値: #<番号>=<版>` の行を読む（行の見出しは設計書の「実装計画の条件の番号」） |
 | `outside_units` | `core/plan/review_units_decide.py` | 新設 | `(text: str) -> tuple[tuple[int, int, str, str], ...]` | `単位の外: #<番号>:<条件の番号>（<区分>、<記録する担当>）` の行を読む |
 | `stamped` | `core/plan/review_units_decide.py` | 新設 | `(text: str, digests: Mapping[int, str]) -> str` | 版の行を書き足すか置き換えた実装計画の文を返す |
 | `lineup` | `core/plan/review_units_decide.py` | 変更 | `(plans: Sequence[PlanDoc], criteria: Mapping[int, int], issues: Sequence[int], digests: Optional[Mapping[int, str]] = None) -> tuple[Unit, ...]` | `digests` があれば版の行と照らし、どの単位にも単位の外にも無い条件を断る |
