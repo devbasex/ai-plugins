@@ -542,7 +542,7 @@ graph TD
 | `outputs.repo` | 文字列。`present` が固定したベースリポジトリ（`owner/name`） | `present` と `answer` の成功の結果すべて |
 | `outputs.merge_approval` | 文字列。`written`・`already`・`not_required`・`failed` | `answer` の結果 |
 | `outputs.state` | 文字列。既存の回答の承認か却下か（今の項目） | 既存の回答がある `present` と、`answer` の結果 |
-| `outputs.dequeue` | 文字列。`removed`・`not_queued`・`failed`・`merged`・`superseded`（「キューに入った後の却下」） | 却下を記録する `answer`（`--resume` を含む）の結果。`ndf ci merge` が古いコマンドの照合（「古いコマンドで止まるときにキューから外す条件」）かキュー待ちの期限で止まった結果にも置く |
+| `outputs.dequeue` | 文字列。`removed`・`not_queued`・`failed`・`merged`・`superseded`（「キューに入った後の却下」）・`entry_changed`（外すと決めて確かめた項目が、外す照会の時点で別の項目に入れ替わっていたので、外さなかった。「確かめた項目にだけ外す」） | 却下を記録する `answer`（`--resume` を含む）の結果。`ndf ci merge` が古いコマンドの照合（「古いコマンドで止まるときにキューから外す条件」）かキュー待ちの期限で止まった結果にも置く |
 
 `outputs.merger` と `outputs.merge_approval` は、`result.schema.json` の `outputs` に、値を列挙した文字列として足す。`present` が成功したときは、どの場合も `outputs.writer` と `outputs.merger` を返す。これまでの `cmd_present` は、質問を出す経路で `outputs.head` だけを返していた。この設計では、次の表のとおりに返す。
 
