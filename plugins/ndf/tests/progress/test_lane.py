@@ -487,6 +487,82 @@ def test_cross_lane_writes_of_one_plan_wait_for_each_other_on_postgresql(pg_url,
             lane.lock_plan(second, "plan:r:p6")
 
 
+# --- 再開の指示（#4575 の Task 4・決定 1・不変条件 I1） ------------------------------------------------
+
+
+def _recover(st, pid, actor="organizer"):
+    with store.transaction(st) as conn:
+        return lane.request_recovery(conn, pid, actor)
+
+
+def test_4575_a_recovery_request_is_written_once_to_each_running_row(opened):
+    """実行中の 3 レーンの作業に 1 件ずつ指示を書き、スプリントの ID を返す。未着手と終わった作業には書かない。"""
+    pid = _create(opened, _doc(_decl("a", [[1], [2]]), _decl("b", [[3]], touches=("src/b",)), _decl("c", [[4]], touches=("src/c",))))
+    sids = [_start(opened, pid, name, "r1", f"s-{name}")[0] for name in ("a", "b", "c")]
+    with store.transaction(opened) as conn:
+        lane.end_row(conn, sids[2], "completed", "conductor")
+    assert _recover(opened, pid) == sids[:2]
+    _, rows = _rows(opened, pid)
+    # a の r2 は未着手、c の r1 は終わった作業
+    assert [r.recovery_seq > 0 for r in rows["a"]] == [True, False]
+    assert rows["b"][0].recovery_seq > 0 and rows["c"][0].recovery_seq == 0
+
+
+def test_4575_a_second_recovery_request_carries_a_later_number(opened):
+    pid = _create(opened, _doc(_decl("a", [[1]])))
+    _start(opened, pid, "a", "r1", "s1")
+    _recover(opened, pid)
+    first = _rows(opened, pid)[1]["a"][0].recovery_seq
+    assert _recover(opened, pid, "workflow") == [_rows(opened, pid)[1]["a"][0].sprint_id]
+    assert _rows(opened, pid)[1]["a"][0].recovery_seq > first > 0
+
+
+def test_4575_a_recovery_request_is_written_to_a_stopped_plan_but_not_without_running_rows(opened):
+    """中止した計画でも実行中の作業へ書く。実行中の作業が無ければ何も書かず、空の並びを返す。"""
+    pid = _create(opened, _doc(_decl("a", [[1], [2]])))
+    assert _recover(opened, pid) == []
+    sid, _ = _start(opened, pid, "a", "r1", "s1")
+    with store.transaction(opened) as conn:
+        plan.stop_plan(conn, pid, "放棄する")
+    assert _recover(opened, pid) == [sid]
+    view, rows = _rows(opened, pid)
+    assert view.state == "cancelled" and rows["a"][0].recovery_seq > 0
+
+
+def test_4575_a_recovery_request_on_a_row_not_running_is_refused_by_the_event_table(opened, refused):
+    """不変条件 I1: 未着手の作業へ直に書くと、事象の表の検査が断る。書き手はオーガナイザーと耐久ワークフローだけ。"""
+    pid = _create(opened, _doc(_decl("a", [[1]])))
+
+    def write(conn):
+        view, _ = lane.read_plan(conn, pid)
+        machine = view.lanes["a"].machine_id
+        last = store.read_events(conn, machine)[-1].seq
+        store.append_events(conn, machine, [model.EventDraft("row_recovery_requested", "organizer", "r1")], last)
+
+    assert refused(opened, write)
+    with pytest.raises(model.Refused):
+        model.check_writer("lane", "row_recovery_requested", "conductor")
+
+
+def test_4575_the_fold_skips_an_unknown_event_and_keeps_the_last_recovery_number():
+    """畳み込みは指示の番号を持ち、知らない種類の事象は読み飛ばす。指示の無い作業の番号は 0。"""
+    at = datetime.now(UTC)
+
+    def ev(seq, kind, state=None, payload=None):
+        return model.Event(seq, at, model.EventDraft(kind, "organizer", "r1", state=state, payload=payload))
+
+    events = [
+        ev(1, "row_added", payload={"input": {"kind": "sprint", "issues": [1]}, "index": None}),
+        ev(2, "row_started", "running", {"sprint_id": "s1"}),
+        ev(3, "row_recovery_requested"),
+        ev(4, "row_unknown_in_this_version"),
+        ev(5, "row_recovery_requested"),
+    ]
+    assert lane.fold_lane(events[:2])[0].recovery_seq == 0
+    row = lane.fold_lane(events)[0]
+    assert row.recovery_seq == 5 and row.state == "running" and row.sprint_id == "s1"
+
+
 def test_works_with_the_same_touches_share_one_error_with_the_paths_once():
     # 同じ触る場所を持つ作業の組が並んでも、重なるパスの一覧はレーンと触る場所の並びの組ごとに 1 回だけ載せ、作業の組は ` / ` で区切って残す
     # （https://github.com/devbasex/ai-plugins/pull/4852 のレビュー: 作業の組ごとに誤りを 1 件にすると、同じパスの一覧を繰り返して結果が大きくなる）
