@@ -9,6 +9,8 @@
 - push を読むと決めたときの push・push の時点の届け先の設定・差分のパスは、届け先ごとに並べて打った呼び出しで 1 回だけ
   作り、共通の git ディレクトリの下の保存先（`ndf/release-record/<本番の PR>.json`）で共有する（`shared_prefix`）。
   保存先があれば、後の呼び出しは push を読むかの判定もやり直さない。push を読まないと決めた結果は保存しない
+- 記録の PR に同じ値の有効な対応の記録（#4735。`acceptance_record`）が無ければ、この呼び出しで記録の PR へ書く記録に入れる。
+  2 つ目以降の届け先を足す呼び出しと `--correct-targets` は、記録の PR の対応の記録があるので入れない
 - 確かめ 8 と書き込みは届け先ごとにスレッドで並べ、互いを待たない。並行した書き込みの重なりは、書いた後の読み直しで
   自分のコメントを消して戻す（GitHub のコメントに条件つきの書き込みが無いため）
 """
@@ -27,7 +29,7 @@ from ndf.adapters.github import Authored, GitHub, GitHubError, Pull
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits
 from ndf.core import branch_strategy
-from ndf.domains.release import delivery_confirm, names_decide, record, record_decide, record_read
+from ndf.domains.release import acceptance_record, acceptance_record_decide, delivery_confirm, names_decide, record, record_decide, record_read
 from ndf.domains.release.record import KEPT, WRITTEN, RecordError, Written
 from ndf.domains.release.record_read import Selection
 from ndf.domains.release.record_share import Prefix, _read_share, _share_path, drop_share, share_dir, shared_prefix, sweep_shares
@@ -421,14 +423,23 @@ class WroteOne(NamedTuple):
     reread: tuple[record_decide.Record, ...]
 
 
-def write_one(hub: GitHub, made: record_decide.Record, holder: int, others: Sequence[int], present: frozenset[int]) -> WroteOne:
-    """届け先 1 つの記録を、書く順の手順 1〜4 で含めた PR の各々へ書く。`present` は既に同じ記録がある PR。"""
+def write_one(
+    hub: GitHub,
+    made: record_decide.Record,
+    holder: int,
+    others: Sequence[int],
+    present: frozenset[int],
+    acceptance: Optional[Mapping[str, Any]] = None,
+) -> WroteOne:
+    """届け先 1 つの記録を、書く順の手順 1〜4 で含めた PR の各々へ書く。`present` は既に同じ記録がある PR。
+    `acceptance` は記録の PR の記録だけに入れる対応の記録（入れなければ None）。"""
     publisher, body = Publisher(hub), record_decide.render_record(made)
+    first = record_decide.render_record(made._replace(acceptance=acceptance)) if acceptance is not None else body
     written: dict[int, tuple[int, str]] = {}
     comments: Optional[Sequence[Authored]] = None
     reread: tuple[record_decide.Record, ...] = ()
     if holder not in present:  # 手順 1
-        got = publisher.comment(holder, body)
+        got = publisher.comment(holder, first)
         written[holder] = (got.comment_id, got.url)
         comments = hub.comments(holder)  # 手順 2
         state = _trusted_state(hub, holder, made.version, str(made.commit), comments)
@@ -505,6 +516,8 @@ class _Run(NamedTuple):
     args: Unversioned
     # 届け先 → 同じ値・正の一覧の記録が既にある PR（確かめ 7）
     present: Mapping[str, frozenset[int]]
+    # 記録の PR の記録に入れる対応の記録（入れなければ None。#4735）
+    acceptance: Optional[Mapping[str, Any]] = None
 
 
 def _confirm_and_write(run: _Run, environment: str) -> tuple[str, record_decide.Confirmation, WroteOne]:
@@ -519,7 +532,7 @@ def _confirm_and_write(run: _Run, environment: str) -> tuple[str, record_decide.
     if got.state != "ok":
         return environment, got, WroteOne([], ())
     made = _made(shape, run.prefix, args.version, environment, got)
-    return environment, got, write_one(run.hub, made, shape.holder, shape.included[1:], run.present[environment])
+    return environment, got, write_one(run.hub, made, shape.holder, shape.included[1:], run.present[environment], run.acceptance)
 
 
 @contextmanager
@@ -536,8 +549,9 @@ def write_unversioned(hub: GitHub, hands: Hands, number: int, production: str, r
     rest = [e for e in args.environments if e not in kept]
     if rest:
         record.require_trusted_writer(hub)
+    acceptance = _holder_acceptance(hub, shape, args.version) if rest else None
     with _command_tree(hands, hub, production, prefix, rest) as workdir:
-        run = _Run(hub, hands.reach(hub, production, workdir), shape, prefix, args, present)
+        run = _Run(hub, hands.reach(hub, production, workdir), shape, prefix, args, present, acceptance)
         with _pool(len(rest)) as pool:
             results = list(pool.map(lambda e: _confirm_and_write(run, e), rest))
     recorded = tuple(e for e, got, _w in results if got.state == "ok")
@@ -559,6 +573,15 @@ def write_unversioned(hub: GitHub, hands: Hands, number: int, production: str, r
         missing,
         [w for _e, _g, wrote in results for w in wrote.written] + [Written(n, KEPT) for e in kept for n in shape.included],
     )
+
+
+def _holder_acceptance(hub: GitHub, shape: _Shape, version: str) -> Optional[dict[str, Any]]:
+    """記録の PR の記録に入れる対応の記録。記録の PR に同じ値の有効な対応の記録があれば None。含めた PR が未マージなら
+    `AcceptanceError`（どの PR にも書かない）。"""
+    if acceptance_record_decide.valid_map(acceptance_record.trusted_comments(hub, shape.holder), version, None) is not None:
+        return None
+    rec = record_decide.Record(version, shape.pull.number, shape.included)
+    return acceptance_record.build_map(hub, rec, shape.pull, shape.commit).as_json()
 
 
 def _share_age(release: Mapping[str, Any]) -> float:

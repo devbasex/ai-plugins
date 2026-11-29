@@ -514,6 +514,58 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "record-acceptance",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "リポジトリの根"
+        },
+        "--repo": {
+          "type": "string",
+          "description": "<所有者>/<リポジトリ>。省けば origin"
+        },
+        "--pr": {
+          "type": "integer"
+        },
+        "--version": {
+          "type": "string",
+          "description": "リリース記録の `バージョン:` の値（出したものを指す値）"
+        },
+        "--commit": {
+          "type": "string",
+          "description": "本番へ入れたコミット"
+        },
+        "--release-pr": {
+          "type": "integer",
+          "description": "本番へ入れた PR（リリースの PR を作らない形では省く）"
+        },
+        "--included": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "本番へ入れた変更に含めた PR（`スプリント:` の行の PR。繰り返せる。記録を置いた PR がリリースの PR でなければそれも含める）"
+        },
+        "--unit": {
+          "type": "string",
+          "description": "リリースの単位の名前（単位が 2 つ以上のときだけ）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--pr",
+        "--version",
+        "--commit",
+        "--included"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "records",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

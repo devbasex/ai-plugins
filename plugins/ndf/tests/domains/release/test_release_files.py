@@ -410,6 +410,15 @@ def test_release_steps_parser_current_behavior() -> None:
             ("--correct-targets", False, False, None, None, "_StoreTrueAction"),
             opt("--reason"),
         ],
+        "record-acceptance": common
+        + [
+            pr,
+            req("--version"),
+            req("--commit"),
+            ("--release-pr", False, None, None, int, "_StoreAction"),
+            ("--included", True, None, None, int, "_AppendAction"),
+            opt("--unit"),
+        ],
         "verification-record": common + [pr, req("--record")],
         "records": common
         + [

@@ -11,6 +11,7 @@
 | `pull-checks` | 会話のセッション | `record.pinned_included` と `gather.pull_facts`（版上げの PR に含まれる各 PR の最新の CI の結果を取得し、対象の PR と検査の結果を承認資料に貼れる形で出力する） |
 | `merge` | workflow | `land`（証跡の後に、ブランチ戦略の設定の主体と方式で入れ、要ればベースブランチへ戻す PR） |
 | `record` | workflow | `record.write`（含めた PR の各々へリリース記録を書く。本番ブランチへのマージの後）。`--version` は `record_unversioned.write_unversioned`（バージョンの無いリリース記録を届け先ごとに確かめて書く）、`--correct-targets` は `record_unversioned.correct_targets` |
+| `record-acceptance` | 会話のセッション | `acceptance_record.record_acceptance`（手で置いたリリース記録に、リリースの対応の記録を記録の PR へ 1 回足す。#4735） |
 | `verification-record` | 会話のセッション | `record.write_verification`（リリース後テストの記録を、リリース記録と同じ PR へ書く。リリースの PR なら記録を持つ PR を示して止まる） |
 | `records` | 会話のセッション | `record.read`（PR のリリース記録とリリース後テストの記録を読む）。`--version` などを渡すと `record_read.read_release`（閉じる手順の読み取り）、`--pr-body-only` は `record_read.pr_body_only` |
 | `publish` | workflow | `tagging`（タグと GitHub Release） |
@@ -37,6 +38,8 @@ from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_kinds
 from ndf.core import branch_strategy, merge_approval
 from ndf.domains.release import (
+    acceptance_record,
+    acceptance_record_decide,
     approval_decide,
     assemble,
     cleanup,
@@ -326,6 +329,19 @@ def cmd_record(args: argparse.Namespace) -> dict:
     return result.result(TOOL, result.OK, detail, [w.item() for w in written], outputs=outputs)
 
 
+def cmd_record_acceptance(args: argparse.Namespace) -> dict:
+    given = acceptance_record.given_of(args)
+    state, made, url = acceptance_record.record_acceptance(_hub(args), given, record.require_trusted_writer)
+    issues = acceptance_record_decide.map_issues(made)
+    items: list[dict[str, Any]] = [{"kind": "pull", "number": given.pr, "result": state}]
+    if url:
+        items.append({"kind": "comment", "url": url})
+        detail = f"#{given.pr} へ値 {given.version} の対応の記録を書いた（Issue {len(issues)} 件・含めた PR {len(made.runs)} 本）"
+    else:
+        detail = f"#{given.pr} に値 {given.version} の有効な対応の記録が既にあり、書かなかった"
+    return result.result(TOOL, result.OK, detail, items)
+
+
 def cmd_verification_record(args: argparse.Namespace) -> dict:
     payload = json.loads(Path(args.record).read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
@@ -547,6 +563,7 @@ ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.Argume
     cmd_pull_checks: (_pr,),
     cmd_merge: (_pr, _budget),
     cmd_record: (_pr, _production, _production_sha, _unversioned),
+    cmd_record_acceptance: (_pr, acceptance_record.add_record_acceptance),
     cmd_verification_record: (_pr, _verification),
     cmd_records: (_pr, _records_selection),
     cmd_publish: (_revision,),
@@ -585,6 +602,7 @@ _ERRORS: tuple[tuple[type[Exception], str], ...] = (
     (branch_strategy.StrategyError, "precondition"),
     (record.NotReleased, "not_applicable"),
     (record.RecordError, "precondition"),
+    (acceptance_record_decide.AcceptanceError, "precondition"),
     (record_decide.UnreadableRecord, "invalid"),
     (decl_mod.NdfSettingsError, "precondition"),
     (decl_mod.StepFailed, "check_failed"),

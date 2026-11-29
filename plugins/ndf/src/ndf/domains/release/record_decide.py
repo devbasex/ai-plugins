@@ -5,7 +5,7 @@
 
 | 記録 | マーカー | 本文の JSON |
 | --- | --- | --- |
-| リリース記録 | `RECORD_MARK` | `version`（v の前置きの無い版数）・`release`（リリースの PR の番号）・`included`（含めた PR の番号）・単位が 2 つ以上のときだけ `unit`（単位の名前） |
+| リリース記録 | `RECORD_MARK` | `version`（v の前置きの無い版数）・`release`（リリースの PR の番号）・`included`（含めた PR の番号）・単位が 2 つ以上のときだけ `unit`（単位の名前）・記録の PR の記録だけ `acceptance`（対応の記録。#4735） |
 | リリース後テストの記録 | `VERIFICATION_MARK` | スキーマ `release-verification` の形（`version`・`issues`） |
 | 対象の一覧の訂正の記録 | `CORRECTION_MARK` | `version`・`commit`・`targets`（新しい一覧）・`previous`（前の一覧）・`reason`（#4580） |
 
@@ -26,7 +26,7 @@ import string
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, NamedTuple
 
-from ndf import identity
+from ndf import contracts, identity
 from ndf.core.branch_strategy import TRAILER_HEAD, TRAILER_PR
 from ndf.core.production_merge import DELIVERIES
 
@@ -51,6 +51,9 @@ _INCLUDED_LINE = re.compile(rf"^{INCLUDED_TRAILER}: (?P<value>.*)$", re.MULTILIN
 # 単位が 2 つ以上のとき、同じコミットへ単位ごとに書く行（`<単位> <バージョン> #<番号>…` か `<単位> <バージョン> none`）
 UNIT_TRAILER = "Ndf-Unit-Pulls"
 _UNIT_LINE = re.compile(rf"^{UNIT_TRAILER}: (?P<unit>\S+) (?P<version>\S+) (?P<value>none|#\d+(?: #\d+)*)$", re.MULTILINE)
+# 対応の記録の形を持つスキーマ（#4735。型と選び方は `acceptance_record_decide`）と、リリース記録の JSON の対応の記録のキー
+ACCEPTANCE_SCHEMA_FILE = contracts.schema_path("release-verification")
+(ACCEPTANCE_KEY,) = contracts.schema_enum(ACCEPTANCE_SCHEMA_FILE, "/$defs/acceptance_key")
 # 本文の JSON のコードブロック（マーカーの後の最初のもの）
 _JSON_BLOCK = re.compile(r"^```json\n(?P<body>.*?)\n```$", re.MULTILINE | re.DOTALL)
 
@@ -76,7 +79,8 @@ class Evidence(NamedTuple):
 class Record(NamedTuple):
     """リリース記録 1 件。`included` は含めた PR の番号（小さい順）。`unit` は単位が 2 つ以上のリリースの単位の名前（1 つなら None）。
 
-    `commit` 以降はバージョン番号を持たないリポジトリの記録だけが持つ（#4580。モジュールの説明の表の後）。"""
+    `commit` から `evidence` まではバージョン番号を持たないリポジトリの記録だけが持つ（#4580。モジュールの説明の表の後）。
+    `acceptance` は記録の PR の記録だけが持つ対応の記録の JSON（#4735。`acceptance_record_decide`）。"""
 
     version: str
     release: int
@@ -88,6 +92,7 @@ class Record(NamedTuple):
     push: Push | None = None
     confirmation: Mapping[str, str] | None = None
     evidence: Mapping[str, Evidence] | None = None
+    acceptance: Mapping[str, Any] | None = None
 
     def as_json(self) -> dict[str, Any]:
         got: dict[str, Any] = {"version": self.version, "release": self.release, "included": list(self.included)}
@@ -103,6 +108,8 @@ class Record(NamedTuple):
                 got["push"] = self.push._asdict()
             if self.evidence is not None:
                 got["evidence"] = {name: e._asdict() for name, e in self.evidence.items()}
+        if self.acceptance is not None:
+            got[ACCEPTANCE_KEY] = dict(self.acceptance)
         return got
 
 
@@ -239,7 +246,10 @@ def parse_record_json(got: Mapping[str, Any]) -> Record | None:
         return None
     if unit is not None and (not isinstance(unit, str) or not unit):
         return None
-    made = Record(version, release, included, unit)
+    acceptance = got[ACCEPTANCE_KEY] if ACCEPTANCE_KEY in got else None
+    if acceptance is not None and not isinstance(acceptance, dict):
+        return None
+    made = Record(version, release, included, unit, acceptance=acceptance)
     if "commit" in got or "targets" in got:
         return _unversioned_of(got, made)
     return made
