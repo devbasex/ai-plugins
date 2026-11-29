@@ -231,15 +231,24 @@ def judged_note_url(held: Mapping[str, Any]) -> Optional[str]:
 
 def _trail(ev: model.Event) -> Optional[tuple[merge_approval.MergeTarget, str]]:
     """事象が証跡を書いた承認の対象と記録の識別子。承認の回答と、省くと決めた MVV 判定の記録（以前の判定のコマンドは自分で証跡を書いた）を読む。"""
-    p = event_payload(ev)
     if ev.draft.kind == ANSWERED:
-        seen = p.get("seen")
-        target = _answer_target_of(seen) if p.get("answer") == invoke.APPROVED and not closes_only(p) else None
-        if target is None:
-            return None
-        return target, trail_record_id(p)
-    if ev.draft.kind != STEP_EVENT:
+        return _answered_trail(event_payload(ev))
+    if ev.draft.kind == STEP_EVENT:
+        return _skipped_mvv_trail(event_payload(ev))
+    return None
+
+
+def _answered_trail(p: Mapping[str, Any]) -> Optional[tuple[merge_approval.MergeTarget, str]]:
+    """承認の回答の payload が証跡を書いた承認の対象と記録の識別子。証跡を書かない回答は None。"""
+    seen = p.get("seen")
+    target = _answer_target_of(seen) if p.get("answer") == invoke.APPROVED and not closes_only(p) else None
+    if target is None:
         return None
+    return target, trail_record_id(p)
+
+
+def _skipped_mvv_trail(p: Mapping[str, Any]) -> Optional[tuple[merge_approval.MergeTarget, str]]:
+    """工程の事象の payload のうち、省くと決めた MVV 判定の記録が証跡を書いた承認の対象と、そのコメントの URL。"""
     report = p.get("report")
     outputs = report.get("outputs") if isinstance(report, Mapping) else None
     held = outputs.get(model.MVV_KEY) if isinstance(outputs, Mapping) else None
