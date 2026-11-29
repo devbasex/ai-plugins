@@ -41,8 +41,15 @@
 
 - **対象ファイル:** `src/ndf/domains/release/forms_decide.py`（`reach_line`）・`src/ndf/domains/release/materials_decide.py`・`src/ndf/domains/release/assemble.py`・`src/ndf/core/release_approval.py`（新設。この時点では `MaterialFixed`・`material_fixed` だけ）・`src/ndf/domains/docrebuild/gate.py`（`material_mismatch`）・`tests/domains/release/test_release_materials.py`
 - **変更内容:** 資料の届き方の行を質問と同じ承認の事実から組む切り替え（`reach_line(f: ApprovalFacts)` と `materials_decide.Facts.approval`）は、列 `reach` を消す Task 2 の単位で同時に済ませた。消した時点で、資料からタグと GitHub Release の作成が消えないようにするためである。
-  - 設定の取得元も同じ単位で切り替えた。Task 2 の単位の `assemble.collect` は、届き方と届け先の行を、範囲の終点（リリースの PR の HEAD）の設定から `git show` で読んで組む。メインディレクトリの設定で組むと、配布先を変える PR では、資料に変更前の配布先が、質問に変更後の配布先が載るためである
-  - このタスクでは「マージ先:」「設定の版:」と、PR 自身が配布の設定を変えるときの変更前と変更後の行を書く。`assemble.collect` は、設定を `git show` でなく照会の応答から読むように変える。`gate` は、読み手役に読ませる前に、資料の 3 行を照らし合わせる
+  - 届き方と届け先の行を組む設定の取得元も、同じ単位で、メインディレクトリの設定から切り替えた。メインディレクトリの設定で組むと、配布先を変える PR では、資料に変更前の配布先が、質問に変更後の配布先が載るためである。どのコミットの設定を読むかは、経路ごとに次の表のとおりである
+
+    | 経路 | 読む設定 | 読み方 |
+    | --- | --- | --- |
+    | Task 2 の `assemble.collect`（承認資料の材料を集める） | 集計範囲の終点のコミットの設定 | 本番の PR が承認の対象（`production_pr`）のときは `git show` で 1 回読む。ほかは作業場所の HEAD が範囲の終点なので、作業場所のファイルを読む |
+    | `assemble.assemble`（版上げ PR を作る） | 版上げ手順をコミットした後の、PR の HEAD のコミットの設定 | 作業場所のファイルを読む。版上げ手順の `writes` が配布先を変えても、PR 本文の配布先がその PR の HEAD から組む承認質問と一致する |
+    | Task 3 の `assemble.collect` | 作成済みの PR の HEAD の設定 | 照会の応答から取得する |
+
+  - このタスクでは「マージ先:」「設定の版:」と、PR 自身が配布の設定を変えるときの変更前と変更後の行を書く。`assemble.collect` は、設定を `git show` や作業場所のファイルでなく、照会の応答から読むように変える。`gate` は、読み手役に読ませる前に、資料の 3 行を照らし合わせる
 - **満たす受け入れ条件:** 1・2・3
 - **進め方:** テスト設計の「I2（設定の取得元）」「版上げ PR の資料（`assemble`）」「PR 自身が配布の設定を変える」の行の試験を先に書く → 通す最小実装 → 整理
 
