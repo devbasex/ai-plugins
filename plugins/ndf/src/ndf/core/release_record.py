@@ -140,9 +140,13 @@ def _unversioned_of(got: Mapping[str, Any], base: Record) -> Record | None:
         return None
     if not all(filled(k) and filled(v) for k, v in confirmation.items()):
         return None
-    push = _push_of(got["push"]) if "push" in got else None
+    push = None
+    if "push" in got:
+        push = _push_of(got["push"])
+        if push is None:
+            return None
     evidence = _evidence_of(got.get("evidence"), confirmation)
-    if ("push" in got and push is None) or evidence is None:
+    if evidence is None:
         return None
     return base._replace(
         environments=environments,
