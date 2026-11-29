@@ -132,7 +132,7 @@ graph TD
 | I8 | 計画 | 見守りプロセスは、計画が記録した形の番号（`format_check` が比べる 3 つ）が違うバージョンへ耐久ワークフローを移さない | 移さずに今のバージョンで続け、種類 `run_down` のリクエストで 1 回だけ知らせる |
 | I9 | 計画 | 仕事（事象と、中身の `rule`・リクエストの種類の組）ごとの書き込み元は 1 つである。耐久ワークフローが `after` を足すのは、既定の規則に当たる重なりの知らせに応えるときだけである | 事象の定義（`progress.json` の `actors`。複数を並べる事象がある）に無い書き込み元の書き込みは断る。仕事ごとの分担は、各コマンドと手が書く中身をテストで固定する |
 | I10 | 計画 | 組み立て中・承認待ち・結果待ち（`release_ready` が開いている）のまとめたリリースは、1 つの計画に 1 本までである。承認の回答の記録が無いリリースはマージへ進まない | 2 本目は組み立てず、開いているリリースが終わるまでリリースのリクエストを残す。却下の後に残ったブランチの知らせ（`release_leftover`）が開いている間も組み立てない |
-| I11 | 計画 | 区分つきの質問（承認ゲート・レッドライン・費用・取り消せない操作・規約への同意・人の操作・プロジェクトが足した区分）と `release_ready` への回答は、`--by human` を指定したときだけ記録する。`--by organizer` で記録できるのは、利用者に問わずにレーンへ戻す `returned`（差し戻し）だけである。コマンドは、`--by human` を打ったのが人かどうかは確かめない（決定 3） | `returned` でない `--by organizer` は何も書かずに断る |
+| I11 | 計画 | 区分つきの質問（承認ゲート・レッドライン・費用・取り消せない操作・規約への同意・人の操作・プロジェクトが足した区分）と `release_ready` への回答は、`--by human` を指定したときだけ記録する。`--by organizer` で記録できるのは、利用者に問わずにレーンへ戻す `returned`（差し戻し）だけである。コマンドは、`--by human` を打ったのが人かどうかは確かめない（決定 3）。レーンの環境（`NDF_RELAY_PLAN` か `NDF_ORGANIZER_DIR` がある）から打った回答は記録しない。レーンの AI が、自分の送ったリクエストに回答できないようにするためである | `returned` でない `--by organizer` と、レーンの環境からの `answer` は、何も書かずに断る |
 
 ### ドメインイベント
 
@@ -230,7 +230,7 @@ graph TD
 
 | 名前 | 入力 | 出力 | 失敗の形 | 互換性 |
 | --- | --- | --- | --- | --- |
-| `ndf lanes answer <計画> <リクエスト> --result <回答の語> --reason <理由> --by human\|organizer`（承認ゲートの質問では、続けて下の「承認ゲートの質問の引数」） | 開いているリクエストのキーと回答。`--by` は省けない | 結果 JSON。承認ゲートの回答（今の `ndf answer` と同じ記録と証跡）・`request_answered`・`row_answered` を書いたこと。`release_ready` では今の `ndf release-steps answer --by user` と同じ証跡と `request_answered` | リクエストが無い・閉じている・違う回答が既にある（I2）・`--by` が無い・`returned` でない回答に `--by organizer`・承認ゲートの引数が足りないは、断って何も書かない。承認ゲートの回答か証跡が断られたら（HEAD が動いたなど）、その理由を返し、`request_answered` を書かない | `ndf answer`・`ndf lanes answered`・`ndf lanes request close` は残す。手順書は `answer` だけを案内する |
+| `ndf lanes answer <計画> <リクエスト> --result <回答の語> --reason <理由> --by human\|organizer`（承認ゲートの質問では、続けて下の「承認ゲートの質問の引数」） | 開いているリクエストのキーと回答。`--by` は省けない | 結果 JSON。承認ゲートの回答（今の `ndf answer` と同じ記録と証跡）・`request_answered`・`row_answered` を書いたこと。`release_ready` では今の `ndf release-steps answer --by user` と同じ証跡と `request_answered` | リクエストが無い・閉じている・違う回答が既にある（I2）・`--by` が無い・`returned` でない回答に `--by organizer`・承認ゲートの引数が足りないは、断って何も書かない。この設計では、レーンの環境（環境変数 `NDF_RELAY_PLAN` か `NDF_ORGANIZER_DIR` がある）から打った `answer` も、引数によらず断る（I11）。承認ゲートの回答か証跡が断られたら（HEAD が動いたなど）、その理由を返し、`request_answered` を書かない | `ndf answer`・`ndf lanes answered`・`ndf lanes request close` は残す。手順書は `answer` だけを案内する |
 | `ndf lanes decided <スプリントのステートマシンの ID> --questions <JSON のファイル> --choice <選んだ選択肢> --reason <理由>` | 自分で決めた質問と選んだ選択肢 | 結果 JSON。`lane_decided` を書いたこと。書いた後に `ndf relay denials-reset` で拒否の通算の回数を 0 に戻す | そのスプリントを持つレーンの作業が無ければ断る | 新設 |
 | `ndf lanes keep <計画>` | 計画の名前 | 計画が終わるまでフォアグラウンドで動き続ける。終わりに結果 JSON | 同じ計画の見守りプロセスが居れば、その pid を示して 0 で終わる（I7） | `ndf lanes run` は残し、見守りプロセスが子として打つ |
 | `ndf lanes request close ... --level patch\|minor\|major`（引数を足す） | `release_ready` のキーと、組み直す桁 | 結果 JSON。閉じて桁を記録したこと | `release_ready` でないリクエストに付けると断る | `--level` の無い今の使い方は変えない |
@@ -464,6 +464,7 @@ stateDiagram-v2
 | 受け入れ条件 2・I1 | `ndf lanes answer` を 1 回打つと、回答が記録される。観測の後、同じ質問が開いているラッパーには `ndf relay answer` が、そうでないレーンには回答の後の起動し直しが打たれ、レーンが受け取った記録の後にリクエストが閉じる | 受け取った記録の前に閉じると落ちる。開いた質問のあるラッパーを起動し直すと落ちる。返送を上限まで失敗させても `delivery_failed` が開かなければ落ちる |
 | I2 | 同じ回答の打ち直しは事象を増やさず、違う回答の打ち直しは断られる | 2 回目を書くようにすると落ちる |
 | I11・承認ゲートの引数 | 区分つきの質問（`ndf-ask:irreversible`・`cost` などを含む）と `release_ready` への `answer` は、`--by` が無いと何も書かず、`--by organizer` では `returned` のほかを断る。`returned` は承認ゲートの回答も証跡も書かない。承認ゲートの引数が足りないと断る。`--drop` は `ndf answer` へ渡り、外した課題が記録される。提示の後に HEAD を変えると、渡した `--head` との違いで断る | `--by` に既定の値を与えると落ちる。区分の一部で `organizer` の回答を通すと落ちる。`--drop` を捨てると落ちる。足りない `--head` を今の値で埋めると落ちる |
+| I11・レーンからの回答 | `NDF_RELAY_PLAN` を持つ環境と `NDF_ORGANIZER_DIR` を持つ環境のそれぞれで、`ndf lanes answer`（`--by human` と `--by organizer`）を打つと断られ、事象も証跡も増えない | レーンの環境の確かめを外すと落ちる。片方の変数だけ見ると落ちる |
 | I1・まとめたリリースの結果 | 結果の記録の後、返送に失敗させると、各リクエストは開いたまま残る。`delivery_failed` を閉じると返送し直す。`release_ready` は結果の記録の後に閉じる | 記録と同時にリクエストを閉じると落ちる。閉じた `delivery_failed` の後に返送し直さないと落ちる |
 | まとめたリリースの起動と組み直し | 承認の記録の後に `step=merge` の起動が 1 回出る。組み直しでは、版上げの PR を閉じ、計画が作ったブランチを削除してから組み立てる。先頭が記録の HEAD と違うブランチは削除せず `release_stuck` になり、記録の HEAD は変わらない。そのブランチが無くなった後に閉じると組み立てへ進む。`rejected` では、片付けより先に `release_recorded` と `release_ready` のクローズが済み、削除できなければ `release_leftover` になる。それが開いている間と閉じた後に、却下したリリースを組み直さない。`--level minor` で閉じて組み直した後、`--level` なしで閉じても minor のままである（GitHub と workflow の呼び出しは差し替える） | 承認の後にマージを起動しないと落ちる。片付けずに組み立てると落ちる。条件に当たらないブランチを削除すると落ちる。記録の HEAD を今の値で置き換えると落ちる。片付けを記録より先にすると落ちる。却下したリリースを組み直すと落ちる。桁が patch に戻ると落ちる |
 | まとめたリリースの設定 | `approval.via: review`・`merge.actor: human`・`approval.target: production_pr`・`release_branch`・`version_store.kind: none`・CD の workflow 無しの設定では、組み立ての手が出ない | どれかで組み立てると落ちる |
