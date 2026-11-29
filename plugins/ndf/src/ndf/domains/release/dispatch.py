@@ -27,7 +27,7 @@ from ndf.adapters.publish import Publisher
 from ndf.ci_queue import OPERATIONAL, RETRY, actions_status, wait_seconds
 from ndf.contracts import limits, result
 from ndf.core import release_approval
-from ndf.domains.release import approval_decide, done_read, land
+from ndf.domains.release import approval_decide, done_read, land, route_decide
 from ndf.domains.release import dispatch_decide as dd
 from ndf.domains.release.approval_decide import RunFacts
 
@@ -70,18 +70,11 @@ def runs_of(hub: GitHub, workflow: str, since: Optional[str], number: int, appro
     return tuple(r for r in got if approval_decide.dispatch_of(r.display_title, number, approval) is not None)
 
 
-def _dispatch_workflow_of(strategy: Any) -> Optional[str]:
-    cd = strategy.section["release"].get("cd")
-    if isinstance(cd, dict) and cd.get("merge_on") == "dispatch" and isinstance(cd.get("workflow"), str):
-        return str(cd["workflow"])
-    return None
-
-
 def read_state(hub: GitHub, args: DispatchArgs) -> Read | dict:
     """PR・マージ先の設定（照会 1 回）・コメント・同じ承認の実行を読み、判定の値を組む。`merge_on: dispatch` でなければ `invalid`。"""
     pull = hub.pull(args.number)
     pair, strategy = land.config_of(hub, pull)
-    workflow = _dispatch_workflow_of(strategy)
+    workflow = route_decide.dispatch_workflow_of(strategy)
     if workflow is None:
         detail = f"#{args.number} のマージ先の設定は release.cd.merge_on が dispatch でない。release-workflow.md の手順 4 のとおり起動する"
         return result.stopped(TOOL, "invalid", detail)

@@ -921,10 +921,9 @@ class Lander:
 
         完了の記録は本番へ入った後にしか書かれず、意図の記録は `merge_on: dispatch` のときだけ書かれる。そのため、PR がマージ済みで
         `merge_on` が `dispatch` のときだけコメントを読む（ほかの実行では読み取りを増やさない）。意図の記録を書くのは会話のセッションの
-        `dispatch-merge` で、workflow の token の持ち主（ボットなど）とは限らない。そこで、書き手は承認の SSOT を書いたアカウントで照らす。"""
-        cd = self.strategy.section["release"].get("cd")
-        workflow = cd.get("workflow") if isinstance(cd, dict) else None
-        if self.approval is None or not pull.merged or not isinstance(workflow, str) or cd.get("merge_on") != "dispatch":
+        `dispatch-merge` で、workflow の token のアカウント（ボットなど）とは限らない。そこで、書き手は承認の SSOT を書いたアカウントで照らす。"""
+        workflow = route_decide.dispatch_workflow_of(self.strategy)
+        if self.approval is None or not pull.merged or workflow is None:
             return None
         try:
             comments = tuple(self.hub.comments(pull.number))

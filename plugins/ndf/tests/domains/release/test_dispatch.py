@@ -520,7 +520,7 @@ def _intent(comment_id: int, reopen: Optional[int], at: float) -> release_approv
 
 
 def test_reopen_accepts_the_stop_by_the_overall_deadline() -> None:
-    """枠が残っていても、通算の期限を過ぎて止まった後の `--reopen` は再開の記録を書く。期限の内で枠も残っていれば断る。"""
+    """スロットが残っていても、通算の期限を過ぎて止まった後の `--reopen` は再開の記録を書く。期限の内でスロットも残っていれば断る。"""
     flags = dd.Flags(dd.REOPEN)
     expired = approval_decide.DispatchSlots((), (_intent(5, None, T0 - 9000),), {})
     assert dd.decide(_state(expired, flags)).kind == dd.WRITE_REOPEN
@@ -572,7 +572,7 @@ def test_merge_next_returns_dispatch_merge_only_for_merge_on_dispatch() -> None:
 
 def test_release_steps_merge_with_the_done_record_ends_without_merging(monkeypatch: pytest.MonkeyPatch) -> None:
     """待機していた実行の `release-steps merge --approval` は、先の実行が書いた完了の記録を見てマージの判定へ進まずに成功で終わる。
-    workflow の token の持ち主（ボット）は、意図の記録を書いた会話のセッションの利用者と別のアカウントにする。"""
+    workflow の token のアカウント（ボット）は、意図の記録を書いた会話のセッションの利用者と別のアカウントにする。"""
     hub = _hub()
     monkeypatch.setattr(hub, "viewer", lambda: Viewer("github-actions[bot]", 41898282))
     hub.actions_runs.append(_run(901, 101, conclusion="success"))

@@ -219,7 +219,7 @@ def decide(s: DispatchState) -> Action:
 
 
 def _reopen_action(s: DispatchState) -> Action:
-    """`--reopen`: 上限の停止（スロットを使い切ったか、未マージで今の再開の区間の通算の期限を過ぎた）の後で、再開の回数が残るときだけ
+    """`--reopen`: 上限の停止（スロットを使い切ったか、未マージで今の再開から数えた通算の期限を過ぎた）の後で、再開の回数が残るときだけ
     再開の記録を書く。どちらの停止も `_limit_stop` が `--reopen` を案内する（設計の「上限の後の再開」の (2)）。"""
     exhausted = any(s.slots.used(slot) >= s.limits.retry + 1 for slot in (SLOT_MERGE, SLOT_POST))
     expired = not s.pull.merged and _passed(s, deadline_of(s, None, None))
