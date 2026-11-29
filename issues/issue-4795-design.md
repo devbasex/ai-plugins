@@ -1,6 +1,6 @@
 # リリース承認ゲート: 設定が決めた操作だけを問い、承認を 1 回記録すればマージまで進める（#4795）
 
-これまで、リリース承認ゲートの質問は設定の値を読まずにタグと GitHub Release の作成を問い、承認の記録（`ndf release-steps answer`）は `ndf ci merge` が読まない証跡へ書いたため、タグも CD も持たない利用先で、承認した内容と実際に起きる操作が食い違い、承認を記録してもマージが進まなかった（[要求仕様](./issue-4795-requirements.md)）。この設計では、質問の文を設定の `tag`・`github_release`・届け先から組み、`release-steps answer` が同じ回答をマージの承認の証跡にも書く。採らなかった案と理由は「決定の記録」に、外部の調査を省いた理由は末尾の付録にある。
+タグも CD も持たない利用先で、リリース承認ゲートの質問は設定を読まずにタグと GitHub Release の作成を問い、承認した内容と起きる操作が食い違った。承認の記録（`ndf release-steps answer`）は `ndf ci merge` が読まない証跡へ入り、マージも進まなかった（[要求仕様](./issue-4795-requirements.md)）。この設計では、質問の文を設定の `tag`・`github_release`・届け先から組み、`release-steps answer` が同じ回答をマージの承認の証跡にも書く。採らなかった案と理由は「決定の記録」に、外部の調査を省いた理由は末尾の付録にある。
 
 ## 今の姿
 
@@ -17,16 +17,20 @@ graph TD
     A -.->|書かない| T2
 ```
 
-- **質問の文**: `gate_questions(gate, number, title, form)`（[reading.py](../plugins/ndf/src/ndf/domains/records/reading.py)）は、設定のリリースの形（`form`）の文字列だけを受け、表（[release-forms.json](../plugins/ndf/contracts/domains/release-forms.json)）の列 `approve` の固定の文を質問に入れた。`package-plugin` の行は「タグと GitHub Release を作って公開」で、`tag`・`github_release`・`deliveries` は読まなかった。2026-11-29 に NDF 11.0.52 の `gate_questions('release', 7, '題', 'package-plugin')` を実行し、設定に関わらず「…を承認し、タグと GitHub Release を作って公開してよいですか」が返ることを確かめた。`form` が `None`・表に無い名前・`desktop`（扱わない形）のとき `FormMissing` で止まることも同じ日に確かめた
-- **承認の証跡は 2 系統あった**: `release-steps answer`（[trail.py](../plugins/ndf/src/ndf/domains/release/trail.py) の `answer`）は `ndf:release-approval` の証跡だけを書いた。読むのは CD の workflow と `release-steps merge` である。`ndf ci merge`（[ci_cli.py](../plugins/ndf/src/ndf/ci_cli.py)）は `ndf:merge-approval` の証跡（[merge_approval.py](../plugins/ndf/src/ndf/core/merge_approval.py)）だけを読んだ。分けた理由は、`ndf:merge-approval` を CD の workflow がリリースの承認に数えないためである（[ndf-production-merge-approval.md](../docs/specifications/ndf-production-merge-approval.md)）
+- **質問の文**: `gate_questions(gate, number, title, form)`（[reading.py](../plugins/ndf/src/ndf/domains/records/reading.py) ）が受けるのは、設定のリリースの形（`form`）の文字列だけだった。質問には、表（[release-forms.json](../plugins/ndf/contracts/domains/release-forms.json) ）の列 `approve` の固定の文を入れた。`package-plugin` の行は「タグと GitHub Release を作って公開」で、`tag`・`github_release`・`deliveries` は読まなかった
+  - 2026-11-29 に NDF 11.0.52 で `gate_questions('release', 7, '題', 'package-plugin')` を実行して確かめた。設定に関わらず「…を承認し、タグと GitHub Release を作って公開してよいですか」が返る
+  - 同じ日に、`form` が `None`・表に無い名前・`desktop`（扱わない形）のとき `FormMissing` で止まることも確かめた
+- **承認の証跡は 2 系統あった**: `release-steps answer`（[trail.py](../plugins/ndf/src/ndf/domains/release/trail.py) の `answer`）は `ndf:release-approval` の証跡だけを書いた。読むのは CD の workflow と `release-steps merge` である。`ndf ci merge`（[ci_cli.py](../plugins/ndf/src/ndf/ci_cli.py) ）が読むのは、`ndf:merge-approval` の証跡（[merge_approval.py](../plugins/ndf/src/ndf/core/merge_approval.py) ）だけだった
+  - 分けた理由: CD の workflow は `ndf:merge-approval` をリリースの承認に数えない（[ndf-production-merge-approval.md](../docs/specifications/ndf-production-merge-approval.md) ）
 - **マージの承認の証跡を書く経路**: 工程の承認ゲートへの `ndf answer --by human`、MVV 判定の記録、単発のプランの `ndf ci answer` の 3 つだった。会話のセッションが `release-steps present` → `answer` で取る承認は、どの経路にも入らなかった
-- **共通の原因**: 2 つの症状（質問が設定を読まない・承認の記録がマージの判定に届かない）は、リリースの形が 1 つしかない（ai-plugins の形）前提で、設定が決める事実を、質問と承認の記録を作る処理が受け取っていないことから起きた。承認の記録の側の原因は、承認が要る場面（マージ先が本番へ自動で届く）の判定が `ndf ci merge` にあり、承認を書く側が同じ判定を使っていないことである
+- **共通の原因**: 2 つの症状は、質問が設定を読まないことと、承認の記録がマージの判定に届かないことである。どちらも、リリースの形が 1 つしかない（ai-plugins の形）前提から起きた。設定が決める事実を、質問と承認の記録を作る処理が受け取っていない
+  - 承認の記録の側の原因: 承認が要る場面（マージ先が本番へ自動で届く）の判定は `ndf ci merge` にある。承認を書く側は同じ判定を使っていない
 
 ## 文脈と制約
 
 - 承認ゲートの数と置く場所（設計とリリースの 2 回）は変えない（[要求仕様](./issue-4795-requirements.md)の「含まない」）
 - 承認の証跡を数えるのは、マージを打つ token と同じアカウントが書き、編集されていないコメントだけである（要求仕様の前提 2）。この設計で変えない
-- 質問の文は、承認の記録と読み手役の確かめ（`ndf document-rebuild gate`）が 1 字も変えずに受け渡すため、同じ入力から同じ文を作る純粋な関数であり続ける必要がある（`gate_questions` の既存の約束）
+- 質問の文は、同じ入力から同じ文を作る純粋な関数であり続ける必要がある（`gate_questions` の既存の約束）。承認の記録と読み手役の確かめ（`ndf document-rebuild gate`）が、質問の文を 1 字も変えずに受け渡すためである
 - リポジトリごとの運用（ブランチ、タグを作るか）は設定の値で決め、NDF の既定へ入れない（`AGENTS.md` の「リポジトリの決まりは NDF の制約にしない」）
 - 普及のフェーズに入るまで後方互換は求めない。表の列の改名は自由で、守るのは代表のリポジトリの種類をどれも扱えることだけである（Value 4・P2）
 
@@ -94,26 +98,6 @@ graph TD
 | 承認の回答（`trail.py`・`release/cli.py`） | リリースの承認の証跡に続けて、マージの承認の証跡を書き、結果に書いたかを出す |
 | 手順書 | 承認の記録からマージまでの 1 つの手順と、設定の値による場合分けを書く |
 
-## 処理の流れ
-
-```mermaid
-sequenceDiagram
-    participant U as 会話のセッション
-    participant P as PR のコメント
-    participant C as ndf ci merge
-    U->>P: release-steps answer --by user
-    P-->>U: 1 つ目: ndf:release-approval
-    U->>P: 本番へ反映されるなら 2 つ目: ndf:merge-approval
-    U->>C: ndf ci merge --pr --approved-head --approved-base
-    C->>P: マージの承認の証跡を読む
-    C-->>U: 承認ありならマージ、無ければ 10 で止まる
-```
-
-- 回答を書く前に、2 つ目を書く必要があるかを PR のマージ先の設定（`hub.branch_file`）から判定し、必要なら token の利用者のアカウント ID を読めることを確かめる。読めなければ、1 つ目を書かずに止まる
-- 回答が承認でマージが本番へ反映されない（`manual` の届け先だけ・本番でないマージ先）なら、2 つ目は書かない。却下は反映されるかによらず書く（先の承認を取り消す）
-- MVV 判定の回答（`--by mvv`）では、2 つ目を書かない。マージの承認の証跡は MVV 判定の記録のコメントが書く（今のまま）
-- HEAD が提示から動いたとき・資料の SHA-256 が最新の提示と違うときは、どちらの証跡も書かずに止まる（今のまま）
-
 ## 入出力のコントラクト
 
 ### 質問の文と選択肢の説明
@@ -150,6 +134,26 @@ sequenceDiagram
 2. 利用者が回答したら、`present` の `routes` の `answer` に `--by user` を足して打つ
 3. `release.cd` が `null`（workflow が無い）なら、`ndf ci merge --pr <番号> --approved-head <提示した HEAD> --approved-base <マージ先>` を打つ。`release.cd` が設定されていれば、workflow の `release-steps merge` がマージするので打たない
 
+## 処理の流れ
+
+```mermaid
+sequenceDiagram
+    participant U as 会話のセッション
+    participant P as PR のコメント
+    participant C as ndf ci merge
+    U->>P: release-steps answer --by user
+    P-->>U: 1 つ目: ndf:release-approval
+    U->>P: 本番へ反映されるなら 2 つ目: ndf:merge-approval
+    U->>C: ndf ci merge --pr --approved-head --approved-base
+    C->>P: マージの承認の証跡を読む
+    C-->>U: 承認ありならマージ、無ければ 10 で止まる
+```
+
+- 回答を書く前に、2 つ目を書く必要があるかを PR のマージ先の設定（`hub.branch_file`）から判定し、必要なら token の利用者のアカウント ID を読めることを確かめる。読めなければ、1 つ目を書かずに止まる
+- 回答が承認でマージが本番へ反映されない（`manual` の届け先だけ・本番でないマージ先）なら、2 つ目は書かない。却下は反映されるかによらず書く（先の承認を取り消す）
+- MVV 判定の回答（`--by mvv`）では、2 つ目を書かない。マージの承認の証跡は MVV 判定の記録のコメントが書く（今のまま）
+- HEAD が提示から動いたとき・資料の SHA-256 が最新の提示と違うときは、どちらの証跡も書かずに止まる（今のまま）
+
 ## 決定の記録
 
 ### 決定 1: 承認する人が実際に起きる操作を読めるよう、質問の文を設定の値から決める
@@ -171,7 +175,7 @@ sequenceDiagram
 - 採らなかった案: `ndf ci merge` がリリースの承認の証跡も読む（リリースの証跡は PR と HEAD にだけ結び付き、マージ先と「本番へ反映されるか」を持たない。マージ先が変わった後の承認を数えてしまう）
 - 採らなかった案: 手順書だけで 1 つの手順にする（会話のセッションの承認を渡す口がマージの側に無く、単発のプランを手で組む回避が残る。条件 5 を満たせない）
 - 採らなかった案: 承認を書く新しいコマンドを足す（利用者の承認を書く口が `answer` と重なって 2 つになる）
-- **代償**: マージの承認の証跡を書く経路が 1 つ増える。これまでの 3 経路は、利用者の回答の記録（`ndf plan next --by human` が書く）を持つが、この経路は持たない。ただしリリースの承認の証跡は同じ打ち方（`--by user` と提示した資料の SHA-256）で既に成立し、証跡を数える条件（token と同じアカウントが書き、編集されていない）も変えないので、承認できる人を増やさない。ai-plugins のように workflow がマージする設定でも、リリースの PR に証跡のコメントが 1 件増える。2 つの集約へ続けて書くため、2 つ目だけが失敗する場合があり、書く前に必要条件（利用者のアカウント ID を読めるか）を確かめて起きにくくする
+- **代償**: マージの承認の証跡を書く経路が 1 つ増える。これまでの 3 経路は、利用者の回答の記録（`ndf plan next --by human` が書く）を持つが、この経路は持たない。ただし、リリースの承認の証跡は同じ打ち方（`--by user` と提示した資料の SHA-256）で既に成立している。証跡を数える条件（token と同じアカウントが書き、編集されていない）も変えない。そのため、承認できる人を増やさない。ai-plugins のように workflow がマージする設定でも、リリースの PR に証跡のコメントが 1 件増える。2 つの集約へ続けて書くため、2 つ目だけが失敗する場合がある。書く前に必要条件（利用者のアカウント ID を読めるか）を確かめて、起きにくくする
 - 作り方: 自前で作る
 - 比べた候補: 外部の調査を省いた（付録の `省く:` の行）ため、並べる候補は無い
 - 根拠: Value 1「ワークフロー上の課題（再起動・告知・確認）で、利用者に操作を求めない」・Value 3・Value 11（MVV バージョン 11）
@@ -189,7 +193,7 @@ sequenceDiagram
 ### 決定 4: 設計 PR のマージ（`ndf-gate:1`）を同じ手順で通すため、手順書に承認から `ndf ci merge` までを 1 つの手順として書く
 
 - **質問**: 設計 PR のマージが同じ設定で同じ回避を要した件（要求仕様の未決の 3 行目）を、どう扱うか
-- **選んだ案**: 原因は起票者の記録だけで再現していない。工程の承認ゲートの回答（`ndf answer --by human`）は、今もマージの承認の証跡を書く（`progress/gate/answering.py` の `github_post`）。そのため、設計 PR にも `release-steps present`・`answer` を使えるようにし、手順書に「承認から `ndf ci merge` までの 1 つの手順」を、リリースの PR と設計 PR の両方の書き方で置く。工程の承認ゲートの経路は変えない
+- **選んだ案**: 原因は起票者の記録だけで再現していない。工程の承認ゲートの回答（`ndf answer --by human`）は、今もマージの承認の証跡を書く（`progress/gate/answering.py` の `github_post`）。そのため、設計 PR にも `release-steps present`・`answer` を使えるようにする。手順書には「承認から `ndf ci merge` までの 1 つの手順」を、リリースの PR と設計 PR の両方の書き方で置く。工程の承認ゲートの経路は変えない
 - 採らなかった案: 設計 PR 専用の記録コマンドを足す（`answer` と書き込みが重なる）
 - **代償**: 原因が別にあれば、この手順では直らない。実装の最初に確かめる（「未確認のまま残ること」）
 - 作り方: 自前で作る
@@ -209,7 +213,7 @@ sequenceDiagram
 ### 決定 6: 範囲を #4795 の症状に絞るため、#4621 の質問の文の症状と #4472 はこの設計で直さない
 
 - **質問**: #4621・#4472 を同じ変更で直すか（要求仕様の未決の 2 行目）
-- **選んだ案**: #4621 の 2 つ目の症状（`release-steps answer` の記録を `ndf ci merge` が読まない）は、決定 2 で直る。1 つ目の症状（バージョンを上げない `main` 宛ての PR で、`tag` を持つ設定のため「タグと GitHub Release」を問う）は、設定ではなく PR がバージョンを上げるかで決まるので、この設計では直さない。#4472 も別の症状として残す。設計の結果の表に #4621・#4472 を載せず、スプリントの PR で閉じない
+- **選んだ案**: #4621 の 2 つ目の症状（`release-steps answer` の記録を `ndf ci merge` が読まない）は、決定 2 で直る。1 つ目の症状は、バージョンを上げない `main` 宛ての PR で、`tag` を持つ設定のため「タグと GitHub Release」を問うことである。これは設定ではなく PR がバージョンを上げるかで決まるので、この設計では直さない。#4472 も別の症状として残す。設計の結果の表に #4621・#4472 を載せず、スプリントの PR で閉じない
 - 採らなかった案: #4621 の 1 つ目の症状まで同じ変更で直す（質問を作る関数が PR の中身（バージョンを上げるか）を読む必要があり、要求の範囲外になる）
 - **代償**: #4621 は、1 つ目の症状が残るため開いたままになる。#4621 の本文には、2 つ目の症状がこの設計で直ることを残す
 - 根拠: Value 7（MVV バージョン 11）。要求仕様の「含まない」
