@@ -1,0 +1,7 @@
+{
+  "summary": "`ndf records requirements stamp` が同じ実装計画の書き換えのロックを待つ上限の秒。ロックの中は計画 1 本の確かめと入れ替えだけで、ふつうは 1 秒もかからない",
+  "seconds": 5,
+  "read_by": [
+    "ndf.contracts.worker_paths_swap"
+  ]
+}

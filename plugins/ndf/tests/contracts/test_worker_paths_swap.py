@@ -121,7 +121,7 @@ def test_leftover_of_a_swap_is_found_by_the_name_and_dropped(workdir, monkeypatc
         assert worker_paths_swap.interrupted_swap(wd, "g") is None
         left = worker_paths_swap.interrupted_swap(wd, "f")
         assert left.kind == "swapped" and left.data == "前".encode() and left.path.read_text(encoding="utf-8") == "前"
-        worker_paths_swap.drop_interrupted(wd, left)
+        assert worker_paths_swap.drop_interrupted(wd, left) is True
         assert worker_paths_swap.interrupted_swap(wd, "f") is None
     assert _leftovers(d) == ["f"]
 
@@ -150,23 +150,55 @@ def test_output_left_while_preparing_is_dropped_without_asking(workdir, monkeypa
     assert _leftovers(d) == ["f"] and (d / "f").read_text(encoding="utf-8") == "前"
 
 
-@pytest.mark.parametrize("parts", [(), ("record",)])
-def test_folder_left_while_cleaning_up_is_dropped(workdir, parts):
-    # 後始末は data・記録・ディレクトリの順なので、間で止まった残りも打ち直したときに見つかって片付く（PR 4831 r2-7）
+def test_folder_left_while_cleaning_up_is_dropped(workdir):
+    # 後始末は data・記録・ディレクトリの順なので、記録が残る間に止まった残りは打ち直したときに見つかって片付く（PR 4831 r2-7）
     d, _ = workdir
     (d / "f").write_text("前", encoding="utf-8")
     left = d / worker_paths_swap.recovery_dirname("f")
     left.mkdir(mode=0o700)
-    if parts:
-        (left / "record").write_bytes(b"ndf-replace-unchanged 1\nf\n1 2\n")
+    (left / "record").write_bytes(b"ndf-replace-unchanged 1\nf\n1 2\n")
     with worker_paths.open_workdir(d) as wd:
         assert worker_paths_swap.interrupted_swap(wd, "f") is None
     assert _leftovers(d) == ["f"]
 
 
+def test_empty_folder_without_a_record_is_kept(workdir):
+    # 中身の無いディレクトリは NDF が作ったと示す記録が無いので、名前とオーナーが合っても消さない（PR 4831 r3-2）
+    d, _ = workdir
+    left = d / worker_paths_swap.recovery_dirname("f")
+    left.mkdir(mode=0o700)
+    with worker_paths.open_workdir(d) as wd:
+        assert worker_paths_swap.interrupted_swap(wd, "f").kind == "unknown"
+    assert left.is_dir()
+
+
+def _left_swapped(d: Path, monkeypatch) -> Path:
+    """入れ替えた直後に止まった残りを作り、その復旧用のディレクトリを返す。"""
+    (d / "f").write_text("前", encoding="utf-8")
+    _hook_exchange(monkeypatch, fail_after=True)
+    with worker_paths.open_workdir(d) as wd, pytest.raises(worker_paths.RetiredKept):
+        worker_paths_swap.replace_unchanged(wd, "f", "前".encode(), "後")
+    return d / worker_paths_swap.recovery_dirname("f")
+
+
+@pytest.mark.parametrize("change", ["added", "rewritten"])
+def test_drop_interrupted_reports_a_folder_changed_after_the_check(workdir, monkeypatch, change):
+    # 照らした後に名前が足された・中身が変わった残りは消さず、片付けられなかったことを呼び手へ返す（PR 4831 r3-7）
+    d, _ = workdir
+    left = _left_swapped(d, monkeypatch)
+    with worker_paths.open_workdir(d) as wd:
+        found = worker_paths_swap.interrupted_swap(wd, "f")
+        if change == "added":
+            (left / "note").write_text("メモ", encoding="utf-8")
+        else:
+            (left / "data").write_text("保存した", encoding="utf-8")
+        assert worker_paths_swap.drop_interrupted(wd, found) is False
+    assert left.is_dir() and (left / "data").exists()
+
+
 @pytest.mark.parametrize("record", [None, b"ndf-replace-unchanged 1\ng\n1 2\n", b"\xe5\x88\xa5\n"])
 def test_folder_not_made_by_ndf_is_kept(workdir, record):
-    # NDF が作った形と確かめられないディレクトリは、名前と持ち主が合っても消さない（PR 4831 r2-4）
+    # NDF が作った形と確かめられないディレクトリは、名前とオーナーが合っても消さない（PR 4831 r2-4）
     d, _ = workdir
     left = d / worker_paths_swap.recovery_dirname("f")
     left.mkdir(mode=0o700)
@@ -176,23 +208,43 @@ def test_folder_not_made_by_ndf_is_kept(workdir, record):
     with worker_paths.open_workdir(d) as wd:
         found = worker_paths_swap.interrupted_swap(wd, "f")
         assert found.kind == "unknown"
-        worker_paths_swap.drop_interrupted(wd, found)
+        assert worker_paths_swap.drop_interrupted(wd, found) is False
     assert (left / "data").read_text(encoding="utf-8") == "利用者の中身"
 
 
-def test_swap_lock_excludes_another_holder(workdir):
-    # 同じディレクトリの書き換えと復旧は順に行い、ほかの実行の入れ替えの途中を残りと読み違えない（PR 4831 r2-1）
+def test_swap_lock_excludes_another_holder_of_the_same_name_only(workdir):
+    # 同じ名前の書き換えと復旧は順に行い、別の名前は待たせない（PR 4831 r2-1・r3-6）
     import fcntl
 
     d, _ = workdir
-    other = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        with worker_paths.open_workdir(d) as wd, worker_paths_swap.swap_lock(wd):
+    with worker_paths.open_workdir(d) as wd, worker_paths_swap.swap_lock(wd, "f"):
+        lock = d / worker_paths_swap.lock_name("f")
+        assert stat.S_IMODE(lock.stat().st_mode) == 0o600  # 呼んだ利用者だけが開ける（PR 4831 r3-5）
+        other = os.open(lock, os.O_RDWR)
+        try:
             with pytest.raises(BlockingIOError):
                 fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    finally:
-        os.close(other)
+        finally:
+            os.close(other)
+        with worker_paths_swap.swap_lock(wd, "g"):
+            pass
+    assert _leftovers(d) == []  # 抜けるとロックのファイルも消える
+
+
+def test_swap_lock_gives_up_after_the_limit(workdir, monkeypatch):
+    # ほかの実行が持ったまま終わらなければ、上限で待つのをやめて理由を返す（PR 4831 r3-5）。上限を 0 秒にし、本物の時間は待たない
+    import fcntl
+
+    d, _ = workdir
+    monkeypatch.setattr(worker_paths_swap.limits, "seconds", lambda name: 0.0)
+    with worker_paths.open_workdir(d) as wd:
+        held = worker_paths.open_lock(wd, worker_paths_swap.lock_name("f"))
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with pytest.raises(worker_paths_swap.SwapBusy), worker_paths_swap.swap_lock(wd, "f"):
+                pass
+        finally:
+            os.close(held)
 
 
 def test_tmp_location_on_macos_reads_the_path_of_the_descriptor(workdir, monkeypatch):

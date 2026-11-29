@@ -276,6 +276,16 @@ def test_stamp_drops_an_interrupted_swap_that_lacks_no_edit_and_goes_on(plain: P
     assert "受け入れ条件のハッシュ値: #7=" in (plain / PLAN).read_text(encoding="utf-8")
 
 
+def test_stamp_stops_when_the_leftover_could_not_be_dropped(plain: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 照らした後に残りが変わって片付けられなければ、済んだと扱わずに回収先を添えて止まる（PR 4831 r3-7）
+    left = _leave_an_interrupted_swap(plain, _plan())
+    monkeypatch.setattr(worker_paths_swap, "drop_interrupted", lambda wd, found: False)
+    with pytest.raises(requirements_cmd._Stop) as e:
+        _stamp_plain(plain)
+    assert e.value.kind == "precondition" and str(left / "data") in e.value.detail
+    assert (plain / PLAN).read_text(encoding="utf-8") == _plan()
+
+
 def test_stamp_resumes_after_stopping_before_the_swap(plain: Path) -> None:
     # 入れ替えの前に止まった書きかけの出力は、元の計画が変わっていないので、打ち直すと消して書き直す（PR 4831 r2-5・r2-6）
     left = _leave_an_interrupted_swap(plain, "書きかけ", swapped=False)

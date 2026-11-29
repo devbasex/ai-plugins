@@ -15,6 +15,9 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Literal, NamedTuple, Optional
 
+import tenacity
+
+from ndf.contracts import limits
 from ndf.contracts.worker_paths import (
     EntryError,
     EntryUnsafe,
@@ -29,14 +32,17 @@ from ndf.contracts.worker_paths import (
     _unsafe_kind,
     check_writable,
     has_acl,
+    open_lock,
 )
 from ndf.contracts.worker_paths_open import exchange as _exchange
 
 __all__ = [
     "ContentChanged",
     "InterruptedSwap",
+    "SwapBusy",
     "drop_interrupted",
     "interrupted_swap",
+    "lock_name",
     "recovery_dirname",
     "replace_unchanged",
     "swap_lock",
@@ -153,19 +159,74 @@ def recovery_dirname(name: str) -> str:
     return f".ndf-swap-{hashlib.sha256(os.fsencode(name)).hexdigest()[:16]}"
 
 
+class SwapBusy(EntryError):
+    """`swap_lock` が、待ちの上限（上限の設定の `records.stamp-lock`）の間にロックを取れなかった。何も変えていない。"""
+
+    def __init__(self, name: str, seconds: float) -> None:
+        super().__init__(f"{name} をほかの実行が書き換えている（{seconds:g} 秒待っても終わらない）")
+        self.name = name
+
+
+# `swap_lock` の待ちの上限の方針。ロックの中は計画 1 本の確かめと入れ替えだけの短い書き込みである
+_LOCK_POLICY = "records.stamp-lock"
+# 取り直す間隔（秒）
+_LOCK_RETRY_SECONDS = 0.05
+
+
+def lock_name(name: str) -> str:
+    """`name` の書き換えと復旧を順に行うロックのファイルの名前（`wd` の直下）。復旧用のディレクトリと同じハッシュ値から作る。"""
+    return recovery_dirname(name) + ".lock"
+
+
 @contextlib.contextmanager
-def swap_lock(wd: WorkDir) -> Iterator[None]:
-    """`wd` の書き換えと復旧を、ほかのプロセスと順に行うための排他のロック（`flock`。プロセスが終わると外れる）。
+def swap_lock(wd: WorkDir, name: str) -> Iterator[None]:
+    """`wd` の `name` の書き換えと復旧を、ほかのプロセスと順に行うための排他のロック（`flock`。プロセスが終わると外れる）。
 
     ほかの実行の入れ替えの途中にある復旧用のディレクトリを、止まった残りと読み違えて消さないためにある。
-    `wd.fd` は Linux では `O_PATH` で `flock` できないので、同じディレクトリを読み取りで開き直してロックする。
+    復旧用のディレクトリは名前ごとに決まるので、ロックも名前ごとに分け、別の名前の書き換えを待たせない。
+    ロックのファイルは呼んだ利用者だけが開ける `open_lock` で開く（ディレクトリを読めるだけの利用者が、同じロックを取って
+    書き換えを止められないようにする）。取れなければ上限の設定の `records.stamp-lock` の秒まで取り直し、それでも取れなければ
+    `SwapBusy`。抜けるときはロックを持ったままファイルを消し、作業場所に残さない。消される前のファイルを開いて待っていた
+    実行は、ロックを取った後に名前がまだ同じファイルを指すかを確かめ、違えば開き直す。
     """
-    fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=wd.fd)
+    lock = lock_name(name)
+    limit = limits.seconds(_LOCK_POLICY)
+    retrying = tenacity.Retrying(
+        stop=tenacity.stop_after_delay(limit),
+        wait=tenacity.wait_fixed(_LOCK_RETRY_SECONDS),
+        retry=tenacity.retry_if_result(lambda got: got is None),
+        retry_error_callback=lambda state: None,
+    )
+    fd = retrying(_lock_once, wd, lock)
+    if fd is None:
+        raise SwapBusy(name, limit)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
-        os.close(fd)  # 閉じるとロックも外れる
+        try:
+            if _same_inode(_lstat_or_none(wd, lock), os.fstat(fd)):
+                os.unlink(lock, dir_fd=wd.fd)
+        finally:
+            os.close(fd)  # 閉じるとロックも外れる
+
+
+def _lock_once(wd: WorkDir, lock: str) -> Optional[int]:
+    """ロックのファイルを開いて 1 回だけ排他のロックを試み、取れて名前がまだそのファイルを指せば記述子を返す。違えば None。
+
+    None のときは記述子を閉じる（ほかの実行が持っている、または待つ間に消された前のファイルだった）。
+    """
+    fd = open_lock(wd, lock)
+    keep = False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:  # noqa: NDF401 ファイル: ほかの実行が持っている。呼び手が間を空けて取り直す
+            return None
+        keep = _same_inode(_lstat_or_none(wd, lock), os.fstat(fd))
+        return fd if keep else None
+    finally:
+        if not keep:
+            os.close(fd)
 
 
 def _inode_line(st: os.stat_result) -> bytes:
@@ -285,11 +346,14 @@ def interrupted_swap(wd: WorkDir, name: str) -> Optional[InterruptedSwap]:
     """`name` の復旧用のディレクトリを 1 つだけ開いて調べ、照らす要るものがあれば返す。無い・自分で片付けたなら None。
 
     呼び手は `swap_lock` を持ったまま呼ぶ（ほかの実行の入れ替えの途中のものを、止まった残りと読み違えないため）。
-    `wd` の直下を列挙せず、名前から決まる 1 つの場所だけを見る。次の残りは、失う編集が無いので消して None を返す。
-    中身の無いディレクトリ（後始末の最後で止まった）。記録が NDF の先頭行と `name` までで止まっている（`data` を作った直後に
-    止まった）。記録の inode の行があり、`data` が無いか記録の inode のまま（入れ替えの前か戻した後に止まった）。
-    `data` が記録の inode と違えば、入れ替えで外れた計画なので `swapped` で返す。持ち主が違う・リンク・記録が読めない・
-    記録とほかの名前があるなど、NDF が作った形と確かめられなければ、何も消さずに `unknown` で返す。
+    `wd` の直下を列挙せず、名前から決まる 1 つの場所だけを見る。NDF が作ったと示す記録があり、次の形の残りは、失う編集が
+    無いので消して None を返す。記録が NDF の先頭行と `name` までで止まっている（`data` を作った直後に止まった）。
+    記録の inode の行があり、`data` が無いか記録の inode のまま（入れ替えの前か戻した後に止まった）。
+    `data` が記録の inode と違えば、入れ替えで外れた計画なので `swapped` で返す。オーナーが違う・リンク・記録が無い・
+    記録が読めない・記録とほかの名前があるなど、NDF が作った形と確かめられなければ、何も消さずに `unknown` で返す。
+    中身の無いディレクトリも、作ったのが NDF か利用者かを見分ける記録が無いので `unknown` にする。NDF の実行でも、
+    ディレクトリを作ってから記録を書くまでの間と、記録を消してからディレクトリを消すまでの間に止まると残るが、
+    利用者が作ったかもしれないものを消すより、止まって利用者に確かめてもらうほうを選ぶ。
     """
     dirname = recovery_dirname(name)
     path = wd.path / dirname
@@ -301,9 +365,6 @@ def interrupted_swap(wd: WorkDir, name: str) -> Optional[InterruptedSwap]:
             return unknown
         fd, owned = opened
         parts = set(os.listdir(fd))
-        if not parts:
-            _remove_opened_dir(wd, fd, dirname, owned)
-            return None
         state = _left_state(fd, parts, _HEADER + os.fsencode(name) + b"\n")
         if state == "unknown":
             return unknown
@@ -313,19 +374,24 @@ def interrupted_swap(wd: WorkDir, name: str) -> Optional[InterruptedSwap]:
     return None
 
 
-def drop_interrupted(wd: WorkDir, left: InterruptedSwap) -> None:
-    """`interrupted_swap` が `swapped` で返した復旧用のディレクトリを、`data`・記録・ディレクトリの順に消す。
+def drop_interrupted(wd: WorkDir, left: InterruptedSwap) -> bool:
+    """`interrupted_swap` が `swapped` で返した復旧用のディレクトリを、`data`・記録・ディレクトリの順に消す。消し終えたら真。
 
-    呼び手が、残りに失う編集が無いと照らした後に呼ぶ。`unknown` は NDF が作ったと確かめられないので消さない。
+    呼び手が、残りに失う編集が無いと照らした後に呼ぶ。`unknown` は NDF が作ったと確かめられないので消さずに偽を返す。
+    照らした後に状態が変わっていれば（開き直せない・記録が無い・ほかの名前が足された・`data` の中身が照らした `left.data`
+    と違う）、消さずに偽を返す。偽のとき、呼び手は残りを片付けたと扱わずに止まる（照らしていない中身を消さないため）。
     """
     if left.kind != "swapped":
-        return
+        return False
     with _opened_tmp(wd, left.dirname) as opened:
         if opened is None:
-            return
+            return False
         fd, owned = opened
-        if set(os.listdir(fd)) <= _PARTS:
-            _empty_and_remove(wd, fd, left.dirname, owned)
+        parts = set(os.listdir(fd))
+        if not parts <= _PARTS or _read_plain(fd, _RECORD) is None or _read_plain(fd, "data") != left.data:
+            return False
+        _empty_and_remove(wd, fd, left.dirname, owned)
+    return _lstat_or_none(wd, left.dirname) is None
 
 
 def _left_state(fd: int, parts: set[str], head: bytes) -> Literal["prepared", "swapped", "unknown"]:

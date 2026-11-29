@@ -185,7 +185,9 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
     照らしてから展開する。書くときは `replace_unchanged` で、計画が最初に読んだ内容のままのときだけ置き換え、照らした後に
     保存された編集も上書きしない。変わっていれば何も書かずに `precondition` で止まる（並行して保存した編集を古い本文で
     置き換えないため）。入れ替えで外した計画を元の名前へ戻せなかったときも `precondition` で止まり、回収先のパスを
-    知らせる。同じ計画への書き直しと前回の残りの片付けは、`swap_lock` で順に行う。前回の書き直しが入れ替えた後に止まって
+    知らせる。同じ計画への書き直しと前回の残りの片付けは、計画ごとの `swap_lock` で順に行い、別の計画は待たない。
+    ロックを待つ間に計画が変わっていれば、ロックを取った後の照らし合わせで `precondition` で止まり、変わっていなければ
+    残りの確かめと要る書き直しを続ける。ほかの実行が上限まで終わらなければ `precondition` で止まる。前回の書き直しが入れ替えた後に止まって
     外した計画が残っていれば（`interrupted_swap`）、ハッシュ値の行のほかが今の計画と同じときだけ消して続け、違えば
     （入れ替える直前に保存された編集を持ちうる）書かずに `precondition` で止まり、その場所を知らせる。入れ替えの前に
     止まった残りは `interrupted_swap` が自分で片付ける。変えるのはハッシュ値の行だけである。
@@ -217,9 +219,12 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
             _not_a_plan(f"{plan} が指す条件 {'・'.join(lacking)} は要求仕様書に無い")
         digests = {issue: docs[issue].criteria_digest for issue in issues}
         new = review_units_decide.stamped(text, digests)
-        with worker_paths_swap.swap_lock(wd):
-            _settle_leftover(wd, name, plan, lambda old: _decoded_stamped(old, digests) == new)
-            _put_stamped(wd, name, raw, new if new != text else None, plan)
+        try:
+            with worker_paths_swap.swap_lock(wd, name):
+                _settle_leftover(wd, name, plan, lambda old: _decoded_stamped(old, digests) == new)
+                _put_stamped(wd, name, raw, new if new != text else None, plan)
+        except worker_paths_swap.SwapBusy:
+            raise _Stop("precondition", f"{plan} をほかの実行が書き直していて終わらない。その実行が終わってから打ち直す") from None
     return [_criterion(docs[issue], n) for issue, n in review_units_decide.expand_spans(cited)]
 
 
@@ -252,8 +257,13 @@ def _settle_leftover(wd: worker_paths.WorkDir, name: str, plan: str, redundant: 
             f"{plan} の書き直しに使う {left.path} に、NDF が作った形でないものがある。中を確かめて片付けてから打ち直す",
         )
     if left.data is not None and redundant(left.data):
-        worker_paths_swap.drop_interrupted(wd, left)
-        return
+        if worker_paths_swap.drop_interrupted(wd, left):
+            return
+        raise _Stop(
+            "precondition",
+            f"{plan} の前回の書き直しの残り {left.path} を照らした後に、その場所が変わったので片付けていない。"
+            "中を確かめて、要る編集を計画へ移してから残りのディレクトリを消し、打ち直す",
+        )
     raise _Stop(
         "precondition",
         f"{plan} の前回の書き直しが途中で止まり、今の計画と違う内容が {left.path} に残っている。"
