@@ -30,7 +30,7 @@ import enum
 import functools
 import hashlib
 import os
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, NoReturn, Optional
@@ -186,6 +186,8 @@ ACTION = "move-requirements"
 MOVE_EVENT = "requirements_move"  # 移送の進捗の事象（contracts/workflow/progress.json）
 STASH_PREFIX = ".ndf-move-"  # 退避先のディレクトリの名前の頭（後ろにステートマシンの ID の SHA-256 の先頭 12 桁とファイル名）
 UNLINKING = ".unlinking"  # 元の名前を外すときに一度移す名前の接尾辞（退避先と同じディレクトリ）
+# 移送の途中の失敗のうち、書く前なら退避ファイルを元の名前へ戻し、書いた後なら残した場所を知らせて止まるもの
+_FAILURES = (worker_paths.EntryError, OSError, UnicodeDecodeError, GitError, model.Refused)
 
 
 class MoveStep(enum.Enum):
@@ -205,6 +207,63 @@ class MoveStopped(Exception):
         self.kept = kept
 
 
+class MoveInvalid(Exception):
+    """`--to` が移送先に使えない（`invalid`）。ファイルを何も変える前に上げる。"""
+
+
+@dataclass(frozen=True)
+class MoveTarget:
+    """1 回の `move-requirements` の移送先とメインディレクトリ。
+
+    `worktree_id` は移送先の識別子（パスと根のディレクトリの inode）で、進捗に記録し、再開と完了の判定を移送した worktree に
+    結び付ける（同じパスに作り直した worktree を、移送を終えた場所と取り違えない）。git は呼び出し 1 回につき、メインディレクトリの
+    コミット済みの内容をまとめて読む `cat-file` と、移送先に記録と違う同名のファイルがあるときの `status` を、要ったときに 1 回ずつだけ打つ。
+    """
+
+    main_dir: Path
+    common: Path  # Git の共通ディレクトリ（ロックの保存先）
+    worktree: Path
+    worktree_id: str
+    paths: tuple[str, ...]
+
+    @functools.cached_property
+    def committed(self) -> dict[str, Optional[bytes]]:
+        """メインディレクトリの HEAD の各パスの blob（コミットが無いか追跡していなければ None）。"""
+        return dict(zip(self.paths, Git(self.main_dir).blobs(*(f"HEAD:{p}" for p in self.paths))))
+
+    @functools.cached_property
+    def dirty(self) -> frozenset[str]:
+        """移送先で HEAD と違うパス（`Git.changed_among`。チェックアウトの規則を通すので、変えていない旧版は含まない）。"""
+        return frozenset(Git(self.worktree).changed_among(*self.paths))
+
+
+def move_target(main_dir: Path, to: Path, paths: Sequence[str]) -> MoveTarget:
+    """`--to` を、メインディレクトリと同じ Git 管理領域に登録した linked worktree の根と確かめて移送先にする。違えば `MoveInvalid`。
+
+    `.git` の中のファイルだけを読む（git を起動しない）。`--to` の `.git` が指す管理領域の共通管理ディレクトリがメインディレクトリと
+    同じで、その管理領域の `gitdir` が `--to` の `.git` を指し返すことを見る（登録していないディレクトリ・別のリポジトリ・
+    worktree の中のサブディレクトリを断る）。"""
+    worktree = to.resolve()
+    if worktree == main_dir:
+        raise MoveInvalid(f"--to がメインディレクトリ {main_dir} を指す")
+    main, found = git_layout.layout_of(main_dir), git_layout.layout_of(worktree)
+    if main is None:
+        raise GitError(f"{main_dir} の Git 管理領域を読めない")
+    if found is None or found.gitdir == found.common or found.common != main.common or not _links_back(found.gitdir, worktree):
+        raise MoveInvalid(f"--to {worktree} は、{main_dir} と同じ Git 管理領域に登録した worktree の根でない")
+    root = os.stat(worktree)
+    return MoveTarget(main_dir, main.common, worktree, f"{worktree}#{root.st_dev}:{root.st_ino}", tuple(paths))
+
+
+def _links_back(gitdir: Path, worktree: Path) -> bool:
+    """linked worktree の管理領域 `gitdir` の `gitdir` ファイルが `worktree` の `.git` を指すか（その worktree を登録しているか）。"""
+    try:
+        recorded = (gitdir / "gitdir").read_text(encoding="utf-8").strip()
+    except OSError:  # noqa: NDF401 ファイル: 読めなければ登録を確かめられないので断る
+        return False
+    return Path(os.path.realpath(recorded)) == Path(os.path.realpath(worktree / ".git"))
+
+
 @dataclass(frozen=True)
 class _Place:
     """1 つのパスの移送で使う場所。`main` はメインディレクトリの親、`stash` は退避先の開いたディレクトリ。"""
@@ -213,8 +272,7 @@ class _Place:
     machine_id: str
     path: str
     sha256: str
-    main_dir: Path
-    worktree: Path
+    target: MoveTarget
     main: worker_paths.WorkDir
     stash: worker_paths.WorkDir
 
@@ -233,9 +291,12 @@ def resume_step(last: Optional[MoveStep], stashed: bool) -> int:
 
 
 def lock_path(main_dir: Path, machine_id: str, path: str) -> Path:
-    """実行とパスの組ごとのロックのファイル（Git の共通ディレクトリの直下）。"""
+    """実行とパスの組ごとのロックのファイル（Git の共通ディレクトリの直下。`.git` の中のファイルから求め、git を起動しない）。"""
+    layout = git_layout.layout_of(main_dir)
+    if layout is None:
+        raise GitError(f"{main_dir} の Git 管理領域を読めない")
     mark = hashlib.sha256(f"{machine_id}\0{path}".encode()).hexdigest()[:16]
-    return Git(main_dir).common_dir() / f"ndf-move-{mark}.lock"
+    return layout.common / f"ndf-move-{mark}.lock"
 
 
 def _inode_of(wd: worker_paths.WorkDir, name: str) -> Optional[os.stat_result]:
@@ -257,27 +318,45 @@ def _stash_dir(main: worker_paths.WorkDir, name: str) -> Iterator[worker_paths.W
     with worker_paths.open_subdir(main, name) as stash:
         if os.fstat(stash.fd).st_mode & 0o077:
             raise worker_paths.EntryUnsafe(str(stash.path), "foreign")
+        worker_paths.check_unshared(stash)  # 退避ファイルを `trusted` で読む前提
         yield stash
 
 
-def _last_step(st: store.Store, machine_id: str, path: str, sha256: str) -> Optional[MoveStep]:
+@contextlib.contextmanager
+def _worktree_dir(worktree: Path, path: str, *, create: bool) -> Iterator[Optional[worker_paths.WorkDir]]:
+    """移送先の根を開き、`path` の親の各要素をその記述子からリンクをたどらずに開く（`create` なら無ければ作る）。
+
+    要素がリンクなら `EntryUnsafe`（worktree の外へ書かない）。`create` が偽で要素が無ければ None。"""
+    with contextlib.ExitStack() as stack:
+        wd: Optional[worker_paths.WorkDir] = stack.enter_context(worker_paths.open_workdir(worktree))
+        for part in PurePosixPath(path).parent.parts:
+            assert wd is not None
+            if not create and _inode_of(wd, part) is None:
+                wd = None
+                break
+            wd = stack.enter_context(worker_paths.open_subdir(wd, part, create=create))
+        yield wd
+
+
+def _last_step(st: store.Store, machine_id: str, path: str, sha256: str) -> tuple[Optional[MoveStep], Optional[str]]:
+    """パスと SHA-256 の組の最後の進捗と、その進捗を書いたときの移送先の識別子。"""
     with store.transaction(st) as conn:
         events = store.read_events(conn, machine_id)
-    steps = [
-        e.draft.payload["step"]
+    found = [
+        e.draft.payload
         for e in events
         if e.draft.kind == MOVE_EVENT and e.draft.payload and (e.draft.payload["path"], e.draft.payload["sha256"]) == (path, sha256)
     ]
-    return MoveStep(steps[-1]) if steps else None
+    return (MoveStep(found[-1]["step"]), found[-1].get("worktree")) if found else (None, None)
 
 
 def _record_move(place: _Place, step: MoveStep) -> None:
-    """進捗をステートマシンの事象（ステートマシン全体の事象）として追記する。"""
+    """進捗をステートマシンの事象（ステートマシン全体の事象）として、移送先の識別子と一緒に追記する。"""
 
     def write(conn: Any) -> list[int]:
         rev, _ = store.read_definition(conn, place.machine_id)
         events = store.read_events(conn, place.machine_id)
-        payload = {"path": place.path, "sha256": place.sha256, "step": step.value}
+        payload = {"path": place.path, "sha256": place.sha256, "step": step.value, "worktree": place.target.worktree_id}
         draft = model.EventDraft(MOVE_EVENT, store.ACTOR, payload=payload, rev=rev)
         return store.append_events(conn, place.machine_id, [draft], events[-1].seq if events else 0)
 
@@ -312,8 +391,8 @@ def _finish_stash(place: _Place) -> None:
 
 
 def _stash_original(place: _Place) -> None:
-    """順 1: 元のファイルを退避先へ名前ごと移す（既に退避ファイルがあれば失敗する方法で）。"""
-    if worker_paths.entry_state(place.main, place.name) is None:
+    """順 1: 元のファイルを、記録のときと同じ検査（`trusted`）に通してから退避先へ名前ごと移す（既に退避ファイルがあれば失敗する方法で）。"""
+    if worker_paths.read_bytes(place.main, place.name, trusted=True) is None:
         raise MoveStopped(place.path, "メインディレクトリに元のファイルが無い")
     try:
         os.link(place.name, place.name, src_dir_fd=place.main.fd, dst_dir_fd=place.stash.fd, follow_symlinks=False)
@@ -324,7 +403,15 @@ def _stash_original(place: _Place) -> None:
 
 
 def _unstash(place: _Place, why: str) -> NoReturn:
-    """退避ファイルを元の名前へ上書きせずに戻して止まる（順 3）。元の名前が埋まっていれば退避先に残す。"""
+    """退避ファイルを元の名前へ上書きせずに戻して止まる（順 3）。元の名前が埋まっていれば退避先に残す。
+
+    元の名前を外す途中（`.unlinking` か元の名前が退避ファイルと同じ inode）で止まった状態からも戻す。"""
+    unlinking = place.name + UNLINKING
+    if _same_inode(_inode_of(place.stash, unlinking), _inode_of(place.stash, place.name)):
+        os.unlink(unlinking, dir_fd=place.stash.fd)
+    if _same_inode(_inode_of(place.main, place.name), _inode_of(place.stash, place.name)):
+        os.unlink(place.name, dir_fd=place.stash.fd)
+        raise MoveStopped(place.path, f"{why}。元の名前に残した")
     try:
         os.link(place.name, place.name, src_dir_fd=place.stash.fd, dst_dir_fd=place.main.fd, follow_symlinks=False)
     except FileExistsError:
@@ -334,40 +421,45 @@ def _unstash(place: _Place, why: str) -> NoReturn:
 
 
 def _stash_verified(place: _Place) -> Optional[bytes]:
-    """退避ファイルを検査を通して読み、記録の SHA-256 と同じならそのバイト列。違えば None。"""
-    data = worker_paths.read_bytes(place.stash, place.name, owned=True)
+    """退避ファイルを記録のときと同じ検査（`trusted`）を通して読み、記録の SHA-256 と同じならそのバイト列。違えば None。"""
+    data = worker_paths.read_bytes(place.stash, place.name, trusted=True)
     return data if data is not None and hashlib.sha256(data).hexdigest() == place.sha256 else None
 
 
-def _committed(root: Path, path: str) -> Optional[bytes]:
-    """`root` の HEAD のコミットの `path` のバイト列。コミットが無いか追跡していなければ None。"""
-    git = Git(root)
-    commit = git.commit_or_none("HEAD")
-    return git.blobs(f"{commit}:{path}")[0] if commit is not None else None
+def _written_here(place: _Place) -> bool:
+    """移送先の同じパスに、記録した内容があるか。"""
+    with _worktree_dir(place.target.worktree, place.path, create=False) as wd:
+        data = worker_paths.read_bytes(wd, place.name) if wd is not None else None
+    return data is not None and hashlib.sha256(data).hexdigest() == place.sha256
 
 
 def _write_worktree(place: _Place, data: bytes) -> None:
-    """順 4: 記録と照らしたバイト列を worktree へ書く。未コミットの別の内容があれば書かずに戻して止まる。"""
-    parent = place.worktree / PurePosixPath(place.path).parent
-    with worker_paths.open_or_create(parent) as wd:
+    """順 4: 記録と照らしたバイト列を worktree へ書く。未コミットの別の内容があれば書かずに戻して止まる。
+
+    親は worktree の根の記述子からリンクをたどらずに開く。新しい本文は所有者だけが読める権限で書き、置き換える旧版の
+    アクセス権を引き継がない（移送元より読める人を広げない）。"""
+    with _worktree_dir(place.target.worktree, place.path, create=True) as wd:
+        assert wd is not None
         current = worker_paths.read_bytes(wd, place.name)
-        if current is not None and current not in (data, _committed(place.worktree, place.path)):
-            _unstash(place, f"作業場所 {place.worktree} の同じパスに未コミットの別の内容がある")
+        if current is not None and current != data and place.path in place.target.dirty:
+            _unstash(place, f"作業場所 {place.target.worktree} の同じパスに未コミットの別の内容がある")
         if current != data:
-            worker_paths.write_file(wd, place.name, data.decode("utf-8"))
+            worker_paths.write_file(wd, place.name, data.decode("utf-8"), owner_only=True)
     _record_move(place, MoveStep.WRITTEN)
 
 
 def _drop_stash(place: _Place) -> None:
-    """順 5: 退避ファイルを読み直し、記録と同じなら消す。違えば戻して止まる。"""
+    """順 5: 退避ファイルを読み直し、記録と同じで、移送先に記録した内容が残っていれば消す。"""
     if _stash_verified(place) is None:
         _unstash(place, "退避したファイルが書いた後に変わった")
+    if not _written_here(place):
+        raise MoveStopped(place.path, f"作業場所 {place.target.worktree} の内容が記録と違う。退避したファイルは消さない", place.stash.path / place.name)
     worker_paths.remove_file(place.stash, place.name)
 
 
 def _restore_main(place: _Place) -> None:
     """順 6: 元が追跡ファイルなら、空いた元の名前にコミット済みの内容を作る。同じ内容があれば戻し終えたものとする。"""
-    blob = _committed(place.main_dir, place.path)
+    blob = place.target.committed[place.path]
     if blob is not None and not worker_paths.create_file(place.main, place.name, blob):
         if worker_paths.read_bytes(place.main, place.name) != blob:
             raise MoveStopped(place.path, "元の名前に別の内容のファイルができている。戻さない", place.main.path / place.name)
@@ -375,47 +467,99 @@ def _restore_main(place: _Place) -> None:
 
 
 def _run_from(place: _Place, step: int) -> None:
-    """設計の順 `step` から順 6 までを進める。"""
-    if step <= 1:
-        _stash_original(place)
+    """設計の順 `step` から順 6 までを進める。
+
+    書き終える前（順 1〜4）の失敗は、退避ファイルを元の名前へ上書きせずに戻して止まる。書いた後（順 5・6）の失敗は、
+    退避ファイルか移送先のファイルの場所を知らせて止まる（どちらも `MoveStopped`）。"""
     if step <= 4:
-        data = _stash_verified(place)
-        if data is None:
-            _unstash(place, "記録した SHA-256 と内容が違う（要求の工程の完了の後に書き直された）")
-        _write_worktree(place, data)
-    if step <= 5:
-        _drop_stash(place)
-    _restore_main(place)
+        try:
+            if step <= 1:
+                _stash_original(place)
+            data = _stash_verified(place)
+            if data is None:
+                _unstash(place, "記録した SHA-256 と内容が違う（要求の工程の完了の後に書き直された）")
+            _write_worktree(place, data)
+        except _FAILURES as exc:
+            if _inode_of(place.stash, place.name) is None and _inode_of(place.stash, place.name + UNLINKING) is None:
+                raise MoveStopped(place.path, f"移す前に止まった: {exc}") from exc
+            _unstash(place, f"作業場所へ書き終える前に止まった: {exc}")
+    try:
+        if step <= 5:
+            _drop_stash(place)
+        _restore_main(place)
+    except _FAILURES as exc:
+        stash = place.stash.path / place.name
+        kept = stash if _inode_of(place.stash, place.name) is not None else place.target.worktree / place.path
+        raise MoveStopped(place.path, f"作業場所へ書いた後に止まった: {exc}", kept) from exc
 
 
-def move_one(st: store.Store, machine_id: str, main_dir: Path, worktree: Path, entry: Mapping[str, str]) -> dict[str, Any]:
-    """1 つのパスを順 1〜6 で移す。ロックは進捗を読む前に取り、終わるまで持つ。取れなければ `filelock.Timeout`。"""
+def _continue_move(place: _Place, last: Optional[MoveStep], moved_to: Optional[str]) -> None:
+    """退避の途中の状態を片付け、`resume_step` の順から進める。
+
+    「書いた」からの再開は、書いた先が今の移送先で、退避ファイルが残っていればそこに記録した内容があるときだけ使う。
+    そうでなければ退避ファイルから書き直す（退避ファイルも無ければ止まる）。"""
+    _settle_unlinking(place)
+    if _same_inode(_inode_of(place.main, place.name), _inode_of(place.stash, place.name)):
+        _finish_stash(place)
+    stashed = _inode_of(place.stash, place.name) is not None
+    if last is MoveStep.WRITTEN and not (moved_to == place.target.worktree_id and (not stashed or _written_here(place))):
+        if not stashed:
+            raise MoveStopped(place.path, f"書いた先の作業場所（{moved_to}）が {place.target.worktree} と違い、退避したファイルも無い")
+        last = MoveStep.STASHED
+    _run_from(place, resume_step(last, stashed))
+
+
+def move_one(st: store.Store, machine_id: str, target: MoveTarget, entry: Mapping[str, str]) -> dict[str, Any]:
+    """1 つのパスを順 1〜6 で移す。ロックは進捗を読む前に取り、終わるまで持つ。取れなければ `filelock.Timeout`。
+
+    完了の判定と「書いた」からの再開は、その進捗を書いたときの移送先が `target` と同じときだけ使う。完了済みで移送先が違えば止まる。
+    「書いた」の後に移送先が替わったか記録した内容が無くなっていれば、退避ファイルから書き直す（退避ファイルも無ければ止まる）。"""
     path, sha256 = entry["path"], entry["sha256"]
     item = {"path": path, "sha256": sha256, "moved": False}
-    with FileLock(str(lock_path(main_dir, machine_id, path)), timeout=0):
-        last = _last_step(st, machine_id, path, sha256)
+    with FileLock(str(lock_path(target.main_dir, machine_id, path)), timeout=0):
+        last, moved_to = _last_step(st, machine_id, path, sha256)
         if last is MoveStep.DONE:
+            if moved_to != target.worktree_id:
+                raise MoveStopped(path, f"別の作業場所（{moved_to}）へ移し終えている。{target.worktree} へは移していない")
             return item
-        name = PurePosixPath(path).name
-        stash_name = f"{STASH_PREFIX}{run_mark(machine_id)}-{name}"
-        with worker_paths.open_workdir(main_dir / PurePosixPath(path).parent) as main, _stash_dir(main, stash_name) as stash:
-            place = _Place(st, machine_id, path, sha256, main_dir, worktree, main, stash)
-            _settle_unlinking(place)
-            if _same_inode(_inode_of(main, name), _inode_of(stash, name)):
-                _finish_stash(place)
-            _run_from(place, resume_step(last, _inode_of(stash, name) is not None))
-        with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 空でない退避先（残したファイル）は消さない
-            os.rmdir(main_dir / PurePosixPath(path).parent / stash_name)
+        with worker_paths.open_workdir(target.main_dir / PurePosixPath(path).parent) as main:
+            worker_paths.check_unshared(main)  # 記録のときと同じく、ほかの利用者が差し替えられる名前を退避しない
+            stash_name = f"{STASH_PREFIX}{run_mark(machine_id)}-{PurePosixPath(path).name}"
+            place_at = functools.partial(_Place, st, machine_id, path, sha256, target, main)
+            _move_from(main, stash_name, place_at, last, moved_to)
     return {**item, "moved": True}
 
 
+def _move_from(
+    main: worker_paths.WorkDir, stash_name: str, place_at: Callable[[worker_paths.WorkDir], _Place], last: Optional[MoveStep], moved_to: Optional[str]
+) -> None:
+    """退避先を開いて移送を続け、抜けるときに退避先が空なら消す（止まった場合も、退避ファイルを残していなければ消す）。
+
+    `place_at` は開いた退避先から 1 つのパスの移送の場所を作る。"""
+    opened = False
+    try:
+        with _stash_dir(main, stash_name) as stash:
+            opened = True
+            _continue_move(place_at(stash), last, moved_to)
+    finally:
+        if opened:
+            with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 空でない退避先（残したファイル）は消さない
+                os.rmdir(stash_name, dir_fd=main.fd)
+
+
 def _machine_context(st: store.Store, machine_id: str) -> dict[str, Any]:
-    """スプリントの文脈（作成の時点の値に、最新の改訂で工程が書いた出力を重ねたもの）。ステートマシンが無ければ `model.Refused`。"""
+    """スプリントの文脈（作成の時点の値に、最新の改訂で工程が書いた出力を重ねたもの）。
+
+    ステートマシンが無いか、完了か中止で進捗を書けなければ、ファイルを変える前に `model.Refused`。"""
     with store.transaction(st) as conn:
-        if store.read_machine(conn, machine_id) is None:
+        meta = store.read_machine(conn, machine_id)
+        if meta is None:
             raise model.Refused(f"ステートマシン {machine_id} は無い")
         rev, saved = store.read_definition(conn, machine_id)
         events = store.read_events(conn, machine_id)
+    whole = model.table_state(meta["level"], events)
+    if whole is not None and model.is_terminal(whole):
+        raise model.Refused(f"ステートマシン {machine_id} は{model.label(whole)}で、要求仕様書を移せない")
     return stages.compose_context(internal.read_record("stage-snapshot", saved)["context"], stages.recorded_outputs(events, rev))
 
 
@@ -426,20 +570,20 @@ def move_requirements(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict
     metrics: dict[str, Any] = {"machine_id": a.machine_id}
     if not docs:
         return result.result(TOOL, result.OK, "移す要求仕様書の記録が無い", items=[], metrics={**metrics, "moved": 0})
-    main_dir = requirements_root(cwd)
-    worktree = a.to.resolve()
-    if worktree == main_dir:
-        return result.stopped(TOOL, "invalid", f"--to がメインディレクトリ {main_dir} を指す")
+    try:
+        target = move_target(requirements_root(cwd), a.to, [d["path"] for d in docs])
+    except MoveInvalid as exc:
+        return result.stopped(TOOL, "invalid", str(exc))
     items = []
     try:
         for doc in docs:
-            items.append(move_one(st, a.machine_id, main_dir, worktree, doc))
+            items.append(move_one(st, a.machine_id, target, doc))
     except Timeout:
         return result.stopped(TOOL, "store_in_use", "同じ要求仕様書の移送が動いている", items=items, metrics=metrics)
     except MoveStopped as exc:
         kept = {"kept": str(exc.kept)} if exc.kept is not None else {}
         return result.stopped(TOOL, "precondition", str(exc), items=[*items, {"path": exc.path, **kept}], metrics=metrics)
-    except (worker_paths.EntryError, GitError, UnicodeDecodeError) as exc:
+    except (worker_paths.EntryError, GitError, UnicodeDecodeError, OSError) as exc:
         return result.stopped(TOOL, "precondition", f"要求仕様書を移せない: {exc}", items=items, metrics=metrics)
     moved = sum(1 for i in items if i["moved"])
     return result.result(TOOL, result.OK, f"要求仕様書を {moved} 件移した", items=items, metrics={**metrics, "moved": moved})
@@ -448,5 +592,5 @@ def move_requirements(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict
 def add_parser(ap: argparse.ArgumentParser) -> argparse.ArgumentParser:
     """`move-requirements` の引数（ステートマシンの ID と `--to`）を足して返す。"""
     ap.add_argument("machine_id", help="要求の工程の出力を記録したスプリントのステートマシンの ID")
-    ap.add_argument("--to", type=Path, required=True, help="移す先の worktree")
+    ap.add_argument("--to", type=Path, required=True, help="移す先の worktree（メインディレクトリと同じ Git 管理領域に登録した worktree の根）")
     return ap

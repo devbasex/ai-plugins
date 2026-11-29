@@ -895,6 +895,12 @@ class Git:
         """未コミットの変更のパス（追跡していないファイルは中まで含める）。改名と複製は変更前のパスも含める。"""
         return parse_status_z(self.run("status", "--porcelain", "-z", "--untracked-files=all"))
 
+    def changed_among(self, *paths: str) -> list[str]:
+        """`paths` のうち HEAD と違うもの（未コミットの変更・追跡していない・無視している）。git の起動は 1 回。
+
+        比べるのは git なので、Git 属性の改行の変換などチェックアウトの規則を通す（変えていない旧版は含まない）。"""
+        return parse_status_z(self.run("status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all", "--", *paths))
+
     def worktrees(self) -> list[WorktreeEntry]:
         """このリポジトリの worktree の一覧（先頭はメインディレクトリ）。"""
         return parse_worktree_list(self.run("worktree", "list", "--porcelain", "-z"))

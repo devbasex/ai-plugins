@@ -645,3 +645,90 @@ def test_content_written_to_the_original_name_before_the_restore_is_not_overwrit
     assert code != 0 and out["cause"]["kind"] == "precondition"
     assert (repo / MOVED).read_bytes() == "並行する試行が書いた\n".encode()
     assert (wt / MOVED).read_bytes() == BODY
+
+
+# --- 移送先の確かめ・移送先に結び付けた進捗・失敗の後の戻し（PR 4853 のレビュー r1） ------------------------------
+
+
+def test_a_directory_that_is_not_a_registered_worktree_root_is_refused_before_any_change(repo, tmp_path, capsys, last_result):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    stray = tmp_path / "stray"
+    stray.mkdir()
+    for to in (stray, wt / "issues"):
+        code, out = _move(capsys, last_result, tid, to)
+        assert code != 0 and out["cause"]["kind"] == "invalid", out
+    assert (repo / MOVED).read_bytes() == BODY and not (stray / MOVED).exists() and not _stash(repo, tid).exists()
+
+
+def test_a_finished_move_is_not_reported_for_a_worktree_made_again_at_the_same_path(repo, tmp_path, capsys, last_result):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    _move(capsys, last_result, tid, wt)
+    _git(repo, "worktree", "remove", "--force", str(wt))
+    _git(repo, "worktree", "add", "-q", str(wt), "sprint/x")
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code != 0 and out["cause"]["kind"] == "precondition", out
+
+
+def test_a_move_interrupted_after_writing_rewrites_from_the_stash_when_the_worktree_was_made_again(
+    repo, tmp_path, capsys, last_result, monkeypatch
+):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    _interrupt_once(monkeypatch, "_drop_stash")
+    with pytest.raises(_Interrupted):
+        entry.progress_main(["move-requirements", tid, "--to", str(wt)])
+    capsys.readouterr()
+    _git(repo, "worktree", "remove", "--force", str(wt))
+    _git(repo, "worktree", "add", "-q", str(wt), "sprint/x")
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code == 0, out
+    assert (wt / MOVED).read_bytes() == BODY and not _stash(repo, tid).exists()
+
+
+def test_a_cancelled_machine_refuses_the_move_before_touching_the_document(repo, tmp_path, capsys, last_result):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    command.main(["cancel", tid, "--reason", "やめた"])
+    capsys.readouterr()
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code != 0 and out["cause"]["kind"] == "refused", out
+    assert (repo / MOVED).read_bytes() == BODY and not _stash(repo, tid).exists()
+
+
+def test_a_failed_write_puts_the_document_back_and_removes_the_empty_stash(repo, tmp_path, capsys, last_result, monkeypatch):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+
+    def refused(*args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(requirements_stage.worker_paths, "write_file", refused)
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code != 0 and out["cause"]["kind"] == "precondition", out
+    assert (repo / MOVED).read_bytes() == BODY and not _stash(repo, tid).exists()
+
+
+def test_a_link_in_the_worktree_is_not_followed(repo, tmp_path, capsys, last_result):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (wt / "issues").symlink_to(shared)
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code != 0 and out["cause"]["kind"] == "precondition", out
+    assert (repo / MOVED).read_bytes() == BODY and not (shared / Path(MOVED).name).exists()
+
+
+def test_the_new_body_in_the_worktree_is_readable_only_by_the_owner(repo, tmp_path, capsys, last_result):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result, tracked=True)
+    (wt / MOVED).chmod(0o644)
+    (repo / MOVED).chmod(0o600)
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code == 0, out
+    assert (wt / MOVED).stat().st_mode & 0o077 == 0
+
+
+def test_an_unchanged_old_version_checked_out_with_crlf_is_replaced(repo, tmp_path, capsys, last_result):
+    (repo / ".gitattributes").write_text("*.md text eol=crlf\n")
+    _git(repo, "add", ".gitattributes")
+    tid, wt = _machine(repo, tmp_path, capsys, last_result, tracked=True)
+    assert b"\r\n" in (wt / MOVED).read_bytes()
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code == 0, out
+    assert (wt / MOVED).read_bytes() == BODY

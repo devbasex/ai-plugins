@@ -76,7 +76,7 @@ plugins/ndf/src/ndf/
 | `core/route/__init__.py` | 変更 | テンプレートの差し込み `acceptance` の自動の組み立てに実行の印とモードを足し、`pr` の前に置くコマンドを値で付け外す | `core/requirements_decide` | モジュール | 変更 `launch_values`・`check_acceptance`・`rendered`。新設 `_by_body_from` |
 | `core/worker.py` | 変更 | 確認の記録の手順の文を要求仕様書と実行の印の形にする | 無し | モジュール | 変更 `ACCEPTANCE_RULES`（定数） |
 | `progress/command.py` | 変更 | 文脈に実行の印を持たせ、要求の工程の出力を新設のモジュールへ渡す | `progress/requirements_stage` | モジュール | 変更 `_prepare_new`・`_cmd_finish`・`parser`。削除 `_requirements` |
-| `progress/requirements_stage.py` | 新設 | 実行の印、要求の工程の出力の記録、要求仕様書の移送を持つ | `core/requirements_docs`・`core/requirements_decide`・`progress/store`・`contracts/worker_paths` | モジュール | `run_mark`・`context_run`・`recorded_docs`・`creation_finish`・`finish_requirements`・`MoveStep`・`resume_step`・`move_one`・`move_requirements`・`add_parser` |
+| `progress/requirements_stage.py` | 新設 | 実行の印、要求の工程の出力の記録、要求仕様書の移送を持つ | `core/requirements_docs`・`core/requirements_decide`・`progress/store`・`contracts/worker_paths` | モジュール | `run_mark`・`context_run`・`recorded_docs`・`creation_finish`・`finish_requirements`・`MoveStep`・`resume_step`・`move_target`・`move_one`・`move_requirements`・`add_parser` |
 | `progress/invoke.py` | 変更 | 工程の入力のモードと実行の印をプランの値へ渡す | `progress/requirements_stage` | モジュール | 変更 `_fill_from_issue` |
 | `progress/issue_values.py` | 変更 | PR の本文の要求の部分（要求仕様書へのリンクと `Refs` の行）の文を組み立てる | `core/requirements_decide` の型 | モジュール | 新設 `requirements_refs` |
 | `progress/units_invoke.py` | 変更 | 条件の数と版を要求仕様書から作り、スプリント PR の前に全条件を照らす | `core/requirements_docs`・`core/requirements_decide`・`core/plan/inputs_decide`（`read_tables`・`counted`） | モジュール | 新設 `_all_recorded`。変更 `_read_units`・`_unit_json`・`_held_lineup`・`sprint_pr`。削除 `_criteria_count` |
@@ -829,7 +829,8 @@ plugins/ndf/src/ndf/
 | `finish_requirements` | 同上 | 新設 | `(st: store.Store, machine_id: str, output: Mapping[str, Any], root: Path, reason: Optional[str]) -> list[int]` | 要求の工程への `finish` で、完了済みなら出力の記録だけを足し、未完了なら今のとおり終了も書く |
 | `MoveStep` | 同上 | 新設（型） | `Enum`（`stashed`・`written`・`done`） | 移送の進捗の事象 `requirements_move` の値 |
 | `resume_step` | 同上 | 新設 | `(last: Optional[MoveStep], stashed: bool) -> int` | 最後の進捗と退避ファイルの有無から、再開する順を返す。ファイルは変えない |
-| `move_one` | 同上 | 新設 | `(st: store.Store, machine_id: str, main_dir: Path, worktree: Path, entry: Mapping[str, str]) -> dict[str, Any]` | 1 つのパスを設計文書の順 1〜6 で移す |
+| `move_target` | 同上 | 新設 | `(main_dir: Path, to: Path, paths: Sequence[str]) -> MoveTarget` | `--to` が、メインディレクトリと同じ Git 管理領域に登録した worktree の根かを確かめ、移送先にする |
+| `move_one` | 同上 | 新設 | `(st: store.Store, machine_id: str, target: MoveTarget, entry: Mapping[str, str]) -> dict[str, Any]` | 1 つのパスを設計文書の順 1〜6 で移す |
 | `move_requirements` | 同上 | 新設 | `(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]` | `ndf progress move-requirements` のエントリポイント |
 | `add_parser` | 同上 | 新設 | `(sub: Any) -> None` | `move-requirements` の引数を登録する |
 | `_prepare_new` | `progress/command.py` | 変更 | 今のまま | 文脈に `run`（`--carry` ならコピー元の値、無ければ導いた値）と `requirements_docs` を入れる |
@@ -843,12 +844,19 @@ plugins/ndf/src/ndf/
   - どちらの場合も、対象の Issue のうち要求仕様書のパスが出力に無いものがあれば何も書かない
 - `move_one`
   - 事前条件: 実行とパスの組ごとのファイルロック（Git の共通ディレクトリの下）を、進捗を読む前に取る
+  - 移送先の確かめ（`move_target`）: ファイルを変える前に、`--to` の `.git` が指す管理領域の共通管理ディレクトリがメインディレクトリと同じで、その管理領域の `gitdir` ファイルが `--to` の `.git` を指し返すことを確かめる。違えば `invalid` で止まる。登録していないディレクトリ、別のリポジトリ、worktree の中のサブディレクトリへ移して、正しい worktree に要求仕様書が無いまま進まないためである。読むのは `.git` の中のファイルだけで、git は起動しない
+  - スプリントの状態: 完了か中止のステートマシンには進捗を書けないので、ファイルを変える前に `refused` で止まる
+  - 移送先の識別子: 進捗の事象には、移送先のパスと根のディレクトリの inode を組にした識別子も書く。「完了」はこの識別子が今の `--to` と同じときだけ完了とみなし、違えば `precondition` で止まる。「書いた」から順 5・6 へ進むのは、識別子が同じで、退避ファイルが残っていれば移送先に記録した内容があるときだけである。そうでなければ退避ファイルから順 2 で書き直し、退避ファイルも無ければ止まる。中断の間に worktree を消して作り直すと、同じパスでも別の場所になるためである
+  - 記録のときと同じ検査: メインディレクトリの親を `check_unshared` で確かめ、元のファイルと退避ファイルは `read_bytes(trusted=True)` で読む。記録の後に共同作業者が差し替えられるようになった名前を退避しないためである
+  - 順 4 の書き先: 移送先の根を開いた記述子から、`issues` をリンクをたどらずに開くか作る。リンクなら書かずに止まる。新しい本文は所有者だけが読める権限（`write_file(owner_only=True)`）で書き、置き換える旧版のアクセス権を引き継がない。移送先の同じパスのファイルが記録と違うときは、`git status`（パスをまとめて 1 回）で HEAD と違うかを見る。Git 属性の改行の変換などチェックアウトの規則を git が通すので、変えていない旧版は未コミットの内容とみなさない
+  - 順 5: 退避ファイルを消す前に、移送先に記録した内容が残っていることも確かめる。無ければ退避ファイルを残してその場所を知らせて止まる
+  - 失敗の後: 順 1〜4 の途中の失敗（`OSError`・検査の失敗・git の失敗・進捗を書けない）は、退避ファイルを元の名前へ上書きせずに戻して `precondition` で止まる。戻せなければ退避先の場所を結果の `items` の `kept` に書く。順 5・6 の途中の失敗は、退避ファイルか移送先のファイルの場所を `kept` に書いて止まる。退避先のディレクトリは、空なら止まった場合も消す
   - 退避の完了: `os.link` と `unlink` の間で中断すると、元の名前と退避先が同じ inode を指して両方残る。このときは、元の名前を固定の名前 `<退避ファイル>.unlinking`（退避先と同じディレクトリ）へ `os.rename` で移し、移した先と退避ファイルの inode が同じことを確かめてから消す。違えば別のファイルに差し替わっているので、`os.link`（既存を上書きしない）で元の名前へ戻してから `.unlinking` を消し、`precondition` で止まる
   - `resume_step` を呼ぶ前の処理: `move_one` は、元の名前が退避ファイルと同じ inode を指すか（`linked`）を調べ、真なら上の「退避の完了」を済ませる。`resume_step` は、この処理が成功した後の状態（元の名前が退避ファイルと同じ inode を指さない状態）でだけ呼ぶ。止まった場合は呼ばない
   - `.unlinking` の残り: `move_one` は、`resume_step` を呼ぶ前に毎回この名前を調べる。あれば前の回が移した直後に中断しているので、上と同じ確かめをする。退避ファイルと同じ inode なら消す。違えば元の名前へ戻して `.unlinking` を消し、`precondition` で止まる。元の名前が埋まっていて戻せなければ、`.unlinking` を残してその場所を知らせる。名前は実行の ID とファイル名から決まるので、打ち直しで必ず見つかる
   - 事後条件: 照合したバイト列そのものを作業場所へ書く。元の名前の既存ファイルを上書きしない
   - 副作用: 退避先 `issues/.ndf-move-<ID の先頭 12 桁>-<ファイル名>`（所有者だけのディレクトリ）への `os.link` と `unlink`（既にあれば失敗する方法）。事象 `requirements_move` の追記
-  - 順 6（元が追跡ファイルのとき）: 復元元のコミットを `git.commit_or_none("HEAD")` で 1 回だけ解決し、`Git.blobs` で `<そのコミット>:<パス>` のバイト列を読み、`worker_paths.create_file` で作る。`git checkout -- <パス>` は使わない。インデックスから復元し、そこにあるファイルを上書きするためである。名前が埋まっていて内容が復元するバイト列と同じなら、戻し終えたものとして完了にする（作った直後の中断からの再開）。違えば何も変えずに `precondition` で止まる
+  - 順 6（元が追跡ファイルのとき）: `Git.blobs` で、記録したすべてのパスの `HEAD:<パス>` のバイト列を、最初に要ったときに 1 回の起動でまとめて読み、`worker_paths.create_file` で作る。HEAD は同じ起動の中で解決する。`git checkout -- <パス>` は使わない。インデックスから復元し、そこにあるファイルを上書きするためである。名前が埋まっていて内容が復元するバイト列と同じなら、戻し終えたものとして完了にする（作った直後の中断からの再開）。違えば何も変えずに `precondition` で止まる
 
 ### 異常系の処理
 

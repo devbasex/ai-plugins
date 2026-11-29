@@ -868,6 +868,7 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("reread", help="承認の前の確認をやり直し、承認ゲートの待ちを出し直す").add_argument(
         "machine_id"
     )  # 受けるのは gate.entry
+    requirements_stage.add_parser(sub.add_parser(requirements_stage.ACTION, help="要求仕様書を記録と照らして worktree へ移す"))  # 同上
     add_cwd(sub.choices.values())
     return ap
 

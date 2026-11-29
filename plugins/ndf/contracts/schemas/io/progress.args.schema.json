@@ -220,6 +220,34 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "move-requirements",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "machine_id": {
+          "type": "string",
+          "description": "要求の工程の出力を記録したスプリントのステートマシンの ID",
+          "x-ndf-positional": true
+        },
+        "--to": {
+          "type": "string",
+          "description": "移す先の worktree（メインディレクトリと同じ Git 管理領域に登録した worktree の根）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "machine_id",
+        "--to"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "new",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
