@@ -657,7 +657,14 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
      - 本番の `merge.method` を使い回さないのは、本番にだけキューがある利用先で、キューの無いベースブランチへのキューの追加が拒まれ、戻す PR が入らないためである。逆に、戻す PR のキューを一律に無効にすると、ベースブランチでキューが必須の利用先で、通常のマージが拒まれて戻せない
      - ベースブランチの規則の一覧の読み取り（REST）が、戻す PR 1 件につき 1 回増える（本番の読み取りとはブランチが違うので使い回せない）
    - 試験では、本番のブランチにだけキューがある設定と、ベースブランチにもキューがある設定で `release-steps merge` を通す。前者では本番の PR はキューへの追加だけで入り、戻す PR は通常のマージで入る。後者では戻す PR もキューへの追加だけで入ることを確かめる
-   - `--required` は設定の `ci.required_checks` の名前を 1 つずつ渡し、`--budget` を添える。承認した HEAD の必須のチェックの結果を待ってからマージするためである
+   - 承認した HEAD の必須のチェックの結果を待ってからマージするため、`present` と `answer` は、組むマージのコマンドに `--required` と `--budget` を入れる。値の取得元は次のとおりで、会話のセッションは値を選ばない
+
+     | 引数 | 取得元 | 未指定のときの扱い |
+     | --- | --- | --- |
+     | `--required` | マージ先の設定の `ci.required_checks`（工程のマージのステップが `required` として読む値と同じ。`progress/invoke.py` の `PROJECT_KEYS`）。名前を 1 つずつ渡す | 空か無ければ渡さない（下の箇条） |
+     | `--budget` | 工程の CI のステップと同じ待ちの秒の既定（`contracts/templates/params.json` の `ci_budget` の `default`。今は 3600）。`docrebuild/cli.py` の `_ci_watch` も同じ値を使う | `--required` を渡すときは必ず渡す（`ndf ci merge` は `--required` だけでは `invalid` で止まる） |
+
+     - 待ちの秒を設定のキーとして足さないのは、利用先ごとの待ち時間は工程の CI のステップでもこの既定を使っており、リリースだけ別の値を持つ理由が無いためである。既定を変えるときは `params.json` の 1 か所を直す（Value 11）
    - `ci.required_checks` が空なら `--required` と `--budget` を渡さない（必須のチェックを待たない。`ndf ci watch` が空の宣言で止まる件は [#4472](https://github.com/devbasex/ai-plugins/issues/4472) で別に扱う）
 4. 止まったときは、止まった結果で次の表のとおりに再開する。HEAD・マージ先・設定の版のどれかが変わった場合は、以前の資料のままでは `present` が照合に失敗するので、資料から作り直す
 
