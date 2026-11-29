@@ -191,9 +191,9 @@ def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
     """同時に動き得る行の組（前後の鎖が無い別のレーンの行どうし）の間で、触る場所が重なる組（I13）。
 
     レーンごとに 1 回だけ、出どころを触る場所の並びでまとめ、触る場所の並びに番号を振る（リポジトリをまたいで共有する）。
-    並びの番号ごとに、それを持つレーン（`live` の中の位置, レーンの中の位置）を引けるようにする。
+    並びの番号とリポジトリごとに、それを持つレーン（`live` の中の位置, レーンの中の位置）を引けるようにする。
     触る場所の重なりは、触る場所の並びの組（先のレーンの並び, 後のレーンの並び）ごとに計画全体で 1 回だけ比べ、
-    重なった組についてだけ、同じリポジトリでその組を持つレーンの組を列挙して結果を当てる。
+    重なった組についてだけ、リポジトリごとにその組を持つレーンの組を列挙して結果を当てる（別のリポジトリの組は走査しない）。
     比べた結果は保持せず、次の組へ進む前に捨てる。レーンの組の一覧は展開して持たない。
     重なった組の行だけで同時に動き得るかを調べ、誤りは出どころの組ごとに 1 件にする。
     誤りはレーンの組・並びの組・出どころの組の順に並べ直して返す（#4550）。
@@ -204,8 +204,8 @@ def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
     # 触る場所の並び → 番号。リポジトリをまたいで共有し、同じ並びの組の比較を 1 回にする
     ids: dict[tuple[str, ...], int] = {}
     groups: dict[str, list[tuple[int, list[list[LaneRow]]]]] = {}
-    # 触る場所の並びの番号 → それを持つ（`live` の中の位置, レーンの中の位置）。位置の昇順に並ぶ
-    holders: dict[int, list[tuple[int, int]]] = {}
+    # 触る場所の並びの番号 → リポジトリ → それを持つ（`live` の中の位置, レーンの中の位置）。位置の昇順に並ぶ
+    holders: dict[int, dict[Any, list[tuple[int, int]]]] = {}
     # リポジトリ → そのリポジトリのレーンの `live` の中の位置（昇順）
     members: dict[Any, list[int]] = {}
     for pos, name in enumerate(live):
@@ -217,38 +217,37 @@ def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
             by_touches.setdefault(touches, []).append(rows)
         groups[name] = [(ids.setdefault(t, len(ids)), origins) for t, origins in by_touches.items()]
         for xi, (x, _) in enumerate(groups[name]):
-            holders.setdefault(x, []).append((pos, xi))
+            holders.setdefault(x, {}).setdefault(repo_of[name], []).append((pos, xi))
     keys = list(ids)
     found: list[tuple[tuple[int, int, int, int, int, int], str]] = []
-    for x, firsts in holders.items():
-        # リポジトリごとの、x を持つ最初のレーンの位置（firsts は位置の昇順）
-        start: dict[Any, int] = {}
-        for pa, _ in firsts:
-            start.setdefault(repo_of[live[pa]], pa)
+    for x, by_repo in holders.items():
         # 組になり得る後の並び: 各リポジトリで、x を持つ最初のレーンより後のレーンが持つ並び（重複は 1 つ）
-        later = (pb for repo, p0 in start.items() for pb in members[repo] if pb > p0)
+        later = (pb for repo, firsts in by_repo.items() for pb in members[repo] if pb > firsts[0][0])
         for y in dict.fromkeys(yy for pb in later for yy, _ in groups[live[pb]]):
-            seconds = holders[y]
             hits = _touch_hits(keys[x], keys[y])
             if not hits:
                 continue
-            for pa, xi in firsts:
-                a = live[pa]
-                for pb, yi in seconds:
-                    # 結果を当てるのは同じリポジトリのレーンの組だけ
-                    if pa >= pb or repo_of[live[pb]] != repo_of[a]:
-                        continue
-                    b = live[pb]
-                    for i, rows_a in enumerate(groups[a][xi][1]):
-                        for j, rows_b in enumerate(groups[b][yi][1]):
-                            rows = _concurrent_pairs(edges, a, rows_a, b, rows_b)
-                            if rows:
-                                found.append(
-                                    (
-                                        (pa, pb, xi, yi, i, j),
-                                        f"同時に動き得る行 {', '.join(rows)} の触る場所が重なる（I13）: {', '.join(hits)}",
+            # 結果を当てるのは同じリポジトリのレーンの組だけ。リポジトリごとに引いて組を列挙する
+            for repo, firsts in by_repo.items():
+                seconds = holders[y].get(repo)
+                if not seconds:
+                    continue
+                for pa, xi in firsts:
+                    a = live[pa]
+                    for pb, yi in seconds:
+                        if pa >= pb:
+                            continue
+                        b = live[pb]
+                        for i, rows_a in enumerate(groups[a][xi][1]):
+                            for j, rows_b in enumerate(groups[b][yi][1]):
+                                rows = _concurrent_pairs(edges, a, rows_a, b, rows_b)
+                                if rows:
+                                    found.append(
+                                        (
+                                            (pa, pb, xi, yi, i, j),
+                                            f"同時に動き得る行 {', '.join(rows)} の触る場所が重なる（I13）: {', '.join(hits)}",
+                                        )
                                     )
-                                )
     return [err for _, err in sorted(found)]
 
 
