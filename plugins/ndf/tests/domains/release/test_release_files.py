@@ -404,6 +404,19 @@ def test_release_steps_parser_current_behavior() -> None:
         "approval-state": common + [pr],
         "pull-checks": common + [pr],
         "merge": common + [pr, req("--budget", float), opt("--approval")],
+        "dispatch-merge": common
+        + [
+            pr,
+            req("--approval", int),
+            opt("--deadline"),
+            ("--wait-run", False, None, None, int, "_StoreAction"),
+            ("--wait-listed", False, False, None, None, "_StoreTrueAction"),
+            ("--wait-queue", False, False, None, None, "_StoreTrueAction"),
+            ("--recheck", False, False, None, None, "_StoreTrueAction"),
+            ("--redispatch", False, False, None, None, "_StoreTrueAction"),
+            ("--reopen", False, False, None, None, "_StoreTrueAction"),
+            ("--after-cancel", False, None, None, int, "_StoreAction"),
+        ],
         "record": common
         + [
             pr,

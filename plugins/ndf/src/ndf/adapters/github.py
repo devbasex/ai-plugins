@@ -256,10 +256,10 @@ class GitHub:
         if self.gate is None:
             object.__setattr__(self, "gate", write_gate.gate_of(self.api.config.throttler))
 
-    def rest(self, method: str, path: str, payload: Any = None, params: Optional[dict] = None) -> Any:
-        """REST の 1 回の要求の本文（JSON なら値、ほかは文字列、空なら None）。失敗は `GitHubError`。"""
+    def rest(self, method: str, path: str, payload: Any = None, params: Optional[dict] = None, headers: Optional[dict] = None) -> Any:
+        """REST の 1 回の要求の本文（JSON なら値、ほかは文字列、空なら None）。`headers` は足す見出し。失敗は `GitHubError`。"""
         with _translating(f"{method} {path}", detail_body=True, gate=self.gate):
-            resp = self.api.request(method, path, json=payload, params=params)
+            resp = self.api.request(method, path, json=payload, params=params, headers=headers)
         return _response_body(resp)
 
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:

@@ -10,6 +10,7 @@
 | `approval-state` | 会話のセッション | `land.approval_state`（`merge` と同じ承認の条件の判定を読むだけ） |
 | `pull-checks` | 会話のセッション | `record.pinned_included` と `gather.pull_facts`（版上げの PR に含まれる各 PR の最新の CI の結果を取得し、対象の PR と検査の結果を承認資料に貼れる形で出力する） |
 | `merge` | workflow | `land`（証跡の後に、ブランチ戦略の設定の主体と方式で入れ、要ればベースブランチへ戻す PR） |
+| `dispatch-merge` | 会話のセッション | `dispatch.run`（`merge_on: dispatch` で、承認の後に CD の workflow を 1 回だけ起動し、実行とキューを待つ。#4795） |
 | `record` | workflow | `record.write`（含めた PR の各々へリリース記録を書く。本番ブランチへのマージの後）。`--version` は `record_unversioned.write_unversioned`（バージョンの無いリリース記録を届け先ごとに確かめて書く）、`--correct-targets` は `record_unversioned.correct_targets` |
 | `verification-record` | 会話のセッション | `record.write_verification`（リリース後テストの記録を、リリース記録と同じ PR へ書く。リリースの PR なら記録を持つ PR を示して止まる） |
 | `records` | 会話のセッション | `record.read`（PR のリリース記録とリリース後テストの記録を読む）。`--version` などを渡すと `record_read.read_release`（閉じる手順の読み取り）、`--pr-body-only` は `record_read.pr_body_only` |
@@ -44,6 +45,7 @@ from ndf.domains.release import (
     approval_decide,
     assemble,
     cleanup,
+    dispatch,
     forms_decide,
     gather,
     land,
@@ -62,6 +64,7 @@ from ndf.domains.release import (
     verify,
     version_decide,
 )
+from ndf.domains.release import dispatch_decide as dd
 from ndf.domains.release import ndf_settings as decl_mod
 from ndf.domains.release import plugins as plugins_mod
 from ndf.domains.release import version_store as store_mod
@@ -194,11 +197,7 @@ def cmd_present(args: argparse.Namespace) -> dict:
         if shown.copy_missing and answered is not None:
             detail = f"{detail}。マージの承認の証跡の写しが欠けているので、写しを補う"
             return result.result(TOOL, result.OK, detail, outputs=outputs, next=resume_command(hub.repo, args.pr, answered.comment_id))
-        upcoming = (
-            merge_command(hub.repo, args.pr, head, shown.base)
-            if shown.judgment.approved and shown.merger == route_decide.Merger.NDF_CI_MERGE
-            else None
-        )
+        upcoming = merge_next(hub.repo, args.pr, (head, shown.base), shown.merger, strategy, answered) if shown.judgment.approved else None
         return result.result(TOOL, result.OK, detail, outputs=outputs, next=upcoming)
     verb = "の回答を質問し直す" if shown.after else "を提示した。回答を待つ"
     return result.result(
@@ -232,6 +231,22 @@ def resume_command(repo: str, pr: int, origin: int) -> dict:
 def merge_command(repo: str, pr: int, head: str, base: str) -> dict:
     """承認した HEAD とマージ先を固定した `ndf ci merge`（主体が `ndf_ci_merge` のときに次に打つ）。"""
     return result.command("ci", "merge", "--repo", repo, "--pr", str(pr), "--approved-head", head, "--approved-base", base)
+
+
+def merge_next(
+    repo: str, pr: int, target: tuple[str, str], merger: Optional[route_decide.Merger], strategy: branch_strategy.Strategy,
+    trail_: Optional[approval_decide.Trail],
+) -> Optional[dict]:  # fmt: skip
+    """承認の後にマージする主体ごとのコマンド。`ndf_ci_merge` は承認した HEAD とマージ先（`target`）を固定した `ndf ci merge`、
+    `merge_on: dispatch` の `workflow_dispatch` は承認の SSOT `trail_` の ID を渡す `dispatch-merge`。ほか（workflow が承認のコメントで
+    起動する・`merge_on` を書かない従来のテンプレート・人やレビュー）は None。"""
+    if merger == route_decide.Merger.NDF_CI_MERGE:
+        return merge_command(repo, pr, *target)
+    cd = strategy.section["release"].get("cd")
+    dispatching = merger == route_decide.Merger.WORKFLOW_DISPATCH and isinstance(cd, dict) and cd.get("merge_on") == "dispatch"
+    if not dispatching or trail_ is None or trail_.comment_id <= 0:
+        return None
+    return result.command(TOOL, "dispatch-merge", "--repo", repo, "--pr", str(pr), "--approval", str(trail_.comment_id))
 
 
 def _after_arg(value: Optional[str]) -> Optional[int]:
@@ -281,8 +296,10 @@ def cmd_answer(args: argparse.Namespace) -> dict:
         outputs["merger"] = got.merger.value
     if got.dequeue is not None:
         outputs["dequeue"] = got.dequeue
-    merges = got.approved and got.merger == route_decide.Merger.NDF_CI_MERGE
-    upcoming = merge_command(hub.repo, args.pr, got.judgment.trail.sha, got.base) if merges and got.judgment.trail else None
+    answered = got.judgment.trail
+    upcoming = (
+        merge_next(hub.repo, args.pr, (answered.sha, got.base), got.merger, strategy, answered) if got.approved and answered else None
+    )
     summary = f"#{args.pr} の回答が証跡に届いた: {got.judgment.detail}（マージの承認の証跡の写し: {got.merge_approval}）"
     if got.merger is not None and got.merger != route_decide.Merger.NDF_CI_MERGE:
         # この設定では ndf ci merge がマージしないので、写しを書かずに断る（条件 8。届いたと返してマージが止まらない）
@@ -357,7 +374,16 @@ def cmd_merge(args: argparse.Namespace) -> dict:
         )
     output = os.environ.get("GITHUB_OUTPUT")
     written = Path(output) if output is not None else None
-    lander = land.Lander(hub, strategy, args.budget, config_oid=str(pair.base.oid), approval=approval, output=written, run=_run_of_env())
+    lander = land.Lander(
+        hub,
+        strategy,
+        args.budget,
+        config_oid=str(pair.base.oid),
+        approval=approval,
+        output=written,
+        run=_run_of_env(),
+        default_branch=pair.default_branch,
+    )
     done = lander.land(args.pr)
     route = route_decide.route_of(strategy)
     # 版上げの PR を作る設定だけが、本番へ入った後にリリース記録（record）を書く。workflow は `production_sha` があり
@@ -378,6 +404,13 @@ def cmd_merge(args: argparse.Namespace) -> dict:
     if done.merged and done.kind is None and done.record_error is None:
         return result.result(TOOL, result.OK, detail, outputs=outputs)
     return result.stopped(TOOL, done.kind if done.kind else "unknown", detail, outputs=outputs)
+
+
+def cmd_dispatch_merge(args: argparse.Namespace) -> dict:
+    mode = next((m for m in _DISPATCH_MODES if getattr(args, m) not in (None, False)), dd.PLAIN)
+    run_id = args.wait_run if mode == dd.WAIT_RUN else args.after_cancel if mode == dd.AFTER_CANCEL else None
+    flags = dd.Flags(mode, run_id, args.deadline)
+    return dispatch.run(_hub(args), dispatch.DispatchArgs(args.pr, args.approval, flags))
 
 
 def _record_args(args: argparse.Namespace, strategy: branch_strategy.Strategy) -> record_unversioned.Unversioned | None:
@@ -658,6 +691,25 @@ def _approval_id_arg(p: argparse.ArgumentParser) -> None:
     )
 
 
+# `dispatch-merge` の互いに排他のフラグ（argparse の属性の名前で、`dispatch_decide` の待ちのフラグの値と同じ）
+_DISPATCH_MODES = (dd.WAIT_RUN, dd.WAIT_LISTED, dd.WAIT_QUEUE, dd.RECHECK, dd.REDISPATCH, dd.REOPEN, dd.AFTER_CANCEL)
+
+
+def _dispatch_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--approval", type=int, required=True, help="承認の SSOT のコメントの ID（present・answer の next が渡す）")
+    p.add_argument("--deadline", help="待ちの期限（ISO 8601。前の dispatch-merge の next が渡す。受けたら決め直さない）")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--wait-run", type=int, help="この ID の実行の完了を待つ（起動の要求を送らない）")
+    group.add_argument("--wait-listed", action="store_true", help="最新の起動の要求の実行が一覧に載るまで待つ（起動の要求を送らない）")
+    group.add_argument("--wait-queue", action="store_true", help="PR がマージキューを出るまで待つ（起動の要求を送らない）")
+    group.add_argument("--recheck", action="store_true", help="今の状態を確かめ直す（起動の要求を送らない）")
+    group.add_argument(
+        "--redispatch", action="store_true", help="実行が一覧に載らなかった起動の要求を、受け付けられなかったとして起動し直す"
+    )
+    group.add_argument("--reopen", action="store_true", help="起動の上限で止まった後に、同じ承認のまま上限を 1 回だけ数え直す")
+    group.add_argument("--after-cancel", type=int, help="利用者が続けると指示した、取り消された実行の ID（その後に 1 回だけ起動する）")
+
+
 def _revision(p: argparse.ArgumentParser) -> None:
     p.add_argument("--revision", required=True)
     p.add_argument("--since", help="前の push の先頭。祖先なら --revision までの first-parent のコミットを古い順にすべて公開する")
@@ -721,6 +773,7 @@ ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.Argume
     cmd_approval_state: (_pr,),
     cmd_pull_checks: (_pr,),
     cmd_merge: (_pr, _budget, _approval_id_arg),
+    cmd_dispatch_merge: (_pr, _dispatch_args),
     cmd_record: (_pr, _production, _production_sha, _unversioned),
     cmd_verification_record: (_pr, _verification),
     cmd_records: (_pr, _records_selection),

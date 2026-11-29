@@ -281,6 +281,69 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "dispatch-merge",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "リポジトリの根"
+        },
+        "--repo": {
+          "type": "string",
+          "description": "<所有者>/<リポジトリ>。省けば origin"
+        },
+        "--pr": {
+          "type": "integer"
+        },
+        "--approval": {
+          "type": "integer",
+          "description": "承認の SSOT のコメントの ID（present・answer の next が渡す）"
+        },
+        "--deadline": {
+          "type": "string",
+          "description": "待ちの期限（ISO 8601。前の dispatch-merge の next が渡す。受けたら決め直さない）"
+        },
+        "--wait-run": {
+          "type": "integer",
+          "description": "この ID の実行の完了を待つ（起動の要求を送らない）"
+        },
+        "--wait-listed": {
+          "type": "boolean",
+          "description": "最新の起動の要求の実行が一覧に載るまで待つ（起動の要求を送らない）"
+        },
+        "--wait-queue": {
+          "type": "boolean",
+          "description": "PR がマージキューを出るまで待つ（起動の要求を送らない）"
+        },
+        "--recheck": {
+          "type": "boolean",
+          "description": "今の状態を確かめ直す（起動の要求を送らない）"
+        },
+        "--redispatch": {
+          "type": "boolean",
+          "description": "実行が一覧に載らなかった起動の要求を、受け付けられなかったとして起動し直す"
+        },
+        "--reopen": {
+          "type": "boolean",
+          "description": "起動の上限で止まった後に、同じ承認のまま上限を 1 回だけ数え直す"
+        },
+        "--after-cancel": {
+          "type": "integer",
+          "description": "利用者が続けると指示した、取り消された実行の ID（その後に 1 回だけ起動する）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--pr",
+        "--approval"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "materials",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

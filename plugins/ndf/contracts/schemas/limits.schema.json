@@ -86,6 +86,9 @@
     "calls": {"type": "integer", "minimum": 1, "description": "呼び出しの回数"},
     "start": {"type": "integer", "minimum": 0, "description": "始まりの値"},
     "requeue": {"type": "integer", "minimum": 0, "description": "キューへの再投入の回数（最初の追加を含まない。release.dispatch-retry）"},
-    "binding_seconds": {"type": "number", "minimum": 0, "description": "追加の記録の後に結び付けのコメントを待つ上限の秒（release.dispatch-retry）"}
+    "binding_seconds": {"type": "number", "minimum": 0, "description": "追加の記録の後に結び付けのコメントを待つ上限の秒（release.dispatch-retry）"},
+    "retry": {"type": "integer", "minimum": 0, "description": "同じ承認・同じスロットでの workflow の起動し直しの回数（最初の起動を含まない。release.dispatch-retry）"},
+    "reopen": {"type": "integer", "minimum": 0, "description": "同じ承認で起動の上限を数え直せる回数（release.dispatch-retry）"},
+    "listed_seconds": {"type": "number", "minimum": 0, "description": "起動の要求から実行が一覧に載るまでを待つ上限の秒（release.dispatch-retry）"}
   }
 }

@@ -114,3 +114,11 @@ def merger_of(strategy: Strategy, base_ref: str, head_ref: str) -> Merger:
         cd = strategy.section["release"]["cd"]
         return Merger.WORKFLOW if cd.get("merge_on") == "approval_comment" else Merger.WORKFLOW_DISPATCH
     return Merger.NDF_CI_MERGE
+
+
+def dispatch_workflow_of(strategy: Strategy) -> Optional[str]:
+    """`release.cd` が `merge_on: dispatch` で `workflow` を文字列で持つときの workflow。ほかは None。"""
+    cd = strategy.section["release"].get("cd")
+    if isinstance(cd, dict) and cd.get("merge_on") == "dispatch" and isinstance(cd.get("workflow"), str):
+        return str(cd["workflow"])
+    return None

@@ -211,11 +211,12 @@ def now_of(hub: GitHub, pull: Pull, pair: release_config.ConfigPair, strategy: S
     return _Now(release_approval.Fixed(pull.base_ref, production, str(pair.base.oid), merger.value), merger, pair)
 
 
-def cd_judged(hub: GitHub, pull: Pull, now: _Now, human_only: bool = False) -> Read:
+def cd_judged(hub: GitHub, pull: Pull, now: _Now, human_only: bool = False, found: Optional[Sequence[Authored]] = None) -> Read:
     """CD の判定（`approval-check`・`release-steps merge`）。判定の時点の 4 行 `now` と、提示か SSOT が固定した値を照らす
     （設計の「CD の workflow が SSOT を数える条件」）。今の HEAD への最新の提示が古い形なら、`present` と同じ古い形の分岐（`_legacy`）で
-    引き継げると確かめた回答だけを数える（タイムラインの照会はこのときだけ 1 回）。"""
-    found = hub.comments(pull.number)
+    引き継げると確かめた回答だけを数える（タイムラインの照会はこのときだけ 1 回）。`found` を渡せば、コメントを読み直さない。"""
+    if found is None:
+        found = hub.comments(pull.number)
     got = judged(hub, pull, human_only, found, approval_decide.Now(pull.head_sha, now.fixed))
     latest = approval_decide.latest_presentation(got.presented, pull.head_sha)
     if latest is None or latest.fixed is not None:
@@ -224,6 +225,23 @@ def cd_judged(hub: GitHub, pull: Pull, now: _Now, human_only: bool = False) -> R
     if legacy is None:
         return got
     return judged(hub, pull, human_only, found, approval_decide.Now(pull.head_sha, now.fixed, legacy.comment_id))
+
+
+def cd_now(hub: GitHub, pull: Pull, pair: release_config.ConfigPair) -> Optional[_Now]:
+    """マージ先の設定 `pair` で PR を CD が扱うなら、CD の判定の時点の 4 行（照会を打たない）。扱わない・設定を読めなければ None。"""
+    section = _strategy_section(pair.base)
+    strategy = Strategy(section) if section is not None else None
+    if strategy is None or route_decide.merger_of(strategy, pull.base_ref, pull.head_ref).value not in approval_decide.CD_MERGERS:
+        return None
+    return now_of(hub, pull, pair, strategy)
+
+
+def cd_mvv_stale(hub: GitHub, pull: Pull, now: _Now, found: Sequence[Authored]) -> Optional[approval_decide.Judgment]:
+    """工程の `release-merge`（`ndf ci merge --production-gate stale`）の照らし合わせ（#4795 の「古い形の MVV 判定の SSOT」）。
+    CD の扱う PR（`cd_now` の 4 行 `now`）で、CD と同じ判定（`cd_judged`）が古い MVV 判定（`STALE_MVV`）なら、その判定。ほかは None。
+    コメントは呼び手が読んだ一覧 `found` を使う。"""
+    judgment = cd_judged(hub, pull, now, found=found).judgment
+    return judgment if judgment.stale == approval_decide.STALE_MVV else None
 
 
 def _mine(author_id: int, viewer: Viewer) -> bool:

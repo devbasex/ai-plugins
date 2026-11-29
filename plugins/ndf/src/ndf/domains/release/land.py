@@ -47,7 +47,7 @@ from ndf.contracts import facts
 from ndf.core import branch_strategy, json_pointer, merge_method, release_config
 from ndf.core.branch_strategy import TRAILER_HEAD, TRAILER_PR, TRAILER_TIP, Strategy
 from ndf.core.production_merge import PROJECT_FILE
-from ndf.domains.release import approval_decide, included_decide, names_decide, plugins, record, route_decide, trail
+from ndf.domains.release import approval_decide, done_read, included_decide, names_decide, plugins, record, route_decide, trail
 from ndf.domains.release import version_store as store_mod
 from ndf.domains.release.plugins import CLAUDE_MANIFEST, MARKETPLACE, PLUGINS_DIR
 
@@ -427,6 +427,8 @@ class Lander:
     run: Optional[tuple[int, str]] = None
     # リリース記録を書く関数（テストが差し替える。書けなければ理由の文）
     record: Optional[Callable[[Pull, Optional[str]], Optional[str]]] = None
+    # 判定で読んだリポジトリの既定のブランチ（`--approval` の最初の確かめが、完了の記録を書いた実行の ref と照らす）
+    default_branch: str = ""
 
     @property
     def base(self) -> str:
@@ -913,6 +915,29 @@ class Lander:
                 out.write(f"done_comment={posted.comment_id}\n")
         return done._replace(done_comment=posted.comment_id)
 
+    def _already_done(self, pull: Pull) -> Optional[Landed]:
+        """`--approval` を受けた実行で、同じ承認の後処理の完了の記録（先の実行が書いたもの）があれば、マージの判定へ進まずに終える
+        結果（設計の「`release-steps merge` の最初の確かめ」）。成功で終わった先の実行があるだけでは終えない。読めなければ None。
+
+        完了の記録は本番へ入った後にしか書かれず、意図の記録は `merge_on: dispatch` のときだけ書かれる。そのため、PR がマージ済みで
+        `merge_on` が `dispatch` のときだけコメントを読む（ほかの実行では読み取りを増やさない）。意図の記録を書くのは会話のセッションの
+        `dispatch-merge` で、workflow の token のアカウント（ボットなど）とは限らない。そこで、書き手は承認の SSOT を書いたアカウントで照らす。"""
+        workflow = route_decide.dispatch_workflow_of(self.strategy)
+        if self.approval is None or not pull.merged or workflow is None:
+            return None
+        try:
+            comments = tuple(self.hub.comments(pull.number))
+            writer = next((c.author_id for c in comments if c.comment_id == self.approval), 0)
+            slots = approval_decide.dispatch_slots(comments, writer, self.approval)
+            state = release_config.PullState(pull.number, pull.base_ref, pull.head_ref, pull.head_sha, pull.merged, pull.queued, None, None)
+            intents = frozenset(i.comment_id for i in slots.intents)
+            found = done_read.read_done(self.hub, comments, state, self.approval, (workflow, self.default_branch, intents))
+        except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ記録が無いものとしてマージの判定へ進む（重複は再開が吸収する）
+            return None
+        if found is None:
+            return None
+        return Landed(True, None, f"#{pull.number} は承認 {self.approval} の後処理を先の実行が終えた（{found.run_url}）")
+
     def land(self, number: int) -> Landed:
         """リリースの PR を入れる。本番ブランチへ入れた後（マージ済みからの再開を含む）は、要ればベースブランチへ戻す。
 
@@ -921,6 +946,9 @@ class Lander:
         """
         deadline = self.clock() + self.budget
         pull = self.hub.pull(number)
+        finished = self._already_done(pull)
+        if finished is not None:
+            return finished
         if pull.merged:
             return self._resume_merged(number, pull, deadline)
         route = route_decide.route_of(self.strategy)

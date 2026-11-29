@@ -474,3 +474,104 @@ def merge_done_candidates(comments: Sequence[Authored], number: int, head: str, 
             url = line_value(c.body, RUN_URL_LINE)
             out.append(DoneRecord(c.comment_id, number, head, approval, got[3], url if url is not None else ""))
     return out
+
+
+# `release-steps dispatch-merge` の記録（#4795 の「起動の要求の記録」）: 起動の意図（要求を送る直前）・応答（応答を受けた後）・
+# 上限の後の再開（`--reopen`）。どれも token と同じアカウントが書き、編集されていないものだけを数える
+DISPATCH_MARK = f"<!-- {_NS}:merge-dispatch -->"
+DISPATCH_RESULT_MARK = f"<!-- {_NS}:merge-dispatch-result -->"
+DISPATCH_REOPEN_MARK = f"<!-- {_NS}:merge-dispatch-reopen -->"
+SLOT_LINE, REOPEN_LINE, TURN_LINE = "スロット:", "再開:", "順番:"
+INTENT_LINE, STATUS_LINE = "起動の意図:", "状態コード:"
+# スロット（PR を本番へ入れるための起動と、本番へ入った後の後処理の起動）と、再開の前のセグメントの値
+SLOT_MERGE, SLOT_POST, NO_REOPEN = "merge", "post", "なし"
+
+
+class DispatchIntent(NamedTuple):
+    """起動の意図の記録。`reopen` は書いた時点で有効な再開の記録の ID（再開の前は None）、`turn` は「順番:」（無ければ None）。"""
+
+    comment_id: int
+    approval: int
+    slot: str
+    reopen: Optional[int]
+    turn: Optional[int]
+    created_at: str
+    url: str
+
+
+class DispatchResult(NamedTuple):
+    """起動の応答の記録。`status` は応答の状態コード、`run_id`・`run_url` は `200` の応答の実行（無ければ None・空）。"""
+
+    comment_id: int
+    intent: int
+    status: int
+    run_id: Optional[int]
+    run_url: str
+
+
+class DispatchReopen(NamedTuple):
+    comment_id: int
+    approval: int
+    turn: Optional[int]
+    created_at: str
+    url: str
+
+
+class DispatchRecords(NamedTuple):
+    intents: tuple[DispatchIntent, ...] = ()
+    results: tuple[DispatchResult, ...] = ()
+    reopens: tuple[DispatchReopen, ...] = ()
+
+
+def render_dispatch(approval: int, slot: str, reopen: Optional[int], turn: int) -> str:
+    where = str(int(reopen)) if reopen is not None else NO_REOPEN
+    return (
+        f"{DISPATCH_MARK}\n## マージの workflow の起動の意図\n\n{APPROVAL_ID_LINE} {int(approval)}\n{SLOT_LINE} {slot}\n"
+        f"{REOPEN_LINE} {where}\n{TURN_LINE} {int(turn)}\n"
+    )
+
+
+def render_dispatch_result(intent: int, status: int, run_id: Optional[int], run_url: str) -> str:
+    run = f"{RUN_ID_LINE} {int(run_id)}\n{RUN_URL_LINE} {run_url}\n" if run_id is not None else ""
+    return f"{DISPATCH_RESULT_MARK}\n## マージの workflow の起動の応答\n\n{INTENT_LINE} {int(intent)}\n{STATUS_LINE} {int(status)}\n{run}"
+
+
+def render_dispatch_reopen(approval: int, turn: int) -> str:
+    return f"{DISPATCH_REOPEN_MARK}\n## マージの workflow の起動の再開\n\n{APPROVAL_ID_LINE} {int(approval)}\n{TURN_LINE} {int(turn)}\n"
+
+
+def _dispatch_of(c: Authored, out: dict[str, list]) -> None:
+    """コメント 1 件を `dispatch-merge` の記録として `out` へ足す（形の違う記録は数えない）。「スロット:」の無い意図は `merge`、
+    「再開:」の無い意図は再開の前のセグメントに数える。"""
+    body, approval = c.body, _int_of(c.body, APPROVAL_ID_LINE)
+    if DISPATCH_MARK in body and approval is not None:
+        slot = line_value(body, SLOT_LINE)
+        where = line_value(body, REOPEN_LINE)
+        reopen = int(where) if where is not None and where.isdigit() else None
+        out["intents"].append(
+            DispatchIntent(
+                c.comment_id,
+                approval,
+                SLOT_POST if slot == SLOT_POST else SLOT_MERGE,
+                reopen,
+                _int_of(body, TURN_LINE),
+                c.created_at,
+                c.url,
+            )
+        )
+    elif DISPATCH_REOPEN_MARK in body and approval is not None:
+        out["reopens"].append(DispatchReopen(c.comment_id, approval, _int_of(body, TURN_LINE), c.created_at, c.url))
+    elif DISPATCH_RESULT_MARK in body:
+        intent, status = _int_of(body, INTENT_LINE), _int_of(body, STATUS_LINE)
+        if intent is not None and status is not None:
+            url = line_value(body, RUN_URL_LINE)
+            out["results"].append(DispatchResult(c.comment_id, intent, status, _int_of(body, RUN_ID_LINE), url if url is not None else ""))
+
+
+def dispatch_records_of(comments: Sequence[Authored], writer: int) -> DispatchRecords:
+    """コメントの一覧から、アカウント ID `writer` が書き、編集されていない `dispatch-merge` の記録を読む（`writer` が 0 なら何も数えない）。"""
+    out: dict[str, list] = {"intents": [], "results": [], "reopens": []}
+    for c in comments:
+        if writer and c.author_id == writer and not c.edited:
+            _dispatch_of(c, out)
+    return DispatchRecords(tuple(out["intents"]), tuple(out["results"]), tuple(out["reopens"]))

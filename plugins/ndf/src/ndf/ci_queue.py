@@ -22,7 +22,6 @@ import argparse
 import re
 import time
 from collections.abc import Callable, Sequence
-from datetime import datetime
 from typing import Any, NamedTuple, Optional
 
 from ndf import cli, contracts
@@ -32,6 +31,9 @@ from ndf.adapters.github import Authored, GitHub, GitHubError, MergeOutcome, Pul
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits, result
 from ndf.core import merge_approval, release_approval, release_config
+
+# GitHub の時刻（ISO 8601）の壁時計の秒（`release-steps dispatch-merge` の判定と同じ読み方）
+from ndf.domains.release.dispatch_decide import epoch_of
 
 TOOL = cli.tool_of("ndf.ci_cli")
 # GitHub の公開の稼働状況（github.com だけ）と、そのうちの Actions の部品の名前・平常の状態
@@ -79,14 +81,6 @@ def actions_status(base_url: Any) -> Optional[str]:
 
 def requeue_limit() -> int:
     return int(limits.value(RETRY, "requeue"))
-
-
-def epoch_of(at: Optional[str]) -> Optional[float]:
-    """GitHub の時刻（ISO 8601）の壁時計の秒。読めなければ None。"""
-    try:
-        return datetime.fromisoformat(str(at).replace("Z", "+00:00")).timestamp() if at else None
-    except ValueError:  # noqa: NDF401 ネットワーク: 読めない時刻は呼び手が今の時刻で数える
-        return None
 
 
 class Waiting(NamedTuple):
