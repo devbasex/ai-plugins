@@ -291,7 +291,7 @@ def branch_deleted(git: Git, base: str, numbers: frozenset[int]) -> dict[int, De
             parents = {commit: above for commit, above, _ in log}
             return final_version(touches, parents, numbers, Starts([head], tip=head), lambda specs: local.objects(*specs))
     except GitError as exc:
-        # 古い git（`--diff-merges=remerge` を受けない）は見分けない（決定 13）。取得しても直らないので、先に版を確かめさせる
+        # 古い git（`--diff-merges=remerge` を受けない）は見分けない（決定 13）。取得しても直らないので、先にバージョンを確かめさせる
         raise RequirementsError(
             "precondition",
             f"{exc}。`git --version` が 2.36 より前なら git を 2.36 以上へ更新し、そうでなければ `git fetch` で取得してから打ち直す",

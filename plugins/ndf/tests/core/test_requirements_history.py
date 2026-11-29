@@ -306,7 +306,7 @@ def test_branch_deleted_reports_a_git_failure_as_a_precondition(tmp_path: Path) 
     with pytest.raises(RequirementsError) as caught:
         history.branch_deleted(git.Git(runner=runner), "a" * 40, frozenset({7}))
     assert caught.value.cause == "precondition"
-    # 古い git は取得しても直らないので、取得の前に版を確かめさせる
+    # 古い git は取得しても直らないので、取得の前にバージョンを確かめさせる
     assert str(caught.value).index("2.36") < str(caught.value).index("git fetch")
 
 
