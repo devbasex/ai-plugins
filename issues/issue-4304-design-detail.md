@@ -2,12 +2,12 @@
 
 設計書 [issue-4304-design.md](./issue-4304-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。決定の番号は [issue-4304-design-decisions.md](./issue-4304-design-decisions.md) 、不変条件の番号（I1〜I11）は設計書の「ドメインモデル」、受け入れ条件の番号は [要求仕様](./issue-4304-requirements.md) を指す。この文書の「今の」は、この設計で変える前のコードを指す。
 
-設計書の決定だけでは置き方が決まらなかった点が 2 つある。どちらも、この文書では仮の置き方で書き、該当する箇所に「未確認」と書いた。
+見守りプロセスが使う値のうち 2 つは、読み方と保存先を次のとおりに決めた（決定 13・14）。
 
-| 点 | 何が決まっていないか | この文書の仮の置き方 |
+| 点 | 決めたこと | 理由 |
 | --- | --- | --- |
-| 導入済みのバージョンの形の番号の読み方 | 見守りプロセスは、導入済みのバージョンの形の番号を、移る前に知る必要がある（I8）。形の番号は Python の定数（`lane.current_formats`）で、今のコマンドには、書き込まずに自分の形の番号を返すものが無い（`grep -rn "format_check" plugins/ndf/src/ndf/progress` は `lane/__init__.py` の `start_row` の 1 か所だけだった。2026-11-29） | `ndf lanes status` の結果の `metrics` に `formats` と `lanes_revision` を足し、見守りプロセスが導入済みのバージョンの `ndf lanes status` を打って読む |
-| 認証の変数の一覧の保存先 | 設計書は、数える秘密の変数と取り除く変数を `account_registry` の定数（`METERED_CHECKED`・`SECRET_ENV`・`AWS_KEY_ENV`）で指す。見守りプロセスは `progress` のモジュールで、`progress` は `domains` を import しない（`grep -rn "from ndf.domains" plugins/ndf/src/ndf/progress` は 0 件だった。2026-11-29）。AWS・Foundry・ヘッダーの変数は、環境変数のコントラクト（`env.json`）に行が無い | `env.json` に列 `keeper` を足して一覧を持たせ、`keep.py` はコントラクトから読む。`account_registry` の定数と同じ事実を 2 か所に持たないためには、`account_registry.py` も `env.json` から読むように直す必要がある（設計書の触るファイルに無い） |
+| 導入済みのバージョンの形の番号の読み方（決定 13） | `ndf lanes status` の結果の `metrics` に `formats`（`lane.current_formats()`）と `lanes_revision` を足し、見守りプロセスが導入済みのバージョンの `ndf lanes status` を打って読む | 見守りプロセスは、導入済みのバージョンの形の番号を、移る前に知る必要がある（I8）。形の番号は Python の定数（`lane.current_formats`）で、今のコマンドには自分の形の番号を返すものが無い（`grep -rn "format_check" plugins/ndf/src/ndf/progress` は `lane/__init__.py` の `start_row` の 1 か所だけだった。2026-11-29）。`status` は書き込まずに読める既存のコマンドなので、新しいコマンドを増やさずに載せられる |
+| 認証の変数の一覧の保存先（決定 14） | 残す変数・数える秘密の変数・取り除く変数の一覧は、環境変数のコントラクト（`contracts/domains/env.json`）の列 `keeper` の 1 か所に持つ。`keep.py` はコントラクトから読む。`domains/relay/account_registry.py` の定数（`METERED_CHECKED`・`SECRET_ENV`・`AWS_KEY_ENV`）も、文字列リテラルの並びをやめて `env.json` から得る。`env.json` に行が無い AWS・Google Cloud・Foundry・接続先・ヘッダーの変数は、行を足す | 見守りプロセスは `progress` のモジュールで、`progress` は `domains` を import しない（`grep -rn "from ndf.domains" plugins/ndf/src/ndf/progress` は 0 件だった。2026-11-29）。そのため `account_registry` の定数は使えない。同じ一覧を定数とコントラクトの 2 か所に書くと、片方だけを直したときに食い違う。値はコントラクトの 1 か所に置き、コードはそこから得る。2 か所が一致することをテストで確かめる形にはしない |
 
 ## 地図
 
@@ -42,6 +42,7 @@ src/ndf/
     │   ├── ask.py
     │   └── reading_check.py
     └── relay/
+        ├── account_registry.py
         ├── cli.py
         ├── signals.py
         ├── switch_decide.py
@@ -54,7 +55,7 @@ contracts/
 └── workflow/progress.json
 ```
 
-依存の向き: `progress/plan` の新設のモジュールは、`progress/lane`・`core`・`contracts` だけを import する。`keep.py` は `keep_decide.py` を、`run.py` は `run_decide.py`・`deliver.py`・`release_assemble.py` を import し、逆向きは無い。`progress` と `domains/relay` は互いを import せず、今のとおり CLI（`ndf relay`・`ndf lanes`）で呼び合う。`domains/hooks/guards` は `domains/relay/signals.py` を import する（今と同じ向き）。循環は無い。
+依存の向き: `progress/plan` の新設のモジュールは、`progress/lane`・`core`・`contracts` だけを import する。`keep.py` は `keep_decide.py` を、`run.py` は `run_decide.py`・`deliver.py`・`release_assemble.py` を import し、逆向きは無い。`progress` と `domains/relay` は互いを import せず、今のとおり CLI（`ndf relay`・`ndf lanes`）で呼び合う。`domains/hooks/guards` は `domains/relay/signals.py` を import する（今と同じ向き）。`keep.py` と `domains/relay/account_registry.py` は、どちらも環境変数のコントラクトを `contracts.facts` で読み、互いを import しない。循環は無い。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -81,18 +82,19 @@ contracts/
 | `src/ndf/domains/relay/switch_decide.py` | 変更 | ラッパーの判断 | — | モジュール | `SectionState`・`decide`（変更） |
 | `src/ndf/domains/relay/wrapper.py` | 変更 | ラッパーの見回り | `signals`・`switch_decide` | `Wrapper` | `_on_answer`・`_on_ask_stalled`・`_keep_question`（新設）・`_state`・`_on_wait_like`・`_write_state`（変更） |
 | `src/ndf/domains/relay/cli.py` | 変更 | `ndf relay` のサブコマンドの入口 | `signals`・`registry` | モジュール | `_answer`・`_denials_reset`（新設）・`_parser`（変更） |
+| `src/ndf/domains/relay/account_registry.py` | 変更 | アカウントの登録簿と、従量の接続で比べる変数の定数 | `contracts.facts`（今と同じ） | モジュール | `METERED_CHECKED`・`SECRET_ENV`・`AWS_KEY_ENV`・`AUTH_ENV`・`API_KEY_WITH`（変更。値を `env.json` から得る）・`_AUTH_ENV`・`_AWS_ENV`・`_GOOGLE_ENV`・`_FOUNDRY_ENV`・`_ENDPOINT_ENV`・`_HEADER_ENV`・`_CHECKED_GROUPS`（削除） |
 | `contracts/workflow/progress.json` | 変更 | 事象と書き込み元の定義 | — | — | — |
 | `contracts/limits/parallel-run.keep.json`・`parallel-run.deliver.json` | 新設 | 起動し直しと返送の上限 | — | — | — |
 | `contracts/limits/relay.lanes-ask.json` | 変更 | 質問の打ち直しと拒否の上限 | — | — | — |
 | `contracts/templates/lanes-release.json` | 新設 | まとめたリリースの組み立てのプラン | — | — | — |
-| `contracts/domains/env.json`・`ndf-files.json`・`entrypoints.json`、`contracts/hooks/guards.json` | 変更 | 見守りプロセスが残す変数・外のオーガナイザーとのファイル・guard の説明 | — | — | — |
+| `contracts/domains/env.json`・`ndf-files.json`・`entrypoints.json`、`contracts/hooks/guards.json` | 変更 | 認証の変数の一覧（列 `keeper` と、足す行）・外のオーガナイザーとのファイル・guard の説明 | — | — | — |
 | `docs/contracts/env.md`・`docs/contracts/files.md`、`skills/development-workflow/references/parallel.md`・`asking.md`・`parallel-checks.md`、リポジトリの根の `docs/glossary/glossary.json`・`docs/glossary.md` | 変更 | 手順書・コントラクトの説明・用語集 | — | — | — |
 
 テストのファイルは、構成要素ごとの「単体テストの観点」に書く。
 
 ## 計画のコマンド
 
-満たす決定: 決定 3・4・6、受け入れ条件 2・3・6（I1・I2・I7・I11）
+満たす決定: 決定 3・4・6・13、受け入れ条件 2・3・6（I1・I2・I7・I8・I11）
 
 ### 関数の仕様
 
@@ -110,7 +112,7 @@ contracts/
 | `_cmd_keep` | `progress/plan/cli.py` | 新設 | `(a: argparse.Namespace, where: run.Where) -> dict[str, Any]` | `keep.run` を呼び、終わりの結果 JSON を作る |
 | `_cmd_request_close` | `progress/plan/cli.py` | 変更 | 今と同じ | `--level` を `close_request` へ渡す。`release_ready` でないリクエストに `--level` があれば断る |
 | `_cmd_wait` | `progress/plan/cli.py` | 変更 | 今と同じ | 見回りの読み（`read`）に見守りプロセスの生死を足し、`--keeper-down-known` を `wait.wait` へ渡す |
-| `_cmd_status` | `progress/plan/cli.py` | 変更 | 今と同じ | `metrics` に `formats`（`lane.current_formats()`）と `lanes_revision`（`run.LANES_REVISION`）を足す（未確認: 冒頭の表の 1 行目） |
+| `_cmd_status` | `progress/plan/cli.py` | 変更 | 今と同じ | `metrics` に `formats`（`lane.current_formats()`）と `lanes_revision`（`run.LANES_REVISION`）を足す。見守りプロセスの `probe` が、導入済みのバージョンのこの 2 つを読む（決定 13） |
 | `_detach_run` | `progress/plan/cli.py` | 変更 | 今と同じ（名前は `_detach_keep` にする） | `run.detach` の代わりに `keep.save_start` と `keep.detach` を呼び、`metrics.keep_pid` を載せる |
 | `_dispatch` | `progress/plan/cli.py` | 変更 | 今と同じ | `start`・`keep`・`run`・`init` のほかのサブコマンドの後に `keep.ensure` を呼び、返った警告を `warnings` へ足す |
 | `wait` | `progress/plan/wait.py` | 変更 | `(read: Callable[[], Seen], known: list[str], seconds: float, sleep=time.sleep, clock=time.monotonic, keeper_known: bool = False) -> Seen` | 読むたびに `wait_decide.keeper_step` を通し、警告で返るかを決める |
@@ -202,6 +204,7 @@ contracts/
 | `_cmd_answer` | 承認ゲートの質問で、`--drop` が `answering.answer` へ渡り、外した課題が記録される | `--result returned --by organizer` は承認ゲートの回答も証跡も書かない | `NDF_RELAY_PLAN` と `NDF_ORGANIZER_DIR` のそれぞれで断る。`--head` が無いと断り、今の値で埋めない。証跡が断られたら `request_answered` が無い |
 | `record_decided` | `lane_decided` に質問・選んだ選択肢・理由が載る | — | レーンの作業が無ければ断る |
 | `close_request` | `--level minor` が `request_closed` の中身に載る | `level` が無ければ中身に載らない | やめた `run_down` を断る |
+| `_cmd_status` | `metrics.formats` が `lane.current_formats()`、`metrics.lanes_revision` が `run.LANES_REVISION` と同じ | — | — |
 | `keeper_step`・`wait` | 見回りの結果の並び（`up`→`down`）を与えると、`down` の読みで警告を持って返り、`next` に印が付く | 印のある `wait` は `down` のままでも返らない。`up` を 1 回見た後の `down` ではまた返る | 起動し直せる計画（`restarted`）では警告で返らない |
 
 ## 耐久ワークフローの判断
@@ -569,7 +572,7 @@ contracts/
 
 ## 見守りプロセス
 
-満たす決定: 決定 2、受け入れ条件 6（I7・I8）
+満たす決定: 決定 2・13・14、受け入れ条件 6（I7・I8）
 
 ### 関数の仕様
 
@@ -590,7 +593,8 @@ contracts/
 | `read_start` | 同上 | 新設 | `(record: Path) -> Optional[dict[str, Any]]` | `start.json` を読む。無い・読めなければ None |
 | `counted_secrets` | 同上 | 新設 | `(environ: Mapping[str, str]) -> list[str]` | `start` の環境で、選ばれている提供元と認証の方式が使う秘密の変数の名前を返す純粋な関数 |
 | `restart_env` | 同上 | 新設 | `(caller: Mapping[str, str], saved: Mapping[str, Any]) -> dict[str, str]` | 起動し直しの環境変数を作る純粋な関数 |
-| `probe` | 同上 | 新設 | `(entry: Path, plan: str, cwd: Path, run: Optional[Any] = None) -> Optional[bool]` | 導入済みのバージョンの形の番号と並列の進行の番号が、自分と同じかを確かめる。読めなければ None |
+| `probe` | 同上 | 新設 | `(entry: Path, plan: str, cwd: Path, run: Optional[Any] = None) -> Optional[bool]` | 導入済みのバージョンの `ndf lanes status <計画>` を打ち、結果の `metrics.formats` と `metrics.lanes_revision` が、自分の `lane.current_formats()` と `run.LANES_REVISION` と同じかを確かめる。読めなければ None |
+| `METERED_CHECKED`・`SECRET_ENV`・`AWS_KEY_ENV`・`AUTH_ENV`・`API_KEY_WITH` | `domains/relay/account_registry.py` | 変更 | `tuple[str, ...]`（今と同じ型のモジュールの定数） | 従量の接続で比べる変数・そのうちの秘密の変数・AWS の鍵・認証の値の組・API キーの設定が併用できる変数。文字列リテラルの並びをやめ、`env.json` の列から得る（「内部のデータと定数」の表） |
 
 - `run`
   - 事前条件: 計画が始まっている（`plan_started` がある）
@@ -646,7 +650,41 @@ contracts/
 | --- | --- | --- | --- |
 | `parallel-run.keep` | 設定値 | `contracts/limits/parallel-run.keep.json` | `seconds: 5`・`max_seconds: 300`・`attempts: 5`（設計書に値は無い。間隔は 5・10・20・40 秒と広がり、5 回目でやめる） |
 | `START_FILE`・`KEEP_LOCK` | 定数 | `progress/plan/keep.py` | `"start.json"`・`"keep.lock"`（計画の記録の保存先 `run.record_dir` の中。`contracts/domains/ndf-files.json` の `parallel` の行に足す） |
-| 残す変数・数える秘密の変数・取り除く変数の一覧 | 設定値 | `contracts/domains/env.json` の列 `keeper`（未確認: 冒頭の表の 2 行目。`account_registry` の定数と二重に持たない置き方が決まっていない） | 設計書の「見守りプロセス」の一覧と表のとおり |
+| 残す変数・数える秘密の変数・取り除く変数の一覧 | 設定値 | `contracts/domains/env.json` の列 `keeper`（決定 14。値は下の表） | 設計書の「見守りプロセス」の一覧と表のとおり |
+| `METERED_CHECKED`・`SECRET_ENV`・`AWS_KEY_ENV`・`AUTH_ENV`・`API_KEY_WITH`（変更） | 定数 | `domains/relay/account_registry.py` | 文字列リテラルの並びをやめ、`env.json` の列 `keeper`・`secret`・`provider` から得る（下の表）。名前と、含む変数の集合は今と同じ |
+
+列 `keeper` は、文字列の任意の列である。値は次の 10 個で、1 つの行は 1 つの値だけを持つ。`account_registry.py` の今の組（`_AUTH_ENV`・`_AWS_ENV`・`_GOOGLE_ENV`・`_FOUNDRY_ENV`・`_ENDPOINT_ENV`・`_HEADER_ENV`）を、組の名前の値として移す。秘密かどうかは、今の列 `secret` で持つ。
+
+| 列 `keeper` の値 | 当たる変数 | `env.json` の行 | 見守りプロセスの扱い |
+| --- | --- | --- | --- |
+| `keep` | `CLAUDE_CONFIG_DIR`・`NDF_SHARED_CONFIG_DIR`・`CODEX_HOME`・`NDF_STATE_HOME`・`XDG_STATE_HOME`・`XDG_CONFIG_HOME`・`GH_CONFIG_DIR`・`NDF_CLAUDE_ACCOUNT`・`CLAUDE_CODE_PLUGIN_CACHE_DIR` | `XDG_CONFIG_HOME`・`GH_CONFIG_DIR` の 2 行を足す。ほかの 7 行は今ある | 取り除き、`start` で残した値を入れる |
+| `drop` | `NDF_CLAUDE_API_KEY_NAME`・`NDF_CLAUDE_API_KEY_GENERATION`・`NDF_CLAUDE_KEY_ACCOUNT`・`NDF_SUPERVISE_CLAUDE_FALLBACK` | 今ある | 取り除く。`NDF_SUPERVISE_CLAUDE_FALLBACK` は、秘密を含まない値に限り `start` の値を残す（処理の手順の最後の行） |
+| `auth` | 秘密: `ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN`。秘密でない: `ANTHROPIC_PROFILE`・`ANTHROPIC_FEDERATION_RULE_ID`・`ANTHROPIC_ORGANIZATION_ID` | 今ある | 秘密の変数は、提供元を選んでいないときに数える |
+| `auth-any` | `ANTHROPIC_AUTH_TOKEN`（秘密） | 今ある | 提供元によらず数える |
+| `aws` | 秘密: `AWS_BEARER_TOKEN_BEDROCK`・`ANTHROPIC_AWS_API_KEY`。秘密でない: `AWS_PROFILE`・`AWS_CONFIG_FILE`・`AWS_SHARED_CREDENTIALS_FILE`・`ANTHROPIC_AWS_WORKSPACE_ID`・`CLAUDE_CODE_SKIP_BEDROCK_AUTH`・`CLAUDE_CODE_SKIP_MANTLE_AUTH`・`CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH` | 9 行を足す | 秘密の変数は、AWS を使う提供元を選んでいるときに数える |
+| `aws-key` | `AWS_ACCESS_KEY_ID`・`AWS_SECRET_ACCESS_KEY`・`AWS_SESSION_TOKEN`（秘密） | 3 行を足す | AWS を使う提供元を選んでいるときに数える。取り除くのは、`start` の環境か呼び出し元の環境が AWS を使う提供元を選んでいるときだけ |
+| `google` | `GOOGLE_APPLICATION_CREDENTIALS`・`ANTHROPIC_VERTEX_PROJECT_ID`・`ANTHROPIC_GOOGLE_CLOUD_PROJECT`・`ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID`・`CLAUDE_CODE_SKIP_VERTEX_AUTH`・`CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH`（秘密でない） | 6 行を足す | 数える変数は無い |
+| `foundry` | 秘密: `ANTHROPIC_FOUNDRY_API_KEY`・`ANTHROPIC_FOUNDRY_AUTH_TOKEN`。秘密でない: `ANTHROPIC_FOUNDRY_RESOURCE`・`CLAUDE_CODE_SKIP_FOUNDRY_AUTH` | 4 行を足す | 秘密の変数は、Foundry を選んでいるときに数える |
+| `endpoint` | `ANTHROPIC_BASE_URL`・`ANTHROPIC_BEDROCK_BASE_URL`・`ANTHROPIC_BEDROCK_MANTLE_BASE_URL`・`ANTHROPIC_AWS_BASE_URL`・`ANTHROPIC_VERTEX_BASE_URL`・`ANTHROPIC_GOOGLE_CLOUD_BASE_URL`・`ANTHROPIC_FOUNDRY_BASE_URL`・`AWS_REGION`・`AWS_DEFAULT_REGION`・`CLOUD_ML_REGION`・`ANTHROPIC_GOOGLE_CLOUD_LOCATION`（秘密でない） | 11 行を足す | 数える変数は無い |
+| `header` | `ANTHROPIC_CUSTOM_HEADERS`（秘密） | 1 行を足す | 提供元によらず数える |
+
+- `auth` から `header` までの 8 つの値の行と、今の列 `provider` が真の行が、従量の接続で比べる変数である。見守りプロセスは、この変数を取り除き、秘密でないものは `start` で残した値を入れる（設計書の「見守りプロセス」の手順 2・3 と「残す変数」）
+- 足す 36 行は、今の `account_registry.py` の組にあって `env.json` に行が無い 34 個の変数（上の表の `aws`・`aws-key`・`google`・`foundry`・`endpoint`・`header`）と、`keep` の 2 個である。34 個の `area` は `accounts`、`set_by` は `user` にする。`XDG_CONFIG_HOME` は今の `XDG_STATE_HOME` の行と同じ `identity`・`user`、`GH_CONFIG_DIR` は今の `GH_TOKEN` の行と同じ `ci`・`user` にする。列 `child` は付けない。中継が起動する子への渡し方は、今のとおり `session_env.py` が `METERED_CHECKED` で決める
+- `keep.py` は、変数の名前を文字列リテラルで持たない。`counted_secrets` と `restart_env` は、列 `keeper`・`secret`・`provider`・`child` の値で行を引く。処理の手順の表の変数の名前は、列の値に当たる行を示したものである
+
+`account_registry.py` の定数は、次のように得る。行は `contracts.facts` で読み、並びは表の並びになる。
+
+| 定数 | 得かた | 今の定義 |
+| --- | --- | --- |
+| `METERED_CHECKED` | `PROVIDER_ENV`（今と同じ。列 `provider` が真の行）に、列 `keeper` が `auth`・`auth-any`・`aws`・`aws-key`・`google`・`foundry`・`endpoint`・`header` の行を続ける | `PROVIDER_ENV` に `_CHECKED_GROUPS` の 6 つの組を続けた 46 個 |
+| `SECRET_ENV` | 上の 8 つの値の行のうち、列 `secret` が真のもの | `_CHECKED_GROUPS` の各組の秘密の側の 11 個 |
+| `AWS_KEY_ENV` | 列 `keeper` が `aws-key` の行 | 文字列リテラルの 3 個 |
+| `AUTH_ENV` | 列 `keeper` が `auth`・`auth-any` の行 | `_AUTH_ENV` の 6 個 |
+| `API_KEY_WITH` | `ANTHROPIC_API_KEY` に、列 `keeper` が `endpoint` の行を続ける | `ANTHROPIC_API_KEY` と `_ENDPOINT_ENV` の秘密でない側の 11 個 |
+
+- `AUTH_ENV` と `API_KEY_WITH` は、3 つの定数と同じ組の定義（`_AUTH_ENV`・`_ENDPOINT_ENV`）から作られている。組の定義を `env.json` へ移すので、この 2 つも同じ行から得る
+- 定数を使う側（`account_metered.py`・`session_env.py`・`account_choice.py`・`key_helper.py` の `GATED_ENV`）は変えない。定数の名前と、含む変数の集合は今と同じである
+- 並びは今と変わる（今の `env.json` は `ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_AUTH_TOKEN` の順で、今の定数は `ANTHROPIC_AUTH_TOKEN` が先である）。並びに意味を持つ読み手は無い。従量の接続の識別（`account_choice._metered_pin`）は `json.dumps(..., sort_keys=True)` でキーを並べ直し、ほかの読み手は、含むかどうかの判定と、辞書の内包表記に使う
 
 ### 並行と排他
 
@@ -671,8 +709,9 @@ contracts/
 | `detach` | `run.detach`（`ndf lanes run` を切り離して起動する） | `progress/plan/run.py` を読んだ | 同じ形で `keep` を起動する。`run.detach` は呼ぶ所が無くなるので削除する |
 | `hold`・`alive` | `locks.try_flock` | `grep -rn "try_flock" plugins/ndf/src/ndf --include=*.py -l`（`core/durable_locks.py`・`progress/lane/machine.py`） | 使う |
 | `run`（導入済みのバージョン） | `launch.installed_entry`・`identity.version_of` | `progress/lane/launch.py` を読んだ | 使う |
-| `probe` | `lane.format_check`・`lane.current_formats` | `grep -rn "format_check" plugins/ndf/src/ndf/progress` | 比べる規則（`FORMAT_KEYS` の 3 つ）は使う。導入済みのバージョンの値を読む部品は無いので、`ndf lanes status` の `metrics.formats` を読む（未確認: 冒頭の表の 1 行目） |
-| `restart_env`・`counted_secrets` | `domains/relay/session_env.py`・`account_registry.METERED_CHECKED`・`SECRET_ENV` | `grep -n "METERED_CHECKED\|^SECRET_ENV\|^AWS_KEY_ENV" plugins/ndf/src/ndf/domains/relay/*.py` | `domains` なので import できない（未確認: 冒頭の表の 2 行目） |
+| `probe` | `lane.format_check`・`lane.current_formats` | `grep -rn "format_check" plugins/ndf/src/ndf/progress` | 比べる規則（`FORMAT_KEYS` の 3 つ）は使う。導入済みのバージョンの値を読む部品は無いので、`ndf lanes status` の `metrics.formats` と `metrics.lanes_revision` を読む（決定 13） |
+| `restart_env`・`counted_secrets` | `domains/relay/session_env.py`・`account_registry.METERED_CHECKED`・`SECRET_ENV` | `grep -n "METERED_CHECKED\|^SECRET_ENV\|^AWS_KEY_ENV" plugins/ndf/src/ndf/domains/relay/*.py` | `domains` なので import できない。一覧は `env.json` の列 `keeper` に置き、`keep.py` も `account_registry.py` も `contracts.facts` で読む（決定 14） |
+| `METERED_CHECKED`・`SECRET_ENV`・`AWS_KEY_ENV`（`env.json` から得る） | `contracts.facts.ids`・`facts.rows`（今の `PROVIDER_ENV = facts.ids("env", provider=True)` と同じ読み方） | `grep -n "facts\." plugins/ndf/src/ndf/domains/relay/account_registry.py` | 使う。新しい読み手は作らない |
 | `Seen`・`State`・`Step`・`Policy`・`decide`・`restartable` | `run_decide.decide`・`domains/relay/switch_decide.py` の `Spin`・`Streak`（起動から間もない終わりが続いたら止める判断） | `progress/plan/run_decide.py`・`switch_decide.py` を読んだ | 使えない。`run_decide` はレーンの起動の判断、`switch_decide` は `domains` である。純粋な関数と状態の値を分ける形は同じにする |
 | `ensure` | `cli._detach_run`（`start` の後処理で切り離して起動する） | `progress/plan/cli.py` を読んだ | 起動は `keep.detach` にまとめ、`start` の後処理と `ensure` の両方が使う |
 | `save_start`・`read_start` | `run.record_dir`（計画の記録の保存先） | `progress/plan/run.py` を読んだ | 保存先は使う |
@@ -690,6 +729,11 @@ contracts/
 | `restart_env` | `start` で設定されていた値になる（`CLAUDE_CODE_PLUGIN_CACHE_DIR` を含む） | `start` で未設定の変数は、呼び出し元にあっても無い。どちらの環境も提供元を選んでいなければ AWS の鍵は残る | 呼び出し元だけにある `NDF_SUPERVISE_CLAUDE_FALLBACK`・`NDF_CLAUDE_ACCOUNT`・`ANTHROPIC_API_KEY` が無い |
 | `ensure` | 居なければ `start.json` の作業場所で `detach` が呼ばれる | 動いていれば何もしない。計画が動いていなければ何もしない | `counted` が空でない計画と、やめた `run_down` が開いている計画では、`detach` が呼ばれずに警告が返る |
 | `hold` | 1 本目は取れる | — | 2 本目は None |
+| `probe` | `metrics.formats` と `metrics.lanes_revision` が自分と同じ結果では真、どちらかが違う結果では偽（`run` の引数で呼び出しを差し替える） | — | 終了コードが 0 でない・`metrics` に項目が無い（この設計の前のバージョン）では None |
+| `METERED_CHECKED`・`SECRET_ENV`・`AWS_KEY_ENV`・`AUTH_ENV`・`API_KEY_WITH` | 今のテスト（`tests/domains/relay/test_account_registry.py`・`test_relay_parts.py`）が、変えずに通る（含む変数の集合が今と同じ） | `METERED_CHECKED` に重なりが無い（今のテスト） | — |
+
+- `account_registry.py` の定数と `env.json` の一致を比べるテストは足さない。定数は `env.json` から得るので、比べる 2 つが無い
+- 足した列と行の形は、コントラクトの検査（`python3 scripts/check-ndf-contracts.py`）が確かめる
 
 ## 質問の guard
 
@@ -976,7 +1020,7 @@ contracts/
 | `plugins/ndf/skills/development-workflow/references/parallel.md` | 「質問に回答する」を `ndf lanes answer` の 1 コマンドの手順に書き換える（`--by`・承認ゲートの質問の引数・`returned`）。「まとめたリリース」を、`release_ready` を受けて問う手順と、`release_stuck`・`release_leftover`・`delivery_failed`・`run_down` を受けたときの手順に書き換える。組み立ての対象でない設定では今の手順のまま、と書く。見守りプロセスの警告を受けたときの手順（利用者に `ndf lanes start` を頼み、`next` をバックグラウンドで打ち直す）と、この設計のバージョンへの入れ替えの手順（`ndf lanes stop` → 入れ替え → `ndf lanes start`）を足す |
 | `plugins/ndf/skills/development-workflow/references/asking.md` | レーンの側に、区分の無い質問が拒否されたときの手順を足す（区分に当たるなら付けて出し直す。当たらなければ推奨で決め、計画のレーンは `ndf lanes decided`、外のオーガナイザーのレーンは報告に書いて `ndf relay denials-reset`） |
 | `plugins/ndf/skills/development-workflow/references/parallel-checks.md` | 計画の検査の I13 の説明に、PR をマージしたレーンの作業を比較から除くことを足す |
-| `plugins/ndf/docs/contracts/env.md`・`plugins/ndf/docs/contracts/files.md` | 見守りプロセスが残す変数の列と、足したファイルの行の説明 |
+| `plugins/ndf/docs/contracts/env.md`・`plugins/ndf/docs/contracts/files.md` | 列 `keeper` と足した変数の行の説明、足したファイルの行の説明 |
 | `docs/glossary/glossary.json`・`docs/glossary.md` | 設計書の「用語」の 3 語を足し、`ndf records glossary render` で作り直す |
 
 手順書に書くコマンドは、書く前に実行して結果を確かめる（AGENTS.md の「ベストプラクティス」）。

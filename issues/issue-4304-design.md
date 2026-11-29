@@ -159,7 +159,7 @@ E1〜E11 は要求仕様の番号を引き継ぐ。E12 と E13 はこの設計�
 
 | 要素 | 責務 |
 | --- | --- |
-| 計画のコマンド（`progress/plan/cli.py`・`progress/plan/__init__.py`） | サブコマンド `answer`（回答の記録）・`decided`（自分で決めた質問の記録）・`keep`（見守りプロセス）を足し、`request close` に桁の指定 `--level` を足す。`start` は `run` の代わりに `keep` を切り離して起動する。どのサブコマンドも、計画が動いているのに見守りプロセスが居なければ起動し直す（起動し直せない計画を除く。「見守りプロセス」） |
+| 計画のコマンド（`progress/plan/cli.py`・`progress/plan/__init__.py`） | サブコマンド `answer`（回答の記録）・`decided`（自分で決めた質問の記録）・`keep`（見守りプロセス）を足し、`request close` に桁の指定 `--level` を足す。`status` の結果に、自分の形の番号と並列の進行の番号を足す（決定 13）。`start` は `run` の代わりに `keep` を切り離して起動する。どのサブコマンドも、計画が動いているのに見守りプロセスが居なければ起動し直す（起動し直せない計画を除く。「見守りプロセス」） |
 | 耐久ワークフローの判断（`progress/plan/run_decide.py`） | 手を 5 つ足す。返送（`Deliver`）・触る場所を外す（`Release`）・既定の順序を付ける（`Order`）・リリースを組み立てる（`Assemble`）・リリースの結果を記録する（`Settle`） |
 | 耐久ワークフローの手（`progress/plan/run.py`） | 上の 5 つの手を耐久ステップとして打つ。観測に、スプリントの PR のマージの記録と、回答を記録したリクエストを足す |
 | 返送（新設 `progress/plan/deliver.py`） | 回答の 1 行を組み立て、動いているラッパーへ `ndf relay answer` で渡す。渡せなければ、代わりに今の起動し直し（回答の後の `Launch`）で渡す。渡せたら `answer_delivered` を書く |
@@ -169,6 +169,7 @@ E1〜E11 は要求仕様の番号を引き継ぐ。E12 と E13 はこの設計�
 | 質問の guard（`domains/hooks/guards/ask.py`・`reading_check.py`） | レーンでは、区分の無い質問を拒否する（I3）。読み手役の記録の無い質問を回数によらず拒否する（I5）。同じ理由の拒否が上限を越えたら、ラッパーへ止めるように知らせる。通した質問シグナルファイルに区分と検査の結果を載せる |
 | 中継のラッパー（`domains/relay/wrapper.py`・`switch_decide.py`・`signals.py`・`cli.py`） | 載せられない質問を打ち直し、上限を越えるか guard の拒否が上限を越えたら、子を止めて止まりにする（I4）。サブコマンド `ndf relay answer` と回答のシグナルファイルで、開いている質問へ回答を渡す。サブコマンド `ndf relay denials-reset` で、拒否の通算の回数を戻す。外のオーガナイザーのレーンでは、止まりを知らせのファイルに書く |
 | 外のオーガナイザーとのファイル（`progress/plan/external.py`・`contracts/domains/ndf-files.json`・`entrypoints.json`） | 知らせ（`organizer-notice`）とレーンの今の値（`organizer-lane`）の行を足し、レーンの側の書き込みを持つ |
+| 認証の変数の一覧（`contracts/domains/env.json`・`domains/relay/account_registry.py`） | 見守りプロセスが残す変数・数える秘密の変数・取り除く変数の一覧を、環境変数のコントラクトの列 `keeper` に持つ。行が無い AWS・Google Cloud・Foundry・接続先・ヘッダーの変数は行を足す。`account_registry.py` の定数（`METERED_CHECKED`・`SECRET_ENV`・`AWS_KEY_ENV`）は、文字列リテラルの並びをやめてこの表から得る（決定 14） |
 | 事象と上限のコントラクト（`contracts/workflow/progress.json`・`contracts/limits/`） | 事象 5 つと書き込み元を足す。上限 `parallel-run.keep`・`parallel-run.deliver`・`relay.lanes-ask` を足す・変える |
 | 手順書（`skills/development-workflow/references/parallel.md`・`asking.md`・`parallel-checks.md`） | オーガナイザーの手作業を新しいコマンドの手順へ書き換える。レーンの側に、区分の無い質問を決めて記録する手順を足す |
 
@@ -195,7 +196,7 @@ graph TD
     X --> F[外のオーガナイザーとのファイル]
 ```
 
-図に含めない要素は、事象と上限のコントラクトと手順書である。
+図に含めない要素は、認証の変数の一覧と、事象と上限のコントラクトと、手順書である。
 
 ## データ構造
 
@@ -235,6 +236,7 @@ graph TD
 | `ndf lanes answer <計画> <リクエスト> --result <回答の語> --reason <理由> --by human\|organizer`（承認ゲートの質問では、続けて下の「承認ゲートの質問の引数」） | 開いているリクエストのキーと回答。`--by` は省けない | 結果 JSON。承認ゲートの回答（今の `ndf answer` と同じ記録と証跡）・`request_answered`・`row_answered` を書いたこと。`release_ready` では今の `ndf release-steps answer --by user` と同じ証跡と `request_answered` | リクエストが無い・閉じている・違う回答が既にある（I2）・`--by` が無い・`returned` でない回答に `--by organizer`・`release_ready` への `returned`・承認ゲートの引数が足りないは、断って何も書かない。この設計では、レーンの環境（環境変数 `NDF_RELAY_PLAN` か `NDF_ORGANIZER_DIR` がある）から打った `answer` も、引数によらず断る（I11）。承認ゲートの回答か証跡が断られたら（HEAD が動いたなど）、その理由を返し、`request_answered` を書かない | `ndf answer`・`ndf lanes answered`・`ndf lanes request close` は残す。手順書は `answer` だけを案内する |
 | `ndf lanes decided <スプリントのステートマシンの ID> --questions <JSON のファイル> --choice <選んだ選択肢> --reason <理由>` | 自分で決めた質問と選んだ選択肢 | 結果 JSON。`lane_decided` を書いたこと。書いた後に `ndf relay denials-reset` で拒否の通算の回数を 0 に戻す | そのスプリントを持つレーンの作業が無ければ断る | 新設 |
 | `ndf lanes wait ... --keeper-down-known`（引数を足す） | 見守りプロセスが居ないことを通知済みとする印 | 今の結果 JSON。起動し直せない計画で見守りプロセスが居ないときは `warnings` に載せ、`next` に印を付ける | 今と同じ | 印の無い今の使い方は変えない |
+| `ndf lanes status <計画>`（結果に項目を足す） | 今と同じ | 今の結果 JSON の `metrics` に、自分の形の番号 `formats`（`format_check` が比べる 3 つ）と、並列の進行の番号 `lanes_revision` を足す。見守りプロセスが、導入済みのバージョンのこの値を読む（決定 13） | 今と同じ | 今の項目は変えない。項目の無い結果（この設計の前のバージョン）を読んだ見守りプロセスは、移らない |
 | `ndf lanes keep <計画>` | 計画の名前 | 計画が終わるまでフォアグラウンドで動き続ける。終わりに結果 JSON | 同じ計画の見守りプロセスが居れば、その pid を示して 0 で終わる（I7） | `ndf lanes run` は残し、見守りプロセスが子として打つ |
 | `ndf lanes request close ... --level patch\|minor\|major`（引数を足す） | `release_ready` のキーと、組み直す桁 | 結果 JSON。閉じて桁を記録したこと | `release_ready` でないリクエストに付けると断る | `--level` の無い今の使い方は変えない |
 | `ndf relay denials-reset <ラッパーの名前>` | ラッパーの名前 | 結果 JSON。区分の無い質問の拒否の通算の回数を 0 にしたこと | ラッパーが動いていなければ何もせずに成功で返す | 新設 |
@@ -375,7 +377,7 @@ stateDiagram-v2
   1. 呼び出し元の環境から、中継とセッションの変数（`NDF_RELAY_*`・`NDF_ORGANIZER_DIR` など）を取り除く
   2. アカウントと認証と接続先の変数も取り除く。呼び出し元はレーンのことがあり、残すとレーンのアカウントを引き継ぐためである。対象は、`env.json` の `child` が `account-set`・`account-drop` の行、アカウントとキーの指定（`NDF_CLAUDE_ACCOUNT`・`NDF_CLAUDE_API_KEY_NAME`・`NDF_CLAUDE_API_KEY_GENERATION`・`NDF_CLAUDE_KEY_ACCOUNT`）、従量の接続で比べる変数（`account_registry.METERED_CHECKED`）、従量の接続の設定を持つ `NDF_SUPERVISE_CLAUDE_FALLBACK`、下の「残す変数」である。ただし AWS の鍵（`AWS_KEY_ENV`）はアプリの配布などにも使うので、`start` の環境と呼び出し元の環境のどちらも AWS を使う提供元（Bedrock など）を選んでいなければ、取り除かない
   3. `start` で残した値を入れる。`start` の時点で未設定だった変数は、取り除いたままにする
-- 残す変数は、次の 2 つと、下で述べる秘密を含まない `NDF_SUPERVISE_CLAUDE_FALLBACK` に限り、ほかは保存しない。1 つは、環境変数のコントラクト（`contracts/domains/env.json`）に持たせる固定の一覧で、最初の中身は `CLAUDE_CONFIG_DIR`・`NDF_SHARED_CONFIG_DIR`・`CODEX_HOME`・`NDF_STATE_HOME`・`XDG_STATE_HOME`・`XDG_CONFIG_HOME`・`GH_CONFIG_DIR`・`NDF_CLAUDE_ACCOUNT`・`CLAUDE_CODE_PLUGIN_CACHE_DIR` である。もう 1 つは、従量の接続で比べる変数のうち秘密でないもの（提供元の選択・接続先・地域など。`METERED_CHECKED` から `SECRET_ENV` を除く）である。`GH_TOKEN` のように値そのものが秘密の変数は保存しない
+- 残す変数は、次の 2 つと、下で述べる秘密を含まない `NDF_SUPERVISE_CLAUDE_FALLBACK` に限り、ほかは保存しない。1 つは、環境変数のコントラクト（`contracts/domains/env.json`）に持たせる固定の一覧で、最初の中身は `CLAUDE_CONFIG_DIR`・`NDF_SHARED_CONFIG_DIR`・`CODEX_HOME`・`NDF_STATE_HOME`・`XDG_STATE_HOME`・`XDG_CONFIG_HOME`・`GH_CONFIG_DIR`・`NDF_CLAUDE_ACCOUNT`・`CLAUDE_CODE_PLUGIN_CACHE_DIR` である。もう 1 つは、従量の接続で比べる変数のうち秘密でないもの（提供元の選択・接続先・地域など。`METERED_CHECKED` から `SECRET_ENV` を除く）である。この 2 つと、数える秘密の変数・取り除く変数の一覧は、どれも `env.json` の列 `keeper` に持ち、見守りプロセスも `account_registry` の定数もそこから得る（決定 14）。`GH_TOKEN` のように値そのものが秘密の変数は保存しない
 - 秘密の値は残せない。そのため、`start` の環境に、選ばれている提供元と認証の方式が実際に使う秘密の変数があった計画では、その名前だけを記録し、サブコマンドは見守りプロセスを起動し直さない。違う認証と課金先でレーンが起動しないようにするためである。数える変数は次の表のとおりである。
 
   | `start` の環境で選んでいる提供元 | 数える秘密の変数 |
@@ -392,6 +394,7 @@ stateDiagram-v2
 - この設計では、起動し直せない計画のサブコマンドは、見守りプロセスが居ないと分かったときに限り、結果の `warnings` に、利用者の環境で `ndf lanes start` を打ち直すことを載せる
 - この設計では、起動し直せない計画の `wait` も、見守りプロセスが居ないときに限り、知らせが無くてもこの警告を持って返る。打った時点だけでなく、待っている間も見回りのたびに確かめる。同じ警告で何度も返って token を使わないように、この返りの `next` には、通知済みの印の引数 `--keeper-down-known` を付ける。印のある `wait` は、警告を理由には返らず、今のとおり知らせを待つ。待つ間に見守りプロセスが動いているのを一度でも確かめたら、印は効かなくなり、結果の `next` からも外れる
 - オーガナイザーは、警告を受けたら利用者に `ndf lanes start <計画のファイル>` を打つように伝え、`next`（印を含む）をバックグラウンドで打ち直して待つ。この手順は `parallel.md` に書く
+- 導入済みのバージョンの形の番号は、見守りプロセスが導入済みのバージョンの `ndf lanes status <計画>` を打ち、結果の `metrics.formats` と `metrics.lanes_revision` で読む（決定 13）。読めなければ、同じかどうかが分からないものとして移らず、次の見回りで確かめ直す
 - 形の番号が違う間に子が落ちたら、見守りプロセスは自分の（今の）バージョンで起動し直す。今のバージョンの保存先が消えていて起動できなければ、起動の失敗として数え、上限で起動し直しをやめる
 
 ### まとめたリリース
@@ -437,7 +440,7 @@ stateDiagram-v2
 
 ## 決定の記録
 
-決定 1〜12 は [issue-4304-design-decisions.md](./issue-4304-design-decisions.md) にある。
+決定 1〜14 は [issue-4304-design-decisions.md](./issue-4304-design-decisions.md) にある。
 
 ## 影響と危険
 
@@ -523,7 +526,7 @@ stateDiagram-v2
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4304 | 実装する | — | `plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/deliver.py`（新設）、`plugins/ndf/src/ndf/progress/plan/keep.py`（新設）、`plugins/ndf/src/ndf/progress/plan/keep_decide.py`（新設）、`plugins/ndf/src/ndf/progress/plan/release_assemble.py`（新設）、`plugins/ndf/src/ndf/progress/plan/external.py`、`plugins/ndf/src/ndf/progress/plan/wait.py`、`plugins/ndf/src/ndf/progress/plan/wait_decide.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/gate/release.py`、`plugins/ndf/src/ndf/core/durable.py`、`plugins/ndf/src/ndf/domains/hooks/guards/ask.py`、`plugins/ndf/src/ndf/domains/hooks/guards/reading_check.py`、`plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/relay/switch_decide.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/entrypoints.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/templates/lanes-release.json`（新設）、`plugins/ndf/contracts/limits/parallel-run.keep.json`（新設）、`plugins/ndf/contracts/limits/parallel-run.deliver.json`（新設）、`plugins/ndf/contracts/limits/relay.lanes-ask.json`、`plugins/ndf/docs/contracts/files.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_external.py`、`plugins/ndf/tests/progress/test_plan_wait.py`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_plan_keep.py`（新設）、`plugins/ndf/tests/progress/test_plan_deliver.py`（新設）、`plugins/ndf/tests/progress/test_plan_release_assemble.py`（新設）、`plugins/ndf/tests/domains/relay/test_relay_wrapper.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_question.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`、`plugins/ndf/tests/domains/hooks/test_reading_check.py`、`plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py`（新設） |
+| #4304 | 実装する | — | `plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/deliver.py`（新設）、`plugins/ndf/src/ndf/progress/plan/keep.py`（新設）、`plugins/ndf/src/ndf/progress/plan/keep_decide.py`（新設）、`plugins/ndf/src/ndf/progress/plan/release_assemble.py`（新設）、`plugins/ndf/src/ndf/progress/plan/external.py`、`plugins/ndf/src/ndf/progress/plan/wait.py`、`plugins/ndf/src/ndf/progress/plan/wait_decide.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/gate/release.py`、`plugins/ndf/src/ndf/core/durable.py`、`plugins/ndf/src/ndf/domains/hooks/guards/ask.py`、`plugins/ndf/src/ndf/domains/hooks/guards/reading_check.py`、`plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/relay/switch_decide.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/account_registry.py`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/entrypoints.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/templates/lanes-release.json`（新設）、`plugins/ndf/contracts/limits/parallel-run.keep.json`（新設）、`plugins/ndf/contracts/limits/parallel-run.deliver.json`（新設）、`plugins/ndf/contracts/limits/relay.lanes-ask.json`、`plugins/ndf/docs/contracts/files.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_external.py`、`plugins/ndf/tests/progress/test_plan_wait.py`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_plan_keep.py`（新設）、`plugins/ndf/tests/progress/test_plan_deliver.py`（新設）、`plugins/ndf/tests/progress/test_plan_release_assemble.py`（新設）、`plugins/ndf/tests/domains/relay/test_relay_wrapper.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_question.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`、`plugins/ndf/tests/domains/hooks/test_reading_check.py`、`plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py`（新設） |
 
 ## 未確認のまま残ること
 
