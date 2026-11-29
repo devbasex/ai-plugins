@@ -814,8 +814,8 @@ plugins/ndf/
   - 副作用: GraphQL 1 回（`read_pair`）。古い形の記録があるときだけタイムラインの GraphQL 1 回
 - `Lander._finish`
   - 事前条件: `--approval` を受けた実行である
-  - 手順: (1) 本番の PR のマージと戻す PR のマージを終えたかを見る。(2) 設定がリリースの記録を求める（これまでの `outputs.records` が真）なら、`cmd_record` と同じ記録の関数（`record.write`。版を持たない設定では `_unversioned_result` と同じ書き込み）を同じプロセスの中で呼ぶ。(3) (1) と (2) がすべて成功したときだけ、後処理の完了の記録を投稿する。(4) 結果に `outputs.recorded: true` を載せる
-  - 事後条件: 戻す PR かリリースの記録のどれかが残っていれば、完了の記録を書かない。完了の記録があるのに、リリースの記録が欠けている状態を作らない。共通の workflow は `outputs.recorded` が真なら `release-steps record` を打たないので、記録の書き込みは 1 か所になる。`--approval` を受けない実行は `recorded` を返さず、これまでどおり共通の workflow が `release-steps record` を打つ
+  - 手順: (1) 本番の PR のマージと戻す PR のマージを終えたかを見る。(2) 設定がリリースの記録を求める（これまでの `outputs.records` が真）なら、`cmd_record` と同じ記録の関数（`record.write`。版を持たない設定では `_unversioned_result` と同じ書き込み）を同じプロセスの中で呼ぶ。(3) (1) と (2) がすべて成功したときだけ、後処理の完了の記録を投稿する。結果に記録の済んだことを示す出力（`recorded` など）は足さない。下の事後条件のとおり、workflow は出力ではなく `approval` の入力の有無で記録の担当を決めるので、読み手が無いためである
+  - 事後条件: 戻す PR かリリースの記録のどれかが残っていれば、完了の記録を書かない。完了の記録があるのに、リリースの記録が欠けている状態を作らない。`approval` を受けた実行では、リリースの記録を書くのは `release-steps merge` だけである。共通の workflow は、`approval` の入力が空でなければ、マージのコマンドの成否や `production_sha`・`records` の出力によらず `release-steps record` を打たない。これまでの workflow は、マージのコマンドが失敗しても `production_sha` と `records` があれば `record` を打つ。成功の出力で分けると、記録を書いた後に完了の記録の投稿だけが失敗した実行で、同じ実行の中で記録のための CLI が余分に 1 回起動し、書いた記録を GitHub から読み直すためである。記録が欠けた実行は、マージ済みからの再開（`Lander._resume_merged`）が補う。`approval` を受けない実行は、これまでどおり共通の workflow が `release-steps record` を打つ
   - 再開: 記録の関数は、既にある記録を重ねずに書く（`record.write` の `WRITTEN` と既存の区別）。そのため、記録の途中で失敗した実行の後に、マージ済みからの再開（`Lander._resume_merged`）で `_finish` をもう一度通ると、欠けた記録だけを補ってから完了の記録を書く
   - 副作用: リリースの記録の書き込み（これまで別のコマンドで打った分を移すので、CLI の起動は 1 回減る）、完了の記録の投稿 1 回、`GITHUB_OUTPUT` への 1 行
 
@@ -842,7 +842,7 @@ plugins/ndf/
 | `approval_state`（`test_release_approval.py`） | 4 行が同じ承認で承認 | 3 行を持つ MVV 判定 | マージ先を本番以外へ変えると承認待ち |
 | `Lander.land`（`test_release_approval.py`） | 完了の記録がある承認で判定へ進まない | キューへの追加だけで終わった先の実行では判定へ進む | `--approval` が別の承認なら承認待ち |
 | `Lander._sync` | 本番だけにキューがあると戻す PR は通常のマージ | ベースにもキューがあればキューへの追加と、その方式（`squash`） | — |
-| `Lander._finish` | リリースの記録を書いた後に完了の記録を 1 件書き、`recorded` を返す | 記録が既にある再開で、記録を重ねずに完了の記録を書く | リリースの記録の書き込みが失敗すると、完了の記録も `done_comment` も書かない |
+| `Lander._finish` | リリースの記録を書いた後に完了の記録を 1 件書く | 記録が既にある再開で、記録を重ねずに完了の記録を書く | リリースの記録の書き込みが失敗すると、完了の記録も `done_comment` も書かない |
 
 ## GitHub の読み書き（`adapters/github.py`・`github_merge.py`・`github_rules.py`・`ci.py`）
 
@@ -952,7 +952,7 @@ plugins/ndf/
 | workflow | 足すもの・変えるもの |
 | --- | --- |
 | `skills/release/assets/workflows/ndf-release.yml` | `workflow_dispatch` の `inputs` に `approval`・`dispatch`（どちらも文字列・省略可）。呼び出すジョブ（`jobs.release`）の `with:` に `approval: ${{ inputs.approval || '' }}` を足し、受け付けた承認の ID を共通の workflow へ渡す（`dispatch` は `run-name` にだけ使い、渡さない）。`run-name` を `ndf merge pr=<番号> approval=<ID> dispatch=<ID>`（`step` が `merge` のときだけ）。呼び出すジョブの `permissions` に `actions: read`。`uses:` の参照を新しい NDF のタグへ上げる。`concurrency` は足さない |
-| `/.github/workflows/ndf-release-reusable.yml` | `workflow_call` の `inputs` に `approval`。最上位の `concurrency` の `group` を、`merge` で `approval` があれば `ndf-merge-<リポジトリ>-<PR>-<approval>`、無ければ `ndf-merge-<リポジトリ>-<PR>` にする（`cancel-in-progress: false`）。`merge` のジョブに `actions: read` と `env: APPROVAL: ${{ inputs.approval }}`。`APPROVAL` が空でないときだけ、`^[0-9]+$` の確かめを行い、`release-steps merge` に `--approval "$APPROVAL"` を足す。空のときは確かめを行わず、`--approval` も渡さない。空のときの扱い（`merge_on` ごとに進むか `invalid` で止まるか）は CLI が決める。テンプレートを先に更新し、`merge_on: dispatch` をまだ書いていない利用先で、承認のコメントでの起動と従来の手動の起動を止めないためである。`release-steps merge` が `outputs.recorded` を真で返したら、後の `release-steps record` を打たない（下の「CD の判定とマージ」の `Lander._finish`）。出力 `done_comment` があるときだけ成果物を上げる手順 |
+| `/.github/workflows/ndf-release-reusable.yml` | `workflow_call` の `inputs` に `approval`。最上位の `concurrency` の `group` を、`merge` で `approval` があれば `ndf-merge-<リポジトリ>-<PR>-<approval>`、無ければ `ndf-merge-<リポジトリ>-<PR>` にする（`cancel-in-progress: false`）。`merge` のジョブに `actions: read` と `env: APPROVAL: ${{ inputs.approval }}`。`APPROVAL` が空でないときだけ、`^[0-9]+$` の確かめを行い、`release-steps merge` に `--approval "$APPROVAL"` を足す。空のときは確かめを行わず、`--approval` も渡さない。空のときの扱い（`merge_on` ごとに進むか `invalid` で止まるか）は CLI が決める。テンプレートを先に更新し、`merge_on: dispatch` をまだ書いていない利用先で、承認のコメントでの起動と従来の手動の起動を止めないためである。`APPROVAL` が空でなければ、後の `release-steps record` の手順を、マージの手順の成否と出力によらず飛ばす（手順の `if` は `inputs.approval == ''` を条件に含める。「CD の判定とマージ」の `Lander._finish`）。出力 `done_comment` があるときだけ成果物を上げる手順 |
 | `skills/release/assets/workflows/ndf-release-queue-check.yml` | `on: pull_request` と `merge_group`。ジョブ名 `ndf-release-config`。`merge_group` のときだけ NDF を導入して `ndf ci queue-check --repo … --group-head … --group-base … --head-ref …` を打つ。`pull_request` では成功で終える。実装の前に、設計文書の「未確認のまま残ること」の「必須のチェックを別に求める必要」を確かめる。ルールセットの `workflows` の規則の結果だけでキューのマージが止まれば、`pull_request` の起動と、`queue_checkable` の発行元の条件を外す |
 
 ### 単体テストの観点
@@ -961,7 +961,7 @@ workflow は動かさず、定義を YAML として読む試験 `tests/skills/te
 
 | 対象 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| 共通の workflow | `inputs.approval` が `run:` に式で現れず `env:` から渡る。数字の確かめの手順が `release-steps merge` の前にある | 別の PR・別の承認の `group` が別になる。`APPROVAL` が空のときは数字の確かめを飛ばし、`--approval` を付けずに `release-steps merge` を打つ | — |
+| 共通の workflow | `inputs.approval` が `run:` に式で現れず `env:` から渡る。数字の確かめの手順が `release-steps merge` の前にある | 別の PR・別の承認の `group` が別になる。`APPROVAL` が空のときは数字の確かめを飛ばし、`--approval` を付けずに `release-steps merge` を打つ。`release-steps record` の手順の `if` が `inputs.approval == ''` を含み、マージの手順の結果（`failure()`・`always()`）だけでは打たれない | — |
 | テンプレートから共通の workflow まで | `workflow_dispatch` の `inputs.approval` が、呼び出すジョブの `with.approval` を通って、共通の workflow の `inputs.approval` と `release-steps merge --approval` の `env` まで同じ名前でつながる（定義を読んでたどる） | `approval` を省いた起動で `with.approval` が空の文字列になる | — |
 | テンプレート | 呼び出すジョブの `permissions` が共通の workflow の `merge` のジョブが求める権限をすべて含む。`concurrency` が無い | — | — |
 | キューの検査 | `on` に 2 つの起動があり、どちらもジョブ名が `ndf-release-config` | — | — |
