@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import os
+import stat
 import struct
 from pathlib import Path
 
@@ -115,6 +116,17 @@ def test_write_file_creates_and_replaces_with_new_inode(workdir):
     assert (d / "old").stat().st_ino != before
     assert (d / "empty").stat().st_size == 0
     assert sorted(p.name for p in d.iterdir()) == ["empty", "new", "old"]
+
+
+def test_write_file_owner_only_places_0600_without_inheriting_the_old_mode(workdir):
+    d, _ = workdir
+    (d / "old").write_text("前", encoding="utf-8")
+    (d / "old").chmod(0o644)
+    with worker_paths.open_workdir(d) as wd:
+        worker_paths.write_file(wd, "old", "後", owner_only=True)
+        worker_paths.write_file(wd, "new", "作った", owner_only=True)
+    assert [stat.S_IMODE((d / n).stat().st_mode) for n in ("old", "new")] == [0o600, 0o600]
+    assert (d / "old").read_text(encoding="utf-8") == "後"
 
 
 @pytest.mark.parametrize(("name", "kind"), [("sym", "symlink"), ("hard", "hardlink")])

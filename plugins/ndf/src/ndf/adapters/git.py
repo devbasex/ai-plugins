@@ -844,10 +844,18 @@ class Git:
 
     def remote(self) -> str:
         """この作業場所のリモート名（メインディレクトリの設定の `remote`、無ければ既定）。"""
+        return self.main_and_remote()[1]
+
+    def main_and_remote(self) -> tuple[Path, str]:
+        """メインディレクトリ（worktree の一覧の先頭）と、その設定のリモート名。一覧が空なら `GitError`。
+
+        メインディレクトリのパスも要る呼び手が、一覧を取り直さずに済むよう、1 回の `git worktree list` から両方を返す。
+        """
         entries = self.worktrees()
         if not entries:
             raise GitError("メインディレクトリを求められない（git worktree list が空）")
-        return remote_of(entries[0].path)
+        main = Path(entries[0].path)
+        return main, remote_of(main)
 
     def remote_url(self, remote: Optional[str] = None) -> str:
         """リモートの URL。`remote` を省けばこの作業場所のリモート名。引けなければ `GitError`。"""

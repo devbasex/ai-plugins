@@ -247,3 +247,54 @@ def test_the_example_of_the_implementation_plan_skill_is_readable_once_named() -
     assert count == 1
     (unit,) = units.lineup([_plan(named)], {7: 2}, [7])
     assert (unit.name, unit.tasks, unit.criteria) == ("本体", (1, 2), ((7, 1), (7, 2)))
+
+
+def test_cited_criteria_reads_the_cells_without_the_sprint_and_the_counts() -> None:
+    table = _table(HEAD, "| 甲 | Task 1 | 1・8:2〜3 |", "| 乙 | Task 2 | 無し |", "| 丙 | Task 2 | 99 |")
+    spans = units.cited_criteria(_plan(_text(table)))
+    assert spans == ((7, range(1, 2)), (8, range(2, 4)), (7, range(99, 100)))
+    assert units.expand_spans(spans) == ((7, 1), (8, 2), (8, 3), (7, 99))
+
+
+def test_cited_criteria_keeps_a_huge_range_unexpanded() -> None:
+    table = _table(HEAD, "| 甲 | Task 1 | 1〜999999999999 |")
+    assert units.cited_criteria(_plan(_text(table))) == ((7, range(1, 1000000000000)),)
+
+
+def test_cited_criteria_stops_on_a_cell_of_the_wrong_shape() -> None:
+    with pytest.raises(units.UnitsUnreadable) as caught:
+        units.cited_criteria(_plan(_text(_table(HEAD, "| 甲 | Task 1 | 条件 1 |"))))
+    assert "1 行目" in caught.value.reasons[0]
+
+
+def test_stamped_puts_the_digest_lines_before_the_first_section_and_reads_them_back() -> None:
+    text = _text(_table(HEAD, "| 甲 | Task 1・2 | 1 |"))
+    got = units.stamped(text, {8: "b" * 12, 7: "a" * 12})
+    assert got.startswith(
+        "# 7: 計画\n\n受け入れ条件のハッシュ値: #7=aaaaaaaaaaaa\n受け入れ条件のハッシュ値: #8=bbbbbbbbbbbb\n\n## タスク分解\n"
+    )
+    assert got.replace("受け入れ条件のハッシュ値: #7=aaaaaaaaaaaa\n受け入れ条件のハッシュ値: #8=bbbbbbbbbbbb\n\n", "") == text
+    assert units.criteria_versions(got) == {7: "a" * 12, 8: "b" * 12}
+
+
+def test_stamped_replaces_the_lines_in_place_and_keeps_the_rest() -> None:
+    text = "# 題\n\n受け入れ条件のハッシュ値: #7=aaaaaaaaaaaa\n前書き\n受け入れ条件のハッシュ値: #9=cccccccccccc\n\n## レビューの単位\n"
+    got = units.stamped(text, {7: "d" * 12})
+    assert got == "# 題\n\n受け入れ条件のハッシュ値: #7=dddddddddddd\n前書き\n\n## レビューの単位\n"
+    assert units.stamped(got, {7: "d" * 12}) == got
+
+
+def test_criteria_versions_skip_the_lines_in_a_code_block() -> None:
+    assert units.criteria_versions("```\n受け入れ条件のハッシュ値: #7=aaaaaaaaaaaa\n```\n") == {}
+
+
+def test_the_digest_lines_are_read_and_written_only_before_the_first_section() -> None:
+    example = "<pre>\n受け入れ条件のハッシュ値: #7=aaaaaaaaaaaa\n</pre>"
+    text = f"# 7: 計画\n\n{example}\n\n## 説明\n\n受け入れ条件のハッシュ値: #7=bbbbbbbbbbbb\n"
+    assert units.criteria_versions(text) == {}
+    got = units.stamped(text, {7: "c" * 12})
+    assert (
+        got
+        == f"# 7: 計画\n\n{example}\n\n受け入れ条件のハッシュ値: #7=cccccccccccc\n\n## 説明\n\n受け入れ条件のハッシュ値: #7=bbbbbbbbbbbb\n"
+    )
+    assert units.criteria_versions(got) == {7: "c" * 12}

@@ -56,6 +56,7 @@ from ndf.domains.records import (
     mvv_gate,
     preflight,
     reading,
+    requirements_cmd,
     spec,
     usage,
 )
@@ -711,6 +712,7 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("prs", nargs="+", type=int, metavar="PR番号")
     c.set_defaults(handler=_cleanup_stage)
     _add_close_check(sub)
+    requirements_cmd.add_parsers(sub)
     _add_reading(sub)
     sub.add_parser("preflight").set_defaults(handler=_preflight)
     sub.add_parser("gws-check").set_defaults(handler=_gws_check)

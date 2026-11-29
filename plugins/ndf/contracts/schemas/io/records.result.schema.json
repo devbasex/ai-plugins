@@ -70,7 +70,7 @@
           },
           "path": {
             "type": "string",
-            "description": "書いた・今と違うファイルか、コミットに入れるパス（glossary render・spec）か、読めない行のある記録のパス（usage stop・mvv signals・mvv gate）"
+            "description": "書いた・今と違うファイルか、コミットに入れるパス（glossary render・spec）か、読めない行のある記録のパス（usage stop・mvv signals・mvv gate）か、要求仕様書のパス（requirements show・stamp）"
           },
           "reason": {
             "type": "string",
@@ -80,6 +80,26 @@
             "type": "string",
             "enum": ["worktree", "history", "tree", "release"],
             "description": "要求仕様書を読んだ先（requirements show）。作業場所・このブランチで消した要求仕様書の最後の内容・起点コミットのツリー・リリースしたバージョンの順"
+          },
+          "commit": {
+            "type": ["string", "null"],
+            "description": "要求仕様書を読んだコミット。作業場所のファイルなら null（requirements show）"
+          },
+          "criteria_digest": {
+            "type": "string",
+            "description": "要求仕様書の条件一覧のハッシュ値（requirements show・stamp）"
+          },
+          "body": {
+            "type": "string",
+            "description": "要求仕様書の本文（requirements show。--out を渡さないとき）"
+          },
+          "body_path": {
+            "type": "string",
+            "description": "本文を書いたファイルのパス（requirements show --out）"
+          },
+          "number": {
+            "type": "integer",
+            "description": "受け入れ条件の番号（requirements stamp）"
           },
           "files": {
             "type": "array",
@@ -185,7 +205,7 @@
           },
           "issue": {
             "type": "integer",
-            "description": "課題の番号（cleanup-stage・close-check）"
+            "description": "課題の番号（cleanup-stage・close-check）か、要求仕様書の Issue の番号（requirements show・stamp）"
           },
           "result": {
             "type": "string",
@@ -205,7 +225,7 @@
           },
           "text": {
             "type": "string",
-            "description": "指摘した行の文（design check）"
+            "description": "指摘した行の文（design check）か、受け入れ条件の文（requirements stamp）"
           },
           "status": {
             "type": "string",

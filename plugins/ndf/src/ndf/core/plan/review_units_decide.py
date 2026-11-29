@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import NamedTuple, Optional
 
 from markdown_it import MarkdownIt
@@ -36,6 +36,10 @@ _SEPARATOR = re.compile(r"[・、,]")
 _TASK_ITEM = re.compile(r"(?P<prefix>Task |T)?(?P<first>[0-9]+)(?:〜(?:Task |T)?(?P<last>[0-9]+))?")
 _CRITERIA_ITEM = re.compile(r"(?:(?P<issue>[0-9]+):)?(?P<first>[0-9]+)(?:〜(?P<last>[0-9]+))?")
 _TASK_TITLE = re.compile(r"Task ([0-9]+)(?![0-9])")
+# 実装計画の、課題ごとの条件一覧のハッシュ値の行（#4735 の「実装計画の条件の番号」）。書くのは `ndf records requirements stamp`
+# だけで、どのセクションにも属さないので、最初の `##` の見出しの前に置く
+VERSION_LINE = "受け入れ条件のハッシュ値: #{issue}={digest}"
+_VERSION_LINE = re.compile(r"受け入れ条件のハッシュ値: #([1-9][0-9]*)=([0-9a-f]+)")
 
 
 class PlanDoc(NamedTuple):
@@ -88,10 +92,11 @@ class _Table(NamedTuple):
 
 
 class _Doc(NamedTuple):
-    """本文の最上位（コードブロック・引用・箇条の外）の見出しと表。"""
+    """本文の最上位（コードブロック・引用・箇条の外）の見出しと表と、段落の行の番号（0 始まり）。"""
 
     headings: tuple[_Heading, ...]
     tables: tuple[_Table, ...]
+    paragraphs: frozenset[int]
 
 
 class _Scope(NamedTuple):
@@ -108,6 +113,7 @@ def _parse(text: str) -> _Doc:
     tokens = _MARKDOWN.parse("\n".join(lines))
     headings: list[_Heading] = []
     tables: list[_Table] = []
+    paragraphs: set[int] = set()
     for i, token in enumerate(tokens):
         if token.level != 0 or token.map is None:
             continue
@@ -118,7 +124,14 @@ def _parse(text: str) -> _Doc:
             # 2 行目は区切りの行
             rows = [inputs_decide.split_row(line) for line in (lines[start], *lines[start + 2 : end])]
             tables.append(_Table(start, rows))
-    return _Doc(tuple(headings), tuple(tables))
+        elif token.type == "paragraph_open":
+            paragraphs.update(range(start, end))
+    return _Doc(tuple(headings), tuple(tables), frozenset(paragraphs))
+
+
+def parse_plan(text: str) -> _Doc:
+    """実装計画の本文を 1 回だけ解析した結果。`cited_criteria` と `stamped` に渡すと、同じ本文を解析し直さない。"""
+    return _parse(text)
 
 
 def _unit_headings(doc: _Doc) -> list[_Heading]:
@@ -184,8 +197,8 @@ def _tasks_cell(cell: str, known: Sequence[int]) -> tuple[int, ...]:
     return tuple(out)
 
 
-def _criteria_item(element: str, issue: Optional[int], scope: _Scope) -> tuple[int, range]:
-    """条件のセルの要素 1 つの (課題, 条件の番号)。`issue` は課題を省いた要素が受け継ぐ課題。"""
+def _cited_item(element: str, issue: Optional[int]) -> tuple[int, range]:
+    """条件のセルの要素 1 つの形を読んだ (課題, 条件の番号)。`issue` は課題を省いた要素が受け継ぐ課題。"""
     found = _CRITERIA_ITEM.fullmatch(element)
     if not found or not _span(found):
         raise _Bad(f"{CRITERIA_COLUMN}の要素の形が違う: {element!r}")
@@ -193,24 +206,43 @@ def _criteria_item(element: str, issue: Optional[int], scope: _Scope) -> tuple[i
         issue = int(found["issue"])
     if issue is None:
         raise _Bad(f"{CRITERIA_COLUMN}の最初の要素に課題が無い（課題が 1 つの実装計画だけ省ける）: {element!r}")
+    return issue, _span(found)
+
+
+def _criteria_item(element: str, issue: Optional[int], scope: _Scope) -> tuple[int, range]:
+    """条件のセルの要素 1 つの (課題, 条件の番号)。スプリントの課題と条件の数に照らす。"""
+    issue, numbers = _cited_item(element, issue)
     if issue not in scope.sprint:
         raise _Bad(f"{CRITERIA_COLUMN}の課題 #{issue} はスプリントの課題に無い")
-    numbers = _span(found)
     if numbers.start < 1 or numbers.stop - 1 > scope.criteria[issue]:
         raise _Bad(f"{CRITERIA_COLUMN}の {element!r} は #{issue} の受け入れ条件（{scope.criteria[issue]} 件）に無い")
     return issue, numbers
 
 
-def _criteria_cell(cell: str, scope: _Scope) -> tuple[tuple[int, int], ...]:
+def _cell_spans(cell: str, plan: PlanDoc, item: Callable[[str, Optional[int]], tuple[int, range]]) -> list[tuple[int, range]]:
+    """条件のセルの要素ごとの (課題, 条件の番号の範囲)。要素は `item` で読み、課題を省いた要素は前の要素の課題を受け継ぐ。"""
     elements = _cell_elements(cell)
     if elements == [NO_CRITERIA]:
-        return ()
-    issue = min(scope.plan.issues) if len(scope.plan.issues) == 1 else None
-    out: dict[tuple[int, int], None] = {}
+        return []
+    issue = min(plan.issues) if len(plan.issues) == 1 else None
+    out: list[tuple[int, range]] = []
     for element in elements:
-        issue, numbers = _criteria_item(element, issue, scope)
+        issue, numbers = item(element, issue)
+        out.append((issue, numbers))
+    return out
+
+
+def expand_spans(spans: Sequence[tuple[int, range]]) -> tuple[tuple[int, int], ...]:
+    """(課題, 条件の番号の範囲) の並びを (課題, 条件の番号) に展開する（同じ組は 1 回）。範囲の端は呼び手が先に照らす。"""
+    out: dict[tuple[int, int], None] = {}
+    for issue, numbers in spans:
         out.update(dict.fromkeys((issue, n) for n in numbers))
     return tuple(out)
+
+
+def _criteria_cell(cell: str, scope: _Scope) -> tuple[tuple[int, int], ...]:
+    # 範囲の端を条件の数に照らしてから展開する（_criteria_item）
+    return expand_spans(_cell_spans(cell, scope.plan, lambda element, issue: _criteria_item(element, issue, scope)))
 
 
 def _order_cell(row: Mapping[str, str]) -> int:
@@ -239,6 +271,8 @@ def _row_unit(row: Mapping[str, str], scope: _Scope) -> tuple[int, Unit]:
 def _unit_rows(doc: _Doc) -> list[dict[str, str]]:
     """単位の表のデータ行を {列の名前: セル} にしたもの。足りないセルは空。"""
     headings = _unit_headings(doc)
+    if not headings:
+        raise _Bad(f"「{UNITS_HEADING}」のセクションが無い")
     if len(headings) > 1:
         raise _Bad(f"「{UNITS_HEADING}」の見出しが 2 つ以上ある")
     table = _first_table(doc, _section(doc, headings[0]))
@@ -318,6 +352,69 @@ def _plan_units(plan: PlanDoc, criteria: Mapping[int, int], sprint: frozenset[in
 def has_units(text: str) -> bool:
     """コードブロックの外に単位の見出しがあるか。"""
     return bool(_unit_headings(_parse(text)))
+
+
+def cited_criteria(plan: PlanDoc, parsed: Optional[_Doc] = None) -> tuple[tuple[int, range], ...]:
+    """単位の表の「満たす受け入れ条件」の要素ごとの (課題, 条件の番号の範囲) を表の順に返す。
+
+    範囲は展開しない。呼び手は範囲の端を要求仕様書の条件の数に照らしてから `expand_spans` で展開する（桁の多い番号を
+    誤って書いた範囲を、照らす前に展開してメモリを使い切らないため）。スプリントの課題と条件の数には照らさない
+    （照らすのは `lineup`）。単位の見出しが無いか、表を読めなければ `UnitsUnreadable`。`parsed` は `parse_plan` の結果で、
+    渡せば本文を解析し直さない。
+    """
+    try:
+        rows = _unit_rows(_parse(plan.text) if parsed is None else parsed)
+    except _Bad as exc:
+        raise UnitsUnreadable([f"{plan.path}: {exc}"]) from None
+    out: list[tuple[int, range]] = []
+    reasons: list[str] = []
+    for number, row in enumerate(rows, start=1):
+        try:
+            out.extend(_cell_spans(row[CRITERIA_COLUMN], plan, _cited_item))
+        except _Bad as exc:
+            reasons.append(f"{plan.path}: {number} 行目の{exc}")
+    if reasons:
+        raise UnitsUnreadable(reasons)
+    return tuple(out)
+
+
+def _first_section(doc: _Doc, count: int) -> int:
+    """最初の `##` 以下の見出しの行の番号。無ければ `count`（行の数）。"""
+    return next((h.at for h in doc.headings if h.level >= 2), count)
+
+
+def _version_lines(doc: _Doc, lines: Sequence[str]) -> list[tuple[int, re.Match[str]]]:
+    """冒頭のメタデータの領域（最初の `##` 以下の見出しより前）の最上位の段落にある、ハッシュ値の行の (添字, 一致)。
+
+    本文の囲み・HTML のブロック（`<pre>` など）・箇条・引用に書いた書式の例は、領域の中でも読まない。行末の空白と CR は数えない。
+    """
+    end = _first_section(doc, len(lines))
+    found = ((i, _VERSION_LINE.fullmatch(lines[i].rstrip())) for i in sorted(doc.paragraphs) if i < end)
+    return [(i, m) for i, m in found if m]
+
+
+def criteria_versions(text: str) -> dict[int, str]:
+    """`受け入れ条件のハッシュ値: #<番号>=<値>` の行を課題ごとの値にする。同じ課題の行が 2 つ以上あれば後の行の値。"""
+    return {int(m[1]): m[2] for _, m in _version_lines(_parse(text), inputs_decide.body_lines(text))}
+
+
+def stamped(text: str, digests: Mapping[int, str], parsed: Optional[_Doc] = None) -> str:
+    """ハッシュ値の行を `digests` の行（課題の番号の順）に置き換えた実装計画の文。ほかの行は変えない。
+
+    読み書きするのは冒頭のメタデータの領域（`_version_lines`）のハッシュ値の行だけである。あれば、最初の行の位置に置き、
+    ほかのハッシュ値の行は消す。無ければ最初の `##` 以下の見出しの前に、空行で区切って置く。`parsed` は `parse_plan` の結果で、
+    渡せば本文を解析し直さない。
+    """
+    doc = _parse(text) if parsed is None else parsed
+    lines = text.split("\n")
+    block = [VERSION_LINE.format(issue=issue, digest=digests[issue]) for issue in sorted(digests)]
+    hits = [i for i, _ in _version_lines(doc, lines)]
+    if hits:
+        kept = [line for i, line in enumerate(lines) if i not in set(hits)]
+        return "\n".join([*kept[: hits[0]], *block, *kept[hits[0] :]])
+    at = _first_section(doc, len(lines))
+    lead = [""] if at > 0 and lines[at - 1].strip() else []
+    return "\n".join([*lines[:at], *lead, *block, "", *lines[at:]])
 
 
 def lineup(plans: Sequence[PlanDoc], criteria: Mapping[int, int], issues: Sequence[int]) -> tuple[Unit, ...]:
