@@ -205,8 +205,7 @@ def adjust(conn: sa.Connection, pid: str, issue: int, how: str, reason: str, act
 
 
 def _append(conn: sa.Connection, pid: str, drafts: list[model.EventDraft]) -> list[int]:
-    events = store.read_events(conn, pid)
-    return store.append_events(conn, pid, drafts, events[-1].seq if events else 0)
+    return store.append_latest(conn, pid, drafts)
 
 
 # --- 作り直し --------------------------------------------------------------------------------------

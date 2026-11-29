@@ -336,10 +336,10 @@ def end_row(conn: sa.Connection, sprint_id: str, outcome: str, actor: str) -> Op
     if row.state == RUNNING:
         draft = model.EventDraft("row_ended", actor, row.key, state=outcome, payload={"sprint_id": sprint_id})
         checked_write(conn, plan_id, lane, [draft])
-        view, plan_events = read_plan(conn, plan_id)
+        view, _ = read_plan(conn, plan_id)
         if view.state not in DONE_STATES:
             notice = {"lane": lane, "row": row.key, "outcome": outcome}
-            store.append_events(conn, plan_id, [model.EventDraft(LANE_ROW_ENDED, actor, lane, payload=notice)], plan_events[-1].seq)
+            store.append_latest(conn, plan_id, [model.EventDraft(LANE_ROW_ENDED, actor, lane, payload=notice)])
     view, rows = _lane_rows(conn, plan_id, lane)
     return next_row(view, rows, lane)
 
@@ -602,8 +602,7 @@ def hold_phases(conn: sa.Connection, sprint_id: str, items: list[HoldItem]) -> H
         payload.update(base=impl.base, ref=ref, base_sha=sha)
     (seq,) = checked_write(conn, view.machine_id, name, [model.EventDraft(ROW_HELD, PHASE_ACTOR, row.key, payload=payload)])
     notice = {"lane": name, "row": row.key, "phase": list(phases), "waiting": waiting, "held_seq": seq}
-    plan_events = store.read_events(conn, view.machine_id)
-    store.append_events(conn, view.machine_id, [model.EventDraft(LANE_HELD, PHASE_ACTOR, name, payload=notice)], plan_events[-1].seq)
+    store.append_latest(conn, view.machine_id, [model.EventDraft(LANE_HELD, PHASE_ACTOR, name, payload=notice)])
     return HoldResult(record={**payload, "seq": seq})
 
 

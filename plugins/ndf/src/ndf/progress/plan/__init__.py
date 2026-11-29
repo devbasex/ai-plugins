@@ -266,8 +266,7 @@ def plan_id(repo: str, name: str) -> str:
 
 
 def _append(conn: sa.Connection, pid: str, drafts: list[model.EventDraft]) -> list[int]:
-    events = store.read_events(conn, pid)
-    return store.append_events(conn, pid, drafts, events[-1].seq if events else 0)
+    return store.append_latest(conn, pid, drafts)
 
 
 def _plan_errors(conn: sa.Connection, pid: str) -> list[str]:
