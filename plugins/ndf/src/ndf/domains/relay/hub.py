@@ -21,7 +21,7 @@
 - バージョンの違うラッパーが動いていれば起動しない（3341-2。`hub_decide.mixed`）。バージョンが未記録の今のバージョンの保存先のラッパーは
   起動の途中のこともあるので、記録を短く待ってから判定する（`registry.for_mix`。#4575 の決定 7）
 - 登録簿に行が無いか席が空の続きの起動は、`items` に `{"refusal": "no-seat", "name"}` を載せて断る。頼む側は起動の許可を通して
-  打ち直す（#4575 の決定 6）
+  `--seated` を外し、許可が数えた `--held` を渡して打ち直す（#4575 の決定 6）。席が空でも役か計画が要求と違う行は項目なしで断る
 - 再起動の結果に、待ちを抱えた実行の一覧（`ndf plan pending`）を載せる（docs/specifications/ndf-rebuild.md の決定 86）
 - リクエストには頼んだ側の導入（プラグインの根とバージョン）を載せ、起動・再起動はリレーハブ自身ではなくその導入の
   `bin/ndf` とバージョンで行う（#3909。更新前に起動したコマンドがリレーハブでも、新しい導入を選んだ頼みを旧版で起動しない）。
@@ -370,7 +370,10 @@ def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, r
 
     行が無いか席が空で断るときは `items` に `no-seat` の項目を載せ、頼む側に起動の許可を通した打ち直しを促す。別の席を持つ行と、
     役か計画が違う `seat` のキーの無い行は、項目なしで断る（後者は今と同じ扱い。別の作業の行を打ち直しで置き換えさせない。#4575 の決定 6）。
-    `--seated` を外す案内は `no-seat` のときだけ理由に書き、項目なしの断りでは不一致の中身と確かめる先（`ndf relay ls`）を書く。
+    席が空の行でも、登録の役か計画が値を持ち要求と違えば、別の作業の行として項目なしで断る（席も役も計画も無い手で起動した行だけを
+    `no-seat` にする）。項目なしの断りでは不一致の中身と確かめる先（`ndf relay ls`）を書く。`no-seat` の理由には、上限の判定を伴う打ち直しを
+    計画の起動の経路に任せることだけを書き、`--seated` を外す指示は書かない（それは頼む側の契約で、外すときは起動の許可が数えた `--held`
+    も渡す。利用者が直接外すと実行中の作業を持つレーンが数に入らず上限を超える）。
     """
     entry = entries.get(name)
     legacy = entry is not None and "seat" not in entry
@@ -378,8 +381,7 @@ def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, r
         return None
     if entry is not None and entry.get("seat") == seat:
         return None
-    # `--seated` を外す案内は `no-seat` のときだけ出す。別の作業の行を持つ名前では、外すと上限に空きがあればその作業のラッパーを
-    # 止めて置き換えるので、不一致の中身と確かめる先だけを示す
+    # 別の作業の行を持つ名前では、打ち直すと上限に空きがあればその作業のラッパーを止めて置き換えるので、不一致の中身と確かめる先だけを示す
     check = f"`ndf relay ls` で {name} の登録（role・plan・seat）を確かめる。別の作業のレーンなら止めずに残す"
     if legacy:
         got = {k: entry.get(k) for k in ("role", "plan")}
@@ -388,8 +390,16 @@ def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, r
     held = None if entry is None else entry.get("seat")
     if held:
         return Outcome(False, f"{name} の登録の席は {held} で、要求の席 {seat} と違う。{check}", "refused")
+    # 席が空でも、登録の役か計画が値を持ち要求と違えば別の作業の行である。`no-seat` を返すと頼む側の打ち直しが置き換えるので、項目なしで断る
+    differs = (
+        {} if entry is None else {k: entry.get(k) for k in ("role", "plan") if entry.get(k) is not None and entry.get(k) != req.get(k)}
+    )
+    if differs:
+        asked = {k: req.get(k) for k in differs}
+        return Outcome(False, f"{name} の登録は席が空で、役割・計画 {differs} が要求 {asked} と違う。{check}", "refused")
     items = [{"refusal": named_cap.NO_SEAT, "name": name}]
-    return Outcome(False, f"{name} の登録に席 {seat} が無い（登録が無いか席が空）。--seated を外して上限の判定を受ける", "refused", items)
+    why = f"{name} の登録に席 {seat} が無い（登録が無いか席が空）。上限の判定を伴う続きの起動は、計画の起動の経路（`ndf lanes run`）が打ち直す"
+    return Outcome(False, why, "refused", items)
 
 
 def _preflight(ctx: Context, name: str, entry: Mapping[str, Any]) -> Optional[Outcome]:

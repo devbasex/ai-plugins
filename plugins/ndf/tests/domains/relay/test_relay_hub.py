@@ -507,8 +507,8 @@ def test_a_continuing_start_without_the_same_seat_is_refused(ctx, name, seat):
     got = hub.submit(ctx, _replace(name, seat=seat, seated=True))
     assert got.cause == "refused" and "席" in got.summary and len(ctx.tmux.started) == 1
     assert got.items == ([] if name == "t1" else [{"refusal": named_cap.NO_SEAT, "name": name}])
-    # `--seated` を外す案内は `no-seat` のときだけ出す（別の席の行で外すと、別の作業のラッパーを置き換える）
-    assert ("--seated" in got.summary) == (name != "t1")
+    # 理由は `--seated` を外す指示を書かない（外すのは頼む側の契約。利用者が直接外すと `--held` が渡らない）
+    assert "--seated" not in got.summary and ("ndf lanes run" in got.summary) == (name != "t1")
 
 
 def test_a_replacing_start_registers_no_starts(ctx):
@@ -732,6 +732,17 @@ def test_4575_a_continuing_start_on_an_empty_seat_is_refused_with_no_seat(ctx):
     got = hub.submit(ctx, _replace("t1", seated=True))
     assert (got.cause, got.items) == ("refused", [{"refusal": named_cap.NO_SEAT, "name": "t1"}])
     assert len(ctx.tmux.started) == 1
+
+
+@pytest.mark.parametrize("other", [{"role": "lane", "plan": "other"}, {"role": "other", "plan": "p6"}])
+def test_4575_an_empty_seat_of_another_work_is_refused_without_no_seat(ctx, other):
+    """席が空でも、登録の役か計画が要求と違う行は別の作業の行なので、`no-seat` の項目なしで断る（打ち直しで置き換えさせない。決定 6）。"""
+    assert hub.submit(ctx, {"kind": "spawn", "name": "t1", "role": "lane", "plan": "p6"}).ok
+    got = hub.submit(ctx, _replace("t1", seated=True, **other))
+    assert (got.cause, got.items) == ("refused", []) and "ndf relay ls" in got.summary
+    assert ctx.tmux.has("t1") and len(ctx.tmux.started) == 1
+    got = hub.submit(ctx, _replace("t1", seated=True, role="lane", plan="p6"))
+    assert got.items == [{"refusal": named_cap.NO_SEAT, "name": "t1"}]
 
 
 def _bare(hold_lock, ctx, name):
