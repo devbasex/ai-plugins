@@ -611,11 +611,13 @@ def peek_hold(conn: sa.Connection, sprint_id: str) -> Optional[HoldResult]:
 
     変わったファイルの確認待ちの行は、確認（`review`）を返す。"""
     found = sprint_row(conn, sprint_id)
-    if found is not None and found[2].awaiting_review:
-        return _implementation_record(found[2])
-    if found is None or not found[2].holding or found[2].held is None:
+    if found is None:
         return None
     plan_id, name, row = found
+    if row.awaiting_review:
+        return _implementation_record(row)
+    if not row.holding or row.held is None:
+        return None
     view, rows = read_view(conn, plan_id)
     waiting = held_waits(view, rows, name, row)
     if not all(waiting.values()):
