@@ -19,7 +19,7 @@
     },
     {
       "id": "T2",
-      "title": "計画の事象 7 つと書き込み元を足し、リクエストと計画の型に畳み込む",
+      "title": "計画の事象 8 つと書き込み元を足し、リクエストと計画の型に畳み込む",
       "files": [
         "plugins/ndf/contracts/workflow/progress.json",
         "plugins/ndf/src/ndf/progress/lane/types.py",
