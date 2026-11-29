@@ -712,12 +712,28 @@ class Lander:
         if self._by_review():
             return self._review_refusal(pull, now)
         if self.config_oid is not None:
-            return self._gauged_refusal(pull, False)
+            return self._queued_gauged_refusal(pull, now)
         got = trail.judged(self.hub, now)
         if got.pull.head_sha != pull.head_sha:
             return Landed(False, "refused", f"#{pull.number} の HEAD がキューの待ちの間に {got.pull.head_sha[:12]} へ動いた")
         if not got.judgment.approved:
             return Landed(False, "refused", f"#{pull.number} の承認がキューの待ちの間に失効した: {got.judgment.detail}")
+        return None
+
+    def _queued_gauged_refusal(self, pull: Pull, now: Pull) -> Landed | None:
+        """CD の判定のキューの待ち: ループで読んだ PR `now` で、マージ先の設定（照会 1 回）とコメントだけを読み直して判定する。
+        PR を読み直さず、commit status も付け直さない（`_gauged_refusal` と同じ止まる条件）。"""
+        if now.head_sha != pull.head_sha or now.base_ref != pull.base_ref:
+            return Landed(
+                False, "refused", f"#{pull.number} の HEAD かマージ先がキューの待ちの間に動いた（{now.base_ref}・{now.head_sha[:12]}）"
+            )
+        got = gauge(self.hub, now, config_of(self.hub, now), self.approval, False)
+        judgment = got.read.judgment
+        if got.pair.base.oid != self.config_oid:
+            detail = f"#{pull.number} のマージ先 {pull.base_ref} の設定がキューの待ちの間に変わった。資料を作り直して{REAPPROVE}"
+            return Landed(False, "refused", detail, stale=judgment.stale or approval_decide.STALE_USER)
+        if not judgment.approved:
+            return Landed(False, "refused", f"#{pull.number} の承認がキューの待ちの間に失効した: {judgment.detail}", stale=judgment.stale)
         return None
 
     def _await_queue(self, pull: Pull, deadline: float) -> Landed:
