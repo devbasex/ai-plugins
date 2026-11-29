@@ -227,10 +227,17 @@ def load_as(rel: str, error_cls: type[ContractError]) -> Any:
         return load_json(rel)
 
 
+def load_schema(path: str, root: Path | None = None) -> Mapping[str, Any]:
+    """スキーマのファイル `<root>/<path>` を 1 プロセスに 1 回読む（検証器・値をスキーマから組み立てる定数・規約の文書の描画が共有する）。
+
+    `root` は規約のディレクトリで、省くと今の保存先（`contracts_dir()`）。今の保存先を渡しても同じキャッシュを引く。
+    プラグインの外を指すリンクは `load_json` と同じく断る。返す値は書き換えない。"""
+    return _schema_in(_dir if root is None else root, path)
+
+
 @cached_reader
-def load_schema(path: str) -> Mapping[str, Any]:
-    """スキーマのファイルを 1 プロセスに 1 回読む（検証器と、値をスキーマから組み立てる定数が共有する）。返す値は書き換えない。"""
-    return load_json(path)
+def _schema_in(root: Path, path: str) -> Mapping[str, Any]:
+    return read_json(require_inside(root / path, root.parent))
 
 
 def schema_enum(path: str, pointer: str) -> tuple[str, ...]:

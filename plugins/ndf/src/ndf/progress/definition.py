@@ -83,7 +83,7 @@ def _schema_files() -> list[str]:
 @contracts.cached_reader
 def _schema_defs() -> Mapping[str, Any]:
     """規約のファイルの束（絶対の `$id` を付けたもの）。1 プロセスに 1 回だけ読み、参照ごとの検証器が共有する（書き換えない）。"""
-    return {rel: {**contracts.load_json(rel), "$id": URI_ROOT + rel} for rel in _schema_files()}
+    return {rel: {**contracts.load_schema(rel), "$id": URI_ROOT + rel} for rel in _schema_files()}
 
 
 @contracts.cached_reader
@@ -104,12 +104,12 @@ def _errors(validator: Draft202012Validator, instance: Any) -> list[str]:
 
 
 def ref_target(ref: str) -> Any:
-    """規約の参照が指す値。指す先が無ければ None。"""
+    """規約の参照が指す値。指す先が無ければ None。ファイルは検証器の束（`_schema_defs`）と同じ `contracts.load_schema` の読み込みを使う。"""
     if not ref.startswith(URI_ROOT):
         return None
     rel, _, pointer = ref[len(URI_ROOT) :].partition("#")
     try:
-        node: Any = contracts.load_json(rel)
+        node: Any = contracts.load_schema(rel)
     except contracts.ContractError:  # noqa: NDF401 ファイル: 読めない規約のファイルは指す先が無いとして返す
         return None
     for part in (p.replace("~1", "/").replace("~0", "~") for p in pointer.split("/") if p):

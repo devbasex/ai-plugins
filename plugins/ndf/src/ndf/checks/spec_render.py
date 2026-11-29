@@ -215,16 +215,10 @@ def _ref_target(ref: str, base: SchemaFile | None) -> tuple[dict[str, Any], Sche
     rel = posixpath.normpath(posixpath.join(posixpath.dirname(base.rel), path))
     if rel.startswith("..") or not (base.root / rel).is_file():
         return None
-    node: Any = _schema_at(contracts.require_inside(base.root / rel, base.root.parent))
+    node: Any = contracts.load_schema(rel, base.root)
     for key in pointer.split("/")[1:]:
         node = node.get(key) if isinstance(node, dict) else None
     return (node, SchemaFile(base.root, rel)) if isinstance(node, dict) else None
-
-
-@contracts.cached_reader
-def _schema_at(path: Path) -> Any:
-    """規約のディレクトリの中のスキーマのファイル 1 本（1 プロセスに 1 回読む）。プラグインの外を指すリンクは呼び出し元が断る。"""
-    return contracts.read_json(path)
 
 
 def _value(value: Any) -> str:
