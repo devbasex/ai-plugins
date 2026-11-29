@@ -1,11 +1,17 @@
-"""GitHub の PR と本文の読み取りの型と、マージ済みの PR の読み取り（型は `ndf.adapters.github` が同じ名前で読み直す）。"""
+"""GitHub の PR と本文の読み取りの型と、マージ済みの PR の読み取り（型は `ndf.adapters.github` が同じ名前で読み直す）。
+
+gh が PR を作るリポジトリ（`default_repo`）もここで読む。
+"""
 
 from __future__ import annotations
 
 import re
+import subprocess
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
 
+from ndf.adapters import cli_floor
 from ndf.contracts import limits
 
 # GitHub の closing keywords（https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue）。
@@ -248,3 +254,19 @@ def merged_pulls(hub: _Reader, heads: Iterable[str], base: str) -> dict[str, Mer
     first = hub.aliased({head: _merged_selection(head, base) for head in sorted(set(heads))})
     found = {head: _own_pull(hub, head, base, conn) for head, conn in first.items() if conn}
     return {head: pull for head, pull in found.items() if pull is not None}
+
+
+def default_repo(cwd: Path, error: type[Exception]) -> str:
+    """`cwd` で gh が PR を作るリポジトリ（`gh repo view --json nameWithOwner`）。調べられなければ `error(<理由>)`。
+
+    `ndf.adapters.github` がこのモジュールを読むので、例外の型は呼び手から受け取る（`cli_floor.refuse_old` と同じ形）。
+    """
+    try:
+        cli_floor.refuse_old("gh", "gh", error, cwd=cwd)
+        argv = ["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]
+        done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, check=False)
+    except OSError as exc:
+        raise error(f"gh を起動できない: {exc}") from None
+    if done.returncode != 0 or not done.stdout.strip():
+        raise error(f"gh の作り先を調べられない: {done.stderr.strip()}")
+    return done.stdout.strip()

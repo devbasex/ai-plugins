@@ -18,13 +18,14 @@ import argparse
 import contextlib
 import os
 import posixpath
-import subprocess
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any, NoReturn, Optional
 
 from ndf import cli, identity
+from ndf.adapters import github_pulls
 from ndf.adapters.git import Git, GitError
+from ndf.adapters.github import GitHubError
 from ndf.contracts import result, worker_paths
 from ndf.core import branch_strategy, issue_docs, requirements_docs
 from ndf.core.plan import review_units_decide
@@ -271,15 +272,11 @@ def remote_head(git: Git, remote: str, branch: str) -> Optional[str]:
 
 
 def gh_repo_view(root: Path) -> str:
-    """GitHub CLI の既定の作り先（`gh repo view --json nameWithOwner`）。調べられなければ止まる。テストが差し替える。"""
-    argv = ["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]
+    """GitHub CLI の既定の作り先（`github_pulls.default_repo`）。調べられなければ止まる。テストが差し替える。"""
     try:
-        done = subprocess.run(argv, cwd=root, capture_output=True, text=True, check=False)
-    except OSError as exc:
-        raise _Stop("precondition", f"gh を起動できない: {exc}") from None
-    if done.returncode != 0 or not done.stdout.strip():
-        raise _Stop("precondition", f"gh の作り先を調べられない: {done.stderr.strip()}。`gh repo set-default` で設定して打ち直す")
-    return done.stdout.strip()
+        return github_pulls.default_repo(root, GitHubError)
+    except GitHubError as exc:
+        raise _Stop("precondition", f"{exc}。`gh repo set-default` で設定して打ち直す") from None
 
 
 def exec_next(argv: Sequence[str]) -> None:
