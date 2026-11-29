@@ -356,12 +356,16 @@ def _start_args(begin: argparse.ArgumentParser) -> None:
     """start の引数。"""
     # 計画のファイルを渡して始めるか、--resume で保存済みの計画を選ぶ。引数のスキーマでもどちらか一方だけを通す（`checks.spec_args`）
     either = ("plan_file", "--resume")
-    head = begin.add_argument("plan_file", nargs="?", help=_PLAN_FILE_HELP + "（保存済みの計画を名前で選ぶときは、代わりに --resume を渡す）")
+    head = begin.add_argument(
+        "plan_file", nargs="?", help=_PLAN_FILE_HELP + "（保存済みの計画を名前で選ぶときは、代わりに --resume を渡す）"
+    )
     head.ndf_one_of = either
     rest = begin.add_argument("sprint_plan_files", nargs="*", help=_SPRINT_PLAN_FILES_HELP)
     rest.ndf_requires = ("plan_file",)
     resume = begin.add_argument(
-        "--resume", metavar="計画", help="ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画のファイルと一緒には渡さない"
+        "--resume",
+        metavar="計画",
+        help="ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画のファイルと一緒には渡さない",
     )
     resume.ndf_one_of = either
 
