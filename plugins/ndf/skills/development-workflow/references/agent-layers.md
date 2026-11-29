@@ -188,11 +188,22 @@ ndf progress finish <ステートマシンの ID> "<工程>" --output <終えた
 
   | `finish` の結果 | すること |
   | --- | --- |
-  | 終了を書いた（`summary` が `manual_finished` を書いたと述べ、結果に `next` が無い） | `ndf progress next` を打ち、表の下の「`next` の結果に従う」のとおりに進む |
-  | 回答待ちにした（結果の `next` が `ndf progress next`） | [approval-answer.md](approval-answer.md) の手順で回答を記録し、`ndf progress next` を打つ。表の下の「`next` の結果に従う」のとおりに進む |
+  | 終了を書いた（`summary` が `manual_finished` を書いたと述べ、結果に `next` が無い） | 同じフェーズレポートの `終えた工程` の残りの行もすべて `finish` で終えてから、`ndf progress next` を 1 回打ち、表の下の「`next` の結果に従う」のとおりに進む。途中の行の後に `next` を打つと、まだ記録していない後ろの工程（デプロイの後のリリース後テストなど）を、済んでいるのに `next` が起動してしまう |
+  | 回答待ちにした（「回答を待つ」と述べ、結果の `next` が `ndf progress next`） | [approval-answer.md](approval-answer.md) の手順で回答を記録し、`ndf progress next` を打つ。表の下の「`next` の結果に従う」のとおりに進む |
+  | `fast`・`auto` で承認を省くと返した（「MVV 判定が承認を省く」と述べ、結果の `next` が `ndf progress next`） | 人へ問わずに `ndf progress next` を打ち、表の下の「`next` の結果に従う」のとおりに進む。`next` の有無だけでは回答待ちと見分けられないので、結果の文で分ける。設計の工程の分け方は [approval-answer.md の「設計の `finish` の結果」](approval-answer.md#supervisor-の承認ゲートの回答)にある |
   | 断った | 承認済みの設計 PR が未マージだという理由なら、[approval-answer.md の「設計の `finish` の結果」](approval-answer.md#supervisor-の承認ゲートの回答)の表に従い、マージした後に `finish` を打ち直す。それ以外の理由か、マージしても解消できないときは、`finish` の結果の理由と出力の JSON のパスを添えて利用者へ報告し、`次のフェーズ` は起動しない |
 
-  **`next` の結果に従う。** `next` は工程を閉じると、そのまま後続の工程も起動する。`next` が作業を起動したとき（結果の `next` が `ndf progress wait`）は、その `wait` で作業の終わりを待ち、レポートの `次のフェーズ` は別に起動しない。別に起動すると、同じ作業場所で同じ工程を 2 つの実行が流してぶつかるためである。`next` が作業を起動しなかったときだけ、`次のフェーズ` を起動する
+  **`next` の結果に従う。** `next` は工程を閉じると、そのまま後続の工程も起動する。`next` が作業を起動したとき（結果の `next` が `ndf progress wait`）は、その `wait` で作業の終わりを待ち、レポートの `次のフェーズ` は別に起動しない。別に起動すると、同じ作業場所で同じ工程を 2 つの実行が流してぶつかるためである。待ち方は [approval-answer.md の「supervisor の承認ゲートの回答」](approval-answer.md#supervisor-の承認ゲートの回答)の表の下にある。
+
+  `next` が作業を起動しない結果も、`次のフェーズ` を起動してよいという意味ではない。`next` は、MVV 判定の承認を書いた直後にはもう一度 `next` を打つよう返し、設計 PR がマージされていなければ `stopped` を、承認の対象が変わっていれば `gate` を返す。どれも作業は起動しない。
+
+  | `next` の結果 | すること |
+  | --- | --- |
+  | `gate` | 承認の手順へ進む（[approval-answer.md](approval-answer.md)） |
+  | `stopped` | 結果の理由と再開の手順に従う |
+  | 結果の `next` に `ndf progress next` が戻った | その指示のとおりに `next` を打つ |
+
+  supervisor の手動のフェーズ（レポートの `次のフェーズ`）を起動するのは、前提の工程が終了したこと、次の工程を CLI が起動しないことの 2 つを、`next` の結果で確かめられた場合だけとする。確かめずに起動すると、設計 PR のマージ前や人の承認待ちのまま、実装の supervisor が動き出す
 - 出力の `outputs` に要る文脈のキーは `ndf progress show` の各行の `outputs` にある（例 作業場所の用意は `worktree`・`branch`、設計は `design_pr`。`mvv_gate` は `finish` が打つので書かない）。型は [context.schema.json](../../../contracts/workflow/context.schema.json) にある
 - git の外で打つときは `--cwd <リポジトリの中のパス>` を足す
 - 操作の一覧は `progress-tracking` の「conductor の操作」の「プランの外で済ませた工程を終える」にある。**承認ゲートを持つ工程（設計・デプロイ）の `finish` は、有効な承認が無ければ回答待ちになる**（`ndf progress next` が回答のコマンドを返す）。デプロイの `finish` が確かめる記録は、同じ操作の「承認ゲートを持つ工程を手で終える」にある
