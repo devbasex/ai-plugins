@@ -12,7 +12,7 @@ from typing import Any
 import git_sandbox
 from strategy_fixture import KINDS, section  # noqa: F401 代表の 5 種の設定（10 系のテストも同じファイルを読む）
 
-from ndf.adapters.github import Authored, FileAt, GitHubError, MergeOutcome, PermissionUnknown, Pull
+from ndf.adapters.github import Authored, FileAt, GitHubError, MergeOutcome, PermissionUnknown, Pull, Viewer
 from ndf.adapters.github_rules import RuleFacts, rule_facts_of
 from ndf.core.branch_strategy import Strategy
 
@@ -92,6 +92,10 @@ class FakeHub:
     file_reads: list[str] = field(default_factory=list)
     contains_asked: list[tuple[str, str]] = field(default_factory=list)
     pull_override: dict[str, Any] = field(default_factory=dict)
+    # `origin` の代わりに設定の照会が返すマージ先ごとの設定（ブランチ → (本文, blob の oid)）。HEAD の設定はマージ先と同じとみなす
+    files: dict[str, tuple[str, str]] = field(default_factory=dict)
+    # キューへの追加だけを求めた PR（`enqueue`）
+    enqueued_prs: list[int] = field(default_factory=list)
 
     def pull(self, number: int) -> Pull:
         return self.pulls[number]
@@ -198,16 +202,17 @@ class FakeHub:
         return {"oid": oid.stdout.strip(), "text": self._git("show", expr).stdout}
 
     def _pull_node(self, number: int) -> dict[str, Any] | None:
+        merged = False
         if number in self.pulls:
             p = self.pulls[number]
-            head, ref, base = p.head_sha, p.head_ref, p.base_ref
+            head, ref, base, merged = p.head_sha, p.head_ref, p.base_ref, p.merged
         else:
             made = [pl for m, path, pl in self.requests if (m, path) == ("POST", f"/repos/{self.repo}/pulls")]
             if not made or self.responses.get(("POST", f"/repos/{self.repo}/pulls"), {}).get("number") != number:
                 return None
             ref, base = made[-1]["head"], made[-1]["base"]
             head = self._git("rev-parse", f"refs/heads/{ref}").stdout.strip()
-        node = {"number": number, "state": "OPEN", "merged": False, "headRefOid": head, "headRefName": ref, "baseRefName": base,
+        node = {"number": number, "state": "MERGED" if merged else "OPEN", "merged": merged, "headRefOid": head, "headRefName": ref, "baseRefName": base,
                 "body": "", "mergeStateStatus": "CLEAN", "author": {"login": "octocat"}, "authorAssociation": "OWNER",
                 "mergeCommit": None, "title": "", "isInMergeQueue": False, "isCrossRepository": False, "mergedAt": None,
                 "mergeQueueEntry": None}  # fmt: skip
@@ -217,6 +222,8 @@ class FakeHub:
         """`GitHub.branch_file_with` の代わり。`origin` のマージ先 `base` のファイルと、選択の `object(expression)`・
         `pullRequest(number)`・`ref(qualifiedName)` を読む（照会の回数は `file_reads` に残す）。"""
         self.file_reads.append(base)
+        if self.origin is None:
+            return self._files_with(base, selections)
         found = self._blob(f"refs/heads/{base}:{path}")
         out: dict[str, Any] = {}
         for key, sel in selections.items():
@@ -233,6 +240,23 @@ class FakeHub:
             else:
                 out[key] = {"name": "main"} if key == "default" else None
         return FileAt(self.repo, found["text"] if found else None, found["oid"] if found else None), out, []
+
+    def _files_with(self, base: str, selections: dict[str, str]) -> tuple[FileAt, dict[str, Any], list]:
+        """`files` から設定の照会の応答を返す（PR の状態・HEAD の設定・既定のブランチ。ほかの選択は None）。"""
+        text, oid = self.files.get(base, (None, None))
+        out: dict[str, Any] = {}
+        for key, sel in selections.items():
+            number = re.search(r"pullRequest\(number: (\d+)\)", sel)
+            if number:
+                out[key] = self._pull_node(int(number.group(1)))
+            elif "object(expression:" in sel:
+                out[key] = {"oid": oid, "text": text} if oid is not None else None
+            else:
+                out[key] = {"name": "main"} if key == "default" else None
+        return FileAt(self.repo, text, oid), out, []
+
+    def viewer(self) -> Viewer:
+        return Viewer("octocat", 1)
 
     def compare_contains(self, base: str, head: str) -> bool:
         self.contains_asked.append((base, head))
@@ -262,13 +286,25 @@ class FakeHub:
         return self.bot_apps.get(login)
 
     def merge(
-        self, number: int, expect_head: str | None = None, method: str | None = None, require_method: bool = False, jump: bool = False
+        self,
+        number: int,
+        expect_head: str | None = None,
+        method: str | None = None,
+        require_method: bool = False,
+        jump: bool = False,
     ) -> MergeOutcome:
         self.merged.append(number)
         self.merge_methods.append(method)
         self.merge_required.append(require_method)
         self.merge_jumps.append(jump)
         return MergeOutcome(True, None, f"#{number} をマージした", self.pulls[number].head_sha)
+
+    def enqueue(
+        self, number: int, expect_head: str | None = None, method: str | None = None, require_method: bool = False, jump: bool = False
+    ) -> MergeOutcome:
+        """`GitHub.enqueue` の代わり。キューへの追加だけを求めた PR を残し、マージは `merge` と同じに扱う。"""
+        self.enqueued_prs.append(number)
+        return self.merge(number, expect_head=expect_head, method=method, require_method=require_method, jump=jump)
 
     def in_merge_queue(self, number: int) -> bool:
         return number in self.queued

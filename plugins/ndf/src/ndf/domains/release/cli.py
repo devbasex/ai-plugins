@@ -28,6 +28,8 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import os
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Optional
@@ -288,23 +290,45 @@ def cmd_answer(args: argparse.Namespace) -> dict:
     return result.result(TOOL, result.OK, summary, outputs=outputs, next=upcoming)
 
 
+def _judged_outputs(got: trail.Read) -> dict[str, Any]:
+    """CD の判定の `outputs`（判定・HEAD と、古い判定の種類 `stale`）。"""
+    outputs: dict[str, Any] = {"state": got.judgment.state, "head": got.pull.head_sha}
+    if got.judgment.stale is not None:
+        outputs["stale"] = got.judgment.stale
+    return outputs
+
+
 def cmd_approval_check(args: argparse.Namespace) -> dict:
     hub = _hub(args)
     pull = hub.pull(args.pr)
-    # 扱わない PR は証跡を読まず commit status も付けない（10 系の approval-check と同じ。規則は `present` の主体の決定と共有する）
-    reason = route_decide.unhandled_reason(_strategy(args), args.production, pull.base_ref, pull.head_ref)
+    # 判定はマージ先の設定で行う（手元の設定を読まない。#4795 の I2）。扱わない PR は証跡を読まず commit status も付けない
+    # （10 系の approval-check と同じ。規則は `present` の主体の決定と共有する）。本番宛てでなければ設定も読まない
+    if pull.base_ref != args.production:
+        return result.stopped(TOOL, "not_applicable", f"#{args.pr} は本番ブランチ {args.production} 宛てでない（{pull.base_ref}）")
+    config = land.config_of(hub, pull)
+    reason = route_decide.unhandled_reason(config[1], args.production, pull.base_ref, pull.head_ref)
     if reason is not None:
         return result.stopped(TOOL, "not_applicable", f"#{args.pr} は{reason}")
-    got = trail.check(hub, args.pr)
-    return result.result(
-        TOOL, result.OK, f"#{args.pr} の承認の判定: {got.judgment.detail}", outputs={"state": got.judgment.state, "head": got.pull.head_sha}
-    )
+    got = land.gauge(hub, pull, config).read
+    trail.post_status(hub, got.pull.head_sha, got.judgment)
+    return result.result(TOOL, result.OK, f"#{args.pr} の承認の判定: {got.judgment.detail}", outputs=_judged_outputs(got))
 
 
 def cmd_approval_state(args: argparse.Namespace) -> dict:
-    got = land.approval_state(_hub(args), _strategy(args), args.pr)
-    outputs = {"state": got.judgment.state, "head": got.pull.head_sha}
-    return result.result(TOOL, result.OK, f"#{args.pr} の承認の判定: {got.judgment.detail}", outputs=outputs)
+    got = land.approval_state(_hub(args), args.pr).read
+    return result.result(TOOL, result.OK, f"#{args.pr} の承認の判定: {got.judgment.detail}", outputs=_judged_outputs(got))
+
+
+_APPROVAL_ID = re.compile(r"^[0-9]+$")
+
+
+def _run_of_env() -> Optional[tuple[int, str]]:
+    """GitHub Actions の実行の ID と URL（実行の外なら None）。"""
+    run = os.environ.get("GITHUB_RUN_ID", "")
+    if not _APPROVAL_ID.fullmatch(run):
+        return None
+    url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/{run}"
+    return int(run), url
 
 
 def cmd_pull_checks(args: argparse.Namespace) -> dict:
@@ -320,8 +344,21 @@ def cmd_pull_checks(args: argparse.Namespace) -> dict:
 
 
 def cmd_merge(args: argparse.Namespace) -> dict:
-    strategy = _strategy(args)
-    done = land.Lander(_hub(args), strategy, args.budget).land(args.pr)
+    if args.approval is not None and (not _APPROVAL_ID.fullmatch(args.approval) or int(args.approval) <= 0):
+        return result.stopped(TOOL, "invalid", f"--approval は承認の SSOT のコメントの ID（1 以上の数字だけ）: {args.approval!r}")
+    approval = int(args.approval) if args.approval is not None else None
+    hub = _hub(args)
+    # 本番のブランチ・承認とマージの方式は、判定で読むマージ先の設定で決める（手元の設定を読まない。#4795）
+    pair, strategy = land.config_of(hub, hub.pull(args.pr))
+    cd = strategy.section["release"].get("cd")
+    if isinstance(cd, dict) and cd.get("merge_on") == "dispatch" and approval is None:
+        return result.stopped(
+            TOOL, "invalid", f"#{args.pr}: この設定では承認の ID を指定して起動する。ndf release-steps dispatch-merge で起動する"
+        )
+    output = os.environ.get("GITHUB_OUTPUT")
+    written = Path(output) if output is not None else None
+    lander = land.Lander(hub, strategy, args.budget, config_oid=str(pair.base.oid), approval=approval, output=written, run=_run_of_env())
+    done = lander.land(args.pr)
     route = route_decide.route_of(strategy)
     # 版上げの PR を作る設定だけが、本番へ入った後にリリース記録（record）を書く。workflow は `production_sha` があり
     # `records` が真のときだけ record を打つ（戻す PR で止まっても、本番へ入っていれば記録を書く）
@@ -333,6 +370,8 @@ def cmd_merge(args: argparse.Namespace) -> dict:
     outputs["admin"] = done.admin
     if done.admin_record is not None:
         outputs["admin_record"] = done.admin_record
+    if done.stale is not None:
+        outputs["stale"] = done.stale
     detail = done.detail
     if done.record_error is not None:  # 本番は出ている。記録だけを打ち直しで書く（#3506 の決定 7）
         detail = f"{detail}。迂回の記録を書けなかった（本番は出ている）: {done.record_error}"
@@ -613,6 +652,12 @@ def _budget(p: argparse.ArgumentParser) -> None:
     p.add_argument("--budget", type=float, required=True, help="必須のチェックを待つ秒")
 
 
+def _approval_id_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--approval", help="承認の SSOT のコメントの ID（数字だけ）。この承認でだけマージし、後処理を終えたら完了の記録を書く（#4795）"
+    )
+
+
 def _revision(p: argparse.ArgumentParser) -> None:
     p.add_argument("--revision", required=True)
     p.add_argument("--since", help="前の push の先頭。祖先なら --revision までの first-parent のコミットを古い順にすべて公開する")
@@ -675,7 +720,7 @@ ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.Argume
     cmd_approval_check: (_pr, _production),
     cmd_approval_state: (_pr,),
     cmd_pull_checks: (_pr,),
-    cmd_merge: (_pr, _budget),
+    cmd_merge: (_pr, _budget, _approval_id_arg),
     cmd_record: (_pr, _production, _production_sha, _unversioned),
     cmd_verification_record: (_pr, _verification),
     cmd_records: (_pr, _records_selection),

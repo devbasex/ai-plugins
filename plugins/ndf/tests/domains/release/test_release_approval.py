@@ -48,7 +48,7 @@ def test_judge_counts_user_answers_to_the_latest_material_and_mvv_answers_by_hea
         return (author, approval_decide.render_trail(answer, HEAD, trail.USER_BY, material), trusted)
 
     def judged(comments: list[tuple[str, str, bool]]) -> approval_decide.Judgment:
-        return approval_decide.judge(approval_decide.trails(comments), approval_decide.presentations(comments), HEAD)
+        return approval_decide.judge(approval_decide.trails(comments), approval_decide.presentations(comments), approval_decide.Now(HEAD))
 
     got = judged([shown, user("approved"), user("rejected"), user("approved", author="mallory", trusted=False)])
     assert got.state == approval_decide.REJECTED and got.trail is not None and got.trail.order == 2
@@ -74,9 +74,9 @@ def test_judge_counts_user_answers_to_the_latest_material_and_mvv_answers_by_hea
 
 def test_judge_reports_stale_and_missing() -> None:
     found = approval_decide.trails([("octocat", approval_decide.render_trail("approved", OTHER, trail.MVV_BY), True)])
-    stale = approval_decide.judge(found, [], HEAD)
+    stale = approval_decide.judge(found, [], approval_decide.Now(HEAD))
     assert stale.state == approval_decide.STALE and not stale.approved
-    assert approval_decide.judge([], [], HEAD).state == approval_decide.MISSING
+    assert approval_decide.judge([], [], approval_decide.Now(HEAD)).state == approval_decide.MISSING
     with pytest.raises(ValueError):
         approval_decide.render_trail("maybe", HEAD, "x")
 
@@ -425,7 +425,8 @@ def test_admin_ndf_settings_stops_like_the_plain_merge_without_merging() -> None
 def test_admin_ndf_settings_does_not_count_the_mvv_trail() -> None:
     """I9: 利用者の証跡が無く MVV 判定の証跡だけなら refused で止まり、迂回しない。再開の判断の判定（#4446）も同じで、何も書かない。"""
     hub = AdminHub(pulls={7: pull()}, comments_of={7: [_mvv_trail()]})
-    assert not land.approval_state(hub, _admin_lander(hub).strategy, 7).judgment.approved
+    hub.files = {"main": (json.dumps({"version": 1, "branch_strategy": _admin_lander(hub).strategy.section}), "c1")}
+    assert not land.approval_state(hub, 7).read.judgment.approved
     assert all(method == "GET" for method, _, _ in hub.requests)  # 規則の読み取りだけで、何も書かない
     done = _admin_lander(hub).land(7)
     assert not done.merged and done.kind == "refused" and hub.admin_merged == [] and hub.merged == []
@@ -560,7 +561,12 @@ class _QueueHub(FakeHub):
     reads: int = 0
 
     def merge(
-        self, number: int, expect_head: str | None = None, method: str | None = None, require_method: bool = False, jump: bool = False
+        self,
+        number: int,
+        expect_head: str | None = None,
+        method: str | None = None,
+        require_method: bool = False,
+        jump: bool = False,
     ) -> MergeOutcome:
         self.merged.append(number)
         self.queued.add(number)

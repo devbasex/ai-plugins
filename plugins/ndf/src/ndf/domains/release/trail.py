@@ -148,15 +148,23 @@ def _with_ids(got: list[_Read], found: Sequence[Authored]) -> list[_Read]:
     return [x._replace(comment_id=found[x.order].comment_id, author_id=found[x.order].author_id, edited=found[x.order].edited) for x in got]
 
 
-def judged(hub: GitHub, pull: Pull, human_only: bool = False, found: Optional[Sequence[Authored]] = None) -> Read:
+def judged(
+    hub: GitHub,
+    pull: Pull,
+    human_only: bool = False,
+    found: Optional[Sequence[Authored]] = None,
+    now: Optional[approval_decide.Now] = None,
+) -> Read:
     """読んだ PR `pull` と、信用する書き手の証跡からの判定（PR を読み直さない。読んだばかりの呼び手が使う）。
-    `human_only` は `read` と同じ。`found` を渡せば、コメントを読み直さずにその一覧で判定する。"""
+    `human_only` は `read` と同じ。`found` を渡せば、コメントを読み直さずにその一覧で判定する。`now` は判定の時点の値
+    （CD の判定。無ければ固定した値を照らさない）。"""
     if found is None:
         found = hub.comments(pull.number)
     comments = [(c.author, c.body, _counts(hub, c, human_only)) for c in found]
     shown = _with_ids(approval_decide.presentations((c.author, c.body, not c.edited and hub.trusts(c)) for c in found), found)
     trails = _with_ids(approval_decide.trails(comments), found)
-    return Read(pull, approval_decide.judge(trails, shown, pull.head_sha), tuple(shown), tuple(found))
+    judgment = approval_decide.judge(trails, shown, now if now is not None else approval_decide.Now(pull.head_sha))
+    return Read(pull, judgment, tuple(shown), tuple(found))
 
 
 def user_judgment_at(hub: GitHub, number: int, sha: str) -> approval_decide.Judgment | None:
@@ -193,10 +201,29 @@ class _Now(NamedTuple):
 
 def _fixed_now(hub: GitHub, pull: Pull, strategy: Strategy) -> _Now:
     """今の 4 行を読む（マージ先と PR の HEAD の設定の照会 1 回）。本番へ反映されるかは両方の設定の論理和で決める（I4）。"""
-    pair = release_config.read_pair(hub, pull.number, pull.base_ref, pull.head_sha)
+    return now_of(hub, pull, release_config.read_pair(hub, pull.number, pull.base_ref, pull.head_sha), strategy)
+
+
+def now_of(hub: GitHub, pull: Pull, pair: release_config.ConfigPair, strategy: Strategy) -> _Now:
+    """読んだ設定の照会の応答 `pair` と設定 `strategy` からの今の 4 行（照会を打たない）。"""
     merger = route_decide.merger_of(strategy, pull.base_ref, pull.head_ref)
     production = release_config.pair_reaches(pair, hub.repo)
     return _Now(release_approval.Fixed(pull.base_ref, production, str(pair.base.oid), merger.value), merger, pair)
+
+
+def cd_judged(hub: GitHub, pull: Pull, now: _Now, human_only: bool = False) -> Read:
+    """CD の判定（`approval-check`・`release-steps merge`）。判定の時点の 4 行 `now` と、提示か SSOT が固定した値を照らす
+    （設計の「CD の workflow が SSOT を数える条件」）。今の HEAD への最新の提示が古い形なら、`present` と同じ古い形の分岐（`_legacy`）で
+    引き継げると確かめた回答だけを数える（タイムラインの照会はこのときだけ 1 回）。"""
+    found = hub.comments(pull.number)
+    got = judged(hub, pull, human_only, found, approval_decide.Now(pull.head_sha, now.fixed))
+    latest = approval_decide.latest_presentation(got.presented, pull.head_sha)
+    if latest is None or latest.fixed is not None:
+        return got
+    legacy = _legacy(hub, pull, got, now, hub.viewer())
+    if legacy is None:
+        return got
+    return judged(hub, pull, human_only, found, approval_decide.Now(pull.head_sha, now.fixed, legacy.comment_id))
 
 
 def _mine(author_id: int, viewer: Viewer) -> bool:

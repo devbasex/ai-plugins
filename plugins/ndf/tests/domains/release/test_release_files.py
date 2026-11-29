@@ -340,9 +340,10 @@ def test_release_steps_is_registered_and_stops_with_cause(monkeypatch: pytest.Mo
 def test_approval_check_skips_sprint_pulls_on_trunk(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     """trunk で本番宛てでも、head がリリースブランチの書式に合わない PR は証跡を読まず not_applicable で終える。"""
     hub = FakeHub(pulls={7: pull(ref="sprint/x")})
+    # 判定はマージ先の設定で行う（#4795）
+    hub.files = {"main": (json.dumps({"version": 1, "branch_strategy": strategy("plugin").section}), "c1")}
     monkeypatch.setattr(release_cli, "_hub", lambda args, remote=None: hub)
-    monkeypatch.setattr(release_cli, "_strategy", lambda args: strategy("plugin"))
-    monkeypatch.setattr(release_cli.trail, "check", lambda *a, **k: pytest.fail("証跡を読んだ"))
+    monkeypatch.setattr(release_cli.land, "gauge", lambda *a, **k: pytest.fail("証跡を読んだ"))
     code = release_cli.main(["approval-check", "--pr", "7", "--production", "main"])
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert out["status"] == "stopped" and out["cause"]["kind"] == "not_applicable" and code != 0
@@ -402,7 +403,7 @@ def test_release_steps_parser_current_behavior() -> None:
         "approval-check": common + [pr, req("--production")],
         "approval-state": common + [pr],
         "pull-checks": common + [pr],
-        "merge": common + [pr, req("--budget", float)],
+        "merge": common + [pr, req("--budget", float), opt("--approval")],
         "record": common
         + [
             pr,

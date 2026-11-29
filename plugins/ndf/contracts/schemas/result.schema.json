@@ -123,6 +123,8 @@
         "merge_approval": {"type": "string", "enum": ["written", "already", "not_required", "failed"], "description": "release-steps answer: マージの承認の証跡の写しを書いたか（#4795）"},
         "repo": {"type": "string", "pattern": "^[^/\\s]+/[^/\\s]+$", "description": "release-steps present・answer: 提示を固定したベースリポジトリ（<所有者>/<リポジトリ>。#4795）"},
         "dequeue": {"type": "string", "enum": ["removed", "not_queued", "failed", "merged", "superseded", "entry_changed"], "description": "release-steps answer（却下）・ndf ci merge（古いコマンド・キューの待ちの期限）: PR をマージキューから外した結果（#4795）"},
+        "stale": {"type": "string", "enum": ["user", "mvv"], "description": "release-steps merge・approval-check・approval-state: 承認と数えなかった古い判定の種類（user は利用者の回答が指す提示、mvv は MVV 判定の SSOT が固定した値が今と違う。#4795）"},
+        "done_comment": {"type": "integer", "minimum": 1, "description": "release-steps merge --approval: 書いた後処理の完了の記録のコメントの ID（#4795）"},
         "records": {"type": "boolean", "description": "release-steps merge: 本番へ入った後にリリース記録を書くか（release-cd.yml が読む）"},
         "production_sha": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "release-steps merge: 本番へ入ったコミット（release-cd.yml が読む）"},
         "sync_pr": {"type": "integer", "minimum": 1, "description": "release-steps merge: 本番の変更をベースへ戻す PR"},
