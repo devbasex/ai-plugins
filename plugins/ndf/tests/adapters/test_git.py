@@ -607,28 +607,9 @@ def test_name_status_log_on_an_old_git_stops_without_retrying(monkeypatch: pytes
         return subprocess.CompletedProcess(cmd, 128, b"", b"fatal: unrecognized argument: --diff-merges=remerge\n")
 
     monkeypatch.setattr(git.subprocess, "run", fake_run)
-    with pytest.raises(git.GitVersionError, match="2.36"):
+    with pytest.raises(git.GitError, match="diff-merges"):
         _log_once(["3" * 40])
     assert len(seen) == 1
-
-
-def test_name_status_log_on_a_git_without_remerge_hides_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
-    # 2.31〜2.35 は値を知らない。案内に標準エラーを載せないので、URL の認証情報が漏れない
-    err = b"trace: https://user:secret@example.com/r.git\nfatal: unknown value for --diff-merges: remerge\n"
-    monkeypatch.setattr(git.subprocess, "run", lambda cmd, **k: subprocess.CompletedProcess(cmd, 128, b"", err))
-    with pytest.raises(git.GitVersionError) as caught:
-        _log_once(["3" * 40])
-    assert "secret" not in str(caught.value)
-
-
-def test_name_status_log_with_trace_and_another_failure_is_not_a_version_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    # GIT_TRACE の行に指定が出ても、別の失敗は git の更新を求めず、URL を伏せた GitError にする
-    err = b"trace: run_command: git log --diff-merges=remerge https://user:secret@example.com/r.git\nfatal: bad object 3333\n"
-    monkeypatch.setattr(git.subprocess, "run", lambda cmd, **k: subprocess.CompletedProcess(cmd, 128, b"", err))
-    with pytest.raises(git.GitError) as caught:
-        _log_once(["3" * 40])
-    assert not isinstance(caught.value, git.GitVersionError)
-    assert "bad object" in str(caught.value) and "secret" not in str(caught.value)
 
 
 def test_name_status_log_stops_when_git_reports_an_error_with_exit_code_0(monkeypatch: pytest.MonkeyPatch) -> None:

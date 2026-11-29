@@ -45,9 +45,6 @@ _COMMIT_MARK = "@"
 _HEAD_MARK = "\x01"
 # コミットの完全な SHA（SHA-1 の 40 桁か SHA-256 の 64 桁）
 _OBJECT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
-# `--diff-merges=remerge` を受けない git の診断行。2.31 より前は指定そのものを、2.31〜2.35 は値 remerge を知らない。
-# トレース（GIT_TRACE）の行にも指定が出るので、行の全体をこの形に限る
-_NO_REMERGE = re.compile(r"^fatal: (?:unrecognized argument: --diff-merges=remerge|unknown value for --diff-merges: remerge)$", re.MULTILINE)
 # `git log` が標準出力へ混ぜる、差分を省いた警告の行の先頭（`LC_ALL=C`）
 _DIFF_WARNING = "diff: warning: "
 # `git log` の 1 コミット（コミット・親・（状態・パス・変更前の blob・変更前のモード））
@@ -83,10 +80,6 @@ def tracking_refspec(remote: str, name: str) -> str:
 
 class GitError(Exception):
     """git が失敗した・出力が読めない・引数が誤り。"""
-
-
-class GitVersionError(GitError):
-    """今の git のバージョンでは読めない（指定を受けない）。"""
 
 
 class RemoteError(GitError):
@@ -446,7 +439,7 @@ class Git:
 
         `isolated` の `Git` で呼ぶ（ほかでは `ValueError`）。git の起動は 1 回。マージコミットの変更は、git が自動でやり直した
         マージとの差分（競合の解消で人が変えた分）だけになる（親が 3 つ以上なら差分は出ない）。この指定は git 2.36 からで、
-        古い git は指定を受けないので `GitVersionError` で止まる（打ち直さない。#4735 の決定 13）。
+        古い git は指定を受けないので `GitError` で止まる（打ち直さない。#4735 の決定 13）。
         `include`・`exclude` は完全な SHA だけを受け、違えば起動せずに `ValueError`。
         """
         if not include or not all(_OBJECT_ID.fullmatch(sha) for sha in (*include, *exclude)):
@@ -457,9 +450,6 @@ class Git:
         done = self._raw_log(revs)
         stderr = done.stderr.decode("utf-8", "replace")
         # 再マージの失敗は、終了コード 0 のままマージの見出しを落とすことがある
-        if done.returncode != 0 and _NO_REMERGE.search(stderr):
-            # 標準エラーは URL の認証情報を含みうるので載せない
-            raise GitVersionError("要求仕様書の履歴を読むには git 2.36 以上が要る。git を更新して打ち直す")
         if done.returncode != 0 or any(line.startswith(("error:", "fatal:")) for line in stderr.splitlines()):
             raise _failed(("log",), done.returncode, stderr)
         return parse_name_status_log(done.stdout.decode("utf-8", "surrogateescape"))

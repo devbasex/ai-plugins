@@ -182,7 +182,6 @@ plugins/ndf/src/ndf/
 | `tree_candidates` | エントリのモードが 100644・100755 でない | リンクやサブモジュール | `tree_entries` の結果 | 止める | `precondition` | 直したコミットで打ち直せる |
 | `tree_candidates`・`lookup` | ツリーや本文が手元に無い | 部分クローンなど | git の読み出しの失敗か、読めないオブジェクト | 止める（要求仕様書が無いとはみなさない） | `precondition`。git の失敗を示す 1 行。取得の案内は持たない | 利用者が取得して打ち直せる |
 | `lookup` | git を読めない・起点のリモート追跡ブランチが無い・履歴が浅い | 取得前、浅い clone | `GitError`・`commit_or_none` が None・`git rev-parse --is-shallow-repository` | 止める | `precondition`。`git fetch` か `--unshallow` を案内する | 取得して打ち直せる |
-| `lookup` | 履歴を読む git が 2.36 より前 | `--diff-merges=remerge` を受けない git | `GitVersionError` | 止める | `precondition`。git を 2.36 以上へ更新するよう案内する（`git fetch` は案内しない） | git を更新して打ち直せる |
 | `find` | 見つからない番号がある | 要求の工程を通っていない | `Lookup.missing` | 止める | `incomplete`。番号を `gaps` に載せる | 要求仕様書を書いて打ち直せる |
 
 ### 処理の手順
@@ -899,7 +898,7 @@ plugins/ndf/src/ndf/
   - `--diff-merges=remerge` は、マージを git が自動でやり直した結果と、実際のマージコミットとの差分を出す。付けないと、マージコミットは SHA と親だけが出て、競合の解消で足したファイルと消したファイルを拾えない。親ごとの差分（`separate`）は、どの親との差分かが書式に出ず、片側の変更が伝わっただけのエントリと区別できないので使わない
   - `Git.isolated` の中で打つ。利用者とリポジトリの設定・属性・置換参照を読まない一時の git ディレクトリで、オブジェクトは alternates で読み、再マージが作るオブジェクトは一時ディレクトリに書く。再マージは外部のマージドライバーを起動し得て、結果が手元の設定で変わるためである。本文を読む `cat-file` も同じ環境で打つので、置換参照で本文が変わらず、取得先の設定が無い部分クローンの欠けたオブジェクトは取得せずに無いと分かる。格納先が読み取り専用でも読める
   - 終了コードが 0 でも標準エラーに `error:`・`fatal:` の行があれば `GitError`（再マージの失敗はマージの見出しを落とすことがある）
-  - 起動は 1 回である。git 2.36 以上を必須にする。古い git は `--diff-merges=remerge` を受けないので `GitVersionError`（`GitError` の子）になり、別の指定で打ち直さない（決定 13）。古い git と判定するのは、標準エラーに `fatal: unrecognized argument: --diff-merges=remerge`（2.31 より前）か `fatal: unknown value for --diff-merges: remerge`（2.31〜2.35）の行があるときだけである。`GIT_TRACE` のトレース行にも同じ指定が出るので、指定の文字列を含むだけでは判定しない。トレースを伴うほかの失敗は、ほかの失敗と同じく `GitError` にする。`GitVersionError` の文は固定文にし、標準エラーを載せない。標準エラーには取得先の URL の認証情報が含まれることがあるためである。`branch_deleted` はこれを `precondition` にし、git を 2.36 以上へ更新するよう案内する。取得し直しても読めないので、ほかの `GitError` と違って `git fetch` は案内しない
+  - 起動は 1 回である。git 2.36 以上を必須にする。古い git は `--diff-merges=remerge` を受けないので `GitError` になり、別の指定で打ち直さない（決定 13）
   - 親が 3 つ以上のマージコミットには差分が出ず、省いた警告の行は読み飛ばして親は残す。消えたファイルは「親が 3 つ以上のマージ」の確かめで扱う
   - `--raw --no-abbrev` を付けて、消えた内容を変更前の blob の id で受け取る
 
@@ -915,7 +914,7 @@ plugins/ndf/src/ndf/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `Git.tree_entries` | `domains/project/check.py` の `ls-tree -r HEAD` | `grep -rn ls-tree src/ndf` | 使えない（各所で直に打っている）。アダプターに 1 つ置く |
-| `Git.name_status_log` | `Git.log_of` | `adapters/git.py` を読んだ | 使えない（リビジョンを 1 つしか受けず、`--end-of-options` の後に置く）。`Git.run_bytes` も使えない（終了コードが 0 以外なら一律の `GitError` を投げ、成功しても標準出力しか返さないので、古い git の判定と、終了コードが 0 のときの標準エラーの検査ができない）。モジュールの `_start` で git を 1 回起動し、終了コード・標準出力・標準エラーを受け取ってから、上の箇条書きの順に診断する |
+| `Git.name_status_log` | `Git.log_of` | `adapters/git.py` を読んだ | 使えない（リビジョンを 1 つしか受けず、`--end-of-options` の後に置く）。`Git.run_bytes` を直に使う |
 | `Git.missing_objects` | `Git.blobs`（`cat-file --batch`） | 同上 | 使えない（内容まで読む）。同じ `run_bytes` を使う |
 | `Git.fetch_commits` | `Git.fetch` | 同上 | 使う（refspec に SHA を渡す） |
 | `read_bytes`・`has_acl` | `_open_file`・`_has_acl`・`_has_acl_darwin` | `contracts/worker_paths.py` を読んだ | 使う（公開する名前を足す） |

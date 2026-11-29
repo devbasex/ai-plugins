@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import subprocess
 from pathlib import Path
 
 import git_sandbox
@@ -344,23 +343,3 @@ def test_branch_deleted_stops_when_an_octopus_merge_drops_the_edited_file() -> N
         history.branch_deleted(_Recorded(m, log, read), base, frozenset({7}))
     assert caught.value.cause == "precondition"
 
-
-def test_branch_deleted_asks_for_a_newer_git_when_the_log_option_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-    # `--diff-merges=remerge` を受けない git（2.36 より前）は、取得し直しても読めないので、更新を案内する
-    head = "3" * 40
-    monkeypatch.setattr(
-        git.subprocess,
-        "run",
-        lambda cmd, **k: subprocess.CompletedProcess(cmd, 128, b"", b"fatal: unrecognized argument: --diff-merges=remerge\n"),
-    )
-
-    class _Old(_Recorded):
-        @contextlib.contextmanager
-        def isolated(self, objects, id_length):
-            with git.Git().isolated(objects, id_length) as local:
-                yield local
-
-    with pytest.raises(RequirementsError, match="2.36 以上") as caught:
-        history.branch_deleted(_Old(head, b"", _Objects({})), "a" * 40, frozenset({7}))
-    assert caught.value.cause == "precondition"
-    assert "git fetch" not in str(caught.value)

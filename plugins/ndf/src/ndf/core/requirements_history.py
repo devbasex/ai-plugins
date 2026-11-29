@@ -14,7 +14,7 @@ import posixpath
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters.git import REGULAR_MODES, Git, GitError, GitVersionError
+from ndf.adapters.git import REGULAR_MODES, Git, GitError
 from ndf.core import issue_docs
 from ndf.core.requirements_decide import RequirementsError
 
@@ -290,8 +290,5 @@ def branch_deleted(git: Git, base: str, numbers: frozenset[int]) -> dict[int, De
             touches = [Touch(commit, path, status, old, mode) for commit, _, files in log for status, path, old, mode in files]
             parents = {commit: above for commit, above, _ in log}
             return final_version(touches, parents, numbers, Starts([head], tip=head), lambda specs: local.objects(*specs))
-    except GitVersionError as exc:
-        # 取得しても直らないので、`git fetch` を案内しない
-        raise RequirementsError("precondition", str(exc)) from None
     except GitError as exc:
         raise RequirementsError("precondition", f"{exc}。`git fetch` で取得してから打ち直す") from None
