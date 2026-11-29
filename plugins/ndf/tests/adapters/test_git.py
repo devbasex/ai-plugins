@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -354,6 +355,42 @@ def test_blobs_reads_every_name_in_one_run(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(subprocess, "run", fake_run)
     assert git.Git(Path("/w")).blobs("HEAD:a", "HEAD:nope", "HEAD:d", "HEAD:b") == [b"a\n", None, None, b"b\r\n\n"]
     assert [(s["cmd"], s["input"]) for s in seen] == [(["git", "cat-file", "--batch"], b"HEAD:a\nHEAD:nope\nHEAD:d\nHEAD:b\n")]
+
+
+class _FakeBatch:
+    """`subprocess.Popen` の代わり。`cat-file --batch` の出力を先に持ち、書かれた入力を記録する。"""
+
+    started: list["_FakeBatch"] = []
+
+    def __init__(self, cmd, **kwargs) -> None:
+        self.cmd, self.stdin, self.returncode = cmd, io.BytesIO(), 0
+        self.stdout = io.BytesIO(_FakeBatch.out)
+        _FakeBatch.started.append(self)
+
+    def communicate(self):
+        return b"", b""
+
+    out = b""
+
+
+def test_object_reader_reads_every_call_with_one_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 前に読んだ結果を見てから頼み足しても、`cat-file` の起動は 1 回
+    oid = b"a" * 40
+    _FakeBatch.started, _FakeBatch.out = [], oid + b" blob 2\na\n\n" + b"HEAD:nope missing\n" + oid + b" blob 1\nb\n"
+    monkeypatch.setattr(subprocess, "Popen", _FakeBatch)
+    with git.Git(Path("/w")).object_reader() as read:
+        assert read() == []
+        assert read("HEAD:a", "HEAD:nope") == [("blob", b"a\n"), None]
+        assert read("HEAD:b") == [("blob", b"b")]
+    assert [(p.cmd, p.stdin.getvalue()) for p in _FakeBatch.started] == [(["git", "cat-file", "--batch"], b"HEAD:a\nHEAD:nope\nHEAD:b\n")]
+
+
+def test_object_reader_does_not_start_git_without_a_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    _FakeBatch.started = []
+    monkeypatch.setattr(subprocess, "Popen", _FakeBatch)
+    with git.Git(Path("/w")).object_reader() as read:
+        assert read() == []
+    assert _FakeBatch.started == []
 
 
 @pytest.mark.parametrize(

@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import functools
+import io
 import json
 import os
 import re
@@ -156,6 +157,48 @@ def mask_urls(text: str) -> str:
 
 def _failed(args: tuple[str, ...], returncode: int, stderr: str) -> GitError:
     return GitError(mask_urls(f"git {' '.join(args)} が失敗（終了コード {returncode}）: {stderr.strip()}"))
+
+
+# `_batch_entry` が、git の出力が途中で終わったときに返す印
+_ENDED: Any = object()
+
+
+def _batch_entry(stream: Any) -> Any:
+    """`cat-file --batch` の出力から 1 件を読み、（種類・中身）か None（無い名前）を返す。出力が終わっていれば `_ENDED`。"""
+    line = stream.readline()
+    if not line.endswith(b"\n"):
+        return _ENDED
+    line = line[:-1]
+    head = _BATCH_HEAD.match(line)
+    if head is None:
+        return None
+    size = int(head.group(2))
+    body = stream.read(size)
+    stream.read(1)
+    kind = head.group(1).decode("ascii")
+    return kind, parse_tree(body, len(line.split()[0]) // 2) if kind == "tree" else body
+
+
+def _open(args: list[str], cwd: Optional[Path], env: Optional[Mapping[str, str]]) -> subprocess.Popen[bytes]:
+    """git を標準入力と標準出力をつないだまま起動する（`_start` と同じ環境）。"""
+    full = {**os.environ, **NO_PROMPT, **(env if env is not None else {})}
+    try:
+        return subprocess.Popen(["git", *args], cwd=cwd, env=full, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as exc:
+        raise GitError(f"git を起動できない: {exc}") from None
+
+
+def _close(proc: subprocess.Popen[bytes], args: tuple[str, ...]) -> None:
+    """`_open` の git の入力を閉じて終わりを待つ。終了コードが 0 でなければ `GitError`。"""
+    _, stderr = proc.communicate()
+    if proc.returncode != 0:
+        raise _failed(args, proc.returncode, stderr.decode("utf-8", "replace"))
+
+
+def _closed(proc: subprocess.Popen[bytes], args: tuple[str, ...]) -> GitError:
+    """`_open` の git が途中で終わったときの誤り。"""
+    _, stderr = proc.communicate()
+    return _failed(args, proc.returncode, stderr.decode("utf-8", "replace"))
 
 
 def sha_matches(expected: str, actual: str) -> bool:
@@ -393,19 +436,46 @@ class Git:
 
         中身は元のバイト列で、ツリーだけは名前ごとの（モード・id）の表にする。
         """
-        rest = self.run_bytes("cat-file", "--batch", stdin="".join(f"{n}\n" for n in names).encode("utf-8", "surrogateescape"))
-        out: list[Optional[tuple[str, Any]]] = []
-        for _ in names:
-            line, _, rest = rest.partition(b"\n")
-            head = _BATCH_HEAD.match(line)
-            if head is None:
-                out.append(None)
-                continue
-            size = int(head.group(2))
-            body, rest = rest[:size], rest[size + 1 :]
-            kind = head.group(1).decode("ascii")
-            out.append((kind, parse_tree(body, len(line.split()[0]) // 2) if kind == "tree" else body))
-        return out
+        rest = io.BytesIO(self.run_bytes("cat-file", "--batch", stdin="".join(f"{n}\n" for n in names).encode("utf-8", "surrogateescape")))
+        # 出力が途中で終わった名前は、無いものとして返す
+        return [None if got is _ENDED else got for got in (_batch_entry(rest) for _ in names)]
+
+    @contextlib.contextmanager
+    def object_reader(self) -> Iterator[Callable[..., list[Optional[tuple[str, Any]]]]]:
+        """`objects` と同じ形で読む関数を返す。何回呼んでも 1 つの `cat-file --batch` へ追加で頼み、起動は 1 回だけ。
+
+        前に読んだ結果を見てから次に読むものを決めるときに使う。1 回も呼ばなければ起動しない。抜けるときに git を閉じ、
+        終了コードが 0 でなければ `GitError`。
+        """
+        proc: Optional[subprocess.Popen[bytes]] = None
+        args = ("cat-file", "--batch")
+
+        def read(*names: str) -> list[Optional[tuple[str, Any]]]:
+            nonlocal proc
+            if not names:
+                return []
+            if proc is None:
+                proc = _open(list(args), self.cwd, self.env)
+            assert proc.stdin is not None and proc.stdout is not None
+            out = []
+            # 1 件ずつ頼んで読む（`--buffer` を付けない git は 1 件ごとに書き出すので、パイプが詰まらない）
+            for name in names:
+                try:
+                    proc.stdin.write(f"{name}\n".encode("utf-8", "surrogateescape"))
+                    proc.stdin.flush()
+                except OSError:
+                    raise _closed(proc, args) from None
+                got = _batch_entry(proc.stdout)
+                if got is _ENDED:
+                    raise _closed(proc, args)
+                out.append(got)
+            return out
+
+        try:
+            yield read
+        finally:
+            if proc is not None:
+                _close(proc, args)
 
     def blobs(self, *names: str) -> list[Optional[bytes]]:
         """blob の元のバイト列を、何件でも git を 1 回だけ起動して `names` の順に返す。無い・blob でないものは None。"""

@@ -329,6 +329,10 @@ class _Recorded:
     def objects(self, *specs):
         return self.read(specs)
 
+    @contextlib.contextmanager
+    def object_reader(self):
+        yield lambda *specs: self.read(specs) if specs else []
+
 
 def test_branch_deleted_stops_when_an_octopus_merge_drops_the_edited_file() -> None:
     # ブランチで v1 を v2 に直し、親が 3 つのマージ m で消した履歴を、実際の git が出した形のまま渡す。

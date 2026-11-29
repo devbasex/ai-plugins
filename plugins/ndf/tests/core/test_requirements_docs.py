@@ -541,6 +541,24 @@ class _CountingGit:
         self.read.append(names)
         return [self.store.get(name) for name in names]
 
+    @contextlib.contextmanager
+    def object_reader(self):
+        # 何回頼んでも 1 つの `cat-file` で読む。1 回も頼まなければ起動しない
+        opened = False
+
+        def read(*names: str) -> list:
+            nonlocal opened
+            assert self.local, "取得と置換参照を止めない環境で本文を読んだ"
+            if not names:
+                return []
+            if not opened:
+                self.started.append("cat-file")
+                opened = True
+            self.read.append(names)
+            return [self.store.get(name) for name in names]
+
+        yield read
+
 
 BASE, KEPT, DELETE = "b" * 40, "c" * 40, "d" * 40
 OLD, NINE_ID = "1" * 40, "9" * 40
@@ -629,7 +647,7 @@ def test_lookup_does_not_read_the_base_body_of_a_number_found_in_the_history(tmp
 
 
 def test_lookup_reads_the_base_body_of_a_restored_number_after_the_history(tmp_path: Path) -> None:
-    # 戻した番号の起点の本文が削除直前の内容と違う id なら、履歴の後でその本文だけを読む
+    # 戻した番号の起点の本文が削除直前の内容と違う id なら、履歴の後でその本文だけを同じ `cat-file` へ追加で頼む
     base_seven = "2" * 40
     restored = ("tree", {"issue-7-requirements.md": ("100644", base_seven)})
     store = {
@@ -644,6 +662,7 @@ def test_lookup_reads_the_base_body_of_a_restored_number_after_the_history(tmp_p
     got = _counted_lookup(tmp_path, git, 7, 9)
     assert {n: (d.source, d.commit) for n, d in got.docs.items()} == {7: ("tree", BASE), 9: ("tree", BASE)}
     assert git.read[1:] == [(base_seven,)]
+    assert Counter(git.started) == {"rev-parse": 2, "log": 1, "ls-tree": 1, "cat-file": 1}
 
 
 def test_lookup_reads_the_given_ref_with_one_listing_and_one_read(tmp_path: Path) -> None:

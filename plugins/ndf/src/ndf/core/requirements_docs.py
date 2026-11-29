@@ -165,22 +165,6 @@ def _bodies(commit: str, listed: Sequence[tuple[str, str, str]], got: Mapping[st
     return {path: entry[1] for path, entry in bodies.items() if entry is not None}
 
 
-def _read_lacking(
-    git: Git, commit: str, listed: Sequence[tuple[str, str, str]], read: Mapping[str, Optional[tuple[str, Any]]]
-) -> Mapping[str, Optional[tuple[str, Any]]]:
-    """`listed` の通常ファイルのうち、`read` に無い id の本文を `git.pinned()` で 1 回だけ読み足して返す。足りていれば起動しない。
-
-    消した後で戻した番号の起点の本文で、履歴の読み出しに同じ id が無いものだけが当たる。
-    """
-    lacking = list(dict.fromkeys(object_id for mode, object_id, _ in listed if mode in REGULAR_MODES and object_id not in read))
-    if not lacking:
-        return read
-    try:
-        return {**read, **dict(zip(lacking, git.pinned().objects(*lacking)))}
-    except GitError as exc:
-        raise _tree_unreadable(commit, _joined_lines(str(exc))) from None
-
-
 def _tree_unreadable(commit: str, reason: str) -> RequirementsError:
     return RequirementsError("precondition", f"コミット {commit} の {_FOLDER}/ を読めない（要求仕様書が無いとはみなさない）: {reason}")
 
@@ -226,32 +210,37 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
     take(worktree_candidates(root, frozenset(left)), _WORKTREE, None)
     if left:
         start = base_commit(git, remote, base)
-        # 履歴に削除の記録が無い番号が 1 つでもあれば、作業場所で見つからなかった番号のパスで起点のツリーを履歴と同じ環境で
-        # 1 回だけ一覧にし、削除の記録が無い番号の本文だけを履歴の本文と同じ 1 回の `cat-file` で読む。削除の記録があっても
-        # 最終版に選ばれない番号（消した後で戻した、など）は、この一覧を使い、本文は履歴の読み出しに同じ id が無いときだけ
-        # 後から読む。全部の番号に削除の記録があれば、履歴の照会では起点のツリーを読まない
+        # 起点のツリーは、作業場所で見つからなかった番号のパスで、履歴と同じ環境で照会ごとに 1 回だけ一覧にする。`git log` で
+        # 削除の記録が無い番号があれば、履歴の本文を読む前に一覧にし、その番号の本文を履歴の本文と同じ読み出しに入れる。最終版に
+        # 選ばれなかった番号（消した後で戻した、など）の起点の本文は、選んだ後に同じ `cat-file` へ追加で頼む（一覧がまだなら
+        # ここで一覧にする）。全部の番号が履歴で見つかれば、起点のツリーを読まない
         pending = frozenset(left)
         listed: list[tuple[str, str, str]] = []
         asked = False
+
+        def regular(paths: set[str]) -> list[str]:
+            return [object_id for mode, object_id, path in listed if mode in REGULAR_MODES and path in paths]
 
         def base_tree(local: Git, rest: frozenset[int]) -> list[str]:
             nonlocal asked
             asked = True
             listed.extend(_listed(local, start, pending))
-            unrecorded = {issue_docs.requirements_path(n) for n in rest}
-            return [object_id for mode, object_id, path in listed if mode in REGULAR_MODES and path in unrecorded]
+            return regular({issue_docs.requirements_path(n) for n in rest})
 
-        deleted, read = requirements_history.branch_deleted_reading(git, start, pending, base_tree)
+        def base_bodies(local: Git, unchosen: frozenset[int]) -> list[str]:
+            nonlocal asked
+            if not asked:
+                asked = True
+                listed.extend(_listed(local, start, unchosen))
+            return regular({issue_docs.requirements_path(n) for n in unchosen})
+
+        deleted, read = requirements_history.branch_deleted_reading(git, start, pending, base_tree, base_bodies)
         for number, gone in deleted.items():
             found[number] = parse_doc(gone.path, gone.raw, source=_HISTORY, commit=gone.commit, repo=repo)
             left.discard(number)
-        if asked:
+        if left:
             rest = {issue_docs.requirements_path(n) for n in left}
-            entries = [entry for entry in listed if entry[2] in rest]
-            take(_bodies(start, entries, _read_lacking(git, start, entries, read)), _TREE, start)
-        elif left:
-            # 全部の番号に削除の記録があり、選ばれなかった番号があるときだけ、起点のツリーを別に読む
-            take(tree_candidates(git, start, frozenset(left)), _TREE, start)
+            take(_bodies(start, [entry for entry in listed if entry[2] in rest], read), _TREE, start)
     return Lookup(found, tuple(sorted(left)))
 
 
