@@ -67,7 +67,8 @@ plugins/ndf/
 │       ├── run.py                          # advance（NDF_LANES_RUN）・snapshot_of・assign_idle*（耐久ステップ）・NOTICE_FIELDS
 │       ├── run_decide.py                   # Snapshot の released・idle・relist・free、_launches・_after_observe・decide・_assignable*・still_skipped*・Assign*
 │       ├── wait_decide.py                  # NOTICE_KINDS
-│       └── cli.py                          # ndf lanes idle・caller_actor*
+│       └── cli.py                          # ndf lanes idle・caller_actor*、row end の中止で確定仕様化の作業場所を片付ける
+├── src/ndf/domains/worktree/spec.py*       # spec_leftovers*・spec_verdict*・remove_spec*（確定仕様化の作業場所の判定と削除）
 └── tests/progress/                         # test_lane・test_plan・test_plan_run・test_plan_wait・test_run_hold*・test_plan_idle*
 ```
 
@@ -101,7 +102,8 @@ plugins/ndf/
 | `src/ndf/progress/plan/run_decide.py` | 変更 | 待ちの起動し直しの手と割り当ての手を足し、1 行に続きの手を 1 つに絞り、一覧と作り直しが残る間は完了にしない | — | `Snapshot`・`RunState`・`Complete`・`Assign`（新設） | `_launches`・`_after_observe`・`decide`（変更）、`_assignable`・`still_skipped`（新設） |
 | `src/ndf/progress/plan/wait_decide.py` | 変更 | `lane_held`・`lane_row_ended` を知らせにする | — | — | `NOTICE_KINDS`（変更） |
 | `src/ndf/progress/plan/__init__.py` | 変更 | 表示に `touches`・フェーズ・待ち・一覧を載せ、`add_lane` に書き手と `idle` を渡せるようにし、完了の条件に一覧と作り直しを足す | `lane`・`idle` | — | `_row_item`・`_lane_items`・`_plan_metrics`・`add_lane`・`complete_plan`（変更） |
-| `src/ndf/progress/plan/cli.py` | 変更 | `ndf lanes idle refresh / set / show` と、呼び出し元の書き手の判別 | `idle`・`plan` | — | `_cmd_idle`・`caller_actor`（新設） |
+| `src/ndf/progress/plan/cli.py` | 変更 | `ndf lanes idle refresh / set / show` と、呼び出し元の書き手の判別。`lanes row end --outcome cancelled`・`lanes row cancel` の後に確定仕様化の作業場所を片付ける | `idle`・`plan`・`ndf.domains.worktree.spec` | — | `_cmd_idle`・`caller_actor`（新設）、`_row_end`・`_row_cancel`（変更） |
+| `src/ndf/domains/worktree/spec.py` | 新設 | 確定仕様化の worktree とブランチを、名前の規則で見つけ、(1)・(2) の判定で消す。テンプレートの後片付けと中止の経路が同じ判定を使う | `ndf.adapters.git`・`ndf.adapters.github` | — | `spec_leftovers`・`spec_verdict`・`remove_spec` |
 
 ## フェーズの表・順序・排他（`phases.json`・`definition`・`run`・`rules`・`lane`）
 
@@ -156,7 +158,7 @@ plugins/ndf/
 | --- | --- |
 | (1) 確定仕様の Pull Request をマージした | リモートのブランチはマージで消える |
 | (2) 書くことが無かった（`--spec-paths none` か差分が空） | Pull Request を作らずに消す |
-| (3) 行が中止された | 今のクリーンアップと同じく、`ndf lanes` の中止の後片付けで消す |
+| (3) 行が中止された | テンプレートは最後のステップまで進まないので、中止の経路で消す（下の「中止された行の作業場所」） |
 
 再試行（`ndf progress retry` か落ちた後の打ち直し）では、同じ名前のブランチと worktree が残る。そのブランチがマージされていなければ再利用し、マージ済みなら消して基のブランチから作り直す。
 
@@ -175,6 +177,21 @@ plugins/ndf/
 
 再試行の「マージ済みなら作り直す」も同じ判定を使う。GitHub の読み取りは、(1) の後片付けと再試行の判定で 1 回ずつで、ほかの経路では増えない。
 
+##### 中止された行の作業場所
+
+**確定仕様化の途中で中止された行の worktree とブランチは、行を中止にするコマンドが、ブランチ名の規則で見つけて消す。** これまで、`ndf lanes` の中止（`lanes row cancel`・`lanes row end --outcome cancelled`）は計画の記録を書くだけで、worktree に触れていなかった。既存の片付け（`ndf worktree cleanup`。`domains/worktree/cleanup.py`）も、Pull Request の無いブランチを残す。そのため、中止の経路を足さないと、確定仕様化の worktree とブランチが残り続ける。
+
+見つける手掛かりは、行の入力にある課題の番号（`row.input["issues"]`）とブランチ名の規則 `spec/<課題の番号>-` だけにする。worktree の場所とブランチ名を事象に書き足さない。worktree は Skill の手順が作り、その名前は計画の記録の外で決まるためである。名前の規則は Skill の手順で固定されている。
+
+この設計では、次のように消す。
+
+1. 片付けるのは、行を中止にする 2 つのコマンド（`lanes row end --outcome cancelled`・`lanes row cancel`）である。実行中の行は、conductor が `ndf progress cancel` の後に `lanes row end --outcome cancelled` を打って終わる（`launch.cancel_commands`）。オーガナイザーの中止（`cancel_pending`）も、実行中の行はこの経路で終わる。`lanes row cancel` は行の状態を確かめずに中止を書くので、同じ片付けを打つ。プロセスの中で `cancel_row` を呼ぶ経路（設計承認ゲートの回答・行の移動）は、確定仕様化より前の行だけを扱うので、片付けを足さない
+2. 計画の記録を書くトランザクションを抜けた後に、メインディレクトリの `git worktree list` から、ブランチが `spec/<行の課題の番号>-` で始まる worktree を集める（`spec_leftovers`）。排他の中では Git を読まない
+3. 集めた worktree ごとに、上の (1)・(2) と同じ判定（`spec_verdict`）で消すかを決める。消してよければ、テンプレートの後片付けと同じく `git worktree remove`（`--force` 無し）と `git branch -D` で消す（`remove_spec`）
+4. 判定が「止める」になったもの（開いた Pull Request・マージされずに閉じた Pull Request・push していないコミット・未コミットの変更）は消さない。理由を結果の `items` に載せ、中止そのものは成功にする。中身が基のブランチにも Pull Request にも無いブランチを消すかは人が決める
+
+GitHub は、集めた worktree が 1 つ以上あるときだけ読む。集めたブランチの Pull Request の `state`・`headRefOid` を、まとめて 1 回で読む。集めたものが無ければ、`git worktree list` の 1 回だけで終わる。中止は確定仕様化を流していない行でも打つので、ふだんの中止で GitHub の読み取りは増えない。
+
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
@@ -190,6 +207,10 @@ plugins/ndf/
 | `_start` | `run.py` | 変更 | 変えない | 候補を順に見る。`phase` を持ち `_entered` が偽の工程なら `Env.hold(conn, sprint, stage, phase, paths)` を呼ぶ（`paths` は `--spec-paths` の値。無ければ None）。同じフェーズの 2 つ目以降の工程とクリーンアップは `Env.hold` を呼ばずに始める。結果の分岐は節「工程を始めるインターフェース」の「処理の手順」の表の 1 つで、フェーズに依らない。全候補が `held` なら、得た `HoldItem` の並びで `Env.hold_all` を呼んで待ちを書く。`register` を返した候補が 1 つでもあれば、待ちを書かずに全候補の後で `register` を返す（登録の無い確定仕様化を待ちとして書かない）。`run.py` は `lane` を import せず、`Env` のインターフェースだけを呼ぶ |
 | `Env.hold` | `run.py` | 新設の欄 | `Callable[[Any, str, StageDef, str, Optional[list[str]]], Optional[HoldResult]]`（接続・スプリント・工程・フェーズ・登録。既定は常に None） | フェーズの最初の工程を始める手前で呼ぶ唯一のインターフェース（実装のフェーズも同じ）。None は計画の外で、工程をそのまま始める |
 | `Env.hold_all` | `run.py` | 新設の欄 | `Callable[[Any, str, list[HoldItem]], HoldResult]` | 候補の全部が待つときだけ呼ぶ。レーンでは `lane.hold_phases`。計画の外では呼ばれない（`hold` が None を返すので待ちが起きない） |
+| `spec_leftovers` | `domains/worktree/spec.py` | 新設 | `(main: Git, issues: Iterable[int]) -> list[repo.Worktree]` | メインディレクトリの `git worktree list` から、ブランチが `spec/<番号>-`（`issues` のどれか）で始まる worktree を集める。番号は前方一致で `-` まで見る（`spec/40-` は `spec/4050-` に当たらない） |
+| `spec_verdict` | `domains/worktree/spec.py` | 新設 | `(ahead: bool, dirty: bool, pull: Optional[tuple[str, str]], local_head: str) -> str` | 節「確定仕様化の作業場所」の (1)・(2) の判定。`remove` か止める理由の 1 語を返す純粋な関数。`ahead` は `git merge-base --is-ancestor <ブランチ> <ref>` が偽か。`pull` は Pull Request の `state` と `headRefOid` で、無ければ None。テンプレートの後片付け・再試行の判定・中止の経路がこれだけを使う |
+| `remove_spec` | `domains/worktree/spec.py` | 新設 | `(main: Git, items: list[repo.Worktree], hub: cleanup.PullReader) -> list[cleanup.Outcome]` | 集めた worktree の事実を読み、`spec_verdict` が `remove` のものだけを、既存の `removal`（テスト環境を閉じ、無視したファイルを退避してから `git worktree remove`。`--force` 無し）と `git branch -D` で消す。`items` が空なら GitHub を読まない。止めたものは理由を `Outcome.note` に載せる |
+| `_row_end`・`_row_cancel` | `plan/cli.py` | 変更 | 変えない | `_row_end` は `--outcome cancelled` のとき、`_row_cancel` はいつも、計画の記録を書いたトランザクションを抜けた後に `remove_spec(spec_leftovers(main, row.input["issues"]))` を呼び、結果を `items` に載せる。消せなかったものがあっても中止は `ok` のまま |
 | `HoldResult` | `lane/types.py` | 新設（型） | `enter`・`held: Optional[HoldItem]`・`register: bool`・`review: bool`・`drift: Optional[list[str]]`・`ended: Optional[str]`・`retry: Optional[str]` のどれか 1 つを持つ | `enter` は `row_entered` を書いた（実装なら `drift` を持つ）、`held` は待つ先（書いていない）、`register` は確定仕様化の登録が無い、`review` は変わったファイルの確認待ち、`ended` は行の状態、`retry` は `hold_all` が確かめ直すと待つ先が空いた工程 |
 | `HoldItem` | `lane/types.py` | 新設（型） | `(stage, phase, waiting: list[str], paths: Optional[list[str]], ref, base_sha)` | 待ちを書く前の 1 候補。`ref`・`base_sha` は実装のフェーズの分岐で `begin_implementation` の手順 2 が排他の外で読んだ値（ほかのフェーズは None） |
 | `lane_env` | `gate/answering.py` | 変更 | 変えない | `hold` に `lane.enter_phase`、`hold_all` に `lane.hold_phases`、`peek` に行を DB だけで読む関数、`--drift-reviewed` に `lane.review_drift` をつなぐ。実装のフェーズの Git の部品（`BaseRef` を組む関数と `Git` を作る関数）は、呼ばずに `enter_phase` へ渡す |
@@ -301,6 +322,7 @@ plugins/ndf/
 - `enter_phase`・`hold_phases`: `register` は記録を書かない。候補を調べる `enter_phase` は待ちを書かず、確定仕様化が重なって検証に入れる行は `row_held`・`lane_held` を 1 件も書かない。全候補が待つときだけ 1 件書き、打ち直しても増えない。`hold_phases` の確かめ直しで待つ先が空いた工程は書かずに入り直す。`--spec-paths` で登録して待った行を、`--spec-paths` 無しの `next` で起動し直すと、保存済みの登録で入り、`register` を返さない。待つ間に `--spec-paths` で登録を `a.md` から `b.md` に直すと、新しい `row_held`（`paths: [b.md]`）が書かれる。その行は、`a.md` を占めていた行が出ても起動し直さない。`b.md` を占めていた行が出たときに起動し直して `b.md` で入る（フェーズの並びだけで重複を判定すると古い登録で入って落ちる）。実装のフェーズの分岐の `enter_phase` は外側で `lock_plan` を取らない（`Git.fetch_branch` を差し替えて止めた間に、別の接続の `lanes set` が待たずに通る）
 - `holding`: 実装を始めた後に確定仕様化を待つ行が `holding` である。重なりが解けると `snapshot_of` の `released` に載り、`status` が `held` を出し、`judge` が `HELD` を返す。確定仕様化に入ると 3 つとも外れる
 - 確定仕様化の作業場所: 確定仕様の Pull Request をマージした後・書くことが無かった後のどちらでも、`spec/<番号>-<主題>` の worktree とローカルのブランチが残らない。スカッシュマージ（基のブランチに別のコミットとして入り、ブランチの先頭が基の祖先でない）の後も消える。差し替えた `gh pr view` が `MERGED` と同じ `headRefOid` を返せば、止まらずに消える（`git branch -d` に任せると未マージと読んで止まり落ちる）。`MERGED` でもローカルに Pull Request に無いコミットがあれば消さずに止まる。落ちた後の打ち直しは残ったマージ前のブランチを再利用し、スカッシュマージ済みのブランチは作り直す。push していないコミットを持つブランチを再利用し、worker が何も変えなかったとする。その場合は、`changes-check` が差分無しと読んでも消さずに止まる（差分だけで (2) と決めるとコミットを消して落ちる）
+- 中止された行の作業場所: 確定仕様化の途中（worktree を作った後、Pull Request を作る前）で `lanes row end --outcome cancelled` か `lanes row cancel` を打つと、コミットを足していない `spec/<番号>-<主題>` の worktree とローカルのブランチが残らない。マージ済みの Pull Request のブランチ（スカッシュマージを含む）も消える。push していないコミット・開いた Pull Request・未コミットの変更があるものは消さず、理由が `items` に載り、中止は `ok` で終わる（中止の経路を足さないと、どれも残り続けて落ちる）。別の行の課題の番号のブランチ（`spec/40-` に対する `spec/4050-…`）は消さない。確定仕様化の worktree が無い行の中止では、差し替えた GitHub の読み手が 1 回も呼ばれない
 
 ## 実装の待ちの判定と記録（`rules`・`lane`）
 
