@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 
 import git_sandbox
@@ -55,13 +54,21 @@ REQ = """# 要求
 
 ## 対象範囲
 
-`lib/req_only.py` と `src/app.py` を使う。
+`lib/req_only.py` と `src/app.py` を使い、[置き場から解くリンク](../lib/req_link.py) と [根の外](../../outside.py) を指す。
 
 ## 受け入れ条件
 
 - [ ] 動く
 """
-FILES = ["src/app.py", "tests/test_app.py", "conf/app.toml", "lib/extra.py", "lib/req_only.py", "issues/issue-7-design.md"]
+FILES = [
+    "src/app.py",
+    "tests/test_app.py",
+    "conf/app.toml",
+    "lib/extra.py",
+    "lib/req_only.py",
+    "lib/req_link.py",
+    "issues/issue-7-design.md",
+]
 
 
 def _doc(text: str = REQ, number: int = 7) -> rd.Doc:
@@ -78,7 +85,9 @@ def test_issue_materials_reads_kind_and_interface_from_the_requirements(tmp_path
     assert got["kind"] == "機能追加"
     assert got["public_interface"] == {"value": "変わる", "cell": "変わる（引数を足す）"}
     paths = {f["path"]: f for f in got["files"]}
-    assert set(paths) == {"src/app.py", "conf/app.toml", "src/new_mod.py", "lib/req_only.py", "lib/extra.py"}
+    # 要求仕様書のリンク先は要求仕様書の置き場（issues/）から解き、根の外を指すリンクは拾わない
+    assert set(paths) == {"src/app.py", "conf/app.toml", "src/new_mod.py", "lib/req_only.py", "lib/req_link.py", "lib/extra.py"}
+    assert (paths["lib/req_link.py"]["source"], paths["lib/req_link.py"]["exists"]) == ("要求仕様書", True)
     assert paths["src/app.py"]["tests"] == ["tests/test_app.py"]
     assert (paths["src/app.py"]["source"], paths["src/app.py"]["section"]) == ("本文", "対象範囲")
     assert (paths["lib/req_only.py"]["source"], paths["lib/req_only.py"]["section"]) == ("要求仕様書", "対象範囲")
@@ -127,7 +136,10 @@ def test_gather_puts_unreadable_issues_in_gaps(tmp_path):
 
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """リモート追跡ブランチと設定を持ち、作業場所に #7 の要求仕様書を置いたリポジトリ。"""
+    """リモート追跡ブランチと設定を持ち、作業場所に #7 の要求仕様書を置いた浅い clone と同じ印のリポジトリ（HEAD は起点と同じ）。
+
+    設定は作業ツリーの根から読むことを確かめる。
+    """
     git_sandbox.isolate_git(tmp_path, monkeypatch)
     root = tmp_path / "repo"
     root.mkdir()
@@ -140,8 +152,15 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     git_sandbox.sh(root, "update-ref", "refs/remotes/origin/main", "HEAD")
     (root / "issues").mkdir()
     (root / "issues" / "issue-7-requirements.md").write_text(REQ, encoding="utf-8")
-    monkeypatch.setattr(cli.branch_strategy, "load", lambda _root: _Strategy())
-    monkeypatch.setattr(cli, "_body_reader", lambda _repo: lambda n: BODY)
+    # 浅い clone の印（`git rev-parse --is-shallow-repository` が true を返す）。git を起動せずに置く
+    (root / ".git" / "shallow").write_text((root / ".git" / "refs" / "heads" / "main").read_text(encoding="utf-8"), encoding="utf-8")
+
+    def load(at: Path) -> _Strategy:
+        assert at.resolve() == root.resolve()
+        return _Strategy()
+
+    monkeypatch.setattr(cli.branch_strategy, "load", load)
+    monkeypatch.setattr(cli, "_body_reader", lambda name: lambda n: BODY if name == "o/r" else pytest.fail(name))
     return root
 
 
@@ -153,8 +172,9 @@ class _Strategy:
 
 
 def test_main_reads_the_requirements_and_writes_the_draft(repo, tmp_path, capsys, last_result):
+    """作業ツリーの中のディレクトリから打っても根から読み、要求仕様書の無い #8 は浅い履歴でも起点と HEAD が同じなら止まらない。"""
     out = tmp_path / "draft.json"
-    assert cli.main(["--issue", "7", "8", "--root", str(repo), "--out", str(out)]) == 0
+    assert cli.main(["--issue", "7", "8", "--root", str(repo / "src"), "--out", str(out)]) == 0
     got = last_result(capsys.readouterr().out)
     assert got["metrics"] == {"issues": 2, "gaps": 0, "out": str(out)}
     # #7 は要求仕様書から、要求仕様書の無い #8 は `記載なし`（本文の種類と影響は使わない）
@@ -166,29 +186,55 @@ def test_main_reads_the_requirements_and_writes_the_draft(repo, tmp_path, capsys
 
 
 def test_main_stops_when_the_requirements_lack_the_origin_url(repo, capsys, last_result):
-    (repo / "issues" / "issue-7-requirements.md").write_text(REQ.replace("元の Issue: https://github.com/o/r/issues/7\n", ""), encoding="utf-8")
+    (repo / "issues" / "issue-7-requirements.md").write_text(
+        REQ.replace("元の Issue: https://github.com/o/r/issues/7\n", ""), encoding="utf-8"
+    )
     assert cli.main(["--issue", "7", "--root", str(repo)]) != 0
     assert last_result(capsys.readouterr().out)["cause"]["kind"] == "check_failed"
 
 
-def test_main_stops_without_the_base_branch(repo, monkeypatch, capsys, last_result):
+class _FakeGit:
+    """git を起動しない `Git` の代わり。根・追跡されたファイル・リモートを決まった値で返す。"""
+
+    def __init__(self, cwd: Path) -> None:
+        self.cwd = cwd
+
+    def toplevel(self) -> Path:
+        return self.cwd
+
+    def run(self, *args: str) -> str:
+        assert args == ("ls-files",)
+        return "src/app.py\n"
+
+    def main_and_remote(self) -> tuple[Path, str]:
+        return self.cwd, "origin"
+
+    def remote_repo(self, remote: str) -> str:
+        return "o/r"
+
+
+def test_main_stops_without_the_base_branch(tmp_path, monkeypatch, capsys, last_result):
     def missing(_root):
         raise cli.branch_strategy.StrategyError("設定が無い")
 
+    monkeypatch.setattr(cli.git, "Git", _FakeGit)
     monkeypatch.setattr(cli.branch_strategy, "load", missing)
-    assert cli.main(["--issue", "7", "--root", str(repo)]) == 3
+    assert cli.main(["--issue", "7", "--root", str(tmp_path)]) == 3
     assert last_result(capsys.readouterr().out)["cause"]["kind"] == "precondition"
 
 
-def test_main_reports_gaps_as_incomplete(repo, monkeypatch, capsys, last_result):
-    def reader(_repo):
+def test_main_reports_gaps_as_incomplete(tmp_path, monkeypatch, capsys, last_result):
+    def reader(_name):
         def body_of(n: int) -> str:
             raise ValueError("届かない")
 
         return body_of
 
+    monkeypatch.setattr(cli.git, "Git", _FakeGit)
+    monkeypatch.setattr(cli.branch_strategy, "load", lambda _root: _Strategy())
+    monkeypatch.setattr(cli.requirements_docs, "lookup", lambda numbers, **_place: rd.Lookup({}, tuple(numbers)))
     monkeypatch.setattr(cli, "_body_reader", reader)
-    assert cli.main(["--issue", "7", "--root", str(repo)]) == 6
+    assert cli.main(["--issue", "7", "--root", str(tmp_path)]) == 6
     got = last_result(capsys.readouterr().out)
     assert got["cause"]["kind"] == "incomplete"
     assert got["gaps"][0]["name"] == "#7"
@@ -234,4 +280,4 @@ def _impact(*rows: str, after: str = "") -> str:
 )
 def test_public_interface_reads_the_impact_table(body, expected):
     """現状固定（I-026）: 「影響」のセクションの表の `公開インタフェース` の行の読み方。"""
-    assert collect.public_interface(body) == expected
+    assert collect.public_interface(collect.parse(body)) == expected

@@ -3,11 +3,13 @@
 課題ごとに、種類・公開インタフェースの変更の有無（要求仕様書の「影響」の表）・触るファイルの候補・候補ごとのテストのファイルを
 組む。種類と公開インタフェースは要求仕様書だけから読み、要求仕様書が無ければ `記載なし` にする（報告の本文は読まない）。
 候補は報告の本文と要求仕様書の両方から拾う。判定表の行は選ばない（行を選ぶのは conductor）。候補は code span とリンク先からだけ取り、取れなければ候補 0 件と
-出す（推して埋めない）。Markdown は markdown-it-py で読み、コードの囲みの中は読まない。
+出す（推して埋めない）。要求仕様書のリンク先は要求仕様書の置き場から解き、リポジトリの根からのパスにする。Markdown は
+markdown-it-py で 1 本につき 1 回だけ読み、コードの囲みの中は読まない。
 """
 
 from __future__ import annotations
 
+import posixpath
 import re
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path, PurePosixPath
@@ -22,6 +24,8 @@ from ndf.core.requirements_decide import Doc
 from ndf.domains.relay import signals
 
 LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?$")
+# リンク先の書き出しの URI スキーム（`mailto:` など。ファイルのパスではない）
+URI_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 TEST_FORMS = ("test_{}.", "{}_test.", "{}.test.", "{}.spec.")
 # 設計文書の保存先（課題の番号ごと）と、触るファイルを持つセクション
 DESIGN_FILE = re.compile(r"^issues/issue-(\d+)-design[^/]*\.md$")
@@ -48,6 +52,14 @@ class Table(NamedTuple):
     rows: list[list[str]]
 
 
+class Parsed(NamedTuple):
+    """1 回読んだ Markdown。候補・種類・公開インタフェースの読み取りで共有する。"""
+
+    text: str
+    tokens: list[Token]
+    heads: list[Head]
+
+
 class Gathered(NamedTuple):
     """読めた課題の材料（`items`）と、読めなかった課題（`gaps`）。"""
 
@@ -57,6 +69,11 @@ class Gathered(NamedTuple):
 
 def _tokens(body: str) -> list[Token]:
     return MarkdownIt("commonmark").enable("table").parse(body)
+
+
+def parse(text: str) -> Parsed:
+    tokens = _tokens(text)
+    return Parsed(text, tokens, _heads(tokens))
 
 
 def _line(tok: Token) -> int:
@@ -80,18 +97,18 @@ def _section_of(heads: list[Head], line: int) -> str:
     return next((h.title for h in reversed(heads) if h.line <= line), "")
 
 
-def _inline_refs(tokens: list[Token]) -> list[tuple[int, str]]:
-    """インラインの code span の中身とリンク先を (行, 文字列) で並べる。"""
-    found: list[tuple[int, str]] = []
+def _inline_refs(tokens: list[Token]) -> list[tuple[int, str, bool]]:
+    """インラインの code span の中身とリンク先を (行, 文字列, リンクか) で並べる。"""
+    found: list[tuple[int, str, bool]] = []
     for tok in tokens:
         if tok.type != "inline" or tok.children is None:
             continue
         for child in tok.children:
             if child.type == "code_inline":
-                found.append((_line(tok), child.content))
+                found.append((_line(tok), child.content, False))
             elif child.type == "link_open":
                 href = str(child.attrGet("href"))
-                found.append((_line(tok), href.split("#", 1)[0] if href.split("#", 1)[0] else href))
+                found.append((_line(tok), href.split("#", 1)[0] if href.split("#", 1)[0] else href, True))
     return found
 
 
@@ -112,24 +129,41 @@ def _tables(tokens: list[Token]) -> list[Table]:
     return tables
 
 
-def _section_tables(tokens: list[Token], title: str) -> list[Table]:
+def _section_tables(doc: Parsed, title: str) -> list[Table]:
     """見出しが `title` のセクションの行の範囲に始まる表（出てくる順）。セクションが無ければ空。"""
-    span = _section(_heads(tokens), title)
+    span = _section(doc.heads, title)
     if span is None:
         return []
-    return [table for table in _tables(tokens) if span[0] <= table.line < span[1]]
+    return [table for table in _tables(doc.tokens) if span[0] <= table.line < span[1]]
 
 
-def raw_candidates(body: str) -> list[tuple[str, str]]:
-    """本文の code span の中身とリンク先を整えて (パス, セクションの見出し) で返す（出てくる順）。"""
-    tokens = _tokens(body)
-    heads = _heads(tokens)
+def _from_folder(href: str, folder: str) -> Optional[str]:
+    """`folder` に置いた文書のリンク先を、リポジトリの根からのパスにする。根の外・URI スキームは None。`/` で始まれば根から。"""
+    if URI_SCHEME.match(href):
+        return None
+    if href.startswith("/"):
+        return href.lstrip("/") or None
+    joined = posixpath.normpath(posixpath.join(folder, href))
+    if joined in (".", "..") or joined.startswith("../"):
+        return None
+    return joined + "/" if href.endswith("/") else joined
+
+
+def raw_candidates(doc: Parsed, folder: str = "") -> list[tuple[str, str]]:
+    """文書の code span の中身とリンク先を整えて (パス, セクションの見出し) で返す（出てくる順）。
+
+    `folder` は文書を置いたディレクトリ（リポジトリの根からのパス）で、渡すとリンク先をそこから解く。code span は根からのパスとして読む。
+    """
     out: list[tuple[str, str]] = []
-    for line, text in sorted(_inline_refs(tokens), key=lambda t: t[0]):
-        s = LINE_SUFFIX.sub("", text.strip().removeprefix("./"))
+    for line, text, link in sorted(_inline_refs(doc.tokens), key=lambda t: t[0]):
+        s: Optional[str] = LINE_SUFFIX.sub("", text.strip().removeprefix("./"))
         if not s or any(ch.isspace() for ch in s) or s[0] in "-$#" or "://" in s:
             continue
-        out.append((s, _section_of(heads, line)))
+        if link and folder:
+            s = _from_folder(s, folder)
+            if s is None:
+                continue
+        out.append((s, _section_of(doc.heads, line)))
     return out
 
 
@@ -161,12 +195,12 @@ def tests_of(path: str, files: list[str], fileset: set[str]) -> list[str]:
     return [f for f in files if PurePosixPath(f).name.startswith(names) and f != path]
 
 
-def issue_kind(body: str) -> Optional[str]:
-    """本文の「種類」のセクションの最初の空でない行。セクションが無ければ None。"""
-    span = _section(_heads(_tokens(body)), KIND_HEADING)
+def issue_kind(doc: Parsed) -> Optional[str]:
+    """文書の「種類」のセクションの最初の空でない行。セクションが無ければ None。"""
+    span = _section(doc.heads, KIND_HEADING)
     if span is None:
         return None
-    lines = body.splitlines()[span[0] : span[1]]
+    lines = doc.text.splitlines()[span[0] : span[1]]
     return next((x.strip() for x in lines if x.strip()), None)
 
 
@@ -180,27 +214,30 @@ def _interface_value(cell: str) -> dict[str, str]:
     return {"value": next((v for v in INTERFACE_VALUES if cell.startswith(v)), NOT_STATED), "cell": cell}
 
 
-def public_interface(body: str) -> dict[str, str]:
-    """本文の「影響」の表の `公開インタフェース` の行の 2 列目。無ければ `記載なし`。"""
-    for table in _section_tables(_tokens(body), IMPACT_HEADING):
+def public_interface(doc: Parsed) -> dict[str, str]:
+    """文書の「影響」の表の `公開インタフェース` の行の 2 列目。無ければ `記載なし`。"""
+    for table in _section_tables(doc, IMPACT_HEADING):
         cell = _interface_cell(table.rows)
         if cell is not None:
             return _interface_value(cell)
     return {"value": NOT_STATED, "cell": ""}
 
 
-def issue_materials(
-    number: int, body: str, files: list[str], designs: list[tuple[str, list[str]]], doc: Optional[Doc]
-) -> dict[str, Any]:
+def issue_materials(number: int, body: str, files: list[str], designs: list[tuple[str, list[str]]], doc: Optional[Doc]) -> dict[str, Any]:
     """1 つの課題の材料。`designs` は (設計文書のパス, その課題の「触るファイル」) の並び、`doc` はその課題の要求仕様書。
 
     種類と公開インタフェースは `doc` から読み、`doc` が無ければ両方 `記載なし`。候補は本文 → 要求仕様書 → 設計の順に拾う。
+    要求仕様書は 1 回だけ読み、候補・種類・公開インタフェースで共有する。要求仕様書のリンク先はその置き場から解く。
     """
     fileset = set(files)
     seen: dict[str, dict[str, Any]] = {}
-    texts = [(body, "本文")] + ([(doc.body, "要求仕様書")] if doc is not None else [])
-    for text, source in texts:
-        for path, section in raw_candidates(text):
+    texts = [(parse(body), "", "本文")]
+    req: Optional[Parsed] = None
+    if doc is not None:
+        req = parse(doc.body)
+        texts.append((req, posixpath.dirname(doc.path), "要求仕様書"))
+    for text, folder, source in texts:
+        for path, section in raw_candidates(text, folder):
             if path in seen:
                 continue
             exists = exists_in(path, files, fileset)
@@ -211,15 +248,15 @@ def issue_materials(
             if path not in seen:
                 seen[path] = {"path": path, "exists": exists_in(path, files, fileset), "source": "設計", "section": design}
     out = [{**f, "tests": tests_of(f["path"], files, fileset) if f["exists"] else []} for f in seen.values()]
-    kind = issue_kind(doc.body) if doc is not None else NOT_STATED
-    interface = public_interface(doc.body) if doc is not None else {"value": NOT_STATED, "cell": ""}
+    kind = issue_kind(req) if req is not None else NOT_STATED
+    interface = public_interface(req) if req is not None else {"value": NOT_STATED, "cell": ""}
     return {"number": number, "kind": kind, "public_interface": interface, "files": out, "files_found": len(out)}
 
 
 def design_rows(text: str, number: int) -> list[str]:
     """設計文書の「設計の結果」の表から、課題 `number` の行の触るファイル（バッククォートで囲んだパス）を読む。"""
     found: list[str] = []
-    for table in _section_tables(_tokens(text), RESULTS_HEADING):
+    for table in _section_tables(parse(text), RESULTS_HEADING):
         for row in table.rows[1:]:
             hit = ISSUE_CELL.match(row[0].strip()) if row else None
             if hit is not None and int(hit.group(1)) == number and len(row) >= 4:
@@ -241,9 +278,7 @@ def design_files(root: Path, number: int, files: Iterable[str]) -> list[tuple[st
     return out
 
 
-def gather(
-    root: Path, numbers: list[int], files: list[str], body_of: Callable[[int], str], docs: Mapping[int, Doc]
-) -> Gathered:
+def gather(root: Path, numbers: list[int], files: list[str], body_of: Callable[[int], str], docs: Mapping[int, Doc]) -> Gathered:
     """課題ごとの材料と、本文を読めなかった課題を返す。`body_of` は本文を返し、読めなければ `OSError`・`ValueError`。
 
     `docs` は番号ごとの要求仕様書で、無い番号は要求仕様書なしとして扱う。

@@ -320,13 +320,15 @@ def branch_deleted_reading(
     `also`・`after` の失敗で照会全体が止まる。2 つ目の値は、その `cat-file` で読んだ指定ごとの（種類・中身）で、`also`・`after`
     の指定と履歴の本文を含む（呼び出し元は、履歴の本文と同じ id の本文を読み直さずに使える）。同じ指定は 1 回だけ読む。
     git を読めない・履歴が浅いときは `RequirementsError("precondition")`。`also`・`after` が送る `RequirementsError` はそのまま通す。
+    HEAD が `base` と同じコミットなら削除を探す範囲は空なので、履歴を読まず、浅い履歴でも止まらない（`also` の指定だけを読む）。
     """
     try:
         shallow, objects, head = git.history_start()
-        if shallow:
+        same = head == base
+        if shallow and not same:
             raise RequirementsError("precondition", "履歴が浅いので消えた要求仕様書を探せない。`git fetch --unshallow` の後で打ち直す")
         with git.isolated(objects, len(head)) as local, local.object_reader() as reader:
-            log = local.name_status_log([head], [base])
+            log = [] if same else local.name_status_log([head], [base])
             # 照会の番号のパスだけを 1 回で絞り、削除の記録の有無と最終版の選択の両方に使う。`Touch` は絞った変更だけに作る
             wanted = _paths(numbers)
             files = _within(((commit, f) for commit, _, changed in log for f in changed), wanted, lambda item: item[1][1])

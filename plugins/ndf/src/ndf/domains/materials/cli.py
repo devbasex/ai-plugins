@@ -7,7 +7,9 @@
 選ばない。`--out` を渡すと、判定の根拠のファイルの下書き（row・mode・condition が空）を書く。conductor が埋めて
 `ndf loop sprint` に渡す。結果は 1 行の結果 JSON（形は contracts/schemas/io/materials.result.schema.json）。
 
-終了コード: 0 = 集めた / 6 = 本文を読めない課題がある（種類 `incomplete`。`gaps` に課題と理由）/ 3 = 追跡されたファイルの
+`--root` は作業場所の中ならどこでもよく、設定・追跡されたファイル・要求仕様書は Git の作業ツリーの根から読む。
+
+終了コード: 0 = 集めた / 6 = 本文を読めない課題がある（種類 `incomplete`。`gaps` に課題と理由）/ 3 = 作業ツリーの根・追跡されたファイルの
 一覧・リモート・ベースブランチ（設定のスプリントの PR のマージ先）を読めない、要求仕様書を安全に読めない / 要求仕様書の
 元の Issue の URL が欠ける・検査に通らない（要求仕様書の読み出しと同じ種類）/ 1 = 下書きを書けない。使い方の誤りはサブコマンドの表が `invalid`（2）で返す。
 """
@@ -30,27 +32,28 @@ TOOL = cli.tool_of(__name__)
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog=f"ndf {TOOL}", description="課題の本文と設計文書から、モードの判定の材料を集める")
     p.add_argument("--issue", type=int, nargs="+", required=True, help="課題の番号（1 つ以上）")
-    p.add_argument("--root", default=".", help="リポジトリの作業場所")
+    p.add_argument("--root", default=".", help="リポジトリの作業場所（中のディレクトリでもよい）")
     p.add_argument("--out", help="判定の根拠のファイルの下書きを書く先")
     return p
 
 
-def _body_reader(repo: git.Git):
+def _body_reader(name: str):
+    """`name`（`<所有者>/<リポジトリ>`。要求仕様書の読み出しで解いたもの）の Issue の本文を返す関数。"""
     hub: list[github.GitHub] = []
 
     def body_of(number: int) -> str:
         try:
             if not hub:
-                hub.append(github.GitHub(repo.remote_repo(), github.client()))
+                hub.append(github.GitHub(name, github.client()))
             return hub[0].issue_body(number).body
-        except (github.GitHubError, git.GitError) as exc:
+        except github.GitHubError as exc:
             raise ValueError(str(exc)) from exc
 
     return body_of
 
 
-def _requirements_by_issue(root: Path, repo: git.Git, numbers: list[int]) -> dict[int, Doc]:
-    """番号ごとの要求仕様書を 1 回の読み出しで引く。見つからない番号は返さない（要求仕様書なしとして扱う）。"""
+def _requirements_by_issue(root: Path, repo: git.Git, numbers: list[int]) -> tuple[str, dict[int, Doc]]:
+    """リモートの `<所有者>/<リポジトリ>` と、番号ごとの要求仕様書を 1 回の読み出しで引く。見つからない番号は返さない（要求仕様書なしとして扱う）。"""
     try:
         base = branch_strategy.load(root).pr_target("sprint")
     except branch_strategy.StrategyError as exc:
@@ -60,22 +63,25 @@ def _requirements_by_issue(root: Path, repo: git.Git, numbers: list[int]) -> dic
         name = repo.remote_repo(remote)
     except git.GitError as exc:
         raise RequirementsError("precondition", f"リモートを読めない: {exc}") from None
-    return requirements_docs.lookup(numbers, root=root, git=repo, repo=name, base=base, remote=remote).docs
+    return name, requirements_docs.lookup(numbers, root=root, git=repo, repo=name, base=base, remote=remote).docs
 
 
 def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
-    root = Path(args.root).resolve()
+    try:
+        root = git.Git(Path(args.root).resolve()).toplevel()
+    except git.GitError as exc:
+        return result.emit(result.stopped(TOOL, "precondition", f"作業ツリーの根を求められない: {exc}"))
     repo = git.Git(root)
     try:
         files = repo.run("ls-files").splitlines()
     except git.GitError as exc:
         return result.emit(result.stopped(TOOL, "precondition", f"追跡されたファイルの一覧を読めない: {exc}"))
     try:
-        docs = _requirements_by_issue(root, repo, args.issue)
+        name, docs = _requirements_by_issue(root, repo, args.issue)
     except RequirementsError as exc:
         return result.emit(result.stopped(TOOL, exc.cause, exc.detail))
-    found = collect.gather(root, args.issue, files, _body_reader(repo), docs)
+    found = collect.gather(root, args.issue, files, _body_reader(name), docs)
     metrics: dict[str, object] = {"issues": len(found.items), "gaps": len(found.gaps)}
     if found.gaps:
         detail = f"{len(found.gaps)} 件の課題の本文を読めない"
