@@ -4096,6 +4096,14 @@
       "pending_source": "issues/issue-4850-design.md"
     },
     {
+      "term": "予備延長枠",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review の 1 つの実行で、延長のラウンドを --max-rounds の数だけ回し終えた後も critical と同じに扱う項目が残るときに回せる、追加のラウンドの数。大きさは --max-rounds の半分を切り上げた数（既定の上限 3 と 4 で 2）で、そのラウンドは kind の値 reserve で記録する。使い切るまでは critical を人へ戻さない",
+      "source": "",
+      "pending_source": "issues/issue-4850-design.md",
+      "code": "reserve"
+    },
+    {
       "term": "AI の実行量",
       "context": "ndf-estimate",
       "meaning": "作業の調査・設計・実装・検証・修正で、AI エージェントが動いた時間の合計。並列に動いた分は足す（A）",

@@ -21,7 +21,7 @@
 | `round_tests.py` *、`contracts/limits/test-run.test.json`、`contracts/limits/cross-review.test-fix-attempts.json` * | 関連するテストを選んで実行する部品 | 4 |
 | `drive.py`、`finish_decide.py`、`fixer.py`、`criteria_decide.py`、`scope_decide.py`、`report_decide.py`、`contracts/data/review-criteria.json`、`contracts/schemas/io/cross-review.result.schema.json` | ラウンドにテストとその修正を組み込み、`test_failed` で終える | 5 |
 | `round_ci.py` *、`cli.py`、`drive.py`、`fixer.py`、`criteria_decide.py`、`contracts/data/review-criteria.json` | ラウンドの始めの CI の失敗の読み取り | 6 |
-| `rounds_decide.py` *、`drive.py` | 実行の通し番号・枠・延長・再開 | 7 |
+| `rounds_decide.py` *、`drive.py` | 実行の通し番号・枠・延長・予備延長・再開 | 7 |
 | `drive.py`、`rounds_decide.py`、`finish_decide.py`、`fixer.py`、`criteria_decide.py`、`scope_decide.py`、`round_scope.py`、`report_decide.py`、`cli.py`、`contracts/data/review-criteria.json`、`contracts/schemas/io/cross-review.result.schema.json` | 責了（`signed_off`）と、その記録 | 8 |
 | `store.py`、`rounds_decide.py`、`cli.py`、`contracts/limits/cross-review.state-keep-days.json` * | 11.0.54 までの状態の移行と、古い保存先の掃除 | 9 |
 | `plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/src/ndf/core/route/launch_scripts.py` | 差分のレビューのステップと `--state-dir` を外す | 10 |
@@ -85,7 +85,7 @@
 ### Task 7: 実行の通し番号と枠で、実行し直しを続きのラウンドから回す
 
 - **対象ファイル:** `rounds_decide.py`（新設）、`drive.py`、テスト `test_crossreview_rounds.py`（新設）・`test_crossreview_max_rounds.py`・`test_crossreview_resume.py`・`test_crossreview_scope.py`
-- **変更内容:** `rounds_decide` の `plan`・`next_slot`・`critical_like`・`pre_fix`・`ending`・`tests_resume` を作り、`drive` の `drive`・`_start`・`_drive_rounds`・`_round`・`_round_record`・`_save`・`_keeping`・`_ingest_pending` を通し番号と枠で回す形にする（決定 2・4）。終わった実行の後は 1 ラウンド、途中で止まった実行の後は同じ実行の枠の残り、critical が残る間は延長のラウンドを回す
+- **変更内容:** `rounds_decide` の `plan`・`next_slot`・`critical_like`・`pre_fix`・`ending`・`tests_resume` を作り、`drive` の `drive`・`_start`・`_drive_rounds`・`_round`・`_round_record`・`_save`・`_keeping`・`_ingest_pending` を通し番号と枠で回す形にする（決定 2・4）。終わった実行の後は 1 ラウンド、途中で止まった実行の後は同じ実行の枠の残り、critical が残る間は延長のラウンドを回し、延長の枠を使い切った後は予備延長枠（`--max-rounds` の半分を切り上げた数）の予備延長のラウンド（`kind: reserve`）を回す。予備延長枠も使い切ったときだけ、修正担当を起動せずに critical を人へ戻す
 - **満たす受け入れ条件:** 1・2・3・4・9。不変条件 I2
 - **進め方:** 失敗するテスト（`rounds_decide` は判定の表どおりに単体テストで縛る）→ 通す最小実装 → 整理
 

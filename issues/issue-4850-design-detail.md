@@ -251,39 +251,41 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | `plan` | `rounds_decide.py` | 新設 | `(rounds: Sequence[Mapping[str, Any]], pending: Optional[Mapping[str, Any]], max_rounds: int, reusable: bool) -> RunPlan` | 設計文書「実行の通し番号と枠」の表を上から当て、起動の扱い・通し番号・枠の消費を返す |
 | `next_slot` | `rounds_decide.py` | 新設 | `(plan: RunPlan, done: Sequence[Mapping[str, Any]], number: int, extend: bool) -> Optional[Slot]` | 同じ実行の記録済みのラウンドから、次のラウンドの番号・`kind`・`last` を決める。枠が残らなければ None |
 | `critical_like` | `rounds_decide.py` | 新設 | `(open_: Sequence[Mapping[str, Any]], handed: Sequence[Any]) -> bool` | 決定 3 の「critical と同じに扱う項目」が 1 つでもあるかを返す |
-| `pre_fix` | `rounds_decide.py` | 新設 | `(slot: Slot, extension_left: int, critical: bool, needs_fix: bool) -> PreFix` | 設計文書「処理の流れ」の修正の前の判定 1〜3 を返す |
+| `pre_fix` | `rounds_decide.py` | 新設 | `(slot: Slot, extension_left: int, reserve_left: int, critical: bool, needs_fix: bool) -> PreFix` | 設計文書「処理の流れ」の修正の前の判定 1〜3 を返す |
 | `ending` | `rounds_decide.py` | 新設 | `(slot: Slot, pre: PreFix, critical: bool, fixed: bool, tests: str, self_review: bool) -> Optional[str]` | 「最後のラウンドと責了」の表で、ラウンドの終わり方（`finish_decide` の FINALS）か、次へ進むなら None を返す |
 | `tests_resume` | `rounds_decide.py` | 新設 | `(last: Mapping[str, Any], head: str, same_conditions: bool) -> bool` | 決定 6 の「`not_run` の再開」の表で、止まったラウンドのテストから始めるかを返す |
 | `normalize_legacy` | `rounds_decide.py` | 新設 | `(rounds: list[dict[str, Any]], pending: Optional[dict[str, Any]], max_rounds: int) -> None` | 決定 13 の「正規化」の表で、移したラウンドと判定待ちの記録に `run`・`kind`・`last` を書く |
 
 - `plan`
   - 事前条件: `rounds` は `store.progress_broken` を通った並び。`reusable` は `drive._reusable` の結果
-  - 事後条件: `RunPlan.normal` は通常の枠（通し番号 1 は `max_rounds`、ほかは 1）、`normal_used`・`extension_used`・`retry_used` は同じ `run` の記録済みのラウンドの `kind` ごとの数。枠は記録から数え直すので、再開で戻らない
+  - 事後条件: `RunPlan.normal` は通常の枠（通し番号 1 は `max_rounds`、ほかは 1）、`RunPlan.reserve` は予備延長枠の大きさ（`(max_rounds + 1) // 2`。`max_rounds` の半分を切り上げた数で、3 と 4 で 2）。`normal_used`・`extension_used`・`reserve_used`・`retry_used` は同じ `run` の記録済みのラウンドの `kind` ごとの数。枠は記録から数え直すので、再開で戻らない
 - `pre_fix`
-  - 事前条件: `extension_left` は、この修正を相手役が読む延長のラウンドを、今のラウンドの後にあといくつ回せるかの数。呼び出し元の `drive._drive_rounds` が `max_rounds - extension_used` から、`slot.kind` が `extension` なら 1 を引いて渡す（今のラウンドはまだ `rounds[]` に記録されておらず、`extension_used` に入っていないため。設計文書「実行の通し番号と枠」）。`normal`・`retry` のラウンドでは引かない
-  - 事後条件: `slot.last` が真で `critical` が真なら、`extension_left` が 0 のとき `STOP`、1 以上のとき `FIX`
+  - 事前条件: `extension_left` は、この修正を相手役が読む延長のラウンドを、今のラウンドの後にあといくつ回せるかの数。呼び出し元の `drive._drive_rounds` が `max_rounds - extension_used` から、`slot.kind` が `extension` なら 1 を引いて渡す（今のラウンドはまだ `rounds[]` に記録されておらず、`extension_used` に入っていないため。設計文書「実行の通し番号と枠」）。`reserve_left` は、同じく予備延長のラウンドの数で、`RunPlan.reserve - reserve_used` から、`slot.kind` が `reserve` なら 1 を引いて渡す。`normal`・`retry` のラウンドではどちらも引かない
+  - 事後条件: `slot.last` が真で `critical` が真なら、`extension_left` と `reserve_left` がどちらも 0 のときだけ `STOP`、どちらかが 1 以上のとき `FIX`。延長の枠を使い切っただけ（`extension_left` が 0 で `reserve_left` が 1 以上）では `STOP` にしない
 - `next_slot`
   - 事後条件: 条件ごとに次の値を返す
 
     | 条件 | 返す値 |
     | --- | --- |
     | 通常の枠が残っている | `kind: normal`。`last` は残りが 1 のときだけ真 |
-    | `extend` が真（前のラウンドが critical で延長へ進む） | `kind: extension`・`last: True` |
+    | `extend` が真（前のラウンドが critical で延長へ進む）で、延長の枠が残っている | `kind: extension`・`last: True` |
+    | `extend` が真で、延長の枠を使い切り、予備延長枠が残っている | `kind: reserve`・`last: True` |
     | 通常の枠が 0 で、再開の起動であり、`retry_used` が 0 | `kind: retry`・`last: True` |
-    | 止まったラウンドが延長のラウンドで、延長の枠が残っている | `kind: extension` |
+    | 止まったラウンドが延長か予備延長のラウンドで、延長の枠が残っている | `kind: extension` |
+    | 止まったラウンドが延長か予備延長のラウンドで、延長の枠を使い切り、予備延長枠が残っている | `kind: reserve` |
 
 - `ending`
   - 事後条件: 次のとおり（上から順に当てる）
     - どのラウンドでも、テストが `failed` のままなら、下の 2 つより先に `test_failed`
     - 最後でないラウンド: 修正かテストの修正が入れば None（`changes_required` のまま次へ）、入らずテストが通れば `converged`
-    - 最後のラウンド: `PreFix.STOP` なら `max_rounds`。critical で修正が入れば None（延長へ）。critical でなく、修正が入りテストが通り、自己レビューがあれば `signed_off`、自己レビューが無ければ `errored`。修正が入らずテストが通れば `converged`
+    - 最後のラウンド: `PreFix.STOP` なら `max_rounds`。critical で修正が入れば None（延長か予備延長へ）。critical でなく、修正が入りテストが通り、自己レビューがあれば `signed_off`、自己レビューが無ければ `errored`。修正が入らずテストが通れば `converged`
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `plan` | 判定待ちの記録が `run`・`kind` を持たない | 正規化の漏れ（実装の誤り） | 記録のキーの確かめ | 止める（`ValueError` を送る） | `drive` が `precondition` に変える | 状態は変えない |
-| `next_slot` | 延長へ進むのに延長の枠が 0 | `pre_fix` を通さずに修正担当を起動した（実装の誤り） | 枠の数の確かめ | 止める（`ValueError`） | 同上 | 同上 |
+| `next_slot` | 延長へ進むのに延長の枠も予備延長枠も 0 | `pre_fix` を通さずに修正担当を起動した（実装の誤り） | 枠の数の確かめ | 止める（`ValueError`） | 同上 | 同上 |
 | `ending` | 自己レビューが無いのに責了の条件に当たる | 修正担当が `self_review` を書かなかった | 引数 `self_review` | 呼び出し元へ返す（`errored`） | `status: stopped`・`work_stopped`（今の `errored` と同じ） | 次の起動は同じ実行の再開 |
 
 ### 処理の手順
@@ -296,8 +298,8 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | `pre_fix` | `critical` が偽で `needs_fix` も偽 | `PreFix.TEST`（修正担当を起動しない） |
 | `ending` | 修正の前の判定が `TEST` で、テストの修正が入った | 修正の入ったラウンドとして扱う（収束にしない） |
 
-- 繰り返しの終わる条件: `drive._drive_rounds` は `next_slot` が None を返すか、`ending` が終わり方を返したときに止まる。`next_slot` は枠の数から決まるので、1 つの実行の総数は通常の枠と延長の枠と再開の枠（1）の和を超えない
-- 設計の承認で、決定 4 の切り替え先（設計文書の「設計の承認で確かめること」の 1 行目）が選ばれたときに限り、`plan` と `next_slot` の 2 つだけを変える（通し番号 1 の延長の枠と `retry` を 0 にする）
+- 繰り返しの終わる条件: `drive._drive_rounds` は `next_slot` が None を返すか、`ending` が終わり方を返したときに止まる。`next_slot` は枠の数から決まるので、1 つの実行の総数は通常の枠と延長の枠と予備延長枠と再開の枠（1）の和を超えない
+- 設計の承認で、決定 4 の切り替え先（設計文書の「設計の承認で確かめること」の 1 行目）が選ばれたときに限り、`plan` と `next_slot` の 2 つだけを変える（通し番号 1 の延長の枠・予備延長枠と `retry` を 0 にする）
 
 ### 内部のデータと定数
 
@@ -305,9 +307,9 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | --- | --- | --- | --- |
 | `Slot` | 型（`round: int`・`run: int`・`kind: str`・`last: bool`） | `rounds_decide.py` | — |
 | `Start` | 型（`PENDING`・`FIRST`・`REUSE`・`CONTINUE`・`RESUME`） | `rounds_decide.py` | — |
-| `RunPlan` | 型（`start`・`run`・`normal`・`normal_used`・`extension_used`・`retry_used`・`max_rounds`・`stopped_kind`） | `rounds_decide.py` | — |
+| `RunPlan` | 型（`start`・`run`・`normal`・`reserve`・`normal_used`・`extension_used`・`reserve_used`・`retry_used`・`max_rounds`・`stopped_kind`） | `rounds_decide.py` | — |
 | `PreFix` | 型（`STOP`・`FIX`・`TEST`） | `rounds_decide.py` | — |
-| `NORMAL`・`EXTENSION`・`RETRY` | 定数（`rounds[].kind` の値） | `rounds_decide.py` | — |
+| `NORMAL`・`EXTENSION`・`RESERVE`・`RETRY` | 定数（`rounds[].kind` の値） | `rounds_decide.py` | — |
 | `CRITICAL` | 定数（重要度の名前） | `contracts/data/review-criteria.json` の重要度の尺度から `criteria_decide` が読む | — |
 
 ### 既存の部品の再利用
@@ -325,10 +327,10 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `plan` | 「実行の通し番号と枠」の表の行ごとに 1 件（設計文書の例の 6 行を含む） | 上限 4 で通常 3 を記録して `changes_required`・修正あり・`last` 偽 → 再開で残り 1。`retry` を使った後の `errored` → 新しい通し番号 | `last` を持たない移したラウンドの `changes_required` は `CONTINUE` |
-| `next_slot` | 通常の枠の最後のラウンドだけ `last` が真 | 延長の枠をちょうど使い切ると None | 延長の枠が 0 で `extend` が真なら `ValueError` |
+| `next_slot` | 通常の枠の最後のラウンドだけ `last` が真 | `extend` が真で延長の枠を使い切っていれば `kind: reserve`。延長の枠と予備延長枠をちょうど使い切ると None | 延長の枠も予備延長枠も 0 で `extend` が真なら `ValueError` |
 | `critical_like` | critical の行・重要度の無い行・足すべき内容のどれか 1 つで真 | major だけなら偽 | 尺度に無い重要度は真 |
-| `pre_fix` | 判定 1〜3 の各行 | 上限 3 で critical がある最後のラウンドについて、次の 4 件。通常の枠の最後のラウンドで延長の記録 0（`extension_left` 3）なら `FIX`。延長のラウンドで延長の記録 1（今のラウンドを引いて `extension_left` 1）なら `FIX`。延長のラウンドで延長の記録 2（今のラウンドを引いて `extension_left` 0）なら `STOP`。`retry` のラウンドで延長の記録 3（`extension_left` 0）なら `STOP` | — |
-| `ending` | 「最後のラウンドと責了」の表の 4 行 | 指摘 0 件でテストの修正だけが入った最後のラウンドは `signed_off` | 自己レビューが無ければ `errored` |
+| `pre_fix` | 判定 1〜3 の各行 | 上限 3（予備延長枠 2）で critical がある最後のラウンドについて、次の 5 件。通常の枠の最後のラウンドで延長の記録 0（`extension_left` 3・`reserve_left` 2）なら `FIX`。延長のラウンドで延長の記録 1（今のラウンドを引いて `extension_left` 1）なら `FIX`。延長のラウンドで延長の記録 2（今のラウンドを引いて `extension_left` 0・`reserve_left` 2）なら、延長の枠を使い切っても `FIX`。予備延長のラウンドで予備延長の記録 1（今のラウンドを引いて `reserve_left` 0・`extension_left` 0）なら `STOP`。`retry` のラウンドで延長の記録 3・予備延長の記録 2（`extension_left` 0・`reserve_left` 0）なら `STOP` | — |
+| `ending` | 「最後のラウンドと責了」の表の 5 行 | 指摘 0 件でテストの修正だけが入った最後のラウンドは `signed_off` | 自己レビューが無ければ `errored` |
 | `tests_resume` | HEAD も条件も同じなら真 | HEAD が同じで相手役が違えば偽 | — |
 | `normalize_legacy` | すべてのラウンドに `run: 1`・`kind: normal` | 判定待ちの記録より前に記録済みのラウンドが 3 つ（上限 4）なら、判定待ちの記録は `normal`・`last` 真。4 つなら `retry` | — |
 
@@ -697,7 +699,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_drive_rounds` | 設計文書「テスト設計」の条件 1・4・5・8・9・20 の行（相手役と修正担当とテストは差し替え） | 延長の枠を使い切ると `max_rounds`・`incomplete` | `pending_review` があれば番号と枠を進めない |
+| `_drive_rounds` | 設計文書「テスト設計」の条件 1・4・5・8・9・20 の行（相手役と修正担当とテストは差し替え） | 延長の枠を使い切っても予備延長のラウンドへ進み、予備延長枠も使い切ると `max_rounds`・`incomplete` | `pending_review` があれば番号と枠を進めない |
 | `_round` | major だけの最後のラウンドで修正担当を 1 回起動して `signed_off` | 指摘 0 件で CI だけが失敗した最後のラウンドは `signed_off` | テストの修正を使い切ると、次のラウンドの相手役を起動せずに `test_failed`（起動を数える差し替え） |
 | `_round_tests` | 成功で `passed` | 文書だけの差分は `none` | `NotRun` で修正担当を起動せずに止まる |
 | `_tests_resume` | 同じ HEAD で再開するとテストから | コミットを足すと相手役のレビューから | 相手役を変えるとテストから再開しない |
