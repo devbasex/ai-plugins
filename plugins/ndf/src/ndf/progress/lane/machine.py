@@ -426,7 +426,7 @@ def _spent_note(parts: Split) -> str:
     `ndf lanes run` が終わるまでは打ち直さないため）。重なりは `own_only_split` が求めた値を使う。"""
     clash = parts.clash
     retry = parts.spent if not clash else _ordered(set(parts.spent) - set(clash))
-    after = "ほかのレーンの中止が終わって `ndf lanes run` が `cancel_failed` で終わった後に"
+    after = "現在の `ndf lanes run` が `cancel_failed` で終わった後に"
     text = ""
     if retry:
         lanes = "中止の起動を使い切ったレーン" if not clash else f"中止の起動を使い切ったレーンのうち {', '.join(retry)} "

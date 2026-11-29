@@ -869,7 +869,7 @@ def test_4575_a_cancel_that_used_up_its_attempts_is_counted_for_raising_the_cap(
         assert (parts.spent, parts.working, parts.idle, parts.action, parts.need_cap) == (("w-b",), (), (), machine.RAISE_CAP, 2)
         assert "この `ndf lanes run` が終わるまで中止を打ち直さないレーン: w-b。" in got
         assert got.endswith(
-            "上限を 2 以上へ引き上げるまで起動できない。中止の起動を使い切ったレーンは、ほかのレーンの中止が終わって `ndf lanes run` が "
+            "上限を 2 以上へ引き上げるまで起動できない。中止の起動を使い切ったレーンは、現在の `ndf lanes run` が "
             "`cancel_failed` で終わった後に、`ndf lanes run p6` を打ち直すと中止を試し直す）"
         )
         assert "再開" not in got
@@ -945,7 +945,7 @@ def test_4575_a_spent_cancel_is_guided_even_when_the_others_are_waited_for():
     assert "1 本が作業を終えると起動できる。中止の起動を使い切った" in got
     # 食い違いを解いても今の `ndf lanes run` の間は打ち直さないので、打ち直す時期も書く
     assert got.endswith(
-        "打ち直す前に登録の食い違いを解く必要がある。解いた後も、ほかのレーンの中止が終わって `ndf lanes run` が "
+        "打ち直す前に登録の食い違いを解く必要がある。解いた後も、現在の `ndf lanes run` が "
         "`cancel_failed` で終わった後に、`ndf lanes run p6` を打ち直すと中止を試し直す）"
     )
 
