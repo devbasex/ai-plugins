@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
 
 from ndf import contracts
 from ndf.checks import spec_model
@@ -354,3 +356,15 @@ def test_the_context_and_the_result_of_show_refuse_a_run_that_is_not_12_hex_digi
     assert any(
         list(e.absolute_path) == ["metrics", "run"] for e in spec_model.result_validator("progress").iter_errors({"metrics": {"run": run}})
     )
+
+
+def test_the_run_of_the_result_of_show_resolves_from_the_location_of_the_shipped_schema():
+    """配布したスキーマをファイルの URL で開く検証器（JSON Schema 2020-12 の参照解決）でも、`metrics.run` の `$ref` を解ける。"""
+    shipped = contracts.contracts_dir() / "schemas" / "io" / "progress.result.schema.json"
+    schema = {**json.loads(shipped.read_text(encoding="utf-8")), "$id": shipped.resolve().as_uri(), "allOf": []}
+    registry = Registry(
+        retrieve=lambda uri: Resource.from_contents(json.loads(Path(uri.removeprefix("file://")).read_text(encoding="utf-8")))
+    )
+    validator = Draft202012Validator(schema, registry=registry)
+    assert [e.message for e in validator.iter_errors({"metrics": {"run": "0123456789ab"}})] == []
+    assert any(list(e.absolute_path) == ["metrics", "run"] for e in validator.iter_errors({"metrics": {"run": "0123456789a"}}))
