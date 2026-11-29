@@ -307,3 +307,61 @@ def test_check_refuses_no_criteria_together_with_criteria(tmp_path: Path):
     with pytest.raises(SystemExit) as stopped:
         loop_cli.main(argv)
     assert stopped.value.code != 0
+
+
+# 実行と要求仕様書の組ごとの確認の表の書き出し・比較・削除（#4735 の Task 9）
+
+RUN_A, RUN_B = "5d1c9e0a44b7", "0123456789ab"
+DOC = "issues/issue-7-requirements.md"
+V1, V2 = "3f9a0c1b7d2e", "8b41e6a0c95f"
+TABLE_A = inputs.RunTable(RUN_A, DOC, (inputs.TableRow("マージ前", "a | b", V1, 1), inputs.TableRow("リリース後", "", V2, 2)))
+TABLE_B = inputs.RunTable(RUN_B, DOC, (inputs.TableRow("マージ前", "t", V1, 1),))
+
+
+def _checks_body(*tables: inputs.RunTable, tail: str = "") -> str:
+    return "## 目的\n\nx\n\n## 受け入れ条件の確認\n\n" + "\n\n".join(acc.table_text(t) for t in tables) + "\n" + tail
+
+
+def test_table_text_round_trips_through_read_tables():
+    text = acc.table_text(TABLE_A)
+    assert text.split("\n")[0] == f"### 実行 {RUN_A} / {DOC}"
+    assert inputs.read_tables(_checks_body(TABLE_A, TABLE_B)) == {(RUN_A, DOC): TABLE_A, (RUN_B, DOC): TABLE_B}
+
+
+def test_table_digest_is_the_first_12_hex_of_sha256():
+    import hashlib
+
+    assert acc.table_digest("表") == hashlib.sha256("表".encode()).hexdigest()[:12]
+
+
+def test_same_rows_ignores_number_order_and_format_but_not_version_kind_or_means():
+    copy = [acc.CopyRow(V2, "リリース後", ""), acc.CopyRow(V1, "マージ前", "a | b")]
+    assert acc.same_rows(TABLE_A, copy)
+    renumbered = TABLE_A._replace(rows=tuple(r._replace(number=r.number + 5) for r in reversed(TABLE_A.rows)))
+    assert acc.same_rows(renumbered, copy)
+    assert not acc.same_rows(TABLE_A, [acc.CopyRow(V2, "リリース後", ""), acc.CopyRow(V1, "マージ前", "c")])
+    assert not acc.same_rows(TABLE_A, [acc.CopyRow(V2, "マージ前", "x"), acc.CopyRow(V1, "マージ前", "a | b")])
+    assert not acc.same_rows(TABLE_A, [acc.CopyRow(V2, "リリース後", ""), acc.CopyRow(V2, "マージ前", "a | b")])
+
+
+def test_without_tables_removes_matching_tables_and_returns_the_ones_left():
+    body = _checks_body(TABLE_A, TABLE_B, tail="\n## 関連\n\ny\n")
+    saved_b = acc.table_sources(body)[(RUN_B, DOC)]
+    assert saved_b.startswith(f"### 実行 {RUN_B} / {DOC}")
+    copy_a = [acc.CopyRow(V1, "マージ前", "a | b"), acc.CopyRow(V2, "リリース後", "")]
+    out, left = acc.without_tables(body, {(RUN_A, DOC): copy_a}, {(RUN_B, DOC): saved_b})
+    assert left == []
+    assert inputs.read_tables(out) == {}
+    assert out.startswith("## 目的\n\nx\n\n## 受け入れ条件の確認\n")
+    assert out.endswith("## 関連\n\ny\n")
+
+
+def test_without_tables_keeps_tables_that_changed_and_ignores_pairs_already_gone():
+    body = _checks_body(TABLE_A, TABLE_B)
+    saved_b = acc.table_sources(body)[(RUN_B, DOC)]
+    changed = body.replace("| 1 | マージ前 | t |", "| 1 | マージ前 | u |")
+    out, left = acc.without_tables(
+        changed, {(RUN_A, DOC): [acc.CopyRow(V1, "マージ前", "other")], ("ffffffffffff", DOC): []}, {(RUN_B, DOC): saved_b}
+    )
+    assert out == changed
+    assert left == [(RUN_A, DOC), (RUN_B, DOC)]

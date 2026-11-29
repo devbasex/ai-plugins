@@ -641,6 +641,105 @@ def kinds_lack(body: str) -> list[int]:
     return [n for n in range(1, len(criteria(body)) + 1) if n not in kinds]
 
 
+# 実行と要求仕様書の組ごとの確認の表（#4735）。`## 受け入れ条件の確認` の下に `### 実行 <実行を指す値> / <パス>` の見出しと表を組ごとに置く
+RUN_HEADING = "### 実行"
+RUN_HEAD = (*CHECKS_HEAD, "手段", "条件のハッシュ値")
+_RUN_LINE = re.compile(rf"^{RUN_HEADING} (\S+) / (\S.*?)\s*$")
+_RUN_END = re.compile(r"^#{1,3} ")
+_NO_MEANS = "—"
+
+
+class TableRow(NamedTuple):
+    """確認の表の 1 行。`version` は条件のハッシュ値、`number` は表示用の番号。リリース後の行の `means` は空。"""
+
+    kind: str
+    means: str
+    version: str
+    number: int
+
+
+class RunTable(NamedTuple):
+    """実行と要求仕様書の組の表 1 つ。"""
+
+    run: str
+    path: str
+    rows: tuple[TableRow, ...]
+
+
+def run_table_spans(lines: Sequence[str]) -> dict[tuple[str, str], tuple[int, int]]:
+    """{(実行を指す値, 要求仕様書のパス): 見出しの行から次の見出しかセクションの終わりの前までの範囲}。囲みと HTML コメントの外の見出しだけ。
+
+    同じ組の見出しが重なれば、先の見出しを使う。"""
+    found = _after_heading(lines, CHECKS_HEADING)
+    if found is None:
+        return {}
+    visible = found[1]
+    end = next((i for i, line in visible if SECTION_END.match(line)), len(lines))
+    heads = [i for i, line in visible if i < end and _RUN_END.match(line)]
+    out: dict[tuple[str, str], tuple[int, int]] = {}
+    for k, i in enumerate(heads):
+        match = _RUN_LINE.match(lines[i])
+        if match:
+            out.setdefault((match.group(1), match.group(2)), (i, heads[k + 1] if k + 1 < len(heads) else end))
+    return out
+
+
+def _table_row(found: Sequence[str]) -> Optional[TableRow]:
+    """`RUN_HEAD` の順のセルから行を作る。番号・区分・ハッシュ値が読めない行と、手段の無いマージ前の行は None。"""
+    number = re.match(r"^(\d+)", found[0])
+    kind, means, version = found[1], found[2], found[3].strip("`").strip()
+    if not number or kind not in KINDS or not version:
+        return None
+    if kind == KINDS[0] and means.strip("`").strip() in ("", _NO_MEANS):
+        return None
+    return TableRow(kind, means if kind == KINDS[0] else "", version, int(number.group(1)))
+
+
+def _leading_table_lines(rows: Sequence[str]) -> list[str]:
+    """行の並びの最初の表の行（`|` で始まる行から、表の続きでない行の前まで）。"""
+    first = next((k for k, line in enumerate(rows) if line.strip().startswith("|")), len(rows))
+    table: list[str] = []
+    for line in rows[first:]:
+        if not _table_line(line, bool(table)):
+            break
+        table.append(line)
+    return table
+
+
+def _run_rows(table: Sequence[str]) -> tuple[TableRow, ...]:
+    """表の行から読める行。見出しに `RUN_HEAD` の列が 1 つでも無ければ空。"""
+    head = cells(table[0]) if table else []
+    if any(h not in head for h in RUN_HEAD):
+        return ()
+    cols = [head.index(h) for h in RUN_HEAD]
+    found = [cells(line) for line in table[1:] if not _is_rule(line)]
+    rows = (_table_row([row[c] for c in cols]) for row in found if len(row) > max(cols))
+    return tuple(row for row in rows if row is not None)
+
+
+def read_tables(body: str) -> dict[tuple[str, str], RunTable]:
+    """`## 受け入れ条件の確認` の下の `### 実行 <実行を指す値> / <パス>` ごとの最初の表を読む。
+
+    読めない行は除く。見出しに `RUN_HEAD` の列が無い表は、行の無い表として返す。"""
+    lines = body_lines(body)
+    hidden = set().union(*_hidden_lines(lines))
+    out: dict[tuple[str, str], RunTable] = {}
+    for (run, path), (start, end) in run_table_spans(lines).items():
+        visible = [lines[i] for i in range(start + 1, end) if i not in hidden]
+        out[(run, path)] = RunTable(run, path, _run_rows(_leading_table_lines(visible)))
+    return out
+
+
+def counted(table: Optional[RunTable], criteria: Sequence[tuple[int, str]]) -> dict[int, TableRow]:
+    """（番号、条件のハッシュ値）の並びのうち、ハッシュ値の合う行がある条件を {今の番号: 行（番号を今の番号にしたもの）} で返す。
+
+    同じハッシュ値の行が重なれば後の行が勝つ。表が無ければ空。"""
+    if table is None:
+        return {}
+    by_version = {row.version: row for row in table.rows}
+    return {n: by_version[v]._replace(number=n) for n, v in criteria if v in by_version}
+
+
 def absorbed_missing(target_body: str, absorbed: Mapping[int, str]) -> dict[int, list[str]]:
     """統合した課題の受け入れ条件のうち、統合先の本文の受け入れ条件に無い文を、課題ごとに返す（#2274）。"""
     present = set(criteria(target_body))
