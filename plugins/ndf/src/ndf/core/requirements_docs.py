@@ -57,15 +57,17 @@ def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]
                 top = stack.enter_context(worker_paths.open_resolved(Path(root)))
             except FileNotFoundError:
                 raise RequirementsError("precondition", f"作業場所 {root} を開けない。作業場所を確かめて打ち直す") from None
+            # 大文字と小文字を区別しない作業場所でも、`issues/` と要求仕様書の名前が記録された名前と同じものだけを読む
+            # （Git のツリーと同じ候補にする）
             try:
-                wd = stack.enter_context(worker_paths.open_existing_subdir(top, _FOLDER))
+                wd = stack.enter_context(worker_paths.open_existing_subdir(top, _FOLDER)) if _recorded(top.fd, _FOLDER) else None
             except FileNotFoundError:
+                wd = None
+            if wd is None:
                 worker_paths.check_unshared(top)
                 return {}
             worker_paths.check_unshared(wd)
-            # 大文字と小文字を区別しない作業場所でも、記録された名前が番号の名前と同じファイルだけを読む（Git のツリーと同じ）
-            names = _entry_names(wd)
-            paths = [path for path in map(issue_docs.requirements_path, sorted(numbers)) if posixpath.basename(path) in names]
+            paths = [path for path in map(issue_docs.requirements_path, sorted(numbers)) if _recorded(wd.fd, posixpath.basename(path))]
             # 書き込み権限と ACL は、本文を読むのと同じ記述子で確かめる（種類とオーナーは開く前にも確かめる）。`check_owned` を
             # 重ねると、同じファイルの所属の判定（アカウントとグループの全件の列挙）が 2 回になる
             found = {path: worker_paths.read_bytes(wd, posixpath.basename(path), trusted=True) for path in paths}
@@ -76,9 +78,34 @@ def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]
     return {path: raw for path, raw in found.items() if raw is not None}
 
 
-def _entry_names(wd: worker_paths.WorkDir) -> set[str]:
-    """`wd` に記録された名前の集合。名前で開くと、大文字と小文字を区別しないファイルシステムでは別の名前のファイルも開くため。"""
-    fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=wd.fd)
+def _recorded(dir_fd: int, name: str) -> bool:
+    """`dir_fd` のディレクトリに、記録された名前が `name` と同じエントリがあるか。
+
+    名前で開くと、大文字と小文字を区別しないファイルシステムでは別の名前のエントリも開くため、確かめてから読む。
+    区別するファイルシステムでは名前の `stat` だけで決め、ディレクトリの一覧は読まない（検索権限だけで読めるディレクトリも読む）。
+    大文字と小文字を入れ替えた名前が同じエントリを指すときだけ、区別しないとみなして一覧と比べる。
+    """
+    try:
+        here = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    if not _folds_case(dir_fd, name, here):
+        return True
+    return name in _entry_names(dir_fd)
+
+
+def _folds_case(dir_fd: int, name: str, here: os.stat_result) -> bool:
+    """大文字と小文字を入れ替えた `name` が、`here` と同じエントリを指すか。"""
+    try:
+        other = os.stat(name.swapcase(), dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    return os.path.samestat(here, other)
+
+
+def _entry_names(dir_fd: int) -> set[str]:
+    """`dir_fd` に記録された名前の集合。大文字と小文字を区別しないファイルシステムでだけ読む（`_recorded`）。"""
+    fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=dir_fd)
     try:
         return set(os.listdir(fd))
     finally:
@@ -178,11 +205,14 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
     take(worktree_candidates(root, frozenset(left)), _WORKTREE, None)
     if left:
         start = base_commit(git, remote, base)
-        # 起点のツリーの一覧は履歴と同じ環境で先に取り、その本文を履歴の本文と同じ 1 回の `cat-file` で読む
+        # 履歴に削除の記録が無い番号だけ、起点のツリーの一覧を履歴と同じ環境で取り、その本文を履歴の本文と同じ 1 回の
+        # `cat-file` で読む。履歴で見つかる番号には起点のツリーを読まない（その失敗で止めず、費用も足さない）
         listed: list[tuple[str, str, str]] = []
+        asked: set[int] = set()
 
-        def base_tree(local: Git) -> list[str]:
-            listed.extend(_listed(local, start, frozenset(left)))
+        def base_tree(local: Git, rest: frozenset[int]) -> list[str]:
+            asked.update(rest)
+            listed.extend(_listed(local, start, rest))
             return [object_id for mode, object_id, _ in listed if mode in REGULAR_MODES]
 
         deleted, read = requirements_history.branch_deleted_reading(git, start, frozenset(left), base_tree)
@@ -191,6 +221,10 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
             left.discard(number)
         rest = {issue_docs.requirements_path(n) for n in left}
         take(_bodies(start, [entry for entry in listed if entry[2] in rest], read), _TREE, start)
+        # 削除の記録があっても選ばれなかった番号（消した後で戻した、など）は、起点のツリーを別に読む
+        late = frozenset(left - asked)
+        if late:
+            take(tree_candidates(git, start, late), _TREE, start)
     return Lookup(found, tuple(sorted(left)))
 
 

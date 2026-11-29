@@ -567,8 +567,27 @@ def test_lookup_reads_the_history_and_the_base_tree_within_the_limit(tmp_path: P
     assert got.missing == (10, 11)
     # このブランチで消えた要求仕様書と起点のツリーの要求仕様書の本文は、1 回の `cat-file` でまとめて読む（詳細設計の上限）
     assert Counter(git.started) == {"rev-parse": 2, "log": 1, "ls-tree": 1, "cat-file": 1}
-    # 起点のツリーは `issues/` の全体でなく、番号のパスだけを一覧にする
-    assert git.listed == [tuple(f"issues/issue-{n}-requirements.md" for n in (7, 9, 10, 11))]
+    # 起点のツリーは `issues/` の全体でなく、履歴に削除の記録が無い番号のパスだけを一覧にする
+    assert git.listed == [tuple(f"issues/issue-{n}-requirements.md" for n in (9, 10, 11))]
+
+
+def test_lookup_reads_numbers_found_in_the_history_without_the_base_tree(tmp_path: Path) -> None:
+    # 全部の番号が履歴で見つかれば、起点のツリーを読まない（手元に無くても止まらない）
+    store = {OLD: ("blob", _doc_text(7).encode()), f"{KEPT}:issues": ("tree", {"issue-7-requirements.md": ("100644", OLD)})}
+    git = _counting(None, store, [(DELETE, (KEPT,), [("D", PATH, OLD, "100644")])])
+    got = _counted_lookup(tmp_path, git)
+    assert (got.docs[7].source, got.docs[7].commit) == ("history", KEPT)
+    assert Counter(git.started) == {"rev-parse": 2, "log": 1, "cat-file": 1}
+
+
+def test_lookup_reads_the_base_tree_for_a_number_restored_on_the_branch(tmp_path: Path) -> None:
+    # 消した後で戻した番号は、履歴では選ばれないので起点のツリーを読む
+    restored = ("tree", {"issue-7-requirements.md": ("100644", OLD)})
+    store = {OLD: ("blob", _doc_text(7).encode()), f"{KEPT}:issues": restored, f"{DELETE}:issues": restored}
+    git = _counting([("100644", "blob", OLD, PATH)], store, [(DELETE, (KEPT,), [("D", PATH, OLD, "100644")])])
+    got = _counted_lookup(tmp_path, git)
+    assert (got.docs[7].source, got.docs[7].commit) == ("tree", BASE)
+    assert git.listed == [(PATH,)]
 
 
 def test_lookup_reads_the_given_ref_with_one_listing_and_one_read(tmp_path: Path) -> None:
@@ -645,6 +664,32 @@ def test_worktree_candidates_read_only_the_exact_name(tmp_path: Path, monkeypatc
     _write(tmp_path, "issues/Issue-7-requirements.md")
     monkeypatch.setattr(worker_paths, "read_bytes", lambda *a, **k: pytest.fail("名前の違うファイルを開いた"))
     assert docs.worktree_candidates(tmp_path, frozenset({7})) == {}
+
+
+def test_worktree_candidates_read_a_folder_without_the_list_permission(tmp_path: Path) -> None:
+    # 大文字と小文字を区別するファイルシステムでは一覧を読まないので、`issues/` は検索権限だけで読める
+    _write(tmp_path)
+    (tmp_path / "issues").chmod(0o300)
+    try:
+        assert list(docs.worktree_candidates(tmp_path, frozenset({7}))) == [PATH]
+    finally:
+        (tmp_path / "issues").chmod(0o755)
+
+
+@pytest.mark.parametrize(
+    ("recorded", "expected"),
+    [
+        ({"ISSUES", "issue-7-requirements.md"}, []),
+        ({"issues", "Issue-7-requirements.md"}, []),
+        ({"issues", "issue-7-requirements.md"}, [PATH]),
+    ],
+)
+def test_worktree_candidates_on_a_case_folding_filesystem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded, expected) -> None:
+    # 区別しないファイルシステムでは、`issues/` とファイルの両方の名前を記録された名前と比べる（Git のツリーと同じ候補）
+    _write(tmp_path)
+    monkeypatch.setattr(docs, "_folds_case", lambda *a: True)
+    monkeypatch.setattr(docs, "_entry_names", lambda fd: recorded)
+    assert list(docs.worktree_candidates(tmp_path, frozenset({7}))) == expected
 
 
 def test_worktree_candidates_without_the_folder_are_empty(tmp_path: Path) -> None:

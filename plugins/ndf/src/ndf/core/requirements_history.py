@@ -281,16 +281,17 @@ def branch_deleted(git: Git, base: str, numbers: frozenset[int]) -> dict[int, De
 
     git を読めない・履歴が浅いときは `RequirementsError("precondition")`。
     """
-    return branch_deleted_reading(git, base, numbers, lambda local: ())[0]
+    return branch_deleted_reading(git, base, numbers, lambda local, rest: ())[0]
 
 
 def branch_deleted_reading(
-    git: Git, base: str, numbers: frozenset[int], also: Callable[[Git], Sequence[str]]
+    git: Git, base: str, numbers: frozenset[int], also: Callable[[Git, frozenset[int]], Sequence[str]]
 ) -> tuple[dict[int, Deleted], dict[str, Optional[tuple[str, Any]]]]:
     """`branch_deleted` の結果と、`also` の指定のオブジェクトを、本文の読み出し（`cat-file`）1 回以下で返す。
 
-    `also` は、同じ環境の `Git` を受けて、履歴の本文と一緒に読むオブジェクトの指定を返す（起点のツリーの要求仕様書など）。
-    その（種類・中身）を指定ごとに 2 つ目の値で返し、本文の読み出し（`cat-file`）を照会ごとに 1 回以下にする。
+    `also` は、同じ環境の `Git` と、履歴に削除の記録が無い（履歴では見つからない）番号を受けて、履歴の本文と一緒に読む
+    オブジェクトの指定を返す（起点のツリーの要求仕様書など）。そうした番号が無ければ呼ばない。履歴で見つかる番号の読み出しは
+    `also` の成否に依存しない。読んだ（種類・中身）を指定ごとに 2 つ目の値で返し、`cat-file` を照会ごとに 1 回以下にする。
     git を読めない・履歴が浅いときは `RequirementsError("precondition")`。`also` が送る `RequirementsError` はそのまま通す。
     """
     try:
@@ -298,9 +299,10 @@ def branch_deleted_reading(
         if shallow:
             raise RequirementsError("precondition", "履歴が浅いので消えた要求仕様書を探せない。`git fetch --unshallow` の後で打ち直す")
         with git.isolated(objects, len(head)) as local:
-            extra = list(dict.fromkeys(also(local)))
             log = local.name_status_log([head], [base])
             touches = [Touch(commit, path, status, old, mode) for commit, _, files in log for status, path, old, mode in files]
+            rest = numbers - {_doc_number(t.path) for t in touches if t.status == "D"}
+            extra = list(dict.fromkeys(also(local, rest))) if rest else []
             parents = {commit: above for commit, above, _ in log}
             read: dict[str, Optional[tuple[str, Any]]] = {}
 
