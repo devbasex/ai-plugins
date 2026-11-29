@@ -50,7 +50,7 @@ plugins/ndf/
 ├── docs/contracts/commands.md              # ndf lanes idle・status・wait、ndf progress next の結果と引数
 ├── docs/contracts/env.md                   # NDF_LANES_RUN（ndf check --write-spec が env.json から作る）
 ├── src/ndf/progress/
-│   ├── model.py                            # design_issues*（設計文書と設計ブランチの番号）
+│   ├── model.py                            # design_branch_issues*（設計ブランチの番号）
 │   ├── definition.py                       # phases.json の読み込みと phase・requires の検査
 │   ├── stages.py                           # StageDef.phase を Optional に、PhaseDef*・Snapshot.phases*
 │   ├── run.py                              # decide（順序の候補）・Env.hold・Env.hold_all・Env.peek・_start・_drive・wait・report・--spec-paths・--drift-reviewed
@@ -74,7 +74,7 @@ plugins/ndf/
 依存の向き:
 
 - `run.py`（スプリントの進行）は `Env` のインターフェースだけを持ち、`lane` を import しない。`gate/answering.py` が `lane` と `run` をつなぐ。今の `Env.ended`（スプリントの終わりをレーンの行の終わりとして写す欄）を `lane_env` がレーンの関数へつないでいるのと同じ形である
-- `plan/idle.py` は、`lane`（計画の読み書き）・`lane.machine`（空きの数）・`ndf.adapters.github`（作り直しの読み取り）・`ndf.adapters.git`（基のブランチの取得）に依存する
+- `plan/idle.py` は、`lane`（計画の読み書き）・`lane.machine`（空きの数）・`model`（設計ブランチの番号）・`ndf.core.issue_docs`（設計文書の番号）・`ndf.adapters.github`（作り直しの読み取り）・`ndf.adapters.git`（基のブランチの取得）に依存する。`ndf.progress` から `ndf.core.issue_docs` への import は、今も `progress/refactor_values.py`・`progress/units_invoke.py` にある向きである
 - `plan/run.py` は、`plan/idle.py` の `current`・`relist_pending` を読み、`plan/__init__.add_lane` で書く
 - 循環は無い
 
@@ -87,7 +87,8 @@ plugins/ndf/
 | `contracts/domains/env.json` | 変更 | 耐久ワークフローのマーカー `NDF_LANES_RUN` の行を足す | — | — | — |
 | `src/ndf/progress/stages.py` | 変更 | フェーズの表の行と、`phase` を持たない工程を表す | — | `PhaseDef`（新設）・`StageDef`・`Snapshot` | — |
 | `src/ndf/progress/definition.py` | 変更 | フェーズの表を読み、工程の定義の `phase` と突き合わせる | `stages` | — | `load_phases`（新設）・`_stage_def`（変更） |
-| `src/ndf/progress/model.py` | 変更 | 設計文書の名前と設計ブランチの head から課題の番号を取り出す | — | — | `design_issues`（新設） |
+| `src/ndf/progress/model.py` | 変更 | 設計ブランチの head から課題の番号を取り出す | — | — | `design_branch_issues`（新設） |
+| `src/ndf/adapters/github.py` | 変更 | REST の一覧を、`_pages` と同じ規則（短いページが来るまで読み、`github.list-pages` ページを超えたら途中で切らずに止まる）で `GitHub` の外から読めるようにする | — | `GitHub` | `pages`（新設） |
 | `src/ndf/progress/run.py` | 変更 | 順序を満たした工程を候補にし、フェーズの最初の工程の手前で `Env.hold` を呼び、`work`・`wait`・`next` のどれでも待ち・登録の求め・確認を返す | `stages` | `Env` | `Env.hold`・`Env.hold_all`・`Env.peek`（新設の欄）、`decide`・`_start`・`_drive`・`wait`・`report`・`_cmd_wait`・`_cmd_next`（変更）、`_phase_done`・`_entered`・`_hold_report`・`_register_report`・`_drift_report`（新設） |
 | `src/ndf/progress/gate/answering.py` | 変更 | `Env` のインターフェースをレーンの関数につなぐ | `lane`・`run`・`ndf.adapters.git` | — | `lane_env`（変更） |
 | `src/ndf/progress/lane/types.py` | 変更 | 行のフェーズへの出入りと待ちを持つ | — | `LaneRow`・`HoldItem`・`HoldResult`・`Begin`・`BaseRef` | 下の各節 |
@@ -95,7 +96,7 @@ plugins/ndf/
 | `src/ndf/progress/lane/rules.py` | 変更 | スプリントの行は `after` を見ずに始め、フェーズの排他を規則の表で判定し、I13 のグラフの辺を実装の開始で切り替える | `types` | — | `next_row`・`wakeable_lanes`・`_order_graph`・`_after_sources`（変更）、`phase_wait`・`phase_of`・`occupants`・`spec_overlaps`・`implementation_wait`（新設） |
 | `src/ndf/progress/lane/__init__.py` | 変更 | フェーズに入るか待つかを計画の排他の中で書き、変わったファイルを求め、行の終わりを計画へ知らせる | `rules`・`model`・`ndf.adapters.git` | — | `enter_phase`・`hold_phases`・`begin_implementation`・`review_drift`・`changed_paths`・`drift`（新設）、`start_row`・`end_row`（変更） |
 | `src/ndf/progress/lane/liveness.py` | 変更 | 待ちの行を記録だけで `held` と判定し、止まりとして知らせない | `types` | — | `judge`・`judge_lanes`（変更）、`HELD`（定数） |
-| `src/ndf/progress/plan/idle.py` | 新設 | 一覧の作り直し・使い回し・調整・読み | `lane`・`machine`・`github`・`git` | — | `refresh`・`adjust`・`current`・`show`・`order`・`relist_pending` |
+| `src/ndf/progress/plan/idle.py` | 新設 | 一覧の作り直し・使い回し・調整・読み | `lane`・`machine`・`model`・`issue_docs`・`github`・`git` | — | `refresh`・`adjust`・`current`・`show`・`order`・`relist_pending` |
 | `src/ndf/progress/plan/run.py` | 変更 | スナップショットに待ちの解けた行・一覧・作り直しの待ち・空きを載せ、割り当ての耐久ステップを持ち、起動の最初に `NDF_LANES_RUN` を置く | `idle`・`plan` | — | `advance`・`snapshot_of`（変更）、`assign_idle`（新設）、`NOTICE_FIELDS`・`NOTICE_REASONS`（変更） |
 | `src/ndf/progress/plan/run_decide.py` | 変更 | 待ちの起動し直しの手と割り当ての手を足し、1 行に続きの手を 1 つに絞り、一覧と作り直しが残る間は完了にしない | — | `Snapshot`・`RunState`・`Complete`・`Assign`（新設） | `_launches`・`_after_observe`・`decide`（変更）、`_assignable`・`still_skipped`（新設） |
 | `src/ndf/progress/plan/wait_decide.py` | 変更 | `lane_held`・`lane_row_ended` を知らせにする | — | — | `NOTICE_KINDS`（変更） |
@@ -584,7 +585,8 @@ plugins/ndf/
 | `current` | `plan/idle.py` | 新設 | `(view: PlanView, lanes: Lanes) -> list[IdleItem]` | 最後の `idle_listed` の項目から、計画のいずれかの行に入っている課題と、`exclude` を書いた課題を除き、`pin` を書いた順で先頭へ出す。項目ごとに項目の世代を返す。GitHub を読まない |
 | `show` | `plan/idle.py` | 新設 | `(conn, pid: str) -> dict` | `current` と `listed_at`・空き（`machine` の数え方）・`excluded` を結果の形で返す |
 | `relist_pending` | `plan/idle.py` | 新設 | `(view: PlanView) -> bool` | 一覧を使う計画で、最後の行の終わりの後の作り直しが済んでいないか。計画が `idle_listed` を持ち、最後の `lane_row_ended` の番号が最後の `idle_listed` の中身の `ended_seq` より大きく、かつ知らせ `relist:<その番号>` が閉じていないとき真。知らせを閉じたかは、計画のリクエストのうち中身の `kind` が `relist_pending` で項目 `relist` が `relist:<その番号>` のものを探し、1 つでも閉じていれば閉じたとみなす（今の `reported` が `NOTICE_FIELDS` の項目で知らせのキーを読むのと同じ突き合わせ）。DB だけを読み、`snapshot_of` と `complete_plan` の (2) が同じこの関数を読む |
-| `design_issues` | `progress/model.py` | 新設 | `(kind: Literal["doc", "branch"], name: str) -> list[int]` | 設計文書の名前か設計ブランチの head から課題の番号を取り出す（規則はモデル文書の「設計文書の番号」「設計ブランチの番号」）。当たらなければ空 |
+| `design_branch_issues` | `progress/model.py` | 新設 | `(head: str) -> frozenset[int]` | 設計ブランチの head から課題の番号を取り出す（規則はモデル文書の「設計ブランチの番号」）。当たらなければ空集合。設計文書の側は既存の `ndf.core.issue_docs.design_issues(path) -> frozenset[int]` を使い、ここに持たない（決定 27） |
+| `GitHub.pages` | `adapters/github.py` | 新設 | `(path: str, query: Optional[dict] = None) -> list[dict]` | 配列を返す REST の一覧を `_pages` に渡して読む。ページの大きさ・上限（`github.list-pages`）・上限を超えたときの `GitHubError` は `_pages` のままで、規則を写さない |
 | `caller_actor` | `plan/cli.py` | 新設 | `(environ: Mapping[str, str]) -> str` | 次の順で書き手を決める（決定 23）。(1) `NDF_RELAY_PLAN` があれば `conductor` (2) `NDF_LANES_RUN` があれば `workflow` (3) `launch_records.unattended(environ)` が真なら `conductor` (4) どれも無ければ `organizer`。`unattended` は、`NDF_AI_CHILD`（NDF が非対話で起動した AI の子）・`NDF_FACTORY_RUN`（サービスの実行ジョブの中のセッション）・`NDF_RELAY_PLAN`・`NDF_ORGANIZER_DIR`（外のオーガナイザーの下のレーン）のどれかが空でないときに真を返す。`NDF_RELAY_PLAN` は (1) で先に決まるので、(3) で効くのは残りの 3 つである。経路ごとに誰が値を入れるかは、設計文書の決定 23 の表にある |
 | `_cmd_idle` | `plan/cli.py` | 新設 | `(a: argparse.Namespace, cwd: Path) -> dict` | `refresh`・`set`・`show` を振り分ける。`refresh`・`set` の書き手は `caller_actor(os.environ)` で決め、`organizer` に決め打ちしない。事象の `actors` が `conductor`・`workflow` を断る |
 | `add_lane` | `plan/__init__.py` | 変更 | `(conn, pid, decl, request=None, actor="organizer", idle=None) -> str` | 書き手と `idle` を `lane_added` に載せる。ほかは今のとおり |
@@ -604,13 +606,13 @@ plugins/ndf/
 
 - 基のブランチの参照は `BaseRef`（`Git.remote()` とブランチ戦略の設定）で、`origin` を決め打ちしない。読む前に `Git.fetch_branch(<remote>, <branch>)` を 1 回打ち、`git ls-tree` は取得で更新した `<ref>` を読む。取得に失敗したら、GitHub を読めないときと同じく止める（古い参照で設計の有無を決めない）
 - 設計の有無は、次の 2 つの番号の和から求め、どちらかに入る課題を除く。課題ごとに GitHub を読まない
-  - `<ref>` の `issues/` の名前の一覧（`git ls-tree --name-only <ref> issues/` を 1 回）の各名前に、`design_issues("doc", 名前)` を当てた番号
-  - 開いた Pull Request の一覧の head のうち、設計ブランチの接頭辞（`model.branch_prefix("design")`）で始まるものに、`design_issues("branch", head)` を当てた番号
+  - `<ref>` の `issues/` のパスの一覧（`git ls-tree --name-only <ref> issues/` を 1 回。出力は `issues/<名前>` の形）の各パスに、`issue_docs.design_issues(パス)` を当てた番号
+  - 開いた Pull Request の一覧の head のうち、設計ブランチの接頭辞（`model.branch_prefix("design")`）で始まるものに、`model.design_branch_issues(head)` を当てた番号
 - マイルストーンの Issue の一覧から、Pull Request の項目（REST の `pull_request` を持つ）を除く
 - 読み取りは次の 3 つで、どれも束ねて読む。#4050 の本文の前提 5（一覧を作り直すコマンドは GitHub を読むだけで書かず、1 回の読み取りを計画のマイルストーンの数と項目の数に比例する回数に収める）を守るためである
   - (1) 計画の行の課題の番号を重複を除いて集め、所属のマイルストーンを `hub.nodes(issues, "issue", …)`（`closing_prs` と同じ一括の読み取り）で引く
-  - (2) 得たマイルストーンと `--milestone` の和の重複を除き、マイルストーンごとに開いた Issue の一覧をページ送りで読む
-  - (3) 開いた Pull Request の一覧をページ送りで 1 系列読む
+  - (2) 得たマイルストーンと `--milestone` の和の重複を除き、マイルストーンごとに開いた Issue の一覧を `GitHub.pages` で読む
+  - (3) 開いた Pull Request の一覧を `GitHub.pages` で 1 系列読む
 - 1 回の作り直しの呼び出しの回数は「(1) の束の数 + (2) のページ数の和 + (3) のページ数」である。計画の行の数にも時間切れの回数にも比例しない。使い回したときは 0 回
 
 ### 異常系の処理
@@ -647,22 +649,23 @@ plugins/ndf/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `order` | 棚卸しの `ndf.domains.backlog.rank_decide.milestone_order`（マイルストーンを名前の先頭の連番の昇順に並べ、連番の無いものを後ろへ回す） | `grep -rn 'def milestone_order' src/ndf` | 使えない。`ndf.progress` は上の層の `ndf.domains` を import できない（`src/ndf/checks/rules.json` の `layers`）。連番の読み方も違い、`milestone_order` は先頭の任意の桁の数字を、`order` は先頭の 2 桁と空白を連番と読む |
-| `refresh` | `GitHub.nodes`（一括の読み取り）、`GitHub.open_heads`（開いた PR の一覧）、`GitHub._pages`（REST の一覧のページ送り。上限は `github.list-pages`）、棚卸しの `issues_gh.open_issues`、`Git.fetch_branch`、上限の設定を読む `limits.seconds`（`liveness` が `parallel-run.idle` を読む形） | `grep -n '    def ' src/ndf/adapters/github.py`・`grep -rn 'def open_issues' src/ndf`・`grep -rn 'limits.seconds' src/ndf/progress` | `nodes`・`Git.fetch_branch`・`limits.seconds` は使う。`open_heads` は head の SHA だけを返しブランチの名前を持たないので使えず、同じ `/pulls` の一覧を読んで `head.ref` を採る。`open_issues` は `ndf.domains` にあり、リポジトリの開いた課題をすべて読むので使えない。マイルストーンの課題の一覧と PR の一覧のページ送りは `_pages` と同じ規則で読む（未確認: `_pages` は `GitHub` の内部の関数で、今のコードでは `GitHub` の外から呼ぶ箇所が無い。公開の関数を足すなら `adapters/github.py` を設計の結果の触るファイルに足す必要がある） |
+| `refresh` | `GitHub.nodes`（一括の読み取り）、`GitHub.open_heads`（開いた PR の一覧）、`GitHub._pages`（REST の一覧のページ送り。上限は `github.list-pages`）、棚卸しの `issues_gh.open_issues`、`Git.fetch_branch`、上限の設定を読む `limits.seconds`（`liveness` が `parallel-run.idle` を読む形） | `grep -n '    def ' src/ndf/adapters/github.py`・`grep -rn 'def open_issues' src/ndf`・`grep -rn 'limits.seconds' src/ndf/progress` | `nodes`・`Git.fetch_branch`・`limits.seconds` は使う。`open_heads` は head の SHA だけを返しブランチの名前を持たないので使えず、同じ `/pulls` の一覧を読んで `head.ref` を採る。`open_issues` は `ndf.domains` にあり、リポジトリの開いた課題をすべて読むので使えない。マイルストーンの課題の一覧と PR の一覧のページ送りは、`_pages` を呼ぶ公開の関数 `GitHub.pages` を `adapters/github.py` に足して読む。`GitHub._pages` は内部の関数で、`GitHub` の外から呼ぶ箇所は無い（`grep -rnE '\._pages\b' src/ndf` の当たりは、`adapters/github.py` の中と、`domains/crossreview/leftover.py`・`threads.py` がそれぞれのクラスに持つ同じ名前の別の関数だけ） |
 | `adjust` | 計画のステートマシンへ書く `plan._append` | `grep -n '^def _append' src/ndf/progress/plan/__init__.py` | 使う |
 | `current`・`show` | 空きを数える `lane.machine.count` と上限の `named_cap.read` | `grep -n 'def count' src/ndf/progress/lane/machine.py` | `show` の空きは `count` と `named_cap.read` で求める。一覧を畳み込む部品は無いので、`current` は `fold_idle` の結果を読む |
 | `relist_pending` | `snapshot_of` が開いた知らせを `view.open_requests()` と `NOTICE_FIELDS` の項目で読む形 | `grep -n 'reported' src/ndf/progress/plan/run.py` | 使う。同じ突き合わせで知らせ `relist:<番号>` が閉じたかを読む |
-| `design_issues` | 設計書の名前から課題の番号を取り出す `ndf.core.issue_docs.design_issues`（正規表現 `DESIGN_FILE`。#4337 の決定 2 で「設計書のパスの形・名前に含む課題の番号を 1 か所で持つ」とした関数で、`ndf loop design-tests`・ドキュメント再構成・`records design check` が読む）と、設計ブランチの接頭辞の `model.branch_prefix` | `grep -rn 'design\.md\|-design' --include=*.py src/ndf`・`sed -n '1,40p' src/ndf/core/issue_docs.py` | 設計ブランチの側は `branch_prefix` を使う。設計文書の側は規則が違う。`issue_docs.design_issues` は `-design[^/]*\.md` で `-design-detail.md`・`-design-model.md` も数え、モデル文書の「設計文書の番号」は `-design.md` だけを数える（未確認: 既存の関数へ寄せて規則をそろえるか、規則を分けたまま新設するかは、モデル文書の規則と構成要素を変える設計の判断になる） |
+| `design_branch_issues` | 設計書の名前から課題の番号を取り出す `ndf.core.issue_docs.design_issues`（正規表現 `DESIGN_FILE`。#4337 の決定 2 で「設計書のパスの形・名前に含む課題の番号を 1 か所で持つ」とした関数で、`ndf loop design-tests`・ドキュメント再構成・`records design check` が読む）と、設計ブランチの接頭辞の `model.branch_prefix` | `grep -rn 'design\.md\|-design' --include=*.py src/ndf`・`sed -n '1,40p' src/ndf/core/issue_docs.py` | 設計文書の側は `issue_docs.design_issues` をそのまま使い、関数を新設しない（決定 27）。この関数は `-design[^/]*\.md` で `-design-detail.md`・`-design-model.md` も数え、モデル文書の「設計文書の番号」はこの規則に従う。設計ブランチの番号を取り出す既存の関数は無いので `design_branch_issues` を新設し、接頭辞は `branch_prefix` で読む |
 | `caller_actor` | `launch_records.unattended`（AI の子・人のいない実行・計画のレーン・外のオーガナイザーのレーンを見分ける） | `grep -n 'def unattended' src/ndf/adapters/launch_records.py` | 使う。(3) の判定はこの関数だけで行い、マーカーの一覧を写さない |
 | `_cmd_idle` | `plan/cli.py` の `_cmd_*` の振り分け | `grep -n '^def _cmd_' src/ndf/progress/plan/cli.py` | 使う。今の `_cmd_*` と同じ振り分けの表に足す |
 
 ### 単体テストの観点
 
 - `order`: 連番 `01`・`63`・連番無しの 3 つのマイルストーンと、同じマイルストーンの番号の前後
-- `refresh`: 計画の行の課題・設計文書のある課題・設計 PR の開いた課題を除く。まとめた設計文書 `issue-4049-4050-design.md` は両方を除き、`issue-4050-design-detail.md` だけでは除かない。一括の一覧が、head が `design/issue-2489`・`design/4050-parallel-design-ahead`・`design/4049-4050-x` の開いた PR を返す。このとき #2489・#4049・#4050 を除く。`design/feature-x` は除かない。マイルストーンの一覧に混じった PR を項目に入れない。差し替えた GitHub の書き込みの呼び出しが 0 回。読み取りの呼び出しが、同じ課題を 3 行に持つ 12 行の計画・2 ページのマイルストーン・2 ページの PR の一覧で、束 1 + ページ 2 + ページ 2 の 5 回。読めなければ・取得できなければ `idle_listed` を書かない。リモート名が `upstream` の作業場所で `upstream/<基>` を読む。計画の行の課題がどれもマイルストーンを持たないとき、`--milestone` 無しなら `precondition` で止まり、`--milestone <番号>` を付けるとその指定だけで一覧を作る
+- `refresh`: 計画の行の課題・設計文書のある課題・設計 PR の開いた課題を除く。まとめた設計文書 `issue-4049-4050-design.md` は両方を除き、詳細設計だけを持つ（`issue-4050-design-detail.md` だけの）課題も除く。`issue-4050-x-design.md` だけの課題は除かない。一括の一覧が、head が `design/issue-2489`・`design/4050-parallel-design-ahead`・`design/4049-4050-x` の開いた PR を返す。このとき #2489・#4049・#4050 を除く。`design/feature-x` は除かない。マイルストーンの一覧に混じった PR を項目に入れない。差し替えた GitHub の書き込みの呼び出しが 0 回。読み取りの呼び出しが、同じ課題を 3 行に持つ 12 行の計画・2 ページのマイルストーン・2 ページの PR の一覧で、束 1 + ページ 2 + ページ 2 の 5 回。読めなければ・取得できなければ `idle_listed` を書かない。リモート名が `upstream` の作業場所で `upstream/<基>` を読む。計画の行の課題がどれもマイルストーンを持たないとき、`--milestone` 無しなら `precondition` で止まり、`--milestone <番号>` を付けるとその指定だけで一覧を作る
 - `refresh` の使い回し（#4088 の 5 点・I20）: 差し替えた GitHub と時計で、計画に事象の無いまま `refresh` を続けて 5 回打つ。GitHub の読み取りと基のブランチの取得は最初の 1 回分だけで、2 回目以降は `metrics.reused` が真で `idle_listed` を書かない。時計を使い回しの秒より先へ進めた次の `refresh` は作り直す。計画に事象（`lane_row_ended` など）が載った後の `refresh` は秒によらず作り直す
 - 作り直しの取得の始まり: `refresh` が取得を始めた後（差し替えた GitHub の読み取りの中）に最後の行が終わり、その `refresh` が空の一覧を行の終わりより後の番号で書く。それでも `ended_seq` が行の終わりより古いので、`complete_plan` は閉じない。行の終わりの後に取得を始めた `refresh` が書いた後に閉じる
 - 作り直しの取得の世代: 取得 A を始めた後に最後の行が終わり、その後に始めた取得 B が候補 X を含む一覧を書き、続けて A が終わる。このとき A は書かずに `superseded` を返し、今の一覧に X が残り、次の観測で X を割り当てる（書いた順で採ると A が B を置き換えて X を失い落ちる）
-- `design_issues`: 上の名前のそれぞれと、数字の無い名前（空を返す）
+- `design_branch_issues`: 上の head のそれぞれと、数字の無い head（`design/feature-x`。空集合を返す）
+- `GitHub.pages`: 差し替えた REST で、短いページで止まり、上限のページを超えると `GitHubError` で止まる（`_pages` の今のテストと同じ入力）
 - `current`: `pin` が先頭、`exclude` が作り直しの後も外れたまま、割り当てで計画に入った課題が消える
 - 書き手の検査（#4088 の 4 点・I18）: `conductor` と `workflow` の `idle_listed`・`idle_adjusted` は断られる（事象を直接作る）。加えて、CLI の `ndf lanes idle set`・`refresh` は、次の環境変数のどれか 1 つを持つ環境で打つと `refused`、どれも無い環境では通る
   - 環境変数: `NDF_RELAY_PLAN`・`NDF_LANES_RUN`・`NDF_AI_CHILD`・`NDF_FACTORY_RUN`・`NDF_ORGANIZER_DIR`

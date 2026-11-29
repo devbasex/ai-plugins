@@ -86,7 +86,7 @@
 | 耐久ワークフローの起動（`plan.run` の `run`・`detach`） | 起動の最初に自分のプロセスの環境へ `NDF_LANES_RUN=<計画>` を置く（決定 23） |
 | 一覧（`plan/idle.py`、新設。`ndf lanes idle refresh / set / show`） | 項目の出所と優先順位の規則で一覧を作り直し、計画に変化が無く決まった秒を越えていなければ使い回す（I20）。調整（先頭へ出す・外す）を記録し、空きの数と一緒に読む。GitHub は作り直しでだけ、まとめて読む |
 | 書き手の判別（`plan/cli.py` の `caller_actor`、新設） | 環境変数のマーカー（`NDF_RELAY_PLAN`・`NDF_LANES_RUN`・`launch_records.unattended`）から書き手を決める（決定 23） |
-| 設計文書と設計ブランチの番号（`model.design_issues`、新設） | 設計文書の名前と設計ブランチの head から課題の番号を取り出す唯一の関数 |
+| 設計ブランチの番号（`model.design_branch_issues`、新設）と設計文書の番号（`ndf.core.issue_docs.design_issues`、既存） | 設計ブランチの head から課題の番号を取り出す関数を新設する。設計文書のパスから課題の番号を取り出すのは既存の `issue_docs.design_issues` で、同じ規則を別の関数に持たない（決定 27） |
 | 待ちの知らせ（`wait_decide.NOTICE_KINDS`） | `lane_held`・`lane_row_ended` を知らせに足す |
 | 作り直しの待ちの知らせ（`run_decide._after_observe`・`idle.relist_pending`・`plan.run` の `NOTICE_FIELDS`） | 一覧を使う計画で、最後の行の終わりの後の作り直しが決まった時間を越えても済まないとき、知らせ `relist_pending` を 1 回だけ書く（I7） |
 | 状態の表示（`plan._lane_items`） | レーンの `touches` と、行のフェーズと待ちを出す |
@@ -113,7 +113,7 @@ flowchart TD
   subgraph PL["計画（耐久ワークフローと CLI）"]
     LA["_launches・_after_observe<br>assign_idle"]
     RN["run・detach（NDF_LANES_RUN）"]
-    ID["plan/idle.py・caller_actor<br>design_issues"]
+    ID["plan/idle.py・caller_actor<br>design_branch_issues"]
     NT["NOTICE_KINDS・_lane_items"]
   end
   DOC["手順書 parallel.md"]
@@ -220,7 +220,7 @@ flowchart TD
 | --- | --- |
 | 基のブランチの参照 | `<リモート>/<基のブランチ>`。リモートは `Git.remote()`（`.ndf/worktree.json` の `remote`、無ければ既定）、基のブランチはブランチ戦略の設定から読む。`origin` を決め打ちしない。読む直前に `Git.fetch_branch`（宛てる参照を明示した refspec `+refs/heads/<基のブランチ>:refs/remotes/<リモート>/<基のブランチ>`）で 1 回取得する |
 | 設計の有無 | 「無い」は、基のブランチの参照の `issues/` に、その課題の番号を持つ設計文書が無く、その課題の番号を持つ設計ブランチの開いた Pull Request も無いこと |
-| 設計文書の番号 | 名前が `issue-` で始まり `-design.md` で終わる文書の、間を `-` で区切った語のうち数字だけの語のすべて。`issue-4050-4088-design.md` は #4050 と #4088 の設計である。`-design-detail.md`・`-design-model.md` などほかの名前は数えない |
+| 設計文書の番号 | 既存の `ndf.core.issue_docs.design_issues` の規則に従う（決定 27）。パスが `issues/issue-<番号の並び>-design<スラッシュを含まない任意の文字>.md` の形なら、番号の並び（`issue-` の直後から `-` で区切って続く数字だけの語）のすべて。`issue-4050-4088-design.md` は #4050 と #4088 の設計である。`-design-detail.md`・`-design-model.md` も数え、`issue-4050-design-detail.md` は #4050 の設計である。`issue-` と `-design` の間に数字でない語を挟む名前（`issue-4050-x-design.md`）と、`issues/` の外のパスは数えない |
 | 設計ブランチの番号 | head が設計ブランチの接頭辞（`contracts/workflow/progress.json` の `branch_prefixes.design`。今は `design/`）で始まり、残りから `issue-` を 1 つ外した後の、先頭から `-` で区切って続く数字だけの語のすべて（最初の数字でない語で止まる）。`design/issue-2489`・`design/4050-parallel-design-ahead`・`design/4049-4050-x` のどれも当たる |
 | Issue の一覧 | マイルストーンの Issue の一覧が Pull Request を含んで返っても、項目に入れない |
 | 読み取りの回数 | 1 回の作り直しの呼び出しは、(1) 計画の行の課題（重複を除く）の所属のマイルストーンをまとめて引く回数 + (2) マイルストーンごとの開いた Issue の一覧のページ数 + (3) 開いた Pull Request の一覧のページ数で、計画の行の数にも時間切れの回数にも比例しない。使い回したときは 0 回（決定 24） |
@@ -321,7 +321,7 @@ sequenceDiagram
 | #4050 の 6・I4 | `after` の無いレーン・満たしたレーン・計画の外のスプリントで、工程の順と `next` の結果が今と同じ（工程の並びの変更を除く） | 待ちの判定が `after` の有無に依らず書くと落ちる |
 | #4050 の 7・I4 | 開発ループの行は `after` を満たすまで `wakeable_lanes` に入らない | 開発ループの行も始めると落ちる |
 | #4050 の 8 | `ndf lanes status` のレーンに `touches`、待ちの行に `held`（待つ先・工程・時刻）が載る。`row_resumed` の後も `held` は残り、`row_entered`（`implement`）の後に消える | `row_held` の有無だけで決めると実装を始めた後の行で落ちる。`row_resumed` で消すと起動し直しの後に落ちた行で落ちる |
-| #4050 の 9 | 差し替えた GitHub で、`refresh` が計画の行に無く設計の無い開いた Issue だけを、先頭へ出した項目 → 連番 → 番号の順で並べ、外した項目を作り直しでも外したまま。まとめた設計文書（`issue-4049-4050-design.md`）の課題、設計ブランチの開いた PR の課題、一覧に混じった PR を除く。書き込みの呼び出しが 0 回 | 計画の行の課題を除かないと落ちる。設計 PR の開いた課題を残すと落ちる。並びを番号だけにすると連番の違う 2 件で落ちる |
+| #4050 の 9 | 差し替えた GitHub で、`refresh` が計画の行に無く設計の無い開いた Issue だけを、先頭へ出した項目 → 連番 → 番号の順で並べ、外した項目を作り直しでも外したまま。まとめた設計文書（`issue-4049-4050-design.md`）の課題、詳細設計だけを持つ（`issue-4050-design-detail.md`）課題、設計ブランチの開いた PR の課題、一覧に混じった PR を除く。書き込みの呼び出しが 0 回 | 計画の行の課題を除かないと落ちる。設計 PR の開いた課題を残すと落ちる。設計文書の番号を `-design.md` だけで数えると、詳細設計だけを持つ課題で落ちる。並びを番号だけにすると連番の違う 2 件で落ちる |
 | #4050 の 10・I6・I18 | `show` が先頭へ出した項目を先に出し、割り当てで計画に入った課題を除き、`free` が上限 − 稼働中の数。conductor・workflow の書き手で `idle_listed`・`idle_adjusted` を書くと断られる | 書き手を見ないと落ちる |
 | #4088 の 4・I18 | 書き手のマーカーごとに CLI の `ndf lanes idle set`・`refresh` を打つ。`NDF_RELAY_PLAN`・`NDF_LANES_RUN`・`NDF_AI_CHILD`・`NDF_FACTORY_RUN`・`NDF_ORGANIZER_DIR` のどれかがある環境では `refused`、どれも無い環境では通る。`ndf lanes run` が起動した子のプロセスが `NDF_LANES_RUN` を受け継ぐ | `NDF_RELAY_PLAN` だけを見ると `NDF_LANES_RUN` の環境で落ちる。`ndf lanes run` がマーカーを置かないと子のプロセスのテストで落ちる。CLI が書き手を `organizer` に決め打ちすると落ちる |
 | #4050 の 11 | 実装の待ちに入ると `wait` が `lane_held` を 1 回返し、同じ番号の後の `wait` では返さない。行が終わると `wait` が `lane_row_ended` を返す | `NOTICE_KINDS` に足さないと落ちる。行の終わりで計画へ書かないと落ちる |
