@@ -303,8 +303,7 @@ RETRO_STAGE_ID = "retrospective"
 
 def _retro_enabled(v: View) -> bool:
     """振り返りの工程がステートマシンにあって終わったか。無い・無効・中止なら偽（#3092 の前提 4）。"""
-    rows = v.rows
-    return any(s.id == RETRO_STAGE_ID and s.name in rows and rows[s.name].state == FINISHED for s in v.snap.stages)
+    return any(s.id == RETRO_STAGE_ID and _finished(v, s.name) for s in v.snap.stages)
 
 
 TABLE_FACTS: dict[str, Callable[[View], bool]] = {"retro_enabled": _retro_enabled}  # ステートマシンから求める条件の語
