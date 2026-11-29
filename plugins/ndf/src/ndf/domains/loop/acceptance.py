@@ -153,6 +153,19 @@ def reapply_limit() -> int:
     return int(limits.value(REAPPLY, "count"))
 
 
+def _unsettled(body: str, key: tuple[str, str], rows: dict[int, acc.Check], want: dict[int, Optional[acc.Check]]) -> list[int]:
+    """本文の表で、今回書いた記録（`want`）とそろわない条件の番号。"""
+    have = inputs.counted(inputs.read_tables(body).get(key), [(n, row.version) for n, row in rows.items()])
+    return [n for n in sorted(want) if have.get(n) != want[n]]
+
+
+def _unsettled_stop(issue: int, left: list[int], checks: dict[int, acc.Check]) -> dict[str, Any]:
+    """当て直しても記録が本文にそろわなかったときの incomplete の停止結果。"""
+    gaps = [{"kind": "criterion", "name": f"{issue}:{n}", "reason": "書いた記録が本文から消され続けた"} for n in left]
+    detail = f"#{issue}: 当て直しを {reapply_limit()} 回しても条件 {left} の記録が本文にそろわない（ロックの外の書き手が上書きしている）"
+    return result.stopped(TOOL, "incomplete", detail, items=_items(checks), gaps=gaps)
+
+
 def _record(a: argparse.Namespace) -> dict[str, Any]:
     _check_run(a.run)
     pre = parse_pre_merge(a.pre_merge)
@@ -171,28 +184,18 @@ def _record(a: argparse.Namespace) -> dict[str, Any]:
     if lost:
         raise acc.AcceptanceError(f"条件 {lost} の記録が表から読み戻せない（手段に `—` だけを渡していないか）")
     key = (a.run, doc.path)
-
-    def unsettled(body: str) -> list[int]:
-        have = inputs.counted(inputs.read_tables(body).get(key), [(n, row.version) for n, row in rows.items()])
-        return [n for n in sorted(want) if have.get(n) != want[n]]
-
     got = issue_body.rewrite(
         _Bodies(a.cwd),
         issue_body.BodyLocks(a.cwd),
         a.issue,
         lambda body: acc.recorded_body(body, a.run, doc.path, doc.criteria, pre, a.post_release),
-        verify=lambda body: not unsettled(body),
+        verify=lambda body: not _unsettled(body, key, rows, want),
         retries=reapply_limit(),
     )
     checks = inputs.counted(inputs.read_tables(got.body).get(key), _digest_pairs(doc.criteria))
     if not got.settled:
         # ロックの外の書き手が古い本文で上書きし続けた
-        left = unsettled(got.body)
-        gaps = [{"kind": "criterion", "name": f"{a.issue}:{n}", "reason": "書いた記録が本文から消され続けた"} for n in left]
-        detail = (
-            f"#{a.issue}: 当て直しを {reapply_limit()} 回しても条件 {left} の記録が本文にそろわない（ロックの外の書き手が上書きしている）"
-        )
-        return result.stopped(TOOL, "incomplete", detail, items=_items(checks), gaps=gaps)
+        return _unsettled_stop(a.issue, _unsettled(got.body, key, rows, want), checks)
     pre_n = sum(c.kind == acc.PRE_MERGE for c in checks.values())
     state = "記録した" if got.wrote else "変更なし"
     summary = f"#{a.issue}: {state}（実行 {a.run} / {doc.path}。マージ前 {pre_n} 件・リリース後 {len(checks) - pre_n} 件）"
