@@ -257,14 +257,17 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `start_from` | `plan/__init__.py` | 新設 | `(conn: sa.Connection, repo: str, inputs: PlanInputs) -> str` | 設計書の「`start` の動き」の手順 3・4 を行う。計画が無ければ作って始め、あれば要約を比べてから `start_plan` で始めるか再開する |
-| `source_mismatch` | `plan/__init__.py` | 新設 | `(saved: Optional[Mapping[str, Any]], inputs: PlanInputs) -> Optional[str]` | 保存済みの `source` と渡したファイルの要約を比べる。違えば理由の文を、同じか `saved` が無ければ `None` を返す |
+| `source_mismatch` | `plan/__init__.py` | 新設 | `(saved: Optional[Mapping[str, Any]], inputs: PlanInputs) -> Optional[str]` | 保存済みの `source` と渡したファイルの要約を比べる。違えば理由の文を、同じなら `None` を返す。`saved` が無ければ、渡したファイルの形式で決める（下の事後条件） |
 | `resume_plan` | `plan/__init__.py` | 新設 | `(conn: sa.Connection, repo: str, name: str) -> str` | ファイルを読まずに、保存済みの計画を名前で選び、`start_plan` で始めるか再開する |
 
 - `start_from`
   - 事前条件: `inputs` は `read_inputs` が返した値である（設計書の手順 1・2 は済んでいる）
   - 副作用: ステートマシンの DB へ書く（作成か `plan_started`）
 - `source_mismatch`
-  - 事後条件: `None` を返すのは、`saved` が無い（前の版で作った計画）か、先頭の種類と要約が同じで、続くスプリント実行計画の名前の集まりと名前ごとの要約が同じときだけである。続くファイルを渡した順は比べない
+  - 事後条件: `None` を返すのは、次の 2 つのどちらかのときだけである。続くファイルを渡した順は比べない
+    - `saved` が無く（前の版で作った計画）、渡したのが従来の形式のファイル（スプリント実行計画を指すレーンの無い並列開発計画 1 つだけ）である
+    - `saved` があり、先頭の種類と要約が同じで、続くスプリント実行計画の名前の集まりと名前ごとの要約が同じである
+  - `saved` が無く、スプリント実行計画か、スプリント実行計画を指すレーンを持つ並列開発計画を渡したときは、保存済みの計画が前のバージョンの NDF で作られたことと `ndf lanes start --resume <計画名>` を含む理由の文を返す
 
 `PlanView` に `source` を持たせるので、`start_from` は `lane.read_plan` の値から `source` を読む。
 
@@ -272,7 +275,7 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `start_from` | 同じ名前の別の計画がある | 先頭の種類か要約、続くファイルの名前の集まりか要約のどれかが違う | `source_mismatch` | 呼び出し元へ返す（`PlanInputError`） | 停止の結果 `invalid`。「同じ名前の別の計画がある」と、保存済みの計画の種類と、`ndf lanes start --resume <計画名>` を返す | 何も書かない。正しいファイルか `--resume` で打ち直せる |
+| `start_from` | 同じ名前の別の計画がある | 先頭の種類か要約、続くファイルの名前の集まりか要約のどれかが違う。または、`source` の無い前の版の計画に、従来の形式でないファイルを渡した | `source_mismatch` | 呼び出し元へ返す（`PlanInputError`） | 停止の結果 `invalid`。「同じ名前の別の計画がある」と、保存済みの計画の種類と、`ndf lanes start --resume <計画名>` を返す | 何も書かない。正しいファイルか `--resume` で打ち直せる |
 | `start_from` | 始められない状態 | 計画が実行中・完了・中止 | `start_plan`（今と同じ） | 呼び出し元へ返す（`model.Refused`） | 停止の結果 `refused`（今と同じ文） | 同上 |
 | `resume_plan` | 計画が無い | その名前の計画のステートマシンが無い | `store.read_machine` | 呼び出し元へ返す（`model.Refused`）。作らない | 停止の結果 `refused`。「計画 `<名前>` は無い。作るときはファイルを渡す」 | 何も書かない |
 | `resume_plan` | 始められない状態 | 同上 | `start_plan` | 同上 | 同上 | 同上 |
@@ -281,7 +284,7 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `start_from` | 同じファイルを渡すと再開する。続く 2 つのファイルの順だけを入れ替えても再開する | `source` の無い前の版の計画は、名前だけで再開する | 単独の `s1` を作った後、名前が `s1` で中身の違うスプリント実行計画か並列開発計画を渡すと、何も書かずに断る。計画がある `start` に、単独のスプリント実行計画と続くファイルを渡すと断る（`read_inputs` が先に断る） |
+| `start_from` | 同じファイルを渡すと再開する。続く 2 つのファイルの順だけを入れ替えても再開する | `source` の無い前の版の計画は、従来の形式の並列開発計画 1 つを渡すと名前だけで再開する。同じ名前のスプリント実行計画か、スプリント実行計画を指すレーンを持つ並列開発計画を渡すと、`source_mismatch` が `--resume` を案内する文を返す（`source_mismatch` を直接呼んで確かめ、DB を開かない） | 単独の `s1` を作った後、名前が `s1` で中身の違うスプリント実行計画か並列開発計画を渡すと、何も書かずに断る。計画がある `start` に、単独のスプリント実行計画と続くファイルを渡すと断る（`read_inputs` が先に断る） |
 | `resume_plan` | 区切りで止めた `s1` の元のファイルを手直しした後も、`--resume s1` で保存済みの行のまま再開する | — | その名前の計画が無ければ、何も作らずに断る |
 
 ## レーンの追加と作業の行の移動

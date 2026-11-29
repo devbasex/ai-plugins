@@ -628,17 +628,14 @@ def test_start_resumes_a_plan_of_an_older_version_by_its_name_only(opened, tmp_p
 
 
 @pytest.mark.parametrize("given", ["sprint_plan", "parallel_without_file"])
-def test_start_refuses_a_new_form_against_a_plan_of_an_older_version(opened, tmp_path, given):
-    # source を持たない前のバージョンの計画に、新しい形式の同じ名前のファイルを渡すと、保存済みの計画を起動せずに断る
+def test_source_mismatch_refuses_a_new_form_against_a_plan_of_an_older_version(tmp_path, given):
+    # source を持たない前のバージョンの計画（saved が None）には、新しい形式の同じ名前のファイルを別の計画として断り、--resume を案内する。
+    # 従来の形式の並列開発計画 1 つだけは名前で再開する。断る条件は saved と入力の形式だけで決まるので、DB を開かずに確かめる
     name = doc()["name"]
-    with store.transaction(opened) as conn:
-        pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]])), False)
     body = sprint_doc(name, work("w", [2])) if given == "sprint_plan" else _doc(sprint_decl("x", "s1"))
-    inputs = plan.read_inputs([_write(tmp_path / "new.json", body)])
-    with store.transaction(opened) as conn, pytest.raises(plan.PlanInputError, match=f"--resume {name}"):
-        plan.start_from(conn, REPO, inputs)
-    view, _ = _view(opened, pid)
-    assert view.state == "pending"
+    reason = plan.source_mismatch(None, plan.read_inputs([_write(tmp_path / "new.json", body)]))
+    assert reason is not None and f"--resume {name}" in reason and "前のバージョン" in reason
+    assert plan.source_mismatch(None, plan.read_inputs([_write(tmp_path / "old.json", _doc(_decl("b", [[2]])))])) is None
 
 
 def test_cli_start_resume_restarts_the_saved_plan_after_its_file_was_edited(no_git, capsys, tmp_path):
