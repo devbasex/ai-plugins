@@ -515,7 +515,7 @@ def test_object_reader_kills_git_and_keeps_the_interrupt(monkeypatch: pytest.Mon
         thread._run()  # 閉じた標準エラーを読む・標準入力へ書くと、ここで誤りか書き込みになる
     assert proc.stdin.getvalue() == written
     assert len(fake_threads.made) == (2 if where == "writer" else 1)
-    # 終えた処理も取り消した処理も、持ち主（`_Batch`）への参照を残さない
+    # 終えた処理も取り消した処理も、オーナー（`_Batch`）への参照を残さない
     assert all(thread._run.__self__._target is None for thread in fake_threads.made)
 
 

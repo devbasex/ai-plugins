@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import enum
 import functools
 import io
 import json
@@ -172,7 +173,7 @@ def _failed(args: tuple[str, ...], returncode: int, stderr: str) -> GitError:
 # `_Worker` が使うスレッドの型（テストでは起動と開始の完了を差し替える）
 _Thread = threading.Thread
 
-# `_batch_entry` が、git の出力が途中で終わったときに返す印
+# `_batch_entry` が、git の出力が途中で終わったときに返す番兵の値
 _ENDED: Any = object()
 
 
@@ -192,21 +193,29 @@ def _batch_entry(stream: Any) -> Any:
     return kind, parse_tree(body, len(line.split()[0]) // 2) if kind == "tree" else body
 
 
+class _Stage(enum.Enum):
+    """`_Worker` の処理の段階。"""
+
+    NEW = enum.auto()
+    RUNNING = enum.auto()
+    CANCELLED = enum.auto()
+
+
 class _Worker:
     """別のスレッドで 1 回だけ動かす処理。開始の途中で中断されても、取り消すか終わりを待つかを決めて後始末できる。
 
     `threading.Thread.start` は、スレッドを起動した後にも開始の完了を待つ。その待ちで中断されると、スレッドがこれから動くか
     どうかも、`join` できるかどうかも呼び出し側から分からない（開始の完了の前の `join` は `RuntimeError`）。そこで、処理を
-    始めるか取り消すかを同じロックで決め、処理の終わりは `join` でなく自前の印で待つ。
+    始めるか取り消すかを同じロックで決め、処理の終わりは `join` でなく自前のイベントで待つ。
 
-    処理を終えたときと取り消したときは `_target` への参照を外す（`_Batch._collect` などの束縛メソッドが持ち主を指したままの
+    処理を終えたときと取り消したときは `_target` への参照を外す（`_Batch._collect` などの束縛メソッドがオーナーを指したままの
     循環で、蓄えた出力が循環の回収まで残らないように）。
     """
 
     def __init__(self, target: Callable[[], None]) -> None:
         self._target: Optional[Callable[[], None]] = target
         self._lock = threading.Lock()
-        self._state = "new"
+        self._state = _Stage.NEW
         self._done = threading.Event()
         self._thread = _Thread(target=self._run, daemon=True)
 
@@ -215,9 +224,9 @@ class _Worker:
 
     def _run(self) -> None:
         with self._lock:
-            if self._state == "cancelled":
+            if self._state is _Stage.CANCELLED:
                 return
-            self._state = "running"
+            self._state = _Stage.RUNNING
             target = self._target
         try:
             assert target is not None
@@ -233,11 +242,19 @@ class _Worker:
     def stop(self) -> None:
         """処理をまだ始めていなければ取り消し、始めていれば終わりを待つ。`start` の前・途中・後のどこで中断されても使える。"""
         with self._lock:
-            if self._state == "new":
-                self._state = "cancelled"
+            if self._state is _Stage.NEW:
+                self._state = _Stage.CANCELLED
                 self._target = None
                 return
         self._done.wait()
+
+
+def _close_quietly(stream: Any) -> None:
+    """git とのパイプを閉じる。閉じるときの誤り（git が先に終わって書き残しを送れない `BrokenPipeError` など）は送らない。"""
+    try:
+        stream.close()
+    except OSError:  # noqa: S110 外部コマンド: 終わった git とのパイプは書き残しを送れなくても閉じる試みで足りる
+        pass
 
 
 class _Batch:
@@ -325,11 +342,8 @@ class _Batch:
     def _close_pipes(self) -> None:
         """パイプをすべて閉じる（`Popen` の循環の回収を待たずに FD を返す）。閉じるときの誤りは送らない。"""
         for stream in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
-            try:
-                if stream is not None:
-                    stream.close()
-            except OSError:
-                pass
+            if stream is not None:
+                _close_quietly(stream)
 
     def _finish(self) -> int:
         """入力を閉じて、残りの出力を捨てて git の終わりを待ち、終了コードを返す。2 回目からは同じ値を返す。
@@ -340,10 +354,7 @@ class _Batch:
         if self.ended is not None:
             return self.ended
         assert self.proc.stdin is not None and self.proc.stdout is not None
-        try:
-            self.proc.stdin.close()
-        except OSError:
-            pass
+        _close_quietly(self.proc.stdin)
         # 途中で止まった読み出しの残りを読み捨てる（git が標準出力への書き込みで止まらないように）
         self.proc.stdout.read()
         self.ended = self.proc.wait()

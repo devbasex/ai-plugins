@@ -90,9 +90,8 @@ def _recorded(dir_fd: int, name: str, names: Callable[[int], set[str]]) -> bool:
     区別するファイルシステムでは名前の `stat` だけで決め、ディレクトリの一覧は読まない（検索権限だけで読めるディレクトリも読む）。
     大文字と小文字を入れ替えた名前が同じエントリを指すときだけ、区別しないとみなして一覧と比べる。
     """
-    try:
-        here = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
-    except FileNotFoundError:
+    here = _entry_stat(dir_fd, name)
+    if here is None:
         return False
     if not _folds_case(dir_fd, name, here):
         return True
@@ -101,11 +100,16 @@ def _recorded(dir_fd: int, name: str, names: Callable[[int], set[str]]) -> bool:
 
 def _folds_case(dir_fd: int, name: str, here: os.stat_result) -> bool:
     """大文字と小文字を入れ替えた `name` が、`here` と同じエントリを指すか。"""
+    other = _entry_stat(dir_fd, name.swapcase())
+    return other is not None and os.path.samestat(here, other)
+
+
+def _entry_stat(dir_fd: int, name: str) -> Optional[os.stat_result]:
+    """`dir_fd` のディレクトリの `name` のエントリの `stat`（リンクは辿らない）。無ければ None。"""
     try:
-        other = os.stat(name.swapcase(), dir_fd=dir_fd, follow_symlinks=False)
-    except FileNotFoundError:
-        return False
-    return os.path.samestat(here, other)
+        return os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 無い名前は記録されていないとみなす（詳細設計の「名前の完全一致」）
+        return None
 
 
 def _entry_names(dir_fd: int) -> set[str]:
