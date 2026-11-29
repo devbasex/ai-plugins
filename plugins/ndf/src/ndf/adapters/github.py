@@ -329,8 +329,8 @@ class GitHub:
 
     repo: str
     api: Client
-    # 書き手の login → 対象リポジトリでの権限（`permission`）。1 つの書き手を 1 回だけ読む
-    _permissions: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
+    # 書き手の login → 対象リポジトリでの権限（`known_permission`。読めなければ None）。1 つの書き手を 1 回だけ読む
+    _permissions: dict[str, Optional[str]] = field(default_factory=dict, compare=False, repr=False)
     # token の利用者（`viewer`。1 回だけ読む。読んだら 1 件）
     _viewer: list[Viewer] = field(default_factory=list, compare=False, repr=False)
     # 二次レート制限の待ちの終わりを知らせる先。省けば `api` の throttler の `WriteGate`（A5）
@@ -485,11 +485,19 @@ class GitHub:
 
         OWNER はそのまま信用し、MEMBER・COLLABORATOR は対象リポジトリでの権限を読んで write 以上のときだけ信用する。
         """
+        return self.trust_known(authored) is True
+
+    def trust_known(self, authored: Authored) -> Optional[bool]:
+        """`trusts` と同じ判定。ただし MEMBER・COLLABORATOR の権限の照会が 403・404 で読めなければ None。
+
+        `trusts` は読めない書き手を信用しない（偽）。書き手に権限が無いのか、今の token では権限を読めないのかを分けたい
+        呼び手（利用者の却下で承認の送り直しを止めるか決める `merge_approval._rejected_after`）が使う。"""
         if authored.association == OWNER_ASSOCIATION:
             return True
         if authored.association not in PERMISSION_CHECKED_ASSOCIATIONS or not authored.author:
             return False
-        return self.permission(authored.author) in WRITE_PERMISSIONS
+        got = self.known_permission(authored.author)
+        return None if got is None else got in WRITE_PERMISSIONS
 
     def token_trusted(self) -> bool:
         """このクライアントの token で書いた本文を、読み手が `trusts` で信用するか（#3487）。
@@ -511,16 +519,20 @@ class GitHub:
 
         読めない（404・上限でない 403）なら `none` として信用しない。上限と他の失敗は `GitHubError` のまま投げる。
         """
+        return self.known_permission(login) or "none"
+
+    def known_permission(self, login: str) -> Optional[str]:
+        """`permission` と同じ照会。ただし読めない（404・上限でない 403）なら `none` でなく None。書き手ごとに 1 回だけ読む。"""
         if login not in self._permissions:
             self._permissions[login] = self._read_permission(login)
         return self._permissions[login]
 
-    def _read_permission(self, login: str) -> str:
+    def _read_permission(self, login: str) -> Optional[str]:
         try:
             raw = self.rest("GET", f"/repos/{self.repo}/collaborators/{quote(login, safe='')}/permission")
         except GitHubError as exc:
             if exc.quota is None and exc.status in (403, 404):
-                return "none"
+                return None
             raise
         return text_of(raw["permission"]).lower() if isinstance(raw, dict) and "permission" in raw else "none"
 

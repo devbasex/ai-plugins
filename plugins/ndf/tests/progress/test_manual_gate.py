@@ -864,6 +864,24 @@ def test_a_resend_ignores_a_later_rejection_by_an_account_without_write_permissi
     assert merge_approval.merge_judgment(merge_approval.merge_rows(env.hub, DESIGN_PR, env.hub.viewer()), target) is not None
 
 
+def test_a_resend_stops_when_the_rejecting_account_permission_cannot_be_read(repo, st, env, capsys):
+    """承認の後の却下の書き手の権限を今の token で読めない（照会が 403・404）ときは、権限の無い書き手として扱わずに送り直しを
+    止め、利用者へ問い直さずに権限を読める認証での送り直しを求める。古い承認は最新の証跡にならない。"""
+    tid = _held_design(st, capsys, repo, env)
+    _answer(st, tid, repo, env, _next(st, tid, repo, env), post=lambda row, resend=None: True)
+    at = [ev for ev in run.read(st, tid).events if ev.draft.kind == run.ANSWERED][-1].at
+    env.hub.comments_of[DESIGN_PR] = [_user_rejection(env, env.hub.account_id + 1, at + timedelta(minutes=1), "MEMBER")]
+    env.hub.permissions_unreadable = True
+    write = answering.github_post(repo, hub=lambda: env.hub)
+    target = merge_approval.MergeTarget(merge_hub.REPO, DESIGN_PR, "main", merge_hub.HEAD)
+
+    with pytest.raises(model.Refused, match="権限を読める認証") as got:
+        _resend_recorded_approval(st, tid, repo, env, write)
+
+    assert "ndf progress question" not in str(got.value)
+    assert merge_approval.merge_judgment(merge_approval.merge_rows(env.hub, DESIGN_PR, env.hub.viewer()), target) is None
+
+
 def test_a_resend_yields_to_a_rejection_in_the_same_second_as_the_approval(repo, st, env, capsys):
     """REST の作成時刻は秒単位なので、承認を記録したのと同じ秒の却下（秒未満を切り捨てた時刻）でも送り直しを止める。"""
     tid = _held_design(st, capsys, repo, env)

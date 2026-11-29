@@ -467,7 +467,11 @@ def test_bodies_carry_author_association_and_trust(association: str, permission:
 def test_unreadable_permission_is_untrusted(status: int) -> None:
     # 3364-1: 権限を読めない書き手は信用しない（読めないことを write と見なさない）
     server = Server({("GET", f"/repos/{REPO}/collaborators/someone/permission"): [httpx.Response(status, json={"message": "no"})]})
-    assert _hub(server).trusts(github.Authored("someone", "MEMBER", "x")) is False
+    hub = _hub(server)
+    assert hub.trusts(github.Authored("someone", "MEMBER", "x")) is False
+    # 権限が無いと読めた書き手（`none`）と分けて、読めなかったことを None で返す。照会は書き手ごとに 1 回
+    assert hub.trust_known(github.Authored("someone", "MEMBER", "x")) is None
+    assert sum(r.url.path.endswith("/permission") for r in server.seen) == 1
 
 
 @pytest.mark.parametrize(

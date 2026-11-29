@@ -63,8 +63,17 @@ class MergeHub:
     # (workflow, コミット) → workflow の実行の一覧
     runs_of: dict[tuple[str, str], list[dict]] = field(default_factory=dict)
 
+    # 真なら MEMBER・COLLABORATOR の書き手の権限を読めない token（照会が 403・404）
+    permissions_unreadable: bool = False
+
     def trusts(self, authored: Authored) -> bool:
         return authored.association == "OWNER"
+
+    def trust_known(self, authored: Authored) -> Optional[bool]:
+        if self.permissions_unreadable and authored.association in ("MEMBER", "COLLABORATOR"):
+            self.calls.append("permission")
+            return None
+        return self.trusts(authored)
 
     def workflow_runs(self, workflow: str, *, branch: str, head_sha: str) -> list[dict]:
         self.calls.append("workflow_runs")

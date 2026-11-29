@@ -136,10 +136,12 @@ def github_post(cwd: Path, hub: Optional[Callable[[], GitHub]] = None) -> Post:
     記録済みの承認の送り直し（`resend`）は、その承認を記録した後に同じ対象への利用者の却下が書かれていれば、書かずに
     `model.Refused`。`ndf ci answer` で書いた却下はステートマシンに残らず、利用者の個人の token で書けば送り直す token と
     アカウントが違うので、重なりを確かめるのと同じコメントの読み取りで、token の利用者か対象リポジトリへの write 以上の権限を
-    持つ書き手の却下の行を見る（`merge_approval._rejected_after`）。権限を確かめられない書き手の却下と、承認より前の却下では
-    断らない。REST の作成時刻は秒単位なので、承認と同じ秒の却下でも断る。
+    持つ書き手の却下の行を見る（`merge_approval._rejected_after`）。write 以上の権限が無いと確かめた書き手の却下と、承認より前の
+    却下では断らない。今の token で書き手の権限を読めない却下では、書かずに認証の用意を求める `model.Refused`（下の段落）。
+    REST の作成時刻は秒単位なので、承認と同じ秒の却下でも断る。
 
-    送り直しで token のアカウント ID を読めないときの `model.Refused` は、利用者の却下と別の文で返す（承認し直しても直らない）。"""
+    送り直しで token のアカウント ID を読めないときと、却下の書き手の権限を読めないときの `model.Refused` は、利用者の却下と
+    別の文で返す（承認し直しても直らない）。"""
     get_hub = shared_hub(cwd, hub)
 
     def post(row: merge_approval.MergeRow, *, resend: Optional[datetime] = None) -> bool:
