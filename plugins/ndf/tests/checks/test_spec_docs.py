@@ -403,3 +403,16 @@ def test_the_real_settings_with_legacy_keys_is_checked_after_the_renames(copy):
     (copy.repo / ".ndf" / "mvv.json").write_text(json.dumps(broken), encoding="utf-8")
     found = [f for f in copy.findings() if f.rule == spec_docs.DECL]
     assert [f.detail.split(":")[0] for f in found] == ["/body"]
+
+
+@pytest.mark.parametrize(
+    ("schema", "word"),
+    [
+        ({"enum": ["max-named", "no-seat"]}, 'enum "max-named" か "no-seat"'),
+        ({"const": "max-named"}, 'const "max-named"'),
+        ({"type": "string", "enum": ["a"]}, "string"),
+    ],
+)
+def test_type_word_lists_the_values_of_an_enum_without_a_type(schema, word):
+    """型を書かずに値だけを列挙した項目は、取りうる値を並べる（`—` にしない。#4575 のレビューの指摘）。"""
+    assert spec_render.type_word(schema) == word

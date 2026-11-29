@@ -186,6 +186,9 @@ def type_word(schema: Any) -> str:
     if "const" in schema:
         return f"const {json.dumps(schema['const'], ensure_ascii=False)}"
     kind = schema.get("type")
+    if kind is None and isinstance(schema.get("enum"), list):
+        # 型を書かずに値だけを列挙した項目は、取りうる値を並べる（無いと `—` になり、値を読めない）
+        return "enum " + " か ".join(json.dumps(v, ensure_ascii=False) for v in schema["enum"])
     if isinstance(kind, list):
         return " か ".join(kind)
     if kind == "array" and "items" in schema:
