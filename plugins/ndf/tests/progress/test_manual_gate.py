@@ -21,6 +21,9 @@ from ndf.progress import approval_decide, command, gate, invoke, model, run, sto
 from ndf.progress.gate import answering, asking, delivery_check, finishing, rechecking, release, targets
 from ndf.progress.run_view import APPROVAL_POSTING
 
+# 設計承認ゲートが工程「設計」にある並びで確かめる（#3702 で承認ゲートはドキュメントレビューの終わりへ移った）
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 ISSUE = 4520
 DESIGN = "設計"
 DETAIL = "詳細設計"

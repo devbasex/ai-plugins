@@ -16,6 +16,8 @@ from ndf.adapters.github import FileAt
 from ndf.contracts import result
 from ndf.progress import gate, invoke, lane, model, run, run_approval, stages, store
 
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 DESIGN_PR = 4565
 
 

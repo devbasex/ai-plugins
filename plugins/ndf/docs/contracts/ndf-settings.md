@@ -134,6 +134,21 @@ Issue の種類ごとの記載項目（必須・該当時・不要）と水準�
 
 例: `{"version": 1, "kinds": ["不具合", "機能"], "items": [{"id": "purpose", "name": "目的", "need": {"不具合": "必須", "機能": "必須"}, "level": "何を良くするかを 1〜2 文で書く"}]}`
 
+## `.ndf/launch.json`（launch）
+
+worktree・チーム・内部（予告なく変えてよい）・[launch.schema.json](../../contracts/schemas/ndf-settings/launch.schema.json)。読む工程: `工程: full の起動`（worker と Skill を回す起動が、工程の指定と承認を確かめるとき）・`ndf models pick`（起動のモデルと effort を選ぶとき（experiments だけを読む。#2944））
+
+Claude Code の非対話の起動のうち、利用者の設定・プラグイン・hook を読み込む構成（full。worker と Skill を回す起動）について、工程ごとの指定を置く（#1959）。工程ごとに、組み込みの Tool の追加、読み込む MCP サーバー、確認なしで使える操作を指定できる。MCP は、定義ファイルを列挙するとそのファイルのサーバーだけを読み込み、inherit を指定すると環境の MCP 設定を読み込む。工程の `mcp` が省略されていれば `steps["*"]` の `mcp` を使う。どちらにも `mcp` がなければ、MCP サーバーを読み込まない。判定・相手役・修正担当の最小構成の起動には、この工程ごとの指定を当てない。相手役の起動と外部 AI への委譲については、サンドボックスが使えない環境で安全装置を外して起動してよいランタイムを指定できる。NDF は `permissions` 全体と、各工程の `mcp` に列挙した定義ファイルの内容が、承認した内容と同じかを確かめる。`mcp` に `inherit` を指定した工程があれば、リポジトリの `.mcp.json` も確かめる。full の起動で承認を確かめるかどうかは、工程の指定に `steps["*"]` を重ねた後の値で決める。工程の指定に無いキーには、`steps["*"]` の値を使う。その結果、組み込みの Tool の追加（`load`）と確認なしで使える操作（`allow`）がどちらも空で、MCP サーバーの読み込み（`mcp`）の指定も無い場合に限り、NDF は承認を確かめずに起動する。許可が広がらないためである。それ以外の場合は、承認の対象が利用者のマシンで承認した内容と同じときだけ起動する。相手役の起動と外部 AI への委譲で承認が要るのは、安全装置を外す必要がある起動である。この起動は、`unsandboxed` にそのランタイムがあり、いまの設定が承認済みのときだけ実行し、そうでなければ止める。ランタイムごとの扱いは次のとおりである。Codex は、サンドボックスが使える環境では、承認があってもサンドボックスの中で起動する。Kiro と agy には、委譲時に使えるサンドボックスの起動引数がない。そのため、ホストでサンドボックスが使える場合も、対象ランタイムが `permissions.unsandboxed` に含まれ、現在の設定が承認済みの場合に限り起動する。どちらかの条件を満たさなければ起動を止める。Kiro のレビューは、承認の有無に関わらず、これまでの読むだけの指定で起動する。agy はレビューに使わず、レビューの起動は止める。Claude Code の起動には、この設定による安全装置やサンドボックスの引数を足さない。用途とランタイムごとの条件は、確定仕様 ndf-launch-permissions-and-approval.md の「安全装置を外す指定」の表にある。`inherit` の工程では、利用者の設定やプラグインにある MCP 定義も Claude Code が読み込む。NDF は、これらの定義を承認した内容と比べない。置かなくてよい。モデルと effort の実験の選択肢は experiments に書く（承認の対象ではない。#2944）
+
+| キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
+| --- | --- | --- | --- | --- | --- |
+| `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
+| `experiments` | object | — | — | 任意 | モデルと effort の実験（#2944）。同梱の既定（表 launch-experiments）のうち、書いたキーだけを置き換える。承認の対象ではない（permissions の外にあり、承認のハッシュに入らない）。値の制約（選択肢が 1 組以上で重ならない、effort が順位にある、floor が 0 より大きく floor × 組の数が 1 以下、min_units が 2 以上、window_days が 1 以上 365 以下、margin が 0 以上 1 以下）に外れると、実験の値を使う起動が理由と直す場所を示して止まる |
+| `permissions` | object | — | — | 任意 | 許可を広げる指定。`.ndf/launch.json` の中で承認の対象になるのは、この下だけである。あわせて承認した内容と比べる MCP の定義ファイルは、このファイルの説明のとおり |
+| `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
+
+例: `{"version": 1, "permissions": {"steps": {"*": {"load": ["LSP"]}, "design": {"mcp": "inherit"}, "impl": {"mcp": [".ndf/mcp/search.json"], "allow": ["mcp__search__query"]}}, "unsandboxed": ["codex"]}, "experiments": {"enabled": true, "stages": {"impl": {"arms": {"claude": [{}, {"model": "sonnet", "effort": "medium"}]}}, "design": {"arms": {"claude": [{"model": "opus", "effort": "high"}]}}}, "allocation": {"window_days": 60}}}`
+
 ## `.ndf/mvv.json`（mvv）
 
 worktree・チーム・公開・[mvv.schema.json](../../contracts/schemas/ndf-settings/mvv.schema.json)。読む工程: `ndf records mvv`（MVV 判定と改訂の提案のとき）・`ndf records preflight`（工程の前の確かめで本文の保存先を読むとき）・`ndf answer`（承認ゲートで MVV のバージョンを照らすとき）
@@ -189,9 +204,9 @@ worktree・チーム・公開・[pace.schema.json](../../contracts/schemas/ndf-s
 
 ## `.ndf/project.json`（project）
 
-worktree（抑制コメントのキーはメインディレクトリ）・チーム・公開・[project.schema.json](../../contracts/schemas/ndf-settings/project.schema.json)。読む工程: `ndf records preflight`（工程の前の確かめで、知らないキーを数える）・`ndf release-steps`（本番のマージで branch_strategy（マージの主体・方式・迂回）をメインディレクトリから読む）・`ndf refactor`（リファクタリングで test.suites の収集のコマンドを読む）・`ndf progress`（ステートマシンを作るときに workflow.stages の工程の有効・無効を読む）
+worktree（抑制コメントのキーはメインディレクトリ）・チーム・公開・[project.schema.json](../../contracts/schemas/ndf-settings/project.schema.json)。読む工程: `ndf records preflight`（工程の前の確かめで、知らないキーを数える）・`ndf release-steps`（本番のマージで branch_strategy（マージの主体・方式・迂回）をメインディレクトリから読む）・`ndf refactor`（リファクタリングで test.suites の収集のコマンドを読む）・`ndf progress`（ステートマシンを作るときに workflow.stages の工程の有効・無効を読む）・`ndf records close-check`（課題を閉じてよいかを決めるときに workflow.close の条件の要否を読む）・`ndf cross-review run`（残した指摘を起票するかを決めるときに issues.primary をメインディレクトリから読む（ndf cross-review report も同じ。#3780））
 
-言語・テスト・CI・リリースの経路・課題の保存先の設定。人と解析（M7）が書く。無ければ既定で動く
+テスト・CI・リリースの経路・課題の保存先の設定。人と解析（M7）が書く。無ければ既定で動く
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
@@ -199,19 +214,14 @@ worktree（抑制コメントのキーはメインディレクトリ）・チー
 | `analysis` | Analysis か null | — | — | 任意 | 解析（M7）が書いた値の指紋。人は書かない。解析の記録は .ndf/analysis/project.json（git で追跡しない）にある |
 | `branch_strategy`（メインディレクトリから読む） | BranchStrategy | — | — | 任意 | ブランチ戦略の設定。ブランチの名前・リリース方式・リリース・承認・マージを 1 か所で持ち、ndf project branch-strategy だけが作る・更新する・移す・消す。工程の部品は ndf.core.branch_strategy で読む |
 | `budget` | Budget | — | — | 任意 | このリポジトリの件数の上限と、使われない依存の数え方。検査（ndf check の規則 budget）が読む。キーが無い項目は上限と比べない |
-| `checks` | Checks か Unknown か null | — | — | 任意 | 静的解析・整形の Tool の並び |
 | `ci` | Ci か Unknown か null | — | — | 任意 | CI の必須のチェック |
 | `docs` | Docs か Unknown か null | — | — | 任意 | 差分の文書のファイルの分け方（文書・振る舞いを決める文書・テストが読む文書とそのテスト） |
-| `instructions` | Instructions か Unknown か null | — | — | 任意 | 指示書のファイル・読み込み・注記 |
-| `issues` | Issues か Unknown か null | — | — | 任意 | 課題の保存先（primary と others） |
-| `languages` | array of Language か Unknown か null | — | — | 任意 | 言語ごとの名前・フレームワーク・バージョンの並び（名前の順）。解析（M7）が書く |
+| `issues` | Issues か Unknown か null | — | — | 任意 | 課題の保存先（primary と others）。人が書き、解析（M7）は書かない。ndf cross-review run と ndf cross-review report は、メインディレクトリの primary が github のときだけ、残した指摘を起票する（#3780） |
 | `materials` | Materials か Unknown か null | — | — | 任意 | 材料の設定（見直しと大整理が読むニーズとシーズの調査の読み先・後回しのマイルストーン・原因の型・裏付けの計測） |
-| `ndf_policies` | NdfPolicies か Unknown か null | — | — | 任意 | NDF の方針の採否（doc_lint・reject_md_wording_tests など） |
-| `services` | Services か Unknown か null | — | — | 任意 | テストと動作の確かめに要るコンテナ・compose のファイル・データベース |
 | `test` | Test か Unknown か null | — | — | 任意 | テストの戦略（suites）。テストのコマンドの SSOT |
 | `toolchain` | Toolchain | — | — | 任意 | このリポジトリの CI が何で回すか。検査（ndf check の規則 toolchain）が読む。キーごとに独立して効き、無いキーは突き合わせない。NDF 自身が動く条件は配るコントラクト（contracts/data/toolchain.json）が持つ |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
-| `workflow` | object | — | — | 任意 | 工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch） |
+| `workflow` | object | — | — | 任意 | 工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch）と、レビューの単位の行数の目安と上限（review_units）と、課題を閉じる条件の要否（close） |
 
 例: `{"version": 1, "test": {"suites": [{"name": "pytest", "runner": "pytest", "command": "uv run pytest -q"}]}}`
 
@@ -250,9 +260,9 @@ worktree・チーム・公開・[release.schema.json](../../contracts/schemas/nd
 
 ## `.ndf/review.json`（review）
 
-worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf-settings/review.schema.json)。読む工程: `ndf loop`（レビューの引数を組むとき）・`工程: コードレビュー`（レビューの観点を足すとき）・`ndf cross-review run`（相手役と修正担当へ重点（基準 3）を渡すとき・修正担当の会話を続けるかを決めるとき。version 1 の focus と fixer_sessions だけを読み、version 2・3 は invalid で止める（#3941・#4013））
+worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf-settings/review.schema.json)。読む工程: `ndf loop`（レビューの引数を組むとき）・`工程: コードレビュー`（レビューの観点を足すとき）・`ndf cross-review run`（相手役と修正担当へ重点（基準 3）を渡すとき・修正担当の会話を続けるかを決めるとき。version 1 の focus と fixer_sessions と limits だけを読み、version 2・3 は invalid で止める（#3941・#4013・#2468））
 
-レビューで必ず見る観点の並びと、指摘の基準・見送り・返信を差し替えるプロファイル。version 1 は focus と fixer_sessions だけを読みほかのキーを無視し、version 2 は focus と profile、version 3 は focus と最上位の criteria・not_written と profiles を読む
+レビューで必ず見る観点の並びと、指摘の基準・見送り・返信を差し替えるプロファイル。ndf cross-review run は、メインディレクトリ（レビュー対象の worktree を作った元の clone）の .ndf/review.json を開き、シンボリックリンクならリンク先を読む。レビュー対象の worktree にある .ndf/review.json は、メインディレクトリの設定がそこを指すリンクである場合を除いて読まない。fixer_sessions が true で、設定ファイルの実体がレビュー対象の worktree の中にある場合、ndf cross-review run は相手役も修正担当も起動せずに invalid で停止する。メインディレクトリの .ndf ディレクトリか review.json がシンボリックリンクなら、limits は読まない（リンク先は問わない）。バージョンごとのキーの必須・許可・禁止の条件は、このスキーマの allOf を参照する。ndf cross-review run が読むキーは、このスキーマの x-ndf-read-by を参照する
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
@@ -260,6 +270,7 @@ worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf
 | `criteria` | criteria | — | — | 任意 | version 3 で全プロファイルに足す指摘の基準（番号 → 文）。番号はプロファイルか既定の基準と重ならない |
 | `fixer_sessions` | boolean | `false` | — | 任意 | version 1 だけで書ける。真なら ndf cross-review run の修正担当が 2 ラウンド目から前のラウンドの会話を続け（#4013）、claude の設定の保存先の projects/<作業ディレクトリのキー>/<会話の ID>.jsonl に会話の記録が残る。止めるのは Claude の会話の記録だけで、値によらず状態の保存先の round<n>-fix.out・round<n>-fix-new.out の stream-json（修正担当が Tool で読んだファイルの中身と未公開の指摘を含む）は残る |
 | `focus` | array of string | — | — | 任意 | レビューで必ず見る観点の文。version 1 では必須 |
+| `limits` | limits | — | — | 任意 | version 1 だけで書ける。cross-review の上限（#2468）。limits はオブジェクトです。rounds は 1 以上の整数、seconds と usd は 0 より大きい数です。rounds はラウンド数の上限、seconds はラウンドにかかった時間の合計の上限（秒。小数も書ける）、usd は計測できた Claude の費用の合計の上限（米ドル。小数も書ける）。0 や負の数は書けず、費用を 0 にする設定は無い。どのキーも省ける。seconds と usd を省くと NDF の既定（contracts/limits/ の cross-review.max-seconds・cross-review.max-usd）を使い、rounds を省くとプロジェクトのラウンド数の上限を置かない。.ndf と review.json がどちらもシンボリックリンクでない場合に限り、ndf cross-review run と ndf cross-review review-scope は limits を検証し、形が違えば invalid で停止する（run は相手役を起動する前に停止する）。どちらかがシンボリックリンクなら、リンク先は PR が書き換えられることがあるので、リンク先によらずキーの有無も値も見ずに既定を使い、形が違っても停止しない。上限を変えたいときは、.ndf と review.json を通常のディレクトリとファイルとして置いてから書く。今の実装は読み込みと検証までで、設定した値に達してもレビューは停止しない（停止の処理は後の変更で追加する） |
 | `not_written` | not_written | — | — | 任意 | version 3 で全プロファイルに足す、書かないものの並び |
 | `profile` | profile | — | — | 任意 | version 2 のプロファイル（指摘の基準・書かないもの・見送りの種類・返信・観点の区分）。version 3 では書かず profiles に移す |
 | `profiles` | array of profile_entry | — | — | 任意 | version 3 のプロファイルの候補。PR の変更ファイルのパスが paths に当たる先頭の 1 つを選ぶ。name は重ならず、paths を持たない候補は高々 1 つで末尾に置く |
@@ -267,6 +278,7 @@ worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf
 
 例: `{"version": 1, "focus": ["処理の回数と所要時間"]}`
 例: `{"version": 1, "focus": [], "fixer_sessions": true}`
+例: `{"version": 1, "focus": [], "limits": {"rounds": 4, "seconds": 3600, "usd": 20}}`
 例: `{"version": 3, "focus": ["処理の回数と所要時間"], "profiles": [{"name": "docs", "paths": ["docs/**"], "criteria": {"1": "読み手が違う手順を踏む食い違い"}}, {"name": "code"}]}`
 
 ## `.ndf/runtimes.json`（runtime-policy）

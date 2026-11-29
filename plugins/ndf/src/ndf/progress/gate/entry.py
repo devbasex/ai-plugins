@@ -29,9 +29,10 @@ from string import Template
 from typing import Any, NamedTuple, Optional
 
 from ndf import contracts, identity
+from ndf.adapters import claude_choice
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub
-from ndf.contracts import result, worker_paths
+from ndf.contracts import internal, result, worker_paths
 from ndf.contracts.worker_kinds import (
     DELIVERY,
     PRODUCT_VERSION,
@@ -43,7 +44,7 @@ from ndf.contracts.worker_kinds import (
     work_kinds,
 )
 from ndf.core import branch_strategy, route
-from ndf.progress import command, invoke, model, reopening, run, store
+from ndf.progress import command, invoke, model, reopening, run, store, units_cli
 from ndf.progress.gate.answering import (
     Answer,
     Observe,
@@ -59,14 +60,16 @@ from ndf.progress.gate.answering import (
 from ndf.progress.gate.asking import (
     RELEASE_GATE,
     TOOL,
+    Question,
     Target,
     busy_result,
     gate_result,
     question,
     showing,
+    waiting,
     with_presented_pr,
 )
-from ndf.progress.gate import delivery_check, finishing, mvv_trail
+from ndf.progress.gate import delivery_check, design, finishing, mvv_trail
 from ndf.progress.gate.rechecking import Recheck, git_docs_only, recheck, reread, standing, verifier
 from ndf.progress.gate.records import answers, approved_head
 from ndf.progress.gate.release import request_release, take_reply
@@ -100,17 +103,52 @@ def present(
     asked = with_presented_pr(st.root, question(v, m, repo=repo))
     metrics = dict(out["metrics"]) if isinstance(out.get("metrics"), dict) else {}
     warned = list(out["warnings"]) if "warnings" in out else []
-    with showing(st, v, asked, observe) as shown:
-        if shown is None:
-            return command.with_warnings(busy_result(machine_id, cwd, again[0], machine_id, *again[1:]), before=warned)
-        q, path = shown
-        try:
-            sent = request_release(st, v, q, os.environ)
-        except (model.Refused, external.ExchangeError, OSError) as exc:
-            sent, warned = None, [*warned, f"リリースのリクエストを出せなかった（人が ndf answer で回答する）: {exc}"]
+
+    def current(q: Question) -> Target:
+        # 承認の記録が読んだ対象の PR に当てられなければ、資料を書く前に工程の先頭へ戻す（#3702）
+        seen = observe(q)
+        why = design.outdated(v, q, seen)
+        if why is not None:
+            raise _Outdated(why)
+        return seen
+
+    try:
+        with showing(st, v, asked, current) as shown:
+            if shown is None:
+                return command.with_warnings(busy_result(machine_id, cwd, again[0], machine_id, *again[1:]), before=warned)
+            q, path = shown
+            try:
+                sent = request_release(st, v, q, os.environ)
+            except (model.Refused, external.ExchangeError, OSError) as exc:
+                sent, warned = None, [*warned, f"リリースのリクエストを出せなかった（人が ndf answer で回答する）: {exc}"]
+    except _Outdated as exc:
+        return _restart(st, v, asked, out, exc.why)
     if sent is not None:
         metrics["release_request"] = sent
     return command.with_warnings(gate_result(q, metrics, path), before=warned)
+
+
+class _Outdated(Exception):
+    """承認ゲートの質問の記録が、読んだ対象の PR に当てられない（`why` は理由）。資料を書かずに工程の先頭へ戻す。"""
+
+    def __init__(self, why: str) -> None:
+        super().__init__(why)
+        self.why = why
+
+
+def _restart(st: store.Store, v: run.View, q: Question, out: Mapping[str, Any], why: str) -> dict[str, Any]:
+    """承認の記録が今の PR に当てられないので、資料を出さずに工程の先頭へ戻し、`ndf progress next` を案内する（#3702）。
+
+    読んだ後に待ちが変わっていれば何も書かない。"""
+
+    def build(now: run.View) -> list[model.EventDraft]:
+        held = waiting(now)
+        return design.reset(now, held, why) if held is not None and held.id == q.id else []
+
+    run.append(st, v.machine_id, build)
+    summary = f"{why}。承認資料は出さず、{design.RESTARTED}"
+    got = result.result(TOOL, result.OK, summary, metrics=out.get("metrics"), next=result.command("progress", "next", v.machine_id))
+    return command.with_warnings(got, before=list(out["warnings"]) if "warnings" in out else [])
 
 
 # --- サブコマンド ndf answer ----------------------------------------------------------------------------
@@ -419,6 +457,7 @@ class WorkHandoff(NamedTuple):
     workdir: Path
     prompt: str
     fd: int
+    mode: Optional[str] = None  # 工程の入力のモード（#2944）
     # 起動指示に書いた product_version の形。`work_argv` の `--require-version-number` へ同じ値で渡す（#4513）
     version_number: bool = False
 
@@ -430,7 +469,8 @@ def _work_handoff(kind: str, state_dir: Path, cwd: Optional[str]) -> WorkHandoff
     要素がリンクなら止める）、`values.json` の読み取り（`values_in`）と報告の初期化・起動指示の書き込みを同じ記述子で
     行う。読んだ場所と書く場所が食い違わない。記録済みの値で終える作業は、起動指示も報告の初期化もせずに `Released` を返す
     （#4513）。起動指示を継ぐ記述子（`_held_prompt`）は初期化より先に用意し、用意できなければ
-    前の報告一式を残して止まる。起動指示とコマンドの見本のパスは解いた場所で組む（worker の
+    前の報告一式を残して止まる。モデルと effort の値の誤り（`claude_choice.precheck_values`。`precondition`）も初期化の前に
+    確かめ、誤りなら前の報告一式を残して止まる（#2944）。起動指示とコマンドの見本のパスは解いた場所で組む（worker の
     `ndf worker append`・`ndf contracts emit --out` がリンクを経ずに開ける）。
     """
     _known(kind)
@@ -458,11 +498,16 @@ def _work_handoff(kind: str, state_dir: Path, cwd: Optional[str]) -> WorkHandoff
             version_number = aware and recorded.with_number
         else:
             version_number = aware and _needs_version_number(strategy)
+        # モデルと effort の値の誤り（`ndf worker run` が起動の前に止まるもの）を、前の報告一式を初期化する前に確かめる（#2944）
+        retry = os.environ.get(identity.env_name("retry-cause"))
+        claude_choice.precheck_values(cwd=workdir, retry=None if retry == "" else retry)
         body = work_prompt(kind, saved, workdir, paths, version_number=version_number)
         fd = _held_prompt(body)  # 前の報告一式を初期化する前に用意する（用意できなければ何も消さずに止まる）
         try:
             _write_prompt(wd, paths, body)
-            return WorkHandoff(kind, wd.path, worker_paths.dir_id(wd), workdir, body, fd, version_number)
+            given = saved["inputs"].get("mode")
+            mode = given if isinstance(given, str) else None
+            return WorkHandoff(kind, wd.path, worker_paths.dir_id(wd), workdir, body, fd, mode=mode, version_number=version_number)
         except BaseException:
             os.close(fd)
             raise
@@ -513,6 +558,8 @@ def _cmd_work(argv: list[str], exec_: Callable[[str, list[str]], Any] = os.execv
         kind = next(c for t, c in WORK_STOPS if isinstance(exc, t))
         items = exc.items if isinstance(exc, invoke.KindInputsMissing) else []
         return result.emit(result.stopped(TOOL, kind, str(exc), items=items))
+    except internal.InternalError as exc:  # モデルと effort の値の誤り（`claude_choice.precheck_values`）。前の報告一式は残っている
+        return result.emit(result.stopped(TOOL, exc.kind, str(exc)))
     if isinstance(handoff, Released):
         log.info("worker を起動せずに作業を終えた", extra={"kind": a.kind, "status": handoff.outcome["status"]})
         return result.emit(handoff.outcome)
@@ -526,6 +573,8 @@ def _cmd_work(argv: list[str], exec_: Callable[[str, list[str]], Any] = os.execv
             result_dir_id=handoff.dir_id,
             version_number=handoff.version_number,
         )
+        if handoff.mode:  # 工程の入力のモードは `--mode` で渡す（使用量ログと実験の記録に残す。#2944）
+            args += ["--mode", handoff.mode]
         # -I: 作業場所と呼び出し元の PYTHONPATH の ndf.py・ndf/ を NDF の src より先に読まない。置き換えた先も、呼び出し元が読む
         # 今の標準出力・標準エラーの文字コードで書く（プランのステップはロケールで読む。#4029）
         argv = invoke.ndf_command("worker", *args, keep_streams=True)
@@ -570,6 +619,7 @@ def parser() -> argparse.ArgumentParser:
         help="利用者に示した承認資料を識別する値。提示時に承認対象の PR が特定され、routes にこの値が入っている場合は必須。提示時のコマンドから値をそのまま渡す（資料を出し直すと変わる）",
     )
     ap.add_argument("--drop", type=int, nargs="*", default=[], help="設計承認ゲートで外す課題の番号")
+    command.add_cwd([ap])
     return ap
 
 
@@ -691,14 +741,26 @@ def main(argv: list[str]) -> int:
     return command.run_main(parser(), lambda a, cwd: command.with_store(cwd, _cmd_give, a), argv)
 
 
+def _progress_units(argv: list[str]) -> int:
+    """`ndf progress units`。`ndf progress next` と同じ `Env` を `units_cli` へ渡す。"""
+    env = lane_env(run.Env(facts=command.facts_of))
+    return command.run_main(
+        command.parser(extra=(units_cli.add_parsers,)),
+        lambda a, cwd: units_cli.handle_units(run.with_env(a, env), cwd),
+        argv,
+    )
+
+
 def progress_main(argv: list[str]) -> int:
     """サブコマンド `ndf progress`（サブコマンドの表の `progress` の行が `ndf.progress.gate.progress_cli` を指す）。
 
     `reread` は承認ゲートの待ちの出し直し（#4446）。工程を流すサブコマンド（next・wait・answer・resync・work・show）は、スプリントの完了と同じトランザクションでレーンの行を
-    終える `Env`（`lane_env`。決定 17）で流す。ほか（new・disable・finish など）は `finishing.main` へ渡す。P1b（`run`）はレーンを読まない
+    終える `Env`（`lane_env`。決定 17）で流し、`units`（`units_cli`）にも同じ `Env` を渡す。ほか（new・disable・finish など）は `finishing.main` へ渡す。P1b（`run`）はレーンを読まない
     """
     if argv and argv[0] in run.COMMANDS:
         return command.run_main(run.parser(), lambda a, cwd: command.with_store(cwd, _progress, a), argv)
     if argv and argv[0] == "reread":
         return command.run_main(reread_parser(), lambda a, cwd: command.with_store(cwd, _cmd_reread, a), argv[1:])
-    return finishing.main(argv)
+    if argv and argv[0] == "units":
+        return _progress_units(argv)
+    return finishing.main(argv, (units_cli.add_parsers,))

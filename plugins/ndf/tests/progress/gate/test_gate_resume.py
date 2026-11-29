@@ -10,9 +10,13 @@ from __future__ import annotations
 from dataclasses import replace
 
 
+import pytest
+
 from ndf.contracts import result
 from ndf.progress import gate, invoke, run
 from ndf.progress.gate import finishing
+
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
 
 
 def test_a_stopped_table_resumes_with_the_same_next_and_the_gate_carries_the_routes(st, env, new_table, flow):

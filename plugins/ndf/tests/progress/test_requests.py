@@ -21,6 +21,9 @@ from ndf.progress import command, gate, lane, model, plan, run, store
 from ndf.progress.gate import answering, asking, entry, finishing, release, requests, targets
 from ndf.progress.plan import external
 
+# 設計承認ゲートが工程「設計」にある並びで確かめる（#3702 で承認ゲートはドキュメントレビューの終わりへ移った）
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 ISSUE = 4520
 DESIGN = "設計"
 DEPLOY = "デプロイ"

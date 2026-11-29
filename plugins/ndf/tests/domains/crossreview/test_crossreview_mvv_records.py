@@ -10,7 +10,8 @@ from typing import Any, Optional
 import pytest
 
 from ndf.adapters import publish
-from ndf.adapters.github import PUBLIC, GitHubError
+from ndf.adapters.github import GitHubError
+from ndf.adapters.github_pulls import PUBLIC
 from ndf.domains.crossreview import cli, drive, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.prior_decide import Remark

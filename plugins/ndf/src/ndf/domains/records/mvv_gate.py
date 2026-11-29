@@ -12,6 +12,9 @@ MVV とレッドラインのパスは PR のベースのコミットから 1 度
 レッドライン（必ず人の承認が要る操作）は共通原則とプロジェクト MVV の表から引き、材料の先に置く。
 判定を打てないときは承認ゲートを省かず、理由を `why` に書いて人へ問う。失敗の原因は定型文と手元の診断の記録の識別子だけを
 結果と PR に載せる（`failure_text`）。PR を読めた後の結果は、決めた終わり方でだけ判定の記録（`checks.note`）を PR のコメントへ載せる。
+
+設計の判定の入力に `reviewed`（設計の PR のレビューの結果。#3702）があれば、作業場所のブランチから PR を探さず、レビューした PR を
+そのリポジトリを指すリモートから読んで判定する。判定の前の head かマージ先がレビューと違えば、判定もコメントもせず `StaleReview`。
 """
 
 from __future__ import annotations
@@ -25,14 +28,14 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import contracts, identity
 from ndf.adapters import github, llm, publish, run_log
-from ndf.adapters.git import Git, GitError
+from ndf.adapters.git import Git, GitError, repo_of_url
 from ndf.adapters.github import GitHub, GitHubError, Pull, Unread
 from ndf.contracts import internal, limits
 from ndf.core import issue_docs, merge_approval, production_merge
 from ndf.domains.records import design_check_rules, files, jsonfile, jsonl, mvv
 from ndf.domains.records import mvv_decide as md
 from ndf.domains.records import mvv_material_decide as mm
-from ndf.progress import definition
+from ndf.progress import definition, stages
 from ndf.progress.gate.checks import MvvFacts, judgeable, may_skip, note, refusals
 from ndf.progress.model import MVV_GATE_STEPS, MVV_PACES, MVV_SKIP_GATES, NO_SKIP
 
@@ -44,9 +47,10 @@ VERDICT_SCHEMA = "mvv-verdict"
 JUDGE_LIMIT = "supervise.judge-step"
 # 承認ゲートの区分（設計は作業場所のブランチの PR、リリースは文脈の pr を判定する）
 DESIGN, RELEASE = "design", "release"
-# 区分 → 判定のステップの id（`progress.model` の 1 か所の表）と、そのステップを持つ工程の文書の名前（`stages/<名前>.json`）
+# 区分 → 判定のステップの id（`progress.model` の 1 か所の表）と、そのステップを持ちうる工程の文書の名前（`stages/<名前>.json`。
+# 設計はモードによって工程「設計」か「ドキュメントレビュー」が持つ）
 GATE_STEPS = MVV_GATE_STEPS
-GATE_STAGES = {DESIGN: "design", RELEASE: "deploy"}
+GATE_STAGES = {DESIGN: ("design", "document-review"), RELEASE: ("deploy",)}
 # 省けない区分（リリース）の判定が why に足す理由（#3959 の決定 3）
 OBJECTION_KEPT = "承認でない回答（変更要求か却下）が残るので、MVV 判定で省かない"
 RELEASE_KEPT = "リリース承認ゲートは、保留を読む PR の範囲が決まるまで（#4105）MVV 判定で省かない"
@@ -61,7 +65,7 @@ TABLE_UNREADABLE = "設計文書の本文を読めないため、『人へ残す
 # 確かめ。`llm.ask` と同じ）。テストはスタブへ差し替える
 Ask = Callable[..., llm.JudgeAnswer]
 # 判定するリポジトリ（root）と解いたリモート名から、GitHub の接続先を開く。テストは偽物へ差し替える
-OpenHub = Callable[[Path, str], GitHub]
+OpenHub = Callable[[Path, str, Optional[str]], GitHub]
 
 
 class GateError(Exception):
@@ -70,6 +74,10 @@ class GateError(Exception):
 
 class OtherPull(Exception):
     """判定する PR が入力の `EXPECT_PR` と違う。PR の中身を読まず、判定もコメントもしない。"""
+
+
+class StaleReview(Exception):
+    """判定の前の PR の head かマージ先が、レビューした対象（入力 `reviewed`）と違う。判定せずにレビューからやり直す。"""
 
 
 class _Moved(Exception):
@@ -222,13 +230,16 @@ def release_pr(inputs: Mapping[str, Any]) -> int:
 def pr_number(root: Path, gate: str, inputs: Mapping[str, Any], hub: GitHub) -> int:
     """判定する PR の番号。無い・決められなければ `GateError`。
 
-    リリースは文脈の `pr`。設計は作業場所（入力の `worktree`。無ければ `root`）のブランチの開いた PR で、文脈の `design_pr` は
+    設計の入力に `reviewed` があれば、その番号（`hub` はそのリポジトリ）。リリースは文脈の `pr`。設計は作業場所（入力の `worktree`。無ければ `root`）のブランチの開いた PR で、文脈の `design_pr` は
     読まない（プランの経路の入力に無いので、`NDF_STAGE_INPUT` と `--machine` の両方で同じ PR を選ぶため。#3959 の決定 5）。
     作業場所が判定するリポジトリの worktree でなければ、そのブランチ名で PR を探さない。マージ先が判定するリポジトリで、head も
     同じリポジトリのもの（フォークの同名ブランチを除く）を数え、1 件に決まらなければ止める（どれにもコメントを書かない）。
     """
     if gate == RELEASE:
         return release_pr(inputs)
+    reviewed = _reviewed_input(gate, inputs)
+    if reviewed is not None:
+        return int(reviewed["pr"])
     where = Path(inputs["worktree"]) if isinstance(inputs.get("worktree"), str) else root
     if not _is_worktree_of(where, root):
         raise GateError(f"作業場所 {where} が判定するリポジトリの worktree でない")
@@ -239,6 +250,23 @@ def pr_number(root: Path, gate: str, inputs: Mapping[str, Any], hub: GitHub) -> 
     if len(opened) > 1:
         raise GateError(f"ブランチ {branch} の開いた PR が複数あり、判定する PR を 1 つに決められない")
     return opened[0].number
+
+
+def _reviewed_input(gate_name: str, inputs: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
+    """設計の判定の入力 `reviewed`（レビューした `repo`・`pr`・`head`・`base`）。無ければ None。"""
+    held = inputs.get(stages.REVIEWED_KEY) if gate_name == DESIGN else None
+    return held if isinstance(held, Mapping) else None
+
+
+def remote_of_repo(root: Path, default: str, repo: str) -> tuple[str, str]:
+    """URL が `repo`（`<所有者>/<リポジトリ>`）を指すリモートの名前と、その URL の `<所有者>/<リポジトリ>`（呼び手が URL を
+    読み直さないため）。`default` が指せばそれ。無ければ `GateError`。"""
+    urls = Git(root).fetch_urls()
+    for name in sorted(urls, key=lambda n: n != default):  # 既定の名前が先。残りは git の並びのまま
+        found = repo_of_url(urls[name])
+        if found is not None and found.casefold() == repo.casefold():
+            return name, found
+    raise GateError(f"レビューしたリポジトリ {repo} を指すリモートが無い")
 
 
 def review_prs(gate_name: str, number: int) -> list[int]:
@@ -399,7 +427,8 @@ def _read_records(j: _Judging, snap: mvv.Snapshot, warnings: list[dict[str, Any]
     warnings += jsonl.broken_items(mvv.record_path("mvv-validation"), broken)
     if not prs:
         return _Records(rows, broken, None)
-    found = md.review_holds(mvv.review_rows(rows), len(broken), repo, prs, (snap.version, snap.sha256), hidden=publish.WITHHELD)
+    repos, now = (repo, j.hub.repo), (snap.version, snap.sha256)
+    found = md.review_holds(mvv.review_rows(rows), len(broken), repos, prs, now, hidden=publish.WITHHELD)
     return _Records(rows, broken, found)
 
 
@@ -411,15 +440,42 @@ def _pull_to_judge(root: Path, gate_name: str, inputs: Mapping[str, Any], hub: G
     return number
 
 
+def _require_unmoved(reviewed: Optional[Mapping[str, Any]], pull: Pull) -> None:
+    """判定の直前に読んだ PR の head とマージ先が、レビューした対象 `reviewed`（無ければ照らさない）と違えば `StaleReview`。"""
+    if reviewed is not None and (pull.head_sha, pull.base_ref) != (reviewed["head"], reviewed["base"]):
+        was, now = f"{reviewed['base']}@{reviewed['head']}", f"{pull.base_ref}@{pull.head_sha}"
+        raise StaleReview(f"PR がレビューの後に変わった（レビュー {was}、今 {now}）")
+
+
+def _judge_inputs(gate_name: str, number: int, project: str, body: Optional[str], rows: list[dict[str, Any]]) -> dict[str, str]:
+    """LLM への質問と判定の材料（共通原則・プロジェクト MVV・PR の本文と差分。レッドラインを先に置く）。"""
+    shared = mvv.principles().decode("utf-8")
+    materials = {
+        "NDF の共通原則": shared,
+        "プロジェクト MVV": project,
+        f"Pull Request #{number} の本文": body if body is not None else "",
+        "変えたファイルと差分": mm.patch_material(rows),
+    }
+    return {"gate": gate_name, "question": mm.SYSTEM, "material": mm.prompt(mm.redlines(shared, project), materials)}
+
+
 def _judged(
-    where: tuple[Path, str], gate_name: str, inputs: Mapping[str, Any], open_hub: OpenHub, ask: Ask, warnings: list[dict[str, Any]]
+    where: tuple[Path, str, Optional[str]],
+    gate_name: str,
+    inputs: Mapping[str, Any],
+    open_hub: OpenHub,
+    ask: Ask,
+    warnings: list[dict[str, Any]],
 ) -> dict[str, Any]:
     # 手順 (1): 判定する PR と head を決める。ここまでの失敗は `gate` が受ける（書く先の PR が決まっていない）。
-    # `where` は判定するリポジトリとリモート名。リモート名は `gate` が 1 度だけ解き、GitHub の接続先とベースの取得の両方に使う
-    root, remote = where
-    hub = open_hub(root, remote)
+    # `where` は判定するリポジトリ・リモート名・解き済みの `<所有者>/<リポジトリ>`（無ければ None）。リモート名は `gate` が
+    # 1 度だけ解き、GitHub の接続先とベースの取得の両方に使う
+    root, remote, slug = where
+    hub = open_hub(root, remote, slug)
     number = _pull_to_judge(root, gate_name, inputs, hub)
     j = _Judging(root, gate_name, hub, number, hub.pull(number))
+    reviewed = _reviewed_input(gate_name, inputs)
+    _require_unmoved(reviewed, j.pull)
     try:
         snap, facts, project = _base_snapshot(j, remote, inputs)
         j.where["version"] = snap.version
@@ -441,14 +497,7 @@ def _judged(
     if cut:
         stop = j.stopped("incomplete_patches", [*refusals(facts, gate_name), *cut], noted=False, holds=rec.holds)
         return j.posted_if_current(stop)
-    shared = mvv.principles().decode("utf-8")
-    materials = {
-        "NDF の共通原則": shared,
-        "プロジェクト MVV": project,
-        f"Pull Request #{number} の本文": facts.body if facts.body is not None else "",
-        "変えたファイルと差分": mm.patch_material(rows),
-    }
-    asked = {"gate": gate_name, "question": mm.SYSTEM, "material": mm.prompt(mm.redlines(shared, project), materials)}
+    asked = _judge_inputs(gate_name, number, project, facts.body, rows)
     # 手順 (7): 機械の検査 2〜6 が外れても判定は打つ（省かない理由として why に載る）。LLM の打ち直しを起動する直前に PR を
     # 照らし、動いていれば打ち直さない
     try:
@@ -462,7 +511,7 @@ def _judged(
     why = [] if unrecorded is None else ["判定を記録（mvv-validation.jsonl）に書けない: " + j.text("records_unwritable", unrecorded)]
     verdict = _verdict(row)
     skip, why = _skip_decision(facts, verdict, gate_name, inputs, recorded=unrecorded is None, why=why)
-    outcome = _bound(j, rows, mm.gate_outcome(gate_name, verdict, skip, why, rec.holds, pull=(number, j.pull.head_sha)))
+    outcome = _bound(j, rows, mm.gate_outcome(gate_name, verdict, skip, why, rec.holds, pull=(number, j.pull.head_sha)), reviewed)
     return j.posted_if_current(outcome)
 
 
@@ -492,20 +541,24 @@ def _design_paths(rows: Sequence[Mapping[str, Any]]) -> list[str]:
     return [str(r["filename"]) for r in rows if issue_docs.DESIGN_FILE.match(str(r["filename"])) and r.get("status") != "removed"]
 
 
-def _bound(j: _Judging, rows: Sequence[Mapping[str, Any]], outcome: dict[str, Any]) -> dict[str, Any]:
+def _bound(
+    j: _Judging, rows: Sequence[Mapping[str, Any]], outcome: dict[str, Any], reviewed: Optional[Mapping[str, Any]] = None
+) -> dict[str, Any]:
     """承認ゲートを省く判定にだけ、承認の対象 `target` を持たせ、差分の設計文書の「人へ残す判断」の表を確かめる。
 
     最初の要求でマージ先の設定と、残りのスロットに収まる設計文書の head の本文を読み、残った文書は上限の件数ごとに分けて読む
     （#4409・#2912 の決定 7）。最初の要求が失敗すれば、設定とすべての文書を読めなかったとして省かない。後続の要求だけが
     失敗したときは、その要求に載せた文書だけを読めなかったとし、要求ごとに 1 件の診断の記録を指す。表に番号を持つ行か、
     本文の無い・切られた・読めなかった設計文書があれば、`skip` を偽にして `target` を外し、`why` にパスごとの理由を足す。
-    前に人が承認した行かは問わない。省けない判定では何も読まない。
+    `reviewed`（設計のレビューの結果）があれば、承認の記録と文字で照らすので `target` のリポジトリの表記をレビューの結果にそろえる。前に人が承認した行かは問わない。省けない判定では何も読まない。
     """
     if not outcome["skip"]:
         return outcome
     paths = _design_paths(rows)
     try:
         target, found, unread = _target(j.hub, j.pull, paths)
+        if reviewed is not None:
+            target["repo"] = reviewed["repo"]
     except (GitHubError, GitError) as exc:
         # 設定と本文は同じ要求なので、失敗の診断の記録は 1 件だけ書き、どの理由からも同じ識別子を指す
         ref = diagnosis("base_unreadable", exc, j.where)
@@ -639,7 +692,8 @@ def gate(
     """承認ゲートの直前の MVV 判定を打ち、出力 `mvv_gate` の値を返す（`mm.gate_outcome`）。進め方によらず判定を打つ（#3959）。
 
     判定のステップはモードを問わず流れ（工程の出力 `mvv_gate` をどのモードでもそろえる）、承認ゲートを持たないモードでは判定しない。
-    PR を読む前の失敗だけをここで受け、判定を持たない結果にする（PR を読んだ後の失敗は `_judged` が受ける）。
+    入力 `reviewed` があれば、そのリポジトリを指すリモートを使う（無ければ判定を打てないとして人へ問う）。レビューの後に
+    PR が変わっていれば `StaleReview` を上げる。PR を読む前の失敗だけをここで受け、判定を持たない結果にする（PR を読んだ後の失敗は `_judged` が受ける）。
     MVV 判定の記録に読めない行があれば `warnings` へ足す。`inputs` の `NO_SKIP` が真なら、承認でない回答が残る工程の
     判定として省かない（#4520）。判定する PR が入力の `EXPECT_PR` と違えば `OtherPull`。
     """
@@ -647,10 +701,14 @@ def gate(
         return mm.stop_outcome(gate_name, "no_gate", [f"モード {inputs.get('mode')} は承認ゲート {gate_name} を持たない"])
     try:
         remote = Git(root).remote()
+        reviewed = _reviewed_input(gate_name, inputs)
+        slug = None
+        if reviewed is not None:
+            remote, slug = remote_of_repo(root, remote, str(reviewed["repo"]))
         if not mvv_declared_locally(root, remote):
             # MVV を導入していないリポジトリは、GitHub にも取得にも出ずに検査 1 と同じ理由で止める（PR を読まないので pr・head は無い）
             return mm.stop_outcome(gate_name, "mvv_unapproved", [NO_DECL])
-        return _judged((root, remote), gate_name, inputs, hub, ask, [] if warnings is None else warnings)
+        return _judged((root, remote, slug), gate_name, inputs, hub, ask, [] if warnings is None else warnings)
     except (GateError, GitError, GitHubError, identity.IdentityError, OSError) as exc:
         why = ["MVV 判定を打てない: " + failure_text("no_pr", exc, {"root": root, "gate": gate_name})]
         return mm.stop_outcome(gate_name, "no_pr", why)

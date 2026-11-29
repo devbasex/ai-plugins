@@ -16,6 +16,9 @@ from result_json import last_result
 from ndf.progress import approval_decide, command, gate, invoke, model, run, store
 from ndf.progress.gate import asking, finishing
 
+# 設計承認ゲートが工程「設計」にある並びで確かめる（#3702 で承認ゲートはドキュメントレビューの終わりへ移った）
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 
 def _load(name: str):
     spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))

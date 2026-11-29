@@ -15,7 +15,7 @@ from typing import Any, Optional
 
 from ndf import identity
 from ndf.contracts import facts
-from ndf.progress import approval_decide, invoke, model, run
+from ndf.progress import approval_decide, invoke, model, run, stages
 from ndf.progress.gate.asking import REJECTING, Answer, Question, Target, sprint_issues
 from ndf.progress.run_view import AFTER_RELEASE, closes_only, read_accepted_head
 
@@ -44,7 +44,7 @@ def rejection_row(v: run.View, q: Question, a: Answer) -> dict[str, Any]:
     ctx = v.context()
     issues = sprint_issues(v)
     # 設計承認の PR は工程の終わりまで文脈に無いので、質問が持つ PR（待っている工程の済んだステップの出力）も載せる
-    prs = sorted({n for n in (ctx.get("design_pr"), ctx.get("pr"), q.pr) if isinstance(n, int)})
+    prs = sorted({n for n in (ctx.get(stages.DESIGN_PR), ctx.get("pr"), q.pr) if isinstance(n, int)})
     return {
         "at": datetime.now(UTC).isoformat(timespec="seconds"),
         "gate": q.gate if q.gate else "plan",

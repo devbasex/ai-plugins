@@ -10,13 +10,15 @@ import contextlib
 import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import result
 from ndf.core import merge_approval
-from ndf.progress import approval_decide, command, invoke, lane, model, redo, run, stages, store
+from ndf.progress import approval_decide, command, folding, invoke, lane, model, redo, run, stages, store
+from ndf.progress.gate import design
 from ndf.progress.gate.answering import Observe
 from ndf.progress.gate.asking import (
     DESIGN_GATE,
@@ -143,16 +145,17 @@ def recheck(
     文脈の `issues` を回答の前へ戻し、外した課題を入れたレーンの行を取り消す（回答し直しで同じ課題を外せる）。
     設計 PR に結び付けずに記録した設計の承認（#4495 の直しの前のバージョンの承認）は、対象と比べる前に、消費済みでもマージの前なら同じ取り消しで
     待ちへ戻す（`_unbound_approval`・`_reopen_unbound`。#4495）。
+    承認の記録を持つ工程の却下は比べない（`design.stops_regardless`）。回答の後に承認の記録が今の PR に当てられなくなっていれば、
+    待ちでなく工程の先頭へ戻す（`design.moved_after_answer`・`design.reset`。#3702）。
     """
     v = how.view if how.view is not None else run.read(st, machine_id)
-    later = f"。ndf progress next {machine_id} で承認の待ちへ戻す"
     if _unbound_approval(v) is not None:
-        return _reopen_unbound(st, machine_id, revoke, how.locked) if how.advancing else UNBOUND_REASON + later
+        return _reopen_unbound(st, machine_id, revoke, how.locked) if how.advancing else UNBOUND_REASON + _later(machine_id)
     m = run.decide(v)
     if m.action != run.Action.CONSUME or m.event is None or m.stage is None or m.step is None or m.progress is None:
         return None
     p = run.event_payload(m.event)
-    if "gate_id" not in p:
+    if "gate_id" not in p or design.stops_regardless(v, m.stage, p):
         return None
     if how.checked is not None:
         how.checked.add(m.event.seq)
@@ -161,6 +164,10 @@ def recheck(
     seen = Target.from_dict(p.get("seen"))
     # マージ先の設定は、承認の対象を持つ回答のときだけ読む。資料は下の `_material_moved` が照らす
     now = observe(q, material=False, config=seen.base is not None)
+    stale = design.moved_after_answer(v, q, p, now)
+    if stale is not None:
+        why = f"回答した後に対象が変わった: {stale}"
+        return _sent(st, v, m, _Back(why, partial(_restart_stage, q=q, why=why)), revoke, how)
     texts = replace(now, head=None).differs(seen)
     if now.binding() is not None:  # 今の対象が分かるときだけ比べる（ほかの項目と同じ）
         texts += approval_decide.binding_differences(now.as_dict(), seen.as_dict())
@@ -175,9 +182,33 @@ def recheck(
     if not changed:
         return None
     why = _changed_reason(changed, p, now, by_hand=m.progress.held_finish is not None)
+    return _sent(st, v, m, _Back(why), revoke, how)
+
+
+def _later(machine_id: str) -> str:
+    """工程を進めない呼び出しが、違いの後ろに添える次の操作。"""
+    return f"。ndf progress next {machine_id} で承認の待ちへ戻す"
+
+
+class _Back(NamedTuple):
+    """読む前の回答を取り消す理由と、待ちの代わりに書く事象（None なら承認ゲートの待ちへ戻す）。"""
+
+    why: str
+    drafts: Optional[Callable[[run.View], list[model.EventDraft]]] = None
+
+
+def _sent(
+    st: store.Store, v: run.View, m: run.Move, back: _Back, revoke: Callable[[list[merge_approval.Revocation]], None], how: Recheck
+) -> Optional[str]:
+    """工程を進める呼び出しなら回答を取り消して理由を返し（先に読まれていれば None）、進めない呼び出しなら理由と次の操作を返す。"""
     if not how.advancing:
-        return why + later
-    return why if _send_back(st, v, m, why, revoke, how.locked) else None
+        return back.why + _later(v.machine_id)
+    return back.why if _send_back(st, v, m, back, revoke, how.locked) else None
+
+
+def _restart_stage(at: run.View, *, q: Question, why: str) -> list[model.EventDraft]:
+    """回答の後に承認の記録が今の PR に当てられなくなった工程を、先頭から設計承認ゲートまで未了に戻す事象。"""
+    return design.reset(at, q, why)
 
 
 def _changed_reason(changed: list[str], p: Mapping[str, Any], now: Target, *, by_hand: bool) -> str:
@@ -250,17 +281,22 @@ def _send_back(
     st: store.Store,
     v: run.View,
     m: run.Move,
-    why: str,
+    back: _Back,
     revoke: Callable[[list[merge_approval.Revocation]], None],
     locked: bool,
 ) -> bool:
-    """読む前の回答 `m.event` の承認の証跡を取り消してから、承認ゲートの待ちへ戻す（`recheck` の書き込み）。
-    回答が先に読まれていれば、何も取り消さず書かずに偽を返す。"""
+    """読む前の回答 `m.event` の承認の証跡を取り消してから、承認ゲートの待ちへ戻す（`recheck` の書き込み）。`back.drafts` が
+    あれば、待ちの代わりにその事象（工程の先頭へ戻すなど）を書く。回答が先に読まれていれば、何も取り消さず書かずに偽を返す。"""
+    why = back.why
     assert m.event is not None and m.stage is not None and m.step is not None and m.progress is not None
     p = run.event_payload(m.event)
-    draft = _no_report_draft(v, m.stage.name, m.step.id, "waiting", m.progress.generation, why)
     # 比べた後に回答が読まれていれば（同じ回答の事象が今も読む回答でなければ）書かない
-    answered, stage, gate = m.event, m.stage.name, m.step.gate
+    answered, stage, step, gate, generation = m.event, m.stage.name, m.step.id, m.step.gate, m.progress.generation
+
+    def wait(at: run.View) -> list[model.EventDraft]:
+        return [_no_report_draft(at, stage, step, "waiting", generation, why), *_reading_reset(at, stage, gate)]
+
+    drafts = back.drafts if back.drafts is not None else wait
     undo: list[bool] = []
 
     def build(now: run.View) -> list[model.EventDraft]:
@@ -268,7 +304,7 @@ def _send_back(
         if not _still(now, answered):
             return []
         undo.append(True)
-        return [draft, *_reading_reset(now, stage, gate), *_undropped(now, stage, answered)]
+        return [*drafts(now), *_undropped(now, stage, answered)]
 
     def after(conn: Any) -> None:
         if undo:
@@ -442,7 +478,7 @@ def reread(st: store.Store, machine_id: str, cwd: Path, env: run.Env) -> dict[st
 def _reread_direct(st: store.Store, machine_id: str, cwd: Path, env: run.Env) -> dict[str, Any]:
     """読み手役のステップの無い古い定義のスプリントで、`ndf document-rebuild gate` を直接打つ（#4446 の計画の (7)）。
 
-    保存先・結果ファイルと工程の記録から作る引数は、読み手役のステップと同じ `run._reading_run` で足す。
+    保存先・結果ファイルと工程の記録から作る引数は、読み手役のステップと同じ `folding.reading_run` で足す。
     `outputs.review_again` が返ったら、同じ工程の
     設計のレビューと MVV 判定を未了に戻して流し直す（`run.review_again_drafts`）。"""
     v = run.read(st, machine_id)
@@ -458,7 +494,7 @@ def _reread_direct(st: store.Store, machine_id: str, cwd: Path, env: run.Env) ->
     except invoke.StageInputError as exc:
         return result.stopped(TOOL, exc.kind, str(exc), items=exc.items)
     call = invoke.StageRun(invoke.SCRIPT, invoke.PACKAGE, inputs, m.stage.outputs, "none", "reading", {"argv": argv})
-    call = run._reading_run(v, m.stage, m.step, call, work_dir)
+    call = folding.reading_run(v, m.stage, m.step, call, work_dir)
     res = env.invoker(call, cwd, work_dir, None)
     if res.status != result.OK:
         return res.report

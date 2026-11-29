@@ -12,6 +12,8 @@ from ndf.checks import spec_model
 from ndf.progress import definition
 from ndf.progress.gate import finishing
 
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 
 def _run(capsys, last_result, *argv: str) -> tuple[int, dict]:
     code = finishing.main(list(argv))

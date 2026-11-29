@@ -52,6 +52,8 @@ class StageDef:
     outputs: tuple[str, ...] = ()
     # 文脈にあるときだけ読むキー（無くても工程を流す。#3879 の gathered）
     optional_inputs: tuple[str, ...] = ()
+    # `outputs` のうち、出力に無くても工程を終えられるキー（あれば文脈へ書く）
+    optional_outputs: tuple[str, ...] = ()
     input_ref: Optional[str] = None
     output_ref: Optional[str] = None
     # 実装計画のレビューの単位ごとに流す工程（#4369）
@@ -124,7 +126,9 @@ def _frozen(value: Any) -> Any:
 
 def _stage_dict(s: StageDef) -> dict[str, Any]:
     steps = [{k: v for k, v in vars(st).items() if k != "stage"} for st in s.steps]
-    return {**{k: _plain(v) for k, v in vars(s).items() if k != "steps"}, "steps": steps}
+    # 空の `optional_outputs` は書かない。この欄を知らないバージョンの形の確かめ（定義に無い欄を拒む）が、欄を使わない定義を読めるようにする
+    held = {k: _plain(v) for k, v in vars(s).items() if k != "steps" and (k != "optional_outputs" or v)}
+    return {**held, "steps": steps}
 
 
 def _stage_from(raw: Mapping[str, Any]) -> StageDef:
@@ -298,7 +302,12 @@ def resolve_enabled(
 def _refuse_disabled_gate(stage: StageDef, declared: Mapping[str, Mapping[str, Any]], disables: Mapping[str, str]) -> None:
     """承認ゲートの工程を、スプリントの引数かプロジェクトの設定で無効にしようとしていれば断る。"""
     off_by_project = stage.name in declared and not declared[stage.name]["enabled"]
-    if stage.gates and (stage.name in disables or off_by_project):
+    if stage.gates and off_by_project:
+        raise model.Refused(
+            f"{gate_refusal(stage)}: プロジェクトの設定（project.json）の workflow.stages から {stage.name} の項目を消して打ち直す"
+            "（承認ゲートの無いモードで外すときは ndf progress new の --disable を使う）"
+        )
+    if stage.gates and stage.name in disables:
         raise model.Refused(gate_refusal(stage))
 
 
@@ -431,6 +440,31 @@ def _split_outputs(stage: StageDef, done: Mapping[str, Mapping[str, Any]]) -> tu
         if len(prs) == 1:
             filled.update(dict.fromkeys(keys, next(iter(prs))))
     return explicit, filled
+
+
+# 承認の記録を組む工程（定義の id）
+REVIEW_STAGE_ID = "document-review"
+# 設計の PR のレビューした対象を持つキー（結果の outputs と、後のステップの入力）
+REVIEWED_KEY = "reviewed"
+# 同じ工程の後のステップへ渡す出力のキー → それを出すステップ（承認の記録の材料。#3702 の決定 13）
+CARRIED_STEPS = {REVIEWED_KEY: "design-pr-review", "design_units": "units-check"}
+
+
+def carried_values(stage: StageDef, done: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """工程 `stage` の済んだステップ（`done`: ステップの id → 結果）から、後のステップへ渡す値を取る。出すステップの outputs
+    にあるキーだけを返す（null も値である）。"""
+    ids = {st.id for st in stage.steps}
+    out: dict[str, Any] = {}
+    for key, step in CARRIED_STEPS.items():
+        outputs = done[step].get("outputs") if step in ids and step in done else None
+        if isinstance(outputs, dict) and key in outputs:
+            out[key] = outputs[key]
+    return out
+
+
+def carried_inputs(stage: StageDef, context: Mapping[str, Any], done: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """文脈から `CARRIED_STEPS` のキーを除き、`carried_values` を重ねる。前の回や前の工程の値を混ぜないためである。"""
+    return {**{k: v for k, v in context.items() if k not in CARRIED_STEPS}, **carried_values(stage, done)}
 
 
 def outputs_draft(stage: StageDef, rev: int, outputs: Mapping[str, Any], actor: str) -> tuple[Optional[model.EventDraft], list[str]]:

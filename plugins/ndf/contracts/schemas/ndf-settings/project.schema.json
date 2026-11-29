@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ndf-settings/project.schema.json",
   "title": "プロジェクトの設定（.ndf/project.json）",
-  "description": "言語・テスト・CI・リリースの経路・課題の保存先の設定。人と解析（M7）が書く。無ければ既定で動く",
+  "description": "テスト・CI・リリースの経路・課題の保存先の設定。人と解析（M7）が書く。無ければ既定で動く",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -23,24 +23,6 @@
     "branch_strategy": {
       "$ref": "#/$defs/BranchStrategy",
       "description": "ブランチ戦略の設定。ブランチの名前・リリース方式・リリース・承認・マージを 1 か所で持ち、ndf project branch-strategy だけが作る・更新する・移す・消す。工程の部品は ndf.core.branch_strategy で読む"
-    },
-    "languages": {
-      "anyOf": [
-        {
-          "items": {
-            "$ref": "#/$defs/Language"
-          },
-          "type": "array"
-        },
-        {
-          "$ref": "#/$defs/Unknown"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "description": "言語ごとの名前・フレームワーク・バージョンの並び（名前の順）。解析（M7）が書く"
     },
     "test": {
       "anyOf": [
@@ -72,21 +54,6 @@
       "default": null,
       "description": "CI の必須のチェック"
     },
-    "services": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Services"
-        },
-        {
-          "$ref": "#/$defs/Unknown"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "description": "テストと動作の確かめに要るコンテナ・compose のファイル・データベース"
-    },
     "issues": {
       "anyOf": [
         {
@@ -100,52 +67,7 @@
         }
       ],
       "default": null,
-      "description": "課題の保存先（primary と others）"
-    },
-    "checks": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Checks"
-        },
-        {
-          "$ref": "#/$defs/Unknown"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "description": "静的解析・整形の Tool の並び"
-    },
-    "ndf_policies": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/NdfPolicies"
-        },
-        {
-          "$ref": "#/$defs/Unknown"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "description": "NDF の方針の採否（doc_lint・reject_md_wording_tests など）"
-    },
-    "instructions": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Instructions"
-        },
-        {
-          "$ref": "#/$defs/Unknown"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "description": "指示書のファイル・読み込み・注記"
+      "description": "課題の保存先（primary と others）。人が書き、解析（M7）は書かない。ndf cross-review run と ndf cross-review report は、メインディレクトリの primary が github のときだけ、残した指摘を起票する（#3780）"
     },
     "materials": {
       "anyOf": [
@@ -191,7 +113,7 @@
     },
     "workflow": {
       "type": "object",
-      "description": "工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch）",
+      "description": "工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch）と、レビューの単位の行数の目安と上限（review_units）と、課題を閉じる条件の要否（close）",
       "properties": {
         "stages": {
           "type": "object",
@@ -199,6 +121,22 @@
           "additionalProperties": {
             "$ref": "#/$defs/StageToggle"
           }
+        },
+        "review_units": {
+          "$ref": "#/$defs/ReviewUnits"
+        },
+        "close": {
+          "type": "object",
+          "description": "課題を閉じる条件の要否。省いた条件は求める。外すときは reason が要る。外せるのはリリース後テストの記録（release_verification）と「振り返り:」の行（retrospective_line）だけ",
+          "properties": {
+            "release_verification": {
+              "$ref": "#/$defs/CloseRule"
+            },
+            "retrospective_line": {
+              "$ref": "#/$defs/CloseRule"
+            }
+          },
+          "additionalProperties": false
         },
         "launch": {
           "type": "object",
@@ -263,6 +201,14 @@
     {
       "by": "ndf progress",
       "when": "ステートマシンを作るときに workflow.stages の工程の有効・無効を読む"
+    },
+    {
+      "by": "ndf records close-check",
+      "when": "課題を閉じてよいかを決めるときに workflow.close の条件の要否を読む"
+    },
+    {
+      "by": "ndf cross-review run",
+      "when": "残した指摘を起票するかを決めるときに issues.primary をメインディレクトリから読む（ndf cross-review report も同じ。#3780）"
     }
   ],
   "examples": [
@@ -1416,23 +1362,6 @@
       "title": "CauseType",
       "type": "object"
     },
-    "Checks": {
-      "additionalProperties": false,
-      "properties": {
-        "tools": {
-          "items": {
-            "$ref": "#/$defs/Tool"
-          },
-          "title": "Tools",
-          "type": "array"
-        }
-      },
-      "required": [
-        "tools"
-      ],
-      "title": "Checks",
-      "type": "object"
-    },
     "Ci": {
       "additionalProperties": false,
       "properties": {
@@ -1470,6 +1399,38 @@
       ],
       "title": "CiExempt",
       "type": "object"
+    },
+    "CloseRule": {
+      "type": "object",
+      "description": "課題を閉じる条件 1 つの要否。外すときは理由が要る",
+      "properties": {
+        "required": {
+          "type": "boolean",
+          "description": "条件を求めるか"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "条件を外す理由"
+        }
+      },
+      "required": [
+        "required"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "required": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reason"
+        ]
+      },
+      "title": "CloseRule"
     },
     "CodeMeasure": {
       "additionalProperties": false,
@@ -1618,6 +1579,52 @@
           ],
           "default": null,
           "title": "Publishes Release"
+        },
+        "paths": {
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "この届け先の CD が配るパス（git の pathspec の :(glob) の形。例 web/**）。本番の PR の差分と push の差分の両方に出るパスが当たる届け先だけをリリース記録の対象にする。無ければ毎回対象にする（#4580）"
+        },
+        "observe": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "url",
+                "pointer"
+              ],
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "pattern": "^https?://",
+                  "description": "この届け先で稼働しているバージョンを JSON で返す、認証の要らない URL"
+                },
+                "pointer": {
+                  "type": "string",
+                  "pattern": "^(/.*)?$",
+                  "description": "応答の中で稼働しているバージョンのコミットの SHA を持つ項目の JSON Pointer（RFC 6901。例 /build/commit）"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "実環境の確認（record --observed）で読む URL と項目。CD の結果が未確定のとき、値が push の after と一致すればリリース記録を書ける（#4580）"
         }
       },
       "required": [
@@ -1669,6 +1676,26 @@
           ],
           "default": null,
           "title": "Timeout Seconds"
+        },
+        "env": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "title": "result.env の予約した名前",
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "not": {
+                  "pattern": "^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|SSH_AUTH_SOCK|GIT_.*|NDF_.*)$"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "結果を読むコマンド（command）へ渡す環境変数の名前。PATH・HOME・LANG・LC_ALL・TZ・TMPDIR のほかはここに書いた名前だけを渡す。GitHub・git・NDF の操作に使う名前（not の pattern）は書けない（#4580）"
         }
       },
       "title": "DeliveryResult",
@@ -1750,58 +1777,6 @@
       "title": "Environment",
       "type": "object"
     },
-    "Import": {
-      "additionalProperties": false,
-      "properties": {
-        "from": {
-          "title": "From",
-          "type": "string"
-        },
-        "to": {
-          "title": "To",
-          "type": "string"
-        }
-      },
-      "required": [
-        "from",
-        "to"
-      ],
-      "title": "Import",
-      "type": "object"
-    },
-    "Instructions": {
-      "additionalProperties": false,
-      "properties": {
-        "files": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Files",
-          "type": "array"
-        },
-        "imports": {
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/Import"
-          },
-          "title": "Imports",
-          "type": "array"
-        },
-        "notes": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "title": "Notes",
-          "type": "array"
-        }
-      },
-      "required": [
-        "files"
-      ],
-      "title": "Instructions",
-      "type": "object"
-    },
     "Issues": {
       "additionalProperties": false,
       "properties": {
@@ -1822,40 +1797,6 @@
         "primary"
       ],
       "title": "Issues",
-      "type": "object"
-    },
-    "Language": {
-      "additionalProperties": false,
-      "properties": {
-        "name": {
-          "title": "Name",
-          "type": "string"
-        },
-        "version": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Version"
-        },
-        "frameworks": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "title": "Frameworks",
-          "type": "array"
-        }
-      },
-      "required": [
-        "name"
-      ],
-      "title": "Language",
       "type": "object"
     },
     "Library": {
@@ -2007,26 +1948,6 @@
       "title": "Materials",
       "type": "object"
     },
-    "NdfPolicies": {
-      "additionalProperties": false,
-      "description": "NDF 自身の開発の方針の検査を掛けるか。キーが無ければどちらも掛けない（決定 8）。",
-      "properties": {
-        "doc_lint": {
-          "title": "Doc Lint",
-          "type": "boolean"
-        },
-        "reject_md_wording_tests": {
-          "title": "Reject Md Wording Tests",
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "doc_lint",
-        "reject_md_wording_tests"
-      ],
-      "title": "NdfPolicies",
-      "type": "object"
-    },
     "Needs": {
       "additionalProperties": false,
       "properties": {
@@ -2127,35 +2048,23 @@
       "title": "Seeds",
       "type": "object"
     },
-    "Services": {
-      "additionalProperties": false,
+    "ReviewUnits": {
+      "type": "object",
+      "description": "レビューの単位の見込みの行数の目安と上限。片方だけ書けば、もう片方は上限の設定 review-units.target-lines・review-units.max-lines の既定を使う。目安が上限以上なら設定の誤りとして止まる",
       "properties": {
-        "container": {
-          "title": "Container",
-          "type": "boolean"
+        "target_lines": {
+          "type": "integer",
+          "description": "目安の行数。超えると警告し、分け方の案を返す",
+          "minimum": 1
         },
-        "compose_files": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "title": "Compose Files",
-          "type": "array"
-        },
-        "databases": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "title": "Databases",
-          "type": "array"
+        "max_lines": {
+          "type": "integer",
+          "description": "上限の行数。超えると止め、分け方の案を返す",
+          "minimum": 1
         }
       },
-      "required": [
-        "container"
-      ],
-      "title": "Services",
-      "type": "object"
+      "additionalProperties": false,
+      "title": "ReviewUnits"
     },
     "StageToggle": {
       "type": "object",
@@ -2455,25 +2364,6 @@
         "tests"
       ],
       "title": "TestedDocs",
-      "type": "object"
-    },
-    "Tool": {
-      "additionalProperties": false,
-      "properties": {
-        "name": {
-          "title": "Name",
-          "type": "string"
-        },
-        "config": {
-          "title": "Config",
-          "type": "string"
-        }
-      },
-      "required": [
-        "name",
-        "config"
-      ],
-      "title": "Tool",
       "type": "object"
     },
     "Toolchain": {

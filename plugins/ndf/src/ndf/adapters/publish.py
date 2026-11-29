@@ -24,7 +24,8 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 from ndf.adapters import run_log
-from ndf.adapters.github import PUBLIC, UNKNOWN, GitHub, same_repo
+from ndf.adapters.github import GitHub, same_repo
+from ndf.adapters.github_pulls import PUBLIC, UNKNOWN
 
 # 落とした所の固定の文
 PRIVATE_REF_TEXT = "（非公開のリポジトリへの参照）"
@@ -101,6 +102,8 @@ class Published(NamedTuple):
     number: int
     url: str
     dropped: dict[str, int]
+    # 書いたコメントの ID（REST の `id`。自分が書いたコメントを消すのに使う。#4580）。コメントでないか、読めなければ 0
+    comment_id: int = 0
 
 
 def local_accounts() -> frozenset[str]:
@@ -374,15 +377,21 @@ class Publisher:
         seen[self.hub.repo] = PUBLIC if self.exposed() else self.visibility()
         return qualified_ref(origin, source_repo, self.hub.repo, seen)
 
-    def create_issue(self, title: str, body: str, labels: Sequence[str] = ()) -> Published:
+    def create_issue(self, title: str, body: str, labels: Sequence[str] = (), mark: str = "") -> Published:
+        """`mark` は呼び手が生成した目印の行で、検査した本文の最後に足す（伏せると読み戻せない。入力の文を渡さない）。"""
         (safe_title, safe_body), dropped = self.guarded(title, body)
+        if mark:
+            safe_body = f"{safe_body.rstrip()}\n\n{mark}\n"
         made = self.hub.rest("POST", f"/repos/{self.hub.repo}/issues", {"title": safe_title, "body": safe_body, "labels": list(labels)})
         return Published(int(made["number"]), str(made["html_url"]), dropped)
 
     def comment(self, number: int, body: str) -> Published:
         (safe,), dropped = self.guarded(body)
         made = self.hub.rest("POST", f"/repos/{self.hub.repo}/issues/{int(number)}/comments", {"body": safe})
-        return Published(int(number), str(made["html_url"]), dropped)
+        made_id = made.get("id")
+        return Published(
+            int(number), str(made["html_url"]), dropped, made_id if isinstance(made_id, int) and not isinstance(made_id, bool) else 0
+        )
 
     def comment_unchanged(self, number: int, body: str, exposed_before: bool = False) -> Optional[Published]:
         """検査しても変わらない本文だけをコメントで足す。伏せる所があれば何も書かずに None（本文のハッシュを別に持つ呼び手が、

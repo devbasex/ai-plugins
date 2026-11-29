@@ -20,17 +20,19 @@ from typing import Any, Callable, NamedTuple, Optional
 
 from ndf import contracts
 from ndf.adapters import git
+from ndf.adapters.secret_lines import MASK
 from ndf.domains.project import analysis_record, check
 from ndf.domains.records import files
 from ndf.domains.project.items import MEASURED, QUESTION, obj, seq, value_digest
-from ndf.domains.project.secret import has_secret, redact
+from ndf.domains.project.secret import has_secret, mask, redact
 
-# 解析が測る設定の項目（スキーマの並びの順）。外すのは人が書く項目（検査が読む toolchain・budget を含む）・解析の記録・
-# 形のバージョン・非推奨のキーと、ndf project branch-strategy だけが書くブランチ戦略の設定
+# 解析が測る設定の項目（スキーマの並びの順）。外すのは人が書く項目（検査が読む toolchain・budget と、cross-review の起票が読む
+# 課題の保存先 issues（#3780）を含む）・解析の記録・形のバージョン・非推奨のキーと、ndf project branch-strategy だけが書くブランチ戦略の設定
 ITEM_KEYS = tuple(
     k
     for k, v in contracts.load_json(check.SCHEMA)["properties"].items()
-    if k not in ("$schema", "version", "docs", "analysis", "workflow", "branch_strategy", "toolchain", "budget") and not v.get("deprecated")
+    if k not in ("$schema", "version", "docs", "issues", "analysis", "workflow", "branch_strategy", "toolchain", "budget")
+    and not v.get("deprecated")
 )
 SECRET_REASON = "秘密の形"
 CI_KEY = "test.ci.only"  # `analysis.written` に持つ指紋のキー
@@ -153,7 +155,7 @@ def merge_project(
     answers: dict[str, Any],
     written_before: dict[str, Any],
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """新しい `project.json` と出力の行。`analysis` は書いた値の指紋（`written`）だけにし、旧い形の `test_duration` を取り除く。
+    """新しい `project.json` と出力の行。`analysis` は書いた値の指紋（`written`）だけにし、旧い形の項目（`analysis_record.OLD_ITEMS`）を取り除く。
     `written_before` は前の指紋。"""
     doc = dict(existing) if existing else {"version": 1}
     written, rows = {}, []
@@ -312,13 +314,40 @@ def _record_files(inp: Inputs, record: dict[str, Any], project: Optional[File]) 
     return out
 
 
-def _build_record(inp: Inputs, doc: dict[str, Any]) -> dict[str, Any]:
-    """書き出す設定 `doc` に対する解析の記録を組み立てる。形に合わなければ `WriteError`。"""
+def _measured_branches(inp: Inputs) -> dict[str, Any]:
+    """今のブランチの構成。測定の結果の構成（`branch_state`）と違えば `WriteError`。
+
+    必須のチェック（`ci.required_checks`）は計測時の既定ブランチから取るので、書き出しまでに構成が変わった計測を記録に残すと、
+    旧いブランチの値を「新しい」と判定させてしまう。違うときは書かずに計測からやり直させる。測定の結果は伏せ字を当てた後の値
+    なので、今の構成にも伏せ字を当ててから比べ、表示にも伏せ字の後の値だけを出す。記録には判定と同じ伏せ字の前の値を書く。"""
+    now = check.branch_state(git.Git(inp.root), check.declared_branches(inp.existing))
+    measured, shown = inp.measure.get("branch_state"), mask(now)
+    if measured != shown:
+        raise WriteError(f"計測の後にブランチの構成が変わった（計測時 {measured} → 今 {shown}）。ndf project measure からやり直す")
+    return now
+
+
+def _record_branches(inp: Inputs, now: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """記録に書くブランチの構成。既定ブランチが前の記録から変わったのに必須のチェックを測れず前の値を残したときは、前の記録の
+    構成を書き、`ndf project check` に「ブランチの構成が変わった」で古いと判定させる（測っていない値を新しいと記録しない）。"""
+    before = obj(obj(inp.record).get("branches"))
+    kept_ci = any(r["key"] == "ci" and r.get("kept_previous") for r in rows)
+    if kept_ci and inp.record is not None and before.get("head") != now["head"]:
+        return before
+    return now
+
+
+def _build_record(inp: Inputs, doc: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """書き出す設定 `doc` に対する解析の記録を組み立てる。`rows` は項目の出力の行。形に合わなければ `WriteError`。
+    解析器のバージョンは測ったときの値を書く（古いバージョンで測った結果を新しいと判定させない）。"""
+    analyzer = inp.measure.get("analyzer")
+    if type(analyzer) is not int or analyzer < 1:  # 形の確かめのエラー文は検証した値を含むので、その前に値を出さずに止める
+        raise WriteError("測定の結果の analyzer は 1 以上の整数が必要（ndf project measure からやり直す）")
     record = {
         "version": analysis_record.RECORD_VERSION,
-        "analyzer": check.ANALYZER,
+        "analyzer": analyzer,
         "inputs": obj(inp.measure.get("inputs")),
-        "branches": check.branch_state(git.Git(inp.root), check.declared_branches(inp.existing)),
+        "branches": _record_branches(inp, _measured_branches(inp), rows),
         "written_digest": analysis_record.written_digest(doc),
     }
     errs = contracts.schema_errors(record, analysis_record.SCHEMA)
@@ -327,18 +356,36 @@ def _build_record(inp: Inputs, doc: dict[str, Any]) -> dict[str, Any]:
     return record
 
 
-def _project_file(inp: Inputs, doc: dict[str, Any]) -> Optional[File]:
-    """設定の File。今の設定と同じなら None（File を読まない）。"""
-    if inp.existing is not None and value_digest(inp.existing) == value_digest(doc):
+def _mask_unread(existing: dict[str, Any]) -> Optional[str]:
+    """読み手の無い項目の値と、今の解析が書かない項目の指紋（`analysis.written`。旧版の解析が書いた `issues` の指紋を含む。#3780）を
+    伏せた、差分の前の側の文。どちらも無ければ None。指紋は値のハッシュなので、形の決まった値は候補をハッシュして照らせば言い当てられる。"""
+    unread, written = analysis_record.UNREAD_ITEMS, analysis_record.written_digests(existing)
+    dropped = [k for k in written if k not in ITEM_KEYS and k != CI_KEY]
+    if not any(k in existing for k in unread) and not dropped:
         return None
+    shown = {k: MASK if k in unread else v for k, v in existing.items()}
+    if written:
+        shown["analysis"] = {**existing["analysis"], "written": {k: MASK if k in dropped else v for k, v in written.items()}}
+    return dumps(shown)
+
+
+def _project_file(inp: Inputs, doc: dict[str, Any]) -> Optional[File]:
+    """設定の File。今の設定と同じなら None（File を読まない）。読み手の無い項目かその指紋が残る設定では、差分の前の側の値と指紋を
+    伏せる（旧い値に認証情報が入っていても、出力に写さない）。"""
     path = files.path(inp.main, "project")
-    old = path.read_text(encoding="utf-8") if inp.existing is not None else None
+    old = None
+    if inp.existing is not None:
+        if value_digest(inp.existing) == value_digest(doc):
+            return None
+        text = path.read_text(encoding="utf-8")  # 伏せた文を使うときも読む（読めないファイルはここで失敗する）
+        old = _mask_unread(inp.existing) or text
     return File(path, files.relpath("project"), old, dumps(doc))
 
 
 def plan(inp: Inputs) -> Plan:
     """書くファイルと出力の行を決める（何も書かない）。書き出す設定か解析の記録が形に合わなければ `WriteError`。"""
-    questions = {k for k, m in obj(inp.measure.get("items")).items() if obj(m).get("status") == QUESTION}
+    # 回答できるのは、今の解析が書く項目のうち質問のものだけ（旧版の測定の結果が持つ消した項目の回答は無視する）
+    questions = {k for k, m in obj(inp.measure.get("items")).items() if k in ITEM_KEYS and obj(m).get("status") == QUESTION}
     rows = [{"kind": "ignored", "key": k} for k in inp.answers if k not in questions]
     written_before = analysis_record.written_digests(inp.existing)
     doc, item_rows = merge_project(inp.existing, inp.measure, inp.answers, written_before)
@@ -346,7 +393,7 @@ def plan(inp: Inputs) -> Plan:
     errs = contracts.schema_errors(doc, check.SCHEMA)
     if errs:
         raise WriteError(f"書き出す設定が形に合わない（解析器の誤り）: {'; '.join(errs[:3])}")
-    record = _build_record(inp, doc)
+    record = _build_record(inp, doc, item_rows)
     project = _project_file(inp, doc)
     out = _record_files(inp, record, project)
     notes = [{"kind": "note", "key": "notes", "text": n} for n in seq(inp.measure.get("notes"))]
@@ -356,16 +403,7 @@ def plan(inp: Inputs) -> Plan:
 
 def p_number(key: str, default: str) -> str:
     """項目のキー（`#` より前を見る）の P の番号。表に無ければ `default`。"""
-    numbers = {
-        "languages": "P1",
-        "test": "P2",
-        "ci": "P4",
-        "services": "P5",
-        "issues": "P8",
-        "checks": "P9",
-        "ndf_policies": "P9",
-        "instructions": "P10",
-    }
+    numbers = {"test": "P2", "ci": "P4"}
     head = key.split("#")[0]
     return numbers[head] if head in numbers else default
 

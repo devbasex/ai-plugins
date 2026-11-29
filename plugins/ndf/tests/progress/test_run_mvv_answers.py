@@ -18,6 +18,8 @@ from ndf.contracts import result
 from ndf.progress import command, gate, invoke, model, run, run_approval
 from ndf.progress.gate import finishing
 
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 ISSUE = 3959
 JUDGED = "a" * 40
 
@@ -233,10 +235,10 @@ def test_consume_does_not_take_an_answer_that_is_not_counted(repo, st, env, caps
     m = run.decide(v)
     d = run.Drive(st, tid, repo, env.env, inline=True)
     before = len(v.events)
-    out = run_approval.consume(d, v, dataclasses.replace(m, action=run.Action.CONSUME, event=old))
+    out = run_approval.consume_answer(d, v, dataclasses.replace(m, action=run.Action.CONSUME, event=old))
     assert out is not None and out["status"] == "gate" and len(run.read(st, tid).events) == before
     # 回答が無く、直前の判定が省かないと決めた手でも service:mvv の回答を書かない
-    out = run_approval.consume(d, v, dataclasses.replace(m, action=run.Action.CONSUME, event=None))
+    out = run_approval.consume_answer(d, v, dataclasses.replace(m, action=run.Action.CONSUME, event=None))
     assert out is not None and out["status"] == "gate" and len(run.read(st, tid).events) == before
 
 

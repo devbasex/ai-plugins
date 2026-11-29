@@ -1,21 +1,59 @@
-"""GitHub の PR と本文の読み取りの型と、マージ済みの PR の読み取り（型は `ndf.adapters.github` が同じ名前で読み直す）。"""
+"""GitHub の PR と本文の読み取りの型、マージ済みの PR の読み取り、GraphQL の問い合わせ文とその応答の読み取り（型は `ndf.adapters.github` が同じ名前で読み直す）。"""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.contracts import limits
+
+# GitHub の closing keywords（https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue）。
+# 形は旧実装 plugins/ndf/scripts/lib/closing.py の CLOSING と同じ。語の後ろの `:` と空白は省いてよく（`Fix:#12`）、
+# 指し先は `#番号`・`<所有者>/<リポジトリ>#番号`・課題の URL（`https://github.com/<所有者>/<リポジトリ>/issues/<番号>`）
+CLOSING = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*"
+    r"(https?://github\.com/[\w.-]+/[\w.-]+/issues/\d+|[\w.-]+/[\w.-]+#\d+|#\d+)",
+    re.IGNORECASE,
+)
+
+
+def same_repo(a: str, b: str) -> bool:
+    """2 つのリポジトリ名（`<所有者>/<リポジトリ>`）が同じか。GitHub の名前は大文字小文字を区別しない。"""
+    return a.lower() == b.lower()
+
+
+def closing_keyword_issues(body: str, repo: str) -> list[int]:
+    """本文の closing keywords が指す、リポジトリ `repo`（`<所有者>/<リポジトリ>`）の課題の番号（出た順・重複なし）。"""
+    out: list[int] = []
+    for m in CLOSING.finditer(body):
+        ref = m.group(1)
+        where, _sep, number = ref.rpartition("/issues/") if "/issues/" in ref else ref.rpartition("#")
+        owner_repo = where.removeprefix("https://github.com/").removeprefix("http://github.com/")
+        if owner_repo and not same_repo(owner_repo, repo):
+            continue
+        if int(number) not in out:
+            out.append(int(number))
+    return out
+
 
 # 一覧の 1 ページの件数（REST と GraphQL の上限。ページ数の上限は contracts/limits/ の github.check-runs・github.list-pages）
 PER_PAGE = 100
 
 PULL_FIELDS = (  # PR を読むときの GraphQL の選択（`Pull.from_graphql` が読む項目）
     "number state merged headRefOid headRefName baseRefName body mergeStateStatus author { login } authorAssociation mergeCommit { oid }"
-    " title isInMergeQueue isCrossRepository"
+    " title isInMergeQueue isCrossRepository mergeable"
 )
+
+
+# GraphQL の `mergeable`（MergeableState）→ REST の `mergeable` と同じ値。表に無い値（`UNKNOWN`）は None（計算中）
+_GRAPHQL_MERGEABLE = {"MERGEABLE": True, "CONFLICTING": False}
+
+
+def _mergeable_of(value: Any) -> Optional[bool]:
+    """REST の `mergeable`。真偽値でなければ（null・無い）None。"""
+    return value if isinstance(value, bool) else None
 
 
 def text_of(value: Any) -> str:
@@ -36,6 +74,11 @@ def _login(user: Any) -> str:
     return text_of(user["login"]) if isinstance(user, dict) else ""
 
 
+def _oid_of(commit: Any) -> str:
+    """GraphQL の `mergeCommit` の oid。マージされていない（null）・形が違えば空文字。"""
+    return text_of(commit.get("oid")) if isinstance(commit, dict) else ""
+
+
 def account_id_of(raw: Any) -> int:
     """GitHub が発行するアカウント ID（REST の `user.id`・GraphQL の `databaseId`）。無い・読めなければ 0。"""
     if not isinstance(raw, dict):
@@ -53,6 +96,29 @@ def graphql_string(value: str) -> str:
     """GraphQL の文字列の値（JSON の文字列と同じ書き方）。"""
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
+
+
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def commit_pull_selections(shas: Iterable[str]) -> dict[str, str]:
+    """コミットごとに紐づく PR の番号を読む `repository` の下の選択（`GitHub.commits_pulls`。#4580）。
+    40 桁の 16 進でない SHA は `ValueError`（クエリへ埋め込むため）。"""
+    wanted = list(dict.fromkeys(shas))
+    bad = [s for s in wanted if not _FULL_SHA.fullmatch(s)]
+    if bad:
+        raise ValueError(f"40 桁の 16 進の SHA でない: {', '.join(bad)}")
+    fields = f"... on Commit {{ associatedPullRequests(first: {PER_PAGE}) {{ nodes {{ number }} }} }}"
+    return {s: f"object(oid: {graphql_string(s)}) {{ {fields} }}" for s in wanted}
+
+
+def pull_numbers(node: Any) -> Optional[list[int]]:
+    """`commit_pull_selections` の 1 つのコミットの節点から PR の番号。コミットが無い（null・Commit でない）なら None。"""
+    linked = node.get("associatedPullRequests") if isinstance(node, dict) else None
+    nodes = linked.get("nodes") if isinstance(linked, dict) else None
+    if not isinstance(nodes, list):
+        return None
+    return [int(n["number"]) for n in nodes if isinstance(n, dict) and "number" in n]
 
 
 def _from_fork(head: dict, base: dict) -> bool:
@@ -85,6 +151,8 @@ class Authored(NamedTuple):
     author_id: int = 0
     # 作成の時刻（REST の `created_at`。直近の開き直しより後に書かれたリリース記録かを見る。#4520）。無ければ None
     created: datetime | None = None
+    # コメントの ID（REST の `id`。自分が書いたコメントを消すのに使う。#4580）。無ければ 0
+    comment_id: int = 0
 
     @classmethod
     def from_rest(cls, raw: dict) -> Authored:
@@ -94,7 +162,11 @@ class Authored(NamedTuple):
         written = _time_of(created)
         user = raw["user"]
         association = text_of(raw["author_association"]).upper()
-        return cls(_login(user), association, text_of(raw["body"]), url, edited, account_id_of(user), written)
+        comment_id = raw.get("id")
+        comment_id = comment_id if isinstance(comment_id, int) and not isinstance(comment_id, bool) else 0
+        return cls(
+            _login(user), association, text_of(raw["body"]), url, edited, account_id_of(user), created=written, comment_id=comment_id
+        )
 
 
 class Pull(NamedTuple):
@@ -114,6 +186,7 @@ class Pull(NamedTuple):
     queued: bool = False  # マージキューに入っているか（GraphQL で読んだときだけ分かる。REST では偽。#4409 の決定 8）
     title: str = ""  # PR の題（承認の質問の文を作る。#4446）
     cross_repository: bool = False  # head のブランチがフォークにあるか
+    mergeable: Optional[bool] = None  # 衝突の有無。真は衝突なし、偽は衝突あり、None は GitHub が計算中
 
     @property
     def authored(self) -> Authored:
@@ -128,7 +201,7 @@ class Pull(NamedTuple):
             head_ref=text_of(head["ref"]), base_ref=text_of(base["ref"]), body=text_of(raw["body"]), title=text_of(raw.get("title")),
             merge_state=text_of(raw["mergeable_state"]).lower(), author=_login(raw["user"]),
             association=text_of(raw["author_association"]).upper(), merge_sha=text_of(raw.get("merge_commit_sha")) if raw["merged"] else "",
-            cross_repository=_from_fork(head, base),
+            cross_repository=_from_fork(head, base), mergeable=_mergeable_of(raw.get("mergeable")),
         )  # fmt: skip
 
     @classmethod
@@ -138,8 +211,8 @@ class Pull(NamedTuple):
             head_sha=text_of(raw["headRefOid"]), head_ref=text_of(raw["headRefName"]), base_ref=text_of(raw["baseRefName"]),
             body=text_of(raw["body"]), title=text_of(raw.get("title")), merge_state=text_of(raw["mergeStateStatus"]).lower(),
             author=_login(raw["author"]), association=text_of(raw["authorAssociation"]).upper(), queued=raw.get("isInMergeQueue") is True,
-            merge_sha=text_of(raw["mergeCommit"].get("oid")) if isinstance(raw.get("mergeCommit"), dict) else "",
-            cross_repository=bool(raw.get("isCrossRepository")),
+            merge_sha=_oid_of(raw.get("mergeCommit")),
+            cross_repository=bool(raw.get("isCrossRepository")), mergeable=_GRAPHQL_MERGEABLE.get(text_of(raw.get("mergeable"))),
         )  # fmt: skip
 
 
@@ -177,8 +250,7 @@ def _merged_selection(head: str, base: str) -> str:
 
 
 def _merged_of(node: dict) -> MergedPull:
-    commit = node.get("mergeCommit")
-    return MergedPull(int(node["number"]), text_of(commit.get("oid")) if isinstance(commit, dict) else "")
+    return MergedPull(int(node["number"]), _oid_of(node.get("mergeCommit")))
 
 
 def _own_pull(hub: _Reader, head: str, base: str, conn: dict) -> Optional[MergedPull]:
@@ -203,3 +275,68 @@ def merged_pulls(hub: _Reader, heads: Iterable[str], base: str) -> dict[str, Mer
     first = hub.aliased({head: _merged_selection(head, base) for head in sorted(set(heads))})
     found = {head: _own_pull(hub, head, base, conn) for head, conn in first.items() if conn}
     return {head: pull for head, pull in found.items() if pull is not None}
+
+
+# GraphQL の問い合わせ文と、その応答の読み取り（`ndf.adapters.github.GitHub` が使う。送受信はしない）
+# マージ先の設定の読み取りに、token の利用者の login とアカウント ID（`viewer`）も同じ 1 回の要求で載せる（承認の証跡の書き手を照らす。#4409）
+def branch_file_query(body: str = "") -> str:
+    """マージ先の設定を読む問い合わせ文。`body` は `repository` の下へ並べて載せる選択（空なら載せない）。"""
+    extra = f" {body}" if body else ""
+    return (
+        "query($owner: String!, $name: String!, $expr: String!) { viewer { login databaseId } repository(owner: $owner, name: $name) {"
+        f" nameWithOwner object(expression: $expr) {{ ... on Blob {{ oid text }} }}{extra} }} }}"
+    )
+
+
+BRANCH_FILE = branch_file_query()
+# token の利用者の login だけを読む問い合わせ。REST の `/user` と違い、GitHub App のインストールトークンと Actions の
+# `GITHUB_TOKEN` でもボットの login を返す
+VIEWER = "query { viewer { login databaseId } }"
+# リポジトリの公開範囲（GraphQL の `visibility`）。読めないリポジトリは UNKNOWN で、公開でないとして扱う
+PUBLIC, UNKNOWN = "PUBLIC", "UNKNOWN"
+
+
+def alias(i: int) -> str:
+    """1 回のクエリの中の `i` 番目のエイリアスの名前（`a0`・`a1`…）。"""
+    return f"a{i}"
+
+
+def aliased_query(aliases: dict[str, str]) -> str:
+    body = " ".join(f"{alias}: {selection}" for alias, selection in aliases.items())
+    return f"query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ {body} }} }}"
+
+
+def issue_filter(labels: Sequence[str], state: str) -> dict[str, Any]:
+    """Issue の絞り込みの変数（`count_issues`・`issue_numbers`）。ラベルが無ければ null で渡し、絞り込まない。"""
+    return {"labels": list(labels) if labels else None, "states": [state]}
+
+
+# Issue の番号の 1 ページ（`GitHub.issue_numbers`）
+ISSUE_PAGE = (
+    "query($owner: String!, $name: String!, $labels: [String!], $states: [IssueState!], $after: String) {"
+    f" repository(owner: $owner, name: $name) {{ issues(labels: $labels, states: $states, first: {PER_PAGE}, after: $after) {{"
+    " totalCount pageInfo { hasNextPage endCursor } nodes { number } } } }"
+)
+
+# head のブランチの開いた PR の 1 ページ（`GitHub.open_pulls_of_head`。新しい順。`$base` が null ならマージ先で絞らない）。1 ブランチ専用の照会なので、
+# フォークの同名ブランチが先に並んでも往復が増えないよう、上限の件数（`PER_PAGE`）で読む
+OPEN_HEAD_PAGE = (
+    "query($owner: String!, $name: String!, $head: String!, $base: String, $after: String) {"
+    f" repository(owner: $owner, name: $name) {{ pullRequests(headRefName: $head, baseRefName: $base, states: [OPEN], first: {PER_PAGE},"
+    f" after: $after, orderBy: {{field: CREATED_AT, direction: DESC}}) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {PULL_FIELDS} }} }} }} }}"
+)
+
+
+def visibility_query(repos: Sequence[str]) -> str:
+    """リポジトリごとの `visibility` を、最上位のエイリアス（`a0`・`a1`…）で 1 回に読むクエリ。"""
+    parts = []
+    for i, repo in enumerate(repos):
+        owner, name = repo.split("/", 1)
+        parts.append(f"{alias(i)}: repository(owner: {graphql_string(owner)}, name: {graphql_string(name)}) {{ visibility }}")
+    return "query { " + " ".join(parts) + " }"
+
+
+def visibility_of(data: Any, i: int) -> str:
+    """`visibility_query` の応答の `i` 番目のリポジトリの公開範囲（大文字）。読めなければ `UNKNOWN`。"""
+    node = data[alias(i)] if isinstance(data, dict) and alias(i) in data else None
+    return text_of(node["visibility"]).upper() if isinstance(node, dict) else UNKNOWN

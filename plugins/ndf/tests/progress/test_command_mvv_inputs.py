@@ -11,6 +11,8 @@ from ndf.core import durable
 from ndf.progress import command, definition, invoke, model, run, stage_inputs, store
 from ndf.progress.gate import finishing
 
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 SHA = "a" * 64
 WORKTREE_OUT = {"worktree": "/work/repo/.worktrees/sprint/s1", "branch": "sprint/s1"}
 

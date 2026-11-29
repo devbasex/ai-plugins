@@ -16,11 +16,13 @@ from ndf import cli
 from ndf.adapters import github
 from ndf.contracts import result
 from ndf.core import route
+from ndf.core.route import launch_scripts
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import records as plan_records
 from ndf.core.plan import runner as plan_runner
 from ndf.progress import definition, invoke, issue_values, model, plan_runs, stages
+from ndf.progress import skill_invoke as skills
 
 
 # 定義の読み込みは工程の文書をスキーマで確かめるため 1 回 0.3 秒ほどかかる。スナップショットは不変なのでモードごとに 1 回だけ読む
@@ -109,8 +111,8 @@ def test_stage_run_refuses_an_unknown_call_and_a_missing_name():
 
 
 def test_listen_step_is_not_invoked():
-    # 設計承認ゲート（listen）は standard の設計のステップ（light の設計はゲートを持たない。#3425）
-    s = definition.load_definition("standard").stage("設計")
+    # 設計承認ゲート（listen）は standard のドキュメントレビューのステップ（light の設計はゲートを持たない。#3425・#3702）
+    s = definition.load_definition("standard").stage("ドキュメントレビュー")
     run = invoke.stage_run(s, next(st for st in s.steps if st.kind == "gate"), {})
     assert run.kind == invoke.LISTEN
     with pytest.raises(model.Refused):
@@ -306,7 +308,7 @@ def test_template_values_fill_the_worker_from_the_default_and_the_branch_from_th
     assert "ndf-worker" in text and "{{" not in text
 
 
-def test_impl_with_an_acceptance_of_several_issues_does_not_ask_for_the_issue(tmp_path, monkeypatch):
+def test_impl_with_an_acceptance_of_several_issues_takes_the_representative_issue(tmp_path, monkeypatch):
     # PR 3888 の指摘: 受け入れ条件（acceptance）を入力で渡せば、課題をまとめた単位でも issue を求めない。
     # 題と本文は代表の課題（番号の最も小さい #3）からコピーする（#3908 の決定 7）
     repo = _sprint_repo(tmp_path, PROJECT)
@@ -318,7 +320,8 @@ def test_impl_with_an_acceptance_of_several_issues_does_not_ask_for_the_issue(tm
     work = tmp_path / "w"
     work.mkdir()
     got = invoke.template_values(route.choose("implement"), run, work, repo, project=PROJECT, local_tests=True)
-    assert "issue" not in got and got["title"] == "#3 の題"
+    # 実装の前の確かめ（guard）が読む issue は代表の課題になる（#3702）
+    assert got["issue"] == "3" and got["title"] == "#3 の題"
 
 
 def test_quality_gates_builds_for_a_sprint_with_several_issues(tmp_path, monkeypatch):
@@ -441,7 +444,7 @@ def test_impl_review_starts_from_the_remote_base_like_the_single_route(tmp_path,
     monkeypatch.setitem(PROJECT, "workflow", {"launch": {"rebuild": held["launch"]["rebuild"]}})
     plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, "impl")
     review = next(s for s in plan["steps"] if s["id"] == "review")
-    assert review["run"][8:] == route.review_launch("impl", "sprint/s1", "origin/develop")
+    assert review["run"][8:] == launch_scripts.review_launch("impl", "sprint/s1", "origin/develop")
 
 
 # 打つ時点にブランチの PR の番号を読み、--pr に足して打つシェルの文
@@ -476,7 +479,7 @@ def test_current_code_review_stage_without_gathered_reviews_from_the_base_branch
     repo = _sprint_repo(tmp_path)
     plan = _code_review_plan(tmp_path, monkeypatch, repo, {"issues": [1], "worktree": str(repo), "branch": "sprint/s1", "mode": "standard"})
     review = next(s for s in plan["steps"] if s["id"] == "review")
-    assert review["run"] == route.review_launch("cross-review", "sprint/s1", "develop")
+    assert review["run"] == launch_scripts.review_launch("cross-review", "sprint/s1", "develop")
 
 
 def _gathered_repo(tmp_path: Path, project: dict | None = None) -> tuple[Path, str]:
@@ -506,7 +509,7 @@ def test_code_review_with_gathered_reviews_from_the_gathered_commit(tmp_path, mo
     repo, gathered = _gathered_repo(tmp_path)
     plan = _code_review_plan(tmp_path, monkeypatch, repo, _seam_context(repo, gathered))
     review = next(s for s in plan["steps"] if s["id"] == "review")
-    assert review["run"] == route.review_launch("cross-review", "sprint/s1", gathered)
+    assert review["run"] == launch_scripts.review_launch("cross-review", "sprint/s1", gathered)
 
 
 def test_code_review_with_gathered_appends_the_base_to_the_launch_of_the_ndf_settings(tmp_path, monkeypatch):
@@ -885,7 +888,7 @@ def test_script_argv_runs_a_subcommand_of_this_plugin_with_the_same_python():
 
 def test_skill_prompt_names_the_skill_and_carries_the_notes():
     run = invoke.StageRun("skill", "design", {"issues": [5]}, (), "none", "s", {"skill": "design"}, notes="ここを直す")
-    prompt = invoke.skill_prompt(run)
+    prompt = skills.skill_prompt(run)
     assert prompt.startswith("/") and ":design" in prompt.splitlines()[0]
     assert '"issues": [5]' in prompt and prompt.endswith("ここを直す")
 
@@ -897,103 +900,4 @@ def test_skill_prompt_names_the_skill_and_carries_the_notes():
 def test_skill_failures_map_to_causes(failure, kind):
     from ndf.adapters import claude
 
-    assert invoke._skill_cause(claude.Failure(failure) if failure else None) == kind
-
-
-# --- 現状固定: _call_skill（I-025。`invoke` の call_claude で差し替えた `claude -p` の呼び出しと、回答から結果への写し） ---------------------
-
-
-def _skill_run() -> invoke.StageRun:
-    return invoke.StageRun("skill", "design", {"issues": [5]}, ("pr",), "none", "s", {"skill": "design"})
-
-
-def _reply(**kw):
-    from ndf.adapters import claude
-
-    return claude.ClaudeReply(**{"ok": True, "answer": None, "raw": "", "cost": 0.0, **kw})
-
-
-@pytest.fixture
-def calls():
-    """`claude.call_claude` を差し替え、受けた引数を残す。回答は `calls.reply` に置く。"""
-    # 差し替えは `invoke` の `call_claude` へ偽物を渡して行う。回答は `box["reply"]` に置く
-    seen: list[dict] = []
-    box = {"reply": _reply()}
-
-    def fake(argv, prompt, timeout, cwd=None):
-        seen.append({"argv": list(argv), "prompt": prompt, "timeout": timeout, "cwd": cwd})
-        return box["reply"]
-
-    return box, seen, fake
-
-
-def test_skill_calls_claude_call_claude_by_default():
-    import inspect
-
-    from ndf.adapters import claude
-
-    assert inspect.signature(invoke.invoke).parameters["call_claude"].default is claude.call_claude
-
-
-def test_skill_is_called_with_full_permission_the_result_schema_and_the_implement_limit(tmp_path, calls, monkeypatch):
-    from ndf import contracts
-    from ndf.adapters import claude
-    from ndf.contracts import limits
-
-    # 導入済みの一覧を読めた（外す登録が無い）起動に固定する。読めないときの知らせは次のテストが見る
-    monkeypatch.setattr(claude, "list_plugins", lambda **k: [])
-    box, seen, fake = calls
-    run = _skill_run()
-    box["reply"] = _reply(answer=result.result("skill", "ok", "済んだ", outputs={"pr": 3}))
-    got = invoke.invoke(run, tmp_path, tmp_path / "w", call_claude=fake)
-    schema = contracts.load_json(contracts.schema_path("result"))
-    want = claude.claude_args(claude.ClaudeCall(system=invoke.SKILL_SYSTEM, permission=claude.Permission.FULL, json_schema=schema))
-    assert seen == [{"argv": want, "prompt": invoke.skill_prompt(run), "timeout": limits.seconds(invoke.SKILL_LIMIT), "cwd": tmp_path}]
-    assert got.status == "ok" and got.outputs == {"pr": 3} and got.warnings == ()
-    # Skill の作業はプランの保存先を作らない
-    assert not (tmp_path / "w").exists()
-
-
-def test_skill_carries_the_notice_of_an_unreadable_plugin_list_into_its_warnings(tmp_path, calls, monkeypatch):
-    """導入済みの一覧を読めずに旧い NDF を外さずに起動したことを、工程の結果の warnings に残す（I10a）。"""
-    from ndf.adapters import claude
-
-    unreadable = claude.PluginArgs(["--plugin-dir", "p"], claude.LIST_UNREADABLE)
-    monkeypatch.setattr(claude, "plugin_args", lambda root, cwd=None: unreadable)
-    box, _, fake = calls
-    box["reply"] = _reply(answer=result.result("skill", "ok", "済んだ", outputs={"pr": 3}))
-    assert invoke.invoke(_skill_run(), tmp_path, tmp_path, call_claude=fake).warnings == (claude.LIST_UNREADABLE,)
-    box["reply"] = _reply(ok=False, error="落ちた")
-    assert invoke.invoke(_skill_run(), tmp_path, tmp_path, call_claude=fake).warnings == (claude.LIST_UNREADABLE,)
-
-
-@pytest.mark.parametrize(
-    ("failure", "kind"),
-    [(None, "transient"), ("usage_limit", "usage_limit"), ("timeout", "interrupted"), ("no_slot", "precondition")],
-)
-def test_skill_that_cannot_answer_stops_with_the_cause_of_the_failure(tmp_path, calls, failure, kind):
-    from ndf.adapters import claude
-
-    box, _, fake = calls
-    box["reply"] = _reply(ok=False, error="落ちた", failure=claude.Failure(failure) if failure else None)
-    got = invoke.invoke(_skill_run(), tmp_path, tmp_path, call_claude=fake)
-    assert got.status == "stopped" and got.outputs == {}
-    assert got.report["tool"] == "skill"
-    assert got.cause == {"kind": kind, "detail": "Skill design を回せない: 落ちた"}
-
-
-@pytest.mark.parametrize("answer", [None, "文字列", [1], {"status": "ok"}])
-def test_skill_answer_that_is_not_a_result_is_bad_report(tmp_path, calls, answer):
-    box, _, fake = calls
-    box["reply"] = _reply(answer=answer)
-    got = invoke.invoke(_skill_run(), tmp_path, tmp_path, call_claude=fake)
-    assert got.status == "stopped" and got.cause["kind"] == "bad_report" and got.outputs == {}
-    assert got.cause["detail"] == "作業 skill design が結果 JSON を返さない: 回答が結果 JSON の形に合わない"
-
-
-def test_skill_answer_keeps_only_declared_outputs(tmp_path, calls):
-    box, _, fake = calls
-    box["reply"] = _reply(answer=result.result("skill", "ok", "済んだ", outputs={"pr": 3, "branch": "b"}))
-    got = invoke.invoke(_skill_run(), tmp_path, tmp_path, call_claude=fake)
-    # outputs のキーは文脈の閉じた語彙なので、設定に無いキーは語彙の中の別のキーで確かめる
-    assert got.outputs == {"pr": 3} and got.warnings and "branch" in got.warnings[0]
+    assert skills._skill_cause(claude.Failure(failure) if failure else None) == kind

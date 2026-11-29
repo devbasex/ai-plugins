@@ -6,13 +6,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from pathlib import Path
 from typing import Any, Optional
 
 from ndf.contracts import facts, result
-from ndf.progress import invoke, model, stages
+from ndf.progress import definition, invoke, model, stages
 from ndf.progress.run_view import (
     ANSWERED,
     APPROVAL_POSTING,
@@ -36,6 +37,8 @@ def answer_word(word: str) -> str:
 
 # 回答の語（変更要求）
 REQUEST_CHANGES = answer_word("request_changes")
+# 工程の開始の事象の payload のキー。出力の失敗の後でも、終わったステップの記録を残して始めた
+KEEP_STEPS = "keep_steps"
 
 
 @dataclass
@@ -46,6 +49,7 @@ class StepProgress:
     `retries` は行の打ち直し（失敗の後の開始）の回数で、作業へ渡す（プランは打ち直すたびに新しい回を始める。同じ回のキーで
     打つと、プランは終わった回のバックアップの結果を返すだけだからである）。`redo` は工程全体の出力が規約に合わずに行が失敗したか。
     真なら次の開始（`retry` の後）で終わったステップの記録を無効にし、ステップを初めから流し直す（同じ出力を照らし直すだけにしない）。
+    ただし保存した出力が開始の時点の規約に合えば残し（`start_progress`）、開始の事象に `KEEP_STEPS` を書く。`keep` はその判定の結果。
     `held_finish` は手で終えて承認を待つ記録（事象 `finish_held` の payload）。待つ間は次のステップを承認ゲートにする。
     `hand_judged` は手の経路の `finish` が打った MVV 判定を持つステップ（`done` に置く）。流し直しには使わない。
     """
@@ -59,6 +63,7 @@ class StepProgress:
     notes: Optional[str] = None
     failed: bool = False
     redo: bool = False
+    keep: bool = False
     # #4446: 待ちの記録を持ったステップ（MVV 判定はゲートを省かない）・未了に戻した回数・終わりの事象の番号・設計のレビューへ戻した記録
     held: set[str] = field(default_factory=set)
     resets: dict[str, int] = field(default_factory=dict)
@@ -86,15 +91,15 @@ class StepProgress:
         if handle is not None:
             handle(self, ev, event_payload(ev))
 
-    def _started(self, ev: model.Event, _p: dict[str, Any]) -> None:
-        """行の開始。数え始めをここへ移し、失敗の後の開始なら打ち直しを数える（出力の失敗なら済んだステップも捨てる）。"""
+    def _started(self, ev: model.Event, p: dict[str, Any]) -> None:
+        """行の開始。数え始めをここへ移し、失敗の後の開始なら打ち直しを数える（出力の失敗なら、`KEEP_STEPS` の無い開始は済んだステップも捨てる）。"""
         self.anchor, self.answer, self.waiting, self.held_finish = ev.seq, None, None, None
         if self.hand_judged is not None:
             self.done.pop(self.hand_judged, None)
             self.hand_judged = None
         if self.failed:
             self.retries += 1
-            self.done = {} if self.redo else self.done
+            self.done = {} if self.redo and not p.get(KEEP_STEPS) else self.done
             self.failed = self.redo = False
 
     def _failed(self, _ev: model.Event, p: dict[str, Any]) -> None:
@@ -111,6 +116,8 @@ class StepProgress:
         elif p["status"] == stages.RESET:
             self.done.pop(step, None)
             self.resets[step] = (self.resets[step] if step in self.resets else 0) + 1
+            if self.waiting is not None and self.waiting["step"] == step:
+                self.waiting = None
             if isinstance(p.get(stages.REVIEW_AGAIN), dict):
                 self.again.append({"seq": ev.seq, "gate": p.get("gate"), **p[stages.REVIEW_AGAIN]})
         else:
@@ -212,3 +219,68 @@ class Move:
     step: Optional[stages.StepDef] = None
     progress: Optional[StepProgress] = None
     event: Optional[model.Event] = None
+
+
+def stage_output(s: stages.StageDef, prog: StepProgress) -> tuple[dict[str, Any], dict[str, Any]]:
+    """工程の出力（ステップの結果の並び・要約・定義したキーの出力）と、ステップが出した出力のすべて。"""
+    reports = [prog.done[st.id] for st in s.steps]
+    merged = stages.step_outputs(s, prog.done)
+    out: dict[str, Any] = {"steps": reports, "summary": f"{s.name} の {len(reports)} ステップが終わった"}
+    kept, _ = stages.keep_declared(s.outputs, merged)
+    if kept:
+        out["outputs"] = kept
+    return out, merged
+
+
+def start_progress(v: View, s: stages.StageDef) -> StepProgress:
+    """工程を始める時点の進み。工程の出力の失敗の後で、保存した出力が今の規約に合えば、流し直さずに残す（`keep`）。
+
+    規約の違うバージョンが拒んだ出力を、戻したバージョンが `retry` と `next` だけで受け取れるようにする。
+    """
+    prog = step_progress(v, s.name)
+    # 済んでいないステップがあれば（承認を待つ工程を止めて失敗にした場合。#4520）、照らす出力が無いので流し直す
+    complete = all(st.id in prog.done for st in s.steps)
+    if prog.redo and complete and not definition.validate_stage_output(s, stage_output(s, prog)[0]):
+        prog.redo, prog.keep = False, True
+    return prog
+
+
+def reading_args(v: View, s: stages.StageDef, gate: Optional[str]) -> list[str]:
+    """読み手役のステップへ足す引数を、工程の記録とゲートの名前だけから作る（`stages.reading_flags`。#4446 の計画の (7)）。"""
+    prog = step_progress(v, s.name)
+    return stages.reading_flags(s, [a for a in prog.again if a["gate"] == gate], prog.finished_at)
+
+
+def reading_run(v: View, s: stages.StageDef, step: stages.StepDef, run: invoke.StageRun, work_dir: Path) -> invoke.StageRun:
+    """読み手役のステップの argv に、保存先・結果ファイルと工程の記録から作る引数（`reading_args`）を足す。"""
+    out = ["--state-dir", str(work_dir), "--out", str(work_dir / stages.READING_OUT)]
+    args = {**run.args, "argv": [*run.args["argv"], *out, *reading_args(v, s, step.gate)]}
+    return replace(run, inputs=reading_inputs(v, s, step.gate, run.inputs), args=args)
+
+
+def reading_inputs(v: View, s: stages.StageDef, gate: Optional[str], inputs: Mapping[str, Any]) -> dict[str, Any]:
+    """読み手役のステップの入力の MVV 判定を、同じ工程の判定のステップの記録に差し替える。文脈は工程が終わるまで
+    書かれず、前の工程の判定が残るためである。判定が無ければ渡さない。"""
+    got = {k: value for k, value in inputs.items() if k != model.MVV_KEY}
+    step = model.MVV_GATE_STEPS.get(gate) if gate else None
+    done = step_progress(v, s.name).done
+    outputs = done[step].get("outputs") if step in done else None
+    held = outputs.get(model.MVV_KEY) if isinstance(outputs, dict) else None
+    if isinstance(held, dict) and model.MVV_KEY in (*s.inputs, *s.optional_inputs):
+        got[model.MVV_KEY] = held
+    return got
+
+
+def notes_text(value: str, path: Optional[Path]) -> Optional[str]:
+    """変更要求の指摘の本文。変更要求には空でない指摘ファイルが要る（3365-4）。"""
+    if value != REQUEST_CHANGES:
+        return None
+    if path is None:
+        raise model.Refused("変更要求（request_changes）には指摘ファイル（--notes）が要る")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise model.Refused(f"指摘ファイル {path} を読めない: {exc}") from exc
+    if not text.strip():
+        raise model.Refused(f"指摘ファイル {path} が空")
+    return text

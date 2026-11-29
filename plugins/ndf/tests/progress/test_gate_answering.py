@@ -17,6 +17,8 @@ from ndf.progress.run_view import APPROVAL_POSTING
 
 import scenes
 
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 HEAD = "a" * 40
 
 

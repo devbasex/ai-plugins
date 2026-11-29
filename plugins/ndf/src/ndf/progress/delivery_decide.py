@@ -74,7 +74,7 @@ def _new_version(value: str) -> Optional[str]:
     return " ".join(words) if words else None
 
 
-def _manual(at: int, body: str) -> Optional[Found]:
+def _manual_record(at: int, body: str) -> Optional[Found]:
     """手で置いた `## リリース記録` のブロック（本文の最後のもの）。`段階:` の行が無ければ記録でない。"""
     headings = list(_HEADING.finditer(body))
     if not headings:
@@ -92,7 +92,7 @@ def _manual(at: int, body: str) -> Optional[Found]:
 def _parse(at: int, body: str) -> Optional[Found]:
     """本文 1 件のリリース記録。workflow の記録のマーカーがあれば JSON だけを読む（読めなければ `UnreadableRecord`）。"""
     if release_record.RECORD_MARK not in body:
-        return _manual(at, body)
+        return _manual_record(at, body)
     made = release_record.parse_record(body)
     if made is None:
         return None
@@ -100,7 +100,7 @@ def _parse(at: int, body: str) -> Optional[Found]:
     return Found(at, WORKFLOW, PRODUCTION, made.version, pulls, made.unit, made.release)
 
 
-def _records(bodies: Sequence[str]) -> list[Found]:
+def _found_records(bodies: Sequence[str]) -> list[Found]:
     return [found for found in (_parse(at, body) for at, body in enumerate(bodies)) if found is not None]
 
 
@@ -108,7 +108,7 @@ def pick_records(bodies: Sequence[str], *, sprint_pr: int, version: str) -> list
     """スプリントの PR とバージョンの記録の、単位ごとの最新（古い順）。単位の名前を持たない記録は 1 組にまとめる。
 
     バージョンの読めない `反映失敗` の手の記録は、どの単位の失敗か分からないので、選んだ記録のどれかより後なら並びに残す。"""
-    mine = [r for r in _records(bodies) if sprint_pr in r.pulls]
+    mine = [r for r in _found_records(bodies) if sprint_pr in r.pulls]
     latest = {r.unit: r for r in mine if r.version == version}
     if not latest:
         return []
@@ -161,7 +161,7 @@ def judge_delivery(found: Sequence[Found], runs: Optional[Mapping[Optional[int],
 
 def judge_no_release(bodies: Sequence[str], *, sprint_pr: int) -> Verdict:
     """読む PR の最新のリリース記録が、スプリントの PR を含む `デプロイなし` か。"""
-    found = _records(bodies)
+    found = _found_records(bodies)
     last = found[-1] if found else None
     if last is None or last.kind != MANUAL or not last.stage.startswith(NO_DEPLOY) or sprint_pr not in last.pulls:
         return Verdict(False, f"最新のリリース記録が `段階: {NO_DEPLOY}`（`スプリント:` に #{sprint_pr}）でない")
@@ -179,4 +179,4 @@ def written_after(at: Optional[datetime], since: Optional[datetime]) -> bool:
 def executed(comments: Sequence[tuple[str, Optional[datetime]]], *, sprint_pr: int, since: Optional[datetime]) -> bool:
     """`since`（直近の開き直し）より後に書かれた（`written_after`）、workflow の記録か本番・反映失敗の手の記録があるか。"""
     later = [body for body, at in comments if written_after(at, since)]
-    return any(sprint_pr in r.pulls and r.stage.startswith((PRODUCTION, FAILED_STAGE)) for r in _records(later))
+    return any(sprint_pr in r.pulls and r.stage.startswith((PRODUCTION, FAILED_STAGE)) for r in _found_records(later))

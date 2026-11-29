@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Optional, Protocol
 
 from ndf.contracts import result
-from ndf.progress import approval_decide, delivery_decide, invoke, model, stages, store
+from ndf.progress import approval_decide, delivery_decide, design_record, invoke, model, stages, store
 from ndf.progress.folding import Action, Move
 from ndf.progress.run_view import (
     ACTOR,
@@ -92,7 +92,12 @@ def _pass_without_answer(d: Hands, v: View, m: Move) -> Optional[dict[str, Any]]
         return d.report(v, waiting)
     qid = model.question_id(v.machine_id, v.rev, m.stage.name, m.step.id, m.progress.anchor)
     payload, reason = model.mvv_answer(m.step.id, invoke.LISTEN, APPROVED, held, qid)
-    draft = model.EventDraft(ANSWERED, CONDUCTOR, m.stage.name, reason=reason, payload=payload, rev=v.rev)
+    # 判定が読んだ PR が設計の承認の記録と違えば、省かずにレビューへ戻す（#3702）
+    extra, back = design_record.mvv_extra(v, m.stage, m.progress.done, held)
+    if back:
+        d.write(*back)
+        return d.proceed(v, m, f"承認ゲートを省かずレビューへ戻した（{back[0].payload['reason']}）。続きは next を打つ")
+    draft = model.EventDraft(ANSWERED, CONDUCTOR, m.stage.name, reason=reason, payload={**payload, **extra}, rev=v.rev)
     if by_hand and _judged_target_moved(d, v, m, draft):
         return None
     if not _write_after_answers(d, v, draft):
@@ -100,7 +105,7 @@ def _pass_without_answer(d: Hands, v: View, m: Move) -> Optional[dict[str, Any]]
     return d.proceed(v, m, f"{reason}。回答は検証を通してから読むので next を打つ")
 
 
-def consume(d: Hands, v: View, m: Move) -> Optional[dict[str, Any]]:
+def consume_answer(d: Hands, v: View, m: Move) -> Optional[dict[str, Any]]:
     """承認ゲートの回答を読む。回答が無ければ直前の MVV 判定が省けると決めた承認ゲートで、`service:mvv` の承認を書く。
 
     省いた回答を書いたら、同じ駆動では読まずに `next` を返して止まる。同じ呼び出しは判定の前に読んだ対象を持ちうるので、
@@ -333,4 +338,5 @@ def approved_seen(answers: StageAnswers, root: Path) -> Optional[dict[str, Any]]
     carried = None
     if seen.get("production") is False and gate_id:
         carried = read_accepted_head(work_root(root, answers.machine_id), str(gate_id))
-    return {**seen, "head": carried} if carried else dict(seen)
+    record = {k: p[k] for k in (design_record.TARGET_KEY,) if isinstance(p.get(k), dict)}
+    return {**seen, **({"head": carried} if carried else {}), **record}

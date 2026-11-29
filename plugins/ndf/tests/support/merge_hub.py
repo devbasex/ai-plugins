@@ -66,8 +66,8 @@ class MergeHub:
     def trusts(self, authored: Authored) -> bool:
         return authored.association == "OWNER"
 
-    def workflow_runs(self, workflow: str, *, branch: str, head_sha: str) -> list[dict]:
-        self.calls.append("workflow_runs")
+    def commit_workflow_runs(self, workflow: str, *, branch: str, head_sha: str) -> list[dict]:
+        self.calls.append("commit_workflow_runs")
         return list(self.runs_of.get((workflow, head_sha), []))
 
     def check_runs(self, sha: str) -> list[dict]:

@@ -31,7 +31,8 @@
         "mode"
       ],
       "optional_inputs": [
-        "branch"
+        "branch",
+        "plan_omitted"
       ],
       "outputs": [
         "gathered"

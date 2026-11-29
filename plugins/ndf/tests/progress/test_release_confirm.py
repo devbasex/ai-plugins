@@ -22,6 +22,9 @@ from ndf.progress import command as progress_command
 from ndf.progress import delivery_decide, gate, invoke, model, run
 from ndf.progress.gate import answering, delivery_check, finishing, targets
 
+# 設計承認ゲートが工程「設計」にある並びで確かめる（#3702 で承認ゲートはドキュメントレビューの終わりへ移った）
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 
 def _load(name: str):
     spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
@@ -196,7 +199,7 @@ def _hub(body: str = "") -> merge_hub.MergeHub:
 
 
 def _confirm(hub, strategy, target: str = "t"):
-    return delivery_check.confirm(hub, delivery_check.Wanted(SPRINT, SPRINT, VERSION, target), strategy)
+    return delivery_check.verify_release_records(hub, delivery_check.Wanted(SPRINT, SPRINT, VERSION, target), strategy)
 
 
 def test_the_workflow_of_the_delivery_row_is_read_for_the_merge_commit():

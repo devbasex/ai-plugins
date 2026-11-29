@@ -27,6 +27,12 @@
         "issues",
         "worktree",
         "mode"
+      ],
+      "outputs": [
+        "plan_omitted"
+      ],
+      "optional_outputs": [
+        "plan_omitted"
       ]
     }
   },

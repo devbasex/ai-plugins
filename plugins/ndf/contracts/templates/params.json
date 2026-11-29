@@ -4,7 +4,7 @@
     "repo": {"summary": "リポジトリの根。省けば ndf route が打った場所の git の根（git rev-parse --show-toplevel）"},
     "worktree": {"summary": "作業場所。省けばリポジトリの根の .worktrees/<branch>"},
     "branch": {"summary": "作業のブランチ"},
-    "base": {"summary": "PR のマージ先のブランチ。省けば ndf route がリポジトリの根の .ndf/project.json の branch_strategy.branches.base、設定が無ければリモート名のリモートの既定ブランチにする"},
+    "base": {"summary": "PR のマージ先のブランチ。省けば ndf route がリポジトリの根の .ndf/project.json の branch_strategy.branches.base、設定が無ければリモート名のリモートの既定ブランチにする。設計 PR のレビュー（design-pr-review）は設計の検査の起点で、省けば番号が design_pr の PR の今のマージ先を GitHub から読む"},
     "remote": {"summary": "取得・検証・差分の基準・送信に使う git のリモートの名前。省けば ndf route がリポジトリの根の .ndf/worktree.json の remote、無ければその既定にする"},
     "title": {"summary": "PR の題"},
     "body_file": {"summary": "PR の本文のファイル"},
@@ -23,13 +23,20 @@
     "merge_method": {"summary": "ndf ci merge --method のマージの仕方（squash・merge・rebase）。省けば ndf route が base のブランチで許された方式（ruleset とリポジトリの設定）の先頭にする"},
     "refactor": {"summary": "リファクタリングの起動の引数の並び", "list": true},
     "sync_command": {"summary": "生成物を生成元から作り直すシェルのコマンド 1 つ。リファクタリングが生成元に触れたときに push の前に打つ"},
-    "review": {"summary": "レビューの起動の引数の並び。省けば ndf route がブランチの PR の cross-review を組む（起点は base、実装のプランは <remote>/<base>）。設計のプランでは後ろに --findings と組み直しの結果のファイルを足して打ち、レビュー担当はその「足すべき内容」を 1 件ずつ直すか、理由を添えて見送る。実装のプランは後ろに --reviewed-out <ファイル> を足して打ち、レビュー担当が最後に読んだ HEAD を記録する。その後のコミットは、後ろに --base <レビューした HEAD> と別の --state-dir を足して打ち直す", "list": true},
+    "review": {"summary": "レビューの起動の引数の並び。省けば ndf route がブランチの PR の cross-review を組む（起点は base、実装のプランは <remote>/<base>）。設計 PR のレビュー（design-pr-review）の既定は、番号が design_pr の PR の URL を読み、その PR のリポジトリと番号を cross-review の --repo と --pr に渡す。設計のプランでは後ろに --findings と組み直しの結果のファイルを足して打ち、レビュー担当はその「足すべき内容」を 1 件ずつ直すか、理由を添えて見送る。実装のプランは後ろに --reviewed-out <ファイル> を足して打ち、レビュー担当が最後に読んだ HEAD を記録する。その後のコミットは、後ろに --base <レビューした HEAD> と別の --state-dir を足して打ち直す。設計 PR のレビュー（design-pr-review）は後ろに --follow-base と差し込み findings を足して打ち、起動は結果の outputs.reviewed（レビューした repo・pr・head・base）を返す。返さない起動はそのステップが approval_stale で止まるので、起動を ndf cross-review run の --follow-base の結果を返す形にする", "list": true},
+    "design_pr": {"summary": "設計 PR の番号。PR の作成か既存の PR の確認で決まった番号を、ndf progress が工程の入力 design_pr から入れる。設計 PR のレビュー（design-pr-review）の既定の起動と、省いた base（PR の今のマージ先）だけが読み、無ければプランを組まずに止まる。単発のプランは --set design_pr=<番号> で渡す", "default": ""},
+    "findings": {"summary": "設計 PR のレビュー（design-pr-review）のレビューの起動の後ろに足す、足すべき内容を渡す引数の並び。ndf progress の工程から組むプランでは --findings と、工程が保存先に書くファイルを入れる。単発のプランは省けば渡さない", "list": true, "default": []},
     "rebuild": {"summary": "文書の組み直しの起動の引数の並び。後ろに --out と結果のファイルを足して打ち、内容を足さずに見つけた「足すべき内容」をそのファイルの結果 JSON の items に残す。工程から組むときに設定（workflow.launch.rebuild）が無ければ、ndf document-rebuild run を組む（起点は base、リモートは remote、選ぶ文書の種類は工程とモードから決める）", "list": true},
     "behavior": {"summary": "振る舞いの確認の起動の引数の並び", "list": true},
     "gate": {"summary": "承認ゲートの資料を作って人の回答を待つ起動の引数の並び（承認ゲートの結果 JSON を返す）。既定は工程の外でテンプレートを使うときの値で、ndf progress の工程から呼ぶプランでは承認を工程の承認ゲートが決めるため、待たずに通す起動を入れる", "list": true, "default": ["ndf", "ci", "ask", "--branch", "{{branch}}", "--presented-out", "{state_dir}/presented-merge-gate.json"]},
-    "production_gate": {"summary": "ndf ci merge --production-gate。マージ先が自動反映の本番チャネルで承認の証跡が無いときの終え方（stop は承認待ちで止まる、defer はマージせずに ok で先へ進む、stale は approval_stale で止まる）。既定は単発のプランの stop。ndf progress の工程から組むプランでは、Pull Request・ドキュメントレビュー・確定仕様化は defer、設計 PR のマージとデプロイは stale にする（#4409）", "default": "stop"},
+    "production_gate": {"summary": "ndf ci merge --production-gate。マージ先が自動反映の本番チャネルで承認の証跡が無いときの終え方（stop は承認待ちで止まる、defer はマージせずに ok で先へ進む、stale は approval_stale で止まる）。既定は単発のプランの stop。ndf progress の工程から組むプランでは、Pull Request・ドキュメントレビュー・確定仕様化は defer、設計 PR のマージ（design-merge・design-merge-approved）とデプロイは stale にする（#4409）", "default": "stop"},
     "pr": {"summary": "デプロイの工程の入力の PR の番号（スプリントの PR）。テンプレート release の最初のステップがマージする"},
-    "approved_head": {"summary": "リリース承認ゲートで承認した PR の HEAD。ndf progress がリリース承認ゲートの回答の事象から入れる（旧版の回答なら空で、マージは approval_stale で止まる）"},
-    "approved_base": {"summary": "リリース承認ゲートで承認したマージ先。approved_head と同じ所から入れる"}
+    "approved_head": {"summary": "承認ゲートで承認した PR の HEAD。ndf progress が同じ工程の承認ゲートの回答の事象から入れる（設計 PR のマージは承認の記録の値。旧版の回答や記録の無い回答なら空で、マージは止まる）"},
+    "approved_repo": {"summary": "承認した PR の <所有者>/<リポジトリ>。approved_head と同じ所から入れる"},
+    "approved_pr": {"summary": "承認した PR の番号。approved_head と同じ所から入れる"},
+    "reviewed_repo": {"summary": "レビューした PR の <所有者>/<リポジトリ>。ndf progress が工程の入力 reviewed から入れる"},
+    "reviewed_pr": {"summary": "レビューした PR の番号。reviewed_repo と同じ所から入れる"},
+    "reviewed_head": {"summary": "レビューした HEAD。reviewed_repo と同じ所から入れる"},
+    "approved_base": {"summary": "承認ゲートで承認したマージ先。approved_head と同じ所から入れる"}
   }
 }

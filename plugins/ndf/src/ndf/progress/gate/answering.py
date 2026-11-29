@@ -11,17 +11,18 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters.git import Git
-from ndf.adapters.github import GitHub, client
+from ndf.adapters.github import GitHub, client, same_repo
 from ndf.contracts import result
 from ndf.core import actors, approval_words, merge_approval
-from ndf.progress import approval_decide, command, invoke, lane, model, plan, reopening, run, stages, store
+from ndf.progress import approval_decide, command, folding, invoke, lane, model, plan, reopening, run, stages, store
 from ndf.progress.gate import requests
+from ndf.progress.gate import design
 from ndf.progress.gate.asking import (
     ORGANIZER_ANSWERS,
     DESIGN_GATE,
@@ -72,20 +73,37 @@ def no_observe(q: Question, *, material: bool = True, config: bool = False) -> T
     return Target()
 
 
-def shared_hub(cwd: Path, hub: Optional[Callable[[], GitHub]] = None) -> Callable[[], GitHub]:
-    """初めに使うときに GitHub を 1 つだけ作り、以後は同じものを返す口。`hub` があればそれで、無ければ `cwd` のリポジトリで作る。
+class SharedHub:
+    """リポジトリごとの GitHub を初めに使うときに 1 つだけ作り、以後は同じものを返す口。
 
     今の対象を読む口と証跡を書く口が同じ口を共有すると、設定の読み取り（`branch_file`）が同じ要求で読んだ token の利用者の
-    login を証跡の書き込みが使い、login の読み取りを増やさない。
+    login を証跡の書き込みが使い、login の読み取りを増やさない。`repo`（`<所有者>/<リポジトリ>`。大文字小文字は区別しない）を
+    渡せば `cwd` のリモートを解決せずにそのリポジトリの GitHub を返し、省けば作業場所のリポジトリの GitHub を返す。
+    `factory` があれば、作業場所の GitHub はそれで作り、接続も別のリポジトリと共有する。
     """
-    made: list[GitHub] = []
 
-    def get() -> GitHub:
-        if not made:
-            made.append(hub() if hub is not None else GitHub(Git(cwd).remote_repo(), client()))
-        return made[0]
+    def __init__(self, cwd: Path, factory: Optional[Callable[[], GitHub]] = None) -> None:
+        self._cwd, self._factory = cwd, factory
+        self._default: Optional[GitHub] = None
+        self._made: list[GitHub] = []
 
-    return get
+    def __call__(self, repo: Optional[str] = None) -> GitHub:
+        if repo is None:
+            if self._default is None:
+                self._default = self._factory() if self._factory is not None else self(Git(self._cwd).remote_repo())
+            return self._default
+        base = self() if self._factory is not None else None
+        for held in self._made if base is None else [base, *self._made]:
+            if same_repo(held.repo, repo):
+                return held
+        shared = base if base is not None else next(iter(self._made), None)
+        self._made.append(GitHub(repo, shared.api if shared is not None else client()))
+        return self._made[-1]
+
+
+def shared_hub(cwd: Path, hub: Optional[Callable[[], GitHub]] = None) -> SharedHub:
+    """`hub` が `SharedHub` ならそのまま返し、ほかは作業場所の GitHub を `hub`（無ければ `cwd` のリポジトリ）で作る口を返す。"""
+    return hub if isinstance(hub, SharedHub) else SharedHub(cwd, hub)
 
 
 def github_observe(cwd: Path, root: Path, hub: Optional[Callable[[], GitHub]] = None, reader: Optional[TargetReader] = None) -> Observe:
@@ -133,7 +151,7 @@ def github_post(cwd: Path, hub: Optional[Callable[[], GitHub]] = None) -> Post:
     get_hub = shared_hub(cwd, hub)
 
     def post(row: merge_approval.MergeRow, *, resend: bool = False) -> bool:
-        made = get_hub()
+        made = get_hub(row.target.repo)
         try:
             return merge_approval.write_merge_row(made, row, made.viewer(), latest_only=not resend)
         except merge_approval.TrailError as exc:
@@ -203,7 +221,7 @@ class _Effects:
     fail: bool = False
 
 
-def _effects(v: run.View, q: Question, value: str) -> _Effects:
+def _answer_effects(v: run.View, q: Question, value: str) -> _Effects:
     """手で終えた回答待ちの承認は次の `next` が読み、自動の流れの回答待ちは今のまま扱う。終えた工程と手で終えた回答待ちへの
     承認でない回答は開き直す（#4520 の決定 4）。"""
     held = run.step_progress(v, q.stage).held_finish is not None
@@ -213,6 +231,14 @@ def _effects(v: run.View, q: Question, value: str) -> _Effects:
     row = v.rows.get(q.stage)
     reopen = value in REJECTING and (held or (row is not None and row.state == run.FINISHED))
     return _Effects(True, reopen, reopen and value == run.REJECTED)
+
+
+class _Outdated(Exception):
+    """待っている質問の承認の記録が今の PR に当てられない（回答を書かず、工程の先頭へ戻す）。"""
+
+    def __init__(self, q: Question, why: str) -> None:
+        super().__init__(why)
+        self.q, self.why = q, why
 
 
 def _refusal(v: run.View, a: Answer, observe: Observe, root: Optional[Path] = None) -> tuple[Question, Target]:
@@ -229,6 +255,9 @@ def _refusal(v: run.View, a: Answer, observe: Observe, root: Optional[Path] = No
     if a.drop:
         _kept(v, a.drop)
     now = observe(q)
+    why = design.outdated(v, q, now)
+    if why is not None:
+        raise _Outdated(q, why)
     changed = now.differs(a.seen)
     if changed:
         raise model.Refused(
@@ -236,7 +265,7 @@ def _refusal(v: run.View, a: Answer, observe: Observe, root: Optional[Path] = No
             f"（待っていない工程は ndf progress question {v.machine_id} {q.stage} で質問を作り直す）"
         )
     # 対象の PR の記録が無い待ちの質問の PR は `--pr` で指定したものなので、待っていない質問と同じく成果物かを確かめる
-    if _effects(v, q, a.value).late or approval_decide.target_pr(v, v.snap.stage(q.stage), q.gate) is None:
+    if _answer_effects(v, q, a.value).late or approval_decide.target_pr(v, v.snap.stage(q.stage), q.gate) is None:
         check_stage_pr(v, v.snap.stage(q.stage), q.gate, q.pr, now)
     shown = read_presented(root, q) if root is not None else Target()
     if shown.binding() is None:
@@ -437,6 +466,8 @@ class _Checked:
     purpose: dict[str, Any]
     effects: _Effects
     planned: Optional[reopening.Reopen]
+    # 承認の記録を持つ工程の回答に添える値（`design.answer_extra`）
+    record: dict[str, Any] = field(default_factory=dict)
 
 
 def _check_answer(conn: Any, v: run.View, a: Answer, ports: _Ports, root: Path, text: Optional[str]) -> tuple[_Checked, Optional[str]]:
@@ -444,14 +475,16 @@ def _check_answer(conn: Any, v: run.View, a: Answer, ports: _Ports, root: Path, 
     q, seen = _refusal(v, a, ports.observe, root)
     # 以後の質問は照らした対象（提示した承認の対象）を持つ。リリースのリクエストと証跡の識別子を提示ごとに分ける
     q = replace(q, target=seen)
+    # 課題を外せない形の回答は、証跡を書く前に断る
+    record = design.answer_extra(v, q, a.value, a.drop)
     by = _trail_by(conn, q, a, seen)
-    effects = _effects(v, q, a.value)
+    effects = _answer_effects(v, q, a.value)
     purpose = _purpose(v, q, effects, ports.released)
     _check_presented_purpose(v, q, effects, purpose)
     # 追認とリリースせずに閉じる承認は、マージの事前の承認ではないので証跡を書かない（却下の証跡は書く）
     if purpose and a.value == run.APPROVED:
         by = None
-    return _Checked(q, a, seen, text, purpose, effects, _plan_reopen(v, q, a, text, effects)), by
+    return _Checked(q, a, seen, text, purpose, effects, _plan_reopen(v, q, a, text, effects), record), by
 
 
 def _plan_reopen(v: run.View, q: Question, a: Answer, text: Optional[str], effects: _Effects) -> Optional[reopening.Reopen]:
@@ -511,6 +544,7 @@ def _commit_answer(conn: Any, v: run.View, got: _Checked, last_seq: int) -> tupl
         **got.purpose,
         **({"late": True} if got.effects.late else {}),
         **({"reopened": got.planned.stages, "warnings": got.planned.warnings} if got.planned is not None else {}),
+        **got.record,
     }
     seqs = store.append_events(conn, v.machine_id, _drafts(v, got, extra), last_seq)
     if got.planned is not None:
@@ -566,7 +600,7 @@ def _needs_stopped_work(v: run.View, a: Answer, root: Path) -> bool:
     if a.value not in REJECTING:
         return False
     q = _matching_question(v, a.gate_id, root)
-    return q is not None and _effects(v, q, a.value).late
+    return q is not None and _answer_effects(v, q, a.value).late
 
 
 def answer(
@@ -593,7 +627,7 @@ def answer(
     待ちへの回答でない承認でない回答は、工程を流す作業が動いていれば断る。"""
     if not ACTORS.match(a.by):
         raise model.Refused(actors.invalid_message(a.by))
-    text = run.notes_text(a.value, a.notes)
+    text = folding.notes_text(a.value, a.notes)
     ports = _Ports(observe, post, outward.revoke, outward.released, outward.env)
     out = _answer_locked(st, machine_id, a, text, ports, stopped=False)
     if out is None:
@@ -618,6 +652,7 @@ def _answer_locked(
 ) -> Optional[dict[str, Any]]:
     """`answer` の排他の中。作業の排他が要るかは、回答の扱いを決めるのと同じ記録で決める。要るのに `stopped` が偽なら、
     何も書かず None を返す。"""
+    outdated: Optional[_Outdated] = None
     with ExitStack() as stack:
         # 作業の排他は、回答と開き直しの排他より先に取る
         if stopped:
@@ -633,20 +668,41 @@ def _answer_locked(
             elif not stopped and _needs_stopped_work(v, a, st.root):
                 return None
             else:
-                got, by, last, done = _begin_answer(conn, v, a, ports, st.root, text)
+                begun, outdated = _begin_or_reset(conn, v, a, ports, st.root, text)
+        if outdated is not None:
+            raise model.Refused(f"{outdated.why}。回答は書かず、{design.RESTARTED}")
         if held is not None:
             send()
             return replayed
+        got, by, last, done = begun
         if done is None:
-            # 投稿前の記録を確定してから投稿する（投稿の後に止まっても、DB から取り消す承認を指せる）
-            if by is not None:
-                _post_trail(got.q, a, got.seen, by, ports.post)
-            if got.planned is not None:
-                reopening.revoke_approvals(got.planned, ports.revoke)
-                _withdraw(st, v, got.planned, ports.env)
-            with store.transaction(st) as conn:
-                done = _commit_answer(conn, v, got, last)
+            done = _post_then_commit(st, v, got, by, last, ports)
     return _answer_result(v, got, done)
+
+
+def _begin_or_reset(conn: Any, v: run.View, a: Answer, ports: _Ports, root: Path, text: Optional[str]) -> tuple[Any, Optional[_Outdated]]:
+    """`_begin_answer` の結果と、承認の記録が今の PR に当てられないときの `_Outdated`（どちらかが None）。
+
+    当てられなければ工程の先頭へ戻す事象を書く。呼び手はトランザクションを閉じてから断る（中で投げると書いた分が戻る）。"""
+    try:
+        return _begin_answer(conn, v, a, ports, root, text), None
+    except _Outdated as exc:
+        store.append_events(conn, v.machine_id, design.reset(v, exc.q, exc.why), v.events[-1].seq)
+        return None, exc
+
+
+def _post_then_commit(
+    st: store.Store, v: run.View, got: _Checked, by: Optional[str], last: int, ports: _Ports
+) -> tuple[list[int], Optional[str]]:
+    """投稿前の記録を確定した回答の、証跡の投稿・承認の取り消し・リクエストの取り下げの後に回答を書く（投稿の後に止まっても、
+    DB から取り消す承認を指せる）。"""
+    if by is not None:
+        _post_trail(got.q, got.a, got.seen, by, ports.post)
+    if got.planned is not None:
+        reopening.revoke_approvals(got.planned, ports.revoke)
+        _withdraw(st, v, got.planned, ports.env)
+    with store.transaction(st) as conn:
+        return _commit_answer(conn, v, got, last)
 
 
 def _answer_result(v: run.View, got: _Checked, done: tuple[list[int], Optional[str]]) -> dict[str, Any]:

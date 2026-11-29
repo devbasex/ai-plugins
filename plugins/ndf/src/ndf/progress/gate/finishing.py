@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import os
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -388,7 +388,7 @@ def _judge_design(st: store.Store, v: run.View, read: _StageOutput, cwd: Path) -
         return _Judgement(True, warnings=(failed + str(exc),))
     made = invoke.stage_run(read.stage, step, inputs)
     made = replace(made, args={**made.args, "argv": [*made.args["argv"], "--expect-pr", str(pr)]})
-    made = run.kept_by_objection(v, read.stage, step, made)
+    made = approval_decide.kept_by_objection(v, read.stage, step, made)
     location = run.step_location(step.id, run.step_progress(v, read.stage.name))
     got = judge_invoker(made, cwd, work_root(st.root, v.machine_id) / read.stage.id / location, None)
     if got.status != result.OK:
@@ -604,13 +604,14 @@ def _with_existing_store(cwd: Path, handler: command.Command, a: argparse.Namesp
         return command.with_warnings(handler(a, cwd, st), after=st.warnings)
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], extra: Iterable[command.AddSubcommands] = ()) -> int:
     """サブコマンド `ndf progress` のうち工程を流さないもの。`COMMANDS` はここで受け、ほかは `command` へ渡す。
 
     next・wait・resync の引数（`run.add_driving`）は、下位の命令を選ばないとき（規約の生成の `main([])` とヘルプ）だけ足す。
-    `wait` の既定の秒は上限の設定を読んで決まるので、ほかのサブコマンドの起動では読まない。"""
+    `wait` の既定の秒は上限の設定を読んで決まるので、ほかのサブコマンドの起動では読まない。`extra` は上の層が持つ
+    サブコマンドを足す関数（`units_cli.add_parsers`。`command.parser` の `extra`）。"""
     if argv and argv[0] in COMMANDS:
         opened = _with_existing_store if argv[0] == "request-status" else command.with_store
         return command.run_main(command.parser(), lambda a, cwd: opened(cwd, COMMANDS[a.action], a), argv)
     listing = not argv or argv[0].startswith("-")
-    return command.main(argv, run.add_driving if listing else None)
+    return command.main(argv, run.add_driving if listing else None, extra)

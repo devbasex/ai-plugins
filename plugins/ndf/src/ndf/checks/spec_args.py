@@ -45,6 +45,8 @@ class Arg:
     remainder: bool = False
     # 繰り返すたびに値の配列を 1 つ足す（`action="append"` と複数の値の `nargs`。値は配列の配列）
     repeated: bool = False
+    # この引数を渡すときに一緒に要る引数の名前（action の属性 `ndf_requires`。argparse は引数の依存を表せない）
+    requires: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -182,6 +184,7 @@ def arg_of(action: argparse.Action) -> Arg | None:
         takes=_takes(action, word),
         remainder=positional and action.nargs == argparse.REMAINDER,
         repeated=array and _is_repeated(action),
+        requires=tuple(getattr(action, "ndf_requires", ())),
     )
 
 

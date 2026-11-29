@@ -62,7 +62,7 @@ def _workflow(strategy: Mapping[str, Any], target: Optional[str]) -> tuple[Optio
     return (workflow if isinstance(workflow, str) and workflow else None), None
 
 
-def _bodies(hub: GitHub, pull: Pull, comments: list[Authored], since: Optional[datetime]) -> list[str]:
+def _record_bodies(hub: GitHub, pull: Pull, comments: list[Authored], since: Optional[datetime]) -> list[str]:
     """PR の本文とコメントのうち、信用する書き手のリリース記録の本文（古い順）。
 
     開き直した工程（`since`）では、`since` より後に書いたコメントだけを数える。PR の本文は書いた時刻が分からないので数えない。"""
@@ -80,7 +80,7 @@ def _conclusion(hub: GitHub, pull: Pull, workflow: str, branch: Optional[str]) -
     None。"""
     if not (pull.merged and pull.merge_sha):
         return None
-    listed = hub.workflow_runs(workflow, branch=branch if branch is not None else pull.base_ref, head_sha=pull.merge_sha)
+    listed = hub.commit_workflow_runs(workflow, branch=branch if branch is not None else pull.base_ref, head_sha=pull.merge_sha)
     picked = delivery_decide.pick_run(listed)
     return ci.ended_with(dict(picked)) if picked is not None else None
 
@@ -97,7 +97,9 @@ class Wanted(NamedTuple):
     since: Optional[datetime] = None
 
 
-def confirm(hub: GitHub, wanted: Wanted, strategy: Mapping[str, Any], pull: Optional[ReadPull] = None) -> delivery_decide.Verdict:
+def verify_release_records(
+    hub: GitHub, wanted: Wanted, strategy: Mapping[str, Any], pull: Optional[ReadPull] = None
+) -> delivery_decide.Verdict:
     """記録の PR と CD の実行を読み、デプロイの工程を終えてよいかを返す。読めなければ `delivery_decide.Unreadable`。"""
     got = _judge_records(hub, wanted, strategy, pull)
     if got.ok or wanted.since is None:
@@ -109,7 +111,7 @@ def _judge_records(hub: GitHub, wanted: Wanted, strategy: Mapping[str, Any], pul
     read_pull = pull if pull is not None else hub.pull
     number = wanted.record_pr
     try:
-        bodies = _bodies(hub, read_pull(number), hub.comments(number), wanted.since)
+        bodies = _record_bodies(hub, read_pull(number), hub.comments(number), wanted.since)
         if wanted.no_release:
             return delivery_decide.judge_no_release(bodies, sprint_pr=wanted.sprint_pr)
         found = delivery_decide.pick_records(bodies, sprint_pr=wanted.sprint_pr, version=str(wanted.version))
@@ -166,7 +168,7 @@ def check(hub: Callable[[], GitHub], cwd: Path, context: Mapping[str, Any], aske
         raise delivery_decide.Unreadable("transient", f"本番ブランチの設定を読めない。打ち直す: {exc}") from None
     target = delivery.get("target") if isinstance(delivery, Mapping) else None
     wanted = Wanted(record_pr, sprint_pr, context.get(PRODUCT_VERSION), target, no_release, since)
-    return confirm(made, wanted, strategy, reader.pull)
+    return verify_release_records(made, wanted, strategy, reader.pull)
 
 
 def held_check(

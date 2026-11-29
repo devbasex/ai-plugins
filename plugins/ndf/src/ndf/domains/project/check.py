@@ -25,10 +25,11 @@ from ndf.contracts import facts
 from ndf.adapters import git
 from ndf.core import branch_strategy as bs
 from ndf.domains.project import analysis_record
+from ndf.domains.project.secret import redact
 from ndf.domains.records import files, jsonfile
 
-# 解析器のバージョン。測る項目・入力のパスの表を変えたら上げる（上がると check が古いと判定する。旧い project_lib と同じ値）
-ANALYZER = 4
+# 解析器のバージョン。測る項目・入力のパスの表を変えたら上げる（上がると check が古いと判定する）
+ANALYZER = 5
 SCHEMA = contracts.schema_path("ndf-settings/project")
 WORKFLOWS = ".github/workflows/*"
 # 根と 1 段下のファイル名で当てる表（依存の定義・テストの設定・コンテナ・デプロイ）。指示書は事実の表 instruction-files の根の名前
@@ -157,7 +158,8 @@ def load(main: Path) -> Optional[dict[str, Any]]:
     if decl is not None:
         errs = contracts.schema_errors(analysis_record.strip_legacy(decl)[0], SCHEMA)
         if errs:
-            raise jsonfile.JsonFileError(f"{files.relpath('project')} が形に合わない: {'; '.join(errs[:5])}")
+            # 誤りの文は値を写すので、秘密の形の誤りは伏せる（人の書いた issues など、取り除かない項目の値。#3780）
+            raise jsonfile.JsonFileError(f"{files.relpath('project')} が形に合わない: {'; '.join(redact(e) for e in errs[:5])}")
     return decl
 
 

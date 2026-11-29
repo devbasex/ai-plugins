@@ -34,6 +34,8 @@ from ndf.progress.gate import asking, finishing
 
 import scenes
 
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 ISSUE = 4409
 BRANCH = "sprint/s1"
 DESIGN_PR, SPRINT_PR = 7, 8

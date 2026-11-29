@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from typing import Any, NamedTuple, Optional
 
 from ndf.core import merge_approval
@@ -55,7 +56,7 @@ def merged_otherwise(seen: Any, head: Optional[str], base: Optional[str]) -> str
 StandingOf = Callable[[View, Optional[str], Optional[int], model.Event], Standing]
 
 
-def unreadable(v: View, gate: Optional[str], pr: Optional[int], answered: model.Event) -> Standing:
+def unreadable_standing(v: View, gate: Optional[str], pr: Optional[int], answered: model.Event) -> Standing:
     """対象を読む口を持たない呼び手の既定。承認を数えずに止める。"""
     raise model.Refused(f"承認の対象を読めないので、ステートマシン {v.machine_id} の承認を照らせない")
 
@@ -190,7 +191,7 @@ def saw_another_pr(v: View, stage: str, answer: Mapping[str, Any]) -> bool:
     return number is not None and number != held
 
 
-def _target_of(seen: Any, head: Any = None) -> Optional[merge_approval.MergeTarget]:
+def _answer_target_of(seen: Any, head: Any = None) -> Optional[merge_approval.MergeTarget]:
     """本番へ反映される承認の対象（事象の `seen` か判定の `target`）。そろっていなければ None（証跡を書かない承認）。"""
     if not isinstance(seen, Mapping) or seen.get("production") is not True:
         return None
@@ -221,7 +222,7 @@ def _trail(ev: model.Event) -> Optional[tuple[merge_approval.MergeTarget, str]]:
     p = event_payload(ev)
     if ev.draft.kind == ANSWERED:
         seen = p.get("seen")
-        target = _target_of(seen) if p.get("answer") == invoke.APPROVED and not closes_only(p) else None
+        target = _answer_target_of(seen) if p.get("answer") == invoke.APPROVED and not closes_only(p) else None
         if target is None:
             return None
         return target, trail_record_id(p)
@@ -232,7 +233,7 @@ def _trail(ev: model.Event) -> Optional[tuple[merge_approval.MergeTarget, str]]:
     held = outputs.get(model.MVV_KEY) if isinstance(outputs, Mapping) else None
     if not isinstance(held, Mapping) or held.get("skip") is not True:
         return None
-    target = _target_of(held.get("target"), held.get("head"))
+    target = _answer_target_of(held.get("target"), held.get("head"))
     # 記録の識別子は別のステートマシンの判定と同じになるので、証跡を書いたコメントの URL で指す
     url = judged_note_url(held)
     return (target, url) if target is not None and url else None
@@ -352,3 +353,10 @@ def differences(answer: Mapping[str, Any], now: Mapping[str, Any], *, gate: Opti
     ]
     contents = content_differences({**now, model.MATERIAL_KEY: None}, seen)
     return [*unbound, *binding_differences(now, seen), *contents]
+
+
+def kept_by_objection(v: View, s: stages.StageDef, step: stages.StepDef, run: invoke.StageRun) -> invoke.StageRun:
+    """承認でない回答が残る設計の MVV 判定は `--no-skip` で打つ（`objection_bars_skip`）。"""
+    if not objection_bars_skip(lambda: v.stage_events(s.name), step.id):
+        return run
+    return replace(run, args={**run.args, "argv": [*run.args["argv"], "--no-skip"]})

@@ -24,6 +24,8 @@ from ndf.core import route
 from ndf.progress import command, definition, gate, invoke, issue_values, model, records, run, stages, store
 from ndf.progress.gate import finishing
 
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 ISSUE = 3092
 
 
@@ -421,6 +423,25 @@ def test_retry_after_a_stage_output_that_breaks_the_contract_runs_the_steps_agai
     # 終わった回のバックアップの結果を受け取らないよう、行の打ち直しの回数を渡し、プランは同じ保存先で新しい回を流す
     first = [c for c in env.fake.calls[:before] if c.step == "worktree"][-1]
     assert first.work_dir == again[0].work_dir and (first.retries, again[0].retries) == (0, 1)
+    assert _labels(st, tid)["作業場所の用意"] == "finished"
+
+
+def test_retry_keeps_the_steps_when_the_saved_output_passes_the_current_contract(repo, st, env, capsys, monkeypatch):
+    # 切り戻し先のバージョンが拒んだ出力は、戻したバージョンの retry → next がステップを流し直さずに受け取る
+    tid = _new(capsys)
+    with monkeypatch.context() as older:
+        real = definition.check_stage_output
+        older.setattr(
+            definition,
+            "check_stage_output",
+            lambda stage, obj: (["知らないキー"], []) if stage.name == "作業場所の用意" else real(stage, obj),
+        )
+        assert lanes.turn(st, tid, repo, env.env)["cause"]["kind"] == "bad_report"
+        assert _labels(st, tid)["作業場所の用意"] == "failed"
+    before = len(env.fake.calls)
+    _main(capsys, finishing.main, "retry", tid, "作業場所の用意", "--reason", "戻した")
+    assert lanes.turn(st, tid, repo, env.env)["status"] == "gate"
+    assert "worktree" not in [c.step for c in env.fake.calls[before:]]
     assert _labels(st, tid)["作業場所の用意"] == "finished"
 
 
