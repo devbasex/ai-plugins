@@ -718,6 +718,52 @@ def test_4575_a_used_up_continuing_launch_whose_seat_is_fixed_waits_for_the_requ
     assert (empty.reopen, empty.working, empty.action, empty.need_cap) == (("w-b",), (), machine.RAISE_CAP, 2)
 
 
+def test_4575_a_final_continuing_failure_is_not_told_to_be_retried_by_closing_the_request():
+    """実行中の計画で、b の続きの起動が打ち直しても起動できない失敗で止まれば、リクエストを閉じても打ち直されないので、`reopen` に
+    入れず、閉じる案内もせず、原因を除いて再開を指示する手順を書く。"""
+    own = machine.PlanLanes(
+        "plan:own", (("w-a", True), ("w-b", True)), seats=(("w-b", "lane-b:r2"),), plan="p6", spent=("w-b",), final=("w-b",)
+    )
+    parts = _split(own, {"w-b": {**_seat("w-b", "lane-b:r2"), "running": True}}, "w-a", 1)
+    got = machine.own_only_detail(parts, 1, 1)
+    assert (parts.final, parts.reopen, parts.working, parts.action) == (("w-b",), (), (), machine.RECOVER)
+    assert "リクエストを閉じて続きの起動を打ち直させる" not in got
+    assert "打ち直しても同じになる失敗で止まったレーンの原因を除いて再開を指示する必要がある。" in got
+    assert got.endswith(
+        "。続きの起動が打ち直しても同じになる失敗で止まったレーン w-b は、リクエストを閉じても打ち直されない。リクエストの理由を読んで"
+        "原因を除き、ラッパーが動いていれば `ndf relay stop <名前>` で止めてから `ndf lanes start <計画のファイル>` で再開を指示すると、"
+        "耐久ワークフローが前の起動の記録を忘れて起動し直す）"
+    )
+
+
+def test_4575_closing_the_request_of_a_seatless_used_up_lane_is_not_offered_to_free_the_cap():
+    """上限 2 で a が待ち、b は席が残るが続きの起動が予定されず、c は席が無く続きの起動を使い切ったとき、c のリクエストを閉じても
+    c の打ち直しは a と起動を塞ぎ合うので、稼働中の数を減らす操作の選択肢にはリクエストを閉じることを含めず、b の再開を含める。"""
+    own = machine.PlanLanes(
+        "plan:own", (("w-a", True), ("w-b", True), ("w-c", True)), seats=(("w-b", "lane-b:r1"),), plan="p6", spent=("w-c",)
+    )
+    parts = _split(own, {"w-b": _seat("w-b", "lane-b:r1")}, "w-a", 2)
+    got = machine.own_only_detail(parts, 2, 2)
+    assert (parts.idle, parts.reopen, parts.seated_reopen, parts.action) == (("w-b",), ("w-c",), (), machine.RECOVER)
+    assert "席が残るレーンを再開する必要がある。" in got and "リクエストを閉じて続きの起動を打ち直させる" not in got
+
+
+def test_4575_a_lane_with_another_seat_is_named_with_its_lane_in_the_plan():
+    """登録簿に別の席が残るレーンは、ラッパーの名前に計画上のレーンの名前を添えて載せる（`ndf lanes status` の行を探せるように）。"""
+    own = machine.PlanLanes(
+        "plan:own",
+        (("w-a", True), ("w-b", True)),
+        seats=(("w-b", "lane-b:r2"),),
+        plan="p6",
+        due=("w-b",),
+        names=(("w-a", "a"), ("w-b", "b")),
+    )
+    parts = _split(own, {"w-b": _seat("w-b", "lane-b:r1")}, "w-a", 1)
+    assert "上限を変えても起動できず登録の食い違いを確かめる必要があるレーン: w-b（計画のレーン b）。" in machine.own_only_detail(
+        parts, 1, 1
+    )
+
+
 def test_4575_a_stalled_wrapper_whose_seat_remains_and_whose_launch_is_scheduled_is_waited_for():
     """上限 1 で a が待ち、b のラッパーが停止状態でも、席が残り続きの起動が予定されていれば、ハブは席を確かめるときにラッパーの稼働を
     見ずに置き換えるので、復旧を求めず待てばよい。"""

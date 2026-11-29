@@ -801,7 +801,9 @@ def lane_launch(monkeypatch, tmp_path):
     monkeypatch.setattr(run, "_conn", conn)
     monkeypatch.setattr(run, "first_input", lambda c, pid, act: "入力")
     monkeypatch.setattr(run.lane, "read_view", lambda c, pid: (_View(), {}))
-    monkeypatch.setattr(run.machine, "lanes_of", lambda view, rows, due=(), spent=(): run.machine.PlanLanes("plan:own", (("w-b", True),)))
+    monkeypatch.setattr(
+        run.machine, "lanes_of", lambda view, rows, due=(), spent=(), final=(): run.machine.PlanLanes("plan:own", (("w-b", True),))
+    )
     monkeypatch.setattr(launch, "installed_entry", chosen)
     monkeypatch.setattr(launch, "replace", replace)
     monkeypatch.setattr(launch, "wrappers", lambda run=None, activity=False: {})
@@ -899,6 +901,27 @@ def test_4575_a_failed_goal_relaunch_is_kept_as_used_up_though_it_is_no_longer_a
     state = RunState(snapshot=snap, failed=("goal:s2",))
     (act,) = run_decide._candidates(state, pol)
     assert act == Launch("a", "r1", resume="s1", seq=1) and (act.due, act.spent) == (("a",), ("b",))
+
+
+def test_4575_a_past_goal_failure_does_not_override_a_scheduled_answer_launch():
+    """前に `/goal` の入れ直しに失敗した b のスプリントに回答が載れば、回答の後の next が予定に入るので、b を使い切ったレーンに載せない。"""
+    pol = Policy(poll=5, attempts=1)
+    snap = run_decide.Snapshot.of(
+        _snap(running=[("a", "r1", "s1"), ("b", "r1", "s2")], answered=[("a", "r1", "s1", 1), ("b", "r1", "s2", 1)])
+    )
+    state = RunState(snapshot=snap, failed=("goal:s2",))
+    act = run_decide._candidates(state, pol)[0]
+    assert act == Launch("a", "r1", resume="s1", seq=1) and (act.due, act.spent, act.final) == (("a", "b"), (), ())
+
+
+def test_4575_a_final_continuing_failure_is_handed_over_apart_from_a_retryable_one():
+    """実行中の計画で、b の回答の後の起動が打ち直しても起動できない失敗で止まれば、使い切ったレーンに加えて、リクエストを閉じても
+    打ち直されないレーンとしても起動の許可へ渡す。"""
+    pol = Policy(poll=5, attempts=1)
+    snap = run_decide.Snapshot.of(_snap(answered=[("a", "r1", "s1", 1), ("b", "r1", "s2", 1), ("c", "r1", "s3", 1)]))
+    state = RunState(snapshot=snap, failed=("next:s2:1", "next:s3:1"), final=("next:s2:1",))
+    act = run_decide._candidates(state, pol)[0]
+    assert (act.spent, act.final) == (("b", "c"), ("b",))
 
 
 def test_4575_the_candidates_build_the_eligible_launches_once_for_the_schedule_too(monkeypatch):

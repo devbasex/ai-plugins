@@ -95,8 +95,9 @@ class Launch:
     上限の待ちの内訳を書くときに、起動を決める側と同じ規則で「続きの起動が予定されている」レーンを見分けるために渡す（#4575 の決定 6）。
     `spent` は、続きの起動が打ち直しの回数を使い切ったか打ち直しても起動できない失敗になったレーンの名前（`exhausted`）で、続きの
     入力がまだ届いていない。中止した計画では、この耐久ワークフローの間は中止を打ち直さない。上限の待ちの内訳で、中止を打ち直さない
-    レーンと、登録簿に別の席が残るレーンを見分けるために渡す。
-    どちらも手の同一性（比較とキー）には含めない。"""
+    レーンと、登録簿に別の席が残るレーンを見分けるために渡す。`final` は `spent` のうち、打ち直しても起動できない失敗（`RunState.final`）で
+    止まったレーンの名前で、リクエストを閉じても打ち直されない。上限の待ちの理由で、閉じる案内と再開の指示の案内を分けるために渡す。
+    どれも手の同一性（比較とキー）には含めない。"""
 
     lane: str
     row: str
@@ -107,6 +108,7 @@ class Launch:
     goal: Optional[str] = None
     due: tuple[str, ...] = field(default=(), compare=False)
     spent: tuple[str, ...] = field(default=(), compare=False)
+    final: tuple[str, ...] = field(default=(), compare=False)
 
     @property
     def key(self) -> str:
@@ -362,7 +364,14 @@ def continuing(state: RunState, eligible: Sequence[Launch]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(a.lane for a in eligible if a.continues and a.key not in failed))
 
 
-def exhausted(state: RunState, eligible: Sequence[Launch]) -> tuple[str, ...]:
+class Exhausted(NamedTuple):
+    """続きの起動を使い切ったレーン（`lanes`）と、そのうち打ち直しても起動できない失敗で止まったレーン（`final`）。どちらも計画の並びの順。"""
+
+    lanes: tuple[str, ...]
+    final: tuple[str, ...]
+
+
+def exhausted(state: RunState, eligible: Sequence[Launch]) -> Exhausted:
     """続きの起動（中止・回答の後の next・/goal の入れ直し）が `failed` に入ったレーンの名前（計画の並びの順）。`continuing` が予定から
     外したレーンで、続きの入力がまだ届いていない。中止した計画ではリクエストを書かないので、この耐久ワークフローの間は打ち直されず、
     `cancel_failed` で終えた後に `ndf lanes run` を打ち直すと試し直す。実行中か区切りで止めた計画では「起動に失敗した」のリクエストを
@@ -371,13 +380,23 @@ def exhausted(state: RunState, eligible: Sequence[Launch]) -> tuple[str, ...]:
 
     失敗した `/goal` の入れ直しは、`_eligible` が打てる回数で除き、次の読み直しでは生死の判定も再起動の候補に載せないので、`eligible`
     には現れない。そのため、失敗した `/goal` のキー（`goal:<スプリントの ID>`）を写しの実行中の作業のスプリントの ID と照らし、
-    そのレーンも返す。中止した計画では `/goal` を入れ直さず、中止の起動が続きを受け持つので照らさない。"""
-    failed = set(state.failed)
-    lanes = [a.lane for a in eligible if a.continues and a.key in failed]
+    そのレーンも返す。中止した計画では `/goal` を入れ直さず、中止の起動が続きを受け持つので照らさない。
+
+    いま続きの起動が予定されたレーン（`continuing` が返すレーン）は返さない。たとえば前に `/goal` の入れ直しに失敗したスプリントに
+    回答が載ると、回答の後の next が予定に入る。過去の失敗でそのレーンを使い切ったと数えると、上限の待ちの内訳が自動で進む起動を
+    「リクエストを閉じるまで打ち直されない」と案内してしまうためである。
+
+    `final` には、使い切った起動のキーが打ち直しても起動できない失敗（`RunState.final`）のレーンを入れる。`_reopen_closed` はその
+    キーを候補に戻さないので、リクエストを閉じる案内と分けるためである。"""
+    failed, final = set(state.failed), set(state.final)
+    scheduled = {a.lane for a in eligible if a.continues and a.key not in failed}
+    keys = [(a.lane, a.key) for a in eligible if a.continues and a.key in failed]
     snap = state.snapshot
     if snap is not None and snap.state != CANCELLED:
-        lanes += [lane for lane, _row, sid in snap.running if f"{GOAL_PREFIX}{sid}" in failed]
-    return tuple(dict.fromkeys(lanes))
+        keys += [(lane, f"{GOAL_PREFIX}{sid}") for lane, _row, sid in snap.running if f"{GOAL_PREFIX}{sid}" in failed]
+    gave_up = [(lane, key) for lane, key in keys if lane not in scheduled]
+    lanes = tuple(dict.fromkeys(lane for lane, _key in gave_up))
+    return Exhausted(lanes, tuple(dict.fromkeys(lane for lane, key in gave_up if key in final)))
 
 
 def _candidates(state: RunState, policy: Policy) -> list[Launch]:
@@ -387,7 +406,7 @@ def _candidates(state: RunState, policy: Policy) -> list[Launch]:
     skip = _skip(state)
     eligible = _eligible(state, policy)
     due, spent = continuing(state, eligible), exhausted(state, eligible)
-    return [replace(a, due=due, spent=spent) for a in eligible if a.key not in skip]
+    return [replace(a, due=due, spent=spent.lanes, final=spent.final) for a in eligible if a.key not in skip]
 
 
 def _finish(state: RunState, outcome: str) -> loop.Next[Act, RunState]:
