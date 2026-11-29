@@ -200,6 +200,45 @@ def test_pr_4854_body_reach_comes_from_the_release_commit_setting(tmp_path: Path
     assert "新しい配布先" in body
 
 
+def _new_delivery() -> dict:
+    changed = _plugin_on_develop()
+    changed["release"]["deliveries"] = [
+        {"target": "新しい配布先", "kind": "manual", "trigger": "手で反映する", "channel": "production", "versioned": False}
+    ]
+    return changed
+
+
+def test_pr_4854_collect_ignores_uncommitted_setting(tmp_path: Path) -> None:
+    """PR 4854 の r1-1: 作業場所の未コミットの設定でなく、資料に記すコミットの設定から届け先を組む。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    write_json(work / ".ndf" / "project.json", {"version": 1, "branch_strategy": _new_delivery()})
+    facts = assemble.collect(work, _hub(), _target("production", "patch"), STRATEGY)
+    assert "新しい配布先" not in [d.target for d in facts.deliveries]
+
+
+def test_pr_4854_broken_setting_from_a_step_stops_before_push(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 4854 の r1-3: 手順が書いた設定が検査に落ちれば、リモートへ送らず PR も作らない（打ち直せる）。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    step = decl_mod.Step("deliveries", "production", ("unused",), (".ndf/project.json",))
+    monkeypatch.setattr(assemble.decl_mod, "load", lambda _root: decl_mod.NdfSettings(steps=(step,)))
+    monkeypatch.setattr(assemble.decl_mod, "run_step", lambda root, _step, _version: write_json(root / ".ndf" / "project.json", None))
+    hub = _hub()
+    with pytest.raises(assemble.branch_strategy.StrategyError):
+        assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
+    assert not [r for r in hub.requests if r[0] == "POST"]
+    assert git_sandbox.sh(work, "ls-remote", "--heads", "origin", "release/v1.2.4").strip() == ""
+
+
+def test_pr_4854_unchanged_setting_is_read_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 4854 の r1-7: 版上げのコミットが設定を変えなければ、設定を読み直さない。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    calls: list[str] = []
+    held = assemble.branch_strategy.load_at_commit
+    monkeypatch.setattr(assemble.branch_strategy, "load_at_commit", lambda g, c: calls.append(c) or held(g, c))
+    assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+    assert len(calls) == 1
+
+
 def test_collect_dev_channel_plans_dev_version(tmp_path: Path) -> None:
     """現状固定（collect）: 開発版のチャネルは接尾辞の付いた次のバージョンを計画する。"""
     work = _origin_with_change(tmp_path, test_only=False)

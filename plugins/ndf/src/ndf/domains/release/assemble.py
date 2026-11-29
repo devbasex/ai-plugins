@@ -9,8 +9,8 @@
    単位と次のバージョンを決める。上げるものが無ければ何もせずに `not_applicable`
 4. 範囲の終点から書式の名前のリリースブランチを作り、保存先のアダプターでバージョンを書き、本番のバージョンなら CHANGELOG に
    見出しの書式でセクションを足し、設定の手順（トークン消費の記録など）を流す
-5. 1 つのコミットにしてリモートへ送り、リリースの PR（本番は本番ブランチ宛て、開発版はベースブランチ宛て）を作り、承認資料を
-   PR の本文に書く
+5. 1 つのコミットにし、そのコミットから資料を組めると確かめてからリモートへ送り、リリースの PR（本番は本番ブランチ宛て、
+   開発版はベースブランチ宛て）を作り、承認資料を PR の本文に書く
 
 バージョンアップの PR を作らないリリース方式（`production_pr`・版数を持たない `merge_base_branch`）では組み立てず `NoReleasePr`。
 ブランチの名前のバージョンは、バージョンを上げる単位のうち `--plugin` で渡したもの（省けば単位の順の先頭）のバージョンである。
@@ -21,7 +21,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -32,7 +31,7 @@ from typing import NamedTuple, Optional
 from ndf.adapters import git as git_mod
 from ndf.adapters.github import PER_PAGE, GitHub, text_of
 from ndf.adapters.publish import Publisher
-from ndf.core import branch_strategy
+from ndf.core import branch_strategy, branch_strategy_legacy
 from ndf.core.branch_strategy import Strategy
 from ndf.domains.release import (
     changelog_decide,
@@ -239,10 +238,11 @@ def _outside(changed: Sequence[str], allowed: Sequence[str]) -> list[str]:
     return [c for c in changed if not any(c == a or c.startswith(f"{a.rstrip('/')}/") for a in allowed)]
 
 
-def _commit_and_push(repo_git: git_mod.Git, remote: str, branch: str, message: str, allowed: Sequence[str]) -> str:
-    """1 つのコミットにしてリモートへ送る。書き換えたファイルが無ければ空のコミットにする（保存先 `tag` で CHANGELOG の無いとき）。
+def _commit(repo_git: git_mod.Git, message: str, allowed: Sequence[str]) -> str:
+    """1 つのコミットにする（送らない）。書き換えたファイルが無ければ空のコミットにする（保存先 `tag` で CHANGELOG の無いとき）。
 
-    書き換えてよいパスの外が変わっていれば、コミットせずに `AssembleError`（設定の手順が申告せずに書いたファイルを送らない）。"""
+    書き換えてよいパスの外が変わっていれば、コミットせずに `AssembleError`（設定の手順が申告せずに書いたファイルを送らない）。
+    送るのは、そのコミットから資料を組めると確かめた後（`assemble`。検査に落ちてリモートにブランチだけを残さない）。"""
     stray = _outside(repo_git.status_paths(), allowed)
     if stray:
         raise AssembleError(
@@ -251,7 +251,6 @@ def _commit_and_push(repo_git: git_mod.Git, remote: str, branch: str, message: s
         )
     repo_git.run("add", "--all")
     repo_git.run("commit", "--quiet", "--allow-empty", "-m", message)
-    repo_git.run("push", "--quiet", "--", remote, f"HEAD:refs/heads/{branch}")
     return repo_git.rev_parse("HEAD")
 
 
@@ -326,29 +325,19 @@ def _deliveries(section: Mapping) -> list:
     return release["deliveries"] if "deliveries" in release else []
 
 
-def _head_section(root: Path, repo_git: git_mod.Git, ref: Optional[str]) -> Mapping:
-    """リリースの PR の HEAD の設定（`.ndf/project.json` のセクション）。届き方と届け先の行をこの設定から組む。
+def _head_section(repo_git: git_mod.Git, commit: str) -> Mapping:
+    """資料に記すコミット `commit` の設定（`.ndf/project.json` のセクション）。届き方と届け先の行をこの設定から組む。
 
-    `ref` が無ければ、作業場所（HEAD が PR の HEAD）のファイルを読み、git を起動しない。作業場所が PR の HEAD に無い
-    `production_pr` の `collect` だけ、`git show <ref>:.ndf/project.json` を 1 回打つ。読むのは届き方と届け先に要る
-    `.ndf/project.json` だけで、旧い設定のファイルの検査はメインディレクトリの設定を読んだ呼び手が済ませている
-    （PR 4854 の r3-2）。"""
-    if ref is None:
-        path = root / branch_strategy.PROJECT
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            raise AssembleError(f"`{branch_strategy.PROJECT}` を読めない（{exc}）") from None
-    else:
-        done = repo_git.attempt("show", f"{ref}:{branch_strategy.PROJECT}")
-        if done.returncode != 0:
-            raise AssembleError(f"{ref} の `{branch_strategy.PROJECT}` を読めない: {done.stderr.strip()}")
-        text = done.stdout
-    try:
-        project = json.loads(text)
-    except ValueError as exc:
-        raise AssembleError(f"{ref or '作業場所'} の `{branch_strategy.PROJECT}` を JSON として読めない（{exc}）") from None
-    return branch_strategy.of_project(project).section
+    作業場所のファイルは未コミットの変更を含みうるので読まず、コミットの中身を git を 1 回だけ起動して読む（PR 4854 の r4 の
+    r1-1）。旧い設定のキー・トップレベルの形・スキーマは、メインディレクトリでなくそのコミットの設定で検査する（r1-4・r1-5）。
+    検査に落ちれば `branch_strategy.StrategyError`（CLI は `precondition` で返す）。"""
+    return branch_strategy.load_at_commit(repo_git, commit).section
+
+
+def _touches_setting(paths: Sequence[str]) -> bool:
+    """変わったパスに、設定のファイル（`.ndf/` の `project.json` ほか旧い設定のファイル）が入るか。"""
+    names = {f"{branch_strategy.DECL_DIR}/{name}" for name in branch_strategy_legacy.FILES.values()}
+    return any(p in names for p in paths)
 
 
 def _reach(section: Mapping, target: Target) -> tuple[forms_decide.ApprovalFacts, tuple[forms_decide.Delivery, ...]]:
@@ -365,10 +354,10 @@ def _facts(root: Path, hub: GitHub, target: Target, setting: _Setting, until: st
     届き方と届け先の行は、メインディレクトリの設定でなく範囲の終点 `until` の設定から組む。`until` はリリースの PR の HEAD
     （`production_pr` では本番の PR の HEAD、ほかはリリースのコミットを載せる元）で、承認の質問も同じ PR の HEAD の設定から
     組む（`reading.pull_release_facts`）。メインディレクトリの設定で組むと、配布先を変える PR では資料に変更前の配布先が、
-    質問に変更後の配布先が載る（PR 4854 の r2-1）。`production_pr` のほかは作業場所の HEAD が `until` なので、作業場所の
-    ファイルを読む。`assemble` は版上げのコミットの後に、そのコミットの設定から組み直す（r3-1）。"""
+    質問に変更後の配布先が載る（PR 4854 の r2-1）。どの方式でも `until` のコミットの中身を読み、作業場所の未コミットの
+    変更は使わない。`assemble` は版上げのコミットが設定を変えたときだけ、そのコミットの設定から組み直す（r3-1）。"""
     repo_git = git_mod.Git(root)
-    approval, deliveries = _reach(_head_section(root, repo_git, until if setting.kind == SpanKind.PR else None), target)
+    approval, deliveries = _reach(_head_section(repo_git, until), target)
     decl = decl_mod.load(root)
     published = gather.RemoteTags(repo_git, target.remote)  # 起点・出し済みのバージョン・タグの今のバージョンで 1 回だけ読む
     store = store_mod.only_published(store_mod.load(root, setting.strategy, hub.repo), published.names)
@@ -461,12 +450,16 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy, *, tod
     allowed = _write(root, decl_mod.load(root), read, setting.formats, today)
     title = included_decide.RELEASE_TITLE.format(unit=branch_unit.plugin, version=branch_unit.next)
     message = f"{title}\n\n{record_decide.included_trailer(p.number for p in facts.pulls)}\n{_unit_trailers(read)}"
-    head = _commit_and_push(repo_git, target.remote, branch, message, allowed)
+    head = _commit(repo_git, message, allowed)
     # 指示書と設定の変化には、組み立てのコミット（手順の writes を含む）で変えたものも足す（承認するコミットの最終差分に合わせる）
-    written = changes_decide.instruction_changes(repo_git.changed_files(facts.head, head))
-    # 届き方と届け先も、手順の writes が配布の設定を変えたときに備え、PR の HEAD（作業場所のコミット）の設定から組み直す（r3-1）
-    approval, deliveries = _reach(_head_section(root, repo_git, None), target)
-    instructions = tuple(sorted({*facts.instructions, *written}))
-    facts = facts._replace(head=head, instructions=instructions, approval=approval, deliveries=deliveries)
+    committed = repo_git.changed_files(facts.head, head)
+    written = changes_decide.instruction_changes(committed)
+    # 届き方と届け先は、手順の writes が設定を変えたときだけ、そのコミットの設定から組み直して検査する（r3-1）。変えなければ
+    # `_facts` が同じ中身の設定から組んだものを使い、読み直さない（r4 の r1-7）。検査は送る前に済ませる（r4 の r1-3）
+    if _touches_setting(committed):
+        approval, deliveries = _reach(_head_section(repo_git, head), target)
+        facts = facts._replace(approval=approval, deliveries=deliveries)
+    repo_git.run("push", "--quiet", "--", target.remote, f"HEAD:refs/heads/{branch}")
+    facts = facts._replace(head=head, instructions=tuple(sorted({*facts.instructions, *written})))
     number, url = _open_pr(hub, branch, target.pr_base, title, materials_decide.render(facts))
     return Built(branch, branch_unit.next, number, url, facts)
