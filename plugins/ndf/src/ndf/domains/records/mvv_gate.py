@@ -19,6 +19,7 @@ MVV とレッドラインのパスは PR のベースのコミットから 1 度
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
@@ -30,14 +31,16 @@ from ndf.adapters import github, llm, publish, run_log
 from ndf.adapters.git import Git, GitError, repo_of_url
 from ndf.adapters.github import GitHub, GitHubError, Pull, Unread
 from ndf.contracts import internal, limits
-from ndf.core import approval_words, issue_docs, merge_approval, production_merge
+from ndf.core import issue_docs, merge_approval, production_merge
 from ndf.domains.records import design_check_rules, files, jsonfile, jsonl, mvv
 from ndf.domains.records import mvv_decide as md
 from ndf.domains.records import mvv_material_decide as mm
 from ndf.progress import definition, stages
 from ndf.progress.gate.checks import MvvFacts, judgeable, may_skip, note, refusals
-from ndf.progress.model import MVV_GATE_STEPS, MVV_PACES, MVV_SKIP_GATES
+from ndf.progress.model import MVV_GATE_STEPS, MVV_PACES, MVV_SKIP_GATES, NO_SKIP
 
+# 承認する PR の番号を持つ入力のキー（設計の判定の `--expect-pr`。判定する PR は作業場所のブランチで決まる）
+EXPECT_PR = "expect_pr"
 # 判定の回答のスキーマ（contracts/schemas/mvv-verdict.schema.json）
 VERDICT_SCHEMA = "mvv-verdict"
 # 判定の 1 回の呼び出しの上限
@@ -49,6 +52,7 @@ DESIGN, RELEASE = "design", "release"
 GATE_STEPS = MVV_GATE_STEPS
 GATE_STAGES = {DESIGN: ("design", "document-review"), RELEASE: ("deploy",)}
 # 省けない区分（リリース）の判定が why に足す理由（#3959 の決定 3）
+OBJECTION_KEPT = "承認でない回答（変更要求か却下）が残るので、MVV 判定で省かない"
 RELEASE_KEPT = "リリース承認ゲートは、保留を読む PR の範囲が決まるまで（#4105）MVV 判定で省かない"
 # 手元のどの参照にも MVV の設定が無いときの理由（`mvv_declared_locally`。#3959）
 NO_DECL = "MVV の設定が手元の HEAD にもリモートの追跡ブランチにも無いため、MVV 判定を打たない"
@@ -66,6 +70,10 @@ OpenHub = Callable[[Path, str, Optional[str]], GitHub]
 
 class GateError(Exception):
     """判定を打てない（PR が無い・LLM が回答しない）。承認ゲートは省かずに人へ問う。"""
+
+
+class OtherPull(Exception):
+    """判定する PR が入力の `EXPECT_PR` と違う。PR の中身を読まず、判定もコメントもしない。"""
 
 
 class StaleReview(Exception):
@@ -331,7 +339,8 @@ class _Judging:
 
     def __init__(self, root: Path, gate_name: str, hub: GitHub, number: int, pull: Pull) -> None:
         self.root, self.gate, self.hub, self.number, self.pull = root, gate_name, hub, number, pull
-        self.where = {"root": root, "gate": gate_name, "pr": number, "head": pull.head_sha}
+        # `pull` と MVV の `version` は判定のコメントの識別子（`_note_key`）の入力
+        self.where = {"root": root, "gate": gate_name, "pr": number, "head": pull.head_sha, "pull": pull, "version": None}
 
     def text(self, kind: str, exc: BaseException | str) -> str:
         return failure_text(kind, exc, self.where)
@@ -423,6 +432,14 @@ def _read_records(j: _Judging, snap: mvv.Snapshot, warnings: list[dict[str, Any]
     return _Records(rows, broken, found)
 
 
+def _pull_to_judge(root: Path, gate_name: str, inputs: Mapping[str, Any], hub: GitHub) -> int:
+    """判定する PR の番号（`pr_number`）。入力の `EXPECT_PR` と違えば `OtherPull`。"""
+    number = pr_number(root, gate_name, inputs, hub)
+    if EXPECT_PR in inputs and number != inputs[EXPECT_PR]:
+        raise OtherPull()
+    return number
+
+
 def _require_unmoved(reviewed: Optional[Mapping[str, Any]], pull: Pull) -> None:
     """判定の直前に読んだ PR の head とマージ先が、レビューした対象 `reviewed`（無ければ照らさない）と違えば `StaleReview`。"""
     if reviewed is not None and (pull.head_sha, pull.base_ref) != (reviewed["head"], reviewed["base"]):
@@ -455,12 +472,13 @@ def _judged(
     # 1 度だけ解き、GitHub の接続先とベースの取得の両方に使う
     root, remote, slug = where
     hub = open_hub(root, remote, slug)
-    number = pr_number(root, gate_name, inputs, hub)
+    number = _pull_to_judge(root, gate_name, inputs, hub)
     j = _Judging(root, gate_name, hub, number, hub.pull(number))
     reviewed = _reviewed_input(gate_name, inputs)
     _require_unmoved(reviewed, j.pull)
     try:
         snap, facts, project = _base_snapshot(j, remote, inputs)
+        j.where["version"] = snap.version
     except (GitError, mvv.MvvError, jsonfile.JsonFileError, identity.IdentityError, OSError) as exc:
         return j.stopped("base_unreadable", ["ベースの MVV を読めない: " + j.text("base_unreadable", exc)])
     # 手順 (3): 検査 1 だけが判定を止める。承認済みの MVV が無いリポジトリの出力と PR を今と同じにする（コメントを書かない）
@@ -492,21 +510,25 @@ def _judged(
         return j.posted_if_current(j.stopped("llm_no_answer", why, noted=False, holds=rec.holds))
     why = [] if unrecorded is None else ["判定を記録（mvv-validation.jsonl）に書けない: " + j.text("records_unwritable", unrecorded)]
     verdict = _verdict(row)
-    skip, why = _skip_decision(facts, verdict, gate_name, inputs.get("pace"), recorded=unrecorded is None, why=why)
+    skip, why = _skip_decision(facts, verdict, gate_name, inputs, recorded=unrecorded is None, why=why)
     outcome = _bound(j, rows, mm.gate_outcome(gate_name, verdict, skip, why, rec.holds, pull=(number, j.pull.head_sha)), reviewed)
     return j.posted_if_current(outcome)
 
 
 def _skip_decision(
-    facts: MvvFacts, verdict: Any, gate_name: str, pace: Any, *, recorded: bool, why: Sequence[str]
+    facts: MvvFacts, verdict: Any, gate_name: str, inputs: Mapping[str, Any], *, recorded: bool, why: Sequence[str]
 ) -> tuple[bool, list[str]]:
     """手順 (8): 承認ゲートを省くかと、省かない理由（`why` の後ろへ足したもの）を返す。副作用は無い。
 
-    進め方 `pace` と区分 `gate_name` は省くかだけを決める。記録に行の無い判定（`recorded` が偽）では省かない。
+    工程の入力の進め方 `pace`・`NO_SKIP` と区分 `gate_name` は省くかだけを決める。記録に行の無い判定（`recorded` が偽）では
+    省かない。
     """
     ok, reasons = may_skip(facts, verdict, gate_name)
     skip = ok and recorded
     out = [*why, *reasons]
+    pace = inputs.get("pace")
+    if inputs.get(NO_SKIP):
+        skip, out = False, [*out, OBJECTION_KEPT]
     if pace not in MVV_PACES:
         skip, out = False, [f"進め方 {pace} は承認ゲートを MVV 判定で省かない", *out]
     if gate_name not in MVV_SKIP_GATES:
@@ -612,25 +634,44 @@ def post_note(hub: GitHub, number: int, text: str) -> publish.Published:
 def _recorded(hub: GitHub, number: int, outcome: dict[str, Any], where: Mapping[str, Any]) -> dict[str, Any]:
     """判定の結果（省く・省かないの両方）を PR へ載せ、人が後から確かめられるようにする。
 
-    承認ゲートを省くと決めたときだけ、判定の記録の本文の後ろに担い手 `mvv` のマージの承認の証跡の行を入れて 1 件で書く
-    （#4409 の決定 7。投稿は増えない）。レッドラインや省かない判定では証跡の行を入れない。
+    本文に識別子（`_note_key`）を入れ、同じ書き手の編集されていないコメントに同じ識別子があれば、投稿せずにそれを判定の
+    記録にする（打ち直しでコメントを増やさない）。
+    マージに使える承認の証跡は、省くと決めた判定でもここでは書かない。判定は回答と排他できないので、変更要求・却下の後に
+    承認が並びうる。書くのは、`service:mvv` の承認を確定する `next` である（`progress.gate.mvv_trail`。#4520 の決定 7）。
     書けなければ判定を保ったまま省かない側へ倒し、`noted` を偽にする（原因は `failure_text` の定型文と識別子だけ）。
     """
     text = note(outcome["gate"], outcome["verdict"], outcome["why"], outcome["holds"], outcome.get("head"))
-    held = outcome.get("target")
-    if outcome["skip"] and isinstance(held, dict):
-        t = merge_approval.MergeTarget(held["repo"], held["pr"], held["base"], held["head"])
-        row = merge_approval.MergeRow(
-            approval_words.APPROVED, merge_approval.MVV_BY, t, bool(held["production"]), f"mvv:{outcome['gate']}:{t.head}"
-        )
-        text = f"{text}\n{merge_approval.render_merge_row(row)}"
+    marker = f"<!-- {identity.FIXED_WORDS['workflow_namespace']}:mvv-note {_note_key(hub, number, outcome, where)} -->"
     try:
-        made = post_note(hub, number, text)
+        url = _posted_note(hub, number, marker)
+        if url is None:
+            url = post_note(hub, number, f"{text.rstrip()}\n\n{marker}\n").url
     except GitHubError as exc:
         why = [*outcome["why"], "判定の記録を PR に書けない: " + failure_text("note_unwritten", exc, where)]
         kept = {k: v for k, v in outcome.items() if k != "target"}
         return {**kept, "skip": False, "why": why, "noted": False}
-    return {**outcome, "noted": True, "note_url": made.url}
+    return {**outcome, "noted": True, "note_url": url}
+
+
+def _note_key(hub: GitHub, number: int, outcome: Mapping[str, Any], where: Mapping[str, Any]) -> str:
+    """判定のコメントの識別子。判定の入力（区分・リポジトリ・PR・マージ先・HEAD・本文と題・MVV のバージョン）と結論
+    （判定の値か判定できなかった種類・省くか・保留）から作る。理由の文は入れない。"""
+    pull, verdict, stopped = where["pull"], outcome["verdict"], outcome.get("stopped_by")
+    concluded = verdict.get("verdict") if isinstance(verdict, Mapping) else stopped and stopped["kind"]
+    held = [outcome["gate"], hub.repo, number, pull.base_ref, pull.head_sha, pull.body, getattr(pull, "title", "")]
+    held += [where["version"], concluded, outcome["skip"], outcome["holds"]]
+    return hashlib.sha256(json.dumps(held, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
+
+
+def _posted_note(hub: GitHub, number: int, marker: str) -> Optional[str]:
+    """識別子の行 `marker` を持つ、token の利用者と同じアカウントが書いた、編集されていないコメントの URL。無ければ None。
+
+    見つけたページで読むのをやめる。利用者は `marker` を持つコメントがあるときだけ読む。"""
+    for page in hub.comment_pages(number):
+        for c in page:
+            if not c.edited and marker in c.body and merge_approval.same_writer(c, hub.viewer()):
+                return c.url
+    return None
 
 
 def has_gate(mode: Any, gate_name: str) -> bool:
@@ -653,7 +694,8 @@ def gate(
     判定のステップはモードを問わず流れ（工程の出力 `mvv_gate` をどのモードでもそろえる）、承認ゲートを持たないモードでは判定しない。
     入力 `reviewed` があれば、そのリポジトリを指すリモートを使う（無ければ判定を打てないとして人へ問う）。レビューの後に
     PR が変わっていれば `StaleReview` を上げる。PR を読む前の失敗だけをここで受け、判定を持たない結果にする（PR を読んだ後の失敗は `_judged` が受ける）。
-    MVV 判定の記録に読めない行があれば `warnings` へ足す。
+    MVV 判定の記録に読めない行があれば `warnings` へ足す。`inputs` の `NO_SKIP` が真なら、承認でない回答が残る工程の
+    判定として省かない（#4520）。判定する PR が入力の `EXPECT_PR` と違えば `OtherPull`。
     """
     if not has_gate(inputs.get("mode"), gate_name):
         return mm.stop_outcome(gate_name, "no_gate", [f"モード {inputs.get('mode')} は承認ゲート {gate_name} を持たない"])

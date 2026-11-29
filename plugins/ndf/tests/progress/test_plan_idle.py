@@ -152,7 +152,7 @@ def _issues_of(out) -> list[int]:
     return [i["issue"] for i in out["items"]]
 
 
-M63 = (63, "63 並列の計画")
+M63 = (63, "63 並列開発計画")
 M01 = (1, "01 リファクタリング")
 MB = (7, "backlog")
 

@@ -51,6 +51,10 @@
           "type": "string",
           "description": "確かめる工程の出力の JSON のファイル"
         },
+        "--no-release": {
+          "type": "boolean",
+          "description": "リリースしない場合の出力形式を検査する。デプロイなしの記録は `finish` で確かめる"
+        },
         "--cwd": {
           "type": "string",
           "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
@@ -177,6 +181,14 @@
           "type": "string",
           "description": "工程の出力の規約に合う JSON のファイル"
         },
+        "--record-pr": {
+          "type": "integer",
+          "description": "デプロイの工程のリリース記録を持つ PR（省けば文脈の release_pr か pr）"
+        },
+        "--no-release": {
+          "type": "boolean",
+          "description": "デプロイの工程をリリースしないで終える（デプロイなしの記録が要る）"
+        },
         "--cwd": {
           "type": "string",
           "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
@@ -279,6 +291,100 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "next",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "machine_id": {
+          "type": "string",
+          "x-ndf-positional": true
+        },
+        "--spec-paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "確定仕様化に入る前に登録する、書く確定仕様のパス（glob 可）。重なりを見ないなら none"
+        },
+        "--drift-reviewed": {
+          "type": "string",
+          "description": "実装の待ちの間に変わったファイルを確かめて、続けると判断した理由"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "machine_id"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "question",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "machine_id": {
+          "type": "string",
+          "x-ndf-positional": true
+        },
+        "stage": {
+          "type": "string",
+          "description": "工程の名前（工程表の行名）",
+          "x-ndf-positional": true
+        },
+        "--pr": {
+          "type": "integer",
+          "description": "設計承認ゲートの対象の PR（文脈に design_pr が無いとき）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "machine_id",
+        "stage"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "request-status",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "machine_id": {
+          "type": "string",
+          "description": "リリースのリクエストの sprint_state",
+          "x-ndf-positional": true
+        },
+        "request_id": {
+          "type": "string",
+          "description": "リリースのリクエストの id。ファイルでリクエストを受け取る外部オーガナイザーは、利用者にリクエストを表示する直前に `ndf progress request-status <リクエストの sprint_state> <リクエストの id> --cwd <リクエストを出したレーンのリポジトリ>` を実行する。並行開発の計画で受け取ったリクエストでは実行しない。成功して metrics.valid が true のときだけ表示する。false ならリクエストを破棄する。コマンドが失敗した場合は表示せずに再試行する",
+          "x-ndf-positional": true
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "machine_id",
+        "request_id"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "reread",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -322,6 +428,28 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "resync",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "machine_id": {
+          "type": "string",
+          "x-ndf-positional": true
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "machine_id"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "retry",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -336,6 +464,14 @@
         },
         "--reason": {
           "type": "string"
+        },
+        "--later": {
+          "type": "string",
+          "enum": [
+            "reopen",
+            "keep"
+          ],
+          "description": "終了した工程では必須。reopen は後ろの工程も開き直し、keep は指定した工程だけを開き直す。失敗した工程の打ち直しには指定できない"
         },
         "--cwd": {
           "type": "string",
@@ -464,6 +600,33 @@
       },
       "required": [
         "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "wait",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "machine_id": {
+          "type": "string",
+          "x-ndf-positional": true
+        },
+        "--timeout": {
+          "type": "number",
+          "default": 3000.0,
+          "description": "待つ秒数の上限"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "machine_id"
       ]
     }
   ]

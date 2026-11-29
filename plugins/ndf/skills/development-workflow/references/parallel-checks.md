@@ -1,4 +1,4 @@
-# 並列の計画のマシン全体の稼働中の数と課題の見込みの重なり
+# 並列開発計画のマシン全体の稼働中の数と課題の見込みの重なり
 
 [parallel.md](parallel.md) の続き。マシン全体の稼働中のレーンの数（起動の待ち。理由 `machine-lanes`）と、計画の検査（`ndf lanes init`・`start`）が断る
 レーンの間の重なり（`I19`・`I13`）の決まりを置く。
@@ -60,5 +60,5 @@
 | 移す | 後ろのレーンの課題を前のレーンへ移す（`ndf lanes move <計画> <元のレーン> <行> <先のレーン> --reason <理由>`） |
 | 順にする | 後ろのレーンの `after` に前のレーンを足す（`ndf lanes set <計画> <レーン> --after <前のレーン> --reason <理由>`） |
 
-課題のまとまりは計画には書かず、レーンのスプリントの実行計画のバンドルとして置く
-（[parallel-plan.md](../../issue-plan-strategy/references/parallel-plan.md)）。同じレーンの中のバンドルどうしの重なりは計画の検査が見ない。
+課題のまとまりは、スプリント実行計画の作業の `issues` に書く
+（[sprint-plan.md](../../issue-plan-strategy/references/sprint-plan.md)）。同じスプリント実行計画の作業は 1 つのレーンで 1 つずつ流れるので、作業どうしの触る場所の重なりは計画の検査が見ない。

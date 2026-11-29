@@ -72,7 +72,7 @@ def request_body(fields: Mapping[str, Any], ndf_version: str) -> dict[str, Any]:
     return {k: body[k] for k in want}
 
 
-def _same_body(path: Path, body: Mapping[str, Any]) -> bool:
+def same_body(path: Path, body: Mapping[str, Any]) -> bool:
     """既にあるリクエストと中身が同じか。書いた時刻（`at`）は打ち直すたびに変わるので比べない。"""
     try:
         held = json.loads(path.read_text(encoding="utf-8"))
@@ -81,25 +81,31 @@ def _same_body(path: Path, body: Mapping[str, Any]) -> bool:
         return False
 
 
-def write_request(root: Path, body: Mapping[str, Any]) -> Path:
-    """リリースのリクエストを `requests/<id>.json` へ書き、パスを返す。同じ ID のリクエストは上書きしない（#3118）。
+def request_path(root: Path, ident: str) -> Path:
+    """リリースのリクエストのファイルの絶対パス。"""
+    return _path(root, "organizer-request", ident).absolute()
+
+
+def write_request(root: Path, body: Mapping[str, Any]) -> tuple[Path, bool]:
+    """リリースのリクエストを `requests/<id>.json` へ書き、（パス, 新しく作ったか）を返す。同じ ID のリクエストは上書きしない（#3118）。
 
     一時ファイルへ書いてからハードリンクで名前を付けるので、読み手は書きかけを読まず、既にあるリクエストを置き換えない。
-    既にあれば、中身が同じなら何もせず既存のパスを返し、違えば `ExchangeError`（送ったと報告しない）。
+    既にあれば、中身が同じなら何もせず既存のパスと偽を返し、違えば `ExchangeError`（送ったと報告しない）。
     """
     ident = str(body["id"])
-    path = _path(root, "organizer-request", ident)
+    path = request_path(root, ident)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(dict(body), ensure_ascii=False) + "\n", encoding="utf-8")
     try:
         os.link(tmp, path)
+        return path, True
     except FileExistsError as exc:
-        if not _same_body(path, body):
+        if not same_body(path, body):
             raise ExchangeError(f"リクエスト {ident} は別の中身で既に書いてある（同じ ID で上書きしない。新しい ID で送り直す）") from exc
     finally:
         tmp.unlink(missing_ok=True)
-    return path
+    return path, False
 
 
 def read_answer(root: Path, ident: str) -> Optional[dict[str, Any]]:

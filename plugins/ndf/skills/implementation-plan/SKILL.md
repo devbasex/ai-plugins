@@ -233,7 +233,7 @@ ndf plan units render --issue <課題> [--issue <課題>]... [--omitted <実装�
 
 | 値 | 渡る先 |
 | --- | --- |
-| 単位 1 つ | 実行計画の実装の行 1 つと、実装のプラン 1 本になる。単位ごとに単位の PR をスプリントブランチへ出し、その PR で `cross-review` を収束まで回す（`issue-plan-strategy` の [execution-plan.md](../issue-plan-strategy/references/execution-plan.md)） |
+| 単位 1 つ | スプリントの中の実装の単位 1 つと、実装のプラン 1 本になる。実装の工程の始めに、スプリントのステートマシンがこの表から `units.json` に並びを書き、その順に流す。単位ごとに単位の PR をスプリントブランチへ出し、その PR で `cross-review` を収束まで回す。スプリント実行計画には単位を書かない（`issue-plan-strategy` の [sprint-plan.md](../issue-plan-strategy/references/sprint-plan.md) の「書く時点と、書かないとき」） |
 | 単位の依存 | 工程「実装」が、先に要る単位をすべてマージした単位から始める。依存の無い単位は並列に流れる |
 | タスクの `criteria` | 実装のプランの `acceptance`（`ndf loop acceptance check` の引数の並び）になる |
 | 承認した単位のファイルと「タスク分解」の本文 | `standard`・`legacy-refactor` では、実装の開始で承認の記録と照らし、担当への指示は承認した HEAD の本文から書く。承認の後に分け方を直すには承認を取り直す |
@@ -249,7 +249,7 @@ ndf plan units render --issue <課題> [--issue <課題>]... [--omitted <実装�
 省いてよい条件は文書の役割の表の [省いてよい文書と条件](../requirements-design/references/document-roles.md#省いてよい文書と条件) にある。
 
 - 実装計画を `issues/issue-<番号>-plan.md` に置く
-- 頭に `省いた文書: 設計書（<満たした条件の値>）` の行を書く。省いた他の文書（実行計画・並列の計画）も、同じ形で 1 行ずつ書く。承認する人と cross-review は、この値を要求仕様と差分の数と照らす
+- 頭に `省いた文書: 設計書（<満たした条件の値>）` の行を書く。省いた他の文書（スプリント実行計画・並列開発計画）も、同じ形で 1 行ずつ書く。承認する人と cross-review は、この値を要求仕様と差分の数と照らす
 - 「修正対象」の頭に、直す場所と、不具合なら根本原因を 2 行で書く。表はファイルと関数ごとに、変える前と後の振る舞い（どの入力で何を返すか・どの失敗をどう扱うか）を書く
 - 数え直して条件を外れたら、設計書を書いてから先へ進む
 

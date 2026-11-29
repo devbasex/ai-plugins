@@ -14,7 +14,7 @@ import pytest
 
 from ndf.adapters.github import FileAt
 from ndf.contracts import result
-from ndf.progress import gate, invoke, lane, model, run, stages, store
+from ndf.progress import gate, invoke, lane, model, run, run_approval, stages, store
 
 pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
 
@@ -46,7 +46,16 @@ def _hub(head, production=True):
     config = json.dumps({"branch_strategy": {"branches": branches}})
     return SimpleNamespace(
         repo="o/r",
-        pull=lambda n: SimpleNamespace(head_sha=head, base_ref="main" if production else "develop", number=n, body="本文", title="題"),
+        pull=lambda n: SimpleNamespace(
+            head_sha=head,
+            base_ref="main" if production else "develop",
+            number=n,
+            body="本文",
+            title="題",
+            merged=False,
+            head_ref="sprint/x",
+            cross_repository=False,
+        ),
         branch_file=lambda base, path: FileAt("o/r", config, "c1"),
     )
 
@@ -155,7 +164,7 @@ def _consume_as_the_old_version(st, tid):
     v = run.read(st, tid)
     m = run.decide(v)
     assert m.action == run.Action.CONSUME
-    report = run.gate_report(m.step, m.event)
+    report = run_approval.gate_report(m.step, m.event)
     payload = {"step": m.step.id, "status": run.FINISHED, "report": report, "generation": m.progress.generation}
     run.append(st, tid, lambda now: [run.step_event(now, m.stage.name, payload)])
     assert m.step.id in run.step_progress(run.read(st, tid), m.stage.name).done

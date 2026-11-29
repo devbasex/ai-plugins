@@ -279,6 +279,10 @@
             },
             "description": "レーンが触る場所の予測（status）"
           },
+          "goal": {
+            "type": "string",
+            "description": "レーンが指したスプリント実行計画の目標（status。指すレーンだけ）"
+          },
           "after": {
             "type": "array",
             "items": {
@@ -291,7 +295,7 @@
             "items": {
               "type": "object"
             },
-            "description": "レーンの行（status）。行は今のフェーズ phase を持ち、フェーズの待ちの行だけが held（phase・waiting・stage・since）を持つ"
+            "description": "レーンの行（status）。行は今のフェーズ phase を持ち、フェーズの待ちの行だけが held（phase・waiting・stage・since）を持つ。work はスプリント実行計画の作業から作った行の作業の名前（その行だけ）"
           },
           "liveness": {
             "type": "object",

@@ -429,7 +429,7 @@ def write_assign(conn: Any, plan_id: str, act: Assign) -> dict[str, Any]:
     name = _idle_lane_name(view, act.issue)
     decl = {"name": name, "touches": [], "after": after, "rows": [{"kind": "sprint", "issues": [act.issue]}]}
     # 計画の決まりで断られたら `model.Refused` が上がり、呼び手がトランザクションごと戻す
-    table.add_lane(conn, plan_id, decl, actor=model.WORKFLOW_ACTOR, idle=act.issue)
+    table.assign_lane(conn, plan_id, decl, act.issue)
     return {"ok": True, "lane": name}
 
 

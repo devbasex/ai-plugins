@@ -256,12 +256,12 @@ def test_assign_idle_returns_the_refusal_and_writes_nothing(opened, progress_url
     with store.transaction(opened) as conn:
         seq = _list_idle(conn, pid, [5])
 
-    def refuse(conn, pid, decl, request=None, actor="organizer", idle=None):
-        real(conn, pid, decl, request, actor, idle)
+    def refuse(conn, pid, decl, issue):
+        real(conn, pid, decl, issue)
         raise model.Refused("規則に反する")
 
-    real = plan.add_lane
-    monkeypatch.setattr(plan, "add_lane", refuse)
+    real = plan.assign_lane
+    monkeypatch.setattr(plan, "assign_lane", refuse)
     assert run.assign_idle(_assign_spec(progress_url, root, pid), 5, seq, seq, []) == {"ok": False, "detail": "規則に反する"}
     view, _ = _view_of(opened, pid)
     assert "i5" not in view.lanes

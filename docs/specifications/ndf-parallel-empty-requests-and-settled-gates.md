@@ -1,6 +1,6 @@
-# 並列の計画: 中身の無いリリースの依頼と処理済みのリリース承認ゲートが、スプリントのまとめと計画の終わりを止めない
+# 並列開発計画: 中身の無いリリースの依頼と処理済みのリリース承認ゲートが、スプリントのまとめと計画の終わりを止めない
 
-並列の計画のレーンでスプリントのまとめを流すとき、最終の検査が変更なしならリリースの依頼を送らずにまとめまで流れる。
+並列開発計画のレーンでスプリントのまとめを流すとき、最終の検査が変更なしならリリースの依頼を送らずにまとめまで流れる。
 耐久ワークフローは、載せた Pull Request がすべてマージされずに閉じた依頼へリリースを組まずに答えて外し、計画を
 `finished` で終えられる。確定か締めで処理したリリース承認ゲートは答え待ちの依頼に数えず、オーガナイザーの切り替えの
 判定を止めない（#3083。#3085・#3080 を含む）。
@@ -12,7 +12,7 @@
 | まとめのステージの並びと実行条件 | [`supervise_lib/sprint.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/supervise_lib/sprint.py) の `close_waves`・`prod_plans` |
 | 依頼を外す処理 | [`lib/parallel_route.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/lib/parallel_route.py) の `split_closed`・`ReleaseRouting.drop_closed` |
 | 答え待ちの依頼の数え方 | [`lib/parallel_ledger.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/lib/parallel_ledger.py) の `settled_gates`・`pending_questions` |
-| 並列の計画とオーガナイザーの全体 | [ndf-parallel-organizer.md](ndf-parallel-organizer.md) |
+| 並列開発計画とオーガナイザーの全体 | [ndf-parallel-organizer.md](ndf-parallel-organizer.md) |
 | 切り替えの判定 | [ndf-parallel-organizer-long-wait.md](ndf-parallel-organizer-long-wait.md) |
 
 ## 概要

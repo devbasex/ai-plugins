@@ -47,7 +47,10 @@ class IdleFold:
 
 @dataclass(frozen=True)
 class LaneSpec:
-    """計画のステートマシンのレーンの行。`after` の要素は `<レーン>`（レーンの全行）か `<レーン>/<行のキー>`。"""
+    """計画のステートマシンのレーンの行。`after` の要素は `<レーン>`（レーンの全行）か `<レーン>/<行のキー>`。
+
+    `sprint_plan` と `goal` は、最初の順番表を作業から作ったレーンが指したスプリント実行計画の名前と目標（#4550）。
+    """
 
     name: str
     machine_id: str
@@ -57,6 +60,8 @@ class LaneSpec:
     repo: Optional[str] = None
     # 一覧から割り当てたレーンの課題（`lane_added` の `idle`。人が足したレーンは None。#4050 の Task 12）
     idle: Optional[int] = None
+    sprint_plan: Optional[str] = None
+    goal: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -86,6 +91,8 @@ class PlanView:
     requests: dict[str, Request] = field(default_factory=dict)
     repo: Optional[str] = None
     idle: IdleFold = field(default_factory=IdleFold)
+    # 作成に渡した計画のファイルの種類と要約（created の source。#4550 の前に作った計画は None）
+    source: Optional[dict[str, Any]] = None
 
     def open_requests(self) -> list[Request]:
         return [r for r in self.requests.values() if r.closed is None]
@@ -101,7 +108,10 @@ class PlanView:
 
 @dataclass(frozen=True)
 class LaneRow:
-    """レーンのステートマシンの行（スプリント 1 つ）。`answered_seq`・`resumed_seq` は回答と next のマーカーの事象の番号。"""
+    """レーンのステートマシンの行（スプリント 1 つ）。`answered_seq`・`resumed_seq` は回答と next のマーカーの事象の番号。
+
+    `work` と `touches` は、スプリント実行計画の作業から作った行の作業の名前と触る場所（#4550。それ以外の行は None）。
+    """
 
     key: str
     input: dict[str, Any]
@@ -133,6 +143,8 @@ class LaneRow:
     drift: Optional[tuple[str, ...]] = None
     review: bool = False
     drift_reviewed: bool = False
+    work: Optional[str] = None
+    touches: Optional[tuple[str, ...]] = None
 
     @property
     def implementing(self) -> bool:
@@ -184,6 +196,15 @@ class LaneRow:
 
     def issues(self) -> set[int]:
         return set(self.input["issues"]) if self.input.get("kind") == "sprint" else set()
+
+
+@dataclass(frozen=True)
+class RowSeed:
+    """作成するレーンの最初の行の種。`work` と `touches` は作業から作る行だけが持つ（#4550）。"""
+
+    input: dict[str, Any]
+    work: Optional[str] = None
+    touches: Optional[tuple[str, ...]] = None
 
 
 Lanes = Mapping[str, list[LaneRow]]
