@@ -51,19 +51,19 @@
 - **対象ファイル:** `progress/plan/touches.py`・`touches_decide.py`・`run.py`・`run_decide.py`・`__init__.py`、`core/durable.py`、`contracts/limits.py`（以上 `plugins/ndf/src/ndf/` からの相対）、`plugins/ndf/contracts/limits/parallel-run.touches.json`、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/tests/progress/test_plan_touches.py`・`test_plan_run.py`
 - **変更内容:** 詳細設計書の「触る場所の観測」のうち、耐久ワークフローへの組み込み、`observe_cycle`・`record_designs`・`record_touches`・`gh_api`・`ApiDocs`・`counted`。`observe_cycle` が呼ぶのはこの時点では設計の記録だけにする。`gh api` の呼び出しは、書く前に手元で打って、出力の形と失敗の終了コードを確かめる。リポジトリの名前は `git.Git.remote_repo` で手元の設定から読む
 - **満たす受け入れ条件:** 4295:1、4295:4
-- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#4295 の 1」「#4295 の 4・I3」「手順 1・2」「手順 3」「手順 1〜3・I9」の行を縛る。`test_durable_format.py` を流し、`FORMAT_SOURCE_HASH` を書き直す
+- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#4295 の 1」「#4295 の 4・I3」「手順 1・2」「手順 3」「手順 1〜3・I9」の行を縛る。ただし、比較済みの事象番号（`seen`）が進むことと、行が実装の入口で待ち続けないことの確かめは、比較（`compare`）と入口の待ち（`touches_wait`）を作る Task 5 で縛る。この単位では、設計の記録・取得の失敗の回数・`files: null` が書かれることまでを縛る。`test_durable_format.py` を流し、`FORMAT_SOURCE_HASH` を書き直す
 
 ### Task 4: 単位の PR の変えたファイルを行へ記録し、最後の観測で閉じる
 - **対象ファイル:** `progress/plan/touches.py`・`touches_decide.py`・`run.py`・`__init__.py`、`progress/lane/rules.py`（`plan_complete`）、`core/durable.py`（以上 `plugins/ndf/src/ndf/` からの相対）、`plugins/ndf/tests/progress/test_plan_touches.py`・`test_plan_run.py`・`test_lane.py`
 - **変更内容:** 詳細設計書の `record_diffs`・`assign`・`pick`・`is_final`・`Memory` の読み残しと一覧の読み取り済み時刻・`snapshot_of`・`observe`・`complete`・`complete_plan` の `require_final`。`gh api -i` の `Date` ヘッダと `--paginate` の出力は、書く前に手元で打って確かめる
 - **満たす受け入れ条件:** 4295:5、4295:8
-- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#4295 の 5・I2」「決定 6」「I6」の行を縛る。触る場所の外の変更を断る分岐を足さない
+- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#4295 の 5・I2」「決定 6」「I6」の行を縛る。ただし「I6（2 つの計画が同じ周に終わる）」は比較を使うので Task 5 で縛り、この単位では `plan_complete` が `fresh_seen` を求めることを、事象を直接与えて縛る。触る場所の外の変更を断る分岐を足さない
 
 ### Task 5: 重なりの知らせを書き、設計の重なりを実装の入口の待ちにする
 - **対象ファイル:** `progress/lane/rules.py`・`machine.py`、`progress/plan/touches.py`・`touches_decide.py`（以上 `plugins/ndf/src/ndf/` からの相対）、`plugins/ndf/tests/progress/test_lane.py`・`test_lane_machine.py`・`test_plan_touches.py`
 - **変更内容:** 詳細設計書の `overlap_pairs`・`ordered_since`・`touches_wait`・`other_views`・`compare`・`notices`。#4050 が作る `rules.implementation_wait` の戻り値へ、`touches_wait` の戻り値を足す 1 行を加える
 - **満たす受け入れ条件:** 4295:2、4295:6
-- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#4295 の 2」「#4295 の 6」「I4」の 4 行・「決定 3」「決定 7」「I7」「I8」「I1・I3」「組の規則」の行を縛る
+- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#4295 の 2」「#4295 の 6」「I4」の 4 行と「I4・I7」の 2 行・「決定 3」「決定 7」「I7」「I8」「I1・I3」「組の規則」の行を縛る。「I6（2 つの計画が同じ周に終わる）」と、Task 3 で後回しにした「#4295 の 4・I3」と「手順 1〜3・I9」のうちの、`seen` が進むことと実装の入口で待ち続けないことも、ここで縛る
 
 ### Task 6: 計画の書き方とオーガナイザーの手順を直す
 - **対象ファイル:** `plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`・`parallel.md`
