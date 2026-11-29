@@ -4076,7 +4076,7 @@
     {
       "term": "責了",
       "context": "ndf-cross-review",
-      "meaning": "cross-review の終わり方の 1 つ。実行の最後のラウンドで、修正が必須の指摘が major だけ（critical が無い）のとき、修正担当が直して自己レビューを残し、関連するテストが成功したことで終える。レビュー済みと同じに扱う",
+      "meaning": "cross-review の終わり方の 1 つ。実行の最後のラウンドで修正が入り（修正が必須の major・CI の失敗・テストの失敗のどれかを直した）、修正の前の判定に critical が無いとき、修正担当が直して自己レビューを残し、関連するテストが成功したことで終える。指摘が 0 件でも、CI かテストの失敗を直したラウンドは責了になる。レビュー済みと同じに扱う",
       "source": "",
       "pending_source": "issues/issue-4850-design.md",
       "code": "signed_off"
