@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import fnmatch
-import functools
 import graphlib
 import itertools
 from collections.abc import Mapping
@@ -164,10 +163,6 @@ def _concurrent_pairs(
     return [f"{a}/{x.key}・{b}/{y.key}" for x, y in itertools.product(xs, ys) if _concurrent(edges, (a, x.key), (b, y.key))]
 
 
-# I13 の検査 1 回の中で使い回す、触る場所の並びの組の比較結果の件数の上限（#4550。根拠は設計書の I13 の節の実測）
-TOUCH_HITS_KEPT = 8
-
-
 def _touch_hits(xs: tuple[str, ...], ys: tuple[str, ...]) -> list[str]:
     """2 つの触る場所の並びの重なる組。"""
     return sorted({f"{x}・{y}" for x, y in itertools.product(xs, ys) if touch_hit(x, y)})
@@ -194,35 +189,47 @@ def _origins(name: str, spec: LaneSpec, rows: list[LaneRow]) -> dict[tuple[str, 
 def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
     """同時に動き得る行の組（前後の鎖が無い別のレーンの行どうし）の間で、触る場所が重なる組（I13）。
 
-    レーンごとに 1 回だけ、出どころを触る場所の並びでまとめる（触る場所 → 出どころごとの行の並び）。
-    触る場所の重なりは、触る場所の並びの組ごとに比べる。比べた結果は最近の `TOUCH_HITS_KEPT` 件だけ持ち、
-    別のレーンの組で同じ並びの組が現れたら使い回す。
-    重なった組の行だけで同時に動き得るかを調べ、誤りは出どころの組ごとに 1 件にする（#4550）。
+    レーンごとに 1 回だけ、出どころを触る場所の並びでまとめ、触る場所の並びに番号を振る。
+    触る場所の重なりは、触る場所の並びの組（先のレーンの並び, 後のレーンの並び）ごとに 1 回だけ比べ、
+    その組を持つすべてのレーンの組へ結果を当てる。比べた結果は保持せず、次の組へ進む前に捨てる。
+    重なった組の行だけで同時に動き得るかを調べ、誤りは出どころの組ごとに 1 件にする。
+    誤りはレーンの組・並びの組・出どころの組の順に並べ直して返す（#4550）。
     """
-    edges, errs = _order_graph(view, lanes), []
-    hits_of = functools.lru_cache(maxsize=TOUCH_HITS_KEPT)(lambda xs, ys: _touch_hits(xs, ys))
-    groups: dict[str, dict[tuple[str, ...], list[list[LaneRow]]]] = {}
-
-    def group_of(name: str) -> dict[tuple[str, ...], list[list[LaneRow]]]:
-        if name not in groups:
-            by_touches: dict[tuple[str, ...], list[list[LaneRow]]] = {}
-            for touches, rows in _origins(name, view.lanes[name], lanes[name]).values():
-                by_touches.setdefault(touches, []).append(rows)
-            groups[name] = by_touches
-        return groups[name]
-
-    for a, b in itertools.combinations(live, 2):
-        if not _same_repo(view, a, b):
-            continue
-        for (xs, origins_a), (ys, origins_b) in itertools.product(group_of(a).items(), group_of(b).items()):
-            hits = hits_of(xs, ys)
+    edges = _order_graph(view, lanes)
+    pairs = [(a, b) for a, b in itertools.combinations(live, 2) if _same_repo(view, a, b)]
+    ids: dict[tuple[str, ...], int] = {}
+    groups: dict[str, list[tuple[int, list[list[LaneRow]]]]] = {}
+    for name in dict.fromkeys(n for pair in pairs for n in pair):
+        by_touches: dict[tuple[str, ...], list[list[LaneRow]]] = {}
+        for touches, rows in _origins(name, view.lanes[name], lanes[name]).values():
+            by_touches.setdefault(touches, []).append(rows)
+        groups[name] = [(ids.setdefault(t, len(ids)), origins) for t, origins in by_touches.items()]
+    touches_of = list(ids)
+    # 触る場所の並びの番号 → それを先のレーンに持つ（レーンの組の位置, 先のレーンの中の位置）
+    firsts: dict[int, list[tuple[int, int]]] = {}
+    for p, (a, _) in enumerate(pairs):
+        for xi, (x, _) in enumerate(groups[a]):
+            firsts.setdefault(x, []).append((p, xi))
+    found: list[tuple[tuple[int, int, int, int, int], str]] = []
+    for x, uses in firsts.items():
+        partners: dict[int, list[tuple[int, int, int]]] = {}
+        for p, xi in uses:
+            for yi, (y, _) in enumerate(groups[pairs[p][1]]):
+                partners.setdefault(y, []).append((p, xi, yi))
+        for y, where in partners.items():
+            hits = _touch_hits(touches_of[x], touches_of[y])
             if not hits:
                 continue
-            for rows_a, rows_b in itertools.product(origins_a, origins_b):
-                pairs = _concurrent_pairs(edges, a, rows_a, b, rows_b)
-                if pairs:
-                    errs.append(f"同時に動き得る行 {', '.join(pairs)} の触る場所が重なる（I13）: {', '.join(hits)}")
-    return errs
+            for p, xi, yi in where:
+                a, b = pairs[p]
+                for i, rows_a in enumerate(groups[a][xi][1]):
+                    for j, rows_b in enumerate(groups[b][yi][1]):
+                        rows = _concurrent_pairs(edges, a, rows_a, b, rows_b)
+                        if rows:
+                            found.append(
+                                ((p, xi, yi, i, j), f"同時に動き得る行 {', '.join(rows)} の触る場所が重なる（I13）: {', '.join(hits)}")
+                            )
+    return [err for _, err in sorted(found)]
 
 
 def plan_errors(view: PlanView, lanes: Lanes) -> list[str]:
