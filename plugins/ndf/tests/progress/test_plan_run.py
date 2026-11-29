@@ -6,8 +6,6 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
-from datetime import UTC, datetime
 
 import pytest
 
@@ -803,9 +801,7 @@ def lane_launch(monkeypatch, tmp_path):
     monkeypatch.setattr(run, "_conn", conn)
     monkeypatch.setattr(run, "first_input", lambda c, pid, act: "入力")
     monkeypatch.setattr(run.lane, "read_view", lambda c, pid: (_View(), {}))
-    monkeypatch.setattr(
-        run.machine, "lanes_of", lambda view, rows, due=(), spent=(), final=(), keys=(): run.machine.PlanLanes("plan:own", (("w-b", True),))
-    )
+    monkeypatch.setattr(run.machine, "lanes_of", lambda view, rows: run.machine.PlanLanes("plan:own", (("w-b", True),)))
     monkeypatch.setattr(launch, "installed_entry", chosen)
     monkeypatch.setattr(launch, "replace", replace)
     monkeypatch.setattr(launch, "wrappers", lambda run=None, activity=False: {})
@@ -873,114 +869,3 @@ def test_4575_a_continuing_start_waiting_at_the_cap_opens_no_launch_failed(snap,
         got, state, _ = _step(state, Done(act, capped))
         assert got == Sleep(30.0)
     assert state.failed == () and state.count(act.key) == 0 and state.unreported == ()
-
-
-def test_4575_a_cancel_that_used_up_its_attempts_is_not_scheduled_for_the_cap_reason():
-    """中止した計画で、b の中止の起動が打ち直しの回数を使い切れば、a の起動の手が上限の待ちの内訳へ渡す「続きの起動が予定された
-    レーン」に b を載せず、中止を打ち直さないレーンに載せる（起動を決める側と同じ規則。#4575 の決定 6）。"""
-    pol = Policy(poll=5, attempts=1)
-    snap = run_decide.Snapshot.of(_snap(state="cancelled", running=[("a", "r1", "s1"), ("b", "r1", "s2")]))
-    state = RunState(snapshot=snap, failed=("cancel:s2",))
-    (act,) = run_decide._candidates(state, pol)
-    assert act == Launch("a", "r1", cancel="s1") and (act.due, act.spent) == (("a",), ("b",))
-
-
-def test_4575_a_used_up_answer_launch_is_kept_as_used_up_in_a_running_plan():
-    """実行中の計画で、b の回答の後の起動が打ち直しの回数を使い切れば、予定から外し、使い切ったレーンとして起動の許可へ渡す
-    （登録簿に別の席が残るかを確かめるため）。"""
-    pol = Policy(poll=5, attempts=1)
-    snap = run_decide.Snapshot.of(_snap(answered=[("a", "r1", "s1", 1), ("b", "r1", "s2", 1)]))
-    state = RunState(snapshot=snap, failed=("next:s2:1",))
-    (act,) = run_decide._candidates(state, pol)
-    assert act == Launch("a", "r1", resume="s1", seq=1) and (act.due, act.spent) == (("a",), ("b",))
-
-
-def test_4575_a_failed_goal_relaunch_is_kept_as_used_up_though_it_is_no_longer_a_candidate():
-    """実行中の計画で、b の `/goal` の入れ直しが失敗して使い切られると、その手は候補から外れ、生死の判定も再起動の候補に載せないが、
-    実行中の作業のスプリントの ID と照らして、b を使い切ったレーンとして起動の許可へ渡す（登録簿に別の席が残るかを確かめるため）。"""
-    pol = Policy(poll=5, attempts=1)
-    snap = run_decide.Snapshot.of(_snap(running=[("a", "r1", "s1"), ("b", "r1", "s2")], answered=[("a", "r1", "s1", 1)]))
-    state = RunState(snapshot=snap, failed=("goal:s2",))
-    (act,) = run_decide._candidates(state, pol)
-    assert act == Launch("a", "r1", resume="s1", seq=1) and (act.due, act.spent, act.keys) == (("a",), ("b",), (("b", "goal:s2"),))
-
-
-def test_4575_a_past_goal_failure_does_not_override_a_scheduled_answer_launch():
-    """前に `/goal` の入れ直しに失敗した b のスプリントに回答が載れば、回答の後の next が予定に入るので、b を使い切ったレーンに載せない。"""
-    pol = Policy(poll=5, attempts=1)
-    snap = run_decide.Snapshot.of(
-        _snap(running=[("a", "r1", "s1"), ("b", "r1", "s2")], answered=[("a", "r1", "s1", 1), ("b", "r1", "s2", 1)])
-    )
-    state = RunState(snapshot=snap, failed=("goal:s2",))
-    act = run_decide._candidates(state, pol)[0]
-    assert act == Launch("a", "r1", resume="s1", seq=1) and (act.due, act.spent, act.final) == (("a", "b"), (), ())
-
-
-def test_4575_a_final_continuing_failure_is_handed_over_apart_from_a_retryable_one():
-    """実行中の計画で、b の回答の後の起動が打ち直しても起動できない失敗で止まれば、使い切ったレーンに加えて、リクエストを閉じても
-    打ち直されないレーンとしても起動の許可へ渡す。"""
-    pol = Policy(poll=5, attempts=1)
-    snap = run_decide.Snapshot.of(_snap(answered=[("a", "r1", "s1", 1), ("b", "r1", "s2", 1), ("c", "r1", "s3", 1)]))
-    state = RunState(snapshot=snap, failed=("next:s2:1", "next:s3:1"), final=("next:s2:1",))
-    act = run_decide._candidates(state, pol)[0]
-    assert (act.spent, act.final, act.keys) == (("b", "c"), ("b",), (("b", "next:s2:1"), ("c", "next:s3:1")))
-
-
-def test_4575_a_used_up_launch_whose_notice_is_not_written_yet_is_handed_over_as_pending():
-    """区切りで止めた計画で、閉じて打ち直した b の回答の後の起動が再び使い切られ、その知らせが再開まで書かれずに残れば、そのキーを
-    知らせをまだ書いていない起動として起動の許可へ渡す（同じキーの前の失敗の閉じたリクエストを今回のものとして案内しないため）。"""
-    pol = Policy(poll=5, attempts=1)
-    snap = run_decide.Snapshot.of(_snap(state="paused", answered=[("a", "r1", "s1", 1), ("b", "r1", "s2", 1)]))
-    held = RunState(snapshot=snap, failed=("next:s2:1",), unreported=(Report("b", "next:s2:1", "x"),))
-    act = run_decide._candidates(held, pol)[0]
-    assert (act.keys, act.pending) == ((("b", "next:s2:1"),), ("next:s2:1",))
-    act = run_decide._candidates(replace(held, unreported=()), pol)[0]
-    assert (act.keys, act.pending) == ((("b", "next:s2:1"),), ())
-
-
-def test_4575_a_closed_launch_failure_gives_its_recorded_detail_through_closed_request(opened):
-    """起動の失敗の知らせを書いて閉じると、`closed_request` に ID を渡した結果に、開いたときの定型文と異なる具体的な原因（`detail`）が
-    載る。ほかの種類の閉じたリクエストと、`status` の `closed_requests` には `detail` も開いたときの理由も足さない。"""
-    pid = _create(opened, _doc(_decl("a", [[1]])))
-    with store.transaction(opened) as conn:
-        key = run.write_report(conn, pid, Report("a", "next:s1:1", "上限の設定を読めない", run.LAUNCH_FAILED))
-        other = plan.open_request(conn, pid, {"lane": "a", "kind": "release"}, "リリースしたい", "workflow")
-        plan.close_request(conn, pid, key, "直した")
-        plan.close_request(conn, pid, other, "見送った")
-        view = lane.read_plan(conn, pid)[0]
-        plain = plan.status(conn, pid, datetime.now(UTC))["metrics"]["closed_requests"]
-    got, shut = plan.closed_request(view, key), plan.closed_request(view, other)
-    assert view.requests[key].reason == "レーン a を起動できない"
-    assert got["request"] == key and got["detail"] == "上限の設定を読めない" and "reason" not in got
-    assert shut["request"] == other and "detail" not in shut and "reason" not in shut
-    assert all("detail" not in r and "reason" not in r for r in plain)
-    with pytest.raises(plan.PlanInputError):
-        plan.closed_request(view, "req:99")
-
-
-def test_4575_a_final_past_goal_does_not_make_a_retryable_answer_launch_final():
-    """同じスプリントで前の `/goal` の入れ直しが打ち直しても起動できない失敗で止まっていても、今の回答の後の next が打ち直せる失敗で
-    使い切ったなら、リクエストを閉じれば打ち直されるので、b を使い切ったレーンに載せ、打ち直されないレーンには載せない。"""
-    pol = Policy(poll=5, attempts=1)
-    snap = run_decide.Snapshot.of(
-        _snap(running=[("a", "r1", "s1"), ("b", "r1", "s2")], answered=[("a", "r1", "s1", 1), ("b", "r1", "s2", 1)])
-    )
-    state = RunState(snapshot=snap, failed=("goal:s2", "next:s2:1"), final=("goal:s2",))
-    act = run_decide._candidates(state, pol)[0]
-    assert (act.due, act.spent, act.final) == (("a",), ("b",), ())
-
-
-def test_4575_the_candidates_build_the_eligible_launches_once_for_the_schedule_too(monkeypatch):
-    """起動の候補と続きの起動の予定は、計画の状態に合う手を 1 回だけ作って両方に使う（`/goal` の打てる回数を数え直さない）。"""
-    calls = []
-    real = run_decide._eligible
-
-    def counted(state, policy):
-        calls.append(1)
-        return real(state, policy)
-
-    monkeypatch.setattr(run_decide, "_eligible", counted)
-    snap = run_decide.Snapshot.of(_snap(state="cancelled", running=[("a", "r1", "s1"), ("b", "r1", "s2")]))
-    acts = run_decide._candidates(RunState(snapshot=snap), Policy(poll=5, attempts=1))
-    assert [a.lane for a in acts] == ["a", "b"] and acts[0].due == ("a", "b")
-    assert len(calls) == 1

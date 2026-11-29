@@ -285,7 +285,7 @@ def first_input(conn: Any, plan_id: str, act: Launch) -> str:
 @durable.step
 def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, Any]) -> dict[str, Any]:
     """レーンの conductor を起動する耐久ステップ。済んだ起動は回復のときに打ち直さない。`how` は `Launch` の
-    cancel・resume・seq・halt・goal・due・spent・final・keys・pending。`halt` なら起動せずに、最後の行が終わったレーンのラッパーを止める（#3173）。"""
+    cancel・resume・seq・halt・goal。`halt` なら起動せずに、最後の行が終わったレーンのラッパーを止める（#3173）。"""
     act = Launch(lane_name, row, **how)
     if act.halt:
         return launch.stop(spec["repo"], spec["plan"], lane_name)
@@ -293,9 +293,7 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
         with _conn(spec) as conn:
             first = first_input(conn, spec["plan_id"], act)
             view, rows = lane.read_view(conn, spec["plan_id"])
-            # 上限の待ちの内訳の「続きの起動が予定されている」レーンと「中止を打ち直さない」レーンと「打ち直しても起動できない失敗で
-            # 止まった」レーンは、起動を決める側が決めた値（`Launch.due`・`Launch.spent`・`Launch.final`）を使う
-            own = machine.lanes_of(view, rows, act.due, act.spent, act.final, act.keys, act.pending)
+            own = machine.lanes_of(view, rows)
             seat = f"{view.lanes[lane_name].machine_id}:{row}"
     except launch.Unsupported as exc:
         return {"ok": False, "final": True, "detail": str(exc)}

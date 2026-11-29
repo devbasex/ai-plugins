@@ -20,7 +20,6 @@ from ndf.progress.lane import fold
 from ndf.progress.lane import launch, liveness
 from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import run as plan_run
-from ndf.progress.plan.run_decide import Report
 from plan_decls import REPO, doc
 from plan_decls import decl as _decl
 from result_json import last_result
@@ -170,36 +169,6 @@ def test_cli_has_no_limits_subcommand_and_no_plans_option(no_git, capsys, tmp_pa
     _, out = _cli(capsys, "status", "p6")
     assert "max_lanes" not in out["metrics"] and "max_plans" not in out["metrics"]
     assert "plans" not in out["items"][0]
-
-
-def test_4575_status_with_a_request_reads_only_the_plan_and_returns_that_request(no_git, capsys, tmp_path, monkeypatch):
-    """`--request` に閉じた起動の失敗の ID を渡すと、`metrics.request` にその 1 行と原因 `detail` を返す。原因を 1 件読むたびに
-    `ndf relay ls`・`ndf progress wait` を起動しないよう、レーンの順番表も生死の材料も読まない。開いている ID は断る。"""
-    _cli(capsys, "start", _plan_file(tmp_path / "plan.json", _doc(_decl("a", [[1]]))))
-    root = tmp_path / "store"
-    with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
-        pid = plan.plan_id("https://example.invalid/o/work", "p6")
-        key = plan_run.write_report(conn, pid, Report("a", "next:s1:1", "上限の設定を読めない", plan_run.LAUNCH_FAILED))
-        still = plan.open_request(conn, pid, {"lane": "a", "kind": "release"}, "リリースしたい", "workflow")
-        plan.close_request(conn, pid, key, "直した")
-
-    def unread(*_a, **_k):
-        raise AssertionError("ID を渡した status はレーンの順番表と生死の材料を読まない")
-
-    monkeypatch.setattr(plan_run, "probes", unread)
-    monkeypatch.setattr(lane, "read_view", unread)
-    code, out = _cli(capsys, "status", "p6", "--request", key)
-    assert code == 0 and out["items"] == []
-    assert out["metrics"]["request"] == {
-        "request": key,
-        "lane": "a",
-        "kind": plan_run.LAUNCH_FAILED,
-        "closed": "直した",
-        "release": None,
-        "detail": "上限の設定を読めない",
-    }
-    code, out = _cli(capsys, "status", "p6", "--request", still)
-    assert out["cause"]["kind"] == "invalid" and still in out["summary"]
 
 
 def test_row_moved_to_another_lane(opened):

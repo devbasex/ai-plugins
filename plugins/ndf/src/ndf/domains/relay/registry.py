@@ -18,9 +18,8 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
-from typing import Any, Callable, Mapping, NamedTuple, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from ndf import identity
 from ndf.contracts import facts, limits
@@ -113,37 +112,10 @@ def running(state_dir: Path) -> list[hub_decide.Running]:
 
 
 def _version(directory: Path) -> Optional[str]:
-    """ラッパーの状態に書かれたバージョン。状態が無いか、バージョンが文字でないか、状態が今の錠を持つ起動のものでなければ None。
-
-    ハブは起動の直前に対象のラッパーの錠を持って前回の状態を消す（`hub._clear_state`）。錠を取ってから消すまでの間に読むと、
-    錠は持たれていても状態は終わった前回の起動のものなので、そのバージョンを混在の判定に使わない（#4575 の決定 7）。
-    前回の起動の状態は次の 2 つで見分ける。
-
-    - ラッパーは錠を放す前に必ず状態を `stopped` にする（`wrapper.Wrapper.run`）。`stopped` の状態は、錠を放したか放す直前の
-      起動のものである。終了処理の途中で pid がまだ残っていても見分けられる
-    - `stopped` を書けずに終わった起動（強制終了など）は、状態に書いた pid のプロセスが無いことで見分ける
-
-    バージョンが無いものは `settled_versions` が読み直して待つので、ハブが錠を放せば一覧から消える。"""
+    """ラッパーの状態に書かれたバージョン。状態が無いかバージョンが文字でなければ None。"""
     state = read_state(directory)
-    current = bool(state) and state.get("state") != "stopped" and _writer_alive(state.get("pid"))
-    version = state.get("version") if current else None
+    version = state.get("version") if state else None
     return version if isinstance(version, str) else None
-
-
-def _writer_alive(pid: Any) -> bool:
-    """状態を書いたラッパーの pid のプロセスがまだあれば真。pid が記録されていなければ確かめられないので真とする。
-
-    pid は `os.getpid()` で記録したプロセスの ID なので、スレッドの ID と見分ける必要が無い。`kill(pid, 0)` だけで確かめ、
-    `/proc` を読まない（終了処理の途中で pid が残る起動は、呼び手が `stopped` の状態で見分ける）。"""
-    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
-        return True
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:  # noqa: NDF401 プロセス: 書いたラッパーは終わっている
-        return False
-    except PermissionError:  # noqa: NDF401 プロセス: ほかの利用者のプロセスとして動いている
-        return True
-    return True
 
 
 def legacy_root(environ: Mapping[str, str]) -> Path:
@@ -159,89 +131,32 @@ def all_running(state_dir: Path, environ: Mapping[str, str]) -> list[hub_decide.
     return running(state_dir) + legacy_running(environ)
 
 
-class Alive(NamedTuple):
-    """1 回ずつ読んだ、今のバージョンの保存先（`running`）と旧い NDF 10.x の保存先（`legacy_running`）の稼働の一覧。
-
-    `Running` からは保存先を区別できないので、混在の判定のために 2 つを分けて持つ。"""
-
-    current: list[hub_decide.Running]
-    legacy: list[hub_decide.Running]
-
-    @property
-    def all(self) -> list[hub_decide.Running]:
-        return self.current + self.legacy
-
-
-def read_alive(state_dir: Path, environ: Mapping[str, str]) -> Alive:
-    return Alive(running(state_dir), legacy_running(environ))
-
-
-def read_alive_for_mix(state_dir: Path, environ: Mapping[str, str], skip: Optional[str]) -> Alive:
-    """混在の判定（`version_mix`）だけに使う稼働の一覧。本数を数えないラッパー自身の起動が使う。
-
-    旧い NDF 10.x の保存先を先に読み、置き換え対象 `skip` のほかに稼働があれば、`version_mix` はそれだけで断るので、
-    今のバージョンの保存先を読まない（配下の錠の確かめと状態ファイルの読み取りを省く）。そのときの `current` は空である。"""
-    legacy = legacy_running(environ)
-    if any(r.name != skip for r in legacy):
-        return Alive([], legacy)
-    return Alive(running(state_dir), legacy)
-
-
-def settled_versions(
-    read: Callable[[], list[hub_decide.Running]],
-    first: list[hub_decide.Running],
-    major: Optional[str],
-    deadline: float,
-    clock: Callable[[], float],
-    sleep: Callable[[float], None],
+def settled(
+    read: Callable[[], list[hub_decide.Running]], deadline: float, clock: Callable[[], float], sleep: Callable[[float], None]
 ) -> list[hub_decide.Running]:
-    """混在の判定に渡す、今のバージョンの保存先のラッパーの一覧（#4575 の決定 7）。
+    """今のバージョンの保存先のラッパーの一覧（`read`）を、バージョンの無いものが無くなるか `deadline`（`clock` の時刻）になるまで
+    読み直し、最後の結果を返す。起動したばかりのラッパーは錠を取った直後にバージョンを書くので、短く待てば記録が現れる（#4575 の決定 7）。
 
-    `read` は今のバージョンの保存先のラッパーを読む関数で、`first` は呼び手が待たずに読んだ最初の結果である。メジャーバージョンが
-    `major` と違う記録があれば、読み直さずにバージョンの無いものを除いて返す（断りの理由に、起動の途中の同じバージョンのラッパーを
-    旧い NDF として載せない）。違うものが無くバージョンの無いものがあれば、`deadline`（`clock` の時刻）まで読み直す。どちらも
-    無くなるか期限を過ぎれば、最後の結果をそのまま返す。
-    """
+    旧い NDF 10.x のラッパーはいつもバージョンが無いので、渡さない（`for_mix` が分けて読む）。"""
     interval = limits.value(VERSION_WAIT, "interval")
-    got = first
-    while True:
-        if any(r.version is not None and hub_decide._major(r.version) != major for r in got):
-            return [r for r in got if r.version is not None]
-        if all(r.version is not None for r in got) or clock() >= deadline:
-            return got
+    got = read()
+    while any(r.version is None for r in got) and clock() < deadline:
         sleep(interval)
         got = read()
+    return got
 
 
-def version_mix(
-    state_dir: Path,
-    version: str,
-    skip: Optional[str],
-    got: Alive,
-    clock: Callable[[], float],
-    sleep: Callable[[float], None],
-) -> tuple[hub_decide.Decision, list[hub_decide.Running]]:
-    """バージョンの混在の判定（`hub_decide.mixed`）を、置き換え対象 `skip` を除いて次の順に行う（#4575 の決定 7）。
+def for_mix(
+    state_dir: Path, environ: Mapping[str, str], skip: Optional[str], clock: Callable[[], float], sleep: Callable[[float], None]
+) -> list[hub_decide.Running]:
+    """バージョンの混在の判定（`hub_decide.mixed`）に渡す、置き換え対象 `skip` を除いた稼働の一覧（#4575 の決定 7）。
 
-    `got` は呼び手が読んだ稼働の一覧（`read_alive`）である。呼び手が本数の判定にも使う一覧をそのまま受け取り、保存先を読み直さない。
-
-    1. 旧い NDF 10.x のラッパーがあれば、待たずに断る
-    2. 今のバージョンの保存先のラッパーを `settled_versions` に渡し、バージョンが未記録のものがあるときだけ、記録を
-       `relay.version-wait` の秒まで読み直して待つ
-
-    判定と一緒に、置き換え対象を除く前の稼働の一覧（今のバージョンの保存先は最後に読んだもの）を返す。呼び手は対象の稼働と本数の
-    上限をこの一覧で判定する。待つ間にバージョンを記録したラッパーも本数に入れるためである。ハブとラッパー自身が同じ順で判定する。
-    """
-    others = [r for r in got.legacy if r.name != skip]
-    if others:
-        return hub_decide.mixed(version, others), got.all
-    last = [got.current]
+    先に旧い NDF 10.x の保存先を読み、対象を除いた後に残れば、今のバージョンの保存先は待たずに読む（混在で断ることが決まっている）。
+    残らなければ、今のバージョンの保存先を `settled` で記録を待って読む。ハブ（起動・再起動）とラッパー自身が同じ順で判定する。"""
+    legacy = [r for r in legacy_running(environ) if r.name != skip]
 
     def read() -> list[hub_decide.Running]:
-        last[0] = running(state_dir)
-        return [r for r in last[0] if r.name != skip]
+        return [r for r in running(state_dir) if r.name != skip]
 
-    first = [r for r in got.current if r.name != skip]
-    deadline = clock() + limits.seconds(VERSION_WAIT)
-    settled = settled_versions(read, first, hub_decide._major(version), deadline, clock, sleep)
-    return hub_decide.mixed(version, settled), last[0] + got.legacy
+    current = read() if legacy else settled(read, clock() + limits.seconds(VERSION_WAIT), clock, sleep)
+    return current + legacy

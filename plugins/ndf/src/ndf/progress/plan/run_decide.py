@@ -55,7 +55,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field, fields, replace
 from datetime import datetime, timezone
 from typing import Any, NamedTuple, Optional, Union
@@ -89,18 +89,7 @@ NEXT_PREFIX = "next:"
 @dataclass(frozen=True)
 class Launch:
     """レーン `lane` の conductor を、行 `row` を始める入力で起動する手。`cancel` があればそのスプリントを中止する入力、
-    `resume` があればそのスプリントへ回答の後の next を打つ入力（`seq` は回答の事象の番号）で起動する。
-
-    `due` は、この手を作った読み直しで、耐久ワークフローが続きの起動を打つ（打ち直す）レーンの名前（`continuing`）である。起動の許可が
-    上限の待ちの内訳を書くときに、起動を決める側と同じ規則で「続きの起動が予定されている」レーンを見分けるために渡す（#4575 の決定 6）。
-    `spent` は、続きの起動が打ち直しの回数を使い切ったか打ち直しても起動できない失敗になったレーンの名前（`exhausted`）で、続きの
-    入力がまだ届いていない。中止した計画では、この耐久ワークフローの間は中止を打ち直さない。上限の待ちの内訳で、中止を打ち直さない
-    レーンと、登録簿に別の席が残るレーンを見分けるために渡す。`final` は `spent` のうち、打ち直しても起動できない失敗（`RunState.final`）で
-    止まったレーンの名前で、リクエストを閉じても打ち直されない。上限の待ちの理由で、閉じる案内と再開の指示の案内を分けるために渡す。
-    `keys` は `spent` のレーンの（レーン, 使い切った起動のキー）で、上限の待ちの理由に、閉じるリクエストを特定する起動のキーと
-    リクエストの ID を載せるために渡す。同じレーンに古い `/goal` の失敗と今の next の失敗のリクエストが並んでも取り違えないためである。
-    `pending` は `keys` のキーのうち、今回の失敗の知らせをまだ書いていない（`RunState.unreported` にある）もので、同じキーの過去の
-    閉じたリクエストを今回の失敗のリクエストとして案内しないために渡す。どれも手の同一性（比較とキー）には含めない。"""
+    `resume` があればそのスプリントへ回答の後の next を打つ入力（`seq` は回答の事象の番号）で起動する。"""
 
     lane: str
     row: str
@@ -109,11 +98,6 @@ class Launch:
     seq: int = 0
     halt: bool = False
     goal: Optional[str] = None
-    due: tuple[str, ...] = field(default=(), compare=False)
-    spent: tuple[str, ...] = field(default=(), compare=False)
-    final: tuple[str, ...] = field(default=(), compare=False)
-    keys: tuple[tuple[str, str], ...] = field(default=(), compare=False)
-    pending: tuple[str, ...] = field(default=(), compare=False)
 
     @property
     def key(self) -> str:
@@ -346,121 +330,13 @@ def _relaunchable(state: RunState, act: Launch, policy: Policy) -> bool:
     return act.key not in state.failed and done < policy.attempts
 
 
-def _eligible(state: RunState, policy: Policy) -> list[Launch]:
-    """計画の状態に合う起動の手（計画の並びの順）。止めた計画では、実行中のスプリントを中止させる手になる。`/goal` の入れ直しは、
-    まだ打てるものだけを残す。今の読み直しで打ったかどうかは見ない（`_candidates` が除く）。"""
+def _candidates(state: RunState, policy: Policy) -> list[Launch]:
+    """起動してよいレーンの手（計画の並びの順）。止めた計画では、実行中のスプリントを中止させる手になる。"""
     snap = _snap(state)
     cancelling = snap.state == CANCELLED
     acts = [a for a in _launches(snap) if a.halt or (a.cancel is not None) == cancelling]
-    return [a for a in acts if a.goal is None or _relaunchable(state, a, policy)]
-
-
-def continuing(state: RunState, eligible: Sequence[Launch]) -> tuple[str, ...]:
-    """耐久ワークフローが続きの起動（中止・回答の後の next・/goal の入れ直し）を打つ、または打ち直すレーンの名前（計画の並びの順）。
-
-    `eligible` は `_candidates` が作った計画の状態に合う手（`_eligible`）で、作り直さない（`/goal` の打てる回数を起動の履歴から
-    数え直さない）。そこから、打ち直しの回数を使い切った起動と打ち直しても起動できない失敗（`failed`）を除く。使い切った起動は、
-    実行中か区切りで止めた計画ではオーガナイザーが「起動に失敗した」のリクエストを閉じるまで打たれず（`_reopen_closed`）、中止した
-    計画ではリクエストを書かないので、この耐久ワークフローの間は打たれない（`cancel_failed` で終えた後に `ndf lanes run` を打ち直すと
-    試し直す）。どちらも予定に数えない。今の読み直しで打った起動（`tried`）と、起動して行の始まりを待つ起動（`launched`）は残す。
-    上限の待ちは失敗に数えないので次の読み直しで打ち直し、起動できた起動はラッパーが動いているためである。起動の許可が上限の待ちの
-    内訳を書くときに使う（`Launch.due`）。"""
-    failed = set(state.failed)
-    return tuple(dict.fromkeys(a.lane for a in eligible if a.continues and a.key not in failed))
-
-
-class Exhausted(NamedTuple):
-    """続きの起動を使い切ったレーン（`lanes`）と、そのうち打ち直しても起動できない失敗で止まったレーン（`final`）。どちらも計画の並びの順。
-    `keys` は（レーン, 使い切った起動のキー）の並びで、`lanes` のレーンごとに 1 つ。`pending` は `keys` のキーのうち、今回の失敗の
-    知らせをまだ書いていないもの（`RunState.unreported`。区切りで止めた計画では再開まで書かない）。"""
-
-    lanes: tuple[str, ...]
-    final: tuple[str, ...]
-    keys: tuple[tuple[str, str], ...] = ()
-    pending: tuple[str, ...] = ()
-
-
-def _resumed(state: RunState) -> set[str]:
-    """`/goal` の入れ直しを最後に打った後に、回答の後の next が起動できたスプリントの ID。
-
-    起動できていれば、その作業は後続の起動で進行を再開したので、古い `/goal` の失敗をそのレーンに当てない。起動の履歴を先頭から
-    1 回だけ走査し、スプリントごとに最後の `/goal` と成功した next の順序を求める（判定する作業ごとに走査し直さない）。"""
-    found: set[str] = set()
-    for h in state.history:
-        if h.key.startswith(GOAL_PREFIX):
-            found.discard(h.key.removeprefix(GOAL_PREFIX))
-        elif h.ok and h.key.startswith(NEXT_PREFIX):
-            # next のキーは `next:<スプリントの ID>:<回答の番号>`
-            found.add(h.key.removeprefix(NEXT_PREFIX).rpartition(":")[0])
-    return found
-
-
-def exhausted(state: RunState, eligible: Sequence[Launch], due: Collection[str]) -> Exhausted:
-    """続きの起動（中止・回答の後の next・/goal の入れ直し）が `failed` に入ったレーンの名前（計画の並びの順）。`continuing` が予定から
-    外したレーンで、続きの入力がまだ届いていない。中止した計画ではリクエストを書かないので、この耐久ワークフローの間は打ち直されず、
-    `cancel_failed` で終えた後に `ndf lanes run` を打ち直すと試し直す。実行中か区切りで止めた計画では「起動に失敗した」のリクエストを
-    閉じるまで打たれない。どちらの計画でも、起動の許可は登録簿に別の席が残るかをこのレーンでも確かめる（席の確かめで断られて使い切った
-    レーンを、自力で枠を空けるレーンに数えないため）。`eligible` は `continuing` と同じ手を使う。
-
-    失敗した `/goal` の入れ直しは、`_eligible` が打てる回数で除き、次の読み直しでは生死の判定も再起動の候補に載せないので、`eligible`
-    には現れない。そのため、失敗した `/goal` のキー（`goal:<スプリントの ID>`）を写しの実行中の作業のスプリントの ID と照らし、
-    そのレーンも返す。中止した計画では `/goal` を入れ直さず、中止の起動が続きを受け持つので照らさない。
-
-    いま続きの起動が予定されたレーン（`due`。`continuing` が同じ `eligible` から求めた値で、ここでは求め直さない）は返さない。
-    たとえば前に `/goal` の入れ直しに失敗したスプリントに回答が載ると、回答の後の next が予定に入る。過去の失敗でそのレーンを
-    使い切ったと数えると、上限の待ちの内訳が自動で進む起動を「リクエストを閉じるまで打ち直されない」と案内してしまうためである。
-
-    失敗した `/goal` のキーは、そのレーンに `eligible` の続きの起動（今の回答に対応する next など）が無いときだけ使う。続きの起動が
-    あれば、そのキーで分類する。前に打ち直しても起動できない失敗で止まった `/goal` が残っていても、今の next が打ち直せる失敗で
-    使い切ったなら、リクエストを閉じれば打ち直されるためである。
-
-    失敗した `/goal` の後に同じスプリントの回答の後の next が起動できていれば（`_resumed`）、その作業は進行を再開しているので、
-    古い `/goal` のキーを使わない。起動できた next は回答を `row_resumed` で済ませるので、そのスプリントは `Snapshot.answered` から外れ、
-    `eligible` に続きの起動が無くなる。古い失敗を当てると、作業中のレーンを使い切ったと数え、待てば進む上限の待ちの対処を `recover` と
-    誤るためである。
-
-    `final` には、使い切った起動のキーが打ち直しても起動できない失敗（`RunState.final`）のレーンを入れる。`_reopen_closed` はその
-    キーを候補に戻さないので、リクエストを閉じる案内と分けるためである。
-
-    `pending` には、使い切った起動のキーのうち、今回の失敗の知らせをまだ書いていない（`RunState.unreported`）ものを入れる。閉じた
-    リクエストを打ち直した後に同じキーが区切りで止めた計画で再び失敗すると、知らせは再開まで書かれず、同じキーの閉じたリクエストは
-    前の失敗のものになるためである。"""
-    failed, final, scheduled = set(state.failed), set(state.final), set(due)
-    ahead = [a for a in eligible if a.continues]
-    current = {a.lane for a in ahead}
-    keys = [(a.lane, a.key) for a in ahead if a.key in failed]
-    snap = state.snapshot
-    if snap is not None and snap.state != CANCELLED:
-        stale = [(lane, sid) for lane, _row, sid in snap.running if lane not in current and f"{GOAL_PREFIX}{sid}" in failed]
-        # 起動の履歴は、古い `/goal` の失敗を当てる候補があるときだけ、判定ごとに 1 回走査する
-        resumed = _resumed(state) if stale else set()
-        keys += [(lane, f"{GOAL_PREFIX}{sid}") for lane, sid in stale if sid not in resumed]
-    gave_up = [(lane, key) for lane, key in keys if lane not in scheduled]
-    first = tuple(dict.fromkeys(lane for lane, _key in gave_up))
-    picked = dict(reversed(gave_up))
-    chosen = tuple((lane, picked[lane]) for lane in first)
-    waiting = {u.key for u in state.unreported}
-    return Exhausted(
-        first,
-        tuple(dict.fromkeys(lane for lane, key in gave_up if key in final)),
-        chosen,
-        tuple(key for _lane, key in chosen if key in waiting),
-    )
-
-
-def _candidates(state: RunState, policy: Policy) -> list[Launch]:
-    """起動してよいレーンの手（計画の並びの順）。止めた計画では、実行中のスプリントを中止させる手になる。どの手にも、続きの起動を
-    打つレーン（`continuing`）と続きの起動を使い切ったレーン（`exhausted`）を載せる。計画の状態に合う手は 1 回だけ作り、候補と予定の
-    両方に使う。"""
     skip = _skip(state)
-    eligible = _eligible(state, policy)
-    due = continuing(state, eligible)
-    spent = exhausted(state, eligible, due)
-    return [
-        replace(a, due=due, spent=spent.lanes, final=spent.final, keys=spent.keys, pending=spent.pending)
-        for a in eligible
-        if a.key not in skip
-    ]
+    return [a for a in acts if a.key not in skip and (a.goal is None or _relaunchable(state, a, policy))]
 
 
 def _finish(state: RunState, outcome: str) -> loop.Next[Act, RunState]:

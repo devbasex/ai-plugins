@@ -29,7 +29,6 @@ from ndf.contracts.worker_kinds import PRODUCT_VERSION, store_kind_of
 from ndf.core import branch_strategy, production_delivery
 from ndf.progress import lane, model, store
 from ndf.progress.lane import launch, liveness, machine
-from ndf.progress.plan import run_decide
 
 # 結果 JSON の tool の名前（サブコマンドのモジュール `cli` の名前から引く）。`ndf.cli` を `cli` の名で束ねると、
 # 副モジュール `ndf.progress.plan.cli` を読む前の `from ndf.progress.plan import cli` が `ndf.cli` を返す
@@ -362,28 +361,13 @@ def release_counts(view: lane.PlanView) -> dict[str, int]:
 def closed_requests(view: lane.PlanView) -> list[dict[str, Any]]:
     """閉じたリクエストと回答（#3128）。レーンはまとめたリリースの回答（バージョン・リリース記録の PR）をここから読み、自分で探さない。
 
-    `closed` は閉じた理由、`release` はまとめたリリースの回答（採らずに閉じたリクエストは None）。起動の失敗の原因 `detail` は載せない。
-    閉じた失敗が増えても、状態を読むたびに入力へ加わる量を増やさないためで、原因は `closed_request` で 1 件ずつ読む（#4575）。
+    `closed` は閉じた理由、`release` はまとめたリリースの回答（採らずに閉じたリクエストは None）。
     """
-    return [_closed_row(r) for r in view.requests.values() if r.closed is not None]
-
-
-def _closed_row(r: lane.Request) -> dict[str, Any]:
-    return {"request": r.key, "lane": r.lane, "kind": r.body.get("kind"), "closed": r.closed, "release": r.release}
-
-
-def closed_request(view: lane.PlanView, key: str) -> dict[str, Any]:
-    """閉じたリクエスト `key` の 1 行（`closed_requests` の行と同じ項目）。「起動に失敗した」のリクエスト（中身の `kind` が
-    `launch_failed`）なら、耐久ワークフローが中身に記録した具体的な失敗の原因 `detail` も載せる（#4575）。開いたときの理由は
-    「レーン X を起動できない」という定型文で原因を含まないので、上限の待ちの理由の文が閉じたリクエストの ID から原因を読む先をここにする。
-    計画に無い ID と、まだ開いている ID は `PlanInputError`。"""
-    found = view.requests.get(key)
-    if found is None or found.closed is None:
-        raise PlanInputError(f"計画 {view.name} に閉じたリクエスト {key} は無い")
-    row = _closed_row(found)
-    if found.body.get("kind") == run_decide.LAUNCH_FAILED:
-        row["detail"] = found.body.get("detail")
-    return row
+    return [
+        {"request": r.key, "lane": r.lane, "kind": r.body.get("kind"), "closed": r.closed, "release": r.release}
+        for r in view.requests.values()
+        if r.closed is not None
+    ]
 
 
 def complete_plan(conn: sa.Connection, pid: str) -> bool:
@@ -474,11 +458,7 @@ def _stall_warnings(items: list[dict[str, Any]], verdicts: dict[str, Any]) -> li
 
 
 def _plan_metrics(
-    pid: str,
-    view: lane.PlanView,
-    rows: dict[str, list[lane.LaneRow]],
-    stalls: list[str],
-    machine_sum: Optional[dict[str, Any]] = None,
+    pid: str, view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], stalls: list[str], machine_sum: Optional[dict[str, Any]] = None
 ) -> dict[str, Any]:
     """計画全体の集計（結果 JSON の metrics）。`machine_sum` はマシンの稼働中の数と上限（生死を読んだときだけ）。"""
     body = {
