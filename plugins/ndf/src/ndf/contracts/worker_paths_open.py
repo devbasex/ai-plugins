@@ -1,6 +1,6 @@
 """作業ディレクトリを根から 1 要素ずつリンクをたどらずに解いて開くところ（`worker_paths` の下の層）。
 
-解く・開く・突き合わせるの 3 つと、名前の指す先の入れ替え（`exchange`）だけを持ち、名前の形と中の名前の読み書きは `worker_paths` が持つ。
+解く・開く・突き合わせるの 3 つだけを持ち、名前の形と中の名前の読み書きは `worker_paths` が持つ。
 公開の名前（`open_workdir`・`open_resolved`・`resolve_existing`・`dir_id`・`check_dir_id` と `WorkDir`・`Origin`・
 `EntryUnsafe`）は `worker_paths` が引き直すので、使う側は `worker_paths` だけを読み込めばよい。
 """
@@ -402,35 +402,6 @@ def _lstat(wd: WorkDir, name: str) -> Optional[os.stat_result]:
         return os.stat(name, dir_fd=wd.fd, follow_symlinks=False)
     except FileNotFoundError:  # noqa: NDF401 ファイル: 無い名前は確かめるものが無い
         return None
-
-
-# 2 つの名前の指す先を入れ替える指定（Linux の <linux/fs.h> の RENAME_EXCHANGE、macOS の <stdio.h> の RENAME_SWAP）
-_EXCHANGE_FLAG = 0x2
-
-
-def exchange(src_dir_fd: int, src: str, dst_dir_fd: int, dst: str) -> None:
-    """`src` と `dst` の指す先を 1 回の操作で入れ替える。どちらの名前も、入れ替えの途中で空くことは無い。
-
-    Linux は `renameat2` の `RENAME_EXCHANGE`、macOS は `renameatx_np` の `RENAME_SWAP` を使い、リンクをたどらない。
-    関数が無い OS（`ENOSYS`）や、入れ替えに対応しないファイルシステムでは、何も変えずに `OSError` を上げる。
-    """
-    call = _exchange_call()
-    if call is None:
-        raise OSError(errno.ENOSYS, os.strerror(errno.ENOSYS), dst)
-    if call(src_dir_fd, os.fsencode(src), dst_dir_fd, os.fsencode(dst), _EXCHANGE_FLAG) != 0:
-        err = ctypes.get_errno()
-        raise OSError(err, os.strerror(err), dst)
-
-
-def _exchange_call():  # noqa: ANN202 ctypes の関数
-    """libc の `renameat2`（Linux）か `renameatx_np`（macOS）。引けなければ None。"""
-    try:
-        call = getattr(ctypes.CDLL(None, use_errno=True), "renameatx_np" if sys.platform == "darwin" else "renameat2")
-    except (OSError, AttributeError):  # noqa: NDF401 ファイル: 引けなければ None（入れ替えずに ENOSYS を上げる）
-        return None
-    call.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-    call.restype = ctypes.c_int
-    return call
 
 
 ACL_TYPE_EXTENDED = 0x00000100  # macOS の <sys/acl.h>

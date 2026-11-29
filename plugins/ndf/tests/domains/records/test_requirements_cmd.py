@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import errno
-import os
-import re
 import stat
 from pathlib import Path
 
@@ -13,21 +10,12 @@ import pytest
 
 from ndf import cli
 from ndf.adapters.git import Git
-from ndf.contracts import result, worker_paths_swap
+from ndf.contracts import result
 from ndf.core import requirements_decide as rd
 from ndf.domains.records import requirements_cmd
 
 REQ = "issues/issue-7-requirements.md"
 PLAN = "issues/issue-7-plan.md"
-_LOCK_PLACE = requirements_cmd.lock_place
-
-
-@pytest.fixture(autouse=True)
-def _locks(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """stamp のロックの保存先を、作業場所の外の一時ディレクトリへ向ける（本物のホームの下へ書かない）。"""
-    place = tmp_path_factory.mktemp("locks")
-    monkeypatch.setattr(requirements_cmd, "lock_place", lambda: place)
-    return place
 
 
 def _doc(number: int = 7, criteria: str = "- [ ] 甲が動く\n- [ ] 乙が動く\n") -> str:
@@ -241,178 +229,3 @@ def test_stamp_writes_nothing_when_the_plan_changed_after_reading(repo: Path, ca
     code, got = _stamp(capsys, last_result, repo)
     assert (code != 0, got["cause"]["kind"]) == (True, "precondition")
     assert (repo / PLAN).read_text(encoding="utf-8") == _plan("1")
-
-
-@pytest.fixture
-def plain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Git を起動しない作業場所。計画を置き、要求仕様書の読み出しを差し替える（Git との接続は CLI のテストが確かめる）。"""
-    (tmp_path / "issues").mkdir()
-    (tmp_path / PLAN).write_text(_plan(), encoding="utf-8")
-    doc = rd.parse_doc(REQ, _doc().encode("utf-8"), source="worktree", commit=None, repo="o/r")
-    monkeypatch.setattr(requirements_cmd.requirements_docs, "find", lambda numbers, **kw: [doc])
-    return tmp_path
-
-
-def _stamp_plain(root: Path) -> list[dict]:
-    return requirements_cmd.stamp_plan(root, PLAN, git=Git(root), repo="o/r", base="main", remote="origin")
-
-
-def _leave_an_interrupted_swap(root: Path, data: str, *, swapped: bool = True) -> Path:
-    """前回の書き直しが止まり、復旧用のディレクトリに `data` を残した状態を作る。
-
-    `swapped` なら入れ替えた直後（記録の inode は元のパスへ出た新しい内容のファイル）、偽なら入れ替えの前（記録の inode は `data`）。
-    """
-    left = root / "issues" / worker_paths_swap.recovery_dirname("issue-7-plan.md")
-    left.mkdir(mode=0o700)
-    (left / "data").write_text(data, encoding="utf-8")
-    prepared = (root / PLAN).stat() if swapped else (left / "data").stat()
-    (left / "record").write_bytes(b"ndf-replace-unchanged 1\nissue-7-plan.md\n" + f"{prepared.st_dev} {prepared.st_ino}\n".encode())
-    return left
-
-
-def test_stamp_stops_on_an_interrupted_swap_that_holds_a_save(plain: Path) -> None:
-    # 入れ替える直前に保存が入り、入れ替えた直後に止まった残りを照らさずに続けない（PR 4831 r1-6）
-    left = _leave_an_interrupted_swap(plain, _plan("1"))
-    with pytest.raises(requirements_cmd._Stop) as e:
-        _stamp_plain(plain)
-    assert e.value.kind == "precondition" and str(left / "data") in e.value.detail
-    assert (plain / PLAN).read_text(encoding="utf-8") == _plan()
-    assert (left / "data").read_text(encoding="utf-8") == _plan("1")
-
-
-def test_stamp_drops_an_interrupted_swap_that_lacks_no_edit_and_goes_on(plain: Path) -> None:
-    # 残りがハッシュ値の行のほかは今の計画と同じなら、失うものが無いので消して続ける（PR 4831 r1-6）
-    left = _leave_an_interrupted_swap(plain, _plan())
-    _stamp_plain(plain)
-    assert not left.exists()
-    assert "受け入れ条件のハッシュ値: #7=" in (plain / PLAN).read_text(encoding="utf-8")
-
-
-def test_stamp_stops_when_the_leftover_could_not_be_dropped(plain: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # 照らした後に残りが変わって片付けられなければ、済んだと扱わずに回収先を添えて止まる（PR 4831 r3-7）
-    left = _leave_an_interrupted_swap(plain, _plan())
-    monkeypatch.setattr(worker_paths_swap, "drop_interrupted", lambda wd, found, **kw: False)
-    with pytest.raises(requirements_cmd._Stop) as e:
-        _stamp_plain(plain)
-    assert e.value.kind == "precondition" and str(left / "data") in e.value.detail
-    assert (plain / PLAN).read_text(encoding="utf-8") == _plan()
-
-
-def test_stamp_resumes_after_stopping_before_the_swap(plain: Path) -> None:
-    # 入れ替えの前に止まった書きかけの出力は、元の計画が変わっていないので、打ち直すと消して書き直す（PR 4831 r2-5・r2-6）
-    left = _leave_an_interrupted_swap(plain, "書きかけ", swapped=False)
-    _stamp_plain(plain)
-    assert not left.exists()
-    assert "受け入れ条件のハッシュ値: #7=" in (plain / PLAN).read_text(encoding="utf-8")
-
-
-def test_stamp_keeps_a_recovery_folder_it_did_not_make(plain: Path) -> None:
-    # NDF が作った形と確かめられないディレクトリは、中を消さずに止まる（PR 4831 r2-4）
-    left = _leave_an_interrupted_swap(plain, _plan())
-    (left / "note").write_text("利用者のメモ", encoding="utf-8")
-    with pytest.raises(requirements_cmd._Stop) as e:
-        _stamp_plain(plain)
-    assert e.value.kind == "precondition"
-    assert sorted(p.name for p in left.iterdir()) == ["data", "note", "record"]
-    assert (plain / PLAN).read_text(encoding="utf-8") == _plan()
-
-
-def test_stamp_points_at_the_free_space_when_the_record_is_cut_short(plain: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # 記録の短い書き込みは権限でなく容量や上限で起きるので、権限を直す案内を出さない。計画は更新しない（PR 4831 r13-4）
-    real_write = os.write
-    # 記録の先頭行の書き込みだけを短くする（ロックのファイルの受け持ちの一覧は書き切る）
-    monkeypatch.setattr(
-        os, "write", lambda fd, text: real_write(fd, text[:3] if bytes(text).startswith(b"ndf-replace-unchanged") else text)
-    )
-    with pytest.raises(requirements_cmd._Stop) as e:
-        _stamp_plain(plain)
-    assert e.value.kind == "precondition" and "空き容量" in e.value.detail and "権限" not in e.value.detail
-    assert (plain / PLAN).read_text(encoding="utf-8") == _plan()
-    assert not (plain / "issues" / worker_paths_swap.recovery_dirname("issue-7-plan.md")).exists()
-
-
-def test_stamp_keeps_both_failures_when_the_cleanup_after_a_short_write_fails(plain: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # 短い書き込みの後に片付けも落ちたら、容量の案内と書けなかった記録のパスに、残ったディレクトリの場所を添える。
-    # 消せる状態に戻して打ち直すと、NDF が残りを片付けて計画を更新する（PR 4831 r14-1・r14-2・r14-3・r14-4）
-    left = plain / "issues" / worker_paths_swap.recovery_dirname("issue-7-plan.md")
-    real_write, real_unlink = os.write, os.unlink
-    inode_line = re.compile(rb"[0-9]+ [0-9]+\n")
-    # inode の行の書き込みだけを短くし、記録の削除だけを落とす
-    monkeypatch.setattr(os, "write", lambda fd, text: real_write(fd, text[:4] if inode_line.fullmatch(bytes(text)) else text))
-
-    def unlink(path, *, dir_fd=None):
-        if path == "record":
-            raise PermissionError(errno.EACCES, "Permission denied")
-        return real_unlink(path, dir_fd=dir_fd)
-
-    monkeypatch.setattr(os, "unlink", unlink)
-    with pytest.raises(requirements_cmd._Stop) as e:
-        _stamp_plain(plain)
-    detail = e.value.detail
-    assert e.value.kind == "precondition" and "空き容量" in detail
-    assert str(left / "record") in detail and f"復旧用のディレクトリ {left} を片付けられなかった" in detail
-    assert sorted(p.name for p in left.iterdir()) == ["record"]
-    assert (plain / PLAN).read_text(encoding="utf-8") == _plan()
-    monkeypatch.setattr(os, "write", real_write)
-    monkeypatch.setattr(os, "unlink", real_unlink)
-    _stamp_plain(plain)
-    assert not left.exists()
-    assert "受け入れ条件のハッシュ値: #7=" in (plain / PLAN).read_text(encoding="utf-8")
-
-
-def test_stamp_names_the_file_it_could_not_write_for_lack_of_space(plain: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # 容量の不足で書けなかったときは、書けなかったファイルのパスを添える（ホームと作業場所が別のファイルシステムでも直す先が分かる。PR 4831 r14-2）
-    def full(fd, data, offset):
-        raise OSError(errno.ENOSPC, "No space left on device")
-
-    monkeypatch.setattr(os, "pwrite", full)
-    with pytest.raises(requirements_cmd._Stop) as e:
-        _stamp_plain(plain)
-    assert e.value.kind == "precondition" and "空き容量" in e.value.detail
-    assert "swap-" in e.value.detail and ".lock" in e.value.detail
-    assert (plain / PLAN).read_text(encoding="utf-8") == _plan()
-
-
-def test_stamp_lock_place_does_not_follow_the_state_variables(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    # 状態の保存先の環境変数が違う実行どうしも、同じ計画には同じロックを取る（PR 4831 r5-1）
-    monkeypatch.setenv("NDF_STATE_HOME", str(tmp_path / "a"))
-    first = _LOCK_PLACE()
-    monkeypatch.setenv("NDF_STATE_HOME", str(tmp_path / "b"))
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "c"))
-    monkeypatch.setenv("HOME", str(tmp_path / "d"))
-    monkeypatch.setenv("TMPDIR", str(tmp_path / "e"))
-    assert _LOCK_PLACE() == first
-
-
-@pytest.mark.parametrize("account", ["missing", "read_only"])
-def test_stamp_lock_place_falls_back_to_a_place_per_uid(account: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    # アカウント情報に無い UID（任意の UID のコンテナ）も、書けないホームも、落ちずに UID ごとの共有の保存先を使う（PR 4831 r6-6・r6-10）
-    home = tmp_path / "home"
-    home.mkdir()
-
-    def account_of(uid: int):
-        if account == "missing":
-            raise KeyError(uid)
-        return type("Entry", (), {"pw_dir": str(home)})()
-
-    monkeypatch.setattr(requirements_cmd.pwd, "getpwuid", account_of)
-    monkeypatch.setattr(requirements_cmd, "_can_create_in", lambda place: False)
-    got = _LOCK_PLACE()
-    assert got == Path("/tmp") / f"{requirements_cmd.identity.load().name}-stamp-{requirements_cmd.os.geteuid()}"
-
-
-def test_stamp_lock_place_uses_the_account_home_when_it_is_writable(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setattr(requirements_cmd.pwd, "getpwuid", lambda uid: type("Entry", (), {"pw_dir": str(home)})())
-    assert _LOCK_PLACE() == home / ".local" / "state" / requirements_cmd.identity.load().name
-
-
-def test_stamp_stops_when_the_lock_place_is_in_the_worktree(repo: Path, capsys, last_result, monkeypatch: pytest.MonkeyPatch) -> None:
-    # ロックの保存先が作業場所の中にあれば、強制終了で残ったロックが git status に出るので、何も書かずに止まる（PR 4831 r5-7）
-    (repo / PLAN).write_text(_plan(), encoding="utf-8")
-    monkeypatch.setattr(requirements_cmd, "lock_place", lambda: repo / ".local" / "state" / "ndf")
-    code, got = _stamp(capsys, last_result, repo)
-    assert (code != 0, got["cause"]["kind"]) == (True, "precondition")
-    assert not (repo / ".local").exists()
-    assert (repo / PLAN).read_text(encoding="utf-8") == _plan()

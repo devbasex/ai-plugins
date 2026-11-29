@@ -1,7 +1,0 @@
-{
-  "summary": "`ndf records requirements stamp` が同じ実装計画の書き換えのロックを待つ上限の秒。ロックの中では git もネットワークも使わず作業場所の中のファイルだけを操作するので、上限まで終わらない実行は待っても終わらない状態にあると見なして止まる。ロックの中の所要時間は測っていない",
-  "seconds": 5,
-  "read_by": [
-    "ndf.contracts.worker_paths_swap"
-  ]
-}
