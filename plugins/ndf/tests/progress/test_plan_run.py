@@ -877,6 +877,21 @@ def test_4575_a_cancel_that_used_up_its_attempts_is_not_scheduled_for_the_cap_re
     pol = Policy(poll=5, attempts=1)
     snap = run_decide.Snapshot.of(_snap(state="cancelled", running=[("a", "r1", "s1"), ("b", "r1", "s2")]))
     state = RunState(snapshot=snap, failed=("cancel:s2",))
-    assert run_decide.continuing(state, pol) == ("a",)
     (act,) = run_decide._candidates(state, pol)
     assert act == Launch("a", "r1", cancel="s1") and act.due == ("a",)
+
+
+def test_4575_the_candidates_build_the_eligible_launches_once_for_the_schedule_too(monkeypatch):
+    """起動の候補と続きの起動の予定は、計画の状態に合う手を 1 回だけ作って両方に使う（`/goal` の打てる回数を数え直さない）。"""
+    calls = []
+    real = run_decide._eligible
+
+    def counted(state, policy):
+        calls.append(1)
+        return real(state, policy)
+
+    monkeypatch.setattr(run_decide, "_eligible", counted)
+    snap = run_decide.Snapshot.of(_snap(state="cancelled", running=[("a", "r1", "s1"), ("b", "r1", "s2")]))
+    acts = run_decide._candidates(RunState(snapshot=snap), Policy(poll=5, attempts=1))
+    assert [a.lane for a in acts] == ["a", "b"] and acts[0].due == ("a", "b")
+    assert len(calls) == 1

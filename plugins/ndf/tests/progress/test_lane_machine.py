@@ -38,7 +38,7 @@ def test_count_adds_each_live_lane_and_each_running_wrapper_once_but_not_the_lan
 def test_count_takes_wrappers_of_any_role_and_wrappers_outside_the_registry():
     """オーガナイザーのような計画に無いラッパーも、登録簿に無く錠だけを持つラッパーも 1 本と数える（受け入れ条件 7）。"""
     listed = {"org": {"name": "org", "running": True, "role": "organizer"}, "bare": {"name": "bare", "running": True, "registered": False}}
-    assert machine.count([OWN], listed, "w-a") == machine.Count(2, ("bare", "org"), (), ("bare", "org"))
+    assert machine.count([OWN], listed, "w-a") == machine.Count(2, ("bare", "org"), (), frozenset({"bare", "org"}))
 
 
 def test_a_live_lane_whose_wrapper_stopped_keeps_its_seat():
@@ -669,7 +669,8 @@ def test_4575_a_stalled_wrapper_is_not_called_working_and_needs_recovery(monkeyp
         "ラッパーが作業中のレーン: なし。" in got["detail"] and "復旧すれば上限の判定を経ずに続きを起動できるレーン: w-b。" in got["detail"]
     )
     assert got["detail"].endswith(
-        "停止状態のレーンを復旧するか、作業の無いラッパーを止めるか、席が残るレーンを再開し、あわせて 1 本が作業を終えると起動できる）"
+        "停止状態のレーンを復旧するか、作業の無いラッパーを止めるか、席が残るレーンを再開する必要がある。"
+        "作業を終えたレーンと止めた作業の無いラッパーが、あわせて 1 本になると起動できる）"
     )
 
 
@@ -707,6 +708,50 @@ def test_4575_a_stalled_wrapper_without_a_running_row_is_stopped_not_counted_for
     got = machine.own_only_detail(parts, 1, 1)
     assert (parts.stray, parts.stuck, parts.action, parts.need_cap) == (("w-b",), (), machine.RECOVER, None)
     assert "ラッパーを止めるだけで枠が空くレーン: w-b。" in got
+    # 止めた時点で 1 本空くので、ほかの作業の完了を待つとは書かない（文末の全体で確かめる）
+    assert got.endswith(
+        "作業中のレーンと続きの起動が予定されたレーンだけでは 1 本空かないので、停止状態のレーンを復旧するか、作業の無いラッパーを止めるか、"
+        "席が残るレーンを再開する必要がある。作業を終えたレーンと止めた作業の無いラッパーが、あわせて 1 本になると起動できる）"
+    )
+    assert "本が作業を終えると起動できる" not in got
+
+
+def test_4575_running_wrappers_that_need_a_replacement_to_get_the_cancel_are_not_called_working():
+    """上限 1 で、回答待ちの a と b のラッパーがともに動いたまま席が空の計画を中止すると、どちらの中止の入力も起動の許可を通した
+    置き換えでしか届かず、互いに塞ぎ合うので、待つのではなく上限を 2 以上へ引き上げると書く（a と b のどちらの起動でも同じ）。"""
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True)), plan="p6", due=("w-a", "w-b"), cancelled=True)
+    listed = {name: {**_row(plan_name="p6", cwd="/own"), "name": name, "seat": None} for name in ("w-a", "w-b")}
+    for lane_wrapper, other in (("w-a", "w-b"), ("w-b", "w-a")):
+        parts = _split(own, listed, lane_wrapper, 1)
+        got = machine.own_only_detail(parts, 1, 1)
+        assert (parts.working, parts.blocked, parts.action, parts.need_cap) == ((), (other,), machine.RAISE_CAP, 2)
+        assert "ラッパーが作業中のレーン: なし。" in got and f"置き換える必要があるレーン: {other}。" in got
+        assert "起動の許可が要る 1 本とこのレーンで上限 1 を超えるので、上限を 2 以上へ引き上げるまで起動できない）" in got
+
+
+def test_4575_a_running_wrapper_whose_seat_remains_still_works_through_its_continuing_launch():
+    """席が残るラッパーは、続きの起動が予定されていても上限の判定を経ずに置き換えられるので、作業中に数え、待てばよい。"""
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True)), seats=(("w-b", "lane-b:r1"),), plan="p6", due=("w-a", "w-b"))
+    listed = {"w-b": {**_row(plan_name="p6", cwd="/own"), "name": "w-b", "seat": "lane-b:r1"}}
+    parts = _split(own, listed, "w-a", 1)
+    assert (parts.working, parts.blocked, parts.action) == (("w-b",), (), machine.WAIT)
+
+
+def test_4575_a_cancel_that_used_up_its_attempts_is_counted_for_raising_the_cap():
+    """中止した計画で、上限 1 を席の残る b が占め、b の中止の起動が打ち直しの回数を使い切れば、b はこの `ndf lanes run` の間は
+    中止を打ち直されず、中止した計画は再開もできないので、上限を 2 以上へ引き上げ、終わった後に `ndf lanes run` を打ち直すと書く。
+    リクエストを閉じる・再開するとは案内しない。"""
+    seats = (("w-b", "lane-b:r1"),)
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True)), seats=seats, plan="p6", due=("w-a",), cancelled=True)
+    parts = _split(own, {"w-b": _seat("w-b", "lane-b:r1")}, "w-a", 1)
+    got = machine.own_only_detail(parts, 1, 1)
+    assert (parts.idle, parts.action, parts.need_cap) == (("w-b",), machine.RAISE_CAP, 2)
+    assert "中止の起動が打ち直しの回数を使い切ったので、この `ndf lanes run` が終わるまで中止を打ち直さないレーン: w-b。" in got
+    assert got.endswith(
+        "上限を 2 以上へ引き上げるまで起動できない。中止の起動を使い切ったレーンは、ほかのレーンの中止が終わって `ndf lanes run` が "
+        "`cancel_failed` で終わった後に、`ndf lanes run p6` を打ち直すと中止を試し直す）"
+    )
+    assert "再開" not in got
 
 
 def test_4575_the_split_reuses_the_running_wrappers_the_count_judged(monkeypatch):

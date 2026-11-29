@@ -344,24 +344,27 @@ def _eligible(state: RunState, policy: Policy) -> list[Launch]:
     return [a for a in acts if a.goal is None or _relaunchable(state, a, policy)]
 
 
-def continuing(state: RunState, policy: Policy) -> tuple[str, ...]:
+def continuing(state: RunState, eligible: Sequence[Launch]) -> tuple[str, ...]:
     """耐久ワークフローが続きの起動（中止・回答の後の next・/goal の入れ直し）を打つ、または打ち直すレーンの名前（計画の並びの順）。
 
-    `_candidates` と同じ手から、打ち直しの回数を使い切った起動と打ち直しても起動できない失敗（`failed`）を除く。使い切った起動は、
-    オーガナイザーがリクエストを閉じるまで打たれない（`_reopen_closed`）ので、予定に数えない。今の読み直しで打った起動（`tried`）と、
-    起動して行の始まりを待つ起動（`launched`）は残す。上限の待ちは失敗に数えないので次の読み直しで打ち直し、起動できた起動は
-    ラッパーが動いているためである。起動の許可が上限の待ちの内訳を書くときに使う（`Launch.due`）。"""
+    `eligible` は `_candidates` が作った計画の状態に合う手（`_eligible`）で、作り直さない（`/goal` の打てる回数を起動の履歴から
+    数え直さない）。そこから、打ち直しの回数を使い切った起動と打ち直しても起動できない失敗（`failed`）を除く。使い切った起動は、
+    実行中か区切りで止めた計画ではオーガナイザーが「起動に失敗した」のリクエストを閉じるまで打たれず（`_reopen_closed`）、中止した
+    計画ではリクエストを書かないので、この耐久ワークフローの間は打たれない（`cancel_failed` で終えた後に `ndf lanes run` を打ち直すと
+    試し直す）。どちらも予定に数えない。今の読み直しで打った起動（`tried`）と、起動して行の始まりを待つ起動（`launched`）は残す。
+    上限の待ちは失敗に数えないので次の読み直しで打ち直し、起動できた起動はラッパーが動いているためである。起動の許可が上限の待ちの
+    内訳を書くときに使う（`Launch.due`）。"""
     failed = set(state.failed)
-    acts = [a for a in _eligible(state, policy) if a.continues and a.key not in failed]
-    return tuple(dict.fromkeys(a.lane for a in acts))
+    return tuple(dict.fromkeys(a.lane for a in eligible if a.continues and a.key not in failed))
 
 
 def _candidates(state: RunState, policy: Policy) -> list[Launch]:
     """起動してよいレーンの手（計画の並びの順）。止めた計画では、実行中のスプリントを中止させる手になる。どの手にも、続きの起動を
-    打つレーン（`continuing`）を載せる。"""
+    打つレーン（`continuing`）を載せる。計画の状態に合う手は 1 回だけ作り、候補と予定の両方に使う。"""
     skip = _skip(state)
-    due = continuing(state, policy)
-    return [replace(a, due=due) for a in _eligible(state, policy) if a.key not in skip]
+    eligible = _eligible(state, policy)
+    due = continuing(state, eligible)
+    return [replace(a, due=due) for a in eligible if a.key not in skip]
 
 
 def _finish(state: RunState, outcome: str) -> loop.Next[Act, RunState]:

@@ -42,7 +42,7 @@ from ndf.core import durable
 from ndf.core import durable_locks as locks
 from ndf.progress import command, model, store
 from ndf.progress.lane import PlanView, launch, liveness, read_view
-from ndf.progress.lane.types import LaneRow, RUNNING
+from ndf.progress.lane.types import CANCELLED, LaneRow, RUNNING
 
 # マシンの上限の設定（`ndf.contracts.named_cap` と同じ値）と、起動の排他を待つ上限の設定
 CAP_POLICY = named_cap.POLICY
@@ -73,7 +73,8 @@ class PlanLanes:
     `lanes` は（ラッパーの名前, 実行中の行を持つか）、`readable` はステートマシンを読めたか。`seats` は（ラッパーの名前, 実行中の行の席
     `<レーンのステートマシンの ID>:<行のキー>`）で、登録簿の席がこれと同じレーンは、上限の判定を経ずに続きの起動（`--seated`）を打てる。
     `plan` は計画の名前（席を書く前のバージョンの登録簿の行と突き合わせる）、`due` は耐久ワークフローが続きの起動を打つ（打ち直す）
-    レーンのラッパーの名前。起動を決める側（`run_decide.continuing`）が決めた値を `lanes_of` が受け取って写し、ここでは決めない。"""
+    レーンのラッパーの名前。起動を決める側（`run_decide.continuing`）が決めた値を `lanes_of` が受け取って写し、ここでは決めない。
+    `cancelled` は計画が中止されているか（中止の起動を使い切ったレーンは、その `ndf lanes run` が終わるまで打ち直されない）。"""
 
     key: str
     lanes: tuple[tuple[str, bool], ...] = ()
@@ -81,17 +82,19 @@ class PlanLanes:
     seats: tuple[tuple[str, str], ...] = ()
     plan: str = ""
     due: tuple[str, ...] = ()
+    cancelled: bool = False
 
 
 @dataclass(frozen=True)
 class Count:
     """マシンの数え方の結果。`total` は数えたラッパーの数、`lanes` は数えたラッパー、`unreadable` は読めない計画。`running` は
-    数えたラッパーのうち一覧で動いているもので、上限に当たったときの内訳（`own_only_split`）が稼働の判定をし直さずに使う。"""
+    数えたラッパーのうち一覧で動いているもので、上限に当たったときの内訳（`own_only_split`）が稼働の判定をし直さずに使う。集合のまま
+    持ち、名前を並べるのは内訳を利用者に示すときだけにする（上限に収まる判定や集計では並べない）。"""
 
     total: int
     lanes: tuple[str, ...]
     unreadable: tuple[str, ...]
-    running: tuple[str, ...] = ()
+    running: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -99,16 +102,21 @@ class Split:
     """同じ計画のレーンだけで上限に当たったときの、数えたレーンの内訳と対処（`own_only_split` が 1 回だけ求める）。
 
     内訳は、ほかの起動の許可を経ずに稼働中の数を減らせるか・オーガナイザーの操作が要るかで分ける。
-    - `working`: ラッパーが作業中（動いていて停止状態でない）。作業を終えると稼働中の数が減る
+    - `working`: ラッパーが作業中（動いていて停止状態でなく、下の `blocked` でない）。作業を終えると稼働中の数が減る
+    - `blocked`: ラッパーは動いていて停止状態でないが、席が無く、続きの起動（中止・回答の後の next など）が予定されている。その入力を
+      受け取るには起動の許可を通してラッパーを置き換える必要があり、置き換えるまで自力では作業を終えないので、起動の許可が要る
     - `due`: ラッパーは動いていないが席が残り、続きの起動が予定されている。起動して作業を終えると稼働中の数が減る
-    - `idle`: ラッパーは動いていないが席が残り、続きの起動が予定されていない。再開するまで稼働中に数え続ける
+    - `idle`: ラッパーは動いていないが席が残り、続きの起動が予定されていない。再開するまで稼働中に数え続ける。中止した計画では、
+      中止の起動が打ち直しの回数を使い切ったレーンである。その `ndf lanes run` が終わるまで打ち直されず、中止した計画は再開もできない
+      ので、起動の許可が要るレーンと同じに上限の引き上げの本数に数える
     - `stalled`: ラッパーが停止状態で席が残る。復旧すれば上限の判定を経ずに続きを起動でき、作業を終えると稼働中の数が減る
     - `stuck`: ラッパーが停止状態で席が無く、実行中の行を持つ。復旧にも起動の許可が要る
     - `bare`: ラッパーも有効な席も無い。起動の許可を通るまで稼働中に数え続ける
     - `stray`: ラッパーが停止状態で、実行中の行を持たない（前の行を終え、次の行が未着手）。ラッパーを止めるだけで稼働中の数が減り、
       起動の許可は要らない
 
-    `free` は起動に要る、稼働中の数を減らす本数、`action` は対処、`need_cap` は上限の引き上げが要るときの要る上限の値。"""
+    `free` は起動に要る、稼働中の数を減らす本数、`action` は対処、`need_cap` は上限の引き上げが要るときの要る上限の値。
+    `cancelled` と `plan` は、計画が中止されているかと計画の名前で、理由の文の案内に使う。"""
 
     working: tuple[str, ...]
     due: tuple[str, ...]
@@ -120,6 +128,9 @@ class Split:
     action: str
     need_cap: Optional[int] = None
     stray: tuple[str, ...] = ()
+    blocked: tuple[str, ...] = ()
+    cancelled: bool = False
+    plan: str = ""
 
 
 class PlanPlace(NamedTuple):
@@ -146,7 +157,7 @@ def count(plans: Sequence[PlanLanes], listed: Mapping[str, Mapping[str, Any]], s
     running = {name for name, row in listed.items() if liveness.wrapper_running(row)}
     seen = (live | running) - {skip}
     unreadable = tuple(sorted({p.key for p in plans if not p.readable}))
-    return Count(len(seen), tuple(sorted(seen)), unreadable, tuple(sorted(running & seen)))
+    return Count(len(seen), tuple(sorted(seen)), unreadable, frozenset(running & seen))
 
 
 def admit(total: int, cap: int) -> bool:
@@ -196,26 +207,30 @@ WAIT, RECOVER, RAISE_CAP = "wait", "recover", "raise-cap"
 def own_only_split(got: Count, cap: int, own: PlanLanes, listed: Mapping[str, Mapping[str, Any]]) -> Split:
     """数えたレーン（どれも自分の計画 `own` のもの）の内訳と対処。席は自分の計画の実行中の行とだけ突き合わせる。
 
-    起動の許可を要するのは、停止状態で席が無く実行中の行を持つレーン・ラッパーも有効な席も無いレーンと、このレーンである。この本数が
-    上限を超えれば、ほかのレーンがすべて作業を終えても、許可を要するレーンどうしが互いの起動を塞ぐので、上限をその本数へ引き上げるまで
-    起動できない。実行中の行を持たない停止状態のラッパーは、止めるだけで稼働中の数が減るので、許可を要する本数に数えない。
-    超えなければ、起動に要る減らす本数（数えた本数 + 1 − 上限）を、許可を経ずに稼働中の数を減らせるレーンで賄える。作業中のレーンと続きの起動が
-    予定されたレーンだけで足りれば待てばよい。足りなければ、停止状態のレーンの復旧か、作業の無いラッパーの停止か、席が残るレーンの再開が要る。
-    ラッパーの稼働は `count` が判定した `got.running` を使い、一覧の行を判定し直さない。"""
+    起動の許可を要するのは、停止状態で席が無く実行中の行を持つレーン・ラッパーも有効な席も無いレーン・動いているが席が無く続きの起動の
+    入力を受け取るには置き換えが要るレーンと、このレーンである。中止した計画で中止の起動を使い切ったレーンも、その `ndf lanes run` の
+    間は打ち直されないので同じに数える。この本数が上限を超えれば、ほかのレーンがすべて作業を終えても、これらのレーンどうしが互いの
+    起動を塞ぐので、上限をその本数へ引き上げるまで起動できない。実行中の行を持たない停止状態のラッパーは、止めるだけで稼働中の数が
+    減るので、許可を要する本数に数えない。超えなければ、起動に要る減らす本数（数えた本数 + 1 − 上限）を、許可を経ずに稼働中の数を
+    減らせるレーンで賄える。作業中のレーンと続きの起動が予定されたレーンだけで足りれば待てばよい。足りなければ、停止状態のレーンの
+    復旧か、作業の無いラッパーの停止か、席が残るレーンの再開が要る。ラッパーの稼働は `count` が判定した `got.running` を使い、一覧の
+    行を判定し直さない。"""
     counted = set(got.lanes)
-    running = set(got.running) & counted
+    running = got.running & counted
+    scheduled = set(own.due)
     rowful = {name for name, running_row in own.lanes if running_row}
     has_seat = {name for name, seat in own.seats if name in counted and named_cap.seated(listed.get(name), seat, launch.ROLE, own.plan)}
     stalled = {name for name in running if listed[name].get("state") == liveness.WRAPPER_STALLED}
-    working = running - stalled
+    blocked = (running - stalled - has_seat) & scheduled
+    working = running - stalled - blocked
     rested = counted - running
-    due = rested & has_seat & set(own.due)
+    due = rested & has_seat & scheduled
     idle = rested & has_seat - due
     bare = rested - has_seat
     stray = stalled - has_seat - rowful
     stuck = stalled - has_seat - stray
     free = got.total + 1 - cap
-    gated = len(bare) + len(stuck) + 1
+    gated = len(bare) + len(stuck) + len(blocked) + (len(idle) if own.cancelled else 0) + 1
     if gated > cap:
         action, need = RAISE_CAP, gated
     else:
@@ -231,10 +246,13 @@ def own_only_split(got: Count, cap: int, own: PlanLanes, listed: Mapping[str, Ma
         action,
         need,
         _ordered(stray),
+        _ordered(blocked),
+        own.cancelled,
+        own.plan,
     )
 
 
-def _ordered(group: set[str]) -> tuple[str, ...]:
+def _ordered(group: Collection[str]) -> tuple[str, ...]:
     return tuple(sorted(group))
 
 
@@ -244,28 +262,45 @@ def own_only_detail(parts: Split, total: int, cap: int) -> str:
     def names(group: tuple[str, ...]) -> str:
         return ", ".join(group) or "なし"
 
+    idle = (
+        "ラッパーは動いていないが席が残り、中止の起動が打ち直しの回数を使い切ったので、この `ndf lanes run` が終わるまで中止を"
+        "打ち直さないレーン"
+        if parts.cancelled
+        else "ラッパーは動いていないが席が残り、続きの起動が予定されていない（続ける作業の起動が無いか、続きの起動が打ち直しの回数を"
+        "使い切った）ので再開が要るレーン"
+    )
     lead = (
         f"（数えた {total} 本はどれもこの計画のレーン。起動には稼働中のレーンがあと {parts.free} 本減る必要がある。"
         f"ラッパーが作業中のレーン: {names(parts.working)}。"
+        "ラッパーは動いているが席が無く、続きの起動（中止・回答の後の next など）の入力を受け取るには起動の許可を通して置き換える"
+        f"必要があるレーン: {names(parts.blocked)}。"
         f"ラッパーは動いていないが席が残り、続きの起動が予定されているレーン: {names(parts.due)}。"
-        "ラッパーは動いていないが席が残り、続きの起動が予定されていない（続ける作業の起動が無いか、続きの起動が打ち直しの回数を使い切った）"
-        f"ので再開が要るレーン: {names(parts.idle)}。"
+        f"{idle}: {names(parts.idle)}。"
         f"ラッパーが停止状態で席が残り、復旧すれば上限の判定を経ずに続きを起動できるレーン: {names(parts.stalled)}。"
         f"ラッパーが停止状態で実行中の作業が無く、ラッパーを止めるだけで枠が空くレーン: {names(parts.stray)}。"
         f"ラッパーが停止状態で席が無く、復旧にも起動の許可が要るレーン: {names(parts.stuck)}。"
         f"ラッパーも席も無く実行中の作業を持つレーン: {names(parts.bare)}。"
     )
     if parts.action == RAISE_CAP:
-        gated = len(parts.bare) + len(parts.stuck)
-        return (
-            lead + f"ほかのレーンが作業を終えても、起動の許可が要る {gated} 本とこのレーンで上限 {cap} を超えるので、"
-            f"上限を {parts.need_cap} 以上へ引き上げるまで起動できない）"
+        spent = len(parts.idle) if parts.cancelled else 0
+        gated = len(parts.bare) + len(parts.stuck) + len(parts.blocked) + spent
+        what = "起動の許可が要るレーンと中止を打ち直さないレーンの" if spent else "起動の許可が要る"
+        text = (
+            lead + f"ほかのレーンが作業を終えても、{what} {gated} 本とこのレーンで上限 {cap} を超えるので、"
+            f"上限を {parts.need_cap} 以上へ引き上げるまで起動できない"
         )
+        if spent:
+            text += (
+                "。中止の起動を使い切ったレーンは、ほかのレーンの中止が終わって `ndf lanes run` が `cancel_failed` で終わった後に、"
+                f"`ndf lanes run {parts.plan}` を打ち直すと中止を試し直す"
+            )
+        return text + "）"
     if parts.action == RECOVER:
+        resume = "" if parts.cancelled else "か、席が残るレーンを再開する"
         return (
             lead + f"作業中のレーンと続きの起動が予定されたレーンだけでは {parts.free} 本空かないので、"
-            "停止状態のレーンを復旧するか、作業の無いラッパーを止めるか、席が残るレーンを再開し、あわせて "
-            f"{parts.free} 本が作業を終えると起動できる）"
+            f"停止状態のレーンを復旧するか、作業の無いラッパーを止める{resume}必要がある。"
+            f"作業を終えたレーンと止めた作業の無いラッパーが、あわせて {parts.free} 本になると起動できる）"
         )
     return lead + f"作業中のレーンか続きの起動が予定されたレーンのうち {parts.free} 本が作業を終えると起動できる）"
 
@@ -309,7 +344,7 @@ def lanes_of(view: PlanView, rows: Mapping[str, list[LaneRow]], due: Collection[
     )
     wanted = set(due)
     scheduled = tuple(launch.view_wrapper(view, name) for name in view.lanes if name in wanted)
-    return PlanLanes(view.machine_id, lanes, seats=seats, plan=view.name, due=scheduled)
+    return PlanLanes(view.machine_id, lanes, seats=seats, plan=view.name, due=scheduled, cancelled=view.state == CANCELLED)
 
 
 def discover(listed: Mapping[str, Mapping[str, Any]]) -> list[tuple[Path, str]]:
