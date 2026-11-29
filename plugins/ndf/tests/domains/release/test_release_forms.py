@@ -159,20 +159,20 @@ def test_4795_a_pull_to_another_branch_asks_only_that_merge() -> None:
         ({"tag": "v{version}"}, "main へマージし、タグを作って公開"),
         (
             {"form": "service", "tag": "v{version}", "github_release": True, "deliveries": AUTO},
-            "main へマージして環境へ反映（届く先: main ブランチ（install.sh が取得）・GitHub Pages のインストーラ）し、タグと GitHub Release を作る",
+            "main へマージして環境へ反映（届く先: main ブランチ（install.sh が取得）・GitHub Pages のインストーラ）し、タグと GitHub Release を作成",
         ),
         (
             {"form": "service", "tag": "v{version}", "deliveries": AUTO},
-            "main へマージして環境へ反映（届く先: main ブランチ（install.sh が取得）・GitHub Pages のインストーラ）し、タグを作る",
+            "main へマージして環境へ反映（届く先: main ブランチ（install.sh が取得）・GitHub Pages のインストーラ）し、タグを作成",
         ),
-        ({"form": "service", "tag": "v{version}", "github_release": True}, "main へマージし、タグと GitHub Release を作る"),
+        ({"form": "service", "tag": "v{version}", "github_release": True}, "main へマージし、タグと GitHub Release を作成"),
         (
             {"form": "service", "tag": "v{version}", "github_release": True, "deliveries": [PORTAL]},
-            "main へマージし、タグと GitHub Release を作り、マージの後に手動で届ける（届け先: 社内ポータル）",
+            "main へマージし、タグと GitHub Release を作成し、マージの後に手動で配布（届け先: 社内ポータル）",
         ),
         (
             {"form": "service", "tag": "v{version}", "deliveries": [PORTAL]},
-            "main へマージし、タグを作り、マージの後に手動で届ける（届け先: 社内ポータル）",
+            "main へマージし、タグを作成し、マージの後に手動で配布（届け先: 社内ポータル）",
         ),
     ],
     ids=[
@@ -201,31 +201,31 @@ def test_4795_a_tagged_service_names_the_branch_and_each_production_target() -> 
         for rows in ([tokyo], [tokyo, osaka])
     ]
     assert got == [
-        "release へマージして環境へ反映（届く先: 本番（東京））し、タグを作る",
-        "release へマージして環境へ反映（届く先: 本番（東京）・本番（大阪））し、タグを作る",
+        "release へマージして環境へ反映（届く先: 本番（東京））し、タグを作成",
+        "release へマージして環境へ反映（届く先: 本番（東京）・本番（大阪））し、タグを作成",
     ]
 
 
 @pytest.mark.parametrize(
     ("kw", "want"),
     [
-        ({"form": "mobile", "deliveries": [STORE]}, "main へマージし、マージの後に手動で届ける（届け先: App Store）"),
+        ({"form": "mobile", "deliveries": [STORE]}, "main へマージし、マージの後に手動で配布（届け先: App Store）"),
         ({"form": "mobile"}, "main へマージ"),
         (
             {"form": "mobile", "deliveries": [{**STORE, "target": "社内のダウンロードサイト"}]},
-            "main へマージし、マージの後に手動で届ける（届け先: 社内のダウンロードサイト）",
+            "main へマージし、マージの後に手動で配布（届け先: 社内のダウンロードサイト）",
         ),
         (
             {"form": "service", "tag": "v{version}", "github_release": True, "deliveries": [AUTO[0], PORTAL]},
-            "main へマージして環境へ反映（届く先: main ブランチ（install.sh が取得））し、タグと GitHub Release を作り、マージの後に手動で届ける（届け先: 社内ポータル）",
+            "main へマージして環境へ反映（届く先: main ブランチ（install.sh が取得））し、タグと GitHub Release を作成し、マージの後に手動で配布（届け先: 社内ポータル）",
         ),
         (
             {"deliveries": [AUTO[0], PORTAL]},
-            "main へマージ（届く先: main ブランチ（install.sh が取得））し、マージの後に手動で届ける（届け先: 社内ポータル）",
+            "main へマージ（届く先: main ブランチ（install.sh が取得））し、マージの後に手動で配布（届け先: 社内ポータル）",
         ),
         (
             {"tag": "v{version}", "github_release": True, "deliveries": [AUTO[0], PORTAL]},
-            "main へマージ（届く先: main ブランチ（install.sh が取得））し、タグと GitHub Release を作って公開し、マージの後に手動で届ける（届け先: 社内ポータル）",
+            "main へマージ（届く先: main ブランチ（install.sh が取得））し、タグと GitHub Release を作って公開し、マージの後に手動で配布（届け先: 社内ポータル）",
         ),
     ],
     ids=["mobile-store", "mobile-none", "mobile-site", "service-mixed", "package-mixed", "package-tag-mixed"],
@@ -256,10 +256,10 @@ def _cd_only(cd, deliveries=None) -> str:
 
 def test_4795_a_cd_without_deliveries_asks_the_automatic_reflection() -> None:
     """deliveries が無く cd が値を持つ設定は、production_merge.judge と同じく自動の反映として問う（PR 4854 の r1-3）。"""
-    want = "main へマージして環境へ反映（届く先: CD のワークフロー ndf-release.yml が反映する環境）し、タグと GitHub Release を作る"
+    want = "main へマージして環境へ反映（届く先: CD のワークフロー ndf-release.yml が反映する環境）し、タグと GitHub Release を作成"
     assert _cd_only({"workflow": "ndf-release.yml"}) == want
-    assert _cd_only(None) == "main へマージし、タグと GitHub Release を作る"
-    assert _cd_only({"workflow": "ndf-release.yml"}, deliveries=[]) == "main へマージし、タグと GitHub Release を作る"
+    assert _cd_only(None) == "main へマージし、タグと GitHub Release を作成"
+    assert _cd_only({"workflow": "ndf-release.yml"}, deliveries=[]) == "main へマージし、タグと GitHub Release を作成"
 
 
 def test_4795_the_same_facts_give_the_same_operation() -> None:

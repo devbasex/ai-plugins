@@ -123,8 +123,8 @@ plugins/ndf/
 - `operation`
   - 事後条件: `base != production` なら「{base} へマージ」だけを返す。それ以外は、「並べる順」の 1〜3 のうち、ある部分を次の順に並べて返す
     1. マージ（いつも入れる）。`tag` があり `approve` を持ち `automatic` があるときは「{base} へマージして{approve}（届く先: {target を・で並べたもの}）」、それ以外で `automatic` があれば「{base} へマージ（届く先: {target を・で並べたもの}）」、無ければ「{base} へマージ」
-    2. タグ（`tag` があるときだけ）。`github_release` が真なら作るものを「タグと GitHub Release」、偽なら「タグ」とする。`package-plugin` は「…を作って公開」、ほかは「…を作る」。後ろに 3 が続くときは、語尾を「作って公開し」「作り」にする
-    3. 手動の届け先（`manual` があるときだけ）。「マージの後に手動で届ける（届け先: {target を・で並べたもの}）」
+    2. タグ（`tag` があるときだけ）。`github_release` が真なら作るものを「タグと GitHub Release」、偽なら「タグ」とする。`package-plugin` は「…を作って公開」、ほかは「…を作成」。後ろに 3 が続くときは、語尾を「作って公開し」「作成し」にする。どの部分も「する」を付けられる語で終え、質問の「{操作}してよいですか」と説明の「{操作}します」に入れても文が崩れないようにする
+    3. 手動の届け先（`manual` があるときだけ）。「マージの後に手動で配布（届け先: {target を・で並べたもの}）」
   - 部分のつなぎ方は、設計書の「並べる順」の「つなぎ方」の規則に従う
   - 同じ引数から同じ文字列を返す（`gate_questions` の約束を保つ）
 - `legacy_reach_matches`
@@ -143,7 +143,7 @@ plugins/ndf/
 | --- | --- | --- |
 | `operation` | `base` が本番でない | `develop へマージ` |
 | `operation` | `package-plugin`・`tag` あり・`github_release` 真・自動 2 行 | `main へマージ（届く先: main ブランチ（install.sh が取得）・GitHub Pages のインストーラ）し、タグと GitHub Release を作って公開` |
-| `operation` | `service`・`tag` あり・自動あり・手動あり | `main へマージして環境へ反映（届く先: 本番環境）し、タグと GitHub Release を作り、マージの後に手動で届ける（届け先: 社内ポータル）` |
+| `operation` | `service`・`tag` あり・自動あり・手動あり | `main へマージして環境へ反映（届く先: 本番環境）し、タグと GitHub Release を作成し、マージの後に手動で配布（届け先: 社内ポータル）` |
 | `operation` | `tag` が `null`（`github_release` によらない）・自動なし・手動なし | `main へマージ` |
 
 ### 既存の部品の再利用
