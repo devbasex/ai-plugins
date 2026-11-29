@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -10,7 +12,7 @@ from typing import Any
 import git_sandbox
 from strategy_fixture import KINDS, section  # noqa: F401 代表の 5 種の設定（10 系のテストも同じファイルを読む）
 
-from ndf.adapters.github import Authored, GitHubError, MergeOutcome, PermissionUnknown, Pull
+from ndf.adapters.github import Authored, FileAt, GitHubError, MergeOutcome, PermissionUnknown, Pull
 from ndf.adapters.github_rules import RuleFacts, rule_facts_of
 from ndf.core.branch_strategy import Strategy
 
@@ -82,6 +84,12 @@ class FakeHub:
     linked: dict[str, Any] = field(default_factory=dict)
     linked_asked: list[str] = field(default_factory=list)
     linked_batches: int = 0
+    # 設定の照会（`branch_file_with`）と比較（`compare_contains`）が読む bare のリポジトリ（GitHub の代わり）と、照会したマージ先・
+    # 比べた (マージ先, HEAD)・照会の応答の PR の状態に重ねる値（照会の間に PR が更新された状態を作る）
+    origin: Path | None = None
+    file_reads: list[str] = field(default_factory=list)
+    contains_asked: list[tuple[str, str]] = field(default_factory=list)
+    pull_override: dict[str, Any] = field(default_factory=dict)
 
     def pull(self, number: int) -> Pull:
         return self.pulls[number]
@@ -171,6 +179,57 @@ class FakeHub:
             return None
         rules = self.branch_rules(branch)
         return rule_facts_of(rules, [self.bypass] if rules else [])
+
+    def _git(self, *args: str) -> subprocess.CompletedProcess[str]:
+        assert self.origin is not None, "設定の照会には origin（bare のリポジトリ）を渡す"
+        return subprocess.run(["git", "--git-dir", str(self.origin), *args], capture_output=True, text=True, check=False)
+
+    def _blob(self, expr: str) -> dict[str, str] | None:
+        oid = self._git("rev-parse", "--verify", "--quiet", expr)
+        if oid.returncode != 0:
+            return None
+        return {"oid": oid.stdout.strip(), "text": self._git("show", expr).stdout}
+
+    def _pull_node(self, number: int) -> dict[str, Any] | None:
+        if number in self.pulls:
+            p = self.pulls[number]
+            head, ref, base = p.head_sha, p.head_ref, p.base_ref
+        else:
+            made = [pl for m, path, pl in self.requests if (m, path) == ("POST", f"/repos/{self.repo}/pulls")]
+            if not made or self.responses.get(("POST", f"/repos/{self.repo}/pulls"), {}).get("number") != number:
+                return None
+            ref, base = made[-1]["head"], made[-1]["base"]
+            head = self._git("rev-parse", f"refs/heads/{ref}").stdout.strip()
+        node = {"number": number, "state": "OPEN", "merged": False, "headRefOid": head, "headRefName": ref, "baseRefName": base,
+                "body": "", "mergeStateStatus": "CLEAN", "author": {"login": "octocat"}, "authorAssociation": "OWNER",
+                "mergeCommit": None, "title": "", "isInMergeQueue": False, "isCrossRepository": False, "mergedAt": None,
+                "mergeQueueEntry": None}  # fmt: skip
+        return {**node, **self.pull_override}
+
+    def branch_file_with(self, base: str, path: str, selections: dict[str, str]) -> tuple[FileAt, dict[str, Any], list]:
+        """`GitHub.branch_file_with` の代わり。`origin` のマージ先 `base` のファイルと、選択の `object(expression)`・
+        `pullRequest(number)`・`ref(qualifiedName)` を読む（照会の回数は `file_reads` に残す）。"""
+        self.file_reads.append(base)
+        found = self._blob(f"refs/heads/{base}:{path}")
+        out: dict[str, Any] = {}
+        for key, sel in selections.items():
+            expr = re.search(r'object\(expression: "([^"]+)"\)', sel)
+            number = re.search(r"pullRequest\(number: (\d+)\)", sel)
+            ref = re.search(r'ref\(qualifiedName: "([^"]+)"\) \{ target', sel)
+            if expr:
+                out[key] = self._blob(expr.group(1))
+            elif number:
+                out[key] = self._pull_node(int(number.group(1)))
+            elif ref:
+                tip = self._git("rev-parse", "--verify", "--quiet", ref.group(1))
+                out[key] = {"target": {"oid": tip.stdout.strip()}} if tip.returncode == 0 else None
+            else:
+                out[key] = {"name": "main"} if key == "default" else None
+        return FileAt(self.repo, found["text"] if found else None, found["oid"] if found else None), out, []
+
+    def compare_contains(self, base: str, head: str) -> bool:
+        self.contains_asked.append((base, head))
+        return self._git("merge-base", "--is-ancestor", f"refs/heads/{base}", head).returncode == 0
 
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
         self.requests.append(("GRAPHQL", query.split("{", 1)[0].strip(), variables))

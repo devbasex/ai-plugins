@@ -17,6 +17,8 @@ import pytest
 
 from ndf.adapters import git
 from ndf.adapters import publish, run_log
+from ndf.adapters.github import FileAt
+from ndf.core import release_approval, release_config
 from ndf.domains.docrebuild import cli, gate, gate_decide
 from ndf.domains.records import reading
 from ndf.domains.records import reading_decide as rd
@@ -235,6 +237,8 @@ class World:
     hub: FakeHub
     ci: list[int] = field(default_factory=list)
     ci_status: str = "ok"
+    # リリースのゲートの照会の応答（マージ先と HEAD の設定と PR の状態。#4795）
+    pair: release_config.ConfigPair = field(default_factory=lambda: config_pair())
 
     def watch(self, number: int, cwd: Path) -> dict[str, Any]:
         self.ci.append(number)
@@ -255,7 +259,7 @@ class World:
             args,
             hub_of=lambda repo: self.hub,
             ci_watch=self.watch,
-            facts_of=lambda hub, view: (MOBILE, None),
+            facts_of=lambda hub, view: (MOBILE, self.pair),
             git_of=lambda cwd: self.git,
             runner=worker,
         )  # type: ignore[arg-type]
@@ -263,6 +267,19 @@ class World:
 
 # リリースのゲートが質問を組む承認の事実（手動の届け先が無いモバイルアプリ。#4795）
 MOBILE = forms_decide.ApprovalFacts(forms_decide.form_of("mobile"), "main", "main", None, False, (), ())
+# マージ先の設定の blob の oid（照会の応答と承認資料の「設定のバージョン:」）
+CONFIG = "c" * 40
+
+
+def config_pair(head: str = H1, base: str = "main", config: str = CONFIG) -> release_config.ConfigPair:
+    """照会の応答（PR #7 のマージ先 `base`・HEAD `head`・マージ先の設定の oid `config`）。"""
+    pull = release_config.PullState(7, base, "feat/x", head, False, False, None, None)
+    return release_config.ConfigPair(FileAt("o/r", "{}", config), FileAt("o/r", "{}", "d" * 40), pull, "main", False)
+
+
+def release_material(head: str = H1) -> str:
+    """`release-steps materials` が組む形のリリースの承認資料（対象のコミット・マージ先・設定のバージョンの 3 行を持つ）。"""
+    return "# リリース\n\n" + "\n".join(release_approval.material_lines(head, "main", CONFIG)) + "\n\n- 中身\n"
 
 
 def world(tmp_path: Path, docs: Optional[Mapping[str, str]] = None) -> World:
@@ -663,7 +680,7 @@ def test_release_material_route(tmp_path: Path, line_head: str, edit: Any, kind:
     """`--material` の経路: そのファイルと質問を読ませ、PR の本文もコメントも触らない。対象のコミットの行が古い・変えられたら止める。"""
     w = world(tmp_path, {})
     material = tmp_path / "materials.md"
-    material.write_text(f"# リリース\n\n提示したコミット: `{line_head}`\n\n- 中身\n", encoding="utf-8")
+    material.write_text(release_material(line_head), encoding="utf-8")
     worker = FakeWorker(edit=edit)
     # PR の番号は引数でなく工程の入力でも渡せ、直前の MVV 判定は素材のファイルに載る
     mvv = {"gate": "release", "skip": False, "verdict": None, "why": ["進め方 normal"]}
@@ -679,13 +696,42 @@ def test_release_material_route(tmp_path: Path, line_head: str, edit: Any, kind:
     assert reading.rows()[-1]["question_key"] == rd.question_key(questions)
 
 
+@pytest.mark.parametrize(
+    "pair",
+    [config_pair(config="e" * 40), config_pair(base="develop")],
+    ids=["setting-changed", "base-changed"],
+)
+def test_4795_release_material_older_than_the_query_stops_before_the_reader(tmp_path: Path, pair: release_config.ConfigPair) -> None:
+    """#4795: 資料を組んだ後にマージ先の設定かマージ先が変わると、読み手役を起動せずに止まり、資料の作り直しを返す。"""
+    w = world(tmp_path, {})
+    w.pair = pair
+    material = tmp_path / "materials.md"
+    material.write_text(release_material(), encoding="utf-8")
+    worker = FakeWorker()
+    got = w.run(worker, "release", pr=7, material=material)
+    assert got["status"] == "stopped" and got["cause"]["kind"] == "precondition", got
+    assert "release-steps materials" in got["cause"]["detail"] and worker.calls == 0
+
+
+def test_4795_release_material_without_the_base_lines_stops_but_the_design_gate_reads(tmp_path: Path) -> None:
+    """#4795: 「マージ先:」「設定のバージョン:」の行が無い資料は、リリースのゲートでは読ませずに止まる。設計ゲートは突き合わせない。"""
+    w = world(tmp_path, {})
+    material = tmp_path / "materials.md"
+    material.write_text(f"# リリース\n\n提示したコミット: `{H1}`\n\n- 中身\n", encoding="utf-8")
+    worker = FakeWorker()
+    got = w.run(worker, "release", pr=7, material=material)
+    assert got["status"] == "stopped" and "マージ先" in got["cause"]["detail"] and worker.calls == 0
+    assert gate.material_mismatch(release_material(), config_pair()) is None
+    assert world(tmp_path / "design").run(FakeWorker())["status"] == "ok"
+
+
 @pytest.mark.parametrize(("edit", "status"), [(None, "ok"), (_touch_plan, "stopped")], ids=["left-as-is", "changed-by-worker"])
 def test_a_change_left_before_the_worker_is_not_counted(tmp_path: Path, edit: Any, status: str) -> None:
     """メインディレクトリから打つリリースでは、起動の前からある未コミットの変更で止めない。worker がその中身を変えたら止める。"""
     w = world(tmp_path)
     (tmp_path / PLAN).write_text("# 起動の前からの変更\n", encoding="utf-8")
     material = tmp_path / "materials.md"
-    material.write_text(f"# リリース\n\n提示したコミット: `{H1}`\n", encoding="utf-8")
+    material.write_text(release_material(), encoding="utf-8")
     got = w.run(FakeWorker(edit=edit), "release", pr=7, material=material)
     assert got["status"] == status, got
 
@@ -848,7 +894,7 @@ def test_check_on_the_material_route_and_a_renamed_title(tmp_path: Path, monkeyp
     """--material の経路は、渡したファイルの 2 つのハッシュと突き合わせる（残った文のセクションを消すと material_changed）。題が変われば no_record。"""
     w = _patched(world(tmp_path, {}), monkeypatch)
     material = tmp_path / "materials.md"
-    material.write_text(f"# リリース\n\n提示したコミット: `{H1}`\n\n- 中身\n", encoding="utf-8")
+    material.write_text(release_material(), encoding="utf-8")
     got = w.run(FakeWorker(failing(reading.MATERIAL, "中身")), "release", pr=7, material=material)
     final = Path(got["outputs"]["material"]["path"])
     assert _check(w, final, "release") == []

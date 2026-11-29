@@ -37,7 +37,7 @@ from ndf.adapters import git as git_mod
 from ndf.adapters import github as github_mod
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_kinds
-from ndf.core import branch_strategy, merge_approval
+from ndf.core import branch_strategy, merge_approval, release_config
 from ndf.domains.release import (
     approval_decide,
     assemble,
@@ -143,7 +143,10 @@ def cmd_assemble(args: argparse.Namespace) -> dict:
     hub = _hub(args, remote)
     # 送る前に push の送り先が PR を作るリポジトリかを確かめる（PR 4854 の t4731591604）
     target = dataclasses.replace(_target(args, remote), push_repo=hub.repo)
-    return assembled(assemble.assemble(Path(args.root), hub, target, _committed_strategy(args)))
+    try:
+        return assembled(assemble.assemble(Path(args.root), hub, target, _committed_strategy(args)))
+    except assemble.BodyUnwritten as exc:  # PR は作った。番号を返し、materials --pr で資料を作り直す（#4795）
+        return result.stopped(TOOL, "refused" if exc.refused else "unknown", str(exc), outputs={"pr": exc.pr})
 
 
 def assembled(built: assemble.Built) -> dict:
@@ -469,7 +472,12 @@ def _target_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--level", choices=version_decide.LEVELS, default="patch")
     p.add_argument("--plugin", help="ブランチの名前にバージョンを使う単位（省けば単位の順の先頭）")
     p.add_argument("--units", nargs="+", default=(), help="集めるスプリントブランチ（release_branch の設定で必須）")
-    p.add_argument("--pr", dest="target_pr", type=int, help="本番の PR の番号（承認の対象が production_pr の設定で必須）")
+    p.add_argument(
+        "--pr",
+        dest="target_pr",
+        type=int,
+        help="既にある PR の番号（承認の対象が production_pr の設定で必須。materials では、版上げの PR の今の HEAD とマージ先で資料を作り直す）",
+    )
 
 
 def _pr(p: argparse.ArgumentParser) -> None:
@@ -622,6 +630,8 @@ _ERRORS: tuple[tuple[type[Exception], str], ...] = (
 
 
 def _stopped_of(exc: Exception) -> dict:
+    if isinstance(exc, release_config.PairMoved):  # 照会の間に PR が更新された。打ち直すと新しい ref と SHA で読む（#4795）
+        return result.stopped(TOOL, "refused", str(exc))
     if isinstance(exc, github_mod.GitHubError):
         kind = "infra_wait" if exc.retry_after is not None else "unknown"
         return result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)

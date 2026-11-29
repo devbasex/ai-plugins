@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import github_merge
@@ -36,6 +37,14 @@ class ConfigPair(NamedTuple):
     pull: PullState
     default_branch: str
     strict_protected: bool
+
+
+class BaseConfig(NamedTuple):
+    """PR を作る前の集計で読む、マージ先 `base_ref` の設定と HEAD のコミットの SHA（同じ応答から取る）。"""
+
+    base: FileAt
+    base_ref: str
+    tip_sha: str
 
 
 class PairMoved(GitHubError):
@@ -96,3 +105,24 @@ def _pull_of(node: dict[str, Any]) -> PullState:
         node.get("mergedAt") if isinstance(node.get("mergedAt"), str) else None,
         entry.get("enqueuedAt") if isinstance(entry, dict) and isinstance(entry.get("enqueuedAt"), str) else None,
     )
+
+
+def read_base(hub: GitHub, base_ref: str) -> BaseConfig:
+    """マージ先 `base_ref` の `.ndf/project.json` と HEAD のコミットの SHA を 1 回の照会で読む（PR がまだ無い集計で使う）。
+
+    照会の失敗は `GitHubError`、応答に HEAD の SHA が無ければ `GitHubError`。"""
+    ref = json.dumps(f"refs/heads/{base_ref}")
+    base, got, _ = hub.branch_file_with(
+        base_ref, production_merge.PROJECT_FILE, {"tip": f"ref(qualifiedName: {ref}) {{ target {{ oid }} }}"}
+    )
+    tip = got.get("tip")
+    target = tip.get("target") if isinstance(tip, dict) else None
+    oid = target.get("oid") if isinstance(target, dict) else None
+    if not isinstance(oid, str) or not oid:
+        raise GitHubError(f"マージ先 {base_ref} の HEAD のコミットを読めない")
+    return BaseConfig(base, base_ref, oid)
+
+
+def release_differs(base: Mapping[str, Any], head: Mapping[str, Any]) -> bool:
+    """マージ先と HEAD の `branch_strategy` のセクション（検査済み）で、リリースの設定（`release`）が違うか（キーの順は見ない）。"""
+    return json.dumps(base.get("release"), sort_keys=True) != json.dumps(head.get("release"), sort_keys=True)

@@ -21,6 +21,7 @@ from ndf.domains.release import ndf_settings as decl_mod
 from ndf.domains.release import version_store as store_mod
 
 from ._fakes import FakeHub, clone, commit_files, init_repo, section, write_json
+from ._fakes import pull as _fakes_pull
 
 
 def _plugin_on_develop() -> dict:
@@ -73,8 +74,9 @@ def _origin_with_change(tmp_path: Path, test_only: bool, extra: tuple[str, ...] 
     return clone(tmp_path, origin, "work")
 
 
-def _hub() -> FakeHub:
-    hub = FakeHub(node_data={5: _node(5, "直した", "SUCCESS")})
+def _hub(tmp_path: Path) -> FakeHub:
+    """`tmp_path/origin.git` を GitHub の代わりに読む偽物（資料のマージ先の設定を照会で読む。#4795）。"""
+    hub = FakeHub(node_data={5: _node(5, "直した", "SUCCESS")}, origin=tmp_path / "origin.git")
     hub.responses[("POST", "/repos/o/r/pulls")] = {"number": 9, "html_url": "https://example.invalid/pull/9"}
     hub.responses[("PATCH", "/repos/o/r/issues/9")] = {"html_url": "https://example.invalid/pull/9"}
     return hub
@@ -82,7 +84,7 @@ def _hub() -> FakeHub:
 
 def test_assemble_builds_branch_and_pull_with_materials(tmp_path: Path) -> None:
     work = _origin_with_change(tmp_path, test_only=False)
-    hub = _hub()
+    hub = _hub(tmp_path)
     built = assemble.assemble(work, hub, _target("production", "patch"), STRATEGY, today=lambda: date(2026, 11, 17))
     assert (built.branch, built.version, built.pr) == ("release/v1.2.4", "1.2.4", 9)
     shown = git_sandbox.sh(work, "show", "origin/release/v1.2.4:tools/kit/.claude-plugin/plugin.json")
@@ -105,7 +107,7 @@ def test_issue_3615_materials_show_instructions_written_by_the_release_commit(tm
     monkeypatch.setattr(
         assemble.decl_mod, "run_step", lambda root, _step, _version: (root / "AGENTS.md").write_text("x\n", encoding="utf-8")
     )
-    built = assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+    built = assemble.assemble(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     assert built.facts.instructions == ("AGENTS.md",)
 
 
@@ -117,7 +119,7 @@ def test_assemble_refuses_files_outside_the_declared_paths(tmp_path: Path, monke
     monkeypatch.setattr(
         assemble.decl_mod, "run_step", lambda root, _step, _version: (root / "stray.txt").write_text("申告していない\n", encoding="utf-8")
     )
-    hub = _hub()
+    hub = _hub(tmp_path)
     with pytest.raises(assemble.AssembleError, match="stray.txt"):
         assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
     assert not [r for r in hub.requests if r[0] == "POST"]
@@ -134,7 +136,7 @@ def test_changelog_outside_the_repository_stops(tmp_path: Path, changelog: str) 
 def test_issue_2217_tests_only_change_is_not_released(tmp_path: Path) -> None:
     """#2217: テストだけの変化は、設定が無ければバージョンを上げず、ブランチも PR も作らない。"""
     work = _origin_with_change(tmp_path, test_only=True)
-    hub = _hub()
+    hub = _hub(tmp_path)
     with pytest.raises(assemble.NothingToRelease):
         assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
     assert hub.requests == []
@@ -143,7 +145,7 @@ def test_issue_2217_tests_only_change_is_not_released(tmp_path: Path) -> None:
 def test_collect_current_behavior(tmp_path: Path) -> None:
     """現状固定（collect）: 範囲の変化から版上げの計画と承認資料の材料を返し、ブランチも PR も作らない。"""
     work = _origin_with_change(tmp_path, test_only=False)
-    hub = _hub()
+    hub = _hub(tmp_path)
     facts = assemble.collect(work, hub, _target("production", "patch"), STRATEGY)
     since = git_sandbox.sh(work, "rev-parse", "origin/main").strip()
     expected = [version_decide.Planned("kit", "1.2.3", "1.2.4", since)]
@@ -157,8 +159,10 @@ def test_collect_current_behavior(tmp_path: Path) -> None:
         git_sandbox.sh(work, "rev-parse", "origin/develop").strip(),
         forms_decide.facts_of(STRATEGY.section, "main"),
         True,
+        "main",
+        git_sandbox.sh(work, "rev-parse", "origin/main:.ndf/project.json").strip(),
     )
-    assert hub.requests == []
+    assert hub.requests == [] and hub.file_reads == ["main"]
     assert git_sandbox.sh(work, "branch", "--list").strip() == "* develop"
     assert git_sandbox.sh(work, "status", "--porcelain") == ""
 
@@ -182,7 +186,7 @@ def test_pr_4854_reach_comes_from_the_release_head_setting(tmp_path: Path) -> No
     write_json(work / ".ndf" / "project.json", {"version": 1, "branch_strategy": changed})
     git_sandbox.sh(work, "commit", "-q", "-am", "届け先を変えた")
     git_sandbox.sh(work, "push", "-q", "origin", "develop")
-    facts = assemble.collect(work, _hub(), _target("production", "patch"), STRATEGY)
+    facts = assemble.collect(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     assert facts.approval == forms_decide.facts_of(changed, "main") != forms_decide.facts_of(STRATEGY.section, "main")
     assert [d.target for d in facts.deliveries] == ["新しい届け先"]
 
@@ -203,7 +207,7 @@ def test_pr_4854_body_reach_comes_from_the_release_commit_setting(tmp_path: Path
         "run_step",
         lambda root, _step, _version: write_json(root / ".ndf" / "project.json", {"version": 1, "branch_strategy": changed}),
     )
-    hub = _hub()
+    hub = _hub(tmp_path)
     built = assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
     assert built.facts.approval == forms_decide.facts_of(changed, "main")
     assert [d.target for d in built.facts.deliveries] == ["新しい届け先"]
@@ -223,7 +227,7 @@ def test_pr_4854_collect_ignores_uncommitted_setting(tmp_path: Path) -> None:
     """PR 4854 の r1-1: 作業場所の未コミットの設定でなく、資料に記すコミットの設定から届け先を組む。"""
     work = _origin_with_change(tmp_path, test_only=False)
     write_json(work / ".ndf" / "project.json", {"version": 1, "branch_strategy": _new_delivery()})
-    facts = assemble.collect(work, _hub(), _target("production", "patch"), STRATEGY)
+    facts = assemble.collect(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     assert "新しい届け先" not in [d.target for d in facts.deliveries]
 
 
@@ -235,7 +239,7 @@ def test_pr_4854_cli_reads_the_committed_strategy(tmp_path: Path, monkeypatch: p
     write_json(work / ".ndf" / "project.json", {"version": 1, "branch_strategy": editing})
     read = release_cli._committed_strategy(argparse.Namespace(root=str(work)))
     assert read.section == STRATEGY.section
-    monkeypatch.setattr(release_cli, "_hub", lambda args, remote=None: _hub())
+    monkeypatch.setattr(release_cli, "_hub", lambda args, remote=None: _hub(tmp_path))
     out = tmp_path / "materials.md"
     argv = ["materials", "--root", str(work), "--base", "develop", "--production", "main", "--channel", "production", "--out", str(out)]
     assert release_cli.main(argv) == 0 and "1.2.4" in out.read_text(encoding="utf-8")
@@ -245,7 +249,7 @@ def test_pr_4854_relative_remote_url_reaches_the_same_remote(tmp_path: Path) -> 
     """PR 4854 の r5-6: 相対パスのリモートでも、照会と送信を打った作業場所から行い、一時の作業場所から解決し損ねない。"""
     work = _origin_with_change(tmp_path, test_only=False)
     git_sandbox.sh(work, "remote", "set-url", "origin", "../origin.git")
-    built = assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+    built = assemble.assemble(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     assert git_sandbox.sh(work, "rev-parse", "origin/release/v1.2.4").strip() == built.facts.head
     assert git_sandbox.sh(tmp_path / "origin.git", "rev-parse", "release/v1.2.4").strip() == built.facts.head
 
@@ -276,7 +280,7 @@ def test_pr_4854_initialized_submodule_is_checked_out_for_steps(tmp_path: Path, 
             (root / "vendor" / "tool" / "bump.sh").read_text(encoding="utf-8"), encoding="utf-8"
         ),
     )
-    built = assemble.assemble(sub_work, _hub(), _target("production", "patch"), STRATEGY)
+    built = assemble.assemble(sub_work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     assert git_sandbox.sh(sub_work, "show", f"{built.facts.head}:AGENTS.md") == "echo bump\n"
 
 
@@ -297,7 +301,7 @@ def test_pr_4854_broken_setting_from_a_step_leaves_nothing_and_reruns_in_place(t
         write_json(root / ".ndf" / "project.json", None)
 
     monkeypatch.setattr(assemble.decl_mod, "run_step", broken)
-    hub = _hub()
+    hub = _hub(tmp_path)
     with pytest.raises(assemble.branch_strategy.StrategyError):
         assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
     assert not [r for r in hub.requests if r[0] == "POST"]
@@ -314,7 +318,7 @@ def test_pr_4854_broken_setting_from_a_step_leaves_nothing_and_reruns_in_place(t
         lambda root, _step, _version: write_json(root / ".ndf" / "project.json", {"version": 1, "branch_strategy": fixed}),
     )
     read = release_cli._strategy(argparse.Namespace(root=str(work)))
-    built = assemble.assemble(work, _hub(), _target("production", "patch"), read)
+    built = assemble.assemble(work, _hub(tmp_path), _target("production", "patch"), read)
     assert built.branch == "release/v1.2.4"
     assert git_sandbox.sh(work, "rev-parse", "origin/release/v1.2.4").strip() == built.facts.head
 
@@ -329,7 +333,7 @@ def test_pr_4854_steps_run_on_the_release_branch(tmp_path: Path, monkeypatch: py
         "run_step",
         lambda root, _step, _version: (root / "AGENTS.md").write_text(git_sandbox.sh(root, "branch", "--show-current"), encoding="utf-8"),
     )
-    assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+    assemble.assemble(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     assert git_sandbox.sh(work, "show", "origin/release/v1.2.4:AGENTS.md").strip() == "release/v1.2.4"
 
 
@@ -343,7 +347,7 @@ def test_pr_4854_local_leftover_branch_stops_before_steps(tmp_path: Path, monkey
     monkeypatch.setattr(assemble.decl_mod, "load", lambda _root: decl_mod.NdfSettings(steps=(step,)))
     monkeypatch.setattr(assemble.decl_mod, "run_step", lambda _root, s, _version: ran.append(s.name))
     with pytest.raises(assemble.AssembleError, match="release/v1.2.4"):
-        assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+        assemble.assemble(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     assert ran == []
     assert git_sandbox.sh(work, "rev-parse", "release/v1.2.4").strip() == left
 
@@ -362,10 +366,10 @@ def test_pr_4854_branch_made_before_a_failed_hook_is_removed(tmp_path: Path, mon
 
     monkeypatch.setattr(git_mod.Git, "attempt", hook_fails)
     with pytest.raises(assemble.AssembleError, match="post-checkout が落ちた"):
-        assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+        assemble.assemble(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     assert git_sandbox.sh(work, "branch", "--list", "release/v1.2.4").strip() == ""
     monkeypatch.setattr(git_mod.Git, "attempt", held)
-    assert assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY).branch == "release/v1.2.4"
+    assert assemble.assemble(work, _hub(tmp_path), _target("production", "patch"), STRATEGY).branch == "release/v1.2.4"
 
 
 def test_pr_4854_renamed_setting_stops_before_push(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -378,7 +382,7 @@ def test_pr_4854_renamed_setting_stops_before_push(tmp_path: Path, monkeypatch: 
         "run_step",
         lambda root, _step, _version: (root / ".ndf" / "project.json").rename(root / ".ndf" / "project.old.json"),
     )
-    hub = _hub()
+    hub = _hub(tmp_path)
     with pytest.raises(assemble.branch_strategy.StrategyError):
         assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
     assert not [r for r in hub.requests if r[0] == "POST"]
@@ -398,7 +402,7 @@ def test_pr_4854_head_is_the_commit_the_setting_was_read_from(tmp_path: Path, mo
         return got
 
     monkeypatch.setattr(assemble.branch_strategy, "load_at_commit", read_then_move)
-    facts = assemble.collect(work, _hub(), _target("production", "patch"), STRATEGY)
+    facts = assemble.collect(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     assert facts.head == read_from != moved
 
 
@@ -408,14 +412,14 @@ def test_pr_4854_unchanged_setting_is_read_once(tmp_path: Path, monkeypatch: pyt
     calls: list[str] = []
     held = assemble.branch_strategy.load_at_commit
     monkeypatch.setattr(assemble.branch_strategy, "load_at_commit", lambda g, c: calls.append(c) or held(g, c))
-    assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+    assemble.assemble(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     assert len(calls) == 1
 
 
 def test_collect_dev_channel_plans_dev_version(tmp_path: Path) -> None:
     """現状固定（collect）: 開発版のチャネルは接尾辞の付いた次のバージョンを計画する。"""
     work = _origin_with_change(tmp_path, test_only=False)
-    facts = assemble.collect(work, _hub(), _target("dev", "minor"), STRATEGY)
+    facts = assemble.collect(work, _hub(tmp_path), _target("dev", "minor"), STRATEGY)
     assert [p[:3] for p in facts.planned] == [("kit", "1.2.3", "1.3.0-dev.1")]
     assert facts.channel == "dev" and facts.changes == (changes_decide.Change("kit", ("tools/kit/a.py",), ()),)
 
@@ -424,7 +428,7 @@ def test_issue_3615_dev_channel_needs_the_dev_row_of_the_setting(tmp_path: Path)
     """設定の channels に dev の行が無ければ、開発版のチャネルの材料も PR も組まずに止まる（本番ブランチ宛てに開発版を作らない）。"""
     got = _plugin_on_develop()
     got["channels"] = [row for row in got["channels"] if row["name"] != "dev"]
-    hub = _hub()
+    hub = _hub(tmp_path)
     for run in (assemble.collect, assemble.assemble):
         with pytest.raises(assemble.AssembleError, match="dev"):
             run(tmp_path, hub, _target("dev", "patch"), Strategy(got))
@@ -435,14 +439,14 @@ def test_collect_without_bump_raises_with_span(tmp_path: Path) -> None:
     """現状固定（collect）: 上げるものが無ければ範囲を書いた `NothingToRelease`。"""
     work = _origin_with_change(tmp_path, test_only=True)
     with pytest.raises(assemble.NothingToRelease, match="^origin/main..origin/develop にバージョンを上げる変化が無い$"):
-        assemble.collect(work, _hub(), _target("production", "patch"), STRATEGY)
+        assemble.collect(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
 
 
 def test_collect_mixed_range_splits_changes_and_instructions(tmp_path: Path) -> None:
     """現状固定（collect）: 同じ範囲のリリース対象・テスト・指示書と `.ndf/` の変化を、Facts.changes と Facts.instructions に分ける。"""
     extra = ("tools/kit/tests/test_b.py", "AGENTS.md", ".ndf/worktree.json")
     work = _origin_with_change(tmp_path, test_only=False, extra=extra)
-    facts = assemble.collect(work, _hub(), _target("production", "patch"), STRATEGY)
+    facts = assemble.collect(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     assert facts.changes == (changes_decide.Change("kit", ("tools/kit/a.py",), ("tools/kit/tests/test_b.py",)),)
     assert facts.instructions == (".ndf/worktree.json", "AGENTS.md")
 
@@ -476,7 +480,7 @@ def _develop_ahead(tmp_path: Path) -> Path:
 def test_assemble_plans_from_base_tip_even_when_started_on_production(tmp_path: Path) -> None:
     """既定ブランチ（main）で起動しても、バージョンは範囲の HEAD（develop）から読んで計画する（バージョンが逆行しない）。"""
     work = _develop_ahead(tmp_path)
-    built = assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+    built = assemble.assemble(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     assert built.version == "1.3.1"
 
 
@@ -484,7 +488,7 @@ def test_collect_refuses_when_head_is_not_base_tip(tmp_path: Path) -> None:
     """collect はworktreeが範囲の HEAD でなければ止まる（ほかのブランチのバージョンから計画しない）。"""
     work = _develop_ahead(tmp_path)
     with pytest.raises(assemble.AssembleError, match="origin/develop の HEAD でない"):
-        assemble.collect(work, _hub(), _target("production", "patch"), STRATEGY)
+        assemble.collect(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
 
 
 def _develop_at(tmp_path: Path, develop: str, main: str | None = None, tags: tuple[str, ...] = ()) -> Path:
@@ -509,21 +513,21 @@ def _develop_at(tmp_path: Path, develop: str, main: str | None = None, tags: tup
 def test_issue_2554_production_skips_tagged_version(tmp_path: Path) -> None:
     """#2554: develop のバージョンの基底（1.2.4）が既にタグにあれば、その版数で組まず次に空いているバージョンへ繰り上げる。"""
     work = _develop_at(tmp_path, "1.2.4-dev.2", tags=("kit--v1.2.4",))
-    facts = assemble.collect(work, _hub(), _target("production", "patch"), STRATEGY)
+    facts = assemble.collect(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     assert [p[:3] for p in facts.planned] == [("kit", "1.2.4-dev.2", "1.2.5")]
 
 
 def test_issue_2554_reversed_reservation_stays_above_production(tmp_path: Path) -> None:
     """#2554: 低いバージョンを予約したレーンが後に出しても（本番 1.2.5、develop 1.2.4-dev.1）、本番のバージョンより大きいバージョンで組む。"""
     work = _develop_at(tmp_path, "1.2.4-dev.1", main="1.2.5")
-    facts = assemble.collect(work, _hub(), _target("production", "patch"), STRATEGY)
+    facts = assemble.collect(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     assert [p.next for p in facts.planned] == ["1.2.6"]
 
 
 def test_issue_2554_dev_channel_skips_shipped_base(tmp_path: Path) -> None:
     """#2554: 開発版のチャネルも、出し済みの基底の接尾辞のバージョンを組まない。"""
     work = _develop_at(tmp_path, "1.2.4-dev.2", tags=("kit--v1.2.4",))
-    facts = assemble.collect(work, _hub(), _target("dev", "patch"), STRATEGY)
+    facts = assemble.collect(work, _hub(tmp_path), _target("dev", "patch"), STRATEGY)
     assert [p.next for p in facts.planned] == ["1.2.5-dev.1"]
 
 
@@ -536,7 +540,7 @@ def _open_pulls(hub: FakeHub, *heads: tuple[int, str]) -> FakeHub:
 def test_issue_2441_production_waits_while_another_release_is_open(tmp_path: Path, head: str) -> None:
     """#2441: 本番ブランチ宛ての別のリリースの PR が開いている間は、ブランチも PR も作らずに止まる。"""
     work = _origin_with_change(tmp_path, test_only=False)
-    hub = _open_pulls(_hub(), (41, head))
+    hub = _open_pulls(_hub(tmp_path), (41, head))
     with pytest.raises(assemble.ReleaseOpen, match="#41"):
         assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
     assert not [r for r in hub.requests if r[0] == "POST"]
@@ -546,10 +550,10 @@ def test_issue_2441_production_waits_while_another_release_is_open(tmp_path: Pat
 def test_issue_2441_builds_once_the_other_release_is_closed(tmp_path: Path) -> None:
     """#2441: 本番ブランチ宛ての PR がリリースでなければ（閉じた後の観測）組む。開発版のチャネルは待たない。"""
     work = _origin_with_change(tmp_path, test_only=False)
-    built = assemble.assemble(work, _open_pulls(_hub(), (42, "feat/y")), _target("production", "patch"), STRATEGY)
+    built = assemble.assemble(work, _open_pulls(_hub(tmp_path), (42, "feat/y")), _target("production", "patch"), STRATEGY)
     assert built.branch == "release/v1.2.4"
     other = _origin_with_change(tmp_path / "dev", test_only=False)
-    dev = assemble.assemble(other, _open_pulls(_hub(), (41, "release/v9.9.9")), _target("dev", "patch"), STRATEGY)
+    dev = assemble.assemble(other, _open_pulls(_hub(tmp_path / "dev"), (41, "release/v9.9.9")), _target("dev", "patch"), STRATEGY)
     assert dev.version == "1.2.4-dev.1"
 
 
@@ -580,7 +584,7 @@ def test_issue_3172_no_empty_release_after_release_when_only_a_closed_pull_remai
         git_sandbox.sh(work, "merge", "-q", "--no-ff", "main", "-m", "Merge pull request #10 from o/main")
         git_sandbox.sh(work, "push", "-q", "origin", "develop")
     for _ in range(2):
-        hub = _hub()
+        hub = _hub(tmp_path)
         with pytest.raises(assemble.NothingToRelease):
             assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
         assert hub.requests == []
@@ -616,7 +620,7 @@ def test_pr_4854_moved_release_ref_is_kept(tmp_path: Path, monkeypatch: pytest.M
     work = _origin_with_change(tmp_path, test_only=False)
     other = git_sandbox.sh(work, "rev-parse", "origin/main").strip()
     _interfering(monkeypatch, lambda: git_sandbox.sh(work, "update-ref", "refs/heads/release/v1.2.4", other))
-    assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+    assemble.assemble(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     assert git_sandbox.sh(work, "rev-parse", "refs/heads/release/v1.2.4").strip() == other
     assert "release/v1.2.4" in capsys.readouterr().err
 
@@ -628,7 +632,7 @@ def test_pr_4854_release_ref_used_by_another_worktree_is_kept(
     work = _origin_with_change(tmp_path, test_only=False)
     taken = tmp_path / "taken"
     _interfering(monkeypatch, lambda: git_sandbox.sh(work, "worktree", "add", "-q", str(taken), "release/v1.2.4"))
-    assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+    assemble.assemble(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     assert git_sandbox.sh(taken, "branch", "--show-current").strip() == "release/v1.2.4"
     assert git_sandbox.sh(work, "branch", "--list", "release/v1.2.4").strip() != ""
     assert "release/v1.2.4" in capsys.readouterr().err
@@ -653,7 +657,7 @@ def test_pr_4854_failed_worktree_removal_leaves_the_path_and_prunes_nothing(
         return held(self, *args)
 
     monkeypatch.setattr(git_mod.Git, "attempt", attempt)
-    assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+    assemble.assemble(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     monkeypatch.setattr(git_mod.Git, "attempt", held)
     assert not [c for c in calls if c[:2] == ("worktree", "prune")]
     assert f"worktree {stale}" in git_sandbox.sh(work, "worktree", "list", "--porcelain")
@@ -681,7 +685,7 @@ def test_pr_4854_failed_worktree_add_masks_urls(tmp_path: Path, monkeypatch: pyt
 
     monkeypatch.setattr(git_mod.Git, "attempt", attempt)
     with pytest.raises(assemble.AssembleError) as caught:
-        assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+        assemble.assemble(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
     assert "secret" not in str(caught.value) and "leak" not in str(caught.value)
 
 
@@ -693,7 +697,7 @@ def test_pr_4854_push_to_another_repository_stops_before_steps(tmp_path: Path, m
     step = decl_mod.Step("never", "production", ("unused",), ())
     monkeypatch.setattr(assemble.decl_mod, "load", lambda _root: decl_mod.NdfSettings(steps=(step,)))
     monkeypatch.setattr(assemble.decl_mod, "run_step", lambda _root, s, _version: ran.append(s.name))
-    hub = _hub()
+    hub = _hub(tmp_path)
     target = dataclasses.replace(_target("production", "patch"), push_repo="o/r")
     with pytest.raises(assemble.AssembleError, match="someone/else"):
         assemble.assemble(work, hub, target, STRATEGY)
@@ -716,3 +720,152 @@ def test_pr_4854_cli_reads_the_committed_remote(tmp_path: Path) -> None:
     commit_files(work, {".ndf/worktree.json": json.dumps({"version": 1, "remote": "origin"}) + "\n"}, "remote")
     write_json(work / ".ndf" / "worktree.json", {"version": 1, "remote": "elsewhere"})
     assert release_cli._committed_remote(argparse.Namespace(root=str(work))) == "origin"
+
+
+# --- #4795 の Task 3: 資料の届き方は PR の HEAD の設定から、「マージ先:」「設定のバージョン:」はマージ先の設定から ---------------------
+
+
+def _base_oid(work: Path) -> str:
+    """origin の本番ブランチ（マージ先）の `.ndf/project.json` の blob の oid。"""
+    git_sandbox.sh(work, "fetch", "-q", "origin")
+    return git_sandbox.sh(work, "rev-parse", "origin/main:.ndf/project.json").strip()
+
+
+def _commit_head_setting(work: Path, setting: dict) -> None:
+    """範囲の終点（`develop`）へ設定 `setting` をコミットして origin へ送る。"""
+    write_json(work / ".ndf" / "project.json", {"version": 1, "branch_strategy": setting})
+    git_sandbox.sh(work, "commit", "-q", "-am", "HEAD の届け先を変えた")
+    git_sandbox.sh(work, "push", "-q", "origin", "develop")
+
+
+def test_4795_i2_reach_from_the_head_and_the_version_from_the_merge_target(tmp_path: Path) -> None:
+    """I2（設定の取得元）: 手元・マージ先・HEAD の設定を別の届け先にすると、届き方は HEAD、oid はマージ先の値になり、手元は使わない。
+
+    HEAD がリリースの設定を変えるので、変更前（マージ先の設定での操作）と変更後の行が資料に載る。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    head_setting = _new_delivery()
+    _commit_head_setting(work, head_setting)
+    local = _plugin_on_develop()
+    local["release"]["deliveries"] = [
+        {"target": "手元の届け先", "kind": "manual", "trigger": "手", "channel": "production", "versioned": False}
+    ]
+    write_json(work / ".ndf" / "project.json", {"version": 1, "branch_strategy": local})
+    hub = _hub(tmp_path)
+    facts = assemble.collect(work, hub, _target("production", "patch"), STRATEGY)
+    assert facts.approval == forms_decide.facts_of(head_setting, "main")
+    assert (facts.base, facts.config_oid) == ("main", _base_oid(work)) and hub.file_reads == ["main"]
+    assert facts.before == forms_decide.operation(forms_decide.facts_of(STRATEGY.section, "main"))
+    text = materials_decide.render(facts)
+    assert "新しい届け先" in text and "手元の届け先" not in text
+    assert f"変更前: {facts.before}。変更後: {forms_decide.operation(facts.approval)}" in text
+
+
+def test_4795_head_behind_the_merge_target_with_a_changed_release_stops(tmp_path: Path) -> None:
+    """PR 自身がリリースの設定を変える: HEAD がマージ先の HEAD を含まなければ資料を組まずに止まる。設定が同じなら含まなくても組む。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    git_sandbox.sh(work, "switch", "-q", "-c", "main", "origin/main")
+    commit_files(work, {"other.txt": "x\n"}, "main だけが進んだ")
+    git_sandbox.sh(work, "push", "-q", "origin", "main")
+    git_sandbox.sh(work, "switch", "-q", "develop")
+    facts = assemble.collect(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
+    assert facts.before is None and facts.config_oid == _base_oid(work)
+    _commit_head_setting(work, _new_delivery())
+    with pytest.raises(assemble.TrailError, match="HEAD を含まない"):
+        assemble.collect(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
+    assert release_cli._stopped_of(assemble.TrailError("x"))["cause"]["kind"] == "refused"
+
+
+def test_4795_assemble_body_fixes_the_lines_read_from_the_created_pull(tmp_path: Path) -> None:
+    """版上げ PR の資料（`assemble`）: 本文は「マージ先:」「設定のバージョン:」の行を持ち、PR を作った後の照会の値で組む。"""
+    from ndf.core import release_approval
+
+    work = _origin_with_change(tmp_path, test_only=False)
+    hub = _hub(tmp_path)
+    built = assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
+    body = next(p for m, path, p in hub.requests if m == "PATCH")["body"]
+    assert release_approval.material_fixed(body) == release_approval.MaterialFixed(built.facts.head, "main", _base_oid(work))
+    assert hub.file_reads == ["main", "main"]  # push の前の read_base と、PR を作った後の read_pair
+
+
+def test_4795_assemble_stops_before_push_when_the_release_commit_is_behind(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """手順の writes がリリースの設定を変え、版上げのコミットがマージ先の HEAD を含まなければ、送らず PR も作らない。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    git_sandbox.sh(work, "switch", "-q", "-c", "main", "origin/main")
+    commit_files(work, {"other.txt": "x\n"}, "main だけが進んだ")
+    git_sandbox.sh(work, "push", "-q", "origin", "main")
+    git_sandbox.sh(work, "switch", "-q", "develop")
+    step = decl_mod.Step("deliveries", "production", ("unused",), (".ndf/project.json",))
+    monkeypatch.setattr(assemble.decl_mod, "load", lambda _root: decl_mod.NdfSettings(steps=(step,)))
+    monkeypatch.setattr(
+        assemble.decl_mod,
+        "run_step",
+        lambda root, _step, _version: write_json(root / ".ndf" / "project.json", {"version": 1, "branch_strategy": _new_delivery()}),
+    )
+    hub = _hub(tmp_path)
+    with pytest.raises(assemble.TrailError, match="HEAD を含まない"):
+        assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
+    assert not [r for r in hub.requests if r[0] == "POST"]
+    assert git_sandbox.sh(work, "ls-remote", "--heads", "origin", "release/v1.2.4").strip() == ""
+
+
+def test_4795_assemble_leaves_the_body_unwritten_when_the_pull_moved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR を作った後の照会で HEAD が push した SHA と違えば、本文を書かずに止まり、PR 番号と作り直しのコマンドを返す。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    hub = _hub(tmp_path)
+    hub.pull_override = {"headRefOid": "f" * 40}
+    with pytest.raises(assemble.BodyUnwritten, match="materials --pr 9") as got:
+        assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
+    assert (got.value.pr, got.value.refused) == (9, True)
+    assert not [r for r in hub.requests if r[0] == "PATCH"]
+    monkeypatch.setattr(release_cli, "_committed_remote", lambda args: "origin")
+    monkeypatch.setattr(release_cli, "_hub", lambda args, remote=None: hub)
+    monkeypatch.setattr(release_cli, "_committed_strategy", lambda args: STRATEGY)
+    monkeypatch.setattr(release_cli.assemble, "assemble", lambda *a, **k: (_ for _ in ()).throw(got.value))
+    args = argparse.Namespace(
+        root=str(work), channel="production", level="patch", base="develop", production="main", plugin=None, units=(), target_pr=None
+    )
+    out = release_cli.cmd_assemble(args)
+    assert out["status"] == "stopped" and out["cause"]["kind"] == "refused" and out["outputs"] == {"pr": 9}
+
+
+def _rebuilt(tmp_path: Path, work: Path, hub: FakeHub, head: str) -> materials_decide.Facts:
+    """版上げ PR #9 の HEAD を `head` にして（origin の `refs/pull/9/head` と照会の PR の状態）、`--pr 9` で資料を作り直す。"""
+    git_sandbox.sh(work, "push", "-q", "-f", "origin", f"{head}:refs/pull/9/head")
+    hub.pulls[9] = _fakes_pull(9, head=head, base="main", ref="release/v1.2.4")
+    return assemble.collect(work, hub, dataclasses.replace(_target("production", "patch"), pr=9), STRATEGY)
+
+
+def test_4795_materials_with_pr_rebuild_the_existing_release_pull(tmp_path: Path) -> None:
+    """既にある版上げ PR の資料を作り直す（`--pr`）: 照会で確かめた PR の HEAD までを集計し、上げ済みのバージョンをもう 1 度上げない。
+
+    PR の HEAD が更新されれば、更新後の HEAD で組む。照会と取得の HEAD が違えば作らずに止まる。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    hub = _hub(tmp_path)
+    built = assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
+    facts = _rebuilt(tmp_path, work, hub, built.facts.head)
+    assert [p[:3] for p in facts.planned] == [("kit", "1.2.3", "1.2.4")]
+    assert (facts.head, facts.base, facts.config_oid) == (built.facts.head, "main", _base_oid(work))
+    assert [p.number for p in facts.pulls] == [5] and facts.approval == built.facts.approval
+    # PR の HEAD に直しのコミットを積むと、資料はその HEAD で組む（打った作業場所は範囲の終点でなくてよい）
+    git_sandbox.sh(work, "fetch", "-q", "origin", "release/v1.2.4")
+    git_sandbox.sh(work, "switch", "-q", "-c", "fix", "origin/release/v1.2.4")
+    fixed = commit_files(work, {"tools/kit/b.py": "y = 2\n"}, "直した")
+    git_sandbox.sh(work, "switch", "-q", "develop")
+    assert _rebuilt(tmp_path, work, hub, fixed).head == fixed
+    # 照会の PR の状態は前の HEAD のまま、origin の PR の HEAD だけが進むと、資料を作らずに止まる
+    git_sandbox.sh(work, "push", "-q", "-f", "origin", f"{built.facts.head}:refs/pull/9/head")
+    hub.pulls[9] = _fakes_pull(9, head=fixed, base="main", ref="release/v1.2.4")
+    with pytest.raises(assemble.TrailError, match="照会と取得の間に PR の HEAD が進んだ"):
+        assemble.collect(work, hub, dataclasses.replace(_target("production", "patch"), pr=9), STRATEGY)
+
+
+def test_4795_merge_target_without_a_setting_stops(tmp_path: Path) -> None:
+    """マージ先に設定のファイルが無ければ、マージを許す規則と設定のバージョンが決まらないので資料を組まずに止まる。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    git_sandbox.sh(work, "switch", "-q", "-c", "main", "origin/main")
+    git_sandbox.sh(work, "rm", "-q", ".ndf/project.json")
+    git_sandbox.sh(work, "commit", "-q", "-m", "設定を消した")
+    git_sandbox.sh(work, "push", "-q", "origin", "main")
+    git_sandbox.sh(work, "switch", "-q", "develop")
+    with pytest.raises(assemble.branch_strategy.StrategyError, match="マージ先 main に設定のファイル"):
+        assemble.collect(work, _hub(tmp_path), _target("production", "patch"), STRATEGY)
