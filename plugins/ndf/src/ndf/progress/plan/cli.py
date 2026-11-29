@@ -59,6 +59,7 @@ from ndf.progress.plan import (
     change_lane,
     close_request,
     create_plan,
+    link_errors,
     move_row,
     pause_plan,
     plan_doc_of,
@@ -94,6 +95,7 @@ def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[s
     start = a.action == "start"
     if start:
         doc, sprint_plans, source = read_doc(Path(a.plan_file), PLAN_SCHEMA, "計画の設定"), {}, None
+        _refuse_pointing_start(doc)
     else:
         inputs = read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
         (doc, sprint_plans), source = plan_doc_of(inputs), source_of(inputs)
@@ -110,6 +112,18 @@ def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[s
     view, _ = lane.read_plan(conn, pid)
     summary = f"計画 {view.name} のステートマシンを作った（{model.label(view.state)}・レーン {len(view.lanes)}）"
     return _ok(summary, plan_id=pid, plan=view.name, state=view.state)
+
+
+def _refuse_pointing_start(doc: dict[str, Any]) -> None:
+    """`start` に渡した計画にスプリント実行計画を参照するレーンがあれば、保存済みの計画を探す前に断る（#4550）。
+
+    `start` はスプリント実行計画のファイルを受け取らない。保存済みの計画を先に探すと、旧形式で `init` 済みの同名の計画が
+    あったときに、渡したファイルの参照先が無いまま同名の別の計画が起動する。新しく作る場合の `create_plan` の検査（I34）と
+    同じ文言で断る。
+    """
+    errs = link_errors(doc["lanes"], {})
+    if errs:
+        raise model.Refused("; ".join(errs))
 
 
 def _refuse_unmatched_start(view: lane.PlanView, pid: str) -> None:

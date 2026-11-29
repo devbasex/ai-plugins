@@ -565,6 +565,22 @@ def test_cli_start_does_not_resume_a_plan_that_init_made_from_the_two_plans(no_g
     assert out["metrics"]["state"] == "pending"
 
 
+def test_cli_start_refuses_a_file_whose_lane_points_to_a_sprint_plan_before_resuming_the_same_name(no_git, capsys, tmp_path):
+    # start はスプリント実行計画のファイルを受け取らない。同名の既存形式の計画が保存済みでも、それを起動せずに断る
+    old = {
+        "version": 1,
+        "name": "p1",
+        "rules": [],
+        "lanes": [{"name": "x", "touches": ["src/"], "input": {"kind": "loop", "loop": "lx"}}],
+    }
+    code, _ = _cli(capsys, "init", _plan_file(tmp_path / "old.json", old))
+    assert code == 0
+    code, out = _cli(capsys, "start", _plan_file(tmp_path / "p1.json", P1))
+    assert out["cause"]["kind"] == "refused" and code != 0 and "I34" in out["summary"]
+    _, out = _cli(capsys, "status", "p1")
+    assert out["metrics"]["state"] == "pending"
+
+
 def test_cli_start_resumes_a_plan_that_init_made_from_the_existing_form(no_git, capsys, tmp_path):
     # init は既存形式（input・rows だけ）の計画にも source を書く。スプリント実行計画を使わない計画は、同じファイルで start できる
     doc = {
