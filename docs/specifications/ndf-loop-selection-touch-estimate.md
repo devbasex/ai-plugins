@@ -1,9 +1,9 @@
-# 開発ループの選定と並列の計画の検査: 触る場所の見込みが重なる課題を同じスプリント・同じ時間帯に集めない
+# 開発ループの選定と並列開発計画の検査: 触る場所の見込みが重なる課題を同じスプリント・同じ時間帯に集めない
 
 ## 概要
 
 **開発ループの選定（`loop select`）は、候補の課題ごとに触る場所の見込みを出して記録し、逆転の幅が 1 以上なら、順位の近い
-課題の間で見込みが既に選んだ課題と重ならない課題を先に選ぶ。** 並列の計画の検査（`parallel.py check`）は、同じ時間帯に
+課題の間で見込みが既に選んだ課題と重ならない課題を先に選ぶ。** 並列開発計画の検査（`parallel.py check`）は、同じ時間帯に
 動くレーンの課題の見込みが重なると、規則 `I21` の警告で重なる組と直し方の案を出す。
 
 例: 残りの枠が 2 件、逆転の幅が 1 で、順位の順に #A・#B・#C が並び、#A と #B の見込みが同じファイルを含み #C は重ならない
@@ -13,7 +13,7 @@
 **逆転の幅の既定は 0 で、並べ替えは既定では効かない。** 見込み・出所・重なりの記録と検査の `I21` は、逆転の幅に関わらず
 働く。
 
-選定の手順の全体と記録の全項目は [ndf-workflow-development-loop.md](ndf-workflow-development-loop.md) が、並列の計画の検査の
+選定の手順の全体と記録の全項目は [ndf-workflow-development-loop.md](ndf-workflow-development-loop.md) が、並列開発計画の検査の
 規則の一覧は `plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md` の「検査」が正本である。この文書は見込みの
 出し方・並べ替え・`I21` の契約と、その形にした理由を持つ。
 
@@ -117,7 +117,7 @@
 
 `loop select` の結果の JSON は、`items` の選定の行に同じキーを、逆転があれば `reorders` を載せる。既存のキー・`status`・終了コードは変えない。
 
-### 並列の計画の検査の項目（`I21`）
+### 並列開発計画の検査の項目（`I21`）
 
 ```json
 {"level": "warning", "rule": "I21", "at": "lanes",
@@ -174,6 +174,6 @@
 
 - [ndf-workflow-development-loop.md](ndf-workflow-development-loop.md) — 開発ループの選定と記録
 - [ndf-supervise-queue-overlap-by-file.md](ndf-supervise-queue-overlap-by-file.md) — 実装のキューの重なりの組
-- [ndf-parallel-organizer.md](ndf-parallel-organizer.md) — 並列の計画のオーガナイザー
+- [ndf-parallel-organizer.md](ndf-parallel-organizer.md) — 並列開発計画のオーガナイザー
 - [ndf-execution-plan-and-parallel-capacity.md](ndf-execution-plan-and-parallel-capacity.md) — 課題グループの表
 - Issue #2997

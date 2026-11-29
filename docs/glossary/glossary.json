@@ -1299,26 +1299,34 @@
     {
       "term": "スプリント実行計画",
       "context": "ndf-parallel",
-      "meaning": "導入予定（#4550）のスプリント実行計画。導入後は、課題のまとまりごとのスプリントを作業として JSON に並べ（形はスキーマ sprint-plan.schema.json）、計画全体の目標を goal に、各作業に対象の課題・触る場所・先に終わる作業を書く。並列開発計画のレーンが名前で指すか、単独で ndf lanes init または ndf lanes start に渡し、作成の時点で作業がレーンの行へ展開される",
+      "meaning": "課題のまとまりごとのスプリントを作業として JSON に並べる計画（形はスキーマ sprint-plan.schema.json）。計画全体の目標を goal に、各作業に対象の課題・触る場所・先に終わる作業を書く。並列開発計画のレーンが名前で指すか、単独で ndf lanes init または ndf lanes start に渡し、作成の時点で作業がレーンの行へ展開される",
       "code": "sprint_plan",
-      "source": "",
-      "pending_source": "issues/issue-4550-design.md"
+      "source": "plugins/ndf/contracts/workflow/sprint-plan.schema.json",
+      "deprecated": [
+        "実行計画"
+      ],
+      "deprecated_except": [
+        "テスト実行計画",
+        "SQL の実行計画",
+        "クエリの実行計画"
+      ]
     },
     {
       "term": "並列開発計画",
       "context": "ndf-parallel",
       "meaning": "計画の保存先のリポジトリに置き、同時に進めるレーンの一覧と、レーンに共通の決まりを書く JSON の計画（形はスキーマ parallel-plan.schema.json。レーンは別のリポジトリでもよい）。オーガナイザーが読む。名前（計画名）を持つ",
       "code": "parallel_plan",
-      "source": "",
-      "pending_source": "issues/issue-4550-design.md"
+      "source": "plugins/ndf/contracts/workflow/parallel-plan.schema.json",
+      "deprecated": [
+        "並列の計画"
+      ]
     },
     {
       "term": "計画の作業",
       "context": "ndf-parallel",
-      "meaning": "導入予定（#4550）のスプリント実行計画に並べる 1 件。導入後は、課題のまとまり 1 つを流すスプリント 1 つで、耐久ワークフローがレーンの行として起動する",
+      "meaning": "スプリント実行計画に並べる 1 件。課題のまとまり 1 つを流すスプリント 1 つで、耐久ワークフローがレーンの行として起動する",
       "code": "plan_work",
-      "source": "",
-      "pending_source": "issues/issue-4550-design.md"
+      "source": "plugins/ndf/contracts/workflow/sprint-plan.schema.json"
     },
     {
       "term": "バンドル",
@@ -1330,7 +1338,7 @@
     {
       "term": "課題グループ",
       "context": "ndf-parallel",
-      "meaning": "マイルストーンの説明に書く、触る場所の見込みと依存で分けた課題の集合。スプリント実行計画を書くときの作業の候補。導入予定（#4550）の JSON の形では、課題グループ 1 つを作業 1 つ（works[].issues）にし、課題グループの依存を作業の after にする",
+      "meaning": "マイルストーンの説明に書く、触る場所の見込みと依存で分けた課題の集合。スプリント実行計画を書くときの作業の候補。スプリント実行計画の JSON では、課題グループ 1 つを作業 1 つ（works[].issues）にし、課題グループの依存を作業の after にする",
       "source": "docs/specifications/ndf-execution-plan-and-parallel-capacity.md"
     },
     {
@@ -5008,7 +5016,7 @@
     {
       "term": "レーン",
       "context": "ndf-parallel",
-      "meaning": "並列開発計画の下で、名前つきのラッパー 1 本が進める開発の流れ。最初の入力には、初期の 1 行（input）か行の一覧（rows）を指定する。導入予定（#4550）の後は、スプリント実行計画の名前（sprint_plan）も指定でき、参照したスプリント実行計画の作業を順に起動する行へ展開する。レーンのリポジトリは計画の保存先と違ってもよい（別のリポジトリのレーン）。名前は役割を含めず、役割は計画の設定の入力で読む。物理層のラッパーとフロー層の流れの組",
+      "meaning": "並列開発計画の下で、名前つきのラッパー 1 本が進める開発の流れ。最初の入力には、初期の 1 行（input）か行の一覧（rows）を指定する。スプリント実行計画の名前（sprint_plan）も指定でき、参照したスプリント実行計画の作業を順に起動する行へ展開する。レーンのリポジトリは計画の保存先と違ってもよい（別のリポジトリのレーン）。名前は役割を含めず、役割は計画の設定の入力で読む。物理層のラッパーとフロー層の流れの組",
       "source": "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md",
       "deprecated": [
         "ライン"
@@ -6537,7 +6545,7 @@
     {
       "term": "課題のまとまり",
       "context": "ndf-parallel",
-      "meaning": "現在の並列開発計画では、同じスプリントの中で 1 つの実装の Pull Request としてレビューする課題の組。1 つのスプリントに複数のまとまりを置け、まとまりごとに実装の Pull Request を作る。導入予定（#4550）のスプリント実行計画では、この組を 1 つの作業として書き、1 つのスプリントで進める。そのスプリントで作る実装の Pull Request の分け方は、スプリントの中の実装計画で決める。1 件の課題だけのまとまりもある",
+      "meaning": "並列開発計画のレーンに行（input・rows）を直接書くときは、同じスプリントの中で 1 つの実装の Pull Request としてレビューする課題の組。1 つのスプリントに複数のまとまりを置け、まとまりごとに実装の Pull Request を作る。スプリント実行計画では、この組を 1 つの作業として書き、1 つのスプリントで進める。そのスプリントで作る実装の Pull Request の分け方は、スプリントの中の実装計画で決める。1 件の課題だけのまとまりもある",
       "source": "docs/specifications/ndf-parallel-issue-bundles.md"
     },
     {
@@ -8544,7 +8552,7 @@
     {
       "term": "計画の時点の判定",
       "context": "ndf-workflow",
-      "meaning": "並列開発計画の行と開発ループの周に載せる、課題ごとのモードと根拠（judgments）。行のモードはここからコードが決め、スプリントでは ndf progress new の --mode に渡る参考の値になる。導入予定（#4550）のスプリント実行計画の作業は judgments を持たない。導入後、作業のモードは args の --mode で指定し、省くと standard で始まる。モード判定の結果を使うときは、計画を書くときに判定して --mode に書く",
+      "meaning": "並列開発計画の行と開発ループの周に載せる、課題ごとのモードと根拠（judgments）。行のモードはここからコードが決め、スプリントでは ndf progress new の --mode に渡る参考の値になる。スプリント実行計画の作業は judgments を持たない。作業のモードは args の --mode で指定し、省くと standard で始まる。モード判定の結果を使うときは、計画を書くときに判定して --mode に書く",
       "source": "",
       "pending_source": "issues/issue-4517-design.md"
     },

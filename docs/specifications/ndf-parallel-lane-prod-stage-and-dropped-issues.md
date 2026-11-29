@@ -1,13 +1,13 @@
-# 並列の計画のレーンの本番のステージと、設計承認ゲートで外した課題
+# 並列開発計画のレーンの本番のステージと、設計承認ゲートで外した課題
 
 ## 概要
 
-並列の計画のレーンは、`loop sprint`（開発ループの 1 回）と `supervise.py new sprint`（1 スプリント）が組んだプランを、手で書き換えずに最後まで流す。
+並列開発計画のレーンは、`loop sprint`（開発ループの 1 回）と `supervise.py new sprint`（1 スプリント）が組んだプランを、手で書き換えずに最後まで流す。
 本番のステージはリリースの経路ごとに組み上がっており、リリースの Pull Request で届く経路ではレーンが本番チャネルへ入れるリリースプランをそのまま流す。設計承認ゲートで課題を外したループの 1 回では、
 続きのプラン（本番チャネルへ入れるリリースプラン・リリースの依頼のプラン・まとめのプラン）が残った課題だけを持ち、外した課題に確定仕様化・閉じる判定・リリースの依頼が掛からない。
 
 リリースの依頼のプランを組む位置とリリース記録は [ndf-production-release-record.md](ndf-production-release-record.md) の
-「並列の計画のレーンの本番のステージ」、オーガナイザーが依頼をまとめる仕組みは [ndf-parallel-organizer.md](ndf-parallel-organizer.md) が持つ。
+「並列開発計画のレーンの本番のステージ」、オーガナイザーが依頼をまとめる仕組みは [ndf-parallel-organizer.md](ndf-parallel-organizer.md) が持つ。
 この文書は、レーンの本番のステージの経路ごとの扱いと、課題の一覧を 1 か所に置く仕組みを持つ。
 
 ## 用語
@@ -23,7 +23,7 @@
 ## 背景
 
 リリースの Pull Request でリリースするリポジトリのレーンで、conductor が本番チャネルへ入れるリリースプランをリリースの依頼へ手で置き換える運用が続いていた。原因は、
-手順書と並列の計画の文書が経路を分けずに「レーンは本番を自分で出さない」と書いていたことにある。プランの組み立てはリリースの Pull Request で届く経路で本番チャネルへ入れるリリースプランを組む
+手順書と並列開発計画の文書が経路を分けずに「レーンは本番を自分で出さない」と書いていたことにある。プランの組み立てはリリースの Pull Request で届く経路で本番チャネルへ入れるリリースプランを組む
 （レーンの判定を真にして `route_waves` を実行すると `[('本番', ['promote'])]`）。本番チャネルへ入れるリリースプランを依頼へ置き換えると、オーガナイザーはリリースの Pull Request で届く経路で
 リリースを組まずにその場で `released` と答えるため、本番へ届く前にループの 1 回が完了で締まる。利用者の判断に従い、リリースの Pull Request で届く経路ではレーンが本番チャネルへ入れるリリースプランを直接流す。
 
@@ -124,9 +124,9 @@ sequenceDiagram
 | 場所 | 書くこと |
 | --- | --- |
 | `development-workflow` の [references/parallel.md](../../plugins/ndf/skills/development-workflow/references/parallel.md) の「レーンの側」 | 経路ごとの本番のステージとレーンがすることの表（正本） |
-| 同じく [references/loop.md](../../plugins/ndf/skills/development-workflow/references/loop.md) の「並列の計画のレーン」 | 経路ごとのループの 1 回の締め方の表。詳細は `parallel.md` を指す |
-| 同じく [references/asking.md](../../plugins/ndf/skills/development-workflow/references/asking.md) の「並列の計画のレーン」 | 依頼として送るリリースはテンプレートで出すリポジトリに限ること |
-| 並列の計画の文書と引継ぎ文書（`lib/parallel_plan.py` の `render_md`・`render_handoff`） | 経路ごとの動きを 1 行で書く。宣言は読まない（宣言を直した後に文書が古くならないようにするため。経路の判定は `prod_plans` と `route_waves` が持つ） |
+| 同じく [references/loop.md](../../plugins/ndf/skills/development-workflow/references/loop.md) の「並列開発計画のレーン」 | 経路ごとのループの 1 回の締め方の表。詳細は `parallel.md` を指す |
+| 同じく [references/asking.md](../../plugins/ndf/skills/development-workflow/references/asking.md) の「並列開発計画のレーン」 | 依頼として送るリリースはテンプレートで出すリポジトリに限ること |
+| 並列開発計画の文書と引継ぎ文書（`lib/parallel_plan.py` の `render_md`・`render_handoff`） | 経路ごとの動きを 1 行で書く。宣言は読まない（宣言を直した後に文書が古くならないようにするため。経路の判定は `prod_plans` と `route_waves` が持つ） |
 
 2 つの手順書は別の軸の表を持ち、同じ表をコピーしない。
 
@@ -139,7 +139,7 @@ sequenceDiagram
 
 | オーガナイザー | レーンの `input.issues` の出所 | 依頼の `issues` の影響 |
 | --- | --- | --- |
-| 1 台の中（`parallel.py`） | 並列の計画のレーンの入力 | 無い |
+| 1 台の中（`parallel.py`） | 並列開発計画のレーンの入力 | 無い |
 | 外のオーガナイザー（`lib/parallel_external.py`） | 依頼の `issues` を集めた `lanes[].issues` | 外した課題が入力から消える |
 
 外のオーガナイザーでは、依頼の `prs` に載らず外した課題だけを閉じる Pull Request が、提示の表の「レーンの無い Pull Request」（`orphans`）へ移る。

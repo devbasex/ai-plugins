@@ -18,7 +18,7 @@
   テストの判断・設計との突き合わせの判断・判別できない判断に分ける（R20）
 - 選択の記録（同じ `progress.jsonl` の `event: route_chosen` の行）: `plugins/ndf/contracts/schemas/route-chosen.schema.json`
   （ファイルとして読む）で確かめ、規則の番号と `chooser` ごとに数える。形の合わない行と `at` を時刻に直せない行は `rejected`
-- 並列の計画の台帳（`<ndf>/parallel/*/ledger.jsonl`）: `ask` を `source` ごとに、`resume` の `take`・`settle` の `result` を数える
+- 並列開発計画の台帳（`<ndf>/parallel/*/ledger.jsonl`）: `ask` を `source` ごとに、`resume` の `take`・`settle` の `result` を数える
 - 会話の記録（`--transcripts`。既定 `~/.claude/ndf/accounts/*/projects/-work-ai-plugins*`）: 規則の表の Bash の正規表現・
   Tool・tool_result の文・結果 JSON の停止理由の当たりを、規則の番号・形・役割（conductor / other / unattributed）・
   `follows_next` で数える。後の形の Bash は `&&`・`;`・`|`・改行で区切った 1 つずつのコマンドを、実行ファイルの位置から照らす。
@@ -433,7 +433,7 @@ def count_choices(files: list[pathlib.Path], since: datetime.datetime, until: da
     return out
 
 
-# ---- 並列の計画の台帳 ----
+# ---- 並列開発計画の台帳 ----
 
 
 def count_ledgers(ndf: pathlib.Path, since: datetime.datetime, until: datetime.datetime) -> dict:

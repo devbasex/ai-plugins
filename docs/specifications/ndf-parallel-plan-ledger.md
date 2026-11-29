@@ -1,6 +1,6 @@
-# 並列の計画の台帳と、失われた計画の作り直し
+# 並列開発計画の台帳と、失われた計画の作り直し
 
-並列の計画を続けるのに要る状態（受けたリリースの依頼・答えていない問い・送った答え・リリースの連番・起動したレーン）を、
+並列開発計画を続けるのに要る状態（受けたリリースの依頼・答えていない問い・送った答え・リリースの連番・起動したレーン）を、
 計画の置き場 `.ndf/parallel/<計画名>/` の計画の台帳に持つ。耐久ワークフローが ERROR になっても、耐久の記録が消えても、
 オーガナイザーが `parallel.py start <計画名>` を 1 回打てば、同じ耐久ワークフローの ID で新しく始めて台帳から状態を戻す。
 あわせて、オーガナイザーの印を打ったセッションへ付け直し、リレーハブの python の置き場が消えてもレーンを起こす。
@@ -35,7 +35,7 @@
 
 | 区分 | 内容 |
 | --- | --- |
-| 対象 | NDF を導入したリポジトリで、ラッパーの下で動く並列の計画 |
+| 対象 | NDF を導入したリポジトリで、ラッパーの下で動く並列開発計画 |
 | 対象外 | Factory の実行と、外のオーガナイザーのレーン |
 | 置き場 | `.ndf/parallel/<計画名>/` に固定する。プロジェクトごとの設定は持たない。観測の間隔は既存の `NDF_PARALLEL_POLL` を使う |
 
@@ -328,7 +328,7 @@ sequenceDiagram
 
 ## 関連リンク
 
-- [ndf-parallel-organizer.md](ndf-parallel-organizer.md): 並列の計画のオーガナイザーと耐久ワークフローの契約
+- [ndf-parallel-organizer.md](ndf-parallel-organizer.md): 並列開発計画のオーガナイザーと耐久ワークフローの契約
 - [ndf-relay-multi-session-supervisor.md](ndf-relay-multi-session-supervisor.md): リレーハブの副命令（`role` を含む）
 - [`development-workflow` の `references/parallel.md`](../../plugins/ndf/skills/development-workflow/references/parallel.md): オーガナイザーの手順
 - 課題: https://github.com/devbasex/ai-plugins/issues/2647

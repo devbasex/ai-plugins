@@ -77,14 +77,14 @@ Claude Code では `/ndf:<Skill 名>` と打って呼びます。**Skill** は�
 
 ### 並行開発
 
-複数の課題やスプリントを同時に進めるときは、**並列の計画**を 1 度作り、それを `--parallel` に渡して起動します。
+複数の課題やスプリントを同時に進めるときは、**並列開発計画**を 1 度作り、それを `--parallel` に渡して起動します。
 
 ```text
 /goal /ndf:development-workflow --parallel p1 -- 終わり: [ndf-parallel] finished p1 の行を出したとき
 ```
 
 1. **ラッパーを入れる。** 会話の切り替えとレーンの起動にはラッパー（中継）と tmux が要ります。claude の中で `/ndf:install-wrapper` を 1 度打ち、次に開いたシェルで `ndf-relay run` から claude を起動します
-2. **並列の計画を作る。** 「課題 120 と 130 を並列で進める計画を作って」のように頼むと、AI が計画 `p1` を作ります（形は [parallel-plan.md](./plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md)）。計画は、同時に進める作業（**レーン**）の一覧と、レーンが触る場所・始める順序を持ちます
+2. **並列開発計画を作る。** 「課題 120 と 130 を並列で進める計画を作って」のように頼むと、AI が計画 `p1` を作ります（形は [parallel-plan.md](./plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md)）。計画は、同時に進める作業（**レーン**）の一覧と、レーンが触る場所・始める順序を持ちます
 3. **上の 1 行で起動する。** このセッションが**オーガナイザー**になり、レーンごとに tmux の中で claude を起動して見回ります。レーンが出した質問と承認はオーガナイザーに集まるので、人はこの 1 つの画面で答えます。リリースはレーンどうしでぶつからないよう 1 本にまとめます
 
 レーンの様子は `tmux -L ndf-lanes attach -t <レーン名>` で見られます。役割と用語は [docs/ndf-parallel-model.md](./docs/ndf-parallel-model.md)、手順は [parallel.md](./plugins/ndf/skills/development-workflow/references/parallel.md) にあります。
