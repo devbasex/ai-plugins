@@ -725,7 +725,7 @@ def _after_launch(state: RunState, act: Launch, value: dict[str, Any], policy: P
     if value["ok"]:
         if act.recovery:
             # 起動し直しが成功した（ラッパーが既に動いていて打たなかった場合も含む）。同じ指示では起動し直さない（I2）
-            done = [_instruction(w) for w in _snap(state).works if w["sid"] == act.sprint and _instruction(w) not in state.handled]
+            done = [_instruction(w) for w in _open_works(state) if w["sid"] == act.sprint]
             state = replace(state, handled=(*state.handled, *done))
         # 止める手は起動していないので `started`（起動した起動）に数えず、止まるのを待つマーカーだけを残す
         started = state.started if act.halt else (*state.started, act.key)
