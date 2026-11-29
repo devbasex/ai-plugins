@@ -200,12 +200,15 @@ def _validate_stage(
 
 
 def check_stage_output(stage: stages.StageDef, obj: Any) -> tuple[list[str], list[tuple[str, Optional[str]]]]:
-    """工程の出力を確かめ、誤りと、欠けた文脈のキーと取り場所の組（工程の定義の `outputs` の順）を返す。"""
-    return _validate_stage(stage, obj, stage.output_ref, stage.outputs, "outputs", "出力")
+    """工程の出力を確かめ、誤りと、欠けた文脈のキーと取り場所の組（工程の定義の `outputs` の順）を返す。
+
+    `optional_outputs` のキーは、無くても欠けにしない。"""
+    required = tuple(k for k in stage.outputs if k not in stage.optional_outputs)
+    return _validate_stage(stage, obj, stage.output_ref, required, "outputs", "出力")
 
 
 def validate_stage_output(stage: stages.StageDef, obj: Any) -> list[str]:
-    """工程の出力を、工程の出力の規約と、工程が書く文脈のキー（`outputs`）で確かめる。"""
+    """工程の出力を、工程の出力の規約と、工程が必ず書く文脈のキー（`outputs` から `optional_outputs` を除いたもの）で確かめる。"""
     return check_stage_output(stage, obj)[0]
 
 
@@ -279,6 +282,10 @@ def _context_key_errors(where: str, meta: dict[str, Any]) -> list[str]:
         held = meta.get(part)
         if isinstance(held, list):
             errs += [f"{where}: {part} の {k} はスプリントの文脈のキーに無い" for k in held if k not in known]
+    optional, outputs = meta.get("optional_outputs"), meta.get("outputs")
+    if isinstance(optional, list):
+        written = outputs if isinstance(outputs, list) else []
+        errs += [f"{where}: optional_outputs の {k} は outputs に無い" for k in optional if k not in written]
     return errs
 
 
@@ -383,20 +390,41 @@ def _mode_errors(doc: Mapping[str, Any], known: Iterable[str]) -> list[str]:
     ]
 
 
+def _mode_keys(stage_id: str, meta: Mapping[str, Any], ran: set[str]) -> dict[str, tuple[str, ...]]:
+    """工程の `inputs`・`optional_inputs`・`outputs` を、モードで流れるステップ `ran` に合わせる（#3702）。
+
+    - 工程の終わりの確かめは `outputs` のキーがすべてあることを求めるので、書くステップの無いキーは外す
+    - 設計の PR のレビューを流さないモードのドキュメントレビューは、`issues`・`mode` を必須にしない
+    """
+    held = {part: tuple(meta[part]) if part in meta else () for part in ("inputs", "optional_inputs", "outputs")}
+
+    def without(part: str, *keys: str) -> None:
+        held[part] = tuple(k for k in held[part] if k not in keys)
+
+    if stage_id == stages.REVIEW_STAGE_ID and stages.CARRIED_STEPS[stages.REVIEWED_KEY] not in ran:
+        without("inputs", "issues", "mode")
+    if not any(step.endswith("-mvv") for step in ran):
+        without("outputs", model.MVV_KEY)
+    if stages.CARRIED_STEPS["design_units"] not in ran:
+        without("outputs", *stages.CARRIED_STEPS)
+        without("optional_inputs", *stages.CARRIED_STEPS)
+    return held
+
+
 def _stage_def(doc: Mapping[str, Any], mode: str) -> stages.StageDef:
     meta = _ndf_meta(doc)
     name = meta["stage"]
+    steps = tuple(_step_def(name, n, b) for n, b in _tasks(doc) if _in_mode(b, mode))
     return stages.StageDef(
         id=doc["document"]["name"],
         name=name,
         phase=meta["phase"],
-        steps=tuple(_step_def(name, n, b) for n, b in _tasks(doc) if _in_mode(b, mode)),
+        steps=steps,
         when=tuple(meta["when"]) if "when" in meta else (),
         per_issue=bool(meta.get("per_issue")),
         per_unit=bool(meta.get("per_unit")),
-        inputs=tuple(meta["inputs"]) if "inputs" in meta else (),
-        outputs=tuple(meta["outputs"]) if "outputs" in meta else (),
-        optional_inputs=tuple(meta["optional_inputs"]) if "optional_inputs" in meta else (),
+        **_mode_keys(doc["document"]["name"], meta, {st.id for st in steps}),
+        optional_outputs=tuple(meta["optional_outputs"]) if "optional_outputs" in meta else (),
         input_ref=_endpoint(doc, "input"),
         output_ref=_endpoint(doc, "output"),
     )

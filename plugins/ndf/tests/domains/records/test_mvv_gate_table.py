@@ -59,7 +59,7 @@ def _design_case(blobs: Any, *files: tuple[str, str]) -> dict[str, Any]:
 
 def _gate_with(repo: Path, case: dict[str, Any], answer: dict[str, Any] = FOLLOW) -> tuple[dict[str, Any], Hub]:
     hub = Hub(5, case)
-    out = mvv_gate.gate(repo, "design", _inputs(), lambda root, remote=None: hub, Ask(answer))
+    out = mvv_gate.gate(repo, "design", _inputs(), lambda root, remote=None, repo=None: hub, Ask(answer))
     return out, hub
 
 

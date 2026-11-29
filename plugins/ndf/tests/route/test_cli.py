@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import stat
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import strategy_fixture
 
 from ndf.contracts import worker_kinds
 from ndf.core import route
+from ndf.core.route import launch_scripts
 from ndf.core.plan import model
 
 from ._flow import git
@@ -79,7 +81,7 @@ def test_render_implement_with_the_command_of_decision_1(tmp_path):
     out = tmp_path / "impl.json"
     extra = [x for v in _UNIT_ACCEPTANCE for x in ("--add", f"acceptance={v}")]
     assert route.main(["render", *_impl_args(out, tmp_path, *extra)]) == 0
-    assert _step(out, "review")["run"][8:] == route.review_launch("impl", "u1", "origin/sprint/x")
+    assert _step(out, "review")["run"][8:] == launch_scripts.review_launch("impl", "u1", "origin/sprint/x")
     assert _step(out, "acceptance")["run"] == ["ndf", "loop", "acceptance", "check", *_UNIT_ACCEPTANCE]
 
 
@@ -199,10 +201,12 @@ def test_render_does_not_write_through_an_existing_symlink(tmp_path):
     assert not out.is_symlink() and _mode(out) == 0o600
 
 
-def test_needed_asks_for_the_issue_only_to_build_the_default_acceptance():
+def test_the_implement_issue_is_filled_from_the_acceptance_for_the_guard():
+    """課題を束ねた単位は `issue` を渡さなくても組める。実装の前の確かめ（guard）が読む `issue` は acceptance の最小の番号にする。"""
     t = route.choose("implement")
     assert "issue" in route.needed(t)
-    assert "issue" not in route.needed(t, given={"acceptance": ["--issue", "3", "--issue", "4"]})
+    assert route.launch_values(t, {"acceptance": ["--issue", "4", "--issue", "3"]})["issue"] == "3"
+    assert "issue" not in route.launch_values(t, {"issue": "9", "acceptance": ["--issue", "3"]})
 
 
 def test_render_implement_refuses_an_acceptance_without_an_issue(tmp_path, capsys, last_result):
@@ -226,16 +230,16 @@ def test_launch_values_fill_the_review_from_the_remote_base_for_impl():
     """#3879 構成要素 4: 実装のテンプレートのレビューの起点は <リモート>/<base>。リモートが無ければ既定のリモート。"""
     given = {"branch": "u1", "base": "sprint/x", "remote": "upstream", "issue": "1"}
     got = route.launch_values(_launch_template("impl"), given)
-    assert got["review"] == route.review_launch("impl", "u1", "upstream/sprint/x")
+    assert got["review"] == launch_scripts.review_launch("impl", "u1", "upstream/sprint/x")
     assert got["acceptance"] == ["--issue", "1"]
     without = {k: v for k, v in given.items() if k != "remote"}
-    assert route.launch_values(_launch_template("impl"), without)["review"] == route.review_launch("impl", "u1", "origin/sprint/x")
+    assert route.launch_values(_launch_template("impl"), without)["review"] == launch_scripts.review_launch("impl", "u1", "origin/sprint/x")
 
 
 def test_launch_values_keep_the_base_for_other_templates_and_skip_given_values():
     """実装でないテンプレートの起点は base のまま。値を渡した差し込みは補わない。"""
     given = {"branch": "d1", "base": "develop", "remote": "origin", "issue": "1"}
-    assert route.launch_values(_launch_template("design"), given)["review"] == route.review_launch("design", "d1", "develop")
+    assert route.launch_values(_launch_template("design"), given)["review"] == launch_scripts.review_launch("design", "d1", "develop")
     assert route.launch_values(_launch_template("design"), {**given, "review": ["r"], "acceptance": ["--issue", "2"]}) == {}
     assert route.launch_values(_launch_template("design"), {"base": "develop"}) == {}
 
@@ -265,7 +269,7 @@ def test_render_fills_the_default_review_on_the_single_route(tmp_path):
     ]  # fmt: skip
     assert route.main(["render", *args]) == 0
     review = _step(out, "review")["run"]
-    assert review[: len(route.review_launch("design", "d1", "develop"))] == route.review_launch("design", "d1", "develop")
+    assert review[: len(launch_scripts.review_launch("design", "d1", "develop"))] == launch_scripts.review_launch("design", "d1", "develop")
 
 
 def test_render_drops_local_tests_when_repo_declares_ci_only(tmp_path):
@@ -467,3 +471,34 @@ def test_omitted_merge_method_is_first_allowed_on_base(tmp_path, monkeypatch):
     assert route.derived(t, given, repo)["merge_method"] == "merge"
     assert seen == [("o/r", "main")]
     assert route.derived(t, {**given, "merge_method": "squash"}, repo)["merge_method"] == "squash"
+
+
+def test_design_pr_review_takes_the_base_of_the_design_pr_for_the_design_check(tmp_path, monkeypatch):
+    """#3702 と main の #2912: 設計 PR のレビューの設計の検査の起点（base）は、設定のベースブランチでなく設計 PR の今のマージ先。"""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "remote", "add", "origin", "https://github.com/o/r.git")
+    seen: list[tuple[str, int]] = []
+
+    class FakeHub:
+        def __init__(self, slug, _client):
+            self.slug = slug
+
+        def pull(self, number):
+            seen.append((self.slug, number))
+            return SimpleNamespace(base_ref="sprint/s1")
+
+    monkeypatch.setattr(route.github, "GitHub", FakeHub)
+    monkeypatch.setattr(route.github, "client", lambda: None)
+    t = route.choose("design_pr_review")
+    given = {"repo": str(repo), "branch": "d1", "remote": "origin", "design_pr": "12"}
+    assert "base" not in route.derived_locally(t, given, repo)
+    got = route.launch_values(t, given)
+    assert got["base"] == "sprint/s1" and seen == [("o/r", 12)]
+    assert got["review"] == launch_scripts.review_launch("design-pr-review", "12", "sprint/s1")
+    seen.clear()
+    assert "base" not in route.launch_values(t, {**given, "base": "develop"}) and seen == []
+    # 設定の起動を渡しても、base を省けば設計 PR の番号を求める
+    assert "design_pr" in route.needed(t, given={"review": ["r"]})
+    assert "design_pr" not in route.needed(t, given={"review": ["r"], "base": "develop"})

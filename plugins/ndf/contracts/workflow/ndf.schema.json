@@ -32,7 +32,8 @@
         "per_unit": {"const": true, "description": "実装計画のレビューの単位ごとに流す工程"},
         "inputs": {"type": "array", "uniqueItems": true, "items": {"type": "string"}, "description": "工程が読むスプリントの文脈のキー"},
         "optional_inputs": {"type": "array", "uniqueItems": true, "items": {"type": "string"}, "description": "工程が文脈にあるときだけ読むスプリントの文脈のキー（無くても工程を流す）"},
-        "outputs": {"type": "array", "uniqueItems": true, "items": {"type": "string"}, "description": "工程が書くスプリントの文脈のキー"}
+        "outputs": {"type": "array", "uniqueItems": true, "items": {"type": "string"}, "description": "工程が書くスプリントの文脈のキー"},
+        "optional_outputs": {"type": "array", "uniqueItems": true, "items": {"type": "string"}, "description": "outputs のうち、出力に無くても工程を終えられるキー（あれば文脈へ書く）"}
       }
     },
     "step": {

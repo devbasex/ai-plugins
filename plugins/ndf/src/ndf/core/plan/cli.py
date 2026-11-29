@@ -12,6 +12,12 @@ ndf plan pending
     チェックアウトの保存先から、待ちを抱えた（PENDING・ENQUEUED・DELAYED）実行を並べる（B5）
 ndf plan check <plan.json>...
     プランの形と、キューの組（触るファイルの重なり・前提）を確かめる
+ndf plan units check [--issue N]... [--omitted N]... [<単位のファイル>...] [--docs] [--design-gate]
+    単位のファイルを 1 つのグラフにして確かめる。`--issue` が無ければ環境変数 `NDF_STAGE_INPUT` の `issues`・`plan_omitted`・
+    `worktree` を使う。`--design-gate` は `NDF_STAGE_INPUT` の `reviewed` が指すレビューした HEAD のコミットを読み、`--docs` が
+    無くても実装計画と突き合わせて、通れば結果の `outputs.design_units` に返す（ファイルは書かない）
+ndf plan units render --issue N [--issue N]... [--omitted N]...
+    実装計画の「レビューの単位」と「並列と直列」の表を書き直し、続けて `check --docs` をする
 
 結果 JSON を標準出力へ 1 行で出す。
 """
@@ -19,24 +25,35 @@ ndf plan check <plan.json>...
 from __future__ import annotations
 
 import argparse
+import contextlib
+import json
 import os
 import subprocess
 import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, NamedTuple, NoReturn, Optional
+from typing import Any, Mapping, NamedTuple, NoReturn, Optional
 
 from ndf import identity
-from ndf.contracts import causes, exit_codes, internal, limits, result
+from ndf.adapters import github
+from ndf.adapters.git import Git, GitError
+from ndf.contracts import causes, exit_codes, internal, limits, result, worker_paths
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
 from ndf.core import actors, durable
-from ndf.core.plan import files, model, queue_decide, queue_run, runner, wait_decide
+from ndf.core.plan import files, inputs_decide, model, queue_decide, queue_run, runner, units_files, wait_decide
 
 TOOL = runner.TOOL
 # 待ちの上限の既定と、見回りの間隔の方針（contracts/limits/）
 WAIT_DEFAULT = "supervise.wait-default"
 WAIT_POLL = "durable.wait-from-poll"
+# `units` が読む、工程の入力（`contracts/domains/env.json`）
+STAGE_INPUT_ENV = "NDF_STAGE_INPUT"
+_REVIEW_LAUNCH_HINT = (
+    "。workflow.launch.review でレビューの起動を差し替えているときは、起動の後ろの --follow-base・--findings を受け、"
+    "--follow-base を受けたら PR の今のマージ先を比較元にして、結果の outputs.reviewed に {repo, pr, head, base} を返す。"
+    "または、この設定を削って既定の起動に戻す"
+)
 
 
 def wait_default_seconds() -> float:
@@ -216,6 +233,243 @@ def _cmd_check(a: argparse.Namespace) -> int:
     )
 
 
+class _UnitsStopped(Exception):
+    """`units` を止める理由。`kind` は停止理由の語。"""
+
+    def __init__(self, kind: str, detail: str) -> None:
+        super().__init__(detail)
+        self.kind = kind
+
+
+class _StageInput(NamedTuple):
+    """`NDF_STAGE_INPUT` のうち `units` が使うキー。工程の外で打てばすべて空。"""
+
+    issues: tuple[int, ...] = ()
+    worktree: str = ""
+    plan_omitted: tuple[int, ...] = ()
+    branch: Optional[str] = None
+    design_pr: Optional[int] = None
+    reviewed: Optional[Mapping[str, Any]] = None
+
+
+class _Targets(NamedTuple):
+    """確かめる対象。`paths`（直に指したファイル。根からの相対）か `issues` のどちらか。`inputs` は工程の入力。"""
+
+    root: Path
+    issues: tuple[int, ...]
+    omitted: tuple[int, ...]
+    paths: tuple[str, ...]
+    inputs: _StageInput = _StageInput()
+
+
+class _Reviewed(NamedTuple):
+    """レビューした HEAD と、承認の記録に入れるスプリントブランチ。"""
+
+    head: str
+    branch: str
+
+
+def _hub(root: Path) -> github.GitHub:
+    """作業場所のリポジトリの GitHub。テストが差し替える。"""
+    return github.GitHub(Git(root).remote_repo(), github.client())
+
+
+def _criteria_counts(root: Path, issues: tuple[int, ...]) -> dict[int, int]:
+    """課題ごとの受け入れ条件の数（本文を 1 回の一括読み取りで読み、数えるためだけに使う）。"""
+    if not issues:
+        return {}
+    bodies = _hub(root).nodes(issues, "issue", "body")
+    unread = [n for n in issues if n not in bodies or not isinstance(bodies[n].get("body"), str)]
+    if unread:
+        raise _UnitsStopped("precondition", f"課題 {', '.join(f'#{n}' for n in unread)} の本文を読めない")
+    return {n: len(inputs_decide.criteria(bodies[n]["body"])) for n in issues}
+
+
+def _repo_root(cwd: Path) -> Path:
+    return Git(cwd).toplevel()
+
+
+def _positive_ints(held: Any) -> bool:
+    return isinstance(held, list) and all(type(n) is int and n > 0 for n in held)
+
+
+def _reviewed_form(v: Any) -> bool:
+    """`outputs.reviewed` の形。null はレビューが対象を確かめられなかった値である。"""
+    if v is None:
+        return True
+    return (
+        isinstance(v, dict)
+        and all(isinstance(v.get(k), str) and bool(v[k]) for k in ("repo", "head", "base"))
+        and type(v.get("pr")) is int
+        and v["pr"] > 0
+    )
+
+
+def _stage_input(raw: str) -> _StageInput:
+    """`NDF_STAGE_INPUT` の値。`units` が使うキーの型を確かめる。"""
+    try:
+        held = json.loads(raw)
+    except json.JSONDecodeError:
+        raise _UnitsStopped("invalid", f"環境変数 {STAGE_INPUT_ENV} を JSON として読めない") from None
+    forms = dict(
+        issues=lambda v: _positive_ints(v) and bool(v),
+        worktree=lambda v: isinstance(v, str) and Path(v).is_absolute() and Path(v).is_dir(),
+        plan_omitted=_positive_ints,
+        branch=lambda v: isinstance(v, str) and bool(v),
+        design_pr=lambda v: type(v) is int and v > 0,
+        reviewed=_reviewed_form,
+    )
+    if not isinstance(held, dict):
+        raise _UnitsStopped("invalid", f"環境変数 {STAGE_INPUT_ENV} は JSON の object にする")
+    bad = [key for key, fits in forms.items() if key in held and not fits(held[key])]
+    bad += [key for key in ("issues", "worktree") if key not in held]
+    if bad:
+        raise _UnitsStopped("invalid", f"環境変数 {STAGE_INPUT_ENV} のキーが無いか形が違う: {', '.join(bad)}")
+    return _StageInput(**{key: tuple(held[key]) if isinstance(held[key], list) else held[key] for key in forms if key in held})
+
+
+def _relative(root: Path, cwd: Path, given: str) -> str:
+    """引数のファイルを根からの相対パスにする。ファイル自体のリンクは解かない（読み手が断る）。"""
+    full = cwd / given
+    try:
+        return (Path(os.path.realpath(full.parent)) / full.name).relative_to(root.resolve()).as_posix()
+    except ValueError:
+        raise _UnitsStopped("invalid", f"{given}: リポジトリの中のファイルでない") from None
+
+
+def _targets(a: argparse.Namespace, cwd: Path) -> _Targets:
+    issues = tuple(sorted(set(a.issues))) if a.issues is not None else ()
+    omitted = tuple(a.omitted) if a.omitted is not None else ()
+    given = a.files if a.units_cmd == "check" else []
+    if given:
+        if issues or omitted:
+            raise _UnitsStopped("invalid", "単位のファイルを直に指すときは --issue・--omitted を渡さない")
+        root = _repo_root(cwd)
+        return _Targets(root, (), (), tuple(_relative(root, cwd, f) for f in given))
+    if issues:
+        return _Targets(_repo_root(cwd), issues, omitted, ())
+    raw = os.environ.get(STAGE_INPUT_ENV)
+    if raw is None or omitted:
+        raise _UnitsStopped("invalid", "確かめる課題が無い（--issue を渡す）")
+    held = _stage_input(raw)
+    return _Targets(Path(held.worktree), tuple(sorted(set(held.issues))), held.plan_omitted, (), held)
+
+
+def _reviewed(targets: _Targets) -> _Reviewed:
+    """工程の入力の `reviewed` を読み、レビューの後に対象が変わっていないことを確かめる。
+
+    マージ先は比べない。PR の今のマージ先と比べるのは、承認ゲートの側である。
+    """
+    held = targets.inputs.reviewed
+    if held is None:
+        launch = units_files.project_of(units_files.Tree(targets.root)).get("workflow")
+        launch = launch.get("launch") if isinstance(launch, dict) else None
+        hint = _REVIEW_LAUNCH_HINT if isinstance(launch, dict) and "review" in launch else ""
+        raise _UnitsStopped("precondition", f"入力にレビューした対象（{STAGE_INPUT_ENV} の reviewed）が無い{hint}")
+    now = Git(targets.root).run("rev-parse", "HEAD").strip()
+    if now != held["head"]:
+        raise _UnitsStopped(runner.APPROVAL_STALE, f"作業場所の HEAD（{now}）がレビューした HEAD（{held['head']}）と違う")
+    given = targets.inputs.design_pr
+    if given is not None and given != held["pr"]:
+        raise _UnitsStopped("refused", f"入力の設計の PR（#{given}）がレビューした PR（#{held['pr']}）と違う")
+    if targets.inputs.branch is None:
+        raise _UnitsStopped("precondition", f"入力にスプリントブランチ（{STAGE_INPUT_ENV} の branch）が無い")
+    return _Reviewed(held["head"], targets.inputs.branch)
+
+
+def _checked_units(a: argparse.Namespace, targets: _Targets, reviewed: Optional[_Reviewed], docs: bool) -> dict[str, Any]:
+    """確かめの結果。`reviewed` があればレビューした HEAD のコミットを読み、通れば `outputs.design_units` を返す。"""
+    tree = units_files.Tree(targets.root, None if reviewed is None else reviewed.head)
+    limits_held = units_files.limits_of(units_files.project_of(tree))
+    if targets.paths:
+        loaded = [units_files.load(tree, path) for path in targets.paths]
+        counts = _criteria_counts(targets.root, units_files.issues_referred(loaded))
+        report = units_files.check_files(tree, loaded, limits_held, counts, docs)
+    else:
+        counts = _criteria_counts(targets.root, targets.issues)
+        report = units_files.check(tree, targets.issues, targets.omitted, limits_held, counts, docs)
+    bad = [{"kind": "violation", **found._asdict()} for found in units_files.stop_findings(report)]
+    warnings = [f"{w.rule} {w.unit}: {w.reason}" for w in report.judgement.warnings]
+    metrics = {"units": len(report.judgement.views), "violations": len(bad), "warnings": len(warnings)}
+    splits = units_files.split_items(report)
+    if bad:
+        summary = f"単位の確かめの違反が {len(bad)} 件ある（最初: {bad[0]['rule']} {bad[0]['reason']}）"
+        return result.stopped(TOOL, "invalid", summary, items=bad + splits, metrics=metrics, warnings=warnings)
+    units = units_files.unit_items(report)
+    summary = f"{len(units)} 個の単位の確かめを通った（警告 {len(warnings)} 件）"
+    outputs = None
+    if reviewed is not None:
+        made = units_files.design_units_of(report, reviewed.head, reviewed.branch, targets.issues, limits_held)
+        outputs = dict(design_units=made)
+    return result.result(TOOL, OK, summary, units + splits, metrics, warnings=warnings, outputs=outputs)
+
+
+def _refuse_changed(root: Path, texts: Mapping[str, units_files.Rewrite]) -> None:
+    """表を作るときに読んだ本文と今の中身が違う実装計画があれば止まる。"""
+    for plan, text in texts.items():
+        # 本文は改行を変えずに UTF-8 で読んでいるので、符号化し直すと読んだバイト列に戻る
+        if (root / plan).read_bytes() != text.before.encode("utf-8"):
+            raise _UnitsStopped("precondition", f"{plan} が読んだ後に変わったので、実装計画を書き換えない（打ち直す）")
+
+
+def _render(targets: _Targets) -> None:
+    """実装計画の 2 つの表を書き直す。"""
+    tree = units_files.Tree(targets.root)
+    limits_held = units_files.limits_of(units_files.project_of(tree))
+    texts = units_files.rendered(tree, targets.issues, targets.omitted, limits_held)
+    if not texts:
+        return
+    # 実装計画はどれも `issues/` の直下にある。全部の準備（権限・ACL・所有者の確かめと一時ファイルへの書き込み）が済むまで
+    # どれも置き換えない。置き換えは `ExitStack` を抜けるときに行われる
+    try:
+        with worker_paths.open_resolved(targets.root / "issues") as wd, contextlib.ExitStack() as staged:
+            for plan, text in texts.items():
+                staged.enter_context(worker_paths.staged_write(wd, Path(plan).name, text.after))
+            # `ExitStack` の中で上げると、どの実装計画も置き換わらない
+            _refuse_changed(targets.root, texts)
+    except worker_paths.EntryUnsafe as exc:
+        raise _UnitsStopped(
+            "precondition", f"issues/{exc.name} は今のアクセス権を保って置き換えられないので、実装計画を書き換えない（{exc.kind}）"
+        ) from None
+
+
+def _units(a: argparse.Namespace) -> dict[str, Any]:
+    gate = a.units_cmd == "check" and a.design_gate
+    if gate and (a.issues is not None or a.omitted is not None or a.files):
+        raise _UnitsStopped("invalid", f"--design-gate は工程の入力（{STAGE_INPUT_ENV}）だけで確かめる")
+    targets = _targets(a, Path.cwd())
+    if a.units_cmd == "render":
+        _render(targets)
+        return _checked_units(a, targets, None, docs=True)
+    reviewed = _reviewed(targets) if gate else None
+    # 承認へ進める確かめは、`--docs` が無くても実装計画と突き合わせる
+    return _checked_units(a, targets, reviewed, a.docs or gate)
+
+
+def _cmd_units(a: argparse.Namespace) -> int:
+    try:
+        return result.emit(_units(a))
+    except _UnitsStopped as exc:
+        return result.emit(result.stopped(TOOL, exc.kind, str(exc)))
+    except units_files.UnitsFileError as exc:
+        return result.emit(result.stopped(TOOL, "invalid", str(exc)))
+    except github.GitHubError as exc:
+        return result.emit(result.stopped(TOOL, "transient" if exc.passing else "precondition", f"GitHub を読めない: {exc}"))
+    except (GitError, OSError, worker_paths.EntryError) as exc:
+        return result.emit(result.stopped(TOOL, "precondition", str(exc)))
+
+
+_DESIGN_GATE_HELP = (
+    f"承認ゲートの前の確かめ。{STAGE_INPUT_ENV} の issues に、スプリントの全課題の番号を 1 件以上の整数の配列で渡す。"
+    "ほかに、絶対パスの worktree と、スプリントブランチ名の branch を渡す。"
+    "設計 PR のレビュー結果から outputs.reviewed を取り出し、reviewed に渡す。"
+    "既定の起動を使う場合は、ndf cross-review run に --follow-base を付けて実行する。"
+    "workflow.launch.review で起動を差し替えている場合は、その起動に --follow-base を渡して得た結果を使う。"
+    "実装計画を省いた課題があれば、その番号を整数の配列（例 [3702]）として plan_omitted に渡す。位置引数、--issue、--omitted は指定しない。"
+    "作業場所の HEAD が reviewed.head と一致し、そのコミットの検査を通ると outputs.design_units を返す"
+)
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog=TOOL, description="プランの実行の回を流す・待つ")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -249,6 +503,31 @@ def _parser() -> argparse.ArgumentParser:
     ck = sub.add_parser("check", help="プランの形とキューの組を確かめる")
     ck.add_argument("plans", nargs="+")
     ck.set_defaults(fn=_cmd_check)
+    us = sub.add_parser("units", help="レビューの単位を確かめ、実装計画の表を書く").add_subparsers(dest="units_cmd", required=True)
+    uc = us.add_parser("check", help="単位のファイルを確かめる")
+    ur = us.add_parser("render", help="実装計画の表を書き直して確かめる")
+    uc.add_argument(
+        "--issue",
+        dest="issues",
+        type=int,
+        action="append",
+        help=f"課題の番号。省くときは、単位のファイルを位置引数で指定するか、工程の入力 {STAGE_INPUT_ENV} を渡す",
+    )
+    ur.add_argument("--issue", dest="issues", type=int, action="append", required=True, help="スプリントの全課題の番号（1 つ以上）")
+    for one in (uc, ur):
+        one.add_argument("--omitted", type=int, action="append", help="実装計画を省いた課題の番号")
+        one.set_defaults(fn=_cmd_units)
+    uc.add_argument("files", nargs="*", help="単位のファイルを直に指す（--issue・--omitted と併せて渡さない）")
+    uc.add_argument(
+        "--docs",
+        action="store_true",
+        help="実装計画のタスクの集合と 2 つの表も突き合わせる（--design-gate では指定しなくても突き合わせる）",
+    )
+    uc.add_argument(
+        "--design-gate",
+        action="store_true",
+        help=_DESIGN_GATE_HELP,
+    )
     return p
 
 
