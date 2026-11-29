@@ -91,6 +91,7 @@
     {"id": "organizer-result", "location": "organizer", "path": "results/<n>.json", "kind": "exchange", "tracked": false, "writer": "リリース（M2）", "ends": "kept", "reader": "service", "fields": ["result"]},
     {"id": "issue-request", "location": "issue-request", "path": ".", "kind": "exchange", "tracked": false, "writer": "起票（M7）", "ends": "kept", "reader": "service", "fields": ["repo", "title", "body", "labels"]},
     {"id": "relay-wrapper", "location": "relay-wrappers", "path": "<名前>/wrapper.json", "kind": "exchange", "tracked": false, "writer": "中継のラッパー（M3b）", "ends": "replaced"},
+    {"id": "relay-wrapper-prev", "location": "relay-wrappers", "path": "<名前>/wrapper.prev.json", "kind": "record", "tracked": false, "writer": "リレーハブ（起動の前に前の起動の wrapper.json を移す。#4575）", "ends": "replaced"},
     {"id": "relay-wrapper-lock", "location": "relay-wrappers", "path": "<名前>/relay.lock", "kind": "exchange", "tracked": false, "writer": "中継のラッパー（M3b）", "ends": "replaced"},
     {"id": "relay-wrapper-log", "location": "relay-wrappers", "path": "<名前>/log.jsonl", "kind": "record", "tracked": false, "writer": "中継のラッパー（M3b）", "ends": "cleanup"},
     {"id": "relay-next", "location": "relay-wrappers", "path": "<名前>/next.json", "kind": "exchange", "tracked": false, "writer": "Stop の hook（M3a）", "ends": "run"},

@@ -88,6 +88,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `relay-wrapper` | `relay-wrappers` state:relay/wrappers | `<名前>/wrapper.json` | exchange | — | 中継のラッパー（M3b） | replaced | 内部（予告なく変えてよい） |
 | `relay-wrapper-lock` | `relay-wrappers` state:relay/wrappers | `<名前>/relay.lock` | exchange | — | 中継のラッパー（M3b） | replaced | 内部（予告なく変えてよい） |
 | `relay-wrapper-log` | `relay-wrappers` state:relay/wrappers | `<名前>/log.jsonl` | record | — | 中継のラッパー（M3b） | cleanup | 内部（予告なく変えてよい） |
+| `relay-wrapper-prev` | `relay-wrappers` state:relay/wrappers | `<名前>/wrapper.prev.json` | record | — | リレーハブ（起動の前に前の起動の wrapper.json を移す。#4575） | replaced | 内部（予告なく変えてよい） |
 | `release` | `ndf` repo:.ndf | `release.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `requirements` | `issues` repo:issues | `issue-<n>-requirements.md` | document | 追跡 | 要求の工程 | archived | 内部（予告なく変えてよい） |
 | `requirements-stash` | `issues` repo:issues | `.ndf-move-<key>/<name>` | exchange | — | 作業場所の用意（progress move-requirements。<key> はステートマシンの ID の SHA-256 の先頭 12 桁、<name> は要求仕様書のファイル名。所有者だけのディレクトリ） | run | 内部（予告なく変えてよい） |

@@ -79,7 +79,7 @@
     {
       "id": "ndf-cross-review",
       "name": "NDF の cross-review",
-      "meaning": "Pull Request のレビューを CLI へ委譲し、新しい指摘が出なくなるまで回す収束ループの語。指摘・反証・総評・修正担当"
+      "meaning": "Pull Request のレビューを CLI へ委譲し、指摘の修正と検証を定めた回数と終了条件で行う機能の用語。指摘・反証・総評・修正担当・責了"
     },
     {
       "id": "ndf-cross-refactoring",
@@ -3307,8 +3307,9 @@
     {
       "term": "ラウンドを足す",
       "context": "ndf-cross-review",
-      "meaning": "final が確定したレビューの状態ファイルの final を外し、履歴を残したまま次の番号のラウンドから収束ループを続けること。state.py init の再開の経路が行い、reopens に 1 件残す",
-      "source": "docs/specifications/cross-review-reopen-and-hook-deadline.md"
+      "meaning": "終わった後に同じコマンドを実行し直し、延長ラウンドを 1 つ回すこと",
+      "source": "",
+      "pending_source": "issues/issue-4850-design.md"
     },
     {
       "term": "hook の締め切り",
@@ -4071,6 +4072,45 @@
       "context": "ndf-cross-review",
       "meaning": "判定で、通した担当の読んだファイル数をレビュー範囲のファイル数と突き合わせ、半分に満たない・測れない担当の「通した」を収束に数えないこと",
       "source": "docs/specifications/cross-review-review-scope.md"
+    },
+    {
+      "term": "責了",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review の終わり方の 1 つ。最後のラウンドで修正が入り（修正が必須の major・CI の失敗・テストの失敗のどれかを直した）、修正の前の判定に critical が無いとき、修正担当が直して自己レビューを残し、関連するテストが成功したことで終える。指摘が 0 件でも、CI かテストの失敗を直したラウンドは責了になる。レビュー済みと同じに扱う",
+      "source": "",
+      "pending_source": "issues/issue-4850-design.md",
+      "code": "signed_off"
+    },
+    {
+      "term": "通常ラウンド",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review のラウンドのうち、最初の起動から番号の順に回すもの。1 つの PR を通して --max-rounds（設計の PR は 3、ほかは 4）まで回し、途中で止まった後の再開では残りを続けて回す",
+      "source": "",
+      "pending_source": "issues/issue-4850-design.md",
+      "code": "normal"
+    },
+    {
+      "term": "延長ラウンド",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、延長ラウンドの途中で止まった後の再開、最後のラウンドで critical を直した後に足す。相手役は、通常ラウンドと同じ範囲の規則で、前に読まれたコミットからの差分を読む。回せる数は予備延長枠の大きさまでである",
+      "source": "",
+      "pending_source": "issues/issue-4850-design.md",
+      "code": "extension"
+    },
+    {
+      "term": "関連するテスト",
+      "context": "ndf-cross-review",
+      "meaning": "ラウンドで変わったファイルから機械が選んだ、手元で実行するテストのファイル",
+      "source": "",
+      "pending_source": "issues/issue-4850-design.md"
+    },
+    {
+      "term": "予備延長枠",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review の 1 つの PR で延長ラウンドを回せる数。基本の大きさ 2 に、その PR の承認ゲートの変更要求の回数を足した数である。PR を通して数え、再開でも掛け直しでも戻らない。使い切った後は、延長ラウンドを足さずに人へ戻す",
+      "source": "",
+      "pending_source": "issues/issue-4850-design.md",
+      "code": "cross-review.extension-rounds"
     },
     {
       "term": "AI の実行量",
@@ -8720,6 +8760,26 @@
       "meaning": "耐久ワークフローが、空きのある読み直しで、空いた時間にやることの一覧の先頭の課題を新しいレーンとして計画へ足すこと",
       "source": "",
       "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "見守りプロセス",
+      "context": "ndf-parallel",
+      "meaning": "並列開発計画ごとに 1 本動き、計画を進める耐久ワークフローを子として起動して、落ちたら起動し直し、プラグインの新しいバージョンが入ったら新しいバージョンで起動し直すプロセス（ndf lanes keep）",
+      "code": "keep",
+      "pending_source": "issues/issue-4304-design.md"
+    },
+    {
+      "term": "回答の返送",
+      "context": "ndf-parallel",
+      "meaning": "オーガナイザーが記録した回答を、計画を進める耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること",
+      "pending_source": "issues/issue-4304-design.md"
+    },
+    {
+      "term": "リリースの提示のリクエスト",
+      "context": "ndf-parallel",
+      "meaning": "計画を進める耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト",
+      "code": "release_ready",
+      "pending_source": "issues/issue-4304-design.md"
     }
   ]
 }

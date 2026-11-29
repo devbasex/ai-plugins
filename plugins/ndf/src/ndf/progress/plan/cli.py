@@ -6,9 +6,11 @@ ndf lanes init <計画のファイル> [<スプリント実行計画のファイ
                                                  単独のスプリント実行計画（レーン 1 つの計画にする。続けて渡さない）
 ndf lanes start <計画のファイル> [<スプリント実行計画のファイル>...]
                                                  init と同じに作り（作ってあれば、渡したファイルが作成のときと同じかを確かめて読み）、
-                                                 計画を始めて耐久ワークフローを切り離して起動する
-ndf lanes start --resume <計画>                   ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する
-ndf lanes run <計画>                             計画を進める耐久ワークフローを前で流す（start が切り離して打つ）
+                                                 計画を始めて耐久ワークフローを切り離して起動する。実行中か区切りで止めた計画なら、
+                                                 実行中の作業へ再開の指示を書く（実行中の計画では、耐久ワークフローが動いていないときだけ起動する）
+ndf lanes start --resume <計画>                   ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する（再開の指示は上と同じ）
+ndf lanes run <計画> [--instructed]              計画を進める耐久ワークフローを前で流す。実行のキーのロックを取った後に実行中の作業へ
+                                                 再開の指示を書く（start が切り離して打つ --instructed は書かない）
 ndf lanes wait <計画> [--after <番号>]           計画の知らせ（リクエスト・終わり・止まり）を、渡した番号より後からすべて待って返す
 ndf lanes status <計画>                          計画とレーンのステートマシンから計画の状態を出す
 ndf lanes lane add <計画> <lane.json> [<スプリント実行計画のファイル>] [--replace <レーン>/<行>] [--request <リクエスト>]
@@ -86,6 +88,11 @@ log = logging.getLogger(__name__)
 
 Command = Callable[[argparse.Namespace, sa.Connection, str], dict[str, Any]]
 
+# `start` が再開の指示を書く前の状態（実行中・区切り停止）。中止した計画は `start` が断る
+RECOVERED_STATES = (lane.RUNNING, lane.PAUSED)
+# `start` が切り離して起動する `run` の引数（指示は `start` が書いてある）
+INSTRUCTED = "--instructed"
+
 
 def _ok(summary: str, **metrics: Any) -> dict[str, Any]:
     return result.result(TOOL, result.OK, summary, metrics=metrics)
@@ -128,11 +135,19 @@ def _check_start(a: argparse.Namespace, cwd: Path) -> None:
 
 
 def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
+    """計画を作る（`init`・`start`）。`start` は作ってあれば始め、実行中か区切りで止めた計画なら同じトランザクションで
+    再開の指示を書く（#4575 の決定 1）。前の状態（作ったときは None）を `a.prior` に置き、後処理（`_detach_run`）が読む。"""
+    a.prior = None
     if a.resume is not None:
-        pid = resume_plan(conn, repo, a.resume)
+        pid, a.prior = resume_plan(conn, repo, a.resume)
     else:
         inputs = read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
-        pid = start_from(conn, repo, inputs) if a.action == "start" else _init(conn, repo, inputs)
+        if a.action == "start":
+            pid, a.prior = start_from(conn, repo, inputs)
+        else:
+            pid = _init(conn, repo, inputs)
+    if a.prior in RECOVERED_STATES:
+        lane.request_recovery(conn, pid, "organizer")
     view, _ = lane.read_plan(conn, pid)
     summary = f"計画 {view.name} のステートマシンを作った（{model.label(view.state)}・レーン {len(view.lanes)}）"
     return _ok(summary, plan_id=pid, plan=view.name, state=view.state)
@@ -414,6 +429,12 @@ def _start_args(begin: argparse.ArgumentParser) -> None:
     resume.ndf_one_of = either
 
 
+def _lanes_run_args(rn: argparse.ArgumentParser) -> None:
+    """`run` の引数。`--instructed` は `start` が再開の指示を書いてから切り離して打つときに付ける（#4575）。"""
+    rn.add_argument("plan")
+    rn.add_argument(INSTRUCTED, action="store_true", help="再開の指示を書かない（start が書いてから切り離して打つ）")
+
+
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog=f"ndf {TOOL}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="action", required=True)
@@ -423,7 +444,7 @@ def parser() -> argparse.ArgumentParser:
     init.set_defaults(resume=None)
     _start_args(sub.add_parser("start"))
     sub.add_parser("status").add_argument("plan")
-    sub.add_parser("run").add_argument("plan")
+    _lanes_run_args(sub.add_parser("run"))
     wt = sub.add_parser("wait")
     wt.add_argument("plan")
     wt.add_argument("--after", type=int, default=0, help="計画のステートマシンの事象の番号（前の wait の next が渡す）")
@@ -488,13 +509,27 @@ def _where(cwd: Path, repo: str | None = None) -> run.Where:
         return run.Where(root=root, url=url, repo=command.repo_id(cwd, st.root), cwd=cwd)
 
 
-def _detach_run(out: dict[str, Any], cwd: Path) -> None:
-    """計画を始めた後に、計画を進める耐久ワークフローを切り離して起動し、pid を結果へ載せる。"""
-    out["metrics"]["run_pid"] = run.detach(out["metrics"]["plan"], cwd)
+def _detach_run(a: argparse.Namespace, out: dict[str, Any], where: run.Where) -> None:
+    """計画を始めた後に、計画を進める耐久ワークフローを切り離して起動し、pid を結果へ載せる。
+
+    前の状態が実行中なら、実行のキーのロックを待たずに 1 回だけ試す。取れれば（`run` が動いていない）放してから
+    `--instructed` で起動し、取れなければ起動せずに pid を null にする（同じ計画の `run` を 2 本にしない）。区切りで
+    止めた計画は試さずに `--instructed` で起動する。指示は `start` が書いてある。作った・未着手の計画は今と同じ。
+    """
+    plan = out["metrics"]["plan"]
+    if a.prior == lane.RUNNING:
+        durable.prepare_store(where.root)
+        with durable.run_lock(where.root, run.run_key(plan), wait=False) as held:
+            idle = held is not None
+        out["metrics"]["run_pid"] = run.detach(plan, where.cwd, [INSTRUCTED]) if idle else None
+    elif a.prior == lane.PAUSED:
+        out["metrics"]["run_pid"] = run.detach(plan, where.cwd, [INSTRUCTED])
+    else:
+        out["metrics"]["run_pid"] = run.detach(plan, where.cwd)
 
 
 # トランザクションと保存先を閉じた後に打つ、サブコマンドごとの後処理
-_AFTER: dict[str, Callable[[dict[str, Any], Path], None]] = {"start": _detach_run}
+_AFTER: dict[str, Callable[[argparse.Namespace, dict[str, Any], run.Where], None]] = {"start": _detach_run}
 # トランザクションを開く前に打つ、サブコマンドごとの前処理（設定のファイルを DB のトランザクションの外で読む）
 _BEFORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {"release": _read_delivered}
 
@@ -520,12 +555,20 @@ def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
             out.setdefault("warnings", []).extend(st.warnings)
     after = _AFTER.get(a.action)
     if after is not None:
-        after(out, cwd)
+        after(a, out, where)
     return out
 
 
+def _instruct(where: run.Where, plan: str) -> None:
+    """直接打った `run` の再開の指示（#4575 の決定 2）。書き手は耐久ワークフロー。"""
+    with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
+        lane.request_recovery(conn, plan_id(where.repo, plan), model.WORKFLOW_ACTOR)
+
+
 def _cmd_run(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
-    final = run.advance(where, a.plan, run.policy())
+    """耐久ワークフローを流す。`--instructed` でなければ、実行のキーのロックを取った後、DBOS を起動する前に指示を書く。"""
+    before = None if a.instructed else functools.partial(_instruct, where, a.plan)
+    final = run.advance(where, a.plan, run.policy(), before)
     summary = f"計画 {a.plan} の耐久ワークフローが終わった（{final['outcome']}・起動した {len(final['launched'])}・起動できなかった {len(final['failed'])}）"
     return result.result(TOOL, result.OK, summary, metrics=final, warnings=final["errors"])
 

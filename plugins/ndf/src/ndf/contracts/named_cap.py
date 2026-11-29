@@ -30,6 +30,9 @@ CAP_FILE_VERSION = 1
 MACHINE, FROM_ENV, FROM_LIMITS = "machine", "env", "limits"
 # リレーハブが本数の上限で断った結果の items の項目の値（耐久ワークフローの起動の手がこれを待ちとして読む。#3989 の決定 7）
 REFUSAL = "max-named"
+# リレーハブが、登録簿に行が無いか席が空の続きの起動（`--seated`）を断った結果の items の項目の値。頼む側は起動の許可を通して
+# `--seated` を外して打ち直す（#4575 の決定 6）
+NO_SEAT = "no-seat"
 _DIGITS = re.compile(r"^[1-9][0-9]*$")
 
 

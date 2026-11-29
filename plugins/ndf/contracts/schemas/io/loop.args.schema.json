@@ -717,6 +717,10 @@
         "--row": {
           "type": "string",
           "description": "結び付けるレーンの行のステートマシンの ID（`ndf progress new --loop` の結果）"
+        },
+        "--takeover": {
+          "type": "boolean",
+          "description": "同じ作業のループなら、ほかのセッションの期限内のキーも引き継ぐ（--row が要る。#4575）"
         }
       },
       "required": [

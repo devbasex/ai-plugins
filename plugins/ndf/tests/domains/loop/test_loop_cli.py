@@ -163,3 +163,13 @@ def test_close_plan_accepts_every_pace_of_the_context_schema(
 def test_step_loop_tool_is_the_cli_name() -> None:
     """次の 1 手の既定のサブコマンド（`Step.tool`）は、この CLI のサブコマンドの名前と同じ。"""
     assert ctl.LOOP_TOOL == loop_cli.TOOL
+
+
+def test_4575_start_takeover_takes_the_lease_of_the_same_row(loop: Callable[..., dict], repo: Path) -> None:
+    """`ndf loop start --takeover` は同じ作業のキーを引き継ぎ、`--row` が無ければ引数の誤りで止まる（#4575 の決定 8）。"""
+    loop("start", "demo", "--session", "s1", "--row", "t1")
+    assert loop("start", "demo", "--session", "s2", "--row", "t1")["cause"]["kind"] == "refused"
+    got = loop("start", "demo", "--session", "s2", "--row", "t1", "--takeover")
+    assert got["status"] == "ok"
+    assert rec.fold(store.open_store("demo", repo).read()).holder == "s2"
+    assert loop("start", "demo", "--session", "s3", "--takeover")["cause"]["kind"] == "invalid"

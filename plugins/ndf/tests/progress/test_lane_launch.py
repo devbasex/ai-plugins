@@ -11,7 +11,6 @@ import pytest
 
 from ndf import identity
 from ndf.adapters import claude
-from ndf.contracts import result
 from ndf.progress.lane import LaneRow, launch
 
 
@@ -172,6 +171,8 @@ def test_replace_asks_the_hub_to_replace_and_continue_on_the_seat(tmp_path, monk
     """行を始める起動は `--replace --seat`、続きの起動は同じ席に `--seated` を足す（#3989 の決定 7）。"""
     run, calls = _fake_run(stdout=json.dumps({"tool": "relay", "status": "ok", "summary": "起動した"}) + "\n")
     monkeypatch.setattr(launch, "_run", lambda argv, _: run(argv))
+    # 導入先の選択（`claude plugin list` の子プロセス）は引数の検査に要らないので差し替える
+    monkeypatch.setattr(launch, "installed_entry", lambda cwd: tmp_path / "ndf")
     assert launch.replace("o/r", "p6", "a", tmp_path, "入力", seat)["ok"]
     argv = calls[0]
     at = argv.index("--name") + 2
@@ -262,43 +263,6 @@ def test_spawn_reads_the_last_line_as_it_is_now(tmp_path, stdout, stderr, code, 
 )
 def test_read_spawn_reads_only_the_last_line_as_it_is_now(stdout, stderr, code, got):
     assert launch.read_spawn(stdout, stderr, code) == got
-
-
-def _hub_refusal(summary, items=()):
-    """リレーハブが断った結果（`ndf relay spawn` が標準出力へ出す形）。"""
-    return json.dumps(result.stopped("relay", "refused", summary, items=list(items)), ensure_ascii=False) + "\n"
-
-
-def test_read_spawn_marks_a_refusal_that_is_not_about_the_cap():
-    """ハブが席で断った続きの起動は `refused` を持つ。本数の上限の断りは待ちのままで、`refused` を持たない（#4836）。"""
-    seat = "p9-a の席 lane:x:r1 は登録簿に無い（登録簿の席: None）。--seated を外して上限の判定を受ける"
-    assert launch.read_spawn(_hub_refusal(seat), "", 3) == {"ok": False, "detail": seat, "refused": True}
-    capped = launch.read_spawn(_hub_refusal("上限", [{"refusal": "max-named", "running": 3, "cap": 2}]), "", 3)
-    assert capped["waiting"]["cap"] == 2 and "refused" not in capped
-
-
-@pytest.mark.parametrize(
-    ("first", "calls", "got"),
-    [
-        # 席で断られた続きの起動は、行を始める起動と同じ許可で打ち直す（登録簿の席が null・行が無いときに自分で直る）
-        ({"ok": False, "detail": "席が無い", "refused": True}, ["seated", "admitted"], {"ok": True, "detail": "起動した"}),
-        ({"ok": True, "detail": "続けた"}, ["seated"], {"ok": True, "detail": "続けた"}),
-        # 席のほかの理由の失敗は打ち直さない
-        ({"ok": False, "detail": "バージョンが違う"}, ["seated"], {"ok": False, "detail": "バージョンが違う"}),
-    ],
-)
-def test_a_continuing_start_refused_for_its_seat_goes_through_the_admission(first, calls, got):
-    seen = []
-
-    def seated():
-        seen.append("seated")
-        return first
-
-    def admitted():
-        seen.append("admitted")
-        return {"ok": True, "detail": "起動した"}
-
-    assert launch.continued(seated, admitted) == got and seen == calls
 
 
 @pytest.mark.parametrize("stdout", ["[1]", "null", "3", '"ok"'])
@@ -607,3 +571,49 @@ def test_3909_stop_still_uses_entry(tmp_path, monkeypatch):
     seen = []
     launch.stop("o/r", "p6", "a", run=_ok_run(seen))
     assert seen[0][0] == str(own / "bin" / "ndf")
+
+
+# --- #4575: 席が無い断りのパースと、選んだ導入先の使い回し（決定 6） ---------------------------------------------------
+
+
+def _refused(item):
+    return json.dumps({"tool": "relay", "status": "stopped", "summary": "断った", "cause": {"kind": "refused"}, "items": [item]})
+
+
+def test_4575_read_spawn_tells_no_seat_apart_from_the_cap():
+    assert launch.read_spawn(_refused({"refusal": "no-seat", "name": "w"}), "", 1) == {"ok": False, "no_seat": True, "detail": "断った"}
+    capped = launch.read_spawn(_refused({"refusal": "max-named", "running": 2, "cap": 2}), "", 1)
+    assert "waiting" in capped and "no_seat" not in capped
+    plain = json.dumps({"tool": "relay", "status": "stopped", "summary": "席が違う", "items": []})
+    assert launch.read_spawn(plain, "", 1) == {"ok": False, "detail": "席が違う"}
+    assert launch.read_spawn("", "壊れた", 1) == {"ok": False, "detail": "壊れた"}
+
+
+def test_4575_replace_launches_with_the_given_entry_without_choosing_again(tmp_path, monkeypatch):
+    run, calls = _fake_run(stdout=json.dumps({"tool": "relay", "status": "ok", "summary": "起動した"}) + "\n")
+    monkeypatch.setattr(launch, "_run", lambda argv, _: run(argv))
+    monkeypatch.setattr(launch, "installed_entry", lambda cwd: pytest.fail("導入先を選び直した"))
+    chosen = tmp_path / "bin" / "ndf"
+    assert launch.replace("o/r", "p6", "a", tmp_path, "入力", launch.Seat("s", entry=chosen))["ok"]
+    assert calls[0][0] == str(chosen)
+
+
+def test_4575_takeover_comes_first_in_the_inputs_of_a_loop_row():
+    """#4575 の決定 8: 開発ループの起動し直しは引き継ぎを並びの先頭に置く。回答の後は引き継ぎ・row resumed・loop get の順。"""
+    took = launch.takeover_command("s1", "lr")
+    assert took["argv"][1:] == ["loop", "start", "lr", "--row", "s1", "--takeover"] and took["ask"] == ["session"]
+    assert [c["argv"][1:3] for c in launch.resume_commands("s1", "lr", takeover=True)] == [
+        ["loop", "start"],
+        ["lanes", "row"],
+        ["loop", "get"],
+    ]
+    text = launch.goal_prompt("p6", "lr", "s1", "lr", takeover=True)
+    assert text.startswith("/goal /ndf:development-workflow --loop lr -- ")
+    assert json.loads(text[text.index("[") :]) == [took, {"argv": [launch.result.ENTRY, "loop", "get", "lr"]}]
+
+
+def test_4575_takeover_is_not_added_to_a_sprint_row_or_without_the_flag():
+    """スプリントの作業は引き継ぎを持たない。`takeover` が偽なら開発ループの並びも今と同じ。"""
+    assert launch.resume_commands("s1", takeover=True) == launch.resume_commands("s1")
+    assert launch.goal_prompt("p6", "a", "s1", takeover=True) == launch.goal_prompt("p6", "a", "s1")
+    assert launch.resume_commands("s1", "lr") == launch.resume_commands("s1", "lr", takeover=False)
