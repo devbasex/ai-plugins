@@ -527,7 +527,9 @@ class Lander:
         trail.post_status(self.hub, got.read.pull.head_sha, judgment)
         now = got.read.pull
         if now.head_sha != pull.head_sha or now.base_ref != pull.base_ref:
-            return Landed(False, "refused", f"#{pull.number} の HEAD かマージ先が判定の間に動いた（{now.base_ref}・{now.head_sha[:12]}）。{REAPPROVE}")
+            return Landed(
+                False, "refused", f"#{pull.number} の HEAD かマージ先が判定の間に動いた（{now.base_ref}・{now.head_sha[:12]}）。{REAPPROVE}"
+            )
         if got.pair.base.oid != self.config_oid:
             detail = f"#{pull.number} のマージ先 {pull.base_ref} の設定が判定の後に変わった。資料を作り直して{REAPPROVE}"
             return Landed(False, "refused", detail, stale=judgment.stale or approval_decide.STALE_USER)
@@ -861,7 +863,9 @@ class Lander:
         if self.approval is None:
             return done
         if unrecorded is not None:
-            return done._replace(kind=done.kind or "unknown", detail=f"{done.detail}。リリース記録を書けない（本番は出ている）: {unrecorded}")
+            return done._replace(
+                kind=done.kind or "unknown", detail=f"{done.detail}。リリース記録を書けない（本番は出ている）: {unrecorded}"
+            )
         if not done.merged or done.kind is not None or done.record_error is not None:
             return done
         run_id, url = self.run if self.run is not None else (0, "")

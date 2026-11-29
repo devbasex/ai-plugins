@@ -187,4 +187,3 @@ def pin_approval(judgment: Judgment, approval: Optional[int]) -> Judgment:
     if approval is None or not judgment.approved or (judgment.trail is not None and judgment.trail.comment_id == approval):
         return judgment
     return Judgment(STALE, f"指定された承認（コメント {approval}）は、この PR の今有効な承認ではない: {judgment.detail}", judgment.trail)
-

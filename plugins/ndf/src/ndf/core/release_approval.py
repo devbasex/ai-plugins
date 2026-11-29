@@ -464,7 +464,12 @@ def merge_done_candidates(comments: Sequence[Authored], number: int, head: str, 
     for c in comments:
         if DONE_MARK not in c.body or c.edited:
             continue
-        got = (_int_of(c.body, NUMBER_LINE), line_value(c.body, COMMIT_LINE), _int_of(c.body, APPROVAL_ID_LINE), _int_of(c.body, RUN_ID_LINE))
+        got = (
+            _int_of(c.body, NUMBER_LINE),
+            line_value(c.body, COMMIT_LINE),
+            _int_of(c.body, APPROVAL_ID_LINE),
+            _int_of(c.body, RUN_ID_LINE),
+        )
         if got[:3] == (number, head, approval) and got[3] is not None:
             url = line_value(c.body, RUN_URL_LINE)
             out.append(DoneRecord(c.comment_id, number, head, approval, got[3], url if url is not None else ""))
