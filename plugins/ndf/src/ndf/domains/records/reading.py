@@ -376,10 +376,26 @@ def release_form(root: Path) -> Optional[str]:
     return release["form"] if isinstance(release.get("form"), str) else None
 
 
+# 承認資料で見た対象と比べる、取得した PR の値（`check` の結果の `metrics.target` のキー。HEAD・マージ先・題と本文の sha256 の順）
+TARGET_KEYS = tuple(
+    contracts.load_schema(contracts.schema_path("io/records.result"))["properties"]["metrics"]["properties"]["target"]["required"]
+)
+
+
+def checked_target(view: pull_view.PullView) -> dict[str, str]:
+    """`check` が記録と照らした PR の対象（TARGET_KEYS の順の値）。本文が無い PR の本文は空文字で計算する。"""
+    return dict(zip(TARGET_KEYS, (view.head_sha, view.base_ref, sha256(view.title), sha256(view.body))))
+
+
+def moved(target: Mapping[str, str], expected: Mapping[str, Optional[str]]) -> list[str]:
+    """`expected` に値のあるキーのうち、取得した対象 `target` と違うもの（TARGET_KEYS の順）。"""
+    return [k for k in TARGET_KEYS if expected.get(k) is not None and expected[k] != target[k]]
+
+
 def check(
     gate: str, number: int, material: Optional[Path], root: Path, hub: Callable[[str], GitHub]
-) -> tuple[list[str], list[dict[str, Any]]]:
-    """承認の手順用: 質問を出す前に足りないものと、決まった形の質問（設計書の「確認の id と完了の行」）。
+) -> tuple[list[str], list[dict[str, Any]], dict[str, str]]:
+    """承認の手順用: 質問を出す前に足りないものと、決まった形の質問（設計書の「確認の id と完了の行」）と、照らした PR の対象。
 
     PR を 1 回だけ取得し、その題で質問を作り直し、同じ取得の head・本文・コメントと突き合わせる。記録の行は hook と同じ選び方で選び、
     行の指紋で完了の行と結び付ける。承認資料は、PR の本文の経路では同じ中身のコメントと PR の本文のハッシュ、`material` の経路では
@@ -393,18 +409,19 @@ def check(
     if view is None:
         raise HeadUnknown(f"GitHub に PR が無い: #{number}")
     questions = gate_questions(gate, number, view.title, release_form(root) if gate == "release" else None)
+    target = checked_target(view)
     key, found = rd.question_key(questions), rows()
     row = rd.used_row(key, repo, found)
     if row is not None and row["prs"]:
         git.fetch(remote, *(f"+refs/heads/{pr['branch']}:refs/remotes/{remote}/{pr['branch']}" for pr in row["prs"]))
     short = rd.missing(key, repo, found, {number: view.head_sha}, [number])
     if short or row is None:
-        return short, questions
+        return short, questions, target
     docs = doc_rows()
     done = next((r for r in completed(docs).values() if r[FINGERPRINT] == row_fingerprint(row)), None)
     if done is None:
-        return [rd.NO_RECORD], questions
-    return (["material_changed"] if _material_changed(done, docs, view, material) else []), questions
+        return [rd.NO_RECORD], questions, target
+    return (["material_changed"] if _material_changed(done, docs, view, material) else []), questions, target
 
 
 def _material_changed(
