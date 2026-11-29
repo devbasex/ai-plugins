@@ -565,6 +565,21 @@ def test_cli_start_does_not_resume_a_plan_that_init_made_from_the_two_plans(no_g
     assert out["metrics"]["state"] == "pending"
 
 
+def test_cli_start_resumes_a_plan_that_init_made_from_the_existing_form(no_git, capsys, tmp_path):
+    # init は既存形式（input・rows だけ）の計画にも source を書く。スプリント実行計画を使わない計画は、同じファイルで start できる
+    doc = {
+        "version": 1,
+        "name": "p0",
+        "rules": [],
+        "lanes": [{"name": "x", "touches": ["src/"], "input": {"kind": "loop", "loop": "lx"}}],
+    }
+    path = _plan_file(tmp_path / "p0.json", doc)
+    code, _ = _cli(capsys, "init", path)
+    assert code == 0
+    code, out = _cli(capsys, "start", path)
+    assert code == 0 and out["metrics"]["state"] == "running"
+
+
 def test_works_are_lined_up_after_what_they_wait_for_then_by_the_file_order():
     # I35: ファイルの並びが b・a・c で b が c の後なら、a・c・b に並ぶ
     works = [work("b", [1], after=("c",)), work("a", [2]), work("c", [3])]

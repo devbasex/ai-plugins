@@ -50,6 +50,7 @@ from ndf.progress.plan import (
     PLAN_SCHEMA,
     RELEASE_RESULTS,
     RELEASED,
+    SPRINT_PLAN,
     TOOL,
     PlanInputError,
     ReleaseAnswer,
@@ -101,8 +102,9 @@ def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[s
         pid = create_plan(conn, repo, doc, start, sprint_plans, source)
     elif start:
         pid = existing["id"]
-        _refuse_unmatched_start(conn, pid, doc["name"])
-        start_plan(conn, pid)
+        view, _ = lane.read_plan(conn, pid)
+        _refuse_unmatched_start(view, pid)
+        start_plan(conn, pid, view)
     else:
         raise model.Refused(f"計画 {doc['name']} のステートマシンは既にある", current_id=existing["id"])
     view, _ = lane.read_plan(conn, pid)
@@ -110,16 +112,18 @@ def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[s
     return _ok(summary, plan_id=pid, plan=view.name, state=view.state)
 
 
-def _refuse_unmatched_start(conn: sa.Connection, pid: str, name: str) -> None:
-    """`init` が並列開発計画とスプリント実行計画から作った計画を、`start` の再開で断る（#4550）。
+def _refuse_unmatched_start(view: lane.PlanView, pid: str) -> None:
+    """スプリント実行計画を使って `init` で作った計画を、`start` の再開で断る（#4550）。
 
-    `start` は渡したファイルと保存済みの計画の中身を比べないまま、同じ名前の計画を起動する。作業から作った計画では、渡した
-    ファイルに無い作業が動き出す。中身の要約を比べる再開（実装計画の Task 5）を入れるまで、この経路を断る。
+    `start` は渡したファイルと保存済みの計画の中身を比べないまま、同じ名前の計画を起動する。スプリント実行計画から作った作業の
+    行は、渡したファイルに無い作業が動き出しうる。中身の要約を比べる再開（実装計画の Task 5）を入れるまで、先頭がスプリント実行
+    計画の計画と、並列開発計画がスプリント実行計画を参照する計画だけを断る。`init` は既存形式（`input`・`rows` だけ）の計画にも
+    `source` を保存するので、`source` の有無では区別しない。
     """
-    view, _ = lane.read_plan(conn, pid)
-    if view.source is not None:
+    source = view.source or {}
+    if source.get("kind") == SPRINT_PLAN or source.get("sprint_plans"):
         raise model.Refused(
-            f"計画 {name} は並列開発計画かスプリント実行計画から作ったので、start で再開できない（中身を比べる再開は後の変更で入る）",
+            f"計画 {view.name} はスプリント実行計画を使って作ったので、start で再開できない（中身を比べる再開は後の変更で入る）",
             current_id=pid,
         )
 

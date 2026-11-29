@@ -378,9 +378,13 @@ def create_plan(
     return pid
 
 
-def start_plan(conn: sa.Connection, pid: str) -> None:
-    """計画を始める（オーガナイザー）。区切りで止めた計画は、同じ名前のまま止めた所から再開する。"""
-    view, _ = lane.read_plan(conn, pid)
+def start_plan(conn: sa.Connection, pid: str, view: Optional[lane.PlanView] = None) -> None:
+    """計画を始める（オーガナイザー）。区切りで止めた計画は、同じ名前のまま止めた所から再開する。
+
+    同じトランザクションで読み込み済みの `view` を渡せば、計画を読み直さない。
+    """
+    if view is None:
+        view, _ = lane.read_plan(conn, pid)
     if view.state not in (lane.PENDING, lane.PAUSED):
         raise model.Refused(f"計画 {view.name} は{model.label(view.state)}で、始められない", current_id=pid)
     _append(conn, pid, [model.EventDraft("plan_started", "organizer")])
