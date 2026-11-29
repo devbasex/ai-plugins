@@ -216,6 +216,21 @@ def test_run_keeps_its_outcome_when_the_record_cannot_be_written(wt: Path, tmp_p
 
 
 @pytest.mark.parametrize(
+    ("state_dir", "repo_arg", "state_repo", "expected"),
+    [
+        pytest.param("st", None, "o/r", "ndf cross-review report --state-dir st --pr 7", id="given-state-dir"),
+        pytest.param(None, None, "o/r", "ndf cross-review report --repo o/r --pr 7", id="default-layout"),
+        pytest.param(None, "O/R", "o/r", "ndf cross-review report --repo O/R --pr 7", id="repo-arg-first"),
+    ],
+)
+def test_retry_points_report_at_the_same_layout_as_run(state_dir, repo_arg, state_repo, expected) -> None:
+    """PR 4918 の r1-1: 省いた起動の案内は PR の保存先を --state-dir にせず、run と同じロックを取る既定の配置を指す。"""
+    from ndf.domains.crossreview import cli
+
+    assert cli._retry_report(state_dir, repo_arg, state_repo, 7) == expected
+
+
+@pytest.mark.parametrize(
     ("state_repo", "own", "refused"),
     [
         pytest.param("o/r", "O/R", False, id="same"),

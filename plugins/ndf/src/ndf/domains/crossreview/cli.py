@@ -708,7 +708,7 @@ def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[s
     refused = _write_reviewed(args, got)
     if refused is not None:
         return refused
-    items, warnings = _report(session.held, cfg, got, hub_once, args.repo)
+    items, warnings = _report(session.held, cfg, got, hub_once, args.repo, args.state_dir)
     verdict = _with_leftovers(verdict, items, store.read_state(store.state_pr(cfg.state_dir, cfg.pr)))
     metrics = {"rounds": got.review.rounds, "findings": len(got.review.findings)}
     return _emit_verdict(verdict, got.mvv, items=items, metrics=metrics, warnings=warnings, process=list(got.process))
@@ -754,8 +754,25 @@ def _reusable_record(reused: bool, data: Mapping[str, Any], now: str, filer: cli
     return published, skipped
 
 
+def _retry_report(state_dir: Optional[str], repo_arg: Optional[str], state_repo: Optional[str], pr: int) -> str:
+    """記録を書けなかった `run` の後に打つ `report` のコマンド。`run` と同じ配置（同じロックと番号の対応）を指すよう、
+    渡された `--state-dir` はそのまま使い、省いた起動では `--repo` で既定の配置を指す。`cfg.state_dir`（PR の保存先）を
+    `--state-dir` に渡すと、PR の保存先を根にした別の配置になり、`run` とロックを取り合わない（PR 4918 の r1-1）。"""
+    if state_dir:
+        where = f"--state-dir {state_dir}"
+    else:
+        slug = repo_arg or state_repo
+        where = f"--repo {slug}" if slug else ""
+    return " ".join(part for part in ("ndf cross-review report", where, f"--pr {pr}") if part)
+
+
 def _report(
-    held: store.Held, cfg: RunConfig, got: drive.Outcome, hub_of: Callable[[], Hub], repo_arg: Optional[str] = None
+    held: store.Held,
+    cfg: RunConfig,
+    got: drive.Outcome,
+    hub_of: Callable[[], Hub],
+    repo_arg: Optional[str] = None,
+    args_state_dir: Optional[str] = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """結果の items（指摘と記録のコメント）と注意。記録を PR へ書く。前回の収束を返した起動は、今の PR へ今と同じ状態の
     記録を公開できていれば書き直さない（PR 3944 の r2-10・r3-2。URL があるだけでは、最新のラウンドの公開に失敗した後の
@@ -780,7 +797,7 @@ def _report(
         warnings += notes
     except cli_report.ReportFailed as exc:
         # 対象の無い状態は report も公開しないので、打ち直しを案内しない
-        retry = f"（ndf cross-review report --state-dir {cfg.state_dir} --pr {cfg.pr} で書き足す）" if store.repo_of(data) else ""
+        retry = f"（{_retry_report(args_state_dir, repo_arg, store.repo_of(data), cfg.pr)} で書き足す）" if store.repo_of(data) else ""
         warnings.append(f"{exc}{retry}")
     return items, warnings
 
