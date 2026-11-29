@@ -62,9 +62,9 @@ plugins/ndf/src/ndf/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `contracts/worker_paths.py` | 変更 | 所有者だけが読める権限でファイルを置き、バイト列で読み、名前が空のときだけ作る | `contracts/worker_paths_open.py` | モジュール | 新設 `read_bytes`・`has_acl`・`create_file`。変更 `write_file`・`staged_write`・`_fill_data` |
+| `contracts/worker_paths.py` | 変更 | 所有者だけが読める権限でファイルを置き、バイト列で読み、名前が空のときだけ作る | `contracts/worker_paths_open.py` | モジュール | 新設 `read_bytes`・`has_acl`・`create_file`・`replace_unchanged`・`ContentChanged`。変更 `write_file`・`staged_write`・`_fill_data` |
 | `contracts/internal.py` | 変更 | 保存した工程の定義へ `requirements_docs` のキーを足す移し方を持つ | `contracts/schemas/internal/common.schema.json` | モジュール | 新設 `_snapshot_v2` |
-| `adapters/git.py` | 変更 | ツリーの一覧・名前つきの履歴・オブジェクトの有無・SHA の取得を 1 回の起動で行う | git | `Git` | 新設 `tree_entries`・`name_status_log`・`missing_objects`・`fetch_commits` |
+| `adapters/git.py` | 変更 | ツリーの一覧・名前つきの履歴・オブジェクトの有無・SHA の取得を 1 回の起動で行う | git | `Git` | 新設 `tree_entries`・`name_status_log`・`missing_objects`・`fetch_commits`・`main_and_remote` |
 | `core/issue_docs.py` | 変更 | 要求仕様書のパスの形と元の Issue の行を読む | 無し | モジュール | 新設 `requirements_issue`・`requirements_path`・`origin_issues` |
 | `core/requirements_decide.py` | 新設 | 要求仕様書の型と、読んだバイト列の解析、条件の版の計算（I/O を持たない） | `core/issue_docs`・`core/plan/inputs_decide` | モジュール | `Doc`・`Criterion`・`Lookup`・`RequirementsError`・`criterion_digest`・`criteria_of`・`criteria_list_digest`・`parse_doc`・`needs_requirements` |
 | `core/requirements_docs.py` | 新設 | Issue の番号から要求仕様書を探して返す | `core/issue_docs`・`core/requirements_decide`・`core/requirements_history`・`contracts/worker_paths`・`adapters/git` | モジュール | `base_commit`・`worktree_candidates`・`tree_candidates`・`lookup`・`find` |
@@ -358,7 +358,7 @@ plugins/ndf/src/ndf/
 - `stamp_plan`
   - 事前条件: `plan` は作業場所の `issues/` の実装計画（`issue_docs.PLAN_PATH` の形で、`review_units_decide.has_units` が真）
   - 事後条件: 変えるのは `受け入れ条件のハッシュ値: #<番号>=<版>` の行だけ。単位の表の条件の範囲は `cited_criteria` から範囲のまま受け、要求仕様書を読んで範囲の端を条件の数に照らしてから `expand_spans` で展開する（桁の多い番号を誤って書いた範囲で、照らす前にメモリを使い切らないため）
-  - 副作用: 書く本文を `worker_paths.staged_write` で一時ファイルに先に用意し、公開（`os.replace`）の直前に実装計画を読み直す。最初に読んだ内容と違えば公開せずに `precondition` で止まる（並行して保存した編集を古い本文で置き換えないため）
+  - 副作用: 実装計画は `worker_paths.replace_unchanged` で書き換える。最初に読んだ内容のままのときだけ置き換え、違えば何も書かずに `precondition` で止まる。照らしてから `os.replace` で置き換える方式では、照らした後に利用者のエディタが保存した編集を古い本文で上書きするため、照らす前に名前を空け、名前が空いているときだけ公開する（関数の表の `replace_unchanged`）
 
 ### 異常系の処理
 
@@ -918,9 +918,11 @@ plugins/ndf/src/ndf/
 | `Git.object_reader` | 同上 | 新設 | `(self) -> ContextManager[Callable[..., list[Optional[tuple[str, Any]]]]]` | `Git.objects` と同じ形で読む関数を返す。何回呼んでも 1 つの `git cat-file --batch` へ追加で頼み、起動は 1 回だけ。1 回も頼まなければ起動しない。前に読んだ結果を見てから次に読むものを決めるときに使う。1 回の呼び出しの名前はまとめて送り、長い入力は別のスレッドで書きながら応答を読む（理由とパイプの詰まりの防ぎ方は、上の「名前の送り方」）。例外で抜けるときは git を終わらせてから例外を通す |
 | `Git.missing_objects` | 同上 | 新設 | `(self, specs: Sequence[str]) -> frozenset[str]` | `git cat-file --batch-check` 1 回で、`missing` と返る指定の集合を返す |
 | `Git.fetch_commits` | 同上 | 新設 | `(self, remote: str, shas: Sequence[str]) -> Completed` | SHA を指定した 1 回の `git fetch` |
+| `Git.main_and_remote` | 同上 | 新設 | `(self) -> tuple[Path, str]` | 1 回の `git worktree list` から、メインディレクトリ（一覧の先頭）とその設定のリモート名を返す。一覧が空なら `GitError`。`Git.remote` もこれを呼び、メインディレクトリの求め方を 1 か所にまとめる |
 | `read_bytes` | `contracts/worker_paths.py` | 新設 | `(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = False) -> Optional[bytes]` | `read_file` と同じ検査でバイト列を返す（`read_file` はこれを呼んで復号する）。`trusted` が真なら、種類と持ち主を開く前に確かめ、開いた記述子で種類・持ち主・書き込み権限・ACL を確かめる。呼び出し側は先に `check_unshared(wd)` を呼ぶ |
 | `has_acl` | 同上 | 新設 | `(fd: int) -> bool` | 開いた記述子に拡張 ACL の項目があるか（Linux は `_has_acl`、macOS は `_has_acl_darwin`）。確かめられなければ真 |
 | `create_file` | 同上 | 新設 | `(wd: WorkDir, name: str, data: bytes) -> bool` | 一時ディレクトリに書いてから `os.link` で公開する。名前が埋まっていれば何も変えずに偽を返す |
+| `replace_unchanged` | 同上 | 新設 | `(wd: WorkDir, name: str, expected: bytes, text: str) -> None` | `name` を私有の一時ディレクトリへ `rename` で移して名前を空け、移した中身が `expected` と同じときだけ、`text` の新しい inode を `os.link` で公開する（名前が埋まっていれば失敗する）。中身が違えば移したファイルを空いた名前へ戻し、`ContentChanged` を上げる。移した後に同じ名前へ保存されていれば、保存された内容を残して `ContentChanged` を上げる。アクセス権と置き換えを拒む条件は `write_file` と同じ |
 | `write_file`・`staged_write`・`_fill_data` | 同上 | 変更 | 今の引数に `owner_only: bool = False` を足す | 真なら公開の前に新しい inode を 0600 にし、置き換える前のファイルの権限を引き継がない |
 
 - `name_status_log`
@@ -949,6 +951,8 @@ plugins/ndf/src/ndf/
 | `Git.missing_objects` | `Git.blobs`（`cat-file --batch`） | 同上 | 使えない（内容まで読む）。同じ `run_bytes` を使う |
 | `Git.fetch_commits` | `Git.fetch` | 同上 | 使う（refspec に SHA を渡す） |
 | `read_bytes`・`has_acl` | `_open_file`・`_has_acl`・`_has_acl_darwin` | `contracts/worker_paths.py` を読んだ | 使う（公開する名前を足す） |
+| `Git.main_and_remote` | `Git.remote`・`remote_of` | `adapters/git.py` を読んだ | `Git.remote` はメインディレクトリのパスを返さない。呼び手で同じ規則を書き直さず、`Git.remote` の中身を移して両方を返す |
+| `replace_unchanged` | `staged_write`・`create_file` | `contracts/worker_paths.py` を読んだ | 使えない（`staged_write` は `os.replace` で公開し、照らした後の保存を上書きする。`create_file` は既存の名前を置き換えない）。`staged_write` の一時ディレクトリ・名前を移す処理・戻す処理（`_retire`・`_restore_retired`）を使い、公開だけを `os.link` にする |
 
 ### 単体テストの観点
 
