@@ -1,6 +1,6 @@
 """リレーハブ: 名前つきのラッパーの起動（spawn）・再起動（restart）・停止（stop）・一覧（ls）。
 
-頼む側はリクエストを `relay/hub/requests-v2/<id>.json` へ書き、リレーハブの排他（`hub.lock`）を取れたら自分がリレーハブに
+頼む側はリクエストを `relay/hub/requests-v3/<id>.json` へ書き、リレーハブの排他（`hub.lock`）を取れたら自分がリレーハブに
 なって、溜まったリクエストを古い順に 1 本ずつ処理する（常駐のプロセスを持たない）。結果は `results/<id>.json` へ書き、
 頼んだ側が読んで消す。登録簿 `registry.json` を書くのは排他を持つリレーハブだけである。
 
@@ -26,6 +26,9 @@
 - リクエストには頼んだ側の導入（プラグインの根とバージョン）を載せ、起動・再起動はリレーハブ自身ではなくその導入の
   `bin/ndf` とバージョンで行う（#3909。更新前に起動したコマンドがリレーハブでも、新しい導入を選んだ頼みを旧版で起動しない）。
   受付箱は導入を読まない旧版の `requests/` と分け（`REQUESTS_DIR`）、旧版のリレーハブには新しいリクエストを見せない
+- 起動の確かめでラッパーの状態ファイルを読む（`_confirm`）のは、`requests-v3/` を読むハブだけである。状態を読まずに錠と tmux の
+  セッションで「起動した」を返す 11.0.53 以前のハブは `requests/` か `requests-v2/` だけを読むので、新しい頼む側の起動を処理させない
+  （#4575 の決定 7）
 """
 
 from __future__ import annotations
@@ -51,13 +54,12 @@ LOG_FILE = "hub-log.jsonl"
 # 前のバージョンが登録簿の項目に書いた 1 日の起動の回数。読まず、書き戻す項目と一覧から外す（#3864 の決定 13）
 RETIRED_KEYS = ("starts",)
 # 受付箱。導入（plugin_root・version）を読まない旧版は `requests/` だけを読むので、別の名前にして旧版に処理させない（#3909）。
-# 旧版の頼む側は自分の drain で `requests/` を処理する（排他は共通の hub.lock）
-REQUESTS_DIR = "requests-v2"
+# 起動の確かめで状態ファイルを読まない 11.0.53 以前のハブ（#3909 以降）は `requests-v2/` を読むので、さらに名前を変えて処理させない（#4575 の決定 7）。
+# 旧版の頼む側は自分の drain で自分の受付箱を処理する（排他は共通の hub.lock）
+REQUESTS_DIR = "requests-v3"
 # 置き換えの起動の要求の種別と、知らない種別への回答の頭（旧版のハブも同じ文で返す）
 REPLACE = "replace"
 UNKNOWN_KIND = "知らないリクエスト"
-# 頼む側が、自分の導入のラッパーは起動の時に状態を公開すると示す要求の項目（#4575 の決定 7）。11.0.52 以前の CLI はこの項目を載せない
-PUBLISHES_START = "publishes_start"
 
 
 class Outcome(NamedTuple):
@@ -109,9 +111,6 @@ class Context:
     monotonic: Callable[[], float] = time.monotonic
     # 要求に載った頼む側の上限（マシンの設定が無いときに使う。`requester` が載せる）
     fallback_cap: Optional[Union[named_cap.Cap, named_cap.NamedCapError]] = None
-    # 起動するラッパーが、錠を取った直後に `starting` を書き、判定の結果を状態で公開するバージョンか（`_confirm`）。ハブ自身の導入は
-    # 公開するバージョンで、要求に載った導入は要求の項目（`PUBLISHES_START`）で決める（項目を載せない 11.0.52 以前の CLI のラッパーは公開しない）
-    publishes_start: bool = True
 
 
 def hub_dir(state_dir: Path) -> Path:
@@ -124,7 +123,7 @@ def submit(ctx: Context, request: Mapping[str, Any]) -> Outcome:
     リクエストには頼んだ側の導入（`plugin_root`・`version`）を載せる。別のプロセスがリレーハブでも、その導入で処理させる（#3909）。
     """
     base = hub_dir(ctx.state_dir)
-    payload = {**request, "plugin_root": str(ctx.plugin_root), "version": ctx.version, PUBLISHES_START: True}
+    payload = {**request, "plugin_root": str(ctx.plugin_root), "version": ctx.version}
     if _carries_cap(request):
         payload["cap"] = _requested_cap(ctx.environ)
     # 書いた要求のパスと、その結果のパス（再送のたびに新しい要求 ID へ切り替える）
@@ -247,13 +246,10 @@ def handle(ctx: Context, req: Mapping[str, Any]) -> Outcome:
 
 
 def requester(ctx: Context, req: Mapping[str, Any]) -> Context:
-    """頼んだ側の導入（`plugin_root`・`version`）と上限（`cap`）に差し替えた `ctx`。リクエストに無い・形が違えばリレーハブ自身の値。
-
-    導入を差し替えたときは、その導入のラッパーが起動の時に状態を公開するかも要求の項目（`PUBLISHES_START`）で決める。
-    """
+    """頼んだ側の導入（`plugin_root`・`version`）と上限（`cap`）に差し替えた `ctx`。リクエストに無い・形が違えばリレーハブ自身の値。"""
     root, version = req.get("plugin_root"), req.get("version")
     if isinstance(root, str) and root and isinstance(version, str) and version:
-        ctx = dataclasses.replace(ctx, plugin_root=Path(root), version=version, publishes_start=req.get(PUBLISHES_START) is True)
+        ctx = dataclasses.replace(ctx, plugin_root=Path(root), version=version)
     return dataclasses.replace(ctx, fallback_cap=_cap_of(req.get("cap")))
 
 
@@ -533,26 +529,23 @@ def _launch(ctx: Context, name: str, entry: Mapping[str, Any], env: Mapping[str,
 def _confirm(ctx: Context, name: str) -> Outcome:
     """ラッパーが起動を続けているか、起動せずに終わったと確定するまで待つ。
 
-    起動の時に状態を書くラッパー（`ctx.publishes_start`）は、錠を取っただけでは判定で断って終わることがある（記録を待つ間は錠を
-    持ったまま。#4575 の決定 7）。そのラッパーでは、判定と停止要求の処理を通った状態（`registry.past_mix_check`）を起動の成功とし、
-    今回のラッパーが書いた `stopped` か、状態を書いた後に錠を放したことを終わりとして、期限を待たずに記録された理由を返す
-    （起動の前に前回の状態ファイルを消してあるので、読めるのは今回のラッパーの状態だけ）。11.0.52 以前のラッパーは、最初の子を
-    起動するまで状態を書かないので、そのバージョンが保証する条件（錠と tmux のセッション）で確かめる。
+    ラッパーは錠を取っただけでは判定で断って終わることがある（記録を待つ間は錠を持ったまま。#4575 の決定 7）。判定と停止要求の処理を
+    通った状態を起動の成功とし、今回のラッパーが書いた `stopped` か、状態を書いた後に錠を放したことを終わりとして、期限を待たずに
+    記録された理由を返す。毎回の確かめは `registry.start_seen` の 1 回の観測（状態ファイルを読んでから錠を見る）で判定する。
     """
     directory = registry.wrapper_dir(ctx.state_dir, name)
     lock = directory / registry.LOCK_FILE
+    seen = [registry.START_UNKNOWN]
 
-    def up() -> bool:
-        return identity.lock_held(lock) and (not ctx.publishes_start or registry.past_mix_check(directory))
+    def settled() -> bool:
+        seen[0] = registry.start_seen(directory, lock)
+        return seen[0].up or seen[0].ended is not None
 
-    def ended() -> Optional[str]:
-        return registry.ended_reason(directory, identity.lock_held(lock)) if ctx.publishes_start else None
-
-    _wait_until(ctx, ctx.started, lambda: up() or ended() is not None)
-    reason = ended()
-    if reason is not None:
-        return Outcome(False, f"{name} のラッパーが起動せずに終わった: {reason}", "precondition", [{"name": name}])
-    facts = hub_decide.Started(True, ctx.tmux.has(name), up())
+    _wait_until(ctx, ctx.started, settled)
+    last = seen[0]
+    if last.ended is not None:
+        return Outcome(False, f"{name} のラッパーが起動せずに終わった: {last.ended}", "precondition", [{"name": name}])
+    facts = hub_decide.Started(True, ctx.tmux.has(name), last.up)
     got = hub_decide.started(facts, name)
     return Outcome(got.ok, got.reason, "" if got.ok else "precondition", [{"name": name}])
 

@@ -856,20 +856,6 @@ def test_4575_a_wrapper_that_ended_without_starting_is_answered_without_waiting(
     assert ctx.monotonic.now == 0 and "t1" not in registry.read_registry(hub.hub_dir(ctx.state_dir))
 
 
-def test_4575_a_request_from_a_cli_that_does_not_publish_the_start_is_confirmed_by_the_lock(ctx):
-    """`PUBLISHES_START` の項目が無い要求（11.0.52 以前の CLI）のラッパーは状態をまだ書かないので、錠と tmux のセッションで確かめる。"""
-    start = ctx.tmux.start
-
-    def old(name, cwd, command, env):
-        done = start(name, cwd, command, env)
-        (registry.wrapper_dir(ctx.state_dir, name) / registry.STATE_FILE).unlink()
-        return done
-
-    ctx.tmux.start = old
-    req = {"kind": "spawn", "name": "t1", "plugin_root": str(ctx.plugin_root), "version": VERSION}
-    assert hub.handle(ctx, req).ok and ctx.monotonic.now == 0
-
-
 def test_4575_a_restart_of_an_unrecorded_target_does_not_pass_the_cap_twice(ctx):
     """バージョンが未記録の対象は上限の集計に入らないので、差し引かない（上限 2 で他が 2 本なら断る）。"""
     named_cap.write(ctx.state_dir, 3)

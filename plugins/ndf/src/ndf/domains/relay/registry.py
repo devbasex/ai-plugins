@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Mapping, NamedTuple, Optional
 
 from ndf import identity
 from ndf.contracts import facts, limits
@@ -73,27 +73,38 @@ def _state_or_none(directory: Path) -> Optional[dict[str, Any]]:
         return None
 
 
-def past_mix_check(directory: Path) -> bool:
-    """ラッパーがバージョンの混在の判定と停止要求の処理を通り、起動を続けているか（状態が `STARTING` でも `stopped` でもない）。
+class StartSeen(NamedTuple):
+    """起動したラッパーの 1 回の観測。`up` は判定と停止要求の処理を通って起動を続けているか、`ended` は起動せずに終わったと
+    確定したときの理由（まだ分からなければ None）。"""
 
-    `stopped` は通過に数えない。混在で断ったラッパーと、最初の子の前に停止要求を処理したラッパーは、錠を持ったまま `stopped` を書く
-    （#4575 の決定 7）。状態が無いか壊れていれば偽。
+    up: bool
+    ended: Optional[str]
+
+
+# まだ何も観測していない（状態が無い）ときの観測
+START_UNKNOWN = StartSeen(False, None)
+
+
+def start_seen(directory: Path, lock: Path) -> StartSeen:
+    """今回の起動のラッパーの状態を 1 回だけ観測する。呼び手は起動の前に前回の状態ファイルを消しておく。
+
+    状態ファイルを読んでから錠を見る。ラッパーは錠を取った後に状態を書くので、読めた状態は今回のラッパーが錠を取った後のものであり、
+    その後に錠が空いていれば終わったと確定できる（錠を先に見ると、見た後に錠を取って `starting` を書いた起動中のラッパーを
+    終わったと読む）。
+    - 状態が無いか壊れている: まだ分からない
+    - `stopped`（混在の拒否・最初の子の前の停止。錠を持ったまま書く）か、状態を書いた後に錠が空いた: 終わった
+    - 錠を持ち、`STARTING` のまま: まだ分からない（期限まで待つ）
+    - 錠を持ち、それ以外の状態: 起動を続けている
     """
     state = _state_or_none(directory)
-    return state is not None and state.get("state") not in (STARTING, "stopped")
-
-
-def ended_reason(directory: Path, held: bool) -> Optional[str]:
-    """今回の起動のラッパーが起動せずに終わったと確定していれば、その理由。まだ分からなければ None。
-
-    状態が `stopped` のとき（混在の拒否・最初の子の前の停止）と、状態を書いた後に錠を放したとき（`held` が偽）に終わったとみなす。
-    呼び手は起動の前に前回の状態ファイルを消しておく（読めるのは今回のラッパーが書いた状態だけになる）。
-    """
-    state = _state_or_none(directory)
-    if state is None or (state.get("state") != "stopped" and held):
-        return None
-    reason = state.get("reason")
-    return reason if isinstance(reason, str) and reason else f"ラッパーが状態 {state.get('state')} のまま終わった"
+    if state is None:
+        return START_UNKNOWN
+    held = identity.lock_held(lock)
+    status = state.get("state")
+    if status == "stopped" or not held:
+        reason = state.get("reason")
+        return StartSeen(False, reason if isinstance(reason, str) and reason else f"ラッパーが状態 {status} のまま終わった")
+    return StartSeen(status != STARTING, None)
 
 
 def write_state(directory: Path, data: Mapping[str, Any]) -> None:
