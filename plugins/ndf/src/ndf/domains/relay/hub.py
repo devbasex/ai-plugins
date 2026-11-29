@@ -528,7 +528,9 @@ def _clear_state(ctx: Context, name: str) -> Optional[Outcome]:
     読める（#4575 の決定 7）。
 
     ハブの排他は直接打った `ndf relay run --name` と共有しないので、錠が取れなければ同じ名前のラッパーが動いているとして、状態ファイルを
-    消さずに断る（動いている会話のセッション ID を `ndf relay ls --activity` から消さない）。保存先が無ければ消すものも無い。"""
+    消さずに断る（動いている会話のセッション ID を `ndf relay ls --activity` から消さない）。保存先が無ければ消すものも無い。
+    錠を取ってから消すまでの間に、並行して起動したラッパーが状態を読んでも、書いた前回のラッパーが終わっているので、混在の判定は
+    そのバージョンを使わない（`registry._version`）。"""
     directory = registry.wrapper_dir(ctx.state_dir, name)
     if not directory.is_dir():
         return None

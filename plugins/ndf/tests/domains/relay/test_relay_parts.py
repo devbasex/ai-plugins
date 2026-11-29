@@ -495,6 +495,27 @@ def test_running_wrappers_and_old_ndf_wrappers_are_told_apart(tmp_path, hold_loc
         registry.wrapper_dir(state, "../x")
 
 
+def test_a_state_left_by_an_ended_wrapper_gives_no_version_while_the_hub_clears_it(tmp_path, hold_lock, monkeypatch):
+    """ハブが錠を持って前回の状態を消す間（#4575 の決定 7）、終わったラッパーの状態のバージョンを稼働中の版として読まない。"""
+    state = tmp_path / "state"
+    ended, alive = registry.wrapper_dir(state, "ended"), registry.wrapper_dir(state, "alive")
+    registry.write_state(ended, {"version": "10.9.0", "pid": 111})
+    registry.write_state(alive, {"version": "10.9.0", "pid": 222})
+
+    def kill(pid, _sig):
+        if pid == 111:
+            raise ProcessLookupError(pid)
+
+    monkeypatch.setattr(registry.os, "kill", kill)
+    held = [hold_lock(ended / registry.LOCK_FILE), hold_lock(alive / registry.LOCK_FILE)]
+    try:
+        got = registry.running(state)
+    finally:
+        for fd in held:
+            os.close(fd)
+    assert [(r.name, r.version) for r in got] == [("alive", "10.9.0"), ("ended", None)]
+
+
 def test_context_tokens_come_from_the_last_reply(tmp_path):
     path = observe.transcript_path({"CLAUDE_CONFIG_DIR": str(tmp_path)}, Path("/w/a.b"), "s1")
     assert path == tmp_path / "projects" / "-w-a-b" / "s1.jsonl"
