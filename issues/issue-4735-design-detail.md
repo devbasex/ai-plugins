@@ -1,6 +1,6 @@
 # #4735 の詳細設計: Issue の報告を残したまま、要求をファイルで管理できるようにする
 
-設計文書 [issue-4735-design.md](./issue-4735-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。要求仕様書は [issue-4735-requirements.md](./issue-4735-requirements.md) にある。
+設計文書 [issue-4735-design.md](./issue-4735-design.md)（分割した [issue-4735-design-release.md](./issue-4735-design-release.md) を含む）の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。要求仕様書は [issue-4735-requirements.md](./issue-4735-requirements.md) にある。
 
 新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるので、詳細設計を別ファイルにした。
 
@@ -46,7 +46,7 @@ plugins/ndf/src/ndf/
 
 依存は一方向だけで、循環は無い。層は `checks/rules.json` の `structure.layers` の順に `contracts`・`adapters`・`core`・`progress`・`domains` と並ぶ。各層は、並びで前にある層に依存する。要求仕様書の読み出し（`core/requirements_decide.py`・`core/requirements_history.py`・`core/requirements_docs.py`）、スプリント PR の「通した工程」に書く実行の行の形（`core/run_trailer_decide.py`）、本文の書き換え（`core/issue_body.py`）は `core` に置く。`progress` と `domains` の呼ぶ側がそこを使う。`core` から `progress` を呼ばないため、起点コミットの解決は `progress.command.base_ref` を使わずに `Git.commit_or_none` で行う。要求仕様書の 3 つのモジュールは `requirements_docs` → `requirements_history` → `requirements_decide` の向きにだけ import する（`requirements_docs` は `requirements_decide` も直接読む）。型と解析を一番下に置くのは、読み出し（`lookup`）が履歴の検索を呼び、履歴の検索も同じ型と解析を使うためである。実行の行は `progress` が書き `domains/release` が読むので、形と定数はどちらからも読める `core` に置く。構成要素の関係は設計文書の「構成要素」の図を指し、ここでは描き直さない。
 
-**新設のモジュールを設計文書の構成要素より 9 つ多く置く。** 9 つは次のモジュールである。
+**新設のモジュールは、地図の `*` の 11 個である。** うち `core/issue_body.py` と `core/requirements_docs.py` は設計文書の構成要素にもある。構成要素に無く、この文書で足したのが次の 9 個である。
 
 - `core/requirements_decide.py`
 - `core/requirements_history.py`
@@ -65,7 +65,7 @@ plugins/ndf/src/ndf/
 | `contracts/worker_paths.py` | 変更 | 所有者だけが読める権限でファイルを置き、バイト列で読み、名前が空のときだけ作る | `contracts/worker_paths_open.py` | モジュール | 新設 `read_bytes`・`has_acl`・`create_file`。変更 `write_file`・`staged_write`・`_fill_data` |
 | `contracts/internal.py` | 変更 | 保存した工程の定義へ `requirements_docs` のキーを足す移し方を持つ | `contracts/schemas/internal/common.schema.json` | モジュール | 新設 `_snapshot_v2` |
 | `adapters/git.py` | 変更 | ツリーの一覧・名前つきの履歴・オブジェクトの有無・SHA の取得を 1 回の起動で行う | git | `Git` | 新設 `tree_entries`・`name_status_log`・`missing_objects`・`fetch_commits` |
-| `core/issue_docs.py` | 変更 | 要求仕様書のパスの形と元の Issue の行を読む | 無し | モジュール | 新設 `requirements_issues`・`requirements_path`・`representative_issue`・`origin_issues` |
+| `core/issue_docs.py` | 変更 | 要求仕様書のパスの形と元の Issue の行を読む | 無し | モジュール | 新設 `requirements_issue`・`requirements_path`・`origin_issues` |
 | `core/requirements_decide.py` | 新設 | 要求仕様書の型と、読んだバイト列の解析、条件の版の計算（I/O を持たない） | `core/issue_docs`・`core/plan/inputs_decide` | モジュール | `Doc`・`Criterion`・`Lookup`・`RequirementsError`・`criterion_digest`・`criteria_of`・`criteria_list_digest`・`parse_doc`・`needs_requirements` |
 | `core/requirements_docs.py` | 新設 | Issue の番号から要求仕様書を探して返す | `core/issue_docs`・`core/requirements_decide`・`core/requirements_history`・`contracts/worker_paths`・`adapters/git` | モジュール | `base_commit`・`worktree_candidates`・`tree_candidates`・`lookup`・`find` |
 | `core/requirements_history.py` | 新設 | 消えた要求仕様書の最終版と、配布した版の要求仕様書を git の履歴から選ぶ | `core/requirements_decide`・`adapters/git` | モジュール | `Touch`・`final_version`・`branch_deleted`・`release_docs` |
@@ -86,12 +86,12 @@ plugins/ndf/src/ndf/
 | `domains/records/cli.py` | 変更 | `requirements` と `close-release` のサブコマンドを登録し、`close-check --verification` に実行の確かめを足す | `domains/records/requirements_cmd`・`domains/records/close_release` | モジュール | 変更 `_parser`・`_judged`・`_add_close_check`・`_records_view`。新設 `_skipped_deploy` |
 | `domains/records/close_decide.py` | 変更 | 確認対象の版が今と同じ行だけで合否を出し、閉じる条件の判定と閉じた後の扱いを決める | `domains/release/record_decide` | モジュール | 変更 `records_verdict`・`_targets_verdict`・`_last_check`。新設 `current_rows`・`ClosedEntry`・`close_verdict`・`after_close` |
 | `domains/records/close_release.py` | 新設 | `ndf records close-release`（閉じる・記録を読み直す・開き直す・表を整理する） | `domains/records/close_decide`・`domains/release/record_read`・`domains/loop/acceptance_release`・`progress/flow`・`adapters/github`・`adapters/publish`・`adapters/git` | モジュール | `state_path`・`read_state`・`write_state`・`close_release`・`add_close_release` |
-| `domains/loop/acceptance_decide.py` | 変更 | 実行と要求仕様書の組ごとの確認の表を書き換える | `core/plan/inputs_decide`・`core/requirements_decide` の型 | `Check`・モジュール | 新設 `table_text`・`table_digest`・`without_tables`。変更 `Check`・`recorded_body`。削除 `criteria`・`read_checks`・`unrecorded`・`merged`・`checks_table`・`recorded_rows` |
+| `domains/loop/acceptance_decide.py` | 変更 | 実行と要求仕様書の組ごとの確認の表を書き換える | `core/plan/inputs_decide`・`core/requirements_decide` の型 | `Check`・モジュール | 新設 `CopyRow`・`table_text`・`table_digest`・`same_rows`・`without_tables`。変更 `Check`・`recorded_body`。削除 `criteria`・`read_checks`・`unrecorded`・`merged`・`checks_table`・`recorded_rows` |
 | `domains/loop/acceptance.py` | 変更 | `record`・`show`・`check`・`new-run` のエントリポイント | `core/requirements_docs`・`core/issue_body` | モジュール | 新設 `_new_run`・`parse_digests`。変更 `_record`・`_show`・`_check`・`_check_one`・`add_parsers`。削除 `lock_path`・`_unsettled`・`_reapply` |
 | `domains/loop/acceptance_release.py` | 新設 | `show --release` と `prune` | `core/requirements_history`・`domains/release/acceptance_record` | モジュール | `show_release`・`prune`・`_prune_one` |
 | `domains/materials/collect.py` | 変更 | 種類と影響を要求仕様書から読み、候補の出所に要求仕様書を足す | `core/requirements_decide` の型 | モジュール | 変更 `issue_materials`・`gather` |
 | `domains/materials/cli.py` | 変更 | 要求仕様書を 1 回の読み出しで引いて `gather` へ渡す | `core/requirements_docs` | モジュール | 変更 `main` |
-| `domains/docrebuild/drive.py` | 変更 | 複数の番号を名前に持つ要求仕様書も設計書と組にする | `core/issue_docs` | モジュール | 変更 `requirements_of`。削除 `REQUIREMENTS_FILE` |
+| `domains/docrebuild/drive.py` | 変更 | `issues/` がリンクなら要求仕様書を組にせず、組にするファイルは通常ファイルであることを確かめる | `core/issue_docs` | モジュール | 変更 `requirements_of` |
 | `domains/release/record_decide.py` | 変更 | リリース記録に `acceptance` を持たせ、テストの行を版で絞る | 無し | `Record`・モジュール | 変更 `Record`・`render_record`・`parse_record_json`・`to_test`・`_pair_rows` |
 | `domains/release/acceptance_record_decide.py` | 新設 | 対応の記録の組み立て・確認対象の版・実行の選び方・有効な記録の選び方 | `core/requirements_decide`（`DIGEST_CHARS`）。判断だけ | `AcceptanceMap`・`RunEntry`・モジュール | `canonical`・`target_digest`・`first_targets`・`corrected_targets`・`chosen_run`・`valid_map`・`map_of` |
 | `domains/release/acceptance_record.py` | 新設 | 含めた PR と確認の表を読み、対応の記録を作って書く・読む | `domains/release/acceptance_record_decide`・`core/requirements_history`・`core/run_trailer_decide` | モジュール | `build_map`・`read_map`・`record_acceptance`・`add_record_acceptance` |
@@ -105,20 +105,17 @@ plugins/ndf/src/ndf/
 
 ## 要求仕様書の名前と形（`core/issue_docs.py`）
 
-満たす決定: 決定 1、受け入れ条件 2、不変条件 I2
+満たす決定: 決定 1・決定 11、受け入れ条件 2、不変条件 I2
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `REQUIREMENTS_PATH` | `core/issue_docs.py` | 新設（定数） | `re.Pattern[str]`（`^issues/issue-(\d+(?:-\d+)*)-requirements\.md$`） | 要求仕様書のパスの形 |
-| `requirements_issues` | `core/issue_docs.py` | 新設 | `(path: str) -> frozenset[int]` | パスが要求仕様書の形なら名前の番号の集合、違えば空集合を返す |
-| `requirements_path` | `core/issue_docs.py` | 新設 | `(numbers: Iterable[int]) -> str` | 番号を昇順に `-` でつないだ要求仕様書のパスを返す |
-| `representative_issue` | `core/issue_docs.py` | 新設 | `(path: str) -> int` | 名前の番号のうち最も小さい番号（代表の Issue）を返す |
+| `REQUIREMENTS_PATH` | `core/issue_docs.py` | 新設（定数） | `re.Pattern[str]`（`^issues/issue-([1-9]\d*)-requirements\.md$`） | 要求仕様書のパスの形。番号は 1 つで、先頭に 0 を付けない |
+| `requirements_issue` | `core/issue_docs.py` | 新設 | `(path: str) -> Optional[int]` | パスが要求仕様書の形なら名前の番号を返し、違えば None を返す |
+| `requirements_path` | `core/issue_docs.py` | 新設 | `(number: int) -> str` | 番号の要求仕様書のパスを返す |
 | `origin_issues` | `core/issue_docs.py` | 新設 | `(text: str, repo: str) -> frozenset[int]` | 最初の `##` より前の `元の Issue: https://github.com/<repo>/issues/<N>` の行から番号の集合を返す |
 
-- `representative_issue`
-  - 事前条件: `requirements_issues(path)` が空でない。空なら `ValueError`
 - `origin_issues`
   - 事後条件: `repo` が違う URL、形の違う行、最初の `##` より後の行は数えない。大文字と小文字の違う `repo` は同じものとして扱う（GitHub のリポジトリ名の扱いと同じ）
 
@@ -126,27 +123,27 @@ plugins/ndf/src/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `requirements_issues` | `_name_numbers` | `core/issue_docs.py` を読んだ | 使う（パターンを渡すだけ） |
-| `requirements_path`・`representative_issue` | `progress/issue_values.issue_numbers`（番号を小さい順に並べる） | `grep -rn 'sorted(int' src/ndf/progress` | 使えない（工程の入力の形を受け、パスを作らない） |
+| `requirements_issue` | `_name_numbers` | `core/issue_docs.py` を読んだ | 使わない（番号の並びを返す。要求仕様書の名前は番号が 1 つだけなので、パターンの一致から直に読む） |
+| `requirements_path` | `core/issue_docs.PLAN_FILE`（`format` で埋める定数） | `core/issue_docs.py` を読んだ | 同じ形で書く |
 | `origin_issues` | `adapters/github_pulls.closing_keyword_issues` | `grep -rn 'def closing_keyword_issues'` | 使えない（closing keywords の語を読み、`元の Issue:` の行を読まない） |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `requirements_issues` | `issues/issue-7-8-requirements.md` → `{7, 8}` | `issue-78-requirements.md` は `{78}` で `{7}` に当たらない | 設計書のパスは空集合 |
+| `requirements_issue` | `issues/issue-7-requirements.md` → `7` | `issue-78-requirements.md` は `78` で 7 に当たらない | `issue-7-8-requirements.md`・`issue-007-requirements.md`・設計書のパスは None |
 | `origin_issues` | 2 行で `{7, 8}` | 最初の `##` の後の行は数えない | 別のリポジトリの URL は数えない |
 
 ## 要求仕様書の読み出し（`core/requirements_decide.py`・`core/requirements_docs.py`）
 
-満たす決定: 決定 2・決定 10、受け入れ条件 2・7・8、不変条件 I2・I3・I6
+満たす決定: 決定 2・決定 10・決定 11・決定 13、受け入れ条件 2・7・8、不変条件 I2・I4
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `Criterion` | `core/requirements_decide.py` | 新設（型） | `NamedTuple(number: int, text: str, digest: str)` | 受け入れ条件 1 つと条件の版 |
-| `Doc` | `core/requirements_decide.py` | 新設（型） | `NamedTuple(path: str, source: str, commit: Optional[str], issues: tuple[int, ...], body: str, criteria: tuple[Criterion, ...], criteria_digest: str)` | 読んだ要求仕様書 1 本 |
+| `Doc` | `core/requirements_decide.py` | 新設（型） | `NamedTuple(path: str, source: str, commit: Optional[str], issue: int, body: str, criteria: tuple[Criterion, ...], criteria_digest: str)` | 読んだ要求仕様書 1 本 |
 | `Lookup` | `core/requirements_decide.py` | 新設（型） | `NamedTuple(docs: dict[int, Doc], missing: tuple[int, ...])` | 番号ごとの要求仕様書と、見つからない番号 |
 | `RequirementsError` | `core/requirements_decide.py` | 新設（例外） | `(cause: str, detail: str, gaps: Sequence[dict[str, str]] = ())` | 読めない理由を結果 JSON の `cause` で持つ |
 | `criterion_digest` | `core/requirements_decide.py` | 新設 | `(block: str) -> str` | `- [ ]`、`- [x]`、`- [X]` のいずれかで始まる条件の行を、続きの行とともに書かれたまま受け取る。設計書の「条件の版を計算する文」の順に整え、SHA-256 の先頭 12 桁を返す。先頭のチェック状態は版の計算に含めない。どれでも始まらない入力は `ValueError` |
@@ -154,31 +151,36 @@ plugins/ndf/src/ndf/
 | `criteria_list_digest` | `core/requirements_decide.py` | 新設 | `(criteria: Sequence[Criterion]) -> str` | 条件の版を番号の順に改行でつないだ文字列の SHA-256 の先頭 12 桁を返す |
 | `parse_doc` | `core/requirements_decide.py` | 新設 | `(path: str, raw: bytes, *, source: str, commit: Optional[str], repo: str) -> Doc` | バイト列を UTF-8 で読み、元の Issue の行と条件を確かめて `Doc` にする |
 | `base_commit` | `core/requirements_docs.py` | 新設 | `(git: Git, remote: str, base: str) -> str` | `<remote>/<base>` を 1 回だけコミットに解決する |
-| `worktree_candidates` | `core/requirements_docs.py` | 新設 | `(root: Path, numbers: frozenset[int]) -> dict[str, bytes]` | 作業場所の `issues/` から、番号を名前に含む要求仕様書を検査を通して読む |
-| `tree_candidates` | `core/requirements_docs.py` | 新設 | `(git: Git, commit: str, numbers: frozenset[int]) -> dict[str, bytes]` | コミットのツリーから、番号を名前に含む通常ファイルの要求仕様書を読む |
+| `worktree_candidates` | `core/requirements_docs.py` | 新設 | `(root: Path, numbers: frozenset[int]) -> dict[str, bytes]` | 作業場所の `issues/` から、番号の要求仕様書（`requirements_path` の名前と一致するファイル）を検査を通して読む |
+| `tree_candidates` | `core/requirements_docs.py` | 新設 | `(git: Git, commit: str, numbers: frozenset[int]) -> dict[str, bytes]` | コミットのツリーから、番号の要求仕様書の通常ファイルを読む |
 | `lookup` | `core/requirements_docs.py` | 新設 | `(numbers: Sequence[int], *, root: Path, git: Git, repo: str, base: str, remote: str, ref: Optional[str] = None) -> Lookup` | 読み先を順にたどって番号ごとの要求仕様書を返し、見つからない番号を `missing` に入れる |
-| `find` | `core/requirements_docs.py` | 新設 | `(numbers: Sequence[int], **kw: Any) -> list[Doc]` | `lookup` の結果を要求仕様書の重なりなしの並びで返し、`missing` があれば `incomplete` で止まる |
+| `find` | `core/requirements_docs.py` | 新設 | `(numbers: Sequence[int], **kw: Any) -> list[Doc]` | `lookup` の結果を番号の指定の順に返し（同じ番号は 1 回）、`missing` があれば `incomplete` で止まる |
 | `needs_requirements` | `core/requirements_decide.py` | 新設 | `(mode: str) -> bool` | そのモードが要求仕様書を持つかを返す。偽は `legacy-refactor` だけで、空の文字列は真 |
 
 - `criteria_of`
-  - 事後条件: 番号は 1 始まりで、数え方は今の `inputs_decide.criteria` と同じ。文の版が同じ条件が 2 つあれば、重なる番号を挙げて `RequirementsError("check_failed")`
+  - 事後条件: 番号は 1 始まりで、数え方は今の `inputs_decide.criteria` と同じ。条件の版が同じ条件が 2 つあれば、重なる番号を挙げて `RequirementsError("check_failed")`
 - `parse_doc`
-  - 事後条件: `issues` はファイル名の番号の昇順。`origin_issues(text, repo)` がファイル名の番号をすべて含む
+  - 事後条件: `issue` はファイル名の番号。`origin_issues(text, repo)` が返す同じリポジトリの Issue の集合は、ファイル名の番号 1 件だけと等しい（含むだけでは通さない）。別のリポジトリの URL は数えない
+- `worktree_candidates`
+  - 副作用: 作業場所の根を祖先のリンクを検査しながら開き（`worker_paths.open_resolved`）、その記述子から `issues/` をリンクをたどらずに開く（`open_existing_subdir`）。`issues/` と祖先の検査（`check_unshared`）は、候補を読む前に行う。`issues/` が無いときも、根を同じく検査してから無いとみなす。候補の 1 本ごとの検査は `read_bytes` の `trusted=True` が行い、`check_owned` は呼ばない（同じファイルの所属の判定が 2 回になるためである）
+  - 個人グループの判定は中身を変えず、今の `worker_paths` の判定を使う。結果は持ち回らず、グループの書き込みを許すかを確かめる箇所で引き直す。持ち回ると、所属が変わった後も前の判定で読むためである。判定の弱さは別の Issue（ https://github.com/devbasex/ai-plugins/issues/4785 ）で扱う
 - `lookup`
   - 事前条件: `ref` を渡すときは、作業場所と履歴を読まない
-  - 事後条件: 1 つの番号に 1 本だけを返す。同じ要求仕様書を指す番号は同じ `Doc` を指す
-  - 副作用: git の起動は、起点コミットの解決・ツリーの一覧・内容の読み出し・`<起点コミット>..HEAD` の履歴の照会の各 1 回以下で、番号の数に比例しない（git 2.36 より古い環境の打ち直しは、`Git.name_status_log` の節のとおり）。ファイルの読み出しは `issues/` を 1 回開いた記述子から行う
+  - 事後条件: 番号ごとに 1 本を返す。番号を指すパスは 1 つなので、同じ読み先に候補が 2 本以上になることは無く、重なりの確かめは持たない
+  - 副作用: git の起動は、起点コミットの解決・ツリーの一覧・内容の読み出し・`<起点コミット>..HEAD` の履歴の照会の各 1 回以下で、番号の数に比例しない。ファイルの読み出しは `issues/` を 1 回開いた記述子から行う
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `parse_doc` | 元の Issue の URL が欠ける | 要求の工程が行を書かなかった | `origin_issues` の結果とファイル名の番号を比べた所 | 止める | `check_failed`。欠けた番号を `gaps` に載せる。終了コード 1 | 要求仕様書に行を足して打ち直せる |
+| `parse_doc` | 元の Issue の URL が欠ける | 要求の工程が行を書かなかった | `origin_issues` の結果にファイル名の番号があるかを見る所 | 止める | `check_failed`。欠けた番号を `gaps` に載せる。終了コード 1 | 要求仕様書に行を足して打ち直せる |
+| `parse_doc` | 同じリポジトリの元の Issue が、ファイル名の番号のほかにもある | 複数の Issue の要求を 1 本に書いた | `origin_issues` の結果の集合とファイル名の番号を比べる所 | 止める | `check_failed`。ファイル名の番号でない番号を `gaps` に載せる。終了コード 1 | まとめ用の Issue を作り、その番号の要求仕様書に書き直して打ち直せる |
 | `parse_doc` | UTF-8 で読めない | 壊れたファイル | `bytes.decode` | 止める | `check_failed` | 直して打ち直せる |
 | `criteria_of` | 条件の文が重なる | 同じ文の条件が 2 つある | 版の集合を作る所 | 止める | `check_failed`。重なる番号を書く | 直して打ち直せる |
-| `worktree_candidates` | 候補がリンク・特殊ファイル・ほかの利用者の持ち物、`issues/` か祖先が差し替えられる、ACL の項目がある | 共有の環境で別の利用者が置いた | `worker_paths.check_owned`・`check_unshared`・`has_acl` | 止める（内容を読まない） | `precondition`。理由（`EntryUnsafe` の種類）を書く | 権限を直して打ち直せる |
+| `worktree_candidates` | 候補がリンク・特殊ファイル・ほかの利用者の持ち物、`issues/` か祖先が差し替えられる、ACL の項目がある | 共有の環境で別の利用者が置いた | `worker_paths.check_unshared`・`read_bytes`（`trusted=True`） | 止める（内容を読まない） | `precondition`。理由（`EntryUnsafe` の種類）を書く | 権限を直して打ち直せる |
+| `worktree_candidates` | 作業場所の根を開けない | 作業場所が消えた・移された | `open_resolved` の `FileNotFoundError` | 止める（要求仕様書が無いとはみなさない） | `precondition` | 作業場所を戻して打ち直せる |
 | `tree_candidates` | エントリのモードが 100644・100755 でない | リンクやサブモジュール | `tree_entries` の結果 | 止める | `precondition` | 直したコミットで打ち直せる |
-| `lookup` | 同じ読み先に同じ番号の要求仕様書が 2 本 | 統合の前後のファイルが両方ある | 番号ごとの候補を数える所 | 止める | `precondition`。候補のパスを並べる | 片方を消して打ち直せる |
+| `tree_candidates`・`lookup` | ツリーや本文が手元に無い | 部分クローンなど | git の読み出しの失敗か、読めないオブジェクト | 止める（要求仕様書が無いとはみなさない） | `precondition`。git の失敗を示す 1 行。取得の案内は持たない | 利用者が取得して打ち直せる |
 | `lookup` | git を読めない・起点のリモート追跡ブランチが無い・履歴が浅い | 取得前、浅い clone | `GitError`・`commit_or_none` が None・`git rev-parse --is-shallow-repository` | 止める | `precondition`。`git fetch` か `--unshallow` を案内する | 取得して打ち直せる |
 | `find` | 見つからない番号がある | 要求の工程を通っていない | `Lookup.missing` | 止める | `incomplete`。番号を `gaps` に載せる | 要求仕様書を書いて打ち直せる |
 
@@ -212,7 +214,7 @@ plugins/ndf/src/ndf/
 | `worktree_candidates` | `contracts/worker_paths.open_workdir`・`read_bytes`・`check_owned`・`check_unshared`・`has_acl` | `contracts/worker_paths_open.py` を読んだ | 使う |
 | `tree_candidates` | `Git.blobs`・`adapters/git.REGULAR_MODES` | `adapters/git.py` を読んだ | 使う。ツリーの一覧は新設の `Git.tree_entries` |
 | `base_commit` | `progress.command.base_ref` | `progress/command.py` を読んだ | 使えない（`progress` の層にあり、`core` から呼ぶと層の向きに反する）。`Git.commit_or_none` を使う |
-| `lookup`・`find` | `domains/docrebuild/drive.requirements_of` | `grep -rn requirements.md src/ndf` | 使えない（作業場所の単番号のパスだけを見る） |
+| `lookup`・`find` | `domains/docrebuild/drive.requirements_of` | `grep -rn requirements.md src/ndf` | 使えない（作業場所のパスだけを見て、内容を読まない） |
 
 ### 単体テストの観点
 
@@ -220,12 +222,12 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- |
 | `criterion_digest` | 同じ文は同じ版 | 行頭のチェックボックスが `[x]` か `[ ]` か、先頭の `1.` の有無、前後の空白で版が変わらない | 文を 1 字変えると版が変わる |
 | `criteria_of` | 3 件を番号つきで返す | 条件 0 件は空の並び | 同じ文の条件 2 つで `check_failed` |
-| `parse_doc` | URL がそろえば `Doc` | 番号 2 つの名前で 2 行 | 1 行欠けで `check_failed` |
-| `worktree_candidates` | 追跡していないファイルも読む | 番号の一部（`78` と `7`）は当たらない | リンク・ほかの利用者が書ける・ACL の項目（`has_acl` を差し替え）で内容を返さない |
+| `parse_doc` | 番号の URL があれば `Doc` | 別のリポジトリの Issue の URL の行があっても読める | 番号の URL の行が無い、または同じリポジトリのほかの番号の URL の行もあると `check_failed` |
+| `worktree_candidates` | 追跡していないファイルも読む | `issue-78-requirements.md` と `issue-7-8-requirements.md` は番号 7 に当たらない | リンク・ほかの利用者が書ける・ACL の項目（`has_acl` を差し替え）で内容を返さない |
 | `tree_candidates` | 通常ファイルを読む | 100755 も読む | リンクのエントリで止まる |
-| `lookup` | 順 1・順 2・順 3 のそれぞれで読める | ローカルのベースブランチが古くても起点より前の削除は返らない | 同じ読み先に 2 本で止まる。浅い clone で止まる |
+| `lookup` | 順 1・順 2・順 3 のそれぞれで読める | ローカルのベースブランチが古くても起点より前の削除は返らない | 浅い clone で止まる。読めないツリーを無いとして次の読み先へ進まない |
 | `needs_requirements` | `standard` は真 | 空の文字列は真 | `legacy-refactor` だけが偽 |
-| `find` | 2 つの番号が 1 本を指すと要素 1 つ | 番号 1 つ | 見つからない番号で `incomplete` |
+| `find` | 2 つの番号は要素 2 つ | 同じ番号を重ねると要素 1 つ | 見つからない番号で `incomplete` |
 
 ## 履歴とリリースの読み出し（`core/requirements_history.py`）
 
@@ -238,23 +240,25 @@ plugins/ndf/src/ndf/
 | `Touch` | `core/requirements_history.py` | 新設（型） | `NamedTuple(commit: str, path: str, status: str, old: str, mode: str)` | 履歴の中で要求仕様書を変えたコミット、パス、状態（`A`・`M`・`D`）、変更前の blob の id とモード |
 | `Deleted` | `core/requirements_history.py` | 新設（型） | `NamedTuple(path: str, commit: str, raw: bytes)` | 消えた要求仕様書の最終版。`commit` は `path` にその内容があるコミット |
 | `Starts` | `core/requirements_history.py` | 新設（型） | `NamedTuple(heads: Sequence[str], fallback: Sequence[str] = (), tip: Optional[str] = None)` | 履歴をたどる始点と、読み先のコミット（`tip`） |
-| `final_version` | `core/requirements_history.py` | 新設 | `(touches: Sequence[Touch], parents: Mapping[str, tuple[str, ...]], numbers: frozenset[int], starts: Starts, read: Callable[[Sequence[str]], list[Optional[tuple[str, Any]]]]) -> dict[int, Deleted]` | 設計文書の「消えた要求仕様書の最終版の選び方」の順 1〜4 で、番号ごとに 1 つの削除直前の内容を選ぶ |
+| `final_version` | `core/requirements_history.py` | 新設 | `(touches: Sequence[Touch], parents: Mapping[str, tuple[str, ...]], numbers: frozenset[int], starts: Starts, read: Callable[[Sequence[str]], list[Optional[tuple[str, Any]]]]) -> dict[int, Deleted]` | 設計文書の「消えた要求仕様書の最終版の選び方」の順 1〜3 で、番号ごとに 1 つの削除直前の内容を選ぶ |
 | `branch_deleted` | `core/requirements_history.py` | 新設 | `(git: Git, base: str, numbers: frozenset[int]) -> dict[int, Deleted]` | `<base>..HEAD` で消えた要求仕様書の最終版を番号ごとに返す |
 | `release_docs` | `core/requirements_history.py` | 新設 | `(git: Git, remote: str, mapping: Mapping[str, Any], numbers: frozenset[int], repo: str) -> list[Doc]` | 対応の記録の配布コミットと PR の head から、配布した要求仕様書を読む |
 
 - `final_version`
   - 事前条件: `touches` は調べる履歴をすべて読み終えたもの。`parents` は、調べる範囲のすべてのコミット（要求仕様書を変えていないものを含む）の親
-  - 事後条件: 返り値は番号をキーにする（まとめた要求仕様書の番号の 1 つだけが別のファイルへ移っても、番号ごとの選択が残る）。返す内容は、削除のエントリが持つ変更前の blob（`old`）。`commit` は、削除したコミットの親のうち、ツリーの同じパスがその blob を持つ最初のもの。選べない番号は `RequirementsError("precondition")`
+  - 事後条件: 返り値は番号をキーにする。番号を指すパスは 1 つなので、選ぶ対象はそのパスの削除である。返す内容は、削除のエントリが持つ変更前の blob（`old`）。`commit` は、削除したコミットの親のうち、ツリーの同じパスがその blob を持つ最初のもの。選べない番号は `RequirementsError("precondition")`
   - `tip` のツリーに残るパスは候補にしない（消した後で戻した）
-  - 版を選ぶ削除の、削除直前のモードが 100644・100755 でなければ `precondition`。モードが通常ファイルでない削除の内容は読まない。版に選ばれない古い削除のモードは見ない。親と引き継ぎ先のエントリが通常ファイルでないときも `precondition`
+  - 版を選ぶ削除の、削除直前のモードが 100644・100755 でなければ `precondition`。モードが通常ファイルでない削除の内容は読まない。版に選ばれない古い削除のモードは見ない。親のエントリが通常ファイルでないときも `precondition`
   - 親が 3 つ以上のマージの扱いは、下の「親が 3 つ以上のマージ」の箇条書きのとおり
-  - 番号の削除があるのに、そのすべてが旧版になり、`tip` にもその番号の要求仕様書が無ければ、引き継ぎが循環しているので、候補のパスと削除コミットを書いて `precondition`
-  - `read`（`Git.objects` の形）は 1 回だけ呼ぶ。指定には、通常ファイルの削除ごとの `old` と、次のコミットの `<コミット>:issues`（ツリー）を 1 回ずつ並べる。削除したコミットと親が 3 つ以上のマージ、それぞれの全部の親、後で要求仕様書を足したコミット、`tip`。引き継ぎ先は、範囲で変わったパスに限らずツリーの一覧から探す
+  - `read`（`Git.objects` の形）は 1 回だけ呼び、blob とツリーを同じ一括読み出しで読む。指定は次の 2 種類で、重複を除いて 1 回ずつ並べる
+    - 通常ファイルの削除ごとの `old`
+    - ツリーの指定 `<SHA>:issues`（`issues` は要求仕様書のディレクトリ）。SHA は、削除したコミット、その全部の親、`tip`、親が 3 つ以上のマージの確かめを残す場合はそのマージとその親である。親のツリーが要るのは、`commit` に削除直前の blob を持つ親を選ぶためである
   - 2 親のマージでは再マージの差分（`name_status_log` の `--diff-merges=remerge`）を使う。エントリは競合の解消で人が変えた分だけで、片側の削除がそのまま伝わったマージには無い。親の blob の一致から削除の伝播を推定しない
   - 両側が別々に直した内容を競合の解消で消した場合、`old` は git が作り直したマージの結果で、リポジトリに無い。`read` が None を返すので、`precondition` で止まる
 - 親が 3 つ以上のマージ（再マージの差分が出ないので、対象のパスについて親とマージ結果のツリーを照合する）
-  - 全部の親に無く、マージにある要求仕様書は、そのマージで足されたものとして引き継ぎ先の判定に使う
-  - マージの結果に番号の要求仕様書が 1 つも無ければ、親にあったパスごとに、次のどちらかで `precondition` を返す
+  - **この確かめは、実装のときに実験して残すかを決める（決定 13）。** 親が 3 つ以上のマージが要求仕様書を消す履歴を実際の git で作り、この確かめがある場合と無い場合の `final_version` の結果を比べる。外すと違う内容を返す場合は次の判定を残し、返さない場合は判定とそのテストを外す。結果は実装の PR に書く
+  - 残す場合、全部の親に無く、マージにある要求仕様書は、そのマージで足された変更として下の判定の中で数える
+  - マージの結果に番号の要求仕様書が無ければ、親にあったパスごとに、次のどちらかで `precondition` を返す
     - すべての親がそのパスを持つ
     - パスを持つ親の側だけにある、そのパスの変更が残っている。パスを持つ親ごとに、次の順で判定する
       1. その親と祖先から、パスを持たないすべての親とその祖先を除く
@@ -264,13 +268,13 @@ plugins/ndf/src/ndf/
   - 次の場合も止めない。`tip` にそのパスがある。マージより後に削除の記録がある。マージが PR の head からたどれず、そのパスの削除が PR の head の側にある
 - `release_docs`
   - 事後条件: 返す `Doc` の `source` は `release`、`commit` は配布コミット（消えたファイルは `Deleted.commit`）。どちらも `<commit>:<path>` に返した本文がある
-  - 副作用: `Git.missing_objects`・`fetch_commits`・`name_status_log`・`tree_entries`・`objects` を各 1 回以下呼ぶ（`name_status_log` が起動する git は、2.36 より古い環境の最初だけ 2 回）。`fetch_commits` は手元に無い SHA があるときだけ打ち、ブランチの名前と `refs/pull/<N>/head` は使わない
+  - 副作用: `Git.missing_objects`・`fetch_commits`・`name_status_log`・`tree_entries`・`objects` を各 1 回以下呼ぶ。`fetch_commits` は手元に無い SHA があるときだけ打ち、ブランチの名前と `refs/pull/<N>/head` は使わない
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `final_version` | 残るファイルが 2 つ以上、または前後の分からない削除で内容が違う | 統合と分割が入り組んだ履歴 | 順 4 | 止める | `precondition`。候補のパスと削除コミットを書く | 人が要求仕様書を置き直して打ち直す |
+| `final_version` | 前後の分からない削除で内容が違う | 分かれた履歴で別々に消した | 順 3 | 止める | `precondition`。パスと削除コミットを書く | 人が要求仕様書を置き直して打ち直す |
 | `release_docs` | 記録の SHA を取得できない | リモートで消えた・権限が無い | `fetch_commits` の終了コード | 止める | `precondition` | 取得できる環境で打ち直せる |
 | `release_docs` | 配布コミットにも履歴にも無い番号 | 要求の工程を通らないモードの Issue | 番号の集合の差 | 呼び出し元へ返す | 呼び出し元が `incomplete`（`legacy-refactor` だけの Issue は呼び出し元が除いて渡す） | 再実行しても同じ |
 
@@ -278,25 +282,14 @@ plugins/ndf/src/ndf/
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `final_version` | パスごとに、PR の head からたどれる削除を集める（1 つも無ければ配布コミットからたどれる削除）。同じパスの別の削除の祖先にあたる削除を外した残りのすべてで、消したコミットのツリーに同じ番号の別の要求仕様書があるか、削除を集めたのと同じ履歴に、削除コミットを祖先に持ち、同じ番号の別の要求仕様書を追加したコミットがある | そのパスは旧版として除く（順 1）。引き継ぎ先を確かめられない削除が 1 つでもあれば残す |
-| `final_version` | 残り 1 つ | そのファイルの削除を PR の head の履歴から探す。1 つも無ければ `fallback`（配布コミット）の履歴から探す（順 2） |
-| `final_version` | 削除直前の内容がすべて同じ | その内容（順 3） |
-| `final_version` | 内容が違い、ほかのすべての削除を祖先に持つ削除がある | その削除の直前の内容（順 3） |
-| `final_version` | ほか | 止める（順 4） |
+| `final_version` | `tip` のツリーにパスがある | 候補にしない |
+| `final_version` | パスの削除が PR の head の履歴にある | その削除だけを使う。1 つも無ければ `fallback`（配布コミット）の履歴の削除を使う（順 1） |
+| `final_version` | 削除直前の内容がすべて同じ | その内容（順 2） |
+| `final_version` | 内容が違い、ほかのすべての削除を祖先に持つ削除がある | その削除（最も後の削除）の直前の内容（順 2） |
+| `final_version` | ほか | 止める（順 3） |
 
 - 計算量の注意: 祖先の判定と、head の履歴に削除コミットがあるかの判定は、`parents` をメモリ上でたどる。`git merge-base` は打たないので、削除の候補が増えても Git の起動は増えない。`parents` を作る `git log` はパスで絞らない。パスで絞ると、要求仕様書を変えていないコミットが出力から落ち、親をたどれなくなるためである。要求仕様書のパスへの絞り込みは、出力を読んだ後に行う
-- 親が 3 つ以上のマージで「同じパスを変えた祖先を持たない変更」を集めるときは、変更をパスごとにまとめる。調べる範囲は、パスを持つ親とその祖先の和集合から、パスを持たない親とその祖先を除いたコミットである。変更の抽出も、変更のあったコミットから子の側へ 1 回たどる走査も、この範囲の中に限る。マージとパスの組ごとの処理量は、子の側へのたどりが範囲のコミット数に比例し、親ごとの照合が親の数と変更の件数の積に比例する。同じパスの変更を 2 件ずつ比べる方法は、変更の件数の二乗で祖先の判定が増えるので採らない
-- 1 回の照会の間は、読んだツリーの要求仕様書を、コミットごとに番号で引ける索引としてメモリに持つ。照会が終われば捨てる。索引を持つのは、同じコミットのツリーを、引き継ぎ先の確認で何度も引くためである。持たないと、引くたびにツリーの全ファイル名を解析し直す。下の表は 2026-11-28 に `final_version` を作り物の履歴で測った値である（Python 3.14.4、8 CPU、git の読み出しを除いた時間、5 回の中央値）
-
-| ツリーの要求仕様書 | 削除と追加のコミット | 索引あり | 索引なし | 索引の保持量 |
-| --- | --- | --- | --- | --- |
-| 43 本（このリポジトリの 2026-11-28 の本数） | 各 1 件 | 0.2 ms | 0.1 ms | 26 KiB |
-| 43 本 | 各 5 件 | 0.7 ms | 2.3 ms | 120 KiB |
-| 43 本 | 各 20 件 | 2.6 ms | 24.4 ms | 443 KiB |
-| 500 本 | 各 5 件 | 6.8 ms | 24.3 ms | 1.4 MiB |
-| 500 本 | 各 20 件 | 29.2 ms | 282.9 ms | 5.4 MiB |
-
-  削除と追加が各 5 件以上なら、索引なしの時間は索引ありの 3〜10 倍になる。保持量は大きい場合でも数 MiB なので、索引を持つ
+- 親が 3 つ以上のマージの確かめを残す場合に、「同じパスを変えた祖先を持たない変更」を集めるときは、変更をパスごとにまとめる。調べる範囲は、パスを持つ親とその祖先の和集合から、パスを持たない親とその祖先を除いたコミットである。変更の抽出も、変更のあったコミットから子の側へ 1 回たどる走査も、この範囲の中に限る。マージとパスの組ごとの処理量は、子の側へのたどりが範囲のコミット数に比例し、親ごとの照合が親の数と変更の件数の積に比例する。同じパスの変更を 2 件ずつ比べる方法は、変更の件数の二乗で祖先の判定が増えるので採らない
 
 ### 既存の部品の再利用
 
@@ -310,7 +303,7 @@ plugins/ndf/src/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `final_version` | 統合で旧版を消した後に最終版も消すと最終版 | squash で配布コミットに旧版の削除だけが残ると PR の head の最終版。要求仕様書を変えていないコミットとマージを挟んでも、後の削除を選ぶ | 決められなければ止まる。探した順の最初の削除を返さない |
+| `final_version` | 同じパスを 2 回消すと、最も後の削除の直前の内容 | squash で配布コミットの削除が古い内容を持つと、PR の head の最終版。要求仕様書を変えていないコミットとマージを挟んでも、後の削除を選ぶ | 前後の分からない削除で内容が違えば止まる。探した順の最初の削除を返さない |
 | `branch_deleted` | このブランチで消した版を返す | 起点より前の削除は拾わない | 浅い clone で止まる |
 | `release_docs` | リリースブランチで直した版を返す。未マージの `strict` の squash でも読める | マージの後にベースブランチが進んでも同じ版 | git の起動が PR と Issue の数にも削除の候補の数にもよらず各 1 回以下で、`git merge-base` を打たない（`Git` を差し替えて数える） |
 | `final_version`（マージの解消） | 片側が消し、他方が直した後のマージで競合を削除で解消すると、直した版を返し、`commit` はその版を持つ親になる | 片側が直してから消し、他方が触らないか元の内容へ戻したマージ（競合が無い）では、消した側の版を返す | 両側が別々に直した内容をマージで消すと、`precondition` で止まる |
@@ -325,13 +318,14 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- | --- |
 | `add_parsers` | `domains/records/requirements_cmd.py` | 新設 | `(sub: Any) -> None` | `records requirements show`・`stamp`・`pr-body` の引数を登録する（`pr-body` の仕様は「工程へ渡す値の組み立て」） |
 | `_show` | `domains/records/requirements_cmd.py` | 新設 | `(args: argparse.Namespace, root: Path) -> dict[str, Any]` | 読み先を選んで要求仕様書を読み、要求仕様書 1 本につき 1 要素の結果 JSON を返す |
-| `write_out` | `domains/records/requirements_cmd.py` | 新設 | `(out: Path, docs: Sequence[Doc]) -> dict[str, str]` | 本文を所有者だけが読める権限で書き、パスごとの `body_path` を返す |
+| `write_out` | `domains/records/requirements_cmd.py` | 新設 | `(out: Path, docs: Sequence[Doc], sources: Sequence[Path]) -> dict[str, str]` | 本文を所有者だけが読める権限で書き、パスごとの `body_path` を返す |
 | `_stamp` | `domains/records/requirements_cmd.py` | 新設 | `(args: argparse.Namespace, root: Path) -> dict[str, Any]` | `stamp_plan` を呼び、番号ごとの条件の文を結果 JSON で返す |
 | `stamp_plan` | `domains/records/requirements_cmd.py` | 新設 | `(root: Path, plan: str, *, git: Git, repo: str, base: str, remote: str) -> list[dict[str, Any]]` | 実装計画の版の行を、1 回の読み出しから作った条件一覧の版で書き直す |
 | `_parser` | `domains/records/cli.py` | 変更 | 今のまま | `requirements_cmd.add_parsers` を呼ぶ 1 行を足す |
 
 - `write_out`
-  - 副作用: `out` を `worker_paths.open_workdir` で 1 回開き、`write_file(..., owner_only=True)` で置き、返す前に `check_unshared` を通す
+  - 事前条件: `sources` は要求の正を置くディレクトリ（`--cwd` の作業場所の `issues/` と、メインディレクトリの `issues/`）。無いものは渡さない
+  - 副作用: `out` を `worker_paths.open_workdir` で 1 回開き、1 本目を書く前に、開いた記述子の（デバイス、inode）が `sources` のどれとも違うことを確かめる。続けて `write_file(..., owner_only=True)` で置き、返す前に `check_unshared` を通す
 - `stamp_plan`
   - 事前条件: `plan` は作業場所の `issues/` の実装計画（`issue_docs.PLAN_PATH` の形で、`review_units_decide.has_units` が真）
   - 事後条件: 変えるのは `受け入れ条件の版: #<番号>=<版>` の行だけ。置き換える直前に読み直し、最初に読んだ内容と違えば何も書かない
@@ -344,6 +338,7 @@ plugins/ndf/src/ndf/
 | `_show` | `--ref` と `--release` を両方渡した | 引数の誤り | argparse の排他のグループ | 止める | 終了コード 2（argparse） | 直して打ち直せる |
 | `_show` | 要求仕様書の読み出しの失敗 | `RequirementsError` | `requirements_docs.find`・`release_docs` | 止める | `cause` をそのまま `result.stopped` に渡す。終了コード 1 | 原因を直して打ち直せる |
 | `write_out` | 書き先がリンク・ディレクトリ・特殊ファイル、またはほかの利用者が名前を作れる | 共有の環境 | `worker_paths.check_writable`・`check_unshared` | 止める（何も書かない） | `precondition` | 書き先を直して打ち直せる |
+| `write_out` | 出力先が要求の正のディレクトリ（作業場所かメインディレクトリの `issues/`） | 引数の誤り | 開いた出力先と `sources` の（デバイス、inode）の比較 | 止める（1 本も書かない） | `precondition`。同じディレクトリだと書く | 別の出力先を渡して打ち直せる |
 | `stamp_plan` | 実装計画の形でない・別の Issue の計画・リンク・外のパス | 引数の誤り | `PLAN_PATH`・`has_units`・番号の重なり・`check_owned` | 止める（何も書かない） | `invalid` | 直して打ち直せる |
 | `stamp_plan` | 読んだ後に計画が変わった | 並行する書き込み | 置き換える直前の読み直し | 止める（何も書かない） | `precondition` | 打ち直せる |
 
@@ -360,13 +355,13 @@ plugins/ndf/src/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_show` | 2 つの番号が同じ要求仕様書を指すと要素 1 つ | `--out` で `body` の代わりに `body_path` | 読めない理由ごとの `cause` |
-| `write_out` | 0600 で置く | 同名の 0644 のファイルがあっても 0600 になる | 書き先がリンク、差し替えられるディレクトリで何も書かない |
+| `_show` | 同じ番号を重ねて渡すと要素 1 つ | `--out` で `body` の代わりに `body_path` | 読めない理由ごとの `cause` |
+| `write_out` | 0600 で置く | 同名の 0644 のファイルがあっても 0600 になる | 書き先がリンク、差し替えられるディレクトリ、作業場所の `issues/`（別の名前のリンクから指した場合を含む）で何も書かない |
 | `stamp_plan` | 版の行を書き、番号ごとの文を返す | 版の行が既にあれば置き換える | 要求仕様書・設計書・別の Issue の計画・リンク・外のパス・読んだ後の変更で書かない |
 
 ## 確認の記録（`domains/loop/`）
 
-満たす決定: 決定 4・決定 10、受け入れ条件 7・9・10、不変条件 I4・I5
+満たす決定: 決定 4・決定 10、受け入れ条件 7・9・10、不変条件 I3
 
 ### 関数の仕様
 
@@ -380,28 +375,30 @@ plugins/ndf/src/ndf/
 | `recorded_body` | `domains/loop/acceptance_decide.py` | 変更 | `(body: str, run: str, path: str, criteria: Sequence[Criterion], pre_merge: Mapping[int, str], post_release: Iterable[int]) -> str` | 指した組の表だけを書き換え、版の合わない行を残し、ほかの組の表を変えない |
 | `table_text` | `domains/loop/acceptance_decide.py` | 新設 | `(table: RunTable) -> str` | 表 1 つを見出しつきの Markdown にする |
 | `table_digest` | `domains/loop/acceptance_decide.py` | 新設 | `(text: str) -> str` | 退避するコメントの識別子に使う、表の文の SHA-256 の先頭 12 桁を返す |
-| `without_tables` | `domains/loop/acceptance_decide.py` | 新設 | `(body: str, drop: Iterable[tuple[str, str]], expected: Mapping[tuple[str, str], str]) -> tuple[str, list[tuple[str, str]]]` | 文が `expected` と同じ表だけを消し、消せなかった組を返す |
-| `_record` | `domains/loop/acceptance.py` | 変更 | 今のまま（`argparse.Namespace -> dict`） | 要求仕様書と代表の Issue を決め、版を照らしてから共通の書き換えで記録する |
-| `_show` | `domains/loop/acceptance.py` | 変更 | 今のまま | `--run` なら代表の Issue の表、`--release` なら `acceptance_release.show_release` を返す |
-| `_check` | `domains/loop/acceptance.py` | 変更 | 今のまま | 要求仕様書ごとに条件と記録を照らす。`--mode legacy-refactor` だけは `ok` |
+| `CopyRow` | `domains/loop/acceptance_decide.py` | 新設（型） | `NamedTuple(criterion: str, kind: str, means: str)` | 対応の記録の `tables` の 1 行。表示用の番号と書式は持たない |
+| `same_rows` | `domains/loop/acceptance_decide.py` | 新設 | `(table: RunTable, copy: Sequence[CopyRow]) -> bool` | 本文の表の行を（条件の版・区分・手段）の集合にし、対応の記録のコピーの行の集合と比べる。表示用の番号・行の順・列の幅や空白などの書式は比べない |
+| `without_tables` | `domains/loop/acceptance_decide.py` | 新設 | `(body: str, same: Mapping[tuple[str, str], Sequence[CopyRow]], saved: Mapping[tuple[str, str], str]) -> tuple[str, list[tuple[str, str]]]` | `same` の組は `same_rows` が真の表だけを、`saved` の組は退避した Markdown（`table_text` でなく本文から切り出した元の文）と文が同じ表だけを消し、消せなかった組を返す |
+| `_record` | `domains/loop/acceptance.py` | 変更 | 今のまま（`argparse.Namespace -> dict`） | 要求仕様書を読み、版を照らしてから共通の書き換えで記録する |
+| `_show` | `domains/loop/acceptance.py` | 変更 | 今のまま | `--run` なら Issue の本文の表、`--release` なら `acceptance_release.show_release` を返す |
+| `_check` | `domains/loop/acceptance.py` | 変更 | 今のまま | Issue ごとに要求仕様書の条件と記録を照らす。`--mode legacy-refactor` だけは `ok` |
 | `_check_one` | `domains/loop/acceptance.py` | 変更 | `(doc: Doc, table: Optional[RunTable], wanted: set[int]) -> tuple[list[Criterion], list[Criterion], dict[int, Check]]` | 1 本の要求仕様書の（照らす条件、記録の無い条件、記録）を返す |
 | `parse_digests` | `domains/loop/acceptance.py` | 新設 | `(values: list[str], issues: list[int]) -> dict[int, str]` | `<Issue>:<条件一覧の版>` の並びを読む |
 | `_new_run` | `domains/loop/acceptance.py` | 新設 | `(a: argparse.Namespace) -> dict[str, Any]` | 無作為な実行の印を `outputs.run` で返す |
 | `add_parsers` | `domains/loop/acceptance.py` | 変更 | 今のまま | `--run`・`--criteria-digest`・`--mode`・`new-run`・`prune`・`show` の追加の引数を登録する |
 | `show_release` | `domains/loop/acceptance_release.py` | 新設 | `(a: argparse.Namespace) -> dict[str, Any]` | 対応の記録と `--records`（`records` の出力）の版を照らし、配布した要求仕様書と Issue・実行ごとの区分を返す |
 | `prune` | `domains/loop/acceptance_release.py` | 新設 | `(a: argparse.Namespace) -> dict[str, Any]` | 閉じた Issue の本文から確認の表を消し、対応の記録にコピーの無い表はコメントへ退避する |
-| `_prune_one` | `domains/loop/acceptance_release.py` | 新設 | `(hub: GitHub, bodies: BodyStore, cwd: Path, issue: int, copies: Mapping[tuple[str, str], str]) -> dict[str, Any]` | Issue 1 件の表の退避と削除 |
+| `_prune_one` | `domains/loop/acceptance_release.py` | 新設 | `(hub: GitHub, bodies: BodyStore, cwd: Path, issue: int, copies: Mapping[tuple[str, str], Sequence[CopyRow]]) -> dict[str, Any]` | Issue 1 件の表の退避と削除。`copies` は対応の記録の `tables` の行（`CopyRow`: `criterion`・`kind`・`means`）で、Markdown に組み直さない |
 
 - `_record`
   - 事前条件: `--run` と `--criteria-digest` がある（無ければ argparse が `invalid` の形で断る）
-  - 事後条件: 代表の Issue の `(run, path)` の表に、渡した番号の今の版の行がそろう。ほかの組の表は変わらない
-  - 副作用: 代表の番号のロックを取り、`issue_body.rewrite(..., verify=...)` で本文を読み・書き・読み直す
+  - 事後条件: Issue の本文の `(run, path)` の表に、渡した条件の番号の今の版の行がそろう。ほかの組の表は変わらない
+  - 副作用: その Issue の番号のロックを取り、`issue_body.rewrite(..., verify=...)` で本文を読み・書き・読み直す
 - `_new_run`
   - 事後条件: `secrets.token_hex(6)`（12 桁）を返す。打つたびに違う値になり、既定値を持たない
 - `show_release`
-  - 事後条件: 要求仕様書 1 本につき 1 要素で、`checks` は Issue ごとに `acceptance_record_decide.chosen_run` の実行の行だけを持つ。実行が無いか印が空の Issue は区分を返さない
+  - 事後条件: 要求仕様書 1 本につき 1 要素で、`checks` はその Issue の `acceptance_record_decide.chosen_run` の実行の行だけを持つ。実行が無いか印が空の Issue は区分を返さない
 - `prune`
-  - 副作用: Issue ごとに、まず `issue_body.rewrite` を 1 回呼び、ロックの中で読んだ本文を対応の記録のコピーと比べる。退避する表が無ければ、`change` がコピーと同じ表を消した本文を返して終わる（本文の読みは 1 回）。退避する表があれば、この回の `change` は本文を変えずに返し、退避する表を控える。続けてコメントを読み、識別子 `<!-- ndf:acceptance-table <値> -->` と表の文が同じ信用する書き手のコメントが無いときだけ投稿する。投稿の後に `rewrite` をもう 1 回呼び、ロックの中で読み直した本文から、コピーと同じ表と退避した表を 1 回の PATCH で消す
+  - 副作用: Issue ごとに、まず `issue_body.rewrite` を 1 回呼び、ロックの中で読んだ本文の表を、対応の記録のコピーと `same_rows` で比べる（保存した行データで判定し、Markdown を組み直さない）。退避する表が無ければ、`change` がコピーと同じ表を消した本文を返して終わる（本文の読みは 1 回）。退避する表があれば、この回の `change` は本文を変えずに返し、退避する表を控える。続けてコメントを読み、識別子 `<!-- ndf:acceptance-table <値> -->` と表の文が同じ信用する書き手のコメントが無いときだけ投稿する。退避した表は、本文から切り出した元の Markdown をそのまま控える（識別子の `table_digest` もこの文から計算する）。投稿の後に `rewrite` をもう 1 回呼び、ロックの中で読み直した本文から、コピーと `same_rows` が真の表と、控えた元の Markdown と文が同じ表を、1 回の PATCH で消す
 
 ### 異常系の処理
 
@@ -422,7 +419,7 @@ plugins/ndf/src/ndf/
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 並行する実装の単位の `record` | 代表の Issue の本文 | `issue_body.BodyLocks(cwd).path(代表の番号)` のファイルロック（同じリポジトリの worktree が共有） | 同じ入力で打ち直すと同じ本文になる |
+| 並行する実装の単位の `record` | 要求仕様書の番号の Issue の本文 | `issue_body.BodyLocks(cwd).path(Issue の番号)` のファイルロック（同じリポジトリの worktree が共有） | 同じ入力で打ち直すと同じ本文になる |
 | `record` と進行・クリーンアップの記録 | 同じ Issue の本文 | 同じロック（番号ごと） | 各自のセクションだけを差し替える |
 | `prune` の打ち直し | Issue のコメント | 識別子のコメントの有無 | 投稿済みなら本文の更新から再開する |
 
@@ -430,7 +427,7 @@ plugins/ndf/src/ndf/
 
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
-| `_record`・`_check` | 要求仕様書のパス・代表の番号・実行の印・条件の番号と区分 | 結果 JSON の `items`・`outputs` | 条件の文（`gaps` の理由には今と同じく文を載せる） |
+| `_record`・`_check` | 要求仕様書のパス・Issue の番号・実行の印・条件の番号と区分 | 結果 JSON の `items`・`outputs` | 条件の文（`gaps` の理由には今と同じく文を載せる） |
 | `show_release` | 数えない行と理由 | 結果 JSON の `outputs.skipped` | 要求仕様書の本文（`--out` のときはパスだけ） |
 | `prune` | Issue ごとの消した組・退避したコメントの URL・残した組 | 結果 JSON の `items` | 本文の全文 |
 
@@ -452,16 +449,17 @@ plugins/ndf/src/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `counted` | 並べ替え・印・番号の違いで記録が付いたまま | 組の表が無ければ 0 件 | 文を直した条件は記録なし |
-| `recorded_body` | 指した組の表だけが変わる | 新しい組は表を足す | 版の合わない行を消さない。統合の前のパスの組は統合の後の表を変えない |
-| `_record` | 本文に条件が無くても要求仕様書の番号で書ける。どちらの番号でも代表の Issue に書き、代表の番号のロックを取る | 変更なしは読み 1 回 | 無い番号・版の違い・要求仕様書なしで書かない |
+| `recorded_body` | 指した組の表だけが変わる | 新しい組は表を足す | 版の合わない行を消さない。前の実行の `record` は後の実行の表を変えない |
+| `_record` | 本文に条件が無くても要求仕様書の条件の番号で書ける。その Issue の本文に書き、その番号のロックを取る | 変更なしは読み 1 回 | 無い番号・版の違い・要求仕様書なしで書かない |
 | `_check` | `--criteria` の和集合。指定の無い Issue が混ざれば全条件 | `--no-criteria` は今のまま | 無い番号で失敗。本文の「進行」が `legacy-refactor` でも `--mode` が違えば止まる |
 | `_new_run` | 12 桁の 16 進 | 2 回で違う値 | `record`・`check` は `--run` が無ければ `invalid` |
-| `show_release` | まとめた要求仕様書の 2 つの Issue が別の実行なら本文 1 本・記録は Issue と実行ごと | すべての実行が `legacy-refactor` の Issue だけが「要求仕様書なし」 | 訂正の後の `--records`、Issue が足されただけの訂正で止まる |
-| `prune` | 対応の記録のコピーと同じ表は消え、コピーの無い表は退避してから消える | `--no-release` はすべて退避。コピーと同じ表だけなら本文の読み 1 回・更新 1 回、退避があれば読み 2 回・更新 1 回（呼び出しを差し替えて数える） | `--release` も `--no-release` も無ければ何も変えない。信用しない書き手の同じ識別子では投稿を省かない。退避の間の本文の変更が残る |
+| `show_release` | 2 つの Issue が別の実行なら、記録は Issue ごとにその実行の行 | すべての実行が `legacy-refactor` の Issue だけが「要求仕様書なし」 | 訂正の後の `--records`、Issue が足されただけの訂正で止まる |
+| `same_rows` | 行の集合が同じなら真 | 表示用の番号・行の順・列の幅が違っても真 | 条件の版・区分・手段のどれかが違えば偽 |
+| `prune` | 対応の記録のコピーと同じ表は消え、コピーの無い表は退避してから消える。両方がある Issue では、退避の後の 1 回の本文の更新で両方が消える（本文の読み 2 回・更新 1 回） | `--no-release` はすべて退避。コピーと同じ表だけなら本文の読み 1 回・更新 1 回、退避があれば読み 2 回・更新 1 回（呼び出しを差し替えて数える） | `--release` も `--no-release` も無ければ何も変えない。信用しない書き手の同じ識別子では投稿を省かない。退避の間の本文の変更が残る |
 
 ## Issue の本文の書き換え（`core/issue_body.py`）
 
-満たす決定: 決定 4、受け入れ条件 10、不変条件 I4
+満たす決定: 決定 4、受け入れ条件 10
 
 ### 関数の仕様
 
@@ -491,7 +489,7 @@ plugins/ndf/src/ndf/
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 確認の記録・進行の記録・クリーンアップの記録・`prune` | 同じ Issue の本文 | 番号ごとのファイルロック。確認の記録と `prune` は代表の番号、ほかは書き換える Issue の番号 | `change` は同じ入力で同じ本文を返す。画面の編集とは排他にならない（設計文書の「Issue の本文の書き換え」） |
+| 確認の記録・進行の記録・クリーンアップの記録・`prune` | 同じ Issue の本文 | 番号ごとのファイルロック。どれも書き換える Issue の番号 | `change` は同じ入力で同じ本文を返す。画面の編集とは排他にならない（設計文書の「Issue の本文の書き換え」） |
 
 ### 既存の部品の再利用
 
@@ -526,7 +524,7 @@ plugins/ndf/src/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `main` | 要求仕様書が 2 本・URL の欠け・検査に通らない | `RequirementsError`（`incomplete` 以外） | `lookup` | 止める | 同じ `cause` で `result.stopped` | 直して打ち直せる |
+| `main` | URL の欠け・検査に通らない | `RequirementsError`（`incomplete` 以外） | `lookup` | 止める | 同じ `cause` で `result.stopped` | 直して打ち直せる |
 | `main` | 要求仕様書が無い | 要求の工程の前 | `Lookup.missing` | 既定値で続ける | `ok`。種類と公開インタフェースは `記載なし` | — |
 
 ### 単体テストの観点
@@ -534,7 +532,7 @@ plugins/ndf/src/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `issue_materials` | 本文に種類と影響が無く要求仕様書にあれば、その値 | 要求仕様書が無ければ `記載なし` で候補は本文から | 本文に種類と影響があっても使わない |
-| `main` | まとめた要求仕様書をどちらの番号でも引ける | — | 2 本で止まる |
+| `main` | 番号ごとの要求仕様書を引く | 要求仕様書の無い番号が混ざる | URL の欠けで止まる |
 
 ## 工程へ渡す値の組み立て（`progress/units_invoke.py`・`progress/issue_values.py` ほか）
 
@@ -552,11 +550,11 @@ plugins/ndf/src/ndf/
 | `acceptance_args` | `core/plan/review_units_decide.py` | 変更 | `(unit: Unit, run: str, mode: str) -> list[str]` | `--run`・`--mode`・`--criteria-digest` を足した `check` の引数 |
 | `launch_values` | `core/route/__init__.py` | 変更 | 今のまま | `acceptance` の補いに値 `run`・`mode` があれば `--run`・`--mode` を足す |
 | `check_acceptance` | `core/route/__init__.py` | 変更 | 今のまま | `--run` の無い並びを断る（`ACCEPTANCE_FLAGS` に `--run`・`--mode`・`--criteria-digest` を足す） |
-| `_by_body_from` | `core/route/__init__.py` | 新設 | `(plan: Mapping[str, Any], values: Mapping[str, Value]) -> dict[str, Any]` | `body_from` を持つステップの `run` の前につなぐか、キーを捨てる。`rendered` が埋める直前に呼ぶ |
+| `_by_body_from` | `core/route/__init__.py` | 新設 | `(plan: Mapping[str, Any], values: Mapping[str, Value]) -> dict[str, Any]` | `refs` が 1 件以上で `mode` が要求仕様書を持つ場合は `body_from` を持つステップの `run` の先頭に PR の本文を作るコマンドを付け、そうでなければ `body_from` のキーを取り除く。`rendered` が埋める直前に呼ぶ |
 | `_fill_from_issue` | `progress/invoke.py` | 変更 | 今のまま | 工程の入力の `mode` と、文脈の実行の印（`requirements_stage.context_run`）を値 `mode`・`run` に入れる |
 | `_read_units` | `progress/units_invoke.py` | 変更 | `(g: Git, remote: str, plans: Sequence[PlanDoc], issues: Sequence[int], mode: str, root: Path) -> tuple[Unit, ...]` | `legacy-refactor` は今のまま本文から数え、ほかは要求仕様書から数と版を作る |
 | `_unit_json`・`_held_lineup` | `progress/units_invoke.py` | 変更 | 今のまま | `units.json` に版を書き、読むときに今の版と違えば並びを作り直す |
-| `_all_recorded` | `progress/units_invoke.py` | 新設 | `(ctx: Context) -> None` | すべての単位のマージの後に、全 Issue の全条件を代表の Issue の本文の 1 回の照会で照らす。`legacy-refactor` は何も読まない |
+| `_all_recorded` | `progress/units_invoke.py` | 新設 | `(ctx: Context) -> None` | すべての単位のマージの後に、全 Issue の全条件を Issue の本文の 1 回の照会で照らす。`legacy-refactor` は何も読まない |
 | `sprint_pr` | `progress/units_invoke.py` | 変更 | 今のまま | PR を開く前に `_all_recorded` を呼ぶ |
 | `requirements_refs` | `progress/issue_values.py` | 新設 | `(docs: Sequence[Doc], issues: Sequence[int], repo: str) -> str` | 要求仕様書ごとのリンクの行と、全 Issue の `Refs #<番号>` の行を作る |
 | `_pr_body` | `domains/records/requirements_cmd.py` | 新設 | `(args: argparse.Namespace, root: Path) -> dict[str, Any]` | push した head の要求仕様書から `requirements_refs` の文を作り、`--out` のファイルを置き換える |
@@ -626,7 +624,7 @@ plugins/ndf/src/ndf/
 | `lineup` | 版が合えば今の並び | `digests` が None（`legacy-refactor`）は今のまま | 並べ替えの後の古い版・版の行の無い計画・割り当ての漏れで止まる |
 | `acceptance_args` | `--run`・`--mode`・`--criteria-digest` が付く | 補った単位も `--run` を持つ | — |
 | `_all_recorded` | 全件に記録があれば通る。区分 `リリース後` の記録だけで通る | 要求仕様書 3 本でも照会 1 回（呼び出しを差し替えて数える）。`legacy-refactor` は単位をすべてマージした後、要求仕様書も確認の行も無いままスプリント PR を開け、照会は 0 回 | 単位の外の条件に記録が無ければ止まる |
-| `requirements_refs` | 要求仕様書ごとのリンクと全 Issue の `Refs` | 2 つの Issue が 1 本を指すとリンクは 1 行、`Refs` は 2 行 | `Refs` が 1 件欠けると落ちる |
+| `requirements_refs` | 要求仕様書ごとのリンクと全 Issue の `Refs` | 要求仕様書 2 本でリンク 2 行・`Refs` 2 行 | `Refs` が 1 件欠けると落ちる |
 | `_pr_body` | `--out` が head のコミットを指すリンクと `Refs` に置き換わり、続きのコマンドへ置き換わる | `legacy-refactor` と `--issue` 0 件は `--out` を変えない。モードが空なら要求仕様書を求める。`git ls-remote` と作り先の照会は打つたびに各 1 回（呼び出しを差し替えて数える。`GH_REPO` があれば `gh` は 0 回） | head に無い・作業場所と違う・リモートの head と違う・`gh` の作り先が違う場合は、`--out` を変えず、続きを打たずに止まる |
 | 設計と実装のテンプレート | `refs` と要求仕様書を持つモードでは `pr` の `run` が `pr-body` で始まる | `refs` が空か `legacy-refactor` では共有の `pr` と同じ並びで、`pr-body` が現れない。単位の経路の実装のプランも同じ | 組んだプランに `body_from` のキーが残ると `model.parse` で落ちる |
 
@@ -699,7 +697,7 @@ plugins/ndf/src/ndf/
 | `write_verification` | 同上 | 変更 | `(..., records: Optional[Mapping[str, Any]] = None)` | 記録の行の `target` に `acceptance_targets` の版を書く |
 | `_require_retest_reasons` | 同上 | 変更 | 今のまま | 版が今と同じ行だけから再テストの理由を求める |
 | `write_unversioned`・`_made` | `domains/release/record_unversioned.py` | 変更 | 今のまま | 最初の届け先の記録の PR に `acceptance` を入れ、2 つ目以降と `--correct-targets` では入れない |
-| `read_release`・`_records_outputs` | `domains/release/record_read.py` | 変更 | 今のまま | 対応の記録があれば `outputs.issues`・`acceptance_targets` を返し、`bodies` は `null`、`to_test` は常に返す |
+| `read_release`・`_records_outputs` | `domains/release/record_read.py` | 変更 | 今のまま | 対応の記録があれば `outputs.issues`・`acceptance_targets` を返し、`bodies` は `null`、`to_test` は常に返す。`to_test` は `--issues` を渡しても使わず、`outputs.issues` と同じ記録の一覧から作る |
 | `cmd_records`・`cmd_verification_record`・`_parser`・`_records_selection` | `domains/release/cli.py` | 変更 | 今のまま | `--records` の受け渡しと `record-acceptance` の登録 |
 | `current_rows` | `domains/records/close_decide.py` | 新設 | `(issue: int, rows: Sequence[Mapping[str, Any]], target: Optional[str]) -> tuple[list[Mapping[str, Any]], bool]` | 版が今と同じ行と、版の違う行か版の無い行があるかを返す |
 | `records_verdict`・`_targets_verdict`・`_last_check` | 同上 | 変更 | 今のまま | `view` の `acceptance_targets` があれば、設計文書の `close-check` の 2 つの表で判定する |
@@ -777,7 +775,7 @@ plugins/ndf/src/ndf/
 | `build_map` | 要求仕様書 2 本で `tables` に両方 | 行の無い PR は `run` が空 | マージしていない PR で止まる |
 | `write` | 打ち直しで `acceptance` が変わらず増えない | 2 つ目の届け先・`--correct-targets` で作り直さない | — |
 | `corrected_targets` | 要求仕様書か確認の表が変われば版が変わる | 別の PR の `base`・`merged_at` だけの訂正は版を引き継ぐ | A→B→A で前の版に戻らない |
-| `read_release` | `Refs` だけの PR の Issue が `outputs.issues`・`to_test` に入る | 0 件の一覧も空の配列で返す | 対応の記録が無い値は `outputs.issues` のキーを持たない。PR の本文と権限を読まない |
+| `read_release` | `Refs` だけの PR の Issue が `outputs.issues`・`to_test` に入る | 0 件の一覧も空の配列で返す。訂正で足された Issue は、古い一覧を `--issues` に渡しても `outputs.issues` と `to_test` の両方に入る | 対応の記録が無い値は `outputs.issues` のキーを持たない。PR の本文と権限を読まない |
 | `records_verdict` | 確認対象の版が同じ合格で閉じる | バージョン番号を持たないリポジトリで合格の後の保留でも合格 | 訂正で足した Issue、版の無い行、`--require` で行が無い Issue は閉じない |
 | `_skipped_deploy` | デプロイを飛ばした実行の記録を受ける | — | ID なし・デプロイを通った実行・前の実行の記録で止まる |
 | `close_verdict` | 本番の記録・テストの合格・最終工程の記録がそろえば `CLOSE` | 設定で外した条件は求めない。`デプロイ` はテストの記録が無くても閉じる | リリース記録が無い、「振り返り:」の行が無いか古い、不合格がある場合は閉じない |
@@ -786,7 +784,7 @@ plugins/ndf/src/ndf/
 
 ## 実行の印と要求の工程の出力（`progress/command.py`・`progress/requirements_stage.py`）
 
-満たす決定: 決定 2・決定 3・決定 4、受け入れ条件 1・7、不変条件 I5
+満たす決定: 決定 2・決定 3・決定 4、受け入れ条件 1・7、不変条件 I3
 
 ここでの移送は、メインディレクトリの要求仕様書を worktree へ移すことである。順 1〜6 は設計文書の「要求仕様書の移送」にある。
 
@@ -800,7 +798,7 @@ plugins/ndf/src/ndf/
 | `creation_finish` | 同上 | 新設（`command._requirements` を移す） | `(snap: stages.Snapshot, path: Optional[str], root: Path, issues: Sequence[int]) -> tuple[list[tuple[str, str]], dict[str, Any]]` | `--requirements` の出力を確かめ、終了のマーカーの一覧と文脈へ足す `requirements_docs` を返す |
 | `finish_requirements` | 同上 | 新設 | `(st: store.Store, machine_id: str, output: Mapping[str, Any], root: Path, reason: Optional[str]) -> list[int]` | 要求の工程への `finish` で、完了済みなら出力の記録だけを足し、未完了なら今のとおり終了も書く |
 | `MoveStep` | 同上 | 新設（型） | `Enum`（`stashed`・`written`・`done`） | 移送の進捗の事象 `requirements_move` の値 |
-| `resume_step` | 同上 | 新設 | `(last: Optional[MoveStep], stashed: bool, linked: bool) -> int` | 最後の進捗、退避ファイルの有無、元の名前が退避ファイルと同じ inode を指すか（`linked`）から、再開する順を返す |
+| `resume_step` | 同上 | 新設 | `(last: Optional[MoveStep], stashed: bool) -> int` | 最後の進捗と退避ファイルの有無から、再開する順を返す。ファイルは変えない |
 | `move_one` | 同上 | 新設 | `(st: store.Store, machine_id: str, main_dir: Path, worktree: Path, entry: Mapping[str, str]) -> dict[str, Any]` | 1 つのパスを設計文書の順 1〜6 で移す |
 | `move_requirements` | 同上 | 新設 | `(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]` | `ndf progress move-requirements` のエントリポイント |
 | `add_parser` | 同上 | 新設 | `(sub: Any) -> None` | `move-requirements` の引数を登録する |
@@ -812,10 +810,11 @@ plugins/ndf/src/ndf/
 - `finish_requirements`
   - 事後条件（要求の工程が未完了）: 今の `finish` と同じく終了のマーカー（`manual_finished`）を書き、出力を文脈へ書く。工程は完了になる
   - 事後条件（要求の工程が完了済み）: 状態は変えない。`outputs_recorded` の事象が 1 件増える
-  - どちらの場合も、対象の Issue のどれかを名前に含むパスが無ければ何も書かない
+  - どちらの場合も、対象の Issue のうち要求仕様書のパスが出力に無いものがあれば何も書かない
 - `move_one`
   - 事前条件: 実行とパスの組ごとのファイルロック（Git の共通ディレクトリの下）を、進捗を読む前に取る
   - 退避の完了: `os.link` と `unlink` の間で中断すると、元の名前と退避先が同じ inode を指して両方残る。このときは、元の名前を固定の名前 `<退避ファイル>.unlinking`（退避先と同じディレクトリ）へ `os.rename` で移し、移した先と退避ファイルの inode が同じことを確かめてから消す。違えば別のファイルに差し替わっているので、`os.link`（既存を上書きしない）で元の名前へ戻してから `.unlinking` を消し、`precondition` で止まる
+  - `resume_step` を呼ぶ前の処理: `move_one` は、元の名前が退避ファイルと同じ inode を指すか（`linked`）を調べ、真なら上の「退避の完了」を済ませる。`resume_step` は、この処理が成功した後の状態（元の名前が退避ファイルと同じ inode を指さない状態）でだけ呼ぶ。止まった場合は呼ばない
   - `.unlinking` の残り: `move_one` は、`resume_step` を呼ぶ前に毎回この名前を調べる。あれば前の回が移した直後に中断しているので、上と同じ確かめをする。退避ファイルと同じ inode なら消す。違えば元の名前へ戻して `.unlinking` を消し、`precondition` で止まる。元の名前が埋まっていて戻せなければ、`.unlinking` を残してその場所を知らせる。名前は実行の ID とファイル名から決まるので、打ち直しで必ず見つかる
   - 事後条件: 照合したバイト列そのものを作業場所へ書く。元の名前の既存ファイルを上書きしない
   - 副作用: 退避先 `issues/.ndf-move-<ID の先頭 12 桁>-<ファイル名>`（所有者だけのディレクトリ）への `os.link` と `unlink`（既にあれば失敗する方法）。事象 `requirements_move` の追記
@@ -825,7 +824,7 @@ plugins/ndf/src/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `recorded_docs` | 対象の Issue のパスが無い・読めない | 出力の漏れ | パスの番号と `issues` の比較・検査 | 止める（完了にしない） | `invalid`（工程の出力の規約の誤りと同じ） | 直して打ち直せる |
+| `recorded_docs` | 対象の Issue の要求仕様書のパスが無い・読めない | 出力の漏れ | パスの番号と `issues` の比較・検査 | 止める（完了にしない） | `invalid`（工程の出力の規約の誤りと同じ） | 直して打ち直せる |
 | `move_one` | SHA-256 が記録と違う | 工程の完了の後に書き直された | 順 2 | 止める（元の名前へ戻す） | `precondition`。退避先に残したならその場所を書く | 内容を読み、`finish` で記録し直す |
 | `move_one` | 作業場所の同じパスに未コミットの別の内容 | 手での編集 | 順 4 | 止める（戻す） | `precondition` | 片付けて打ち直す |
 | `move_one` | 元の名前に別のファイルができた | 並行する試行 | 順 3・5・6 の戻し | 止める（上書きしない） | `precondition`。場所を書く | 人が見て打ち直す |
@@ -836,8 +835,8 @@ plugins/ndf/src/ndf/
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `resume_step` | 進捗なしか「退避した」か「書いた」・`linked` | 元の名前を外して退避を済ませてから、下の行（退避あり）に従う |
-| `resume_step` | 進捗なし・退避なし | 順 1 |
+| `move_one`（`resume_step` を呼ぶ前） | 進捗なしか「退避した」か「書いた」・`linked` が真 | 元の名前を安全に外して退避を済ませる（「退避の完了」）。成功したら、退避ありの状態で `resume_step` を呼ぶ |
+| `resume_step`（前提: 元の名前が退避ファイルと同じ inode を指さない） | 進捗なし・退避なし | 順 1 |
 | `resume_step` | 進捗なしか「退避した」・退避あり | 順 2 |
 | `resume_step` | 「退避した」・退避なし | 順 1 |
 | `resume_step` | 「書いた」・退避あり | 順 5 |
@@ -888,7 +887,7 @@ plugins/ndf/src/ndf/
 | `Git.objects` | 同上 | 新設 | `(self, *names: str) -> list[Optional[tuple[str, Any]]]` | `git cat-file --batch` 1 回で（種類・中身）を返す。ツリーは名前ごとの（モード・id）の表。`blobs` はこれを呼ぶ |
 | `Git.missing_objects` | 同上 | 新設 | `(self, specs: Sequence[str]) -> frozenset[str]` | `git cat-file --batch-check` 1 回で、`missing` と返る指定の集合を返す |
 | `Git.fetch_commits` | 同上 | 新設 | `(self, remote: str, shas: Sequence[str]) -> Completed` | SHA を指定した 1 回の `git fetch` |
-| `read_bytes` | `contracts/worker_paths.py` | 新設 | `(wd: WorkDir, name: str, *, owned: bool = False) -> Optional[bytes]` | `read_file` と同じ検査でバイト列を返す（`read_file` はこれを呼んで復号する） |
+| `read_bytes` | `contracts/worker_paths.py` | 新設 | `(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = False) -> Optional[bytes]` | `read_file` と同じ検査でバイト列を返す（`read_file` はこれを呼んで復号する）。`trusted` が真なら、種類と持ち主を開く前に確かめ、開いた記述子で種類・持ち主・書き込み権限・ACL を確かめる。呼び出し側は先に `check_unshared(wd)` を呼ぶ |
 | `has_acl` | 同上 | 新設 | `(fd: int) -> bool` | 開いた記述子に拡張 ACL の項目があるか（Linux は `_has_acl`、macOS は `_has_acl_darwin`）。確かめられなければ真 |
 | `create_file` | 同上 | 新設 | `(wd: WorkDir, name: str, data: bytes) -> bool` | 一時ディレクトリに書いてから `os.link` で公開する。名前が埋まっていれば何も変えずに偽を返す |
 | `write_file`・`staged_write`・`_fill_data` | 同上 | 変更 | 今の引数に `owner_only: bool = False` を足す | 真なら公開の前に新しい inode を 0600 にし、置き換える前のファイルの権限を引き継がない |
@@ -899,8 +898,8 @@ plugins/ndf/src/ndf/
   - `--diff-merges=remerge` は、マージを git が自動でやり直した結果と、実際のマージコミットとの差分を出す。付けないと、マージコミットは SHA と親だけが出て、競合の解消で足したファイルと消したファイルを拾えない。親ごとの差分（`separate`）は、どの親との差分かが書式に出ず、片側の変更が伝わっただけのエントリと区別できないので使わない
   - `Git.isolated` の中で打つ。利用者とリポジトリの設定・属性・置換参照を読まない一時の git ディレクトリで、オブジェクトは alternates で読み、再マージが作るオブジェクトは一時ディレクトリに書く。再マージは外部のマージドライバーを起動し得て、結果が手元の設定で変わるためである。本文を読む `cat-file` も同じ環境で打つので、置換参照で本文が変わらず、取得先の設定が無い部分クローンの欠けたオブジェクトは取得せずに無いと分かる。格納先が読み取り専用でも読める
   - 終了コードが 0 でも標準エラーに `error:`・`fatal:` の行があれば `GitError`（再マージの失敗はマージの見出しを落とすことがある）
-  - 起動は 1 回である。git 2.36 より古いと `remerge` の指定が無いので、`--diff-merges` の指定を外して打ち直す。この場合だけ起動は最大 2 回になる。指定を受けないことはプロセスの中で覚え、2 回目からは 1 回で打つ。範囲にマージコミットがあれば `GitVersionError`（git の更新を案内する）
-  - 親が 3 つ以上のマージコミットには差分が出ず、省いた警告の行は読み飛ばして親は残す。消えたファイルの判定は `final_version` が行う
+  - 起動は 1 回である。git 2.36 以上を必須にする。古い git は `--diff-merges=remerge` を受けないので `GitError` になり、別の指定で打ち直さない（決定 13）
+  - 親が 3 つ以上のマージコミットには差分が出ず、省いた警告の行は読み飛ばして親は残す。消えたファイルの扱いは「親が 3 つ以上のマージ」の実験で決める
   - `--raw --no-abbrev` を付けて、消えた内容を変更前の blob の id で受け取る
 
 ### 異常系の処理
@@ -929,21 +928,21 @@ plugins/ndf/src/ndf/
 
 ## ドキュメント再構成（`domains/docrebuild/drive.py`）
 
-満たす決定: 決定 1、受け入れ条件 2
+満たす決定: 決定 1・決定 11、受け入れ条件 2
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `requirements_of` | `domains/docrebuild/drive.py` | 変更 | 今のまま | 作業場所の `issues/` のうち、`issue_docs.requirements_issues` が設計書の番号と重なる通常ファイルを組にする |
+| `requirements_of` | `domains/docrebuild/drive.py` | 変更 | 今のまま | 設計書の名前の番号ごとに、`issue_docs.requirements_path(番号)` の通常ファイルを組にする |
 
-変える前は `issues/issue-<番号>-requirements.md` だけを番号ごとに探したので、`issue-7-8-requirements.md` が組にならなかった。変えた後は番号の重なりで探し、定数 `REQUIREMENTS_FILE` を消す。
+組にするファイルの名前は今と変えない。`issues/` がシンボリックリンクなら組にせず、組にするファイルは通常ファイルであることを確かめる。作業場所の外を読み手役に渡さないためである。
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `requirements_of` | `issue-7-8-design.md` と `issue-7-8-requirements.md` が組になる | 番号の一部（`78`）は当たらない | リンクは組にしない |
+| `requirements_of` | `issue-7-8-design.md` と、番号 7 と 8 の要求仕様書が組になる | `issue-7-8-requirements.md` と番号の一部（`78`）は組にしない | リンクと、リンクの `issues/` の中は組にしない |
 
 ## worker の起動指示（`contracts/worker/`・`core/worker.py`）
 
@@ -965,12 +964,14 @@ plugins/ndf/src/ndf/
 
 | 保存先 | 変える中身 |
 | --- | --- |
-| `skills/requirements-design/SKILL.md`・`references/spec-template.md`・`references/document-roles.md` | 本文へ要求を書く手順と一致の確かめを消し、要求仕様書に `元の Issue:` の行を書く。不具合は「今の姿」に根本原因を書く。設計文書の「進行中の作業」の手順を置く |
+| `skills/requirements-design/SKILL.md`・`references/spec-template.md`・`references/document-roles.md` | 本文へ要求を書く手順と一致の確かめを消し、要求仕様書に `元の Issue:` の行を書く。不具合は「今の姿」に根本原因を書く。設計文書の「進行中の作業」の手順を置く。まとめ用の Issue の起票・本文の 1 行目・元の Issue との結び方（親子の関係を変えない。決定 14）・まとめる相手が減った場合・元の Issue の工程が先に始まっていた場合の扱いを置く（要求仕様書の「まとめ用の Issue の扱い」） |
+| `skills/backlog-refinement/SKILL.md` | 棚卸しで同じ要求仕様書で扱えると分かった場合の、まとめ用の Issue の起票と結び方（1 行目の一覧だけで結び、まとめ用の Issue を sub-issue の親にも子にもしない。`references/grouping.md` のクラスタの親はまとめ用の Issue に使わない。決定 14） |
+| `skills/issue-plan-strategy/references/parallel-plan.md` | まとめ用の Issue の番号を作業の単位にし、1 行目の一覧の番号を置き換える組み方と、始めた後にまとめた場合の扱い。「親の課題を新しく起票せず、GitHub の sub-issue にも写さない」のうち親を起票しない部分を、同じ要求仕様書で扱える場合はまとめ用の Issue を作る決まりに直す（要求が別の組は親を作らない。sub-issue に写さない部分は残す） |
 | `skills/design/SKILL.md`・`references/design-template.md`・`references/deliverables.md` | 手順 7 の「仕様のコピーが課題の本文と一致しているか」を消し、要求仕様書を読む |
 | `skills/development-workflow/SKILL.md`・`references/approval-request.md`・`references/agent-layers.md`・`references/glossary.md` | 出所の表を要求仕様書にし、「種類と影響」の行を足す。手で組むプランの例に `--run`・`--mode` を足す |
-| `skills/progress-tracking/SKILL.md` | 受け入れ条件のマーカーを付ける手順を消す。デプロイを飛ばした実行でなければ、先に `records` を打たずに `ndf records close-release` を打つ手順にする（`close-check`・`gh issue close`・照合し直し・`prune` を手順書の AI が組み立てない）。`not_applicable` のときは、その出力で今の手順へ進む |
+| `skills/progress-tracking/SKILL.md` | 受け入れ条件のマーカーを付ける手順を消す。まとめ用の Issue を閉じた後に、conductor が元の Issue を 1 件ずつ確かめて、リンクを添えて閉じる手順を足す。デプロイを飛ばした実行でなければ、先に `records` を打たずに `ndf records close-release` を打つ手順にする（`close-check`・`gh issue close`・照合し直し・`prune` を手順書の AI が組み立てない）。`not_applicable` のときは、その出力で今の手順へ進む |
 | `skills/quality-gates/SKILL.md`・`references/design-match.md`・`references/definition-of-done.md`・`skills/fix/SKILL.md`・`skills/pr-review/SKILL.md`・`skills/pr/SKILL.md` | 要求への指摘の直しと実装で変えた条件の直しを要求仕様書の差分にする。PR の本文を要求仕様書へのリンクと `Refs` にする |
 | `skills/release-verification/SKILL.md`・`skills/release/SKILL.md`・`references/release-steps.md` | `acceptance show --release` を 1 回打つ手順、マージの前の証跡を使う条件の確かめ（`git cat-file --batch-check` と `git --literal-pathspecs diff --quiet`）、`record-acceptance`、旧方式の Issue（設計文書の「マージ済みで残るのがリリース後テストだけの場合」）の手順 |
-| `skills/worktree/SKILL.md`・`skills/document-rebuild/SKILL.md`・`skills/implementation-plan/SKILL.md` | `move-requirements` を打つ手順、まとめた要求仕様書を組にすること、`stamp` を打つ手順と「単位の外」の行 |
+| `skills/worktree/SKILL.md`・`skills/document-rebuild/SKILL.md`・`skills/implementation-plan/SKILL.md` | `move-requirements` を打つ手順、`stamp` を打つ手順と「単位の外」の行 |
 | `docs/glossary/glossary.json`・`docs/glossary.md`・`docs/glossary/ndf-design.md`・`docs/glossary/ndf-workflow.md` | 設計文書の「用語」の表のとおり足す・意味を変える・外す（`ndf records glossary render` で作り直す） |
 | `docs/contracts/commands.md`・`docs/contracts/files.md`・`contracts/domains/ndf-files.json`・`contracts/domains/locations.json` | 新しいサブコマンドと、要求仕様書・退避先のファイル・`close-release` の状態ファイル。保存先 `ndf-closing`（メインディレクトリの `.ndf/closing`、追跡しない）を足し、状態ファイルは `close-release` が終えたときに消す |

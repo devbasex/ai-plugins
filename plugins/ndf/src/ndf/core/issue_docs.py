@@ -1,8 +1,8 @@
 """課題の文書の名前（#4337 の決定 2）。
 
-設計書と要求仕様書のパスの形・名前に含む課題の番号・実装計画のパスの書式・要求仕様書の「元の Issue」の行を
-1 か所で持つ。`ndf loop design-tests`・リファクタリングの既定（`progress.refactor_values`）・ドキュメント再構成
-（`domains.docrebuild`）・要求仕様書の解析（`core.requirements_decide`）がここを読む。
+設計書と要求仕様のコピーのパスの形・名前に含む課題の番号・実装計画と要求仕様のコピーのパスの書式・要求仕様書の
+「元の Issue」の行を 1 か所で持つ。`ndf loop design-tests`・リファクタリングの既定（`progress.refactor_values`）・
+ドキュメント再構成（`domains.docrebuild`）・要求仕様書の解析（`core.requirements_decide`）がここを読む。
 """
 
 from __future__ import annotations
@@ -17,8 +17,9 @@ DESIGN_FILE = re.compile(r"^issues/issue-(\d+(?:-\d+)*)-design[^/]*\.md$")
 PLAN_FILE = "issues/issue-{number}-plan.md"
 # 読む側の実装計画のパス。名前の番号の並びは設計書と同じ
 PLAN_PATH = re.compile(r"^issues/issue-(\d+(?:-\d+)*)-plan\.md$")
-# 要求仕様書のパス。1 本が複数の課題を持つときは番号を `-` でつなぐ（#4735）
-REQUIREMENTS_PATH = re.compile(r"^issues/issue-(\d+(?:-\d+)*)-requirements\.md$")
+# 要求仕様のコピー（課題の本文から作る。課題ごとに 1 本）のパスの書式と、読む側の形
+REQUIREMENTS_FILE = "issues/issue-{number}-requirements.md"
+REQUIREMENTS_PATH = re.compile(r"^issues/issue-(\d+)-requirements\.md$")
 
 
 def _name_numbers(pattern: re.Pattern[str], path: str) -> frozenset[int]:
@@ -37,21 +38,13 @@ def plan_issues(path: str) -> frozenset[int]:
 
 
 def requirements_issues(path: str) -> frozenset[int]:
-    """パスが要求仕様書の形（`issues/issue-<番号の並び>-requirements.md`）なら、名前の番号の集合を返す。違えば空集合。"""
+    """パスが要求仕様のコピーの形（`issues/issue-<番号>-requirements.md`）なら、課題の番号 1 つの集合を返す。違えば空集合。"""
     return _name_numbers(REQUIREMENTS_PATH, path)
 
 
 def requirements_path(numbers: Iterable[int]) -> str:
     """番号を昇順に `-` でつないだ要求仕様書のパス。"""
     return f"issues/issue-{'-'.join(str(n) for n in sorted(numbers))}-requirements.md"
-
-
-def representative_issue(path: str) -> int:
-    """要求仕様書の名前の番号のうち最も小さい番号（代表の Issue）。要求仕様書の形でなければ `ValueError`。"""
-    numbers = requirements_issues(path)
-    if not numbers:
-        raise ValueError(f"要求仕様書のパスでない: {path}")
-    return min(numbers)
 
 
 def origin_issues(text: str, repo: str) -> frozenset[int]:

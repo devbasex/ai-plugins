@@ -46,26 +46,20 @@ def test_plan_issues_reads_the_numbers_in_the_name(path: str, numbers: set[int])
 @pytest.mark.parametrize(
     ("path", "numbers"),
     [
-        ("issues/issue-7-8-requirements.md", {7, 8}),
-        ("issues/issue-78-requirements.md", {78}),
+        ("issues/issue-75-requirements.md", {75}),
+        ("issues/issue-7-8-requirements.md", set()),
         ("issues/issue-7-design.md", set()),
+        ("issues/issue-7-plan.md", set()),
         ("issues/sub/issue-7-requirements.md", set()),
-        ("issues/issue-7-requirements-detail.md", set()),
+        ("docs/issue-7-requirements.md", set()),
     ],
 )
-def test_requirements_issues_reads_the_numbers_in_the_name(path: str, numbers: set[int]) -> None:
+def test_requirements_issues_reads_the_single_number_in_the_name(path: str, numbers: set[int]) -> None:
     assert issue_docs.requirements_issues(path) == frozenset(numbers)
 
 
-def test_requirements_path_orders_the_numbers_and_names_the_representative() -> None:
-    path = issue_docs.requirements_path([10, 9])
-    assert path == "issues/issue-9-10-requirements.md"
-    assert issue_docs.representative_issue(path) == 9
-
-
-def test_representative_issue_rejects_a_path_without_numbers() -> None:
-    with pytest.raises(ValueError):
-        issue_docs.representative_issue("issues/issue-7-design.md")
+def test_requirements_path_matches_what_is_written() -> None:
+    assert issue_docs.requirements_issues(issue_docs.REQUIREMENTS_FILE.format(number=12)) == frozenset({12})
 
 
 def _origin(number: int, repo: str = "o/r") -> str:
