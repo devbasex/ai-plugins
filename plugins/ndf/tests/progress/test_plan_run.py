@@ -21,9 +21,11 @@ from plan_decls import doc as _doc
 POLICY = Policy(poll=30.0, attempts=2)
 
 
-def _snap(state="running", complete=False, wakeable=(), running=(), reported=(), answered=(), stalls=(), halts=(), judged=True):
+def _snap(
+    state="running", complete=False, wakeable=(), running=(), reported=(), answered=(), stalls=(), halts=(), judged=True, released=()
+):
     snap = run_decide.snapshot(state, complete, list(wakeable), list(running), list(reported), list(answered))
-    return run_decide.with_halts(run_decide.with_stalls(snap, stalls, judged=judged), halts)
+    return run_decide.with_released(run_decide.with_halts(run_decide.with_stalls(snap, stalls, judged=judged), halts), released)
 
 
 @pytest.fixture(autouse=True)
@@ -80,6 +82,47 @@ def test_a_row_with_an_answer_but_no_next_wakes_its_conductor_once_per_answer():
     # 次の回答が載れば、新しいキーで再起動する
     act, state, _ = _step(state, Done(Observe(), _snap(running=[("a", "r1", "s1")], answered=[("a", "r1", "s1", 9)])))
     assert act == Launch("a", "r1", resume="s1", seq=9)
+
+
+# --- 待ちが解けた行の起動し直し（#4050 の Task 9・受け入れ条件 4） ----------------------------------------
+
+RELEASED = [("b", "r1", "sb", 9)]
+HELD_RUNNING = [("b", "r1", "sb")]
+
+
+def test_a_row_whose_wait_cleared_is_relaunched_once_on_its_own_seat():
+    act, state, _ = _step(RunState(), Done(Observe(), _snap(running=HELD_RUNNING, released=RELEASED)))
+    # 回答の後の next と同じ続きの起動（行を始めた席のまま。上限の判定を通さない）
+    assert act == Launch("b", "r1", resume="sb", seq=9) and act.key == "next:sb:9" and act.continues
+    act, state, _ = _step(state, Done(act, {"ok": True, "detail": "起動した"}))
+    assert act == Sleep(30.0)
+    act, state, _ = _step(state, Done(Observe(), _snap(running=HELD_RUNNING, released=RELEASED)))
+    assert act == Sleep(30.0) and state.started == ("next:sb:9",)
+
+
+def test_a_row_still_waiting_is_not_relaunched():
+    act, _, _ = _step(RunState(), Done(Observe(), _snap(running=HELD_RUNNING)))
+    assert act == Sleep(30.0)
+
+
+def test_a_row_with_an_answer_and_a_cleared_wait_gets_one_continuation():
+    snap = _snap(running=HELD_RUNNING, answered=[("b", "r1", "sb", 7)], released=RELEASED)
+    act, state, _ = _step(RunState(), Done(Observe(), snap))
+    assert act == Launch("b", "r1", resume="sb", seq=7)
+    act, state, _ = _step(state, Done(act, {"ok": True, "detail": "起動した"}))
+    assert act == Sleep(30.0)
+
+
+def test_a_relaunch_that_keeps_failing_is_reported_once_and_not_retried():
+    act, state, _ = _step(RunState(), Done(Observe(), _snap(running=HELD_RUNNING, released=RELEASED)))
+    act, state, _ = _step(state, Done(act, {"ok": False, "detail": "tmux が無い"}))
+    assert act == Sleep(30.0)
+    act, state, _ = _step(state, Done(Observe(), _snap(running=HELD_RUNNING, released=RELEASED)))
+    act, state, _ = _step(state, Done(act, {"ok": False, "detail": "tmux が無い"}))
+    assert act == Report("b", "next:sb:9", "next:sb:9: tmux が無い") and state.failed == ("next:sb:9",)
+    act, state, _ = _step(state, Done(act, "request-1"))
+    act, state, _ = _step(state, Done(Observe(), _snap(running=HELD_RUNNING, released=RELEASED, reported=["next:sb:9"])))
+    assert act == Sleep(30.0)
 
 
 def test_a_stopped_plan_does_not_wake_a_row_for_its_answer():
@@ -414,6 +457,7 @@ def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement
         "relaunch": [],
         "stall_requests": [],
         "halts": [],
+        "released": [],
     }
     assert list(snap) == [
         "state",
@@ -428,6 +472,7 @@ def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement
         "relaunch",
         "stall_requests",
         "halts",
+        "released",
     ]
 
 
@@ -515,6 +560,25 @@ def test_snapshot_lists_a_running_row_whose_answer_has_no_next_and_drops_it_afte
         lane.record_resumed(conn, sid, "conductor")
     assert '"resumed"' in text and '"next"' in text and sid in text
     assert _snapshot(opened, pid)["answered"] == []
+
+
+def test_snapshot_lists_a_held_row_once_its_wait_clears_until_it_enters_the_phase(opened):
+    pid = _create(opened, _doc(_decl("a", [[1]]), _decl("b", [[2]], after=("a",))))
+    with store.transaction(opened) as conn:
+        sa_, sb = _start(conn, pid, "a", "r1"), _start(conn, pid, "b", "r1")
+        held = lane.hold_phases(conn, sb, [lane.HoldItem("実装", "implement", ("a",))]).record["seq"]
+    assert _snapshot(opened, pid)["released"] == []
+    with store.transaction(opened) as conn:
+        lane.end_row(conn, sa_, "completed", "workflow")
+    assert _snapshot(opened, pid)["released"] == [["b", "r1", sb, held]]
+    # 起動し直した conductor の row resumed では外れず、実装の開始で外れる
+    with store.transaction(opened) as conn:
+        lane.record_resumed(conn, sb, "conductor")
+    assert _snapshot(opened, pid)["released"] == [["b", "r1", sb, held]]
+    with store.transaction(opened) as conn:
+        draft = lane.model.EventDraft(lane.ROW_ENTERED, "conductor", "r1", payload={"phase": "implement", "stage": "実装", "review": False})
+        lane.checked_write(conn, pid, "b", [draft])
+    assert _snapshot(opened, pid)["released"] == []
 
 
 def test_snapshot_relaunches_a_stalled_wrapper_only_while_the_account_is_usable(opened):
