@@ -771,10 +771,7 @@ def test_4575_the_request_to_close_is_named_by_the_lane_in_the_plan_the_launch_k
     shut = replace(own, closed=("req:4",))
     got = machine.own_only_detail(_split(shut, {"w-b": {**_seat("w-b", "lane-b:r2"), "running": True}}, "w-a", 1), 1, 1)
     assert "w-b（計画のレーン b・起動のキー next:s2:1・閉じたリクエスト req:4）" in got
-    assert (
-        "`ndf --output-format=json lanes status p6 --request <ID>` を実行し、`metrics.closed_requests` の同じ ID の行の `detail` で読む）"
-        in got
-    )
+    assert "`ndf --output-format=json lanes status p6 --request <ID>` を実行し、`metrics.request.detail` で読む）" in got
 
 
 def test_4575_the_lanes_of_a_plan_give_the_open_request_of_the_used_up_launch_and_not_an_older_one():

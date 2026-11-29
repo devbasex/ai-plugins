@@ -4,8 +4,8 @@ ndf lanes init <plan.json>                       計画の検査を通し、計�
 ndf lanes start <plan.json>                      init と同じに作り（作ってあれば読み）、計画を始めて耐久ワークフローを切り離して起動する
 ndf lanes run <計画>                             計画を進める耐久ワークフローを前で流す（start が切り離して打つ）
 ndf lanes wait <計画> [--after <番号>]           計画の知らせ（リクエスト・終わり・止まり）を、渡した番号より後からすべて待って返す
-ndf lanes status <計画> [--request <リクエスト>]  計画とレーンのステートマシンから計画の状態を出す。--request に閉じた
-                                                 「起動に失敗した」のリクエストの ID を渡すと、その行にだけ失敗の原因 detail を載せる
+ndf lanes status <計画> [--request <リクエスト>]  計画とレーンのステートマシンから計画の状態を出す。--request に閉じたリクエストの
+                                                 ID を渡すと、計画の記録だけを読み、そのリクエストの 1 行（起動の失敗なら原因 detail）を返す
 ndf lanes lane add <計画> <lane.json> [--request <リクエスト>]
 ndf lanes set <計画> <レーン> [--touches <場所>...] [--after <先>...] --reason <理由> [--request <リクエスト>]
 ndf lanes move <計画> <元のレーン> <行> <先のレーン> --reason <理由>
@@ -55,6 +55,7 @@ from ndf.progress.plan import (
     ask_request,
     change_lane,
     close_request,
+    closed_request,
     create_plan,
     move_row,
     pause_plan,
@@ -102,13 +103,30 @@ def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[s
 
 def _cmd_status(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     """計画の状態。生死の材料（`ndf progress wait` など同じ DB を開くサブコマンド）は、ステートマシンを読んでトランザクションを
-    閉じてから読む（耐久ワークフローの `observe` と同じ順）。"""
+    閉じてから読む（耐久ワークフローの `observe` と同じ順）。`--request` を渡したときは `_cmd_closed_request` へ渡す。"""
+    if a.request:
+        return _cmd_closed_request(a, where)
     with store.open_store(where.url, where.root) as st:
         with store.transaction(st) as conn:
             pid = _pid(conn, where.repo, a.plan)
             view, rows = lane.read_view(conn, pid)
         warnings = list(st.warnings)
-    out = status_of(pid, view, rows, datetime.now(UTC), run.probes(where.repo, a.plan), a.request)
+    out = status_of(pid, view, rows, datetime.now(UTC), run.probes(where.repo, a.plan))
+    if warnings:
+        out.setdefault("warnings", []).extend(warnings)
+    return out
+
+
+def _cmd_closed_request(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
+    """閉じたリクエスト 1 件（`metrics.request`。起動の失敗なら原因 `detail` を含む）。計画のステートマシンだけを読み、レーンの
+    順番表と生死の材料（`ndf relay ls`・`ndf progress wait`）は読まない。原因を 1 件読むたびに子のプロセスを起動しないためである（#4575）。"""
+    with store.open_store(where.url, where.root) as st:
+        with store.transaction(st) as conn:
+            pid = plan_id(where.repo, a.plan)
+            view, _ = lane.read_plan(conn, pid)
+        warnings = list(st.warnings)
+    row = closed_request(view, a.request)
+    out = _ok(f"計画 {view.name} の閉じたリクエスト {a.request}", plan_id=pid, plan=view.name, request=row)
     if warnings:
         out.setdefault("warnings", []).extend(warnings)
     return out
@@ -334,7 +352,12 @@ def parser() -> argparse.ArgumentParser:
         sub.add_parser(name).add_argument("plan_file")
     stp = sub.add_parser("status")
     stp.add_argument("plan")
-    stp.add_argument("--request", default="")
+    stp.add_argument(
+        "--request",
+        default="",
+        help="閉じた起動失敗のリクエスト ID。指定すると計画の状態の代わりに、その ID のリクエストを metrics.request に返し、"
+        "起動の失敗なら原因 detail を含める",
+    )
     sub.add_parser("run").add_argument("plan")
     wt = sub.add_parser("wait")
     wt.add_argument("plan")

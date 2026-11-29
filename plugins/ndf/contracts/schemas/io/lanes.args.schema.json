@@ -531,7 +531,8 @@
         },
         "--request": {
           "type": "string",
-          "default": ""
+          "default": "",
+          "description": "閉じた起動失敗のリクエスト ID。指定すると計画の状態の代わりに、その ID のリクエストを metrics.request に返し、起動の失敗なら原因 detail を含める"
         }
       },
       "required": [
