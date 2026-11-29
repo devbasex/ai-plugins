@@ -704,7 +704,7 @@ def _ensure_trail(conn: Any, v: run.View, held: model.Event, a: Answer, post: Po
     同じ承認ゲートへの却下か変更要求の投稿前の記録より古い承認にも書かない（別のアカウントの証跡として承認が戻らない）。
     工程を閉じるだけの承認（`closes_only`）にも書かない。"""
     p = run.event_payload(held)
-    rows = [ev for ev in v.events if ev.draft.row_key == held.draft.row_key]
+    rows = v.stage_events(held.draft.row_key)
     if held.seq < approval_decide.approval_boundary(rows, str(p.get("step"))):
         return _no_trail
     # 同じ承認ゲートに後の回答があれば、前の回答の行を最新の行にしない
