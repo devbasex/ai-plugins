@@ -10,7 +10,7 @@
 
 | 点 | 決めたこと | 理由 |
 | --- | --- | --- |
-| 導入済みのバージョンの形の番号の読み方（決定 13） | `ndf lanes status` の結果の `metrics` に `formats`（`lane.current_formats()`）を足し、見守りプロセスが導入済みのバージョンの `ndf lanes status` を打って読む | 見守りプロセスは、導入済みのバージョンの形の番号を、移る前に知る必要がある（I8）。形の番号は Python の定数（`lane.current_formats`）で、今のコマンドには自分の形の番号を返すものが無い（`grep -rn "format_check" plugins/ndf/src/ndf/progress` は `lane/__init__.py` の `start_row` の 1 か所だけだった。2026-11-29）。`status` は書き込まずに読める既存のコマンドなので、新しいコマンドを増やさずに載せられる |
+| 導入済みのバージョンの形の番号の読み方（決定 13） | `ndf lanes status` の結果の `metrics` に `formats`（`lane.current_formats()`）を足し、見守りプロセスが導入済みのバージョンの `ndf lanes status` を打って読む | 形の番号は、チェックアウトの保存先・耐久の記録の呼び出しの順・ステートマシンの表の 3 つのバージョン番号である。計画はこの 3 つを記録していて、番号が違うバージョンの `lanes row start` は、その計画の作業の開始を断る。そのため見守りプロセスは、導入済みのバージョンへ耐久ワークフローを移す前に、そのバージョンの形の番号を知る必要がある（I8）。形の番号は Python の定数（`lane.current_formats`）で、今のコマンドには自分の形の番号を返すものが無い（`grep -rn "format_check" plugins/ndf/src/ndf/progress` は `lane/__init__.py` の `start_row` の 1 か所だけだった。2026-11-29）。`status` は書き込まずに読める既存のコマンドなので、新しいコマンドを増やさずに載せられる |
 | 認証の変数の一覧の保存先（決定 14） | 残す変数・数える秘密の変数・取り除く変数の一覧は、環境変数のコントラクト（`contracts/domains/env.json`）の列 `keeper` の 1 か所に持つ。`keep.py` はコントラクトから読む。`domains/relay/account_registry.py` の定数（`METERED_CHECKED`・`SECRET_ENV`・`AWS_KEY_ENV`）も、文字列リテラルの並びをやめて `env.json` から得る。`env.json` に行が無い AWS・Google Cloud・Foundry・接続先・ヘッダーの変数は、行を足す | 見守りプロセスは `progress` のモジュールで、`progress` は `domains` を import しない（`grep -rn "from ndf.domains" plugins/ndf/src/ndf/progress` は 0 件だった。2026-11-29）。そのため `account_registry` の定数は使えない。同じ一覧を定数とコントラクトの 2 か所に書くと、片方だけを直したときに食い違う。値はコントラクトの 1 か所に置き、コードはそこから得る。2 か所が一致することをテストで確かめる形にはしない |
 
 ## 地図
@@ -158,7 +158,7 @@ contracts/
 | `answer_request` | リクエストが無い・閉じている | キーの誤り・二重の操作 | `_check_request` | 止める（`model.Refused`） | `stopped`（`refused`） | 何も書かない |
 | `answer_request` | 違う回答が既にある（I2） | 打ち直しで別の `--result` を渡した | `Request.answer` と比べる | 止める | `stopped`（`refused`）。記録済みの回答を示す | 何も書かない。同じ回答なら「新しく書いたか」を偽で返し、`_cmd_answer` は成功で返す |
 | `answer_request` | `--by organizer` で `returned` でない・`release_ready` への `returned`（I11） | 取り違え | `answer_request` の最初 | 止める | `stopped`（`refused`） | 何も書かない |
-| `_cmd_answer` | 承認ゲートの引数が足りない | `routes` の値を渡していない | 手順 (1) の後、(2) の前 | 止める | `stopped`（`invalid`）。足りない引数の名前 | 何も書かない。値は今の HEAD や資料から埋めない |
+| `_cmd_answer` | 承認ゲートの引数が足りない | 承認ゲートの結果の `routes` が持つ値（`--gate`・`--head`・`--material-sha256` など。設計書の「承認ゲートの質問の引数」）を渡していない | 手順 (1) の後、(2) の前 | 止める | `stopped`（`invalid`）。足りない引数の名前 | 何も書かない。値は今の HEAD や資料から埋めない |
 | `_cmd_answer` | 承認ゲートの回答か証跡が断られた | HEAD が動いた・資料が変わった・GitHub の失敗 | `answering.answer`・`release-steps answer` の結果 | 呼び出し元へ返す | 元の `stopped` の理由をそのまま返す | `request_answered` を書かない。同じ引数の打ち直しで続きから進む（冪等のキーが同じ） |
 | `_cmd_answer` | (2)・(3) の後、(4) の前に落ちた | プロセスの中断 | 打ち直しの (2)・(3) が「記録済み」で返る | 再試行 | 打ち直しで成功 | 打ち直せる。(2) は同じ冪等のキー、(3) は同じ証跡で何も書かずに進む |
 | `record_decided` | そのスプリントを持つレーンの作業が無い | レーンの外・ID の誤り | `lane.sprint_row` が None | 止める | `stopped`（`refused`） | 何も書かない |
@@ -232,7 +232,7 @@ contracts/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `Deliver` | `progress/plan/run_decide.py` | 新設 | `@dataclass(frozen=True) Deliver(request: str, lane: str, row: str, close: bool = False)` | 回答を記録したリクエストを返送する手。`close` が真なら、受け取った記録を見て閉じる手 |
-| `Release` | 同上 | 新設 | `@dataclass(frozen=True) Release(lane: str, row: str, sprint_id: str)` | PR をマージしたレーンの作業の触る場所を外す手 |
+| `Release` | 同上 | 新設 | `@dataclass(frozen=True) Release(lane: str, row: str, sprint_id: str)` | PR をマージしたレーンの作業について、触る場所の設定を外す手。作業そのものは計画から外さない |
 | `Order` | 同上 | 新設 | `@dataclass(frozen=True) Order(request: str)` | 重なりの知らせ 1 件に既定の順序を付ける手 |
 | `Assemble` | 同上 | 新設 | `@dataclass(frozen=True) Assemble(batch: tuple[str, ...])` | まとめたリリースの組み立てを 1 つ進める手 |
 | `Settle` | 同上 | 新設 | `@dataclass(frozen=True) Settle(ready: str)` | 回答を記録した `release_ready` の、マージの起動・結果の記録・片付けを 1 つ進める手 |
@@ -454,7 +454,7 @@ contracts/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `default_order` | `progress/lane/rules.py` | 新設 | `(view: PlanView, lanes: Lanes, notice: Mapping[str, Any]) -> tuple[str, Optional[str], Optional[str]]` | 重なりの知らせの中身から、（結果の語, 後にするレーン, 足す `after`）を返す純粋な関数 |
-| `_concurrent_pairs` | 同上 | 変更 | `(edges, lanes: Lanes, a: str, b: str, released: frozenset[tuple[str, str]] = frozenset()) -> list[str]` | 外したレーンの作業（レーン, レーンの作業）を、同時に動き得る組から除く |
+| `_concurrent_pairs` | 同上 | 変更 | `(edges, lanes: Lanes, a: str, b: str, released: frozenset[tuple[str, str]] = frozenset()) -> list[str]` | 触る場所を外したレーンの作業（レーン, レーンの作業）を、同時に動き得る組から除く |
 | `_touch_errors` | 同上 | 変更 | 今と同じ | `view.released` を `_concurrent_pairs` へ渡す |
 
 ### 処理の手順
@@ -559,7 +559,7 @@ contracts/
 | `next_settle` | 回答が `approved` で、有効な `release_dispatched` が無い | `merge` |
 | `next_settle` | 起動の記録があり、リリース記録がそろわず、実行が残っているか一覧にまだ無い | `wait` |
 | `next_settle` | 起動の記録があり、実行がすべて終わったのに、リリース記録がそろわない | `stuck`（`release_stuck` を開く） |
-| `next_settle` | 回答が `rejected` か、版上げの PR がマージされてリリース記録がそろい、`release_recorded` の無いリクエストがある | `record` |
+| `next_settle` | 次の両方に当たる。(1) 回答が `rejected` である、または版上げの PR がマージされてリリース記録がそろっている。(2) `release_recorded` の無いリクエストがある | `record` |
 | `next_settle` | 全リクエストに `release_recorded` があり、`release_ready` が開いている | `close` |
 | `next_settle` | `rejected` で、`release_ready` を閉じた後 | `cleanup`（片付かなければ `leftover`） |
 
@@ -676,7 +676,7 @@ contracts/
 | `decide` | 子が `running`・導入済みのバージョンが自分と違う・`formats` が `same` | `migrate` |
 | `decide` | 子が `running`・導入済みのバージョンが自分と違う・`formats` が `different`・`told_format` が偽 | `tell_format`（`told_format` を真にし、`checked` に導入済みのバージョンを置く） |
 | `decide` | 子が `running`・`formats` が `different`（知らせ済み）か `missing` | `watch`。`checked` に導入済みのバージョンを置く |
-| `decide` | ほか（`formats` が None を含む） | `watch`。子が動いているので失敗の回数を 0 に戻すのは、起動から `seconds` を過ぎた後 |
+| `decide` | ほか（`formats` が None を含む） | `watch`。子が起動から `seconds` を過ぎても動き続けていれば、失敗の回数を 0 に戻す。それより前には戻さない |
 | `counted_secrets` | 提供元の選択が無い | `ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN` のうち、環境にあるもの |
 | `counted_secrets` | AWS を使う提供元 | `AWS_BEARER_TOKEN_BEDROCK`・AWS の鍵・`ANTHROPIC_AWS_API_KEY` のうち、環境にあるもの |
 | `counted_secrets` | Foundry | `ANTHROPIC_FOUNDRY_API_KEY`・`ANTHROPIC_FOUNDRY_AUTH_TOKEN` のうち、環境にあるもの |
@@ -882,7 +882,7 @@ contracts/
 | `Wrapper._on_answer` | `domains/relay/wrapper.py` | 新設 | `(self, step: switch_decide.Step, sec: Section) -> Optional[Ended]` | `_stop_for_answer` で子を止め、同じ会話を `step.prompt` で続ける。`answer.json` を消す |
 | `Wrapper._stop_for_answer` | `domains/relay/wrapper.py` | 新設 | `(self, sec: Section, tool_use_id: str) -> str` | 質問の hook と同じ排他を取り、開いている質問の ID が `tool_use_id` と同じことを確かめて、起動の記録と質問のファイルを外してから子を止める。返りは `stopped`・`held`（排他を取れない）・`mismatch`（質問が閉じたか替わった）・`alive`（子が終わらない） |
 | `Wrapper._on_ask_repost` | `domains/relay/wrapper.py` | 新設 | `(self, step: switch_decide.Step, sec: Section) -> Optional[Ended]` | 保存した質問を `ndf lanes question` で載せ直し、次の打ち直しの時刻を決める。載ったら `ask_held` を `done` にし、状態を待ちにする |
-| `Wrapper._loop` | `domains/relay/wrapper.py` | 変更 | 今と同じ | 質問の止まりを保持している間は、キーの子の停止（`_key_step`）を打たない。停止シグナルファイルがあれば終わる |
+| `Wrapper._loop` | `domains/relay/wrapper.py` | 変更 | 今と同じ | 質問の止まりを保持している間は、今ある `_key_step`（API キーで従量の接続をする子を止める処理）を打たない。停止シグナルファイルがあれば終わる |
 | `Wrapper._on_ask_stalled` | `domains/relay/wrapper.py` | 新設 | `(self, step: switch_decide.Step, sec: Section) -> Optional[Ended]` | 質問の中身と会話の ID を保存し、子を止め、状態を質問の止まりにして、保持を始める。終わり（`Ended`）は返さない |
 | `Wrapper._keep_question` | `domains/relay/wrapper.py` | 新設 | `(self, sec: Section, question: Mapping[str, Any]) -> Path` | 質問を記録の保存先（ラッパーの保存先の `stalled-question.json`）に残し、そのパスを返す |
 | `Wrapper._on_wait_like` | `domains/relay/wrapper.py` | 変更 | 今と同じ | 載せられなかった質問を「転送した」としない。失敗の回数を数え、次の打ち直しの時刻（`retry_seconds` から倍々で `retry_max_seconds` まで）を決める |
@@ -1021,7 +1021,7 @@ contracts/
 | `write_notice` | 新しい `id` は書かれる | 同じ中身の打ち直しは同じ `id` で、偽を返す | 同じ `id` を上書きしない |
 | `write_lane`・`read_lanes` | マージした時点では触る場所が空の並びになる | 自分のファイルは `read_lanes` に入らない | 読めないファイルを飛ばす |
 | `overlaps` | 重なったレーンとファイルを返す | 相手の触る場所が空なら重ならない | — |
-| `exchange_file` | `notices/<id>.json` と `lanes/<レーン>.json` が id を返す | — | 表に無いパスは None |
+| `exchange_file`（今ある関数。パスからコントラクトの行の id を引く。関数は変えず、コントラクトに足した 2 行で通る） | `notices/<id>.json` と `lanes/<レーン>.json` が id を返す | — | 表に無いパスは None |
 
 ## 事象と上限のコントラクト
 
@@ -1032,7 +1032,7 @@ contracts/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `Request` | `progress/lane/types.py` | 変更 | 項目 `answer: Optional[dict[str, Any]] = None`・`delivered: Optional[str] = None`・`level: Optional[str] = None`・`dispatched: Optional[dict[str, Any]] = None` を足す | 回答の記録・渡した記録の `via`・閉じたときの桁・マージの起動を持つ |
-| `PlanView` | `progress/lane/types.py` | 変更 | 項目 `released: frozenset[tuple[str, str]] = frozenset()`・`decided: tuple[dict[str, Any], ...] = ()`・`assemblies: tuple[dict[str, Any], ...] = ()` を足す | 外したレーンの作業と、レーンが自分で決めた質問の記録と、組み立ての開始の記録を持つ |
+| `PlanView` | `progress/lane/types.py` | 変更 | 項目 `released: frozenset[tuple[str, str]] = frozenset()`・`decided: tuple[dict[str, Any], ...] = ()`・`assemblies: tuple[dict[str, Any], ...] = ()` を足す | 触る場所を外したレーンの作業と、レーンが自分で決めた質問の記録と、組み立ての開始の記録を持つ |
 | `_fold_plan_event` | `progress/lane/fold.py` | 変更 | 今と同じ | 新設の 7 つの事象と、`lane_changed` の `rule`・`request_closed` の `level` を畳み込む |
 
 - `_fold_plan_event` の畳み込み

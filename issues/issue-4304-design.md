@@ -19,6 +19,8 @@
 | プラン | 工程の手順をステップの並びとして持つ 1 本の JSON（`ndf plan` が流す）。並列の計画とは別のものである |
 | worker | 1 つの作業（調査・修正・検証・集計）を行うサブエージェント |
 | 手 | 耐久ワークフローの判断の関数が返す、次に行う操作（`Observe`・`Launch` など） |
+| 形の番号 | チェックアウトの保存先・耐久の記録の呼び出しの順（`core/durable.py` の `FORMAT`）・ステートマシンの表の 3 つのバージョン番号（`lane.current_formats()`）。計画はこの 3 つを記録していて、番号が違うバージョンの `lanes row start` は、その計画の作業の開始を断る（`format_check`） |
+| 並列の進行の番号 | この設計で新しく持つ、並列の計画の耐久ワークフローだけの番号。耐久ワークフローの手の並びを変えるバージョンで上げる。形の番号には含めない |
 | 読み手役 | 文書を書いた会話を知らずに、想定した読み手の立場で文書を読む AI。利用者へ示す文が読み手に通じるかを確かめる。要求仕様の「不自然な語の検査」は、この確認の記録を調べる検査（#4285）を指す |
 
 ```mermaid
@@ -111,7 +113,8 @@ graph TD
 | 回答をレーンへ渡したことを記録する | 耐久ワークフロー | `answer_delivered`（新設） |
 | 返送を終えたリクエストを閉じる | 耐久ワークフロー | `request_closed`（今の事象） |
 | 結果を記録し終えた `release_ready` を閉じる | 耐久ワークフロー | `request_closed` |
-| 回答せずに閉じる（`delivery_failed`・`release_stuck`・`release_leftover`・組み直す `release_ready`・形の番号の違いを知らせる `run_down`、今の `ndf lanes release`） | オーガナイザー（`ndf lanes request close`・`release`） | `request_closed` |
+| 知らせのリクエスト（`delivery_failed`・`release_stuck`・`release_leftover`・形の番号の違いを知らせる `run_down`）と、組み直す `release_ready` を、回答せずに閉じる | オーガナイザー（`ndf lanes request close`） | `request_closed` |
+| 耐久ワークフローが組み立てないリポジトリで、まとめたリリースのリクエストを閉じる（今の手順のまま） | オーガナイザー（今の `ndf lanes release`） | `request_closed` |
 | 起動し直しをやめた知らせ（`run_down`）を閉じる | オーガナイザー（`ndf lanes start`） | `request_closed` |
 | 触る場所を外す | 耐久ワークフロー | `touches_released`（新設） |
 | 既定の規則で `after` を足す（`rule` を持つ） | 耐久ワークフロー | `lane_changed`（今の事象） |
@@ -209,7 +212,7 @@ graph TD
 | --- | --- | --- | --- | --- |
 | `request_answered`（新設） | オーガナイザー | リクエストのキー | `result`（回答の語）・`reason`・`by`（`human`。`result` が `returned` のときだけ `organizer`）・`row` と `sprint_id`（回答を載せたレーンの作業） | `row` と `sprint_id` が空は、レーンの作業を特定できなかった回答（画面へだけ返す） |
 | `answer_delivered`（新設） | 耐久ワークフロー | リクエストのキー | `via`（`screen` はラッパーが受け取った、`launch` は起動し直した） | — |
-| `release_recorded`（新設） | 耐久ワークフロー | リクエストのキー | `result`（`released` か `rejected`）・`version`・`release`（リリース記録の PR）・`batch`（まとめたリクエストのキー）。`ndf progress` がレーンの回答として読む | `rejected` では `version`・`release` が空 |
+| `release_recorded`（新設） | 耐久ワークフロー | リクエストのキー | `result`（`released` か `rejected`）・`version`・`release`（リリース記録の PR）・`batch`（まとめたリクエストのキー）。`released` では、`store`（バージョンの保存先の種類）と `delivery`（本番の届け先）も持つ。`ndf progress` がレーンの回答として読む | `rejected` では `version`・`release` が空 |
 | `release_assembly_started`（新設） | 耐久ワークフロー | 組み立てのキー（世代の番号） | `generation`（1 から数える）・`batch`（まとめるリクエストのキー）・`level`（上げる桁。指定が無ければ空） | `level` が空は、CD の workflow の既定 |
 | `release_dispatched`（新設） | 耐久ワークフロー | `release_ready` のリクエストのキー | `pr`（版上げの PR）・`head`（提示した HEAD）・`at`（起動した時刻） | — |
 | `touches_released`（新設） | 耐久ワークフロー | レーンの名前 | `row`（レーンの作業のキー）・`sprint_id` | — |
@@ -227,7 +230,7 @@ graph TD
 | 自分で決めた質問の記録 | — | C（記録を足す） | R |
 | まとめたリリース | C・U | — | U（結果を載せる） |
 
-耐久ワークフローの手を足すと、耐久の記録の呼び出しの順が変わる。`core/durable.py` の `FORMAT` は `ndf plan` を含むすべての耐久ワークフローが使い、計画も記録している（`lanes row start` が違いを断る）。そのため、この設計では `FORMAT` を上げない。代わりに、並列の進行の耐久ワークフローだけの番号を新しく持ち、その実行のアプリのバージョンと耐久ワークフローの ID に入れる。
+耐久ワークフローは、落ちた後に、耐久の記録を最後に終えたステップから続ける。耐久ワークフローの手を足すと、耐久の記録の呼び出しの順が変わるので、前のバージョンの実行の記録からは続けられない。これを見分ける番号には、`core/durable.py` の `FORMAT` がある。ただし `FORMAT` は、`ndf plan` を含むすべての耐久ワークフローが使う。計画も、形の番号の 1 つとしてこの値を記録していて、値が違うと `lanes row start` が作業の開始を断る。そのため、この設計では `FORMAT` を上げない。代わりに、並列の進行の耐久ワークフローだけの番号（並列の進行の番号）を新しく持つ。この番号は、耐久の記録の基盤が実行ごとに持つアプリのバージョン（`core/durable.py` の `app_version`）と、耐久ワークフローの ID に入れる。
 
 - 番号が違うバージョンは、前の実行を回復せず、新しい ID の耐久ワークフローを始める。進みは計画とレーンのステートマシンから読み直す。失うのは、起動を試した回数などワークフローの中だけの値である
 - `ndf plan` の実行と、計画が記録した形の番号は変わらない。この設計のバージョンへ入れ替えるときは、動いている計画を区切りで止め（`ndf lanes stop`）、入れ替えた後に `ndf lanes start` で続ける
@@ -238,7 +241,7 @@ graph TD
 
 | 名前 | 入力 | 出力 | 失敗の形 | 互換性 |
 | --- | --- | --- | --- | --- |
-| `ndf lanes answer <計画> <リクエスト> --result <回答の語> --reason <理由> --by human\|organizer`（承認ゲートの質問では、続けて下の「承認ゲートの質問の引数」） | 開いているリクエストのキーと回答。`--by` は省けない | 結果 JSON。承認ゲートの回答（今の `ndf answer` と同じ記録と証跡）・`request_answered`・`row_answered` を書いたこと。`release_ready` では今の `ndf release-steps answer --by user` と同じ証跡と `request_answered` | リクエストが無い・閉じている・違う回答が既にある（I2）・`--by` が無い・`returned` でない回答に `--by organizer`・`release_ready` への `returned`・承認ゲートの引数が足りないは、断って何も書かない。この設計では、レーンの環境（環境変数 `NDF_RELAY_PLAN` か `NDF_ORGANIZER_DIR` がある）から打った `answer` も、引数によらず断る（I11）。承認ゲートの回答か証跡が断られたら（HEAD が動いたなど）、その理由を返し、`request_answered` を書かない | `ndf answer`・`ndf lanes answered`・`ndf lanes request close` は残す。手順書は `answer` だけを案内する |
+| `ndf lanes answer <計画> <リクエスト> --result <回答の語> --reason <理由> --by human\|organizer`（承認ゲートの質問では、続けて下の「承認ゲートの質問の引数」） | 開いているリクエストのキーと回答。`--by` は省けない | 結果 JSON。承認ゲートの回答（今の `ndf answer` と同じ記録と証跡）・`request_answered`・`row_answered` を書いたこと。`release_ready` では今の `ndf release-steps answer --by user` と同じ証跡と `request_answered` | リクエストが無い・閉じている・違う回答が既にある（I2）・`--by` が無い・`returned` でない回答に `--by organizer`・`release_ready` への `returned`・承認ゲートの引数が足りないは、断って何も書かない。この設計では、レーンの環境（環境変数 `NDF_RELAY_PLAN` か `NDF_ORGANIZER_DIR` がある）から打った `answer` も、引数によらず断る（I11）。承認ゲートの回答か証跡が断られたら（HEAD が動いたなど）、その理由を返し、`request_answered` を書かない | `ndf answer`・`ndf lanes answered`・`ndf lanes request close` は残す。手順書の質問への回答の手順は、`answer` だけを案内する。耐久ワークフローが組み立てないリポジトリのまとめたリリースの手順は、今のとおり `ndf lanes release` と `ndf lanes answered` を案内する |
 | `ndf lanes decided <スプリントのステートマシンの ID> --questions <JSON のファイル> --choice <選んだ選択肢> --reason <理由>` | 自分で決めた質問と選んだ選択肢 | 結果 JSON。`lane_decided` を書いたこと。書いた後に `ndf relay denials-reset` で拒否の通算の回数を 0 に戻す | そのスプリントを持つレーンの作業が無ければ断る | 新設 |
 | `ndf lanes wait ... --keeper-down-known`（引数を足す） | 見守りプロセスが居ないことを通知済みとするフラグ | 今の結果 JSON。起動し直せない計画で見守りプロセスが居ないときは `warnings` に載せ、`next` にフラグを付ける | 今と同じ | フラグの無い今の使い方は変えない |
 | `ndf lanes status <計画>`（結果に項目を足す） | 今と同じ | 今の結果 JSON の `metrics` に、自分の形の番号 `formats`（`format_check` が比べる 3 つ）を足す。見守りプロセスが、導入済みのバージョンのこの値を読む（決定 13） | 今と同じ | 今の項目は変えない。項目の無い結果（この設計の前のバージョン）を読んだ見守りプロセスは、移らない |
@@ -331,7 +334,7 @@ sequenceDiagram
 
 この設計では、返送と、今ある起動し直しが重ならないように、次のように分ける。
 
-- 今の判断は、回答が載って（`row_answered`）受け取った記録（`row_resumed`）が無いレーンの作業を、そのまま起動し直す（`run.py` の `snapshot_of` の `answered`）。この設計では、回答か結果を記録した開いたリクエスト（`request_answered`・`release_recorded`）を持つレーンの作業を、この `answered` から外し、返送だけが扱う。`delivery_failed` が開いている間も外したままにする。手順書に残る `ndf lanes answered` だけで回答したレーンの作業は、今のとおり起動し直す
+- 今の判断は、回答が載って（`row_answered`）受け取った記録（`row_resumed`）が無いレーンの作業を、そのまま起動し直す（`run.py` の `snapshot_of` の `answered`）。この設計では、回答か結果を記録した開いたリクエスト（`request_answered`・`release_recorded`）を持つレーンの作業を、この `answered` から外し、返送だけが扱う。`delivery_failed` が開いている間も外したままにする。耐久ワークフローが組み立てないリポジトリのまとめたリリースの手順に残る `ndf lanes answered` だけで回答したレーンの作業は、今のとおり起動し直す
 - 耐久ワークフローは、ラッパーが受け取るか起動し直しができたら、`answer_delivered` を書く。そこから猶予の秒（上限 `parallel-run.deliver` に置く）の間は、打ち直しも起動し直しもしない。猶予を過ぎても `row_resumed` が無ければ、失敗の 1 回に数えて返送し直す
 - この設計では、画面へ渡すのは 1 つの回答につき 1 回だけにする。`answer_delivered` の `via` が `screen` のまま猶予を過ぎた回答は、起動し直しで返す。ラッパーが子を止められない、同じ会話を続けられない、といった失敗があっても、同じ経路を繰り返さずに起動し直しへ移るためである
 - レーンの質問のリクエストは、スプリントを持たない。この設計では、回答の記録の時点で、そのレーンの実行中の作業（スプリントの ID を持つ作業）を引いて回答を載せる。`row start` の前の質問のように実行中の作業が無ければ、開いている画面へだけ返し、渡せた時点で閉じる。渡せなければ起動し直しはできない（続ける対象が無い）ので、上限の後に `delivery_failed` で知らせる。`ndf lanes answer` の結果の `warnings` にも、画面へだけ返すことを載せる
@@ -453,7 +456,7 @@ stateDiagram-v2
 3. プランが終わると、耐久ワークフローが `release_ready` のリクエストを開く。途中で止まれば `release_stuck` を開く
 4. オーガナイザーは利用者へ問うて、`ndf lanes answer --by human` を打つ。このコマンドがリリースの承認の証跡を書く（今の `ndf release-steps answer --by user`）
 5. 承認なら、耐久ワークフローは `cd.workflow` を `step=merge`（`pr` は版上げの PR の番号）で起動し、起動を `release_dispatched` に記録して、マージと CD の結果を待つ。耐久ワークフローが自分で起動するのは、配布するテンプレートの workflow が承認のコメントでは起動しないためである。記録があれば起動し直さないので、観測のたびに workflow を打つことは無い。承認のコメントで先にマージされていた場合、この起動はマージ済みの PR の記録を補うだけで終わる。結果は、版上げの PR がマージされ、含めた PR のすべてがリリース記録を持つことで確かめる（`ndf release-steps records --landed`）。リリース記録は、CD の workflow がマージの後に書くものである。起動した実行がすべて終わっても記録がそろわなければ、`release_stuck` を開く。閉じると、起動の記録を無効にして、もう一度起動する。承認されなければ `rejected` とする。どちらの場合も、まとめた各リクエストへ `release_recorded` を書き、それぞれのレーンの作業へ回答を載せる。記録し終えたら `release_ready` を閉じる。この時点では各リクエストを閉じない。`rejected` では、その後に版上げの PR とブランチを片付ける。片付けに失敗しても、記録は残り、組み直さない
-6. `release_recorded` に載せる値は次のとおりに得る。`version` は `records --landed` の `version`、`release`（リリース記録の PR）は含めた PR のうち番号が最も小さいもの（`progress-tracking` の「スプリントを閉じる」と同じ選び方）、保存先の種類と届け先は、記録の時点の設定から今の `plan.released_where` で決める。読めない間は記録せずに待ち、`ndf lanes status` の `warnings` に載せる
+6. `release_recorded` に載せる値は次のとおりに得る。`version` は `records --landed` の `version`、`release`（リリース記録の PR）は含めた PR のうち番号が最も小さいもの（`progress-tracking` の「スプリントを閉じる」と同じ選び方）、バージョンの保存先の種類（`store`）と本番の届け先（`delivery`）は、記録の時点の設定から今の `plan.released_where` で決める。読めない間は記録せずに待ち、`ndf lanes status` の `warnings` に載せる
 7. 各リクエストは、返送してレーンが受け取った記録（`row_resumed`）ができてから閉じる（I1）。返送の失敗は、質問の回答と同じに `delivery_failed` で知らせる
 
 **版上げの PR とブランチの片付け。** `assemble` は、同じ名前のリリースブランチか開いたリリースの PR があると失敗する。そこで耐久ワークフローは、`rejected` を記録して `release_ready` を閉じた後と、組み直しの組み立ての前に、次の順で片付ける。
