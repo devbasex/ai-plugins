@@ -330,14 +330,14 @@ def representative(found: Sequence[Record], targets: tuple[str, ...] | None) -> 
     return next((r for r in reversed(found) if r.targets is None or r.targets == targets), None)
 
 
-def counted(releases: Sequence[Record], representative: Record, targets: tuple[str, ...]) -> list[Record]:
+def counted_records(releases: Sequence[Record], representative: Record, targets: tuple[str, ...]) -> list[Record]:
     """反映がそろったかを数える記録。代表と `version`・`release`・`unit`・`commit` が同じで `targets` が正の一覧の記録（古い順）。"""
     key = (representative.version, representative.release, representative.unit, representative.commit)
     return [r for r in releases if (r.version, r.release, r.unit, r.commit) == key and r.targets == targets]
 
 
 def missing_in(counted_records: Sequence[Record], targets: tuple[str, ...]) -> tuple[str, ...]:
-    """`counted` で選んだ記録の `environments` が覆わない届け先（`targets` の順）。"""
+    """`counted_records` で選んだ記録の `environments` が覆わない届け先（`targets` の順）。"""
     covered = {e for r in counted_records for e in r.environments}
     return tuple(t for t in targets if t not in covered)
 
@@ -348,8 +348,8 @@ def listed_names(names: Sequence[str] | None) -> str:
 
 
 def complete_of(releases: Sequence[Record], representative: Record, targets: tuple[str, ...]) -> tuple[bool, tuple[str, ...]]:
-    """`counted` の記録の `environments` が `targets` を覆うかと、まだ反映の記録が無い届け先（`targets` の順）。"""
-    missing = missing_in(counted(releases, representative, targets), targets)
+    """`counted_records` の記録の `environments` が `targets` を覆うかと、まだ反映の記録が無い届け先（`targets` の順）。"""
+    missing = missing_in(counted_records(releases, representative, targets), targets)
     return not missing, missing
 
 
