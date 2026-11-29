@@ -7,15 +7,16 @@
    スプリント（`--units`）を集めた先頭、`trunk` は本番ブランチの HEAD、`merge_base_branch` はベースブランチの HEAD
 3. 範囲の起点を決め（`trunk`・`release_branch` はバージョンの単位ごとの前のリリースの起点）、変わったファイルからバージョンを上げる
    単位と次のバージョンを決める。上げるものが無ければ何もせずに `not_applicable`
-4. 範囲の終点から書式の名前のリリースブランチを手元に作り（同名のブランチが手元に残っていれば、手順を流す前に止まる）、
-   保存先のアダプターでバージョンを書き、本番のバージョンなら CHANGELOG に見出しの書式でセクションを足し、設定の手順
-   （トークン消費の記録など）を流す。手順はリリースブランチの上で動くので、今のブランチ名を読める
+4. 範囲の終点を取り出した、今回の組み立て専用の一時の作業場所（git worktree）を作り、そこで書式の名前のリリースブランチを
+   作り（同名のブランチが手元に残っていれば、手順を流す前に止まる）、保存先のアダプターでバージョンを書き、本番のバージョン
+   なら CHANGELOG に見出しの書式でセクションを足し、設定の手順（トークン消費の記録など）を流す。手順はリリースブランチの
+   上で動くので、今のブランチ名を読める
 5. 1 つのコミットにし、そのコミットから資料を組めると確かめてからリモートへ送り、リリースの PR（本番は本番ブランチ宛て、
    開発版はベースブランチ宛て）を作り、承認資料を PR の本文に書く
 
-送る前に止まった実行は、作業場所を打つ前のブランチ（か打つ前のコミット）へ戻し、作ったリリースブランチと書いたファイルを
-消す。打つ前の作業場所に未コミットの変更があれば、戻すときに消さないよう組み立てに入らず止まる。手順を直せば、同じ作業場所で
-（CLI が作業場所から読む設定も打つ前のまま）打ち直せる。
+送る前に止まっても送った後でも、一時の作業場所を無視するファイルごと消し、今回作ったリリースブランチを消す。打った作業場所
+（`--root`）は取得と参照の解決にだけ使い、ブランチもファイルも変えないので、組み立ての間に利用者が作ったファイルは消えず、
+手順を直せば同じ作業場所で打ち直せる。
 
 バージョンアップの PR を作らないリリース方式（`production_pr`・版数を持たない `merge_base_branch`）では組み立てず `NoReleasePr`。
 ブランチの名前のバージョンは、バージョンを上げる単位のうち `--plugin` で渡したもの（省けば単位の順の先頭）のバージョンである。
@@ -26,6 +27,8 @@
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -436,39 +439,67 @@ def _build_units(repo_git: git_mod.Git, pins: units.Pins, branch: str) -> str:
         return units.build(repo_git, pins, branch)
 
 
-class _Start(NamedTuple):
-    """打つ前の作業場所の位置。`branch` は打つ前のブランチ（detached なら None）、`commit` はそのコミット。"""
-
-    branch: Optional[str]
-    commit: str
+# 版上げを組む一時の作業場所の名前の頭
+WORK_PREFIX = "ndf-release-assemble-"
 
 
-def _start_of(repo_git: git_mod.Git) -> _Start:
-    """打つ前の作業場所の位置。未コミットの変更があれば `AssembleError`（失敗から戻すときに利用者の変更を消さないため）。"""
-    dirty = repo_git.status_paths()
-    if dirty:
-        raise AssembleError(f"作業場所に未コミットの変更がある: {', '.join(dirty)}（コミットするか退避してから打つ）")
-    named = repo_git.attempt("symbolic-ref", "--quiet", "--short", "HEAD")
-    branch = named.stdout.strip() if named.returncode == 0 else ""
-    return _Start(branch or None, repo_git.rev_parse("HEAD"))
+@dataclass
+class _Work:
+    """版上げを組む一時の作業場所。`made` は今回作った手元のリリースブランチ（作っていなければ None）。"""
+
+    path: Path
+    git: git_mod.Git
+    made: Optional[str] = None
 
 
-def _restore(repo_git: git_mod.Git, start: _Start, made: Optional[str]) -> None:
-    """送る前に止まった実行の後片付け。作業場所を打つ前の位置へ戻し、書いたファイルと作ったブランチ `made` を消す。
+@contextmanager
+def _workspace(repo_git: git_mod.Git, commit: str) -> Iterator[_Work]:
+    """`commit` を detached HEAD で取り出した、今回の組み立て専用の作業場所（PR 4854 の r4-2・r4-5）。
 
-    打つ前の作業場所は未コミットの変更を持たない（`_start_of`）ので、戻した後に残る追跡していないファイルは組み立てが書いた
-    ものだけである（無視するファイルは消さない）。失敗しても元の例外を出すため、結果は読まない。"""
-    to = ("switch", "--quiet", "--force", start.branch) if start.branch else ("switch", "--quiet", "--force", "--detach", start.commit)
-    repo_git.attempt(*to)
-    repo_git.attempt("clean", "-d", "--force", "--quiet")
-    if made is not None:
-        repo_git.attempt("update-ref", "-d", f"refs/heads/{made}")
+    抜けるときは成功でも失敗でも、作業場所を無視するファイルごと消し、今回作ったリリースブランチを消す（送った後は手元に
+    要らない）。利用者の作業場所は読みも書きもしないので、組み立ての間に利用者が作ったファイルは消えず、版上げの手順が
+    書いたキャッシュや生成物は次の実行に残らない。片付けの失敗では元の例外を隠さないよう、結果は読まない。"""
+    parent = Path(tempfile.mkdtemp(prefix=WORK_PREFIX))
+    path = parent / "work"
+    work = _Work(path, git_mod.Git(path))
+    try:
+        added = repo_git.attempt("worktree", "add", "--quiet", "--detach", "--", str(path), commit)
+        if added.returncode != 0:
+            raise AssembleError(f"組み立ての一時の作業場所を作れない: {added.stderr.strip()}")
+        yield work
+    finally:
+        removed = repo_git.attempt("worktree", "remove", "--force", "--", str(path))
+        shutil.rmtree(parent, ignore_errors=True)
+        if removed.returncode != 0:
+            repo_git.attempt("worktree", "prune")
+        if work.made is not None:
+            repo_git.attempt("update-ref", "-d", f"refs/heads/{work.made}")
+
+
+def _create_branch(work: _Work, branch: str) -> None:
+    """作業場所でリリースブランチ `branch` を作って切り替え、作れたら `work.made` に記す。作れなければ `AssembleError`。
+
+    `post-checkout` の hook は切り替えが済んだ後に動き、その終了コードが `switch` の終了コードになる。そこで失敗のときは
+    HEAD がそのブランチを指すかを確かめ、指していれば今回作ったものとして片付けへ回す（PR 4854 の r4-4）。同名のブランチが
+    既にあれば `switch` は切り替えずに失敗し、作業場所は detached HEAD のままなので、既存のブランチは消さない。"""
+    created = work.git.attempt("switch", "--quiet", "--create", branch)
+    if created.returncode == 0:
+        work.made = branch
+        return
+    named = work.git.attempt("symbolic-ref", "--quiet", "--short", "HEAD")
+    if named.returncode == 0 and named.stdout.strip() == branch:
+        work.made = branch
+    raise AssembleError(
+        f"手元に {branch} を作れない（同名のブランチが残っていれば消し、post-checkout の hook が落ちたなら直してから打ち直す）: "
+        f"{created.stderr.strip()}"
+    )
 
 
 def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy, *, today: Callable[[], date] = date.today) -> Built:
     """リリースブランチを組み立てて PR を作る。材料は範囲の終点を取り出してから読む。`today` は CHANGELOG の見出しの日付。
 
-    送る前に止まれば、作業場所を打つ前の位置へ戻して止まる（`_restore`）。"""
+    組み立ては範囲の終点から作る一時の作業場所で行い、送る前に止まっても送った後でも、その作業場所と作ったブランチを消す
+    （`_workspace`）。`root` の作業場所は取得と参照の解決にだけ使い、ブランチもファイルも変えない。"""
     setting = _setting(strategy)
     if setting.kind == SpanKind.PR or not setting.versioned:
         raise NoReleasePr(
@@ -476,37 +507,34 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy, *, tod
         )
     _require_channel(strategy, target.channel)
     repo_git = git_mod.Git(root)
-    start = _start_of(repo_git)
-    made: list[str] = []
-    try:
-        branch, version, title, facts = _build(root, hub, target, setting, repo_git, today, made)
-    except BaseException:
-        _restore(repo_git, start, made[0] if made else None)
-        raise
+    pins: Optional[units.Pins] = None
+    if setting.kind == SpanKind.UNITS:
+        with _units_errors():
+            pins = units.pin(repo_git, target.remote, target.production, target.required_units())
+        span: tuple[Optional[str], str, Optional[str]] = (None, pins.production, None)
+    else:
+        span = _span(repo_git, target, setting.kind, hub)
+    with _workspace(repo_git, span[1]) as work:
+        if pins is not None:
+            span = (None, _build_units(work.git, pins, _provisional(setting.formats)), None)
+        branch, version, title, facts = _build(hub, target, setting, work, today, span, pins)
     number, url = _open_pr(hub, branch, target.pr_base, title, materials_decide.render(facts))
     return Built(branch, version, number, url, facts)
 
 
 def _build(
-    root: Path,
     hub: GitHub,
     target: Target,
     setting: _Setting,
-    repo_git: git_mod.Git,
+    work: _Work,
     today: Callable[[], date],
-    made: list[str],
+    span: tuple[Optional[str], str, Optional[str]],
+    pins: Optional[units.Pins],
 ) -> tuple[str, str, str, materials_decide.Facts]:
-    """リリースブランチを組み、検査を通ったコミットを送る。作った手元のブランチの名前は `made` へ足す（呼び手が片付ける）。
+    """一時の作業場所 `work`（HEAD が範囲の終点 `span`）でリリースブランチを組み、検査を通ったコミットを送る。
     返すのはブランチ名・次のバージョン・PR の題・資料の材料。"""
-    pins = None
-    if setting.kind == SpanKind.UNITS:
-        with _units_errors():
-            pins = units.pin(repo_git, target.remote, target.production, target.required_units())
-        shown, until, fork = None, _build_units(repo_git, pins, _provisional(setting.formats)), None
-    else:
-        shown, until, fork = _span(repo_git, target, setting.kind, hub)
-        repo_git.run("switch", "--quiet", "--detach", until)
-    read = _facts(root, hub, target, setting, until, fork, shown)
+    shown, until, fork = span
+    read = _facts(work.path, hub, target, setting, until, fork, shown)
     facts = read.facts
     if target.is_production:
         opened = open_releases(hub, target, setting.formats)
@@ -515,28 +543,25 @@ def _build(
             raise ReleaseOpen(f"{target.production} 宛てのリリースの PR {listed} が開いている（閉じた後に打ち直す）")
     branch_unit = _select_branch_unit(facts.planned, target.plugin)
     branch = setting.formats.branch_of(branch_unit.next)
-    if repo_git.attempt("ls-remote", "--exit-code", "--heads", "--", target.remote, branch).returncode == 0:
+    if work.git.attempt("ls-remote", "--exit-code", "--heads", "--", target.remote, branch).returncode == 0:
         raise AssembleError(f"{target.remote} に {branch} が既にある（前の組み立ての PR を先に片付ける）")
     if pins is not None:  # 計画と同じ SHA から、名前だけ本物のリリースブランチで組み直す
-        facts = facts._replace(head=_build_units(repo_git, pins, branch))
+        facts = facts._replace(head=_build_units(work.git, pins, branch))
     # 手順と commit の hook が今のブランチ名を読めるよう、リリースブランチは手順を流す前に作る。手元に同名のブランチが残って
-    # いれば、ここで止まり、手順を流さない（PR 4854 の r3-1・r3-4）。検査に落ちたときは呼び手がこのブランチを消す（r3-2・r3-3）
-    created = repo_git.attempt("switch", "--quiet", "--create", branch)
-    if created.returncode != 0:
-        raise AssembleError(f"手元に {branch} を作れない（前の組み立ての残りなら消してから打ち直す）: {created.stderr.strip()}")
-    made.append(branch)
-    allowed = _write(root, decl_mod.load(root), read, setting.formats, today)
+    # いれば、ここで止まり、手順を流さない（PR 4854 の r3-1・r3-4）
+    _create_branch(work, branch)
+    allowed = _write(work.path, decl_mod.load(work.path), read, setting.formats, today)
     title = included_decide.RELEASE_TITLE.format(unit=branch_unit.plugin, version=branch_unit.next)
     message = f"{title}\n\n{record_decide.included_trailer(p.number for p in facts.pulls)}\n{_unit_trailers(read)}"
-    head = _commit(repo_git, message, allowed)
+    head = _commit(work.git, message, allowed)
     # 指示書と設定の変化には、組み立てのコミット（手順の writes を含む）で変えたものも足す（承認するコミットの最終差分に合わせる）。
     # 改名を移動先だけにまとめると、設定のファイルを別名へ移したことを見逃すので、移動元も数える（PR 4854 の r2-1）
-    committed = repo_git.changed_files(facts.head, head, "--no-renames")
+    committed = work.git.changed_files(facts.head, head, "--no-renames")
     written = changes_decide.instruction_changes(committed)
     # 届き方と届け先は、手順の writes が設定を変えたときだけ、そのコミットの設定から組み直して検査する（r3-1）。変えなければ
     # `_facts` が同じ中身の設定から組んだものを使い、読み直さない（r4 の r1-7）。検査は送る前に済ませる（r4 の r1-3）
     if _touches_setting(committed):
-        approval, deliveries = _reach(_head_section(repo_git, head), target)
+        approval, deliveries = _reach(_head_section(work.git, head), target)
         facts = facts._replace(approval=approval, deliveries=deliveries)
-    repo_git.run("push", "--quiet", "--", target.remote, f"HEAD:refs/heads/{branch}")
+    work.git.run("push", "--quiet", "--", target.remote, f"HEAD:refs/heads/{branch}")
     return branch, branch_unit.next, title, facts._replace(head=head, instructions=tuple(sorted({*facts.instructions, *written})))

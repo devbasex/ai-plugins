@@ -91,14 +91,17 @@ def test_assemble_builds_branch_and_pull_with_materials(tmp_path: Path) -> None:
     assert (create["head"], create["base"]) == ("release/v1.2.4", "main")
     body = next(p for m, path, p in hub.requests if m == "PATCH")["body"]
     assert "- #5 直した（CI 2/2（スキップ 1））" in body and f"`{built.facts.head}`" in body
-    assert built.facts.head == git_sandbox.sh(work, "rev-parse", "HEAD").strip()
+    assert built.facts.head == git_sandbox.sh(work, "rev-parse", "origin/release/v1.2.4").strip()
 
 
 def test_issue_3615_materials_show_instructions_written_by_the_release_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """手順の writes で組み立てのコミットが変えた指示書も、承認資料の「指示書と設定の変化」に載る（最終差分に合わせる）。"""
     work = _origin_with_change(tmp_path, test_only=False)
-    step = decl_mod.Step("agents", "production", ("sh", "-c", "echo x >> AGENTS.md"), ("AGENTS.md",))
+    step = decl_mod.Step("agents", "production", ("unused",), ("AGENTS.md",))
     monkeypatch.setattr(assemble.decl_mod, "load", lambda _root: decl_mod.NdfSettings(steps=(step,)))
+    monkeypatch.setattr(
+        assemble.decl_mod, "run_step", lambda root, _step, _version: (root / "AGENTS.md").write_text("x\n", encoding="utf-8")
+    )
     built = assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
     assert built.facts.instructions == ("AGENTS.md",)
 
@@ -106,8 +109,11 @@ def test_issue_3615_materials_show_instructions_written_by_the_release_commit(tm
 def test_assemble_refuses_files_outside_the_declared_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """保存先のパス・CHANGELOG・手順の writes の外が変わっていれば、コミットも送信も PR もせずに止まる。"""
     work = _origin_with_change(tmp_path, test_only=False)
-    step = decl_mod.Step("stray", "production", ("sh", "-c", "echo 申告していない > stray.txt"), ())
+    step = decl_mod.Step("stray", "production", ("unused",), ())
     monkeypatch.setattr(assemble.decl_mod, "load", lambda _root: decl_mod.NdfSettings(steps=(step,)))
+    monkeypatch.setattr(
+        assemble.decl_mod, "run_step", lambda root, _step, _version: (root / "stray.txt").write_text("申告していない\n", encoding="utf-8")
+    )
     hub = _hub()
     with pytest.raises(assemble.AssembleError, match="stray.txt"):
         assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
@@ -219,13 +225,22 @@ def test_pr_4854_collect_ignores_uncommitted_setting(tmp_path: Path) -> None:
 
 
 def test_pr_4854_broken_setting_from_a_step_leaves_nothing_and_reruns_in_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """PR 4854 の r1-3・r2-3・r2-4・r3-2・r3-3: 手順が書いた設定が検査に落ちれば、送らず PR も作らず、手元のリリースブランチも
-    書いたファイルも残さずに打つ前のブランチへ戻る。CLI が作業場所から読む設定も打つ前のままで、手順を直せば同じ場所で打ち直せる。"""
+    """PR 4854 の r1-3・r2-3・r2-4・r3-2・r3-3・r4-2・r4-5: 手順が書いた設定が検査に落ちれば、送らず PR も作らず、手元の
+    リリースブランチも一時の作業場所（手順が書いた無視するファイルを含む）も残さない。打った作業場所はブランチもファイルも
+    変わらず、組み立ての間に利用者が作った未追跡のファイルも消えない。手順を直せば同じ場所で打ち直せる。"""
     work = _origin_with_change(tmp_path, test_only=False)
     before = git_sandbox.sh(work, "rev-parse", "HEAD").strip()
+    (work / ".git" / "info" / "exclude").write_text("cache/\n", encoding="utf-8")
     step = decl_mod.Step("deliveries", "production", ("unused",), (".ndf/project.json",))
     monkeypatch.setattr(assemble.decl_mod, "load", lambda _root: decl_mod.NdfSettings(steps=(step,)))
-    monkeypatch.setattr(assemble.decl_mod, "run_step", lambda root, _step, _version: write_json(root / ".ndf" / "project.json", None))
+
+    def broken(root: Path, _step: decl_mod.Step, _version: str) -> None:
+        (work / "memo.txt").write_text("利用者のメモ\n", encoding="utf-8")  # 組み立ての間に利用者が作ったファイル
+        (root / "cache").mkdir()
+        (root / "cache" / "built").write_text("生成物\n", encoding="utf-8")
+        write_json(root / ".ndf" / "project.json", None)
+
+    monkeypatch.setattr(assemble.decl_mod, "run_step", broken)
     hub = _hub()
     with pytest.raises(assemble.branch_strategy.StrategyError):
         assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
@@ -234,7 +249,8 @@ def test_pr_4854_broken_setting_from_a_step_leaves_nothing_and_reruns_in_place(t
     assert git_sandbox.sh(work, "branch", "--list", "release/v1.2.4").strip() == ""
     assert git_sandbox.sh(work, "branch", "--show-current").strip() == "develop"
     assert git_sandbox.sh(work, "rev-parse", "HEAD").strip() == before
-    assert git_sandbox.sh(work, "status", "--porcelain", "--untracked-files=all").strip() == ""
+    assert git_sandbox.sh(work, "status", "--porcelain", "--untracked-files=all").strip() == "?? memo.txt"
+    assert git_sandbox.sh(work, "worktree", "list", "--porcelain").count("worktree ") == 1
     fixed = _new_delivery()
     monkeypatch.setattr(
         assemble.decl_mod,
@@ -250,8 +266,13 @@ def test_pr_4854_broken_setting_from_a_step_leaves_nothing_and_reruns_in_place(t
 def test_pr_4854_steps_run_on_the_release_branch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """PR 4854 の r3-1: 版上げの手順はリリースブランチの上で動き、今のブランチ名を読める。"""
     work = _origin_with_change(tmp_path, test_only=False)
-    step = decl_mod.Step("branch", "production", ("sh", "-c", "git branch --show-current > AGENTS.md"), ("AGENTS.md",))
+    step = decl_mod.Step("branch", "production", ("unused",), ("AGENTS.md",))
     monkeypatch.setattr(assemble.decl_mod, "load", lambda _root: decl_mod.NdfSettings(steps=(step,)))
+    monkeypatch.setattr(
+        assemble.decl_mod,
+        "run_step",
+        lambda root, _step, _version: (root / "AGENTS.md").write_text(git_sandbox.sh(root, "branch", "--show-current"), encoding="utf-8"),
+    )
     assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
     assert git_sandbox.sh(work, "show", "origin/release/v1.2.4:AGENTS.md").strip() == "release/v1.2.4"
 
@@ -269,6 +290,26 @@ def test_pr_4854_local_leftover_branch_stops_before_steps(tmp_path: Path, monkey
         assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
     assert ran == []
     assert git_sandbox.sh(work, "rev-parse", "release/v1.2.4").strip() == left
+
+
+def test_pr_4854_branch_made_before_a_failed_hook_is_removed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 4854 の r4-4: 切り替えの後に post-checkout の hook が落ちて `switch` が失敗しても、今回作ったリリースブランチを消し、
+    hook を直せば打ち直せる。hook は子のプロセスを起動せず、`switch` の終了コードだけを差し替えて模す。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    held = git_mod.Git.attempt
+
+    def hook_fails(self: git_mod.Git, *args: str) -> git_mod.Completed:
+        done = held(self, *args)
+        if args[:3] == ("switch", "--quiet", "--create"):
+            return done._replace(returncode=1, stderr="post-checkout が落ちた")
+        return done
+
+    monkeypatch.setattr(git_mod.Git, "attempt", hook_fails)
+    with pytest.raises(assemble.AssembleError, match="post-checkout が落ちた"):
+        assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY)
+    assert git_sandbox.sh(work, "branch", "--list", "release/v1.2.4").strip() == ""
+    monkeypatch.setattr(git_mod.Git, "attempt", held)
+    assert assemble.assemble(work, _hub(), _target("production", "patch"), STRATEGY).branch == "release/v1.2.4"
 
 
 def test_pr_4854_renamed_setting_stops_before_push(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
