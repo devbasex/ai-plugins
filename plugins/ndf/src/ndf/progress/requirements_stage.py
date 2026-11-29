@@ -241,13 +241,27 @@ class MoveTarget:
         return dict(zip(self.paths, Git(self.main_dir).blobs(*(f"HEAD:{p}" for p in self.paths))))
 
     @functools.cached_property
-    def dirty(self) -> frozenset[str]:
-        """移送先で HEAD と違うパス（`Git.changed_among`。チェックアウトの規則を通すので、変えていない旧版は含まない）。
+    def _status(self) -> tuple[frozenset[str], frozenset[str]]:
+        """移送先で HEAD と違うパスと、git で照らさなかったパスの組。
 
         git は渡したパスのファイルを呼んだ利用者の権限で読むので、渡す前に全パスを `_git_may_read` で確かめ、通ったパスだけを
-        1 回の `status` で照らす。通らないパスは `_write_worktree` が同じ検査で書かずに止めるので、ここでは照らさずに外す。"""
+        1 回の `status` で照らす。通らなかったパスは照らさずに `unchecked` へ入れる。"""
         safe = _git_may_read(self.worktree, self.paths)
-        return frozenset(Git(self.worktree).changed_among(*safe)) if safe else frozenset()
+        changed = frozenset(Git(self.worktree).changed_among(*safe)) if safe else frozenset()
+        return changed, frozenset(self.paths) - frozenset(safe)
+
+    @property
+    def dirty(self) -> frozenset[str]:
+        """移送先で HEAD と違うパス（`Git.changed_among`。チェックアウトの規則を通すので、変えていない旧版は含まない）。"""
+        return self._status[0]
+
+    @property
+    def unchecked(self) -> frozenset[str]:
+        """照合の時点で検査を通らず、git で HEAD と照らさなかったパス。
+
+        後から検査を通るようになっても、未コミットの別の内容があるかは分からないので、`_write_worktree` は記録と違う内容があれば
+        上書きせずに止まる（照らし直すために git を打ち直さない）。"""
+        return self._status[1]
 
 
 def move_target(main_dir: Path, to: Path, paths: Sequence[str]) -> MoveTarget:
@@ -378,8 +392,8 @@ def _worktree_dir(worktree: Path, path: str, *, create: bool) -> Iterator[Option
 def _git_may_read(worktree: Path, paths: Sequence[str]) -> tuple[str, ...]:
     """`paths` のうち、移送先の親と既存のファイルが順 4 と同じ検査を通るもの（git に読ませてよいもの）。
 
-    親ごとに 1 回、`_worktree_dir` で開いて `check_unshared` で確かめ、既存のファイルは `read_bytes(trusted=True)` で種類と持ち主を
-    開く前に確かめる。親が無いパスは読むファイルが無いので通す。どちらかが外れたパスは返さない。"""
+    親ごとに 1 回、`_worktree_dir` で開いて `check_unshared` で確かめ、既存のファイルは `check_readable(trusted=True)` で
+    `read_bytes(trusted=True)` と同じ検査を本文を読まずに行う。親が無いパスは読むファイルが無いので通す。どちらかが外れたパスは返さない。"""
     by_parent: dict[PurePosixPath, list[str]] = {}
     for path in paths:
         by_parent.setdefault(PurePosixPath(path).parent, []).append(path)
@@ -393,11 +407,11 @@ def _git_may_read(worktree: Path, paths: Sequence[str]) -> tuple[str, ...]:
                 worker_paths.check_unshared(wd)
                 for path in group:
                     try:
-                        worker_paths.read_bytes(wd, PurePosixPath(path).name, trusted=True)
-                    except _FAILURES:  # noqa: NDF401 ファイル: 検査を通らないファイルは git に読ませない（順 4 が書かずに止める）
+                        worker_paths.check_readable(wd, PurePosixPath(path).name, trusted=True)
+                    except _FAILURES:  # noqa: NDF401 ファイル: 検査を通らないファイルは git に読ませない（順 4 が照らしていないパスとして扱う）
                         continue
                     safe.append(path)
-        except _FAILURES:  # noqa: NDF401 ファイル: 差し替えられる親の下のパスは git に読ませない（順 4 が書かずに止める）
+        except _FAILURES:  # noqa: NDF401 ファイル: 差し替えられる親の下のパスは git に読ませない（順 4 が照らしていないパスとして扱う）
             continue
     return tuple(safe)
 
@@ -559,13 +573,18 @@ def _write_worktree(place: _Place, data: bytes) -> None:
     親は worktree の根の記述子からリンクをたどらずに開く。開いたら、既存のファイルを読む前に 1 回、親から根までをほかの利用者が
     差し替えられないことを確かめ（`check_unshared`。外れれば書かずに戻して止まる）、書き込みにも同じ記述子を使う。
     既存のファイルは種類とオーナーを開く前に確かめる。
+    記録と違う既存のファイルは、git で HEAD と違うと分かったときと、照合の時点で検査を通らず git で照らしていないとき
+    （`MoveTarget.unchecked`。後から権限が直っても未コミットの編集かどうか分からない）に、上書きせずに戻して止まる。
     新しい本文は所有者だけが読める権限で書き、置き換える旧版のアクセス権を引き継がない（移送元より読める人を広げない）。"""
     with _worktree_dir(place.target.worktree, place.path, create=True) as wd:
         assert wd is not None
         worker_paths.check_unshared(wd)
         current = _read_held(wd, place.name)
-        if current is not None and current != data and place.path in place.target.dirty:
-            _return_stash(place, f"作業場所 {place.target.worktree} の同じパスに未コミットの別の内容がある")
+        if current is not None and current != data:
+            if place.path in place.target.unchecked:
+                _return_stash(place, f"作業場所 {place.target.worktree} の同じパスの別の内容を、git でコミット済みか照らせなかった")
+            if place.path in place.target.dirty:
+                _return_stash(place, f"作業場所 {place.target.worktree} の同じパスに未コミットの別の内容がある")
         if current != data:
             worker_paths.write_file(wd, place.name, data.decode("utf-8"), owner_only=True)
     _record_move(place, MoveStep.WRITTEN)

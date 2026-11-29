@@ -934,6 +934,36 @@ def test_a_shared_parent_in_the_worktree_is_refused_before_reading_or_writing(tm
     assert not (wt / MOVED).exists()
 
 
+def test_a_path_that_failed_the_check_before_git_is_listed_as_unchecked(tmp_path):
+    wt = tmp_path / "wt"
+    _write(wt, "手で書いた\n".encode())
+    (wt / MOVED).chmod(0o666)  # ほかの利用者が書き込めるので git に読ませない
+    target = requirements_stage.MoveTarget(tmp_path, tmp_path, wt, f"{wt}#x", (MOVED,))
+    assert target.unchecked == {MOVED} and target.dirty == frozenset()
+
+
+def test_other_content_at_a_path_not_compared_by_git_is_not_overwritten_after_the_check_passes(tmp_path, monkeypatch):
+    main_dir, stash_dir, wt = tmp_path / "main", tmp_path / "stash", tmp_path / "wt"
+    for d in (main_dir, stash_dir):
+        d.mkdir(parents=True)
+    _write(wt, "手で書いた\n".encode())  # 照合の後に権限を直した、未コミットかもしれない編集
+    target = requirements_stage.MoveTarget(main_dir, tmp_path, wt, f"{wt}#x", (MOVED,))
+    target.__dict__["_status"] = (frozenset(), frozenset({MOVED}))  # 照合の時点では検査を通らなかった
+
+    class Stopped(Exception):
+        pass
+
+    def stop(place, why):
+        raise Stopped(why)
+
+    monkeypatch.setattr(requirements_stage, "_return_stash", stop)
+    with requirements_stage.worker_paths.open_workdir(main_dir) as main, requirements_stage.worker_paths.open_workdir(stash_dir) as stash:
+        place = requirements_stage._Place(None, "m", MOVED, hashlib.sha256(BODY).hexdigest(), target, main, stash)
+        with pytest.raises(Stopped):
+            requirements_stage._write_worktree(place, BODY)
+    assert (wt / MOVED).read_bytes() == "手で書いた\n".encode()
+
+
 @pytest.mark.parametrize(("body", "found"), [(BODY, True), (b"# edited\n", False)])
 def test_the_place_after_writing_is_reported_only_where_the_recorded_content_is(tmp_path, body, found):
     main_dir, stash_dir, wt = tmp_path / "main", tmp_path / "stash", tmp_path / "wt"
