@@ -658,13 +658,15 @@ def test_4575_a_seat_of_another_row_does_not_let_the_lane_resume_without_the_cap
 
 def test_4575_a_scheduled_lane_refused_by_another_seat_shows_the_mismatch_instead_of_raising_the_cap():
     """上限 1 で a が待ち、動いている b の続きの起動が予定されていても、登録簿に別の行の席が残れば、ハブは `no-seat` を添えずに
-    断り起動の許可へ進まないので、置き換えが要るレーンにも上限の引き上げの本数にも数えず、登録の食い違いとして書く。"""
+    断り起動の許可へ進まないので、置き換えが要るレーンに数えず、登録の食い違いとして書く。b は食い違いを解くまで枠を占めるので、
+    対象の無い復旧を求めず、食い違いを解くか上限を 2 以上へ引き上げると書く。"""
     own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True)), seats=(("w-b", "lane-b:r2"),), plan="p6", due=("w-b",))
     listed = {"w-b": {**_row(plan_name="p6", cwd="/own"), "name": "w-b", "seat": "lane-b:r1"}}
     parts = _split(own, listed, "w-a", 1)
     got = machine.own_only_detail(parts, 1, 1)
-    assert (parts.foreign, parts.blocked, parts.working, parts.action, parts.need_cap) == (("w-b",), (), (), machine.RECOVER, None)
-    assert "上限を変えても起動できず登録の食い違いを確かめる必要があるレーン: w-b。" in got and "引き上げ" not in got
+    assert (parts.foreign, parts.blocked, parts.working, parts.action, parts.need_cap) == (("w-b",), (), (), machine.RESOLVE_SEAT, 2)
+    assert "上限を変えても起動できず登録の食い違いを確かめる必要があるレーン: w-b。" in got
+    assert "登録の食い違いを解くか、上限を 2 以上へ引き上げるまで起動できない。" in got and "復旧" not in got.split("レーン: w-b。")[-1]
     # 席が空の登録は、ハブが `no-seat` を添えて断り許可から打ち直すので、置き換えが要るレーンに数える
     empty = _split(own, {"w-b": {**listed["w-b"], "seat": None}}, "w-a", 1)
     assert (empty.foreign, empty.blocked, empty.need_cap) == ((), ("w-b",), 2)
@@ -779,6 +781,37 @@ def test_4575_a_cancel_that_used_up_its_attempts_is_counted_for_raising_the_cap(
             "`cancel_failed` で終わった後に、`ndf lanes run p6` を打ち直すと中止を試し直す）"
         )
         assert "再開" not in got
+
+
+def test_4575_a_lane_with_another_seat_fills_the_cap_raised_for_the_lanes_needing_the_admission():
+    """上限 1 で a が中止を待ち、b に別の席が残り、c にラッパーも席も無ければ、上限を 2 にしても b と c が枠を占めるので、要る上限は
+    b も足した 3 で、食い違いを解けば 2 で足りると書く。"""
+    own = machine.PlanLanes(
+        "plan:own",
+        (("w-a", True), ("w-b", True), ("w-c", True)),
+        seats=(("w-b", "lane-b:r2"),),
+        plan="p6",
+        due=("w-a", "w-b"),
+        cancelled=True,
+    )
+    parts = _split(own, {"w-b": _seat("w-b", "lane-b:r1")}, "w-a", 1)
+    got = machine.own_only_detail(parts, 2, 1)
+    assert (parts.foreign, parts.bare, parts.action, parts.need_cap) == (("w-b",), ("w-c",), machine.RAISE_CAP, 3)
+    assert "登録簿に別の作業の席が残る 1 本も合わせて、上限を 3 以上へ引き上げるまで起動できない。" in got
+    assert "解けば要る上限は 2 になる" in got
+
+
+def test_4575_a_spent_cancel_whose_registry_holds_another_seat_keeps_both_facts():
+    """中止の起動を使い切った b の登録簿に別の席が残れば、打ち直さないことと別の席が残ることの両方を書き、打ち直しても断られるので
+    先に食い違いを解くよう書く。打ち直しで試し直せるとは書かない。"""
+    own = machine.PlanLanes(
+        "plan:own", (("w-a", True), ("w-b", True)), seats=(("w-b", "lane-b:r2"),), plan="p6", due=("w-a",), cancelled=True, spent=("w-b",)
+    )
+    parts = _split(own, {"w-b": _seat("w-b", "lane-b:r1")}, "w-a", 1)
+    got = machine.own_only_detail(parts, 1, 1)
+    assert (parts.spent, parts.foreign, parts.action, parts.need_cap) == (("w-b",), ("w-b",), machine.RAISE_CAP, 2)
+    assert "中止を打ち直さないレーン: w-b。" in got and "登録の食い違いを確かめる必要があるレーン: w-b。" in got
+    assert "打ち直す前に登録の食い違いを解く必要がある）" in got and "打ち直すと中止を試し直す" not in got
 
 
 def test_4575_the_split_reuses_the_running_wrappers_the_count_judged(monkeypatch):
