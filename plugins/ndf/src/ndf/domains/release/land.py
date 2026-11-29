@@ -34,17 +34,14 @@ from urllib.parse import quote
 
 from ndf.adapters import ci, merge_queue
 from ndf.adapters.github import MERGE_COMMIT, MERGE_QUEUE_PENDING, GitHub, GitHubError, MergeOutcome, Pull, text_of
-from ndf.adapters.github_rules import BYPASS_ORDER, RuleFacts
-from ndf.adapters.publish import Publisher
+from ndf.adapters.github_rules import BYPASS_ORDER, REQUIRED_RULE, RuleFacts
 from ndf.contracts import facts
-from ndf.core import json_pointer
+from ndf.core import json_pointer, merge_method
 from ndf.core.branch_strategy import TRAILER_HEAD, TRAILER_PR, TRAILER_TIP, Strategy
 from ndf.domains.release import approval_decide, included_decide, names_decide, plugins, route_decide, trail
 from ndf.domains.release import version_store as store_mod
 from ndf.domains.release.plugins import CLAUDE_MANIFEST, MARKETPLACE, PLUGINS_DIR
 
-# 規則の種類（必須のチェック）
-REQUIRED_RULE = "required_status_checks"
 # 戻す PR のマージの方式。本番ブランチとベースブランチの祖先の関係を保つため merge commit に限る
 # （squash・rebase では次のリリースの範囲に出した変更が再び入る）。許されていなければ GitHub へ送らずに止まる。
 # 本番の PR は設定の `merge.commit` で入れる
@@ -123,7 +120,7 @@ def _app(value: object) -> int | None:
 def _protection_checks(branch: dict) -> list[tuple[str, int | None]]:
     """`GET /branches/<名前>` の従来の保護の必須のチェック（名前, 発行元）。`contexts` は発行元を持たない。"""
     protection = branch.get("protection")
-    checks = protection.get("required_status_checks") if isinstance(protection, dict) else None
+    checks = protection.get(REQUIRED_RULE) if isinstance(protection, dict) else None
     if not isinstance(checks, dict):
         return []
     contexts: list[tuple[str, int | None]] = [(text_of(c), None) for c in _list(checks, "contexts")]
@@ -161,13 +158,13 @@ def ruleset_mismatch(strategy: Strategy, facts: RuleFacts) -> list[dict]:
     method = sec["merge"]["method"]
     out: list[dict] = []
     if not facts.present:
-        if method == "merge-queue":
+        if method == merge_method.QUEUE:
             out.append({"key": "merge.method", "declared": method, "ruleset": "ruleset が無い（merge queue が無い）"})
         return out
-    if (method == "merge-queue") != facts.queue:
+    if (method == merge_method.QUEUE) != facts.queue:
         out.append({"key": "merge.method", "declared": method, "ruleset": "merge queue あり" if facts.queue else "merge queue なし"})
     queue_commit = facts.queue_merge_method.lower() if facts.queue_merge_method else None
-    if method == "merge-queue" and facts.queue and queue_commit is not None and queue_commit != sec["merge"]["commit"]:
+    if method == merge_method.QUEUE and facts.queue and queue_commit is not None and queue_commit != sec["merge"]["commit"]:
         # キューは自分の merge_method でマージする。設定の履歴の作り方（merge.commit）と違えば投入前に止める
         out.append({"key": "merge.commit", "declared": sec["merge"]["commit"], "ruleset": f"merge queue のマージ方式 {queue_commit}"})
     if method == "strict" and not facts.up_to_date:
@@ -220,7 +217,7 @@ def check_production_pr(strategy: Strategy, pr: dict, prod: dict, queue: list[di
         if not pr.get("contains_tip"):
             return f"head が本番ブランチの HEAD {str(prod['tip'])[:12]} を含まない。本番の PR を作り直し、{REAPPROVE}"
         return None
-    if method == "merge-queue":
+    if method == merge_method.QUEUE:
         held = _held_release(pr, queue)
         if held is not None:
             return held
@@ -305,6 +302,12 @@ def read_version(rows: list[tuple[str, str]], show: Callable[[str], Optional[str
         _, value = json_pointer.resolve(doc, pointer)
         return value if isinstance(value, str) and value else None
     return None
+
+
+def fast_forward_message(pull: Pull, tip: str) -> str:
+    """早送りで作るマージのコミットのメッセージ（題と trailer。`release-steps merge` と `ndf ci merge` が同じ形で書く）。"""
+    subject = included_decide.LAND_SUBJECT.format(number=pull.number, branch=pull.head_ref)
+    return f"{subject}\n\n{trailers(pull.number, pull.head_sha, tip)}\n"
 
 
 def trailers(pr: int, head: str, tip: str) -> str:
@@ -397,7 +400,7 @@ class Lander:
             (text_of(check["context"]), _app(check.get("integration_id")))
             for rule in self.hub.branch_rules(branch)
             if rule.get("type") == REQUIRED_RULE
-            for check in rule["parameters"]["required_status_checks"]
+            for check in rule["parameters"][REQUIRED_RULE]
         ]
         try:
             got = self.hub.rest("GET", f"/repos/{self.hub.repo}/branches/{branch}")
@@ -572,7 +575,7 @@ class Lander:
         if landing.method != "direct":
             # 版数を比べるのは merge-queue で版数を持つ設定だけ。strict は HEAD を含むかだけを見て版数の保存先とファイルを読まず、
             # 版数を持たない設定（version_store が none）は版上げの PR が無く、キューと開いた PR も読まない
-            bumps = landing.method == "merge-queue" and self.strategy.version_store["kind"] != "none"
+            bumps = landing.method == merge_method.QUEUE and self.strategy.version_store["kind"] != "none"
             prod = self._production_facts(bumps)
             pr = self._bump_facts(pull.number, pull.head_sha, prod)
             queue = self._queue_rows(pull.number, prod) if bumps else []
@@ -599,34 +602,14 @@ class Lander:
 
     def _fast_forward(self, pull: Pull, deadline: float, tip: str) -> Landed:
         """ruleset の無い `strict`: 確かめた HEAD `tip` から本番ブランチが進んでいないときだけ、承認済みのコミットを早送りで入れる
-        （10 系の `fast_forward_land` と同じ）。`merge`・`squash` はマージのコミットに trailer を残し、`squash` は PR を閉じる。"""
+        （本体は `ndf ci merge` と共有する `merge_method.fast_forward`）。"""
         blocked = self._blocker(pull, deadline)
         if blocked is not None:
             return blocked
-        commit, head, repo = self.landing.commit, pull.head_sha, self.hub.repo
-        if commit == "rebase":
-            sha = head
-        else:
-            tree = text_of(self.hub.rest("GET", f"/repos/{repo}/git/commits/{head}")["tree"]["sha"])
-            parents = [tip, head] if commit == "merge" else [tip]
-            subject = included_decide.LAND_SUBJECT.format(number=pull.number, branch=pull.head_ref)
-            message = f"{subject}\n\n{trailers(pull.number, head, tip)}\n"
-            made = self.hub.rest("POST", f"/repos/{repo}/git/commits", {"message": message, "tree": tree, "parents": parents})
-            sha = text_of(made["sha"])
-        try:
-            self.hub.rest("PATCH", f"/repos/{repo}/git/refs/heads/{self.production}", {"sha": sha, "force": False})
-        except GitHubError as exc:
-            if exc.status not in (HTTPStatus.CONFLICT, UNPROCESSABLE):
-                raise
-            return Landed(
-                False,
-                "refused",
-                f"本番ブランチ {self.production} が確かめた HEAD から進んだ（早送りでない）。本番の PR を作り直し、{REAPPROVE}",
-            )
-        if commit == "squash":
-            Publisher(self.hub).comment(pull.number, f"{sha} で本番ブランチへ入れた（squash）")
-            self.hub.rest("PATCH", f"/repos/{repo}/pulls/{pull.number}", {"state": "closed"})
-        return Landed(True, None, f"#{pull.number} を {sha[:12]} で本番ブランチへ早送りで入れた", production_sha=sha)
+        done = merge_method.fast_forward(self.hub, self.production, tip, pull, self.landing.commit, fast_forward_message(pull, tip))
+        if not done.merged:
+            return Landed(False, "refused", f"{done.detail}。本番の PR を作り直し、{REAPPROVE}")
+        return Landed(True, None, done.detail, production_sha=done.merge_sha)
 
     def _record(self, pull: Pull, done: Landed) -> Landed:
         """迂回でマージした結果に、迂回の記録の URL か、書けなかった理由を足す（#3506 の I7・決定 7）。"""
@@ -781,7 +764,7 @@ class Lander:
         if landing.method == "strict" and gate.rules is not None and not gate.rules.present and gate.pr is not None:
             done = self._fast_forward(pull, deadline, gate.pr["tip"])
         else:
-            jump = landing.method == "merge-queue" and gate.pr is not None and may_bump(gate.pr)
+            jump = landing.method == merge_method.QUEUE and gate.pr is not None and may_bump(gate.pr)
             done = self._merge(pull, deadline, landing.commit, gate.bypass, jump)
         if not done.merged:
             return done

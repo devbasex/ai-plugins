@@ -37,6 +37,8 @@ class ConfigPair(NamedTuple):
     pull: PullState
     default_branch: str
     strict_protected: bool
+    # マージ先に従来のブランチ保護があるか（`merge.method` の確かめで、規則の無い `strict` の早送りと分ける。#4795）
+    protected: bool = False
 
 
 class BaseConfig(NamedTuple):
@@ -89,6 +91,7 @@ def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str) -> ConfigP
         pull,
         text_of(default.get("name")) if isinstance(default, dict) else "",
         isinstance(rule, dict) and rule.get("requiresStrictStatusChecks") is True,
+        isinstance(rule, dict),
     )
 
 

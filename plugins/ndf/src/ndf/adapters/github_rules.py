@@ -13,6 +13,8 @@ from typing import Any, NamedTuple, Optional
 BYPASS_ORDER = ("never", "exempt", "pull_requests_only", "always")
 # PR の規則の種類（`rules/branches/<branch>` の `type`）。承認の数とマージの方式の指定を持つ
 PULL_REQUEST_RULE = "pull_request"
+# 規則の種類（必須のチェック）。従来のブランチ保護の必須のチェックのキーも同じ名前
+REQUIRED_RULE = "required_status_checks"
 
 
 class RuleFacts(NamedTuple):
@@ -49,7 +51,7 @@ def rule_facts_of(rules: Sequence[dict], bypasses: Sequence[Optional[str]]) -> R
         return NO_RULES
     params = [(r.get("type"), r.get("parameters") if isinstance(r.get("parameters"), dict) else {}) for r in rules]
     reviews = [_review_count(p) for kind, p in params if kind == PULL_REQUEST_RULE]
-    up_to_date = any(kind == "required_status_checks" and p.get("strict_required_status_checks_policy") for kind, p in params)
+    up_to_date = any(kind == REQUIRED_RULE and p.get("strict_required_status_checks_policy") for kind, p in params)
     queues = [p for kind, p in params if kind == "merge_queue"]
     queue_method = queues[0].get("merge_method") if queues else None
     queue = bool(queues)
@@ -59,7 +61,7 @@ def rule_facts_of(rules: Sequence[dict], bypasses: Sequence[Optional[str]]) -> R
 def classic_facts_of(protection: dict) -> RuleFacts:
     """従来のブランチ保護（`branches/<branch>/protection`）から事実を組む。保護を読めるのは管理者だけなので、
     管理者に保護を課さない（`enforce_admins` が偽）ときは迂回できる（`always`）とみなす。"""
-    checks = protection.get("required_status_checks")
+    checks = protection.get(REQUIRED_RULE)
     enforce = protection.get("enforce_admins")
     up_to_date = isinstance(checks, dict) and bool(checks.get("strict"))
     enforced = isinstance(enforce, dict) and bool(enforce.get("enabled"))
@@ -73,3 +75,21 @@ def merge_facts(a: RuleFacts, b: RuleFacts) -> RuleFacts:
         return a if a.present else b
     bypass, queue_method = _weakest((a.bypass, b.bypass)), a.queue_merge_method or b.queue_merge_method
     return RuleFacts(True, max(a.approvals, b.approvals), a.queue or b.queue, a.up_to_date or b.up_to_date, bypass, queue_method)
+
+
+class MethodFacts(NamedTuple):
+    """マージの進め方（`merge.method`）の確かめに使う事実（#4795）。規則の一覧だけから組み、最新のマージの要否と保護の有無は
+    従来のブランチ保護の値と論理和で重ねる（`merge_facts` と同じ規則）。`queue_method` はキューの `merge_method`（読めなければ None）。"""
+
+    queue: bool
+    queue_method: Optional[str]
+    up_to_date: bool
+    present: bool
+
+
+def method_facts_of(rules: Sequence[dict], classic_strict: bool, classic_present: bool = False) -> MethodFacts:
+    """規則の一覧 `rules` と、従来のブランチ保護の最新化の要否 `classic_strict`・保護の有無 `classic_present` から事実を組む。"""
+    facts = rule_facts_of(rules, ())
+    return MethodFacts(
+        facts.queue, facts.queue_merge_method, facts.up_to_date or classic_strict, facts.present or classic_present or classic_strict
+    )

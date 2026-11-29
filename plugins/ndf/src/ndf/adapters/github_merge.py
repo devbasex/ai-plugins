@@ -98,6 +98,14 @@ ENQUEUE_MUTATION = (
     " enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head, jump: $jump}) { clientMutationId } }"
 )
 DEQUEUE_MUTATION = "mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { clientMutationId } }"
+# 早送りで参照を進める（#4795）。`beforeOid` を付け、参照が確かめた HEAD から 1 字でも動いていれば GitHub が拒む。`updateRefs` は
+# リポジトリのノード ID を求めるので、`REPOSITORY_ID_QUERY` で読む
+REPOSITORY_ID_QUERY = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id } }"
+UPDATE_REFS_MUTATION = (
+    "mutation($repo: ID!, $name: GitRefname!, $after: GitObjectID!, $before: GitObjectID!) {"
+    " updateRefs(input: {repositoryId: $repo, refUpdates: [{name: $name, afterOid: $after, beforeOid: $before, force: false}]})"
+    " { clientMutationId } }"
+)
 # PR 本文の「マージの前に決める」残リスクのマーカーと、決めたことを表すチェック済みの項目（#2602）
 PREMERGE_MARK = "マージの前に決める"
 _CHECKED_ITEM = re.compile(r"^\s*[-*+]\s+\[[xX]\]\s")
@@ -239,6 +247,8 @@ class MergeExpect(NamedTuple):
     config_path: str
     config_oid: Optional[str]
     rejudge: Callable[[Optional[str]], Optional["MergeOutcome"]]
+    # 真なら設定の oid が同じでも `rejudge` を呼ぶ（`--approval` を受けた `ndf ci merge` が送る直前に回答を照らし直す。#4795）
+    always: bool = False
 
 
 def landed(pull: Pull, method: str, base_ref: str, repo: git.Git) -> bool:
@@ -300,8 +310,8 @@ def verified_of(repo: dict) -> Verified:
 
 def verify(number: int, fresh: Verified, expect: MergeExpect, repo: str) -> Optional[MergeOutcome]:
     """確かめの応答 `fresh` と判定に使った値を比べる。マージ先・HEAD が違えば `TARGET_MOVED`、
-    ベースリポジトリが違えば `refused`。設定の oid だけが違えば、同じ応答の本文で判定をやり直す（設定を読み直す要求を
-    足さない）。送ってよければ None。"""
+    ベースリポジトリが違えば `refused`。設定の oid だけが違えば（`expect.always` なら同じでも）、同じ応答の本文で判定をやり直す
+    （設定を読み直す要求を足さない）。送ってよければ None。"""
     moved = TARGET_MOVED
     if fresh.base != expect.base:
         return MergeOutcome(
@@ -311,6 +321,6 @@ def verify(number: int, fresh: Verified, expect: MergeExpect, repo: str) -> Opti
         return MergeOutcome(False, moved, f"#{number} の HEAD が判定した {expect.head[:12]} から {fresh.head[:12]} へ動いた", fresh.head)
     if not same_repo(fresh.repo, repo):
         return MergeOutcome(False, "refused", f"#{number} のベースリポジトリ {fresh.repo} が {repo} と違う", fresh.head)
-    if fresh.config.oid != expect.config_oid:
+    if fresh.config.oid != expect.config_oid or expect.always:
         return expect.rejudge(fresh.config.text)
     return None

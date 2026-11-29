@@ -287,3 +287,296 @@ def test_4795_a_design_gate_answer_by_human_lets_ndf_ci_merge_merge(monkeypatch,
     answering._post_trail(q, a, seen, merge_approval.USER_BY, gate.github_post(tmp_path, hub=lambda: hub))  # type: ignore[arg-type,return-value]
     assert ci_cli.main(APPROVED) == 0
     assert hub.merged == [7]
+
+
+# --- #4795 の Task 7: 提示に結び付いたマージの照らし合わせと、マージの進め方（条件 5・7） ---------------------------------
+
+QUEUE_RULES = [{"type": "merge_queue", "parameters": {"merge_method": "MERGE"}}]
+
+
+def _section(deliveries: str = "auto", method: str = "merge-queue", commit: str = "merge") -> dict:
+    """会話のセッションが `ndf ci merge` でマージする本番の設定（`main`）。`deliveries` は `auto` か `manual`（届け先が手動だけ）。"""
+    # trunk の設定は direct を受けない（スキーマの R2）ので、direct は本番が main の web-develop で組む
+    got = strategy_fixture.section("web-develop" if method == "direct" else "web-trunk")
+    rows = (
+        [dict(r, kind="manual") for r in ISSUE_4795_RELEASE["deliveries"]] if deliveries == "manual" else ISSUE_4795_RELEASE["deliveries"]
+    )
+    got["release"] = {**got["release"], **ISSUE_4795_RELEASE, "deliveries": rows}
+    got["merge"] = {**got["merge"], "method": method, "commit": commit}
+    return got
+
+
+def _bound_hub(monkeypatch: pytest.MonkeyPatch, section: dict, queued: bool = False, **hub_args: object) -> merge_hub.ReleaseHub:
+    hub = _issue_4795_hub(monkeypatch)
+    hub.pulls_of = {7: merge_hub.pull(queued=queued)}
+    hub.files = {"main": (merge_hub.project_text(section), "c1")}
+    hub.rules_of = {"main": QUEUE_RULES} if section["merge"]["method"] == "merge-queue" else {}
+    for key, value in hub_args.items():
+        setattr(hub, key, value)
+    return hub
+
+
+def _bound(hub: merge_hub.MergeHub, section: dict, value: str = "approved", reask: bool = False) -> list[str]:
+    """`release-steps present` → `answer --by user` を打ち、`present`・`answer` が返すマージのコマンドの照らし合わせの引数を返す。"""
+    from ndf.domains.release import trail
+
+    material = _material()
+    got = trail.present(hub, 7, material, Strategy(section), reask=reask)
+    shown = trail.Shown(merge_hub.HEAD, trail.material_digest(material), got.presentation, got.after)
+    done = trail.answer(hub, 7, value, "user", shown, Strategy(section))
+    return ["--approved-config", "c1", "--presentation", str(got.presentation), "--approval", str(done.origin)]
+
+
+def _merge_cmd(*bound: str) -> list[str]:
+    return [*APPROVED, "--method", "merge", *bound]
+
+
+def _cause(capsys, last_result) -> str:
+    found = last_result(capsys.readouterr().out)
+    return found["cause"]["kind"] if found["status"] == "stopped" else found["status"]
+
+
+def test_4795_a_bound_command_merges_with_the_declared_method(monkeypatch, capsys, last_result) -> None:
+    """条件 5（マージの方式）: 返されたコマンドは `--method` の方式（`merge.commit`）でマージする。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section)
+    assert ci_cli.main(_merge_cmd(*_bound(hub, section))) == 0
+    assert hub.merged == [7] and hub.methods == ["merge"]
+
+
+def test_4795_a_queue_with_another_method_is_refused_before_enqueueing(monkeypatch, capsys, last_result) -> None:
+    """条件 5（マージの方式）: `merge-queue` でキューの方式が `merge.commit` と違えば、投入の前に止まる。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section)
+    hub.rules_of = {"main": [{"type": "merge_queue", "parameters": {"merge_method": "SQUASH"}}]}
+    assert ci_cli.main(_merge_cmd(*_bound(hub, section))) == causes.exit_code("refused")
+    assert hub.merged == [] and "merge" not in hub.calls
+
+
+@pytest.mark.parametrize(
+    ("method", "rules", "contains", "word"),
+    [
+        ("merge-queue", [], True, "merge queue が無い"),
+        ("direct", QUEUE_RULES, True, "merge queue がある"),
+        ("strict", [{"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": True}}], False, "含まない"),
+    ],
+)
+def test_4795_a_method_github_does_not_enforce_is_refused_without_sending(
+    monkeypatch, capsys, last_result, method, rules, contains, word
+) -> None:
+    """条件 5（マージの進め方と GitHub の食い違い）: キューが無い merge-queue・キューがある direct・本番の HEAD を含まない strict は、
+    工程の `ndf ci merge`（提示に結び付かない）でもマージの要求を送らずに `refused` で止まる。"""
+    section = _section(method=method)
+    hub = _bound_hub(monkeypatch, section, contains=contains)
+    _bound(hub, section)
+    hub.rules_of = {"main": rules}
+    assert ci_cli.main(_merge_cmd()) == causes.exit_code("refused")
+    assert word in last_result(capsys.readouterr().out)["cause"]["detail"]
+    assert hub.merged == [] and "merge" not in hub.calls and hub.refs == []
+
+
+def test_4795_a_method_refusal_comes_before_the_merge_request(monkeypatch, capsys, last_result) -> None:
+    """承認がそろった後でも、進め方が GitHub と食い違えば送らずに止まり、理由に食い違いを書く。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section)
+    bound = _bound(hub, section)
+    hub.rules_of = {"main": []}
+    assert ci_cli.main(_merge_cmd(*bound)) == causes.exit_code("refused")
+    found = last_result(capsys.readouterr().out)
+    assert "merge queue が無い" in found["cause"]["detail"] and "merge" not in hub.calls
+
+
+def test_4795_the_required_checks_are_awaited_before_merging(monkeypatch, capsys, last_result) -> None:
+    """条件 5（必須のチェック）: `--required` を渡すと、承認した HEAD のチェックが通るまでマージしない。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, conclusions={merge_hub.HEAD: "failure"})
+    bound = _bound(hub, section)
+    assert ci_cli.main([*_merge_cmd(*bound), "--required", "pytest", "--budget", "60"]) != 0
+    assert hub.merged == [] and hub.checked == [merge_hub.HEAD]
+    hub.conclusions = {}
+    assert ci_cli.main([*_merge_cmd(*bound), "--required", "pytest", "--budget", "60"]) == 0
+    assert hub.merged == [7]
+
+
+@pytest.mark.parametrize("queued", [False, True])
+def test_4795_an_old_command_after_a_rejection_does_not_merge(monkeypatch, capsys, last_result, queued) -> None:
+    """承認を却下へ変えた後の古いコマンド: 届け先が手動だけの設定（承認が要らない判定）でも、承認の後に却下を記録すると、
+    承認の時点のコマンドは `approval_stale` で止まり、PR がキューにあれば外す。"""
+    section = _section(deliveries="manual")
+    hub = _bound_hub(monkeypatch, section, queued=queued)
+    old = _bound(hub, section)
+    _bound(hub, section, "rejected", reask=True)
+    assert ci_cli.main(_merge_cmd(*old)) == causes.exit_code("approval_stale")
+    assert hub.merged == [] and "merge" not in hub.calls and hub.dequeued == ([7] if queued else [])
+    assert "今の有効な回答ではない" in last_result(capsys.readouterr().out)["cause"]["detail"]
+
+
+def test_4795_an_old_command_without_a_rejection_merges(monkeypatch) -> None:
+    """却下を挟まなければ、同じコマンドでマージへ進む（届け先が手動だけでも `--approval` を照らしてから）。"""
+    section = _section(deliveries="manual")
+    hub = _bound_hub(monkeypatch, section)
+    assert ci_cli.main(_merge_cmd(*_bound(hub, section))) == 0
+    assert hub.merged == [7]
+
+
+@pytest.mark.parametrize("queued", [False, True])
+def test_4795_a_change_to_no_approval_after_presenting_is_stale_at_first(monkeypatch, capsys, last_result, queued) -> None:
+    """承認が要らない判定への変化: 提示の後にマージ先の届け先を自動から手動だけへ変えると、同じ HEAD・マージ先のまま返された
+    コマンドが初めの判定で `approval_stale` で止まり、PR がキューにあれば止まる前に外す。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=queued)
+    bound = _bound(hub, section)
+    hub.files = {"main": (merge_hub.project_text(_section(deliveries="manual")), "c2")}
+    assert ci_cli.main(_merge_cmd(*bound)) == causes.exit_code("approval_stale")
+    assert hub.merged == [] and "merge" not in hub.calls and hub.dequeued == ([7] if queued else [])
+    assert "資料と質問を作り直して" in last_result(capsys.readouterr().out)["cause"]["detail"]
+
+
+def test_4795_a_change_to_no_approval_right_before_sending_is_stale(monkeypatch, capsys, last_result) -> None:
+    """承認が要らない判定への変化: 設定の変更をマージの直前の確かめ（`_Rejudge`）の時点に入れても止まる。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section)
+    bound = _bound(hub, section)
+    hub.files_at_merge = {"main": (merge_hub.project_text(_section(deliveries="manual")), "c2")}
+    assert ci_cli.main(_merge_cmd(*bound)) == causes.exit_code("approval_stale")
+    assert hub.merged == []
+
+
+def test_4795_a_rejection_recorded_while_waiting_for_ci_stops_right_before_sending(monkeypatch, capsys, last_result) -> None:
+    """設定と HEAD を変えずに、CI の待機中（直前の確かめの前）に却下を記録すると、マージを送らずに `approval_stale` で止まる。"""
+    section = _section(deliveries="manual")
+    hub = _bound_hub(monkeypatch, section)
+    bound = _bound(hub, section)
+    hub.before_verify = lambda h: _bound(h, section, "rejected", reask=True)
+    assert ci_cli.main(_merge_cmd(*bound)) == causes.exit_code("approval_stale")
+    assert hub.merged == []
+
+
+def test_4795_a_bound_command_needs_all_three_values(monkeypatch, capsys, last_result) -> None:
+    hub = _bound_hub(monkeypatch, _section())
+    assert ci_cli.main([*_merge_cmd(), "--presentation", "1"]) == causes.exit_code("invalid")
+    assert ci_cli.main([*_merge_cmd(), "--presentation", "1", "--approval", "2"]) == causes.exit_code("invalid")
+    assert hub.merged == []
+
+
+@pytest.mark.parametrize("method", ["direct", "strict"])
+def test_4795_a_bound_command_refuses_a_method_that_cannot_hold_the_approved_base(monkeypatch, capsys, last_result, method) -> None:
+    """`--approved-config` を受けたら、確定の時点で承認した条件を守れない `direct` と規則がある `strict` を送らずに止める。"""
+    section = _section(method=method)
+    hub = _bound_hub(monkeypatch, section)
+    bound = _bound(hub, section)
+    hub.rules_of = {"main": [{"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": True}}]}
+    assert ci_cli.main(_merge_cmd(*bound)) == causes.exit_code("refused")
+    assert "approval.via: review" in last_result(capsys.readouterr().out)["cause"]["detail"]
+    assert hub.merged == [] and "merge" not in hub.calls
+
+
+def test_4795_direct_without_a_bound_command_keeps_merging(monkeypatch) -> None:
+    """`--approved-config` を受けない `ndf ci merge` の `direct` は、これまでどおりマージする。"""
+    section = _section(method="direct")
+    hub = _bound_hub(monkeypatch, section)
+    _bound(hub, section)
+    assert ci_cli.main(_merge_cmd()) == 0
+    assert hub.merged == [7]
+
+
+def test_4795_strict_up_to_date_by_classic_protection_merges(monkeypatch) -> None:
+    """`strict` の最新化の合成: 最新化を従来の保護だけで求め、ほかの規則を ruleset に置いた設定は、工程の `ndf ci merge` で
+    マージへ進む。規則があり、どちらも求めない設定では `refused` で止まる。"""
+    section = _section(method="strict")
+    hub = _bound_hub(monkeypatch, section, classic={"requiresStrictStatusChecks": True})
+    _bound(hub, section)
+    hub.rules_of = {"main": [{"type": "pull_request", "parameters": {}}]}
+    assert ci_cli.main(_merge_cmd()) == 0
+    assert hub.merged == [7]
+    hub = _bound_hub(monkeypatch, section)
+    _bound(hub, section)
+    hub.rules_of = {"main": [{"type": "pull_request", "parameters": {}}]}
+    assert ci_cli.main(_merge_cmd()) == causes.exit_code("refused")
+    assert hub.merged == []
+
+
+@pytest.mark.parametrize("bound", [False, True])
+def test_4795_strict_without_rules_fast_forwards_only_a_head_that_contains_the_tip(monkeypatch, bound) -> None:
+    """規則が 1 つも無い `strict` は、head が本番の HEAD を含むときだけ、確かめた HEAD からの早送りで入れる（通常のマージを送らない）。"""
+    section = _section(method="strict", commit="rebase")
+    hub = _bound_hub(monkeypatch, section, contains=False)
+    args = _bound(hub, section)
+    assert ci_cli.main(_merge_cmd(*(args if bound else []))) == causes.exit_code("refused")
+    assert hub.refs == [] and "merge" not in hub.calls
+    hub.contains = True
+    assert ci_cli.main(_merge_cmd(*(args if bound else []))) == 0
+    assert hub.refs == [("main", hub.tip, merge_hub.HEAD)] and "merge" not in hub.calls
+
+
+def test_4795_a_fast_forward_is_refused_when_the_tip_moved(monkeypatch, capsys, last_result) -> None:
+    """確かめた後、早送りの前に本番のブランチが進むと、参照の更新が拒まれてマージされない。"""
+    section = _section(method="strict", commit="rebase")
+    hub = _bound_hub(monkeypatch, section, ref_moved=True)
+    args = _bound(hub, section)
+    assert ci_cli.main(_merge_cmd(*args)) == causes.exit_code("refused")
+    assert hub.refs == [] and "進んだ" in last_result(capsys.readouterr().out)["cause"]["detail"]
+
+
+def test_4795_a_fast_forward_rechecks_the_answer_right_before_moving_the_ref(monkeypatch) -> None:
+    """早送りでも、直前に設定を読み直して回答を照らす。直前の却下では参照を動かさない。"""
+    section = _section(method="strict", commit="rebase", deliveries="manual")
+    hub = _bound_hub(monkeypatch, section)
+    args = _bound(hub, section)
+    calls = {"n": 0}
+    real = hub.branch_file_with
+
+    def reread(*a: object, **k: object):  # type: ignore[no-untyped-def]
+        calls["n"] += 1
+        if calls["n"] == 2:
+            _bound(hub, section, "rejected", reask=True)
+        return real(*a, **k)  # type: ignore[arg-type]
+
+    hub.branch_file_with = reread  # type: ignore[method-assign]
+    assert ci_cli.main(_merge_cmd(*args)) == causes.exit_code("approval_stale")
+    assert hub.refs == []
+
+
+def test_4795_a_fast_forward_refuses_an_undecided_premerge_risk(monkeypatch, capsys, last_result) -> None:
+    """早送りも `GitHub.merge` と同じ先の確認を通る: 本文に決めていない「マージの前に決める」行が残れば、参照を動かさない。"""
+    section = _section(method="strict", commit="rebase")
+    hub = _bound_hub(monkeypatch, section)
+    args = _bound(hub, section)
+    hub.pulls_of[7] = hub.pulls_of[7]._replace(body="- [ ] 残リスク: 検証が止まっている。マージの前に決める\n")
+    assert ci_cli.main(_merge_cmd(*args)) == causes.exit_code("refused")
+    assert hub.refs == [] and "マージの前に決める" in last_result(capsys.readouterr().out)["cause"]["detail"]
+
+
+def test_4795_a_fast_forward_refuses_a_pull_head_other_than_the_worktree_head(monkeypatch, capsys, last_result) -> None:
+    """`--branch` の早送りは、作業場所の HEAD と PR の HEAD が違えば参照を動かさない。"""
+    section = _section(method="strict", commit="rebase", deliveries="manual")
+    hub = _bound_hub(monkeypatch, section)
+    hub.pulls_of[7] = hub.pulls_of[7]._replace(head_sha="e" * 40)
+    assert ci_cli.main(["merge", "--branch", "sprint/x", "--method", "merge"]) == causes.exit_code("refused")
+    assert hub.refs == [] and "e" * 12 in last_result(capsys.readouterr().out)["cause"]["detail"]
+
+
+@pytest.mark.parametrize(
+    ("moved_at", "approved", "kind"), [(1, True, "approval_stale"), (2, True, "approval_stale"), (1, False, "refused")]
+)
+def test_4795_a_pull_that_moves_while_reading_the_pair_stops_like_a_moved_target(
+    monkeypatch, capsys, last_result, moved_at, approved, kind
+) -> None:
+    """設定と PR を読む間（初めの読み取り・早送りの直前の読み直し）に PR の HEAD が動けば、`unknown` でなく、直前の確かめで
+    動いたときと同じく、承認の対象を持つ呼び出しは `approval_stale`、ほかは `refused` で止まる。"""
+    section = _section(method="strict", commit="rebase", deliveries="manual")
+    hub = _bound_hub(monkeypatch, section)
+    args = _bound(hub, section)
+    calls = {"n": 0}
+    real = hub.branch_file_with
+
+    def reread(*a: object, **k: object):  # type: ignore[no-untyped-def]
+        calls["n"] += 1
+        if calls["n"] == moved_at:
+            hub.pulls_of[7] = hub.pulls_of[7]._replace(head_sha="e" * 40)
+        return real(*a, **k)  # type: ignore[arg-type]
+
+    hub.branch_file_with = reread  # type: ignore[method-assign]
+    cmd = _merge_cmd(*args) if approved else ["merge", "--pr", "7", "--method", "merge"]
+    assert ci_cli.main(cmd) == causes.exit_code(kind)
+    assert hub.refs == [] and _cause(capsys, last_result) == kind
