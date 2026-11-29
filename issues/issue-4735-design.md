@@ -391,7 +391,7 @@ squash マージでは、同じスプリントで足して消したファイル�
 | リリース後テストでマージの前の証跡を使う | `git cat-file --batch-check` が 1 回と、`git diff --quiet` が条件ごとに最大 1 回 | 手元の git だけ |
 | スプリントを閉じる | リリース 1 件につき `close-release` が 1 回。対応の記録がある値では、先行する `records`、Issue ごとの `records close-check` と `gh issue close`、`prune` は打たない | 対応の記録の読み出しは 2 回（閉じる前と閉じた後）。対応の記録が無い値は 1 回で、今の `records` の代わりになる。Issue の状態と本文の照会は 100 件まで 1 回で、閉じる前と照合の前の 2 回。`振り返り` では「振り返り:」の行が指すコメントの照会が URL ごとに 1 回。閉じる Issue ごとに更新 1 回とコメント 1 回、開き直す Issue ごとに更新 1 回。表の整理の本文とコメントの読み書きは「閉じるときの表の整理」の回数の表のとおりで、コピーと違う表をコメントに退避する Issue は本文を 2 回読む |
 | デプロイを飛ばした実行を閉じる | 実行 1 件につき `prune --no-release` が 1 回 | 閉じた Issue ごとの本文の読み 1 回。表がある Issue は、コメントの読み 1 回・投稿 1 回・本文の読み直し 1 回・本文の更新 1 回 |
-| 要求の工程の出力を照らす（工程を流すプラン・`ndf progress new --requirements`・`finish`・`check`） | 無し | 1 プロセスにつき `git rev-parse --show-toplevel` が 1 回。`new` では設定の読み出しと同じ 1 回を使うので増えない。サブモジュールの linked worktree から打った場合だけ、メインディレクトリの位置を読む `git config` が 1 回増える。ほかは要求仕様書のファイルの読み出しだけ |
+| 要求の工程の出力を照らす（工程を流すプラン・`ndf progress new --requirements`・`finish`・`check`） | 無し | 1 プロセスにつき `git rev-parse --show-toplevel` が 1 回。`new` では設定の読み出しと同じ 1 回を使うので増えない。linked worktree から実行し、共通管理ディレクトリの親をメインディレクトリと確認できなかった場合（サブモジュールや、Git 管理領域を別の場所に置いたリポジトリ）は、`core.worktree` を調べるために `git config` を 1 回起動する。出力の `steps`・`summary`・要求仕様書のパスの形が規約に合わなければ、この行の起動もファイルの読み出しも行わない。ほかは要求仕様書のファイルの読み出しだけ |
 
 照会 1 回は、100 件までの入力の場合である。この表で増えるコマンドの起動は、今ある呼び出しに組み込まない。
 
@@ -407,6 +407,8 @@ squash マージでは、同じスプリントで足して消したファイル�
 `git diff --quiet` と `git cat-file` は、テストを実行し直さずに合格にするための確認である。起動しない代わりの案は条件をすべて確かめ直すことで、テストの時間と token が多くかかる。
 
 要求の工程の出力を照らすときの `git rev-parse --show-toplevel` は、要求仕様書をメインディレクトリから読むための起動である。メインディレクトリから打ったか linked worktree から打ったかは、worktree の `.git` と、それが指す Git 管理領域の `commondir` を読んで見分ける。`git worktree list` は使わない。一覧の先頭は共通管理ディレクトリから末尾の `/.git` を除いた値で、`--separate-git-dir` やサブモジュールではメインディレクトリを指さないためである（[Git 2.53.0 の実装](https://github.com/git/git/blob/v2.53.0/worktree.c#L88-L110)）。手で打つ経路では `check` と `finish` が別のプロセスなので、計 2 回になる。代わりの案は、`check` で求めた根をファイルに残して `finish` が読むことである。この案は採らない。残したファイルの置き場と消す時点が新たに要るうえ、`check` の後に作業場所を移すと古い根を読むためである。
+
+linked worktree で、共通管理ディレクトリの親が同じ Git 管理領域に属さないときは、`git --git-dir=<共通管理ディレクトリ> config --show-scope --get-all core.worktree` で `core.worktree` を読む。スコープが `local` か `worktree` の値のうち、最後に出たものを使う。Git が後に読む設定を優先するためである。`--file <共通管理ディレクトリ>/config` だけを読まないのは、`extensions.worktreeConfig` を有効にしたリポジトリでは、メインディレクトリの `core.worktree` が共通管理ディレクトリの `config.worktree` へ移るためである（[Git の worktreeConfig の仕様](https://git-scm.com/docs/git-config/2.53.1#Documentation/git-config.txt-worktreeConfig)）。システムと利用者のスコープの値は使わない。Git はリポジトリの設定ファイル（`config` と `config.worktree`）の値だけをリポジトリの位置に使うためである（[Git 2.53.0 の setup.c](https://github.com/git/git/blob/v2.53.0/setup.c)）。
 
 #### 条件と記録の結び方
 
