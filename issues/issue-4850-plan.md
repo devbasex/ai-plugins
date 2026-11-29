@@ -21,14 +21,15 @@
 | `round_tests.py` *、`contracts/limits/test-run.test.json`、`contracts/limits/cross-review.test-fix-attempts.json` * | 関連するテストを選んで実行する部品 | 4 |
 | `drive.py`、`finish_decide.py`、`fixer.py`、`criteria_decide.py`、`scope_decide.py`、`report_decide.py`、`contracts/data/review-criteria.json`、`contracts/schemas/io/cross-review.result.schema.json` | ラウンドにテストとその修正を組み込み、`test_failed` で終える | 5 |
 | `round_ci.py` *、`cli.py`、`drive.py`、`fixer.py`、`criteria_decide.py`、`contracts/data/review-criteria.json` | ラウンドの始めの CI の失敗の読み取り | 6 |
-| `rounds_decide.py` *、`drive.py` | 実行の通し番号・枠・延長・予備延長・再開 | 7 |
+| `rounds_decide.py` *、`drive.py`、`contracts/limits/cross-review.extension-rounds.json` * | 通常ラウンドと延長ラウンドの数え方・予備延長枠と変更要求の回数・再開 | 7 |
 | `drive.py`、`rounds_decide.py`、`finish_decide.py`、`fixer.py`、`criteria_decide.py`、`scope_decide.py`、`round_scope.py`、`report_decide.py`、`cli.py`、`contracts/data/review-criteria.json`、`contracts/schemas/io/cross-review.result.schema.json` | 責了（`signed_off`）と、その記録 | 8 |
 | `store.py`、`rounds_decide.py`、`cli.py`、`contracts/limits/cross-review.state-keep-days.json` * | 11.0.54 までの状態の移行と、古い保存先の掃除 | 9 |
-| `plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/src/ndf/core/route/launch_scripts.py` | 差分のレビューのステップと `--state-dir` を外す | 10 |
+| `plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/progress/plan_runs.py` | 差分のレビューのステップと `--state-dir` を外し、工程の世代を変更要求の回数として渡す | 10 |
 | `changes.py`、`reviewing.py`、`drive.py`、`round_scope.py`、`journal.py`、`leftover_decide.py` | マージ先のマージで入った変更を差分から差し引く | 11 |
 | `journal.py`、`reviewing.py`、`seats.py` | 未解決の指摘の確かめ直し | 12 |
 | `changes.py`、`journal.py`、`drive.py`、`report_decide.py` | 新しい指摘の出所の記録 | 13 |
-| `plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`・`02-fix-and-rotation.md`、`docs/glossary/glossary.json`・`ndf-cross-review.md` | 手順書と用語集 | 14 |
+| `plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`・`02-fix-and-rotation.md`、`docs/glossary/glossary.json`・`ndf-cross-review.md`、`docs/glossary.md` | 手順書と用語集 | 14 |
+| `plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/contracts/templates/design.json` | レビューの前にマージ先のマージと CI の待ちを置く（設計書の点 5 で範囲に入れると決まったときだけ） | 15 |
 
 ## タスク分解
 
@@ -82,10 +83,10 @@
 - **満たす受け入れ条件:** 16
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
-### Task 7: 実行の通し番号と枠で、実行し直しを続きのラウンドから回す
+### Task 7: ラウンドを PR を通して通常ラウンドと延長ラウンドで数え、掛け直しは延長ラウンドを 1 つ足す
 
-- **対象ファイル:** `rounds_decide.py`（新設）、`drive.py`、テスト `test_crossreview_rounds.py`（新設）・`test_crossreview_max_rounds.py`・`test_crossreview_resume.py`・`test_crossreview_scope.py`
-- **変更内容:** `rounds_decide` の `plan`・`next_slot`・`critical_like`・`pre_fix`・`ending`・`tests_resume` を作り、`drive` の `drive`・`_start`・`_drive_rounds`・`_round`・`_round_record`・`_save`・`_keeping`・`_ingest_pending` を通し番号と枠で回す形にする（決定 2・4）。終わった実行の後は 1 ラウンド、途中で止まった実行の後は同じ実行の枠の残り、critical が残る間は延長のラウンドを回し、延長の枠を使い切った後は予備延長枠（`--max-rounds` の半分を切り上げた数）の予備延長のラウンド（`kind: reserve`）を回す。予備延長枠も使い切ったときだけ、修正担当を起動せずに critical を人へ戻す
+- **対象ファイル:** `rounds_decide.py`（新設）、`drive.py`、`contracts/limits/cross-review.extension-rounds.json`（新設）、テスト `test_crossreview_rounds.py`（新設）・`test_crossreview_max_rounds.py`・`test_crossreview_resume.py`・`test_crossreview_scope.py`
+- **変更内容:** `rounds_decide` の `plan`・`next_slot`・`critical_like`・`pre_fix`・`ending`・`tests_resume` を作り、`drive` の `drive`・`_start`・`_drive_rounds`・`_round`・`_round_record`・`_save`・`_keeping`・`_ingest_pending` を、PR を通した通常ラウンドと延長ラウンドの数で回す形にする（決定 2・4）。通常ラウンドは `--max-rounds` まで、延長ラウンドは予備延長枠（上限の宣言 `cross-review.extension-rounds` の 2 に、`--gate-rejections` と状態の `gate_rejections` の大きいほうを足した数）まで回す。終わった後の掛け直しと変更要求の後の掛け直しは延長ラウンドを 1 つ足し、途中で止まった後の再開は通常ラウンドの残り（残らなければ延長ラウンド）を回す。予備延長枠が残らないときは、修正担当を起動せずに人へ戻す。`cli._run_parser` に `--gate-rejections` を足す
 - **満たす受け入れ条件:** 1・2・3・4・9。不変条件 I2
 - **進め方:** 失敗するテスト（`rounds_decide` は判定の表どおりに単体テストで縛る）→ 通す最小実装 → 整理
 
@@ -103,10 +104,10 @@
 - **満たす受け入れ条件:** 10（移行の部分）。不変条件 I6（掃除とロック）
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
-### Task 10: 実装のプランから差分のレビューのステップと --state-dir を外す
+### Task 10: 実装のプランから差分のレビューのステップと --state-dir を外し、変更要求の回数を渡す
 
-- **対象ファイル:** `plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、テスト `route/test_templates.py`・`route/test_flows.py`・`progress/test_units_invoke.py`
-- **変更内容:** 詳細設計書の「プランのテンプレート」のとおり、`review` のステップが成功したときだけ未解決のフラグを消し、`review-delta`・`mark-delta-unresolved` を削除する（決定 11）。`review_command` は `--state-dir` を渡さない
+- **対象ファイル:** `plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/progress/plan_runs.py`、テスト `route/test_templates.py`・`route/test_flows.py`・`progress/test_units_invoke.py`・`progress/test_invoke.py`
+- **変更内容:** 詳細設計書の「プランのテンプレート」のとおり、`review` のステップが成功したときだけ未解決のフラグを消し、`review-delta`・`mark-delta-unresolved` を削除する（決定 11）。`review_command` は `--state-dir` を渡さず、`plan_runs` が渡す工程の世代を `--gate-rejections` で渡す（決定 4）
 - **満たす受け入れ条件:** 3・7・19（未解決のフラグの部分）
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
@@ -131,10 +132,17 @@
 - **満たす受け入れ条件:** 11
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 
+### Task 15: レビューの前にマージ先のマージと CI の待ちを置く（決定 14 を範囲に入れると決まったとき）
+
+- **対象ファイル:** `plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/contracts/templates/design.json`、テスト `route/test_templates.py`・`route/test_flows.py`
+- **変更内容:** 設計書の決定 14 のとおり、`review` の前に、マージ先が進んでいればマージするステップ（`base-sync`）と `ci` の待ちを置き、`ci` が失敗すれば `review` へ進まずに `ci-fix` が直す。レビューの後の `conflict-check`・`ci` は残す。設計書の点 5 で別の Issue に分けると決まったときは、この Task を計画から外し、その Issue を起票する
+- **満たす受け入れ条件:** 無し（条件 3 の掛け直しを減らす。効果は条件 35 で測る）
+- **進め方:** 失敗するテスト（プランを流す差し替えで、`review` の前に `ci` が走ることを確かめる）→ 通す最小実装 → 整理
+
 ### Task 14: 手順書と用語集を新しい振る舞いに合わせる
 
 - **対象ファイル:** `plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`・`02-fix-and-rotation.md`、`docs/glossary/glossary.json`・`docs/glossary/ndf-cross-review.md`
-- **変更内容:** 保存先・続きの実行・責了・巻き直しの打ち直しの手順を書き直し、設計書の「用語」の 4 語を用語集へ反映する
+- **変更内容:** 保存先・通常ラウンドと延長ラウンド・責了・巻き直しの打ち直しの手順を書き直し、設計書の「用語」の語（責了・通常ラウンド・延長ラウンド・関連するテスト・予備延長枠・ラウンドを足す）を用語集へ反映する。用語集は設計の PR で `docs/glossary/glossary.json` に先に足してあるので、確定した出典（`source`）へ書き換える
 - **満たす受け入れ条件:** 無し（手順書の記述）
 - **進め方:** テスト駆動を適用しない（文書の変更）。手順書に書くコマンドは、書く前に実行して結果を確かめる。`ndf check` を通す
 
@@ -148,14 +156,15 @@
 | テストの部品 | Task 4 | 4850:14・4850:15 | 650 | 2 | テストの選び方の共用（round_tests が ndf.testing.related と means.suites_digest を使う） | 4 |  |
 | ラウンドのテスト | Task 5 | 4850:12・4850:13・4850:14・4850:20 | 750 | 3 | テストの部品（drive が round_tests.run_round_tests を呼ぶ）、プレリファクタリング（drive.py を上限の 1,000 行の内に収めるため、MVV の確かめの群を drive_mvv.py へ移した後で関数を足す） | 5 |  |
 | CI の失敗の読み取り | Task 6 | 4850:16 | 500 | 4 | ラウンドのテスト（drive.py・fixer.py・criteria_decide.py・review-criteria.json を同じく触り、修正担当への指示のテストの行に CI の行を足す）、保存先とロック（cli.py の _github_hub を同じく触る） | 6 |  |
-| 実行の計画 | Task 7 | 4850:1・4850:2・4850:3・4850:4・4850:9 | 900 | 5 | 保存先とロック（続きの実行が store.open_state で PR ごとの状態を読む）、CI の失敗の読み取り（drive.py の _drive_rounds と _round を同じく触る） | 7 |  |
-| 責了 | Task 8 | 4850:5・4850:6・4850:7・4850:8・4850:20 | 900 | 6 | 実行の計画（責了の判定が rounds_decide の最後のラウンドと pre_fix を使う） | 8 |  |
+| ラウンドの計画 | Task 7 | 4850:1・4850:2・4850:3・4850:4・4850:9 | 900 | 5 | 保存先とロック（掛け直しの延長ラウンドが store.open_state で PR ごとの状態を読む）、CI の失敗の読み取り（drive.py の _drive_rounds と _round を同じく触る） | 7 |  |
+| 責了 | Task 8 | 4850:5・4850:6・4850:7・4850:8・4850:20 | 900 | 6 | ラウンドの計画（責了の判定が rounds_decide の最後のラウンドと pre_fix を使う） | 8 |  |
 | 移行と掃除 | Task 9 | 4850:10 | 550 | 7 | 責了（rounds_decide.py と cli.py を同じく触り、移したラウンドを normalize_legacy で今の形にする） | 9 |  |
 | プランのテンプレート | Task 10 | 4850:3・4850:7・4850:19 | 250 | 8 | 移行と掃除（--state-dir を外すと 11.0.54 の置き場の状態を読まなくなるので、移行を先に入れる） | 11 |  |
 | マージ先の差し引き | Task 11 | 4850:17・4850:18 | 850 | 7 | 責了（drive.py と round_scope.py を同じく触り、差分の起点に責了としたコミットを含めた後で差分の作り方を変える） | 10 |  |
 | 確かめ直し | Task 12 | 4850:19 | 550 | 8 | マージ先の差し引き（reviewing.py と journal.py を同じく触る） | 12 |  |
 | 指摘の出所 | Task 13 | 4850:11 | 500 | 9 | 確かめ直し（journal.py を同じく触り、出所が changes.attribution を使う） | 13 |  |
-| 手順書と用語集 | Task 14 | 無し | 350 | 10 | プランのテンプレート（手順書が新しいプランのステップを説明する）、指摘の出所（手順書が出所の記録を説明する） | 14 |  |
+| 工程の順 | Task 15 | 無し | 300 | 9 | プランのテンプレート（impl.json を同じく触り、差分のレビューのステップを外した後でレビューの前のステップを足す） | 14 |  |
+| 手順書と用語集 | Task 14 | 無し | 350 | 10 | プランのテンプレート（手順書が新しいプランのステップを説明する）、指摘の出所（手順書が出所の記録を説明する）、工程の順（手順書がレビューの前のマージ先のマージと CI の待ちを説明する） | 15 |  |
 
 ## 並列と直列
 
@@ -165,18 +174,18 @@
 | 2 | 保存先とロック、テストの部品 | 保存先とロック: テストの選び方の共用、テストの部品、ラウンドのテスト<br>テストの部品: プレリファクタリング、保存先とロック | プレリファクタリング → 保存先とロック: cli.py を上限の 1,000 行の内に収めるため、記録の公開の群を cli_report.py へ移した後で関数を足す<br>テストの選び方の共用 → テストの部品: round_tests が ndf.testing.related と means.suites_digest を使う |
 | 3 | ラウンドのテスト | ラウンドのテスト: 保存先とロック | テストの部品 → ラウンドのテスト: drive が round_tests.run_round_tests を呼ぶ<br>プレリファクタリング → ラウンドのテスト: drive.py を上限の 1,000 行の内に収めるため、MVV の確かめの群を drive_mvv.py へ移した後で関数を足す |
 | 4 | CI の失敗の読み取り | CI の失敗の読み取り: 無し | ラウンドのテスト → CI の失敗の読み取り: drive.py・fixer.py・criteria_decide.py・review-criteria.json を同じく触り、修正担当への指示のテストの行に CI の行を足す<br>保存先とロック → CI の失敗の読み取り: cli.py の _github_hub を同じく触る |
-| 5 | 実行の計画 | 実行の計画: 無し | 保存先とロック → 実行の計画: 続きの実行が store.open_state で PR ごとの状態を読む<br>CI の失敗の読み取り → 実行の計画: drive.py の _drive_rounds と _round を同じく触る |
-| 6 | 責了 | 責了: 無し | 実行の計画 → 責了: 責了の判定が rounds_decide の最後のラウンドと pre_fix を使う |
-| 7 | 移行と掃除、マージ先の差し引き | 移行と掃除: マージ先の差し引き、確かめ直し、指摘の出所<br>マージ先の差し引き: 移行と掃除、プランのテンプレート | 責了 → 移行と掃除: rounds_decide.py と cli.py を同じく触り、移したラウンドを normalize_legacy で今の形にする<br>責了 → マージ先の差し引き: drive.py と round_scope.py を同じく触り、差分の起点に責了としたコミットを含めた後で差分の作り方を変える |
-| 8 | プランのテンプレート、確かめ直し | プランのテンプレート: マージ先の差し引き、確かめ直し、指摘の出所<br>確かめ直し: 移行と掃除、プランのテンプレート | 移行と掃除 → プランのテンプレート: --state-dir を外すと 11.0.54 の置き場の状態を読まなくなるので、移行を先に入れる<br>マージ先の差し引き → 確かめ直し: reviewing.py と journal.py を同じく触る |
-| 9 | 指摘の出所 | 指摘の出所: 移行と掃除、プランのテンプレート | 確かめ直し → 指摘の出所: journal.py を同じく触り、出所が changes.attribution を使う |
-| 10 | 手順書と用語集 | 手順書と用語集: 無し | プランのテンプレート → 手順書と用語集: 手順書が新しいプランのステップを説明する<br>指摘の出所 → 手順書と用語集: 手順書が出所の記録を説明する |
+| 5 | ラウンドの計画 | ラウンドの計画: 無し | 保存先とロック → ラウンドの計画: 掛け直しの延長ラウンドが store.open_state で PR ごとの状態を読む<br>CI の失敗の読み取り → ラウンドの計画: drive.py の _drive_rounds と _round を同じく触る |
+| 6 | 責了 | 責了: 無し | ラウンドの計画 → 責了: 責了の判定が rounds_decide の最後のラウンドと pre_fix を使う |
+| 7 | 移行と掃除、マージ先の差し引き | 移行と掃除: マージ先の差し引き、確かめ直し、指摘の出所<br>マージ先の差し引き: 移行と掃除、プランのテンプレート、工程の順 | 責了 → 移行と掃除: rounds_decide.py と cli.py を同じく触り、移したラウンドを normalize_legacy で今の形にする<br>責了 → マージ先の差し引き: drive.py と round_scope.py を同じく触り、差分の起点に責了としたコミットを含めた後で差分の作り方を変える |
+| 8 | プランのテンプレート、確かめ直し | プランのテンプレート: マージ先の差し引き、確かめ直し、指摘の出所<br>確かめ直し: 移行と掃除、プランのテンプレート、工程の順 | 移行と掃除 → プランのテンプレート: --state-dir を外すと 11.0.54 の置き場の状態を読まなくなるので、移行を先に入れる<br>マージ先の差し引き → 確かめ直し: reviewing.py と journal.py を同じく触る |
+| 9 | 指摘の出所、工程の順 | 指摘の出所: 移行と掃除、プランのテンプレート、工程の順<br>工程の順: マージ先の差し引き、確かめ直し、指摘の出所 | 確かめ直し → 指摘の出所: journal.py を同じく触り、出所が changes.attribution を使う<br>プランのテンプレート → 工程の順: impl.json を同じく触り、差分のレビューのステップを外した後でレビューの前のステップを足す |
+| 10 | 手順書と用語集 | 手順書と用語集: 無し | プランのテンプレート → 手順書と用語集: 手順書が新しいプランのステップを説明する<br>指摘の出所 → 手順書と用語集: 手順書が出所の記録を説明する<br>工程の順 → 手順書と用語集: 手順書がレビューの前のマージ先のマージと CI の待ちを説明する |
 
 ## リファクタリングの時機
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（プレリファクタリング） | `drive.py` の MVV の確かめの群を `drive_mvv.py` へ、`cli.py` の記録の公開の群を `cli_report.py` へ移す（Task 1） | `cli.py` は 998 行、`drive.py` は 902 行で上限は 1,000 行。14 タスク中 6 つが `drive.py` を、5 つが `cli.py` を触り、関数を足すと上限を超える。テストは `tests/domains/crossreview/` に 714 件ある |
+| 実装の前（プレリファクタリング） | `drive.py` の MVV の確かめの群を `drive_mvv.py` へ、`cli.py` の記録の公開の群を `cli_report.py` へ移す（Task 1） | `cli.py` は 998 行、`drive.py` は 902 行で上限は 1,000 行。15 タスク中 6 つが `drive.py` を、5 つが `cli.py` を触り、関数を足すと上限を超える。テストは `tests/domains/crossreview/` に 714 件ある |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | 修正担当への指示の定型文の組み立て（`criteria_decide.py`・`review-criteria.json`）と、`journal.py` の指摘の行の更新 | 定型文は Task 5・6・8 が、`journal.py` は Task 11・12・13 が、別々の単位で足すので、同じ形の処理が重なりやすい |
 
@@ -184,7 +193,7 @@
 
 | リスク | 対処 |
 | --- | --- |
-| 設計の承認で、承認する人が「承認されないときの切り替え先」を選ぶ（設計書の「設計の承認で確かめること」の 2 点） | ラウンドの総数の点は Task 7、テストを実行する者の点は Task 5・8 の中身が変わる。単位の分け方と依存は変えずに、その単位の変更内容だけを切り替え先に合わせる |
+| 設計の承認で、承認する人が推奨の案と違う案か、要求仕様の読み替えの切り替え先を選ぶ（設計書の「設計の承認で確かめること」） | 点 1・2 は Task 7・8、点 4 は Task 10、テストを実行する者の点は Task 5・8 の中身が変わる。単位の分け方と依存は変えずに、その単位の変更内容だけを選ばれた案に合わせる。点 5 で別の Issue に分けると決まったときは Task 15 を外す |
 | 見込みの行数が 1,000 行を超える（Task 7・8 は 900 行の見込み） | 超えそうになったら、単位の中のタスクの依存の向きで分ける案を `ndf plan units check` の `split` から選び、承認を取り直す |
 | 後のスプリント（受け入れ条件 21〜24）が `fixer.py` と `drive.py` を変える | このスプリントのマージの後に始める（設計書の「影響と危険」） |
 | Task 10 で `--state-dir` を外した後、11.0.54 の置き場の状態が読まれず 1 ラウンド目に戻る | Task 9（移行）を Task 10 の前に置く依存を単位のファイルに書いた |

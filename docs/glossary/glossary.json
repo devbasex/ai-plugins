@@ -3301,7 +3301,7 @@
     {
       "term": "ラウンドを足す",
       "context": "ndf-cross-review",
-      "meaning": "終わった実行の後に同じコマンドを実行し直し、続きの番号のラウンドを 1 つ回すこと",
+      "meaning": "終わった後に同じコマンドを実行し直し、延長ラウンドを 1 つ回すこと",
       "source": "",
       "pending_source": "issues/issue-4850-design.md"
     },
@@ -4076,17 +4076,26 @@
     {
       "term": "責了",
       "context": "ndf-cross-review",
-      "meaning": "cross-review の終わり方の 1 つ。実行の最後のラウンドで修正が入り（修正が必須の major・CI の失敗・テストの失敗のどれかを直した）、修正の前の判定に critical が無いとき、修正担当が直して自己レビューを残し、関連するテストが成功したことで終える。指摘が 0 件でも、CI かテストの失敗を直したラウンドは責了になる。レビュー済みと同じに扱う",
+      "meaning": "cross-review の終わり方の 1 つ。最後のラウンドで修正が入り（修正が必須の major・CI の失敗・テストの失敗のどれかを直した）、修正の前の判定に critical が無いとき、修正担当が直して自己レビューを残し、関連するテストが成功したことで終える。指摘が 0 件でも、CI かテストの失敗を直したラウンドは責了になる。レビュー済みと同じに扱う",
       "source": "",
       "pending_source": "issues/issue-4850-design.md",
       "code": "signed_off"
     },
     {
-      "term": "続きの実行",
+      "term": "通常ラウンド",
       "context": "ndf-cross-review",
-      "meaning": "前の実行が終わった PR に ndf cross-review run を実行し直し、通し番号を 1 つ進めて始める実行。通常のラウンドの数は原則 1 である。途中で止まった実行を同じ通し番号で続けるものは「同じ実行の再開」と呼び、この語に含めない（再開では、同じ実行の通常のラウンドの残りを回す）。どちらの「実行」も、run の起動 1 回ではなく、同じ通し番号のラウンドの並びを指す",
+      "meaning": "cross-review のラウンドのうち、最初の起動から番号の順に回すもの。1 つの PR を通して --max-rounds（設計の PR は 3、ほかは 4）まで回し、途中で止まった後の再開では残りを続けて回す",
       "source": "",
-      "pending_source": "issues/issue-4850-design.md"
+      "pending_source": "issues/issue-4850-design.md",
+      "code": "normal"
+    },
+    {
+      "term": "延長ラウンド",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、最後のラウンドで critical を直した後に足し、相手役は前に読まれたコミットからの差分だけを読む。回せる数は予備延長枠の大きさまでである",
+      "source": "",
+      "pending_source": "issues/issue-4850-design.md",
+      "code": "extension"
     },
     {
       "term": "関連するテスト",
@@ -4098,10 +4107,10 @@
     {
       "term": "予備延長枠",
       "context": "ndf-cross-review",
-      "meaning": "cross-review の 1 つの実行で、延長のラウンドを --max-rounds の数だけ回し終えた後も critical と同じに扱う項目が残るときに回せる、追加のラウンドの数。大きさは --max-rounds の半分を切り上げた数（既定の上限 3 と 4 で 2）で、そのラウンドは kind の値 reserve で記録する。使い切るまでは critical を人へ戻さない",
+      "meaning": "cross-review の 1 つの PR で延長ラウンドを回せる数。基本の大きさ 2 に、その PR の承認ゲートの変更要求の回数を足した数である。PR を通して数え、再開でも掛け直しでも戻らない。使い切った後は、延長ラウンドを足さずに人へ戻す",
       "source": "",
       "pending_source": "issues/issue-4850-design.md",
-      "code": "reserve"
+      "code": "cross-review.extension-rounds"
     },
     {
       "term": "AI の実行量",

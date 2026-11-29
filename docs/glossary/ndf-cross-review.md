@@ -40,7 +40,7 @@ Pull Request のレビューを CLI へ委譲し、指摘の修正と検証を�
 | 結果を変える引数 | `result_args` | cross-review・cross-refactoring の drive が `init` へ渡す引数のうち、保存先・出力だけを変えるものを除いた残り。完了の記録に残し、打ち直しで今回と比べる | — | — | `docs/specifications/cross-drive-rerun-pause-and-denials.md` |
 | レビューの状態ファイル | — | cross-review が <worktree>/.cross_review/cross-review-pr<PR>-state.json に置く、ラウンドの履歴（rounds）と終わり方（final）の記録 | — | — | `docs/specifications/cross-review-reopen-and-hook-deadline.md` |
 | 修正の記録 | — | 修正の工程が作る戻り値ファイル（fix-pr<PR>-result.json）を merge-fix がレビューの状態ファイルへ読み込んだもの。ホストが自分で直したときは state.py record-fix が同じ形で作る。修正必須のラウンドの次のラウンドを始める条件 | — | — | `docs/specifications/cross-review-reopen-and-hook-deadline.md` |
-| ラウンドを足す | — | 終わった実行の後に同じコマンドを実行し直し、続きの番号のラウンドを 1 つ回すこと | — | — | — |
+| ラウンドを足す | — | 終わった後に同じコマンドを実行し直し、延長ラウンドを 1 つ回すこと | — | — | — |
 | 最終ステータス | `review_status` | cross-review の収束の終わり方を表す 1 語（approved / unverified / final の値 / unknown）。loop_drive.review_status が状態ファイルから決める | — | — | — |
 | 回答ファイル | — | 駆動が止まりで示す items[0].result_file。止まりへの回答を書き、同じコマンドの打ち直しが読む。担当 CLI の結果ファイルとは別 | — | — | — |
 | 席 | — | cross-review の 1 ラウンドの 2 つのレビュー担当のスロット。席の名前は相手役の名前で、claude の読むだけの起動で埋めた 2 つ目の席は claude-2 と呼ぶ | — | — | `docs/specifications/cross-assignee-reassignment-on-no-result.md` |
@@ -53,7 +53,8 @@ Pull Request のレビューを CLI へ委譲し、指摘の修正と検証を�
 | レビュー範囲 | — | そのラウンドで担当が見る差分。base と head の SHA の組と、その間の変更ファイル | — | — | `docs/specifications/cross-review-review-scope.md` |
 | 読んだファイル数 | — | 担当が結果ファイルの read_files に書く、レビュー範囲のうち差分を読んだファイルの数。担当の自己申告 | — | — | `docs/specifications/cross-review-review-scope.md` |
 | 範囲の検証 | — | 判定で、通した担当の読んだファイル数をレビュー範囲のファイル数と突き合わせ、半分に満たない・測れない担当の「通した」を収束に数えないこと | — | — | `docs/specifications/cross-review-review-scope.md` |
-| 責了 | `signed_off` | cross-review の終わり方の 1 つ。実行の最後のラウンドで修正が入り（修正が必須の major・CI の失敗・テストの失敗のどれかを直した）、修正の前の判定に critical が無いとき、修正担当が直して自己レビューを残し、関連するテストが成功したことで終える。指摘が 0 件でも、CI かテストの失敗を直したラウンドは責了になる。レビュー済みと同じに扱う | — | — | — |
-| 続きの実行 | — | 前の実行が終わった PR に ndf cross-review run を実行し直し、通し番号を 1 つ進めて始める実行。通常のラウンドの数は原則 1 である。途中で止まった実行を同じ通し番号で続けるものは「同じ実行の再開」と呼び、この語に含めない（再開では、同じ実行の通常のラウンドの残りを回す）。どちらの「実行」も、run の起動 1 回ではなく、同じ通し番号のラウンドの並びを指す | — | — | — |
+| 責了 | `signed_off` | cross-review の終わり方の 1 つ。最後のラウンドで修正が入り（修正が必須の major・CI の失敗・テストの失敗のどれかを直した）、修正の前の判定に critical が無いとき、修正担当が直して自己レビューを残し、関連するテストが成功したことで終える。指摘が 0 件でも、CI かテストの失敗を直したラウンドは責了になる。レビュー済みと同じに扱う | — | — | — |
+| 通常ラウンド | `normal` | cross-review のラウンドのうち、最初の起動から番号の順に回すもの。1 つの PR を通して --max-rounds（設計の PR は 3、ほかは 4）まで回し、途中で止まった後の再開では残りを続けて回す | — | — | — |
+| 延長ラウンド | `extension` | cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、最後のラウンドで critical を直した後に足し、相手役は前に読まれたコミットからの差分だけを読む。回せる数は予備延長枠の大きさまでである | — | — | — |
 | 関連するテスト | — | ラウンドで変わったファイルから機械が選んだ、手元で実行するテストのファイル | — | — | — |
-| 予備延長枠 | `reserve` | cross-review の 1 つの実行で、延長のラウンドを --max-rounds の数だけ回し終えた後も critical と同じに扱う項目が残るときに回せる、追加のラウンドの数。大きさは --max-rounds の半分を切り上げた数（既定の上限 3 と 4 で 2）で、そのラウンドは kind の値 reserve で記録する。使い切るまでは critical を人へ戻さない | — | — | — |
+| 予備延長枠 | `cross-review.extension-rounds` | cross-review の 1 つの PR で延長ラウンドを回せる数。基本の大きさ 2 に、その PR の承認ゲートの変更要求の回数を足した数である。PR を通して数え、再開でも掛け直しでも戻らない。使い切った後は、延長ラウンドを足さずに人へ戻す | — | — | — |
