@@ -531,7 +531,7 @@ def _commit_files(repo: Path, doc: dict | None = None, plan: str = FILE_PLAN) ->
 def _approval(repo: Path, head: str, work_root: Path, *, omitted=(4,), context_omitted=None) -> plan_runs.SprintPlan:
     """コミット `head` を確かめて承認した記録を持つスプリントの状態（記録の形は `design_record.build`）。"""
     report = units_files.check(units_files.Tree(repo, head), [3, 4], list(omitted), LIMITS, CRITERIA, False)
-    assert units_files.findings(report) == []
+    assert units_files.stop_findings(report) == []
     units = units_files.design_units_of(report, head, BRANCH, [3, 4], LIMITS)
     record = design_record.build({"repo": "o/r", "pr": 1, "head": head, "base": "main"}, units)
     held = tuple(omitted if context_omitted is None else context_omitted)

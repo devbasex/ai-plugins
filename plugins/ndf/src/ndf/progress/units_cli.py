@@ -133,13 +133,13 @@ def _flow(d: run.Drive) -> dict[str, Any]:
     if ours and m.action in (run.Action.FAILED, run.Action.GATE):
         return run.report(v, m)
     if played is not None:
-        return _done(v, played.name)
+        return _stage_finished(v, played.name)
     ended = _ended_stage(v)
     if ended is None:
         return _not_next(v, m)
     # 打ち直しは記録を読むだけで、進捗記録（課題と PR の本文）を読み書きしない。今の状態は `ndf progress resync` で揃える
     d.warnings.extend(completion_warnings(v, ended))
-    return _done(v, ended)
+    return _stage_finished(v, ended)
 
 
 def _end_event(v: run.View, stage: str) -> model.EventDraft | None:
@@ -163,7 +163,7 @@ def _not_next(v: run.View, m: run.Move) -> dict[str, Any]:
     return result.stopped(run.TOOL, "precondition", detail, metrics={"machine_id": v.machine_id})
 
 
-def _done(v: run.View, stage: str) -> dict[str, Any]:
+def _stage_finished(v: run.View, stage: str) -> dict[str, Any]:
     """流し終えた結果。開始の条件が偽で飛ばしたときは、その条件を書く。"""
     last = _end_event(v, stage)
     assert last is not None

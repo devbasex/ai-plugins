@@ -158,7 +158,7 @@ def test_base_without_head_is_invalid_before_any_request(serve, capsys, last_res
 
 @pytest.fixture
 def origin(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """作業場所の origin が `ORIGIN` の偽の git。読んだら印を足す一覧を返す。"""
+    """作業場所の origin が `ORIGIN` の偽の git。読むたびに呼んだメソッドの名前を足す一覧を返す。"""
     read: list[str] = []
 
     class FakeGit:

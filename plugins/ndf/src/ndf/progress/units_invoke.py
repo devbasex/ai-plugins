@@ -234,7 +234,7 @@ def _units_from_files(
             limits = units_files.limits_of(units_files.project_of(tree))
             criteria = counted(issues)
         report = units_files.check_collected(tree, targets, limits, criteria, False)
-        bad = units_files.findings(report)
+        bad = units_files.stop_findings(report)
         if bad:
             reasons = "; ".join(f"{f.rule} {f.unit}: {f.reason}" for f in bad)
             raise UnitsStopped("invalid", f"単位のファイルが確かめを通らない: {reasons}")

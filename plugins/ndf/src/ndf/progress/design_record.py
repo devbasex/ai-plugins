@@ -17,7 +17,8 @@ from ndf.core.plan import runner as plan_runner
 from ndf.core.plan import units_files
 from ndf.progress import folding, invoke, model, run_view, stages
 
-RECORD_VERSION = 1
+# 承認の記録（payload のキー `design_target` の値）の形のバージョン。解析の記録の形のバージョンとは別の事実
+TARGET_VERSION = 1
 # 承認の回答の payload の、記録のキー
 TARGET_KEY = "design_target"
 # 記録を組む工程（定義の id）と承認ゲートの区分・単位を流す工程の定義（ファイル名が id）
@@ -71,7 +72,7 @@ def build(reviewed: Optional[Mapping[str, Any]], design_units: Optional[Mapping[
 
 def _record(review: Mapping[str, Any], design_units: Mapping[str, Any]) -> dict[str, Any]:
     return {
-        "version": RECORD_VERSION,
+        "version": TARGET_VERSION,
         "review": {k: review[k] for k in _keys_of("reviewed")},
         "sprint_branch": design_units["branch"],
         "targets": {k: design_units[k] for k in ("issues", "handling", "omitted")},

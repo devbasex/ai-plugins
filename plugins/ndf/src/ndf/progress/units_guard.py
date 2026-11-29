@@ -56,7 +56,7 @@ class Instructions(NamedTuple):
     review: Optional[Path]
 
 
-def _guard_record(branch: str, base: str, approval: Approval, issues: Collection[int], digest: str) -> dict[str, Any]:
+def _guard_entry(branch: str, base: str, approval: Approval, issues: Collection[int], digest: str) -> dict[str, Any]:
     """起動の記録の中身。"""
     return {
         "branch": branch,
@@ -70,7 +70,7 @@ def _guard_record(branch: str, base: str, approval: Approval, issues: Collection
 
 def record_launch(work_root: Path, branch: str, base: str, approval: Approval, issues: Collection[int], unit_file: Optional[Path]) -> None:
     """単位のブランチ `branch` の実装のプランを、承認 `approval` の下で起動することを残す。起動のたびに書き直す。"""
-    content = _guard_record(branch, base, approval, issues, _instruction_hash(unit_file))
+    content = _guard_entry(branch, base, approval, issues, _instruction_hash(unit_file))
     plan_files.write_json(_guard_path(work_root, branch), content)
 
 
@@ -110,7 +110,7 @@ def _matches_launch(st: store.Store, view: run_view.View, branch: str, base: str
         return False
     held = plan_files.read_json(_guard_path(run_view.work_root(st.root, view.machine_id), branch))
     approval = Approval(record, design_record.approval_seq_of(view))
-    return held == _guard_record(branch, base, approval, issues, digest)
+    return held == _guard_entry(branch, base, approval, issues, digest)
 
 
 def guard(st: store.Store, repo: str, issues: Collection[int], base: str, branch: str, instructions: Instructions) -> list[str]:

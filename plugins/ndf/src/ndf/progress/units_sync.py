@@ -250,7 +250,7 @@ def _check_merged(s: _Sync, hub: Hub) -> None:
         raise _Stop("refused", f"PR #{number} が承認の記録と違う: {' / '.join(wrong)}")
 
 
-def _listing(s: _Sync, commit: str) -> dict[str, tuple[str, str, str]]:
+def _issue_listing(s: _Sync, commit: str) -> dict[str, tuple[str, str, str]]:
     """コミットの `issues/` の直下の項目（(モード, 種類, id)）。`commit` は完全な SHA で、同じ SHA は 1 回だけ読む。"""
     if commit not in s.listings:
         found = units_files.Tree(s.root, commit).listing()
@@ -262,7 +262,7 @@ def _documents(s: _Sync) -> list[str]:
     """承認した HEAD にある、記録の課題の単位のファイル・実装計画・要求と設計の文書。"""
     issues = {int(n) for n in s.record["targets"]["issues"]}
     found = []
-    for path, (mode, _, _) in sorted(_listing(s, s.head).items()):
+    for path, (mode, _, _) in sorted(_issue_listing(s, s.head).items()):
         named = _DOCUMENT.match(path)
         if named is None or not issues & {int(n) for n in named.group(1).split("-")}:
             continue
@@ -274,7 +274,7 @@ def _documents(s: _Sync) -> list[str]:
 
 def _differing(s: _Sync, commit: str, files: Sequence[str]) -> list[str]:
     """`commit` の中身が承認した HEAD と違うファイル。"""
-    now, approved = _listing(s, commit), _listing(s, s.head)
+    now, approved = _issue_listing(s, commit), _issue_listing(s, s.head)
     return [path for path in files if now.get(path) != approved.get(path)]
 
 
@@ -286,7 +286,7 @@ def _tip_after_checks(s: _Sync, files: Sequence[str], tip: Optional[str]) -> tup
     if s.git.commit_or_none("MERGE_HEAD") is not None:
         raise _Stop("precondition", "作業場所がマージの途中である。終えるか中止してから打ち直す")
     local = s.git.rev_parse("HEAD")
-    base, ours = _listing(s, s.git.merge_base(local, s.head)), _listing(s, local)
+    base, ours = _issue_listing(s, s.git.merge_base(local, s.head)), _issue_listing(s, local)
     conflicts = [path for path in _differing(s, local, files) if ours.get(path) != base.get(path)]
     if conflicts:
         raise _Stop("base_conflict", f"{s.branch} の側も変えていて、承認した中身と違う: {', '.join(conflicts)}")

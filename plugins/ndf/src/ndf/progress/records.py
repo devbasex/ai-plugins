@@ -133,7 +133,7 @@ def failure_summary(stored: Mapping[str, Any]) -> str:
     return f"{_where(stored['target'], stored['number'])}進捗記録を書けない（{stored['source']} の失敗{http}）"
 
 
-def _failure(exc: Exception, target: Optional[str] = None, number: Optional[int] = None) -> SyncFailure:
+def _sync_failure(exc: Exception, target: Optional[str] = None, number: Optional[int] = None) -> SyncFailure:
     source = "GitHub" if isinstance(exc, GitHubError) else "Git"
     return SyncFailure(target, number, source, getattr(exc, "status", 0), str(exc))
 
@@ -146,7 +146,7 @@ def sync_records(v: View, cwd: Path, make: Callable[[Path], Records]) -> tuple[l
     try:
         records = make(cwd)
     except (GitError, GitHubError) as exc:
-        return [], [_failure(exc)]
+        return [], [_sync_failure(exc)]
     items, errors = [], []
     for kind, number, heading, content in _targets(v):
         try:
@@ -156,5 +156,5 @@ def sync_records(v: View, cwd: Path, make: Callable[[Path], Records]) -> tuple[l
                 records.write(number, new)
             items.append({"kind": kind, "number": number, "changed": new != body})
         except GitHubError as exc:
-            errors.append(_failure(exc, kind, number))
+            errors.append(_sync_failure(exc, kind, number))
     return items, errors

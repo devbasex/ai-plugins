@@ -250,7 +250,7 @@ def _watch(args: argparse.Namespace) -> dict:
     # マージの段階がテストのチェックの落ちを読んでいれば、読み直しが pending でも理由は `test_failed` に決まるので待たない
     classifier = Classifier(args.test, args.merge_failed if args.after_merge else None)
     watch = Watch(_unread, args.budget, on_round=_progress, decided=lambda r: classifier.cause(r) == "test_failed")
-    hub = GitHub(_repo_of(args), github_mod.client(remaining=watch.remaining))
+    hub = GitHub(_target_repo(args), github_mod.client(remaining=watch.remaining))
     pull = hub.pull(args.pr)
     changed = _target_changed(args, pull)
     if changed is not None:
@@ -354,13 +354,13 @@ def _report(args: argparse.Namespace, pull: github_mod.Pull, hub: GitHub, watche
     return result.stopped(TOOL, kind, detail, instance=pull.head_sha, items=items, metrics=metrics)
 
 
-def _repo_of(args: argparse.Namespace) -> str:
+def _target_repo(args: argparse.Namespace) -> str:
     """対象のリポジトリ名。`--repo` があればそれ、無ければ作業場所の remote から決める。"""
     return args.repo if args.repo else git.Git().remote_repo()
 
 
 def _hub(args: argparse.Namespace) -> GitHub:
-    return GitHub(_repo_of(args), github_mod.client())
+    return GitHub(_target_repo(args), github_mod.client())
 
 
 def _open_pull(hub: GitHub, branch: str) -> Optional[Pull]:

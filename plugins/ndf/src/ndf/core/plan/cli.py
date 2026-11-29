@@ -388,7 +388,7 @@ def _checked_units(a: argparse.Namespace, targets: _Targets, reviewed: Optional[
     else:
         counts = _criteria_counts(targets.root, targets.issues)
         report = units_files.check(tree, targets.issues, targets.omitted, limits_held, counts, docs)
-    bad = [{"kind": "violation", **found._asdict()} for found in units_files.findings(report)]
+    bad = [{"kind": "violation", **found._asdict()} for found in units_files.stop_findings(report)]
     warnings = [f"{w.rule} {w.unit}: {w.reason}" for w in report.judgement.warnings]
     metrics = {"units": len(report.judgement.views), "violations": len(bad), "warnings": len(warnings)}
     splits = units_files.split_items(report)

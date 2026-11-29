@@ -536,7 +536,7 @@ def design_units_of(report: Report, head: str, branch: str, issues: Sequence[int
     }
 
 
-def findings(report: Report) -> list[ud.Finding]:
+def stop_findings(report: Report) -> list[ud.Finding]:
     """止める理由の並び。規則の番号のほか、欠落は `missing`、タスクの食い違いは `tasks`、表の食い違いは `tables`。"""
     found = [ud.Finding("missing", "", f"#{issue} の単位のファイルが無い") for issue in report.missing]
     for gap in report.task_gaps:
@@ -702,7 +702,7 @@ def _unit_cells(mine: Sequence[ud.View], views: Sequence[ud.View]) -> list[list[
 def _closures(views: Sequence[ud.View]) -> dict[tuple[str, str], set[tuple[str, str]]]:
     """単位ごとの、間接を含む先に要る単位。"""
     direct = {(v.file, v.name): dict.fromkeys((f, n) for f, n, _ in v.after) for v in views}
-    return {key: set(ud._closure(key, direct)) for key in direct}
+    return {key: set(ud._needed_closure(key, direct)) for key in direct}
 
 
 def _parallel_rows(mine: Sequence[ud.View], views: Sequence[ud.View]) -> list[list[str]]:

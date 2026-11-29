@@ -350,7 +350,7 @@ def _unit_graph(files, homes, owner, bad):
     return graph, edges
 
 
-def _closure(key: _Key, graph: Mapping[_Key, Mapping[_Key, None]]) -> frozenset[_Key]:
+def _needed_closure(key: _Key, graph: Mapping[_Key, Mapping[_Key, None]]) -> frozenset[_Key]:
     """間接を含む先に要る単位の集合（輪にかかる単位だけに使う）。"""
     seen: set[_Key] = set()
     stack = list(graph[key])
@@ -384,7 +384,7 @@ def _closures_and_orders(graph, bad) -> tuple[dict[_Key, frozenset[_Key]], dict[
         sorter.done(*ready)
     tangled = [k for k in graph if k not in closure]
     for k in tangled:
-        closure[k] = _closure(k, graph)
+        closure[k] = _needed_closure(k, graph)
         order[k] = 0
     if cyclic:
         cycle = sorted(k for k in tangled if k in closure[k])
