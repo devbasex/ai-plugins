@@ -848,16 +848,19 @@ def shutdown() -> None:
 
 
 @contextmanager
-def session(root: Path, run_key: str, database_url: str | None = None) -> Iterator[SweepResult]:
+def session(root: Path, run_key: str, database_url: str | None = None, before: Callable[[], None] | None = None) -> Iterator[SweepResult]:
     """1 つの実行のキーで DBOS を使うセグメント。保存先を用意し、キーのロックを取り、片付けてから起動する。
 
-    抜けるときに DBOS を閉じ、SQLite ならキーの耐久ワークフローがすべて終わっていれば retired/ へ移す。
-    渡す値は起動の前の片付けの結果。
+    `before` はロックを取った後、片付けと DBOS の起動の前に打つ（#4575 の決定 2）。失敗すれば DBOS を起動せず、
+    ロックを放して例外を呼び手へ渡す。抜けるときに DBOS を閉じ、SQLite ならキーの耐久ワークフローがすべて
+    終わっていれば retired/ へ移す。渡す値は起動の前の片付けの結果。
     """
     prepare_store(root)
     url = database_url or run_url(root, run_key)
     sqlite = locks.is_sqlite(url)
     with run_lock(root, run_key, database_url) as _held:
+        if before is not None:
+            before()
         swept = sweep(root) if sqlite else sweep_url(root, url)
         launch(url, run_key)
         try:
