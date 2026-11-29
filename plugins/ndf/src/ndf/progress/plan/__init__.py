@@ -292,7 +292,7 @@ def resolve_after(
     for ref in refs:
         name, _, rest = ref.partition("/")
         key = works[name].get(rest) if rest and name in works else None
-        hint = (gone or {}).get(name, {}).get(rest) if rest else None
+        hint = gone[name].get(rest) if rest and gone is not None and name in gone else None
         if hint is not None and key is None:
             errs.append(f"after の先 {ref} は中止した行を指す。{hint}（I21）")
         elif rest and name in works and key is None:
