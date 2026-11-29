@@ -11,7 +11,9 @@ ndf lanes start --resume <計画>                   ファイルを読まずに�
 ndf lanes run <計画>                             計画を進める耐久ワークフローを前で流す（start が切り離して打つ）
 ndf lanes wait <計画> [--after <番号>]           計画の知らせ（リクエスト・終わり・止まり）を、渡した番号より後からすべて待って返す
 ndf lanes status <計画>                          計画とレーンのステートマシンから計画の状態を出す
-ndf lanes lane add <計画> <lane.json> [--request <リクエスト>]
+ndf lanes lane add <計画> <lane.json> [<スプリント実行計画のファイル>] [--replace <レーン>/<行>] [--request <リクエスト>]
+                                                 レーンを足す。スプリント実行計画を指すレーンは、そのファイルを渡す。--replace は
+                                                 作業から作った行を中止し、足すレーンへ移す（同じトランザクションで書く）
 ndf lanes set <計画> <レーン> [--touches <場所>...] [--after <先>...] --reason <理由> [--request <リクエスト>]
 ndf lanes move <計画> <元のレーン> <行> <先のレーン> --reason <理由>
 ndf lanes stop <計画> [--now] --reason <理由>       区切りで止める（--now はすぐ中止する）。再開は start --resume <計画> を打つ
@@ -52,6 +54,7 @@ from ndf.progress.plan import (
     LANE_SCHEMA,
     RELEASE_RESULTS,
     RELEASED,
+    SPRINT_PLAN,
     TOOL,
     PlanInputError,
     PlanInputs,
@@ -67,6 +70,7 @@ from ndf.progress.plan import (
     plan_id,
     read_doc,
     read_inputs,
+    read_plan_file,
     record_release,
     released_where,
     resume_plan,
@@ -159,7 +163,10 @@ def _cmd_status(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
 
 def _cmd_lane_add(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
     decl = read_doc(Path(a.lane_file), LANE_SCHEMA, "レーンの設定")
-    tid = add_lane(conn, _pid(conn, repo, a.plan), decl, a.request)
+    sprint_plan = None if a.sprint_plan_file is None else read_plan_file(Path(a.sprint_plan_file))
+    if sprint_plan is not None and sprint_plan.kind != SPRINT_PLAN:
+        raise PlanInputError(f"lane add の 3 つ目に渡すのはスプリント実行計画だけ: {sprint_plan.path}")
+    tid = add_lane(conn, _pid(conn, repo, a.plan), decl, a.request, sprint_plan, a.replace)
     return _ok(f"計画 {a.plan} にレーン {decl['name']} を足した", lane_machine_id=tid)
 
 
@@ -176,7 +183,7 @@ def _cmd_move(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str
 
 def _cmd_stop(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
     if not a.now:
-        return _pause(a, conn, repo)
+        return _stop_at_boundary(a, conn, repo)
     running = stop_plan(conn, _pid(conn, repo, a.plan), a.reason)
     items = [{"sprint_id": s, "next": result.command("progress", "cancel", s, "--reason", a.reason)} for s in running]
     out = _ok(f"計画 {a.plan} を中止した（実行中のスプリント {len(running)}）", running=running)
@@ -184,7 +191,7 @@ def _cmd_stop(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str
     return out
 
 
-def _pause(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
+def _stop_at_boundary(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
     """区切りで止める。実行中の行は終わりまで流れ、再開は `start --resume <計画>` で同じ名前の計画を選ぶ。
 
     計画のファイルを渡す `start` は、前のバージョンで作った計画とファイルの要約が合わない計画を断るので、`next` はファイルを要しない形にする。
@@ -320,6 +327,14 @@ COMMANDS: dict[str, Command] = {
 ArgMaker = Callable[[argparse.ArgumentParser], Any]
 
 
+def _replace_ref(value: str) -> tuple[str, str]:
+    """`--replace` の値 `<レーン>/<行>` を（レーン, 行）に分ける（argparse の `type`）。"""
+    name, _, row = value.partition("/")
+    if not name or not row or "/" in row:
+        raise argparse.ArgumentTypeError(f"--replace は <レーン>/<行> の形で渡す: {value}")
+    return name, row
+
+
 def _arg_row(p: argparse.ArgumentParser) -> Any:
     return p.add_argument("row", help="行のキー（r1 など）")
 
@@ -416,6 +431,13 @@ def parser() -> argparse.ArgumentParser:
     add = sub.add_parser("lane").add_subparsers(dest="lane_action", required=True).add_parser("add")
     add.add_argument("plan")
     add.add_argument("lane_file")
+    add.add_argument("sprint_plan_file", nargs="?", help="足すレーンが参照するスプリント実行計画のファイル")
+    add.add_argument(
+        "--replace",
+        type=_replace_ref,
+        metavar="レーン/行",
+        help="作業から作った未着手の行を中止し、足すレーンへ移す（足すレーンは作業 1 つのスプリント実行計画を参照する）",
+    )
     add.add_argument("--request")
     st = sub.add_parser("set")
     st.add_argument("plan")

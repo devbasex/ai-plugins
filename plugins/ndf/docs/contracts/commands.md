@@ -144,7 +144,7 @@
 | --- | --- |
 | `ndf lanes answered` | `sprint_id`（string・必須・位置）<br>`--answer`（string・必須） |
 | `ndf lanes init` | `plan_file`（string・必須・位置）: 並列開発計画か、単独のスプリント実行計画のファイル<br>`sprint_plan_files`（array of string・任意・位置）: 先頭に並列開発計画を渡すときは、レーンが参照するスプリント実行計画のファイルをすべて続けて渡す。先頭にスプリント実行計画を渡すときは、追加のファイルを渡さない |
-| `ndf lanes lane add` | `plan`（string・必須・位置）<br>`lane_file`（string・必須・位置）<br>`--request`（string・任意） |
+| `ndf lanes lane add` | `plan`（string・必須・位置）<br>`lane_file`（string・必須・位置）<br>`sprint_plan_file`（string・任意・位置）: 足すレーンが参照するスプリント実行計画のファイル<br>`--replace`（string・任意）: 作業から作った未着手の行を中止し、足すレーンへ移す（足すレーンは作業 1 つのスプリント実行計画を参照する）<br>`--request`（string・任意） |
 | `ndf lanes move` | `plan`（string・必須・位置）<br>`from_lane`（string・必須・位置）<br>`row`（string・必須・位置）<br>`to_lane`（string・必須・位置）<br>`--reason`（string・必須） |
 | `ndf lanes question` | `plan`（string・必須・位置）<br>`--wrapper`（string・必須）: 質問を出したレーンのラッパーの名前（NDF_RELAY_NAME）<br>`--question`（string・必須）: hook が書いた質問のファイル（question.json） |
 | `ndf lanes release` | `plan`（string・必須・位置）<br>`requests`（array of string・必須・位置）<br>`--result`（string・必須・値 `released`・`rejected`）<br>`--reason`（string・必須）<br>`--version`（string・任意）<br>`--release`（string・任意） |

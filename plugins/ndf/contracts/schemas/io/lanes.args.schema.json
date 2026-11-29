@@ -69,6 +69,15 @@
           "type": "string",
           "x-ndf-positional": true
         },
+        "sprint_plan_file": {
+          "type": "string",
+          "description": "足すレーンが参照するスプリント実行計画のファイル",
+          "x-ndf-positional": true
+        },
+        "--replace": {
+          "type": "string",
+          "description": "作業から作った未着手の行を中止し、足すレーンへ移す（足すレーンは作業 1 つのスプリント実行計画を参照する）"
+        },
         "--request": {
           "type": "string"
         }
