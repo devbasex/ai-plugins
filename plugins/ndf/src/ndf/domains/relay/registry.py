@@ -166,6 +166,17 @@ def read_alive(state_dir: Path, environ: Mapping[str, str]) -> Alive:
     return Alive(running(state_dir), legacy_running(environ))
 
 
+def read_alive_for_mix(state_dir: Path, environ: Mapping[str, str], skip: Optional[str]) -> Alive:
+    """混在の判定（`version_mix`）だけに使う稼働の一覧。本数を数えないラッパー自身の起動が使う。
+
+    旧い NDF 10.x の保存先を先に読み、置き換え対象 `skip` のほかに稼働があれば、`version_mix` はそれだけで断るので、
+    今のバージョンの保存先を読まない（配下の錠の確かめと状態ファイルの読み取りを省く）。そのときの `current` は空である。"""
+    legacy = legacy_running(environ)
+    if any(r.name != skip for r in legacy):
+        return Alive([], legacy)
+    return Alive(running(state_dir), legacy)
+
+
 def settled_versions(
     read: Callable[[], list[hub_decide.Running]],
     first: list[hub_decide.Running],

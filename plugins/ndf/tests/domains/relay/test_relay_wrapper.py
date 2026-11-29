@@ -969,6 +969,21 @@ def test_4575_the_wrapper_refuses_another_major_and_leaves_its_state_stopped(tmp
     assert registry.read_state(w.dir)["state"] == "stopped"
 
 
+def test_4575_the_wrapper_refuses_an_old_ndf_without_reading_the_current_wrappers(tmp_path, monkeypatch):
+    """10.x のラッパーが動いていれば、今のバージョンの保存先を読まずに断る（本数を数えないラッパー自身の経路）。"""
+    old = tmp_path / "old" / "relay" / "20261113T1"
+    old.mkdir(parents=True)
+    fd = os.open(old / registry.LOCK_FILE, os.O_RDWR | os.O_CREAT)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    read = []
+    monkeypatch.setattr(registry, "running", lambda state_dir: read.append(state_dir) or [])
+    try:
+        ended, spawn, _ = _run_with_sleep(tmp_path, [], lambda _s: None, monkeypatch)
+    finally:
+        os.close(fd)
+    assert ended.cause == "precondition" and "20261113T1" in ended.reason and spawn.calls == [] and read == []
+
+
 def test_4575_the_wrapper_refuses_an_unrecorded_wrapper_at_the_deadline(tmp_path, monkeypatch):
     _, fd = _other(tmp_path, "t2")
     slept = []
