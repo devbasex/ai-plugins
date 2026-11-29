@@ -16,7 +16,7 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `src/ndf/progress/plan/cli.py` | サブコマンド `answer`・`decided`・`keep` と、`request close --level`・`wait --keeper-down-known`。`status` の `metrics` に `formats`・`lanes_revision`。`start` が見守りプロセスを起動し、ほかのサブコマンドが居なければ起動し直す |
+| `src/ndf/progress/plan/cli.py` | サブコマンド `answer`・`decided`・`keep` と、`request close --level`・`wait --keeper-down-known`。`status` の `metrics` に `formats`。`start` が見守りプロセスを起動し、ほかのサブコマンドが居なければ起動し直す |
 | `src/ndf/progress/plan/__init__.py` | `RequestAnswer`・`answer_request`・`record_decided`、`close_request`（`level`・やめた `run_down` を断る）、`start_plan`（やめた `run_down` を閉じる）、`ask_request`（`source`・`reading` のコピー）、`_plan_metrics` |
 | `src/ndf/progress/plan/wait.py`・`wait_decide.py` | 見守りプロセスの状態（`Seen.keeper`）と `keeper_step` |
 | `src/ndf/progress/plan/run_decide.py` | 手 `Deliver`・`Release`・`Order`・`Assemble`・`Settle` と、スナップショットの 4 項目・返送の回数と猶予・手の優先順位 |
@@ -27,15 +27,17 @@
 | `src/ndf/progress/plan/external.py` | 知らせ（`organizer-notice`）とレーンの今の値（`organizer-lane`）の書き込みと、重なりの判定 |
 | `src/ndf/progress/lane/__init__.py` | `record_answer` が書き込み元を引数で受ける |
 | `src/ndf/progress/lane/rules.py` | `default_order`、外した行を計画の検査の比較から除く |
-| `src/ndf/progress/lane/fold.py`・`types.py` | 事象 5 つの畳み込みと、`Request`・`PlanView` の項目 |
+| `src/ndf/progress/lane/fold.py`・`types.py` | 事象 7 つの畳み込みと、`Request`・`PlanView` の項目 |
 | `src/ndf/progress/gate/release.py` | 結果の記録（`release_recorded`）を、リクエストが開いたままでも回答として返す |
 | `src/ndf/core/durable.py` | `app_version`・`launch`・`session` が番号（`revision`）を受ける |
 | `src/ndf/domains/hooks/guards/ask.py`・`reading_check.py` | レーンの質問の拒否（`_lane_denial`）と、検査の結果の語（`outcome_of`） |
 | `src/ndf/domains/relay/signals.py` | 回答のシグナルファイル・拒否の記録・`denied.json`、質問シグナルファイルの `source`・`reading` |
-| `src/ndf/domains/relay/switch_decide.py`・`wrapper.py` | 手 `answer`・`ask_stalled`、載せられない質問の打ち直し、外のオーガナイザーのレーンの停止の知らせ |
+| `src/ndf/domains/relay/switch_decide.py`・`wrapper.py`・`hub.py` | 手 `answer`・`ask_stalled`・`repost`、載せられない質問の打ち直しと保持、一覧の `stall`、外のオーガナイザーのレーンの停止の知らせ |
+| `src/ndf/progress/lane/liveness.py` | 質問の止まりの判定 `ask_stalled` |
+| `src/ndf/domains/release/record.py`・`cli.py` | `ndf release-steps records --landed` |
 | `src/ndf/domains/relay/cli.py` | `ndf relay answer`・`ndf relay denials-reset` |
 | `src/ndf/domains/relay/account_registry.py` | 定数 5 つを `env.json` の列から得る。組の定義 7 つを削除する |
-| `contracts/workflow/progress.json` | 事象 5 つ、書き込み元 `keeper`、今の事象 3 つの書き込み元 |
+| `contracts/workflow/progress.json` | 事象 7 つ、書き込み元 `keeper`、今の事象 3 つの書き込み元 |
 | `contracts/limits/parallel-run.keep.json`・`parallel-run.deliver.json`（新設）、`relay.lanes-ask.json` | 起動し直し・返送・質問の打ち直しと拒否の上限 |
 | `contracts/templates/lanes-release.json`（新設） | まとめたリリースの組み立てのプラン |
 | `contracts/domains/env.json`・`ndf-files.json`・`entrypoints.json`、`contracts/hooks/guards.json` | 列 `keeper` と 36 行、足すファイルの行、guard の説明と区分の接頭辞 |
@@ -77,14 +79,14 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
 - **満たす受け入れ条件:** 無し（以後のタスクの退行を見つけるためのテスト）
 - **進め方:** 今の振る舞いで通るテストを書いてコミットする。以後のタスクで落ちたら、そのタスクの変更が振る舞いを壊している
 
-### Task 2: 計画の事象 5 つと書き込み元を足し、リクエストと計画の型に畳み込む
+### Task 2: 計画の事象 7 つと書き込み元を足し、リクエストと計画の型に畳み込む
 
 - **対象ファイル:**
   - `contracts/workflow/progress.json`
   - `src/ndf/progress/lane/types.py`・`fold.py`
   - `src/ndf/progress/plan/__init__.py`
   - `tests/progress/test_lane.py`・`test_plan.py`
-- **変更内容:** 詳細設計書の「事象と上限のコントラクト」のうち、事象と型の部分。事象 `request_answered`・`answer_delivered`・`release_recorded`・`touches_released`・`lane_decided` と書き込み元 `keeper` を足す。`lane_changed`・`request_opened`・`row_answered` の書き込み元を変える。`Request`・`PlanView` に項目を足して畳み込む。`ndf lanes status` の `metrics` に `decided` と、開いたリクエストごとの `answer`・`delivered` を載せる。上限のファイルは、使うタスクで足す
+- **変更内容:** 詳細設計書の「事象と上限のコントラクト」のうち、事象と型の部分。事象 `request_answered`・`answer_delivered`・`release_recorded`・`touches_released`・`lane_decided`・`release_assembly_started`・`release_dispatched` と書き込み元 `keeper` を足す。`lane_changed`・`request_opened`・`row_answered` の書き込み元を変える。`Request`・`PlanView` に項目を足して畳み込む。`ndf lanes status` の `metrics` に `decided` と、開いたリクエストごとの `answer`・`delivered` を載せる。上限のファイルは、使うタスクで足す
 - **満たす受け入れ条件:** 無し（以後のタスクが使う事象と型）
 - **進め方:** 失敗するテスト（新しい事象の畳み込み・定義に無い書き込み元を断る）→ 通す最小実装 → 整理
 
@@ -97,7 +99,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
   - `contracts/hooks/guards.json`
   - `tests/progress/test_plan.py`
   - 再生成: `lanes.args.schema.json`・`commands.md`
-- **変更内容:** 詳細設計書の「計画のコマンド」のうち、`RequestAnswer`・`answer_request`・`_cmd_answer` と、`record_answer` の書き込み元の引数。区分の接頭辞（`ndf-gate:`・`ndf-ask:`）を `guards.json` の `reading-check` の `params` に置く。`reading_check.py` と `plan/__init__.py` の両方がそこから読む。リクエストの種類の名前 `RELEASE_READY` を `run_decide.py` に足す（`_cmd_answer` が `release_ready` を見分けるため）
+- **変更内容:** 詳細設計書の「計画のコマンド」のうち、`RequestAnswer`・`answer_request`（回答を載せるレーンの作業の引き方を含む）・`_cmd_answer` と、`record_answer` の書き込み元の引数。区分の接頭辞（`ndf-gate:`・`ndf-ask:`）を `guards.json` の `reading-check` の `params` に置く。`reading_check.py` と `plan/__init__.py` の両方がそこから読む。リクエストの種類の名前 `RELEASE_READY` を `run_decide.py` に足す（`_cmd_answer` が `release_ready` を見分けるため）
 - **満たす受け入れ条件:** 4304:12（`release_ready` に書く証跡が `ndf release-steps answer --by user` と同じ形になる。今の `test_release_approval.py` も通す）
 - **進め方:** 失敗するテスト（設計書の「テスト設計」の I2・I11 の 3 行）→ 通す最小実装 → 整理
 
@@ -107,7 +109,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
   - `src/ndf/domains/relay/signals.py`・`cli.py`・`switch_decide.py`・`wrapper.py`
   - `tests/domains/relay/test_relay_wrapper.py`・`test_relay_wrapper_question.py`・`test_relay_cli.py`
   - 再生成: `relay.args.schema.json`・`commands.md`
-- **変更内容:** 詳細設計書の「中継のラッパー」のうち、`write_answer`・`read_answer`・`_answer`・`decide` の手 `answer`・`Wrapper._on_answer`。**最初に実機で、子を止めて同じ会話を続けたときに、開いていた質問がどう扱われるかを確かめる。** 続けられなければ `_on_answer` を足さず、返送を起動し直しだけにする（設計書の決定 5 の代わりの手段）
+- **変更内容:** 詳細設計書の「中継のラッパー」のうち、`write_answer`・`read_answer`・`_answer`・`decide` の手 `answer`・`Wrapper._on_answer`・`_stop_for_answer`、レーンの環境からの `ndf relay answer` の拒否。**最初に実機で、子を止めて同じ会話を続けたときに、開いていた質問がどう扱われるかを確かめる。** 続けられなければ `_on_answer` を足さず、返送を起動し直しだけにする（設計書の決定 5 の代わりの手段）
 - **満たす受け入れ条件:** 無し（Task 6 が使う部品）
 - **進め方:** 実機の確認 → 失敗するテスト → 通す最小実装 → 整理
 
@@ -193,9 +195,13 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
 - **対象ファイル:**
   - `src/ndf/progress/plan/release_assemble.py`・`run_decide.py`・`run.py`
   - `src/ndf/progress/gate/release.py`
+  - `src/ndf/domains/release/record.py`・`cli.py`
   - `tests/progress/test_plan_release_assemble.py`・`test_plan_run.py`
+  - `tests/domains/release/test_release_record.py`
+  - 再生成: `release-steps.args.schema.json`・`commands.md`
 - **変更内容:**
   - `advance_settle`
+  - `ndf release-steps records --landed`
   - 手 `Settle`・耐久ステップ `settle`
   - リクエストの種類 `release_leftover`
   - `_organizer_reply` が開いたままのリクエストの結果の記録を回答として返すこと
@@ -230,7 +236,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
   - `src/ndf/core/durable.py`
   - `src/ndf/progress/plan/run.py`・`cli.py`
   - `tests/progress/test_plan_run.py`・`test_plan.py`
-- **変更内容:** `LANES_REVISION`（値は 2）を `workflow_id` と `durable.session` へ渡す。`app_version`・`launch`・`session` が `revision` を受ける。`_cmd_status` の `metrics` に `formats`・`lanes_revision` を足す。`durable.FORMAT` は上げない
+- **変更内容:** `LANES_REVISION`（値は 2）を `workflow_id` と `durable.session` へ渡す。`app_version`・`launch`・`session` が `revision` を受ける。`_cmd_status` の `metrics` に `formats` を足す。`durable.FORMAT` は上げない
 - **満たす受け入れ条件:** 無し（Task 15 の移行が読む値）
 - **進め方:** 失敗するテスト（番号が ID とアプリのバージョンに入る・`revision=0` は今と同じ名前）→ 通す最小実装 → 整理
 
@@ -291,13 +297,16 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
 ### Task 19: 載せられない質問を打ち直し、上限と拒否の上限で止まりにする
 
 - **対象ファイル:**
-  - `src/ndf/domains/relay/switch_decide.py`・`wrapper.py`・`signals.py`
+  - `src/ndf/domains/relay/switch_decide.py`・`wrapper.py`・`signals.py`・`hub.py`
+  - `src/ndf/progress/lane/liveness.py`
   - `tests/domains/relay/test_relay_wrapper_question.py`・`test_relay_wrapper.py`
+  - `tests/progress/test_lane_liveness.py`
 - **変更内容:** 詳細設計書の「中継のラッパー」のうち、次の部分
   - `read_denied`
-  - `SectionState` の `ask_failures`・`ask_limit`・`denied`
-  - 手 `ask_stalled`
-  - `Wrapper._on_ask_stalled`・`_keep_question`・`_on_wait_like`・`_state`
+  - `SectionState` の `ask_failures`・`ask_limit`・`ask_retry_due`・`ask_held`・`denied`
+  - 手 `ask_stalled`・`repost`
+  - `Wrapper._on_ask_stalled`・`_on_ask_repost`・`_keep_question`・`_on_wait_like`・`_state`・`_loop`
+  - `hub.listing` の `stall` と、`liveness.judge` の `ask_stalled`
 - **満たす受け入れ条件:** 4304:4
 - **進め方:** 失敗するテスト（設計書の「テスト設計」の受け入れ条件 4・I4 の行。判断の関数に回数を与え、時間を待たない）→ 通す最小実装 → 整理
 
@@ -345,7 +354,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
 | 認証の変数の一覧 | Task 12 | 無し | 180 | 1 | 無し | 2 |  |
 | 見守りプロセスの判断と環境 | Task 13 | 無し | 620 | 2 | 認証の変数の一覧（起動し直しの環境を、環境変数のコントラクトの列 keeper から作る） | 4 |  |
 | 並列の進行の番号 | Task 14 | 無し | 160 | 11 | リリースの結果の記録（5 つの手を足し終えた並びに番号を付ける。同じファイル（run.py）も触る） | 16 |  |
-| 見守りプロセスの本体 | Task 15 | 4304:6 | 680 | 12 | 見守りプロセスの判断と環境（本体が判断の関数と起動し直しの環境を使う）、並列の進行の番号（移る前に ndf lanes status の formats と lanes_revision を読む） | 17 |  |
+| 見守りプロセスの本体 | Task 15 | 4304:6 | 680 | 12 | 見守りプロセスの判断と環境（本体が判断の関数と起動し直しの環境を使う）、並列の進行の番号（移る前に ndf lanes status の formats を読む） | 17 |  |
 | 待ちの警告 | Task 16 | 無し | 220 | 13 | 見守りプロセスの本体（見守りプロセスの生死（keep.alive・keep.ensure）を読む） | 18 |  |
 | レーンの質問の拒否 | Task 17 | 4304:1 | 650 | 5 | 回答の記録（区分の接頭辞を、回答の記録が guards.json に置いた値から読む。同じファイル（reading_check.py）も触る）、ラッパーへの回答の受け渡し（同じファイル（signals.py・relay/cli.py）に関数とサブコマンドを足す） | 8 |  |
 | 自分で決めた質問の記録 | Task 18 | 4304:3 | 280 | 14 | レーンの質問の拒否（記録の後に ndf relay denials-reset を打つ。リクエストへコピーする source・reading は guard が書く）、待ちの警告（同じファイル（plan/cli.py・lanes.args.schema.json）にサブコマンドを足す） | 20 |  |
@@ -370,7 +379,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
 | 9 | リリースの組み立て | リリースの組み立て: 認証の変数の一覧、見守りプロセスの判断と環境、載せられない質問の止まり | リリースの組み立ての判断 → リリースの組み立て: 組み立てを進める関数が、進みと次の 1 つを決める関数を呼ぶ<br>既定の順序 → リリースの組み立て: 同じファイル（run_decide.py・run.py）に手を足す。手の優先順位は既定の順序の次である |
 | 10 | リリースの結果の記録 | リリースの結果の記録: 認証の変数の一覧、見守りプロセスの判断と環境、載せられない質問の止まり | リリースの組み立て → リリースの結果の記録: 承認の後の手が、組み立てが開いた release_ready と Ports を使う |
 | 11 | 並列の進行の番号 | 並列の進行の番号: 認証の変数の一覧、見守りプロセスの判断と環境、載せられない質問の止まり | リリースの結果の記録 → 並列の進行の番号: 5 つの手を足し終えた並びに番号を付ける。同じファイル（run.py）も触る |
-| 12 | 見守りプロセスの本体 | 見守りプロセスの本体: 載せられない質問の止まり | 見守りプロセスの判断と環境 → 見守りプロセスの本体: 本体が判断の関数と起動し直しの環境を使う<br>並列の進行の番号 → 見守りプロセスの本体: 移る前に ndf lanes status の formats と lanes_revision を読む |
+| 12 | 見守りプロセスの本体 | 見守りプロセスの本体: 載せられない質問の止まり | 見守りプロセスの判断と環境 → 見守りプロセスの本体: 本体が判断の関数と起動し直しの環境を使う<br>並列の進行の番号 → 見守りプロセスの本体: 移る前に ndf lanes status の formats を読む |
 | 13 | 待ちの警告、外のオーガナイザーとのファイル | 待ちの警告: 載せられない質問の止まり、外のオーガナイザーとのファイル<br>外のオーガナイザーとのファイル: 待ちの警告、自分で決めた質問の記録 | 見守りプロセスの本体 → 待ちの警告: 見守りプロセスの生死（keep.alive・keep.ensure）を読む<br>載せられない質問の止まり → 外のオーガナイザーとのファイル: 停止の知らせを、ラッパーの状態が止まりになった時点で書く<br>見守りプロセスの本体 → 外のオーガナイザーとのファイル: 同じファイル（ndf-files.json・files.md）に行を足す<br>リリースの結果の記録 → 外のオーガナイザーとのファイル: 同じファイル（gate/release.py）を触る |
 | 14 | 自分で決めた質問の記録 | 自分で決めた質問の記録: 載せられない質問の止まり、外のオーガナイザーとのファイル | レーンの質問の拒否 → 自分で決めた質問の記録: 記録の後に ndf relay denials-reset を打つ。リクエストへコピーする source・reading は guard が書く<br>待ちの警告 → 自分で決めた質問の記録: 同じファイル（plan/cli.py・lanes.args.schema.json）にサブコマンドを足す |
 | 15 | 手順書と用語集 | 手順書と用語集: 無し | 自分で決めた質問の記録 → 手順書と用語集: 手順書に書くコマンドを、実装した後に実行して確かめる<br>外のオーガナイザーとのファイル → 手順書と用語集: 手順書に書くコマンドと知らせの種類を、実装した後に確かめる |

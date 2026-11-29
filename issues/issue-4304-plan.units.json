@@ -19,7 +19,7 @@
     },
     {
       "id": "T2",
-      "title": "計画の事象 5 つと書き込み元を足し、リクエストと計画の型に畳み込む",
+      "title": "計画の事象 7 つと書き込み元を足し、リクエストと計画の型に畳み込む",
       "files": [
         "plugins/ndf/contracts/workflow/progress.json",
         "plugins/ndf/src/ndf/progress/lane/types.py",
@@ -188,6 +188,11 @@
         "plugins/ndf/src/ndf/progress/plan/run_decide.py",
         "plugins/ndf/src/ndf/progress/plan/run.py",
         "plugins/ndf/src/ndf/progress/gate/release.py",
+        "plugins/ndf/src/ndf/domains/release/record.py",
+        "plugins/ndf/src/ndf/domains/release/cli.py",
+        "plugins/ndf/contracts/schemas/io/release-steps.args.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/domains/release/test_release_record.py",
         "plugins/ndf/tests/progress/test_plan_release_assemble.py",
         "plugins/ndf/tests/progress/test_plan_run.py"
       ],
@@ -336,8 +341,11 @@
         "plugins/ndf/src/ndf/domains/relay/switch_decide.py",
         "plugins/ndf/src/ndf/domains/relay/wrapper.py",
         "plugins/ndf/src/ndf/domains/relay/signals.py",
+        "plugins/ndf/src/ndf/domains/relay/hub.py",
+        "plugins/ndf/src/ndf/progress/lane/liveness.py",
         "plugins/ndf/tests/domains/relay/test_relay_wrapper_question.py",
-        "plugins/ndf/tests/domains/relay/test_relay_wrapper.py"
+        "plugins/ndf/tests/domains/relay/test_relay_wrapper.py",
+        "plugins/ndf/tests/progress/test_lane_liveness.py"
       ],
       "lines": 520,
       "criteria": [
@@ -573,7 +581,7 @@
         },
         {
           "unit": "並列の進行の番号",
-          "reason": "移る前に ndf lanes status の formats と lanes_revision を読む"
+          "reason": "移る前に ndf lanes status の formats を読む"
         }
       ]
     },
