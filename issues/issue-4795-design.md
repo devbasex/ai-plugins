@@ -467,7 +467,22 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 - **キューにあるかの読み方**: これまでの `hub.pull` は REST で PR を読み、`Pull.from_rest` は `queued` を偽のままにする（REST の応答はキューにあるかを持たない）。そのため、REST で読んだ PR では、キューにある PR も「キューに無い」と判定される。この設計では、キューにあるかを GraphQL の `isInMergeQueue` で決め、`hub.pull` の REST の読み取りの値はキューの判定に使わない。読む時点は用途で分ける
   - `present` が再開の案内（却下への `answer --resume` を `next` に返すか）を決めるときは、設定を読む `branch_file` の照会（`branch_file_with`）に載せた `isInMergeQueue` を使う。照会は同じ 1 回の要求のままで、呼び出しは増えない
   - `answer` がキューから外すかを決めるときは、この照会の値を使わない。照会は却下の正本を投稿する前に打つので、照会の後に進行中のマージが PR をキューへ追加すると、`isInMergeQueue: false` のまま外さずに終わるためである（下の「却下とキューへの追加が重なるとき」）
-- **外す順と結果**: `answer` は、却下の正本を投稿した後に、写しの投稿より先に `hub.dequeue` を呼ぶ。`ndf ci merge` が承認の無い PR を外す `_dequeue_queued` と同じ関数である。これまでの `GitHub.dequeue`（`adapters/github.py`）は、まず GraphQL で PR の `isInMergeQueue` と ID を読み、キューにあるときだけ外す変更（`dequeuePullRequest`）を送る。この関数をそのまま使い、却下 1 回につき GraphQL の読み取りが 1 回、キューにある PR では変更がさらに 1 回増える（「決定 2」の費用の比較）
+- **外す順と結果**: `answer` は、却下の正本を投稿した後に、写しの投稿より先に `hub.dequeue` を呼ぶ。`ndf ci merge` が承認の無い PR を外す `_dequeue_queued` と同じ関数である。これまでの `GitHub.dequeue`（`adapters/github.py`）は、まず GraphQL で PR の `isInMergeQueue` と ID を読み、キューにあるときだけ外す変更（`dequeuePullRequest`）を送る。この関数を、結果を返す形に変えて使う。却下 1 回につき GraphQL の読み取りが 1 回、キューにある PR では変更がさらに 1 回増える（「決定 2」の費用の比較）
+  - **結果の取得の契約**: これまでの `GitHub.dequeue` は `None` を返し、照会（`github_merge.IN_MERGE_QUEUE_QUERY`）も `id` と `isInMergeQueue` だけを読む。これでは、キューに無かったのか、既にマージされたのかを見分けられない。そこで、照会に `merged` と `mergeCommit { oid }` を足し、`dequeue` が次の結果を返すようにする。読み取りは同じ 1 回の照会のままで増えない
+
+    | 照会の応答 | `dequeue` の結果 | `outputs.dequeue` |
+    | --- | --- | --- |
+    | `merged` が真 | マージ済み（`mergeCommit.oid` を添える） | `merged` |
+    | `merged` が偽で `isInMergeQueue` が真。外す変更が成功した | 外した | `removed` |
+    | `merged` が偽で `isInMergeQueue` が偽 | キューに無かった | `not_queued` |
+    | `merged` が偽で `isInMergeQueue` が真。外す変更が失敗した | 失敗 | `failed` |
+    | 照会が失敗した、PR が無い、`merged` か `isInMergeQueue` を読めない | 判別できない（失敗として扱う） | `failed` |
+
+    - 判別できないときを `not_queued` にしないのは、キューに残ってマージされうる PR を成功扱いにしないためである。`failed` なので、`answer` は `TrailError` で止まり、`next` に却下への `answer --resume` を返す（下の箇条）
+    - 外す変更が失敗したときは、照会を 1 回だけ打ち直し、`merged` が真になっていれば `merged` を返す。外す前にキューがマージを終えた場合を、外す要求の失敗と取り違えないためである。打ち直しは外す変更が失敗したときだけで、通常の却下では増えない
+    - `merged` を返したら、`answer` は下の「外す前にキューがマージを終えていた場合」のとおり、`mergeCommit.oid` を理由に書いて `TrailError` で止まる
+    - `ndf ci merge` の `_dequeue_queued` も同じ関数を呼ぶ。`ndf ci merge` は止まる前の後始末として呼ぶので、これまでどおり結果を見ずに止まる
+    - 試験では、マージ済みの PR・キューに無い PR・キューにある PR・照会の応答から `merged` が欠けた場合で、`outputs.dequeue` が表のとおりになることを確かめる
   - 読み取りを照会の応答で代えない理由: 却下の正本を投稿した後の状態を読む必要があるためである。投稿の前に読んだ値を使い回すと、上の重なりを見落とす
 - **却下とキューへの追加が重なるとき**: 利用者がキューへの追加と並行して却下すると、却下の記録の後に PR がキューに残り、本番へマージされうる。これを防ぐため、外す側と追加する側の両方が、自分の書き込みの後に相手の状態を読み直す
   - 外す側（`answer`）: 却下の正本を投稿した後に、`hub.dequeue` でキューにあるかを読み、あれば外す（上の箇条）
