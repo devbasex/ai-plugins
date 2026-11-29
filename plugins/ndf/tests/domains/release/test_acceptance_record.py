@@ -196,6 +196,19 @@ def test_valid_map_takes_the_first_record_or_the_latest_correction_of_trusted_wr
     assert acceptance_record_decide.valid_map([(_comment(first), False)], VERSION, None) is None
 
 
+def test_candidate_comments_asks_only_the_writers_of_acceptance_candidates() -> None:
+    held, other, plain = _acceptance_body("1" * 40), _acceptance_body("5" * 40, version="9.9.9"), "了解です"
+    asked: list[str] = []
+
+    def trusts(c: Authored) -> bool:
+        asked.append(c.body)
+        return True
+
+    comments = [_comment(plain, "member"), _comment(other, "member"), _comment(held, "octocat")]
+    got = acceptance_record_decide.candidate_comments(comments, VERSION, None, trusts)
+    assert asked == [held] and [c.body for c, _ in got] == [held]
+
+
 def test_valid_map_stops_on_an_edited_or_broken_record() -> None:
     with pytest.raises(AcceptanceError, match="編集"):
         acceptance_record_decide.valid_map([(_comment(_acceptance_body("1" * 40), edited=True), True)], VERSION, None)

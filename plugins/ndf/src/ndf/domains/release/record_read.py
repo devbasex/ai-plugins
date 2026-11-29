@@ -179,7 +179,9 @@ def read_release(hub: GitHub, number: int, select: Selection, bodies: bool, issu
     if rep is None:  # 正の一覧の記録が無い（後の正でない記録だけ・負けた側の記録だけ）。正の一覧は返す
         return _records_outputs(select, targets=list(targets) if targets is not None else None, verifications=got.verifications)
     releases = [r for r in got.releases if (r.version, r.unit) == (rep.version, rep.unit)]
-    first, mapped = acceptance_record_decide.valid_maps([(c, hub.trusts(c)) for c in comments], rep.version, rep.unit)
+    first, mapped = acceptance_record_decide.valid_maps(
+        acceptance_record_decide.candidate_comments(comments, rep.version, rep.unit, hub.trusts), rep.version, rep.unit
+    )
     extra: dict[str, Any] = {}
     if mapped is not None:
         issues = acceptance_record_decide.map_issues(mapped)

@@ -16,8 +16,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
-from typing import Any, NamedTuple, Optional, Protocol
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, NamedTuple, Optional, Protocol, TypeVar
 
 from ndf import contracts, identity
 from ndf.core.plan.inputs_decide import TableRow
@@ -44,6 +44,10 @@ class Commented(Protocol):
 
     @property
     def edited(self) -> bool: ...
+
+
+# `candidate_comments` が受け取って返すコメントの型
+C = TypeVar("C", bound=Commented)
 
 
 class RowCopy(NamedTuple):
@@ -222,6 +226,21 @@ def _candidate(body: str, version: str, unit: Optional[str]) -> Optional[tuple[A
     if got is None or (got.get("version"), got.get("unit")) != (version, unit) or ACCEPTANCE_KEY not in got:
         return None
     return got[ACCEPTANCE_KEY], "reason" in got
+
+
+def _may_hold(body: str, version: str, unit: Optional[str]) -> bool:
+    """コメント 1 件が値 `version`・単位 `unit` の対応の記録の候補か。JSON が読めない記録も候補にする（信用する書き手なら
+    `valid_maps` が `UnreadableRecord` で止まる）。"""
+    try:
+        return _candidate(body, version, unit) is not None
+    except record_decide.UnreadableRecord:  # noqa: NDF401 利用者の入力: 書き手を照会してから valid_maps が扱う
+        return True
+
+
+def candidate_comments(comments: Sequence[C], version: str, unit: Optional[str], trusts: Callable[[C], bool]) -> list[tuple[C, bool]]:
+    """`valid_maps` に渡す組（古い順）。値 `version`・単位 `unit` の対応の記録の候補だけを残し、その書き手だけを `trusts` で照会する
+    （候補でないコメントの書き手の権限は照会しない）。"""
+    return [(c, trusts(c)) for c in comments if _may_hold(c.body, version, unit)]
 
 
 def valid_map(comments: Sequence[tuple[Commented, bool]], version: str, unit: Optional[str]) -> Optional[AcceptanceMap]:
