@@ -89,7 +89,8 @@ pace と MVV 判定の有無を問わない。利用者へ新しい確認は求�
     照会は、`ndf ci merge` のマージ前の確かめと同じ GraphQL の形（PR の番号を指定して PR の値と、マージ先の設定の blob の oid・本文を読む）で、次のとおり 1 回打つ。リポジトリは `target.json` の `repo`、PR の番号は `target.json` の `pr`、マージ先は `target.json` の `base` から、シェルの変数に入れてから渡す。
     **パスと名前は、シェルの構文へ書き込まず、引数として渡す。** ブランチ名は `release/customer's-fix` のように単一引用符を含められ（`git check-ref-format --branch` が受け付ける）、作業ディレクトリの名前にも単一引用符が入り得る。どちらかをコマンドの文字列へ直接書き込むと、引用符が閉じずにコマンドが壊れる。
     そのため、`target.json` のパスと承認資料のパスは、引用符で囲んだ区切りの heredoc（`<<'NDF_PATH'`）で 1 行ずつ変数へ読む。この形では、シェルは中身を展開も解釈もしない。変数は二重引用符で囲んだ 1 つの引数として渡す。
-    下の `<target.json のパス>` は承認資料と同じディレクトリの `<質問の id>.target.json` のパス、`<承認資料のパス>` は `presentation_path` である。どちらも行の中身をそのまま置き換え、引用符を足さない
+    下の `<target.json のパス>` は承認資料と同じディレクトリの `<質問の id>.target.json` のパス、`<承認資料のパス>` は `presentation_path`、`<承認の時刻>` は上の `answer list` で比べた最後の `release` の行の `at` である。どれも行の中身をそのまま置き換え、引用符を足さない。
+    **照会と、その応答を読む判定は、次のブロックの全体を 1 回の Bash の呼び出しで打つ。** 照会の応答は変数 `out` にだけ置き、ファイルに書かない。応答は PR の本文と設定を含むので、止まるたびに作業環境に残さないためである。ブロックを分けて別のシェルで打つと、`out`・`repo`・`base`・`material` が次のシェルへ引き継がれず、照会が成功しても判定に空の入力が渡る
     ```
     IFS= read -r target <<'NDF_PATH'
     <target.json のパス>
@@ -97,20 +98,15 @@ pace と MVV 判定の有無を問わない。利用者へ新しい確認は求�
     IFS= read -r material <<'NDF_PATH'
     <承認資料のパス>
     NDF_PATH
-    { read -r repo; read -r number; read -r base; } < <(jq -r '.repo, .pr, .base' "$target")
-    out="$(gh api graphql -f query='query($owner: String!, $name: String!, $number: Int!, $expr: String!) { repository(owner: $owner, name: $name) { nameWithOwner pullRequest(number: $number) { state headRefOid baseRefName title body isMergeQueueEnabled mergeCommit { oid } } config: object(expression: $expr) { ... on Blob { oid text } } } }' -f "owner=${repo%%/*}" -f "name=${repo#*/}" -F "number=${number}" -f "expr=refs/heads/${base}:.ndf/project.json")"
-    ```
-    - `jq` は 3 つの値を 1 回でまとめて取り出す。どれかが `null` と出たら、表の「`routes` か `target.json` に値が無い」の行に当たる。`gh api graphql` が 0 以外で終わったら、下の判定を打たずに、表の「GitHub を読めない」の行に当たる
-    - マージ先は GraphQL の変数として渡すので、`release/1.2.3+build.7` のように URL のクエリでは別の文字に変わる名前のブランチでもそのまま読める。`refs/heads/` を付けるのは、同じ名前のタグがあってもブランチを読むためである
-    - 照会の応答はシェルの変数にだけ置き、ファイルに書かない。応答は PR の本文と設定を含むので、止まるたびに作業環境に残さないためである
-  - 比べる値の取り出しと、本番へ反映されるかの判定: **照会の応答から比べる値を取り出す処理、本番へ反映されるかの判定、承認資料の sha256 の計算は、次の `python3` の 1 回でまとめて行う。** 外部コマンドの起動を増やさないためである。
-    本番へ反映されるかは、`ndf ci merge` と承認資料が使う判定の実装（`ndf.core.production_merge` の `judge_project_text` と `reaches_production`）で判定する。判定の規則を手順書へ写すと、BOM 付きの設定のように、写しと実装で結果が分かれる入力が残るためである（規則の説明は [production-merge.md の「マージ先ごとの判定」](production-merge.md#マージ先ごとの判定)）。
-    判定の部品は標準ライブラリだけで動くので、`ndf` の venv を使わず、`ndf` の実体があるプラグインの `src` を読み込み先にして `python3 -I` で呼ぶ。
-    **`ndf` の実体は、PATH の `ndf` の種類によらず、`ndf` を打ったときに実際に動くプラグインから求める。** PATH の `ndf` には 2 つの形がある。1 つはプラグインの `bin/ndf` へのシンボリックリンクで、リンク先の 1 つ上がプラグインの根になる。もう 1 つは `ndf relay install` が置く入口で、シンボリックリンクではない通常のファイルである。入口は中継の複製（`relay.py`）を `--ndf` 付きで呼び、複製は同じディレクトリの `relay.root` に書かれたプラグインの `bin/ndf` を起動する。
-    そのため、リンク先の 1 つ上にプラグインの `.claude-plugin/plugin.json` が無ければ、入口の `exec python3 <relay.py> --ndf` の行から複製の場所を読み、その `relay.root` からプラグインの根を得る。`relay.root` が古いプラグインを指していたら、複製は `ndf` を打ったときに指し直す。この手順の前に打った `ndf answer head` が指し直しているので、ここで読む値は今のプラグインを指している
-    ```
+    IFS= read -r approved_at <<'NDF_PATH'
+    <承認の時刻>
+    NDF_PATH
+    vals="$(jq -er '[.repo, .pr, .base] | if all(.[]; (type == "string" and . != "") or type == "number") then .[] else error("値が無い") end' "$target")" || { echo "target.json を読めないか、repo・pr・base のどれかが無い" >&2; exit 3; }
+    { read -r repo; read -r number; read -r base; } <<<"$vals"
+    out="$(gh api graphql -f query='query($owner: String!, $name: String!, $number: Int!, $expr: String!) { repository(owner: $owner, name: $name) { nameWithOwner pullRequest(number: $number) { state headRefOid baseRefName title body mergedAt mergeCommit { oid } } config: object(expression: $expr) { ... on Blob { oid text } } } }' -f "owner=${repo%%/*}" -f "name=${repo#*/}" -F "number=${number}" -f "expr=refs/heads/${base}:.ndf/project.json")" || exit 4
     printf '%s' "$out" | python3 -I -c '
     import hashlib, json, os, shlex, shutil, sys
+    from datetime import datetime
     def plugin_root():
         entry = os.path.realpath(shutil.which("ndf"))
         root = os.path.dirname(os.path.dirname(entry))
@@ -126,54 +122,115 @@ pace と MVV 判定の有無を問わない。利用者へ新しい確認は求�
     from ndf.core import production_merge as m
     def sha(text):
         return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
+    def when(text):
+        return datetime.fromisoformat(text.replace("Z", "+00:00"))
     r = json.load(sys.stdin)["data"]["repository"]
     pr, config = r["pullRequest"], r.get("config") or {}
     verdict = m.judge_project_text(config.get("text"), sys.argv[2], source_repo=r["nameWithOwner"], repo=sys.argv[1])
     with open(sys.argv[3], "rb") as f:
         material = hashlib.sha256(f.read()).hexdigest()
-    print(json.dumps({"state": pr["state"], "head": pr["headRefOid"], "base": pr["baseRefName"], "title_sha256": sha(pr["title"]), "body_sha256": sha(pr["body"]), "merge_queue": pr["isMergeQueueEnabled"], "merge_commit": (pr["mergeCommit"] or {}).get("oid"), "production": m.reaches_production(verdict), "material_sha256": material}))
-    ' "$repo" "$base" "$material"
+    after = when(pr["mergedAt"]) > when(sys.argv[4]) if pr["mergedAt"] else None
+    print(json.dumps({"state": pr["state"], "head": pr["headRefOid"], "base": pr["baseRefName"], "title_sha256": sha(pr["title"]), "body_sha256": sha(pr["body"]), "merged_after_approval": after, "merge_commit": (pr["mergeCommit"] or {}).get("oid"), "production": m.reaches_production(verdict), "material_sha256": material}))
+    ' "$repo" "$base" "$material" "$approved_at" || exit 5
     ```
-    出力は 1 行の JSON で、次の値と比べる。`python3` が 0 以外で終わったとき（応答に `pullRequest` が無い、`ndf` の実体を見つけられないなど）は、表の「GitHub を読めない」の行に当たる
-    - PR の値: `state` が `OPEN` かを確かめる。`head` を `routes` のコマンドの `--head` と、`base` を `target.json` の `base` と比べる。`title_sha256`・`body_sha256` は、題と本文の UTF-8 の文字列に改行を足さずに計算した sha256 で（本文が無い PR は空文字として計算する）、`routes` のコマンドの `--title-sha256`・`--body-sha256` と比べる
+    ブロックの終わり方で、次に読むものが決まる。
+
+    | 終わり方 | 意味と次の手 |
+    | --- | --- |
+    | 0 で終わり、1 行の JSON を出した | 照会も判定も成功した。下の項目のとおり JSON の値を比べる |
+    | 3 で終わった | `target.json` を読めないか、照会に要る値が欠けている。照会は打っていない。表の「`routes` か `target.json` に値が無い」の行に当たる |
+    | 4 で終わった | `gh api graphql` が失敗した。判定は打っていない。表の「GitHub を読めない」の行に当たる |
+    | 5 で終わった | 応答に `pullRequest` が無い、`ndf` の実体を見つけられないなど、判定が失敗した。表の「GitHub を読めない」の行に当たる |
+
+    - `jq` は 3 つの値を 1 回でまとめて取り出し、どれかが無いか空なら `-e` と `error` で 0 以外を返す。照会の前に値が要るので、照会の後の `python3` には含められない
+    - マージ先は GraphQL の変数として渡すので、`release/1.2.3+build.7` のように URL のクエリでは別の文字に変わる名前のブランチでもそのまま読める。`refs/heads/` を付けるのは、同じ名前のタグがあってもブランチを読むためである
+  - 比べる値の取り出しと、本番へ反映されるかの判定: **照会の応答から比べる値を取り出す処理、本番へ反映されるかの判定、承認資料の sha256 の計算、マージの時刻と承認の時刻の比較は、上のブロックの `python3` の 1 回でまとめて行う。** 外部コマンドの起動を増やさないためである。
+    本番へ反映されるかは、`ndf ci merge` と承認資料が使う判定の実装（`ndf.core.production_merge` の `judge_project_text` と `reaches_production`）で判定する。判定の規則を手順書へ写すと、BOM 付きの設定のように、写しと実装で結果が分かれる入力が残るためである（規則の説明は [production-merge.md の「マージ先ごとの判定」](production-merge.md#マージ先ごとの判定)）。
+    判定の部品は標準ライブラリだけで動くので、`ndf` の venv を使わず、`ndf` の実体があるプラグインの `src` を読み込み先にして `python3 -I` で呼ぶ。
+    **`ndf` の実体は、PATH の `ndf` の種類によらず、`ndf` を打ったときに実際に動くプラグインから求める。** PATH の `ndf` には 2 つの形がある。1 つはプラグインの `bin/ndf` へのシンボリックリンクで、リンク先の 1 つ上がプラグインの根になる。もう 1 つは `ndf relay install` が置く入口で、シンボリックリンクではない通常のファイルである。入口は中継の複製（`relay.py`）を `--ndf` 付きで呼び、複製は同じディレクトリの `relay.root` に書かれたプラグインの `bin/ndf` を起動する。
+    そのため、リンク先の 1 つ上にプラグインの `.claude-plugin/plugin.json` が無ければ、入口の `exec python3 <relay.py> --ndf` の行から複製の場所を読み、その `relay.root` からプラグインの根を得る。`relay.root` が古いプラグインを指していたら、複製は `ndf` を打ったときに指し直す。この手順の前に打った `ndf answer head` が指し直しているので、ここで読む値は今のプラグインを指している
+    ブロックが 0 で終わったときの 1 行の JSON は、次の値と比べる
+    - PR の値: `state` が `OPEN` か、`MERGED` で `merged_after_approval` が `false` かを確かめる（後者の扱いは下の表の `MERGED` の行）。`head` を `routes` のコマンドの `--head` と、`base` を `target.json` の `base` と比べる。`title_sha256`・`body_sha256` は、題と本文の UTF-8 の文字列に改行を足さずに計算した sha256 で（本文が無い PR は空文字として計算する）、`routes` のコマンドの `--title-sha256`・`--body-sha256` と比べる
     - 本番へ反映されるか: `production` を `target.json` の `production` と比べる。`true` は本番へ反映され得ることを表す。設定のファイルがマージ先に無いときと、JSON として読めないときは、実装の規則のとおり `true` になる。これは確かめられない場合ではない
     - 承認資料: `material_sha256` を、回答に使った `routes` のコマンドの `--material-sha256` と比べる。手元のファイルを読むだけで、GitHub へは照会しない
-    - `merge_queue`（マージ先がマージキューを持つか）は下の「すべて一致したら」で、`merge_commit`（マージ済みのときのマージのコミット）は下の表の `MERGED` の行で使う
-  - すべて一致したら、起動してよいかを、承認した `production`（`target.json` の値）とマージの経路で決める。照会の間か照会の後に設定が変わったときに問題になるのは、本番へ反映されないとして得た承認で、本番へ反映されるマージが起きる場合だけだからである
+    - `merged_after_approval`（承認の記録より後にマージされたか。未マージなら `null`）と `merge_commit`（マージ済みのときのマージのコミット）は、下の表の `MERGED` の行で使う
+  - すべて一致したら、起動してよいかを、承認した `production`（`target.json` の値）で決める。照会の間か照会の後に設定が変わったときに問題になるのは、本番へ反映されないとして得た承認で、本番へ反映されるマージが起きる場合だけだからである
     - `production` が `true` のとき: 本番へ反映されることまで承認されているので、続けてリリースのフェーズを起動する
-    - `production` が `false` で、リリースのフェーズが `ndf ci merge` でマージし、マージ先がマージキューを持たない（`merge_queue` が `false`）とき: 続けて起動する。`ndf ci merge` は直接マージする要求の直前にマージ先の設定を読み直して判定し、本番へ反映されるなら「本番へ反映される: はい」の承認の証跡が無いマージを止める（[production-merge.md の「マージ先ごとの判定」](production-merge.md#マージ先ごとの判定)）。設定を読み直してからマージの要求までの間の変更は残るが、これは `ndf ci merge` のどのマージにも残る間で、この経路だけの穴ではない
-    - `production` が `false` で、マージ先がマージキューを持つ（`merge_queue` が `true`）とき: 起動しない。`ndf ci merge` が設定を判定するのはキューへ入れる前だけである。入れた後の照合はマージ先の名前だけで、GitHub へ渡す HEAD の指定（`expectedHeadOid`）も設定の変更は拘束しない。そのため、キューで待つ間に先に並んだ PR が本番へ反映される設定に変えると、本番へ反映されないとして承認した PR が本番へ反映される。起動の時点で承認の対象を確かめ直す検査（上の Issue #4796）が入るまで止まり、理由、PR の URL、承認資料のパスを利用者へ報告する
-    - `production` が `false` で、ほかの主体がマージするとき（版上げの PR を設定で決まる主体がマージする経路など）: 照会の後の設定の変更を排除できないので、起動しない。上の Issue #4796 の検査が入るまで止まり、理由、PR の URL、承認資料のパスを利用者へ報告する
+    - `production` が `false` のとき: マージの経路によらず起動しない。照会の後に設定が本番へ反映される形に変わっても、マージを止められる経路が今は無いためである。経路ごとの理由は次のとおりである
+      - `ndf ci merge` でマージする経路: 照会でマージキューが無いと読めても、直接のマージを GitHub が HTTP 405 で断ると、GitHub アダプターはマージキューを読み直し、キューがあれば自動でキューへ入れる。`ndf ci merge` が設定を判定するのはキューへ入れる前だけで、この自動の切り替えを止める指定は無い。入れた後の照合はマージ先の名前だけで、GitHub へ渡す HEAD の指定（`expectedHeadOid`）も設定の変更は拘束しない。そのため、キューで待つ間に先に並んだ PR が本番へ反映される設定に変えると、本番へ反映されないとして承認した PR が本番へ反映される
+      - ほかの主体がマージする経路（版上げの PR を設定で決まる主体がマージする経路など）: 照会の後の設定の変更を排除できない
+
+      起動の時点で承認の対象を確かめ直す検査（上の Issue #4796）が入るまで止まり、理由、PR の URL、承認資料のパスを利用者へ報告する
 
     起動するときは、資料の確かめと起動の間に何も挟まない
   - 一致しないときは起動しない。**承認を取り直すか、先に理由を報告するかは、停止理由で分ける。** 質問し直しても解消しない理由で質問し直すと、利用者は承認しても起動できないまま、同じ判断を求められ続けるためである
 
     | 停止理由 | すること |
     | --- | --- |
-    | `answer head` が断ったか HEAD が違う。最後の行が記録した回答でない。PR は開いているが、HEAD・マージ先・題・本文・本番へ反映されるか・資料の sha256 のどれかが違う | 承認の後に対象か承認が変わっている。下の項目のとおり質問し直す |
-    | PR の `state` が `MERGED` | 承認の後に別の担当がマージした。リリースのフェーズは起動しない。表の下の「マージ済みだったとき」のとおり、リリースの workflow の完了を待ってから `finish` を打つ |
+    | `answer head` が断ったか HEAD が違う。最後の行が記録した回答でない。PR は開いているか承認より前にマージ済みだが、HEAD・マージ先・題・本文・本番へ反映されるか・資料の sha256 のどれかが違う | 承認の後に対象か承認が変わっている。下の項目のとおり質問し直す |
+    | PR の `state` が `MERGED` で、`merged_after_approval` が `true` | 承認の記録より後に別の担当がマージした。これが今回のリリースを実行した証拠である。リリースのフェーズは起動しない。表の下の「マージ済みだったとき」のとおり、`finish` が読む CD の実行の完了を待ってから `finish` を打つ |
+    | PR の `state` が `MERGED` で、`merged_after_approval` が `false` | 承認より前のマージである。正式版だけを出す経路では、スプリントの PR は仕上げの前にマージ済みである。リリースをやり直すために開き直した工程でも、前のマージが残る。どちらも、今回のリリースが実行された証拠ではない。停止理由には当たらないので、ほかの値を開いている PR と同じく比べ、すべて一致したら上の「すべて一致したら」で起動するかを決める |
     | PR の `state` が `OPEN` でも `MERGED` でもない（マージされずに閉じられた） | 質問し直しても対象の PR は開かないので、質問し直さずに止まり、PR の URL と `state`、承認資料のパスを利用者へ報告する |
-    | `routes` か `target.json` に値が無い | 下の項目のとおり `question` を打ち直して資料と `routes` を取り直す。取り直しても値が無ければ、理由と承認資料のパスを添えて利用者へ報告して止まる |
-    | GitHub を読めない（`gh api graphql` が 0 以外で終わった、応答に `pullRequest` が無い） | 質問し直しても GitHub の状態は変わらないので、質問し直さない。照会の失敗の内容と承認資料のパスを利用者へ報告して止まる。GitHub を読めるようになったら、この確かめを最初（`answer head`）からやり直す。保存してある承認と、承認した対象のすべてが一致したら、承認を取り直さずに、その承認を使って起動する。最初からやり直すので、復旧を待ったことは下の「記録と起動の間に何かを挟んだとき」に当たらない |
+    | `routes` か `target.json` に値が無い（上のブロックが 3 で終わったときも含む） | 下の項目のとおり `question` を打ち直して資料と `routes` を取り直す。取り直しても値が無ければ、理由と承認資料のパスを添えて利用者へ報告して止まる |
+    | GitHub を読めない（上のブロックが 4 か 5 で終わった） | 質問し直しても GitHub の状態は変わらないので、質問し直さない。照会の失敗の内容と承認資料のパスを利用者へ報告して止まる。GitHub を読めるようになったら、この確かめを最初（`answer head`）からやり直す。保存してある承認と、承認した対象のすべてが一致したら、承認を取り直さずに、その承認を使って起動する。最初からやり直すので、復旧を待ったことは下の「記録と起動の間に何かを挟んだとき」に当たらない |
 
-  **マージ済みだったとき。** 承認した対象のままマージされていれば、記録した事前の承認は有効なので、利用者に追認を求めずに工程を閉じられる。`finish` は、有効な事前の承認が実際の対象と一致すれば、回答待ちにせずに終了を書く。ただし、マージの直後はまだリリースの記録がそろっていない。リリースの workflow（`.github/workflows/release-cd.yml` など）がマージの後にリリース記録を書き、本番への配布の workflow は push で別に起動するためである。そのため、次の順で進める。
+  **マージ済みだったとき（承認の記録より後のマージ）。** 承認した対象のままマージされていれば、記録した事前の承認は有効なので、利用者に追認を求めずに工程を閉じられる。`finish` は、有効な事前の承認が実際の対象と一致すれば、回答待ちにせずに終了を書く。ただし、マージの直後はまだリリース記録と CD の実行の結果がそろっていない。CD の workflow はマージの後の push で起動し、リリース記録もその実行が書くためである。
+  待つのは、`finish` が結果を読む CD の workflow の、今回のマージのコミットに対する実行だけである。同じコミットで動くほかの CI（テストなど）は `finish` が読まないので待たない。次の順で進める。
 
-  1. 照会の結果の `merge_commit` に対する、マージ先の workflow の実行を読む（`gh run list --branch "$base" --commit <merge_commit> --json databaseId,workflowName,status,conclusion,url`）。`merge_commit` が `null` なら、マージのコミットが分からないので、PR の URL と承認資料のパスを利用者へ報告して止まる
-  2. `status` が `completed` でない実行があれば、リリースはまだ進んでいる。止まらずに完了を待ち、完了したら確かめを再開する。CD の結果は [release-steps.md の「デプロイの後にリリース記録を置く」](../../release/references/release-steps.md#デプロイの後にリリース記録を置く)と同じく実行の結果で読み、待ちの上限は [completion-check.md の「待ちの上限と照会の間隔」](../../release/references/completion-check.md#待ちの上限と照会の間隔)に従って待つ前に決める。
-     完了していない実行ごとに `gh run watch <databaseId>` を [waiting.md の「許す待ち方」](waiting.md#許す待ち方)で 1 回起動し、終わりを待つ。終わったら手順 1 を 1 回打ち直す。リリース記録を書く workflow が、さらに配布の workflow を起動することがあるためである。上限に当たっても完了しなければ、PR の URL、実行の URL、承認資料のパスを利用者へ報告して止まる
-  3. すべての実行が完了したら（実行が無いときも）、「[追認](#追認承認の前に起きたリリース)」の「デプロイの工程の出力 JSON」のとおり出力 JSON を用意し、同じセクションの「`finish` に `--record-pr` を付けるか」の表のとおり `ndf progress finish <ステートマシン> デプロイ --output <出力 JSON> --reason <理由>` を打つ
-  4. `finish` の結果は「[承認ゲートを持つ工程の `finish` の結果](#承認ゲートを持つ工程の-finish-の結果)」の表で分ける。終了を書いたら、その表のとおり `next` へ進む。回答待ちを返したら（承認の後に対象が変わっていた、事前の承認が今の対象に使えないなど）、同じ表の回答待ちの行のとおり `next` を打ち、追認へ進む。記録や CD の実行が合わないと断ったら、理由と出力の JSON のパスを添えて利用者へ報告して止まる
+  1. 照会の結果の `merge_commit` が `null` なら、マージのコミットが分からないので、PR の URL と承認資料のパスを利用者へ報告して止まる
+  2. 「[追認](#追認承認の前に起きたリリース)」の「デプロイの工程の出力 JSON」のとおり出力 JSON を用意する。次の手順で待つ workflow を選ぶのに、出力の `delivery.target` が要るためである
+  3. 待つ workflow を、`finish` と同じ設定と規則で決める。設定は、下の「追認」の「手の `## リリース記録` を置く PR は」の段落と同じ 2 つを同じ順で読む。worktree のルートの `.ndf/project.json` の `branch_strategy.branches.production` で本番ブランチの名前を得て、GitHub 上のそのブランチの `.ndf/project.json` を 1 回読む（`gh api -X GET "repos/${repo}/contents/.ndf/project.json" -f ref="$prod" -H 'Accept: application/vnd.github.raw'`）。
+     workflow の選び方は [release-steps.md の「手で終えるデプロイの工程」](../../release/references/release-steps.md#手で終えるデプロイの工程)の規則に従う。設定が workflow を指さなければ、`finish` は CD の実行を読まないので、待たずに手順 5 へ進む。設定の `deliveries` に出力の届け先の行が無ければ、`finish` は断るので、待たずに届け先と理由、承認資料のパスを利用者へ報告して止まる
+  4. 次のループを、[waiting.md の「許す待ち方」](waiting.md#許す待ち方)で 1 回起動し、終わりの通知を待つ。待ちの上限は [completion-check.md の「待ちの上限と照会の間隔」](../../release/references/completion-check.md#待ちの上限と照会の間隔)に従って起動の前に決め、間隔は同じ箇所の既定の 5 秒にする。
+     パスと名前は、上の照会と同じく heredoc で変数へ読む。`<リポジトリ>` は `target.json` の `repo`、`<workflow>` は手順 3 で選んだ workflow のファイル名、`<本番ブランチ>` は手順 3 で得た名前、`<マージのコミット>` は `merge_commit`、`<上限の秒>` は決めた上限である。
+     照会は `gh api` で REST の 1 回に絞り、リポジトリを `repos/<リポジトリ>` で指定する。`gh` の既定のリポジトリに頼らないので、フォークなどで既定が承認の対象と違っても、対象のリポジトリの実行を読む
+     ```
+     IFS= read -r repo <<'NDF_PATH'
+     <リポジトリ>
+     NDF_PATH
+     IFS= read -r wf <<'NDF_PATH'
+     <workflow>
+     NDF_PATH
+     IFS= read -r prod <<'NDF_PATH'
+     <本番ブランチ>
+     NDF_PATH
+     commit=<マージのコミット>
+     deadline=$(( $(date +%s) + <上限の秒> ))
+     until got="$(gh api -X GET "repos/${repo}/actions/workflows/${wf}/runs" -f head_sha="$commit" -f branch="$prod" -f per_page=100 --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | if length > 0 and all(.[]; .status == "completed") then map({event, conclusion, url: .html_url}) | tojson else "wait" end')" || { echo "CD の実行を読めない" >&2; exit 4; }; [ "$got" != wait ]; do
+       [ "$(date +%s)" -lt "$deadline" ] || { echo "待ちの上限に達した" >&2; exit 5; }
+       sleep 5
+     done
+     printf '%s\n' "$got"
+     ```
+     実行がまだ一覧に出ていないとき（マージの直後など）も、`wait` として上限まで照会を続ける。必要な実行が見つからないまま完了と扱わないためである。ループの終わり方で次の手を分ける
 
-  **この確かめの費用と、ほかの案との差。** 事前の承認 1 件につき、リリースの起動の前に次の費用が掛かる。読み手役の確認の `reading check` は質問の前に打つもので、この確かめとは別に掛かる。マージ済みだったときは、上の手順 1 の `gh run list` の照会が、完了を待つ間の照会の回数だけ加わる。
+     | 終わり方 | すること |
+     | --- | --- |
+     | 0 で終わった（実行が 1 件以上あり、すべて完了した） | 手順 5 へ進む。実行の結論の成否は `finish` が判定する |
+     | 4 で終わった（照会が失敗した） | 完了とは扱わない。照会の失敗の内容、PR の URL、承認資料のパスを利用者へ報告して止まる。GitHub を読めるようになったら手順 4 からやり直す |
+     | 5 で終わった（上限までに実行が見つからないか、完了しなかった） | `finish` は打たない。workflow の名前、マージのコミット、PR の URL、承認資料のパスを利用者へ報告して止まる |
+  5. 「`finish` に `--record-pr` を付けるか」の表（下の「追認」）のとおり、`ndf progress finish <ステートマシン> デプロイ --output <出力 JSON> --reason <理由>` を打つ
+  6. `finish` の結果は「[承認ゲートを持つ工程の `finish` の結果](#承認ゲートを持つ工程の-finish-の結果)」の表で分ける。終了を書いたら、その表のとおり `next` へ進む。回答待ちを返したら（承認の後に対象が変わっていた、事前の承認が今の対象に使えないなど）、同じ表の回答待ちの行のとおり `next` を打ち、追認へ進む。記録や CD の実行が合わないと断ったら、理由と出力の JSON のパスを添えて利用者へ報告して止まる
+
+  **この確かめの費用と、ほかの案との差。** 事前の承認 1 件につき、リリースの起動の前に次の費用が掛かる。読み手役の確認の `reading check` は質問の前に打つもので、この確かめとは別に掛かる。承認の記録より後にマージ済みだったときだけ、待ちの費用が下の 2 つ目の表のとおり加わる。
 
   | 案 | `ndf` の起動 | GitHub への照会 | ほかの費用 | 確かめられること |
   | --- | --- | --- | --- | --- |
-  | 上の 3 つ（この手順） | 2 回（`answer head`・`answer list`） | 1 回（GraphQL で PR の値と設定の本文・blob の oid） | 外部コマンド 2 回。`jq` 1 回は、照会に渡すリポジトリ・PR の番号・マージ先を `target.json` からまとめて取り出す。照会の前に値が要るので、照会の後の `python3` には含められない。`python3` 1 回は、`ndf` の実体の解決、応答からの値の取り出し、題・本文・承認資料の sha256 の計算、本番へ反映されるかの判定をまとめて行う。分けると `readlink`・`dirname`・`sha256sum`・`jq` の起動が増える | 承認が今も有効で記録した回答か、PR が開いていることと PR の値、本番へ反映されるか（PR の値と同じ照会で読んだ設定で、`ndf ci merge` と同じ実装で判定する）、承認資料。照会の間と後の変更は確かめられない |
+  | 上の 3 つ（この手順） | 2 回（`answer head`・`answer list`） | 1 回（GraphQL で PR の値と設定の本文・blob の oid） | 外部コマンド 2 回。`jq` 1 回は、照会に渡すリポジトリ・PR の番号・マージ先を `target.json` からまとめて取り出す。照会の前に値が要るので、照会の後の `python3` には含められない。`python3` 1 回は、`ndf` の実体の解決、応答からの値の取り出し、題・本文・承認資料の sha256 の計算、本番へ反映されるかの判定、マージの時刻と承認の時刻の比較をまとめて行う。分けると `readlink`・`dirname`・`sha256sum`・`jq` の起動が増える | 承認が今も有効で記録した回答か、PR が開いていることと PR の値、本番へ反映されるか（PR の値と同じ照会で読んだ設定で、`ndf ci merge` と同じ実装で判定する）、承認資料。照会の間と後の変更は確かめられない |
   | `ndf ci ask` で本番へ反映されるかを判定し、その前後に REST で設定の blob の sha を、後に `gh pr view` で PR を読む | 3 回 | 5 回（設定の sha の 2 回、`ci ask` の中の 2 回、`gh pr view` の 1 回） | 無し | 上と同じ項目を確かめようとするが、`ci ask` が判定に使った設定の blob は出力されず、前後の sha が同じでも `ci ask` が読んだ設定が同じとは限らない。PR の値と設定も別の照会で読む |
   | 起動の前に、質問の前と同じ `reading check` を打ち直す | 1 回 | 1 回（PR の取得） | 読み手役の記録の検索と、記録があれば PR のブランチの `git fetch` 1 回 | PR の HEAD・マージ先・題・本文だけ。承認が今も有効か、本番へ反映されるかは確かめない |
   | `ndf progress` の検査（Issue #4796。未実装） | 1 回 | PR の取得と設定の読み取り | 無し | 上の 3 つと同じ |
 
   `reading check` を打ち直す案は費用が小さいが、開き直しで承認が無効になったことと、マージ先の設定の変更で本番へ反映されるようになったことを見つけられない。どちらも、利用者が承認していないリリースを始める原因になる。`ndf ci ask` を使う案は、照会が 4 回多いうえに、判定に使った設定の blob が分からず、PR の値とも別の照会になる。そのため、検査が入るまでは上の 3 つを打つ。検査が入れば、`ndf` の起動 1 回で同じことを確かめられ、判定の部品を `python3` で呼ぶ手順も要らなくなる
+
+  承認の記録より後にマージ済みだったときの待ちは、CD の実行の状態だけを読む照会にする。完了の判定に要るのは実行の `status` だけで、ジョブの一覧や注釈は要らないためである。
+
+  | 待ち方 | 待ちの起動 | GitHub への照会 | 待つ相手 |
+  | --- | --- | --- | --- |
+  | 上の手順 4（この手順） | バックグラウンドのループ 1 回。完了の通知も 1 回 | 本番ブランチの設定の読み取り 1 回と、5 秒ごとに `gh` の起動 1 回・REST の呼び出し 1 回（workflow の実行の一覧） | `finish` が読む CD の workflow の、マージのコミットに対する実行だけ |
+  | 実行ごとに `gh run watch` を起動する | 待つ実行ごとに 1 回 | 既定の 3 秒ごとに、実行とジョブの一覧で最低 2 回。ジョブの注釈も読む（[GitHub CLI の `watch` 実装](https://github.com/cli/cli/blob/trunk/pkg/cmd/run/watch/watch.go)） | `gh run list` で選んだ実行。workflow を絞らないと、同じコミットのほかの CI も待つ |
+
+  `gh run watch` は進み具合を画面に出すための照会を含むので、終わりだけを知りたいこの待ちでは照会が多い。そのため、状態だけを読むループを使う
 - 本番へ反映されるマージを誰が打ち、どの承認を検査するかは、リリースの経路ごとに決まる。版上げの PR のように設定でマージする主体が決まる経路は、`release` の「リリースの場合」に従い、conductor が `ndf ci merge` に置き換えない。`ndf ci merge` でマージする経路では、承認の後に HEAD かマージ先が変わっていれば、マージの承認の証跡と合わずに止まる（[production-merge.md の「マージ先ごとの判定」](production-merge.md#マージ先ごとの判定)）。PR の題・本文と承認資料の変更は `ndf ci merge` の検査では止まらないので、上の起動の直前の確かめで防ぐ
 - 記録と起動の間に何かを挟んだときと、対象か資料が変わったことが supervisor の報告などから分かったときは、起動しない。文書だけの追加に見えても、進めてよいかを conductor は判断しない。例外は、GitHub を読めずに止まり、復旧を待ったときである。このときは上の表の最後の行のとおり確かめを最初からやり直し、すべて一致すれば保存してある承認で起動する。質問し直すときは、supervisor に今の対象で承認資料を作り直させ、下の「[質問の前に済んだリリースを確かめる](#質問の前に済んだリリースを確かめる)」の手順で `ndf progress question <ステートマシン> デプロイ` を打ち直す。その手順が追認の質問か `finish` へ進めたら、そちらに従う。事前の承認の質問を出すと決まったら、作り直した supervisor の承認資料と、打ち直した `question` の承認資料で、承認の対象（リポジトリ・PR の番号・マージ先・HEAD・本番へ反映されるか）が一致するのを確かめる（値の出所は [approval-answer.md の「supervisor の承認ゲートの回答」](approval-answer.md#supervisor-の承認ゲートの回答)）。一致したら両方を示して、もう一度質問する
 
@@ -404,14 +461,14 @@ PR の URL を添えて、対象が合わないことを利用者へ報告する
 | リリースをやり直す | 今回の実行結果に数えない。開き直し前の成功の記録が残っていても、今回のリリースは実行されていないとして扱い、事前の承認を問う |
 | 済んだリリースを残して、工程だけを閉じ直す | 元の記録を、下の「[追認](#追認承認の前に起きたリリース)」の手順で扱う（「置き直す前に書き手と後の記録を確かめる」） |
 
-既定の PR のコメントは `question` が読むので、conductor は `question` の前に同じコメントと書き手の権限を読まない。`question` が読まない記録だけを、`question` が事前の承認の質問を返した後に調べる。
+**`question` が読まない記録を先に調べ、そこに今回の実行があれば `question` を打たずに `finish` へ進む。** 先に調べれば、使わない承認資料を作る `question` と、その中の既定の PR のコメントの取得を省けるためである。既定の PR のコメントと書き手の権限は `question` が読むので、conductor は読まない。
 
-1. `ndf progress question <ステートマシン> デプロイ` を打つ。この時点では利用者に問わない。返った承認資料で承認の用途を確かめる
-   - 「事前の承認ではない」と出た: 追認の質問である。下の「[追認](#追認承認の前に起きたリリース)」の「追認の質問の出し方」へ進む
-   - 事前の承認の質問だった: 手順 2 へ進む
-2. `question` が読まない記録に、今回のリリースの実行を示す記録があるかを確かめる。調べる先は、supervisor の報告、既定の PR の本文、版上げの PR などの別の PR のコメントである。リリースをやり直すために開き直した工程では、開き直しより後に書かれた記録だけを数える
-   - 無い: 手順 1 で受け取った事前の承認の質問を、上の「supervisor の承認ゲートの回答」の順で出す（2 つの承認資料の比べ方、読み手役の確認）
-   - ある: 手順 1 の質問は出さない。下の「[追認](#追認承認の前に起きたリリース)」の「済んだリリースのリリース記録が既定の PR のコメントに無ければ、`question` より先に `finish` を打つ」へ進む。`finish` を打つと工程は回答待ちに変わるので、手順 1 で受け取った `routes` は使わない
+1. `question` が読まない記録に、今回のリリースの実行を示す記録があるかを確かめる。調べる先は、supervisor の報告、既定の PR の本文、版上げの PR などの別の PR のコメントである。リリースをやり直すために開き直した工程では、開き直しより後に書かれた記録だけを数える
+   - ある: `question` は打たない。下の「[追認](#追認承認の前に起きたリリース)」の「済んだリリースのリリース記録が既定の PR のコメントに無ければ、`question` より先に `finish` を打つ」へ進む
+   - 無い: 手順 2 へ進む
+2. `ndf progress question <ステートマシン> デプロイ` を打つ。この時点では利用者に問わない。返った承認資料で承認の用途を確かめる
+   - 「事前の承認ではない」と出た: 既定の PR のコメントに今回の実行の記録がある。追認の質問なので、下の「[追認](#追認承認の前に起きたリリース)」の「追認の質問の出し方」へ進む
+   - 事前の承認の質問だった: この手順で受け取った承認資料と `routes` をそのまま使い、上の「supervisor の承認ゲートの回答」の表のデプロイの行の、2 つの承認資料を比べる所へ進む。`question` は打ち直さず、この手順にも戻らない
 3. 確かめられないとき（`question` がリリース記録を読めずに断った、別の PR の記録を読めない、supervisor の報告と記録が食い違う）は、利用者に問わず、`finish` も打たない。理由とリリース記録の URL を添えて利用者へ報告して止まる
 
 ## デプロイなしで終える承認
