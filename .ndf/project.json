@@ -212,6 +212,12 @@
       "skill-shell-vars-check"
     ]
   },
+  "issues": {
+    "primary": "github",
+    "others": [
+      "markdown"
+    ]
+  },
   "materials": {
     "unknown": "答えが無い"
   },
