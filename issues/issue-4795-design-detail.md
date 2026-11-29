@@ -902,9 +902,9 @@ plugins/ndf/
 | `stale_routes` | 同上 | 変更 | `(machine_id: str, stage: str, carry: bool = False) -> tuple[dict, dict]` | 控えのファイルがあれば `retry` に `--carry` を付け、理由に問い直さないことを書く |
 | `_failed_report` | 同上 | 変更 | `(v: View, m: Move) -> dict` | `approval_stale` の結果に `outputs.carry_path` を足す。取り込み済みの控えのファイルが残っていれば消す |
 | `_retry_carry` | `progress/command.py` | 新設 | `(conn, machine_id: str, stage: str, path: Path) -> Optional[str]` | 控えを読み、流し直しの記録と同じトランザクションで工程の状態に残し、確定の後にファイルを消す。SHA-256 を返す |
-| `carried_answer` | `progress/gate/answering.py` | 新設 | `(v: run.View, q: Question, seen: Target) -> Optional[Carry]` | 6 つの値と回答者・原文・受け取った時刻がそろう控えを返す |
+| `carried_answer` | `progress/gate/answering.py` | 新設 | `(v: run.View, q: Question, seen: Target, viewer: Optional[Viewer]) -> Optional[Carry]` | 6 つの値と回答の経路・原文・受け取った時刻がそろう控えを返す。回答者は控えの値ではなく `viewer`（ゲートが既に打つ照会の応答の token の利用者）の login と数値の ID から決め、読めなければ「未確認」にする |
 | `answer` | 同上 | 変更 | `(st, machine_id, a: Answer, observe, post) -> dict` | 控えから引き継いだ回答の記録と控えの消去を同じトランザクションで書く |
-| `_post_trail`・`github_post` | 同上 | 変更 | 今のまま | PR の証跡のコメントに回答者・受け取った時刻・控えの SHA-256 を書く（回答の原文は書かない） |
+| `_post_trail`・`github_post` | 同上 | 変更 | 今のまま | PR の証跡のコメントに回答者（`@<login>（ID <数値>。会話のセッションのアカウント）` か `未確認（会話のセッションのアカウントを読めなかった）`）・回答の経路（`human`）・受け取った時刻・控えの SHA-256 を書く（回答の原文は書かない） |
 
 - `_retry_carry`
   - 事後条件: DB の書き込みが失敗すればファイルを消さない。消すのに失敗しても `retry` は失敗にしない
@@ -933,7 +933,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_retry_carry`（`test_command.py`） | 取り込むとファイルが消える | 消せないときに次の結果で消える | DB の書き込みの失敗でファイルが残る |
-| `carried_answer`・`answer`（`test_gate_answering.py`） | 6 つの値がそろえば回答を待たずに進み、記録に回答者・原文・時刻・SHA-256・参照が載る | 証跡のコメントに原文が載らない | マージ先か資料の本文が違うと引き継がない。3 つの値のどれかが無いと引き継がない |
+| `carried_answer`・`answer`（`test_gate_answering.py`） | 6 つの値がそろえば回答を待たずに進み、記録に回答者（偽の `viewer` の login と ID）・回答の経路・原文・時刻・SHA-256・参照が載る | 証跡のコメントに原文が載らない。`viewer` が読めないと回答者が「未確認」と載る | マージ先か資料の本文が違うと引き継がない。3 つの値のどれかが無いと引き継がない |
 | `stale_routes`（`test_run.py`） | 控えがあれば `--carry` を持つ | 控えが無ければ持たない | — |
 
 ## workflow の定義（`ndf-release.yml`・`ndf-release-reusable.yml`・`ndf-release-queue-check.yml`）
