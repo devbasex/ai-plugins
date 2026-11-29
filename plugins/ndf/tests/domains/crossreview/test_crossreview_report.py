@@ -366,7 +366,7 @@ def test_report_writes_the_record_from_a_left_state_file(tmp_path: Path, capsys,
 @pytest.mark.parametrize("recovered", [False, True])
 def test_report_tells_the_mvv_record_error_of_the_state_read_in_the_lock(tmp_path: Path, monkeypatch, hub, recovered: bool) -> None:
     """MVV の記録の失敗の注意は、公開のロックの中で読み直した状態から載せる。ロックを待つ間に書けていれば載せない。"""
-    from ndf.domains.crossreview import cli, drive
+    from ndf.domains.crossreview import cli, drive_mvv
 
     path, state = tmp_path / store.STATE_NAME.format(pr=7), {**_state(), "target_repo": "acme/repo"}
     store.write_object(path, {**state, store.MVV_RECORD_ERROR: "OSError: 書けない"})
@@ -379,8 +379,8 @@ def test_report_tells_the_mvv_record_error_of_the_state_read_in_the_lock(tmp_pat
 
     monkeypatch.setattr(cli, "HUB", lambda *a: hub.make(*a)._replace(publishing=lock))
     assert cli.main(["report", "--state-dir", str(tmp_path), "--pr", "7"]) == 0
-    assert (drive.RECORDS_UNWRITTEN in hub.comments[-1][2]) is not recovered
-    notices = [] if recovered else [drive.RECORDS_UNWRITTEN]
+    assert (drive_mvv.RECORDS_UNWRITTEN in hub.comments[-1][2]) is not recovered
+    notices = [] if recovered else [drive_mvv.RECORDS_UNWRITTEN]
     data = store.read_object(path)
     assert data[report_decide.PUBLISHED_KEY] == report_decide.published_state(7, data, report_decide.final_of(data), notices)
 
@@ -816,7 +816,7 @@ def test_issue_3780_a_rerun_files_after_the_skip_is_resolved(tmp_path: Path, mon
 
 
 def test_filing_skipped_after_a_rewind_takes_no_lock_of_the_origin_pr(tmp_path: Path, monkeypatch, hub) -> None:
-    from ndf.domains.crossreview import cli
+    from ndf.domains.crossreview import cli, cli_report
 
     hub.leftovers, hub.clean = lambda pr: pytest.fail("起票の口を作った"), list
     locked: list[int] = []
@@ -828,7 +828,7 @@ def test_filing_skipped_after_a_rewind_takes_no_lock_of_the_origin_pr(tmp_path: 
 
     store.write_object(tmp_path / store.STATE_NAME.format(pr=7), {**_left_state(), "current_pr": 9})
     monkeypatch.setattr(cli, "HUB", lambda *a: hub.make(*a)._replace(publishing=lock))
-    monkeypatch.setattr(cli, "_main_of_cwd", lambda: tmp_path)
+    monkeypatch.setattr(cli_report, "_main_of_cwd", lambda: tmp_path)
     assert cli.main(["report", "--state-dir", str(tmp_path), "--pr", "9"]) == 0
     assert locked == [9] and len(hub.comments) == 1
 

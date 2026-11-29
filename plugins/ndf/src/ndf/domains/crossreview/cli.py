@@ -39,10 +39,10 @@ from ndf.contracts import result, writing
 from ndf.core import route
 from ndf.core.converge import location, participants, worktree
 from ndf.domains.crossreview import (
+    cli_report,
     drive,
     fixer,
     fixgate_decide,
-    journal,
     leftover,
     leftover_decide,
     local_scope,
@@ -497,152 +497,21 @@ def _or_stop(resolve: Callable[[], T]) -> T | int:
         return _unregistered(exc, str(exc.worktree))
 
 
-class ReportFailed(Exception):
-    """記録のコメントを書けなかった。"""
-
-
-class Filer(NamedTuple):
-    """直さずに残した指摘の起票の前提。起票先は `locate` が返すメインディレクトリの `.ndf/project.json` で決める（`locate` は
-    起票の候補があるときだけ呼ぶ）。`repo_arg` は `--repo`、`manual` は利用者が打った公開（上限を超えた一覧も読み直し、Issue が無かった指摘も照らし直す）。"""
-
-    locate: Callable[[], Optional[Path]] = lambda: None
-    repo_arg: Optional[str] = None
-    manual: bool = False
-
-
-def _mvv_notices(warnings: Sequence[str]) -> list[str]:
-    """コメントに載せる注意のうち、公開済みかの比較に使うもの（MVV の記録の失敗）。"""
-    return [w for w in drive.MVV_NOTICES if w in warnings]
-
-
-def _require_target(ref: store.StateRef, data: Mapping[str, Any]) -> None:
-    """元の PR のリポジトリを確かめられない状態なら、起票の候補が無くても、`--repo` が何であっても何も書かずに止める（#3780）。"""
-    if not store.repo_of(data):
-        raise ReportFailed(f"PR #{ref.current_pr} の記録を公開していない（{store.target_unknown(ref.path.parent)}）")
-
-
-def _post_report(
-    state_dir: Path,
-    pr: int,
-    final: Optional[str],
-    warnings: Optional[Sequence[str]],
-    hub_of: Callable[[], Hub],
-    filer: Filer = Filer(),
-) -> tuple[str, list[str]]:
-    """指摘をインラインのスレッドにして閉じた指摘を resolve し、記録を今の PR 番号へコメントする（#3939）。
-
-    直さずに残した指摘は、記録の前に起票する（`filer`）。
-    返すのはコメントの URL とスレッドと起票の注意。コメントを書けなければ `ReportFailed`。済んだスレッドとコメントの URL は状態ファイルへ書く。
-    `warnings` はコメントに載せる注意（None なら、公開のロックの中で読み直した状態ファイルから作る）。
-    `hub_of` は PR へ書く口を返す（`run` は読むのに作った口を使い回し、認証を取り直さない）。
-    """
-    ref = store.state_pr(state_dir, pr)
-    if not ref.path.is_file():
-        raise ReportFailed(f"PR #{pr} の状態ファイルが {state_dir} に無い")
-    # `--repo` が接続先を決めるので、状態の対象と違えば、どこへ書くより前に公開をまとめて中止する（#3780）
-    state_repo = store.state_repo(ref)
-    if filer.repo_arg and state_repo and filer.repo_arg.casefold() != state_repo.casefold():
-        raise ReportFailed(
-            f"PR #{ref.current_pr} の記録を公開していない（--repo の {filer.repo_arg} と状態ファイルの対象 {state_repo} が違う）"
-        )
-    _require_target(ref, store.read_state(ref))
-    try:
-        hub = hub_of()
-        # 同じ PR の公開のロックの中で状態ファイルを読み直す（後から取った公開は先の記録を見て二重に書かない。#4016）
-        with hub.publishing(ref.current_pr):
-            return _publish(ref, final, warnings, hub, filer)
-    except Exception as exc:
-        raise ReportFailed(f"PR #{ref.current_pr} へ cross-review の記録を書けなかった: {type(exc).__name__}: {exc}") from exc
-
-
-def _filing_target(data: Mapping[str, Any], main: Optional[Path]) -> tuple[Optional[str], Optional[str]]:
-    """起票先の設定の値と、起票を見送る理由（見送らないか、GitHub にしないと設定していれば None）。GitHub は呼ばない。"""
-    primary, note = leftover.primary_of(main)
-    if primary == leftover.GITHUB and main is not None:
-        # 別のリポジトリの設定で起票を許可しない（許可する設定と起票先を同じリポジトリにする）
-        note = leftover.unconfirmed_target(main, store.repo_of(data))
-    return primary, note
-
-
-def _file_leftovers(ref: store.StateRef, data: dict[str, Any], hub: Hub, filer: Filer) -> list[str]:
-    """直さずに残した指摘を起票し、注意を返す。起票の記録は元の PR に置くので、巻き直しの後は元の番号の公開のロックも取る。"""
-    rows = leftover.candidates(data, manual=filer.manual) if hub.leftovers is not None else []
-    if not rows and (hub.leftovers is None or not leftover.unrecorded_urls(data)):
-        return []
-    # 起票の前提は、公開のロックの待ちとスレッドの同期の後に読む。公開し直すかの判定の結果は使い回さない
-    main = filer.locate()
-    primary, note = _filing_target(data, main)
-    if primary != leftover.GITHUB or note is not None:
-        # 見送るときは元の PR のロックを取らない（取れなくても記録のコメントを書く）
-        leftover.defer(data, rows, note)
-        # 記録のコメントを書けずに止まっても、打ち直しが起票を試みるように残す
-        store.write_object(ref.path, data)
-        return [note] if note else []
-    data.pop(leftover.SKIPPED, None)
-    origin = hub.publishing(ref.origin_pr) if ref.origin_pr != ref.current_pr else contextlib.nullcontext()
-    with origin:
-        save = lambda: store.write_object(ref.path, data)  # noqa: E731
-        filed = leftover.file_issues(data, ref, hub.leftovers(ref.current_pr), save, manual=filer.manual)
-    return filed
-
-
-def _publish(ref: store.StateRef, final: Optional[str], warnings: Optional[Sequence[str]], hub: Hub, filer: Filer) -> tuple[str, list[str]]:
-    """同じ PR の公開のロックの中で、状態ファイルの読み取りから記録のコメントと状態の保存までを行う。"""
-    data = store.read_state(ref)
-    # ロックを待つ間に対象が消えうるので、書く前に読み直した状態で確かめ直す（#3780）
-    _require_target(ref, data)
-    # 接続先は公開のロックの前の状態で決めたので、読み直した状態の対象と違えば、何も書かずに止める（#3780）
-    target, current = store.repo_of(data), data.get(store.CURRENT_KEY, ref.origin_pr)  # noqa: NDF502 ファイル: 巻き直していなければ今の番号は元の番号
-    if (target and target.casefold() != hub.repo.casefold()) or current != ref.current_pr:
-        raise ReportFailed(f"状態の対象 {target} の PR #{current} が接続先 {hub.repo} の PR #{ref.current_pr} と違う")
-    if warnings is None:
-        # ロックを待つ間に別の起動が MVV の記録を書けていれば、失敗の注意を載せない
-        warnings = [drive.RECORDS_UNWRITTEN] if store.MVV_RECORD_ERROR in data else []
-    # 巻き直しの後は旧 PR のコメントとスレッドを使わず、今の PR へ書き直す（PR 3944 の r4-5）
-    report_decide.bind_pr(data, ref.current_pr, ref.origin_pr)
-    if journal.with_occurrences(data):
-        # スレッドを作る前に、本文に入れる発生の値を残す（作った直後に落ちた打ち直しが同じ値で PR から戻す）
-        store.write_object(ref.path, data)
-    notes = threads.sync(data, hub.threads(ref.current_pr))
-    store.write_object(ref.path, data)
-    filing = _file_leftovers(ref, data, hub, filer)
-    body = report_decide.comment(ref.current_pr, data, final, (*warnings, *notes, *filing), hub.clean)
-    previous = data.get(report_decide.COMMENT_KEY)
-    url = hub.comment(ref.current_pr, body, previous if isinstance(previous, str) else None)
-    # 1 つの PR の記録は 1 つのコメントに保つ（打ち直し・次の起動は同じコメントを書き換える）
-    data[report_decide.COMMENT_KEY] = url
-    # 公開できた状態を残す。スレッドを書き切れなかったときは残さず、打ち直しで書き直す（PR 3944 の r3-2）
-    if notes:
-        data.pop(report_decide.PUBLISHED_KEY, None)
-    else:
-        data[report_decide.PUBLISHED_KEY] = report_decide.published_state(ref.current_pr, data, final, _mvv_notices(warnings))
-    store.write_object(ref.path, data)
-    return url, [*notes, *filing]
-
-
-def _main_of_cwd() -> Optional[Path]:
-    """打った場所のメインディレクトリ。決められなければ None（起票先の設定を読めないので起票しない）。"""
-    try:
-        return location.main_worktree(git.Git(Path.cwd()))
-    except (git.GitError, OSError):  # noqa: NDF401 外部コマンド: 決められなければ呼び手が起票を見送り、注意に出す
-        return None
-
-
 def cmd_report(args: argparse.Namespace) -> int:
     """状態ファイルの記録（ラウンド・修正・指摘）を PR へコメントする。消える前の状態ファイルから書き足すのに使う。"""
     state_dir = Path(args.state_dir)
     ref = store.state_pr(state_dir, args.pr)
     data = store.read_state(ref)
     try:
-        url, notes = _post_report(
+        url, notes = cli_report._post_report(
             state_dir,
             args.pr,
             report_decide.final_of(data),
             None,
             lambda: HUB(args.repo, store.state_repo(ref), Path.cwd()),
-            Filer(_main_of_cwd, args.repo, manual=True),
+            cli_report.Filer(cli_report._main_of_cwd, args.repo, manual=True),
         )
-    except ReportFailed as exc:
+    except cli_report.ReportFailed as exc:
         return _stop("precondition", str(exc))
     return _ok(f"PR #{args.pr} へ cross-review の記録を書いた: {url}", [{"kind": "comment", "number": args.pr, "url": url}], warnings=notes)
 
@@ -786,7 +655,7 @@ def _drive_or_stop(cfg: RunConfig, hub_once: Callable[[], Hub]) -> drive.Outcome
         return _stop("invalid", str(exc))
 
 
-def _reusable_record(reused: bool, data: Mapping[str, Any], now: str, filer: Filer) -> tuple[bool, Optional[str]]:
+def _reusable_record(reused: bool, data: Mapping[str, Any], now: str, filer: cli_report.Filer) -> tuple[bool, Optional[str]]:
     """公開済みの記録を再利用できるかと、再利用するときに注意へ足す起票の見送りの理由。"""
     skipped = None
     previous = data.get(report_decide.COMMENT_KEY)
@@ -807,7 +676,7 @@ def _reusable_record(reused: bool, data: Mapping[str, Any], now: str, filer: Fil
                 published = note == skipped
             else:
                 # 設定が変わって起票できるようになった打ち直しは、確認せずに公開し直す
-                published = skipped not in (None, leftover.UNDECLARED) and _filing_target(data, main)[1] == skipped
+                published = skipped not in (None, leftover.UNDECLARED) and cli_report._filing_target(data, main)[1] == skipped
     return published, skipped
 
 
@@ -824,18 +693,18 @@ def _report(
     report_decide.bind_pr(data, ref.current_pr, ref.origin_pr)
     previous = data.get(report_decide.COMMENT_KEY)
     # 今回の注意で比べる（状態ファイルへ残せなかった失敗も、前に載せた注意と違えば書き直す）
-    now = report_decide.published_state(ref.current_pr, data, got.review.final, _mvv_notices(warnings))
-    filer = Filer(lambda: cfg.main, repo_arg)
+    now = report_decide.published_state(ref.current_pr, data, got.review.final, cli_report._mvv_notices(warnings))
+    filer = cli_report.Filer(lambda: cfg.main, repo_arg)
     published, skipped = _reusable_record(got.reused, data, now, filer)
     if published:
         items.append({"kind": "comment", "number": cfg.pr, "url": previous})
         return items, warnings + ([skipped] if skipped else [])
     try:
         # 状態ファイルは消える作業場所にあるため、記録を PR へ残す。書けなくても終わり方は変えず、注意に残す（#3939）
-        url, notes = _post_report(cfg.state_dir, cfg.pr, got.review.final, got.warnings, hub_of, filer)
+        url, notes = cli_report._post_report(cfg.state_dir, cfg.pr, got.review.final, got.warnings, hub_of, filer)
         items.append({"kind": "comment", "number": cfg.pr, "url": url})
         warnings += notes
-    except ReportFailed as exc:
+    except cli_report.ReportFailed as exc:
         # 対象の無い状態は report も公開しないので、打ち直しを案内しない
         retry = f"（ndf cross-review report --state-dir {cfg.state_dir} --pr {cfg.pr} で書き足す）" if store.repo_of(data) else ""
         warnings.append(f"{exc}{retry}")
