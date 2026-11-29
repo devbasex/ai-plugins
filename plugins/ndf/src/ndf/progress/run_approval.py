@@ -231,11 +231,7 @@ def prior_approval(d: Hands, v: View, m: Move) -> Optional[dict[str, Any]]:
     if found is None:
         return d.report(v, m)
     # 回答は証跡を投稿してから DB へ確定する。その間にステップを済ませると、PR の却下が DB に残らない
-    with store.approval_lock_after_answer(d.st, v.machine_id, d.env.sleep) as waited:
-        if waited:
-            d.env.forget()  # 待つ間に PR の head やマージ先が変わりうる（DB の事象は増えない）
-        else:
-            d.write_if_unchanged(v, _passed(v, m, found))
+    _write_after_answers(d, v, _passed(v, m, found))
     return None
 
 
