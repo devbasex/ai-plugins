@@ -129,7 +129,7 @@ def _swap_into_name(wd: WorkDir, name: str, read: _Read, data: bytes, guard: Opt
         owned = _tmp_owned(tmp, tmp_fd)
         if guard is not None:
             guard.track(owned)
-        _write_record(tmp_fd, _HEADER + os.fsencode(name) + b"\n", create=True)
+        _write_record(tmp_fd, _record_head(name), create=True)
         fd = os.open("data", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=tmp_fd)
         try:
             ours = os.fstat(fd)
@@ -211,15 +211,22 @@ class SwapGuard:
             self._mine.add(key)
             self._save()
 
+    def forget(self, st: os.stat_result) -> None:
+        """復旧用のディレクトリ `st` を受け持ちの一覧から外す。`interrupted_swap` が有効な記録から入れ替えで外れた側と見分けたときに呼ぶ。"""
+        key = (st.st_dev, st.st_ino)
+        if key in self._mine:
+            self._mine.discard(key)
+            self._save()
+
     def settle(self) -> bool:
         """受け持つ空の復旧用のディレクトリを消し、片付け終えていないものだけを受け持ちの一覧に残す。受け持つものが残らなければ真。
 
         一覧から外すのは、名前が消えたか別の項目（ディレクトリでないもの・リンク・inode が一覧に無いディレクトリ）に置き換わったと
-        確かめたとき、空のディレクトリを削除できたとき、中に項目があり、有効な記録と中身から復旧用と確かめられたとき
-        （`interrupted_swap` が中の記録から見分けて片付ける）である。
-        状態を確かめられない（権限が無くて開けない・中を読めない・オーナーか権限が変わった）とき、中に項目があっても記録と中身から
-        復旧用と確かめられない（記録が無い・読めない・`record` と `data` のほかの名前がある）とき、空のディレクトリを削除できない
-        ときは一覧に残し、次の実行が同じディレクトリだと確かめてから消し直す（権限を戻すか足された項目を取り除いて打ち直せば片付く）。
+        確かめたときと、空のディレクトリを削除できたときである。
+        状態を確かめられない（権限が無くて開けない・中を読めない・オーナーか権限が変わった）とき、中に項目があるとき、空の
+        ディレクトリを削除できないときは一覧に残し、次の実行が同じディレクトリだと確かめてから消し直す。中に項目があるときは記録を
+        読まない。記録から状態を見分けるのは `interrupted_swap` の 1 回だけで、その結果で一覧を更新する（片付けたら名前が消え、
+        入れ替えで外れた側と見分けたら `forget` で外し、確かめられなければ残す）。
         """
         if not self._mine:
             return True
@@ -243,7 +250,8 @@ class SwapGuard:
     def _remove_owned(self, fd: int, dirname: str) -> set[tuple[int, int]]:
         """開いた復旧用のディレクトリが受け持つ空のものなら消す。消えずに残れば、その（デバイス, inode）を返す。
 
-        受け持つ inode でも、オーナーか権限が変わっている・中を読めないときは消さずに残す（確かめられないので一覧から外さない）。
+        受け持つ inode でも、オーナーか権限が変わっている・中を読めない・中に項目があるときは消さずに残す（中に項目があれば、
+        一覧を更新するのは記録を読んだ `interrupted_swap` である）。
         """
         st = os.fstat(fd)
         key = (st.st_dev, st.st_ino)
@@ -251,12 +259,8 @@ class SwapGuard:
             return set()
         try:
             _tmp_owned(dirname, fd)
-            parts = set(os.listdir(fd))
-            if parts:
-                # 有効な記録と中身から復旧用と確かめられたときだけ外す（`interrupted_swap` が見分けて片付ける）。
-                # 確かめられなければ一覧に残し、利用者が足された項目を取り除いた後に空のディレクトリを片付けられるようにする
-                head = _HEADER + os.fsencode(self._name) + b"\n"
-                return set() if _left_state(fd, parts, head) != "unknown" else {key}
+            if os.listdir(fd):
+                return {key}
         except (EntryUnsafe, OSError):  # 確かめられないので一覧に残し、次の実行が確かめ直す
             return {key}
         with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 消せなければ一覧に残し、次の実行が消し直す
@@ -293,7 +297,8 @@ def swap_lock(wd: WorkDir, name: str, locks: Path) -> Iterator[SwapGuard]:
     渡す `SwapGuard` は、この実行が作ったか中身を消し始めた復旧用のディレクトリの（デバイス, inode）を、ロックのファイルの
     受け持ちの一覧に書く（`replace_unchanged`・`interrupted_swap`・`drop_interrupted` に渡す）。取ったときと抜けるときに、一覧にある空の
     ディレクトリを消す（`SwapGuard.settle`）。受け持つものが残らなければ、ロックを持ったままファイルを消す。消せなかった
-    空のディレクトリが残れば、一覧を書いたファイルを残し、次の実行が消し直す。消される前のファイルを開いて待っていた実行は、
+    空のディレクトリか、`interrupted_swap` がまだ見分けていない中身のあるディレクトリが残れば、一覧を書いたファイルを残し、
+    次の実行が片付ける。消される前のファイルを開いて待っていた実行は、
     ロックを取った後に名前がまだ同じファイルを指すかを確かめ、違えば開き直す。
     """
     limit = limits.seconds(_LOCK_POLICY)
@@ -353,6 +358,11 @@ def _lock_once(wd: WorkDir, lock: str) -> Optional[int]:
     finally:
         if not keep:
             os.close(fd)
+
+
+def _record_head(name: str) -> bytes:
+    """復旧用のディレクトリの記録の先頭部分（NDF が作ったことを示す先頭行と、入れ替える名前の行）。書くときも見分けるときもこれを使う。"""
+    return _HEADER + os.fsencode(name) + b"\n"
 
 
 def _inode_line(st: os.stat_result) -> bytes:
@@ -472,7 +482,8 @@ def interrupted_swap(wd: WorkDir, name: str, *, guard: Optional[SwapGuard] = Non
     """`name` の復旧用のディレクトリを 1 つだけ開いて調べ、照らす要るものがあれば返す。無い・自分で片付けたなら None。
 
     呼び手は `swap_lock` を持ったまま呼び、受け取った `guard` を渡す（ほかの実行の入れ替えの途中のものを、止まった残りと
-    読み違えないため。中身を消し始める前に、そのディレクトリを `guard` の受け持ちの一覧へ載せる）。
+    読み違えないため。中身を消し始める前に、そのディレクトリを `guard` の受け持ちの一覧へ載せる。`swapped` で返すときは、
+    有効な記録が残るので一覧から外す。`unknown` のときは一覧を変えない）。中身のあるディレクトリを一覧に残すか外すかを記録から決めるのは、ここだけである。
     `wd` の直下を列挙せず、名前から決まる 1 つの場所だけを見る。NDF が作ったと示す記録があり、次の形の残りは、失う編集が
     無いので消して None を返す。記録が NDF の先頭行と `name` までで止まっている（`data` を作った直後に止まった）。
     記録の inode の行があり、`data` が無いか記録の inode のまま（入れ替えの前か戻した後に止まった）。
@@ -492,10 +503,13 @@ def interrupted_swap(wd: WorkDir, name: str, *, guard: Optional[SwapGuard] = Non
             return unknown
         fd, owned = opened
         parts = set(os.listdir(fd))
-        state = _left_state(fd, parts, _HEADER + os.fsencode(name) + b"\n")
+        state = _left_state(fd, parts, _record_head(name))
         if state == "unknown":
+            # 受け持ちの一覧にあれば残す（利用者が足された項目を取り除いた後に、空のディレクトリを片付けられるようにする）
             return unknown
         if state == "swapped":
+            if guard is not None:
+                guard.forget(owned)  # 有効な記録が残るので、次の実行もここで見分けられる
             return InterruptedSwap(dirname, path / "data", _read_plain(fd, "data"))
         if guard is not None:
             guard.track(owned)

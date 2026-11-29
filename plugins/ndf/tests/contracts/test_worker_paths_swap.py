@@ -361,6 +361,45 @@ def test_swap_lock_keeps_the_record_while_the_folder_holds_unknown_entries(workd
     assert _leftovers(locks) == []
 
 
+def test_swap_lock_reads_the_record_once_and_keeps_a_truncated_one(workdir, tmp_path, monkeypatch):
+    # 受け持つディレクトリの記録を読むのは interrupted_swap の 1 回だけで（ロックを取るときと抜けるときは読まない）、
+    # inode の行が改行で終わらない記録は不完全と判定し、中身に触れず一覧にも残す（PR 4831 r10-1・r10-2）
+    d, _ = workdir
+    locks = tmp_path / "locks"
+    left = d / worker_paths_swap.recovery_dirname("f")
+    left.mkdir(mode=0o700)
+    (left / "record").write_bytes(b"ndf-replace-unchanged 1\nf\n1 2")
+    (left / "data").write_text("利用者の中身", encoding="utf-8")
+    real = worker_paths_swap._read_plain
+    reads = []
+
+    def counted(dir_fd, part):
+        reads.append(part)
+        return real(dir_fd, part)
+
+    monkeypatch.setattr(worker_paths_swap, "_read_plain", counted)
+    with worker_paths.open_workdir(d) as wd:
+        _marked_by_killed_run(wd, locks, "f", left)
+        with worker_paths_swap.swap_lock(wd, "f", locks) as guard:
+            assert worker_paths_swap.interrupted_swap(wd, "f", guard=guard).kind == "unknown"
+        assert reads == ["record"]
+        assert _leftovers(locks) == [worker_paths_swap.lock_name(wd, "f")]
+    assert (left / "data").read_text(encoding="utf-8") == "利用者の中身"
+
+
+def test_swap_lock_forgets_a_folder_found_swapped(workdir, tmp_path, monkeypatch):
+    # 入れ替えで外れた側と見分けたディレクトリは、有効な記録が残るので一覧から外す（PR 4831 r10-1）
+    d, _ = workdir
+    locks = tmp_path / "locks"
+    left = _left_swapped(d, monkeypatch)
+    with worker_paths.open_workdir(d) as wd:
+        _marked_by_killed_run(wd, locks, "f", left)
+        with worker_paths_swap.swap_lock(wd, "f", locks) as guard:
+            assert worker_paths_swap.interrupted_swap(wd, "f", guard=guard).kind == "swapped"
+    assert _leftovers(locks) == []
+    assert (left / "data").read_text(encoding="utf-8") == "前"
+
+
 def test_swap_lock_keeps_the_record_while_the_folder_cannot_be_opened(workdir, tmp_path, monkeypatch):
     # 受け持つ空のディレクトリを権限エラーで一時的に開けなくても、一覧を消さずに残し、開けるように戻せば片付く（PR 4831 r6-4）
     d, _ = workdir
