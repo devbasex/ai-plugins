@@ -34,7 +34,8 @@ plugins/ndf/
     ├── progress/plan_runs.py
     ├── testing/
     │   ├── related.py *
-    │   └── means.py
+    │   ├── means.py
+    │   └── slots.py
     └── domains/
         ├── crossrefactor/{tests_decide.py, scope.py}
         └── crossreview/
@@ -91,7 +92,7 @@ docs/glossary.md
 | `src/ndf/domains/crossrefactor/scope.py` | 変更 | 作業場所からテストを選ぶ処理を `related.picked_in` を呼ぶだけにする | `ndf.testing.related` | モジュール `scope` | 変更: `tests_for_change` |
 | `src/ndf/core/route/launch_scripts.py` | 変更 | 既定のレビューの起動から `--state-dir` を外し、工程の世代を `--gate-rejections` で渡す（設計文書の決定 4） | — | モジュール `launch_scripts` | 変更: `review_command`。削除: `REVIEW_STATE` |
 | `src/ndf/progress/plan_runs.py` | 変更 | プランの組み立てに、工程の世代（`StepProgress.generation`。承認ゲートの `request_changes` で 1 つ上がる）をレビューの起動の引数として渡す | — | モジュール `plan_runs` | 変更: プランの引数（`args`）に `gate_rejections` を足す |
-| `contracts/templates/impl.json` | 変更 | 差分のレビューのステップをやめ、`review` の成功で未解決のフラグを消す | — | — | ステップ `review`・`review-head`・`head-reviewed`・`resolved` を変更、`review-delta`・`mark-delta-unresolved` を削除。決定 14 を範囲に入れると決まったときは、`review` の前に、マージ先が進んでいればマージするステップと `ci` の待ちを置く（Task 15） |
+| `contracts/templates/impl.json` | 変更 | 差分のレビューのステップをやめ、`review` の成功で未解決のフラグを消す | — | — | ステップ `review`・`review-head`・`head-reviewed`・`resolved` を変更、`review-delta`・`mark-delta-unresolved` を削除。決定 14 を範囲に入れると決まったときは、`review` の前に、マージ先が進んでいればマージするステップと `ci` の待ちを置く。入れるかは、設計文書の「設計の承認で確かめること」の点 5 で、設計の承認のときに承認する人が決める（実装計画の Task 15「レビューの前にマージ先のマージと CI の待ちを置く」） |
 | `contracts/templates/design.json` | 変更（決定 14 を範囲に入れると決まったときだけ） | `review` の前に、マージ先が進んでいればマージするステップと `ci` の待ちを置く | — | — | ステップ `review` の前に `base-sync`（マージ先が進んでいるとき）・`ci` を足す。レビューの後の `conflict-check`・`ci` は残す |
 | `contracts/data/review-criteria.json` | 変更 | 修正担当への定型文を置き換える | — | — | キー `fixer_ci_only` を `fixer_tests_by_run` に置き換え、`fixer_test_failed`・`fixer_ci_failed`・`fixer_self_review` を足す |
 | `contracts/domains/locations.json` | 変更 | 状態の保存先の行を足す | — | — | 行 `cross-review-state`（`root: main`・`path: .ndf/cross-review`・`tracked: false`。`root: main` は、既定ブランチの worktree（メインディレクトリ）の根を起点にし、どの worktree から読み書きしても同じ位置になる） |
@@ -310,7 +311,7 @@ docs/glossary.md
 
 - 繰り返しの終わる条件: `drive._drive_rounds` は `next_slot` が None を返すか、`ending` が終わり方を返したときに止まる。`next_slot` は記録の数から決まるので、PR を通した総数は `--max-rounds` と予備延長枠の大きさの和を超えない
 - 起動の最初の `next_slot` が None のとき（延長ラウンドが要るのに予備延長枠が残らない）は、相手役も修正担当も起動せず、ラウンドを記録せずに `max_rounds`・`incomplete` で返す
-- 設計の承認で、点 1 か点 2 にほかの案が選ばれたときは、`pre_fix` と `next_slot` の 2 つだけを変える（点 1 の (a) なら、通常ラウンドの最後のラウンドの critical で `STOP` を返す）。点 4 で設計の承認ゲートだけと決まったときは、工程の組み立て（`plan_runs`）が設計の工程にだけ `--gate-rejections` を渡す
+- 設計の承認で、設計文書の「設計の承認で確かめること」の点 1（通常ラウンドの最後のラウンドで critical が残るときに延長ラウンドへ進むか）か点 2（予備延長枠を使い切った後に critical が残るときに人へ戻すか）にほかの案が選ばれたときは、`pre_fix` と `next_slot` の 2 つだけを変える（点 1 のほかの案 (a)「修正担当を起動せず、critical を人へ戻して止まる」なら、通常ラウンドの最後のラウンドの critical で `STOP` を返す）。点 4（変更要求で予備延長枠を足すのをどの承認ゲートに当てるか）で設計の承認ゲートだけと決まったときは、工程の組み立て（`plan_runs`）が設計の工程にだけ `--gate-rejections` を渡す
 
 ### 内部のデータと定数
 
