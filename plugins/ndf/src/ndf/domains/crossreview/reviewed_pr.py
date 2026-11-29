@@ -51,9 +51,10 @@ def seen(run: Run, pr: Optional[threads.ReadPr]) -> Optional[threads.ReadPr]:
 
 
 def why_unread(run: Run, pr: Optional[threads.ReadPr]) -> Optional[str]:
-    """読んだ PR の確認を求める起動で、読んだ `pr` を使えない理由（確認を求めないか、使えれば None）。呼び手は相手役を起動する
-    前に止める（記録を出せないレビューに token と時間を使わない）。"""
-    if not run.cfg.check_pr or run.read_pr is not None:
+    """読んだ PR の確認が要る起動で、読んだ `pr` を使えない理由（確認が要らないか、使えれば None）。確認が要るのは、読んだ PR の
+    記録を求める起動と、状態に対象のリポジトリがまだ無い起動である（対象の無いラウンドは公開も再開もできない。#3780）。呼び手は
+    相手役を起動する前に止める（記録を出せないレビューに token と時間を使わない）。"""
+    if run.read_pr is not None or (not run.cfg.check_pr and store.repo_of(run.data) is not None):
         return None
     if pr is None:
         return "PR のスレッドと head を読めない"
@@ -166,3 +167,12 @@ def synced_base(cfg: RunConfig, g: git.Git, reader_for: Optional[Callable[[int],
         return Based(synced, branch, synced.base, remote)
     synced, base = worktree.fetch_base(g, cfg.base, remote, sync, lambda: _merge_target(cfg, reader_for))
     return Based(synced, base.branch, base.commit if base.commit is not None else synced.base, remote)
+
+
+def output(head: Optional[str], base: Optional[str], pr: Optional[str]) -> Optional[dict[str, Any]]:
+    """結果の `outputs.reviewed`（`--follow-base`。#3702）。相手役の全員が読んだ最後のラウンドの HEAD・その比較元のブランチ・
+    読んだと確かめた PR（`<所有者>/<リポジトリ>#<番号>`）のどれかが決まらなければ None。"""
+    if head is None or base is None or pr is None:
+        return None
+    slug, _, number = pr.partition("#")
+    return {"repo": slug, "pr": int(number), "head": head, "base": base}

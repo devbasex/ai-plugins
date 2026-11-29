@@ -3,7 +3,7 @@
 ## 関連リンク
 - 要求仕様: [issue-2468-requirements.md](./issue-2468-requirements.md)（正は https://github.com/devbasex/ai-plugins/issues/2468 の本文）。受け入れ条件は番号で指す
 - 設計書: [issue-2468-design.md](./issue-2468-design.md)、詳細設計書: [issue-2468-design-detail.md](./issue-2468-design-detail.md)
-- 実装の順: 3 課題のうち最後である。[#4363 の実装計画](./issue-4363-plan.md) と [#3780 の実装計画](./issue-3780-plan.md) の単位がすべてマージされた後に始める
+- 実装の順: 3 課題のうち最後である。[#4363 の確定仕様](../docs/specifications/cross-review-heavy-finding-verification.md) と [#3780 の確定仕様](../docs/specifications/cross-review-later-rounds-and-leftovers.md) の変更がマージされた後に始める
 - モード: `standard`（上限の数え方・設定・キューの振る舞いが変わる機能追加）
 
 ## 修正対象

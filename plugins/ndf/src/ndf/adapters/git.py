@@ -171,6 +171,11 @@ def sha_matches(expected: str, actual: str) -> bool:
     return got.startswith(want)
 
 
+def decode_output(raw: bytes) -> str:
+    """git の出力のバイト列を文字列にする。UTF-8 でないバイト（パスの名前など）は、引数に渡すと元のバイトへ戻る形で持つ。"""
+    return raw.decode("utf-8", "surrogateescape")
+
+
 def parse_shortstat(text: str) -> int:
     """`--shortstat` の 1 行から、足した行と消した行の和を返す。行が無ければ 0。"""
     m = _SHORTSTAT.search(text)
@@ -520,7 +525,7 @@ class Git:
         設定の値と違う URL になる。UTF-8 でないバイトは、引数に渡すと元のバイトへ戻る形で持つ。
         """
         out = self.run_bytes("remote", "get-url", "--push", "--all", "--", remote)
-        return [line.decode("utf-8", "surrogateescape") for line in out.split(b"\n")[:-1]]
+        return [decode_output(line) for line in out.split(b"\n")[:-1]]
 
     def rewrites_again(self, url: str) -> bool:
         """`url` を `git fetch`・`git push` の引数に渡すと、git が別の値に読み替えうるか。
