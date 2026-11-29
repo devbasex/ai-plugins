@@ -339,44 +339,21 @@ def read_bytes(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = F
     `trusted` は先に `check_unshared(wd)` を呼んで使う。確かめた項目と開く項目が同じであることは、その検査（`wd` の中の名前を
     ほかの利用者が作れず、差し替えられない）が支える。
     """
-    with _checked_fd(wd, name, owned=owned, trusted=trusted) as fd:
-        if fd is None:
-            return None
-        try:
-            with os.fdopen(fd, "rb", closefd=False) as f:
-                return f.read()
-        except OSError as e:
-            raise EntryUnreadable(name, e.strerror or str(e)) from None
-
-
-def check_readable(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = False) -> bool:
-    """`read_bytes` と同じ検査だけを行い、本文は読まない。名前が無ければ偽、あって検査を通れば真。外れれば `read_bytes` と同じ例外。
-
-    ほかのプログラム（git など）に読ませる前に、同じ基準で確かめるために使う。"""
-    with _checked_fd(wd, name, owned=owned, trusted=trusted) as fd:
-        return fd is not None
-
-
-@contextlib.contextmanager
-def _checked_fd(wd: WorkDir, name: str, *, owned: bool, trusted: bool) -> Iterator[Optional[int]]:
-    """`read_bytes` と `check_readable` が共有する検査。開く前（`trusted`）と開いた記述子を確かめ、その記述子を渡す。無ければ None。"""
     if trusted:
         before = entry_state(wd, name)
         if before is None:
-            yield None
-            return
+            return None
         if before.st_uid not in (0, os.geteuid()):
             raise EntryUnsafe(name, "foreign")
     fd = _open_file(wd, name)
     if fd is None:
-        yield None
-        return
+        return None
     try:
-        try:
-            _check_opened(fd, name, owned=owned, trusted=trusted)
-        except OSError as e:
-            raise EntryUnreadable(name, e.strerror or str(e)) from None
-        yield fd
+        _check_opened(fd, name, owned=owned, trusted=trusted)
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            return f.read()
+    except OSError as e:
+        raise EntryUnreadable(name, e.strerror or str(e)) from None
     finally:
         os.close(fd)
 
