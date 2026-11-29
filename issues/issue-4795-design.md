@@ -187,7 +187,7 @@ graph TD
 - 4 行目の後半は、ai-plugins の版を上げない `main` 宛ての PR（[#4621](https://github.com/devbasex/ai-plugins/issues/4621) の 2 つ目の症状）に当たる。workflow はこの PR の証跡を処理しないので、会話のセッションが `ndf ci merge` でマージする
 - workflow が扱うかの判定は `release-steps approval-check` と同じ規則を 1 つの関数にまとめて共有し、2 か所に書かない
 
-workflow がマージする場合も、マージの起動のしかたは利用先で違う。ai-plugins の workflow（`.github/workflows/release-cd.yml`）は、承認の証跡のコメントで起動し、そのままマージする。一方、利用先向けのテンプレート（`skills/release/assets/workflows/ndf-release.yml`）は `workflow_dispatch` だけで、承認の後に `step=merge` を手で起動する（[release-workflow.md](../plugins/ndf/skills/release/references/release-workflow.md) の手順 4）。
+これまで、workflow がマージする場合も、マージの起動のしかたは利用先で違った。ai-plugins の workflow（`.github/workflows/release-cd.yml`）は、承認の証跡のコメントで起動し、そのままマージしていた。一方、利用先向けのテンプレート（`skills/release/assets/workflows/ndf-release.yml`）は `workflow_dispatch` だけで、承認の後に `step=merge` を手で起動していた（[release-workflow.md](../plugins/ndf/skills/release/references/release-workflow.md) の手順 4）。
 
 この設計では、設定の `release.cd` に `merge_on` を足し、起動のしかたを宣言から読む。
 
@@ -454,7 +454,7 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 2. その提示の 4 行（マージ先・本番へ反映されるか・設定の版・マージする主体）が、回答の時点で読み直した値と同じである。1 つでも違えば、どちらの証跡も書かずに `TrailError` で止まる（I2）
 3. マージする主体が `ndf ci merge` なら、token の利用者のアカウント ID を読め、そのアカウントが提示のコメントを書いていて、提示が編集されていない（`same_writer`）。`ndf ci merge` は、別のアカウントが書いた提示への回答から作った写しを数えないためである。ID を読めなければ、正本も写しも投稿する前に `TrailError` で止まる。提示の書き手が違えば、同じく投稿する前に `TrailError` で止まり、理由に「マージを打つ token と同じアカウントで `present` を打ち直す」と書く
 
-照らした後は、次の表で振る舞いを決める。「最新の回答」は、指定した提示への最新の回答のコメントである。「`--after` の回答」は、回答のコマンドが持つ `--after <回答のコメントの ID>` が指す回答（`none` なら無し）である（下の「応答を失った回答の再送」）。
+照らした後は、次の表で振る舞いを決める。この表の「最新の回答」は、指定した提示への回答のコメントのうち、投稿の順で最後のものである（下の「`--after` の照合」が決める「有効な最新の回答」とは別である）。「`--after` の回答」は、回答のコマンドが持つ `--after <回答のコメントの ID>` が指す回答（`none` なら無し）である（下の「応答を失った回答の再送」）。
 
 | 場合 | 正本（`ndf:release-approval`） | 写し（`ndf:merge-approval`） | `outputs.merge_approval` |
 | --- | --- | --- | --- |
@@ -822,11 +822,11 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
    | `ndf ci merge` が `approval_stale`、CD の判定が承認待ち、`answer`・`answer --resume` が提示の 4 行の照合で `TrailError`、`present` が資料の行の照合で `TrailError` | HEAD・マージ先・設定の版のどれかが変わった | 今の対象で資料と質問を作り直す（`release-steps materials` を今と同じ引数に `--out <ファイル>` を添えて打ち、`ndf document-rebuild gate` で質問を組む）。作り直した資料を `present --material <ファイル>` で提示し、手順 2 で回答を取り直す |
    | `answer` が提示の書き手の違いで `TrailError` | 提示を別のアカウントが書いた | マージを打つ token と同じアカウントで、同じ資料の `present` を打ち直す（新しく提示され、手順 2） |
    | `answer` が「問うた後に別の回答が記録された」で `TrailError` | 結果を受け取れなかった回答を再送する間に、利用者が別の回答を記録した | 同じ資料で手順 1 の `present` を打ち直し、記録済みの回答（`outputs.state`）を利用者に伝える。利用者が回答を改めるときは `present --reask` の `routes` で手順 2 |
-| `answer`（却下）がキューから外せずに `TrailError` | 却下は記録した。PR がキューに残っている | 結果の `next`（却下への `answer --resume`）に `--by user` を足して打つ |
+   | `answer`（却下）がキューから外せずに `TrailError` | 却下は記録した。PR がキューに残っている | 結果の `next`（却下への `answer --resume`）に `--by user` を足して打つ |
    | `dispatch-merge`（`--wait-run` を含む）が `approval_stale` と `outputs.stale: user` | 承認の後に HEAD・マージ先・設定の版のどれかが変わった | 上の「`ndf ci merge` が `approval_stale`」の行と同じく、資料と質問を作り直して提示し、手順 2 で回答を取り直す |
-| `dispatch-merge`（`--wait-run`・`--wait-listed`・`--wait-queue` を含む）が `stopped`（`approval_stale` 以外）で `next` がある | 実行が失敗した（PR がマージ済みで戻す PR か記録が残った場合を含む） | 結果の `next`（起動し直すかを決める `dispatch-merge`）を打つ |
-| `dispatch-merge`（待ちのコマンドを含む）が `stopped` で `next` が無い | 同じ承認での起動し直しの上限か、通算の待ちの期限に当たった。または、起動した実行が一覧に見つからない | 理由の実行の URL を利用者に伝え、自動では打ち直さない。原因を直した後は、上の「`ndf ci merge` が `approval_stale`」の行と同じく資料と質問を作り直して提示し、手順 2 で回答を取り直す |
-| 会話のセッションが工程の外で起動した CD（`release-steps merge`）が、`outputs.stale: mvv` を返して承認待ち（`dispatch-merge` の経路では `--wait-run` が同じ `outputs.stale: mvv` を返す） | 更新の前の MVV 判定か、判定の後に設定が変わった MVV 判定しか無い。工程の外なので、MVV 判定を取り直す工程が無い | `release-steps materials` を今と同じ引数に `--out <ファイル>` を添えて打ち、`ndf document-rebuild gate` で質問を組み直す。`present --material <ファイル>` で提示し、手順 2 で利用者の回答（`--by user`）を取る |
+   | `dispatch-merge`（`--wait-run`・`--wait-listed`・`--wait-queue` を含む）が `stopped`（`approval_stale` 以外）で `next` がある | 実行が失敗した（PR がマージ済みで戻す PR か記録が残った場合を含む） | 結果の `next`（起動し直すかを決める `dispatch-merge`）を打つ |
+   | `dispatch-merge`（待ちのコマンドを含む）が `stopped` で `next` が無い | 同じ承認での起動し直しの上限か、通算の待ちの期限に当たった。または、起動した実行が一覧に見つからない | 理由の実行の URL を利用者に伝え、自動では打ち直さない。原因を直した後は、上の「`ndf ci merge` が `approval_stale`」の行と同じく資料と質問を作り直して提示し、手順 2 で回答を取り直す |
+   | 会話のセッションが工程の外で起動した CD（`release-steps merge`）が、`outputs.stale: mvv` を返して承認待ち（`dispatch-merge` の経路では `--wait-run` が同じ `outputs.stale: mvv` を返す） | 更新の前の MVV 判定か、判定の後に設定が変わった MVV 判定しか無い。工程の外なので、MVV 判定を取り直す工程が無い | `release-steps materials` を今と同じ引数に `--out <ファイル>` を添えて打ち、`ndf document-rebuild gate` で質問を組み直す。`present --material <ファイル>` で提示し、手順 2 で利用者の回答（`--by user`）を取る |
 
 
 ## 処理の流れ
@@ -1045,11 +1045,11 @@ sequenceDiagram
 
 ## 影響と危険
 
-- **働く範囲**: NDF の製品全体（利用先のリポジトリでも働く）。ai-plugins 自身では、版上げの PR の質問の文と証跡は変わらない。版を上げない `main` 宛ての PR では、`release-steps answer` が写しを 1 件足す
+- **働く範囲**: NDF の製品全体（利用先のリポジトリでも働く）。ai-plugins 自身の版上げの PR では、質問の文は変わらず、`answer` が書く証跡も今と同じ正本だけである（workflow がマージするので写しは書かない）。ただし、提示のコメントの行が増え、回答の後に `.ndf/project.json` を変えると承認を取り直すようになる（下の「壊れうる箇所」）。版を上げない `main` 宛ての PR では、`release-steps answer` が写しを 1 件足す
 - **プロジェクトごとに違うもの**: 設定（`branch_strategy.release` の `form`・`tag`・`github_release`・`cd`（新しい `merge_on` を含む）・`deliveries`、`approval.via`・`merge.actor`・`merge.method`・`merge.commit`・`release_strategy`、`ci.required_checks`）で受ける。プロジェクトごとの値を受ける引数は足さない。足す引数（`answer` の `--presentation`・`--after`・`--resume`・`--judged-base`・`--judged-config`、`present` の `--reask`、`dispatch-merge` の `--approval`・`--wait-run`・`--wait-listed`・`--wait-queue`）は、`present`・`answer`・MVV 判定の経路が返すコマンドに入る値だけである
 - **当たるモード**: リリース承認ゲートを持つモード（`standard`・`light` ほか）
 - **壊れうる箇所**:
-  - `release-steps answer` を呼ぶ既存の経路（オーガナイザーのまとめたリリース・`waiting.md` の手順）で、結果の `outputs` が増え、同じ回答の打ち直しが正本を重ねなくなる。読む側は `state` だけを読むので影響しない。実装で呼び出し元を検索して確かめる
+  - `release-steps answer` を呼ぶ既存の経路（オーガナイザー（複数のレーンの計画を受け持ち、人へ問う窓口になるセッション）がまとめて出すリリース・`waiting.md` の手順）で、結果の `outputs` が増え、同じ回答の打ち直しが正本を重ねなくなる。読む側は `state` だけを読むので影響しない。実装で呼び出し元を検索して確かめる
   - 提示のコメントの行が増える。提示を読む `approval_decide.presentations` は行を読み足す。4 行が無い古い形の提示は、「更新の前に提示・回答したリリース」の確かめが通るときだけ、その回答を続けて使う。通らなければ提示し直しを求める
   - CD の workflow の判定（`approval_decide.judge`・`land.approval_state`）が、提示の固定した値と判定の時点の設定を照らすようになる。`release-steps merge` の `Lander` は、起動時の `Strategy` ではなく、判定で読んだマージ先の設定から本番のブランチ・承認の方式・マージの方式を決める。`GitHub.merge` に、キューへの追加だけを送る経路が増える。ai-plugins の版上げの PR も、回答の後に `.ndf/project.json` を変えると承認を取り直す
   - 質問の文を組む呼び出し元が 2 つある（`docrebuild/gate.py` と `reading.check`）。どちらも同じ関数を通し、引数の型を同時に変える
