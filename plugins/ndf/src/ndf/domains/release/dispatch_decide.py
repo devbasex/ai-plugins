@@ -219,9 +219,16 @@ def decide(s: DispatchState) -> Action:
 
 
 def _reopen_action(s: DispatchState) -> Action:
-    """`--reopen`: スロットを使い切った停止の後で、再開の回数が残るときだけ再開の記録を書く。"""
-    if all(s.slots.used(slot) < s.limits.retry + 1 for slot in (SLOT_MERGE, SLOT_POST)):
-        return Action(STOPPED, f"#{s.number} の承認 {s.approval} は起動の上限で止まっていない（--reopen は上限の停止の後に打つ）", REFUSED)
+    """`--reopen`: 上限の停止（スロットを使い切ったか、未マージで今の再開の区間の通算の期限を過ぎた）の後で、再開の回数が残るときだけ
+    再開の記録を書く。どちらの停止も `_limit_stop` が `--reopen` を案内する（設計の「上限の後の再開」の (2)）。"""
+    exhausted = any(s.slots.used(slot) >= s.limits.retry + 1 for slot in (SLOT_MERGE, SLOT_POST))
+    expired = not s.pull.merged and _passed(s, deadline_of(s, None, None))
+    if not (exhausted or expired):
+        return Action(
+            STOPPED,
+            f"#{s.number} の承認 {s.approval} は起動の回数の上限でも通算の期限でも止まっていない（--reopen はどちらかで止まった後に打つ）",
+            REFUSED,
+        )
     if len(s.slots.reopens) >= s.limits.reopen:
         return Action(STOPPED, f"#{s.number} は同じ承認で再開できる回数を使い切った。最後の失敗の記録: {_last_url(s)}", LIMIT)
     return Action(WRITE_REOPEN, f"#{s.number} の承認 {s.approval} の起動の上限を数え直す", run_id=len(s.slots.reopens) + 1)

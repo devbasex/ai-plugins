@@ -917,14 +917,19 @@ class Lander:
 
     def _already_done(self, pull: Pull) -> Optional[Landed]:
         """`--approval` を受けた実行で、同じ承認の後処理の完了の記録（先の実行が書いたもの）があれば、マージの判定へ進まずに終える
-        結果（設計の「`release-steps merge` の最初の確かめ」）。成功で終わった先の実行があるだけでは終えない。読めなければ None。"""
+        結果（設計の「`release-steps merge` の最初の確かめ」）。成功で終わった先の実行があるだけでは終えない。読めなければ None。
+
+        完了の記録は本番へ入った後にしか書かれず、意図の記録は `merge_on: dispatch` のときだけ書かれる。そのため、PR がマージ済みで
+        `merge_on` が `dispatch` のときだけコメントを読む（ほかの実行では読み取りを増やさない）。意図の記録を書くのは会話のセッションの
+        `dispatch-merge` で、workflow の token の持ち主（ボットなど）とは限らない。そこで、書き手は承認の SSOT を書いたアカウントで照らす。"""
         cd = self.strategy.section["release"].get("cd")
         workflow = cd.get("workflow") if isinstance(cd, dict) else None
-        if self.approval is None or not isinstance(workflow, str):
+        if self.approval is None or not pull.merged or not isinstance(workflow, str) or cd.get("merge_on") != "dispatch":
             return None
         try:
             comments = tuple(self.hub.comments(pull.number))
-            slots = approval_decide.dispatch_slots(comments, self.hub.viewer().account_id, self.approval)
+            writer = next((c.author_id for c in comments if c.comment_id == self.approval), 0)
+            slots = approval_decide.dispatch_slots(comments, writer, self.approval)
             state = release_config.PullState(pull.number, pull.base_ref, pull.head_ref, pull.head_sha, pull.merged, pull.queued, None, None)
             intents = frozenset(i.comment_id for i in slots.intents)
             found = done_read.read_done(self.hub, comments, state, self.approval, (workflow, self.default_branch, intents))

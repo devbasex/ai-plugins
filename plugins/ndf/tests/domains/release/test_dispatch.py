@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 import pytest
 
-from ndf.adapters.github import Authored, GitHubError
+from ndf.adapters.github import Authored, GitHubError, Viewer
 from ndf.core import release_approval
 from ndf.core.release_config import PullState
 from ndf.domains.release import approval_decide, dispatch, land, route_decide, trail
@@ -519,6 +519,16 @@ def _intent(comment_id: int, reopen: Optional[int], at: float) -> release_approv
     return release_approval.DispatchIntent(comment_id, APPROVAL, release_approval.SLOT_MERGE, reopen, 1, _iso(at), "")
 
 
+def test_reopen_accepts_the_stop_by_the_overall_deadline() -> None:
+    """枠が残っていても、通算の期限を過ぎて止まった後の `--reopen` は再開の記録を書く。期限の内で枠も残っていれば断る。"""
+    flags = dd.Flags(dd.REOPEN)
+    expired = approval_decide.DispatchSlots((), (_intent(5, None, T0 - 9000),), {})
+    assert dd.decide(_state(expired, flags)).kind == dd.WRITE_REOPEN
+    fresh = approval_decide.DispatchSlots((), (_intent(5, None, T0 - 10),), {})
+    got = dd.decide(_state(fresh, flags))
+    assert got.kind == dd.STOPPED and got.cause == dd.REFUSED and "止まっていない" in got.detail
+
+
 def test_deadline_of_starts_from_the_first_intent_of_the_current_reopen() -> None:
     before = approval_decide.DispatchSlots((), (_intent(5, None, T0 - 9000),), {})
     assert dd.deadline_of(_state(before), None, None) == _iso(T0 - 9000 + 3600)
@@ -560,9 +570,11 @@ def test_merge_next_returns_dispatch_merge_only_for_merge_on_dispatch() -> None:
     assert release_cli.merge_next("o/r", 7, (HEAD, "main"), route_decide.Merger.WORKFLOW_DISPATCH, plain, answered) is None
 
 
-def test_release_steps_merge_with_the_done_record_ends_without_merging() -> None:
-    """待機していた実行の `release-steps merge --approval` は、先の実行が書いた完了の記録を見てマージの判定へ進まずに成功で終わる。"""
+def test_release_steps_merge_with_the_done_record_ends_without_merging(monkeypatch: pytest.MonkeyPatch) -> None:
+    """待機していた実行の `release-steps merge --approval` は、先の実行が書いた完了の記録を見てマージの判定へ進まずに成功で終わる。
+    workflow の token の持ち主（ボット）は、意図の記録を書いた会話のセッションの利用者と別のアカウントにする。"""
     hub = _hub()
+    monkeypatch.setattr(hub, "viewer", lambda: Viewer("github-actions[bot]", 41898282))
     hub.actions_runs.append(_run(901, 101, conclusion="success"))
     hub._comment(7, release_approval.render_dispatch(APPROVAL, "merge", None, 1))
     _merged(hub)
