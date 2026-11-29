@@ -32,8 +32,9 @@ CD の判定（`approval-check`・`release-steps merge`）は、判定の時点�
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
-from typing import NamedTuple, Optional
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, NamedTuple, Optional
 
 from ndf import identity
 from ndf.core import release_approval
@@ -48,10 +49,15 @@ from ndf.core.release_approval import (  # noqa: F401
     ANSWER_LINE,
     ANSWERED_LINE,
     COMMIT_LINE,
+    DONE_ARTIFACT,
     DONE_MARK,
     MATERIAL_LINE,
     REQUEST_MARK,
     TRAIL_MARK,
+    Authored,
+    DispatchIntent,
+    DispatchReopen,
+    DispatchResult,
     DoneRecord,
     Fixed,
     Presentation,
@@ -187,3 +193,112 @@ def pin_approval(judgment: Judgment, approval: Optional[int]) -> Judgment:
     if approval is None or not judgment.approved or (judgment.trail is not None and judgment.trail.comment_id == approval):
         return judgment
     return Judgment(STALE, f"指定された承認（コメント {approval}）は、この PR の今有効な承認ではない: {judgment.detail}", judgment.trail)
+
+
+# `release-steps dispatch-merge` が起動した実行の名前（テンプレートの `run-name`）と、起動に使う workflow のイベント
+WORKFLOW_DISPATCH = "workflow_dispatch"
+
+
+def dispatch_of(title: str, number: int, approval: int) -> Optional[int]:
+    """実行の名前 `title` が PR `number`・承認 `approval` の `ndf merge pr=<番号> approval=<ID> dispatch=<数字>` に 1 字も違わず合えば、
+    `dispatch=` の値（起動の意図の記録のコメントの ID）。合わなければ None。"""
+    got = re.fullmatch(rf"ndf merge pr={int(number)} approval={int(approval)} dispatch=([0-9]+)", title)
+    return int(got.group(1)) if got else None
+
+
+class RunFacts(NamedTuple):
+    """読んだ workflow の実行の値（一覧と詳細の応答の同じ項目）。`artifacts` は読んだ成果物の名前（読んでいなければ None）。"""
+
+    run_id: int
+    url: str
+    status: str
+    conclusion: Optional[str]
+    created_at: str
+    display_title: str
+    path: str
+    event: str
+    head_branch: str
+    artifacts: Optional[tuple[str, ...]] = None
+
+    @classmethod
+    def of(cls, raw: Mapping[str, Any]) -> RunFacts:
+        def text(key: str) -> str:
+            got = raw.get(key)
+            return got if isinstance(got, str) else ""
+
+        conclusion = raw.get("conclusion")
+        return cls(
+            int(raw["id"]), text("html_url"), text("status"), conclusion if isinstance(conclusion, str) else None, text("created_at"),
+            text("display_title"), text("path"), text("event"), text("head_branch"),
+        )  # fmt: skip
+
+
+def _dispatched_on(run: RunFacts, workflow_path: str, default_branch: str) -> bool:
+    """実行が、設定した workflow を既定のブランチで `workflow_dispatch` で起動したものか（設計の「起動した ref の確かめ」）。
+    `path` は最初の `@` で分け、前の部分を workflow と、後の部分（あれば）を既定のブランチと比べる。"""
+    file, at, ref = run.path.partition("@")
+    if file != workflow_path or run.event != WORKFLOW_DISPATCH or run.head_branch != default_branch:
+        return False
+    return not at or ref in (default_branch, f"refs/heads/{default_branch}")
+
+
+def merge_done(
+    candidates: Sequence[DoneRecord],
+    runs: Mapping[int, Optional[RunFacts]],
+    workflow_path: str,
+    default_branch: str,
+    intents: frozenset[int],
+) -> Optional[DoneRecord]:
+    """(a)〜(c) を満たす記録 `candidates` のうち、(d) を満たす最初の記録（設計の「数える条件」）。`runs` は記録の実行の ID ごとの読んだ
+    値（読めなければ None で、その記録は数えない）、`intents` は同じ承認の有効な起動の意図の記録のコメントの ID。"""
+    for c in candidates:
+        run = runs.get(c.run_id)
+        if run is None or run.artifacts is None or not _dispatched_on(run, workflow_path, default_branch):
+            continue
+        if dispatch_of(run.display_title, c.number, c.approval) not in intents:
+            continue
+        if run.status == "completed" and run.conclusion == "success" and DONE_ARTIFACT.format(comment=c.comment_id) in run.artifacts:
+            return c
+    return None
+
+
+class DispatchSlots(NamedTuple):
+    """同じ承認の有効な `dispatch-merge` の記録（`dispatch_slots`）。`reopens`・`intents` はコメントの ID の順、`results` は意図の
+    記録の ID ごとの最初の応答の記録。"""
+
+    reopens: tuple[DispatchReopen, ...] = ()
+    intents: tuple[DispatchIntent, ...] = ()
+    results: Mapping[int, DispatchResult] = {}
+
+    @property
+    def reopen(self) -> Optional[int]:
+        """今の再開のセグメントの再開の記録の ID（最も新しい有効な再開の記録。無ければ None で、再開の前のセグメント）。"""
+        return self.reopens[-1].comment_id if self.reopens else None
+
+    def segment(self) -> tuple[DispatchIntent, ...]:
+        """今の再開のセグメントの有効な意図の記録（集計は「再開:」の行の値だけで分け、投稿時刻を比べない）。"""
+        return tuple(i for i in self.intents if i.reopen == self.reopen)
+
+    def used(self, slot: str) -> int:
+        return sum(1 for i in self.segment() if i.slot == slot)
+
+
+def _turn_key(turn: Optional[int], comment_id: int) -> int:
+    """「順番:」の無い記録は、ほかと重ならない 1 回に数える（重なりを見分けられない記録を除くと上限が働かない）。"""
+    return turn if turn is not None else -comment_id
+
+
+def dispatch_slots(comments: Sequence[Authored], writer: int, approval: int) -> DispatchSlots:
+    """アカウント ID `writer`（token の利用者）が書いた承認 `approval` の記録から、有効な再開の記録と、スロット・再開・順番の組ごとに
+    コメントの ID が最も小さい 1 件だけを有効とした意図の記録を決める（設計の「起動の 1 回ごとの確定」）。"""
+    got = release_approval.dispatch_records_of(comments, writer)
+    first = release_approval.first_per_key
+    reopens = first([r for r in got.reopens if r.approval == approval], lambda r: _turn_key(r.turn, r.comment_id), lambda r: r.comment_id)
+    mine = [i for i in got.intents if i.approval == approval]
+    intents = first(mine, lambda i: (i.slot, i.reopen, _turn_key(i.turn, i.comment_id)), lambda i: i.comment_id)
+    ids = {i.comment_id for i in intents}
+    results: dict[int, DispatchResult] = {}
+    for r in sorted(got.results, key=lambda r: r.comment_id):
+        if r.intent in ids:
+            results.setdefault(r.intent, r)
+    return DispatchSlots(tuple(reopens), tuple(intents), results)
