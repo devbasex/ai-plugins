@@ -615,25 +615,33 @@ def test_cli_start_refuses_another_plan_of_the_name_of_a_lone_sprint_plan(no_git
     assert code == 0 and out["metrics"]["state"] == "running"
 
 
-def test_start_resumes_a_plan_of_an_older_version_by_its_name_only(opened, tmp_path):
-    # source を持たない前のバージョンの計画は、名前だけで再開する
+def test_start_refuses_a_file_for_a_plan_of_an_older_version_and_points_to_resume(opened, tmp_path):
+    # source を持たない前のバージョンの計画は、渡したファイルが作成に使ったものか確かめられないので、従来の形式のファイルでも
+    # 何も書かずに断り、--resume を案内する（PR 4852 のレビュー r1-3）。--resume なら名前で再開する
     body = _doc(_decl("a", [[1]]))
     with store.transaction(opened) as conn:
         pid = plan.create_plan(conn, REPO, body, False)
     inputs = plan.read_inputs([_write(tmp_path / "p6.json", _doc(_decl("b", [[2]])))])
+    with pytest.raises(plan.PlanInputError, match=f"--resume {body['name']}"), store.transaction(opened) as conn:
+        plan.start_from(conn, REPO, inputs)
+    assert _view(opened, pid)[0].state == "pending"
     with store.transaction(opened) as conn:
-        assert plan.start_from(conn, REPO, inputs) == pid
+        assert plan.resume_plan(conn, REPO, body["name"]) == pid
     view, rows = _view(opened, pid)
     assert view.state == "running" and list(rows) == ["a"]
 
 
-@pytest.mark.parametrize("given", ["sprint_plan", "parallel_without_file"])
-def test_source_mismatch_refuses_a_new_form_against_a_plan_of_an_older_version(tmp_path, given):
-    # source を持たない前のバージョンの計画（saved が None）には、新しい形式の同じ名前のファイルを別の計画として断り、--resume を案内する。
-    # 断る条件は saved と入力の形式だけで決まるので、DB を開かずに確かめる（従来の形式を名前で再開する側は上のテストが確かめる）
+@pytest.mark.parametrize("given", ["sprint_plan", "parallel_without_file", "parallel_of_the_old_form"])
+def test_source_mismatch_refuses_any_file_against_a_plan_of_an_older_version(tmp_path, given):
+    # source を持たない前のバージョンの計画（saved が None）には、形式によらず同じ名前のファイルを断り、--resume を案内する。
+    # 断る条件は saved だけで決まるので、DB を開かずに確かめる
     name = doc()["name"]
-    body = sprint_doc(name, work("w", [2])) if given == "sprint_plan" else _doc(sprint_decl("x", "s1"))
-    reason = plan.source_mismatch(None, plan.read_inputs([_write(tmp_path / "new.json", body)]))
+    bodies = {
+        "sprint_plan": sprint_doc(name, work("w", [2])),
+        "parallel_without_file": _doc(sprint_decl("x", "s1")),
+        "parallel_of_the_old_form": _doc(_decl("b", [[2]])),
+    }
+    reason = plan.source_mismatch(None, plan.read_inputs([_write(tmp_path / "new.json", bodies[given])]))
     assert reason is not None and f"--resume {name}" in reason and "前のバージョン" in reason
 
 

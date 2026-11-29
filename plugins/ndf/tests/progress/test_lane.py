@@ -485,3 +485,16 @@ def test_cross_lane_writes_of_one_plan_wait_for_each_other_on_postgresql(pg_url,
         # 先のトランザクションが終われば取れる
         with second.begin():
             lane.lock_plan(second, "plan:r:p6")
+
+
+def test_works_with_the_same_touches_share_one_error_with_the_paths_once():
+    # PR 4852 のレビュー r1-4: 同じ触る場所を持つ作業の組が並んでも、重なるパスの一覧はレーンと触る場所の並びの組ごとに 1 回だけ載せ、
+    # 作業の組は ` / ` で区切って残す
+    view = _view(_spec("a", ("src/",)), _spec("b", ("src/",)))
+    rows = {
+        "a": [_work_row("r1", "a1", ("src/",)), _work_row("r2", "a2", ("src/",))],
+        "b": [_work_row("r1", "b1", ("src/",)), _work_row("r2", "b2", ("src/",))],
+    }
+    assert lane.plan_errors(view, rows) == [
+        "同時に動き得る行 a/r1・b/r1 / a/r1・b/r2 / a/r2・b/r1 / a/r2・b/r2 の触る場所が重なる（I13）: src/・src/"
+    ]

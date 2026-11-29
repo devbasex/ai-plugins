@@ -243,19 +243,21 @@ def _later_ids(index: _TouchIndex, x: int) -> list[int]:
 
 def _lane_pair_errors(
     index: _TouchIndex, first: tuple[int, int], second: tuple[int, int], hits: list[str]
-) -> list[tuple[tuple[int, int, int, int, int, int], str]]:
-    """レーンの組（先の（位置, 並びの位置）, 後の（位置, 並びの位置））の出どころの組ごとに、同時に動き得る行の誤りを 1 件にする。"""
+) -> list[tuple[tuple[int, int, int, int], str]]:
+    """レーンの組（先の（位置, 並びの位置）, 後の（位置, 並びの位置））の触る場所の並びの組で、同時に動き得る行の誤りを 1 件にする。
+
+    行の組は出どころの組（作業の組）ごとに ` / ` で区切って並べ、重なるパスの一覧は 1 回だけ載せる。
+    """
     (pa, xi), (pb, yi) = first, second
     a, b = index.live[pa], index.live[pb]
-    found = []
-    for (i, rows_a), (j, rows_b) in itertools.product(enumerate(index.groups[a][xi][1]), enumerate(index.groups[b][yi][1])):
-        rows = _concurrent_pairs(index.edges, a, rows_a, b, rows_b)
-        if rows:
-            found.append(((pa, pb, xi, yi, i, j), f"同時に動き得る行 {', '.join(rows)} の触る場所が重なる（I13）: {', '.join(hits)}"))
-    return found
+    pairs = itertools.product(index.groups[a][xi][1], index.groups[b][yi][1])
+    found = [", ".join(rows) for rows in (_concurrent_pairs(index.edges, a, xs, b, ys) for xs, ys in pairs) if rows]
+    if not found:
+        return []
+    return [((pa, pb, xi, yi), f"同時に動き得る行 {' / '.join(found)} の触る場所が重なる（I13）: {', '.join(hits)}")]
 
 
-def _id_pair_errors(index: _TouchIndex, x: int, y: int, hits: list[str]) -> list[tuple[tuple[int, int, int, int, int, int], str]]:
+def _id_pair_errors(index: _TouchIndex, x: int, y: int, hits: list[str]) -> list[tuple[tuple[int, int, int, int], str]]:
     """重なった並びの組 (x, y) について、リポジトリごとにその組を持つレーンの組を列挙して結果を当てる。
 
     結果を当てるのは同じリポジトリのレーンの組だけで、別のリポジトリの組は走査しない。
@@ -278,11 +280,12 @@ def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
     触る場所の重なりは、触る場所の並びの組（先のレーンの並び, 後のレーンの並び）ごとに計画全体で 1 回だけ比べ、
     重なった組についてだけ、リポジトリごとにその組を持つレーンの組を列挙して結果を当てる（別のリポジトリの組は走査しない）。
     比べた結果は保持せず、次の組へ進む前に捨てる。レーンの組の一覧は展開して持たない。
-    重なった組の行だけで同時に動き得るかを調べ、誤りは出どころの組ごとに 1 件にする。
-    誤りはレーンの組・並びの組・出どころの組の順に並べ直して返す（#4550）。
+    重なった組の行だけで同時に動き得るかを調べ、誤りはレーンの組と並びの組ごとに 1 件にする。行の組は出どころの組ごとに
+    分けて並べ、重なるパスの一覧はその 1 件に 1 回だけ載せる（同じ一覧を出どころの組ごとに繰り返さない）。
+    誤りはレーンの組・並びの組の順に並べ直して返す（#4550）。
     """
     index = _touch_index(view, lanes, live)
-    found: list[tuple[tuple[int, int, int, int, int, int], str]] = []
+    found: list[tuple[tuple[int, int, int, int], str]] = []
     for x in index.holders:
         for y in _later_ids(index, x):
             hits = _touch_hits(index.keys[x], index.keys[y])
