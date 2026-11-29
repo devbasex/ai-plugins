@@ -33,6 +33,7 @@ from ndf.progress.lane.fold import fold_plan as fold_plan
 from ndf.progress.lane.rules import (
     after_met as after_met,
     change_errors as change_errors,
+    held_waits as held_waits,
     implementation_wait as implementation_wait,
     lane_state as lane_state,
     next_row as next_row,
@@ -607,7 +608,7 @@ def peek_hold(conn: sa.Connection, sprint_id: str) -> Optional[HoldResult]:
         return None
     plan_id, name, row = found
     view, rows = read_view(conn, plan_id)
-    waiting = {p: phase_wait(view, rows, name, row, p, row.held_paths) for p in row.held_phase}
+    waiting = held_waits(view, rows, name, row)
     if not all(waiting.values()):
         return None
     return HoldResult(record={**row.held, "waiting": waiting, "seq": row.held_seq})

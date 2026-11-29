@@ -348,3 +348,8 @@ def phase_wait(view: PlanView, lanes: Lanes, lane: str, row: LaneRow, phase: str
     """行が `phase` に入る前に待つ先。フェーズの表の排他の規則から判定を引く。空なら入ってよい。"""
     rule = definition.load_phases()[phase].exclusion
     return EXCLUSION_WAITS[rule](view, lanes, lane, row, phase, paths) if rule in EXCLUSION_WAITS else []
+
+
+def held_waits(view: PlanView, lanes: Lanes, lane: str, row: LaneRow) -> dict[str, list[str]]:
+    """待ちの行が待ったフェーズのそれぞれで、保存した登録のまま求め直した待つ先（フェーズ → 待つ先）。"""
+    return {p: phase_wait(view, lanes, lane, row, p, row.held_paths) for p in row.held_phase}
