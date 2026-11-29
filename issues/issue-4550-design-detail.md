@@ -484,7 +484,7 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `status_of` | `sprint_plan` のレーンで、行に `work`、レーンに `goal` が出る | `input` のレーンでは、レーンに `goal`、行に `work` のキーが無い | 作成で `row_added` に `work` を書かないと、`work` が空になって落ちる（受け入れ条件 3） |
+| `status_of` | `sprint_plan` のレーンで、行に `work`、レーンに `goal` が出る | `input` のレーンには `goal` キーが無く、そのレーンの各行には `work` キーが無い | 作成で `row_added` に `work` を書かないと、`work` が空になって落ちる（受け入れ条件 3） |
 
 ## 廃止した語の検査
 
