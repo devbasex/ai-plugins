@@ -1,0 +1,12 @@
+{
+  "summary": "スプリントの 7 つのフェーズ。exclusion はほかのレーンの行と同時に入ってよいかの規則、requires は同じ行の中で先に終わっている必要があるフェーズ、context は前のフェーズの文脈への依存、carrier は担い手（context と carrier は記録の値で、振る舞いを分けない）。工程の定義の metadata.ndf.phase はこの表の id を指し、読み手（ndf.progress.definition の load_phases）が requires の先と輪を確かめる",
+  "phases": [
+    {"id": "design", "name": "設計", "shared": "その課題の文書と設計 Pull Request", "exclusion": "none", "requires": [], "context": "none", "carrier": "lane"},
+    {"id": "implement", "name": "実装", "shared": "コード（touches）・テストのスロット", "exclusion": "after_touches", "requires": ["design"], "context": "strong", "carrier": "lane"},
+    {"id": "release", "name": "リリース", "shared": "リポジトリのバージョン", "exclusion": "organizer_batch", "requires": ["implement"], "context": "weak", "carrier": "organizer"},
+    {"id": "spec", "name": "確定仕様化", "shared": "docs/specifications/ の該当ファイル", "exclusion": "registered_paths", "requires": ["implement"], "context": "medium", "carrier": "lane"},
+    {"id": "verify", "name": "検証", "shared": "利用者の環境に入ったバージョン・本物のアカウント", "exclusion": "none", "requires": ["release"], "context": "weak", "carrier": "organizer"},
+    {"id": "retrospective", "name": "振り返り", "shared": "Issue・Pull Request のコメントと新しい起票", "exclusion": "none", "requires": ["verify"], "context": "strong", "carrier": "lane"},
+    {"id": "backlog", "name": "棚卸し", "shared": "Issue の本文・マイルストーン・着手の順位", "exclusion": "none", "requires": ["retrospective", "spec"], "context": "weak", "carrier": "organizer"}
+  ]
+}
