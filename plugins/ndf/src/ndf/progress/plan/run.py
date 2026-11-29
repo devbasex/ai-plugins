@@ -249,9 +249,9 @@ def snapshot_of(
     `ndf progress wait` の結果を子の ID ごとに残す（再開の指示の分類が使う。1 回の読み直しの中だけで使う。#4575）。"""
     if found is not None and record is not None:
         found = dataclasses.replace(found, sprint=_recording(found.sprint, record))
-    live = [(name, r) for name in view.lanes for r in rows[name] if r.active]
+    live = _live(view, rows)
     running = [(name, r.key, r.sprint_id) for name, r in live]
-    answered = [(name, r.key, r.sprint_id, r.answered_seq) for name, r in live if r.awaiting_next]
+    answered = [item for name, r in live if (item := _answered_item(name, r, r.sprint_id)) is not None]
     reported = [r.body[NOTICE_FIELDS[r.body["kind"]]] for r in view.open_requests() if r.body.get("kind") in NOTICE_FIELDS]
     stall_requests = [(r.key, r.lane, r.body["stall"]) for r in view.open_requests() if r.body.get("kind") == LANE_STALLED]
     wakeable = lane.wakeable_lanes(view, rows)
@@ -260,6 +260,16 @@ def snapshot_of(
     snap = run_decide.with_stalls(snap, got.stalls, got.unknown, got.judged, got.relaunch)
     snap = run_decide.with_stall_requests(snap, stall_requests)
     return run_decide.with_halts(snap, _halts(view, rows, found))
+
+
+def _live(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]]) -> list[tuple[str, lane.LaneRow]]:
+    """実行中の作業を、計画のレーンの順・レーンの中の順に `(レーン名, 作業)` で並べる。"""
+    return [(name, r) for name in view.lanes for r in rows[name] if r.active]
+
+
+def _answered_item(name: str, row: lane.LaneRow, sid: Any) -> tuple[Any, ...] | None:
+    """回答の後の続きの項目 `(レーン名, 作業の鍵, 子の ID, 回答の番号)`。続きを待たない作業は None。"""
+    return (name, row.key, sid, row.answered_seq) if row.awaiting_next else None
 
 
 def _recording(
@@ -302,7 +312,7 @@ def _pending_instruction(row: lane.LaneRow, done: set[str]) -> bool:
 def _targets(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], settled: Sequence[str]) -> tuple[str, ...]:
     """判定の前の読みで、済んでいない再開の指示のある実行中の作業の子の ID。"""
     done = set(settled)
-    return tuple(str(r.sprint_id) for name in view.lanes for r in rows[name] if _pending_instruction(r, done))
+    return tuple(str(r.sprint_id) for _name, r in _live(view, rows) if _pending_instruction(r, done))
 
 
 # 分類の順 3 で、そのレーンを持ち越すリクエストの種類（レーンの質問とリリース承認）
@@ -327,32 +337,45 @@ def _recovering(
     cancelled = view.state == run_decide.CANCELLED
     asking = {r.lane for r in view.open_requests() if r.body.get("kind") in ASKING_KINDS}
     done = set(settled)
-    active = {str(r.sprint_id): (name, r) for name in view.lanes for r in rows[name] if r.active}
+    active = {str(r.sprint_id): (name, r) for name, r in _live(view, rows)}
     works: list[dict[str, Any]] = []
     # 回答の項目は、判定の前の対象とこの読みの対象の和について、この読みの値にする（実行中でない・続きを待たない作業は None）
     answered: dict[str, tuple[Any, ...] | None] = dict.fromkeys(targets)
     for sid, (name, r) in active.items():
         pending = _pending_instruction(r, done)
         if sid in answered or pending:
-            answered[sid] = (name, r.key, sid, r.answered_seq) if r.awaiting_next else None
-        if not pending:
-            continue
-        running = listing is not None and liveness.wrapper_running(listing.get(found.wrapper_name(name)))
-        sprint = functools.partial(_sprint_of, spec, sid, observed)
-        kind = liveness.classify(liveness.Materials(listing is not None, running, cancelled, r.awaiting_next, name in asking, sprint))
-        works.append(
-            {
-                "lane": name,
-                "row": r.key,
-                "sid": sid,
-                "seq": r.recovery_seq,
-                "awaiting": r.awaiting_next,
-                "answered_seq": r.answered_seq,
-                "kind": kind,
-            }
-        )
+            answered[sid] = _answered_item(name, r, sid)
+        if pending:
+            works.append(_work_of(spec, found, listing, observed, name, r, sid, cancelled, name in asking))
     ended = tuple(sid for sid in targets if sid not in active)
     return Recovered(works, answered, ended, tuple(view.lanes), view.state, lane.wakeable_lanes(view, rows))
+
+
+def _work_of(
+    spec: dict[str, Any],
+    found: liveness.Probes,
+    listing: Mapping[str, Mapping[str, Any]] | None,
+    observed: Mapping[str, Mapping[str, Any] | None],
+    name: str,
+    row: lane.LaneRow,
+    sid: str,
+    cancelled: bool,
+    held: bool,
+) -> dict[str, Any]:
+    """済んでいない再開の指示のある実行中の作業 1 件を分類し、`Recovered.works` の記録を組み立てる。`listing` はラッパーの
+    一覧（読めなければ None）、`held` はそのレーンに質問かリリース承認のリクエストが開いているか。"""
+    running = listing is not None and liveness.wrapper_running(listing.get(found.wrapper_name(name)))
+    sprint = functools.partial(_sprint_of, spec, sid, observed)
+    kind = liveness.classify(liveness.Materials(listing is not None, running, cancelled, row.awaiting_next, held, sprint))
+    return {
+        "lane": name,
+        "row": row.key,
+        "sid": sid,
+        "seq": row.recovery_seq,
+        "awaiting": row.awaiting_next,
+        "answered_seq": row.answered_seq,
+        "kind": kind,
+    }
 
 
 def _sprint_of(spec: dict[str, Any], sid: str, observed: Mapping[str, Mapping[str, Any] | None]) -> str:
