@@ -9,19 +9,18 @@ markdown-it-py で 1 本につき 1 回だけ読み、コードの囲みの中�
 
 from __future__ import annotations
 
-import os
 import posixpath
 import re
-import stat
 import urllib.parse
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path, PurePosixPath
-from typing import Any, NamedTuple, Optional
+from typing import Any, NamedTuple, Optional, Union
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
 from ndf import contracts
+from ndf.contracts import worker_paths
 from ndf.core.plan.inputs_decide import files_cell
 from ndf.core.requirements_decide import Doc
 from ndf.domains.relay import signals
@@ -31,6 +30,7 @@ LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?$")
 URI_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 TEST_FORMS = ("test_{}.", "{}_test.", "{}.test.", "{}.spec.")
 # 設計文書の保存先（課題の番号ごと）と、触るファイルを持つセクション
+DESIGN_FOLDER = "issues"
 DESIGN_FILE = re.compile(r"^issues/issue-(\d+)-design[^/]*\.md$")
 RESULTS_HEADING = "設計の結果"
 ISSUE_CELL = re.compile(r"^#(\d+)$")
@@ -191,23 +191,49 @@ def raw_candidates(doc: Parsed, folder: Optional[str] = None) -> list[tuple[str,
     return out
 
 
-def exists_in(path: str, files: list[str], fileset: set[str]) -> bool:
-    """追跡されたファイルに同じパスがあるか、そのパスで始まるディレクトリに当たるか。"""
+class Tracked(NamedTuple):
+    """追跡されたファイルの一覧と、照合に使う集合。収集の 1 回につき 1 回だけ作る（`tracked`）。"""
+
+    files: list[str]
+    names: set[str]
+    dirs: set[str]
+
+
+def tracked(files: list[str]) -> Tracked:
+    """追跡されたファイルの一覧から、ファイルの集合と、そのファイルを含むディレクトリの集合を作る。
+
+    候補ごとに一覧を走査し直さないためである（候補の数 × 追跡されたファイルの数の比較になる）。
+    """
+    dirs: set[str] = set()
+    for name in files:
+        parent = posixpath.dirname(name)
+        while parent and parent not in dirs:
+            dirs.add(parent)
+            parent = posixpath.dirname(parent)
+    return Tracked(files, set(files), dirs)
+
+
+def exists_in(path: str, known: Tracked) -> bool:
+    """追跡されたファイルに同じパスがあるか、追跡されたファイルを含むディレクトリに当たるか。"""
     base = path.rstrip("/")
-    return base in fileset or any(f.startswith(base + "/") for f in files)
+    return base in known.names or base in known.dirs
 
 
-def looks_new(path: str, files: list[str], fileset: set[str], link: bool = False) -> bool:
-    """新しく作るファイル・ディレクトリに見えるもの。リンク先は置くディレクトリが根か追跡されたディレクトリのもの、
-    code span は `/` を含み拡張子を持つか `/` で終わるもの。
+def looks_new(path: str, known: Tracked, link: bool = False) -> bool:
+    """新しく作るファイル・ディレクトリに見えるもの。
 
-    code span は識別子や語（`foo.bar` など）と見分けるため `/` と拡張子（か末尾の `/`）を要する。リンク先はファイルを
-    指すと明示されているので、直下の新しいファイル（`config.toml`）や拡張子の無いファイル（`Dockerfile`・`.gitignore`）も当たる。
-    ただし置くディレクトリがリポジトリに無いリンク先（`orgs/example` など）は、リポジトリの中のパスとして解けないので当たらない。
+    code span は `/` を含み、拡張子を持つか `/` で終わるもの。識別子や語（`foo.bar` など）と見分けるためである。
+    リンク先は、置くディレクトリが根か追跡されたディレクトリなら当たる。ファイルを指すと明示されているので、直下の新しい
+    ファイル（`config.toml`）や拡張子の無いファイル（`Dockerfile`・`.gitignore`）も当たる。置くディレクトリも新しく作る
+    リンク先は、拡張子を持つファイル（`newpkg/mod.py`）だけが当たる。拡張子の無い `settings/profile`・`orgs/example` のような
+    リンクは GitHub のサイトのページを指す案内と見分けられないので、新規の候補にしない。
     """
     if link:
-        parent = posixpath.dirname(path.rstrip("/"))
-        return parent == "" or exists_in(parent, files, fileset)
+        base = path.rstrip("/")
+        parent = posixpath.dirname(base)
+        if parent == "" or parent in known.dirs:
+            return True
+        return not path.endswith("/") and PurePosixPath(base).suffix != ""
     return "/" in path and (path.endswith("/") or PurePosixPath(path).suffix != "")
 
 
@@ -218,14 +244,14 @@ def is_test(path: str) -> bool:
     return "tests" in p.parts[:-1] or p.name.startswith("test_") or first.endswith("_test") or ".test." in p.name or ".spec." in p.name
 
 
-def tests_of(path: str, files: list[str], fileset: set[str]) -> list[str]:
+def tests_of(path: str, known: Tracked) -> list[str]:
     """存在するファイルのテストのファイル。テストのファイル自身なら自分だけ。ディレクトリ・無いファイルは空。"""
-    if path not in fileset:
+    if path not in known.names:
         return []
     if is_test(path):
         return [path]
     names = tuple(f.format(PurePosixPath(path).stem) for f in TEST_FORMS)
-    return [f for f in files if PurePosixPath(f).name.startswith(names) and f != path]
+    return [f for f in known.files if PurePosixPath(f).name.startswith(names) and f != path]
 
 
 def issue_kind(doc: Parsed) -> Optional[str]:
@@ -256,13 +282,16 @@ def public_interface(doc: Parsed) -> dict[str, str]:
     return {"value": NOT_STATED, "cell": ""}
 
 
-def issue_materials(number: int, body: str, files: list[str], designs: list[tuple[str, list[str]]], doc: Optional[Doc]) -> dict[str, Any]:
+def issue_materials(
+    number: int, body: str, files: Union[list[str], Tracked], designs: list[tuple[str, list[str]]], doc: Optional[Doc]
+) -> dict[str, Any]:
     """1 つの課題の材料。`designs` は (設計文書のパス, その課題の「触るファイル」) の並び、`doc` はその課題の要求仕様書。
 
     種類と公開インタフェースは `doc` から読み、`doc` が無ければ両方 `記載なし`。候補は本文 → 要求仕様書 → 設計の順に拾う。
     要求仕様書は 1 回だけ読み、候補・種類・公開インタフェースで共有する。要求仕様書のリンク先はその置き場から解く。
+    `files` は追跡されたファイルの一覧か、`gather` が収集の 1 回につき 1 回だけ作った `tracked` の結果である。
     """
-    fileset = set(files)
+    known = files if isinstance(files, Tracked) else tracked(files)
     seen: dict[str, dict[str, Any]] = {}
     texts: list[tuple[Parsed, Optional[str], str]] = [(parse(body), None, "本文")]
     req: Optional[Parsed] = None
@@ -273,14 +302,14 @@ def issue_materials(number: int, body: str, files: list[str], designs: list[tupl
         for path, section, link in raw_candidates(text, folder):
             if path in seen:
                 continue
-            exists = exists_in(path, files, fileset)
-            if exists or looks_new(path, files, fileset, link):
+            exists = exists_in(path, known)
+            if exists or looks_new(path, known, link):
                 seen[path] = {"path": path, "exists": exists, "source": source, "section": section}
     for design, paths in designs:
         for path in paths:
             if path not in seen:
-                seen[path] = {"path": path, "exists": exists_in(path, files, fileset), "source": "設計", "section": design}
-    out = [{**f, "tests": tests_of(f["path"], files, fileset) if f["exists"] else []} for f in seen.values()]
+                seen[path] = {"path": path, "exists": exists_in(path, known), "source": "設計", "section": design}
+    out = [{**f, "tests": tests_of(f["path"], known) if f["exists"] else []} for f in seen.values()]
     kind = issue_kind(req) if req is not None else NOT_STATED
     interface = public_interface(req) if req is not None else {"value": NOT_STATED, "cell": ""}
     return {"number": number, "kind": kind, "public_interface": interface, "files": out, "files_found": len(out)}
@@ -310,54 +339,44 @@ def tracked_names(raw: bytes) -> list[str]:
     return out
 
 
-_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-_FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-
-
-def _read_inside(root: Path, rel: str) -> Optional[bytes]:
-    """作業ツリーの根の記述子から `rel` の各段をリンクをたどらずに開き、開いた記述子が通常ファイルのときだけ中身を返す。
-
-    確かめたパスを開き直すと、その間に名前を差し替えられて作業ツリーの外を読むため、確かめと読み出しを同じ記述子で行う。
-    途中か末尾がリンク・通常ファイルでないもの・開けないものは None。FIFO で止まらないよう `O_NONBLOCK` で開く。
-    """
-    parts = PurePosixPath(rel).parts
-    if not parts or any(p in ("", ".", "..") for p in parts):
-        return None
-    fds: list[int] = []
-    try:
-        fds.append(os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC))
-        for part in parts[:-1]:
-            fds.append(os.open(part, _DIR_FLAGS, dir_fd=fds[-1]))
-        fds.append(os.open(parts[-1], _FILE_FLAGS, dir_fd=fds[-1]))
-        if not stat.S_ISREG(os.fstat(fds[-1]).st_mode):
-            return None
-        with os.fdopen(os.dup(fds[-1]), "rb") as fh:
-            return fh.read()
-    except OSError:
-        return None
-    finally:
-        for fd in fds:
-            os.close(fd)
-
-
 def design_files(root: Path, number: int, files: Iterable[str]) -> list[tuple[str, list[str]]]:
     """課題の設計文書（`issues/issue-<番号>-design*.md`）ごとの、その課題の触るファイル。読めない文書は飛ばす。
 
-    作業ツリーの中の通常ファイルだけを、リンクをたどらずに読む。外を指すリンクを読むと、利用者のほかのファイルの表が材料と下書きに載るためである。
+    要求仕様書の読み出し（`requirements_docs.worktree_candidates`）と同じく、作業ツリーの根を祖先のリンクを検査しながら開き
+    （`worker_paths.open_resolved`）、その記述子から `issues/` をリンクをたどらずに開く。`issues/` から根までの項目をほかの
+    利用者が差し替えられないこと（`check_unshared`）を確かめてから、その記述子を起点に文書を読む（`read_bytes`）。
+    根か祖先を差し替えられると、作業ツリーの外の文書の表が材料と下書きに載るためである。ディレクトリは検索権限だけで開くので、
+    一覧を読めないディレクトリの下の文書も読む。差し替えられうる `issues/` や、リンク・通常ファイルでない文書は読まない。
     """
+    wanted = sorted(f for f in files if (m := DESIGN_FILE.match(f)) is not None and int(m.group(1)) == number)
+    if not wanted:
+        return []
     out: list[tuple[str, list[str]]] = []
-    for rel in sorted(f for f in files if (m := DESIGN_FILE.match(f)) is not None and int(m.group(1)) == number):
-        raw = _read_inside(root, rel)
-        if raw is None:
-            continue
-        try:
-            text = raw.decode("utf-8")
-        except UnicodeDecodeError:  # noqa: S112 ファイル: 読めない設計文書は材料にしない（旧い design_files と同じ）
-            continue
-        paths = design_rows(text, number)
-        if paths:
-            out.append((rel, paths))
+    try:
+        with worker_paths.open_resolved(Path(root)) as top, worker_paths.open_existing_subdir(top, DESIGN_FOLDER) as wd:
+            worker_paths.check_unshared(wd)
+            for rel in wanted:
+                text = _read_design(wd, posixpath.basename(rel))
+                paths = design_rows(text, number) if text is not None else []
+                if paths:
+                    out.append((rel, paths))
+    except (worker_paths.EntryError, OSError):  # noqa: S110 ファイル: 安全に読めない設計文書は材料にしない
+        return []
     return out
+
+
+def _read_design(wd: worker_paths.WorkDir, name: str) -> Optional[str]:
+    """`issues/` の記述子から設計文書を UTF-8 で読む。無い・リンク・通常ファイルでない・読めない・UTF-8 でなければ None。"""
+    try:
+        raw = worker_paths.read_bytes(wd, name)
+    except worker_paths.EntryError:  # noqa: NDF401 ファイル: 読めない設計文書は材料にしない（旧い design_files と同じ）
+        return None
+    if raw is None:
+        return None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:  # noqa: NDF401 ファイル: 読めない設計文書は材料にしない（旧い design_files と同じ）
+        return None
 
 
 def gather(root: Path, numbers: list[int], files: list[str], body_of: Callable[[int], str], docs: Mapping[int, Doc]) -> Gathered:
@@ -367,13 +386,14 @@ def gather(root: Path, numbers: list[int], files: list[str], body_of: Callable[[
     """
     items: list[dict[str, Any]] = []
     gaps: list[dict[str, str]] = []
+    known = tracked(files)
     for n in numbers:
         try:
             body = body_of(n)
         except (OSError, ValueError) as exc:
             gaps.append({"kind": "材料", "name": f"#{n}", "reason": f"課題の本文を読めない: {exc}"})
             continue
-        items.append(issue_materials(n, body, files, design_files(root, n, files), docs.get(n)))
+        items.append(issue_materials(n, body, known, design_files(root, n, files), docs.get(n)))
     return Gathered(items, gaps)
 
 

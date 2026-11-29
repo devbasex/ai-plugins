@@ -126,6 +126,22 @@ def test_links_that_do_not_resolve_inside_the_repository_are_not_new_candidates(
     assert collect.issue_materials(7, "[組織](/orgs/example)", FILES, [], None)["files_found"] == 0
 
 
+def test_links_to_files_in_new_directories_stay_candidates():
+    """課題がディレクトリごと足すファイルは、置くディレクトリが追跡されていなくても、拡張子を持つリンク先なら新規の候補に残す。"""
+    body = "[新しい置き場](newpkg/sub/mod.py) と [案内](newpkg/guide)。"
+    text = REQ.replace("## 受け入れ条件", "[新設](../tools/gen/run.sh)。\n\n## 受け入れ条件")
+    paths = {f["path"]: f for f in collect.issue_materials(7, body, FILES, [], _doc(text))["files"]}
+    assert (paths["newpkg/sub/mod.py"]["exists"], paths["newpkg/sub/mod.py"]["source"]) == (False, "本文")
+    assert (paths["tools/gen/run.sh"]["exists"], paths["tools/gen/run.sh"]["source"]) == (False, "要求仕様書")
+    assert "newpkg/guide" not in paths
+
+
+def test_tracked_directories_are_found_without_rescanning_the_files():
+    known = collect.tracked(["a/b/c.py", "d.py"])
+    assert known.dirs == {"a", "a/b"}
+    assert (collect.exists_in("a/b/", known), collect.exists_in("a/x", known), collect.exists_in("d.py", known)) == (True, False, True)
+
+
 def test_tracked_names_skip_names_that_are_not_utf8():
     assert collect.tracked_names(b"a.py\0\xff\xfe.py\0docs/\xe8\xa8\xad.md\0") == ["a.py", "docs/設.md"]
 
@@ -150,6 +166,28 @@ def test_design_files_do_not_follow_a_linked_parent_directory(tmp_path):
     (outside / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
     (root / "issues").symlink_to(outside)
     assert collect.design_files(root, 7, ["issues/issue-7-design.md"]) == []
+
+
+def test_design_files_are_not_read_from_a_directory_others_can_replace(tmp_path):
+    """`issues/` をほかの利用者が書き換えられれば、設計文書を差し替えられうるので読まない。"""
+    (tmp_path / "issues").mkdir()
+    (tmp_path / "issues" / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
+    (tmp_path / "issues").chmod(0o777)
+    try:
+        assert collect.design_files(tmp_path, 7, FILES) == []
+    finally:
+        (tmp_path / "issues").chmod(0o755)
+
+
+def test_design_files_are_read_with_search_permission_only(tmp_path):
+    """一覧を読めず検索だけできる `issues/` の下の設計文書も読む。"""
+    (tmp_path / "issues").mkdir()
+    (tmp_path / "issues" / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
+    (tmp_path / "issues").chmod(0o311)
+    try:
+        assert collect.design_files(tmp_path, 7, FILES) == [("issues/issue-7-design.md", ["lib/extra.py", "src/app.py"])]
+    finally:
+        (tmp_path / "issues").chmod(0o755)
 
 
 def test_without_requirements_kind_and_interface_are_not_stated():
