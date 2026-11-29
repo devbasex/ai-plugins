@@ -138,8 +138,8 @@ def github_post(cwd: Path, hub: Optional[Callable[[], GitHub]] = None) -> Post:
     アカウントが違うので、重なりを確かめるのと同じコメントの読み取りで、token の利用者か対象リポジトリへの write 以上の権限を
     持つ書き手の却下の行を見る（`merge_approval._rejected_after`）。write 以上の権限が無いと確かめた書き手の却下と、承認より前の
     却下では断らない。今の token で書き手の権限を読めない却下では、同じ証跡が PR に投稿済みでも、書かずに認証の用意を求める
-    `model.Refused`（下の段落）。送り直しの成功を受けて手順書は `ndf ci merge` へ進み、`ndf ci merge` は別のアカウントの却下を
-    数えないため、投稿済みで成功させると古い承認でマージされる。
+    `model.Refused`（下の段落）。送り直しの成功は承認がまだ有効なことを示し、手順書はそれを受けて `ndf ci merge` へ進むためである
+    （`ndf ci merge` も同じ却下を `merge_approval.merge_approval_of` で確かめて止まる）。
     REST の作成時刻は秒単位なので、承認と同じ秒の却下でも断る。
 
     送り直しで token のアカウント ID を読めないときと、却下の書き手の権限を読めないときの `model.Refused` は、利用者の却下とも

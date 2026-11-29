@@ -257,8 +257,9 @@ def _judge_pr(hub: GitHub, pull: Pull) -> tuple[Verdict, Optional[str]]:
 
 
 def _approval(hub: GitHub, target: merge_approval.MergeTarget) -> Optional[merge_approval.MergeRow]:
-    """今の承認の対象への有効な承認の証跡（決定 7 の「証跡の判定」）。無ければ None。"""
-    return merge_approval.merge_judgment(merge_approval.merge_rows(hub, target.number, hub.viewer()), target)
+    """今の承認の対象への有効な承認の証跡（決定 7 の「証跡の判定」）。承認の後に利用者が別のアカウントで書いた却下でも無効になる
+    （`merge_approval.merge_approval_of`）。無ければ None。"""
+    return merge_approval.merge_approval_of(hub, target, hub.viewer())
 
 
 def _approval_material(target: merge_approval.MergeTarget, production: bool) -> str:
@@ -458,7 +459,8 @@ def _approved_by(
     try:
         row = _approval(hub, target)
     except merge_approval.TrailError as exc:
-        # token の利用者を読めず証跡を数えられない。承認し直しても変わらないので approval_stale にせず precondition で止まる
+        # token の利用者を読めない、または承認の後の却下の書き手の権限を読めず、証跡を数えられない。承認し直しても変わらないので
+        # approval_stale にせず precondition で止まる
         row = None
         unreadable = result.stopped(TOOL, "precondition", str(exc), instance=target.head, items=_pr_item_list(target.number))
     if row is not None:
