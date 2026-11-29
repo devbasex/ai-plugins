@@ -4084,7 +4084,7 @@
     {
       "term": "続きの実行",
       "context": "ndf-cross-review",
-      "meaning": "状態にラウンドの記録がある PR への ndf cross-review run の実行。終わった実行の後は原則 1 ラウンド、途中で止まった実行の後は同じ実行の通常の枠の残りを回す",
+      "meaning": "状態にラウンドの記録がある PR への ndf cross-review run の実行。終わった実行の後は原則 1 ラウンド、途中で止まった実行の後は、同じ実行で回せる通常のラウンドの残りを回す",
       "source": "",
       "pending_source": "issues/issue-4850-design.md"
     },
