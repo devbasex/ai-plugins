@@ -45,6 +45,9 @@ _COMMIT_MARK = "@"
 _HEAD_MARK = "\x01"
 # コミットの完全な SHA（SHA-1 の 40 桁か SHA-256 の 64 桁）
 _OBJECT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+# `--diff-merges=remerge` を受けない git の診断行。2.31 より前は指定そのものを、2.31〜2.35 は値 remerge を知らない。
+# トレース（GIT_TRACE）の行にも指定が出るので、行の全体をこの形に限る
+_NO_REMERGE = re.compile(r"^fatal: (?:unrecognized argument: --diff-merges=remerge|unknown value for --diff-merges: remerge)$", re.MULTILINE)
 # `git log` が標準出力へ混ぜる、差分を省いた警告の行の先頭（`LC_ALL=C`）
 _DIFF_WARNING = "diff: warning: "
 # `git log` の 1 コミット（コミット・親・（状態・パス・変更前の blob・変更前のモード））
@@ -454,8 +457,9 @@ class Git:
         done = self._raw_log(revs)
         stderr = done.stderr.decode("utf-8", "replace")
         # 再マージの失敗は、終了コード 0 のままマージの見出しを落とすことがある
-        if done.returncode != 0 and "--diff-merges" in stderr:
-            raise GitVersionError(f"要求仕様書の履歴を読むには git 2.36 以上が要る。git を更新して打ち直す: {stderr.strip()}")
+        if done.returncode != 0 and _NO_REMERGE.search(stderr):
+            # 標準エラーは URL の認証情報を含みうるので載せない
+            raise GitVersionError("要求仕様書の履歴を読むには git 2.36 以上が要る。git を更新して打ち直す")
         if done.returncode != 0 or any(line.startswith(("error:", "fatal:")) for line in stderr.splitlines()):
             raise _failed(("log",), done.returncode, stderr)
         return parse_name_status_log(done.stdout.decode("utf-8", "surrogateescape"))
