@@ -1,0 +1,98 @@
+"""マージ先と PR の HEAD の設定（`.ndf/project.json`）と PR の状態を、1 回の照会で読む（#4795 の I2）。
+
+質問と承認資料は PR の HEAD の設定から組み、マージを許す規則はマージ先の設定で決める。2 つを別の照会で読むと、
+その間の更新で組み合わせが食い違うので、`GitHub.branch_file_with` の 1 回の要求に載せて同じ応答から取る。
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, NamedTuple, Optional
+
+from ndf.adapters import github_merge
+from ndf.adapters.github import FileAt, GitHub, GitHubError
+from ndf.adapters.github_pulls import PULL_FIELDS, Pull, text_of
+from ndf.core import production_merge
+
+
+class PullState(NamedTuple):
+    """照会で読んだ PR の状態。"""
+
+    number: int
+    base_ref: str
+    head_ref: str
+    head_sha: str
+    merged: bool
+    in_queue: bool
+    merged_at: Optional[str]
+    enqueued_at: Optional[str]
+
+
+class ConfigPair(NamedTuple):
+    """1 回の応答から取った、マージ先（`base`）と PR の HEAD（`head`）の設定と PR の状態。"""
+
+    base: FileAt
+    head: FileAt
+    pull: PullState
+    default_branch: str
+    strict_protected: bool
+
+
+class PairMoved(GitHubError):
+    """照会に使った `base_ref`・`head_sha` が、同じ応答の PR の状態と違った（照会の間に PR が更新された）。"""
+
+
+_PULL = f"{PULL_FIELDS} mergedAt mergeQueueEntry {{ enqueuedAt }}"
+
+
+def _selections(number: int, base_ref: str, head_sha: str) -> dict[str, str]:
+    path = json.dumps(f"{head_sha}:{production_merge.PROJECT_FILE}")
+    ref = json.dumps(f"refs/heads/{base_ref}")
+    return {
+        "head": f"object(expression: {path}) {{ ... on Blob {{ oid text }} }}",
+        "pull": f"pullRequest(number: {int(number)}) {{ {_PULL} }}",
+        "default": "defaultBranchRef { name }",
+        "strict": f"ref(qualifiedName: {ref}) {{ branchProtectionRule {{ requiresStrictStatusChecks }} }}",
+    }
+
+
+def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str) -> ConfigPair:
+    """PR `number` のマージ先 `base_ref` と HEAD `head_sha` の設定・PR の状態・既定のブランチ・従来の保護の最新化の要否を 1 回で読む。
+
+    照会の失敗は `GitHubError`、応答に PR が無ければ `GitHubError`、応答の PR のマージ先か HEAD が引数と違えば `PairMoved`
+    （打ち直さない。呼び出し元が止まり、コマンドを打ち直すと新しい ref と SHA で読む）。"""
+    base, got, _ = hub.branch_file_with(base_ref, production_merge.PROJECT_FILE, _selections(number, base_ref, head_sha))
+    node = got.get("pull")
+    if not isinstance(node, dict):
+        raise GitHubError(f"#{number} の PR の状態を読めない")
+    pull = _pull_of(node)
+    if (pull.base_ref, pull.head_sha) != (base_ref, head_sha):
+        raise PairMoved(
+            f"#{number} の照会の間に PR が更新された（読んだマージ先 {base_ref}・HEAD {head_sha[:12]}、今は {pull.base_ref}・"
+            f"{pull.head_sha[:12]}）。打ち直す"
+        )
+    default = got.get("default")
+    strict = got.get("strict")
+    rule = strict.get("branchProtectionRule") if isinstance(strict, dict) else None
+    return ConfigPair(
+        base,
+        github_merge.file_at({"nameWithOwner": base.repo, "head": got.get("head")}, "head"),
+        pull,
+        text_of(default.get("name")) if isinstance(default, dict) else "",
+        isinstance(rule, dict) and rule.get("requiresStrictStatusChecks") is True,
+    )
+
+
+def _pull_of(node: dict[str, Any]) -> PullState:
+    pull = Pull.from_graphql(node)
+    entry = node.get("mergeQueueEntry")
+    return PullState(
+        pull.number,
+        pull.base_ref,
+        pull.head_ref,
+        pull.head_sha,
+        pull.merged,
+        pull.queued,
+        node.get("mergedAt") if isinstance(node.get("mergedAt"), str) else None,
+        entry.get("enqueuedAt") if isinstance(entry, dict) and isinstance(entry.get("enqueuedAt"), str) else None,
+    )

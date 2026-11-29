@@ -12,11 +12,11 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.adapters.git import Git, GitError
+from ndf.adapters.git import Git
 from ndf.adapters.github import GitHub
 from ndf import contracts
 from ndf.contracts import facts, internal, writing
-from ndf.core import branch_strategy
+from ndf.core import branch_strategy, production_merge, release_config
 from ndf.domains.records import jsonl, mvv, pull_view
 from ndf.domains.records import reading_decide as rd
 from ndf.domains.release import forms_decide
@@ -277,17 +277,19 @@ _RELEASE_Q = "リリースの Pull Request #{n}（{title}）を承認し、{appr
 _HEADER = "承認"
 
 
-def gate_questions(gate: str, number: int, title: str, form: Optional[str]) -> list[dict[str, Any]]:
+def gate_questions(gate: str, number: int, title: str, facts: Optional[forms_decide.ApprovalFacts]) -> list[dict[str, Any]]:
     """承認ゲートの `AskUserQuestion` の `questions`（`metadata` を持たない）。同じ引数から同じキーの質問を作る。
 
-    `release` はリリースの形 `form` の表の行の列 `approve` を操作に入れる。形が無い・表に無い・扱わない形なら `FormMissing`。
+    `release` は設定の承認の事実 `facts` から組んだ操作（`forms_decide.operation`）を入れる。事実が無ければ `FormMissing`。
     """
     name = title.strip()
     if gate == "design":
         text = _DESIGN_Q.format(n=number, title=name)
         yes = "設計 Pull Request をマージし、実装へ進みます"
     else:
-        approve = _approve_of(form)
+        if facts is None:
+            raise FormMissing("設定のリリースの形（branch_strategy.release）を読めないので、承認の質問を作れない")
+        approve = forms_decide.operation(facts)
         text = _RELEASE_Q.format(n=number, title=name, approve=approve)
         yes = f"リリースの Pull Request を承認し、{approve}します"
     options = [
@@ -297,18 +299,28 @@ def gate_questions(gate: str, number: int, title: str, form: Optional[str]) -> l
     return [{"question": text, "header": _HEADER, "multiSelect": False, "options": options}]
 
 
-def _approve_of(form: Optional[str]) -> str:
-    """リリースの形の、承認の質問で問う操作（表の列 approve）。"""
-    if form is None:
-        raise FormMissing("設定にリリースの形（branch_strategy.release.form）が無い")
+def release_facts(text: Optional[str], base: str) -> forms_decide.ApprovalFacts:
+    """設定のファイルの本文 `text`（PR の HEAD の `.ndf/project.json`。無ければ None）と PR のマージ先 `base` の承認の事実。
+
+    設定が無い・読めない・形が無い・表に無い・扱わない形なら `FormMissing`（質問を作らずに止まる）。"""
+    if text is None:
+        raise FormMissing(f"PR の HEAD に設定のファイル（{production_merge.PROJECT_FILE}）が無い")
     try:
-        return forms_decide.form_of(form).approve or _no_approve(form)
-    except forms_decide.FormUnsupported as exc:
-        raise FormMissing(str(exc)) from exc
+        project = json.loads(text)
+        section = branch_strategy.of_project(project if isinstance(project, dict) else {}).section
+        return forms_decide.facts_of(section, base)
+    except ValueError as exc:
+        raise FormMissing(f"PR の HEAD の設定を読めない: {exc}") from None
+    except (branch_strategy.StrategyError, forms_decide.FormUnsupported) as exc:
+        raise FormMissing(str(exc)) from None
 
 
-def _no_approve(form: str) -> str:
-    raise FormMissing(f"リリースの形 {form} の行に承認の質問で問う操作（approve）が無い")
+def pull_release_facts(hub: GitHub, view: pull_view.PullView) -> tuple[forms_decide.ApprovalFacts, release_config.ConfigPair]:
+    """PR `view` のマージ先と HEAD の設定を 1 回で読み（`release_config.read_pair`）、HEAD の設定の承認の事実と照会の応答を返す。
+
+    照会の失敗は `GitHubError`（`PairMoved` を含む）、設定から質問を作れなければ `FormMissing`。"""
+    pair = release_config.read_pair(hub, view.number, view.base_ref, view.head_sha)
+    return release_facts(pair.head.text, view.base_ref), pair
 
 
 def prompt(entry: Mapping[str, Any]) -> str:
@@ -371,22 +383,13 @@ def comment_has(comments: Iterable[str], file_sha256: str) -> bool:
     return False
 
 
-def release_form(root: Path) -> Optional[str]:
-    """設定のリリースの形（`branch_strategy.release.form`）。無ければ None（質問を作れずに止まる）。読めなければ `FormMissing`。"""
-    try:
-        section = branch_strategy.load(Git(root).toplevel()).section
-    except (GitError, branch_strategy.StrategyError) as exc:
-        raise FormMissing(f"設定のブランチ戦略を読めない: {exc}") from None
-    release = section["release"] if isinstance(section.get("release"), dict) else {}
-    return release["form"] if isinstance(release.get("form"), str) else None
-
-
 def check(
     gate: str, number: int, material: Optional[Path], root: Path, hub: Callable[[str], GitHub]
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """承認の手順用: 質問を出す前に足りないものと、決まった形の質問（設計書の「確認の id と完了の行」）。
 
-    PR を 1 回だけ取得し、その題で質問を作り直し、同じ取得の head・本文・コメントと突き合わせる。記録の行は hook と同じ選び方で選び、
+    PR を 1 回だけ取得し、その題で質問を作り直し、同じ取得の head・本文・コメントと突き合わせる。リリースの質問の操作は、手元の
+    設定でなく、同じ PR のマージ先と HEAD の設定の 1 回の照会（`pull_release_facts`）の HEAD の設定から組む（#4795）。記録の行は hook と同じ選び方で選び、
     行の指紋で完了の行と結び付ける。承認資料は、PR の本文の経路では同じ中身のコメントと PR の本文のハッシュ、`material` の経路では
     そのファイルの 2 つのハッシュを比べる。後で動く hook が新しい head と比べられるように、記録の PR のリモート追跡ブランチを
     `git fetch` で新しくする（失敗しても続ける）。GitHub を読めなければ `GitHubError`、PR が無ければ `HeadUnknown`。
@@ -394,10 +397,12 @@ def check(
     git = Git(root)
     remote = git.remote()
     repo = git.remote_repo(remote)
-    view = pull_view.pull_view(hub(repo), number, None)
+    made = hub(repo)
+    view = pull_view.pull_view(made, number, None)
     if view is None:
         raise HeadUnknown(f"GitHub に PR が無い: #{number}")
-    questions = gate_questions(gate, number, view.title, release_form(root) if gate == "release" else None)
+    facts_ = pull_release_facts(made, view)[0] if gate == "release" else None
+    questions = gate_questions(gate, number, view.title, facts_)
     key, found = rd.question_key(questions), rows()
     row = rd.used_row(key, repo, found)
     if row is not None and row["prs"]:

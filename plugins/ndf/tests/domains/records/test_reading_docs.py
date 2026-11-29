@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
-from ndf.contracts import facts
 from ndf.domains.records import reading
 from ndf.domains.records import reading_decide as rd
 from ndf.domains.release import forms_decide
+
+import strategy_fixture
 
 HEAD = "a" * 40
 C1 = "c" * 40
@@ -57,17 +59,104 @@ def test_the_questions_and_the_material_hashes_are_fixed_by_their_inputs() -> No
     assert q["question"] == "設計 Pull Request #7（設計の題）をマージしてよいですか"
     assert [o["label"] for o in q["options"]] == ["承認する", "変更を求める"] and all(o["description"] for o in q["options"])
     assert "metadata" not in q
-    (q,) = reading.gate_questions("release", 9, "11.0.34 のリリース", "mobile")
-    assert q["question"] == "リリースの Pull Request #9（11.0.34 のリリース）を承認し、アプリをストアの審査に提出してよいですか"
-    key = rd.question_key(reading.gate_questions("release", 9, "題", "service"))
-    assert key == rd.question_key(reading.gate_questions("release", 9, "  題\n", "service"))
-    assert key != rd.question_key(reading.gate_questions("release", 9, "題", "package-plugin"))
-    for form in (None, "desktop", "unknown"):
+    (q,) = reading.gate_questions("release", 9, "11.0.34 のリリース", _facts(form="mobile", deliveries=[STORE]))
+    assert q["question"] == (
+        "リリースの Pull Request #9（11.0.34 のリリース）を承認し、main へマージし、マージの後に手動で届ける（届け先: App Store）してよいですか"
+    )
+    key = rd.question_key(reading.gate_questions("release", 9, "題", _facts(form="service")))
+    assert key == rd.question_key(reading.gate_questions("release", 9, "  題\n", _facts(form="service")))
+    assert key != rd.question_key(reading.gate_questions("release", 9, "題", _facts(tag="v{version}", github_release=True)))
+    with pytest.raises(reading.FormMissing):
+        reading.gate_questions("release", 9, "題", None)
+
+
+# --- #4795: 質問を設定の承認の事実から組む ------------------------------------------------------------------
+
+AUTO = [
+    {
+        "target": "main ブランチ（install.sh が取得）",
+        "kind": "auto",
+        "trigger": "main へのマージ",
+        "branch": "main",
+        "channel": "production",
+        "versioned": True,
+    },
+    {
+        "target": "GitHub Pages のインストーラ",
+        "kind": "auto",
+        "trigger": "pages.yml",
+        "branch": "main",
+        "channel": "production",
+        "versioned": False,
+    },
+]
+STORE = {"target": "App Store", "kind": "manual", "trigger": "審査に出す", "channel": "production", "versioned": True}
+
+
+def _section(form="package-plugin", tag=None, github_release=False, deliveries=()) -> dict:
+    release = {
+        "form": form,
+        "version_store": {"kind": "none"},
+        "tag": tag,
+        "github_release": github_release,
+        "cd": None,
+        "deliveries": list(deliveries),
+    }
+    return {**strategy_fixture.section("web-trunk"), "release": release}
+
+
+def _facts(base: str = "main", **kw) -> forms_decide.ApprovalFacts:
+    return forms_decide.facts_of(_section(**kw), base)
+
+
+def _texts(facts_: forms_decide.ApprovalFacts) -> tuple[str, str]:
+    (q,) = reading.gate_questions("release", 9, "題", facts_)
+    return q["question"], next(o["description"] for o in q["options"] if o["label"] == "承認する")
+
+
+def test_4795_1_2_the_issue_settings_ask_the_merge_and_its_targets_without_tags() -> None:
+    """受け入れ条件 1・2: 起票の設定（tag: null・github_release: false・自動の届け先 2 行）の質問と「承認する」の説明。"""
+    question, yes = _texts(_facts(deliveries=AUTO))
+    for text in (question, yes):
+        assert "タグ" not in text and "GitHub Release" not in text
+        assert "main へマージ" in text and all(d["target"] in text for d in AUTO)
+    assert question == (
+        "リリースの Pull Request #9（題）を承認し、main へマージ（届く先: main ブランチ（install.sh が取得）・GitHub Pages のインストーラ）してよいですか"
+    )
+
+
+def test_4795_3_ai_plugins_still_asks_to_make_and_publish_the_tag_and_release() -> None:
+    """受け入れ条件 3: tag と github_release がそろう設定は、質問と説明が「タグと GitHub Release を作って公開」を含む。"""
+    question, yes = _texts(_facts(tag="ndf--v{version}", github_release=True, deliveries=AUTO))
+    for text in (question, yes):
+        assert "タグと GitHub Release を作って公開" in text and "main へマージ" in text and all(d["target"] in text for d in AUTO)
+
+
+def test_4795_the_question_asks_the_real_base_of_the_pull() -> None:
+    """条件 1・2（マージ先）: 本番でないマージ先の PR は、そのマージ先だけを質問に入れ、本番のブランチ名と届け先を入れない。"""
+    question, _ = _texts(_facts(base="develop", deliveries=AUTO))
+    assert "develop へマージしてよいですか" in question and "main" not in question and "install.sh" not in question
+
+
+@pytest.mark.parametrize("form", [None, "nosuch", "desktop"])
+def test_4795_4_an_unusable_form_in_the_settings_stops_with_form_missing(form) -> None:
+    """受け入れ条件 4: 設定の形が無い・表に無い・扱わない形なら、質問を作らずに FormMissing。設定が無い・読めないときも同じ。"""
+    section = _section()
+    if form is None:
+        del section["release"]["form"]
+    else:
+        section["release"]["form"] = form
+    text = json.dumps({"version": 1, "branch_strategy": section})
+    with pytest.raises(reading.FormMissing):
+        reading.release_facts(text, "main")
+    for broken in (None, "{", json.dumps({"version": 1})):
         with pytest.raises(reading.FormMissing):
-            reading.gate_questions("release", 9, "題", form)
-    for fid in facts.ids(forms_decide.TABLE):
-        row = facts.row(forms_decide.TABLE, fid)
-        assert bool(row.get("approve")) == row["supported"], fid
+            reading.release_facts(broken, "main")
+
+
+def test_4795_release_facts_read_the_given_settings_text() -> None:
+    text = json.dumps({"version": 1, "branch_strategy": _section(deliveries=AUTO)})
+    assert reading.release_facts(text, "main") == _facts(deliveries=AUTO)
     # 残った文のセクション: 同じ行から同じ文字列。行が無ければ空
     section = reading.remained_section(REMAINED)
     assert section == reading.remained_section(list(REMAINED)) and reading.remained_section([]) == ""

@@ -3,6 +3,9 @@
 扱わない形（表の `supported` が偽）では `release-steps` の `materials`・`assemble`・`publish` が何もせずに止まり、形の名前と
 表の在りかと 11.x へ回す理由を出す（I1）。形ごとに違うのは承認資料の届き方の 1 行だけで、バージョンの読み書きは保存先の
 アダプター（`version_store`）が持つ。
+
+承認の質問が問う操作（`operation`）は、形の名前でなく設定の承認の事実（`ApprovalFacts`。マージ先・タグの書式・GitHub Release
+の有無・本番の届け先）から組む（#4795 の決定 1）。設定が作らないタグや GitHub Release を、承認する人に問わないためである。
 """
 
 from __future__ import annotations
@@ -27,11 +30,12 @@ class Form(NamedTuple):
 
     id: str
     label: str
-    reach: str
     supported: bool
     why: Optional[str]
-    # 承認の質問で問う操作（#4446。扱う形の行だけが持つ）
+    # 本番ブランチへのマージで自動に反映される形の、マージと反映の文（service の行だけが持つ。#4795）
     approve: Optional[str] = None
+    # マージやタグの後に利用者が自分で取りに行く経路（package-plugin の行だけが持つ。#4795）
+    pickup: Optional[str] = None
 
 
 def _where() -> str:
@@ -45,15 +49,15 @@ def form_of(name: str) -> Form:
     if name not in known:
         raise FormUnsupported(f"リリースの形 {name!r} はリリースの形の表（{_where()}）に無い。取れる形: {', '.join(known)}")
     row = facts.row(TABLE, name)
-    form = Form(row["id"], row["label"], row["reach"], row["supported"], facts.column(TABLE, "why").get(name), row.get("approve"))
+    form = Form(row["id"], row["label"], row["supported"], facts.column(TABLE, "why").get(name), row.get("approve"), row.get("pickup"))
     if not form.supported:
         raise FormUnsupported(f"リリースの形 {name}（{form.label}）は release-steps が扱わない（{_where()}）: {form.why}")
     return form
 
 
 def reach_line(form: Form) -> str:
-    """承認資料の届き方の 1 行。"""
-    return f"- 届き方: {form.label}: {form.reach}"
+    """承認資料の届き方の 1 行（受け取り方 `pickup` を持たない形は形の名前だけ）。"""
+    return f"- 届き方: {form.label}: {form.pickup}" if form.pickup else f"- 届き方: {form.label}"
 
 
 class Delivery(NamedTuple):
@@ -79,3 +83,72 @@ def delivery_line(d: Delivery) -> str:
     """承認資料の届き方の、届け先 1 行（`manual` は人が手で届ける）。"""
     how = "手動" if d.kind == "manual" else "自動"
     return f"- {d.target}（{how}）: {d.trigger}"
+
+
+class ApprovalFacts(NamedTuple):
+    """承認の質問と資料が問う操作を決める事実（設定の `branch_strategy` と PR のマージ先から集める）。
+
+    `base` は PR の実際のマージ先、`production` は設定の本番のブランチ、`tag` は設定のタグの書式（無ければ None）、
+    `automatic`・`manual` は本番チャネルに当たる届け先を `kind` で分けたもの（設定の並びのまま）。"""
+
+    form: Form
+    base: str
+    production: str
+    tag: Optional[str]
+    github_release: bool
+    automatic: tuple[Delivery, ...]
+    manual: tuple[Delivery, ...]
+
+
+def facts_of(section: Mapping[str, Any], base: str) -> ApprovalFacts:
+    """設定の `branch_strategy` のセクション `section`（検証済み）と PR のマージ先 `base` の承認の事実。
+
+    形が設定に無い・表に無い・扱わない形なら `FormUnsupported`。"""
+    release = section.get("release") if isinstance(section.get("release"), Mapping) else {}
+    name = release.get("form")
+    if not isinstance(name, str):
+        raise FormUnsupported(f"設定にリリースの形（branch_strategy.release.form）が無い（{_where()}）")
+    listed = release.get(production_merge.DELIVERIES)
+    rows = deliveries_of(listed if isinstance(listed, list) else [], "production")
+    tag = release.get("tag")
+    return ApprovalFacts(
+        form_of(name),
+        base,
+        section["branches"]["production"],
+        tag if isinstance(tag, str) and tag else None,
+        release.get("github_release") is True,
+        tuple(d for d in rows if d.kind != "manual"),
+        tuple(d for d in rows if d.kind == "manual"),
+    )
+
+
+def operation(f: ApprovalFacts) -> str:
+    """承認の質問の {操作}（設計の「質問の文・選択肢の説明・承認資料の届き方」の表と「並べる順」）。
+
+    本番でないマージ先は、そのマージ先へのマージだけを問う。本番宛ては、マージと自動の反映・タグの作成・手動の届け先の
+    3 つを起きる順に「し、」でつなぎ、無い部分は飛ばす。同じ引数から同じ文を返す。"""
+    if f.base != f.production:
+        return f"{f.base} へマージ"
+    text = _merge_part(f)
+    if f.tag is not None:
+        text += "し、" + _tag_part(f, followed=bool(f.manual))
+    if f.manual:
+        text += ("、" if f.tag is not None else "し、") + f"マージの後に手動で届ける（届け先: {'・'.join(d.target for d in f.manual)}）"
+    return text
+
+
+def _merge_part(f: ApprovalFacts) -> str:
+    """並べる順の 1（マージと自動の反映）。形の approve は、tag があり自動の届け先があるときだけ使う。"""
+    if f.tag is not None and f.form.approve and f.automatic:
+        return f.form.approve
+    if f.automatic:
+        return f"{f.base} へマージ（届く先: {'・'.join(d.target for d in f.automatic)}）"
+    return f"{f.base} へマージ"
+
+
+def _tag_part(f: ApprovalFacts, followed: bool) -> str:
+    """並べる順の 2（タグの作成）。後ろに手動の届け先の文が続くときは「作り」「公開し」で終える。"""
+    what = "タグと GitHub Release を" if f.github_release else "タグを"
+    if f.form.id == "package-plugin":
+        return f"{what}作って公開" + ("し" if followed else "")
+    return f"{what}作" + ("り" if followed else "る")

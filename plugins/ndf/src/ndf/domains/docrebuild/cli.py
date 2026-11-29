@@ -23,17 +23,19 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from jsonschema import Draft202012Validator
 
 from ndf import cli, contracts, identity
 from ndf.contracts import causes, result
-from ndf.core import route, start_point
+from ndf.core import release_config, route, start_point
 from ndf.core.plan import files
 from ndf.adapters import github
 from ndf.domains.docrebuild import drive, gate, select_decide
 from ndf.domains.records import reading
+from ndf.domains.records.pull_view import PullView
+from ndf.domains.release import forms_decide
 from ndf.progress import invoke
 
 TOOL = cli.tool_of(__name__)
@@ -130,11 +132,14 @@ def _ci_watch(number: int, cwd: Path) -> dict[str, Any]:
     )
 
 
-def _form(cwd: Path) -> Optional[str]:
+def _release_facts(hub: github.GitHub, view: PullView) -> tuple[forms_decide.ApprovalFacts, release_config.ConfigPair]:
+    """PR のマージ先と HEAD の設定を 1 回の照会で読み、HEAD の設定の承認の事実と照会の応答を返す。読めなければ `Precondition`。"""
     try:
-        return reading.release_form(cwd)
+        return reading.pull_release_facts(hub, view)
     except reading.FormMissing as exc:
         raise gate.Precondition(str(exc)) from None
+    except github.GitHubError as exc:
+        raise gate.Precondition(f"PR のマージ先と HEAD の設定を読めない: {exc}") from None
 
 
 def _act(a: argparse.Namespace) -> dict[str, Any]:
@@ -144,7 +149,7 @@ def _act(a: argparse.Namespace) -> dict[str, Any]:
         args = _gate_args(a)
     except (gate.Stop, json.JSONDecodeError) as exc:
         return result.stopped(TOOL, "precondition", str(exc))
-    return gate.drive_gate(args, hub_of=_github_of, ci_watch=_ci_watch, form_of=_form)
+    return gate.drive_gate(args, hub_of=_github_of, ci_watch=_ci_watch, facts_of=_release_facts)
 
 
 def main(argv: list[str]) -> int:

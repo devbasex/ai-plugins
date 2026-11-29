@@ -90,7 +90,8 @@ def test_issue_3615_materials_show_reach_versions_and_since() -> None:
 def test_issue_3615_materials_without_a_version_have_no_version_section() -> None:
     """バージョンを持たない設定（保存先 none）では「バージョン」のセクションを出さず、届き方は出す。"""
     text = materials_decide.render(_facts((), (), form="document", versioned=False))
-    assert "## バージョン" not in text and "## 届き方" in text and "置き先のシステム" in text
+    assert "## バージョン" not in text and "## 届き方" in text
+    assert forms_decide.reach_line(forms_decide.form_of("document")) in text
 
 
 def test_issue_3615_materials_show_the_deliveries_of_the_channel() -> None:
