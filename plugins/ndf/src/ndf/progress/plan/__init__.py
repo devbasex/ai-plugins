@@ -234,21 +234,31 @@ def _gone_works(view: lane.PlanView, rows: lane.Lanes) -> dict[str, dict[str, st
 
     同じ課題の集まりを持つ終わっていない作業の行が別のレーンにあれば（`--replace` で移した先）、その `<レーン>/<作業の名前>` を案内する。
     """
-    pointing = [name for name, spec in view.lanes.items() if spec.sprint_plan is not None]
+    pointing = _pointing_lanes(view)
     out: dict[str, dict[str, str]] = {}
     for name in pointing:
         for r in rows[name]:
             if r.work is None or r.state != lane.CANCELLED:
                 continue
-            moved = [
-                f"{n}/{m.work}"
-                for n in pointing
-                if n != name
-                for m in rows[n]
-                if m.work is not None and m.live and m.issues() == r.issues()
-            ]
+            moved = _moved_to(r, name, pointing, rows)
             out.setdefault(name, {})[r.work] = f"作業は {', '.join(moved)} へ移したので、そちらを指す" if moved else "この作業は中止した"
     return out
+
+
+def _pointing_lanes(view: lane.PlanView) -> list[str]:
+    """スプリント実行計画を指すレーンの名前（計画の並びの順）。"""
+    return [name for name, spec in view.lanes.items() if spec.sprint_plan is not None]
+
+
+def _moved_to(row: lane.LaneRow, name: str, pointing: Sequence[str], rows: lane.Lanes) -> list[str]:
+    """中止した行 `row`（レーン `name`）の作業の移し先。同じ課題の集まりを持つ終わっていない作業の行の `<レーン>/<作業の名前>`。"""
+    return [
+        f"{n}/{m.work}"
+        for n in pointing
+        if n != name
+        for m in rows[n]
+        if m.work is not None and m.live and m.issues() == row.issues()
+    ]
 
 
 # --- 計画のステートマシンの読み書き（オーガナイザーと耐久ワークフロー） -----------------------------------------
