@@ -1,0 +1,579 @@
+{
+  "version": 1,
+  "issues": [
+    3500,
+    4243,
+    4244
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "今の振る舞いを縛る退行テストを足す",
+      "issue": 4243,
+      "files": [
+        "plugins/ndf/tests/domains/worktree/test_worktree_git.py",
+        "plugins/ndf/tests/domains/backlog/test_issues_cli.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_workspace_gate.py"
+      ],
+      "lines": 80,
+      "criteria": [
+        "4243:10"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "保存先の表の列と行を直す",
+      "issue": 4243,
+      "files": [
+        "plugins/ndf/contracts/domains/locations.json",
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/tests/core/test_places.py"
+      ],
+      "lines": 150,
+      "criteria": [
+        "4243:1",
+        "4243:5"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "保存先を求める・用意するモジュール places を作る",
+      "issue": 4243,
+      "files": [
+        "plugins/ndf/src/ndf/core/places.py",
+        "plugins/ndf/tests/core/test_places.py"
+      ],
+      "lines": 620,
+      "criteria": [
+        "4243:2",
+        "4243:3",
+        "4243:4",
+        "4243:8"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "`ndf places path` を足す",
+      "issue": 4243,
+      "files": [
+        "plugins/ndf/src/ndf/domains/places/__init__.py",
+        "plugins/ndf/src/ndf/domains/places/cli.py",
+        "plugins/ndf/src/ndf/cli.py",
+        "plugins/ndf/contracts/schemas/io/places.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/places.result.schema.json",
+        "plugins/ndf/tests/core/test_places.py"
+      ],
+      "lines": 180,
+      "criteria": [
+        "4243:7"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "前のバージョンの記録を移す・読み替えるモジュール legacy_store を作る",
+      "issue": 4244,
+      "files": [
+        "plugins/ndf/src/ndf/core/legacy_store.py",
+        "plugins/ndf/tests/core/test_legacy_store.py"
+      ],
+      "lines": 750,
+      "criteria": [
+        "4244:4",
+        "4244:5"
+      ],
+      "after": []
+    },
+    {
+      "id": "T6",
+      "title": "メインディレクトリの求め方を places に統一し、計画の記録の保存先を直す",
+      "issue": 4243,
+      "files": [
+        "plugins/ndf/src/ndf/core/converge/location.py",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py",
+        "plugins/ndf/src/ndf/progress/redo.py",
+        "plugins/ndf/src/ndf/core/plan/queue_run.py",
+        "plugins/ndf/src/ndf/domains/backlog/state.py",
+        "plugins/ndf/src/ndf/domains/backlog/depth.py",
+        "plugins/ndf/src/ndf/domains/project/check.py",
+        "plugins/ndf/src/ndf/domains/records/mvv_gate.py",
+        "plugins/ndf/src/ndf/domains/worktree/repo.py",
+        "plugins/ndf/src/ndf/domains/worktree/cli.py",
+        "plugins/ndf/src/ndf/progress/command.py",
+        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/src/ndf/progress/plan/cli.py",
+        "plugins/ndf/src/ndf/progress/lane/machine.py",
+        "plugins/ndf/src/ndf/progress/stage_inputs.py",
+        "plugins/ndf/src/ndf/progress/units_cli.py",
+        "plugins/ndf/tests/progress/test_plan.py",
+        "plugins/ndf/tests/progress/test_command.py",
+        "plugins/ndf/tests/progress/test_lane_machine.py",
+        "plugins/ndf/tests/progress/test_command_mvv_inputs.py",
+        "plugins/ndf/tests/domains/backlog/test_issues_cli.py"
+      ],
+      "lines": 450,
+      "criteria": [
+        "4243:2",
+        "4243:9",
+        "4243:10"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "表のパスを自分で起点に足している呼び出し元を places に置き換える",
+      "issue": 4243,
+      "files": [
+        "plugins/ndf/src/ndf/adapters/launch_settings.py",
+        "plugins/ndf/src/ndf/adapters/model_choice.py",
+        "plugins/ndf/src/ndf/contracts/named_cap.py",
+        "plugins/ndf/src/ndf/core/converge/participants.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/allocation.py",
+        "plugins/ndf/src/ndf/domains/crossreview/settings.py",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py",
+        "plugins/ndf/src/ndf/domains/records/usage.py",
+        "plugins/ndf/src/ndf/domains/records/cli.py",
+        "plugins/ndf/src/ndf/domains/relay/accounts.py",
+        "plugins/ndf/src/ndf/domains/relay/cli.py",
+        "plugins/ndf/src/ndf/domains/relay/hub.py",
+        "plugins/ndf/src/ndf/domains/relay/registry.py",
+        "plugins/ndf/src/ndf/domains/relay/context_records.py",
+        "plugins/ndf/src/ndf/domains/settings/renames.py",
+        "plugins/ndf/src/ndf/domains/worktree/merged.py",
+        "plugins/ndf/src/ndf/progress/gate/records.py",
+        "plugins/ndf/src/ndf/domains/hooks/guards/reading_check.py",
+        "plugins/ndf/src/ndf/progress/settings_roots.py"
+      ],
+      "lines": 300,
+      "criteria": [
+        "4243:6"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "設定の読みをキー単位（main_keys）にする",
+      "issue": 4244,
+      "files": [
+        "plugins/ndf/src/ndf/domains/worktree/ndf_settings.py",
+        "plugins/ndf/src/ndf/domains/release/cli.py",
+        "plugins/ndf/src/ndf/domains/release/ndf_settings.py",
+        "plugins/ndf/src/ndf/domains/worktree/cleanup.py",
+        "plugins/ndf/src/ndf/domains/worktree/cli.py",
+        "plugins/ndf/src/ndf/domains/worktree/create.py",
+        "plugins/ndf/src/ndf/domains/worktree/deps.py",
+        "plugins/ndf/src/ndf/domains/worktree/localenv.py",
+        "plugins/ndf/src/ndf/domains/worktree/merged.py",
+        "plugins/ndf/src/ndf/domains/worktree/setup.py",
+        "plugins/ndf/src/ndf/domains/worktree/testenv.py",
+        "plugins/ndf/tests/domains/worktree/test_worktree_envs.py",
+        "plugins/ndf/tests/domains/release/test_release_common_dir_cache.py"
+      ],
+      "lines": 250,
+      "criteria": [
+        "4244:9"
+      ],
+      "after": []
+    },
+    {
+      "id": "T9",
+      "title": "追跡しないフォルダを作る側が無視させる（worktree・証跡・解析）",
+      "issue": 4243,
+      "files": [
+        "plugins/ndf/src/ndf/domains/worktree/repo.py",
+        "plugins/ndf/src/ndf/domains/worktree/create.py",
+        "plugins/ndf/src/ndf/domains/worktree/cli.py",
+        "plugins/ndf/src/ndf/domains/worktree/testenv.py",
+        "plugins/ndf/src/ndf/domains/worktree/setup.py",
+        "plugins/ndf/src/ndf/domains/project/write.py",
+        "plugins/ndf/src/ndf/domains/project/cli.py",
+        "plugins/ndf/src/ndf/domains/project/analysis_record.py",
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/tests/domains/worktree/test_worktree_cli.py",
+        "plugins/ndf/tests/domains/worktree/test_worktree_decide.py",
+        "plugins/ndf/tests/domains/project/test_project_cli.py",
+        "plugins/ndf/tests/domains/project/test_write_plan.py"
+      ],
+      "lines": 350,
+      "criteria": [
+        "4243:8",
+        "4244:10"
+      ],
+      "after": []
+    },
+    {
+      "id": "T10",
+      "title": "移し替えを有効にし、ステートマシンの保存先を `.ndf/var/state/` へ切り替える",
+      "issue": 4244,
+      "files": [
+        "plugins/ndf/src/ndf/core/places.py",
+        "plugins/ndf/src/ndf/core/durable.py",
+        "plugins/ndf/src/ndf/progress/command.py",
+        "plugins/ndf/src/ndf/core/plan/cli.py",
+        "plugins/ndf/src/ndf/domains/loop/store.py",
+        "plugins/ndf/src/ndf/core/plan/runner.py",
+        "plugins/ndf/tests/core/test_places.py",
+        "plugins/ndf/tests/core/test_durable_store.py",
+        "plugins/ndf/tests/core/plan/test_runner.py",
+        "plugins/ndf/tests/progress/conftest.py"
+      ],
+      "lines": 350,
+      "criteria": [
+        "4244:2",
+        "4244:3",
+        "4244:4"
+      ],
+      "after": []
+    },
+    {
+      "id": "T11",
+      "title": "旧位置の絶対パスの読み替えを通す",
+      "issue": 4244,
+      "files": [
+        "plugins/ndf/src/ndf/core/durable.py",
+        "plugins/ndf/src/ndf/core/plan/runner.py",
+        "plugins/ndf/src/ndf/core/plan/cli.py",
+        "plugins/ndf/src/ndf/contracts/worker_kinds.py",
+        "plugins/ndf/tests/core/test_legacy_store.py",
+        "plugins/ndf/tests/core/plan/test_runner.py"
+      ],
+      "lines": 380,
+      "criteria": [
+        "4244:4",
+        "4244:5"
+      ],
+      "after": [
+        "T10"
+      ]
+    },
+    {
+      "id": "T12",
+      "title": "レジストリ・退避した worktree・リリース記録の共有を `.ndf/var/` へ移す",
+      "issue": 4244,
+      "files": [
+        "plugins/ndf/src/ndf/domains/worktree/allocations.py",
+        "plugins/ndf/src/ndf/domains/worktree/trash.py",
+        "plugins/ndf/src/ndf/domains/release/record_share.py",
+        "plugins/ndf/src/ndf/domains/release/record_unversioned.py",
+        "plugins/ndf/src/ndf/domains/release/cli.py",
+        "plugins/ndf/tests/domains/release/test_release_record_unversioned.py",
+        "plugins/ndf/tests/domains/worktree/test_worktree_merged.py"
+      ],
+      "lines": 200,
+      "criteria": [
+        "4244:2",
+        "4244:4"
+      ],
+      "after": [
+        "T10"
+      ]
+    },
+    {
+      "id": "T13",
+      "title": "ロックと依存の用意の目印の保存先を移す",
+      "issue": 4244,
+      "files": [
+        "plugins/ndf/src/ndf/domains/worktree/mainlock.py",
+        "plugins/ndf/src/ndf/domains/project/strategy_write.py",
+        "plugins/ndf/src/ndf/domains/loop/acceptance.py",
+        "plugins/ndf/src/ndf/domains/worktree/deps.py",
+        "plugins/ndf/tests/domains/worktree/test_worktree_git.py"
+      ],
+      "lines": 180,
+      "criteria": [
+        "4244:1",
+        "4244:6"
+      ],
+      "after": [
+        "T10"
+      ]
+    },
+    {
+      "id": "T14",
+      "title": "cross 系の作業場所を `.ndf/var/work/` へ移す",
+      "issue": 4244,
+      "files": [
+        "plugins/ndf/src/ndf/core/converge/location.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/workspace.py",
+        "plugins/ndf/src/ndf/core/route/__init__.py",
+        "plugins/ndf/src/ndf/core/plan/runner.py",
+        "plugins/ndf/tests/core/converge/test_converge_locks.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_workspace_gate.py",
+        "plugins/ndf/tests/core/plan/test_runner.py"
+      ],
+      "lines": 220,
+      "criteria": [
+        "4244:3",
+        "4244:7",
+        "4244:8",
+        "4244:17"
+      ],
+      "after": [
+        "T10"
+      ]
+    },
+    {
+      "id": "T15",
+      "title": "担当の起動の前と起点の前に `.cross_refactoring/` を作り直す",
+      "issue": 4244,
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossrefactor/workspace.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/launch.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/launch_decide.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/drive.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_launch_and_phase.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_gate_and_probe.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_workspace_gate.py"
+      ],
+      "lines": 350,
+      "criteria": [
+        "4244:11",
+        "4244:12",
+        "4244:13",
+        "4244:14"
+      ],
+      "after": [
+        "T14"
+      ]
+    },
+    {
+      "id": "T16",
+      "title": "手順書・用語集・README と作業メモの片付けを直す",
+      "issue": 4244,
+      "files": [
+        "plugins/ndf/skills/worktree/SKILL.md",
+        "plugins/ndf/skills/worktree/references/test-execution.md",
+        "plugins/ndf/skills/worktree/schemas/registry.schema.json",
+        "plugins/ndf/skills/cross-refactoring/SKILL.md",
+        "plugins/ndf/README.md",
+        "docs/glossary/glossary.json",
+        "docs/glossary/ndf-worktree.md",
+        "docs/glossary/ndf-code-structure.md",
+        "CHANGELOG.md"
+      ],
+      "lines": 150,
+      "criteria": [
+        "4244:15",
+        "4244:16"
+      ],
+      "after": [
+        "T4",
+        "T15"
+      ]
+    },
+    {
+      "id": "T17",
+      "title": "検査 `places` を足し、`.git/` の下に何も作らないことを通しで確かめる",
+      "issue": 4243,
+      "files": [
+        "plugins/ndf/src/ndf/checks/places.py",
+        "plugins/ndf/src/ndf/checks/rules.json",
+        "plugins/ndf/src/ndf/checks/run.py",
+        "plugins/ndf/tests/checks/test_places.py",
+        "plugins/ndf/tests/core/test_places.py"
+      ],
+      "lines": 350,
+      "criteria": [
+        "4243:5",
+        "4243:6",
+        "4244:1",
+        "4244:2"
+      ],
+      "after": [
+        "T6",
+        "T7",
+        "T9",
+        "T12",
+        "T13",
+        "T14",
+        "T15"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "保存先の表",
+      "tasks": [
+        "T1",
+        "T2"
+      ],
+      "after": []
+    },
+    {
+      "name": "places",
+      "tasks": [
+        "T3"
+      ],
+      "after": [
+        {
+          "unit": "保存先の表",
+          "reason": "places が表の新しい行と列を読む"
+        }
+      ]
+    },
+    {
+      "name": "places のコマンド",
+      "tasks": [
+        "T4"
+      ],
+      "after": [
+        {
+          "unit": "places",
+          "reason": "コマンドが places を呼ぶ"
+        }
+      ]
+    },
+    {
+      "name": "移し替えの部品",
+      "tasks": [
+        "T5"
+      ],
+      "after": []
+    },
+    {
+      "name": "メインディレクトリの統一",
+      "tasks": [
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "places",
+          "reason": "呼び出し元が places を呼ぶ"
+        }
+      ]
+    },
+    {
+      "name": "表の呼び出し元の置き換え",
+      "tasks": [
+        "T7"
+      ],
+      "after": [
+        {
+          "unit": "メインディレクトリの統一",
+          "reason": "同じファイル（crossreview/cli.py）を触る"
+        }
+      ]
+    },
+    {
+      "name": "設定の読み",
+      "tasks": [
+        "T8"
+      ],
+      "after": [
+        {
+          "unit": "表の呼び出し元の置き換え",
+          "reason": "同じファイル（worktree/merged.py）を触り、places の表の列 main_keys を読む"
+        }
+      ]
+    },
+    {
+      "name": "無視の用意",
+      "tasks": [
+        "T9"
+      ],
+      "after": [
+        {
+          "unit": "設定の読み",
+          "reason": "同じファイル（worktree の create・testenv・setup・cli）を触る"
+        }
+      ]
+    },
+    {
+      "name": "状態の移し替え",
+      "tasks": [
+        "T10",
+        "T11",
+        "T12"
+      ],
+      "after": [
+        {
+          "unit": "移し替えの部品",
+          "reason": "places が migrate・relocate を呼ぶ"
+        },
+        {
+          "unit": "設定の読み",
+          "reason": "同じファイル（release/cli.py）を触る"
+        },
+        {
+          "unit": "places のコマンド",
+          "reason": "同じテストのファイル（tests/core/test_places.py）を触る"
+        }
+      ]
+    },
+    {
+      "name": "ロックと作業場所",
+      "tasks": [
+        "T13",
+        "T14"
+      ],
+      "after": [
+        {
+          "unit": "状態の移し替え",
+          "reason": "移し替えが有効になった .ndf/var/ の下を使い、runner.py を触る"
+        }
+      ]
+    },
+    {
+      "name": "起動前の作り直し",
+      "tasks": [
+        "T15"
+      ],
+      "after": [
+        {
+          "unit": "ロックと作業場所",
+          "reason": "workspace.py の作業場所の上に作り直しを足す"
+        }
+      ]
+    },
+    {
+      "name": "手順書と用語集",
+      "tasks": [
+        "T16"
+      ],
+      "after": [
+        {
+          "unit": "起動前の作り直し",
+          "reason": "変えた後の振る舞いを書く"
+        },
+        {
+          "unit": "places のコマンド",
+          "reason": "README が ndf places path を案内する"
+        }
+      ]
+    },
+    {
+      "name": "検査 places",
+      "tasks": [
+        "T17"
+      ],
+      "after": [
+        {
+          "unit": "起動前の作り直し",
+          "reason": "すべての置き換えが済まないと検査が落ちる"
+        },
+        {
+          "unit": "places のコマンド",
+          "reason": "places の呼び出し元がそろった状態を検査する"
+        },
+        {
+          "unit": "無視の用意",
+          "reason": "無視の用意の置き換えが済まないと検査が落ちる"
+        }
+      ]
+    }
+  ]
+}
