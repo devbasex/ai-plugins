@@ -389,13 +389,18 @@ def start_from(conn: sa.Connection, repo: str, inputs: PlanInputs) -> str:
     return pid
 
 
+def missing_plan(name: str) -> model.Refused:
+    """名前の計画が無いときの断り。作るときはファイルを渡すよう案内する（#4550）。"""
+    return model.Refused(f"計画 {name} は無い。作るときはファイルを渡す")
+
+
 def saved_plan(conn: sa.Connection, repo: str, name: str) -> tuple[str, lane.PlanView]:
     """保存済みの計画を名前で読む（書かない）。無ければ `model.Refused`（#4550）。"""
     pid = plan_id(repo, name)
     try:
         view, _ = lane.read_plan(conn, pid)
     except model.Refused:
-        raise model.Refused(f"計画 {name} は無い。作るときはファイルを渡す") from None
+        raise missing_plan(name) from None
     return pid, view
 
 
