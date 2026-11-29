@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Optional
 
@@ -29,7 +29,8 @@ from ndf.core import issue_docs
 from ndf.progress import lane, model, store
 from ndf.progress.lane import machine
 from ndf.progress.lane.types import IDLE_ADJUSTED, IDLE_LISTED, LANE_ROW_ENDED, BaseRef, Lanes, PlanView
-from ndf.progress.plan import TOOL
+from ndf import cli as top
+from ndf.progress.plan import run_decide
 
 # マイルストーンの連番（名前の先頭の 2 桁と空白）
 MILESTONE_ORDER = re.compile(r"^(\d{2}) ")
@@ -38,8 +39,10 @@ REUSE = "parallel-run.idle-reuse"
 # 最後の行の終わりの後に作り直しが済まないまま、知らせ relist_pending を出すまでの秒の方針
 RELIST_AFTER = "parallel-run.relist"
 # 最後の行の終わりの後に作り直しが済まないことの知らせ（計画のリクエストの中身の kind）と、知らせのキーの接頭辞
-RELIST_KIND = "relist_pending"
-RELIST_PREFIX = "relist:"
+RELIST_KIND = run_decide.RELIST_PENDING
+RELIST_PREFIX = run_decide.RELIST_PREFIX
+# 結果 JSON の tool の名前（`ndf lanes`）。`ndf.progress.plan` から読むと、完了の条件で一覧を読む `ndf.progress.plan` と import の輪になる
+TOOL = top.tool_of(f"{__package__}.cli")
 # 調整の種類
 HOWS = ("pin", "exclude", "clear")
 # 書ける計画の状態（閉じた計画には書かない）
@@ -124,9 +127,16 @@ def _pin_order(view: PlanView) -> list[int]:
 
 
 def current(view: PlanView, lanes: Lanes) -> list[IdleItem]:
-    """最後の一覧から、計画の行に入った課題と外した課題を除き、先頭へ出す課題を書いた順で先頭へ出す（I6）。"""
+    """最後の一覧から、計画の行に入った課題と外した課題を除き、先頭へ出す課題を書いた順で先頭へ出す（I6）。
+
+    項目の世代（`item_seq`）は、最後の `idle_listed` の番号と、その課題の最後の `idle_adjusted`（`clear` も含む）の番号の大きいほう。"""
     drop = _in_plan(lanes) | set(_excluded_of(view))
-    items = [i for i in _last_items(view) if i.issue not in drop]
+    touched = view.idle.touched
+    items = [
+        replace(i, item_seq=max(i.item_seq, touched[i.issue])) if i.issue in touched else i
+        for i in _last_items(view)
+        if i.issue not in drop
+    ]
     pins = _pin_order(view)
     first = [i for n in pins for i in items if i.issue == n]
     return first + [i for i in items if i.issue not in pins]
@@ -152,7 +162,7 @@ def _items_out(items: Sequence[IdleItem], view: PlanView) -> list[dict[str, Any]
     return [{"order": k, **i.payload(), "item_seq": i.item_seq, "pinned": i.issue in pins} for k, i in enumerate(items, 1)]
 
 
-def _free(view: PlanView, rows: Lanes, listed: Optional[Mapping[str, Mapping[str, Any]]]) -> tuple[dict[str, Any], list[str]]:
+def free_of(view: PlanView, rows: Lanes, listed: Optional[Mapping[str, Mapping[str, Any]]]) -> tuple[dict[str, Any], list[str]]:
     """マシン全体の空き（上限 − 稼働中の数。0 未満は 0）。`listed` はラッパーの一覧（読めなければ None。自分の計画だけを数える）。"""
     own = machine.lanes_of(view, rows)
     table = listed if listed is not None else {}
@@ -168,7 +178,7 @@ def _free(view: PlanView, rows: Lanes, listed: Optional[Mapping[str, Mapping[str
 def show_of(pid: str, view: PlanView, rows: Lanes, listed: Optional[Mapping[str, Mapping[str, Any]]] = None) -> dict[str, Any]:
     """読んだ計画とレーンから、今の一覧と空きを結果の形で返す（`show` の本体。ラッパーの一覧はトランザクションの外で読んで渡す）。"""
     items = current(view, rows)
-    free, warnings = _free(view, rows, listed)
+    free, warnings = free_of(view, rows, listed)
     body = view.idle.listed
     metrics = dict(plan_id=pid, listed_at=None if body is None else body["listed_at"], **free, excluded=_excluded_of(view))
     head = f"先頭 #{items[0].issue}" if items else "空"

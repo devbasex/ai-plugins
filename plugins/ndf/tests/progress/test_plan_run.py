@@ -11,7 +11,7 @@ import pytest
 
 from ndf.core import loop
 from ndf.progress import lane, plan, store
-from ndf.progress.lane import launch, liveness
+from ndf.progress.lane import launch, liveness, machine
 from ndf.progress.plan import run, run_decide
 from ndf.progress.plan.run_decide import Complete, Done, Launch, Observe, Policy, Report, RunState, Sleep, Withdraw
 from plan_decls import REPO
@@ -22,10 +22,24 @@ POLICY = Policy(poll=30.0, attempts=2)
 
 
 def _snap(
-    state="running", complete=False, wakeable=(), running=(), reported=(), answered=(), stalls=(), halts=(), judged=True, released=()
+    state="running",
+    complete=False,
+    wakeable=(),
+    running=(),
+    reported=(),
+    answered=(),
+    stalls=(),
+    halts=(),
+    judged=True,
+    released=(),
+    idle=(),
+    listed_seq=0,
+    free=None,
+    relist=None,
 ):
     snap = run_decide.snapshot(state, complete, list(wakeable), list(running), list(reported), list(answered))
-    return run_decide.with_released(run_decide.with_halts(run_decide.with_stalls(snap, stalls, judged=judged), halts), released)
+    snap = run_decide.with_released(run_decide.with_halts(run_decide.with_stalls(snap, stalls, judged=judged), halts), released)
+    return run_decide.with_idle(snap, list(idle), listed_seq, free, relist)
 
 
 @pytest.fixture(autouse=True)
@@ -377,8 +391,9 @@ def test_complete_plan_is_written_when_all_rows_are_done_and_the_run_finishes():
     assert act == Complete()
     _, state, finished = _step(state, Done(act, True))
     assert finished and state.outcome == "completed"
+    # 完了を書けなかった（排他の中の読み直しで一覧か作り直しの待ちが残った）ら、次の観測までの間を置く（#4050 の Task 12）
     act, _, finished = _step(state, Done(Complete(), False))
-    assert act == Observe() and not finished
+    assert act == Sleep(30.0) and not finished
 
 
 def test_a_stopped_plan_cancels_running_sprints_then_ends_as_stopped():
@@ -458,6 +473,10 @@ def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement
         "stall_requests": [],
         "halts": [],
         "released": [],
+        "idle": [],
+        "listed_seq": 0,
+        "relist": None,
+        "free": None,
     }
     assert list(snap) == [
         "state",
@@ -473,6 +492,10 @@ def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement
         "stall_requests",
         "halts",
         "released",
+        "idle",
+        "listed_seq",
+        "relist",
+        "free",
     ]
 
 
@@ -526,17 +549,19 @@ def _start(conn, pid, lane_name, key):
     return sid
 
 
-def test_snapshot_reads_both_tables_and_follows_after(opened):
+def test_snapshot_reads_both_tables_and_follows_after(opened, monkeypatch):
     """計画の状態は計画とレーンのステートマシンから読める（受け入れ条件 4）。スプリントの行の b は after を見ずに起動でき、
-    after の起点の a が先に並ぶ（#4050 の決定 2）。生死の材料（found）を渡さない読みは判定しない（judged が偽）。"""
+    after の起点の a が先に並ぶ（#4050 の決定 2）。生死の材料（found）を渡さない読みは判定しない（judged が偽）。
+    空き（free）は自分の計画の稼働中のレーンを上限から引いた数である（#4050 の Task 12）。"""
+    monkeypatch.setattr(machine, "cap", lambda *a, **k: 4)
     pid = _create(opened, _doc(_decl("a", [[1], [2]]), _decl("b", [[3]], touches=("src/b",), after=("a/r1",))))
-    assert _snapshot(opened, pid) == _snap(wakeable=[("a", "r1"), ("b", "r1")], judged=False)
+    assert _snapshot(opened, pid) == _snap(wakeable=[("a", "r1"), ("b", "r1")], judged=False, free=4)
     with store.transaction(opened) as conn:
         sid = _start(conn, pid, "a", "r1")
-    assert _snapshot(opened, pid) == _snap(wakeable=[("b", "r1")], running=[("a", "r1", sid)], judged=False)
+    assert _snapshot(opened, pid) == _snap(wakeable=[("b", "r1")], running=[("a", "r1", sid)], judged=False, free=3)
     with store.transaction(opened) as conn:
         lane.end_row(conn, sid, "completed", "conductor")
-    assert _snapshot(opened, pid) == _snap(wakeable=[("a", "r2"), ("b", "r1")], judged=False)
+    assert _snapshot(opened, pid) == _snap(wakeable=[("a", "r2"), ("b", "r1")], judged=False, free=4)
 
 
 def test_first_input_starts_the_row_with_the_lane_table_as_parent(opened):

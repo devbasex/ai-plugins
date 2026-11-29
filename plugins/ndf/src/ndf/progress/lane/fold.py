@@ -94,13 +94,14 @@ def fold_idle(events: Iterable[model.Event]) -> IdleFold:
     for ev in events:
         d = ev.draft
         if d.kind == IDLE_LISTED:
-            got = replace(got, listed=dict(d.payload), listed_seq=ev.seq)
+            got = replace(got, listed=dict(d.payload), listed_seq=ev.seq, idle_seq=ev.seq)
         elif d.kind == IDLE_ADJUSTED:
             issue, how = int(d.payload["issue"]), d.payload["how"]
             rest = {k: v for k, v in got.adjusted.items() if k != issue}
-            got = replace(got, adjusted=rest if how == "clear" else {**rest, issue: (how, ev.seq)})
+            adjusted = rest if how == "clear" else {**rest, issue: (how, ev.seq)}
+            got = replace(got, adjusted=adjusted, touched={**got.touched, issue: ev.seq}, idle_seq=ev.seq)
         elif d.kind == LANE_ROW_ENDED:
-            got = replace(got, ended_seq=ev.seq)
+            got = replace(got, ended_seq=ev.seq, ended_at=ev.at)
     return got
 
 
