@@ -600,14 +600,17 @@ def _indexed_until_done(plan_id: str) -> Iterator[None]:
         machine.unindex_plan(plan_id)
 
 
-def advance(where: Where, plan: str, pol: Policy) -> dict[str, Any]:
-    """計画の耐久ワークフローを始めるか（途中なら回復して）続け、終わるまで流して結果を返す。"""
+def advance(where: Where, plan: str, pol: Policy, before: Callable[[], None] | None = None) -> dict[str, Any]:
+    """計画の耐久ワークフローを始めるか（途中なら回復して）続け、終わるまで流して結果を返す。
+
+    `before` は実行のキーのロックを取った後、DBOS を起動する前に打つ（`durable.session`）。完了した計画では打たない。
+    """
     plan_id = table.plan_id(where.repo, plan)
     with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
         view, _ = lane.read_plan(conn, plan_id)
     if view.state == run_decide.COMPLETED:
         return RunState(outcome=run_decide.OUTCOME_COMPLETED).as_result()
-    with durable.session(where.root, run_key(plan)), _indexed_until_done(plan_id):
+    with durable.session(where.root, run_key(plan), before=before), _indexed_until_done(plan_id):
         attempt = 1
         while True:
             wid = workflow_id(plan, attempt)
@@ -627,8 +630,8 @@ def record_dir(cwd: Path, plan: str) -> Path:
     return base / facts.value("ndf-files", "parallel", "path").replace("<id>", plan)
 
 
-def detach(plan: str, cwd: Path) -> int:
-    """`ndf lanes run <計画>` を切り離して起動し、pid を返す。結果はステートマシンと耐久の記録に残る。
+def detach(plan: str, cwd: Path, extra: Sequence[str] = ()) -> int:
+    """`ndf lanes run <計画> [<extra>...]` を切り離して起動し、pid を返す。結果はステートマシンと耐久の記録に残る。
 
     切り離した実行の標準出力と標準エラーは、計画の記録の保存先の `RUN_LOG` へ足していく（落ちた理由を後から読める）。
     """
@@ -636,7 +639,7 @@ def detach(plan: str, cwd: Path) -> int:
     where.mkdir(parents=True, exist_ok=True)
     with (where / RUN_LOG).open("ab") as log:
         proc = subprocess.Popen(
-            [str(launch.entry()), "lanes", "run", plan],
+            [str(launch.entry()), "lanes", "run", plan, *extra],
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,

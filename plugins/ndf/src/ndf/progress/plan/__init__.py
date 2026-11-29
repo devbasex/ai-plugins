@@ -140,12 +140,20 @@ def create_plan(conn: sa.Connection, repo: str, doc: dict[str, Any], start: bool
     return pid
 
 
-def start_plan(conn: sa.Connection, pid: str) -> None:
-    """計画を始める（オーガナイザー）。区切りで止めた計画は、同じ名前のまま止めた所から再開する。"""
+def start_plan(conn: sa.Connection, pid: str) -> str:
+    """計画を始める（オーガナイザー）。区切りで止めた計画は、同じ名前のまま止めた所から再開する。前の状態を返す。
+
+    実行中の計画は断らず、何も書かない（再開の指示は呼び手が書く。#4575 の決定 1）。排他（`lock_plan`）を状態を
+    読むより前に取り、`stop --now`（`cancel_pending`）と追記の順をそろえる。読んでから書くと、PostgreSQL で 2 つが
+    計画の同じ次の事象の番号を待ち合い、片方がデッドロックで落ちる。
+    """
+    lane.lock_plan(conn, pid)
     view, _ = lane.read_plan(conn, pid)
-    if view.state not in (lane.PENDING, lane.PAUSED):
+    if view.state not in (lane.PENDING, lane.PAUSED, lane.RUNNING):
         raise model.Refused(f"計画 {view.name} は{model.label(view.state)}で、始められない", current_id=pid)
-    _append(conn, pid, [model.EventDraft("plan_started", "organizer")])
+    if view.state != lane.RUNNING:
+        _append(conn, pid, [model.EventDraft("plan_started", "organizer")])
+    return view.state
 
 
 def _close_request(request: Optional[str], reason: str) -> list[model.EventDraft]:
