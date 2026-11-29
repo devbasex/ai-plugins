@@ -20,7 +20,7 @@ from typing import Any, NoReturn
 
 from ndf import cli
 from ndf.adapters.git import Git
-from ndf.contracts import result, worker_paths
+from ndf.contracts import result, worker_paths, worker_paths_swap
 from ndf.core import branch_strategy, issue_docs, requirements_docs
 from ndf.core.plan import review_units_decide
 from ndf.core.requirements_decide import Doc, RequirementsError
@@ -184,7 +184,8 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
     単位の表がどの条件も指さなければ、ファイル名の番号のハッシュ値を書く。条件の範囲は、要求仕様書を読んで端を条件の数に
     照らしてから展開する。書くときは `replace_unchanged` で、計画が最初に読んだ内容のままのときだけ置き換え、照らした後に
     保存された編集も上書きしない。変わっていれば何も書かずに `precondition` で止まる（並行して保存した編集を古い本文で
-    置き換えないため）。変えるのはハッシュ値の行だけである。
+    置き換えないため）。入れ替えで外した計画を元の名前へ戻せなかったときも `precondition` で止まり、回収先のパスを
+    知らせる。変えるのはハッシュ値の行だけである。
     """
     name = _plan_name(root, plan)
     path = f"{_FOLDER}/{name}"
@@ -225,11 +226,17 @@ def _put_stamped(wd: worker_paths.WorkDir, name: str, raw: bytes, new: str | Non
     """計画 `name` が最初に読んだ `raw` のままなら `new` で置き換える（`new` が None なら確かめるだけ）。変わっていれば `precondition`。"""
     try:
         if new is not None:
-            worker_paths.replace_unchanged(wd, name, raw, new)
+            worker_paths_swap.replace_unchanged(wd, name, raw, new)
         elif worker_paths.read_bytes(wd, name, trusted=True) != raw:
-            raise worker_paths.ContentChanged(name)
-    except worker_paths.ContentChanged:
+            raise worker_paths_swap.ContentChanged(name)
+    except worker_paths_swap.ContentChanged:
         raise _Stop("precondition", f"{plan} が読んだ後に変わったので書かない。打ち直す") from None
+    except worker_paths.RetiredKept as exc:
+        # 入れ替えた後に計画が別のファイルへ置き換わり、入れ替える前の内容を元の名前へ戻せなかった。どちらも上書きしない
+        kept = "・".join(str(path) if path is not None else "回収先を確かめられない場所" for _, path in exc.left)
+        raise _Stop(
+            "precondition", f"{plan} が読んだ後に置き換わったので書かない。置き換わる前の計画は {kept} に残した。見比べてから打ち直す"
+        ) from None
 
 
 def _criterion(doc: Doc, number: int) -> dict[str, Any]:
