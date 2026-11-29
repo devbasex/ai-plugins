@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
+from types import MappingProxyType
 from typing import Any, NamedTuple, Optional
 
 from ndf.core import merge_approval
@@ -371,9 +372,14 @@ def content_differences(now: Mapping[str, Any], seen: Mapping[str, Any]) -> list
     return out
 
 
-def _binding_names() -> dict[str, str]:
+_BINDING_NAMES: Mapping[str, str] = MappingProxyType(
+    dict(repo="リポジトリ", pr="PR の番号", base="マージ先", production="本番へ反映されるか")
+)
+
+
+def _binding_names() -> Mapping[str, str]:
     """承認の対象の項目（事象の `seen` のキー）→ 違いの文に書く名前。"""
-    return dict(repo="リポジトリ", pr="PR の番号", base="マージ先", production="本番へ反映されるか")
+    return _BINDING_NAMES
 
 
 def binding_differences(now: Mapping[str, Any], seen: Mapping[str, Any]) -> list[str]:
