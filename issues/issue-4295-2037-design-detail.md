@@ -15,7 +15,6 @@
 plugins/ndf/
 ├── src/ndf/
 │   ├── ci_cli.py
-│   ├── adapters/        github.py
 │   ├── core/            design_results.py*  durable.py  plan/queue_decide.py  route/__init__.py
 │   ├── contracts/       limits.py
 │   ├── domains/         materials/collect.py
@@ -27,7 +26,7 @@ plugins/ndf/
 │   │   └── stages/      document-review.json  implement.json
 │   ├── schemas/         limits.schema.json  internal/stage-snapshot.schema.json
 │   ├── limits/          parallel-run.touches.json*
-│   └── templates/       impl.json  params.json  parts/steps.json
+│   └── templates/       impl.json  params.json
 ├── skills/              design/ development-workflow/ issue-plan-strategy/ の references
 └── tests/
 ```
@@ -42,9 +41,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/core/route/__init__.py` | 変更 | 実装のプランの `touches` を設計の結果から補う | `core/design_results` | モジュール | 新設: `design_touches`。変更: `launch_values`・`needed`・`render`・`_one_template_errors` |
 | `plugins/ndf/contracts/templates/impl.json` | 変更 | プランに `touches` を差し込む | `params.json` | テンプレート | — |
 | `plugins/ndf/contracts/templates/params.json` | 変更 | 差し込み `touches`・`design_pr` を定義する | — | 設定 | — |
-| `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `merge` の成功の結果に `outputs.pr` を載せる。打ち直しの確かめ `merged` を足す | `adapters/github`、`adapters/git` | モジュール | 新設: `_merged`。変更: `_merge`・`_parser`・`main` |
-| `plugins/ndf/src/ndf/adapters/github.py` | 変更 | head とマージ先で絞った PR を最後のページまで読む | — | `GitHub` | 新設: `landing_pulls` |
-| `plugins/ndf/contracts/templates/parts/steps.json` | 変更 | 共有のステップ `merge` の `run` にマージ先とリモートを渡し、`probe` を `ndf ci merged` にする | — | 共有のステップ | — |
+| `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `merge` の成功の結果に `outputs.pr` を載せる | — | モジュール | 変更: `_merge` |
 | `plugins/ndf/src/ndf/progress/invoke.py` | 変更 | 差し込み `design_pr` の出所の説明を足す | `core/route` | モジュール | 変更なし（モジュールの説明だけ） |
 | `plugins/ndf/contracts/workflow/stages/implement.json` | 変更 | 工程「実装」が文脈の `design_pr` を受ける | — | 定義 | — |
 | `plugins/ndf/contracts/workflow/stages/document-review.json` | 変更 | 出力 `design_pr` を宣言し、`docs-merge` の出力の名前を付け替える | — | 定義 | — |
@@ -78,8 +75,7 @@ plugins/ndf/
 | `plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md` | 変更 | `touches_from_design` と `after` の書き方を書く | — | 手順書 | — |
 | `plugins/ndf/tests/core/test_design_results.py` | 新設 | 設計の読み方を縛る | — | テスト | — |
 | `plugins/ndf/tests/core/plan/test_queue.py` | 変更 | I5 を縛る | — | テスト | — |
-| `plugins/ndf/tests/adapters/test_ci_cli.py` | 変更 | `merge` の成功の結果の `outputs.pr` と、`merged` の答えを縛る | — | テスト | — |
-| `plugins/ndf/tests/adapters/test_github.py` | 変更 | `landing_pulls` の照会の条件とページの送り方を縛る | — | テスト | — |
+| `plugins/ndf/tests/adapters/test_ci_cli.py` | 変更 | `merge` の成功の結果の `outputs.pr` を縛る | — | テスト | — |
 | `plugins/ndf/tests/route/test_templates.py` | 変更 | `touches` の補いと省略、`--set design_pr=` で組めることを縛る | — | テスト | — |
 | `plugins/ndf/tests/progress/test_invoke_template_values.py` | 変更 | 工程の経路の `touches` を縛る | — | テスト | — |
 | `plugins/ndf/tests/domains/materials/test_materials_cli.py` | 変更 | 読み手を移した後も材料が同じことを縛る | — | テスト | — |
@@ -87,7 +83,7 @@ plugins/ndf/
 | `plugins/ndf/tests/progress/test_lane_machine.py` | 変更 | ほかの計画の読み出しを縛る | — | テスト | — |
 | `plugins/ndf/tests/progress/test_plan_run.py` | 変更 | 観測の手を返す回数と完了の待ちを縛る | — | テスト | — |
 | `plugins/ndf/tests/progress/test_plan_touches.py` | 新設 | 観測の 1 周（I3・I4・I6・I7・I9）を縛る | — | テスト | — |
-| `plugins/ndf/tests/progress/test_run.py` | 変更 | 出力の付け替えと、マージの直後に中断した工程の再開を縛る | — | テスト | — |
+| `plugins/ndf/tests/progress/test_run.py` | 変更 | 出力の付け替えを縛る | — | テスト | — |
 | `plugins/ndf/tests/progress/test_definition.py` | 変更 | `outputs_as` の検査を縛る | — | テスト | — |
 
 ## 設計の結果の読み手
@@ -255,12 +251,7 @@ plugins/ndf/
 - `ndf.schema.json` の `$defs/step` に `outputs_as`（文字列から文字列への対応）を足す
 - `stages.StepDef` に `outputs_as: Mapping[str, str] = field(default_factory=dict)` を足す。`stage-snapshot.schema.json` の `$defs/step` にも足す。前に作ったステートマシンのスナップショットはこの項目を持たないので、既定の空で読む
 - マージした PR の番号は、`ndf ci merge`（`ci_cli._merge`）が返す。成功の結果は今も `items` にマージした番号を持つので、同じ番号を `outputs: {"pr": <番号>}` にも載せる。番号を引き直す呼び出しは足さない
-- 従来の `probe` は、マージ済みかどうかを終了コードで返し、PR 番号は返さなかった。この設計で `design_pr` を必須にした後も従来の `probe` を使うと、マージ直後の中断から再開した工程が番号の不足で止まる。そこで、共有のステップ `merge` の `probe` を `["ndf", "ci", "merged", "--branch", "{{branch}}", "--base", "{{base}}", "--remote", "{{remote}}"]` に替える。`run` にも `"--base", "{{base}}", "--remote", "{{remote}}"` を足す。`base` と `remote` は、マージのプランの値（`contracts/templates/merge.json` の `params`）にすでにある。`ndf ci merged`（`ci_cli._merged`）の答えは、設計文書の「設計 PR の番号の記録」の表のとおりである
-- 作業場所の HEAD は `ndf ci merge` と同じく、ステップを打つ作業ディレクトリの `git rev-parse HEAD` で読む。`_merged` が HEAD を読むのは、宣言したマージ先へマージ済みの PR が 1 本以上あるときだけである。初めてマージする回は HEAD を読まないので、子プロセスが 1 つ減る（設計文書の費用の比較）
-- PR の読み出しは、新設の `GitHub.landing_pulls(branch, base)` で行う。GraphQL の `pullRequests(headRefName:, baseRefName:, states: [OPEN, MERGED], first: 100)` を、`open_pulls_of_head` と同じくページを送って読み、フォークの PR（`cross_repository`）を除く。`github.list-pages` ページを超えれば `GitHubError` を投げる。`main` はこれを止まった結果に読み替えるので、成功も「まだ」も返らない
-- `_merge` も `landing_pulls` で読み、状態が開いた PR を選ぶ。GitHub は同じ head とマージ先の開いた PR を 1 本しか許さないので、選ぶ PR は 1 本に決まる。`--base` を省いた呼び出し（人が手で打つ場合）は、`landing_pulls(branch, None)` でマージ先を絞らずに読み、開いた PR が 2 本以上あれば、どれをマージするか決められないので `precondition` で止まる
-- `_merged` は、まずマージ済みで head が HEAD と同じ PR を探し、1 本だけなら開いた PR の有無に依らず済んだと答える。済んだときは `result.result(TOOL, result.OK, ..., items=[{"kind": "pr", "number": n}], outputs={"pr": n})` を返す。まだのときは結果 JSON を出さずに終了コード `failed` で終わる（`core/plan/steps.py` の `_probe` が「まだ」と読む形）。番号を決められないときは `result.stopped(TOOL, "precondition", ...)` を返し、理由の文に、マージ済みの PR ごとの番号と head の先頭 12 文字と、作業場所の HEAD の先頭 12 文字を並べる
-- `_probe` は、済んだ結果の `outputs` を今もそのまま返す（`outcome_of`）。`core/plan/steps.py` は変えない
+- 打ち直しの確かめ（共有のステップ `merge` の `probe`）は変えない。今の `probe` は、ブランチの名前だけで `gh pr view` を打ち、そのブランチの PR がマージ済みかを見る。済んだと見たときは `ndf ci merge` を打たないので、`outputs.pr` は出ない。そのとき工程は `design_pr` が無いので止まる（下の「異常系の処理」）。同じブランチやコミットから前にマージした PR を今回のマージと取り違えうることは、この設計の範囲の外で扱う（ https://github.com/devbasex/ai-plugins/issues/4829 ）
 - 前の版で始めたスプリントは、保存済みの工程の定義に `outputs_as` が無いので `design_pr` を残さない。値を補う経路は作らない。保存済みのスプリントを工程から再開すると、実装プランは `touches` を持たず、直列で進む。単発で実装プランを組む場合は、`ndf route render implement` に `--set design_pr=<番号>` を渡すと、設計から `touches` を補える
 - 工程「Pull Request」も共有のステップ `merge` を使うので、その工程の結果にも `outputs.pr` が載る。値はその工程がマージしたスプリントの PR の番号で、文脈の `pr` と同じ番号である。このステップには `outputs_as` を付けないので、`design_pr` には入らない
 
@@ -268,32 +259,25 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_merge` | `ci_cli.py` | 変更 | 変えない | `landing_pulls` で、`--base` のマージ先へ開いた PR を選ぶ。成功の結果に、`items` と同じ番号を `outputs.pr` として載せる |
-| `_merged` | 同上 | 新設 | `(args: argparse.Namespace) -> Optional[dict]` | 宣言したマージ先へのブランチの PR を `landing_pulls` で読み、元の実行がマージした PR の番号を返すか、まだか、決められないかを答える。まだのときは `None` を返し、`main` が結果 JSON を出さずに終了コード `failed` で終える |
-| `_parser` | 同上 | 変更 | 変えない | サブコマンド `merged`（`--branch`・`--base` 必須、`--remote`・`--repo` 任意）を足す。`merge` に任意の `--base`・`--remote` を足す |
-| `landing_pulls` | `adapters/github.py` | 新設 | `(branch: str, base: Optional[str]) -> list[Pull]` | head が `branch`、マージ先が `base`（`None` なら絞らない）で、開いたかマージ済みの、このリポジトリの PR を、最後のページまで読む。`github.list-pages` ページを超えれば `GitHubError` |
-| `main` | 同上 | 変更 | 変えない | 実行の関数が `None` を返したら、結果 JSON を出さずに終了コード `failed` で終える |
+| `_merge` | `ci_cli.py` | 変更 | 変えない | 成功の結果に、`items` と同じ番号を `outputs.pr` として載せる |
 | `_stage_output` | `progress/run.py` | 変更 | 変えない | ステップごとの出力の名前を、そのステップの `outputs_as` で付け替えてから重ねる |
 | `_step_def` | `progress/definition.py` | 変更 | 変えない | `outputs_as` を `StepDef` へ写す |
 | `_outputs_as_errors` | 同上 | 新設 | `(doc: Mapping[str, Any]) -> list[str]` | 付け替え先が工程の `outputs` に無ければ誤りにする |
 | `check_contracts` | 同上 | 変更 | 変えない | `_outputs_as_errors` の誤りを足す |
 
-- 工程の出力に `design_pr` を宣言するので、`ndf progress check`・`finish` は工程「ドキュメントレビュー」の出力にも `design_pr` を求める。工程を手で終えるのは、下の異常系の表の「番号を決められない」場合だけである
+- 工程の出力に `design_pr` を宣言するので、`ndf progress check`・`finish` は工程「ドキュメントレビュー」の出力にも `design_pr` を求める。手で終えるときは、マージした設計 PR の番号を渡す
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_merged` | 今回マージした PR の番号を決められない | 開いた PR が無く、宣言したマージ先へマージ済みの PR はあるが、head が作業場所の HEAD と同じものが無いか 2 本以上ある（作業場所が消えた後の打ち直しなど） | `_merged` | 止める（`precondition`）。マージは打たない | マージ済みの PR の番号と head、作業場所の HEAD を並べた理由の文。工程は止まる | 人がその根拠から今回の PR を確かめ、その番号を `design_pr` に渡して工程を終える |
-| `_merged`・`_merge` | GitHub を読めない | 照会の失敗、一覧がページの上限（`github.list-pages`）に届いた | `landing_pulls` | 止める（`GitHubError` を `main` が読み替える。成功も「まだ」も返さない） | 止まった理由。工程は止まる | 打ち直せば読み直す。上限に届いたときは、人が古い PR を確かめる |
-| `_stage_output` | `design_pr` が出ない | `docs-merge` の結果が番号を持たない（上の 2 行を除けば起きない） | `validate_stage_output`（今の検査） | 止める（工程を `bad_report` で失敗にする） | 「文脈のキー design_pr が無い」 | 原因を直して打ち直す |
+| `_stage_output` | `design_pr` が出ない | `docs-merge` が番号を返さない（`probe` が済んだと見た打ち直し） | `validate_stage_output`（今の検査） | 止める（工程を `bad_report` で失敗にする） | 「文脈のキー design_pr が無い」 | マージした設計 PR の番号を渡して工程を手で終える |
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `_outputs_as_errors` | `definition._context_key_errors` | 定義を読んだ | 別の検査（キーの対応）なので使えない |
-| `landing_pulls` | `GitHub.pulls_by_head`・`open_pulls_of_head` | `adapters/github.py` の定義を読んだ | `pulls_by_head` は新しい順の 5 件までで、マージ先も状態も絞らないので使えない。`open_pulls_of_head` のページの送り方と上限の扱いを使い、照会の条件にマージ先とマージ済みを足す |
 
 ### 単体テストの観点
 
@@ -301,10 +285,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `_stage_output` | `docs-merge` の `pr` が `design_pr` になる | `docs-pr` の `pr` は残らない | 文脈に `pr` が書かれない |
 | `_outputs_as_errors` | 宣言した付け替え先は通る | `outputs_as` が無いステップ | 宣言に無い付け替え先は誤り |
-| `ci_cli._merge` | 成功の結果の `outputs.pr` が `items` の番号と同じ。同じブランチから別のマージ先への開いた PR があっても、`--base` のマージ先の PR をマージする | — | 止まった結果は `outputs` を持たない |
-| `ci_cli._merged` | 宣言したマージ先へマージ済みで、head が HEAD と同じ PR が 1 本なら、その番号を `outputs.pr` と `items` に載せた成功の結果。同じブランチから別のマージ先への開いた PR があっても同じ。GitHub の照会は 1 回（数えて確かめる）。打つ子プロセスは `git remote get-url` と、マージ済みの候補があるときの `git rev-parse` だけ（起動を数えて確かめる） | マージ済みの候補が無く開いた PR があれば、結果 JSON なしの `failed` で、`git rev-parse` を打たない。PR が 1 本も無ければ同じく `failed`。別のマージ先へマージ済みの PR だけなら `failed`。フォークの同名ブランチのマージ済みの PR は数えない。101 本目にある PR も読む | head が HEAD と違うマージ済みの PR だけなら `precondition` で、理由に番号と head が載る。同じ head のマージ済みの PR が 2 本でも `precondition`。ページの上限に届けば止まり、成功を返さない |
-| `GitHub.landing_pulls` | 照会に `headRefName`・`baseRefName`・`states: [OPEN, MERGED]` が載る | 101 本で 2 ページ目を読む。`base` が `None` なら `baseRefName` を載せない | フォークの PR を除く。上限のページを超えれば `GitHubError` |
-| 工程の再開（`progress/run.py`） | `docs-merge` のマージが成功した直後に中断した工程を再開すると、`probe` の結果の番号が `design_pr` に入って工程が成功する。番号は中断しなかった場合と同じ（設計文書のテスト設計の「マージの直後の打ち直し」） | — | `probe` が `precondition` で止まると、工程も止まり、`bad_report` にはならない |
+| `ci_cli._merge` | 成功の結果の `outputs.pr` が `items` の番号と同じ | — | 止まった結果は `outputs` を持たない |
 
 ## 事象のコントラクトと行の触る場所の畳み込み
 
