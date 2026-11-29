@@ -339,7 +339,7 @@
         },
         "--carry": {
           "type": "boolean",
-          "description": "会話で受けた設計 PR の回答を書いたファイルがあれば、工程の状態へ読み込んで流し直す"
+          "description": "会話で受けた設計 PR の回答のファイルを工程の状態へ読み込む"
         },
         "--cwd": {
           "type": "string",

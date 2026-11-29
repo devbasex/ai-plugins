@@ -48,6 +48,7 @@ from ndf.progress.gate.answering import (
     Answer,
     Observe,
     Post,
+    Taking,
     answer,
     git_docs_only,
     github_observe,
@@ -68,7 +69,7 @@ from ndf.progress.gate.asking import (
     gate_result,
     present_material,
     question,
-    question_text,
+    gate_summary,
 )
 from ndf.progress.gate.records import answers, approved_head
 from ndf.progress.gate.release import request_release, take_reply
@@ -76,21 +77,21 @@ from ndf.progress.plan import external
 
 
 class Carried(Exception):
-    """流し直した設計承認ゲートが、会話で受けた回答の控えを引き継いで回答を記録した（`present` が上げ、`_progress` が続きを流す）。"""
+    """流し直した設計承認ゲートが、会話で受けた回答を引き継いで回答を記録した（`present` が上げ、`_progress` が続きを流す）。"""
 
     def __init__(self, summary: str) -> None:
         super().__init__(summary)
         self.summary = summary
 
 
-# 控えを引き継ぐ口（質問を渡し、回答を記録したら回答の要約、しなければ None）
+# 会話の回答を引き継ぐ口（質問を渡し、回答を記録したら回答の要約、しなければ None）
 Take = Callable[[Question], Optional[str]]
 
 
 def stale_hint(st: store.Store, v: run.View, m: run.Move, out: dict[str, Any], cwd: Path, observe: Observe) -> dict[str, Any]:
-    """`approval_stale` で止まった工程の結果に、会話で回答を受けたときの控えの場所と、今の対象で組んだ質問の文・承認資料を足す。
+    """`approval_stale` で止まった工程の結果に、会話で受けた回答を書くファイルの場所と、今の対象で組んだ質問の文・承認資料を足す。
 
-    会話のセッションは、利用者へこの質問の文と資料を見せ、回答を受けたら `carry_path` へ控えを書く（手順書）。取り込み済みの控えの
+    会話のセッションは、利用者へこの質問の文と資料を見せ、回答を受けたら `carry_path` へ会話の回答を書く（手順書）。読み込み済みの会話の回答の
     ファイルが残っていれば消す（`retry --carry` が消せなかった分）。設計承認ゲートの工程だけが対象で、ほかは結果のままにする。"""
     assert m.stage is not None
     gate = next((s for s in m.stage.steps if s.kind == stages.GATE_KIND and s.gate == DESIGN_GATE), None)
@@ -113,27 +114,21 @@ def stale_hint(st: store.Store, v: run.View, m: run.Move, out: dict[str, Any], c
         path, material_sha, _held = present_material(st.root, v, asked, private=st.private)
     except (model.Refused, OSError) as exc:
         return command.with_warnings(out, after=[f"今の対象で質問と資料を組めなかった: {exc}"])
-    outputs.update({"carry_question": question_text(asked), "carry_material_path": str(path), "carry_material_sha256": material_sha})
+    outputs.update({"carry_question": gate_summary(asked), "carry_material_path": str(path), "carry_material_sha256": material_sha})
     out = {**out, "outputs": {**(out["outputs"] if isinstance(out.get("outputs"), dict) else {}), **outputs}}
     if data is not None:
-        out["summary"] = f"{out['summary']}。会話で受けた回答が控えにあるので、問い直さずに routes の retry を打つ"
+        out["summary"] = f"{out['summary']}。会話で受けた回答のファイルがあるので、質問し直さずに routes の retry を打つ"
     return out
 
 
 def present(
-    st: store.Store,
-    machine_id: str,
-    cwd: Path,
-    out: dict[str, Any],
-    observe: Observe,
-    env: Optional[Mapping[str, str]] = None,
-    take: Optional[Take] = None,
+    st: store.Store, machine_id: str, cwd: Path, out: dict[str, Any], observe: Observe, take: Optional[Take] = None
 ) -> dict[str, Any]:
     """`ndf progress` の結果（next・wait・work）が承認ゲート（`ndf.listen`）の待ちなら、質問・承認資料・回答ごとのルートの結果に
     差し替える。リリース承認ゲートならレーンのリリースのリクエストも出す（`request_release`）。
 
-    `approval_stale` で止まった結果には、会話で受けた回答の控えの場所と、今の対象の質問の文・承認資料を足す（`stale_hint`）。
-    `take` があれば、質問と資料を組んだ後・回答を待つ前に、会話で受けた回答の控えを引き継ぐ（記録したら `Carried` を上げる）。"""
+    `approval_stale` で止まった結果には、会話で受けた回答を書くファイルの場所と、今の対象の質問の文・承認資料を足す（`stale_hint`）。
+    `take` があれば、質問と資料を組んだ後・回答を待つ前に、会話で受けた回答を引き継ぐ（記録したら `Carried` を上げる）。"""
     v = run.read(st, machine_id)
     m = run.decide(v)
     if m.action == run.Action.FAILED and m.stage is not None and out["status"] == result.STOPPED:
@@ -159,7 +154,7 @@ def present(
     metrics = dict(out["metrics"]) if isinstance(out.get("metrics"), dict) else {}
     warned = list(out["warnings"]) if "warnings" in out else []
     try:
-        sent = request_release(st, v, q, env if env is not None else os.environ)
+        sent = request_release(st, v, q, os.environ)
     except (model.Refused, external.ExchangeError, OSError) as exc:
         sent, warned = None, [*warned, f"リリースのリクエストを出せなかった（人が ndf answer で回答する）: {exc}"]
     if sent is not None:
@@ -673,10 +668,10 @@ def _progress(a: argparse.Namespace, cwd: Path, st: store.Store, observe: Option
     viewer = (lambda: hub().viewer()) if observe is None else (lambda: None)
 
     def take(q: Question) -> Optional[str]:
-        return take_carry(st, a.machine_id, q, seen, post, viewer)
+        return take_carry(st, a.machine_id, q, Taking(seen, post, viewer))
 
     notes = [w for w in (took, why) if w]
-    for _ in range(2):  # 控えを引き継いだら、回答を読んで続きを流す（1 回の next でマージまで進む）
+    for _ in range(2):  # 会話の回答を引き継いだら、回答を読んで続きを流す（1 回の next でマージまで進む）
         out = run.COMMANDS[a.action](run.with_env(a, lane_env(run.Env(facts=command.facts_of))), cwd, st)
         try:
             return command.with_warnings(present(st, a.machine_id, cwd, out, seen, take=take), before=notes)
@@ -734,11 +729,14 @@ def main(argv: list[str]) -> int:
 def progress_main(argv: list[str]) -> int:
     """サブコマンド `ndf progress`（サブコマンドの表の `progress` の行が `ndf.progress.gate.progress_cli` を指す）。
 
-    `reread` は承認ゲートの待ちの出し直し（#4446）。工程を流すサブコマンド（next・wait・answer・resync・work・show）は、スプリントの完了と同じトランザクションでレーンの行を
+    `reread` は承認ゲートの待ちの出し直し（#4446）。`retry` は `--carry` があれば会話で受けた回答のファイルを工程の状態へ読み込む
+    （`carry.retry_stage`。#4795）。工程を流すサブコマンド（next・wait・answer・resync・work・show）は、スプリントの完了と同じトランザクションでレーンの行を
     終える `Env`（`lane_env`。決定 17）で流す。ほか（new・disable など）は `command` へ渡す。P1b（`run`）はレーンを読まない
     """
     if argv and argv[0] in run.COMMANDS:
         return command.run_main(run.parser(), lambda a, cwd: command.with_store(cwd, _progress, a), argv)
+    if argv and argv[0] == "retry":
+        return command.run_main(command.parser(), lambda a, cwd: command.with_store(cwd, carry.retry_stage, a), argv)
     if argv and argv[0] == "reread":
         return command.run_main(reread_parser(), lambda a, cwd: command.with_store(cwd, _cmd_reread, a), argv[1:])
     return command.main(argv)

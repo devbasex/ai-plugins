@@ -321,7 +321,7 @@ def test_gate_answering_scenes(request, scene, values):
     scenes.play(request, scene, values)
 
 
-# --- 会話で受けた設計 PR の回答の控え（#4795 の決定 4・Task 13） ---
+# --- 会話で受けた設計 PR の回答（#4795 の決定 4・Task 13） ---
 
 
 def _data(q: gate.Question, **kw) -> dict:
@@ -331,7 +331,7 @@ def _data(q: gate.Question, **kw) -> dict:
         "pr": 7,
         "base": "main",
         "head": HEAD,
-        "question": asking.question_text(q),
+        "question": asking.gate_summary(q),
         "material_sha256": q.target.material,
         "actor": "alice",
         "public_actor": "alice-public",
@@ -358,7 +358,7 @@ def _retry(st, q: gate.Question, data: dict | None, capsys) -> dict:
     if data is not None:
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    code = command.main(["retry", q.machine_id, q.stage, "--reason", "approval_stale", "--carry"])
+    code = gate.progress_main(["retry", q.machine_id, q.stage, "--reason", "approval_stale", "--carry"])
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert code == 0, out
     return out
@@ -379,7 +379,7 @@ def _again(st, repo, env, q1: gate.Question, data: dict | None, capsys, failed: 
 
 def _take(st, q, viewer=Viewer("bob", 42), env_=None):
     posts = Posts()
-    got = answering.take_carry(st, q.machine_id, q, lambda _q, **_: _target(), posts, lambda: viewer, env_ or {})
+    got = answering.take_carry(st, q.machine_id, q, answering.Taking(lambda _q, **_: _target(), posts, lambda: viewer, env_ or {}))
     return got, posts
 
 
@@ -391,7 +391,7 @@ def _retry_carry_takes_the_file_into_the_state_and_removes_it(repo, st, env, cap
     q1 = _with_material(st, _asked(st, repo, env, capsys))
     _stale_failure(st, q1)
     out = _retry(st, q1, _data(q1), capsys)
-    assert not carry.path(st.root, q1.machine_id).exists() and "控えを取り込んだ" in out["summary"]
+    assert not carry.path(st.root, q1.machine_id).exists() and "会話の回答を読み込んだ" in out["summary"]
     held = answering.live_carry(run.read(st, q1.machine_id), q1.stage)
     assert held is not None and held[0]["actor"] == "alice"
 
@@ -428,7 +428,7 @@ def _a_matching_carry_records_the_answer_without_asking_again(repo, st, env, cap
     assert p["answer"] == "approved" and p["by"] == "human"
     assert held["actor"] == "alice" and "申告" in held["actor_note"] and "@bob（ID 42" in held["taker"]
     assert held["route"] == "human" and held["text"] == "承認します（秘密の原文）" and held["sha256"] and held["retry_seq"]
-    assert answering.live_carry(run.read(st, q2.machine_id), q2.stage) is None  # 回答と同じ追記で控えが消える
+    assert answering.live_carry(run.read(st, q2.machine_id), q2.stage) is None  # 回答と同じ追記で会話の回答が消える
     note = posts.rows[0].note
     assert "alice-public" in note and "bob-public" in note and held["sha256"] in note
     plain = note.replace("alice-public", "").replace("bob-public", "")
@@ -465,7 +465,7 @@ def _the_answerer_and_the_taker_are_separate_items(repo, st, env, capsys):
     ],
 )
 def test_a_carry_with_a_bad_value_is_an_error(name, value):
-    base = {k: "x" for k in carry.REQUIRED_STRINGS}
+    base = {k: "x" for k in carry.required_strings()}
     base.update(answer="approved", pr=7, route="human", text="1 行目\n2 行目", received_at="2026-11-29T10:00:00+09:00")
     assert carry.errors(base) == []
     assert any(name in e for e in carry.errors({**base, name: value}))
@@ -474,7 +474,12 @@ def test_a_carry_with_a_bad_value_is_an_error(name, value):
 def _a_later_direct_answer_clears_the_carry(repo, st, env, capsys):
     q1 = _with_material(st, _asked(st, repo, env, capsys))
     q2, _out = _again(st, repo, env, q1, _data(q1), capsys)
-    _give(st, q2, value="request_changes", post=Posts())
+    notes = st.root / "notes.md"  # 変更要求には指摘ファイルが要る
+    notes.write_text("セクション 2 の根拠が足りない\n", encoding="utf-8")
+    seen = gate.Target(head=HEAD, presentation=q2.target.presentation)
+    gate.answer(
+        st, q2.machine_id, gate.Answer(q2.id, "request_changes", "回答した", "human", "k1", notes, seen), lambda _q: _target(), Posts()
+    )
     assert answering.live_carry(run.read(st, q2.machine_id), q2.stage) is None
 
 
@@ -508,7 +513,7 @@ def _a_failed_trail_keeps_the_carry_and_the_next_run_records_it(repo, st, env, c
     q1 = _with_material(st, _asked(st, repo, env, capsys))
     q2, _out = _again(st, repo, env, q1, _data(q1), capsys)
     with pytest.raises(GitHubError):
-        answering.take_carry(st, q2.machine_id, q2, lambda _q, **_: _target(), Posts(fail=True), lambda: None, {})
+        answering.take_carry(st, q2.machine_id, q2, answering.Taking(lambda _q, **_: _target(), Posts(fail=True), lambda: None, {}))
     assert answering.live_carry(run.read(st, q2.machine_id), q2.stage) is not None
     got, _ = _take(st, q2)
     assert got is not None
@@ -540,8 +545,8 @@ def _the_stale_result_carries_the_path_the_question_and_the_material(repo, st, e
     out = run.advance(st, q1.machine_id, repo, env)
     shown = gate.present(st, q1.machine_id, repo, out, lambda _q, **_: _target())
     o = shown["outputs"]
-    assert o["carry_path"] == str(carry.path(st.root, q1.machine_id)) and o["carry_question"] == asking.question_text(q1)
-    # 利用者へ見せた資料の SHA-256 は、流し直したゲートが組む資料の SHA-256 と同じ（控えの照合が通る）
+    assert o["carry_path"] == str(carry.path(st.root, q1.machine_id)) and o["carry_question"] == asking.gate_summary(q1)
+    # 利用者へ見せた資料の SHA-256 は、流し直したゲートが組む資料の SHA-256 と同じ（会話の回答と照らして合う）
     q2, _ = _again(st, repo, env, q1, _data(q1, material_sha256=o["carry_material_sha256"]), capsys, failed=False)
     assert q2.target.material == o["carry_material_sha256"]
     assert shown["routes"]["retry"]["argv"][-1] == "--carry"
@@ -581,5 +586,5 @@ def _present_hands_a_carry_to_take_and_stops_the_gate_when_it_records(repo, st, 
     ],
 )
 def test_gate_carry_scenes(request, scene, values):
-    """会話で受けた設計 PR の回答の控え（#4795 の決定 4）の場面。"""
+    """会話で受けた設計 PR の回答（#4795 の決定 4）の場面。"""
     scenes.play(request, scene, values)

@@ -249,7 +249,7 @@ APPROVAL_STALE = merge_approval.STALE_KIND
 
 
 def carry_path(root: Path, machine_id: str) -> Path:
-    """会話で受けた設計 PR の回答の控えの保存先（`approval_stale` で止まった工程ごと。場所はこの関数が決め、会話のセッションに選ばせない）。"""
+    """会話で受けた設計 PR の回答の保存先（`approval_stale` で止まった工程ごと。場所はこの関数が決め、会話のセッションに選ばせない）。"""
     return carry.path(root, machine_id)
 
 
@@ -257,9 +257,9 @@ def stale_routes(machine_id: str, stage: str) -> tuple[dict[str, Any], dict[str,
     """`approval_stale` で止まった工程の経路。工程を最初から流し直す記録（routes の retry。理由は approval_stale）と、
     記録した工程を流して承認ゲートに今の承認の対象で質問し直させる `ndf progress next`（結果の next）をこの順で返す。
 
-    `retry` はいつも `--carry` を持つ（控えのファイルの有無を、結果を作る時点で決めない。会話のセッションは最初の結果を受けてから
-    控えを書くので、有無で付けると控えを書いた後に打つ `retry` に付かず、控えが取り込まれない）。`--carry` は控えが無ければ取り込まずに
-    流し直す。控えがあるときの案内は結果の summary に書く（`gate.entry.present`）。
+    `retry` はいつも `--carry` を持つ（会話の回答のファイルの有無を、結果を作る時点で決めない。会話のセッションは最初の結果を受けてから
+    ファイルを書くので、有無で付けるとファイルを書いた後に打つ `retry` に付かず、会話の回答が読み込まれない）。`--carry` はファイルが
+    無ければ読み込まずに流し直す。ファイルがあるときの案内は結果の summary に書く（`gate.entry.present`）。
 
     `ndf ci merge` は状態機械の ID と工程を知らないので、止まったプランの結果からは写さず、ここで組む（#4409 の決定 4・5）。
     """

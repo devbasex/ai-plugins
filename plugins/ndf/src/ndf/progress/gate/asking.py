@@ -220,15 +220,15 @@ def describe(q: Question) -> dict[str, Any]:
     }
 
 
-def question_text(q: Question) -> str:
-    """利用者に見せる質問の文（承認ゲートで止まった結果の summary）。会話で受けた回答の控えが、同じ文かを照らす値でもある。"""
+def gate_summary(q: Question) -> str:
+    """利用者に見せる質問の文（承認ゲートで止まった結果の summary）。会話で受けた回答が、同じ文かを照らす値でもある。"""
     where = f"（{q.pr_url}）" if q.pr_url else ""
     return f"{q.label}の承認ゲートが回答を待っている: 工程 {q.stage}{where}"
 
 
 def gate_result(q: Question, metrics: Optional[Mapping[str, Any]] = None, presentation: Optional[Path] = None) -> dict[str, Any]:
     """承認ゲートで止まった結果 JSON（status gate・質問・回答ごとのルート）。"""
-    summary = question_text(q)
+    summary = gate_summary(q)
     out = {**(metrics if metrics is not None else {}), "gate": describe(q)}
     return result.result(
         TOOL, result.GATE, summary, metrics=out, routes=routes(q), presentation_path=str(presentation) if presentation else None
@@ -397,7 +397,7 @@ def material(v: run.View, q: Question, *, private: bool = True) -> str:
     `private` は保存先の閲覧範囲を限れたか（`store.Store.private`）で、偽なら MVV 判定の自由記述の代わりに件数を載せる。"""
     ctx = v.context()
     # 質問の id は資料に載せない（id は結果 JSON の `metrics.gate.id` が持つ）。流し直すたびに id が変わっても、同じ対象・同じ内容の
-    # 資料は同じ SHA-256 になり、会話で受けた回答の控えと照らせる（#4795 の Task 13）。取り違えは提示の識別子が防ぐ
+    # 資料は同じ SHA-256 になり、会話で受けた回答と照らせる（#4795 の Task 13）。取り違えは提示の識別子が防ぐ
     lines = [f"# {q.label}の承認ゲート", "", f"- 工程: {q.stage}（ステップ {q.step}）"]
     if q.pr_url or q.pr:
         lines.append(f"- PR: {q.pr_url or f'#{q.pr}'}")

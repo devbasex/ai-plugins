@@ -21,7 +21,7 @@ def answer_word(word: str) -> str:
     return str(facts.row(result.ANSWERS, word)["id"])
 
 
-# 会話で受けた回答の控えが今の対象と合わず、使わないと決めた記録のステップの状態
+# 会話で受けた回答が今の対象と合わず、使わないと決めた記録のステップの状態
 CARRY_DROPPED = "carry_dropped"
 # 回答の語（変更要求）
 REQUEST_CHANGES = answer_word("request_changes")
@@ -77,12 +77,15 @@ class StepProgress:
             self.retries += 1
             self.done = {} if self.redo else self.done
             if self.stale:
-                # 承認の対象が変わって止まった行は、承認ゲートが今の対象で質問し直せるように、ゲートと読み手役を未了に戻す
-                # （同じ 2 つを戻す前例は `answering._reopen_unbound`。設計 PR を作るステップは流し直さない）
-                for step in self.reopen:
-                    if self.done.pop(step, None) is not None:
-                        self.resets[step] = (self.resets[step] if step in self.resets else 0) + 1
+                self._reopen_gate()
             self.failed = self.redo = self.stale = False
+
+    def _reopen_gate(self) -> None:
+        """承認の対象が変わって止まった行は、承認ゲートが今の対象で質問し直せるように、ゲートと読み手役を未了に戻す
+        （同じ 2 つを戻す前例は `answering._reopen_unbound`。設計 PR を作るステップは流し直さない）。"""
+        for step in self.reopen:
+            if self.done.pop(step, None) is not None:
+                self.resets[step] = (self.resets[step] if step in self.resets else 0) + 1
 
     def _failed(self, _ev: model.Event, p: dict[str, Any]) -> None:
         """行の失敗。止まったステップが無い（工程全体の出力が規約に合わない）なら、次の開始で初めから流し直す。"""
@@ -94,7 +97,7 @@ class StepProgress:
         """ステップの記録。終わったなら結果を残し、未了に戻す記録（`stages.RESET`）なら結果を捨て、ほかは待ちにする。数え始めをここへ移す。"""
         step = p["step"]
         if p["status"] == CARRY_DROPPED:
-            return  # 会話で受けた回答の控えを使わないと決めた記録（進みは変えない）
+            return  # 会話で受けた回答を使わないと決めた記録（進みは変えない）
         if p["status"] == FINISHED:
             self.done[step], self.waiting = p["report"], None
             self.finished_at[step] = ev.seq
