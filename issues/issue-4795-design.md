@@ -197,9 +197,14 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 - 送る本文は `{"ref": "<既定のブランチ>", "inputs": {"step": "merge", "pr": "<番号>", "approval": "<回答の正本のコメントの ID>"}}` である。`inputs` の値はどれも文字列で送る。`approval` は下の打ち直しの判定に使う入力で、テンプレート（`ndf-release.yml`）の `workflow_dispatch` の `inputs` に足す。GitHub は宣言に無い入力を受けると要求を拒むためである
 - `approval` は、実行の名前と同時実行制御に使うだけでなく、マージの判定まで渡す。古い承認で起動した実行が待っている間に別の承認が記録されると、古い実行が別の承認でマージし、どの承認でマージしたかが実行の記録と食い違うためである
   - テンプレート（`ndf-release.yml`）は、`inputs.approval` を、呼び出す共通の workflow（`.github/workflows/ndf-release-reusable.yml`）の入力 `approval` へそのまま渡す。共通の workflow は `workflow_call` の `inputs` に `approval`（文字列・省略可）を足し、`step` が `merge` で値があるときだけ、`ndf release-steps merge --approval <ID>` を打つ
+  - `workflow_dispatch` の入力は、書き込み権限を持つ人なら任意の文字列で起動できる。この workflow は本番へマージする権限を持つので、入力を `run:` の中へ `${{ inputs.approval }}` で直接展開しない。展開すると、細工した文字列でランナー上のシェルコマンドを実行できる。そこで、共通の workflow は次の順に扱う
+    - 値は `env:`（`APPROVAL: ${{ inputs.approval }}`）で渡し、シェルでは `"$APPROVAL"` と引用して使う。`run-name` と `concurrency` の `group` は式の展開だけでシェルを通らないので、そのままでよい
+    - `release-steps merge` を打つ前に、値が 1 文字以上の数字だけ（`^[0-9]+$`）であることを確かめる。満たさなければ、`release-steps merge` を打たずにジョブを失敗で終える
+    - `release-steps merge` も `--approval` を整数として受け、整数でなければ `invalid` で止まる（workflow の外から打つ場合に備える）
   - `release-steps merge` は、`--approval` を受けたら、マージを送る直前の `land.approval_state` の判定で、承認と数えた正本がその ID のコメントであるときだけ進む。数えた正本が別のコメントか、承認と数えなければ、マージせずに承認待ちで止まり、理由に「指定された承認は、この PR の今有効な承認ではない」と書く
   - `--approval` を受けないとき（`merge_on` を書かない設定の手動の起動）は、これまでどおり最新の有効な承認で判定する
 - 試験では、`dispatch-merge` が送る要求の宛先と本文が上の形になることと、`ref` が照会の応答の既定のブランチから取られることを確かめる。また、承認 A で起動した `release-steps merge --approval A` の判定の前に、同じ PR へ承認 B を記録すると、マージせずに承認待ちで止まることを確かめる
+  - workflow の定義を読む試験で、`inputs.approval` が `run:` の本文に式として現れず `env:` から渡されること、`release-steps merge` の前に数字だけかを確かめるステップがあることを確かめる。`release-steps merge --approval 'x; echo'` が `invalid` で止まることも確かめる
 
 **`dispatch-merge` の打ち直し**: 承認の記録の直後にセッションが入れ替わると、会話のセッションは手順 1 の `present` を打ち直し、同じ承認から `dispatch-merge` をもう一度打つ。そのたびに workflow を起動すると、同じ承認からマージの実行が重なる。そこで、`dispatch-merge` は起動の前に、同じ承認で起動した実行があるかを確かめる。
 
