@@ -747,6 +747,7 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
      --method <merge.commit> [--required <ci.required_checks の名前> ... --budget <秒>]
    ```
 
+   - `ndf ci merge` が `ci_pending` と `next` を返したら（キューで待つ上限に当たった）、`next` を待ちのコマンドとして背景で打つ。`approval_stale` なら手順 4 の表へ進む（「キューへ追加した後の照合」）
    - `--repo` には、`present` が提示に使ったベースリポジトリを入れる（「リポジトリと PR 番号の固定」）。`--approved-config` は「承認が要らない判定に変わった場合」の照合に、`--presentation` と `--approval` は「承認を却下へ変えた後に古いマージのコマンドを打つ場合」の照合に使う
 
    - `--method` には設定の `merge.commit`（`merge`・`squash`・`rebase`）を渡す。省くと、`ndf ci merge` は GitHub で許された方式の先頭を選び、宣言と違う方式で本番ブランチの履歴を作りうるためである
