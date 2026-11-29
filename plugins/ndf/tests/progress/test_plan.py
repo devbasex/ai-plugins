@@ -19,6 +19,7 @@ from ndf.progress import command, definition, lane, model, plan, store
 from ndf.progress.lane import fold
 from ndf.progress.lane import launch, liveness
 from ndf.progress.plan import cli as plan_cli
+from ndf.progress.plan import idle
 from ndf.progress.plan import run as plan_run
 from plan_decls import REPO, doc
 from plan_decls import decl as _decl
@@ -242,6 +243,84 @@ def test_plan_completes_only_when_every_row_ended_and_no_request_is_open(opened)
         assert plan.complete_plan(conn, pid) is True
     view, _ = _view(opened, pid)
     assert view.state == "completed"
+
+
+def _list_idle(st, pid, issues, ended_seq=0):
+    """一覧（`idle_listed`）を書く。中身は `idle.relist` が書く形で、GitHub を読まない。"""
+    items = [{"issue": n, "title": f"課題 {n}", "milestone": "01 a", "milestone_order": 1} for n in issues]
+    at = "2026-11-29T00:00:00+00:00"
+    body = {"items": items, "ended_seq": ended_seq, "milestones": [1], "fetch_seq": 0, "fetched_at": at, "listed_at": at}
+    with store.transaction(st) as conn:
+        return idle._append(conn, pid, [model.EventDraft("idle_listed", "organizer", payload=body)])[-1]
+
+
+def _ended_seq(st, pid):
+    return _view(st, pid)[0].idle.ended_seq
+
+
+def test_plan_does_not_complete_while_the_list_has_an_issue_or_waits_for_its_relist(opened):
+    """一覧に飛ばさない課題が残る間と、最後の行の後の作り直しが済まない間は完了にしない（#4050 の Task 12・I7）。"""
+    with store.transaction(opened) as conn:
+        pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]])), True)
+    seq = _list_idle(opened, pid, [5])
+    _run_sprint(opened, pid, "a", "r1", "s1")
+    with store.transaction(opened) as conn:
+        # 一覧に 5 が残り、作り直しも済んでいない
+        assert plan.complete_plan(conn, pid) is False
+    # 断られた 5 を飛ばしても、作り直しが済むまで閉じない
+    with store.transaction(opened) as conn:
+        assert plan.complete_plan(conn, pid, [(5, seq)]) is False
+    listed = _list_idle(opened, pid, [5], ended_seq=_ended_seq(opened, pid))
+    with store.transaction(opened) as conn:
+        # 作り直しの後の 5 は世代が進んだので、前の失敗では飛ばさない
+        assert plan.complete_plan(conn, pid, [(5, seq)]) is False
+        assert plan.complete_plan(conn, pid, [(5, listed)]) is True
+    assert _view(opened, pid)[0].state == "completed"
+
+
+def test_plan_without_a_list_completes_as_before_and_an_empty_relist_closes_it(opened):
+    with store.transaction(opened) as conn:
+        pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]])), True)
+    _run_sprint(opened, pid, "a", "r1", "s1")
+    _list_idle(opened, pid, [], ended_seq=0)
+    with store.transaction(opened) as conn:
+        assert plan.complete_plan(conn, pid) is False
+    _list_idle(opened, pid, [], ended_seq=_ended_seq(opened, pid))
+    with store.transaction(opened) as conn:
+        assert plan.complete_plan(conn, pid) is True
+
+
+def test_a_pin_after_the_refusal_keeps_the_plan_open(opened):
+    """断られた X に後から pin を書くと、X の世代が進んだので完了の確かめで外れる（課題の番号だけで飛ばすと閉じて落ちる）。"""
+    with store.transaction(opened) as conn:
+        pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]])), True)
+    _run_sprint(opened, pid, "a", "r1", "s1")
+    seq = _list_idle(opened, pid, [5], ended_seq=_ended_seq(opened, pid))
+    with store.transaction(opened) as conn:
+        idle.adjust(conn, pid, 5, "pin", "急ぐ", "organizer")
+        assert plan.complete_plan(conn, pid, [(5, seq)]) is False
+
+
+def test_a_relist_notice_closed_without_relisting_lets_the_plan_complete(opened):
+    with store.transaction(opened) as conn:
+        pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]])), True)
+    _list_idle(opened, pid, [])
+    _run_sprint(opened, pid, "a", "r1", "s1")
+    ended = _ended_seq(opened, pid)
+    with store.transaction(opened) as conn:
+        body = {"lane": "", "kind": "relist_pending", "relist": f"relist:{ended}", "detail": "x"}
+        key = plan.open_request(conn, pid, body, "作り直しが済んでいない", "workflow")
+        assert plan.complete_plan(conn, pid) is False
+        plan.close_request(conn, pid, key, "作り直さない")
+        assert plan.complete_plan(conn, pid) is True
+
+
+def test_a_lane_added_by_the_workflow_records_its_writer_and_issue(opened):
+    with store.transaction(opened) as conn:
+        pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]])), True)
+        plan.add_lane(conn, pid, _decl("i5", [[5]], touches=()), actor="workflow", idle=5)
+        last = store.read_events(conn, pid)[-1].draft
+    assert last.kind == "lane_added" and last.actor == "workflow" and last.payload["idle"] == 5
 
 
 def test_a_batched_release_closes_every_request_and_keeps_its_answer(opened):

@@ -33,6 +33,9 @@
 - リクエストは同じトランザクションで計画の状態を読み直してから書く。起動の最中に計画が止められたら書かない
 - レーンは計画のリポジトリ（打った場所）で起動する。別のリポジトリを定義したレーン（`repo`。同じリポジトリかの
   判定は `PlanView.lane_repo`）の保存先を解決する経路はまだ無いので、打った場所で流さずに起動できない失敗にする
+- 計画の行で始められるものが無く、マシンに空きがあれば、空いた時間にやることの一覧の先頭の課題を新しいレーンとして足す
+  （`assign_idle`。#4050 の受け入れ条件 12）。足したレーンは次の読み直しで行を始める起動（上限の判定を通す）になる
+- 起動の最初に `NDF_LANES_RUN` を置き、耐久ワークフローが起動する子のプロセスへ書き手のマーカーを受け継がせる（決定 23）
 """
 
 from __future__ import annotations
@@ -45,6 +48,7 @@ import subprocess
 from collections.abc import Iterator, Mapping, Sequence
 import dataclasses
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -53,8 +57,9 @@ from ndf.core import durable, loop
 from ndf.progress import lane, model, settings_roots, store
 from ndf.progress import plan as table
 from ndf.progress.lane import launch, liveness, machine
-from ndf.progress.plan import run_decide
-from ndf.progress.plan.run_decide import Complete, Done, Launch, Observe, Policy, Report, RunState, Sleep, Withdraw
+from ndf import identity
+from ndf.progress.plan import idle, run_decide
+from ndf.progress.plan.run_decide import Assign, Complete, Done, Launch, Observe, Policy, Report, RunState, Sleep, Withdraw
 
 # 実行のキーの接頭辞（計画の名前を後ろに付ける）と、耐久ワークフローの ID の接尾辞
 RUN_PREFIX = "lanes-"
@@ -65,11 +70,13 @@ POLL_ENV = "NDF_PARALLEL_POLL"
 # 起動できなかったレーン・止まったレーンの知らせ（計画のステートマシンのリクエストの中身の kind）と、リクエストを書く主体
 LAUNCH_FAILED, LANE_STALLED, HALT_FAILED = run_decide.LAUNCH_FAILED, run_decide.LANE_STALLED, run_decide.HALT_FAILED
 # リクエストの中身で、知らせのキーを持つ項目（知らせの kind → 項目）と、リクエストの理由
-NOTICE_FIELDS = {LAUNCH_FAILED: "launch", LANE_STALLED: "stall", HALT_FAILED: "halt"}
+RELIST_PENDING = run_decide.RELIST_PENDING
+NOTICE_FIELDS = {LAUNCH_FAILED: "launch", LANE_STALLED: "stall", HALT_FAILED: "halt", RELIST_PENDING: "relist"}
 NOTICE_REASONS = {
     LAUNCH_FAILED: "レーン {} を起動できない",
     LANE_STALLED: "レーン {} が止まった",
     HALT_FAILED: "終わったレーン {} のラッパーを止められない",
+    RELIST_PENDING: "最後の行の後の一覧の作り直しが済んでいない",
 }
 REPORT_ACTOR = model.WORKFLOW_ACTOR
 # 切り離した `ndf lanes run` の出力を足していく、計画の記録の保存先の中のファイル
@@ -238,25 +245,47 @@ def _released(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], name: st
     return any(not lane.phase_wait(view, rows, name, row, p, row.held_paths) for p in row.held_phase)
 
 
+def _free(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], found: liveness.Probes | None) -> int | None:
+    """マシン全体の空き（`ndf lanes idle show` と同じ数え方。0 未満は 0。上限を読めなければ None）。"""
+    got, _ = idle.free_of(view, rows, found.wrappers() if found is not None else None)
+    return got["free"]
+
+
+def _relist(view: lane.PlanView, now: datetime) -> dict[str, Any] | None:
+    """作り直しの待ち: 最後の行の終わりの後の作り直しが済んでいないか・その番号・猶予の秒を越えたか・知らせの本文（#4050 の Task 12）。"""
+    if view.idle.listed is None:
+        return None
+    pending = idle.relist_pending(view)
+    ended_at = view.idle.ended_at
+    overdue = pending and ended_at is not None and (now - ended_at).total_seconds() >= idle.relist_after()
+    detail = f"最後の行の後（事象 {view.idle.ended_seq}）の一覧の作り直しが済んでいない。`ndf lanes idle refresh {view.name}` を打つ"
+    return {"pending": pending, "ended": view.idle.ended_seq, "overdue": overdue, "detail": detail}
+
+
 def snapshot_of(
     view: lane.PlanView,
     rows: dict[str, list[lane.LaneRow]],
     found: liveness.Probes | None = None,
     moved: dict[str, str] | None = None,
     spent: Sequence[str] = (),
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """読んだ計画とレーンのステートマシンから写しを作る。`moved` はレーンの最後に動いた時刻（`last_moved`）、`spent` は
-    `/goal` の再起動を使い切ったスプリントの ID（`Observe.spent`）。"""
+    `/goal` の再起動を使い切ったスプリントの ID（`Observe.spent`）、`now` は作り直しの待ちの猶予を測る時刻（既定は今）。"""
     live = [(name, r) for name in view.lanes for r in rows[name] if r.active]
     running = [(name, r.key, r.sprint_id) for name, r in live]
     answered = [(name, r.key, r.sprint_id, r.answered_seq) for name, r in live if r.awaiting_next]
     released = [(name, r.key, r.sprint_id, r.held_seq) for name, r in live if _released(view, rows, name, r)]
     reported = [r.body[NOTICE_FIELDS[r.body["kind"]]] for r in view.open_requests() if r.body.get("kind") in NOTICE_FIELDS]
     stall_requests = [(r.key, r.lane, r.body["stall"]) for r in view.open_requests() if r.body.get("kind") == LANE_STALLED]
-    wakeable = lane.wakeable_lanes(view, rows)
+    free = _free(view, rows, found)
+    wakeable = lane.wakeable_lanes(view, rows, free)
     got = _judge(rows, view.state, found, moved if moved is not None else {}, spent)
     snap = run_decide.snapshot(view.state, lane.plan_complete(view, rows), wakeable, running, reported, answered)
     snap = run_decide.with_released(snap, released)
+    items = [(i.issue, i.item_seq) for i in idle.current(view, rows)]
+    assigned = [n for n in view.lanes if view.lanes[n].idle is not None and any(r.state == lane.PENDING for r in rows[n])]
+    snap = run_decide.with_idle(snap, items, view.idle.idle_seq, free, _relist(view, now or datetime.now(UTC)), assigned)
     snap = run_decide.with_stalls(snap, got.stalls, got.unknown, got.judged, got.relaunch)
     snap = run_decide.with_stall_requests(snap, stall_requests)
     return run_decide.with_halts(snap, _halts(view, rows, found))
@@ -366,10 +395,53 @@ def withdraw(spec: dict[str, Any], request: str, lane_name: str) -> bool | None:
 
 
 @durable.step
-def complete(spec: dict[str, Any]) -> bool:
-    """計画を完了にする耐久ステップ（書けたら真）。"""
+def complete(spec: dict[str, Any], skipped: Sequence[Sequence[int]] = ()) -> bool:
+    """計画を完了にする耐久ステップ（書けたら真）。`skipped` は割り当てを断られた（課題, 失敗の世代）（`Complete.skipped`）。"""
     with _conn(spec) as conn:
-        return table.complete_plan(conn, spec["plan_id"])
+        return table.complete_plan(conn, spec["plan_id"], [(int(i), int(s)) for i, s in skipped])
+
+
+def _idle_lane_name(view: lane.PlanView, issue: int) -> str:
+    """割り当てで足すレーンの名前（`i<番号>`、重なれば `i<番号>-2`…）。"""
+    name, n = f"i{issue}", 1
+    while name in view.lanes:
+        n += 1
+        name = f"i{issue}-{n}"
+    return name
+
+
+def write_assign(conn: Any, plan_id: str, act: Assign) -> dict[str, Any]:
+    """一覧の課題を新しいレーンとして足す（`assign_idle` の本体。1 つのトランザクション）。
+
+    排他の中で計画と一覧を読み直し、計画が動いていない・飛ばす課題を除いた一覧の先頭が `act.issue` でない・一覧の世代が
+    写しより新しいときは書かずに `stale` を返す（観測の後の `idle set`・`plan pause` を拾う）。レーンは課題のスプリントの行
+    1 つ・`touches` は空・`after` は同じリポジトリの終わっていないレーンのすべてで、書き手は耐久ワークフローである。"""
+    lane.lock_plan(conn, plan_id)
+    view, rows = lane.read_view(conn, plan_id)
+    if view.state != run_decide.RUNNING or view.idle.idle_seq > act.listed_seq:
+        return {"ok": False, "stale": True}
+    items = idle.current(view, rows)
+    skip = run_decide.still_skipped([(i.issue, i.item_seq) for i in items], act.skipped)
+    left = [i.issue for i in items if i.issue not in skip]
+    if not left or left[0] != act.issue:
+        return {"ok": False, "stale": True}
+    after = [n for n in view.lanes if view.lane_repo(n) == view.repo and any(r.state not in lane.DONE_STATES for r in rows[n])]
+    name = _idle_lane_name(view, act.issue)
+    decl = {"name": name, "touches": [], "after": after, "rows": [{"kind": "sprint", "issues": [act.issue]}]}
+    # 計画の決まりで断られたら `model.Refused` が上がり、呼び手がトランザクションごと戻す
+    table.add_lane(conn, plan_id, decl, actor=model.WORKFLOW_ACTOR, idle=act.issue)
+    return {"ok": True, "lane": name}
+
+
+@durable.step
+def assign_idle(spec: dict[str, Any], issue: int, listed_seq: int, item_seq: int, skipped: Sequence[Sequence[int]]) -> dict[str, Any]:
+    """一覧の課題を新しいレーンとして足す耐久ステップ（`write_assign`）。`skipped` は引数で運ぶので、再開しても同じ値を読む。"""
+    act = Assign(issue, listed_seq, item_seq, tuple((int(i), int(s)) for i, s in skipped))
+    try:
+        with _conn(spec) as conn:
+            return write_assign(conn, spec["plan_id"], act)
+    except model.Refused as exc:
+        return {"ok": False, "detail": str(exc)}
 
 
 def _perform(spec: dict[str, Any], act: run_decide.Act) -> Done:
@@ -379,7 +451,9 @@ def _perform(spec: dict[str, Any], act: run_decide.Act) -> Done:
         how = {k: v for k, v in dataclasses.asdict(act).items() if k not in ("lane", "row")}
         return Done(act, launch_lane(spec, act.lane, act.row, how))
     if isinstance(act, Complete):
-        return Done(act, complete(spec))
+        return Done(act, complete(spec, [list(s) for s in act.skipped]))
+    if isinstance(act, Assign):
+        return Done(act, assign_idle(spec, act.issue, act.listed_seq, act.item_seq, [list(s) for s in act.skipped]))
     if isinstance(act, Report):
         notice = {**dataclasses.asdict(act), "facts": [list(f) for f in act.facts]}
         return Done(act, report(spec, notice))
@@ -427,7 +501,10 @@ def _indexed_until_done(plan_id: str) -> Iterator[None]:
 
 
 def advance(where: Where, plan: str, pol: Policy) -> dict[str, Any]:
-    """計画の耐久ワークフローを始めるか（途中なら回復して）続け、終わるまで流して結果を返す。"""
+    """計画の耐久ワークフローを始めるか（途中なら回復して）続け、終わるまで流して結果を返す。
+
+    最初に `NDF_LANES_RUN` を置く。切り離しても直接打っても、耐久ワークフローが起動する子のプロセスが書き手のマーカーを受け継ぐ（決定 23）。"""
+    os.environ[identity.env_name("lanes-run")] = plan
     plan_id = table.plan_id(where.repo, plan)
     with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
         view, _ = lane.read_plan(conn, plan_id)

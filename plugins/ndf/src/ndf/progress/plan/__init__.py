@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -29,6 +30,8 @@ from ndf.contracts.worker_kinds import PRODUCT_VERSION, store_kind_of
 from ndf.core import branch_strategy, production_delivery
 from ndf.progress import lane, model, store
 from ndf.progress.lane import launch, liveness, machine
+from ndf.progress.plan import idle as idle_list
+from ndf.progress.plan.run_decide import still_skipped
 
 # 結果 JSON の tool の名前（サブコマンドのモジュール `cli` の名前から引く）。`ndf.cli` を `cli` の名で束ねると、
 # 副モジュール `ndf.progress.plan.cli` を読む前の `from ndf.progress.plan import cli` が `ndf.cli` を返す
@@ -160,8 +163,16 @@ def _check_request(view: lane.PlanView, request: Optional[str]) -> None:
         raise model.Refused(f"計画 {view.name} に開いているリクエスト {request} は無い")
 
 
-def add_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], request: Optional[str] = None) -> str:
-    """動いている計画へレーンを足す（オーガナイザー）。応えたリクエストがあれば同じトランザクションで閉じる。"""
+def add_lane(
+    conn: sa.Connection,
+    pid: str,
+    decl: dict[str, Any],
+    request: Optional[str] = None,
+    actor: str = "organizer",
+    idle: Optional[int] = None,
+) -> str:
+    """動いている計画へレーンを足す（オーガナイザー。一覧からの割り当てでは耐久ワークフロー）。応えたリクエストがあれば同じ
+    トランザクションで閉じる。`idle` は一覧から割り当てた課題で、`lane_added` に載せる（#4050 の Task 12）。"""
     lane.lock_plan(conn, pid)
     view, _ = lane.read_plan(conn, pid)
     meta = store.read_machine(conn, pid)
@@ -170,7 +181,8 @@ def add_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], request: Optio
     _check_request(view, request)
     before = _errors_now(conn, pid)
     tid = model.machine_id("lane", meta["repo"], lane.lane_table_name(view.name, decl["name"]))
-    drafts = [model.EventDraft("lane_added", "organizer", decl["name"], payload=lane_payload(decl, tid))]
+    payload = lane_payload(decl, tid) if idle is None else {**lane_payload(decl, tid), "idle": int(idle)}
+    drafts = [model.EventDraft("lane_added", actor, decl["name"], payload=payload)]
     _append(conn, pid, drafts + _close_request(request, f"レーン {decl['name']} を足した"))
     lane.create_lane(conn, (meta["repo"], view.name, decl["name"]), pid, lane_inputs(decl))
     _refuse_if(_new_errors(conn, pid, before))
@@ -370,10 +382,18 @@ def closed_requests(view: lane.PlanView) -> list[dict[str, Any]]:
     ]
 
 
-def complete_plan(conn: sa.Connection, pid: str) -> bool:
-    """計画を完了にする（耐久ワークフロー）。全レーンの行が終わり、回答していないリクエストが無いときだけ書く（I16）。"""
+def complete_plan(conn: sa.Connection, pid: str, skipped: Sequence[tuple[int, int]] = ()) -> bool:
+    """計画を完了にする（耐久ワークフロー）。全レーンの行が終わり、回答していないリクエストが無いときだけ書く（I16）。
+
+    一覧を使う計画では、加えて (1) 一覧に `skipped`（割り当てを断られた（課題, 失敗の世代））が飛ばさない課題が無く
+    (2) 最後の行の終わりの後の作り直しが済んでいるときだけ書く（#4050 の Task 12）。排他の中で読み直して確かめる。"""
+    lane.lock_plan(conn, pid)
     view, rows = lane.read_view(conn, pid)
     if view.state != lane.RUNNING or not lane.plan_complete(view, rows):
+        return False
+    items = [(i.issue, i.item_seq) for i in idle_list.current(view, rows)]
+    skip = still_skipped(items, skipped)
+    if any(issue not in skip for issue, _ in items) or idle_list.relist_pending(view):
         return False
     _append(conn, pid, [model.EventDraft("plan_completed", "durable")])
     return True

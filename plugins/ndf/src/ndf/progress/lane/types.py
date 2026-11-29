@@ -32,12 +32,17 @@ class IdleFold:
 
     `listed` は最後の `idle_listed` の中身（無ければ None）と `listed_seq` はその番号、`adjusted` は課題 → 最後の調整
     （`pin`・`exclude` と書いた番号。`clear` で消える）、`ended_seq` は最後の `lane_row_ended` の番号（無ければ 0）。
+    `touched` は課題 → 最後の `idle_adjusted` の番号（`clear` も含む。項目の世代に使う）、`idle_seq` は最後の `idle_listed`・
+    `idle_adjusted` の番号、`ended_at` は最後の `lane_row_ended` の時刻（#4050 の Task 12）。
     """
 
     listed: Optional[dict[str, Any]] = None
     listed_seq: int = 0
     adjusted: dict[int, tuple[str, int]] = field(default_factory=dict)
     ended_seq: int = 0
+    touched: dict[int, int] = field(default_factory=dict)
+    idle_seq: int = 0
+    ended_at: Optional[datetime] = None
 
 
 @dataclass(frozen=True)
@@ -50,6 +55,8 @@ class LaneSpec:
     touches: tuple[str, ...]
     after: tuple[str, ...] = ()
     repo: Optional[str] = None
+    # 一覧から割り当てたレーンの課題（`lane_added` の `idle`。人が足したレーンは None。#4050 の Task 12）
+    idle: Optional[int] = None
 
 
 @dataclass(frozen=True)
