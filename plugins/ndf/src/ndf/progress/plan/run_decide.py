@@ -379,6 +379,14 @@ def still_skipped(items: Sequence[Sequence[int]], failed: Sequence[Sequence[int]
     return {int(issue) for issue, seq in items if int(issue) in worst and worst[int(issue)] >= int(seq)}
 
 
+def not_skipped(items: Sequence[Sequence[int]], failed: Sequence[Sequence[int]]) -> list[tuple[int, int]]:
+    """一覧の項目の（課題, 項目の世代）のうち、`still_skipped` で飛ばす課題を除いた残り（一覧の順）。
+
+    DB を読まない純粋な関数で、判断・割り当ての耐久ステップ・計画の完了が同じこの関数を読む。"""
+    skip = still_skipped(items, failed)
+    return [(int(i), int(s)) for i, s in items if int(i) not in skip]
+
+
 def _assignable(snap: Snapshot, acts: list[Launch], failed: Sequence[tuple[int, int]]) -> Optional[Assign]:
     """手が 1 つも無く、計画が動いていて、マシンの空きが 1 以上なら、一覧のうち飛ばさない最初の課題を足す手（#4050 の受け入れ条件 12）。
 
@@ -387,11 +395,11 @@ def _assignable(snap: Snapshot, acts: list[Launch], failed: Sequence[tuple[int, 
     未着手のレーンとして積み上がる。"""
     if acts or snap.state != RUNNING or snap.free is None or snap.free < 1 or snap.assigned:
         return None
-    skip = still_skipped(snap.idle, failed)
-    left = [(int(i), int(s)) for i, s in snap.idle if int(i) not in skip]
+    left = not_skipped(snap.idle, failed)
     if not left:
         return None
     issue, item_seq = left[0]
+    skip = still_skipped(snap.idle, failed)
     skipped = tuple((int(i), int(s)) for i, s in failed if int(i) in skip)
     return Assign(issue, snap.listed_seq, item_seq, skipped)
 
@@ -493,8 +501,7 @@ def _after_all_ended(state: RunState, snap: Snapshot, policy: Policy) -> loop.Ne
     notice = _relist_notice(state, snap)
     if notice is not None:
         return loop.Next.step(notice, replace(state, noticed=(*state.noticed, notice.key)))
-    skip = still_skipped(snap.idle, state.assign_failed)
-    if any(int(i) not in skip for i, _ in snap.idle):
+    if not_skipped(snap.idle, state.assign_failed):
         assign = _assignable(snap, [], state.assign_failed)
         return loop.Next.step(assign if assign is not None else Sleep(policy.poll), state)
     if snap.relist is not None and snap.relist.get("pending"):

@@ -421,8 +421,7 @@ def write_assign(conn: Any, plan_id: str, act: Assign) -> dict[str, Any]:
     if view.state != run_decide.RUNNING or view.idle.idle_seq > act.listed_seq:
         return {"ok": False, "stale": True}
     items = idle.current(view, rows)
-    skip = run_decide.still_skipped([(i.issue, i.item_seq) for i in items], act.skipped)
-    left = [i.issue for i in items if i.issue not in skip]
+    left = [issue for issue, _ in run_decide.not_skipped([(i.issue, i.item_seq) for i in items], act.skipped)]
     if not left or left[0] != act.issue:
         return {"ok": False, "stale": True}
     after = [n for n in view.lanes if view.lane_repo(n) == view.repo and any(r.state not in lane.DONE_STATES for r in rows[n])]

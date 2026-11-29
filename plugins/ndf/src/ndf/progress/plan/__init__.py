@@ -31,7 +31,7 @@ from ndf.core import branch_strategy, production_delivery
 from ndf.progress import lane, model, store
 from ndf.progress.lane import launch, liveness, machine
 from ndf.progress.plan import idle as idle_list
-from ndf.progress.plan.run_decide import still_skipped
+from ndf.progress.plan.run_decide import not_skipped
 from ndf.progress.plan.files import (
     LANE_SCHEMA as LANE_SCHEMA,
     PARALLEL_PLAN as PARALLEL_PLAN,
@@ -759,8 +759,7 @@ def complete_plan(conn: sa.Connection, pid: str, skipped: Sequence[tuple[int, in
     if view.state != lane.RUNNING or not lane.plan_complete(view, rows):
         return False
     items = [(i.issue, i.item_seq) for i in idle_list.current(view, rows)]
-    skip = still_skipped(items, skipped)
-    if any(issue not in skip for issue, _ in items) or idle_list.relist_pending(view):
+    if not_skipped(items, skipped) or idle_list.relist_pending(view):
         return False
     _append(conn, pid, [model.EventDraft("plan_completed", "durable")])
     return True
