@@ -617,6 +617,39 @@ def test_staged_write_keeps_a_retired_name_whose_place_was_taken(workdir):
     assert (d / "f").read_text(encoding="utf-8") == "前"
 
 
+def _leftovers(d: Path) -> list[str]:
+    return sorted(p.name for p in d.iterdir())
+
+
+def test_replace_unchanged_replaces_only_what_was_read(workdir):
+    d, _ = workdir
+    (d / "f").write_text("前", encoding="utf-8")
+    with worker_paths.open_workdir(d) as wd:
+        worker_paths.replace_unchanged(wd, "f", "前".encode(), "後")
+        with pytest.raises(worker_paths.ContentChanged):
+            worker_paths.replace_unchanged(wd, "f", "前".encode(), "さらに後")
+    assert (d / "f").read_text(encoding="utf-8") == "後"
+    assert _leftovers(d) == ["f"]
+
+
+def test_replace_unchanged_keeps_a_save_made_after_the_check(workdir, monkeypatch):
+    # 照らした後に同じ名前へ保存された内容は、古い読みからの本文で上書きしない（PR 4831 r2-1）
+    d, _ = workdir
+    (d / "f").write_text("前", encoding="utf-8")
+    real = worker_paths._read_slot
+
+    def read_then_save(tmp_fd, slot):
+        got = real(tmp_fd, slot)
+        (d / "f").write_text("保存した", encoding="utf-8")
+        return got
+
+    monkeypatch.setattr(worker_paths, "_read_slot", read_then_save)
+    with worker_paths.open_workdir(d) as wd, pytest.raises(worker_paths.ContentChanged):
+        worker_paths.replace_unchanged(wd, "f", "前".encode(), "後")
+    assert (d / "f").read_text(encoding="utf-8") == "保存した"
+    assert _leftovers(d) == ["f"]
+
+
 def _retire_then_take_the_place(d: Path, *, rename_tmp: bool):
     """`done` を退けた後に同じ名前へ新しいファイルを書き、本体を失敗させる（`rename_tmp` なら一時ディレクトリも改名する）。"""
     (d / "f").write_text("前", encoding="utf-8")

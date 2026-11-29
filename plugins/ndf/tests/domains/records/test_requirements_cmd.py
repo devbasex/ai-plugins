@@ -9,7 +9,8 @@ import git_sandbox
 import pytest
 
 from ndf import cli
-from ndf.contracts import result, worker_paths
+from ndf.adapters.git import Git
+from ndf.contracts import result
 from ndf.core import requirements_decide as rd
 from ndf.domains.records import requirements_cmd
 
@@ -184,7 +185,6 @@ def test_stamp_writes_the_file_numbers_when_no_criterion_is_cited(repo: Path, ca
         ("docs/issue-7-plan.md", _plan()),
         (PLAN, "# 単位のセクションが無い\n"),
         (PLAN, _plan("3")),
-        (PLAN, _plan("1〜999999999999")),
     ],
 )
 def test_stamp_refuses_what_is_not_a_plan_of_the_issue(repo: Path, capsys, last_result, name: str, content: str | None) -> None:
@@ -206,20 +206,26 @@ def test_stamp_refuses_a_link_to_a_plan(repo: Path, tmp_path: Path, capsys, last
     assert real.read_text(encoding="utf-8") == _plan()
 
 
-def test_stamp_writes_nothing_when_the_plan_changed_after_reading(
-    repo: Path, capsys, last_result, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_stamp_refuses_a_huge_span_by_the_number_of_criteria_without_expanding_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "issues").mkdir()
+    (tmp_path / PLAN).write_text(_plan("1〜999999999999"), encoding="utf-8")
+    doc = rd.parse_doc(REQ, _doc().encode("utf-8"), source="worktree", commit=None, repo="o/r")
+    monkeypatch.setattr(requirements_cmd.requirements_docs, "find", lambda numbers, **kw: [doc])
+    with pytest.raises(requirements_cmd._Stop) as e:
+        requirements_cmd.stamp_plan(tmp_path, PLAN, git=Git(tmp_path), repo="o/r", base="main", remote="origin")
+    assert e.value.kind == "invalid"
+    assert (tmp_path / PLAN).read_text(encoding="utf-8") == _plan("1〜999999999999")
+
+
+def test_stamp_writes_nothing_when_the_plan_changed_after_reading(repo: Path, capsys, last_result, monkeypatch: pytest.MonkeyPatch) -> None:
     (repo / PLAN).write_text(_plan(), encoding="utf-8")
-    real = worker_paths.read_bytes
-    calls: list[str] = []
+    real = requirements_cmd.requirements_docs.find
 
-    def read(wd, name, **kw):
-        calls.append(name)
-        if name.endswith("-plan.md") and calls.count(name) == 2:
-            (repo / PLAN).write_text(_plan("1"), encoding="utf-8")
-        return real(wd, name, **kw)
+    def find(numbers, **kw):
+        (repo / PLAN).write_text(_plan("1"), encoding="utf-8")
+        return real(numbers, **kw)
 
-    monkeypatch.setattr(requirements_cmd.worker_paths, "read_bytes", read)
+    monkeypatch.setattr(requirements_cmd.requirements_docs, "find", find)
     code, got = _stamp(capsys, last_result, repo)
     assert (code != 0, got["cause"]["kind"]) == (True, "precondition")
     assert (repo / PLAN).read_text(encoding="utf-8") == _plan("1")

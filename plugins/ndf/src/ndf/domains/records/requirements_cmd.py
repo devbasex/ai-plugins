@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from ndf import cli
-from ndf.adapters.git import Git, GitError, remote_of
+from ndf.adapters.git import Git
 from ndf.contracts import result, worker_paths
 from ndf.core import branch_strategy, issue_docs, requirements_docs
 from ndf.core.plan import review_units_decide
@@ -63,14 +63,10 @@ class _Stop(Exception):
 def _place(args: argparse.Namespace, root: Path) -> tuple[dict[str, Any], Path]:
     """`requirements_docs.lookup` が受ける読む場所（`Place` の項目）と、メインディレクトリ。ベースブランチを省けば設定から読む。
 
-    worktree の一覧は 1 回だけ取り、リモート名（メインディレクトリの設定）と `--out` の保護（`_requirement_folders`）の両方に使う。
+    メインディレクトリはリモート名と一緒に Git アダプターから受け取り、`--out` の保護（`_requirement_folders`）にも使う。
     """
     git = Git(root)
-    entries = git.worktrees()
-    if not entries:
-        raise GitError("メインディレクトリを求められない（git worktree list が空）")
-    main = Path(entries[0].path)
-    remote = remote_of(main)
+    main, remote = git.main_and_remote()
     base = args.base
     if base is None:
         try:
@@ -186,9 +182,9 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
     実装計画は作業場所の `issues/` の通常ファイルで、名前が実装計画の形で「レビューの単位」のセクションを持つものだけを受ける。
     条件を指す Issue の番号がファイル名の番号と 1 つも重ならない計画も受けない（どれも `invalid`。何も書かない）。
     単位の表がどの条件も指さなければ、ファイル名の番号のハッシュ値を書く。条件の範囲は、要求仕様書を読んで端を条件の数に
-    照らしてから展開する。書く本文は一時ファイルに先に用意し（`staged_write`）、公開する直前に計画を読み直して、最初に
-    読んだ内容と違えば公開せずに `precondition` で止まる（並行して保存した編集を古い本文で置き換えないため）。変えるのは
-    ハッシュ値の行だけである。
+    照らしてから展開する。書くときは `replace_unchanged` で、計画が最初に読んだ内容のままのときだけ置き換え、照らした後に
+    保存された編集も上書きしない。変わっていれば何も書かずに `precondition` で止まる（並行して保存した編集を古い本文で
+    置き換えないため）。変えるのはハッシュ値の行だけである。
     """
     name = _plan_name(root, plan)
     path = f"{_FOLDER}/{name}"
@@ -216,23 +212,20 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
         if lacking:
             _not_a_plan(f"{plan} が指す条件 {'・'.join(lacking)} は要求仕様書に無い")
         new = review_units_decide.stamped(text, {issue: docs[issue].criteria_digest for issue in issues})
-        if new == text:
-            _unchanged_since(wd, name, raw, plan)
-        else:
-            with worker_paths.staged_write(wd, name, new):
-                _unchanged_since(wd, name, raw, plan)
+        try:
+            if new == text:
+                if worker_paths.read_bytes(wd, name, trusted=True) != raw:
+                    raise worker_paths.ContentChanged(name)
+            else:
+                worker_paths.replace_unchanged(wd, name, raw, new)
+        except worker_paths.ContentChanged:
+            raise _Stop("precondition", f"{plan} が読んだ後に変わったので書かない。打ち直す") from None
     return [_criterion(docs[issue], n) for issue, n in review_units_decide.expand_spans(cited)]
 
 
 def _span_text(issue: int, span: range) -> str:
     last = span.stop - 1
     return f"#{issue}:{span.start}" if last == span.start else f"#{issue}:{span.start}〜{last}"
-
-
-def _unchanged_since(wd: worker_paths.WorkDir, name: str, raw: bytes, plan: str) -> None:
-    """計画 `name` が最初に読んだ `raw` のままか確かめる。変わっていれば `precondition` で止まる（`staged_write` は公開しない）。"""
-    if worker_paths.read_bytes(wd, name, trusted=True) != raw:
-        raise _Stop("precondition", f"{plan} が読んだ後に変わったので書かない。打ち直す")
 
 
 def _criterion(doc: Doc, number: int) -> dict[str, Any]:

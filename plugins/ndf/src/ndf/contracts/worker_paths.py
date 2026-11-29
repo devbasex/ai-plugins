@@ -134,6 +134,14 @@ class EntryUnreadable(EntryError):
         self.reason = reason
 
 
+class ContentChanged(EntryError):
+    """`replace_unchanged` の対象が、呼び手の読んだ内容から変わっていた（または無くなった）。何も上書きしていない。"""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"{name} が読んだ後に変わった")
+        self.name = name
+
+
 class ReportPaths(NamedTuple):
     """1 人の worker が読み書きする 4 つのファイルの絶対パス。"""
 
@@ -554,6 +562,64 @@ def staged_write(
             # 回収先を持つ例外を、後始末（一時ファイルの削除）の失敗で覆わない。記述子は `_clean_tmp` の finally が閉じる
             with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 回収先を知らせる RetiredKept を上げるため
                 _clean_tmp(wd, tmp_fd, tmp, None, created=created, published=False)
+
+
+def replace_unchanged(wd: WorkDir, name: str, expected: bytes, text: str) -> None:
+    """`name` が呼び手の読んだ `expected` のままのときだけ、`text` の新しい inode で置き換える。変わっていれば `ContentChanged`。
+
+    照らしてから `os.replace` で置き換えると、その間に別の手（同じ利用者のエディタなど）が保存した内容を黙って上書きする。
+    そのため、まず `name` を私有の一時ディレクトリへ移して名前を空け（`rename` は 1 回の操作）、移した中身を照らしてから、
+    名前が空いているときだけ成功する `os.link` で公開する。照らした中身が違えば、移したファイルを空いた名前へ戻す（戻せなければ
+    `RetiredKept`）。移した後に同じ名前へ保存されていれば、保存された内容を残し、移した側（`expected` と同じ中身）を捨てて
+    `ContentChanged` を上げる。一時ファイルのアクセス権と置き換えを拒む条件は `write_file` と同じで、名前を移す前に確かめる。
+    """
+    existing = check_writable(wd, name)
+    if existing is None:
+        raise ContentChanged(name)
+    tmp, tmp_fd = _make_tmp_dir(wd)
+    created = False
+    published = False
+    retired: list[tuple[str, str]] = []
+    kept = True
+    owned: Optional[os.stat_result] = None
+    kept_error: Optional[RetiredKept] = None
+    try:
+        owned = _tmp_owned(tmp, tmp_fd)
+        fd = os.open("data", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=tmp_fd)
+        created = True
+        _fill_data(wd, fd, name, text.encode("utf-8"), existing)
+        if _retire(wd, name, tmp_fd, "r0", retired) == "absent" or _read_slot(tmp_fd, "r0") != expected:
+            raise ContentChanged(name)
+        try:
+            os.link("data", name, src_dir_fd=tmp_fd, dst_dir_fd=wd.fd, follow_symlinks=False)
+        except FileExistsError:
+            # 移した後に保存された内容を残す。移した側は呼び手が読んだ内容と同じなので捨ててよい
+            os.unlink("r0", dir_fd=tmp_fd)
+            retired.clear()
+            raise ContentChanged(name) from None
+        published = True
+    except BaseException as exc:
+        left, kept = _restore_retired(wd, tmp_fd, retired)
+        if left:
+            kept_error = RetiredKept(left)
+            raise kept_error from exc
+        raise
+    finally:
+        if published:
+            _drop_retired(tmp_fd, retired)
+        # 公開した後も一時の名前 `data` が残る（`link` で公開した）ので、`created` のまま片付けで消す
+        if kept_error is None:
+            _clean_tmp(wd, tmp_fd, tmp, owned if kept else None, created=created, published=published)
+        else:
+            with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 回収先を知らせる RetiredKept を上げるため
+                _clean_tmp(wd, tmp_fd, tmp, None, created=created, published=False)
+
+
+def _read_slot(tmp_fd: int, slot: str) -> bytes:
+    """私有の一時ディレクトリへ移した `slot` の中身を読む（移す前に `_retire` が通常のファイルだと確かめた）。"""
+    fd = os.open(slot, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=tmp_fd)
+    with os.fdopen(fd, "rb") as f:
+        return f.read()
 
 
 def _make_tmp_dir(wd: WorkDir) -> tuple[str, int]:
