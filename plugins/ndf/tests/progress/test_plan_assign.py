@@ -16,6 +16,7 @@ from ndf.progress.lane import machine
 from ndf.progress.plan import idle, run, run_decide
 from ndf.progress.plan.run_decide import Complete, Done, Launch, Observe, Report, RunState, Sleep
 from ndf.progress.lane import launch
+from idle_lists import list_idle as _list_idle
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
@@ -182,14 +183,6 @@ def test_a_snapshot_from_an_older_version_without_the_list_keys_is_read_with_def
     old = {k: v for k, v in _snap(running=[("a", "r1", "s1")]).items() if k not in ("idle", "listed_seq", "relist", "free")}
     act, _, _ = _step(RunState(launched=("a/r1",)), Done(Observe(), old))
     assert act == Sleep(30.0)
-
-
-def _list_idle(conn, pid, issues, ended_seq=0):
-    """一覧（`idle_listed`）を書く。中身は `idle.relist` が書く形で、GitHub を読まない。"""
-    items = [{"issue": n, "title": f"課題 {n}", "milestone": "01 a", "milestone_order": 1} for n in issues]
-    at = "2026-11-29T00:00:00+00:00"
-    body = {"items": items, "ended_seq": ended_seq, "milestones": [1], "fetch_seq": 0, "fetched_at": at, "listed_at": at}
-    return idle._append(conn, pid, [model.EventDraft("idle_listed", "organizer", payload=body)])[-1]
 
 
 def _assign_spec(progress_url, root, pid):
