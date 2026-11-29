@@ -89,9 +89,9 @@ contracts/
 | `src/ndf/core/durable.py` | 変更 | 耐久の記録の基盤 | — | モジュール | `app_version`・`launch`・`session`（変更） |
 | `src/ndf/domains/hooks/guards/ask.py` | 変更 | 質問の guard `ask-forward` | `relay.signals`・`reading_check` | モジュール | `lane_kind`・`_lane_denial`（新設）・`check`・`_write_relay`（変更） |
 | `src/ndf/domains/hooks/guards/reading_check.py` | 変更 | 質問の guard `reading-check` | — | モジュール | `outcome_of`（新設）・`check`（変更） |
-| `src/ndf/domains/relay/signals.py` | 変更 | 中継のシグナルファイル | — | モジュール | `write_answer`・`read_answer`・`bump_denial`・`reset_denials`・`write_denied`・`read_denied`（新設）・`write_question`（変更） |
+| `src/ndf/domains/relay/signals.py` | 変更 | 中継のシグナルファイル | — | モジュール | `write_answer`・`read_answer`・`write_answer_result`・`read_answer_result`・`bump_denial`・`reset_denials`・`write_denied`・`read_denied`（新設）・`write_question`（変更） |
 | `src/ndf/domains/relay/switch_decide.py` | 変更 | ラッパーの判断 | — | モジュール | `SectionState`・`decide`（変更） |
-| `src/ndf/domains/relay/wrapper.py` | 変更 | ラッパーの見回り | `signals`・`switch_decide` | `Wrapper` | `_on_answer`・`_stop_for_answer`・`_on_ask_stalled`・`_on_ask_repost`・`_keep_question`（新設）・`_loop`・`_state`・`_on_wait_like`・`_write_state`（変更） |
+| `src/ndf/domains/relay/wrapper.py` | 変更 | ラッパーの見回り | `signals`・`switch_decide` | `Wrapper` | `_on_answer`・`_stop_for_answer`・`_note_answer`・`_on_ask_stalled`・`_on_ask_repost`・`_keep_question`（新設）・`_loop`・`_state`・`_on_wait_like`・`_write_state`（変更） |
 | `src/ndf/domains/relay/hub.py` | 変更 | リレーハブと一覧 | `registry` | モジュール | `listing`（変更。行に `stall` を足す） |
 | `src/ndf/domains/relay/cli.py` | 変更 | `ndf relay` のサブコマンドのエントリポイント | `signals`・`registry` | モジュール | `_answer`・`_denials_reset`（新設）・`_parser`（変更） |
 | `src/ndf/domains/relay/account_registry.py` | 変更 | アカウントの登録簿と、従量の接続で比べる変数の定数 | `contracts.facts`（今と同じ） | モジュール | `METERED_CHECKED`・`SECRET_ENV`・`AWS_KEY_ENV`・`AUTH_ENV`・`API_KEY_WITH`（変更。値を `env.json` から得る）・`_AUTH_ENV`・`_AWS_ENV`・`_GOOGLE_ENV`・`_FOUNDRY_ENV`・`_ENDPOINT_ENV`・`_HEADER_ENV`・`_CHECKED_GROUPS`（削除） |
@@ -121,7 +121,7 @@ contracts/
 | `_cmd_answer` | `progress/plan/cli.py` | 新設 | `(a: argparse.Namespace, where: run.Where) -> dict[str, Any]` | レーンの環境を断り、承認ゲートの回答か証跡を書いた後に `answer_request` を呼ぶ |
 | `_cmd_decided` | `progress/plan/cli.py` | 新設 | `(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]` | 質問のファイルを読み、`record_decided` を呼ぶ |
 | `_reset_denials` | `progress/plan/cli.py` | 新設 | `(out: dict[str, Any], cwd: Path) -> None` | `decided` の後処理。環境変数 `NDF_RELAY_NAME` があれば `ndf relay denials-reset` を打つ |
-| `_cmd_keep` | `progress/plan/cli.py` | 新設 | `(a: argparse.Namespace, where: run.Where) -> dict[str, Any]` | `keep.run` を呼び、終わりの結果 JSON を作る |
+| `_cmd_keep` | `progress/plan/cli.py` | 新設 | `(a: argparse.Namespace, where: run.Where) -> dict[str, Any]` | `--lock-fd`（移行で置き換わるときだけ付く引数）を渡して `keep.run` を呼び、終わりの結果 JSON を作る |
 | `_cmd_request_close` | `progress/plan/cli.py` | 変更 | 今と同じ | `--level` を `close_request` へ渡す。`release_ready` でないリクエストに `--level` があれば断る |
 | `_cmd_wait` | `progress/plan/cli.py` | 変更 | 今と同じ | 見回りの読み（`read`）に見守りプロセスの生死を足し、`--keeper-down-known` を `wait.wait` へ渡す |
 | `_cmd_status` | `progress/plan/cli.py` | 変更 | 今と同じ | `metrics` に `formats`（`lane.current_formats()`）を足す。見守りプロセスの `probe` が、導入済みのバージョンのこの値を読む（決定 13） |
@@ -161,7 +161,7 @@ contracts/
 | `_cmd_answer` | 承認ゲートの引数が足りない | 承認ゲートの結果の `routes` が持つ値（`--gate`・`--head`・`--material-sha256` など。設計書の「承認ゲートの質問の引数」）を渡していない | 手順 (1) の後、(2) の前 | 止める | `stopped`（`invalid`）。足りない引数の名前 | 何も書かない。値は今の HEAD や資料から埋めない |
 | `_cmd_answer` | 承認ゲートの回答か証跡が断られた | HEAD が動いた・資料が変わった・GitHub の失敗 | `answering.answer`・`release-steps answer` の結果 | 呼び出し元へ返す | 元の `stopped` の理由をそのまま返す | `request_answered` を書かない。同じ引数の打ち直しで続きから進む（冪等のキーが同じ） |
 | `_cmd_answer` | (2)・(3) の後、(4) の前に落ちた | プロセスの中断 | 打ち直しの (2)・(3) が「記録済み」で返る | 再試行 | 打ち直しで成功 | 打ち直せる。(2) は同じ冪等のキー、(3) は同じ証跡で何も書かずに進む |
-| `record_decided` | そのスプリントを持つレーンの作業が無い | レーンの外・ID の誤り | `lane.sprint_row` が None | 止める | `stopped`（`refused`） | 何も書かない |
+| `record_decided` | そのスプリントを持つレーンの作業が無い | レーンの外・ID の誤り | `lane.sprint_row` が None | 止める | `stopped`（`refused`）。理由に、決めたことと理由を今の工程の報告に書き、`ndf relay denials-reset "$NDF_RELAY_NAME"` を打つことを示す | 何も書かない |
 | `_detach_keep` | `start.json` を書けない・起動できない | 保存先の権限・`bin/ndf` が無い | `keep.save_start`・`keep.detach` の `OSError` | 止める | `ndf lanes start` が `stopped`（`precondition`）。計画は始まっている | 直して `ndf lanes start` を打ち直す（始まっている計画は読むだけで、見守りプロセスを起動する） |
 | `_reset_denials` | `ndf relay denials-reset` の失敗 | ラッパーが動いていない・時間切れ | サブコマンドの終了コード | 既定値で続ける | `warnings` に 1 行 | `lane_decided` は書けている。拒否の通算の回数は戻らない |
 | `close_request` | 起動し直しをやめた `run_down` を閉じようとした | `request close` で閉じた | リクエストの中身の `gave_up` | 止める | `stopped`（`refused`）。`ndf lanes start` を打ち直す案内 | 何も書かない |
@@ -345,9 +345,9 @@ contracts/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `deliver` | `ndf relay answer` が `no_question` | 質問が開いていない・ラッパーが動いていない | サブコマンドの結果 | 既定値で続ける（回答の後の起動し直しへ進む） | 無し | — |
+| `deliver` | `ndf relay answer` が `no_question` か `not_entered` | 質問が開いていない・ラッパーが動いていない・入力できなかった | サブコマンドの結果 | 既定値で続ける（回答の後の起動し直しへ進む。レーンの作業が空の回答は、失敗を返す） | 無し | — |
 | `deliver` | 起動し直しも失敗 | ハブの上限・ラッパーの失敗 | `launch.replace` の結果 | 呼び出し元へ返す（`{"ok": False, "detail": ...}`） | 上限に達したら `delivery_failed` のリクエスト | 次の観測で打ち直す。`answer_delivered` は書かない |
-| `deliver` | 渡せたが `answer_delivered` を書く前に落ちた | プロセスの中断 | 回復した耐久ステップが打ち直す | 再試行 | 無し | 2 回目の `ndf relay answer` は `no_question` になり、起動し直しで渡す。レーンは同じ回答を 2 回受けうるが、`ndf lanes row resumed` は同じ番号で 1 回だけ記録される |
+| `deliver` | 渡せたが `answer_delivered` を書く前に落ちた | プロセスの中断 | 回復した耐久ステップが打ち直す | 再試行 | 無し | 2 回目の `ndf relay answer` は、入力済みの結果（`answer-result.json`）を読んで成功を返す。結果が残っていなければ `no_question` になり、起動し直しで渡す。起動し直しではレーンが同じ回答を 2 回受けうるが、`ndf lanes row resumed` は同じ番号で 1 回だけ記録される |
 | `deliver` | 画面へ渡したのに、猶予の内に受け取った記録が無い | ラッパーが子を止められない・同じ会話を続けられない | 次の `Deliver` でリクエストの `delivered` が `screen` | 既定値で続ける（回答の後の起動し直しで渡し、`via` を `launch` にする） | 無し | `ndf relay spawn --replace` が元のラッパーを止めて起動する |
 | `deliver`（`close`） | リクエストが既に閉じている・計画が動いていない | スナップショットが古い | 同じトランザクションで読み直す | 既定値で続ける（None を返す） | 無し | 判断は読み直す（今の `withdraw_report` と同じ） |
 | `release_touches` | 同上 | 同上 | 同上 | 同上 | 無し | 同上 |
@@ -401,7 +401,7 @@ contracts/
 | `Delivery` | `progress/plan/deliver.py` | 新設 | `NamedTuple Delivery(request: str, lane: str, row: str, delivered: bool, resumed: bool, failed_open: bool)` | スナップショットの `deliveries` の 1 件 |
 | `pending` | 同上 | 新設 | `(view: lane.PlanView, rows: Mapping[str, list[lane.LaneRow]]) -> list[Delivery]` | 返送の対象のリクエストを、計画の並びの順で返す純粋な関数 |
 | `answer_line` | 同上 | 新設 | `(plan: str, request: lane.Request, row: lane.LaneRow, loop: Optional[str]) -> str` | 会話へ入力する 1 行を組み立てる純粋な関数 |
-| `to_wrapper` | 同上 | 新設 | `(repo: str, plan: str, lane_name: str, tool_use_id: str, line: str, run: Optional[Any] = None) -> dict[str, Any]` | `ndf relay answer` を打ち、`{"ok": 真偽, "detail": 文}` を返す |
+| `to_wrapper` | 同上 | 新設 | `(repo: str, plan: str, lane_name: str, tool_use_id: str, line: str, run: Optional[Any] = None) -> dict[str, Any]` | `ndf relay answer` を打ち、`{"ok": 真偽, "detail": 文}` を返す。`ok` が真なのは、ラッパーが回答の 1 行を会話へ入力した場合だけである。コマンドを待つ時間は `answer_seconds` より長くする |
 | `record_delivered` | 同上 | 新設 | `(conn: Any, plan_id: str, request: str, via: str) -> bool \| None` | `answer_delivered` を書く |
 | `close_delivered` | 同上 | 新設 | `(conn: Any, plan_id: str, request: str) -> bool \| None` | 受け取った記録を確かめ、`request_closed` を書く |
 
@@ -422,6 +422,7 @@ contracts/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `to_wrapper` | サブコマンドが `no_question` で止まった | 質問が閉じた・別の質問が開いている・ラッパーが動いていない | 結果 JSON の `cause.kind` | 呼び出し元へ返す（`ok` は偽、`detail` に理由） | 無し | 呼び出し元（`run.deliver`）が起動し直しへ進む |
+| `to_wrapper` | サブコマンドが `not_entered` で止まった | ラッパーが入力できなかった・上限までに結果が無い | 結果 JSON の `cause.kind` | 呼び出し元へ返す（同上） | 無し | 同上 |
 | `to_wrapper` | サブコマンドが時間切れ・結果を読めない | ラッパーの見回りが止まっている | `subprocess` の例外・最後の行が JSON でない | 呼び出し元へ返す（同上） | 無し | 同上 |
 | `record_delivered`・`close_delivered` | 計画が動いていない・リクエストが閉じている | スナップショットが古い | 同じトランザクションで読み直す | 既定値で続ける（None） | 無し | 判断が読み直す |
 
@@ -442,7 +443,7 @@ contracts/
 | --- | --- | --- | --- |
 | `answer_line` | スプリントのレーンの作業で `ndf lanes row resumed` と `ndf progress next` を含む | 開発ループのレーンの作業では `ndf loop get <レーン>` になる。改行を含む理由は 1 行に畳む | — |
 | `pending` | 回答を記録した開いたリクエストを返す | 閉じたリクエストと、回答の無いリクエストは返さない。レーンの作業が空の回答も、`row` を空にして返す | — |
-| `to_wrapper` | `ok` の結果を真で返す | — | 異常系の表の 2 行 |
+| `to_wrapper` | `ok` の結果を真で返す | — | 異常系の表の 3 行 |
 | `close_delivered` | 受け取った記録があれば閉じる。レーンの作業が空なら、渡した記録で閉じる | 受け取った記録が無ければ書かない | 閉じたリクエストでは None |
 
 ## 既定の順序
@@ -501,7 +502,7 @@ contracts/
 | `level_of` | 同上 | 新設 | `(view: lane.PlanView, batch: Sequence[str]) -> Optional[str]` | まとめたリクエストに対して、直前に指定された桁（無ければ None） |
 | `recorded_head` | 同上 | 新設 | `(base: str, pushes: Sequence[tuple[str, str]]) -> str` | 組み立ての時点の HEAD と、プランのステップの（作ったコミット, その親）の並びから、計画が記録する HEAD を返す純粋な関数 |
 | `next_assembly` | 同上 | 新設 | `(seen: Mapping[str, Any]) -> str` | 組み立ての次の 1 つ（`cleanup`・`start`・`wait`・`ready`・`stuck`）を返す純粋な関数 |
-| `next_settle` | 同上 | 新設 | `(seen: Mapping[str, Any]) -> str` | 承認の後の次の 1 つ（`merge`・`wait`・`stuck`・`record`・`close`・`cleanup`・`leftover`・`done`）を返す純粋な関数 |
+| `next_settle` | 同上 | 新設 | `(seen: Mapping[str, Any]) -> str` | 承認の後の次の 1 つ（`merge`・`wait`・`stuck`・`record`・`close`・`cleanup`・`done`）を返す純粋な関数 |
 | `advance_assembly` | 同上 | 新設 | `(spec: Mapping[str, Any], batch: Sequence[str], ports: Ports = PORTS) -> dict[str, Any]` | `next_assembly` の結果を 1 つ行う |
 | `advance_settle` | 同上 | 新設 | `(spec: Mapping[str, Any], ready: str, ports: Ports = PORTS) -> dict[str, Any]` | `next_settle` の結果を 1 つ行う |
 | `cleanup` | 同上 | 新設 | `(record: Mapping[str, Any], ports: Ports) -> tuple[bool, str]` | 版上げの PR を閉じ、条件に当たるブランチを削除する。（片付いたか, 理由） |
@@ -521,7 +522,7 @@ contracts/
   - 事後条件: `start` では、開始の記録（`release_assembly_started`。無ければ書く）の世代のプランが起動している。`ready` では `release_ready` が開いている（中身は、世代の番号・開始の記録の並び・版上げの PR・承認資料と質問のファイルのパス・提示した HEAD・資料の SHA-256）。`stuck` では `release_stuck` が開いている（中身は、世代の番号・止まったステップ・理由・作った PR とブランチ・計画が記録した HEAD）
   - 副作用: 自分のサブコマンド（`ndf route`・`ndf plan`）の起動、GitHub の呼び出し、ステートマシンへの追記
 - `advance_settle`
-  - 事後条件: `merge` では `release_dispatched` がある。`record` では、`release_ready` の並びの各リクエストに `release_recorded` があり、各レーンの作業に回答が載っている。`close` では `release_ready` が閉じている。順は `record` → `close` → `cleanup` で、入れ替えない
+  - 事後条件: `merge` では `release_dispatched` がある。`record` では、`release_ready` の並びの各リクエストに `release_recorded` があり、各レーンの作業に回答が載っている。`close` では `release_ready` が閉じている。`cleanup`（却下だけ）では、片付けを行った後に `release_ready` が閉じていて、削除できないブランチがあれば同じトランザクションで `release_leftover` が開いている。順は、承認では `record` → `close`、却下では `record` → `cleanup` である。`release_ready` が開いている間しか `Settle` が出ないので、片付けより先に閉じない
   - 副作用: 同上
 - `recorded_head`
   - 事後条件: 並びを前から読み、親が直前の値と同じコミットだけで値を進める。親が違うコミットに当たったら、そこで止めて、それより後ろも読まない
@@ -549,7 +550,7 @@ contracts/
 | `phase` | 開いた `release_leftover` がある | `leftover` |
 | `phase` | 開いた `release_ready` があり、回答の記録が無い | `ready` |
 | `phase` | 開いた `release_ready` があり、回答の記録がある | `answered`（記録が済んでいなければ）か `settling` |
-| `phase` | 開始の記録があり、同じ世代の `release_ready` も `release_stuck` も無い | `assembling`（`batch` は開始の記録の並び） |
+| `phase` | 開始の記録があり、同じ世代の `release_ready` も `release_stuck` も、開いたものと閉じたもののどちらも無い | `assembling`（`batch` は開始の記録の並び） |
 | `phase` | ほかで、`targets` が空でない | `none`（対象がある） |
 | `next_assembly` | 前の版上げの PR かブランチの記録があり、片付いていない | `cleanup` |
 | `next_assembly` | この世代のプランを起動していない（開始の記録が無い場合を含む） | `start` |
@@ -560,8 +561,9 @@ contracts/
 | `next_settle` | 起動の記録があり、リリース記録がそろわず、実行が残っているか一覧にまだ無い | `wait` |
 | `next_settle` | 起動の記録があり、実行がすべて終わったのに、リリース記録がそろわない | `stuck`（`release_stuck` を開く） |
 | `next_settle` | 次の両方に当たる。(1) 回答が `rejected` である、または版上げの PR がマージされてリリース記録がそろっている。(2) `release_recorded` の無いリクエストがある | `record` |
-| `next_settle` | 全リクエストに `release_recorded` があり、`release_ready` が開いている | `close` |
-| `next_settle` | `rejected` で、`release_ready` を閉じた後 | `cleanup`（片付かなければ `leftover`） |
+| `next_settle` | 全リクエストに `release_recorded` があり、`release_ready` が開いていて、回答が `approved` | `close` |
+| `next_settle` | 全リクエストに `release_recorded` があり、`release_ready` が開いていて、回答が `rejected` | `cleanup`（片付けの後に `release_ready` を閉じる。片付かなければ `release_leftover` も開く） |
+| `next_settle` | `release_ready` が閉じている | `done` |
 
 - `release_recorded` の値: `version` は `ports.release_record` のバージョン、`release` はその記録の PR（含めた PR のうち番号が最も小さいもの）、`store`・`delivery` は `ports.strategy` の設定から `plan.released_where` で決める。`batch` は `release_ready` の並びである
 - `ports.release_record` は、自分のサブコマンド `ndf release-steps records --pr <版上げの PR> --landed` を打つ。`holders` が `included` のすべてになるまで None を返す
@@ -608,7 +610,7 @@ contracts/
 | `phase`・`targets` | 処理の手順の表の行ごと | 結果を記録して返送待ちの（開いた）リクエストは `targets` に入らない。開始の記録の後に届いたリクエストは `batch` に入らない | — |
 | `recorded_head` | push のたびに値が進む | 並びが空なら組み立ての時点の値 | 親の違うコミットで止まり、それより後ろの値に進まない |
 | `advance_assembly` | 開始の記録の後に `ok` のプランで `release_ready` が 1 件開く。並びは開始の記録のもの | `guide` を持つ手順が無い設定では、書き足しのステップを省く値を渡す。組み直しでは `cleanup` が `start` より先 | 異常系の表の `advance_assembly` と `cleanup` の行ごと |
-| `advance_settle` | 承認で `merge` の起動が 1 回出て、記録がそろった後に `record`・`close` の順に進む。次の観測では起動し直さない | `rejected` では `record`・`close`・`cleanup` の順。`--level minor` の後の組み直しで桁が保たれる | 削除できないブランチで `release_leftover`。その後に組み直さない。実行が失敗で終わると `release_stuck` で、閉じた後にもう一度だけ起動する |
+| `advance_settle` | 承認で `merge` の起動が 1 回出て、記録がそろった後に `record`・`close` の順に進む。次の観測では起動し直さない | `rejected` では `record`・`cleanup` の順で、`cleanup` の後に `release_ready` が閉じている。`--level minor` の後の組み直しで桁が保たれる | 削除できないブランチで `release_leftover`。その後に組み直さない。実行が失敗で終わると `release_stuck` で、閉じた後にもう一度だけ起動する |
 
 ## 見守りプロセス
 
@@ -618,15 +620,15 @@ contracts/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `Seen` | `progress/plan/keep_decide.py` | 新設 | `@dataclass(frozen=True) Seen(child: str, outcome: Optional[str], error: Optional[str], installed: Optional[str], formats: Optional[str])` | 見回り 1 回の観測。`child` は `none`・`running`・`exited`。`formats` は `probe` の結果（打たなかった見回りでは None） |
+| `Seen` | `progress/plan/keep_decide.py` | 新設 | `@dataclass(frozen=True) Seen(child: str, outcome: Optional[str], error: Optional[str], installed: Optional[str], formats: Optional[str], uptime: float = 0.0)` | 見回り 1 回の観測。`uptime` は子が起動してからの秒。`child` は `none`・`running`・`exited`。`formats` は `probe` の結果（打たなかった見回りでは None） |
 | `State` | 同上 | 新設 | `@dataclass(frozen=True) State(own: str, failures: int = 0, last_error: Optional[str] = None, told_format: bool = False, checked: Optional[str] = None)` | 判断の状態。`checked` は形の番号を判定できた導入済みのバージョン |
 | `needs_probe` | 同上 | 新設 | `(state: State, installed: Optional[str]) -> bool` | 導入済みのバージョンが自分とも `checked` とも違うときだけ真を返す純粋な関数 |
 | `Step` | 同上 | 新設 | `NamedTuple Step(kind: str, seconds: float = 0.0, reason: str = "")` | 次の手。`kind` は `start`・`watch`・`wait`・`migrate`・`tell_format`・`give_up`・`finish` |
-| `Policy` | 同上 | 新設 | `@dataclass(frozen=True) Policy(seconds: float, max_seconds: float, attempts: int)` | 起動し直しの間隔と上限 |
+| `Policy` | 同上 | 新設 | `@dataclass(frozen=True) Policy(seconds: float, max_seconds: float, attempts: int, stable_seconds: float)` | 起動し直しの間隔と上限と、失敗の回数を戻すまでに子が動き続ける秒 |
 | `decide` | 同上 | 新設 | `(policy: Policy, state: State, seen: Seen) -> tuple[Step, State]` | 次の手を返す純粋な関数 |
 | `restartable` | 同上 | 新設 | `(counted: Sequence[str], gave_up: bool) -> bool` | サブコマンドが見守りプロセスを起動し直してよい計画か |
-| `run` | `progress/plan/keep.py` | 新設 | `(where: run.Where, plan: str, ports: Ports = PORTS) -> dict[str, Any]` | 排他を取り、計画が終わるまで `decide` の手を行う |
-| `hold` | 同上 | 新設 | `(record: Path) -> Optional[IO[str]]` | 計画ごとの見守りプロセスの排他を取る。取れなければ None |
+| `run` | `progress/plan/keep.py` | 新設 | `(where: run.Where, plan: str, ports: Ports = PORTS, lock_fd: Optional[int] = None) -> dict[str, Any]` | 排他を取り、計画が終わるまで `decide` の手を行う |
+| `hold` | 同上 | 新設 | `(record: Path, fd: Optional[int] = None) -> Optional[IO[str]]` | 計画ごとの見守りプロセスの排他を取る。取れなければ None。`fd` が `keep.lock` を指すディスクリプタ（`fstat` の inode が同じ）なら、開き直さずにそれを使い、子へ継承しない設定に戻す |
 | `alive` | 同上 | 新設 | `(record: Path) -> bool` | 見守りプロセスが動いているか（排他が取られているか）を、待たずに確かめる |
 | `detach` | 同上 | 新設 | `(plan: str, cwd: Path, env: Mapping[str, str]) -> int` | `ndf lanes keep <計画>` を切り離して起動し、pid を返す |
 | `ensure` | 同上 | 新設 | `(where: run.Where, plan: str, view: lane.PlanView, environ: Mapping[str, str]) -> tuple[str, Optional[str]]` | 見守りプロセスが居なければ起動し直すか、警告の文を返す。（状態の語, 警告） |
@@ -639,7 +641,7 @@ contracts/
 
 - `run`
   - 事前条件: 計画が始まっている（`plan_started` がある）
-  - 事後条件: 終わるのは、子が計画の終わりの語（`completed`・`stopped`・`paused`・`cancel_failed`）で終わったときと、起動し直しをやめたときである。`migrate` では、子を止めた後に、導入済みのバージョンの `ndf lanes keep <計画>` へ自分を置き換える（`os.execv`。排他のファイルディスクリプタは引き継ぐ）
+  - 事後条件: 終わるのは、子が計画の終わりの語（`completed`・`stopped`・`paused`・`cancel_failed`）で終わったときと、起動し直しをやめたときである。`migrate` では、子を止めた後に、排他のファイルディスクリプタを継承できるようにし（`os.set_inheritable`）、導入済みのバージョンの `ndf lanes keep <計画> --lock-fd <番号>` へ自分を置き換える（`os.execv`）
   - 副作用: 子のプロセス（`ndf lanes run <計画>`）の起動と停止、`run.log` への追記、`run_down` のリクエストの追記
 - `save_start`
   - 事後条件: `start.json` は権限 0600 で、`{"cwd": <パス>, "env": {<残す変数>: <値>}, "counted": [<秘密の変数の名前>]}` を持つ。値を持つのは残す変数だけである
@@ -676,7 +678,7 @@ contracts/
 | `decide` | 子が `running`・導入済みのバージョンが自分と違う・`formats` が `same` | `migrate` |
 | `decide` | 子が `running`・導入済みのバージョンが自分と違う・`formats` が `different`・`told_format` が偽 | `tell_format`（`told_format` を真にし、`checked` に導入済みのバージョンを置く） |
 | `decide` | 子が `running`・`formats` が `different`（知らせ済み）か `missing` | `watch`。`checked` に導入済みのバージョンを置く |
-| `decide` | ほか（`formats` が None を含む） | `watch`。子が起動から `seconds` を過ぎても動き続けていれば、失敗の回数を 0 に戻す。それより前には戻さない |
+| `decide` | ほか（`formats` が None を含む） | `watch`。`uptime` が `stable_seconds` 以上なら、失敗の回数を 0 に戻す。それより前には戻さない |
 | `counted_secrets` | 提供元の選択が無い | `ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN` のうち、環境にあるもの |
 | `counted_secrets` | AWS を使う提供元 | `AWS_BEARER_TOKEN_BEDROCK`・AWS の鍵・`ANTHROPIC_AWS_API_KEY` のうち、環境にあるもの |
 | `counted_secrets` | Foundry | `ANTHROPIC_FOUNDRY_API_KEY`・`ANTHROPIC_FOUNDRY_AUTH_TOKEN` のうち、環境にあるもの |
@@ -691,7 +693,7 @@ contracts/
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `parallel-run.keep` | 設定値 | `contracts/limits/parallel-run.keep.json` | `seconds: 5`・`max_seconds: 300`・`attempts: 5`（設計書に値は無い。間隔は 5・10・20・40 秒と広がり、5 回目でやめる） |
+| `parallel-run.keep` | 設定値 | `contracts/limits/parallel-run.keep.json` | `seconds: 5`・`max_seconds: 300`・`attempts: 5`・`stable_seconds: 600`（間隔は 5・10・20・40 秒と広がり、5 回目でやめる。`stable_seconds` は見回りの間隔 `parallel-run.poll` より十分に長くする） |
 | `START_FILE`・`KEEP_LOCK` | 定数 | `progress/plan/keep.py` | `"start.json"`・`"keep.lock"`（計画の記録の保存先 `run.record_dir` の中。`contracts/domains/ndf-files.json` の `parallel` の行に足す） |
 | 残す変数・数える秘密の変数・取り除く変数の一覧 | 設定値 | `contracts/domains/env.json` の列 `keeper`（決定 14。値は下の表） | 設計書の「見守りプロセス」の一覧と表のとおり |
 | `METERED_CHECKED`・`SECRET_ENV`・`AWS_KEY_ENV`・`AUTH_ENV`・`API_KEY_WITH`（変更） | 定数 | `domains/relay/account_registry.py` | 文字列リテラルの並びをやめ、`env.json` の列 `keeper`・`secret`・`provider` から得る（下の表）。名前と、含む変数の集合は今と同じ |
@@ -766,12 +768,12 @@ contracts/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `decide`・`needs_probe` | 処理の手順の表の行ごと | 間隔が `max_seconds` で止まる。`attempts` 回目の失敗で `give_up` | `formats` が None では移らず、知らせもせず、次も `needs_probe` が真。`different` と `missing` の後は、同じ導入済みのバージョンで `needs_probe` が偽、別のバージョンで真。`told_format` が真なら 2 回目を知らせない |
+| `decide`・`needs_probe` | 処理の手順の表の行ごと | 間隔が `max_seconds` で止まる。`attempts` 回目の失敗で `give_up`。`uptime` が `stable_seconds` の手前（見回りの間隔より長くても）では失敗の回数が戻らず、以上で戻る | `formats` が None では移らず、知らせもせず、次も `needs_probe` が真。`different` と `missing` の後は、同じ導入済みのバージョンで `needs_probe` が偽、別のバージョンで真。`told_format` が真なら 2 回目を知らせない |
 | `counted_secrets` | 設計書の表の 4 行 | 提供元の選択が無く AWS か Foundry の鍵だけがある環境は空。`CLAUDE_CODE_USE_BEDROCK` と `ANTHROPIC_AUTH_TOKEN` がある環境は数える | 読めない `NDF_SUPERVISE_CLAUDE_FALLBACK` は数える |
 | `save_start` | 残す変数の値と、数えた名前だけがある | 秘密を含まない `NDF_SUPERVISE_CLAUDE_FALLBACK` は値を残す | `GH_TOKEN`・`GITHUB_TOKEN` の値が無い。権限が 0600 |
 | `restart_env` | `start` で設定されていた値になる（`CLAUDE_CODE_PLUGIN_CACHE_DIR` を含む） | `start` で未設定の変数は、呼び出し元にあっても無い。どちらの環境も提供元を選んでいなければ AWS の鍵は残る | 呼び出し元だけにある `NDF_SUPERVISE_CLAUDE_FALLBACK`・`NDF_CLAUDE_ACCOUNT`・`ANTHROPIC_API_KEY` が無い |
 | `ensure` | 居なければ `start.json` の作業場所で `detach` が呼ばれる | 動いていれば何もしない。計画が動いていなければ何もしない | `counted` が空でない計画と、やめた `run_down` が開いている計画では、`detach` が呼ばれずに警告が返る |
-| `hold` | 1 本目は取れる | — | 2 本目は None |
+| `hold` | 1 本目は取れる | 取った排他のディスクリプタを `fd` に渡すと取れる | 2 本目は None。`fd` を渡さずに開き直すと None |
 | `probe` | `metrics.formats` が自分と同じ結果では `same`、違う結果では `different`（`run` の引数で呼び出しを差し替える） | `metrics` に項目が無い結果（この設計の前のバージョン）は `missing` | 終了コードが 0 でないと None |
 | `METERED_CHECKED`・`SECRET_ENV`・`AWS_KEY_ENV`・`AUTH_ENV`・`API_KEY_WITH` | 今のテスト（`tests/domains/relay/test_account_registry.py`・`test_relay_parts.py`）が、変えずに通る（含む変数の集合が今と同じ） | `METERED_CHECKED` に重なりが無い（今のテスト） | — |
 
@@ -803,7 +805,7 @@ contracts/
   - 事後条件: 区分の無い質問は必ず拒否する（I3）。区分つきで `reading_check.outcome_of` が `no_record` か `head_moved` の質問も必ず拒否する（I5）。拒否した質問は、質問シグナルファイルにも外のオーガナイザーの質問の保存先にも書かない
   - 副作用: 中継の保存先の `denials-<起動の ID>.json` の更新。上限を越えたら `denied.json` の書き込み
 - 拒否の理由の文
-  - 区分の無い質問（計画のレーン）: 先頭に「承認ゲート・レッドライン・費用・取り消せない操作などの区分に当たるなら、区分を付けて出し直す。当たらないときだけ自分で決める」。続けて「推奨の選択肢で決め、`ndf lanes decided <スプリントのステートマシンの ID> --questions <JSON のファイル> --choice <選んだ選択肢> --reason <理由>` で記録する」
+  - 区分の無い質問（計画のレーン）: 先頭に「承認ゲート・レッドライン・費用・取り消せない操作などの区分に当たるなら、区分を付けて出し直す。当たらないときだけ自分で決める」。続けて「推奨の選択肢で決め、`ndf lanes decided <スプリントのステートマシンの ID> --questions <JSON のファイル> --choice <選んだ選択肢> --reason <理由>` で記録する。レーンの作業が無くて記録できないときは、決めたことと理由を今の工程の報告に書き、`ndf relay denials-reset "$NDF_RELAY_NAME"` を打つ」
   - 区分の無い質問（外のオーガナイザーのレーン）: 先頭は同じ。続けて「決めたことと理由を今の工程の報告に書き、その後で `ndf relay denials-reset "$NDF_RELAY_NAME"` を打つ」
   - 読み手役の記録の無い質問: `reading_check.denial` の今の文をそのまま使う
 
@@ -833,8 +835,8 @@ contracts/
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `relay.lanes-ask` の `attempts`・`denials`・`denials_total`・`retry_seconds`・`retry_max_seconds` | 設定値 | `contracts/limits/relay.lanes-ask.json`（`read_by` に `ndf.domains.hooks.guards.ask`・`ndf.domains.relay.wrapper` を足す） | `attempts: 5`・`denials: 3`・`denials_total: 6`・`retry_seconds: 5`・`retry_max_seconds: 300`（設計書に値は無い。`denials_total` は `denials` より大きい値） |
-| `DENIALS_PREFIX`・`DENIED_FILE`・`ANSWER_FILE` | 定数 | `domains/relay/signals.py` | `"denials-"`・`"denied.json"`・`"answer.json"` |
+| `relay.lanes-ask` の `attempts`・`denials`・`denials_total`・`retry_seconds`・`retry_max_seconds`・`answer_seconds` | 設定値 | `contracts/limits/relay.lanes-ask.json`（`read_by` に `ndf.domains.hooks.guards.ask`・`ndf.domains.relay.wrapper` を足す） | `attempts: 5`・`denials: 3`・`denials_total: 6`・`retry_seconds: 5`・`retry_max_seconds: 300`・`answer_seconds: 30`（設計書に値は無い。`denials_total` は `denials` より大きい値） |
+| `DENIALS_PREFIX`・`DENIED_FILE`・`ANSWER_FILE`・`ANSWER_RESULT_FILE` | 定数 | `domains/relay/signals.py` | `"denials-"`・`"denied.json"`・`"answer.json"`・`"answer-result.json"` |
 | 拒否の記録の形 | 型 | `domains/relay/signals.py` | `{"session_id", "reasons": {<理由のキー>: <回数>}, "total": <通算>, "at"}` |
 
 ### 並行と排他
@@ -874,12 +876,14 @@ contracts/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `write_answer` | `domains/relay/signals.py` | 新設 | `(directory: Path, tool_use_id: str, line: str, wait: float) -> str` | 同じ ID の質問が開いていれば `answer.json` を書く。結果の語（`written`・`no_question`）を返す |
+| `write_answer` | `domains/relay/signals.py` | 新設 | `(directory: Path, tool_use_id: str, line: str, wait: float) -> str` | 同じ ID の質問が開いていれば `answer.json` を書く。結果の語（`written`・`no_question`）を返す。`written` は、渡せたことを表さない |
+| `write_answer_result`・`read_answer_result` | `domains/relay/signals.py` | 新設 | `(directory: Path, tool_use_id: str, result: str, detail: str = "") -> bool`・`(directory: Path) -> Optional[dict[str, Any]]` | 回答の結果のファイル `answer-result.json`（`result` は `entered`・`failed`）を書く・読む |
+| `Wrapper._note_answer` | `domains/relay/wrapper.py` | 新設 | `(self, sec: Section) -> None` | 回答の 1 行で続けた子の起動の記録（`signals.read_busy`）があれば `entered` を、記録の前に子が終わっていれば `failed` を書く。見回りのたびに、子の終わりを扱う前に呼ぶ |
 | `read_answer` | `domains/relay/signals.py` | 新設 | `(directory: Path) -> Optional[dict[str, Any]]` | `answer.json`（`tool_use_id`・`line`・`at`）を読む |
 | `read_denied` | `domains/relay/signals.py` | 新設 | `(directory: Path) -> Optional[dict[str, Any]]` | `denied.json` を読む |
 | `SectionState` | `domains/relay/switch_decide.py` | 変更 | 項目 `answer_line: Optional[str] = None`・`ask_failures: int = 0`・`ask_limit: int = 0`・`ask_retry_due: bool = True`・`ask_held: Optional[str] = None`・`denied: Optional[str] = None` を足す | 見回り 1 回に、回答・載せられなかった回数・次の打ち直しの時刻が来たか・質問の止まりの保持・上限を越えた拒否を持たせる。`ask_held` は `unsent`（質問を載せ直す）か `done`（載った、または拒否で止めた） |
 | `decide` | `domains/relay/switch_decide.py` | 変更 | 今と同じ | 手の種類 `answer`（回答の 1 行で同じ会話を続ける）・`ask_stalled`（子を止めて質問の止まりにする）・`repost`（保持の間に質問を載せ直す）を足す |
-| `Wrapper._on_answer` | `domains/relay/wrapper.py` | 新設 | `(self, step: switch_decide.Step, sec: Section) -> Optional[Ended]` | `_stop_for_answer` で子を止め、同じ会話を `step.prompt` で続ける。`answer.json` を消す |
+| `Wrapper._on_answer` | `domains/relay/wrapper.py` | 新設 | `(self, step: switch_decide.Step, sec: Section) -> Optional[Ended]` | `_stop_for_answer` で子を止め、同じ会話を `step.prompt` で続ける。`answer.json` を消し、結果を待つ回答の ID をセグメントに残す。続けられなければ `failed` を書く |
 | `Wrapper._stop_for_answer` | `domains/relay/wrapper.py` | 新設 | `(self, sec: Section, tool_use_id: str) -> str` | 質問の hook と同じ排他を取り、開いている質問の ID が `tool_use_id` と同じことを確かめて、起動の記録と質問のファイルを外してから子を止める。返りは `stopped`・`held`（排他を取れない）・`mismatch`（質問が閉じたか替わった）・`alive`（子が終わらない） |
 | `Wrapper._on_ask_repost` | `domains/relay/wrapper.py` | 新設 | `(self, step: switch_decide.Step, sec: Section) -> Optional[Ended]` | 保存した質問を `ndf lanes question` で載せ直し、次の打ち直しの時刻を決める。載ったら `ask_held` を `done` にし、状態を待ちにする |
 | `Wrapper._loop` | `domains/relay/wrapper.py` | 変更 | 今と同じ | 質問の止まりを保持している間は、今ある `_key_step`（API キーで従量の接続をする子を止める処理）を打たない。停止シグナルファイルがあれば終わる |
@@ -887,22 +891,22 @@ contracts/
 | `Wrapper._keep_question` | `domains/relay/wrapper.py` | 新設 | `(self, sec: Section, question: Mapping[str, Any]) -> Path` | 質問を記録の保存先（ラッパーの保存先の `stalled-question.json`）に残し、そのパスを返す |
 | `Wrapper._on_wait_like` | `domains/relay/wrapper.py` | 変更 | 今と同じ | 載せられなかった質問を「転送した」としない。失敗の回数を数え、次の打ち直しの時刻（`retry_seconds` から倍々で `retry_max_seconds` まで）を決める |
 | `Wrapper._state` | `domains/relay/wrapper.py` | 変更 | 今と同じ | `answer.json`・`denied.json`・失敗の回数を読んで `SectionState` に載せる |
-| `Wrapper._write_state` | `domains/relay/wrapper.py` | 変更 | `(self, state: str, reason: str, stall: Optional[str] = None) -> None` | 質問の止まりでは `wrapper.json` に `stall: "ask"` を書く。外のオーガナイザーのレーン（`NDF_ORGANIZER_DIR` がある）で状態が止まりになったら、自分のサブコマンドで停止の知らせ（`organizer-notice`）を書く |
+| `Wrapper._write_state` | `domains/relay/wrapper.py` | 変更 | `(self, state: str, reason: str, stall: Optional[str] = None) -> None` | 質問の止まりでは `wrapper.json` に `stall: "ask"` を書く。外のオーガナイザーのレーン（`NDF_ORGANIZER_DIR` がある）で状態が止まりになったら、自分のサブコマンドで停止の知らせ（`organizer-notice`）を書く。知らせの `at` には、止まりになった時刻を渡す（止まりが続く間は同じ値） |
 | `listing` | `domains/relay/hub.py` | 変更 | 今と同じ | 行に `wrapper.json` の `stall` を載せる |
 | `judge` | `progress/lane/liveness.py` | 変更 | 今と同じ | 回答の後の next 待ち（`awaiting_next`）の次、承認ゲートの待ちより前に、ラッパーが動いていて `stall` が `ask` なら、止まりの種類 `ask_stalled` を返す |
-| `_answer` | `domains/relay/cli.py` | 新設 | `(args: argparse.Namespace) -> int` | `ndf relay answer`: レーンの環境（`NDF_RELAY_PLAN` か `NDF_ORGANIZER_DIR` がある）なら断る。そうでなければラッパーの保存先を引き、`signals.write_answer` を呼ぶ |
+| `_answer` | `domains/relay/cli.py` | 新設 | `(args: argparse.Namespace) -> int` | `ndf relay answer`: レーンの環境（`NDF_RELAY_PLAN` か `NDF_ORGANIZER_DIR` がある）なら断る。そうでなければラッパーの保存先を引く。同じ ID の `entered` があれば成功で返す。無ければ `signals.write_answer` を呼び、同じ ID の結果を `answer_seconds` まで待つ。`entered` なら成功、`failed` と時間切れは `not_entered` で断る |
 | `_denials_reset` | `domains/relay/cli.py` | 新設 | `(args: argparse.Namespace) -> int` | `ndf relay denials-reset`: `signals.reset_denials(total_only=True)` を呼ぶ |
 
 - `Wrapper._on_answer`
   - 事前条件: 開いている質問の ID が `answer.json` の `tool_use_id` と同じ
-  - 事後条件: 今の「同じ会話を続ける」起動（`_relaunch`）で、回答の 1 行を最初の入力にした子が動いている。今の停止の手順（`_stop_if_clear`）は使わない。質問のファイルが在れば必ず `held` を返し、子を止めないためである
-  - `_stop_for_answer` の返りごとの扱い: `stopped` は起動へ進む。`held` は `answer.json` を残し、次の見回りでもう一度止める。`mismatch` は `answer.json` を消して何もしない。`alive` は今と同じく、終わらない子として終わる（`_child_alive`）
+  - 事後条件: 今の「同じ会話を続ける」起動（`_relaunch`）で、回答の 1 行を最初の入力にした子が動いている。`answer-result.json` の `entered` は、この時点では書かず、`_note_answer` が子の起動の記録を確かめて書く。今の停止の手順（`_stop_if_clear`）は使わない。質問のファイルが在れば必ず `held` を返し、子を止めないためである
+  - `_stop_for_answer` の返りごとの扱い: `stopped` は起動へ進む。`held` は `answer.json` を残し、次の見回りでもう一度止める。`mismatch` は `answer.json` を消して `failed` を書く。`alive` は `failed` を書き、今と同じく、終わらない子として終わる（`_child_alive`）
   - 副作用: 子の停止と起動、質問のファイルとシグナルファイルの削除
 - `Wrapper._on_ask_stalled`
   - 事後条件: ラッパーの状態が `stalled`・`stall: "ask"` で、理由に、止めた訳（載せられない・拒否が続いた）と保存した質問のパスがある。子は動いていない。起動の記録と質問のファイルは外してある。ラッパーは動き続け、`ask_held` は、載せられない訳なら `unsent`、拒否の訳なら `done`
   - 副作用: 子の停止、ファイルの書き込み
 - `write_answer`
-  - 副作用: `answer.json` の書き込み（質問のファイルと同じ排他の中で、開いている質問の ID を確かめてから書く）
+  - 副作用: `answer.json` の書き込み（質問のファイルと同じ排他の中で、開いている質問の ID を確かめてから書く）。前の試行の `failed` の結果は、同じ排他の中で消してから書く。前の失敗を今の試行の結果として読まないためである
 
 ### 異常系の処理
 
@@ -910,8 +914,8 @@ contracts/
 | --- | --- | --- | --- | --- | --- | --- |
 | `write_answer` | 同じ ID の質問が開いていない | 質問が閉じた・子が替わった | 排他の中で `read_question` と比べる | 呼び出し元へ返す（`no_question`） | `ndf relay answer` が `stopped`（`cause.kind` は `no_question`） | 何も書かない。耐久ワークフローは起動し直しで渡す |
 | `_answer` | ラッパーが動いていない | 止まった・名前の誤り | `registry.read_state` | 止める | 同上（`no_question`） | 同上 |
-| `Wrapper._on_answer` | 止める排他を取れない | 質問の hook が同じ排他を持っている | `_stop_for_answer` が `held` | 再試行（次の見回り。`answer.json` を残す） | 無し | 排他が空かないまま猶予を過ぎれば、耐久ワークフローが起動し直しで返す |
-| `Wrapper._on_answer` | 同じ会話を続けられない | `claude --resume` の失敗 | `_start` の結果 | 止める（今の起動の失敗と同じに、ラッパーが終わる） | ラッパーの記録（`log.jsonl`）に 1 行 | 耐久ワークフローは、猶予の後に受け取った記録が無いので起動し直しで返す |
+| `Wrapper._on_answer` | 止める排他を取れない | 質問の hook が同じ排他を持っている | `_stop_for_answer` が `held` | 再試行（次の見回り。`answer.json` を残す） | 無し | 排他が空かないまま `answer_seconds` を過ぎれば、`ndf relay answer` が `not_entered` で断り、耐久ワークフローが起動し直しで返す |
+| `Wrapper._on_answer` | 同じ会話を続けられない | `claude --resume` の失敗 | `_start` の結果 | 止める（今の起動の失敗と同じに、ラッパーが終わる） | ラッパーの記録（`log.jsonl`）に 1 行 | `failed` を書くので `ndf relay answer` が `not_entered` で断る。耐久ワークフローは起動し直しで返し、レーンの作業が空の回答は閉じずに失敗を数える |
 | `_answer` | レーンの環境からの `ndf relay answer` | `NDF_RELAY_PLAN` か `NDF_ORGANIZER_DIR` がある | `_answer` の最初 | 止める | `stopped`（`cause.kind` は `refused`） | 何も書かない |
 | `Wrapper._on_wait_like` | `ndf lanes question` の失敗 | 計画の DB の排他・時間切れ・計画のレーンでない | `self._ask_plan` が理由を返す | 再試行（間隔を倍々に広げる） | 状態の理由に「計画のリクエストへ載せられない」 | 失敗が `attempts` 回に達したら `ask_stalled`。同じ質問は同じリクエストにまとまる（今の `_same_question`） |
 | `Wrapper._on_ask_stalled` | 質問を保存できない | 保存先の権限 | `OSError` | 既定値で続ける（子は止め、理由にパスを載せない） | 状態の理由に「質問を保存できなかった」 | 止まりは知らせる |
@@ -967,8 +971,8 @@ contracts/
 | `decide` | 処理の手順の表の行ごと | `ask_failures` が上限の 1 つ手前では `forward`、上限で `ask_stalled`。`ask_retry_due` が偽なら `wait`。`ask_held` があれば、子が 0 以外で終わった状態でも `restart` にならない | — |
 | `Wrapper._on_wait_like`・`_on_ask_repost` | 失敗した質問を打ち直し、間隔が倍々に広がる | 止まった後に成功すると、リクエストが 1 件だけでき、状態が `waiting` になる | 上限の後も子が動いていれば、テストが落ちる |
 | `Wrapper._on_ask_stalled` | 状態が止まりで、理由に保存した質問のパスがある | 外のオーガナイザーのレーンでは停止の知らせが 1 件書かれる | 異常系の表の行 |
-| `write_answer`・`_answer` | 同じ ID の質問が開いていれば書く | — | ID が違う・質問が無い・ラッパーが動いていないは `no_question` |
-| `Wrapper._on_answer`・`_stop_for_answer` | 質問のファイルが在る状態で子を止め、回答の 1 行を最初の入力に、同じ会話の起動が 1 回出る | ID が違えば `mismatch` で子を止めない | 排他を取れなければ `answer.json` を残す |
+| `write_answer`・`_answer` | 同じ ID の質問が開いていれば書き、`entered` の結果で成功する | 同じ ID の `entered` があれば、打ち直しは成功する。`failed` と結果の無い時間切れ（上限の値を 0 にして確かめる）は `not_entered` | ID が違う・質問が無い・ラッパーが動いていないは `no_question` |
+| `Wrapper._on_answer`・`_stop_for_answer` | 質問のファイルが在る状態で子を止め、回答の 1 行を最初の入力に、同じ会話の起動が 1 回出る | ID が違えば `mismatch` で子を止めない。起動の記録があれば `_note_answer` が `entered` を書く | 排他を取れなければ `answer.json` を残す。起動の記録の前に子が終わると `failed` |
 | `_answer`（レーンの環境） | — | — | `NDF_RELAY_PLAN` と `NDF_ORGANIZER_DIR` のそれぞれで断り、`answer.json` が無い |
 | `judge`・`listing` | `stall` が `ask` の行は `ask_stalled`（`tests/progress/test_lane_liveness.py`） | スプリントが承認ゲートを待っていても `ask_stalled` | `/goal` の入れ直しの候補に入らない |
 | `_denials_reset` | 通算が 0 になる | ラッパーが動いていなければ何もせずに成功 | — |
@@ -981,7 +985,7 @@ contracts/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `notice_body` | `progress/plan/external.py` | 新設 | `(fields: Mapping[str, Any], ndf_version: str) -> dict[str, Any]` | 知らせの中身を、表（`ndf-files` の `organizer-notice` の `fields`）の項目だけで作る。`id` は中身（`kind`・`lane`・`with`・`files`）のハッシュから決める |
+| `notice_body` | `progress/plan/external.py` | 新設 | `(fields: Mapping[str, Any], ndf_version: str) -> dict[str, Any]` | 知らせの中身を、表（`ndf-files` の `organizer-notice` の `fields`）の項目だけで作る。`id` は中身（`kind`・`lane`・`with`・`files`）のハッシュから決める。`kind` が `lane_stalled` では、`at`（止まりになった時刻）もハッシュに含める |
 | `write_notice` | 同上 | 新設 | `(root: Path, body: Mapping[str, Any]) -> tuple[Path, bool]` | `notices/<id>.json` を書く。同じ `id` は上書きしない |
 | `lane_body` | 同上 | 新設 | `(fields: Mapping[str, Any], ndf_version: str) -> dict[str, Any]` | レーンの今の値の中身を、表の項目だけで作る |
 | `write_lane` | 同上 | 新設 | `(root: Path, body: Mapping[str, Any]) -> Path` | `lanes/<レーン>.json` を、一時ファイルからの置き換えで書く |
@@ -1018,7 +1022,7 @@ contracts/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `notice_body`・`lane_body` | 表の項目どおりの中身になる | 停止の知らせでは `with` と `files` が空の並び | 項目を足す・欠くと `ExchangeError` |
-| `write_notice` | 新しい `id` は書かれる | 同じ中身の打ち直しは同じ `id` で、偽を返す | 同じ `id` を上書きしない |
+| `write_notice` | 新しい `id` は書かれる | 同じ中身の打ち直しは同じ `id` で、偽を返す。停止の時刻が違う 2 回の停止は、別の `id` で 2 件書かれる | 同じ `id` を上書きしない |
 | `write_lane`・`read_lanes` | マージした時点では触る場所が空の並びになる | 自分のファイルは `read_lanes` に入らない | 読めないファイルを飛ばす |
 | `overlaps` | 重なったレーンとファイルを返す | 相手の触る場所が空なら重ならない | — |
 | `exchange_file`（今ある関数。パスからコントラクトの行の id を引く。関数は変えず、コントラクトに足した 2 行で通る） | `notices/<id>.json` と `lanes/<レーン>.json` が id を返す | — | 表に無いパスは None |
@@ -1083,7 +1087,7 @@ contracts/
 | パス | 書くこと |
 | --- | --- |
 | `plugins/ndf/skills/development-workflow/references/parallel.md` | 「質問に回答する」を `ndf lanes answer` の 1 コマンドの手順に書き換える（`--by`・承認ゲートの質問の引数・`returned`）。「まとめたリリース」を、`release_ready` を受けて問う手順と、`release_stuck`・`release_leftover`・`delivery_failed`・`run_down` を受けたときの手順に書き換える。組み立ての対象でない設定では今の手順のまま、と書く。見守りプロセスの警告を受けたときの手順（利用者に `ndf lanes start` を頼み、`next` をバックグラウンドで打ち直す）と、この設計のバージョンへの入れ替えの手順（`ndf lanes stop` → 入れ替え → `ndf lanes start`）を足す |
-| `plugins/ndf/skills/development-workflow/references/asking.md` | レーンの側に、区分の無い質問が拒否されたときの手順を足す（区分に当たるなら付けて出し直す。当たらなければ推奨で決め、計画のレーンは `ndf lanes decided`、外のオーガナイザーのレーンは報告に書いて `ndf relay denials-reset`） |
+| `plugins/ndf/skills/development-workflow/references/asking.md` | レーンの側に、区分の無い質問が拒否されたときの手順を足す（区分に当たるなら付けて出し直す。当たらなければ推奨で決め、計画のレーンは `ndf lanes decided`、外のオーガナイザーのレーンと、レーンの作業が無い計画のレーンは、報告に書いて `ndf relay denials-reset`） |
 | `plugins/ndf/skills/development-workflow/references/parallel-checks.md` | 計画の検査の I13（触る場所の重なり。この文書の不変条件とは別の番号）の説明に、PR をマージしたレーンの作業を比較から除くことを足す |
 | `plugins/ndf/docs/contracts/env.md`・`plugins/ndf/docs/contracts/files.md` | 列 `keeper` と足した変数の行の説明、足したファイルの行の説明 |
 | `docs/glossary/glossary.json`・`docs/glossary.md` | 設計書の「用語」の 3 語を足し、`ndf records glossary render` で作り直す |

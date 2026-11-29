@@ -109,7 +109,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
   - `src/ndf/domains/relay/signals.py`・`cli.py`・`switch_decide.py`・`wrapper.py`
   - `tests/domains/relay/test_relay_wrapper.py`・`test_relay_wrapper_question.py`・`test_relay_cli.py`
   - 再生成: `relay.args.schema.json`・`commands.md`
-- **変更内容:** 詳細設計書の「中継のラッパー」のうち、`write_answer`・`read_answer`・`_answer`・`decide` の手 `answer`・`Wrapper._on_answer`・`_stop_for_answer`、レーンの環境からの `ndf relay answer` の拒否。**最初に実機で、子を止めて同じ会話を続けたときに、開いていた質問がどう扱われるかを確かめる。** 続けられなければ `_on_answer` を足さず、返送を起動し直しだけにする（設計書の決定 5 の代わりの手段）
+- **変更内容:** 詳細設計書の「中継のラッパー」のうち、`write_answer`・`read_answer`・`write_answer_result`・`read_answer_result`・`_answer`（入力の結果を待つ）・`decide` の手 `answer`・`Wrapper._on_answer`・`_stop_for_answer`・`_note_answer`、レーンの環境からの `ndf relay answer` の拒否。**最初に実機で、子を止めて同じ会話を続けたときに、開いていた質問がどう扱われるかを確かめる。** 続けられなければ `_on_answer` を足さず、返送を起動し直しだけにする（設計書の決定 5 の代わりの手段）
 - **満たす受け入れ条件:** 無し（Task 6 が使う部品）
 - **進め方:** 実機の確認 → 失敗するテスト → 通す最小実装 → 整理
 
@@ -249,7 +249,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
   - `tests/progress/test_plan_keep.py`・`test_plan.py`
   - 再生成: `docs/contracts/files.md`・`lanes.args.schema.json`・`commands.md`
 - **変更内容:**
-  - `keep.py` の残り（`run`・`hold`・`alive`・`detach`・`ensure`・`probe`）
+  - `keep.py` の残り（`run`・`hold`・`alive`・`detach`・`ensure`・`probe`）。移行では排他のディスクリプタを `--lock-fd` で引き継ぐ
   - `_cmd_keep`・`_detach_keep`・`_dispatch`
   - `run.detach` の削除
   - `start_plan` がやめた `run_down` を閉じること
@@ -290,7 +290,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
   - `skills/development-workflow/references/asking.md`
   - `tests/progress/test_plan.py`
   - 再生成: `lanes.args.schema.json`・`commands.md`
-- **変更内容:** `record_decided`・`_cmd_decided`・`_reset_denials`、`ask_request` が `source`・`reading` をリクエストの中身へコピーすること。レーンの側の手順（拒否されたら、区分に当たるなら付けて出し直し、当たらなければ推奨で決めて記録する）を `asking.md` に足す
+- **変更内容:** `record_decided`・`_cmd_decided`・`_reset_denials`、`ask_request` が `source`・`reading` をリクエストの中身へコピーすること。レーンの側の手順（拒否されたら、区分に当たるなら付けて出し直し、当たらなければ推奨で決めて記録する。レーンの作業が無くて記録できなければ、報告に書いて `ndf relay denials-reset` を打つ）を `asking.md` に足す。`ndf lanes decided` の断りの理由にも同じ手順を示す
 - **満たす受け入れ条件:** 4304:3
 - **進め方:** 失敗するテスト（`lane_decided` に質問・選んだ選択肢・理由が載る。レーンの作業が無ければ断る）→ 通す最小実装 → 整理
 
