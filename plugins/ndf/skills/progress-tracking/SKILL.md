@@ -117,8 +117,14 @@ ndf progress show <ステートマシンの ID>
   承認を取り直すかは、`ndf ci merge` が `approval_stale` で止まったときだけ、下の表で決める。
   承認した HEAD が既にマージ済みなら、マージは打たない。
   `ndf ci merge` には、承認した HEAD を `--approved-head`、承認したマージ先を `--approved-base` に組で渡す。
-  HEAD は `ndf answer head <ID> --gate design` の `metrics.head` から取る。マージ先は、承認した質問の承認資料と同じディレクトリの
-  `<質問の id>.target.json` の `base` から取る（質問の id は、打った `ndf answer` の `--gate` の値）。
+  HEAD は、だれが承認したかによらず `ndf answer head <ID> --gate design` の `metrics.head` から取る。PR とマージ先の取り所は、承認の書き手で分かれる。
+  MVV 判定が書いた承認（`fast`・`auto`）は承認資料と `<質問の id>.target.json` を作らないためである。
+
+  | 承認の書き手 | `--pr` と `--approved-base` の取り所 |
+  | --- | --- |
+  | 人の回答（`ndf answer`） | 承認した質問の承認資料と同じディレクトリの `<質問の id>.target.json` の `pr` と `base`（質問の id は、打った `ndf answer` の `--gate` の値） |
+  | MVV 判定（`ndf answer list <ID>` の最後の `gate` が `design` の行の `by` が `service:mvv`） | その行の `pr` と `base`。どちらかが `null` なら、承認が対象を記録していないので、マージせずに `ndf progress question <ID> 設計 --pr <番号>` で質問し直す（下の「質問し直す」） |
+
   `--production-gate stale` も渡す（工程の `design-merge` と同じ）。省くと、承認の証跡が無いときに、回答のコマンドを持たない別の承認待ちで止まる
 - **承認を記録したら、打った `ndf answer` のコマンドを、引数を削らずに引継ぎ文書に残す。** 下の「証跡だけを書き直す」で、同じ回答を送り直すのに使う。
   `ndf answer list` はキーを出さないので、セッションを切った後は引継ぎ文書（`development-workflow` の `references/handoff.md`）が

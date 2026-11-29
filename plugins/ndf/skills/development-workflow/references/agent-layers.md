@@ -202,7 +202,7 @@ ndf progress finish <ステートマシンの ID> "<工程>" --output <終えた
   | `next` の結果 | すること |
   | --- | --- |
   | `gate` | 承認の手順へ進む（[approval-answer.md](approval-answer.md)） |
-  | `stopped`（`precondition`）で、承認した設計 PR がマージされていないと述べる（`fast`・`auto` で MVV 判定が承認を書いた後も含む） | 承認は有効なので取り直さない。[progress-tracking の「回答待ちの後の順序」](../../progress-tracking/SKILL.md#承認ゲートを持つ工程を手で終える)の引数（承認した HEAD とマージ先）で `ndf ci merge` を打ってマージし、マージ済みになってから `next` を打つ。マージせずに打ち直すと、同じ停止が返り続ける |
+  | `stopped`（`precondition`）で、承認した設計 PR がマージされていないと述べる（`fast`・`auto` で MVV 判定が承認を書いた後も含む） | 承認は有効なので取り直さない。承認した PR・HEAD・マージ先で `ndf ci merge` を打ってマージし、マージ済みになってから `next` を打つ。マージせずに打ち直すと、同じ停止が返り続ける。引数の取り方と、マージが止まったときの進め方は [progress-tracking の「回答待ちの後の順序」](../../progress-tracking/SKILL.md#承認ゲートを持つ工程を手で終える)にある。MVV 判定が書いた承認は承認資料と `<質問の id>.target.json` を作らないので、PR とマージ先は `ndf answer list <ID>` の承認の行から取る（同じセクションの表） |
   | ほかの `stopped` | 結果の理由と再開の手順に従う |
   | `ok` で、結果の `next` に `ndf progress next` が載った | その指示のとおりに `next` を打つ |
 
