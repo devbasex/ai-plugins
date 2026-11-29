@@ -1,6 +1,6 @@
 # #4304 の詳細設計: 並列の計画の進行管理を耐久ワークフローと `ndf lanes` のコマンドへ移す
 
-設計書 [issue-4304-design.md](./issue-4304-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。この文書の「今の」は、この設計で変える前のコードを指す。番号は、次の文書を指す。
+設計書 [issue-4304-design.md](./issue-4304-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。この文書の「今の」は、この設計で変える前のコードを指す。レーン・ラッパー・手・見守りプロセスなどの語の意味は、設計書の「今の姿」の表と「用語」、要求仕様の「用語」にある。計画（並列の計画）とプラン（`ndf plan` が流すステップの並び）は、別のものである。番号は、次の文書を指す。
 
 - 決定の番号: [issue-4304-design-decisions.md](./issue-4304-design-decisions.md)
 - 不変条件の番号（I1〜I11）: 設計書の「ドメインモデル」
@@ -239,9 +239,9 @@ contracts/
 | `decide` | 同上 | 変更 | 今と同じ | 5 つの手の結果を受ける分岐を足す |
 
 - スナップショットの項目の形（耐久の記録へ書くので、JSON にできる値にする）
-  - `deliveries`: （リクエスト, レーン, 行, 渡した記録があるか, 受け取った記録があるか, `delivery_failed` が開いているか）の並び。回答（`request_answered`）か結果（`release_recorded`）があり、開いているレーンのリクエストだけを載せる
-  - `merged`: （レーン, 行, スプリントの ID）の並び。PR のマージの記録があり、`touches_released` が無い、実行中か終わったスプリントの行
-  - `overlaps`: 開いている `touches_overlap` のリクエストのキーの並び（#4295 の実装が入るまで空）
+  - `deliveries`: （リクエスト, レーン, レーンの作業, 渡した記録があるか, 受け取った記録があるか, `delivery_failed` が開いているか）の並び。回答（`request_answered`）か結果（`release_recorded`）があり、開いているレーンのリクエストだけを載せる
+  - `merged`: （レーン, レーンの作業, スプリントの ID）の並び。PR のマージの記録があり、`touches_released` が無い、実行中か終わったスプリント
+  - `overlaps`: 開いている `touches_overlap` のリクエストのキーの並び（触る場所をファイル単位にして設計から決める変更 #4295 https://github.com/devbasex/ai-plugins/issues/4295 の実装が入るまで空）
   - `release`: `{"phase": <語>, "batch": [<リクエスト>...], "ready": <リクエストか null>}`。`phase` は `release_assemble.phase` の語
 
 ### 処理の手順
@@ -272,7 +272,7 @@ contracts/
 | `_deliveries` | 前の観測で開いていた `delivery_failed` が閉じた | 失敗の回数を 0 に戻し、`Deliver` を出す |
 | `_release_act` | `phase` が `ready`（回答待ち）・`stuck`・`leftover` | 何もしない（I10） |
 
-- 繰り返しの終わる条件: 1 回の観測で同じ手を 2 回出さない。`Deliver`・`Release`・`Order`・`Assemble`・`Settle` の結果を受けた後は、スナップショットから当のリクエストか行を外して `_after_observe` へ戻る。今の `_after_withdraw` と同じ形である。`Assemble` と `Settle` は 1 回の観測に 1 回だけ出し、次は観測の後にする
+- 繰り返しの終わる条件: 1 回の観測で同じ手を 2 回出さない。`Deliver`・`Release`・`Order`・`Assemble`・`Settle` の結果を受けた後は、スナップショットから当のリクエストかレーンの作業を外して `_after_observe` へ戻る。今の `_after_withdraw` と同じ形である。`Assemble` と `Settle` は 1 回の観測に 1 回だけ出し、次は観測の後にする
 - 猶予は、今の起動の期限（`_tick_waits`）と同じに観測の回数で数える。判断は時計を読まない
 - 計画が完了になる条件（`snap.complete`）は今のまま、開いたリクエストが無いことを含む。返送待ちのリクエストと `release_ready` が開いている間は完了しない
 
@@ -310,7 +310,7 @@ contracts/
 | `order` | 同上 | 新設 | `@durable.step (spec: dict[str, Any], request: str) -> dict[str, Any]` | `rules.default_order` の結果どおりに `lane_changed`（`rule` 付き）と `request_closed` を書く |
 | `assemble` | 同上 | 新設 | `@durable.step (spec: dict[str, Any], batch: list[str]) -> dict[str, Any]` | `release_assemble.advance_assembly` を呼ぶ |
 | `settle` | 同上 | 新設 | `@durable.step (spec: dict[str, Any], ready: str) -> dict[str, Any]` | `release_assemble.advance_settle` を呼ぶ |
-| `snapshot_of` | 同上 | 変更 | `(view, rows, found=None, moved=None, spent=(), merged: Sequence[tuple[str, str, str]] = (), release: Optional[Mapping[str, Any]] = None) -> dict[str, Any]` | `answered` から、回答か結果を記録した開いたリクエストを持つ行を外す。`with_progress` で 4 つの観測を載せる |
+| `snapshot_of` | 同上 | 変更 | `(view, rows, found=None, moved=None, spent=(), merged: Sequence[tuple[str, str, str]] = (), release: Optional[Mapping[str, Any]] = None) -> dict[str, Any]` | `answered` から、回答か結果を記録した開いたリクエストを持つレーンの作業を外す。`with_progress` で 4 つの観測を載せる |
 | `observe` | 同上 | 変更 | 今と同じ | 同じトランザクションで `merged_rows` と `release_assemble.phase` を読む |
 | `_perform` | 同上 | 変更 | 今と同じ | 5 つの手を耐久ステップへ渡す |
 | `policy` | 同上 | 変更 | 今と同じ | 上限 `parallel-run.deliver` を読む |
@@ -322,13 +322,13 @@ contracts/
 | `session` | `core/durable.py` | 変更 | `(root: Path, run_key: str, database_url: str \| None = None, revision: int = 0) -> Iterator[SweepResult]` | `launch` へ渡す |
 
 - `merged_rows`
-  - 事後条件: 返す行は、次のどちらかのスプリントである。開発ループの行は返さない（決定 9）
+  - 事後条件: 返すレーンの作業は、次のどちらかのスプリントである。開発ループのレーンの作業は返さない（決定 9）
     - 工程「Pull Request」の結果が `ok` で、`metrics.merge` が `deferred` でないスプリント
     - テンプレート `release` のステップ `release-merge` が成功したスプリント
   - （未確認: 工程の結果の `metrics.merge` と `release-merge` の成功を、スプリントのステートマシンのどの事象の中身から読むか。定義は `skills/development-workflow/references/production-merge.md` と `core/production_merge.py` にある。実装の最初に、マージを先送りしたスプリントの記録で確かめる）
 - `deliver`
   - 事前条件: リクエストに回答（`Request.answer`）か結果（`Request.release`）がある
-  - 事後条件: `close` が偽で成功したら、`answer_delivered`（`via` は `screen` か `launch`）がある。`close` が真で、行に受け取った記録（`resumed_seq` ≥ 回答の番号）があれば、`request_closed`（書き込み元は耐久ワークフロー）がある
+  - 事後条件: `close` が偽で成功したら、`answer_delivered`（`via` は `screen` か `launch`）がある。`close` が真で、レーンの作業に受け取った記録（`resumed_seq` ≥ 回答の番号）があれば、`request_closed`（書き込み元は耐久ワークフロー）がある
   - 副作用: `ndf relay answer` の起動、`ndf relay spawn --replace` の起動（今の `launch.replace`）、ステートマシンへの追記
 - `order`
   - 副作用: ステートマシンへの追記。計画の検査（`lane.checked_write`）を通す
@@ -375,8 +375,8 @@ contracts/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `snapshot_of` | 回答を記録した行が `answered` に無く、`deliveries` にある | `ndf lanes answered` だけで回答した行は `answered` に残る。`delivery_failed` が開いていても `answered` に戻らない | — |
-| `merged_rows` | マージの記録があるスプリントを返す | 先送り（`deferred`）だけなら返さず、`release-merge` の成功の後は返す。開発ループの行は返さない | — |
+| `snapshot_of` | 回答を記録したレーンの作業が `answered` に無く、`deliveries` にある | `ndf lanes answered` だけで回答したレーンの作業は `answered` に残る。`delivery_failed` が開いていても `answered` に戻らない | — |
+| `merged_rows` | マージの記録があるスプリントを返す | 先送り（`deferred`）だけなら返さず、`release-merge` の成功の後は返す。開発ループのレーンの作業は返さない | — |
 | `deliver` | 質問が開いているラッパーには `ndf relay answer` が 1 回、そうでなければ起動し直しが 1 回出る | 開いた質問のあるラッパーを起動し直さない | 異常系の表の `deliver` の行ごと |
 | `order` | 後の側のレーンに `rule` 付きの `lane_changed` が書かれ、知らせが閉じる | 効くレーンが無い知らせは、理由付きで閉じるだけ | 輪になる組は何も書かない |
 | `workflow_id`・`app_version` | 番号が ID とアプリのバージョンに入る | `revision=0` は今と同じ名前（`ndf plan` の実行が変わらない） | `durable.FORMAT` が今の値のまま |
@@ -402,7 +402,7 @@ contracts/
     2. 最初に `ndf lanes row resumed <スプリントのステートマシンの ID>` を打つ指示
     3. 続け方（スプリントは `ndf progress next <ID>`、開発ループは `ndf loop get <レーン>`）
 - `pending`
-  - 事後条件: 受け取ったかどうかは、行の `resumed_seq` が、その回答を載せた `row_answered` の番号以上かで決める。`row_answered` を持たないリクエスト（レーンの作業を特定できないもの）は載せない
+  - 事後条件: 受け取ったかどうかは、レーンの作業の `resumed_seq` が、その回答を載せた `row_answered` の番号以上かで決める。`row_answered` を持たないリクエスト（レーンの作業を特定できないもの）は載せない
 - `to_wrapper`
   - 事前条件: リクエストの中身に `tool_use_id` がある（リリースのリクエストには無いので、呼ばずに起動し直しへ進む）
   - 副作用: 自分のサブコマンドの起動
@@ -430,7 +430,7 @@ contracts/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `answer_line` | スプリントの行で `ndf lanes row resumed` と `ndf progress next` を含む | 開発ループの行では `ndf loop get <レーン>` になる。改行を含む理由は 1 行に畳む | — |
+| `answer_line` | スプリントのレーンの作業で `ndf lanes row resumed` と `ndf progress next` を含む | 開発ループのレーンの作業では `ndf loop get <レーン>` になる。改行を含む理由は 1 行に畳む | — |
 | `pending` | 回答を記録した開いたリクエストを返す | 閉じたリクエストと、回答の無いリクエストは返さない | — |
 | `to_wrapper` | `ok` の結果を真で返す | — | 異常系の表の 2 行 |
 | `close_delivered` | 受け取った記録があれば閉じる | 受け取った記録が無ければ書かない | 閉じたリクエストでは None |
@@ -444,7 +444,7 @@ contracts/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `default_order` | `progress/lane/rules.py` | 新設 | `(view: PlanView, lanes: Lanes, notice: Mapping[str, Any]) -> tuple[str, Optional[str], Optional[str]]` | 重なりの知らせの中身から、（結果の語, 後にするレーン, 足す `after`）を返す純粋な関数 |
-| `_concurrent_pairs` | 同上 | 変更 | `(edges, lanes: Lanes, a: str, b: str, released: frozenset[tuple[str, str]] = frozenset()) -> list[str]` | 外した行（レーン, 行）を、同時に動き得る組から除く |
+| `_concurrent_pairs` | 同上 | 変更 | `(edges, lanes: Lanes, a: str, b: str, released: frozenset[tuple[str, str]] = frozenset()) -> list[str]` | 外したレーンの作業（レーン, レーンの作業）を、同時に動き得る組から除く |
 | `_touch_errors` | 同上 | 変更 | 今と同じ | `view.released` を `_concurrent_pairs` へ渡す |
 
 ### 処理の手順
@@ -473,7 +473,7 @@ contracts/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `default_order` | 処理の手順の表の行ごと | 両方が未着手で名前が辞書順に並ぶ組 | 輪になる組は `cycle` |
-| `plan_errors`（I6） | 外した行を持つレーンと同じ場所を触るレーンの追加が通る | 同じレーンの残りの行とは、今のとおり重なりで断る。`touches_released` が無ければ今と同じ | — |
+| `plan_errors`（I6） | 外したレーンの作業を持つレーンと同じ場所を触るレーンの追加が通る | 同じレーンの残りの行とは、今のとおり重なりで断る。`touches_released` が無ければ今と同じ | — |
 
 ## まとめたリリースの組み立て
 
@@ -1000,7 +1000,7 @@ contracts/
   - `touches_released`: `PlanView.released` に（レーン, `row`）を足す
   - `lane_decided`: `PlanView.decided` に中身を足す
   - `request_closed` の `level`: `Request.level` に置く
-- `ndf lanes status` の `metrics` に、`decided`（`PlanView.decided`）と、開いたリクエストごとの `answer`・`delivered` を足す。足す場所は `plan._plan_metrics` で、オーガナイザーが E6 を読む場所である
+- `ndf lanes status` の `metrics` に、`decided`（`PlanView.decided`）と、開いたリクエストごとの `answer`・`delivered` を足す。足す場所は `plan._plan_metrics` で、オーガナイザーが、設計書の「ドメインイベント」の E6（レーンが区分の無い質問を決めた記録）を読む場所である
 
 ### 内部のデータと定数
 
@@ -1039,7 +1039,7 @@ contracts/
 | --- | --- |
 | `plugins/ndf/skills/development-workflow/references/parallel.md` | 「質問に回答する」を `ndf lanes answer` の 1 コマンドの手順に書き換える（`--by`・承認ゲートの質問の引数・`returned`）。「まとめたリリース」を、`release_ready` を受けて問う手順と、`release_stuck`・`release_leftover`・`delivery_failed`・`run_down` を受けたときの手順に書き換える。組み立ての対象でない設定では今の手順のまま、と書く。見守りプロセスの警告を受けたときの手順（利用者に `ndf lanes start` を頼み、`next` をバックグラウンドで打ち直す）と、この設計のバージョンへの入れ替えの手順（`ndf lanes stop` → 入れ替え → `ndf lanes start`）を足す |
 | `plugins/ndf/skills/development-workflow/references/asking.md` | レーンの側に、区分の無い質問が拒否されたときの手順を足す（区分に当たるなら付けて出し直す。当たらなければ推奨で決め、計画のレーンは `ndf lanes decided`、外のオーガナイザーのレーンは報告に書いて `ndf relay denials-reset`） |
-| `plugins/ndf/skills/development-workflow/references/parallel-checks.md` | 計画の検査の I13 の説明に、PR をマージしたレーンの作業を比較から除くことを足す |
+| `plugins/ndf/skills/development-workflow/references/parallel-checks.md` | 計画の検査の I13（触る場所の重なり。この文書の不変条件とは別の番号）の説明に、PR をマージしたレーンの作業を比較から除くことを足す |
 | `plugins/ndf/docs/contracts/env.md`・`plugins/ndf/docs/contracts/files.md` | 列 `keeper` と足した変数の行の説明、足したファイルの行の説明 |
 | `docs/glossary/glossary.json`・`docs/glossary.md` | 設計書の「用語」の 3 語を足し、`ndf records glossary render` で作り直す |
 
