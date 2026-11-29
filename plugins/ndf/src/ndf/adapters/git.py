@@ -255,11 +255,13 @@ class _Batch:
         if self.ended is not None:
             return
         self.proc.kill()
-        # git が終わると書き込みは失敗（`BrokenPipeError`）で戻り、標準エラーは終わりまで読める
-        if writer is not None:
+        # git が終わると書き込みは失敗（`BrokenPipeError`）で戻り、標準エラーは終わりまで読める。開始の前に中断された
+        # スレッドは `join` すると `RuntimeError` になり元の中断を隠すので、開始したスレッドだけを回収する
+        if writer is not None and writer.ident is not None:
             writer.join()
         self.ended = self.proc.wait()
-        self.drain.join()
+        if self.drain.ident is not None:
+            self.drain.join()
         for stream in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
             try:
                 if stream is not None:

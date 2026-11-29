@@ -6,6 +6,7 @@ import io
 import json
 import os
 import subprocess
+import threading
 from pathlib import Path
 
 import git_sandbox
@@ -390,6 +391,52 @@ def test_object_reader_reads_every_call_with_one_run(monkeypatch: pytest.MonkeyP
         assert read("HEAD:a", "HEAD:nope") == [("blob", b"a\n"), None]
         assert read("HEAD:b") == [("blob", b"b")]
     assert [(p.cmd, p.stdin.getvalue()) for p in _FakeBatch.started] == [(["git", "cat-file", "--batch"], b"HEAD:a\nHEAD:nope\nHEAD:b\n")]
+
+
+class _InterruptedBatch(_FakeBatch):
+    """`_FakeBatch` に、終わらせる・待つの順を記録する `kill` と `wait` を足したもの。"""
+
+    events: list[str] = []
+
+    def kill(self) -> None:
+        _InterruptedBatch.events.append("kill")
+
+    def wait(self):
+        _InterruptedBatch.events.append("wait")
+        return -9
+
+
+@pytest.mark.parametrize("where", ["writer-start", "read"])
+def test_object_reader_kills_git_and_keeps_the_interrupt(monkeypatch: pytest.MonkeyPatch, where: str) -> None:
+    # 一括読み出しの中断（書き込みのスレッドの開始の途中・応答の読み出しの途中）では、git を終わらせてから終わりを待ち、
+    # パイプを閉じて、元の中断をそのまま通す（後始末の誤りで置き換えない）
+    _FakeBatch.started, _FakeBatch.out, _InterruptedBatch.events = [], b"", []
+    monkeypatch.setattr(subprocess, "Popen", _InterruptedBatch)
+    if where == "writer-start":
+        # 標準エラーを読むスレッドは開始させ、次の書き込みのスレッドの開始で中断する
+        real_start, calls = threading.Thread.start, []
+
+        def start(self) -> None:
+            calls.append(self)
+            if len(calls) > 1:
+                raise KeyboardInterrupt
+            real_start(self)
+
+        monkeypatch.setattr(threading.Thread, "start", start)
+        names = [f"HEAD:{i:05d}" for i in range(1000)]  # `PIPE_BUF` より長い入力で、書き込みのスレッドを使わせる
+    else:
+
+        def interrupted(stream):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(git, "_batch_entry", interrupted)
+        names = ["HEAD:a"]
+    with pytest.raises(KeyboardInterrupt):
+        with git.Git(Path("/w")).object_reader() as read:
+            read(*names)
+    (proc,) = _FakeBatch.started
+    assert _InterruptedBatch.events == ["kill", "wait"]
+    assert proc.stdout.closed and proc.stderr.closed
 
 
 def test_object_reader_does_not_start_git_without_a_name(monkeypatch: pytest.MonkeyPatch) -> None:
