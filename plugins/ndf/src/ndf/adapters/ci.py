@@ -535,7 +535,28 @@ class WatchResult:
         return "infra_wait" if kind == "ci_pending" and self.runner_exhausted else kind
 
 
-def _next_interval(previous: Optional[Reading], reading: Reading, interval: float, policy: limits.Policy) -> float:
+def poll(
+    read: Callable[[], T], settled: Callable[[T], bool], until: float, clock: Callable[[], float], sleep: Callable[[float], None]
+) -> tuple[T, bool]:
+    """`settled` が真になるか時刻 `until`（`clock` の値）まで、`read` を方針 `test-triage.check-wait` の間隔で読み直す（#4795）。
+
+    間隔は `Watch` と同じ規則（`_next_interval`。読んだ値が変わらない間は伸ばす）で、最後の眠りは `until` までの残りに縮め、
+    期限の時刻に最後の 1 回を読む。返すのは最後に読んだ値と、`settled` が真になったか（期限に当たったら偽）。"""
+    policy = limits.policy("test-triage.check-wait")
+    interval, previous = float(policy.interval), None
+    while True:
+        value = read()
+        if settled(value):
+            return value, True
+        now = clock()
+        if now >= until:
+            return value, False
+        interval = _next_interval(previous, value, interval, policy)
+        previous = value
+        sleep(min(interval, until - now))
+
+
+def _next_interval(previous: Optional[Any], reading: Any, interval: float, policy: limits.Policy) -> float:
     """この周の眠りの間隔。最初の周は最初の値、変化が無い間は前の間隔に倍率をかけて伸ばす（頭打ちは `max_interval`）。
 
     読んだ結果が変わった（チェックが動いた）周は、倍率 1 ステップだけ縮める（最初の値より短くしない。不足 g）。

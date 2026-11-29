@@ -18,10 +18,10 @@ import uuid
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf import cli
+from ndf import ci_queue, cli
 from ndf.adapters import git
 from ndf.adapters import github as github_mod
-from ndf.adapters import github_merge
+from ndf.adapters import github_merge, github_queue
 from ndf.adapters.ci import (
     Classifier,
     FailedTestSource,
@@ -36,6 +36,7 @@ from ndf.adapters.ci import (
 )
 from ndf.adapters.github import GitHub, MergeExpect, MergeOutcome, Pull
 from ndf.contracts import result
+from ndf.adapters.github_rules import method_facts_of
 from ndf.core import actors, approval_words, branch_strategy, merge_approval, merge_method, production_merge, release_config
 from ndf.core.production_merge import Verdict
 from ndf.domains.release import land, route_decide
@@ -79,6 +80,7 @@ def _parser() -> argparse.ArgumentParser:
     w2.add_argument("--answer-record", required=True, help="ndf plan next --answer が書いた回答の記録")
     w2.add_argument("--presented", required=True, help="承認待ちのステップが書いた承認の対象のファイル")
     w2.set_defaults(run=_answer)
+    ci_queue.add_queue_check(sub, _hub)
     return p
 
 
@@ -127,6 +129,11 @@ def _add_merge(sub: argparse._SubParsersAction) -> None:
         "--approval",
         type=int,
         help="承認した回答の SSOT のコメントの ID。今の有効な最新の承認でなければ approval_stale で止まる（--approved-config も渡す）",
+    )
+    m.add_argument(
+        "--requeue",
+        action="store_true",
+        help="キューの待ちの期限の後に入れ直す（再投入の回数の上限と稼働状況の回復は、付けなくても同じく確かめる）",
     )
     m.set_defaults(run=_merge)
 
@@ -604,7 +611,7 @@ class _Rejudge:
 
 
 # 提示に結び付いたマージが止まったときに添える再開の手順（release の手順 4 の approval_stale の行）
-_REMAKE = "資料と質問を作り直して提示し直す"
+_REMAKE = ci_queue.REMAKE
 
 
 def _void_detail(pull: Pull, bound: merge_approval.BoundNow, why: str) -> str:
@@ -640,9 +647,11 @@ def _bound_check(
         detail = _void_detail(pull, bound, void) if void is not None else None
     if detail is None:
         return None
+    stale = _stale(target, detail)
     if pull.queued or pair.pull.in_queue:
-        hub.dequeue(pull.number)
-    return _stale(target, detail)
+        now, mine = ci_queue.Held(pair.pull.enqueued_at, pair.base.oid), args.approval if args.approval is not None else 0
+        stale["outputs"] = {"dequeue": ci_queue.release_hold(hub, pull, mine, now, "古いマージのコマンド", seen)}
+    return stale
 
 
 class _Plan(NamedTuple):
@@ -651,6 +660,8 @@ class _Plan(NamedTuple):
     tip: Optional[str] = None
     branch: str = ""
     commit: str = ""
+    # 真なら提示に結び付いたマージを merge queue で入れ、キューを出るまで待つ（`ci_queue.merge_bound`。#4795）
+    queue: bool = False
 
 
 def _strategy_of(text: Optional[str]) -> Optional[branch_strategy.Strategy]:
@@ -685,6 +696,8 @@ def _method_check(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: relea
     method, commit = strategy.merge_method, strategy.merge_commit
     if bound and method == merge_method.DIRECT:
         return _Plan(), _refused(pull, f"merge.method が direct では承認した条件をマージの確定の時点で守れない。{_UNENFORCEABLE[method]}")
+    if bound and method == merge_method.QUEUE:
+        return _queue_plan(hub, pull, pair, commit)
     facts = hub.method_rules(pull.base_ref, pair.strict_protected, pair.protected)
     if facts is None:
         return _Plan(), _refused(pull, f"マージ先 {pull.base_ref} の規則を読めない（merge.method を確かめずにマージしない）")
@@ -698,6 +711,21 @@ def _method_check(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: relea
     if method == merge_method.STRICT and not facts.present:
         return _Plan(tip, pull.base_ref, commit), None
     return _Plan(), None
+
+
+def _queue_plan(hub: GitHub, pull: Pull, pair: release_config.ConfigPair, commit: str) -> tuple[_Plan, Optional[dict]]:
+    """`--approved-config` を受けた `merge-queue` のマージ: 規則の一覧を 1 回読み、進め方とキューの検査を照らせる構成かを確かめる。"""
+    try:
+        rules = hub.branch_rules(pull.base_ref)
+    except github_mod.GitHubError:  # 読めない規則ではキューへ入れずに止める
+        return _Plan(), _refused(pull, f"マージ先 {pull.base_ref} の規則を読めない（merge.method を確かめずにマージしない）")
+    facts = method_facts_of(rules, pair.strict_protected, pair.protected)
+    flow = merge_method.queue_workflow(rules)
+    text = github_queue.rule_workflow_text(hub, flow.repository_id, flow.path, flow.sha) if flow is not None else None
+    why = merge_method.rule_refusal(merge_method.QUEUE, commit, facts, None) or merge_method.queue_refusal(
+        rules, github_queue.actions_app_id(hub), text
+    )
+    return (_Plan(), _refused(pull, why)) if why is not None else (_Plan(queue=True), None)
 
 
 def _refused(pull: Pull, detail: str) -> dict:
@@ -822,12 +850,48 @@ def _merge(args: argparse.Namespace) -> dict:
     if refused is not None:
         return refused
     rejudge = _Rejudge(hub, pull, target, verdict, approved_by, _Held(pair.base.text, args.approved_config, bound))
+    return _send_merge(args, hub, _Reading(pull, target, pair), plan, rejudge, head)
+
+
+def _send_merge(args: argparse.Namespace, hub: GitHub, got: "_Reading", plan: _Plan, rejudge: _Rejudge, head: Optional[str]) -> dict:
+    """決めた送り方でマージを送る: 提示に結び付いた merge queue（キューを出るまで待つ）・規則の無い `strict` の早送り・`GitHub.merge`。"""
+    pull, pair = got.pull, got.pair
+    expect_head = head if head is not None else pull.head_sha
+    if plan.queue:
+        return _queue_merge(args, hub, got, rejudge, expect_head)
     if plan.tip is not None:
         outcome = _fast_forward(hub, pull, pair, plan, rejudge, head)
     else:
-        expect = MergeExpect(pull, pull.base_ref, pull.head_sha, PROJECT_FILE, pair.base.oid, rejudge, always=bound is not None)
-        outcome = hub.merge(pull.number, expect_head=head if head is not None else pull.head_sha, method=args.method, expect=expect)
-    return _merged(args, target, outcome, rejudge.verdict, rejudge.approved_by)
+        expect = MergeExpect(
+            pull, pull.base_ref, pull.head_sha, PROJECT_FILE, pair.base.oid, rejudge, always=rejudge.held.bound is not None
+        )
+        outcome = hub.merge(pull.number, expect_head=expect_head, method=args.method, expect=expect)
+    return _merged(args, got.target, outcome, rejudge.verdict, rejudge.approved_by)
+
+
+class _Reading(NamedTuple):
+    """`_merge` が読んだ PR・承認の対象・設定の照会の応答。"""
+
+    pull: Pull
+    target: merge_approval.MergeTarget
+    pair: release_config.ConfigPair
+
+
+def _queue_merge(args: argparse.Namespace, hub: GitHub, got: _Reading, rejudge: _Rejudge, expect_head: str) -> dict:
+    """提示に結び付いたマージを merge queue で入れ、キューを出るまで待つ（`ci_queue.merge_bound`。#4795）。"""
+    pull, pair = got.pull, got.pair
+    assert rejudge.held.bound is not None  # 呼び手は提示に結び付いたマージだけを渡す
+
+    def send(before: Any) -> MergeOutcome:
+        expect = MergeExpect(pull, pull.base_ref, pull.head_sha, PROJECT_FILE, pair.base.oid, rejudge, True, before, queue_only=True)
+        return hub.merge(pull.number, expect_head=expect_head, method=args.method, expect=expect)
+
+    def finish(outcome: MergeOutcome) -> dict:
+        return _merged(args, got.target, outcome, rejudge.verdict, rejudge.approved_by)
+
+    argv = [TOOL, *args.argv]
+    waiting = ci_queue.Waiting(hub, pull, rejudge.held.bound, hub.viewer(), ci_queue.wait_seconds(args), send, finish, argv)
+    return ci_queue.merge_bound(waiting, pair)
 
 
 def _ask_approval(args: argparse.Namespace) -> dict:
@@ -919,6 +983,8 @@ def _answer(args: argparse.Namespace) -> dict:
 
 def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
+    # 同じ照らし合わせで打ち直すコマンド（キューの待ちの期限の後の `--requeue`）は、受けた引数をそのまま使う
+    args.argv = list(argv)
     try:
         out = args.run(args)
     except github_mod.GitHubError as exc:

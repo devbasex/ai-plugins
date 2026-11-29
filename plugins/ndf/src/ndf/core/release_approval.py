@@ -16,8 +16,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
-from typing import NamedTuple, Optional
+from collections.abc import Callable, Sequence
+from typing import NamedTuple, Optional, TypeVar
 
 from ndf import identity
 from ndf.adapters.github import Authored, text_of
@@ -352,6 +352,21 @@ def legacy_settled(timeline: Timeline, comment_id: int, base: str) -> bool:
         return False
     posted = timeline.items[at][2]
     return bool(posted) and any(p.base == base and p.merged and "" < p.merged_at < posted for p in timeline.config_pulls)
+
+
+K = TypeVar("K")
+V = TypeVar("V")
+
+
+def first_per_key(items: Sequence[V], key: Callable[[V], K], order: Callable[[V], int]) -> list[V]:
+    """`key` の値ごとに `order`（コメントの ID）が最も小さい 1 件だけを有効とし、`order` の順に返す（#4795）。
+
+    同じ承認と順番の組の起動の要求・キューへの追加を、2 つのセッションが同時に記録しても、送るのは 1 回にする規則である。
+    `dispatch-merge` の起動の要求とキューへの追加の記録が、マーカーを分けて同じ規則を使う。"""
+    first: dict[K, V] = {}
+    for item in sorted(items, key=order):
+        first.setdefault(key(item), item)
+    return sorted(first.values(), key=order)
 
 
 def latest_presentation(presented: Sequence[Presentation], head: str) -> Optional[Presentation]:

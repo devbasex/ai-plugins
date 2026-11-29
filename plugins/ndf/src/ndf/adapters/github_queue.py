@@ -1,0 +1,139 @@
+"""マージキューと参照の書き込み、キューの検査の構成を確かめる読み取り（`ndf.adapters.github.GitHub` から分けた。#4795）。
+
+- `dequeue`: 外す前の照会で、マージ済み・キューに無い・項目が入れ替わったを見分け、外した結果（`github_merge.Dequeued`）を返す。
+  外す変更が失敗したら照会を 1 回だけ打ち直し、その間にキューがマージを終えていれば `merged` を返す
+- `enqueue_only`: REST のマージを送らずにキューへの追加だけを送る（提示に結び付いたマージ。キューの無いマージ先は `refused`）
+- `actions_app_id`・`rule_workflow_text`: キューの検査を照らせる構成か（`merge_method.queue_checkable`）を決める読み取り
+
+`GitHub` の口（`dequeue`・`in_merge_queue`・`update_ref`）はここを呼ぶ。`github` を最上位で読まない
+（`github` がこのモジュールを読むので、輪を作らない）。
+"""
+
+from __future__ import annotations
+
+import base64
+from typing import Any, Optional, Protocol
+from urllib.parse import quote, urlsplit
+
+from ndf.adapters import github_merge
+from ndf.adapters.github_limits import GitHubError
+from ndf.adapters.github_merge import Dequeued, MergeExpect, MergeOutcome
+from ndf.adapters.github_pulls import Pull, text_of
+
+
+class GitHub(Protocol):
+    """ここが使う `ndf.adapters.github.GitHub` の口（`github` を読まずに型を書く）。"""
+
+    api: Any
+
+    def repository(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]: ...
+    def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]: ...
+    def rest(self, method: str, path: str, payload: Any = None, params: Optional[dict] = None) -> Any: ...
+    def _enqueue(
+        self, pull: Pull, method: Optional[str], jump: bool = False, expect: Optional[MergeExpect] = None
+    ) -> Optional[MergeOutcome]: ...
+
+
+# github.com の API のホスト名と、そこでの GitHub Actions のアプリの ID（GitHub Enterprise Server では `GET /apps/github-actions` で読む）
+GITHUB_COM_API = "api.github.com"
+GITHUB_COM_ACTIONS_APP = 15368
+
+
+def _queue_node(hub: GitHub, number: int) -> Any:
+    return hub.repository(github_merge.IN_MERGE_QUEUE_QUERY, {"number": int(number)}).get("pullRequest")
+
+
+def leave(hub: GitHub, node_id: Any) -> Optional[str]:
+    """ノード ID `node_id` の PR をキューから外す変更を打ち、実際に外れた項目の追加時刻（応答に無ければ None）を返す。"""
+    data = hub.graphql(github_merge.DEQUEUE_MUTATION, {"id": node_id})
+    return github_merge.entry_of(data.get("dequeuePullRequest"))
+
+
+def in_queue(hub: GitHub, number: int) -> bool:
+    """PR `number` が今キューに入っているか（キューが外したら偽）。"""
+    return github_merge.dequeue_decision(_queue_node(hub, number), None) is None
+
+
+def dequeue(hub: GitHub, number: int, entry_at: Optional[str] = None) -> Dequeued:
+    """PR `number` をキューから外す。`entry_at` を渡したら、照会で読んだ今の項目の追加時刻が同じときだけ外す（`entry_changed`）。
+
+    照会と外す変更の間にほかの要求を挟まない。照会の失敗・値の欠けは `failed`（キューに無いと扱わない）。"""
+    try:
+        node = _queue_node(hub, number)
+    except GitHubError:  # 照会できなければキューに残りうるので失敗として返す
+        return Dequeued(github_merge.DEQUEUE_FAILED)
+    early = github_merge.dequeue_decision(node, entry_at)
+    if early is not None:
+        return early
+    try:
+        return Dequeued(github_merge.REMOVED, None, leave(hub, node["id"]))
+    except GitHubError:  # 外す変更の失敗は、照会を 1 回だけ打ち直して見分ける
+        return _after_failed_leave(hub, number)
+
+
+def _after_failed_leave(hub: GitHub, number: int) -> Dequeued:
+    """外す変更が失敗した後の照会の打ち直し。その間にキューがマージを終えていれば `merged`、ほかは `failed`。"""
+    try:
+        again = _queue_node(hub, number)
+    except GitHubError:  # 打ち直しも読めなければキューに残りうるので失敗として返す
+        return Dequeued(github_merge.DEQUEUE_FAILED)
+    merged = github_merge.dequeue_decision(again, None)
+    return merged if merged is not None and merged.result == github_merge.DEQUEUE_MERGED else Dequeued(github_merge.DEQUEUE_FAILED)
+
+
+def enqueue_only(hub: GitHub, pull: Pull, method: Optional[str], jump: bool, expect: Optional[MergeExpect]) -> MergeOutcome:
+    """REST のマージを送らずにキューへの追加だけを送る（`GitHub._enqueue`）。マージ先にキューが無ければ `refused`。"""
+    queued = hub._enqueue(pull, method, jump, expect)
+    if queued is not None:
+        return queued
+    return MergeOutcome(False, "refused", f"#{pull.number} のマージ先 {pull.base_ref} に merge queue が無い", pull.head_sha)
+
+
+def update_ref(hub: GitHub, branch: str, before: str, after: str) -> Optional[str]:
+    """ブランチ `branch` を `before` から `after` へ進める（`updateRefs` の `beforeOid`）。進めたら None、GitHub が拒んだら
+    その理由の文（参照が `before` から動いた・早送りでない）。届かない・上限・権限の失敗（401・403）は送出する。"""
+    repo_id = text_of(hub.repository(github_merge.REPOSITORY_ID_QUERY)["id"])
+    variables = {"repo": repo_id, "name": f"refs/heads/{branch}", "after": after, "before": before}
+    try:
+        hub.graphql(github_merge.UPDATE_REFS_MUTATION, variables)
+    except GitHubError as exc:
+        if exc.passing or exc.quota is not None or exc.status in (401, 403):
+            raise
+        return str(exc)
+    return None
+
+
+def on_github_com(base_url: Any) -> bool:
+    """API の URL が github.com か。"""
+    return urlsplit(str(base_url)).hostname == GITHUB_COM_API
+
+
+def actions_app_id(hub: GitHub) -> Optional[int]:
+    """GitHub Actions のアプリの ID（github.com は定数、Enterprise Server は `GET /apps/github-actions`）。読めなければ None。"""
+    if on_github_com(hub.api.config.base_url):
+        return GITHUB_COM_ACTIONS_APP
+    try:
+        got = hub.rest("GET", "/apps/github-actions")
+    except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ照らせない構成として呼び手が止める
+        return None
+    found = got.get("id") if isinstance(got, dict) else None
+    return found if isinstance(found, int) else None
+
+
+def rule_workflow_text(hub: GitHub, repository_id: int, path: str, sha: str) -> Optional[str]:
+    """規則の `workflows` の 1 件が指すリポジトリ（ID）の、SHA `sha` の `path` のファイルの本文。読めなければ None。"""
+    try:
+        repo = hub.rest("GET", f"/repositories/{int(repository_id)}")
+        name = text_of(repo.get("full_name")) if isinstance(repo, dict) else ""
+        if not name:
+            return None
+        got = hub.rest("GET", f"/repos/{name}/contents/{quote(path)}", params={"ref": sha})
+    except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ照らせない構成として呼び手が止める
+        return None
+    content = got.get("content") if isinstance(got, dict) else None
+    if not isinstance(content, str):
+        return None
+    try:
+        return base64.b64decode(content).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 読めない本文は照らせない構成として呼び手が止める
+        return None

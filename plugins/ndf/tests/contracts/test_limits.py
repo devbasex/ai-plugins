@@ -89,6 +89,8 @@ _SCHEMA_VALUE_KEYS = (
     "attempts",
     "same_cause",
     "count",
+    "requeue",
+    "binding_seconds",
     "p95_ms",
     "deadline",
     "margin",

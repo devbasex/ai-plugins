@@ -70,6 +70,9 @@ class Policy(NamedTuple):
     versions: Optional[tuple[str, ...]] = None
     calls: Optional[int] = None
     start: Optional[int] = None
+    # 提示に結び付いたマージのキュー（`release.dispatch-retry`。#4795）だけが持つ値
+    requeue: Optional[int] = None
+    binding_seconds: Optional[float] = None
     # 読み手の指定: 方針を引くモジュールの名前（規則 `limit-readers` が実際の読み手と突き合わせる。値として引かない）
     read_by: tuple[str, ...] = ()
 

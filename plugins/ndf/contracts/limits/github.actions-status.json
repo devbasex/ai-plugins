@@ -1,0 +1,7 @@
+{
+  "summary": "GitHub の公開の稼働状況（githubstatus.com）の Actions の状態を読む 1 回の往復の上限の秒。読めなければ障害の情報が無いとみなす（#4795）",
+  "seconds": 10,
+  "read_by": [
+    "ndf.ci_queue"
+  ]
+}
