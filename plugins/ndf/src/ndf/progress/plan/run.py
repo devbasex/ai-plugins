@@ -242,7 +242,7 @@ def _released(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], name: st
     フェーズに入る（`row_entered`）まで真のままで、起動し直した conductor の `row_resumed` では外れない。"""
     if not row.holding or row.awaiting_next:
         return False
-    return any(not lane.phase_wait(view, rows, name, row, p, row.held_paths) for p in row.held_phase)
+    return any(not waits for waits in lane.held_waits(view, rows, name, row).values())
 
 
 def _free(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], found: liveness.Probes | None) -> int | None:
