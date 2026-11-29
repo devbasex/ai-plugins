@@ -176,6 +176,20 @@ def test_replace_makes_the_rows_behind_wait_for_the_moved_work(opened, tmp_path)
     assert _wakeable(opened, pid) == [("la", "r2")]
 
 
+def test_after_naming_the_moved_work_by_its_original_lane_is_refused_and_points_to_the_new_lane(opened, refused, tmp_path):
+    # 中止した元の行は after を満たしたとみなされるので、元のレーンの作業の名前では指せず、移した先を案内する
+    pid = _with_sa(opened, _decl("x", [[9]], touches=("docs/",)))
+    _replaced(opened, tmp_path, pid, ("la", "r3"))
+    found = refused(opened, lambda conn: plan.change_lane(conn, pid, "x", {"after": ["la/w3"]}, "w3 の後に回す"))
+    assert "la/w3" in found and "lb/w3" in found
+    later = sprint_decl("lc", "sc", after=("la/w3",))
+    sc = _sprint_file(tmp_path, sprint_doc("sc", work("v1", [5], ("docs/",))))
+    assert "lb/w3" in refused(opened, lambda conn: plan.add_lane(conn, pid, later, sprint_plan=sc))
+    with store.transaction(opened) as conn:
+        plan.change_lane(conn, pid, "x", {"after": ["lb/w3"]}, "w3 の後に回す")
+    assert _view(opened, pid)[0].lanes["x"].after == ("lb/r1",)
+
+
 _OTHER_REPO = {**sprint_decl("lb", "sb"), "repo": "https://example.invalid/o/other"}
 _TWO_WORKS = sprint_doc("sb", work("w3", [3], ("src/c/",)), work("w4", [4], ("src/d/",)))
 

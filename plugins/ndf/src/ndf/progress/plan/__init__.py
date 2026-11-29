@@ -279,26 +279,58 @@ def source_of(inputs: PlanInputs) -> dict[str, Any]:
     return {"kind": inputs.head.kind, "digest": inputs.head.digest, "sprint_plans": {n: f.digest for n, f in inputs.sprint_plans.items()}}
 
 
-def resolve_after(refs: Sequence[str], works: Mapping[str, Mapping[str, str]]) -> tuple[list[str], list[str]]:
+def resolve_after(
+    refs: Sequence[str], works: Mapping[str, Mapping[str, str]], gone: Optional[Mapping[str, Mapping[str, str]]] = None
+) -> tuple[list[str], list[str]]:
     """`after` のうち作業のレーン（`works` のレーン → 作業の名前 → 行のキー）を指す `<レーン>/<作業の名前>` を行のキーへ置き換える。
 
     作業のレーンでは `/` の後ろを常に作業の名前として読む（行のキーでは指せない）。ほかのレーンを指す値とレーン全体を指す値は
-    そのまま残す。置き換えた並びと誤りを返す。
+    そのまま残す。`gone`（レーン → 中止した行の作業の名前 → 案内の文）に当たる値は、中止した行を指すので断り、案内を添える。
+    置き換えた並びと誤りを返す。
     """
     out, errs = [], []
     for ref in refs:
         name, _, rest = ref.partition("/")
         key = works[name].get(rest) if rest and name in works else None
-        if rest and name in works and key is None:
+        hint = (gone or {}).get(name, {}).get(rest) if rest else None
+        if hint is not None and key is None:
+            errs.append(f"after の先 {ref} は中止した行を指す。{hint}（I21）")
+        elif rest and name in works and key is None:
             errs.append(f"after の先 {ref} がレーンの作業に無い（I21）")
         out.append(ref if key is None else f"{name}/{key}")
     return out, errs
 
 
 def _works_by_lane(view: lane.PlanView, rows: lane.Lanes) -> dict[str, dict[str, str]]:
-    """保存済みの、スプリント実行計画を指すレーンごとの作業の名前 → 行のキー。"""
+    """保存済みの、スプリント実行計画を指すレーンごとの、中止していない行の作業の名前 → 行のキー。
+
+    中止した行は after を満たしたとみなされるので、名前で指せる先から外す（`--replace` で移した作業を元のレーンの名前で
+    指すと、移した先の作業を待たずに起動するため。#4550）。
+    """
     pointing = [name for name, spec in view.lanes.items() if spec.sprint_plan is not None]
-    return {name: {r.work: r.key for r in rows[name] if r.work is not None} for name in pointing}
+    return {name: {r.work: r.key for r in rows[name] if r.work is not None and r.state != lane.CANCELLED} for name in pointing}
+
+
+def _gone_works(view: lane.PlanView, rows: lane.Lanes) -> dict[str, dict[str, str]]:
+    """スプリント実行計画を指すレーンごとの、中止した行の作業の名前 → 案内の文。
+
+    同じ課題の集まりを持つ終わっていない作業の行が別のレーンにあれば（`--replace` で移した先）、その `<レーン>/<作業の名前>` を案内する。
+    """
+    pointing = [name for name, spec in view.lanes.items() if spec.sprint_plan is not None]
+    out: dict[str, dict[str, str]] = {}
+    for name in pointing:
+        for r in rows[name]:
+            if r.work is None or r.state != lane.CANCELLED:
+                continue
+            moved = [
+                f"{n}/{m.work}"
+                for n in pointing
+                if n != name
+                for m in rows[n]
+                if m.work is not None and m.live and m.issues() == r.issues()
+            ]
+            out.setdefault(name, {})[r.work] = f"作業は {', '.join(moved)} へ移したので、そちらを指す" if moved else "この作業は中止した"
+    return out
 
 
 # --- 計画のステートマシンの読み書き（オーガナイザーと耐久ワークフロー） -----------------------------------------
@@ -526,7 +558,7 @@ def add_lane(
     given = {} if sprint_plan is None else {sprint_plan.doc["name"]: sprint_plan.doc}
     existing = [spec.sprint_plan for spec in view.lanes.values() if spec.sprint_plan is not None]
     _refuse_if([e for sp in given.values() for e in sprint_plan_errors(sp)] + link_errors([decl], given, existing))
-    after, errs = resolve_after(_after_of(decl), _works_by_lane(view, rows))
+    after, errs = resolve_after(_after_of(decl), _works_by_lane(view, rows), _gone_works(view, rows))
     _refuse_if(errs)
     changed: dict[str, list[str]] = {}
     if replace is not None:
@@ -558,7 +590,7 @@ def change_lane(conn: sa.Connection, pid: str, name: str, changes: dict[str, Any
         raise model.Refused("変える値が無い")
     _check_request(view, request)
     if "after" in changes:
-        after, errs = resolve_after(changes["after"], _works_by_lane(view, rows))
+        after, errs = resolve_after(changes["after"], _works_by_lane(view, rows), _gone_works(view, rows))
         _refuse_if(errs)
         changes = {**changes, "after": after}
     before = _errors_now(conn, pid)
