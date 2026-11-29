@@ -29,6 +29,10 @@
   `halt_failed`）で知らせる
 - 登録簿に席が無い続きの起動（手で起動したレーンなど）は、リレーハブが `no-seat` で断る。行を始める起動と同じ起動の許可を通して、
   席の指定を外して打ち直す。上限に当たれば起動の待ちで、「起動に失敗した」のリクエストを開かない（#4575 の決定 6）
+- 再開の指示（#4575）のある実行中の作業は、生死の判定の後に計画と順番表を 1 回読み直して分類する（`_recovering`）。分類の材料は
+  ラッパーの一覧（生死の判定と同じ口）・そのレーンの質問とリリース承認のリクエスト・同じ読み直しの `ndf progress wait` の結果で、
+  結果で分からない作業だけスプリントの記録と工程の排他を直接読む（決定 10）。指示による起動し直しは、打つ直前にラッパーの一覧を
+  読み直し、動いていれば打たない（決定 5）。起動し直したら `run.log` へ 1 行残す
 - 行を始める起動は、マシン全体のプランの本数の上限（`ndf.progress.lane.machine`。#2999）に収まるときだけ打つ。
   マシンの起動の排他の中で、同じマシンで動いているレーンのプランの本数を数えてから起動し、収まらなければその読み直しでは
   起動せずに待たせる（起動の失敗に数えない）
@@ -44,19 +48,20 @@ import functools
 import math
 import os
 import subprocess
-from collections.abc import Iterator, Mapping, Sequence
+import sys
+from collections.abc import Callable, Iterator, Mapping, Sequence
 import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ndf.contracts import facts, limits
+from ndf.contracts import facts, limits, result
 from ndf.core import durable, loop
 from ndf.progress import command, lane, model, store
 from ndf.progress import plan as table
 from ndf.progress.lane import launch, liveness, machine
 from ndf.progress.plan import run_decide
-from ndf.progress.plan.run_decide import Complete, Done, Launch, Observe, Policy, Report, RunState, Sleep, Withdraw
+from ndf.progress.plan.run_decide import Complete, Done, Launch, Observe, Policy, Recovered, Report, RunState, Sleep, Withdraw
 
 # 実行のキーの接頭辞（計画の名前を後ろに付ける）と、耐久ワークフローの ID の接尾辞
 RUN_PREFIX = "lanes-"
@@ -237,9 +242,13 @@ def snapshot_of(
     found: liveness.Probes | None = None,
     moved: dict[str, str] | None = None,
     spent: Sequence[str] = (),
+    record: dict[str, Mapping[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     """読んだ計画とレーンのステートマシンから写しを作る。`moved` はレーンの最後に動いた時刻（`last_moved`）、`spent` は
-    `/goal` の再起動を使い切ったスプリントの ID（`Observe.spent`）。"""
+    `/goal` の再起動を使い切ったスプリントの ID（`Observe.spent`）。`record` があれば、生死の判定が受けた
+    `ndf progress wait` の結果を子の ID ごとに残す（再開の指示の分類が使う。1 回の読み直しの中だけで使う。#4575）。"""
+    if found is not None and record is not None:
+        found = dataclasses.replace(found, sprint=_recording(found.sprint, record))
     live = [(name, r) for name in view.lanes for r in rows[name] if r.active]
     running = [(name, r.key, r.sprint_id) for name, r in live]
     answered = [(name, r.key, r.sprint_id, r.answered_seq) for name, r in live if r.awaiting_next]
@@ -253,13 +262,129 @@ def snapshot_of(
     return run_decide.with_halts(snap, _halts(view, rows, found))
 
 
+def _recording(
+    sprint: Callable[[str], Mapping[str, Any] | None], record: dict[str, Mapping[str, Any] | None]
+) -> Callable[[str], Mapping[str, Any] | None]:
+    """スプリントの待ちを読む口を、受けた結果を `record` に残す形で包む。"""
+
+    def read(sid: str) -> Mapping[str, Any] | None:
+        record[sid] = out = sprint(sid)
+        return out
+
+    return read
+
+
 @durable.step
-def observe(spec: dict[str, Any], spent: Sequence[str] = ()) -> dict[str, Any]:
-    """計画とレーンのステートマシンを読む耐久ステップ。生死の材料は、ステートマシンの接続を閉じてから読む。`spent` は `Observe.spent`。"""
+def observe(spec: dict[str, Any], spent: Sequence[str] = (), settled: Sequence[str] = ()) -> dict[str, Any]:
+    """計画とレーンのステートマシンを読む耐久ステップ。生死の材料は、ステートマシンの接続を閉じてから読む。`spent` は `Observe.spent`、
+    `settled` は `Observe.settled`。
+
+    判定の前の読みに、済んでいない再開の指示のある実行中の作業があれば、生死の判定の後に読み直して分類し（`_recovering`）、写しへ
+    載せる（`run_decide.with_recovery`）。無ければ読み直さず、写しは指示の無いときと同じになる（指示の無い計画で、読み直しの
+    たびに DB の読み取りを増やさない。#4575）。"""
     with _conn(spec) as conn:
         view, rows = lane.read_view(conn, spec["plan_id"])
         moved = last_moved(conn, view, rows)
-    return snapshot_of(view, rows, probes(spec["repo"], spec["plan"]), moved, spent)
+        targets = _targets(view, rows, settled)
+    found = probes(spec["repo"], spec["plan"])
+    if not targets:
+        return snapshot_of(view, rows, found, moved, spent)
+    record: dict[str, Mapping[str, Any] | None] = {}
+    snap = snapshot_of(view, rows, found, moved, spent, record)
+    return run_decide.with_recovery(snap, _recovering(spec, found, settled, targets, record))
+
+
+def _row_instruction(row: lane.LaneRow) -> str | None:
+    """実行中の作業の、済んでいるかを数える再開の指示（`<子の ID>:<番号>`）。指示が無ければ None。"""
+    return f"{row.sprint_id}:{row.recovery_seq}" if row.active and row.recovery_seq > 0 else None
+
+
+def _targets(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], settled: Sequence[str]) -> tuple[str, ...]:
+    """判定の前の読みで、済んでいない再開の指示のある実行中の作業の子の ID。"""
+    done = set(settled)
+    return tuple(
+        str(r.sprint_id) for name in view.lanes for r in rows[name] if (token := _row_instruction(r)) is not None and token not in done
+    )
+
+
+# 分類の順 3 で、そのレーンを持ち越すリクエストの種類（レーンの質問とリリース承認）
+ASKING_KINDS = (table.QUESTION_KIND, table.RELEASE_KIND)
+
+
+def _recovering(
+    spec: dict[str, Any],
+    found: liveness.Probes,
+    settled: Sequence[str],
+    targets: Sequence[str],
+    observed: Mapping[str, Mapping[str, Any] | None],
+) -> Recovered:
+    """生死の判定の後に計画と順番表を 1 回読み直し、済んでいない再開の指示のある実行中の作業を分類する（#4575）。
+
+    判定の前の読みは受け取らず、対象は `targets` で受ける。判定の間に終わった作業・回答が載った作業・計画の止め方の変化を、
+    この読みだけで決めるためである。ラッパーの一覧は `found.wrappers()` を明示して呼ぶ（1 回の読み直しの中で結果を覚えるので、
+    生死の判定が読んでいれば打ち直さない。判定が一覧を読まない計画でも、一度は確かめる）。"""
+    with _conn(spec) as conn:
+        view, rows = lane.read_view(conn, spec["plan_id"])
+    listing = found.wrappers()
+    cancelled = view.state == run_decide.CANCELLED
+    asking = {r.lane for r in view.open_requests() if r.body.get("kind") in ASKING_KINDS}
+    done = set(settled)
+    active = {str(r.sprint_id): (name, r) for name in view.lanes for r in rows[name] if r.active}
+    works: list[dict[str, Any]] = []
+    # 回答の項目は、判定の前の対象とこの読みの対象の和について、この読みの値にする（実行中でない・続きを待たない作業は None）
+    answered: dict[str, tuple[Any, ...] | None] = dict.fromkeys(targets)
+    for sid, (name, r) in active.items():
+        token = _row_instruction(r)
+        pending = token is not None and token not in done
+        if sid in answered or pending:
+            answered[sid] = (name, r.key, sid, r.answered_seq) if r.awaiting_next else None
+        if not pending:
+            continue
+        running = listing is not None and liveness.wrapper_running(listing.get(found.wrapper_name(name)))
+        sprint = functools.partial(_sprint_of, spec, sid, observed)
+        kind = liveness.classify(liveness.Materials(listing is not None, running, cancelled, r.awaiting_next, name in asking, sprint))
+        works.append(
+            {
+                "lane": name,
+                "row": r.key,
+                "sid": sid,
+                "seq": r.recovery_seq,
+                "awaiting": r.awaiting_next,
+                "answered_seq": r.answered_seq,
+                "kind": kind,
+            }
+        )
+    ended = tuple(sid for sid in targets if sid not in active)
+    return Recovered(works, answered, ended, tuple(view.lanes), view.state, lane.wakeable_lanes(view, rows))
+
+
+def _sprint_of(spec: dict[str, Any], sid: str, observed: Mapping[str, Mapping[str, Any] | None]) -> str:
+    """分類の順 4 の値。同じ読み直しの `ndf progress wait` の結果で分かればその値、分からなければ記録と排他を直接読む（決定 10）。"""
+    known = _observed_state(observed.get(sid))
+    return known if known is not None else _sprint_state(spec, sid)
+
+
+def _observed_state(out: Mapping[str, Any] | None) -> str | None:
+    """生死の判定が受けた `ndf progress wait` の結果から、工程の処理が動いているか（`working`）、記録は読めて動いていないか
+    （`idle`。成功か承認ゲートの回答待ち）。ほかの停止と結果なしは分からない（None）。`liveness.sprint_wait` はほかの停止も
+    `idle` にするので使わない。"""
+    if out is None:
+        return None
+    if liveness.working_result(out):
+        return liveness.SPRINT_WORKING
+    return liveness.SPRINT_IDLE if out.get("status") in (result.OK, result.GATE) else None
+
+
+def _sprint_state(spec: dict[str, Any], sid: str) -> str:
+    """スプリントの記録を読み（`command.read_current`）、工程の処理が動いているか（`ndf progress wait` と同じ `store.is_live`）を
+    確かめる。`ndf progress wait` を打たず、回答の反映も GitHub の読み取りもしない。開けないか読めなければ `unknown`。"""
+    try:
+        with store.open_store(spec["url"], Path(spec["root"])) as st:
+            with store.transaction(st) as conn:
+                command.read_current(conn, sid)
+            return liveness.SPRINT_WORKING if store.is_live(st, sid) else liveness.SPRINT_IDLE
+    except (*command.STOPPABLE, OSError):  # noqa: NDF401 記録を読めない作業は分類の順 4 で持ち越す（次の読み直しで読み直す）
+        return liveness.SPRINT_UNKNOWN
 
 
 def first_input(conn: Any, plan_id: str, act: Launch) -> str:
@@ -273,12 +398,14 @@ def first_input(conn: Any, plan_id: str, act: Launch) -> str:
     row = next(r for r in rows if r.key == act.row)
     # 開発ループの行のループの名前（レーン名）。続け方と中止の仕方がスプリントの行と違う（#3558）
     loop = launch.loop_of(act.lane, row)
+    # 開発ループの起動し直しと、再開の指示を受けた作業の回答の後の起動は、消えた会話のキーを引き継ぐ（#4575 の決定 8）
+    takeover = act.recovery or (act.resume is not None and row.recovery_seq > 0)
     if act.cancel is not None:
         return launch.prompt(view.name, act.lane, launch.cancel_commands(act.cancel, loop))
     if act.resume is not None:
-        return launch.prompt(view.name, act.lane, launch.resume_commands(act.resume, loop))
+        return launch.prompt(view.name, act.lane, launch.resume_commands(act.resume, loop, takeover))
     if act.goal is not None:
-        return launch.goal_prompt(view.name, act.lane, act.goal, loop)
+        return launch.goal_prompt(view.name, act.lane, act.goal, loop, takeover)
     return launch.start_prompt(view.name, act.lane, view.lanes[act.lane].machine_id, row)
 
 
@@ -295,15 +422,25 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
             view, rows = lane.read_view(conn, spec["plan_id"])
             own = machine.lanes_of(view, rows)
             seat = f"{view.lanes[lane_name].machine_id}:{row}"
+            ran = next((r for r in rows[lane_name] if r.key == row), None) if lane_name in rows else None
     except launch.Unsupported as exc:
         return {"ok": False, "final": True, "detail": str(exc)}
+    wrapper = launch.wrapper_name(spec["repo"], spec["plan"], lane_name)
 
     def go(held: tuple[str, ...] = (), seated: bool = False, chosen: Path | None = None) -> dict[str, Any]:
         # 前の行を終えた conductor のラッパーも同じ名前で残るので、置き換えて起動する。止めるのはハブが上限を判定した後（#3989 の決定 7）。
         # `held` は起動の許可が数えた、実行中の行を持つレーン（ラッパーの生死を問わない。ハブが動いているラッパーとの和集合を数える。決定 3）
-        return launch.replace(spec["repo"], spec["plan"], lane_name, Path(spec["cwd"]), first, launch.Seat(seat, seated, held, chosen))
+        got = launch.replace(spec["repo"], spec["plan"], lane_name, Path(spec["cwd"]), first, launch.Seat(seat, seated, held, chosen))
+        if act.recovery and got.get("ok"):
+            work = launch.loop_of(lane_name, ran) if ran is not None else None
+            _log_recovery(spec, lane_name, wrapper, row, f"開発ループ {work}" if work else str(act.sprint), _recovery_reason(act))
+        return got
 
-    wrapper = launch.wrapper_name(spec["repo"], spec["plan"], lane_name)
+    if act.recovery:
+        # 再開の指示による起動し直しは、打つ直前に一覧を読み直し、動いている conductor を置き換えない（#4575 の決定 5）
+        skipped = _relaunch_check(launch.wrappers(), wrapper)
+        if skipped is not None:
+            return skipped
     where = machine.PlanPlace(spec["plan_id"], spec["cwd"], spec["plan"])
     if not act.continues:
         return machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where)
@@ -313,9 +450,52 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
     if not got.get("no_seat"):
         return got
     # 登録簿に席が無い（手で起動したレーンなど）。起動の許可（レーン数の上限の判定）を通して、席の指定を外して打ち直す。導入先は
-    # 選び直さない（#4575 の決定 6）。上限に当たれば起動の待ちで、失敗に数えない
-    retried = machine.admitted(own, wrapper, lambda: launch.wrappers(), lambda held: go(held, chosen=chosen), where)
+    # 選び直さない（#4575 の決定 6）。上限に当たれば起動の待ちで、失敗に数えない。起動し直しは、許可が数えるために読んだ一覧で
+    # もう一度確かめてから打つ
+    seen: list[Mapping[str, Mapping[str, Any]] | None] = []
+
+    def listed() -> Mapping[str, Mapping[str, Any]] | None:
+        seen.append(launch.wrappers())
+        return seen[-1]
+
+    def again(held: tuple[str, ...]) -> dict[str, Any]:
+        skipped = _relaunch_check(seen[-1], wrapper) if act.recovery and seen else None
+        return skipped if skipped is not None else go(held, chosen=chosen)
+
+    retried = machine.admitted(own, wrapper, listed, again, where)
     return {**retried, "no_seat": True}
+
+
+def _relaunch_check(listing: Mapping[str, Mapping[str, Any]] | None, wrapper: str) -> dict[str, Any] | None:
+    """再開の指示による起動し直しを打つ前の確かめ。一覧を読めなければ打たずに失敗、期待する名前のラッパーが動いていれば打たずに
+    成功の結果を返す。打ってよければ None。"""
+    if listing is None:
+        return {"ok": False, "detail": f"ラッパーの一覧を読めないので、{wrapper} を起動し直さない"}
+    if liveness.wrapper_running(listing.get(wrapper)):
+        return {"ok": True, "detail": f"ラッパー {wrapper} が既に動いているので、起動し直さない"}
+    return None
+
+
+def _recovery_reason(act: Launch) -> str:
+    """起動し直しの理由（`run.log` の 1 行）。"""
+    if act.cancel is not None:
+        return "止めた計画の中止"
+    if act.resume is not None:
+        return "回答の後の続き"
+    return "ラッパーが無い"
+
+
+def _log_recovery(spec: dict[str, Any], lane_name: str, name: str, row: str, work: str, reason: str) -> None:
+    """起動し直したレーンを、計画の記録の保存先の `run.log` へ 1 行残す（#4575 の非機能の運用・保守性）。書けなければ標準エラーに
+    警告して続ける（起動は済んでいる）。"""
+    line = f"ndf lanes: レーン {lane_name} を起動し直した（ラッパー {name}・作業 {row}・続ける作業 {work}・理由 {reason}）\n"
+    where = record_dir(Path(spec["cwd"]), spec["plan"])
+    try:
+        where.mkdir(parents=True, exist_ok=True)
+        with (where / RUN_LOG).open("a", encoding="utf-8") as log:
+            log.write(line)
+    except OSError as exc:
+        print(f"ndf lanes: 起動し直しを {RUN_LOG} に残せない: {exc}", file=sys.stderr)
 
 
 def write_report(conn: Any, plan_id: str, notice: Report) -> str | None:
@@ -368,7 +548,7 @@ def complete(spec: dict[str, Any]) -> bool:
 
 def _perform(spec: dict[str, Any], act: run_decide.Act) -> Done:
     if isinstance(act, Observe):
-        return Done(act, observe(spec, list(act.spent)))
+        return Done(act, observe(spec, list(act.spent), list(act.settled)))
     if isinstance(act, Launch):
         how = {k: v for k, v in dataclasses.asdict(act).items() if k not in ("lane", "row")}
         return Done(act, launch_lane(spec, act.lane, act.row, how))
