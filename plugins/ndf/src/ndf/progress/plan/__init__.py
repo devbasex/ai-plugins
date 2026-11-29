@@ -286,6 +286,20 @@ def _pointed(decl: Mapping[str, Any], sprint_plans: Mapping[str, Mapping[str, An
     return sprint_plans[decl["sprint_plan"]] if "sprint_plan" in decl else None
 
 
+def _lane_added(
+    repo: str,
+    plan_name: str,
+    decl: Mapping[str, Any],
+    after: list[str],
+    given: Mapping[str, Mapping[str, Any]],
+    seeds: Sequence[lane.RowSeed],
+) -> tuple[str, model.EventDraft]:
+    """レーンのステートマシンの ID と、計画へ書く `lane_added` の事象（create_plan と add_lane で共通）。"""
+    tid = model.machine_id("lane", repo, lane.lane_table_name(plan_name, decl["name"]))
+    body = lane_payload({**decl, "after": after}, tid, _pointed(decl, given), seeds)
+    return tid, model.EventDraft("lane_added", "organizer", decl["name"], payload=body)
+
+
 def create_plan(
     conn: sa.Connection,
     repo: str,
@@ -310,11 +324,9 @@ def create_plan(
     works = {d["name"]: _work_keys(seeds[d["name"]]) for d in doc["lanes"] if "sprint_plan" in d}
     resolved = {d["name"]: resolve_after(_after_of(d), works) for d in doc["lanes"]}
     _refuse_if([e for _, errs in resolved.values() for e in errs])
-    lane_ids = {d["name"]: model.machine_id("lane", repo, lane.lane_table_name(name, d["name"])) for d in doc["lanes"]}
     drafts = [model.EventDraft("created", "organizer", lane.PLAN_ROW, payload=plan_payload(doc, source))]
     for d in doc["lanes"]:
-        body = lane_payload({**d, "after": resolved[d["name"]][0]}, lane_ids[d["name"]], _pointed(d, given), seeds[d["name"]])
-        drafts.append(model.EventDraft("lane_added", "organizer", d["name"], payload=body))
+        drafts.append(_lane_added(repo, name, d, resolved[d["name"]][0], given, seeds[d["name"]])[1])
     drafts += [model.EventDraft("plan_started", "organizer")] if start else []
     store.create_machine(conn, ("plan", repo, name), None, None, drafts)
     for d in doc["lanes"]:
@@ -479,9 +491,8 @@ def add_lane(
         waits, changed = _replace_afters(view, rows, replace, decl["name"])
         after = list(dict.fromkeys([*after, *waits]))
     seeds = lane_seeds(decl, given)
-    tid = model.machine_id("lane", meta["repo"], lane.lane_table_name(view.name, decl["name"]))
-    body = lane_payload({**decl, "after": after}, tid, _pointed(decl, given), seeds)
-    drafts = [model.EventDraft("lane_added", "organizer", decl["name"], payload=body)]
+    tid, added = _lane_added(meta["repo"], view.name, decl, after, given, seeds)
+    drafts = [added]
     why = f"行 {replace[0]}/{replace[1]} をレーン {decl['name']} へ移す" if replace is not None else None
     drafts += [model.EventDraft("lane_changed", "organizer", n, reason=why, payload={"after": a}) for n, a in changed.items()]
     _append(conn, pid, drafts + _close_request(request, f"レーン {decl['name']} を足した"))
