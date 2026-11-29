@@ -6,6 +6,7 @@ push しうるので `forget` で捨てて読み直す。
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable
 from typing import Any, NamedTuple, Optional
 
@@ -68,5 +69,5 @@ class TargetReader:
             return Reading(seen, pull.merged, pull.head_ref, pull.cross_repository)
         verdict = production_merge.judge_project_text(found.text, pull.base_ref, source_repo=found.repo, repo=hub.repo)
         production = production_merge.reaches_production(verdict)
-        bound = Target(seen.head, None, hub.repo, pull.number, pull.base_ref, production, body=seen.body, title=seen.title)
+        bound = dataclasses.replace(seen, repo=hub.repo, pr=pull.number, base=pull.base_ref, production=production)
         return Reading(bound, pull.merged, pull.head_ref, pull.cross_repository)
