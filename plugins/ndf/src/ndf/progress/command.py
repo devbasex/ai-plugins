@@ -45,7 +45,7 @@ from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, facts, internal, limits, result
 from ndf.core import branch_strategy, durable
-from ndf.progress import definition, model, stages, store
+from ndf.progress import carry, definition, model, stages, store
 from ndf.progress.settings_roots import roots_once, settings_root
 from ndf.testing import means
 
@@ -698,7 +698,29 @@ def _cmd_toggle(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str,
 
 def _cmd_retry(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
     with store.run_lock(st, a.machine_id):
-        return _changed(a, st, "retry", None)
+        if not getattr(a, "carry", False):
+            return _changed(a, st, "retry", None)
+        return _retry_carry(a, st)
+
+
+def _retry_carry(a: argparse.Namespace, st: store.Store) -> dict[str, Any]:
+    """`retry --carry`: 会話で受けた回答の控え（`carry.path`）を、流し直しの記録と同じトランザクションで工程の状態へ残す。
+
+    確定した後にファイルを消す。消せなくても失敗にしない（次に `approval_stale` の結果を返すときに消す）。DB の書き込みが
+    失敗すればファイルは残り、同じ `retry --carry` を打ち直せる。ファイルが無い・壊れているときは取り込まずに流し直す
+    （失敗にしない。ゲートが質問と資料を出し直す）。"""
+    file = carry.path(st.root, a.machine_id)
+    data, sha, why = carry.read(file)
+    payload = {"carry": {"sha256": sha, "data": data}} if data is not None else None
+    out = _changed(a, st, "retry", payload)
+    if data is None:
+        if why is not None:
+            out = with_warnings(out, after=[f"{why}。取り込まずに流し直した（承認ゲートが質問と資料を出し直す）"])
+        return out
+    with contextlib.suppress(OSError):
+        file.unlink()
+    out["summary"] = f"{out['summary']}（会話で受けた回答の控えを取り込んだ。SHA-256 {sha}）"
+    return out
 
 
 def _read_stage_output(a: argparse.Namespace, st: store.Store) -> tuple[Any, stages.StageDef, list[str], list[tuple[str, Optional[str]]]]:
@@ -862,7 +884,12 @@ def parser() -> argparse.ArgumentParser:
     new.add_argument("--carry", help="無効にした工程の出力のキーを、中止したこのステートマシンの文脈から写す")
     sub.add_parser("show", help="ステートマシンを表示する").add_argument("machine_id")
     for name in ("disable", "enable", "retry"):
-        add_stage_target(sub.add_parser(name, help=f"工程に {name} を書く"))
+        verb = sub.add_parser(name, help=f"工程に {name} を書く")
+        add_stage_target(verb)
+        if name == "retry":
+            verb.add_argument(
+                "--carry", action="store_true", help="会話で受けた設計 PR の回答の控えがあれば、工程の状態へ取り込んで流し直す"
+            )
     finish = sub.add_parser("finish", help="工程に finish を書く")
     add_stage_target(finish)
     finish.add_argument("--output", required=True, help="工程の出力の規約に合う JSON のファイル")

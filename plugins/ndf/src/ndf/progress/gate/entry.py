@@ -30,7 +30,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts, identity
 from ndf.adapters import claude_choice
 from ndf.adapters.git import Git, GitError
-from ndf.contracts import internal, result, worker_paths
+from ndf.contracts import causes, internal, result, worker_paths
 from ndf.contracts.worker_kinds import (
     DELIVERY,
     PRODUCT_VERSION,
@@ -42,7 +42,8 @@ from ndf.contracts.worker_kinds import (
     work_kinds,
 )
 from ndf.core import branch_strategy, route
-from ndf.progress import command, invoke, model, run, store
+from ndf.progress import carry, command, invoke, model, run, stages, store
+from ndf.progress.gate import answering
 from ndf.progress.gate.answering import (
     Answer,
     Observe,
@@ -56,27 +57,88 @@ from ndf.progress.gate.answering import (
     recheck,
     reread,
     shared_hub,
+    take_carry,
 )
 from ndf.progress.gate.asking import (
+    DESIGN_GATE,
+    Question,
     RELEASE_GATE,
     TOOL,
     Target,
     gate_result,
     present_material,
     question,
+    question_text,
 )
 from ndf.progress.gate.records import answers, approved_head
 from ndf.progress.gate.release import request_release, take_reply
 from ndf.progress.plan import external
 
 
+class Carried(Exception):
+    """流し直した設計承認ゲートが、会話で受けた回答の控えを引き継いで回答を記録した（`present` が上げ、`_progress` が続きを流す）。"""
+
+    def __init__(self, summary: str) -> None:
+        super().__init__(summary)
+        self.summary = summary
+
+
+# 控えを引き継ぐ口（質問を渡し、回答を記録したら回答の要約、しなければ None）
+Take = Callable[[Question], Optional[str]]
+
+
+def stale_hint(st: store.Store, v: run.View, m: run.Move, out: dict[str, Any], cwd: Path, observe: Observe) -> dict[str, Any]:
+    """`approval_stale` で止まった工程の結果に、会話で回答を受けたときの控えの場所と、今の対象で組んだ質問の文・承認資料を足す。
+
+    会話のセッションは、利用者へこの質問の文と資料を見せ、回答を受けたら `carry_path` へ控えを書く（手順書）。取り込み済みの控えの
+    ファイルが残っていれば消す（`retry --carry` が消せなかった分）。設計承認ゲートの工程だけが対象で、ほかは結果のままにする。"""
+    assert m.stage is not None
+    gate = next((s for s in m.stage.steps if s.kind == stages.GATE_KIND and s.gate == DESIGN_GATE), None)
+    outputs: dict[str, Any] = {"carry_path": str(run.carry_path(st.root, v.machine_id))}
+    file = Path(outputs["carry_path"])
+    data, sha, _why = carry.read(file)
+    held = answering.live_carry(v, m.stage.name)
+    if file.exists() and held is not None and held[1] == sha:
+        file.unlink(missing_ok=True)
+    if gate is None:
+        return out
+    try:
+        repo: Optional[str] = Git(cwd).remote_repo()
+    except GitError:
+        repo = None
+    try:
+        preview = question(v, replace(m, action=run.Action.GATE, step=gate, progress=run.step_progress(v, m.stage.name)), repo=repo)
+        seen = observe(preview)
+        asked = replace(preview, target=replace(seen, material=None))
+        path, material_sha, _held = present_material(st.root, v, asked, private=st.private)
+    except (model.Refused, OSError) as exc:
+        return command.with_warnings(out, after=[f"今の対象で質問と資料を組めなかった: {exc}"])
+    outputs.update({"carry_question": question_text(asked), "carry_material_path": str(path), "carry_material_sha256": material_sha})
+    out = {**out, "outputs": {**(out["outputs"] if isinstance(out.get("outputs"), dict) else {}), **outputs}}
+    if data is not None:
+        out["summary"] = f"{out['summary']}。会話で受けた回答が控えにあるので、問い直さずに routes の retry を打つ"
+    return out
+
+
 def present(
-    st: store.Store, machine_id: str, cwd: Path, out: dict[str, Any], observe: Observe, env: Optional[Mapping[str, str]] = None
+    st: store.Store,
+    machine_id: str,
+    cwd: Path,
+    out: dict[str, Any],
+    observe: Observe,
+    env: Optional[Mapping[str, str]] = None,
+    take: Optional[Take] = None,
 ) -> dict[str, Any]:
     """`ndf progress` の結果（next・wait・work）が承認ゲート（`ndf.listen`）の待ちなら、質問・承認資料・回答ごとのルートの結果に
-    差し替える。リリース承認ゲートならレーンのリリースのリクエストも出す（`request_release`）。"""
+    差し替える。リリース承認ゲートならレーンのリリースのリクエストも出す（`request_release`）。
+
+    `approval_stale` で止まった結果には、会話で受けた回答の控えの場所と、今の対象の質問の文・承認資料を足す（`stale_hint`）。
+    `take` があれば、質問と資料を組んだ後・回答を待つ前に、会話で受けた回答の控えを引き継ぐ（記録したら `Carried` を上げる）。"""
     v = run.read(st, machine_id)
     m = run.decide(v)
+    if m.action == run.Action.FAILED and m.stage is not None and out["status"] == result.STOPPED:
+        kind = causes.kind_of(out.get("cause"))
+        return stale_hint(st, v, m, out, cwd, observe) if kind == run.APPROVAL_STALE else out
     if out["status"] != result.GATE or m.action != run.Action.GATE or m.step is None or not invoke.is_listen(m.step):
         return out
     try:
@@ -91,6 +153,9 @@ def present(
     # 資料・そのハッシュ・提示の識別子（リリースのリクエストの ID に使う）は、同じ排他の中でまとめて受け取る
     path, sha, held = present_material(st.root, v, asked, private=st.private)
     q = replace(asked, target=replace(seen, material=sha, presentation=held.presentation))
+    taken = take(q) if take is not None else None
+    if taken is not None:
+        raise Carried(taken)
     metrics = dict(out["metrics"]) if isinstance(out.get("metrics"), dict) else {}
     warned = list(out["warnings"]) if "warnings" in out else []
     try:
@@ -602,10 +667,22 @@ def _progress(a: argparse.Namespace, cwd: Path, st: store.Store, observe: Option
     待ちは質問と回答ごとのルートの結果にする。"""
     hub = shared_hub(cwd)
     seen = observe if observe is not None else github_observe(cwd, st.root, hub)
-    took = _took(st, a.machine_id, seen, github_post(cwd, hub) if observe is None else no_post)
+    post = github_post(cwd, hub) if observe is None else no_post
+    took = _took(st, a.machine_id, seen, post)
     why = recheck(st, a.machine_id, seen, git_docs_only(cwd))
-    out = run.COMMANDS[a.action](run.with_env(a, lane_env(run.Env(facts=command.facts_of))), cwd, st)
-    return command.with_warnings(present(st, a.machine_id, cwd, out, seen), before=[w for w in (took, why) if w])
+    viewer = (lambda: hub().viewer()) if observe is None else (lambda: None)
+
+    def take(q: Question) -> Optional[str]:
+        return take_carry(st, a.machine_id, q, seen, post, viewer)
+
+    notes = [w for w in (took, why) if w]
+    for _ in range(2):  # 控えを引き継いだら、回答を読んで続きを流す（1 回の next でマージまで進む）
+        out = run.COMMANDS[a.action](run.with_env(a, lane_env(run.Env(facts=command.facts_of))), cwd, st)
+        try:
+            return command.with_warnings(present(st, a.machine_id, cwd, out, seen, take=take), before=notes)
+        except Carried as carried:
+            notes.append(carried.summary)
+    raise model.Refused("会話で受けた回答を引き継いだが、続きを流せなかった。ndf progress next を打ち直す")
 
 
 def _took(st: store.Store, machine_id: str, observe: Observe, post: Post = no_post) -> Optional[str]:

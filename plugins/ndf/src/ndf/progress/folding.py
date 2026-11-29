@@ -10,7 +10,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from ndf.contracts import facts, result
+from ndf.contracts import causes, facts, result
+from ndf.core import merge_approval
 from ndf.progress import invoke, model, stages
 from ndf.progress.run_view import ANSWERED, FAILED, FINISHED, STARTED, STEP_EVENT, View, event_payload
 
@@ -20,6 +21,8 @@ def answer_word(word: str) -> str:
     return str(facts.row(result.ANSWERS, word)["id"])
 
 
+# 会話で受けた回答の控えが今の対象と合わず、使わないと決めた記録のステップの状態
+CARRY_DROPPED = "carry_dropped"
 # 回答の語（変更要求）
 REQUEST_CHANGES = answer_word("request_changes")
 
@@ -48,6 +51,9 @@ class StepProgress:
     resets: dict[str, int] = field(default_factory=dict)
     finished_at: dict[str, int] = field(default_factory=dict)
     again: list[dict[str, Any]] = field(default_factory=list)
+    # #4795: `approval_stale` で失敗した行か、その失敗の後の開始で未了に戻す（承認ゲートと、その前の読み手役の）ステップ
+    stale: bool = False
+    reopen: tuple[str, ...] = ()
 
     def next_step(self, stage: stages.StageDef) -> Optional[stages.StepDef]:
         for st in stage.steps:
@@ -70,16 +76,25 @@ class StepProgress:
         if self.failed:
             self.retries += 1
             self.done = {} if self.redo else self.done
-            self.failed = self.redo = False
+            if self.stale:
+                # 承認の対象が変わって止まった行は、承認ゲートが今の対象で質問し直せるように、ゲートと読み手役を未了に戻す
+                # （同じ 2 つを戻す前例は `answering._reopen_unbound`。設計 PR を作るステップは流し直さない）
+                for step in self.reopen:
+                    if self.done.pop(step, None) is not None:
+                        self.resets[step] = (self.resets[step] if step in self.resets else 0) + 1
+            self.failed = self.redo = self.stale = False
 
     def _failed(self, _ev: model.Event, p: dict[str, Any]) -> None:
         """行の失敗。止まったステップが無い（工程全体の出力が規約に合わない）なら、次の開始で初めから流し直す。"""
         self.failed = True
         self.redo = "step" in p and p["step"] is None
+        self.stale = causes.kind_of(p.get("cause")) == merge_approval.STALE_KIND
 
     def _recorded(self, ev: model.Event, p: dict[str, Any]) -> None:
         """ステップの記録。終わったなら結果を残し、未了に戻す記録（`stages.RESET`）なら結果を捨て、ほかは待ちにする。数え始めをここへ移す。"""
         step = p["step"]
+        if p["status"] == CARRY_DROPPED:
+            return  # 会話で受けた回答の控えを使わないと決めた記録（進みは変えない）
         if p["status"] == FINISHED:
             self.done[step], self.waiting = p["report"], None
             self.finished_at[step] = ev.seq
@@ -113,8 +128,18 @@ _SEES: dict[str, Callable[[StepProgress, model.Event, dict[str, Any]], None]] = 
 }
 
 
+def _reopened_steps(stage: stages.StageDef) -> tuple[str, ...]:
+    """`approval_stale` の後の流し直しで未了に戻すステップ: 承認ゲートと、その前の読み手役。"""
+    out: list[str] = []
+    for step in stage.steps:
+        if step.kind == stages.GATE_KIND:
+            reading = stage.reading_for(step.gate)
+            out += [step.id, *([reading.id] if reading is not None else [])]
+    return tuple(out)
+
+
 def step_progress(v: View, stage: str) -> StepProgress:
-    prog = StepProgress()
+    prog = StepProgress(reopen=_reopened_steps(v.snap.stage(stage)))
     for ev in v.row_events(stage):
         prog.see(ev)
     return prog

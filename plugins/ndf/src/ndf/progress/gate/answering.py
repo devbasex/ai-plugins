@@ -9,14 +9,16 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+import os
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
 from ndf.adapters.git import Git, GitError
-from ndf.adapters.github import GitHub, GitHubError, client
+from ndf.adapters.github import GitHub, GitHubError, Viewer, client
 from ndf.contracts import result
 from ndf.core import actors, approval_words, merge_approval, production_merge
-from ndf.progress import command, invoke, lane, model, plan, run, stages, store
+from ndf.progress import carry, command, invoke, lane, model, plan, run, stages, store
+from ndf.progress.folding import CARRY_DROPPED
 from ndf.progress.gate.asking import (
     ORGANIZER_ANSWERS,
     DESIGN_GATE,
@@ -29,6 +31,7 @@ from ndf.progress.gate.asking import (
     material_path,
     material_sha256,
     presented_id,
+    question_text,
     question,
     read_presented,
     text_sha256,
@@ -135,6 +138,144 @@ def github_post(cwd: Path, hub: Optional[Callable[[], GitHub]] = None) -> Post:
             raise model.Refused(f"マージの承認の証跡を書けないので、回答を記録しない: {exc}") from None
 
     return post
+
+
+# --- 会話で受けた回答の控え（#4795 の決定 4） ---------------------------------------------------------------
+
+NOT_PUBLIC = "非公開"
+# 照らす 6 つの値の名前（控えと今のゲートが 1 つでも違えば引き継がない）
+CARRY_VALUES = ("リポジトリ", "PR 番号", "マージ先", "HEAD", "質問の文", "提示資料")
+
+
+@dataclass(frozen=True)
+class Carry:
+    """流し直したゲートが引き継ぐ、会話で受けた回答（`retry --carry` が工程の状態へ残した控え）。
+
+    `taker`（取り込んだ主体の login と ID）はローカルの回答の記録にだけ置き、PR の証跡へは公開用の識別子だけを書く。"""
+
+    value: str
+    sha256: str
+    seq: int
+    data: dict[str, Any]
+    taker: Optional[Viewer] = None
+    taker_public: str = NOT_PUBLIC
+
+    @property
+    def public_actor(self) -> str:
+        held = self.data.get("public_actor")
+        return held if isinstance(held, str) and held else NOT_PUBLIC
+
+    def record(self) -> dict[str, Any]:
+        """回答の記録（事象 `answered` の payload の `carried`）。ローカルの記録なので login と ID・回答の原文を持つ。"""
+        d = self.data
+        if self.taker is not None and self.taker.account_id > 0:
+            taker = f"@{self.taker.login}（ID {self.taker.account_id}。再開した会話のセッションのアカウント）"
+        else:
+            taker = "未確認（再開したセッションのアカウントを読めなかった）"
+        return {
+            "via": "会話の回答から引き継いだ",
+            "actor": d["actor"],
+            "actor_note": f"回答者: {d['actor']}（会話のセッションの申告。本人の確認はしていない）",
+            "taker": taker,
+            "route": d["route"],
+            "text": d["text"],
+            "received_at": d["received_at"],
+            "sha256": self.sha256,
+            "retry_seq": self.seq,
+            "public_note": self.public_note(),
+        }
+
+    def public_note(self) -> str:
+        """PR の証跡へ足す行。回答の原文・login・数値の ID は書かない（公開のリポジトリでは誰でも読める。Value 17）。"""
+        return (
+            f"回答者: {self.public_actor}（会話のセッションの申告）\n取り込んだ主体: {self.taker_public}\n"
+            f"回答の経路: {self.data['route']}\n受け取った時刻: {self.data['received_at']}\n控えの SHA-256: {self.sha256}\n"
+        )
+
+
+def live_carry(v: run.View, stage: str) -> Optional[tuple[dict[str, Any], str, int]]:
+    """工程 `stage` で、今も引き継げる控え（内容・SHA-256・取り込んだ `retry` の事象の番号）。無ければ None。
+
+    最後の `retry` が控えを持ち、その後に控えを使った回答・使わないと決めた記録が無いときだけ返す。"""
+    found: Optional[tuple[dict[str, Any], str, int]] = None
+    for ev in v.row_events(stage):
+        p = run.event_payload(ev)
+        if ev.draft.kind == "retry":
+            held = p.get("carry")
+            ok = isinstance(held, dict) and isinstance(held.get("data"), dict) and isinstance(held.get("sha256"), str)
+            found = (held["data"], held["sha256"], ev.seq) if ok else None
+        elif (ev.draft.kind == run.ANSWERED and isinstance(p.get("carried"), dict)) or (
+            ev.draft.kind == run.STEP_EVENT and p.get("status") == CARRY_DROPPED
+        ):
+            found = None
+    return found
+
+
+def carried_answer(v: run.View, q: Question, viewer: Optional[Viewer] = None, env: Optional[Mapping[str, str]] = None) -> Optional[Carry]:
+    """流し直したゲートの質問 `q`（見る対象の 6 つの値を持つ）を、控えの 6 つの値と照らす。そろえば `Carry`、無ければ None。
+
+    1 つでも違う控えは、使わないと決めた記録を書いて工程の状態から外し（古い控えが後のゲートに当たらないため）、None を返す。
+    回答者・回答の経路・原文・受け取った時刻のどれかが無い控えは `retry --carry` が取り込まない。"""
+    held = live_carry(v, q.stage)
+    if held is None:
+        return None
+    data, sha, seq = held
+    t = q.target
+    now = {
+        "リポジトリ": (data.get("repo"), t.repo),
+        "PR 番号": (data.get("pr"), t.pr),
+        "マージ先": (data.get("base"), t.base),
+        "HEAD": (data.get("head"), t.head),
+        "質問の文": (data.get("question"), question_text(q)),
+        "提示資料": (data.get("material_sha256"), t.material),
+    }
+    if carry.errors(data) or any(then != cur or cur is None for then, cur in now.values()):
+        return None
+    mine = (env if env is not None else os.environ).get("NDF_PUBLIC_ACTOR")
+    return Carry(str(data["answer"]), sha, seq, data, viewer, mine if mine else NOT_PUBLIC)
+
+
+def drop_carry(st: store.Store, machine_id: str, q: Question, why: str) -> None:
+    """控えを使わないと決めた記録を書く（以後のゲートが同じ控えに当たらない）。"""
+
+    def build(now: run.View) -> list[model.EventDraft]:
+        if live_carry(now, q.stage) is None:
+            return []
+        payload = {"step": q.step, "status": CARRY_DROPPED, "report": None, "reason": why}
+        return [run.step_event(now, q.stage, payload)]
+
+    run.append(st, machine_id, build)
+
+
+def take_carry(
+    st: store.Store,
+    machine_id: str,
+    q: Question,
+    observe: Observe,
+    post: Post,
+    viewer: Callable[[], Optional[Viewer]],
+    env: Optional[Mapping[str, str]] = None,
+) -> Optional[str]:
+    """流し直した設計承認ゲート `q` が、会話で受けた回答の控えを引き継いで回答を記録する。記録したら回答の要約、しなければ None。
+
+    控えが無ければ何もしない。控えの 6 つの値が今のゲートと 1 つでも違えば控えを外して None（質問と資料を利用者に出し直す）。
+    記録は `ndf plan next --answer <値> --by human` と同じ書き込み（`answer`）で、控えの消去は回答と同じ事象の追記に含まれる
+    （書けなければ控えは残り、`ndf progress next` の再開で同じ控えから書き直す）。"""
+    v = run.read(st, machine_id)
+    if q.gate != DESIGN_GATE or live_carry(v, q.stage) is None:
+        return None
+    try:
+        who = viewer()
+    except (GitHubError, GitError):
+        who = None
+    taken = carried_answer(v, q, who, env)
+    if taken is None:
+        drop_carry(st, machine_id, q, "控えの 6 つの値が今のゲートと合わない")
+        return None
+    key = f"carry-{taken.sha256[:16]}-{q.id}"
+    a = Answer(q.id, taken.value, "会話で受けた回答を引き継いだ", actors.HUMAN, key, seen=q.target)
+    got = answer(st, machine_id, a, observe, post, taken)
+    return str(got["summary"])
 
 
 def _answered_with_key(v: run.View, key: str) -> Optional[model.Event]:
@@ -276,7 +417,7 @@ def _relayed_by_organizer(conn: Any, q: Question, a: Answer) -> bool:
     return ORGANIZER_ANSWERS.get(str(reply.get("result"))) == a.value
 
 
-def _post_trail(q: Question, a: Answer, seen: Target, by: str, post: Post) -> None:
+def _post_trail(q: Question, a: Answer, seen: Target, by: str, post: Post, note: str = "") -> None:
     """照らした承認の対象と提示ごとの識別子（`presented_id`）で証跡の行を作り、`post` で書く。
 
     同じ提示への送り直しだけが重なりとして書かれない。資料を出し直した後の回答は、出し直す前の提示の証跡があっても書く。"""
@@ -284,10 +425,12 @@ def _post_trail(q: Question, a: Answer, seen: Target, by: str, post: Post) -> No
     if target is None or a.value not in _TRAIL_ANSWERS:
         return
     record = presented_id(replace(q, target=seen))
-    post(merge_approval.MergeRow(_TRAIL_ANSWERS[a.value], by, target, seen.production is True, record))
+    post(merge_approval.MergeRow(_TRAIL_ANSWERS[a.value], by, target, seen.production is True, record, note=note))
 
 
-def answer(st: store.Store, machine_id: str, a: Answer, observe: Observe = no_observe, post: Post = no_post) -> dict[str, Any]:
+def answer(
+    st: store.Store, machine_id: str, a: Answer, observe: Observe = no_observe, post: Post = no_post, taken: Optional[Carry] = None
+) -> dict[str, Any]:
     """回答を事象 `answered` に残す（外した課題の行と、今のスプリントの課題から外す事象も同じトランザクション）。
     同じ冪等のキーは書かずに同じ結果を返す。
 
@@ -308,7 +451,7 @@ def answer(st: store.Store, machine_id: str, a: Answer, observe: Observe = no_ob
         q = replace(q, target=seen)
         by = _trail_by(conn, q, a, seen)
         if by is not None:
-            _post_trail(q, a, seen, by, post)
+            _post_trail(q, a, seen, by, post, taken.public_note() if taken is not None else "")
         carried = _carry(conn, machine_id, a.drop, a.reason)
         rejected = _reject_release(conn, q, a)
         extra = {
@@ -320,6 +463,7 @@ def answer(st: store.Store, machine_id: str, a: Answer, observe: Observe = no_ob
             "dropped": list(a.drop),
             "carried_row": carried,
             "release_request": rejected,
+            **({"carried": taken.record()} if taken is not None else {}),
         }
         draft = run.answer_draft(v, q.stage, a.value, a.reason, text, extra)
         drafts = [draft, *_outputs(v, q, a), *_dropped(v, q, a.drop)]
@@ -375,7 +519,8 @@ def _ensure_trail(conn: Any, v: run.View, held: model.Event, a: Answer, post: Po
     )
     by = _trail_by(conn, q, replace(a, by=str(p.get("by"))), seen)
     if by is not None:
-        _post_trail(q, a, seen, by, post)
+        held_note = p["carried"].get("public_note") if isinstance(p.get("carried"), dict) else None
+        _post_trail(q, a, seen, by, post, held_note if isinstance(held_note, str) else "")
 
 
 def _same(held: model.Event, a: Answer, machine_id: str, ensure: Callable[[], None] = lambda: None) -> dict[str, Any]:

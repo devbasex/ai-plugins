@@ -36,7 +36,7 @@ from ndf.contracts import causes, facts, limits, result
 from ndf.contracts.worker_kinds import Recorded
 from ndf.core import durable, merge_approval
 from ndf.core.plan import cli as plan_cli
-from ndf.progress import command, definition, invoke, issue_values, model, stages, store
+from ndf.progress import carry, command, definition, invoke, issue_values, model, stages, store
 from ndf.progress.folding import REQUEST_CHANGES, StepProgress, answer_word, step_progress
 from ndf.progress.records import Records, github_records, sync_records
 from ndf.progress.run_view import (
@@ -248,14 +248,23 @@ def failed_routes(machine_id: str, stage: str) -> dict[str, Any]:
 APPROVAL_STALE = merge_approval.STALE_KIND
 
 
+def carry_path(root: Path, machine_id: str) -> Path:
+    """会話で受けた設計 PR の回答の控えの保存先（`approval_stale` で止まった工程ごと。場所はこの関数が決め、会話のセッションに選ばせない）。"""
+    return carry.path(root, machine_id)
+
+
 def stale_routes(machine_id: str, stage: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """`approval_stale` で止まった工程の経路。工程を最初から流し直す記録（routes の retry。理由は approval_stale）と、
     記録した工程を流して承認ゲートに今の承認の対象で質問し直させる `ndf progress next`（結果の next）をこの順で返す。
 
+    `retry` はいつも `--carry` を持つ（控えのファイルの有無を、結果を作る時点で決めない。会話のセッションは最初の結果を受けてから
+    控えを書くので、有無で付けると控えを書いた後に打つ `retry` に付かず、控えが取り込まれない）。`--carry` は控えが無ければ取り込まずに
+    流し直す。控えがあるときの案内は結果の summary に書く（`gate.entry.present`）。
+
     `ndf ci merge` は状態機械の ID と工程を知らないので、止まったプランの結果からは写さず、ここで組む（#4409 の決定 4・5）。
     """
     routes = {
-        "retry": _cmd("retry", machine_id, stage, "--reason", APPROVAL_STALE),
+        "retry": _cmd("retry", machine_id, stage, "--reason", APPROVAL_STALE, "--carry"),
         "cancel": _cmd("cancel", machine_id, ask=("reason",)),
     }
     return routes, _cmd("next", machine_id)
@@ -280,7 +289,7 @@ def _failed_report(v: View, m: Move) -> dict[str, Any]:
     summary = f"工程 {m.stage.name} が失敗した: {detail}"
     if kind == APPROVAL_STALE:
         routes, nxt = stale_routes(v.machine_id, m.stage.name)
-        summary = f"{summary}。routes の retry で工程を最初から流し直す記録を書き、next で承認ゲートから質問し直す"
+        summary = f"{summary}。routes の retry で工程を流し直す記録を書き、next で承認ゲートから質問し直す"
         return result.stopped(TOOL, kind, detail, summary=summary, metrics=_metrics(v, m), routes=routes, next=nxt)
     return result.stopped(TOOL, kind, detail, summary=summary, metrics=_metrics(v, m), routes=failed_routes(v.machine_id, m.stage.name))
 

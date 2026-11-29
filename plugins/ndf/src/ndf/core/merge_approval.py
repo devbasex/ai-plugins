@@ -72,6 +72,8 @@ class MergeRow(NamedTuple):
     origin: Optional[int] = None
     # 読んだ証跡のコメントの ID（書くときは使わない。並びの比較に使う）
     comment_id: int = 0
+    # 本文の最後へ足す行（会話で受けた回答を引き継いだときの回答者・取り込んだ主体など。読む側は数えない。#4795）
+    note: str = ""
 
 
 def copy_record(origin: int) -> str:
@@ -86,7 +88,7 @@ def render_merge_row(row: MergeRow) -> str:
     return (
         f"{MERGE_MARK}\n{MERGE_HEADING}\n\n{ANSWER_LINE} {row.answer}\n{BY_LINE} {row.by}\n"
         f"{TARGET_LINE} `{t.repo}` {int(t.number)} `{t.base}` `{t.head}`\n"
-        f"{PRODUCTION_LINE} {_YES if row.production else _NO}\n{RECORD_LINE} {row.record_id}\n{origin}"
+        f"{PRODUCTION_LINE} {_YES if row.production else _NO}\n{RECORD_LINE} {row.record_id}\n{origin}{row.note}"
     )
 
 
