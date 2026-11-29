@@ -68,11 +68,13 @@ graph TD
 
 この設計では次のようにする。
 
-- 質問と選択肢の説明、承認資料の届き方が示す操作を、設定の `tag`・`github_release`・本番のブランチ・本番の自動の届け先から決める。タグを作らない設定では、マージ先のブランチと届け先を問う文になる
-- `release-steps present` は、提示のコメントに、マージ先・本番へ反映されるか・設定の版（マージ先の `.ndf/project.json` の blob の oid）・マージする主体も固定する。`answer` は回答の時点の値と照らし、違えば書かない
-- 利用者の回答の正本は `ndf:release-approval` の証跡 1 つにする。マージする主体が `ndf ci merge` のときだけ、`answer` が正本から `ndf:merge-approval` の写しを作る。`ndf ci merge` は、写しが「今の HEAD への最新の提示への、最新の回答」から作られたときだけ数える
-- 2 つ目の書き込みが失敗したら、同じ `answer` を打ち直す。正本は重ねて書かず、写しだけを補う
-- 設計 PR のマージの承認（`ndf-gate:1`）は、`release-steps` を使わず、工程の承認ゲートの経路のまま扱う。止まった原因は実装の最初に確かめる
+- 質問と選択肢の説明、承認資料の届き方が示す操作を、設定の `tag`・`github_release`・PR の実際のマージ先・本番の自動の届け先から決める。タグを作らない設定では、マージ先のブランチと届け先を問う文になる
+- 承認資料は、資料を作ったときのマージ先と設定の版（マージ先の `.ndf/project.json` の blob の oid）を行に持つ。`release-steps present` は、資料の行が提示の時点の値と違えば提示しない
+- `release-steps present` は、提示のコメントに、マージ先・本番へ反映されるか・設定の版・マージする主体も固定する。回答の経路には提示のコメントの ID を入れる。`answer` はその提示の固定した値を回答の時点の値と照らし、違えば書かない
+- 利用者の回答の正本は `ndf:release-approval` の証跡 1 つにする。マージする主体が `ndf ci merge` のときだけ、`answer` が正本から `ndf:merge-approval` の写しを作る。`ndf ci merge` は、写しが「今の HEAD への最新の提示への、最新の回答」から作られ、提示で固定した設定の版とマージする主体がマージの時点と同じときだけ数える
+- 2 つ目の書き込みが失敗したら、`present` が返す打ち直しの経路で元の回答のコメントを指定して打ち直す。正本は重ねて書かず、写しだけを補う
+- 会話の `ndf ci merge` には、設定の `merge.commit` をマージの方式として渡す。workflow がマージする設定では、設定でマージの起動方法（承認のコメントで起動するか、手で起動するか）を分ける
+- 設計 PR のマージの承認（`ndf-gate:1`）は、`release-steps` を使わず、工程の承認ゲートの経路のまま扱う。待っている承認のステップが無いときは、工程を進め直して承認ゲートを開き直す。止まった原因は実装の最初に確かめる
 - 手順書のタグ・GitHub Release・マージする主体の記述は、設定の値で場合分けする
 
 ## ドメインモデル
@@ -87,15 +89,15 @@ graph TD
 
 | 集約 | オーナー（書き換えてよいもの） | 根 | エンティティ | 値オブジェクト |
 | --- | --- | --- | --- | --- |
-| リリースの承認の証跡 | `domains/release/trail.py` | 提示のコメントと回答のコメント（`ndf:release-approval`） | — | 承認したコミット・資料の SHA-256・提示で固定したマージ先・本番へ反映されるか・設定の版・マージする主体 |
-| マージの承認の証跡 | `core/merge_approval.py` | 回答のコメント（`ndf:merge-approval`） | — | 承認の対象（リポジトリ・PR・マージ先・HEAD）・本番へ反映されるか・元の回答（写しのときだけ） |
+| リリースの承認の証跡 | `domains/release/trail.py` | 提示のコメントと回答のコメント（`ndf:release-approval`） | — | 承認したコミット・資料の SHA-256・提示で固定したマージ先・本番へ反映されるか・設定の版・マージする主体・回答した提示のコメントの ID |
+| マージの承認の証跡 | `core/merge_approval.py` | 回答のコメント（`ndf:merge-approval`） | — | 承認の対象（リポジトリ・PR・マージ先・HEAD）・本番へ反映されるか・元の回答（写しのときだけ）・提示で固定した設定の版とマージする主体（写しのときだけ） |
 
 ### 不変条件
 
 | # | 集約 | 条件 | 破れたときの扱い |
 | --- | --- | --- | --- |
-| I1 | マージの承認の証跡 | 承認の対象（PR・マージ先・HEAD）が今と違う承認は数えない。`release-steps answer` が作った写しは、元の回答が「今の HEAD への最新の提示への最新の回答」で、その回答が承認のときだけ数える | `ndf ci merge` が承認待ち（終了コード 10）か `approval_stale` で止まる |
-| I2 | リリースの承認の証跡 | 提示で固定したマージ先・本番へ反映されるか・設定の版・マージする主体が、回答の時点で 1 つでも違えば、回答をどちらの証跡にも書かない | `TrailError` で止まり、提示し直しを求める |
+| I1 | マージの承認の証跡 | 承認の対象（PR・マージ先・HEAD）が今と違う承認は数えない。`release-steps answer` が作った承認の写しは、元の回答が「今の HEAD への最新の提示への最新の回答」で、その回答が承認で、写しの設定の版とマージする主体がマージの時点の値と同じときだけ数える。却下は、写しか正本のどちらに書かれていても、同じ対象への先の承認を取り消す | `ndf ci merge` が承認待ち（終了コード 10）か `approval_stale` で止まる |
+| I2 | リリースの承認の証跡 | 回答が指した提示で固定したマージ先・本番へ反映されるか・設定の版・マージする主体が、回答の時点で 1 つでも違えば、回答をどちらの証跡にも書かない。承認資料のマージ先と設定の版が提示の時点の値と違えば、提示しない | `TrailError` で止まり、資料の作り直しと提示し直しを求める |
 | I3 | 両方 | 利用者の回答の正本はリリースの承認の証跡 1 件である。マージの承認の証跡は、その正本から作る写しで、写しの記録の識別子は元の回答のコメントの ID から作る。写しの書き込みに失敗しても、正本は消さない | 打ち直しで写しだけを補う（「`release-steps answer` の結果」の表） |
 | I4 | マージの承認の証跡 | 写しを書くのは、マージする主体が `ndf ci merge` で、マージが本番へ反映されるときだけである（却下は反映されるかによらず書く）。「本番へ反映されるか」は、PR の種類によらず `production_merge.reaches_production` の判定で決める。設定を読めない（`unknown`）・本番の設定が無い（`unset`）ときも、`ndf ci merge` と同じく反映されるとみなす | 写しを書かずに `not_required` と返す |
 | I5 | 両方 | CD の workflow は `ndf:merge-approval` をリリースの承認に数えず、`ndf ci merge` は `ndf:release-approval` を承認に数えない。`ndf ci merge` がリリースの承認の証跡を読むのは、写しを数えないと決めるためだけである | 数えた側の検査が通らない |
@@ -136,12 +138,19 @@ graph TD
 | 形が `package-plugin` で、`tag` が値を持ち `github_release` が真 | 「タグと GitHub Release を作って公開」 | ai-plugins（今と同じ） |
 | 形が `package-plugin` で、`tag` が値を持ち `github_release` が偽 | 「タグを作って公開」 | — |
 | 形が `package-plugin` 以外で、`tag` が値を持つ | 形の行の `approve`（今と同じ文） | `service` で「本番ブランチへマージして環境へ反映」 |
-| `tag` が `null`（形・`github_release` によらない） | 「{本番のブランチ} へマージ（届く先: {本番の自動の届け先の `target` を `・` で並べたもの}）」の後に、形の行の `after_merge` があれば「し、{after_merge}」を続ける。届け先が無ければ括弧を付けない | `package-plugin` で `main へマージ（届く先: main ブランチ（install.sh が取得）・GitHub Pages のインストーラ）`。`mobile` で `main へマージし、アプリをストアの審査に提出` |
+| `tag` が `null`（形・`github_release` によらない） | 「{マージ先} へマージ（届く先: {本番の自動の届け先の `target` を `・` で並べたもの}）」の後に、形の行の `after_merge` があれば「し、{after_merge}」を続ける。届け先が無ければ括弧を付けない | `package-plugin` で `main へマージ（届く先: main ブランチ（install.sh が取得）・GitHub Pages のインストーラ）`。`mobile` で `main へマージし、アプリをストアの審査に提出` |
 
 - `tag` が `null` で `github_release` が真の設定は、GitHub Release を問わない。`release-steps publish` が、タグの書式が無いと GitHub Release を作らずに `not_applicable` で止まるためである（「今の姿」）。この設計では公開処理を変えない
 - 受け入れ条件 1・2（タグも GitHub Release も問わず、ブランチ名と届け先を含む）は、`tag` が `null` のすべての形に当てる。形によって条件を外さない
+- 表の {マージ先} は、対象の PR の実際のマージ先（`base_ref`）である。質問を組むコードの呼び出し元が PR から読んで渡し、設定の本番のブランチ名で置き換えない。マージ先が設定の本番のブランチでない PR は、本番の届け先へ届かないので、届く先の括弧を付けない。この PR には、実際に起きる「{マージ先} へマージ」だけを問う
 
-文型の全体は今のまま「リリースの Pull Request #{n}（{題}）を承認し、{操作}してよいですか」である。選択肢「承認する」の説明は「リリースの Pull Request を承認し、{操作}します」になる。承認資料の届き方の行は「- 届き方: {形の表示名}: {操作}」になる。形が設定に無い・表に無い・扱わない形のときは、今と同じく `FormMissing` で質問も資料も作らずに止まる。
+文型の全体は今のまま「リリースの Pull Request #{n}（{題}）を承認し、{操作}してよいですか」である。選択肢「承認する」の説明は「リリースの Pull Request を承認し、{操作}します」になる。形が設定に無い・表に無い・扱わない形のときは、今と同じく `FormMissing` で質問も資料も作らずに止まる。
+
+承認資料の届き方の行は、質問と同じ {操作} に、利用者が受け取る経路を続けた「- 届き方: {形の表示名}: {操作}。{受け取り方}」にする。受け取り方は、形の表の新しい列 `pickup` に置く。この列は、マージやタグの後に利用者が自分で取りに行く形にだけ持たせる。
+
+- `package-plugin` の `pickup` は「パッケージの登録先やマーケットプレイスから利用者が取得する」にする。これまでの `reach` の後半の文である。ai-plugins の資料から、利用者の取得経路が消えないようにするためである
+- `pickup` を持たない形では、行を「- 届き方: {形の表示名}: {操作}」で終える。届け先は {操作} の括弧に入っている
+- 列 `reach` は、届き方の行に使わなくなるので消す
 
 ### マージする主体
 
@@ -157,6 +166,18 @@ graph TD
 - 4 行目の後半は、ai-plugins の版を上げない `main` 宛ての PR（[#4621](https://github.com/devbasex/ai-plugins/issues/4621) の 2 つ目の症状）に当たる。workflow はこの PR の証跡を処理しないので、会話のセッションが `ndf ci merge` でマージする
 - workflow が扱うかの判定は `release-steps approval-check` と同じ規則を 1 つの関数にまとめて共有し、2 か所に書かない
 
+workflow がマージする場合も、マージの起動のしかたは利用先で違う。ai-plugins の workflow（`.github/workflows/release-cd.yml`）は、承認の証跡のコメントで起動し、そのままマージする。一方、利用先向けのテンプレート（`skills/release/assets/workflows/ndf-release.yml`）は `workflow_dispatch` だけで、承認の後に `step=merge` を手で起動する（[release-workflow.md](../plugins/ndf/skills/release/references/release-workflow.md) の手順 4）。
+
+この設計では、設定の `release.cd` に `merge_on` を足し、起動のしかたを宣言から読む。
+
+| `release.cd.merge_on` | 起動のしかた | `present` が返すもの |
+| --- | --- | --- |
+| `approval_comment` | 承認の証跡のコメントで workflow が起動し、マージする | `outputs.merger` が `workflow`。会話のセッションは何も打たない |
+| `dispatch`（既定） | 会話のセッションが承認の記録の後に workflow を起動する | `outputs.merger` が `workflow_dispatch`。`routes.merge` に `gh workflow run <cd.workflow> -f step=merge -f pr=<番号>` を入れる |
+
+- 既定を `dispatch` にするのは、利用先向けのテンプレートがこの起動のしかただからである。ai-plugins は自分の `.ndf/project.json` に `approval_comment` を書く
+- 設定のスキーマ（`contracts/schemas/ndf-settings/project.schema.json`）に値を足し、`release-workflow.md` の手順 4 と、テンプレートの説明に、どちらの値を書くかを足す
+
 ### 提示のコメント
 
 `present` は、提示のコメントに今の HEAD・資料の SHA-256 の行に加えて、次の 4 行を書く。値は提示の時点で読む。
@@ -168,25 +189,49 @@ graph TD
 | 設定の版 | マージ先の `.ndf/project.json` の blob の oid（届け先・タグの設定が変わったことを見分ける） |
 | マージする主体 | 上の表の値 |
 
-本番へ反映されるかと設定の版は、マージする主体が `ndf ci merge` のときだけ読む（設定の GraphQL の照会が 1 回要るため）。ほかの主体では、行に「読まない」と書く。
+本番へ反映されるかと設定の版は、マージ先の `.ndf/project.json` を読む 1 回の GraphQL の照会（`branch_file`。本文と blob の oid を同時に返す）から得る。この照会は、下の「承認資料と提示の時点の照合」のため、マージする主体によらず提示ごとに 1 回打つ。
+
+**提示ごとの ID**: 承認の対象は、HEAD と資料の SHA-256 だけでは決まらない。同じ資料でも、マージ先や設定を変えた後に提示し直せば別の承認の対象になる。そこで、提示ごとの ID を提示のコメントの ID（GitHub が付ける番号）にし、次のように使う。
+
+- `present` が返す回答の経路（`routes` の `answer`）に、`--presentation <提示のコメントの ID>` を入れる
+- `answer` は、指定された提示が今の HEAD への最新の提示であるときだけ書く。正本には「回答した提示:」の行でその ID を書く
+- `present` が提示を省くのは、最新の提示の HEAD・資料の SHA-256・上の表の 4 行が、どれも今の値と同じで、その提示への回答が既にあるときだけである。1 つでも違えば、回答があっても提示し直す
+
+**承認資料と提示の時点の照合**: 承認資料と質問は、資料を作ったときの設定から組む。資料を作った後、提示の前に設定やマージ先が変わると、承認する人は古い届け先を読んで回答する。これを防ぐため、次の契約を足す。
+
+- 承認資料を組む `materials_decide.render` は、HEAD の行に並べて「マージ先:」と「設定の版:」の行を書く。値は、資料と質問を組むときに読んだ PR の `base_ref` と、マージ先の `.ndf/project.json` の blob の oid である
+- `present` は、資料のこの 2 行を、提示の時点で読んだ値と照らす。違えば提示せずに `TrailError` で止まり、資料と質問の作り直しを求める（資料の HEAD が今の HEAD と違うときと同じ扱い）
 
 ### `release-steps answer` の振る舞い
 
-`answer` は、回答の時点で提示のコメントの 4 行を読み直した値と照らす。1 つでも違えば、どちらの証跡も書かずに `TrailError` で止まる（I2）。HEAD が提示から動いたとき・資料の SHA-256 が最新の提示と違うときも、今のまま書かずに止まる。
+`answer` は、回答した者（`--by`）で最初に分かれる。MVV 判定の回答と利用者の回答では、照らすものも書くものも違う。
 
-照らした後は、次の表で振る舞いを決める。「最新の提示」は今の HEAD への最新の提示、「最新の回答」はその提示への最新の回答のコメントである。
+**MVV 判定の回答（`--by mvv`）**: 提示を照らさず、写しも作らない。これまでの `trail.answer` のとおり、資料の SHA-256 を受けず、提示が無くても今の HEAD で正本だけを書く。`pace: fast`・`auto` のリリース承認は、この経路で通ってきた。マージの承認の証跡は、MVV 判定の記録のコメントが書く。`outputs.merge_approval` はいつも `not_required` である。
+
+**利用者の回答（`--by user`）**: 次の順に照らしてから書く。
+
+1. `--presentation` の提示が、今の HEAD への最新の提示である。HEAD が提示から動いたとき、資料の SHA-256 が提示と違うときは、これまでどおり書かずに止まる
+2. その提示の 4 行（マージ先・本番へ反映されるか・設定の版・マージする主体）が、回答の時点で読み直した値と同じである。1 つでも違えば、どちらの証跡も書かずに `TrailError` で止まる（I2）
+3. マージする主体が `ndf ci merge` なら、token の利用者のアカウント ID を読める。読めなければ、正本も写しも投稿する前に `TrailError` で止まる
+
+照らした後は、次の表で振る舞いを決める。「最新の回答」は、指定した提示への最新の回答のコメントである。
 
 | 場合 | 正本（`ndf:release-approval`） | 写し（`ndf:merge-approval`） | `outputs.merge_approval` |
 | --- | --- | --- | --- |
-| 最新の回答が無いか、今の回答と値が違う（新しい回答） | 投稿する | 主体が `ndf ci merge` なら、投稿した正本から作る | `written`・`not_required` |
-| 最新の回答が同じ値で、`--by user`（同じ提示への打ち直し） | 投稿しない | 主体が `ndf ci merge` で、その回答の写しが無ければ作る。あれば作らない | `written`・`already`・`not_required` |
-| 回答が MVV 判定（`--by mvv`） | 今のまま投稿する | 作らない（MVV 判定の記録のコメントが書く） | `not_required` |
+| 新しい回答（最新の回答が無い、値が違う、または下の「同じ回答の打ち直し」の条件のどれかを欠く） | 投稿する | 主体が `ndf ci merge` なら、投稿した正本から作る | `written`・`not_required` |
+| 同じ回答の打ち直し（最新の回答が同じ値で、`--by user` で、token と同じアカウントが書き、編集されていない） | 投稿しない | 主体が `ndf ci merge` で、その回答の写しが無ければ作る。あれば作らない | `written`・`already`・`not_required` |
 
+- 打ち直しの判定では、元の回答の書き手を `hub.trusts`（write 権限を持つ別の人も信用する）では見ない。`merge_approval.same_writer`（GitHub のアカウント ID の一致）で見る。別のアカウントの回答や MVV 判定の回答を、今の token による利用者の承認として写しにしないためである
 - 写しの記録の識別子は `release-approval:<元の回答のコメントの ID>` とする。打ち直しで同じ回答から写しを作り直しても、`write_merge_row` が同じ識別子の写しを重ねない
 - 同じ HEAD への新しい回答（提示し直した後の回答や、承認の後の却下）は、元の回答のコメントが別なので、識別子も別になる
-- 写しの書き込みに失敗したら（利用者のアカウント ID を読めないなど）、正本を残したまま `TrailError` で止まり、理由に「同じ `answer` を打ち直すと写しだけを補う」と書く
+- 正本を投稿した後で写しの投稿に失敗したら、正本を残したまま `TrailError` で止まる。理由には、`present` が返す打ち直しの経路で写しだけを補えることを書く
 - 写しの重なりを確かめるコメントの一覧は、正本を書いた後の読み直し（`trail.answer` が既に行う `read`）で取った一覧を使い、もう 1 回取らない
-- 回答済みの `present` は、主体が `ndf ci merge` で最新の回答の写しが無ければ、打ち直しの経路（`routes.resume`。その回答と同じ `answer` のコマンド）を返す
+
+**写しだけを補う打ち直し（`--resume`）**: 正本の後で写しが失敗したときの打ち直しは、ふつうの回答と区別する。区別しないと、打ち直すまでの間に利用者が却下を記録した場合に、古い承認の打ち直しが「新しい回答」として正本を書き、却下を上書きしてしまう。
+
+- 回答済みの `present` は、主体が `ndf ci merge` で最新の回答の写しが無ければ、打ち直しの経路 `routes.resume` を返す。中身は `answer --resume <元の回答のコメントの ID>` で、`--answer` を持たない
+- `answer --resume` は、指定した回答のコメントが、今の HEAD への最新の提示への最新の回答で、`--by user` で、token と同じアカウントが書き、編集されていないときだけ写しを作る。正本は投稿しない
+- 条件を 1 つでも欠けば、どちらの証跡も書かずに `TrailError` で止まる（その間に新しい回答や提示があった）。この場合は `present` からやり直す
 
 `outputs` に `merge_approval` を足す。値は次の 3 つのどれかである。結果のスキーマ（`contracts/schemas/result.schema.json` の `outputs`）にこの項目を足す。
 
@@ -198,30 +243,45 @@ graph TD
 
 ### `ndf ci merge` が写しを数える条件
 
-`ndf ci merge` は、元の回答の行を持つ写しを、次がすべて成り立つときだけ数える（I1）。元の回答の行を持たない証跡（工程の承認ゲート・MVV 判定・`ndf ci answer` が書く証跡）の扱いは今のまま変えない。
+`ndf ci merge` は、承認を数える条件と、却下で先の承認を取り消す条件を分けて持つ（I1）。元の回答の行を持たない証跡（工程の承認ゲート・MVV 判定・`ndf ci answer` が書く証跡）を承認の候補に数える条件は、これまでのまま変えない。下の却下による取り消しだけを、これらの証跡にも当てる。
+
+元の回答の行を持つ承認の写しは、次がすべて成り立つときだけ承認の候補に数える。
 
 - 元の回答のコメントが、今の HEAD への最新の提示への最新の回答である（提示し直すと、前の回答の写しは数えない）
-- 元の回答が承認である（正本だけに却下が書かれた場合も数えない）
-- 元の回答のコメントが、正本を数える条件（信用する書き手が書き、編集されていない）を満たす
+- 元の回答が承認である
+- 元の回答のコメントと、それが回答した提示のコメントを、token と同じアカウントが書き、どちらも編集されていない（`same_writer` で見る。写しを書くときの条件と同じ）
+- 写しの設定の版が、`ndf ci merge` が初めの判定で読んだマージ先の設定の blob の oid と同じである。マージの直前の確かめ（`_Rejudge`）が設定を読み直して oid が変わったときは、承認の候補を数え直し、写しの設定の版を読み直した oid と照らす
+- 写しのマージする主体が `ndf ci merge` で、`ndf ci merge` が今の設定と PR から決め直した主体も `ndf ci merge` である（設定が変わり、workflow がマージする PR になったときは数えない）
 
-`ndf ci merge` が読むコメントの一覧は、今も写しを数えるために取っている 1 回の一覧を使い、照会を増やさない。
+却下は、次のどれかがあれば、それより前の承認をすべて取り消す。この条件には、上の「元の回答が承認である」を当てない。
+
+- 同じ対象への却下の写し（`answer` が書く。本番へ反映されるかによらない）
+- 今の HEAD への提示へ、token と同じアカウントが書き、編集されていない却下の正本（却下の写しの投稿が失敗した場合に備える）
+
+取り消す「それより前の承認」には、写しと、元の回答の行を持たない従来の経路の証跡の両方を含める。工程の承認ゲートが書いた承認の後に、利用者がリリース承認ゲートで却下した場合も、`ndf ci merge` は承認と数えない。
+
+`ndf ci merge` が読むコメントの一覧は、これまでも証跡を数えるために取っている 1 回の一覧を使い、一覧の取得を増やさない。書き手は `same_writer`（コメントが持つアカウント ID と、既に読んでいる token の利用者の比較）で見るので、`hub.trusts` の権限の照会（`MEMBER`・`COLLABORATOR` の書き手 1 人につき最大 1 回）も増えない。照らすのは、マーカー `ndf:release-approval` を持ち、token と同じアカウントが書いたコメントだけである。
 
 ### 承認からマージまでの手順
 
 会話のセッションがリリースの PR を承認してマージするときは、次の順に打つ。単発のプランを手で組む操作は含まない。
 
 1. `ndf release-steps present --pr <番号> --material <承認資料>` を打つ。`outputs.writer` が回答の手順でなければ（`approval.via: review`・`merge.actor: human`）、今の経路（GitHub のレビュー・人のマージ）で進め、以下を打たない
-2. 利用者が会話で回答したら、`present` の `routes` の回答の `answer` に `--by user` を足して打つ。利用者の回答が無いまま打たない
-3. `present` の `outputs.merger` が `ndf_ci_merge` なら、次を打つ。`workflow` なら、workflow の `release-steps merge` がマージするので打たない
+2. 利用者が会話で回答したら、`present` の `routes` の回答の `answer`（`--presentation` を含む）に `--by user` を足して打つ。利用者の回答が無いまま打たない
+3. `present` の `outputs.merger` で分ける
+   - `workflow`: 承認のコメントで workflow がマージするので、何も打たない
+   - `workflow_dispatch`: `routes.merge` の `gh workflow run <cd.workflow> -f step=merge -f pr=<番号>` を打つ
+   - `ndf_ci_merge`: 次を打つ
 
    ```text
    ndf ci merge --pr <番号> --approved-head <提示した HEAD> --approved-base <提示したマージ先> \
-     [--required <ci.required_checks の名前> ... --budget <秒>]
+     --method <merge.commit> [--required <ci.required_checks の名前> ... --budget <秒>]
    ```
 
+   - `--method` には設定の `merge.commit`（`merge`・`squash`・`rebase`）を渡す。省くと、`ndf ci merge` は GitHub で許された方式の先頭を選び、宣言と違う方式で本番ブランチの履歴を作りうるためである。`merge.method` が `merge-queue` なら、`release-steps merge`（`land.py`）と同じく、キューの方式を `merge.commit` と照らし、違えば投入の前に止まる。照らす関数は `land.py` と共有する
    - `--required` は設定の `ci.required_checks` の名前を 1 つずつ渡し、`--budget` を添える。承認した HEAD の必須のチェックの結果を待ってからマージするためである
    - `ci.required_checks` が空なら `--required` と `--budget` を渡さない（必須のチェックを待たない。`ndf ci watch` が空の宣言で止まる件は [#4472](https://github.com/devbasex/ai-plugins/issues/4472) で別に扱う）
-4. 手順 3 が承認待ち（終了コード 10）で止まり、`present` が `routes.resume` を返すなら、写しが欠けている。`routes.resume` を `--by user` を足して打ってから、手順 3 を打ち直す
+4. 手順 3 が承認待ち（終了コード 10）で止まったら、`present` を打ち直す。`routes.resume` が返れば、写しが欠けている。`routes.resume`（`answer --resume <元の回答のコメントの ID>`）を `--by user` を足して打ってから、手順 3 を打ち直す。`routes.resume` が返らず回答の経路が返れば、その間に提示か回答が変わったので、手順 2 から利用者に問い直す
 
 ## 処理の流れ
 
@@ -230,17 +290,17 @@ sequenceDiagram
     participant U as 会話のセッション
     participant P as PR のコメント
     participant C as ndf ci merge
-    U->>P: release-steps present（マージ先・反映・設定の版・主体を固定）
-    U->>P: release-steps answer --by user
+    U->>P: release-steps present（資料のマージ先・設定の版を照らし、マージ先・反映・設定の版・主体を固定）
+    U->>P: release-steps answer --presentation --by user
     P-->>U: 固定した値を照らし、正本 ndf:release-approval
     U->>P: 主体が ndf ci merge で本番へ反映されるなら、写し ndf:merge-approval
-    U->>C: ndf ci merge --pr --approved-head --approved-base [--required --budget]
-    C->>P: 写しと、元の回答が最新の提示への最新の回答かを読む
+    U->>C: ndf ci merge --pr --approved-head --approved-base --method [--required --budget]
+    C->>P: 写しと、元の回答が最新の提示への最新の回答か・設定の版と主体が今と同じかを読む
     C-->>U: 承認ありならマージ、無ければ 10 で止まる
 ```
 
-- 回答を書く前に、提示で固定した値を照らす。主体が `ndf ci merge` なら、token の利用者のアカウント ID を読めることも確かめる。読めなければ、正本も書かずに止まる
-- 正本を書いた後で写しが失敗したら、正本を残して止まる。打ち直しは正本を重ねず、写しだけを補う
+- 回答を書く前に、提示で固定した値を照らす。主体が `ndf ci merge` なら、token の利用者のアカウント ID を読めることも確かめる。アカウント ID を取得できない場合は、正本も写しも投稿する前に止まる
+- 正本の投稿の後に写しの投稿が失敗した場合は、正本を残して止まる。打ち直し（`answer --resume`）は正本を重ねず、写しだけを補う
 - 回答が承認でマージが本番へ反映されない（`manual` の届け先だけ・本番でないマージ先）なら、写しは書かない。却下は反映されるかによらず書く（先の承認を取り消す）
 
 ## 決定の記録
@@ -254,7 +314,7 @@ sequenceDiagram
 - 採らなかった案: 操作を伏せた一般的な文にする（「本番へ届けてよいですか」では、承認する人が何が起きるかを読めない）
 - 採らなかった案: `package-plugin` 以外の形は今の固定の文を優先する（`tag` が `null` の `service` で、受け入れ条件 2 のブランチ名と届け先が質問に入らない）
 - 採らなかった案: `tag` が `null` で `github_release` が真なら GitHub Release を問う（`release-steps publish` がこの組み合わせで GitHub Release を作らず、実行されない操作を承認させる）
-- **代償**: 質問の文が設定の値に依るため、設定を変えると、変える前に記録した質問とは文が一致しなくなる。質問は承認の直前に毎回作り直すので、承認の対象とずれることはない。`tag` が `null` の `service`・`mobile` などでも質問の文が変わる
+- **代償**: 質問の文が設定の値に依るため、設定を変えると、変える前に記録した質問とは文が一致しなくなる。質問は承認の直前に毎回作り直す。ただし、作り直してから提示するまでの間に設定が変わる場合があるので、資料に作ったときのマージ先と設定の版を書き、`present` が提示の時点の値と照らす（「提示のコメント」）。`tag` が `null` の `service`・`mobile` などでも質問の文が変わる
 - 作り方: 自前で作る
 - 比べた候補: 外部の調査を省いた（「外部の調査」の `省く:` の行）ため、並べる候補は無い
 - 根拠: Value 1「承認の場には、決めたこと・まだ確かめていないこと・MVV に照らした判定が中身の分かる語でそろって届き」・Value 4（MVV バージョン 11）
@@ -269,17 +329,23 @@ sequenceDiagram
 - 採らなかった案: 承認を書く新しいコマンドを足す（利用者の承認を書く口が `answer` と重なって 2 つになる）
 - **費用の比較**（Value 2: 費用が増える仕組みを足すときは、その理由と代わりの案を示す）: `answer` 1 回あたりに増える呼び出しで比べた
 
-  | 案 | 設定の GraphQL の照会 | コメントの一覧の取得 | 証跡の投稿 |
-  | --- | --- | --- | --- |
-  | すべての PR に写しを書き、書き込み関数をそのまま呼ぶ | +1 | +1 | +1 |
-  | `ndf ci merge` がマージする PR に絞る | 主体が `ndf ci merge` のときだけ +1 | 同左 +1 | 同左 +1 |
-  | 絞った上で、正本の読み直しで取った一覧を使う（選んだ案） | 主体が `ndf ci merge` のときだけ +1 | 0 | 主体が `ndf ci merge` のときだけ +1 |
+  | 案 | 設定の GraphQL の照会 | コメントの一覧の取得 | 書き手の権限の照会 | 証跡の投稿 |
+  | --- | --- | --- | --- | --- |
+  | すべての PR に写しを書き、書き込み関数をそのまま呼ぶ | +1 | +1 | 0 | +1 |
+  | `ndf ci merge` がマージする PR に絞る | 主体が `ndf ci merge` のときだけ +1 | 同左 +1 | 0 | 同左 +1 |
+  | 絞った上で、正本の読み直しで取った一覧を使う（選んだ案） | 主体が `ndf ci merge` のときだけ +1 | 0 | 0 | 主体が `ndf ci merge` のときだけ +1 |
 
-  workflow だけでマージするリリース（ai-plugins の版上げの PR など）では、呼び出しは増えない。`present` も、主体が `ndf ci merge` のときだけ設定の照会が 1 回増える。会話のセッションが単発のプランを手で組む回避（CLI の起動 3 回以上）が無くなる分のほうが大きい
-- **代償**: マージの承認の証跡を書く経路が 1 つ増える。これまでの 3 経路は、利用者の回答の記録（`ndf plan next --by human` が書く）を持つが、この経路は持たない。`--by user` は呼び出し側が申告する値で、会話のセッションの AI が、利用者の回答なしに `present` → `answer --by user` → `ndf ci merge` を続けて打てば、本番へ反映されるマージが通る。この残る危険は、次の理由で受け入れる
-  - 同じ打ち方（`--by user` と提示した資料の SHA-256）のリリースの承認の証跡は、CD の workflow が本番へマージする承認として既に数えている。写しはその正本を超える権限を足さない
-  - 承認者になりすます AI は脅威に数えない取り決めである（[#2773](https://github.com/devbasex/ai-plugins/issues/2773) ）。権限の無い人の書き込みは、証跡を数える条件（token と同じアカウントが書き、編集されていない）で今のまま防ぐ
-  - 承認を人の手に残す方法は手順で決める。手順書には「利用者が会話で回答した後にだけ `answer --by user` を打つ」と書く。正本と写しは提示のコメントと元の回答を指すので、だれがどの提示に回答したかが記録に残る（Value 15）
+  - `present` は、資料と提示の時点の照合のため、主体によらず設定の照会が 1 回増える
+  - `ndf ci merge` 1 回あたりの照会は増えない。コメントの一覧はこれまでの 1 回を使い、正本と提示の書き手は `same_writer`（アカウント ID の比較）で見るためである。書き手を `hub.trusts` で見ると、権限がキャッシュされていない `MEMBER`・`COLLABORATOR` の書き手 1 人につき最大 1 回の権限の照会が増える。この案は、写しの条件を「token と同じアカウント」に絞ったので採らない
+  - `answer` の打ち直しの判定も `same_writer` で見るので、権限の照会は増えない
+  - workflow だけでマージするリリース（ai-plugins の版上げの PR など）では、`present` の 1 回のほかに呼び出しは増えない。会話のセッションが単発のプランを手で組む回避（CLI の起動 3 回以上）が無くなる分のほうが大きい
+- **代償**: マージの承認の証跡を書く経路が 1 つ増え、その経路は新しい権限になる。
+  - これまで CD の workflow がリリースの承認の証跡（正本）を数えたのは、`release/v<版>` のリリースの PR のマージだけだった。写しを数える `ndf ci merge` は、それ以外の本番へ反映される PR（`release.cd` が `null` の利用先の本番宛てのマージ、ai-plugins の版を上げない `main` 宛ての PR）もマージできる。写しは正本の権限の範囲に収まらない
+  - `--by user` は呼び出し側が申告する値である。利用者が実際に回答したことを、`answer` は確かめられない。会話のセッションの AI が、利用者の回答なしに `present` → `answer --by user` → `ndf ci merge` を続けて打てば、本番へ反映されるマージが通る。これを止めるのは、手順書の「利用者が会話で回答した後にだけ打つ」という文だけである
+  - 会話の回答を人が確定したと機械で確かめる記録は、会話のセッションには無い。これまでの経路の `ndf plan next --answer … --by human` も、回答した者は呼び出し側の申告で、同じ確かめ方である。したがって、この経路の確かめは、これまでの工程の承認ゲートより弱くはないが、強くもない
+  - この危険を受け入れるかは、設計の承認で利用者が決める（Value 15 の「承認ゲートの承認を確定するのは人だけ」との関係）。受け入れる根拠は、承認者になりすます AI を脅威に数えない取り決め（[#2773](https://github.com/devbasex/ai-plugins/issues/2773) ）と、承認は会話の回答で足り、端末の操作を利用者に求めない方針（Value 1）である。受け入れない場合の代わりの案は、本番へ反映されるマージの承認を、人が自分のアカウントで打つ操作（GitHub のレビューの承認か、人のマージ）に限ることである。この場合は設定の `approval.via: review` か `merge.actor: human` を使い、この設計の写しは作らない
+  - 権限の無い人の書き込みは、証跡を数える条件（token と同じアカウントが書き、編集されていない）で、これまでどおり防ぐ
+  - 正本と写しは、回答した提示のコメントと元の回答を指す。だれが・どの提示に・どの経路で回答したかは記録に残る（Value 15 の 3 つ目）
 - 2 つの集約へ続けて書くため、2 つ目だけが失敗する場合がある。正本を残し、打ち直しで写しだけを補う。写しが欠けている間は、`ndf ci merge` は承認待ちで止まるだけで、誤って数えない
 - 作り方: 自前で作る
 - 比べた候補: 外部の調査を省いた（「外部の調査」の `省く:` の行）ため、並べる候補は無い
@@ -301,7 +367,15 @@ sequenceDiagram
 - **経緯と前提**: 設計 PR の承認は工程の承認ゲートで取る。回答（`ndf plan next --answer … --by human`）は、今もマージの承認の証跡を書く（`progress/gate/answering.py` の `github_post`）。マージは工程の `ndf ci merge` のステップが打ち、`release.cd` の有無によらない（workflow は設計 PR を扱わない）。起票者の記録だけでは、どちらの経路で止まったかが分からない
 - **選んだ案**: 2 つの場合に分けて扱う
   - 工程の承認ゲートで回答した場合: 証跡は書かれるはずなので、止まった原因はこの経路の中にある。実装の最初に、同じ設定（`cd: null`・`deliveries` に自動の行）で `ndf plan next --answer approved --by human` → `ndf ci merge` を通す試験を書き、原因を特定する。原因が書き込みの規則にあれば、決定 3 の書き込み関数で同じ実装の中で直す
-  - 会話だけで回答し、工程の承認ゲートを通らなかった場合: 回答を記録する入口は工程の承認ゲートのまま（待っているステップへ `ndf plan next --answer <回答> --by human`）とし、手順書に書く。単発のプランを手で組む操作は含めない
+  - 会話だけで回答し、工程の承認ゲートを通らなかった場合: 回答を記録する入口は工程の承認ゲートのまま（`ndf plan next --answer <回答> --by human`）とし、手順書に書く。単発のプランを手で組む操作は含めない。会話で承認した時点の工程の状態で、次の 3 つに分ける
+
+    | 会話で承認した時点の工程の状態 | 手順 |
+    | --- | --- |
+    | 設計の承認ゲートのステップが回答を待っている | そのステップへ `ndf plan next --answer approved --by human` を打つ。工程の `ndf ci merge` のステップがマージする |
+    | 承認ゲートの後の `ndf ci merge` のステップが、承認の証跡が無いため `approval_stale` で止まっている（起票者が回避を使う前の状態と見ている） | `ndf progress next <工程の ID>` で工程を進める。`approval_stale` は承認ゲートへ戻る規則なので、ゲートが今の HEAD とマージ先の資料で質問を出し直す。その質問へ `ndf plan next --answer approved --by human` を打ち、工程の `ndf ci merge` のステップがマージする |
+    | 設計 PR を扱う工程が無い（工程の外で作った設計 PR） | NDF の設計 PR は工程の中で作るので、対象外として止まる。手順書には、工程を流し直して設計承認ゲートから回答することを書く |
+
+  - 2 つ目の行の振る舞い（`approval_stale` から承認ゲートへ戻り、1 回の回答でマージまで進む）を、実装の最初の試験で再現する。受け入れ条件 6 の「同じ形で使える」は、どの行でも利用者の回答 1 回でマージまで進み、単発のプランを手で組まないことと読む
 - 採らなかった案: 設計 PR にも `release-steps present`・`answer` を使う（工程の承認資料は `- 見る head:` の行を持ち、`present` が要る HEAD の行と違うので、提示の時点で拒まれる。また工程の承認資料には、所有者だけが読める保存先に判定の自由記述を載せる経路がある。`present` は資料の全文を PR のコメントにするため、公開のリポジトリでその記述を公開しかねない）
 - 採らなかった案: 設計 PR 専用の記録コマンドを足す（工程の承認ゲートの回答と書き込みが重なる）
 - **代償**: 原因が工程の承認ゲートの経路の外にあれば、この設計の範囲では直らない。その場合は実装の最初の試験で分かるので、設計を直してから進める（「未確認のまま残ること」）
@@ -312,7 +386,7 @@ sequenceDiagram
 ### 決定 5: ai-plugins の形を前提にしない手順書にするため、タグ・GitHub Release とマージする主体を設定の値で場合分けする
 
 - **質問**: タグ・GitHub Release を作る記述と、会話のセッションがマージを打たない決まりを、どの設定の値で分けるか（受け入れ条件 10）
-- **選んだ案**: タグ・GitHub Release の記述は `release.tag`・`release.github_release` の値で分ける。マージする主体は「マージする主体」の表（`approval.via`・`merge.actor`・`release.cd` と、PR を workflow が扱うか）で分け、`present` の `outputs.merger` を手順の分岐に使う。対象は、`release` の SKILL.md の「リリースの場合」・「リリースの形」と、`development-workflow` の `approval-request.md`・`production-merge.md` である
+- **選んだ案**: タグ・GitHub Release の記述は `release.tag`・`release.github_release` の値で分ける。マージする主体は「マージする主体」の表（`approval.via`・`merge.actor`・`release.cd`・`release.cd.merge_on` と、PR を workflow が扱うか）で分け、`present` の `outputs.merger` を手順の分岐に使う。対象は、`release` の SKILL.md の「リリースの場合」・「リリースの形」と、`development-workflow` の `approval-request.md`・`production-merge.md` である
 - 採らなかった案: `release.cd` の有無だけで分ける（レビューで承認する設定・人がマージする設定と、workflow が扱わない版を上げない PR を取り違える）
 - 採らなかった案: ai-plugins の形を既定として書き、ほかの形を注記で足す（利用先が ai-plugins の運用を持ち込まれる。Value 4）
 - **代償**: 手順書の分岐が増える。分岐の根拠は設定の値と `present` の結果に限り、リポジトリの名前では分けない
@@ -331,13 +405,16 @@ sequenceDiagram
 ## 影響と危険
 
 - **働く範囲**: NDF の製品全体（利用先のリポジトリでも働く）。ai-plugins 自身では、版上げの PR の質問の文と証跡は変わらない。版を上げない `main` 宛ての PR では、`release-steps answer` が写しを 1 件足す
-- **プロジェクトごとに違うもの**: 設定（`branch_strategy.release` の `form`・`tag`・`github_release`・`cd`・`deliveries`、`approval.via`・`merge.actor`・`release_strategy`、`ci.required_checks`）で受ける。引数を足さない
+- **プロジェクトごとに違うもの**: 設定（`branch_strategy.release` の `form`・`tag`・`github_release`・`cd`（新しい `merge_on` を含む）・`deliveries`、`approval.via`・`merge.actor`・`merge.method`・`merge.commit`・`release_strategy`、`ci.required_checks`）で受ける。プロジェクトごとの値を受ける引数は足さない。足す引数（`answer` の `--presentation`・`--resume`）は、`present` が返す経路に入る値だけである
 - **当たるモード**: リリース承認ゲートを持つモード（`standard`・`light` ほか）
 - **壊れうる箇所**:
   - `release-steps answer` を呼ぶ既存の経路（オーガナイザーのまとめたリリース・`waiting.md` の手順）で、結果の `outputs` が増え、同じ回答の打ち直しが正本を重ねなくなる。読む側は `state` だけを読むので影響しない。実装で呼び出し元を検索して確かめる
   - 提示のコメントの行が増える。提示を読む `approval_decide.presentations` は行を読み足し、4 行が無い古い提示は「固定していない」として回答を断り、提示し直しを求める
   - 質問の文を組む呼び出し元が 2 つある（`docrebuild/gate.py` と `reading.check`）。どちらも同じ関数を通し、引数の型を同時に変える
-  - 表の列 `approve` の持ち方が変わるため、`approve` を行ごとに必須と見る既存のテストが変わる
+  - 表の列 `approve` の持ち方が変わり、列 `reach` を消して `pickup` を足すため、列を行ごとに必須と見る既存のテストが変わる
+  - `answer --by user` に `--presentation` が要るようになる。`present` の `routes` を使わずに `answer` を組む呼び出し元（オーガナイザーのまとめたリリース・`waiting.md` の手順）は、実装で検索して `routes` から組むように直す
+  - 承認資料に「マージ先:」「設定の版:」の行が増える。資料を組む呼び出し元（`release-steps materials`・`ndf document-rebuild gate`）は、PR の `base_ref` と設定の oid を読んで渡す
+  - ai-plugins の `.ndf/project.json` の `release.cd` に `merge_on: approval_comment` を書く（利用者の設定の書き換え。実装の PR の中でコミットし、リリース承認で見る）
 
 ### 代表のリポジトリでの振る舞い
 
@@ -359,18 +436,30 @@ sequenceDiagram
 | --- | --- | --- |
 | 条件 1・2 | `tag` が `null` で `github_release` が偽の設定で、`package-plugin` と `service` の両方の形で、質問の文・「承認する」の説明・承認資料の届き方が「タグ」「GitHub Release」を含まず、マージ先のブランチ名と本番の自動の届け先の `target` をすべて含む | 固定の文を返す、届け先を落とす、資料の届き方だけ固定の文のままだと落ちる |
 | 条件 1（`github_release` だけが真） | `tag` が `null` で `github_release` が真の設定で、質問と資料が GitHub Release を問わない | GitHub Release の作成を問うと落ちる |
-| 条件 3 | `tag` と `github_release` がそろう `package-plugin` の設定で、質問・説明・資料の届き方が今と同じ文になる | 常にマージで届く文を返すと落ちる |
+| 条件 3 | `tag` と `github_release` がそろう `package-plugin` の設定で、質問と「承認する」の説明が今と同じ文になる。資料の届き方は「タグと GitHub Release を作って公開」と、`pickup` の取得経路（パッケージの登録先やマーケットプレイス）の両方を含む | 常にマージで届く文を返す、資料から取得経路を落とすと落ちる |
+| 条件 1・2（マージ先） | マージ先が設定の本番のブランチでない PR で、質問が PR の実際のマージ先を問い、本番のブランチ名と届く先を含まない | 設定の本番のブランチ名を問うと落ちる |
 | 条件 3 の外の組み合わせ | `package-plugin` で `tag` だけを持つ設定で、タグだけを問う | 両方を問う文のままだと落ちる |
 | 条件 4 | 形が `None`・表に無い名前・`desktop` で `FormMissing` になる | 既定の文へ落とすと落ちる |
 | 条件 5・8 | 主体が `ndf ci merge` の設定で、`release-steps answer --by user` の後、`ndf ci merge` の承認の判定が承認を返す。`outputs.merge_approval` が `written` | 写しを書かないと落ちる |
+| 条件 5（MVV 判定） | `--by mvv` の回答は、提示が無くても、資料の SHA-256 も `--presentation` も受けずに正本だけを書き、`not_required` を返す | MVV 判定にも提示の照合をかけて止まる、写しを書くと落ちる |
+| 条件 5（マージの方式） | 手順の `ndf ci merge` が `--method` に `merge.commit` を受け、GitHub が複数の方式を許していても宣言の方式でマージする。`merge-queue` でキューの方式が `merge.commit` と違えば投入の前に止まる | 許された方式の先頭を選ぶと落ちる |
+| 条件 5（workflow の起動） | `release.cd.merge_on` が `dispatch` なら `present` が `outputs.merger: workflow_dispatch` と `routes.merge` を返し、`approval_comment` なら `workflow` を返して `routes.merge` を返さない | 起動のしかたを分けないと落ちる |
 | 条件 5（必須のチェック） | 手順の `ndf ci merge` に `ci.required_checks` の名前を `--required` で渡すと、承認した HEAD のチェックが通るまでマージしない。空の宣言では `--required` を渡さず、待たずにマージする | 宣言があるのに待たずにマージすると落ちる |
 | マージする主体 | `approval.via: review`・`merge.actor: human` では `present` が回答の経路を返さない。`cd` があり workflow が扱う PR では写しを書かず `not_required`。`cd` があり workflow が扱わない版を上げない PR では写しを書く | `cd` の有無だけで分けると落ちる |
 | 条件 6 | 設計 PR で、工程の承認ゲートの回答（`ndf plan next --answer approved --by human`）が書く証跡を、`ndf ci merge` が従来どおり数える（`cd: null`・自動の届け先の設定で） | 工程の経路の証跡が数えられなくなると落ちる |
+| 条件 6（待つステップが無い） | 設計 PR の工程が `ndf ci merge` のステップの `approval_stale` で止まった状態から、`ndf progress next` で承認ゲートが質問を出し直し、1 回の `ndf plan next --answer approved --by human` でマージまで進む | 単発のプランを組まないと進めないと落ちる |
 | 条件 7、I1 | 承認の記録が無い・承認の後に HEAD が動いた・回答が「承認しない」のとき、`ndf ci merge` が承認と数えない | 古い HEAD の承認を数えると落ちる |
 | I1（提示し直し） | 同じ HEAD で資料を提示し直し、新しい提示への回答がまだ無いとき、前の回答の写しを `ndf ci merge` が数えない。承認の後に正本だけへ却下が書かれたときも数えない | 前の提示の写しで承認と数えると落ちる |
+| I1（従来の経路の承認の後の却下） | 工程の承認ゲートが書いた承認の証跡の後に、`release-steps answer` で却下すると、却下の写しが書かれ、`ndf ci merge` が承認と数えない | 却下の写しを候補から除いて古い承認を数えると落ちる |
+| I1（設定の変更） | 承認の写しを書いた後に、マージ先の設定が変わった（設定の版が違う）場合と、主体が workflow に変わった場合に、`ndf ci merge` が初めの判定でも、マージの直前の確かめ（`_Rejudge`）で oid が変わった場合でも写しを数えない | 同じ HEAD・マージ先・本番判定のまま古い承認を数えると落ちる |
+| I1（書き手） | 元の回答か提示のコメントを、token と別のアカウント（write 権限を持つ人）が書いた写しを `ndf ci merge` が数えない | `hub.trusts` で数えると落ちる |
 | I2 | HEAD が同じまま、提示の後にマージ先が変わった場合と、マージ先の設定の届け先が変わった（設定の版が違う）場合に、`answer` がどちらの証跡も書かずに `TrailError` で止まる | 回答の時点の値で証跡を書くと落ちる |
+| I2（資料と提示） | 資料を作った後、提示の前に設定の版かマージ先が変わると、`present` が提示せずに `TrailError` で止まる | 古い資料の SHA-256 と新しい設定の版を同じ提示に記録すると落ちる |
+| I2（提示ごとの ID） | 同じ HEAD と資料で、設定を変えた後に提示し直すと、`present` が提示を省かない。前の提示の `--presentation` を持つ回答を、`answer` が書かずに止める | 提示を省く、または前の提示への回答で新しい設定を承認すると落ちる |
 | I3（書く前に止まる） | 利用者のアカウント ID を読めないとき、正本も写しも書かず `TrailError` で止まる | 正本だけ書いて「届いた」と返すと落ちる |
-| I3（写しだけ失敗） | 正本の投稿の後で写しの投稿が失敗したとき、正本が残り `TrailError` で止まる。同じ `answer` を打ち直すと、正本は増えず写しが 1 件だけ書かれ `written` が返る。もう 1 回打つと `already` が返る | 打ち直しで正本が重なる、または写しが補われないと落ちる |
+| I3（写しだけ失敗） | 正本の投稿の後で写しの投稿が失敗したとき、正本が残り `TrailError` で止まる。`present` が `routes.resume` を返し、それを打つと、正本は増えず写しが 1 件だけ書かれ `written` が返る。もう 1 回打つと `already` が返る | 打ち直しで正本が重なる、または写しが補われないと落ちる |
+| I3（打ち直しの間の却下） | 写しの失敗の後、打ち直しの前に利用者が却下を記録すると、元の承認を指す `answer --resume` が書かずに `TrailError` で止まり、`ndf ci merge` が承認と数えない | 打ち直しが新しい承認として正本を書くと落ちる |
+| I3（打ち直しの書き手） | 最新の回答が同じ値でも、別のアカウントか MVV 判定が書いた回答なら、`answer` は打ち直しとせず新しい回答として正本を書き、その正本から写しを作る | 元の回答から写しを作ると落ちる |
 | I3（新しい回答） | 同じ HEAD・同じ提示へ承認 → 却下 → 承認と回答すると、正本が 3 件、写しが元の回答ごとに別の識別子で書かれ、最新の承認だけが数えられる | 識別子が重なって写しを書かない、または古い承認を数えると落ちる |
 | I4 | `reaches_production` が真の設定（自動で反映される本番宛て）と偽の設定（`manual` の届け先だけ・本番でないマージ先）を対にして、承認は前者だけ写しを書き、後者は `not_required`。設定を読めない（`unknown`）・本番の設定が無い（`unset`）ときは写しを書く。却下はどちらでも書く。設計 PR も同じ判定で決まる | 反映されない承認も書く、設定不明で書かない、却下を書かないと落ちる |
 | 条件 9、I5 | リリースの承認の証跡だけの PR は `ndf ci merge` が数えず、マージの承認の証跡だけの PR は CD の承認の判定が数えない | 片方を他方の判定が数えると落ちる |
@@ -382,7 +471,7 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4795 | 実装する | — | `plugins/ndf/contracts/domains/release-forms.json`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/src/ndf/domains/release/forms_decide.py`、`plugins/ndf/src/ndf/domains/release/materials_decide.py`、`plugins/ndf/src/ndf/domains/release/route_decide.py`、`plugins/ndf/src/ndf/domains/release/approval_decide.py`、`plugins/ndf/src/ndf/domains/records/reading.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/domains/docrebuild/cli.py`、`plugins/ndf/src/ndf/core/merge_approval.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/domains/release/trail.py`、`plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/skills/release/SKILL.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/skills/development-workflow/references/production-merge.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`plugins/ndf/tests/domains/release/test_release_forms.py`、`plugins/ndf/tests/domains/release/test_release_materials.py`、`plugins/ndf/tests/domains/records/test_reading_docs.py`、`plugins/ndf/tests/domains/release/test_trail.py`、`plugins/ndf/tests/adapters/test_ci_cli_target.py` |
+| #4795 | 実装する | — | `plugins/ndf/contracts/domains/release-forms.json`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`.ndf/project.json`、`plugins/ndf/src/ndf/domains/release/forms_decide.py`、`plugins/ndf/src/ndf/domains/release/land.py`、`plugins/ndf/src/ndf/domains/release/materials_decide.py`、`plugins/ndf/src/ndf/domains/release/route_decide.py`、`plugins/ndf/src/ndf/domains/release/approval_decide.py`、`plugins/ndf/src/ndf/domains/records/reading.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/domains/docrebuild/cli.py`、`plugins/ndf/src/ndf/core/merge_approval.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/domains/release/trail.py`、`plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/skills/release/SKILL.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/skills/release/references/release-workflow.md`、`plugins/ndf/skills/release/assets/workflows/ndf-release.yml`、`plugins/ndf/skills/development-workflow/references/production-merge.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`plugins/ndf/tests/domains/release/test_release_forms.py`、`plugins/ndf/tests/domains/release/test_release_materials.py`、`plugins/ndf/tests/domains/records/test_reading_docs.py`、`plugins/ndf/tests/domains/release/test_trail.py`、`plugins/ndf/tests/adapters/test_ci_cli_target.py` |
 
 ## 未確認のまま残ること
 
