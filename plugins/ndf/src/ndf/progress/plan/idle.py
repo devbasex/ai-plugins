@@ -28,7 +28,7 @@ from ndf.contracts import limits, named_cap, result
 from ndf.core import issue_docs
 from ndf.progress import lane, model, store
 from ndf.progress.lane import machine
-from ndf.progress.lane.types import IDLE_ADJUSTED, IDLE_LISTED, LANE_ROW_ENDED, BaseRef, Lanes, PlanView
+from ndf.progress.lane.types import IDLE_ADJUSTED, IDLE_LISTED, BaseRef, Lanes, PlanView
 from ndf import cli as top
 from ndf.progress.plan import run_decide
 
@@ -245,10 +245,6 @@ def _fresh_enough(view: PlanView, events: Sequence[model.Event], extra: Sequence
     return within is not None and (now - datetime.fromisoformat(body["fetched_at"])).total_seconds() <= within
 
 
-def _ended_seq(events: Sequence[model.Event]) -> int:
-    return max((e.seq for e in events if e.draft.kind == LANE_ROW_ENDED), default=0)
-
-
 def _milestones(gh: github.GitHub, planned: Iterable[int], extra: Sequence[int]) -> list[int]:
     """計画の行の課題の所属のマイルストーン（1 束で読む）と `extra` の和。"""
     wanted = sorted(set(planned))
@@ -287,7 +283,7 @@ def _read_start(
     with store.transaction(st) as conn:
         view, events = lane.read_plan(conn, pid)
         rows = lane.folded(lane.read_lanes(conn, view))
-    start = _Start(_ended_seq(events), events[-1].seq if events else 0, now.isoformat(), frozenset(_in_plan(rows)))
+    start = _Start(view.idle.ended_seq, events[-1].seq if events else 0, now.isoformat(), frozenset(_in_plan(rows)))
     if not _fresh_enough(view, events, extra, now, warnings):
         return None, start
     items = current(view, rows)
