@@ -357,18 +357,25 @@ def test_blobs_reads_every_name_in_one_run(monkeypatch: pytest.MonkeyPatch) -> N
     assert [(s["cmd"], s["input"]) for s in seen] == [(["git", "cat-file", "--batch"], b"HEAD:a\nHEAD:nope\nHEAD:d\nHEAD:b\n")]
 
 
+class _KeptInput(io.BytesIO):
+    """閉じた後も書かれた入力を読める標準入力。"""
+
+    def close(self) -> None:
+        pass
+
+
 class _FakeBatch:
     """`subprocess.Popen` の代わり。`cat-file --batch` の出力を先に持ち、書かれた入力を記録する。"""
 
     started: list["_FakeBatch"] = []
 
     def __init__(self, cmd, **kwargs) -> None:
-        self.cmd, self.stdin, self.returncode = cmd, io.BytesIO(), 0
-        self.stdout = io.BytesIO(_FakeBatch.out)
+        self.cmd, self.stdin, self.returncode = cmd, _KeptInput(), 0
+        self.stdout, self.stderr = io.BufferedReader(io.BytesIO(_FakeBatch.out)), io.BufferedReader(io.BytesIO(b""))
         _FakeBatch.started.append(self)
 
-    def communicate(self):
-        return b"", b""
+    def wait(self):
+        return self.returncode
 
     out = b""
 

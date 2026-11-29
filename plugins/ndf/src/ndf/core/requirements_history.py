@@ -314,8 +314,9 @@ def branch_deleted_reading(
 
     `also` は、同じ環境の `Git` と、履歴に削除の記録が無い（履歴では見つからない）番号を受けて、履歴の本文と一緒に読む
     オブジェクトの指定を返す（起点のツリーの要求仕様書など）。そうした番号が無ければ呼ばない。`after` は、最終版を選んだ後に、
-    同じ環境の `Git` と、選ばれなかった番号を受けて、さらに読む指定を返す（消した後で戻した番号の起点の本文など）。選ばれ
-    なかった番号が無ければ呼ばない。`after` の指定のうち、まだ読んでいないものだけを、履歴と同じ `cat-file` へ追加で頼む。
+    同じ環境の `Git` と、削除の記録があるのに最終版に選ばれなかった番号を受けて、さらに読む指定を返す（消した後で戻した番号の
+    起点の本文など）。削除の記録が無い番号は `also` が受け持つので渡さない。渡す番号が無ければ呼ばない。`after` の指定の
+    うち、まだ読んでいないものだけを、履歴と同じ `cat-file` へ追加で頼む。
     `also`・`after` の失敗で照会全体が止まる。2 つ目の値は、その `cat-file` で読んだ指定ごとの（種類・中身）で、`also`・`after`
     の指定と履歴の本文を含む（呼び出し元は、履歴の本文と同じ id の本文を読み直さずに使える）。同じ指定は 1 回だけ読む。
     git を読めない・履歴が浅いときは `RequirementsError("precondition")`。`also`・`after` が送る `RequirementsError` はそのまま通す。
@@ -345,7 +346,8 @@ def branch_deleted_reading(
 
             history = _History(touches, parents, numbers, objects_with_extra, head)
             deleted = _choose(history, numbers, Starts([head], tip=head))
-            left = numbers - deleted.keys()
+            # 削除の記録が無い番号の指定は `also` で組み立て済みなので、`after` には渡さない
+            left = numbers - deleted.keys() - rest
             later = list(dict.fromkeys(after(local, frozenset(left)))) if left else []
             # 履歴の本文を読まなかった（読む候補が無かった）ときは、`also` の指定もここで読む
             more = [name for name in dict.fromkeys([*extra, *later]) if name not in read]
