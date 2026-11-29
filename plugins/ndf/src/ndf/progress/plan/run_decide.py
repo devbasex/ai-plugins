@@ -89,7 +89,11 @@ NEXT_PREFIX = "next:"
 @dataclass(frozen=True)
 class Launch:
     """レーン `lane` の conductor を、行 `row` を始める入力で起動する手。`cancel` があればそのスプリントを中止する入力、
-    `resume` があればそのスプリントへ回答の後の next を打つ入力（`seq` は回答の事象の番号）で起動する。"""
+    `resume` があればそのスプリントへ回答の後の next を打つ入力（`seq` は回答の事象の番号）で起動する。
+
+    `due` は、この手を作った読み直しで、耐久ワークフローが続きの起動を打つ（打ち直す）レーンの名前（`continuing`）である。起動の許可が
+    上限の待ちの内訳を書くときに、起動を決める側と同じ規則で「続きの起動が予定されている」レーンを見分けるために渡す（#4575 の決定 6）。
+    手の同一性（比較とキー）には含めない。"""
 
     lane: str
     row: str
@@ -98,6 +102,7 @@ class Launch:
     seq: int = 0
     halt: bool = False
     goal: Optional[str] = None
+    due: tuple[str, ...] = field(default=(), compare=False)
 
     @property
     def key(self) -> str:
@@ -330,13 +335,33 @@ def _relaunchable(state: RunState, act: Launch, policy: Policy) -> bool:
     return act.key not in state.failed and done < policy.attempts
 
 
-def _candidates(state: RunState, policy: Policy) -> list[Launch]:
-    """起動してよいレーンの手（計画の並びの順）。止めた計画では、実行中のスプリントを中止させる手になる。"""
+def _eligible(state: RunState, policy: Policy) -> list[Launch]:
+    """計画の状態に合う起動の手（計画の並びの順）。止めた計画では、実行中のスプリントを中止させる手になる。`/goal` の入れ直しは、
+    まだ打てるものだけを残す。今の読み直しで打ったかどうかは見ない（`_candidates` が除く）。"""
     snap = _snap(state)
     cancelling = snap.state == CANCELLED
     acts = [a for a in _launches(snap) if a.halt or (a.cancel is not None) == cancelling]
+    return [a for a in acts if a.goal is None or _relaunchable(state, a, policy)]
+
+
+def continuing(state: RunState, policy: Policy) -> tuple[str, ...]:
+    """耐久ワークフローが続きの起動（中止・回答の後の next・/goal の入れ直し）を打つ、または打ち直すレーンの名前（計画の並びの順）。
+
+    `_candidates` と同じ手から、打ち直しの回数を使い切った起動と打ち直しても起動できない失敗（`failed`）を除く。使い切った起動は、
+    オーガナイザーがリクエストを閉じるまで打たれない（`_reopen_closed`）ので、予定に数えない。今の読み直しで打った起動（`tried`）と、
+    起動して行の始まりを待つ起動（`launched`）は残す。上限の待ちは失敗に数えないので次の読み直しで打ち直し、起動できた起動は
+    ラッパーが動いているためである。起動の許可が上限の待ちの内訳を書くときに使う（`Launch.due`）。"""
+    failed = set(state.failed)
+    acts = [a for a in _eligible(state, policy) if a.continues and a.key not in failed]
+    return tuple(dict.fromkeys(a.lane for a in acts))
+
+
+def _candidates(state: RunState, policy: Policy) -> list[Launch]:
+    """起動してよいレーンの手（計画の並びの順）。止めた計画では、実行中のスプリントを中止させる手になる。どの手にも、続きの起動を
+    打つレーン（`continuing`）を載せる。"""
     skip = _skip(state)
-    return [a for a in acts if a.key not in skip and (a.goal is None or _relaunchable(state, a, policy))]
+    due = continuing(state, policy)
+    return [replace(a, due=due) for a in _eligible(state, policy) if a.key not in skip]
 
 
 def _finish(state: RunState, outcome: str) -> loop.Next[Act, RunState]:

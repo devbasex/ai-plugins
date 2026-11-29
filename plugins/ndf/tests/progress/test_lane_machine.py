@@ -38,7 +38,7 @@ def test_count_adds_each_live_lane_and_each_running_wrapper_once_but_not_the_lan
 def test_count_takes_wrappers_of_any_role_and_wrappers_outside_the_registry():
     """オーガナイザーのような計画に無いラッパーも、登録簿に無く錠だけを持つラッパーも 1 本と数える（受け入れ条件 7）。"""
     listed = {"org": {"name": "org", "running": True, "role": "organizer"}, "bare": {"name": "bare", "running": True, "registered": False}}
-    assert machine.count([OWN], listed, "w-a") == machine.Count(2, ("bare", "org"), ())
+    assert machine.count([OWN], listed, "w-a") == machine.Count(2, ("bare", "org"), (), ("bare", "org"))
 
 
 def test_a_live_lane_whose_wrapper_stopped_keeps_its_seat():
@@ -668,7 +668,9 @@ def test_4575_a_stalled_wrapper_is_not_called_working_and_needs_recovery(monkeyp
     assert (
         "ラッパーが作業中のレーン: なし。" in got["detail"] and "復旧すれば上限の判定を経ずに続きを起動できるレーン: w-b。" in got["detail"]
     )
-    assert got["detail"].endswith("停止状態のレーンを復旧するか、席が残るレーンを再開し、あわせて 1 本が作業を終えると起動できる）")
+    assert got["detail"].endswith(
+        "停止状態のレーンを復旧するか、作業の無いラッパーを止めるか、席が残るレーンを再開し、あわせて 1 本が作業を終えると起動できる）"
+    )
 
 
 def test_4575_a_lane_of_another_plan_in_the_count_is_not_own_only(monkeypatch):
@@ -695,3 +697,30 @@ def test_4575_the_wait_values_ignore_which_lanes_fill_the_cap():
     assert one["detail"] != two["detail"]
     assert machine.wait_values(one["waiting"]) == machine.wait_values(two["waiting"])
     assert machine.wait_values(one["waiting"]) != machine.wait_values(raised["waiting"])
+
+
+def test_4575_a_stalled_wrapper_without_a_running_row_is_stopped_not_counted_for_the_cap():
+    """上限 1 で a が待ち、b の前の行が完了して次の行が未着手で、停止状態のラッパーだけが枠を占めれば、b のラッパーを止めるだけで
+    枠が空くので、上限の引き上げを求めず、作業の無いラッパーとして書く。"""
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", False)), plan="p6")
+    parts = _split(own, {"w-b": {**_row(plan_name="p6", cwd="/own"), "state": "stalled", "seat": None}}, "w-a", 1)
+    got = machine.own_only_detail(parts, 1, 1)
+    assert (parts.stray, parts.stuck, parts.action, parts.need_cap) == (("w-b",), (), machine.RECOVER, None)
+    assert "ラッパーを止めるだけで枠が空くレーン: w-b。" in got
+
+
+def test_4575_the_split_reuses_the_running_wrappers_the_count_judged(monkeypatch):
+    """内訳はラッパーの稼働を数えたときの判定から引き継ぎ、一覧の行を判定し直さない。"""
+    seen = Counter()
+    real = liveness.wrapper_running
+
+    def judged(row):
+        seen[row["name"]] += 1
+        return real(row)
+
+    monkeypatch.setattr(liveness, "wrapper_running", judged)
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True), ("w-c", True)), plan="p6")
+    listed = {name: {**_row(plan_name="p6", cwd="/own"), "name": name} for name in ("w-b", "w-c")}
+    held = machine.over_cap(machine.count([own], listed, "w-a"), 1, True, own, listed)
+    assert held is not None and held["waiting"]["own_only"] is True
+    assert seen == Counter({"w-b": 1, "w-c": 1})
