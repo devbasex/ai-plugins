@@ -56,6 +56,8 @@ REQUESTS_DIR = "requests-v2"
 # 置き換えの起動の要求の種別と、知らない種別への回答の頭（旧版のハブも同じ文で返す）
 REPLACE = "replace"
 UNKNOWN_KIND = "知らないリクエスト"
+# 頼む側が、自分の導入のラッパーは起動の時に状態を公開すると示す要求の項目（#4575 の決定 7）。11.0.52 以前の CLI はこの項目を載せない
+PUBLISHES_START = "publishes_start"
 
 
 class Outcome(NamedTuple):
@@ -107,6 +109,9 @@ class Context:
     monotonic: Callable[[], float] = time.monotonic
     # 要求に載った頼む側の上限（マシンの設定が無いときに使う。`requester` が載せる）
     fallback_cap: Optional[Union[named_cap.Cap, named_cap.NamedCapError]] = None
+    # 起動するラッパーが、錠を取った直後に `starting` を書き、判定の結果を状態で公開するバージョンか（`_confirm`）。ハブ自身の導入は
+    # 公開するバージョンで、要求に載った導入は要求の項目（`PUBLISHES_START`）で決める（項目を載せない 11.0.52 以前の CLI のラッパーは公開しない）
+    publishes_start: bool = True
 
 
 def hub_dir(state_dir: Path) -> Path:
@@ -119,7 +124,7 @@ def submit(ctx: Context, request: Mapping[str, Any]) -> Outcome:
     リクエストには頼んだ側の導入（`plugin_root`・`version`）を載せる。別のプロセスがリレーハブでも、その導入で処理させる（#3909）。
     """
     base = hub_dir(ctx.state_dir)
-    payload = {**request, "plugin_root": str(ctx.plugin_root), "version": ctx.version}
+    payload = {**request, "plugin_root": str(ctx.plugin_root), "version": ctx.version, PUBLISHES_START: True}
     if _carries_cap(request):
         payload["cap"] = _requested_cap(ctx.environ)
     # 書いた要求のパスと、その結果のパス（再送のたびに新しい要求 ID へ切り替える）
@@ -242,10 +247,13 @@ def handle(ctx: Context, req: Mapping[str, Any]) -> Outcome:
 
 
 def requester(ctx: Context, req: Mapping[str, Any]) -> Context:
-    """頼んだ側の導入（`plugin_root`・`version`）と上限（`cap`）に差し替えた `ctx`。リクエストに無い・形が違えばリレーハブ自身の値。"""
+    """頼んだ側の導入（`plugin_root`・`version`）と上限（`cap`）に差し替えた `ctx`。リクエストに無い・形が違えばリレーハブ自身の値。
+
+    導入を差し替えたときは、その導入のラッパーが起動の時に状態を公開するかも要求の項目（`PUBLISHES_START`）で決める。
+    """
     root, version = req.get("plugin_root"), req.get("version")
     if isinstance(root, str) and root and isinstance(version, str) and version:
-        ctx = dataclasses.replace(ctx, plugin_root=Path(root), version=version)
+        ctx = dataclasses.replace(ctx, plugin_root=Path(root), version=version, publishes_start=req.get(PUBLISHES_START) is True)
     return dataclasses.replace(ctx, fallback_cap=_cap_of(req.get("cap")))
 
 
@@ -523,18 +531,27 @@ def _launch(ctx: Context, name: str, entry: Mapping[str, Any], env: Mapping[str,
 
 
 def _confirm(ctx: Context, name: str) -> Outcome:
-    """ラッパーが錠を取ってバージョンの混在の判定を通り、tmux のセッションが残るまで待つ。
+    """ラッパーが起動を続けているか、起動せずに終わったと確定するまで待つ。
 
-    錠を取っただけのラッパーは、判定で断って終わることがある（記録を待つ間は錠を持ったまま。#4575 の決定 7）。判定を通ったことは、
-    ラッパーが `registry.STARTING` の後に書く状態で見る（起動の前に前回の状態ファイルを消してあるので、読めるのは今の起動の状態だけ）。
+    起動の時に状態を書くラッパー（`ctx.publishes_start`）は、錠を取っただけでは判定で断って終わることがある（記録を待つ間は錠を
+    持ったまま。#4575 の決定 7）。そのラッパーでは、判定と停止要求の処理を通った状態（`registry.past_mix_check`）を起動の成功とし、
+    今回のラッパーが書いた `stopped` か、状態を書いた後に錠を放したことを終わりとして、期限を待たずに記録された理由を返す
+    （起動の前に前回の状態ファイルを消してあるので、読めるのは今回のラッパーの状態だけ）。11.0.52 以前のラッパーは、最初の子を
+    起動するまで状態を書かないので、そのバージョンが保証する条件（錠と tmux のセッション）で確かめる。
     """
     directory = registry.wrapper_dir(ctx.state_dir, name)
     lock = directory / registry.LOCK_FILE
 
     def up() -> bool:
-        return identity.lock_held(lock) and registry.past_mix_check(directory)
+        return identity.lock_held(lock) and (not ctx.publishes_start or registry.past_mix_check(directory))
 
-    _wait_until(ctx, ctx.started, up)
+    def ended() -> Optional[str]:
+        return registry.ended_reason(directory, identity.lock_held(lock)) if ctx.publishes_start else None
+
+    _wait_until(ctx, ctx.started, lambda: up() or ended() is not None)
+    reason = ended()
+    if reason is not None:
+        return Outcome(False, f"{name} のラッパーが起動せずに終わった: {reason}", "precondition", [{"name": name}])
     facts = hub_decide.Started(True, ctx.tmux.has(name), up())
     got = hub_decide.started(facts, name)
     return Outcome(got.ok, got.reason, "" if got.ok else "precondition", [{"name": name}])

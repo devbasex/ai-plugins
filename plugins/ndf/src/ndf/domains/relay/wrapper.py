@@ -328,10 +328,11 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
             if not mix.ok:
                 self._write_state("stopped", mix.reason)
                 return Ended("precondition", mix.reason)
-            self._write_state("running", CHECKED_REASON)
+            # 待つ間に届いた停止は `running` を書く前に処理する。先に書くと、ハブが起動しないラッパーを起動したと返す
             if stop_signal.has_stop(self.dir):
                 stop_signal.drop_stop(self.dir)
                 return self._end(Ended("", STOP_REASON))
+            self._write_state("running", CHECKED_REASON)
             try:
                 with wrapper_winsize.following(lambda: None if self.section is None else self.section.child):
                     return self._loop(prompt)

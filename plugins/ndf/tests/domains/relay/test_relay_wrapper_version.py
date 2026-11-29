@@ -86,3 +86,22 @@ def test_4575_a_stop_that_arrives_while_checking_the_versions_starts_no_child(tm
         os.close(fd)
     assert (ended.cause, ended.reason) == ("", wrapper.STOP_REASON) and spawn.calls == []
     assert not stop_signal.has_stop(w.dir) and registry.read_state(w.dir)["state"] == "stopped"
+
+
+def test_4575_a_stop_already_present_is_handled_before_running_is_published(tmp_path, monkeypatch):
+    """判定の間に届いた停止は `running` を書く前に処理する（ハブに、起動しないラッパーを起動したと読ませない）。"""
+    d, fd = _other(tmp_path, "t2")
+    own = registry.wrapper_dir(tmp_path / "state", "t1")
+    written = []
+    real = registry.write_state
+    monkeypatch.setattr(registry, "write_state", lambda path, data: (written.append(data["state"]), real(path, data)))
+
+    def sleep(seconds):
+        real(d, {"version": VERSION, "state": "running"})
+        stop_signal.location_stop(own)
+
+    try:
+        _, spawn, _ = _run_with_sleep(tmp_path, [], sleep, monkeypatch)
+    finally:
+        os.close(fd)
+    assert written[-1] == "stopped" and "running" not in written and spawn.calls == []

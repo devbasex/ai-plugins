@@ -65,13 +65,35 @@ def read_state(directory: Path) -> Optional[dict[str, Any]]:
     return data
 
 
-def past_mix_check(directory: Path) -> bool:
-    """ラッパーが状態を書き、バージョンの混在の判定を通ったか（状態があり、`STARTING` でない）。状態が無いか壊れていれば偽。"""
+def _state_or_none(directory: Path) -> Optional[dict[str, Any]]:
+    """`wrapper.json`。無いか壊れていれば None（書きかけの状態は、まだ何も書いていないのと同じに扱う）。"""
     try:
-        state = read_state(directory)
-    except RegistryError:  # noqa: NDF401 ファイル: 書きかけの状態は、判定を通ったとはまだ言えない
-        return False
-    return state is not None and state.get("state") != STARTING
+        return read_state(directory)
+    except RegistryError:  # noqa: NDF401 ファイル: 書きかけの状態は、判定を通ったとも終わったともまだ言えない
+        return None
+
+
+def past_mix_check(directory: Path) -> bool:
+    """ラッパーがバージョンの混在の判定と停止要求の処理を通り、起動を続けているか（状態が `STARTING` でも `stopped` でもない）。
+
+    `stopped` は通過に数えない。混在で断ったラッパーと、最初の子の前に停止要求を処理したラッパーは、錠を持ったまま `stopped` を書く
+    （#4575 の決定 7）。状態が無いか壊れていれば偽。
+    """
+    state = _state_or_none(directory)
+    return state is not None and state.get("state") not in (STARTING, "stopped")
+
+
+def ended_reason(directory: Path, held: bool) -> Optional[str]:
+    """今回の起動のラッパーが起動せずに終わったと確定していれば、その理由。まだ分からなければ None。
+
+    状態が `stopped` のとき（混在の拒否・最初の子の前の停止）と、状態を書いた後に錠を放したとき（`held` が偽）に終わったとみなす。
+    呼び手は起動の前に前回の状態ファイルを消しておく（読めるのは今回のラッパーが書いた状態だけになる）。
+    """
+    state = _state_or_none(directory)
+    if state is None or (state.get("state") != "stopped" and held):
+        return None
+    reason = state.get("reason")
+    return reason if isinstance(reason, str) and reason else f"ラッパーが状態 {state.get('state')} のまま終わった"
 
 
 def write_state(directory: Path, data: Mapping[str, Any]) -> None:
