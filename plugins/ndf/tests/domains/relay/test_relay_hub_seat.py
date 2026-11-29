@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import json
 import os
+import time
 
 import pytest
 
 from ndf.contracts import named_cap
 from ndf.domains.relay import hub, registry
 
-from ._hub_fakes import hub_ctx, no_seat, replace, retry, spawned
+from ._hub_fakes import hub_ctx, no_seat, registration, replace, retry, spawned
 
 
 @pytest.fixture
@@ -25,8 +26,7 @@ def test_4575_a_continuing_start_on_an_empty_seat_is_refused_with_no_seat(ctx):
     """席が空の登録への続きの起動は、`no-seat` の項目を添えて断る（行が無い場合は test_relay_hub.py の別の席のテストが確かめる。決定 6）。"""
     spawned(ctx, "t1")
     got = hub.submit(ctx, replace("t1", seated=True))
-    entry = registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]
-    assert (got.cause, got.items) == ("refused", [no_seat("t1", entry)])
+    assert (got.cause, got.items) == ("refused", [no_seat(ctx, "t1")])
     assert len(ctx.tmux.started) == 1
 
 
@@ -38,7 +38,7 @@ def test_4575_an_empty_seat_of_another_work_is_refused_without_no_seat(ctx, othe
     assert (got.cause, got.items) == ("refused", []) and "ndf relay ls" in got.summary
     assert ctx.tmux.has("t1") and len(ctx.tmux.started) == 1
     got = hub.submit(ctx, replace("t1", seated=True, role="lane", plan="p6"))
-    assert got.items == [no_seat("t1", registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"])]
+    assert got.items == [no_seat(ctx, "t1")]
 
 
 def test_4575_a_retry_after_no_seat_replaces_only_while_the_name_is_still_without_a_seat(ctx):
@@ -128,8 +128,7 @@ def test_4575_a_retry_with_the_id_from_before_a_restart_keeps_the_restarted_sess
     answered = hub.submit(ctx, replace("t1", seated=True, role="lane", plan="p6"))
     seen = answered.items[0]["registration"]
     assert hub.submit(ctx, {"kind": "restart", "name": "t1"}).ok
-    entry = registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]
-    assert hub.registration_id(entry) != seen
+    assert registration(ctx, "t1") != seen
     started = len(ctx.tmux.started)
     got = hub.submit(ctx, {**retry(ctx, "t1", role="lane", plan="p6"), "seen": seen})
     assert (got.cause, got.items) == ("refused", []) and ctx.tmux.has("t1") and len(ctx.tmux.started) == started
@@ -152,8 +151,7 @@ def test_4575_a_continuing_start_is_a_kind_that_an_unaware_hub_refuses_and_is_wr
 
     monkeypatch.setattr(hub, "drain", older_then_real)
     got = hub.submit(ctx, replace("t1", seated=True))
-    entry = registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]
-    assert kinds == [hub.REPLACE_SEATED] and (got.cause, got.items) == ("refused", [no_seat("t1", entry)])
+    assert kinds == [hub.REPLACE_SEATED] and (got.cause, got.items) == ("refused", [no_seat(ctx, "t1")])
 
 
 OLD_INBOX = "requests-v2"  # 11.0.54 までのハブと頼む側が読み書きする受付箱
@@ -174,20 +172,61 @@ def test_4575_requests_of_this_version_are_not_written_where_an_old_hub_reads(ct
     assert hub.REQUESTS_DIR != OLD_INBOX and seen == []
 
 
-def test_4575_this_hub_leaves_requests_of_an_old_requester_to_its_own_drain(ctx):
-    """11.0.54 までの頼む側の要求（`replace` に `seated: true`）は、新版のハブが処理せず、その頼む側の drain に任せる（決定 6）。"""
+def _old_request(ctx, body, at=None):
+    """11.0.54 までの頼む側が書く要求を旧版の受付箱へ置き、そのパスを返す（要求 ID は受け付けた時刻 + 乱数）。"""
+    stamp = time.time_ns() if at is None else at
+    path = hub.hub_dir(ctx.state_dir) / OLD_INBOX / f"{stamp:020d}-0ld00000.json"
+    hub.signals.replace_json(path, {**body, "plugin_root": str(ctx.plugin_root), "version": ctx.version})
+    return path
+
+
+def _result(ctx, path):
+    return json.loads((hub.hub_dir(ctx.state_dir) / "results" / path.name).read_text(encoding="utf-8"))
+
+
+def test_4575_an_old_style_seated_request_in_the_old_inbox_is_matched_against_the_seat(ctx):
+    """11.0.54 までの頼む側が旧版の受付箱へ書く `replace` と `seated: true` の要求も、新版のハブが drain で処理し、席を照らし合わせる。
+    上限に空きがあっても席の無い登録を置き換えない（決定 6）。"""
     spawned(ctx, "t1")
-    old = hub.hub_dir(ctx.state_dir) / OLD_INBOX / "00000000000000000001-old.json"
-    hub.signals.replace_json(old, {"kind": hub.REPLACE, "name": "t1", "seat": "lane:x:r1", "seated": True, "held": []})
+    named_cap.write(ctx.state_dir, 3)
+    old = _old_request(ctx, {"kind": hub.REPLACE, "name": "t1", "seat": "lane:x:r1", "seated": True, "held": []})
     assert hub.drain(ctx)
-    assert old.is_file() and not (hub.hub_dir(ctx.state_dir) / "results" / old.name).exists()
+    got = _result(ctx, old)
+    assert not old.exists() and (got["cause"], got["items"]) == ("refused", [no_seat(ctx, "t1")])
     assert len(ctx.tmux.started) == 1
 
 
-def test_4575_an_old_style_seated_request_is_matched_against_the_seat(ctx):
-    """`replace` に `seated: true` を添えた旧形式の要求も、席を照合する続きの起動として扱い、上限に空きがあっても席の無い登録を置き換えない（決定 6）。"""
+def test_4575_a_retry_keeps_a_session_restarted_by_an_old_hub_without_changing_the_registry(ctx):
+    """席なしの応答の後に、11.0.54 までのハブが登録の行を変えずに同じ名前を再起動しても、tmux のセッションが作り直されて登録の識別子が
+    変わるので、応答の識別子での打ち直しは再起動した会話を止めない（決定 6）。"""
+    named_cap.write(ctx.state_dir, 3)
+    assert hub.submit(ctx, {"kind": "spawn", "name": "t1"}).ok
+    seen = hub.submit(ctx, replace("t1", seated=True, role="lane", plan="p6")).items[0]["registration"]
+    before = registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]
+    ctx.tmux.kill("t1")  # 旧版のハブの再起動: セッションを止めて作り直し、登録の行は書き戻すだけ
+    ctx.tmux.start("t1", ctx.state_dir, [], {})
+    assert registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"] == before
+    started = len(ctx.tmux.started)
+    got = hub.submit(ctx, {**retry(ctx, "t1", role="lane", plan="p6"), "seen": seen})
+    assert (got.cause, got.items) == ("refused", []) and ctx.tmux.has("t1") and len(ctx.tmux.started) == started
+
+
+def test_4575_an_old_stop_accepted_first_runs_before_a_new_restart_of_the_same_name(ctx):
+    """旧版の頼む側の停止が先に、新版の同じ名前の置き換えの起動が後に積まれたとき、新版のハブは受け付けた順に処理し、
+    起動し直した会話を後から止めない（決定 6）。"""
     spawned(ctx, "t1")
     named_cap.write(ctx.state_dir, 3)
-    got = hub.handle(ctx, {"kind": hub.REPLACE, "name": "t1", "seat": "lane:x:r1", "seated": True})
-    entry = registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]
-    assert (got.cause, got.items) == ("refused", [no_seat("t1", entry)]) and len(ctx.tmux.started) == 1
+    old = _old_request(ctx, {"kind": "stop", "name": "t1"})
+    assert hub.submit(ctx, replace("t1")).ok
+    assert _result(ctx, old)["ok"] and ctx.tmux.has("t1") and len(ctx.tmux.started) == 2
+
+
+def test_4575_an_abandoned_old_request_and_an_unread_result_are_removed_without_processing(ctx):
+    """頼む側の待ちの期限を過ぎた旧版の要求は処理せずに消し、誰も読まないまま期限を過ぎた結果も消す（決定 6）。"""
+    old = _old_request(ctx, {"kind": "spawn", "name": "t1"})
+    unread = hub.hub_dir(ctx.state_dir) / "results" / "00000000000000000001-gone0000.json"
+    hub.signals.replace_json(unread, {"ok": True, "summary": "", "cause": "", "items": []})
+    ctx.clock = lambda: time.time() + ctx.hub_wait.seconds + 1
+    assert hub.drain(ctx)
+    assert not old.exists() and not unread.exists() and not (hub.hub_dir(ctx.state_dir) / "results" / old.name).exists()
+    assert ctx.tmux.started == []

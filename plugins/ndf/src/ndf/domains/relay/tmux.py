@@ -53,6 +53,14 @@ class Tmux:
         """名前つきのセッションを切り離して作る。秘密でない表の名前だけを `-e` で、残りはプロセスの環境で渡す。"""
         return self._run(new_session_args(name, cwd, command, env), env)
 
+    def session(self, name: str) -> Optional[str]:
+        """セッションの識別（tmux のセッション ID と作った時刻）。無いか読めなければ None。
+
+        セッションを作り直すたびに変わるので、どのバージョンのハブが起動し直したかによらず、起動の入れ替わりを見分けられる（#4575 の決定 6）。
+        """
+        done = self._run(["display-message", "-p", "-t", f"{_target(name)}:", "#{session_id} #{session_created}"])
+        return done.detail if done.ok and done.detail else None
+
     def kill(self, name: str) -> Done:
         return self._run(["kill-session", "-t", _target(name)])
 

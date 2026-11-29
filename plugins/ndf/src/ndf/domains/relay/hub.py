@@ -13,7 +13,7 @@
   登録簿に書いた席と同じ席なら本数を判定しない。席を書く前のバージョンが書いた行（`seat` のキーが無い）は、役と計画が同じなら初回の
   続きの起動で席を書く（#3989 の決定 3・7）
 - 続きの起動（`--seated`）の要求の種別は `replace-seated` で、`replace` と分ける（#4575 の決定 6）。11.0.54 までの頼む側が書く
-  `replace` に `seated: true` を添えた要求も、続きの起動として席を照合する
+  `replace` に `seated: true` を添えた要求も、続きの起動として席を照らし合わせる
 - 置き換えの種別を知らないハブが処理すると「知らないリクエスト」で返るので、頼む側は同じ中身を新しい要求 ID で書き直し（そのハブは結果を
   書いてから要求を消すので、同じパスへの書き直しはその削除に消される）、対応版のハブが
   処理するまで待つ（旧版が通常の起動として席を書かずに起動しない）
@@ -32,7 +32,8 @@
 - リクエストには頼んだ側の導入（プラグインの根とバージョン）を載せ、起動・再起動はリレーハブ自身ではなくその導入の
   `bin/ndf` とバージョンで行う（#3909。更新前に起動したコマンドがリレーハブでも、新しい導入を選んだ頼みを旧版で起動しない）。
   受付箱は旧版の `requests/`（導入を読まない）と `requests-v2/`（席なしの応答と登録の世代を知らない。11.0.54 まで）から分け
-  （`REQUESTS_DIR`）、旧版のリレーハブには新しいリクエストを見せない。旧版の頼む側のリクエストは、その頼む側が自分の drain で処理する
+  （`REQUESTS_DIR`）、旧版のリレーハブには新しいリクエストを見せない。新版のリレーハブは `requests-v2/` も読み、2 つの受付箱を要求 ID
+  （受け付けた時刻）の順にまとめて処理する。頼む側の待ちの期限を過ぎた旧版の要求と、誰も読まないまま期限を過ぎた結果は、処理せずに消す
   （#4575 の決定 6）
 """
 
@@ -61,16 +62,18 @@ LOG_FILE = "hub-log.jsonl"
 RETIRED_KEYS = ("starts",)
 # 受付箱。導入（plugin_root・version）を読まない旧版は `requests/` だけを読むので、別の名前にして旧版に処理させない（#3909）。
 # 席なしの応答（no-seat）と登録の世代（launch）を知らない 11.0.54 までのハブは `requests-v2/` を読むので、さらに分ける。旧版のハブが
-# 新しい続きの起動を断って書き直させる往復と、再起動の後も登録の識別子を変えない処理を起こさない（#4575 の決定 6）。
-# 旧版の頼む側は自分の drain で自分の受付箱を処理する（排他は共通の hub.lock）
+# 新しい続きの起動を断って書き直させる往復と、再起動の後も登録の識別子を変えない処理を行わせない（#4575 の決定 6）。
+# 旧版の頼む側も自分の drain で自分の受付箱を処理する（排他は共通の hub.lock）
 REQUESTS_DIR = "requests-v3"
+# 11.0.54 までの頼む側が書く受付箱。新版のハブも読み、同じ名前への操作を受け付けた順に処理する（#4575 の決定 6）
+LEGACY_REQUESTS_DIR = "requests-v2"
 # 置き換えの起動の要求の種別と、知らない種別への回答の頭（旧版のハブも同じ文で返す）
 REPLACE = "replace"
 # 席なし（no-seat）の応答の後の打ち直しの種別。`replace` と分け、登録簿を確かめない旧版のハブには「知らないリクエスト」で断らせる
 # （旧版が通常の置き換えとして上限だけで通し、応答の後に同じ名前で登録した別の作業を止めない。#4575 の決定 6）
 REPLACE_UNSEATED = "replace-unseated"
-# 続きの起動（`--seated`）の種別。`replace` と分け、席を照合する要求を種別で見分ける（#4575 の決定 6）。11.0.54 までの頼む側が書く
-# `replace` と `seated: true` の要求も同じに扱う（`_seated_request`）
+# 続きの起動（`--seated`）の種別。`replace` と分け、席を照らし合わせる要求を種別で見分ける（#4575 の決定 6）。11.0.54 までの頼む側が
+# `requests-v2/` へ書く `replace` と `seated: true` の要求も同じに扱う（`_seated_request`）
 REPLACE_SEATED = "replace-seated"
 REPLACE_KINDS = (REPLACE, REPLACE_SEATED, REPLACE_UNSEATED)
 UNKNOWN_KIND = "知らないリクエスト"
@@ -125,6 +128,8 @@ class Context:
     pending: Callable[[], Mapping[str, Any]] = field(default=lambda: {"runs": [], "note": ""})
     sleep: Callable[[float], None] = time.sleep
     monotonic: Callable[[], float] = time.monotonic
+    # 壁時計（要求 ID の時刻と結果のファイルの更新時刻を比べる）
+    clock: Callable[[], float] = time.time
     # 要求に載った頼む側の上限（マシンの設定が無いときに使う。`requester` が載せる）
     fallback_cap: Optional[Union[named_cap.Cap, named_cap.NamedCapError]] = None
 
@@ -209,15 +214,20 @@ def _wait_until(ctx: Context, wait: Wait, done: Callable[[], bool]) -> bool:
 
 
 def drain(ctx: Context) -> bool:
-    """排他を取れたら溜まったリクエストを古い順に処理する。取れなければ偽。"""
+    """排他を取れたら溜まったリクエストを古い順に処理する。取れなければ偽。
+
+    新版と 11.0.54 までの受付箱を要求 ID（受け付けた時刻）の順にまとめて処理する。旧版の停止の後に新版が同じ名前を起動し直した場合も、
+    先に受け付けた停止を先に処理する。期限を過ぎた旧版の要求と結果は先に消す（`_sweep`。#4575 の決定 6）。
+    """
     base = hub_dir(ctx.state_dir)
     base.mkdir(parents=True, exist_ok=True)
     with signals.held(base / LOCK_FILE, 0) as owned:
         if not owned:
             return False
         signals.replace_json(base / STATE_FILE, {"pid": os.getpid(), "version": ctx.version, "at": signals.now_iso()})
-        requests = base / REQUESTS_DIR
-        for path in sorted(requests.glob("*.json")) if requests.is_dir() else []:
+        _sweep(ctx, base)
+        boxes = [base / d for d in (REQUESTS_DIR, LEGACY_REQUESTS_DIR)]
+        for path in sorted((p for box in boxes if box.is_dir() for p in box.glob("*.json")), key=lambda p: p.name):
             got = _handle_file(ctx, path)
             if got is None:
                 continue
@@ -227,6 +237,33 @@ def drain(ctx: Context) -> bool:
             signals.replace_json(base / "results" / path.name, got._asdict())
             path.unlink(missing_ok=True)
         return True
+
+
+def _sweep(ctx: Context, base: Path) -> None:
+    """役目を終えた要求と結果を消す。頼む側は `hub_wait` 秒まで待ち、待つ間は `relay.hub-poll` の間隔で結果を読む。
+
+    - 旧版の受付箱の要求で、要求 ID の時刻から `hub_wait` 秒を過ぎたもの。頼む側は期限で自分の要求を消すので、残るのは頼む側が待つ途中で
+      中断されたときである。処理すると利用者が取りやめた起動を後から行うので、処理せずに消す。新版の受付箱は読み手が新版だけなので変えない
+    - 結果で、書かれてから `hub_wait` 秒を過ぎたもの。待っている頼む側は次の読み直しで読んで消すので、残るのは頼む側がいなくなったときである
+    """
+    now = ctx.clock()
+    for path in sorted((base / LEGACY_REQUESTS_DIR).glob("*.json")) if (base / LEGACY_REQUESTS_DIR).is_dir() else []:
+        stamp = path.name.split("-", 1)[0]
+        if stamp.isdigit() and now - int(stamp) / 1e9 > ctx.hub_wait.seconds:
+            path.unlink(missing_ok=True)
+            _log(base, path.stem, Outcome(False, "頼む側の待ちの期限を過ぎた旧版の要求を処理せずに消した", "wait_timeout"))
+    for path in sorted((base / "results").glob("*.json")) if (base / "results").is_dir() else []:
+        written = _mtime(path)
+        if written is not None and now - written > ctx.hub_wait.seconds:
+            path.unlink(missing_ok=True)
+
+
+def _mtime(path: Path) -> Optional[float]:
+    """ファイルの更新時刻。既に無ければ None。"""
+    try:
+        return path.stat().st_mtime
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 頼む側が読んで消した結果は片付けない
+        return None
 
 
 def _handle_file(ctx: Context, path: Path) -> Optional[Outcome]:
@@ -339,7 +376,7 @@ def _spawn_admitted(
         if asked is None:
             return Outcome(False, f"{REPLACE_UNSEATED} は名前を要する", "invalid")
         # 席なしからの打ち直しの確かめは登録簿だけで決まるので、別のラッパーの記録を待つ前に断る（排他を長く持たない）
-        refused = _unseated_ok(entries, asked, str(req.get("seat")), req)
+        refused = _unseated_ok(entries, asked, str(req.get("seat")), req, ctx.tmux)
         if refused is not None:
             return refused
     skip = asked if replacing else None
@@ -357,14 +394,15 @@ def _spawn_admitted(
     if target and not replacing:
         return Outcome(False, f"{name} は既に動いている", "refused")
     if _seated_request(req):
-        refused = _seated_ok(entries, name, str(req.get("seat")), req)
+        refused = _seated_ok(entries, name, str(req.get("seat")), req, ctx.tmux)
     else:
         refused = _over_cap(ctx, running, name if replacing else None, _held(req) if replacing else ())
     return (name, target) if refused is None else refused
 
 
 def _seated_request(req: Mapping[str, Any]) -> bool:
-    """席を照合する続きの起動か。種別 `replace-seated` と、11.0.54 までの頼む側が書く `replace` に `seated: true` を添えた要求（#4575 の決定 6）。"""
+    """席を照らし合わせる続きの起動か。種別 `replace-seated` と、11.0.54 までの頼む側が `requests-v2/` へ書く `replace` に `seated: true` を添えた要求
+    （新版のハブも `drain` で処理する。#4575 の決定 6）。"""
     kind = req.get("kind")
     return kind == REPLACE_SEATED or (kind == REPLACE and req.get("seated") is True)
 
@@ -399,7 +437,7 @@ def _cap_refusal(reason: str, running: int, limit: int) -> Outcome:
     return Outcome(False, reason, "refused", [{"refusal": named_cap.REFUSAL, "running": running, "cap": limit}])
 
 
-def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, req: Mapping[str, Any]) -> Optional[Outcome]:
+def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, req: Mapping[str, Any], tmux: Tmux) -> Optional[Outcome]:
     """続きの起動の席を確かめる。登録簿の `name` の行の席が要求と同じなら None（本数を判定しない）。ラッパーの生死は見ない。
 
     席を書く前のバージョンが書いた行（`seat` のキーが無い）は、役と計画が要求と同じなら通し、起動の後に席を書く。更新の前から実行中の行の
@@ -435,7 +473,8 @@ def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, r
         asked = {k: req.get(k) for k in differs}
         return Outcome(False, f"{name} の登録は席が空で、役割・計画 {differs} が要求 {asked} と違う。{check}", "refused")
     # 頼む側は登録の識別子を打ち直しへ引き継ぎ、ハブは打ち直しの時点の識別子と比べる（応答の後に作られた別の登録を置き換えない）
-    items = [{"refusal": named_cap.NO_SEAT, "name": name, "registration": registration_id(entry)}]
+    # tmux のセッションの識別は `no-seat` を返すときだけ読む（席が一致する続きの起動に tmux の呼び出しを足さない）
+    items = [{"refusal": named_cap.NO_SEAT, "name": name, "registration": registration_id(entry, tmux.session(name))}]
     why = f"{name} の登録に席 {seat} が無い（登録が無いか席が空）。上限の判定を伴う続きの起動は、計画の起動の経路（`ndf lanes run`）が打ち直す"
     return Outcome(False, why, "refused", items)
 
@@ -445,7 +484,7 @@ def _check_hint(name: str) -> str:
     return f"`ndf relay ls` で {name} の登録（role・plan・seat）を確かめる。別の作業のレーンなら止めずに残す"
 
 
-def _unseated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, req: Mapping[str, Any]) -> Optional[Outcome]:
+def _unseated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, req: Mapping[str, Any], tmux: Tmux) -> Optional[Outcome]:
     """席なしからの打ち直し（種別 `replace-unseated`。`no-seat` の応答の後に `--seated` を外した起動）の確かめ。通れば None（続けて上限を判定する）。
 
     頼む側が `no-seat` を受け取ってから打ち直すまでに、別の作業が同じ名前で登録されることがある。上限の判定だけで通すとその作業の
@@ -453,11 +492,12 @@ def _unseated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str,
     （#4575 の決定 6）。
 
     - 今の登録の識別子（`registration_id`）が、応答の `registration` から頼む側が引き継いだ要求の `seen` と同じ（応答の時に登録が無かった名前へ、
-      後から役割も計画も付けずに手で起動した登録も、識別子が変わるので断る）
+      後から役割も計画も付けずに手で起動した登録も、識別子が変わるので断る。11.0.54 までのハブが登録の行を変えずに再起動した会話も、
+      tmux のセッションが作り直されて識別子が変わるので断る）
     - `_seated_ok` が今も `no-seat` を返す登録（行が無いか、席が空で役と計画が要求と違わない）
     """
     entry = entries.get(name)
-    got = _seated_ok(entries, name, seat, req)
+    got = _seated_ok(entries, name, seat, req, tmux)
     # 今の登録の識別子は `_seated_ok` が断りの項目に載せた値を使う（計算し直さない）
     marks = (
         [] if got is None else [i.get("registration") for i in got.items if isinstance(i, dict) and i.get("refusal") == named_cap.NO_SEAT]
@@ -468,11 +508,15 @@ def _unseated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str,
     return Outcome(False, f"{name} の登録が席なしの応答の後に変わった（今の登録 {current}）。{_check_hint(name)}", "refused")
 
 
-def registration_id(entry: Optional[Mapping[str, Any]]) -> str:
-    """登録の行の識別子（行が無ければ `unregistered`）。行の中身（起動・再起動のたびに違う `launch` を含む）の要約で、登録し直せば変わる。"""
-    if entry is None:
+def registration_id(entry: Optional[Mapping[str, Any]], session: Optional[str] = None) -> str:
+    """登録の識別子（行もセッションも無ければ `unregistered`）。登録の行の中身と tmux のセッションの識別（`Tmux.session`）の要約である。
+
+    新版のハブは起動・再起動のたびに行の `launch` を変える。11.0.54 までのハブは同じバージョンでの再起動で行を変えないが、tmux のセッションを
+    作り直すので、セッションの識別で起動の入れ替わりを見分ける（#4575 の決定 6）。
+    """
+    if entry is None and session is None:
         return NO_REGISTRATION
-    text = json.dumps(dict(entry), sort_keys=True, ensure_ascii=False)
+    text = json.dumps({"entry": None if entry is None else dict(entry), "session": session}, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 

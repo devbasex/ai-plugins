@@ -435,7 +435,7 @@ def test_a_continuing_start_without_the_same_seat_is_refused(ctx, name, seat):
     assert hub.submit(ctx, _replace("t1")).ok
     got = hub.submit(ctx, _replace(name, seat=seat, seated=True))
     assert got.cause == "refused" and "席" in got.summary and len(ctx.tmux.started) == 1
-    assert got.items == ([] if name == "t1" else [_no_seat(name)])
+    assert got.items == ([] if name == "t1" else [_no_seat(ctx, name)])
     # 理由は `--seated` を外す指示を書かない（外すのは頼む側が守る取り決め。利用者が直接外すと `--held` が渡らない）
     assert "--seated" not in got.summary and ("ndf lanes run" in got.summary) == (name != "t1")
 

@@ -22,9 +22,14 @@ class FakeTmux:
         self.sessions: dict[str, int] = {}
         self.started: list[tuple[str, dict]] = []
         self.commands: list[list[str]] = []
+        # 作ったセッションごとの識別（作り直すたびに変わる。`Tmux.session`）
+        self.ids: dict[str, str] = {}
 
     def has(self, name):
         return name in self.sessions
+
+    def session(self, name):
+        return self.ids.get(name) if name in self.sessions else None
 
     def start(self, name, cwd, command, env):
         self.started.append((name, dict(env)))
@@ -34,6 +39,7 @@ class FakeTmux:
             fd = self.hold(d / registry.LOCK_FILE)
             registry.write_state(d, {"version": VERSION, "state": "running", "reason": "セグメント 1 を始めた"})
             self.sessions[name] = fd
+            self.ids[name] = f"${len(self.started)}"
         return Done(True, "")
 
     def kill(self, name):
@@ -91,12 +97,17 @@ def replace(name, seat="lane:x:r1", seated=False, **extra):
     return {"kind": hub.REPLACE_SEATED if seated else hub.REPLACE, "name": name, "seat": seat, **extra}
 
 
-def no_seat(name, entry=None):
-    """`no-seat` の断りの項目（登録の識別子は `entry` の行の識別子。None なら登録が無い）。"""
-    return {"refusal": named_cap.NO_SEAT, "name": name, "registration": hub.registration_id(entry)}
+def registration(ctx, name):
+    """今の登録簿の行と tmux のセッションから求めた登録の識別子（断りの応答と同じ値）。"""
+    entry = registry.read_registry(hub.hub_dir(ctx.state_dir)).get(name)
+    return hub.registration_id(entry, ctx.tmux.session(name))
+
+
+def no_seat(ctx, name):
+    """`no-seat` の断りの項目（登録の識別子は今の登録と tmux のセッションの識別子）。"""
+    return {"refusal": named_cap.NO_SEAT, "name": name, "registration": registration(ctx, name)}
 
 
 def retry(ctx, name, **extra):
     """席なしの断りを受けてから打つ打ち直し。識別子は今の登録簿の行から取る（断りの応答と同じ値）。"""
-    entry = registry.read_registry(hub.hub_dir(ctx.state_dir)).get(name)
-    return {**replace(name, **extra), "kind": hub.REPLACE_UNSEATED, "seen": hub.registration_id(entry)}
+    return {**replace(name, **extra), "kind": hub.REPLACE_UNSEATED, "seen": registration(ctx, name)}
