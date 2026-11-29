@@ -276,22 +276,24 @@ def _next_name(taken: set[str]) -> str:
 def spawn(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     """新しく起動する。`replace` なら同じ名前のラッパーを、止める前に上限を判定してから置き換える（#3989 の決定 7）。"""
     entries = registry.read_registry(hub_dir(ctx.state_dir))
-    running = registry.all_running(ctx.state_dir, ctx.environ)
+    alive = registry.read_alive(ctx.state_dir, ctx.environ)
     replacing, seated, seat = req.get("kind") == REPLACE, bool(req.get("seated")), req.get("seat")
-    names = {r.name for r in running}
+    names = {r.name for r in alive.all}
     name = str(req.get("name") or _next_name(names | set(entries)))
     registry.wrapper_dir(ctx.state_dir, name)  # 名前の形を tmux を起動する前に確かめる（違えば RegistryError）
     target = name in names or ctx.tmux.has(name)
-    # 置き換えでは対象を除いてバージョンの混在を判定する（対象だけが旧版なら置き換えで直る）
-    refused = _mixed(ctx, name if replacing else None)
+    refused = _refused_anyway(entries, name, target, req)
     if refused is not None:
         return refused
+    # 置き換えでは対象を除いてバージョンの混在を判定する（対象だけが旧版なら置き換えで直る）
+    refused, running = _mixed(ctx, name if replacing else None, alive)
+    if refused is not None:
+        return refused
+    # 対象の稼働と本数は、バージョンの記録を待った後の一覧で判定する（待つ間にバージョンを記録したラッパーも本数に入れる）
+    target = target or any(r.name == name for r in running)
     if target and not replacing:
-        return Outcome(False, f"{name} は既に動いている", "refused")
-    if seated:
-        refused = _seated_ok(entries, name, str(seat), req)
-    else:
-        refused = _over_cap(ctx, running, name if replacing else None, _held(req) if replacing else ())
+        return _busy(name)
+    refused = None if seated else _over_cap(ctx, running, name if replacing else None, _held(req) if replacing else ())
     if refused is not None:
         return refused
     entry: dict[str, Any] = {k: req.get(k) for k in ("cwd", "args", "role", "plan")}
@@ -309,6 +311,16 @@ def spawn(ctx: Context, req: Mapping[str, Any]) -> Outcome:
         entries[name] = {**entry, "version": ctx.version}
         registry.save_registry(hub_dir(ctx.state_dir), entries)
     return got
+
+
+def _refused_anyway(entries: Mapping[str, Mapping[str, Any]], name: str, target: bool, req: Mapping[str, Any]) -> Optional[Outcome]:
+    """バージョンの記録を待たずに断ることが決まる起動の結果。進めるなら None。
+
+    同じ名前で動いているラッパー（`target`）への置き換えでない起動と、`_seated_ok` が断る続きの起動である。起動できない要求が
+    ハブの排他を待ちで占め、後続の停止要求を止めないように、混在の判定の前に断る（#4575 の決定 7）。"""
+    if target and req.get("kind") != REPLACE:
+        return _busy(name)
+    return _seated_ok(entries, name, str(req.get("seat")), req) if req.get("seated") else None
 
 
 def _replace_ready(ctx: Context, name: str, entry: Mapping[str, Any], target: bool) -> Optional[Outcome]:
@@ -384,11 +396,11 @@ def restart(ctx: Context, name: str) -> Outcome:
     entry = entries.get(name)
     if entry is None:
         return Outcome(False, f"{name} は登録簿に無い。spawn で起動する", "invalid")
-    running = registry.all_running(ctx.state_dir, ctx.environ)
-    refused = _mixed(ctx, name)
+    refused, running = _mixed(ctx, name, registry.read_alive(ctx.state_dir, ctx.environ))
     if refused is not None:
         return refused
-    # 対象の稼働とレーン数は、対象を除く前の一覧で判定する（除いた一覧では動いている対象を止めずに起動してしまう）
+    # 対象の稼働とレーン数は、バージョンの記録を待った後の、対象を除く前の一覧で判定する（除いた一覧では動いている対象を止めずに起動して
+    # しまい、待つ前の一覧では待つ間にバージョンを記録したラッパーを本数に入れない）
     target = any(r.name == name for r in running)
     limit = _max_named(ctx)
     lanes = hub_decide.Lanes(_own_count(running), limit, target)
@@ -436,10 +448,12 @@ def _await_exit(ctx: Context, name: str, running: bool) -> Optional[Outcome]:
     return None if stopped.ok else stopped
 
 
-def _mixed(ctx: Context, skip: Optional[str]) -> Optional[Outcome]:
-    """置き換え対象 `skip` を除いたバージョンの混在の判定（`registry.version_mix`）。バージョンが未記録のラッパーの記録は、ハブの排他を持ったまま
-    短く待つ（#4575 の決定 7）。断るなら precondition の結果、進めるなら None。"""
-    return _refused(registry.version_mix(ctx.state_dir, ctx.environ, ctx.version, skip, ctx.monotonic, ctx.sleep), "precondition")
+def _mixed(ctx: Context, skip: Optional[str], alive: registry.Alive) -> tuple[Optional[Outcome], list[hub_decide.Running]]:
+    """置き換え対象 `skip` を除いたバージョンの混在の判定（`registry.version_mix`）。`alive` は呼び手が読んだ一覧で、
+    バージョンが未記録のラッパーの記録は、ハブの排他を持ったまま短く待つ（#4575 の決定 7）。断るなら precondition の結果、進めるなら
+    None と、待った後の稼働の一覧（対象を含む）を返す。"""
+    got, running = registry.version_mix(ctx.state_dir, ctx.version, skip, alive, ctx.monotonic, ctx.sleep)
+    return _refused(got, "precondition"), running
 
 
 def _refused(d: hub_decide.Decision, cause: str) -> Optional[Outcome]:
@@ -493,8 +507,9 @@ def _launch(ctx: Context, name: str, entry: Mapping[str, Any], env: Mapping[str,
     refused = _preflight(ctx, name, entry)
     if refused is not None:
         return refused
-    # 前の起動の状態ファイルを消す。残すと、起動したばかりのラッパーが書くまで前回のバージョンが読める（#4575 の決定 7）
-    (registry.wrapper_dir(ctx.state_dir, name) / registry.STATE_FILE).unlink(missing_ok=True)
+    busy = _clear_state(ctx, name)
+    if busy is not None:
+        return busy
     ndf = identity.entrypoint(ctx.plugin_root)
     cwd = _workdir(ctx, entry)
     args = [str(a) for a in entry.get("args") or []]  # noqa: NDF501 利用者の入力: 引数が無ければ claude の既定
@@ -502,6 +517,26 @@ def _launch(ctx: Context, name: str, entry: Mapping[str, Any], env: Mapping[str,
     if not started.ok:
         return Outcome(False, f"{name} の tmux のセッションを作れない: {started.detail}", "precondition")
     return _confirm(ctx, name)
+
+
+def _busy(name: str) -> Outcome:
+    return Outcome(False, f"{name} は既に動いている", "refused")
+
+
+def _clear_state(ctx: Context, name: str) -> Optional[Outcome]:
+    """前の起動の状態ファイルを、対象のラッパーの錠を持ったまま消す。残すと、起動したばかりのラッパーが書くまで前回のバージョンが
+    読める（#4575 の決定 7）。
+
+    ハブの排他は直接打った `ndf relay run --name` と共有しないので、錠が取れなければ同じ名前のラッパーが動いているとして、状態ファイルを
+    消さずに断る（動いている会話のセッション ID を `ndf relay ls --activity` から消さない）。保存先が無ければ消すものも無い。"""
+    directory = registry.wrapper_dir(ctx.state_dir, name)
+    if not directory.is_dir():
+        return None
+    with signals.held(directory / registry.LOCK_FILE, 0) as got:
+        if not got:
+            return _busy(name)
+        (directory / registry.STATE_FILE).unlink(missing_ok=True)
+    return None
 
 
 def _confirm(ctx: Context, name: str) -> Outcome:

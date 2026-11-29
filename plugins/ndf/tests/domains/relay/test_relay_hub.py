@@ -757,6 +757,72 @@ def test_4575_a_wrapper_that_records_its_version_late_does_not_block_spawn(ctx, 
     assert slept == [limits.value(registry.VERSION_WAIT, "interval")]
 
 
+@pytest.mark.parametrize("kind", ["spawn", "restart"])
+def test_4575_a_wrapper_that_records_its_version_while_waiting_counts_toward_the_cap(ctx, hold_lock, kind):
+    """待つ間に同じメジャーのバージョンを記録したラッパーも、本数の上限に数える（上限 1 本で 2 本目を通さない）。"""
+    if kind == "restart":
+        _spawned(ctx, "t1")
+        ctx.tmux.kill("t1")
+    named_cap.write(ctx.state_dir, 1)
+    started = len(ctx.tmux.started)
+    fd = _bare(hold_lock, ctx, "t2")
+    ctx.sleep = lambda _s: registry.write_state(registry.wrapper_dir(ctx.state_dir, "t2"), {"version": VERSION, "state": "running"})
+    try:
+        got = hub.submit(ctx, {"kind": kind, "name": "t1"})
+    finally:
+        os.close(fd)
+    assert got.cause == "refused" and got.items[0]["refusal"] == named_cap.REFUSAL, got.summary
+    assert len(ctx.tmux.started) == started
+
+
+@pytest.mark.parametrize("seated", [False, True])
+def test_4575_a_request_that_is_refused_anyway_does_not_wait_for_versions(ctx, hold_lock, seated):
+    """同じ名前で動いているラッパーへの通常の起動と、席が無い続きの起動は、バージョンが未記録のラッパーがいても待たずに断る。"""
+    if not seated:
+        _spawned(ctx, "t1")
+    fd = _bare(hold_lock, ctx, "t2")
+    try:
+        got = hub.submit(ctx, _replace("t1", seated=True) if seated else {"kind": "spawn", "name": "t1"})
+    finally:
+        os.close(fd)
+    assert got.cause == "refused" and ctx.monotonic.now == 0
+
+
+def test_4575_the_state_of_a_wrapper_started_directly_while_waiting_is_kept(ctx, hold_lock):
+    """バージョンの記録を待つ間に同じ名前のラッパーを直接起動して錠と状態ファイルを持たれたら、状態ファイルを消さずに断る。"""
+    named_cap.write(ctx.state_dir, 3)
+    d = registry.wrapper_dir(ctx.state_dir, "t3")
+    fds = [_bare(hold_lock, ctx, "t2")]
+
+    def sleep(_seconds):
+        registry.write_state(registry.wrapper_dir(ctx.state_dir, "t2"), {"version": VERSION, "state": "running"})
+        if len(fds) == 1:
+            fds.append(hold_lock(d / registry.LOCK_FILE))
+            registry.write_state(d, {"version": VERSION, "state": "running", "session_id": "s1"})
+
+    ctx.sleep = sleep
+    try:
+        got = hub.submit(ctx, {"kind": "spawn", "name": "t3"})
+    finally:
+        for fd in fds:
+            os.close(fd)
+    assert got.cause == "refused" and ctx.tmux.started == []
+    assert registry.read_state(d)["session_id"] == "s1"
+
+
+def test_4575_launching_keeps_the_state_of_a_wrapper_that_holds_the_lock(ctx, hold_lock):
+    """起動の直前に同じ名前のラッパーが錠を持っていれば、状態ファイルを消さず、tmux を起動せずに断る。"""
+    d = registry.wrapper_dir(ctx.state_dir, "t3")
+    fd = hold_lock(d / registry.LOCK_FILE)
+    registry.write_state(d, {"version": VERSION, "state": "running", "session_id": "s1"})
+    try:
+        got = hub._launch(ctx, "t3", {}, {})
+    finally:
+        os.close(fd)
+    assert got.cause == "refused" and ctx.tmux.started == []
+    assert registry.read_state(d)["session_id"] == "s1"
+
+
 def test_4575_a_wrapper_that_never_records_its_version_is_refused_at_the_deadline(ctx, hold_lock):
     """記録されないままなら、上限の秒まで読み直してから旧い NDF として断る（時計は偽物）。"""
     fd = _bare(hold_lock, ctx, "t2")

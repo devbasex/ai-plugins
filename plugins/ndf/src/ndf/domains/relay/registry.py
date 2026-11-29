@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Mapping, NamedTuple, Optional
 
 from ndf import identity
 from ndf.contracts import facts, limits
@@ -131,6 +131,23 @@ def all_running(state_dir: Path, environ: Mapping[str, str]) -> list[hub_decide.
     return running(state_dir) + legacy_running(environ)
 
 
+class Alive(NamedTuple):
+    """1 回ずつ読んだ、今のバージョンの保存先（`running`）と旧い NDF 10.x の保存先（`legacy_running`）の稼働の一覧。
+
+    `Running` からは保存先を区別できないので、混在の判定のために 2 つを分けて持つ。"""
+
+    current: list[hub_decide.Running]
+    legacy: list[hub_decide.Running]
+
+    @property
+    def all(self) -> list[hub_decide.Running]:
+        return self.current + self.legacy
+
+
+def read_alive(state_dir: Path, environ: Mapping[str, str]) -> Alive:
+    return Alive(running(state_dir), legacy_running(environ))
+
+
 def settled_versions(
     read: Callable[[], list[hub_decide.Running]],
     first: list[hub_decide.Running],
@@ -159,26 +176,33 @@ def settled_versions(
 
 def version_mix(
     state_dir: Path,
-    environ: Mapping[str, str],
     version: str,
     skip: Optional[str],
+    got: Alive,
     clock: Callable[[], float],
     sleep: Callable[[float], None],
-) -> hub_decide.Decision:
+) -> tuple[hub_decide.Decision, list[hub_decide.Running]]:
     """バージョンの混在の判定（`hub_decide.mixed`）を、置き換え対象 `skip` を除いて次の順に行う（#4575 の決定 7）。
 
-    1. 旧い NDF 10.x のラッパーがあれば、待たずに断る
-    2. 今のバージョンの保存先を待たずに 1 回読み、`settled_versions` でバージョンが未記録のラッパーの記録を `relay.version-wait` の秒まで待つ
+    `got` は呼び手が読んだ稼働の一覧（`read_alive`）である。呼び手が本数の判定にも使う一覧をそのまま受け取り、保存先を読み直さない。
 
-    ハブとラッパー自身が同じ順で判定する。置き換え対象を除いた一覧は混在の判定だけに使い、対象の稼働とレーン数は呼び手が除く前の
-    一覧で判定する。
+    1. 旧い NDF 10.x のラッパーがあれば、待たずに断る
+    2. 今のバージョンの保存先のラッパーを `settled_versions` に渡し、バージョンが未記録のものがあるときだけ、記録を
+       `relay.version-wait` の秒まで読み直して待つ
+
+    判定と一緒に、置き換え対象を除く前の稼働の一覧（今のバージョンの保存先は最後に読んだもの）を返す。呼び手は対象の稼働と本数の
+    上限をこの一覧で判定する。待つ間にバージョンを記録したラッパーも本数に入れるためである。ハブとラッパー自身が同じ順で判定する。
     """
-    legacy = [r for r in legacy_running(environ) if r.name != skip]
-    if legacy:
-        return hub_decide.mixed(version, legacy)
+    others = [r for r in got.legacy if r.name != skip]
+    if others:
+        return hub_decide.mixed(version, others), got.all
+    last = [got.current]
 
     def read() -> list[hub_decide.Running]:
-        return [r for r in running(state_dir) if r.name != skip]
+        last[0] = running(state_dir)
+        return [r for r in last[0] if r.name != skip]
 
+    first = [r for r in got.current if r.name != skip]
     deadline = clock() + limits.seconds(VERSION_WAIT)
-    return hub_decide.mixed(version, settled_versions(read, read(), hub_decide._major(version), deadline, clock, sleep))
+    settled = settled_versions(read, first, hub_decide._major(version), deadline, clock, sleep)
+    return hub_decide.mixed(version, settled), last[0] + got.legacy

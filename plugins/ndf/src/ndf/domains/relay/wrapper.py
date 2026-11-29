@@ -316,7 +316,8 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
                 return Ended("refused", f"{self.s.name} のラッパーは既に動いている")
             # ほかのラッパーを確かめる前に自分のバージョンを書き、同時に起動したラッパーに旧い NDF と読ませない（#4575 の決定 7）
             self._write_state("running", STARTING_REASON)
-            mix = registry.version_mix(self.s.state_dir, self.s.environ, self.s.version, self.s.name, self.clock, time.sleep)
+            alive = registry.read_alive(self.s.state_dir, self.s.environ)
+            mix, _ = registry.version_mix(self.s.state_dir, self.s.version, self.s.name, alive, self.clock, time.sleep)
             if not mix.ok:
                 self._write_state("stopped", mix.reason)
                 return Ended("precondition", mix.reason)
