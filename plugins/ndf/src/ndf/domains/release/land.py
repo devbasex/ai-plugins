@@ -831,12 +831,28 @@ class Lander:
         rules = self.hub.rule_facts(self.base)
         queued = rules is not None and rules.queue
         method = rules.queue_merge_method.lower() if queued and rules is not None and rules.queue_merge_method else SYNC_METHOD
-        synced = self._merge(self.hub.pull(number), deadline, method, queue_only=queued)
-        if not synced.merged and synced.kind != MERGE_QUEUE_PENDING and self.hub.pull(number).merged:
-            # 並んだ別の PR の merge の実行が、同じ戻す PR を先にマージした（`_open_sync`）。入っていれば成功と扱う
-            synced = Landed(True, None, f"#{number} は既にマージ済み")
+        sent = self.hub.pull(number)
+        synced = self._merge(sent, deadline, method, queue_only=queued)
+        if not synced.merged and synced.kind != MERGE_QUEUE_PENDING:
+            synced = self._sync_again(sent, synced, deadline, method, queued)
         detail = f"#{pull.number} をマージした。戻す PR: {synced.detail}"
         return synced._replace(sync_pr=number, detail=detail, production_sha=landed)
+
+    def _sync_again(self, sent: Pull, refused: Landed, deadline: float, method: str, queued: bool) -> Landed:
+        """戻す PR `sent` のマージが断られたときだけ PR を 1 回読み直す（ふだんのリリースでは要求の回数を増やさない）。
+
+        並んだ別の PR の merge の実行（`_open_sync`）との重なりを吸収する。相手が先にマージしていれば成功と扱う。相手の本番の
+        マージで本番ブランチが進み、戻す PR の head が動いたために断られたのなら、新しい head でチェックを待ち直して 1 度だけ
+        マージし直す（相手も同じ head でマージへ進むので、後になった方の要求は断られ、読み直すとマージ済みになる）。"""
+        now = self.hub.pull(sent.number)
+        if now.merged:
+            return Landed(True, None, f"#{sent.number} は既にマージ済み")
+        if now.head_sha == sent.head_sha:
+            return refused
+        again = self._merge(now, deadline, method, queue_only=queued)
+        if not again.merged and again.kind != MERGE_QUEUE_PENDING and self.hub.pull(sent.number).merged:
+            return Landed(True, None, f"#{sent.number} は既にマージ済み")
+        return again
 
     def _resume_merged(self, number: int, pull: Pull, deadline: float) -> Landed:
         """マージ済みの PR からの再開。本番ブランチ宛てならベースブランチへ戻し、記録が無ければ補う。

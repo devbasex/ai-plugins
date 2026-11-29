@@ -387,6 +387,38 @@ def test_sync_counts_the_pr_a_parallel_run_merged_first_as_done() -> None:
     assert done.merged and done.kind is None and done.sync_pr == 9
 
 
+def test_sync_merges_again_with_the_new_head_when_a_parallel_run_moved_it() -> None:
+    """#4795: チェックを待つ間に並んだ実行の本番のマージで戻す PR の head が動き、マージが断られても、PR が開いたままなら
+    新しい head で 1 度だけマージし直す。head が動いていなければ読み直すだけで、断られた結果のまま止まる。"""
+    hub = FakeHub(pulls={7: pull(merged=True), 9: pull(number=9, base="develop")})
+    hub.responses[("GET", "/repos/o/r/pulls")] = [{"number": 9}]
+    merge = hub.merge
+    heads: list[str | None] = []
+
+    def moved(number: int, expect_head: str | None = None, **kw: Any) -> MergeOutcome:
+        heads.append(expect_head)
+        if len(heads) == 1:
+            hub.pulls[number] = pull(number=number, head=OTHER, base="develop")
+            return MergeOutcome(False, "unknown", "Head branch was modified", HEAD)
+        return merge(number, expect_head=expect_head, **kw)
+
+    hub.merge = moved  # type: ignore[method-assign]
+    done = _lander(hub, False, []).land(7)
+    assert done.merged and done.kind is None and done.sync_pr == 9 and heads == [HEAD, OTHER] and hub.merged == [9]
+
+    hub = FakeHub(pulls={7: pull(merged=True), 9: pull(number=9, base="develop")})
+    hub.responses[("GET", "/repos/o/r/pulls")] = [{"number": 9}]
+    sent: list[str | None] = []
+
+    def refused(number: int, expect_head: str | None = None, **_: Any) -> MergeOutcome:
+        sent.append(expect_head)
+        return MergeOutcome(False, "unknown", "Pull Request is not mergeable", HEAD)
+
+    hub.merge = refused  # type: ignore[method-assign]
+    done = _lander(hub, False, []).land(7)
+    assert not done.merged and done.kind == "unknown" and sent == [HEAD]
+
+
 # --- #3506: 迂回の設定（branch_strategy の merge.admin）のある本番のマージ ------------------------------------
 
 REVIEW_RULE = {"type": "pull_request", "parameters": {"required_approving_review_count": 1}}
