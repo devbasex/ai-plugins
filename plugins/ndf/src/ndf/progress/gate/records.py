@@ -124,34 +124,28 @@ def approved_head(v: run.View, kind: str, root: Optional[Path] = None) -> Option
     最後の回答が数えない MVV 判定の回答（`model.mvv_answer_void`）なら、その前の回答へさかのぼらずに None を返す（#3959 の決定 3）。
     """
     answered = (ev for ev in v.events if ev.draft.kind == run.ANSWERED and run.event_payload(ev).get("gate") == kind)
-    # 境界より前の承認は読まない（工程ごとの事象列と境界は 1 回だけ求め、却下の投稿の確かめにも使う）
-    rows: dict[str, list[model.Event]] = {}
+    # 境界より前の承認は読まない（工程ごとの境界は 1 回だけ求める）
     cuts: dict[str, int] = {}
     got = []
     for ev in answered:
         stage = str(ev.draft.row_key)
         if stage not in cuts:
-            rows[stage] = v.stage_events(stage)
-            cuts[stage] = approval_decide.approval_boundary(rows[stage], str(run.event_payload(ev).get("step")))
+            cuts[stage] = approval_decide.approval_boundary(v.stage_events(stage), str(run.event_payload(ev).get("step")))
         if ev.seq > cuts[stage]:
             got.append(ev)
     if not got:
         return None
-    stage = str(got[-1].draft.row_key)
-    p = run.event_payload(got[-1])
-    # `approval_decide.latest_stands` と同じ条件を、保持した事象列で確かめる
-    if (
-        model.mvv_answer_void(p, kind)
-        or approval_decide.closes_only(p)
-        or approval_decide.saw_another_pr(v, stage, p)
-        or approval_decide.rejection_posted_after(rows[stage], p.get("gate"), got[-1].seq)
-    ):
+    last = got[-1]
+    p = run.event_payload(last)
+    # 失効条件は `approval_decide.latest_stands` の 1 か所で決める（数えない MVV 判定の回答はこの区分だけの条件）
+    if model.mvv_answer_void(p, kind) or not approval_decide.latest_stands(v, str(last.draft.row_key), last):
         return None
-    last = next(a for a in answers(v) if a["seq"] == got[-1].seq)
-    if last["answer"] != run.APPROVED:
+    if p["answer"] != run.APPROVED:
         return None
-    if root is not None and last["gate_id"]:
-        carried = read_accepted_head(run.work_root(root, v.machine_id), str(last["gate_id"]))
+    gate_id = p.get("gate_id")
+    if root is not None and gate_id:
+        carried = read_accepted_head(run.work_root(root, v.machine_id), str(gate_id))
         if carried is not None:
             return carried
-    return str(last["head"]) if last["head"] else None
+    head = Target.from_dict(p.get("seen")).head
+    return str(head) if head else None
