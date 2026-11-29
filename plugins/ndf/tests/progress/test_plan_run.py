@@ -801,7 +801,7 @@ def lane_launch(monkeypatch, tmp_path):
     monkeypatch.setattr(run, "_conn", conn)
     monkeypatch.setattr(run, "first_input", lambda c, pid, act: "入力")
     monkeypatch.setattr(run.lane, "read_view", lambda c, pid: (_View(), {}))
-    monkeypatch.setattr(run.machine, "lanes_of", lambda view, rows, due=(): run.machine.PlanLanes("plan:own", (("w-b", True),)))
+    monkeypatch.setattr(run.machine, "lanes_of", lambda view, rows, due=(), spent=(): run.machine.PlanLanes("plan:own", (("w-b", True),)))
     monkeypatch.setattr(launch, "installed_entry", chosen)
     monkeypatch.setattr(launch, "replace", replace)
     monkeypatch.setattr(launch, "wrappers", lambda run=None, activity=False: {})
@@ -873,12 +873,12 @@ def test_4575_a_continuing_start_waiting_at_the_cap_opens_no_launch_failed(snap,
 
 def test_4575_a_cancel_that_used_up_its_attempts_is_not_scheduled_for_the_cap_reason():
     """中止した計画で、b の中止の起動が打ち直しの回数を使い切れば、a の起動の手が上限の待ちの内訳へ渡す「続きの起動が予定された
-    レーン」に b を載せない（起動を決める側と同じ規則。#4575 の決定 6）。"""
+    レーン」に b を載せず、中止を打ち直さないレーンに載せる（起動を決める側と同じ規則。#4575 の決定 6）。"""
     pol = Policy(poll=5, attempts=1)
     snap = run_decide.Snapshot.of(_snap(state="cancelled", running=[("a", "r1", "s1"), ("b", "r1", "s2")]))
     state = RunState(snapshot=snap, failed=("cancel:s2",))
     (act,) = run_decide._candidates(state, pol)
-    assert act == Launch("a", "r1", cancel="s1") and act.due == ("a",)
+    assert act == Launch("a", "r1", cancel="s1") and (act.due, act.spent) == (("a",), ("b",))
 
 
 def test_4575_the_candidates_build_the_eligible_launches_once_for_the_schedule_too(monkeypatch):

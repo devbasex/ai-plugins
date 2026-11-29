@@ -49,6 +49,18 @@ def seated(entry: Optional[Mapping[str, object]], seat: object, role: object, pl
     return entry.get("seat") == seat
 
 
+def held_seat(entry: Optional[Mapping[str, object]]) -> Optional[str]:
+    """登録簿の行 `entry` に残る席。行が無い・席のキーが無い・席が空なら None。
+
+    `seated` が通さない続きの起動のうち、これが None の起動は、リレーハブが `no-seat` を添えて断り、頼む側は起動の許可を通して
+    打ち直す。None でない起動（別の席が残る行）は項目なしで断られ、打ち直しでは解けない。ハブの断り方と、起動の許可が待ちの内訳で
+    登録の食い違いを見分ける判定は、どちらもこれを使う（#4575 の決定 6）。"""
+    if entry is None:
+        return None
+    held = entry.get("seat")
+    return str(held) if held else None
+
+
 class NamedCapError(contracts.ContractError):
     """上限の値が 1 以上の整数でない（マシンの設定・環境変数・上限の設定のどれか）。"""
 

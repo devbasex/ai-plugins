@@ -93,7 +93,9 @@ class Launch:
 
     `due` は、この手を作った読み直しで、耐久ワークフローが続きの起動を打つ（打ち直す）レーンの名前（`continuing`）である。起動の許可が
     上限の待ちの内訳を書くときに、起動を決める側と同じ規則で「続きの起動が予定されている」レーンを見分けるために渡す（#4575 の決定 6）。
-    手の同一性（比較とキー）には含めない。"""
+    `spent` は、中止した計画で中止の起動が打ち直しの回数を使い切ったか打ち直しても起動できない失敗になったレーンの名前（`exhausted`）
+    で、この耐久ワークフローの間は中止を打ち直さない。ラッパーの稼働や席の有無によらず、上限の待ちの内訳で見分けるために渡す。
+    どちらも手の同一性（比較とキー）には含めない。"""
 
     lane: str
     row: str
@@ -103,6 +105,7 @@ class Launch:
     halt: bool = False
     goal: Optional[str] = None
     due: tuple[str, ...] = field(default=(), compare=False)
+    spent: tuple[str, ...] = field(default=(), compare=False)
 
     @property
     def key(self) -> str:
@@ -358,13 +361,21 @@ def continuing(state: RunState, eligible: Sequence[Launch]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(a.lane for a in eligible if a.continues and a.key not in failed))
 
 
+def exhausted(state: RunState, eligible: Sequence[Launch]) -> tuple[str, ...]:
+    """中止させる起動が `failed` に入ったレーンの名前（計画の並びの順）。中止した計画ではリクエストを書かないので、この耐久ワークフロー
+    の間は打ち直されず、`cancel_failed` で終えた後に `ndf lanes run` を打ち直すと試し直す。`eligible` は `continuing` と同じ手を使う。"""
+    failed = set(state.failed)
+    return tuple(dict.fromkeys(a.lane for a in eligible if a.cancel is not None and a.key in failed))
+
+
 def _candidates(state: RunState, policy: Policy) -> list[Launch]:
     """起動してよいレーンの手（計画の並びの順）。止めた計画では、実行中のスプリントを中止させる手になる。どの手にも、続きの起動を
-    打つレーン（`continuing`）を載せる。計画の状態に合う手は 1 回だけ作り、候補と予定の両方に使う。"""
+    打つレーン（`continuing`）と中止を打ち直さないレーン（`exhausted`）を載せる。計画の状態に合う手は 1 回だけ作り、候補と予定の
+    両方に使う。"""
     skip = _skip(state)
     eligible = _eligible(state, policy)
-    due = continuing(state, eligible)
-    return [replace(a, due=due) for a in eligible if a.key not in skip]
+    due, spent = continuing(state, eligible), exhausted(state, eligible)
+    return [replace(a, due=due, spent=spent) for a in eligible if a.key not in skip]
 
 
 def _finish(state: RunState, outcome: str) -> loop.Next[Act, RunState]:

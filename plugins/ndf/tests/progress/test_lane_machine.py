@@ -656,6 +656,29 @@ def test_4575_a_seat_of_another_row_does_not_let_the_lane_resume_without_the_cap
     assert parts.bare == ("w-b",) and (parts.action, parts.need_cap) == (machine.RAISE_CAP, 2)
 
 
+def test_4575_a_scheduled_lane_refused_by_another_seat_shows_the_mismatch_instead_of_raising_the_cap():
+    """上限 1 で a が待ち、動いている b の続きの起動が予定されていても、登録簿に別の行の席が残れば、ハブは `no-seat` を添えずに
+    断り起動の許可へ進まないので、置き換えが要るレーンにも上限の引き上げの本数にも数えず、登録の食い違いとして書く。"""
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True)), seats=(("w-b", "lane-b:r2"),), plan="p6", due=("w-b",))
+    listed = {"w-b": {**_row(plan_name="p6", cwd="/own"), "name": "w-b", "seat": "lane-b:r1"}}
+    parts = _split(own, listed, "w-a", 1)
+    got = machine.own_only_detail(parts, 1, 1)
+    assert (parts.foreign, parts.blocked, parts.working, parts.action, parts.need_cap) == (("w-b",), (), (), machine.RECOVER, None)
+    assert "上限を変えても起動できず登録の食い違いを確かめる必要があるレーン: w-b。" in got and "引き上げ" not in got
+    # 席が空の登録は、ハブが `no-seat` を添えて断り許可から打ち直すので、置き換えが要るレーンに数える
+    empty = _split(own, {"w-b": {**listed["w-b"], "seat": None}}, "w-a", 1)
+    assert (empty.foreign, empty.blocked, empty.need_cap) == ((), ("w-b",), 2)
+
+
+def test_4575_a_stalled_wrapper_whose_seat_remains_and_whose_launch_is_scheduled_is_waited_for():
+    """上限 1 で a が待ち、b のラッパーが停止状態でも、席が残り続きの起動が予定されていれば、ハブは席を確かめるときにラッパーの稼働を
+    見ずに置き換えるので、復旧を求めず待てばよい。"""
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True)), seats=(("w-b", "lane-b:r1"),), plan="p6", due=("w-b",))
+    listed = {"w-b": {**_row(plan_name="p6", cwd="/own"), "name": "w-b", "state": "stalled", "seat": "lane-b:r1"}}
+    parts = _split(own, listed, "w-a", 1)
+    assert (parts.due, parts.stalled, parts.action) == (("w-b",), (), machine.WAIT)
+
+
 def test_4575_a_stalled_wrapper_is_not_called_working_and_needs_recovery(monkeypatch):
     """上限 2 で、停止状態のラッパーが錠を持つレーン 1 本とラッパーの無いレーン 1 本を数えたら、作業中とは書かず、
     停止状態のレーンの復旧が要ると書く。"""
@@ -738,20 +761,24 @@ def test_4575_a_running_wrapper_whose_seat_remains_still_works_through_its_conti
 
 
 def test_4575_a_cancel_that_used_up_its_attempts_is_counted_for_raising_the_cap():
-    """中止した計画で、上限 1 を席の残る b が占め、b の中止の起動が打ち直しの回数を使い切れば、b はこの `ndf lanes run` の間は
-    中止を打ち直されず、中止した計画は再開もできないので、上限を 2 以上へ引き上げ、終わった後に `ndf lanes run` を打ち直すと書く。
-    リクエストを閉じる・再開するとは案内しない。"""
+    """中止した計画で、上限 1 を b が占め、b の中止の起動が打ち直しの回数を使い切れば、b はこの `ndf lanes run` の間は中止を
+    打ち直されず、中止した計画は再開もできないので、上限を 2 以上へ引き上げ、終わった後に `ndf lanes run` を打ち直すと書く。
+    b のラッパーが動いていても、席が残っていても同じで、作業中とは書かない。リクエストを閉じる・再開するとは案内しない。"""
     seats = (("w-b", "lane-b:r1"),)
-    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True)), seats=seats, plan="p6", due=("w-a",), cancelled=True)
-    parts = _split(own, {"w-b": _seat("w-b", "lane-b:r1")}, "w-a", 1)
-    got = machine.own_only_detail(parts, 1, 1)
-    assert (parts.idle, parts.action, parts.need_cap) == (("w-b",), machine.RAISE_CAP, 2)
-    assert "中止の起動が打ち直しの回数を使い切ったので、この `ndf lanes run` が終わるまで中止を打ち直さないレーン: w-b。" in got
-    assert got.endswith(
-        "上限を 2 以上へ引き上げるまで起動できない。中止の起動を使い切ったレーンは、ほかのレーンの中止が終わって `ndf lanes run` が "
-        "`cancel_failed` で終わった後に、`ndf lanes run p6` を打ち直すと中止を試し直す）"
+    own = machine.PlanLanes(
+        "plan:own", (("w-a", True), ("w-b", True)), seats=seats, plan="p6", due=("w-a",), cancelled=True, spent=("w-b",)
     )
-    assert "再開" not in got
+    rested = _seat("w-b", "lane-b:r1")
+    for row in (rested, {**rested, "running": True}, {**rested, "running": True, "seat": None}):
+        parts = _split(own, {"w-b": row}, "w-a", 1)
+        got = machine.own_only_detail(parts, 1, 1)
+        assert (parts.spent, parts.working, parts.idle, parts.action, parts.need_cap) == (("w-b",), (), (), machine.RAISE_CAP, 2)
+        assert "この `ndf lanes run` が終わるまで中止を打ち直さないレーン: w-b。" in got
+        assert got.endswith(
+            "上限を 2 以上へ引き上げるまで起動できない。中止の起動を使い切ったレーンは、ほかのレーンの中止が終わって `ndf lanes run` が "
+            "`cancel_failed` で終わった後に、`ndf lanes run p6` を打ち直すと中止を試し直す）"
+        )
+        assert "再開" not in got
 
 
 def test_4575_the_split_reuses_the_running_wrappers_the_count_judged(monkeypatch):
