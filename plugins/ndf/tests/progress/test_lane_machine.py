@@ -557,6 +557,7 @@ def test_4575_a_cap_filled_by_the_own_plan_alone_says_it_holds_until_the_cap_is_
     for lane_wrapper in ("w-a", "w-b", "w-c"):
         got = machine.admitted(own, lane_wrapper, lambda: {}, lambda _held: {"ok": True, "detail": ""}, _place())
         assert got["waiting"]["own_only"] is True and got["waiting"]["reason"] == machine.RULE
+        assert got["waiting"]["action"] == machine.RAISE_CAP and got["waiting"]["need_cap"] == 3
         assert "（数えた 2 本はどれもこの計画のレーン。" in got["detail"]
         assert "上限を 3 以上へ引き上げるまで起動できない" in got["detail"]
 
@@ -564,15 +565,52 @@ def test_4575_a_cap_filled_by_the_own_plan_alone_says_it_holds_until_the_cap_is_
 def test_4575_the_own_only_detail_says_to_wait_when_the_lanes_without_a_wrapper_fit_the_cap():
     """上限 2 で、ラッパーが作業中のレーン 1 本とラッパーが動いていないレーン 1 本を数えたら、作業中のレーンが終えるのを待てばよい。"""
     got = machine.own_only_detail(machine.Count(2, ("w-a", "w-b"), (), ("w-a",)), 2)
-    assert "ラッパーが作業中のレーン: w-a。" in got and "ラッパーが動いていないが実行中の作業を持つレーン: w-b。" in got
+    assert "ラッパーが作業中のレーン: w-a。" in got and "ラッパーも席も無く実行中の作業を持つレーン: w-b。" in got
     assert got.endswith("作業中のレーンが作業を終えると起動できる）")
 
 
 def test_4575_the_own_only_detail_says_to_raise_the_cap_when_the_lanes_without_a_wrapper_still_fill_it():
     """上限 1 で、作業中 1 本とラッパーが消えた 2 本を数えたら、作業中の 1 本が終えても残り 2 本が枠を占めるので、上限を 3 以上にする。"""
     got = machine.own_only_detail(machine.Count(3, ("w-a", "w-b", "w-c"), (), ("w-a",)), 1)
-    assert "ラッパーが動いていないが実行中の作業を持つレーン: w-b, w-c。" in got
-    assert "ラッパーが動いていない 2 本とこのレーンで上限 1 を超えるので、上限を 3 以上へ引き上げるまで起動できない" in got
+    assert "ラッパーも席も無く実行中の作業を持つレーン: w-b, w-c。" in got
+    assert "ラッパーも席も無い 2 本とこのレーンで上限 1 を超えるので、上限を 3 以上へ引き上げるまで起動できない" in got
+
+
+def test_4575_a_lane_whose_seat_remains_frees_the_cap_so_the_cap_need_not_be_raised(monkeypatch):
+    """上限 2 で、席の無い a が待ち、ラッパーの無い b と c を数えても、b に登録簿の席が残れば b は上限の判定を経ずに再開でき、
+    終えれば枠が空くので、上限の引き上げを求めず待てばよいと書く。"""
+    _all_listed(monkeypatch)
+    seats = (("w-b", "lane-b:r1"), ("w-c", "lane-c:r1"))
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True), ("w-c", True)), seats=seats)
+    named_cap.write(identity.load().state_dir, 2)
+    listed = {"w-b": {**_row(running=False, plan_name="p6", cwd="/own"), "seat": "lane-b:r1"}}
+    got = machine.admitted(own, "w-a", lambda: listed, lambda _held: {"ok": True, "detail": ""}, _place())
+    assert got["waiting"]["own_only"] is True and got["waiting"]["action"] == machine.WAIT and "need_cap" not in got["waiting"]
+    assert (
+        "上限の判定を経ずに再開できるレーン: w-b。" in got["detail"]
+        and "ラッパーも席も無く実行中の作業を持つレーン: w-c。" in got["detail"]
+    )
+    assert "引き上げ" not in got["detail"] and got["detail"].endswith("席が残るレーンを再開して作業を終えると起動できる）")
+
+
+def test_4575_a_seat_of_another_row_does_not_let_the_lane_resume_without_the_cap():
+    """登録簿の席が実行中の行の席と違えば、続きの起動は断られるので、席が残るレーンに数えない。"""
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True)), seats=(("w-b", "lane-b:r2"),))
+    got = machine.count([own], {"w-b": {**_row(running=False), "seat": "lane-b:r1"}}, "w-a")
+    assert got.seated == () and machine.own_only_action(got, 1) == (machine.RAISE_CAP, 2)
+
+
+def test_4575_a_stalled_wrapper_is_not_called_working_and_needs_recovery(monkeypatch):
+    """上限 2 で、停止状態のラッパーが錠を持つレーン 1 本とラッパーの無いレーン 1 本を数えたら、作業中とは書かず、
+    停止状態のレーンの復旧が要ると書く。"""
+    _all_listed(monkeypatch)
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True), ("w-c", True)))
+    named_cap.write(identity.load().state_dir, 2)
+    listed = {"w-b": {**_row(plan_name="p6", cwd="/own"), "state": "stalled"}}
+    got = machine.admitted(own, "w-a", lambda: listed, lambda _held: {"ok": True, "detail": ""}, _place())
+    assert got["waiting"]["action"] == machine.RECOVER
+    assert "ラッパーが作業中のレーン: なし。" in got["detail"] and "復旧するまで枠を占めるレーン: w-b。" in got["detail"]
+    assert got["detail"].endswith("停止状態のレーンを復旧し、作業を終えると起動できる）")
 
 
 def test_4575_a_lane_of_another_plan_in_the_count_is_not_own_only(monkeypatch):
@@ -588,3 +626,13 @@ def test_4575_an_unreadable_list_does_not_say_own_only():
     named_cap.write(identity.load().state_dir, 1)
     got = machine.admitted(own, "w-a", lambda: None, lambda _held: {"ok": True, "detail": ""}, _place())
     assert got["waiting"]["reason"] == machine.OBSERVE and "own_only" not in got["waiting"]
+
+
+def test_4575_the_wait_values_ignore_which_lanes_fill_the_cap():
+    """理由・本数・上限・対処が同じなら、内訳の名前が入れ替わっても比べる値は同じで、対処が変われば違う。"""
+    one = machine.waiting(machine.RULE, machine.Count(2, ("w-b", "w-c"), (), ("w-b",)), 2, own_only=True)
+    two = machine.waiting(machine.RULE, machine.Count(2, ("w-b", "w-d"), (), ("w-d",)), 2, own_only=True)
+    raised = machine.waiting(machine.RULE, machine.Count(2, ("w-b", "w-d"), ()), 2, own_only=True)
+    assert one["detail"] != two["detail"]
+    assert machine.wait_values(one["waiting"]) == machine.wait_values(two["waiting"])
+    assert machine.wait_values(one["waiting"]) != machine.wait_values(raised["waiting"])
