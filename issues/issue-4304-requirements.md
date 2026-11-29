@@ -21,7 +21,7 @@ p12 と p9 で閉じたリクエストは 110 件あった（レーンの質問 
 
 ## 今の姿
 
-並列開発計画は、1 つのリポジトリで複数の開発ループやスプリントをレーンとして同時に進める仕組みである（[docs/specifications/ndf-parallel-organizer.md](docs/specifications/ndf-parallel-organizer.md) ）。今は、進行の一部を耐久ワークフロー（`ndf lanes run`）が受け持ち、レーンの起動・観測とまとめたリリースの組み立てを行っている。
+並列開発計画は、1 つのリポジトリで複数の開発ループやスプリントをレーンとして同時に進める仕組みである（[docs/specifications/ndf-parallel-organizer.md](../docs/specifications/ndf-parallel-organizer.md) ）。今は、進行の一部を耐久ワークフロー（`ndf lanes run`）が受け持ち、レーンの起動・観測とまとめたリリースの組み立てを行っている。
 
 それ以外の進行管理は、今はオーガナイザーのセッションが手で行っている。
 
@@ -32,9 +32,9 @@ p12 と p9 で閉じたリクエストは 110 件あった（レーンの質問 
 
 今は、オーガナイザーは計画ごとに 1 つで、利用者との会話と承認ゲートの問いも同じセッションが受け持っている。そのため、利用者へ問うている間や、セッションが不調の間は、上の進行管理がすべて止まる。
 
-NDF の外のオーガナイザー（Web サービス Factory のランナーなど）とのやり取りの契約は、今はリリースのリクエストと質問しか運ばない（[plugins/ndf/docs/contracts/files.md](plugins/ndf/docs/contracts/files.md) の `organizer-*` の行。正本は `plugins/ndf/contracts/domains/ndf-files.json`）。
+NDF の外のオーガナイザー（Web サービス Factory のランナーなど）とのやり取りの契約は、今はリリースのリクエストと質問しか運ばない（[plugins/ndf/docs/contracts/files.md](../plugins/ndf/docs/contracts/files.md) の `organizer-*` の行。正本は `plugins/ndf/contracts/domains/ndf-files.json`）。
 
-リリース承認ゲートは、今は PR のコメントの証跡（`ndf:release-approval`）で承認を受けている（[plugins/ndf/skills/development-workflow/references/production-merge.md](plugins/ndf/skills/development-workflow/references/production-merge.md) ）。設計承認ゲートは、今はオーガナイザーが AskUserQuestion で問うている。
+リリース承認ゲートは、今は PR のコメントの証跡（`ndf:release-approval`）で承認を受けている（[plugins/ndf/skills/development-workflow/references/production-merge.md](../plugins/ndf/skills/development-workflow/references/production-merge.md) ）。設計承認ゲートは、今はオーガナイザーが AskUserQuestion で問うている。
 
 ## 何を足すか・変えるか
 
