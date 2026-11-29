@@ -66,6 +66,23 @@ def _parser() -> argparse.ArgumentParser:
     w.add_argument("--after-merge", action="store_true", help="マージの段階が落ちた後の判定")
     w.add_argument("--merge-failed", action="append", default=[], help="マージの段階が落ちたと読んだチェックの名前")
     w.set_defaults(run=_watch)
+    _merge_parser(sub)
+    a = sub.add_parser("ask", help="ブランチの PR の承認の対象を承認資料に載せ、承認の回答を待つ（終了コード 10）")
+    a.add_argument("--branch", required=True, help="PR の head のブランチ")
+    a.add_argument("--repo", help="<所有者>/<リポジトリ>。省けば作業場所の origin")
+    a.add_argument("--presented-out", required=True, help="承認の対象を書くファイル（ndf ci answer が読む）")
+    a.set_defaults(run=_ask_approval)
+    w2 = sub.add_parser("answer", help="プランの実行の回答の記録を、提示した承認の対象と照らしてマージの承認の証跡に書く")
+    w2.add_argument("--branch", required=True, help="PR の head のブランチ")
+    w2.add_argument("--repo", help="<所有者>/<リポジトリ>。省けば作業場所の origin")
+    w2.add_argument("--answer-record", required=True, help="ndf plan next --answer が書いた回答の記録")
+    w2.add_argument("--presented", required=True, help="承認待ちのステップが書いた承認の対象のファイル")
+    w2.set_defaults(run=_answer)
+    return p
+
+
+def _merge_parser(sub: Any) -> None:
+    """`ndf ci merge` の引数。"""
     m = sub.add_parser(
         "merge",
         help="PR を、前段の確かめ（決めていない残リスク・HEAD の食い違い・本番チャネルへの承認の証跡）を通してマージする",
@@ -99,20 +116,14 @@ def _parser() -> argparse.ArgumentParser:
         help="マージの前に、マージする HEAD の結論を待つ必須のチェック。渡さなければ待たない",
     )
     m.add_argument("--test", action="append", default=[], help="--required で待つときのテストのチェックの名前")
-    m.add_argument("--budget", type=float, help="--required で待つ合計の秒")
+    wait = m.add_mutually_exclusive_group()
+    wait.add_argument("--budget", type=float, help="--required で待つ合計の秒")
+    wait.add_argument(
+        "--no-wait",
+        action="store_true",
+        help="--required のチェックを 1 回だけ読み、結論が出ていなければ待たずに ci_pending で返す（ランナーの割り当ての待ちでも待たない）",
+    )
     m.set_defaults(run=_merge)
-    a = sub.add_parser("ask", help="ブランチの PR の承認の対象を承認資料に載せ、承認の回答を待つ（終了コード 10）")
-    a.add_argument("--branch", required=True, help="PR の head のブランチ")
-    a.add_argument("--repo", help="<所有者>/<リポジトリ>。省けば作業場所の origin")
-    a.add_argument("--presented-out", required=True, help="承認の対象を書くファイル（ndf ci answer が読む）")
-    a.set_defaults(run=_ask_approval)
-    w2 = sub.add_parser("answer", help="プランの実行の回答の記録を、提示した承認の対象と照らしてマージの承認の証跡に書く")
-    w2.add_argument("--branch", required=True, help="PR の head のブランチ")
-    w2.add_argument("--repo", help="<所有者>/<リポジトリ>。省けば作業場所の origin")
-    w2.add_argument("--answer-record", required=True, help="ndf plan next --answer が書いた回答の記録")
-    w2.add_argument("--presented", required=True, help="承認待ちのステップが書いた承認の対象のファイル")
-    w2.set_defaults(run=_answer)
-    return p
 
 
 def _progress(reading: Reading, elapsed: float) -> None:
@@ -474,7 +485,10 @@ def _failed_checks(args: argparse.Namespace, hub: GitHub, pull: Pull) -> Optiona
     """
     if not args.required:
         return None
-    watch = Watch(watch_head(hub, pull.head_sha, list(args.required), list(args.test)), args.budget, on_round=_progress)
+    reader = watch_head(hub, pull.head_sha, list(args.required), list(args.test))
+    # `--no-wait` は 1 回読んだら返す（`Watch` はランナーの割り当ての待ちを予算の外で待つので、予算 0 では止まらない）
+    once = (lambda _reading: True) if args.no_wait else None
+    watch = Watch(reader, 0.0 if args.no_wait else args.budget, on_round=_progress, decided=once)
     watched = watch.run()
     kind = watched.cause_by(Classifier(args.test))
     return None if kind is None else _report(args, pull, hub, watched, kind)
@@ -537,8 +551,8 @@ def _invalid_args(args: argparse.Namespace) -> Optional[dict]:
         return result.stopped(TOOL, "invalid", "--branch か --pr のどちらかを渡す")
     if (args.approved_head is None) != (args.approved_base is None):
         return result.stopped(TOOL, "invalid", "--approved-head と --approved-base は組で渡す")
-    if args.required and args.budget is None:
-        return result.stopped(TOOL, "invalid", "--required を渡すときは --budget も渡す")
+    if args.required and args.budget is None and not args.no_wait:
+        return result.stopped(TOOL, "invalid", "--required を渡すときは --budget か --no-wait も渡す")
     return None
 
 
@@ -553,6 +567,8 @@ def _merge(args: argparse.Namespace) -> dict:
     マージ先が自動反映の本番チャネル（判定の値が `automatic`・`unset`・`unknown`）なら、今の承認の対象への証跡があるときだけ
     マージし、無ければ `--production-gate` の形で終える。
     `--required` を受けたら、承認した対象を今の PR と照らした後に、マージする HEAD のチェックを待つ。マージ済みの PR は待たない。
+    `--no-wait` なら、チェックを 1 回だけ読み、結論が出ていなければ待たずに `ci_pending` で返す（待つ間の承認の取り消しを
+    呼び手が待ちの後に確かめ直せるようにする）。
     待つ間に HEAD かマージ先が変われば、`GitHub.merge` の直前の確かめが止める。
     """
     invalid = _invalid_args(args)

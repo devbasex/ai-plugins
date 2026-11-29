@@ -114,17 +114,29 @@ ndf progress show <ステートマシンの ID>
   そのため、`precondition` だけを理由に承認を取り直さない。マージ先がマージキューを持つと、`ndf ci merge` は PR をキューへ入れて
   `ci_pending` で返す。`--required` を付けたときは、キューへ入れる前のチェック待ちでも同じ `ci_pending` が返るので、結果の形で見分ける。
   キューへ入れたときは結果に `metrics` が無く、文が「マージキューへ入れた」と述べる。チェック待ちのときは `metrics.rounds` がある。
-  チェック待ちのときは、最後のチェック待ちが済んだ後に承認を読むよう、次の手順を繰り返す。チェックを待つ間に、利用者が設計を
-  却下したり、工程が開き直されたりしていることがあるためである。
+  **`ndf ci merge` は、いつも `--no-wait` を付けて打つ。** `--no-wait` の `ndf ci merge` は必須のチェックを 1 回だけ読み、結論が出ていなければ、
+  ランナーの割り当て待ちでも待たずに `metrics.rounds` のある `ci_pending` で返す。`--budget` を渡すと、`ndf ci merge` は承認を読み直さないまま
+  チェックを待ち、ランナーの割り当て待ちは予算の外で最大 30 分待つ。待つ間に利用者が設計を却下したり、工程が開き直されたりしても、
+  チェックが通った時点でマージか merge queue への追加まで進んでしまう。チェックを待つのは、バックグラウンドで起動する `ndf ci watch` だけにする。
+  チェック待ちの `ci_pending` が返ったら、次の手順を繰り返す。
 
-  1. `development-workflow` の `references/waiting.md` の「Pull Request のチェック」の `ndf ci watch` で待つ
-  2. 通ったら、`ndf answer head <ID> --gate design` を打ち、承認がまだ有効かを確かめる。断ったときは、下の表の「`ndf answer head` が断った」の行のとおりにする。
-     前の `--approved-head` と別の HEAD が返ったら、前の引数での操作を打ち切り、`next` で今の工程と承認の対象を確かめる。
-     新しく承認された対象をマージするときは、その対象のチェックとマージの引数（`--approved-head`・`--approved-base`・`--required`）を取り直す
-  3. 前と同じ HEAD が返ったときだけ、前と同じ引数の `ndf ci merge` を、`--budget` だけ `0` に変えて打ち直す。`--required` は外さない。
-     `--budget 0` の `ndf ci merge` はチェックを 1 回だけ読み、結論が出ていなければ待たずに返る。前の予算のまま打つと、チェックの再実行などで
-     待ちに戻ったとき、`ndf ci merge` が承認を読み直さないまま待ち、通った時点でマージかキューへの投入まで進む
+  1. `development-workflow` の `references/waiting.md` の「Pull Request のチェック」のとおり、`ndf ci watch` をバックグラウンドで起動する。
+     待つ間は、このステートマシンの `next` だけを止め、このマージに依存しない作業を進める
+  2. `ndf ci watch` が通ったら、下の「打ち直す前の承認の確かめ」を行う。確かめを通らなければ、前の引数での操作を打ち切る
+  3. 確かめを通ったら、前と同じ引数の `ndf ci merge` を打ち直す。`--required` と `--no-wait` は外さない
   4. 結果が再び `metrics.rounds` のある `ci_pending` なら、1 へ戻る。ほかの結果は、この下の段落と表のとおりに扱う
+
+  **打ち直す前の承認の確かめ。** 待つ間に承認が取り消されたり、別の設計 PR が承認されたりしていないかを、最新の承認と前の引数で比べる。
+  `ndf answer head` の結果は HEAD の SHA だけで、PR 番号を持たない。同じコミットを指す別のブランチの PR が新たに承認されても同じ SHA を返すので、
+  PR 番号とマージ先も照らす。
+
+  1. `ndf answer head <ID> --gate design` を打つ。断ったときは、下の表の「`ndf answer head` が断った」の行のとおりにする
+  2. `ndf answer list <ID>` で、設計の工程の最後の承認の `gate_id`（質問の id）を読み、承認資料と同じディレクトリの
+     `<質問の id>.target.json` の `pr` と `base` を読む
+  3. 前の `--approved-head` を `ndf answer head` の `metrics.head` と、前の `--pr` と `--approved-base` を `target.json` の `pr` と `base` と比べる。
+     HEAD を `target.json` の `head` と比べないのは、承認の後に文書だけを足したとき、`ndf answer head` が提示した HEAD と別の HEAD を返すためである
+  4. 1 つでも違えば、確かめを通らない。`next` で今の工程と承認の対象を確かめ、新しく承認された対象をマージするときは、`--pr` を含む
+     マージの引数（`--pr`・`--approved-head`・`--approved-base`・`--required`）をその承認から取り直す。すべて同じときだけ確かめを通る
 
   キューへ入れた後も承認は有効なので、承認を取り直さずにキューの結果を待つ。待ちは、`development-workflow` の
   `references/waiting.md` の「マージキューに入った PR」のループをバックグラウンドで起動する。待つ間は、このステートマシンの `next` だけを止め、
@@ -135,21 +147,23 @@ ndf progress show <ステートマシンの ID>
   | マージされた（終了コード 0） | `next` を打つ |
   | キューから外れ、PR が開いたまま残った（終了コード 3、出力が `OPEN false`）。外れた理由は CI の失敗か衝突 | 外れた理由は、waiting.md の同じセクションの補足の照会で読む。キューへ入れ直さず、設計 PR を直す。直すと HEAD が変わるので `next` を打ち、回答待ちに戻ったら、下の表の「HEAD かマージ先が違う」の行のとおりに問う |
   | 同じく開いたまま残り、外れた理由が CI の失敗でも衝突でもない（人が GitHub 上で外した・理由を読めない など） | 自動ではキューへ入れ直さず、`next` も打たない。外れた理由と外した人（読めたとき）、PR の URL を利用者へ報告し、入れ直すかを問う |
-  | 利用者が入れ直すよう答えた | 入れ直す直前に `ndf answer head <ID> --gate design` を打ち、承認がまだ有効かを確かめる。断ったときは、下の「`ndf answer head` が断った」の行のとおりにする。前の `--approved-head` と別の HEAD が返ったら、前の引数での操作を打ち切り、`next` で今の工程と承認の対象を確かめる。新しく承認された対象をマージするときは、その対象のチェックとマージの引数を取り直す。同じ HEAD が返ったときだけ、上の手順 3 と同じく `--budget 0` に変えた引数で `ndf ci merge` を打ち、結果ごとに次の操作を選ぶ。「マージキューへ入れた」と述べる `ci_pending`（`metrics` が無い）のときだけ、新しいキュー投入として、`references/waiting.md` の「マージキューに入った PR」の手順に従い新しいループを起動する。`metrics.rounds` のある `ci_pending` なら、上の手順 1 から必須チェックを待つ。マージ済みなら `next` を打つ。ほかの停止は、その結果に従う（`approval_stale` は下の表） |
+  | 利用者が入れ直すよう回答した | 入れ直す直前に、上の「打ち直す前の承認の確かめ」を行う。確かめを通ったときだけ、前と同じ引数（`--no-wait` を含む）で `ndf ci merge` を打ち、結果ごとに次の操作を選ぶ。「マージキューへ入れた」と述べる `ci_pending`（`metrics` が無い）のときだけ、新しいキュー投入として、`references/waiting.md` の「マージキューに入った PR」の手順に従い新しいループを起動する。`metrics.rounds` のある `ci_pending` なら、上の手順 1 から必須チェックを待つ。マージ済みなら `next` を打つ。ほかの停止は、その結果に従う（`approval_stale` は下の表） |
   | `ndf answer head` が断った（承認の後に却下か変更要求を書こうとした・開き直した など） | 有効な承認はもう無いので、キューへ入れ直さない。`next` を打って結果に従い、回答待ちに戻ったら、下の表の「HEAD かマージ先が違う」の行のとおりに問う |
   | マージされずに閉じられた・待ちの上限を過ぎた（終了コード 124）・GitHub を続けて読めなかった（終了コード 2） | `next` を打たず、ループを起動し直さず、ループの出力と PR の URL を利用者へ報告する |
 
   CI の失敗でも衝突でもない理由でキューから外れた PR を自動で入れ直さないのは、`ndf answer head` で確かめられるのがステートマシンの承認だけだからである。人が GitHub 上で
   マージを止めた場合や、開き直しが GitHub 上の承認の取り消しとキューからの取り外しまで済ませ、開き直しを進捗記録へ書く前に止まった場合も、
   `answer head` は以前の承認の HEAD を返し得る。外した理由と外した人の意図を確かめられないまま入れ直すと、止めた設計 PR がマージされる。
-  チェックを待った後と、利用者が入れ直すよう答えた後に `answer head` を打ち直すのは、本番へ反映されないマージでは、`ndf ci merge` がステートマシンの承認・却下を読まないためである。
-  `--approved-head` と `--approved-base` は PR の HEAD とマージ先を照らすだけなので、承認の後に利用者が却下していても、マージするかキューへ入れてしまう。
-  `ndf ci merge` をまだ打っていなかったときは、上の引数で打つ。
+  チェックを待った後と、利用者が入れ直すよう回答した後に承認を確かめ直すのは、本番へ反映されないマージでは、`ndf ci merge` がステートマシンの承認・却下を読まないためである。
+  `--approved-head` と `--approved-base` は PR の HEAD とマージ先を照らすだけで、渡された `--pr` が今の承認の対象かも確かめない。
+  そのため、承認の後に利用者が却下していても、別の設計 PR を承認し直していても、渡された PR をマージするかキューへ入れてしまう。
+  `ndf ci merge` をまだ打っていなかったときは、下の引数で打つ。
   承認を取り直すかは、上の表で回答待ちに戻ったときと、`ndf ci merge` が `approval_stale` で止まったとき（下の表）だけで決める。
   承認した HEAD が既にマージ済みなら、マージは打たない。
-  `ndf ci merge` には、承認した HEAD を `--approved-head`、承認したマージ先を `--approved-base` に組で渡す。
-  HEAD は `ndf answer head <ID> --gate design` の `metrics.head` から取る。マージ先は、承認した質問の承認資料と同じディレクトリの
-  `<質問の id>.target.json` の `base` から取る（質問の id は、打った `ndf answer` の `--gate` の値）。
+  `ndf ci merge` には、承認した PR の番号を `--pr`、承認した HEAD を `--approved-head`、承認したマージ先を `--approved-base` に渡す。
+  HEAD は `ndf answer head <ID> --gate design` の `metrics.head` から取る。PR の番号とマージ先は、承認した質問の承認資料と同じディレクトリの
+  `<質問の id>.target.json` の `pr` と `base` から取る（質問の id は、打った `ndf answer` の `--gate` の値）。
+  必須のチェックを `--required` で渡し、`--no-wait` を付ける（上の「`ndf ci merge` は、いつも `--no-wait` を付けて打つ」）。
   `--production-gate stale` も渡す（工程の `design-merge` と同じ）。省くと、承認の証跡が無いときに、回答のコマンドを持たない別の承認待ちで止まる
 - **承認を記録したら、打った `ndf answer` のコマンドを、引数を削らずに引継ぎ文書に残す。** 下の「証跡だけを書き直す」で、同じ回答を送り直すのに使う。
   `ndf answer list` はキーを出さないので、セッションを切った後は引継ぎ文書（`development-workflow` の `references/handoff.md`）が

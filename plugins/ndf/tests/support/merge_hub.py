@@ -59,6 +59,8 @@ class MergeHub:
     pull_at_merge: Optional[Pull] = None
     # コミット → 必須のチェック `pytest` の結論。無いコミットは success
     conclusions: dict[str, str] = field(default_factory=dict)
+    # コミット → 必須のチェック `pytest` の状態（`queued` ならランナーの割り当てを待つ）。無いコミットは completed
+    statuses: dict[str, str] = field(default_factory=dict)
     checked: list[str] = field(default_factory=list)
     # (workflow, コミット) → workflow の実行の一覧
     runs_of: dict[tuple[str, str], list[dict]] = field(default_factory=dict)
@@ -73,8 +75,10 @@ class MergeHub:
     def check_runs(self, sha: str) -> list[dict]:
         self.calls.append("check_runs")
         self.checked.append(sha)
-        conclusion = self.conclusions.get(sha, "success")
-        return [{"id": 1, "name": "pytest", "status": "completed", "conclusion": conclusion, "started_at": "", "completed_at": "t"}]
+        status = self.statuses.get(sha, "completed")
+        conclusion = self.conclusions.get(sha, "success") if status == "completed" else None
+        completed = "t" if status == "completed" else None
+        return [{"id": 1, "name": "pytest", "status": status, "conclusion": conclusion, "started_at": "", "completed_at": completed}]
 
     def pulls_by_head(self, branches: Any) -> dict[str, list[Pull]]:
         self.calls.append("pulls_by_head")

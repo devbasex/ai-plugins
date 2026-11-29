@@ -547,6 +547,17 @@ def _merge_waits_for_the_checks_of_the_approved_head(monkeypatch, capsys, last_r
     assert (code == 0) is (conclusion == "success") and (hub.merged == [7]) is (conclusion == "success")
 
 
+def _merge_without_waiting_reads_a_queued_check_once(monkeypatch, capsys, last_result):
+    """--no-wait は、ランナーの割り当てを待つチェックも 1 回だけ読み、マージせずに ci_pending で返す。"""
+    hub = _use(monkeypatch, merge_hub.MergeHub(statuses={merge_hub.HEAD: "queued"}))
+    _approve(hub)
+    args = ["merge", "--pr", "7", "--production-gate", "stale", "--approved-head", merge_hub.HEAD, "--approved-base", "main"]
+    code = ci_cli.main([*args, "--required", "pytest", "--no-wait"])
+    found = _out(capsys, last_result)
+    assert code == causes.exit_code("ci_pending") and hub.checked == [merge_hub.HEAD] and hub.merged == []
+    assert found["metrics"]["rounds"] == 1
+
+
 def _merge_reads_no_checks_for_a_merged_or_moved_pr(monkeypatch, capsys, last_result, merged):
     """マージ済みの PR と、承認した HEAD と違う PR は、チェックを読まない。"""
     hub = _use(monkeypatch, merge_hub.MergeHub(pulls_of={7: merge_hub.pull(merged=merged)}))
@@ -754,6 +765,7 @@ def _a_new_presentation_refuses_the_answer_to_the_old_one(monkeypatch, capsys, l
             scenes.scene(_merge_waits_for_the_checks_of_the_approved_head, id=f"merge_waits_for_the_checks-{v}", conclusion=v)
             for v in ("success", "failure")
         ],
+        scenes.scene(_merge_without_waiting_reads_a_queued_check_once, id="merge_without_waiting_reads_a_queued_check_once"),
         *[
             scenes.scene(_merge_reads_no_checks_for_a_merged_or_moved_pr, id=f"merge_reads_no_checks-{label}", merged=v)
             for label, v in (("merged", True), ("moved", False))
