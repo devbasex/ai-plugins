@@ -54,7 +54,7 @@ REQ = """# 要求
 
 ## 対象範囲
 
-`lib/req_only.py` と `src/app.py` を使い、[置き場から解くリンク](../lib/req_link.py) と [根の外](../../outside.py) を指す。
+`lib/req_only.py` と `src/app.py` を使い、[保存先から解くリンク](../lib/req_link.py) と [根の外](../../outside.py) を指す。
 
 ## 受け入れ条件
 
@@ -85,7 +85,7 @@ def test_issue_materials_reads_kind_and_interface_from_the_requirements(tmp_path
     assert got["kind"] == "機能追加"
     assert got["public_interface"] == {"value": "変わる", "cell": "変わる（引数を足す）"}
     paths = {f["path"]: f for f in got["files"]}
-    # 要求仕様書のリンク先は要求仕様書の置き場（issues/）から解き、根の外を指すリンクは拾わない
+    # 要求仕様書のリンク先は要求仕様書の保存先（issues/）から解き、根の外を指すリンクは拾わない
     assert set(paths) == {"src/app.py", "conf/app.toml", "src/new_mod.py", "lib/req_only.py", "lib/req_link.py", "lib/extra.py"}
     assert (paths["lib/req_link.py"]["source"], paths["lib/req_link.py"]["exists"]) == ("要求仕様書", True)
     assert paths["src/app.py"]["tests"] == ["tests/test_app.py"]
@@ -96,7 +96,7 @@ def test_issue_materials_reads_kind_and_interface_from_the_requirements(tmp_path
 
 
 def test_requirements_links_are_decoded_and_may_name_new_files_at_the_root():
-    """リンク先はパス成分をデコードして照合し、リンクで明示した直下の新しいファイルも候補に残す。"""
+    """リンク先はパス成分をデコードして突き合わせし、リンクで明示した直下の新しいファイルも候補に残す。"""
     text = REQ.replace(
         "## 受け入れ条件",
         "[日本語](../docs/設定%20一覧.md) と [空白](<../docs/my file.md>) と [クエリ](../lib/req_link.py?plain=1#L3) と"
@@ -118,7 +118,7 @@ def test_requirements_links_are_decoded_and_may_name_new_files_at_the_root():
 def test_links_that_do_not_resolve_inside_the_repository_are_not_new_candidates():
     """GitHub のサイトのページや、リポジトリに無いディレクトリを指すリンクは、本文でも要求仕様書でも新規の候補にしない。"""
     body = "[組織](/orgs/example) と [設定画面](settings/profile) と [新規](conf/new.toml)。"
-    text = REQ.replace("## 受け入れ条件", "[外の置き場](../orgs/example) と [新規](../lib/new.py)。\n\n## 受け入れ条件")
+    text = REQ.replace("## 受け入れ条件", "[外の保存先](../orgs/example) と [新規](../lib/new.py)。\n\n## 受け入れ条件")
     paths = {f["path"]: f for f in collect.issue_materials(7, body, FILES, [], _doc(text))["files"]}
     assert not {"orgs/example", "/orgs/example", "settings/profile"} & set(paths)
     assert (paths["conf/new.toml"]["exists"], paths["conf/new.toml"]["source"]) == (False, "本文")
@@ -128,7 +128,7 @@ def test_links_that_do_not_resolve_inside_the_repository_are_not_new_candidates(
 
 def test_links_to_files_in_new_directories_stay_candidates():
     """課題がディレクトリごと足すファイルは、置くディレクトリが追跡されていなくても、拡張子を持つリンク先なら新規の候補に残す。"""
-    body = "[新しい置き場](newpkg/sub/mod.py) と [案内](newpkg/guide)。"
+    body = "[新しい保存先](newpkg/sub/mod.py) と [案内](newpkg/guide)。"
     text = REQ.replace("## 受け入れ条件", "[新設](../tools/gen/run.sh)。\n\n## 受け入れ条件")
     paths = {f["path"]: f for f in collect.issue_materials(7, body, FILES, [], _doc(text))["files"]}
     assert (paths["newpkg/sub/mod.py"]["exists"], paths["newpkg/sub/mod.py"]["source"]) == (False, "本文")
@@ -158,7 +158,7 @@ def test_design_files_skip_links_that_leave_the_work_tree(tmp_path):
 
 
 def test_design_files_do_not_follow_a_linked_parent_directory(tmp_path):
-    """途中のディレクトリがリンクなら、作業ツリーの外の文書を読まない（確かめた後に名前を差し替えられた場合と同じ）。"""
+    """途中のディレクトリがリンクなら、worktree の外の文書を読まない（確かめた後に名前を差し替えられた場合と同じ）。"""
     root = tmp_path / "repo"
     root.mkdir()
     outside = tmp_path / "outside"
@@ -245,9 +245,9 @@ def test_gather_puts_unreadable_issues_in_gaps(tmp_path):
 
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """リモート追跡ブランチと設定を持ち、作業場所に #7 の要求仕様書を置いた浅い clone と同じ印のリポジトリ（HEAD は起点と同じ）。
+    """リモート追跡ブランチと設定を持ち、作業場所に #7 の要求仕様書を置いた浅い clone と同じ形のリポジトリ（HEAD は起点と同じ）。
 
-    設定は作業ツリーの根から読むことを確かめる。
+    設定は worktree の根から読むことを確かめる。
     """
     git_sandbox.isolate_git(tmp_path, monkeypatch)
     root = tmp_path / "repo"
@@ -261,7 +261,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     git_sandbox.sh(root, "update-ref", "refs/remotes/origin/main", "HEAD")
     (root / "issues").mkdir()
     (root / "issues" / "issue-7-requirements.md").write_text(REQ, encoding="utf-8")
-    # 浅い clone の印（`git rev-parse --is-shallow-repository` が true を返す）。git を起動せずに置く
+    # 浅い clone を示すファイル（`git rev-parse --is-shallow-repository` が true を返す）。git を起動せずに置く
     (root / ".git" / "shallow").write_text((root / ".git" / "refs" / "heads" / "main").read_text(encoding="utf-8"), encoding="utf-8")
 
     def load(at: Path) -> _Strategy:
@@ -281,7 +281,7 @@ class _Strategy:
 
 
 def test_main_reads_the_requirements_and_writes_the_draft(repo, tmp_path, capsys, last_result):
-    """作業ツリーの中のディレクトリから打っても根から読み、要求仕様書の無い #8 は浅い履歴でも起点と HEAD が同じなら止まらない。"""
+    """worktree の中のディレクトリから打っても根から読み、要求仕様書の無い #8 は浅い履歴でも起点と HEAD が同じなら止まらない。"""
     out = tmp_path / "draft.json"
     assert cli.main(["--issue", "7", "8", "--root", str(repo / "src"), "--out", str(out)]) == 0
     got = last_result(capsys.readouterr().out)

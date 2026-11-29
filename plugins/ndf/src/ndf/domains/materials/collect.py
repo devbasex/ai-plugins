@@ -3,7 +3,7 @@
 課題ごとに、種類・公開インタフェースの変更の有無（要求仕様書の「影響」の表）・触るファイルの候補・候補ごとのテストのファイルを
 組む。種類と公開インタフェースは要求仕様書だけから読み、要求仕様書が無ければ `記載なし` にする（報告の本文は読まない）。
 候補は報告の本文と要求仕様書の両方から拾う。判定表の行は選ばない（行を選ぶのは conductor）。候補は code span とリンク先からだけ取り、取れなければ候補 0 件と
-出す（推して埋めない）。要求仕様書のリンク先は要求仕様書の置き場から解き、リポジトリの根からのパスにする。Markdown は
+出す（推して埋めない）。要求仕様書のリンク先は要求仕様書の保存先から解き、リポジトリの根からのパスにする。Markdown は
 markdown-it-py で 1 本につき 1 回だけ読み、コードの囲みの中は読まない。
 """
 
@@ -29,10 +29,7 @@ LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?$")
 # リンク先の書き出しの URI スキーム（`mailto:` など。ファイルのパスではない）
 URI_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 TEST_FORMS = ("test_{}.", "{}_test.", "{}.test.", "{}.spec.")
-# 設計文書の保存先（保存先の表 `contracts/domains/locations.json` の項目 `issues`。追跡パスとの突き合わせとディレクトリを開く処理の
-# 両方がここを使う）と、触るファイルを持つセクション
-DESIGN_FOLDER = facts.value("locations", "issues", "path")
-DESIGN_FILE = re.compile(rf"^{re.escape(DESIGN_FOLDER)}/issue-(\d+)-design[^/]*\.md$")
+# 設計文書の触るファイルを持つセクション。保存先は `design_folder` が保存先の表から得る
 RESULTS_HEADING = "設計の結果"
 ISSUE_CELL = re.compile(r"^#(\d+)$")
 KIND_HEADING = "種類"
@@ -104,7 +101,7 @@ def _section_of(heads: list[Head], line: int) -> str:
 def _link_path(href: str) -> Optional[str]:
     """リンク先の URL のパス成分をパーセントデコードして返す。URI スキーム・ホストつき・パスが空（`#` だけなど）は None。
 
-    markdown-it はリンク先の日本語や空白をパーセントエンコードするので、追跡されたファイルのパスと照合する前に戻す。
+    markdown-it はリンク先の日本語や空白をパーセントエンコードするので、追跡されたファイルのパスと突き合わせる前に戻す。
     クエリとフラグメントは落とす。ホストつき（`//` で始まる）は解析の前に落とす。`//[host:port]/docs` のような記入例を
     `urlsplit` に渡すと `ValueError` になり、材料の収集の全体が止まるためである。
     """
@@ -113,26 +110,32 @@ def _link_path(href: str) -> Optional[str]:
     parts = urllib.parse.urlsplit(href)
     if parts.netloc:
         return None
-    return urllib.parse.unquote(parts.path) or None
+    path = urllib.parse.unquote(parts.path)
+    if not path:
+        return None
+    return path
 
 
 def _inline_refs(tokens: list[Token]) -> list[tuple[int, str, bool]]:
     """インラインの code span の中身とリンク先のパスを (行, 文字列, リンクか) で並べる。パスの無いリンクは並べない。"""
     found: list[tuple[int, str, bool]] = []
     for tok in tokens:
-        if tok.type != "inline" or tok.children is None:
-            continue
-        for child in tok.children:
-            if child.type == "code_inline":
-                found.append((_line(tok), child.content, False))
-            elif child.type == "link_open":
-                path = _link_path(str(child.attrGet("href")))
-                if path is not None:
-                    found.append((_line(tok), path, True))
+        if tok.type == "inline" and tok.children is not None:
+            found += [(_line(tok), *ref) for child in tok.children if (ref := _child_ref(child)) is not None]
     return found
 
 
-def _tables(tokens: list[Token]) -> list[Table]:
+def _child_ref(child: Token) -> Optional[tuple[str, bool]]:
+    """インラインの子の code span の中身かリンク先のパスを (文字列, リンクか) で返す。どちらでもない・パスの無いリンクは None。"""
+    if child.type == "code_inline":
+        return child.content, False
+    if child.type != "link_open":
+        return None
+    path = _link_path(str(child.attrGet("href")))
+    return None if path is None else (path, True)
+
+
+def _table_blocks(tokens: list[Token]) -> list[Table]:
     tables: list[Table] = []
     for i, tok in enumerate(tokens):
         if tok.type != "table_open":
@@ -154,16 +157,20 @@ def _section_tables(doc: Parsed, title: str) -> list[Table]:
     span = _section(doc.heads, title)
     if span is None:
         return []
-    return [table for table in _tables(doc.tokens) if span[0] <= table.line < span[1]]
+    return [table for table in _table_blocks(doc.tokens) if span[0] <= table.line < span[1]]
 
 
-def _from_folder(href: str, folder: str) -> Optional[str]:
-    """`folder` に置いた文書のリンク先を、リポジトリの根からのパスにする。根の外・URI スキームは None。`/` で始まれば根から。"""
+def _from_folder(href: str, folder: Optional[str]) -> Optional[str]:
+    """`folder` に置いた文書のリンク先を、リポジトリの根からのパスにする。根の外・URI スキームは None。`/` で始まれば根から。
+
+    `folder` が None なら根に置いた文書として解く。
+    """
     if URI_SCHEME.match(href):
         return None
     if href.startswith("/"):
-        return href.lstrip("/") or None
-    joined = posixpath.normpath(posixpath.join(folder, href))
+        top = href.lstrip("/")
+        return top if top != "" else None
+    joined = posixpath.normpath(href if folder is None else posixpath.join(folder, href))
     if joined in (".", "..") or joined.startswith("../"):
         return None
     return joined + "/" if href.endswith("/") else joined
@@ -185,7 +192,7 @@ def raw_candidates(doc: Parsed, folder: Optional[str] = None) -> list[tuple[str,
         if link:
             if folder is None and s.startswith("/"):
                 continue
-            s = _from_folder(s, folder or "")
+            s = _from_folder(s, folder)
             if s is None:
                 continue
         out.append((s, _section_of(doc.heads, line), link))
@@ -193,7 +200,7 @@ def raw_candidates(doc: Parsed, folder: Optional[str] = None) -> list[tuple[str,
 
 
 class Tracked(NamedTuple):
-    """追跡されたファイルの一覧と、照合に使う集合。収集の 1 回につき 1 回だけ作る（`tracked`）。"""
+    """追跡されたファイルの一覧と、突き合わせに使う集合。収集の 1 回につき 1 回だけ作る（`tracked`）。"""
 
     files: list[str]
     names: set[str]
@@ -289,7 +296,7 @@ def issue_materials(
     """1 つの課題の材料。`designs` は (設計文書のパス, その課題の「触るファイル」) の並び、`doc` はその課題の要求仕様書。
 
     種類と公開インタフェースは `doc` から読み、`doc` が無ければ両方 `記載なし`。候補は本文 → 要求仕様書 → 設計の順に拾う。
-    要求仕様書は 1 回だけ読み、候補・種類・公開インタフェースで共有する。要求仕様書のリンク先はその置き場から解く。
+    要求仕様書は 1 回だけ読み、候補・種類・公開インタフェースで共有する。要求仕様書のリンク先はその保存先から解く。
     `files` は追跡されたファイルの一覧か、`gather` が収集の 1 回につき 1 回だけ作った `tracked` の結果である。
     """
     known = files if isinstance(files, Tracked) else tracked(files)
@@ -328,43 +335,58 @@ def design_rows(text: str, number: int) -> list[str]:
 
 
 def tracked_names(raw: bytes) -> list[str]:
-    """`git ls-files -z` の出力を名前の並びにする。UTF-8 で読めない名前は落とし、ほかの名前の照合を続ける。"""
+    """`git ls-files -z` の出力を名前の並びにする。UTF-8 で読めない名前は落とし、ほかの名前の突き合わせを続ける。"""
     out: list[str] = []
     for name in raw.split(b"\0"):
         try:
             text = name.decode("utf-8")
-        except UnicodeDecodeError:
+        except UnicodeDecodeError:  # noqa: S112 外部コマンド: git の UTF-8 で読めない名前は落とし、ほかの名前を続ける
             continue
         if text:
             out.append(text)
     return out
 
 
+def design_folder() -> str:
+    """設計文書の保存先（保存先の表 `contracts/domains/locations.json` の項目 `issues`）。追跡パスとの突き合わせと
+    ディレクトリを開く処理の両方がここを使う。表は呼ばれたときに読む（読み込みの時点のコントラクトの保存先に縛らない）。"""
+    return facts.value("locations", "issues", "path")
+
+
 def design_files(root: Path, numbers: Iterable[int], files: Iterable[str]) -> dict[int, list[tuple[str, list[str]]]]:
     """課題ごとの、設計文書（`issues/issue-<番号>-design*.md`）と、その文書にある課題の触るファイル。読めない文書は飛ばす。
 
-    要求仕様書の読み出し（`requirements_docs.worktree_candidates`）と同じく、作業ツリーの根を祖先のリンクを検査しながら開き
+    要求仕様書の読み出し（`requirements_docs.worktree_candidates`）と同じく、worktree の根を祖先のリンクを検査しながら開き
     （`worker_paths.open_resolved`）、その記述子から `issues/` をリンクをたどらずに開く。`issues/` から根までの項目をほかの
     利用者が差し替えられないこと（`check_unshared`）を確かめてから、その記述子を起点に文書を読む（`read_bytes`）。
-    根か祖先を差し替えられると、作業ツリーの外の文書の表が材料と下書きに載るためである。`issues/` を開いて確かめるのは、課題の
+    根か祖先を差し替えられると、worktree の外の文書の表が材料と下書きに載るためである。`issues/` を開いて確かめるのは、課題の
     数によらず 1 回だけで、すべての課題の文書をその記述子から読む。ディレクトリは検索権限だけで開くので、一覧を読めない
     ディレクトリの下の文書も読む。差し替えられうる `issues/` の下の文書は読まず、リンク・通常ファイルでない文書は飛ばす。
     """
-    wanted = {n: sorted(f for f in files if (m := DESIGN_FILE.match(f)) is not None and int(m.group(1)) == n) for n in numbers}
+    folder = design_folder()
+    pattern = re.compile(rf"^{re.escape(folder)}/issue-(\d+)-design[^/]*\.md$")
+    wanted = {n: sorted(f for f in files if (m := pattern.match(f)) is not None and int(m.group(1)) == n) for n in numbers}
     out: dict[int, list[tuple[str, list[str]]]] = {n: [] for n in wanted}
     if not any(wanted.values()):
         return out
     try:
-        with worker_paths.open_resolved(Path(root)) as top, worker_paths.open_existing_subdir(top, DESIGN_FOLDER) as wd:
+        with worker_paths.open_resolved(Path(root)) as top, worker_paths.open_existing_subdir(top, folder) as wd:
             worker_paths.check_unshared(wd)
             for n, rels in wanted.items():
-                for rel in rels:
-                    text = _read_design(wd, posixpath.basename(rel))
-                    paths = design_rows(text, n) if text is not None else []
-                    if paths:
-                        out[n].append((rel, paths))
-    except (worker_paths.EntryError, OSError):  # noqa: S110 ファイル: 安全に読めない設計文書は材料にしない
+                out[n] = _designs_in(wd, n, rels)
+    except (worker_paths.EntryError, OSError):
         return {n: [] for n in wanted}
+    return out
+
+
+def _designs_in(wd: worker_paths.WorkDir, number: int, rels: list[str]) -> list[tuple[str, list[str]]]:
+    """`issues/` の記述子から課題の設計文書を読み、触るファイルを持つ文書ごとの (パス, 触るファイル)。"""
+    out: list[tuple[str, list[str]]] = []
+    for rel in rels:
+        text = _read_design(wd, posixpath.basename(rel))
+        paths = design_rows(text, number) if text is not None else []
+        if paths:
+            out.append((rel, paths))
     return out
 
 

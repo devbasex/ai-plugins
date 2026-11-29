@@ -7,9 +7,9 @@
 選ばない。`--out` を渡すと、判定の根拠のファイルの下書き（row・mode・condition が空）を書く。conductor が埋めて
 `ndf loop sprint` に渡す。結果は 1 行の結果 JSON（形は contracts/schemas/io/materials.result.schema.json）。
 
-`--root` は作業場所の中ならどこでもよく、設定・追跡されたファイル・要求仕様書は Git の作業ツリーの根から読む。
+`--root` は作業場所の中ならどこでもよく、設定・追跡されたファイル・要求仕様書は Git の worktree の根から読む。
 
-終了コード: 0 = 集めた / 6 = 本文を読めない課題がある（種類 `incomplete`。`gaps` に課題と理由）/ 3 = 作業ツリーの根・追跡されたファイルの
+終了コード: 0 = 集めた / 6 = 本文を読めない課題がある（種類 `incomplete`。`gaps` に課題と理由）/ 3 = worktree の根・追跡されたファイルの
 一覧・リモート・ベースブランチ（設定のスプリントの PR のマージ先）を読めない、要求仕様書を安全に読めない / 要求仕様書の
 元の Issue の URL が欠ける・検査に通らない（要求仕様書の読み出しと同じ種類）/ 1 = 下書きを書けない。使い方の誤りはサブコマンドの表が `invalid`（2）で返す。
 """
@@ -71,7 +71,7 @@ def main(argv: list[str]) -> int:
     try:
         root = git.Git(Path(args.root).resolve()).toplevel()
     except git.GitError as exc:
-        return result.emit(result.stopped(TOOL, "precondition", f"作業ツリーの根を求められない: {exc}"))
+        return result.emit(result.stopped(TOOL, "precondition", f"worktree の根を求められない: {exc}"))
     repo = git.Git(root)
     try:
         # 日本語や空白を含むパスを引用符で囲ませないため、NUL 区切りのバイト列で受け取る
