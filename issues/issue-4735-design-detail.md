@@ -14,7 +14,9 @@
 plugins/ndf/src/ndf/
 ├── contracts/
 │   ├── internal.py
-│   └── worker_paths.py
+│   ├── worker_paths.py
+│   ├── worker_paths_open.py
+│   └── worker_paths_swap.py *
 ├── adapters/
 │   └── git.py
 ├── core/
@@ -46,7 +48,7 @@ plugins/ndf/src/ndf/
 
 依存は一方向だけで、循環は無い。層は `checks/rules.json` の `structure.layers` の順に `contracts`・`adapters`・`core`・`progress`・`domains` と並ぶ。各層は、並びで前にある層に依存する。要求仕様書の読み出し（`core/requirements_decide.py`・`core/requirements_history.py`・`core/requirements_docs.py`）、スプリント PR の「通した工程」に書く実行の行の形（`core/run_trailer_decide.py`）、本文の書き換え（`core/issue_body.py`）は `core` に置く。`progress` と `domains` の呼ぶ側がそこを使う。`core` から `progress` を呼ばないため、起点コミットの解決は `progress.command.base_ref` を使わずに `Git.commit_or_none` で行う。要求仕様書の 3 つのモジュールは `requirements_docs` → `requirements_history` → `requirements_decide` の向きにだけ import する（`requirements_docs` は `requirements_decide` も直接読む）。型と解析を一番下に置くのは、読み出し（`lookup`）が履歴の検索を呼び、履歴の検索も同じ型と解析を使うためである。実行の行は `progress` が書き `domains/release` が読むので、形と定数はどちらからも読める `core` に置く。構成要素の関係は設計文書の「構成要素」の図を指し、ここでは描き直さない。
 
-**新設のモジュールは、地図の `*` の 11 個である。** うち `core/issue_body.py` と `core/requirements_docs.py` は設計文書の構成要素にもある。構成要素に無く、この文書で足したのが次の 9 個である。
+**新設のモジュールは、地図の `*` の 12 個である。** うち `core/issue_body.py` と `core/requirements_docs.py` は設計文書の構成要素にもある。構成要素に無く、この文書で足したのが次の 10 個である。
 
 - `core/requirements_decide.py`
 - `core/requirements_history.py`
@@ -57,12 +59,15 @@ plugins/ndf/src/ndf/
 - `domains/loop/acceptance_release.py`
 - `domains/release/acceptance_record.py`
 - `domains/release/acceptance_record_decide.py`
+- `contracts/worker_paths_swap.py`
 
-`progress/requirements_stage.py` を分けるのは、`progress/command.py` に行を足せないためである。このファイルは行数の上限（`checks/rules.json` の `structure.max_lines` の 1,000 行）にちょうど達している。`core/requirements_decide.py` と `core/run_trailer_decide.py` は、上に書いた import の循環と、下の層が上の層を読むことを避けるためである。ほかの 6 つは、1 つのモジュールに置くと、上限に近づくか、判断だけの関数と I/O が同じモジュールに混ざるためである。判断だけの関数は、名前が `_decide` で終わるモジュールに置き、外部の I/O を持たない。新設のモジュールは設計文書の「設計の結果」の触るファイルに足した。
+`progress/requirements_stage.py` を分けるのは、`progress/command.py` に行を足せないためである。このファイルは行数の上限（`checks/rules.json` の `structure.max_lines` の 1,000 行）にちょうど達している。`core/requirements_decide.py` と `core/run_trailer_decide.py` は、上に書いた import の循環と、下の層が上の層を読むことを避けるためである。`contracts/worker_paths_swap.py` を分けるのは、`replace_unchanged` を足すと `contracts/worker_paths.py` が同じ上限を超えるためである。ほかの 6 つは、1 つのモジュールに置くと、上限に近づくか、判断だけの関数と I/O が同じモジュールに混ざるためである。判断だけの関数は、名前が `_decide` で終わるモジュールに置き、外部の I/O を持たない。新設のモジュールは設計文書の「設計の結果」の触るファイルに足した。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `contracts/worker_paths.py` | 変更 | 所有者だけが読める権限でファイルを置き、バイト列で読み、名前が空のときだけ作る | `contracts/worker_paths_open.py` | モジュール | 新設 `read_bytes`・`has_acl`・`create_file`・`replace_unchanged`・`ContentChanged`。変更 `write_file`・`staged_write`・`_fill_data` |
+| `contracts/worker_paths.py` | 変更 | 所有者だけが読める権限でファイルを置き、バイト列で読み、名前が空のときだけ作る | `contracts/worker_paths_open.py` | モジュール | 新設 `read_bytes`・`has_acl`・`create_file`。変更 `write_file`・`staged_write`・`_fill_data`・`RetiredKept` |
+| `contracts/worker_paths_open.py` | 変更 | 2 つの名前の指す先を 1 回の操作で入れ替える | libc（`renameat2`・`renameatx_np`） | モジュール | 新設 `exchange` |
+| `contracts/worker_paths_swap.py` | 新設 | ファイルが読んだときのままのときだけ、新しい内容と入れ替える | `contracts/worker_paths`・`contracts/worker_paths_open` | モジュール | `replace_unchanged`・`ContentChanged` |
 | `contracts/internal.py` | 変更 | 保存した工程の定義へ `requirements_docs` のキーを足す移し方を持つ | `contracts/schemas/internal/common.schema.json` | モジュール | 新設 `_snapshot_v2` |
 | `adapters/git.py` | 変更 | ツリーの一覧・名前つきの履歴・オブジェクトの有無・SHA の取得を 1 回の起動で行う | git | `Git` | 新設 `tree_entries`・`name_status_log`・`missing_objects`・`fetch_commits`・`main_and_remote` |
 | `core/issue_docs.py` | 変更 | 要求仕様書のパスの形と元の Issue の行を読む | 無し | モジュール | 新設 `requirements_issue`・`requirements_path`・`origin_issues` |
@@ -358,7 +363,7 @@ plugins/ndf/src/ndf/
 - `stamp_plan`
   - 事前条件: `plan` は作業場所の `issues/` の実装計画（`issue_docs.PLAN_PATH` の形で、`review_units_decide.has_units` が真）
   - 事後条件: 変えるのは `受け入れ条件のハッシュ値: #<番号>=<版>` の行だけ。単位の表の条件の範囲は `cited_criteria` から範囲のまま受け、要求仕様書を読んで範囲の端を条件の数に照らしてから `expand_spans` で展開する（桁の多い番号を誤って書いた範囲で、照らす前にメモリを使い切らないため）
-  - 副作用: 実装計画は `worker_paths.replace_unchanged` で書き換える。最初に読んだ内容のままのときだけ置き換え、違えば何も書かずに `precondition` で止まる。照らしてから `os.replace` で置き換える方式では、照らした後に利用者のエディタが保存した編集を古い本文で上書きするため、照らす前に名前を空け、名前が空いているときだけ公開する（関数の表の `replace_unchanged`）
+  - 副作用: 実装計画は `worker_paths_swap.replace_unchanged` で書き換える。最初に読んだ内容のままのときだけ置き換え、違えば計画を元の内容のまま残して `precondition` で止まる。照らしてから `os.replace` で置き換える方式では、照らした後に利用者のエディタが保存した編集を古い本文で上書きする。名前を一時ディレクトリへ移してから照らす方式では、移している間に強制終了すると、元のパスから計画を読めなくなる。そのため、新しい内容のファイルと計画を名前を空けずに入れ替え、外れた側が読んだときのままかを入れ替えた後に確かめ、違えば入れ替えを戻す（関数の表の `replace_unchanged`）
 
 ### 異常系の処理
 
@@ -369,7 +374,10 @@ plugins/ndf/src/ndf/
 | `write_out` | 書き先がリンク・ディレクトリ・特殊ファイル、またはほかの利用者が名前を作れる | 共有の環境 | `worker_paths.check_writable`・`check_unshared` | 止める（何も書かない） | `precondition` | 書き先を直して打ち直せる |
 | `write_out` | 出力先が要求の正のディレクトリ（作業場所かメインディレクトリの `issues/`） | 引数の誤り | 開いた出力先と `sources` の（デバイス、inode）の比較 | 止める（1 本も書かない） | `precondition`。同じディレクトリだと書く | 別の出力先を渡して打ち直せる |
 | `stamp_plan` | 実装計画の形でない・別の Issue の計画・リンク・外のパス | 引数の誤り | `PLAN_PATH`・`has_units`・番号の重なり・`check_owned` | 止める（何も書かない） | `invalid` | 直して打ち直せる |
-| `stamp_plan` | 読んだ後に計画が変わった | 並行する書き込み | 置き換える直前の読み直し | 止める（何も書かない） | `precondition` | 打ち直せる |
+| `stamp_plan` | 読んだ後に計画が変わった（中身・所有者・グループ・モード・拡張 ACL のどれか） | 並行する保存（開いたままの記述子への上書き、別のファイルを名前へ移す保存、権限の変更） | 入れ替えた後に、外れた側を開いておいた記述子で確かめ直す（`replace_unchanged`） | 入れ替えを戻して止める（計画は変わった後の内容と権限のまま） | `precondition`。読んだ後に変わったと書く | 打ち直せる |
+| `stamp_plan` | 入れ替えた後に計画が別のファイルへ置き換わり、入れ替えを戻せない | 入れ替えと確かめの間に、別のファイルを名前へ移す保存が入った | 確かめで変化を見つけた後の、名前が新しい内容のファイルを指すかの確かめ | 止める（今の計画を上書きせず、外れた側を一時ディレクトリに残す。`RetiredKept`） | `precondition`。外れた側の回収先のパスを書く | 回収先と今の計画を見比べてから打ち直せる |
+| `stamp_plan` | 入れ替えた直後に止まった（強制終了・割り込み） | 利用者が止めた、プロセスが落ちた | 無し（入れ替えは 1 回の操作で、名前は空かない） | 計画は元のパスに新しい内容で残る。割り込みのときは外れた側を残して `RetiredKept` を上げる | 強制終了は出力無し。割り込みは `precondition` で回収先を書く | 打ち直すと、元のパスの計画を読んで続きから進む |
+| `stamp_plan` | 入れ替えに対応しないファイルシステム | NFS など | `exchange` の `OSError` | 止める（何も書かない） | `precondition`。読み書きできないと書く | 対応するファイルシステムの作業場所で打ち直せる |
 
 ### 既存の部品の再利用
 
@@ -922,7 +930,8 @@ plugins/ndf/src/ndf/
 | `read_bytes` | `contracts/worker_paths.py` | 新設 | `(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = False) -> Optional[bytes]` | `read_file` と同じ検査でバイト列を返す（`read_file` はこれを呼んで復号する）。`trusted` が真なら、種類と持ち主を開く前に確かめ、開いた記述子で種類・持ち主・書き込み権限・ACL を確かめる。呼び出し側は先に `check_unshared(wd)` を呼ぶ |
 | `has_acl` | 同上 | 新設 | `(fd: int) -> bool` | 開いた記述子に拡張 ACL の項目があるか（Linux は `_has_acl`、macOS は `_has_acl_darwin`）。確かめられなければ真 |
 | `create_file` | 同上 | 新設 | `(wd: WorkDir, name: str, data: bytes) -> bool` | 一時ディレクトリに書いてから `os.link` で公開する。名前が埋まっていれば何も変えずに偽を返す |
-| `replace_unchanged` | 同上 | 新設 | `(wd: WorkDir, name: str, expected: bytes, text: str) -> None` | `name` を私有の一時ディレクトリへ `rename` で移して名前を空け、移した中身が `expected` と同じときだけ、`text` の新しい inode を `os.link` で公開する（名前が埋まっていれば失敗する）。中身が違えば移したファイルを空いた名前へ戻し、`ContentChanged` を上げる。移した後に同じ名前へ保存されていれば、保存された内容を残して `ContentChanged` を上げる。アクセス権と置き換えを拒む条件は `write_file` と同じ |
+| `replace_unchanged` | `contracts/worker_paths_swap.py` | 新設 | `(wd: WorkDir, name: str, expected: bytes, text: str) -> None` | `name` を開いた記述子を持ったまま、中身が `expected` と同じかを確かめ、`text` の新しい inode を私有の一時ディレクトリに作って `exchange` で `name` と入れ替える（名前は空かない）。外れた側が開いた inode と同じで、中身・所有者・グループ・モード・更新時刻が読んだときのままで、拡張 ACL が無ければ終わる。違えば、名前がまだ新しい inode を指すときだけ入れ替えを戻して `ContentChanged` を上げる。戻せなければ外れた側を一時ディレクトリに残し、回収先を持つ `RetiredKept` を上げる。アクセス権は開いた記述子の `stat` からコピーし、置き換えを拒む条件は `write_file` と同じ |
+| `exchange` | `contracts/worker_paths_open.py` | 新設 | `(src_dir_fd: int, src: str, dst_dir_fd: int, dst: str) -> None` | 2 つの名前の指す先を 1 回の操作で入れ替える（Linux は `renameat2` の `RENAME_EXCHANGE`、macOS は `renameatx_np` の `RENAME_SWAP`）。どちらも使えなければ何も変えずに `OSError` |
 | `write_file`・`staged_write`・`_fill_data` | 同上 | 変更 | 今の引数に `owner_only: bool = False` を足す | 真なら公開の前に新しい inode を 0600 にし、置き換える前のファイルの権限を引き継がない |
 
 - `name_status_log`
@@ -952,7 +961,7 @@ plugins/ndf/src/ndf/
 | `Git.fetch_commits` | `Git.fetch` | 同上 | 使う（refspec に SHA を渡す） |
 | `read_bytes`・`has_acl` | `_open_file`・`_has_acl`・`_has_acl_darwin` | `contracts/worker_paths.py` を読んだ | 使う（公開する名前を足す） |
 | `Git.main_and_remote` | `Git.remote`・`remote_of` | `adapters/git.py` を読んだ | `Git.remote` はメインディレクトリのパスを返さない。呼び手で同じ規則を書き直さず、`Git.remote` の中身を移して両方を返す |
-| `replace_unchanged` | `staged_write`・`create_file` | `contracts/worker_paths.py` を読んだ | 使えない（`staged_write` は `os.replace` で公開し、照らした後の保存を上書きする。`create_file` は既存の名前を置き換えない）。`staged_write` の一時ディレクトリ・名前を移す処理・戻す処理（`_retire`・`_restore_retired`）を使い、公開だけを `os.link` にする |
+| `replace_unchanged` | `staged_write`・`create_file`・`_retire`・`_restore_retired` | `contracts/worker_paths.py` を読んだ | 使えない（`staged_write` は `os.replace` で公開し、照らした後の保存を上書きする。`create_file` は既存の名前を置き換えない。`_retire` は名前を一時ディレクトリへ移すので、移している間に強制終了すると元の名前から読めなくなる）。一時ディレクトリの作成・アクセス権のコピー・後始末（`_make_tmp_dir`・`_fill_data`・`_clean_tmp`）だけを使い、公開は `exchange` にする |
 
 ### 単体テストの観点
 

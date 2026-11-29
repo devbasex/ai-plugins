@@ -87,7 +87,7 @@
 
 ### Task 5: 要求仕様書を読むコマンドと版を書くコマンド
 
-- **対象ファイル:** `domains/records/requirements_cmd.py`（新設）、`domains/records/cli.py`、`core/plan/review_units_decide.py`（`criteria_versions`・`stamped`）、`contracts/worker_paths.py`（`owner_only`）、テスト `domains/records/test_requirements_cmd.py`（新設）・`core/plan/test_review_units.py`
+- **対象ファイル:** `domains/records/requirements_cmd.py`（新設）、`domains/records/cli.py`、`core/plan/review_units_decide.py`（`criteria_versions`・`stamped`）、`contracts/worker_paths.py`（`owner_only`）、`contracts/worker_paths_swap.py`（新設。`replace_unchanged`）、`contracts/worker_paths_open.py`（`exchange`）、テスト `domains/records/test_requirements_cmd.py`（新設）・`core/plan/test_review_units.py`
 - **変更内容:** `ndf records requirements show`（`--ref`・`--out` まで）と `stamp` を足す。`show --release` は Task 15 で足す
 - **満たす受け入れ条件:** 7・8
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
