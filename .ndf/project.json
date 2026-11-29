@@ -420,8 +420,7 @@
       "tag": "{plugin}--v{version}",
       "github_release": true,
       "cd": {
-        "workflow": "release-cd.yml",
-        "merge_on": "approval_comment"
+        "workflow": "release-cd.yml"
       },
       "deliveries": [
         {
