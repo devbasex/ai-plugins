@@ -306,7 +306,7 @@ def observe(spec: dict[str, Any], spent: Sequence[str] = (), settled: Sequence[s
 
 def _pending_instruction(row: lane.LaneRow, done: set[str]) -> bool:
     """実行中の作業に、済んでいない再開の指示があるか。済んだかは `<子の ID>:<番号>` が `done` に載るかで数える。"""
-    return row.active and row.recovery_seq > 0 and f"{row.sprint_id}:{row.recovery_seq}" not in done
+    return row.active and row.recovery_seq > 0 and run_decide.instruction_token(row.sprint_id, row.recovery_seq) not in done
 
 
 def _targets(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], settled: Sequence[str]) -> tuple[str, ...]:

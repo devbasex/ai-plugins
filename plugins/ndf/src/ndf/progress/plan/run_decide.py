@@ -402,9 +402,19 @@ def _lane_order(lanes: tuple[str, ...], name: str) -> int:
     return lanes.index(name) if name in lanes else len(lanes)
 
 
+def instruction_token(sid: Any, seq: Any) -> str:
+    """再開の指示の文字列 `<子の ID>:<番号>` を組み立てる。"""
+    return f"{sid}:{seq}"
+
+
+def instruction_sprint(token: str) -> str:
+    """再開の指示の文字列 `<子の ID>:<番号>` から子の ID を取り出す。"""
+    return token.rsplit(":", 1)[0]
+
+
 def _instruction(work: dict[str, Any]) -> str:
     """再開の指示の数え方（作業と指示の番号の組）。"""
-    return f"{work['sid']}:{work['seq']}"
+    return instruction_token(work["sid"], work["seq"])
 
 
 def _of_work(key: str, sid: str) -> bool:
@@ -578,7 +588,7 @@ def _reportable(state: RunState, snap: Snapshot) -> list[Report]:
     if snap.state == RUNNING:
         return list(state.unreported)
     if snap.state == PAUSED:
-        sids = {t.rsplit(":", 1)[0] for t in state.forgotten}
+        sids = {instruction_sprint(t) for t in state.forgotten}
         instructed = [u for u in state.unreported if u.kind == LAUNCH_FAILED and any(_of_work(u.key, s) for s in sids)]
         return [u for u in state.unreported if u.kind == LANE_STALLED or u in instructed]
     return []
