@@ -4,7 +4,9 @@ ndf lanes init <計画のファイル> [<スプリント実行計画のファイ
                                                  計画の検査を通し、計画のステートマシンと各レーンのステートマシンを未着手で作る。
                                                  先頭は並列開発計画（レーンが指すスプリント実行計画を続けて渡す）か、
                                                  単独のスプリント実行計画（レーン 1 つの計画にする。続けて渡さない）
-ndf lanes start <plan.json>                      init と同じに作り（作ってあれば読み）、計画を始めて耐久ワークフローを切り離して起動する
+                                                 スプリント実行計画を使う場合は、`init` で作成して `status` で確認できます。`start` による起動は後続の変更で対応します
+ndf lanes start <plan.json>                      並列開発計画から init と同じに作り（作ってあれば読み）、計画を始めて耐久ワークフローを切り離して起動する。
+                                                 スプリント実行計画を使う場合は、`init` で作成して `status` で確認できます。`start` による起動は後続の変更で対応します
 ndf lanes run <計画>                             計画を進める耐久ワークフローを前で流す（start が切り離して打つ）
 ndf lanes wait <計画> [--after <番号>]           計画の知らせ（リクエスト・終わり・止まり）を、渡した番号より後からすべて待って返す
 ndf lanes status <計画>                          計画とレーンのステートマシンから計画の状態を出す
@@ -373,7 +375,10 @@ def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog=f"ndf {TOOL}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="action", required=True)
     init = sub.add_parser("init")
-    init.add_argument("plan_file", help="並列開発計画か、単独のスプリント実行計画のファイル")
+    init.add_argument(
+        "plan_file",
+        help="並列開発計画か、単独のスプリント実行計画のファイル。スプリント実行計画を使う場合は、`init` で作成して `status` で確認できます。`start` による起動は後続の変更で対応します",
+    )
     init.add_argument(
         "sprint_plan_files",
         nargs="*",

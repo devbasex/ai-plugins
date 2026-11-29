@@ -524,13 +524,13 @@ def test_the_two_plans_make_lanes_whose_rows_are_the_works_in_order(opened, tmp_
         pid = plan.create_plan(conn, REPO, P1, True, {"s2400": S2400}, source)
         out = plan.status(conn, pid, datetime.now(UTC))
     items = {i["lane"]: i for i in out["items"]}
-    assert (items["lfac"]["goal"], items["lroot"]["goal"]) == (S2400["goal"], None)
+    assert (items["lfac"]["goal"], "goal" in items["lroot"]) == (S2400["goal"], False)
     assert [(r["row"], r["work"], r["input"]) for r in items["lfac"]["rows"]] == [
         ("r1", "review-scope", {"kind": "sprint", "issues": [3004, 3001]}),
         ("r2", "issue-3010", {"kind": "sprint", "issues": [3010], "args": ["--mode", "light"]}),
     ]
     # 別のレーンの after は作業の名前で書き、行のキーで保存する
-    assert [r["work"] for r in items["ldoc"]["rows"]] == [None] and items["ldoc"]["after"] == ["lfac/r1"]
+    assert ["work" in r for r in items["ldoc"]["rows"]] == [False] and items["ldoc"]["after"] == ["lfac/r1"]
     view, rows = _view(opened, pid)
     assert view.source == source and view.lanes["lfac"].sprint_plan == "s2400"
     assert view.lanes["lfac"].touches == ("plugins/ndf/skills/cross-review/", "docs/") and rows["lfac"][1].touches == ("docs/",)

@@ -143,7 +143,7 @@
 | 呼び方 | 引数 |
 | --- | --- |
 | `ndf lanes answered` | `sprint_id`（string・必須・位置）<br>`--answer`（string・必須） |
-| `ndf lanes init` | `plan_file`（string・必須・位置）: 並列開発計画か、単独のスプリント実行計画のファイル<br>`sprint_plan_files`（array of string・任意・位置）: 先頭に並列開発計画を渡すときは、レーンが参照するスプリント実行計画のファイルをすべて続けて渡す。先頭にスプリント実行計画を渡すときは、追加のファイルを渡さない |
+| `ndf lanes init` | `plan_file`（string・必須・位置）: 並列開発計画か、単独のスプリント実行計画のファイル。スプリント実行計画を使う場合は、`init` で作成して `status` で確認できます。`start` による起動は後続の変更で対応します<br>`sprint_plan_files`（array of string・任意・位置）: 先頭に並列開発計画を渡すときは、レーンが参照するスプリント実行計画のファイルをすべて続けて渡す。先頭にスプリント実行計画を渡すときは、追加のファイルを渡さない |
 | `ndf lanes lane add` | `plan`（string・必須・位置）<br>`lane_file`（string・必須・位置）<br>`--request`（string・任意） |
 | `ndf lanes move` | `plan`（string・必須・位置）<br>`from_lane`（string・必須・位置）<br>`row`（string・必須・位置）<br>`to_lane`（string・必須・位置）<br>`--reason`（string・必須） |
 | `ndf lanes question` | `plan`（string・必須・位置）<br>`--wrapper`（string・必須）: 質問を出したレーンのラッパーの名前（NDF_RELAY_NAME）<br>`--question`（string・必須）: hook が書いた質問のファイル（question.json） |

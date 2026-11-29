@@ -641,8 +641,9 @@ def _row_item(row: lane.LaneRow, now: datetime) -> dict[str, Any]:
         "label": model.label(row.state),
         "input": row.input,
         "sprint_id": row.sprint_id,
-        "work": row.work,
     }
+    if row.work is not None:
+        item["work"] = row.work
     if row.awaiting_next:
         item["awaiting_next"] = {
             "since": row.answered_at.isoformat() if row.answered_at else None,
@@ -687,12 +688,15 @@ def machine_waits(
 
 
 def _lane_items(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], now: datetime) -> list[dict[str, Any]]:
-    """レーンごとの表示の基本の項目（生死とマシンの上限の待ちは呼び手が足す）。"""
+    """レーンごとの表示の基本の項目（生死とマシンの上限の待ちは呼び手が足す）。
+
+    `goal` はスプリント実行計画を指すレーンだけに載せる。従来形式の計画で空の欄を毎回返さないため。
+    """
     return [
         {
             "lane": name,
             "state": lane.lane_state(view, rows, name),
-            "goal": spec.goal,
+            **({"goal": spec.goal} if spec.goal is not None else {}),
             "after": list(spec.after),
             "rows": [_row_item(r, now) for r in rows[name]],
         }

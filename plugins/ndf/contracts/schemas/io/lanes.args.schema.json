@@ -36,7 +36,7 @@
         },
         "plan_file": {
           "type": "string",
-          "description": "並列開発計画か、単独のスプリント実行計画のファイル",
+          "description": "並列開発計画か、単独のスプリント実行計画のファイル。スプリント実行計画を使う場合は、`init` で作成して `status` で確認できます。`start` による起動は後続の変更で対応します",
           "x-ndf-positional": true
         },
         "sprint_plan_files": {

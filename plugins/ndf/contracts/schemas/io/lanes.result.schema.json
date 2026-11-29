@@ -210,7 +210,7 @@
               "string",
               "null"
             ],
-            "description": "レーンが指したスプリント実行計画の目標（status。指さないレーンは null）"
+            "description": "レーンが指したスプリント実行計画の目標（status。指すレーンだけ）"
           },
           "after": {
             "type": "array",
@@ -224,7 +224,7 @@
             "items": {
               "type": "object"
             },
-            "description": "レーンの行（status）。work はスプリント実行計画の作業から作った行の作業の名前（ほかの行は null）"
+            "description": "レーンの行（status）。work はスプリント実行計画の作業から作った行の作業の名前（その行だけ）"
           },
           "liveness": {
             "type": "object",
