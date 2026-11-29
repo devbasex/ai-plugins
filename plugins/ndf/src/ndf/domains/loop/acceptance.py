@@ -110,6 +110,10 @@ def _items(checks: dict[int, acc.Check], tag: str = "") -> list[dict[str, Any]]:
     ]
 
 
+def _gaps(left: Sequence[Criterion], tag: str = "") -> list[dict[str, Any]]:
+    return [{"kind": "criterion", "name": f"{tag}{c.number}", "reason": f"確認の区分の記録が無い: {c.text}"} for c in left]
+
+
 def _doc_stop(exc: RequirementsError) -> dict[str, Any]:
     # 結果のコントラクトは、gaps を incomplete の停止にだけ許す
     gaps: dict[str, Any] = {"gaps": exc.gaps} if exc.cause == "incomplete" else {}
@@ -287,7 +291,7 @@ def _checked(a: argparse.Namespace, docs: dict[int, Doc], wanted: dict[int, set[
         each, left, checks = _check_one(doc, table, wanted.get(issue, set()))  # noqa: NDF502 利用者の入力: --criteria を渡さなかった Issue は条件で絞らない
         tag = f"{issue}:" if prefixed else ""
         found += each
-        gaps += [{"kind": "criterion", "name": f"{tag}{c.number}", "reason": f"確認の区分の記録が無い: {c.text}"} for c in left]
+        gaps += _gaps(left, tag)
         items += _items(checks, tag)
     if not found:
         return result.result(TOOL, result.OK, f"{where} の要求仕様書に受け入れ条件が無く、照らすものが無い")
