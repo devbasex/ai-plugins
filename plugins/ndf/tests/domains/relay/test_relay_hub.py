@@ -628,7 +628,8 @@ def test_4575_a_seated_refusal_by_a_hub_without_the_no_seat_contract_is_written_
             calls.append(1)
             requests = hub.hub_dir(c.state_dir) / hub.REQUESTS_DIR
             for path in requests.glob("*.json"):
-                body = {"ok": False, "summary": "席が登録簿に無い", "cause": "refused", "items": []}
+                summary = hub.SEAT_MISSING.format(name="t1", seat="lane:x:r1", held=None)
+                body = {"ok": False, "summary": summary, "cause": "refused", "items": []}
                 hub.signals.replace_json(hub.hub_dir(c.state_dir) / "results" / path.name, body)
                 path.unlink()
             return True
@@ -637,6 +638,31 @@ def test_4575_a_seated_refusal_by_a_hub_without_the_no_seat_contract_is_written_
     monkeypatch.setattr(hub, "drain", older_then_real)
     got = hub.submit(ctx, _replace("t1", seated=True))
     assert len(calls) == 1 and got.items == [{"refusal": named_cap.NO_SEAT, "name": "t1"}]
+
+
+@pytest.mark.parametrize(
+    "cause, summary",
+    [
+        ("refused", hub.SEAT_MISSING.format(name="t1", seat="lane:x:r1", held="lane:y:r2")),
+        ("precondition", "作業ディレクトリ /nowhere が無い。正しい --cwd で打ち直す"),
+    ],
+)
+def test_4575_other_seated_refusals_by_an_older_hub_are_returned_as_they_are(ctx, monkeypatch, cause, summary):
+    """旧版のハブの、席なし以外の断り（別の席・作業ディレクトリの欠落・起動の後の失敗）は送り直さず、その理由を返す（決定 6）。"""
+    calls = []
+
+    def older(c):
+        calls.append(1)
+        requests = hub.hub_dir(c.state_dir) / hub.REQUESTS_DIR
+        for path in requests.glob("*.json"):
+            body = {"ok": False, "summary": summary, "cause": cause, "items": []}
+            hub.signals.replace_json(hub.hub_dir(c.state_dir) / "results" / path.name, body)
+            path.unlink()
+        return True
+
+    monkeypatch.setattr(hub, "drain", older)
+    got = hub.submit(ctx, _replace("t1", seated=True))
+    assert len(calls) == 1 and (got.cause, got.summary) == (cause, summary)
 
 
 def test_the_late_delete_by_an_older_hub_does_not_remove_the_rewritten_request(ctx, monkeypatch):

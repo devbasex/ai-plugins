@@ -267,9 +267,9 @@ domains/loop/     cli.py  control_decide.py
 | 1 | `act.recovery`。打つ直前にラッパーの一覧を読み直せない | 打たず、`ok: False`（起動の失敗に数える） |
 | 2 | `act.recovery`。期待する名前のラッパーが動いている | 打たず、`ok: True`。`run.log` に書かない |
 | 3 | 続きの起動 | 今と同じに席を指定して打つ（`--seated`）。打つ前に `installed_entry` で導入先を 1 回選ぶ |
-| 4 | 3 の返りが `no_seat` | `machine.admitted`（レーン数の上限の判定）を呼び、判定の結果に応じて 4a〜4d で扱う。どの場合も結果に `no_seat: True` を載せる。上限を待つ間も、読み直しのたびに 3 から打ち直す |
-| 4a | `machine.admitted` が上限に当たると判定した | `go` は呼ばれず、2 回目の `ndf relay spawn` を打たない。起動の待ち（理由 `machine-lanes`）を返す |
-| 4b | `machine.admitted` が自分の計画だけで上限に当たると判定した | `go` は呼ばれない。`waiting`（理由 `OBSERVE`）をそのまま返し、失敗に数えない（設計書の「起動の直前の確かめ」） |
+| 4 | 3 の返りが `no_seat` | `machine.admitted`（レーン数の上限の判定）を呼ぶ。`go` が呼ばれなければ、理由と `final` を含む `machine.admitted` の結果をそのまま返し、`no_seat: True` を加える。結果を書き換えたり、別の理由に置き換えたりしない。`go` が呼ばれた場合は 4c・4d に進む。上限を待つ間も、読み直しのたびに 3 から打ち直す |
+| 4a | 返り値の例（起動の待ち）: `go` が呼ばれず、`machine.admitted` が `waiting` を返した | 2 回目の `ndf relay spawn` を打たない。`waiting` の理由は、ラッパーの一覧を読んで上限に当たれば `machine-lanes`、一覧を読めず自分の計画だけで上限に当たれば `observe`（定数 `OBSERVE`）、起動の排他を取れなければ `lock` で、どれも失敗に数えない（設計書の「起動の直前の確かめ」） |
+| 4b | 返り値の例（失敗）: `go` が呼ばれず、`machine.admitted` が `waiting` の無い `ok: False` を返した | 上限の設定が壊れているときは `final: True` が付く。打ち直しても同じ結果なので、`final` を落とさずに返し、呼び手は再試行しない。計画の索引を書けないときは `final` が付かない。どちらも起動の失敗に数える |
 | 4c | `machine.admitted` が上限以内と判定して `go` を呼んだ。`act.recovery` のとき | `go` の中で、打つ前に、`machine.admitted` が引数の `listed` で読んだ一覧を使って 1・2 と同じに確かめる。`listed` に渡す関数が読んだ値を覚え、`go` が使う。一覧を読めていなければ打たず `ok: False`（失敗に数える）にする。期待する名前のラッパーが動いていれば打たず `ok: True` にする。確かめを通ったときだけ 4d へ進む |
 | 4d | `machine.admitted` が上限以内と判定して `go` を呼んだ（`act.recovery` のときは 4c の確かめを通った） | `go` の中で、`--seat <席>` は付けたまま `--seated` を外して打つ。打ち直しの `launch.replace` には、3 で選んだ導入先（`entry`）を渡し、選び直さない |
 | 5 | `act.recovery` で `ndf relay spawn` を打ち、成功した（確かめで打たなかった場合は含まない） | `_log_recovery` を呼ぶ |

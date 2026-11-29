@@ -58,6 +58,8 @@ REPLACE = "replace"
 UNKNOWN_KIND = "知らないリクエスト"
 # このハブが結果に載せる断りの項目の種類。結果の `refusals` に書き、頼む側は載っていない契約の断りを旧版の回答として送り直す（#4575 の決定 6）
 REFUSALS = (named_cap.REFUSAL, named_cap.NO_SEAT)
+# 続きの起動の席が登録簿に無いときの断りの文（旧版のハブも同じ文で返す。登録簿の席が空なら席なしの断り）
+SEAT_MISSING = "{name} の席 {seat} は登録簿に無い（登録簿の席: {held}）。--seated を外して上限の判定を受ける"
 
 
 class Outcome(NamedTuple):
@@ -160,19 +162,24 @@ def _write_request(base: Path, payload: Mapping[str, Any]) -> tuple[Path, Path]:
 
 
 def _unknown_to_older_hub(request: Mapping[str, Any], data: Mapping[str, Any]) -> bool:
-    """置き換えの要求を、その種別か断りの契約を知らない旧版のハブが断った回答か。
+    """置き換えの要求を、その種別か断りの契約を知らない旧版のハブが、対象に手を付ける前に断った回答か。
 
-    続きの起動（`seated`）の断りは、席が無ければ `no-seat` を載せる契約である（#4575 の決定 6）。その契約を知らないハブ（結果に
-    `refusals` が無いか `no-seat` を含まない）の断りは、席が無くても項目を載せないので、頼む側が打ち直せない。対応版のハブが
-    処理するまで送り直す。通った回答は契約に関わらず受ける。"""
+    送り直すのは次の 2 つだけである（#4575 の決定 6）。旧版のハブはどちらも対象を止める前に返すので、送り直しても置き換えを 2 回行わない。
+    - 置き換えの種別を知らない回答
+    - 断りの契約（結果の `refusals` の `no-seat`）を知らないハブが、続きの起動（`seated`）を席が登録簿に無いとして断った回答。
+      旧版は席が無くても `no-seat` の項目を載せないので、頼む側が起動の許可を通して打ち直せない
+    別の席との不一致・作業ディレクトリの欠落・起動の後の失敗など、ほかの断りは送り直しても変わらないか置き換えを繰り返すので、そのまま返す。"""
     kind = request.get("kind")
     if kind != REPLACE:
         return False
     if data.get("cause") == "invalid" and data.get("summary") == f"{UNKNOWN_KIND}: {kind}":
         return True
     refusals = data.get("refusals")
-    knows = isinstance(refusals, list) and named_cap.NO_SEAT in refusals
-    return bool(request.get("seated")) and not data.get("ok") and not knows
+    if not request.get("seated") or data.get("ok") or isinstance(refusals, list) and named_cap.NO_SEAT in refusals:
+        return False
+    name, seat = request.get("name"), request.get("seat")
+    no_seat = {SEAT_MISSING.format(name=name, seat=seat, held=held) for held in (None, "")}
+    return data.get("cause") == "refused" and data.get("summary") in no_seat
 
 
 def _carries_cap(request: Mapping[str, Any]) -> bool:
@@ -374,9 +381,7 @@ def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, r
     if entry is None or entry.get("seat") != seat:
         held = None if entry is None else entry.get("seat")
         items = [] if held else [{"refusal": named_cap.NO_SEAT, "name": name}]
-        return Outcome(
-            False, f"{name} の席 {seat} は登録簿に無い（登録簿の席: {held}）。--seated を外して上限の判定を受ける", "refused", items
-        )
+        return Outcome(False, SEAT_MISSING.format(name=name, seat=seat, held=held), "refused", items)
     return None
 
 
