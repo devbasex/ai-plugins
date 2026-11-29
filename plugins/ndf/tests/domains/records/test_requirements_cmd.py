@@ -229,3 +229,33 @@ def test_stamp_writes_nothing_when_the_plan_changed_after_reading(repo: Path, ca
     code, got = _stamp(capsys, last_result, repo)
     assert (code != 0, got["cause"]["kind"]) == (True, "precondition")
     assert (repo / PLAN).read_text(encoding="utf-8") == _plan("1")
+
+
+def _leave_an_interrupted_swap(repo: Path, data: str) -> Path:
+    """前回の書き直しが入れ替えた直後に強制終了し、外した計画（`data`）を一時ディレクトリに残した状態を作る。"""
+    left = repo / "issues" / ".ndf-0123456789abcdef"
+    left.mkdir(mode=0o700)
+    (left / "target").write_bytes(b"issue-7-plan.md")
+    (left / "data").write_text(data, encoding="utf-8")
+    return left
+
+
+def test_stamp_stops_on_an_interrupted_swap_that_holds_a_save(repo: Path, capsys, last_result) -> None:
+    # 入れ替える直前に保存が入り、入れ替えた直後に止まった残りを照らさずに続けない（PR 4831 r1-6）
+    (repo / PLAN).write_text(_plan(), encoding="utf-8")
+    left = _leave_an_interrupted_swap(repo, _plan("1"))
+    code, got = _stamp(capsys, last_result, repo)
+    assert (code != 0, got["cause"]["kind"]) == (True, "precondition")
+    assert f"{left.name}/data" in got["summary"]
+    assert (repo / PLAN).read_text(encoding="utf-8") == _plan()
+    assert (left / "data").read_text(encoding="utf-8") == _plan("1")
+
+
+def test_stamp_drops_an_interrupted_swap_that_lacks_no_edit_and_goes_on(repo: Path, capsys, last_result) -> None:
+    # 残りがハッシュ値の行のほかは今の計画と同じなら、失うものが無いので消して続ける（PR 4831 r1-6）
+    (repo / PLAN).write_text(_plan(), encoding="utf-8")
+    left = _leave_an_interrupted_swap(repo, _plan())
+    code, _ = _stamp(capsys, last_result, repo)
+    assert code == 0
+    assert not left.exists()
+    assert "受け入れ条件のハッシュ値: #7=" in (repo / PLAN).read_text(encoding="utf-8")

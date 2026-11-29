@@ -806,14 +806,29 @@ def _drop_tmp_dir(wd: WorkDir, tmp_fd: int, tmp: str, owned: os.stat_result, *, 
         _remove_opened_dir(wd, tmp_fd, tmp, owned)
 
 
+# macOS の <sys/fcntl.h> の F_GETPATH と、受け取る領域の長さ（MAXPATHLEN）。Python の fcntl は macOS でだけ F_GETPATH を持つ
+_F_GETPATH = 50
+_MAXPATHLEN = 1024
+
+
+def _descriptor_path(fd: int) -> str:
+    """開いた記述子の今のパスを引く。Linux は `/proc/self/fd` のリンク、macOS は `fcntl` の `F_GETPATH`。"""
+    if sys.platform == "darwin":
+        import fcntl
+
+        raw = fcntl.fcntl(fd, getattr(fcntl, "F_GETPATH", _F_GETPATH), bytes(_MAXPATHLEN))
+        return os.fsdecode(raw.split(b"\0", 1)[0])
+    return os.readlink(f"/proc/self/fd/{fd}")
+
+
 def _tmp_location(fd: int) -> Optional[Path]:
-    """開いた一時ディレクトリの今の絶対パス。記述子から引き（Linux の `/proc/self/fd`）、そのパスが同じ inode を指すと確かめられたときだけ返す。
+    """開いた一時ディレクトリの今の絶対パス。記述子から引き（`_descriptor_path`）、そのパスが同じ inode を指すと確かめられたときだけ返す。
 
     作った時点のパスは、一時ディレクトリや作業ディレクトリが改名されると、無い名前か差し替え先を指す。
     引けない・消された（` (deleted)`）・別の inode を指すときは None。
     """
     with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 確かめられなければ None（回収先を確かめられないと知らせる）
-        where = os.readlink(f"/proc/self/fd/{fd}")
+        where = _descriptor_path(fd)
         if where.startswith("/") and not where.endswith(" (deleted)"):
             now, opened = os.stat(where, follow_symlinks=False), os.fstat(fd)
             if (now.st_dev, now.st_ino) == (opened.st_dev, opened.st_ino):

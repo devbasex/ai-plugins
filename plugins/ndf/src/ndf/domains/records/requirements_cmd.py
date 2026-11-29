@@ -14,7 +14,7 @@ import argparse
 import contextlib
 import os
 import posixpath
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -185,7 +185,9 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
     照らしてから展開する。書くときは `replace_unchanged` で、計画が最初に読んだ内容のままのときだけ置き換え、照らした後に
     保存された編集も上書きしない。変わっていれば何も書かずに `precondition` で止まる（並行して保存した編集を古い本文で
     置き換えないため）。入れ替えで外した計画を元の名前へ戻せなかったときも `precondition` で止まり、回収先のパスを
-    知らせる。変えるのはハッシュ値の行だけである。
+    知らせる。前回の書き直しが途中で止まって外した計画が残っていれば（`interrupted_swaps`）、ハッシュ値の行のほかが今の計画と
+    同じ残りだけを消して続け、違う残り（入れ替える直前に保存された編集を持ちうる）があれば書かずに `precondition` で
+    止まり、その場所を知らせる。変えるのはハッシュ値の行だけである。
     """
     name = _plan_name(root, plan)
     path = f"{_FOLDER}/{name}"
@@ -212,7 +214,9 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
         lacking = [_span_text(issue, span) for issue, span in cited if span.start < 1 or span.stop - 1 > len(docs[issue].criteria)]
         if lacking:
             _not_a_plan(f"{plan} が指す条件 {'・'.join(lacking)} は要求仕様書に無い")
-        new = review_units_decide.stamped(text, {issue: docs[issue].criteria_digest for issue in issues})
+        digests = {issue: docs[issue].criteria_digest for issue in issues}
+        new = review_units_decide.stamped(text, digests)
+        _settle_leftovers(wd, name, plan, lambda old: _decoded_stamped(old, digests) == new)
         _put_stamped(wd, name, raw, new if new != text else None, plan)
     return [_criterion(docs[issue], n) for issue, n in review_units_decide.expand_spans(cited)]
 
@@ -220,6 +224,34 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
 def _span_text(issue: int, span: range) -> str:
     last = span.stop - 1
     return f"#{issue}:{span.start}" if last == span.start else f"#{issue}:{span.start}〜{last}"
+
+
+def _decoded_stamped(old: bytes, digests: dict[int, str]) -> str | None:
+    """残りの中身 `old` のハッシュ値の行を `digests` で書き直した文。UTF-8 で読めなければ None。"""
+    try:
+        return review_units_decide.stamped(old.decode("utf-8"), digests)
+    except UnicodeDecodeError:  # noqa: NDF401 ファイル: UTF-8 で読めない残りは、今の計画と同じとみなさない（None は比べて偽）
+        return None
+
+
+def _settle_leftovers(wd: worker_paths.WorkDir, name: str, plan: str, redundant: Callable[[bytes], bool]) -> None:
+    """前回の書き直しが途中で止まった残りのうち、今の計画に無い編集を持たないもの（`redundant`）を消し、ほかがあれば `precondition`。
+
+    入れ替える直前に保存が入り、入れ替えた直後に強制終了すると、元のパスには保存より前の本文が残り、
+    保存した本文は一時ディレクトリの側にある。照らさずに続けると、その保存を失ったまま計画を書き直す。
+    """
+    unresolved = []
+    for left in worker_paths_swap.interrupted_swaps(wd, name):
+        if left.data is None or redundant(left.data):
+            worker_paths_swap.drop_interrupted(wd, left)
+        else:
+            unresolved.append(str(left.path))
+    if unresolved:
+        raise _Stop(
+            "precondition",
+            f"{plan} の前回の書き直しが途中で止まり、今の計画と違う内容が {'・'.join(unresolved)} に残っている。"
+            "見比べて、要る編集を計画へ移してから残りのディレクトリを消し、打ち直す",
+        )
 
 
 def _put_stamped(wd: worker_paths.WorkDir, name: str, raw: bytes, new: str | None, plan: str) -> None:
