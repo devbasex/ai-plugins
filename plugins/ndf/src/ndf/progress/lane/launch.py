@@ -53,7 +53,7 @@ from typing import Any, Callable, NamedTuple, Optional
 
 from ndf import identity
 from ndf.adapters import claude
-from ndf.contracts import result
+from ndf.contracts import causes, result
 from ndf.contracts import named_cap
 from ndf.progress import command
 from ndf.progress.lane import CANCELLED, LaneRow, PlanView
@@ -385,6 +385,7 @@ def read_spawn(stdout: str, stderr: str, returncode: int) -> dict[str, Any]:
 
     結果 JSON が読めなければ、詳細は標準エラーの末尾（無ければ終了コード）にする。ハブが本数の上限で断った結果
     （`items` に `refusal: "max-named"`）は、起動の待ち（`waiting`。理由 `machine-lanes`）にする（#3989 の決定 7）。
+    ハブのほかの断り（`cause` の種類が `refused`。続きの起動の席が登録簿と合わない）には `refused` を載せる（#4836）。
     """
     try:
         out = _last_line(stdout, {})
@@ -396,7 +397,19 @@ def read_spawn(stdout: str, stderr: str, returncode: int) -> dict[str, Any]:
     if refusal is not None:
         wait = {"reason": MACHINE_LANES, "machine_lanes": refusal.get("running"), "cap": refusal.get("cap"), "unreadable": []}
         return {"ok": False, "waiting": wait, "detail": detail}
+    if not ok and causes.kind_of(out.get("cause")) == "refused":
+        return {"ok": False, "detail": detail, "refused": True}
     return {"ok": ok, "detail": detail}
+
+
+def continued(seated: Callable[[], dict[str, Any]], admitted: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """続きの起動（`seated`）を打ち、ハブが席で断ったら（`refused`）行を始める起動と同じ許可と上限の判定（`admitted`）で打ち直す。
+
+    登録簿の行が席を持たない（席なしの `ndf relay spawn` が書いた `seat: null`）・行が無いと、続きの起動は何度打っても断られる。
+    許可を通る置き換えは登録簿へ席を書くので、その後の続きの起動は通る（#4836）。
+    """
+    got = seated()
+    return admitted() if got.get("refused") else got
 
 
 def _cap_refusal(out: dict[str, Any]) -> Optional[dict[str, Any]]:
