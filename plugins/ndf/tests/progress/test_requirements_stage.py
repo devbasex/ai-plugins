@@ -732,3 +732,76 @@ def test_an_unchanged_old_version_checked_out_with_crlf_is_replaced(repo, tmp_pa
     code, out = _move(capsys, last_result, tid, wt)
     assert code == 0, out
     assert (wt / MOVED).read_bytes() == BODY
+
+
+# --- 登録ごとの識別子・相対の登録・「書いた」からの再開・戻せない失敗（PR 4853 のレビュー r2） -------------------------
+
+
+def test_the_worktree_id_changes_when_the_worktree_is_made_again_at_the_same_path(repo, tmp_path, capsys, last_result):
+    _, wt = _machine(repo, tmp_path, capsys, last_result)
+    first = requirements_stage.move_target(repo, wt, [MOVED]).worktree_id
+    assert requirements_stage.move_target(repo, wt, [MOVED]).worktree_id == first
+    _git(repo, "worktree", "remove", "--force", str(wt))
+    _git(repo, "worktree", "add", "-q", str(wt), "sprint/x")
+    assert requirements_stage.move_target(repo, wt, [MOVED]).worktree_id != first
+
+
+def test_a_worktree_registered_with_a_relative_path_is_accepted(repo, tmp_path, capsys, last_result):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    admin = Path((wt / ".git").read_text(encoding="utf-8").removeprefix("gitdir:").strip())
+    (admin / "gitdir").write_text(os.path.relpath(wt / ".git", admin) + "\n", encoding="utf-8")
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code == 0, out
+    assert (wt / MOVED).read_bytes() == BODY
+
+
+def test_a_rerun_after_the_written_document_was_removed_stops_without_a_stash(repo, tmp_path, capsys, last_result, monkeypatch):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    _interrupt_once(monkeypatch, "_restore_main")
+    with pytest.raises(_Interrupted):
+        entry.progress_main(["move-requirements", tid, "--to", str(wt)])
+    capsys.readouterr()
+    (wt / MOVED).unlink()
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code != 0 and out["cause"]["kind"] == "precondition", out
+    assert _steps(tid) == ["stashed", "written"]
+
+
+def test_a_document_put_back_after_writing_is_moved_again(repo, tmp_path, capsys, last_result, monkeypatch):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    _interrupt_once(monkeypatch, "_drop_stash")
+    with pytest.raises(_Interrupted):
+        entry.progress_main(["move-requirements", tid, "--to", str(wt)])
+    capsys.readouterr()
+    (_stash(repo, tid) / Path(MOVED).name).rename(repo / MOVED)
+    (wt / MOVED).unlink()
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code == 0, out
+    assert (wt / MOVED).read_bytes() == BODY and not (repo / MOVED).exists()
+    assert _steps(tid)[-1] == "done"
+
+
+def test_a_busy_store_before_writing_puts_the_document_back(repo, tmp_path, capsys, last_result, monkeypatch):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+
+    def busy(place, step):
+        raise store.StoreBusy("database is locked")
+
+    monkeypatch.setattr(requirements_stage, "_record_move", busy)
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code != 0 and out["cause"]["kind"] == "precondition", out
+    assert (repo / MOVED).read_bytes() == BODY and not _stash(repo, tid).exists()
+
+
+def test_a_failed_put_back_reports_where_the_document_is_kept(repo, tmp_path, capsys, last_result, monkeypatch):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+
+    def refused(*args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(requirements_stage.worker_paths, "write_file", refused)
+    monkeypatch.setattr(requirements_stage, "_unstash", refused)
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code != 0 and out["cause"]["kind"] == "precondition", out
+    kept = _stash(repo, tid) / Path(MOVED).name
+    assert Path(out["items"][-1]["kept"]).resolve() == kept.resolve() and kept.read_bytes() == BODY
