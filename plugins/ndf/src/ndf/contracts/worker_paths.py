@@ -22,6 +22,7 @@ from typing import Literal, NamedTuple, Optional
 from ndf.contracts.worker_paths_open import ACL_FIRST_ENTRY as _ACL_FIRST_ENTRY
 from ndf.contracts.worker_paths_open import ACL_TYPE_EXTENDED as _ACL_TYPE_EXTENDED
 from ndf.contracts.worker_paths_open import darwin_acl_lib as _darwin_acl_lib
+from ndf.contracts.worker_paths_open import others_write as _others_write
 from ndf.contracts.worker_paths_open import (
     EntryError,
     EntryUnsafe,
@@ -33,6 +34,7 @@ from ndf.contracts.worker_paths_open import (
     dir_id,
     held_dir,
     held_dir_id,
+    open_existing_subdir,
     open_or_create,
     open_resolved,
     open_subdir,
@@ -63,16 +65,19 @@ __all__ = [
     "check_writable",
     "dir_id",
     "entry_state",
+    "has_acl",
     "held_dir",
     "held_dir_id",
     "held_target",
     "names_a_directory",
+    "open_existing_subdir",
     "open_lock",
     "open_or_create",
     "open_resolved",
     "open_subdir",
     "open_workdir",
     "prepare_paths",
+    "read_bytes",
     "read_file",
     "remove_file",
     "report_name",
@@ -306,33 +311,61 @@ def _open_file(wd: WorkDir, name: str) -> Optional[int]:
 
 
 def read_file(wd: WorkDir, name: str, *, owned: bool = False) -> Optional[str]:
-    """名前のファイルを UTF-8 で読む。無ければ None。
+    """名前のファイルを UTF-8 で読む。無ければ None。検査は `read_bytes` と同じ。"""
+    data = read_bytes(wd, name, owned=owned)
+    if data is None:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise EntryUnreadable(name, str(e)) from None
+
+
+def read_bytes(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = False) -> Optional[bytes]:
+    """名前のファイルを元のバイト列で読む。無ければ None。
 
     開いた記述子を確かめ、同じ記述子から読むので、確かめの後に名前を差し替えられても読むのは確かめた inode である。
     `owned` なら、呼んだ利用者が持ち、グループとほかの利用者が書き込めないファイルだけを読み、ほかは `EntryUnsafe`
     （`foreign`）で止める（共有の保存先で別の利用者が用意・書き換えできる中身を、呼んだ利用者の権限で使わないため）。
     書き込めるかはモードのビットと、開いた記述子の拡張 ACL で見る（`_others_may_write`）。
+    `trusted` なら、呼んだ利用者か root が持ち、ほかの利用者が書き込めず（`check_owned` と同じ判定で、利用者だけの個人グループの
+    書き込みは許す）、拡張 ACL の項目が無いファイルだけを読み、ほかは `EntryUnsafe`（`foreign`・`acl`）で止める。
+    `trusted` は種類とオーナーを開く前にも確かめる。デバイスファイルは本文を読まなくても開くだけで副作用があり得るためである。
+    所属の判定（全件の列挙）は開いた記述子で 1 回だけ行う。開く前に無い名前は、開かずに None を返す。
+    `trusted` は先に `check_unshared(wd)` を呼んで使う。確かめた項目と開く項目が同じであることは、その検査（`wd` の中の名前を
+    ほかの利用者が作れず、差し替えられない）が支える。
     """
+    if trusted:
+        before = entry_state(wd, name)
+        if before is None:
+            return None
+        if before.st_uid not in (0, os.geteuid()):
+            raise EntryUnsafe(name, "foreign")
     fd = _open_file(wd, name)
     if fd is None:
         return None
     try:
-        st = os.fstat(fd)
-        kind = _unsafe_kind(st)
-        if kind:
-            raise EntryUnsafe(name, kind)
-        if owned and (st.st_uid != os.geteuid() or _others_may_write(fd, st)):
-            raise EntryUnsafe(name, "foreign")
+        _check_opened(fd, name, owned=owned, trusted=trusted)
         with os.fdopen(fd, "rb", closefd=False) as f:
-            data = f.read()
+            return f.read()
     except OSError as e:
         raise EntryUnreadable(name, e.strerror or str(e)) from None
     finally:
         os.close(fd)
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError as e:
-        raise EntryUnreadable(name, str(e)) from None
+
+
+def _check_opened(fd: int, name: str, *, owned: bool, trusted: bool) -> None:
+    """`read_bytes` が開いた記述子の検査。外れれば `EntryUnsafe`。"""
+    st = os.fstat(fd)
+    kind = _unsafe_kind(st)
+    if kind:
+        raise EntryUnsafe(name, kind)
+    if owned and (st.st_uid != os.geteuid() or _others_may_write(fd, st)):
+        raise EntryUnsafe(name, "foreign")
+    if trusted and (st.st_uid not in (0, os.geteuid()) or _others_write(st)):
+        raise EntryUnsafe(name, "foreign")
+    if trusted and has_acl(fd):
+        raise EntryUnsafe(name, "acl")
 
 
 def open_lock(wd: WorkDir, name: str) -> int:
@@ -582,6 +615,13 @@ def _refuse_acl(wd: WorkDir, name: str, existing: os.stat_result) -> None:
             raise EntryUnsafe(name, "acl")
     finally:
         os.close(fd)
+
+
+def has_acl(fd: int) -> bool:
+    """開いた記述子 `fd` に拡張 ACL の項目があるか。確かめられなければ（手段の無い OS を含む）真。"""
+    if hasattr(os, "getxattr"):
+        return _has_acl(fd)
+    return sys.platform != "darwin" or _has_acl_darwin(fd)
 
 
 def _has_acl(fd: int) -> bool:

@@ -12,7 +12,7 @@ from __future__ import annotations
 import functools
 import posixpath
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from typing import Any, NamedTuple, Optional
+from typing import Any, NamedTuple, Optional, TypeVar
 
 from ndf.adapters.git import REGULAR_MODES, Git, GitError
 from ndf.core import issue_docs
@@ -22,6 +22,7 @@ from ndf.core.requirements_decide import RequirementsError
 _FOLDER = posixpath.dirname(issue_docs.requirements_path(1))
 
 _Read = Callable[[Sequence[str]], list[Optional[tuple[str, Any]]]]
+_T = TypeVar("_T")
 
 
 class Touch(NamedTuple):
@@ -54,7 +55,7 @@ class Starts(NamedTuple):
 
 
 class _History:
-    """1 回の照会の結果と、候補をまとめて 1 回で読んだ内容。"""
+    """1 回の照会の結果と、候補をまとめて 1 回で読んだ内容。`touches` は `_within` で番号のパスに絞ったもの。"""
 
     def __init__(
         self,
@@ -66,7 +67,7 @@ class _History:
     ) -> None:
         self.parents = parents
         self.numbers = numbers
-        self.touches = [t for t in touches if _doc_number(t.path) in numbers]
+        self.touches = list(touches)
         # パスごとの、削除したコミットと削除直前の blob の id
         self.deletions: dict[str, dict[str, str]] = {}
         # （パス・削除したコミット）ごとの削除直前のモード
@@ -239,9 +240,23 @@ def _walk(starts: Iterable[str], step: Callable[[str], Iterable[str]]) -> frozen
     return frozenset(seen)
 
 
-def _doc_number(path: str) -> Optional[int]:
-    # 末尾に改行を持つ名前は `cat-file` の指定の行を崩すので読まない
-    return issue_docs.requirements_issue(path) if path.endswith(".md") else None
+def _paths(numbers: Iterable[int]) -> dict[str, int]:
+    """番号の要求仕様書のパスから番号への表。履歴のパスはこの表と一致するものだけを読み、パスから番号を判定しない。
+
+    一致だけを見るので、末尾に改行を持つ名前（`cat-file` の指定の行を崩す）も読まない。
+    """
+    return {issue_docs.requirements_path(n): n for n in numbers}
+
+
+def _relevant(touches: Iterable[Touch], numbers: Iterable[int]) -> tuple[list[Touch], dict[str, int]]:
+    """`touches` を番号のパスの変更だけに絞り、絞った変更と `_paths` の表を返す。"""
+    wanted = _paths(numbers)
+    return _within(touches, wanted, lambda t: t.path), wanted
+
+
+def _within(items: Iterable[_T], wanted: Mapping[str, int], path: Callable[[_T], str]) -> list[_T]:
+    """`items` のうち、パス（`path` で取り出す）が `wanted`（`_paths` の表）にあるものだけを返す。パスの絞り込みはここだけで行う。"""
+    return [item for item in items if path(item) in wanted]
 
 
 def _undecidable(reason: str, candidates: Mapping[str, Mapping[str, str]]) -> RequirementsError:
@@ -263,9 +278,13 @@ def final_version(
     """番号ごとに 1 つの削除直前の内容を選び、番号をキーにして返す（削除の無い番号は含めない）。
 
     `touches` は調べる履歴をすべて読み終えたもの、`parents` はその範囲のすべてのコミットの親。`read` は `Git.objects` の形で
-    1 回だけ呼ぶ。
+    1 回だけ呼ぶ。`touches` に番号のパス以外の変更があっても読まない。
     """
-    history = _History(touches, parents, numbers, read, starts.tip)
+    return _choose(_History(_relevant(touches, numbers)[0], parents, numbers, read, starts.tip), numbers, starts)
+
+
+def _choose(history: _History, numbers: frozenset[int], starts: Starts) -> dict[int, Deleted]:
+    """`final_version` の選び方。`history` は番号のパスに絞った変更から作ったもの。"""
     out: dict[int, Deleted] = {}
     for number in sorted(numbers):
         history.check_octopus(number, starts)
@@ -281,15 +300,59 @@ def branch_deleted(git: Git, base: str, numbers: frozenset[int]) -> dict[int, De
 
     git を読めない・履歴が浅いときは `RequirementsError("precondition")`。
     """
+    return branch_deleted_reading(git, base, numbers, lambda local, rest: ())[0]
+
+
+def branch_deleted_reading(
+    git: Git,
+    base: str,
+    numbers: frozenset[int],
+    also: Callable[[Git, frozenset[int]], Sequence[str]],
+    after: Callable[[Git, frozenset[int]], Sequence[str]] = lambda local, left: (),
+) -> tuple[dict[int, Deleted], dict[str, Optional[tuple[str, Any]]]]:
+    """`branch_deleted` の結果と、`also`・`after` の指定のオブジェクトを、本文の読み出し（`cat-file`）の起動 1 回以下で返す。
+
+    `also` は、同じ環境の `Git` と、履歴に削除の記録が無い（履歴では見つからない）番号を受けて、履歴の本文と一緒に読む
+    オブジェクトの指定を返す（起点のツリーの要求仕様書など）。そうした番号が無ければ呼ばない。`after` は、最終版を選んだ後に、
+    同じ環境の `Git` と、削除の記録があるのに最終版に選ばれなかった番号を受けて、さらに読む指定を返す（消した後で戻した番号の
+    起点の本文など）。削除の記録が無い番号は `also` が受け持つので渡さない。渡す番号が無ければ呼ばない。`after` の指定の
+    うち、まだ読んでいないものだけを、履歴と同じ `cat-file` へ追加で頼む。
+    `also`・`after` の失敗で照会全体が止まる。2 つ目の値は、その `cat-file` で読んだ指定ごとの（種類・中身）で、`also`・`after`
+    の指定と履歴の本文を含む（呼び出し元は、履歴の本文と同じ id の本文を読み直さずに使える）。同じ指定は 1 回だけ読む。
+    git を読めない・履歴が浅いときは `RequirementsError("precondition")`。`also`・`after` が送る `RequirementsError` はそのまま通す。
+    """
     try:
         shallow, objects, head = git.history_start()
         if shallow:
             raise RequirementsError("precondition", "履歴が浅いので消えた要求仕様書を探せない。`git fetch --unshallow` の後で打ち直す")
-        with git.isolated(objects, len(head)) as local:
+        with git.isolated(objects, len(head)) as local, local.object_reader() as reader:
             log = local.name_status_log([head], [base])
-            touches = [Touch(commit, path, status, old, mode) for commit, _, files in log for status, path, old, mode in files]
+            # 照会の番号のパスだけを 1 回で絞り、削除の記録の有無と最終版の選択の両方に使う。`Touch` は絞った変更だけに作る
+            wanted = _paths(numbers)
+            files = _within(((commit, f) for commit, _, changed in log for f in changed), wanted, lambda item: item[1][1])
+            touches = [Touch(commit, path, status, old, mode) for commit, (status, path, old, mode) in files]
+            removed = {t.path for t in touches if t.status == "D"}
+            rest = frozenset(n for path, n in wanted.items() if path not in removed)
+            extra = list(dict.fromkeys(also(local, rest))) if rest else []
             parents = {commit: above for commit, above, _ in log}
-            return final_version(touches, parents, numbers, Starts([head], tip=head), lambda specs: local.objects(*specs))
+            read: dict[str, Optional[tuple[str, Any]]] = {}
+
+            def objects_with_extra(specs: Sequence[str]) -> list[Optional[tuple[str, Any]]]:
+                asked = set(specs)
+                names = [*specs, *(name for name in extra if name not in asked)]
+                got = reader(*names)
+                read.update(zip(names, got))
+                return got[: len(specs)]
+
+            history = _History(touches, parents, numbers, objects_with_extra, head)
+            deleted = _choose(history, numbers, Starts([head], tip=head))
+            # 削除の記録が無い番号の指定は `also` で組み立て済みなので、`after` には渡さない
+            left = numbers - deleted.keys() - rest
+            later = list(dict.fromkeys(after(local, frozenset(left)))) if left else []
+            # 履歴の本文を読まなかった（読む候補が無かった）ときは、`also` の指定もここで読む
+            more = [name for name in dict.fromkeys([*extra, *later]) if name not in read]
+            read.update(zip(more, reader(*more)))
+            return deleted, read
     except GitError as exc:
         # 古い git（`--diff-merges=remerge` を受けない）は見分けない（決定 13）。取得しても直らないので、先にバージョンを確かめさせる
         raise RequirementsError(

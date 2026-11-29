@@ -8,12 +8,16 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import enum
 import functools
+import io
 import json
 import os
 import re
+import select
 import subprocess
 import tempfile
+import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -68,6 +72,8 @@ NO_LAZY_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 # （diff・log・rev-parse）と、`--` を受けないもの（merge）は `END_OF_OPTIONS`（git 2.24 以降）を ref の
 # 前に置き、checkout は SHA へ解決してから渡し、`--` の後を ref として読むもの（merge-base・show-ref・remote・fetch）は `--` の後に置く。`-` で始まる値は option にならず、ref として読めずに失敗する
 END_OF_OPTIONS = "--end-of-options"
+# `ls-tree` の pathspec を、作業場所の位置に依らずリポジトリの根から読む指定
+FULL_TREE = "--full-tree"
 # 差分の形を利用者とプロジェクトの Git の設定によらず同じにする `git diff` の引数（色・外部 diff・本文の変換を止め、前後の接頭辞を
 # 固定する）。MVV 判定の手元の差分・cross-review の差分・設計の検査が同じ値を使う（#2912）
 FIXED_DIFF = ("--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/")
@@ -134,9 +140,17 @@ def _start(
     args: list[str], cwd: Optional[Path], text: bool, stdin: Optional[bytes] = None, env: Optional[Mapping[str, str]] = None
 ) -> subprocess.CompletedProcess[Any]:
     """git を 1 回起動する。認証の入力を端末へ求めない（`NO_PROMPT`）。`stdin` があれば標準入力へ渡し、`env` があれば環境変数に足す。"""
+    return _launch(subprocess.run, args, cwd, env, capture_output=True, text=text, check=False, input=stdin)
+
+
+def _launch(spawn: Callable[..., Any], args: list[str], cwd: Optional[Path], env: Optional[Mapping[str, str]], **io_options: Any) -> Any:
+    """git の起動の共通部分。環境変数は `os.environ`・`NO_PROMPT`・`env` の順に重ね、起動できなければ `GitError`。
+
+    `spawn` は `subprocess.run` か `subprocess.Popen`。標準入出力の扱いは `io_options` で呼ぶ側が決める。
+    """
     full = {**os.environ, **NO_PROMPT, **(env if env is not None else {})}
     try:
-        return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=text, check=False, env=full, input=stdin)
+        return spawn(["git", *args], cwd=cwd, env=full, **io_options)
     except OSError as exc:
         raise GitError(f"git を起動できない: {exc}") from None
 
@@ -154,6 +168,214 @@ def mask_urls(text: str) -> str:
 
 def _failed(args: tuple[str, ...], returncode: int, stderr: str) -> GitError:
     return GitError(mask_urls(f"git {' '.join(args)} が失敗（終了コード {returncode}）: {stderr.strip()}"))
+
+
+# `_Worker` が使うスレッドの型（テストでは起動と開始の完了を差し替える）
+_Thread = threading.Thread
+
+# `_batch_entry` が、git の出力が途中で終わったときに返す番兵の値
+_ENDED: Any = object()
+
+
+def _batch_entry(stream: Any) -> Any:
+    """`cat-file --batch` の出力から 1 件を読み、（種類・中身）か None（無い名前）を返す。出力が終わっていれば `_ENDED`。"""
+    line = stream.readline()
+    if not line.endswith(b"\n"):
+        return _ENDED
+    line = line[:-1]
+    head = _BATCH_HEAD.match(line)
+    if head is None:
+        return None
+    size = int(head.group(2))
+    body = stream.read(size)
+    stream.read(1)
+    kind = head.group(1).decode("ascii")
+    return kind, parse_tree(body, len(line.split()[0]) // 2) if kind == "tree" else body
+
+
+class _Stage(enum.Enum):
+    """`_Worker` の処理の段階。"""
+
+    NEW = enum.auto()
+    RUNNING = enum.auto()
+    CANCELLED = enum.auto()
+
+
+class _Worker:
+    """別のスレッドで 1 回だけ動かす処理。開始の途中で中断されても、取り消すか終わりを待つかを決めて後始末できる。
+
+    `threading.Thread.start` は、スレッドを起動した後にも開始の完了を待つ。その待ちで中断されると、スレッドがこれから動くか
+    どうかも、`join` できるかどうかも呼び出し側から分からない（開始の完了の前の `join` は `RuntimeError`）。そこで、処理を
+    始めるか取り消すかを同じロックで決め、処理の終わりは `join` でなく自前のイベントで待つ。
+
+    処理を終えたときと取り消したときは `_target` への参照を外す（`_Batch._collect` などの束縛メソッドがオーナーを指したままの
+    循環で、蓄えた出力が循環の回収まで残らないように）。
+    """
+
+    def __init__(self, target: Callable[[], None]) -> None:
+        self._target: Optional[Callable[[], None]] = target
+        self._lock = threading.Lock()
+        self._state = _Stage.NEW
+        self._done = threading.Event()
+        self._thread = _Thread(target=self._run, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def _run(self) -> None:
+        with self._lock:
+            if self._state is _Stage.CANCELLED:
+                return
+            self._state = _Stage.RUNNING
+            target = self._target
+        try:
+            assert target is not None
+            target()
+        finally:
+            self._target = None
+            self._done.set()
+
+    def wait(self) -> None:
+        """処理の終わりを待つ。`start` が戻った後だけに使う。"""
+        self._done.wait()
+
+    def stop(self) -> None:
+        """処理をまだ始めていなければ取り消し、始めていれば終わりを待つ。`start` の前・途中・後のどこで中断されても使える。"""
+        with self._lock:
+            if self._state is _Stage.NEW:
+                self._state = _Stage.CANCELLED
+                self._target = None
+                return
+        self._done.wait()
+
+
+def _close_quietly(stream: Any) -> None:
+    """git とのパイプを閉じる。閉じるときの誤り（git が先に終わって書き残しを送れない `BrokenPipeError` など）は送らない。"""
+    try:
+        stream.close()
+    except OSError:  # noqa: S110 外部コマンド: 終わった git とのパイプは書き残しを送れなくても閉じる試みで足りる
+        pass
+
+
+class _Batch:
+    """起動したままの `cat-file --batch` 1 つ。標準エラーは別のスレッドで読み続け、終わったときの誤りの文に使う。
+
+    標準エラーを読まずに標準出力を待つと、git が標準エラーのパイプを満たした時点で互いに待ち続ける（`GIT_TRACE_PACK_ACCESS`
+    などの追跡の出力）。
+    """
+
+    def __init__(self, args: tuple[str, ...], cwd: Optional[Path], env: Optional[Mapping[str, str]]) -> None:
+        self.args = args
+        self.errors: list[bytes] = []
+        self.ended: Optional[int] = None
+        self.drain = _Worker(self._collect)
+        pipe = subprocess.PIPE
+        self.proc: subprocess.Popen[bytes] = _launch(subprocess.Popen, list(args), cwd, env, stdin=pipe, stdout=pipe, stderr=pipe)
+        try:
+            self.drain.start()
+        except BaseException:
+            # 標準エラーを読むスレッドの開始で中断されると、呼び出し側は `_Batch` を受け取れず後始末できないので、ここで
+            # 起動した git を終わらせてパイプを閉じてから、元の中断を通す
+            self.abort()
+            raise
+
+    def _collect(self) -> None:
+        assert self.proc.stderr is not None
+        while chunk := self.proc.stderr.read1(65536):
+            self.errors.append(chunk)
+
+    def ask(self, names: Sequence[str]) -> list[Any]:
+        """`names` をまとめて送り、順に（種類・中身）か None を返す。git が途中で終わっていれば `GitError`。"""
+        stdin, stdout = self.proc.stdin, self.proc.stdout
+        assert stdin is not None and stdout is not None
+        data = "".join(f"{n}\n" for n in names).encode("utf-8", "surrogateescape")
+        failure: list[OSError] = []
+
+        def send() -> None:
+            try:
+                stdin.write(data)
+                stdin.flush()
+            except OSError as exc:
+                failure.append(exc)
+
+        # 前の頼みの応答はすべて読み終えているので、パイプの容量の最小値（`PIPE_BUF`）以下の入力は書き込みで止まらない。
+        # それより長い入力は、git が標準出力で止まっても詰まらないように、読むのと並行して別のスレッドで書く
+        writer = None
+        out = []
+        try:
+            if len(data) <= getattr(select, "PIPE_BUF", 512):
+                send()
+            else:
+                writer = _Worker(send)
+                writer.start()
+            for _ in names:
+                got = _batch_entry(stdout)
+                if got is _ENDED:
+                    break
+                out.append(got)
+        except BaseException:
+            # 読み出しの途中の中断（KeyboardInterrupt など）。書き込みのスレッドが標準入力のロックを持ったまま、git の
+            # 標準出力の読み出しを待って止まっていることがあるので、入力を閉じる前に git を終わらせてスレッドを回収する
+            self.abort(writer)
+            raise
+        if writer is not None:
+            writer.wait()
+        if failure or len(out) < len(names):
+            raise self._failure()
+        return out
+
+    def abort(self, writer: Optional[_Worker] = None) -> None:
+        """git を終わらせ、書き込みと標準エラーのスレッドを止めてパイプを閉じる。例外は送らない。中断のときに使う。
+
+        スレッドの開始の前・途中・後のどこで中断されても同じ後始末をする（`_Worker.stop`）。
+        """
+        if self.ended is not None:
+            return
+        self.proc.kill()
+        # git が終わると書き込みは失敗（`BrokenPipeError`）で戻り、標準エラーは終わりまで読める
+        if writer is not None:
+            writer.stop()
+        self.ended = self.proc.wait()
+        self.drain.stop()
+        self._close_pipes()
+
+    def _close_pipes(self) -> None:
+        """パイプをすべて閉じる（`Popen` の循環の回収を待たずに FD を返す）。閉じるときの誤りは送らない。"""
+        for stream in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+            if stream is not None:
+                _close_quietly(stream)
+
+    def _finish(self) -> int:
+        """入力を閉じて、残りの出力を捨てて git の終わりを待ち、終了コードを返す。2 回目からは同じ値を返す。
+
+        標準エラーは読み続けるだけで、復号は誤りを作るとき（`_stderr`）に行う。git と標準エラーの読み出しが終わったら、
+        パイプをすべて閉じる。
+        """
+        if self.ended is not None:
+            return self.ended
+        assert self.proc.stdin is not None and self.proc.stdout is not None
+        _close_quietly(self.proc.stdin)
+        # 途中で止まった読み出しの残りを読み捨てる（git が標準出力への書き込みで止まらないように）
+        self.proc.stdout.read()
+        self.ended = self.proc.wait()
+        self.drain.wait()
+        self._close_pipes()
+        return self.ended
+
+    def _stderr(self) -> str:
+        return b"".join(self.errors).decode("utf-8", "replace")
+
+    def _failure(self) -> GitError:
+        """git が途中で終わったときの誤り。"""
+        return _failed(self.args, self._finish(), self._stderr())
+
+    def close(self) -> None:
+        """git を閉じる。終了コードが 0 でなければ `GitError`（途中で終わって誤りを送った後は、もう送らない）。"""
+        if self.ended is not None:
+            return
+        returncode = self._finish()
+        if returncode != 0:
+            raise _failed(self.args, returncode, self._stderr())
 
 
 def sha_matches(expected: str, actual: str) -> bool:
@@ -391,23 +613,70 @@ class Git:
 
         中身は元のバイト列で、ツリーだけは名前ごとの（モード・id）の表にする。
         """
-        rest = self.run_bytes("cat-file", "--batch", stdin="".join(f"{n}\n" for n in names).encode("utf-8", "surrogateescape"))
-        out: list[Optional[tuple[str, Any]]] = []
-        for _ in names:
-            line, _, rest = rest.partition(b"\n")
-            head = _BATCH_HEAD.match(line)
-            if head is None:
-                out.append(None)
-                continue
-            size = int(head.group(2))
-            body, rest = rest[:size], rest[size + 1 :]
-            kind = head.group(1).decode("ascii")
-            out.append((kind, parse_tree(body, len(line.split()[0]) // 2) if kind == "tree" else body))
-        return out
+        rest = io.BytesIO(self.run_bytes("cat-file", "--batch", stdin="".join(f"{n}\n" for n in names).encode("utf-8", "surrogateescape")))
+        # 出力が途中で終わった名前は、無いものとして返す
+        return [None if got is _ENDED else got for got in (_batch_entry(rest) for _ in names)]
+
+    @contextlib.contextmanager
+    def object_reader(self) -> Iterator[Callable[..., list[Optional[tuple[str, Any]]]]]:
+        """`objects` と同じ形で読む関数を返す。何回呼んでも 1 つの `cat-file --batch` へ追加で頼み、起動は 1 回だけ。
+
+        前に読んだ結果を見てから次に読むものを決めるときに使う。1 回の呼び出しの `names` はまとめて送り、応答を 1 件ずつ
+        待たない。1 回も呼ばなければ起動しない。抜けるときに git を閉じ、終了コードが 0 でなければ `GitError`。例外で抜けるときは
+        git を終わらせてから例外をそのまま通す。
+        """
+        batch: Optional[_Batch] = None
+
+        def read(*names: str) -> list[Optional[tuple[str, Any]]]:
+            nonlocal batch
+            if not names:
+                return []
+            if batch is None:
+                batch = _Batch(("cat-file", "--batch"), self.cwd, self.env)
+            return batch.ask(names)
+
+        try:
+            yield read
+        except BaseException:
+            # 中断や呼び出し側の誤りで抜けるときは、終わりを待たずに git を終わらせる（外側の一時ディレクトリの後始末まで進めるため）
+            if batch is not None:
+                batch.abort()
+            raise
+        if batch is not None:
+            batch.close()
 
     def blobs(self, *names: str) -> list[Optional[bytes]]:
         """blob の元のバイト列を、何件でも git を 1 回だけ起動して `names` の順に返す。無い・blob でないものは None。"""
         return [got[1] if got is not None and got[0] == "blob" else None for got in self.objects(*names)]
+
+    def tree_entries(self, commit: str, *paths: str) -> list[tuple[str, str, str, str]]:
+        """`commit` のツリーで `paths`（リポジトリの根からのパス）に当たるエントリの（モード・種類・id・パス）。git の起動は 1 回。
+
+        下のディレクトリへは降りない。パスがディレクトリなら、そのエントリを種類 `tree` で返す（ファイルの名前のディレクトリを
+        呼ぶ側が見分けるため）。パスは文字どおりに比べ、ワイルドカードとして読まない。作業場所がサブディレクトリでも変わらない。
+        無いパスは返さない。`paths` が空なら起動せずに空の並び（パスを渡さない `ls-tree` は根の全体を並べる）。
+        """
+        if not paths:
+            return []
+        raw = self.run_bytes("ls-tree", "-z", FULL_TREE, END_OF_OPTIONS, commit, "--", *paths)
+        wanted = set(paths)
+        out = []
+        for record in raw.decode("utf-8", "surrogateescape").split("\0"):
+            if record:
+                head, _, path = record.partition("\t")
+                mode, kind, object_id = head.split(" ")
+                if path in wanted:
+                    out.append((mode, kind, object_id, path))
+        return out
+
+    def pinned(self) -> Git:
+        """置換参照（`refs/replace/`）を読まず、手元に無いオブジェクトをリモートから取得しない `Git`。
+
+        `run_bytes` の起動（`tree_entries`・`objects`・`blobs`）に効く。指定したコミットのツリーと本文を、手元の置換参照に
+        よらず同じ内容で読み、部分クローンで欠けたオブジェクトは取得せずに無いと分かるようにする。
+        """
+        env = {**NO_LAZY_FETCH, "GIT_NO_REPLACE_OBJECTS": "1"}
+        return dataclasses.replace(self, env=env if self.env is None else {**self.env, **env})
 
     def history_start(self) -> tuple[bool, Path, str]:
         """（履歴が浅いか・オブジェクトの保存先・HEAD の完全な SHA）を git 1 回で返す。"""

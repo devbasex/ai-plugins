@@ -151,8 +151,8 @@ plugins/ndf/src/ndf/
 | `criteria_list_digest` | `core/requirements_decide.py` | 新設 | `(criteria: Sequence[Criterion]) -> str` | 条件の版を番号の順に改行でつないだ文字列の SHA-256 の先頭 12 桁を返す |
 | `parse_doc` | `core/requirements_decide.py` | 新設 | `(path: str, raw: bytes, *, source: str, commit: Optional[str], repo: str) -> Doc` | バイト列を UTF-8 で読み、元の Issue の行と条件を確かめて `Doc` にする |
 | `base_commit` | `core/requirements_docs.py` | 新設 | `(git: Git, remote: str, base: str) -> str` | `<remote>/<base>` を 1 回だけコミットに解決する |
-| `worktree_candidates` | `core/requirements_docs.py` | 新設 | `(root: Path, numbers: frozenset[int]) -> dict[str, bytes]` | 作業場所の `issues/` から、番号の要求仕様書（`requirements_path` の名前と一致するファイル）を検査を通して読む |
-| `tree_candidates` | `core/requirements_docs.py` | 新設 | `(git: Git, commit: str, numbers: frozenset[int]) -> dict[str, bytes]` | コミットのツリーから、番号の要求仕様書の通常ファイルを読む |
+| `worktree_candidates` | `core/requirements_docs.py` | 新設 | `(root: Path, numbers: frozenset[int]) -> dict[str, bytes]` | 作業場所の `issues/` から、番号の要求仕様書（`requirements_path` の名前と一致するファイル）を検査を通して読む。`issues/` とファイルの名前は、ディレクトリに記録された名前と完全に一致するものだけを読む |
+| `tree_candidates` | `core/requirements_docs.py` | 新設 | `(git: Git, commit: str, numbers: frozenset[int]) -> dict[str, bytes]` | コミットのツリーから、番号の要求仕様書の通常ファイルを、置換参照を読まず欠けたオブジェクトを取得しない環境（`Git.pinned`）で読む |
 | `lookup` | `core/requirements_docs.py` | 新設 | `(numbers: Sequence[int], *, root: Path, git: Git, repo: str, base: str, remote: str, ref: Optional[str] = None) -> Lookup` | 読み先を順にたどって番号ごとの要求仕様書を返し、見つからない番号を `missing` に入れる |
 | `find` | `core/requirements_docs.py` | 新設 | `(numbers: Sequence[int], **kw: Any) -> list[Doc]` | `lookup` の結果を番号の指定の順に返し（同じ番号は 1 回）、`missing` があれば `incomplete` で止まる |
 | `needs_requirements` | `core/requirements_decide.py` | 新設 | `(mode: str) -> bool` | そのモードが要求仕様書を持つかを返す。偽は `legacy-refactor` だけで、空の文字列は真 |
@@ -163,11 +163,28 @@ plugins/ndf/src/ndf/
   - 事後条件: `issue` はファイル名の番号。`origin_issues(text, repo)` が返す同じリポジトリの Issue の集合は、ファイル名の番号 1 件だけと等しい（含むだけでは通さない）。別のリポジトリの URL は数えない
 - `worktree_candidates`
   - 副作用: 作業場所の根を祖先のリンクを検査しながら開き（`worker_paths.open_resolved`）、その記述子から `issues/` をリンクをたどらずに開く（`open_existing_subdir`）。`issues/` と祖先の検査（`check_unshared`）は、候補を読む前に行う。`issues/` が無いときも、根を同じく検査してから無いとみなす。候補の 1 本ごとの検査は `read_bytes` の `trusted=True` が行い、`check_owned` は呼ばない（同じファイルの所属の判定が 2 回になるためである）
+  - 名前の完全一致: Git のツリーは名前を大文字と小文字で区別するので、作業場所でも同じ候補だけを読む。大文字と小文字を区別しないファイルシステムでは、`ISSUES/issue-7-requirements.md` も `issues/issue-7-requirements.md` の名前で開けてしまうためである。確かめ方は次のとおりにする
+    - `issues/` と候補のファイルごとに、名前の `stat` と、大文字と小文字を入れ替えた名前の `stat` を打つ（検索権限だけで打てる）。入れ替えた名前が無いか別のエントリを指すなら、区別するファイルシステムとみなし、ディレクトリの一覧は読まない。Linux の通常の作業場所はこちらで、`issues/` の一覧を読む権限が無くても、検索権限とファイルの読み取り権限があれば読める
+    - 入れ替えた名前が同じエントリを指すときだけ、区別しないとみなし、そのディレクトリ（根か `issues/`）を読み取りで開き直して一覧と比べる。追加の費用は、そのディレクトリのエントリを 1 回列挙することと、名前の集合をメモリに持つことで、どちらもエントリの数に比例する（作業場所の根と `issues/` の直下だけで、下へは降りない）。この場合だけ、一覧を読む権限が要る
+    - 列挙した名前の集合は、`worktree_candidates` の 1 回の呼び出しの間だけ、ディレクトリごとに覚えて残りの候補にも使い、呼び出しが終わると捨てる。覚えるのは作業場所の根と `issues/` の直下の名前だけである。覚えないと、候補のファイルごとに `issues/` を列挙し直すので、列挙の回数が候補の本数に比例する。覚える費用は名前の集合のメモリで、`issues/` のエントリが 1020 件のとき約 85 KiB である
+    - 実測（2026-11-29。Linux 7.0・8 コアの開発機で、入れ替えた名前の判定を常に「同じエントリ」にして区別しないファイルシステムを模し、50 回の平均を取った）では、覚える場合と覚えない場合で次のとおりだった。候補が 1 本なら差は無かった。候補が増えると、覚えない場合は列挙の回数が候補の本数に比例して増えたが、覚える場合は 2 回で一定だった。所要時間はどちらの場合も増えたが、覚える場合の増え方は小さかった。このリポジトリの `issues/` は 2026-11-29 に 148 件である
+
+      | `issues/` のほかのエントリ | 候補の本数 | 覚えない場合の列挙・所要時間 | 覚える場合の列挙・所要時間 |
+      | --- | --- | --- | --- |
+      | 10 件 | 1 本 | 2 回・0.14 ms | 2 回・0.14 ms |
+      | 10 件 | 5 本 | 6 回・0.24 ms | 2 回・0.20 ms |
+      | 10 件 | 20 本 | 21 回・0.65 ms | 2 回・0.43 ms |
+      | 1000 件 | 1 本 | 2 回・0.41 ms | 2 回・0.42 ms |
+      | 1000 件 | 5 本 | 6 回・1.57 ms | 2 回・0.52 ms |
+      | 1000 件 | 20 本 | 21 回・6.41 ms | 2 回・0.71 ms |
+
+    - 一覧を毎回読む案は採らない。区別するファイルシステムでも照会ごとに `issues/` の全エントリを列挙し、検索権限だけで読めていたディレクトリで止まるためである
   - 個人グループの判定は中身を変えず、今の `worker_paths` の判定を使う。結果は持ち回らず、グループの書き込みを許すかを確かめる箇所で引き直す。持ち回ると、所属が変わった後も前の判定で読むためである。判定の弱さは別の Issue（ https://github.com/devbasex/ai-plugins/issues/4785 ）で扱う
 - `lookup`
   - 事前条件: `ref` を渡すときは、作業場所と履歴を読まない
   - 事後条件: 番号ごとに 1 本を返す。番号を指すパスは 1 つなので、同じ読み先に候補が 2 本以上になることは無く、重なりの確かめは持たない
-  - 副作用: git の起動は、起点コミットの解決・ツリーの一覧・内容の読み出し・`<起点コミット>..HEAD` の履歴の照会の各 1 回以下で、番号の数に比例しない。ファイルの読み出しは `issues/` を 1 回開いた記述子から行う
+  - 副作用: git の起動は、起点コミットの解決・起点のツリーの一覧（`ls-tree`）・内容の読み出し（`cat-file`）・`<起点コミット>..HEAD` の履歴の照会の各 1 回以下で、番号の数に比例しない。このブランチで消した後に戻した番号があっても増えない。その番号の起点の本文は、履歴の本文を読んだのと同じ `cat-file` へ追加で頼むためである。`ls-tree` は起点から読む番号があるときだけ起動する。`cat-file` は、履歴の判定に使うツリーか読む本文があるときだけ起動する。履歴の判定に使うツリーとは、要求仕様書を消したコミットと親が 3 つ以上のマージ、それぞれの親、HEAD の `issues/` のツリーである。親が 3 つ以上のマージでは、本文を読まなくても、要求仕様書が消えていないかをツリーで照合するために起動する。起点のツリーに該当する通常ファイルが無ければ、起点の本文のためには `cat-file` へ頼まない
+  - ファイルの読み出しは `issues/` を 1 回開いた記述子から行う。大文字と小文字を区別しないファイルシステムでは、根と `issues/` の一覧をそれぞれ照会ごとに 1 回以下だけ列挙し、残りの候補にも使う
 
 ### 異常系の処理
 
@@ -192,11 +209,21 @@ plugins/ndf/src/ndf/
 | `lookup` | `ref` あり | `tree_candidates(ref)` だけを読む |
 | `lookup` | `ref` なし、作業場所に候補あり | 作業場所の候補を返す（順 1） |
 | `lookup` | `ref` なし、作業場所に無く、`<起点>..HEAD` で消えている | `requirements_history.branch_deleted` の最終版を返す（順 2。`Doc.commit` は `Deleted.commit`） |
-| `lookup` | `ref` なし、上のどちらにも無い | `tree_candidates(base_commit)` を返す（順 3） |
+| `lookup` | `ref` なし、上のどちらにも無い | 起点コミットのツリーの候補を返す（順 3）。一覧と本文は、上の「手順」のとおり履歴と同じ環境で読む |
 | `lookup` | どこにも無い | `missing` に入れる |
 
 - 繰り返しの終わる条件: 番号ごとに最初に見つかった読み先で止める。読み先ごとの読み出しは、残った番号をまとめて 1 回で行う
-- 計算量の注意: 番号の集合で 1 回絞った候補だけを読む。ツリーの一覧は `issues/` の下だけを取る
+- 計算量の注意: 番号の集合で 1 回絞った候補だけを読む。ツリーの一覧は番号のパスだけを `ls-tree` に渡して取り、`issues/` の下の無関係なエントリを並べない
+- 起点のツリーは、起点から読む番号があるときだけ読む。起点から読む番号とは、作業場所で見つからなかった番号のうち、`<起点>..HEAD` の履歴に削除の記録が無い番号と、削除の記録があっても最終版に選ばれなかった番号である。すべての番号が履歴で見つかる場合、起点を照会しない。起点から読む番号が一つでもあり、そのツリーを読めなければ（部分クローンでツリーが手元に無い、など）、照会全体を `precondition` で止める。履歴で見つかった番号だけを成功の結果として返すことはしない
+  - 手順: 履歴の本文は、1 つの `cat-file --batch`（`Git.object_reader`）を開いたまま読む。先に、最終版を選ぶのに要るオブジェクトを読み、選んだ後に要る起点の本文を、同じ `cat-file` へ追加で頼む。選ぶ前には、戻した番号（起点から読む番号）がどれかは分からないためである
+    1. `git log` の結果から、作業場所で見つからなかった番号ごとに削除の記録の有無を確かめる
+    2. 削除の記録が無い番号があれば、履歴の本文を読む前に起点のツリーを一覧にする。一覧は、履歴と同じ環境（`Git.isolated`）で、作業場所で見つからなかった番号のパスをすべて渡して 1 回だけ取る。削除の記録が無い番号の本文は、履歴の本文と同じ最初の読み出しに入れる。履歴で見つかる番号の起点の本文は読まない
+    3. 削除直前の本文と比べるツリーを読み、最終版を選ぶ
+    4. 削除の記録があるのに最終版に選ばれなかった番号（このブランチで消した後に戻した、など）が残れば、起点のツリーをまだ一覧にしていないときだけ、その番号のパスで `ls-tree` を 1 回打つ。該当する通常ファイルがあれば、その本文のうちまだ読んでいないものだけを、同じ `cat-file` へ追加で頼む。履歴で読んだ削除直前の内容と同じ id の本文は、読んだ結果を使う。削除の記録が無い番号は手順 2 で起点の本文を指定済みなので、この手順では扱わない（指定を二度組み立てないため）
+  - 全番号に削除の記録があり、履歴で全番号を解決できれば、`ls-tree` は 0 回で終わる
+  - 比べた案: (1) 履歴を読み終えてから、残った番号の起点の本文を別の `cat-file` で読む案は、履歴と起点の両方を読む照会で `cat-file` の起動が 2 回になる。(2) すべての番号の起点のツリーを履歴の前に読んでまとめる案は、`cat-file` は 1 回で済むが、全部が履歴で見つかる照会でも `ls-tree` が 1 回増え、起点に残る本文を番号の数だけ余分に読み、起点を読めないとその照会も止まる。(3) 削除の記録がある番号の起点の本文も、戻した場合に備えて同じ読み出しで先に読む案は、`cat-file` を 1 回に保てる。しかし、履歴で見つかる番号の起点の本文を照会のたびに読むので、読むバイト数とメモリが増える。この設計は、`cat-file` を開いたまま、選ぶ前と選んだ後に必要な分だけを頼む。そのため (1) の起動も (2) と (3) の余分な読み出しも足さない。
+  - 名前の送り方: 1 回の読み出しで要る名前は、まとめて `cat-file` の標準入力へ送る。当初は名前を 1 件送るたびに応答を待つ方式にしていたが、名前ごとにパイプの往復が 1 回あり、履歴の本文が多い照会ほど時間がかかるのでやめた。まとめて送ると、git が標準出力のパイプを満たして入力を読まなくなり、書く側と互いに待ち続けることがある。これを防ぐため、送る量がパイプの容量の最小値（`PIPE_BUF`）以下なら、そのまま書く（前の読み出しの応答は読み終えているので、書き込みで止まらない）。それより長ければ、別のスレッドで書きながら、元のスレッドで応答を読む。標準エラーも別のスレッドで読み続け、git が標準エラーのパイプを満たして止まらないようにする
+  - 中断のとき: 読み出しの途中で中断（`KeyboardInterrupt` など）されると、書くスレッドが標準入力を書いている途中で止まっていることがある。この状態で標準入力を閉じようとすると、閉じる処理が書くスレッドの終わりを待ち、照会が終わらない。そのため、中断のときは標準入力を閉じる前に git を終わらせ、書くスレッドと標準エラーを読むスレッドを回収してから、例外をそのまま通す。こうすると `Git.isolated` の一時ディレクトリの後始末まで進む
 
 ### 内部のデータと定数
 
@@ -243,6 +270,7 @@ plugins/ndf/src/ndf/
 | `Starts` | `core/requirements_history.py` | 新設（型） | `NamedTuple(heads: Sequence[str], fallback: Sequence[str] = (), tip: Optional[str] = None)` | 履歴をたどる始点と、読み先のコミット（`tip`） |
 | `final_version` | `core/requirements_history.py` | 新設 | `(touches: Sequence[Touch], parents: Mapping[str, tuple[str, ...]], numbers: frozenset[int], starts: Starts, read: Callable[[Sequence[str]], list[Optional[tuple[str, Any]]]]) -> dict[int, Deleted]` | 設計文書の「消えた要求仕様書の最終版の選び方」の順 1〜3 で、番号ごとに 1 つの削除直前の内容を選ぶ |
 | `branch_deleted` | `core/requirements_history.py` | 新設 | `(git: Git, base: str, numbers: frozenset[int]) -> dict[int, Deleted]` | `<base>..HEAD` で消えた要求仕様書の最終版を番号ごとに返す |
+| `branch_deleted_reading` | `core/requirements_history.py` | 新設 | `(git: Git, base: str, numbers: frozenset[int], also: Callable[[Git, frozenset[int]], Sequence[str]], after: Callable[[Git, frozenset[int]], Sequence[str]] = ...) -> tuple[dict[int, Deleted], dict[str, Optional[tuple[str, Any]]]]` | `branch_deleted` の結果と、`also`・`after` が同じ環境で返す指定のオブジェクトを、`cat-file` の起動 1 回以下で返す。`also` は履歴に削除の記録が無い番号を受け、そうした番号が無ければ呼ばない。`also` の指定は履歴の本文と同じ最初の読み出しに入れる。`after` は、削除の記録があり、かつ最終版に選ばれなかった番号を受け、そうした番号が無ければ呼ばない。削除の記録が無い番号は `also` が受け持つので `after` には渡さない。`after` の指定のうちまだ読んでいないものは、同じ `cat-file` へ追加で頼む。2 つ目の値は、読んだ `also`・`after` の指定と履歴の本文をすべて含み、同じ指定は 1 回だけ読む。番号のパスへの絞り込みは `final_version` と共有する 1 か所（`_within`）で 1 回だけ行い、`Touch` は絞り込みを通った変更だけに作る |
 | `release_docs` | `core/requirements_history.py` | 新設 | `(git: Git, remote: str, mapping: Mapping[str, Any], numbers: frozenset[int], repo: str) -> list[Doc]` | 対応の記録の配布コミットと PR の head から、配布した要求仕様書を読む |
 
 - `final_version`
@@ -881,11 +909,13 @@ plugins/ndf/src/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `Git.tree_entries` | `adapters/git.py` | 新設 | `(self, commit: str, prefix: str) -> list[tuple[str, str, str, str]]` | `git ls-tree -r -z` 1 回で（モード・種類・id・パス）を返す |
+| `Git.tree_entries` | `adapters/git.py` | 新設 | `(self, commit: str, *paths: str) -> list[tuple[str, str, str, str]]` | `git ls-tree -z` 1 回で、`paths` に当たるエントリの（モード・種類・id・パス）を返す。下へは降りず、ディレクトリはエントリとして返す |
+| `Git.pinned` | 同上 | 新設 | `(self) -> Git` | 置換参照を読まず（`GIT_NO_REPLACE_OBJECTS`）、欠けたオブジェクトを取得しない（`NO_LAZY_FETCH`）`Git` を返す。`--ref` のツリーと本文はこの中で読む |
 | `Git.isolated` | 同上 | 新設 | `(self, objects: Path, id_length: int) -> ContextManager[Git]` | 利用者の設定と置換参照を読まず、取得先を持たない一時の git ディレクトリで動く `Git` を返す。`name_status_log` と本文の `objects` はこの中で呼ぶ |
 | `Git.name_status_log` | 同上 | 新設 | `(self, include: Sequence[str], exclude: Sequence[str]) -> list[tuple[str, tuple[str, ...], list[tuple[str, str, str, str]]]]` | `git log` で、範囲のすべてのコミットの（コミット・親・（状態・パス・変更前の blob とモード）の並び）を返す。引数と形式は下の箇条書き |
 | `Git.history_start` | 同上 | 新設 | `(self) -> tuple[bool, Path, str]` | `git rev-parse` 1 回で（浅いか・オブジェクトの保存先・HEAD の SHA）を返す |
 | `Git.objects` | 同上 | 新設 | `(self, *names: str) -> list[Optional[tuple[str, Any]]]` | `git cat-file --batch` 1 回で（種類・中身）を返す。ツリーは名前ごとの（モード・id）の表。`blobs` はこれを呼ぶ |
+| `Git.object_reader` | 同上 | 新設 | `(self) -> ContextManager[Callable[..., list[Optional[tuple[str, Any]]]]]` | `Git.objects` と同じ形で読む関数を返す。何回呼んでも 1 つの `git cat-file --batch` へ追加で頼み、起動は 1 回だけ。1 回も頼まなければ起動しない。前に読んだ結果を見てから次に読むものを決めるときに使う。1 回の呼び出しの名前はまとめて送り、長い入力は別のスレッドで書きながら応答を読む（理由とパイプの詰まりの防ぎ方は、上の「名前の送り方」）。例外で抜けるときは git を終わらせてから例外を通す |
 | `Git.missing_objects` | 同上 | 新設 | `(self, specs: Sequence[str]) -> frozenset[str]` | `git cat-file --batch-check` 1 回で、`missing` と返る指定の集合を返す |
 | `Git.fetch_commits` | 同上 | 新設 | `(self, remote: str, shas: Sequence[str]) -> Completed` | SHA を指定した 1 回の `git fetch` |
 | `read_bytes` | `contracts/worker_paths.py` | 新設 | `(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = False) -> Optional[bytes]` | `read_file` と同じ検査でバイト列を返す（`read_file` はこれを呼んで復号する）。`trusted` が真なら、種類と持ち主を開く前に確かめ、開いた記述子で種類・持ち主・書き込み権限・ACL を確かめる。呼び出し側は先に `check_unshared(wd)` を呼ぶ |
