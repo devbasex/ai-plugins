@@ -221,11 +221,16 @@ workflow がマージする場合も、マージの起動のしかたは利用�
   | どれでも | 未完了の実行がある | 起動の要求を送らず、下の箇条の順で選んだ 1 件の実行の URL と ID を返す | `running` |
   | マージ済み | 成功（`conclusion` が `success`）で終わった実行がある | 起動の要求を送らず、その実行の URL を返す | `done` |
   | マージ済み | 成功で終わった実行が無い | 起動の要求を送る。起動した `release-steps merge` は、マージ済みからの再開（`Lander._resume_merged`）で、ベースへ戻す PR のマージと、不足した記録を補う | `dispatched` |
-  | 未マージで、キューにある | 完了した実行だけか、無い | 起動の要求を送らず、キューの完了を待つ | `queued` |
+  | 未マージで、キューにある | 完了した実行だけか、無い | 起動の要求を送らず、`next` にキューの完了を待つ `--wait-queue`（下の「起動した実行の特定と結果の受け取り」）を返す | `queued` |
   | 未マージで、キューに無い | 完了した実行だけか、無い（成功で終わった実行を含む） | 起動の要求を送る（同じ承認でのマージのやり直し） | `dispatched` |
 
   - PR がマージ済みというだけでは `done` にしない。本番の PR をマージした直後に workflow が止まると、ベースへ戻す PR と記録が残るためである。`release-steps merge` は、マージ・ベースへ戻す PR のマージ・記録のすべてを終えたときだけ成功で終わる。この設計はこの終わり方を前提にし、試験で確かめる
   - 成功で終わったのに PR が未マージなのは、キューへ追加した後にキューの検査で外れた場合か、`release-steps merge` が承認待ちで何もせずに終わった場合である。前者だけを同じ承認で起動し直す。後者を起動し直しても同じ理由で止まり、起動の要求と workflow の実行が 1 回ずつむだになる（Value 2）
+  - **同じ承認での起動し直しの上限**: 承認が有効なまま原因の残る失敗が続くと、表の `dispatched` の行と `--wait-run` を繰り返し、同じ承認のたびに起動の要求・ランナーの実行・待ちの CLI が 1 回ずつ増える（Value 2 の「繰り返しの上限に当たれば手を広げずにやめる」）。そこで、同じ承認の実行が既に 1 件以上完了している（起動し直しになる）ときは、起動の要求を送る前に次の 2 つを見る。どちらも、表を決めるために読んだ実行の一覧から数え、読み取りは増えない
+    - 回数: 同じ承認で、取り消し（`cancelled`）以外で終わり、その後も PR が本番へ入っていない実行の数が、上限（`contracts/limits/release.dispatch-retry.json` の回数。1 にする）を超えたら起動しない。取り消しは同じ承認の重複の後始末なので数えない
+    - 通算の期限: 同じ承認の最初の実行の作成時刻から、`ci_budget` の既定の秒（`--wait-run` の上限と同じ値）を過ぎたら起動しない
+    - どちらかに当たれば、起動の要求を送らずに `stopped` で終え、`next` を返さない。理由には、最後に完了した実行の URL と、原因を直した後に資料を作り直して承認を取り直すことを書く。新しい承認は別のコメントの ID を持つので、回数と期限はその承認の実行から数え直す
+    - 試験では、同じ承認で失敗した実行が 2 件ある一覧で `dispatch-merge` を打つと起動の要求を送らずに `stopped` を返すこと、取り消された実行だけでは上限に数えないことを確かめる
 - そこで、`dispatch-merge` は、PR が未マージのときは、上の表で起動を決める前に、`--approval` の承認が今も有効かを判定する。判定は CD と同じ関数（`approval_decide.judge`。「CD の workflow が正本を数える条件」）で、承認と数えた正本が `--approval` のコメントであるかを見る
   - 有効でなければ、起動の要求を送らずに `approval_stale` で止まり、`outputs.stale`（`user`・`mvv`。「古い承認の理由の返し方」）を返す。会話のセッションは、手順 4 の表で資料を作り直して承認を取り直す。先の実行が承認待ちで終わったかを実行の記録から読み取る必要は無い
   - 有効なら、上の表のとおりに進む。成功で終わったのに未マージの実行があれば、キューの検査で外れた場合とみなして起動し直す
@@ -256,18 +261,24 @@ workflow がマージする場合も、マージの起動のしかたは利用�
   - `running`・`done` でも、一覧で見つけた実行の ID と URL を同じ項目で返す
   - 試験では、`204` の応答で `outputs.run_id` を返さずに `next` に `--wait-listed` を返すこと、`--wait-listed` が起動の要求を 1 回も送らないことを確かめる
 - `dispatched` と `running` の結果は、`next` に `ndf release-steps dispatch-merge --repo <R> --pr <N> --approval <ID> --wait-run <実行の ID>` を返す。会話のセッションは、これを待ちのコマンドとして背景で 1 回起動する（`waiting.md` の待ち方）
-- `--wait-run` は起動の要求を送らない。指定した実行が完了するまで、実行の状態を読む（`GET /repos/{repo}/actions/runs/{実行の ID}`）。待つ上限は、`ndf ci watch` と同じく `contracts/templates/params.json` の `ci_budget` の既定の秒にする。完了したら、PR の状態と実行の結論で次のとおり返す
+- `--wait-run` は起動の要求を送らない。指定した実行が完了するまで、実行の状態を読む（`GET /repos/{repo}/actions/runs/{実行の ID}`）。読む間隔は、`ndf ci watch` の待ち（`adapters/ci.py` の待ちのループ）と同じ方針 `test-triage.check-wait`（最初の間隔・倍率・頭打ち）にし、同じループを使う。待つ上限は、同じく `contracts/templates/params.json` の `ci_budget` の既定の秒で、同じ承認の最初の実行の作成時刻から数える（上の「同じ承認での起動し直しの上限」の通算の期限と同じ時刻）。打ち直しや起動し直しで新しい `--wait-run` を打っても、上限は延びない。完了したら、PR の状態（設定の照会と同じ GraphQL 1 回で `merged`・`isInMergeQueue` を読む）と実行の結論で次のとおり返す
 
   | 実行の結論と PR の状態 | 返すもの |
   | --- | --- |
   | `success` で PR がマージ済み | `OK`・`outputs.dispatch: done` |
   | `cancelled`（同じ承認の後の実行に置き換わった） | 上の表の打ち直しと同じく同じ承認の実行を引き直し、残っていればその実行をそのまま待つ |
+  | `success` 以外（`cancelled` を除く）で PR がマージ済み | 本番へのマージの後に、ベースへ戻す PR のマージか記録が残った。承認の有効性は見ない（PR が未マージのときだけ見る。上の箇条）。`stopped`（実行の URL を理由に書く）と、`next` に `--wait-run` を付けない `dispatch-merge` を返す。打つと上の表の「マージ済み・成功で終わった実行が無い」の行で起動し、`Lander._resume_merged` が残りを補う。上の起動し直しの上限に当たれば、その `dispatch-merge` が `next` 無しで止まる |
   | それ以外で PR が未マージ | `dispatch-merge` の起動の前と同じ判定で、承認が今も有効かを見る。有効でなければ `approval_stale` と `outputs.stale`。有効なら `stopped`（実行の URL を理由に書く）と、`next` に `--wait-run` を付けない `dispatch-merge`（上の表で起動し直すかを決める） |
-  | 待つ上限に当たった | `stopped`（`ci_pending`）と、`next` に同じ `--wait-run` |
+  | 待つ上限に当たった | `stopped`（`ci_pending`）で、`next` を返さない。理由に実行の URL と、Actions の画面で実行の状態を確かめることを書く。上限は通算なので、同じ `--wait-run` を返しても直ちに上限に当たるだけである |
+
+- `queued` の結果は、`next` に `ndf release-steps dispatch-merge --repo <R> --pr <N> --approval <ID> --wait-queue` を返す。完了した実行の後も PR がキューにある場合（実行が上限で終わった後にキューが動いている場合など）である。会話のセッションは、`--wait-run` と同じく背景で 1 回起動する
+  - `--wait-queue` は起動の要求を送らない。PR がキューから出るまで、PR の状態（`merged`・`isInMergeQueue`）を GraphQL で読む。間隔と上限は `--wait-run` と同じ（同じループ・同じ通算の期限）
+  - PR がキューから出たら（マージされたか、キューの検査で外れたか）、`--wait-queue` を付けない `dispatch-merge` と同じ判定（承認の有効性・上の表・起動し直しの上限）をその場で行い、その結果を返す。マージされた後に戻す PR や記録が残っていれば、表の「マージ済み・成功で終わった実行が無い」の行で起動し、`dispatched` と `--wait-run` の `next` を返す。キューから外れて未マージなら、承認が有効なときだけ起動し直す
+  - 上限に当たったら、`--wait-run` と同じく `stopped`（`ci_pending`）で `next` を返さない
 
   - CD の `outputs.stale` は Actions の実行の記録にしか残らず、会話のセッションからは読めない。`--wait-run` は、CD と同じ関数で自分で判定し直して `outputs.stale` を返すので、実行の記録を読まずに手順 4 の表へ進める
 - `outputs.run_id`（整数）と `outputs.run_url`（文字列）は、`result.schema.json` の `outputs` に足す
-- 試験では、起動の応答の実行の ID が `outputs.run_id` と `next` の `--wait-run` に入ること、`--wait-run` が実行の結論と PR の状態ごとに上の表のとおり返すことを確かめる。待ちは偽の時計で進め、本物の時間を待たない
+- 試験では、起動の応答の実行の ID が `outputs.run_id` と `next` の `--wait-run` に入ること、`--wait-run` が実行の結論と PR の状態ごとに上の表のとおり返すことを確かめる。実行が失敗で終わり PR がマージ済みのとき、`next` の `dispatch-merge` が起動の要求を送り、`release-steps merge` がマージ済みからの再開へ進むことを確かめる。`queued` の後の `--wait-queue` が、PR がマージされた場合と、キューから外れた場合のそれぞれで上の表のとおり返すことを確かめる。待ちは偽の時計で進め、本物の時間を待たない
 
 **リポジトリと PR 番号の固定**: `present` は、提示に使ったベースリポジトリ（`--repo` か、メインディレクトリの設定のリモートから解決した PR のベースリポジトリ）と PR 番号を、自分と `answer` が返すすべてのコマンドに `--repo <ベースリポジトリ> --pr <番号>` で入れる。対象は、回答のコマンド（`answer`）、写しを補うコマンド（`answer --resume`）、マージのコマンド（`ndf ci merge`・`dispatch-merge`）である。
 
@@ -639,7 +650,7 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
 3. `answer`（`--resume` を含む）か手順 1 の `present` が `OK` で、`outputs.state` が `approved` のときだけ、`outputs.merger` で分けて進める。`rejected` のときと、止まったときは、マージのコマンドを打たない
    - この条件を手順に置くのは、`ndf ci merge` が承認の要らない判定（届け先が手動の行だけで、本番へ自動で反映されない）では証跡を読まずにマージするためである（`ci_cli.py` の `_approved_by`）。却下の写しを書いても、手順 3 を打てばマージされる
    - `workflow`: 承認のコメントで workflow がマージするので、何も打たない
-   - `workflow_dispatch`: 結果の `next`（`ndf release-steps dispatch-merge --repo <ベースリポジトリ> --pr <番号> --approval <回答の正本のコメントの ID>`）を打つ。同じ承認で打ち直しても、起動済みの実行があれば起動し直さない（「`dispatch-merge` の打ち直し」）。結果が `dispatched` か `running` なら、`next` の `--wait-run` を背景で打ち、その結果が `done` なら終える。`approval_stale` か `stopped` なら手順 4 の表へ進む（「起動した実行の特定と結果の受け取り」）。`next` が無ければ（`merge_on` を書かない設定）、`release-workflow.md` の手順 4 のとおり `gh workflow run <cd.workflow> -f step=merge -f pr=<番号>` を打つ（「従来のテンプレートからの移行」）
+   - `workflow_dispatch`: 結果の `next`（`ndf release-steps dispatch-merge --repo <ベースリポジトリ> --pr <番号> --approval <回答の正本のコメントの ID>`）を打つ。同じ承認で打ち直しても、起動済みの実行があれば起動し直さない（「`dispatch-merge` の打ち直し」）。`dispatch-merge` の結果は次のとおりに進める（「起動した実行の特定と結果の受け取り」）。`dispatched` か `running` なら `next` の `--wait-run`（実行の ID が分からない応答では `--wait-listed`）を、`queued` なら `next` の `--wait-queue` を背景で打つ。待ちのコマンドの結果が `done` なら終え、`dispatched` か `running` ならその `next` をまた背景で打つ。`approval_stale` か `stopped` なら手順 4 の表へ進む。`present` か `answer` の結果に `next` が無ければ（`merge_on` を書かない設定）、`release-workflow.md` の手順 4 のとおり `gh workflow run <cd.workflow> -f step=merge -f pr=<番号>` を打つ（「従来のテンプレートからの移行」）
    - `ndf_ci_merge`: 結果の `next` に入った、次の形のコマンドを打つ。`present` と `answer` が組んで返すので、会話のセッションは引数を組み立てない
 
    ```text
@@ -688,7 +699,8 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
    | `answer` が「問うた後に別の回答が記録された」で `TrailError` | 結果を受け取れなかった回答を再送する間に、利用者が別の回答を記録した | 同じ資料で手順 1 の `present` を打ち直し、記録済みの回答（`outputs.state`）を利用者に伝える。利用者が回答を改めるときは `present --reask` の `routes` で手順 2 |
 | `answer`（却下）がキューから外せずに `TrailError` | 却下は記録した。PR がキューに残っている | 結果の `next`（却下への `answer --resume`）に `--by user` を足して打つ |
    | `dispatch-merge`（`--wait-run` を含む）が `approval_stale` と `outputs.stale: user` | 承認の後に HEAD・マージ先・設定の版のどれかが変わった | 上の「`ndf ci merge` が `approval_stale`」の行と同じく、資料と質問を作り直して提示し、手順 2 で回答を取り直す |
-| `dispatch-merge`（`--wait-run` を含む）が `stopped`（`approval_stale` 以外） | 実行が失敗したか、待つ上限に当たった | 結果の `next` を打つ（失敗なら起動し直すかを決める `dispatch-merge`、上限なら同じ `--wait-run`） |
+| `dispatch-merge`（`--wait-run`・`--wait-listed`・`--wait-queue` を含む）が `stopped`（`approval_stale` 以外）で `next` がある | 実行が失敗した（PR がマージ済みで戻す PR か記録が残った場合を含む） | 結果の `next`（起動し直すかを決める `dispatch-merge`）を打つ |
+| `dispatch-merge`（待ちのコマンドを含む）が `stopped` で `next` が無い | 同じ承認での起動し直しの上限か、通算の待ちの期限に当たった。または、起動した実行が一覧に見つからない | 理由の実行の URL を利用者に伝え、自動では打ち直さない。原因を直した後は、上の「`ndf ci merge` が `approval_stale`」の行と同じく資料と質問を作り直して提示し、手順 2 で回答を取り直す |
 | 会話のセッションが工程の外で起動した CD（`release-steps merge`）が、`outputs.stale: mvv` を返して承認待ち（`dispatch-merge` の経路では `--wait-run` が同じ `outputs.stale: mvv` を返す） | 更新の前の MVV 判定か、判定の後に設定が変わった MVV 判定しか無い。工程の外なので、MVV 判定を取り直す工程が無い | `release-steps materials` を今と同じ引数に `--out <ファイル>` を添えて打ち、`ndf document-rebuild gate` で質問を組み直す。`present --material <ファイル>` で提示し、手順 2 で利用者の回答（`--by user`）を取る |
 
 
@@ -878,7 +890,7 @@ sequenceDiagram
 ## 影響と危険
 
 - **働く範囲**: NDF の製品全体（利用先のリポジトリでも働く）。ai-plugins 自身では、版上げの PR の質問の文と証跡は変わらない。版を上げない `main` 宛ての PR では、`release-steps answer` が写しを 1 件足す
-- **プロジェクトごとに違うもの**: 設定（`branch_strategy.release` の `form`・`tag`・`github_release`・`cd`（新しい `merge_on` を含む）・`deliveries`、`approval.via`・`merge.actor`・`merge.method`・`merge.commit`・`release_strategy`、`ci.required_checks`）で受ける。プロジェクトごとの値を受ける引数は足さない。足す引数（`answer` の `--presentation`・`--after`・`--resume`・`--judged-base`・`--judged-config`、`present` の `--reask`、`dispatch-merge` の `--approval`・`--wait-run`）は、`present`・`answer`・MVV 判定の経路が返すコマンドに入る値だけである
+- **プロジェクトごとに違うもの**: 設定（`branch_strategy.release` の `form`・`tag`・`github_release`・`cd`（新しい `merge_on` を含む）・`deliveries`、`approval.via`・`merge.actor`・`merge.method`・`merge.commit`・`release_strategy`、`ci.required_checks`）で受ける。プロジェクトごとの値を受ける引数は足さない。足す引数（`answer` の `--presentation`・`--after`・`--resume`・`--judged-base`・`--judged-config`、`present` の `--reask`、`dispatch-merge` の `--approval`・`--wait-run`・`--wait-listed`・`--wait-queue`）は、`present`・`answer`・MVV 判定の経路が返すコマンドに入る値だけである
 - **当たるモード**: リリース承認ゲートを持つモード（`standard`・`light` ほか）
 - **壊れうる箇所**:
   - `release-steps answer` を呼ぶ既存の経路（オーガナイザーのまとめたリリース・`waiting.md` の手順）で、結果の `outputs` が増え、同じ回答の打ち直しが正本を重ねなくなる。読む側は `state` だけを読むので影響しない。実装で呼び出し元を検索して確かめる
@@ -976,7 +988,7 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4795 | 実装する | — | `plugins/ndf/contracts/domains/release-forms.json`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`.ndf/project.json`、`plugins/ndf/src/ndf/domains/release/forms_decide.py`、`plugins/ndf/src/ndf/domains/release/land.py`、`plugins/ndf/src/ndf/domains/release/assemble.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/domains/release/materials_decide.py`、`plugins/ndf/src/ndf/domains/release/route_decide.py`、`plugins/ndf/src/ndf/domains/release/approval_decide.py`、`plugins/ndf/src/ndf/domains/records/reading.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/domains/docrebuild/cli.py`、`plugins/ndf/src/ndf/core/merge_approval.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/domains/release/trail.py`、`plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/skills/release/SKILL.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/skills/release/references/release-workflow.md`、`plugins/ndf/skills/release/assets/workflows/ndf-release.yml`、`.github/workflows/ndf-release-reusable.yml`、`plugins/ndf/skills/development-workflow/references/production-merge.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`plugins/ndf/tests/domains/release/test_release_forms.py`、`plugins/ndf/tests/domains/release/test_release_materials.py`、`plugins/ndf/tests/domains/records/test_reading_docs.py`、`plugins/ndf/tests/domains/release/test_trail.py`、`plugins/ndf/tests/adapters/test_ci_cli_target.py` |
+| #4795 | 実装する | — | `plugins/ndf/contracts/domains/release-forms.json`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/limits/release.dispatch-retry.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`.ndf/project.json`、`plugins/ndf/src/ndf/domains/release/forms_decide.py`、`plugins/ndf/src/ndf/domains/release/land.py`、`plugins/ndf/src/ndf/domains/release/assemble.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/domains/release/materials_decide.py`、`plugins/ndf/src/ndf/domains/release/route_decide.py`、`plugins/ndf/src/ndf/domains/release/approval_decide.py`、`plugins/ndf/src/ndf/domains/records/reading.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/domains/docrebuild/cli.py`、`plugins/ndf/src/ndf/core/merge_approval.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/domains/release/trail.py`、`plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/skills/release/SKILL.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/skills/release/references/release-workflow.md`、`plugins/ndf/skills/release/assets/workflows/ndf-release.yml`、`.github/workflows/ndf-release-reusable.yml`、`plugins/ndf/skills/development-workflow/references/production-merge.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`plugins/ndf/tests/domains/release/test_release_forms.py`、`plugins/ndf/tests/domains/release/test_release_materials.py`、`plugins/ndf/tests/domains/records/test_reading_docs.py`、`plugins/ndf/tests/domains/release/test_trail.py`、`plugins/ndf/tests/adapters/test_ci_cli_target.py` |
 
 ## 人へ残す判断
 
