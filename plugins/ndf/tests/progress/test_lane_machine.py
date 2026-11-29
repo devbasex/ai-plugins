@@ -715,7 +715,7 @@ def test_4575_a_used_up_continuing_launch_whose_seat_is_fixed_waits_for_the_requ
     assert got.endswith(
         "。続きの起動を使い切ったレーン w-b は、「起動に失敗した」のリクエストを `ndf lanes request close` で閉じると、"
         "耐久ワークフローが続きの起動を打ち直す。リクエストが開いていれば、計画を止めたまま閉じてよい。区切りで止めた計画で"
-        "リクエストがまだ開いていなければ、再開した後に開く）"
+        "リクエストがまだ書かれていなければ、再開した後に開く）"
     )
     empty = _split(own, {"w-b": {**_seat("w-b", None), "running": True}}, "w-a", 1)
     assert (empty.reopen, empty.working, empty.action, empty.need_cap) == (("w-b",), (), machine.RAISE_CAP, 2)
@@ -743,7 +743,7 @@ def test_4575_a_final_continuing_failure_is_not_told_to_be_retried_by_closing_th
     assert got.endswith(
         "。続きの起動が打ち直しても同じになる失敗で止まったレーン w-b（計画のレーン b・起動のキー next:s2:1・リクエスト req:3） は、"
         "リクエストを閉じても打ち直されない。リクエストが開いていれば、計画を止めたまま理由を読んで原因を除く。区切りで止めた計画で"
-        "リクエストがまだ開いていなければ、再開した後に開く。原因を除いても、今の `ndf lanes run` の間は打ち直されない。この版の "
+        "リクエストがまだ書かれていなければ、再開した後に開く。原因を除いても、今の `ndf lanes run` の間は打ち直されない。この版の "
         "`ndf lanes start` は実行中の計画を断り、区切りで止めた計画を再開しても前の起動の記録は残る。前の起動の記録を忘れて起動し直す"
         "再開の指示は、`ndf lanes start` が実行中の計画に再開の指示を書く版で使える）"
     )
@@ -752,7 +752,7 @@ def test_4575_a_final_continuing_failure_is_not_told_to_be_retried_by_closing_th
 def test_4575_the_request_to_close_is_named_by_the_lane_in_the_plan_the_launch_key_and_the_request_id():
     """続きの起動を使い切ったレーンの、閉じるリクエストの案内には、ラッパーの名前に計画上のレーンの名前・打ち直す起動のキー・
     リクエストの ID を添える。同じレーンに古い `/goal` の失敗のリクエストが開いていても、閉じる対象を取り違えないためである。
-    リクエストがまだ開いていなければ、そう書く。"""
+    リクエストがまだ書かれていなければそう書き、閉じていれば閉じたリクエストと書いて、記録した理由を読む場所を添える。"""
     own = machine.PlanLanes(
         "plan:own",
         (("w-a", True), ("w-b", True)),
@@ -767,7 +767,11 @@ def test_4575_the_request_to_close_is_named_by_the_lane_in_the_plan_the_launch_k
     assert "レーン w-b（計画のレーン b・起動のキー next:s2:1・リクエスト req:4） の「起動に失敗した」のリクエストを閉じて" in got
     unopened = replace(own, keys=(("w-b", "next:s2:1", ""),))
     got = machine.own_only_detail(_split(unopened, {"w-b": {**_seat("w-b", "lane-b:r2"), "running": True}}, "w-a", 1), 1, 1)
-    assert "w-b（計画のレーン b・起動のキー next:s2:1・リクエストはまだ開いていない）" in got
+    assert "w-b（計画のレーン b・起動のキー next:s2:1・リクエストはまだ書かれていない）" in got
+    shut = replace(own, closed=("req:4",))
+    got = machine.own_only_detail(_split(shut, {"w-b": {**_seat("w-b", "lane-b:r2"), "running": True}}, "w-a", 1), 1, 1)
+    assert "w-b（計画のレーン b・起動のキー next:s2:1・閉じたリクエスト req:4）" in got
+    assert "`ndf lanes status p6` の `closed_requests` から同じ ID の行を探し、`reason` で読む）" in got
 
 
 def test_4575_the_lanes_of_a_plan_give_the_open_request_of_the_used_up_launch_and_not_an_older_one():
@@ -791,7 +795,48 @@ def test_4575_the_lanes_of_a_plan_give_the_open_request_of_the_used_up_launch_an
         repo=REPO,
     )
     own = machine.lanes_of(view, {"b": []}, spent=("b",), keys=(("b", "next:s2:1"),))
-    assert own.keys == ((launch.view_wrapper(view, "b"), "next:s2:1", "req:3"),)
+    assert own.keys == ((launch.view_wrapper(view, "b"), "next:s2:1", "req:3"),) and own.closed == ()
+
+
+def test_4575_the_lanes_of_a_plan_give_the_closed_request_when_no_request_of_the_launch_is_open():
+    """使い切った起動のキーのリクエストが閉じたものだけなら、その ID を添えて閉じたリクエストに数え、まだ書かれていないと書かない。
+    照合する起動のキーが無ければ、リクエストを選ばない。"""
+    spec = lane.LaneSpec(name="b", machine_id="lane-b", kind="sprint", touches=("src/b",))
+    requests = {
+        "req:2": lane.Request("req:2", "b", {"kind": "launch_failed", "launch": "next:s2:1"}, "上限の設定を読めない", closed="閉じた"),
+    }
+    view = lane.PlanView(
+        machine_id="plan:own",
+        name="p6",
+        state="running",
+        rules=(),
+        formats={},
+        ndf_version=None,
+        lanes={"b": spec},
+        requests=requests,
+        repo=REPO,
+    )
+    own = machine.lanes_of(view, {"b": []}, spent=("b",), final=("b",), keys=(("b", "next:s2:1"),))
+    assert own.keys == ((launch.view_wrapper(view, "b"), "next:s2:1", "req:2"),) and own.closed == ("req:2",)
+    assert (machine.lanes_of(view, {"b": []}).keys, machine.lanes_of(view, {"b": []}).closed) == ((), ())
+
+
+def test_4575_a_final_lane_with_another_seat_keeps_its_slot_after_the_seat_is_restored():
+    """上限 2 で a が待ち、b にラッパーも席も無く、c が打ち直しても同じになる失敗で止まったうえで別の席も残るなら、c の席を戻しても
+    c は起動し直せず枠を占め続ける。そのため c は起動の許可が要る本数に入り、対処は `resolve-seat` でなく上限 3 への `raise-cap` になる。"""
+    own = machine.PlanLanes(
+        "plan:own",
+        (("w-a", True), ("w-b", True), ("w-c", True)),
+        seats=(("w-c", "lane-c:r2"),),
+        plan="p6",
+        spent=("w-c",),
+        final=("w-c",),
+    )
+    parts = _split(own, {"w-c": {**_seat("w-c", "lane-c:r1"), "running": True}}, "w-a", 2)
+    got = machine.own_only_detail(parts, 2, 2)
+    assert (parts.foreign, parts.clash_final, parts.held, parts.action, parts.need_cap) == (("w-c",), ("w-c",), 0, machine.RAISE_CAP, 3)
+    assert "登録の食い違いを確かめる必要があるレーンのうち w-c は、続きの起動が打ち直しても同じになる失敗でも止まっており" in got
+    assert "上限を 3 以上へ引き上げるまで起動できない" in got
 
 
 def test_4575_an_old_goal_failure_is_not_applied_after_the_next_of_the_same_work_started():

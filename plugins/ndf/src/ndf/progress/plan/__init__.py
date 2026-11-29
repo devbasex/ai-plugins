@@ -361,10 +361,11 @@ def release_counts(view: lane.PlanView) -> dict[str, int]:
 def closed_requests(view: lane.PlanView) -> list[dict[str, Any]]:
     """閉じたリクエストと回答（#3128）。レーンはまとめたリリースの回答（バージョン・リリース記録の PR）をここから読み、自分で探さない。
 
+    `reason` は開いたときの理由（「起動に失敗した」なら失敗の理由。閉じた後も上限の待ちの理由の文から ID で読む。#4575）、
     `closed` は閉じた理由、`release` はまとめたリリースの回答（採らずに閉じたリクエストは None）。
     """
     return [
-        {"request": r.key, "lane": r.lane, "kind": r.body.get("kind"), "closed": r.closed, "release": r.release}
+        {"request": r.key, "lane": r.lane, "kind": r.body.get("kind"), "reason": r.reason, "closed": r.closed, "release": r.release}
         for r in view.requests.values()
         if r.closed is not None
     ]

@@ -376,13 +376,19 @@ class Exhausted(NamedTuple):
     keys: tuple[tuple[str, str], ...] = ()
 
 
-def _resumed_after(state: RunState, sid: str) -> bool:
-    """スプリント `sid` の `/goal` の入れ直しが最後に失敗した後に、同じスプリントの回答の後の next が起動できたか。
+def _resumed(state: RunState) -> set[str]:
+    """`/goal` の入れ直しを最後に打った後に、回答の後の next が起動できたスプリントの ID。
 
-    起動できていれば、その作業は後続の起動で進行を再開したので、古い `/goal` の失敗をそのレーンに当てない。"""
-    goal, resume = f"{GOAL_PREFIX}{sid}", f"{NEXT_PREFIX}{sid}:"
-    last = max((i for i, h in enumerate(state.history) if h.key == goal), default=-1)
-    return any(h.ok and h.key.startswith(resume) for h in state.history[last + 1 :])
+    起動できていれば、その作業は後続の起動で進行を再開したので、古い `/goal` の失敗をそのレーンに当てない。起動の履歴を先頭から
+    1 回だけ走査し、スプリントごとに最後の `/goal` と成功した next の順序を求める（判定する作業ごとに走査し直さない）。"""
+    found: set[str] = set()
+    for h in state.history:
+        if h.key.startswith(GOAL_PREFIX):
+            found.discard(h.key.removeprefix(GOAL_PREFIX))
+        elif h.ok and h.key.startswith(NEXT_PREFIX):
+            # next のキーは `next:<スプリントの ID>:<回答の番号>`
+            found.add(h.key.removeprefix(NEXT_PREFIX).rpartition(":")[0])
+    return found
 
 
 def exhausted(state: RunState, eligible: Sequence[Launch], due: Collection[str]) -> Exhausted:
@@ -404,7 +410,7 @@ def exhausted(state: RunState, eligible: Sequence[Launch], due: Collection[str])
     あれば、そのキーで分類する。前に打ち直しても起動できない失敗で止まった `/goal` が残っていても、今の next が打ち直せる失敗で
     使い切ったなら、リクエストを閉じれば打ち直されるためである。
 
-    失敗した `/goal` の後に同じスプリントの回答の後の next が起動できていれば（`_resumed_after`）、その作業は進行を再開しているので、
+    失敗した `/goal` の後に同じスプリントの回答の後の next が起動できていれば（`_resumed`）、その作業は進行を再開しているので、
     古い `/goal` のキーを使わない。起動できた next は回答を `row_resumed` で済ませるので、そのスプリントは `Snapshot.answered` から外れ、
     `eligible` に続きの起動が無くなる。古い失敗を当てると、作業中のレーンを使い切ったと数え、待てば進む上限の待ちの対処を `recover` と
     誤るためである。
@@ -417,11 +423,10 @@ def exhausted(state: RunState, eligible: Sequence[Launch], due: Collection[str])
     keys = [(a.lane, a.key) for a in ahead if a.key in failed]
     snap = state.snapshot
     if snap is not None and snap.state != CANCELLED:
-        keys += [
-            (lane, f"{GOAL_PREFIX}{sid}")
-            for lane, _row, sid in snap.running
-            if lane not in current and f"{GOAL_PREFIX}{sid}" in failed and not _resumed_after(state, sid)
-        ]
+        stale = [(lane, sid) for lane, _row, sid in snap.running if lane not in current and f"{GOAL_PREFIX}{sid}" in failed]
+        # 起動の履歴は、古い `/goal` の失敗を当てる候補があるときだけ、判定ごとに 1 回走査する
+        resumed = _resumed(state) if stale else set()
+        keys += [(lane, f"{GOAL_PREFIX}{sid}") for lane, sid in stale if sid not in resumed]
     gave_up = [(lane, key) for lane, key in keys if lane not in scheduled]
     first = tuple(dict.fromkeys(lane for lane, _key in gave_up))
     picked = dict(reversed(gave_up))
