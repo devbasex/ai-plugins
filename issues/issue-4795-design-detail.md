@@ -65,7 +65,7 @@ plugins/ndf/
 | `src/ndf/domains/release/route_decide.py` | 変更 | マージする主体と、workflow が扱う PR かを決める | `branch_strategy`・`names_decide` | モジュール | 新設: `Merger`・`cd_handles`・`merger_of` |
 | `src/ndf/domains/release/approval_decide.py` | 変更 | CD の判定に固定した値の照合を足し、後処理の完了と起動の枠を決める | `release_approval` | モジュール | 変更: `judge`。新設: `Now`・`merge_done_candidates`・`merge_done`・`dispatch_slots` |
 | `src/ndf/domains/release/trail.py` | 変更 | 提示に固定する値と回答の照合・写し・却下のキューからの外しを行う | `release_approval`・`release_config`・`merge_approval` | モジュール | 変更: `Presented`・`present`・`Shown`・`answer`・`judged`。新設: `Answered`・`resume`・`rejected_hold` |
-| `src/ndf/domains/release/land.py` | 変更 | 判定で読んだ設定で `Lander` を作り、`--approval` の承認だけで進み、完了の記録を書く | `merge_method`・`approval_decide` | `Lander`・モジュール | 変更: `approval_state`・`ruleset_mismatch`・`Lander.__init__`・`Lander.land`・`Lander._merge`・`Lander._sync`・`Lander._fast_forward`。新設: `Lander._finish` |
+| `src/ndf/domains/release/land.py` | 変更 | 判定で読んだ設定で `Lander` を作り、`--approval` の承認だけで進み、完了の記録を書く | `merge_method`・`approval_decide` | `Lander`・モジュール | 変更: `approval_state`・`ruleset_mismatch`・`Lander.__init__`・`Lander.land`・`Lander._merge`・`Lander._sync`・`Lander._fast_forward`。新設: `Lander._record_release`・`Lander._finish` |
 | `src/ndf/domains/release/cli.py` | 変更 | `present`・`answer`・`merge` の引数と結果を変え、`dispatch-merge` を足す | `trail`・`dispatch` | モジュール | 変更: `cmd_present`・`present_routes`・`cmd_answer`・`cmd_approval_check`・`cmd_merge`・`cmd_materials`・`_answer_args`・`_ERRORS`。新設: `cmd_dispatch_merge`・`merge_next` |
 | `src/ndf/domains/release/dispatch.py` | 新設 | `dispatch-merge` の読み取り・記録・起動・待ち | `dispatch_decide`・`approval_decide`・`adapters` | モジュール | `run`・`send_once`・`wait_run`・`wait_listed`・`wait_queue`・`cancel_cause` |
 | `src/ndf/domains/release/dispatch_decide.py` | 新設 | `dispatch-merge` の表の判定（入出力なし） | `release_approval` | モジュール | `DispatchState`・`Action`・`decide`・`after_run`・`after_queue`・`after_listed`・`deadline_of`・`response_kind`・`pick_running`・`cancel_cause_of` |
@@ -812,16 +812,22 @@ plugins/ndf/
 | `Lander.land` | 同上 | 変更 | `(number: int) -> Landed` | `--approval` があれば最初に後処理の完了の記録を見て、あれば成功で終える |
 | `Lander._merge` | 同上 | 変更 | `(pull, deadline, method, bypass=False, jump=False, queue_only=False) -> Landed` | `queue_only` なら通常のマージを送らずキューへの追加だけを送る |
 | `Lander._sync` | 同上 | 変更 | `(pull, deadline, landed=None) -> Landed` | 戻す PR の経路と方式を、ベースブランチの規則の一覧から決めて `_merge` へ渡す |
-| `Lander._finish` | 同上 | 新設 | `(pull: Pull, done: Landed) -> Landed` | リリースの記録（これまで共通の workflow が別のコマンド `release-steps record` で書いたもの）を書き、それを含む後処理をすべて終えたときだけ完了の記録を投稿し、`GITHUB_OUTPUT` に `done_comment` を書く |
+| `Lander._record_release` | 同上 | 新設 | `(pull: Pull, landed: Landed) -> bool` | 本番の PR のマージを確かめた時点で、戻す PR より先に、リリースの記録（これまで共通の workflow が別のコマンド `release-steps record` で書いたもの）を書く。書けたか、要らなければ真 |
+| `Lander._finish` | 同上 | 新設 | `(pull: Pull, done: Landed, recorded: bool) -> Landed` | 戻す PR のマージとリリースの記録の両方を終えたときだけ完了の記録を投稿し、`GITHUB_OUTPUT` に `done_comment` を書く |
 | `cmd_merge` | `domains/release/cli.py` | 変更 | `(args) -> dict` | `--approval` を整数で受け、`merge_on: dispatch` で受けなければ `invalid` |
 
 - `approval_state`
   - 副作用: GraphQL 1 回（`read_pair`）。古い形の記録があるときだけタイムラインの GraphQL 1 回
+- `Lander._record_release`
+  - 事前条件: `--approval` を受けた実行で、本番の PR のマージを確かめた（`Landed` がマージ済みで `production_sha` がある）
+  - 手順: 設定がリリースの記録を求める（これまでの `outputs.records` が真）なら、`cmd_record` と同じ記録の関数（`record.write`。版を持たない設定では `_unversioned_result` と同じ書き込み）を同じプロセスの中で呼ぶ。呼ぶのは本番のマージを確かめた直後で、戻す PR のマージ（`_sync`）より前である。マージ済みからの再開（`Lander._resume_merged`）でも、戻す PR より先に呼ぶ
+  - 理由: リリースの記録は、本番へ反映したことの記録で、戻す PR の成否とは関わらない。これまでの共通の workflow も、本番へ反映済みで `production_sha` と `records` があれば、戻す PR で失敗していても記録を書いた。戻す PR の後に置くと、戻す PR が失敗し続けて再開の上限に当たった場合に、本番は出ているのにリリースの記録が欠ける
+  - 事後条件: 記録の関数が失敗しても、戻す PR のマージへ進む（`False` を返す）。戻す PR と記録は独立に進め、どちらか片方の失敗で他方を省かない
 - `Lander._finish`
   - 事前条件: `--approval` を受けた実行である
-  - 手順: (1) 本番の PR のマージと戻す PR のマージを終えたかを見る。(2) 設定がリリースの記録を求める（これまでの `outputs.records` が真）なら、`cmd_record` と同じ記録の関数（`record.write`。版を持たない設定では `_unversioned_result` と同じ書き込み）を同じプロセスの中で呼ぶ。(3) (1) と (2) がすべて成功したときだけ、後処理の完了の記録を投稿する。結果に記録の済んだことを示す出力（`recorded` など）は足さない。下の事後条件のとおり、workflow は出力ではなく `approval` の入力の有無で記録の担当を決めるので、読み手が無いためである
+  - 手順: (1) 戻す PR のマージを終えたかを見る。(2) `_record_release` が真を返したかを見る。(3) (1) と (2) がどちらも成り立つときだけ、後処理の完了の記録を投稿する。戻す PR の成功は、完了の記録の条件であって、リリースの記録の条件ではない。結果に記録の済んだことを示す出力（`recorded` など）は足さない。下の事後条件のとおり、workflow は出力ではなく `approval` の入力の有無で記録の担当を決めるので、読み手が無いためである
   - 事後条件: 戻す PR かリリースの記録のどれかが残っていれば、完了の記録を書かない。完了の記録があるのに、リリースの記録が欠けている状態を作らない。`approval` を受けた実行では、リリースの記録を書くのは `release-steps merge` だけである。共通の workflow は、`approval` の入力が空でなければ、マージのコマンドの成否や `production_sha`・`records` の出力によらず `release-steps record` を打たない。これまでの workflow は、マージのコマンドが失敗しても `production_sha` と `records` があれば `record` を打つ。成功の出力で分けると、記録を書いた後に完了の記録の投稿だけが失敗した実行で、同じ実行の中で記録のための CLI が余分に 1 回起動し、書いた記録を GitHub から読み直すためである。記録が欠けた実行は、マージ済みからの再開（`Lander._resume_merged`）が補う。`approval` を受けない実行は、これまでどおり共通の workflow が `release-steps record` を打つ
-  - 再開: 記録の関数は、既にある記録を重ねずに書く（`record.write` の `WRITTEN` と既存の区別）。そのため、記録の途中で失敗した実行の後に、マージ済みからの再開（`Lander._resume_merged`）で `_finish` をもう一度通ると、欠けた記録だけを補ってから完了の記録を書く
+  - 再開: 記録の関数は、既にある記録を重ねずに書く（`record.write` の `WRITTEN` と既存の区別）。そのため、記録の途中で失敗した実行の後に、マージ済みからの再開（`Lander._resume_merged`）で `_record_release` と `_finish` をもう一度通ると、欠けた記録だけを補い、戻す PR も済んでいれば完了の記録を書く
   - 副作用: リリースの記録の書き込み（これまで別のコマンドで打った分を移すので、CLI の起動は 1 回減る）、完了の記録の投稿 1 回、`GITHUB_OUTPUT` への 1 行
 
 ### 異常系の処理
@@ -831,7 +837,7 @@ plugins/ndf/
 | `approval_state` | 固定した値が違う | 承認の後に設定・マージ先・主体が変わった | `judge` | 承認待ちを返す | `release-steps merge` の承認待ちと `outputs.stale` | 資料を作り直す |
 | `Lander.land` | 完了の記録を読めない | REST の失敗 | `run_artifacts`・`workflow_run` | 記録が無いものとして判定へ進む | 無し | マージ済みからの再開で重ならない |
 | `cmd_merge` | 承認の ID が整数でない・無い | 手で起動した | argparse・設定の値 | 止める | `invalid` | `dispatch-merge` で起動する |
-| `Lander._finish` | リリースの記録を書けない | REST の失敗・記録の前提の不足 | 記録の関数 | 完了の記録を書かず、成果物も上げずに失敗で終える（本番は出ている） | `stopped` と理由 | `dispatch-merge` がマージ済みからの再開で起動し直し、欠けた記録を補ってから完了の記録を書く |
+| `Lander._record_release` | リリースの記録を書けない | REST の失敗・記録の前提の不足 | 記録の関数 | 戻す PR のマージへは進む。完了の記録を書かず、成果物も上げずに失敗で終える（本番は出ている） | `stopped` と理由 | `dispatch-merge` がマージ済みからの再開で起動し直し、欠けた記録を補ってから完了の記録を書く |
 | `Lander._finish` | 完了の記録を書けない | REST の失敗 | `Publisher.comment` | 成果物を上げずに失敗で終える（本番は出ている） | `stopped` と理由 | `dispatch-merge` がマージ済みからの再開で起動し直し、記録を書き直す |
 
 ### 既存の部品の再利用
@@ -847,7 +853,7 @@ plugins/ndf/
 | `approval_state`（`test_release_approval.py`） | 4 行が同じ承認で承認 | 3 行を持つ MVV 判定 | マージ先を本番以外へ変えると承認待ち |
 | `Lander.land`（`test_release_approval.py`） | 完了の記録がある承認で判定へ進まない | キューへの追加だけで終わった先の実行では判定へ進む | `--approval` が別の承認なら承認待ち |
 | `Lander._sync` | 本番だけにキューがあると戻す PR は通常のマージ | ベースにもキューがあればキューへの追加と、その方式（`squash`） | — |
-| `Lander._finish` | リリースの記録を書いた後に完了の記録を 1 件書く | 記録が既にある再開で、記録を重ねずに完了の記録を書く | リリースの記録の書き込みが失敗すると、完了の記録も `done_comment` も書かない |
+| `Lander._record_release`・`Lander._finish` | リリースの記録を戻す PR より先に書き、両方を終えた後に完了の記録を 1 件書く | 記録が既にある再開で、記録を重ねずに完了の記録を書く | リリースの記録の書き込みが失敗すると、完了の記録も `done_comment` も書かない。戻す PR のマージが失敗し続ける偽の GitHub で、初回と再開（`_resume_merged`）を再開の上限まで繰り返しても、リリースの記録は初回に 1 件だけ書かれて残り、完了の記録は書かれない |
 
 ## GitHub の読み書き（`adapters/github.py`・`github_merge.py`・`github_rules.py`・`ci.py`）
 
