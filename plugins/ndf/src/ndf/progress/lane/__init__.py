@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -529,15 +529,7 @@ def _begin_locked(conn: sa.Connection, sprint_id: str, stage: str, got: _Fetched
     holding = _impl_holding(row)
     phase = definition.implementation_phase()
     if waiting:
-        if holding:
-            first = row.hold_base
-            base = row.held.get("base") if row.held is not None else None
-            ref, base_sha = first if first else (None, None)
-        elif got.sha is None or got.base is None:
-            return None
-        else:
-            base, ref, base_sha = got.base.branch, got.base.ref, got.sha
-        return HoldResult(held=HoldItem(stage, phase, tuple(waiting), base=base, ref=ref, base_sha=base_sha))
+        return _held_result(row, holding, got, HoldItem(stage, phase, tuple(waiting)))
     if not holding and got.sha is not None:
         return None
     payload: dict[str, Any] = {"phase": phase, "stage": stage, "review": False}
@@ -552,6 +544,19 @@ def _begin_locked(conn: sa.Connection, sprint_id: str, stage: str, got: _Fetched
     if payload["review"]:
         return HoldResult(review=True, drift=found_drift)
     return HoldResult(enter=True, drift=found_drift if holding else None)
+
+
+def _held_result(row: LaneRow, holding: bool, got: _Fetched, item: HoldItem) -> Optional[HoldResult]:
+    """待つときの結果。基準は、待っている行なら最初の待ちの値、新しく待つなら排他の外で読んだ値。読めていなければ None（やり直す）。"""
+    if holding:
+        first = row.hold_base
+        base = row.held.get("base") if row.held is not None else None
+        ref, base_sha = first if first else (None, None)
+    elif got.sha is None or got.base is None:
+        return None
+    else:
+        base, ref, base_sha = got.base.branch, got.base.ref, got.sha
+    return HoldResult(held=replace(item, base=base, ref=ref, base_sha=base_sha))
 
 
 def review_drift(conn: sa.Connection, sprint_id: str, reason: str) -> Optional[int]:
