@@ -559,7 +559,7 @@ plugins/ndf/
 | `after_run` | 同上 | 新設 | `(s: DispatchState, run: RunFacts, cancel: Optional[str]) -> Action` | `--wait-run` の完了の表 |
 | `after_queue` | 同上 | 新設 | `(s: DispatchState) -> Action` | `--wait-queue` のキューを出た後の表 |
 | `after_listed` | 同上 | 新設 | `(s: DispatchState, status: Optional[str]) -> Action` | 載るまでの上限に当たった後の稼働状況ごとの分岐 |
-| `deadline_of` | 同上 | 新設 | `(s: DispatchState, given: Optional[str], own_intent_at: Optional[str]) -> Optional[str]` | 「期限の起点」の箇条で期限を決める（マージ済みでは `None`） |
+| `deadline_of` | 同上 | 新設 | `(s: DispatchState, given: Optional[str], own_intent_at: Optional[str]) -> Optional[str]` | 「期限の起点」の箇条で期限を決める（マージ済みでは `None`）。起点は、`s.slots` の最も新しい有効な再開の記録（無ければ「再開: なし」）と同じ再開の ID を持つ意図の記録の、最も早い投稿時刻である |
 | `response_kind` | 同上 | 新設 | `(status: Optional[int], run_id: Optional[int]) -> str` | `rejected`（4xx）・`uncertain`（応答なし・5xx）・`run`（200 と ID）・`accepted`（204） |
 | `pick_running` | 同上 | 新設 | `(runs: Sequence[RunFacts]) -> Optional[RunFacts]` | `in_progress` を優先し、無ければ最も遅く作られた未完了 |
 | `cancel_cause_of` | 同上 | 新設 | `(annotations: Optional[Sequence[str]]) -> str` | `human`・`operational`・`unknown`（読めない・無い・合わない注記は `unknown`） |
@@ -580,6 +580,10 @@ plugins/ndf/
   - 副作用: 投稿 2 回・コメントの一覧の読み直し 1 回・起動の要求 1 回
 - `wait_run`・`wait_listed`・`wait_queue`
   - 事後条件: 期限は `--deadline` をそのまま使い、決め直さない。偽の時計と偽の眠りを受ける（`poll` の引数）
+- `deadline_of`
+  - 事後条件: PR がマージ済みなら `None`。`--reopen` の実行では `given` を無視する。それ以外で `given` があれば `given` を返す。今の再開の区間に意図の記録があれば、その最も早い投稿時刻に `ci_budget` を足した時刻を返す。無ければ `own_intent_at`（自分が書いた意図の記録の `created_at`）から決め、それも無ければキューへの追加時刻から決める。どれも無ければ `None`
+  - 再開の後の初回の起動: 今の再開の区間に意図の記録が無いので、`own_intent_at` から決める。再開の前の区間の記録の時刻は使わない
+  - セッションを替えた後の待ちの再開: `given` が無い `dispatch-merge`・`--recheck` は、コメントの一覧から同じ起点を求め直す
 
 ### 異常系の処理
 
@@ -657,6 +661,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
+| `deadline_of` | 再開の記録が無い一覧で、最初の意図の記録から期限を決める | 再開の前の意図の記録が期限を過ぎた一覧で `--reopen` を打つと、再開の後の自分の意図の記録から期限を決める。再開の後に `--deadline` 無しで打ち直すと、再開の後の最初の意図の記録から同じ期限になる | `--reopen` に再開の前の `--deadline` を渡しても使わない |
 | `decide` | 設計文書の「`dispatch-merge` の打ち直し」の試験の箇条 | 2 ページ目の実行・`waiting`・`pending`・`updated_at` と `mergedAt` が同じ秒 | 上限・期限・取り消し・`approval_stale` の各行 |
 | `send_once` | 起動の要求が 1 回 | 残りの枠が 1 回で 2 つが並ぶ順 | 意図の記録を書けないと送らない |
 | `merge_done` | 成果物がそろう記録を数える。`cd.workflow` に `ndf-release.yml` 以外の名前（`release-cd.yml`）を宣言した設定でも数える | 期限切れの印 `expired` が真でも数える | 指す実行が無い・別の承認・`failure`・成果物が無い・読めない・実行の `path` が宣言した workflow と違う |
