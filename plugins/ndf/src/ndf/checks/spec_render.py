@@ -164,6 +164,10 @@ def args_schema(command: CommandSpec) -> dict[str, Any]:
         dependent = {a.name: list(a.requires) for a in args if a.requires}
         if dependent:
             branch["dependentRequired"] = dependent
+        groups = list(dict.fromkeys(a.one_of for a in args if a.one_of))
+        if groups:
+            exactly = [{"oneOf": [{"required": [n]} for n in g]} for g in groups]
+            branch |= exactly[0] if len(exactly) == 1 else {"allOf": exactly}
         branches.append(branch)
     return {
         "$schema": JSON_SCHEMA,
@@ -317,7 +321,13 @@ def _arg_text(arg: Arg) -> str:
     """引数 1 つを 1 行の文にする（名前・型・必須か・既定値・取りうる値・説明）。細部は引数のスキーマが持つ。"""
     name = arg.name if not arg.aliases else f"{arg.name}（{'・'.join(arg.aliases)}）"
     kind = arg.type if arg.items is None else f"array of {'array of ' if arg.repeated else ''}{arg.items}"
-    parts = [kind, "必須" if arg.required else "任意"] + (["位置"] if arg.positional else [])
+    need = "必須" if arg.required else "任意"
+    others = [code(n) for n in arg.one_of if n != arg.name]
+    if len(others) == 1:
+        need = f"{others[0]} とどちらか一方が必須"
+    elif others:
+        need = f"{'・'.join(others)} と合わせてどれか 1 つが必須"
+    parts = [kind, need] + (["位置"] if arg.positional else [])
     if arg.default is not None:
         parts.append(f"既定 {_value(arg.default)}")
     if arg.choices:

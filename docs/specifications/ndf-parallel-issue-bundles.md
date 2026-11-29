@@ -1,4 +1,4 @@
-# 並列の計画: 課題のまとまりでスプリントを組み、まとまりごとにレビューする
+# 並列開発計画: 課題のまとまりでスプリントを組み、まとまりごとにレビューする
 
 ## この仕様の今の状態
 
@@ -11,9 +11,9 @@
 
 ## 概要
 
-**並列の計画のスプリントのレーンは、似た課題を「課題のまとまり」へまとめて組める。** まとまり 1 つが実装の Pull Request 1 本に
+**並列開発計画のスプリントのレーンは、似た課題を「課題のまとまり」へまとめて組める。** まとまり 1 つが実装の Pull Request 1 本に
 なり、その Pull Request はスプリントブランチへ入る前に、まとまりの差分だけを範囲にして cross-review を回す。同じスプリントの
-異なるまとまりの見込みが重なれば、並列の計画の検査（`parallel.py check`）が警告と組み替えの案を出す。
+異なるまとまりの見込みが重なれば、並列開発計画の検査（`parallel.py check`）が警告と組み替えの案を出す。
 
 例: スプリントのレーンの入力が次のとき、まとまりは `review-scope`（#3004・#3001。代表は #3004）・`issue-3010`・`issue-3012` の
 3 つになる。実装のプランは `impl-3004`・`impl-3010`・`impl-3012` の 3 本で、それぞれが Pull Request をスプリントブランチへ
@@ -24,7 +24,7 @@
  "bundles": [{"name": "review-scope", "issues": [3004, 3001]}]}
 ```
 
-**まとまりの欄（`bundles`）を書いたレーンだけが、この組み方になる。** 欄の無い計画のレーン・並列の計画を経ない単独のスプリント・
+**まとまりの欄（`bundles`）を書いたレーンだけが、この組み方になる。** 欄の無い計画のレーン・並列開発計画を経ない単独のスプリント・
 開発ループのスプリントは、課題ごとの実装のプランと、スプリントの Pull Request の全差分への cross-review 1 回で組まれる。
 
 この文書は、まとまりの形・検査の規則・スプリントの組み方の契約と、その形にした理由を持つ。手順は Skill の文書が正本である。
@@ -47,11 +47,11 @@
 
 | コンテキスト | 何の語が 1 つの意味に決まるか |
 | --- | --- |
-| 並列の計画（`parallel`） | レーン・課題のまとまり・代表の課題・見込みの重なり |
+| 並列開発計画（`parallel`） | レーン・課題のまとまり・代表の課題・見込みの重なり |
 | スプリントの進行（`sprint`） | 実装のプラン・課題の Pull Request・スプリントの Pull Request |
 | 収束レビュー（`cross-review`） | レビュー範囲・ラウンド |
 
-関係は公開された言語である。並列の計画が並列の計画の記録（`plan.json`。pydantic のモデル `ParallelPlan`）の形を公開し、
+関係は公開された言語である。並列開発計画が並列開発計画の記録（`plan.json`。pydantic のモデル `ParallelPlan`）の形を公開し、
 スプリントの進行はそのまとまりの欄を読むだけで書き換えない。収束レビューはまとまりを知らず、Pull Request の base と head から
 レビュー範囲を求める。
 
@@ -188,7 +188,7 @@ graph TD
 
 ## データ・設定
 
-並列の計画の記録（`plan.json`）のスプリントのレーンの入力に、任意の欄 `bundles` を持つ。版（`version: 1`）は変えず、
+並列開発計画の記録（`plan.json`）のスプリントのレーンの入力に、任意の欄 `bundles` を持つ。版（`version: 1`）は変えず、
 リポジトリの設定は増やさない。まとまりの形の正本は `ParallelPlan` の pydantic のモデルで、契約の登録
 （`plugins/ndf/contracts/files/plan-json.json`）は変えない。
 
@@ -238,7 +238,7 @@ graph TD
 
 ### スプリントブランチ宛ての Pull Request の区分
 
-`pr-steps.py plan` の `metrics.review` は、スプリントブランチ宛てでも、動いている並列の計画のこのレーンにまとまりの記録があれば
+`pr-steps.py plan` の `metrics.review` は、スプリントブランチ宛てでも、動いている並列開発計画のこのレーンにまとまりの記録があれば
 `true` を返す（`pr_mode.needs_review(base, bundled)`）。宛て先の区分 `metrics.target` は `sprint` のままである。計画を読めない・
 壊れた計画は `false`（まとまりの無い扱い）にする。壊れた計画のレーンはスプリントの組み立てが止めるためである。
 
@@ -289,4 +289,4 @@ https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/propos
 - [ndf-loop-selection-touch-estimate.md](ndf-loop-selection-touch-estimate.md): 見込みの出し方と規則 `I21`
 - [cross-review-review-scope.md](cross-review-review-scope.md): レビュー範囲
 - [ndf-supervise-base-sync.md](ndf-supervise-base-sync.md): スプリントの検査のプランと base-sync
-- [ndf-execution-plan-and-parallel-capacity.md](ndf-execution-plan-and-parallel-capacity.md): 実行計画と並列の容量
+- [ndf-execution-plan-and-parallel-capacity.md](ndf-execution-plan-and-parallel-capacity.md): スプリント実行計画（当時は Markdown の表）と並列の容量

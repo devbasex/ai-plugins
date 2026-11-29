@@ -148,7 +148,7 @@ supervisor と worker が同じ作業や外部への書き込みを重ねる。�
 `transcript_agents.py` / `--agents` / `AgentRecord` は層の語、`context-window.md` / `--window-limit` /
 `fixed` / `peak` / `work` は量の語である。
 
-**並行の本数は supervisor で数え、worker はその 1 本の中に収める。** 実行計画の 1 本は
+**並行の本数は supervisor で数え、worker はその 1 本の中に収める。** スプリント実行計画（当時は Markdown の表）の 1 本は
 supervisor 1 つ（1 つの worktree）に当たる。同時に動かす worker は 1 つの supervisor につき既定
 1 つで、増やすときは `parallel-measure.py capacity` を測り直して 1 本の見込みを上げてから増やす
 （[ndf-execution-plan-and-parallel-capacity.md](ndf-execution-plan-and-parallel-capacity.md)）。

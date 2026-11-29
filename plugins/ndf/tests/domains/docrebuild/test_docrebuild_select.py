@@ -43,7 +43,7 @@ def test_kind_of(path: str, issues: set[int], kinds: tuple[str, ...], kind: Opti
         ("省いた文書: 設計書\n", True),
         ("# 計画\n省いた文書: 設計書（a）\n##\n", True),
         ("# 計画\n## 修正対象\n省いた文書: 設計書（課題 1）\n", False),
-        ("# 計画\n省いた文書: 実行計画（課題 1・PR 1）\n", False),
+        ("# 計画\n省いた文書: スプリント実行計画（課題 1・PR 1）\n", False),
         ("# 計画\n省いた文書: 詳細設計書（別ファイル）（a）\n", False),
         ("# 計画\n省いた文書: 設計書類\n", False),
         ("# 計画\n 省いた文書: 設計書\n", False),

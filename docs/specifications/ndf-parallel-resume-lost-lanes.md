@@ -2,9 +2,9 @@
 
 ## 概要
 
-**開発コンテナの再起動などでレーンの conductor が消えても、`ndf lanes start <計画のファイル>` を 1 回打てば、実行中のレーンが止まった所から続く。** `start` と、`ndf lanes run` の起動し直しは、実行中の作業（スプリントか開発ループ）へ「再開の指示」を書く。耐久ワークフローは指示を読み、消えたレーンだけを、今ある続きの入力で 1 回起動し直す。
+**開発コンテナの再起動などでレーンの conductor が消えても、`ndf lanes start --resume <計画名>`（か、作成のときと同じファイルを渡す `ndf lanes start <計画のファイル>...`）を 1 回打てば、実行中のレーンが止まった所から続く。** `start` と、`ndf lanes run` の起動し直しは、実行中の作業（スプリントか開発ループ）へ「再開の指示」を書く。耐久ワークフローは指示を読み、消えたレーンだけを、今ある続きの入力で 1 回起動し直す。
 
-例: 3 本のレーンが実行中の作業を持つ計画 p1 で、コンテナが再起動してラッパーと `ndf lanes run` がすべて消えた。新しい会話で `ndf lanes start p1.json` を打つと、終了コード 0 で `ndf lanes run p1 --instructed` が切り離して起動する。次の読み直しで 3 本の conductor が通常の起動と同じ名前のラッパーで起動し直され、スプリントは `/goal` の行と `ndf progress next <ID>` から続く。計画・レーン・作業の記録は作り直さない。`run.log` には 1 レーン 1 行で起動し直したことが残る。
+例: 3 本のレーンが実行中の作業を持つ計画 p1 で、コンテナが再起動してラッパーと `ndf lanes run` がすべて消えた。新しい会話で `ndf lanes start --resume p1` を打つと、終了コード 0 で `ndf lanes run p1 --instructed` が切り離して起動する。次の読み直しで 3 本の conductor が通常の起動と同じ名前のラッパーで起動し直され、スプリントは `/goal` の行と `ndf progress next <ID>` から続く。計画・レーン・作業の記録は作り直さない。`run.log` には 1 レーン 1 行で起動し直したことが残る。
 
 あわせて次の 2 つも直した。どちらも、レーンを続けて起動し直す再開で当たる断りである。
 
@@ -108,7 +108,7 @@
 
 | 呼び出し | 振る舞い |
 | --- | --- |
-| `ndf lanes start <計画のファイル>`（実行中の計画） | 指示を書く。実行のキーのロックを待たずに 1 回だけ試し、取れれば放して `ndf lanes run <計画名> --instructed` を切り離して起動する。取れなければ（`run` が動いている）起動せず、`metrics.run_pid` を null にする。どちらも成功 |
+| `ndf lanes start --resume <計画名>`・`ndf lanes start <計画のファイル>...`（実行中の計画） | 指示を書く。実行のキーのロックを待たずに 1 回だけ試し、取れれば放して `ndf lanes run <計画名> --instructed` を切り離して起動する。取れなければ（`run` が動いている）起動せず、`metrics.run_pid` を null にする。どちらも成功 |
 | 同（区切りで止めた計画） | 区切り停止から再開し、実行中の作業が残れば指示も書く。ロックは試さず `--instructed` で起動する。後から起動した `run` がロックを取れなければ、`run.log` へ理由を残して終わる |
 | 同（未着手） | 指示は書かない。それ以外は 11.0.52 と同じ |
 | 同（完了・中止） | 断る |
@@ -265,7 +265,7 @@
 
 | コマンド | この仕様に当たる部分 |
 | --- | --- |
-| `ndf lanes start <計画のファイル>` | 「指示を書く」。結果の `metrics.run_pid` は null を取りうる（`lanes.result` のスキーマ） |
+| `ndf lanes start --resume <計画名>`・`ndf lanes start <計画のファイル>...` | 「指示を書く」。結果の `metrics.run_pid` は null を取りうる（`lanes.result` のスキーマ） |
 | `ndf lanes run <計画名> [--instructed]` | 「指示を書く」（`lanes.args`） |
 | `ndf relay spawn --replace --seat <席> --seated` | 「席が無い続きの起動」。断りの `items[].refusal` に `no-seat`（`relay.result`） |
 | `ndf loop start <名前> --row <ID> --session <S> --takeover` | 「開発ループの引き継ぎ」（`loop.args`） |

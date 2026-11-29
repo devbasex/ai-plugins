@@ -148,7 +148,7 @@ MVV のレッドラインで人へ戻すという要求がそれを決める。
 | 副命令 | 主な入力 | 0 のときの `metrics` | 1 / 3 |
 | --- | --- | --- | --- |
 | `start [<名>] [--milestones] [--budget-*] [--no-goal]` | `loop` 節・`auto` 節・プロジェクト MVV・記録 | `status`（`new` / `resumed` / `in_lap`）・`next`（`in_lap` は引継ぎ文書の「次にやること」を指す。`resumed` は `loop select` か、止まった理由ごとの続き） | 1 = 使ってよい条件に当たらない（`items` に理由、`next` に `/ndf:development-workflow #<課題>`。記録を作らない）/ 3 = 止まった理由が解けていない |
-| `select <名>` | `upkeep.py rank`（その場で打つ）・マイルストーンの説明・記録・並列の計画の依頼の答え（待たずに読む） | `status: selected`・`selected`・`excluded`・`milestone`・`rank_digest`（候補 0 件で見直しを挟むときは `status: review_first`・`next`。答えの届いた保留したループの 1 回があれば `status: finish`・`lap`・`pipeline`） | 1 = 進行中のループの 1 回がある・`rank` が 0 と 20 以外を返した / 3 = 止まったまま・境の判定で止まった・`no_issue` / `outside_mvv` / `waiting_only` |
+| `select <名>` | `upkeep.py rank`（その場で打つ）・マイルストーンの説明・記録・並列開発計画の依頼の答え（待たずに読む） | `status: selected`・`selected`・`excluded`・`milestone`・`rank_digest`（候補 0 件で見直しを挟むときは `status: review_first`・`next`。答えの届いた保留したループの 1 回があれば `status: finish`・`lap`・`pipeline`） | 1 = 進行中のループの 1 回がある・`rank` が 0 と 20 以外を返した / 3 = 止まったまま・境の判定で止まった・`no_issue` / `outside_mvv` / `waiting_only` |
 | `exclude <名> <課題> --reason <文>` | 選定の後・`sprint` の前の進行中のループの 1 回 | `select` と同じ形（選定をやり直す） | 1 = スプリントを組むループの前の 1 回が無い / 3 = すべて外れた（そのループの 1 回を取り下げ、除外の行は残す） |
 | `sprint <名> --judgments F [--mode M] [--dev V [--prod V]] [-- <new sprint に足す引数>]` | 進行中のループの 1 回の選定・判定の根拠のファイル・ループの前の 1 回の `refine.deferred` | `status: sprint`・`mode`（算出したモード）・`judgments`（課題の番号 → 判定表の順）・`state_path`・`out`・`manifest`・`close_command`・`queue`・`pipeline`（出し直しの指摘を持つ課題は、すべてのループの記録から回を集めて `<ループの 1 回のディレクトリ>/revise-<課題>.json` へ書き、`new sprint --revise-note` で渡す。読めなかったループは `items` に `skipped_loop` で出る） | 1 = 進行中のループの 1 回が無い・設計承認ゲートの後のループの 1 回・`--dev` なしで `--prod` を渡した・判定の根拠のファイルが無い・読めない・根拠が契約に合わない・`--mode` が算出したモードと違う（何も変えずに断る。根拠の理由は `items` に 1 件ずつ） / 2 = `--judgments` を渡さない（引数の誤り） / 3 = `init`・`new sprint`・`new close` のどれかが断った（`refused`） |
 | `gate <名> --done <D>` | 承認ゲートで止まった done・`mvv-gate.jsonl`・スプリント状態 | `status: continue`・`gate: 1`・`waiting`・`pipeline`（残りで続く）、またはループの 1 回を締めて `ndf_next` | 1 = 組んだループの 1 回が無い・done に承認ゲートが無い / 3 = `gate2_returned`・`mvv_changed`・続きを組めない（`refused`）・締めた後の境の判定 |
@@ -188,7 +188,7 @@ MVV のレッドラインで人へ戻すという要求がそれを決める。
    行は件数に数えない。`boundary.empty` なら 0 件）、大きい課題の枠が当てたとき（`large_slot.status` が `当てた`）の `large_slot.slice`、品質の枠の課題（`quality_slot.issues`）である
 2. 説明にスプリント MVV（`## Mission` / `## Vision` / `## Value`）があり、その sha256 が `sprint_mvv_approvals` に無い
    マイルストーンは、候補をすべて「スプリント MVV が未承認」で外す
-3. 候補ごとに外す理由を順に見る: 「人の判断待ち（開発ループ <名>）」（並列の計画のレーンで、前のループの答えのまだの行が問いの一覧へ出る課題）→「人の判断待ち（棚卸し）」（`waiting_decision`）→「人の判断待ち」（答えの無い行）→
+3. 候補ごとに外す理由を順に見る: 「人の判断待ち（開発ループ <名>）」（並列開発計画のレーンで、前のループの答えのまだの行が問いの一覧へ出る課題）→「人の判断待ち（棚卸し）」（`waiting_decision`）→「人の判断待ち」（答えの無い行）→
    「差し戻し」（`rejected`）→「設計 PR がマージ待ち（<マージの結果の理由>）」（`approved` で `merged_at` が無く、`gh pr view` が `MERGED` でない。
    `MERGED` なら `merged_at` を足して以後打たない。宛先が本番の設計 PR は「設計 PR の宛先が本番（リリース承認ゲートで人がマージする）」）→ このループの 1 回の `excluded` の理由 →
    「前提の課題の実装待ち（#<番号> …）」（`rank` の行の `prerequisites`。見積もりの記録と並列の組が宣言した、閉じていない
@@ -211,7 +211,7 @@ MVV のレッドラインで人へ戻すという要求がそれを決める。
    （`values` は対象のマイルストーンか理由ごとの件数）。候補が 0 件のときは、ループの前の 1 回を締めてから見直しを挟んでいなければ止まらずに `status: review_first` を返し、
    `next` に見直しの起動の判定（`upkeep.py depth due review --no-issue`）・見直し・選定のやり直しを置く。見直しの後も 0 件なら `no_issue` で止まる
    （`lib/sprint_loop_select.py` の `review_first`。#2315）。答えを待つ作業（保留したループの 1 回か、オーガナイザーへ送った答えの無い設計の承認）が
-   残るときは、見直しを挟まず `waiting_only` で止まる（下の「保留したループの 1 回（並列の計画のレーン）があるときの境の順」）
+   残るときは、見直しを挟まず `waiting_only` で止まる（下の「保留したループの 1 回（並列開発計画のレーン）があるときの境の順」）
 
 `rank` の 20（段階の欠けた課題がある）は、欠けた課題が `rows` に載らないだけなので続ける。
 
@@ -258,7 +258,7 @@ MVV のレッドラインで人へ戻すという要求がそれを決める。
 | 同上で残りが無い | ループの 1 回を `人へ戻した`（設計が完了しなかった課題があれば `失敗`）で締め、境の判定へ進む |
 | 同上で続きを組めない | `refused`（`step: 続きの queue`）で止まる |
 | 設計承認ゲート以外（リリース承認ゲート） | 判定の写しをループの 1 回へ足し、止まった計画を `gate2_plan` に控え、`gate2_returned`（`values: {pr, verdict, reasons}`）で止まる。本番は出さない |
-| リリースの依頼のプラン（フェーズ `リリースの依頼`。並列の計画のレーン） | リリース承認ゲートとして止まらず、ループの 1 回を `リリース待ち` で締める。`release` に依頼のプラン・依頼の記録（`work/request.txt`）・依頼の id・計画名・同じ queue の残りのステージ・まとめのプラン（`close_plans`）を残し、まとめは流さない。境の判定へ進む |
+| リリースの依頼のプラン（フェーズ `リリースの依頼`。並列開発計画のレーン） | リリース承認ゲートとして止まらず、ループの 1 回を `リリース待ち` で締める。`release` に依頼のプラン・依頼の記録（`work/request.txt`）・依頼の id・計画名・同じ queue の残りのステージ・まとめのプラン（`close_plans`）を残し、まとめは流さない。境の判定へ進む |
 
 リリース承認ゲートの答えは、止まった時刻より後の、ループの 1 回の状態の `リリース承認ゲート` の利用者の記録（`by` が `mvv` でない）と
 `gate-rejections.jsonl` の差し戻しのうち最新のもので決める。
@@ -279,11 +279,11 @@ MVV のレッドラインで人へ戻すという要求がそれを決める。
 | --- | --- | --- | --- |
 | 1 | `user_stop` | `.ndf/loop/<名>/stop` がある | `{at}` |
 | 2 | `mvv_changed` | プロジェクト MVV が未承認か、sha256 が開始時と違う | `{started, now}` |
-| 2 の次 | `answer_hold` | 並列の計画のレーンで、止める指示のファイルが自分を範囲に含み、承認の要らない候補（設計を要らない課題。承認した設計など）が選べない。範囲に入っているかは保留したループの 1 回の残りを流した後に読み、範囲なら選定が設計を要る課題を理由「答え待ちの停止の範囲（新しい承認を生む作業）」で外す。読めないファイルは止める指示なしと読む | `{plan, scope, count, limit}` |
+| 2 の次 | `answer_hold` | 並列開発計画のレーンで、止める指示のファイルが自分を範囲に含み、承認の要らない候補（設計を要らない課題。承認した設計など）が選べない。範囲に入っているかは保留したループの 1 回の残りを流した後に読み、範囲なら選定が設計を要る課題を理由「答え待ちの停止の範囲（新しい承認を生む作業）」で外す。読めないファイルは止める指示なしと読む | `{plan, scope, count, limit}` |
 | 3 | `same_failure` | 終わったループの 1 回を新しい順に見て、`失敗` のループの 1 回が同じ `failure` の鍵で `same_failure` 回以上続く。`完了` のループの 1 回で数え直す。`same_failure` で止まった後の最後の再開（`resumed_at`）より前に始まったループの 1 回は数えない。ほかの理由の再開は区切りにしない | `{key, count}` |
 | 4 | `budget_laps` / `budget_usd` / `budget_hours` | 終わったループの回数・`cost` の和・動いていた時間（I8）が、数を書いた予算以上。`null` の単位では立たない（境の判定と再開の判定は同じ `over_budget` を読む） | `{consumed, budget}` |
 
-**保留したループの 1 回（並列の計画のレーン）があるときの境の順。** `user_stop`・`mvv_changed` はすぐ止まる（`answer_hold` は待たずに止まる条件に入れず、答えの届いた残りを流した後の選定で決める）。次に依頼の答えを古い順に読む:
+**保留したループの 1 回（並列開発計画のレーン）があるときの境の順。** `user_stop`・`mvv_changed` はすぐ止まる（`answer_hold` は待たずに止まる条件に入れず、答えの届いた残りを流した後の選定で決める）。次に依頼の答えを古い順に読む:
 オーガナイザーへ送った設計の承認の答え（承認ならラベル `design-approved` と `loop answer --approved` と同じ記録、直して出し直すなら指摘、
 やらないなら差し戻し。先頭が取り込みのコミットだけで動いていれば当て、ほかの動きなら新しい先端で問い直し、読んだ答えは区分 `unmatched` の知らせで 1 回だけオーガナイザーへ戻す）→ `リリース待ち` の `rejected`（`人へ戻した` で締め、`fixes` に課題と理由を足し、ループの次の 1 回で先頭に選ぶ）・`failed`
 （`失敗` で締め、鍵は `{issues, kind: リリース, step: リリースの失敗}`）→ 最も古い `released` の `リリース待ち` か答えの届いた `質問待ち`
@@ -293,7 +293,7 @@ MVV のレッドラインで人へ戻すという要求がそれを決める。
 先端が取り込み以外で進めば問い直す。権限の不足など時間で解けない結果・同じ分類の未緑が 3 ループの 1 回続いた・基盤待ちの再実行が同じ承認した先端で 3 回に達した
 ときは、承認した先端のまま理由を添えて利用者へ問い直す。宛先が本番の設計 PR はマージせず、`gh pr view` の状態だけを読む）。
 マージ済みになった設計 PR には `merged-steps.py cleanup <PR>` を打つ。この手は保留したループの 1 回が無いときも選定の前に打つ（`settle_approved_designs`）。
-並列の計画のレーンは続けて、依頼の id を持たない自分の行の依頼を送り直し、前のループの答えのまだの行をオーガナイザーへ送る（読めなかったループは選定の結果の `items` に `skipped_loop` で出る）。
+並列開発計画のレーンは続けて、依頼の id を持たない自分の行の依頼を送り直し、前のループの答えのまだの行をオーガナイザーへ送る（読めなかったループは選定の結果の `items` に `skipped_loop` で出る）。
 その後、3・4 に当たって答えの無い保留したループの 1 回があれば
 先に `waiting_only` で止まる。保留したループの回数では止まらず、待ちを抱えたままループの次の 1 回を選ぶ。選べる課題が無く、保留したループの 1 回かオーガナイザーへ送った答えの無い設計の承認があれば、`no_issue` /
 `outside_mvv` と見直しの代わりに `waiting_only` で止まる（`values: {why, pending, waiting}`）。
@@ -348,11 +348,11 @@ MVV のレッドラインで人へ戻すという要求がそれを決める。
 | `laps[]` | ループの 1 回（追記だけ。I1） |
 | `waiting[]` | 人の判断待ち。答えは行を消さずに `answer`（`approved` / `rejected` / `revise`）・`answered_at` を足す。`approved` の行はマージを確かめた時刻 `merged_at`、だれが承認したか `by`（`user` / `mvv`）、最後の承認した設計のマージの結果 `merge`
 （`{result, class, reason, pr, head, at, branch, infra_rerun, lap, streak, infra_reruns, stamp}`）、後片付けの時刻 `cleaned` を足す。
-利用者へ問い直した行は理由 `returned` を持つ（問い直すときは `answer`・`answered_at`・`by`・`merge`・`merged_at` を外す。`infra_rerun` は 1 回のマージで実際に打った再実行の回数、`infra_reruns` はその累計）。マージできずに利用者へ戻した回数 `givebacks` は消さず、レーンの依頼の id の接尾辞 `-m<ループの 1 回>-<回数>` に使う。並列の計画のレーンは、オーガナイザーへ送った設計の承認の依頼の `request` と計画名 `plan` を持つ。送り直した前の依頼は `requests_before`（`{id, stamp, settled}`）に残る。`revise` の行は指摘 `note` と回数 `revise_count` を持つ。自動の出し直しの行は `by: auto` と届いていない項目 `missing` を持ち、`note` は空である |
+利用者へ問い直した行は理由 `returned` を持つ（問い直すときは `answer`・`answered_at`・`by`・`merge`・`merged_at` を外す。`infra_rerun` は 1 回のマージで実際に打った再実行の回数、`infra_reruns` はその累計）。マージできずに利用者へ戻した回数 `givebacks` は消さず、レーンの依頼の id の接尾辞 `-m<ループの 1 回>-<回数>` に使う。並列開発計画のレーンは、オーガナイザーへ送った設計の承認の依頼の `request` と計画名 `plan` を持つ。送り直した前の依頼は `requests_before`（`{id, stamp, settled}`）に残る。`revise` の行は指摘 `note` と回数 `revise_count` を持つ。自動の出し直しの行は `by: auto` と届いていない項目 `missing` を持ち、`note` は空である |
 | `fixes[]` | デプロイを差し戻されたループの 1 回の直し `{lap, issues, reason, at}`。直しのループの 1 回で課題を選ぶと `fixed_by` にループの回の番号を書く |
 | `excluded[]` | `{number, reason, lap}`（`loop exclude`） |
 | `sprint_mvv_approvals[]` | `{milestone, sha256, at, by}` |
-| `outside_plan` | 動いている並列の計画の外で例外として始めた理由（`loop start --outside-plan <理由>`。#2733）。再開の `loop start` が理由を省いても記録の理由で判定し、ループが組む `supervise.py new sprint` へ `--outside-plan` で渡す。無ければ項目ごと無い |
+| `outside_plan` | 動いている並列開発計画の外で例外として始めた理由（`loop start --outside-plan <理由>`。#2733）。再開の `loop start` が理由を省いても記録の理由で判定し、ループが組む `supervise.py new sprint` へ `--outside-plan` で渡す。無ければ項目ごと無い |
 
 ループの 1 回（`laps[]` の 1 行）の主な項目:
 
