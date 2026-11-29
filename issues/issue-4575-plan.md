@@ -37,7 +37,7 @@
   - `domains/relay/hub.py`
   - `contracts/named_cap.py`
   - `progress/lane/launch.py`（`read_spawn`）
-  - `progress/lane/machine.py`（`lanes_of`・`count`・`waiting`・`own_only_action`・`own_only_detail`・`wait_values`・`admitted` の、同じ計画だけで上限に達したことの理由と、数えたレーンの内訳と対処）
+  - `progress/lane/machine.py`（`lanes_of`・`own_only_split`・`own_only_detail`・`waiting`・`wait_values`・`over_cap`・`admitted` の、同じ計画だけで上限に達したことの理由と、数えたレーンの内訳と対処）
   - `progress/plan/run.py`（`launch_lane` の打ち直し）
   - `contracts/schemas/io/relay.result.schema.json`
   - `tests/domains/relay/test_relay_hub.py`
@@ -88,7 +88,7 @@
 - **対象ファイル:** `plugins/ndf/skills/development-workflow/references/parallel.md`
 - **変更内容:** 詳細設計書の「手順書」の項目を書く。設計書の決定 9 で外した仕組みの代わりに、手で行う次の対処と、オーガナイザーが知っておくことを含める
   - 再開の指示が未処理のレーンを止めると、後で起動し直されることがある。止めたままにするには、再開して `alive` になったことを確かめてから `ndf relay stop` を実行する
-  - 席が無く上限を待つレーンは、枠が空いた読み直しで自動で起動し直される。オーガナイザーの操作は要らない。待ちが続く間は「レーンが止まった」のリクエストに待ちの理由が載る（中止した計画では `ndf lanes status` の `machine_wait` と `ndf lanes wait` の知らせ）。ほかの計画や手で起動した会話が枠を使っているときは、別のレーンや実行環境への割り当てを見直す。待ちの理由に、数えたレーンがどれもこの計画のレーンだとあるときは、`ndf lanes status` の `machine_wait` が示す今の対処に従って、作業中のレーンか席が残るレーンが終えるのを待つか、停止状態のレーンを復旧するか、レーン数の上限を示された値以上へ引き上げる
+  - 席が無く上限を待つレーンは、枠が空いた読み直しで自動で起動し直される。オーガナイザーの操作は要らない。待ちが続く間は「レーンが止まった」のリクエストに待ちの理由が載る（中止した計画では `ndf lanes status` の `machine_wait` と `ndf lanes wait` の知らせ）。ほかの計画や手で起動した会話が枠を使っているときは、別のレーンや実行環境への割り当てを見直す。待ちの理由に、数えたレーンがどれもこの計画のレーンだとあるときは、`ndf lanes status <計画名>` の `machine_wait` が示す今の対処に従う。`wait` なら、作業中のレーンか続きの起動が予定されたレーンが終えるのを待つ。`recover` なら、停止状態のレーンを復旧するか、続きの起動が予定されていないレーンを再開する。`raise-cap` なら、レーン数の上限を示された値以上へ引き上げる
   - 「起動に失敗した」のリクエストは、オーガナイザーが閉じること
   - リリース承認のリクエストは、回答せずに閉じないこと
 - **満たす受け入れ条件:** 15
