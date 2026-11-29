@@ -244,9 +244,9 @@ def released(
     return landed, made, by_unit
 
 
-def _trusted_bodies(hub: GitHub, number: int) -> list[str]:
-    """PR `number` のコメントのうち、信用する書き手（`GitHub.trusts`）の本文（古い順）。"""
-    return [c.body for c in hub.comments(number) if hub.trusts(c)]
+def _trusted_bodies(hub: GitHub, number: int, comments: Optional[Sequence[Any]] = None) -> list[str]:
+    """PR `number` のコメントのうち、信用する書き手（`GitHub.trusts`）の本文（古い順）。`comments` を渡すと取得せずにそれを読む。"""
+    return [c.body for c in (hub.comments(number) if comments is None else comments) if hub.trusts(c)]
 
 
 def require_trusted_writer(hub: GitHub) -> None:
@@ -391,24 +391,27 @@ def write_verification(
     errors = contracts.schema_errors(dict(payload), VERIFICATION_SCHEMA)
     if errors:
         raise RecordError(f"リリース後テストの記録の形が違う: {'; '.join(errors)}")
+    comments = hub.comments(number)  # PR のコメントは 1 回だけ読み、以下の確かめで共有する
     if targets is None:
-        _require_no_acceptance(hub, number, payload["version"], payload.get("unit"))
+        _require_no_acceptance(hub, number, payload["version"], payload.get("unit"), comments)
     else:
         payload = _with_targets(payload, targets)
     if unversioned:
-        _check_unversioned(hub, number, payload, targets)
+        _check_unversioned(hub, number, payload, targets, comments)
     else:
         version = payload["version"]
-        found = record_decide.records(_trusted_bodies(hub, number))
+        found = record_decide.records(_trusted_bodies(hub, number, comments))
         if not record_decide.has_record_of(found, version):
             _raise_without_record(hub, number, version, found, names)
     require_trusted_writer(hub)
     return Publisher(hub).comment(number, record_decide.render_verification(payload)).url
 
 
-def _require_no_acceptance(hub: GitHub, number: int, version: str, unit: Optional[str]) -> None:
-    """PR `number` が値 `version`・単位 `unit` の対応の記録を持てば `RecordsRequired`（編集された記録も持つものとして扱う）。"""
-    candidates_of = acceptance_record_decide.candidate_comments(hub.comments(number), version, unit, hub.trusts)
+def _require_no_acceptance(hub: GitHub, number: int, version: str, unit: Optional[str], comments: Optional[Sequence[Any]] = None) -> None:
+    """PR `number` が値 `version`・単位 `unit` の対応の記録を持てば `RecordsRequired`（編集された記録も持つものとして扱う）。
+    `comments` を渡すと、PR のコメントを取得せずにそれを読む。"""
+    rows = hub.comments(number) if comments is None else comments
+    candidates_of = acceptance_record_decide.candidate_comments(rows, version, unit, hub.trusts)
     try:
         held = acceptance_record_decide.valid_maps(candidates_of, version, unit)[1] is not None
     except acceptance_record_decide.AcceptanceError:
@@ -426,7 +429,13 @@ def _with_targets(payload: Mapping[str, Any], targets: Mapping[int, str]) -> dic
     return {**payload, "issues": [{**row, "target": targets[row["number"]]} for row in payload["issues"]]}
 
 
-def _check_unversioned(hub: GitHub, number: int, payload: Mapping[str, Any], held: Optional[Mapping[int, str]] = None) -> None:
+def _check_unversioned(
+    hub: GitHub,
+    number: int,
+    payload: Mapping[str, Any],
+    held: Optional[Mapping[int, str]] = None,
+    comments: Optional[Sequence[Any]] = None,
+) -> None:
     """バージョン番号を持たないリポジトリのテストの記録を書く前の確かめ（#4580）。どれかに当たれば `RecordError` で何も書かない。
 
     1. `environments` がある
@@ -434,10 +443,12 @@ def _check_unversioned(hub: GitHub, number: int, payload: Mapping[str, Any], hel
     3. PR `number` が記録の PR（代表の `included` のうち最小）である。違えば `NotRecordPull`
     4. `environments` のどれも、正の一覧にあり反映の記録がある（`record_decide.complete_of` で数える記録）
     5. 今の判定（`record_decide.pair_verdict`）が不合格の組の行は `retest_reason` を持つ。無ければ `RetestWithoutReason`。
-       `held`（Issue ごとの確認対象のハッシュ値）があれば、ハッシュ値が今と同じ行だけで判定する（#4735）"""
+       `held`（Issue ごとの確認対象のハッシュ値）があれば、ハッシュ値が今と同じ行だけで判定する（#4735）
+
+    `comments` を渡すと、PR `number` のコメントを取得せずにそれを読む（`write_verification` が 1 回だけ読むため）。"""
     version, unit, environments = payload["version"], payload.get("unit"), payload.get("environments")
     _require_environments(environments)
-    got = candidates(hub, number, Selection(version, None, None))
+    got = candidates(hub, number, Selection(version, None, None), comments=comments)
     _require_unit(got, version, unit)
     targets = got.authoritative.get(version)
     mine = [r for r in got.releases if r.unit == unit]
