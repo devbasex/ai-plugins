@@ -406,7 +406,7 @@ push には照合した URL の文字列をそのまま渡し、リモート名�
 
 - 計画の担当は、実装計画と単位のファイルを書いて `ndf plan units render --issue N... [--omitted N]...` を打ち、通るまで直してコミットする。省いた課題の番号は工程の出力 `plan_omitted` に返す（無ければ空の配列）。手順は `implementation-plan` の SKILL.md にある
 - 承認資料には `check` の `items` と `warnings` から作る単位の表と、省いた課題（行数は確かめていない）を載せる。「マージの順」は同時に準備ができた単位を選ぶ順で、実際にマージされる順は準備ができた順である
-- supervisor は工程「実装」を `ndf progress units run <ID>` で流し、`ndf progress finish` は打たない。`doc_prs: base` では、先に `ndf progress units sync` で反映する。実行計画の実装の行は `check` の `items` から置く
+- supervisor は工程「実装」を `ndf progress units run <ID>` で流し、`ndf progress finish` は打たない。`doc_prs: base` では、先に `ndf progress units sync` で反映する。スプリント実行計画（当時は Markdown の表）の実装の行は `check` の `items` から置く
 - 承認の後に分け方を直すには、承認を取り直す。承認の後の単位のファイルは、実際の行数の追記を除いて書き換えない
 - push の URL が認証情報を含む形（CI や devcontainer の `x-access-token`）、ssh の別名（`git@github-work:`）や `ssh.github.com`、2 つ以上、`insteadOf`・`pushInsteadOf` がもう一度当たる設定では、`design-sync` が止まる
 - `workflow.launch.review` でレビューの起動を差し替えたプロジェクトは、起動が `--follow-base`・`--findings` を受けて `outputs.reviewed` を返すまで、`standard`・`legacy-refactor` のドキュメントレビューで止まる。設定を削って既定の起動に戻してもよい

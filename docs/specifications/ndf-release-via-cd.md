@@ -70,7 +70,7 @@ graph TD
 ## 背景
 
 NDF はデプロイとリリースを自分の工程（`release` の Skill とスクリプト）で打つ前提で作られ、CD を持つリポジトリを例外として
-扱っていた。プラグインでないアプリのリポジトリで並列の計画を流すと、リリースの依頼に対して耐久ワークフローがプラグインの版を
+扱っていた。プラグインでないアプリのリポジトリで並列開発計画を流すと、リリースの依頼に対して耐久ワークフローがプラグインの版を
 読もうとし、読めずに計画全体が止まった（#2616）。そのリポジトリはマージを起点に CD が反映しており、版を上げてまとめて出す工程は
 要らなかった。ai-plugins 自身にも CD が無く、版上げ・本番チャネルへの Pull Request・タグ・GitHub Release を NDF のスクリプトが
 順に打っていた。
@@ -88,10 +88,10 @@ NDF はデプロイとリリースを自分の工程（`release` の Skill と�
 | 決定 | 理由 |
 | --- | --- |
 | CD の有無は `delivery` の宣言だけで判定し、CI の設定を読まない | CI の設定の読み方は CI ごとに違い、読む処理を足すと特定の CI の形が既定に入る。宣言と実際の CD の食い違いは検出しない |
-| 経路は `kind` とブランチだけで決め、版を持つ自動の行を手で行うステージから外す | 版を持つかと、誰が届けるかは別の話である。経路の値（`template`・`merge`・`manual`・`none`）を増やさないため、宛先の判定（`judge_target`）と並列の計画の判定はそのまま効く |
+| 経路は `kind` とブランチだけで決め、版を持つ自動の行を手で行うステージから外す | 版を持つかと、誰が届けるかは別の話である。経路の値（`template`・`merge`・`manual`・`none`）を増やさないため、宛先の判定（`judge_target`）と並列開発計画の判定はそのまま効く |
 | `release.form` を持つ形の版上げ・変更履歴・トークン消費の記録は NDF の工程に残す | 版の大きさはリリース承認ゲートで人が見る対象である。CD の実行環境には消費の記録の元になる手元の記録が無い。CD が `main` へコミットするには保護のルールの迂回と新しい権限が要る |
 | 公開の処理を 1 か所（`release_lib/publish.py`）に置き、CD と手動の経路で共用する | 再実行の補い・タグの照合・接尾辞の判定を 1 か所のテストで縛れる。切り戻しは同じコマンドを手元で打つだけで済む。ワークフローの部品（`softprops/action-gh-release`）は別のコミットのタグと接尾辞を判定できず、手元でも使えないため採らない |
-| テンプレート・本番チャネルへ入れるリリースプラン・並列の計画のまとめたリリースは残す | 版を持つ形のテンプレートと、CD の形のマージと承認を担う本番チャネルへ入れるリリースプランは、どちらも CD と重ならない。行き先を変えたのは公開の処理だけである |
+| テンプレート・本番チャネルへ入れるリリースプラン・並列開発計画のまとめたリリースは残す | 版を持つ形のテンプレートと、CD の形のマージと承認を担う本番チャネルへ入れるリリースプランは、どちらも CD と重ならない。行き先を変えたのは公開の処理だけである |
 | CD の案内は読むだけの出力にし、起票も回数の記録もしない | 起票すると案内のたびに新しい作業が始まる。回数を書くと宣言の外に状態ができる。同じ状態なら次のデプロイでも同じ案内が出る |
 | 手動の反映は `kind` を増やさず、任意の欄 `manual_reason` で表す | `kind: manual` は読み手が多く、値を足すと判定をすべて直すことになる。理由の有無で「まだ CD が無い」と「あえて置かない」を分ける |
 | 結果の読み方はワークフローの名前とコマンドの 2 つにする | 手元のリポジトリには GitHub Actions と AWS の CD が両方ある。コマンドだけにすると、GitHub Actions の利用者が同じ変換を毎回書くことになる |
@@ -144,7 +144,7 @@ NDF はデプロイとリリースを自分の工程（`release` の Skill と�
 | `kind: auto` で、ブランチが無いか別のブランチ | `merge` | `manual`（手で行う） |
 | `kind: manual` | `manual` | `manual`。注記は `trigger` を持つ |
 
-行の `channel`（`production` / `base`）は、読んだ時点でブランチ名へ解く。並列の計画がまとめたリリースを組むか（`release_way`）は、
+行の `channel`（`production` / `base`）は、読んだ時点でブランチ名へ解く。並列開発計画がまとめたリリースを組むか（`release_way`）は、
 この経路がテンプレートで組むときだけ「組む」になり、CD の形では組まない（[ndf-parallel-organizer.md](ndf-parallel-organizer.md) ）。
 
 ### CD の案内
@@ -358,7 +358,7 @@ CD の結果: 成功（リビジョン 5d6e7f8… https://github.com/.../runs/1�
 - [ndf-production-release-record.md](ndf-production-release-record.md) — 本番のリリースプランが書くリリース記録
 - [ndf-release-approved-commit.md](ndf-release-approved-commit.md) — 本番へのリリースの承認したコミット
 - [ndf-sprint-close-record-pr-at-run-time.md](ndf-sprint-close-record-pr-at-run-time.md) — 記録の PR を流す時点に決めること
-- [ndf-parallel-organizer.md](ndf-parallel-organizer.md) — 並列の計画のまとめたリリースと組み方の判定
+- [ndf-parallel-organizer.md](ndf-parallel-organizer.md) — 並列開発計画のまとめたリリースと組み方の判定
 - [docs/versioning-and-distribution.md](../versioning-and-distribution.md) — 版とリリース（正式版を出す）
 - [`release` の references/form-service.md](../../plugins/ndf/skills/release/references/form-service.md) — 反映の起動によって工程の形が変わる
 - [`development-workflow` の references/pace.md](../../plugins/ndf/skills/development-workflow/references/pace.md) — 経路ごとのペースの扱い

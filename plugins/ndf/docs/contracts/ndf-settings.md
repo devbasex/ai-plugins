@@ -196,7 +196,7 @@ worktree・チーム・公開・[pace.schema.json](../../contracts/schemas/ndf-s
 | `business_hours` | object | — | — | 任意 | 業務時間（日をまたがない）。不正なら警告して設定なしとして扱う |
 | `fast` | object | — | — | 任意 | 進め方の許可 |
 | `loop` | object | — | — | 任意 | 開発ループの設定 |
-| `parallel` | object | — | — | 任意 | 並列の計画の設定 |
+| `parallel` | object | — | — | 任意 | 並列開発計画の設定 |
 | `triggers` | object | — | — | 任意 | 進め方を切り替える閾値 |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
 

@@ -1,6 +1,6 @@
-# 並列の計画を 1 度書き、オーガナイザーがレーンを起動してリリースを 1 本にまとめる
+# 並列開発計画を 1 度書き、オーガナイザーがレーンを起動してリリースを 1 本にまとめる
 
-1 つのリポジトリで複数の開発ループかスプリントを tmux のレーンとして同時に進めるために、並列の計画（`plan.json`）を 1 度書き、
+1 つのリポジトリで複数の開発ループかスプリントを tmux のレーンとして同時に進めるために、並列開発計画（`plan.json`）を 1 度書き、
 `/goal /ndf:development-workflow --parallel <計画名>` の 1 行でオーガナイザーを始める。進行は DBOS の耐久ワークフロー
 `parallel-<計画名>` 1 本が持つ。耐久ワークフローはレーンの起動・観測と、リリースの依頼のまとめを行う。区分つきの問いもここへ集まる。
 オーガナイザーの conductor は返った 1 手を打つだけである。この文書は、Skill の文書に書いていない部分を残す。
@@ -10,15 +10,15 @@
 
 | 何を読むか | 正本 |
 | --- | --- |
-| 並列の計画の作り方・`plan.json` の項目・検査の種類（I1〜I4・I19・I21）・`init` が書くもの | `plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md` |
+| 並列開発計画の作り方・`plan.json` の項目・検査の種類（I1〜I4・I19・I21）・`init` が書くもの | `plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md` |
 | オーガナイザーの手順・`wait` の `action` ごとの 1 手・問い方・`answer` / `confirm` / `settle` の打ち分け・セッションの切り替え・一時レーンの手順・レーンの側・止める・異常のときの問い・数え方 | `plugins/ndf/skills/development-workflow/references/parallel.md` |
 | `--parallel` / `--parallel-helper` の振り分け | `plugins/ndf/skills/development-workflow/SKILL.md` の「並列開発（`--parallel`）」 |
-| レーンの問いを問いの hook がオーガナイザーへ送る判定と、送られたときの保留の手順 | `plugins/ndf/skills/development-workflow/references/asking.md` の「並列の計画のレーン」と [ndf-ask-guard.md](ndf-ask-guard.md) の「並列の計画のレーンの問い」 |
-| ループのレーンの `リリース待ち`・`質問待ち`・`waiting_only`・ループの 1 回の境で答えを読む順 | `plugins/ndf/skills/development-workflow/references/loop.md` の「並列の計画のレーン」と [ndf-workflow-development-loop.md](ndf-workflow-development-loop.md) |
-| リリースの雛形で出す経路で、レーンの本番のステージをリリースの依頼のプラン（`parallel-request`）へ置き換える。リリースの Pull Request で届く経路ではレーンも本番チャネルへ入れるリリースプランをそのまま流す | [ndf-production-release-record.md](ndf-production-release-record.md) の「並列の計画のレーンの本番のステージ」 |
+| レーンの問いを問いの hook がオーガナイザーへ送る判定と、送られたときの保留の手順 | `plugins/ndf/skills/development-workflow/references/asking.md` の「並列開発計画のレーン」と [ndf-ask-guard.md](ndf-ask-guard.md) の「並列開発計画のレーンの問い」 |
+| ループのレーンの `リリース待ち`・`質問待ち`・`waiting_only`・ループの 1 回の境で答えを読む順 | `plugins/ndf/skills/development-workflow/references/loop.md` の「並列開発計画のレーン」と [ndf-workflow-development-loop.md](ndf-workflow-development-loop.md) |
+| リリースの雛形で出す経路で、レーンの本番のステージをリリースの依頼のプラン（`parallel-request`）へ置き換える。リリースの Pull Request で届く経路ではレーンも本番チャネルへ入れるリリースプランをそのまま流す | [ndf-production-release-record.md](ndf-production-release-record.md) の「並列開発計画のレーンの本番のステージ」 |
 | 本番チャネルへの Pull Request の規則（head が `release/v<版>`・承認したコミットから切る・`release/v<版>-sync` で版数の衝突を解く・`scripts/check-pr-base.sh`） | [docs/versioning-and-distribution.md](../versioning-and-distribution.md) の「正式版を出す」の前後と、`plugins/ndf/skills/release/references/release-steps.md` の `release` の項 |
 | オーガナイザーと一時レーンの数え方（役割 `organizer` / `helper`） | [ndf-relay-multi-session-supervisor.md](ndf-relay-multi-session-supervisor.md) の決定と理由、parallel.md の「数え方」 |
-| 用語（並列の計画・レーン・オーガナイザー・リリースの依頼・一時レーン・保留したループの 1 回・リリース待ち・質問待ち・出し直しの提示・加わった範囲・文書だけの範囲・出し直しを省く・確かめ直しの範囲・引き継いだ承認） | [docs/glossary.md](../glossary.md)（正本は `docs/glossary/glossary.json`） |
+| 用語（並列開発計画・レーン・オーガナイザー・リリースの依頼・一時レーン・保留したループの 1 回・リリース待ち・質問待ち・出し直しの提示・加わった範囲・文書だけの範囲・出し直しを省く・確かめ直しの範囲・引き継いだ承認） | [docs/glossary.md](../glossary.md)（正本は `docs/glossary/glossary.json`） |
 | リリースの依頼の形 | `plugins/ndf/contracts/forms/parallel-request.json` |
 | 環境変数の宣言 | `plugins/ndf/contracts/env/NDF_PARALLEL_MAX_PLANS.json`・`NDF_PARALLEL_STALL_MINUTES.json`・`NDF_PARALLEL_SPAWN_REFUSALS.json`・`NDF_PARALLEL_POLL.json`・`NDF_PARALLEL_LAUNCH_SECONDS.json`・`NDF_PARALLEL_RELAY.json`・`NDF_RELAY_MAX_NAMED.json` |
 
@@ -28,7 +28,7 @@
 3 本の引継ぎ文書には、共通の決まりを手で書き写した。lflow が ndf v10.27.14 を出したとき、`develop` にあった lfactory2 と
 lroot2 の変更もまとめて出た。そのため lroot2 が出していた本番の Pull Request https://github.com/devbasex/ai-plugins/pull/2420 は閉じることになった。
 
-並列の計画の下では、同じ状況は次のように進む。
+並列開発計画の下では、同じ状況は次のように進む。
 
 | 順 | 誰が | 何をする | 何が起きるか |
 | ---: | --- | --- | --- |
@@ -68,7 +68,7 @@ lroot2 の変更もまとめて出た。そのため lroot2 が出していた�
 | --- | --- |
 | 新しい Skill を作らず、計画は `issue-plan-strategy`、起動は `development-workflow` の `--parallel <計画名>` で受ける | 分割と並行の手順は既存の 2 つの Skill の担当で、同じ役割の手順を 2 か所に分けない。`--loop` と同じ形の引数で、覚えるエントリポイントが増えない |
 | オーガナイザーを置き、起動の後も残してリリースを 1 本にまとめる | 調整する役が無ければリリースの衝突は再発する。起動のブロックを並べるだけの形では衝突を防げない |
-| 並列の計画の正本を `plan.json`（pydantic の `ParallelPlan`）にし、`plan.md` を描画にする | 検査はスクリプトが行い、表の解析より JSON の検証の方が誤りが少ない。`loop.json` と `laps.md` の組と同じ読み方で済む。JSON Schema では名前の重なりと依存先の照合が schema の外に出て、検査が 2 か所に分かれる |
+| 並列開発計画の正本を `plan.json`（pydantic の `ParallelPlan`）にし、`plan.md` を描画にする | 検査はスクリプトが行い、表の解析より JSON の検証の方が誤りが少ない。`loop.json` と `laps.md` の組と同じ読み方で済む。JSON Schema では名前の重なりと依存先の照合が schema の外に出て、検査が 2 か所に分かれる |
 | 進行を DBOS の耐久ワークフロー 1 本とメッセージ・イベントで作り、検査を pydantic と `graphlib.TopologicalSorter` で行う | 状態を残す・別のプロセスから依頼を受けて答える・待つ・落ちた後に続ける、を依存にある部品がすでに持つ。状態ファイル・依頼のファイル・停止の印を自分で書かない。Optuna・Prefect・Airflow・Snakemake などは、長く動いて人の承認を待つ流れに合わないか、サーバーが要る |
 | オーガナイザーの conductor は記録から決まる 1 手だけを打つ | 切り替えのたびに状態を読み直して判断する費用と、判断の揺れを無くす。再開のコマンドは起動と同じ 1 行になる |
 | `run` は `start` がセッションから切り離して起動する（`start_new_session=True`、出力は `run.log`、pid は `run.pid`） | Bash の背景の子は、セッションの切り替えで消える恐れがある。2 本目の `run` は実行の鍵の排他で動いている `run` を指して 0 で終わる |
@@ -85,10 +85,10 @@ lroot2 の変更もまとめて出た。そのため lroot2 が出していた�
 | 加わった範囲が文書だけ（宣言 `docs` で分けてコードのファイルと振る舞いを決める文書が 0 件で、共通原則 C7 の設定と指示書 `**/AGENTS.md`・`**/CLAUDE.md`・`.ndf/**` も 0 件）なら出し直さず、提示 1 の承認を引き継いで提示 2 の範囲で確定する。判定は `parallel_release.carry_check` の 1 か所に置き、差分の一覧・宣言・加わった Pull Request の一覧のどれかが取れなければ出し直す | 文書だけの変更で利用者の答えを 2 回求めない。判定できないときに省くと、承認していないコードが出うる |
 | 引き継ぐ提示 2 は、承認資料を作った後に提示 1 から提示 2 のコミットまでを `parallel.py carried` で確かめ直し、文書だけのときだけ引き継いだ承認を書く | 答えの時点の判定から承認資料を作るまでに `develop` がさらに進みうる |
 | リリース承認ゲートは提示のプランが持ち、本番のプランは確定の後にだけ流す | 本番のプランは流し始めるときに worktree と `release/v<版>` を作る。答えの前に作ると、提示 2 の本番のプランが同じ名前のブランチを作り直せない |
-| 本番チャネルへの Pull Request の head を、承認したコミットから切った `release/v<版>` にする | `develop` を止めずに、承認したコミットと版上げだけを `main` へ出せる。`main` へ出るコミットはすべて `develop` に含まれる。並列の計画の外のリリースにも同じ規則が効く |
-| 並列の計画の下では、区分つきの問いはオーガナイザーだけが出す。レーンの問いは問いの hook が送る | レーンは問いで止まらず別の作業へ進める。conductor の手順だけで送ると、手順に書いていない場所の問いが漏れる。送れなければ今どおり通すので、DBOS が読めないときも今の振る舞いに戻る |
+| 本番チャネルへの Pull Request の head を、承認したコミットから切った `release/v<版>` にする | `develop` を止めずに、承認したコミットと版上げだけを `main` へ出せる。`main` へ出るコミットはすべて `develop` に含まれる。並列開発計画の外のリリースにも同じ規則が効く |
+| 並列開発計画の下では、区分つきの問いはオーガナイザーだけが出す。レーンの問いは問いの hook が送る | レーンは問いで止まらず別の作業へ進める。conductor の手順だけで送ると、手順に書いていない場所の問いが漏れる。送れなければ今どおり通すので、DBOS が読めないときも今の振る舞いに戻る |
 | オーガナイザーは、設計の承認の答えで設計 PR をマージするほかは作業を持たない。答えの後の処理は持ち主のレーンが、持ち主のいない共有の作業は一時レーン（同時に 1 本）が行う | オーガナイザーに作業を積むと、その間は問いとリリースの取りまとめが止まる。空いているレーンへ移す形は、空きの判定と他のレーンのループの 1 回への割り込みが要る |
-| 計画名での停止は `parallel.py stop` に置き、`relay.py` には置かない | リレーハブはリポジトリをまたぐ層で、並列の計画を知らない。リレーハブが知る語を役割の印だけに留める |
+| 計画名での停止は `parallel.py stop` に置き、`relay.py` には置かない | リレーハブはリポジトリをまたぐ層で、並列開発計画を知らない。リレーハブが知る語を役割の印だけに留める |
 | `parallel.py start` のたびに実行環境を調べ、結果の `environment` に候補を載せる | レーンの数は開始する計画の `lanes` の数を渡す（まだ動いていないため）。宣言は書かず、変えるのは人である（`loop.md`・#2505） |
 | レーンの数の上限はリレーハブと同じ関数（`lib/relay_limit.py`。マシンの設定 → `NDF_RELAY_MAX_NAMED` → 既定 3）で読み、依存のあるレーンも数える | リレーハブが実際に断る値と同じにする。同時に動く本数を依存から求めると、起動の前に確かめられない |
 | プランの本数の合計の上限はレーンの数の上限と同じファイル（`lib/relay_limit.py` の `plans_cap`。マシンの設定 → `NDF_PARALLEL_MAX_PLANS` → 既定 6）で読む | 2026-09-25 の実測（8 コア・30 GB で 6 本）。値はマシンごとに違い、同じマシンのどのリポジトリの計画も同じ値で数える（環境変数で変えられることは 2026-11-03 の設計承認ゲートで利用者が決めた）。全体テストを同時に流したメモリの山は下の「上限の根拠の実測」にある |
@@ -145,7 +145,7 @@ lroot2 の変更もまとめて出た。そのため lroot2 が出していた�
 | I14 | 出すのは確定したコミットと版上げのコミットだけ。提示は 1 つのまとめたリリースにつき 2 つまで | 出し直しの提示への `confirm` は比べずに確定し、提示 3 を組まない |
 | I15 | 範囲に入ったレーンは、依頼していなくてもリリースの結果を受ける。自分の Pull Request のマージのコミットがすべて `origin/<本番チャネル>` にあれば、依頼を送らずに `released` で進む | 出せたリリースごとに範囲のイベント `range-<連番>` を立てる。`request` は送る前に本番チャネルを照らし、版は `range-<連番>` から読む |
 | I16 | 宛先のブランチの `.ndf/project.json` のセクション `branch_strategy` の `release_strategy` が `merge_base_branch` のときは、本番チャネルへ出すコミットはすべてベースブランチ（`branches.base`）に含まれる。`release_branch`（選んで集める取り込み方）のときは、`release/v<版>` の head のコミットが、組むマージと版上げか origin の `sprint/*` の祖先だけである | `scripts/check-pr-base.sh`（CI の `pr-base-guard`）が落とす |
-| I17 | 並列の計画の下で区分つきの問いを出すのはオーガナイザーだけである | レーンと一時レーンの問いは依頼（`kind: gate1` / `gate2` / `ask`）としてオーガナイザーへ届く。レーンが答えを当てられなかったときの知らせは `kind: unmatched` で届く |
+| I17 | 並列開発計画の下で区分つきの問いを出すのはオーガナイザーだけである | レーンと一時レーンの問いは依頼（`kind: gate1` / `gate2` / `ask`）としてオーガナイザーへ届く。レーンが答えを当てられなかったときの知らせは `kind: unmatched` で届く |
 | I18 | オーガナイザーは、設計の承認で設計 PR をマージするほかは作業を持たない。一時レーンは同時に 1 本まで | `answer --approved` は設計の承認の依頼なら、承認した先端のままで必須の検査が緑の設計 PR を待たずにマージしてから答えのメッセージを送り、ほかの答えはメッセージを送るだけである。ラベル・記録・直し・マージし直し・後片付けは持ち主のレーンがループの 1 回の境で行う |
 | I23 | 計画全体の件数は答えていない問いの一覧の件数である。同じレーンの同じ設計 PR の設計の承認は 1 件にまとめ、リリースの依頼は数えない。レーンの件数はそのレーンが送った `gate1` と `ask` だけを数え、まとめた問いは送った各レーンへ 1 件ずつ数える。答え待ちの停止の範囲は今の一覧と閾値だけから決まる | `parallel_hold.decide_hold` が 1 周ごとに導く |
 | I24 | 計画全体の答え待ちの停止の間は、レーンを起動せず、新しいリリースを組まない。流れているリリースと依頼の受け付けは続く | `_spawn_ready` と `open_release` の前で判定する |
@@ -163,7 +163,7 @@ lroot2 の変更もまとめて出た。そのため lroot2 が出していた�
 
 | 要素 | 責務 |
 | --- | --- |
-| `plugins/ndf/scripts/parallel.py` | 並列の計画と進行の CLI。副命令を下の部品へ振り分け、統一 JSON レポートを 1 行で返す |
+| `plugins/ndf/scripts/parallel.py` | 並列開発計画と進行の CLI。副命令を下の部品へ振り分け、統一 JSON レポートを 1 行で返す |
 | `plugins/ndf/scripts/lib/parallel_plan.py` | pydantic のモデル（`ParallelPlan`・`Lane`・`LoopInput`・`SprintInput`）と検査、`plan.md` と引継ぎ文書の描画、起動できるレーンの判定（`ready_lanes`） |
 | `plugins/ndf/scripts/lib/parallel_run.py` | 耐久ワークフロー `parallel` と耐久ステップ（起動・観測・リリースの組み方を読む・リリースを組む・停止・要約） |
 | `plugins/ndf/scripts/lib/parallel_route.py` | `.ndf/` の宣言からリリースの組み方を読む（`way_of`）、起動の前の検査の警告（`check_items`）、ループのレーンの記録の読み出し（`held_loops`・`design_held`・`waiting_lanes`）、組まない・組めないの答えと組めないときの問い・組み直しの依頼（`ReleaseRouting`） |
@@ -324,7 +324,7 @@ stateDiagram-v2
 
 | 置き場 | 中身 | 書き手 |
 | --- | --- | --- |
-| メインディレクトリの `.ndf/parallel/<計画名>/plan.json` | 並列の計画の正本 | `init`・`lane add`・`lane set`（起動の前は人と AI も直してよい） |
+| メインディレクトリの `.ndf/parallel/<計画名>/plan.json` | 並列開発計画の正本 | `init`・`lane add`・`lane set`（起動の前は人と AI も直してよい） |
 | 同 `plan.md` | 人が読む描画（レーンの表・決まり・リリースの内訳） | `init`・`lane add`・`lane set`・耐久ステップ |
 | 同 `run.pid`・`run.log` | 切り離した `run` の pid と出力 | `start` |
 | 同 `releases/requests.json` | 耐久ワークフローが受けたリリースの依頼の写し（`present` が内訳に使う） | 耐久ステップ「リリースを組む」 |
@@ -463,7 +463,7 @@ stateDiagram-v2
 - 1 本だけを止めるのは `relay.py stop <名前>`、計画の全レーンを止めるのは `parallel.py stop <計画名>` である
 - 確かめ切れていないことが 4 つある。複数のプロセスが同じ SQLite に書くときのロックの待ちと、長く動く耐久ワークフローの記録の量（観測の周ごとに増える）である。
   加えて、レーン 3 本と一時レーンが同時に動くときのメモリ・CPU と、GitHub API の同時本数の枠もまだ測っていない。いずれもリリース後テストで測る
-- 出し直しを省く振る舞い（承認の後に文書だけが入り、提示 2 の問いが出ずに新しい範囲で出て、加わった Pull Request が 1 行で伝わること）は、実際のまとめたリリースではまだ確かめていない。次の並列の計画のまとめたリリースで確かめる
+- 出し直しを省く振る舞い（承認の後に文書だけが入り、提示 2 の問いが出ずに新しい範囲で出て、加わった Pull Request が 1 行で伝わること）は、実際のまとめたリリースではまだ確かめていない。次の並列開発計画のまとめたリリースで確かめる
 
 ## 関連リンク
 
@@ -475,5 +475,5 @@ stateDiagram-v2
 - [issue #3020](https://github.com/devbasex/ai-plugins/issues/3020) / [PR #3029](https://github.com/devbasex/ai-plugins/pull/3029) / [PR #3034](https://github.com/devbasex/ai-plugins/pull/3034) — 承認の後に加わった範囲が文書だけなら出し直しを省く（要求・設計・実装）
 - [ndf-shared-venv-and-relay-ls-failure.md](ndf-shared-venv-and-relay-ls-failure.md) — 状態の一覧の失敗を止まったと読まない決定と条件（#2509）
 - [ndf-relay-multi-session-supervisor.md](ndf-relay-multi-session-supervisor.md) — リレーハブ
-- [ndf-execution-plan-and-parallel-capacity.md](ndf-execution-plan-and-parallel-capacity.md) — 1 つのスプリントの中の並列の実行計画と本数（この文書のレーンの並列とは別の層）
+- [ndf-execution-plan-and-parallel-capacity.md](ndf-execution-plan-and-parallel-capacity.md) — 1 つのスプリントの中の並列で流すスプリント実行計画（当時は Markdown の表）と本数（この文書のレーンの並列とは別の層）
 - [ndf-ask-guard.md](ndf-ask-guard.md)・[ndf-workflow-development-loop.md](ndf-workflow-development-loop.md)・[ndf-production-release-record.md](ndf-production-release-record.md) — レーンの側の問い・ループの 1 回・本番のステージ
