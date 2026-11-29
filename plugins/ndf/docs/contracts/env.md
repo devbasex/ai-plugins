@@ -66,6 +66,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_LAUNCH_MODEL` | user | string | — | NDF が起動する claude -p のモデルの一時的な上書き（#2944）。すべての層（worker・Skill を回す起動・判定・相手役）に効き、効いた起動は実験に数えない。無ければ実験の割り付けか基準の組の値。改行を含む値は起動しない | 内部（予告なく変えてよい） |
 | `NDF_LOCK_DIR` | user | path | — | 旧い NDF の Issue の本文を守る錠の保存先。無ければ ~/.claude/<名前>/locks。新しい NDF は読むだけで、状態の保存先の退避がこの保存先を含まないかを確かめる | 内部（予告なく変えてよい） |
 | `NDF_LOOP_EXCLUDE` | service | string | — | 開発ループの選定から、そのループの 1 回だけ外す課題の番号（, か空白で区切る）。同じリポジトリの別の実行が持つ課題をサービスが渡す。無ければ外さない | 公開 |
+| `NDF_MACHINE_ID` | ndf | string | — | ステートマシンの ID。工程のスクリプトが、対象のステートマシンを特定するために使う | 内部（予告なく変えてよい） |
 | `NDF_MVV_STATE_DIR` | service | path | — | 判断の記録（ask.jsonl）と承認ゲートの変更要求の記録（gate-rejections.jsonl）の保存先。無ければ状態の保存先 | 公開 |
 | `NDF_ORGANIZER_DIR` | ndf | path | — | 外のオーガナイザーとファイルでやり取りする保存先。あればこのセッションは外のオーガナイザーのレーン | 公開 |
 | `NDF_ORGANIZER_LANE` | ndf | string | — | 外のオーガナイザーのレーンの名前。NDF_ORGANIZER_DIR と組で渡す | 公開 |

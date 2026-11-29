@@ -13,6 +13,8 @@ from ndf.adapters.github import FileAt, GitHubError
 from ndf.contracts import result
 from ndf.progress import gate, invoke, model, run
 
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 BY = "service:factory"
 
 

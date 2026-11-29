@@ -9,6 +9,8 @@ import pytest
 from ndf.contracts import result
 from ndf.progress import definition, gate, invoke, run, stages
 
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 
 @pytest.fixture
 def old_table(monkeypatch, new_table):

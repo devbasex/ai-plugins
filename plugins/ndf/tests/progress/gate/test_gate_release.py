@@ -11,6 +11,8 @@ import pytest
 from ndf.progress import gate, lane, model, plan, run, store
 from ndf.progress.gate import answering, release
 
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 BY = "human:reviewer"
 
 

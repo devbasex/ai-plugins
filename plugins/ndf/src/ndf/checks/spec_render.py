@@ -161,6 +161,9 @@ def args_schema(command: CommandSpec) -> dict[str, Any]:
         branch = {"type": "object", "additionalProperties": False, "properties": props}
         if required:
             branch["required"] = required
+        dependent = {a.name: list(a.requires) for a in args if a.requires}
+        if dependent:
+            branch["dependentRequired"] = dependent
         branches.append(branch)
     return {
         "$schema": JSON_SCHEMA,

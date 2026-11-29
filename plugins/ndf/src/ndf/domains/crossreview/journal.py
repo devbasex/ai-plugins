@@ -17,7 +17,7 @@ from ndf.domains.crossreview import criteria_decide, prior_decide, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.report_decide import BY_NDF, JUDGED, MARKS, MVV, PINNED, REDLINE_ITEMS, UNPINNED
 from ndf.domains.records import jsonl
-from ndf.domains.records.mvv_decide import DEFERS, REVIEW_DEFER, REVIEW_FIXED_AT, State
+from ndf.domains.records.mvv_decide import BY_HANDED, DEFERS, REVIEW_DEFER, REVIEW_FIXED_AT, State
 
 
 def _text(value: object) -> Optional[str]:
@@ -486,7 +486,7 @@ class FindingJournal:
                 continue
             taken.append(item)
             if row is None and fid in texts:
-                row = self.rows[fid] = _journal_row(fid, round_no, texts[fid], "rebuild")
+                row = self.rows[fid] = _journal_row(fid, round_no, texts[fid], BY_HANDED)
             if row is None:
                 continue
             row |= {"outcome": item["outcome"], "reason": reason}

@@ -10,7 +10,7 @@ from typing import Any, Callable, Optional
 
 import pytest
 
-from ndf.adapters import github
+from ndf.adapters import github, github_pulls
 from ndf.adapters.github import FileAt, GitHubError
 
 REPO = "o/r"
@@ -87,7 +87,7 @@ def test_without_selections_sends_the_same_query_as_branch_file():
     assert got == (FileAt(REPO, "{}", "c1"), {}, [])
     plain = Wire([_first()])
     _hub(plain).branch_file("main", PATH)
-    assert wire.seen == plain.seen == [(_flat(github._BRANCH_FILE), VARS)]
+    assert wire.seen == plain.seen == [(_flat(github_pulls.BRANCH_FILE), VARS)]
     assert wire.seen[0][0] == _first_query("")
 
 
