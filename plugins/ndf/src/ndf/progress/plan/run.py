@@ -294,17 +294,15 @@ def observe(spec: dict[str, Any], spent: Sequence[str] = (), settled: Sequence[s
     return run_decide.with_recovery(snap, _recovering(spec, found, settled, targets, record))
 
 
-def _row_instruction(row: lane.LaneRow) -> str | None:
-    """実行中の作業の、済んでいるかを数える再開の指示（`<子の ID>:<番号>`）。指示が無ければ None。"""
-    return f"{row.sprint_id}:{row.recovery_seq}" if row.active and row.recovery_seq > 0 else None
+def _pending_instruction(row: lane.LaneRow, done: set[str]) -> bool:
+    """実行中の作業に、済んでいない再開の指示があるか。済んだかは `<子の ID>:<番号>` が `done` に載るかで数える。"""
+    return row.active and row.recovery_seq > 0 and f"{row.sprint_id}:{row.recovery_seq}" not in done
 
 
 def _targets(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], settled: Sequence[str]) -> tuple[str, ...]:
     """判定の前の読みで、済んでいない再開の指示のある実行中の作業の子の ID。"""
     done = set(settled)
-    return tuple(
-        str(r.sprint_id) for name in view.lanes for r in rows[name] if (token := _row_instruction(r)) is not None and token not in done
-    )
+    return tuple(str(r.sprint_id) for name in view.lanes for r in rows[name] if _pending_instruction(r, done))
 
 
 # 分類の順 3 で、そのレーンを持ち越すリクエストの種類（レーンの質問とリリース承認）
@@ -334,8 +332,7 @@ def _recovering(
     # 回答の項目は、判定の前の対象とこの読みの対象の和について、この読みの値にする（実行中でない・続きを待たない作業は None）
     answered: dict[str, tuple[Any, ...] | None] = dict.fromkeys(targets)
     for sid, (name, r) in active.items():
-        token = _row_instruction(r)
-        pending = token is not None and token not in done
+        pending = _pending_instruction(r, done)
         if sid in answered or pending:
             answered[sid] = (name, r.key, sid, r.answered_seq) if r.awaiting_next else None
         if not pending:
