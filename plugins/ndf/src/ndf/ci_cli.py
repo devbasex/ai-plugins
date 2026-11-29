@@ -265,7 +265,7 @@ def _approval(hub: GitHub, target: merge_approval.MergeTarget) -> Optional[merge
         raise merge_approval.TrailError(merge_approval.NO_LOGIN)
     comments = hub.comments(target.number)
     rows = merge_approval.counted_rows(comments, viewer)
-    return merge_approval.merge_judgment(rows, target, merge_approval.origin_states(comments, viewer, target))
+    return merge_approval.merge_judgment(rows, target, merge_approval.origin_states(comments, viewer, target, hub.trusts))
 
 
 def _approval_material(target: merge_approval.MergeTarget, production: bool) -> str:

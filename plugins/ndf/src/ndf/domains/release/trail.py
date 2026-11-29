@@ -349,7 +349,7 @@ def resume(hub: GitHub, number: int, origin: int, by: str, strategy: Strategy) -
         return Answered(got.judgment, merge_approval.NOT_REQUIRED, origin, merger, pull.base_ref)
     viewer = _viewer(hub, number)
     now = merge_approval.MergeTarget(hub.repo, number, pull.base_ref, pull.head_sha)
-    state = merge_approval.origin_states(found, viewer, now).get(origin)
+    state = merge_approval.origin_states(found, viewer, now, hub.trusts).get(origin)
     trail = next((t for i, c in enumerate(found) if c.comment_id == origin and (t := release_approval.trail_of(c, i))), None)
     if state is None or not state.effective or trail is None:
         raise TrailError(

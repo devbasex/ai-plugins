@@ -231,6 +231,20 @@ def test_4795_a_copy_of_an_answer_to_an_older_presentation_is_not_counted(monkey
     assert hub.merged == []
 
 
+def test_4795_a_presentation_by_another_trusted_account_voids_the_copy(monkeypatch) -> None:
+    """I1: 書き込み権限を持つ別のアカウントが同じ HEAD へ新しい資料で提示し直しても、前の提示への承認の写しを数えない
+    （最新の提示は `approval_decide.judge` と同じく、信用する書き手の提示から決める）。"""
+    hub = _issue_4795_hub(monkeypatch)
+    _answer(hub, "approved", _material())
+    from ndf.domains.release import trail
+
+    hub.account_id = 2
+    assert trail.present(hub, 7, _material("足した判断の材料\n")).asked
+    hub.account_id = 1
+    assert ci_cli.main(APPROVED) == GATE_EXIT
+    assert hub.merged == []
+
+
 def test_4795_a_later_rejection_revokes_the_copied_approval(monkeypatch) -> None:
     """I1: 承認の後の却下は、写しにも SSOT にも書かれ、先の承認の写しを数えない。SSOT の却下だけでも取り消す。"""
     for copy in (True, False):

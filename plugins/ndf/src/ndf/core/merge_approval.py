@@ -15,7 +15,7 @@ SSOT のコメントの ID を持ち、`ndf ci merge` は元の回答が今の H
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import NamedTuple, Optional, Sequence
 
 from ndf import identity
@@ -161,23 +161,33 @@ class OriginState(NamedTuple):
     effective: bool = False
 
 
-def origin_states(comments: Sequence[Authored], viewer: Viewer, now: MergeTarget) -> dict[int, OriginState]:
-    """今の HEAD への SSOT ごとの I1 の判定（キーは SSOT のコメントの ID）。書き手が `viewer` と同じアカウントで、編集されていない
-    SSOT と提示だけを読む。写しを数えるのは、元の回答が今の HEAD への最新の提示への有効な最新の回答（`answer_chain`）で、
-    利用者の承認のときだけである。却下は、最新の提示への回答の連なりで除かれたもの（規則 2・5）を除き、先の承認を取り消す。"""
+def origin_states(
+    comments: Sequence[Authored], viewer: Viewer, now: MergeTarget, trusts: Callable[[Authored], bool]
+) -> dict[int, OriginState]:
+    """今の HEAD への SSOT ごとの I1 の判定（キーは SSOT のコメントの ID）。SSOT は書き手が `viewer` と同じアカウントで、
+    編集されていないものだけを読む。写しを数えるのは、元の回答が今の HEAD への最新の提示への有効な最新の回答（`answer_chain`）で、
+    利用者の承認のときだけである。却下は、最新の提示への回答の連なりで除かれたもの（規則 2・5）を除き、先の承認を取り消す。
+
+    最新の提示は、`release-steps present`・`answer`・CD の判定（`approval_decide.judge`）と同じ範囲から決める。信用する書き手
+    （`trusts`。ふつうは `GitHub.trusts`）が書き、編集されていない提示をすべて候補にする。token と別のアカウントが同じ HEAD へ
+    新しい資料で提示し直したら、前の提示への承認の写しを数えない（承認を取り直さずにマージしない）。"""
     if viewer.account_id <= 0:
         raise TrailError(NO_LOGIN)
     trails: list[release_approval.Trail] = []
     shown: list[release_approval.Presentation] = []
     for i, c in enumerate(comments):
-        if c.edited or not same_writer(c, viewer) or c.comment_id <= 0:
+        if c.edited or c.comment_id <= 0:
+            continue
+        presented = release_approval.request_in(c, i)
+        if presented is not None:
+            if same_writer(c, viewer) or trusts(c):
+                shown.append(presented)
+            continue
+        if not same_writer(c, viewer):
             continue
         found = release_approval.trail_of(c, i)
         if found is not None and found.sha == now.head:
             trails.append(found)
-        presented = release_approval.request_in(c, i)
-        if presented is not None:
-            shown.append(presented)
     latest = release_approval.latest_presentation(shown, now.head)
     chain = release_approval.answer_chain(trails, latest) if latest is not None else release_approval.Chain(None, frozenset())
     answered = {t.order for t in release_approval.answers_to(trails, latest)} if latest is not None else set()
