@@ -340,6 +340,8 @@ class Env:
     hold: Callable[[Any, str, stages.StageDef, str, Optional[list[str]]], Any] = lambda _conn, _mid, _s, _phase, _paths: None
     hold_all: Callable[[Any, str, list[Any]], Any] = lambda _conn, _mid, _items: None
     peek: Callable[[Any, str], Any] = lambda _conn, _mid: None
+    # 待つ間に変わったファイルを確かめて続ける記録（`next --drift-reviewed`。計画の外では何もしない）
+    review_drift: Callable[[Any, str, str], Any] = lambda _conn, _mid, _reason: None
 
 
 def resync(st: store.Store, machine_id: str, cwd: Path, env: Env) -> dict[str, Any]:
@@ -367,6 +369,7 @@ class Drive:
     inline: bool
     warnings: list[str] = field(default_factory=list)
     spec_paths: Optional[list[str]] = None  # 確定仕様化に入る登録（`next --spec-paths`。空は重なりを見ない none）
+    drift: Optional[list[str]] = None  # 実装の待ちが解けて始めた行の変わったファイル（待たなかった行は None。結果の metrics.drift）
 
     def write(self, *drafts: model.EventDraft) -> None:
         _write(self.st, self.machine_id, *drafts)
@@ -403,6 +406,7 @@ def _start(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]:
         # 条件の判定と差し込みの組み立てが同じ起点を使う。求めるのは 1 回だけにする（#3908 の r2-5）
         got = run_view.choose_phase(d.st, d.machine_id, v, m.candidates, d.env, d.spec_paths)
         d.spec_paths = None if got.refused is None else d.spec_paths  # 登録は境の 1 回で使い切る（後の手へ持ち越さない）
+        d.drift = got.drift if got.stage is not None and got.drift is not None else d.drift
         return _start_once(d, v, got.stage) if got.stage is not None else run_view.phase_report(TOOL, _metrics(v, m), got, v.machine_id)
 
 
@@ -589,7 +593,7 @@ def _drive(d: Drive) -> dict[str, Any]:
         v = read(d.st, d.machine_id)
         out = play_move(d, v, decide(v))
         if out is not None:
-            return command.with_warnings(out, before=d.warnings)
+            return command.with_warnings(run_view.with_drift(out, d.drift), before=d.warnings)
     raise AssertionError("手の数が行とステップの数を超えた")
 
 
@@ -598,12 +602,15 @@ def working_report(machine_id: str) -> dict[str, Any]:  # 流す作業が動い�
     return result.result(TOOL, result.OK, summary, metrics={"machine_id": machine_id}, next=_cmd("wait", machine_id))
 
 
-def advance(st: store.Store, machine_id: str, cwd: Path, env: Env, spec_paths: Optional[list[str]] = None) -> dict[str, Any]:
-    """`next`: 排他を取り、終わるか待つか作業を起動するまで手を進める。作業が動いていれば `wait` を返す。`spec_paths` は `--spec-paths`。"""
+def advance(
+    st: store.Store, machine_id: str, cwd: Path, env: Env, spec_paths: Optional[list[str]] = None, reviewed: Optional[str] = None
+) -> dict[str, Any]:
+    """`next`: 排他を取り、終わるか待つか作業を起動するまで手を進める（作業が動いていれば `wait`）。引数は `--spec-paths`・`--drift-reviewed`。"""
     if is_live(st, machine_id):
         return working_report(machine_id)
     with store.run_lock(st, machine_id):
         migrate_definition(st, machine_id)
+        run_view.note_drift_review(st, machine_id, env.review_drift, reviewed)
         return _drive(Drive(st, machine_id, cwd, env, inline=False, spec_paths=spec_paths))
 
 
@@ -660,7 +667,7 @@ def wait(
     v = read(st, machine_id)
     m = decide(v)
     held = run_view.peek_phase(st, v, m.stage if m.action == Action.START else None, env)
-    return run_view.phase_report(TOOL, _metrics(v, m), run_view.PhaseChoice(held=held)) if held is not None else report(v, m)
+    return run_view.phase_report(TOOL, _metrics(v, m), held, v.machine_id) if held is not None else report(v, m)
 
 
 # --- answer --------------------------------------------------------------------------------
@@ -922,7 +929,7 @@ def work(st: store.Store, machine_id: str, cwd: Path, env: Env) -> dict[str, Any
 
 
 def _cmd_next(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
-    return advance(st, a.machine_id, cwd, a.env, run_view.spec_paths_arg(a.spec_paths))
+    return advance(st, a.machine_id, cwd, a.env, run_view.spec_paths_arg(a.spec_paths), a.drift_reviewed)
 
 
 def _cmd_wait(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
@@ -968,6 +975,7 @@ def parser() -> argparse.ArgumentParser:
     ):
         sub.add_parser(name, help=text).add_argument("machine_id")
     run_view.add_spec_paths(sub.choices["next"])
+    run_view.add_drift_reviewed(sub.choices["next"])
     w = sub.add_parser("wait", help="工程を流す作業の終わりを待つ")
     w.add_argument("machine_id")
     w.add_argument("--timeout", type=float, default=plan_cli.wait_default_seconds())

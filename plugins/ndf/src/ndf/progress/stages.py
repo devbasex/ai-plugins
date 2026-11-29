@@ -40,6 +40,8 @@ class StepDef:
 
 # 登録したパスの重なりで排他する規則（phases.json の exclusion。確定仕様化）。入る前に書くパスの登録が要る
 REGISTERED_PATHS = "registered_paths"
+# レーンの after を満たすまで入らない規則（phases.json の exclusion。実装）
+AFTER_TOUCHES = "after_touches"
 
 
 @dataclass(frozen=True)

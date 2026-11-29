@@ -436,6 +436,11 @@ def load_phases() -> dict[str, stages.PhaseDef]:
     return phases_from(contracts.load_json(PHASES))
 
 
+def implementation_phase() -> str:
+    """レーンの after を満たすまで入らないフェーズ（実装）の id。実装の待ちと I13 の辺の切り替えはこのフェーズで読む（#4050）。"""
+    return next(p.id for p in load_phases().values() if p.exclusion == stages.AFTER_TOUCHES)
+
+
 def _phase_errors(defs: Iterable[stages.StageDef], phases: Mapping[str, stages.PhaseDef]) -> list[str]:
     """フェーズの表に無い `phase` を持つ工程（I16。新しいスナップショットを作るときだけ確かめる）。"""
     return [f"工程 {s.name} の phase {s.phase} がフェーズの表に無い" for s in defs if s.phase is not None and s.phase not in phases]

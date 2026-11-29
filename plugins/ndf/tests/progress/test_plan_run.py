@@ -482,12 +482,13 @@ def _start(conn, pid, lane_name, key):
 
 
 def test_snapshot_reads_both_tables_and_follows_after(opened):
-    """計画の状態は計画とレーンのステートマシンから読める（受け入れ条件 4）。b は a の行 r1 の後に起動できる。生死の材料（found）を渡さない読みは判定しない（judged が偽）。"""
+    """計画の状態は計画とレーンのステートマシンから読める（受け入れ条件 4）。スプリントの行の b は after を見ずに起動でき、
+    after の起点の a が先に並ぶ（#4050 の決定 2）。生死の材料（found）を渡さない読みは判定しない（judged が偽）。"""
     pid = _create(opened, _doc(_decl("a", [[1], [2]]), _decl("b", [[3]], touches=("src/b",), after=("a/r1",))))
-    assert _snapshot(opened, pid) == _snap(wakeable=[("a", "r1")], judged=False)
+    assert _snapshot(opened, pid) == _snap(wakeable=[("a", "r1"), ("b", "r1")], judged=False)
     with store.transaction(opened) as conn:
         sid = _start(conn, pid, "a", "r1")
-    assert _snapshot(opened, pid) == _snap(running=[("a", "r1", sid)], judged=False)
+    assert _snapshot(opened, pid) == _snap(wakeable=[("b", "r1")], running=[("a", "r1", sid)], judged=False)
     with store.transaction(opened) as conn:
         lane.end_row(conn, sid, "completed", "conductor")
     assert _snapshot(opened, pid) == _snap(wakeable=[("a", "r2"), ("b", "r1")], judged=False)

@@ -626,7 +626,7 @@ def _progress(a: argparse.Namespace, cwd: Path, st: store.Store, observe: Option
     seen = observe if observe is not None else github_observe(cwd, st.root, hub)
     took = _took(st, a.machine_id, seen, github_post(cwd, hub) if observe is None else no_post)
     why = recheck(st, a.machine_id, seen, git_docs_only(cwd))
-    out = run.COMMANDS[a.action](run.with_env(a, lane_env(run.Env(facts=command.facts_of))), cwd, st)
+    out = run.COMMANDS[a.action](run.with_env(a, lane_env(run.Env(facts=command.facts_of), cwd)), cwd, st)
     return command.with_warnings(present(st, a.machine_id, cwd, out, seen), before=[w for w in (took, why) if w])
 
 
@@ -642,7 +642,7 @@ def _took(st: store.Store, machine_id: str, observe: Observe, post: Post = no_po
 def _cmd_reread(a: argparse.Namespace, cwd: Path, st: store.Store, observe: Optional[Observe] = None) -> dict[str, Any]:
     """`ndf progress reread <ID>`: 承認の前の確認をやり直し、承認ゲートの待ちを今の対象（head・本文・題）で出し直す（#4446）。"""
     seen = observe if observe is not None else github_observe(cwd, st.root)
-    out = reread(st, a.machine_id, cwd, lane_env(run.Env(facts=command.facts_of)))
+    out = reread(st, a.machine_id, cwd, lane_env(run.Env(facts=command.facts_of), cwd))
     return present(st, a.machine_id, cwd, out, seen)
 
 

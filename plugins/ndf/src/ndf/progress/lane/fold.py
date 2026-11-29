@@ -9,8 +9,18 @@ from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from typing import Any, Optional
 
-from ndf.progress import model
-from ndf.progress.lane.types import PENDING, PLAN_ROW, ROW_ENTERED, ROW_HELD, LaneRow, LaneSpec, PlanView, Request
+from ndf.progress import definition, model
+from ndf.progress.lane.types import (
+    PENDING,
+    PLAN_ROW,
+    ROW_DRIFT_REVIEWED,
+    ROW_ENTERED,
+    ROW_HELD,
+    LaneRow,
+    LaneSpec,
+    PlanView,
+    Request,
+)
 
 
 # 記録に残る 11.0.13 までのレーンの plans・計画の max_lanes・max_plans は読まない（#3989 の決定 2）
@@ -89,15 +99,26 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
     if d.kind == ROW_ENTERED:
         phase, paths = d.payload["phase"], d.payload.get("paths")
         spec = tuple(paths) if paths is not None else row.spec_paths
-        return replace(row, phase=phase, entered_seq=ev.seq, entered={**row.entered, phase: ev.seq}, spec_paths=spec)
+        row = replace(row, phase=phase, entered_seq=ev.seq, entered={**row.entered, phase: ev.seq}, spec_paths=spec)
+        return _implementing(row, ev.seq, d.payload) if phase == definition.implementation_phase() else row
     if d.kind == ROW_HELD:
         paths = d.payload.get("paths")
         held = (tuple(d.payload["phase"]), None if paths is None else tuple(paths))
-        return replace(row, held_seq=ev.seq, held_at=ev.at, held=dict(d.payload), held_phase=held[0], held_paths=held[1])
+        base = row.hold_base if row.hold_base is not None or "base_sha" not in d.payload else (d.payload["ref"], d.payload["base_sha"])
+        return replace(row, held_seq=ev.seq, held_at=ev.at, held=dict(d.payload), held_phase=held[0], held_paths=held[1], hold_base=base)
+    if d.kind == ROW_DRIFT_REVIEWED:
+        return replace(row, drift_reviewed=True)
     sprint = d.payload.get("sprint_id") if d.payload else None
     if d.state is None:
         return row
-    return replace(row, state=d.state, sprint_id=sprint if sprint is not None else row.sprint_id, reason=d.reason)
+    gated = bool(d.payload.get("gated")) if d.kind == "row_started" and d.payload else row.gated
+    return replace(row, state=d.state, sprint_id=sprint if sprint is not None else row.sprint_id, reason=d.reason, gated=gated)
+
+
+def _implementing(row: LaneRow, seq: int, payload: Mapping[str, Any]) -> LaneRow:
+    """実装の `row_entered`: 実装の開始の番号と、変わったファイル（待った行だけ。読めなければ null）と確認の要否。"""
+    drift = payload.get("drift")
+    return replace(row, implementing_seq=seq, drift=None if drift is None else tuple(drift), review=bool(payload.get("review")))
 
 
 def _placed(order: list[str], key: str, index: Optional[int]) -> list[str]:

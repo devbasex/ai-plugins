@@ -48,7 +48,8 @@ def test_plan_and_lane_tables_hold_lanes_and_the_first_order(opened):
     assert view.state == "running" and list(view.lanes) == ["a", "b"]
     assert [(r.key, r.state, sorted(r.issues())) for r in rows["a"]] == [("r1", "pending", [1]), ("r2", "pending", [2])]
     assert view.lanes["b"].after == ("a/r1",)
-    assert lane.wakeable_lanes(view, rows) == [("a", "r1")]
+    # スプリントの行は after を見ずに始まる（#4050 の決定 2）。after の起点の a が先に並ぶ
+    assert lane.wakeable_lanes(view, rows) == [("a", "r1"), ("b", "r1")]
 
 
 @pytest.mark.parametrize(
@@ -90,7 +91,7 @@ def test_sprint_end_completes_the_row_and_returns_the_next_row_of_the_same_lane(
     sid, _ = _start(opened, pid, "a", "r1", "s1")
     view, rows = _rows(opened, pid)
     assert rows["a"][0].state == "running" and rows["a"][0].sprint_id == sid
-    assert lane.wakeable_lanes(view, rows) == []
+    assert lane.wakeable_lanes(view, rows) == [("b", "r1")]
 
     with store.transaction(opened) as conn:
         nxt = lane.end_row(conn, sid, "completed", "workflow")
@@ -112,11 +113,22 @@ def test_sprint_outside_a_lane_has_no_row_to_end(opened):
         assert lane.end_row(conn, sid, "completed", "workflow") is None
 
 
-def test_only_the_next_row_with_its_after_met_can_start(opened, refused):
+def test_only_the_next_row_can_start_and_a_sprint_row_starts_without_its_after(opened, refused):
     pid = _create(opened, _doc(_decl("a", [[1], [2]]), _decl("b", [[3]], touches=("src/b",), after=("a/r1",))))
     sid = _sprint(opened, pid, "a", "s2")
     assert "次に始める行でない" in refused(opened, lambda conn: lane.start_row(conn, pid, "a", "r2", sid))
-    assert "after" in refused(opened, lambda conn: lane.start_row(conn, pid, "b", "r1", sid))
+    _start(opened, pid, "b", "r1", "sb")
+    assert _rows(opened, pid)[1]["b"][0].state == "running"
+
+
+def test_a_sprint_row_whose_after_is_running_and_touches_overlap_starts_in_the_design_phase(opened):
+    # 4050:1: B の after の A が実行中で touches が重なっても、B の行は A を待たずに始まる（設計中の行へは A の末尾から辺を引く）
+    pid = _create(opened, _doc(_decl("a", [[1]]), _decl("b", [[2]], after=("a",))))
+    _start(opened, pid, "a", "r1", "sa")
+    _start(opened, pid, "b", "r1", "sb")
+    view, rows = _rows(opened, pid)
+    assert rows["b"][0].state == "running" and rows["b"][0].gated and rows["b"][0].design_phase
+    assert lane.implementation_wait(view, rows, "b") == ["a"]
 
 
 def test_a_loop_row_does_not_start_until_its_after_is_met(opened, refused):
@@ -594,3 +606,86 @@ def test_a_row_registering_none_enters_without_waiting(opened):
     assert _enter(opened, b, "spec", paths=[]) == lane.HoldResult(enter=True)
     view, rows = _rows(opened, pid)
     assert rows["b"][0].spec_paths == () and lane.spec_overlaps(view, rows, "b", ["docs/a.md"]) == ["a/r1"]
+
+
+# --- 実装の待ちと I13 の辺（#4050 の Task 6。決定 2・14） ----------------------------------------------------
+
+
+def test_implementation_wait_returns_the_unmet_after_of_a_row_a_lane_and_an_empty_lane():
+    view = _view(_spec("a"), _spec("b"), _spec("c"), _spec("d", ("src/d",), after=("a/r1", "b", "c")))
+    rows = {"a": _lane_rows("completed", "pending"), "b": _lane_rows("completed", "running"), "c": [], "d": _lane_rows("running")}
+    # 行を指す after は満たし、全行の終わっていないレーンと行の無いレーンは満たさない
+    assert lane.implementation_wait(view, rows, "d") == ["b", "c"]
+
+
+def test_a_sprint_row_has_no_waiting_after_and_a_loop_row_keeps_it():
+    loop = lane.LaneRow(key="r1", input={"kind": "loop", "loop": "l"}, state="pending")
+    view = _view(_spec("a"), _spec("b", after=("a",)), _spec("l", ("src/l",), after=("a",)))
+    rows = {"a": _lane_rows("running"), "b": _lane_rows("pending"), "l": [loop]}
+    assert lane.next_row(view, rows, "b")["waiting_after"] == []
+    assert lane.next_row(view, rows, "l")["waiting_after"] == ["a"]
+
+
+def test_wakeable_lanes_start_the_after_source_first_and_keep_a_slot_for_it():
+    # 上限 1・計画の並び B、A・B.after=[A]: 最初の読み直しは A を始め、B は A が始まった後か空きが 2 の読み直しで始める
+    view = _view(_spec("b", ("src/b",), after=("a",)), _spec("a"))
+    pending = {"a": _lane_rows("pending"), "b": _lane_rows("pending")}
+    assert lane.wakeable_lanes(view, pending, free=1) == [("a", "r1")]
+    assert lane.wakeable_lanes(view, pending, free=2) == [("a", "r1"), ("b", "r1")]
+    assert lane.wakeable_lanes(view, pending) == [("a", "r1"), ("b", "r1")]
+    started = {"a": _lane_rows("running"), "b": _lane_rows("pending")}
+    assert lane.wakeable_lanes(view, started, free=1) == [("b", "r1")]
+
+
+def _impl(key="r1", state="running", gated=True, implementing=False, kind="sprint"):
+    """実行中の行（`gated` と実装の開始の記録を持たせる）。"""
+    seq = 3 if implementing else 0
+    entered = {"implement": seq} if implementing else {}
+    return lane.LaneRow(key=key, input={"kind": kind, "issues": []}, state=state, gated=gated, entered=entered, implementing_seq=seq)
+
+
+@pytest.mark.parametrize(
+    ("rows", "after", "refused"),
+    [
+        # 両方が実装を始めた後に、重なる touches と after: [A] を足すと断る。A の行が終わった後なら通る
+        ({"a": [_impl(implementing=True)], "b": [_impl(implementing=True)]}, ("a",), True),
+        ({"a": [_impl(state="completed", implementing=True)], "b": [_impl(implementing=True)]}, ("a",), False),
+        # 行を指す after でも同じ
+        ({"a": [_impl(implementing=True)], "b": [_impl(implementing=True)]}, ("a/r1",), True),
+        # 開発ループの始まった行でも同じ
+        ({"a": [_impl(implementing=True)], "b": [_impl(kind="loop")]}, ("a",), True),
+        # gated を持たない更新の前の実行中の行は、実装を始めた行と同じく読む（安全側）
+        ({"a": [_impl()], "b": [_impl(gated=False)]}, ("a",), True),
+        # gated を持つ設計中の行へは、実行中の起点の末尾から辺を引く
+        ({"a": [_impl()], "b": [_impl()]}, ("a",), False),
+        # 両方が未着手なら通る
+        ({"a": _lane_rows("pending"), "b": _lane_rows("pending")}, ("a",), False),
+        # 先の行が終わった後に A へ足した行を待つ B の 2 行目（設計中）は、A の末尾の後に動く
+        (
+            {
+                "a": [_impl(state="completed", implementing=True), _impl("r2", state="pending")],
+                "b": [_impl(state="completed", implementing=True), _impl("r2")],
+            },
+            ("a",),
+            False,
+        ),
+    ],
+)
+def test_after_edges_switch_at_the_start_of_implementation(rows, after, refused):
+    view = _view(_spec("a"), _spec("b", after=after))
+    errors = lane.plan_errors(view, rows)
+    assert bool([e for e in errors if "I13" in e]) == refused, errors
+
+
+def test_an_ended_row_does_not_chain_two_implementing_rows():
+    # A・B は実装中、C は実装の前に中止した行。C.after=[A]・B.after=[C] でも、A と B に後付けの前後はできない
+    view = _view(_spec("a"), _spec("c", ("src/c",), after=("a",)), _spec("b", after=("c",)))
+    rows = {"a": [_impl(implementing=True)], "c": [_impl(state="cancelled")], "b": [_impl(implementing=True)]}
+    assert any("a/r1・b/r1" in e for e in lane.plan_errors(view, rows))
+
+
+def test_start_row_records_gated(opened):
+    pid = _create(opened, _doc(_decl("a", [[1]])))
+    _start(opened, pid, "a", "r1", "sa")
+    row = _rows(opened, pid)[1]["a"][0]
+    assert row.gated and row.design_phase and not row.implementing
