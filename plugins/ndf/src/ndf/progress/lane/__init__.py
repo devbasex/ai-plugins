@@ -509,28 +509,20 @@ def _begin_locked(conn: sa.Connection, sprint_id: str, stage: str, got: _Fetched
         return _implementation_record(row)
     waiting = implementation_wait(view, rows, name)
     holding = _impl_holding(row)
+    phase = definition.implementation_phase()
     if waiting:
         if holding:
             first = row.hold_base
-            item = HoldItem(
-                stage,
-                definition.implementation_phase(),
-                tuple(waiting),
-                base=row.held.get("base") if row.held is not None else None,
-                ref=first[0] if first else None,
-                base_sha=first[1] if first else None,
-            )
-            return HoldResult(held=item)
-        if got.sha is None or got.base is None:
+            base = row.held.get("base") if row.held is not None else None
+            ref, base_sha = first if first else (None, None)
+        elif got.sha is None or got.base is None:
             return None
-        return HoldResult(
-            held=HoldItem(
-                stage, definition.implementation_phase(), tuple(waiting), base=got.base.branch, ref=got.base.ref, base_sha=got.sha
-            )
-        )
+        else:
+            base, ref, base_sha = got.base.branch, got.base.ref, got.sha
+        return HoldResult(held=HoldItem(stage, phase, tuple(waiting), base=base, ref=ref, base_sha=base_sha))
     if not holding and got.sha is not None:
         return None
-    payload: dict[str, Any] = {"phase": definition.implementation_phase(), "stage": stage, "review": False}
+    payload: dict[str, Any] = {"phase": phase, "stage": stage, "review": False}
     found_drift: Optional[list[str]] = None
     if holding:
         if got.sha is None:
