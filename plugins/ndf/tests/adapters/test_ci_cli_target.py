@@ -289,7 +289,7 @@ def test_4795_a_design_gate_answer_by_human_lets_ndf_ci_merge_merge(monkeypatch,
     assert hub.merged == [7]
 
 
-# --- #4795 の Task 7: 提示に結び付いたマージの照合と、マージの進め方（条件 5・7） ---------------------------------
+# --- #4795 の Task 7: 提示に結び付いたマージの照らし合わせと、マージの進め方（条件 5・7） ---------------------------------
 
 QUEUE_RULES = [{"type": "merge_queue", "parameters": {"merge_method": "MERGE"}}]
 
@@ -317,7 +317,7 @@ def _bound_hub(monkeypatch: pytest.MonkeyPatch, section: dict, queued: bool = Fa
 
 
 def _bound(hub: merge_hub.MergeHub, section: dict, value: str = "approved", reask: bool = False) -> list[str]:
-    """`release-steps present` → `answer --by user` を打ち、`present`・`answer` が返すマージのコマンドの照合の引数を返す。"""
+    """`release-steps present` → `answer --by user` を打ち、`present`・`answer` が返すマージのコマンドの照らし合わせの引数を返す。"""
     from ndf.domains.release import trail
 
     material = _material()
@@ -433,7 +433,7 @@ def test_4795_a_change_to_no_approval_after_presenting_is_stale_at_first(monkeyp
 
 
 def test_4795_a_change_to_no_approval_right_before_sending_is_stale(monkeypatch, capsys, last_result) -> None:
-    """承認が要らない判定への変化: 設定の変更をマージの直前の確かめ（`_Rejudge`）の時点に起こしても止まる。"""
+    """承認が要らない判定への変化: 設定の変更をマージの直前の確かめ（`_Rejudge`）の時点に入れても止まる。"""
     section = _section()
     hub = _bound_hub(monkeypatch, section)
     bound = _bound(hub, section)
@@ -498,7 +498,7 @@ def test_4795_strict_up_to_date_by_classic_protection_merges(monkeypatch) -> Non
 
 @pytest.mark.parametrize("bound", [False, True])
 def test_4795_strict_without_rules_fast_forwards_only_a_head_that_contains_the_tip(monkeypatch, bound) -> None:
-    """規則が 1 つも無い `strict` は、head が本番の HEAD を含むときだけ、照合した先端からの早送りで入れる（通常のマージを送らない）。"""
+    """規則が 1 つも無い `strict` は、head が本番の HEAD を含むときだけ、確かめた HEAD からの早送りで入れる（通常のマージを送らない）。"""
     section = _section(method="strict", commit="rebase")
     hub = _bound_hub(monkeypatch, section, contains=False)
     args = _bound(hub, section)
@@ -510,7 +510,7 @@ def test_4795_strict_without_rules_fast_forwards_only_a_head_that_contains_the_t
 
 
 def test_4795_a_fast_forward_is_refused_when_the_tip_moved(monkeypatch, capsys, last_result) -> None:
-    """照合の後、早送りの前に本番のブランチが進むと、参照の更新が拒まれてマージされない。"""
+    """確かめた後、早送りの前に本番のブランチが進むと、参照の更新が拒まれてマージされない。"""
     section = _section(method="strict", commit="rebase")
     hub = _bound_hub(monkeypatch, section, ref_moved=True)
     args = _bound(hub, section)

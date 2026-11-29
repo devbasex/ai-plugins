@@ -43,6 +43,11 @@ from ndf.adapters.github_merge import landed as landed
 # `Pull`・`Authored`・`text_of`・`same_repo` は呼び手が github から読む名前でもある
 from ndf.adapters.github_pulls import same_repo as same_repo
 from ndf.adapters.github_pulls import PER_PAGE, PULL_FIELDS, Authored, Pull, account_id_of, graphql_string, text_of
+
+# 公開範囲（`PUBLIC`・`UNKNOWN`）は呼び手（`publish`）が github から読む名前でもある
+from ndf.adapters.github_pulls import PUBLIC as PUBLIC
+from ndf.adapters.github_pulls import UNKNOWN as UNKNOWN
+from ndf.adapters.github_pulls import ISSUE_PAGE, OPEN_HEAD_PAGE, alias, issue_filter, visibility_of, visibility_query
 from ndf.adapters.github_rules import NO_RULES, MethodFacts, RuleFacts, classic_facts_of, merge_facts, method_facts_of, rule_facts_of
 from ndf.contracts import limits
 
@@ -83,8 +88,6 @@ PERMISSION_CHECKED_ASSOCIATIONS = frozenset({"MEMBER", "COLLABORATOR"})
 WRITE_PERMISSIONS = frozenset({"admin", "write"})
 # 照会できない状態（#4580）。上限でない 403 と 404 は、権限や利用者が無いのか見えないだけかを区別できない
 UNREADABLE_STATUSES = (403, 404)
-# リポジトリの公開範囲（GraphQL の `visibility`）。読めないリポジトリは UNKNOWN で、公開でないとして扱う
-PUBLIC, UNKNOWN = "PUBLIC", "UNKNOWN"
 
 
 class GitHubError(Exception):
@@ -206,11 +209,6 @@ def _next_cursor(resp: Any) -> Optional[str]:
     """応答の Link の `next` の URL のカーソル（`after`）。次のページが無ければ None。"""
     nxt = resp.raw_response.links.get("next")
     return httpx.URL(nxt["url"]).params.get("after") if isinstance(nxt, dict) and "url" in nxt else None
-
-
-def _alias(i: int) -> str:
-    """1 回のクエリの中の `i` 番目のエイリアスの名前（`a0`・`a1`…）。"""
-    return f"a{i}"
 
 
 def _batches(items: Sequence[T], batch: str = "github.graphql-batch") -> Iterator[Sequence[T]]:
@@ -336,7 +334,7 @@ class GitHub:
         """
         out: dict[str, Any] = {}
         for keys in _batches(list(selections), batch):
-            chunk = {_alias(i): selections[k] for i, k in enumerate(keys)}
+            chunk = {alias(i): selections[k] for i, k in enumerate(keys)}
             data = self.repository(_aliased_query(chunk))
             out.update({k: data[alias] if alias in data else None for alias, k in zip(chunk, keys)})
         return out
@@ -398,7 +396,7 @@ class GitHub:
         variables: dict[str, Any] = {"head": branch, "base": base, "after": None}
         found: list[Pull] = []
         for _ in range(pages):
-            conn = self.repository(_OPEN_HEAD_PAGE, variables)["pullRequests"]
+            conn = self.repository(OPEN_HEAD_PAGE, variables)["pullRequests"]
             found += [p for p in (Pull.from_graphql(n) for n in conn["nodes"]) if not p.cross_repository]
             if len(found) >= enough or not conn["pageInfo"]["hasNextPage"]:
                 return found[:enough]
@@ -663,7 +661,7 @@ class GitHub:
             "query($owner: String!, $name: String!, $labels: [String!], $states: [IssueState!]) {"
             " repository(owner: $owner, name: $name) { issues(labels: $labels, states: $states) { totalCount } } }"
         )
-        repo = self.repository(query, _issue_filter(labels, state))
+        repo = self.repository(query, issue_filter(labels, state))
         return int(repo["issues"]["totalCount"])
 
     def issue_numbers(self, labels: Sequence[str] = (), state: str = "OPEN") -> list[int]:
@@ -672,10 +670,10 @@ class GitHub:
         読んだ件数が `totalCount` と合わなければ `GitHubError`。`github.list-pages` ページを超えたら途中で切らずに止まる。
         """
         pages = _page_cap("github.list-pages")
-        variables: dict[str, Any] = {**_issue_filter(labels, state), "after": None}
+        variables: dict[str, Any] = {**issue_filter(labels, state), "after": None}
         numbers: list[int] = []
         for _ in range(pages):
-            conn = self.repository(_ISSUE_PAGE, variables)["issues"]
+            conn = self.repository(ISSUE_PAGE, variables)["issues"]
             numbers.extend(int(n["number"]) for n in conn["nodes"])
             if not conn["pageInfo"]["hasNextPage"]:
                 if len(numbers) != int(conn["totalCount"]):
@@ -692,8 +690,8 @@ class GitHub:
         wanted = sorted({r for r in repos if "/" in r})
         out: dict[str, str] = {}
         for chunk in _batches(wanted):
-            data = self.graphql(_visibility_query(chunk), {})
-            out.update({repo: _visibility_of(data, i) for i, repo in enumerate(chunk)})
+            data = self.graphql(visibility_query(chunk), {})
+            out.update({repo: visibility_of(data, i) for i, repo in enumerate(chunk)})
         return out
 
     def allowed_merge_methods(self, branch: str) -> list[str]:
@@ -787,7 +785,7 @@ class GitHub:
         names = list(selections)
         size = int(limits.value("github.graphql-batch", "count"))
         first = names[: max(size - 1, 0)]
-        chunk = {_alias(i): selections[k] for i, k in enumerate(first)}
+        chunk = {alias(i): selections[k] for i, k in enumerate(first)}
         body = " ".join(f"{alias}: {sel}" for alias, sel in chunk.items())
         data = self.graphql(_branch_file_query(body), {**self._owner_name(), "expr": f"{base}:{path}"})
         self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
@@ -994,39 +992,3 @@ class GitHub:
         node = self.repository(github_merge.IN_MERGE_QUEUE_QUERY, {"number": int(number)})["pullRequest"]
         if isinstance(node, dict) and node["isInMergeQueue"]:
             self._leave_queue(node["id"])
-
-
-def _issue_filter(labels: Sequence[str], state: str) -> dict[str, Any]:
-    """Issue の絞り込みの変数（`count_issues`・`issue_numbers`）。ラベルが無ければ null で渡し、絞り込まない。"""
-    return {"labels": list(labels) if labels else None, "states": [state]}
-
-
-# Issue の番号の 1 ページ（`GitHub.issue_numbers`）
-_ISSUE_PAGE = (
-    "query($owner: String!, $name: String!, $labels: [String!], $states: [IssueState!], $after: String) {"
-    f" repository(owner: $owner, name: $name) {{ issues(labels: $labels, states: $states, first: {PER_PAGE}, after: $after) {{"
-    " totalCount pageInfo { hasNextPage endCursor } nodes { number } } } }"
-)
-
-# head のブランチの開いた PR の 1 ページ（`GitHub.open_pulls_of_head`。新しい順。`$base` が null ならマージ先で絞らない）。1 ブランチ専用の照会なので、
-# フォークの同名ブランチが先に並んでも往復が増えないよう、上限の件数（`PER_PAGE`）で読む
-_OPEN_HEAD_PAGE = (
-    "query($owner: String!, $name: String!, $head: String!, $base: String, $after: String) {"
-    f" repository(owner: $owner, name: $name) {{ pullRequests(headRefName: $head, baseRefName: $base, states: [OPEN], first: {PER_PAGE},"
-    f" after: $after, orderBy: {{field: CREATED_AT, direction: DESC}}) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {PULL_FIELDS} }} }} }} }}"
-)
-
-
-def _visibility_query(repos: Sequence[str]) -> str:
-    """リポジトリごとの `visibility` を、最上位のエイリアス（`a0`・`a1`…）で 1 回に読むクエリ。"""
-    parts = []
-    for i, repo in enumerate(repos):
-        owner, name = repo.split("/", 1)
-        parts.append(f"{_alias(i)}: repository(owner: {graphql_string(owner)}, name: {graphql_string(name)}) {{ visibility }}")
-    return "query { " + " ".join(parts) + " }"
-
-
-def _visibility_of(data: Any, i: int) -> str:
-    """`_visibility_query` の応答の `i` 番目のリポジトリの公開範囲（大文字）。読めなければ `UNKNOWN`。"""
-    node = data[_alias(i)] if isinstance(data, dict) and _alias(i) in data else None
-    return text_of(node["visibility"]).upper() if isinstance(node, dict) else UNKNOWN

@@ -279,7 +279,7 @@ def test_strict_without_ruleset_fast_forwards_only_a_head_that_contains_the_tip(
     # 承認の後に head が動けば早送りもしない（#3661）
     hub = _strict_hub(H2, H1, behind=0)
     assert not _lander(hub, strategy("docs")).land(7).merged and not any(m == "UPDATE_REF" for m, _, _ in hub.requests)
-    # 確かめた後に本番の先端が動けば、GitHub が参照の更新を拒み、入れない（#4795）
+    # 確かめた後に本番の HEAD が動けば、GitHub が参照の更新を拒み、入れない（#4795）
     hub = _strict_hub(H1, H1, behind=0)
     hub.ref_moved = True
     done = _lander(hub, strategy("docs")).land(7)

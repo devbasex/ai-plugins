@@ -25,8 +25,8 @@ DIRECT, STRICT, QUEUE = "direct", "strict", "merge-queue"
 REBASE, SQUASH, MERGE = "rebase", "squash", "merge"
 
 
-def method_refusal(method: str, commit: str, facts: MethodFacts, contains_tip: Optional[bool]) -> Optional[str]:
-    """`merge.method` の値 `method` が GitHub の規則 `facts` で守れなければ、送らずに止まる理由の文。守れれば None。
+def rule_refusal(method: str, commit: str, facts: MethodFacts, contains_tip: Optional[bool]) -> Optional[str]:
+    """`merge.method` の値 `method` が GitHub の規則 `facts` で守れなければ、送らずに止まるときの停止理由。守れれば None。
 
     `commit` は設定の `merge.commit`、`contains_tip` は head がマージ先の HEAD を含むか（`strict` のときだけ読む。読めなければ None）。
     キューのマージの方式を読めないときは、`land.ruleset_mismatch` と同じく食い違いにしない。"""
@@ -48,10 +48,10 @@ def method_refusal(method: str, commit: str, facts: MethodFacts, contains_tip: O
 
 
 def fast_forward(hub: GitHub, branch: str, tip: str, pull: Pull, commit: str, message: str) -> MergeOutcome:
-    """規則の無い `strict`: ブランチ `branch` を、照合した HEAD `tip` から動いていないときだけ、承認したコミットまで進める。
+    """規則の無い `strict`: ブランチ `branch` を、確かめた HEAD `tip` から動いていないときだけ、承認したコミットまで進める。
 
     `merge`・`squash` は `message` のマージのコミットを作り（`merge` は親に `tip` と head、`squash` は `tip` だけ）、`rebase` は head へ
-    進める。参照の更新は `beforeOid: tip` を付けて送るので、照合の後に先端が動けば、動いた先が head の祖先でも GitHub が拒む。
+    進める。参照の更新は `beforeOid: tip` を付けて送るので、確かめた後に HEAD が動けば、動いた先が head の祖先でも GitHub が拒む。
     `squash` は PR を閉じ、入れたコミットをコメントに残す。"""
     head, repo = pull.head_sha, hub.repo
     if commit == REBASE:
@@ -63,7 +63,7 @@ def fast_forward(hub: GitHub, branch: str, tip: str, pull: Pull, commit: str, me
         sha = text_of(made["sha"])
     refused = hub.update_ref(branch, tip, sha)
     if refused is not None:
-        detail = f"{branch} が照合した HEAD {tip[:12]} から進んだ（早送りでない。{refused}）"
+        detail = f"{branch} が確かめた HEAD {tip[:12]} から進んだ（早送りでない。{refused}）"
         return MergeOutcome(False, "refused", detail, head)
     if commit == SQUASH:
         Publisher(hub).comment(pull.number, f"{sha} で {branch} へ入れた（squash）")

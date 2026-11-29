@@ -208,7 +208,7 @@ def bound_void(
     """提示に結び付いたマージのコマンド（`ndf ci merge` の `--presentation`・`--approval`）の回答が、今の有効な承認でなければ理由の文
     （#4795 の「承認を却下へ変えた後に古いマージのコマンドを打つ場合」）。有効なら None。
 
-    有効とは、`now.presentation` の提示が今の HEAD への最新の提示で、提示を `viewer` が書き、提示が固定したマージ先・設定の版・
+    有効とは、`now.presentation` の提示が今の HEAD への最新の提示で、提示を `viewer` が書き、提示が固定したマージ先・設定のバージョン・
     主体が今の値と同じで、その提示への有効な最新の回答（`answer_chain`）が `now.approval` の承認であることである。承認が要るかに
     よらず照らす（届け先が手動だけの設定でも、却下の後の古いコマンドでマージしない）。"""
     shown, trails = release_records(comments, viewer, now.head, trusts)
@@ -219,7 +219,7 @@ def bound_void(
         return f"提示 {now.presentation} を token と別のアカウントが書いた"
     fixed = latest.fixed
     if fixed is not None and (fixed.base, fixed.config, fixed.merger) != (now.base, now.config, now.merger):
-        return f"提示 {now.presentation} が固定したマージ先・設定の版・マージする主体が今の値と違う"
+        return f"提示 {now.presentation} が固定したマージ先・設定のバージョン・マージする主体が今の値と違う"
     chain = release_approval.answer_chain(trails, latest)
     if chain.latest is None or chain.latest.comment_id != now.approval or chain.latest.answer != APPROVED:
         got = "無い" if chain.latest is None else f"{chain.latest.comment_id}（{chain.latest.answer}）"

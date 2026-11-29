@@ -60,7 +60,7 @@ class FakeHub:
     # 当たった ruleset の迂回の可否（規則があるときだけ使う）と、ruleset を読めないことにするフラグ
     bypass: str | None = "always"
     rules_unreadable: bool = False
-    # 早送りの参照の更新（`update_ref`）を、先端が動いたとして拒む
+    # 早送りの参照の更新（`update_ref`）を、HEAD が動いたとして拒む
     ref_moved: bool = False
     # GraphQL の応答（クエリの先頭の語で引く）
     graphql_data: dict[str, Any] = field(default_factory=dict)

@@ -34,7 +34,7 @@ from urllib.parse import quote
 
 from ndf.adapters import ci, merge_queue
 from ndf.adapters.github import MERGE_COMMIT, MERGE_QUEUE_PENDING, GitHub, GitHubError, MergeOutcome, Pull, text_of
-from ndf.adapters.github_rules import BYPASS_ORDER, RuleFacts
+from ndf.adapters.github_rules import BYPASS_ORDER, REQUIRED_RULE, RuleFacts
 from ndf.contracts import facts
 from ndf.core import json_pointer, merge_method
 from ndf.core.branch_strategy import TRAILER_HEAD, TRAILER_PR, TRAILER_TIP, Strategy
@@ -42,8 +42,6 @@ from ndf.domains.release import approval_decide, included_decide, names_decide, 
 from ndf.domains.release import version_store as store_mod
 from ndf.domains.release.plugins import CLAUDE_MANIFEST, MARKETPLACE, PLUGINS_DIR
 
-# 規則の種類（必須のチェック）
-REQUIRED_RULE = "required_status_checks"
 # 戻す PR のマージの方式。本番ブランチとベースブランチの祖先の関係を保つため merge commit に限る
 # （squash・rebase では次のリリースの範囲に出した変更が再び入る）。許されていなければ GitHub へ送らずに止まる。
 # 本番の PR は設定の `merge.commit` で入れる
@@ -122,7 +120,7 @@ def _app(value: object) -> int | None:
 def _protection_checks(branch: dict) -> list[tuple[str, int | None]]:
     """`GET /branches/<名前>` の従来の保護の必須のチェック（名前, 発行元）。`contexts` は発行元を持たない。"""
     protection = branch.get("protection")
-    checks = protection.get("required_status_checks") if isinstance(protection, dict) else None
+    checks = protection.get(REQUIRED_RULE) if isinstance(protection, dict) else None
     if not isinstance(checks, dict):
         return []
     contexts: list[tuple[str, int | None]] = [(text_of(c), None) for c in _list(checks, "contexts")]
@@ -160,13 +158,13 @@ def ruleset_mismatch(strategy: Strategy, facts: RuleFacts) -> list[dict]:
     method = sec["merge"]["method"]
     out: list[dict] = []
     if not facts.present:
-        if method == "merge-queue":
+        if method == merge_method.QUEUE:
             out.append({"key": "merge.method", "declared": method, "ruleset": "ruleset が無い（merge queue が無い）"})
         return out
-    if (method == "merge-queue") != facts.queue:
+    if (method == merge_method.QUEUE) != facts.queue:
         out.append({"key": "merge.method", "declared": method, "ruleset": "merge queue あり" if facts.queue else "merge queue なし"})
     queue_commit = facts.queue_merge_method.lower() if facts.queue_merge_method else None
-    if method == "merge-queue" and facts.queue and queue_commit is not None and queue_commit != sec["merge"]["commit"]:
+    if method == merge_method.QUEUE and facts.queue and queue_commit is not None and queue_commit != sec["merge"]["commit"]:
         # キューは自分の merge_method でマージする。設定の履歴の作り方（merge.commit）と違えば投入前に止める
         out.append({"key": "merge.commit", "declared": sec["merge"]["commit"], "ruleset": f"merge queue のマージ方式 {queue_commit}"})
     if method == "strict" and not facts.up_to_date:
@@ -219,7 +217,7 @@ def check_production_pr(strategy: Strategy, pr: dict, prod: dict, queue: list[di
         if not pr.get("contains_tip"):
             return f"head が本番ブランチの HEAD {str(prod['tip'])[:12]} を含まない。本番の PR を作り直し、{REAPPROVE}"
         return None
-    if method == "merge-queue":
+    if method == merge_method.QUEUE:
         held = _held_release(pr, queue)
         if held is not None:
             return held
@@ -402,7 +400,7 @@ class Lander:
             (text_of(check["context"]), _app(check.get("integration_id")))
             for rule in self.hub.branch_rules(branch)
             if rule.get("type") == REQUIRED_RULE
-            for check in rule["parameters"]["required_status_checks"]
+            for check in rule["parameters"][REQUIRED_RULE]
         ]
         try:
             got = self.hub.rest("GET", f"/repos/{self.hub.repo}/branches/{branch}")
@@ -577,7 +575,7 @@ class Lander:
         if landing.method != "direct":
             # 版数を比べるのは merge-queue で版数を持つ設定だけ。strict は HEAD を含むかだけを見て版数の保存先とファイルを読まず、
             # 版数を持たない設定（version_store が none）は版上げの PR が無く、キューと開いた PR も読まない
-            bumps = landing.method == "merge-queue" and self.strategy.version_store["kind"] != "none"
+            bumps = landing.method == merge_method.QUEUE and self.strategy.version_store["kind"] != "none"
             prod = self._production_facts(bumps)
             pr = self._bump_facts(pull.number, pull.head_sha, prod)
             queue = self._queue_rows(pull.number, prod) if bumps else []
@@ -766,7 +764,7 @@ class Lander:
         if landing.method == "strict" and gate.rules is not None and not gate.rules.present and gate.pr is not None:
             done = self._fast_forward(pull, deadline, gate.pr["tip"])
         else:
-            jump = landing.method == "merge-queue" and gate.pr is not None and may_bump(gate.pr)
+            jump = landing.method == merge_method.QUEUE and gate.pr is not None and may_bump(gate.pr)
             done = self._merge(pull, deadline, landing.commit, gate.bypass, jump)
         if not done.merged:
             return done

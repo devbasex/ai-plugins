@@ -98,7 +98,7 @@ ENQUEUE_MUTATION = (
     " enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head, jump: $jump}) { clientMutationId } }"
 )
 DEQUEUE_MUTATION = "mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { clientMutationId } }"
-# 早送りで参照を進める（#4795）。`beforeOid` を付け、参照が照合した先端から 1 字でも動いていれば GitHub が拒む。`updateRefs` は
+# 早送りで参照を進める（#4795）。`beforeOid` を付け、参照が確かめた HEAD から 1 字でも動いていれば GitHub が拒む。`updateRefs` は
 # リポジトリのノード ID を求めるので、`REPOSITORY_ID_QUERY` で読む
 REPOSITORY_ID_QUERY = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id } }"
 UPDATE_REFS_MUTATION = (

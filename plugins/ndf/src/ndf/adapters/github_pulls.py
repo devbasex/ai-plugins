@@ -1,9 +1,12 @@
-"""GitHub の PR と本文の読み取りの型と、マージ済みの PR の読み取り（型は `ndf.adapters.github` が同じ名前で読み直す）。"""
+"""GitHub の PR と本文の読み取りの型と、マージ済みの PR の読み取り（型は `ndf.adapters.github` が同じ名前で読み直す）。
+
+Issue の番号・head のブランチの開いた PR・リポジトリの公開範囲を読む GraphQL の照会の形も持つ（読むのは `GitHub`）。
+"""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.contracts import limits
@@ -248,3 +251,48 @@ def merged_pulls(hub: _Reader, heads: Iterable[str], base: str) -> dict[str, Mer
     first = hub.aliased({head: _merged_selection(head, base) for head in sorted(set(heads))})
     found = {head: _own_pull(hub, head, base, conn) for head, conn in first.items() if conn}
     return {head: pull for head, pull in found.items() if pull is not None}
+
+
+# リポジトリの公開範囲（GraphQL の `visibility`）。読めないリポジトリは UNKNOWN で、公開でないとして扱う
+PUBLIC, UNKNOWN = "PUBLIC", "UNKNOWN"
+
+
+def alias(i: int) -> str:
+    """1 回のクエリの中の `i` 番目のエイリアスの名前（`a0`・`a1`…）。"""
+    return f"a{i}"
+
+
+def issue_filter(labels: Sequence[str], state: str) -> dict[str, Any]:
+    """Issue の絞り込みの変数（`count_issues`・`issue_numbers`）。ラベルが無ければ null で渡し、絞り込まない。"""
+    return {"labels": list(labels) if labels else None, "states": [state]}
+
+
+# Issue の番号の 1 ページ（`GitHub.issue_numbers`）
+ISSUE_PAGE = (
+    "query($owner: String!, $name: String!, $labels: [String!], $states: [IssueState!], $after: String) {"
+    f" repository(owner: $owner, name: $name) {{ issues(labels: $labels, states: $states, first: {PER_PAGE}, after: $after) {{"
+    " totalCount pageInfo { hasNextPage endCursor } nodes { number } } } }"
+)
+
+# head のブランチの開いた PR の 1 ページ（`GitHub.open_pulls_of_head`。新しい順。`$base` が null ならマージ先で絞らない）。1 ブランチ専用の照会なので、
+# フォークの同名ブランチが先に並んでも往復が増えないよう、上限の件数（`PER_PAGE`）で読む
+OPEN_HEAD_PAGE = (
+    "query($owner: String!, $name: String!, $head: String!, $base: String, $after: String) {"
+    f" repository(owner: $owner, name: $name) {{ pullRequests(headRefName: $head, baseRefName: $base, states: [OPEN], first: {PER_PAGE},"
+    f" after: $after, orderBy: {{field: CREATED_AT, direction: DESC}}) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {PULL_FIELDS} }} }} }} }}"
+)
+
+
+def visibility_query(repos: Sequence[str]) -> str:
+    """リポジトリごとの `visibility` を、最上位のエイリアス（`a0`・`a1`…）で 1 回に読むクエリ。"""
+    parts = []
+    for i, repo in enumerate(repos):
+        owner, name = repo.split("/", 1)
+        parts.append(f"{alias(i)}: repository(owner: {graphql_string(owner)}, name: {graphql_string(name)}) {{ visibility }}")
+    return "query { " + " ".join(parts) + " }"
+
+
+def visibility_of(data: Any, i: int) -> str:
+    """`visibility_query` の応答の `i` 番目のリポジトリの公開範囲（大文字）。読めなければ `UNKNOWN`。"""
+    node = data[alias(i)] if isinstance(data, dict) and alias(i) in data else None
+    return text_of(node["visibility"]).upper() if isinstance(node, dict) else UNKNOWN

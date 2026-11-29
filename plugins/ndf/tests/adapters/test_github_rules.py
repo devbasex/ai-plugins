@@ -103,7 +103,7 @@ def test_method_rules_unreadable_is_none() -> None:
 
 
 def test_compare_tip_is_one_get_and_returns_the_compared_tip() -> None:
-    """`strict` で足すのは比較の GET 1 回だけで、早送りの照合に使う本番の HEAD も同じ応答から取る。"""
+    """`strict` で足すのは比較の GET 1 回だけで、早送りの確かめに使う本番の HEAD も同じ応答から取る。"""
     path = f"/repos/{REPO}/compare/main...{'a' * 40}"
     hub = _Sent({("GET", path): {"status": "ahead", "base_commit": {"sha": "t" * 40}}})
     assert hub.compare_tip("main", "a" * 40) == (True, "t" * 40)
@@ -116,7 +116,7 @@ def _ref_hub(update: object) -> _Sent:
 
 
 def test_update_ref_sends_before_oid() -> None:
-    """早送りは `updateRefs` に照合した先端（`beforeOid`）と `force: false` を付けて送る。"""
+    """早送りは `updateRefs` に確かめた HEAD（`beforeOid`）と `force: false` を付けて送る。"""
     hub = _ref_hub({"updateRefs": {"clientMutationId": None}})
     assert hub.update_ref("main", "t" * 40, "d" * 40) is None
     _, query, variables = hub.sent[-1]
@@ -144,23 +144,23 @@ def test_strict_up_to_date_merges_classic_protection_with_rules() -> None:
     assert method_facts_of([], classic_strict=False) == MethodFacts(False, None, False, False)
 
 
-def test_method_refusal_passes_the_combinations_github_enforces() -> None:
-    assert merge_method.method_refusal("direct", "merge", method_facts_of([], False), None) is None
-    assert merge_method.method_refusal("merge-queue", "merge", method_facts_of([QUEUE_RULE], False), None) is None
-    assert merge_method.method_refusal("strict", "merge", method_facts_of([STRICT_RULE], False), True) is None
-    assert merge_method.method_refusal("strict", "merge", method_facts_of([], True), True) is None
+def test_rule_refusal_passes_the_combinations_github_enforces() -> None:
+    assert merge_method.rule_refusal("direct", "merge", method_facts_of([], False), None) is None
+    assert merge_method.rule_refusal("merge-queue", "merge", method_facts_of([QUEUE_RULE], False), None) is None
+    assert merge_method.rule_refusal("strict", "merge", method_facts_of([STRICT_RULE], False), True) is None
+    assert merge_method.rule_refusal("strict", "merge", method_facts_of([], True), True) is None
     # 規則も保護も無い strict は、head が本番の HEAD を含むときだけ通す（早送り）
-    assert merge_method.method_refusal("strict", "merge", method_facts_of([], False), True) is None
+    assert merge_method.rule_refusal("strict", "merge", method_facts_of([], False), True) is None
 
 
-def test_method_refusal_stops_what_github_does_not_enforce() -> None:
+def test_rule_refusal_stops_what_github_does_not_enforce() -> None:
     """条件 5（マージの進め方と GitHub の食い違い）: キューが無い merge-queue・キューがある direct・本番の HEAD を含まない strict・
     最新化を求めない strict・方式の違うキューで止まる。"""
     squash_queue = {"type": "merge_queue", "parameters": {"merge_method": "SQUASH"}}
-    assert "merge queue が無い" in (merge_method.method_refusal("merge-queue", "merge", method_facts_of([], False), None) or "")
-    assert "squash" in (merge_method.method_refusal("merge-queue", "merge", method_facts_of([squash_queue], False), None) or "")
-    assert "merge queue がある" in (merge_method.method_refusal("direct", "merge", method_facts_of([QUEUE_RULE], False), None) or "")
-    assert "含まない" in (merge_method.method_refusal("strict", "merge", method_facts_of([STRICT_RULE], False), False) or "")
-    assert "含まない" in (merge_method.method_refusal("strict", "merge", method_facts_of([], False), None) or "")
+    assert "merge queue が無い" in (merge_method.rule_refusal("merge-queue", "merge", method_facts_of([], False), None) or "")
+    assert "squash" in (merge_method.rule_refusal("merge-queue", "merge", method_facts_of([squash_queue], False), None) or "")
+    assert "merge queue がある" in (merge_method.rule_refusal("direct", "merge", method_facts_of([QUEUE_RULE], False), None) or "")
+    assert "含まない" in (merge_method.rule_refusal("strict", "merge", method_facts_of([STRICT_RULE], False), False) or "")
+    assert "含まない" in (merge_method.rule_refusal("strict", "merge", method_facts_of([], False), None) or "")
     other = {"type": "pull_request", "parameters": {}}
-    assert "最新のマージ" in (merge_method.method_refusal("strict", "merge", method_facts_of([other], False), True) or "")
+    assert "最新のマージ" in (merge_method.rule_refusal("strict", "merge", method_facts_of([other], False), True) or "")

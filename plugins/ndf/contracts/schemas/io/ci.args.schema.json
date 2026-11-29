@@ -134,6 +134,18 @@
         "--budget": {
           "type": "number",
           "description": "--required で待つ合計の秒"
+        },
+        "--approved-config": {
+          "type": "string",
+          "description": "提示が固定したマージ先の設定のバージョン（blob の oid）。今の設定と違えば、承認が要るかによらず approval_stale で止まる（#4795）"
+        },
+        "--presentation": {
+          "type": "integer",
+          "description": "提示のコメントの ID（--approval と組で渡す。release-steps present・answer が返す）"
+        },
+        "--approval": {
+          "type": "integer",
+          "description": "承認した回答の SSOT のコメントの ID。今の有効な最新の承認でなければ approval_stale で止まる（--approved-config も渡す）"
         }
       },
       "required": [
