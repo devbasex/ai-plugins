@@ -406,6 +406,7 @@ def test_relist_pending_until_a_refresh_after_the_last_row_end_or_a_closed_notic
     assert idle.relist_pending(_with_idle(view, 9, 3, [replace(notice, closed="待たない")])) is False
     old = replace(notice, body={"kind": idle.RELIST_KIND, "relist": "relist:5"}, closed="済んだ")
     assert idle.relist_pending(_with_idle(view, 9, 3, [old])) is True
+    assert idle.relist_after() == limits.seconds("parallel-run.answer-next")
 
 
 # --- 書き手（#4050 の 10・#4088 の 4 点目・I18） -----------------------------------------------------------

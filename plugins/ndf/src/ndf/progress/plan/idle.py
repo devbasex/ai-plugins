@@ -35,6 +35,8 @@ from ndf.progress.plan import TOOL
 MILESTONE_ORDER = re.compile(r"^(\d{2}) ")
 # 一覧を使い回す秒の方針（contracts/limits/）
 REUSE = "parallel-run.idle-reuse"
+# 最後の行の終わりの後に作り直しが済まないまま、知らせ relist_pending を出すまでの秒の方針
+RELIST_AFTER = "parallel-run.relist"
 # 最後の行の終わりの後に作り直しが済まないことの知らせ（計画のリクエストの中身の kind）と、知らせのキーの接頭辞
 RELIST_KIND = "relist_pending"
 RELIST_PREFIX = "relist:"
@@ -138,6 +140,11 @@ def relist_pending(view: PlanView) -> bool:
     key = f"{RELIST_PREFIX}{view.idle.ended_seq}"
     notices = [r for r in view.requests.values() if r.body.get("kind") == RELIST_KIND and r.body.get("relist") == key]
     return not any(r.closed is not None for r in notices)
+
+
+def relist_after() -> float:
+    """最後の行の終わりから、作り直しの待ちを知らせるまでの秒（耐久ワークフローの写しが `relist_pending` と組で読む）。"""
+    return limits.seconds(RELIST_AFTER)
 
 
 def _items_out(items: Sequence[IdleItem], view: PlanView) -> list[dict[str, Any]]:
