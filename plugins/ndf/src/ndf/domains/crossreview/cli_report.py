@@ -62,8 +62,8 @@ def _require_target(ref: store.StateRef, data: Mapping[str, Any]) -> None:
 
 
 def _post_report(
+    held: store.Held,
     state_dir: Path,
-    pr: int,
     final: Optional[str],
     warnings: Optional[Sequence[str]],
     hub_of: Callable[[], ReportHub],
@@ -74,11 +74,12 @@ def _post_report(
     直さずに残した指摘は、記録の前に起票する（`filer`）。
     返すのはコメントの URL とスレッドと起票の注意。コメントを書けなければ `ReportFailed`。済んだスレッドとコメントの URL は状態ファイルへ書く。
     `warnings` はコメントに載せる注意（None なら、公開のロックの中で読み直した状態ファイルから作る）。
-    `hub_of` は PR へ書く口を返す（`run` は読むのに作った口を使い回し、認証を取り直さない）。
+    `hub_of` は PR へ書く口を返す（`run` は読むのに作った口を使い回し、認証を取り直さない）。`held` は入り口が取った状態のロックの文脈で、記録を書く PR は
+    その元の番号の状態ファイルが決める（`state_dir` は PR の保存先）。
     """
-    ref = store.state_pr(state_dir, pr)
+    ref = store.state_pr(state_dir, held.origin_pr)
     if not ref.path.is_file():
-        raise ReportFailed(f"PR #{pr} の状態ファイルが {state_dir} に無い")
+        raise ReportFailed(f"PR #{held.origin_pr} の状態ファイルが {state_dir} に無い")
     # `--repo` が接続先を決めるので、状態の対象と違えば、どこへ書くより前に公開をまとめて中止する（#3780）
     state_repo = store.state_repo(ref)
     if filer.repo_arg and state_repo and filer.repo_arg.casefold() != state_repo.casefold():
@@ -90,7 +91,7 @@ def _post_report(
         hub = hub_of()
         # 同じ PR の公開のロックの中で状態ファイルを読み直す（後から取った公開は先の記録を見て二重に書かない。#4016）
         with hub.publishing(ref.current_pr):
-            return _publish(ref, final, warnings, hub, filer)
+            return _publish(held, ref, final, warnings, hub, filer)
     except Exception as exc:
         raise ReportFailed(f"PR #{ref.current_pr} へ cross-review の記録を書けなかった: {type(exc).__name__}: {exc}") from exc
 
@@ -104,7 +105,7 @@ def _filing_target(data: Mapping[str, Any], main: Optional[Path]) -> tuple[Optio
     return primary, note
 
 
-def _file_leftovers(ref: store.StateRef, data: dict[str, Any], hub: ReportHub, filer: Filer) -> list[str]:
+def _file_leftovers(held: store.Held, ref: store.StateRef, data: dict[str, Any], hub: ReportHub, filer: Filer) -> list[str]:
     """直さずに残した指摘を起票し、注意を返す。起票の記録は元の PR に置くので、巻き直しの後は元の番号の公開のロックも取る。"""
     rows = leftover.candidates(data, manual=filer.manual) if hub.leftovers is not None else []
     if not rows and (hub.leftovers is None or not leftover.unrecorded_urls(data)):
@@ -116,18 +117,18 @@ def _file_leftovers(ref: store.StateRef, data: dict[str, Any], hub: ReportHub, f
         # 見送るときは元の PR のロックを取らない（取れなくても記録のコメントを書く）
         leftover.defer(data, rows, note)
         # 記録のコメントを書けずに止まっても、打ち直しが起票を試みるように残す
-        store.write_object(ref.path, data)
+        store.write_locked(held, ref, data)
         return [note] if note else []
     data.pop(leftover.SKIPPED, None)
     origin = hub.publishing(ref.origin_pr) if ref.origin_pr != ref.current_pr else contextlib.nullcontext()
     with origin:
-        save = lambda: store.write_object(ref.path, data)  # noqa: E731
+        save = lambda: store.write_locked(held, ref, data)  # noqa: E731
         filed = leftover.file_issues(data, ref, hub.leftovers(ref.current_pr), save, manual=filer.manual)
     return filed
 
 
 def _publish(
-    ref: store.StateRef, final: Optional[str], warnings: Optional[Sequence[str]], hub: ReportHub, filer: Filer
+    held: store.Held, ref: store.StateRef, final: Optional[str], warnings: Optional[Sequence[str]], hub: ReportHub, filer: Filer
 ) -> tuple[str, list[str]]:
     """同じ PR の公開のロックの中で、状態ファイルの読み取りから記録のコメントと状態の保存までを行う。"""
     data = store.read_state(ref)
@@ -144,10 +145,10 @@ def _publish(
     report_decide.bind_pr(data, ref.current_pr, ref.origin_pr)
     if journal.with_occurrences(data):
         # スレッドを作る前に、本文に入れる発生の値を残す（作った直後に落ちた打ち直しが同じ値で PR から戻す）
-        store.write_object(ref.path, data)
+        store.write_locked(held, ref, data)
     notes = threads.sync(data, hub.threads(ref.current_pr))
-    store.write_object(ref.path, data)
-    filing = _file_leftovers(ref, data, hub, filer)
+    store.write_locked(held, ref, data)
+    filing = _file_leftovers(held, ref, data, hub, filer)
     body = report_decide.comment(ref.current_pr, data, final, (*warnings, *notes, *filing), hub.clean)
     previous = data.get(report_decide.COMMENT_KEY)
     url = hub.comment(ref.current_pr, body, previous if isinstance(previous, str) else None)
@@ -158,7 +159,7 @@ def _publish(
         data.pop(report_decide.PUBLISHED_KEY, None)
     else:
         data[report_decide.PUBLISHED_KEY] = report_decide.published_state(ref.current_pr, data, final, _mvv_notices(warnings))
-    store.write_object(ref.path, data)
+    store.write_locked(held, ref, data)
     return url, [*notes, *filing]
 
 

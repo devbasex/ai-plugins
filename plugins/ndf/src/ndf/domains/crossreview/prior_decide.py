@@ -93,6 +93,11 @@ def _ours(body: str) -> bool:
     return body.lstrip().startswith(report_decide.MARKER)
 
 
+def has_own_record(remarks: Iterable[Remark]) -> bool:
+    """書き手が信頼できる cross-review の記録のコメントがあるか（状態の無い起動が、前の実行の進みを失ったと見分ける。#4850）。"""
+    return any(r.kind == "comment" and r.trusted and _ours(r.body) for r in remarks)
+
+
 def others(remarks: Iterable[Remark]) -> list[Remark]:
     """相手役へ渡すコメント（本文があり、cross-review 自身の記録・起票の記録・スレッドの最初のコメントでないもの）。"""
     return [r for r in remarks if r.body.strip() and not _ours(r.body) and not r.body.lstrip().startswith(leftover_decide.RECORD_MARK)]

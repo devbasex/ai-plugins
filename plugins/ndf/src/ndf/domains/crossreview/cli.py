@@ -7,16 +7,20 @@
     ndf cross-review sync <worktree> --branch B                    # 流し直しの初めの origin への同期（#2440）
     ndf cross-review push-fix <worktree> --branch B [--commit C]   # 修正の push。拒まれたら 1 回だけマージする（#2440）
     ndf cross-review release <worktree> --repo-dir D               # NDF の lock だけを外して片付ける（#3106）
-    ndf cross-review state-file --state-dir D --pr N [--current M]            # 巻き直しの後の番号から元の状態ファイル（#2770）
-    ndf cross-review fix-gate --state-dir D --pr N [--findings F]  # ラウンドの前の修正の記録の要否（#2770）
-    ndf cross-review merge-fix --state-dir D --pr N --file F [--findings F] # 修正の結果を状態ファイルへ読み込む（#2770）
-    ndf cross-review review-scope <worktree> --state-dir D --pr N --purpose P --base B [--reviewer R ...]   # レビューの範囲（#3181）
+    ndf cross-review state-file [--state-dir D] --pr N [--current M]            # 巻き直しの後の番号から元の状態ファイル（#2770）
+    ndf cross-review fix-gate [--state-dir D] --pr N [--findings F]  # ラウンドの前の修正の記録の要否（#2770）
+    ndf cross-review merge-fix [--state-dir D] --pr N --file F [--findings F] # 修正の結果を状態ファイルへ読み込む（#2770）
+    ndf cross-review review-scope <worktree> [--state-dir D] --pr N --purpose P --base B [--reviewer R ...]   # レビューの範囲（#3181）
     ndf cross-review finish --summary F [--findings F2]            # 終わり方から結果（#2370・#2444）
-    ndf cross-review run --pr N --state-dir D --base B [--worktree W] [--branch B2] [--purpose P]
+    ndf cross-review run --pr N [--state-dir D] --base B [--worktree W] [--branch B2] [--purpose P]
         [--reviewer R ...] [--max-rounds N] [--findings F] [--reviewed-out F3]
         [--repo R] [--stop-on-hold] [--reviewed-pr-out F4] [--follow-base]
                                                                    # 収束ループを 1 回の起動で回して終わり方から結果。指摘のスレッドと記録を PR へ書く（#3939）
-    ndf cross-review report --state-dir D --pr N [--repo R]       # 状態ファイルから指摘のスレッドと記録を PR へ書く（#3939）
+    ndf cross-review report [--state-dir D] --pr N [--repo R]       # 状態ファイルから指摘のスレッドと記録を PR へ書く（#3939）
+
+`--state-dir` を省くと、状態の保存先は保存先の表の行 `cross-review-state` の下の `<所有者>/<リポジトリ>/pr-<元の番号>/`
+（`store.layout_for`。#4850）。状態を読み書きするコマンド（`run`・`report`・`state-file`・`fix-gate`・`merge-fix`）は、
+入り口で PR の状態のロックを取り（`store.state_lock`）、進みを復元できない状態ファイルを退避した理由を `warnings` に載せる。
 
 状態ファイルの形: `{"pr": 元の番号, "current_pr": 今の番号, "target_repo": "<所有者>/<リポジトリ>",
 "rounds": [{"round": n, "verdict": ..., "head": <SHA>, "fix": {...}}], "reviewed_sections": [...]}`。
@@ -28,8 +32,9 @@ import argparse
 import contextlib
 import importlib
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextvars import ContextVar
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, ContextManager, NamedTuple, Optional, TypeVar
 
@@ -151,11 +156,17 @@ HUB: Callable[[Optional[str], Optional[str], Path], Hub] = _github_hub
 # 打っているコマンドのすべての結果に足す outputs。`run --follow-base` は、止まる結果と前の収束をそのまま返す結果にも
 # `outputs.reviewed` を載せる（打ち直しをまたいで outputs を重ねる読み手に、前の回の値が残らないようにする。#3702）
 _ALWAYS_OUTPUTS: ContextVar[dict[str, Any]] = ContextVar("crossreview_always_outputs")
+# 打っているコマンドのすべての結果に足す注意（状態を開いたときの退避・番号の更新の続き。止まる結果にも載せる。#4850 の決定 12）
+_ALWAYS_WARNINGS: ContextVar[tuple[str, ...]] = ContextVar("crossreview_always_warnings", default=())
 
 
 def _with_always(optional: dict[str, Any]) -> dict[str, Any]:
     outputs = {**_ALWAYS_OUTPUTS.get({}), **(optional["outputs"] if "outputs" in optional else {})}
-    return {**optional, "outputs": outputs} if outputs else optional
+    if outputs:
+        optional = {**optional, "outputs": outputs}
+    given = optional["warnings"] if optional.get("warnings") is not None else ()
+    warnings = list(dict.fromkeys([*_ALWAYS_WARNINGS.get(), *given]))
+    return {**optional, "warnings": warnings} if warnings else optional
 
 
 def _ok(summary: str, items: Optional[list[dict[str, Any]]] = None, **optional: Any) -> int:
@@ -172,7 +183,7 @@ def _stop(kind: str, detail: str, **extra: Any) -> int:
 def _state_repo(args: argparse.Namespace) -> Optional[str]:
     if args.state_dir is None or args.pr is None:
         return None
-    return store.state_repo(store.state_pr(Path(args.state_dir), args.pr))
+    return store.state_repo(store.resolve(store.layout_for(Path(args.state_dir), "", Path()), args.pr))
 
 
 def cmd_repo(args: argparse.Namespace) -> int:
@@ -283,16 +294,69 @@ def _ref_item(ref: store.StateRef) -> dict[str, Any]:
     return {"kind": "state", "origin_pr": ref.origin_pr, "current_pr": ref.current_pr, "path": str(ref.path)}
 
 
+class LayoutUnresolved(Exception):
+    """`--state-dir` を省いた起動で、状態の保存先の根（メインディレクトリ）を決められない。"""
+
+
+class Session(NamedTuple):
+    """入り口が取った状態のロックの文脈と、ロックの下で開いた状態。"""
+
+    layout: store.Layout
+    held: store.Held
+    opened: store.Opened
+
+
+def _layout(args: argparse.Namespace, main: Optional[Path] = None, cwd: Optional[Path] = None) -> store.Layout:
+    """引数の `--state-dir`・`--repo`・作業場所の origin から状態の保存先の配置を決める。`--state-dir` を渡されたらその値を使う。
+    対象のリポジトリが決まらなければ `repo.RepoUnresolved`、メインディレクトリを決められなければ `LayoutUnresolved`。"""
+    if args.state_dir:
+        return store.layout_for(Path(args.state_dir).absolute(), "", Path())
+    where = cwd if cwd is not None else Path.cwd()
+    slug = repo.resolve_target_repo(args.repo, None, where).slug
+    if main is None:
+        try:
+            main = location.main_worktree(git.Git(where))
+        except (git.GitError, OSError) as exc:
+            raise LayoutUnresolved(
+                f"{where} のメインディレクトリを決められず、状態の保存先を決められない: {exc}。--state-dir を渡す"
+            ) from exc
+    return store.layout_for(None, slug, main)
+
+
+@contextlib.contextmanager
+def _open_session(layout: store.Layout, pr: int, command: str) -> Iterator[Session]:
+    """状態のロックを取って状態を開き、開いたときの注意をすべての結果へ載せる。抜けるときにロックを外す。"""
+    with store.state_lock(layout, pr, command) as held:
+        opened = store.open_state(held, layout, pr)
+        _ALWAYS_WARNINGS.set((*_ALWAYS_WARNINGS.get(), *opened.warnings))
+        yield Session(layout, held, opened)
+
+
+def _state_session(args: argparse.Namespace, command: str) -> ContextManager[Session]:
+    """`report`・`merge-fix`・`fix-gate`・`state-file` の始めにロックを取って状態を開く。"""
+    return _open_session(_layout(args), args.pr, command)
+
+
+def _state_args(args: argparse.Namespace) -> list[str]:
+    """次のコマンドへ引き継ぐ保存先の引数（渡されたものだけ）。"""
+    return [*(("--state-dir", args.state_dir) if args.state_dir else ()), *(("--repo", args.repo) if args.repo else ())]
+
+
+def _rewind(session: Session, current: int) -> store.StateRef:
+    """巻き直しの後の今の番号を書く。"""
+    ref = session.opened.ref
+    if current != ref.current_pr and ref.path.is_file():
+        # 番号を変える前に、オーナーの無い旧形式の記録を巻き直しの前の PR に結び付ける（新しい PR のものにしない。PR 3944 の r5-2）
+        data = store.read_state(ref)
+        if report_decide.bind_pr(data, ref.current_pr, ref.origin_pr):
+            store.write_locked(session.held, ref, data)
+    return store.record_current(session.held, session.layout, ref, current)
+
+
 def cmd_state(args: argparse.Namespace) -> int:
-    ref = store.state_pr(Path(args.state_dir), args.pr)
-    if args.current is not None:
-        if args.current != ref.current_pr and ref.path.is_file():
-            # 番号を変える前に、オーナーの無い旧形式の記録を巻き直しの前の PR に結び付ける（新しい PR のものにしない。PR 3944 の r5-2）
-            data = store.read_state(ref)
-            if report_decide.bind_pr(data, ref.current_pr, ref.origin_pr):
-                store.write_object(ref.path, data)
-        ref = store.record_current(ref, args.current)
-    fix = store.fix_result_path(Path(args.state_dir), ref)
+    with _state_session(args, "state-file") as session:
+        ref = session.opened.ref if args.current is None else _rewind(session, args.current)
+        fix = store.fix_result_path(ref.path.parent, ref)
     return _ok(
         f"状態ファイル {ref.path.name}（元の番号 {ref.origin_pr}・今の番号 {ref.current_pr}）",
         [_ref_item(ref), {"kind": "fix_result", "path": str(fix)}],
@@ -300,17 +364,17 @@ def cmd_state(args: argparse.Namespace) -> int:
 
 
 def cmd_fix_gate(args: argparse.Namespace) -> int:
-    state_dir = Path(args.state_dir)
-    ref = store.state_pr(state_dir, args.pr)
-    last = store.last_round(store.read_state(ref))
-    pending = store.pending_fix_result(state_dir, ref)
+    with _state_session(args, "fix-gate") as session:
+        ref = session.opened.ref
+        last = store.last_round(session.opened.data)
+        pending = store.pending_fix_result(ref.path.parent, ref)
     round_no = last.get("round", 0)  # noqa: NDF502 ファイル: ラウンドの記録が無ければ 0 ラウンド目
     gate = fixgate_decide.require_fix_for_changes(round_no, last.get("verdict"), last.get("fix"), str(pending) if pending else None)
     if gate.kind == fixgate_decide.STOP:
         return _stop("work_stopped", str(gate.reason), items=[_ref_item(ref)])
     if gate.kind == fixgate_decide.INGEST:
         handed = ("--findings", args.findings) if args.findings else ()
-        again = result.command(TOOL, "merge-fix", "--state-dir", args.state_dir, "--pr", str(args.pr), "--file", str(gate.pending), *handed)
+        again = result.command(TOOL, "merge-fix", *_state_args(args), "--pr", str(args.pr), "--file", str(gate.pending), *handed)
         return _ok(
             f"修正の記録は無いが結果ファイルが残っている: {gate.pending}",
             [_ref_item(ref), {"kind": "ingest", "path": gate.pending}],
@@ -321,11 +385,13 @@ def cmd_fix_gate(args: argparse.Namespace) -> int:
 
 def cmd_ingest(args: argparse.Namespace) -> int:
     """`run` と同じマージ（ジャーナルへ反映し、結果ファイルを移す）を `fixer.merge_fix` で行う。"""
-    try:
-        round_no = fixer.merge_fix(Path(args.state_dir), args.pr, Path(args.file), _handed(args.findings))
-    except (store.FixResultMismatch, ValueError) as exc:
-        return _stop("invalid", str(exc))
-    ref = store.state_pr(Path(args.state_dir), args.pr)
+    with _state_session(args, "merge-fix") as session:
+        ref = session.opened.ref
+        try:
+            round_no = fixer.merge_fix(ref.path.parent, ref.origin_pr, Path(args.file), _handed(args.findings))
+        except (store.FixResultMismatch, ValueError) as exc:
+            return _stop("invalid", str(exc))
+        ref = store.state_pr(ref.path.parent, ref.origin_pr)
     return _ok(f"修正の結果を round {round_no} へマージした: {args.file}", [_ref_item(ref)])
 
 
@@ -338,7 +404,8 @@ def _every_section(purpose: str) -> bool:
 
 
 def cmd_scope(args: argparse.Namespace) -> int:
-    ref = store.state_pr(Path(args.state_dir), args.pr)
+    # 読むだけなのでロックを取らない（#4850）
+    ref = store.resolve(_layout(args), args.pr)
     data = store.read_state(ref)
     rounds = store.list_of(data, store.ROUNDS)
     wt = Path(args.worktree)
@@ -465,7 +532,8 @@ def _run_config(args: argparse.Namespace) -> RunConfig:
         branch=args.branch or _branch_of(wt),
         base=args.base,
         pr=args.pr,
-        state_dir=Path(args.state_dir).absolute(),
+        # 仮の値。`_ready` が保存先の配置から決めた PR の保存先へ置き換える（#4850）
+        state_dir=Path(args.state_dir).absolute() if args.state_dir else wt,
         every_section=every_section,
         reviewers=got.seats.names,
         may_fill=got.seats.may_fill,
@@ -499,39 +567,40 @@ def _or_stop(resolve: Callable[[], T]) -> T | int:
 
 def cmd_report(args: argparse.Namespace) -> int:
     """状態ファイルの記録（ラウンド・修正・指摘）を PR へコメントする。消える前の状態ファイルから書き足すのに使う。"""
-    state_dir = Path(args.state_dir)
-    ref = store.state_pr(state_dir, args.pr)
-    data = store.read_state(ref)
-    try:
-        url, notes = cli_report._post_report(
-            state_dir,
-            args.pr,
-            report_decide.final_of(data),
-            None,
-            lambda: HUB(args.repo, store.state_repo(ref), Path.cwd()),
-            cli_report.Filer(cli_report._main_of_cwd, args.repo, manual=True),
-        )
-    except cli_report.ReportFailed as exc:
-        return _stop("precondition", str(exc))
+    with _state_session(args, "report") as session:
+        ref, data = session.opened.ref, session.opened.data
+        try:
+            url, notes = cli_report._post_report(
+                session.held,
+                ref.path.parent,
+                report_decide.final_of(data),
+                None,
+                lambda: HUB(args.repo, store.repo_of(data), Path.cwd()),
+                cli_report.Filer(cli_report._main_of_cwd, args.repo, manual=True),
+            )
+        except cli_report.ReportFailed as exc:
+            return _stop("precondition", str(exc))
     return _ok(f"PR #{args.pr} へ cross-review の記録を書いた: {url}", [{"kind": "comment", "number": args.pr, "url": url}], warnings=notes)
 
 
-def _ready(args: argparse.Namespace) -> tuple[RunConfig, Optional[str]] | int:
-    """起動の前の準備（設定・保存先の検査・状態の対象のリポジトリ）。止めるなら結果を出した終了コードを返す。"""
+def _ready(args: argparse.Namespace, stack: contextlib.ExitStack) -> tuple[RunConfig, Optional[str], Session] | int:
+    """起動の前の準備（設定・保存先の検査・状態のロック・状態の対象のリポジトリ）。止めるなら結果を出した終了コードを返す。
+    返す設定の `state_dir` は PR の保存先、`pr` は元の番号に置き換える。ロックは `stack` が閉じるまで持つ。"""
     cfg = _or_stop(lambda: _run_config(args))
     if isinstance(cfg, int):
         return cfg
+    layout = _layout(args, cfg.main, cfg.worktree)
     try:
-        # 保存先の検査は状態を最初に読む前に（worktree の中の状態ファイルやリンク先を開かない。PR 3944 の r8-2）
-        cfg = outside_checkout(cfg)
+        # 保存先の検査は状態を最初に読む前に（worktree の中の状態ファイルやリンク先を開かない。PR 3944 の r8-2）。PR の保存先・
+        # 番号の対応・ロックはすべて配置の根の下にあるので、根を確かめる（#4850）
+        checked = outside_checkout(replace(cfg, state_dir=layout.base))
     except DriveStopped as exc:
         return _stop(exc.kind, str(exc))
-    try:
-        state_repo = store.state_repo(store.state_pr(cfg.state_dir, cfg.pr))
-    except OSError as exc:
-        # 保存先を最初に参照する箇所。親に入れない保存先などでも、トレースバックでなく前提の欠けとして返す（PR 3944 の r14-1）
-        return _stop("precondition", f"状態の保存先 {cfg.state_dir} を参照できない: {exc}")
-    return cfg, state_repo
+    layout = layout._replace(base=checked.state_dir)
+    session = stack.enter_context(_open_session(layout, args.pr, "run"))
+    ref = session.opened.ref
+    cfg = replace(checked, state_dir=ref.path.parent, pr=ref.origin_pr)
+    return cfg, store.repo_of(session.opened.data), session
 
 
 def _begin_run(args: argparse.Namespace) -> Optional[int]:
@@ -607,10 +676,15 @@ def cmd_run(args: argparse.Namespace) -> int:
     refused = _begin_run(args)
     if refused is not None:
         return refused
-    ready = _ready(args)
-    if isinstance(ready, int):
-        return ready
-    cfg, state_repo = ready
+    with contextlib.ExitStack() as stack:
+        ready = _ready(args, stack)
+        if isinstance(ready, int):
+            return ready
+        return _run_locked(args, *ready)
+
+
+def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[str], session: Session) -> int:
+    """状態のロックを持ったまま、収束ループを回して記録を書き、結果を出す。"""
     if args.repo and state_repo and args.repo.casefold() != state_repo.casefold():
         # 公開できないレビューに費用を使わず、別の PR の指摘とラウンドを状態へ混ぜない（#3780）
         return _stop(
@@ -634,7 +708,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     refused = _write_reviewed(args, got)
     if refused is not None:
         return refused
-    items, warnings = _report(cfg, got, hub_once, args.repo)
+    items, warnings = _report(session.held, cfg, got, hub_once, args.repo, args.state_dir)
     verdict = _with_leftovers(verdict, items, store.read_state(store.state_pr(cfg.state_dir, cfg.pr)))
     metrics = {"rounds": got.review.rounds, "findings": len(got.review.findings)}
     return _emit_verdict(verdict, got.mvv, items=items, metrics=metrics, warnings=warnings, process=list(got.process))
@@ -680,8 +754,25 @@ def _reusable_record(reused: bool, data: Mapping[str, Any], now: str, filer: cli
     return published, skipped
 
 
+def _retry_report(state_dir: Optional[str], repo_arg: Optional[str], state_repo: Optional[str], pr: int) -> str:
+    """記録を書けなかった `run` の後に打つ `report` のコマンド。`run` と同じ配置（同じロックと番号の対応）を指すよう、
+    渡された `--state-dir` はそのまま使い、省いた起動では `--repo` で既定の配置を指す。`cfg.state_dir`（PR の保存先）を
+    `--state-dir` に渡すと、PR の保存先を根にした別の配置になり、`run` とロックを取り合わない（PR 4918 の r1-1）。"""
+    if state_dir:
+        where = f"--state-dir {state_dir}"
+    else:
+        slug = repo_arg or state_repo
+        where = f"--repo {slug}" if slug else ""
+    return " ".join(part for part in ("ndf cross-review report", where, f"--pr {pr}") if part)
+
+
 def _report(
-    cfg: RunConfig, got: drive.Outcome, hub_of: Callable[[], Hub], repo_arg: Optional[str] = None
+    held: store.Held,
+    cfg: RunConfig,
+    got: drive.Outcome,
+    hub_of: Callable[[], Hub],
+    repo_arg: Optional[str] = None,
+    args_state_dir: Optional[str] = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """結果の items（指摘と記録のコメント）と注意。記録を PR へ書く。前回の収束を返した起動は、今の PR へ今と同じ状態の
     記録を公開できていれば書き直さない（PR 3944 の r2-10・r3-2。URL があるだけでは、最新のラウンドの公開に失敗した後の
@@ -697,16 +788,16 @@ def _report(
     filer = cli_report.Filer(lambda: cfg.main, repo_arg)
     published, skipped = _reusable_record(got.reused, data, now, filer)
     if published:
-        items.append({"kind": "comment", "number": cfg.pr, "url": previous})
+        items.append({"kind": "comment", "number": ref.current_pr, "url": previous})
         return items, warnings + ([skipped] if skipped else [])
     try:
         # 状態ファイルは消える作業場所にあるため、記録を PR へ残す。書けなくても終わり方は変えず、注意に残す（#3939）
-        url, notes = cli_report._post_report(cfg.state_dir, cfg.pr, got.review.final, got.warnings, hub_of, filer)
-        items.append({"kind": "comment", "number": cfg.pr, "url": url})
+        url, notes = cli_report._post_report(held, cfg.state_dir, got.review.final, got.warnings, hub_of, filer)
+        items.append({"kind": "comment", "number": ref.current_pr, "url": url})
         warnings += notes
     except cli_report.ReportFailed as exc:
         # 対象の無い状態は report も公開しないので、打ち直しを案内しない
-        retry = f"（ndf cross-review report --state-dir {cfg.state_dir} --pr {cfg.pr} で書き足す）" if store.repo_of(data) else ""
+        retry = f"（{_retry_report(args_state_dir, repo_arg, store.repo_of(data), cfg.pr)} で書き足す）" if store.repo_of(data) else ""
         warnings.append(f"{exc}{retry}")
     return items, warnings
 
@@ -755,7 +846,7 @@ def _parser() -> argparse.ArgumentParser:
     f.add_argument("--summary", required=True)
     f.add_argument("--findings")
     _run_parser(add)
-    _with_state(add("report")).add_argument("--repo")
+    _with_state(add("report"))
     return p
 
 
@@ -772,7 +863,7 @@ _OUTPUT_RULE = (
 def _run_parser(add: Callable[..., argparse.ArgumentParser]) -> None:
     r = add("run")
     r.add_argument("--pr", type=int, required=True)
-    r.add_argument("--state-dir", required=True)
+    r.add_argument("--state-dir", help=_STATE_DIR_HELP)
     r.add_argument("--base", required=True)
     r.add_argument("--worktree")
     r.add_argument("--branch")
@@ -812,10 +903,20 @@ def _with_branch(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     return parser
 
 
+# --state-dir の説明（省いたときの保存先。#4850）
+_STATE_DIR_HELP = (
+    "状態の保存先。省くと保存先の表の行 cross-review-state（メインディレクトリの下）の <所有者>/<リポジトリ>/pr-<元の番号>/ に置き、"
+    "対象のリポジトリは --repo か作業場所の origin から決める"
+)
+
+
 def _with_state(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
-    """状態ファイルを読むサブコマンドの共通の引数（--state-dir・--pr）を足す。"""
-    parser.add_argument("--state-dir", required=True)
+    """状態ファイルを読むサブコマンドの共通の引数（--state-dir・--pr・--repo）を足す。"""
+    parser.add_argument("--state-dir", help=_STATE_DIR_HELP)
     parser.add_argument("--pr", type=int, required=True)
+    parser.add_argument(
+        "--repo", help="--state-dir を省いたときの対象のリポジトリ（<所有者>/<リポジトリ>）。作業場所の origin より優先する"
+    )
     return parser
 
 
@@ -857,11 +958,18 @@ def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
     follows = args.command == "run" and args.follow_base
     token = _ALWAYS_OUTPUTS.set({"reviewed": None} if follows else {})
+    noted = _ALWAYS_WARNINGS.set(())
     try:
         return HANDLERS[args.command](args)
     except store.StateBroken as exc:
         return _stop("invalid", str(exc))
+    except (store.StateUnavailable, LayoutUnresolved) as exc:
+        # 状態のロックが取れない・状態を開けない・保存先を決められない（何も書かずに止まる。打ち直せば続きから。#4850）
+        return _stop("precondition", str(exc))
+    except repo.RepoUnresolved as exc:
+        return _stop("invalid", str(exc))
     except git.GitError as exc:
         return _stop("precondition", f"git の操作が失敗した: {exc}")
     finally:
+        _ALWAYS_WARNINGS.reset(noted)
         _ALWAYS_OUTPUTS.reset(token)

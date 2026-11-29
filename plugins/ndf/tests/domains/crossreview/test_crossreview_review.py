@@ -339,6 +339,10 @@ def test_open_threads_keep_only_our_replies_other_than_the_first_comment() -> No
     assert thread.trusted and thread.replies == ("直した",)
 
 
+# 入り口が取る状態のロックの文脈の代わり（公開の手順だけを確かめる。ロックそのものは test_crossreview_store が確かめる）
+HELD = store.Held(7, -1, Path("pr-7.lock"))
+
+
 def _state_dir(tmp_path: Path) -> Path:
     state_dir = tmp_path / "st"
     store.write_object(
@@ -373,7 +377,7 @@ def test_concurrent_reports_on_one_pr_write_each_thread_once(tmp_path: Path) -> 
     hub = cli.Hub(
         lambda pr, body, previous: "https://github.com/o/r/pull/7#issuecomment-1", port.at, port.at, publishing=publishing, repo="o/r"
     )
-    runs = [threading.Thread(target=cli_report._post_report, args=(state_dir, 7, None, (), lambda: hub)) for _ in range(2)]
+    runs = [threading.Thread(target=cli_report._post_report, args=(HELD, state_dir, None, (), lambda: hub)) for _ in range(2)]
     for run in runs:
         run.start()
     for run in runs:
@@ -394,7 +398,7 @@ def test_report_is_not_written_without_the_publishing_lock(tmp_path: Path) -> No
     port = FakePort()
     hub = cli.Hub(lambda pr, body, previous: "url", port.at, port.at, publishing=busy, repo="o/r")
     with pytest.raises(cli_report.ReportFailed):
-        cli_report._post_report(_state_dir(tmp_path), 7, None, (), lambda: hub)
+        cli_report._post_report(HELD, _state_dir(tmp_path), None, (), lambda: hub)
     assert port.opened == []
 
 
@@ -414,6 +418,6 @@ def test_report_writes_occurrences_of_older_findings_before_the_threads(tmp_path
             return super().open_review(commit, comments)
 
     port = Peek()
-    cli_report._post_report(state_dir, 7, None, (), lambda: cli.Hub(lambda pr, b, p: "url", port.at, port.at, repo="o/r"))
+    cli_report._post_report(HELD, state_dir, None, (), lambda: cli.Hub(lambda pr, b, p: "url", port.at, port.at, repo="o/r"))
     assert seen and seen[0] == store.read_object(path)["findings"][0]["occurrence"]
     assert seen[0] in port.batches[0][1][0].body
