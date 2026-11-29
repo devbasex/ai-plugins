@@ -318,5 +318,5 @@ worker を起動するときは、起動指示と `work_argv` の値の形を、
 - [本番のリリース記録](ndf-production-release-record.md)
 - [リリース後テストの記録と課題を閉じる判定](ndf-post-release-records-close-gate-and-handoff-sections.md)
 - [工程の出力の確かめ](ndf-progress-check-stage-output.md)
-- [並列の計画のレーンの終わりとリリースのまとめ](ndf-parallel-lane-end-and-verify-close.md)
+- [並列開発計画のレーンの終わりとリリースのまとめ](ndf-parallel-lane-end-and-verify-close.md)
 - 手順: [release](../../plugins/ndf/skills/release/SKILL.md)・[release-steps](../../plugins/ndf/skills/release/references/release-steps.md)・[progress-tracking](../../plugins/ndf/skills/progress-tracking/SKILL.md)・[parallel](../../plugins/ndf/skills/development-workflow/references/parallel.md)

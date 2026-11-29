@@ -22,41 +22,37 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
-from urllib.parse import urlsplit
 
 from ndf import identity
 
-# 完全な SHA と、検証に使える短い SHA（git の既定の短縮の長さ以上）
-FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
-SHORT_SHA = re.compile(r"^[0-9a-f]{7,40}$")
-# `git diff --shortstat` の 1 行（`N files changed, A insertions(+), D deletions(-)`）
-_SHORTSTAT = re.compile(r"(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?")
-# scp の形のリモートの URL（`[<利用者>@]<ホスト>:<パス>`）
-_SCP_URL = re.compile(r"^(?:[^@/:]+@)?(?P<host>[^/:]+):(?P<path>.+)$")
-# GitHub のリモートの URL のスキームと、そのスキームで GitHub を指すホスト（`ssh.github.com` は SSH を 443 番で使う接続先）
-_SSH_HOSTS = frozenset({"github.com", "ssh.github.com"})
-_GITHUB_HOSTS = {"https": frozenset({"github.com"}), "http": frozenset({"github.com"}), "git": frozenset({"github.com"}), "ssh": _SSH_HOSTS}
-# GitHub のリポジトリのパス。所有者と名前に使える文字だけを受け、クエリ・フラグメント・余分な階層を含むパスは受けない
-_REPO_PATH = re.compile(r"^/?(?P<owner>[A-Za-z0-9-]+)/(?P<name>[A-Za-z0-9._-]+?)(?:\.git)?/?$")
+# 出力と URL の読み取りは `git_parse` が持つ（行数の上限のため分けた）。呼ぶ側はこのモジュールから同じ名前で引く
+from ndf.adapters.git_parse import _COMMIT_MARK, SURROGATE
+from ndf.adapters.git_parse import FULL_SHA as FULL_SHA
+from ndf.adapters.git_parse import HEADS as HEADS
+from ndf.adapters.git_parse import GitError as GitError
+from ndf.adapters.git_parse import GitHubTarget as GitHubTarget
+from ndf.adapters.git_parse import LogEntry as LogEntry
+from ndf.adapters.git_parse import WorktreeEntry as WorktreeEntry
+from ndf.adapters.git_parse import decode_output as decode_output
+from ndf.adapters.git_parse import first_parent_lines as first_parent_lines
+from ndf.adapters.git_parse import github_target as github_target
+from ndf.adapters.git_parse import mask_urls as mask_urls
+from ndf.adapters.git_parse import parse_name_status_log as parse_name_status_log
+from ndf.adapters.git_parse import parse_shortstat as parse_shortstat
+from ndf.adapters.git_parse import parse_status_z as parse_status_z
+from ndf.adapters.git_parse import parse_tree as parse_tree
+from ndf.adapters.git_parse import parse_worktree_list as parse_worktree_list
+from ndf.adapters.git_parse import repo_of_url as repo_of_url
+from ndf.adapters.git_parse import sha_matches as sha_matches
+
+# git が URL の先頭を置き換える設定のキー（git はキーのセクション名と変数名を小文字で出す）
+_REWRITE_KEYS = r"^url\..*\.(insteadof|pushinsteadof)$"
 # `git cat-file --batch` がオブジェクトごとに置く見出しの行（無い名前の行は `<名前> missing`）
 _BATCH_HEAD = re.compile(rb"^[0-9a-f]{40,64} (\S+) ([0-9]+)$")
-# git の誤りの文に出る URL の、伏せる部分（利用者の情報と、`?`・`#` から後ろ）。トークンを URL に埋めたリモートの誤りに出る
-_URL_USERINFO = re.compile(r"(?<=://)[^\s/?#]*@")
-_URL_QUERY = re.compile(r"(://[^\s?#]*[?#])\S+")
-# `git log --format` で各コミットの行の先頭に置くマーカー（差分の統計の行と見分ける）
-_COMMIT_MARK = "@"
-# `name_status_log` の `-z` の出力で、コミットの見出しの項目の先頭に置くマーカー（`--raw` の項目は `:` で始まる）
-_HEAD_MARK = "\x01"
 # コミットの完全な SHA（SHA-1 の 40 桁か SHA-256 の 64 桁）
 _OBJECT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
-# `git log` が標準出力へ混ぜる、差分を省いた警告の行の先頭（`LC_ALL=C`）
-_DIFF_WARNING = "diff: warning: "
-# `git log` の 1 コミット（コミット・親・（状態・パス・変更前の blob・変更前のモード））
-LogEntry = tuple[str, tuple[str, ...], list[tuple[str, str, str, str]]]
-# ブランチの参照の接頭辞（`git worktree list --porcelain` の branch の行）
 # Git のツリーで通常のファイルを表すモード（実行できるファイルを含む）
 REGULAR_MODES = ("100644", "100755")
-HEADS = "refs/heads/"
 # タグの参照の接頭辞
 TAGS = "refs/tags/"
 # リモート名の既定を持つ唯一の保存先（スキーマの `default`）。値はここに書かない（#3617 の I7a）
@@ -80,12 +76,8 @@ FIXED_DIFF = ("--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/",
 
 
 def tracking_refspec(remote: str, name: str) -> str:
-    """ブランチ `name` を追跡参照 `refs/remotes/<remote>/<name>` へ取る refspec（`remote.<remote>.fetch` の設定によらない）。"""
+    """ブランチ `name`（末尾の `*` も可）を追跡参照 `refs/remotes/<remote>/<name>` へ取る refspec（`remote.<remote>.fetch` の設定によらない）。"""
     return f"+refs/heads/{name}:refs/remotes/{remote}/{name}"
-
-
-class GitError(Exception):
-    """git が失敗した・出力が読めない・引数が誤り。"""
 
 
 class RemoteError(GitError):
@@ -161,9 +153,26 @@ def run_git(args: list[str], cwd: Optional[Path], env: Optional[Mapping[str, str
     return Completed(proc.returncode, proc.stdout, proc.stderr)
 
 
-def mask_urls(text: str) -> str:
-    """git の誤りの文から、URL の認証情報とクエリを伏せる（結果 JSON・ログに出すため）。"""
-    return _URL_QUERY.sub(r"\1***", _URL_USERINFO.sub("***@", text))
+def picked_marker(commit: str) -> str:
+    """`git cherry-pick -x` がコミットメッセージに残す、移した元のコミットの行（衝突を解いて `--continue` しても残る）。"""
+    return f"(cherry picked from commit {commit})"
+
+
+def worktree_identity(path: Path) -> Optional[str]:
+    """worktree `path` の `.git` ファイルの inode と更新時刻（ナノ秒）。読めなければ None。
+
+    `git worktree add` が作るファイルなので、外して同じパスとブランチで作り直した worktree は違う値になる。
+    """
+    try:
+        found = os.stat(Path(path) / ".git")
+    except OSError:  # noqa: NDF401 ファイル: 読めない worktree は同じものと確かめられないので None
+        return None
+    return f"{found.st_ino}:{found.st_mtime_ns}"
+
+
+def same_worktree(path: Path, made: Optional[str]) -> bool:
+    """worktree `path` が、識別の値 `made`（`worktree_identity`）を記録したときのものか。値が無いか読めなければ偽。"""
+    return made is not None and worktree_identity(path) == made
 
 
 def _failed(args: tuple[str, ...], returncode: int, stderr: str) -> GitError:
@@ -288,7 +297,7 @@ class _Batch:
         """`names` をまとめて送り、順に（種類・中身）か None を返す。git が途中で終わっていれば `GitError`。"""
         stdin, stdout = self.proc.stdin, self.proc.stdout
         assert stdin is not None and stdout is not None
-        data = "".join(f"{n}\n" for n in names).encode("utf-8", "surrogateescape")
+        data = "".join(f"{n}\n" for n in names).encode("utf-8", SURROGATE)
         failure: list[OSError] = []
 
         def send() -> None:
@@ -378,76 +387,6 @@ class _Batch:
             raise _failed(self.args, returncode, self._stderr())
 
 
-def sha_matches(expected: str, actual: str) -> bool:
-    """`expected`（完全か短い SHA）が完全な SHA `actual` を指すか（#2041）。
-
-    短い SHA は先頭の一致で比べる。形が SHA でない値は `GitError`（黙って不一致にしない）。
-    """
-    want, got = expected.strip().lower(), actual.strip().lower()
-    if not SHORT_SHA.match(want):
-        raise GitError(f"SHA として読めない（7〜40 桁の 16 進）: {expected!r}")
-    if not FULL_SHA.match(got):
-        raise GitError(f"比べる相手が完全な SHA でない: {actual!r}")
-    return got.startswith(want)
-
-
-def parse_shortstat(text: str) -> int:
-    """`--shortstat` の 1 行から、足した行と消した行の和を返す。行が無ければ 0。"""
-    m = _SHORTSTAT.search(text)
-    if m is None:
-        return 0
-    return sum(int(g) for g in m.groups()[1:] if g is not None)
-
-
-def first_parent_lines(log_text: str) -> dict[str, int]:
-    """`git log --first-parent --diff-merges=first-parent --shortstat --format=@%H` の出力を、コミットごとの変更行数にする。"""
-    out: dict[str, int] = {}
-    current: Optional[str] = None
-    for line in log_text.splitlines():
-        if line.startswith(_COMMIT_MARK):
-            current = line[len(_COMMIT_MARK) :].strip()
-            out[current] = 0
-        elif current is not None and line.strip():
-            out[current] += parse_shortstat(line)
-    return out
-
-
-def parse_name_status_log(text: str) -> list[LogEntry]:
-    """`git log --raw --no-renames -z --format=%x01%H %P` の出力を、（コミット・親・（状態・パス・変更前の blob とモード））にする。
-
-    項目は NUL 区切りで、見出しの次は変更ごとの `:<モード> <モード> <blob> <blob> <状態>` とパスの 2 項目。親が 3 つ以上の
-    マージコミットは、見出しの後に再マージを省く警告の行（`_DIFF_WARNING`）が入るので読み飛ばす（親は残し、変更は空）。
-    """
-    out: list[LogEntry] = []
-    fields = iter(text.split("\0"))
-    for field in fields:
-        while field.startswith(_DIFF_WARNING):
-            field = field.partition("\n")[2]
-        if field.startswith(_HEAD_MARK):
-            commit, *parents = field[len(_HEAD_MARK) :].split()
-            out.append((commit, tuple(parents), []))
-        elif field.lstrip("\n"):
-            # コミットの最初の変更の項目は、見出しとの間の改行が先頭に付く
-            meta = field.lstrip("\n").split()
-            path = next(fields, "")
-            if not out or len(meta) != 5 or not meta[0].startswith(":") or not path:
-                raise GitError(f"git log の出力を読めない: {field!r}")
-            out[-1][2].append((meta[4], path, meta[2], meta[0][1:]))
-    return out
-
-
-def parse_tree(raw: bytes, id_bytes: int) -> dict[str, tuple[str, str]]:
-    """ツリーのオブジェクトの中身（`<モード> <名前>\\0<id のバイト列>` の並び）を、名前ごとの（モード・id）にする。"""
-    out: dict[str, tuple[str, str]] = {}
-    at = 0
-    while at < len(raw):
-        end = raw.index(b"\0", at)
-        mode, _, name = raw[at:end].partition(b" ")
-        out[name.decode("utf-8", "surrogateescape")] = (mode.decode("ascii"), raw[end + 1 : end + 1 + id_bytes].hex())
-        at = end + 1 + id_bytes
-    return out
-
-
 def _isolated_env(root: Path, objects: Path, id_length: int) -> dict[str, str]:
     """利用者とリポジトリの設定・属性を読まない git ディレクトリを `root` に作り、そこで git を動かす環境変数を返す。
 
@@ -477,76 +416,6 @@ def _isolated_env(root: Path, objects: Path, id_length: int) -> dict[str, str]:
         # 警告と誤りの行を決まった文で読む
         "LC_ALL": "C",
     }
-
-
-def repo_of_url(url: str) -> Optional[str]:
-    """リモートの URL の `<所有者>/<リポジトリ>`。GitHub の URL でなければ None。
-
-    ホストとパスを分けて読むので、パスの中に `github.com` を持つほかのホストの URL は GitHub とみなさない。認証情報・クエリ・
-    フラグメントを除いたパスから所有者と名前だけを取る（URL に埋めたトークンを使用量ログなどへ写さない。#1959）。
-    パスがリポジトリの形でなければ None。
-    """
-    url = url.strip()
-    if "://" in url:
-        try:
-            parts = urlsplit(url)
-        except ValueError:  # noqa: NDF401 利用者の入力: 形の壊れた URL は GitHub のリポジトリと確かめられない
-            return None
-        scheme, host, path = parts.scheme, parts.hostname, parts.path
-    else:
-        m = _SCP_URL.match(url)
-        if m is None:
-            return None
-        scheme, host, path = "ssh", m.group("host").lower(), m.group("path")
-    if scheme not in _GITHUB_HOSTS or host not in _GITHUB_HOSTS[scheme]:
-        return None
-    found = _REPO_PATH.match(path)
-    return f"{found.group('owner')}/{found.group('name')}" if found else None
-
-
-class WorktreeEntry(NamedTuple):
-    """`git worktree list` の 1 件。`branch` は detached HEAD なら `None`。"""
-
-    path: Path
-    head: str
-    branch: Optional[str]
-    prunable: bool = False
-    locked: bool = False
-
-
-def _short_branch(ref: Optional[str]) -> Optional[str]:
-    """branch の行の参照（`refs/heads/<名前>`）の名前。ブランチの参照でなければ `None`。"""
-    return ref[len(HEADS) :] if ref is not None and ref.startswith(HEADS) else None
-
-
-def _entry(record: str) -> Optional[WorktreeEntry]:
-    """worktree 1 件の項目（NUL 区切り）を読む。`worktree` の行が無ければ `None`。"""
-    fields = dict(f.partition(" ")[::2] for f in record.split("\0") if f)
-    if "worktree" not in fields:
-        return None
-    head = fields["HEAD"] if "HEAD" in fields else ""
-    return WorktreeEntry(Path(fields["worktree"]), head, _short_branch(fields.get("branch")), "prunable" in fields, "locked" in fields)
-
-
-def parse_worktree_list(text: str) -> list[WorktreeEntry]:
-    """`git worktree list --porcelain -z` の出力を読む（項目は NUL、worktree は空の項目で区切られる）。先頭はメインディレクトリ。"""
-    return [e for e in (_entry(record) for record in text.split("\0\0")) if e is not None]
-
-
-def parse_status_z(text: str) -> list[str]:
-    """`git status --porcelain -z` の出力のパス。改名と複製（状態の先頭が `R`・`C`）は続く項目の変更前のパスも並べる。"""
-    fields = text.split("\0")
-    out, i = [], 0
-    while i < len(fields):
-        entry = fields[i]
-        i += 1
-        if len(entry) < 4:
-            continue
-        out.append(entry[3:])
-        if entry[0] in "RC" and i < len(fields):
-            out.append(fields[i])
-            i += 1
-    return out
 
 
 @dataclass(frozen=True)
@@ -588,6 +457,10 @@ class Git:
         """
         return Path(self.run("rev-parse", "--show-toplevel").strip())
 
+    def head_name(self) -> str:
+        """今チェックアウトしているブランチの名前（`git rev-parse --abbrev-ref HEAD`）。detached HEAD なら `HEAD`。失敗は `GitError`。"""
+        return self.run("rev-parse", "--abbrev-ref", "HEAD").strip()
+
     def rev_parse(self, ref: str) -> str:
         """参照（短い SHA・ブランチ・タグ）をコミットの完全な SHA へ解決する（#2041）。"""
         sha = self.run("rev-parse", "--verify", "--quiet", END_OF_OPTIONS, f"{ref}^{{commit}}").strip()
@@ -613,7 +486,7 @@ class Git:
 
         中身は元のバイト列で、ツリーだけは名前ごとの（モード・id）の表にする。
         """
-        rest = io.BytesIO(self.run_bytes("cat-file", "--batch", stdin="".join(f"{n}\n" for n in names).encode("utf-8", "surrogateescape")))
+        rest = io.BytesIO(self.run_bytes("cat-file", "--batch", stdin="".join(f"{n}\n" for n in names).encode("utf-8", SURROGATE)))
         # 出力が途中で終わった名前は、無いものとして返す
         return [None if got is _ENDED else got for got in (_batch_entry(rest) for _ in names)]
 
@@ -652,8 +525,8 @@ class Git:
         """
         if not specs:
             return frozenset()
-        raw = self.run_bytes("cat-file", "--batch-check", stdin="".join(f"{s}\n" for s in specs).encode("utf-8", "surrogateescape"))
-        lines = raw.decode("utf-8", "surrogateescape").split("\n")
+        raw = self.run_bytes("cat-file", "--batch-check", stdin="".join(f"{s}\n" for s in specs).encode("utf-8", SURROGATE))
+        lines = raw.decode("utf-8", SURROGATE).split("\n")
         return frozenset(spec for spec, line in zip(specs, lines) if line == f"{spec} missing")
 
     def fetch_commits(self, remote: str, shas: Sequence[str]) -> Completed:
@@ -678,7 +551,7 @@ class Git:
         raw = self.run_bytes("ls-tree", "-z", FULL_TREE, END_OF_OPTIONS, commit, "--", *paths)
         wanted = set(paths)
         out = []
-        for record in raw.decode("utf-8", "surrogateescape").split("\0"):
+        for record in raw.decode("utf-8", SURROGATE).split("\0"):
             if record:
                 head, _, path = record.partition("\t")
                 mode, kind, object_id = head.split(" ")
@@ -738,7 +611,7 @@ class Git:
         # 再マージの失敗は、終了コード 0 のままマージの見出しを落とすことがある
         if done.returncode != 0 or any(line.startswith(("error:", "fatal:")) for line in stderr.splitlines()):
             raise _failed(("log",), done.returncode, stderr)
-        return parse_name_status_log(done.stdout.decode("utf-8", "surrogateescape"))
+        return parse_name_status_log(done.stdout.decode("utf-8", SURROGATE))
 
     def _raw_log(self, revs: Sequence[str]) -> subprocess.CompletedProcess[Any]:
         args = [
@@ -795,6 +668,19 @@ class Git:
         """`ancestor` が `descendant` の祖先か。git の失敗（終了コード 1 以外）は `GitError`。"""
         return self._probe("祖先", "merge-base", "--is-ancestor", "--", ancestor, descendant)
 
+    def contained(self, shas: Iterable[str], of: str) -> frozenset[str]:
+        """完全な SHA `shas` のうち、手元にあり `of` の履歴に含まれるコミット。件数によらず git の起動は 2 回までである。"""
+        wanted = sorted({s for s in shas if FULL_SHA.match(s)})
+        if not wanted:
+            return frozenset()
+        stdin = "".join(f"{s}\n" for s in wanted).encode("ascii")
+        kinds = self.run_bytes("cat-file", "--batch-check=%(objecttype)", stdin=stdin).split(b"\n")
+        held = [s for s, kind in zip(wanted, kinds) if kind == b"commit"]
+        if not held:
+            return frozenset()
+        # `of` から届かないコミットの一覧に無いものが、`of` の履歴にある
+        return frozenset(held) - frozenset(self.run("rev-list", END_OF_OPTIONS, *held, f"^{of}").split())
+
     def has_ref(self, ref: str) -> bool:
         """完全な参照の名前（`refs/heads/<名前>` など）があるか。git の失敗（終了コード 1 以外）は `GitError`。"""
         return self._probe("参照", "show-ref", "--verify", "--quiet", "--", ref)
@@ -819,6 +705,12 @@ class Git:
             return Completed(128, "", str(e))
         return self.attempt("checkout", "-q", "--detach", sha)
 
+    def checkout_paths(self, commit: str, paths: Sequence[str]) -> None:
+        """`paths` の中身を `commit` のものにする（索引と作業場所）。`commit` は `-` で始まらない完全な SHA に限る。"""
+        if not FULL_SHA.match(commit):
+            raise GitError(f"完全な SHA でない: {commit!r}")
+        self.run("checkout", "-q", commit, "--", *paths)
+
     def merge_ff(self, ref: str, *options: str) -> Completed:
         """`ref` を fast-forward だけでマージする。結果はそのまま返す。`ref` を option として読ませない（3364-7）。
 
@@ -832,7 +724,7 @@ class Git:
         `-z` で NUL 区切りに読む。改行区切りでは、既定の `core.quotePath` が日本語・タブ・引用符を含むパスを
         引用・エスケープした文字列のまま返し、呼び手が実際のファイルを開けない。
         """
-        return [p for p in self.run("diff", "--name-only", "-z", *options, END_OF_OPTIONS, f"{base}...{head}").split("\0") if p]
+        return _nul_paths(self.run("diff", "--name-only", "-z", *options, END_OF_OPTIONS, f"{base}...{head}"))
 
     def changed_lines(self, base: str, head: str, exclude: Iterable[str] = ()) -> int:
         """`base..head` の first-parent の各コミットの変更行数の和。`exclude` のコミットの分は数えない（#3087）。
@@ -879,6 +771,16 @@ class Git:
         remote = remote if remote is not None else self.remote()
         return self.run("remote", "get-url", "--", remote).strip()
 
+    def fetch_urls(self) -> dict[str, str]:
+        """リモートの名前 → 取得の URL（`remote_url` と同じ値）を、git の 1 回の起動で読む。認証情報を含み得る。"""
+        found: dict[str, str] = {}
+        for line in self.run("remote", "-v").splitlines():
+            name, _, rest = line.partition("\t")
+            url, marked, _ = rest.rpartition(" (fetch)")  # 部分クローンは後ろにフィルターの表示が続く
+            if marked:
+                found[name] = url
+        return found
+
     def remote_repo(self, remote: Optional[str] = None) -> str:
         """リモートの `<所有者>/<リポジトリ>`。`remote` を省けばこの作業場所のリモート名。GitHub の URL でなければ `GitError`。
 
@@ -895,6 +797,30 @@ class Git:
         なければ None）。"""
         return [repo_of_url(url) for url in self.run("remote", "get-url", "--push", "--all", "--", remote).splitlines()]
 
+    def push_urls(self, remote: str) -> list[str]:
+        """`git push <remote>` の送り先の URL（`pushurl`・`insteadOf`・`pushInsteadOf` を 1 回当てた値）。認証情報を含み得る。
+
+        バイト列で読み、git が URL ごとに足す LF だけで区切る。テキストで読んで `splitlines` すると、URL の末尾の CR が落ちて
+        設定の値と違う URL になる。UTF-8 でないバイトは、引数に渡すと元のバイトへ戻る形で持つ。
+        """
+        out = self.run_bytes("remote", "get-url", "--push", "--all", "--", remote)
+        return [decode_output(line) for line in out.split(b"\n")[:-1]]
+
+    def rewrites_again(self, url: str) -> bool:
+        """`url` を `git fetch`・`git push` の引数に渡すと、git が別の値に読み替えうるか。
+
+        `insteadOf`・`pushInsteadOf` の置き換え元が URL の先頭に一致するか、URL と同じ名前のリモートがあれば真。
+        """
+        args = ("config", "--null", "--get-regexp", _REWRITE_KEYS)
+        done = self.attempt(*args)
+        if done.returncode not in (0, 1):  # 1 は一致する設定が無い
+            raise _failed(args, done.returncode, done.stderr)
+        for entry in done.stdout.split("\0"):
+            _, has_value, prefix = entry.partition("\n")
+            if has_value and url.startswith(prefix):
+                return True
+        return url in self.run("remote").splitlines()
+
     def remote_default_branch(self, remote: Optional[str] = None) -> Optional[str]:
         """リモートの既定ブランチ（取得済みの `refs/remotes/<remote>/HEAD` の指す先から `<remote>/` を外した名前）。
 
@@ -907,6 +833,16 @@ class Git:
         if not name.startswith(prefix) or name == prefix:
             return None
         return name[len(prefix) :]
+
+    def unmerged_entries(self) -> dict[tuple[str, str], tuple[str, str]]:
+        """インデックスの衝突の項目。（パス, ステージの番号。2 はマージされる側、3 はマージする側）→（モード, オブジェクト）。"""
+        found: dict[tuple[str, str], tuple[str, str]] = {}
+        for line in _nul_paths(self.run("ls-files", "-u", "-z")):
+            meta, _, name = line.partition("\t")
+            if name:
+                mode, oid, stage = meta.split()
+                found[name, stage] = (mode, oid)
+        return found
 
     def status_paths(self) -> list[str]:
         """未コミットの変更のパス（追跡していないファイルは中まで含める）。改名と複製は変更前のパスも含める。"""
@@ -950,3 +886,42 @@ class Git:
         done = self.fetch_branch(remote, name)
         if done.returncode != 0:
             raise GitError(f"{remote} の {name} をマージできない: {mask_urls(done.stderr.strip())}")
+
+
+def _nul_paths(text: str) -> list[str]:
+    """`-z` の出力（NUL 区切りのパス一覧）を空の項目を除いて読む。"""
+    return [p for p in text.split("\0") if p]
+
+
+def tracked_files(g: Git, commit: str) -> list[str]:
+    """コミットのツリーの追跡ファイル。"""
+    return _nul_paths(g.run("ls-tree", "-r", "--name-only", "-z", commit))
+
+
+def untracked_in_the_way(g: "Git", commit: str, since: Optional[str] = None) -> list[str]:
+    """未追跡のファイル（ignored を含む）のうち、`commit` が追跡するパスと重なる（`commit` へ reset すると上書き・削除される）もの。
+
+    `since` を渡すと、`since` との分岐点から `commit` までに足すか変えるパス（改名は新しいパス）だけと照らす。
+
+    親子のパスも重なりとして数える（追跡されるファイルの親のディレクトリにある未追跡のファイル、未追跡のファイルの下に追跡されるパス）。
+    マージと cherry-pick は無視するファイルを黙って上書きするので、収束ループの同期とロールバック（#4566）、開き直した設計の
+    作り直し（#4520）が前に確かめる。
+    """
+    untracked = _nul_paths(g.run("ls-files", "--others", "-z"))
+    if not untracked:
+        return []
+    changed = tracked_files(g, commit) if since is None else g.changed_files(since, commit, "--diff-filter=d")
+    files = set(changed)
+    dirs = {d for f in files for d in _parents(f)}
+    return [p for p in untracked if _clashes(p, files, dirs)]
+
+
+def _parents(path: str) -> list[str]:
+    """`path` の親のディレクトリ（根に近い順。`a/b/c` なら `a` と `a/b`）。"""
+    parts = path.split("/")
+    return ["/".join(parts[:i]) for i in range(1, len(parts))]
+
+
+def _clashes(path: str, files: set[str], dirs: set[str]) -> bool:
+    """`path` が追跡されるファイルかディレクトリと同じか、追跡されるファイルを親に持つか。"""
+    return path in files or path in dirs or any(p in files for p in _parents(path))

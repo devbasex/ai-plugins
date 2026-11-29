@@ -131,19 +131,20 @@ def converted(output: Mapping[str, Any], cwd: Path, issues: Sequence[int]) -> tu
 
 
 def checked_output(
-    stage: stages.StageDef, output: Any, cwd: Path, issues: Sequence[int]
+    stage: stages.StageDef, output: Any, cwd: Path, issues: Sequence[int], *, handwritten: bool = False, no_release: bool = False
 ) -> tuple[Any, list[str], list[tuple[str, Optional[str]]]]:
     """工程の出力を照らし、（照らした出力, 誤り, 欠けたキーと取り場所の組）を返す。
 
     要求の工程の `requirements_docs` を持つ出力は `converted` に通し（共通の項目はそこで 1 回照らす）、変換した後は
     `outputs` だけを `OUTPUTS` で照らす。ほかの出力は工程の出力の規約で照らす。`cwd` はメインディレクトリを求める位置
-    （リポジトリの中）、`issues` は対象の Issue（どちらも要求の工程のときだけ使う）。"""
+    （リポジトリの中）、`issues` は対象の Issue（どちらも要求の工程のときだけ使う）。`handwritten` と `no_release` は
+    `definition.check_stage_output` へそのまま渡す。"""
     if not carries_docs(stage, output):
-        found, missing = definition.check_stage_output(stage, output)
+        found, missing = definition.check_stage_output(stage, output, handwritten=handwritten, no_release=no_release)
         return output, found, missing
     outputs, errs = converted(output, cwd, issues)
     output = {**output, "outputs": outputs}
-    found, missing = definition.check_stage_output(stage, output, OUTPUTS)
+    found, missing = definition.check_stage_output(stage, output, OUTPUTS, handwritten=handwritten, no_release=no_release)
     return output, errs + found, missing
 
 
@@ -680,7 +681,7 @@ def _machine_context(st: store.Store, machine_id: str) -> dict[str, Any]:
     whole = model.table_state(meta["level"], events)
     if whole is not None and model.is_terminal(whole):
         raise model.Refused(f"ステートマシン {machine_id} は{model.label(whole)}で、要求仕様書を移せない")
-    return stages.compose_context(internal.read_record("stage-snapshot", saved)["context"], stages.recorded_outputs(events, rev))
+    return stages.compose_context(internal.read_record(internal.STAGE_SNAPSHOT, saved)["context"], stages.recorded_outputs(events, rev))
 
 
 def move_requirements(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:

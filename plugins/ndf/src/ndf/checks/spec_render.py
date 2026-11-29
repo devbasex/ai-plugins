@@ -162,6 +162,13 @@ def args_schema(command: CommandSpec) -> dict[str, Any]:
         branch = {"type": "object", "additionalProperties": False, "properties": props}
         if required:
             branch["required"] = required
+        dependent = {a.name: list(a.requires) for a in args if a.requires}
+        if dependent:
+            branch["dependentRequired"] = dependent
+        groups = list(dict.fromkeys(a.one_of for a in args if a.one_of))
+        if groups:
+            exactly = [{"oneOf": [{"required": [n]} for n in g]} for g in groups]
+            branch |= exactly[0] if len(exactly) == 1 else {"allOf": exactly}
         branches.append(branch)
     return {
         "$schema": JSON_SCHEMA,
@@ -342,7 +349,13 @@ def _arg_text(arg: Arg) -> str:
     """引数 1 つを 1 行の文にする（名前・型・必須か・既定値・取りうる値・説明）。細部は引数のスキーマが持つ。"""
     name = arg.name if not arg.aliases else f"{arg.name}（{'・'.join(arg.aliases)}）"
     kind = arg.type if arg.items is None else f"array of {'array of ' if arg.repeated else ''}{arg.items}"
-    parts = [kind, "必須" if arg.required else "任意"] + (["位置"] if arg.positional else [])
+    need = "必須" if arg.required else "任意"
+    others = [code(n) for n in arg.one_of if n != arg.name]
+    if len(others) == 1:
+        need = f"{others[0]} とどちらか一方が必須"
+    elif others:
+        need = f"{'・'.join(others)} と合わせてどれか 1 つが必須"
+    parts = [kind, need] + (["位置"] if arg.positional else [])
     if arg.default is not None:
         parts.append(f"既定 {_value(arg.default)}")
     if arg.choices:
@@ -354,6 +367,23 @@ def _props_text(schema: Any, base: SchemaFile | None = None) -> str:
     if not isinstance(schema, dict) or not opt(schema, "properties", {}):
         return "決まった項目を持たない"
     return "・".join(f"{code(k)}（{type_word(v, base)}）" for k, v in sorted(opt(schema, "properties", {}).items()))
+
+
+def _public_calls(command: CommandSpec, entrypoints: tuple[dict[str, Any], ...]) -> str:
+    """公開するサブコマンドの一部の呼び方だけが公開のときの、公開の範囲を示す文。すべて公開か、呼び方を絞れなければ空。
+
+    公開する面の表の種類 command の行の `args` の先頭の語が、下位の命令の名前に当たる分を公開の呼び方とする。
+    """
+    if command.surface != PUBLIC or command.args is None:
+        return ""
+    rows = [r for r in entrypoints if r["kind"] == "command" and r["target"] == command.name]
+    words = {pattern.split()[0] for r in rows for pattern in opt(r, "args")}
+    paths = [path for path, _ in leaves(command.args)]
+    named = [path for path in paths if path and path[0] in words]
+    if not named or len(named) == len(paths):
+        return ""
+    shown = "・".join(code(" ".join((ENTRY, command.name, *path))) for path in named)
+    return f"外の呼び手が頼ってよい呼び方は {shown} だけで、ほかは内部（予告なく変えてよい）。"
 
 
 def _items_text(schema: Any, base: SchemaFile | None = None) -> str:
@@ -370,10 +400,11 @@ def _items_text(schema: Any, base: SchemaFile | None = None) -> str:
     return "\n".join(lines)
 
 
-def _command(command: CommandSpec, root: Path | None) -> list[str]:
+def _command(command: CommandSpec, root: Path | None, entrypoints: tuple[dict[str, Any], ...]) -> list[str]:
     """サブコマンド 1 つのセクション。`root` は規約を読んだ `contracts` のディレクトリで、結果のスキーマの `$ref` をここから解く。"""
     links = f"[引数のスキーマ](../../{args_rel(command.name)})・[結果のスキーマ](../../{result_rel(command.name)})"
-    out = [f"## `{ENTRY} {command.name}`\n", f"{SURFACE_WORDS[command.surface]}。{links}\n"]
+    scope = _public_calls(command, entrypoints)
+    out = [f"## `{ENTRY} {command.name}`\n", f"{SURFACE_WORDS[command.surface]}。{scope}{links}\n"]
     if command.args is None:
         return [*out, "引数を取り出せない（`ndf check` の spec-io が落とす）。\n"]
     rows = [
@@ -396,7 +427,7 @@ def page_commands(model: SpecModel) -> str:
     )
     body: list[str] = []
     for command in model.commands:
-        body += _command(command, model.contracts_root)
+        body += _command(command, model.contracts_root, model.entrypoints)
     return _page("commands.md", intro, body)
 
 

@@ -76,7 +76,7 @@ def cwd(tmp_path: Path) -> Path:
 def _view(issues: list[int], pr: int | None = None, mode: str = "standard", stages: Any = ()) -> Any:
     snap = SimpleNamespace(mode=mode, stages=list(stages))
     ctx: dict[str, Any] = {"issues": issues, **({"pr": pr} if pr else {})}
-    return SimpleNamespace(rows={}, snap=snap, context=lambda: ctx, input_context=lambda: {**ctx, "run": RUN})
+    return SimpleNamespace(rows={}, snap=snap, context=lambda: ctx, input_context=lambda: {**ctx, "run": RUN}, last_pr=lambda: None)
 
 
 @pytest.fixture(autouse=True)
@@ -104,14 +104,15 @@ def test_progress_records_report_a_failed_target_and_continue(cwd: Path, broken:
     store = Store(**{broken: {1}})
     items, errors = records.sync_records(_view([1, 2], pr=3), cwd, lambda _: store)
     assert [(i["kind"], i["number"]) for i in items] == [("issue", 2), ("pr", 3)]
-    assert len(errors) == 1 and errors[0].startswith("issue #1 の進捗記録を書けない: ")
+    assert len(errors) == 1 and str(errors[0]).startswith("issue #1 の進捗記録を書けない: ")
 
 
 def test_progress_records_report_a_store_that_cannot_be_made(cwd: Path) -> None:
     def make(_: Path) -> Store:
         raise GitHubError("認証が無い")
 
-    assert records.sync_records(_view([1]), cwd, make) == ([], ["進捗記録を書けない: 認証が無い"])
+    items, errors = records.sync_records(_view([1]), cwd, make)
+    assert (items, [str(e) for e in errors]) == ([], ["進捗記録を書けない: 認証が無い"])
 
 
 def test_cleanup_record_reports_a_failed_write(cwd: Path) -> None:
@@ -264,7 +265,9 @@ def test_the_three_writers_take_the_same_lock_and_keep_each_others_sections(
     monkeypatch.setattr(acceptance, "read_body", lambda _cwd, n: store.read(n))
     monkeypatch.setattr(acceptance, "write_body", lambda _cwd, n, body: store.write(n, body))
     stages = [SimpleNamespace(name="クリーンアップ")]
-    view: Any = SimpleNamespace(rows={}, snap=SimpleNamespace(mode="standard", stages=stages), context=lambda: {"issues": [1]})
+    view: Any = SimpleNamespace(
+        rows={}, snap=SimpleNamespace(mode="standard", stages=stages), context=lambda: {"issues": [1]}, last_pr=lambda: None
+    )
     assert records.sync_records(view, cwd, lambda _: store)[1] == []
     doc = parse_doc("issues/issue-1-requirements.md", REQUIREMENTS, source="worktree", commit=None, repo="o/r")
     monkeypatch.setattr(acceptance, "find_docs", lambda _cwd, ns, base: {1: doc})
@@ -301,7 +304,7 @@ def test_an_unavailable_lock_is_reported_per_target_without_touching_the_body(
     with held:
         if writer == "progress":
             errors = records.sync_records(_view([1]), cwd, lambda _: store)[1]
-            assert len(errors) == 1 and errors[0].startswith("issue #1 の進捗記録を書けない: ")
+            assert len(errors) == 1 and str(errors[0]).startswith("issue #1 の進捗記録を書けない: ")
         else:
             got = cleanup_stage.record_cleanup_stage(Hub(store), [10], cwd)  # type: ignore[arg-type]
             assert got[0]["result"] == "failed"
@@ -340,7 +343,7 @@ def test_tables_that_cannot_be_read_stop_only_the_pr_target(cwd: Path, monkeypat
     store = Store()
     items, errors = records.sync_records(_view([1], pr=3), cwd, lambda _: store)
     assert [(i["kind"], i["number"]) for i in items] == [("issue", 1)]
-    assert errors == ["pr #3 の進捗記録を書けない: 起点が無い"]
+    assert [str(e) for e in errors] == ["pr #3 の進捗記録を書けない: 起点が無い"]
     assert ("read", 3) not in store.calls
 
 

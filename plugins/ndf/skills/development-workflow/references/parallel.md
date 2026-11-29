@@ -1,7 +1,7 @@
 # 並列開発のオーガナイザー（`--parallel <計画名>`）
 
-並列の計画（[issue-plan-strategy の parallel-plan.md](../../issue-plan-strategy/references/parallel-plan.md) で作る）を、
-1 行で始める。
+並列開発計画（[issue-plan-strategy の parallel-plan.md](../../issue-plan-strategy/references/parallel-plan.md) で作る）か、単独のスプリント実行計画
+（[sprint-plan.md](../../issue-plan-strategy/references/sprint-plan.md)。レーン 1 つの計画になり、計画名はその `name`）を、1 行で始める。
 
 ```text
 /goal /ndf:development-workflow --parallel p1 -- 終わり: [ndf-parallel] finished p1 の行を出したとき
@@ -14,9 +14,13 @@
 
 ## 手順
 
-1. `ndf lanes start <計画のファイル>` を打つ。計画のステートマシンが無ければ検査を通して作り（誤りがあれば何も作らずに止まる。
-   検査は [parallel-plan.md](../../issue-plan-strategy/references/parallel-plan.md) の「検査」）、計画を始めて `ndf lanes run <計画名>` を
-   切り離して起動する（`metrics.run_pid`。出力は計画の記録の保存先の `run.log`）。区切りで止めた計画なら、止めた所から続ける
+1. `ndf lanes start <並列開発計画> <スプリント実行計画>...` を打つ（単独のスプリント実行計画なら `ndf lanes start <スプリント実行計画>` だけ）。
+   続くファイルは、並列開発計画のレーンが `sprint_plan` で指すスプリント実行計画をすべて渡す。計画のステートマシンが無ければ検査を通して作り
+   （誤りがあれば何も作らずに止まる。検査は [parallel-plan.md](../../issue-plan-strategy/references/parallel-plan.md) の「検査」と
+   [sprint-plan.md](../../issue-plan-strategy/references/sprint-plan.md) の「始める」）、作ってあれば渡したファイルが作成のときと同じかを確かめて、計画を始めて `ndf lanes run <計画名>` を
+   切り離して起動する（`metrics.run_pid`。出力は計画の記録の保存先の `run.log`）。保存済みの計画を続けるときは、ファイルを渡さず
+   `ndf lanes start --resume <計画名>` を打つ（下の「止める」）。Markdown の表から移した計画で保留した作業があれば、
+   引継ぎ文書の「保留した作業」を読み、待つものが満たされたものを足す（[sprint-plan.md](../../issue-plan-strategy/references/sprint-plan.md) の「Markdown の表から移す」）
 2. `ndf lanes wait p1` を背景で打ち、完了の通知を待つ（[waiting.md](waiting.md) の形。前景の sleep で待たない）
 3. 返った `items`（知らせ）ごとに下の表のとおりに対応し、`items` の有無にかかわらず `metrics.new_stalls` にも対応してから、
    結果の `next`（`ndf lanes wait p1 --after <番号> [--known-stalls ...]`）をバックグラウンドで打ち直す。`next` の `--known-stalls` は、今回の
@@ -43,9 +47,9 @@
 
 ## 質問に回答する
 
-並列の計画の下で利用者へ問うのはオーガナイザーだけである。レーンの conductor が出した `AskUserQuestion` は、hook の guard
+並列開発計画の下で利用者へ問うのはオーガナイザーだけである。レーンの conductor が出した `AskUserQuestion` は、hook の guard
 `ask-forward` が中継のシグナルファイルへ写し、中継のラッパーが `ndf lanes question` で計画のリクエスト（`lane_question`）にする
-（[asking.md](asking.md) の「並列の計画のレーン」）。同じ質問は 1 つのリクエストにまとまる。
+（[asking.md](asking.md) の「並列開発計画のレーン」）。同じ質問は 1 つのリクエストにまとまる。
 
 1. リクエストの中身（レーン・`questions`）を読み、区分ごとに `AskUserQuestion` で利用者へ問う（`metadata.source` は中身の質問の区分）。
    各問いにはレーン名・課題・設計 PR の URL か作業の場所を添える
@@ -73,7 +77,7 @@
    1. 承認資料を用意する（[release-steps.md の「承認資料の対象のコミットを合わせる」](../../release/references/release-steps.md#承認資料の対象のコミットを合わせる)）
    2. 承認を問う直前に `ndf document-rebuild gate --gate release --pr <番号> --material <承認資料> --state-dir <保存先> --out <結果>` を打つ。
       この中で読み手役が起動され、質問と資料が記録される。`<保存先>` と `<結果>` はリポジトリの外に置く
-   3. `ndf records reading check --gate release --pr <番号> --material <outputs.material.path> --questions-out <ファイル>` で突き合わせる
+   3. `ndf records reading check --gate release --pr <番号> --material <outputs.material.path> --questions-out <ファイル>` で突き合わせる（`<ファイル>` は新しく作った一時ディレクトリの中の、まだ無いファイル）
    4. `ndf release-steps present --pr <番号> --material <outputs.material.path>` で提示し、3 が書き出した質問を 1 字も変えずに
       `AskUserQuestion`（`ndf-gate:2`）で問う
    5. `present` の routes の `ndf release-steps answer ... --presented <HEAD> --material-sha256 <資料の SHA-256>` に `--by user` を足して打つ
@@ -127,7 +131,8 @@
      当たり、結果の `next` を保存する）。運用上限で止められたときは結果を処理せず、その `wait` を打った元の行を保存する
 2. 引継ぎ文書を書く。**文書が無ければ（その計画で最初の切り替え）、[handoff.md](handoff.md) の「セクションの形」の必須のセクションを
    すべて備えた本体を作る。** 「進め方（利用者の指示）」に起動のときの利用者の指示（並列の上限など）、「課題の順」に計画のレーンと
-   行の状態、「現在地」に 1 で決めた `wait` の行と開いているリクエスト、「次にやること」の 1 つ目に「現在地」の `wait` を背景で
+   行の状態、「現在地」に 1 で決めた `wait` の行と開いているリクエスト（Markdown の表から移した計画で保留した作業があれば、「現在地」の下の `### 保留した作業`。
+   書く中身は [sprint-plan.md](../../issue-plan-strategy/references/sprint-plan.md) の「保留した作業の記録」）、「次にやること」の 1 つ目に「現在地」の `wait` を背景で
    打つこと、「次に実行するコマンド」に上の 1 行の `ndf-next` のブロックを書く。「課題の順」は、判断開始の値で切るときは
    `ndf lanes status p1` から書く。**運用上限で止められた後は `ndf lanes status p1` も hook に断られる**ので、会話の中にある
    計画のファイルの中身と最後に読んだ `ndf lanes status p1` の結果から書き、どの時点の状態かを添える。このときは
@@ -169,10 +174,10 @@
 
 | すること | 打つもの |
 | --- | --- |
-| レーンを足す | 足すレーン 1 本の設定を JSON のファイルに書き（形は [parallel-plan.md](../../issue-plan-strategy/references/parallel-plan.md) の「レーンごとに決めること」）、`ndf lanes lane add p1 <JSON のファイル>` |
+| レーンを足す | 足すレーン 1 本の設定を JSON のファイルに書き（形は [parallel-plan.md](../../issue-plan-strategy/references/parallel-plan.md) の「レーンごとに決めること」）、`ndf lanes lane add p1 <JSON のファイル>`。`sprint_plan` のレーンは、指したスプリント実行計画のファイルを続けて渡す |
 | レーンの `touches`・`after` を変える | `ndf lanes set p1 <レーン> [--touches <場所>...] [--after <先>...] --reason <理由>`。`name` と `repo` は変えられない |
 | マシン全体の稼働中の数の上限を変える | `ndf relay cap --named <数>`（消すのは `--clear`）。計画ごとの上限は無い（[parallel-checks.md](parallel-checks.md) の「マシン全体の稼働中の数」） |
-| 課題の行を別のレーンへ移す | `ndf lanes move p1 <元のレーン> <行> <先のレーン> --reason <理由>` |
+| 課題の行を別のレーンへ移す | `ndf lanes move p1 <元のレーン> <行> <先のレーン> --reason <理由>`。作業から作った行は断られる（I37）ので、作業 1 つのスプリント実行計画にして `ndf lanes lane add p1 <JSON のファイル> <スプリント実行計画> --replace <元のレーン>/<行>` で移す（[parallel-plan.md](../../issue-plan-strategy/references/parallel-plan.md) の「作業を別のレーンへ移す」） |
 
 どの変更も、計画の決まり（触る場所の重なり `I13`・課題の重なり `I19`・`after` の輪 `I21`。[parallel-checks.md](parallel-checks.md)）に
 新しく当たれば何も書かずに断る。リクエストに応えた変更なら `--request <リクエスト>` を付けると同じトランザクションで閉じる（`lane add`・`set`）。
@@ -187,13 +192,18 @@
 | 点 | 決まり |
 | --- | --- |
 | リリース | リリース承認ゲートに着くと、`ndf progress` が `requests/<id>.json` へリクエストを書く（同じ ID は上書きしない）。外のオーガナイザーが `answers/<id>.json`（`result` は `released` か `rejected`）を書いた後にスプリントを続けると、`ndf progress` がそれを承認ゲートの回答（`by: organizer`）として書く |
+| リクエストを示す前 | 外のオーガナイザーは、利用者へ示す直前に 1 回 `ndf progress request-status <リクエストの sprint_state> <リクエストの id> --cwd <レーンのリポジトリ>` を打つ。`ok` で `metrics.valid` が真のときだけ示し、偽ならリクエストを捨てて承認を求めない。コマンドが失敗したら示さずに打ち直す。回答を書く前には打たない。計画のステートマシンのリクエストでは打たない |
+| 工程の開き直し | 開き直す工程が出したリクエストのうち、NDF が作ったと確かめられて中身が変わっていないファイルは消す（消せなければ開き直さずに断る）。作成を確かめられない・中身が違う・ファイルが無いものは消さず、開き直しの結果の `warnings` に載る。取り下げたリクエストへの回答は、承認として読まない |
 | 質問 | `AskUserQuestion` の質問は、中継が `questions/<レーン>.json` へも書く |
 | 1 台の中のオーガナイザー | 起動しない |
 
 ## 止める
 
 `ndf lanes stop p1 --reason <理由>` は区切りで止める。実行中の行は終わりまで流し、次の行を起動しない。実行中の行が無くなると
-耐久ワークフローは `paused` で終わり、`ndf lanes start <計画のファイル>` を打ち直すと止めた所から続く。
+耐久ワークフローは `paused` で終わる。止めた計画を続けるときは、`ndf lanes start --resume <計画名>` を打つと止めた所から続く。
+`--resume` は計画のファイルを読まず、保存済みのレーンと行をそのまま使うので、前のバージョンの NDF で作った計画も、元のファイルが手元に無い
+計画も続けられる。計画のファイルを渡す `start` は、保存済みの計画を作ったときのファイルと中身が違えば断り、前のバージョンの NDF で作った計画には
+ファイルの中身によらず断る。
 
 `--now` を付けると中止する。未着手の行を中止にし、実行中のスプリントは耐久ワークフローがそのレーンの conductor を
 `ndf progress cancel` → `ndf lanes row end --outcome cancelled`（開発ループの行は先に `ndf loop stop <レーン> --by organizer --now`）の入力で起動して中止させる。

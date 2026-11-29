@@ -144,11 +144,12 @@ class _Hub:
     def visibilities(self, repos: Any) -> dict[str, str]:
         return {r: "PRIVATE" for r in repos}
 
+    def comment(self, comment_id: int) -> Any:
+        self.calls.append(("comment", str(comment_id)))
+        return {"created_at": self.times[str(comment_id)]}
+
     def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> Any:
         parts = path.split("/")
-        if method == "GET" and "/issues/comments/" in path:
-            self.calls.append(("comment", parts[-1]))
-            return {"created_at": self.times[parts[-1]]}
         if method == "PATCH" and "state" in payload:
             n = int(parts[5])
             self._maybe_fail((payload["state"], n))

@@ -134,12 +134,12 @@ def tree_candidates(git: Git, commit: str, numbers: frozenset[int]) -> dict[str,
     listed = _listed(local, commit, numbers)
     wanted = [object_id for mode, object_id, _ in listed if mode in REGULAR_MODES]
     if not wanted:
-        return _bodies(commit, listed, {})
+        return _blob_bodies(commit, listed, {})
     try:
         got = dict(zip(wanted, local.objects(*wanted)))
     except GitError as exc:
         raise _tree_unreadable(commit, _joined_lines(str(exc))) from None
-    return _bodies(commit, listed, got)
+    return _blob_bodies(commit, listed, got)
 
 
 def _listed(git: Git, commit: str, numbers: frozenset[int]) -> list[tuple[str, str, str]]:
@@ -151,7 +151,7 @@ def _listed(git: Git, commit: str, numbers: frozenset[int]) -> list[tuple[str, s
         raise _tree_unreadable(commit, _joined_lines(str(exc))) from None
 
 
-def _bodies(commit: str, listed: Sequence[tuple[str, str, str]], got: Mapping[str, Optional[tuple[str, Any]]]) -> dict[str, bytes]:
+def _blob_bodies(commit: str, listed: Sequence[tuple[str, str, str]], got: Mapping[str, Optional[tuple[str, Any]]]) -> dict[str, bytes]:
     """`listed`（`_listed`）の本文を、読んだオブジェクト `got`（id ごとの（種類・中身））からパスごとに返す。
 
     通常ファイルでないエントリと、読めなかった本文は止まる。
@@ -241,7 +241,7 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
             left.discard(number)
         if left:
             rest = {issue_docs.requirements_path(n) for n in left}
-            take(_bodies(start, [entry for entry in listed if entry[2] in rest], read), _TREE, start)
+            take(_blob_bodies(start, [entry for entry in listed if entry[2] in rest], read), _TREE, start)
     return Lookup(found, tuple(sorted(left)))
 
 

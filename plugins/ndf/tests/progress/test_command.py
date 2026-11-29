@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import dataclasses
 import json
 import subprocess
@@ -15,11 +16,14 @@ from ndf.adapters.git import Completed, Git, GitError
 from ndf.contracts import causes
 from ndf.core import durable
 from ndf.contracts import internal
-from ndf.progress import command, definition, invoke, model, requirements_stage, stages, store
+from ndf.progress import command, definition, invoke, model, requirements_stage, settings_roots, stages, store
+from ndf.progress.gate import finishing
+
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
 
 
 def _run(capsys, last_result, *argv: str) -> tuple[int, dict]:
-    code = command.main(list(argv))
+    code = finishing.main(list(argv))
     return code, last_result(capsys.readouterr().out)
 
 
@@ -473,6 +477,8 @@ def test_gate_stage_cannot_be_disabled_by_the_project_ndf_settings(repo, capsys,
     )
     code, out = _new(capsys, last_result)
     assert out["cause"]["kind"] == "refused" and "デプロイ" in out["cause"]["detail"]
+    # 利用者が直せるように、消す設定の場所を返す
+    assert "workflow.stages" in out["cause"]["detail"]
     assert code != 0
 
 
@@ -618,7 +624,7 @@ def test_settings_root_resolves_each_workdir_once_inside_roots_once(tmp_path, mo
     with command.roots_once():
         with command.roots_once():  # 入れ子は外の範囲を引き継ぐ
             assert command.settings_root(tmp_path) == tmp_path
-        assert command.ndf_settings_path(tmp_path / ".", "x.json") == tmp_path / "x.json"
+        assert settings_roots.ndf_settings_path(tmp_path / ".", "x.json") == tmp_path / "x.json"
     assert len(calls) == 1
     assert command.settings_root(tmp_path) == tmp_path and len(calls) == 2
 
@@ -933,6 +939,16 @@ def test_disabling_a_stage_with_outputs_without_carry_is_refused(repo, capsys, l
     code, out = _sprint(capsys, last_result, "s1", *REDESIGN)
     assert code == 2 and out["cause"]["kind"] == "invalid"
     assert "作業場所の用意" in _refused_detail(out) and "--carry" in _refused_detail(out)
+
+
+@pytest.mark.parametrize("held", [{}, {"plan_omitted": [3702]}])
+def test_disabling_a_stage_with_only_optional_outputs_copies_them_only_when_the_source_has_them(monkeypatch, held):
+    snap = definition.load_definition("operation")
+    disables = {"計画": "外す"}
+    args = argparse.Namespace(carry=None)
+    assert command._carried(args, snap, disables, None, "repo") == {}
+    monkeypatch.setattr(command, "_check_carry", lambda *_: held)
+    assert command._carried(args, snap, disables, object(), "repo") == held
 
 
 def test_carry_from_a_machine_that_is_not_cancelled_is_refused(repo, capsys, tmp_path, last_result):

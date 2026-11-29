@@ -11,7 +11,7 @@ import pytest
 
 from ndf.domains.project import analysis_record, check, cli, write
 from ndf.domains.project.items import measured, value_digest
-from ndf.domains.records import files
+from ndf.domains.records import files, jsonfile
 
 INPUTS = {"pyproject.toml": "3634277f"}
 # リモートの無い一時のリポジトリのブランチの構成（計測時の値として測定の結果に入れる）
@@ -160,13 +160,14 @@ def test_a_new_default_branch_without_measured_checks_keeps_the_previous_branche
     assert json.loads(same.files[-1].new)["branches"] == NO_REMOTE  # 既定ブランチが同じなら今の構成を書く
 
 
-# --- 読み手の無い 6 項目（#4521）: 書かない・残っていれば古い・書き出しで取り除く。git は差し替え、起動しない ---
+# --- 読み手の無い 5 項目（#4521）: 書かない・残っていれば古い・書き出しで取り除く。git は差し替え、起動しない ---
+# 課題の保存先（issues）は cross-review の起票が読むので、解析は書かないが人の値を残す（#3780）
 
-UNREAD = ("languages", "services", "issues", "checks", "ndf_policies", "instructions")
-OLD_SIX = {
+UNREAD = ("languages", "services", "checks", "ndf_policies", "instructions")
+ISSUES = {"primary": "github", "others": ["markdown"]}
+OLD_FIVE = {
     "languages": [{"name": "python", "frameworks": []}],
     "services": {"container": False, "compose_files": [], "databases": []},
-    "issues": {"primary": "github", "others": []},
     "checks": {"tools": []},
     "ndf_policies": {"doc_lint": True, "reject_md_wording_tests": True},
     "instructions": {"files": ["AGENTS.md"], "imports": [], "notes": []},
@@ -198,17 +199,18 @@ def _new(planned: write.Plan, name: str) -> dict:
 
 
 def test_the_first_plan_has_none_of_the_unread_items(no_git):
-    items = {"ci": measured({"required_checks": []}), **{k: measured(v) for k, v in OLD_SIX.items()}}
+    items = {"ci": measured({"required_checks": []}), **{k: measured(v) for k, v in OLD_FIVE.items()}}
     doc = _new(_plan(no_git, measure={**MEASURE, "items": items}), PROJECT)
     assert not set(UNREAD) & set(doc) and not set(UNREAD) & set(doc["analysis"]["written"])
     assert not set(UNREAD) & set(write.ITEM_KEYS)
+    assert "issues" not in write.ITEM_KEYS and "issues" not in doc  # 課題の保存先は人が書き、解析は書かない（#3780）
 
 
 def test_answers_to_dropped_items_are_ignored(no_git):
     """旧版の測定の結果（issues・ndf_policies が質問）と旧版の回答を組み合わせても、書かずに「無視した回答」にする。"""
     question = {"status": "question", "candidates": {}, "evidence": []}
     measure = {**MEASURE, "items": {"issues": question, "ndf_policies": question, "test": question}}
-    answers = {k: {"value": OLD_SIX[k]} for k in ("issues", "ndf_policies")} | {"test": {"value": {"suites": []}}}
+    answers = {"issues": {"value": ISSUES}, "ndf_policies": {"value": OLD_FIVE["ndf_policies"]}, "test": {"value": {"suites": []}}}
     planned = _plan(no_git, measure=measure, answers=answers)
     ignored = [r["key"] for r in planned.rows if r["kind"] == "ignored"]
     assert ignored == ["issues", "ndf_policies"]
@@ -218,15 +220,16 @@ def test_answers_to_dropped_items_are_ignored(no_git):
 
 @pytest.mark.parametrize("key", UNREAD)
 def test_settings_with_a_dropped_item_are_stale_not_broken(no_git, key):
-    _put(no_git, "project", json.dumps({"version": 1, key: OLD_SIX[key], "analysis": {"written": {}}}))
+    _put(no_git, "project", json.dumps({"version": 1, key: OLD_FIVE[key], "analysis": {"written": {}}}))
     assert check.judge(no_git, False) == check.Judged(check.STALE, [f"旧い形の値が設定にある: {key}"])
 
 
 def test_plan_removes_the_dropped_items_even_when_edited_by_hand(no_git):
+    """人の書いた課題の保存先（issues）は残す（cross-review の起票が読む。#3780）。"""
     ci, hand_materials = {"required_checks": ["old"]}, {"deferred_milestones": ["人"]}
-    written = {k: value_digest(v) for k, v in OLD_SIX.items() if k != "checks"}  # checks は人が直した値（指紋が違う）
+    written = {k: value_digest(v) for k, v in OLD_FIVE.items() if k != "checks"}  # checks は人が直した値（指紋が違う）
     written |= {"checks": value_digest({"tools": [{"name": "ruff", "config": "x"}]}), "ci": value_digest(ci)}
-    existing = {"version": 1, "ci": ci, "materials": hand_materials, **OLD_SIX, "analysis": {"written": written}}
+    existing = {"version": 1, "ci": ci, "materials": hand_materials, "issues": ISSUES, **OLD_FIVE, "analysis": {"written": written}}
     _put(no_git, "project", json.dumps(existing))
     items = {"ci": measured({"required_checks": ["lint"]}), "materials": measured({"deferred_milestones": []})}
     measure = {**MEASURE, "items": items}
@@ -236,6 +239,7 @@ def test_plan_removes_the_dropped_items_even_when_edited_by_hand(no_git):
     assert not set(UNREAD) & set(doc) and not set(UNREAD) & set(doc["analysis"]["written"])
     assert doc["ci"] == {"required_checks": ["lint"]} and kinds["ci"] == "written"  # 解析が書いた値は新しい値へ
     assert doc["materials"] == hand_materials and kinds["materials"] == "mismatch"  # 人の値は残る
+    assert doc["issues"] == ISSUES and "issues" not in doc["analysis"]["written"]
     _apply(planned)
     assert _plan(no_git, existing=doc, measure=measure, record=_new(planned, RECORD)).files == []
     assert check.judge(no_git, False).kind == check.FRESH
@@ -244,15 +248,36 @@ def test_plan_removes_the_dropped_items_even_when_edited_by_hand(no_git):
 @pytest.mark.parametrize("dry_run", [False, True])
 def test_the_diff_names_the_dropped_items_without_their_values(no_git, capsys, dry_run):
     assigned, paired = "password=" + "hunter2hunter2", "p4ssw0rd-of-the-pair"
-    existing = {"version": 1, "issues": {"primary": assigned}, "services": {"password": paired}}
-    digests = [value_digest(existing["issues"]), value_digest(existing["services"])]
-    existing["analysis"] = {"written": {"issues": digests[0], "services": digests[1]}}
+    existing = {"version": 1, "checks": {"config": assigned}, "services": {"password": paired}}
+    digests = [value_digest(existing["checks"]), value_digest(existing["services"])]
+    existing["analysis"] = {"written": {"checks": digests[0], "services": digests[1]}}
     _put(no_git, "project", json.dumps(existing))
     report = cli._report_write(_plan(no_git, existing=existing), dry_run)
     out = capsys.readouterr().out + json.dumps(report, ensure_ascii=False)  # 差分と結果 JSON の両方
     assert assigned not in out and paired not in out
     assert not any(d in out for d in digests)  # 指紋からも値を照らせない
-    assert '-  "issues": "（伏せた）"' in out and '-  "services": "（伏せた）"' in out
+    assert '-  "checks": "（伏せた）"' in out and '-  "services": "（伏せた）"' in out
+
+
+def test_the_diff_hides_the_digest_an_older_analyzer_wrote_for_the_kept_issue_store(no_git, capsys):
+    """旧版の解析が書いた issues は残す（#3780）。値は秘密の形の行だけを伏せ、取り除く指紋は伏せる。"""
+    assigned = "token=" + "hunter2hunter2"
+    issues = {"primary": "github", "others": [assigned]}
+    existing = {"version": 1, "issues": issues, "analysis": {"written": {"issues": value_digest(issues)}}}
+    _put(no_git, "project", json.dumps(existing))
+    planned = _plan(no_git, existing=existing)
+    assert _new(planned, PROJECT)["issues"] == issues and "issues" not in _new(planned, PROJECT)["analysis"]["written"]
+    report = cli._report_write(planned, True)
+    out = capsys.readouterr().out + json.dumps(report, ensure_ascii=False)
+    assert assigned not in out and value_digest(issues) not in out
+
+
+def test_a_wrong_shaped_issue_store_is_broken_without_showing_a_secret(no_git):
+    assigned = "password=" + "hunter2hunter2"
+    _put(no_git, "project", json.dumps({"version": 1, "issues": {"primary": assigned, "extra": 1}}))
+    with pytest.raises(jsonfile.JsonFileError) as raised:
+        check.load(no_git)
+    assert assigned not in str(raised.value)
 
 
 def test_a_measure_of_an_older_analyzer_stays_stale(no_git):

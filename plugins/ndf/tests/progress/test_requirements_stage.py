@@ -20,6 +20,7 @@ from ndf.checks import spec_model
 from ndf.contracts import internal
 from ndf.core import issue_docs
 from ndf.progress import command, definition, model, requirements_stage, stages, store
+from ndf.progress.gate import finishing
 from ndf.progress.gate import entry
 from ndf.progress.requirements_stage import MoveStep
 
@@ -29,7 +30,8 @@ BODY = "# 要求仕様書\n\n元の Issue: https://github.com/o/r/issues/3369\n"
 
 
 def _run(capsys, last_result, *argv: str) -> tuple[int, dict]:
-    code = command.main(list(argv))
+    # finish と check は `finishing.main` が受ける（ほかのサブコマンドは `command` へ渡す）
+    code = finishing.main(list(argv))
     return code, last_result(capsys.readouterr().out)
 
 

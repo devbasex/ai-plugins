@@ -4,7 +4,7 @@
 
 **開発ループ（`--loop`）は、レーンを増やしても回数と時間の固定の上限では止まらない。** 止まる理由は、人の判断が要る状態、費用と資源の限界、壊れて回り続ける状態の 3 つである。実装のステップは進んでいる間は打ち切られず、ループの 1 回で選ぶ課題の数は、実行環境の調査が出す候補を見て人が決める。
 
-例: 3 レーンの並列の計画を、8 コア・30 GiB のコンテナで 1 日回すと、次のように動く。
+例: 3 レーンの並列開発計画を、8 コア・30 GiB のコンテナで 1 日回すと、次のように動く。
 
 | 順 | 起きること |
 | --- | --- |
@@ -22,7 +22,7 @@
 | 予算の宣言の項目・止まる条件と再開の規則・ループの記録の全体 | [ndf-workflow-development-loop.md](ndf-workflow-development-loop.md) と `development-workflow` の `references/pace.md`・`references/loop.md` |
 | 実装の上限・無進捗の許容時間の決め方と無進捗の打ち切りの振る舞い | [ndf-supervise-step-budgets.md](ndf-supervise-step-budgets.md) |
 | ラッパーの区間と再起動ループの記録 | [ndf-relay-segment-restart.md](ndf-relay-segment-restart.md) |
-| 並列の計画の起動の断りと動かないレーンの問い | [ndf-parallel-organizer.md](ndf-parallel-organizer.md) |
+| 並列開発計画の起動の断りと動かないレーンの問い | [ndf-parallel-organizer.md](ndf-parallel-organizer.md) |
 
 決定の番号（決定 1〜17）と不変条件の番号（I1〜I9）は #2505 の設計の番号で、コードのコメントが指す。
 
@@ -32,7 +32,7 @@
 
 ## 背景
 
-並列の計画でレーンが加わると、開発ループを回す本数と時間が増える。そのため、1 日の起動回数のように全レーンで分け合う数や、ループの回数のように固定の数は、レーンの数に比例して先に尽きる。無制限を書けない宣言には、ループの 1000 回目・時間 10000 のように上限の意味を失った数が書かれていた。
+並列開発計画でレーンが加わると、開発ループを回す本数と時間が増える。そのため、1 日の起動回数のように全レーンで分け合う数や、ループの回数のように固定の数は、レーンの数に比例して先に尽きる。無制限を書けない宣言には、ループの 1000 回目・時間 10000 のように上限の意味を失った数が書かれていた。
 
 2026-11-06 に集計した実測は次のとおりである。
 
@@ -84,14 +84,14 @@
 | worker のステップ（`supervise_lib/worker_steps.py`） | `stall` のステップへ進みの観測を付け、打ち切りの理由を残す |
 | 遅れの見張り（`supervise_lib/slow.py`） | `stall` のステップでは所要の履歴だけを残す |
 | 監視（`lib/monitor.py`）と外部 AI の起動（`external-ai.py`） | `--timeout 0` を「経過時間の上限が無い」として受ける |
-| 並列の計画の実行（`lib/parallel_repo.py`・`lib/parallel_run.py`・`parallel.py`） | 起動の断りの回数の上書きを読み、開始で実行環境の調査を載せる |
+| 並列開発計画の実行（`lib/parallel_repo.py`・`lib/parallel_run.py`・`parallel.py`） | 起動の断りの回数の上書きを読み、開始で実行環境の調査を載せる |
 
 ```mermaid
 graph TD
     A[進め方の宣言の読み取り] --> B[開発ループの部品]
     F[実行環境の調査] --> B
     G[ループの 1 回の費用] --> B
-    P[並列の計画の実行] --> F
+    P[並列開発計画の実行] --> F
 ```
 
 ```mermaid
@@ -139,7 +139,7 @@ graph TD
 | 実装のステップを無進捗で打ち切った | 進みの観測 | 進捗ログ・`on_fail` と判定役 | 進みの観測が許容時間を越えて途絶えた |
 | 実行環境を調べた | 実行環境の調査 | ループの記録・conductor・オーガナイザー | `loop start` と `parallel.py start` のたび |
 | 課題の数の候補を人へ示した | `loop start`・`parallel.py start` の結果 | conductor の報告を読む人 | 候補と今の値が違う |
-| レーンの起動の断りが規定の回数続いて問うた | 並列の計画の実行 | 人 | `relay.py spawn` が続けて断った |
+| レーンの起動の断りが規定の回数続いて問うた | 並列開発計画の実行 | 人 | `relay.py spawn` が続けて断った |
 
 ### 実装のステップの打ち切りの構造
 
@@ -293,7 +293,7 @@ Codex と Kiro は USD を持たないため和に足さず、内訳の `unprice
 | --- | --- | --- |
 | 同時に動かすラッパーの数 | 3（マシンの設定 `relay.py cap --named <n>` → `NDF_RELAY_MAX_NAMED` → 既定の順。実行環境の調査が候補を出す） | `lib/relay_limit.py`（`relay_lib/hub.py`・`lib/parallel_plan.py` が読む） |
 | プランの本数の合計 | 6（マシンの設定 `relay.py cap --plans <n>` → `NDF_PARALLEL_MAX_PLANS` → 既定の順。実行環境の調査が候補を出す） | `lib/relay_limit.py`（`lib/parallel_plan.py`・`lib/parallel_machine.py` が読む） |
-| 並列の計画の外の `queue --max` の既定 | 3 | `lib/parallel_lane.py` |
+| 並列開発計画の外の `queue --max` の既定 | 3 | `lib/parallel_lane.py` |
 | 文脈の量の運用上限 | 200,000（試行は 400,000） | `lib/context_policy.py` |
 | 利用上限の待ちの最大・リセット時刻が読めないときの待ち | 10800 秒・900 秒 | `supervise_lib/claude.py` |
 | GitHub のレート上限の待ちの最大 | 3600 秒 | `lib/gh_quota.py` |
@@ -324,7 +324,7 @@ Codex と Kiro は USD を持たないため和に足さず、内訳の `unprice
 | `gate2_returned` | 本番のリリースの承認が差し戻された | `lib/sprint_loop*.py` |
 | `waiting_only` | 選べる課題が無く、答えを待つ作業だけが残る | `lib/sprint_loop_record.py`・`lib/sprint_loop_select.py` |
 | `user_stop` | 利用者が止めた | `lib/sprint_loop_record.py` |
-| `answer_hold` | 答えを待つ依頼が人の読める量を超えた（並列の計画のレーン） | `lib/parallel_hold.py` |
+| `answer_hold` | 答えを待つ依頼が人の読める量を超えた（並列開発計画のレーン） | `lib/parallel_hold.py` |
 | `refused` | 使ってよい条件に当たらない | `lib/sprint_loop.py` |
 | 同じ分類の検査の失敗が 3 周続く | 人へ戻す | `lib/sprint_loop_select.py` |
 
@@ -442,7 +442,7 @@ JSON のファイルだけで、スキーマの移行は無い。読む側が古
 | 項目 | 内容 |
 | --- | --- |
 | 再起動ループの検出を抜ける暴走 | 区間が 120 秒以上かかる空回りは検出を抜け、ループの外のラッパーには止める仕組みが無い。`NDF_RELAY_SPIN=0` の環境も同じである。実際の発生は未確認 |
-| 答え待ちの閾値と読む量 | 並列の計画では、答えを待つ依頼が閾値（既定は計画全体 8・レーン 3）を超えるとレーンが止まる（`ndf-parallel-organizer.md`）。区切りまでの間に依頼は閾値より増えることがあり、人が読める量との関係は止まった回数の履歴で確かめる。未確認 |
+| 答え待ちの閾値と読む量 | 並列開発計画では、答えを待つ依頼が閾値（既定は計画全体 8・レーン 3）を超えるとレーンが止まる（`ndf-parallel-organizer.md`）。区切りまでの間に依頼は閾値より増えることがあり、人が読める量との関係は止まった回数の履歴で確かめる。未確認 |
 | 許容時間の実測の範囲 | 313 本は `full` のステップの値で、実装のステップの会話の実測ではない。リリース後の記録で確かめる。未確認 |
 | 費用の実測の標本 | 1 周だけで、conductor の 2 本の会話は同じ時間帯の別の作業を含むかもしれない |
 | 会話の記録の場所と書き込みの時点 | 公開の文書では確かめられず、手元の CLI の実測に基づく。読めないときの扱いは「エラー処理」のとおりである |

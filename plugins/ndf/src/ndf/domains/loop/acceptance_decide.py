@@ -34,7 +34,7 @@ Check = inputs.TableRow
 
 def _head_lines(columns: Sequence[str]) -> list[str]:
     """表の見出しの行と、その下の区切りの行。"""
-    return ["| " + " | ".join(columns) + " |", "| " + " | ".join(":---" for _ in columns) + " |"]
+    return [inputs.pipe_row(columns), inputs.pipe_row([":---" for _ in columns])]
 
 
 def new_rows(criteria: Sequence[Criterion], pre_merge: Mapping[int, str], post_release: Iterable[int]) -> dict[int, Check]:
@@ -95,7 +95,9 @@ def read_back(run: str, path: str, rows: Mapping[int, Check]) -> dict[int, Optio
 
 def table_text(table: inputs.RunTable) -> str:
     """表 1 つを `### 実行 <実行を指す値> / <パス>` の見出しつきの Markdown にする（行は表の順。`inputs.read_tables` が元へ戻す）。"""
-    rows = [f"| {r.number} | {r.kind} | {inputs.cell(r.means) if r.kind == PRE_MERGE else NO_MEANS} | {r.version} |" for r in table.rows]
+    rows = [
+        inputs.pipe_row([str(r.number), r.kind, inputs.cell(r.means) if r.kind == PRE_MERGE else NO_MEANS, r.version]) for r in table.rows
+    ]
     return "\n".join([f"{inputs.RUN_HEADING} {table.run} / {table.path}", "", *_head_lines(inputs.RUN_HEAD), *rows])
 
 

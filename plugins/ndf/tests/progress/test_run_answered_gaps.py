@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from ndf.contracts import result
-from ndf.progress import definition, run, stages
+from ndf.progress import definition, folding, run, stages
 
 WAITED = "ステップ release が承認ゲートで止まった: 作業 release の worker が判断を求めた: バージョンを返せない"
 DELIVERY = {"target": "t", "kind": "auto", "trigger": "cd", "channel": "production", "versioned": True}
@@ -120,7 +120,7 @@ def _done(release_report, gate_waited=None):
 
 
 def _stage_errs(s, done):
-    out, _ = run._stage_output(s, SimpleNamespace(done=done))
+    out, _ = folding.stage_output(s, SimpleNamespace(done=done))
     return definition.check_stage_output(s, out)
 
 

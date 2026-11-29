@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from ndf.adapters import github_merge
 from ndf.adapters.github import Authored, FileAt, MergeExpect, MergeOutcome, Pull, Viewer
@@ -60,6 +60,15 @@ class MergeHub:
     # コミット → 必須のチェック `pytest` の結論。無いコミットは success
     conclusions: dict[str, str] = field(default_factory=dict)
     checked: list[str] = field(default_factory=list)
+    # (workflow, コミット) → workflow の実行の一覧
+    runs_of: dict[tuple[str, str], list[dict]] = field(default_factory=dict)
+
+    def trusts(self, authored: Authored) -> bool:
+        return authored.association == "OWNER"
+
+    def commit_workflow_runs(self, workflow: str, *, branch: str, head_sha: str) -> list[dict]:
+        self.calls.append("commit_workflow_runs")
+        return list(self.runs_of.get((workflow, head_sha), []))
 
     def check_runs(self, sha: str) -> list[dict]:
         self.calls.append("check_runs")
@@ -111,7 +120,10 @@ class MergeHub:
             return {"html_url": f"https://example.invalid/{number}"}
         return {}
 
-    def dequeue(self, number: int) -> None:
+    def dequeue(self, number: int, keep: Optional[Callable[[str, str], bool]] = None) -> None:
+        now = self.pulls_of.get(number)
+        if keep is not None and now is not None and keep(now.base_ref, now.head_sha):
+            return
         self.dequeued.append(number)
 
     def merge(

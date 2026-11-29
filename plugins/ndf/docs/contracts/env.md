@@ -66,6 +66,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_LAUNCH_MODEL` | user | string | — | NDF が起動する claude -p のモデルの一時的な上書き（#2944）。すべての層（worker・Skill を回す起動・判定・相手役）に効き、効いた起動は実験に数えない。無ければ実験の割り付けか基準の組の値。改行を含む値は起動しない | 内部（予告なく変えてよい） |
 | `NDF_LOCK_DIR` | user | path | — | 旧い NDF の Issue の本文を守る錠の保存先。無ければ ~/.claude/<名前>/locks。新しい NDF は読むだけで、状態の保存先の退避がこの保存先を含まないかを確かめる | 内部（予告なく変えてよい） |
 | `NDF_LOOP_EXCLUDE` | service | string | — | 開発ループの選定から、そのループの 1 回だけ外す課題の番号（, か空白で区切る）。同じリポジトリの別の実行が持つ課題をサービスが渡す。無ければ外さない | 公開 |
+| `NDF_MACHINE_ID` | ndf | string | — | ステートマシンの ID。工程のスクリプトが、対象のステートマシンを特定するために使う | 内部（予告なく変えてよい） |
 | `NDF_MVV_STATE_DIR` | service | path | — | 判断の記録（ask.jsonl）と承認ゲートの変更要求の記録（gate-rejections.jsonl）の保存先。無ければ状態の保存先 | 公開 |
 | `NDF_ORGANIZER_DIR` | ndf | path | — | 外のオーガナイザーとファイルでやり取りする保存先。あればこのセッションは外のオーガナイザーのレーン | 公開 |
 | `NDF_ORGANIZER_LANE` | ndf | string | — | 外のオーガナイザーのレーンの名前。NDF_ORGANIZER_DIR と組で渡す | 公開 |
@@ -76,7 +77,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_RELAY_MAX_NAMED` | user | integer | — | 名前つきのラッパーと稼働中のレーンの同時の数の上限。マシンの設定（ndf relay cap）が無いときに読み、無ければ上限の設定 relay.max-named。1 以上の整数 | 内部（予告なく変えてよい） |
 | `NDF_RELAY_NAME` | user | string | — | 名前つきのラッパーの名前。無ければリレーハブが t1・t2… を付ける | 内部（予告なく変えてよい） |
 | `NDF_RELAY_PIN` | ndf | string | — | 親の接続の識別。ラッパーが従量の接続と API キーの子にだけ入れ、ほかの子では外す。入れ子の ndf plan の claude -p は、読み直した設定の識別がこの値と同じときだけ起動する（値はキーを含まないハッシュか名前と世代） | 内部（予告なく変えてよい） |
-| `NDF_RELAY_PLAN` | ndf | string | — | リレーハブが spawn --plan で起動したラッパーの並列の計画の名前。あればラッパーは子の AskUserQuestion の質問を ndf lanes question で計画のリクエストとして載せる | 内部（予告なく変えてよい） |
+| `NDF_RELAY_PLAN` | ndf | string | — | リレーハブが spawn --plan で起動したラッパーの並列開発計画の名前。あればラッパーは子の AskUserQuestion の質問を ndf lanes question で計画のリクエストとして載せる | 内部（予告なく変えてよい） |
 | `NDF_RELAY_REWAKE` | ndf | string | — | 中継のラッパーが起床の hook の登録を渡した子にだけ 1 で渡す。起床の hook はこれが 1 でなければ眠らず状態と記録を読まずに終わる（#4068） | 内部（予告なく変えてよい） |
 | `NDF_RELAY_ROLE` | ndf | string | — | リレーハブが spawn --role で起動したラッパーの役割 | 内部（予告なく変えてよい） |
 | `NDF_RELAY_SESSION` | ndf | string | — | 中継のラッパーが子へ渡す子の会話の ID。hook は入力の session_id がこれと同じ会話を中継の対象としてバックグラウンドの作業の記録を書き、書けない開始を止める（子のシェルから起動した claude を外す） | 内部（予告なく変えてよい） |

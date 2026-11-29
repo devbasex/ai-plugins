@@ -1,10 +1,13 @@
 """工程「実装」を実装計画のレビューの単位ごとに流す処理（docs/specifications/ndf-implement-stage-review-units.md）。
 
-ここにあるのは、開始前の確かめ（`prepare`）、打ち直しで単位の回をどう続けるかの判定（`round_state`・`resume_of`）と、
-単位を順に流す処理（`run_stage`。作業場所の用意・`impl`・マージ・スプリントの PR）である。
-開始前の確かめは、作業場所が今いるブランチをリモートから取得し、コミットされた実装計画に単位の見出しがあるかで経路を決める。
-単位の経路なら、手元をリモートに揃え、表をすべて読み、ブランチをリモートへ送ってから並びを `units.json` に書く。
-読み方と順序は docs/specifications/ndf-implement-stage-review-units.md の「開始前の確かめ」、打ち直しの表は同じ文書の「打ち直し」にある。
+ここにあるのは、開始前の確かめ（`prepare`）、打ち直しで単位の回をどう続けるかの判定（`units_flow.round_state`・`units_flow.resume_of`）と、
+単位を流す処理（`run_stage`。作業場所の用意・`impl`・マージ・スプリントの PR。流す順と並列は `units_flow`、キューの待ちの状態と記録は
+`units_queue`）である。
+開始前の確かめは、作業場所が今いるブランチをリモートから取得し、コミットされた単位のファイルか実装計画の単位の見出しがあるかで
+経路を決める。分け方の承認が要るスプリントは常に単位の経路にする。単位の経路なら、手元をリモートに揃え、並びを読んで `units.json` に書く。
+単位のファイルがあるか承認が要れば、承認の記録と照らし、単位のファイルを読んで確かめてから、確かめたコミットをリモートへ送る
+（docs/specifications/ndf-review-units-file-and-design-gate-implement.md の「開始前の確かめ」）。どちらでもなければ、実装計画の表を読んでから送る。
+表の読み方と順序は docs/specifications/ndf-implement-stage-review-units.md の「開始前の確かめ」、打ち直しの表は同じ文書の「打ち直し」にある。
 
 `ndf.progress.invoke` を import しない（`invoke` がこのモジュールを呼ぶので、型は `plan_runs` が持つ）。プランを流すのと
 コマンドを打つのは `invoke` が渡す `Ports` を通す。`domains/` を import できないので、作業場所の用意は `ndf worktree create`、
@@ -19,96 +22,90 @@ import os
 import shlex
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, NamedTuple, Optional
 
 from ndf import contracts, identity
-from ndf.adapters import github, github_pulls
+from ndf.adapters import github, github_merge, github_pulls
 from ndf.adapters.git import HEADS, Git, GitError, mask_urls
 from ndf.cli import ndf_command
-from ndf.contracts import facts, result, worker_paths
-from ndf.core import branch_strategy, issue_body, json_pointer, requirements_docs, route
+from ndf.contracts import facts, named_cap, result, worker_paths
+from ndf.core import branch_strategy, json_pointer, route
+from ndf.core.route import acceptance_args as route_acceptance
+from ndf.core.route import launch_scripts
 from ndf.core.issue_docs import plan_issues
 from ndf.core.plan import files as plan_files
-from ndf.core.plan import inputs_decide
+from ndf.core.plan import units_files
+from ndf.core.plan import units_decide as ud
 from ndf.core.plan import runner as plan_runner
-from ndf.core.plan.review_units_decide import PlanDoc, Unit, UnitsUnreadable, acceptance_args, has_units, lineup
-from ndf.core.requirements_decide import Doc, RequirementsError, needs_requirements
-from ndf.progress import issue_values, plan_runs, refactor_values
-from ndf.progress.command import PROJECT_FILE, ndf_settings_in
+from ndf.core.plan.review_units_decide import PlanDoc, Unit, acceptance_args, has_units, unit_key
+from ndf.core.plan.transition_decide import USAGE_LIMIT
+from ndf.core.requirements_decide import needs_requirements
+from ndf.progress import issue_values, refactor_values, units_criteria, units_flow, units_queue
+from ndf.progress.command import PROJECT_FILE
+from ndf.progress.settings_roots import ndf_settings_in
 from ndf.progress.issue_values import UNITS_DIR, UNITS_FILE
-from ndf.progress.plan_runs import StageResult, StageRun, UnitsStopped
+from ndf.progress.plan_runs import SprintPlan, StageResult, StageRun, UnitsStopped
 from ndf.testing import scoped
 
-# 単位の回の保存先のファイル（`reviewed-head` は `impl` のプラン、`stopped-head` と `merge.json` は単位を流す処理が書く）
-REVIEWED_HEAD_FILE = "reviewed-head"
-STOPPED_HEAD_FILE = "stopped-head"
-MERGE_FILE = "merge.json"
-# 打ち直しの判定の、レビューのステップ（ほかのステップと停止理由の語は `resume_of` が持つ。定数にすると同じ語の別の事実と重なる）
-REVIEW_STEPS = frozenset({"review", "review-delta", "resolved"})
 # 単位の PR で待つチェックの設定のキー（`workflow` の下。書かなければ `ci.required_checks` を読む。#4369 の決定 13）
 UNIT_CHECKS = "unit_required_checks"
 # 単位のブランチ名に付ける、単位の名前の sha256 の先頭の字数
 UNIT_HASH_CHARS = 8
+# 承認した文書を送るコミットの記録（ステートマシンの作業の保存先。`{"record_head", "commit"}`）
+DESIGN_SYNC_FILE = "design-sync.json"
 # 単位の回の保存先の、PR の番号（`impl` の `pr` のステップが書く）と単位の範囲の指示（`unit_run` が書く）のファイル
-PR_NUMBER_FILE = Path(route.PR_NUMBER_FILE).name
+PR_NUMBER_FILE = Path(launch_scripts.PR_NUMBER_FILE).name
 UNIT_FILE = "unit.md"
 # 単位の PR で待つチェックが空のとき、`impl` から外すステップ（`ci` と、その失敗からしか行かないもの。#4369 の決定 13）
 CI_STEPS = ("ci", "repeat-check", "ci-fix", "ci-local", "push-fixed")
 # スプリントの PR を開くプランの保存先（工程の保存先の下）と、そのプランから外すステップ（単位の変更はマージで送り済み）
 SPRINT_PR_DIR = "sprint-pr"
 SPRINT_PR_DROP = ("push", "fix-push")
+# 工程の保存先の `units/` の下の、反映待ちの記録
+INGEST_FILE = "ingest.json"
 # 単位のプランの子へ渡す、`gh` の対象のリポジトリと単位の範囲の指示のファイル（`contracts/domains/env.json`）
 GH_REPO_ENV = identity.env_name("gh-repo")
 UNIT_FILE_ENV = identity.env_name("unit-file")
 
 
 class Lineup(NamedTuple):
-    """単位の経路の並び。`unit_ci` は単位の PR のマージ先（`base`）・待つチェックの名前（`required`）・その名前を読んだ設定のキー（`key`）。"""
+    """単位の経路の並び。`unit_ci` は単位の PR のマージ先（`base`）・待つチェックの名前（`required`）・その名前を読んだ設定のキー（`key`）。
+
+    `source` は担当タスクの本文を読むコミット（承認の記録の HEAD か、開始の HEAD）。実装計画の表から流すときは空。
+    `bodies` は開始前の確かめが `source` から読んだ本文（単位のキーごと）。`units.json` には書かず、読み直した並びでは None。
+    """
 
     units: tuple[Unit, ...]
     unit_ci: dict[str, Any]
-
-
-class RoundState(NamedTuple):
-    """単位の、プランの実行の記録（`run.json`）を持つ最新の回。`ran` が偽なら回が無く、`round_dir` は 1 回目の保存先。
-
-    `done` はその回に保存した結果（終わっていなければ None）、`merge` は `merge.json` の結果の種類、`reviewed` は
-    `reviewed-head`、`stopped_head` は `stopped-head` の値（無ければどれも None）。
-    """
-
-    round_dir: Path
-    ran: bool
-    done: Optional[dict[str, Any]]
-    merge: Optional[str]
-    reviewed: Optional[str]
-    stopped_head: Optional[str]
-
-
-class Resume(NamedTuple):
-    """打ち直しの扱い。`action` は `run`（impl を流す）か `merge`（マージだけを打ち直す）、`new_round` は次の回の保存先を使うか、
-    `start` は新しい回の `--from`（None なら最初からか、プランの打ち直しに任せる）。"""
-
-    action: str
-    new_round: bool
-    start: Optional[str]
+    source: str = ""
+    bodies: Optional[Mapping[str, Sequence[str]]] = None
 
 
 class Ports(NamedTuple):
     """単位を流す処理が外へ出す呼び出し（`invoke` が渡し、テストが差し替える）。
 
-    `call_plan` は呼び出しを保存先でプランとして流し、`command` は argv を作業ディレクトリと環境で打つ。
+    `call_plan` は呼び出しを保存先でプランとして流し、`command` は argv を作業ディレクトリと環境で打つ。`failure` は
+    単位を流す間の例外を停止の結果 JSON にする（分けられない例外は None）。`call_plan` だけが並列に呼ばれ、`workers` は
+    それを流すプールと待ちである。`clock` と `sleep` はキューと反映の待ちの時計と眠りである。
     """
 
     call_plan: Callable[[StageRun, Path], StageResult]
     command: Callable[[list[str], Path, dict[str, str]], "subprocess.CompletedProcess[str]"]
+    failure: Callable[[Exception], Optional[dict[str, Any]]] = lambda exc: None
+    workers: units_flow.Workers = units_flow.Workers()
+    clock: Callable[[], float] = time.time
+    sleep: Callable[[float], None] = time.sleep
 
 
 class Context(NamedTuple):
     """単位を流す間に変わらない値。`sprint` はスプリントの作業場所、`branch` はスプリントブランチ、`repo` は選んだリモートの
-    `<所有者>/<リポジトリ>`、`review` は単位の PR のレビューの起動（`--pr` を持たない）、`local_tests` は手元のテストを打つか。"""
+    `<所有者>/<リポジトリ>`、`review` は単位の PR のレビューの起動（`--pr` を持たない）、`local_tests` は手元のテストを打つか、
+    `source` は担当タスクの本文を読むコミット（`Lineup.source`）、`bodies` はそのコミットの単位のキーごとの本文。"""
 
     run: StageRun
     work_dir: Path
@@ -119,6 +116,18 @@ class Context(NamedTuple):
     unit_ci: dict[str, Any]
     review: tuple[str, ...]
     local_tests: bool
+    source: str = ""
+    bodies: Mapping[str, Sequence[str]] = MappingProxyType({})
+
+
+class _Seen(NamedTuple):
+    """コミット 1 つの、スプリントの課題の実装計画と、単位のファイルがあるか。"""
+
+    plans: list[PlanDoc]
+    unit_files: bool
+
+    def has_units(self) -> bool:
+        return self.unit_files or any(has_units(p.text) for p in self.plans)
 
 
 # --- 開始前の確かめ -----------------------------------------------------------------------------
@@ -130,46 +139,141 @@ def prepare(run: StageRun, work_dir: Path, cwd: Path) -> Optional[Lineup]:
     これまでの経路では `units.json` に経路だけを書き、作業場所は変えない。止めるときは `UnitsStopped`（`units.json` を書かない）。
     git と GitHub の失敗のうちここで分けないものは、そのまま上げる（呼び手の `invoke.plan_failure` が分ける）。
     """
+    sprint = run.sprint if run.sprint is not None else SprintPlan()
+    if sprint.required and (sprint.record is None or sprint.differences is None):
+        raise UnitsStopped(
+            "precondition",
+            "設計承認ゲートの承認の記録が無いので、実装を始めない。ndf progress restore で状態を戻すか、利用者に判断を求める",
+        )
     location = _work_location(run, cwd)
     g = Git(location)
-    root = Path(g.run("rev-parse", "--show-toplevel").strip())
+    root = g.toplevel()
     issues = sorted({int(n) for n in run.inputs["issues"]})
     branch = _current_branch(g)
     remote = g.remote()
     fetched = _fetched_tip(g, remote, branch) if branch is not None else None
-    uncommitted = _uncommitted_plans(g, issues)
-    # 各コミットの実装計画は 1 度だけ読む（手元と取得先が同じコミットなら取得先を読まず、進めた後も読み直さない）
+    uncommitted = _uncommitted(g, issues)
+    # 各コミットは 1 度だけ読む（手元と取得先が同じコミットなら取得先を読まず、進めた後も読み直さない）
     head, tip = fetched if fetched is not None else ("HEAD", None)
     at_head = _plans_at(g, head, issues)
     at_tip = at_head if tip is None or tip == head else _plans_at(g, tip, issues)
-    seen = [*at_head, *(at_tip if at_tip is not at_head else []), *_worktree_plans(root, uncommitted)]
-    if not any(has_units(p.text) for p in seen):
+    left = _Seen(_worktree_plans(root, uncommitted), bool(units_files.paths_naming(uncommitted, issues)))
+    if not (sprint.required or at_head.has_units() or at_tip.has_units() or left.has_units()):
         return _plain_route(work_dir)
     if uncommitted:
-        detail = f"未コミットの実装計画がある: {', '.join(uncommitted)}。コミットするか取り消してから打ち直す"
+        detail = f"未コミットの実装計画か単位のファイルがある: {', '.join(uncommitted)}。コミットするか取り消してから打ち直す"
         raise UnitsStopped("precondition", detail)
     project = ndf_settings_in(root, PROJECT_FILE)
     branch = _checked_branch(run, branch, project)
     moved = tip is not None and _catch_up(g, remote, branch, head, tip)
-    plans = at_tip if moved else at_head
-    if not any(has_units(p.text) for p in plans):
+    seen = at_tip if moved else at_head
+    if not (sprint.required or seen.has_units()):
         return _plain_route(work_dir)
     if moved:
         # 単位の経路を続けるときだけ、進めた先のコミットの設定でリリース先（I4）と単位の PR で待つチェックを決め直す
         project = ndf_settings_in(root, PROJECT_FILE)
         branch = _checked_branch(run, branch, project)
-    units = _read_units(g, remote, plans, issues, _mode_of(run), root)
-    pushed = g.attempt("push", "-q", "--no-follow-tags", "--", remote, f"HEAD:{HEADS}{branch}")
-    if pushed.returncode != 0:
-        raise UnitsStopped("precondition", f"{remote} の {branch} へ送れない: {mask_urls(pushed.stderr.strip())}")
-    found = Lineup(units, _unit_ci(project, branch))
+    source, bodies = "", None
+    mode = units_criteria.mode_of(run)
+    if sprint.required or seen.unit_files:
+        docs = units_criteria.requirements(g, remote, issues, root) if needs_requirements(mode) else None
+        counted = units_criteria.doc_counts(docs) if docs is not None else (lambda ns: units_criteria.count_sprint_criteria(g, remote, ns))
+        units, source, checked, bodies = _units_from_files(g, root, sprint, issues, seen.plans, counted)
+        if docs is not None:
+            units = units_criteria.checked_digests(seen.plans, units, issues, docs)
+        # 送るのは記録との比較と確かめを通ったコミットだけにする（止まる実装の手元のコミットを、共有のブランチに残さない）
+        _push_sprint(g, remote, branch, checked)
+    else:
+        if sprint.new_definition:
+            detail = "実装計画にレビューの単位の欄があるのに、単位のファイル（issues/issue-<番号>-plan.units.json）が無い"
+            raise UnitsStopped("invalid", detail)
+        units = units_criteria.read_units(g, remote, seen.plans, issues, mode, root)
+        _push_sprint(g, remote, branch, "HEAD")
+    return _announced(work_dir, branch, Lineup(units, _unit_ci(project, branch), source, bodies))
+
+
+def _announced(work_dir: Path, branch: str, found: Lineup) -> Lineup:
+    """単位の経路の並びを知らせ、`work_dir/units.json` に書いて返す。"""
     print(
         f"ndf progress: 単位の PR のマージ先 {branch}、待つチェック {', '.join(found.unit_ci['required']) or '無し'}"
         f"（{found.unit_ci['key']}）",
         file=sys.stderr,
     )
-    plan_files.write_json(work_dir / UNITS_FILE, {"route": "units", "units": [_unit_json(u) for u in units], "unit_ci": found.unit_ci})
+    units = [_unit_json(u) for u in found.units]
+    held = {"route": "units", "units": units, "unit_ci": found.unit_ci, "source": found.source}
+    plan_files.write_json(work_dir / UNITS_FILE, held)
     return found
+
+
+def _push_sprint(g: Git, remote: str, branch: str, commit: str) -> None:
+    """手元のコミット `commit` をスプリントブランチへ送る（単位の作業場所はリモートのスプリントブランチから切る）。"""
+    pushed = g.attempt("push", "-q", "--no-follow-tags", "--", remote, f"{commit}:{HEADS}{branch}")
+    if pushed.returncode != 0:
+        raise UnitsStopped("precondition", f"{remote} の {branch} へ送れない: {mask_urls(pushed.stderr.strip())}")
+
+
+def _units_from_files(
+    g: Git,
+    root: Path,
+    sprint: SprintPlan,
+    issues: Sequence[int],
+    plans: Sequence[PlanDoc],
+    counted: Callable[[Sequence[int]], dict[int, int]],
+) -> tuple[tuple[Unit, ...], str, str, dict[str, list[str]]]:
+    """単位のファイルから読んだ並び・担当タスクの本文を読むコミット・確かめたコミット（開始の HEAD）・読んだ本文。
+
+    読み元は開始の HEAD で、承認が要れば記録の値で確かめる。
+
+    `counted` は課題の受け入れ条件の数を数える（承認が要れば呼ばず、記録の数を使う）。
+    """
+    start_head = g.rev_parse("HEAD")
+    tree = units_files.Tree(root, start_head)
+    try:
+        if sprint.required:
+            record, source, targets = _approved(g, tree, sprint, start_head)
+            limits = ud.Limits(**record["limits"])
+            criteria = {int(n): count for n, count in record[ud.CRITERIA_KEY].items()}
+        else:
+            source = start_head
+            targets = units_files.supplemented(tree, issues, sprint.omitted, plans)
+            limits = units_files.limits_of(units_files.project_of(tree))
+            criteria = counted(issues)
+        report = units_files.check_collected(tree, targets, limits, criteria, False)
+        bad = units_files.stop_findings(report)
+        if bad:
+            reasons = "; ".join(f"{f.rule} {f.unit}: {f.reason}" for f in bad)
+            raise UnitsStopped("invalid", f"単位のファイルが確かめを通らない: {reasons}")
+        units = units_files.lineup_from_files(report.judgement.views, report.files)
+        bodies = units_files.task_texts(units_files.Tree(root, source), units)
+    except units_files.UnitsFileError as exc:
+        raise UnitsStopped("invalid", f"単位のファイルを読めない: {exc}") from None
+    return units, source, start_head, bodies
+
+
+def _approved(g: Git, tree: units_files.Tree, sprint: SprintPlan, start_head: str) -> tuple[Mapping[str, Any], str, units_files.Targets]:
+    """承認の記録・その HEAD・比較が読んだ対象。承認した文書がスプリントブランチに届き、中身が記録と同じことを確かめる。"""
+    record, differences = sprint.record, sprint.differences
+    assert record is not None and differences is not None, "prepare が先に確かめる"
+    head = str(record["review"]["head"])
+    _check_delivered(g, sprint.work_root, head, start_head)
+    compared = differences(tree)
+    if compared.differences:
+        raise UnitsStopped("refused", f"承認した分け方と今の中身が違うので、実装を始めない: {'; '.join(compared.differences)}")
+    assert compared.targets is not None, "違いが無い比較は、読んだ対象を返す"
+    return record, head, compared.targets
+
+
+def _check_delivered(g: Git, work_root: Optional[Path], record_head: str, start_head: str) -> None:
+    """記録の HEAD か、その文書を送ったコミット（`design-sync.json`）が、開始の HEAD と同じか祖先であることを確かめる。"""
+    candidates = [record_head]
+    synced = None if work_root is None else plan_files.read_json(work_root / DESIGN_SYNC_FILE)
+    if synced is not None and "record_head" in synced and synced["record_head"] == record_head and "commit" in synced:
+        candidates.append(str(synced["commit"]))
+    for commit in candidates:
+        if g.commit_or_none(commit) is not None and g.is_ancestor(commit, start_head):
+            return
+    detail = f"承認した文書（コミット {record_head}）がスプリントブランチの HEAD（{start_head}）に届いていない"
+    raise UnitsStopped("precondition", detail)
 
 
 def _work_location(run: StageRun, cwd: Path) -> Path:
@@ -209,24 +313,27 @@ def _is_sprint_plan(path: str, issues: Sequence[int]) -> bool:
     return bool(plan_issues(path) & set(issues))
 
 
-def _plans_at(g: Git, commit: str, issues: Sequence[int]) -> list[PlanDoc]:
-    """コミットにあるスプリントの課題の実装計画。"""
+def _plans_at(g: Git, commit: str, issues: Sequence[int]) -> _Seen:
+    """コミットにあるスプリントの課題の実装計画と、単位のファイルがあるか。"""
     names = [
         p for p in g.run("ls-tree", "-z", "--name-only", commit, "--", f"{facts.value('locations', 'issues', 'path')}/").split("\0") if p
     ]
     paths = [p for p in names if _is_sprint_plan(p, issues)]
     blobs = g.blobs(*(f"{commit}:{p}" for p in paths)) if paths else []
-    return [PlanDoc(p, plan_issues(p), b.decode("utf-8")) for p, b in zip(paths, blobs) if b is not None]
+    plans = [PlanDoc(p, plan_issues(p), b.decode("utf-8")) for p, b in zip(paths, blobs) if b is not None]
+    return _Seen(plans, bool(units_files.paths_naming(names, issues)))
 
 
-def _uncommitted_plans(g: Git, issues: Sequence[int]) -> list[str]:
-    """変更・削除がコミットされていないか、追跡されていない、スプリントの課題の実装計画のパス。"""
-    return sorted({p for p in g.status_paths() if _is_sprint_plan(p, issues)})
+def _uncommitted(g: Git, issues: Sequence[int]) -> list[str]:
+    """変更・削除がコミットされていないか、追跡されていない、スプリントの課題の実装計画と単位のファイルのパス。"""
+    changed = g.status_paths()
+    return sorted({p for p in changed if _is_sprint_plan(p, issues)} | units_files.paths_naming(changed, issues))
 
 
 def _worktree_plans(root: Path, paths: Sequence[str]) -> list[PlanDoc]:
     """worktree にある未コミットの実装計画（削除されたものは読まない）。"""
-    return [PlanDoc(p, plan_issues(p), (root / p).read_text(encoding="utf-8")) for p in paths if (root / p).is_file()]
+    found = (p for p in paths if plan_issues(p) and (root / p).is_file())
+    return [PlanDoc(p, plan_issues(p), (root / p).read_text(encoding="utf-8")) for p in found]
 
 
 def _plain_route(work_dir: Path) -> None:
@@ -288,55 +395,6 @@ def _catch_up(g: Git, remote: str, branch: str, head: str, tip: str) -> bool:
     return True
 
 
-def _mode_of(run: StageRun) -> str:
-    """工程の入力のモード（無ければ空。空は要求仕様書を持つモードとして扱う）。"""
-    held = run.inputs["mode"] if "mode" in run.inputs else ""
-    return held if isinstance(held, str) else ""
-
-
-def _run_of(run: StageRun) -> str:
-    """工程の入力の実行を指す値（文脈の `run`。旧いステートマシンは ID から導いた値が入る）。無ければ止める。"""
-    held = run.inputs["run"] if "run" in run.inputs else None
-    if not isinstance(held, str) or not held:
-        raise UnitsStopped("precondition", "工程の入力に実行を指す値（run）が無く、受け入れ条件の確認の記録を単位とスプリントで結べない")
-    return held
-
-
-def _requirements(g: Git, remote: str, issues: Sequence[int], root: Path) -> dict[int, Doc]:
-    """Issue ごとの要求仕様書（起点は設定のスプリントの PR のマージ先）。読めなければ要求仕様書の読み出しと同じ停止理由で止める。"""
-    try:
-        base = branch_strategy.load(root).pr_target("sprint")
-        docs = requirements_docs.find(issues, root=root, git=g, repo=g.remote_repo(remote), base=base, remote=remote)
-    except branch_strategy.StrategyError as exc:
-        raise UnitsStopped("precondition", f"要求仕様書を読む起点を決められない: {exc.reason}") from None
-    except RequirementsError as exc:
-        raise UnitsStopped(exc.cause, exc.detail) from None
-    return {doc.issue: doc for doc in docs}
-
-
-def _read_units(g: Git, remote: str, plans: Sequence[PlanDoc], issues: Sequence[int], mode: str, root: Path) -> tuple[Unit, ...]:
-    """受け入れ条件の数と条件一覧のハッシュ値を要求仕様書から作り、すべての実装計画の表を読む。
-
-    `legacy-refactor` は要求仕様書を持たないので、今までどおり Issue の本文から数だけを数え、ハッシュ値の行を求めない。"""
-    digests: Optional[dict[int, str]] = None
-    if needs_requirements(mode):
-        docs = _requirements(g, remote, issues, root)
-        counts = {n: len(docs[n].criteria) for n in issues}
-        digests = {n: docs[n].criteria_digest for n in issues}
-    else:
-        bodies = issue_body.GitHubBodies(github.GitHub(g.remote_repo(remote), github.client())).read_many(issues)
-        counts = {n: _body_count(bodies[n]) for n in issues}
-    try:
-        return lineup(plans, counts, issues, digests)
-    except UnitsUnreadable as exc:
-        raise UnitsStopped("invalid", "実装計画のレビューの単位を読めない: " + "; ".join(exc.reasons)) from None
-
-
-def _body_count(body: Optional[str]) -> int:
-    """Issue の本文の受け入れ条件の数（`legacy-refactor` の数え方）。本文が無ければ 0。"""
-    return len(inputs_decide.criteria(body)) if body is not None else 0
-
-
 def _unit_ci(project: Mapping[str, Any], branch: str) -> dict[str, Any]:
     """単位の PR で待つチェックと、それを読んだ設定のキー（決定 13）。`workflow.unit_required_checks` が無ければ `ci.required_checks`。"""
     workflow = project["workflow"] if isinstance(project.get("workflow"), Mapping) else {}
@@ -353,6 +411,8 @@ def _unit_json(unit: Unit) -> dict[str, Any]:
         **unit._asdict(),
         "tasks": list(unit.tasks),
         "criteria": [list(c) for c in unit.criteria],
+        "after": list(unit.after),
+        "task_ids": [list(t) for t in unit.task_ids],
         "digests": [list(d) for d in unit.digests],
     }
 
@@ -363,156 +423,78 @@ def unit_branch(sprint: str, unit: Unit) -> str:
     return f"{sprint}-u{unit.issue}-{digest}"
 
 
-# --- 打ち直しの判定 -----------------------------------------------------------------------------
-
-
-def _round_number(path: Path) -> Optional[int]:
-    return int(path.name) if path.is_dir() and path.name.isdigit() else None
-
-
-def _saved_head(path: Path) -> Optional[str]:
-    return path.read_text(encoding="utf-8").strip() if path.is_file() else None
-
-
-def _own_records(round_dir: Path) -> tuple[Optional[str], Optional[str]]:
-    """この処理が書いた `merge.json` の結果の種類と `stopped-head` の値。呼んだ利用者が持ち、ほかが書き込めないものだけを読む。"""
-    with worker_paths.open_or_create(round_dir) as wd:
-        merged, stopped = (worker_paths.read_file(wd, n, owned=True) for n in (MERGE_FILE, STOPPED_HEAD_FILE))
-    try:
-        kind = json.loads(merged).get("kind") if merged is not None else None
-    except (ValueError, AttributeError):
-        kind = None
-    return (kind if isinstance(kind, str) else None), (stopped.strip() if stopped is not None else None)
-
-
-def _write_record(round_dir: Path, name: str, text: str) -> None:
-    """回の保存先へ記録を書く。既存のファイルを開いて切り詰めず、ほかの利用者が名前を差し替えられない保存先にだけ書く。"""
-    with worker_paths.open_or_create(round_dir) as wd:
-        worker_paths.check_unshared(wd)
-        worker_paths.write_file(wd, name, text, private=True)
-
-
-def round_state(unit_dir: Path) -> RoundState:
-    """`run.json` を持つ最新の回の、結果・マージの結果・`reviewed-head`・`stopped-head`。記録の無い空の回は数えない。"""
-    latest = max(
-        (
-            (n, p)
-            for p in (unit_dir.iterdir() if unit_dir.is_dir() else [])
-            if (n := _round_number(p)) is not None and (p / plan_runner.RUN_FILE).is_file()
-        ),
-        default=None,
-    )
-    if latest is None:
-        return RoundState(round_dir=unit_dir / "1", ran=False, done=None, merge=None, reviewed=None, stopped_head=None)
-    path = latest[1]
-    _, done = plan_runs.previous(path)
-    kind, stopped = _own_records(path)
-    return RoundState(path, True, done, kind, _saved_head(path / REVIEWED_HEAD_FILE), stopped)
-
-
-def _stopped_step(done: Optional[Mapping[str, Any]]) -> Optional[str]:
-    """止まった回の、結果の `items` の先頭（`kind` が `plan`）の `step`。止まっていないか無ければ None。"""
-    if done is None or done.get("status") != result.STOPPED:
-        return None
-    items = done.get("items")
-    first = items[0] if isinstance(items, list) and items and isinstance(items[0], Mapping) else {}
-    step = first.get("step") if first.get("kind") == plan_runner.TOOL else None
-    return step if isinstance(step, str) else None
-
-
-def resume_of(state: RoundState, head: str, local_tests: bool) -> Resume:
-    """打ち直しの扱い（docs/specifications/ndf-implement-stage-review-units.md の「打ち直し」の表。上の行を先に当てる）。`head` は、スプリントブランチをマージした後の単位の作業場所の HEAD。
-
-    マージだけを打ち直すのは、マージが CI の待ち（マージキューの待ちを含む）か基盤の待ちで止まった回である。HEAD が変わった単位を
-    手元のテストから流し直すのは、テストより後のステップで止まった回で、作業・受け入れ条件・テスト・修正で止まった回は含めない。
-    """
-    merge_only = {"ci_pending", "infra_wait"}
-    before_test = {"work", "acceptance", "test", "test-repeat", "fix"}
-    if not state.ran:
-        return Resume("run", False, None)
-    finished = state.done is not None and state.done.get("status") == result.OK
-    if finished and state.merge in merge_only and state.reviewed == head:
-        return Resume("merge", False, None)
-    step = _stopped_step(state.done)
-    moved = state.stopped_head != head
-    retest = "test" if local_tests else "push"
-    if finished or step in REVIEW_STEPS:
-        return Resume("run", True, retest if moved else "push")
-    if step is not None and step not in before_test and moved:
-        return Resume("run", True, retest)
-    return Resume("run", False, None)
-
-
 # --- 単位を流す -----------------------------------------------------------------------------------
 
 
 def run_stage(run: StageRun, work_dir: Path, cwd: Path, ports: Ports) -> Optional[StageResult]:
-    """単位を表の順に流し、すべてマージしたらスプリントの PR を開く。これまでの経路なら None。
+    """単位を依存の順に並列で流し、すべてマージしたらスプリントの PR を開く。これまでの経路なら None。
 
     並びは `units.json` から読み、無ければ `prepare` で作る。マージ済みの単位は開始時に 1 回読んだ一覧で飛ばす（`already_merged`）。
-    単位が止まれば後の単位を始めず、止まった単位の名前・課題・PR の番号・理由を結果に持たせる（受け入れ条件 5）。
-    スプリントの作業場所は、スプリントの PR を開く直前に最後の単位の PR のマージコミットまで進める。前の実行でマージされた単位
-    （マージキューの待ちで止まった後にマージされたもの、マージの後の取得に失敗したもの）も、打ち直しで同じように進む。
+    止まった単位に依存する単位は始めず、止まった単位の名前・課題・PR の番号・理由を結果に持たせる（受け入れ条件 5）。同時に流す
+    本数の上限は `named_cap` が読む値である。担当タスクの本文を読むコミットを持たない並び（実装計画の表）は、順に 1 つずつ流す。
+    スプリントの作業場所は、マージが分かるたびにそのマージコミットまで進め（`advance`）、進めた単位の後の単位を始める。前の実行で
+    マージされた単位（マージキューの待ちで止まった後にマージされたもの、マージの後の取得に失敗したもの）も、打ち直しで同じように進む。
     """
     held = plan_files.read_json(work_dir / UNITS_FILE)
     found = _held_lineup(held) if held is not None else prepare(run, work_dir, cwd)
-    if held is not None and found is not None and _stale_digests(run, cwd, found):
+    if held is not None and found is not None and units_criteria.stale_digests(Git(_work_location(run, cwd)), found.units):
         # 並びを作った後に条件一覧が変わった。実装計画から並びを作り直す（直っていなければ同じ理由で止まる）
         found = prepare(run, work_dir, cwd)
     if found is None:
         return None
     ctx = _unit_context(run, work_dir, cwd, found)
-    # 単位の名前は課題をまたいで重なりうるので、ブランチは単位ごとに求める（`lineup` は代表の課題と名前の組で重複を見る）
-    pairs = [(u, unit_branch(ctx.branch, u)) for u in found.units]
-    hub = github.GitHub(ctx.repo, github.client())
-    merged = github_pulls.merged_pulls(hub, [b for _, b in pairs], ctx.branch)
-    items: list[dict[str, Any]] = []
-    landed: Optional[github_pulls.MergedPull] = None
-    for unit, branch in pairs:
-        if branch in merged:
-            landed = merged[branch]
-            items.append(_unit_item(unit, landed.number, "already_merged"))
-            continue
-        try:
-            item, landed = _one_unit(ctx, unit, branch, ports)
-        except UnitsStopped as exc:
-            return _unit_stopped(ctx, items, unit, branch, exc)
-        items.append(item)
-    last = pairs[-1][1] if pairs else None
-    return _after_units(ctx, items, ports, lambda: _last_unit_pull(hub, ctx, last, landed))
-
-
-def _last_unit_pull(
-    hub: github.GitHub, ctx: Context, branch: Optional[str], landed: Optional[github_pulls.MergedPull]
-) -> Optional[github_pulls.MergedPull]:
-    """最後の単位の PR（マージコミットを持つ）。単位が無ければ None。
-
-    開始時の一覧かマージの応答がマージコミットを持てば、それを使う。持たないときだけ GitHub へ読み直す。読み直しの失敗は、
-    打ち直せば通りうるもの（不達・5xx・上限）を transient、ほかを precondition にし、待つ秒を持たせたまま単位の停止にする。
-    """
-    if branch is None or landed is None:
-        return None
-    if landed.merge_sha:
-        return landed
     try:
-        found = github_pulls.merged_pulls(hub, [branch], ctx.branch)
-    except github.GitHubError as exc:
-        kind = "transient" if exc.passing else "precondition"
-        detail = f"単位のブランチ {branch} の、{ctx.branch} へマージ済みの PR を GitHub から読めない: {exc}"
-        raise UnitsStopped(kind, detail, retry_after=exc.retry_after) from exc
-    if branch not in found:
-        raise UnitsStopped("precondition", f"単位のブランチ {branch} の、{ctx.branch} へマージ済みの PR を GitHub から読めない")
-    return found[branch]
+        limit = named_cap.read(os.environ, identity.load().state_dir).value
+    except named_cap.NamedCapError as exc:
+        raise UnitsStopped("invalid", f"同時に流す単位の本数の上限を読めない: {exc}") from None
+    # 単位の名前は課題をまたいで重なりうるので、ブランチは単位ごとに求める（`lineup` は代表の課題と名前の組で重複を見る）
+    branches = {units_flow.key_of(u): unit_branch(ctx.branch, u) for u in found.units}
+    hub = github.GitHub(ctx.repo, github.client())
+    merged = github_pulls.merged_pulls(hub, list(branches.values()), ctx.branch)
+    done = {k: merged[b] for k, b in branches.items() if b in merged}
+
+    def failed(unit: Unit, exc: Exception) -> UnitsStopped:
+        if isinstance(exc, UnitsStopped):
+            return exc
+        report = ports.failure(exc)
+        if report is None:
+            raise exc
+        return _unit_stop_of(report, "単位を流せない")
+
+    watching = _watching(ctx, ports, hub)
+    landing = _to_take_in(ctx, done, watching)
+    order = units_flow.Order(found.units, frozenset(done) - landing.keys(), chained=not found.source)
+    ops = units_flow.Ops(
+        lambda u: _start_unit(ctx, u, branches[units_flow.key_of(u)], ports, watching.read), failed, _usage_limited, watching
+    )
+    flowed = units_flow.flow(order, ops, limit, ports.workers, landing)
+    items = dict(flowed.items)
+    for unit in found.units:
+        key = units_flow.key_of(unit)
+        if key in done:
+            items[key] = units_flow.unit_item(unit, done[key].number, "already_merged")
+    if flowed.failures or flowed.broken:
+
+        def pr_of(unit: Unit) -> Optional[int]:
+            return _pr_number(units_flow.round_state(ctx.work_dir / UNITS_DIR / branches[units_flow.key_of(unit)]).round_dir)
+
+        return units_flow.stopped_stage(found.units, flowed, items, pr_of, {"unit_ci": ctx.unit_ci})
+    ordered = [items[units_flow.key_of(u)] for u in found.units]
+    landed = [(branches[k], pull) for k, pull in done.items()]
+    landed += [(branches[k], pull) for k, pull in zip(flowed.items, flowed.pulls)]
+    return _after_units(ctx, ordered, ports, lambda tip: units_flow.merged_pulls_of(hub, ctx.branch, landed, tip))
 
 
-def _stale_digests(run: StageRun, cwd: Path, found: Lineup) -> bool:
-    """`units.json` の単位が持つ条件一覧のハッシュ値が、今の要求仕様書の値と違うか。値を持たない並びは読まない。"""
-    held = {issue: digest for unit in found.units for issue, digest in unit.digests}
-    if not held:
-        return False
-    g = Git(_work_location(run, cwd))
-    docs = _requirements(g, g.remote(), sorted(held), g.toplevel())
-    return any(docs[issue].criteria_digest != digest for issue, digest in held.items())
+def _to_take_in(
+    ctx: Context, done: Mapping[str, github_pulls.MergedPull], watching: units_queue.Watching
+) -> dict[str, github_pulls.MergedPull]:
+    """マージ済みの単位のうち、マージのコミットを手元の HEAD が含まず、作業場所へ反映してから後の単位を始めるもの。
+
+    含む単位は反映を通らないので、反映待ちの記録（前の起動の後に手元へ入ったもの）をここで消す。
+    """
+    held = Git(ctx.sprint).contained((p.merge_sha for p in done.values()), "HEAD")
+    units_queue.Board(watching).taken(*(k for k, p in done.items() if p.merge_sha in held))
+    return {k: p for k, p in done.items() if p.merge_sha and p.merge_sha not in held}
 
 
 def _held_lineup(held: Mapping[str, Any]) -> Optional[Lineup]:
@@ -525,19 +507,21 @@ def _held_lineup(held: Mapping[str, Any]) -> Optional[Lineup]:
                 **u,
                 "tasks": tuple(u["tasks"]),
                 "criteria": tuple((int(i), int(n)) for i, n in u["criteria"]),
+                "after": tuple(u["after"] if "after" in u else ()),
+                "task_ids": tuple((str(t), int(i)) for t, i in (u["task_ids"] if "task_ids" in u else ())),
                 "digests": tuple((int(i), str(d)) for i, d in (u["digests"] if "digests" in u else [])),
             }
         )
         for u in held["units"]
     )
-    return Lineup(units, dict(held["unit_ci"]))
+    return Lineup(units, dict(held["unit_ci"]), str(held["source"]) if "source" in held else "")
 
 
 def _unit_context(run: StageRun, work_dir: Path, cwd: Path, found: Lineup) -> Context:
     """単位を流す間に変わらない値。作業場所が今いるブランチが、登録されたスプリントブランチで、並びのマージ先と同じことを確かめる
     （`units.json` を読む打ち直しは `prepare` の確かめを経ないので、ここで毎回確かめる）。"""
     g = Git(_work_location(run, cwd))
-    root = Path(g.run("rev-parse", "--show-toplevel").strip())
+    root = g.toplevel()
     project = ndf_settings_in(root, PROJECT_FILE)
     branch = _checked_branch(run, _current_branch(g), project)
     if branch != found.unit_ci["base"]:
@@ -546,7 +530,12 @@ def _unit_context(run: StageRun, work_dir: Path, cwd: Path, found: Lineup) -> Co
     remote = g.remote()
     test = project["test"] if isinstance(project.get("test"), Mapping) else {}
     review = _review_command(project, f"{remote}/{branch}")
-    return Context(run, work_dir, root, branch, remote, g.remote_repo(remote), found.unit_ci, review, not scoped.ci_only(test))
+    repo = g.remote_repo(remote)
+    bodies = found.bodies
+    if bodies is None:
+        # `units.json` から読み直した並びは本文を持たないので、保存したコミットから読み直す
+        bodies = _task_texts(root, found.source, found.units) if found.source else {}
+    return Context(run, work_dir, root, branch, remote, repo, found.unit_ci, review, not scoped.ci_only(test), found.source, bodies)
 
 
 def _review_command(project: Mapping[str, Any], base: str) -> tuple[str, ...]:
@@ -556,36 +545,105 @@ def _review_command(project: Mapping[str, Any], base: str) -> tuple[str, ...]:
     held = launch["review"] if "review" in launch else None
     if isinstance(held, list) and held and all(isinstance(a, str) and a for a in held):
         return tuple(held)
-    return tuple(route.review_command("impl", base))
+    return tuple(launch_scripts.review_command("impl", base))
 
 
-def _unit_item(unit: Unit, pr: Optional[int], status: str) -> dict[str, Any]:
-    return {"kind": "unit", "name": unit.name, "issue": unit.issue, "pr": pr, "status": status}
+def _watching(ctx: Context, ports: Ports, hub: github.GitHub) -> units_queue.Watching:
+    """待ちの扱いの接点。待ちの上限は CI の待ちと同じ `ci_budget` である。"""
+    overrides = ctx.run.overrides
+    budget = overrides["ci_budget"] if "ci_budget" in overrides else route.params()["ci_budget"].default
+    return units_queue.Watching(
+        read=lambda numbers: units_queue.read(hub, numbers, ctx.branch),
+        advance=lambda pulls, overdue: advance(ctx, pulls, overdue),
+        ingest=ctx.work_dir / UNITS_DIR / INGEST_FILE,
+        budget=float(str(budget)),
+        clock=ports.clock,
+        sleep=ports.sleep,
+    )
 
 
-def _one_unit(ctx: Context, unit: Unit, branch: str, ports: Ports) -> tuple[dict[str, Any], github_pulls.MergedPull]:
-    """単位 1 つを、作業場所の用意 → 打ち直しの判定 → スプリントブランチの HEAD のマージ → `impl` → マージの順に流す。
+def advance(
+    ctx: Context,
+    pulls: Mapping[str, github_pulls.MergedPull],
+    overdue: Mapping[str, github_pulls.MergedPull] = MappingProxyType({}),
+) -> frozenset[str]:
+    """スプリントブランチを 1 回取得して作業場所をマージのコミットまで進め、反映できた単位のキーを返す。
 
-    結果の項目と、マージした PR（マージの応答にマージコミットが無ければ `merge_sha` は空）を返す。
+    マージのコミットが分からない単位は確かめられないので、反映できたとみなす（`sprint_pr` が読み直して進める）。取得した
+    リモートにまだ見えないコミットは返さない。見えるのに作業場所を進められなければ止める。`overdue`（反映の上限を超えた単位）は
+    反映先の選定と止める判定に使わず、進めた後の HEAD が含むかだけを `pulls` とまとめて確かめる（`pulls` のどれも
+    マージのコミットを持たなければ、取得せずに今の HEAD で確かめる）。
+    """
+    known = [p for p in pulls.values() if p.merge_sha]
+    if not known:
+        # 反映先が無いので取得せず、期限切れは今の HEAD が含むかを確かめる
+        held = Git(ctx.sprint).contained((p.merge_sha for p in overdue.values()), "HEAD")
+        return frozenset(pulls) | {k for k, p in overdue.items() if p.merge_sha in held}
+    g = Git(ctx.sprint)
+    tip = _fetch_sprint(g, ctx)
+    head = _catch_up_to(g, ctx, known, tip)
+    reached = {head} | g.contained((p.merge_sha for p in (*known, *overdue.values()) if p.merge_sha != head), head)
+    taken = frozenset(k for k, p in {**pulls, **overdue}.items() if not p.merge_sha or p.merge_sha in reached)
+    if g.contained((p.merge_sha for k, p in pulls.items() if k not in taken), tip):
+        _check_sprint_branch(g, ctx)
+        raise UnitsStopped("precondition", _tip_mismatch(g, ctx, tip, head))
+    return taken
+
+
+def _start_unit(
+    ctx: Context, unit: Unit, branch: str, ports: Ports, read: Callable[[Sequence[int]], Mapping[int, units_queue.State]]
+) -> units_flow.Started:
+    """単位 1 つの、作業場所の用意 → 打ち直しの判定 → スプリントブランチの HEAD のマージまでを行い、`impl` の呼び出しと、
+    その後のマージを返す。
 
     マージだけを打ち直す判定はスプリントブランチをマージする前の HEAD で行う（マージするとレビューした HEAD と合わなくなる）。
     """
     worktree = unit_worktree(ctx, branch, ports)
-    state = round_state(ctx.work_dir / UNITS_DIR / branch)
+    state = units_flow.round_state(ctx.work_dir / UNITS_DIR / branch)
     g = Git(worktree)
+    call = None
     round_dir = state.round_dir
-    if resume_of(state, g.rev_parse("HEAD"), ctx.local_tests).action != "merge":
+    if units_flow.resume_of(state, g.rev_parse("HEAD"), ctx.local_tests).action != "merge":
         include_sprint(ctx, worktree)
-        resume = resume_of(state, g.rev_parse("HEAD"), ctx.local_tests)
+        resume = units_flow.resume_of(state, g.rev_parse("HEAD"), ctx.local_tests)
         round_dir = _next_round(state) if resume.new_round else state.round_dir
-        got = ports.call_plan(unit_run(ctx, unit, worktree, round_dir, resume.start), round_dir)
-        _write_record(round_dir, STOPPED_HEAD_FILE, g.rev_parse("HEAD") + "\n")
+        planned = unit_run(ctx, unit, worktree, round_dir, resume.start)
+
+        def call() -> StageResult:
+            return ports.call_plan(planned, round_dir)
+
+    waiting_file = units_queue.queue_file(ctx.work_dir / UNITS_DIR / branch)
+
+    def merge() -> tuple[dict[str, Any], github_pulls.MergedPull]:
+        """マージした PR（マージの応答にマージコミットが無ければ `merge_sha` は空）を返す。"""
+        try:
+            report = merge_unit(ctx, branch, worktree, round_dir, ports)
+        except units_flow.Queued as exc:
+            number = _pr_number(round_dir)
+            assert number is not None, "merge_unit は PR の番号が無ければマージせずに止まる"
+            exc.ticket = units_queue.Ticket(number, waiting_file, merge)
+            raise
+        number = _pr_number(round_dir)
+        assert number is not None, "merge_unit は PR の番号が無ければマージせずに止まる"
+        return units_flow.unit_item(unit, number, "merged"), github_pulls.MergedPull(number, _merge_sha(report))
+
+    def land(got: Optional[StageResult]) -> tuple[dict[str, Any], github_pulls.MergedPull]:
+        if got is None:
+            number = _pr_number(round_dir)
+            if number is None:
+                return merge()
+            return units_flow.remerge(unit, units_queue.Ticket(number, waiting_file, merge), read, ports.clock)
+        units_flow.write_round_record(round_dir, units_flow.STOPPED_HEAD_FILE, g.rev_parse("HEAD") + "\n")
         if got.status != result.OK:
             raise _unit_stop_of(got.report, "impl が止まった", _ci_note(ctx, got.report))
-    report = merge_unit(ctx, branch, worktree, round_dir, ports)
-    number = _pr_number(round_dir)
-    assert number is not None, "merge_unit は PR の番号が無ければマージせずに止まる"
-    return _unit_item(unit, number, "merged"), github_pulls.MergedPull(number, _merge_sha(report))
+        return merge()
+
+    return units_flow.Started(call, land)
+
+
+def _usage_limited(got: StageResult) -> bool:
+    """`impl` の結果が利用上限の停止か。"""
+    return got.status != result.OK and _unit_stop_of(got.report, "").kind == USAGE_LIMIT
 
 
 def _merge_sha(report: Mapping[str, Any]) -> str:
@@ -595,18 +653,18 @@ def _merge_sha(report: Mapping[str, Any]) -> str:
     return sha if isinstance(sha, str) else ""
 
 
-def _next_round(state: RoundState) -> Path:
+def _next_round(state: units_flow.RoundState) -> Path:
     return state.round_dir.parent / str(int(state.round_dir.name) + 1)
 
 
 def _pr_number(round_dir: Path) -> Optional[int]:
-    held = _saved_head(round_dir / PR_NUMBER_FILE)
+    held = units_flow.saved_head(round_dir / PR_NUMBER_FILE)
     return int(held) if held is not None and held.isdigit() else None
 
 
 def _ci_note(ctx: Context, report: Mapping[str, Any]) -> str:
     """CI のステップで止まった単位の理由に足す、待つチェックの名前を読んだ設定のキー。"""
-    if _stopped_step(report) != "ci":
+    if units_flow.stopped_step(report) != "ci":
         return ""
     return f"（待つチェック {', '.join(ctx.unit_ci['required'])} は {ctx.unit_ci['key']} の設定）"
 
@@ -620,24 +678,8 @@ def _unit_stop_of(report: Mapping[str, Any], what: str, note: str = "") -> Units
     return UnitsStopped(kind, f"{what}: {detail}{note}", retry_after=float(wait) if isinstance(wait, (int, float)) else None)
 
 
-def _unit_stopped(ctx: Context, items: list[dict[str, Any]], unit: Unit, branch: str, exc: UnitsStopped) -> StageResult:
-    """単位で止まった結果。工程のステートマシンは `cause` だけを残すので、単位の名前と理由は説明の文に書く。"""
-    pr = _pr_number(round_state(ctx.work_dir / UNITS_DIR / branch).round_dir)
-    where = f"単位 {unit.name}（課題 #{unit.issue}{f'、PR #{pr}' if pr is not None else ''}）"
-    row = {**_unit_item(unit, pr, "stopped"), "reason": exc.detail}
-    report = result.stopped(
-        plan_runner.TOOL,
-        exc.kind,
-        f"{where}で止まった: {exc.detail}",
-        retry_after=exc.retry_after,
-        items=[*items, row],
-        metrics={"unit_ci": ctx.unit_ci},
-    )
-    return StageResult(report, {})
-
-
 def _after_units(
-    ctx: Context, items: list[dict[str, Any]], ports: Ports, landed: Callable[[], Optional[github_pulls.MergedPull]]
+    ctx: Context, items: list[dict[str, Any]], ports: Ports, landed: Callable[[str], Sequence[github_pulls.MergedPull]]
 ) -> StageResult:
     """すべての単位がマージ済みになった後に、スプリントの PR を開いた結果。開けなければ止まった単位を持たない `stopped`。
 
@@ -645,7 +687,7 @@ def _after_units(
     """
     metrics = {"unit_ci": ctx.unit_ci}
     try:
-        opened = sprint_pr(ctx, ports, landed())
+        opened = sprint_pr(ctx, ports, landed)
     except UnitsStopped as exc:
         report = result.stopped(plan_runner.TOOL, exc.kind, exc.detail, retry_after=exc.retry_after, items=items, metrics=metrics)
         return StageResult(report, {})
@@ -747,15 +789,16 @@ def unit_run(ctx: Context, unit: Unit, worktree: Path, round_dir: Path, start: O
     issued = issue_values.issue_values(ctx.run.inputs, ctx.work_dir, worktree, number=unit.issue, repo=ctx.repo)
     if issued is None:
         raise UnitsStopped("precondition", f"課題 #{unit.issue} の作成者に書き込み権限が無く、題と本文を作業へ渡さない")
-    run_mark = _run_of(ctx.run)
-    unit_file = "" if unit.supplemented else str(_write_unit_file(round_dir, unit, run_mark))
+    run_mark = units_criteria.run_of(ctx.run)
+    bodies = ctx.bodies[unit_key(unit.issue, unit.name)] if ctx.source and not unit.supplemented else []
+    unit_file = "" if unit.supplemented else str(_write_unit_file(round_dir, unit, ctx.source, bodies, run_mark))
     overrides: dict[str, route.Value] = {
         **issued,
         "branch": unit_branch(ctx.branch, unit),
         "base": ctx.branch,
         "remote": ctx.remote,
-        "acceptance": acceptance_args(unit, run_mark, _mode_of(ctx.run)),
-        "review": route.unit_review_launch(ctx.repo, ctx.review),
+        route_acceptance.PARAM: acceptance_args(unit, run_mark, units_criteria.mode_of(ctx.run)),
+        "review": launch_scripts.unit_review_launch(ctx.repo, ctx.review),
         "unit_file": unit_file,
     }
     drop = ["done-check"]
@@ -764,22 +807,38 @@ def unit_run(ctx: Context, unit: Unit, worktree: Path, round_dir: Path, start: O
     else:
         drop += CI_STEPS
     env = {GH_REPO_ENV: ctx.repo, **({UNIT_FILE_ENV: unit_file} if unit_file else {})}
+    if ctx.run.sprint is not None and ctx.run.sprint.launched is not None:
+        # 実装のプランの確かめ（guard）が照らす記録を、起動の前に残す（#3702 の決定 12）
+        issues = [unit.issue, *map(int, route.acceptance_issues(overrides[route_acceptance.PARAM]))]
+        ctx.run.sprint.launched(overrides["branch"], ctx.branch, issues=issues, unit_file=Path(unit_file) if unit_file else None)
     plain = ctx.run.plain()
     template = route.unit_template(route.templates()["impl"], ctx.repo, drop)
     inputs = {**plain.inputs, "worktree": str(worktree)}
     return replace(plain, inputs=inputs, overrides=overrides, template=template, env_extra=env, start=start)
 
 
-def _write_unit_file(round_dir: Path, unit: Unit, run_mark: str) -> Path:
+def _task_texts(root: Path, source: str, units: Sequence[Unit]) -> dict[str, list[str]]:
+    """全単位の担当タスクの本文を、コミット `source` の実装計画からまとめて読む（`units_files.task_texts`）。"""
+    try:
+        return units_files.task_texts(units_files.Tree(root, source), units)
+    except units_files.UnitsFileError as exc:
+        raise UnitsStopped("invalid", str(exc)) from None
+
+
+def _write_unit_file(round_dir: Path, unit: Unit, source: str, bodies: Sequence[str], run_mark: str) -> Path:
     """単位の範囲の指示（決定 8）を回の保存先へ書き直す。条件は番号だけを書き、課題の本文は写さない。
 
-    確認の記録（`ndf loop acceptance record`）に渡す実行を指す値と、条件が指す Issue ごとの条件一覧のハッシュ値も書く（#4735）。"""
+    単位のファイルから流す単位は、担当タスクの所属の課題と、コミット `source` の実装計画の本文（依存の順）を持つ（#3702）。
+    確認の記録（`ndf loop acceptance record`）に渡す実行を指す値と、条件が指す Issue ごとの条件一覧のハッシュ値も書く（#4735）。
+    """
     criteria = "、".join(f"課題 #{i} の {n}" for i, n in unit.criteria) if unit.criteria else "無し"
     digests = "、".join(f"#{i}={d}" for i, d in unit.digests) if unit.digests else "無し"
+    owners = dict(unit.task_ids)
+    tasks = "、".join(f"Task {t}（課題 #{owners[f'T{t}']}）" if owners else f"Task {t}" for t in unit.tasks)
     text = f"""# レビューの単位: {unit.name}
 
 - 実装計画: {unit.plan}
-- 含むタスク: {"、".join(f"Task {t}" for t in unit.tasks)}
+- 含むタスク: {tasks}
 - 満たす受け入れ条件: {criteria}
 - 実行を指す値（record と check の --run）: {run_mark}
 - 条件一覧のハッシュ値（record の --criteria-digest）: {digests}
@@ -790,6 +849,11 @@ def _write_unit_file(round_dir: Path, unit: Unit, run_mark: str) -> Path:
 - 今の単位の変更が原因でない失敗（変更の前からある失敗、原因を確かめられない失敗）は直さない。直さない失敗が残る場合と、後の単位のタスクを実装しないと通らない場合は、理由を返して止まる
 - 例外: 今の差分に含まれる秘密・認証認可・利用者のデータ・戻せない操作の問題は、担当の単位にかかわらず指摘し、直す。後の単位を理由に見送らない
 """
+    if bodies:
+        text += (
+            f"\n## 担当タスクの作業内容\n\nコミット {source} の {unit.plan} の本文を、依存の順に写した。この本文を作業内容の正とし、"
+            "作業場所の実装計画の本文には従わない。\n\n" + "\n\n".join(bodies) + "\n"
+        )
     round_dir.mkdir(parents=True, exist_ok=True)
     with worker_paths.open_or_create(round_dir) as wd:
         worker_paths.write_file(wd, UNIT_FILE, text, private=True)
@@ -800,9 +864,11 @@ def merge_unit(ctx: Context, branch: str, worktree: Path, round_dir: Path, ports
     """`ndf ci merge` で単位の PR をマージし、結果の種類を `merge.json` に残す。
 
     PR の番号とレビューした HEAD は、同じ回の保存先から読む。どちらかが無ければマージを打たずに止める。
-    スプリントの作業場所はここでは進めない（次の単位の作業場所はリモートのスプリントブランチから切る。進めるのは `sprint_pr`）。
+    PR がマージキューの待ちになれば `units_flow.Queued` で返す。
+    head が最新でないので断られ、単位を始め直せば進むときは `units_flow.Outdated` で止める。
+    スプリントの作業場所はここでは進めない（進めるのは `advance` と `sprint_pr`）。
     """
-    number, reviewed = _pr_number(round_dir), _saved_head(round_dir / REVIEWED_HEAD_FILE)
+    number, reviewed = _pr_number(round_dir), units_flow.saved_head(round_dir / units_flow.REVIEWED_HEAD_FILE)
     if number is None or not reviewed:
         raise UnitsStopped("precondition", f"回の保存先 {round_dir} に PR の番号かレビューした HEAD の記録が無いので、マージしない")
     argv = ndf_command(
@@ -812,17 +878,25 @@ def merge_unit(ctx: Context, branch: str, worktree: Path, round_dir: Path, ports
     report = result.last_line(done.stdout)
     ok = report is not None and report["status"] == result.OK
     kind = "merged" if ok else ("bad_report" if report is None else _unit_stop_of(report, "").kind)
-    _write_record(round_dir, MERGE_FILE, json.dumps({"kind": kind}, ensure_ascii=False) + "\n")
+    units_flow.write_round_record(round_dir, units_flow.MERGE_FILE, json.dumps({"kind": kind}, ensure_ascii=False) + "\n")
     if report is None:
         raise UnitsStopped("bad_report", f"ndf ci merge が結果 JSON を返さない（終了コード {done.returncode}）")
     if not ok:
-        raise _unit_stop_of(report, f"PR #{number} をマージできない")
+        stop = _unit_stop_of(report, f"PR #{number} をマージできない")
+        if stop.kind == github_merge.MERGE_QUEUE_PENDING:
+            raise units_flow.Queued(stop.kind, stop.detail, retry_after=stop.retry_after)
+        g = Git(worktree)
+        # 最新化を必須とするスプリントブランチは、別の単位のマージで古くなった HEAD を断る。HEAD がスプリントブランチの HEAD を
+        # 含むのに `behind` なら、始め直しても変わらないので失敗にする
+        if report["metrics"].get("behind") is True and not g.is_ancestor(_fetch_sprint(g, ctx), "HEAD"):
+            raise units_flow.Outdated(stop.kind, stop.detail, retry_after=stop.retry_after)
+        raise stop
     return report
 
 
-def sprint_pr(ctx: Context, ports: Ports, landed: Optional[github_pulls.MergedPull]) -> StageResult:
-    """スプリントの作業場所を最後の単位のマージコミット（`landed`）まで進め、リモートのスプリントブランチの HEAD と同じことを
-    確かめてから、テンプレート `pr` を push のステップなしで流す。
+def sprint_pr(ctx: Context, ports: Ports, landed: Callable[[str], Sequence[github_pulls.MergedPull]]) -> StageResult:
+    """スプリントの作業場所を最後にマージした単位のマージコミット（`landed` のうち最も先のもの）まで進め、リモートのスプリントブランチの HEAD と同じことを
+    確かめてから、テンプレート `pr` を push のステップなしで流す。`landed` はリモートの HEAD を受けて、マージした PR を返す。
 
     進めるのは、自分でマージした単位の結果までである。リモートの HEAD がそれと違えば、それ以上は進めず、push もせずに止める。
     違うコミットは単位のレビューを経ていないので、利用者が確かめてから揃えて打ち直す。打ち直しは `prepare` を通らない
@@ -830,41 +904,15 @@ def sprint_pr(ctx: Context, ports: Ports, landed: Optional[github_pulls.MergedPu
     """
     g = Git(ctx.sprint)
     tip = _fetch_sprint(g, ctx)
-    head = _catch_up_to(g, ctx, landed)
+    head = _catch_up_to(g, ctx, landed(tip), tip)
     if tip != head:
         _check_sprint_branch(g, ctx)
         raise UnitsStopped("precondition", _tip_mismatch(g, ctx, tip, head))
-    _all_recorded(ctx)
+    units_criteria.all_recorded(ctx.run, ctx.sprint, ctx.remote, ctx.repo)
     t = route.templates()["pr"]
     template = replace(t, plan=route.without_steps(route.expanded(t), SPRINT_PR_DROP))
     run = replace(ctx.run.plain(), name=t.name, template=template, overrides={"remote": ctx.remote}, env_extra={GH_REPO_ENV: ctx.repo})
     return ports.call_plan(run, ctx.work_dir / SPRINT_PR_DIR)
-
-
-def _all_recorded(ctx: Context) -> None:
-    """すべての単位のマージの後に、全 Issue の全条件を、Issue の本文の 1 回の照会で実際の記録と照らす（#4735 の決定 10）。
-
-    単位の外の条件や、飛ばしたマージ済みの単位の条件に記録が無ければ、条件を挙げて `incomplete` で止める。区分 `リリース後`
-    の行は検証の結果が無くても記録ありに数える。`legacy-refactor` は要求仕様書も本文も読まない。"""
-    if not needs_requirements(_mode_of(ctx.run)):
-        return
-    run_mark = _run_of(ctx.run)
-    issues = sorted({int(n) for n in ctx.run.inputs["issues"]})
-    docs = _requirements(Git(ctx.sprint), ctx.remote, issues, ctx.sprint)
-    got = issue_body.GitHubBodies(github.GitHub(ctx.repo, github.client())).read_many(issues)
-    left: list[str] = []
-    for issue in issues:
-        doc = docs[issue]
-        body = got[issue] or ""
-        table = inputs_decide.read_tables(body).get((run_mark, doc.path))
-        counted = inputs_decide.counted(table, [(c.number, c.digest) for c in doc.criteria])
-        left += [f"#{issue}:{c.number}" for c in doc.criteria if c.number not in counted]
-    if left:
-        detail = (
-            f"スプリントの PR の前に、実行 {run_mark} の確認の区分の記録が無い受け入れ条件がある: {'・'.join(left)}。"
-            "実装が要る条件は新しい名前の単位に割り当て、要らない条件は確かめ直して `ndf loop acceptance record` で書いてから打ち直す"
-        )
-        raise UnitsStopped("incomplete", detail)
 
 
 def _check_sprint_branch(g: Git, ctx: Context) -> None:
@@ -908,22 +956,31 @@ def _tip_mismatch(g: Git, ctx: Context, tip: str, head: str) -> str:
     )
 
 
-def _catch_up_to(g: Git, ctx: Context, landed: Optional[github_pulls.MergedPull]) -> str:
-    """スプリントの作業場所が単位のマージコミットの祖先なら、そこまで fast-forward で進め、進めた後の HEAD を返す。
+def _catch_up_to(g: Git, ctx: Context, landed: Sequence[github_pulls.MergedPull], tip: str) -> str:
+    """スプリントの作業場所を、`tip` の履歴にある単位のマージコミットのうち手元の HEAD から最も先のものまで fast-forward で
+    進め、進めた後の HEAD を返す。並列に流すとマージの順は並びと違いうるので、祖先の関係で選ぶ。取得済みのリモートの HEAD（`tip`）が
+    マージコミットの 1 つで、手元から進められれば、ほかの候補は調べない（Git の起動を単位の数に比例させない）。
 
-    マージコミットを手元で読めないか、手元がその祖先でなければ進めない（違いは呼び手が利用者に知らせる）。進める直前に、
+    手元で読めるマージコミットが無いか、手元がその祖先でなければ進めない（違いは呼び手が利用者に知らせる）。進める直前に、
     作業場所が今もスプリントブランチにいることを確かめる（別のブランチをスプリントのマージ結果まで進めない）。
     """
     head = g.rev_parse("HEAD")
-    if landed is None:
-        return head
-    sha = landed.merge_sha
-    if not sha or sha == head or g.commit_or_none(sha) is None or not g.is_ancestor(head, sha):
+    target, number = head, 0
+    newest = next((p for p in landed if p.merge_sha == tip), None)
+    if newest is not None and (tip == head or g.is_ancestor(head, tip)):
+        target, number = tip, newest.number
+    else:
+        in_tip = g.contained((p.merge_sha for p in landed if p.merge_sha != head), tip)
+        for pull in landed:
+            sha = pull.merge_sha
+            if sha in in_tip and sha != target and g.is_ancestor(target, sha):
+                target, number = sha, pull.number
+    if target == head:
         return head
     _check_sprint_branch(g, ctx)
-    moved = g.merge_ff(sha)
+    moved = g.merge_ff(target)
     if moved.returncode != 0:
         raise UnitsStopped(
-            "precondition", f"スプリントの作業場所を PR #{landed.number} のマージ結果へ進められない: {mask_urls(moved.stderr.strip())}"
+            "precondition", f"スプリントの作業場所を PR #{number} のマージ結果へ進められない: {mask_urls(moved.stderr.strip())}"
         )
     return g.rev_parse("HEAD")

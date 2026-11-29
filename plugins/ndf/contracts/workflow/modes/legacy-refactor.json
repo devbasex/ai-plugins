@@ -45,6 +45,17 @@
       }
     },
     {
+      "計画": {
+        "run": {
+          "workflow": {
+            "namespace": "ndf",
+            "name": "plan-design",
+            "version": "1.0.0"
+          }
+        }
+      }
+    },
+    {
       "ドキュメント再構成": {
         "run": {
           "workflow": {
@@ -61,17 +72,6 @@
           "workflow": {
             "namespace": "ndf",
             "name": "document-review",
-            "version": "1.0.0"
-          }
-        }
-      }
-    },
-    {
-      "計画": {
-        "run": {
-          "workflow": {
-            "namespace": "ndf",
-            "name": "plan",
             "version": "1.0.0"
           }
         }

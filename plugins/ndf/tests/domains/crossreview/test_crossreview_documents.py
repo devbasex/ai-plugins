@@ -9,7 +9,7 @@ import pytest
 
 from ndf import contracts
 from ndf.contracts import writing
-from ndf.domains.crossreview import changes, criteria_decide, drive, fixer, settings, store
+from ndf.domains.crossreview import changes, criteria_decide, drive, fixer, reviewing, settings, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.journal import FindingJournal
 
@@ -47,7 +47,7 @@ def test_issue_4285_prompts_of_a_pr_without_documents_are_unchanged(code_wt: Pat
     finding = {"text": "止まる", "severity": "major", "impact": "保存が止まる"}
     fake = Recording(tmp_path / "st", {"codex": [[finding], []], "kiro": [[], []]})
     _run(capsys, monkeypatch, fake, code_wt)
-    reviewer = [*criteria_decide.reviewer_block(()), drive.FINDINGS_SHAPE % criteria_decide.mvv_shape(None)]
+    reviewer = [*criteria_decide.reviewer_block(()), reviewing.FINDINGS_SHAPE % criteria_decide.mvv_shape(None)]
     for n in (1, 2):
         assert _prompt(fake, f"round{n}-codex.out").splitlines()[2:] == reviewer
     assert _prompt(fake, "round1-fix.out").splitlines()[2:-1] == criteria_decide.fixer_block(())
@@ -212,7 +212,7 @@ def test_issue_4543_the_distinction_goes_only_with_design_documents(tmp_path: Pa
     cfg = settings.RunConfig(tmp_path, BRANCH, "origin/main", PR, tmp_path, False, ("codex",))
     run = drive._Run(cfg, g, store.state_pr(tmp_path, PR), {}, FindingJournal(), [], [], [])  # type: ignore[arg-type]
     prep = drive._prepare_round(run, 1)
-    review = drive._review_prompt(run, 1, prep)
+    review = reviewing.review_prompt(run, 1, prep)
     fix = fixer._fix_prompt(run, [{**MAJOR, "id": "r1-1", "path": path}], (), tmp_path / "result.json")
     full = writing.criteria().rstrip()
     for prompt in (review, fix):

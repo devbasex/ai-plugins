@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 
 from ndf.core.plan import review_units_decide as units
+from ndf.core.plan import units_decide as ud
+from ndf.core.plan import units_files as uf
 
 SKILL = Path(__file__).resolve().parents[3] / "skills" / "implementation-plan" / "SKILL.md"
 HEAD = "| 単位 | 含むタスク | 満たす受け入れ条件 |"
@@ -232,7 +234,7 @@ RUN = "5d1c9e0a44b7"
     ("unit", "args"),
     [
         (
-            units.Unit("A", 7, "p", (1,), ((8, 2), (7, 1)), False, ((7, "a" * 12), (8, "b" * 12))),
+            units.Unit("A", 7, "p", (1,), ((8, 2), (7, 1)), False, digests=((7, "a" * 12), (8, "b" * 12))),
             ["--issue", "7", "--issue", "8", "--criteria", "8:2", "--criteria", "7:1"]
             + ["--criteria-digest", f"7:{'a' * 12}", "--criteria-digest", f"8:{'b' * 12}", "--run", RUN, "--mode", "standard"],
         ),
@@ -290,12 +292,12 @@ def test_outside_units_reads_the_lines_outside_code_blocks() -> None:
     assert units.outside_units(text) == ((7, 2, "リリース後", "conductor"),)
 
 
-def test_the_example_of_the_implementation_plan_skill_is_readable_once_named() -> None:
+def test_the_example_of_the_implementation_plan_skill_is_readable_once_rendered() -> None:
+    # 例の「レビューの単位」は `ndf plan units render` が単位のファイルから書く（#3702）。書いた表を読み手が読める
     skill = SKILL.read_text(encoding="utf-8")
     template = re.search(r"^```markdown\n(.*?)^```$", skill, re.M | re.S).group(1)
-    named, count = re.subn(r"^\| \| (Task )", r"| 本体 | \1", template, flags=re.M)
-    assert count == 1
-    (unit,) = units.lineup([_plan(named)], {7: 2}, [7])
+    view = ud.View("issues/issue-7-plan.units.json", "本体", 1, 1, (), (7,), ("T1", "T2"), ("7:1", "7:2"), 300, None, ())
+    (unit,) = units.lineup([_plan(uf.render_tables(template, [view]))], {7: 2}, [7])
     assert (unit.name, unit.tasks, unit.criteria) == ("本体", (1, 2), ((7, 1), (7, 2)))
 
 

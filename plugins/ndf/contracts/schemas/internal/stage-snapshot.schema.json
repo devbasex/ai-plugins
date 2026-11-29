@@ -33,6 +33,7 @@
         "per_unit": {"type": "boolean"},
         "inputs": {"$ref": "#/$defs/keys"},
         "outputs": {"$ref": "#/$defs/keys"},
+        "optional_outputs": {"$ref": "#/$defs/keys"},
         "optional_inputs": {"$ref": "#/$defs/keys"},
         "input_ref": {"$ref": "#/$defs/optional_text"},
         "output_ref": {"$ref": "#/$defs/optional_text"}

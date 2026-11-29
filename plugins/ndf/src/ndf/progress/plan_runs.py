@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -9,7 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf import contracts
-from ndf.contracts import internal, result
+from ndf.contracts import internal, result, worker_paths
 from ndf.contracts.worker_kinds import Recorded
 from ndf.core import durable, route
 from ndf.core.plan import files as plan_files
@@ -25,6 +26,26 @@ LISTEN = "listen"
 def _no_released() -> Optional[Recorded]:
     """記録済みの値を読まない呼び出しの既定（工程の外の呼び出しとテスト）。"""
     return None
+
+
+@dataclass(frozen=True)
+class SprintPlan:
+    """単位ごとに流す工程が読む、スプリントの保存した状態（#3702 の決定 10・11）。ステートマシンを持たない呼び出しは既定のまま。"""
+
+    # 分け方の承認が要るか（`design_record.required`）
+    required: bool = False
+    # 承認の記録（`design_record.approved_of`）。承認が要らないか、取れなければ None
+    record: Optional[Mapping[str, Any]] = None
+    # 承認の記録と、読み元（`units_files.Tree`）の中身の比較（`design_record.mismatches` の `Compared`）。記録が無ければ None
+    differences: Optional[Callable[[Any], Any]] = None
+    # 実装計画を省いた課題（文脈の `plan_omitted`）
+    omitted: tuple[int, ...] = ()
+    # 保存した定義がこの変更より後のものか（工程の `optional_inputs` に `plan_omitted` がある）
+    new_definition: bool = False
+    # ステートマシンの作業の保存先（承認した文書を送るコミットの記録 `design-sync.json` を持つ）
+    work_root: Optional[Path] = None
+    # 単位の起動の記録を書く関数（`units_guard.record_launch`。`(branch, base, *, issues, unit_file)`）。承認の記録が無ければ None
+    launched: Optional[Callable[..., None]] = None
 
 
 @dataclass(frozen=True)
@@ -60,6 +81,8 @@ class StageRun:
     env_extra: Mapping[str, str] = field(default_factory=dict)
     # 前の回の開始点が無いときの `--from`
     start: Optional[str] = None
+    # 単位ごとに流す工程だけが持つ、スプリントの保存した状態（#3702）
+    sprint: Optional[SprintPlan] = None
 
     def plain(self) -> StageRun:
         """単位に分けない呼び出し。入力の `branch` は除く（残すと差し込みの `branch` になり、作業場所の今のブランチを使わない）。"""
@@ -100,6 +123,70 @@ class UnitsStopped(Exception):
         self.detail = detail
         self.items = [dict(i) for i in items]
         self.retry_after = retry_after
+
+
+# --- 承認した対象 ---------------------------------------------------------------------------------
+
+
+def recorded_review(run: StageRun) -> Optional[Mapping[str, Any]]:
+    """承認の回答の記録が持つ、レビューした対象。無ければ None。"""
+    record = None if run.approved is None else run.approved.get("design_target")
+    review = record.get("review") if isinstance(record, dict) else None
+    return review if isinstance(review, dict) else None
+
+
+def approved_target(t: route.Template, run: StageRun) -> dict[str, route.Value]:
+    """同じ工程の承認ゲートの最新の承認の回答から取る、承認した対象の差し込み。
+
+    `approved_pr` を持つテンプレート（設計の PR のマージ。#3702）は承認の記録のレビューした対象を使う（記録の無い回答は、
+    `template_values` が先に approval_stale で止める）。ほかは回答が見た HEAD とマージ先である。無い値は空文字で、
+    `ndf ci merge` が断る（旧版の回答は approval_stale で止め、承認ゲートが質問し直す。#4409）。
+    """
+    seen: Mapping[str, Any] = run.approved if run.approved is not None else {}
+    if "approved_pr" in t.params:
+        review = recorded_review(run)
+        seen = review if review is not None else {}
+    held = {
+        "approved_repo": seen.get("repo"),
+        "approved_pr": seen.get("pr"),
+        "approved_head": seen.get("head"),
+        "approved_base": seen.get("base"),
+    }
+    return {name: str(v) if isinstance(v, (str, int)) else "" for name, v in held.items() if name in t.params}
+
+
+# --- 工程「ドキュメントレビュー」の設計の PR のレビュー（#3702） ------------------------------------
+
+# レビューの起動が読む足すべき内容のファイル（プランの実行の保存先の下）
+FINDINGS_FILE = "findings.json"
+# 変更要求の指摘に添える扱い。ほかの足すべき内容と違い、理由を添えた見送りだけで収束させない
+CHANGE_REQUEST = "利用者の変更要求である。反映して直したと記録する。反映できないときは、区分 `needs_user` の見送りにして理由を書く"
+
+
+def findings_values(t: route.Template) -> dict[str, route.Value]:
+    """工程から組むプランの `{{findings}}`: `write_findings` が書くファイルを渡す引数。単発のプランは既定の空で、渡さない。"""
+    return {"findings": ["--findings", f"{{state_dir}}/{FINDINGS_FILE}"]} if "findings" in t.params else {}
+
+
+def write_findings(template: str, run: StageRun, wd: worker_paths.WorkDir) -> None:
+    """設計の PR のレビューに渡す足すべき内容（変更要求の指摘。無ければ空）を、保存先 `wd` へ打ち直しのたびに書き直す。
+
+    テンプレートの名前は、レビューした対象を出すステップの id と同じである。
+    """
+    if template != stages.CARRIED_STEPS[stages.REVIEWED_KEY]:
+        return
+    items = [] if run.notes is None else [{"id": "change-request", "text": f"{run.notes.rstrip()}\n\n{CHANGE_REQUEST}"}]
+    worker_paths.write_file(wd, FINDINGS_FILE, json.dumps({"items": items}, ensure_ascii=False) + "\n", private=True)
+
+
+def require_reviewed(run: StageRun, got: StageResult, tool: str) -> StageResult:
+    """設計の PR のレビューのステップが終わったのに出力 `reviewed` が無いか null なら、`approval_stale` の停止に変える。"""
+    outputs = got.report.get("outputs")
+    held = outputs.get(stages.REVIEWED_KEY) if isinstance(outputs, dict) else None
+    if run.step != stages.CARRIED_STEPS[stages.REVIEWED_KEY] or got.status != result.OK or held:
+        return got
+    detail = "設計の PR のレビューの結果に、レビューした対象（outputs.reviewed）が無い"
+    return StageResult(result.stopped(tool, plan_runner.APPROVAL_STALE, detail), {})
 
 
 # --- 作業の結果 ----------------------------------------------------------------------------

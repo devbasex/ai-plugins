@@ -23,7 +23,7 @@
 
 工程の入力に無い差し込みは、値の性質ごとの出所（`FILL_SOURCES`）から埋める（#3092）。課題の題と本文は課題から写し、
 テストのコマンド・必須のチェック・レビューと組み直しとリファクタリングの起動は `.ndf/project.json` の設定から読み（レビューは設定が
-無ければ `ndf cross-review run` を、打つ時点の PR の番号で組む。`route.review_launch`）、worker と承認ゲートの
+無ければ `ndf cross-review run` を、打つ時点の PR の番号で組む。`launch_scripts.review_launch`）、worker と承認ゲートの
 起動は `params.json` の既定を使う。どこからも決まらない差し込みは、名前と出所を挙げて invalid で止める。
 """
 
@@ -39,7 +39,7 @@ from ndf import contracts
 from ndf.adapters import claude, git, github
 from ndf.adapters.git import GitError
 from ndf.cli import PACKAGE, child_encoding, ndf_command
-from ndf.contracts import facts, internal, result, worker_paths
+from ndf.contracts import causes, facts, internal, result, worker_paths
 from ndf.contracts.worker_kinds import (
     PRODUCT_VERSION,
     VALUES_FILE,
@@ -52,6 +52,7 @@ from ndf.contracts.worker_kinds import (
     write_values,
 )
 from ndf.core import durable, production_merge, route
+from ndf.core.route import launch_scripts
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import runner as plan_runner
@@ -67,8 +68,16 @@ from ndf.progress import (
     stages,
     units_invoke,
 )
-from ndf.progress.command import PROJECT_FILE, FactUnknown, ndf_settings, unreviewed_range
-from ndf.progress.input_errors import KindInputsMissing, StageInputError, StageInputInvalid, StageInputMissing, TemplateValuesMissing  # noqa: F401  呼び手は invoke の名前で受ける
+from ndf.progress.command import PROJECT_FILE, FactUnknown, unreviewed_range
+from ndf.progress.settings_roots import ndf_settings
+from ndf.progress.input_errors import (  # 呼び手は invoke の名前で受ける
+    ApprovalRecordMissing,  # noqa: F401
+    KindInputsMissing,  # noqa: F401
+    StageInputError,  # noqa: F401
+    StageInputInvalid,  # noqa: F401
+    StageInputMissing,  # noqa: F401
+    TemplateValuesMissing,  # noqa: F401
+)
 from ndf.progress.plan_runs import StageResult, StageRun, bad_report, finished, value_errors  # noqa: F401  呼び手は invoke の名前で受ける
 from ndf.testing import scoped, weight
 
@@ -81,7 +90,7 @@ CALLS = {"ndf.plan": PLAN, "ndf.skill": SKILL, "ndf.script": SCRIPT, definition.
 # 作業種別 → 呼ぶものの名前を持つ with のキー（listen は作業を呼ばないので無い）
 NAME_ARG = {PLAN: "plan", SKILL: "skill", SCRIPT: "argv"}
 # script の作業へ入力を渡す環境変数
-INPUT_ENV = "NDF_STAGE_INPUT"
+INPUT_ENV = plan_cli.STAGE_INPUT_ENV
 ACTOR = model.WORKFLOW_ACTOR
 # 承認の回答の語（表 answers の行）。プランの承認ゲートの続きが無い承認は、プランが終わったとみなす
 APPROVED = str(facts.row(result.ANSWERS, "approved")["id"])
@@ -203,9 +212,9 @@ STAGE_GATE = ["true"]
 PLAN_ANSWER_BY = "service:progress"
 # 工程から組むプランの `ndf ci merge --production-gate`（#4409 の決定 4・決定 5）。承認ゲートの無い工程（Pull Request・
 # ドキュメントレビュー・確定仕様化）は承認の無いマージをデプロイへ先送りし、承認ゲートを持つ工程（設計・デプロイ）は
-# 承認の後に対象が変わっていれば approval_stale で止めて質問し直す。表に無いテンプレートは既定の stop のまま組む
+# 承認の後に対象が変わっていれば approval_stale で止めて質問し直す（design-merge-approved は設計の承認の後のマージ）。表に無いテンプレートは既定の stop のまま組む
 _DEFER, _STALE = production_merge.DEFER, production_merge.STALE
-PRODUCTION_GATE = {"merge": _DEFER, "plan-to-spec": _DEFER, "design-merge": _STALE, "release": _STALE}
+PRODUCTION_GATE = {"merge": _DEFER, "plan-to-spec": _DEFER, "design-merge": _STALE, "design-merge-approved": _STALE, "release": _STALE}
 FILL_SOURCES = {
     "title": FROM_ISSUE,
     "body_file": FROM_ISSUE,
@@ -310,8 +319,9 @@ def template_values(
     （`test_command` など）は求めない。`project` は呼び手が 1 度だけ読んだ設定（`_project`）で、CI に寄せるかの判定と
     設定の出所の差し込みが同じものを使う（読み直すと git・ファイル・形の検査が 2 回ずつ走る。PR 3525 の指摘）。
     """
+    _require_approval_record(t, run)
     names, values, wanted = _fill_from_sources(t, run, project=project, local_tests=local_tests)
-    values = {**values, **_fill_production_gate(t, run)}
+    values = {**values, **_fill_production_gate(t, run), **_fill_reviewed(t, run), **plan_runs.findings_values(t)}
     filled = rebuild_values.fill(t, values, issue_values.issue_numbers(run.inputs), run.inputs.get("mode"), cwd, project=project)
     if filled.undecided is not None:
         raise TemplateValuesMissing(t.name, {"rebuild": FROM_PROJECT}, {"rebuild": filled.undecided.fields()})
@@ -332,6 +342,16 @@ def template_values(
         raise TemplateValuesMissing(t.name, missing)
     pending.unlink(missing_ok=True)
     return values
+
+
+def _require_approval_record(t: route.Template, run: StageRun) -> None:
+    """承認した PR をマージするテンプレート（`approved_pr` を持つ）で、回答に承認の記録が無ければ `ApprovalRecordMissing`。
+
+    差し込みとマージの方式を決める前に断る。空の値のままでは方式が決まらず、決まっても `ndf ci merge` が引数の誤りで
+    止まり、どちらも承認を取り直す経路（approval_stale）へ戻らない。
+    """
+    if "approved_pr" in t.params and plan_runs.recorded_review(run) is None:
+        raise ApprovalRecordMissing(f"テンプレート {t.name} がマージする対象を持つ承認の記録が、承認の回答に無い")
 
 
 def _merge_method_first(
@@ -383,9 +403,11 @@ def _fill_refs(t: route.Template, values: Mapping[str, route.Value], run: StageR
     return {"refs": issues} if issues else {}
 
 
-# 課題を読んだ後に決まりうる差し込み（課題の出所と、`route.launched` が補う `review`・`acceptance`、課題の後に GitHub に問う
-# `merge_method`）
-AFTER_ISSUE = frozenset({*(n for n, s in FILL_SOURCES.items() if s == FROM_ISSUE), "review", "merge_method", *route.LAUNCH_SOURCES})
+# 課題を読んだ後に決まりうる差し込み（課題の出所と、`route.launched` が補う `review`・`acceptance`・設計 PR のレビューの
+# `base`（`route.REVIEW_FILLED`）、課題の後に GitHub に問う `merge_method`）
+AFTER_ISSUE = frozenset(
+    {*(n for n, s in FILL_SOURCES.items() if s == FROM_ISSUE), "merge_method", *route.LAUNCH_SOURCES, *route.REVIEW_FILLED}
+)
 
 
 def _require_before_issue(name: str, names: Sequence[str], values: Mapping[str, route.Value]) -> None:
@@ -413,7 +435,7 @@ def _fill_review(
         return {}
     _, _, gathered = unreviewed_range(run.inputs, cwd)
     if by_default and isinstance(branch, str):
-        return {"review": route.review_launch(t.name, branch, gathered)}
+        return {"review": launch_scripts.review_launch(t.name, branch, gathered)}
     return {"review": [*review, "--base", gathered]}
 
 
@@ -452,7 +474,7 @@ def _fill_branch(run: StageRun, wanted: Mapping[str, str]) -> dict[str, route.Va
 
 
 def _fill_production_gate(t: route.Template, run: StageRun) -> dict[str, route.Value]:
-    """工程から組むプランの `production_gate`（`PRODUCTION_GATE`）と、デプロイの `approved_head`・`approved_base`。
+    """工程から組むプランの `production_gate`（`PRODUCTION_GATE`）と、承認した対象（`plan_runs.approved_target`）。
 
     `production_gate` を使うテンプレートが表に無ければ値を入れず、既定の stop（承認待ちで止まる）のまま組む。
     本番チャネルへのマージを承認の前に進めない側へ倒すためである。
@@ -463,16 +485,23 @@ def _fill_production_gate(t: route.Template, run: StageRun) -> dict[str, route.V
         held = PRODUCTION_GATE[t.name]
         out["production_gate"] = held if held != _STALE or run.gated else _DEFER
     if "approved_head" in t.params:
-        out.update(_approved_target(run))
+        out.update(plan_runs.approved_target(t, run))
     return out
 
 
-def _approved_target(run: StageRun) -> dict[str, route.Value]:
-    """同じ工程の承認ゲートの最新の承認の回答が見た HEAD とマージ先。旧版の回答（マージ先が無い）は空文字で、
-    `ndf ci merge` がマージ先の違いとして approval_stale で止め、承認ゲートが質問し直す（#4409 の「影響と危険」）。"""
-    seen = run.approved if run.approved is not None else {}
-    head, base = seen.get("head"), seen.get("base")
-    return {"approved_head": head if isinstance(head, str) else "", "approved_base": base if isinstance(base, str) else ""}
+def _fill_reviewed(t: route.Template, run: StageRun) -> dict[str, route.Value]:
+    """入力 `reviewed` が指す PR と HEAD の差し込み（#3702）。入力が無ければ含めない（足りない差し込みとして止まる）。
+
+    これを使うテンプレートの `base`（衝突したときにマージするブランチ）は、レビューしたマージ先にする。設定のベースブランチとは
+    限らないためである。
+    """
+    held = run.inputs.get(stages.REVIEWED_KEY)
+    if not isinstance(held, dict):
+        return {}
+    found = {"reviewed_repo": held["repo"], "reviewed_pr": held["pr"], "reviewed_head": held["head"]}
+    if "reviewed_head" in t.params:
+        found["base"] = held["base"]
+    return {name: str(v) for name, v in found.items() if name in t.params}
 
 
 def _fill_gate(wanted: Mapping[str, str]) -> dict[str, route.Value]:
@@ -573,6 +602,7 @@ def plan_path(run: StageRun, work_dir: Path, cwd: Path) -> Path:
             write_released(work_dir, now)
     name = f"{run.name}.json"
     with worker_paths.open_or_create(work_dir) as wd:
+        plan_runs.write_findings(ready.template.name, run, wd)
         worker_paths.write_file(wd, name, json.dumps(plan, ensure_ascii=False, indent=2) + "\n", private=True)
         worker_paths.check_unshared(wd, name)
         return wd.path / name
@@ -600,7 +630,7 @@ def _before_pr_number(work_dir: Path, record: Mapping[str, Any], start: str) -> 
     読めずに止まり続ける。`pr` のステップは開いた PR を探して番号を書き、続くステップを順に流す（#4369）。
     """
     impl = "name" in record and str(record["name"]).startswith(IMPL_PLAN_PREFIX)
-    saved = Path(route.PR_NUMBER_FILE.replace("{state_dir}", str(work_dir)))
+    saved = Path(launch_scripts.PR_NUMBER_FILE.replace("{state_dir}", str(work_dir)))
     if not impl or saved.is_file():
         return start
     plan = route.expanded(route.templates()["impl"])
@@ -697,6 +727,24 @@ def same_run(before: StageResult, after: StageResult) -> bool:
     return isinstance(run_id, str) and "run_id" in after.report and after.report["run_id"] == run_id
 
 
+def retrying(call: Callable[[bool], StageResult], sleep: Callable[[float], None]) -> StageResult:
+    """打ち直しで直る止まりを方針どおりに打ち直す。`call(again)` の `again` は打ち直しか（プランは止まったステップから
+    新しい回を始める。`plan_start`・`plan_attempt`）。
+
+    打ち直しても同じプランの回の結果が返った（回が変わらず、バックアップの結果を返した）なら、それ以上は打ち直さない。
+    """
+    used = 0
+    res = call(False)
+    while res.status == result.STOPPED and (delay := causes.retry_delay(res.cause, used)) is not None:
+        sleep(delay)
+        used += 1
+        again = call(True)
+        if same_run(res, again):
+            return again
+        res = again
+    return res
+
+
 def _from_process(run: StageRun, done: subprocess.CompletedProcess[str]) -> StageResult:
     report = plan_runs.read_report(done.stdout)
     if report is None:
@@ -726,8 +774,9 @@ PLAN_FAILURES = (
 )
 
 
-# 例外の型 → (停止理由の種類, 理由の文の形)。上から見て最初に当たった行を採る（派生の `RouteUnsupported` を `RouteError` より先に置く）
+# 例外の型 → (停止理由の種類, 理由の文の形)。上から見て最初に当たった行を採る（派生の `RouteUnsupported` を `RouteError` より先に置く。`ApprovalRecordMissing` も `RouteError` の派生）
 _PLAN_STOPS: tuple[tuple[type[Exception], str, str], ...] = (
+    (ApprovalRecordMissing, plan_runner.APPROVAL_STALE, "プラン {name} を組めない: {exc}"),
     (route.RouteUnsupported, "precondition", "プランのテンプレート {name} を組まない: {exc}"),
     (route.RouteError, "invalid", "プランのテンプレート {name} を埋められない: {exc}"),
     (GitError, "precondition", "プランのテンプレート {name} の省いた値を決められない: {exc}"),
@@ -801,7 +850,7 @@ def _call_plan(run: StageRun, cwd: Path, work_dir: Path, answer: Optional[str], 
     got = _from_process(run, runner(argv, cwd, run.env(run.env_extra)))
     if merge_pending.refused(got.report, run.inputs):
         (work_dir / VALUES_FILE).unlink(missing_ok=True)  # 次の打ち直しが方式をもう一度問う
-    return got
+    return plan_runs.require_reviewed(run, got, PLAN)
 
 
 def script_argv(argv: Sequence[Any]) -> list[str]:
@@ -811,7 +860,7 @@ def script_argv(argv: Sequence[Any]) -> list[str]:
 
 
 def _call_script(run: StageRun, cwd: Path, runner: Runner) -> StageResult:
-    env = run.env({INPUT_ENV: json.dumps(run.inputs, ensure_ascii=False)})
+    env = run.env({**run.env_extra, INPUT_ENV: json.dumps(run.inputs, ensure_ascii=False)})
     return _from_process(run, runner(script_argv(run.args["argv"]), cwd, env))
 
 
@@ -851,7 +900,9 @@ def _units_stage(run: StageRun, cwd: Path, work_dir: Path, runner: Runner) -> Op
 
     単位のプランは単位の作業場所で組んで流し（`_call_plan`）、コマンドは `runner` で打つ。組めない例外は `plan_failure` が分ける。
     """
-    ports = units_invoke.Ports(lambda r, wd: _call_plan(r, work_location(r, cwd), wd, None, runner), runner)
+    ports = units_invoke.Ports(
+        lambda r, wd: _call_plan(r, work_location(r, cwd), wd, None, runner), runner, lambda exc: plan_failure(run.name, exc)
+    )
     try:
         return units_invoke.run_stage(run, work_dir, cwd, ports)
     except PLAN_FAILURES as exc:

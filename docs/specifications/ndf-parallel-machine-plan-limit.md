@@ -1,8 +1,8 @@
-# 並列の計画の同時実行の制御: マシン全体の稼働中のレーンの数とテストのスロットの 2 層で絞る
+# 並列開発計画の同時実行の制御: マシン全体の稼働中のレーンの数とテストのスロットの 2 層で絞る
 
 ## 概要
 
-**並列の計画の同時実行は 2 つの層で絞る。** 計画とレーンは同時実行の値を持たない。
+**並列開発計画の同時実行は 2 つの層で絞る。** 計画とレーンは同時実行の値を持たない。
 
 | 層 | 何を絞るか | 仕組み |
 | --- | --- | --- |
@@ -11,11 +11,11 @@
 
 例: 上限 6 のマシンで、計画 p9 のレーン 3 本が実行中の行を持ち、別のリポジトリの計画のレーン 2 本と、計画に無いオーガナイザーのセッション 1 本が動いている。合わせて 6 本なので、p9 の `after` がそろったレーン lz2-ci は起動の待ちになり、`ndf lanes status` のそのレーンの行に `machine_wait: {"reason": "machine-lanes", "machine_lanes": 6, "cap": 6, "unreadable": []}` が出る。別の計画のレーンが 1 本終わると、次の周で lz2-ci が起動する。`after` で待つ未着手のレーンは何本あっても数えないので、計画にレーンを足すのに上限を上げなくてよい。
 
-数える範囲は、同じ状態の保存先を共有するマシン 1 台である。上限の値はリポジトリの設定にも計画の設定にも置かず、マシンの設定（`ndf relay cap`）か環境変数で受ける。並列の計画の全体は [ndf-parallel-organizer.md](ndf-parallel-organizer.md) が、役割と用語の関係は [docs/ndf-parallel-model.md](../ndf-parallel-model.md) が持つ。
+数える範囲は、同じ状態の保存先を共有するマシン 1 台である。上限の値はリポジトリの設定にも計画の設定にも置かず、マシンの設定（`ndf relay cap`）か環境変数で受ける。並列開発計画の全体は [ndf-parallel-organizer.md](ndf-parallel-organizer.md) が、役割と用語の関係は [docs/ndf-parallel-model.md](../ndf-parallel-model.md) が持つ。
 
 ## 用語
 
-「稼働中のレーン」「起動の許可」「起動の待ち」「起動の排他」「マシンの設定」「レーン数の上限」の定義は用語集（[docs/glossary.md](../glossary.md)）の「NDF の並列の計画（`ndf-parallel`）」が正である。
+「稼働中のレーン」「起動の許可」「起動の待ち」「起動の排他」「マシンの設定」「レーン数の上限」の定義は用語集（[docs/glossary.md](../glossary.md)）の「NDF の並列開発計画（`ndf-parallel`）」が正である。
 
 この文書の「行」はレーンの順番表の 1 行（スプリント 1 つか開発ループ 1 つ）を、「周」は耐久ワークフローが計画とレーンのステートマシンを読み直す 1 回（上限の設定 `parallel-run.poll` の秒ごと）を指す。
 
@@ -136,6 +136,7 @@ flowchart TD
 1 日の起動・再起動の回数は判定にも登録簿にも持たない（#3864 の決定 13。暴走止めはラッパーの再起動ループの検出が持つ）。前のバージョンが登録簿に書いた `starts` は読まず、書き戻す行と一覧から外す。
 
 - 席は `<レーンのステートマシンの ID>:<行のキー>` で、名前ごとに 1 つ。`stop` は席を消さないので、中止のために止まった対象も正規の続きの起動で起動できる。席を書く前のバージョンが書いた行（`seat` のキーが無い）は、役（`role`）と計画（`plan`）が要求と同じなら通し、その続きの起動が席を書く。今のバージョンが席を持たずに書いた行（`seat: null`）は通さない
+- 耐久ワークフローは、続きの起動をハブが席で断ったら（登録簿の行が `seat: null`・行が無い。登録簿を失った後に席なしの `ndf relay spawn` で起動し直したレーンで起きる）、同じ読み直しの中で、行を始める起動と同じ起動の許可と `--replace --seat <席>`（`--seated` なし）で打ち直す。通れば登録簿に席が書かれ、以後の続きの起動は通る。上限を超えていれば起動の待ち（`machine-lanes`）になり、失敗に数えない（#4836）
 - 本数で断るときは、結果の `cause` を `refused` にし、`items` に `{"refusal": "max-named", "running": <数えた本数>, "cap": <上限>}` を載せる。バージョンの混在の断りには載せない。耐久ワークフローの `launch.read_spawn` はこの項目だけを起動の待ち（`machine-lanes`）として読む
 - `--seat` は `--replace` を、`--seated` は `--replace`・`--seat`・`--name` をすべて、`--held` は `--replace` を要し、`--replace` は `--seat` を要する。欠ければ引数の誤り（名前の採番で新しい名前の続きの起動を作らせない）
 - 置き換えの要求は種別 `replace` で書く。その種別を知らない旧いバージョンのハブが「知らないリクエスト」（`invalid`）で断ったら、頼む側はその回答を捨て、同じ中身を新しい要求 ID で書き直して対応するバージョンのハブが処理するまで待つ。旧いバージョンのハブが通常の起動として席を書かずに処理しないためである
@@ -283,7 +284,7 @@ jq 'del(.max_lanes, .max_plans) | .lanes |= map(del(.plans))' plan.json > plan.j
 
 ## 関連リンク
 
-- [ndf-parallel-organizer.md](ndf-parallel-organizer.md) — 並列の計画のオーガナイザー
+- [ndf-parallel-organizer.md](ndf-parallel-organizer.md) — 並列開発計画のオーガナイザー
 - [ndf-parallel-other-repo-lanes-and-outside-plan.md](ndf-parallel-other-repo-lanes-and-outside-plan.md) — 計画の所在の一覧
 - [ndf-next-closed-children-subcommands.md](ndf-next-closed-children-subcommands.md) — 11 系のサブコマンドの対応
 - [docs/ndf-parallel-model.md](../ndf-parallel-model.md) — 並行開発の役割と用語

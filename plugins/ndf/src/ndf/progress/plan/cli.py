@@ -1,14 +1,22 @@
 """サブコマンド `ndf lanes`: 計画のステートマシンとレーンのステートマシンを読み書きする（#3097）。
 
-ndf lanes init <plan.json>                       計画の検査を通し、計画のステートマシンと各レーンのステートマシンを未着手で作る
-ndf lanes start <plan.json>                      init と同じに作り（作ってあれば読み）、計画を始めて耐久ワークフローを切り離して起動する
+ndf lanes init <計画のファイル> [<スプリント実行計画のファイル>...]
+                                                 計画の検査を通し、計画のステートマシンと各レーンのステートマシンを未着手で作る。
+                                                 先頭は並列開発計画（レーンが指すスプリント実行計画を続けて渡す）か、
+                                                 単独のスプリント実行計画（レーン 1 つの計画にする。続けて渡さない）
+ndf lanes start <計画のファイル> [<スプリント実行計画のファイル>...]
+                                                 init と同じに作り（作ってあれば、渡したファイルが作成のときと同じかを確かめて読み）、
+                                                 計画を始めて耐久ワークフローを切り離して起動する
+ndf lanes start --resume <計画>                   ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する
 ndf lanes run <計画>                             計画を進める耐久ワークフローを前で流す（start が切り離して打つ）
 ndf lanes wait <計画> [--after <番号>]           計画の知らせ（リクエスト・終わり・止まり）を、渡した番号より後からすべて待って返す
 ndf lanes status <計画>                          計画とレーンのステートマシンから計画の状態を出す
-ndf lanes lane add <計画> <lane.json> [--request <リクエスト>]
+ndf lanes lane add <計画> <lane.json> [<スプリント実行計画のファイル>] [--replace <レーン>/<行>] [--request <リクエスト>]
+                                                 レーンを足す。スプリント実行計画を指すレーンは、そのファイルを渡す。--replace は
+                                                 作業から作った行を中止し、足すレーンへ移す（同じトランザクションで書く）
 ndf lanes set <計画> <レーン> [--touches <場所>...] [--after <先>...] --reason <理由> [--request <リクエスト>]
 ndf lanes move <計画> <元のレーン> <行> <先のレーン> --reason <理由>
-ndf lanes stop <計画> [--now] --reason <理由>       区切りで止める（--now はすぐ中止する）。再開は start を打ち直す
+ndf lanes stop <計画> [--now] --reason <理由>       区切りで止める（--now はすぐ中止する）。再開は start --resume <計画> を打つ
 ndf lanes request close <計画> <リクエスト> --reason <理由>
 ndf lanes question <計画> --wrapper <ラッパーの名前> --question <question.json>
                                                  レーンの質問（AskUserQuestion）をリクエストとして載せる（中継のラッパーが打つ）
@@ -44,11 +52,12 @@ from ndf.core import durable
 from ndf.progress import command, lane, model, store
 from ndf.progress.plan import (
     LANE_SCHEMA,
-    PLAN_SCHEMA,
     RELEASE_RESULTS,
     RELEASED,
+    SPRINT_PLAN,
     TOOL,
     PlanInputError,
+    PlanInputs,
     ReleaseAnswer,
     add_lane,
     ask_request,
@@ -57,11 +66,16 @@ from ndf.progress.plan import (
     create_plan,
     move_row,
     pause_plan,
+    plan_doc_of,
     plan_id,
     read_doc,
+    read_inputs,
+    read_plan_file,
     record_release,
     released_where,
-    start_plan,
+    resume_plan,
+    source_of,
+    start_from,
     status_of,
     stop_plan,
 )
@@ -83,20 +97,54 @@ def _pid(conn: sa.Connection, repo: str, name: str) -> str:
     return pid
 
 
+def _check_start(a: argparse.Namespace, cwd: Path) -> None:
+    """保存先を準備する（旧い形を退避しうる）前に、`start` の引数の組み合わせと `--resume` の計画があるかを確かめる（#4550）。
+
+    計画は保存先を変えずに読む（`store.open_existing`）。保存先が無いか空なら計画も無いとして断り、移行が要る形なら退避せずに止まる。
+    ここでは計画のステートマシンがあるかだけを 1 行で読み、状態は再開するトランザクション（`resume_plan`）で 1 回だけ読む。
+    求めたリポジトリの識別は `a.known_repo` に置き、`_where` が git を打ち直さずに使う。
+    """
+    if a.resume is None:
+        if a.plan_file is None:
+            raise PlanInputError("start には計画のファイルか --resume <計画名> を渡す")
+        return
+    if a.plan_file is not None:
+        raise PlanInputError("start に計画のファイルと --resume を一緒に渡さない（どちらか一方を渡す）")
+    root = command.store_root_of(cwd)
+    url = store.default_url(root)
+    if store.sqlite_path(url) is not None and (not root.is_dir() or not identity.holds_data(root)):
+        raise model.Refused(f"計画 {a.resume} は無い。作るときはファイルを渡す")
+    try:
+        with store.open_existing(url, root) as st, store.transaction(st) as conn:
+            repo = command.repo_id(cwd, st.root)
+            if store.read_machine(conn, plan_id(repo, a.resume)) is None:
+                raise model.Refused(f"計画 {a.resume} は無い。作るときはファイルを渡す")
+    except store.StoreNotReady:
+        raise store.StoreNotReady(
+            f"計画 {a.resume} を再開する前に、ステートマシンの保存先の用意か移行が要る（保存先は変えずに止めた）。"
+            "保存先を用意するコマンド（ndf lanes status など）は、旧い形の保存先を退避する"
+        ) from None
+    a.known_repo = repo
+
+
 def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
-    doc = read_doc(Path(a.plan_file), PLAN_SCHEMA, "計画の設定")
-    start = a.action == "start"
-    existing = store.read_machine(conn, plan_id(repo, doc["name"]))
-    if existing is None:
-        pid = create_plan(conn, repo, doc, start)
-    elif start:
-        pid = existing["id"]
-        start_plan(conn, pid)
+    if a.resume is not None:
+        pid = resume_plan(conn, repo, a.resume)
     else:
-        raise model.Refused(f"計画 {doc['name']} のステートマシンは既にある", current_id=existing["id"])
+        inputs = read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
+        pid = start_from(conn, repo, inputs) if a.action == "start" else _init(conn, repo, inputs)
     view, _ = lane.read_plan(conn, pid)
     summary = f"計画 {view.name} のステートマシンを作った（{model.label(view.state)}・レーン {len(view.lanes)}）"
     return _ok(summary, plan_id=pid, plan=view.name, state=view.state)
+
+
+def _init(conn: sa.Connection, repo: str, inputs: PlanInputs) -> str:
+    """計画を未着手で作る。同じ名前の計画が既にあれば断る。"""
+    doc, sprint_plans = plan_doc_of(inputs)
+    existing = store.read_machine(conn, plan_id(repo, doc["name"]))
+    if existing is not None:
+        raise model.Refused(f"計画 {doc['name']} のステートマシンは既にある", current_id=existing["id"])
+    return create_plan(conn, repo, doc, False, sprint_plans, source_of(inputs))
 
 
 def _cmd_status(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
@@ -115,7 +163,10 @@ def _cmd_status(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
 
 def _cmd_lane_add(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
     decl = read_doc(Path(a.lane_file), LANE_SCHEMA, "レーンの設定")
-    tid = add_lane(conn, _pid(conn, repo, a.plan), decl, a.request)
+    sprint_plan = None if a.sprint_plan_file is None else read_plan_file(Path(a.sprint_plan_file))
+    if sprint_plan is not None and sprint_plan.kind != SPRINT_PLAN:
+        raise PlanInputError(f"lane add の 3 つ目に渡すのはスプリント実行計画だけ: {sprint_plan.path}")
+    tid = add_lane(conn, _pid(conn, repo, a.plan), decl, a.request, sprint_plan, a.replace)
     return _ok(f"計画 {a.plan} にレーン {decl['name']} を足した", lane_machine_id=tid)
 
 
@@ -132,7 +183,7 @@ def _cmd_move(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str
 
 def _cmd_stop(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
     if not a.now:
-        return _pause(a, conn, repo)
+        return _stop_at_boundary(a, conn, repo)
     running = stop_plan(conn, _pid(conn, repo, a.plan), a.reason)
     items = [{"sprint_id": s, "next": result.command("progress", "cancel", s, "--reason", a.reason)} for s in running]
     out = _ok(f"計画 {a.plan} を中止した（実行中のスプリント {len(running)}）", running=running)
@@ -140,12 +191,15 @@ def _cmd_stop(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str
     return out
 
 
-def _pause(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
-    """区切りで止める。実行中の行は終わりまで流れ、再開は同じ名前で `start` を打ち直す。"""
+def _stop_at_boundary(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
+    """区切りで止める。実行中の行は終わりまで流れ、再開は `start --resume <計画>` で同じ名前の計画を選ぶ。
+
+    計画のファイルを渡す `start` は、前のバージョンで作った計画とファイルの要約が合わない計画を断るので、`next` はファイルを要しない形にする。
+    """
     running = pause_plan(conn, _pid(conn, repo, a.plan), a.reason)
     out = _ok(f"計画 {a.plan} を区切りで止めた（終わりまで流す実行中のスプリント {len(running)}）", running=running)
     out["items"] = [{"sprint_id": s} for s in running]
-    out["next"] = result.command(TOOL, "start", ask=("plan-file",))
+    out["next"] = result.command(TOOL, "start", "--resume", a.plan)
     return out
 
 
@@ -273,6 +327,14 @@ COMMANDS: dict[str, Command] = {
 ArgMaker = Callable[[argparse.ArgumentParser], Any]
 
 
+def _replace_ref(value: str) -> tuple[str, str]:
+    """`--replace` の値 `<レーン>/<行>` を（レーン, 行）に分ける（argparse の `type`）。"""
+    name, _, row = value.partition("/")
+    if not name or not row or "/" in row:
+        raise argparse.ArgumentTypeError(f"--replace は <レーン>/<行> の形で渡す: {value}")
+    return name, row
+
+
 def _arg_row(p: argparse.ArgumentParser) -> Any:
     return p.add_argument("row", help="行のキー（r1 など）")
 
@@ -326,11 +388,40 @@ def _row_parser(sub: Any) -> None:
     resumed.set_defaults(row_handler=_row_resumed, row_by_plan=False)
 
 
+# `ndf lanes init`・`start` の計画のファイルの引数の説明（引数のスキーマと commands.md の生成元）
+_PLAN_FILE_HELP = "並列開発計画か、単独のスプリント実行計画のファイル"
+_SPRINT_PLAN_FILES_HELP = (
+    "先頭に並列開発計画を渡すときは、レーンが参照するスプリント実行計画のファイルをすべて続けて渡す。"
+    "先頭にスプリント実行計画を渡すときは、追加のファイルを渡さない"
+)
+
+
+def _start_args(begin: argparse.ArgumentParser) -> None:
+    """start の引数。"""
+    # 計画のファイルを渡して始めるか、--resume で保存済みの計画を選ぶ。引数のスキーマでもどちらか一方だけを通す（`checks.spec_args`）
+    either = ("plan_file", "--resume")
+    head = begin.add_argument(
+        "plan_file", nargs="?", help=_PLAN_FILE_HELP + "（保存済みの計画を名前で選ぶときは、代わりに --resume を渡す）"
+    )
+    head.ndf_one_of = either
+    rest = begin.add_argument("sprint_plan_files", nargs="*", help=_SPRINT_PLAN_FILES_HELP)
+    rest.ndf_requires = ("plan_file",)
+    resume = begin.add_argument(
+        "--resume",
+        metavar="計画",
+        help="ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画のファイルと一緒には渡さない",
+    )
+    resume.ndf_one_of = either
+
+
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog=f"ndf {TOOL}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="action", required=True)
-    for name in ("init", "start"):
-        sub.add_parser(name).add_argument("plan_file")
+    init = sub.add_parser("init")
+    init.add_argument("plan_file", help=_PLAN_FILE_HELP)
+    init.add_argument("sprint_plan_files", nargs="*", help=_SPRINT_PLAN_FILES_HELP)
+    init.set_defaults(resume=None)
+    _start_args(sub.add_parser("start"))
     sub.add_parser("status").add_argument("plan")
     sub.add_parser("run").add_argument("plan")
     wt = sub.add_parser("wait")
@@ -340,6 +431,13 @@ def parser() -> argparse.ArgumentParser:
     add = sub.add_parser("lane").add_subparsers(dest="lane_action", required=True).add_parser("add")
     add.add_argument("plan")
     add.add_argument("lane_file")
+    add.add_argument("sprint_plan_file", nargs="?", help="足すレーンが参照するスプリント実行計画のファイル")
+    add.add_argument(
+        "--replace",
+        type=_replace_ref,
+        metavar="レーン/行",
+        help="作業から作った未着手の行を中止し、足すレーンへ移す（足すレーンは作業 1 つのスプリント実行計画を参照する）",
+    )
     add.add_argument("--request")
     st = sub.add_parser("set")
     st.add_argument("plan")
@@ -378,9 +476,14 @@ def parser() -> argparse.ArgumentParser:
     return ap
 
 
-def _where(cwd: Path) -> run.Where:
-    """計画の保存先を求め、チェックアウトの保存先を用意する。"""
+def _where(cwd: Path, repo: str | None = None) -> run.Where:
+    """計画の保存先を求め、チェックアウトの保存先を用意する。
+
+    リポジトリの識別を前処理で求めてあれば（`repo`）、DB を開いて git を打ち直さずに使う。
+    """
     root, url = command.prepare_checkout_store(cwd)
+    if repo is not None:
+        return run.Where(root=root, url=url, repo=repo, cwd=cwd)
     with store.open_store(url, root) as st:
         return run.Where(root=root, url=url, repo=command.repo_id(cwd, st.root), cwd=cwd)
 
@@ -396,10 +499,17 @@ _AFTER: dict[str, Callable[[dict[str, Any], Path], None]] = {"start": _detach_ru
 _BEFORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {"release": _read_delivered}
 
 
+# 保存先を準備する前に打つ、サブコマンドごとの前処理（保存先を変えずに断れる誤りを先に断る）
+_BEFORE_STORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {"start": _check_start}
+
+
 def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
+    check = _BEFORE_STORE.get(a.action)
+    if check is not None:
+        check(a, cwd)
     if a.action in SESSIONS:
         return SESSIONS[a.action](a, _where(cwd))
-    where = _where(cwd)
+    where = _where(cwd, getattr(a, "known_repo", None))
     before = _BEFORE.get(a.action)
     if before is not None:
         before(a, cwd)

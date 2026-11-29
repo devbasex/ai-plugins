@@ -36,6 +36,18 @@
         "prompt": {
           "type": "string",
           "description": "読み手役への指示の文（reading prompt）"
+        },
+        "target": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["head", "base", "title_sha256", "body_sha256"],
+          "properties": {
+            "head": {"type": "string"},
+            "base": {"type": "string"},
+            "title_sha256": {"type": "string"},
+            "body_sha256": {"type": "string"}
+          },
+          "description": "記録と照らした PR の HEAD・マージ先・題と本文の sha256（本文が無い PR は空文字で計算する）。同じ 1 回の取得の値（reading check）"
         }
       }
     },
@@ -267,6 +279,10 @@
           "missing": {
             "type": "string",
             "description": "質問を出す前に足りないもの（reading check）"
+          },
+          "changed": {
+            "type": "string",
+            "description": "承認資料で見た対象と違った項目（head・base・title_sha256・body_sha256。reading check）"
           },
           "error": {
             "type": "string",

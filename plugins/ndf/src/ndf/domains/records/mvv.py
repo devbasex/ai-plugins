@@ -548,11 +548,13 @@ def record_key(text: str) -> str:
 
 
 class ReviewTarget(NamedTuple):
-    """`record_review` が書く記録の `repo`（`repo_key` の値）・`pr`・`head`（レビューした PR とその head）。"""
+    """`record_review` が書く記録の `repo`（`repo_key` の値）・`pr`・`head`（レビューした PR とその head）・`target`（その PR の
+    GitHub の `<所有者>/<リポジトリ>`。分からなければ None で、記録に `github_repo` を書かない）。"""
 
     repo: str
     pr: int
     head: str
+    target: Optional[str]
 
 
 class ReviewWrite(NamedTuple):
@@ -576,13 +578,14 @@ def failure_cause(step: str, exc: BaseException) -> str:
 def _review_rows_of(target: ReviewTarget, snapshot: Snapshot, found: Sequence[md.Judged], clean: Any) -> list[dict[str, Any]]:
     # 同じ秒の中でも、直した時刻（`md.REVIEW_FIXED_AT`）との前後を見分けられるよう、時刻はマイクロ秒まで書く
     shared = {"at": jsonl.now_exact(), "repo": target.repo, "pr": target.pr, "mvv_version": snapshot.version, "sha256": snapshot.sha256}
+    named = {} if target.target is None else {md.REVIEW_TARGET: md.review_target(target.target)}
     texts = [t for f in found for t in f.free_texts] if clean is not None else []
     shown = dict(zip(texts, clean(texts), strict=True)) if clean is not None and texts else {}
     keyed = [(record_key(str(f.row["text"])), f) for f in found]
     reviews = [{**md.review_entry(f, shown if clean is not None else None), "key": key} for key, f in keyed]
     # 必須の行を先に書く（後の通常の行の失敗で、必須の行が欠けない）
     ordered = sorted(md.one_per_key(reviews), key=lambda e: e["outcome"] not in md.REVIEW_REQUIRED)
-    return [{**shared, "kind": md.MVV_REVIEW, "head": target.head, **e} for e in ordered]
+    return [{**shared, **named, "kind": md.MVV_REVIEW, "head": target.head, **e} for e in ordered]
 
 
 def unwritable(snapshot: Snapshot, rows: Sequence[Mapping[str, Any]], cause: str) -> ReviewWrite:
@@ -603,16 +606,17 @@ class HoldIndex:
     keys: set[str] = field(default_factory=set)
 
 
-def _of_pr_rows(repo: str, pr: int) -> Callable[[Mapping[str, Any]], bool]:
-    return lambda row: row.get("kind") == md.MVV_REVIEW and row.get("repo") == repo and row.get("pr") == pr
+def _of_pr_rows(entry: Mapping[str, Any]) -> Callable[[Mapping[str, Any]], bool]:
+    """`entry` と同じ PR の指摘の記録か（`_of_pr` と同じ照らし方で、種類は指摘の記録に限る）。"""
+    return _of_pr({**entry, "kind": md.MVV_REVIEW})
 
 
-def _skip_unheld(index: HoldIndex, repo: str, pr: int, resolving: dict[str, str], entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _skip_unheld(index: HoldIndex, resolving: dict[str, str], entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """候補 `index` に無いキーの、直した通常の指摘の記録を `entries` と `resolving` から外す。`index` は `size` より後に足された
     行だけを読んで更新する（足された行の PR のキーはすべて候補に足す）。確かめられなければ何も外さない。"""
     if index.size < 0:
         return entries
-    tail = jsonl.read_rows_after(record_path("mvv-validation"), index.size, kind="mvv-validation", wanted=_of_pr_rows(repo, pr))
+    tail = jsonl.read_rows_after(record_path("mvv-validation"), index.size, kind="mvv-validation", wanted=_of_pr_rows(entries[0]))
     if tail is None or tail[1]:
         index.size = -1
         return entries
@@ -655,7 +659,7 @@ def record_review(
     # 通常の指摘を直した記録は、同じキーの保留が通常の指摘の見送りで、その見送りより後に直したときだけ書く（追記の前の読み取りで照らす）
     resolving = {record_key(str(f.row["text"])): str(f.row[md.REVIEW_FIXED_AT]) for f in found if f.plain and f.outcome == md.REVIEW_FIXED}
     if resolving and index is not None:
-        entries = _skip_unheld(index, target.repo, target.pr, resolving, entries)
+        entries = _skip_unheld(index, resolving, entries)
         if not entries:
             return ReviewWrite(0, (), None)
     wrote, left, cause = _append_reviews(entries, resolving, index)
@@ -669,8 +673,10 @@ def record_review(
 
 
 def _of_pr(entry: Mapping[str, Any]) -> Callable[[Mapping[str, Any]], bool]:
-    """`entry` と同じ種類・リポジトリ・PR の記録か。"""
-    return lambda row: all(row.get(k) == entry[k] for k in ("kind", "repo", "pr"))
+    """`entry` と同じ種類・リポジトリ・PR の記録か。GitHub のリポジトリ（`github_repo`）も比べ、無いものどうしは同じとする
+    （見送りの兆候は持たない）。"""
+    named = entry.get(md.REVIEW_TARGET)
+    return lambda row: all(row.get(k) == entry[k] for k in ("kind", "repo", "pr")) and row.get(md.REVIEW_TARGET) == named
 
 
 def _append_missing(

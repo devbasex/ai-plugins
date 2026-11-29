@@ -4,7 +4,7 @@
 
 **レーンの生死の判定に、「conductor が応答を終え、バックグラウンドの作業が 1 つも残っていないまま 10 分が過ぎた」を止まりとして足した。** 判定の種類は `idle_conductor` で、止まりとして知らせる 3 つのうちの 1 つである。
 
-例: 並列の計画 p12 のレーン lracct で、conductor が 04:26 に「Pull Request の CI と cross-review がそろうのを待つ」と書いて応答を終えた。待っていたバックグラウンドの作業は 04:50 までに終わったが、完了の通知が conductor へ渡らなかった。耐久ワークフローは 05:00 の周で、conductor の会話の記録の最後の応答が終わっていること・終わったバックグラウンドの作業を除くと残りが 0 件であること・最後に動いた時刻（04:50）から 10 分が過ぎたことを読み、計画のステートマシンへ `lane_stalled` のリクエストを開く。リクエストの中身には最後に動いた時刻（`moved`）とバックグラウンドの作業の数（`background: 0`）が載り、オーガナイザーは `ndf lanes wait <計画>` でそれを受け取る。
+例: 並列開発計画 p12 のレーン lracct で、conductor が 04:26 に「Pull Request の CI と cross-review がそろうのを待つ」と書いて応答を終えた。待っていたバックグラウンドの作業は 04:50 までに終わったが、完了の通知が conductor へ渡らなかった。耐久ワークフローは 05:00 の周で、conductor の会話の記録の最後の応答が終わっていること・終わったバックグラウンドの作業を除くと残りが 0 件であること・最後に動いた時刻（04:50）から 10 分が過ぎたことを読み、計画のステートマシンへ `lane_stalled` のリクエストを開く。リクエストの中身には最後に動いた時刻（`moved`）とバックグラウンドの作業の数（`background: 0`）が載り、オーガナイザーは `ndf lanes wait <計画>` でそれを受け取る。
 
 **この判定が無かったときは、conductor のラッパーのプロセスが動いていれば `alive` だった。** lracct では 04:26 から 07:20 までの約 3 時間、人が画面を見るまで誰も気づかなかった。
 
@@ -260,7 +260,7 @@ Stop の hook が書き、`ndf relay ls --activity` が読む。
 
 ## 関連リンク
 
-- [ndf-parallel-organizer.md](ndf-parallel-organizer.md) — 並列の計画の全体
+- [ndf-parallel-organizer.md](ndf-parallel-organizer.md) — 並列開発計画の全体
 - [ndf-parallel-machine-plan-limit.md](ndf-parallel-machine-plan-limit.md) — レーンの同時実行の制御と `ndf relay ls`・`ndf lanes status`
 - [ndf-parallel-durable-lane-launch.md](ndf-parallel-durable-lane-launch.md) — 耐久ワークフローがレーンの起動と再起動を打つ分担
 - [ndf-relay-segment-restart.md](ndf-relay-segment-restart.md) — ラッパーのセグメントの切り替えと Stop の hook

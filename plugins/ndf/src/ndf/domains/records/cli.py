@@ -21,6 +21,7 @@
     ndf records gws-check                          # gws の認証を確かめる
     ndf records reading prompt|add --file <JSON>   # 読み手役への指示・確認の記録
     ndf records reading check --gate <design|release> --pr <番号> [--material <ファイル>] --questions-out <ファイル>
+                                   [--head <sha>] [--base <ブランチ>] [--title-sha256 <値>] [--body-sha256 <値>]
                                                    # 承認の質問を作り直し、出す前に足りないもの（#4446）
 
 どのサブコマンドも今の位置（`--cwd`。既定はカレントディレクトリ）のリポジトリを対象にする。
@@ -65,6 +66,7 @@ from ndf.domains.records import (
     usage,
 )
 from ndf.core import branch_strategy, durable, start_point
+from ndf.core.plan import runner as plan_runner
 from ndf.progress import command, definition, flow, invoke, model, stage_inputs, store
 from ndf.progress.invoke import INPUT_ENV
 from ndf.domains.records import glossary_decide as gd
@@ -83,9 +85,10 @@ def _root(args: argparse.Namespace) -> Path:
     return Git(where).toplevel()
 
 
-def _hub(root: Path, remote: str | None = None) -> github_mod.GitHub:
-    """`root` のリモート（`remote` を省けば解く）の GitHub。解き済みのリモート名を渡すと解き直さない。"""
-    return _repo_hub(Git(root).remote_repo(remote))
+def _hub(root: Path, remote: str | None = None, repo: str | None = None) -> github_mod.GitHub:
+    """`root` のリモート（`remote` を省けば解く）の GitHub。解き済みのリモート名を渡すと解き直さず、そのリモートの
+    `<所有者>/<リポジトリ>`（`repo`）も渡すと URL を読み直さない。"""
+    return _repo_hub(repo if repo is not None else Git(root).remote_repo(remote))
 
 
 def _repo_hub(repo: str) -> github_mod.GitHub:
@@ -238,16 +241,17 @@ class _InputError(Exception):
 def _env_inputs(gate: str, inputs: Any) -> dict[str, Any]:
     """`NDF_STAGE_INPUT` の値を、プランが組むのと同じ規則（工程の入力の規約 `stage-in` と工程の入力のキー）で確かめて返す。
 
-    工程の入力の規則はモードに依らないので、判定のステップを持つ工程の文書から `mode` を読まずに定義を作る。規約の誤りが
-    1 件でもあれば `invalid`（`{"context": {...}}` の形もここで落ちる）、無くてキーが足りなければ `input_missing`。
+    工程の入力の規則はモードに依らないので、判定のステップを持ちうる工程の文書から `mode` を読まずに定義を作る。どれかの工程の
+    規則に合えば受ける。どれにも合わないとき、規約の誤りが無くキーだけが足りない工程があれば `input_missing`、無ければ
+    最初の工程の規約の誤りを `invalid` にする（`{"context": {...}}` の形もここで落ちる）。
     """
-    stage = definition.stage_io(mvv_gate.GATE_STAGES[gate])
-    got = definition.stage_input_errors(stage, inputs)
+    checked = [definition.stage_input_errors(definition.stage_io(name), inputs) for name in mvv_gate.GATE_STAGES[gate]]
+    if any(not got.schema and not got.missing for got in checked):
+        return dict(inputs)
+    got = next((got for got in checked if not got.schema), checked[0])
     if got.schema:
         raise _InputError("invalid", f"工程の入力（環境変数 {INPUT_ENV}）の形が合わない: " + "; ".join(got.schema))
-    if got.missing:
-        raise _InputError("input_missing", f"工程の入力（環境変数 {INPUT_ENV}）にキーが足りない: " + "; ".join(got.missing))
-    return dict(inputs)
+    raise _InputError("input_missing", f"工程の入力（環境変数 {INPUT_ENV}）にキーが足りない: " + "; ".join(got.missing))
 
 
 def _mvv_inputs(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -281,13 +285,11 @@ OTHER_PR = "判定する PR が承認する PR と違うので判定しない"
 
 
 def _mvv_gate(args: argparse.Namespace, root: Path) -> dict[str, Any]:
-    if args.expect_pr is not None and args.gate != mvv_gate.RELEASE:
-        return result.stopped(TOOL, "invalid", f"--expect-pr は --gate {mvv_gate.RELEASE} のときだけ渡せる")
     try:
         inputs = _mvv_inputs(args, root)
     except _InputError as exc:
         return exc.stopped if exc.stopped is not None else result.stopped(TOOL, exc.kind, exc.summary)
-    if args.expect_pr is not None:
+    if args.expect_pr is not None and args.gate == mvv_gate.RELEASE:
         # 判定に使う入力そのものと比べる（gate の中は変えない）。比べるだけなので GitHub へつながない
         try:
             judged: int | None = mvv_gate.release_pr(inputs)
@@ -296,7 +298,17 @@ def _mvv_gate(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         if judged is not None and judged != args.expect_pr:
             return result.stopped(TOOL, "not_applicable", OTHER_PR)
     warnings: list[dict[str, Any]] = []
-    out = mvv_gate.gate(root, args.gate, inputs, _hub, warnings=warnings)
+    if args.no_skip:
+        inputs = {**inputs, mvv_gate.NO_SKIP: True}
+    if args.expect_pr is not None:
+        # 設計の判定する PR は作業場所のブランチで決まるので、gate の中で PR の中身を読む前に比べる
+        inputs = {**inputs, mvv_gate.EXPECT_PR: args.expect_pr}
+    try:
+        out = mvv_gate.gate(root, args.gate, inputs, _hub, warnings=warnings)
+    except mvv_gate.OtherPull:
+        return result.stopped(TOOL, "not_applicable", OTHER_PR)
+    except mvv_gate.StaleReview as exc:
+        return result.stopped(TOOL, plan_runner.APPROVAL_STALE, str(exc))
     summary = "MVV 判定で承認ゲートを省く" if out["skip"] else "承認ゲートを人へ問う: " + " / ".join(out["why"])
     return result.result(TOOL, result.OK, summary, warnings, outputs={model.MVV_KEY: out})
 
@@ -530,7 +542,8 @@ def _reading_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     """承認の質問を作り直して `--questions-out` へ書き、記録と突き合わせる（#4446 の「承認を問う側の手順」の 1）。"""
     material = (root / args.material.expanduser()) if args.material is not None else None
     try:
-        missing, questions = reading.check(args.gate, args.pr, material, root, _repo_hub)
+        expected = {k: getattr(args, k) for k in reading.TARGET_KEYS}
+        missing, questions, target, changed = reading.check(args.gate, args.pr, material, root, _repo_hub, expected)
         (root / args.questions_out.expanduser()).write_text(
             json.dumps({"questions": questions}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
@@ -540,11 +553,19 @@ def _reading_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         return result.stopped(TOOL, "precondition", f"記録か承認資料か質問のファイルを読み書きできない: {exc}")
     except (github_mod.GitHubError, reading.HeadUnknown) as exc:
         return result.stopped(TOOL, "unknown", f"承認する PR を GitHub から読めない: {exc}")
+    shown = {"target": target}
+    if changed:  # 承認資料が古い。記録の有無より先に知らせる（資料と回答のコマンドを取り直してから打ち直す）
+        detail = "承認資料で見た対象と今の PR が違う: " + "・".join(changed)
+        return result.stopped(TOOL, "precondition", detail, items=[{"changed": key} for key in changed], metrics=shown)
     if missing:
         detail = "読み手役が確認した記録が足りない: " + "・".join(missing)
-        return result.stopped(TOOL, "precondition", detail, items=[{"missing": word} for word in missing])
+        return result.stopped(TOOL, "precondition", detail, items=[{"missing": word} for word in missing], metrics=shown)
     return result.result(
-        TOOL, result.OK, "読み手役が確認した記録は、質問・承認する PR・承認資料に合う", outputs={"questions": str(args.questions_out)}
+        TOOL,
+        result.OK,
+        "読み手役が確認した記録は、質問・承認する PR・承認資料に合う",
+        outputs={"questions": str(args.questions_out)},
+        metrics=shown,
     )
 
 
@@ -607,9 +628,11 @@ def _add_mvv(sub: Any) -> None:
         "--expect-pr",
         type=int,
         default=None,
-        help="承認する PR の番号（--gate release のときだけ）。判定に使う入力の PR と違えば、PR を読まず判定もコメントもせずに"
-        " not_applicable で止まる",
+        help="承認する PR の番号。判定に使う PR（release は入力の pr。design は入力の worktree のブランチの開いた PR で、"
+        "worktree が無ければ対象のリポジトリのルートのブランチの開いた PR）と違えば、PR の中身を読まず判定もコメントもせずに "
+        "not_applicable で止まる",
     )
+    gate.add_argument("--no-skip", action="store_true", help="承認ゲートを省かない（承認でない回答が残るとき）")
     gate.set_defaults(handler=_mvv_gate)
     cite = m.add_parser("cite")
     cite.add_argument(
@@ -733,6 +756,10 @@ def _add_reading(sub: Any) -> None:
     c.add_argument("--pr", type=int, required=True, help="承認する PR の番号")
     c.add_argument("--material", type=Path, help="会話のセッションのリリースで present に渡す承認資料のファイル")
     c.add_argument("--questions-out", type=Path, required=True, help="作り直した承認の質問（questions）を書くファイル")
+    c.add_argument("--head", help="承認資料で見た PR の HEAD（違えば止まる）")
+    c.add_argument("--base", help="承認資料で見た PR のマージ先（違えば止まる）")
+    c.add_argument("--title-sha256", help="承認資料で見た PR の題の sha256（違えば止まる）")
+    c.add_argument("--body-sha256", help="承認資料で見た PR の本文の sha256（違えば止まる）")
     c.set_defaults(handler=_reading_check)
 
 

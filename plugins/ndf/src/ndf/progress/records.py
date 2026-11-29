@@ -10,7 +10,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import timedelta, timezone
 from functools import partial
 from pathlib import Path
@@ -48,6 +49,8 @@ class View(Protocol):
     def context(self) -> dict[str, Any]: ...
 
     def input_context(self) -> dict[str, Any]: ...
+
+    def last_pr(self) -> Optional[int]: ...
 
 
 # 課題と PR の本文の読み書きと、その GitHub の実装（書き換えの関数と同じ場所に置く）
@@ -117,21 +120,60 @@ def replace_section(body: str, heading: str, content: str) -> str:
     return f"{body.rstrip(chr(10))}\n\n{block}" if body.strip() else block
 
 
-def _targets(v: View, cwd: Path) -> tuple[list[tuple[str, int, str, str]], list[str]]:
+def _targets(v: View, cwd: Path) -> tuple[list[tuple[str, int, str, str]], list["SyncFailure"]]:
     """書き先ごとの（種類・番号・見出し・中身）と、中身を作れなかった書き先の誤り。"""
     ctx = v.context()
     out = [("issue", int(n), ISSUE_SECTION, issue_section(v)) for n in ctx["issues"]]
-    if "pr" not in ctx:
+    # 開き直しで文脈から `pr` が外れても、前に記録した PR の欄を書き直す
+    pr = ctx["pr"] if "pr" in ctx else v.last_pr()
+    if pr is None:
         return out, []
     try:
-        out.append(("pr", int(ctx["pr"]), PR_SECTION, pr_section(v, pr_tables(v, cwd))))
+        out.append(("pr", int(pr), PR_SECTION, pr_section(v, pr_tables(v, cwd))))
     except (RequirementsError, GitError, branch_strategy.StrategyError) as exc:
-        why = exc.detail if isinstance(exc, RequirementsError) else exc.reason if isinstance(exc, branch_strategy.StrategyError) else exc
-        return out, [f"pr #{ctx['pr']} の進捗記録を書けない: {why}"]
+        why = (
+            exc.detail if isinstance(exc, RequirementsError) else exc.reason if isinstance(exc, branch_strategy.StrategyError) else str(exc)
+        )
+        return out, [SyncFailure("pr", int(pr), "Git", 0, why)]
     return out, []
 
 
-def sync_records(v: View, cwd: Path, make: Callable[[Path], Records]) -> tuple[list[dict[str, Any]], list[str]]:
+@dataclass(frozen=True)
+class SyncFailure:
+    """書けなかった進捗記録。`target`・`number` は保存先（保存先を作れなければ None）、`source` は失敗した接続先、
+    `status` は HTTP の状態（無ければ 0）。`detail` は例外の文で、GitHub の応答本文を含むので保存しない（`stored`）。
+    """
+
+    target: Optional[str]
+    number: Optional[int]
+    source: str
+    status: int
+    detail: str
+
+    def __str__(self) -> str:
+        return f"{_where(self.target, self.number)}進捗記録を書けない: {self.detail}"
+
+    def stored(self) -> dict[str, Any]:
+        """進捗の DB に残してよい値（対象の種別・番号と失敗の分類）。"""
+        return {"target": self.target, "number": self.number, "source": self.source, "status": self.status}
+
+
+def _where(target: Optional[str], number: Optional[int]) -> str:
+    return f"{target} #{number} の" if target is not None else ""
+
+
+def failure_summary(stored: Mapping[str, Any]) -> str:
+    """残した値（`SyncFailure.stored`）から組む、書けなかったことの文。"""
+    http = f"。HTTP {stored['status']}" if stored["status"] else ""
+    return f"{_where(stored['target'], stored['number'])}進捗記録を書けない（{stored['source']} の失敗{http}）"
+
+
+def _sync_failure(exc: Exception, target: Optional[str] = None, number: Optional[int] = None) -> SyncFailure:
+    source = "GitHub" if isinstance(exc, GitHubError) else "Git"
+    return SyncFailure(target, number, source, getattr(exc, "status", 0), str(exc))
+
+
+def sync_records(v: View, cwd: Path, make: Callable[[Path], Records]) -> tuple[list[dict[str, Any]], list[SyncFailure]]:
     """課題と PR の本文の進捗のセクションを、ステートマシンの終了のマーカーから書き直す。書けなかった保存先は誤りに載せる。
 
     `make` は保存先を作る（`run.Env.records`）。
@@ -139,7 +181,7 @@ def sync_records(v: View, cwd: Path, make: Callable[[Path], Records]) -> tuple[l
     try:
         records = make(cwd)
     except (GitError, GitHubError) as exc:
-        return [], [f"進捗記録を書けない: {exc}"]
+        return [], [_sync_failure(exc)]
     items: list[dict[str, Any]] = []
     targets, errors = _targets(v, cwd)
     locks = issue_body.BodyLocks(cwd)
@@ -148,5 +190,5 @@ def sync_records(v: View, cwd: Path, make: Callable[[Path], Records]) -> tuple[l
             got = issue_body.rewrite(records, locks, number, partial(replace_section, heading=heading, content=content))
             items.append({"kind": kind, "number": number, "changed": got.wrote})
         except (GitError, GitHubError, Timeout, issue_body.LockError) as exc:
-            errors.append(f"{kind} #{number} の進捗記録を書けない: {exc}")
+            errors.append(_sync_failure(exc, kind, number))
     return items, errors

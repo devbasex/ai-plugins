@@ -129,7 +129,7 @@ def _posted_at(run: _Run, repo: str, comment_id: str) -> Optional[str]:
     url = f"{repo}#{comment_id}"
     if url not in run.times:
         try:
-            raw = run.hub.rest("GET", f"/repos/{run.hub.repo}/issues/comments/{comment_id}")
+            raw = run.hub.comment(int(comment_id))
         except GitHubError as exc:
             if not unreadable(exc):
                 raise

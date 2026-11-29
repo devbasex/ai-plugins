@@ -19,8 +19,17 @@ from ndf.domains.crossreview import criteria_decide, scope_decide
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.records import mvv
 
-# ラウンドの上限の既定の方針（contracts/limits/）
+# ラウンドの上限の既定の方針（contracts/limits/）。実装の PR と、設計の PR で分ける（#3780）
 MAX_ROUNDS = "cross-review.max-rounds"
+DESIGN_MAX_ROUNDS = "cross-review.max-rounds.design"
+# `.ndf/review.json` が秒と費用の上限を書かないときの既定の方針（#2468）。ラウンド数には置かない
+MAX_SECONDS = "cross-review.max-seconds"
+MAX_USD = "cross-review.max-usd"
+
+
+def default_max_rounds(every_section: bool) -> int:
+    """`--max-rounds` を省いたときの上限（`every_section` なら設計の PR の値）。"""
+    return int(limits.value(DESIGN_MAX_ROUNDS if every_section else MAX_ROUNDS, "count"))
 
 
 class DriveStopped(Exception):
@@ -39,7 +48,9 @@ class RunConfig:
     名前の `base` は取得と表示にだけ使う。`reviewers` は起動の前に決めた席（`participants.review_seats`。書き換えない）、
     `may_fill` は席を埋めてよいか（名指しが 1 者なら偽）、`prefilled` は `allowed` のために起動の前に埋めた席（#3955）。
     `unit` はレビューの単位の指示の中身（単位の経路でなければ空。#4369）。`check_pr` は読んだ PR の確認を呼び手が求めるか
-    （`--reviewed-pr-out`。真なら同じ PR を読んだラウンドだけを差分の起点と収束の再利用に使う。#4369）。"""
+    （`--reviewed-pr-out` か `--follow-base`。真なら同じ PR を読んだラウンドだけを差分の起点と収束の再利用に使う。#4369・PR 4638 の r1-7）。`follow_base` は
+    `base` でなく PR の今のマージ先を比較元にするか（`--follow-base`。真なら同じマージ先のラウンドだけを差分の起点と
+    収束の再利用に使う。#3702）。"""
 
     worktree: Path
     branch: str
@@ -48,7 +59,7 @@ class RunConfig:
     state_dir: Path
     every_section: bool
     reviewers: tuple[str, ...]
-    max_rounds: int = field(default_factory=lambda: int(limits.value(MAX_ROUNDS, "count")))
+    max_rounds: int = field(default_factory=lambda: default_max_rounds(False))
     handed: tuple[fin.Handed, ...] = ()
     fixer: str = participants.FIXER
     # 実行者のメインディレクトリと、そこから同期の前に読んだレビューの設定（認可と同じ解決を使う。PR 3944 の r4-1・r4-4）
@@ -59,6 +70,7 @@ class RunConfig:
     prefilled: tuple[scope_decide.Filled, ...] = ()
     unit: str = ""
     check_pr: bool = False
+    follow_base: bool = False
 
 
 def settings_path(root: Path, file_id: str) -> Path:
@@ -70,11 +82,20 @@ def settings_path(root: Path, file_id: str) -> Path:
 class ReviewSettings(NamedTuple):
     """実行者のメインディレクトリの `.ndf/review.json`（同期の前に読む。PR 3944 の r4-1）。`focus` は重点（基準 3。#3941）、
     `raw` はファイルのバイト列（無ければ None。PR の head の同じパスと比べる）。`fixer_sessions` は修正担当の会話を
-    保存して続けるか（#4013。既定は偽）。"""
+    保存して続けるか（#4013。既定は偽）。`limits` は費用と時間の上限で、`read_settings` が秒と費用の既定を入れて返す（#2468）。"""
 
     focus: tuple[str, ...] = ()
     raw: Optional[bytes] = None
     fixer_sessions: bool = False
+    limits: criteria_decide.ProjectLimits = criteria_decide.ProjectLimits()
+    limits_ignored: bool = False  # リンクを通した設定のため limits を読まなかった（警告に載せる）
+
+
+def _with_defaults(declared: criteria_decide.ProjectLimits) -> criteria_decide.ProjectLimits:
+    """書かれた上限に、書かれていない秒と費用の既定を足す（#2468）。"""
+    seconds = limits.value(MAX_SECONDS, "seconds") if declared.seconds is None else declared.seconds
+    usd = limits.value(MAX_USD, "count") if declared.usd is None else declared.usd
+    return declared._replace(seconds=seconds, usd=usd)
 
 
 def _inside(path: Path, tree: Path) -> bool:
@@ -83,17 +104,19 @@ def _inside(path: Path, tree: Path) -> bool:
 
 
 def read_settings(main: Path, worktree: Path) -> ReviewSettings:
-    """`main` の下の `.ndf/review.json`。無ければ空。読めない・形が違えば `ReviewDeclInvalid`。
+    """`main` の下の `.ndf/review.json`。無ければ秒と費用の上限の既定だけを持つ。読めない・形が違えば `ReviewDeclInvalid`。
 
     `fixer_sessions` が真の設定は、たどった先の実体がレビューする `worktree` の外にあるときだけ受ける（PR が書き換えられる
-    場所の値で会話の保存を有効にしない。#4013）。"""
+    場所の値で会話の保存を有効にしない。#4013）。`limits` は、`.ndf` と `review.json` のどちらもシンボリックリンクでない
+    ときだけ読む。どちらかがリンクなら、キーの有無も値も見ずに既定を使う（リンク先は PR が書き換えられることがあり、PR に
+    上限を変えさせず、形の違う値でレビューを止めさせもしない。#2468）。"""
     path = settings_path(main, "review")  # 表 ndf-files の行
     try:
         present = participants.setting_present(path)
     except participants.SettingUnreadable as exc:
         raise criteria_decide.ReviewDeclInvalid(str(exc)) from exc
     if not present:
-        return ReviewSettings()
+        return ReviewSettings(limits=_with_defaults(criteria_decide.ProjectLimits()))
     real = Path(os.path.realpath(path))
     try:
         raw = real.read_bytes()
@@ -102,14 +125,19 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
         raise criteria_decide.ReviewDeclInvalid(f"{path} を読めない: {exc}") from exc
     focus = criteria_decide.focus_of(parsed, str(path))
     saved = criteria_decide.fixer_sessions_of(parsed, str(path))
+    # 信頼できる置き方かを先に決め、リンクを通した設定の limits は検証もしない
+    linked = path.parent.is_symlink() or path.is_symlink()
+    declared = criteria_decide.ProjectLimits() if linked else criteria_decide.project_limits_of(parsed, str(path))
     tree = Path(os.path.realpath(worktree))
     if saved and _inside(real, tree):
         raise criteria_decide.ReviewDeclInvalid(
             f"{path} の実体 {real} がレビューする worktree {tree} の中にある。PR が書き換えられる場所の "
             f"{criteria_decide.FIXER_SESSIONS} で会話の保存を有効にしないので、メインディレクトリに通常のファイルとして置く"
         )
-    return ReviewSettings(focus, raw, saved)
+    return ReviewSettings(focus, raw, saved, _with_defaults(declared), linked)
 
+
+LIMITS_IGNORED = "メインディレクトリの .ndf か review.json がシンボリックリンクなので、limits は読まず既定の上限を使う（リンク先は PR が書き換えられることがある）"
 
 # PR の head のレビューの設定が実行者の設定と違うときの注意（PR 3944 の r3-1）
 FOCUS_DIFFERS = (

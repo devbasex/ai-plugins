@@ -44,6 +44,10 @@
           "type": "string",
           "description": "手のステップ（next・wait・work。ステップの手のときだけ）"
         },
+        "gate": {
+          "type": "object",
+          "description": "承認ゲートの質問（question）"
+        },
         "seqs": {
           "type": "array",
           "items": {
@@ -84,6 +88,14 @@
             "type": "object"
           },
           "description": "事象の並び（show）"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "確かめたリリースのリクエストの ID（request-status）"
+        },
+        "valid": {
+          "type": "boolean",
+          "description": "リリースのリクエストの ID が今の質問のものか（request-status）"
         },
         "cancelled_rows": {
           "type": "integer",

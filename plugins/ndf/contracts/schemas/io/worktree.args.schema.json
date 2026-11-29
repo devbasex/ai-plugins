@@ -65,6 +65,10 @@
         "--state-dir": {
           "type": "string",
           "description": "スプリントの状態の保存先。渡すとブランチ戦略の設定の全体をスナップショットとして書く（スプリントの開始）"
+        },
+        "--require-fetch": {
+          "type": "boolean",
+          "description": "ベースブランチを指定して取得し、取れなければ作らずに止める（既定は取得済みの参照で続ける）"
         }
       },
       "required": [
@@ -228,6 +232,37 @@
       "required": [
         "subcommand",
         "prs"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "remove",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--machine": {
+          "type": "string",
+          "description": "作り直しを記録したステートマシンの ID"
+        },
+        "--redo": {
+          "type": "integer",
+          "description": "`ndf progress show <ID>` の履歴にある `redo_recorded` の `payload.redo` の値"
+        },
+        "--no-wait": {
+          "type": "boolean",
+          "description": "メインディレクトリの排他を待たず、取れなければすぐに止まる"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--machine",
+        "--redo"
       ]
     },
     {

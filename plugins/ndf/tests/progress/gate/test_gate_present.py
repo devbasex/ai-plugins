@@ -13,6 +13,8 @@ from ndf.adapters.github import FileAt, GitHubError
 from ndf.contracts import result
 from ndf.progress import gate, invoke, model, run
 
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 BY = "service:factory"
 
 
@@ -60,7 +62,9 @@ def _hub(head, text=None):
     config = text if text is not None else json.dumps({"branch_strategy": {"branches": {"base": "develop", "production": "main"}}})
     return SimpleNamespace(
         repo="o/r",
-        pull=lambda n: SimpleNamespace(head_sha=head, base_ref="develop", number=n, body="本文", title="題"),
+        pull=lambda n: SimpleNamespace(
+            head_sha=head, base_ref="develop", number=n, body="本文", title="題", merged=False, head_ref="sprint/x", cross_repository=False
+        ),
         branch_file=lambda base, path: FileAt("o/r", config, "c1"),
     )
 

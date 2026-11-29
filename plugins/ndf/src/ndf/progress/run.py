@@ -10,7 +10,9 @@
   `routes` を持つ（SF8）。終了コードは停止理由の種類から引く
 - 承認ゲート（`ndf.listen`）とプランの中の承認ゲートは、行を実行中のまま `work` を抜け、`next` が `gate` と `routes` を返す。
   回答は `answer`（と `ndf answer`。`ndf.progress.gate`）が事象 `answered` で残す。変更要求には指摘ファイルが要る（3365-4）。
-  直前の MVV 判定が省けると決めた承認ゲートは、回答した者 `service:mvv` の承認を書いて人へ質問せずに通す（#3745）
+  書かれた回答を読む手と、回答が見た対象は `ndf.progress.run_approval` が持つ。
+  直前の MVV 判定が省けると決めた承認ゲートは、回答した者 `service:mvv` の承認を書いて人へ質問せずに通す（#3745）。
+  手で終えた承認ゲートの工程は承認を読むまで終了にせず、同じ対象の先の承認があれば質問せずに通す（#4520）
 - スプリントの完了と同じトランザクションで `Env.ended` を打つ（レーンの行を終える口。決定 17。`ndf.progress.gate.lane_env`）
 - 工程の出力は工程の出力の規約で照らしてから終了のマーカーを付ける。合わなければマーカーを付けず失敗にする（受け入れ条件 8）
 - 課題の工程表とスプリント PR の「通した工程」は終了のマーカーから作る（受け入れ条件 6）。書けなくても工程は進め、`resync` で揃え直せる（3377-9）
@@ -20,25 +22,51 @@ from __future__ import annotations
 
 import argparse
 import functools
-import hashlib
 import json
 import subprocess
 import time
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
-from enum import StrEnum
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf import process_group
 from ndf.contracts import causes, facts, limits, result
 from ndf.contracts.worker_kinds import Recorded
-from ndf.core import durable
+from ndf.core import durable, merge_approval
 from ndf.core.plan import cli as plan_cli
-from ndf.progress import command, definition, invoke, issue_values, model, requirements_stage, stages, store
-from ndf.progress.folding import REQUEST_CHANGES, StepProgress, answer_word, step_progress
-from ndf.progress.records import Records, github_records, sync_records
+from ndf.core.plan import runner as plan_runner
+from ndf.progress import (
+    approval_decide,
+    command,
+    definition,
+    delivery_decide,
+    design_record,
+    invoke,
+    issue_values,
+    model,
+    redo,
+    requirements_stage,
+    stages,
+    store,
+    units_guard,
+)
+from ndf.progress.folding import (
+    KEEP_STEPS,
+    REQUEST_CHANGES,
+    Action,
+    Move,
+    StepProgress,
+    answer_word,
+    notes_text,
+    reading_run,
+    stage_output,
+    start_progress,
+    step_progress,
+)
+from ndf.progress.records import Records, SyncFailure, github_records, sync_records
+from ndf.progress.run_approval import approved_seen, consume_answer, prior_approval, standing_approval
 from ndf.progress.run_view import (
     ACTOR,
     ANSWERED,
@@ -50,11 +78,15 @@ from ndf.progress.run_view import (
     STEP_EVENT,
     StageAnswers,
     View,
+    completion_sync_drafts,
+    event_payload,
+    last_event,
     migrated_order,
     migration_drafts,
-    event_payload,
-    read_accepted_head,
     released_answer,
+    resync_drafts,
+    sync_warnings,
+    work_root,
 )
 
 TOOL = __package__.rpartition(".")[2]
@@ -66,8 +98,7 @@ REJECTED = answer_word("rejected")
 # 外から待つ問い合わせの間隔と、作業が排他を取るまでの待ちの間隔（どちらも設定の値）
 WAIT_POLL = plan_cli.WAIT_POLL
 LOCK_POLL = durable.POLL
-# 作業の保存先（チェックアウトの保存先の下）と、起動した作業が排他を取るまで置く起動のマーカー（作業の保存先の下）
-WORK_DIR = "progress-work"
+# 起動した作業が排他を取るまで置く起動のマーカー（作業の保存先 `work_root` の下）
 LAUNCH_FILE = "launched.json"
 
 
@@ -114,30 +145,7 @@ def _write(st: store.Store, machine_id: str, *drafts: model.EventDraft) -> list[
 # --- 次の 1 手（純粋な判断） ----------------------------------------------------------------
 
 
-class Action(StrEnum):
-    """次の 1 手の種類（値は結果 JSON の `metrics.move` に載る）。"""
-
-    DONE = "done"
-    COMPLETE = "complete"
-    START = "start"
-    RESUME = "resume"
-    GATE = "gate"
-    CONSUME = "consume"
-    FAILED = "failed"
-
-
-@dataclass(frozen=True)
-class Move:
-    """次の 1 手。"""
-
-    action: Action
-    stage: Optional[stages.StageDef] = None
-    step: Optional[stages.StepDef] = None
-    progress: Optional[StepProgress] = None
-    event: Optional[model.Event] = None
-
-
-def _last(events: Iterable[model.Event], kind: str) -> Optional[model.Event]:
+def _last_of_kind(events: Iterable[model.Event], kind: str) -> Optional[model.Event]:
     found = None
     for ev in events:
         if ev.draft.kind == kind:
@@ -168,15 +176,24 @@ def _reopen(v: View, s: stages.StageDef, prog: StepProgress) -> None:
 
 def _running_move(v: View, s: stages.StageDef) -> Move:
     prog = step_progress(v, s.name)
-    _reopen(v, s, prog)
+    by_hand = prog.held_finish is not None
+    if not by_hand:
+        _reopen(v, s, prog)
     step = prog.next_step(s)
     if step is None:
         return Move(Action.RESUME, s, None, prog)
     listen = invoke.is_listen(step)
-    answer = None if _void_answer(v, prog.answer, step.gate) else prog.answer
+    # 失効した承認は読まずに待ちにする。回答を読む手で断ると、質問が待ちにならず回答し直せない
+    rejected = listen and prog.answer_value() == invoke.APPROVED and step.gate in prog.rejecting
+    void = rejected or _void_answer(v, prog.answer, step.gate)
+    answer = None if void else prog.answer
     waiting = listen or (prog.waiting is not None and prog.waiting["step"] == step.id)
-    held = prog.waiting is not None or step.id in prog.held
-    skip = listen and not held and model.mvv_skip(prog.done, s.mvv_before(step.id), step.gate) is not None
+    # 手で終えた回答待ちは、前に流したステップの判定でなく `finish` が打った判定があるときだけ省く
+    held = prog.hand_judged is None if by_hand else step.id in prog.held
+    # 承認でない回答が残る承認ゲートは、判定で省かない
+    objected = listen and approval_decide.skip_barred(v.stage_events(s.name), step.gate, s.mvv_before(step.id))
+    undecided = listen and prog.waiting is None and not held and not objected
+    skip = undecided and model.mvv_skip(prog.done, s.mvv_before(step.id), step.gate) is not None
     if waiting and answer is None and not skip:
         return Move(Action.GATE, s, step, prog)
     return Move(Action.CONSUME if listen else Action.RESUME, s, step, prog, answer)
@@ -192,7 +209,7 @@ def decide(v: View) -> Move:
         if model.is_terminal(state):
             continue
         if state == "failed":
-            return Move(Action.FAILED, s, event=_last(v.row_events(s.name), FAILED))
+            return Move(Action.FAILED, s, event=last_event(v.row_events(s.name), FAILED))
         if state == "running":
             return _running_move(v, s)
         return Move(Action.START, s)
@@ -245,7 +262,7 @@ def failed_routes(machine_id: str, stage: str) -> dict[str, Any]:
 
 
 # 承認の後に承認の対象が変わった・有効な承認が無いマージの停止理由（`ndf ci merge --production-gate stale`。#4409）
-APPROVAL_STALE = "approval_stale"
+APPROVAL_STALE = plan_runner.APPROVAL_STALE
 
 
 def stale_routes(machine_id: str, stage: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -288,9 +305,13 @@ def _failed_report(v: View, m: Move) -> dict[str, Any]:
 def report(v: View, m: Move) -> dict[str, Any]:
     """副作用の無い 1 手の結果（`wait`・`show` と、`next` が流せない手）。"""
     if m.action == Action.DONE:
-        return result.result(TOOL, result.OK, f"ステートマシン {v.machine_id} は{model.label(v.whole)}", metrics=_metrics(v, m))
+        summary, left = f"ステートマシン {v.machine_id} は{model.label(v.whole)}", redo.left_workspaces(v)  # 作業が完了させた分もここで返す
+        return result.result(TOOL, result.OK, summary, metrics=_metrics(v, m), warnings=left)
     if m.action == Action.FAILED:
         return _failed_report(v, m)
+    if m.action == Action.COMPLETE:
+        summary = "工程はすべて終わり、スプリントの完了が残る。next で完了させる（止まれば next が理由を返す）"
+        return result.result(TOOL, result.OK, summary, metrics=_metrics(v, m), next=_cmd("next", v.machine_id))
     assert m.stage is not None
     if m.action == Action.GATE:
         assert m.step is not None
@@ -339,18 +360,33 @@ class Env:
     ended: Callable[[Any, str], Any] = lambda _conn, _machine_id: None  # スプリントの完了と同じトランザクションで打つ
     # スプリントが計画のレーンの行にあるか（読み手役のステップを済ませる判定。レーンは `ndf.progress.gate.lane_env` が読む）
     in_lane: Callable[[store.Store, str], bool] = lambda _st, _machine_id: False
-
-
-def work_root(root: Path, machine_id: str) -> Path:
-    """ステートマシンごとの作業の保存先（プランの実行の保存先と作業の記録）。名前はステートマシンの識別子の sha256 の頭。"""
-    return root / WORK_DIR / hashlib.sha256(machine_id.encode()).hexdigest()[: model.REPO_KEY_LENGTH]
+    # 記録した承認を今の対象に照らす口と、読んだ対象を捨てる口（GitHub を読むのは `ndf.progress.gate`）
+    standing: approval_decide.StandingOf = approval_decide.unreadable_standing
+    # 手で終えたデプロイの回答待ちを終える前に、リリース記録と CD の結果を確かめ直す口（GitHub を読むのは `ndf.progress.gate`）
+    confirm: Callable[[View, Mapping[str, Any]], delivery_decide.Verdict] = delivery_decide.unconfirmable
+    forget: Callable[[], None] = lambda: None
+    # 承認の境界が移る前に、PR の証跡の承認を取り消す口（GitHub へ書くのは `ndf.progress.gate`）
+    revoke: Callable[[list[merge_approval.Revocation]], None] = lambda _revocations: None
+    # MVV 判定の承認を確定する前に、判定した対象の PR へ承認の証跡を書く口（GitHub へ書くのは `ndf.progress.gate`）。
+    # 利用者の却下があって書かなければ、その理由を返す
+    mvv_trail: Callable[[Mapping[str, Any]], Optional[approval_decide.Withheld]] = lambda _answered: None
+    # 回答を対象と照らす口（作業の排他の中で読んだ記録と、読む回答の事象の番号。回答を読まない最初の手は None）。作業の排他の中で打ち、
+    # 待ちへ戻したか繰り上げたら理由を返す
+    verify: Callable[[View, Optional[int]], Optional[str]] = lambda _view, _seq: None
+    # マージ済みの設計を開き直したかを見るために PR を読む口。無ければ作り直しを決めない
+    pull_of: Optional[redo.PullOf] = None
+    # 作り直し用のブランチからマージした PR を読む口。無ければマージ済みを記録しない
+    pulls_of_head: Optional[redo.PullsOfHead] = None
 
 
 def resync(st: store.Store, machine_id: str, cwd: Path, env: Env) -> dict[str, Any]:
     v = read(st, machine_id)
     items, errors = sync_records(v, cwd, env.records)
+    implement, stored = design_record.IMPLEMENT_DEFINITION.stem, [e.stored() for e in errors]
+    if resync_drafts(v, implement, stored):  # 同期の前に工程「実装」が終わっていて、残した結果が変わる
+        append(st, machine_id, lambda now: resync_drafts(now, implement, stored))
     if errors:
-        return result.stopped(TOOL, "transient", "; ".join(errors), items=items, next=_cmd("resync", machine_id))
+        return result.stopped(TOOL, "transient", "; ".join(map(str, errors)), items=items, next=_cmd("resync", machine_id))
     return result.result(TOOL, result.OK, f"ステートマシン {machine_id} の進捗記録を揃えた（{len(items)} 件）", items=items)
 
 
@@ -371,10 +407,29 @@ class Drive:
     def write(self, *drafts: model.EventDraft) -> None:
         _write(self.st, self.machine_id, *drafts)
 
-    def synced(self) -> None:
-        """行を終えた後に進捗記録を書き直す。記録の失敗は工程を止めず警告に載せる。"""
+    def write_if_unchanged(self, v: View, *drafts: model.EventDraft) -> bool:
+        """`v` を読んだ後に事象が増えていないときだけ書き、書いたら真。追記が読み直す記録で照らすので、確かめの読み取りは増えない。"""
+        seen = v.events[-1].seq
+        return bool(append(self.st, self.machine_id, lambda now: list(drafts) if now.events[-1].seq == seen else []))
+
+    def report(self, v: View, m: Move) -> dict[str, Any]:
+        return report(v, m)
+
+    def proceed(self, v: View, m: Move, summary: str) -> dict[str, Any]:
+        return result.result(TOOL, result.OK, summary, metrics=_metrics(v, m), next=_cmd("next", self.machine_id))
+
+    def refuse(self, v: View, m: Move, detail: str) -> None:
+        assert m.stage is not None and m.step is not None
+        self.write(_failed(m.stage, m.step.id, v.rev, "refused", detail))
+
+    def warn(self, text: str) -> None:
+        self.warnings.append(text)
+
+    def synced(self) -> list[SyncFailure]:
+        """行を終えた後に進捗記録を書き直す。記録の失敗は工程を止めず警告に載せ、返す。"""
         _, errors = sync_records(read(self.st, self.machine_id), self.cwd, self.env.records)
-        self.warnings.extend(errors)
+        self.warnings.extend(map(str, errors))
+        return errors
 
 
 def _forced(v: View, stage: str) -> bool:
@@ -416,7 +471,7 @@ def _start(d: Drive, v: View, s: stages.StageDef) -> Optional[dict[str, Any]]:
 
 
 def _start_once(d: Drive, v: View, s: stages.StageDef) -> Optional[dict[str, Any]]:
-    """`_start` の本体（起点を 1 回だけ求める範囲の中で打つ）。"""
+    """`_start` の本体（起点を 1 回だけ求める範囲の中で打つ）。承認の記録の欠けは作業を起動せず、開始・未了化・失敗を 1 回で書く。"""
     m = Move(Action.START, s)
     try:
         off = _when_off(d, v, s)
@@ -426,25 +481,35 @@ def _start_once(d: Drive, v: View, s: stages.StageDef) -> Optional[dict[str, Any
     if off is not None:
         d.write(model.EventDraft("skipped", ACTOR, s.name, reason=f"条件 {off} が偽", payload={"when": off}, rev=v.rev))
         return None
+    rec, stopped = redo.before_stage(d, v, s)
+    if stopped is not None:
+        return stopped
+    prog = start_progress(v, s)
     try:
-        inputs = invoke.resolve_inputs(s, v.input_context())
+        inputs = redo.redirect_inputs(
+            rec, invoke.resolve_inputs(s, stages.carried_inputs(s, v.input_context(), {} if prog.redo else prog.done))
+        )
     except invoke.StageInputError as exc:
         return result.stopped(TOOL, exc.kind, str(exc), items=exc.items, metrics=_metrics(v, m))
-    failed = _prepare(d, v, s, inputs)
+    started = model.EventDraft(STARTED, ACTOR, s.name, payload={"inputs": inputs, **({KEEP_STEPS: True} if prog.keep else {})}, rev=v.rev)
+    failed = _prepare(d, v, s, prog, inputs)
+    if failed is not None and failed["cause"]["kind"] == APPROVAL_STALE and design_record.applies(v.snap, s):
+        step = s.steps[0] if prog.redo else prog.next_step(s)
+        assert step is not None  # 差し込みを組んで止まるのは、次に流すステップがあるときだけ
+        d.write(started, *_step_draft(v, s, step, prog, invoke.StageResult(failed, {})))  # 未了化は実行中の工程にだけ書ける
+        return None
     if failed is not None:
-        cause = failed["cause"]
+        cause, items = failed["cause"], failed["items"] if "items" in failed else []
         wait = cause["retry_after"] if "retry_after" in cause else None
-        items = failed["items"] if "items" in failed else []
         detail = f"工程 {s.name} の{cause['detail']}"
         return result.stopped(TOOL, cause["kind"], detail, retry_after=wait, items=items, metrics=_metrics(v, m))
-    d.write(model.EventDraft(STARTED, ACTOR, s.name, payload={"inputs": inputs}, rev=v.rev))
+    d.write(started)
     return None if d.inline else _launched(d, v, m)
 
 
-def _prepare(d: Drive, v: View, s: stages.StageDef, inputs: dict[str, Any]) -> Optional[dict[str, Any]]:
+def _prepare(d: Drive, v: View, s: stages.StageDef, prog: StepProgress, inputs: dict[str, Any]) -> Optional[dict[str, Any]]:
     """試行の始まりに、前の試行の値（`values.json` と課題のコピー）を工程のすべてのステップの保存先から消し（消せなければ
     precondition）、次に流すステップがプランならその差し込みを組んで確かめる（#3908 の決定 2・4）。組めなければ `invoke.plan_failure` の結果、組めれば None。
-
     次に流すステップは、出力の失敗で初めから流し直す（`redo`）なら最初のステップ、ほかは終わっていない最初のステップである。
     2 つ目以降のプランのステップは前のステップが作った値を差し込みに使うので、ここでは組まず、流すときに `plan_path` が組む。
     """
@@ -452,12 +517,16 @@ def _prepare(d: Drive, v: View, s: stages.StageDef, inputs: dict[str, Any]) -> O
         issue_values.clear_values(step_dir(d, v, s, st) for st in s.steps)
     except OSError as exc:
         return result.stopped(invoke.PLAN, "precondition", f"前の試行の値を保存先から消せない: {exc}")
-    prog = step_progress(v, s.name)
     step = s.steps[0] if prog.redo else prog.next_step(s)
     if step is None or invoke.kind_of(step) != invoke.PLAN:
         return None
     answers = StageAnswers(v, s.name)
-    run = replace(invoke.stage_run(s, step, inputs), approved=approved_seen(answers, d.st.root), released=_released_reader(answers))
+    run = replace(
+        invoke.stage_run(s, step, inputs),
+        approved=approved_seen(answers, d.st.root),
+        released=_released_reader(answers),
+        sprint=units_guard.sprint_plan(v, s, d.st.root),
+    )
     if invoke.template(run.name) is None:
         return None  # テンプレートの無いプランは、流すときの _call_plan が precondition で止める
     try:
@@ -487,45 +556,12 @@ def _launched(d: Drive, v: View, m: Move) -> dict[str, Any]:
     return result.result(TOOL, result.OK, summary, metrics=_metrics(v, m), next=_cmd("wait", d.machine_id))
 
 
-def gate_report(step: stages.StepDef, answer: model.Event) -> dict[str, Any]:
-    """承認ゲートのステップの出力（回答を持つ結果 JSON）。"""
-    p = event_payload(answer)
-    summary = f"承認ゲート {step.gate} の回答: {p['answer']}（{answer.draft.reason}）"
-    return result.result(TOOL, result.OK, summary, metrics={"answer": p["answer"], "seq": answer.seq})
-
-
-def _consume(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]:
-    """承認ゲートの回答を読む。回答が無ければ直前の MVV 判定が省けると決めた承認ゲートで、`service:mvv` の承認を書く。
-
-    省いた回答を書いたら、同じ駆動では読まずに `next` を返して止まる。回答を読む前の検証（`gate.recheck`）はサブコマンドの
-    エントリポイントでだけ打つため、続けて読むと判定の後に進んだ PR の head でも承認ゲートを省いてしまう。次の `next` が検証を通してから読む。
-    数えない MVV 判定の回答（`model.mvv_answer_void`）と、省けると決めた判定の無い手は、事象を書かずに承認ゲートの待ちを返す（#3959）。
-    """
-    assert m.stage is not None and m.step is not None and m.progress is not None
-    waiting = replace(m, action=Action.GATE, event=None)
-    if m.event is not None and model.mvv_answer_void(event_payload(m.event), m.step.gate):
-        return report(v, waiting)
-    if m.event is None:
-        held = model.mvv_skip(m.progress.done, m.stage.mvv_before(m.step.id), m.step.gate)
-        if held is None:
-            return report(v, waiting)
-        qid = model.question_id(v.machine_id, v.rev, m.stage.name, m.step.id, m.progress.anchor)
-        payload, reason = model.mvv_answer(m.step.id, invoke.LISTEN, APPROVED, held, qid)
-        d.write(model.EventDraft(ANSWERED, CONDUCTOR, m.stage.name, reason=reason, payload=payload, rev=v.rev))
-        summary = f"{reason}。回答は検証を通してから読むので next を打つ"
-        return result.result(TOOL, result.OK, summary, metrics=_metrics(v, m), next=_cmd("next", d.machine_id))
-    if event_payload(m.event)["answer"] == APPROVED:
-        rep = gate_report(m.step, m.event)
-        payload = {"step": m.step.id, "status": FINISHED, "report": rep, "generation": m.progress.generation}
-        d.write(model.EventDraft(STEP_EVENT, ACTOR, m.stage.name, payload=payload, rev=v.rev))
-        return None
-    detail = f"承認ゲート {m.step.gate} で承認されなかった（{m.event.draft.reason}）"
-    d.write(_failed(m.stage, m.step.id, v.rev, "refused", detail))
-    d.synced()
-    return None
-
-
 def _complete(d: Drive, v: View) -> dict[str, Any]:
+    stopped = redo.return_to_sprint(d, v)
+    if stopped is not None:
+        return stopped
+    # この手の片付けで残ったものは `return_to_sprint` が警告に足した。それより前に残ったものは読んだ記録から引く
+    d.warnings.extend(w for w in redo.left_workspaces(v) if w not in d.warnings)
     done = model.EventDraft("completed", ACTOR, None, rev=v.rev)
     append(d.st, d.machine_id, lambda _v: [done], after=lambda conn: d.env.ended(conn, d.machine_id))
     d.synced()
@@ -536,56 +572,95 @@ def _complete(d: Drive, v: View) -> dict[str, Any]:
 def _resume(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]:
     """実行中の行の続き。`next` なら作業を起動し、`work` なら次のステップか工程の終わりを流す。"""
     assert m.stage is not None
+    # 開き直しの後ろに残した実行中の工程（`--later keep`）も流す前にマージする。`next` は起動の前に打ち、停止と解き方を返す
+    stopped = redo.return_to_sprint(d, v, m.stage, resumed=True) or redo.check_resumed(v, m.stage, d.cwd)
+    if stopped is not None:
+        return stopped
     if not d.inline:
         return _launched(d, v, m)
+    mark = len(d.warnings)
     if m.step is None:
         _finish_stage(d, v, m.stage)
     else:
         d.write(*_run_step(d, v, m.stage, m.step))
     if decide(read(d.st, d.machine_id)).stage != m.stage:
-        d.synced()
+        _synced_stage(d, m.stage, mark)
     return None
+
+
+def _synced_stage(d: Drive, s: stages.StageDef, mark: int) -> None:
+    """工程を終えた後の同期。打ち直した `units run` が読む工程「実装」だけ、結果を残す（`completion_sync_drafts`）。
+
+    残す前に中断すれば、終了の事象だけが残り、同期を確かめていないと分かる。例外の文は保存せず、警告も残す値から組む。
+    """
+    before = d.warnings[mark:]
+    failed = d.synced()
+    if s.id != design_record.IMPLEMENT_DEFINITION.stem:
+        return
+    stored = [f.stored() for f in failed]
+    append(d.st, d.machine_id, lambda v: completion_sync_drafts(v, s.name, before, stored))
+    d.warnings[mark:] = [*before, *sync_warnings(d.machine_id, stored)]
 
 
 Hand = Callable[[Drive, View, Move], Optional[dict[str, Any]]]
 # 副作用を持つ手 → 打つ関数（表に無い手は副作用の無い結果 `report` を返す）
 _HANDS: dict[Action, Hand] = {
     Action.COMPLETE: lambda d, v, _m: _complete(d, v),
-    Action.CONSUME: _consume,
+    Action.CONSUME: consume_answer,
+    Action.GATE: prior_approval,
     Action.START: lambda d, v, m: _start(d, v, m.stage) if m.stage is not None else None,
     Action.RESUME: _resume,
 }
 
 
-def _step(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]:
+def play_move(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]:
     """1 手を打つ。続けて次の手を決めるなら None。"""
     play = _HANDS.get(m.action)
     return play(d, v, m) if play is not None else report(v, m)
+
+
+def _compared_move(d: Drive, first: bool) -> tuple[View, Move]:
+    """次の 1 手を決める。駆動の最初の手と回答を読む手は、先に `Env.verify` で対象と照らし、記録が変われば決め直す。
+
+    最初の手でも照らすのは、読んだ後でマージの前の承認を待ちへ戻すことがあるためである。"""
+    while True:
+        v = read(d.st, d.machine_id)
+        m = decide(v)
+        seq = m.event.seq if m.action == Action.CONSUME and m.event is not None else None
+        why = d.env.verify(v, seq) if first or seq is not None else None
+        if why is None:
+            return v, m
+        d.warn(why)
+        first = False
 
 
 def _drive(d: Drive) -> dict[str, Any]:
     first = read(d.st, d.machine_id)
     # 1 手ごとに行かステップが 1 つ進む（行ごとに始めと終わり、ステップごとに流すと回答の読み取り）に、最後の完了の 1 手を
     # 足す。手の数はこの数を超えない。工程の無いステートマシン（開発ループの行。#3558）も完了の 1 手で終わる
-    for _ in range(3 * (len(first.snap.stages) + len(first.snap.steps())) + 1):
-        v = read(d.st, d.machine_id)
-        out = _step(d, v, decide(v))
+    for n in range(3 * (len(first.snap.stages) + len(first.snap.steps())) + 1):
+        v, m = _compared_move(d, n == 0)
+        out = play_move(d, v, m)
         if out is not None:
             return command.with_warnings(out, before=d.warnings)
     raise AssertionError("手の数が行とステップの数を超えた")
 
 
+def working_report(machine_id: str) -> dict[str, Any]:  # 流す作業が動いていて、何も流さないときの結果
+    summary = f"ステートマシン {machine_id} を流す作業が動いている。終わりは wait で待つ"
+    return result.result(TOOL, result.OK, summary, metrics={"machine_id": machine_id}, next=_cmd("wait", machine_id))
+
+
 def advance(st: store.Store, machine_id: str, cwd: Path, env: Env) -> dict[str, Any]:
     """`next`: 排他を取り、終わるか待つか作業を起動するまで手を進める。作業が動いていれば `wait` を返す。"""
     if is_live(st, machine_id):
-        summary = f"ステートマシン {machine_id} を流す作業が動いている。終わりは wait で待つ"
-        return result.result(TOOL, result.OK, summary, metrics={"machine_id": machine_id}, next=_cmd("wait", machine_id))
+        return working_report(machine_id)
     with store.run_lock(st, machine_id):
         migrate_definition(st, machine_id)
         return _drive(Drive(st, machine_id, cwd, env, inline=False))
 
 
-def _launching(st: store.Store, machine_id: str) -> bool:
+def launching(st: store.Store, machine_id: str) -> bool:
     """起動した作業がまだ排他を取っていないか（起動のマーカーがあり、マーカーの組が生きている）。"""
     try:
         raw = json.loads(launch_path(st.root, machine_id).read_text(encoding="utf-8"))
@@ -599,7 +674,7 @@ def is_live(st: store.Store, machine_id: str) -> bool:
     """同じステートマシンを流す作業（か `next`）が動いているか。排他を取れないか、起動した作業がまだ排他を取っていなければ動いている。"""
     try:
         with store.run_lock(st, machine_id):
-            held = _launching(st, machine_id)
+            held = launching(st, machine_id)
     except model.Refused:
         held = True
     return held
@@ -641,21 +716,6 @@ def wait(
 # --- answer --------------------------------------------------------------------------------
 
 
-def notes_text(value: str, path: Optional[Path]) -> Optional[str]:
-    """変更要求の指摘の本文。変更要求には空でない指摘ファイルが要る（3365-4）。"""
-    if value != REQUEST_CHANGES:
-        return None
-    if path is None:
-        raise model.Refused("変更要求（request_changes）には指摘ファイル（--notes）が要る")
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise model.Refused(f"指摘ファイル {path} を読めない: {exc}") from exc
-    if not text.strip():
-        raise model.Refused(f"指摘ファイル {path} が空")
-    return text
-
-
 def answer_draft(v: View, stage: str, value: str, reason: str, text: Optional[str], extra: Mapping[str, Any]) -> model.EventDraft:
     """待っているステップへの回答の事象。待っていない行・選択肢に無い回答・承認ゲートへの質問の id（`gate_id`）を持たない
     回答（3364-2）は断る。`extra` は payload へ足す（`by` は回答した者で、payload に残す）。
@@ -670,8 +730,13 @@ def answer_draft(v: View, stage: str, value: str, reason: str, text: Optional[st
     allowed = choices(m)
     if value not in allowed:
         raise model.Refused(f"工程 {stage} の回答は {', '.join(allowed)} のどれか（渡された値 {value}）")
-    payload = {"answer": value, "step": m.step.id, "kind": invoke.kind_of(m.step), "notes": text, **extra}
-    writer = ORGANIZER if "by" in extra and extra["by"] == ORGANIZER else CONDUCTOR
+    return answered_event(v, stage, m.step, reason, {"answer": value, "notes": text, **extra})
+
+
+def answered_event(v: View, stage: str, step: stages.StepDef, reason: str, answered: Mapping[str, Any]) -> model.EventDraft:
+    """ステップ `step` への回答の事象の下書き（待っているかは呼び手が確かめる）。`answered` は回答の語と指摘を持つ payload。"""
+    payload = {**answered, "step": step.id, "kind": invoke.kind_of(step)}
+    writer = ORGANIZER if "by" in answered and answered["by"] == ORGANIZER else CONDUCTOR
     return model.EventDraft(ANSWERED, writer, stage, reason=reason, payload=payload, rev=v.rev)
 
 
@@ -684,24 +749,6 @@ def answer(st: store.Store, machine_id: str, stage: str, value: str, reason: str
 
 
 # --- work（next が起動する作業） ----------------------------------------------------------------
-
-
-def _retrying(call: Callable[[bool], invoke.StageResult], sleep: Callable[[float], None]) -> invoke.StageResult:
-    """打ち直しで直る止まりを方針どおりに打ち直す。`call(again)` の `again` は打ち直しか（プランは止まったステップから
-    新しい回を始める。`invoke.plan_start`・`invoke.plan_attempt`）。
-
-    打ち直しても同じプランの回の結果が返った（回が変わらず、バックアップの結果を返した）なら、それ以上は打ち直さない。
-    """
-    used = 0
-    res = call(False)
-    while res.status == result.STOPPED and (delay := causes.retry_delay(res.cause, used)) is not None:
-        sleep(delay)
-        used += 1
-        again = call(True)
-        if invoke.same_run(res, again):
-            return again
-        res = again
-    return res
 
 
 def _failed_with(s: stages.StageDef, step: Optional[str], rev: int, cause: dict[str, Any]) -> model.EventDraft:
@@ -726,7 +773,10 @@ def _step_draft(v: View, s: stages.StageDef, step: stages.StepDef, prog: StepPro
     """
     if res.status == result.STOPPED:
         cause = res.cause if res.cause is not None else causes.cause("unknown", "作業が理由なく止まった")
-        return [_failed_with(s, step.id, v.rev, cause)]
+        # 未了に戻す事象は実行中の行にしか書けないので、失敗の事象より先に置く
+        why = f"ステップ {step.id} が {APPROVAL_STALE} で止まったので、レビューから流し直す"
+        back = design_record.stale_step_drafts(v, s, step.id, causes.kind_of(cause), why)
+        return [*back, _failed_with(s, step.id, v.rev, cause)]
     errs = definition.validate_io(step.output_ref, res.report) if step.output_ref and res.status == result.OK else []
     if errs:
         return [_failed(s, step.id, v.rev, "bad_report", _step_gap_detail(step, res.report, errs))]
@@ -751,7 +801,7 @@ def _step_gap_detail(step: stages.StepDef, report: Mapping[str, Any], errs: list
 
 def review_again_drafts(v: View, s: stages.StageDef, gate: Optional[str], report: Mapping[str, Any]) -> list[model.EventDraft]:
     """`outputs.review_again` を受けて、設計のレビューから承認ゲート `gate` の前までのステップを未了に戻す事象（#4446）。
-    最初の事象が戻したことと `review_again` のコミットを持ち、工程の記録に残る（`reading_args` が読む）。"""
+    最初の事象が戻したことと `review_again` のコミットを持ち、工程の記録に残る（`folding.reading_args` が読む）。"""
     again = stages.review_again_of(report)
     if again is None:
         return []
@@ -763,40 +813,19 @@ def review_again_drafts(v: View, s: stages.StageDef, gate: Optional[str], report
     return [step_event(v, s.name, p) for p in drafts]
 
 
-def reading_args(v: View, s: stages.StageDef, gate: Optional[str]) -> list[str]:
-    """読み手役のステップへ足す引数を、工程の記録とゲートの名前だけから作る（`stages.reading_flags`。#4446 の計画の (7)）。"""
-    prog = step_progress(v, s.name)
-    return stages.reading_flags(s, [a for a in prog.again if a["gate"] == gate], prog.finished_at)
-
-
-def _reading_run(v: View, s: stages.StageDef, step: stages.StepDef, run: invoke.StageRun, work_dir: Path) -> invoke.StageRun:
-    """読み手役のステップの argv に、保存先・結果ファイルと工程の記録から作る引数（`reading_args`）を足す。"""
-    out = ["--state-dir", str(work_dir), "--out", str(work_dir / stages.READING_OUT)]
-    args = {**run.args, "argv": [*run.args["argv"], *out, *reading_args(v, s, step.gate)]}
-    return replace(run, inputs=_reading_inputs(v, s, step.gate, run.inputs), args=args)
-
-
-def _reading_inputs(v: View, s: stages.StageDef, gate: Optional[str], inputs: Mapping[str, Any]) -> dict[str, Any]:
-    """読み手役のステップの入力の MVV 判定を、同じ工程の判定のステップの記録に差し替える。文脈は工程が終わるまで
-    書かれず、前の工程の判定が残るためである。判定が無ければ渡さない。"""
-    got = {k: value for k, value in inputs.items() if k != model.MVV_KEY}
-    step = model.MVV_GATE_STEPS.get(gate) if gate else None
-    done = step_progress(v, s.name).done
-    outputs = done[step].get("outputs") if step in done else None
-    held = outputs.get(model.MVV_KEY) if isinstance(outputs, dict) else None
-    if isinstance(held, dict) and model.MVV_KEY in (*s.inputs, *s.optional_inputs):
-        got[model.MVV_KEY] = held
-    return got
-
-
 def _reading_skipped(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef, prog: StepProgress) -> Optional[list[model.EventDraft]]:
     """読み手役のステップを打たずに済ませるなら、済ませた記録の事象。打つなら None（`model.reading_skip`）。"""
     gate = next((st for st in s.steps if st.kind == stages.GATE_KIND and st.gate == step.gate), None)
-    waiting_gate = gate is not None and gate.id in prog.held
+    # 承認でない回答が残る承認ゲートは人へ問うので、読み手役を打つ
+    objected = approval_decide.objection_remains(v.stage_events(s.name), step.gate)
+    waiting_gate = gate is not None and (gate.id in prog.held or objected)
     in_lane = step.gate == model.release_gate() and d.env.in_lane(d.st, v.machine_id)
-    if not model.reading_skip(prog.done, s.before(step.id), step.gate, waiting_gate, in_lane):
+    # 読み手役が文書を直すと承認した対象が変わるので、有効な先の承認がある設計では打たない
+    approved = step.gate == approval_decide.DESIGN_GATE and gate is not None and standing_approval(d, v, s, gate) is not None
+    if not approved and not model.reading_skip(prog.done, s.before(step.id), step.gate, waiting_gate, in_lane):
         return None
     why = "計画のレーンの行にあるスプリントなので" if in_lane else "直前の MVV 判定が承認ゲートを省くので"
+    why = "同じ対象の承認が記録されているので" if approved else why
     rep = result.result(TOOL, result.OK, f"{why}、読み手役のステップ {step.id} を打たずに済ませた")
     payload = {"step": step.id, "status": FINISHED, "report": rep, "generation": prog.generation, "warnings": []}
     return [step_event(v, s.name, payload)]
@@ -813,27 +842,6 @@ def step_dir(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> Pat
     return work_root(d.st.root, v.machine_id) / s.id / step_location(step.id, step_progress(v, s.name))
 
 
-def approved_seen(answers: StageAnswers, root: Path) -> Optional[dict[str, Any]]:
-    """工程の承認ゲートの最新の承認の回答が見た対象（事象の `seen`）。無ければ None（#4409 の決定 5）。
-
-    利用者の回答でも、MVV 判定が通した回答（`service:mvv`）でも同じ形で読む。マージが本番へ反映されない（`production` が偽）
-    承認は、出し直さずに繰り上げた head（`gate.recheck`）を重ねる。分からない・本番へ反映される承認には重ねない。
-    `root` は状態の保存先。最新の承認の回答は `answers` の走査から得る（#4513）。
-    """
-    ev = answers.approved()
-    if ev is None:
-        return None
-    p = event_payload(ev)
-    seen = p.get("seen")
-    if not isinstance(seen, dict):
-        return None
-    gate_id = p.get("gate_id")
-    carried = None
-    if seen.get("production") is False and gate_id:
-        carried = read_accepted_head(work_root(root, answers.machine_id), str(gate_id))
-    return {**seen, "head": carried} if carried else dict(seen)
-
-
 def _released_reader(answers: StageAnswers) -> Callable[[], Optional[Recorded]]:
     """記録済みの値を初回の呼び出しで 1 回だけ求める関数（リリースの識別子を使うプランだけが呼ぶ。呼ばれるまで履歴をたどらない）。"""
     return functools.cache(lambda: released_answer(answers))
@@ -845,13 +853,17 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
     skipped = _reading_skipped(d, v, s, step, prog) if step.kind == stages.READING_KIND else None
     if skipped is not None:
         return skipped
+    rec = redo.for_stage(v, s)
     try:
-        inputs = invoke.resolve_inputs(s, v.input_context())
+        inputs = redo.redirect_inputs(rec, invoke.resolve_inputs(s, stages.carried_inputs(s, v.input_context(), prog.done)))
     except invoke.StageInputError as exc:
         return [_failed(s, step.id, v.rev, exc.kind, str(exc))]
     answers = StageAnswers(v, s.name)
     approved = approved_seen(answers, d.st.root)
     run = replace(invoke.stage_run(s, step, inputs), notes=prog.notes, retries=prog.retries, approved=approved)
+    run = replace(run, sprint=units_guard.sprint_plan(v, s, d.st.root))
+    if run.kind == invoke.SCRIPT:
+        run = replace(run, env_extra={"NDF_MACHINE_ID": v.machine_id})
     if invoke.kind_of(step) == invoke.PLAN:
         run = replace(run, released=_released_reader(answers))
     waited = prog.waiting is not None and prog.waiting["step"] == step.id
@@ -859,27 +871,20 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
     work_dir = step_dir(d, v, s, step)
     if step.kind == stages.READING_KIND:
         work_dir.mkdir(parents=True, exist_ok=True)
-        run = _reading_run(v, s, step, run, work_dir)
-    res = _retrying(lambda again: d.env.invoker(replace(run, again=again), d.cwd, work_dir, ans), d.env.sleep)
+        run = reading_run(v, s, step, run, work_dir)
+    run = approval_decide.kept_by_objection(v, s, step, run)
+    res = invoke.retrying(lambda again: d.env.invoker(replace(run, again=again), d.cwd, work_dir, ans), d.env.sleep)
+    d.env.forget()  # 流したステップは PR へ push しうるので、次は対象を読み直してから比べる
+    if step.kind == "merge" and res.status == result.OK:
+        d.warnings.extend(redo.note_merged(d.st, v, rec, d.env.pulls_of_head))
     return _step_draft(v, s, step, prog, res)
-
-
-def _stage_output(s: stages.StageDef, prog: StepProgress) -> tuple[dict[str, Any], dict[str, Any]]:
-    """工程の出力（ステップの結果の並び・要約・定義したキーの出力）と、ステップが出した出力のすべて。"""
-    reports = [prog.done[st.id] for st in s.steps]
-    merged = stages.step_outputs(s, prog.done)
-    out: dict[str, Any] = {"steps": reports, "summary": f"{s.name} の {len(reports)} ステップが終わった"}
-    kept, _ = stages.keep_declared(s.outputs, merged)
-    if kept:
-        out["outputs"] = kept
-    return out, merged
 
 
 def _finish_stage(d: Drive, v: View, s: stages.StageDef) -> None:
     """全ステップが終わった工程の出力を工程の出力の規約で照らし、合えば出力を文脈へ書いて終了のマーカーを付ける。
 
     `finish` と同じく `requirements_stage.checked_output` を通す（要求の工程は要求仕様書を読み、パスと SHA-256 の組にして書く）。"""
-    out, merged = _stage_output(s, step_progress(v, s.name))
+    out, merged = stage_output(s, step_progress(v, s.name))
     issues = v.context()["issues"] if s.name == requirements_stage.STAGE else ()
     out, errs, gaps = requirements_stage.checked_output(s, out, d.cwd, issues)
     merged = {**merged, **(out["outputs"] if "outputs" in out else {})}
@@ -957,20 +962,20 @@ COMMANDS: dict[str, command.Command] = {
 }
 
 
+def add_driving(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    """next・wait・resync の引数。受ける `parser` と、規約の生成の入力の `command.parser` が同じ定義を使う。"""
+    for name, text in (("next", "次の工程を流す"), ("wait", "工程を流す作業の終わりを待つ"), ("resync", "進捗記録を揃え直す")):
+        sub.add_parser(name, help=text).add_argument("machine_id")
+    sub.choices["wait"].add_argument("--timeout", type=float, default=plan_cli.wait_default_seconds(), help="待つ秒数の上限")
+
+
 def parser() -> argparse.ArgumentParser:
     """工程を流すサブコマンド（next・wait・answer・resync・work）と、次の 1 手を足した show の引数。"""
     ap = argparse.ArgumentParser(prog=f"{result.ENTRY} {TOOL}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="action", required=True)
-    for name, text in (
-        ("next", "次の工程を流す"),
-        ("resync", "進捗記録を揃え直す"),
-        ("work", "工程を流す作業（next が起動する）"),
-        ("show", "ステートマシンを表示する"),
-    ):
+    add_driving(sub)
+    for name, text in (("work", "工程を流す作業（next が起動する）"), ("show", "ステートマシンを表示する")):
         sub.add_parser(name, help=text).add_argument("machine_id")
-    w = sub.add_parser("wait", help="工程を流す作業の終わりを待つ")
-    w.add_argument("machine_id")
-    w.add_argument("--timeout", type=float, default=plan_cli.wait_default_seconds())
     ans = sub.add_parser("answer", help="回答を待つ工程へ回答を書く")
     command.add_stage_target(ans)
     ans.add_argument("--answer", required=True, choices=facts.ids(result.ANSWERS))

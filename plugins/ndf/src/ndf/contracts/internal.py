@@ -86,6 +86,10 @@ def stage_values(raw: Mapping[str, Any]) -> Row:
     return {new: v for k, v in raw.items() if (new := stage_value_key(k)) == k or new not in raw}
 
 
+# 工程の定義の写しの記録の種類（スプリントのステートマシンが作成の時点の定義と文脈を持つ）
+STAGE_SNAPSHOT = "stage-snapshot"
+
+
 def _snapshot_v1(row: Row) -> Row:
     """`version` は工程の定義の文書のバージョンで、工程の入出力のキーの `version` は出した製品のバージョンだった。"""
     moved = _renamed(row, "version", "definition_version")
@@ -155,7 +159,7 @@ KINDS: dict[str, Kind] = {
     "mvv-validation": Kind(contracts.schema_path("internal/mvv-validation"), (_time_to_at, dict)),
     "context-records": Kind(contracts.schema_path("internal/context-records"), (_decision_v1, dict)),
     "context": Kind(CONTEXT, (_context_v1, dict)),
-    "stage-snapshot": Kind(contracts.schema_path("internal/stage-snapshot"), (_snapshot_v1, _snapshot_v2)),
+    STAGE_SNAPSHOT: Kind(contracts.schema_path("internal/stage-snapshot"), (_snapshot_v1, _snapshot_v2)),
     "loop-event": Kind(contracts.schema_path("internal/loop-event"), (_loop_event_v1, dict)),
     "reading-check": Kind(contracts.schema_path("internal/reading-check"), (dict, dict)),
     "reading-docs": Kind(contracts.schema_path("internal/reading-docs"), (dict, dict)),

@@ -230,16 +230,17 @@ issue のことではない。
 表を振る舞いと壊し方だけに削り、削った細部は `tdd-cycle` で走らせて決める。テストの組み方の細部は、
 文面を直すたびに次の細部が指摘され、ラウンドが収まらない。
 
-```text
-pr → cross-review → merged → worktree（実装用に作り直す）
-```
+| モード | 流れ |
+| --- | --- |
+| `standard`・`legacy-refactor` | この工程は設計 Pull Request を出して設計をレビューするだけで、マージしない。詳細設計・実装計画（工程「計画」）・ドキュメント再構成を同じブランチに書き足して push し、承認とマージは工程「ドキュメントレビュー」の終わりで行う（設計 PR の `cross-review` → 単位のファイルの確かめ → CI → MVV 判定 → 承認の前の確認 → 設計承認ゲート → 承認した HEAD のマージ → 承認した文書のスプリントブランチへの反映） |
+| `documentation` | `pr → cross-review → merged → worktree（実装用に作り直す）` |
 
-新しい Skill は使わない。既存の 3 Skill をそのまま呼ぶ。実装の Pull Request と違うのは
+`standard`・`legacy-refactor` で実装計画も同じ Pull Request に載せるのは、承認する人が分け方と順序を設計と一緒に見るためである。新しい Skill は使わない。実装の Pull Request と違うのは
 次の 2 点である。
 
 | 項目 | 設計 Pull Request |
 | --- | --- |
-| 載せるもの | 要求仕様と設計文書（詳細設計を別ファイルにしたときはその文書を含む）だけ。実装を含めない |
+| 載せるもの | 要求仕様と設計文書（詳細設計を別ファイルにしたときはその文書を含む）。`standard`・`legacy-refactor` は実装計画と単位のファイルも載せる（`implementation-plan`）。実装を含めない |
 | 本文 | 形は `/ndf:pr` の「設計 Pull Request の本文」に従う（決定の中身を写さない）。GitHub の closing keywords（`Closes` / `Fixes` / `Resolves` の後に課題の番号を書くと、マージ時にその課題を自動で閉じる機能）を書かない |
 
 **closing keywords を書かないのは、実装が終わっていない段階でマージするためである。** 書くと、
@@ -293,7 +294,7 @@ API の記述を求めない。
 **この Skill は進捗記録を打たない。** 工程「設計」「詳細設計」「ドキュメントレビュー」の記録は、工程を流すプランが
 スプリントのステートマシンへ付ける（`progress-tracking`）。
 
-**手順 7 の前に `document-rebuild` を通す**（工程「ドキュメント再構成」）。
+**`document-rebuild`（工程「ドキュメント再構成」）はドキュメントレビューの前に通す。** `standard`・`legacy-refactor` は工程「計画」の後で、`documentation` は手順 7 の前である。
 
 **詳細設計は詳細設計を通るモード（`standard`・`legacy-refactor`）だけ、ドキュメントレビューと `document-rebuild` は
 設計 Pull Request を出すモードだけが通る。** `light` と `operation` では手順 6・7 を通らないため、どれも呼ばない。工程の分類でも
@@ -302,7 +303,7 @@ API の記述を求めない。
 ## 関連
 
 - `/ndf:requirements-design` — 何を満たすか（この工程の入力）
-- `/ndf:implementation-plan` — どう分解するか（この工程の出力を受け取る）
+- `/ndf:implementation-plan` — どう分解するか（この工程の出力を受け取る。`standard`・`legacy-refactor` は設計のフェーズで詳細設計の後に書く）
 - `/ndf:cross-review` — 設計 Pull Request のレビュー
-- `/ndf:document-rebuild` — 書き上げた設計文書を章立てから組み直す（次の工程）
+- `/ndf:document-rebuild` — 書き上げた設計文書を章立てから組み直す（ドキュメントレビューの前の工程）
 - `document-style` — 文書と図の書き方

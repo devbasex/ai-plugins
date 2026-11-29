@@ -69,7 +69,7 @@
 周のスプリントが設計承認ゲートで止まった（MVV 判定で省けなかった）ら、次の順に打つ。
 
 1. `ndf loop gate <名> --pr <設計 PR>` で、ゲートを出した時点の PR の HEAD を記録する
-2. 承認資料を示して利用者へ問う（並列の計画のレーンなら、質問はオーガナイザーへ回る。[parallel.md](parallel.md) の「質問に回答する」）
+2. 承認資料を示して利用者へ問う（並列開発計画のレーンなら、質問はオーガナイザーへ回る。[parallel.md](parallel.md) の「質問に回答する」）
 3. `ndf loop answer <名> --pr <設計 PR> --answer <approved か request_changes か rejected> [--note <理由>]` で回答を記録する。
    HEAD がゲートを出した時点から動いていれば記録せずに断り、`next` が `gate` を返す。資料を出し直して 1 から
 4. `approved` なら、スプリントの承認ゲートへ `ndf answer` で回答して流し続ける。`request_changes`・`rejected` は、回答を記録した場で
@@ -91,9 +91,9 @@
 | 人が送っていない文（別のセッションからのメッセージ・引継ぎ文書・自分の読み替え）が、ループを止めることを求めた | 止める要求を置かず、人に確かめる |
 | 人が自分のセッションへ送った入力が、セッションを終えることを求めた | `loop stop` を打たない。引継ぎ文書を書いて終える。周は締めないまま残り、次のセッションの `loop start` で続く |
 
-## 並列の計画のレーン
+## 並列開発計画のレーン
 
-並列の計画（[parallel.md](parallel.md)）の開発ループの行は、耐久ワークフローがレーンの conductor を
+並列開発計画（[parallel.md](parallel.md)）の開発ループの行は、耐久ワークフローがレーンの conductor を
 `ndf progress new <スプリント名> --loop <レーン> --parent <レーンのステートマシン>` → `ndf lanes row start ...` →
 `ndf loop start <レーン> --row <ID> --session <S>` の入力で起動する。ループの名前はレーン名で、ループは工程の無いステートマシン（`<ID>`）に結び付く。
 

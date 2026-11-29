@@ -1,0 +1,205 @@
+"""cross-review の上限（#2468）と、上限を足す前から守る振る舞い。相手役と修正担当は偽物、git は一時の origin で本物を打つ
+（`test_crossreview_run` の形）。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from ndf import contracts
+from ndf.adapters import agents
+from ndf.domains.crossreview import criteria_decide, drive, settings, store
+from ndf.domains.crossreview import finish_decide as fin
+
+from ._repos import Repos, commit
+from .test_crossreview_run import PR, Fake, _push_to_pr, _run, _state
+
+
+def _declare(main: Path, body: dict) -> None:
+    """実行者のメインディレクトリ `main` の `.ndf/review.json` を書く。"""
+    (main / ".ndf").mkdir(parents=True, exist_ok=True)
+    (main / ".ndf" / "review.json").write_text(json.dumps(body), encoding="utf-8")
+
+
+# --- 今の振る舞いの退行テスト（受け入れ条件 2・6） -----------------------------------------------
+
+
+class RequestsChanges(Fake):
+    """指摘が 0 件なのに、判定の文字は REQUEST_CHANGES を返す相手役。"""
+
+    def __call__(self, spec: agents.Launch) -> agents.AgentStatus:
+        got = super().__call__(spec)
+        spec.paths.out.write_text(json.dumps({"verdict": "REQUEST_CHANGES", "findings": []}) + "\n", encoding="utf-8")
+        return got
+
+
+def test_issue_2468_2_a_round_without_findings_converges_whatever_the_reviewers_verdict_says(
+    wt: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """上限に達した最後のラウンドで指摘が 0 件なら、終わり方は max_rounds でなく converged になる。"""
+    fake = RequestsChanges(tmp_path / "st", {})
+    code, got = _run(capsys, monkeypatch, fake, wt, "--max-rounds", "1")
+    assert (code, got["status"], got["metrics"]) == (0, "ok", {"rounds": 1, "findings": 0})
+    assert _state(fake.state_dir)["rounds"][-1]["verdict"] == fin.CONVERGED
+    assert store.read_object(fake.state_dir / drive.SUMMARY_NAME)["final"] == fin.CONVERGED
+    assert sorted(fake.calls) == ["codex", "kiro"]
+
+
+def test_a_rerun_after_convergence_reviews_the_added_diff(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """収束した後に差分を足して打ち直すと、上限の数が同じでもラウンドを回す。"""
+    state_dir = tmp_path / "st"
+    _run(capsys, monkeypatch, Fake(state_dir, {}), wt, "--max-rounds", "1")
+    commit(repos.other, "doc.md", "# 設計\n\n## セクション C\n\n足した\n", "セクション C")
+    _push_to_pr(repos)
+    again = Fake(state_dir, {})
+    code, got = _run(capsys, monkeypatch, again, wt, "--max-rounds", "1")
+    assert (code, got["status"]) == (0, "ok")
+    assert sorted(again.calls) == ["codex", "kiro"]
+    state = _state(state_dir)
+    assert state["pr"] == PR
+    assert [r["verdict"] for r in state["rounds"]] == [fin.CONVERGED, fin.CONVERGED]
+    assert state["rounds"][0]["head"] != state["rounds"][1]["head"]
+
+
+# --- 上限の設定（.ndf/review.json の limits） ------------------------------------------------------
+
+
+def _limits(limits: object) -> criteria_decide.ProjectLimits:
+    return criteria_decide.project_limits_of({"version": 1, "focus": [], "limits": limits}, "r")
+
+
+def test_issue_2468_project_limits_of_reads_the_declared_keys_and_leaves_the_rest_empty() -> None:
+    assert _limits({"rounds": 4, "seconds": 1800.5, "usd": 5}) == criteria_decide.ProjectLimits(4, 1800.5, 5.0)
+    rounds = _limits({"rounds": 4.0}).rounds
+    assert (rounds, type(rounds)) == (4, int)
+    assert _limits({"rounds": 10**400}).rounds == 10**400  # スキーマの integer と同じく、整数は倍精度の上限で拒まない
+    assert _limits({"usd": 0.5}) == criteria_decide.ProjectLimits(usd=0.5)
+    assert _limits({}) == criteria_decide.ProjectLimits()
+    assert criteria_decide.project_limits_of({"version": 1, "focus": []}, "r") == criteria_decide.ProjectLimits()
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [
+        None,
+        [],
+        {"round": 3},
+        {"rounds": 0},
+        {"rounds": 1.5},
+        {"rounds": True},
+        {"rounds": "3"},
+        {"rounds": None},
+        {"rounds": float("inf")},
+        {"rounds": float("nan")},
+        {"seconds": 0},
+        {"seconds": -1},
+        {"seconds": False},
+        {"seconds": "3600"},
+        {"seconds": float("inf")},
+        {"usd": 0},
+        {"usd": float("nan")},
+        {"usd": 10**400},
+    ],
+)
+def test_issue_2468_project_limits_of_a_wrong_shape_is_invalid(limits: object) -> None:
+    with pytest.raises(criteria_decide.ReviewDeclInvalid, match="limits"):
+        _limits(limits)
+
+
+@pytest.mark.parametrize(
+    "limits",
+    ["dummy-secret", {"dummy-secret": 1}, {"rounds": 1, "token": "dummy-secret"}, {"usd": "dummy-secret"}],
+)
+def test_issue_2468_project_limits_of_errors_do_not_repeat_the_written_values(limits: object) -> None:
+    """例外の文は結果 JSON に出るので、書かれた値と知らないキーの名前を載せない。"""
+    with pytest.raises(criteria_decide.ReviewDeclInvalid) as got:
+        _limits(limits)
+    assert "dummy-secret" not in str(got.value)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [None, {"version": 1, "focus": []}, {"version": 1, "focus": [], "limits": {}}],
+)
+def test_issue_2468_6_without_declared_limits_seconds_and_usd_take_the_defaults(tmp_path: Path, body: object) -> None:
+    """上限を書かないプロジェクトは秒と費用だけに既定が入り、ラウンドには上限を置かない。"""
+    if body is not None:
+        _declare(tmp_path / "main", body)
+    assert settings.read_settings(tmp_path / "main", tmp_path / "wt").limits == criteria_decide.ProjectLimits(None, 3600, 20)
+
+
+def test_issue_2468_declared_limits_replace_the_defaults(tmp_path: Path) -> None:
+    _declare(tmp_path / "main", {"version": 1, "focus": [], "limits": {"rounds": 2, "usd": 50}})
+    assert settings.read_settings(tmp_path / "main", tmp_path / "wt").limits == criteria_decide.ProjectLimits(2, 3600, 50)
+
+
+def _link_settings(main: Path, holder: Path, link: str) -> None:
+    """`main` の `.ndf`（`dir`）か `review.json`（`file`）を、`holder` の同じ名前へのシンボリックリンクにする。"""
+    if link == "dir":
+        main.mkdir(parents=True, exist_ok=True)
+        (main / ".ndf").symlink_to(holder / ".ndf")
+    else:
+        (main / ".ndf").mkdir(parents=True)
+        (main / ".ndf" / "review.json").symlink_to(holder / ".ndf" / "review.json")
+
+
+@pytest.mark.parametrize("link", ["dir", "file"])
+@pytest.mark.parametrize("target", ["wt", "outside"])
+@pytest.mark.parametrize("limits", [{"rounds": 999, "usd": 999}, {"seconds": -1}, None])
+def test_issue_2468_limits_through_a_symlink_are_not_read(tmp_path: Path, link: str, target: str, limits: object) -> None:
+    """`.ndf` か `review.json` がシンボリックリンクなら、リンク先によらず `limits` の値もキーの有無も見ずに既定を使い、
+    重点は読む（PR が書き換えられるリンク先に `limits` を足しても、上限は変わらずレビューも止まらない）。"""
+    main, holder = tmp_path / "main", tmp_path / target
+    body: dict = {"version": 1, "focus": ["重点"]}
+    if limits is not None:
+        body["limits"] = limits
+    _declare(holder, body)
+    _link_settings(main, holder, link)
+    got = settings.read_settings(main, tmp_path / "wt")
+    assert (got.focus, got.limits) == (("重点",), criteria_decide.ProjectLimits(None, 3600, 20))
+
+
+def test_issue_2468_limits_ignored_for_a_link_is_flagged_and_a_regular_file_is_not(tmp_path: Path) -> None:
+    holder = tmp_path / "holder"
+    _declare(holder, {"version": 1, "focus": []})
+    _link_settings(tmp_path / "linked", holder, "file")
+    _declare(tmp_path / "plain", {"version": 1, "focus": []})
+    assert settings.read_settings(tmp_path / "linked", tmp_path / "wt").limits_ignored is True
+    assert settings.read_settings(tmp_path / "plain", tmp_path / "wt").limits_ignored is False
+
+
+def test_issue_2468_a_run_through_a_link_warns_that_limits_were_not_read(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    holder = tmp_path / "holder"
+    _declare(holder, {"version": 1, "focus": []})
+    (repos.main / ".ndf" / "review.json").unlink(missing_ok=True)
+    _link_settings(repos.main, holder, "file")
+    _, got = _run(capsys, monkeypatch, Fake(tmp_path / "st", {}), wt)
+    assert settings.LIMITS_IGNORED in got["warnings"]
+
+
+def test_issue_2468_wrong_limits_stop_the_run_before_any_launch(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    _declare(repos.main, {"version": 1, "focus": [], "limits": {"seconds": -1}})
+    fake = Fake(tmp_path / "st", {})
+    _, got = _run(capsys, monkeypatch, fake, wt)
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "invalid")
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize(
+    ("body", "valid"),
+    [
+        ({"version": 1, "focus": [], "limits": {"rounds": 4, "seconds": 3600, "usd": 20}}, True),
+        ({"version": 1, "focus": [], "limits": {}}, True),
+        ({"version": 1, "focus": [], "limits": {"rounds": 0}}, False),
+        ({"version": 1, "focus": [], "limits": {"seconds": 0}}, False),
+        ({"version": 1, "focus": [], "limits": {"minutes": 1}}, False),
+        ({"version": 3, "focus": [], "limits": {"rounds": 4}}, False),
+    ],
+)
+def test_issue_2468_the_settings_schema_takes_limits_only_in_version_1(body: dict, valid: bool) -> None:
+    assert (contracts.schema_errors(body, "schemas/ndf-settings/review.schema.json") == []) is valid

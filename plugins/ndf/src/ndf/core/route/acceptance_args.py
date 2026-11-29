@@ -13,9 +13,12 @@ from typing import Any, Optional
 from ndf.core.requirements_decide import DIGEST_CHARS
 
 ISSUE = "--issue"
+CRITERIA = "--criteria"
 RUN = "--run"
+MODE = "--mode"
+DIGEST = "--criteria-digest"
 # 後に値を 1 つ持つ旗
-FLAGS = (ISSUE, "--criteria", RUN, "--mode", "--criteria-digest")
+FLAGS = (ISSUE, CRITERIA, RUN, MODE, DIGEST)
 # 受け入れ条件の確かめの引数の並びの差し込みの名前
 PARAM = "acceptance"
 # 補い（`route.launch_values`）が値を作る差し込み → 作るのに読む差し込み。ステップで使わなくても、補いの元としてテンプレートが受ける

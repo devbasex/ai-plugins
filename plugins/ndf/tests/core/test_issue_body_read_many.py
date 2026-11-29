@@ -1,6 +1,6 @@
 """Issue の本文をまとめて読む 3 つの呼び出し元の、今の振る舞いの固定（I-001: `GitHubBodies.read_many` へ寄せた後も保つ）。
 
-`acceptance.read_bodies`・`units_invoke._read_units`（`legacy-refactor`）・`units_invoke._all_recorded` は、それぞれ
+`acceptance.read_bodies`・`units_criteria.read_units`（`legacy-refactor`）・`units_criteria.all_recorded` は、それぞれ
 `GitHubBodies.read_many` で `GitHub.nodes(issues, "issueOrPullRequest", BODY_FIELDS)` を 1 回打ち、本文が読めない番号を別々に扱う。
 """
 
@@ -18,7 +18,7 @@ from ndf.core.plan import inputs_decide as inputs
 from ndf.core.requirements_decide import parse_doc
 from ndf.domains.loop import acceptance
 from ndf.domains.loop import acceptance_decide as acc
-from ndf.progress import units_invoke
+from ndf.progress import units_criteria
 from ndf.progress.plan_runs import UnitsStopped
 
 RUN = "5d1c9e0a44b7"
@@ -90,7 +90,7 @@ def test_unreadable_issues_in_a_batch_stop_with_the_numbers_in_order(monkeypatch
     assert "#7, #9" in str(raised.value) and "#3" not in str(raised.value)
 
 
-# --- units_invoke._read_units（legacy-refactor は Issue の本文から条件を数える） -------------------
+# --- units_criteria.read_units（legacy-refactor は Issue の本文から条件を数える） -------------------
 
 
 @pytest.fixture
@@ -115,10 +115,10 @@ def test_legacy_units_count_the_criteria_of_each_body_and_count_unreadable_bodie
         seen.update(counts=counts, digests=digests)
         return ()
 
-    monkeypatch.setattr(units_invoke, "lineup", lineup)
+    monkeypatch.setattr(units_criteria, "lineup", lineup)
     g = SimpleNamespace(remote_repo=lambda remote: f"o/{remote}")
 
-    assert units_invoke._read_units(g, "r", (), [3, 4, 5], "legacy-refactor", Path(".")) == ()
+    assert units_criteria.read_units(g, "r", (), [3, 4, 5], "legacy-refactor", Path(".")) == ()
     assert seen == {"counts": {3: 2, 4: 0, 5: 0}, "digests": None}
     assert hub["repos"] == ["o/r"]
     assert hub["hub"].calls == [("nodes", ([3, 4, 5], "issueOrPullRequest", github.BODY_FIELDS))]
@@ -128,9 +128,9 @@ def test_legacy_units_count_a_number_the_batch_does_not_return_as_zero(monkeypat
     # `GitHub.nodes` は求めた番号を必ず載せるので起きないが、載らない番号も読めない本文と同じく 0 件に数える
     hub["hub"] = Hub({3: {"body": ""}})
     seen: dict[str, Any] = {}
-    monkeypatch.setattr(units_invoke, "lineup", lambda plans, counts, issues, digests: seen.update(counts=counts) or ())
+    monkeypatch.setattr(units_criteria, "lineup", lambda plans, counts, issues, digests: seen.update(counts=counts) or ())
 
-    units_invoke._read_units(SimpleNamespace(remote_repo=lambda remote: "o/r"), "r", (), [3, 4], "legacy-refactor", Path("."))
+    units_criteria.read_units(SimpleNamespace(remote_repo=lambda remote: "o/r"), "r", (), [3, 4], "legacy-refactor", Path("."))
 
     assert seen == {"counts": {3: 0, 4: 0}}
 
@@ -138,16 +138,16 @@ def test_legacy_units_count_a_number_the_batch_does_not_return_as_zero(monkeypat
 def test_units_with_requirements_do_not_read_the_bodies(monkeypatch, hub):
     hub["hub"] = Hub({})
     doc = _doc(3, "読める")
-    monkeypatch.setattr(units_invoke, "_requirements", lambda g, remote, issues, root: {3: doc})
-    monkeypatch.setattr(units_invoke, "lineup", lambda plans, counts, issues, digests: (counts, digests))
+    monkeypatch.setattr(units_criteria, "requirements", lambda g, remote, issues, root: {3: doc})
+    monkeypatch.setattr(units_criteria, "lineup", lambda plans, counts, issues, digests: (counts, digests))
 
-    got = units_invoke._read_units(SimpleNamespace(), "r", (), [3], "standard", Path("."))
+    got = units_criteria.read_units(SimpleNamespace(), "r", (), [3], "standard", Path("."))
 
     assert got == ({3: 1}, {3: doc.criteria_digest})
     assert hub["hub"].calls == []
 
 
-# --- units_invoke._all_recorded（スプリントの PR の前の全件の確認） ------------------------------
+# --- units_criteria.all_recorded（スプリントの PR の前の全件の確認） ------------------------------
 
 
 def _doc(issue: int, *criteria: str) -> Any:
@@ -165,6 +165,10 @@ def _ctx(issues: list[Any], mode: str = "standard") -> Any:
     return SimpleNamespace(run=run, sprint=Path("."), remote="origin", repo="o/sprint")
 
 
+def _all_recorded(ctx: Any) -> None:
+    units_criteria.all_recorded(ctx.run, ctx.sprint, ctx.remote, ctx.repo)
+
+
 DOCS = {3: _doc(3, "読める", "書ける"), 4: _doc(4, "動く"), 5: _doc(5, "止まる")}
 
 
@@ -176,14 +180,14 @@ def docs(monkeypatch: pytest.MonkeyPatch) -> list[list[int]]:
         asked.append(list(issues))
         return {n: DOCS[n] for n in issues}
 
-    monkeypatch.setattr(units_invoke, "_requirements", requirements)
+    monkeypatch.setattr(units_criteria, "requirements", requirements)
     return asked
 
 
 def test_all_recorded_reads_every_body_once_in_sorted_unique_order_and_passes(hub, docs):
     hub["hub"] = Hub({n: {"body": _recorded(DOCS[n])} for n in (3, 4)})
 
-    units_invoke._all_recorded(_ctx(["4", 3, 4]))
+    _all_recorded(_ctx(["4", 3, 4]))
 
     assert docs == [[3, 4]] and hub["repos"] == ["o/sprint"]
     assert hub["hub"].calls == [("nodes", ([3, 4], "issueOrPullRequest", github.BODY_FIELDS))]
@@ -197,7 +201,7 @@ def test_all_recorded_treats_an_unreadable_body_as_empty_and_lists_its_criteria(
     hub["hub"] = Hub(got)
 
     with pytest.raises(UnitsStopped) as raised:
-        units_invoke._all_recorded(_ctx([3, 4, 5]))
+        _all_recorded(_ctx([3, 4, 5]))
 
     assert raised.value.kind == "incomplete"
     assert "#4:1" in raised.value.detail and "#3:" not in raised.value.detail and "#5:" not in raised.value.detail
@@ -206,6 +210,6 @@ def test_all_recorded_treats_an_unreadable_body_as_empty_and_lists_its_criteria(
 def test_all_recorded_reads_nothing_in_legacy_refactor(hub, docs):
     hub["hub"] = Hub({})
 
-    units_invoke._all_recorded(_ctx([3], mode="legacy-refactor"))
+    _all_recorded(_ctx([3], mode="legacy-refactor"))
 
     assert docs == [] and hub["hub"].calls == []

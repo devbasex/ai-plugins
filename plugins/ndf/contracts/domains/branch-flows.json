@@ -9,7 +9,7 @@
     "default": {"type": "boolean", "summary": "release_strategy の無い設定が使う行（1 行だけが真）。値は各列の先頭"},
     "keeps_sprint": {"type": "boolean", "summary": "スプリントブランチを本番チャネルに含まれるまで残す"},
     "release_from": {"type": "string", "summary": "リリースブランチを切る元。base はベースブランチ、production は本番チャネル"},
-    "release_units": {"type": "boolean", "summary": "リリースの単位（スプリントブランチ）を選んで集める。真の行だけが reviews の release を書け、pace の fast と並列の計画のまとめたリリースを組めない"},
+    "release_units": {"type": "boolean", "summary": "リリースの単位（スプリントブランチ）を選んで集める。真の行だけが reviews の release を書け、pace の fast と並列開発計画のまとめたリリースを組めない"},
     "review_kinds": {"type": "array", "summary": "reviews に書ける PR の種類"}
   },
   "rows": [

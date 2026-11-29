@@ -19,6 +19,8 @@ def values(cwd: Path, branch: str) -> dict:
         "worktree": str(cwd),
         "branch": branch,
         "design_pr": 7,
+        # 工程「計画」が出す、実装計画を省いた課題（#3702）
+        "plan_omitted": [],
         "pr": 8,
         "delivery": {"target": "t", "kind": "auto", "trigger": "cd", "channel": "production", "versioned": True},
         "product_version": "11.0.0",
