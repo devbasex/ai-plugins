@@ -48,8 +48,8 @@
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「I1（設計中の行と I19）」の (a)〜(c) と「#4295 の 3・I1」を縛る
 
 ### Task 3: 観測の 1 周を耐久ワークフローに足し、設計の触る場所を記録する
-- **対象ファイル:** `progress/plan/touches.py`・`touches_decide.py`・`run.py`・`run_decide.py`・`__init__.py`、`core/durable.py`、`contracts/limits.py`（以上 `plugins/ndf/src/ndf/` からの相対）、`plugins/ndf/contracts/limits/parallel-run.touches.json`、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/tests/progress/test_plan_touches.py`・`test_plan_run.py`
-- **変更内容:** 詳細設計書の「触る場所の観測」のうち、耐久ワークフローへの組み込み、`observe_cycle`・`record_designs`・`record_touches`・`gh_api`・`ApiDocs`・`counted`。`observe_cycle` が呼ぶのはこの時点では設計の記録だけにする。`gh api` の呼び出しは、書く前に手元で打って、出力の形と失敗の終了コードを確かめる。リポジトリの名前は `git.Git.remote_repo` で手元の設定から読む
+- **対象ファイル:** `progress/plan/touches.py`・`touches_decide.py`・`run.py`・`run_decide.py`・`__init__.py`、`progress/store.py`、`core/durable.py`、`contracts/limits.py`（以上 `plugins/ndf/src/ndf/` からの相対）、`plugins/ndf/contracts/limits/parallel-run.touches.json`、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/tests/progress/test_plan_touches.py`・`test_plan_run.py`
+- **変更内容:** 詳細設計書の「触る場所の観測」のうち、耐久ワークフローへの組み込み、`observe_cycle`・`record_designs`・`record_touches`・`gh_api`・`ApiDocs`・`counted`、`store.open_existing` の `deadline` と `store.run_within`・`budget`。`observe_cycle` が呼ぶのはこの時点では設計の記録だけにする。`gh api` の呼び出しは、書く前に手元で打って、出力の形と失敗の終了コードを確かめる。リポジトリの名前は `git.Git.remote_repo` で手元の設定から読む
 - **満たす受け入れ条件:** 4295:1、4295:4
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#4295 の 1」「#4295 の 4・I3」「手順 1・2」「手順 3」「手順 1〜3・I9」の行を縛る。ただし、比較済みの事象番号（`seen`）が進むことと、行が実装の入口で待ち続けないことの確かめは、比較（`compare`）と入口の待ち（`touches_wait`）を作る Task 5 で縛る。この単位では、設計の記録・取得の失敗の回数・`files: null` が書かれることまでを縛る。`test_durable_format.py` を流し、`FORMAT_SOURCE_HASH` を書き直す
 

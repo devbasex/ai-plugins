@@ -19,7 +19,8 @@
 | `plugins/ndf/src/ndf/core/route/__init__.py` | 実装のプランの `touches` を設計の結果から補う |
 | `plugins/ndf/contracts/templates/impl.json` | プランに `touches` を差し込む |
 | `plugins/ndf/contracts/templates/params.json` | 差し込み `touches`・`design_pr` を定義する |
-| `plugins/ndf/src/ndf/ci_cli.py` | `merge` の成功の結果に `outputs.pr` を載せる |
+| `plugins/ndf/src/ndf/ci_cli.py` | `merge` の成功の結果に `outputs.pr` を載せる。打ち直しの確かめ `merged` を足す |
+| `plugins/ndf/contracts/templates/parts/steps.json` | 共有のステップ `merge` の `probe` を `ndf ci merged` にする |
 | `plugins/ndf/contracts/workflow/stages/implement.json` | 工程「実装」が文脈の `design_pr` を受ける |
 | `plugins/ndf/src/ndf/progress/invoke.py` | モジュールの説明に差し込み `design_pr` の出所を足す |
 | `plugins/ndf/contracts/workflow/stages/document-review.json` | 出力 `design_pr` を宣言し、`docs-merge` の出力の名前を付け替える |
@@ -56,10 +57,10 @@
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理。移す 2 関数は Task 1 のテストで守る
 
 ### Task 4: マージした設計 PR の番号を、工程の出力 `design_pr` に記録する
-- **対象ファイル:** `plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/contracts/workflow/stages/document-review.json`、`plugins/ndf/contracts/workflow/ndf.schema.json`、`plugins/ndf/contracts/schemas/internal/stage-snapshot.schema.json`、`plugins/ndf/src/ndf/progress/stages.py`、`plugins/ndf/src/ndf/progress/definition.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/tests/adapters/test_ci_cli.py`、`plugins/ndf/tests/progress/test_run.py`、`plugins/ndf/tests/progress/test_definition.py`
-- **変更内容:** 詳細設計書の「設計 PR の番号の記録と、工程の出力の付け替え」のとおり。`ndf ci merge` の成功の結果に `outputs.pr` を載せ、`docs-merge` の `outputs_as` で `design_pr` の名前で記録する。共有のステップ `merge` の `probe` は変えない。打ち直しの `probe` の取り違えを防ぐ仕組みは範囲の外（ https://github.com/devbasex/ai-plugins/issues/4829 ）
+- **対象ファイル:** `plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/workflow/stages/document-review.json`、`plugins/ndf/contracts/workflow/ndf.schema.json`、`plugins/ndf/contracts/schemas/internal/stage-snapshot.schema.json`、`plugins/ndf/src/ndf/progress/stages.py`、`plugins/ndf/src/ndf/progress/definition.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/tests/adapters/test_ci_cli.py`、`plugins/ndf/tests/progress/test_run.py`、`plugins/ndf/tests/progress/test_definition.py`
+- **変更内容:** 詳細設計書の「設計 PR の番号の記録と、工程の出力の付け替え」のとおり。`ndf ci merge` の成功の結果に `outputs.pr` を載せ、`docs-merge` の `outputs_as` で `design_pr` の名前で記録する。共有のステップ `merge` の `probe` を `ndf ci merged` に替え、マージの直後の打ち直しでも、作業場所の HEAD と同じ head のマージ済みの PR の番号を返す。マージを頼んだ PR を記録して照合する仕組みは範囲の外（ https://github.com/devbasex/ai-plugins/issues/4829 ）
 - **満たす受け入れ条件:** 2037:1（工程の経路の土台）
-- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「ドキュメントレビューの出力」の 3 行を縛る
+- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「ドキュメントレビューの出力」の 4 行を縛る
 
 ### Task 5: 実装のプランの `touches` を設計の結果から補う
 - **対象ファイル:** `plugins/ndf/src/ndf/core/route/__init__.py`、`plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/contracts/workflow/stages/implement.json`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/skills/development-workflow/references/agent-layers.md`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/progress/test_invoke_template_values.py`
