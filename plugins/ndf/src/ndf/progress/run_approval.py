@@ -328,5 +328,5 @@ def approved_seen(answers: StageAnswers, root: Path) -> Optional[dict[str, Any]]
     gate_id = p.get("gate_id")
     carried = None
     if seen.get("production") is False and gate_id:
-        carried = read_accepted_head(work_root(root, answers.machine_id), str(gate_id))
+        carried = read_accepted_head(work_root(root, answers.view.machine_id), str(gate_id))
     return {**seen, "head": carried} if carried else dict(seen)

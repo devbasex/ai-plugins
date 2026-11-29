@@ -234,7 +234,6 @@ class StageAnswers:
     def __init__(self, v: View, stage: str) -> None:
         self._events = iter(reversed(v.events))
         self.view = v
-        self.machine_id = v.machine_id
         self.stage = stage
         self._newer: Optional[model.Event] = None
         self._approved: Any = _UNSEEN
