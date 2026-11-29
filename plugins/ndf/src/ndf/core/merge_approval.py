@@ -227,7 +227,8 @@ def write_merge_row(
 
     `answered_at` は記録済みの承認の送り直しで渡す、その承認を記録した時刻。渡すと `yield_to_user` の代わりに、その時刻の秒より後か
     同じ秒に、権限を確かめた書き手が書いた利用者の却下があるときだけ `UserRejected`（`_rejected_after`）。却下の前の承認と、却下の後の承認し直しを分ける。
-    その却下の書き手の権限を今の token で読めなければ、投稿せずに `TrailError`。
+    権限を確かめた書き手の却下が無く、書き手の権限を今の token で読めない却下があるときは、重なる証跡があれば投稿せずに偽、
+    無ければ投稿せずに `WriterPermissionUnknown`（投稿が要るときだけ止める）。
 
     `viewer` のアカウント ID が読めていなければ、重なりを確かめられないので投稿せずに `TrailError`（`merge_rows` が投げる）。"""
     if row.answer not in ANSWERS or row.by not in BY_CHOICES:
@@ -235,16 +236,21 @@ def write_merge_row(
     _require_login(viewer)
     found = list(_unedited_rows(hub.comments(row.target.number)))
     rows = _written_by(found, viewer)
-    refused = (
-        _rejected_after(hub, found, viewer, row.target, answered_at)
-        if answered_at is not None
-        else yield_to_user and _user_rejected(rows, row.target)
-    )
+    unknown: tuple[str, ...] = ()
+    if answered_at is not None:
+        refused, unknown = _rejected_after(hub, found, viewer, row.target, answered_at)
+    else:
+        refused = yield_to_user and _user_rejected(rows, row.target)
     if refused:
         posted = frozenset(pointer for _, r in found if r.answer == APPROVED for pointer in (r.record_id, r.url) if pointer)
         raise UserRejected(f"#{row.target.number} の同じ承認の対象（マージ先と HEAD）に利用者の却下がある", posted)
     if _already_written(rows, row, latest_only):
         return False
+    if unknown:
+        raise WriterPermissionUnknown(
+            f"#{row.target.number} の承認の後に {'・'.join(unknown)} が書いた却下について、今の認証では書き手の対象リポジトリでの"
+            "権限を確かめられない"
+        )
     Publisher(hub).comment(row.target.number, preface + render_merge_row(row))
     return True
 
@@ -257,17 +263,18 @@ def _user_rejected(rows: Sequence[MergeRow], target: MergeTarget) -> bool:
 
 def _rejected_after(
     hub: GitHub, found: Sequence[tuple[Authored, MergeRow]], viewer: Viewer, target: MergeTarget, answered_at: datetime
-) -> bool:
+) -> tuple[bool, tuple[str, ...]]:
     """`target` への利用者の却下のうち、`answered_at` の秒より後か同じ秒に、権限を確かめた書き手が書いたものが
-    `found` にあるか。
+    `found` にあるかと、権限を読めなかった書き手（あれば真のときは空）。
 
     `ndf ci answer` は打った token のアカウントで書くので、利用者の個人の token で書いた却下は、送り直す GitHub App の token の
     アカウントとは照らせない。そのため書き手は `viewer` に限らず、対象リポジトリへの write 以上の権限を持つ書き手
     （`GitHub.trust_known`）も数える。write 以上の権限が無いと確かめた書き手（第三者）のコメントでは止めない（利用者が判断を
     変えていないのに承認を取り直させない）。
 
-    今の token では書き手の権限を読めない（照会が 403・404）却下があり、権限を確かめた却下が無ければ、`TrailError` で投稿を
-    止める。権限の無い書き手として扱うと、利用者の正当な却下を無視して古い承認を最新の証跡にするためである。
+    今の token では書き手の権限を読めない（照会が 404 かレート制限でない 403）却下があり、権限を確かめた却下が無ければ、
+    その書き手を返し、呼び手が投稿の要るときだけ止める。権限の無い書き手として扱うと、利用者の正当な却下を無視して古い承認を
+    最新の証跡にするためである。レート制限は `GitHubError` のまま投げる。
 
     GitHub REST の `created_at` は秒単位で、`answered_at` は秒未満を持つ。先後を決められない同じ秒の却下は後に書かれたものとして
     扱い、古い承認を最新の証跡にしない。作成の時刻が分からない却下も後に書かれたものとして扱う。権限の照会は、ほかの条件に
@@ -278,19 +285,13 @@ def _rejected_after(
         if not (r.by == USER_BY and r.answer == REJECTED and r.target.same(target) and (c.created is None or c.created >= since)):
             continue
         if same_writer(c, viewer):
-            return True
+            return True, ()
         trusted = hub.trust_known(c)
         if trusted:
-            return True
+            return True, ()
         if trusted is None:
             unknown[c.author] = None
-    if unknown:
-        names = "・".join(unknown)
-        raise TrailError(
-            f"#{target.number} の承認の後に {names} が書いた却下について、今の認証では書き手の対象リポジトリでの権限を"
-            "確かめられない。書き手の権限を読める認証（対象リポジトリのコラボレーターの権限を読める token）で送り直す"
-        )
-    return False
+    return False, tuple(unknown)
 
 
 def _already_written(rows: Sequence[MergeRow], row: MergeRow, latest_only: bool | None) -> bool:
@@ -409,6 +410,10 @@ def _other_holders(found: Sequence[tuple[Authored, MergeRow]], viewer: Viewer, t
 
 class TrailError(Exception):
     """証跡を書けない・書いた回答が判定に届かない・HEAD が提示から動いた・書き手が回答の手順でない。"""
+
+
+class WriterPermissionUnknown(TrailError):
+    """送り直す承認の後の却下について、書き手の対象リポジトリでの権限を今の token で読めないので、投稿を止めた。"""
 
 
 class UserRejected(TrailError):

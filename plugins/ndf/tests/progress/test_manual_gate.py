@@ -882,6 +882,22 @@ def test_a_resend_stops_when_the_rejecting_account_permission_cannot_be_read(rep
     assert merge_approval.merge_judgment(merge_approval.merge_rows(env.hub, DESIGN_PR, env.hub.viewer()), target) is None
 
 
+def test_a_resend_with_the_trail_already_posted_needs_no_permission_read(repo, st, env, capsys):
+    """同じ承認の証跡が PR に投稿済みなら、承認の後の却下の書き手の権限を読めなくても、投稿が要らないので断らずに済ませる。"""
+    tid = _held_design(st, capsys, repo, env)
+    _answer(st, tid, repo, env, _next(st, tid, repo, env), post=lambda row, resend=None: True)
+    at = [ev for ev in run.read(st, tid).events if ev.draft.kind == run.ANSWERED][-1].at
+    write = answering.github_post(repo, hub=lambda: env.hub)
+    _resend_recorded_approval(st, tid, repo, env, write)
+    env.hub.comments_of[DESIGN_PR].append(_user_rejection(env, env.hub.account_id + 1, at + timedelta(minutes=1), "MEMBER"))
+    env.hub.permissions_unreadable = True
+    before = len(env.hub.comments_of[DESIGN_PR])
+
+    _resend_recorded_approval(st, tid, repo, env, write)
+
+    assert len(env.hub.comments_of[DESIGN_PR]) == before
+
+
 def test_a_resend_yields_to_a_rejection_in_the_same_second_as_the_approval(repo, st, env, capsys):
     """REST の作成時刻は秒単位なので、承認を記録したのと同じ秒の却下（秒未満を切り捨てた時刻）でも送り直しを止める。"""
     tid = _held_design(st, capsys, repo, env)

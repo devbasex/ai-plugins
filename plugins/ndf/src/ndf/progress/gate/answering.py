@@ -137,11 +137,12 @@ def github_post(cwd: Path, hub: Optional[Callable[[], GitHub]] = None) -> Post:
     `model.Refused`。`ndf ci answer` で書いた却下はステートマシンに残らず、利用者の個人の token で書けば送り直す token と
     アカウントが違うので、重なりを確かめるのと同じコメントの読み取りで、token の利用者か対象リポジトリへの write 以上の権限を
     持つ書き手の却下の行を見る（`merge_approval._rejected_after`）。write 以上の権限が無いと確かめた書き手の却下と、承認より前の
-    却下では断らない。今の token で書き手の権限を読めない却下では、書かずに認証の用意を求める `model.Refused`（下の段落）。
+    却下では断らない。今の token で書き手の権限を読めない却下では、同じ証跡が PR にあれば書かずに済ませ、無ければ書かずに
+    認証の用意を求める `model.Refused`（下の段落）。
     REST の作成時刻は秒単位なので、承認と同じ秒の却下でも断る。
 
-    送り直しで token のアカウント ID を読めないときと、却下の書き手の権限を読めないときの `model.Refused` は、利用者の却下と
-    別の文で返す（承認し直しても直らない）。"""
+    送り直しで token のアカウント ID を読めないときと、却下の書き手の権限を読めないときの `model.Refused` は、利用者の却下とも
+    互いとも別の文で返す（承認し直しても直らず、用意する認証が違う）。"""
     get_hub = shared_hub(cwd, hub)
 
     def post(row: merge_approval.MergeRow, *, resend: Optional[datetime] = None) -> bool:
@@ -153,6 +154,11 @@ def github_post(cwd: Path, hub: Optional[Callable[[], GitHub]] = None) -> Post:
             raise model.Refused(
                 f"記録済みの承認の証跡を送り直さない: {exc}。利用者が承認の後に却下したので、"
                 "ndf progress question で今の対象の質問を作り、利用者へ問い直す"
+            ) from None
+        except merge_approval.WriterPermissionUnknown as exc:
+            raise model.Refused(
+                f"記録済みの回答の証跡を送り直せない: {exc}。回答の記録はそのまま残っている。利用者へ問い直さず、"
+                "書き手の権限を読める認証を用意してから、同じ引数の ndf answer で送り直す"
             ) from None
         except merge_approval.TrailError as exc:
             if resend is not None:
