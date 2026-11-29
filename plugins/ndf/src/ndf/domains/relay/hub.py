@@ -363,16 +363,12 @@ def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, r
     項目なしで断る（#4575 の決定 6）。
     """
     entry = entries.get(name)
-    if entry is not None and "seat" not in entry and all(entry.get(k) == req.get(k) for k in ("role", "plan")):
+    if named_cap.seated(entry, seat, req.get("role"), req.get("plan")):
         return None
-    if entry is None or entry.get("seat") != seat:
-        held = None if entry is None else entry.get("seat")
-        # 行が無いか席が空なら、頼む側は起動の許可を通して打ち直す（#4575 の決定 6）。別の席を持つ行は項目なしで断る
-        items = [{"refusal": named_cap.NO_SEAT, "name": name}] if not held else []
-        return Outcome(
-            False, f"{name} の席 {seat} は登録簿に無い（登録簿の席: {held}）。--seated を外して上限の判定を受ける", "refused", items
-        )
-    return None
+    held = None if entry is None else entry.get("seat")
+    # 行が無いか席が空なら、頼む側は起動の許可を通して打ち直す（#4575 の決定 6）。別の席を持つ行は項目なしで断る
+    items = [{"refusal": named_cap.NO_SEAT, "name": name}] if not held else []
+    return Outcome(False, f"{name} の席 {seat} は登録簿に無い（登録簿の席: {held}）。--seated を外して上限の判定を受ける", "refused", items)
 
 
 def _preflight(ctx: Context, name: str, entry: Mapping[str, Any]) -> Optional[Outcome]:

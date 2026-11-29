@@ -38,7 +38,7 @@ def test_count_adds_each_live_lane_and_each_running_wrapper_once_but_not_the_lan
 def test_count_takes_wrappers_of_any_role_and_wrappers_outside_the_registry():
     """オーガナイザーのような計画に無いラッパーも、登録簿に無く錠だけを持つラッパーも 1 本と数える（受け入れ条件 7）。"""
     listed = {"org": {"name": "org", "running": True, "role": "organizer"}, "bare": {"name": "bare", "running": True, "registered": False}}
-    assert machine.count([OWN], listed, "w-a") == machine.Count(2, ("bare", "org"), (), ("bare", "org"))
+    assert machine.count([OWN], listed, "w-a") == machine.Count(2, ("bare", "org"), ())
 
 
 def test_a_live_lane_whose_wrapper_stopped_keeps_its_seat():
@@ -562,55 +562,113 @@ def test_4575_a_cap_filled_by_the_own_plan_alone_says_it_holds_until_the_cap_is_
         assert "上限を 3 以上へ引き上げるまで起動できない" in got["detail"]
 
 
+def _split(own, listed, skip, cap):
+    """自分の計画 `own` だけを数えて、レーン `skip` の起動の内訳と対処を求める。"""
+    return machine.own_only_split(machine.count([own], listed, skip), cap, own, listed)
+
+
+def _seat(name, seat):
+    """ラッパーが動いていない、計画 p6 のレーン `name` の登録簿の行（席 `seat`）。"""
+    return {**_row(running=False, plan_name="p6", cwd="/own"), "name": name, "seat": seat}
+
+
 def test_4575_the_own_only_detail_says_to_wait_when_the_lanes_without_a_wrapper_fit_the_cap():
     """上限 2 で、ラッパーが作業中のレーン 1 本とラッパーが動いていないレーン 1 本を数えたら、作業中のレーンが終えるのを待てばよい。"""
-    got = machine.own_only_detail(machine.Count(2, ("w-a", "w-b"), (), ("w-a",)), 2)
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True), ("w-x", True)), plan="p6")
+    parts = _split(own, {"w-a": _row(plan_name="p6", cwd="/own")}, "w-x", 2)
+    got = machine.own_only_detail(parts, 2, 2)
+    assert parts.action == machine.WAIT and parts.free == 1
     assert "ラッパーが作業中のレーン: w-a。" in got and "ラッパーも席も無く実行中の作業を持つレーン: w-b。" in got
-    assert got.endswith("作業中のレーンが作業を終えると起動できる）")
+    assert got.endswith("作業中のレーンか続きの起動が予定されたレーンのうち 1 本が作業を終えると起動できる）")
 
 
 def test_4575_the_own_only_detail_says_to_raise_the_cap_when_the_lanes_without_a_wrapper_still_fill_it():
-    """上限 1 で、作業中 1 本とラッパーが消えた 2 本を数えたら、作業中の 1 本が終えても残り 2 本が枠を占めるので、上限を 3 以上にする。"""
-    got = machine.own_only_detail(machine.Count(3, ("w-a", "w-b", "w-c"), (), ("w-a",)), 1)
+    """上限 1 で、作業中 1 本とラッパーが消えた 2 本を数えたら、作業中の 1 本が終えても残り 2 本が稼働中に数え続けられるので、上限を 3 以上にする。"""
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True), ("w-c", True), ("w-x", True)), plan="p6")
+    parts = _split(own, {"w-a": _row(plan_name="p6", cwd="/own")}, "w-x", 1)
+    got = machine.own_only_detail(parts, 3, 1)
+    assert (parts.action, parts.need_cap) == (machine.RAISE_CAP, 3)
     assert "ラッパーも席も無く実行中の作業を持つレーン: w-b, w-c。" in got
-    assert "ラッパーも席も無い 2 本とこのレーンで上限 1 を超えるので、上限を 3 以上へ引き上げるまで起動できない" in got
+    assert "起動の許可が要る 2 本とこのレーンで上限 1 を超えるので、上限を 3 以上へ引き上げるまで起動できない" in got
+
+
+def test_4575_a_lane_registered_before_seats_counts_as_seated_like_the_hub():
+    """席を書く前のバージョンの登録（`seat` のキーが無い）は、役と計画が同じならハブが続きの起動を通すので席が残るレーンに数える。
+    `seat` が null の登録は席が無い（#4575 の決定 6）。"""
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True)), seats=(("w-b", "lane-b:r1"),), plan="p6", due=("w-b",))
+    old = {k: v for k, v in _seat("w-b", None).items() if k != "seat"}
+    assert _split(own, {"w-b": old}, "w-a", 1).action == machine.WAIT
+    assert _split(own, {"w-b": _seat("w-b", None)}, "w-a", 1).need_cap == 2
+    assert _split(own, {"w-b": {**old, "plan": "q9"}}, "w-a", 1).need_cap == 2
+
+
+def test_4575_a_stalled_lane_without_a_seat_needs_the_admission_so_the_cap_must_be_raised():
+    """上限 2 で a が待ち、b が停止状態で席が無く、c にラッパーも席も無ければ、b の復旧も起動の許可で a と c に塞がれるので、
+    復旧ではなく上限を 3 以上へ引き上げる。"""
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True), ("w-c", True)), plan="p6")
+    parts = _split(own, {"w-b": {**_row(plan_name="p6", cwd="/own"), "state": "stalled", "seat": None}}, "w-a", 2)
+    assert (parts.stuck, parts.bare, parts.action, parts.need_cap) == (("w-b",), ("w-c",), machine.RAISE_CAP, 3)
+
+
+def test_4575_a_seated_lane_without_a_scheduled_launch_needs_a_resume_not_a_wait():
+    """上限 1 で、席が残るがラッパーが消えた b に続きの起動が予定されていなければ、待っても稼働中の数は減らないので再開が要る。
+    回答の後の next を待つなど起動が予定されていれば待てばよい。"""
+    seats = (("w-b", "lane-b:r1"),)
+    listed = {"w-b": _seat("w-b", "lane-b:r1")}
+    idle = _split(machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True)), seats=seats, plan="p6"), listed, "w-a", 1)
+    due = _split(machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True)), seats=seats, plan="p6", due=("w-b",)), listed, "w-a", 1)
+    assert (idle.idle, idle.action) == (("w-b",), machine.RECOVER)
+    assert (due.due, due.action) == (("w-b",), machine.WAIT)
+
+
+def test_4575_the_reason_says_how_many_slots_must_free():
+    """上限 1 を作業中の b と席が残る c が占めれば、稼働中のレーンが 2 本減る必要があり、そのことを理由に書く。"""
+    own = machine.PlanLanes(
+        "plan:own", (("w-a", True), ("w-b", True), ("w-c", True)), seats=(("w-c", "lane-c:r1"),), plan="p6", due=("w-c",)
+    )
+    parts = _split(own, {"w-b": _row(plan_name="p6", cwd="/own"), "w-c": _seat("w-c", "lane-c:r1")}, "w-a", 1)
+    got = machine.own_only_detail(parts, 2, 1)
+    assert (parts.free, parts.action) == (2, machine.WAIT)
+    assert "起動には稼働中のレーンがあと 2 本減る必要がある。" in got and got.endswith("のうち 2 本が作業を終えると起動できる）")
 
 
 def test_4575_a_lane_whose_seat_remains_frees_the_cap_so_the_cap_need_not_be_raised(monkeypatch):
     """上限 2 で、席の無い a が待ち、ラッパーの無い b と c を数えても、b に登録簿の席が残れば b は上限の判定を経ずに再開でき、
-    終えれば枠が空くので、上限の引き上げを求めず待てばよいと書く。"""
+    終えれば稼働中の数が減るので、上限の引き上げを求めず待てばよいと書く。"""
     _all_listed(monkeypatch)
     seats = (("w-b", "lane-b:r1"), ("w-c", "lane-c:r1"))
-    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True), ("w-c", True)), seats=seats)
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True), ("w-c", True)), seats=seats, plan="p6", due=("w-b",))
     named_cap.write(identity.load().state_dir, 2)
-    listed = {"w-b": {**_row(running=False, plan_name="p6", cwd="/own"), "seat": "lane-b:r1"}}
+    listed = {"w-b": _seat("w-b", "lane-b:r1")}
     got = machine.admitted(own, "w-a", lambda: listed, lambda _held: {"ok": True, "detail": ""}, _place())
     assert got["waiting"]["own_only"] is True and got["waiting"]["action"] == machine.WAIT and "need_cap" not in got["waiting"]
     assert (
-        "上限の判定を経ずに再開できるレーン: w-b。" in got["detail"]
+        "席が残り、続きの起動が予定されているレーン: w-b。" in got["detail"]
         and "ラッパーも席も無く実行中の作業を持つレーン: w-c。" in got["detail"]
     )
-    assert "引き上げ" not in got["detail"] and got["detail"].endswith("席が残るレーンを再開して作業を終えると起動できる）")
+    assert "引き上げ" not in got["detail"] and got["detail"].endswith("のうち 1 本が作業を終えると起動できる）")
 
 
 def test_4575_a_seat_of_another_row_does_not_let_the_lane_resume_without_the_cap():
     """登録簿の席が実行中の行の席と違えば、続きの起動は断られるので、席が残るレーンに数えない。"""
-    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True)), seats=(("w-b", "lane-b:r2"),))
-    got = machine.count([own], {"w-b": {**_row(running=False), "seat": "lane-b:r1"}}, "w-a")
-    assert got.seated == () and machine.own_only_action(got, 1) == (machine.RAISE_CAP, 2)
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True)), seats=(("w-b", "lane-b:r2"),), plan="p6")
+    parts = _split(own, {"w-b": _seat("w-b", "lane-b:r1")}, "w-a", 1)
+    assert parts.bare == ("w-b",) and (parts.action, parts.need_cap) == (machine.RAISE_CAP, 2)
 
 
 def test_4575_a_stalled_wrapper_is_not_called_working_and_needs_recovery(monkeypatch):
     """上限 2 で、停止状態のラッパーが錠を持つレーン 1 本とラッパーの無いレーン 1 本を数えたら、作業中とは書かず、
     停止状態のレーンの復旧が要ると書く。"""
     _all_listed(monkeypatch)
-    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True), ("w-c", True)))
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True), ("w-c", True)), seats=(("w-b", "lane-b:r1"),), plan="p6")
     named_cap.write(identity.load().state_dir, 2)
-    listed = {"w-b": {**_row(plan_name="p6", cwd="/own"), "state": "stalled"}}
+    listed = {"w-b": {**_row(plan_name="p6", cwd="/own"), "state": "stalled", "seat": "lane-b:r1"}}
     got = machine.admitted(own, "w-a", lambda: listed, lambda _held: {"ok": True, "detail": ""}, _place())
     assert got["waiting"]["action"] == machine.RECOVER
-    assert "ラッパーが作業中のレーン: なし。" in got["detail"] and "復旧するまで枠を占めるレーン: w-b。" in got["detail"]
-    assert got["detail"].endswith("停止状態のレーンを復旧し、作業を終えると起動できる）")
+    assert (
+        "ラッパーが作業中のレーン: なし。" in got["detail"] and "復旧すれば上限の判定を経ずに続きを起動できるレーン: w-b。" in got["detail"]
+    )
+    assert got["detail"].endswith("停止状態のレーンを復旧するか、席が残るレーンを再開し、あわせて 1 本が作業を終えると起動できる）")
 
 
 def test_4575_a_lane_of_another_plan_in_the_count_is_not_own_only(monkeypatch):
@@ -630,9 +688,10 @@ def test_4575_an_unreadable_list_does_not_say_own_only():
 
 def test_4575_the_wait_values_ignore_which_lanes_fill_the_cap():
     """理由・本数・上限・対処が同じなら、内訳の名前が入れ替わっても比べる値は同じで、対処が変われば違う。"""
-    one = machine.waiting(machine.RULE, machine.Count(2, ("w-b", "w-c"), (), ("w-b",)), 2, own_only=True)
-    two = machine.waiting(machine.RULE, machine.Count(2, ("w-b", "w-d"), (), ("w-d",)), 2, own_only=True)
-    raised = machine.waiting(machine.RULE, machine.Count(2, ("w-b", "w-d"), ()), 2, own_only=True)
+    got = machine.Count(2, ("w-b", "w-c"), ())
+    one = machine.waiting(machine.RULE, got, 2, machine.Split(("w-b",), (), (), (), (), ("w-c",), 1, machine.WAIT))
+    two = machine.waiting(machine.RULE, got, 2, machine.Split(("w-c",), (), (), (), (), ("w-b",), 1, machine.WAIT))
+    raised = machine.waiting(machine.RULE, got, 2, machine.Split((), (), (), (), (), ("w-b", "w-c"), 1, machine.RAISE_CAP, 3))
     assert one["detail"] != two["detail"]
     assert machine.wait_values(one["waiting"]) == machine.wait_values(two["waiting"])
     assert machine.wait_values(one["waiting"]) != machine.wait_values(raised["waiting"])

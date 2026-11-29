@@ -36,6 +36,19 @@ NO_SEAT = "no-seat"
 _DIGITS = re.compile(r"^[1-9][0-9]*$")
 
 
+def seated(entry: Optional[Mapping[str, object]], seat: object, role: object, plan: object) -> bool:
+    """登録簿の行 `entry` で、席 `seat` の続きの起動（`--seated`）を上限の判定を経ずに通せるか。リレーハブの判定と、起動の許可が
+    待ちの内訳で席が残るレーンを見分ける判定は、どちらもこれを使う（#4575 の決定 6）。
+
+    席を書く前のバージョンが書いた行（`seat` のキーが無い）は、役と計画が要求と同じなら通す。キーがあって値が null の行
+    （席を持たない起動が書いた行）は、席が要求と違うので通さない。"""
+    if entry is None:
+        return False
+    if "seat" not in entry:
+        return entry.get("role") == role and entry.get("plan") == plan
+    return entry.get("seat") == seat
+
+
 class NamedCapError(contracts.ContractError):
     """上限の値が 1 以上の整数でない（マシンの設定・環境変数・上限の設定のどれか）。"""
 
