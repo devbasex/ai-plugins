@@ -23,7 +23,7 @@
 - バージョンの違うラッパーが動いていれば起動しない（3341-2。`hub_decide.mixed`）。バージョンが未記録の今のバージョンの保存先のラッパーは
   起動の途中のこともあるので、記録を短く待ってから判定する（`registry.for_mix`。#4575 の決定 7）
 - 登録簿に行が無いか席が空の続きの起動は、`items` に `{"refusal": "no-seat", "name", "registration"}`（`registration` は登録の識別子）を
-  載せて断る。頼む側は起動の許可を通して `--seated` を外し、許可が数えた `--held` と `--unseated <登録の識別子>` を渡して打ち直す
+  載せて断る（`registration` は新版の種別の要求で、tmux のセッションの有無を確かめられたときだけ載せる）。頼む側は起動の許可を通して `--seated` を外し、許可が数えた `--held` と `--unseated <登録の識別子>` を渡して打ち直す
   （#4575 の決定 6）。席が空でも役か計画が要求と違う行は項目なしで断る。打ち直しの要求の種別は `replace-unseated` で、登録簿を
   確かめない旧版のハブは「知らないリクエスト」で断り、頼む側は対応版のハブが処理するまで書き直す。打ち直しは、バージョンの記録を
   待つ前にハブの排他の中で、今の登録の識別子が引き継いだ識別子と同じで今も `no-seat` に当たるかを確かめ、応答の後に同じ名前で別の登録が
@@ -33,8 +33,8 @@
   `bin/ndf` とバージョンで行う（#3909。更新前に起動したコマンドがリレーハブでも、新しい導入を選んだ頼みを旧版で起動しない）。
   受付箱は旧版の `requests/`（導入を読まない）と `requests-v2/`（席なしの応答と登録の世代を知らない。11.0.54 まで）から分け
   （`REQUESTS_DIR`）、旧版のリレーハブには新しいリクエストを見せない。新版のリレーハブは `requests-v2/` も読み、2 つの受付箱を要求 ID
-  （受け付けた時刻）の順にまとめて処理する。頼む側の待ちの期限を過ぎた旧版の要求と、誰も読まないまま期限を過ぎた結果は、処理せずに消す
-  （#4575 の決定 6）
+  （受け付けた時刻）の順にまとめて処理する。列挙を始めた時刻より後に受け付けた要求は次回へ回す。頼む側の待ちの期限を過ぎた旧版の要求と、
+  誰も読まないまま期限を過ぎた結果は、処理せずに消す。頼む側の drain は自分の要求を処理した時点で止める（#4575 の決定 6）
 """
 
 from __future__ import annotations
@@ -153,8 +153,10 @@ def submit(ctx: Context, request: Mapping[str, Any]) -> Outcome:
     got: list[dict[str, Any]] = []
 
     def answered() -> bool:
-        drain(ctx)
-        result = paths[0][1]
+        request, result = paths[0]
+        # 結果が既にあれば処理しない。無ければ自分の要求までを処理する（後ろの要求はそれぞれの頼む側が処理する）
+        if not result.is_file():
+            drain(ctx, own=request)
         if not result.is_file():
             return False
         data = json.loads(result.read_text(encoding="utf-8"))
@@ -213,11 +215,14 @@ def _wait_until(ctx: Context, wait: Wait, done: Callable[[], bool]) -> bool:
     return True
 
 
-def drain(ctx: Context) -> bool:
+def drain(ctx: Context, own: Optional[Path] = None) -> bool:
     """排他を取れたら溜まったリクエストを古い順に処理する。取れなければ偽。
 
-    新版と 11.0.54 までの受付箱を要求 ID（受け付けた時刻）の順にまとめて処理する。旧版の停止の後に新版が同じ名前を起動し直した場合も、
-    先に受け付けた停止を先に処理する。期限を過ぎた旧版の要求と結果は先に消す（`_sweep`。#4575 の決定 6）。
+    新版と 11.0.54 までの受付箱を要求 ID（受け付けた時刻）の順にまとめて処理する（`_pending`。#4575 の決定 6）。旧版の停止の後に新版が
+    同じ名前を起動し直した場合も、先に受け付けた停止を先に処理する。誰も読まない結果は先に消す（`_sweep`）。
+
+    `own`（頼む側の自分の要求のパス）があれば、その要求を処理し終えた時点で止める。後ろの要求は、それぞれの頼む側が自分の drain で
+    処理する。自分の結果が出た後に、後ろの要求の停止や起動の確認を待たないためである。
     """
     base = hub_dir(ctx.state_dir)
     base.mkdir(parents=True, exist_ok=True)
@@ -226,8 +231,9 @@ def drain(ctx: Context) -> bool:
             return False
         signals.replace_json(base / STATE_FILE, {"pid": os.getpid(), "version": ctx.version, "at": signals.now_iso()})
         _sweep(ctx, base)
-        boxes = [base / d for d in (REQUESTS_DIR, LEGACY_REQUESTS_DIR)]
-        for path in sorted((p for box in boxes if box.is_dir() for p in box.glob("*.json")), key=lambda p: p.name):
+        for path in _pending(ctx, base):
+            if own is not None and not own.is_file():
+                break  # 自分の要求を処理し終えた（または別のハブが処理した）
             got = _handle_file(ctx, path)
             if got is None:
                 continue
@@ -239,19 +245,40 @@ def drain(ctx: Context) -> bool:
         return True
 
 
-def _sweep(ctx: Context, base: Path) -> None:
-    """役目を終えた要求と結果を消す。頼む側は `hub_wait` 秒まで待ち、待つ間は `relay.hub-poll` の間隔で結果を読む。
+def _pending(ctx: Context, base: Path) -> list[Path]:
+    """今回処理する要求を、2 つの受付箱を 1 回ずつ列挙して要求 ID の順に並べて返す。
 
-    - 旧版の受付箱の要求で、要求 ID の時刻から `hub_wait` 秒を過ぎたもの。頼む側は期限で自分の要求を消すので、残るのは頼む側が待つ途中で
-      中断されたときである。処理すると利用者が取りやめた起動を後から行うので、処理せずに消す。新版の受付箱は読み手が新版だけなので変えない
-    - 結果で、書かれてから `hub_wait` 秒を過ぎたもの。待っている頼む側は次の読み直しで読んで消すので、残るのは頼む側がいなくなったときである
+    - 要求 ID の時刻が列挙を始めた時刻より後の要求は、次回へ回す。頼む側は `hub.lock` を取らずに書くので、2 つの受付箱の列挙の間に
+      書かれた要求を片方の受付箱の分だけ処理すると、後から受け付けた旧版の停止を先に受け付けた新版の置き換えより前に処理してしまうためである
+    - 旧版の受付箱の要求で、要求 ID の時刻から `hub_wait` 秒を過ぎたものは、処理せずに消す。頼む側は期限で自分の要求を消すので、残るのは
+      頼む側が待つ途中で中断されたときである。処理すると利用者が取りやめた起動を後から行う。新版の受付箱は読み手が新版だけなので変えない
     """
     now = ctx.clock()
-    for path in sorted((base / LEGACY_REQUESTS_DIR).glob("*.json")) if (base / LEGACY_REQUESTS_DIR).is_dir() else []:
-        stamp = path.name.split("-", 1)[0]
-        if stamp.isdigit() and now - int(stamp) / 1e9 > ctx.hub_wait.seconds:
-            path.unlink(missing_ok=True)
-            _log(base, path.stem, Outcome(False, "頼む側の待ちの期限を過ぎた旧版の要求を処理せずに消した", "wait_timeout"))
+    found = []
+    for box in (REQUESTS_DIR, LEGACY_REQUESTS_DIR):
+        directory = base / box
+        for path in directory.glob("*.json") if directory.is_dir() else []:
+            stamp = _stamp(path)
+            if stamp is not None and stamp > now:
+                continue
+            if box == LEGACY_REQUESTS_DIR and stamp is not None and now - stamp > ctx.hub_wait.seconds:
+                path.unlink(missing_ok=True)
+                _log(base, path.stem, Outcome(False, "頼む側の待ちの期限を過ぎた旧版の要求を処理せずに消した", "wait_timeout"))
+                continue
+            found.append(path)
+    return sorted(found, key=lambda p: p.name)
+
+
+def _stamp(path: Path) -> Optional[float]:
+    """要求 ID の時刻（秒）。要求 ID の頭が数でなければ None（時刻で順を確かめない）。"""
+    head = path.name.split("-", 1)[0]
+    return int(head) / 1e9 if head.isdigit() else None
+
+
+def _sweep(ctx: Context, base: Path) -> None:
+    """書かれてから `hub_wait` 秒を過ぎた結果を消す。頼む側は `hub_wait` 秒まで待ち、待つ間は `relay.hub-poll` の間隔で結果を読んで消すので、
+    残るのは頼む側がいなくなったときである。"""
+    now = ctx.clock()
     for path in sorted((base / "results").glob("*.json")) if (base / "results").is_dir() else []:
         written = _mtime(path)
         if written is not None and now - written > ctx.hub_wait.seconds:
@@ -472,11 +499,19 @@ def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, r
     if differs:
         asked = {k: req.get(k) for k in differs}
         return Outcome(False, f"{name} の登録は席が空で、役割・計画 {differs} が要求 {asked} と違う。{check}", "refused")
-    # 頼む側は登録の識別子を打ち直しへ引き継ぎ、ハブは打ち直しの時点の識別子と比べる（応答の後に作られた別の登録を置き換えない）
-    # tmux のセッションの識別は `no-seat` を返すときだけ読む（席が一致する続きの起動に tmux の呼び出しを足さない）
-    items = [{"refusal": named_cap.NO_SEAT, "name": name, "registration": registration_id(entry, tmux.session(name))}]
     why = f"{name} の登録に席 {seat} が無い（登録が無いか席が空）。上限の判定を伴う続きの起動は、計画の起動の経路（`ndf lanes run`）が打ち直す"
-    return Outcome(False, why, "refused", items)
+    item: dict[str, Any] = {"refusal": named_cap.NO_SEAT, "name": name}
+    # 頼む側は登録の識別子を打ち直しへ引き継ぎ、ハブは打ち直しの時点の識別子と比べる（応答の後に作られた別の登録を置き換えない）。
+    # 識別子を使うのは新版の頼む側（`replace-seated`）と打ち直し（`replace-unseated`）だけなので、tmux のセッションはそのときだけ読む
+    # （席が一致する続きの起動と、識別子を読まない 11.0.54 までの頼む側の要求に tmux の呼び出しを足さない）
+    if req.get("kind") in (REPLACE_SEATED, REPLACE_UNSEATED):
+        seen = tmux.session(name)
+        if seen.known:
+            item["registration"] = registration_id(entry, seen.ident)
+        else:
+            # セッションの有無を確かめられなければ識別子を返さない（頼む側は打ち直さず、次の読み直しで続きの起動から確かめ直す）
+            why += "。tmux のセッションを確かめられないので、登録の識別子を返さない"
+    return Outcome(False, why, "refused", [item])
 
 
 def _check_hint(name: str) -> str:
@@ -495,21 +530,24 @@ def _unseated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str,
       後から役割も計画も付けずに手で起動した登録も、識別子が変わるので断る。11.0.54 までのハブが登録の行を変えずに再起動した会話も、
       tmux のセッションが作り直されて識別子が変わるので断る）
     - `_seated_ok` が今も `no-seat` を返す登録（行が無いか、席が空で役と計画が要求と違わない）
+
+    tmux のセッションの有無を確かめられなければ（`Tmux.session` の `known` が偽）、今の識別子を作れないので置き換えずに断る。
     """
     entry = entries.get(name)
     got = _seated_ok(entries, name, seat, req, tmux)
     # 今の登録の識別子は `_seated_ok` が断りの項目に載せた値を使う（計算し直さない）
-    marks = (
-        [] if got is None else [i.get("registration") for i in got.items if isinstance(i, dict) and i.get("refusal") == named_cap.NO_SEAT]
-    )
-    if marks and req.get("seen") == marks[0]:
+    items = [] if got is None else [i for i in got.items if isinstance(i, dict) and i.get("refusal") == named_cap.NO_SEAT]
+    if items and "registration" not in items[0]:
+        return Outcome(False, f"{name} の tmux のセッションを確かめられないので置き換えない。{_check_hint(name)}", "refused")
+    if items and req.get("seen") == items[0]["registration"]:
         return None
     current = None if entry is None else {k: entry.get(k) for k in ("role", "plan", "seat")}
     return Outcome(False, f"{name} の登録が席なしの応答の後に変わった（今の登録 {current}）。{_check_hint(name)}", "refused")
 
 
 def registration_id(entry: Optional[Mapping[str, Any]], session: Optional[str] = None) -> str:
-    """登録の識別子（行もセッションも無ければ `unregistered`）。登録の行の中身と tmux のセッションの識別（`Tmux.session`）の要約である。
+    """登録の識別子（行もセッションも無ければ `unregistered`）。登録の行の中身と tmux のセッションの識別（`Tmux.session` の `ident`。
+    セッションが無いと確かめたときだけ None を渡す）の要約である。
 
     新版のハブは起動・再起動のたびに行の `launch` を変える。11.0.54 までのハブは同じバージョンでの再起動で行を変えないが、tmux のセッションを
     作り直すので、セッションの識別で起動の入れ替わりを見分ける（#4575 の決定 6）。

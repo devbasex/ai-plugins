@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ndf.contracts import named_cap
 from ndf.domains.relay import hub, registry
-from ndf.domains.relay.tmux import Done
+from ndf.domains.relay.tmux import Done, Session
 
 VERSION = "11.0.0-dev.4"
 
@@ -24,12 +24,18 @@ class FakeTmux:
         self.commands: list[list[str]] = []
         # 作ったセッションごとの識別（作り直すたびに変わる。`Tmux.session`）
         self.ids: dict[str, str] = {}
+        # セッションの照会の回数と、照会を失敗にするか（真なら有無を確かめられない）
+        self.lookups = 0
+        self.unreadable = False
 
     def has(self, name):
         return name in self.sessions
 
     def session(self, name):
-        return self.ids.get(name) if name in self.sessions else None
+        self.lookups += 1
+        if self.unreadable:
+            return Session(False, None)
+        return Session(True, self.ids.get(name) if name in self.sessions else None)
 
     def start(self, name, cwd, command, env):
         self.started.append((name, dict(env)))
@@ -100,7 +106,7 @@ def replace(name, seat="lane:x:r1", seated=False, **extra):
 def registration(ctx, name):
     """今の登録簿の行と tmux のセッションから求めた登録の識別子（断りの応答と同じ値）。"""
     entry = registry.read_registry(hub.hub_dir(ctx.state_dir)).get(name)
-    return hub.registration_id(entry, ctx.tmux.session(name))
+    return hub.registration_id(entry, ctx.tmux.session(name).ident)
 
 
 def no_seat(ctx, name):

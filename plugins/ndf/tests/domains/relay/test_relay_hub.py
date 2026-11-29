@@ -56,7 +56,7 @@ def test_an_old_hub_does_not_see_requests_that_carry_the_install(ctx, tmp_path, 
     seen: list[str] = []
     real = hub.drain
 
-    def old_drain(_c):
+    def old_drain(_c, **_):
         legacy = hub.hub_dir(ctx.state_dir) / "requests"
         seen.extend(p.name for p in legacy.glob("*.json"))
         return real(new)
@@ -71,7 +71,7 @@ def test_a_hub_on_the_old_install_launches_with_the_requesters_install(ctx, tmp_
     new = _new_install(ctx, tmp_path)
     new_root = new.plugin_root
     real = hub.drain
-    monkeypatch.setattr(hub, "drain", lambda _c: real(ctx))
+    monkeypatch.setattr(hub, "drain", lambda _c, **kw: real(ctx, **kw))
     assert hub.submit(new, {"kind": "spawn", "name": "t1"}).ok
     assert ctx.tmux.commands[0][0] == str(new_root / "bin" / "ndf")
     assert registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]["version"] == "11.0.1"
@@ -220,6 +220,32 @@ def test_tmux_runner_failures_are_reported():
     assert not t.has("t1")
 
 
+@pytest.mark.parametrize(
+    ("returncode", "out", "err", "want"),
+    [
+        (0, "$3 1800000000\n", "", (True, "$3 1800000000")),
+        (1, "", "can't find session: =t1", (True, None)),
+        (1, "", "no server running on /tmp/tmux-1000/ndf-lanes", (True, None)),
+        (1, "", "lost server", (False, None)),
+        (0, "", "", (False, None)),
+    ],
+)
+def test_4575_the_session_lookup_tells_an_absent_session_from_a_failed_lookup(returncode, out, err, want):
+    """セッションが無いと確かめた場合と、tmux の照会が失敗して確かめられなかった場合を分けて返す（#4575 の決定 6）。"""
+
+    def runner(argv, **kwargs):
+        return type("D", (), {"returncode": returncode, "stdout": out, "stderr": err})()
+
+    assert tuple(Tmux({}, 1.0, runner=runner).session("t1")) == want
+
+
+def test_4575_a_lookup_that_cannot_run_tmux_is_unknown():
+    def boom(*a, **k):
+        raise OSError("no tmux")
+
+    assert tuple(Tmux({}, 1.0, runner=boom).session("t1")) == (False, None)
+
+
 def _register(ctx, entry):
     path = hub.hub_dir(ctx.state_dir) / registry.REGISTRY_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -342,7 +368,7 @@ def test_the_requesters_environment_decides_when_the_machine_setting_is_absent(c
         )
     assert hub.drain(hub_ctx)
     real = hub.drain
-    hub.drain = lambda _c: real(hub_ctx)
+    hub.drain = lambda _c, **kw: real(hub_ctx, **kw)
     try:
         assert hub.submit(requester, {"kind": "spawn", "name": "t7"}).ok
     finally:
@@ -357,11 +383,11 @@ def test_a_cleared_machine_setting_falls_back_to_the_requesters_value_not_the_cl
     real = hub.drain
     calls = []
 
-    def late_drain(c):
+    def late_drain(c, **kw):
         if not calls:
             calls.append(1)
             named_cap.write(ctx.state_dir, None)
-        return real(c)
+        return real(c, **kw)
 
     monkeypatch.setattr(hub, "drain", late_drain)
     got = hub.submit(ctx, {"kind": "spawn", "name": "t4"})
@@ -374,7 +400,9 @@ def test_the_request_carries_the_requesters_fallback_and_not_the_machine_setting
     monkeypatch.setattr(
         hub,
         "drain",
-        lambda c: seen.extend(json.loads(p.read_text()) for p in (hub.hub_dir(c.state_dir) / hub.REQUESTS_DIR).glob("*.json")) or False,
+        lambda c, **_: (
+            seen.extend(json.loads(p.read_text()) for p in (hub.hub_dir(c.state_dir) / hub.REQUESTS_DIR).glob("*.json")) or False
+        ),
     )
     hub.submit(dataclasses.replace(ctx, hub_wait=hub.Wait(0.0, 0.1)), {"kind": "spawn", "name": "t1"})
     assert seen[0]["cap"] == {"value": 2, "source": "env"}
@@ -540,7 +568,7 @@ def test_a_replace_answered_by_an_older_hub_is_written_again_until_this_hub_hand
     real = hub.drain
     calls = []
 
-    def older_then_real(c):
+    def older_then_real(c, **kw):
         if not calls:
             calls.append(1)
             requests = hub.hub_dir(c.state_dir) / hub.REQUESTS_DIR
@@ -550,7 +578,7 @@ def test_a_replace_answered_by_an_older_hub_is_written_again_until_this_hub_hand
                 hub.signals.replace_json(hub.hub_dir(c.state_dir) / "results" / path.name, body)
                 path.unlink()
             return True
-        return real(c)
+        return real(c, **kw)
 
     monkeypatch.setattr(hub, "drain", older_then_real)
     assert hub.submit(ctx, _replace("t1")).ok and len(calls) == 1 and ctx.tmux.has("t1")
@@ -561,7 +589,7 @@ def test_the_late_delete_by_an_older_hub_does_not_remove_the_rewritten_request(c
     real = hub.drain
     answered: list = []
 
-    def older_then_real(c):
+    def older_then_real(c, **kw):
         requests = hub.hub_dir(c.state_dir) / hub.REQUESTS_DIR
         if not answered:
             for path in requests.glob("*.json"):
@@ -571,7 +599,7 @@ def test_the_late_delete_by_an_older_hub_does_not_remove_the_rewritten_request(c
             return True
         for path in answered:
             path.unlink(missing_ok=True)  # 旧版のハブの遅れた削除
-        return real(c)
+        return real(c, **kw)
 
     monkeypatch.setattr(hub, "drain", older_then_real)
     assert hub.submit(ctx, _replace("t1")).ok and ctx.tmux.has("t1")

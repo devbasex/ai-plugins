@@ -89,7 +89,7 @@ def test_4575_a_retry_is_a_kind_that_an_unaware_hub_refuses_and_is_written_again
     named_cap.write(ctx.state_dir, 3)
     real, kinds = hub.drain, []
 
-    def older_then_real(c):
+    def older_then_real(c, **kw):
         if not kinds:
             for path in (hub.hub_dir(c.state_dir) / hub.REQUESTS_DIR).glob("*.json"):
                 kinds.append(json.loads(path.read_text())["kind"])
@@ -97,7 +97,7 @@ def test_4575_a_retry_is_a_kind_that_an_unaware_hub_refuses_and_is_written_again
                 hub.signals.replace_json(hub.hub_dir(c.state_dir) / "results" / path.name, body)
                 path.unlink()
             return True
-        return real(c)
+        return real(c, **kw)
 
     monkeypatch.setattr(hub, "drain", older_then_real)
     assert hub.submit(ctx, retry(ctx, "t1", role="lane", plan="p6")).ok
@@ -139,7 +139,7 @@ def test_4575_a_continuing_start_is_a_kind_that_an_unaware_hub_refuses_and_is_wr
     spawned(ctx, "t1")
     real, kinds = hub.drain, []
 
-    def older_then_real(c):
+    def older_then_real(c, **kw):
         if not kinds:
             for path in (hub.hub_dir(c.state_dir) / hub.REQUESTS_DIR).glob("*.json"):
                 kinds.append(json.loads(path.read_text())["kind"])
@@ -147,7 +147,7 @@ def test_4575_a_continuing_start_is_a_kind_that_an_unaware_hub_refuses_and_is_wr
                 hub.signals.replace_json(hub.hub_dir(c.state_dir) / "results" / path.name, body)
                 path.unlink()
             return True
-        return real(c)
+        return real(c, **kw)
 
     monkeypatch.setattr(hub, "drain", older_then_real)
     got = hub.submit(ctx, replace("t1", seated=True))
@@ -163,9 +163,9 @@ def test_4575_requests_of_this_version_are_not_written_where_an_old_hub_reads(ct
     spawned(ctx, "t1")
     real, seen = hub.drain, []
 
-    def watching(c):
+    def watching(c, **kw):
         seen.extend((hub.hub_dir(c.state_dir) / OLD_INBOX).glob("*.json"))
-        return real(c)
+        return real(c, **kw)
 
     monkeypatch.setattr(hub, "drain", watching)
     hub.submit(ctx, asked)
@@ -190,10 +190,12 @@ def test_4575_an_old_style_seated_request_in_the_old_inbox_is_matched_against_th
     spawned(ctx, "t1")
     named_cap.write(ctx.state_dir, 3)
     old = _old_request(ctx, {"kind": hub.REPLACE, "name": "t1", "seat": "lane:x:r1", "seated": True, "held": []})
+    ctx.tmux.lookups = 0
     assert hub.drain(ctx)
     got = _result(ctx, old)
-    assert not old.exists() and (got["cause"], got["items"]) == ("refused", [no_seat(ctx, "t1")])
-    assert len(ctx.tmux.started) == 1
+    # 旧版の頼む側は登録の識別子を読まないので、識別子を作らず tmux のセッションも照会しない
+    assert not old.exists() and (got["cause"], got["items"]) == ("refused", [{"refusal": named_cap.NO_SEAT, "name": "t1"}])
+    assert ctx.tmux.lookups == 0 and len(ctx.tmux.started) == 1
 
 
 def test_4575_a_retry_keeps_a_session_restarted_by_an_old_hub_without_changing_the_registry(ctx):
@@ -230,3 +232,49 @@ def test_4575_an_abandoned_old_request_and_an_unread_result_are_removed_without_
     assert hub.drain(ctx)
     assert not old.exists() and not unread.exists() and not (hub.hub_dir(ctx.state_dir) / "results" / old.name).exists()
     assert ctx.tmux.started == []
+
+
+def test_4575_a_retry_does_not_replace_when_the_session_cannot_be_checked(ctx):
+    """tmux の照会が失敗してセッションの有無を確かめられなければ、続きの起動は識別子を返さず、打ち直しも置き換えない。
+    照会が続けて失敗しても、行を変えずに再起動された会話を再起動の前の識別子で止めない（決定 6）。"""
+    named_cap.write(ctx.state_dir, 3)
+    assert hub.submit(ctx, {"kind": "spawn", "name": "t1"}).ok
+    ctx.tmux.unreadable = True
+    answered = hub.submit(ctx, replace("t1", seated=True, role="lane", plan="p6"))
+    assert answered.items == [{"refusal": named_cap.NO_SEAT, "name": "t1"}]
+    entry = registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]
+    started = len(ctx.tmux.started)
+    got = hub.submit(ctx, {**retry(ctx, "t1", role="lane", plan="p6"), "seen": hub.registration_id(entry, None)})
+    assert (got.cause, got.items) == ("refused", []) and ctx.tmux.has("t1") and len(ctx.tmux.started) == started
+
+
+def _new_request(ctx, rid, body):
+    path = hub.hub_dir(ctx.state_dir) / hub.REQUESTS_DIR / f"{rid}.json"
+    hub.signals.replace_json(path, body)
+    return path
+
+
+def test_4575_requests_accepted_after_the_listing_began_wait_for_the_next_drain(ctx):
+    """要求 ID の時刻が列挙を始めた時刻より後の要求は、どちらの受付箱でも次の drain へ回す。2 つの受付箱の列挙の間に書かれた
+    新版の置き換えと旧版の停止を、受け付けた順と逆に処理しない（決定 6）。"""
+    now = 1_800_000_000.0
+    ctx.clock = lambda: now
+    early = _new_request(ctx, f"{int(now * 1e9) - 1:020d}-early000", {"kind": "stop", "name": "t1"})
+    late_new = _new_request(ctx, f"{int(now * 1e9) + 10**9:020d}-late0000", {"kind": "spawn", "name": "t1"})
+    late_old = _old_request(ctx, {"kind": "stop", "name": "t1"}, at=int(now * 1e9) + 2 * 10**9)
+    assert hub.drain(ctx)
+    assert not early.exists() and late_new.exists() and late_old.exists() and ctx.tmux.started == []
+    ctx.clock = lambda: now + 3
+    assert hub.drain(ctx)
+    assert not late_new.exists() and not late_old.exists() and _result(ctx, late_old)["ok"] and not ctx.tmux.has("t1")
+
+
+def test_4575_a_requester_stops_draining_after_its_own_request(ctx):
+    """頼む側の drain は自分の要求を処理した時点で止め、後ろの要求はそれぞれの頼む側に任せる。自分の要求が既に処理されていれば何も処理しない。"""
+    first = _new_request(ctx, "00000000000000000001-a0000000", {"kind": "stop", "name": "t1"})
+    own = _new_request(ctx, "00000000000000000002-own00000", {"kind": "stop", "name": "t1"})
+    after = _new_request(ctx, "00000000000000000003-c0000000", {"kind": "stop", "name": "t1"})
+    assert hub.drain(ctx, own=own)
+    results = hub.hub_dir(ctx.state_dir) / "results"
+    assert sorted(p.name for p in results.glob("*.json")) == [first.name, own.name] and after.exists()
+    assert hub.drain(ctx, own=own) and after.exists()

@@ -29,6 +29,18 @@ class Done(NamedTuple):
     detail: str
 
 
+class Session(NamedTuple):
+    """`Tmux.session` の結果。`known` が偽なら tmux の実行が失敗し、セッションの有無を確かめられなかった（`ident` は None）。
+    `known` が真で `ident` が None なら、セッションが無いと確かめた。"""
+
+    known: bool
+    ident: Optional[str]
+
+
+# セッションが無いと確かめられる tmux の失敗の文（名前のセッションが無い・ソケットのサーバーが無い）。ほかの失敗は確かめられなかったとする
+ABSENT_MARKS = ("can't find session", "no server running", "error connecting to")
+
+
 class Tmux:
     """`runner` は `subprocess.run` と同じ形の関数（テストで差し替える）。"""
 
@@ -53,13 +65,19 @@ class Tmux:
         """名前つきのセッションを切り離して作る。秘密でない表の名前だけを `-e` で、残りはプロセスの環境で渡す。"""
         return self._run(new_session_args(name, cwd, command, env), env)
 
-    def session(self, name: str) -> Optional[str]:
-        """セッションの識別（tmux のセッション ID と作った時刻）。無いか読めなければ None。
+    def session(self, name: str) -> Session:
+        """セッションの識別（tmux のセッション ID と作った時刻）。
 
         セッションを作り直すたびに変わるので、どのバージョンのハブが起動し直したかによらず、起動の入れ替わりを見分けられる（#4575 の決定 6）。
+        セッションが無いと確かめた場合（`ABSENT_MARKS`）と、tmux を打てない・知らない失敗で確かめられなかった場合を分けて返す。
+        両方を「無い」にすると、照会が続けて失敗したときに、再起動の前と後の識別子が同じになるためである。
         """
         done = self._run(["display-message", "-p", "-t", f"{_target(name)}:", "#{session_id} #{session_created}"])
-        return done.detail if done.ok and done.detail else None
+        if done.ok and done.detail:
+            return Session(True, done.detail)
+        if not done.ok and any(mark in done.detail for mark in ABSENT_MARKS):
+            return Session(True, None)
+        return Session(False, None)
 
     def kill(self, name: str) -> Done:
         return self._run(["kill-session", "-t", _target(name)])
