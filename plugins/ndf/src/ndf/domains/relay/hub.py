@@ -412,7 +412,10 @@ def restart(ctx: Context, name: str) -> Outcome:
         return refused
     target = any(r.name == name for r in running)
     limit = _max_named(ctx)
-    lanes = hub_decide.Lanes(_own_count(running), limit, target)
+    # 上限の集計（`_own_count`）はバージョンの記録のあるラッパーだけを数えるので、差し引くのも集計に含めた対象のときだけにする。止める対象
+    # かどうか（`target`）とは分ける（バージョンが未記録の対象を 2 回引いて上限を超えて起動しない）
+    counted = any(r.name == name and r.version is not None for r in running)
+    lanes = hub_decide.Lanes(_own_count(running), limit, counted)
     decided = hub_decide.restart(lanes)
     if not decided.ok:
         return _cap_refusal(decided.reason, hub_decide.others_running(lanes), limit)
@@ -520,10 +523,19 @@ def _launch(ctx: Context, name: str, entry: Mapping[str, Any], env: Mapping[str,
 
 
 def _confirm(ctx: Context, name: str) -> Outcome:
-    """ラッパーが錠を取り、tmux のセッションが残るまで待つ。"""
-    lock = registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE
-    _wait_until(ctx, ctx.started, lambda: identity.lock_held(lock))
-    facts = hub_decide.Started(True, ctx.tmux.has(name), identity.lock_held(lock))
+    """ラッパーが錠を取ってバージョンの混在の判定を通り、tmux のセッションが残るまで待つ。
+
+    錠を取っただけのラッパーは、判定で断って終わることがある（記録を待つ間は錠を持ったまま。#4575 の決定 7）。判定を通ったことは、
+    ラッパーが `registry.STARTING` の後に書く状態で見る（起動の前に前回の状態ファイルを消してあるので、読めるのは今の起動の状態だけ）。
+    """
+    directory = registry.wrapper_dir(ctx.state_dir, name)
+    lock = directory / registry.LOCK_FILE
+
+    def up() -> bool:
+        return identity.lock_held(lock) and registry.past_mix_check(directory)
+
+    _wait_until(ctx, ctx.started, up)
+    facts = hub_decide.Started(True, ctx.tmux.has(name), up())
     got = hub_decide.started(facts, name)
     return Outcome(got.ok, got.reason, "" if got.ok else "precondition", [{"name": name}])
 

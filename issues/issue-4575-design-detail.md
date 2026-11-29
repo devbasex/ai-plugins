@@ -42,9 +42,9 @@ domains/loop/     cli.py  control_decide.py
 | `progress/plan/cli.py` | `start` と `run` | モジュール | `_cmd_create`・`_dispatch`・`_detach_run`・`_cmd_run`・`parser`、`STOPPABLE`・`_STOPPED`（変更） |
 | `core/durable.py` | DBOS の起動の前の処理 | モジュール | `session`（変更） |
 | `contracts/named_cap.py` | 断りの項目の語 | モジュール | 定数 `NO_SEAT`（新設） |
-| `domains/relay/hub.py` | 席が無い断り、記録を待つ混在の判定、前の起動の状態ファイルの削除 | モジュール | `_seated_ok`・`spawn`・`restart`・`_launch`（変更） |
-| `domains/relay/registry.py` | バージョンの記録の読み直し | モジュール | `settled`（新設） |
-| `domains/relay/wrapper.py` | ロックの直後に状態を書く | `Wrapper` | `run`（変更） |
+| `domains/relay/hub.py` | 席が無い断り、記録を待つ混在の判定、前の起動の状態ファイルの削除、混在の判定を通ったことの確認 | モジュール | `_seated_ok`・`spawn`・`restart`・`_launch`・`_confirm`（変更） |
+| `domains/relay/registry.py` | バージョンの記録の読み直し | モジュール | `settled`・`for_mix`・`past_mix_check`、定数 `STARTING`（新設） |
+| `domains/relay/wrapper.py` | ロックの直後に状態を書く | `Wrapper` | `run`・`_loop`（変更） |
 | `domains/loop/control_decide.py`・`cli.py` | キーの引き継ぎ | モジュール | `start`・`_add_writes`（変更） |
 
 ### コード以外で触るファイル
@@ -140,7 +140,7 @@ domains/loop/     cli.py  control_decide.py
 | `resume_commands` | 変更 | `resume_commands(sprint_id, loop=None, takeover: bool = False) -> list[dict]` | `takeover` かつ開発ループなら、引き継ぎを `row resumed` より前に置く |
 | `goal_prompt` | 変更 | `goal_prompt(plan, lane, sprint_id, loop=None, takeover: bool = False) -> str` | `takeover` かつ開発ループなら、引き継ぎを並びの先頭に置く |
 | `read_spawn` | 変更 | 同じ | 断りの項目 `no-seat` があれば、結果に `no_seat: True` を足す |
-| `replace` | 変更 | `replace(repo, plan, lane, cwd, first, seat, entry: Optional[Path] = None)` | `entry` が渡されればその `bin/ndf` で起動し、`installed_entry` を呼ばない。`launch_lane` は同じステップの最初の `replace` の前に `installed_entry` を 1 回呼び、席なしの打ち直しにも同じ値を渡す |
+| `replace` | 変更 | 同じ（`replace(repo, plan, lane, cwd, first, seat: Seat)`）。席の組 `Seat` に項目 `entry: Optional[Path] = None` を足す | `seat.entry` が渡されればその `bin/ndf` で起動し、`installed_entry` を呼ばない。`launch_lane` は同じステップの最初の `replace` の前に `installed_entry` を 1 回呼び、席なしの打ち直しにも同じ値を渡す |
 
 ### 異常系の処理
 
@@ -158,7 +158,7 @@ domains/loop/     cli.py  control_decide.py
 | --- | --- | --- | --- |
 | `resume_commands`・`goal_prompt` | 開発ループは引き継ぎが先頭 | スプリントは `takeover` でも足さない。中止の並びは変わらない | — |
 | `read_spawn` | `no-seat` と `max-named` を読み分ける | 項目の無い断り | 結果 JSON なし |
-| `replace` | 渡した `entry` で起動し、`installed_entry` を呼ばない（差し替えで数える） | `entry` が None なら今と同じに選ぶ | — |
+| `replace` | `seat.entry` で起動し、`installed_entry` を呼ばない（差し替えで数える） | `seat.entry` が None なら今と同じに選ぶ | — |
 
 ## 判断（`progress/plan/run_decide`）
 
@@ -190,8 +190,8 @@ domains/loop/     cli.py  control_decide.py
 
 忘れるとは、判断の状態（`RunState`）の該当の項目から、そのキーの値を取り除くことである。取り除く項目は次の 2 つである。`history` は変えない（目標の再設定の起動の回数の元である）。
 
-- `launched`（起動済みの印）・`waits`（起動の期限の数え）・`tried`（今の読み直しで打ったか）・`failed`（起動の失敗の回数）・`final`（失敗が尽きた印）・`attempts`（打った回数）・`unreported`・`reported`（起動の失敗の知らせの済み・未）のうち、キーが `cancel:<ID>`・`next:<ID>:`・`goal:<ID>`・`recover:<ID>` のもの
-- `noticed`（知らせた止まりの印）のうち、そのレーンと作業の止まりのキー
+- `launched`（起動済みの印）・`waits`（起動の期限の数え）・`tried`（今の読み直しで打ったか）・`failed`（起動の失敗の回数）・`final`（失敗が尽きた印）・`attempts`（打った回数）・`unreported`・`reported`（起動の失敗の知らせの済み・未）から、その作業の続きの起動のキーを取り除く。回答の後の起動のキーは回答の番号ごとにある（`next:<ID>:<回答の番号>`）ので、`next:<ID>:` で始まるキーをすべて取り除く。ほかの 3 種類（`cancel:<ID>`・`goal:<ID>`・`recover:<ID>`）は、完全に一致するキーを取り除く
+- `noticed`（知らせた止まりの印）から、そのレーンと作業の止まりのキーを取り除く。ただし、同じキーの止まりのリクエストが開いている間は、その印を残す。`_notice_stalls` は `noticed` だけで同じ止まりを重ねて知らせないようにしており、`write_report` は開いている同じ知らせと照合しないので、印を消すと、起動し直しが尽きて止まりの知らせに戻ったときに同じレーンと原因のリクエストがもう 1 件開く
 
 起動し直しの候補は次のとおりである。`_candidates` が除くのは起動の候補だけで、起動の期限の数え方（`_tick_waits`）は今と同じである。起動し直しの候補にも、今の `_skip`（起動済み・今の読み直しで打った・失敗の回数が尽きた）を当てる。
 
@@ -271,7 +271,7 @@ domains/loop/     cli.py  control_decide.py
 | 4a | 返り値の例（起動の待ち）: `go` が呼ばれず、`machine.admitted` が `waiting` を返した | 2 回目の `ndf relay spawn` を打たない。`waiting` の理由は、ラッパーの一覧を読んで上限に当たれば `machine-lanes`、一覧を読めず自分の計画だけで上限に当たれば `observe`（定数 `OBSERVE`）、起動の排他を取れなければ `lock` で、どれも失敗に数えない（設計書の「起動の直前の確かめ」） |
 | 4b | 返り値の例（失敗）: `go` が呼ばれず、`machine.admitted` が `waiting` の無い `ok: False` を返した | 上限の設定が壊れているときは `final: True` が付く。打ち直しても同じ結果なので、`final` を落とさずに返し、呼び手は再試行しない。計画の索引を書けないときは `final` が付かない。どちらも起動の失敗に数える |
 | 4c | `machine.admitted` が上限以内と判定して `go` を呼んだ。`act.recovery` のとき | `go` の中で、打つ前に、`machine.admitted` が引数の `listed` で読んだ一覧を使って 1・2 と同じに確かめる。`listed` に渡す関数が読んだ値を覚え、`go` が使う。一覧を読めていなければ打たず `ok: False`（失敗に数える）にする。期待する名前のラッパーが動いていれば打たず `ok: True` にする。確かめを通ったときだけ 4d へ進む |
-| 4d | `machine.admitted` が上限以内と判定して `go` を呼んだ（`act.recovery` のときは 4c の確かめを通った） | `go` の中で、`--seat <席>` は付けたまま `--seated` を外して打つ。打ち直しの `launch.replace` には、3 で選んだ導入先（`entry`）を渡し、選び直さない |
+| 4d | `machine.admitted` が上限以内と判定して `go` を呼んだ（`act.recovery` のときは 4c の確かめを通った） | `go` の中で、`--seat <席>` は付けたまま `--seated` を外して打つ。打ち直しの `launch.replace` には、3 で選んだ導入先を `Seat` の `entry` に入れて渡し、選び直さない |
 | 5 | `act.recovery` で `ndf relay spawn` を打ち、成功した（確かめで打たなかった場合は含まない） | `_log_recovery` を呼ぶ |
 
 どの順で返る結果も、`ok` と `detail`（文字列）を持つ。今の `_after_launch` は、成功の結果でも `detail` を読むためである。確かめで打たなかった結果の `detail` には、打たなかった理由（一覧を読めない・ラッパーが既に動いている）を書く。
@@ -337,10 +337,12 @@ domains/loop/     cli.py  control_decide.py
 | 関数 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- |
 | `_seated_ok` | 変更 | 同じ | ハブが起動を断るとき、登録簿にそのレーンの行が無いか、行の席が空なら、`{"refusal": "no-seat", "name": <名前>}` を載せる。別の席で断る場合は項目を載せない。`seat` のキーが無い行の扱いは今と同じ |
-| `settled` | 新設 | `settled(read: Callable[[], list[Running]], deadline: float, clock, sleep) -> list[Running]` | `read` は、現行バージョン（11.x）の保存先のラッパーだけを返す関数（`registry.running`）である。結果にバージョンの無いものがあれば読み直す。無くなるか期限になれば、最後の結果を返す |
-| `spawn`・`restart` | 変更 | 同じ | 先に `registry.legacy_running` を読み、置き換え対象の名前（今の混在の判定が除く名前。`spawn` は置き換えのときだけ）を除く。除いた後の結果が空なら、現行バージョンの保存先の一覧を `settled` を通して読み、空でなければ待たずに読む。`settled` に渡す読みも、置き換え対象の名前を除いた一覧を返す。2 つを結合して使う。待つ期限は、1 回の要求で共通の 1 つである。待つ間はハブの排他を持ったままである（設計書の決定 7） |
+| `settled` | 新設 | `settled(read: Callable[[], list[Running]], deadline: float, clock, sleep, waits: Callable[[list[Running]], bool]) -> list[Running]` | `read` は、現行バージョン（11.x）の保存先のラッパーだけを返す関数（`registry.running`）である。`waits` が結果に対して真なら（待つべき未記録のラッパーがあれば）読み直す。偽になるか期限になれば、最後の結果を返す。何を待つかは `for_mix` が `waits` で決める |
+| `for_mix` | 新設 | `for_mix(state_dir, environ, version, skip: Optional[str], clock, sleep) -> list[Running]` | 混在の判定・本数の上限・置き換え対象の稼働の確認に使う、置き換え対象 `skip` を含む最新の一覧を返す。旧い NDF 10.x の保存先（`legacy_running`）と現行バージョンの保存先を 1 回ずつ読む。`skip` 以外でバージョンが未記録の現行のラッパーがあり、`skip` 以外の記録済みのラッパーと 10.x のラッパーだけでは混在で断ることが決まらないときだけ、現行の保存先を `settled` で読み直す。読み直したときは 10.x の保存先も読み直す。混在で断ることが決まったときは、`skip` 以外の未記録の現行のラッパーを一覧から外す（確定した不一致だけを停止の対象として案内する）。待つ期限は 1 回の呼び出しで共通の 1 つである |
+| `spawn`・`restart` | 変更 | 同じ | `for_mix` が返す一覧を 1 つ持ち、次の 3 つの判定に使い分ける。バージョンの記録の待ちと混在の判定では、置き換え対象（`restart` の対象と `spawn --replace` の名前）を除く。本数の上限では、置き換え対象を除いて数える。差し引くのは、上限の集計に入れた対象（バージョンの記録のあるもの）だけである。対象の稼働の確認（止めてから起動するか）には、対象を含む一覧を使う。待つ間はハブの排他を持ったままである（設計書の決定 7） |
 | `_launch` | 変更 | 同じ | `_preflight` の後、tmux を起動する前に、同じ名前の状態ファイル（`wrapper.json`）を消す（無くてもよい）。呼ぶ時点で対象のロックは空いている |
-| `run` | 変更 | 同じ | ロックの直後に状態を `running`（セグメントなし）で書き、`settled` を通して混在を判定する |
+| `_confirm` | 変更 | 同じ | ラッパーのロックが取られたことに加え、状態ファイルの状態が `starting` 以外になった（混在の判定を通った）ことを確かめてから起動したと返す。ロックを持ったまま判定で断るラッパーを、起動したと返さないためである |
+| `run`・`_loop` | 変更 | 同じ | ロックの直後に、前の実行が残した停止シグナルファイルを消し、状態を `starting`（セグメントなし）で書いてから `for_mix` を通して混在を判定する。断るときは `stopped` を書いて終える。通れば `running` を書く。判定の間に停止シグナルファイルが置かれていれば、最初の子を起動せずに止まる。`_loop` は停止シグナルファイルを消さない |
 
 - 旧い NDF 10.x のラッパー（`legacy_running` が返す一覧）は、いつもバージョンが無い。`all_running` は 2 つの一覧を結合するので、`Running`（名前とバージョン）からは保存先を区別できない。そのため `settled` には渡さず、呼び出し側が分けて読む
 - `hub_decide.mixed` は変えない。期限の後もバージョンの無いラッパーは、今の条件で旧い NDF として断られる
@@ -365,7 +367,8 @@ domains/loop/     cli.py  control_decide.py
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `settled`・`spawn`・`restart` | 2 回目の読みで記録が現れて通る | 10.x のロックは待たない。違うメジャーは断る。置き換え対象の記録は待たない。同じ名前の旧版のラッパーだけが動くとき、置き換えは断らない。対象以外の旧版が動けば待たずに断る。同じ名前の前の起動の状態ファイルが残っていれば、起動の前に消える | 上限まで記録が無ければ断る（時計は差し替える） |
-| `run` | 状態を書いた後に混在を判定する | 同じメジャーは通る | 違うメジャーは断る |
+| `run` | 状態を書いた後に混在を判定する | 同じメジャーは通る。判定の間に届いた停止で、子を起動せずに止まる | 違うメジャーは断る |
+| `_confirm`・`restart` | 判定を通った状態で起動したと返す | 状態が `starting` のままなら起動したと返さない。バージョンが未記録の対象の再起動は、上限で対象を差し引かない | — |
 | `_seated_ok` | 行なし・席が空は `no-seat` | `seat` のキーの無い行は今と同じ | 別の席は項目なし |
 
 ## 開発ループ（`domains/loop`）

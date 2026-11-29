@@ -5,7 +5,7 @@
 | ファイル | 中身 |
 | --- | --- |
 | `relay.lock` | 動いている間ラッパーが排他で持つ。排他が取れなければ動いている（pid の生死では見ない） |
-| `wrapper.json` | 名前・バージョン・状態（`running`・`stalled`・`waiting`・`stopped`）・理由・セグメント・アカウント |
+| `wrapper.json` | 名前・バージョン・状態（`starting`・`running`・`stalled`・`waiting`・`stopped`）・理由・セグメント・アカウント |
 | `log.jsonl` | セグメントの切り替えと、切り替えない理由が変わったときの 1 行 |
 | `next.json`・`question.json` | hook が書くシグナルファイル（`signals`） |
 | `activity.json` | Stop の hook が書く、最後の応答の時刻・セッション・終えた応答の `uuid`（`reply`）・バックグラウンドの作業の一覧（`id`・`type`。観測できなければ `null`。`signals`） |
@@ -33,6 +33,8 @@ LOG_FILE = "log.jsonl"
 REGISTRY_FILE = "registry.json"
 # バージョンを記録していないラッパーの記録を読み直して待つ上限と間隔の設定（#4575 の決定 7）
 VERSION_WAIT = "relay.version-wait"
+# ラッパーが錠を取ってから、バージョンの混在の判定を通るまでの状態。ハブはこの状態の間は起動したと返さない（#4575 の決定 7）
+STARTING = "starting"
 
 
 class RegistryError(ValueError):
@@ -61,6 +63,15 @@ def read_state(directory: Path) -> Optional[dict[str, Any]]:
     if not isinstance(data, dict):
         raise RegistryError(f"ラッパーの状態の形が違う（{path}）")
     return data
+
+
+def past_mix_check(directory: Path) -> bool:
+    """ラッパーが状態を書き、バージョンの混在の判定を通ったか（状態があり、`STARTING` でない）。状態が無いか壊れていれば偽。"""
+    try:
+        state = read_state(directory)
+    except RegistryError:  # noqa: NDF401 ファイル: 書きかけの状態は、判定を通ったとはまだ言えない
+        return False
+    return state is not None and state.get("state") != STARTING
 
 
 def write_state(directory: Path, data: Mapping[str, Any]) -> None:
@@ -162,19 +173,30 @@ def for_mix(
     """バージョンの混在の判定（`hub_decide.mixed`）が読める稼働の一覧。置き換え対象 `skip` も含めて返し、混在の判定では呼び手が除く。
     本数の上限の判定と置き換え対象の稼働の確認も、この一覧を使う（読み直した最新の一覧で判定する。#4575 の決定 7）。
 
-    各保存先は 1 回ずつ読み、次のすべてに当たるときだけ今のバージョンの保存先を `settled` で読み直す。
-    - 旧い NDF 10.x の保存先に、`skip` 以外のラッパーが無い（あれば混在で断ることが決まっている）
+    各保存先をまず 1 回ずつ読み、次の両方に当たるときだけ今のバージョンの保存先を `settled` で読み直す。
     - 今のバージョンの保存先に、`skip` 以外でバージョンが未記録のラッパーがある
-    - 記録済みの `skip` 以外のラッパーだけでは、混在で断ることが決まらない
+    - 旧い NDF 10.x の保存先の `skip` 以外のラッパーと、記録済みの `skip` 以外のラッパーだけでは、混在で断ることが決まらない
+    読み直した（実際に待った）ときは、待つ間に動き出した 10.x のラッパーも判定に入るよう、旧い保存先も読み直す。
+    混在で断ることが決まったときは、今のバージョンの保存先の未記録のラッパー（`skip` を除く）を一覧から外し、確定した不一致だけを
+    停止の対象として案内させる（記録の途中の同じバージョンのラッパーを旧い NDF と案内しない）。
     ハブ（起動・再起動）とラッパー自身が同じ順で判定する。"""
     legacy = legacy_running(environ)
-    if any(r.name != skip for r in legacy):
-        return running(state_dir) + legacy
+    reads = [0]
+
+    def read() -> list[hub_decide.Running]:
+        reads[0] += 1
+        return running(state_dir)
+
+    def decided(got: list[hub_decide.Running]) -> bool:
+        known = [r for r in got if r.name != skip and r.version is not None] + [r for r in legacy if r.name != skip]
+        return not hub_decide.mixed(version, known).ok
 
     def waits(got: list[hub_decide.Running]) -> bool:
-        others = [r for r in got if r.name != skip]
-        recorded = [r for r in others if r.version is not None]
-        return len(recorded) < len(others) and hub_decide.mixed(version, recorded).ok
+        return any(r.name != skip and r.version is None for r in got) and not decided(got)
 
-    current = settled(lambda: running(state_dir), clock() + limits.seconds(VERSION_WAIT), clock, sleep, waits)
+    current = settled(read, clock() + limits.seconds(VERSION_WAIT), clock, sleep, waits)
+    if reads[0] > 1:
+        legacy = legacy_running(environ)
+    if decided(current):
+        current = [r for r in current if r.version is not None or r.name == skip]
     return current + legacy

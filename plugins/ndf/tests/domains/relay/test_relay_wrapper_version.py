@@ -8,7 +8,7 @@ from __future__ import annotations
 import fcntl
 import os
 
-from ndf.domains.relay import registry, wrapper
+from ndf.domains.relay import registry, stop_signal, wrapper
 from relay_children import VERSION, FakeChild, Spawner, clock_ticks, make_settings
 
 
@@ -69,3 +69,20 @@ def test_4575_the_wrapper_refuses_an_unrecorded_wrapper_at_the_deadline(tmp_path
     finally:
         os.close(fd)
     assert ended.cause == "precondition" and "t2（旧い NDF）" in ended.reason and spawn.calls == [] and slept
+
+
+def test_4575_a_stop_that_arrives_while_checking_the_versions_starts_no_child(tmp_path, monkeypatch):
+    """混在の判定で待つ間に届いた停止シグナルファイルは消さず、最初の子を起動する前に止まる（`ndf relay stop --all` を取り消さない）。"""
+    d, fd = _other(tmp_path, "t2")
+    own = registry.wrapper_dir(tmp_path / "state", "t1")
+
+    def sleep(seconds):
+        registry.write_state(d, {"version": VERSION, "state": "running"})
+        stop_signal.location_stop(own)
+
+    try:
+        ended, spawn, w = _run_with_sleep(tmp_path, [], sleep, monkeypatch)
+    finally:
+        os.close(fd)
+    assert (ended.cause, ended.reason) == ("", wrapper.STOP_REASON) and spawn.calls == []
+    assert not stop_signal.has_stop(w.dir) and registry.read_state(w.dir)["state"] == "stopped"
