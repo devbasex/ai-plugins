@@ -98,8 +98,9 @@
 
 `ndf relay ls` で 3 本の状態と承認待ちが 1 つの表に出て、`ndf relay stop lroot` で 1 本だけを止められる。
 
-並列開発をまとめて始めるときは、起動のブロックを並べずに並列の計画を書き（[issue-plan-strategy の parallel-plan.md](../../issue-plan-strategy/references/parallel-plan.md)）、
-`--parallel <計画名>` でオーガナイザーに起動させる（[parallel.md](parallel.md)）。リリースがレーンどうしでぶつからない。
+並列開発をまとめて始めるときは、起動のブロックを並べずに並列開発計画とスプリント実行計画を書き
+（[issue-plan-strategy の parallel-plan.md](../../issue-plan-strategy/references/parallel-plan.md)・[sprint-plan.md](../../issue-plan-strategy/references/sprint-plan.md)。
+スプリント実行計画だけでもよい）、`--parallel <計画名>` でオーガナイザーに起動させる（[parallel.md](parallel.md)）。リリースがレーンどうしでぶつからない。
 
 | 操作 | 効き目 |
 | --- | --- |

@@ -75,13 +75,13 @@ context window を埋めるときは、**読解だけを worker へ出す**。�
 
 - **単位は、先に要る単位をすべてマージしたら始め、依存の無い単位は並列に流れる。** 止まった単位は、依存する単位だけを止める。打ち直しはマージ済みの単位を飛ばし、すべてマージするとスプリントの PR を開いて `gathered` を書く
 - **実装のプランは単位の PR に `cross-review` を収束まで回し、レビューした HEAD をプランの状態ディレクトリの `reviewed-head` に書いて終わる。** マージは作業場所の HEAD がレビューした HEAD と同じときだけ行う。スプリントブランチは本番へ届かないので、このマージは承認ゲートに当たらない。プランが実装の前に打つ `ndf progress units guard` は、承認した分け方の起動の記録と合わないプラン（手で組んだものを含む）を止める
-- **単位のファイルができる前に作ったスプリント（保存した定義の工程「実装」の `optional_inputs` に `plan_omitted` が無い）は、実装計画の「レビューの単位」の表で流す。** `units run` はその経路でも流れる。supervisor が単位ごとに自分で組むときは、実行計画の実装の行ごとに次のコマンドで 1 本組む。下は課題 1 の条件 1・2 を満たす単位の例で、`acceptance` のステップは `ndf loop acceptance check --issue 1 --criteria 1:1 --criteria 1:2` になる。準備のタスクを含む単位を最初に流してスプリントブランチへマージし、残りはその後に始める（残りはスプリントブランチから切るため）。単位のマージは単位の worktree で `ndf ci merge --branch <単位のブランチ> --reviewed <reviewed-head のコミット>` を打ち、すべてマージしたら `ndf progress gathered` を打つ
+- **単位のファイルができる前に作ったスプリント（保存した定義の工程「実装」の `optional_inputs` に `plan_omitted` が無い）は、実装計画の「レビューの単位」の表で流す。** `units run` はその経路でも流れる。supervisor が単位ごとに自分で組むときは、実装計画の「レビューの単位」の表の 1 行ごとに次のコマンドで 1 本組む。下は課題 1 の条件 1・2 を満たす単位の例で、`acceptance` のステップは `ndf loop acceptance check --issue 1 --criteria 1:1 --criteria 1:2` になる。準備のタスクを含む単位を最初に流してスプリントブランチへマージし、残りはその後に始める（残りはスプリントブランチから切るため）。単位のマージは単位の worktree で `ndf ci merge --branch <単位のブランチ> --reviewed <reviewed-head のコミット>` を打ち、すべてマージしたら `ndf progress gathered` を打つ
 
 ```sh
 ndf route render implement --set branch=<単位のブランチ> --set base=<スプリントブランチ> --set issue=1 \
   --add acceptance=--issue --add acceptance=1 --add acceptance=--criteria --add acceptance=1:1 --add acceptance=--criteria --add acceptance=1:2 --out <プラン>
 ```
-- **古いスプリントの `acceptance` は並び全体を `--add` で 1 つずつ渡す。** `--issue` を必ず含め（含まない並びはプランを組む時点で断られる）、`--criteria <課題>:<条件>` は値 1 つごとに繰り返す。課題を束ねた単位は課題ごとの `--issue` を渡す。渡さなければ `--issue <issue>` が補われる。`issue` には単位の課題のうち番号の最も小さいもの（代表の課題）を渡す。単位の欄が無い実装計画と実装計画を省いた課題は課題 1 つを 1 単位にし、`acceptance` は渡さない。実行計画の行の備考に「単位の欄なし。課題 1 つを 1 単位」と書く。表の読み方は NDF のリポジトリの確定仕様 `docs/specifications/ndf-implement-stage-review-units.md` の「単位の表の読み方」にある
+- **古いスプリントの `acceptance` は並び全体を `--add` で 1 つずつ渡す。** `--issue` を必ず含め（含まない並びはプランを組む時点で断られる）、`--criteria <課題>:<条件>` は値 1 つごとに繰り返す。課題を束ねた単位は課題ごとの `--issue` を渡す。渡さなければ `--issue <issue>` が補われる。`issue` には単位の課題のうち番号の最も小さいもの（代表の課題）を渡す。単位の欄が無い実装計画と実装計画を省いた課題は課題 1 つを 1 単位にし、`acceptance` は渡さない。表の読み方は NDF のリポジトリの確定仕様 `docs/specifications/ndf-implement-stage-review-units.md` の「単位の表の読み方」にある
 
 ### プランで流すか supervisor で回すか
 
@@ -449,8 +449,8 @@ conductor は到達したときと止まったときに、利用者への応答�
 
 **同時に動かす worker は、1 つの supervisor につき既定 1 つとする。** 増やすときは 1 本あたりの
 見込みを測り直してから増やす。**本数を抑える必須ルールは [parallel-work.md](parallel-work.md)、
-本数の測り方と実行計画は `issue-plan-strategy` の
-[references/execution-plan.md](../../issue-plan-strategy/references/execution-plan.md) が持つ。**
+スプリント実行計画は `issue-plan-strategy` の
+[references/sprint-plan.md](../../issue-plan-strategy/references/sprint-plan.md) が持つ。**
 この文書は数える単位だけを決める。
 
 ## 到達点を置き直す
