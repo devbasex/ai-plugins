@@ -229,7 +229,7 @@ def _stop_all(ctx: hub.Context) -> int:
     端末から直接起動したラッパー（`ndf-relay run`）は tmux のセッションを持たないため、シグナルファイルだけで止める（今の
     セッションが終わると次のセグメントを始めずに終わる）。シグナルファイルを置けない・止められないものがあれば止まった結果。
     """
-    names = [r.name for r in registry.running(ctx.state_dir)]
+    names = registry.busy_names(ctx.state_dir)  # 名前だけを使うので状態のファイルと pid を確かめない
     items: list[dict[str, Any]] = []
     refused: list[str] = []
     for name in names:

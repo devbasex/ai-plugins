@@ -18,9 +18,10 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Optional
+
+import psutil
 
 from ndf import identity
 from ndf.contracts import facts, limits
@@ -113,27 +114,28 @@ def running(state_dir: Path) -> list[hub_decide.Running]:
 
 
 def _version(directory: Path) -> Optional[str]:
-    """ラッパーの状態に書かれたバージョン。状態が無いか、バージョンが文字でないか、状態を書いたラッパーが終わっていれば None。
+    """ラッパーの状態に書かれたバージョン。状態が無いか、バージョンが文字でないか、状態が今の錠を持つ起動のものでなければ None。
 
     ハブは起動の直前に対象のラッパーの錠を持って前回の状態を消す（`hub._clear_state`）。錠を取ってから消すまでの間に読むと、
     錠は持たれていても状態は終わった前回の起動のものなので、そのバージョンを混在の判定に使わない（#4575 の決定 7）。
+    前回の起動の状態は次の 2 つで見分ける。
+
+    - ラッパーは錠を放す前に必ず状態を `stopped` にする（`wrapper.Wrapper.run`）。`stopped` の状態は、錠を放したか放す直前の
+      起動のものである。終了処理の途中で pid がまだ残っていても見分けられる
+    - `stopped` を書けずに終わった起動（強制終了など）は、状態に書いた pid のプロセスが無いことで見分ける
+
     バージョンが無いものは `settled_versions` が読み直して待つので、ハブが錠を放せば一覧から消える。"""
     state = read_state(directory)
-    version = state.get("version") if state and _writer_alive(state.get("pid")) else None
+    current = bool(state) and state.get("state") != "stopped" and _writer_alive(state.get("pid"))
+    version = state.get("version") if current else None
     return version if isinstance(version, str) else None
 
 
 def _writer_alive(pid: Any) -> bool:
-    """状態を書いたラッパーの pid がまだ動いていれば真。pid が記録されていなければ確かめられないので真とする。"""
+    """状態を書いたラッパーの pid のプロセスがまだあれば真。pid が記録されていなければ確かめられないので真とする。"""
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return True
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:  # noqa: NDF401 プロセス: 書いたラッパーは終わっている
-        return False
-    except PermissionError:  # noqa: NDF401 プロセス: ほかの利用者のプロセスとして動いている
-        return True
-    return True
+    return psutil.pid_exists(pid)
 
 
 def legacy_root(environ: Mapping[str, str]) -> Path:

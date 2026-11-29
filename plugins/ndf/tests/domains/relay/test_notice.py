@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 import os
 
+import pytest
+
 from ndf import identity
 from ndf.domains.relay import cli, hub, notice, registry, stop_signal
 from ndf.domains.relay.tmux import Tmux
@@ -65,8 +67,9 @@ def test_notice_subcommand_reports_outside(monkeypatch, capsys, last_result):
 
 
 def test_stop_all_signals_every_running_wrapper(monkeypatch, capsys, last_result):
-    running = [hub.hub_decide.Running(n, "1") for n in ("a", "b", "c", "gone")]
-    monkeypatch.setattr(registry, "running", lambda state_dir: running)
+    names = ["a", "b", "c", "gone"]
+    monkeypatch.setattr(registry, "busy_names", lambda state_dir: names)
+    monkeypatch.setattr(registry, "running", lambda state_dir: pytest.fail("停止の列挙は名前だけを読む"))
     state_dir = identity.load().state_dir
     for n in ("a", "b", "c"):
         registry.wrapper_dir(state_dir, n).mkdir(parents=True)
@@ -86,7 +89,7 @@ def test_stop_all_signals_every_running_wrapper(monkeypatch, capsys, last_result
     assert got["metrics"] == {"stopped": 2}
     assert [i["name"] for i in got["items"] if not i["ok"]] == ["b", "gone"]
     assert got["cause"]["kind"] == "refused"
-    monkeypatch.setattr(registry, "running", lambda state_dir: [])
+    monkeypatch.setattr(registry, "busy_names", lambda state_dir: [])
     assert cli.main(["stop", "--all"]) == 0
     assert last_result(capsys.readouterr().out)["metrics"] == {"stopped": 0}
 

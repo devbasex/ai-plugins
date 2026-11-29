@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import functools
 import os
@@ -328,6 +329,18 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
                 # 例外で抜けても取得のスレッドを残さない（始めた OAuth の更新が資格情報を書き終えるまで待つ）
                 if self.fetcher is not None:
                     self.fetcher.close()
+                self._mark_ended()
+
+    def _mark_ended(self) -> None:
+        """錠を放す前に、状態を `stopped` にそろえる。混在の判定は `stopped` の状態のバージョンを使わない（`registry._version`）。
+        そのため、終了処理の途中で pid が残っていても、錠を取ったハブと並行して起動したラッパーは前回のバージョンを拾わない（#4575 の決定 7）。
+
+        `_end` を通った終わり方は既に `stopped` を書いているので書き直さない（理由を上書きしない）。例外で抜けたときだけ書く。
+        書けなければ pid のプロセスが無くなることで見分けるので、元の例外を隠さないように書き込みの失敗は捨てる。"""
+        if self.last_state is not None and self.last_state[0] == "stopped":
+            return
+        with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 書けなければ pid のプロセスが無いことで見分ける
+            self._write_state("stopped", "ラッパーが例外で終わった")
 
     def _loop(self, prompt: str) -> Ended:
         stop_signal.drop_stop(self.dir)  # 前の実行が残したシグナルファイルで、始めたばかりの実行を止めない
