@@ -238,6 +238,11 @@ PR の URL を添えて、対象が合わないことを利用者へ報告する
   記録が PR の本文か別の PR にしか無いまま `question` を打つと、済んだリリースが見つからず、事前の承認として問われる。利用者の追認が事前の承認として記録され、
   同じリリースのフェーズがもう一度起動される。先に `finish` を打って回答待ちにすれば、その質問は既定の PR のコメントを読まずに追認として問われる（`--record-pr` を付けるかは下の表で決める）。
   記録を既定の PR のコメントへ写して `question` を打つ方法は使わない。同じリリース記録が 2 か所に残り、元の記録を直しても古い写しを根拠に追認の質問が出るためである
+- **デプロイの工程の出力 JSON は、`finish` を打つどの経路でも先に用意する。** `finish` は回答待ちにする場合も `--output` と `--reason` を求め、無ければ断る。
+  `outputs` に `product_version`（済んだリリースのバージョン）・`delivery`（届け先）・`mvv_gate` の 3 つを入れる。`mvv_gate` が無いと `finish` は断る。
+  `mvv_gate` は、保存したリリースの MVV 判定の結果から写す（supervisor の経路では `mvv-gate-release.json` の `outputs.mvv_gate`。[agent-layers.md](agent-layers.md) の supervisor が守る規則 15・17。
+  プランで判定した場合は、`ndf progress show <ステートマシン>` の `metrics.history` で `payload.step` が `release-mvv` の最後の記録の `payload.report.outputs.mvv_gate`）。
+  出力の形は工程の出力の規約（[stage-io.schema.json](../../../contracts/workflow/stage-io.schema.json) の `stage-out`）に従う
 - **`finish` に `--record-pr` を付けるかは、記録がどの PR にあるかで決まる。** `--record-pr` は `finish` が記録を読む PR の指定で、省くと既定の PR を読む。
   記録の種類（workflow の記録か手の記録か）では決まらない。開き直した工程では、記録を読む PR の、開き直しより後のコメントに記録が要る（PR の本文と、開き直しより前のコメントは数えない）
 
@@ -248,7 +253,8 @@ PR の URL を添えて、対象が合わないことを利用者へ報告する
   | 開き直した工程で、開き直しより前のコメントか PR の本文にしか無い | このままでは閉じられない。表の下の「開き直した工程では」に従って置き直すか、リリースをやり直す |
 
   **CD の実行を照会する設定では、手の `## リリース記録` は、リリースを実施した PR から読ませる。** CD の実行を照会するかは、`release` の
-  `references/release-steps.md` の「手で終えるデプロイの工程」で決まる（本番ブランチの設定から照会先の workflow が決まる場合に照会する）。照会するときは、
+  `references/release-steps.md` の「手で終えるデプロイの工程」で決まる。その手順で、出力の届け先（`delivery`）に対応する本番用の workflow が
+  指定されていれば照会する（本番ブランチの名前があるかどうかでは決まらない）。照会するときは、
   リリースの PR のマージコミットで CD の実行を探す。workflow の記録はリリースの PR の番号を持つが、手の記録は持たないので、記録を読んだ PR をリリースの PR とみなす。
   そのため、手の記録をリリースを実施していない PR に置くと、別の PR のマージコミットを照会してしまう。照会しない設定では、手の記録をどの PR に置いてもよい
 
@@ -292,13 +298,16 @@ PR の URL を添えて、対象が合わないことを利用者へ報告する
         写し先の記録で `--record-pr <写し先>` を付けて閉じる。次の 2 点で閉じ方を決める。
         - **CD の実行を照会する設定で、組に写し先の手の `## リリース記録` があれば、写し先が実際にリリースを実施した PR かを確かめる。** 照会するかは、上の「`finish` に `--record-pr` を付けるか」のとおり `release-steps.md` で決まる。
           照会する設定で、リリースを実施した PR が写し先と違えば、写し先では閉じられない。記録の URL と理由を添えて利用者へ報告し、デプロイの工程は閉じない。照会しない設定では、この確かめは要らない
-        - **`question` は打たず、`--record-pr <写し先>` を付けて先に `finish` を打つ。** `question` は既定の PR のコメントだけで済んだリリースかを判定し、写し先の記録を読まない。
+        - **`question` は打たず、`--record-pr <写し先>` を付けて先に `finish` を打つ。** 打つのは `ndf progress finish <ステートマシン> デプロイ --output <出力 JSON> --reason <理由> --record-pr <写し先>` である。
+          回答待ちになる場合も `--output` と `--reason` は省けないので、出力 JSON は上の「デプロイの工程の出力 JSON」のとおり先に用意する。
+          `question` は既定の PR のコメントだけで済んだリリースかを判定し、写し先の記録を読まない。
           そのため、`question` の結果で追認を得ても、写し先と既定の PR のどちらの記録で閉じるかが決まらない。また、写し先だけで記録がそろうのに、既定の PR の記録を読めないと `question` が断り、追認の質問を出せなくなる。
-          `finish` は写し先の記録を読むので、写し先の記録だけで回答待ちまで進める。
+          `finish` は写し先の記録を読むので、写し先の記録だけでデプロイの工程を判定できる。記録の照合が通ったとき、有効な承認が無ければ回答待ちになり、有効な承認があればその呼び出しで工程の終了を書く。
 
           | `finish` の結果 | すること |
           | --- | --- |
           | 回答待ちになった | `ndf progress next <ステートマシン>` を打ち、返った追認の承認資料で利用者に質問する。回答を記録した後は、下の「工程の状態」の表の 1 行目のとおり閉じる |
+          | 終了を書いた | 有効な承認があったので、追認は求めない。デプロイの工程は閉じているので、`ndf progress next <ステートマシン>` で次の工程へ進む |
           | 断られた | 理由のとおり原因を直し、`--record-pr <写し先>` を付けて `finish` を打ち直す |
 
           記録を既定の PR へ写さないのは、既定の PR を手順 5 で確かめていないためである。そこに同じ単位の新しい失敗があると、写した古い成功のほうが後のコメントになり、
@@ -314,7 +323,7 @@ PR の URL を添えて、対象が合わないことを利用者へ報告する
   | 工程の状態 | 閉じ方 |
   | --- | --- |
   | リリースの後に `finish` して回答待ちになっていた | 追認を記録し、`ndf progress next <ステートマシン>` を打つ。`next` が済んだリリースのリリース記録を確かめ直して終了を書く。`finish` は打ち直さない（回答待ちの工程への `finish` は断られる） |
-  | `finish` の前に質問し、先に追認を記録した | デプロイの工程の出力 JSON を用意し、`outputs` に `product_version`（済んだリリースのバージョン）・`delivery`（届け先）・`mvv_gate` の 3 つを入れる。`mvv_gate` が無いと `finish` は断る。`mvv_gate` は、保存したリリースの MVV 判定の結果から写す（supervisor の経路では `mvv-gate-release.json` の `outputs.mvv_gate`。[agent-layers.md](agent-layers.md) の supervisor が守る規則 15・17。プランで判定した場合は、`ndf progress show <ステートマシン>` の `metrics.history` で `payload.step` が `release-mvv` の最後の記録の `payload.report.outputs.mvv_gate`）。出力の形は工程の出力の規約（[stage-io.schema.json](../../../contracts/workflow/stage-io.schema.json) の `stage-out`）に従う。そのうえで `ndf progress finish <ステートマシン> デプロイ --output <出力 JSON> --reason <理由>` で閉じる。`--record-pr` を付けるかは、上の「`finish` に `--record-pr` を付けるか」の表で決める |
+  | `finish` の前に質問し、先に追認を記録した | 上の「デプロイの工程の出力 JSON」のとおり出力 JSON を用意し、`ndf progress finish <ステートマシン> デプロイ --output <出力 JSON> --reason <理由>` で閉じる。`--record-pr` を付けるかは、上の「`finish` に `--record-pr` を付けるか」の表で決める |
 
   記録と CD の確かめは `release` の `references/release-steps.md` の「手で終えるデプロイの工程」、承認の扱いは `progress-tracking` の「承認ゲートを持つ工程を手で終える」にある
 - 質問の後にリリース記録が増えるか直されて、事前の承認か追認かが変わると、回答は断られる。`question` を打ち直す
