@@ -261,6 +261,14 @@ def _skipped_mvv_trail(p: Mapping[str, Any]) -> Optional[tuple[merge_approval.Me
 
 
 def revocations(since: Mapping[str, Sequence[model.Event]], machine_id: str, names: Sequence[str]) -> list[merge_approval.Revocation]:
+    """工程 `names` の事象 `since` から、証跡のある承認の取り消しに、回答が記録されていない承認を併せたもの。"""
+    return _merge_unrecorded(_proven_revocations(since, machine_id, names), since, machine_id, names)
+
+
+def _proven_revocations(
+    since: Mapping[str, Sequence[model.Event]], machine_id: str, names: Sequence[str]
+) -> list[merge_approval.Revocation]:
+    """証跡を書いた承認の取り消しを、対象ごとに 1 件へ集める（対象が最初に現れた順。識別子は最後の事象）。"""
     found: dict[merge_approval.MergeTarget, merge_approval.Revocation] = {}
     for name in names:
         for ev in since[name]:
@@ -270,15 +278,31 @@ def revocations(since: Mapping[str, Sequence[model.Event]], machine_id: str, nam
             target, approval = trail
             approvals = found[target].approvals if target in found else frozenset()
             found[target] = merge_approval.Revocation(target, approvals | {approval}, f"reopen:{machine_id}:{name}:{ev.seq}")
-    held = list(found.values())
+    return list(found.values())
+
+
+def _same_key(target: merge_approval.MergeTarget) -> tuple[str, int, str, str]:
+    """`MergeTarget.same` で等しい対象が同じになる値。"""
+    return (target.repo.lower(), target.number, target.base, target.head)
+
+
+def _merge_unrecorded(
+    held: list[merge_approval.Revocation], since: Mapping[str, Sequence[model.Event]], machine_id: str, names: Sequence[str]
+) -> list[merge_approval.Revocation]:
+    """取り消し `held` へ、回答が記録されていない承認を併せる。同じ対象（`same`）の最初の取り消しへ足し、無ければ未確定の取り消しを末尾へ足す。"""
+    held = list(held)
+    at: dict[tuple[str, int, str, str], int] = {}
+    for i, r in enumerate(held):
+        at.setdefault(_same_key(r.target), i)
     for name in names:
         for target, record in _unrecorded(since[name]):
-            at = next((i for i, r in enumerate(held) if r.target.same(target)), None)
-            if at is None:
+            i = at.get(_same_key(target))
+            if i is None:
+                at[_same_key(target)] = len(held)
                 reopen_id = f"reopen:{machine_id}:{name}:{record}"
                 held.append(merge_approval.Revocation(target, frozenset({record}), reopen_id, unconfirmed=True))
             else:
-                held[at] = held[at]._replace(approvals=held[at].approvals | {record})
+                held[i] = held[i]._replace(approvals=held[i].approvals | {record})
     return held
 
 
