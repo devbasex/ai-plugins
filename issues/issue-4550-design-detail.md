@@ -552,7 +552,7 @@ docs/glossary/glossary.json              廃止した語と deprecated_except �
 
 | ファイル | 直す中身 |
 | --- | --- |
-| `plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md`（新設。`execution-plan.md` を消して置き換える） | スプリント実行計画の書き方（例・欄の表・置き場 `.ndf/parallel/<計画名>/`）。作業を別のレーンに分ける既定と、同時に流せない組だけを `after` で順序づける手順（作業ごとにリポジトリを決める・組を 1 つずつ扱い依存をたどり直す・待たされる作業が少ない向き）。始め方（単独で `ndf lanes start`・並列開発計画から指す・作業 1 つなら `ndf progress new`。課題 1 件を複数の Pull Request に分けるときも `ndf progress new`）。閉じるときの投稿（JSON の全文と、事象の `reason` から作る見直しの理由の一覧）。「Markdown の表から移す」（設計書の「Markdown の表から移す手順」） |
+| `plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md`（新設。`execution-plan.md` を消して置き換える） | スプリント実行計画の書き方（例・欄の表・置き場 `.ndf/parallel/<計画名>/`）。作業を別のレーンに分ける既定と、同時に流せない組だけを `after` で順序づける手順（作業ごとにリポジトリを決める・組を 1 つずつ扱い依存をたどり直す・待たされる作業が少ない向き）。始め方（単独で `ndf lanes start`・並列開発計画から指す・作業 1 つなら `ndf progress new`。課題 1 件を複数の Pull Request に分けるときも `ndf progress new`）。閉じるときの投稿（JSON の全文と `ndf lanes status` の出力。見直しの理由は事象に残すだけで載せない。#4865）。「Markdown の表から移す」（設計書の「Markdown の表から移す手順」） |
 | `plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md` | 題と本文の名前。`sprint_plan` のレーンの書き方と例。`after` に作業の名前で書く規則。I37 と `lane add --replace` の手順と、I13 で断られたときの書き方の表 |
 | `plugins/ndf/skills/issue-plan-strategy/SKILL.md` | 「実行計画」「並列の計画」の節の名前と、書く時機・始め方を新しい形にする。参照先を `sprint-plan.md` にする |
 | `plugins/ndf/skills/implementation-plan/SKILL.md` | 「欄の行が渡る先」のレビューの単位の行（渡る先は、スプリントの中の実装計画の単位。参照先を `sprint-plan.md` に）と、「設計書を省いたとき」の省いた文書の名前 |
