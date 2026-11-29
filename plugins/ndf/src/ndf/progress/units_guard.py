@@ -1,4 +1,4 @@
-"""実装のプランを通すかを決める（#3702 の決定 12。docs/specifications/ndf-review-units-file-and-design-gate.md の「実装のプランの確かめ」）。
+"""実装のプランを通すかを決める（#3702 の決定 12。docs/specifications/ndf-review-units-file-and-design-gate-implement.md の「実装のプランの確かめ」）。
 
 テンプレート `impl` のステップ `ndf progress units guard`（マージ済みの確かめの次で、実装の前）が打つ。分け方の承認が要る
 スプリントでは、単位を流す処理が今の承認の記録で起動した単位だけを通すので、どの経路で組んだプランも承認していない分け方では流れない。

@@ -6,7 +6,7 @@
 開始前の確かめは、作業場所が今いるブランチをリモートから取得し、コミットされた単位のファイルか実装計画の単位の見出しがあるかで
 経路を決める。分け方の承認が要るスプリントは常に単位の経路にする。単位の経路なら、手元をリモートに揃え、並びを読んで `units.json` に書く。
 単位のファイルがあるか承認が要れば、承認の記録と照らし、単位のファイルを読んで確かめてから、確かめたコミットをリモートへ送る
-（docs/specifications/ndf-review-units-file-and-design-gate.md の「開始前の確かめ」）。どちらでもなければ、実装計画の表を読んでから送る。
+（docs/specifications/ndf-review-units-file-and-design-gate-implement.md の「開始前の確かめ」）。どちらでもなければ、実装計画の表を読んでから送る。
 表の読み方と順序は docs/specifications/ndf-implement-stage-review-units.md の「開始前の確かめ」、打ち直しの表は同じ文書の「打ち直し」にある。
 
 `ndf.progress.invoke` を import しない（`invoke` がこのモジュールを呼ぶので、型は `plan_runs` が持つ）。プランを流すのと
