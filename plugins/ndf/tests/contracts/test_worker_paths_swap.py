@@ -339,6 +339,28 @@ def test_swap_lock_keeps_the_record_until_the_folder_is_removed(workdir, tmp_pat
     assert _leftovers(locks) == []
 
 
+def test_swap_lock_keeps_the_record_while_the_folder_holds_unknown_entries(workdir, tmp_path):
+    # 受け持つディレクトリに記録が無く、足された項目だけがあれば一覧を残して中身に触れず、
+    # 利用者が項目を取り除いて打ち直せば空のディレクトリが片付く（PR 4831 r9-1）
+    d, _ = workdir
+    locks = tmp_path / "locks"
+    left = d / worker_paths_swap.recovery_dirname("f")
+    left.mkdir(mode=0o700)
+    added = left / "added"
+    added.write_text("利用者の項目")
+    with worker_paths.open_workdir(d) as wd:
+        _marked_by_killed_run(wd, locks, "f", left)
+        with worker_paths_swap.swap_lock(wd, "f", locks):
+            assert worker_paths_swap.interrupted_swap(wd, "f").kind == "unknown"
+        assert added.read_text() == "利用者の項目"
+        assert _leftovers(locks) == [worker_paths_swap.lock_name(wd, "f")]
+        added.unlink()
+        with worker_paths_swap.swap_lock(wd, "f", locks):
+            assert worker_paths_swap.interrupted_swap(wd, "f") is None
+    assert _leftovers(d) == []
+    assert _leftovers(locks) == []
+
+
 def test_swap_lock_keeps_the_record_while_the_folder_cannot_be_opened(workdir, tmp_path, monkeypatch):
     # 受け持つ空のディレクトリを権限エラーで一時的に開けなくても、一覧を消さずに残し、開けるように戻せば片付く（PR 4831 r6-4）
     d, _ = workdir
