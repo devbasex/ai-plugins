@@ -163,7 +163,7 @@ class Launch:
     @property
     def continues(self) -> bool:
         """動いているレーンの続き（中止・回答の後の next・/goal の入れ直し）か。行を始める起動ではない。"""
-        return any((self.cancel, self.resume, self.goal))
+        return bool(self.sprint)
 
     @property
     def sprint(self) -> Optional[str]:
