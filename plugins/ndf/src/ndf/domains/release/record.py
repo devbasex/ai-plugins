@@ -16,6 +16,8 @@
 - 書く前に、書く token の書き手を読む側が信用するかを確かめ、信用されなければ 1 件も書かずに `RecordError` で止まる。
   信用されない書き手（Actions の `github.token` の github-actions[bot] など）の記録は読まれず、打ち直しで重なるため
 - 閉じる手順の読み取り（`read_release`。#4580）は `record_read` にある
+- 記録の PR（含めた PR のうち番号が最も小さい PR）の記録には、リリースの対応の記録（`acceptance`）を入れる（#4735。
+  `acceptance_record`）。同じ値と単位の有効な対応の記録が既にあれば作り直さない
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from ndf import contracts
 from ndf.adapters.github import GitHub, Pull, text_of
 from ndf.adapters.publish import Publisher
 from ndf.contracts import worker_kinds
-from ndf.domains.release import included_decide, names_decide, record_decide
+from ndf.domains.release import acceptance_record, acceptance_record_decide, included_decide, names_decide, record_decide
 from ndf.domains.release.record_read import Selection, candidates
 
 # リリース後テストの記録のスキーマ
@@ -244,6 +246,19 @@ def require_trusted_writer(hub: GitHub) -> None:
         )
 
 
+def holder_record(hub: GitHub, rec: record_decide.Record, release: Optional[Pull], commit: str) -> Optional[record_decide.Record]:
+    """記録の PR（`rec.included` の最も小さい番号）へ書くリリース記録。既に同じ値と単位の記録があれば None（書かない）。
+
+    記録の PR に同じ値と単位の有効な対応の記録が無ければ、対応の記録（`acceptance_record.build_map`）を入れる（#4735）。
+    含めた PR が未マージなら `AcceptanceError`。"""
+    comments = acceptance_record.trusted_comments(hub, rec.included[0])
+    if record_decide.has_version([c.body for c, trusted in comments if trusted], rec.version, rec.unit):
+        return None
+    if acceptance_record_decide.valid_map(comments, rec.version, rec.unit) is not None:
+        return rec
+    return rec._replace(acceptance=acceptance_record.build_map(hub, rec, release, commit).as_json())
+
+
 def write(
     hub: GitHub,
     number: int,
@@ -252,14 +267,22 @@ def write(
     production_sha: Optional[str] = None,
 ) -> tuple[record_decide.Record, list[Written]]:
     """リリースの PR `number` に含めた PR の各々へ、まだ無ければリリース記録を書く。書く token が信用されなければ `RecordError`。
-    `production_sha` は本番へ入れたコミット（`strict` の squash で閉じた PR を読むため。`released`）。"""
-    _pull, made, by_unit = released(hub, number, production, formats, production_sha)
+    `production_sha` は本番へ入れたコミット（`strict` の squash で閉じた PR を読むため。`released`）。
+
+    単位ごとに、記録の PR へ対応の記録入りの記録を最初に書き、残りの PR へは記録だけを書く。記録の PR へ書く記録は、どの PR へも
+    書く前にすべての単位の分を作る（含めた PR が未マージなら何も書かずに `AcceptanceError`。#4735）。"""
+    landed, made, by_unit = released(hub, number, production, formats, production_sha)
     require_trusted_writer(hub)
+    units = [rec for rec in by_unit or (made,) if rec.included]  # 単位ごとの行があれば、PR へはその単位のバージョンの記録を書く
+    holders = [holder_record(hub, rec, landed, landed.merge_sha) for rec in units]
     publisher = Publisher(hub)
     out = []
-    for rec in by_unit or (made,):  # 単位ごとの行があれば、PR へはその単位のバージョンの記録を書く
+    for rec, first in zip(units, holders):
+        out.append(Written(rec.included[0], KEPT if first is None else WRITTEN))
+        if first is not None:
+            publisher.comment(rec.included[0], record_decide.render_record(first))
         body = record_decide.render_record(rec)
-        for n in rec.included:
+        for n in rec.included[1:]:
             if record_decide.has_version(_trusted_bodies(hub, n), rec.version, rec.unit):
                 out.append(Written(n, KEPT))
                 continue

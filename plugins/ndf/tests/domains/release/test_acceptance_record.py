@@ -1,0 +1,243 @@
+"""リリースの対応の記録（`acceptance_record`・`acceptance_record_decide`）の組み立て・確認対象のハッシュ値・書き方・選び方（#4735）。"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+
+from ndf.adapters.github import Authored
+from ndf.domains.release import acceptance_record, acceptance_record_decide, record, record_decide
+from ndf.domains.release import cli as release_cli
+from ndf.domains.release.acceptance_record_decide import AcceptanceError, AcceptanceMap, RunEntry
+
+from ._fakes import FakeHub, merged_node, pull
+
+RELEASE = 50
+VERSION = "1.2.4"
+MERGE = "e" * 40
+RUN = "5d1c9e0a44b7"
+C1, C2, C3 = "3f9a0c1b7d2e", "8b41e6a0c95f", "0a0a0a0a0a0a"
+
+
+def _commit(sha: str, message: str, *parents: str) -> dict:
+    return {"sha": sha, "commit": {"message": message}, "parents": [{"sha": p} for p in parents]}
+
+
+# リリースの PR のコミット（HEAD から first-parent: 版上げ → #12 → #11）
+COMMITS = [
+    _commit("r" * 40, "Release: ndf v1.2.4", "d2" * 20),
+    _commit("d2" * 20, "Merge pull request #12 from o/feat/b", "d1" * 20, "x" * 40),
+    _commit("d1" * 20, "Merge pull request #11 from o/feat/a", "s" * 40, "y" * 40),
+]
+
+# スプリント PR #11 の「通した工程」（要求仕様書 2 本）
+TRAILER = f"""## 通した工程
+
+対象の Issue: #7 #9
+確認の表: #7 issues/issue-7-requirements.md
+確認の表: #9 issues/issue-9-requirements.md
+実行: {RUN}
+モード: standard
+"""
+
+
+def _table(path: str, *rows: str) -> str:
+    head = "| 条件 | 区分 | 手段 | 条件のハッシュ値 |\n| --- | --- | --- | --- |\n"
+    return f"### 実行 {RUN} / {path}\n\n{head}" + "".join(f"{r}\n" for r in rows)
+
+
+ISSUE_7 = "報告\n\n## 受け入れ条件の確認\n\n" + _table(
+    "issues/issue-7-requirements.md", f"| 2 | マージ前 | test_b | `{C2}` |", f"| 1 | マージ前 | test_a | `{C1}` |"
+)
+ISSUE_9 = "報告\n\n## 受け入れ条件の確認\n\n" + _table("issues/issue-9-requirements.md", f"| 1 | リリース後 | — | `{C3}` |")
+
+
+def _hub(**more: Any) -> FakeHub:
+    released = pull(RELEASE, head="r" * 40, base="main", ref=f"release/v{VERSION}", merged=True)._replace(merge_sha=MERGE)
+    nodes = {
+        11: merged_node(11, TRAILER, "2026-11-02T00:00:00Z"),
+        12: merged_node(12, "直した\n\nRefs #8 #7\nFixes #10\n", "2026-11-01T00:00:00Z"),
+        7: {"body": ISSUE_7},
+        9: {"body": ISSUE_9},
+    }
+    return FakeHub(pulls={RELEASE: released}, commits_of={"r" * 40: list(COMMITS)}, node_data=nodes, **more)
+
+
+def _records(hub: FakeHub, number: int) -> list[record_decide.Record]:
+    return record_decide.records(c.body for c in hub.comments(number))
+
+
+def _map(hub: FakeHub) -> AcceptanceMap:
+    found = acceptance_record_decide.valid_map(acceptance_record.trusted_comments(hub, 11), VERSION, None)
+    assert found is not None
+    return found
+
+
+def test_record_pull_carries_both_tables_and_pulls_without_lines_carry_their_refs() -> None:
+    hub = _hub()
+    record.write(hub, RELEASE, "main")
+    got = _map(hub)
+    assert (got.commit, got.release_pr, got.release_head) == (MERGE, RELEASE, "r" * 40)
+    first, second = got.runs
+    assert (first.pr, first.issues, first.run, first.mode, first.base) == (11, (7, 9), RUN, "standard", "base-of-11")
+    assert [t["requirements"] for t in first.tables] == ["issues/issue-7-requirements.md", "issues/issue-9-requirements.md"]
+    assert {r["criterion"]: (r["kind"], r["means"]) for r in first.tables[0]["rows"]} == {
+        C1: ("マージ前", "test_a"),
+        C2: ("マージ前", "test_b"),
+    }
+    assert first.tables[1]["rows"] == [{"criterion": C3, "kind": "リリース後", "means": ""}]
+    # 「通した工程」の行が無い PR は Refs と closing keywords の Issue を持ち、実行とモードは空
+    assert (second.issues, second.run, second.mode, second.tables) == ((7, 8, 10), "", "", ())
+    assert sorted(got.targets) == [7, 8, 9, 10]
+    # 対応の記録は記録の PR（#11）にだけあり、含めた PR と Issue の本文はそれぞれ 1 回だけ読む
+    assert [r.acceptance is not None for r in _records(hub, 11) + _records(hub, 12)] == [True, False]
+    assert hub.node_reads == [("pullRequest", (11, 12)), ("issue", (7, 9))]
+
+
+def test_rerun_keeps_the_first_acceptance_and_reads_nothing_more() -> None:
+    hub = _hub()
+    record.write(hub, RELEASE, "main")
+    before = _map(hub)
+    reads = len(hub.node_reads)
+    hub.node_data[11] = merged_node(11, TRAILER.replace(RUN, "ffffffffffff"))
+    _made, written = record.write(hub, RELEASE, "main")
+    assert [w.result for w in written] == [record.KEPT, record.KEPT]
+    assert _map(hub) == before and len(_records(hub, 11)) == 1 and len(hub.node_reads) == reads
+
+
+def test_an_unmerged_included_pull_stops_before_writing_anything() -> None:
+    hub = _hub()
+    hub.node_data[12] = {**merged_node(12), "merged": False, "mergeCommit": None}
+    with pytest.raises(AcceptanceError) as caught:
+        record.write(hub, RELEASE, "main")
+    assert hub.comments_of == {}
+    assert release_cli._stopped_of(caught.value)["cause"]["kind"] == "precondition"
+
+
+def test_a_strict_squash_release_pull_is_recorded_unmerged_with_the_parent_of_the_commit() -> None:
+    hub = _hub()
+    rel = pull(RELEASE, head="r" * 40, ref=f"release/v{VERSION}")
+    rec = record_decide.Record(VERSION, RELEASE, (11, RELEASE))
+    got = acceptance_record.build_map(hub, rec, rel._replace(merge_sha=MERGE), MERGE)
+    squash = next(r for r in got.runs if r.pr == RELEASE)
+    assert (squash.head, squash.base, squash.merged_at) == ("r" * 40, f"parent-of-{MERGE}", "")
+
+
+def test_an_untrusted_pull_author_does_not_supply_the_run_lines() -> None:
+    hub = _hub()
+    hub.node_data[11] = merged_node(11, TRAILER + "\nRefs #3\n", author="stranger")
+    record.write(hub, RELEASE, "main")
+    first = _map(hub).runs[0]
+    assert (first.issues, first.run, first.tables) == ((3,), "", ())
+
+
+def _run(pr: int, merged_at: str, *issues: int, run: str = RUN) -> RunEntry:
+    return RunEntry(pr, f"h{pr}", f"b{pr}", merged_at, issues, run, "standard", ())
+
+
+def _acc(*runs: RunEntry, commit: str = MERGE) -> AcceptanceMap:
+    return AcceptanceMap(commit, None, None, runs, {}, VERSION, None)
+
+
+def test_the_chosen_run_is_the_latest_merge_and_an_unmerged_squash_counts_as_latest() -> None:
+    m = _acc(_run(1, "2026-11-02T00:00:00Z", 7), _run(2, "2026-11-03T00:00:00Z", 7), _run(3, "2026-11-04T00:00:00Z", 9))
+    assert acceptance_record_decide.chosen_run(m, 7).pr == 2
+    assert acceptance_record_decide.chosen_run(m._replace(runs=(*m.runs, _run(4, "", 7))), 7).pr == 4
+    assert acceptance_record_decide.chosen_run(m, 5) is None
+
+
+def test_targets_change_with_the_chosen_run_but_not_with_the_order_of_tables_and_rows() -> None:
+    rows = [{"criterion": C2, "kind": "マージ前", "means": "b"}, {"criterion": C1, "kind": "マージ前", "means": "a"}]
+    tables = ({"requirements": "z.md", "rows": rows}, {"requirements": "a.md", "rows": []})
+    one = _acc(_run(1, "2026-11-02T00:00:00Z", 7)._replace(tables=tables))
+    flipped = one._replace(runs=(one.runs[0]._replace(tables=({**tables[1]}, {**tables[0], "rows": rows[::-1]})),))
+    first = acceptance_record_decide.first_targets(one)
+    assert first == acceptance_record_decide.first_targets(flipped) and len(first[7]) == 12
+    # 別の PR の base・merged_at だけ違っても、選ぶ実行の値が同じなら確認対象のハッシュ値は同じ
+    assert first == acceptance_record_decide.first_targets(one._replace(runs=(one.runs[0]._replace(base="other"),)))
+    assert first != acceptance_record_decide.first_targets(one._replace(commit="f" * 40))
+    assert first != acceptance_record_decide.first_targets(one._replace(runs=(one.runs[0]._replace(run="ffffffffffff"),)))
+
+
+def test_corrected_targets_inherit_only_unchanged_reads_and_never_go_back() -> None:
+    a, b = {"doc": "A"}, {"doc": "B"}
+    prev = {7: "aaaaaaaaaaaa", 9: "bbbbbbbbbbbb"}
+    got = acceptance_record_decide.corrected_targets(prev, {7: a, 9: a}, {7: a, 9: b, 10: a})
+    assert got[7] == prev[7] and got[9] != prev[9] and set(got) == {7, 9, 10}
+    back = acceptance_record_decide.corrected_targets(got, {9: b}, {9: a})
+    assert back[9] not in (got[9], prev[9])
+
+
+def _comment(body: str, author: str = "octocat", edited: bool = False) -> Authored:
+    return Authored(author, "OWNER" if author == "octocat" else "NONE", body, edited=edited)
+
+
+def _acceptance_body(commit: str, reason: str | None = None, version: str = VERSION) -> str:
+    m = _acc(_run(1, "2026-11-02T00:00:00Z", 7), commit=commit)._replace(version=version)
+    m = m._replace(targets=acceptance_record_decide.first_targets(m))
+    return acceptance_record_decide.render_acceptance(m, 11, reason)
+
+
+def test_valid_map_takes_the_first_record_or_the_latest_correction_of_trusted_writers() -> None:
+    first, second = _acceptance_body("1" * 40), _acceptance_body("2" * 40)
+    fixes = [_acceptance_body("3" * 40, "直した"), _acceptance_body("4" * 40, "直し直した")]
+    other = _acceptance_body("5" * 40, version="9.9.9")
+
+    def pick(*bodies: tuple[str, str]) -> str:
+        got = acceptance_record_decide.valid_map([(c, c.author == "octocat") for c in (_comment(b, a) for b, a in bodies)], VERSION, None)
+        assert got is not None
+        return got.commit
+
+    assert pick((other, "octocat"), (first, "octocat"), (second, "octocat")) == "1" * 40
+    assert pick((first, "octocat"), (fixes[0], "octocat"), (fixes[1], "octocat"), (second, "octocat")) == "4" * 40
+    assert pick((fixes[1], "stranger"), (first, "octocat")) == "1" * 40
+    assert acceptance_record_decide.valid_map([(_comment(first), False)], VERSION, None) is None
+
+
+def test_valid_map_stops_on_an_edited_or_broken_record() -> None:
+    with pytest.raises(AcceptanceError, match="編集"):
+        acceptance_record_decide.valid_map([(_comment(_acceptance_body("1" * 40), edited=True), True)], VERSION, None)
+    broken = _acceptance_body("1" * 40).replace('"commit": "' + "1" * 40 + '"', '"commit": ""')
+    with pytest.raises(AcceptanceError, match="形が違う"):
+        acceptance_record_decide.valid_map([(_comment(broken), True)], VERSION, None)
+
+
+def test_a_record_already_holding_acceptance_from_another_comment_is_not_rebuilt() -> None:
+    hub = _hub()
+    hub.comments_of[11] = [_comment(_acceptance_body("1" * 40))]
+    record.write(hub, RELEASE, "main")
+    assert hub.node_reads == [] and _map(hub).commit == "1" * 40
+    assert [r.acceptance for r in _records(hub, 11)] == [None]
+
+
+def _run_cli(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, hub: FakeHub, *more: str) -> dict:
+    monkeypatch.setattr(release_cli, "_hub", lambda args, remote=None: hub)
+    argv = ["record-acceptance", "--pr", "11", "--version", VERSION, "--commit", MERGE, "--included", "12", "--included", "11", *more]
+    release_cli.main(argv)
+    return json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+
+
+def test_record_acceptance_adds_one_comment_to_a_hand_written_record_and_keeps_it(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hub = _hub()
+    hub.comments_of[11] = [_comment("## リリース記録\n\n段階: 本番\nバージョン: 1.2.3 → 1.2.4\nスプリント: PR #11 / #12\n")]
+    got = _run_cli(capsys, monkeypatch, hub, "--release-pr", str(RELEASE))
+    assert got["status"] == "ok" and [i["kind"] for i in got["items"]] == ["pull", "comment"]
+    held = _map(hub)
+    assert (held.release_pr, [r.pr for r in held.runs]) == (RELEASE, [11, 12])
+    again = _run_cli(capsys, monkeypatch, hub, "--release-pr", str(RELEASE))
+    assert again["items"] == [{"kind": "pull", "number": 11, "result": acceptance_record.KEPT}]
+    assert len(hub.comments(11)) == 2
+
+
+def test_record_acceptance_writes_nothing_with_an_untrusted_token(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hub = _hub()
+    hub.trusted = {"someone"}
+    got = _run_cli(capsys, monkeypatch, hub)
+    assert got["status"] == "stopped" and got["cause"]["kind"] == "precondition"
+    assert hub.comments_of == {}

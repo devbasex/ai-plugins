@@ -38,5 +38,70 @@
         }
       }
     }
+  },
+  "$defs": {
+    "acceptance_key": {"enum": ["acceptance"], "description": "リリース記録の JSON の、対応の記録（$defs/acceptance）を入れるキー（#4735）"},
+    "acceptance": {
+      "description": "リリースの対応の記録（#4735）。何を本番へ入れ、どの実行で何を確かめたかを、リリースした時点で記録の PR のリリース記録の JSON の acceptance か、対応の記録のコメントに固定する。リリース後テストは PR の本文と Issue の確認の表を読み直さずにこれを読む",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commit", "runs", "targets"],
+      "dependentRequired": {"release_pr": ["release_head"], "release_head": ["release_pr"]},
+      "properties": {
+        "commit": {"type": "string", "minLength": 1, "description": "本番へ入れたコミット"},
+        "release_pr": {"type": "integer", "minimum": 1, "description": "本番へ入れた PR（リリースの PR を作らない形では省く）"},
+        "release_head": {"type": "string", "minLength": 1, "description": "release_pr の head"},
+        "runs": {"type": "array", "items": {"$ref": "#/$defs/acceptance_run"}, "description": "本番へ入れた変更に含めた PR ごとに 1 件"},
+        "targets": {
+          "type": "array",
+          "description": "Issue ごとの確認対象のハッシュ値（テストの合否をどの内容に対するものかに結ぶ値）",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["issue", "target"],
+            "properties": {"issue": {"type": "integer", "minimum": 1}, "target": {"$ref": "#/$defs/digest"}}
+          }
+        }
+      }
+    },
+    "acceptance_run": {
+      "description": "本番へ入れた変更に含めた PR 1 本の「通した工程」の行と、その実行の確認の表のコピー。行の無い PR は run と mode が空、tables が空の配列",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pr", "head", "base", "merged_at", "issues", "run", "mode", "tables"],
+      "properties": {
+        "pr": {"type": "integer", "minimum": 1},
+        "head": {"type": "string", "minLength": 1, "description": "書いた時点の PR の head"},
+        "base": {"type": "string", "minLength": 1, "description": "マージコミットの第 1 親（未マージの squash では本番へ入れたコミットの第 1 親）"},
+        "merged_at": {"type": "string", "description": "マージした時刻。未マージの squash では空"},
+        "issues": {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "対象の Issue"},
+        "run": {"type": "string", "description": "実行を指す値（行が無い PR は空）"},
+        "mode": {"type": "string", "description": "モード（行が無い PR は空）"},
+        "tables": {"type": "array", "items": {"$ref": "#/$defs/acceptance_table"}}
+      }
+    },
+    "acceptance_table": {
+      "description": "実行と要求仕様書の組の確認の表のコピー",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requirements", "rows"],
+      "properties": {
+        "requirements": {"type": "string", "minLength": 1, "description": "要求仕様書のパス"},
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["criterion", "kind", "means"],
+            "properties": {
+              "criterion": {"$ref": "#/$defs/digest", "description": "条件のハッシュ値"},
+              "kind": {"type": "string", "minLength": 1, "description": "区分（マージ前・リリース後）"},
+              "means": {"type": "string", "description": "確かめた手段（リリース後の行は空）"}
+            }
+          }
+        }
+      }
+    },
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{12}$", "description": "SHA-256 の先頭 12 桁（16 進）"}
   }
 }
