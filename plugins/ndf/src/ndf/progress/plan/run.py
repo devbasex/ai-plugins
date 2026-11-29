@@ -229,6 +229,15 @@ def read_snapshot(conn: Any, plan_id: str, found: liveness.Probes | None = None,
     return snapshot_of(view, rows, found, last_moved(conn, view, rows), spent)
 
 
+def _released(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], name: str, row: lane.LaneRow) -> bool:
+    """フェーズの待ちが解けた行か: 待ちの行で、待ったフェーズのどれかの待つ先が空になり、回答の後の next を待っていない（#4050）。
+
+    フェーズに入る（`row_entered`）まで真のままで、起動し直した conductor の `row_resumed` では外れない。"""
+    if not row.holding or row.awaiting_next:
+        return False
+    return any(not lane.phase_wait(view, rows, name, row, p, row.held_paths) for p in row.held_phase)
+
+
 def snapshot_of(
     view: lane.PlanView,
     rows: dict[str, list[lane.LaneRow]],
@@ -241,11 +250,13 @@ def snapshot_of(
     live = [(name, r) for name in view.lanes for r in rows[name] if r.active]
     running = [(name, r.key, r.sprint_id) for name, r in live]
     answered = [(name, r.key, r.sprint_id, r.answered_seq) for name, r in live if r.awaiting_next]
+    released = [(name, r.key, r.sprint_id, r.held_seq) for name, r in live if _released(view, rows, name, r)]
     reported = [r.body[NOTICE_FIELDS[r.body["kind"]]] for r in view.open_requests() if r.body.get("kind") in NOTICE_FIELDS]
     stall_requests = [(r.key, r.lane, r.body["stall"]) for r in view.open_requests() if r.body.get("kind") == LANE_STALLED]
     wakeable = lane.wakeable_lanes(view, rows)
     got = _judge(rows, view.state, found, moved if moved is not None else {}, spent)
     snap = run_decide.snapshot(view.state, lane.plan_complete(view, rows), wakeable, running, reported, answered)
+    snap = run_decide.with_released(snap, released)
     snap = run_decide.with_stalls(snap, got.stalls, got.unknown, got.judged, got.relaunch)
     snap = run_decide.with_stall_requests(snap, stall_requests)
     return run_decide.with_halts(snap, _halts(view, rows, found))

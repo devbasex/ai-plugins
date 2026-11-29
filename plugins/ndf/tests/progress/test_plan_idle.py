@@ -484,7 +484,7 @@ def test_cli_refuses_set_and_refresh_from_anyone_but_the_organizer(repo, capsys,
 
 
 def test_lanes_run_marks_itself_and_its_children_as_the_workflow(repo, capsys, monkeypatch):
-    # 印を消す後片付けを登録してから、起動の経路が置くかを見る
+    # 目印の環境変数を消すクリーンアップを登録してから、起動の経路が置くかを見る
     monkeypatch.setenv("NDF_LANES_RUN", "")
     seen = []
 

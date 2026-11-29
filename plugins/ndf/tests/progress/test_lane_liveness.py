@@ -323,3 +323,26 @@ def test_judge_lanes_reads_activity_only_for_lanes_whose_wrapper_runs():
 def test_probes_read_no_activity_by_default():
     probes = _Probes({"w-a": ALIVE}, {"s1": _idle()})
     assert liveness.judge_lanes({"a": [RUNNING_ROW]}, probes.build(), 10**9)["a"].kind == liveness.ALIVE
+
+
+# --- 待ちの行（#4050 の Task 8） ------------------------------------------------------------------------
+
+HELD_ROW = LaneRow("r1", {"kind": "sprint", "issues": [1]}, "running", sprint_id="s1", held_seq=5, held_phase=("implement",))
+
+
+def test_a_held_row_past_the_idle_threshold_is_held_not_a_stall():
+    verdict = liveness.judge(HELD_ROW, liveness.SPRINT_IDLE, ALIVE, True, _quiet(), 1000.0 + liveness.idle_after() + 60)
+    assert verdict.kind == liveness.HELD and not verdict.stall and liveness.HELD not in liveness.STALL_KINDS
+
+
+def test_a_row_that_entered_the_phase_it_waited_for_is_judged_as_before():
+    entered = LaneRow(**{**HELD_ROW.__dict__, "entered": {"implement": 7}, "entered_seq": 7, "phase": "implement"})
+    verdict = liveness.judge(entered, liveness.SPRINT_IDLE, ALIVE, True, _quiet(), 1000.0 + liveness.idle_after() + 60)
+    assert verdict.kind == liveness.IDLE_CONDUCTOR
+
+
+def test_judge_lanes_reads_no_sprint_wait_for_a_held_row():
+    read = []
+    probes = liveness.Probes(wrapper_name=lambda n: n, wrappers=lambda: {}, sprint=lambda sid: read.append(sid))
+    got = liveness.judge_lanes({"a": [HELD_ROW]}, probes)
+    assert got["a"].kind == liveness.HELD and read == []

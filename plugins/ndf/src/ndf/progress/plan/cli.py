@@ -490,7 +490,7 @@ def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
 
 
 def _cmd_run(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
-    # 耐久ワークフローの印（#4050 の決定 23）。前景でも detach の子でもここを通り、このプロセスと起動する子が書き手 workflow になる
+    # 耐久ワークフローの目印（#4050 の決定 23）。前景でも detach の子でもここを通り、このプロセスと起動する子が書き手 workflow になる
     os.environ[identity.env_name("lanes-run")] = a.plan
     final = run.advance(where, a.plan, run.policy())
     summary = f"計画 {a.plan} の耐久ワークフローが終わった（{final['outcome']}・起動した {len(final['launched'])}・起動できなかった {len(final['failed'])}）"

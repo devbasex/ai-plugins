@@ -226,7 +226,7 @@ def _fresh_enough(view: PlanView, events: Sequence[model.Event], extra: Sequence
     if body is None or not events or view.idle.listed_seq != events[-1].seq:
         return False
     # 前の一覧で読んでいないマイルストーンを足されたら、その課題を入れるために作り直す
-    if not {int(m) for m in extra} <= {int(m) for m in body.get("milestones", ())}:
+    if not {int(m) for m in extra} <= {int(m) for m in body["milestones"]}:
         return False
     within = _reuse_seconds(warnings)
     return within is not None and (now - datetime.fromisoformat(body["fetched_at"])).total_seconds() <= within
