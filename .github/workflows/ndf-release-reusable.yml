@@ -47,6 +47,11 @@ on:
         required: false
         type: string
         default: ""
+      approval:
+        description: merge で、この承認の SSOT のコメントの ID の承認でだけマージする（数字だけ。ndf release-steps dispatch-merge が渡す。#4795）
+        required: false
+        type: string
+        default: ""
       revision:
         description: publish するコミット（省けば起動したコミット）
         required: false
@@ -71,8 +76,14 @@ permissions:
   contents: read
 
 concurrency:
-  # publish は公開するコミットごとに分ける（同じ組で待つ実行は 1 件だけで、次の本番の push が待っている publish を取り消すため）
-  group: ndf-release-${{ github.repository }}-${{ inputs.step }}${{ inputs.step == 'publish' && format('-{0}', inputs.revision || github.sha) || '' }}
+  # publish は公開するコミットごとに分ける（同じ組で待つ実行は 1 件だけで、次の本番の push が待っている publish を取り消すため）。
+  # merge は PR ごと、承認の ID があれば承認ごとに分ける（別の承認の実行が待っている実行を取り消さない。#4795）
+  # 組で待てる実行は 1 件だけなので、本番への merge を 1 つの組にすると 3 件目が待っている実行を取り消す。並んだ merge が共有する
+  # 戻す PR は release-steps merge が読み直して重なりを吸収する（設計 issues/issue-4795-design.md の「並んで動く」の表）
+  group: >-
+    ${{ inputs.step == 'merge'
+    && format('ndf-merge-{0}-{1}{2}', github.repository, inputs.pr, inputs.approval != '' && format('-{0}', inputs.approval) || '')
+    || format('ndf-release-{0}-{1}{2}', github.repository, inputs.step, inputs.step == 'publish' && format('-{0}', inputs.revision || github.sha) || '') }}
   cancel-in-progress: false
 
 env:
@@ -187,6 +198,10 @@ jobs:
       pull-requests: write
       checks: read
       statuses: write
+      actions: read
+    env:
+      # 書き込み権限を持つ人が任意の文字列で起動できる入力なので、run: へ式で展開せず env で渡して引用して使う（#4795）
+      APPROVAL: ${{ inputs.approval }}
     steps:
       - name: Stop without the release token
         env:
@@ -216,24 +231,50 @@ jobs:
           version: 0.13.7
           enable-cache: true
           cache-dependency-glob: ndf/plugins/ndf/uv.lock
+      - name: Stop unless the approval is a number
+        if: env.APPROVAL != ''
+        run: |
+          if ! [[ "$APPROVAL" =~ ^[0-9]+$ ]]; then
+            echo "::error::approval は承認の SSOT のコメントの ID（数字だけ）"
+            exit 1
+          fi
       - name: Merge the release pull request
+        id: merge
         env:
           GH_TOKEN: ${{ secrets.release_token }}
           PR: ${{ inputs.pr }}
           CHECK_BUDGET: ${{ inputs.check_budget }}
-          PRODUCTION: ${{ needs.branches.outputs.production }}
         run: |
-          # 本番へ入っていれば（戻す PR で止まっても）リリース記録を書く。版上げの PR を作らない設定（outputs.records が偽）では書かない
+          # 承認の ID があれば、その承認でだけマージし、リリース記録と後処理の完了の記録も release-steps merge が書く（done_comment を出す）
           code=0
-          out=$("$NDF" release-steps merge --root repo --pr "$PR" --budget "$CHECK_BUDGET") || code=$?
+          extra=()
+          if [ -n "$APPROVAL" ]; then extra=(--approval "$APPROVAL"); fi
+          out=$("$NDF" release-steps merge --root repo --pr "$PR" --budget "$CHECK_BUDGET" "${extra[@]}") || code=$?
           printf '%s\n' "$out"
           last=$(printf '%s\n' "$out" | tail -n 1)
-          sha=$(jq -r '.outputs.production_sha // empty' <<< "$last" 2> /dev/null || true)
-          records=$(jq -r '.outputs.records // false' <<< "$last" 2> /dev/null || echo false)
-          if [ -n "$sha" ] && [ "$records" = true ]; then
-            "$NDF" release-steps record --root repo --pr "$PR" --production "$PRODUCTION" --production-sha "$sha" || code=$?
-          fi
+          printf 'production_sha=%s\n' "$(jq -r '.outputs.production_sha // empty' <<< "$last" 2> /dev/null || true)" >> "$GITHUB_OUTPUT"
+          printf 'records=%s\n' "$(jq -r '.outputs.records // false' <<< "$last" 2> /dev/null || echo false)" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$last" > "$RUNNER_TEMP/ndf-release-merge-done.json"
           exit "$code"
+      - name: Record the release
+        # 本番へ入っていれば（戻す PR で止まっても）リリース記録を書く。版上げの PR を作らない設定（outputs.records が偽）と、
+        # 承認の ID を受けた実行（release-steps merge が記録を書く）では打たない
+        if: ${{ !cancelled() && inputs.approval == '' && steps.merge.outputs.production_sha != '' && steps.merge.outputs.records == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.release_token }}
+          PR: ${{ inputs.pr }}
+          PRODUCTION: ${{ needs.branches.outputs.production }}
+          SHA: ${{ steps.merge.outputs.production_sha }}
+        run: |
+          "$NDF" release-steps record --root repo --pr "$PR" --production "$PRODUCTION" --production-sha "$SHA"
+      - name: Upload the done record
+        # 後処理の完了の記録を書いた実行だけが、その記録のコメントの ID を名前に持つ成果物を上げる（記録を書いた実行の証跡。#4795）
+        if: steps.merge.outputs.done_comment != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ndf-release-merge-done-${{ steps.merge.outputs.done_comment }}
+          path: ${{ runner.temp }}/ndf-release-merge-done.json
+          retention-days: 90
 
   publish:
     needs: branches

@@ -27,6 +27,10 @@ _NS = identity.FIXED_WORDS["workflow_namespace"]
 # 証跡（SSOT）のマーカーと、承認資料の提示のマーカー（提示は証跡に数えない）
 TRAIL_MARK = f"<!-- {_NS}:release-approval -->"
 REQUEST_MARK = f"<!-- {_NS}:release-approval-request -->"
+# 後処理の完了の記録（`--approval` を受けた `release-steps merge` が、本番の PR・戻す PR・リリース記録を終えた後に書く）と、
+# 記録を書いた実行が上げる成果物の名前（`{comment}` は記録のコメントの ID）
+DONE_MARK = f"<!-- {_NS}:release-merge-done -->"
+DONE_ARTIFACT = "ndf-release-merge-done-{comment}"
 # 証跡の行の見出し
 ANSWER_LINE = "回答:"
 COMMIT_LINE = "承認したコミット:"
@@ -47,6 +51,10 @@ MERGER_LINE = "マージする主体:"
 REPO_LINE = "リポジトリ:"
 NUMBER_LINE = "PR:"
 _YES, _NO = "はい", "いいえ"
+# 後処理の完了の記録の行（PR・マージした HEAD は `NUMBER_LINE`・`COMMIT_LINE` を使う）
+APPROVAL_ID_LINE = "承認の SSOT:"
+RUN_ID_LINE = "実行:"
+RUN_URL_LINE = "実行の URL:"
 _SHA = re.compile(r"\b([0-9a-f]{40})\b")
 
 
@@ -425,3 +433,44 @@ def answer_chain(answers: Sequence[Trail], presentation: Presentation) -> Chain:
         latest = rejected[0] if rejected and len({t.answer for t in group}) > 1 else group[0]
         members.add(latest.order)
         key = latest.order
+
+
+class DoneRecord(NamedTuple):
+    """読んだ後処理の完了の記録 1 件（`comment_id` は記録のコメントの ID、`run_id`・`run_url` は記録を書いた実行）。"""
+
+    comment_id: int
+    number: int
+    head: str
+    approval: int
+    run_id: int
+    run_url: str
+
+
+def render_merge_done(number: int, head: str, approval: int, run_id: int, run_url: str) -> str:
+    """後処理の完了の記録の本文（PR の番号・マージした HEAD・承認の SSOT のコメントの ID・書いた実行の ID と URL）。"""
+    if not _SHA.fullmatch(head):
+        raise ValueError(f"マージした HEAD は 40 桁の SHA（渡された値: {head!r}）")
+    return (
+        f"{DONE_MARK}\n## リリースの後処理を終えた\n\n{NUMBER_LINE} {int(number)}\n{COMMIT_LINE} `{head}`\n"
+        f"{APPROVAL_ID_LINE} {int(approval)}\n{RUN_ID_LINE} {int(run_id)}\n{RUN_URL_LINE} {run_url}\n"
+    )
+
+
+def merge_done_candidates(comments: Sequence[Authored], number: int, head: str, approval: int) -> list[DoneRecord]:
+    """PR `number`・マージした HEAD `head`・承認 `approval` が同じで、編集されていない後処理の完了の記録（設計の (a)〜(c)）。
+
+    書いた実行との結び付き（(d)。成果物の名前）は呼び手が実行の情報で確かめる。"""
+    out = []
+    for c in comments:
+        if DONE_MARK not in c.body or c.edited:
+            continue
+        got = (
+            _int_of(c.body, NUMBER_LINE),
+            line_value(c.body, COMMIT_LINE),
+            _int_of(c.body, APPROVAL_ID_LINE),
+            _int_of(c.body, RUN_ID_LINE),
+        )
+        if got[:3] == (number, head, approval) and got[3] is not None:
+            url = line_value(c.body, RUN_URL_LINE)
+            out.append(DoneRecord(c.comment_id, number, head, approval, got[3], url if url is not None else ""))
+    return out

@@ -48,7 +48,7 @@ def test_judge_counts_user_answers_to_the_latest_material_and_mvv_answers_by_hea
         return (author, approval_decide.render_trail(answer, HEAD, trail.USER_BY, material), trusted)
 
     def judged(comments: list[tuple[str, str, bool]]) -> approval_decide.Judgment:
-        return approval_decide.judge(approval_decide.trails(comments), approval_decide.presentations(comments), HEAD)
+        return approval_decide.judge(approval_decide.trails(comments), approval_decide.presentations(comments), approval_decide.Now(HEAD))
 
     got = judged([shown, user("approved"), user("rejected"), user("approved", author="mallory", trusted=False)])
     assert got.state == approval_decide.REJECTED and got.trail is not None and got.trail.order == 2
@@ -74,9 +74,9 @@ def test_judge_counts_user_answers_to_the_latest_material_and_mvv_answers_by_hea
 
 def test_judge_reports_stale_and_missing() -> None:
     found = approval_decide.trails([("octocat", approval_decide.render_trail("approved", OTHER, trail.MVV_BY), True)])
-    stale = approval_decide.judge(found, [], HEAD)
+    stale = approval_decide.judge(found, [], approval_decide.Now(HEAD))
     assert stale.state == approval_decide.STALE and not stale.approved
-    assert approval_decide.judge([], [], HEAD).state == approval_decide.MISSING
+    assert approval_decide.judge([], [], approval_decide.Now(HEAD)).state == approval_decide.MISSING
     with pytest.raises(ValueError):
         approval_decide.render_trail("maybe", HEAD, "x")
 
@@ -355,6 +355,70 @@ def test_sync_without_diff_is_done_but_other_422_raises() -> None:
         _lander(hub, False, []).land(7)
 
 
+def test_sync_reuses_the_pr_a_parallel_run_made_between_read_and_create() -> None:
+    """#4795: 別の PR の merge の実行が、読んでから作るまでの間に戻す PR を作ると、作る要求の 422 の後に読み直して使う。"""
+    hub = FakeHub(pulls={7: pull(merged=True), 9: pull(number=9, base="develop")})
+    listed = iter([[], [{"number": 9}]])
+    rest = hub.rest
+
+    def racing(method: str, path: str, payload: Any = None, params: Any = None) -> Any:
+        if (method, path) == ("GET", "/repos/o/r/pulls"):
+            hub.requests.append((method, path, payload))
+            return next(listed)
+        return rest(method, path, payload, params)
+
+    hub.rest = racing  # type: ignore[method-assign]
+    hub.responses[("POST", "/repos/o/r/pulls")] = GitHubError("Validation Failed: A pull request already exists", 422)
+    done = _lander(hub, False, []).land(7)
+    assert done.merged and done.sync_pr == 9 and hub.merged == [9]
+
+
+def test_sync_counts_the_pr_a_parallel_run_merged_first_as_done() -> None:
+    """#4795: 並んだ実行が同じ戻す PR を先にマージし、こちらのマージの要求が断られても、PR が入っていれば成功と扱う。"""
+    hub = FakeHub(pulls={7: pull(merged=True), 9: pull(number=9, base="develop")})
+    hub.responses[("GET", "/repos/o/r/pulls")] = [{"number": 9}]
+
+    def lost(number: int, **_: Any) -> MergeOutcome:
+        hub.pulls[number] = pull(number=number, base="develop", merged=True)
+        return MergeOutcome(False, "unknown", "Pull Request is not mergeable", HEAD)
+
+    hub.merge = lost  # type: ignore[method-assign]
+    done = _lander(hub, False, []).land(7)
+    assert done.merged and done.kind is None and done.sync_pr == 9
+
+
+def test_sync_merges_again_with_the_new_head_when_a_parallel_run_moved_it() -> None:
+    """#4795: チェックを待つ間に並んだ実行の本番のマージで戻す PR の head が動き、マージが断られても、PR が開いたままなら
+    新しい head で 1 度だけマージし直す。head が動いていなければ読み直すだけで、断られた結果のまま止まる。"""
+    hub = FakeHub(pulls={7: pull(merged=True), 9: pull(number=9, base="develop")})
+    hub.responses[("GET", "/repos/o/r/pulls")] = [{"number": 9}]
+    merge = hub.merge
+    heads: list[str | None] = []
+
+    def moved(number: int, expect_head: str | None = None, **kw: Any) -> MergeOutcome:
+        heads.append(expect_head)
+        if len(heads) == 1:
+            hub.pulls[number] = pull(number=number, head=OTHER, base="develop")
+            return MergeOutcome(False, "unknown", "Head branch was modified", HEAD)
+        return merge(number, expect_head=expect_head, **kw)
+
+    hub.merge = moved  # type: ignore[method-assign]
+    done = _lander(hub, False, []).land(7)
+    assert done.merged and done.kind is None and done.sync_pr == 9 and heads == [HEAD, OTHER] and hub.merged == [9]
+
+    hub = FakeHub(pulls={7: pull(merged=True), 9: pull(number=9, base="develop")})
+    hub.responses[("GET", "/repos/o/r/pulls")] = [{"number": 9}]
+    sent: list[str | None] = []
+
+    def refused(number: int, expect_head: str | None = None, **_: Any) -> MergeOutcome:
+        sent.append(expect_head)
+        return MergeOutcome(False, "unknown", "Pull Request is not mergeable", HEAD)
+
+    hub.merge = refused  # type: ignore[method-assign]
+    done = _lander(hub, False, []).land(7)
+    assert not done.merged and done.kind == "unknown" and sent == [HEAD]
+
+
 # --- #3506: 迂回の設定（branch_strategy の merge.admin）のある本番のマージ ------------------------------------
 
 REVIEW_RULE = {"type": "pull_request", "parameters": {"required_approving_review_count": 1}}
@@ -425,7 +489,8 @@ def test_admin_ndf_settings_stops_like_the_plain_merge_without_merging() -> None
 def test_admin_ndf_settings_does_not_count_the_mvv_trail() -> None:
     """I9: 利用者の証跡が無く MVV 判定の証跡だけなら refused で止まり、迂回しない。再開の判断の判定（#4446）も同じで、何も書かない。"""
     hub = AdminHub(pulls={7: pull()}, comments_of={7: [_mvv_trail()]})
-    assert not land.approval_state(hub, _admin_lander(hub).strategy, 7).judgment.approved
+    hub.files = {"main": (json.dumps({"version": 1, "branch_strategy": _admin_lander(hub).strategy.section}), "c1")}
+    assert not land.approval_state(hub, 7).read.judgment.approved
     assert all(method == "GET" for method, _, _ in hub.requests)  # 規則の読み取りだけで、何も書かない
     done = _admin_lander(hub).land(7)
     assert not done.merged and done.kind == "refused" and hub.admin_merged == [] and hub.merged == []
@@ -560,7 +625,12 @@ class _QueueHub(FakeHub):
     reads: int = 0
 
     def merge(
-        self, number: int, expect_head: str | None = None, method: str | None = None, require_method: bool = False, jump: bool = False
+        self,
+        number: int,
+        expect_head: str | None = None,
+        method: str | None = None,
+        require_method: bool = False,
+        jump: bool = False,
     ) -> MergeOutcome:
         self.merged.append(number)
         self.queued.add(number)

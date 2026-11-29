@@ -367,6 +367,10 @@
         "--budget": {
           "type": "number",
           "description": "必須のチェックを待つ秒"
+        },
+        "--approval": {
+          "type": "string",
+          "description": "承認の SSOT のコメントの ID（数字だけ）。この承認でだけマージし、後処理を終えたら完了の記録を書く（#4795）"
         }
       },
       "required": [

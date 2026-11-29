@@ -145,6 +145,7 @@
 
 - **対象ファイル:** `src/ndf/domains/release/dispatch_decide.py`（新設）・`src/ndf/domains/release/dispatch.py`（新設）・`src/ndf/domains/release/cli.py`（`cmd_dispatch_merge`・`merge_next`）・`src/ndf/domains/release/approval_decide.py`（`dispatch_slots`）・`src/ndf/adapters/github.py`（`dispatch_workflow`・`workflow_runs`・`workflow_run`・`run_artifacts`・`run_jobs`・`check_annotations`・`actions_status`）・`contracts/limits/release.dispatch-retry.json`（`retry`・`reopen`・`listed_seconds`・`binding_seconds` を足す）・`skills/release/assets/workflows/ndf-release.yml`（`dispatch` の入力・`actions: read`）・`/.github/workflows/ndf-release-reusable.yml`（承認ごとの同時実行制御・完了の成果物）・`tests/domains/release/test_dispatch.py`（新設）・`tests/skills/test_release_workflows.py`
 - **変更内容:** `merge_on: dispatch` の設定で、承認の `answer` が `dispatch-merge` を `next` に返し、同じ承認での打ち直しは起動済みの実行を返して要求を送らない。待ちは `adapters/ci.poll` を使い回す
+- **Task 10 から移したもの:** (1) `approval_decide.merge_done` の (d)（完了の記録を書いた実行を `workflow_run`・`run_artifacts` で確かめる）と、`Lander.land` が最初に完了の記録を見て終える処理。どちらもこのタスクで作るアダプターが要る。(2) `ndf ci merge --production-gate stale`（工程の `release-merge`）が CD の扱う PR で `approval_stale` を返し `routes.retry` へつなぐ部分（`ci_cli.py`）。古い承認を流し直しへつなぐ流れで、`dispatch-merge` の `approval_stale` と隣り合うため。Task 10 の対象に挙がった `cmd_materials` は、設計が変える箇所を決めておらず受け入れ条件にも関わらないので変えない
 - **満たす受け入れ条件:** 5
 - **進め方:** テスト設計の「条件 5（workflow の起動）」の行と、詳細設計書の `dispatch-merge` の「単体テストの観点」を先に書く → 通す最小実装 → 整理
 
@@ -180,7 +181,7 @@
 | 古い形の提示の引き継ぎ | Task 6 | 4795:7・8 | 約 400 | +543 −11 |
 | `ndf ci merge` の照合と進め方 | Task 7 | 4795:5・7 | 約 800 | +820 −63 |
 | キューの待ちと却下の外し | Task 8・9 | 4795:5・7 | 約 900 | +2089 −124（Task 8 は未実施） |
-| CD の判定とマージ | Task 10 | 4795:5・7・9 | 約 900 | （実装の後に書き足す） |
+| CD の判定とマージ | Task 10 | 4795:5・7・9 | 約 900 | +858 −70（`merge_done` の実行の確かめと開始時の完了の記録の確かめは Task 11 へ） |
 | workflow の起動と待ち | Task 11・12 | 4795:5 | 約 950 | （実装の後に書き足す） |
 | 設計 PR の回答の控え | Task 13 | 4795:6 | 約 400 | （実装の後に書き足す） |
 | 手順書 | Task 14 | 4795:5・10 | 約 300 | （実装の後に書き足す） |

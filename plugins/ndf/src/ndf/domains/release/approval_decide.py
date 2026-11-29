@@ -19,17 +19,28 @@
 | 今の HEAD への最新の回答が変更要求 | `rejected` |
 | 今の HEAD への回答が無く、ほかの証跡がある（回答の後に HEAD か資料が変わった） | `stale` |
 | 1 件も無い | `missing` |
+
+CD の判定（`approval-check`・`release-steps merge`）は、判定の時点の 4 行（`Now.fixed`）を渡し、提示か SSOT が固定した値と照らす
+（#4795 の「CD の workflow が SSOT を数える条件」）。利用者の回答は回答した提示の 4 行が、MVV 判定の回答は SSOT 自身の 3 行（マージ先・
+設定のバージョン・主体）が今と同じで、主体が `workflow` か `workflow_dispatch` のときだけ数える。回答した提示の行を持たない古い形の
+回答は、呼び手が引き継げると確かめた回答（`Now.legacy`）だけを数える。今の HEAD への最新の回答が照らし合わせを通らなければ、
+`stale`（`Judgment.stale` は `user` か `mvv`）を返す。`Now.fixed` が None の判定（会話のセッションの `present`・`answer`）は上の表のまま。
+
+後処理の完了の記録（マーカー `release_approval.DONE_MARK`）は、`--approval` を受けた `release-steps merge` が、本番の PR・戻す PR・
+リリース記録をすべて終えた後に 1 件書く。`merge_done_candidates` は PR・マージした HEAD・承認の ID が同じ、編集されていない記録を返す。
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 from ndf import identity
 from ndf.core import release_approval
 
 # 回答の語・担い手の語・提示したコミットの行（`core.approval_words`）。REJECTED は読む側（`trail`・`domains.loop.cli`）へ見せるために読む
+from ndf.domains.release.route_decide import Merger
+
 from ndf.core.approval_words import ANSWERS, APPROVED, BY_LINE, HEAD_LINE, MVV_BY, REJECTED, USER_BY  # noqa: F401
 
 # 証跡と提示の形と読み書き（`core.release_approval` へ移した。`ndf ci merge` も写しの元の回答を読むため）
@@ -37,14 +48,19 @@ from ndf.core.release_approval import (  # noqa: F401
     ANSWER_LINE,
     ANSWERED_LINE,
     COMMIT_LINE,
+    DONE_MARK,
     MATERIAL_LINE,
     REQUEST_MARK,
     TRAIL_MARK,
+    DoneRecord,
+    Fixed,
     Presentation,
     Trail,
     latest_presentation,
+    merge_done_candidates,
     parse,
     parse_request,
+    render_merge_done,
     render_request,
     render_trail,
 )
@@ -54,14 +70,20 @@ _NS = identity.FIXED_WORDS["workflow_namespace"]
 STATUS_CONTEXT = f"{_NS}/release-approval"
 # 判定
 STALE, MISSING = "stale", "missing"
+# 古い判定の種類（`release-steps merge`・`approval-check` の `outputs.stale`）
+STALE_USER, STALE_MVV = USER_BY, MVV_BY
+# CD の workflow の `release-steps merge` がマージする主体
+CD_MERGERS = frozenset({Merger.WORKFLOW.value, Merger.WORKFLOW_DISPATCH.value})
 
 
 class Judgment(NamedTuple):
-    """判定と、人へ見せる 1 行。`trail` は判定に使った証跡（無ければ None）。"""
+    """判定と、人へ見せる 1 行。`trail` は判定に使った証跡（無ければ None）。`stale` は CD の判定で古いと決めた回答の担い手
+    （`STALE_USER`・`STALE_MVV`。ほかは None）。"""
 
     state: str
     detail: str
     trail: Trail | None = None
+    stale: Optional[str] = None
 
     @property
     def approved(self) -> bool:
@@ -109,13 +131,45 @@ def _counted(t: Trail, latest: Presentation | None, legacy: bool) -> bool:
     return latest is not None and latest.material is not None and t.material == latest.material and t.order > latest.order
 
 
-def judge(found: Sequence[Trail], presented: Sequence[Presentation], head: str) -> Judgment:
-    """今の HEAD `head`（40 桁）への最新の、数える回答で判定する（担い手で分ける。#4446）。"""
+class Now(NamedTuple):
+    """判定の時点の HEAD と 4 行。`fixed` が None なら固定した値を照らさない（会話のセッションの判定）。`legacy` は、呼び手が
+    古い形の承認を引き継ぐ条件で確かめた、回答した提示の行を持たない回答のコメントの ID（無ければ None）。"""
+
+    head: str
+    fixed: Optional[Fixed] = None
+    legacy: Optional[int] = None
+
+
+def _fixed_ok(t: Trail, presented: Sequence[Presentation], now: Now) -> bool:
+    """CD の判定で、回答 `t` が固定した値が今と同じか（モジュールの説明の「CD の判定」）。変更要求は値を問わず数える。"""
+    fixed = now.fixed
+    if fixed is None or t.answer == REJECTED:
+        return True
+    if fixed.merger not in CD_MERGERS:
+        return False
+    if t.by == MVV_BY:
+        judged = t.judged
+        return judged is not None and (judged.base, judged.config, judged.merger) == (fixed.base, fixed.config, fixed.merger)
+    if t.presentation is None:
+        return now.legacy is not None and t.comment_id == now.legacy
+    latest = latest_presentation(presented, now.head)
+    return latest is not None and latest.comment_id == t.presentation and latest.fixed == fixed
+
+
+def judge(found: Sequence[Trail], presented: Sequence[Presentation], now: Now) -> Judgment:
+    """今の HEAD（`now.head`。40 桁）への最新の、数える回答で判定する（担い手で分ける。#4446）。`now.fixed` があれば、最新の回答が
+    固定した値を照らし合わせで通らないとき `stale`（#4795）。"""
+    head = now.head
     latest = latest_presentation(presented, head)
     legacy = not any(p.hashed for p in presented if p.head == head)
     on_head = [t for t in found if t.sha == head and _counted(t, latest, legacy)]
     if on_head:
         last = max(on_head, key=lambda t: t.order)
+        if not _fixed_ok(last, presented, now):
+            kind = STALE_MVV if last.by == MVV_BY else STALE_USER
+            what = "MVV 判定" if kind == STALE_MVV else "利用者の回答が指す提示"
+            detail = f"{what}が固定したマージ先・設定のバージョン・マージする主体が今と違う（{head[:12]}。資料を作り直して承認し直す）"
+            return Judgment(STALE, detail, last, kind)
         verb = "承認した" if last.answer == APPROVED else "変更を要求した"
         return Judgment(last.answer, f"{last.author} が {head[:12]} を{verb}", last)
     if found:
@@ -126,3 +180,10 @@ def judge(found: Sequence[Trail], presented: Sequence[Presentation], head: str) 
             last,
         )
     return Judgment(MISSING, f"{head[:12]} への承認の証跡が無い")
+
+
+def pin_approval(judgment: Judgment, approval: Optional[int]) -> Judgment:
+    """`--approval` を受けた判定。数えた SSOT が `approval` のコメントでなければ、承認と数えない（指定のほうを優先する）。"""
+    if approval is None or not judgment.approved or (judgment.trail is not None and judgment.trail.comment_id == approval):
+        return judgment
+    return Judgment(STALE, f"指定された承認（コメント {approval}）は、この PR の今有効な承認ではない: {judgment.detail}", judgment.trail)

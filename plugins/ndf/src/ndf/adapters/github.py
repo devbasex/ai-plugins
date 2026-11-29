@@ -825,6 +825,15 @@ class GitHub:
         route = github_merge.MergeRoute(self._send_rest_merge, refused, "", require_method, jump, queue_only)
         return self._merge_with(number, expect_head, method, route, expect)
 
+    def enqueue(
+        self, number: int, expect_head: Optional[str] = None, method: Optional[str] = None, require_method: bool = False, jump: bool = False
+    ) -> MergeOutcome:
+        """`merge` と同じ先の確認と方式の選択を通り、REST のマージを送らずにキューへの追加だけを送る（`release-steps merge` の本番の
+        PR と、ベースブランチにキューがあるときの戻す PR。キューの無いマージ先は `refused`。#4795）。"""
+        refused = lambda exc: exc.status in github_merge.MERGE_REFUSED_STATUS  # noqa: E731
+        route = github_merge.MergeRoute(self._send_rest_merge, refused, "", require_method, jump, True)
+        return self._merge_with(number, expect_head, method, route)
+
     def merge_as_admin(self, number: int, expect_head: str, method: Optional[str] = None) -> MergeOutcome:
         """PR を管理者の迂回でマージする（#3506 の決定 5）。`merge` と同じ先の確認を通り、GraphQL の `mergePullRequest` を
         読んだ HEAD（`expectedHeadOid`）を添えて打つ。断られたら PR を読み直して種類を返し、届かない・上限は投げ直す。
