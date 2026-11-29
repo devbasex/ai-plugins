@@ -75,6 +75,7 @@
       "properties": {
         "issues": {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "対象の Issue。release-steps records では対応の記録の Issue で、0 件の空の配列も返す（#4735）"},
         "acceptance_targets": {"type": "array", "description": "release-steps records: 対応の記録の Issue ごとの確認対象のハッシュ値と、最初の記録（訂正の前）から変わったか足されたか（#4735）", "items": {"type": "object", "additionalProperties": false, "required": ["issue", "target", "changed"], "properties": {"issue": {"type": "integer", "minimum": 1}, "target": {"type": "string", "pattern": "^[0-9a-f]{12}$"}, "changed": {"type": "boolean"}}}},
+        "released_at": {"type": ["string", "null"], "description": "release-steps records: 代表の値と単位の最後のリリース記録の投稿時刻（ISO 8601。記録が無ければ null）。records close-release が「振り返り:」の行のコメントと比べる（#4735）"},
         "mode": {"type": "string", "minLength": 1},
         "run": {"type": "string", "minLength": 12, "maxLength": 12, "pattern": "^[0-9a-f]{12}$", "description": "1 回の作業を指す 12 桁の値（ndf loop acceptance new-run が発行する）"},
         "pace": {"type": "string", "minLength": 1},

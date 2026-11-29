@@ -16,6 +16,8 @@
     ndf records preflight                          # 手順 0 の 3 つの確かめ（worktree の設定・設定・MVV）
     ndf records cleanup-stage <PR番号>...           # クリーンアップを終えた PR が閉じる課題に工程の記録を付ける
     ndf records close-check <課題> [--verification <JSON> --skipped-deploy <ID> | --records <records の出力>] [--require]   # 課題を閉じてよいか（流れの設定の close を読む）
+    ndf records close-release --pr <記録の PR> --version <値> [--unit <単位>] [--release <本番の PR>] --stage <最終工程> [--require]
+                                                   # 対応の記録があるリリースの課題を閉じ、閉じた後に確かめ直し、確認の表を整理する（#4735）
     ndf records gws-check                          # gws の認証を確かめる
     ndf records reading prompt|add --file <JSON>   # 読み手役への指示・確認の記録
     ndf records reading check --gate <design|release> --pr <番号> [--material <ファイル>] --questions-out <ファイル>
@@ -49,6 +51,7 @@ from ndf.contracts import result
 from ndf.domains.records import (
     cleanup_stage,
     close_decide,
+    close_release,
     design_check,
     glossary,
     gws,
@@ -394,18 +397,34 @@ def _skipped_deploy(root: Path, machine_id: str, issue: int, record: Mapping[str
 def _records_view(path: Path) -> tuple[dict[str, Any] | None, str | None]:
     """`release-steps records --version` の結果 JSON（標準出力を保存したファイルの最後の行）を確かめ、(outputs, 止める理由) を返す。
 
-    通すのは、結果のコントラクトに合う `release-steps` の `ok` の結果で、`outputs` が `$defs.records_outputs` に合うものだけ。"""
+    通すのは、結果のコントラクトに合う `release-steps` の `ok` の結果か、対応の記録が無い値で止まった `records close-release` の
+    `not_applicable` の結果で、`outputs` が `$defs.records_outputs` に合うものだけ（#4735）。"""
     try:
         got = result.last_line(path.read_text(encoding="utf-8"))
     except OSError as exc:
         return None, f"records の出力を読めない: {exc}"
-    if got is None or got.get("tool") != "release-steps" or got.get("status") != result.OK:
-        return None, "records の出力が release-steps records の成功の結果 JSON でない"
+    if got is None or not (_records_ok(got) or _close_release_skipped(got)):
+        return None, "records の出力が release-steps records の成功の結果 JSON でも、records close-release の not_applicable の結果でもない"
     outputs = result.outputs_of(got)
     errs = contracts.schema_errors(outputs, RECORDS_OUTPUTS)
     if errs:
         return None, "records の出力の outputs の形が違う（release-steps records に --version を渡して打つ）: " + "; ".join(errs)
     return outputs, None
+
+
+def _records_ok(got: Mapping[str, Any]) -> bool:
+    return got.get("tool") == "release-steps" and got.get("status") == result.OK
+
+
+def _close_release_skipped(got: Mapping[str, Any]) -> bool:
+    """対応の記録が無い値で何も書かずに止まった `records close-release` の結果か（`outputs` に読み出し結果を載せる）。"""
+    cause = got.get("cause")
+    return (
+        got.get("tool") == TOOL
+        and got.get("status") == result.STOPPED
+        and isinstance(cause, dict)
+        and cause.get("kind") == "not_applicable"
+    )
 
 
 def _without_versions(root: Path) -> bool:
@@ -754,6 +773,7 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("prs", nargs="+", type=int, metavar="PR番号")
     c.set_defaults(handler=_cleanup_stage)
     _add_close_check(sub)
+    close_release.add_close_release(sub)
     requirements_cmd.add_parsers(sub)
     _add_reading(sub)
     sub.add_parser("preflight").set_defaults(handler=_preflight)

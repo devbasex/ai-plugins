@@ -15,6 +15,7 @@ from ndf.core import issue_body
 from ndf.core.plan import inputs_decide as inputs
 from ndf.core.requirements_decide import Doc, parse_doc
 from ndf.domains.loop import acceptance_decide as acc
+from ndf.domains.release import acceptance_prune as prune_tables
 from ndf.domains.loop import acceptance_release
 from ndf.domains.loop import cli as loop_cli
 from ndf.domains.records import requirements_cmd
@@ -264,7 +265,9 @@ def test_prune_saves_a_table_without_a_copy_then_removes_both_in_one_write(prune
     (item,) = got["items"]
     assert [(s["run"], s["url"]) for s in item["saved"]] == [(STRAY, "https://c/7")] and item["left"] == []
     (comment,) = prune.hub.issue_comments[7]
-    assert comment.body.startswith(f"<!-- ndf:acceptance-table {acc.table_digest(STRAY_TABLE)} -->") and STRAY_TABLE in comment.body
+    assert (
+        comment.body.startswith(f"<!-- ndf:acceptance-table {prune_tables.table_digest(STRAY_TABLE)} -->") and STRAY_TABLE in comment.body
+    )
     assert "### 実行" not in prune.hub.issue_bodies[7]
     assert prune.hub.calls == [("read", 7), ("comments", 7), ("post", 7), ("read", 7), ("write", 7)]
     # 打ち直しは表が無いので、本文の読み 1 回で終わる
@@ -276,7 +279,7 @@ def test_prune_saves_a_table_without_a_copy_then_removes_both_in_one_write(prune
 def test_prune_without_a_release_saves_every_table_and_skips_a_trusted_saved_copy(prune) -> None:
     prune.hub.issue_bodies[7] = _body(COPIED)
     # 前の回で投稿に成功して本文の更新に失敗した（信用する書き手の同じ識別子と表がある）なら、投稿を省く
-    saved = f"<!-- ndf:acceptance-table {acc.table_digest(COPIED)} -->\n\n{COPIED}\n"
+    saved = f"<!-- ndf:acceptance-table {prune_tables.table_digest(COPIED)} -->\n\n{COPIED}\n"
     prune.hub.issue_comments[7] = [Authored("stranger", "NONE", saved), Authored("octocat", "OWNER", saved, "https://c/old")]
     got = prune("--issue", "7", "--no-release")
     assert got["items"][0]["saved"] == [{"run": RUN, "path": DOCS[7].path, "url": "https://c/old"}]

@@ -66,6 +66,7 @@
     {"id": "relay-hub-log", "location": "relay-hub", "path": "hub-log.jsonl", "kind": "record", "tracked": false, "writer": "中継のリレーハブ（M3）", "ends": "cleanup"},
     {"id": "plan-progress", "location": "ndf-tmp", "path": "<sprint>/<n>-<plan>-state/progress.jsonl", "kind": "record", "tracked": false, "writer": "プランの実行（C2）", "ends": "cleanup", "reader": "service", "fields": ["step", "attention"]},
     {"id": "loop-record", "location": "ndf-loop", "path": "<loop>/loop.json", "kind": "record", "tracked": false, "writer": "開発ループとスプリント（M1）", "ends": "cleanup", "reader": "service"},
+    {"id": "close-release-state", "location": "ndf-closing", "path": "pr<pr>-<key>.json", "kind": "record", "tracked": false, "writer": "スプリントを閉じる工程（records close-release。<pr> は記録の PR、<key> は値と単位の SHA-256 の先頭 12 桁）", "ends": "run"},
     {"id": "ask-journal", "location": "mvv-state", "path": "ask.jsonl", "kind": "record", "tracked": false, "writer": "人への質問の守り（M3a）", "ends": "kept", "reader": "service"},
     {"id": "gate-rejections", "location": "mvv-state", "path": "gate-rejections.jsonl", "kind": "record", "tracked": false, "writer": "承認ゲート（P2）", "ends": "kept", "reader": "service"},
     {"id": "mvv-validation", "location": "mvv-state", "path": "mvv-validation.jsonl", "kind": "record", "tracked": false, "writer": "MVV 判定（M7）", "ends": "kept"},

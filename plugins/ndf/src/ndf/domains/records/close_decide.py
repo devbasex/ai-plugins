@@ -4,6 +4,8 @@
   （フラグの付け忘れで不合格の課題を閉じない）。不合格が無く保留（not_run）の行を持つ課題は、閉じるかを人が決める（#3855）
 - 閉じる条件の要否（#4580）: 流れの設定で外した条件と理由（excluded・reason）と、今回の呼び出しで記録を求めたか（enforced）を
   分けて返す。外しても、渡した記録の不合格では閉じない
+- 閉じた後の確かめ直し（#4735 の決定 2）: `close_verdict` が閉じる条件 1〜3 をまとめて判定し、`after_close` が `records close-release`
+  の閉じた課題を開き直すかを決める
 - クリーンアップの工程の記録: 課題の本文の進行のセクションで、工程「クリーンアップ」の行が未チェックならチェックを付ける。記録済みなら
   打ち直さない
 """
@@ -267,6 +269,56 @@ def conditions_of(rules: Mapping[str, CloseRule], require: bool) -> dict[str, Co
         enforced = not excluded and (require if name == flagged else True)
         out[name] = Condition(excluded, rule.reason if excluded else None, enforced)
     return out
+
+
+# 最終工程（`records close-release --stage`）。`デプロイ` は条件 1、`リリース後テスト` は条件 2、`振り返り` は「振り返り:」の行で満たす
+DEPLOY, VERIFY, RETRO = "デプロイ", "リリース後テスト", "振り返り"
+FINAL_STAGES = (DEPLOY, VERIFY, RETRO)
+# 「振り返り:」の行が無いか、最後のリリース記録より前のコメントを指す課題を閉じない理由
+NO_RETRO = "「振り返り:」の行が無いか、最後のリリース記録より前に投稿されたコメントを指す"
+
+
+def needs_retro(stage: str, conditions: Mapping[str, Condition]) -> bool:
+    """最終工程が `振り返り` で、「振り返り:」の行（`--require` に当たらない条件）を設定で外していないか。"""
+    flagged = flow.require_flag_condition()
+    return stage == RETRO and any(c.enforced for name, c in conditions.items() if name != flagged)
+
+
+def close_verdict(issue: int, view: Mapping[str, Any], conditions: Mapping[str, Condition], stage: str, retro_after: bool) -> Verdict:
+    """設計（分割）の「閉じる条件の判定」。`records_verdict` の合否（条件 1・2）に、`stage` の最終工程の記録（条件 3）を足す。
+
+    記録そのものを求めるのは `--require`（`conditions` の `enforced`）か `stage` が `リリース後テスト` のときで、設定で外していないこと。
+    `retro_after` は、本文の「振り返り:」の行が最後のリリース記録より後に投稿されたコメントを指すか。閉じる前と確かめ直すときの両方が呼ぶ。"""
+    tested = conditions[flow.require_flag_condition()]
+    enforced = tested.enforced or (stage == VERIFY and not tested.excluded)
+    got = records_verdict(issue, view, enforced, tested.excluded)
+    if got.decided == KEEP or retro_after or not needs_retro(stage, conditions):
+        return got
+    return Verdict(KEEP, NO_RETRO, got.verified, got.release)
+
+
+class ClosedEntry(NamedTuple):
+    """`records close-release` が閉じた 1 件。`target` は閉じたときの確認対象のハッシュ値、`closed_at` は close の応答の時刻。"""
+
+    issue: int
+    target: str
+    closed_at: str
+
+
+# 閉じた後の扱い（`after_close`）: 閉じたままにする・開き直す・触らずに報告する
+STAY, REOPEN, REPORT = "keep", "reopen", "report"
+
+
+def after_close(entry: ClosedEntry, targeted: bool, closable: bool, state: str, closed_at: str) -> str:
+    """このコマンドが閉じた課題の、確かめ直した後の扱い。
+
+    今閉じていないか `closed_at` が違えば（後で誰かが開いたか閉じ直した）`report`。対象から外れたか、読み直した記録で閉じてよく
+    ならなければ `reopen`。ほかは `keep`（確認対象のハッシュ値が `entry.target` と違うだけでは開き直さない）。"""
+    if state != "CLOSED" or closed_at != entry.closed_at:
+        return REPORT
+    if not targeted or not closable:
+        return REOPEN
+    return STAY
 
 
 def excluded_note(conditions: Mapping[str, Condition]) -> str:
