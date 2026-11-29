@@ -119,6 +119,25 @@ def test_only_the_next_row_with_its_after_met_can_start(opened, refused):
     assert "after" in refused(opened, lambda conn: lane.start_row(conn, pid, "b", "r1", sid))
 
 
+def test_a_loop_row_does_not_start_until_its_after_is_met(opened, refused):
+    # 4050:7: 開発ループの行は、今のとおり after を満たすまで始まらない（スプリントの行の扱いが変わっても変えない）
+    loop = {**_decl("lr", [], after=("a",)), "rows": [{"kind": "loop", "loop": "lr"}]}
+    pid = _create(opened, _doc(_decl("a", [[1]]), loop))
+    view, rows = _rows(opened, pid)
+    assert lane.next_row(view, rows, "lr")["waiting_after"] == ["a"]
+    assert lane.wakeable_lanes(view, rows) == [("a", "r1")]
+    sid = _sprint(opened, pid, "lr", "loop")
+    assert "after" in refused(opened, lambda conn: lane.start_row(conn, pid, "lr", "r1", sid))
+    first, _ = _start(opened, pid, "a", "r1", "first")
+    assert lane.wakeable_lanes(*_rows(opened, pid)) == []
+    with store.transaction(opened) as conn:
+        lane.end_row(conn, first, "completed", "workflow")
+    assert lane.wakeable_lanes(*_rows(opened, pid)) == [("lr", "r1")]
+    with store.transaction(opened) as conn:
+        lane.start_row(conn, pid, "lr", "r1", sid)
+    assert [r.state for r in _rows(opened, pid)[1]["lr"]] == ["running"]
+
+
 def test_rows_cannot_start_before_the_plan_starts(opened, refused):
     pid = _create(opened, _doc(_decl("a", [[1]])), start=False)
     sid = _sprint(opened, pid, "a", "s1")
