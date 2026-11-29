@@ -507,7 +507,7 @@ def test_a_continuing_start_without_the_same_seat_is_refused(ctx, name, seat):
     got = hub.submit(ctx, _replace(name, seat=seat, seated=True))
     assert got.cause == "refused" and "席" in got.summary and len(ctx.tmux.started) == 1
     assert got.items == ([] if name == "t1" else [{"refusal": named_cap.NO_SEAT, "name": name}])
-    # 理由は `--seated` を外す指示を書かない（外すのは頼む側の契約。利用者が直接外すと `--held` が渡らない）
+    # 理由は `--seated` を外す指示を書かない（外すのは頼む側が守る取り決め。利用者が直接外すと `--held` が渡らない）
     assert "--seated" not in got.summary and ("ndf lanes run" in got.summary) == (name != "t1")
 
 
@@ -743,6 +743,29 @@ def test_4575_an_empty_seat_of_another_work_is_refused_without_no_seat(ctx, othe
     assert ctx.tmux.has("t1") and len(ctx.tmux.started) == 1
     got = hub.submit(ctx, _replace("t1", seated=True, role="lane", plan="p6"))
     assert got.items == [{"refusal": named_cap.NO_SEAT, "name": "t1"}]
+
+
+def test_4575_a_retry_after_no_seat_replaces_only_while_the_name_is_still_without_a_seat(ctx):
+    """席なしからの打ち直し（`unseated`）は、今の登録が今も席なしのときだけ上限の判定へ進み置き換える（決定 6）。"""
+    assert hub.submit(ctx, {"kind": "spawn", "name": "t1", "role": "lane", "plan": "p6"}).ok
+    named_cap.write(ctx.state_dir, 3)
+    assert hub.submit(ctx, _replace("t1", unseated=True, role="lane", plan="p6")).ok
+    assert len(ctx.tmux.started) == 2 and registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]["seat"] == "lane:x:r1"
+
+
+@pytest.mark.parametrize("other", [{"seat": "lane:y:r9"}, {"role": "other"}, {"plan": "other"}])
+def test_4575_a_retry_after_no_seat_keeps_another_work_registered_meanwhile(ctx, other):
+    """`no-seat` の応答の後に別の作業が同じ名前で登録していれば、打ち直しは上限に空きがあっても置き換えずに項目なしで断る（決定 6）。"""
+    mine = {"role": "lane", "plan": "p6"}
+    named_cap.write(ctx.state_dir, 3)
+    if "seat" in other:
+        assert hub.submit(ctx, _replace("t1", seat=other["seat"], **mine)).ok
+    else:
+        assert hub.submit(ctx, {"kind": "spawn", "name": "t1", **{**mine, **other}}).ok
+    started = len(ctx.tmux.started)
+    got = hub.submit(ctx, _replace("t1", unseated=True, **mine))
+    assert (got.cause, got.items) == ("refused", []) and "ndf relay ls" in got.summary
+    assert ctx.tmux.has("t1") and len(ctx.tmux.started) == started
 
 
 def _bare(hold_lock, ctx, name):

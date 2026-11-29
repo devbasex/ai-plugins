@@ -164,6 +164,7 @@ def test_spawn_reports_a_refusal_or_a_broken_output_as_a_failure(tmp_path):
     [
         (launch.Seat("lane:x:r1"), ["--replace", "--seat", "lane:x:r1"]),
         (launch.Seat("lane:x:r1", True), ["--replace", "--seat", "lane:x:r1", "--seated"]),
+        (launch.Seat("lane:x:r1", unseated=True), ["--replace", "--seat", "lane:x:r1", "--unseated"]),
         (launch.Seat("lane:x:r1", held=("w-b", "w-c")), ["--replace", "--seat", "lane:x:r1", "--held", "w-b", "--held", "w-c"]),
     ],
 )

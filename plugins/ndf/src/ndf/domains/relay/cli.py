@@ -5,7 +5,7 @@
     ndf relay account add | add-bedrock | add-api-key | api-key-monthly | api-key-use | list | capacity | remove | check
                                                               # アカウントと従量の接続の登録（旧い保存先と同じ。#3569）
     ndf relay run --name <名前> [--prompt <1 行>] [-- <claude の引数>]   # ラッパーを今の端末で動かす
-    ndf relay spawn [--name <名前>] [--replace --seat <席> [--seated] [--held <名前>]...] [--cwd <dir>] [--role <役割>] [--plan <計画>] [-- <claude の引数>]
+    ndf relay spawn [--name <名前>] [--replace --seat <席> [--seated | --unseated] [--held <名前>]...] [--cwd <dir>] [--role <役割>] [--plan <計画>] [-- <claude の引数>]
     ndf relay cap [--named <数> | --clear]                    # 同時に動かす数の上限（マシンの設定。#3989）
     ndf relay restart <名前> | stop <名前> | stop --all | ls   # リレーハブへのリクエストと一覧
     ndf relay notice                                          # カットポイントのアナウンス（ラッパーの直接の子か）
@@ -200,7 +200,7 @@ def _hub(args: argparse.Namespace) -> int:
         req = {"kind": hub.REPLACE if args.replace else "spawn", "name": args.name, "cwd": cwd, "role": args.role, "plan": args.plan}
         req["args"] = args.rest
         if args.replace:
-            req.update({"seat": args.seat, "seated": args.seated, "held": args.held})
+            req.update({"seat": args.seat, "seated": args.seated, "unseated": args.unseated, "held": args.held})
     elif args.action == "stop" and args.all:
         return _stop_all(ctx)
     else:
@@ -402,6 +402,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     p["spawn"].add_argument("--replace", action="store_true", help="同じ名前のラッパーを、上限を判定してから止めて置き換える")
     p["spawn"].add_argument("--seated", action="store_true", help="行を始めた起動の席を使う続きの起動（本数を判定しない）")
+    p["spawn"].add_argument(
+        "--unseated",
+        action="store_true",
+        help="席なし（no-seat）で断られた続きの起動の打ち直し（登録が今も席なしかを確かめてから本数を判定する）",
+    )
     cap = p["cap"].add_mutually_exclusive_group()
     cap.add_argument("--named", type=int, help="マシンの設定の上限を書く（1 以上の整数）")
     cap.add_argument("--clear", action="store_true", help="マシンの設定を消す（環境変数 → 上限の設定に戻る）")
@@ -416,7 +421,7 @@ def _parser() -> argparse.ArgumentParser:
 
 OWN_OPTIONS = {"run": ("--name", "--prompt"), "spawn": ("--name", "--cwd", "--role", "--plan", "--seat", "--held")}
 # 値を取らない spawn のオプション（claude の引数との区切りを読むときに 1 語として飛ばす）
-OWN_FLAGS = {"run": (), "spawn": ("--replace", "--seated")}
+OWN_FLAGS = {"run": (), "spawn": ("--replace", "--seated", "--unseated")}
 
 
 def _split_claude_args(argv: list[str]) -> list[str]:
@@ -450,6 +455,8 @@ def _spawn_flags_error(args: argparse.Namespace) -> str | None:
         return "--replace は --seat を要する"
     if args.held and not args.replace:
         return "--held は --replace を要する"
+    if args.unseated and (args.seated or not (args.replace and args.seat and args.name)):
+        return "--unseated は --replace・--seat・--name をすべて要し、--seated と併せない"
     return None
 
 

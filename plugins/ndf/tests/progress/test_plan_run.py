@@ -824,6 +824,8 @@ def test_4575_a_continuing_start_without_a_seat_is_launched_through_the_admissio
     assert got == {"ok": True, "detail": "起動した", "no_seat": True}
     (first, first_entry), (again, again_entry) = seen["replace"]
     assert (first.seated, again.seated, again.seat, again.held) == (True, False, "lane:a:r1", ("w-b",))
+    # 打ち直しは席なしからの打ち直しだとハブに知らせ、今の登録が今も席なしかを確かめさせる
+    assert (first.unseated, again.unseated) == (False, True)
     # 席なしの打ち直しは、同じステップで選んだ導入先を使い、選び直さない
     assert first_entry == again_entry == chosen and seen["entry"] == 1
 

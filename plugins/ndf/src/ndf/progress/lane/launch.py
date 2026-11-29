@@ -286,12 +286,14 @@ class Seat(NamedTuple):
     数えたうちラッパーが動いていない稼働中のレーンの名前で、ハブはそれも数えて最終の判定をする（決定 3）。
 
     `entry` は打つ `bin/ndf` で、None なら打つたびに選ぶ（`installed_entry`）。同じ起動の中の席なしの打ち直しが、最初の起動と
-    同じ導入先を使い、選び直さないために渡す（#4575 の決定 6）。"""
+    同じ導入先を使い、選び直さないために渡す（#4575 の決定 6）。`unseated` は席なし（`no-seat`）の応答の後の打ち直しで、ハブは
+    今の登録が今も席なしかを確かめてから本数を判定する（応答の後に同じ名前で登録した別の作業を置き換えない）。"""
 
     seat: str
     seated: bool = False
     held: tuple[str, ...] = ()
     entry: Optional[Path] = None
+    unseated: bool = False
 
 
 def spawn(repo: str, plan: str, lane: str, cwd: Path, first: str, run: Optional[Any] = None) -> dict[str, Any]:
@@ -306,7 +308,7 @@ def replace(repo: str, plan: str, lane: str, cwd: Path, first: str, seat: Seat) 
     """同じ名前のラッパーを、ハブが上限を判定した後に止めて置き換える（`--replace --seat <席>`）。`seat.seated` なら行を始めた
     起動の席を使う続きの起動（`--seated`。ハブは本数を判定しない）にする（#3989 の決定 7）。`seat.entry` があればその `bin/ndf` で
     打ち、導入先を選び直さない（#4575 の決定 6）。"""
-    own = ["--replace", "--seat", seat.seat, *(["--seated"] if seat.seated else [])]
+    own = ["--replace", "--seat", seat.seat, *(["--seated"] if seat.seated else []), *(["--unseated"] if seat.unseated else [])]
     own += [word for name in seat.held for word in ("--held", name)]
     args = _spawn_args(repo, plan, lane, cwd, first, own)
     return _relay([str(seat.entry if seat.entry is not None else installed_entry(cwd)), *args], None, "ラッパーを起動できない")
