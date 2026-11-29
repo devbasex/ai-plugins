@@ -60,6 +60,38 @@ class Failure(NamedTuple):
     recorded: bool = False  # `retry_after` 以上の待ちを同じ応答について知らせ済み（`tell` が知らせ直さない）
 
 
+class GitHubError(Exception):
+    """GitHub の要求が失敗した。`status` は HTTP の状態（届かなければ 0）、`retry_after` は上限の回復までの秒、
+    `quota` は上限に当たったスロット（`rest`・`graphql`。上限でなければ None）。`unreached` は要求が GitHub へ届かなかったマーカーで、
+    状態が 0 でも届いて断られた失敗（GraphQL の誤り・repository が null・ページの上限・認証が無い）は False。
+    `secondary` は二次レート制限か、`hinted` は GitHub が待ちの秒を示したか、`reasons` は拒否の理由の全文（切り詰めない。`of` が書く）。
+    `recorded` は同じ応答について待ちの終わりを知らせ済みか（`_translating` が知らせ直さない）。"""
+
+    secondary = hinted = recorded = False
+    reasons: tuple[str, ...] = ()
+
+    def __init__(
+        self, detail: str, status: int = 0, retry_after: Optional[float] = None, quota: Optional[str] = None, unreached: bool = False
+    ) -> None:
+        super().__init__(detail)
+        self.status = status
+        self.retry_after = retry_after
+        self.quota = quota
+        self.unreached = unreached
+
+    @property
+    def passing(self) -> bool:
+        """打ち直せば通りうる失敗（不達・5xx・上限）か。状態が 0 でも相手が受けて断った失敗（GraphQL の誤り・認証が無い）は偽。"""
+        return self.unreached or self.status >= 500 or self.retry_after is not None or self.status == 429
+
+    @classmethod
+    def of(cls, failure: Failure) -> GitHubError:
+        """写した失敗（`Failure`）から作る。"""
+        made = cls(failure.detail, failure.status, failure.retry_after, failure.quota, failure.unreached)
+        made.secondary, made.hinted, made.reasons, made.recorded = failure.secondary, failure.hinted, failure.reasons, failure.recorded
+        return made
+
+
 class Limit(NamedTuple):
     """二次レート制限の待ちの秒と、GitHub が待ちの秒を示したか。"""
 

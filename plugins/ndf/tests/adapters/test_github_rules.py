@@ -164,3 +164,47 @@ def test_rule_refusal_stops_what_github_does_not_enforce() -> None:
     assert "含まない" in (merge_method.rule_refusal("strict", "merge", method_facts_of([], False), None) or "")
     other = {"type": "pull_request", "parameters": {}}
     assert "最新のマージ" in (merge_method.rule_refusal("strict", "merge", method_facts_of([other], False), True) or "")
+
+
+# --- キューの検査を照らせる構成（#4795 の `merge_method.queue_checkable`） ---------------------------------------------------
+
+
+def _checkable_rules(app: int = 15368, sha: object = "9" * 40, grouping: str = "ALLGREEN") -> list[dict]:
+    flow = {"path": "ci/ndf-release-queue-check.yml", "repository_id": 3, "ref": "refs/heads/main"}
+    if sha is not None:
+        flow["sha"] = sha
+    return [
+        {"type": "merge_queue", "parameters": {"grouping_strategy": grouping}},
+        {
+            "type": "required_status_checks",
+            "parameters": {"required_status_checks": [{"context": "ndf-release-config", "integration_id": app}]},
+        },
+        {"type": "workflows", "parameters": {"workflows": [flow]}},
+    ]
+
+
+def _template_text() -> str:
+    from ndf import identity
+    from ndf.core import merge_method
+
+    return (identity.ROOT / merge_method.QUEUE_TEMPLATE).read_text(encoding="utf-8")
+
+
+def test_queue_checkable_passes_the_three_conditions() -> None:
+    from ndf.core import merge_method
+
+    assert merge_method.queue_checkable(_checkable_rules(), 15368, _template_text()) == []
+    # GitHub Enterprise Server では、読んだ GitHub Actions のアプリの ID と比べる
+    assert merge_method.queue_checkable(_checkable_rules(app=42), 42, _template_text()) == []
+
+
+def test_queue_checkable_lists_each_missing_condition() -> None:
+    from ndf.core import merge_method
+
+    assert len(merge_method.queue_checkable(_checkable_rules(grouping="HEADGREEN"), 15368, _template_text())) == 1
+    assert len(merge_method.queue_checkable(_checkable_rules(app=1), 15368, _template_text())) == 1
+    assert len(merge_method.queue_checkable(_checkable_rules(), None, _template_text())) == 1
+    # ブランチ名の ref だけで SHA の無い指定は数えない
+    assert merge_method.queue_workflow(_checkable_rules(sha=None)) is None
+    assert len(merge_method.queue_checkable(_checkable_rules(sha=None), 15368, _template_text())) == 1
+    assert len(merge_method.queue_checkable(_checkable_rules(), 15368, None)) == 1

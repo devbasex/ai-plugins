@@ -291,7 +291,34 @@ def test_4795_a_design_gate_answer_by_human_lets_ndf_ci_merge_merge(monkeypatch,
 
 # --- #4795 の Task 7: 提示に結び付いたマージの照らし合わせと、マージの進め方（条件 5・7） ---------------------------------
 
-QUEUE_RULES = [{"type": "merge_queue", "parameters": {"merge_method": "MERGE"}}]
+# キューの検査の定義を固定した SHA と、照らせる構成の規則の一覧（グループの方式 ALLGREEN・発行元を固定した必須のチェック・
+# `workflows` の規則）。キューの検査の定義は配るバージョンのテンプレートと同じ本文
+FLOW_SHA = "9" * 40
+QUEUE_RULES = [
+    {"type": "merge_queue", "parameters": {"merge_method": "MERGE", "grouping_strategy": "ALLGREEN"}},
+    {
+        "type": "required_status_checks",
+        "parameters": {"required_status_checks": [{"context": "ndf-release-config", "integration_id": 15368}]},
+    },
+    {
+        "type": "workflows",
+        "parameters": {"workflows": [{"path": ".github/workflows/ndf-release-queue-check.yml", "repository_id": 99, "sha": FLOW_SHA}]},
+    },
+]
+
+
+def _queue_time(monkeypatch: pytest.MonkeyPatch, hub: merge_hub.MergeHub) -> None:
+    """`ci_queue` の時計を偽の壁時計にし、眠るたびに時計を進めて `hub.on_sleep` を打つ（本物の時間を待たない）。"""
+    from ndf import ci_queue
+
+    def sleep(seconds: float) -> None:
+        hub.now += seconds
+        if hub.on_sleep is not None:
+            hub.on_sleep(hub)
+
+    monkeypatch.setattr(ci_queue, "clock", lambda: hub.now)
+    monkeypatch.setattr(ci_queue, "sleep", sleep)
+    monkeypatch.setattr(ci_queue, "actions_status", lambda _url: hub.actions_status())
 
 
 def _section(deliveries: str = "auto", method: str = "merge-queue", commit: str = "merge") -> dict:
@@ -311,9 +338,22 @@ def _bound_hub(monkeypatch: pytest.MonkeyPatch, section: dict, queued: bool = Fa
     hub.pulls_of = {7: merge_hub.pull(queued=queued)}
     hub.files = {"main": (merge_hub.project_text(section), "c1")}
     hub.rules_of = {"main": QUEUE_RULES} if section["merge"]["method"] == "merge-queue" else {}
+    hub.workflow_files = {FLOW_SHA: _template()}
+    # キューは最初の待ちの間に PR をマージする（ほかの振る舞いはテストが `on_sleep` を替えて作る）
+    hub.on_sleep = lambda h: h.land_queue(7) if h.pulls_of[7].queued else None
+    if queued:
+        hub.entries[7] = merge_hub.iso(hub.now)
+    _queue_time(monkeypatch, hub)
     for key, value in hub_args.items():
         setattr(hub, key, value)
     return hub
+
+
+def _template() -> str:
+    from ndf import identity
+    from ndf.core import merge_method
+
+    return (identity.ROOT / merge_method.QUEUE_TEMPLATE).read_text(encoding="utf-8")
 
 
 def _bound(hub: merge_hub.MergeHub, section: dict, value: str = "approved", reask: bool = False) -> list[str]:
@@ -580,3 +620,274 @@ def test_4795_a_pull_that_moves_while_reading_the_pair_stops_like_a_moved_target
     cmd = _merge_cmd(*args) if approved else ["merge", "--pr", "7", "--method", "merge"]
     assert ci_cli.main(cmd) == causes.exit_code(kind)
     assert hub.refs == [] and _cause(capsys, last_result) == kind
+
+
+# --- #4795 の Task 9: 提示に結び付いたマージの merge queue の待ちと、却下でキューから外す（条件 5・7） ------------------------
+
+
+def _run(argv: list[str], capsys, last_result) -> dict:  # type: ignore[no-untyped-def]
+    """`ndf ci` を打ち、結果 JSON に `kind`（止まったら停止理由の種類、ほかは状態）を足して返す（終了コードは種類を見分けない）。"""
+    code = ci_cli.main(argv)
+    found = last_result(capsys.readouterr().out)
+    found["kind"] = found["cause"]["kind"] if found["status"] == "stopped" else found["status"]
+    assert code == (0 if found["status"] == "ok" else causes.exit_code(found["kind"]))
+    return found
+
+
+def _marks(hub: merge_hub.MergeHub, mark: str) -> list[str]:
+    return [c.body for c in hub.comments_of.get(7, []) if mark in c.body]
+
+
+def test_4795_a_bound_queue_merge_waits_until_the_queue_merges(monkeypatch, capsys, last_result) -> None:
+    """条件 5: キューへ追加した後も終わらず、キューがマージした時点で `OK`。追加の記録と結び付けを 1 件ずつ書き、追加は 1 回。"""
+    from ndf.core import merge_approval
+
+    section = _section()
+    hub = _bound_hub(monkeypatch, section)
+    assert _run(_merge_cmd(*_bound(hub, section)), capsys, last_result)["kind"] == "ok"
+    assert hub.merged == [7] and hub.enqueued == [7]
+    assert len(_marks(hub, merge_approval.ENQUEUE_MARK)) == 1 and len(_marks(hub, merge_approval.ENTRY_MARK)) == 1
+    assert "順番: 1" in _marks(hub, merge_approval.ENQUEUE_MARK)[0]
+
+
+def test_4795_a_config_change_while_queued_dequeues_and_is_stale(monkeypatch, capsys, last_result) -> None:
+    """キューへ追加した後の設定の変更: 待ちの次の読み取りで PR をキューから外し、`approval_stale` と `outputs.dequeue: removed`。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section)
+    bound = _bound(hub, section)
+    hub.on_sleep = lambda h: h.files.update({"main": (merge_hub.project_text(section), "c2")})
+    found = _run(_merge_cmd(*bound), capsys, last_result)
+    assert found["kind"] == "approval_stale"
+    assert found["outputs"]["dequeue"] == "removed" and hub.merged == [] and not hub.pulls_of[7].queued
+
+
+def test_4795_the_queue_deadline_dequeues_and_returns_a_requeue_once(monkeypatch, capsys, last_result) -> None:
+    """期限: 追加時刻から数える通算の期限に当たると、自分の項目を外し、1 回目だけ `--requeue` を返す。入れ直した後の期限では
+    返さず、その後の打ち直しは `--requeue` の有無によらず追加しない（追加の要求は通算 2 回）。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, on_sleep=None)
+    cmd = [*_merge_cmd(*_bound(hub, section)), "--budget", "60"]
+    found = _run(cmd, capsys, last_result)
+    assert found["kind"] == "ci_pending"
+    assert found["outputs"]["dequeue"] == "removed" and "--requeue" in found["next"]["argv"]
+    assert found["next"]["argv"][:3] == ["ndf", "ci", "merge"]
+    found = _run(found["next"]["argv"][2:], capsys, last_result)
+    assert found["kind"] == "ci_pending"
+    assert hub.enqueued == [7, 7] and "next" not in found and "上限" in found["cause"]["detail"]
+    for again in (cmd, [*cmd, "--requeue"]):
+        found = _run(again, capsys, last_result)
+        assert found["kind"] == "ci_pending" and "上限" in found["cause"]["detail"]
+    assert hub.enqueued == [7, 7] and hub.merged == []
+
+
+def test_4795_an_expired_entry_left_in_the_queue_stops_at_once(monkeypatch, capsys, last_result) -> None:
+    """外す要求が失敗して期限切れの項目がキューに残ると、打ち直しても待ちへ戻らず直ちに止まる（期限を数え直さない）。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, on_sleep=None, dequeue_fails=True)
+    cmd = [*_merge_cmd(*_bound(hub, section)), "--budget", "60"]
+    found = _run(cmd, capsys, last_result)
+    assert found["kind"] == "ci_pending"
+    assert found["outputs"]["dequeue"] == "failed" and "next" not in found and hub.pulls_of[7].queued
+    slept = hub.now
+    assert _run(cmd, capsys, last_result)["kind"] == "ci_pending"
+    assert hub.now == slept and hub.enqueued == [7]
+
+
+def test_4795_a_requeue_waits_for_actions_to_recover(monkeypatch, capsys, last_result) -> None:
+    """再投入は GitHub Actions の稼働状況が `operational` に戻るまで追加しない。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, on_sleep=None)
+    cmd = [*_merge_cmd(*_bound(hub, section)), "--budget", "60"]
+    assert _run(cmd, capsys, last_result)["kind"] == "ci_pending"
+    capsys.readouterr()
+    hub.statuses = ["major_outage", "major_outage", "operational"]
+    hub.on_sleep = lambda h: h.land_queue(7) if h.pulls_of[7].queued else None
+    assert _run([*cmd, "--requeue"], capsys, last_result)["kind"] == "ok"
+    assert hub.calls.count("actions_status") == 3 and hub.enqueued == [7, 7] and hub.merged == [7]
+
+
+def test_4795_two_commands_on_the_last_slot_send_one_enqueue(monkeypatch, capsys, last_result) -> None:
+    """追加の 1 回ごとの確定: 同じ承認の 2 つのコマンドが同じ順番の記録を書くと、コメントの ID の小さい側だけが追加を送り、
+    もう片方は送らずに現れた項目へ結び付けを書いて待つ。"""
+    from ndf.core import merge_approval
+
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, on_sleep=None)
+    bound = _bound(hub, section)
+    approval = int(bound[-1])
+
+    def other_first(h: merge_hub.MergeHub, body: str) -> None:
+        if merge_approval.ENQUEUE_MARK in body and not _marks(h, merge_approval.ENQUEUE_MARK):
+            h.before_post = None
+            trail_publisher(h).comment(7, merge_approval.render_enqueue(approval, 1))
+
+    def other_enqueues(h: merge_hub.MergeHub) -> None:
+        # もう片方のコマンドの追加（このコマンドの要求に数えないよう、`put_in_queue` を通さずにキューへ入れる）
+        if not h.pulls_of[7].queued and not h.merged:
+            h.pulls_of[7] = h.pulls_of[7]._replace(queued=True)
+            h.entries[7] = merge_hub.iso(h.now)
+        elif h.pulls_of[7].queued and len(_marks(h, merge_approval.ENTRY_MARK)) >= 1:
+            h.land_queue(7)
+
+    hub.before_post, hub.on_sleep = other_first, other_enqueues
+    assert _run(_merge_cmd(*bound), capsys, last_result)["kind"] == "ok"
+    # このコマンドは追加の要求を送らず、もう片方の追加の項目へ結び付けを書いて待った
+    assert hub.enqueued == [] and hub.merged == [7] and len(_marks(hub, merge_approval.ENTRY_MARK)) == 1
+
+
+def trail_publisher(hub: merge_hub.MergeHub):  # type: ignore[no-untyped-def]
+    from ndf.adapters.publish import Publisher
+
+    return Publisher(hub)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("change", "word"),
+    [
+        (lambda r: r[0]["parameters"].update(grouping_strategy="HEADGREEN"), "ALLGREEN"),
+        (lambda r: r[1]["parameters"].update(required_status_checks=[]), "ndf-release-config"),
+        (
+            lambda r: r[1]["parameters"].update(required_status_checks=[{"context": "ndf-release-config", "integration_id": 1}]),
+            "GitHub Actions",
+        ),
+        (lambda r: r[2]["parameters"]["workflows"][0].pop("sha"), "SHA を固定"),
+        (lambda r: r.pop(2), "SHA を固定"),
+    ],
+)
+def test_4795_a_queue_that_cannot_check_the_approval_is_refused_before_enqueueing(monkeypatch, capsys, last_result, change, word) -> None:
+    """照らせない構成: グループの方式・必須のチェックの発行元・定義の固定のどれかが欠ければ、キューへ追加せずに `refused` と直し方。"""
+    import copy
+
+    section = _section()
+    hub = _bound_hub(monkeypatch, section)
+    bound = _bound(hub, section)
+    rules = copy.deepcopy(QUEUE_RULES)
+    change(rules)
+    hub.rules_of = {"main": rules}
+    found = _run(_merge_cmd(*bound), capsys, last_result)
+    assert found["kind"] == "refused" and word in found["cause"]["detail"] and hub.enqueued == []
+
+
+def test_4795_a_pinned_definition_that_does_not_run_the_check_is_refused(monkeypatch, capsys, last_result) -> None:
+    """規則の SHA の定義が、`merge_group` のときに `ndf ci queue-check` を打たなければ照らせない構成として止まる。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section)
+    bound = _bound(hub, section)
+    hub.workflow_files = {FLOW_SHA: _template().replace("ndf ci queue-check", "true")}
+    assert _run(_merge_cmd(*bound), capsys, last_result)["kind"] == "refused"
+    assert hub.enqueued == []
+
+
+def test_4795_an_old_command_leaves_an_entry_bound_to_the_current_approval(monkeypatch, capsys, last_result) -> None:
+    """古いコマンドで止まるとき、今の有効な承認 B に結び付いたキューの項目は外さず `superseded`。"""
+    from ndf.core import merge_approval
+
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=True)
+    old = _bound(hub, section)
+    new = _bound(hub, section, reask=True)
+    trail_publisher(hub).comment(7, merge_approval.render_entry(int(new[-1]), int(new[3]), "c1", hub.entries[7]))
+    found = _run(_merge_cmd(*old), capsys, last_result)
+    assert found["kind"] == "approval_stale" and found["outputs"]["dequeue"] == "superseded"
+    assert hub.pulls_of[7].queued and hub.dequeued == []
+
+
+def test_4795_a_rejection_while_the_queue_waits_takes_the_pull_out(monkeypatch, capsys, last_result) -> None:
+    """キューに入った後の却下: `answer` の却下が PR をキューから外し、待っている `ndf ci merge` は未マージのまま止まる。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, on_sleep=None)
+    bound = _bound(hub, section)
+    rejected: list[object] = []
+
+    def reject(h: merge_hub.MergeHub) -> None:
+        if not rejected:
+            rejected.append(_bound(h, section, "rejected", reask=True))
+
+    hub.on_sleep = reject
+    assert _run(_merge_cmd(*bound), capsys, last_result)["kind"] == "refused"
+    assert hub.merged == [] and not hub.pulls_of[7].queued and hub.dequeued == [7]
+
+
+def test_4795_another_command_that_took_my_entry_out_lets_me_requeue_once(monkeypatch, capsys, last_result) -> None:
+    """確かめた項目にだけ外す: 別の承認の後始末が自分の項目を外した結果の記録があれば、1 回だけ入れ直して待ちを続ける。"""
+    from ndf.core import merge_approval
+
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, on_sleep=None)
+    bound = _bound(hub, section)
+
+    def other_takes_out(h: merge_hub.MergeHub) -> None:
+        if h.enqueued == [7] and h.pulls_of[7].queued:
+            merge_approval.dequeue_recorded(h, 7, 12345, "別の承認の後始末", h.entries[7])  # type: ignore[arg-type]
+        elif h.pulls_of[7].queued:
+            h.land_queue(7)
+
+    hub.on_sleep = other_takes_out
+    assert _run(_merge_cmd(*bound), capsys, last_result)["kind"] == "ok"
+    assert hub.enqueued == [7, 7] and hub.merged == [7]
+
+
+# --- キューの検査（`ndf ci queue-check`） ----------------------------------------------------------------------------------
+
+
+def _queue_check(hub: merge_hub.MergeHub, base_oid: str = "c1", group_oid: str = "c1") -> int:
+    hub.head_files.update({"1" * 40: ("{}", group_oid), "2" * 40: ("{}", base_oid)})
+    ref = f"refs/heads/gh-readonly-queue/main/pr-7-{merge_hub.HEAD}"
+    return ci_cli.main(["queue-check", "--repo", merge_hub.REPO, "--group-head", "1" * 40, "--group-base", "2" * 40, "--head-ref", ref])
+
+
+def _queued_and_bound(monkeypatch: pytest.MonkeyPatch) -> tuple[merge_hub.MergeHub, list[str]]:
+    from ndf.core import merge_approval
+
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=True)
+    bound = _bound(hub, section)
+    trail_publisher(hub).comment(7, merge_approval.render_entry(int(bound[-1]), int(bound[3]), "c1", hub.entries[7]))
+    return hub, bound
+
+
+def test_4795_the_queue_check_passes_a_bound_entry_with_the_approved_config(monkeypatch, capsys, last_result) -> None:
+    hub, _ = _queued_and_bound(monkeypatch)
+    assert _queue_check(hub) == 0
+
+
+@pytest.mark.parametrize(("base_oid", "group_oid"), [("c2", "c2"), ("c1", "c9")])
+def test_4795_the_queue_check_fails_when_an_earlier_entry_changed_the_config(monkeypatch, base_oid, group_oid) -> None:
+    """キューの先に設定を変える PR があると、`base_sha` かグループのコミットの oid が承認と違い、失敗で終える。"""
+    hub, _ = _queued_and_bound(monkeypatch)
+    hub.head_files[merge_hub.HEAD] = ("{}", "c1")
+    assert _queue_check(hub, base_oid, group_oid) == causes.exit_code("refused")
+
+
+def test_4795_the_queue_check_fails_an_entry_bound_to_a_rejected_approval(monkeypatch) -> None:
+    """承認 A の項目に、後から却下を記録すると、A は今の有効な承認でないので失敗する（キューに入った後の却下がマージの前に効く）。"""
+    hub, _ = _queued_and_bound(monkeypatch)
+    hub.dequeue_fails = True  # 却下の `answer` がキューから外せず、項目が残った状態
+    from ndf.domains.release import trail
+
+    with pytest.raises(trail.CopyFailed):
+        _bound(hub, _section(), "rejected", reask=True)
+    assert _queue_check(hub) == causes.exit_code("refused")
+
+
+def test_4795_the_queue_check_waits_for_a_binding_after_a_recent_enqueue_record(monkeypatch) -> None:
+    """追加の記録だけがあり結び付けがまだ無い項目は、待つ間に結び付けが現れれば、その承認で照らして通す。"""
+    from ndf.core import merge_approval
+
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=True)
+    bound = _bound(hub, section)
+    trail_publisher(hub).comment(7, merge_approval.render_enqueue(int(bound[-1]), 1))
+    body = merge_approval.render_entry(int(bound[-1]), int(bound[3]), "c1", hub.entries[7])
+    hub.on_sleep = lambda h: trail_publisher(h).comment(7, body) if not _marks(h, merge_approval.ENTRY_MARK) else None
+    assert _queue_check(hub) == 0
+
+
+@pytest.mark.parametrize("ndf_merges", [True, False])
+def test_4795_the_queue_check_without_a_binding_depends_on_the_latest_presentation(monkeypatch, ndf_merges) -> None:
+    """結び付けの無い項目: 最新の提示が `ndf ci merge` の主体を固定していれば失敗、提示が無ければ照らさずに通す。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=True)
+    if ndf_merges:
+        _bound(hub, section)
+    assert _queue_check(hub) == (causes.exit_code("refused") if ndf_merges else 0)

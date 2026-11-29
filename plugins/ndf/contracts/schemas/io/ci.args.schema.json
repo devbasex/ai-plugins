@@ -146,10 +146,47 @@
         "--approval": {
           "type": "integer",
           "description": "承認した回答の SSOT のコメントの ID。今の有効な最新の承認でなければ approval_stale で止まる（--approved-config も渡す）"
+        },
+        "--requeue": {
+          "type": "boolean",
+          "description": "キューの待ちの期限の後に入れ直す（再投入の回数の上限と稼働状況の回復は、付けなくても同じく確かめる）"
         }
       },
       "required": [
         "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "queue-check",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--repo": {
+          "type": "string",
+          "description": "<所有者>/<リポジトリ>"
+        },
+        "--group-head": {
+          "type": "string",
+          "description": "グループのコミット（merge_group.head_sha）"
+        },
+        "--group-base": {
+          "type": "string",
+          "description": "グループのマージ先のコミット（merge_group.base_sha）"
+        },
+        "--head-ref": {
+          "type": "string",
+          "description": "グループのブランチ名（merge_group.head_ref）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--repo",
+        "--group-head",
+        "--group-base",
+        "--head-ref"
       ]
     },
     {

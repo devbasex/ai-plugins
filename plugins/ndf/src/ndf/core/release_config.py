@@ -141,3 +141,33 @@ def pair_reaches(pair: ConfigPair, repo: str) -> bool:
         )
         for found in (pair.base, pair.head)
     )
+
+
+class QueueGroup(NamedTuple):
+    """キューの検査（`ndf ci queue-check`）が 1 回の照会で読む値。`*_oid` は各コミットの `.ndf/project.json` の blob の oid。"""
+
+    pull: PullState
+    group_oid: Optional[str]
+    base_oid: Optional[str]
+    head_oid: Optional[str]
+
+
+def read_queue_group(hub: GitHub, number: int, base_ref: str, group_head: str, group_base: str, pr_head: str) -> QueueGroup:
+    """PR `number` の状態（キューの項目の追加時刻を含む）と、グループのコミット・`merge_group.base_sha`・PR の HEAD の設定の oid を
+    1 回の照会で読む（#4795）。照会の失敗・PR が無ければ `GitHubError`。"""
+
+    def blob(sha: str) -> str:
+        return f"object(expression: {json.dumps(f'{sha}:{production_merge.PROJECT_FILE}')}) {{ ... on Blob {{ oid }} }}"
+
+    selections = {"pull": f"pullRequest(number: {int(number)}) {{ {_PULL} }}", "group": blob(group_head), "base": blob(group_base)}
+    selections["head"] = blob(pr_head)
+    _, got, _ = hub.branch_file_with(base_ref, production_merge.PROJECT_FILE, selections)
+    node = got.get("pull")
+    if not isinstance(node, dict):
+        raise GitHubError(f"#{number} の PR の状態を読めない")
+
+    def oid(key: str) -> Optional[str]:
+        found = got.get(key)
+        return found.get("oid") if isinstance(found, dict) and isinstance(found.get("oid"), str) else None
+
+    return QueueGroup(_pull_of(node), oid("group"), oid("base"), oid("head"))

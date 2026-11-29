@@ -268,13 +268,17 @@ def cmd_answer(args: argparse.Namespace) -> dict:
     except trail.CopyFailed as exc:
         # SSOT は残っている。写しだけを補う打ち直しは最初の answer だけが返す（--resume の失敗からは繰り返さない）
         upcoming = None if exc.resumed else resume_command(hub.repo, args.pr, exc.origin)
-        outputs = {"merge_approval": merge_approval.FAILED, "repo": hub.repo}
+        outputs = {"merge_approval": exc.copied, "repo": hub.repo}
         if exc.merger is not None:
             outputs["merger"] = exc.merger.value
+        if exc.dequeue is not None:
+            outputs["dequeue"] = exc.dequeue
         return result.stopped(TOOL, "refused", str(exc), outputs=outputs, next=upcoming)
     outputs = {"state": got.judgment.state, "merge_approval": got.merge_approval, "repo": hub.repo}
     if got.merger is not None:
         outputs["merger"] = got.merger.value
+    if got.dequeue is not None:
+        outputs["dequeue"] = got.dequeue
     merges = got.approved and got.merger == route_decide.Merger.NDF_CI_MERGE
     upcoming = merge_command(hub.repo, args.pr, got.judgment.trail.sha, got.base) if merges and got.judgment.trail else None
     summary = f"#{args.pr} の回答が証跡に届いた: {got.judgment.detail}（マージの承認の証跡の写し: {got.merge_approval}）"

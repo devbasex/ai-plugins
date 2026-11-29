@@ -822,3 +822,80 @@ def test_answer_chain_keeps_a_child_of_the_latest_after_a_late_sibling() -> None
     chain = [a._replace(after=0), b._replace(after=2), c._replace(after=0), d._replace(after=3)]
     got = release_approval.answer_chain(chain, shown)
     assert got.latest is not None and got.latest.comment_id == 5
+
+
+# --- #4795 の Task 9: キューに入った後の却下（条件 7） ----------------------------------------------------------------------
+
+
+def _queued(hub: merge_hub.MergeHub) -> None:
+    hub.pulls_of[7] = hub.pulls_of[7]._replace(queued=True)
+    hub.entries[7] = merge_hub.iso(hub.now)
+
+
+def test_a_rejection_takes_a_queued_pull_out_of_the_queue(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """却下の `answer` は、SSOT を書いた後に PR をマージキューから外し、外す意図と結果を記録する。REST の PR の既定の
+    `queued` が偽でも外す（キューにあるかは外す前の照会で読む）。"""
+    hub = _release_hub(monkeypatch)
+    _queued(hub)
+    got = _presented_answer(capsys, last_result, tmp_path, "rejected")
+    assert got["status"] == "ok" and got["outputs"]["dequeue"] == "removed" and got["outputs"]["state"] == "rejected"
+    assert hub.dequeued == [7] and not hub.pulls_of[7].queued
+    bodies = [c.body for c in hub.comments_of[7]]
+    assert any(merge_approval.DEQUEUE_MARK in b for b in bodies) and any(merge_approval.DEQUEUE_RESULT_MARK in b for b in bodies)
+
+
+def test_a_rejection_still_dequeues_when_the_copy_fails(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """却下の写しの投稿が失敗しても、キューからは外れ、`merge_approval: failed` と `dequeue: removed` が並ぶ。"""
+    hub = _release_hub(monkeypatch, failing_posts=(merge_approval.MERGE_MARK,))
+    _queued(hub)
+    got = _presented_answer(capsys, last_result, tmp_path, "rejected")
+    assert got["status"] == "stopped" and got["outputs"]["merge_approval"] == "failed" and got["outputs"]["dequeue"] == "removed"
+    assert not hub.pulls_of[7].queued
+
+
+def test_a_failed_dequeue_returns_the_resume_and_present_hands_it_over(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """外す要求が失敗すると `next` に却下への `answer --resume` を返す。セッションを入れ替えて `present` を打ち直しても同じ
+    `--resume` が返り、それを打つと PR がキューから外れる。"""
+    hub = _release_hub(monkeypatch, dequeue_fails=True)
+    _queued(hub)
+    got = _presented_answer(capsys, last_result, tmp_path, "rejected")
+    assert got["status"] == "stopped" and got["outputs"]["dequeue"] == "failed" and "--resume" in got["next"]["argv"]
+    again = _present(capsys, last_result, tmp_path)
+    assert again["status"] == "ok" and again["outputs"]["state"] == "rejected" and again["next"]["argv"] == got["next"]["argv"]
+    hub.dequeue_fails = False
+    done = _run(capsys, last_result, again["next"])
+    assert done["outputs"]["dequeue"] == "removed" and not hub.pulls_of[7].queued
+
+
+def test_present_hands_over_a_queued_rejection_after_the_config_changed(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """資料の照らし合わせで止まる場合の却下の再開: 外す要求が失敗した後にマージ先の設定が変わっても、古い設定の資料の `present`
+    は止まらずに却下への `--resume` を返す。"""
+    hub = _release_hub(monkeypatch, dequeue_fails=True)
+    _queued(hub)
+    _presented_answer(capsys, last_result, tmp_path, "rejected")
+    text, _ = hub.files["main"]
+    hub.files["main"] = (text, "c2")
+    again = _present(capsys, last_result, tmp_path)
+    assert again["status"] == "ok" and again["outputs"]["state"] == "rejected" and "--resume" in again["next"]["argv"]
+
+
+def test_a_rejection_resume_keeps_an_entry_of_a_later_approval(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """却下より後の承認でキューに入った PR は、先の却下の `--resume` が外さず `superseded`。"""
+    hub = _release_hub(monkeypatch, dequeue_fails=True)
+    _queued(hub)
+    rejected = _presented_answer(capsys, last_result, tmp_path, "rejected")
+    hub.dequeue_fails = False
+    reasked = _present(capsys, last_result, tmp_path, MATERIAL, "--reask")
+    _steps(capsys, last_result, *reasked["routes"]["approved"]["argv"][2:], "--by", "user")
+    done = _run(capsys, last_result, rejected["next"])
+    # 外す変更を送ったのは、失敗した最初の 1 回だけ
+    assert done["outputs"]["dequeue"] == "superseded" and hub.pulls_of[7].queued and hub.dequeued == [7]
+
+
+def test_a_rejection_after_the_queue_merged_says_it_cannot_be_undone(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """外す前にキューがマージを終えていたら、`answer` は戻せないことを理由に書いて止まる（却下は記録する）。"""
+    hub = _release_hub(monkeypatch)
+    shown = _present(capsys, last_result, tmp_path)
+    hub.pulls_of[7] = hub.pulls_of[7]._replace(merged=True)
+    got = _steps(capsys, last_result, *shown["routes"]["rejected"]["argv"][2:], "--by", "user")
+    assert got["status"] == "stopped" and "キューから外す前にマージされました" in got["cause"]["detail"]

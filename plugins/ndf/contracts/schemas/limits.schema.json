@@ -84,6 +84,8 @@
       "description": "確かめたバージョンの一覧（cache.rewake）。空も可"
     },
     "calls": {"type": "integer", "minimum": 1, "description": "呼び出しの回数"},
-    "start": {"type": "integer", "minimum": 0, "description": "始まりの値"}
+    "start": {"type": "integer", "minimum": 0, "description": "始まりの値"},
+    "requeue": {"type": "integer", "minimum": 0, "description": "キューへの再投入の回数（最初の追加を含まない。release.dispatch-retry）"},
+    "binding_seconds": {"type": "number", "minimum": 0, "description": "追加の記録の後に結び付けのコメントを待つ上限の秒（release.dispatch-retry）"}
   }
 }

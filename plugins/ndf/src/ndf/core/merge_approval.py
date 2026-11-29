@@ -19,7 +19,8 @@ from collections.abc import Callable, Mapping
 from typing import NamedTuple, Optional, Sequence
 
 from ndf import identity
-from ndf.adapters.github import Authored, GitHub, Viewer
+from ndf.adapters.github import Authored, GitHub, GitHubError, Viewer
+from ndf.adapters.github_merge import REMOVED, Dequeued
 from ndf.adapters.publish import Publisher
 from ndf.core import release_approval
 from ndf.core.approval_words import ANSWERS, APPROVED, BY_CHOICES, BY_LINE, MVV_BY, REJECTED, USER_BY, By  # noqa: F401
@@ -310,3 +311,171 @@ STALE_KIND = "approval_stale"
 
 class JudgmentStale(TrailError):
     """MVV 判定の後に HEAD・マージ先・設定が変わった（判定を取り直す。`release-steps` は `approval_stale` で止まる。#4795）。"""
+
+
+# --- キューの記録（#4795 の「キューへの追加の記録」「キュー項目と承認の結び付け」「確かめた項目にだけ外す」） ---------------
+#
+# 提示に結び付いたマージ（`ndf ci merge --approval`）がキューを使うときに PR へ書くコメント。どれも `ndf:release-approval` を
+# 含まないので、CD の workflow の承認の検査は起動しない。数えるのは、照らす書き手（`writer`）が書き、編集されていないものだけ。
+
+_NS = identity.FIXED_WORDS["workflow_namespace"]
+ENQUEUE_MARK = f"<!-- {_NS}:merge-queue-enqueue -->"
+ENTRY_MARK = f"<!-- {_NS}:merge-queue-entry -->"
+DEQUEUE_MARK = f"<!-- {_NS}:merge-queue-dequeue -->"
+DEQUEUE_RESULT_MARK = f"<!-- {_NS}:merge-queue-dequeue-result -->"
+APPROVAL_LINE, TURN_LINE, PRESENTED_LINE = "承認:", "順番:", "提示:"
+CONFIG_LINE, ENTRY_LINE = release_approval.CONFIG_LINE, "追加時刻:"
+CHECKED_LINE, BASIS_LINE, WHY_LINE = "確かめた項目の追加時刻:", "根拠の回答:", "理由:"
+INTENT_LINE, RESULT_LINE, REMOVED_AT_LINE = "意図:", "結果:", "外れた項目の追加時刻:"
+UNCHECKED = "なし（項目を確かめずに外す）"
+UNKNOWN_AT = "不明"
+
+
+class QueueEnqueue(NamedTuple):
+    """キューへの追加の記録（追加の要求を送る直前に書く）。`turn` は「順番:」の値（無ければ None。ほかと重ならない 1 回に数える）。"""
+
+    comment_id: int
+    approval: int
+    turn: Optional[int]
+    created_at: str
+
+
+class QueueEntry(NamedTuple):
+    """キュー項目と承認の結び付け。`entry_at` はその項目の追加時刻、`author_id` は書き手のアカウント ID。"""
+
+    comment_id: int
+    approval: int
+    presentation: int
+    config: Optional[str]
+    entry_at: str
+    author_id: int
+
+
+class QueueIntent(NamedTuple):
+    """外す意図の記録。`entry_at` は確かめた項目の追加時刻（確かめずに外すなら None）、`basis` は根拠にした回答の ID。"""
+
+    comment_id: int
+    entry_at: Optional[str]
+    basis: int
+
+
+class QueueResult(NamedTuple):
+    """外した結果の記録。`intent` は意図の記録のコメントの ID、`entry_at` は実際に外れた項目の追加時刻（不明なら None）。"""
+
+    comment_id: int
+    intent: int
+    result: str
+    entry_at: Optional[str]
+
+
+class QueueRecords(NamedTuple):
+    enqueues: tuple[QueueEnqueue, ...] = ()
+    entries: tuple[QueueEntry, ...] = ()
+    intents: tuple[QueueIntent, ...] = ()
+    results: tuple[QueueResult, ...] = ()
+
+
+def _int_line(body: str, head: str) -> Optional[int]:
+    got = _line(body, head)
+    return int(got) if got is not None and got.isdigit() else None
+
+
+def render_enqueue(approval: int, turn: int) -> str:
+    return f"{ENQUEUE_MARK}\n## キューへの追加の記録\n\n{APPROVAL_LINE} {int(approval)}\n{TURN_LINE} {int(turn)}\n"
+
+
+def render_entry(approval: int, presentation: int, config: Optional[str], entry_at: str) -> str:
+    return (
+        f"{ENTRY_MARK}\n## キューの項目と承認の結び付け\n\n{APPROVAL_LINE} {int(approval)}\n{PRESENTED_LINE} {int(presentation)}\n"
+        f"{CONFIG_LINE} {config if config is not None else 'None'}\n{ENTRY_LINE} {entry_at}\n"
+    )
+
+
+def render_intent(entry_at: Optional[str], basis: int, why: str) -> str:
+    checked = entry_at if entry_at is not None else UNCHECKED
+    return f"{DEQUEUE_MARK}\n## キューから外す意図\n\n{CHECKED_LINE} {checked}\n{BASIS_LINE} {int(basis)}\n{WHY_LINE} {why}\n"
+
+
+def render_result(intent: int, outcome: str, entry_at: Optional[str]) -> str:
+    removed = entry_at if entry_at is not None else UNKNOWN_AT
+    return f"{DEQUEUE_RESULT_MARK}\n## キューから外した結果\n\n{INTENT_LINE} {int(intent)}\n{RESULT_LINE} {outcome}\n{REMOVED_AT_LINE} {removed}\n"
+
+
+def _record_of(c: Authored, out: dict[str, list]) -> None:
+    """コメント 1 件をキューの記録として読み、種類ごとの並び `out` へ足す（読めない記録は数えない）。"""
+    body, cid = c.body, c.comment_id
+    approval = _int_line(body, APPROVAL_LINE)
+    if ENQUEUE_MARK in body and approval is not None:
+        out["enqueues"].append(QueueEnqueue(cid, approval, _int_line(body, TURN_LINE), c.created_at))
+    elif ENTRY_MARK in body and approval is not None:
+        shown, entry_at, config = _int_line(body, PRESENTED_LINE), _line(body, ENTRY_LINE), _line(body, CONFIG_LINE)
+        if shown is not None and entry_at:
+            out["entries"].append(QueueEntry(cid, approval, shown, None if config in (None, "None") else config, entry_at, c.author_id))
+    elif DEQUEUE_RESULT_MARK in body:
+        intent, outcome, at = _int_line(body, INTENT_LINE), _line(body, RESULT_LINE), _line(body, REMOVED_AT_LINE)
+        if intent is not None and outcome:
+            out["results"].append(QueueResult(cid, intent, outcome, None if at in (None, UNKNOWN_AT) else at))
+    elif DEQUEUE_MARK in body:
+        at, basis = _line(body, CHECKED_LINE), _int_line(body, BASIS_LINE)
+        if basis is not None:
+            out["intents"].append(QueueIntent(cid, None if at in (None, UNCHECKED) else at, basis))
+
+
+def queue_records_of(comments: Sequence[Authored], writer: int) -> QueueRecords:
+    """コメントの一覧から、アカウント ID `writer` が書き、編集されていないキューの記録を読む（`writer` が 0 なら何も数えない）。"""
+    out: dict[str, list] = {"enqueues": [], "entries": [], "intents": [], "results": []}
+    for c in comments:
+        if writer > 0 and c.author_id == writer and not c.edited and c.comment_id > 0:
+            _record_of(c, out)
+    return QueueRecords(*(tuple(out[k]) for k in ("enqueues", "entries", "intents", "results")))
+
+
+def valid_enqueues(records: QueueRecords, approval: int) -> list[QueueEnqueue]:
+    """承認 `approval` の有効な追加の記録（承認と順番の組ごとにコメントの ID が最も小さい 1 件。「順番:」の無い記録は 1 回ずつ）。"""
+    mine = [e for e in records.enqueues if e.approval == approval]
+    return release_approval.first_per_key(mine, lambda e: e.turn if e.turn is not None else -e.comment_id, lambda e: e.comment_id)
+
+
+def entry_binding(records: QueueRecords, entry_at: Optional[str]) -> Optional[QueueEntry]:
+    """追加時刻 `entry_at` の項目に結び付いた承認（その時刻を持つ最も新しい結び付け）。無ければ None。"""
+    same = [e for e in records.entries if entry_at is not None and e.entry_at == entry_at]
+    return max(same, key=lambda e: e.comment_id) if same else None
+
+
+def removed_by_other(records: QueueRecords, entry_at: Optional[str], approval: int) -> tuple[bool, bool]:
+    """追加時刻 `entry_at` の自分の項目を、根拠が `approval` と別の回答の外す側が外したか（結果が `removed` で、外れた項目の
+    追加時刻が同じ）と、結果の無い意図の記録があるか（外す側の応答を待っている）。"""
+    intents = {i.comment_id: i for i in records.intents}
+    closed = {r.intent for r in records.results}
+    removed = any(
+        r.result == REMOVED and entry_at is not None and r.entry_at == entry_at and r.intent in intents
+        and intents[r.intent].basis != approval
+        for r in records.results
+    )  # fmt: skip
+    return removed, any(i.comment_id not in closed for i in records.intents)
+
+
+class Recorded(NamedTuple):
+    """`dequeue_recorded` の結果。`recorded` は外す意図の記録を書けたか（書けなければ外された側は入れ直さない）。"""
+
+    dequeued: Dequeued
+    recorded: bool
+
+
+def dequeue_recorded(hub: GitHub, number: int, basis: int, why: str, entry_at: Optional[str]) -> Recorded:
+    """外す意図を記録してから PR をキューから外し（`hub.dequeue`）、外した結果を記録する。
+
+    意図の記録を書けなくても外す（誤ったマージを防ぐ側の操作で、記録は外された側が入れ直すための補助）。そのときは結果の記録を
+    書かない。外す照会と外す変更の間に書き込みを挟まない（意図は照会より前、結果は応答の後に書く）。"""
+    publisher = Publisher(hub)
+    try:
+        intent = publisher.comment(number, render_intent(entry_at, basis, why)).comment_id
+    except GitHubError:  # 意図の記録を書けなくても、外す変更は送る
+        intent = 0
+    got = hub.dequeue(number, entry_at)
+    if intent > 0:
+        try:
+            publisher.comment(number, render_result(intent, got.result, got.entry_at))
+        except GitHubError:  # noqa: S110 ネットワーク: 結果の記録を書けなければ、外された側は意図だけを見て入れ直さない
+            pass
+    return Recorded(got, intent > 0)
