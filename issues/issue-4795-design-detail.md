@@ -361,7 +361,8 @@ plugins/ndf/
 | `JudgmentStale` | 同上 | 新設 | `class JudgmentStale(TrailError)` | MVV 判定の後に HEAD・マージ先・設定が変わった |
 | `QueueRecords`・`queue_records_of` | 同上 | 新設 | `NamedTuple(enqueues, bindings, dequeues, results)`・`(comments, viewer, approval: Optional[int]) -> QueueRecords` | キューへの追加・結び付け・外す意図・外した結果の 4 つの記録を読む |
 | `entry_binding` | 同上 | 新設 | `(records: QueueRecords, enqueued_at: str) -> Optional[Binding]` | 今の項目の追加時刻を持つ最も新しい結び付け |
-| `dequeue_recorded` | 同上 | 新設 | `(hub: GitHub, number: int, entry_at: Optional[str], basis: int, reason: str) -> str` | 外す意図を書き、`hub.dequeue` を呼び、結果を書く。`outputs.dequeue` の値を返す |
+| `DequeueOutcome` | 同上 | 新設 | `NamedTuple(dequeue: str, record: str, error: Optional[str])` | 外す変更の結果（`outputs.dequeue` の値）と、記録の成否（`written`・`intent_failed`・`result_failed`）を別々に持つ。`error` は記録の失敗の内容 |
+| `dequeue_recorded` | 同上 | 新設 | `(hub: GitHub, number: int, entry_at: Optional[str], basis: int, reason: str) -> DequeueOutcome` | 外す意図を書き、`hub.dequeue` を呼び、結果を書く。意図を書けなくても `hub.dequeue` は呼ぶ |
 
 - `write_answer_row`
   - 事前条件: `reaches` は `release_config.reaches_production` の値（マージ先と HEAD の設定の論理和）
@@ -369,7 +370,9 @@ plugins/ndf/
   - 副作用: コメントの一覧の読み取り（`seen` を渡せば 0 回）と、書くときだけ投稿 1 回
 - `dequeue_recorded`
   - 事後条件: 意図の記録は `hub.dequeue` の前に書く。照会と外す変更の間に書き込みを挟まない。結果の記録は `hub.dequeue` が値を返したときだけ書く
-  - 副作用: 投稿 2 回と、`hub.dequeue` の GraphQL
+  - 事後条件（意図を書けないとき）: 意図の投稿が失敗しても、`hub.dequeue` は同じ `entry_at` で呼ぶ。外す変更は PR が誤ってマージされるのを防ぐ操作で、記録は外された側が入れ直すための補助だからである。結果の記録は、指す意図の記録が無いので書かない。返す値は、`dequeue` に `hub.dequeue` の結果、`record` に `intent_failed`、`error` に投稿の失敗の内容である。この場合、外された項目の承認のコマンドは記録を見つけられず、入れ直さずに止まる（設計文書の「確かめた項目にだけ外す」の、記録が無いときの扱い）。安全側に倒れるだけで、PR は誤ってマージされない
+  - 事後条件（結果を書けないとき）: `dequeue` に `hub.dequeue` の結果、`record` に `result_failed` を返す。外す変更の結果は変えない
+  - 副作用: 投稿 2 回と、`hub.dequeue` の GraphQL（意図を書けないときは投稿 1 回の試みと GraphQL）
 
 これまでの `ci_cli._write_answer` の規則は `write_answer_row` へ移す（決定 3）。`ndf ci answer` と `release-steps answer` の両方がこれを呼ぶ。
 
@@ -379,7 +382,8 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `write_answer_row` | 投稿できない | REST の失敗 | `Publisher.comment` | 呼び出し元へ返す（`GitHubError`） | `answer` が `failed` と写しを補う `next` | 正本は残す。`--resume` で補える |
 | `write_answer_row` | 利用者を読めない | `viewer` の ID が 0 | `rows_of` | 止める（`TrailError`、`NO_LOGIN`） | `TrailError` | 読める token で打ち直す |
-| `dequeue_recorded` | 意図を書けない | REST の失敗 | `Publisher.comment` | 外さずに呼び出し元へ返す | 呼び出し元の `failed` | 打ち直せる |
+| `dequeue_recorded` | 意図を書けない | REST の失敗 | `Publisher.comment` | 外す変更は送り、結果の記録は書かない。`record: intent_failed` で返す | `outputs.dequeue` は外す変更の結果のまま。理由に、記録を書けなかったことと、外された項目の承認のコマンドは自動では入れ直さないので、そのマージのコマンドを打ち直せばキューへ入れ直せることを書く | 記録だけを補う打ち直しは無い（外された側がマージのコマンドを打ち直す） |
+| `dequeue_recorded` | 結果を書けない | REST の失敗 | `Publisher.comment` | `record: result_failed` で返す | `outputs.dequeue` は外す変更の結果のまま。理由に、結果の記録を書けなかったことを書く | 外された側の待ちは、結果の無い意図の記録として 1 回読み直してから止まる |
 | `dequeue_recorded` | 外せない | GraphQL の失敗 | `hub.dequeue` | `failed` を書いて返す | `outputs.dequeue: failed` | 却下は `--resume` で打ち直す |
 
 ### 既存の部品の再利用
@@ -398,7 +402,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `merge_judgment`（`test_ci_cli_target.py`） | 有効な最新の承認の写しを数える | 提示し直した後の前の写し・規則 2 で除いた却下を数えない | 別のアカウントの写し・設定の版か主体が違う写しを数えない |
 | `write_answer_row`（`test_ci_cli_answer.py`・`test_trail.py`） | 反映される承認で `written` | 2 回目で `already`。反映されない承認で `not_required`。設定が `unknown` で書く | 投稿の失敗を送出する |
-| `dequeue_recorded` | 偽の GitHub に届く要求の順が「意図の投稿 → 照会 → 外す → 結果の投稿」 | 項目が入れ替わると `entry_changed` | 外す変更の失敗で `failed` |
+| `dequeue_recorded` | 偽の GitHub に届く要求の順が「意図の投稿 → 照会 → 外す → 結果の投稿」 | 項目が入れ替わると `entry_changed` | 外す変更の失敗で `dequeue: failed`。意図の投稿だけが失敗する偽の GitHub で、照会と外す変更は届き、結果の投稿は届かず、`dequeue: removed`・`record: intent_failed` を返す。結果の投稿だけが失敗すると `dequeue: removed`・`record: result_failed` |
 
 ## マージ先と PR の HEAD の設定の照会（`core/release_config.py`）
 
@@ -475,7 +479,7 @@ plugins/ndf/
   - 副作用: 提示するときだけ投稿 1 回。古い形の記録があるときだけタイムラインの GraphQL 1 回
 - `answer`
   - 事前条件: `by == "user"` なら `shown.presentation` と `shown.after` がある。`by == "mvv"` なら `shown.judged` がある
-  - 事後条件: 照合（提示が最新か・4 行・書き手）が 1 つでも通らなければ、どちらの証跡も書かずに `TrailError`（MVV 判定は `JudgmentStale`）。正本を書いた後の読み直しで自分が有効な最新の回答でなければ写しを書かずに `TrailError`。却下では、写しより先に `dequeue_recorded` を `entry_at` なしで呼び、根拠（`basis`）に却下の正本の ID を渡す。外す意図と外した結果の記録は `resume` と同じく書く。外す処理と写しの投稿は、片方が失敗してももう片方を試みる
+  - 事後条件: 照合（提示が最新か・4 行・書き手）が 1 つでも通らなければ、どちらの証跡も書かずに `TrailError`（MVV 判定は `JudgmentStale`）。正本を書いた後の読み直しで自分が有効な最新の回答でなければ写しを書かずに `TrailError`。却下では、写しより先に `dequeue_recorded` を `entry_at` なしで呼び、根拠（`basis`）に却下の正本の ID を渡す。外す意図と外した結果の記録は `resume` と同じく書く。外す意図の記録に失敗しても、外す変更は送る（`dequeue_recorded` の事後条件）。外す処理と写しの投稿は、片方が失敗してももう片方を試みる。`outputs.dequeue` には外す変更の結果を返し、記録の失敗（`DequeueOutcome.record`）は理由にだけ書く。外す変更が `removed`・`not_queued`・`entry_changed` なら、記録の失敗だけでは止めず、`--resume` も返さない
     - `dequeue_recorded` を使う理由: 却下を読み直してから外す変更を送るまでの間にも、利用者が再承認し、そのマージのコマンドが PR をキューへ入れ直すことがある。コメントの読み直しと GitHub の外す変更は別の要求なので、その間の入れ直しを防げない。外す意図と結果を記録しておけば、新しい承認の待ちが、設計文書の「確かめた項目にだけ外す」の条件で自分の項目が外されたと分かり、1 回だけ入れ直せる。根拠が却下なので、却下より前の承認の待ちは、承認が今は有効でないため入れ直さない
     - `entry_at` を渡さない理由: 却下の前に読んだ照会の追加時刻は、却下の後にキューにある項目を確かめる値にならない。照会の後に入った却下より前の承認の項目も外す必要があるので、項目を確かめずに外し、守る相手の回復は上の記録に任せる
   - 副作用: 正本・写しの投稿と、却下のときだけキューの GraphQL と外す意図・結果の投稿 2 回
@@ -495,8 +499,9 @@ plugins/ndf/
 | `answer` | MVV 判定の後に変わった | HEAD・マージ先・設定 | `--presented`・`--judged-*` と `pair` の比較 | 止める（`JudgmentStale`） | `stopped`（`approval_stale`）と `routes.retry` | 工程が流し直す |
 | `answer` | 写しを書けない | REST の失敗 | `write_answer_row` | 正本を残して止める | `stopped`、`outputs.merge_approval: failed`、`next` に `--resume` | `--resume` で補う |
 | `resume` | 写しをまた書けない | REST の失敗が続く | `write_answer_row` | 正本を残して止める | `stopped`、`outputs.merge_approval: failed`、`next` 無し。理由に正本が残ることと写しを補うコマンドを書く | 自動では打ち直さない。原因を直した後に理由のコマンドか `present` から続ける |
-| `answer` | キューから外せない | GraphQL の失敗・外す意図の記録の失敗 | `dequeue_recorded` | 正本を残し、写しの投稿を試みてから止める | `stopped`、`outputs.dequeue: failed`、`next` に却下への `--resume`（写しも失敗していれば、同じ `--resume` が両方を補う） | `--resume` を 1 回打つ |
-| `resume` | キューから外せない（写しの投稿も失敗した場合を含む） | GraphQL の失敗・外す意図の記録の失敗が続く | `dequeue_recorded` | 正本を残して止める | `stopped`、`outputs.dequeue: failed`、`next` 無し。理由に、PR がキューに残っている（マージされうる）こと、外す処理の失敗の内容、原因を直した後に打つ `answer --resume <元の回答のコメントの ID>` を書く。写しも失敗していれば `outputs.merge_approval: failed` を併せて返す | 自動では打ち直さない。会話のセッションは理由を利用者へ伝え、原因を直した後に理由のコマンドを 1 回打つ |
+| `answer` | キューから外せない | 外す変更（GraphQL）の失敗 | `dequeue_recorded` | 正本を残し、写しの投稿を試みてから止める | `stopped`、`outputs.dequeue: failed`、`next` に却下への `--resume`（写しも失敗していれば、同じ `--resume` が両方を補う） | `--resume` を 1 回打つ |
+| `answer`・`resume` | 外す意図か結果の記録だけを書けない | REST の失敗 | `dequeue_recorded` の `record` | 外す変更の結果で決める。記録の失敗だけでは止めない | `outputs.dequeue` は外す変更の結果（`removed` など）。理由に記録を書けなかったことを書く。写しが書けていれば `next` を返さない | 外された項目の承認のコマンドは自動では入れ直さない。そのマージのコマンドを打ち直せばキューへ入れ直せる |
+| `resume` | キューから外せない（写しの投稿も失敗した場合を含む） | 外す変更（GraphQL）の失敗が続く | `dequeue_recorded` | 正本を残して止める | `stopped`、`outputs.dequeue: failed`、`next` 無し。理由に、PR がキューに残っている（マージされうる）こと、外す処理の失敗の内容、原因を直した後に打つ `answer --resume <元の回答のコメントの ID>` を書く。写しも失敗していれば `outputs.merge_approval: failed` を併せて返す | 自動では打ち直さない。会話のセッションは理由を利用者へ伝え、原因を直した後に理由のコマンドを 1 回打つ |
 | `answer`・`resume` | 外す前にマージされた | キューが先に完了した | `Dequeued.merged` | 止める（`TrailError`） | 理由にマージコミットの SHA | 戻せない。利用者へ伝える |
 
 ### 処理の手順
@@ -542,7 +547,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `cmd_present`（`test_trail.py`） | 処理の手順の表の 5 行の出力が `result.schema.json` と `result.answer_errors` を満たす | `--reask` で新しいコメントを書かない | 資料が古いと `TrailError` |
-| `answer`（`test_trail.py`） | 承認で正本と写しが 1 件ずつ。却下で、偽の GitHub に届く要求の順が「正本の投稿 → 読み直し → 外す意図の投稿 → 照会 → 外す → 結果の投稿 → 写しの投稿」 | 再送で正本が増えない。却下の読み直しの後、外す変更の前に承認 B のコマンドが PR を入れ直す順で、外した結果の記録が残り、B の待ちが 1 回だけ入れ直す | 照合・書き手・先の回答・MVV 判定の後の変化・写しの失敗・外せないの各行 |
+| `answer`（`test_trail.py`） | 承認で正本と写しが 1 件ずつ。却下で、偽の GitHub に届く要求の順が「正本の投稿 → 読み直し → 外す意図の投稿 → 照会 → 外す → 結果の投稿 → 写しの投稿」 | 再送で正本が増えない。却下の読み直しの後、外す変更の前に承認 B のコマンドが PR を入れ直す順で、外した結果の記録が残り、B の待ちが 1 回だけ入れ直す | 照合・書き手・先の回答・MVV 判定の後の変化・写しの失敗・外せないの各行。却下で外す意図の投稿だけが失敗する偽の GitHub でも、外す変更が届いて `outputs.dequeue: removed` を返し、理由に記録の失敗が載り、`--resume` を返さない |
 | `resume` | 写しだけを 1 件書く | 2 回目で `already` | 打ち直しの間の却下で `TrailError`。後の承認があると `superseded`。写しの投稿の失敗では `next` を返さない。外す処理だけが失敗しても `next` を返さない（`answer` の外す処理の失敗から `--resume` を打ち、そこでも失敗させる順で、`--resume` が 1 回だけ打たれる）。写しと外す処理の両方を失敗させると、`next` 無しで `merge_approval`・`dequeue` の両方が `failed` になる |
 | `judge`（`test_release_approval.py`） | 4 行が同じ利用者の承認を数える | 3 行を持つ MVV 判定を提示の ID なしで数える | 設定の版・主体・マージ先が違えば数えず、`stale` を返す |
 
