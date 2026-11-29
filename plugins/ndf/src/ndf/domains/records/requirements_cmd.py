@@ -185,9 +185,10 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
     照らしてから展開する。書くときは `replace_unchanged` で、計画が最初に読んだ内容のままのときだけ置き換え、照らした後に
     保存された編集も上書きしない。変わっていれば何も書かずに `precondition` で止まる（並行して保存した編集を古い本文で
     置き換えないため）。入れ替えで外した計画を元の名前へ戻せなかったときも `precondition` で止まり、回収先のパスを
-    知らせる。前回の書き直しが途中で止まって外した計画が残っていれば（`interrupted_swaps`）、ハッシュ値の行のほかが今の計画と
-    同じ残りだけを消して続け、違う残り（入れ替える直前に保存された編集を持ちうる）があれば書かずに `precondition` で
-    止まり、その場所を知らせる。変えるのはハッシュ値の行だけである。
+    知らせる。同じ計画への書き直しと前回の残りの片付けは、`swap_lock` で順に行う。前回の書き直しが入れ替えた後に止まって
+    外した計画が残っていれば（`interrupted_swap`）、ハッシュ値の行のほかが今の計画と同じときだけ消して続け、違えば
+    （入れ替える直前に保存された編集を持ちうる）書かずに `precondition` で止まり、その場所を知らせる。入れ替えの前に
+    止まった残りは `interrupted_swap` が自分で片付ける。変えるのはハッシュ値の行だけである。
     """
     name = _plan_name(root, plan)
     path = f"{_FOLDER}/{name}"
@@ -216,8 +217,9 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
             _not_a_plan(f"{plan} が指す条件 {'・'.join(lacking)} は要求仕様書に無い")
         digests = {issue: docs[issue].criteria_digest for issue in issues}
         new = review_units_decide.stamped(text, digests)
-        _settle_leftovers(wd, name, plan, lambda old: _decoded_stamped(old, digests) == new)
-        _put_stamped(wd, name, raw, new if new != text else None, plan)
+        with worker_paths_swap.swap_lock(wd):
+            _settle_leftover(wd, name, plan, lambda old: _decoded_stamped(old, digests) == new)
+            _put_stamped(wd, name, raw, new if new != text else None, plan)
     return [_criterion(docs[issue], n) for issue, n in review_units_decide.expand_spans(cited)]
 
 
@@ -234,24 +236,29 @@ def _decoded_stamped(old: bytes, digests: dict[int, str]) -> str | None:
         return None
 
 
-def _settle_leftovers(wd: worker_paths.WorkDir, name: str, plan: str, redundant: Callable[[bytes], bool]) -> None:
-    """前回の書き直しが途中で止まった残りのうち、今の計画に無い編集を持たないもの（`redundant`）を消し、ほかがあれば `precondition`。
+def _settle_leftover(wd: worker_paths.WorkDir, name: str, plan: str, redundant: Callable[[bytes], bool]) -> None:
+    """前回の書き直しが入れ替えた後に止まった残りが、今の計画に無い編集を持たない（`redundant`）なら消し、持てば `precondition`。
 
     入れ替える直前に保存が入り、入れ替えた直後に強制終了すると、元のパスには保存より前の本文が残り、
-    保存した本文は一時ディレクトリの側にある。照らさずに続けると、その保存を失ったまま計画を書き直す。
+    保存した本文は復旧用のディレクトリの側にある。照らさずに続けると、その保存を失ったまま計画を書き直す。
+    NDF が作った形と確かめられないディレクトリは消さずに止まる。
     """
-    unresolved = []
-    for left in worker_paths_swap.interrupted_swaps(wd, name):
-        if left.data is None or redundant(left.data):
-            worker_paths_swap.drop_interrupted(wd, left)
-        else:
-            unresolved.append(str(left.path))
-    if unresolved:
+    left = worker_paths_swap.interrupted_swap(wd, name)
+    if left is None:
+        return
+    if left.kind == "unknown":
         raise _Stop(
             "precondition",
-            f"{plan} の前回の書き直しが途中で止まり、今の計画と違う内容が {'・'.join(unresolved)} に残っている。"
-            "見比べて、要る編集を計画へ移してから残りのディレクトリを消し、打ち直す",
+            f"{plan} の書き直しに使う {left.path} に、NDF が作った形でないものがある。中を確かめて片付けてから打ち直す",
         )
+    if left.data is not None and redundant(left.data):
+        worker_paths_swap.drop_interrupted(wd, left)
+        return
+    raise _Stop(
+        "precondition",
+        f"{plan} の前回の書き直しが途中で止まり、今の計画と違う内容が {left.path} に残っている。"
+        "見比べて、要る編集を計画へ移してから残りのディレクトリを消し、打ち直す",
+    )
 
 
 def _put_stamped(wd: worker_paths.WorkDir, name: str, raw: bytes, new: str | None, plan: str) -> None:

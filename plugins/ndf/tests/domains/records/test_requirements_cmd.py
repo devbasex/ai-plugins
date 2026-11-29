@@ -10,7 +10,7 @@ import pytest
 
 from ndf import cli
 from ndf.adapters.git import Git
-from ndf.contracts import result
+from ndf.contracts import result, worker_paths_swap
 from ndf.core import requirements_decide as rd
 from ndf.domains.records import requirements_cmd
 
@@ -231,31 +231,65 @@ def test_stamp_writes_nothing_when_the_plan_changed_after_reading(repo: Path, ca
     assert (repo / PLAN).read_text(encoding="utf-8") == _plan("1")
 
 
-def _leave_an_interrupted_swap(repo: Path, data: str) -> Path:
-    """前回の書き直しが入れ替えた直後に強制終了し、外した計画（`data`）を一時ディレクトリに残した状態を作る。"""
-    left = repo / "issues" / ".ndf-0123456789abcdef"
+@pytest.fixture
+def plain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Git を起動しない作業場所。計画を置き、要求仕様書の読み出しを差し替える（Git との接続は CLI のテストが確かめる）。"""
+    (tmp_path / "issues").mkdir()
+    (tmp_path / PLAN).write_text(_plan(), encoding="utf-8")
+    doc = rd.parse_doc(REQ, _doc().encode("utf-8"), source="worktree", commit=None, repo="o/r")
+    monkeypatch.setattr(requirements_cmd.requirements_docs, "find", lambda numbers, **kw: [doc])
+    return tmp_path
+
+
+def _stamp_plain(root: Path) -> list[dict]:
+    return requirements_cmd.stamp_plan(root, PLAN, git=Git(root), repo="o/r", base="main", remote="origin")
+
+
+def _leave_an_interrupted_swap(root: Path, data: str, *, swapped: bool = True) -> Path:
+    """前回の書き直しが止まり、復旧用のディレクトリに `data` を残した状態を作る。
+
+    `swapped` なら入れ替えた直後（記録の inode は元のパスへ出た新しい内容のファイル）、偽なら入れ替えの前（記録の inode は `data`）。
+    """
+    left = root / "issues" / worker_paths_swap.recovery_dirname("issue-7-plan.md")
     left.mkdir(mode=0o700)
-    (left / "target").write_bytes(b"issue-7-plan.md")
     (left / "data").write_text(data, encoding="utf-8")
+    prepared = (root / PLAN).stat() if swapped else (left / "data").stat()
+    (left / "record").write_bytes(b"ndf-replace-unchanged 1\nissue-7-plan.md\n" + f"{prepared.st_dev} {prepared.st_ino}\n".encode())
     return left
 
 
-def test_stamp_stops_on_an_interrupted_swap_that_holds_a_save(repo: Path, capsys, last_result) -> None:
+def test_stamp_stops_on_an_interrupted_swap_that_holds_a_save(plain: Path) -> None:
     # 入れ替える直前に保存が入り、入れ替えた直後に止まった残りを照らさずに続けない（PR 4831 r1-6）
-    (repo / PLAN).write_text(_plan(), encoding="utf-8")
-    left = _leave_an_interrupted_swap(repo, _plan("1"))
-    code, got = _stamp(capsys, last_result, repo)
-    assert (code != 0, got["cause"]["kind"]) == (True, "precondition")
-    assert f"{left.name}/data" in got["summary"]
-    assert (repo / PLAN).read_text(encoding="utf-8") == _plan()
+    left = _leave_an_interrupted_swap(plain, _plan("1"))
+    with pytest.raises(requirements_cmd._Stop) as e:
+        _stamp_plain(plain)
+    assert e.value.kind == "precondition" and str(left / "data") in e.value.detail
+    assert (plain / PLAN).read_text(encoding="utf-8") == _plan()
     assert (left / "data").read_text(encoding="utf-8") == _plan("1")
 
 
-def test_stamp_drops_an_interrupted_swap_that_lacks_no_edit_and_goes_on(repo: Path, capsys, last_result) -> None:
+def test_stamp_drops_an_interrupted_swap_that_lacks_no_edit_and_goes_on(plain: Path) -> None:
     # 残りがハッシュ値の行のほかは今の計画と同じなら、失うものが無いので消して続ける（PR 4831 r1-6）
-    (repo / PLAN).write_text(_plan(), encoding="utf-8")
-    left = _leave_an_interrupted_swap(repo, _plan())
-    code, _ = _stamp(capsys, last_result, repo)
-    assert code == 0
+    left = _leave_an_interrupted_swap(plain, _plan())
+    _stamp_plain(plain)
     assert not left.exists()
-    assert "受け入れ条件のハッシュ値: #7=" in (repo / PLAN).read_text(encoding="utf-8")
+    assert "受け入れ条件のハッシュ値: #7=" in (plain / PLAN).read_text(encoding="utf-8")
+
+
+def test_stamp_resumes_after_stopping_before_the_swap(plain: Path) -> None:
+    # 入れ替えの前に止まった書きかけの出力は、元の計画が変わっていないので、打ち直すと消して書き直す（PR 4831 r2-5・r2-6）
+    left = _leave_an_interrupted_swap(plain, "書きかけ", swapped=False)
+    _stamp_plain(plain)
+    assert not left.exists()
+    assert "受け入れ条件のハッシュ値: #7=" in (plain / PLAN).read_text(encoding="utf-8")
+
+
+def test_stamp_keeps_a_recovery_folder_it_did_not_make(plain: Path) -> None:
+    # NDF が作った形と確かめられないディレクトリは、中を消さずに止まる（PR 4831 r2-4）
+    left = _leave_an_interrupted_swap(plain, _plan())
+    (left / "note").write_text("利用者のメモ", encoding="utf-8")
+    with pytest.raises(requirements_cmd._Stop) as e:
+        _stamp_plain(plain)
+    assert e.value.kind == "precondition"
+    assert sorted(p.name for p in left.iterdir()) == ["data", "note", "record"]
+    assert (plain / PLAN).read_text(encoding="utf-8") == _plan()

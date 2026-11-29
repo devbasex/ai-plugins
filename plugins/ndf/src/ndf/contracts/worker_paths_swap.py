@@ -1,13 +1,17 @@
 """名前が読んだときのままのときだけ、新しい内容のファイルと入れ替える（`replace_unchanged`。`worker_paths` の上の層）。
 
-一時ディレクトリ・アクセス権のコピー・後始末は `worker_paths` の部品を使い、名前の入れ替えは `worker_paths_open.exchange` を使う。
+アクセス権のコピー・後始末は `worker_paths` の部品を使い、名前の入れ替えは `worker_paths_open.exchange` を使う。
+入れ替えに使う一時ディレクトリ（以下「復旧用のディレクトリ」）は、入れ替える名前ごとに決まった名前で 1 つだけ作る。
 """
 
 from __future__ import annotations
 
 import contextlib
+import fcntl
+import hashlib
 import os
 import stat
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Literal, NamedTuple, Optional
 
@@ -16,10 +20,8 @@ from ndf.contracts.worker_paths import (
     EntryUnsafe,
     RetiredKept,
     WorkDir,
-    _clean_tmp,
     _fill_data,
     _lstat_or_none,
-    _make_tmp_dir,
     _open_file,
     _remove_opened_dir,
     _tmp_location,
@@ -30,10 +32,21 @@ from ndf.contracts.worker_paths import (
 )
 from ndf.contracts.worker_paths_open import exchange as _exchange
 
-__all__ = ["ContentChanged", "InterruptedSwap", "drop_interrupted", "interrupted_swaps", "replace_unchanged"]
+__all__ = [
+    "ContentChanged",
+    "InterruptedSwap",
+    "drop_interrupted",
+    "interrupted_swap",
+    "recovery_dirname",
+    "replace_unchanged",
+    "swap_lock",
+]
 
-# 一時ディレクトリに置く、入れ替える名前を書いた目印。途中で止まった入れ替えの残りを、打ち直したときに見つけるため
-_TARGET = "target"
+# 復旧用のディレクトリの記録ファイル。NDF が作ったことを示す先頭行と入れ替える名前を最初に書き、新しい内容のファイル `data` を
+# 作った直後（入れ替えの前）に、その（デバイス, inode）の行を足す。後始末では `data` より後に消す
+_RECORD = "record"
+_HEADER = b"ndf-replace-unchanged 1\n"
+_PARTS = frozenset({_RECORD, "data"})
 
 
 class ContentChanged(EntryError):
@@ -56,8 +69,9 @@ def replace_unchanged(wd: WorkDir, name: str, expected: bytes, text: str) -> Non
     名前が既に別のファイルに変わっていて戻せなければ、どちらも上書きせずに外れた側を一時ディレクトリに残し、
     `ContentChanged` を原因にした `RetiredKept`（回収先のパスを持つ）を上げる。入れ替えた後の確かめが落ちたときも同じく残す。
     どの時点で止まっても、`name` は読んだ内容か新しい内容のどちらかを指す（強制終了の後も元の名前から読める）。
-    一時ディレクトリには入れ替える名前の目印（`target`）を置くので、強制終了で残った外れた側は、打ち直したときに
-    `interrupted_swaps` で見つかる。呼び手は続ける前に、残りが今の内容に無い編集を持たないかを照らす。確かめた後（関数が戻った後）に、前から開いていた記述子へ書いた内容は外れた inode へ入る。これは
+    呼び手は `swap_lock` を持ったまま、先に `interrupted_swap` で前回の残りを片付けてから呼ぶ。復旧用のディレクトリの記録が
+    新しい inode を指すので、強制終了で残ったものが、準備した出力か入れ替えで外れた側かを打ち直したときに見分けられる。
+    確かめた後（関数が戻った後）に、前から開いていた記述子へ書いた内容は外れた inode へ入る。これは
     名前を新しい inode へ置き換えるどの方式でも同じで、保存のたびに名前を開き直すエディタには当たらない。
     入れ替えに対応しないファイルシステムでは、何も変えずに `OSError` を上げる。新しい inode のアクセス権は開いた記述子の
     `stat` からコピーし、置き換えを拒む条件は `write_file` と同じである。
@@ -87,18 +101,29 @@ class _Read(NamedTuple):
 
 
 def _swap_into_name(wd: WorkDir, name: str, read: _Read, data: bytes) -> None:
-    """`data` の新しい inode を私有の一時ディレクトリに作り、`name` と入れ替えて確かめる（`replace_unchanged`）。"""
-    tmp, tmp_fd = _make_tmp_dir(wd)
-    created = published = False
+    """`data` の新しい inode を復旧用のディレクトリに作り、`name` と入れ替えて確かめる（`replace_unchanged`）。
+
+    作る順は、ディレクトリ → 記録（先頭行と名前）→ `data` → 記録に `data` の inode の行 → 中身 → 入れ替え である。
+    記録に inode の行が無い、または `data` が記録の inode のままなら、入れ替えの前か戻した後なので、打ち直したときに
+    準備した出力として消せる（`interrupted_swap`）。
+    """
+    tmp = recovery_dirname(name)
+    os.mkdir(tmp, 0o700, dir_fd=wd.fd)
+    tmp_fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=wd.fd)
+    published = False
     owned: Optional[os.stat_result] = None
     kept_error: Optional[RetiredKept] = None
     try:
         owned = _tmp_owned(tmp, tmp_fd)
-        _write_target(tmp_fd, name)
+        _write_record(tmp_fd, _HEADER + os.fsencode(name) + b"\n", create=True)
         fd = os.open("data", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=tmp_fd)
-        created = True
+        try:
+            ours = os.fstat(fd)
+            _write_record(tmp_fd, _inode_line(ours), create=False)
+        except BaseException:
+            os.close(fd)
+            raise
         _fill_data(wd, fd, name, data, read.st)
-        ours = os.stat("data", dir_fd=tmp_fd, follow_symlinks=False)
         try:
             _exchange(tmp_fd, "data", wd.fd, name)
             outcome = _verify_swapped(wd, tmp_fd, name, read, ours)
@@ -116,20 +141,70 @@ def _swap_into_name(wd: WorkDir, name: str, read: _Read, data: bytes) -> None:
         published = True
     finally:
         # 一時の名前 `data` は、公開できたときは外れた古い inode、戻したときは新しい inode を指すので、どちらも片付けで消す。
-        # 外れた側を残すとき（`kept_error`）は一時ディレクトリを消さずに記述子だけを閉じる
+        # 外れた側を残すとき（`kept_error`）はディレクトリを消さずに記述子だけを閉じる
         if kept_error is None:
-            with contextlib.suppress(FileNotFoundError):  # noqa: NDF402 ファイル: 目印を作る前に落ちたときは消すものが無い
-                os.unlink(_TARGET, dir_fd=tmp_fd)
-            _clean_tmp(wd, tmp_fd, tmp, owned, created=created, published=published)
+            _clean_swap_dir(wd, tmp_fd, tmp, owned, published=published)
         else:
             os.close(tmp_fd)
 
 
-def _write_target(tmp_fd: int, name: str) -> None:
-    """一時ディレクトリに、入れ替える名前 `name` を書いた目印を作る（`interrupted_swaps` が読む）。"""
-    fd = os.open(_TARGET, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=tmp_fd)
-    with os.fdopen(fd, "wb") as f:
-        f.write(os.fsencode(name))
+def recovery_dirname(name: str) -> str:
+    """`name` を入れ替えるときの復旧用のディレクトリの名前（`wd` の直下）。名前の長さに依らないよう、名前のハッシュ値から作る。"""
+    return f".ndf-swap-{hashlib.sha256(os.fsencode(name)).hexdigest()[:16]}"
+
+
+@contextlib.contextmanager
+def swap_lock(wd: WorkDir) -> Iterator[None]:
+    """`wd` の書き換えと復旧を、ほかのプロセスと順に行うための排他のロック（`flock`。プロセスが終わると外れる）。
+
+    ほかの実行の入れ替えの途中にある復旧用のディレクトリを、止まった残りと読み違えて消さないためにある。
+    `wd.fd` は Linux では `O_PATH` で `flock` できないので、同じディレクトリを読み取りで開き直してロックする。
+    """
+    fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=wd.fd)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # 閉じるとロックも外れる
+
+
+def _inode_line(st: os.stat_result) -> bytes:
+    return f"{st.st_dev} {st.st_ino}\n".encode("ascii")
+
+
+def _write_record(tmp_fd: int, text: bytes, *, create: bool) -> None:
+    """復旧用のディレクトリの記録を作る（`create`）か、行を足す。1 回の `write` で書く。"""
+    flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC | (os.O_CREAT | os.O_EXCL if create else os.O_APPEND)
+    fd = os.open(_RECORD, flags, 0o600, dir_fd=tmp_fd)
+    try:
+        os.write(fd, text)
+    finally:
+        os.close(fd)
+
+
+def _clean_swap_dir(wd: WorkDir, tmp_fd: int, tmp: str, owned: Optional[os.stat_result], *, published: bool) -> None:
+    """復旧用のディレクトリを `data`・記録・ディレクトリの順に片付け、最後に記述子を閉じる。
+
+    記録を `data` より後に消すので、間で止まっても、残ったディレクトリは打ち直したときに見つかって片付く。
+    確かめを通っていない（`owned` が None の）ディレクトリは消さない。公開した後の失敗は上げない
+    （`worker_paths._clean_tmp` と同じく、上げると呼び手は書き込みが起きなかったと読み違える）。
+    """
+    try:
+        if owned is not None:
+            if published:
+                with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 公開済み。残りは打ち直したときに片付く
+                    _empty_and_remove(wd, tmp_fd, tmp, owned)
+            else:
+                _empty_and_remove(wd, tmp_fd, tmp, owned)
+    finally:
+        os.close(tmp_fd)
+
+
+def _empty_and_remove(wd: WorkDir, tmp_fd: int, tmp: str, owned: os.stat_result) -> None:
+    for part in ("data", _RECORD):
+        with contextlib.suppress(FileNotFoundError):  # noqa: NDF402 ファイル: 無い名前は消すものが無い
+            os.unlink(part, dir_fd=tmp_fd)
+    _remove_opened_dir(wd, tmp_fd, tmp, owned)
 
 
 def _verify_swapped(wd: WorkDir, tmp_fd: int, name: str, read: _Read, ours: os.stat_result) -> Literal["published", "swapped_back", "kept"]:
@@ -194,39 +269,91 @@ def _read_fd(fd: int) -> bytes:
 
 
 class InterruptedSwap(NamedTuple):
-    """途中で止まった `replace_unchanged` が残した一時ディレクトリ（`dirname`）と、その中の `data` の場所と中身（無ければ None）。"""
+    """途中で止まった `replace_unchanged` が残した、入れ替えで外れた側（`data`）。`dirname` は復旧用のディレクトリ。
+
+    `kind` が `swapped` なら `data` は入れ替えで外れた計画で、`data` にその中身が入る。`unknown` なら NDF が作った形と
+    確かめられないディレクトリで、`data` は None。どちらも消すかは呼び手が決める（`unknown` は消さずに知らせる）。
+    """
 
     dirname: str
     path: Path
     data: Optional[bytes]
+    kind: Literal["swapped", "unknown"] = "swapped"
 
 
-def interrupted_swaps(wd: WorkDir, name: str) -> list[InterruptedSwap]:
-    """`wd` の直下に残った、`name` を入れ替える途中で止まった一時ディレクトリを返す（目印 `target` が `name` のもの）。
+def interrupted_swap(wd: WorkDir, name: str) -> Optional[InterruptedSwap]:
+    """`name` の復旧用のディレクトリを 1 つだけ開いて調べ、照らす要るものがあれば返す。無い・自分で片付けたなら None。
 
-    強制終了で残った外れた側（入れ替える直前に保存された編集を持ちうる）と、`RetiredKept` で残したものが当たる。
-    呼んだ利用者の持ち物でない・リンク・目印の無い一時ディレクトリ（`write_file` などの残り）は返さない。
+    呼び手は `swap_lock` を持ったまま呼ぶ（ほかの実行の入れ替えの途中のものを、止まった残りと読み違えないため）。
+    `wd` の直下を列挙せず、名前から決まる 1 つの場所だけを見る。次の残りは、失う編集が無いので消して None を返す。
+    中身の無いディレクトリ（後始末の最後で止まった）。記録が NDF の先頭行と `name` までで止まっている（`data` を作った直後に
+    止まった）。記録の inode の行があり、`data` が無いか記録の inode のまま（入れ替えの前か戻した後に止まった）。
+    `data` が記録の inode と違えば、入れ替えで外れた計画なので `swapped` で返す。持ち主が違う・リンク・記録が読めない・
+    記録とほかの名前があるなど、NDF が作った形と確かめられなければ、何も消さずに `unknown` で返す。
     """
-    found: list[InterruptedSwap] = []
-    for entry in sorted(os.listdir(wd.fd)):
-        if not entry.startswith(".ndf-"):
-            continue
-        with _opened_tmp(wd, entry) as opened:
-            if opened is not None and _read_plain(opened[0], _TARGET) == os.fsencode(name):
-                found.append(InterruptedSwap(entry, wd.path / entry / "data", _read_plain(opened[0], "data")))
-    return found
+    dirname = recovery_dirname(name)
+    path = wd.path / dirname
+    if _lstat_or_none(wd, dirname) is None:
+        return None
+    unknown = InterruptedSwap(dirname, path, None, "unknown")
+    with _opened_tmp(wd, dirname) as opened:
+        if opened is None:
+            return unknown
+        fd, owned = opened
+        parts = set(os.listdir(fd))
+        if not parts:
+            _remove_opened_dir(wd, fd, dirname, owned)
+            return None
+        state = _left_state(fd, parts, _HEADER + os.fsencode(name) + b"\n")
+        if state == "unknown":
+            return unknown
+        if state == "swapped":
+            return InterruptedSwap(dirname, path / "data", _read_plain(fd, "data"))
+        _empty_and_remove(wd, fd, dirname, owned)
+    return None
 
 
 def drop_interrupted(wd: WorkDir, left: InterruptedSwap) -> None:
-    """`interrupted_swaps` が返した一時ディレクトリを、中の `data` と目印ごと消す（呼び手が残りに失うものが無いと照らした後）。"""
+    """`interrupted_swap` が `swapped` で返した復旧用のディレクトリを、`data`・記録・ディレクトリの順に消す。
+
+    呼び手が、残りに失う編集が無いと照らした後に呼ぶ。`unknown` は NDF が作ったと確かめられないので消さない。
+    """
+    if left.kind != "swapped":
+        return
     with _opened_tmp(wd, left.dirname) as opened:
         if opened is None:
             return
         fd, owned = opened
-        for part in ("data", _TARGET):
-            with contextlib.suppress(FileNotFoundError):  # noqa: NDF402 ファイル: 無い名前は消すものが無い
-                os.unlink(part, dir_fd=fd)
-        _remove_opened_dir(wd, fd, left.dirname, owned)
+        if set(os.listdir(fd)) <= _PARTS:
+            _empty_and_remove(wd, fd, left.dirname, owned)
+
+
+def _left_state(fd: int, parts: set[str], head: bytes) -> Literal["prepared", "swapped", "unknown"]:
+    """復旧用のディレクトリ `fd` の記録と `data` から、どこで止まったかを決める（`interrupted_swap`）。
+
+    `prepared` は入れ替えの前か戻した後（`data` は準備した出力か無い）、`swapped` は入れ替えで外れた計画が `data` にある。
+    """
+    record = _read_plain(fd, _RECORD)
+    if not parts <= _PARTS or record is None:
+        return "unknown"
+    if len(record) <= len(head):
+        # 記録を書き終える前か、inode の行を足す前に止まった。`data` を作るのは記録の先頭行を書いた後である
+        complete = record == head
+        return "prepared" if head.startswith(record) and (complete or "data" not in parts) else "unknown"
+    line = record[len(head) :]
+    if not record.startswith(head) or not line.endswith(b"\n") or line.count(b"\n") != 1:
+        return "unknown"
+    data_st = _lstat_at(fd, "data")
+    if data_st is None or line == _inode_line(data_st):
+        return "prepared"
+    return "swapped" if stat.S_ISREG(data_st.st_mode) else "unknown"
+
+
+def _lstat_at(dir_fd: int, part: str) -> Optional[os.stat_result]:
+    try:
+        return os.stat(part, dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 無い名前は None
+        return None
 
 
 @contextlib.contextmanager

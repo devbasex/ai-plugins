@@ -110,20 +110,89 @@ def test_replace_unchanged_does_not_report_success_when_a_save_moved_in_without_
     assert (d / "f").read_text(encoding="utf-8") == "保存した"
 
 
-def test_leftovers_finds_an_interrupted_swap_of_the_name_and_drops_it(workdir, monkeypatch):
-    # 入れ替えた直後に止まった残りは、目印から名前ごとに見つかり、照らした後に消せる（PR 4831 r1-6）
+def test_leftover_of_a_swap_is_found_by_the_name_and_dropped(workdir, monkeypatch):
+    # 入れ替えた直後に止まった残りは、名前から決まる場所で見つかり、照らした後に消せる（PR 4831 r1-6・r2-8）
     d, _ = workdir
     (d / "f").write_text("前", encoding="utf-8")
     _hook_exchange(monkeypatch, fail_after=True)
     with worker_paths.open_workdir(d) as wd:
         with pytest.raises(worker_paths.RetiredKept):
             worker_paths_swap.replace_unchanged(wd, "f", "前".encode(), "後")
-        assert worker_paths_swap.interrupted_swaps(wd, "g") == []
-        (left,) = worker_paths_swap.interrupted_swaps(wd, "f")
-        assert left.data == "前".encode() and left.path.read_text(encoding="utf-8") == "前"
+        assert worker_paths_swap.interrupted_swap(wd, "g") is None
+        left = worker_paths_swap.interrupted_swap(wd, "f")
+        assert left.kind == "swapped" and left.data == "前".encode() and left.path.read_text(encoding="utf-8") == "前"
         worker_paths_swap.drop_interrupted(wd, left)
-        assert worker_paths_swap.interrupted_swaps(wd, "f") == []
+        assert worker_paths_swap.interrupted_swap(wd, "f") is None
     assert _leftovers(d) == ["f"]
+
+
+def _skip_cleanup(monkeypatch):
+    """強制終了の代わりに、復旧用のディレクトリの後始末を飛ばす（記述子だけ閉じる）。"""
+    monkeypatch.setattr(worker_paths_swap, "_clean_swap_dir", lambda wd, fd, *a, **k: os.close(fd))
+
+
+def test_output_left_while_preparing_is_dropped_without_asking(workdir, monkeypatch):
+    # 新しい内容を書いている途中で止まった残りは、入れ替えで外れた計画と見分け、打ち直したときに自分で片付ける（PR 4831 r2-5）
+    d, _ = workdir
+    (d / "f").write_text("前", encoding="utf-8")
+    _skip_cleanup(monkeypatch)
+
+    def partial(wd, fd, name, data, existing):
+        os.write(fd, data[:1])
+        os.close(fd)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(worker_paths_swap, "_fill_data", partial)
+    with worker_paths.open_workdir(d) as wd:
+        with pytest.raises(KeyboardInterrupt):
+            worker_paths_swap.replace_unchanged(wd, "f", "前".encode(), "後")
+        assert worker_paths_swap.interrupted_swap(wd, "f") is None
+    assert _leftovers(d) == ["f"] and (d / "f").read_text(encoding="utf-8") == "前"
+
+
+@pytest.mark.parametrize("parts", [(), ("record",)])
+def test_folder_left_while_cleaning_up_is_dropped(workdir, parts):
+    # 後始末は data・記録・ディレクトリの順なので、間で止まった残りも打ち直したときに見つかって片付く（PR 4831 r2-7）
+    d, _ = workdir
+    (d / "f").write_text("前", encoding="utf-8")
+    left = d / worker_paths_swap.recovery_dirname("f")
+    left.mkdir(mode=0o700)
+    if parts:
+        (left / "record").write_bytes(b"ndf-replace-unchanged 1\nf\n1 2\n")
+    with worker_paths.open_workdir(d) as wd:
+        assert worker_paths_swap.interrupted_swap(wd, "f") is None
+    assert _leftovers(d) == ["f"]
+
+
+@pytest.mark.parametrize("record", [None, b"ndf-replace-unchanged 1\ng\n1 2\n", b"\xe5\x88\xa5\n"])
+def test_folder_not_made_by_ndf_is_kept(workdir, record):
+    # NDF が作った形と確かめられないディレクトリは、名前と持ち主が合っても消さない（PR 4831 r2-4）
+    d, _ = workdir
+    left = d / worker_paths_swap.recovery_dirname("f")
+    left.mkdir(mode=0o700)
+    (left / "data").write_text("利用者の中身", encoding="utf-8")
+    if record is not None:
+        (left / "record").write_bytes(record)
+    with worker_paths.open_workdir(d) as wd:
+        found = worker_paths_swap.interrupted_swap(wd, "f")
+        assert found.kind == "unknown"
+        worker_paths_swap.drop_interrupted(wd, found)
+    assert (left / "data").read_text(encoding="utf-8") == "利用者の中身"
+
+
+def test_swap_lock_excludes_another_holder(workdir):
+    # 同じディレクトリの書き換えと復旧は順に行い、ほかの実行の入れ替えの途中を残りと読み違えない（PR 4831 r2-1）
+    import fcntl
+
+    d, _ = workdir
+    other = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with worker_paths.open_workdir(d) as wd, worker_paths_swap.swap_lock(wd):
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        os.close(other)
 
 
 def test_tmp_location_on_macos_reads_the_path_of_the_descriptor(workdir, monkeypatch):
