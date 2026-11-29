@@ -99,6 +99,31 @@ CANCEL_PREFIX = "cancel:"
 RECOVER_PREFIX = "recover:"
 
 
+def _next_stem(sid: str) -> str:
+    """スプリント `sid` の回答の後の next の起動のキーの、番号より前の部分（`next:<ID>:`）。"""
+    return f"{NEXT_PREFIX}{sid}:"
+
+
+def _next_key(sid: str, seq: int) -> str:
+    """スプリント `sid` へ回答（事象の番号 `seq`）の後の next を打つ起動のキー。"""
+    return f"{_next_stem(sid)}{seq}"
+
+
+def _cancel_key(sid: str) -> str:
+    """スプリント `sid` を中止する起動のキー。"""
+    return f"{CANCEL_PREFIX}{sid}"
+
+
+def _goal_key(sid: str, recovery: bool = False) -> str:
+    """スプリント `sid` へ `/goal` を入れ直す起動のキー。再開の指示による起動し直しなら `recover:<ID>`。"""
+    return f"{RECOVER_PREFIX if recovery else GOAL_PREFIX}{sid}"
+
+
+def _goal_sprint(key: str) -> Optional[str]:
+    """`/goal` を入れ直す起動のキー（`goal:<ID>`）ならそのスプリントの ID、ほかのキーなら None。"""
+    return key.removeprefix(GOAL_PREFIX) if key.startswith(GOAL_PREFIX) else None
+
+
 @dataclass(frozen=True)
 class Launch:
     """レーン `lane` の conductor を、行 `row` を始める入力で起動する手。`cancel` があればそのスプリントを中止する入力、
@@ -119,11 +144,11 @@ class Launch:
         if self.halt:
             return f"halt:{self.lane}/{self.row}"
         if self.goal:
-            return f"{RECOVER_PREFIX if self.recovery else GOAL_PREFIX}{self.goal}"
+            return _goal_key(self.goal, self.recovery)
         if self.cancel:
-            return f"{CANCEL_PREFIX}{self.cancel}"
+            return _cancel_key(self.cancel)
         if self.resume:
-            return f"{NEXT_PREFIX}{self.resume}:{self.seq}"
+            return _next_key(self.resume, self.seq)
         return f"{self.lane}/{self.row}"
 
     @property
@@ -384,7 +409,7 @@ def _instruction(work: dict[str, Any]) -> str:
 
 def _of_work(key: str, sid: str) -> bool:
     """起動のキーが、スプリント `sid` の続きの起動（回答の後・中止・目標の再設定・起動し直し）のものか。"""
-    return key.startswith(f"{NEXT_PREFIX}{sid}:") or key in (f"{CANCEL_PREFIX}{sid}", f"{GOAL_PREFIX}{sid}", f"{RECOVER_PREFIX}{sid}")
+    return key.startswith(_next_stem(sid)) or key in (_cancel_key(sid), _goal_key(sid), _goal_key(sid, recovery=True))
 
 
 def _open_works(state: RunState) -> list[dict[str, Any]]:
@@ -727,7 +752,7 @@ def _after_withdraw(state: RunState, act: Withdraw, value: Any, policy: Policy) 
 def _observe(state: RunState, policy: Policy) -> Observe:
     """読み直しの手。`/goal` の再起動を使い切ったスプリントを `spent` に載せ（アカウントを確かめ直さない）、済んだ再開の
     指示を `settled` に載せる（分類し直さない）。"""
-    goals = dict.fromkeys(h.key.removeprefix(GOAL_PREFIX) for h in state.history if h.key.startswith(GOAL_PREFIX))
+    goals = dict.fromkeys(sid for h in state.history if (sid := _goal_sprint(h.key)) is not None)
     return Observe(tuple(sid for sid in goals if not _relaunchable(state, Launch("", "", goal=sid), policy)), state.handled)
 
 
