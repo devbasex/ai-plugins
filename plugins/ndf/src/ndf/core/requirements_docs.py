@@ -9,9 +9,10 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import os
 import posixpath
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -58,16 +59,20 @@ def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]
             except FileNotFoundError:
                 raise RequirementsError("precondition", f"作業場所 {root} を開けない。作業場所を確かめて打ち直す") from None
             # 大文字と小文字を区別しない作業場所でも、`issues/` と要求仕様書の名前が記録された名前と同じものだけを読む
-            # （Git のツリーと同じ候補にする）
+            # （Git のツリーと同じ候補にする）。一覧は、要ると分かったディレクトリごとに 1 回だけ読み、残りの候補にも使う
+            # （記述子は照会の間ずっと開いているので、照会の中で番号が別のディレクトリを指すことは無い）
+            names = functools.cache(_entry_names)
             try:
-                wd = stack.enter_context(worker_paths.open_existing_subdir(top, _FOLDER)) if _recorded(top.fd, _FOLDER) else None
+                wd = stack.enter_context(worker_paths.open_existing_subdir(top, _FOLDER)) if _recorded(top.fd, _FOLDER, names) else None
             except FileNotFoundError:
                 wd = None
             if wd is None:
                 worker_paths.check_unshared(top)
                 return {}
             worker_paths.check_unshared(wd)
-            paths = [path for path in map(issue_docs.requirements_path, sorted(numbers)) if _recorded(wd.fd, posixpath.basename(path))]
+            paths = [
+                path for path in map(issue_docs.requirements_path, sorted(numbers)) if _recorded(wd.fd, posixpath.basename(path), names)
+            ]
             # 書き込み権限と ACL は、本文を読むのと同じ記述子で確かめる（種類とオーナーは開く前にも確かめる）。`check_owned` を
             # 重ねると、同じファイルの所属の判定（アカウントとグループの全件の列挙）が 2 回になる
             found = {path: worker_paths.read_bytes(wd, posixpath.basename(path), trusted=True) for path in paths}
@@ -78,8 +83,8 @@ def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]
     return {path: raw for path, raw in found.items() if raw is not None}
 
 
-def _recorded(dir_fd: int, name: str) -> bool:
-    """`dir_fd` のディレクトリに、記録された名前が `name` と同じエントリがあるか。
+def _recorded(dir_fd: int, name: str, names: Callable[[int], set[str]]) -> bool:
+    """`dir_fd` のディレクトリに、記録された名前が `name` と同じエントリがあるか。`names` は `_entry_names` を照会ごとに覚えたもの。
 
     名前で開くと、大文字と小文字を区別しないファイルシステムでは別の名前のエントリも開くため、確かめてから読む。
     区別するファイルシステムでは名前の `stat` だけで決め、ディレクトリの一覧は読まない（検索権限だけで読めるディレクトリも読む）。
@@ -91,7 +96,7 @@ def _recorded(dir_fd: int, name: str) -> bool:
         return False
     if not _folds_case(dir_fd, name, here):
         return True
-    return name in _entry_names(dir_fd)
+    return name in names(dir_fd)
 
 
 def _folds_case(dir_fd: int, name: str, here: os.stat_result) -> bool:
@@ -205,26 +210,29 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
     take(worktree_candidates(root, frozenset(left)), _WORKTREE, None)
     if left:
         start = base_commit(git, remote, base)
-        # 履歴に削除の記録が無い番号だけ、起点のツリーの一覧を履歴と同じ環境で取り、その本文を履歴の本文と同じ 1 回の
-        # `cat-file` で読む。履歴で見つかる番号には起点のツリーを読まない（その失敗で止めず、費用も足さない）
+        # 履歴に削除の記録が無い番号が 1 つでもあれば、起点のツリーの一覧を履歴と同じ環境で照会の全部の番号について 1 回で
+        # 取り、その本文を履歴の本文と同じ 1 回の `cat-file` で読む。削除の記録があっても最終版に選ばれない番号（消した後で
+        # 戻した、など）も、この結果を使う。全部の番号に削除の記録があれば、起点のツリーを読まない
+        pending = frozenset(left)
         listed: list[tuple[str, str, str]] = []
-        asked: set[int] = set()
+        asked = False
 
         def base_tree(local: Git, rest: frozenset[int]) -> list[str]:
-            asked.update(rest)
-            listed.extend(_listed(local, start, rest))
+            nonlocal asked
+            asked = True
+            listed.extend(_listed(local, start, pending))
             return [object_id for mode, object_id, _ in listed if mode in REGULAR_MODES]
 
-        deleted, read = requirements_history.branch_deleted_reading(git, start, frozenset(left), base_tree)
+        deleted, read = requirements_history.branch_deleted_reading(git, start, pending, base_tree)
         for number, gone in deleted.items():
             found[number] = parse_doc(gone.path, gone.raw, source=_HISTORY, commit=gone.commit, repo=repo)
             left.discard(number)
-        rest = {issue_docs.requirements_path(n) for n in left}
-        take(_bodies(start, [entry for entry in listed if entry[2] in rest], read), _TREE, start)
-        # 削除の記録があっても選ばれなかった番号（消した後で戻した、など）は、起点のツリーを別に読む
-        late = frozenset(left - asked)
-        if late:
-            take(tree_candidates(git, start, late), _TREE, start)
+        if asked:
+            rest = {issue_docs.requirements_path(n) for n in left}
+            take(_bodies(start, [entry for entry in listed if entry[2] in rest], read), _TREE, start)
+        elif left:
+            # 全部の番号に削除の記録があり、選ばれなかった番号があるときだけ、起点のツリーを別に読む
+            take(tree_candidates(git, start, frozenset(left)), _TREE, start)
     return Lookup(found, tuple(sorted(left)))
 
 

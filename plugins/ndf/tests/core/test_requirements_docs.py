@@ -567,8 +567,8 @@ def test_lookup_reads_the_history_and_the_base_tree_within_the_limit(tmp_path: P
     assert got.missing == (10, 11)
     # このブランチで消えた要求仕様書と起点のツリーの要求仕様書の本文は、1 回の `cat-file` でまとめて読む（詳細設計の上限）
     assert Counter(git.started) == {"rev-parse": 2, "log": 1, "ls-tree": 1, "cat-file": 1}
-    # 起点のツリーは `issues/` の全体でなく、履歴に削除の記録が無い番号のパスだけを一覧にする
-    assert git.listed == [tuple(f"issues/issue-{n}-requirements.md" for n in (9, 10, 11))]
+    # 起点のツリーは `issues/` の全体でなく、照会の番号のパスだけを 1 回で一覧にする
+    assert git.listed == [tuple(f"issues/issue-{n}-requirements.md" for n in (7, 9, 10, 11))]
 
 
 def test_lookup_reads_numbers_found_in_the_history_without_the_base_tree(tmp_path: Path) -> None:
@@ -588,6 +588,23 @@ def test_lookup_reads_the_base_tree_for_a_number_restored_on_the_branch(tmp_path
     got = _counted_lookup(tmp_path, git)
     assert (got.docs[7].source, got.docs[7].commit) == ("tree", BASE)
     assert git.listed == [(PATH,)]
+
+
+def test_lookup_shares_the_base_tree_between_unrecorded_and_restored_numbers(tmp_path: Path) -> None:
+    # 削除の記録が無い番号と消した後で戻した番号が混ざっても、起点のツリーの一覧と本文の読み出しは 1 回ずつ
+    restored = ("tree", {"issue-7-requirements.md": ("100644", OLD)})
+    store = {
+        OLD: ("blob", _doc_text(7).encode()),
+        NINE_ID: ("blob", _doc_text(9).encode()),
+        f"{KEPT}:issues": restored,
+        f"{DELETE}:issues": restored,
+    }
+    log = [(DELETE, (KEPT,), [("D", PATH, OLD, "100644")])]
+    git = _counting([("100644", "blob", OLD, PATH), ("100644", "blob", NINE_ID, NINE)], store, log)
+    got = _counted_lookup(tmp_path, git, 7, 9)
+    assert {n: (d.source, d.commit) for n, d in got.docs.items()} == {7: ("tree", BASE), 9: ("tree", BASE)}
+    assert Counter(git.started) == {"rev-parse": 2, "log": 1, "ls-tree": 1, "cat-file": 1}
+    assert git.listed == [(PATH, NINE)]
 
 
 def test_lookup_reads_the_given_ref_with_one_listing_and_one_read(tmp_path: Path) -> None:
@@ -752,3 +769,16 @@ def test_tree_candidates_stop_on_a_directory_of_the_name(repo: Path) -> None:
     (repo / PATH / "x.md").write_text("x\n", encoding="utf-8")
     at = _commit(repo, "directory")
     _stops(lambda: docs.tree_candidates(Git(repo), at, frozenset({7})))
+
+
+def test_worktree_candidates_list_each_folder_once_on_a_case_folding_filesystem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 区別しないファイルシステムでも、一覧の列挙は照会ごとに根と `issues/` の 1 回ずつで、候補の数だけ増えない
+    _write(tmp_path)
+    _write(tmp_path, NINE, 9)
+    listed: list[int] = []
+    monkeypatch.setattr(docs, "_folds_case", lambda *a: True)
+    monkeypatch.setattr(
+        docs, "_entry_names", lambda fd: listed.append(fd) or {"issues", "issue-7-requirements.md", "issue-9-requirements.md"}
+    )
+    assert sorted(docs.worktree_candidates(tmp_path, frozenset({7, 9, 10}))) == [PATH, NINE]
+    assert len(listed) == len(set(listed)) == 2

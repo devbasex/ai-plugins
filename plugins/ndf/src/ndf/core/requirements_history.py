@@ -66,7 +66,8 @@ class _History:
     ) -> None:
         self.parents = parents
         self.numbers = numbers
-        self.touches = [t for t in touches if _doc_number(t.path) in numbers]
+        wanted = _paths(numbers)
+        self.touches = [t for t in touches if t.path in wanted]
         # パスごとの、削除したコミットと削除直前の blob の id
         self.deletions: dict[str, dict[str, str]] = {}
         # （パス・削除したコミット）ごとの削除直前のモード
@@ -239,9 +240,12 @@ def _walk(starts: Iterable[str], step: Callable[[str], Iterable[str]]) -> frozen
     return frozenset(seen)
 
 
-def _doc_number(path: str) -> Optional[int]:
-    # 末尾に改行を持つ名前は `cat-file` の指定の行を崩すので読まない
-    return issue_docs.requirements_issue(path) if path.endswith(".md") else None
+def _paths(numbers: Iterable[int]) -> dict[str, int]:
+    """番号の要求仕様書のパスから番号への表。履歴のパスはこの表と一致するものだけを読み、パスから番号を判定しない。
+
+    一致だけを見るので、末尾に改行を持つ名前（`cat-file` の指定の行を崩す）も読まない。
+    """
+    return {issue_docs.requirements_path(n): n for n in numbers}
 
 
 def _undecidable(reason: str, candidates: Mapping[str, Mapping[str, str]]) -> RequirementsError:
@@ -290,8 +294,8 @@ def branch_deleted_reading(
     """`branch_deleted` の結果と、`also` の指定のオブジェクトを、本文の読み出し（`cat-file`）1 回以下で返す。
 
     `also` は、同じ環境の `Git` と、履歴に削除の記録が無い（履歴では見つからない）番号を受けて、履歴の本文と一緒に読む
-    オブジェクトの指定を返す（起点のツリーの要求仕様書など）。そうした番号が無ければ呼ばない。履歴で見つかる番号の読み出しは
-    `also` の成否に依存しない。読んだ（種類・中身）を指定ごとに 2 つ目の値で返し、`cat-file` を照会ごとに 1 回以下にする。
+    オブジェクトの指定を返す（起点のツリーの要求仕様書など）。そうした番号が無ければ呼ばない。呼んだときは、`also` の失敗で
+    照会全体が止まる。読んだ（種類・中身）を指定ごとに 2 つ目の値で返し、`cat-file` を照会ごとに 1 回以下にする。
     git を読めない・履歴が浅いときは `RequirementsError("precondition")`。`also` が送る `RequirementsError` はそのまま通す。
     """
     try:
@@ -300,8 +304,13 @@ def branch_deleted_reading(
             raise RequirementsError("precondition", "履歴が浅いので消えた要求仕様書を探せない。`git fetch --unshallow` の後で打ち直す")
         with git.isolated(objects, len(head)) as local:
             log = local.name_status_log([head], [base])
-            touches = [Touch(commit, path, status, old, mode) for commit, _, files in log for status, path, old, mode in files]
-            rest = numbers - {_doc_number(t.path) for t in touches if t.status == "D"}
+            # 照会の番号のパスだけを 1 回で絞り、削除の記録の有無と `_History` の候補の両方に使う
+            wanted = _paths(numbers)
+            touches = [
+                Touch(commit, path, status, old, mode) for commit, _, files in log for status, path, old, mode in files if path in wanted
+            ]
+            removed = {t.path for t in touches if t.status == "D"}
+            rest = frozenset(n for path, n in wanted.items() if path not in removed)
             extra = list(dict.fromkeys(also(local, rest))) if rest else []
             parents = {commit: above for commit, above, _ in log}
             read: dict[str, Optional[tuple[str, Any]]] = {}
