@@ -39,9 +39,9 @@
   - `progress/lane/launch.py`（`read_spawn`）
   - `progress/plan/run.py`（`launch_lane` の打ち直し）
   - `contracts/schemas/io/relay.result.schema.json`
-  - `tests/domains/relay/test_relay_hub.py`
+  - `tests/domains/relay/test_relay_hub.py`・`test_relay_hub_seat.py`・`_hub_fakes.py`（ハブのテストが行数の上限を超えるので、席なしのテストと共有の偽物を分ける）
   - `tests/progress/test_plan_run.py`・`test_lane_launch.py`
-- **変更内容:** `no-seat` の断りと、起動の許可を通した打ち直し。打ち直しは同じステップで選んだ導入先を使う（`launch.replace` に渡す `Seat` の `entry`）。打ち直しは `--unseated` を付け、ハブは置き換えの直前に排他の中で今の登録が今も席なしかを確かめる（応答の後に同じ名前で登録した別の作業を置き換えない）
+- **変更内容:** `no-seat` の断りと、起動の許可を通した打ち直し。打ち直しは同じステップで選んだ導入先を使う（`launch.replace` に渡す `Seat` の `entry`）。打ち直しは断りの項目の登録の識別子を `--unseated` に渡し、旧版のハブが知らない種別（`replace-unseated`）で頼む。ハブは、別のラッパーのバージョンの記録を待つ前に、排他の中で今の登録の識別子が同じで今も席なしかを確かめる（応答の後に同じ名前で登録した別の作業を置き換えない。確かめる時点の正本は設計書の[「席が無い続きの起動」](./issue-4575-design.md#席が無い続きの起動)の本文）
 - **満たす受け入れ条件:** 13
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理
 

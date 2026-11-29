@@ -20,10 +20,12 @@
 - ラッパーの保存先（プラグインの `bin/ndf`）が無ければ、理由と打ち直しのコマンドを返す（#2583）
 - バージョンの違うラッパーが動いていれば起動しない（3341-2。`hub_decide.mixed`）。バージョンが未記録の今のバージョンの保存先のラッパーは
   起動の途中のこともあるので、記録を短く待ってから判定する（`registry.for_mix`。#4575 の決定 7）
-- 登録簿に行が無いか席が空の続きの起動は、`items` に `{"refusal": "no-seat", "name"}` を載せて断る。頼む側は起動の許可を通して
-  `--seated` を外し、許可が数えた `--held` と `--unseated` を渡して打ち直す（#4575 の決定 6）。席が空でも役か計画が要求と違う行は
-  項目なしで断る。`unseated` の打ち直しは、上限の判定の前にハブの排他の中で今の登録が今も `no-seat` に当たるかを確かめ、
-  応答の後に別の作業が同じ名前で登録していれば置き換えずに断る
+- 登録簿に行が無いか席が空の続きの起動は、`items` に `{"refusal": "no-seat", "name", "registration"}`（`registration` は登録の識別子）を
+  載せて断る。頼む側は起動の許可を通して `--seated` を外し、許可が数えた `--held` と `--unseated <登録の識別子>` を渡して打ち直す
+  （#4575 の決定 6）。席が空でも役か計画が要求と違う行は項目なしで断る。打ち直しの要求の種別は `replace-unseated` で、登録簿を
+  確かめない旧版のハブは「知らないリクエスト」で断り、頼む側は対応版のハブが処理するまで書き直す。打ち直しは、バージョンの記録を
+  待つ前にハブの排他の中で、今の登録の識別子が引き継いだ識別子と同じで今も `no-seat` に当たるかを確かめ、応答の後に同じ名前で別の登録が
+  できていれば置き換えずに断る
 - 再起動の結果に、待ちを抱えた実行の一覧（`ndf plan pending`）を載せる（docs/specifications/ndf-rebuild.md の決定 86）
 - リクエストには頼んだ側の導入（プラグインの根とバージョン）を載せ、起動・再起動はリレーハブ自身ではなくその導入の
   `bin/ndf` とバージョンで行う（#3909。更新前に起動したコマンドがリレーハブでも、新しい導入を選んだ頼みを旧版で起動しない）。
@@ -34,6 +36,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import hashlib
 import json
 import os
 import time
@@ -57,7 +60,13 @@ RETIRED_KEYS = ("starts",)
 REQUESTS_DIR = "requests-v2"
 # 置き換えの起動の要求の種別と、知らない種別への回答の頭（旧版のハブも同じ文で返す）
 REPLACE = "replace"
+# 席なし（no-seat）の応答の後の打ち直しの種別。`replace` と分け、登録簿を確かめない旧版のハブには「知らないリクエスト」で断らせる
+# （旧版が通常の置き換えとして上限だけで通し、応答の後に同じ名前で登録した別の作業を止めない。#4575 の決定 6）
+REPLACE_UNSEATED = "replace-unseated"
+REPLACE_KINDS = (REPLACE, REPLACE_UNSEATED)
 UNKNOWN_KIND = "知らないリクエスト"
+# 登録が無いときの登録の識別子（`registration_id`）
+NO_REGISTRATION = "unregistered"
 
 
 class Outcome(NamedTuple):
@@ -162,12 +171,13 @@ def _write_request(base: Path, payload: Mapping[str, Any]) -> tuple[Path, Path]:
 def _unknown_to_older_hub(request: Mapping[str, Any], data: Mapping[str, Any]) -> bool:
     """置き換えの要求を、その種別を知らない旧版のハブが断った回答か。"""
     kind = request.get("kind")
-    return kind == REPLACE and data.get("cause") == "invalid" and data.get("summary") == f"{UNKNOWN_KIND}: {kind}"
+    return kind in REPLACE_KINDS and data.get("cause") == "invalid" and data.get("summary") == f"{UNKNOWN_KIND}: {kind}"
 
 
 def _carries_cap(request: Mapping[str, Any]) -> bool:
     """要求に頼む側の上限を載せるか（再起動と、席を指定しない起動）。"""
-    return request.get("kind") in ("restart", "spawn") or (request.get("kind") == REPLACE and not request.get("seated"))
+    kind = request.get("kind")
+    return kind in ("restart", "spawn", REPLACE_UNSEATED) or (kind == REPLACE and not request.get("seated"))
 
 
 def _requested_cap(environ: Mapping[str, str]) -> dict[str, Any]:
@@ -232,7 +242,7 @@ def handle(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     """リクエスト 1 本を処理する。起動・再起動は頼んだ側の導入で行う（`requester`）。"""
     kind = req.get("kind")
     try:
-        if kind in ("spawn", REPLACE):
+        if kind in ("spawn", *REPLACE_KINDS):
             return spawn(requester(ctx, req), req)
         if kind == "restart":
             return restart(requester(ctx, req), str(req["name"]))
@@ -278,7 +288,7 @@ def _next_name(taken: set[str]) -> str:
 def spawn(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     """新しく起動する。`replace` なら同じ名前のラッパーを、止める前に上限を判定してから置き換える（#3989 の決定 7）。"""
     entries = registry.read_registry(hub_dir(ctx.state_dir))
-    replacing, seat = req.get("kind") == REPLACE, req.get("seat")
+    replacing, seat = req.get("kind") in REPLACE_KINDS, req.get("seat")
     admitted = _spawn_admitted(ctx, req, entries, replacing)
     if isinstance(admitted, Outcome):
         return admitted
@@ -286,6 +296,8 @@ def spawn(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     entry: dict[str, Any] = {k: req.get(k) for k in ("cwd", "args", "role", "plan")}
     # 席を持たない起動も `seat` のキーを書く（キーの無い行は席を書く前のバージョンの行として扱う。_seated_ok）
     entry["seat"] = seat if replacing else None
+    # 起動ごとに違う値。同じ中身で登録し直した別の起動も、登録の識別子（`registration_id`）で見分ける（#4575 の決定 6）
+    entry["launch"] = uuid.uuid4().hex[:12]
     env = _checked_env(ctx, name, entry)
     if isinstance(env, Outcome):
         return env
@@ -313,8 +325,10 @@ def _spawn_admitted(
     asked = _asked_name(req)
     if asked is not None:
         registry.wrapper_dir(ctx.state_dir, asked)  # 名前の形を記録を待つ前に確かめる（違えば RegistryError）
-    unseated = replacing and bool(req.get("unseated")) and not req.get("seated")
-    if unseated and asked is not None:
+    unseated = req.get("kind") == REPLACE_UNSEATED
+    if unseated:
+        if asked is None:
+            return Outcome(False, f"{REPLACE_UNSEATED} は名前を要する", "invalid")
         # 席なしからの打ち直しの確かめは登録簿だけで決まるので、別のラッパーの記録を待つ前に断る（排他を長く持たない）
         refused = _unseated_ok(entries, asked, str(req.get("seat")), req)
         if refused is not None:
@@ -336,9 +350,7 @@ def _spawn_admitted(
     if req.get("seated"):
         refused = _seated_ok(entries, name, str(req.get("seat")), req)
     else:
-        refused = _unseated_ok(entries, name, str(req.get("seat")), req) if unseated and asked is None else None
-        if refused is None:
-            refused = _over_cap(ctx, running, name if replacing else None, _held(req) if replacing else ())
+        refused = _over_cap(ctx, running, name if replacing else None, _held(req) if replacing else ())
     return (name, target) if refused is None else refused
 
 
@@ -407,7 +419,8 @@ def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, r
     if differs:
         asked = {k: req.get(k) for k in differs}
         return Outcome(False, f"{name} の登録は席が空で、役割・計画 {differs} が要求 {asked} と違う。{check}", "refused")
-    items = [{"refusal": named_cap.NO_SEAT, "name": name}]
+    # 頼む側は登録の識別子を打ち直しへ引き継ぎ、ハブは打ち直しの時点の識別子と比べる（応答の後に作られた別の登録を置き換えない）
+    items = [{"refusal": named_cap.NO_SEAT, "name": name, "registration": registration_id(entry)}]
     why = f"{name} の登録に席 {seat} が無い（登録が無いか席が空）。上限の判定を伴う続きの起動は、計画の起動の経路（`ndf lanes run`）が打ち直す"
     return Outcome(False, why, "refused", items)
 
@@ -418,18 +431,31 @@ def _check_hint(name: str) -> str:
 
 
 def _unseated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, req: Mapping[str, Any]) -> Optional[Outcome]:
-    """席なしからの打ち直し（要求の `unseated`。`no-seat` の応答の後に `--seated` を外した起動）の確かめ。通れば None（続けて上限を判定する）。
+    """席なしからの打ち直し（種別 `replace-unseated`。`no-seat` の応答の後に `--seated` を外した起動）の確かめ。通れば None（続けて上限を判定する）。
 
     頼む側が `no-seat` を受け取ってから打ち直すまでに、別の作業が同じ名前で登録されることがある。上限の判定だけで通すとその作業の
-    ラッパーを止めて置き換えるので、ハブの排他の中で読んだ今の登録簿で、`_seated_ok` が今も `no-seat` を返す登録（行が無いか、席が空で
-    役と計画が要求と違わない）かを確かめる。そうでなければ、置き換えずに項目なしで断る（#4575 の決定 6）。
+    ラッパーを止めて置き換えるので、ハブの排他の中で読んだ今の登録簿で次の 2 つを確かめ、どちらかが違えば置き換えずに項目なしで断る
+    （#4575 の決定 6）。
+
+    - 今の登録の識別子（`registration_id`）が、応答の `registration` から頼む側が引き継いだ要求の `seen` と同じ（応答の時に登録が無かった名前へ、
+      後から役割も計画も付けずに手で起動した登録も、識別子が変わるので断る）
+    - `_seated_ok` が今も `no-seat` を返す登録（行が無いか、席が空で役と計画が要求と違わない）
     """
-    got = _seated_ok(entries, name, seat, req)
-    if got is not None and any(isinstance(i, dict) and i.get("refusal") == named_cap.NO_SEAT for i in got.items):
-        return None
     entry = entries.get(name)
+    got = _seated_ok(entries, name, seat, req)
+    no_seat = got is not None and any(isinstance(i, dict) and i.get("refusal") == named_cap.NO_SEAT for i in got.items)
+    if no_seat and req.get("seen") == registration_id(entry):
+        return None
     current = None if entry is None else {k: entry.get(k) for k in ("role", "plan", "seat")}
     return Outcome(False, f"{name} の登録が席なしの応答の後に変わった（今の登録 {current}）。{_check_hint(name)}", "refused")
+
+
+def registration_id(entry: Optional[Mapping[str, Any]]) -> str:
+    """登録の行の識別子（行が無ければ `unregistered`）。行の中身（起動ごとに違う `launch` を含む）の要約で、登録し直せば変わる。"""
+    if entry is None:
+        return NO_REGISTRATION
+    text = json.dumps(dict(entry), sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def _preflight(ctx: Context, name: str, entry: Mapping[str, Any]) -> Optional[Outcome]:

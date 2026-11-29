@@ -298,7 +298,7 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
     except launch.Unsupported as exc:
         return {"ok": False, "final": True, "detail": str(exc)}
 
-    def go(held: tuple[str, ...] = (), seated: bool = False, chosen: Path | None = None, unseated: bool = False) -> dict[str, Any]:
+    def go(held: tuple[str, ...] = (), seated: bool = False, chosen: Path | None = None, unseated: str | None = None) -> dict[str, Any]:
         # 前の行を終えた conductor のラッパーも同じ名前で残るので、置き換えて起動する。止めるのはハブが上限を判定した後（#3989 の決定 7）。
         # `held` は起動の許可が数えた、実行中の行を持つレーン（ラッパーの生死を問わない。ハブが動いているラッパーとの和集合を数える。決定 3）
         got = launch.Seat(seat, seated, held, chosen, unseated)
@@ -314,9 +314,12 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
     if not got.get("no_seat"):
         return got
     # 登録簿に席が無い（手で起動したレーンなど）。起動の許可（レーン数の上限の判定）を通して、席の指定を外して打ち直す。導入先は
-    # 選び直さない（#4575 の決定 6）。上限に当たれば起動の待ちで、失敗に数えない。`unseated` で、応答の後に同じ名前で登録した
-    # 別の作業をハブが置き換えないよう、今の登録が今も席なしかを確かめさせる
-    retried = machine.admitted(own, wrapper, lambda: launch.wrappers(), lambda held: go(held, chosen=chosen, unseated=True), where)
+    # 選び直さない（#4575 の決定 6）。上限に当たれば起動の待ちで、失敗に数えない。応答の登録の識別子を `unseated` で渡し、応答の後に
+    # 同じ名前で登録した別の作業をハブが置き換えないよう、今の登録の識別子が同じで今も席なしかを確かめさせる
+    mark = got.get("registration")
+    if not isinstance(mark, str):
+        return got  # 識別子の無い断りでは、応答の後の登録と見分けられないので打ち直さない
+    retried = machine.admitted(own, wrapper, lambda: launch.wrappers(), lambda held: go(held, chosen=chosen, unseated=mark), where)
     return {**retried, "no_seat": True}
 
 

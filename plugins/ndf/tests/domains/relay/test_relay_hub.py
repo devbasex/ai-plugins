@@ -19,77 +19,15 @@ from ndf.contracts import limits, named_cap
 from ndf.domains.relay import hub, registry, switch_decide
 from ndf.domains.relay.tmux import Done, Tmux, new_session_args
 
-VERSION = "11.0.0-dev.4"
-
-
-class FakeTmux:
-    """セッションを作ると、ラッパーの代わりに錠を持ち状態を書く（`boots` が偽なら何もしない）。"""
-
-    def __init__(self, state_dir: Path, hold, boots: bool = True):
-        self.state_dir = state_dir
-        self.hold = hold
-        self.boots = boots
-        self.sessions: dict[str, int] = {}
-        self.started: list[tuple[str, dict]] = []
-        self.commands: list[list[str]] = []
-
-    def has(self, name):
-        return name in self.sessions
-
-    def start(self, name, cwd, command, env):
-        self.started.append((name, dict(env)))
-        self.commands.append(list(command))
-        if self.boots:
-            d = registry.wrapper_dir(self.state_dir, name)
-            fd = self.hold(d / registry.LOCK_FILE)
-            registry.write_state(d, {"version": VERSION, "state": "running", "reason": "セグメント 1 を始めた"})
-            self.sessions[name] = fd
-        return Done(True, "")
-
-    def kill(self, name):
-        fd = self.sessions.pop(name, None)
-        if fd is not None:
-            os.close(fd)
-        return Done(True, "")
-
-    def close(self):
-        for name in list(self.sessions):
-            self.kill(name)
-
-
-class Clock:
-    def __init__(self):
-        self.now = 0.0
-
-    def __call__(self):
-        return self.now
-
-    def sleep(self, seconds):
-        self.now += seconds
+from ._hub_fakes import VERSION, Clock, hub_ctx
+from ._hub_fakes import no_seat as _no_seat
+from ._hub_fakes import replace as _replace
+from ._hub_fakes import spawned as _spawned
 
 
 @pytest.fixture
 def ctx(tmp_path, hold_lock):
-    root = tmp_path / "plugin"
-    (root / "bin").mkdir(parents=True)
-    (root / "bin" / "ndf").write_text("#!/bin/sh\n", encoding="utf-8")
-    clock = Clock()
-    tmux = FakeTmux(tmp_path / "state", hold_lock)
-    c = hub.Context(
-        state_dir=tmp_path / "state",
-        plugin_root=root,
-        version=VERSION,
-        environ={"NDF_STATE_HOME": str(tmp_path / "old"), "GIT_ASKPASS": "/vscode", "NDF_RELAY_MAX_NAMED": "2"},
-        tmux=tmux,
-        started=hub.Wait(1.0, 0.1),
-        stop_wait=hub.Wait(1.0, 0.1),
-        hub_wait=hub.Wait(5.0, 0.1),
-        pending=lambda: {"runs": [{"id": "r1"}], "note": ""},
-        sleep=clock.sleep,
-        monotonic=clock,
-    )
-    yield c
-    tmux.close()
+    yield from hub_ctx(tmp_path, hold_lock)
 
 
 def test_spawn_confirms_the_wrapper_is_up_and_registers_it(ctx):
@@ -376,15 +314,6 @@ def test_spawn_with_a_malformed_name_starts_no_tmux_session(ctx, name):
 # --- 上限の値と置き換えの起動（#3989 の決定 3・4・7） ---------------------------------------------------
 
 
-def _spawned(ctx, *names):
-    for name in names:
-        assert hub.submit(ctx, {"kind": "spawn", "name": name}).ok
-
-
-def _replace(name, seat="lane:x:r1", seated=False, **extra):
-    return {"kind": hub.REPLACE, "name": name, "seat": seat, "seated": seated, **extra}
-
-
 def test_a_cap_refusal_names_the_count_and_the_cap(ctx):
     _spawned(ctx, "t1", "t2")
     got = hub.submit(ctx, {"kind": "spawn", "name": "t3"})
@@ -506,7 +435,7 @@ def test_a_continuing_start_without_the_same_seat_is_refused(ctx, name, seat):
     assert hub.submit(ctx, _replace("t1")).ok
     got = hub.submit(ctx, _replace(name, seat=seat, seated=True))
     assert got.cause == "refused" and "席" in got.summary and len(ctx.tmux.started) == 1
-    assert got.items == ([] if name == "t1" else [{"refusal": named_cap.NO_SEAT, "name": name}])
+    assert got.items == ([] if name == "t1" else [_no_seat(name)])
     # 理由は `--seated` を外す指示を書かない（外すのは頼む側が守る取り決め。利用者が直接外すと `--held` が渡らない）
     assert "--seated" not in got.summary and ("ndf lanes run" in got.summary) == (name != "t1")
 
@@ -724,61 +653,6 @@ def test_4575_a_wrapper_of_another_major_blocks_spawn_and_restart(ctx):
     restart = hub.submit(ctx, {"kind": "restart", "name": "t1"})
     assert spawn.cause == restart.cause == "precondition" and "t2（10.9.0）" in spawn.summary
     assert ctx.tmux.has("t1") and len(ctx.tmux.started) == 2
-
-
-def test_4575_a_continuing_start_on_an_empty_seat_is_refused_with_no_seat(ctx):
-    """席が空の登録への続きの起動は、`no-seat` の項目を添えて断る（行が無い場合は上の別席のテストが確かめる。決定 6）。"""
-    _spawned(ctx, "t1")
-    got = hub.submit(ctx, _replace("t1", seated=True))
-    assert (got.cause, got.items) == ("refused", [{"refusal": named_cap.NO_SEAT, "name": "t1"}])
-    assert len(ctx.tmux.started) == 1
-
-
-@pytest.mark.parametrize("other", [{"role": "lane", "plan": "other"}, {"role": "other", "plan": "p6"}])
-def test_4575_an_empty_seat_of_another_work_is_refused_without_no_seat(ctx, other):
-    """席が空でも、登録の役か計画が要求と違う行は別の作業の行なので、`no-seat` の項目なしで断る（打ち直しで置き換えさせない。決定 6）。"""
-    assert hub.submit(ctx, {"kind": "spawn", "name": "t1", "role": "lane", "plan": "p6"}).ok
-    got = hub.submit(ctx, _replace("t1", seated=True, **other))
-    assert (got.cause, got.items) == ("refused", []) and "ndf relay ls" in got.summary
-    assert ctx.tmux.has("t1") and len(ctx.tmux.started) == 1
-    got = hub.submit(ctx, _replace("t1", seated=True, role="lane", plan="p6"))
-    assert got.items == [{"refusal": named_cap.NO_SEAT, "name": "t1"}]
-
-
-def test_4575_a_retry_after_no_seat_replaces_only_while_the_name_is_still_without_a_seat(ctx):
-    """席なしからの打ち直し（`unseated`）は、今の登録が今も席なしのときだけ上限の判定へ進み置き換える（決定 6）。"""
-    assert hub.submit(ctx, {"kind": "spawn", "name": "t1", "role": "lane", "plan": "p6"}).ok
-    named_cap.write(ctx.state_dir, 3)
-    assert hub.submit(ctx, _replace("t1", unseated=True, role="lane", plan="p6")).ok
-    assert len(ctx.tmux.started) == 2 and registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]["seat"] == "lane:x:r1"
-
-
-@pytest.mark.parametrize("other", [{"seat": "lane:y:r9"}, {"role": "other"}, {"plan": "other"}])
-def test_4575_a_retry_after_no_seat_keeps_another_work_registered_meanwhile(ctx, other):
-    """`no-seat` の応答の後に別の作業が同じ名前で登録していれば、打ち直しは上限に空きがあっても置き換えずに項目なしで断る（決定 6）。"""
-    mine = {"role": "lane", "plan": "p6"}
-    named_cap.write(ctx.state_dir, 3)
-    if "seat" in other:
-        assert hub.submit(ctx, _replace("t1", seat=other["seat"], **mine)).ok
-    else:
-        assert hub.submit(ctx, {"kind": "spawn", "name": "t1", **{**mine, **other}}).ok
-    started = len(ctx.tmux.started)
-    got = hub.submit(ctx, _replace("t1", unseated=True, **mine))
-    assert (got.cause, got.items) == ("refused", []) and "ndf relay ls" in got.summary
-    assert ctx.tmux.has("t1") and len(ctx.tmux.started) == started
-
-
-def test_4575_a_retry_refused_by_the_registry_does_not_wait_for_other_wrappers(ctx, hold_lock):
-    """登録簿だけで断りが決まる打ち直しは、別のラッパーのバージョンの記録を待たずに断る（時計は偽物）。"""
-    assert hub.submit(ctx, {"kind": "spawn", "name": "t1", "role": "other", "plan": "p6"}).ok
-    fd = _bare(hold_lock, ctx, "t2")
-    slept = []
-    ctx.sleep = slept.append
-    try:
-        got = hub.submit(ctx, _replace("t1", unseated=True, role="lane", plan="p6"))
-    finally:
-        os.close(fd)
-    assert (got.cause, got.items, slept) == ("refused", [], [])
 
 
 def _bare(hold_lock, ctx, name):

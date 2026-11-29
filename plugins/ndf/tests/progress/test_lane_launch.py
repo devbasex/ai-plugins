@@ -164,7 +164,7 @@ def test_spawn_reports_a_refusal_or_a_broken_output_as_a_failure(tmp_path):
     [
         (launch.Seat("lane:x:r1"), ["--replace", "--seat", "lane:x:r1"]),
         (launch.Seat("lane:x:r1", True), ["--replace", "--seat", "lane:x:r1", "--seated"]),
-        (launch.Seat("lane:x:r1", unseated=True), ["--replace", "--seat", "lane:x:r1", "--unseated"]),
+        (launch.Seat("lane:x:r1", unseated="m1"), ["--replace", "--seat", "lane:x:r1", "--unseated", "m1"]),
         (launch.Seat("lane:x:r1", held=("w-b", "w-c")), ["--replace", "--seat", "lane:x:r1", "--held", "w-b", "--held", "w-c"]),
     ],
 )
@@ -582,7 +582,8 @@ def _refused(item):
 
 
 def test_4575_read_spawn_tells_no_seat_apart_from_the_cap():
-    assert launch.read_spawn(_refused({"refusal": "no-seat", "name": "w"}), "", 1) == {"ok": False, "no_seat": True, "detail": "断った"}
+    no_seat = launch.read_spawn(_refused({"refusal": "no-seat", "name": "w", "registration": "m1"}), "", 1)
+    assert no_seat == {"ok": False, "no_seat": True, "registration": "m1", "detail": "断った"}
     capped = launch.read_spawn(_refused({"refusal": "max-named", "running": 2, "cap": 2}), "", 1)
     assert "waiting" in capped and "no_seat" not in capped
     plain = json.dumps({"tool": "relay", "status": "stopped", "summary": "席が違う", "items": []})

@@ -691,6 +691,14 @@
             ],
             "description": "行を始めた起動の席（hub ls）"
           },
+          "launch": {
+            "type": "string",
+            "description": "起動ごとに違う値。登録の識別子の材料（hub ls）"
+          },
+          "registration": {
+            "type": "string",
+            "description": "断ったときの登録の識別子。席なしの打ち直しの --unseated に渡す（no-seat。hub spawn --seated）"
+          },
           "refusal": {
             "type": "string",
             "enum": [

@@ -286,14 +286,15 @@ class Seat(NamedTuple):
     数えたうちラッパーが動いていない稼働中のレーンの名前で、ハブはそれも数えて最終の判定をする（決定 3）。
 
     `entry` は打つ `bin/ndf` で、None なら打つたびに選ぶ（`installed_entry`）。同じ起動の中の席なしの打ち直しが、最初の起動と
-    同じ導入先を使い、選び直さないために渡す（#4575 の決定 6）。`unseated` は席なし（`no-seat`）の応答の後の打ち直しで、ハブは
-    今の登録が今も席なしかを確かめてから本数を判定する（応答の後に同じ名前で登録した別の作業を置き換えない）。"""
+    同じ導入先を使い、選び直さないために渡す（#4575 の決定 6）。`unseated` は席なし（`no-seat`）の応答の後の打ち直しで、値は
+    応答の登録の識別子（`registration`）である。ハブは今の登録の識別子が同じで今も席なしかを確かめてから本数を判定する（応答の後に同じ
+    名前で登録した別の作業を置き換えない）。None なら打ち直しではない。"""
 
     seat: str
     seated: bool = False
     held: tuple[str, ...] = ()
     entry: Optional[Path] = None
-    unseated: bool = False
+    unseated: Optional[str] = None
 
 
 def spawn(repo: str, plan: str, lane: str, cwd: Path, first: str, run: Optional[Any] = None) -> dict[str, Any]:
@@ -308,7 +309,13 @@ def replace(repo: str, plan: str, lane: str, cwd: Path, first: str, seat: Seat) 
     """同じ名前のラッパーを、ハブが上限を判定した後に止めて置き換える（`--replace --seat <席>`）。`seat.seated` なら行を始めた
     起動の席を使う続きの起動（`--seated`。ハブは本数を判定しない）にする（#3989 の決定 7）。`seat.entry` があればその `bin/ndf` で
     打ち、導入先を選び直さない（#4575 の決定 6）。"""
-    own = ["--replace", "--seat", seat.seat, *(["--seated"] if seat.seated else []), *(["--unseated"] if seat.unseated else [])]
+    own = [
+        "--replace",
+        "--seat",
+        seat.seat,
+        *(["--seated"] if seat.seated else []),
+        *(["--unseated", seat.unseated] if seat.unseated is not None else []),
+    ]
     own += [word for name in seat.held for word in ("--held", name)]
     args = _spawn_args(repo, plan, lane, cwd, first, own)
     return _relay([str(seat.entry if seat.entry is not None else installed_entry(cwd)), *args], None, "ラッパーを起動できない")
@@ -398,7 +405,8 @@ def read_spawn(stdout: str, stderr: str, returncode: int) -> dict[str, Any]:
 
     結果 JSON が読めなければ、詳細は標準エラーの末尾（無ければ終了コード）にする。ハブが本数の上限で断った結果
     （`items` に `refusal: "max-named"`）は、起動の待ち（`waiting`。理由 `machine-lanes`）にする（#3989 の決定 7）。
-    登録簿に席が無いと断った結果（`refusal: "no-seat"`）は、`no_seat` を真にする（呼び手が起動の許可を通して打ち直す。#4575 の決定 6）。
+    登録簿に席が無いと断った結果（`refusal: "no-seat"`）は、`no_seat` を真にし、項目の登録の識別子を `registration` に載せる（呼び手が
+    起動の許可を通して、その識別子を添えて打ち直す。#4575 の決定 6）。
     """
     try:
         out = _last_line(stdout, {})
@@ -411,8 +419,10 @@ def read_spawn(stdout: str, stderr: str, returncode: int) -> dict[str, Any]:
     if refusal is not None:
         wait = {"reason": MACHINE_LANES, "machine_lanes": refusal.get("running"), "cap": refusal.get("cap"), "unreadable": []}
         return {"ok": False, "waiting": wait, "detail": detail}
-    if refused and _hub_refusal(out, REFUSAL_NO_SEAT) is not None:
-        return {"ok": False, "no_seat": True, "detail": detail}
+    no_seat = _hub_refusal(out, REFUSAL_NO_SEAT) if refused else None
+    if no_seat is not None:
+        mark = no_seat.get("registration")
+        return {"ok": False, "no_seat": True, "registration": mark if isinstance(mark, str) else None, "detail": detail}
     return {"ok": ok, "detail": detail}
 
 
