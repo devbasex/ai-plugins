@@ -498,13 +498,18 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
 
 **古い形の MVV 判定の正本**: この設計の前の `answer --by mvv` が書いた正本は、今の HEAD と回答の値だけを持つ。資料の SHA-256・提示の ID・マージ先・設定の版・マージする主体の行はどれも無い。照らせる記録が無いので、判定した時点の設定を確かめる方法が無く、引き継がない。
 
-- CD の判定（`approval-check`・`release-steps merge`）と `ndf ci merge` は、3 行を持たない MVV 判定の正本を承認と数えない。`release-steps merge` は承認待ちで止まり、理由に「更新の前の MVV 判定で、判定した時点の設定を確かめられない。リリース承認ゲートを流し直して判定を取り直す」と書く
+- CD の判定（`approval-check`・`release-steps merge`）と `ndf ci merge` は、3 行を持たない MVV 判定の正本を承認と数えない。`release-steps merge` は承認待ちで止まり、承認と数えなかった理由を構造化した値 `outputs.stale` で返す（下の「古い承認の理由の返し方」）
+- **古い承認の理由の返し方**: CD は、自分が工程の中から起動されたのか、工程の外から起動されたのかを判断しない。`release-steps merge` の入力（PR と証跡）は工程を識別せず、同じ PR と証跡は、デプロイの工程からも、工程を通らずに直接起動した CD からも読めるためである。CD は古い判定の種類だけを返し、工程の中か外かは、再開する側が自分の状態から判断する
+  - `outputs.stale` の値は、`mvv`（3 行を持たないか、3 行が今の値と違う MVV 判定の正本しか無い）と `user`（利用者の回答が指す提示の固定した値が今と違う）の 2 つにする。`result.schema.json` の `outputs` に、値を列挙した文字列として足す。理由の文は、工程の中か外かに触れず、どちらの判定が古いかだけを書く
+  - 工程の中で再開する側は、デプロイの工程の `release-merge` のステップである（下の箇条）。工程は、自分のデプロイの工程が進行中であることを知っているので、`approval_stale` の失敗を記録し、`deploy` の再試行（`routes.retry`）で MVV 判定を取り直す
+  - 工程の外で再開する側は、会話のセッションである。会話のセッションは、工程のプランを通さずに `dispatch-merge` か `gh workflow run` で CD を起動したことを知っているので、`outputs.stale` によらず、既存のリリース承認ゲート（`present` から利用者の回答）で人の回答を取る（手順 4 の表）
 - 取り直しは既存のリリース承認ゲートで行う。更新の時点で保留中だった `pace: fast`・`auto` のリリースは、工程が止まった結果の経路を順に打つ。(1) `routes.retry`（`ndf progress retry <工程の ID> <リリース承認ゲートの工程> --reason approval_stale`）。(2) 結果の `next`（`ndf progress next <工程の ID>`）。流し直したゲートが、今の HEAD とマージ先の設定で MVV 判定を出し直し、新しい `answer --by mvv` が 3 行を持つ正本を書く。設計 PR の `approval_stale` からの再開（決定 4 の表の 2 行目）と同じ経路である
 - `routes.retry` が返るのは、工程に原因 `approval_stale` の失敗が記録されたときだけである（`progress/run.py` の `_failed_report`）。CD が止まっただけでは工程に失敗は記録されない。そこで、CD の停止を次のとおり工程へ記録する
   - 記録する工程は、リリース承認ゲートを持つデプロイの工程（`deploy`）である。記録するステップは、同じ工程でマージを確かめる `release` のプランの `release-merge`（`ndf ci merge --production-gate stale`）である
   - `release-merge` は、PR を CD が扱う（マージする主体が `workflow`・`workflow_dispatch`）とき、CD の判定と同じ関数（`approval_decide.judge`）で最新の正本を照らす。3 行を持たない MVV 判定の正本、または 3 行が今の値と違う MVV 判定の正本しか無ければ、`approval_stale` で止まる。工程はこの停止を原因 `approval_stale` の失敗として記録し、結果に `routes.retry`（工程 `deploy`）と `next` が返る
   - 判定に使うコメントの一覧と設定の照会は、`ndf ci merge` が既に読む 1 回ずつを使う
-- 工程の外で CD が止まった場合（デプロイの工程が無い、または既に終わったリリース）は、工程に記録する先が無い。`release-steps merge` は承認待ちの理由に「工程の外の古い MVV 判定。利用者の回答で承認を取り直す」と書く。会話のセッションは、「承認からマージまでの手順」の手順 4 の表のとおり、資料を作り直して `present` から利用者の回答（`--by user`）で承認を取り直す。MVV 判定は工程の中でしか出せないので、工程の外では人の承認に切り替える
+- 工程の外で CD が止まった場合（デプロイの工程が無い、または既に終わったリリース）は、工程に記録する先が無い。`release-steps merge` は、工程の中と同じく `outputs.stale: mvv` を返すだけである。会話のセッションは、自分が工程の外で CD を起動したので、「承認からマージまでの手順」の手順 4 の表のとおり、資料を作り直して `present` から利用者の回答（`--by user`）で承認を取り直す。MVV 判定は工程の中でしか出せないので、工程の外では人の承認に切り替える
+- 試験では、同じ PR と同じ古い MVV 判定の正本から、工程の `release-merge` と、工程を通らない `release-steps merge` の両方を通し、`release-steps merge` の結果がどちらも同じ `outputs.stale: mvv` であること、工程の側だけが `routes.retry` を返すことを確かめる
 - 試験では、デプロイの工程で CD が扱う版上げ PR に 3 行を持たない MVV 判定の正本だけがあるとき、`release-merge` が `approval_stale` で止まり、工程の結果に `routes.retry` が返ることを確かめる
 - MVV 判定は AI の判定なので、取り直しても人の回答は失われない。人の回答（`--by user`）の引き継ぎは、上の「古い形の承認を引き継ぐ条件」で扱う
 - 試験では、3 行を持たない MVV 判定の正本だけがある版上げ PR で、`approval-check` が承認と数えず、`routes.retry` と `next` を打つと 3 行を持つ正本が書かれてマージへ進むことを確かめる
@@ -574,7 +579,7 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
    | `ndf ci merge` が `approval_stale`、CD の判定が承認待ち、`answer`・`answer --resume` が提示の 4 行の照合で `TrailError`、`present` が資料の行の照合で `TrailError` | HEAD・マージ先・設定の版のどれかが変わった | 今の対象で資料と質問を作り直す（`release-steps materials` を今と同じ引数に `--out <ファイル>` を添えて打ち、`ndf document-rebuild gate` で質問を組む）。作り直した資料を `present --material <ファイル>` で提示し、手順 2 で回答を取り直す |
    | `answer` が提示の書き手の違いで `TrailError` | 提示を別のアカウントが書いた | マージを打つ token と同じアカウントで、同じ資料の `present` を打ち直す（新しく提示され、手順 2） |
    | `answer`（却下）がキューから外せずに `TrailError` | 却下は記録した。PR がキューに残っている | 結果の `next`（却下への `answer --resume`）に `--by user` を足して打つ |
-   | `release-steps merge` が「工程の外の古い MVV 判定」で承認待ち | 工程の外で、更新の前か判定の後に設定が変わった MVV 判定しか無い | 3 行目と同じく資料と質問を作り直し、`present --material <ファイル>` で提示して、利用者の回答を取る |
+   | 会話のセッションが工程の外で起動した CD（`release-steps merge`）が、`outputs.stale: mvv` を返して承認待ち | 更新の前の MVV 判定か、判定の後に設定が変わった MVV 判定しか無い。工程の外なので、MVV 判定を取り直す工程が無い | `release-steps materials` を今と同じ引数に `--out <ファイル>` を添えて打ち、`ndf document-rebuild gate` で質問を組み直す。`present --material <ファイル>` で提示し、手順 2 で利用者の回答（`--by user`）を取る |
 
 
 ## 処理の流れ
