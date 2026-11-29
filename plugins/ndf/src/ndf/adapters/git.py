@@ -411,22 +411,34 @@ class Git:
         """blob の元のバイト列を、何件でも git を 1 回だけ起動して `names` の順に返す。無い・blob でないものは None。"""
         return [got[1] if got is not None and got[0] == "blob" else None for got in self.objects(*names)]
 
-    def tree_entries(self, commit: str, prefix: str) -> list[tuple[str, str, str, str]]:
-        """`commit` のツリーの `prefix`（`/` で終わるディレクトリ）の下のすべてのエントリの（モード・種類・id・パス）。git の起動は 1 回。
+    def tree_entries(self, commit: str, *paths: str) -> list[tuple[str, str, str, str]]:
+        """`commit` のツリーで `paths`（リポジトリの根からのパス）に当たるエントリの（モード・種類・id・パス）。git の起動は 1 回。
 
-        下のディレクトリへ降り、ディレクトリのエントリも並べる（ファイルの名前のディレクトリを呼ぶ側が見分けるため）。
-        パスはリポジトリの根からで、作業場所がサブディレクトリでも変わらない。`prefix` が無ければ空の並び。
+        下のディレクトリへは降りない。パスがディレクトリなら、そのエントリを種類 `tree` で返す（ファイルの名前のディレクトリを
+        呼ぶ側が見分けるため）。パスは文字どおりに比べ、ワイルドカードとして読まない。作業場所がサブディレクトリでも変わらない。
+        無いパスは返さない。`paths` が空なら起動せずに空の並び（パスを渡さない `ls-tree` は根の全体を並べる）。
         """
-        raw = self.run_bytes("ls-tree", "-r", "-t", "-z", FULL_TREE, END_OF_OPTIONS, commit, "--", prefix)
+        if not paths:
+            return []
+        raw = self.run_bytes("ls-tree", "-z", FULL_TREE, END_OF_OPTIONS, commit, "--", *paths)
+        wanted = set(paths)
         out = []
         for record in raw.decode("utf-8", "surrogateescape").split("\0"):
             if record:
                 head, _, path = record.partition("\t")
                 mode, kind, object_id = head.split(" ")
-                # `-t` は `prefix` へ降りる途中のディレクトリも並べる
-                if path.startswith(prefix):
+                if path in wanted:
                     out.append((mode, kind, object_id, path))
         return out
+
+    def pinned(self) -> Git:
+        """置換参照（`refs/replace/`）を読まず、手元に無いオブジェクトをリモートから取得しない `Git`。
+
+        `run_bytes` の起動（`tree_entries`・`objects`・`blobs`）に効く。指定したコミットのツリーと本文を、手元の置換参照に
+        よらず同じ内容で読み、部分クローンで欠けたオブジェクトは取得せずに無いと分かるようにする。
+        """
+        env = {**NO_LAZY_FETCH, "GIT_NO_REPLACE_OBJECTS": "1"}
+        return dataclasses.replace(self, env=env if self.env is None else {**self.env, **env})
 
     def history_start(self) -> tuple[bool, Path, str]:
         """（履歴が浅いか・オブジェクトの保存先・HEAD の完全な SHA）を git 1 回で返す。"""

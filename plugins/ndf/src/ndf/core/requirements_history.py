@@ -281,15 +281,38 @@ def branch_deleted(git: Git, base: str, numbers: frozenset[int]) -> dict[int, De
 
     git を読めない・履歴が浅いときは `RequirementsError("precondition")`。
     """
+    return branch_deleted_reading(git, base, numbers, lambda local: ())[0]
+
+
+def branch_deleted_reading(
+    git: Git, base: str, numbers: frozenset[int], also: Callable[[Git], Sequence[str]]
+) -> tuple[dict[int, Deleted], dict[str, Optional[tuple[str, Any]]]]:
+    """`branch_deleted` の結果と、`also` の指定のオブジェクトを、本文の読み出し（`cat-file`）1 回以下で返す。
+
+    `also` は、同じ環境の `Git` を受けて、履歴の本文と一緒に読むオブジェクトの指定を返す（起点のツリーの要求仕様書など）。
+    その（種類・中身）を指定ごとに 2 つ目の値で返し、本文の読み出し（`cat-file`）を照会ごとに 1 回以下にする。
+    git を読めない・履歴が浅いときは `RequirementsError("precondition")`。`also` が送る `RequirementsError` はそのまま通す。
+    """
     try:
         shallow, objects, head = git.history_start()
         if shallow:
             raise RequirementsError("precondition", "履歴が浅いので消えた要求仕様書を探せない。`git fetch --unshallow` の後で打ち直す")
         with git.isolated(objects, len(head)) as local:
+            extra = list(dict.fromkeys(also(local)))
             log = local.name_status_log([head], [base])
             touches = [Touch(commit, path, status, old, mode) for commit, _, files in log for status, path, old, mode in files]
             parents = {commit: above for commit, above, _ in log}
-            return final_version(touches, parents, numbers, Starts([head], tip=head), lambda specs: local.objects(*specs))
+            read: dict[str, Optional[tuple[str, Any]]] = {}
+
+            def objects_with_extra(specs: Sequence[str]) -> list[Optional[tuple[str, Any]]]:
+                got = local.objects(*specs, *extra)
+                read.update(zip(extra, got[len(specs) :]))
+                return got[: len(specs)]
+
+            deleted = final_version(touches, parents, numbers, Starts([head], tip=head), objects_with_extra)
+            if extra and not read:
+                read.update(zip(extra, local.objects(*extra)))
+            return deleted, read
     except GitError as exc:
         # 古い git（`--diff-merges=remerge` を受けない）は見分けない（決定 13）。取得しても直らないので、先にバージョンを確かめさせる
         raise RequirementsError(

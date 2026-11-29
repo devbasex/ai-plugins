@@ -151,8 +151,8 @@ plugins/ndf/src/ndf/
 | `criteria_list_digest` | `core/requirements_decide.py` | 新設 | `(criteria: Sequence[Criterion]) -> str` | 条件の版を番号の順に改行でつないだ文字列の SHA-256 の先頭 12 桁を返す |
 | `parse_doc` | `core/requirements_decide.py` | 新設 | `(path: str, raw: bytes, *, source: str, commit: Optional[str], repo: str) -> Doc` | バイト列を UTF-8 で読み、元の Issue の行と条件を確かめて `Doc` にする |
 | `base_commit` | `core/requirements_docs.py` | 新設 | `(git: Git, remote: str, base: str) -> str` | `<remote>/<base>` を 1 回だけコミットに解決する |
-| `worktree_candidates` | `core/requirements_docs.py` | 新設 | `(root: Path, numbers: frozenset[int]) -> dict[str, bytes]` | 作業場所の `issues/` から、番号の要求仕様書（`requirements_path` の名前と一致するファイル）を検査を通して読む |
-| `tree_candidates` | `core/requirements_docs.py` | 新設 | `(git: Git, commit: str, numbers: frozenset[int]) -> dict[str, bytes]` | コミットのツリーから、番号の要求仕様書の通常ファイルを読む |
+| `worktree_candidates` | `core/requirements_docs.py` | 新設 | `(root: Path, numbers: frozenset[int]) -> dict[str, bytes]` | 作業場所の `issues/` から、番号の要求仕様書（`requirements_path` の名前と一致するファイル）を検査を通して読む。名前はディレクトリに記録された名前と完全に一致するものだけを読む |
+| `tree_candidates` | `core/requirements_docs.py` | 新設 | `(git: Git, commit: str, numbers: frozenset[int]) -> dict[str, bytes]` | コミットのツリーから、番号の要求仕様書の通常ファイルを、置換参照を読まず欠けたオブジェクトを取得しない環境（`Git.pinned`）で読む |
 | `lookup` | `core/requirements_docs.py` | 新設 | `(numbers: Sequence[int], *, root: Path, git: Git, repo: str, base: str, remote: str, ref: Optional[str] = None) -> Lookup` | 読み先を順にたどって番号ごとの要求仕様書を返し、見つからない番号を `missing` に入れる |
 | `find` | `core/requirements_docs.py` | 新設 | `(numbers: Sequence[int], **kw: Any) -> list[Doc]` | `lookup` の結果を番号の指定の順に返し（同じ番号は 1 回）、`missing` があれば `incomplete` で止まる |
 | `needs_requirements` | `core/requirements_decide.py` | 新設 | `(mode: str) -> bool` | そのモードが要求仕様書を持つかを返す。偽は `legacy-refactor` だけで、空の文字列は真 |
@@ -196,7 +196,8 @@ plugins/ndf/src/ndf/
 | `lookup` | どこにも無い | `missing` に入れる |
 
 - 繰り返しの終わる条件: 番号ごとに最初に見つかった読み先で止める。読み先ごとの読み出しは、残った番号をまとめて 1 回で行う
-- 計算量の注意: 番号の集合で 1 回絞った候補だけを読む。ツリーの一覧は `issues/` の下だけを取る
+- 計算量の注意: 番号の集合で 1 回絞った候補だけを読む。ツリーの一覧は番号のパスだけを `ls-tree` に渡して取り、`issues/` の下の無関係なエントリを並べない
+- 起点のツリーの一覧は、履歴と同じ環境（`Git.isolated`）で履歴の照会の前に取る。その本文は `requirements_history.branch_deleted_reading` が履歴の本文と同じ 1 回の `cat-file` で読む。こうして、`lookup` 1 回あたりの本文の読み出しを 1 回以下にする
 
 ### 内部のデータと定数
 
@@ -243,6 +244,7 @@ plugins/ndf/src/ndf/
 | `Starts` | `core/requirements_history.py` | 新設（型） | `NamedTuple(heads: Sequence[str], fallback: Sequence[str] = (), tip: Optional[str] = None)` | 履歴をたどる始点と、読み先のコミット（`tip`） |
 | `final_version` | `core/requirements_history.py` | 新設 | `(touches: Sequence[Touch], parents: Mapping[str, tuple[str, ...]], numbers: frozenset[int], starts: Starts, read: Callable[[Sequence[str]], list[Optional[tuple[str, Any]]]]) -> dict[int, Deleted]` | 設計文書の「消えた要求仕様書の最終版の選び方」の順 1〜3 で、番号ごとに 1 つの削除直前の内容を選ぶ |
 | `branch_deleted` | `core/requirements_history.py` | 新設 | `(git: Git, base: str, numbers: frozenset[int]) -> dict[int, Deleted]` | `<base>..HEAD` で消えた要求仕様書の最終版を番号ごとに返す |
+| `branch_deleted_reading` | `core/requirements_history.py` | 新設 | `(git: Git, base: str, numbers: frozenset[int], also: Callable[[Git], Sequence[str]]) -> tuple[dict[int, Deleted], dict[str, Optional[tuple[str, Any]]]]` | `branch_deleted` の結果と、`also` が同じ環境で返す指定のオブジェクトを、本文の読み出し 1 回以下で返す |
 | `release_docs` | `core/requirements_history.py` | 新設 | `(git: Git, remote: str, mapping: Mapping[str, Any], numbers: frozenset[int], repo: str) -> list[Doc]` | 対応の記録の配布コミットと PR の head から、配布した要求仕様書を読む |
 
 - `final_version`
@@ -881,7 +883,8 @@ plugins/ndf/src/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `Git.tree_entries` | `adapters/git.py` | 新設 | `(self, commit: str, prefix: str) -> list[tuple[str, str, str, str]]` | `git ls-tree -r -z` 1 回で（モード・種類・id・パス）を返す |
+| `Git.tree_entries` | `adapters/git.py` | 新設 | `(self, commit: str, *paths: str) -> list[tuple[str, str, str, str]]` | `git ls-tree -z` 1 回で、`paths` に当たるエントリの（モード・種類・id・パス）を返す。下へは降りず、ディレクトリはエントリとして返す |
+| `Git.pinned` | 同上 | 新設 | `(self) -> Git` | 置換参照を読まず（`GIT_NO_REPLACE_OBJECTS`）、欠けたオブジェクトを取得しない（`NO_LAZY_FETCH`）`Git` を返す。`--ref` のツリーと本文はこの中で読む |
 | `Git.isolated` | 同上 | 新設 | `(self, objects: Path, id_length: int) -> ContextManager[Git]` | 利用者の設定と置換参照を読まず、取得先を持たない一時の git ディレクトリで動く `Git` を返す。`name_status_log` と本文の `objects` はこの中で呼ぶ |
 | `Git.name_status_log` | 同上 | 新設 | `(self, include: Sequence[str], exclude: Sequence[str]) -> list[tuple[str, tuple[str, ...], list[tuple[str, str, str, str]]]]` | `git log` で、範囲のすべてのコミットの（コミット・親・（状態・パス・変更前の blob とモード）の並び）を返す。引数と形式は下の箇条書き |
 | `Git.history_start` | 同上 | 新設 | `(self) -> tuple[bool, Path, str]` | `git rev-parse` 1 回で（浅いか・オブジェクトの保存先・HEAD の SHA）を返す |

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import contextlib
+import os
 import posixpath
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
@@ -62,15 +63,26 @@ def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]
                 worker_paths.check_unshared(top)
                 return {}
             worker_paths.check_unshared(wd)
+            # 大文字と小文字を区別しない作業場所でも、記録された名前が番号の名前と同じファイルだけを読む（Git のツリーと同じ）
+            names = _entry_names(wd)
+            paths = [path for path in map(issue_docs.requirements_path, sorted(numbers)) if posixpath.basename(path) in names]
             # 書き込み権限と ACL は、本文を読むのと同じ記述子で確かめる（種類とオーナーは開く前にも確かめる）。`check_owned` を
             # 重ねると、同じファイルの所属の判定（アカウントとグループの全件の列挙）が 2 回になる
-            paths = [issue_docs.requirements_path(n) for n in sorted(numbers)]
             found = {path: worker_paths.read_bytes(wd, posixpath.basename(path), trusted=True) for path in paths}
     except worker_paths.EntryUnsafe as exc:
         raise _unsafe(str(folder), f"{exc.name}（{exc.kind}）") from None
     except (worker_paths.EntryError, OSError) as exc:
         raise _unsafe(str(folder), str(exc)) from None
     return {path: raw for path, raw in found.items() if raw is not None}
+
+
+def _entry_names(wd: worker_paths.WorkDir) -> set[str]:
+    """`wd` に記録された名前の集合。名前で開くと、大文字と小文字を区別しないファイルシステムでは別の名前のファイルも開くため。"""
+    fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=wd.fd)
+    try:
+        return set(os.listdir(fd))
+    finally:
+        os.close(fd)
 
 
 def _unsafe(folder: str, reason: str) -> RequirementsError:
@@ -80,27 +92,45 @@ def _unsafe(folder: str, reason: str) -> RequirementsError:
 def tree_candidates(git: Git, commit: str, numbers: frozenset[int]) -> dict[str, bytes]:
     """`commit` のツリーから、番号の要求仕様書の通常ファイルをパスごとのバイト列で返す。git の起動は 2 回以下。
 
-    要求仕様書の名前のエントリが通常ファイルでなければ（リンク・ディレクトリ・サブモジュール）止まる。ツリーや本文を git で
-    読めなければ、要求仕様書が無いとはみなさずに、git の失敗を示す 1 行で止まる。
+    ツリーと本文は、置換参照を読まず欠けたオブジェクトを取得しない環境（`Git.pinned`）で読む。返す `Doc.commit` と読んだ内容を
+    一致させ、部分クローンで欠けたオブジェクトに通信を足さないためである。要求仕様書の名前のエントリが通常ファイルでなければ
+    （リンク・ディレクトリ・サブモジュール）止まる。ツリーや本文を git で読めなければ、要求仕様書が無いとはみなさずに、
+    git の失敗を示す 1 行で止まる。
     """
-    wanted = {issue_docs.requirements_path(n) for n in numbers}
+    local = git.pinned()
+    listed = _listed(local, commit, numbers)
+    wanted = [object_id for mode, object_id, _ in listed if mode in REGULAR_MODES]
+    if not wanted:
+        return _bodies(commit, listed, {})
     try:
-        listed = [(mode, object_id, path) for mode, _, object_id, path in git.tree_entries(commit, f"{_FOLDER}/") if path in wanted]
+        got = dict(zip(wanted, local.objects(*wanted)))
     except GitError as exc:
         raise _tree_unreadable(commit, _joined_lines(str(exc))) from None
+    return _bodies(commit, listed, got)
+
+
+def _listed(git: Git, commit: str, numbers: frozenset[int]) -> list[tuple[str, str, str]]:
+    """`commit` のツリーにある、番号の要求仕様書の名前のエントリの（モード・id・パス）。`ls-tree` 1 回で、番号のパスだけを渡す。"""
+    paths = [issue_docs.requirements_path(n) for n in sorted(numbers)]
+    try:
+        return [(mode, object_id, path) for mode, _, object_id, path in git.tree_entries(commit, *paths)]
+    except GitError as exc:
+        raise _tree_unreadable(commit, _joined_lines(str(exc))) from None
+
+
+def _bodies(commit: str, listed: Sequence[tuple[str, str, str]], got: Mapping[str, Optional[tuple[str, Any]]]) -> dict[str, bytes]:
+    """`listed`（`_listed`）の本文を、読んだオブジェクト `got`（id ごとの（種類・中身））からパスごとに返す。
+
+    通常ファイルでないエントリと、読めなかった本文は止まる。
+    """
     for mode, _, path in listed:
         if mode not in REGULAR_MODES:
             raise RequirementsError("precondition", f"通常ファイルでない要求仕様書は読まない: {path}（コミット {commit}）")
-    if not listed:
-        return {}
-    try:
-        blobs = git.blobs(*(object_id for _, object_id, _ in listed))
-    except GitError as exc:
-        raise _tree_unreadable(commit, _joined_lines(str(exc))) from None
-    lacking = [path for (_, _, path), raw in zip(listed, blobs) if raw is None]
+    bodies = {path: got.get(object_id) for _, object_id, path in listed}
+    lacking = [path for path, entry in bodies.items() if entry is None or entry[0] != "blob"]
     if lacking:
         raise _tree_unreadable(commit, f"git cat-file が {'、'.join(lacking)} の内容を missing と返した")
-    return {path: raw for (_, _, path), raw in zip(listed, blobs) if raw is not None}
+    return {path: entry[1] for path, entry in bodies.items() if entry is not None}
 
 
 def _tree_unreadable(commit: str, reason: str) -> RequirementsError:
@@ -148,11 +178,19 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
     take(worktree_candidates(root, frozenset(left)), _WORKTREE, None)
     if left:
         start = base_commit(git, remote, base)
-        for number, gone in requirements_history.branch_deleted(git, start, frozenset(left)).items():
+        # 起点のツリーの一覧は履歴と同じ環境で先に取り、その本文を履歴の本文と同じ 1 回の `cat-file` で読む
+        listed: list[tuple[str, str, str]] = []
+
+        def base_tree(local: Git) -> list[str]:
+            listed.extend(_listed(local, start, frozenset(left)))
+            return [object_id for mode, object_id, _ in listed if mode in REGULAR_MODES]
+
+        deleted, read = requirements_history.branch_deleted_reading(git, start, frozenset(left), base_tree)
+        for number, gone in deleted.items():
             found[number] = parse_doc(gone.path, gone.raw, source=_HISTORY, commit=gone.commit, repo=repo)
             left.discard(number)
-        if left:
-            take(tree_candidates(git, start, frozenset(left)), _TREE, start)
+        rest = {issue_docs.requirements_path(n) for n in left}
+        take(_bodies(start, [entry for entry in listed if entry[2] in rest], read), _TREE, start)
     return Lookup(found, tuple(sorted(left)))
 
 

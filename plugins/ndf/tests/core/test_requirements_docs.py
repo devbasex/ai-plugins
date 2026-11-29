@@ -489,17 +489,30 @@ def test_lookup_reports_a_git_failure_as_a_precondition(tmp_path: Path) -> None:
 
 
 class _CountingGit:
-    """`lookup` が使う `Git` の操作を、git を起動せずに返し、起動 1 回にあたる操作を数える。"""
+    """`lookup` が使う `Git` の操作を、git を起動せずに返し、起動 1 回にあたる操作を数える。
 
-    def __init__(self, entries: list, store: dict, log: list) -> None:
+    ツリーと本文は、置換参照を読まず取得もしない環境（`pinned`・`isolated` が返す写し）でしか読ませない。
+    """
+
+    def __init__(self, entries: list, store: dict, log: list, *, local: bool = False) -> None:
         self.entries = entries
         self.store = store
         self.log = log
+        self.local = local
         self.started: list[str] = []
+        self.listed: list[tuple[str, ...]] = []
+
+    def _local(self) -> "_CountingGit":
+        twin = _CountingGit(self.entries, self.store, self.log, local=True)
+        twin.started, twin.listed = self.started, self.listed
+        return twin
 
     @contextlib.contextmanager
     def isolated(self, objects: Path, id_length: int):
-        yield self
+        yield self._local()
+
+    def pinned(self) -> "_CountingGit":
+        return self._local()
 
     def commit_or_none(self, ref: str) -> str:
         self.started.append("rev-parse")
@@ -513,18 +526,18 @@ class _CountingGit:
         self.started.append("log")
         return self.log
 
-    def tree_entries(self, commit: str, prefix: str) -> list:
+    def tree_entries(self, commit: str, *paths: str) -> list:
+        assert self.local, "取得と置換参照を止めない環境でツリーを読んだ"
         self.started.append("ls-tree")
+        self.listed.append(paths)
         if self.entries is None:
             raise GitError("git ls-tree が失敗（終了コード 128）: fatal: not a tree object")
-        return self.entries
+        return [entry for entry in self.entries if entry[3] in paths]
 
     def objects(self, *names: str) -> list:
+        assert self.local, "取得と置換参照を止めない環境で本文を読んだ"
         self.started.append("cat-file")
         return [self.store.get(name) for name in names]
-
-    def blobs(self, *names: str) -> list:
-        return [got[1] if got is not None and got[0] == "blob" else None for got in self.objects(*names)]
 
 
 BASE, KEPT, DELETE = "b" * 40, "c" * 40, "d" * 40
@@ -552,7 +565,33 @@ def test_lookup_reads_the_history_and_the_base_tree_within_the_limit(tmp_path: P
     got = _counted_lookup(tmp_path, git, 7, 9, 10, 11)
     assert {n: (d.source, d.commit) for n, d in got.docs.items()} == {7: ("history", KEPT), 9: ("tree", BASE)}
     assert got.missing == (10, 11)
-    assert Counter(git.started) == {"rev-parse": 2, "log": 1, "ls-tree": 1, "cat-file": 2}
+    # このブランチで消えた要求仕様書と起点のツリーの要求仕様書の本文は、1 回の `cat-file` でまとめて読む（詳細設計の上限）
+    assert Counter(git.started) == {"rev-parse": 2, "log": 1, "ls-tree": 1, "cat-file": 1}
+    # 起点のツリーは `issues/` の全体でなく、番号のパスだけを一覧にする
+    assert git.listed == [tuple(f"issues/issue-{n}-requirements.md" for n in (7, 9, 10, 11))]
+
+
+def test_lookup_reads_the_given_ref_with_one_listing_and_one_read(tmp_path: Path) -> None:
+    git = _counting([("100644", "blob", NINE_ID, NINE)], {NINE_ID: ("blob", _doc_text(9).encode())})
+    got = docs.lookup([9, 7], root=tmp_path, git=git, repo="o/r", base="main", remote="origin", ref="HEAD")
+    assert (got.docs[9].source, got.missing) == ("tree", (7,))
+    assert Counter(git.started) == {"rev-parse": 1, "ls-tree": 1, "cat-file": 1}
+    assert git.listed == [(PATH, NINE)]
+
+
+def test_lookup_reads_the_tree_without_the_replace_refs(repo: Path) -> None:
+    # 置換参照があっても、返すコミットの本当の内容を読む（`Doc.commit` と読んだ内容を一致させる）
+    _write(repo, mark="本物")
+    at = _commit(repo, "add")
+    _track(repo, at)
+    real = git_sandbox.sh(repo, "rev-parse", f"{at}:{PATH}", strip=True)
+    fake = _write(repo, "fake.md", mark="置換")
+    other = git_sandbox.sh(repo, "hash-object", "-w", str(fake), strip=True)
+    git_sandbox.sh(repo, "replace", real, other)
+    fake.unlink()
+    (repo / PATH).unlink()
+    for got in (_lookup(repo, ref=at).docs[7], _lookup(repo).docs[7]):
+        assert (got.commit, [c.text for c in got.criteria]) == (at, ["本物"])
 
 
 def test_lookup_does_not_take_an_unreadable_base_tree_as_absent(tmp_path: Path) -> None:
@@ -599,6 +638,13 @@ def test_worktree_candidates_match_whole_numbers(tmp_path: Path) -> None:
 def test_worktree_candidates_stop_when_the_root_cannot_be_opened(tmp_path: Path) -> None:
     # 作業場所の根を開けなければ、要求仕様書が無いとは読まずに止まる
     assert "no-such" in _stops(lambda: docs.worktree_candidates(tmp_path / "no-such", frozenset({7}))).detail
+
+
+def test_worktree_candidates_read_only_the_exact_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 大文字と小文字を区別しない作業場所（名前で開くと別の名前のファイルも開ける）でも、記録された名前が違えば読まない
+    _write(tmp_path, "issues/Issue-7-requirements.md")
+    monkeypatch.setattr(worker_paths, "read_bytes", lambda *a, **k: pytest.fail("名前の違うファイルを開いた"))
+    assert docs.worktree_candidates(tmp_path, frozenset({7})) == {}
 
 
 def test_worktree_candidates_without_the_folder_are_empty(tmp_path: Path) -> None:

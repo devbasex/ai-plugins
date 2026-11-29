@@ -625,22 +625,19 @@ def test_name_status_log_takes_only_full_shas(monkeypatch: pytest.MonkeyPatch, i
         git.Git().name_status_log(include, exclude)
 
 
-def test_tree_entries_lists_the_entries_under_the_prefix_from_any_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_tree_entries_lists_only_the_given_paths_from_any_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     git_sandbox.isolate_git(tmp_path, monkeypatch)
     repo, _ = _init_repo(tmp_path, {"base.md": "base\n"})
-    for path, text in {"issues/a b.md": "a\n", "issues/sub/日本.md": "b\n", "other/c.md": "c\n"}.items():
+    for path, text in {"issues/a b.md": "a\n", "issues/sub/日本.md": "b\n", "issues/other.md": "c\n", "other/c.md": "c\n"}.items():
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
         (repo / path).write_text(text, encoding="utf-8")
     git_sandbox.sh(repo, "add", "-A")
     git_sandbox.sh(repo, "commit", "-qm", "files")
     head = git_sandbox.sh(repo, "rev-parse", "HEAD", strip=True)
-    got = git.Git(repo / "other").tree_entries(head, "issues/")
-    assert [(mode, kind, path) for mode, kind, _, path in got] == [
-        ("100644", "blob", "issues/a b.md"),
-        ("040000", "tree", "issues/sub"),
-        ("100644", "blob", "issues/sub/日本.md"),
-    ]
+    got = git.Git(repo / "other").tree_entries(head, "issues/a b.md", "issues/sub", "issues/*.md", "issues/none.md")
+    # ディレクトリはエントリとして返し、下へは降りない。パスはワイルドカードとして読まない
+    assert [(mode, kind, path) for mode, kind, _, path in got] == [("100644", "blob", "issues/a b.md"), ("040000", "tree", "issues/sub")]
     assert git.Git(repo).blobs(got[0][2]) == [b"a\n"]
-    assert git.Git(repo).tree_entries(head, "none/") == []
+    assert git.Git(repo).tree_entries(head) == []
     with pytest.raises(git.GitError):
-        git.Git(repo).tree_entries("0" * 40, "issues/")
+        git.Git(repo).tree_entries("0" * 40, "issues/a b.md")
