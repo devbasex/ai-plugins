@@ -194,7 +194,7 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 
 - `dispatch-merge` は、この設計で足すサブコマンドである。マージ先の設定の `cd.workflow` を起動する要求（REST の `POST /repos/{repo}/actions/workflows/{workflow}/dispatches`）を、同じ承認に対して 1 回だけ送る。`gh workflow run` を直接返さないのは、結果 JSON のコマンドの先頭が `ndf` に限られる（`result.schema.json` の `command`）ためである。会話のセッションが打つ CLI は 1 回で、`gh workflow run` を打つ場合と回数は変わらない
 - この要求は、起動する workflow のファイルを読むブランチ（`ref`）を必須とする（[GitHub REST API](https://docs.github.com/ja/rest/actions/workflows#create-a-workflow-dispatch-event) ）。`ref` には、ベースリポジトリの既定のブランチを使う。利用者が手で起動していた `gh workflow run` も、`--ref` を省くと既定のブランチを使うためである。既定のブランチの名前は、設定を読む `branch_file` の照会に `defaultBranchRef { name }` を載せて同じ要求で得る（`branch_file_with`）。下の打ち直しの判定に使う PR の `merged` と `isInMergeQueue` も、同じ照会に載せる。照会の回数は増えない
-- 送る本文は `{"ref": "<既定のブランチ>", "inputs": {"step": "merge", "pr": "<番号>", "approval": "<回答の正本のコメントの ID>"}}` である。`inputs` の値はどれも文字列で送る。`approval` は下の打ち直しの判定に使う入力で、テンプレート（`ndf-release.yml`）の `workflow_dispatch` の `inputs` に足す。GitHub は宣言に無い入力を受けると要求を拒むためである
+- 送る本文は `{"ref": "<既定のブランチ>", "inputs": {"step": "merge", "pr": "<番号>", "approval": "<回答の正本のコメントの ID>"}, "return_run_details": true}` である。要求には API の版の見出し `X-GitHub-Api-Version: 2022-11-28` を付ける。`return_run_details` を宣言するのはこの版で、`2026-03-10` 版はこの項目を廃止して常に実行の ID を返す（[GitHub REST API の変更](https://docs.github.com/en/rest/about-the-rest-api/breaking-changes) ）。応答の扱いは下の「起動した実行の特定と結果の受け取り」に書く。`inputs` の値はどれも文字列で送る。`approval` は下の打ち直しの判定に使う入力で、テンプレート（`ndf-release.yml`）の `workflow_dispatch` の `inputs` に足す。GitHub は宣言に無い入力を受けると要求を拒むためである
 - `approval` は、実行の名前と同時実行制御に使うだけでなく、マージの判定まで渡す。古い承認で起動した実行が待っている間に別の承認が記録されると、古い実行が別の承認でマージし、どの承認でマージしたかが実行の記録と食い違うためである
   - テンプレート（`ndf-release.yml`）は、`inputs.approval` を、呼び出す共通の workflow（`.github/workflows/ndf-release-reusable.yml`）の入力 `approval` へそのまま渡す。共通の workflow は `workflow_call` の `inputs` に `approval`（文字列・省略可）を足し、`step` が `merge` で値があるときだけ、`ndf release-steps merge --approval <ID>` を打つ
   - `workflow_dispatch` の入力は、書き込み権限を持つ人なら任意の文字列で起動できる。この workflow は本番へマージする権限を持つので、入力を `run:` の中へ `${{ inputs.approval }}` で直接展開しない。展開すると、細工した文字列でランナー上のシェルコマンドを実行できる。そこで、共通の workflow は次の順に扱う
@@ -249,8 +249,12 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 
 **起動した実行の特定と結果の受け取り**: 会話のセッションは、起動した実行が終わった後に、マージまで済んだか、承認を取り直す必要があるかを知る必要がある。起動の結果だけでは、どの実行が自分の起動か分からず、承認の後の手順が途中で止まる。そこで、`dispatch-merge` は起動した実行を特定して返し、その実行の終わりを待って結果を返す経路を持つ。
 
-- 起動の要求には、応答に実行の ID と URL を返す指定（`return_run_details: true`）を入れる。応答の `workflow_run_id` と `html_url` を、`outputs.run_id`・`outputs.run_url` で返す（[GitHub REST API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event) ）。`running`・`done` でも、一覧で見つけた実行の ID と URL を同じ項目で返す
-  - 応答が実行の ID を持たない（この指定を受けない GitHub Enterprise Server など）ときは、`outputs.run_id` を返さずに `dispatched` で終える。次の `--wait-run` を打てないので、`next` には同じ `dispatch-merge` のコマンドを入れる。打ち直すと一覧から同じ承認の実行を見つけ、`running` と実行の ID を返す（上の表）
+- 起動の要求は、応答に実行の ID と URL を返す指定（`return_run_details: true`）を入れて送る（上の本文）。成功の応答は 2 つの形のどちらかで、どちらも受ける
+  - `200` で `workflow_run_id` と `html_url` を持つ応答（github.com）: その値を `outputs.run_id`・`outputs.run_url` で返す（[GitHub REST API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event) ）
+  - `204` で本文の無い応答（`return_run_details` を宣言しない [GitHub Enterprise Server 3.19](https://docs.github.com/en/enterprise-server@3.19/rest/actions/workflows#create-a-workflow-dispatch-event) など）: 実行の ID が分からない。この場合に起動の要求を送り直せるコマンド（`--wait-run` を付けない `dispatch-merge`）を `next` に返すと、会話のセッションが打ち直したとき、初めの実行が一覧に載る前なら起動の要求と実行が 1 回ずつ増える。そこで、`next` には起動の要求を送らない `ndf release-steps dispatch-merge --repo <R> --pr <N> --approval <ID> --wait-listed` を返す
+  - `--wait-listed` は起動の要求を送らない。同じ承認の実行が実行の一覧に載るまで一覧を読み直し（見分け方は上の「`dispatch-merge` の打ち直し」と同じ）、載ったらその実行を `--wait-run` と同じく完了まで待つ。読み直しの間隔と上限は `--wait-run` と同じ（下の箇条）。上限まで載らなければ、`stopped` で終え、`next` を返さない。理由には、起動を要求したが実行が見つからないことと、Actions の画面で確かめることを書く
+  - `running`・`done` でも、一覧で見つけた実行の ID と URL を同じ項目で返す
+  - 試験では、`204` の応答で `outputs.run_id` を返さずに `next` に `--wait-listed` を返すこと、`--wait-listed` が起動の要求を 1 回も送らないことを確かめる
 - `dispatched` と `running` の結果は、`next` に `ndf release-steps dispatch-merge --repo <R> --pr <N> --approval <ID> --wait-run <実行の ID>` を返す。会話のセッションは、これを待ちのコマンドとして背景で 1 回起動する（`waiting.md` の待ち方）
 - `--wait-run` は起動の要求を送らない。指定した実行が完了するまで、実行の状態を読む（`GET /repos/{repo}/actions/runs/{実行の ID}`）。待つ上限は、`ndf ci watch` と同じく `contracts/templates/params.json` の `ci_budget` の既定の秒にする。完了したら、PR の状態と実行の結論で次のとおり返す
 
