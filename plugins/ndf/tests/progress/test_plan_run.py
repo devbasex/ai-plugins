@@ -802,7 +802,7 @@ def lane_launch(monkeypatch, tmp_path):
     monkeypatch.setattr(run, "first_input", lambda c, pid, act: "入力")
     monkeypatch.setattr(run.lane, "read_view", lambda c, pid: (_View(), {}))
     monkeypatch.setattr(
-        run.machine, "lanes_of", lambda view, rows, due=(), spent=(), final=(): run.machine.PlanLanes("plan:own", (("w-b", True),))
+        run.machine, "lanes_of", lambda view, rows, due=(), spent=(), final=(), keys=(): run.machine.PlanLanes("plan:own", (("w-b", True),))
     )
     monkeypatch.setattr(launch, "installed_entry", chosen)
     monkeypatch.setattr(launch, "replace", replace)
@@ -900,7 +900,7 @@ def test_4575_a_failed_goal_relaunch_is_kept_as_used_up_though_it_is_no_longer_a
     snap = run_decide.Snapshot.of(_snap(running=[("a", "r1", "s1"), ("b", "r1", "s2")], answered=[("a", "r1", "s1", 1)]))
     state = RunState(snapshot=snap, failed=("goal:s2",))
     (act,) = run_decide._candidates(state, pol)
-    assert act == Launch("a", "r1", resume="s1", seq=1) and (act.due, act.spent) == (("a",), ("b",))
+    assert act == Launch("a", "r1", resume="s1", seq=1) and (act.due, act.spent, act.keys) == (("a",), ("b",), (("b", "goal:s2"),))
 
 
 def test_4575_a_past_goal_failure_does_not_override_a_scheduled_answer_launch():
@@ -921,7 +921,7 @@ def test_4575_a_final_continuing_failure_is_handed_over_apart_from_a_retryable_o
     snap = run_decide.Snapshot.of(_snap(answered=[("a", "r1", "s1", 1), ("b", "r1", "s2", 1), ("c", "r1", "s3", 1)]))
     state = RunState(snapshot=snap, failed=("next:s2:1", "next:s3:1"), final=("next:s2:1",))
     act = run_decide._candidates(state, pol)[0]
-    assert (act.spent, act.final) == (("b", "c"), ("b",))
+    assert (act.spent, act.final, act.keys) == (("b", "c"), ("b",), (("b", "next:s2:1"), ("c", "next:s3:1")))
 
 
 def test_4575_a_final_past_goal_does_not_make_a_retryable_answer_launch_final():

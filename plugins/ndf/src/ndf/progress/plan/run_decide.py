@@ -97,6 +97,8 @@ class Launch:
     入力がまだ届いていない。中止した計画では、この耐久ワークフローの間は中止を打ち直さない。上限の待ちの内訳で、中止を打ち直さない
     レーンと、登録簿に別の席が残るレーンを見分けるために渡す。`final` は `spent` のうち、打ち直しても起動できない失敗（`RunState.final`）で
     止まったレーンの名前で、リクエストを閉じても打ち直されない。上限の待ちの理由で、閉じる案内と再開の指示の案内を分けるために渡す。
+    `keys` は `spent` のレーンの（レーン, 使い切った起動のキー）で、上限の待ちの理由に、閉じるリクエストを特定する起動のキーと
+    リクエストの ID を載せるために渡す。同じレーンに古い `/goal` の失敗と今の next の失敗のリクエストが並んでも取り違えないためである。
     どれも手の同一性（比較とキー）には含めない。"""
 
     lane: str
@@ -109,6 +111,7 @@ class Launch:
     due: tuple[str, ...] = field(default=(), compare=False)
     spent: tuple[str, ...] = field(default=(), compare=False)
     final: tuple[str, ...] = field(default=(), compare=False)
+    keys: tuple[tuple[str, str], ...] = field(default=(), compare=False)
 
     @property
     def key(self) -> str:
@@ -365,10 +368,21 @@ def continuing(state: RunState, eligible: Sequence[Launch]) -> tuple[str, ...]:
 
 
 class Exhausted(NamedTuple):
-    """続きの起動を使い切ったレーン（`lanes`）と、そのうち打ち直しても起動できない失敗で止まったレーン（`final`）。どちらも計画の並びの順。"""
+    """続きの起動を使い切ったレーン（`lanes`）と、そのうち打ち直しても起動できない失敗で止まったレーン（`final`）。どちらも計画の並びの順。
+    `keys` は（レーン, 使い切った起動のキー）の並びで、`lanes` のレーンごとに 1 つ。"""
 
     lanes: tuple[str, ...]
     final: tuple[str, ...]
+    keys: tuple[tuple[str, str], ...] = ()
+
+
+def _resumed_after(state: RunState, sid: str) -> bool:
+    """スプリント `sid` の `/goal` の入れ直しが最後に失敗した後に、同じスプリントの回答の後の next が起動できたか。
+
+    起動できていれば、その作業は後続の起動で進行を再開したので、古い `/goal` の失敗をそのレーンに当てない。"""
+    goal, resume = f"{GOAL_PREFIX}{sid}", f"{NEXT_PREFIX}{sid}:"
+    last = max((i for i, h in enumerate(state.history) if h.key == goal), default=-1)
+    return any(h.ok and h.key.startswith(resume) for h in state.history[last + 1 :])
 
 
 def exhausted(state: RunState, eligible: Sequence[Launch], due: Collection[str]) -> Exhausted:
@@ -390,6 +404,11 @@ def exhausted(state: RunState, eligible: Sequence[Launch], due: Collection[str])
     あれば、そのキーで分類する。前に打ち直しても起動できない失敗で止まった `/goal` が残っていても、今の next が打ち直せる失敗で
     使い切ったなら、リクエストを閉じれば打ち直されるためである。
 
+    失敗した `/goal` の後に同じスプリントの回答の後の next が起動できていれば（`_resumed_after`）、その作業は進行を再開しているので、
+    古い `/goal` のキーを使わない。起動できた next は回答を `row_resumed` で済ませるので、そのスプリントは `Snapshot.answered` から外れ、
+    `eligible` に続きの起動が無くなる。古い失敗を当てると、作業中のレーンを使い切ったと数え、待てば進む上限の待ちの対処を `recover` と
+    誤るためである。
+
     `final` には、使い切った起動のキーが打ち直しても起動できない失敗（`RunState.final`）のレーンを入れる。`_reopen_closed` はその
     キーを候補に戻さないので、リクエストを閉じる案内と分けるためである。"""
     failed, final, scheduled = set(state.failed), set(state.final), set(due)
@@ -399,11 +418,16 @@ def exhausted(state: RunState, eligible: Sequence[Launch], due: Collection[str])
     snap = state.snapshot
     if snap is not None and snap.state != CANCELLED:
         keys += [
-            (lane, f"{GOAL_PREFIX}{sid}") for lane, _row, sid in snap.running if lane not in current and f"{GOAL_PREFIX}{sid}" in failed
+            (lane, f"{GOAL_PREFIX}{sid}")
+            for lane, _row, sid in snap.running
+            if lane not in current and f"{GOAL_PREFIX}{sid}" in failed and not _resumed_after(state, sid)
         ]
     gave_up = [(lane, key) for lane, key in keys if lane not in scheduled]
-    lanes = tuple(dict.fromkeys(lane for lane, _key in gave_up))
-    return Exhausted(lanes, tuple(dict.fromkeys(lane for lane, key in gave_up if key in final)))
+    first = tuple(dict.fromkeys(lane for lane, _key in gave_up))
+    picked = dict(reversed(gave_up))
+    return Exhausted(
+        first, tuple(dict.fromkeys(lane for lane, key in gave_up if key in final)), tuple((lane, picked[lane]) for lane in first)
+    )
 
 
 def _candidates(state: RunState, policy: Policy) -> list[Launch]:
@@ -414,7 +438,7 @@ def _candidates(state: RunState, policy: Policy) -> list[Launch]:
     eligible = _eligible(state, policy)
     due = continuing(state, eligible)
     spent = exhausted(state, eligible, due)
-    return [replace(a, due=due, spent=spent.lanes, final=spent.final) for a in eligible if a.key not in skip]
+    return [replace(a, due=due, spent=spent.lanes, final=spent.final, keys=spent.keys) for a in eligible if a.key not in skip]
 
 
 def _finish(state: RunState, outcome: str) -> loop.Next[Act, RunState]:
