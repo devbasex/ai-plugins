@@ -188,10 +188,18 @@ domains/loop/     cli.py  control_decide.py
 | `_observe` | 変更 | `handled` を `Observe.settled` に載せる |
 | `decide` | 変更 | 読み直しの結果で、`_reopen_closed` の後に `_settle` を呼ぶ |
 
-忘れるとは、判断の状態（`RunState`）の該当の項目から、そのキーの値を取り除くことである。取り除く項目は次の 2 つである。`history` は変えない（目標の再設定の起動の回数の元である）。
+忘れるとは、判断の状態（`RunState`）の該当の項目から、そのキーの値を取り除くことである。取り除く項目とキーは次のとおりである。`history` は変えない（目標の再設定の起動の回数の元である）。
 
-- `launched`（起動済みの印）・`waits`（起動の期限の数え）・`tried`（今の読み直しで打ったか）・`failed`（起動の失敗の回数）・`final`（失敗が尽きた印）・`attempts`（打った回数）・`unreported`・`reported`（起動の失敗の知らせの済み・未）のうち、キーが `cancel:<ID>`・`next:<ID>:`・`goal:<ID>`・`recover:<ID>` のもの
-- `noticed`（知らせた止まりの印）のうち、そのレーンと作業の止まりのキー
+| 項目 | 中身 | 取り除くキー |
+| --- | --- | --- |
+| `launched` | 起動済みの印 | `cancel:<ID>`・`next:<ID>:`・`goal:<ID>`・`recover:<ID>` |
+| `waits` | 起動の期限の数え | 同上 |
+| `tried` | 今の読み直しで打ったか | 同上 |
+| `failed` | 起動の失敗の回数 | 同上 |
+| `final` | 失敗が尽きた印 | 同上 |
+| `attempts` | 打った回数 | 同上 |
+| `unreported`・`reported` | 起動の失敗の知らせの済み・未 | 同上 |
+| `noticed` | 知らせた止まりの印 | そのレーンと作業の止まりのキー |
 
 起動し直しの候補は次のとおりである。`_candidates` が除くのは起動の候補だけで、起動の期限の数え方（`_tick_waits`）は今と同じである。起動し直しの候補にも、今の `_skip`（起動済み・今の読み直しで打った・失敗の回数が尽きた）を当てる。
 
