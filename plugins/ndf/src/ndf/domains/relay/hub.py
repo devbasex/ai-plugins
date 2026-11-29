@@ -56,10 +56,6 @@ REQUESTS_DIR = "requests-v2"
 # 置き換えの起動の要求の種別と、知らない種別への回答の頭（旧版のハブも同じ文で返す）
 REPLACE = "replace"
 UNKNOWN_KIND = "知らないリクエスト"
-# このハブが結果に載せる断りの項目の種類。結果の `refusals` に書き、頼む側は載っていない契約の断りを旧版の回答として送り直す（#4575 の決定 6）
-REFUSALS = (named_cap.REFUSAL, named_cap.NO_SEAT)
-# 続きの起動の席が登録簿に無いときの断りの文（旧版のハブも同じ文で返す。登録簿の席が空なら席なしの断り）
-SEAT_MISSING = "{name} の席 {seat} は登録簿に無い（登録簿の席: {held}）。--seated を外して上限の判定を受ける"
 
 
 class Outcome(NamedTuple):
@@ -162,24 +158,9 @@ def _write_request(base: Path, payload: Mapping[str, Any]) -> tuple[Path, Path]:
 
 
 def _unknown_to_older_hub(request: Mapping[str, Any], data: Mapping[str, Any]) -> bool:
-    """置き換えの要求を、その種別か断りの契約を知らない旧版のハブが、対象に手を付ける前に断った回答か。
-
-    送り直すのは次の 2 つだけである（#4575 の決定 6）。旧版のハブはどちらも対象を止める前に返すので、送り直しても置き換えを 2 回行わない。
-    - 置き換えの種別を知らない回答
-    - 断りの契約（結果の `refusals` の `no-seat`）を知らないハブが、続きの起動（`seated`）を席が登録簿に無いとして断った回答。
-      旧版は席が無くても `no-seat` の項目を載せないので、頼む側が起動の許可を通して打ち直せない
-    別の席との不一致・作業ディレクトリの欠落・起動の後の失敗など、ほかの断りは送り直しても変わらないか置き換えを繰り返すので、そのまま返す。"""
+    """置き換えの要求を、その種別を知らない旧版のハブが断った回答か。"""
     kind = request.get("kind")
-    if kind != REPLACE:
-        return False
-    if data.get("cause") == "invalid" and data.get("summary") == f"{UNKNOWN_KIND}: {kind}":
-        return True
-    refusals = data.get("refusals")
-    if not request.get("seated") or data.get("ok") or isinstance(refusals, list) and named_cap.NO_SEAT in refusals:
-        return False
-    name, seat = request.get("name"), request.get("seat")
-    no_seat = {SEAT_MISSING.format(name=name, seat=seat, held=held) for held in (None, "")}
-    return data.get("cause") == "refused" and data.get("summary") in no_seat
+    return kind == REPLACE and data.get("cause") == "invalid" and data.get("summary") == f"{UNKNOWN_KIND}: {kind}"
 
 
 def _carries_cap(request: Mapping[str, Any]) -> bool:
@@ -222,7 +203,7 @@ def drain(ctx: Context) -> bool:
             _log(base, path.stem, got)
             if not path.is_file():
                 continue  # 処理の間に頼む側が期限切れで消した。誰も読まない結果を書かない
-            signals.replace_json(base / "results" / path.name, {**got._asdict(), "refusals": list(REFUSALS)})
+            signals.replace_json(base / "results" / path.name, got._asdict())
             path.unlink(missing_ok=True)
         return True
 
@@ -295,30 +276,11 @@ def _next_name(taken: set[str]) -> str:
 def spawn(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     """新しく起動する。`replace` なら同じ名前のラッパーを、止める前に上限を判定してから置き換える（#3989 の決定 7）。"""
     entries = registry.read_registry(hub_dir(ctx.state_dir))
-    replacing, seated, seat = req.get("kind") == REPLACE, bool(req.get("seated")), req.get("seat")
-    asked = str(req.get("name") or "")
-    if asked:
-        registry.wrapper_dir(ctx.state_dir, asked)  # 名前の形を記録を待つ前に確かめる（違えば RegistryError）
-    skip = asked if replacing and asked else None
-    # 混在の判定・本数の上限・対象の稼働は、記録を待った後の同じ一覧で判定する（#4575 の決定 7）
-    running = registry.for_mix(ctx.state_dir, ctx.environ, ctx.version, skip, ctx.monotonic, ctx.sleep)
-    names = {r.name for r in running}
-    name = asked or _next_name(names | set(entries))
-    registry.wrapper_dir(ctx.state_dir, name)  # 名前の形を tmux を起動する前に確かめる（違えば RegistryError）
-    target = name in names or ctx.tmux.has(name)
-    # 置き換えでは対象を除いてバージョンの混在を判定する（対象だけが旧版なら置き換えで直る）
-    others = [r for r in running if r.name != skip]
-    refused = _refused(hub_decide.mixed(ctx.version, others), "precondition")
-    if refused is not None:
-        return refused
-    if target and not replacing:
-        return Outcome(False, f"{name} は既に動いている", "refused")
-    if seated:
-        refused = _seated_ok(entries, name, str(seat), req)
-    else:
-        refused = _over_cap(ctx, running, name if replacing else None, _held(req) if replacing else ())
-    if refused is not None:
-        return refused
+    replacing, seat = req.get("kind") == REPLACE, req.get("seat")
+    admitted = _spawn_admitted(ctx, req, entries, replacing)
+    if isinstance(admitted, Outcome):
+        return admitted
+    name, target = admitted
     entry: dict[str, Any] = {k: req.get(k) for k in ("cwd", "args", "role", "plan")}
     # 席を持たない起動も `seat` のキーを書く（キーの無い行は席を書く前のバージョンの行として扱う。_seated_ok）
     entry["seat"] = seat if replacing else None
@@ -334,6 +296,40 @@ def spawn(ctx: Context, req: Mapping[str, Any]) -> Outcome:
         entries[name] = {**entry, "version": ctx.version}
         registry.save_registry(hub_dir(ctx.state_dir), entries)
     return got
+
+
+def _asked_name(req: Mapping[str, Any]) -> Optional[str]:
+    """要求が名前を指定していればその名前（文字列にする）。無いか空なら None（ハブが名前を付ける）。"""
+    raw = req.get("name")
+    return None if raw is None or raw == "" else str(raw)
+
+
+def _spawn_admitted(
+    ctx: Context, req: Mapping[str, Any], entries: Mapping[str, Mapping[str, Any]], replacing: bool
+) -> Union[Outcome, tuple[str, bool]]:
+    """起動の前の判定（名前の形・バージョンの混在・同じ名前の稼働・席か本数の上限）。通れば（名前, 対象が動いているか）、断るならその結果。"""
+    asked = _asked_name(req)
+    if asked is not None:
+        registry.wrapper_dir(ctx.state_dir, asked)  # 名前の形を記録を待つ前に確かめる（違えば RegistryError）
+    skip = asked if replacing else None
+    # 混在の判定・本数の上限・対象の稼働は、記録を待った後の同じ一覧で判定する（#4575 の決定 7）
+    running = registry.for_mix(ctx.state_dir, ctx.environ, ctx.version, skip, ctx.monotonic, ctx.sleep)
+    names = {r.name for r in running}
+    name = asked if asked is not None else _next_name(names | set(entries))
+    registry.wrapper_dir(ctx.state_dir, name)  # 名前の形を tmux を起動する前に確かめる（違えば RegistryError）
+    target = name in names or ctx.tmux.has(name)
+    # 置き換えでは対象を除いてバージョンの混在を判定する（対象だけが旧版なら置き換えで直る）
+    others = [r for r in running if r.name != skip]
+    refused = _refused(hub_decide.mixed(ctx.version, others), "precondition")
+    if refused is not None:
+        return refused
+    if target and not replacing:
+        return Outcome(False, f"{name} は既に動いている", "refused")
+    if req.get("seated"):
+        refused = _seated_ok(entries, name, str(req.get("seat")), req)
+    else:
+        refused = _over_cap(ctx, running, name if replacing else None, _held(req) if replacing else ())
+    return (name, target) if refused is None else refused
 
 
 def _replace_ready(ctx: Context, name: str, entry: Mapping[str, Any], target: bool) -> Optional[Outcome]:
@@ -381,7 +377,9 @@ def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, r
     if entry is None or entry.get("seat") != seat:
         held = None if entry is None else entry.get("seat")
         items = [] if held else [{"refusal": named_cap.NO_SEAT, "name": name}]
-        return Outcome(False, SEAT_MISSING.format(name=name, seat=seat, held=held), "refused", items)
+        return Outcome(
+            False, f"{name} の席 {seat} は登録簿に無い（登録簿の席: {held}）。--seated を外して上限の判定を受ける", "refused", items
+        )
     return None
 
 
