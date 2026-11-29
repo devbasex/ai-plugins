@@ -57,13 +57,13 @@
 - **対象ファイル:** `progress/plan/touches.py`・`touches_decide.py`・`run.py`・`__init__.py`、`progress/lane/rules.py`（`plan_complete`）、`core/durable.py`（以上 `plugins/ndf/src/ndf/` からの相対）、`plugins/ndf/tests/progress/test_plan_touches.py`・`test_plan_run.py`・`test_lane.py`
 - **変更内容:** 詳細設計書の `record_diffs`・`assign`・`pick`・`is_final`・`Memory` の読み残しと一覧の読み取り済み時刻・`snapshot_of`・`observe`・`complete`・`complete_plan` の `require_final`。`gh api -i` の `Date` ヘッダと `--paginate` の出力は、書く前に手元で打って確かめる
 - **満たす受け入れ条件:** 4295:5、4295:8
-- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#4295 の 5・I2」「決定 6」「I6」の行を縛る。ただし「I6（2 つの計画が同じ周に終わる）」は比較を使うので Task 5 で縛り、この単位では `plan_complete` が `fresh_seen` を求めることを、事象を直接与えて縛る。触る場所の外の変更を断る分岐を足さない
+- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#4295 の 5・I2」「決定 6」「I6」の行を縛る。この単位が縛るのは、最後の観測（`final: true`）が書かれるまでである。「I6・決定 6」と「I6（最後の観測の持ち越し）」の (f) の行のうち、計画が完了する期待は、比較（`compare`）を作る Task 5 で縛る。「I6（2 つの計画が同じ周に終わる）」も比較を使うので Task 5 で縛る。この単位では、`plan_complete` が `fresh_seen` を求めることを、事象を直接与えて縛る。`final_seq` があっても `fresh_seen` が届かなければ完了しないことと、`fresh: true` の `touches_compared` を与えると完了することの 2 つである。触る場所の外の変更を断る分岐を足さない
 
 ### Task 5: 重なりの知らせを書き、設計の重なりを実装の入口の待ちにする
 - **対象ファイル:** `progress/lane/rules.py`・`machine.py`、`progress/plan/touches.py`・`touches_decide.py`（以上 `plugins/ndf/src/ndf/` からの相対）、`plugins/ndf/tests/progress/test_lane.py`・`test_lane_machine.py`・`test_plan_touches.py`
 - **変更内容:** 詳細設計書の `overlap_pairs`・`ordered_since`・`touches_wait`・`other_views`・`compare`・`notices`。#4050 が作る `rules.implementation_wait` の戻り値へ、`touches_wait` の戻り値を足す 1 行を加える
 - **満たす受け入れ条件:** 4295:2、4295:6
-- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#4295 の 2」「#4295 の 6」「I4」の 4 行と「I4・I7」の 2 行・「決定 3」「決定 7」「I7」「I8」「I1・I3」「組の規則」の行を縛る。「I6（2 つの計画が同じ周に終わる）」と、Task 3 で後回しにした「#4295 の 4・I3」と「手順 1〜3・I9」のうちの、`seen` が進むことと実装の入口で待ち続けないことも、ここで縛る
+- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#4295 の 2」「#4295 の 6」「I4」の 4 行と「I4・I7」の 2 行・「決定 3」「決定 7」「I7」「I8」「I1・I3」「組の規則」の行を縛る。「I6（2 つの計画が同じ周に終わる）」の (a)・(b)、Task 4 で後回しにした「I6・決定 6」と「I6（最後の観測の持ち越し）」の (f) の、最後の観測を書いた周の 2 回目の比較（`fresh: true`）の後に計画が完了すること、Task 3 で後回しにした「#4295 の 4・I3」と「手順 1〜3・I9」のうちの、`seen` が進むことと実装の入口で待ち続けないことも、ここで縛る
 
 ### Task 6: 計画の書き方とオーガナイザーの手順を直す
 - **対象ファイル:** `plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`・`parallel.md`
