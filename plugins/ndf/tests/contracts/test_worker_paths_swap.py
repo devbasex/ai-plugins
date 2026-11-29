@@ -270,12 +270,13 @@ def test_swap_lock_reopens_when_the_lock_was_removed_before_opening(workdir, tmp
     assert len(calls) == 2
 
 
-def _held_by_killed_run(wd, locks: Path, name: str) -> None:
-    """強制終了した前の実行が、目印を書いたロックのファイルを残した状態を作る。"""
+def _marked_by_killed_run(wd, locks: Path, name: str, folder: Path) -> None:
+    """強制終了した前の実行が、受け持つ復旧用のディレクトリ `folder` の（デバイス, inode）を書いたロックのファイルを残した状態を作る。"""
+    st = folder.stat()
     with worker_paths.open_or_create(locks) as place:
         fd = worker_paths.open_lock(place, worker_paths_swap.lock_name(wd, name))
         try:
-            os.write(fd, b"held\n")
+            os.write(fd, f"{st.st_dev} {st.st_ino}\n".encode())
         finally:
             os.close(fd)
 
@@ -284,28 +285,57 @@ def test_swap_lock_removes_an_empty_folder_left_by_a_killed_run(workdir, tmp_pat
     # 前の実行が復旧用のディレクトリを作ってから記録を書く前に強制終了しても、打ち直せば片付いて続く（PR 4831 r4-5）
     d, _ = workdir
     locks = tmp_path / "locks"
-    (d / worker_paths_swap.recovery_dirname("f")).mkdir(mode=0o700)
+    left = d / worker_paths_swap.recovery_dirname("f")
+    left.mkdir(mode=0o700)
     with worker_paths.open_workdir(d) as wd:
-        _held_by_killed_run(wd, locks, "f")
+        _marked_by_killed_run(wd, locks, "f", left)
         with worker_paths_swap.swap_lock(wd, "f", locks):
             assert worker_paths_swap.interrupted_swap(wd, "f") is None
     assert _leftovers(d) == []
     assert _leftovers(locks) == []
 
 
-def test_swap_lock_removes_the_folder_it_emptied_and_keeps_one_empty_from_the_start(workdir, tmp_path):
-    # この実行が空にした復旧用のディレクトリは抜けるときに消し、取ったときから空のものは作り手が分からないので残す（PR 4831 r4-5）
+def test_swap_lock_removes_only_the_folder_it_made(workdir, tmp_path):
+    # この実行が作った復旧用のディレクトリは抜けるときに消し、実行の途中に利用者が作った空のディレクトリは
+    # 同じ名前でも inode が違うので消さない（PR 4831 r4-5・r5-4）
     d, _ = workdir
     locks = tmp_path / "locks"
     left = d / worker_paths_swap.recovery_dirname("f")
     with worker_paths.open_workdir(d) as wd:
-        with worker_paths_swap.swap_lock(wd, "f", locks):
+        with worker_paths_swap.swap_lock(wd, "f", locks) as guard:
             left.mkdir(mode=0o700)  # 作ってから記録を書く前に割り込みで止まった形
+            guard.track(left.stat())
         assert _leftovers(d) == []
-        left.mkdir(mode=0o700)
+        with worker_paths_swap.swap_lock(wd, "f", locks):
+            left.mkdir(mode=0o700)  # 実行の途中に利用者が作った
+        assert _leftovers(d) == [left.name]
         with worker_paths_swap.swap_lock(wd, "f", locks):
             assert worker_paths_swap.interrupted_swap(wd, "f").kind == "unknown"
     assert _leftovers(d) == [left.name]
+    assert _leftovers(locks) == []
+
+
+def test_swap_lock_keeps_the_record_until_the_folder_is_removed(workdir, tmp_path, monkeypatch):
+    # 受け持つ空のディレクトリを消せなければ、ロックのファイルの記録を残し、消せる状態に戻って打ち直せば片付く（PR 4831 r5-5）
+    d, _ = workdir
+    locks = tmp_path / "locks"
+    left = d / worker_paths_swap.recovery_dirname("f")
+    left.mkdir(mode=0o700)
+
+    def refuse(*args):
+        raise PermissionError("消せない")
+
+    with worker_paths.open_workdir(d) as wd:
+        _marked_by_killed_run(wd, locks, "f", left)
+        with monkeypatch.context() as m:
+            m.setattr(worker_paths_swap, "_remove_opened_dir", refuse)
+            with worker_paths_swap.swap_lock(wd, "f", locks):
+                pass
+        assert _leftovers(d) == [left.name]
+        assert _leftovers(locks) == [worker_paths_swap.lock_name(wd, "f")]
+        with worker_paths_swap.swap_lock(wd, "f", locks):
+            assert worker_paths_swap.interrupted_swap(wd, "f") is None
+    assert _leftovers(d) == []
     assert _leftovers(locks) == []
 
 

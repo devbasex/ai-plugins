@@ -43,6 +43,7 @@ __all__ = [
     "ContentChanged",
     "InterruptedSwap",
     "SwapBusy",
+    "SwapGuard",
     "drop_interrupted",
     "interrupted_swap",
     "lock_name",
@@ -66,7 +67,7 @@ class ContentChanged(EntryError):
         self.name = name
 
 
-def replace_unchanged(wd: WorkDir, name: str, expected: bytes, text: str) -> None:
+def replace_unchanged(wd: WorkDir, name: str, expected: bytes, text: str, *, guard: Optional["SwapGuard"] = None) -> None:
     """`name` が呼び手の読んだ `expected` のままのときだけ、`text` の新しい inode で置き換える。変わっていれば `ContentChanged`。
 
     照らしてから `os.replace` で置き換えると、その間に別の手（同じ利用者のエディタなど）が保存した内容を黙って上書きする。
@@ -78,7 +79,8 @@ def replace_unchanged(wd: WorkDir, name: str, expected: bytes, text: str) -> Non
     名前が既に別のファイルに変わっていて戻せなければ、どちらも上書きせずに外れた側を一時ディレクトリに残し、
     `ContentChanged` を原因にした `RetiredKept`（回収先のパスを持つ）を上げる。入れ替えた後の確かめが落ちたときも同じく残す。
     どの時点で止まっても、`name` は読んだ内容か新しい内容のどちらかを指す（強制終了の後も元の名前から読める）。
-    呼び手は `swap_lock` を持ったまま、先に `interrupted_swap` で前回の残りを片付けてから呼ぶ。復旧用のディレクトリの記録が
+    呼び手は `swap_lock` を持ったまま、先に `interrupted_swap` で前回の残りを片付けてから呼び、受け取った `guard` を渡す
+    （作った復旧用のディレクトリを `guard` の受け持ちの一覧へ載せる）。復旧用のディレクトリの記録が
     新しい inode を指すので、強制終了で残ったものが、準備した出力か入れ替えで外れた側かを打ち直したときに見分けられる。
     確かめた後（関数が戻った後）に、前から開いていた記述子へ書いた内容は外れた inode へ入る。これは
     名前を新しい inode へ置き換えるどの方式でも同じで、保存のたびに名前を開き直すエディタには当たらない。
@@ -96,7 +98,7 @@ def replace_unchanged(wd: WorkDir, name: str, expected: bytes, text: str) -> Non
             raise EntryUnsafe(name, kind)
         if _read_fd(ofd) != expected:
             raise ContentChanged(name)
-        _swap_into_name(wd, name, _Read(ofd, before, expected), text.encode("utf-8"))
+        _swap_into_name(wd, name, _Read(ofd, before, expected), text.encode("utf-8"), guard)
     finally:
         os.close(ofd)
 
@@ -109,10 +111,10 @@ class _Read(NamedTuple):
     data: bytes
 
 
-def _swap_into_name(wd: WorkDir, name: str, read: _Read, data: bytes) -> None:
+def _swap_into_name(wd: WorkDir, name: str, read: _Read, data: bytes, guard: Optional["SwapGuard"]) -> None:
     """`data` の新しい inode を復旧用のディレクトリに作り、`name` と入れ替えて確かめる（`replace_unchanged`）。
 
-    作る順は、ディレクトリ → 記録（先頭行と名前）→ `data` → 記録に `data` の inode の行 → 中身 → 入れ替え である。
+    作る順は、ディレクトリ → `guard` の受け持ちの一覧 → 記録（先頭行と名前）→ `data` → 記録に `data` の inode の行 → 中身 → 入れ替え である。
     記録に inode の行が無い、または `data` が記録の inode のままなら、入れ替えの前か戻した後なので、打ち直したときに
     準備した出力として消せる（`interrupted_swap`）。
     """
@@ -124,6 +126,8 @@ def _swap_into_name(wd: WorkDir, name: str, read: _Read, data: bytes) -> None:
     kept_error: Optional[RetiredKept] = None
     try:
         owned = _tmp_owned(tmp, tmp_fd)
+        if guard is not None:
+            guard.track(owned)
         _write_record(tmp_fd, _HEADER + os.fsencode(name) + b"\n", create=True)
         fd = os.open("data", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=tmp_fd)
         try:
@@ -174,9 +178,6 @@ class SwapBusy(EntryError):
 _LOCK_POLICY = "records.stamp-lock"
 # 取り直す間隔（秒）
 _LOCK_RETRY_SECONDS = 0.05
-# ロックを持っている間、ロックのファイルに書いておく目印。取ったときに目印が残っていれば、前に持っていた実行は片付けを
-# 終えずに止まった（強制終了など）ので、空の復旧用のディレクトリはその実行が残したものとして片付ける
-_HELD = b"held\n"
 
 
 def lock_name(wd: WorkDir, name: str) -> str:
@@ -188,23 +189,84 @@ def lock_name(wd: WorkDir, name: str) -> str:
     return f"swap-{hashlib.sha256(f'{dev}:{ino}:'.encode('ascii') + os.fsencode(name)).hexdigest()[:16]}.lock"
 
 
+class SwapGuard:
+    """`swap_lock` が取ったロックと、この実行（と片付けを終えずに止まった前の実行）が片付けを受け持つ復旧用のディレクトリ。
+
+    受け持つのは、この実行が作ったか、中身を消し始めたディレクトリだけで、その（デバイス, inode）をロックのファイルに書いて
+    おく（受け持ちの一覧）。強制終了しても一覧が残るので、次の実行は同じディレクトリだと確かめてから片付けられる。名前が同じでも inode の違う
+    ディレクトリ（実行の途中に利用者が作ったものなど）は受け持たず、消さない。
+    """
+
+    def __init__(self, wd: WorkDir, name: str, fd: int) -> None:
+        self._wd = wd
+        self._name = name
+        self._fd = fd
+        self._mine = _parse_marks(_read_fd(fd))
+
+    def track(self, st: os.stat_result) -> None:
+        """復旧用のディレクトリ `st` を受け持ちの一覧に載せる。ディレクトリを作った直後と、中身を消し始める前に呼ぶ。"""
+        key = (st.st_dev, st.st_ino)
+        if key not in self._mine:
+            self._mine.add(key)
+            self._save()
+
+    def settle(self) -> bool:
+        """受け持つ空の復旧用のディレクトリを消し、片付け終えていないものだけを受け持ちの一覧に残す。受け持つものが残らなければ真。
+
+        消せなかった空のディレクトリは一覧に残し、次の実行が同じディレクトリだと確かめてから消し直す。受け持つディレクトリに
+        中身があれば一覧から外す（`interrupted_swap` が中の記録から見分けるので、ここで覚えておく必要が無い）。
+        """
+        left: set[tuple[int, int]] = set()
+        dirname = recovery_dirname(self._name)
+        with _opened_tmp(self._wd, dirname) as opened:
+            if opened is not None:
+                left = self._remove_owned(opened[0], dirname, opened[1])
+        if left != self._mine:
+            self._mine = left
+            self._save()
+        return not left
+
+    def _remove_owned(self, fd: int, dirname: str, st: os.stat_result) -> set[tuple[int, int]]:
+        """開いた復旧用のディレクトリが受け持つ空のものなら消す。消えずに残れば、その（デバイス, inode）を返す。"""
+        key = (st.st_dev, st.st_ino)
+        if key not in self._mine or os.listdir(fd):
+            return set()
+        with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 消せなければ一覧に残し、次の実行が消し直す
+            _remove_opened_dir(self._wd, fd, dirname, st)
+        return {key} if _same_inode(_lstat_or_none(self._wd, dirname), st) else set()
+
+    def _save(self) -> None:
+        os.ftruncate(self._fd, 0)
+        os.pwrite(self._fd, b"".join(f"{dev} {ino}\n".encode("ascii") for dev, ino in sorted(self._mine)), 0)
+
+
+def _parse_marks(data: bytes) -> set[tuple[int, int]]:
+    """ロックのファイルの受け持ちの一覧（`<デバイス> <inode>` の行）を読む。形の違う行は読まない（読まなければ消さない側に倒れる）。"""
+    marks: set[tuple[int, int]] = set()
+    for line in data.split(b"\n"):
+        parts = line.split()
+        if len(parts) == 2 and all(part.isdigit() for part in parts):
+            marks.add((int(parts[0]), int(parts[1])))
+    return marks
+
+
 @contextlib.contextmanager
-def swap_lock(wd: WorkDir, name: str, locks: Path) -> Iterator[None]:
+def swap_lock(wd: WorkDir, name: str, locks: Path) -> Iterator[SwapGuard]:
     """`wd` の `name` の書き換えと復旧を、ほかのプロセスと順に行うための排他のロック（`flock`。プロセスが終わると外れる）。
 
     ほかの実行の入れ替えの途中にある復旧用のディレクトリを、止まった残りと読み違えて消さないためにある。
     復旧用のディレクトリは名前ごとに決まるので、ロックも名前ごとに分け、別の名前の書き換えを待たせない。
-    ロックのファイルは、作業場所の外の保存先 `locks`（呼び手が渡す、呼んだ利用者の状態の保存先）に置く。作業場所に
-    置くと、強制終了で消せなかったファイルが利用者の `git status` に出るためである。`wd` は `check_unshared` を通るので、
-    名前を作れるのは `wd` のオーナーだけで、利用者ごとの保存先のロックで足りる。
+    ロックのファイルは、作業場所の外の保存先 `locks` に置く。同じ計画を書き換える実行がすべて同じロックを取るよう、呼び手は
+    環境変数で変わらない保存先を渡す（`requirements_cmd.lock_place`）。`wd` は `check_unshared` を通るので、名前を作れるのは
+    `wd` のオーナーだけで、そのオーナーの保存先のロックで足りる。
     ロックのファイルは呼んだ利用者だけが開ける `open_lock` で開く（保存先を読めるだけの利用者が、同じロックを取って
     書き換えを止められないようにする）。取れない・待つ間に名前が消えたときは上限の設定の `records.stamp-lock` の秒まで
     取り直し、それでも取れなければ `SwapBusy`。
-    取ったらロックのファイルに目印を書く。取ったときに目印が残っていれば、前の実行が片付けの前に止まったので、復旧用の
-    ディレクトリが空ならその実行が残したものとして消す。抜けるときは、取ったときに無かったか中身があった復旧用のディレクトリが
-    空で残っていれば、この実行が空にしたものとして消す。片付け終えたらロックを持ったままファイルを消す。片付けられなければ
-    目印を残し、次の実行が片付ける。消される前のファイルを開いて待っていた実行は、ロックを取った後に名前がまだ同じファイルを
-    指すかを確かめ、違えば開き直す。
+    渡す `SwapGuard` は、この実行が作ったか中身を消し始めた復旧用のディレクトリの（デバイス, inode）を、ロックのファイルの
+    受け持ちの一覧に書く（`replace_unchanged`・`interrupted_swap`・`drop_interrupted` に渡す）。取ったときと抜けるときに、一覧にある空の
+    ディレクトリを消す（`SwapGuard.settle`）。受け持つものが残らなければ、ロックを持ったままファイルを消す。消せなかった
+    空のディレクトリが残れば、一覧を書いたファイルを残し、次の実行が消し直す。消される前のファイルを開いて待っていた実行は、
+    ロックを取った後に名前がまだ同じファイルを指すかを確かめ、違えば開き直す。
     """
     limit = limits.seconds(_LOCK_POLICY)
     retrying = tenacity.Retrying(
@@ -219,75 +281,27 @@ def swap_lock(wd: WorkDir, name: str, locks: Path) -> Iterator[None]:
         fd = retrying(_lock_once, place, lock)
         if fd is None:
             raise SwapBusy(name, limit)
-        # 目印を確かめ終える前に落ちたら None のままで、ロックのファイルを消さない（前の実行の目印を次の実行へ残す）
-        empty_at_start: Optional[bool] = None
+        # 一覧を読めずに落ちたら None のままで、ロックのファイルを消さない（前の実行の一覧を次の実行へ残す）
+        guard: Optional[SwapGuard] = None
         try:
-            empty_at_start = _settle_held(wd, name, fd)
-            yield
+            guard = SwapGuard(wd, name, fd)
+            guard.settle()
+            yield guard
         finally:
-            _release(wd, name, _Held(place, lock, fd), empty_at_start)
+            _release(place, lock, fd, guard)
 
 
-class _Held(NamedTuple):
-    """`swap_lock` が取ったロック。`place` はロックの保存先、`lock` はファイルの名前、`fd` はロックをかけた記述子。"""
+def _release(place: WorkDir, lock: str, fd: int, guard: Optional[SwapGuard]) -> None:
+    """受け持つ空の復旧用のディレクトリを片付け、残らなければロックのファイルを消し、最後に記述子を閉じてロックを外す。
 
-    place: WorkDir
-    lock: str
-    fd: int
-
-
-def _release(wd: WorkDir, name: str, held: _Held, empty_at_start: Optional[bool]) -> None:
-    """この実行が空にした復旧用のディレクトリを片付け、片付いたらロックのファイルを消し、最後に記述子を閉じてロックを外す。"""
+    確かめられなかったときは、一覧を書いたファイルを残す（次の実行が一覧から片付ける）。
+    """
     try:
-        settled = empty_at_start is not None and _drop_emptied(wd, name, keep=empty_at_start)
-        if settled and _same_inode(_lstat_or_none(held.place, held.lock), os.fstat(held.fd)):
-            os.unlink(held.lock, dir_fd=held.place.fd)
+        with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 確かめられなければ一覧を残し、次の実行が片付ける
+            if guard is not None and guard.settle() and _same_inode(_lstat_or_none(place, lock), os.fstat(fd)):
+                os.unlink(lock, dir_fd=place.fd)
     finally:
-        os.close(held.fd)  # 閉じるとロックも外れる
-
-
-def _settle_held(wd: WorkDir, name: str, fd: int) -> bool:
-    """取ったロック `fd` の目印を見て、前の実行が残した空の復旧用のディレクトリを消し、目印を書く。
-
-    返す値は、この後も残す空のディレクトリがあるか（取ったときに空で、前の実行が残したと言えない＝作り手が分からない）。
-    """
-    left_by_ndf = os.fstat(fd).st_size > 0
-    empty = _recovery_empty(wd, name) is True
-    if empty and left_by_ndf:
-        empty = not _remove_empty(wd, recovery_dirname(name))
-    if not left_by_ndf:
-        os.pwrite(fd, _HELD, 0)
-    return empty
-
-
-def _drop_emptied(wd: WorkDir, name: str, *, keep: bool) -> bool:
-    """抜けるときに、この実行が空にした（または作って記録を書く前に止まった）復旧用のディレクトリを消す。片付いたら真。
-
-    `keep` は取ったときから空だったディレクトリで、作り手が分からないので消さない。確かめられなければ偽（目印を残す）。
-    """
-    try:
-        if keep or _recovery_empty(wd, name) is not True:
-            return True
-        return _remove_empty(wd, recovery_dirname(name))
-    except OSError:  # noqa: NDF401 ファイル: 片付けられなければ目印を残し、次の実行が片付ける
-        return False
-
-
-def _recovery_empty(wd: WorkDir, name: str) -> Optional[bool]:
-    """`name` の復旧用のディレクトリが呼んだ利用者のもので、中身が無ければ真、あれば偽。無い・ほかの形なら None。"""
-    with _opened_tmp(wd, recovery_dirname(name)) as opened:
-        if opened is None:
-            return None
-        return not os.listdir(opened[0])
-
-
-def _remove_empty(wd: WorkDir, dirname: str) -> bool:
-    """呼んだ利用者がオーナーの空のディレクトリ `dirname` を消す。消えたら真。中身があれば消さない。"""
-    with _opened_tmp(wd, dirname) as opened:
-        if opened is not None and not os.listdir(opened[0]):
-            with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 間に名前が足されたディレクトリは消さない
-                _remove_opened_dir(wd, opened[0], dirname, opened[1])
-    return _lstat_or_none(wd, dirname) is None
+        os.close(fd)  # 閉じるとロックも外れる
 
 
 def _lock_once(wd: WorkDir, lock: str) -> Optional[int]:
@@ -426,10 +440,11 @@ class InterruptedSwap(NamedTuple):
     kind: Literal["swapped", "unknown"] = "swapped"
 
 
-def interrupted_swap(wd: WorkDir, name: str) -> Optional[InterruptedSwap]:
+def interrupted_swap(wd: WorkDir, name: str, *, guard: Optional[SwapGuard] = None) -> Optional[InterruptedSwap]:
     """`name` の復旧用のディレクトリを 1 つだけ開いて調べ、照らす要るものがあれば返す。無い・自分で片付けたなら None。
 
-    呼び手は `swap_lock` を持ったまま呼ぶ（ほかの実行の入れ替えの途中のものを、止まった残りと読み違えないため）。
+    呼び手は `swap_lock` を持ったまま呼び、受け取った `guard` を渡す（ほかの実行の入れ替えの途中のものを、止まった残りと
+    読み違えないため。中身を消し始める前に、そのディレクトリを `guard` の受け持ちの一覧へ載せる）。
     `wd` の直下を列挙せず、名前から決まる 1 つの場所だけを見る。NDF が作ったと示す記録があり、次の形の残りは、失う編集が
     無いので消して None を返す。記録が NDF の先頭行と `name` までで止まっている（`data` を作った直後に止まった）。
     記録の inode の行があり、`data` が無いか記録の inode のまま（入れ替えの前か戻した後に止まった）。
@@ -437,7 +452,7 @@ def interrupted_swap(wd: WorkDir, name: str) -> Optional[InterruptedSwap]:
     記録が読めない・記録とほかの名前があるなど、NDF が作った形と確かめられなければ、何も消さずに `unknown` で返す。
     中身の無いディレクトリも、作ったのが NDF か利用者かを見分ける記録が無いので `unknown` にする。NDF の実行が
     ディレクトリを作ってから記録を書くまでの間と、記録を消してからディレクトリを消すまでの間に止まって残した空のディレクトリは、
-    `swap_lock` がロックの目印から見分けて先に片付けるので、ここへは届かない。
+    `swap_lock` がロックのファイルの受け持ちの一覧（デバイス, inode）から見分けて先に片付けるので、ここへは届かない。
     """
     dirname = recovery_dirname(name)
     path = wd.path / dirname
@@ -454,14 +469,16 @@ def interrupted_swap(wd: WorkDir, name: str) -> Optional[InterruptedSwap]:
             return unknown
         if state == "swapped":
             return InterruptedSwap(dirname, path / "data", _read_plain(fd, "data"))
+        if guard is not None:
+            guard.track(owned)
         _empty_and_remove(wd, fd, dirname, owned)
     return None
 
 
-def drop_interrupted(wd: WorkDir, left: InterruptedSwap) -> bool:
+def drop_interrupted(wd: WorkDir, left: InterruptedSwap, *, guard: Optional[SwapGuard] = None) -> bool:
     """`interrupted_swap` が `swapped` で返した復旧用のディレクトリを、`data`・記録・ディレクトリの順に消す。消し終えたら真。
 
-    呼び手が、残りに失う編集が無いと照らした後に呼ぶ。`unknown` は NDF が作ったと確かめられないので消さずに偽を返す。
+    呼び手が、残りに失う編集が無いと照らした後に、`swap_lock` の `guard` を渡して呼ぶ（中身を消し始める前に受け持ちの一覧へ載せる）。`unknown` は NDF が作ったと確かめられないので消さずに偽を返す。
     照らした後に状態が変わっていれば（開き直せない・記録が無い・ほかの名前が足された・`data` の中身が照らした `left.data`
     と違う）、消さずに偽を返す。偽のとき、呼び手は残りを片付けたと扱わずに止まる（照らしていない中身を消さないため）。
     """
@@ -474,6 +491,8 @@ def drop_interrupted(wd: WorkDir, left: InterruptedSwap) -> bool:
         parts = set(os.listdir(fd))
         if not parts <= _PARTS or _read_plain(fd, _RECORD) is None or _read_plain(fd, "data") != left.data:
             return False
+        if guard is not None:
+            guard.track(owned)
         _empty_and_remove(wd, fd, left.dirname, owned)
     return _lstat_or_none(wd, left.dirname) is None
 

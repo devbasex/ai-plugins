@@ -14,6 +14,7 @@ import argparse
 import contextlib
 import os
 import posixpath
+import pwd
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any, NoReturn
@@ -154,8 +155,9 @@ def write_out(out: Path, docs: Sequence[Doc], sources: Sequence[Path]) -> dict[s
 def _stamp(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     """`stamp_plan` を呼び、番号ごとの条件の文を結果 JSON で返す。"""
     try:
-        place, _ = _place(args, root)
+        place, main = _place(args, root)
         del place["root"]
+        _check_lock_place(root, main)
         items = stamp_plan(root, args.plan, **place)
     except (RequirementsError, _Stop) as exc:
         return _stopped(exc)
@@ -176,6 +178,29 @@ def _plan_name(root: Path, plan: str) -> str:
     return given.name
 
 
+def lock_place() -> Path:
+    """`stamp` のロックのファイルの保存先。呼んだ利用者の、OS のアカウント情報にあるホームの下の状態の既定の保存先である。
+
+    同じ計画を書き換える実行がすべて同じロックを取るよう、環境変数（`NDF_STATE_HOME`・`XDG_STATE_HOME`・`HOME`）で
+    変わる `identity.load().state_dir` を使わない。保存先が違う実行どうしが別々のロックを取ると、後の実行が先の実行の入れ替えの
+    途中にある復旧用のディレクトリを、止まった残りと読み違えて消すためである。
+    """
+    return Path(pwd.getpwuid(os.geteuid()).pw_dir) / ".local" / "state" / identity.load().name
+
+
+def _check_lock_place(root: Path, main: Path) -> None:
+    """ロックの保存先（`lock_place`）が作業場所 `root` かメインディレクトリ `main` の中にあれば、何も書かずに `precondition`。
+
+    強制終了で消せなかったロックのファイルが、未追跡のファイルとして `git status` に出て、一括ステージの対象に入るためである。
+    """
+    locks = os.path.realpath(lock_place())
+    for top in dict.fromkeys(os.path.realpath(t) for t in (root, main)):
+        if os.path.commonpath([locks, top]) == top:
+            raise _Stop(
+                "precondition", f"stamp のロックの保存先 {locks} が作業場所 {top} の中にある。ホームを作業場所の外へ移してから打ち直す"
+            )
+
+
 def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote: str) -> list[dict[str, Any]]:
     """実装計画 `plan` のハッシュ値の行を、1 回の読み出しから作った条件一覧のハッシュ値で書き直し、指す条件ごとの文を返す。
 
@@ -191,6 +216,7 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
     外した計画が残っていれば（`interrupted_swap`）、ハッシュ値の行のほかが今の計画と同じときだけ消して続け、違えば
     （入れ替える直前に保存された編集を持ちうる）書かずに `precondition` で止まり、その場所を知らせる。入れ替えの前に
     止まった残りは `interrupted_swap` が自分で片付ける。変えるのはハッシュ値の行だけである。
+    ロックは `lock_place` に置く。それが作業場所の外にあることは、呼び手（`_stamp`）が `_check_lock_place` で確かめる。
     """
     name = _plan_name(root, plan)
     path = f"{_FOLDER}/{name}"
@@ -220,10 +246,10 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
         digests = {issue: docs[issue].criteria_digest for issue in issues}
         new = review_units_decide.stamped(text, digests)
         try:
-            # ロックは作業場所に置かず、呼んだ利用者の状態の保存先に置く（強制終了で残っても `git status` に出さない）
-            with worker_paths_swap.swap_lock(wd, name, identity.load().state_dir):
-                _settle_leftover(wd, name, plan, lambda old: _decoded_stamped(old, digests) == new)
-                _put_stamped(wd, name, raw, new if new != text else None, plan)
+            # ロックは作業場所の外の、環境変数で変わらない保存先に置く（強制終了で残っても `git status` に出さない）
+            with worker_paths_swap.swap_lock(wd, name, lock_place()) as guard:
+                _settle_leftover(wd, name, plan, lambda old: _decoded_stamped(old, digests) == new, guard)
+                _put_stamped(wd, name, raw, new if new != text else None, plan, guard)
         except worker_paths_swap.SwapBusy:
             raise _Stop("precondition", f"{plan} をほかの実行が書き直していて終わらない。その実行が終わってから打ち直す") from None
     return [_criterion(docs[issue], n) for issue, n in review_units_decide.expand_spans(cited)]
@@ -242,14 +268,16 @@ def _decoded_stamped(old: bytes, digests: dict[int, str]) -> str | None:
         return None
 
 
-def _settle_leftover(wd: worker_paths.WorkDir, name: str, plan: str, redundant: Callable[[bytes], bool]) -> None:
+def _settle_leftover(
+    wd: worker_paths.WorkDir, name: str, plan: str, redundant: Callable[[bytes], bool], guard: worker_paths_swap.SwapGuard
+) -> None:
     """前回の書き直しが入れ替えた後に止まった残りが、今の計画に無い編集を持たない（`redundant`）なら消し、持てば `precondition`。
 
     入れ替える直前に保存が入り、入れ替えた直後に強制終了すると、元のパスには保存より前の本文が残り、
     保存した本文は復旧用のディレクトリの側にある。照らさずに続けると、その保存を失ったまま計画を書き直す。
     NDF が作った形と確かめられないディレクトリは消さずに止まる。
     """
-    left = worker_paths_swap.interrupted_swap(wd, name)
+    left = worker_paths_swap.interrupted_swap(wd, name, guard=guard)
     if left is None:
         return
     if left.kind == "unknown":
@@ -258,7 +286,7 @@ def _settle_leftover(wd: worker_paths.WorkDir, name: str, plan: str, redundant: 
             f"{plan} の書き直しに使う {left.path} に、NDF が作った形でないものがある。中を確かめて片付けてから打ち直す",
         )
     if left.data is not None and redundant(left.data):
-        if worker_paths_swap.drop_interrupted(wd, left):
+        if worker_paths_swap.drop_interrupted(wd, left, guard=guard):
             return
         raise _Stop(
             "precondition",
@@ -272,11 +300,11 @@ def _settle_leftover(wd: worker_paths.WorkDir, name: str, plan: str, redundant: 
     )
 
 
-def _put_stamped(wd: worker_paths.WorkDir, name: str, raw: bytes, new: str | None, plan: str) -> None:
+def _put_stamped(wd: worker_paths.WorkDir, name: str, raw: bytes, new: str | None, plan: str, guard: worker_paths_swap.SwapGuard) -> None:
     """計画 `name` が最初に読んだ `raw` のままなら `new` で置き換える（`new` が None なら確かめるだけ）。変わっていれば `precondition`。"""
     try:
         if new is not None:
-            worker_paths_swap.replace_unchanged(wd, name, raw, new)
+            worker_paths_swap.replace_unchanged(wd, name, raw, new, guard=guard)
         elif worker_paths.read_bytes(wd, name, trusted=True) != raw:
             raise worker_paths_swap.ContentChanged(name)
     except worker_paths_swap.ContentChanged:

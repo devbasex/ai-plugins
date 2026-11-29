@@ -16,6 +16,15 @@ from ndf.domains.records import requirements_cmd
 
 REQ = "issues/issue-7-requirements.md"
 PLAN = "issues/issue-7-plan.md"
+_LOCK_PLACE = requirements_cmd.lock_place
+
+
+@pytest.fixture(autouse=True)
+def _locks(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """stamp のロックの保存先を、作業場所の外の一時ディレクトリへ向ける（本物のホームの下へ書かない）。"""
+    place = tmp_path_factory.mktemp("locks")
+    monkeypatch.setattr(requirements_cmd, "lock_place", lambda: place)
+    return place
 
 
 def _doc(number: int = 7, criteria: str = "- [ ] 甲が動く\n- [ ] 乙が動く\n") -> str:
@@ -279,7 +288,7 @@ def test_stamp_drops_an_interrupted_swap_that_lacks_no_edit_and_goes_on(plain: P
 def test_stamp_stops_when_the_leftover_could_not_be_dropped(plain: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # 照らした後に残りが変わって片付けられなければ、済んだと扱わずに回収先を添えて止まる（PR 4831 r3-7）
     left = _leave_an_interrupted_swap(plain, _plan())
-    monkeypatch.setattr(worker_paths_swap, "drop_interrupted", lambda wd, found: False)
+    monkeypatch.setattr(worker_paths_swap, "drop_interrupted", lambda wd, found, **kw: False)
     with pytest.raises(requirements_cmd._Stop) as e:
         _stamp_plain(plain)
     assert e.value.kind == "precondition" and str(left / "data") in e.value.detail
@@ -303,3 +312,23 @@ def test_stamp_keeps_a_recovery_folder_it_did_not_make(plain: Path) -> None:
     assert e.value.kind == "precondition"
     assert sorted(p.name for p in left.iterdir()) == ["data", "note", "record"]
     assert (plain / PLAN).read_text(encoding="utf-8") == _plan()
+
+
+def test_stamp_lock_place_does_not_follow_the_state_variables(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # 状態の保存先の環境変数が違う実行どうしも、同じ計画には同じロックを取る（PR 4831 r5-1）
+    monkeypatch.setenv("NDF_STATE_HOME", str(tmp_path / "a"))
+    first = _LOCK_PLACE()
+    monkeypatch.setenv("NDF_STATE_HOME", str(tmp_path / "b"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "c"))
+    monkeypatch.setenv("HOME", str(tmp_path / "d"))
+    assert _LOCK_PLACE() == first
+
+
+def test_stamp_stops_when_the_lock_place_is_in_the_worktree(repo: Path, capsys, last_result, monkeypatch: pytest.MonkeyPatch) -> None:
+    # ロックの保存先が作業場所の中にあれば、強制終了で残ったロックが git status に出るので、何も書かずに止まる（PR 4831 r5-7）
+    (repo / PLAN).write_text(_plan(), encoding="utf-8")
+    monkeypatch.setattr(requirements_cmd, "lock_place", lambda: repo / ".local" / "state" / "ndf")
+    code, got = _stamp(capsys, last_result, repo)
+    assert (code != 0, got["cause"]["kind"]) == (True, "precondition")
+    assert not (repo / ".local").exists()
+    assert (repo / PLAN).read_text(encoding="utf-8") == _plan()
