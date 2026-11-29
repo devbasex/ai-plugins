@@ -57,7 +57,7 @@ from typing import Any
 
 from ndf.contracts import facts, limits, result
 from ndf.core import durable, loop
-from ndf.progress import command, lane, model, store
+from ndf.progress import command, lane, model, settings_roots, store
 from ndf.progress import plan as table
 from ndf.progress.lane import launch, liveness, machine
 from ndf.progress.plan import run_decide
@@ -623,7 +623,7 @@ def advance(where: Where, plan: str, pol: Policy, before: Callable[[], None] | N
 
 def record_dir(cwd: Path, plan: str) -> Path:
     """計画の記録の保存先（`locations` の `ndf-parallel` の下の、`ndf-files` の `parallel` の `<id>` を計画の名前にしたもの）。"""
-    base = command.ndf_settings_path(cwd, facts.value("locations", "ndf-parallel", "path"))
+    base = settings_roots.ndf_settings_path(cwd, facts.value("locations", "ndf-parallel", "path"))
     return base / facts.value("ndf-files", "parallel", "path").replace("<id>", plan)
 
 

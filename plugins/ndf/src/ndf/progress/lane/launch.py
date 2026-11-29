@@ -317,7 +317,7 @@ def spawn(repo: str, plan: str, lane: str, cwd: Path, first: str, run: Optional[
 
     ラッパーは `cwd` で読んだ今の有効な導入の `bin/ndf` で起動する（`installed_entry`）。
     """
-    return _relay(_spawn_argv(repo, plan, lane, cwd, first, []), run, "ラッパーを起動できない")
+    return _relay([_spawn_entry(cwd), *_spawn_args(repo, plan, lane, cwd, first, [])], run, "ラッパーを起動できない")
 
 
 def replace(repo: str, plan: str, lane: str, cwd: Path, first: str, seat: Seat) -> dict[str, Any]:
@@ -326,12 +326,12 @@ def replace(repo: str, plan: str, lane: str, cwd: Path, first: str, seat: Seat) 
     打ち、導入先を選び直さない（#4575 の決定 6）。"""
     own = ["--replace", "--seat", seat.seat, *(["--seated"] if seat.seated else [])]
     own += [word for name in seat.held for word in ("--held", name)]
-    return _relay(_spawn_argv(repo, plan, lane, cwd, first, own, seat.entry), None, "ラッパーを起動できない")
+    return _relay([_spawn_entry(cwd, seat.entry), *_spawn_args(repo, plan, lane, cwd, first, own)], None, "ラッパーを起動できない")
 
 
-def _spawn_argv(repo: str, plan: str, lane: str, cwd: Path, first: str, own: list[str], entry: Optional[Path] = None) -> list[str]:
-    """`ndf relay spawn` を打つ引数の並び。`entry` が None なら `cwd` で読んだ今の有効な導入の `bin/ndf` を選ぶ（`installed_entry`）。"""
-    return [str(entry if entry is not None else installed_entry(cwd)), *_spawn_args(repo, plan, lane, cwd, first, own)]
+def _spawn_entry(cwd: Path, entry: Optional[Path] = None) -> str:
+    """`ndf relay spawn` を打つ `bin/ndf`。`entry` が None なら `cwd` で読んだ今の有効な導入の `bin/ndf` を選ぶ（`installed_entry`）。"""
+    return str(entry if entry is not None else installed_entry(cwd))
 
 
 def _spawn_args(repo: str, plan: str, lane: str, cwd: Path, first: str, own: list[str]) -> list[str]:

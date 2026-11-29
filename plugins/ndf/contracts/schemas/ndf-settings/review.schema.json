@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ndf-settings/review.schema.json",
   "title": "レビューの観点の設定（.ndf/review.json）",
-  "description": "レビューで必ず見る観点の並びと、指摘の基準・見送り・返信を差し替えるプロファイル。version 1 は focus と fixer_sessions だけを読みほかのキーを無視し、version 2 は focus と profile、version 3 は focus と最上位の criteria・not_written と profiles を読む",
+  "description": "レビューで必ず見る観点の並びと、指摘の基準・見送り・返信を差し替えるプロファイル。ndf cross-review run は、メインディレクトリ（レビュー対象の worktree を作った元の clone）の .ndf/review.json を開き、シンボリックリンクならリンク先を読む。レビュー対象の worktree にある .ndf/review.json は、メインディレクトリの設定がそこを指すリンクである場合を除いて読まない。fixer_sessions が true で、設定ファイルの実体がレビュー対象の worktree の中にある場合、ndf cross-review run は相手役も修正担当も起動せずに invalid で停止する。メインディレクトリの .ndf ディレクトリか review.json がシンボリックリンクなら、limits は読まない（リンク先は問わない）。バージョンごとのキーの必須・許可・禁止の条件は、このスキーマの allOf を参照する。ndf cross-review run が読むキーは、このスキーマの x-ndf-read-by を参照する",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -34,6 +34,10 @@
       "type": "boolean",
       "default": false,
       "description": "version 1 だけで書ける。真なら ndf cross-review run の修正担当が 2 ラウンド目から前のラウンドの会話を続け（#4013）、claude の設定の保存先の projects/<作業ディレクトリのキー>/<会話の ID>.jsonl に会話の記録が残る。止めるのは Claude の会話の記録だけで、値によらず状態の保存先の round<n>-fix.out・round<n>-fix-new.out の stream-json（修正担当が Tool で読んだファイルの中身と未公開の指摘を含む）は残る"
+    },
+    "limits": {
+      "$ref": "#/$defs/limits",
+      "description": "version 1 だけで書ける。cross-review の上限（#2468）。limits はオブジェクトです。rounds は 1 以上の整数、seconds と usd は 0 より大きい数です。rounds はラウンド数の上限、seconds はラウンドにかかった時間の合計の上限（秒。小数も書ける）、usd は計測できた Claude の費用の合計の上限（米ドル。小数も書ける）。0 や負の数は書けず、費用を 0 にする設定は無い。どのキーも省ける。seconds と usd を省くと NDF の既定（contracts/limits/ の cross-review.max-seconds・cross-review.max-usd）を使い、rounds を省くとプロジェクトのラウンド数の上限を置かない。.ndf と review.json がどちらもシンボリックリンクでない場合に限り、ndf cross-review run と ndf cross-review review-scope は limits を検証し、形が違えば invalid で停止する（run は相手役を起動する前に停止する）。どちらかがシンボリックリンクなら、リンク先は PR が書き換えられることがあるので、リンク先によらずキーの有無も値も見ずに既定を使い、形が違っても停止しない。上限を変えたいときは、.ndf と review.json を通常のディレクトリとファイルとして置いてから書く。今の実装は読み込みと検証までで、設定した値に達してもレビューは停止しない（停止の処理は後の変更で追加する）"
     },
     "profile": {
       "$ref": "#/$defs/profile",
@@ -100,12 +104,36 @@
         "properties": {
           "fixer_sessions": {
             "not": {}
+          },
+          "limits": {
+            "not": {}
           }
         }
       }
     }
   ],
   "$defs": {
+    "limits": {
+      "type": "object",
+      "description": "上限。rounds はラウンド数、seconds はラウンドにかかった秒の和、usd は読めた claude の費用の和（ドル）。seconds と usd は正の有限の数（倍精度の最大値以下）だけを受ける。1e309 のように JSON の読み込みで無限大になる値は maximum で拒む",
+      "additionalProperties": false,
+      "properties": {
+        "rounds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1.7976931348623157e+308
+        },
+        "usd": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1.7976931348623157e+308
+        }
+      }
+    },
     "criteria": {
       "type": "object",
       "description": "番号（1 以上の整数の文字列。2 と 3 は使えない）→ 空でない文。1 件以上",
@@ -261,7 +289,7 @@
     },
     {
       "by": "ndf cross-review run",
-      "when": "相手役と修正担当へ重点（基準 3）を渡すとき・修正担当の会話を続けるかを決めるとき。version 1 の focus と fixer_sessions だけを読み、version 2・3 は invalid で止める（#3941・#4013）"
+      "when": "相手役と修正担当へ重点（基準 3）を渡すとき・修正担当の会話を続けるかを決めるとき。version 1 の focus と fixer_sessions と limits だけを読み、version 2・3 は invalid で止める（#3941・#4013・#2468）"
     }
   ],
   "examples": [
@@ -275,6 +303,15 @@
       "version": 1,
       "focus": [],
       "fixer_sessions": true
+    },
+    {
+      "version": 1,
+      "focus": [],
+      "limits": {
+        "rounds": 4,
+        "seconds": 3600,
+        "usd": 20
+      }
     },
     {
       "version": 3,

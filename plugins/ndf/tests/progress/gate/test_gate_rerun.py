@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 
+import pytest
+
 from ndf.contracts import result
 from ndf.progress import gate, model, run
+
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
 
 
 BY = "human:reviewer"

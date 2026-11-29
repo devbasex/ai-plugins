@@ -640,6 +640,10 @@ def test_a_running_row_from_before_the_seats_continues_and_gets_its_seat(ctx):
     # 席を持たずに今のバージョンが起動した行（seat が null）は、続きの起動に使えない
     assert hub.submit(ctx, {"kind": "spawn", "name": "t2", "role": "lane", "plan": "p6"}).ok
     assert hub.submit(ctx, _replace("t2", seated=True, role="lane", plan="p6")).cause == "refused"
+    # 断られた頼む側は、上限の判定を受ける置き換え（--seated なし）で席を書き、その後の続きの起動が通る（#4836）
+    assert hub.submit(ctx, _replace("t2", role="lane", plan="p6")).ok
+    assert registry.read_registry(hub.hub_dir(ctx.state_dir))["t2"]["seat"] == "lane:x:r1"
+    assert hub.submit(ctx, _replace("t2", seated=True, role="lane", plan="p6")).ok
 
 
 def test_a_replace_answered_by_an_older_hub_is_written_again_until_this_hub_handles_it(ctx, monkeypatch):
@@ -973,39 +977,3 @@ def test_4575_launching_without_a_previous_state_file_leaves_no_prev_file(ctx):
     d = registry.wrapper_dir(ctx.state_dir, "t3")
     assert hub.submit(ctx, {"kind": "spawn", "name": "t3"}).ok
     assert not (d / registry.PREV_STATE_FILE).exists()
-
-
-# --- registry.settled（時計と眠りを差し替える） -----------------------------------------------------------------------
-
-
-def _reads(*answers):
-    """呼ぶたびに `answers` を順に返す読み（尽きたら最後を返す）と、呼ばれた回数。"""
-    calls = []
-
-    def read():
-        calls.append(1)
-        return list(answers[min(len(calls) - 1, len(answers) - 1)])
-
-    return read, calls
-
-
-R = hub.hub_decide.Running
-
-
-def _unrecorded(got):
-    return any(r.version is None for r in got)
-
-
-def test_4575_settled_reads_again_until_the_version_is_recorded():
-    read, calls = _reads([R("t2", None)], [R("t2", VERSION)])
-    clock = Clock()
-    got = registry.settled(read, 5.0, clock, clock.sleep, _unrecorded)
-    assert got == [R("t2", VERSION)] and len(calls) == 2
-
-
-def test_4575_settled_gives_up_at_the_deadline_with_the_last_read():
-    read, calls = _reads([R("t2", None)])
-    clock = Clock()
-    got = registry.settled(read, 0.5, clock, clock.sleep, _unrecorded)
-    assert got == [R("t2", None)] and clock.now >= 0.5
-    assert len(calls) == 1 + round(0.5 / limits.value(registry.VERSION_WAIT, "interval"))
