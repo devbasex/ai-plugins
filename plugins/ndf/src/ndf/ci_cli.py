@@ -39,7 +39,7 @@ from ndf.contracts import result
 from ndf.adapters.github_rules import method_facts_of
 from ndf.core import actors, approval_words, branch_strategy, merge_approval, merge_method, production_merge, release_config
 from ndf.core.production_merge import Verdict
-from ndf.domains.release import land, route_decide
+from ndf.domains.release import land, route_decide, trail
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(__name__)
@@ -793,12 +793,15 @@ def _approval_of(
     pair: release_config.ConfigPair,
     verdict: Verdict,
 ) -> tuple[Optional[str], Optional[merge_approval.BoundNow], Optional[dict]]:
-    """提示に結び付いたマージの照らし合わせ（`_bound_check`）と承認の証跡の判定（`_approved_by`）。証跡の担い手・照らす今の値と、
-    止まるときの結果を返す。"""
+    """提示に結び付いたマージの照らし合わせ（`_bound_check`）と、工程の `release-merge`（`--production-gate stale`）の CD の扱う PR の
+    照らし合わせ（`trail.cd_mvv_stale`。#4795）と承認の証跡の判定（`_approved_by`）。証跡の担い手・照らす今の値と、止まるときの結果を返す。"""
     bound = _bound_of(args, pull, pair)
-    # 照らし合わせと証跡の判定は同じ 1 回の一覧を使う（提示に結び付いたマージでは、承認が要らない判定でも読む）
-    seen = hub.comments(pull.number) if bound is not None and pair.base.oid == args.approved_config else None
+    cd = trail.cd_now(hub, pull, pair) if args.production_gate == production_merge.STALE else None
+    # 照らし合わせと証跡の判定は同じ 1 回の一覧を使う（提示に結び付いたマージと CD の扱う PR では、承認が要らない判定でも読む）
+    seen = hub.comments(pull.number) if cd is not None or (bound is not None and pair.base.oid == args.approved_config) else None
     stale = _bound_check(args, hub, pull, target, pair, seen)
+    old = trail.cd_mvv_stale(hub, pull, cd, seen) if stale is None and cd is not None and seen is not None else None
+    stale = _stale(target, f"#{pull.number} の{old.detail}") if old is not None else stale
     if stale is not None:
         return None, bound, stale
     approved_by, unapproved = _approved_by(args, hub, pull, target, verdict, seen)
