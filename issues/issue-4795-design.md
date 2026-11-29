@@ -298,14 +298,14 @@ graph TD
   - 待ちのコマンドが別の待ちへ移るとき（`--wait-run` が取り消しを見つけて同じ承認の実行を引き直すとき、`--wait-listed` が載った実行を待つとき）は、受けた `--deadline` か、上の箇条で決めた期限をそのまま使う。引き直しの一覧の読み取り（取り消し 1 回につき REST 1 回）は、これまでの契約のとおりで、期限のための読み取りは増えない
   - 受けた `--deadline` を過ぎた `dispatch-merge` は、表で起動の要求を送る行に当たっても送らず、`stopped`（`ci_pending`）で `next` を返さない。送っても、その後の待ちが直ちに期限に当たるだけだからである
 
-  完了したら、PR の状態（設定の照会と同じ GraphQL 1 回で `merged`・`isInMergeQueue` を読む）と実行の結論で次のとおり返す
+  完了したら、PR の状態（設定の照会と同じ GraphQL 1 回で `merged`・`mergedAt`・`isInMergeQueue` を読む）と実行の結論で次のとおり返す
 
   | 実行の結論と PR の状態 | 返すもの |
   | --- | --- |
   | `success` で、PR のマージより後に終わった | `OK`・`outputs.dispatch: done` |
   | `cancelled`（同じ承認の後の実行に置き換わった） | 上の表の打ち直しと同じく同じ承認の実行を引き直し、残っていればその実行をそのまま待つ |
   | 結論によらず（`cancelled` を除く）、PR が未マージでキューにある | `dispatch-merge` の起動の前と同じ判定で、承認が今も有効かを見る。有効でなければ `approval_stale` と `outputs.stale`。有効なら `outputs.dispatch: queued` と、`next` に同じ `--deadline` を持つ `--wait-queue` を返す。実行がキューへの追加の後に終わり、キューがまだ動いている場合である。この行は、下の「それ以外で PR が未マージ」より先に当てる |
-  | `success` 以外（`cancelled` を除く）で PR がマージ済みか、`success` で PR のマージより前に終わった | 本番へのマージの後に、ベースへ戻す PR のマージか記録が残った。承認の有効性は見ない（PR が未マージのときだけ見る。上の箇条）。`stopped`（実行の URL を理由に書く）と、`next` に `--wait-run` を付けない `dispatch-merge` を返す。打つと上の表の「マージ済み・成功で終わった実行が無い」の行で起動し、`Lander._resume_merged` が残りを補う。マージの後の失敗も起動し直しの回数に数えるので、上限に当たれば、その `dispatch-merge` が `next` 無しで止まる |
+  | `success` 以外（`cancelled` を除く）で PR がマージ済みか、`success` で PR のマージより前に終わった | 本番へのマージの後に、ベースへ戻す PR のマージか記録が残った。承認の有効性は見ない（PR が未マージのときだけ見る。上の箇条）。`stopped`（実行の URL を理由に書く）と、`next` に `--wait-run` を付けない `dispatch-merge` を返す。打つと上の表の「マージ済み・PR のマージより後に成功で終わった実行が無い」の行で起動し、`Lander._resume_merged` が残りを補う。マージの後の失敗も起動し直しの回数に数えるので、上限に当たれば、その `dispatch-merge` が `next` 無しで止まる |
   | それ以外で PR が未マージ（キューに無い） | `dispatch-merge` の起動の前と同じ判定で、承認が今も有効かを見る。有効でなければ `approval_stale` と `outputs.stale`。有効なら `stopped`（実行の URL を理由に書く）と、`next` に `--wait-run` を付けない `dispatch-merge`（上の表で起動し直すかを決める） |
   | 待つ上限に当たった | `stopped`（`ci_pending`）で、`next` を返さない。理由に実行の URL と、Actions の画面で実行の状態を確かめることを書く。上限は通算なので、同じ `--wait-run` を返しても直ちに上限に当たるだけである |
 
