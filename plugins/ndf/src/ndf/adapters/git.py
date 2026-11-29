@@ -917,6 +917,17 @@ class Git:
         """ブランチ 1 本を `refs/remotes/<remote>/<name>` へマージする（`FETCH_HEAD` を読まない。#3317）。結果はそのまま返す。"""
         return self.fetch(remote, tracking_refspec(remote, name))
 
+    def remote_head(self, remote: str, branch: str) -> Optional[str]:
+        """リモートのブランチの head の SHA（`git ls-remote` を 1 回）。ブランチが無ければ None、照会できなければ `GitError`。
+
+        パターンは末尾の一致（`refs/heads/x` は `refs/heads/y/refs/heads/x` にも当たりうる）なので、名前が同じ行だけを読む。
+        """
+        ref = f"{HEADS}{branch}"
+        done = self.attempt("ls-remote", END_OF_OPTIONS, remote, ref)
+        if done.returncode != 0:
+            raise GitError(f"{remote} の {branch} を照会できない: {mask_urls(done.stderr.strip())}")
+        return next((sha for sha, _, name in (line.partition("\t") for line in done.stdout.splitlines()) if name == ref), None)
+
     def fetch_branch_or_raise(self, remote: str, name: str) -> None:
         """`fetch_branch` を打ち、マージできなければ `GitError`（`<remote> の <name> をマージできない`）。"""
         done = self.fetch_branch(remote, name)

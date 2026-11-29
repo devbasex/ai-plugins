@@ -162,6 +162,11 @@ def test_next_carries_a_sprint_to_the_last_row_with_the_real_templates(repo, st,
     assert "{{" not in text and "ndf-worker" in text and "ndf-review" in text and f"#{ISSUE} の題" in text
     if mode == "standard":
         assert "ndf-refactor" in text and "ndf-rebuild" in text
+    # 設計と実装のプランは、PR を作る直前に工程の入力の課題とモードで本文を要求仕様書から作り直す（#4735 の Task 12）
+    rebuilt = [p for p in sprint.plans if p["name"] in (f"design-{BRANCH}", f"impl-{BRANCH}")]
+    assert len(rebuilt) == 2
+    for plan in rebuilt:
+        assert _pr_step(plan)["run"][:6] == [*PR_BODY, f"--issue={ISSUE}", f"--mode={mode}"]
 
 
 # `workflow.launch.rebuild` の無いリポジトリの設定（#4337）
@@ -341,3 +346,46 @@ def test_plans_without_the_worker_keep_their_argv_whether_the_worker_has_a_defau
     monkeypatch.setattr(route, "params", lambda: {**held, "worker": replace(held["worker"], default=None)})
     assert _plan_of(name, planned, tmp_path) == with_default
     assert "ndf-worker" not in json.dumps(with_default)
+
+
+# --- PR の本文を要求仕様書の参照にする（#4735 の Task 12） ---
+
+PR_BODY = ["ndf", "records", "requirements", "pr-body"]
+
+
+def _pr_step(plan: dict) -> dict:
+    return next(step for step in plan["steps"] if step["id"] == "pr")
+
+
+def _rendered(name: str, refs: list[str], mode: str, unit: bool = False) -> dict:
+    t = route.templates()[name]
+    if unit:
+        t = route.unit_template(t, "o/r", ["done-check"])
+    given = {n: ([f"<{n}>"] if route.params()[n].is_list else f"<{n}>") for n in t.params}
+    plan = route.render(t, {**given, "refs": refs, "mode": mode, "branch": "feat/x", "remote": "origin", "body_file": "/s/body.md"})
+    assert all("body_from" not in step for step in plan["steps"])
+    return plan
+
+
+@pytest.mark.parametrize(("name", "unit"), [("design", False), ("impl", False), ("impl", True)])
+def test_the_pr_step_rebuilds_the_body_from_the_requirements_first(name, unit):
+    # 単位の経路（route.unit_template）の実装のプランも同じ
+    step = _pr_step(_rendered(name, ["7", "9"], "standard", unit))
+    assert step["run"][: len(PR_BODY) + 6] == [
+        *PR_BODY, "--issue=7", "--issue=9", "--mode=standard", "--branch=feat/x", "--remote=origin", "--out=/s/body.md",
+    ]  # fmt: skip
+    rest = step["run"][len(PR_BODY) + 7 :]
+    assert step["run"][len(PR_BODY) + 6] == "--" and rest == _pr_step(_rendered(name, [], "standard", unit))["run"]
+    # 既にある PR は probe が番号を使い、本文を書き換えない（probe は共有のまま）
+    assert step["probe"] == _pr_step(_rendered(name, [], "standard", unit))["probe"]
+
+
+@pytest.mark.parametrize("name", ["design", "impl"])
+@pytest.mark.parametrize(("refs", "mode"), [([], "standard"), (["7"], "legacy-refactor")])
+def test_the_pr_step_keeps_the_shared_run_without_issues_or_requirements(name, refs, mode):
+    run = _pr_step(_rendered(name, refs, mode))["run"]
+    assert run[:2] == ["sh", "-c"] and "pr-body" not in run
+
+
+def test_an_empty_mode_asks_for_the_requirements():
+    assert _pr_step(_rendered("design", ["7"], ""))["run"][: len(PR_BODY)] == PR_BODY

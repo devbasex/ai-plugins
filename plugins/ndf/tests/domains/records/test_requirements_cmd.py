@@ -238,3 +238,130 @@ def test_stamp_writes_nothing_when_the_plan_changed_after_reading(repo: Path, ca
     code, got = _stamp(capsys, last_result, repo)
     assert (code != 0, got["cause"]["kind"]) == (True, "precondition")
     assert (repo / PLAN).read_text(encoding="utf-8") == _plan("1")
+
+
+# --- pr-body（#4735 の Task 12。詳細設計の「工程へ渡す値の組み立て」） ---
+
+
+class _Exec(BaseException):
+    """続きのコマンドへ置き換わった（`exec_next` の差し替え。置き換わったプロセスは戻らないので、捕まえられずに抜ける）。"""
+
+
+@pytest.fixture
+def pr(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
+    """push した head（要求仕様書をコミットした HEAD）と、照会の差し替えと呼び出しの記録。"""
+    head = _commit(repo, "add")
+    calls: dict = {"ls_remote": 0, "gh": 0, "exec": None, "remote_head": head, "gh_repo": "O/R"}
+
+    def remote_head(git: Git, remote: str, branch: str) -> str | None:
+        calls["ls_remote"] += 1
+        assert (remote, branch) == ("origin", "feat/x")
+        return calls["remote_head"]
+
+    def gh_repo_view(root: Path) -> str:
+        calls["gh"] += 1
+        return calls["gh_repo"]
+
+    def exec_next(argv: list[str]) -> None:
+        calls["exec"] = argv
+        raise _Exec
+
+    monkeypatch.delenv("GH_REPO", raising=False)
+    monkeypatch.setattr(requirements_cmd, "remote_head", remote_head)
+    monkeypatch.setattr(requirements_cmd, "gh_repo_view", gh_repo_view)
+    monkeypatch.setattr(requirements_cmd, "exec_next", exec_next)
+    out = tmp_path / "state" / "body.md"
+    out.parent.mkdir(mode=0o700)
+    out.write_text("Issue の本文\n", encoding="utf-8")
+    return {**calls, "calls": calls, "head": head, "out": out}
+
+
+def _pr_body(repo: Path, out: Path, *flags: str, mode: str = "standard", rest: tuple[str, ...] = ()) -> int:
+    argv = ["records", "--cwd", str(repo), "requirements", "pr-body", "--issue=7", f"--mode={mode}"]
+    argv += ["--branch=feat/x", "--remote=origin", f"--out={out}", *flags]
+    return cli.main([*argv, *(["--", *rest] if rest else [])])
+
+
+def _stopped(capsys, last_result, code: int) -> str:
+    got = last_result(capsys.readouterr().out)
+    assert code != 0 and result.errors(got, code) == []
+    return got["cause"]["kind"]
+
+
+def test_pr_body_links_the_head_and_replaces_itself_with_the_next_command(repo: Path, pr: dict, capsys) -> None:
+    with pytest.raises(_Exec):
+        _pr_body(repo, pr["out"], rest=("sh", "-c", "gh pr create", "feat/x"))
+    assert pr["calls"]["exec"] == ["sh", "-c", "gh pr create", "feat/x"]
+    assert pr["out"].read_text(encoding="utf-8") == (f"要求仕様書: [{REQ}](https://github.com/o/r/blob/{pr['head']}/{REQ})\nRefs #7\n")
+    assert stat.S_IMODE(pr["out"].stat().st_mode) & 0o022 == 0
+    # 結果 JSON を出さずに続きのコマンドへ置き換わる。照会は打つたびに各 1 回
+    assert capsys.readouterr().out == ""
+    assert (pr["calls"]["ls_remote"], pr["calls"]["gh"]) == (1, 1)
+
+
+def test_pr_body_without_a_next_command_returns_ok(repo: Path, pr: dict, capsys, last_result) -> None:
+    code = _pr_body(repo, pr["out"])
+    got = last_result(capsys.readouterr().out)
+    assert (code, got["status"]) == (0, "ok")
+    assert pr["out"].read_text(encoding="utf-8").endswith("Refs #7\n")
+
+
+def test_pr_body_uses_gh_repo_without_asking_gh(repo: Path, pr: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GH_REPO", "github.com/o/r")
+    with pytest.raises(_Exec):
+        _pr_body(repo, pr["out"], rest=("true",))
+    assert (pr["calls"]["ls_remote"], pr["calls"]["gh"]) == (1, 0)
+
+
+@pytest.mark.parametrize("flags", [("legacy-refactor", True), ("standard", False)])
+def test_pr_body_reads_nothing_for_legacy_refactor_or_no_issue(repo: Path, pr: dict, capsys, last_result, flags) -> None:
+    mode, with_issue = flags
+    argv = ["records", "--cwd", str(repo), "requirements", "pr-body", *(["--issue=7"] if with_issue else [])]
+    code = cli.main([*argv, f"--mode={mode}", "--branch=feat/x", "--remote=origin", f"--out={pr['out']}"])
+    assert (code, last_result(capsys.readouterr().out)["status"]) == (0, "ok")
+    assert pr["out"].read_text(encoding="utf-8") == "Issue の本文\n"
+    assert (pr["calls"]["ls_remote"], pr["calls"]["gh"]) == (0, 0)
+
+
+def _refused(repo: Path, pr: dict, capsys, last_result, mode: str = "standard") -> str:
+    kind = _stopped(capsys, last_result, _pr_body(repo, pr["out"], mode=mode, rest=("true",)))
+    assert pr["out"].read_text(encoding="utf-8") == "Issue の本文\n"
+    assert pr["calls"]["exec"] is None
+    return kind
+
+
+def test_pr_body_stops_when_the_head_has_no_requirements(repo: Path, pr: dict, capsys, last_result) -> None:
+    # 要求仕様書を消したコミットを push した。作業場所のファイル（追跡していない）からはリンクを作らない。モードが空でも求める
+    git_sandbox.sh(repo, "rm", "-q", "--cached", REQ)
+    git_sandbox.sh(repo, "commit", "-qm", "drop")
+    pr["calls"]["remote_head"] = git_sandbox.sh(repo, "rev-parse", "HEAD", strip=True)
+    assert _refused(repo, pr, capsys, last_result, mode="") == "incomplete"
+
+
+def test_pr_body_stops_when_the_worktree_differs_from_the_head(repo: Path, pr: dict, capsys, last_result) -> None:
+    (repo / REQ).write_text(_doc(criteria="- [ ] 未コミットの直し\n"), encoding="utf-8")
+    assert _refused(repo, pr, capsys, last_result) == "precondition"
+
+
+def test_pr_body_stops_when_the_remote_head_differs(repo: Path, pr: dict, capsys, last_result) -> None:
+    pr["calls"]["remote_head"] = "0" * 40
+    assert _refused(repo, pr, capsys, last_result) == "precondition"
+
+
+def test_pr_body_stops_when_gh_creates_in_another_repository(repo: Path, pr: dict, capsys, last_result) -> None:
+    pr["calls"]["gh_repo"] = "other/r"
+    assert _refused(repo, pr, capsys, last_result) == "precondition"
+
+
+def test_remote_head_reads_only_the_branch_of_the_same_name(repo: Path, tmp_path: Path) -> None:
+    head = _commit(repo, "add")
+    bare = tmp_path / "bare.git"
+    git_sandbox.sh(tmp_path, "init", "-q", "--bare", str(bare))
+    git_sandbox.sh(repo, "push", "-q", str(bare), "HEAD:refs/heads/y/feat/x")
+    git = Git(repo)
+    # パターンの末尾が一致するだけのブランチは読まない
+    assert requirements_cmd.remote_head(git, str(bare), "feat/x") is None
+    git_sandbox.sh(repo, "push", "-q", str(bare), "HEAD:refs/heads/feat/x")
+    assert requirements_cmd.remote_head(git, str(bare), "feat/x") == head
+    with pytest.raises(requirements_cmd._Stop):
+        requirements_cmd.remote_head(git, str(tmp_path / "none"), "feat/x")

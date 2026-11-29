@@ -343,7 +343,8 @@ def _probe_of(step, tmp_path, bindir, state):
 
 
 def test_pr_step_saves_the_number_from_the_url_of_the_created_pr(tmp_path):
-    step = step_of(plan_of("implement", branch="u1", base="sprint/x"), "pr")
+    # 共有の pr のステップを打つ（refs が空なら、要求仕様書から本文を作り直すコマンドを前に置かない。#4735）
+    step = step_of(plan_of("implement", branch="u1", base="sprint/x", refs=[]), "pr")
     state = _state(tmp_path)
     gh = _recording_gh(tmp_path, f"echo {_PR_URL}")
     got = run_step(step, tmp_path, gh, {"state_dir": str(state)})

@@ -1,4 +1,4 @@
-"""`ndf records requirements show`・`stamp` のエントリポイント（#4735 の決定 2・決定 10。詳細設計の「読むコマンド」）。
+"""`ndf records requirements show`・`stamp`・`pr-body` のエントリポイント（#4735 の決定 2・決定 9・決定 10。詳細設計の「読むコマンド」と「工程へ渡す値の組み立て」）。
 
 `show` は Issue の番号から要求仕様書を読み、要求仕様書 1 本につき 1 要素の結果 JSON を返す。読み先の順と検査は
 `core.requirements_docs` が持つ。`--out` を渡すと本文を所有者だけが読める権限（0600）でそのディレクトリへ書き、本文の
@@ -6,6 +6,10 @@
 
 `stamp` は実装計画が指す受け入れ条件の番号を読み、要求仕様書を 1 回読んで、条件一覧のハッシュ値の行を実装計画へ書く。同じ
 読み出しから、番号ごとの条件の文を返す（担当は番号が意図した条件を指すかを、この文で確かめる）。
+
+`pr-body` は設計と実装のプランの PR を作るステップで `gh pr create` の直前に打つ。push した head の要求仕様書から PR の本文
+（要求仕様書へのリンクと `Refs`）を作って本文のファイルを置き換え、`--` の後のコマンドへ置き換わる。打つたびにリモートの head
+と `gh` の作り先を照会し、手元の HEAD・`--remote` のリポジトリと違えば PR を作らずに止まる。
 """
 
 from __future__ import annotations
@@ -14,20 +18,24 @@ import argparse
 import contextlib
 import os
 import posixpath
+import subprocess
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, NoReturn, Optional
 
-from ndf import cli
-from ndf.adapters.git import Git
+from ndf import cli, identity
+from ndf.adapters.git import Git, GitError
 from ndf.contracts import result, worker_paths
 from ndf.core import branch_strategy, issue_docs, requirements_docs
 from ndf.core.plan import review_units_decide
-from ndf.core.requirements_decide import Doc, RequirementsError
+from ndf.core.requirements_decide import Doc, RequirementsError, needs_requirements
+from ndf.progress import issue_values
 
 TOOL = cli.tool_of(f"{__package__}.cli")
 # 要求仕様書と実装計画を置くディレクトリ
 _FOLDER = posixpath.dirname(issue_docs.requirements_path(1))
+# GitHub CLI の作り先を決める環境変数（あれば `gh repo view` を打たない。`gh repo view` はこの値を読まない）
+GH_REPO = identity.env_name("gh-repo")
 
 
 def add_parsers(sub: Any) -> None:
@@ -49,6 +57,16 @@ def add_parsers(sub: Any) -> None:
     stamp.add_argument("--plan", required=True, help="条件一覧のハッシュ値の行を書く実装計画（作業場所の issues/ の issue-<番号>-plan.md）")
     stamp.add_argument("--base", default=None, help="起点のベースブランチ（既定は設定のスプリントの PR のマージ先）")
     stamp.set_defaults(handler=_stamp)
+    body = r.add_parser("pr-body")
+    body.add_argument(
+        "--issue", type=int, action="append", default=[], help="PR の対象の Issue の番号（繰り返せる。無ければ本文を変えない）"
+    )
+    body.add_argument("--mode", default="", help="工程の入力のモード（legacy-refactor なら本文を変えない。空は要求仕様書を求める）")
+    body.add_argument("--branch", required=True, help="PR の head にするブランチ")
+    body.add_argument("--remote", required=True, help="head を照会し、リンクのリポジトリにする git のリモートの名前")
+    body.add_argument("--out", type=Path, required=True, help="置き換える PR の本文のファイル")
+    body.add_argument("command", nargs=argparse.REMAINDER, help="-- の後に、本文を作った後に置き換わるコマンド")
+    body.set_defaults(handler=_pr_body)
 
 
 class _Stop(Exception):
@@ -242,3 +260,84 @@ def _span_text(issue: int, span: range) -> str:
 def _criterion(doc: Doc, number: int) -> dict[str, Any]:
     c = doc.criteria[number - 1]
     return {"issue": doc.issue, "number": c.number, "text": c.text, "path": doc.path, "criteria_digest": doc.criteria_digest}
+
+
+def remote_head(git: Git, remote: str, branch: str) -> Optional[str]:
+    """リモートのブランチの head（`Git.remote_head`。ブランチが無ければ None）。照会できなければ止まる。テストが差し替える。"""
+    try:
+        return git.remote_head(remote, branch)
+    except GitError as exc:
+        raise _Stop("precondition", f"{exc}。リモートに届くか確かめて打ち直す") from None
+
+
+def gh_repo_view(root: Path) -> str:
+    """GitHub CLI の既定の作り先（`gh repo view --json nameWithOwner`）。調べられなければ止まる。テストが差し替える。"""
+    argv = ["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]
+    try:
+        done = subprocess.run(argv, cwd=root, capture_output=True, text=True, check=False)
+    except OSError as exc:
+        raise _Stop("precondition", f"gh を起動できない: {exc}") from None
+    if done.returncode != 0 or not done.stdout.strip():
+        raise _Stop("precondition", f"gh の作り先を調べられない: {done.stderr.strip()}。`gh repo set-default` で設定して打ち直す")
+    return done.stdout.strip()
+
+
+def exec_next(argv: Sequence[str]) -> None:
+    """続きのコマンドへ置き換わる（戻らない）。テストが差し替える。"""
+    os.execvp(argv[0], list(argv))
+
+
+def _repo_name(value: str) -> str:
+    """`[<ホスト>/]<所有者>/<リポジトリ>` の所有者とリポジトリ（大文字と小文字を区別しない比較のため小文字）。"""
+    return "/".join(value.strip().lower().split("/")[-2:])
+
+
+def _checked_docs(args: argparse.Namespace, root: Path, issues: Sequence[int]) -> tuple[list[Doc], str]:
+    """push した head の要求仕様書と、リンクのリポジトリ。head・作り先・作業場所が食い違えば止まる。"""
+    git = Git(root)
+    repo = git.remote_repo(args.remote)
+    head = git.rev_parse("HEAD")
+    tip = remote_head(git, args.remote, args.branch)
+    if tip != head:
+        detail = f"{args.remote} の {args.branch} の head（{tip or '無し'}）が作業場所の HEAD（{head}）と違う。手元とリモートをそろえて push してから打ち直す"
+        raise _Stop("precondition", detail)
+    target = os.environ.get(GH_REPO) or gh_repo_view(root)
+    if _repo_name(target) != _repo_name(repo):
+        detail = f"gh の作り先 {target} が {args.remote} のリポジトリ {repo} と違う。`gh repo set-default {repo}` か {GH_REPO} でそろえて打ち直す"
+        raise _Stop("precondition", detail)
+    docs = requirements_docs.find(issues, ref=head, root=root, git=git, repo=repo, base="", remote=args.remote)
+    held = requirements_docs.worktree_candidates(root, frozenset(issues))
+    changed = [doc.path for doc in docs if held.get(doc.path) != doc.body.encode("utf-8")]
+    if changed:
+        raise _Stop("precondition", f"作業場所の {'・'.join(changed)} が head（{head}）の内容と違う。コミットして push してから打ち直す")
+    return docs, repo
+
+
+def _pr_body(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    """push した head の要求仕様書から PR の本文を作って `--out` を置き換え、`--` の後のコマンドへ置き換わる。
+
+    `--issue` が無いか `--mode` が `legacy-refactor` なら、何も読まず書かない。止まるときは `--out` を書かず、続きを打たない。
+    """
+    issues = list(dict.fromkeys(args.issue))
+    rest = args.command[1:] if args.command[:1] == ["--"] else args.command
+    wrote = bool(issues) and needs_requirements(args.mode)
+    if wrote:
+        try:
+            docs, repo = _checked_docs(args, root, issues)
+            with _stops(), worker_paths.open_or_create(args.out.parent) as wd:
+                worker_paths.check_writable(wd, args.out.name)
+                worker_paths.write_file(wd, args.out.name, issue_values.requirements_refs(docs, issues, repo), private=True)
+                worker_paths.check_unshared(wd, args.out.name)
+        except (RequirementsError, _Stop) as exc:
+            return _stopped(exc)
+    if rest:
+        try:
+            exec_next(rest)
+        except OSError as exc:
+            return result.stopped(TOOL, "precondition", f"続きのコマンド {rest[0]} へ置き換われなかった（{exc}）")
+    summary = (
+        f"{args.out} を要求仕様書の参照にした"
+        if wrote
+        else f"{args.out} を変えなかった（対象の Issue が無いか、要求仕様書を持たないモード）"
+    )
+    return result.result(TOOL, result.OK, summary)
