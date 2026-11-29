@@ -47,7 +47,7 @@ plugins/ndf/
 | `contracts/schemas/ndf-settings/project.schema.json` | 変更 | `release.cd.merge_on` を既定なしで受ける | — | スキーマ | `merge_on`（`approval_comment`・`dispatch`） |
 | `/.ndf/project.json` | 変更 | ai-plugins の起動のしかたを宣言する | — | 設定 | `release.cd.merge_on: approval_comment` |
 | `src/ndf/adapters/github.py` | 変更 | キューの結果・キューだけの追加・規則の一覧・workflow の起動と実行の読み取り | `github_merge`・`github_rules` | `GitHub` | 変更: `dequeue`・`merge`・`_enqueue`。新設: `method_rules`・`dispatch_workflow`・`workflow_runs`・`workflow_run`・`run_artifacts`・`run_jobs`・`check_annotations`・`actions_status`・`compare_contains` |
-| `src/ndf/adapters/github_merge.py` | 変更 | キューの照会と追加の応答に項目の値を載せる | — | モジュール | `IN_MERGE_QUEUE_QUERY`・`ENQUEUE_MUTATION`・`DEQUEUE_MUTATION`（定数）。新設: `Dequeued` |
+| `src/ndf/adapters/github_merge.py` | 変更 | キューの照会と追加の応答に項目の値を載せる | — | モジュール | `IN_MERGE_QUEUE_QUERY`・`ENQUEUE_MUTATION`・`DEQUEUE_MUTATION`（定数）・`MergeExpect`・`verify`。新設: `Dequeued` |
 | `src/ndf/adapters/github_rules.py` | 変更 | 規則の一覧からマージの進め方の事実を取り出す | — | モジュール | 新設: `MethodFacts`・`method_facts_of` |
 | `src/ndf/adapters/ci.py` | 変更 | 間隔を伸ばす待ちのループを、CI の読み取り以外にも使えるようにする | — | モジュール | 新設: `poll`。変更: `Watch`（`poll` を使う） |
 | `src/ndf/core/release_approval.py` | 新設 | 提示・正本・各種の記録の行の読み書きと、有効な回答と枠の確定の規則 | `approval_words` | モジュール | `Trail`・`Presentation`・`Fixed`・`MaterialFixed`・`Chain`・`render_trail`・`render_request`・`parse`・`parse_request`・`material_fixed`・`answer_chain`・`legacy_presentation_of`・`first_per_key`・`fixed_mismatch` |
@@ -672,7 +672,7 @@ plugins/ndf/
 | `_merge` | 同上 | 変更 | `(args) -> dict` | `read_pair` を 1 回打ち、`_bound_check` → `_approved_by` → `_method_check` → マージかキューへの追加の順に進む |
 | `_bound_check` | 同上 | 新設 | `(args, hub: GitHub, pull: Pull, pair: ConfigPair, seen: Sequence[Authored]) -> Optional[dict]` | `--approved-config` と、`--presentation`・`--approval` の照合。止まる前にキューの項目を外すかを決める |
 | `_approved_by` | 同上 | 変更 | `(args, hub, pull, target, verdict, seen: Sequence[Authored], fixed_now: Fixed) -> tuple[Optional[str], Optional[dict]]` | 読んだコメントの一覧から `rows_of`・`origin_states`・`merge_judgment` で数える |
-| `_Rejudge.__init__` | 同上 | 変更 | `(hub, pull, target, verdict, approved_by, approved_config: Optional[str], bound: Optional[Bound])` | 読み直した oid を `--approved-config` と照らし、承認が要らない判定でも `--approval` を照らす |
+| `_Rejudge.__init__` | 同上 | 変更 | `(hub, pull, target, verdict, approved_by, approved_config: Optional[str], bound: Optional[Bound])` | 読み直した oid を `--approved-config` と照らし、承認が要らない判定でも `--approval` を照らす。`bound` があれば、設定の oid が同じでも呼ばれる（下の `_merge` の事後条件） |
 | `_method_check` | 同上 | 新設 | `(args, hub: GitHub, pull: Pull, pair: ConfigPair) -> Optional[dict]` | 本番宛ての PR で `merge_method.method_refusal` を呼ぶ。`--approved-config` を受けたら `direct` と規則がある `strict` を止める |
 | `_dequeue_queued` | 同上 | 変更 | `(hub: GitHub, pull: Pull, entry_at: Optional[str] = None, basis: Optional[int] = None) -> Optional[str]` | `entry_at` があれば `dequeue_recorded` で確かめた項目にだけ外し、結果を返す |
 | `_answer` | 同上 | 変更 | `(args) -> dict` | 書き込みを `write_answer_row` に任せる |
@@ -683,7 +683,16 @@ plugins/ndf/
 
 - `_merge`
   - 事後条件: `--approval` を受けた実行で `merge.method` が `merge-queue` なら、`queue_checkable` が通らないとキューへ追加せずに `refused`。追加したら `await_bound_queue` で待つ。`--approval` を受けない実行（工程の `ndf ci merge`）は、照合とキューの待ちを足さず、これまでどおりに進む
-  - 副作用: GraphQL 1 回（`read_pair`）、コメントの一覧 1 回（承認が要らない判定で `--approval` を受けたときも 1 回）、規則の一覧の REST（本番宛てのとき）、`strict` の比較の GET
+  - 直前の照合: `--approval` を受けた実行は、必要な CI の待機（`--required`）を終えた後、マージの操作を送る直前に、必ず `_Rejudge` で回答を照らす。設定の oid と HEAD が変わらなくても省かない。CI を待つ間に利用者が却下を記録しても、設定と HEAD は変わらないためである。`_Rejudge` は PR のコメントの一覧を読み直し、`answer_chain` で `--approval` が今も有効な最新の承認かを確かめる。有効でなければ、操作を送らずに `approval_stale` で止まる
+    - これまでの `MergeExpect` は、設定の oid が違うときだけ `rejudge` を呼んだ。この設計では `MergeExpect` に `always: bool` を足し、`--approval` を受けた実行では真にする。`verify` は、`always` が真なら oid が同じでも `rejudge` を呼ぶ
+    - 操作ごとの順序は次のとおりにする。`direct` と規則がある `strict` は `--approved-config` を受けると送る前に止まるので、`--approval` の経路には残らない
+
+      | マージの操作 | 順序 |
+      | --- | --- |
+      | キューへの追加（`enqueue_bound`） | CI の待機 → `GitHub.merge(queue_only=True)` の直前の確かめ（`verify` から `_Rejudge`） → 追加の記録 → 追加 |
+      | 規則の無い `strict` の早送り（`merge_method.fast_forward`） | CI の待機 → `_merge` が `read_pair` を打ち直し、その応答の設定の本文で `_Rejudge` を呼ぶ → `fast_forward`（`beforeOid` で先端を固定） |
+
+  - 副作用: GraphQL 1 回（`read_pair`）、コメントの一覧 1 回（承認が要らない判定で `--approval` を受けたときも 1 回）、規則の一覧の REST（本番宛てのとき）、`strict` の比較の GET。`--approval` を受けた実行では、直前の照合のためにコメントの一覧をもう 1 回読む。早送りでは、加えて GraphQL を 1 回打ち直す
 - `queue_check`
   - 事後条件: 項目の記録が無く、最新の提示が `ndf_ci_merge` を固定していれば失敗。どちらも無ければ通す。照らす経路で確かめられないことは失敗にする
   - 副作用: GraphQL 1 回・コメントの一覧（結び付けを待つ間は待つ長さに応じて）
@@ -722,7 +731,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_merge`（`test_ci_cli_target.py`・`test_ci_cli_rejudge.py`） | 写しを数えて `--method` の方式でマージする | 手動の届け先だけでも `--approval` を照らす。`_Rejudge` の時点の設定の変化で止まる | 設計文書の「テスト設計」の I1・承認が要らない判定への変化・古いコマンドの行 |
+| `_merge`（`test_ci_cli_target.py`・`test_ci_cli_rejudge.py`） | 写しを数えて `--method` の方式でマージする | 手動の届け先だけでも `--approval` を照らす。`_Rejudge` の時点の設定の変化で止まる | 設計文書の「テスト設計」の I1・承認が要らない判定への変化・古いコマンドの行。設定と HEAD を変えずに CI の待機中に却下を記録すると、キューへの追加も早送りも送らずに `approval_stale` で止まる |
 | `enqueue_bound`・`await_bound_queue` | 追加 → マージで `OK` | 枠が 1 回で 2 つが並ぶ順で追加が 1 回 | 期限・設定の変化・結び付けの失敗 |
 | `queue_check` | 結び付いた承認で照らして通す | 結び付けを待つ間に現れる | 承認 A の項目に B の回答だけ・提示を消す・oid の違い |
 
@@ -736,15 +745,19 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `method_refusal` | `core/merge_method.py` | 新設 | `(method: str, commit: str, facts: MethodFacts, contains_tip: Optional[bool]) -> Optional[str]` | 設計文書の `merge.method` の表で、送らずに止まる理由を返す |
 | `queue_checkable` | 同上 | 新設 | `(rules: Sequence[dict], actions_app_id: int, workflow_text: Optional[str]) -> list[str]` | 照らせる構成の 3 つの条件のうち満たさないものを返す |
-| `fast_forward` | 同上 | 新設 | `(hub: GitHub, branch: str, tip: str, head: str, commit: str, number: int) -> MergeOutcome` | これまでの `Lander._fast_forward` の本体。提示が固定した本番のブランチを、照合した先端から進んでいないときだけ進める |
+| `fast_forward` | 同上 | 新設 | `(hub: GitHub, branch: str, tip: str, head: str, commit: str, number: int) -> MergeOutcome` | これまでの `Lander._fast_forward` の本体を移す。提示が固定した本番のブランチを、照合した先端 `tip` から進んでいないときだけ進める。参照の更新は、REST の `PATCH git/refs`（`force: false`）をやめ、GraphQL の `updateRefs`（[参照の更新](https://docs.github.com/en/graphql/reference/mutations#updaterefs) ）に `beforeOid: tip` を付けて送る |
 | `ruleset_mismatch` | `domains/release/land.py` | 変更 | `(strategy: Strategy, facts: RuleFacts) -> list[dict]` | 進め方の判定を `method_refusal` へ任せ、承認の数の照合だけを持つ |
 | `Lander._fast_forward` | 同上 | 変更 | 今のまま | `merge_method.fast_forward` を呼ぶ |
+
+- `fast_forward`
+  - 事後条件: 本番のブランチの先端が `tip` と 1 字も違わないときだけ更新する。この一致は GitHub が `beforeOid` で確かめ、CLI の読み取りと比較に頼らない。`force: false` だけでは、先端が `tip` から進んでも、進んだ先が更新先のコミットの祖先なら早送りとして受け付けられるためである（たとえば、別の経路で PR の HEAD の途中のコミットが本番へ入った場合）
+  - 副作用: GraphQL 1 回（`updateRefs`）。これまでの REST の `PATCH` 1 回を置き換えるので、回数は増えない
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `fast_forward` | 先端が進んだ | 照合の後に本番へ別の変更 | 参照の更新の `force: false` の拒否 | 呼び出し元へ返す（`MergeOutcome` の拒否） | `refused` | PR を追いつかせて打ち直す |
+| `fast_forward` | 先端が進んだ | 照合の後に本番へ別の変更が入った（進んだ先が PR の HEAD の祖先の場合を含む） | `updateRefs` の `beforeOid` の不一致による拒否 | 呼び出し元へ返す（`MergeOutcome` の拒否） | `refused` | PR を追いつかせて打ち直す |
 | `queue_checkable` | 規則のファイルを読めない | REST の失敗 | 呼び出し元の読み取り | 満たさない条件として返す | `refused` と直し方 | 規則を直して打ち直す |
 
 ### 既存の部品の再利用
@@ -752,7 +765,7 @@ plugins/ndf/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `method_refusal` | `land.ruleset_mismatch` | `sed -n 154,190p land.py` | 使う（本体を移す） |
-| `fast_forward` | `Lander._fast_forward` | `sed -n 600,631p land.py` | 使う（本体を移す。`test_strict_without_ruleset_fast_forwards_only_a_head_that_contains_the_tip` が今の振る舞いを固定する） |
+| `fast_forward` | `Lander._fast_forward` | `sed -n 600,631p land.py` | 使う（本体を移し、参照の更新だけを `updateRefs` の `beforeOid` へ替える。先端を含む HEAD を進める振る舞いは `test_strict_without_ruleset_fast_forwards_only_a_head_that_contains_the_tip` が固定する） |
 | `queue_checkable` | `github_rules.rule_facts_of` | `grep -n 'def ' adapters/github_rules.py` | 使えない。グループの方式・発行元・workflow の規則を読まない |
 
 ### 単体テストの観点
@@ -761,7 +774,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `method_refusal`（`test_github_rules.py`） | 4 つの方式で通る組み合わせ | 最新化を従来の保護だけで求める `strict` | キューが無い `merge-queue`・キューがある `direct`・先端を含まない `strict` |
 | `queue_checkable` | 3 条件がそろう | GitHub Enterprise Server の Actions の ID | `HEADGREEN`・発行元が無い・`sha` の無い `workflows` の規則 |
-| `fast_forward` | 先端を含む HEAD を進める | 偽の PR のマージ先を付け替えても本番だけが進む | 先端が進むと拒まれる |
+| `fast_forward` | 先端を含む HEAD を進め、送った `updateRefs` が `beforeOid` に照合した先端を持つ | 偽の PR のマージ先を付け替えても本番だけが進む | 先端が進むと拒まれる。先端が PR の HEAD の祖先へ進んだ場合（`force: false` だけなら早送りとして通る場合）も拒まれる |
 
 ## CD の判定とマージ（`land.py`）
 
@@ -820,6 +833,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `Dequeued` | `adapters/github_merge.py` | 新設 | `NamedTuple(result: str, merge_sha: Optional[str], entry_at: Optional[str])` | `removed`・`not_queued`・`failed`・`merged`・`entry_changed` と添える値 |
 | `IN_MERGE_QUEUE_QUERY`・`ENQUEUE_MUTATION`・`DEQUEUE_MUTATION` | 同上 | 変更 | 定数 | `merged`・`mergeCommit { oid }`・`mergeQueueEntry { enqueuedAt }` を載せる |
+| `MergeExpect`・`verify` | 同上 | 変更 | `MergeExpect` に `always: bool = False` を足す。`verify` の引数は今のまま | `always` が真なら、設定の oid が同じでも `rejudge` を呼ぶ |
 | `GitHub.dequeue` | `adapters/github.py` | 変更 | `(number: int, entry_at: Optional[str] = None) -> Dequeued` | 照会の結果で分け、`entry_at` が違えば外さない。外す変更の失敗では照会を 1 回だけ打ち直す |
 | `GitHub.merge` | 同上 | 変更 | `(number, expect_head=None, method=None, require_method=False, jump=False, expect=None, queue_only=False) -> MergeOutcome` | `queue_only` なら REST のマージを送らない |
 | `GitHub._enqueue` | 同上 | 変更 | 今の引数のまま、`-> Optional[str]` | 受理された追加の応答の追加時刻を返す |
