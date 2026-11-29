@@ -81,10 +81,20 @@ def _schema_files() -> list[str]:
 
 
 @contracts.cached_reader
+def _schema_defs() -> Mapping[str, Any]:
+    """規約のファイルの束（絶対の `$id` を付けたもの）。1 プロセスに 1 回だけ読み、参照ごとの検証器が共有する（書き換えない）。"""
+    return {rel: {**contracts.load_json(rel), "$id": URI_ROOT + rel} for rel in _schema_files()}
+
+
+@contracts.cached_reader
 def _io_validator(ref: str) -> Draft202012Validator:
-    """規約のファイルを束にし、絶対の `$id` を付けて、`ref` を引く検証器を作る。"""
-    defs = {rel: {**contracts.load_json(rel), "$id": URI_ROOT + rel} for rel in _schema_files()}
-    bundle = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": URI_ROOT + "bundle.json", "$defs": defs, "$ref": ref}
+    """規約のファイルの束から、`ref` を引く検証器を作る。束は `_schema_defs` を共有し、参照ごとに読み直さない。"""
+    bundle = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": URI_ROOT + "bundle.json",
+        "$defs": _schema_defs(),
+        "$ref": ref,
+    }
     return Draft202012Validator(bundle)
 
 
