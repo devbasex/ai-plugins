@@ -501,10 +501,11 @@ class _CountingGit:
         self.local = local
         self.started: list[str] = []
         self.listed: list[tuple[str, ...]] = []
+        self.read: list[tuple[str, ...]] = []
 
     def _local(self) -> "_CountingGit":
         twin = _CountingGit(self.entries, self.store, self.log, local=True)
-        twin.started, twin.listed = self.started, self.listed
+        twin.started, twin.listed, twin.read = self.started, self.listed, self.read
         return twin
 
     @contextlib.contextmanager
@@ -537,6 +538,7 @@ class _CountingGit:
     def objects(self, *names: str) -> list:
         assert self.local, "取得と置換参照を止めない環境で本文を読んだ"
         self.started.append("cat-file")
+        self.read.append(names)
         return [self.store.get(name) for name in names]
 
 
@@ -605,6 +607,43 @@ def test_lookup_shares_the_base_tree_between_unrecorded_and_restored_numbers(tmp
     assert {n: (d.source, d.commit) for n, d in got.docs.items()} == {7: ("tree", BASE), 9: ("tree", BASE)}
     assert Counter(git.started) == {"rev-parse": 2, "log": 1, "ls-tree": 1, "cat-file": 1}
     assert git.listed == [(PATH, NINE)]
+    # 戻した番号の起点の本文は削除直前の内容と同じ id なので、1 回の読み出しの中でも 1 回だけ読む
+    assert [name for names in git.read for name in names].count(OLD) == 1
+
+
+def test_lookup_does_not_read_the_base_body_of_a_number_found_in_the_history(tmp_path: Path) -> None:
+    # 履歴で見つかる番号の起点の本文は、起点のツリーを一覧にする照会でも読まない
+    base_seven = "2" * 40
+    store = {
+        OLD: ("blob", _doc_text(7).encode()),
+        NINE_ID: ("blob", _doc_text(9).encode()),
+        f"{KEPT}:issues": ("tree", {"issue-7-requirements.md": ("100644", OLD)}),
+        f"{DELETE}:issues": ("tree", {}),
+    }
+    log = [(DELETE, (KEPT,), [("D", PATH, OLD, "100644")])]
+    git = _counting([("100644", "blob", base_seven, PATH), ("100644", "blob", NINE_ID, NINE)], store, log)
+    got = _counted_lookup(tmp_path, git, 7, 9)
+    assert {n: (d.source, d.commit) for n, d in got.docs.items()} == {7: ("history", KEPT), 9: ("tree", BASE)}
+    assert Counter(git.started) == {"rev-parse": 2, "log": 1, "ls-tree": 1, "cat-file": 1}
+    assert base_seven not in git.read[0]
+
+
+def test_lookup_reads_the_base_body_of_a_restored_number_after_the_history(tmp_path: Path) -> None:
+    # 戻した番号の起点の本文が削除直前の内容と違う id なら、履歴の後でその本文だけを読む
+    base_seven = "2" * 40
+    restored = ("tree", {"issue-7-requirements.md": ("100644", base_seven)})
+    store = {
+        OLD: ("blob", b"old"),
+        base_seven: ("blob", _doc_text(7).encode()),
+        NINE_ID: ("blob", _doc_text(9).encode()),
+        f"{KEPT}:issues": ("tree", {"issue-7-requirements.md": ("100644", OLD)}),
+        f"{DELETE}:issues": restored,
+    }
+    log = [(DELETE, (KEPT,), [("D", PATH, OLD, "100644")])]
+    git = _counting([("100644", "blob", base_seven, PATH), ("100644", "blob", NINE_ID, NINE)], store, log)
+    got = _counted_lookup(tmp_path, git, 7, 9)
+    assert {n: (d.source, d.commit) for n, d in got.docs.items()} == {7: ("tree", BASE), 9: ("tree", BASE)}
+    assert git.read[1:] == [(base_seven,)]
 
 
 def test_lookup_reads_the_given_ref_with_one_listing_and_one_read(tmp_path: Path) -> None:

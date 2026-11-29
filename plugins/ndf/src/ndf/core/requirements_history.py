@@ -54,7 +54,7 @@ class Starts(NamedTuple):
 
 
 class _History:
-    """1 回の照会の結果と、候補をまとめて 1 回で読んだ内容。"""
+    """1 回の照会の結果と、候補をまとめて 1 回で読んだ内容。`touches` は `_relevant` で番号のパスに絞ったもの。"""
 
     def __init__(
         self,
@@ -66,8 +66,7 @@ class _History:
     ) -> None:
         self.parents = parents
         self.numbers = numbers
-        wanted = _paths(numbers)
-        self.touches = [t for t in touches if t.path in wanted]
+        self.touches = list(touches)
         # パスごとの、削除したコミットと削除直前の blob の id
         self.deletions: dict[str, dict[str, str]] = {}
         # （パス・削除したコミット）ごとの削除直前のモード
@@ -248,6 +247,12 @@ def _paths(numbers: Iterable[int]) -> dict[str, int]:
     return {issue_docs.requirements_path(n): n for n in numbers}
 
 
+def _relevant(touches: Iterable[Touch], numbers: Iterable[int]) -> tuple[list[Touch], dict[str, int]]:
+    """`touches` を番号のパスの変更だけに絞り、絞った変更と `_paths` の表を返す。絞り込みはここだけで行う。"""
+    wanted = _paths(numbers)
+    return [t for t in touches if t.path in wanted], wanted
+
+
 def _undecidable(reason: str, candidates: Mapping[str, Mapping[str, str]]) -> RequirementsError:
     listed = "、".join(f"{path}（削除コミット {'・'.join(commits)}）" for path, commits in sorted(candidates.items()))
     return RequirementsError("precondition", f"消えた要求仕様書の最終版を決められない: {reason}: {listed}。要求仕様書を置き直して打ち直す")
@@ -267,9 +272,13 @@ def final_version(
     """番号ごとに 1 つの削除直前の内容を選び、番号をキーにして返す（削除の無い番号は含めない）。
 
     `touches` は調べる履歴をすべて読み終えたもの、`parents` はその範囲のすべてのコミットの親。`read` は `Git.objects` の形で
-    1 回だけ呼ぶ。
+    1 回だけ呼ぶ。`touches` に番号のパス以外の変更があっても読まない。
     """
-    history = _History(touches, parents, numbers, read, starts.tip)
+    return _choose(_History(_relevant(touches, numbers)[0], parents, numbers, read, starts.tip), numbers, starts)
+
+
+def _choose(history: _History, numbers: frozenset[int], starts: Starts) -> dict[int, Deleted]:
+    """`final_version` の選び方。`history` は番号のパスに絞った変更から作ったもの。"""
     out: dict[int, Deleted] = {}
     for number in sorted(numbers):
         history.check_octopus(number, starts)
@@ -295,7 +304,8 @@ def branch_deleted_reading(
 
     `also` は、同じ環境の `Git` と、履歴に削除の記録が無い（履歴では見つからない）番号を受けて、履歴の本文と一緒に読む
     オブジェクトの指定を返す（起点のツリーの要求仕様書など）。そうした番号が無ければ呼ばない。呼んだときは、`also` の失敗で
-    照会全体が止まる。読んだ（種類・中身）を指定ごとに 2 つ目の値で返し、`cat-file` を照会ごとに 1 回以下にする。
+    照会全体が止まる。2 つ目の値は、その 1 回の `cat-file` で読んだ指定ごとの（種類・中身）で、`also` の指定と履歴の本文の
+    両方を含む（呼び出し元は、履歴の本文と同じ id の本文を読み直さずに使える）。履歴と `also` に同じ指定があれば 1 回だけ読む。
     git を読めない・履歴が浅いときは `RequirementsError("precondition")`。`also` が送る `RequirementsError` はそのまま通す。
     """
     try:
@@ -304,11 +314,10 @@ def branch_deleted_reading(
             raise RequirementsError("precondition", "履歴が浅いので消えた要求仕様書を探せない。`git fetch --unshallow` の後で打ち直す")
         with git.isolated(objects, len(head)) as local:
             log = local.name_status_log([head], [base])
-            # 照会の番号のパスだけを 1 回で絞り、削除の記録の有無と `_History` の候補の両方に使う
-            wanted = _paths(numbers)
-            touches = [
-                Touch(commit, path, status, old, mode) for commit, _, files in log for status, path, old, mode in files if path in wanted
-            ]
+            # 照会の番号のパスだけを 1 回で絞り、削除の記録の有無と最終版の選択の両方に使う
+            touches, wanted = _relevant(
+                (Touch(commit, path, status, old, mode) for commit, _, files in log for status, path, old, mode in files), numbers
+            )
             removed = {t.path for t in touches if t.status == "D"}
             rest = frozenset(n for path, n in wanted.items() if path not in removed)
             extra = list(dict.fromkeys(also(local, rest))) if rest else []
@@ -316,11 +325,14 @@ def branch_deleted_reading(
             read: dict[str, Optional[tuple[str, Any]]] = {}
 
             def objects_with_extra(specs: Sequence[str]) -> list[Optional[tuple[str, Any]]]:
-                got = local.objects(*specs, *extra)
-                read.update(zip(extra, got[len(specs) :]))
+                asked = set(specs)
+                names = [*specs, *(name for name in extra if name not in asked)]
+                got = local.objects(*names)
+                read.update(zip(names, got))
                 return got[: len(specs)]
 
-            deleted = final_version(touches, parents, numbers, Starts([head], tip=head), objects_with_extra)
+            history = _History(touches, parents, numbers, objects_with_extra, head)
+            deleted = _choose(history, numbers, Starts([head], tip=head))
             if extra and not read:
                 read.update(zip(extra, local.objects(*extra)))
             return deleted, read
