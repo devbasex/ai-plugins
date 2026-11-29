@@ -271,9 +271,7 @@ def write_revocations(hub: GitHub, revocations: Sequence[Revocation], viewer: Vi
     PR ごとに 1 回だけ読み、公開範囲は全体で 1 回だけ照会する。打ち直しで行は増えない。`viewer` のアカウント ID が
     読めていないか、承認の対象のリポジトリが `hub.repo` と違えば、PR のコメントもキューの状態も読み書きせずに `TrailError`。"""
     _require_login(viewer)
-    foreign = sorted({r.target.repo for r in revocations if not same_repo(r.target.repo, hub.repo)})
-    if foreign:
-        raise TrailError(f"承認の対象のリポジトリ {'・'.join(foreign)} が今の {hub.repo} と違う。承認の対象のリポジトリで打ち直す")
+    _reject_foreign_repos(hub.repo, revocations)
     publisher = Publisher(hub)
     read: dict[int, list[tuple[Authored, MergeRow]]] = {}
     leaving: dict[int, None] = {}
@@ -286,23 +284,44 @@ def write_revocations(hub: GitHub, revocations: Sequence[Revocation], viewer: Vi
         if unconfirmed and not _traced(found, target, approvals, record_id):
             continue
         applied[target.number].append(target)
-        mine = _written_by(found, viewer)
-        live = _live_approvals(mine, target)
-        holders = _other_holders(found, viewer, target, approvals)
+        holders, leave = _revoke_one(publisher, viewer, found, target, approvals, record_id)
         others.update(dict.fromkeys(holders))
-        latest_revoked = bool(live) and _points_at(approvals, live[-1])
-        kept = bool(live) and not latest_revoked
-        if not kept or holders:
+        if leave:
             leaving[target.number] = None
-        if _not_voided(mine, target, approvals):
-            voids = frozenset() if latest_revoked else approvals
-            row = MergeRow(REJECTED, REOPEN_BY, target, True, record_id, voids=voids)
-            publisher.comment(target.number, render_merge_row(row))
     for number in leaving:
         hub.dequeue(number, keep=_queued_on_another(hub.repo, number, viewer, read[number], applied[number]))
     if others:
         names = "・".join(others)
         raise TrailError(f"取り消す承認の証跡を別のアカウント（{names}）が書いている。承認を書いたアカウントで打ち直す")
+
+
+def _reject_foreign_repos(repo: str, revocations: Sequence[Revocation]) -> None:
+    """承認の対象に今のリポジトリ `repo` と違うものが混ざっていれば、何も読み書きする前に `TrailError`。"""
+    foreign = sorted({r.target.repo for r in revocations if not same_repo(r.target.repo, repo)})
+    if foreign:
+        raise TrailError(f"承認の対象のリポジトリ {'・'.join(foreign)} が今の {repo} と違う。承認の対象のリポジトリで打ち直す")
+
+
+def _revoke_one(
+    publisher: Publisher,
+    viewer: Viewer,
+    found: Sequence[tuple[Authored, MergeRow]],
+    target: MergeTarget,
+    approvals: frozenset[str],
+    record_id: str,
+) -> tuple[list[str], bool]:
+    """対象 1 件の `approvals` の承認を担い手 `reopen` の却下の行で取り消す（失効済みなら書かない）。
+    返すのは、まだ失効させていない承認を持つ別のアカウントと、PR をキューから外すか（残る承認が無いか、別のアカウントがいる）。"""
+    mine = _written_by(found, viewer)
+    live = _live_approvals(mine, target)
+    holders = _other_holders(found, viewer, target, approvals)
+    latest_revoked = bool(live) and _points_at(approvals, live[-1])
+    kept = bool(live) and not latest_revoked
+    if _not_voided(mine, target, approvals):
+        voids = frozenset() if latest_revoked else approvals
+        row = MergeRow(REJECTED, REOPEN_BY, target, True, record_id, voids=voids)
+        publisher.comment(target.number, render_merge_row(row))
+    return holders, not kept or bool(holders)
 
 
 def _traced(found: Sequence[tuple[Authored, MergeRow]], target: MergeTarget, approvals: frozenset[str], record_id: str) -> bool:
