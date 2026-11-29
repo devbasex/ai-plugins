@@ -348,10 +348,15 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 
 - 記録できることと、CD が承認として数えることは、別の条件で決める。記録の側は「回答した提示:」の行を求めない。その代わり、正本に、MVV 判定が評価したマージ先・設定の版・マージする主体の 3 行を書く
 - 3 行の値は、MVV 判定が評価した対象で決める。`answer` が自分で読んだ今の値を書くと、判定の後にマージ先や設定が変わったとき、その届け先を評価していない判定に新しい値が結び付くためである
-  - MVV 判定は承認資料を読んで判定する。資料には「マージ先:」「設定の版:」の行がある（「承認資料と提示の時点の照合」）。そこで、`answer --by mvv` のコマンドに、判定が読んだ資料のこの 2 行の値を `--judged-base <マージ先>`・`--judged-config <設定の版>` で入れる。コマンドを組むのは、MVV 判定の結果から回答を記録する経路（リリース承認ゲートの工程）である
-  - `answer --by mvv` は `branch_file` を 1 回打ち、今のマージ先と設定の版を `--judged-base`・`--judged-config` と照らす。1 つでも違えば、正本を書かずに `TrailError` で止まり、理由に「MVV 判定の後にマージ先か設定が変わった。判定を取り直す」と書く。止まった後の再開は、下の「古い形の MVV 判定の正本」と同じ経路（`approval_stale` の停止から `routes.retry`）である
+  - MVV 判定は承認資料を読んで判定する。資料には HEAD・「マージ先:」・「設定の版:」の行がある（「承認資料と提示の時点の照合」）。そこで、`answer --by mvv` のコマンドに、判定が読んだ資料のこの 3 行の値を `--presented <HEAD>`・`--judged-base <マージ先>`・`--judged-config <設定の版>` で入れる。コマンドを組むのは、MVV 判定の結果から回答を記録する経路（リリース承認ゲートの工程）である
+  - `--presented` も、回答の時点の PR から取り直さず、判定が読んだ資料の HEAD の行から取る。これまでの `trail.answer` は `--presented` と今の HEAD を照らすので、回答の時点の HEAD を入れると、MVV 判定が見ていないコミットへの承認を CD が数えるためである
+  - `answer --by mvv` は `branch_file` を 1 回打ち、今の HEAD・マージ先・設定の版を `--presented`・`--judged-base`・`--judged-config` と照らす。1 つでも違えば、正本を書かずに止まる。止まった後の再開は、下の「古い形の MVV 判定の正本」と同じ経路（`approval_stale` の停止から `routes.retry`）である
+  - この停止は、工程に原因 `approval_stale` として記録されなければ `routes.retry` が返らない。これまでの `release-steps` の CLI は `TrailError` をどれも `refused` に変える（`cli.py` の `_ERRORS`）。また、この停止は正本を書く前に起きるので、後段の `release-merge` の検査（古い正本を見つけて止まる）では補えない。そこで、`TrailError` の下に、判定の後に対象が変わったことを表す例外（`JudgmentStale`）を足し、`_ERRORS` で `TrailError` より前に `approval_stale` へ写す。理由には「MVV 判定の後に HEAD・マージ先・設定のどれかが変わった。判定を取り直す」と書く
+  - `answer --by mvv` を呼んだリリース承認ゲートのステップは、結果の種別 `approval_stale` をそのまま工程へ返す。工程はこれを原因 `approval_stale` の失敗として記録し（`progress/run.py` の `_failed_report`）、結果に `routes.retry` と `next` が返る
   - 一致したときだけ、照らした値を正本の 3 行に書く。マージする主体は、同じ設定の本文と同じ PR から決まるので（「承認が要らない判定に変わった場合」）、照らした設定の本文から決めた値を書く
-- 試験では、MVV 判定が資料を読んだ後、`answer --by mvv` の前に、HEAD を変えずにマージ先の設定の届け先を変えると、`answer --by mvv` が正本を書かずに止まることを確かめる
+- 試験では次を確かめる
+  - MVV 判定が資料を読んだ後、`answer --by mvv` の前に、HEAD を変えずにマージ先の設定の届け先を変えると、`answer --by mvv` が正本を書かずに `approval_stale` で止まり、工程の結果に `routes.retry` が返る
+  - マージ先と設定の版を変えずに PR の HEAD だけを動かした場合も、`answer --by mvv` が正本を書かずに `approval_stale` で止まる
 - CD の workflow は、MVV 判定の正本を、提示への回答としてではなく、この 3 行で照らして数える（「CD の workflow が正本を数える条件」）。提示が無いので、利用者の回答の条件（回答した提示の ID が最新の提示を指す）は当てない
 - リリース承認ゲートは、これまでどおり省かない。MVV 判定の記録は、承認ゲートが MVV 判定で承認を確定する設定（`pace: fast`・`auto`）での回答であり、この設計はその設定の扱いを変えない
 
@@ -801,7 +806,7 @@ sequenceDiagram
 | 主体の値（CD） | `merge_on: dispatch` の設定で利用者が承認すると、提示の「マージする主体:」が `workflow_dispatch` になり、`approval-check` と `release-steps merge` が承認と数える。`approval_comment` でも同じ。提示が `workflow_dispatch` で判定の時点が `ndf_ci_merge` なら数えない | `dispatch` の承認を数えない、または主体の違いを見ないと落ちる |
 | CD の対象とマージの設定 | 承認のコメントで CD が起動した後に PR のマージ先を本番以外へ変えると、`release-steps merge` がマージせずに承認待ちで止まる。`release-steps merge` の本番のブランチ・承認の方式・マージの方式は、判定で読んだマージ先の設定から決まる | 起動時の `Strategy` の非本番の経路で照合を通さずにマージすると落ちる |
 | MVV 判定の正本（CD） | `answer --by mvv` が正本にマージ先・設定の版・マージする主体の 3 行を書き、CD の判定が提示の ID なしで数える。書いた後にマージ先の設定を変えると数えない | 提示の ID を求めて MVV 判定を数えない、または 3 行を照らさずに数えると落ちる |
-| MVV 判定の値の固定 | `answer --by mvv` が書く 3 行は、判定が読んだ資料の「マージ先:」「設定の版:」（`--judged-base`・`--judged-config`）の値になる。判定の後、回答の前に HEAD を変えずに設定を変えると、正本を書かずに止まる。デプロイの工程で古い MVV 判定しか無いと、`release-merge` が `approval_stale` で止まり、工程の結果に `routes.retry` が返る | `answer` が回答の時点に読んだ値を判定の値として書く、CD の停止が工程に記録されず `routes.retry` が返らないと落ちる |
+| MVV 判定の値の固定 | `answer --by mvv` が書く 3 行は、判定が読んだ資料の「マージ先:」「設定の版:」（`--judged-base`・`--judged-config`）の値になり、照らす HEAD は資料の HEAD の行（`--presented`）になる。判定の後、回答の前に HEAD を変えずに設定を変えた場合と、マージ先と設定を変えずに HEAD だけを動かした場合に、正本を書かずに `approval_stale` で止まり、工程の結果に `routes.retry` が返る。デプロイの工程で古い MVV 判定しか無いと、`release-merge` が `approval_stale` で止まり、工程の結果に `routes.retry` が返る | `answer` が回答の時点に読んだ値を判定の値として書く、`--presented` を回答の時点の PR から取る、`answer --by mvv` の停止が `refused` になり `routes.retry` が返らない、CD の停止が工程に記録されず `routes.retry` が返らないと落ちる |
 | 写しの失敗からの再開 | 写しの投稿が失敗した `answer` が `outputs.merge_approval: failed` と写しを補うコマンドの `next` を返し、それを打つと写しが書かれて `written` が返る | 写しを補うコマンドを返さないと落ちる |
 | 条件 7（却下の後のマージ） | 届け先が手動の行だけの設定で利用者が却下すると、`answer` の結果が承認でなく、手順書の分岐が手順 3（`ndf ci merge`・`workflow_dispatch`）へ進まない。`answer` の結果の `state` が却下を示す | 却下でも承認と同じ結果を返すと落ちる（手順書の分岐はレビューで確かめる） |
 | 条件 5（必須のチェック） | 手順の `ndf ci merge` に `ci.required_checks` の名前を `--required` で渡すと、承認した HEAD のチェックが通るまでマージしない。空の宣言では `--required` を渡さず、待たずにマージする | 宣言があるのに待たずにマージすると落ちる |
