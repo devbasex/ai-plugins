@@ -3,6 +3,7 @@
 設計文書 [issue-4295-2037-design.md](./issue-4295-2037-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。データの形・知らせの組の規則・設計の読み方の表は設計文書が持ち、ここでは指すだけにする。
 
 - 不変条件の番号 `I1`〜`I9` と「決定」は、設計文書の番号である
+- 「版」は、設計 PR がマージされたコミットを指す（リリースの版数ではない）
 - 受け入れ条件は `#4295-1` のように「課題-番号」で書く
 - パスは、断りが無ければ `plugins/ndf/` からの相対である。地図の表だけはリポジトリの根からの相対で書く
 
@@ -97,7 +98,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `section_tables` | `core/design_results.py` | 新設 | `(text: str, title: str) -> list[Table]` | 見出し `title` のセクションの表を返す（`collect` の `_section_tables` を移す） |
 | `result_entry` | 同上 | 新設 | `(text: str, number: int) -> Optional[Entry]` | 「設計の結果」の表の課題の記載を返す。記載が無ければ `None` |
-| `design_rows` | 同上 | 新設 | `(text: str, number: int) -> list[str]` | 記載の触るファイルのパス（`::` より前。重なりを除く） |
+| `design_rows` | 同上 | 新設 | `(text: str, number: int) -> list[str]` | 記載の触るファイルのパス（`::` より前の部分。同じパスは 1 つにまとめる） |
 | `design_files` | 同上 | 新設 | `(root: Path, number: int, files: Iterable[str]) -> list[tuple[str, list[str]]]` | 手元の設計の文書ごとの触るファイル（材料の収集用） |
 | `map_paths` | 同上 | 新設 | `(text: str) -> Optional[list[str]]` | 詳細設計の地図の表の「パス」の列の値。読めなければ `None` |
 | `scope_of` | 同上 | 新設 | `(issues: Sequence[int], docs: Docs) -> Scope` | 課題の並びの触る範囲を決める |
@@ -170,7 +171,11 @@ plugins/ndf/
 | `split_symbol` | `core/plan/queue_decide.py` | 新設 | `(value: str) -> tuple[str, Optional[str]]` | 値を最初の `::` でパスと名前に分ける。名前が無いか空なら `None` |
 | `contains` | 同上 | 変更 | `(a: str, b: str) -> bool` | 不変条件 I5 で 2 つの値が重なるかを返す |
 
-- `contains` の変える前は、値全体の正規化した文字列の一致だった。変えた後は、パスの部分がディレクトリなら偽、パスが違えば偽、どちらかに名前が無ければ真、両方に名前があれば、等しいか一方が `<名前>.` で始まるときだけ真にする
+- `contains` の変える前は、値全体の正規化した文字列の一致だった。変えた後は、`split_symbol` で分けたパスと名前を、次の順で判定する
+  1. どちらかのパスが `/` で終わる（ディレクトリの値。ファイルシステムは見ない）なら偽
+  2. パスが違えば偽
+  3. どちらかに名前が無ければ真
+  4. 両方に名前があれば、等しいか、一方がもう一方の `<名前>.` で始まるときだけ真
 - `shared_hits`・`overlaps`・`waves` は変えない
 
 ### 既存の部品の再利用
@@ -208,10 +213,10 @@ plugins/ndf/
 | `_one_template_errors` | 同上 | 変更 | 変えない | `design_pr` を `touches` の元として「使う差し込み」に数える |
 
 - `design_touches`
-  - 事前条件: `values` の `repo` は `derived` か工程の経路が埋めている
+  - 事前条件: `values` の `repo` は、クローンの作業場所のパスである。`derived`（`core/route` の値の補い。`repo_root(cwd)` で埋める）か工程の経路が埋めている。`<所有者>/<リポジトリ>` の形ではない
   - 単位の課題は、`acceptance` の `--issue` の値の並び。無ければ `issue`
   - `design_pr`・課題・`repo` のどれかが無ければ、何も読まずに `None`
-  - 版は `merge_commit(repo, design_pr)`、文書は `GitDocs(repo, commit, remote)` で読む
+  - 版は `merge_commit(cwd=Path(repo), number=design_pr)` で読み、第 3 引数の `repo`（`--repo` に渡す文字列）は渡さない。文書は `GitDocs(location=Path(repo), commit, remote)` で読む
   - 副作用: `gh pr view`、`git ls-tree`・`git show`（必要なら `git fetch`）。作業場所のファイルと HEAD は読まない
 - `launch_values`: `--add touches=` で値があるときは補わない
 
@@ -246,8 +251,8 @@ plugins/ndf/
 - `merge.json` は、共有のステップ `merge` の `probe` だけをこのテンプレートの中で上書きし、ステップの id と並びは変えない
   - `gh pr list --head <branch> --state merged --json number,headRefOid` を 1 回打ち、`headRefOid` が `git rev-parse HEAD` と一致する PR を選ぶ
   - 一致する PR があれば、`items` と `outputs.pr` にその番号を持つ結果 JSON を出して 0 で終える。無ければ、何も出さずに 1 で終える（まだ済んでいない）
-- `run` と `probe` は、同じ「head が作業場所の HEAD である PR」を指す。`ndf ci merge` は開いた PR を `expect_head`（作業場所の HEAD）を添えてマージする。`probe` は同じ HEAD でマージ済みの PR を探す。同じブランチで前にマージした PR は head が違うので、設計 PR を同じブランチで出し直しても、前の PR の番号は記録されない
-- この `outputs.pr` は工程「Pull Request」の `merge` からも出る。同じ PR の番号なので値は変わらない
+- `run` と `probe` は、同じ「head が作業場所の HEAD である PR」を指す。`run` が打つ `ndf ci merge` は、今も開いた PR を `expect_head`（作業場所の HEAD）を添えてマージしており、ここは変えない。この変更で、`probe` も同じ HEAD でマージ済みの PR を探すようにする。同じブランチで前にマージした PR は head が違うので、設計 PR を同じブランチで出し直しても、前の PR の番号は記録されない
+- 工程「Pull Request」も共有のステップ `merge` を使うので、その工程の結果にも `outputs.pr` が載る。値はその工程がマージしたスプリントの PR の番号で、文脈の `pr` と同じ番号である。このステップには `outputs_as` を付けないので、`design_pr` には入らない
 
 ### 関数の仕様
 
@@ -365,7 +370,7 @@ plugins/ndf/
 - `row_scope`: 設計の記録が一覧（空を含む）で、かつ「終わっていない行で、記録より後にレーンの触る場所の設定を変えた」に当たらなければ記録、ほかは設定
 - `overlap_pairs`
   - 相手の行の範囲（同じ計画は前後の鎖の無い終わっていない行、別の計画は実行中の行、終わった行を残す条件と比べる期間）は設計文書の「重なりの知らせの組の規則」のとおり。終わった行の前後は事象の時刻（`started_at`・`ended_at`）で比べる
-  - 同じ計画の組は名前の順で先の行を自分の行にして 1 件にする
+  - 同じ計画の組は、レーンの名前（`RowRef.lane`）の辞書順で先の行を自分の行にして 1 件にする
   - リポジトリは `PlanSide.repos` の名前が等しいかで比べる。クローンのパスは比べない
   - 重なりは `touch_hit` で見る。`files` に載せる名前は、当たった 2 つの値のうち長い方（同じ長さなら辞書順で後）にし、向きを入れ替えても同じにする
   - `Overlap.scope_files` は触る場所どうしの比べ方で当たった分。設計中の行は触る場所どうしの比べ方から外し、変えたファイルとの比べ方では設定の値を使う
@@ -421,7 +426,7 @@ GitHub の読み出しと DB の書き込みは `plan/touches.py`、判断は `p
 
 ### 耐久ワークフローへの組み込み
 
-- `Policy` に `touches_every: int = 0` を足す。値は `ceil(interval / poll)`（1 以上）で、`spec_of` が耐久ワークフローの入力へ書く
+- `run_decide.Policy`（`contracts/limits.py` の `Policy` ではない）に `touches_every: int = 0` を足す。値は `ceil(interval / poll)` で、1 以上にする。`interval` は上限 `parallel-run.touches` の観測の間隔、`poll` は `run_decide.Policy.poll`（上限 `parallel-run.poll` の読み直しの間隔）で、どちらも秒である。`spec_of` がこの値を耐久ワークフローの入力へ書く
 - `decide` は、`Observe` の結果を受けたとき、次の 3 つがそろえば `Touches` の手を返す
   - `touches_every` が 0 でない
   - スナップショットの計画の状態が、生死を判定する状態（`WATCHED_STATES`）である
@@ -457,7 +462,10 @@ GitHub の読み出しと DB の書き込みは `plan/touches.py`、判断は `p
 - `observe_cycle`
   - 事前条件: 計画が動いている
   - 観測の対象は、`kind: sprint` でスプリントを持つ行のうち、実行中か「終わって `final_seq` が無い」もの
-  - 行のスプリントの定義と事象を読み、工程「ドキュメントレビュー」が終了か、文脈の `branch`・`design_pr`、段階 `implement` の工程に入ったか（未着手と無効以外の行があるか）を得る
+  - 行のスプリントの定義と事象を読み、次の 3 つを得る
+    - 工程「ドキュメントレビュー」が終了したか
+    - 文脈の `branch` と `design_pr`
+    - 段階 `implement` に入ったか（段階 `implement` の工程のうち、状態が未着手でも無効でもない工程が 1 つ以上あるか）
   - 行のリポジトリは、レーンの `repo`（クローンの絶対パス）か、無ければ耐久ワークフローの作業ディレクトリ。`<所有者>/<リポジトリ>` は `gh repo view --json nameWithOwner` でクローンのパスごとに 1 回だけ読み、`Memory` に持つ。`compare` はこの値をほかの計画のレーンのクローンにも使う。ほかの計画のレーンで `lane_repo` が無ければ、その計画の所在の `cwd` をクローンとする
   - 副作用: `gh`、計画のステートマシンへの追記
 - `record_designs`: 対象は、レーンに印があり、`kind: sprint` で、`mode_of(row)` が `design_modes` にある行（`designing` の条件のうち記録の有無を除いた 3 つ）。ほかの行は設計の資料を読まず、記録も書かないので、`row_scope` は設定の値を返す
@@ -468,7 +476,7 @@ GitHub の読み出しと DB の書き込みは `plan/touches.py`、判断は `p
   - `places` に無い計画を読んだ周は、重なりが無くても `touches_compared` を書く
   - 完了した計画は、その最後の事象まで比べ終えた周の `places` から外す。読めない所在は残して次の周で読み直す
 - `notices`
-  - 「新しく重なり始めたファイル」は、`overlaps` の `scope_files` のうち、次のどちらかに当たるもの
+  - 「新しく重なり始めたファイル」は、`overlaps` の `scope_files` のうち、次の 3 つのどれかに当たるもの
     - `view.design_overlaps` の同じ組に無い
     - `view.scope_log` の比較済みより後の変更を行ごとに順に当てると、途中のどこかで行の触る場所がそのファイルを含まなかった
     - 比較済みより後に、組の間に前後の鎖があった時点がある（呼び手の `compare` が `ordered_since` で求め、`reordered` の組の集まりとして渡す）
@@ -525,7 +533,7 @@ GitHub の読み出しと DB の書き込みは `plan/touches.py`、判断は `p
 | `record_touches` | `plan/__init__.py` の `_append`・`lane.lock_plan` | 同上 | 2 つを使う |
 | `other_views` | `machine.discover`・`indexed`・`read_lanes` | 定義を読んだ | 所在の解き方を使う。`read_lanes` はレーンの名前だけを返すので、畳み込みを返す関数を足す |
 | `observe_cycle`・`record_designs` | `design_results.scope_of`、`command.read_current`、`model.fold` | 定義を読んだ | 使う |
-| `record_diffs`・`gh_api` | `adapters/github.GitHub.rest` | `adapters/github.py` の関数の一覧を読んだ | 使わない。設計文書が `gh api` で読むと定め、`Date` ヘッダを要る |
+| `record_diffs`・`gh_api` | `adapters/github.GitHub.rest` | `adapters/github.py` の関数の一覧を読んだ | 使わない。設計文書が `gh api` で読むと定めており、応答の `Date` ヘッダが要る |
 | `compare` | `table.open_request`・`close_request` | 定義を読んだ | 使う |
 | `assign`・`pick`・`is_final`・`counted`・`notices` | `run_decide.py`、`rules.py` | 全関数の一覧を読んだ | 当たる部品は無い |
 
