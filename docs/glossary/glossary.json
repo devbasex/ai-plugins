@@ -3301,8 +3301,9 @@
     {
       "term": "ラウンドを足す",
       "context": "ndf-cross-review",
-      "meaning": "final が確定したレビューの状態ファイルの final を外し、履歴を残したまま次の番号のラウンドから収束ループを続けること。state.py init の再開の経路が行い、reopens に 1 件残す",
-      "source": "docs/specifications/cross-review-reopen-and-hook-deadline.md"
+      "meaning": "終わった実行の後に同じコマンドを実行し直し、続きの番号のラウンドを 1 つ回すこと",
+      "source": "",
+      "pending_source": "issues/issue-4850-design.md"
     },
     {
       "term": "hook の締め切り",
@@ -4071,6 +4072,28 @@
       "context": "ndf-cross-review",
       "meaning": "判定で、通した担当の読んだファイル数をレビュー範囲のファイル数と突き合わせ、半分に満たない・測れない担当の「通した」を収束に数えないこと",
       "source": "docs/specifications/cross-review-review-scope.md"
+    },
+    {
+      "term": "責了",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review の終わり方の 1 つ。実行の最後のラウンドで残った指摘が major 以下だけのとき、修正担当が直して自己レビューを残し、関連するテストが成功したことで終える。レビュー済みと同じに扱う",
+      "source": "",
+      "pending_source": "issues/issue-4850-design.md",
+      "code": "signed_off"
+    },
+    {
+      "term": "続きの実行",
+      "context": "ndf-cross-review",
+      "meaning": "状態にラウンドの記録がある PR への ndf cross-review run の実行。終わった実行の後は 1 ラウンド、途中で止まった実行の後は残りのラウンドを回す",
+      "source": "",
+      "pending_source": "issues/issue-4850-design.md"
+    },
+    {
+      "term": "関連するテスト",
+      "context": "ndf-cross-review",
+      "meaning": "ラウンドで変わったファイルから機械が選んだ、手元で実行するテストのファイル",
+      "source": "",
+      "pending_source": "issues/issue-4850-design.md"
     },
     {
       "term": "AI の実行量",
