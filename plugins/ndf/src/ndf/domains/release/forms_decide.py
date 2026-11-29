@@ -84,7 +84,8 @@ class ApprovalFacts(NamedTuple):
     """承認の質問と資料が問う操作を決める事実（設定の `branch_strategy` と PR のマージ先から集める）。
 
     `base` は PR の実際のマージ先、`production` は設定の本番のブランチ、`tag` は設定のタグの書式（無ければ None）、
-    `automatic`・`manual` は本番チャネルに当たる届け先を `kind` で分けたもの（設定の並びのまま）。"""
+    `automatic`・`manual` は本番チャネルに当たる届け先を `kind` で分けたもの（設定の並びのまま）。`deliveries` が無く
+    `cd` が値を持つ設定では、`automatic` は CD のワークフローの 1 行になる（`production_merge.automatic_rows` と同じ判定）。"""
 
     form: Form
     base: str
@@ -106,15 +107,31 @@ def facts_of(section: Mapping[str, Any], base: str) -> ApprovalFacts:
     listed = release.get(production_merge.DELIVERIES)
     rows = deliveries_of(listed if isinstance(listed, list) else [], "production")
     tag = release.get("tag")
+    automatic = tuple(d for d in rows if d.kind != "manual")
+    if production_merge.DELIVERIES not in release:
+        automatic = _cd_delivery(release.get("cd"))
     return ApprovalFacts(
         form_of(name),
         base,
         section["branches"]["production"],
         tag if isinstance(tag, str) and tag else None,
         release.get("github_release") is True,
-        tuple(d for d in rows if d.kind != "manual"),
+        automatic,
         tuple(d for d in rows if d.kind == "manual"),
     )
+
+
+def _cd_delivery(cd: object) -> tuple[Delivery, ...]:
+    """`deliveries` が無い設定の、`cd` から決まる自動の届け先（`cd` が null なら無し）。
+
+    `production_merge.automatic_rows` は、`deliveries` が無く `cd` が値を持つ設定を、マージで本番へ反映される
+    （`AUTOMATIC`）と判定する。質問も同じ判定にそろえ、承認する人がマージで CD が環境へ反映することを読めるようにする
+    （#4795 の r1-3）。届け先の名前は設定に無いので、CD のワークフローの名前で示す。"""
+    if not isinstance(cd, Mapping):
+        return ()
+    workflow = cd.get("workflow")
+    name = f"CD のワークフロー {workflow} が反映する環境" if isinstance(workflow, str) and workflow else "CD が反映する環境"
+    return (Delivery(name, "auto", "本番のブランチへのマージ"),)
 
 
 def operation(f: ApprovalFacts) -> str:

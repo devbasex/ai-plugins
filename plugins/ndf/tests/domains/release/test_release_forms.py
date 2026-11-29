@@ -245,6 +245,23 @@ def test_4795_facts_keep_only_the_production_rows_in_their_order() -> None:
     assert (f.base, f.production, f.tag, f.github_release) == ("main", "main", None, False)
 
 
+def _cd_only(cd, deliveries=None) -> str:
+    release = {"form": "service", "version_store": {"kind": "none"}, "tag": "v{version}", "github_release": True, "cd": cd}
+    if deliveries is not None:
+        release["deliveries"] = deliveries
+    return forms_decide.operation(
+        forms_decide.facts_of({"branches": {"base": "develop", "production": "main"}, "release": release}, "main")
+    )
+
+
+def test_4795_a_cd_without_deliveries_asks_the_automatic_reflection() -> None:
+    """deliveries が無く cd が値を持つ設定は、production_merge.judge と同じく自動の反映として問う（PR 4854 の r1-3）。"""
+    want = "main へマージして環境へ反映（届く先: CD のワークフロー ndf-release.yml が反映する環境）し、タグと GitHub Release を作る"
+    assert _cd_only({"workflow": "ndf-release.yml"}) == want
+    assert _cd_only(None) == "main へマージし、タグと GitHub Release を作る"
+    assert _cd_only({"workflow": "ndf-release.yml"}, deliveries=[]) == "main へマージし、タグと GitHub Release を作る"
+
+
 def test_4795_the_same_facts_give_the_same_operation() -> None:
     assert _op(deliveries=AUTO) == _op(deliveries=AUTO)
 
