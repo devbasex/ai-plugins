@@ -119,3 +119,38 @@ def test_4575_a_retry_refused_by_the_registry_does_not_wait_for_other_wrappers(c
     finally:
         os.close(fd)
     assert (got.cause, got.items) == ("refused", [])
+
+
+def test_4575_a_retry_with_the_id_from_before_a_restart_keeps_the_restarted_session(ctx):
+    """席なしの応答の後に同じ名前を `ndf relay restart` で再起動すると登録の識別子が変わり、応答の識別子での打ち直しは再起動した会話を止めない（決定 6）。"""
+    named_cap.write(ctx.state_dir, 3)
+    assert hub.submit(ctx, {"kind": "spawn", "name": "t1"}).ok
+    answered = hub.submit(ctx, replace("t1", seated=True, role="lane", plan="p6"))
+    seen = answered.items[0]["registration"]
+    assert hub.submit(ctx, {"kind": "restart", "name": "t1"}).ok
+    entry = registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]
+    assert hub.registration_id(entry) != seen
+    started = len(ctx.tmux.started)
+    got = hub.submit(ctx, {**retry(ctx, "t1", role="lane", plan="p6"), "seen": seen})
+    assert (got.cause, got.items) == ("refused", []) and ctx.tmux.has("t1") and len(ctx.tmux.started) == started
+
+
+def test_4575_a_continuing_start_is_a_kind_that_an_older_hub_refuses_and_is_written_again(ctx, monkeypatch):
+    """最初の続きの起動も `replace` と別の種別で頼む。旧版のハブが「知らないリクエスト」で断れば書き直し、対応版のハブが `no-seat` と識別子を返す。"""
+    spawned(ctx, "t1")
+    real, kinds = hub.drain, []
+
+    def older_then_real(c):
+        if not kinds:
+            for path in (hub.hub_dir(c.state_dir) / hub.REQUESTS_DIR).glob("*.json"):
+                kinds.append(json.loads(path.read_text())["kind"])
+                body = {"ok": False, "summary": f"知らないリクエスト: {kinds[-1]}", "cause": "invalid", "items": []}
+                hub.signals.replace_json(hub.hub_dir(c.state_dir) / "results" / path.name, body)
+                path.unlink()
+            return True
+        return real(c)
+
+    monkeypatch.setattr(hub, "drain", older_then_real)
+    got = hub.submit(ctx, replace("t1", seated=True))
+    entry = registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]
+    assert kinds == [hub.REPLACE_SEATED] and (got.cause, got.items) == ("refused", [no_seat("t1", entry)])

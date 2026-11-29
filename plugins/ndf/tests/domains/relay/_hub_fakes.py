@@ -88,7 +88,7 @@ def spawned(ctx, *names):
 
 
 def replace(name, seat="lane:x:r1", seated=False, **extra):
-    return {"kind": hub.REPLACE, "name": name, "seat": seat, "seated": seated, **extra}
+    return {"kind": hub.REPLACE_SEATED if seated else hub.REPLACE, "name": name, "seat": seat, **extra}
 
 
 def no_seat(name, entry=None):

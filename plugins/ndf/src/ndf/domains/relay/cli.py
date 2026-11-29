@@ -197,12 +197,15 @@ def _hub(args: argparse.Namespace) -> int:
     if args.action == "spawn":
         cwd = str(Path(args.cwd).resolve()) if args.cwd else os.getcwd()
         # 置き換えは旧版のハブが通常の起動として処理できない種別で頼む（旧版は断り、頼む側が対応版のハブへ送り直す。hub.submit）
-        # 席なしの打ち直しは別の種別で頼み、登録簿を確かめない旧版のハブにも断らせる（#4575 の決定 6）
-        kind = (hub.REPLACE_UNSEATED if args.unseated is not None else hub.REPLACE) if args.replace else "spawn"
+        # 続きの起動と席なしの打ち直しはそれぞれ別の種別で頼み、席なしの断りに登録の識別子を載せない旧版・登録簿を確かめない旧版のハブにも
+        # 断らせる（#4575 の決定 6）
+        kind = "spawn"
+        if args.replace:
+            kind = hub.REPLACE_SEATED if args.seated else hub.REPLACE_UNSEATED if args.unseated is not None else hub.REPLACE
         req = {"kind": kind, "name": args.name, "cwd": cwd, "role": args.role, "plan": args.plan}
         req["args"] = args.rest
         if args.replace:
-            req.update({"seat": args.seat, "seated": args.seated, "held": args.held})
+            req.update({"seat": args.seat, "held": args.held})
             if args.unseated is not None:
                 req["seen"] = args.unseated
     elif args.action == "stop" and args.all:

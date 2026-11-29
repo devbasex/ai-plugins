@@ -12,6 +12,8 @@
   起動の許可が数えた実行中の行を持つレーン（要求の `held`。ラッパーの生死を問わない）との和集合で数える。続きの起動（`--seated`）は、行を始める起動が
   登録簿に書いた席と同じ席なら本数を判定しない。席を書く前のバージョンが書いた行（`seat` のキーが無い）は、役と計画が同じなら初回の
   続きの起動で席を書く（#3989 の決定 3・7）
+- 続きの起動（`--seated`）の要求の種別は `replace-seated` で、`replace` と分ける。席なしの断りに登録の識別子を載せない旧版のハブにも
+  「知らないリクエスト」で断らせ、最初の席の確認から対応版のハブに処理させる（#4575 の決定 6）
 - 置き換えの種別を知らない旧版のハブが処理すると「知らないリクエスト」で返るので、頼む側は同じ中身を新しい要求 ID で書き直し（旧版は結果を
   書いてから要求を消すので、同じパスへの書き直しはその削除に消される）、対応版のハブが
   処理するまで待つ（旧版が通常の起動として席を書かずに起動しない）
@@ -63,7 +65,10 @@ REPLACE = "replace"
 # 席なし（no-seat）の応答の後の打ち直しの種別。`replace` と分け、登録簿を確かめない旧版のハブには「知らないリクエスト」で断らせる
 # （旧版が通常の置き換えとして上限だけで通し、応答の後に同じ名前で登録した別の作業を止めない。#4575 の決定 6）
 REPLACE_UNSEATED = "replace-unseated"
-REPLACE_KINDS = (REPLACE, REPLACE_UNSEATED)
+# 続きの起動（`--seated`）の種別。旧版のハブは `replace` の続きの起動の席なしを `no-seat` も登録の識別子も付けずに断り、頼む側は打ち直しへ
+# 進めないので、`replace` と分けて旧版には「知らないリクエスト」で断らせる（#4575 の決定 6）
+REPLACE_SEATED = "replace-seated"
+REPLACE_KINDS = (REPLACE, REPLACE_SEATED, REPLACE_UNSEATED)
 UNKNOWN_KIND = "知らないリクエスト"
 # 登録が無いときの登録の識別子（`registration_id`）
 NO_REGISTRATION = "unregistered"
@@ -177,7 +182,7 @@ def _unknown_to_older_hub(request: Mapping[str, Any], data: Mapping[str, Any]) -
 def _carries_cap(request: Mapping[str, Any]) -> bool:
     """要求に頼む側の上限を載せるか（再起動と、席を指定しない起動）。"""
     kind = request.get("kind")
-    return kind in ("restart", "spawn", REPLACE_UNSEATED) or (kind == REPLACE and not request.get("seated"))
+    return kind in ("restart", "spawn", REPLACE, REPLACE_UNSEATED)
 
 
 def _requested_cap(environ: Mapping[str, str]) -> dict[str, Any]:
@@ -286,7 +291,7 @@ def _next_name(taken: set[str]) -> str:
 
 
 def spawn(ctx: Context, req: Mapping[str, Any]) -> Outcome:
-    """新しく起動する。`replace` なら同じ名前のラッパーを、止める前に上限を判定してから置き換える（#3989 の決定 7）。"""
+    """新しく起動する。置き換えの種別（`REPLACE_KINDS`）なら同じ名前のラッパーを、止める前に上限を判定してから置き換える（#3989 の決定 7）。"""
     entries = registry.read_registry(hub_dir(ctx.state_dir))
     replacing, seat = req.get("kind") in REPLACE_KINDS, req.get("seat")
     admitted = _spawn_admitted(ctx, req, entries, replacing)
@@ -347,7 +352,7 @@ def _spawn_admitted(
         return refused
     if target and not replacing:
         return Outcome(False, f"{name} は既に動いている", "refused")
-    if req.get("seated"):
+    if req.get("kind") == REPLACE_SEATED:
         refused = _seated_ok(entries, name, str(req.get("seat")), req)
     else:
         refused = _over_cap(ctx, running, name if replacing else None, _held(req) if replacing else ())
@@ -443,15 +448,18 @@ def _unseated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str,
     """
     entry = entries.get(name)
     got = _seated_ok(entries, name, seat, req)
-    no_seat = got is not None and any(isinstance(i, dict) and i.get("refusal") == named_cap.NO_SEAT for i in got.items)
-    if no_seat and req.get("seen") == registration_id(entry):
+    # 今の登録の識別子は `_seated_ok` が断りの項目に載せた値を使う（計算し直さない）
+    marks = (
+        [] if got is None else [i.get("registration") for i in got.items if isinstance(i, dict) and i.get("refusal") == named_cap.NO_SEAT]
+    )
+    if marks and req.get("seen") == marks[0]:
         return None
     current = None if entry is None else {k: entry.get(k) for k in ("role", "plan", "seat")}
     return Outcome(False, f"{name} の登録が席なしの応答の後に変わった（今の登録 {current}）。{_check_hint(name)}", "refused")
 
 
 def registration_id(entry: Optional[Mapping[str, Any]]) -> str:
-    """登録の行の識別子（行が無ければ `unregistered`）。行の中身（起動ごとに違う `launch` を含む）の要約で、登録し直せば変わる。"""
+    """登録の行の識別子（行が無ければ `unregistered`）。行の中身（起動・再起動のたびに違う `launch` を含む）の要約で、登録し直せば変わる。"""
     if entry is None:
         return NO_REGISTRATION
     text = json.dumps(dict(entry), sort_keys=True, ensure_ascii=False)
@@ -501,7 +509,8 @@ def restart(ctx: Context, name: str) -> Outcome:
     unstopped = _await_exit(ctx, name, target)
     if unstopped is not None:
         return unstopped
-    entry = {**_current(entry), "version": ctx.version}
+    # 起動し直すたびに登録の世代（`launch`）を変える。再起動の前の席なしの応答の識別子で打ち直した置き換えが、再起動した会話を止めない（#4575 の決定 6）
+    entry = {**_current(entry), "version": ctx.version, "launch": uuid.uuid4().hex[:12]}
     got = _launch(ctx, name, entry, env)
     entries[name] = entry
     registry.save_registry(hub_dir(ctx.state_dir), entries)

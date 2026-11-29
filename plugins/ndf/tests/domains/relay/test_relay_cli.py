@@ -891,3 +891,19 @@ def test_i10_add_and_remove_stop_while_the_account_is_in_use(tmp_path, monkeypat
     path.write_text(json.dumps(row))  # どちらも終わった残骸
     assert cli.main(["account", "add", "work1", "--code", "c"]) == 0
     assert account_registry.generation(store, "work1") != gen and not path.exists()
+
+
+@pytest.mark.parametrize(
+    ("extra", "kind"),
+    [
+        ([], hub.REPLACE),
+        (["--seated"], hub.REPLACE_SEATED),
+        (["--unseated", "abc"], hub.REPLACE_UNSEATED),
+    ],
+)
+def test_4575_spawn_replace_asks_the_hub_with_a_kind_per_start(capsys, monkeypatch, extra, kind):
+    """続きの起動（`--seated`）は `replace` と別の種別で頼み、席なしの断りに登録の識別子を載せない旧版のハブに処理させない（決定 6）。"""
+    asked = []
+    monkeypatch.setattr(cli.hub, "submit", lambda ctx, req: asked.append(req) or hub.Outcome(True, "起動した"))
+    assert cli.main(["spawn", "--name", "l1", "--replace", "--seat", "lane:x:r1", *extra]) == 0
+    assert [r["kind"] for r in asked] == [kind] and "seated" not in asked[0]
