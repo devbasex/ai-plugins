@@ -53,76 +53,31 @@ LOCKS_DIR = ".locks"
 LEASES_DIR = ".leases"  # 使用の届け（`<保存先>/.leases/<名前>/<届けの ID>.json`）
 SYNC_TMP_FORMAT = "{path}.ndf-sync.{round}.tmp"  # 同期の一時ファイル（`<固定したパス>.ndf-sync.<回>.tmp`）
 REMOVING_DIR = ".removing"  # 外した登録の残りを消し終えるまで置く（`unregister`）
-AWS_KEY_ENV = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
 # 提供元の選択の変数（子の環境の表の provider の行。親の環境から外す・実効の設定の確かめ・従量の接続の検証が同じ分類を使う）
 PROVIDER_ENV = facts.ids("env", provider=True)
 # 提供元の選択の値の読み方（Claude Code の真偽の解釈と同じ。大文字小文字を問わない）
 _PROVIDER_TRUE = ("1", "true", "yes", "on")
 _PROVIDER_FALSE = ("", "0", "false", "no", "off")
-# 従量の接続で比べる変数の組（提供元の選択のほか）。各組は (秘密の変数, 秘密でない変数)
-_AUTH_ENV = (
-    ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", training_cache.CLAUDE_TOKEN_ENV),
-    ("ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID"),
-)
-_AWS_ENV = (
-    ("AWS_BEARER_TOKEN_BEDROCK", *AWS_KEY_ENV, "ANTHROPIC_AWS_API_KEY"),
-    (
-        "AWS_PROFILE",
-        "AWS_CONFIG_FILE",
-        "AWS_SHARED_CREDENTIALS_FILE",
-        "ANTHROPIC_AWS_WORKSPACE_ID",
-        "CLAUDE_CODE_SKIP_BEDROCK_AUTH",
-        "CLAUDE_CODE_SKIP_MANTLE_AUTH",
-        "CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH",
-    ),
-)
-_GOOGLE_ENV = (
-    (),
-    (
-        "GOOGLE_APPLICATION_CREDENTIALS",
-        "ANTHROPIC_VERTEX_PROJECT_ID",
-        "ANTHROPIC_GOOGLE_CLOUD_PROJECT",
-        "ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID",
-        "CLAUDE_CODE_SKIP_VERTEX_AUTH",
-        "CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH",
-    ),
-)
-_FOUNDRY_ENV = (
-    ("ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_AUTH_TOKEN"),
-    ("ANTHROPIC_FOUNDRY_RESOURCE", "CLAUDE_CODE_SKIP_FOUNDRY_AUTH"),
-)
-_ENDPOINT_ENV = (
-    (),
-    (
-        "ANTHROPIC_BASE_URL",
-        "ANTHROPIC_BEDROCK_BASE_URL",
-        "ANTHROPIC_BEDROCK_MANTLE_BASE_URL",
-        "ANTHROPIC_AWS_BASE_URL",
-        "ANTHROPIC_VERTEX_BASE_URL",
-        "ANTHROPIC_GOOGLE_CLOUD_BASE_URL",
-        "ANTHROPIC_FOUNDRY_BASE_URL",
-        "AWS_REGION",
-        "AWS_DEFAULT_REGION",
-        "CLOUD_ML_REGION",
-        "ANTHROPIC_GOOGLE_CLOUD_LOCATION",
-    ),
-)
-# 要求に足すヘッダー（Authorization などの資格情報を含みうる）
-_HEADER_ENV = (("ANTHROPIC_CUSTOM_HEADERS",), ())
-_CHECKED_GROUPS = (_AUTH_ENV, _AWS_ENV, _GOOGLE_ENV, _FOUNDRY_ENV, _ENDPOINT_ENV, _HEADER_ENV)
+# 従量の接続で比べる変数の組（提供元の選択のほか）。環境変数の表の列 `keeper` の値で、組に入る変数と秘密かどうか（列 `secret`）は
+# 表の 1 か所が持つ（#4304 の決定 14。見守りプロセスも同じ列を読む）。下の定数の並びは表の並びになる
+_AUTH_KEEPER = ("auth", "auth-any")
+_CHECKED_KEEPER = (*_AUTH_KEEPER, "aws", "aws-key", "google", "foundry", "endpoint", "header")
+_CHECKED_ROWS = tuple(r for r in facts.rows("env") if r.get("keeper") in _CHECKED_KEEPER)
+# AWS のアクセスキー（保存した設定の確かめで AWS の CLI を打つときに外す）
+AWS_KEY_ENV = facts.ids("env", keeper="aws-key")
 # 従量の接続の子へ切り替える前に、期待値と実効値を比べる変数（提供元の選択・認証の値・資格情報とアカウントの選択・
 # 接続先・要求に足すヘッダー）。比べた結果と理由の文に出すのは名前と出所だけ
-METERED_CHECKED = (*PROVIDER_ENV, *(n for secret, plain in _CHECKED_GROUPS for n in (*secret, *plain)))
+METERED_CHECKED = (*PROVIDER_ENV, *(str(r["id"]) for r in _CHECKED_ROWS))
 # 提供元の秘密の変数。保存した従量の接続の設定が持てず、保存した設定の子へ親の値を渡さない
-SECRET_ENV = tuple(n for secret, _plain in _CHECKED_GROUPS for n in secret)
+SECRET_ENV = tuple(str(r["id"]) for r in _CHECKED_ROWS if r["secret"])
 # 確かめた設定への固定で比べる設定ファイルの `env` の変数（別冊の「確かめた設定への固定」の比べる範囲）。確かめの変数・
 # helper が読む従量の接続の設定・関所の働きを止める簡易の起動と安全の起動
 GATED_ENV = (*METERED_CHECKED, "NDF_SUPERVISE_CLAUDE_FALLBACK", "CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE")
 # API キーの設定を表す `metered_kind` の値と、API キーの設定が併用できる確かめの変数（キーと接続先の組。別冊の「設定の提供元の確定」）
 API_KEY_KIND = "api-key"
 # 認証の値の組（STD2 で `apiKeyHelper` より上か同じ優先順位に来る資格情報と、別の認証の選択。登録簿のキーの子では実効値が空であること）
-AUTH_ENV = tuple(n for group in _AUTH_ENV for n in group)
-API_KEY_WITH = ("ANTHROPIC_API_KEY", *_ENDPOINT_ENV[1])
+AUTH_ENV = tuple(str(r["id"]) for r in _CHECKED_ROWS if r["keeper"] in _AUTH_KEEPER)
+API_KEY_WITH = (str(facts.row("env", "ANTHROPIC_API_KEY")["id"]), *facts.ids("env", keeper="endpoint"))
 # ラッパーが子の環境で確定する変数（子の環境の表の child が set・drop・account-set の変数と、名前が NDF_ で始まる変数）。
 # 保存した従量の接続の設定は持てない（`session_env.METERED_FIXED` と同じ規則）
 _WRAPPER_CHILD = ("set", "drop", "account-set")
