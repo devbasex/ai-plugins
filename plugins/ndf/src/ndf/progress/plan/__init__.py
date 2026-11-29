@@ -387,8 +387,23 @@ def answer_next_grace() -> float:
     return limits.seconds(ANSWER_NEXT)
 
 
-def _row_item(row: lane.LaneRow, now: datetime) -> dict[str, Any]:
+def _held_item(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], name: str, row: lane.LaneRow) -> dict[str, Any]:
+    """待ちの行の `held`: 待ったフェーズ・フェーズごとの待つ先（読むときの最新の計画で求め直す）・工程・待ち始めた時刻（#4050）。"""
+    held = row.held if row.held is not None else {}
+    return {
+        "phase": list(row.held_phase),
+        "waiting": {p: lane.phase_wait(view, rows, name, row, p, row.held_paths) for p in row.held_phase},
+        "stage": held.get("stage"),
+        "since": row.held_at.isoformat() if row.held_at else None,
+    }
+
+
+def _row_item(row: lane.LaneRow, now: datetime, held: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """行の表示。`held` は待ちの行（`LaneRow.holding`）だけが持つ待ちの項目（`_held_item`）。"""
     item = {"row": row.key, "state": row.state, "label": model.label(row.state), "input": row.input, "sprint_id": row.sprint_id}
+    item["phase"] = lane.phase_of(row)
+    if held is not None:
+        item["held"] = held
     if row.awaiting_next:
         item["awaiting_next"] = {
             "since": row.answered_at.isoformat() if row.answered_at else None,
@@ -438,8 +453,9 @@ def _lane_items(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], now: d
         {
             "lane": name,
             "state": lane.lane_state(view, rows, name),
+            "touches": list(spec.touches),
             "after": list(spec.after),
-            "rows": [_row_item(r, now) for r in rows[name]],
+            "rows": [_row_item(r, now, _held_item(view, rows, name, r) if r.holding else None) for r in rows[name]],
         }
         for name, spec in view.lanes.items()
     ]
