@@ -645,6 +645,7 @@ def test_content_written_to_the_original_name_before_the_restore_is_not_overwrit
     assert code != 0 and out["cause"]["kind"] == "precondition"
     assert (repo / MOVED).read_bytes() == "並行する試行が書いた\n".encode()
     assert (wt / MOVED).read_bytes() == BODY
+    assert Path(out["items"][-1]["kept"]).resolve() == (wt / MOVED).resolve()
 
 
 # --- 移送先の確かめ・移送先に結び付けた進捗・失敗の後の戻し（PR 4853 のレビュー r1） ------------------------------
@@ -902,12 +903,15 @@ def test_links_back_tells_an_unregistered_worktree_from_an_unreadable_registrati
         requirements_stage._links_back(gitdir, worktree)
 
 
-def test_an_unreadable_registration_stops_as_a_precondition_not_as_an_invalid_target(repo, tmp_path, capsys, last_result, monkeypatch):
-    path, tid, wt = _registered_without_git(repo, tmp_path, capsys, last_result, monkeypatch)
-    monkeypatch.setattr(requirements_stage, "_links_back", _refused)
-    code, out = _move(capsys, last_result, tid, wt)
-    assert code != 0 and out["cause"]["kind"] == "precondition", out
-    assert (repo / path).read_bytes() == BODY and not _stash(repo, tid).exists()
+def test_an_unreadable_registration_is_a_read_failure_not_an_invalid_target(tmp_path):
+    # 読み取りの失敗（OSError）は、move_requirements が識別子のファイルの失敗と同じく precondition で返す
+    main = tmp_path / "main"
+    (main / ".git").mkdir(parents=True)
+    wt, admin = tmp_path / "wt", main / ".git" / "worktrees" / "wt"
+    _linked(wt, admin, main / ".git")
+    (admin / "gitdir").mkdir()
+    with pytest.raises(OSError):
+        requirements_stage.move_target(main.resolve(), wt, [MOVED])
 
 
 @pytest.mark.parametrize(("body", "found"), [(BODY, True), (b"# edited\n", False)])
