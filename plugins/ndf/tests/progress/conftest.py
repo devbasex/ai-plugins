@@ -21,6 +21,8 @@ import pytest
 from ndf.core import durable
 from ndf import contracts
 from ndf.progress import command, definition, model, store
+from ndf.progress.lane import launch, liveness
+from ndf.progress.plan import run as plan_run
 
 # モードの定義はテストの間に変わらない。読むたびに流す公式のスキーマでの検査（1 回 0.3〜1.7 秒）をモードごとに 1 回で済ませる
 _load_definition = functools.cache(definition.load_definition)
@@ -113,6 +115,33 @@ def no_wait_no_child(monkeypatch):
 
     monkeypatch.setattr(time, "sleep", _refuse("time.sleep"))
     monkeypatch.setattr(subprocess, "Popen", _refuse("subprocess.Popen"))
+
+
+@pytest.fixture
+def detached(monkeypatch):
+    """`start` が切り離して起動する `lanes run` の呼び出し（起動せずに記録する）。"""
+    calls = []
+    monkeypatch.setattr(plan_run, "detach", lambda name, cwd: calls.append((name, cwd)) or 4242)
+    return calls
+
+
+@pytest.fixture
+def no_git(tmp_path, monkeypatch, detached, no_wait_no_child):
+    """Git も `ndf relay ls` も子のプロセスで打たない作業ディレクトリ（`git init` しない）。保存先とリポジトリの識別を固定の値にし、
+    生死の材料をラッパーの無い一覧にする。待ちと子のプロセスの起動は、呼ばれたら落ちる偽にする。"""
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    root = tmp_path / "store"
+    monkeypatch.setattr(command, "store_root_of", lambda _cwd: root)
+    monkeypatch.setattr(command, "repo_id", lambda _cwd, _root: "https://example.invalid/o/work")
+
+    def probes(repo, name):
+        return liveness.Probes(functools.partial(launch.wrapper_name, repo, name), lambda: {}, lambda _sid: None)
+
+    monkeypatch.setattr(plan_run, "probes", probes)
+    yield work
+    durable.release_store(root)
 
 
 @pytest.fixture

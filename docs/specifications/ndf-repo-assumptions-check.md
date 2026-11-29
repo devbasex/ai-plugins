@@ -60,7 +60,7 @@ Value 6 の棚卸しで、ai-plugins の形を前提にした箇所が 27 件見
 
 | 決定 | 理由 |
 | --- | --- |
-| 例外リストを 1 項目 1 ファイルで置く | 構造チェック（`scripts/script-structure-allow/`・`scripts/contract-allow/`）と同じ形にし、読み込みを `allowlist.py` へ寄せる。並列の計画が別の項目を変えても衝突しない |
+| 例外リストを 1 項目 1 ファイルで置く | 構造チェック（`scripts/script-structure-allow/`・`scripts/contract-allow/`）と同じ形にし、読み込みを `allowlist.py` へ寄せる。並列開発計画が別の項目を変えても衝突しない |
 | 項目に当たりの数を持たせ、実際の数との一致を求める | 組だけでは宣言のある組の 2 件目を見分けられない。PHPStan の baseline の `count` と同じ持ち方である。減った場合も落とすことで、直した Pull Request が同じ変更で項目を消す |
 | `main` は引用符つきの形で照合する | 引用符なしでは関数の名前と `__main__` が当たり、差分を読めなくなる。ブランチ以外の意味の `"main"`（HTML のランドマーク・コードの区分など）は違反でない当たりとして宣言する |
 | Skill のスクリプトは manifest に載る Skill に限る | リリースしないスクリプトを数えない。Markdown と同じく `manifests/*-skills.txt` の和集合を使い、family を問わず同じ規則で走査する（playwright-kit も入る） |
@@ -160,7 +160,7 @@ ndf-next の形の family にだけ掛ける語は次の 5 つである（今の
 | 箇所 | 契約 |
 | --- | --- |
 | コードレビューのエージェント（`plugins/ndf/agents/code-reviewer.md`） | 差分は `origin/<ベースブランチ>...HEAD` で取る。ベースブランチはブランチ戦略の宣言（`.ndf/project.json` の `branch_strategy`）の `branches.base` を `lib/branch_strategy_cli.py get /branches/base` で読んだ名前。読めなければ差分を取らずに止まって報告する |
-| 並列の計画のリリースの照会（`plugins/ndf/scripts/lib/parallel_external.py` の `stages_of`・`prod_pr_url`） | 照会の `--base` は `repo.production_branch` の結果だけを使う。決まらなければ Pull Request を照会せず、届いた段は `release_branch` まで、URL は空になる |
+| 並列開発計画のリリースの照会（`plugins/ndf/scripts/lib/parallel_external.py` の `stages_of`・`prod_pr_url`） | 照会の `--base` は `repo.production_branch` の結果だけを使う。決まらなければ Pull Request を照会せず、届いた段は `release_branch` まで、URL は空になる |
 | Pull Request の宛先（`plugins/ndf/scripts/pr-steps.py` の `plan`・`create`） | 宛先は `--base` → ブランチ戦略の宣言のスプリントの PR の宛先（`Strategy.pr_target("sprint")`）の順に決め、既定ブランチへ倒さない。どれも決まらなければ `gh_pr.require_base` が `EXIT_PRECONDITION` で止め、Pull Request を作るコマンドを打たない |
 | プランの見本（`supervise.py example`・`plugins/ndf/scripts/supervise_lib/plan.py`） | テストのステップの `cmd` は `<テストのコマンド>` のプレースホルダーで、`pr` のステップは `base` を持たない。書き換えずに走らせるとシェルが失敗するので、誤った成功にならない |
 
@@ -199,7 +199,7 @@ python3 scripts/check-skill-repo-assumptions.py [--skills-dir D]... [--allow DIR
   "path": "plugins/ndf/scripts/lib/parallel_external.py",
   "name": "release-branch",
   "kind": "pending",
-  "reason": "並列の計画のまとめたリリースが delivery を読まず、版を plugin.json から決める。#2616 が宣言を読む形へ直すまで残す",
+  "reason": "並列開発計画のまとめたリリースが delivery を読まず、版を plugin.json から決める。#2616 が宣言を読む形へ直すまで残す",
   "count": 3,
   "issue": 2616
 }
@@ -257,7 +257,7 @@ python3 scripts/check-skill-repo-assumptions.py [--skills-dir D]... [--allow DIR
 | --- | --- | ---: |
 | #1756 | リリースの形 package-plugin の部品にあるプラグインの置き場・タグの形 `<plugin>--v`・版の読み書き | 15 |
 | #2623 | リリースの形 package-plugin の `release/v<版>` のブランチと承認の外で通すパス。CD を前提にしたリリースの工程 | 7 |
-| #2616 | 並列の計画のまとめたリリースが `delivery` を読まず、版を `plugin.json` から決める | 5 |
+| #2616 | 並列開発計画のまとめたリリースが `delivery` を読まず、版を `plugin.json` から決める | 5 |
 | #1338 | `--admin`・merge commit のマージ、宣言が無いと既定ブランチを本番とみなす扱い | 4 |
 | #2725 | 確定仕様の置き場 `docs/specifications` の固定（マイルストーンの命名・言語とコミットの規約・指示書の参照・案内の既定も同じ課題が持つ） | 3 |
 
@@ -289,7 +289,7 @@ python3 scripts/check-skill-repo-assumptions.py [--skills-dir D]... [--allow DIR
 - `--report` が規模の行を出し、当たりがあれば終了コード 1 のままであること
 - ndf-next の形の family で、`src/`・`contracts/`・`hooks/*.py` と追加の 5 語が当たり、`manifests/*-skills.txt` の family では当たらないこと
 - `remote-origin` が JSON Schema の `default` の値に当たらず、その件数が 1 か所でなければ終了コード 2 になること
-- ブランチ戦略の宣言の `branches.production: prod` で、並列の計画の 2 つの照会が `--base prod` を渡すこと。宣言が無く本番が決まらないとき照会を打たないこと
+- ブランチ戦略の宣言の `branches.production: prod` で、並列開発計画の 2 つの照会が `--base prod` を渡すこと。宣言が無く本番が決まらないとき照会を打たないこと
 - 宣言の無いリポジトリで、`pr-steps.py` の `plan`・`create` が止まり、Pull Request を作るコマンドを呼ばないこと
 - `supervise.py example` の出力に `pytest` が無く、`pr` のステップが `base` を持たず、`supervise.py expected` が読めること
 

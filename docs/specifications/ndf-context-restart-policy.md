@@ -99,7 +99,7 @@ w は `WEIGHTS["w1h"]`（2.0）、H の係数は `WEIGHTS["out"]`（5.0）であ
 会話を切るときに判定「再起動」を 1 行書く。理由は 7 つ（容量・運用上限・費用・独立性・手動・カットポイント・待ち）で、
 容量と費用は過去の行を読むために残り、今は書かない。
 
-並列の計画のオーガナイザーは、長い待ちの切り替えのときに `record --verdict 再起動 --reason 待ち --work "parallel <計画名>"` を
+並列開発計画のオーガナイザーは、長い待ちの切り替えのときに `record --verdict 再起動 --reason 待ち --work "parallel <計画名>"` を
 打ってから `ndf-next` を出す。理由「待ち」は既定の理由にならず、この 1 行でだけ書かれる。判定の規則は
 `plugins/ndf/skills/development-workflow/references/parallel.md` の「長い待ちの状況報告と切り替え」にある。
 

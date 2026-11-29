@@ -143,8 +143,8 @@
 | 呼び方 | 引数 |
 | --- | --- |
 | `ndf lanes answered` | `sprint_id`（string・必須・位置）<br>`--answer`（string・必須） |
-| `ndf lanes init` | `plan_file`（string・必須・位置） |
-| `ndf lanes lane add` | `plan`（string・必須・位置）<br>`lane_file`（string・必須・位置）<br>`--request`（string・任意） |
+| `ndf lanes init` | `plan_file`（string・必須・位置）: 並列開発計画か、単独のスプリント実行計画のファイル<br>`sprint_plan_files`（array of string・任意・位置）: 先頭に並列開発計画を渡すときは、レーンが参照するスプリント実行計画のファイルをすべて続けて渡す。先頭にスプリント実行計画を渡すときは、追加のファイルを渡さない |
+| `ndf lanes lane add` | `plan`（string・必須・位置）<br>`lane_file`（string・必須・位置）<br>`sprint_plan_file`（string・任意・位置）: 足すレーンが参照するスプリント実行計画のファイル<br>`--replace`（string・任意）: 作業から作った未着手の行を中止し、足すレーンへ移す（足すレーンは作業 1 つのスプリント実行計画を参照する）<br>`--request`（string・任意） |
 | `ndf lanes move` | `plan`（string・必須・位置）<br>`from_lane`（string・必須・位置）<br>`row`（string・必須・位置）<br>`to_lane`（string・必須・位置）<br>`--reason`（string・必須） |
 | `ndf lanes question` | `plan`（string・必須・位置）<br>`--wrapper`（string・必須）: 質問を出したレーンのラッパーの名前（NDF_RELAY_NAME）<br>`--question`（string・必須）: hook が書いた質問のファイル（question.json） |
 | `ndf lanes release` | `plan`（string・必須・位置）<br>`requests`（array of string・必須・位置）<br>`--result`（string・必須・値 `released`・`rejected`）<br>`--reason`（string・必須）<br>`--version`（string・任意）<br>`--release`（string・任意） |
@@ -158,12 +158,12 @@
 | `ndf lanes row start` | `plan`（string・必須・位置）<br>`lane`（string・必須・位置）<br>`row`（string・必須・位置）: 行のキー（r1 など）<br>`--sprint`（string・必須）: スプリントのステートマシンの ID |
 | `ndf lanes run` | `plan`（string・必須・位置） |
 | `ndf lanes set` | `plan`（string・必須・位置）<br>`lane`（string・必須・位置）<br>`--touches`（array of string・任意）<br>`--after`（array of string・任意）<br>`--request`（string・任意）<br>`--reason`（string・必須） |
-| `ndf lanes start` | `plan_file`（string・必須・位置） |
+| `ndf lanes start` | `plan_file`（string・`--resume` とどちらか一方が必須・位置）: 並列開発計画か、単独のスプリント実行計画のファイル（保存済みの計画を名前で選ぶときは、代わりに --resume を渡す）<br>`sprint_plan_files`（array of string・任意・位置）: 先頭に並列開発計画を渡すときは、レーンが参照するスプリント実行計画のファイルをすべて続けて渡す。先頭にスプリント実行計画を渡すときは、追加のファイルを渡さない<br>`--resume`（string・`plan_file` とどちらか一方が必須）: ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画のファイルと一緒には渡さない |
 | `ndf lanes status` | `plan`（string・必須・位置） |
 | `ndf lanes stop` | `plan`（string・必須・位置）<br>`--now`（boolean・任意）: 区切りを待たずに中止する（未着手の行を中止にし、実行中のスプリントを中止させる）<br>`--reason`（string・必須） |
 | `ndf lanes wait` | `plan`（string・必須・位置）<br>`--after`（integer・任意・既定 `0`）: 計画のステートマシンの事象の番号（前の wait の next が渡す）<br>`--known-stalls`（array of string・任意）: 知らせ済みの止まり（<レーン>/<行>） |
 
-結果の `metrics`: `changes`（object）・`closed_requests`（array of object）・`complete`（boolean）・`current_id`（string）・`errors`（array of string）・`failed`（array of string）・`lane_machine_id`（string）・`last_seq`（integer）・`launched`（array of string）・`machine`（object）・`new_stalls`（array of string）・`next_row`（object か null）・`open_requests`（array of object）・`opened`（boolean）・`outcome`（string か null）・`plan`（string）・`plan_id`（string）・`releases`（object）・`request`（string か null）・`requests`（array of string）・`result`（string）・`row`（string）・`run_pid`（integer）・`running`（array of string）・`seq`（integer か null）・`sprint_id`（string）・`stalled`（integer）・`stalls`（array of string）・`state`（string）・`wakeable`（array of array of string）。`items` の要素: `actor`（string）・`after`（array of string）・`at`（string）・`kind`（string）・`lane`（string）・`liveness`（object）・`machine_wait`（object）・`next`（object）・`path`（string）・`payload`（object か null）・`reason`（string か null）・`rev`（integer か null）・`row_key`（string か null）・`rows`（array of object）・`seq`（integer）・`sprint_id`（string）・`state`（string か null）
+結果の `metrics`: `changes`（object）・`closed_requests`（array of object）・`complete`（boolean）・`current_id`（string）・`errors`（array of string）・`failed`（array of string）・`lane_machine_id`（string）・`last_seq`（integer）・`launched`（array of string）・`machine`（object）・`new_stalls`（array of string）・`next_row`（object か null）・`open_requests`（array of object）・`opened`（boolean）・`outcome`（string か null）・`plan`（string）・`plan_id`（string）・`releases`（object）・`request`（string か null）・`requests`（array of string）・`result`（string）・`row`（string）・`run_pid`（integer）・`running`（array of string）・`seq`（integer か null）・`sprint_id`（string）・`stalled`（integer）・`stalls`（array of string）・`state`（string）・`wakeable`（array of array of string）。`items` の要素: `actor`（string）・`after`（array of string）・`at`（string）・`goal`（string）・`kind`（string）・`lane`（string）・`liveness`（object）・`machine_wait`（object）・`next`（object）・`path`（string）・`payload`（object か null）・`reason`（string か null）・`rev`（integer か null）・`row_key`（string か null）・`rows`（array of object）・`seq`（integer）・`sprint_id`（string）・`state`（string か null）
 
 ## `ndf launch-args`
 

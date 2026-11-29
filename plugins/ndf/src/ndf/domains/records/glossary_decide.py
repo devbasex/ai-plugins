@@ -132,7 +132,9 @@ def stale(rendered: Mapping[str, str], current: Mapping[str, str | None]) -> lis
 
 
 def _live(g: Mapping[str, Any]) -> list[str]:
-    return sorted({t["term"] for t in g["terms"]}, key=len, reverse=True)
+    """意味の説明から隠す語（今の語の `term` と、全項目の `deprecated_except` の語）。長い語から隠す。"""
+    words = {t["term"] for t in g["terms"]} | {w for t in g["terms"] for w in _listed(t, "deprecated_except")}
+    return sorted(words, key=len, reverse=True)
 
 
 def _masked(text: str, live: Iterable[str]) -> str:
@@ -158,7 +160,7 @@ def _hits(text: str, word: str, standalone: bool) -> bool:
 def deprecated_in_meanings(g: Mapping[str, Any]) -> list[dict[str, str]]:
     """意味の説明に残った廃止した語（単独でマッチする語は前後が漢字の出現を除く）。fix:3190。
 
-    今の語（ほかの語の `term`）の中に現れる廃止した語は数えない。行内のコードの中も見ない。
+    今の語（ほかの語の `term`）と `deprecated_except` の語の中に現れる廃止した語は数えない。行内のコードの中も見ない。
     """
     live = _live(g)
     words = [(w, False) for t in g["terms"] for w in _listed(t, "deprecated")]

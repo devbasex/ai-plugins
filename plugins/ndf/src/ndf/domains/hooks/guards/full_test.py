@@ -5,7 +5,7 @@ worker（`ndf worker run`）は子へ作業種別を環境変数 `identity.WORKE
 （判定は `ndf.testing.weight.is_whole`）。CI テストの設定（`test.ci.only`）の有無は問わない。
 
 - 範囲テスト（suite の `scope_command` の `{paths}` へファイルを入れたもの）と静的解析（`kind` が `lint` の suite）は通す
-- 全体テストはプランの後段のステップ（NDF のプログラム）が打つ。並列の計画で worker が打つとマシンが過負荷になる
+- 全体テストはプランの後段のステップ（NDF のプログラム）が打つ。並列開発計画で worker が打つとマシンが過負荷になる
 - 止めた記録は hook の計測（guard の名前 `full-test`・判定 `deny`）と、マーカー `full_test`（止めたコマンド）に残る
 """
 

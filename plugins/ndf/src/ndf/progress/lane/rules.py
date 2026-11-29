@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import fnmatch
+import collections
+import dataclasses
 import graphlib
 import itertools
 from collections.abc import Mapping
@@ -156,32 +158,140 @@ def _concurrent(edges: Mapping[tuple[str, str], set[tuple[str, str]]], x: tuple[
     return y not in _reach(edges, x) and x not in _reach(edges, y)
 
 
-def _concurrent_pairs(edges: Mapping[tuple[str, str], set[tuple[str, str]]], lanes: Lanes, a: str, b: str) -> list[str]:
-    """レーン a と b の終わっていない行のうち、同時に動き得る組。"""
-    return [
-        f"{a}/{x.key}・{b}/{y.key}"
-        for x, y in itertools.product([r for r in lanes[a] if r.live], [r for r in lanes[b] if r.live])
-        if _concurrent(edges, (a, x.key), (b, y.key))
-    ]
+def _concurrent_pairs(
+    edges: Mapping[tuple[str, str], set[tuple[str, str]]], a: str, xs: list[LaneRow], b: str, ys: list[LaneRow]
+) -> list[str]:
+    """レーン a の行 xs と、レーン b の行 ys のうち、同時に動き得る組。"""
+    return [f"{a}/{x.key}・{b}/{y.key}" for x, y in itertools.product(xs, ys) if _concurrent(edges, (a, x.key), (b, y.key))]
 
 
-def _touch_hits(la: LaneSpec, lb: LaneSpec) -> list[str]:
-    """2 つのレーンの触る場所の重なる組。"""
-    return sorted({f"{x}・{y}" for x, y in itertools.product(la.touches, lb.touches) if touch_hit(x, y)})
+def _touch_hits(xs: tuple[str, ...], ys: tuple[str, ...]) -> list[str]:
+    """2 つの触る場所の並びの重なる組。"""
+    return sorted({f"{x}・{y}" for x, y in itertools.product(xs, ys) if touch_hit(x, y)})
+
+
+def _row_touches(spec: LaneSpec, row: LaneRow) -> tuple[str, ...]:
+    """行の触る場所。作業から作った行は作業の触る場所、それ以外の行はレーンの `touches`（#4550）。"""
+    return row.touches if row.work is not None and row.touches is not None else spec.touches
+
+
+def _origins(name: str, spec: LaneSpec, rows: list[LaneRow]) -> dict[tuple[str, ...], tuple[tuple[str, ...], list[LaneRow]]]:
+    """レーンの終わっていない行を、触る場所の出どころのキーでまとめる（キー → 触る場所と行の並び）。
+
+    作業から作った行のキーは（レーン, 作業の名前）、それ以外の行はレーンの `touches` を共有するので（レーン,）。
+    """
+    found: dict[tuple[str, ...], tuple[tuple[str, ...], list[LaneRow]]] = {}
+    for row in rows:
+        if row.live:
+            key = (name, row.work) if row.work is not None else (name,)
+            found.setdefault(key, (_row_touches(spec, row), []))[1].append(row)
+    return found
+
+
+@dataclasses.dataclass
+class _TouchIndex:
+    """I13 の検査で引く索引（`_touch_index`）。
+
+    `keys` は触る場所の並び（番号 → 並び。リポジトリをまたいで共有し、同じ並びの組の比較を 1 回にする）。
+    `groups` はレーン → （並びの番号, 出どころの行の並び）の並び。
+    `holders` は並びの番号 → リポジトリ → それを持つ（`live` の中の位置, レーンの中の位置）。位置の昇順に並ぶ。
+    `members` はリポジトリ → そのリポジトリのレーンの `live` の中の位置（昇順）。
+    """
+
+    live: list[str]
+    edges: dict[tuple[str, str], set[tuple[str, str]]]
+    keys: list[tuple[str, ...]]
+    groups: dict[str, list[tuple[int, list[list[LaneRow]]]]]
+    holders: dict[int, dict[Any, list[tuple[int, int]]]]
+    members: dict[Any, list[int]]
+
+
+def _by_touches(view: PlanView, lanes: Lanes, name: str) -> dict[tuple[str, ...], list[list[LaneRow]]]:
+    """レーンの出どころを触る場所の並びでまとめる（並び → 出どころの行の並び）。"""
+    by_touches: dict[tuple[str, ...], list[list[LaneRow]]] = {}
+    for touches, rows in _origins(name, view.lanes[name], lanes[name]).values():
+        by_touches.setdefault(touches, []).append(rows)
+    return by_touches
+
+
+def _touch_index(view: PlanView, lanes: Lanes, live: list[str]) -> _TouchIndex:
+    """レーンごとに 1 回だけ出どころをまとめ、触る場所の並びに番号を振った索引を作る。
+
+    同じリポジトリのレーンが 1 つしか無いレーンは、組にならないので索引に入れない。
+    """
+    repo_of = {name: view.lane_repo(name) for name in live}
+    shared = collections.Counter(repo_of.values())
+    ids: dict[tuple[str, ...], int] = {}
+    index = _TouchIndex(live, _order_graph(view, lanes), [], {}, {}, {})
+    for pos, name in enumerate(live):
+        repo = repo_of[name]
+        if shared[repo] < 2:
+            continue
+        index.members.setdefault(repo, []).append(pos)
+        index.groups[name] = [(ids.setdefault(t, len(ids)), origins) for t, origins in _by_touches(view, lanes, name).items()]
+        for xi, (x, _) in enumerate(index.groups[name]):
+            index.holders.setdefault(x, {}).setdefault(repo, []).append((pos, xi))
+    index.keys = list(ids)
+    return index
+
+
+def _later_ids(index: _TouchIndex, x: int) -> list[int]:
+    """並び x と組になり得る後の並び: 各リポジトリで、x を持つ最初のレーンより後のレーンが持つ並び（重複は 1 つ）。"""
+    later = (pb for repo, firsts in index.holders[x].items() for pb in index.members[repo] if pb > firsts[0][0])
+    return list(dict.fromkeys(yy for pb in later for yy, _ in index.groups[index.live[pb]]))
+
+
+def _lane_pair_errors(
+    index: _TouchIndex, first: tuple[int, int], second: tuple[int, int], hits: list[str]
+) -> list[tuple[tuple[int, int, int, int], str]]:
+    """レーンの組（先の（位置, 並びの位置）, 後の（位置, 並びの位置））の触る場所の並びの組で、同時に動き得る行の誤りを 1 件にする。
+
+    行の組は出どころの組（作業の組）ごとに ` / ` で区切って並べ、重なるパスの一覧は 1 回だけ載せる。
+    """
+    (pa, xi), (pb, yi) = first, second
+    a, b = index.live[pa], index.live[pb]
+    pairs = itertools.product(index.groups[a][xi][1], index.groups[b][yi][1])
+    found = [", ".join(rows) for rows in (_concurrent_pairs(index.edges, a, xs, b, ys) for xs, ys in pairs) if rows]
+    if not found:
+        return []
+    return [((pa, pb, xi, yi), f"同時に動き得る行 {' / '.join(found)} の触る場所が重なる（I13）: {', '.join(hits)}")]
+
+
+def _id_pair_errors(index: _TouchIndex, x: int, y: int, hits: list[str]) -> list[tuple[tuple[int, int, int, int], str]]:
+    """重なった並びの組 (x, y) について、リポジトリごとにその組を持つレーンの組を列挙して結果を当てる。
+
+    結果を当てるのは同じリポジトリのレーンの組だけで、別のリポジトリの組は走査しない。
+    """
+    found = []
+    for repo, firsts in index.holders[x].items():
+        if repo not in index.holders[y]:
+            continue
+        for first, second in itertools.product(firsts, index.holders[y][repo]):
+            if first[0] < second[0]:
+                found.extend(_lane_pair_errors(index, first, second, hits))
+    return found
 
 
 def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
-    """同時に動き得る行の組（前後の鎖が無い別のレーンの行どうし）の間で、触る場所が重なる組（I13）。"""
-    edges, errs = _order_graph(view, lanes), []
-    for a, b in itertools.combinations(live, 2):
-        la, lb = view.lanes[a], view.lanes[b]
-        hits = _touch_hits(la, lb)
-        if not hits or not _same_repo(view, a, b):
-            continue
-        pairs = _concurrent_pairs(edges, lanes, a, b)
-        if pairs:
-            errs.append(f"同時に動き得る行 {', '.join(pairs)} の触る場所が重なる（I13）: {', '.join(hits)}")
-    return errs
+    """同時に動き得る行の組（前後の鎖が無い別のレーンの行どうし）の間で、触る場所が重なる組（I13）。
+
+    レーンごとに 1 回だけ、出どころを触る場所の並びでまとめ、触る場所の並びに番号を振る（リポジトリをまたいで共有する）。
+    並びの番号とリポジトリごとに、それを持つレーン（`live` の中の位置, レーンの中の位置）を引けるようにする（`_touch_index`）。
+    触る場所の重なりは、触る場所の並びの組（先のレーンの並び, 後のレーンの並び）ごとに計画全体で 1 回だけ比べ、
+    重なった組についてだけ、リポジトリごとにその組を持つレーンの組を列挙して結果を当てる（別のリポジトリの組は走査しない）。
+    比べた結果は保持せず、次の組へ進む前に捨てる。レーンの組の一覧は展開して持たない。
+    重なった組の行だけで同時に動き得るかを調べ、誤りはレーンの組と並びの組ごとに 1 件にする。行の組は出どころの組ごとに
+    分けて並べ、重なるパスの一覧はその 1 件に 1 回だけ載せる（同じ一覧を出どころの組ごとに繰り返さない）。
+    誤りはレーンの組・並びの組の順に並べ直して返す（#4550）。
+    """
+    index = _touch_index(view, lanes, live)
+    found: list[tuple[tuple[int, int, int, int], str]] = []
+    for x in index.holders:
+        for y in _later_ids(index, x):
+            hits = _touch_hits(index.keys[x], index.keys[y])
+            if hits:
+                found.extend(_id_pair_errors(index, x, y, hits))
+    return [err for _, err in sorted(found)]
 
 
 def plan_errors(view: PlanView, lanes: Lanes) -> list[str]:
