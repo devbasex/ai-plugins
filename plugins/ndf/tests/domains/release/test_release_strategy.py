@@ -267,17 +267,23 @@ def test_strict_without_ruleset_fast_forwards_only_a_head_that_contains_the_tip(
     """I7: ruleset の無い strict は、head が本番の HEAD を含まなければ止まり、含めば確かめた HEAD からの早送りで入れる。"""
     hub = _strict_hub(H1, H1, behind=1)
     done = _lander(hub, strategy("docs")).land(7)
-    assert not done.merged and done.kind == "refused" and not any(m == "PATCH" for m, _, _ in hub.requests)
+    assert not done.merged and done.kind == "refused" and not any(m == "UPDATE_REF" for m, _, _ in hub.requests)
     hub = _strict_hub(H1, H1, behind=0)
     done = _lander(hub, strategy("docs")).land(7)
     assert done.merged and done.production_sha == "d" * 40 and hub.merged == []
     made = next(p for m, path, p in hub.requests if (m, path) == ("POST", "/repos/o/r/git/commits"))
     assert made["parents"] == [TIP, H1] and f"{land.TRAILER_HEAD}: {H1}" in made["message"]
-    ref = next(p for m, path, p in hub.requests if (m, path) == ("PATCH", "/repos/o/r/git/refs/heads/main"))
-    assert ref == {"sha": "d" * 40, "force": False}
+    # 参照は、確かめた本番の HEAD から動いていないときだけ進める（`beforeOid`。#4795）
+    ref = next(p for m, branch, p in hub.requests if (m, branch) == ("UPDATE_REF", "main"))
+    assert ref == {"before": TIP, "after": "d" * 40}
     # 承認の後に head が動けば早送りもしない（#3661）
     hub = _strict_hub(H2, H1, behind=0)
-    assert not _lander(hub, strategy("docs")).land(7).merged and not any(m == "PATCH" for m, _, _ in hub.requests)
+    assert not _lander(hub, strategy("docs")).land(7).merged and not any(m == "UPDATE_REF" for m, _, _ in hub.requests)
+    # 確かめた後に本番の先端が動けば、GitHub が参照の更新を拒み、入れない（#4795）
+    hub = _strict_hub(H1, H1, behind=0)
+    hub.ref_moved = True
+    done = _lander(hub, strategy("docs")).land(7)
+    assert not done.merged and done.kind == "refused" and "進んだ" in done.detail
 
 
 def _review(state: str, sha: str, login: str = "octocat", at: str = "2026-01-01T00:00:00Z") -> dict:
@@ -296,7 +302,7 @@ def test_review_approval_is_required_even_for_fast_forward() -> None:
     hub.comments_of = {}
     done = _lander(hub, _by_review("docs")).land(7)
     assert not done.merged and done.kind == "refused" and "レビュー" in done.detail
-    assert not any(m == "PATCH" for m, _, _ in hub.requests)
+    assert not any(m == "UPDATE_REF" for m, _, _ in hub.requests)
     # write の権限を持たない人の承認・古い head への承認・承認の後の変更要求は数えない
     for reviews in (
         [_review("APPROVED", H1, login="mallory")],

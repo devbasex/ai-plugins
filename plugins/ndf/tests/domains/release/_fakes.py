@@ -60,6 +60,8 @@ class FakeHub:
     # 当たった ruleset の迂回の可否（規則があるときだけ使う）と、ruleset を読めないことにするフラグ
     bypass: str | None = "always"
     rules_unreadable: bool = False
+    # 早送りの参照の更新（`update_ref`）を、先端が動いたとして拒む
+    ref_moved: bool = False
     # GraphQL の応答（クエリの先頭の語で引く）
     graphql_data: dict[str, Any] = field(default_factory=dict)
     # PR ごとのレビュー（REST の形）と、本番ブランチ宛てで開いている PR の (番号, head)
@@ -141,6 +143,11 @@ class FakeHub:
         if isinstance(got, Exception):
             raise got
         return got if got is not None else {}
+
+    def update_ref(self, branch: str, before: str, after: str) -> str | None:
+        """`GitHub.update_ref` の代わり。要求を `("UPDATE_REF", <ブランチ>, {before, after})` で残し、`ref_moved` なら拒む。"""
+        self.requests.append(("UPDATE_REF", branch, {"before": before, "after": after}))
+        return "参照が動いた（偽の拒否）" if self.ref_moved else None
 
     def branch_activity(self, branch: str) -> Any:
         self.requests.append(("GET", f"/repos/{self.repo}/activity", branch))

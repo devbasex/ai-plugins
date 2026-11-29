@@ -13,6 +13,7 @@ from typing import Any, Optional
 
 from ndf.adapters import github_merge
 from ndf.adapters.github import Authored, FileAt, GitHubError, MergeExpect, MergeOutcome, Pull, Viewer
+from ndf.adapters.github_rules import MethodFacts, method_facts_of
 
 REPO = "o/r"
 HEAD = "a" * 40
@@ -68,6 +69,20 @@ class MergeHub:
     failing_posts: tuple[str, ...] = ()
     # 古い形の記録のときだけ打つタイムラインの照会（`repository`）の応答。None なら読めない（`GitHubError`）
     timeline: Optional[dict[str, Any]] = None
+    # ブランチ → 規則の一覧（`method_rules`。無いブランチは規則が無い）と、読めないことにするブランチ
+    rules_of: dict[str, list[dict]] = field(default_factory=dict)
+    rules_unreadable: tuple[str, ...] = ()
+    # 照会の応答の従来のブランチ保護（`read_pair` の `strict_protected`・`protected`）
+    classic: Optional[dict[str, Any]] = None
+    # head がマージ先の HEAD を含むか（`compare_tip`）と、比べたマージ先の HEAD
+    contains: bool = True
+    tip: str = "f" * 40
+    # マージで渡された方式と、早送りの参照の更新（ブランチ, 前, 後）。`ref_moved` なら参照の更新を拒む
+    methods: list[Optional[str]] = field(default_factory=list)
+    refs: list[tuple[str, str, str]] = field(default_factory=list)
+    ref_moved: bool = False
+    # 送る直前の確かめ（`expect.rejudge`）を呼ぶ前に打つ関数（CI を待つ間の却下などを作る）
+    before_verify: Optional[Any] = None
 
     def repository(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         self.calls.append("timeline")
@@ -116,6 +131,8 @@ class MergeHub:
             elif expr:
                 text, oid = self.head_files.get(expr.group(1), self.files.get(base, (None, None)))
                 out[key] = {"oid": oid, "text": text} if oid is not None else None
+            elif "branchProtectionRule" in sel:
+                out[key] = {"branchProtectionRule": self.classic}
             else:
                 out[key] = None
         return found, out, []
@@ -144,10 +161,30 @@ class MergeHub:
             made = Authored(self.login, "OWNER", payload["body"], author_id=self.account_id, comment_id=self.made)
             self.comments_of.setdefault(number, []).append(made)
             return {"html_url": f"https://example.invalid/{number}", "id": self.made}
+        if "/git/commits" in path:
+            # 早送りのマージのコミット（読んだ head の木と、作ったコミット）
+            return {"tree": {"sha": "e" * 40}} if method == "GET" else {"sha": "d" * 40}
         return {}
 
     def dequeue(self, number: int) -> None:
         self.dequeued.append(number)
+
+    def method_rules(self, branch: str, classic_strict: bool = False, classic_present: bool = False) -> Optional[MethodFacts]:
+        self.calls.append("method_rules")
+        if branch in self.rules_unreadable:
+            return None
+        return method_facts_of(self.rules_of.get(branch, []), classic_strict, classic_present)
+
+    def compare_tip(self, base: str, head: str) -> tuple[bool, str]:
+        self.calls.append("compare_tip")
+        return self.contains, self.tip
+
+    def update_ref(self, branch: str, before: str, after: str) -> Optional[str]:
+        self.calls.append("update_ref")
+        if self.ref_moved:
+            return "参照が動いた（偽の拒否）"
+        self.refs.append((branch, before, after))
+        return None
 
     def merge(
         self,
@@ -159,12 +196,15 @@ class MergeHub:
         expect: Optional[MergeExpect] = None,
     ) -> MergeOutcome:
         self.calls.append("merge")
+        self.methods.append(method)
         now = self.pull_at_merge or self.pulls_of[number]
         if expect is not None:
+            if self.before_verify is not None:
+                self.before_verify(self)
             if now.base_ref != expect.base or now.head_sha != expect.head:
                 return MergeOutcome(False, github_merge.TARGET_MOVED, "確かめで変わった", now.head_sha)
             text, oid = (self.files_at_merge or self.files).get(expect.base, (None, None))
-            if oid != expect.config_oid:
+            if oid != expect.config_oid or expect.always:
                 stop = expect.rejudge(text)
                 if stop is not None:
                     return stop

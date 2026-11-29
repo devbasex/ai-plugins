@@ -73,3 +73,21 @@ def merge_facts(a: RuleFacts, b: RuleFacts) -> RuleFacts:
         return a if a.present else b
     bypass, queue_method = _weakest((a.bypass, b.bypass)), a.queue_merge_method or b.queue_merge_method
     return RuleFacts(True, max(a.approvals, b.approvals), a.queue or b.queue, a.up_to_date or b.up_to_date, bypass, queue_method)
+
+
+class MethodFacts(NamedTuple):
+    """マージの進め方（`merge.method`）の確かめに使う事実（#4795）。規則の一覧だけから組み、最新のマージの要否と保護の有無は
+    従来のブランチ保護の値と論理和で重ねる（`merge_facts` と同じ規則）。`queue_method` はキューの `merge_method`（読めなければ None）。"""
+
+    queue: bool
+    queue_method: Optional[str]
+    up_to_date: bool
+    present: bool
+
+
+def method_facts_of(rules: Sequence[dict], classic_strict: bool, classic_present: bool = False) -> MethodFacts:
+    """規則の一覧 `rules` と、従来のブランチ保護の最新化の要否 `classic_strict`・保護の有無 `classic_present` から事実を組む。"""
+    facts = rule_facts_of(rules, ())
+    return MethodFacts(
+        facts.queue, facts.queue_merge_method, facts.up_to_date or classic_strict, facts.present or classic_present or classic_strict
+    )

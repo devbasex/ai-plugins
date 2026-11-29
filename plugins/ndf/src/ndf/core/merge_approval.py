@@ -152,6 +152,18 @@ def merge_rows(hub: GitHub, number: int, viewer: Viewer) -> list[MergeRow]:
     return counted_rows(hub.comments(number), viewer)
 
 
+class BoundNow(NamedTuple):
+    """`bound_void` が照らす今の値。`presentation`・`approval` は `ndf ci merge` が受けた提示と承認した回答のコメントの ID、
+    `head`・`base` は今の PR の HEAD とマージ先、`config` はマージ先の設定の blob の oid、`merger` は `ndf ci merge` が担う主体の値。"""
+
+    presentation: int
+    approval: int
+    head: str
+    base: str
+    config: Optional[str]
+    merger: str
+
+
 class OriginState(NamedTuple):
     """SSOT 1 件の I1 の判定。`counts` はその写しを承認に数えるか、`rejected_in_chain` はその SSOT が先の承認を取り消す却下か、
     `order` は並びの比較に使う位置（SSOT のコメントの ID）、`effective` は今の HEAD への最新の提示への有効な最新の回答か。"""
@@ -162,16 +174,11 @@ class OriginState(NamedTuple):
     effective: bool = False
 
 
-def origin_states(
-    comments: Sequence[Authored], viewer: Viewer, now: MergeTarget, trusts: Callable[[Authored], bool]
-) -> dict[int, OriginState]:
-    """今の HEAD への SSOT ごとの I1 の判定（キーは SSOT のコメントの ID）。SSOT は書き手が `viewer` と同じアカウントで、
-    編集されていないものだけを読む。写しを数えるのは、元の回答が今の HEAD への最新の提示への有効な最新の回答（`answer_chain`）で、
-    利用者の承認のときだけである。却下は、最新の提示への回答の連なりで除かれたもの（規則 2・5）を除き、先の承認を取り消す。
-
-    最新の提示は、`release-steps present`・`answer`・CD の判定（`approval_decide.judge`）と同じ範囲から決める。信用する書き手
-    （`trusts`。ふつうは `GitHub.trusts`）が書き、編集されていない提示をすべて候補にする。token と別のアカウントが同じ HEAD へ
-    新しい資料で提示し直したら、前の提示への承認の写しを数えない（承認を取り直さずにマージしない）。"""
+def release_records(
+    comments: Sequence[Authored], viewer: Viewer, head: str, trusts: Callable[[Authored], bool]
+) -> tuple[list[release_approval.Presentation], list[release_approval.Trail]]:
+    """コメントの一覧から、提示（信用する書き手 `trusts` か `viewer` が書いたもの）と、HEAD `head` への SSOT（`viewer` が書いたもの）を
+    読む。どちらも編集されていないものだけ。`viewer` のアカウント ID を読めなければ `TrailError`（`NO_LOGIN`）。"""
     if viewer.account_id <= 0:
         raise TrailError(NO_LOGIN)
     trails: list[release_approval.Trail] = []
@@ -187,8 +194,50 @@ def origin_states(
         if not same_writer(c, viewer):
             continue
         found = release_approval.trail_of(c, i)
-        if found is not None and found.sha == now.head:
+        if found is not None and found.sha == head:
             trails.append(found)
+    return shown, trails
+
+
+def bound_void(
+    comments: Sequence[Authored],
+    viewer: Viewer,
+    trusts: Callable[[Authored], bool],
+    now: BoundNow,
+) -> Optional[str]:
+    """提示に結び付いたマージのコマンド（`ndf ci merge` の `--presentation`・`--approval`）の回答が、今の有効な承認でなければ理由の文
+    （#4795 の「承認を却下へ変えた後に古いマージのコマンドを打つ場合」）。有効なら None。
+
+    有効とは、`now.presentation` の提示が今の HEAD への最新の提示で、提示を `viewer` が書き、提示が固定したマージ先・設定の版・
+    主体が今の値と同じで、その提示への有効な最新の回答（`answer_chain`）が `now.approval` の承認であることである。承認が要るかに
+    よらず照らす（届け先が手動だけの設定でも、却下の後の古いコマンドでマージしない）。"""
+    shown, trails = release_records(comments, viewer, now.head, trusts)
+    latest = release_approval.latest_presentation(shown, now.head)
+    if latest is None or latest.comment_id != now.presentation:
+        return f"提示 {now.presentation} が今の HEAD {now.head[:12]} への最新の提示でない"
+    if latest.author_id != viewer.account_id:
+        return f"提示 {now.presentation} を token と別のアカウントが書いた"
+    fixed = latest.fixed
+    if fixed is not None and (fixed.base, fixed.config, fixed.merger) != (now.base, now.config, now.merger):
+        return f"提示 {now.presentation} が固定したマージ先・設定の版・マージする主体が今の値と違う"
+    chain = release_approval.answer_chain(trails, latest)
+    if chain.latest is None or chain.latest.comment_id != now.approval or chain.latest.answer != APPROVED:
+        got = "無い" if chain.latest is None else f"{chain.latest.comment_id}（{chain.latest.answer}）"
+        return f"提示 {now.presentation} への有効な最新の回答が {now.approval} の承認でない（今は {got}）"
+    return None
+
+
+def origin_states(
+    comments: Sequence[Authored], viewer: Viewer, now: MergeTarget, trusts: Callable[[Authored], bool]
+) -> dict[int, OriginState]:
+    """今の HEAD への SSOT ごとの I1 の判定（キーは SSOT のコメントの ID）。SSOT は書き手が `viewer` と同じアカウントで、
+    編集されていないものだけを読む。写しを数えるのは、元の回答が今の HEAD への最新の提示への有効な最新の回答（`answer_chain`）で、
+    利用者の承認のときだけである。却下は、最新の提示への回答の連なりで除かれたもの（規則 2・5）を除き、先の承認を取り消す。
+
+    最新の提示は、`release-steps present`・`answer`・CD の判定（`approval_decide.judge`）と同じ範囲から決める。信用する書き手
+    （`trusts`。ふつうは `GitHub.trusts`）が書き、編集されていない提示をすべて候補にする。token と別のアカウントが同じ HEAD へ
+    新しい資料で提示し直したら、前の提示への承認の写しを数えない（承認を取り直さずにマージしない）。"""
+    shown, trails = release_records(comments, viewer, now.head, trusts)
     latest = release_approval.latest_presentation(shown, now.head)
     chain = release_approval.answer_chain(trails, latest) if latest is not None else release_approval.Chain(None, frozenset())
     answered = {t.order for t in release_approval.answers_to(trails, latest)} if latest is not None else set()

@@ -35,9 +35,8 @@ from urllib.parse import quote
 from ndf.adapters import ci, merge_queue
 from ndf.adapters.github import MERGE_COMMIT, MERGE_QUEUE_PENDING, GitHub, GitHubError, MergeOutcome, Pull, text_of
 from ndf.adapters.github_rules import BYPASS_ORDER, RuleFacts
-from ndf.adapters.publish import Publisher
 from ndf.contracts import facts
-from ndf.core import json_pointer
+from ndf.core import json_pointer, merge_method
 from ndf.core.branch_strategy import TRAILER_HEAD, TRAILER_PR, TRAILER_TIP, Strategy
 from ndf.domains.release import approval_decide, included_decide, names_decide, plugins, route_decide, trail
 from ndf.domains.release import version_store as store_mod
@@ -305,6 +304,12 @@ def read_version(rows: list[tuple[str, str]], show: Callable[[str], Optional[str
         _, value = json_pointer.resolve(doc, pointer)
         return value if isinstance(value, str) and value else None
     return None
+
+
+def fast_forward_message(pull: Pull, tip: str) -> str:
+    """早送りで作るマージのコミットのメッセージ（題と trailer。`release-steps merge` と `ndf ci merge` が同じ形で書く）。"""
+    subject = included_decide.LAND_SUBJECT.format(number=pull.number, branch=pull.head_ref)
+    return f"{subject}\n\n{trailers(pull.number, pull.head_sha, tip)}\n"
 
 
 def trailers(pr: int, head: str, tip: str) -> str:
@@ -599,34 +604,14 @@ class Lander:
 
     def _fast_forward(self, pull: Pull, deadline: float, tip: str) -> Landed:
         """ruleset の無い `strict`: 確かめた HEAD `tip` から本番ブランチが進んでいないときだけ、承認済みのコミットを早送りで入れる
-        （10 系の `fast_forward_land` と同じ）。`merge`・`squash` はマージのコミットに trailer を残し、`squash` は PR を閉じる。"""
+        （本体は `ndf ci merge` と共有する `merge_method.fast_forward`）。"""
         blocked = self._blocker(pull, deadline)
         if blocked is not None:
             return blocked
-        commit, head, repo = self.landing.commit, pull.head_sha, self.hub.repo
-        if commit == "rebase":
-            sha = head
-        else:
-            tree = text_of(self.hub.rest("GET", f"/repos/{repo}/git/commits/{head}")["tree"]["sha"])
-            parents = [tip, head] if commit == "merge" else [tip]
-            subject = included_decide.LAND_SUBJECT.format(number=pull.number, branch=pull.head_ref)
-            message = f"{subject}\n\n{trailers(pull.number, head, tip)}\n"
-            made = self.hub.rest("POST", f"/repos/{repo}/git/commits", {"message": message, "tree": tree, "parents": parents})
-            sha = text_of(made["sha"])
-        try:
-            self.hub.rest("PATCH", f"/repos/{repo}/git/refs/heads/{self.production}", {"sha": sha, "force": False})
-        except GitHubError as exc:
-            if exc.status not in (HTTPStatus.CONFLICT, UNPROCESSABLE):
-                raise
-            return Landed(
-                False,
-                "refused",
-                f"本番ブランチ {self.production} が確かめた HEAD から進んだ（早送りでない）。本番の PR を作り直し、{REAPPROVE}",
-            )
-        if commit == "squash":
-            Publisher(self.hub).comment(pull.number, f"{sha} で本番ブランチへ入れた（squash）")
-            self.hub.rest("PATCH", f"/repos/{repo}/pulls/{pull.number}", {"state": "closed"})
-        return Landed(True, None, f"#{pull.number} を {sha[:12]} で本番ブランチへ早送りで入れた", production_sha=sha)
+        done = merge_method.fast_forward(self.hub, self.production, tip, pull, self.landing.commit, fast_forward_message(pull, tip))
+        if not done.merged:
+            return Landed(False, "refused", f"{done.detail}。本番の PR を作り直し、{REAPPROVE}")
+        return Landed(True, None, done.detail, production_sha=done.merge_sha)
 
     def _record(self, pull: Pull, done: Landed) -> Landed:
         """迂回でマージした結果に、迂回の記録の URL か、書けなかった理由を足す（#3506 の I7・決定 7）。"""
