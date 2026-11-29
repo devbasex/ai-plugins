@@ -494,6 +494,32 @@ def test_run_round_tests_records_not_run_and_sends_it_again(work, launched):
     assert record["runs"][0]["code"] is None and record["runs"][0]["passed"] is False
 
 
+def test_run_round_tests_keeps_the_commands_done_before_a_stop_and_reuses_them(work, launched):
+    """止まる前に通ったコマンドは結果で記録し、同じ HEAD で打ち直すと実行せずに再利用する。"""
+    start = _head(work)
+    head = _commit(work, {"lib/foo.py": "def f():\n    return 3\n", "lib/bar.py": "def g():\n    return 4\n"}, "実装")
+    suites = [
+        {"name": "bar", "scope_command": "pytest -q {paths}", "paths": ["tests/test_bar.py"]},
+        {"name": "foo", "scope_command": "pytest -x {paths}", "paths": ["tests/test_foo.py"]},
+    ]
+    run = _Run(work, suites=suites)
+    launched.codes.extend([0, slots.Stopped(slots.GAVE_UP, 10.0, None)])
+    with pytest.raises(round_tests.NotRun) as caught:
+        round_tests.run_round_tests(run, start, [], lambda failed: True)
+    record = caught.value.record
+    assert [(r["command"], r["code"], r["passed"], r["head"]) for r in record["runs"]] == [
+        ("pytest -q tests/test_bar.py", 0, True, head),
+        ("pytest -x tests/test_foo.py", None, False, head),
+    ]
+    again = round_tests.run_round_tests(run, start, round_tests.carried_of(record, record["settings"]), lambda failed: True, [record])
+    assert [c["command"] for c in launched] == ["pytest -q tests/test_bar.py", "pytest -x tests/test_foo.py", "pytest -x tests/test_foo.py"]
+    assert again["status"] == "passed"
+    assert [(r["command"], r["reused"]) for r in again["runs"]] == [
+        ("pytest -q tests/test_bar.py", True),
+        ("pytest -x tests/test_foo.py", False),
+    ]
+
+
 def test_run_round_tests_for_an_untrusted_pr_starts_nothing(work, launched):
     start, _ = _changed(work)
     run = _Run(work, local_ok=False)

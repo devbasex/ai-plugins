@@ -109,13 +109,14 @@ class Executed:
 
 
 class NotRun(Exception):
-    """テストを実行できなかった（`cause` は `wait_timeout`・`infra_wait`・`deps_missing`）。`record` は `run_round_tests` が
-    付ける `not_run` の記録。"""
+    """テストを実行できなかった（`cause` は `wait_timeout`・`infra_wait`・`deps_missing`）。`done` は `execute` が止まるまでに
+    終えたコマンドの結果（選んだ順の先頭から）、`record` は `run_round_tests` が付ける `not_run` の記録。"""
 
     def __init__(self, cause: str, command: str, detail: str):
         self.cause = cause
         self.command = command
         self.detail = detail
+        self.done: tuple[Executed, ...] = ()
         self.record: Optional[dict[str, Any]] = None
         super().__init__(f"{command}: {detail}")
 
@@ -266,7 +267,8 @@ def _run_selected(run: TestRun, item: scoped.ScopedRun, head: str, env: Mapping[
 
 def execute(run: TestRun, sel: Selection, head: str, digest: str, previous: Sequence[Mapping[str, Any]]) -> list[Executed]:
     """選んだコマンドを 1 つずつテストのスロットで実行する。同じ HEAD・設定・コマンドで成功した記録が `previous`（`rounds[].tests`
-    の並び）にあれば実行せずに再利用する。実行できなければ `NotRun`。`head` は作業場所の今の HEAD。"""
+    の並び）にあれば実行せずに再利用する。実行できなければ `NotRun`（止まるまでに終えたコマンドの結果を `done` に持つ）。
+    `head` は作業場所の今の HEAD。"""
     env = slots.allowed_env(os.environ, allow=run.env_allow)
     timeout = limits.seconds(RUN_POLICY)
     out: list[Executed] = []
@@ -274,7 +276,11 @@ def execute(run: TestRun, sel: Selection, head: str, digest: str, previous: Sequ
         if _passed_before(previous, head, digest, item.command):
             out.append(Executed(item.suite, item.command, item.files, head, 0, True, True))
             continue
-        out.append(_run_selected(run, item, head, env, timeout))
+        try:
+            out.append(_run_selected(run, item, head, env, timeout))
+        except NotRun as exc:
+            exc.done = tuple(out)
+            raise
     return out
 
 
@@ -347,8 +353,10 @@ def _untrusted(run: TestRun, at: _At, sel: Selection) -> dict[str, Any]:
 
 
 def _not_run(exc: NotRun, at: _At, sel: Selection, attempts: int) -> NotRun:
-    """`not_run` の記録を付けた `NotRun`。止まったコマンドと、まだ実行していないコマンドは未実行で残す。"""
-    rows = [Executed(i.suite, i.command, i.files, at.head, None, False, False).as_json() for i in sel.runs]
+    """`not_run` の記録を付けた `NotRun`。止まる前に終えたコマンドはその結果で残し（同じ HEAD で打ち直したときに成功を
+    再利用できる）、止まったコマンドと、まだ実行していないコマンドは未実行で残す。"""
+    rest = sel.runs[len(exc.done) :]
+    rows = [e.as_json() for e in exc.done] + [Executed(i.suite, i.command, i.files, at.head, None, False, False).as_json() for i in rest]
     exc.record = {**_record(at, sel, NOT_RUN, rows, attempts), "cause": exc.cause}
     return exc
 
