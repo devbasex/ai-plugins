@@ -302,16 +302,23 @@ graph TD
 
   | 実行の結論と PR の状態 | 返すもの |
   | --- | --- |
-  | `success` で PR がマージ済み | `OK`・`outputs.dispatch: done` |
+  | `success` で、PR のマージより後に終わった | `OK`・`outputs.dispatch: done` |
   | `cancelled`（同じ承認の後の実行に置き換わった） | 上の表の打ち直しと同じく同じ承認の実行を引き直し、残っていればその実行をそのまま待つ |
   | 結論によらず（`cancelled` を除く）、PR が未マージでキューにある | `dispatch-merge` の起動の前と同じ判定で、承認が今も有効かを見る。有効でなければ `approval_stale` と `outputs.stale`。有効なら `outputs.dispatch: queued` と、`next` に同じ `--deadline` を持つ `--wait-queue` を返す。実行がキューへの追加の後に終わり、キューがまだ動いている場合である。この行は、下の「それ以外で PR が未マージ」より先に当てる |
-  | `success` 以外（`cancelled` を除く）で PR がマージ済み | 本番へのマージの後に、ベースへ戻す PR のマージか記録が残った。承認の有効性は見ない（PR が未マージのときだけ見る。上の箇条）。`stopped`（実行の URL を理由に書く）と、`next` に `--wait-run` を付けない `dispatch-merge` を返す。打つと上の表の「マージ済み・成功で終わった実行が無い」の行で起動し、`Lander._resume_merged` が残りを補う。マージの後の失敗も起動し直しの回数に数えるので、上限に当たれば、その `dispatch-merge` が `next` 無しで止まる |
+  | `success` 以外（`cancelled` を除く）で PR がマージ済みか、`success` で PR のマージより前に終わった | 本番へのマージの後に、ベースへ戻す PR のマージか記録が残った。承認の有効性は見ない（PR が未マージのときだけ見る。上の箇条）。`stopped`（実行の URL を理由に書く）と、`next` に `--wait-run` を付けない `dispatch-merge` を返す。打つと上の表の「マージ済み・成功で終わった実行が無い」の行で起動し、`Lander._resume_merged` が残りを補う。マージの後の失敗も起動し直しの回数に数えるので、上限に当たれば、その `dispatch-merge` が `next` 無しで止まる |
   | それ以外で PR が未マージ（キューに無い） | `dispatch-merge` の起動の前と同じ判定で、承認が今も有効かを見る。有効でなければ `approval_stale` と `outputs.stale`。有効なら `stopped`（実行の URL を理由に書く）と、`next` に `--wait-run` を付けない `dispatch-merge`（上の表で起動し直すかを決める） |
   | 待つ上限に当たった | `stopped`（`ci_pending`）で、`next` を返さない。理由に実行の URL と、Actions の画面で実行の状態を確かめることを書く。上限は通算なので、同じ `--wait-run` を返しても直ちに上限に当たるだけである |
 
 - `queued` の結果は、`next` に `ndf release-steps dispatch-merge --repo <R> --pr <N> --approval <ID> --wait-queue --deadline <期限の時刻>` を返す。完了した実行の後も PR がキューにある場合（実行がキューへの追加の後に終わり、キューがまだ動いている場合など）である。`dispatch-merge` の表の `queued` の行と、`--wait-run` の表の「PR が未マージでキューにある」の行の両方がこれを返す。会話のセッションは、`--wait-run` と同じく背景で 1 回起動する
   - `--wait-queue` は起動の要求を送らない。PR がキューから出るまで、PR の状態（`merged`・`isInMergeQueue`）を GraphQL で読む。間隔は `--wait-run` と同じループで、上限は受けた `--deadline` である
-  - PR がキューから出たら（マージされたか、キューの検査で外れたか）、`--wait-queue` を付けない `dispatch-merge` と同じ判定（承認の有効性・上の表・起動し直しの上限）をその場で行い、その結果を返す。マージされた後に戻す PR や記録が残っていれば、表の「マージ済み・成功で終わった実行が無い」の行で起動し、`dispatched` と `--wait-run` の `next` を返す。キューから外れて未マージなら、承認が有効なときだけ起動し直す
+  - `--wait-queue` は、PR がキューから出た後も起動の要求を送らない。起動するかと起動し直しの上限は、`next` に返す `dispatch-merge` が上の表で決める。起動を 1 つのコマンド（待ちのフラグを付けない `dispatch-merge`）に寄せ、待ちのコマンドが起動する経路を持たないためである。PR がキューから出たら、次のとおり返す
+
+    | キューを出た後の PR の状態 | 返すもの |
+    | --- | --- |
+    | マージされた | 承認の有効性は見ない（PR が未マージのときだけ見る）。`stopped`（理由に、キューでマージされたことと、マージの後に動いた実行が無いので戻す PR と記録が残っていることを書く）と、`next` に同じ `--deadline` を持つ、待ちのフラグを付けない `dispatch-merge` を返す。打つと、上の表の「マージ済み・PR のマージより後に成功で終わった実行が無い」の行で起動し、`Lander._resume_merged` が残りを補う |
+    | キューの検査で外れて未マージ | `dispatch-merge` の起動の前と同じ判定で、承認が今も有効かを見る。有効でなければ `approval_stale` と `outputs.stale`。有効なら `stopped`（理由に、キューの検査で外れたことを書く）と、`next` に同じ `--deadline` を持つ、待ちのフラグを付けない `dispatch-merge` を返す。起動し直すかと上限は、その `dispatch-merge` が決める |
+
+    会話のセッションは、手順 4 の表の「`stopped`（`approval_stale` 以外）で `next` がある」の行のとおり、その `next` を打つ
   - 上限に当たったら、`--wait-run` と同じく `stopped`（`ci_pending`）で `next` を返さない
 - **期限切れや実行が見つからない後の確かめ直し**: 待ちの期限切れと、起動した実行が一覧に見つからない停止は、配布の内容も承認も変わっていない。ここで承認を取り直させると、ワークフローの都合で利用者に操作を求めることになる（Value 1）。そこで、同じ承認のまま、今の状態を確かめ直す経路を持つ
   - 会話のセッションは、セッションを入れ替えた後や利用者が進み具合を尋ねたときに、同じ `--approval` で待ちのフラグを付けない `dispatch-merge` を 1 回打つ。自動で繰り返しては打たない
@@ -322,7 +329,7 @@ graph TD
 
   - CD の `outputs.stale` は Actions の実行の記録にしか残らず、会話のセッションからは読めない。`--wait-run` は、CD と同じ関数で自分で判定し直して `outputs.stale` を返すので、実行の記録を読まずに手順 4 の表へ進める
 - `outputs.run_id`（整数）と `outputs.run_url`（文字列）は、`result.schema.json` の `outputs` に足す
-- 試験では、起動の応答の実行の ID が `outputs.run_id` と `next` の `--wait-run` に入ること、`--wait-run` が実行の結論と PR の状態ごとに上の表のとおり返すことを確かめる。実行が失敗で終わり PR がマージ済みのとき、`next` の `dispatch-merge` が起動の要求を送り、`release-steps merge` がマージ済みからの再開へ進むことを確かめる。`queued` の後の `--wait-queue` が、PR がマージされた場合と、キューから外れた場合のそれぞれで上の表のとおり返すことを確かめる。待ちは偽の時計で進め、本物の時間を待たない
+- 試験では、起動の応答の実行の ID が `outputs.run_id` と `next` の `--wait-run` に入ること、`--wait-run` が実行の結論と PR の状態ごとに上の表のとおり返すことを確かめる。実行が失敗で終わり PR がマージ済みのとき、`next` の `dispatch-merge` が起動の要求を送り、`release-steps merge` がマージ済みからの再開へ進むことを確かめる。`queued` の後の `--wait-queue` が、PR がマージされた場合と、キューから外れた場合のそれぞれで上の表のとおり返し、どちらでも起動の要求を送らないことを確かめる。PR がキューでマージされた後に `next` の `dispatch-merge` を打つと、キューへ追加して成功で終わった実行があっても `done` を返さずに起動の要求を送ることも確かめる。待ちは偽の時計で進め、本物の時間を待たない
   - 実行が終わった時点で PR が未マージでキューにある状態で `--wait-run` を完了させると、`queued` と `--wait-queue` の `next` を返し、起動し直しの `dispatch-merge` を返さないことを確かめる
   - 同じ承認で 1 件目の実行が失敗し、`dispatch-merge` が起動し直した 2 件目の実行を `--wait-run` で待つとき、`next` の `--deadline` が 1 件目の作成時刻から数えた時刻のままで、延びないことを確かめる
   - 最初の起動の後に `--deadline` を付けずに返した `--wait-run` と `--wait-listed` が、待つ実行の作成時刻から期限を決めることを確かめる。その後に `--deadline` を付けずに打った `dispatch-merge` が、一覧から同じ期限を得ることも確かめる
@@ -869,7 +876,7 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
    | `answer` が「問うた後に別の回答が記録された」で `TrailError` | 結果を受け取れなかった回答を再送する間に、利用者が別の回答を記録した | 同じ資料で手順 1 の `present` を打ち直し、記録済みの回答（`outputs.state`）を利用者に伝える。利用者が回答を改めるときは `present --reask` の `routes` で手順 2 |
    | `answer`（却下）がキューから外せずに `TrailError` | 却下は記録した。PR がキューに残っている | 結果の `next`（却下への `answer --resume`）に `--by user` を足して打つ |
    | `dispatch-merge`（`--wait-run` を含む）が `approval_stale` と `outputs.stale: user` | 承認の後に HEAD・マージ先・設定の版のどれかが変わった | 上の「`ndf ci merge` が `approval_stale`」の行と同じく、資料と質問を作り直して提示し、手順 2 で回答を取り直す |
-   | `dispatch-merge`（`--wait-run`・`--wait-listed`・`--wait-queue` を含む）が `stopped`（`approval_stale` 以外）で `next` がある | 実行が失敗した（PR がマージ済みで戻す PR か記録が残った場合を含む） | 結果の `next`（起動し直すかを決める `dispatch-merge`）を打つ |
+   | `dispatch-merge`（`--wait-run`・`--wait-listed`・`--wait-queue` を含む）が `stopped`（`approval_stale` 以外）で `next` がある | 実行が失敗した（PR がマージ済みで戻す PR か記録が残った場合を含む）か、`--wait-queue` の待つ PR がキューを出た | 結果の `next`（起動し直すかを決める `dispatch-merge`）を打つ |
    | `dispatch-merge`（待ちのコマンドを含む）が `stopped`（`ci_pending`）で `next` が無い | 通算の待ちの期限に当たったか、起動した実行が一覧に見つからない。配布の内容も承認も変わっていない | 理由の実行の URL を利用者に伝え、自動では打ち直さない。承認は取り直さない。セッションを入れ替えた後や利用者が進み具合を尋ねたときに、同じ `--approval` で待ちのフラグを付けない `dispatch-merge` を 1 回打ち、結果のとおりに進む（「期限切れや実行が見つからない後の確かめ直し」）。`approval_stale` が返ったときだけ、上の `approval_stale` の行へ進む |
    | `dispatch-merge`（待ちのコマンドを含む）が `stopped`（`ci_pending` 以外）で `next` が無い | 同じ承認での起動し直しの上限に当たった（期限を過ぎた後に実行が失敗した場合を含む） | 理由の実行の URL を利用者に伝え、自動では打ち直さない。原因を直した後は、上の「`ndf ci merge` が `approval_stale`」の行と同じく資料と質問を作り直して提示し、手順 2 で回答を取り直す |
    | 会話のセッションが工程の外で起動した CD（`release-steps merge`）が、`outputs.stale: mvv` を返して承認待ち（`dispatch-merge` の経路では `--wait-run` が同じ `outputs.stale: mvv` を返す） | 更新の前の MVV 判定か、判定の後に設定が変わった MVV 判定しか無い。工程の外なので、MVV 判定を取り直す工程が無い | `release-steps materials` を今と同じ引数に `--out <ファイル>` を添えて打ち、`ndf document-rebuild gate` で質問を組み直す。`present --material <ファイル>` で提示し、手順 2 で利用者の回答（`--by user`）を取る |
