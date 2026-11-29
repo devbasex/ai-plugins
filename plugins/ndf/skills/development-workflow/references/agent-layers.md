@@ -184,7 +184,15 @@ ndf progress finish <ステートマシンの ID> "<工程>" --output <終えた
 - `終えた工程` のその行のパスの後ろに `--no-release` があれば、`finish` にも `--no-release` を付ける（デプロイなしで終えるデプロイの工程。supervisor が守る規則 15）
 - `終えた工程` のその行のパスの後ろに `--record-pr <番号>` があれば、`finish` にも同じ `--record-pr <番号>` を付ける（リリース記録を文脈の既定と別の PR に置いたデプロイの工程。supervisor が守る規則 15）
 - `--no-release` を付けた `finish` が回答待ちを返したら、[approval-answer.md の「デプロイなしで終える承認」](approval-answer.md#デプロイなしで終える承認)に従う。リリースのフェーズは起動しない
-- **承認ゲートを持つ工程（設計・デプロイ）は、`finish` の後に `ndf progress show <ステートマシンの ID>` でその工程が終了になったことを確かめてから、`次のフェーズ` を起動する。** フェーズレポートの `結果` が `完了` でも、`finish` は追認などの回答待ちを `ok` で返し、記録や CD の実行が合わなければ終了を書かずに断る。回答待ちなら [approval-answer.md](approval-answer.md) の手順で回答を記録し、`ndf progress next` で終了を確かめてから起動する。断られたら、`finish` の結果の理由と出力の JSON のパスを添えて利用者へ報告し、`次のフェーズ` は起動しない
+- **承認ゲートを持つ工程（設計・デプロイ）は、`finish` の結果を読んで次にすることを決める。** フェーズレポートの `結果` が `完了` でも、`finish` は追認などの回答待ちを `ok` で返し、記録や CD の実行が合わなければ終了を書かずに断るためである。結果は次の表で見分け、`ndf progress show` は打たない。`finish` の応答を受け取れなかったときなど、結果が手元に無いときだけ、`ndf progress show <ステートマシンの ID>` で工程の状態を確かめ直す
+
+  | `finish` の結果 | すること |
+  | --- | --- |
+  | 終了を書いた（`summary` が `manual_finished` を書いたと述べ、結果に `next` が無い） | `ndf progress next` を打ち、表の下の「`next` の結果に従う」のとおりに進む |
+  | 回答待ちにした（結果の `next` が `ndf progress next`） | [approval-answer.md](approval-answer.md) の手順で回答を記録し、`ndf progress next` を打つ。表の下の「`next` の結果に従う」のとおりに進む |
+  | 断った | 承認済みの設計 PR が未マージだという理由なら、[approval-answer.md の「設計の `finish` の結果」](approval-answer.md#supervisor-の承認ゲートの回答)の表に従い、マージした後に `finish` を打ち直す。それ以外の理由か、マージしても解消できないときは、`finish` の結果の理由と出力の JSON のパスを添えて利用者へ報告し、`次のフェーズ` は起動しない |
+
+  **`next` の結果に従う。** `next` は工程を閉じると、そのまま後続の工程も起動する。`next` が作業を起動したとき（結果の `next` が `ndf progress wait`）は、その `wait` で作業の終わりを待ち、レポートの `次のフェーズ` は別に起動しない。別に起動すると、同じ作業場所で同じ工程を 2 つの実行が流してぶつかるためである。`next` が作業を起動しなかったときだけ、`次のフェーズ` を起動する
 - 出力の `outputs` に要る文脈のキーは `ndf progress show` の各行の `outputs` にある（例 作業場所の用意は `worktree`・`branch`、設計は `design_pr`。`mvv_gate` は `finish` が打つので書かない）。型は [context.schema.json](../../../contracts/workflow/context.schema.json) にある
 - git の外で打つときは `--cwd <リポジトリの中のパス>` を足す
 - 操作の一覧は `progress-tracking` の「conductor の操作」の「プランの外で済ませた工程を終える」にある。**承認ゲートを持つ工程（設計・デプロイ）の `finish` は、有効な承認が無ければ回答待ちになる**（`ndf progress next` が回答のコマンドを返す）。デプロイの `finish` が確かめる記録は、同じ操作の「承認ゲートを持つ工程を手で終える」にある
