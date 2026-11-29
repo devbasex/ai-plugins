@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 from contextlib import nullcontext
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -13,14 +14,16 @@ import pytest
 from filelock import FileLock, Timeout
 
 from ndf.adapters.github import Authored, GitHubError
-from ndf.core import issue_body
-from ndf.core.requirements_decide import parse_doc
+from ndf.core import issue_body, requirements_docs, run_trailer_decide
+from ndf.core.requirements_decide import Lookup, RequirementsError, parse_doc
 from ndf.domains.loop import acceptance
 from ndf.domains.records import cleanup_stage
 from ndf.progress import records
 
 RUN = "5d1c9e0a44b7"
 REQUIREMENTS = "元の Issue: https://github.com/o/r/issues/1\n\n## 受け入れ条件\n\n- [ ] 条件\n".encode()
+# 差し替える前の確認の表の読み出し（`no_tables` が差し替える）
+PR_TABLES = records.pr_tables
 PROGRESS = f"本文\n\n{records.ISSUE_SECTION}\n\n- [ ] クリーンアップ\n{records.SECTION_END}\n"
 
 
@@ -70,10 +73,16 @@ def cwd(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _view(issues: list[int], pr: int | None = None) -> Any:
-    snap = SimpleNamespace(mode="standard", stages=[])
+def _view(issues: list[int], pr: int | None = None, mode: str = "standard", stages: Any = ()) -> Any:
+    snap = SimpleNamespace(mode=mode, stages=list(stages))
     ctx: dict[str, Any] = {"issues": issues, **({"pr": pr} if pr else {})}
-    return SimpleNamespace(rows={}, snap=snap, context=lambda: ctx)
+    return SimpleNamespace(rows={}, snap=snap, context=lambda: ctx, input_context=lambda: {**ctx, "run": RUN})
+
+
+@pytest.fixture(autouse=True)
+def no_tables(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR の書き先の確認の表を空にする（要求仕様書の読み出しは `test_pr_tables_*` が確かめる）。"""
+    monkeypatch.setattr(records, "pr_tables", lambda v, cwd: [])
 
 
 # --- 進捗記録とクリーンアップの記録の振る舞い（退行テスト） ---
@@ -297,3 +306,60 @@ def test_an_unavailable_lock_is_reported_per_target_without_touching_the_body(
             got = cleanup_stage.record_cleanup_stage(Hub(store), [10], cwd)  # type: ignore[arg-type]
             assert got[0]["result"] == "failed"
     assert store.calls == []
+
+
+# --- スプリント PR の「通した工程」の実行の行（#4735 の Task 13） ---
+
+
+def test_the_pr_section_puts_the_run_lines_before_the_stage_lines(cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tables = [(1, "issues/issue-1-requirements.md"), (2, "issues/issue-2-requirements.md")]
+    monkeypatch.setattr(records, "pr_tables", lambda v, cwd: tables)
+    finished = records.model.RowState(records.FINISHED, 1, datetime(2026, 11, 29, 1, 0, tzinfo=timezone.utc))
+    view = _view([1, 2], pr=3, stages=[SimpleNamespace(name="要求")])
+    view.rows = {"要求": finished}
+    store = Store()
+    assert records.sync_records(view, cwd, lambda _: store)[1] == []
+    body = store.bodies[3]
+    assert f"{records.PR_SECTION}\n\n{run_trailer_decide.run_lines([1, 2], tables, RUN, 'standard')}\n\n- 要求 — 2026-11-29 10:00\n" in body
+    assert run_trailer_decide.parse_trailer(body) == run_trailer_decide.Trailer((1, 2), tuple(tables), RUN, "standard")
+    # 工程の表を書く課題の本文には、実行の行を書かない
+    assert run_trailer_decide.parse_trailer(store.bodies[1]) is None
+
+
+def test_a_pr_without_tables_writes_the_run_lines(cwd: Path) -> None:
+    store = Store()
+    assert records.sync_records(_view([1], pr=3, mode="legacy-refactor"), cwd, lambda _: store)[1] == []
+    assert run_trailer_decide.parse_trailer(store.bodies[3]) == run_trailer_decide.Trailer((1,), (), RUN, "legacy-refactor")
+
+
+def test_tables_that_cannot_be_read_stop_only_the_pr_target(cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(v: Any, cwd: Path) -> list[tuple[int, str]]:
+        raise RequirementsError("precondition", "起点が無い")
+
+    monkeypatch.setattr(records, "pr_tables", broken)
+    store = Store()
+    items, errors = records.sync_records(_view([1], pr=3), cwd, lambda _: store)
+    assert [(i["kind"], i["number"]) for i in items] == [("issue", 1)]
+    assert errors == ["pr #3 の進捗記録を書けない: 起点が無い"]
+    assert ("read", 3) not in store.calls
+
+
+def test_pr_tables_read_the_requirements_once_for_the_issues(cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    doc = parse_doc("issues/issue-1-requirements.md", REQUIREMENTS, source="worktree", commit=None, repo="o/r")
+    calls: list[tuple[list[int], dict[str, Any]]] = []
+
+    def lookup(numbers: Any, **place: Any) -> Lookup:
+        calls.append((list(numbers), place))
+        return Lookup({1: doc}, (2,))
+
+    monkeypatch.setattr(requirements_docs, "lookup", lookup)
+    monkeypatch.setattr(records, "_place", lambda cwd: {"root": cwd, "repo": "o/r", "base": "main", "remote": "origin"})
+    # 要求仕様書の無い Issue は確認の表を持たない
+    assert PR_TABLES(_view([2, 1], pr=3), cwd) == [(1, "issues/issue-1-requirements.md")]
+    assert [numbers for numbers, _ in calls] == [[1, 2]]
+
+
+def test_pr_tables_of_legacy_refactor_read_nothing(cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(requirements_docs, "lookup", lambda *a, **k: pytest.fail("要求仕様書を読んだ"))
+    monkeypatch.setattr(records, "_place", lambda cwd: pytest.fail("読む場所を求めた"))
+    assert PR_TABLES(_view([1], pr=3, mode="legacy-refactor"), cwd) == []

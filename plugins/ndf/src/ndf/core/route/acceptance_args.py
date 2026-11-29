@@ -1,12 +1,13 @@
 """受け入れ条件の確かめ（`ndf loop acceptance check`）の引数の並びの補いと検査（#3879・#3908・#4735 の決定 10）。
 
-`ndf.core.route` の `launch_values`・`check_acceptance` が使う。`core/route/__init__.py` が行数の上限に近いので、引数の扱いをここに分けた。
+`ndf.core.route` の `launch_values`・`check_acceptance`・`needed` が使う。`core/route/__init__.py` が行数の上限に近いので、引数の扱いと
+補いの元（`LAUNCH_SOURCES`・`with_sources`）をここに分けた。
 """
 
 from __future__ import annotations
 
 import secrets
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.core.requirements_decide import DIGEST_CHARS
@@ -15,6 +16,15 @@ ISSUE = "--issue"
 RUN = "--run"
 # 後に値を 1 つ持つ旗
 FLAGS = (ISSUE, "--criteria", RUN, "--mode", "--criteria-digest")
+# 受け入れ条件の確かめの引数の並びの差し込みの名前
+PARAM = "acceptance"
+# 補い（`route.launch_values`）が値を作る差し込み → 作るのに読む差し込み。ステップで使わなくても、補いの元としてテンプレートが受ける
+LAUNCH_SOURCES = {PARAM: ("issue", "run", "mode")}
+
+
+def with_sources(used: set[str], given: Collection[str] = ()) -> set[str]:
+    """使う差し込みに、補い（`LAUNCH_SOURCES`）の元の差し込みを足す。値を与えた差し込みは補わないので、その元は足さない。"""
+    return used.union(*(LAUNCH_SOURCES[n] for n in used if n in LAUNCH_SOURCES and n not in given))
 
 
 def default_args(issue: str, issues: Sequence[str], values: Mapping[str, Any]) -> list[str]:

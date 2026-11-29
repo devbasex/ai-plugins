@@ -94,7 +94,9 @@ class Records:
 
 
 @pytest.fixture
-def env(repo):
+def env(repo, monkeypatch):
+    # 「通した工程」の確認の表は要求仕様書を読む（リモートの無い試験のリポジトリでは読めない）ので、本文の保存先と一緒に差し替える
+    monkeypatch.setattr(records, "pr_tables", lambda v, cwd: [])
     fake, recs, launched, slept = Fake(repo), Records(), [], []
     e = run.Env(
         facts=lambda words, ctx, cwd: {w: True for w in words},

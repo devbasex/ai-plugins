@@ -64,6 +64,7 @@ from ndf.contracts import causes, exit_codes, limits, result, worker_kinds
 from ndf.contracts.exit_codes import OK
 from ndf.contracts.routing import END
 from ndf.core import branch_strategy
+from ndf.core.requirements_decide import needs_requirements
 from ndf.core.route import acceptance_args, local_tests
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import model, steps
@@ -79,6 +80,8 @@ USE = "use"
 # 共有のステップの PR の番号の取り方のキー: `command`（番号を出力するコマンド。引数は `$1` で読む）を run の要素の中の
 # `@pr_command` へ、`arg` を run の要素 `@pr_arg` へ差し込む。展開の時点で組み込み、実行時にシェルを増やさない
 PR_SOURCE = "pr_source"
+# PR を作るステップの run の前に置くコマンド（要求仕様書から PR の本文を作り直す。`_by_body_from` が付け外す。#4735 の決定 9）
+BODY_FROM = "body_from"
 # 手元でテストを打つステップの id。CI テストの設定（`test.ci.only`）があるリポジトリのプランからは外す（#3473）
 LOCAL_TEST_STEPS = ("test", "test-all", "ci-local")
 # ステップのルートのキー: 1 つのルートを持つキーと、場合 → ルートの対応表を持つキー（ステップを外すときに付け替える）
@@ -89,8 +92,8 @@ REPEAT_LIMIT = "supervise.step-rerun"
 # 作業場所を省いたときの保存先（リポジトリの根の下）
 WORKTREES = ".worktrees"
 _PARAM = re.compile(r"\{\{([a-z_][a-z0-9_]*)\}\}")
-# 補い（`launch_values`）が値を作る差し込み → 作るのに読む差し込み。ステップで使わなくても、補いの元としてテンプレートが受ける
-LAUNCH_SOURCES = {"acceptance": ("issue", "run", "mode")}
+# 補いの元（`acceptance_args.LAUNCH_SOURCES`。行数の上限のため移した。`ndf.progress.invoke` がこの名前で読む）
+LAUNCH_SOURCES = acceptance_args.LAUNCH_SOURCES
 # 設定（`workflow.launch.review`）が無いときの `{{review}}`: 設計のテンプレートは purpose design、ほかは code の
 # `ndf cross-review run` を、ステップを打つ時点でブランチの PR の番号を読んで `--pr` に足して打つ。設計のプランは PR を
 # プランの中（pr のステップ）で作るため、組む時点に番号が無い。打つ時点で読めば、PR を作った後の番号で組める
@@ -400,18 +403,13 @@ def _value_of(name: str, given: Mapping[str, Value], defs: Mapping[str, Param]) 
     return value
 
 
-def with_sources(used: set[str], given: Collection[str] = ()) -> set[str]:
-    """使う差し込みに、補い（`LAUNCH_SOURCES`）の元の差し込みを足す。値を与えた差し込みは補わないので、その元は足さない。"""
-    return used.union(*(LAUNCH_SOURCES[n] for n in used if n in LAUNCH_SOURCES and n not in given))
-
-
 def needed(t: Template, *, local_tests: bool = True, given: Collection[str] = ()) -> tuple[str, ...]:
     """組むプランが使う差し込みの名前と補いの元（手元のテストのステップを外せば、そこだけが使う名前は要らない）。
 
     補いの元は、補う差し込みの値を `given` に持たないときだけ求める（`acceptance` を渡した課題を束ねた単位は、単独の
     `issue` を持たなくても組める。PR 3888 の指摘）。
     """
-    used = with_sources(used_names(expanded(t, local_tests=local_tests)), given)
+    used = acceptance_args.with_sources(used_names(expanded(t, local_tests=local_tests)), given)
     return tuple(n for n in t.params if n in used)
 
 
@@ -471,6 +469,16 @@ def _local_refactor_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
     return {**plan, "steps": steps}
 
 
+def _by_body_from(plan: Mapping[str, Any], values: Mapping[str, Value]) -> dict[str, Any]:
+    """`refs` が 1 件以上で `mode` が要求仕様書を持つなら、`body_from` を持つステップの run の先頭にそのコマンドを付ける。
+    そうでなければ `body_from` を取り除くだけにする（共有の run のまま）。埋めた後のプランに `body_from` は残らない。"""
+    mode = values.get("mode")
+    use = bool(values.get("refs")) and needs_requirements(mode if isinstance(mode, str) else "")
+    bare = [{k: v for k, v in step.items() if k != BODY_FROM} for step in plan["steps"]]
+    found = zip(plan["steps"], bare)
+    return {**plan, "steps": [{**b, "run": [*s[BODY_FROM], *b["run"]]} if use and BODY_FROM in s else b for s, b in found]}
+
+
 def render(t: Template, given: Mapping[str, Value], *, local_tests: bool = True) -> dict[str, Any]:
     """テンプレートを埋めたプラン（`model.parse` を通る形）。誤りは `RouteError`。
 
@@ -483,7 +491,7 @@ def render(t: Template, given: Mapping[str, Value], *, local_tests: bool = True)
 def rendered(t: Template, given: Mapping[str, Value], *, local_tests: bool = True) -> tuple[dict[str, Any], list[str]]:
     """`render` と同じプランと、埋める前の形（`_by_refactor_gate` で組み替えたもの）から取った作業の名前（現れた順。#4513）。"""
     values = resolve(t, given, local_tests=local_tests)
-    shape = _by_refactor_gate(t.name, expanded(t, local_tests=local_tests), values)
+    shape = _by_body_from(_by_refactor_gate(t.name, expanded(t, local_tests=local_tests), values), values)
     plan = _fill(shape, values)
     try:
         model.parse(plan)
@@ -603,7 +611,7 @@ def _one_template_errors(t: Template, defs: Mapping[str, Param]) -> list[str]:
     if errs:
         return errs
     try:
-        used = with_sources(used_names(expanded(t)))
+        used = acceptance_args.with_sources(used_names(expanded(t)))
     except RouteError as exc:
         return [f"テンプレート {t.name}: {exc}"]
     errs = _param_name_errors(t, used)
@@ -772,8 +780,8 @@ def launch_values(t: Template, values: Mapping[str, Value], *, issues: Sequence[
         if review is not None:
             out["review"] = review
     issue = values.get("issue")
-    if _omitted(t, values, "acceptance") and isinstance(issue, str) and issue:
-        out["acceptance"] = acceptance_args.default_args(issue, issues, values)
+    if _omitted(t, values, acceptance_args.PARAM) and isinstance(issue, str) and issue:
+        out[acceptance_args.PARAM] = acceptance_args.default_args(issue, issues, values)
     return out
 
 
@@ -782,7 +790,7 @@ def check_acceptance(values: Mapping[str, Value]) -> None:
 
     既定の補いは値を渡さなかったときだけ働くため、欠けた並びはプランを組む時点に断る（#3879 決定 6）。
     """
-    reason = acceptance_args.lack(values.get("acceptance"))
+    reason = acceptance_args.lack(values.get(acceptance_args.PARAM))
     if reason is not None:
         raise RouteError(reason)
 

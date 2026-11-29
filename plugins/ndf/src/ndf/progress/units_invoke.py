@@ -26,7 +26,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import contracts, identity
 from ndf.adapters import github, github_pulls
-from ndf.adapters.git import HEADS, Git, mask_urls
+from ndf.adapters.git import HEADS, Git, GitError, mask_urls
 from ndf.cli import ndf_command
 from ndf.contracts import facts, result, worker_paths
 from ndf.core import branch_strategy, json_pointer, requirements_docs, route
@@ -50,8 +50,6 @@ MERGE_FILE = "merge.json"
 REVIEW_STEPS = frozenset({"review", "review-delta", "resolved"})
 # 単位の PR で待つチェックの設定のキー（`workflow` の下。書かなければ `ci.required_checks` を読む。#4369 の決定 13）
 UNIT_CHECKS = "unit_required_checks"
-# `git ls-remote --exit-code` が、該当する ref が無いときに返す終了コード
-LS_REMOTE_ABSENT = 2
 # 単位のブランチ名に付ける、単位の名前の sha256 の先頭の字数
 UNIT_HASH_CHARS = 8
 # 単位の回の保存先の、PR の番号（`impl` の `pr` のステップが書く）と単位の範囲の指示（`unit_run` が書く）のファイル
@@ -196,10 +194,13 @@ def _fetched_tip(g: Git, remote: str, branch: str) -> Optional[tuple[str, str]]:
     if fetched.returncode == 0:
         head, tip = g.commits_of("HEAD", f"refs/remotes/{remote}/{branch}")
         return head, tip
-    probe = g.attempt("ls-remote", "--exit-code", "--heads", remote, f"{HEADS}{branch}")
-    if probe.returncode == LS_REMOTE_ABSENT:
-        return None
-    raise UnitsStopped("precondition", f"{remote} の {branch} を取得できない: {mask_urls(fetched.stderr.strip() or probe.stderr.strip())}")
+    try:
+        if g.remote_head(remote, branch) is None:
+            return None
+        why = ""
+    except GitError as exc:
+        why = str(exc)
+    raise UnitsStopped("precondition", f"{remote} の {branch} を取得できない: {mask_urls(fetched.stderr.strip()) or why}")
 
 
 def _is_sprint_plan(path: str, issues: Sequence[int]) -> bool:

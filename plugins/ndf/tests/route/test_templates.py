@@ -343,7 +343,8 @@ def _probe_of(step, tmp_path, bindir, state):
 
 
 def test_pr_step_saves_the_number_from_the_url_of_the_created_pr(tmp_path):
-    step = step_of(plan_of("implement", branch="u1", base="sprint/x"), "pr")
+    # 共有の pr のステップを打つ（refs が空なら、要求仕様書から本文を作り直すコマンドを前に置かない。#4735）
+    step = step_of(plan_of("implement", branch="u1", base="sprint/x", refs=[]), "pr")
     state = _state(tmp_path)
     gh = _recording_gh(tmp_path, f"echo {_PR_URL}")
     got = run_step(step, tmp_path, gh, {"state_dir": str(state)})
@@ -354,7 +355,7 @@ def test_pr_step_saves_the_number_from_the_url_of_the_created_pr(tmp_path):
 
 
 def test_pr_step_fails_without_a_number_at_the_end_of_the_url(tmp_path):
-    step = step_of(plan_of("implement"), "pr")
+    step = step_of(plan_of("implement", refs=[]), "pr")
     state = _state(tmp_path)
     got = run_step(step, tmp_path, _recording_gh(tmp_path, "echo https://github.com/o/r/pull/new"), {"state_dir": str(state)})
     assert got["status"] == "stopped"

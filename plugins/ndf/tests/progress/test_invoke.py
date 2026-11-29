@@ -594,9 +594,9 @@ def test_the_sprint_pr_refers_to_every_bundled_issue(tmp_path):
     run = invoke.StageRun(invoke.PLAN, "pr", {"issues": [4211, 3908]}, (), "none", "pr")
     pr = route.templates()["pr"]
     assert invoke._fill_refs(pr, {}, run) == {"refs": ["3908", "4211"]}
-    # 渡した値は上書きせず、`refs` を持たないテンプレートと課題の無い入力には足さない
+    # 渡した値は上書きせず、`refs` を持たないテンプレートと課題の無い入力には足さない。実装のプランは本文を要求仕様書から作る課題として受ける（#4735）
     assert invoke._fill_refs(pr, {"refs": ["1"]}, run) == {}
-    assert invoke._fill_refs(route.templates()["impl"], {}, run) == {}
+    assert [invoke._fill_refs(route.templates()[n], {}, run) for n in ("merged", "impl")] == [{}, {"refs": ["3908", "4211"]}]
     assert invoke._fill_refs(pr, {}, replace(run, inputs={})) == {}
 
 

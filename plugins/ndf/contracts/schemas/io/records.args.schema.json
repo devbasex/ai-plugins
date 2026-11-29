@@ -434,6 +434,58 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "requirements pr-body",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--issue": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "PR の対象の Issue の番号（繰り返せる。無ければ本文を変えない）"
+        },
+        "--mode": {
+          "type": "string",
+          "default": "",
+          "description": "工程の入力のモード（legacy-refactor なら本文を変えない。空は要求仕様書を求める）"
+        },
+        "--branch": {
+          "type": "string",
+          "description": "PR の head にするブランチ"
+        },
+        "--remote": {
+          "type": "string",
+          "description": "head を照会し、リンクのリポジトリにする git のリモートの名前"
+        },
+        "--out": {
+          "type": "string",
+          "description": "置き換える PR の本文のファイル"
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "-- の後に、本文を作った後に置き換わるコマンド",
+          "x-ndf-positional": true
+        }
+      },
+      "required": [
+        "subcommand",
+        "--branch",
+        "--remote",
+        "--out"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "requirements show",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
