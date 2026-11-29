@@ -56,6 +56,8 @@ REQUESTS_DIR = "requests-v2"
 # 置き換えの起動の要求の種別と、知らない種別への回答の頭（旧版のハブも同じ文で返す）
 REPLACE = "replace"
 UNKNOWN_KIND = "知らないリクエスト"
+# このハブが結果に載せる断りの項目の種類。結果の `refusals` に書き、頼む側は載っていない契約の断りを旧版の回答として送り直す（#4575 の決定 6）
+REFUSALS = (named_cap.REFUSAL, named_cap.NO_SEAT)
 
 
 class Outcome(NamedTuple):
@@ -158,9 +160,19 @@ def _write_request(base: Path, payload: Mapping[str, Any]) -> tuple[Path, Path]:
 
 
 def _unknown_to_older_hub(request: Mapping[str, Any], data: Mapping[str, Any]) -> bool:
-    """置き換えの要求を、その種別を知らない旧版のハブが断った回答か。"""
+    """置き換えの要求を、その種別か断りの契約を知らない旧版のハブが断った回答か。
+
+    続きの起動（`seated`）の断りは、席が無ければ `no-seat` を載せる契約である（#4575 の決定 6）。その契約を知らないハブ（結果に
+    `refusals` が無いか `no-seat` を含まない）の断りは、席が無くても項目を載せないので、頼む側が打ち直せない。対応版のハブが
+    処理するまで送り直す。通った回答は契約に関わらず受ける。"""
     kind = request.get("kind")
-    return kind == REPLACE and data.get("cause") == "invalid" and data.get("summary") == f"{UNKNOWN_KIND}: {kind}"
+    if kind != REPLACE:
+        return False
+    if data.get("cause") == "invalid" and data.get("summary") == f"{UNKNOWN_KIND}: {kind}":
+        return True
+    refusals = data.get("refusals")
+    knows = isinstance(refusals, list) and named_cap.NO_SEAT in refusals
+    return bool(request.get("seated")) and not data.get("ok") and not knows
 
 
 def _carries_cap(request: Mapping[str, Any]) -> bool:
@@ -203,7 +215,7 @@ def drain(ctx: Context) -> bool:
             _log(base, path.stem, got)
             if not path.is_file():
                 continue  # 処理の間に頼む側が期限切れで消した。誰も読まない結果を書かない
-            signals.replace_json(base / "results" / path.name, got._asdict())
+            signals.replace_json(base / "results" / path.name, {**got._asdict(), "refusals": list(REFUSALS)})
             path.unlink(missing_ok=True)
         return True
 

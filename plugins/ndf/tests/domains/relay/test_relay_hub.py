@@ -618,6 +618,27 @@ def test_a_replace_answered_by_an_older_hub_is_written_again_until_this_hub_hand
     assert hub.submit(ctx, _replace("t1")).ok and len(calls) == 1 and ctx.tmux.has("t1")
 
 
+def test_4575_a_seated_refusal_by_a_hub_without_the_no_seat_contract_is_written_again(ctx, monkeypatch):
+    """`no-seat` の断りを知らない旧版のハブが続きの起動を項目なしで断ったら送り直し、対応版のハブが `no-seat` で断る（決定 6）。"""
+    real = hub.drain
+    calls = []
+
+    def older_then_real(c):
+        if not calls:
+            calls.append(1)
+            requests = hub.hub_dir(c.state_dir) / hub.REQUESTS_DIR
+            for path in requests.glob("*.json"):
+                body = {"ok": False, "summary": "席が登録簿に無い", "cause": "refused", "items": []}
+                hub.signals.replace_json(hub.hub_dir(c.state_dir) / "results" / path.name, body)
+                path.unlink()
+            return True
+        return real(c)
+
+    monkeypatch.setattr(hub, "drain", older_then_real)
+    got = hub.submit(ctx, _replace("t1", seated=True))
+    assert len(calls) == 1 and got.items == [{"refusal": named_cap.NO_SEAT, "name": "t1"}]
+
+
 def test_the_late_delete_by_an_older_hub_does_not_remove_the_rewritten_request(ctx, monkeypatch):
     """旧版のハブが結果を書いてから要求を消すまでの間に書き直しても、再送は別の要求 ID なので消されずに処理される。"""
     real = hub.drain
