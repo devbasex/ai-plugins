@@ -41,7 +41,7 @@ class Doc(NamedTuple):
     path: str
     source: str
     commit: Optional[str]
-    issues: tuple[int, ...]
+    issue: int
     body: str
     criteria: tuple[Criterion, ...]
     criteria_digest: str
@@ -121,21 +121,27 @@ def criteria_list_digest(criteria: Sequence[Criterion]) -> str:
 def parse_doc(path: str, raw: bytes, *, source: str, commit: Optional[str], repo: str) -> Doc:
     """バイト列を UTF-8 で読み、「元の Issue」の行と受け入れ条件を確かめて `Doc` にする。
 
-    ファイル名の番号すべての「元の Issue」の行が要る。欠け・UTF-8 でない中身は `RequirementsError("check_failed")`。
+    同じリポジトリの「元の Issue」の行は、ファイル名の番号 1 件だけと等しくなければならない（要求仕様書と Issue は 1 対 1。
+    決定 11）。別のリポジトリの URL は数えない。欠け・ほかの番号・UTF-8 でない中身は `RequirementsError("check_failed")`。
     """
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise RequirementsError("check_failed", f"{path} を UTF-8 で読めない: {exc}") from None
-    issues = tuple(sorted(issue_docs.requirements_issues(path)))
+    issue = issue_docs.requirements_issue(path)
+    if issue is None:
+        raise ValueError(f"要求仕様書のパスでない: {path!r}")
     named = issue_docs.origin_issues(text, repo)
-    lacking = [n for n in issues if n not in named]
-    if lacking:
-        reason = f"{path} の最初の ## より前に「元の Issue: https://github.com/{repo}/issues/<番号>」の行が無い"
-        gaps = [{"kind": "origin_issue", "name": f"#{n}", "reason": reason} for n in lacking]
-        raise RequirementsError("check_failed", f"{reason}（#{'・#'.join(str(n) for n in lacking)}）", gaps)
+    if issue not in named:
+        reason = f"{path} の最初の ## より前に「元の Issue: https://github.com/{repo}/issues/{issue}」の行が無い"
+        raise RequirementsError("check_failed", reason, [{"kind": "origin_issue", "name": f"#{issue}", "reason": reason}])
+    others = sorted(named - {issue})
+    if others:
+        reason = f"{path} は #{issue} の要求仕様書で、ほかの Issue の要求を持たない。まとめ用の Issue の番号の要求仕様書に書き直す"
+        gaps = [{"kind": "origin_issue", "name": f"#{n}", "reason": reason} for n in others]
+        raise RequirementsError("check_failed", f"{reason}（#{'・#'.join(str(n) for n in others)}）", gaps)
     criteria = criteria_of(text)
-    return Doc(path, source, commit, issues, text, criteria, criteria_list_digest(criteria))
+    return Doc(path, source, commit, issue, text, criteria, criteria_list_digest(criteria))
 
 
 def needs_requirements(mode: str) -> bool:

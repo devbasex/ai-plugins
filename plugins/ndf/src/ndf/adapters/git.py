@@ -47,8 +47,6 @@ _HEAD_MARK = "\x01"
 _OBJECT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 # `git log` が標準出力へ混ぜる、差分を省いた警告の行の先頭（`LC_ALL=C`）
 _DIFF_WARNING = "diff: warning: "
-# `git log --diff-merges=remerge` を受けないと分かったら True。同じ実行の 2 回目からは、試さずに指定なしで打つ
-_remerge_missing = False
 # `git log` の 1 コミット（コミット・親・（状態・パス・変更前の blob・変更前のモード））
 LogEntry = tuple[str, tuple[str, ...], list[tuple[str, str, str, str]]]
 # ブランチの参照の接頭辞（`git worktree list --porcelain` の branch の行）
@@ -119,10 +117,6 @@ def remote_of(main_dir: Path) -> str:
     if not isinstance(value, str) or not value or value.startswith("-"):
         raise RemoteError(f"{WORKTREE_NDF_SETTINGS} の remote を直す: {value!r}")
     return value
-
-
-class GitVersionError(GitError):
-    """今の git のバージョンでは読めない。"""
 
 
 class Completed(NamedTuple):
@@ -445,30 +439,22 @@ class Git:
 
         `isolated` の `Git` で呼ぶ（ほかでは `ValueError`）。git の起動は 1 回。マージコミットの変更は、git が自動でやり直した
         マージとの差分（競合の解消で人が変えた分）だけになる（親が 3 つ以上なら差分は出ない）。この指定は git 2.36 からで、
-        古い git は指定なしで打ち直し（同じ実行の最初だけ起動が 2 回になる）、マージがあれば `GitVersionError`。
+        古い git は指定を受けないので `GitError` で止まる（打ち直さない。#4735 の決定 13）。
         `include`・`exclude` は完全な SHA だけを受け、違えば起動せずに `ValueError`。
         """
-        global _remerge_missing
         if not include or not all(_OBJECT_ID.fullmatch(sha) for sha in (*include, *exclude)):
             raise ValueError(f"完全な SHA でない: include={list(include)!r} exclude={list(exclude)!r}")
         if self.env is None or "GIT_DIR" not in self.env:
             raise ValueError("name_status_log は isolated の Git で呼ぶ")
         revs = [END_OF_OPTIONS, *include, *(f"^{sha}" for sha in exclude)]
-        done = None if _remerge_missing else self._raw_log(["--diff-merges=remerge"], revs)
-        if done is None or (done.returncode != 0 and b"--diff-merges" in done.stderr):
-            _remerge_missing = True
-            # `--diff-merges=off` を受けない git もあるので指定を外し、利用者の設定がマージの差分を足さないようにする
-            done = self._raw_log([], revs)
+        done = self._raw_log(revs)
         stderr = done.stderr.decode("utf-8", "replace")
         # 再マージの失敗は、終了コード 0 のままマージの見出しを落とすことがある
         if done.returncode != 0 or any(line.startswith(("error:", "fatal:")) for line in stderr.splitlines()):
             raise _failed(("log",), done.returncode, stderr)
-        entries = parse_name_status_log(done.stdout.decode("utf-8", "surrogateescape"))
-        if _remerge_missing and any(len(parents) > 1 for _, parents, _ in entries):
-            raise GitVersionError("マージコミットを含む履歴を読むには git 2.36 以降が必要。git を更新して打ち直す")
-        return entries
+        return parse_name_status_log(done.stdout.decode("utf-8", "surrogateescape"))
 
-    def _raw_log(self, merges: Sequence[str], revs: Sequence[str]) -> subprocess.CompletedProcess[Any]:
+    def _raw_log(self, revs: Sequence[str]) -> subprocess.CompletedProcess[Any]:
         args = [
             "-c",
             f"core.attributesFile={os.devnull}",
@@ -478,7 +464,7 @@ class Git:
             "--raw",
             "--no-abbrev",
             "--no-renames",
-            *merges,
+            "--diff-merges=remerge",
             "--no-show-signature",
             "--no-relative",
             "--root",

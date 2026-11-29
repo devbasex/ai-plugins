@@ -311,7 +311,7 @@ def test_criteria_list_digest_follows_the_order_of_the_versions() -> None:
 def test_parse_doc_reads_the_issues_and_the_criteria() -> None:
     text = _doc_text(7)
     doc = _parse(text.encode())
-    assert (doc.path, doc.source, doc.commit, doc.issues, doc.body) == (PATH, "tree", "a" * 40, (7,), text)
+    assert (doc.path, doc.source, doc.commit, doc.issue, doc.body) == (PATH, "tree", "a" * 40, 7, text)
     assert [c.text for c in doc.criteria] == ["甲", "乙"]
     assert doc.criteria_digest == rd.criteria_list_digest(doc.criteria)
 
@@ -322,6 +322,20 @@ def test_parse_doc_stops_when_an_origin_line_is_missing() -> None:
         _parse(_doc_text(8).encode())
     assert got.value.cause == "check_failed"
     assert [g["name"] for g in got.value.gaps] == ["#7"]
+    assert all(g["kind"] and g["reason"] for g in got.value.gaps)
+
+
+def test_parse_doc_reads_beside_an_issue_of_another_repository() -> None:
+    text = _doc_text(7).replace("# 題\n\n", "# 題\n\n元の Issue: https://github.com/o/other/issues/8\n", 1)
+    assert _parse(text.encode()).issue == 7
+
+
+def test_parse_doc_stops_when_another_issue_of_the_repository_is_named() -> None:
+    with pytest.raises(rd.RequirementsError) as got:
+        # 複数の Issue の要求を 1 本に書いたものは読まない（まとめ用の Issue の番号で書き直す）
+        _parse(_doc_text(7, 8).encode())
+    assert got.value.cause == "check_failed"
+    assert [g["name"] for g in got.value.gaps] == ["#8"]
     assert all(g["kind"] and g["reason"] for g in got.value.gaps)
 
 

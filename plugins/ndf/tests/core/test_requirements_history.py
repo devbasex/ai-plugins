@@ -96,6 +96,14 @@ def test_final_version_ignores_other_numbers_without_reading() -> None:
     assert blobs.calls == []
 
 
+def test_final_version_does_not_take_a_name_with_several_numbers_as_a_successor() -> None:
+    # 消した後で番号を複数持つ名前を足しても、番号の要求仕様書の削除から選ぶ（引き継ぎ先を調べない）
+    touches = [history.Touch("d", SINGLE, "D", "one"), history.Touch("h", PAIR, "A", "0" * 4)]
+    read = _Objects({"one": b"1", f"p:{SINGLE}": b"1", f"h:{PAIR}": b"2"})
+    got = _pick(touches, {"h": ("d",), "d": ("p",)}, read, tip="h")
+    assert got == {7: history.Deleted(SINGLE, "p", b"1")}
+
+
 def test_final_version_keeps_the_choice_of_each_number() -> None:
     touches = [history.Touch("a", OTHER, "D", "other"), history.Touch("h", SINGLE, "D", "single")]
     read = _Objects({"other": b"OTHER", "single": b"SINGLE", f"p:{OTHER}": b"OTHER", f"a:{SINGLE}": b"SINGLE"})
@@ -276,6 +284,27 @@ def test_branch_deleted_stops_when_both_sides_changed_the_merged_away_content(re
     git_sandbox.sh(repo, "checkout", "-q", "work")
     _merge_by_deleting(repo)
     with pytest.raises(RequirementsError) as caught:
+        _deleted(repo, base)
+    assert caught.value.cause == "precondition"
+
+
+def test_branch_deleted_stops_when_an_octopus_merge_drops_the_edited_file(repo: Path) -> None:
+    # 親が 3 つ以上のマージは再マージの差分が出ず、削除が履歴に残らない。確かめを外すと {} を返し、
+    # 読み出しが起点の古い内容（v1）へ進む（#4735 の決定 13 の実験）
+    base = _start(repo)
+    for name in ("b", "c"):
+        git_sandbox.sh(repo, "branch", name)
+    _write(repo, "v2\n")
+    _commit(repo, "edit")
+    for name in ("b", "c"):
+        git_sandbox.sh(repo, "checkout", "-q", name)
+        (repo / f"{name}.txt").write_text(name)
+        _commit(repo, name)
+    git_sandbox.sh(repo, "checkout", "-q", "work")
+    git_sandbox.sh(repo, "merge", "-q", "--no-ff", "--no-commit", "b", "c", identity=True)
+    git_sandbox.sh(repo, "rm", "-q", SINGLE)
+    _commit(repo, "octopus")
+    with pytest.raises(RequirementsError, match="3 親以上") as caught:
         _deleted(repo, base)
     assert caught.value.cause == "precondition"
 
