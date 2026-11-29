@@ -38,6 +38,10 @@ class StepDef:
     output_ref: Optional[str] = None
 
 
+# 登録したパスの重なりで排他する規則（phases.json の exclusion。確定仕様化）。入る前に書くパスの登録が要る
+REGISTERED_PATHS = "registered_paths"
+
+
 @dataclass(frozen=True)
 class PhaseDef:
     """フェーズの表（`workflow/phases.json`）の 1 行。`context`・`carrier` は記録の値で、振る舞いを分けない（#4050）。"""
@@ -48,6 +52,11 @@ class PhaseDef:
     requires: tuple[str, ...]
     context: str
     carrier: str
+
+    @property
+    def registered(self) -> bool:
+        """入る前に書くパスの登録が要るフェーズか（排他の規則が登録したパスの重なり）。"""
+        return self.exclusion == REGISTERED_PATHS
 
 
 @dataclass(frozen=True)

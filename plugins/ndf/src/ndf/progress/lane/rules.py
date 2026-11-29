@@ -8,10 +8,10 @@ from __future__ import annotations
 import fnmatch
 import graphlib
 import itertools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Optional
 
-from ndf.progress import definition, model
+from ndf.progress import definition, model, stages
 from ndf.progress.lane.types import CANCELLED, COMPLETED, DONE_STATES, PENDING, RUNNING, WAITING_AFTER, Lanes, LaneRow, LaneSpec, PlanView
 
 
@@ -275,12 +275,32 @@ def occupants(view: PlanView, lanes: Lanes, lane: str, phase: str) -> list[str]:
     ]
 
 
+def registered_phases() -> set[str]:
+    """登録したパスの重なりで排他するフェーズ（確定仕様化）の id。入る前に登録が要る。"""
+    return {p.id for p in definition.load_phases().values() if p.registered}
+
+
+def spec_overlaps(view: PlanView, lanes: Lanes, lane: str, paths: Optional[Sequence[str]]) -> list[str]:
+    """確定仕様化を占める別のレーンの行のうち、登録したパスが `paths` と重なる行（`touch_hit` の規則）。`paths` が空か None なら空。"""
+    if paths is None:
+        return []
+    taken = {o for phase in registered_phases() for o in occupants(view, lanes, lane, phase)}
+    return [
+        f"{name}/{r.key}"
+        for name in view.lanes
+        for r in _rows_of(lanes, name)
+        if f"{name}/{r.key}" in taken and any(touch_hit(p, q) for p in paths for q in r.spec_paths)
+    ]
+
+
 PhaseWait = Callable[[PlanView, Lanes, str, LaneRow, str, Optional[tuple[str, ...]]], list[str]]
 
 
 # 排他の規則（phases.json の exclusion）→ 待つ先を求める判定。表に無い規則（none・organizer_batch と、判定をまだ
-# 置いていない実装の after と touches・確定仕様化の登録の重なり）は待たない
-EXCLUSION_WAITS: dict[str, PhaseWait] = {}
+# 置いていない実装の after と touches）は待たない
+EXCLUSION_WAITS: dict[str, PhaseWait] = {
+    stages.REGISTERED_PATHS: lambda view, lanes, lane, _row, _phase, paths: spec_overlaps(view, lanes, lane, paths),
+}
 
 
 def phase_wait(view: PlanView, lanes: Lanes, lane: str, row: LaneRow, phase: str, paths: Optional[tuple[str, ...]]) -> list[str]:

@@ -87,8 +87,9 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
     if d.kind == "row_resumed":
         return replace(row, resumed_seq=ev.seq)
     if d.kind == ROW_ENTERED:
-        phase = d.payload["phase"]
-        return replace(row, phase=phase, entered_seq=ev.seq, entered={**row.entered, phase: ev.seq})
+        phase, paths = d.payload["phase"], d.payload.get("paths")
+        spec = tuple(paths) if paths is not None else row.spec_paths
+        return replace(row, phase=phase, entered_seq=ev.seq, entered={**row.entered, phase: ev.seq}, spec_paths=spec)
     if d.kind == ROW_HELD:
         paths = d.payload.get("paths")
         held = (tuple(d.payload["phase"]), None if paths is None else tuple(paths))

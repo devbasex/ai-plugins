@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from ndf.progress import command, gate, lane, model, plan, run, store
+from ndf.progress import command, gate, lane, model, plan, run, run_view, store
 from ndf.progress.lane import rules
 from plan_decls import REPO
 from plan_decls import decl as _decl
@@ -235,3 +235,95 @@ def test_a_row_that_waits_at_a_phase_returns_the_hold_from_next_work_and_wait_an
         lane.end_row(conn, a, "cancelled", "workflow")
     out = lanes.turn(st, b, repo, flowing)
     assert out["status"] == "gate" and out["metrics"]["stage"] == "デプロイ"
+
+
+# --- 確定仕様化の登録（Task 5。受け入れ条件 4050:19） ------------------------------------------------------
+
+
+def _at_spec(st, tid) -> None:
+    """standard のスプリントを、確定仕様化だけが候補に残る位置（設計・実装のフェーズとデプロイを終えた後）まで進める。
+
+    確定仕様化が登録の求めか待ちになると、後ろの候補のデプロイが先に始まる（候補の順の規則）ので、デプロイも終えておく。
+    """
+    _finish(st, tid, *_phase_stages(st, tid, "design", "implement"), "デプロイ")
+    assert _candidates(st, tid) == ["確定仕様化"]
+
+
+def _standard_row(st, capsys, pid, machines, name, issue):
+    code = command.main(["new", f"s-{name}", "--mode", "standard", "--issues", str(issue), "--parent", machines[name]])
+    out = last_result(capsys.readouterr().out)
+    assert code == 0, out
+    tid = out["metrics"]["machine_id"]
+    with store.transaction(st) as conn:
+        lane.start_row(conn, pid, name, "r1", tid)
+    _at_spec(st, tid)
+    return tid
+
+
+def _chose_spec(out) -> bool:
+    """next が確定仕様化を選んで始めにかかったか（登録の求めでも待ちでもない）。
+
+    `_finish` で終えた工程は確定仕様化の入力（worktree など）を残さないので、工程は入力の欠け（input_missing）で止まる。
+    フェーズの境の判定と `row_entered` はその手前で済んでいる。
+    """
+    return out["metrics"].get("stage") == "確定仕様化" and not {"register", "held"} & set(out["metrics"])
+
+
+def test_the_first_next_at_the_spec_asks_for_a_registration_without_writing_and_spec_paths_starts_it(st, repo, env, capsys):
+    pid, machines = _plan_of(st, "a")
+    tid = _standard_row(st, capsys, pid, machines, "a", ISSUE)
+    flowing = gate.lane_env(env)
+    before = _lane_kinds(st, pid, "a")[0]
+    asked = run.advance(st, tid, repo, flowing)
+    assert asked["status"] == "ok" and asked["metrics"]["register"] == {"phase": "spec", "stage": "確定仕様化"}
+    assert asked["next"]["argv"][1:4] == ["progress", "next", tid] and asked["next"]["ask"] == ["spec-paths"]
+    assert _lane_kinds(st, pid, "a")[0] == before and "確定仕様化" not in _started(st, tid)
+    out = run.advance(st, tid, repo, flowing, spec_paths=["docs/specifications/a.md"])
+    assert _chose_spec(out)
+    assert _lane_kinds(st, pid, "a")[1]["a"][0].spec_paths == ("docs/specifications/a.md",)
+
+
+def test_rows_registering_other_files_enter_the_spec_together_and_the_same_file_waits(st, repo, env, capsys):
+    pid, machines = _plan_of(st, "a", "b", "c", issues=(ISSUE, 2, 3))
+    tids = {n: _standard_row(st, capsys, pid, machines, n, i) for n, i in (("a", ISSUE), ("b", 2), ("c", 3))}
+    flowing = gate.lane_env(env)
+    run.advance(st, tids["a"], repo, flowing, spec_paths=["docs/specifications/a.md"])
+    run.advance(st, tids["b"], repo, flowing, spec_paths=["docs/specifications/b.md"])
+    _, rows = _lane_kinds(st, pid)
+    assert lane.phase_of(rows["a"][0]) == "spec" and lane.phase_of(rows["b"][0]) == "spec"
+    held = run.advance(st, tids["c"], repo, flowing, spec_paths=["docs/specifications/a.md"])
+    assert held["metrics"]["held"]["waiting"] == {"spec": ["a/r1"]} and held["metrics"]["held"]["paths"] == ["docs/specifications/a.md"]
+    assert "確定仕様化" not in _started(st, tids["c"])
+
+
+def test_a_row_registering_none_enters_the_spec_without_waiting(st, repo, env, capsys):
+    pid, machines = _plan_of(st, "a", "b")
+    tids = {n: _standard_row(st, capsys, pid, machines, n, i) for n, i in (("a", ISSUE), ("b", 2))}
+    flowing = gate.lane_env(env)
+    run.advance(st, tids["a"], repo, flowing, spec_paths=["docs/specifications/*.md"])
+    out = run.advance(st, tids["b"], repo, flowing, spec_paths=[])
+    assert _chose_spec(out) and lane.phase_of(_lane_kinds(st, pid)[1]["b"][0]) == "spec"
+
+
+def test_a_sprint_outside_a_plan_is_not_asked_for_a_registration(st, repo, env, capsys):
+    tid = _new(capsys, "--mode", "standard")
+    _at_spec(st, tid)
+    out = run.advance(st, tid, repo, gate.lane_env(env))
+    assert _chose_spec(out)
+
+
+def test_spec_paths_on_a_next_that_is_not_at_the_spec_border_is_refused(st, repo, env, capsys):
+    pid, machines = _plan_of(st, "a")
+    tid = _row_sprint(st, capsys, pid, machines, "a", ISSUE)
+    out = run.advance(st, tid, repo, gate.lane_env(env), spec_paths=["docs/specifications/a.md"])
+    assert out["status"] == "stopped" and out["cause"]["kind"] == "precondition"
+    assert _started(st, tid) == []
+
+
+def test_the_cli_reads_none_as_an_empty_registration():
+    def read(*argv: str):
+        return run_view.spec_paths_arg(run.parser().parse_args(["next", "m1", *argv]).spec_paths)
+
+    assert read("--spec-paths", "none") == []
+    assert read("--spec-paths", "x.md", "y.md") == ["x.md", "y.md"]
+    assert read() is None

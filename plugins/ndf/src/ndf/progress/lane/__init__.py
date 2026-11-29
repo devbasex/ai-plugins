@@ -38,6 +38,8 @@ from ndf.progress.lane.rules import (
     phase_wait as phase_wait,
     plan_complete as plan_complete,
     plan_errors as plan_errors,
+    registered_phases as registered_phases,
+    spec_overlaps as spec_overlaps,
     touch_hit as touch_hit,
     wakeable_lanes as wakeable_lanes,
 )
@@ -360,13 +362,22 @@ def enter_phase(conn: sa.Connection, sprint_id: str, stage: str, phase: str, pat
         return HoldResult(ended=row.state)
     if phase_of(row) == phase:
         return HoldResult(enter=True)
-    registered = None if paths is None else tuple(paths)
+    registered = _registration(row, phase, paths)
+    if registered is None and phase in registered_phases():
+        return HoldResult(register=True)
     waiting = phase_wait(view, rows, name, row, phase, registered)
     if waiting:
         return HoldResult(held=HoldItem(stage, phase, tuple(waiting), registered))
     payload: dict[str, Any] = {"phase": phase, "stage": stage, **({"paths": list(registered)} if registered is not None else {})}
     checked_write(conn, view.machine_id, name, [model.EventDraft(ROW_ENTERED, PHASE_ACTOR, row.key, payload=payload)])
     return HoldResult(enter=True)
+
+
+def _registration(row: LaneRow, phase: str, paths: Optional[list[str]]) -> Optional[tuple[str, ...]]:
+    """フェーズに入る登録: 引数（`--spec-paths`）、無ければ待ちの行がそのフェーズで保存した登録。どちらも無ければ None。"""
+    if paths is not None:
+        return tuple(paths)
+    return row.held_paths if row.holding and phase in row.held_phase else None
 
 
 def hold_phases(conn: sa.Connection, sprint_id: str, items: list[HoldItem]) -> HoldResult:
