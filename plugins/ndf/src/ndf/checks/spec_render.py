@@ -341,6 +341,23 @@ def _props_text(schema: Any) -> str:
     return "・".join(f"{code(k)}（{type_word(v)}）" for k, v in sorted(opt(schema, "properties", {}).items()))
 
 
+def _public_calls(command: CommandSpec, entrypoints: tuple[dict[str, Any], ...]) -> str:
+    """公開するサブコマンドの一部の呼び方だけが公開のときの、公開の範囲を示す文。すべて公開か、呼び方を絞れなければ空。
+
+    公開する面の表の種類 command の行の `args` の先頭の語が、下位の命令の名前に当たる分を公開の呼び方とする。
+    """
+    if command.surface != PUBLIC or command.args is None:
+        return ""
+    rows = [r for r in entrypoints if r["kind"] == "command" and r["target"] == command.name]
+    words = {pattern.split()[0] for r in rows for pattern in opt(r, "args")}
+    paths = [path for path, _ in leaves(command.args)]
+    named = [path for path in paths if path and path[0] in words]
+    if not named or len(named) == len(paths):
+        return ""
+    shown = "・".join(code(" ".join((ENTRY, command.name, *path))) for path in named)
+    return f"外の呼び手が頼ってよい呼び方は {shown} だけで、ほかは内部（予告なく変えてよい）。"
+
+
 def _items_text(schema: Any) -> str:
     """結果の `items` の要素の文。要素が `oneOf` で形を分けていれば、形ごとに説明の最初の文・`kind` の値・項目を箇条書きにする。"""
     shapes = opt(schema, "oneOf", None) if isinstance(schema, dict) else None
@@ -355,9 +372,10 @@ def _items_text(schema: Any) -> str:
     return "\n".join(lines)
 
 
-def _command(command: CommandSpec) -> list[str]:
+def _command(command: CommandSpec, entrypoints: tuple[dict[str, Any], ...]) -> list[str]:
     links = f"[引数のスキーマ](../../{args_rel(command.name)})・[結果のスキーマ](../../{result_rel(command.name)})"
-    out = [f"## `{ENTRY} {command.name}`\n", f"{SURFACE_WORDS[command.surface]}。{links}\n"]
+    scope = _public_calls(command, entrypoints)
+    out = [f"## `{ENTRY} {command.name}`\n", f"{SURFACE_WORDS[command.surface]}。{scope}{links}\n"]
     if command.args is None:
         return [*out, "引数を取り出せない（`ndf check` の spec-io が落とす）。\n"]
     rows = [
@@ -378,7 +396,7 @@ def page_commands(model: SpecModel) -> str:
     )
     body: list[str] = []
     for command in model.commands:
-        body += _command(command)
+        body += _command(command, model.entrypoints)
     return _page("commands.md", intro, body)
 
 

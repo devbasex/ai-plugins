@@ -404,6 +404,18 @@ CD の形のバージョンは `main 1a2b3c4 → main 5d6e7f8` のようにリ�
 **この記録が無いと、スプリント課題が閉じられない**（閉じる条件と読み方は `progress-tracking` の
 「スプリントを閉じる」が持つ）。
 
+**デプロイの工程を `ndf progress finish` で手で終えるときは、`finish` がこの記録と CD の実行を読む。** 記録と CD の条件は
+[references/release-steps.md の「手で終えるデプロイの工程」](references/release-steps.md#手で終えるデプロイの工程) にある。
+`finish` を打つのは conductor で、supervisor はフェーズレポートの `終えた工程` のデプロイの行で次の 2 つを伝える
+（`development-workflow` の `references/agent-layers.md` の supervisor が守る規則 15）。
+
+- 記録を置いた PR が文脈の既定（`release_pr`、無ければ `pr`）と異なる場合は、その行に ` --record-pr <番号>` を書く。conductor はその番号を `finish --record-pr` に渡す
+- デプロイなしで終える場合は、その行に ` --no-release` を書く。conductor は `finish --no-release` を打つ
+
+リリースの承認をステートマシンへ記録する手順（問う前に承認の対象を照らす条件を含む）は、`development-workflow` の
+`references/approval-answer.md` の「supervisor の承認ゲートの回答」に従う。`finish --no-release` が回答待ちを返したら、
+同じファイルの「デプロイなしで終える承認」に従う。
+
 ## モードごとの要否
 
 要否を決めるのは `development-workflow` である。この Skill は判定結果を受け取って実行する。

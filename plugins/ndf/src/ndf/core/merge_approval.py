@@ -6,17 +6,21 @@
 
 承認の対象は 4 つの値（ベースリポジトリ・PR の番号・マージ先・HEAD）で、証跡の行はその対象・回答・担い手・
 「本番へ反映されるか」・回答の記録の識別子を持つ。
+工程の開き直しは、承認した対象へ担い手 `reopen` の却下の行を足して承認を取り消し、PR をマージキューから外す
+（`write_revocations`）。残す承認が新しいときは、失効させる承認だけを指す却下の行（失効の行）を足す。
 """
 
 from __future__ import annotations
 
+import json
 import re
-from typing import NamedTuple, Sequence
+from collections import defaultdict
+from typing import Callable, Iterable, Iterator, NamedTuple, Sequence
 
 from ndf import identity
-from ndf.adapters.github import Authored, GitHub, Viewer
+from ndf.adapters.github import Authored, GitHub, Viewer, same_repo
 from ndf.adapters.publish import Publisher
-from ndf.core.approval_words import ANSWERS, APPROVED, BY_CHOICES, BY_LINE, MVV_BY, USER_BY, By  # noqa: F401
+from ndf.core.approval_words import ANSWERS, APPROVED, BY_CHOICES, BY_LINE, MVV_BY, REJECTED, REOPEN_BY, USER_BY, By  # noqa: F401
 
 # マージの承認の証跡のマーカー（#4409 の決定 7）。リリースの PR の証跡（`ndf:release-approval`）と別で、`ndf ci merge` だけが読む。
 # CD の workflow の承認の検査はリリースのマーカーを含むコメントだけで起動するので、この文字列はそれを含まない
@@ -26,6 +30,8 @@ ANSWER_LINE = "回答:"
 TARGET_LINE = "対象:"
 PRODUCTION_LINE = "本番へ反映される:"
 RECORD_LINE = "回答の記録:"
+# 担い手 `reopen` の却下の行が、指した承認だけを失効させるときに持つ行（値は承認を指す値の JSON の並び）
+VOIDS_LINE = "失効する承認:"
 _YES, _NO = "はい", "いいえ"
 _TARGET = re.compile(r"^`(?P<repo>[^`]+)` (?P<number>\d+) `(?P<base>[^`]+)` `(?P<head>[^`]+)`$")
 # 承認資料の、承認でマージが本番へ反映され得ることを示す行（`ndf ci ask`・`ndf ci merge` と工程の承認ゲートの承認資料が使う）
@@ -47,22 +53,44 @@ class MergeTarget(NamedTuple):
 
 
 class MergeRow(NamedTuple):
-    """マージの承認の証跡の 1 行。`production` は承認資料に示した「本番へ反映されるか」、`record_id` は回答の記録の識別子。"""
+    """マージの承認の証跡の 1 行。`production` は承認資料に示した「本番へ反映されるか」、`record_id` は回答の記録の識別子。
+
+    `url` は PR から読んだ行だけが持つ、行を書いたコメントの URL（本文には書かない）。`voids` は失効の行だけが持つ、
+    失効させる承認を指す値（記録の識別子かコメントの URL）。空の却下は、先の承認をすべて取り消す。"""
 
     answer: str
     by: str
     target: MergeTarget
     production: bool
     record_id: str
+    url: str = ""
+    voids: frozenset[str] = frozenset()
+
+
+class Revocation(NamedTuple):
+    """取り消す承認。`approvals` は開き直す工程が書いた承認を指す値（回答は記録の識別子、MVV 判定はコメントの URL）、
+    `record_id` は取り消しの行の記録の識別子。`unconfirmed` は、投稿を試みたことしか分からない承認（回答が DB に確定して
+    いない）で、PR に証跡か失効の行がある場合だけ取り消す。"""
+
+    target: MergeTarget
+    approvals: frozenset[str]
+    record_id: str
+    unconfirmed: bool = False
+
+
+def presented_record_id(gate_id: str, presentation: str | None) -> str:
+    """承認ゲートの回答の記録の識別子（質問の id と提示の識別子。提示の識別子が無ければ質問の id のまま）。"""
+    return f"{gate_id}-{presentation}" if presentation else gate_id
 
 
 def render_merge_row(row: MergeRow) -> str:
     """証跡のコメントの本文（マーカーと行）。"""
     t = row.target
+    voids = f"{VOIDS_LINE} {json.dumps(sorted(row.voids), ensure_ascii=False)}\n" if row.voids else ""
     return (
         f"{MERGE_MARK}\n{MERGE_HEADING}\n\n{ANSWER_LINE} {row.answer}\n{BY_LINE} {row.by}\n"
         f"{TARGET_LINE} `{t.repo}` {int(t.number)} `{t.base}` `{t.head}`\n"
-        f"{PRODUCTION_LINE} {_YES if row.production else _NO}\n{RECORD_LINE} {row.record_id}\n"
+        f"{PRODUCTION_LINE} {_YES if row.production else _NO}\n{RECORD_LINE} {row.record_id}\n{voids}"
     )
 
 
@@ -80,12 +108,27 @@ def _parse_merge_row(body: str) -> MergeRow | None:
     answer, by, target = _line(body, ANSWER_LINE), _line(body, BY_LINE), _line(body, TARGET_LINE)
     production, record = _line(body, PRODUCTION_LINE), _line(body, RECORD_LINE)
     got = _TARGET.match(target) if target is not None else None
-    if answer not in ANSWERS or by not in BY_CHOICES or got is None or production not in (_YES, _NO) or not record:
+    # 開き直しの担い手は却下の行でだけ数える
+    known = by in BY_CHOICES or (by == REOPEN_BY and answer == REJECTED)
+    if answer not in ANSWERS or not known or got is None or production not in (_YES, _NO) or not record:
         return None
     if by == MVV_BY and MVV_NOTE_HEADING not in body:
         return None
     t = MergeTarget(got["repo"], int(got["number"]), got["base"], got["head"])
-    return MergeRow(str(answer), str(by), t, production == _YES, str(record))
+    voids = _parse_voids(body) if by == REOPEN_BY else frozenset()
+    return MergeRow(str(answer), str(by), t, production == _YES, str(record), voids=voids)
+
+
+def _parse_voids(body: str) -> frozenset[str]:
+    """失効の行が指す承認。行が無い・読めなければ空（先の承認をすべて取り消す却下として数える）。"""
+    held = _line(body, VOIDS_LINE)
+    if held is None:
+        return frozenset()
+    try:
+        values = json.loads(held)
+    except json.JSONDecodeError:
+        return frozenset()
+    return frozenset(v for v in values if isinstance(v, str)) if isinstance(values, list) else frozenset()
 
 
 # token の利用者を読めないときの理由（`approval_stale` と別の止まり方にする。承認し直しても数えられないため）
@@ -108,38 +151,233 @@ def merge_rows(hub: GitHub, number: int, viewer: Viewer) -> list[MergeRow]:
     アカウントで、編集されていないコメントだけを数える（書き込み権限を持つだけの別の人のコメントは数えない）。
 
     `viewer` のアカウント ID が読めていない（0）なら、数えずに `TrailError`（理由は `NO_LOGIN`）。"""
+    _require_login(viewer)
+    return _written_by(_unedited_rows(hub.comments(number)), viewer)
+
+
+def _written_by(found: Iterable[tuple[Authored, MergeRow]], viewer: Viewer) -> list[MergeRow]:
+    """`found`（古い順）のうち、`viewer` が書いた行。"""
+    return [row for c, row in found if same_writer(c, viewer)]
+
+
+def _require_login(viewer: Viewer) -> None:
     if viewer.account_id <= 0:
         raise TrailError(NO_LOGIN)
-    rows = []
-    for c in hub.comments(number):
-        if c.edited or not same_writer(c, viewer):
-            continue
-        row = _parse_merge_row(c.body)
+
+
+def _unedited_rows(comments: Iterable[Authored]) -> Iterator[tuple[Authored, MergeRow]]:
+    """編集されていないコメントの証跡の行と、そのコメント。書き手は問わない。"""
+    for c in comments:
+        row = None if c.edited else _parse_merge_row(c.body)
         if row is not None:
-            rows.append(row)
-    return rows
+            yield c, row._replace(url=c.url)
 
 
 def merge_judgment(rows: Sequence[MergeRow], now: MergeTarget) -> MergeRow | None:
-    """今の承認の対象 `now` への、「本番へ反映される: はい」の承認とすべての却下のうち、最新の 1 件が承認ならその行。
-    無いか却下なら None。却下は本番へ反映されない期間のものも先の承認を取り消す。"""
-    kept = [r for r in rows if r.target.same(now) and (r.production or r.answer != APPROVED)]
-    if not kept or kept[-1].answer != APPROVED:
-        return None
-    return kept[-1]
+    """今の承認の対象 `now` への、まだ数える承認（`_live_approvals`）のうち最新の 1 件。無ければ None。"""
+    live = _live_approvals(rows, now)
+    return live[-1] if live else None
 
 
-def write_merge_row(hub: GitHub, row: MergeRow, viewer: Viewer) -> bool:
-    """同じ `record_id` の証跡が無ければ投稿して真、あれば投稿せずに偽（送り直しで重ならない）。値が不正なら `TrailError`。
+def _live_approvals(rows: Sequence[MergeRow], now: MergeTarget) -> list[MergeRow]:
+    """`now` への「本番へ反映される: はい」の承認のうち、後の却下で取り消されていないもの（古い順）。
+
+    却下は本番へ反映されない期間のものも先の承認をすべて取り消す。失効の行（`voids` を持つ却下）は、指した承認だけを外す。
+    利用者の最新の回答が却下の間に書かれた MVV 判定の承認は数えない。利用者が承認し直しても戻さず、承認し直した後に
+    書かれた MVV 判定の承認だけを数える。"""
+    live: list[MergeRow] = []
+    rejecting = False
+    for r in rows:
+        if not r.target.same(now):
+            continue
+        if r.by == USER_BY:
+            rejecting = r.answer == REJECTED
+        if r.answer == REJECTED:
+            live = [kept for kept in live if not _points_at(r.voids, kept)] if r.voids else []
+        elif r.production and not (r.by == MVV_BY and rejecting):
+            live.append(r)
+    return live
+
+
+def _points_at(approvals: frozenset[str], row: MergeRow) -> bool:
+    """`approvals`（記録の識別子かコメントの URL）が承認の行 `row` を指すか。"""
+    return not approvals.isdisjoint((row.record_id, row.url))
+
+
+def write_merge_row(
+    hub: GitHub, row: MergeRow, viewer: Viewer, *, latest_only: bool | None = None, preface: str = "", yield_to_user: bool = False
+) -> bool:
+    """重なる証跡が無ければ投稿して真、あれば投稿せずに偽（送り直しで重ならない）。値が不正なら `TrailError`。
+
+    何を重なりとするかは `latest_only` で決まる（`_already_written`）。指定しない呼び手（`ndf ci answer`）は記録の識別子だけを見る。
+
+    `preface` は同じコメントの証跡の行の前に置く本文（担い手 `mvv` の行は `MVV_NOTE_HEADING` の見出しが無いと数えない）。
+
+    `yield_to_user` が真なら（担い手が利用者でない承認）、同じ対象への利用者の最新の行が却下のときは投稿せずに `UserRejected`。
+    利用者の却下はどのコマンド（`ndf ci answer`・`ndf answer`）で書いても、後からの承認に上書きさせない。同じ 1 回の読み取りで確かめる。
 
     `viewer` のアカウント ID が読めていなければ、重なりを確かめられないので投稿せずに `TrailError`（`merge_rows` が投げる）。"""
     if row.answer not in ANSWERS or row.by not in BY_CHOICES:
         raise TrailError(f"#{row.target.number} の証跡の回答 {row.answer!r}・担い手 {row.by!r} を書けない")
-    if any(r.record_id == row.record_id for r in merge_rows(hub, row.target.number, viewer)):
+    _require_login(viewer)
+    found = list(_unedited_rows(hub.comments(row.target.number)))
+    rows = _written_by(found, viewer)
+    if yield_to_user and _user_rejected(rows, row.target):
+        posted = frozenset(pointer for _, r in found if r.answer == APPROVED for pointer in (r.record_id, r.url) if pointer)
+        raise UserRejected(f"#{row.target.number} の同じ承認の対象（マージ先と HEAD）に利用者の却下がある", posted)
+    if _already_written(rows, row, latest_only):
         return False
-    Publisher(hub).comment(row.target.number, render_merge_row(row))
+    Publisher(hub).comment(row.target.number, preface + render_merge_row(row))
     return True
+
+
+def _user_rejected(rows: Sequence[MergeRow], target: MergeTarget) -> bool:
+    """`target` への利用者の最新の行（`rows` は古い順）が却下か。"""
+    latest = next((r.answer for r in reversed(rows) if r.by == USER_BY and r.target.same(target)), None)
+    return latest == REJECTED
+
+
+def _already_written(rows: Sequence[MergeRow], row: MergeRow, latest_only: bool | None) -> bool:
+    """`row` と重なる証跡が `rows`（古い順）にあるか。
+
+    真（DB に無い新しい回答）は、同じ対象の最新の行の識別子と回答が同じときだけ。後に別の識別子の却下があれば、承認を
+    もう一度書く。偽（DB に記録済みの回答の送り直し）は、識別子・回答・対象が同じ行が 1 件でもあるとき（古い回答を最新の
+    行にしない）。None は、同じ識別子の行があるとき。"""
+    if latest_only is None:
+        return any(r.record_id == row.record_id for r in rows)
+    same = [r for r in rows if r.target.same(row.target)]
+    held = same[-1:] if latest_only else same
+    return any((r.record_id, r.answer) == (row.record_id, row.answer) for r in held)
+
+
+def write_revocations(hub: GitHub, revocations: Sequence[Revocation], viewer: Viewer) -> None:
+    """対象ごとに、`approvals` の承認を担い手 `reopen` の却下の行で取り消し、PR をマージキューから外す。
+
+    最新の承認が `approvals` の承認なら、先の承認をすべて取り消す却下を投稿する。それ以外（残る承認が別のものか、
+    後の通常の却下で承認が無い）なら、`approvals` の承認だけを指す失効の行を投稿する。残す承認や通常の却下のコメントが
+    後で編集・削除されても、取り消した承認を数え直さないためである。`approvals` の承認が無いか、担い手 `reopen` の行で
+    失効済みなら書かない（`_not_voided`）。
+
+    `unconfirmed` の取り消しは、PR に指した承認の行か失効の行が無ければ（投稿の前に失敗した）、行も書かず、キューから
+    外すかの判定にも使わない（`_traced`）。
+
+    キューから外すのは、残る承認の無い PR と、別のアカウントが `approvals` を今も承認と数える PR（キューに入れたのが
+    どの承認かは分からない）。ただし PR の今のマージ先と HEAD が取り消す対象と違い、有効な承認を持つ PR は外さない
+    （`_queued_on_another`）。行を書いた後に外し（外した後に始まる `ndf ci merge` は入れ直さない）、行を書き終えた
+    打ち直しでも外す。
+
+    別のアカウントに `reopen` の行で失効させていない `approvals` の承認があるなら、token の利用者の分を書いてキューから外した後に `TrailError`
+    （そのアカウントの `ndf ci merge` は通るため）。同じ識別子の承認を token の利用者が書いていても同じ。コメントの一覧は
+    PR ごとに 1 回だけ読み、公開範囲は全体で 1 回だけ照会する。打ち直しで行は増えない。`viewer` のアカウント ID が
+    読めていないか、承認の対象のリポジトリが `hub.repo` と違えば、PR のコメントもキューの状態も読み書きせずに `TrailError`。"""
+    _require_login(viewer)
+    _reject_foreign_repos(hub.repo, revocations)
+    publisher = Publisher(hub)
+    read: dict[int, list[tuple[Authored, MergeRow]]] = {}
+    leaving: dict[int, None] = {}
+    others: dict[str, None] = {}
+    applied: defaultdict[int, list[MergeTarget]] = defaultdict(list)
+    for target, approvals, record_id, unconfirmed in revocations:
+        if target.number not in read:
+            read[target.number] = list(_unedited_rows(hub.comments(target.number)))
+        found = read[target.number]
+        if unconfirmed and not _traced(found, target, approvals, record_id):
+            continue
+        applied[target.number].append(target)
+        holders, leave = _revoke_one(publisher, viewer, found, target, approvals, record_id)
+        others.update(dict.fromkeys(holders))
+        if leave:
+            leaving[target.number] = None
+    for number in leaving:
+        hub.dequeue(number, keep=_queued_on_another(hub.repo, number, viewer, read[number], applied[number]))
+    if others:
+        names = "・".join(others)
+        raise TrailError(f"取り消す承認の証跡を別のアカウント（{names}）が書いている。承認を書いたアカウントで打ち直す")
+
+
+def _reject_foreign_repos(repo: str, revocations: Sequence[Revocation]) -> None:
+    """承認の対象に今のリポジトリ `repo` と違うものが混ざっていれば、何も読み書きする前に `TrailError`。"""
+    foreign = sorted({r.target.repo for r in revocations if not same_repo(r.target.repo, repo)})
+    if foreign:
+        raise TrailError(f"承認の対象のリポジトリ {'・'.join(foreign)} が今の {repo} と違う。承認の対象のリポジトリで打ち直す")
+
+
+def _revoke_one(
+    publisher: Publisher,
+    viewer: Viewer,
+    found: Sequence[tuple[Authored, MergeRow]],
+    target: MergeTarget,
+    approvals: frozenset[str],
+    record_id: str,
+) -> tuple[list[str], bool]:
+    """対象 1 件の `approvals` の承認を担い手 `reopen` の却下の行で取り消す（失効済みなら書かない）。
+    返すのは、まだ失効させていない承認を持つ別のアカウントと、PR をキューから外すか（残る承認が無いか、別のアカウントがいる）。"""
+    mine = _written_by(found, viewer)
+    live = _live_approvals(mine, target)
+    holders = _other_holders(found, viewer, target, approvals)
+    latest_revoked = bool(live) and _points_at(approvals, live[-1])
+    kept = bool(live) and not latest_revoked
+    if _not_voided(mine, target, approvals):
+        voids = frozenset() if latest_revoked else approvals
+        row = MergeRow(REJECTED, REOPEN_BY, target, True, record_id, voids=voids)
+        publisher.comment(target.number, render_merge_row(row))
+    return holders, not kept or bool(holders)
+
+
+def _traced(found: Sequence[tuple[Authored, MergeRow]], target: MergeTarget, approvals: frozenset[str], record_id: str) -> bool:
+    """`target` への `approvals` の承認の行か、その失効の行（キューから外すのに失敗した打ち直し）が PR にあるか。書き手は問わない。"""
+    for _, row in found:
+        if not row.target.same(target):
+            continue
+        if row.answer == APPROVED and _points_at(approvals, row):
+            return True
+        if row.by == REOPEN_BY and (row.record_id == record_id or not row.voids.isdisjoint(approvals)):
+            return True
+    return False
+
+
+def _queued_on_another(
+    repo: str, number: int, viewer: Viewer, found: Sequence[tuple[Authored, MergeRow]], revoked: Sequence[MergeTarget]
+) -> Callable[[str, str], bool]:
+    """PR をキューに残すかを、今のマージ先と HEAD（キューに入っている PR はこれが対象）から決める関数（`GitHub.dequeue` の `keep`）。
+    その組が取り消す対象 `revoked` のどれとも一致せず、token の利用者の有効な承認を持つなら残す。"""
+    mine = _written_by(found, viewer)
+
+    def keep(base: str, head: str) -> bool:
+        now = MergeTarget(repo, number, base, head)
+        return not any(now.same(r) for r in revoked) and bool(_live_approvals(mine, now))
+
+    return keep
+
+
+def _not_voided(rows: Sequence[MergeRow], target: MergeTarget, approvals: frozenset[str]) -> bool:
+    """`rows` に、担い手 `reopen` の行でまだ失効させていない `approvals` の承認があるか。
+
+    通常の却下は数えない。その却下のコメントが後で編集・削除されると、承認がまた効くためである。"""
+    counted = [r for r in rows if r.answer == APPROVED or r.by == REOPEN_BY]
+    return any(_points_at(approvals, row) for row in _live_approvals(counted, target))
+
+
+def _other_holders(found: Sequence[tuple[Authored, MergeRow]], viewer: Viewer, target: MergeTarget, approvals: frozenset[str]) -> list[str]:
+    """`reopen` の行で失効させていない `approvals` の承認（`_not_voided`）を持つ、別のアカウントの名前。
+
+    識別子はアカウントの間で差し引かない（投稿の後に確定が失敗した回答を別のアカウントで送り直すと、同じ識別子が両方に残る）。"""
+    theirs: defaultdict[int, list[tuple[str, MergeRow]]] = defaultdict(list)
+    for c, row in found:
+        if c.author_id > 0 and not same_writer(c, viewer):
+            theirs[c.author_id].append((c.author, row))
+    return [written[-1][0] for written in theirs.values() if _not_voided([row for _, row in written], target, approvals)]
 
 
 class TrailError(Exception):
     """証跡を書けない・書いた回答が判定に届かない・HEAD が提示から動いた・書き手が回答の手順でない。"""
+
+
+class UserRejected(TrailError):
+    """利用者が同じ対象を却下しているので、利用者でない担い手の承認を書かない。
+
+    `posted` は、PR に載っている承認の行を指す値（記録の識別子とコメントの URL）。"""
+
+    def __init__(self, message: str, posted: frozenset[str]) -> None:
+        super().__init__(message)
+        self.posted = posted

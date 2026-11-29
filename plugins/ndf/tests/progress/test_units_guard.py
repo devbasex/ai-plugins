@@ -295,7 +295,7 @@ def test_a_bundled_plan_guards_every_issue_of_its_acceptance(tmp_path):
 
 
 def test_the_units_command_has_the_guard():
-    args = command.parser((units_cli.add_parsers,)).parse_args(
+    args = command.parser(extra=(units_cli.add_parsers,)).parse_args(
         ["units", "guard", "--issue", "3", "--base", "main", "--branch", "feat/x", "--unit-file="]
     )
 

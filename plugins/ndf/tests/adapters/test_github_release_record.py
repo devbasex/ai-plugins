@@ -1,6 +1,6 @@
-"""GitHub のアダプター（`ndf.adapters.github`）のうち、バージョンの無いリリース記録が使う読み書き（#4580）。
+"""GitHub のアダプター（`ndf.adapters.github`）のうち、リリース記録が使う読み書き（#4580・#4520）。
 
-ブランチの更新の記録・CD の実行の一覧・コメントの削除。githubkit へ `httpx.MockTransport` を渡し、ネットワークへ出ない。
+ブランチの更新の記録・CD の実行の一覧・コメントの削除・コメントのページごとの読み取り。githubkit へ `httpx.MockTransport` を渡し、ネットワークへ出ない。
 """
 
 from __future__ import annotations
@@ -92,3 +92,11 @@ def test_commits_pulls_reads_every_commit_in_one_query_and_pull_commit_count() -
     assert hub(REPO, server).pull_commit_count(4485) == 26
     with pytest.raises(ValueError):
         hub(REPO, server).commits_pulls(['x") { id } a: object(oid: "y'])
+
+
+def test_comment_pages_requests_no_page_the_caller_does_not_take() -> None:
+    """#4520: リリース記録を 1 ページずつ読む呼び手が打ち切れば、次のページを読まない。"""
+    one = {"user": {"login": "a"}, "author_association": "OWNER", "body": "b"}
+    server = RouteServer({("GET", f"/repos/{REPO}/issues/7/comments"): [httpx.Response(200, json=[one] * 100)]})
+    assert len(next(hub(REPO, server).comment_pages(7))) == 100
+    assert [r.url.params["page"] for r in server.seen] == ["1"]

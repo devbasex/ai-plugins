@@ -16,12 +16,13 @@ from ndf.adapters.git import Completed, Git, GitError
 from ndf.contracts import causes
 from ndf.core import durable
 from ndf.progress import command, definition, invoke, model, settings_roots, stages, store
+from ndf.progress.gate import finishing
 
 pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
 
 
 def _run(capsys, last_result, *argv: str) -> tuple[int, dict]:
-    code = command.main(list(argv))
+    code = finishing.main(list(argv))
     return code, last_result(capsys.readouterr().out)
 
 

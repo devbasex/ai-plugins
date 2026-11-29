@@ -241,5 +241,7 @@
 | [ndf-launch-permissions-and-approval.md](ndf-launch-permissions-and-approval.md) | 非対話の `claude -p` の起動が読み込む Tool と MCP の絞り込み、起動の設定（`.ndf/launch.json`）の承認と候補の反映、安全装置を外す指定の条件と `ndf delegate-run`、起動ごとの使用量の行、実測と受け入れる限界（#1959） |
 | [ndf-launch-model-experiment.md](ndf-launch-model-experiment.md) | 工程ごとのモデルと effort の選択肢の実験。値の優先・単位の割り付け・効果指標・値の引き上げ・起動できない組・出現率の計算と打ち切り・`ndf models report`、cache の実測と受け入れる限界（#2944） |
 | [ndf-sprint-plan-and-parallel-plan.md](ndf-sprint-plan-and-parallel-plan.md) | 2 つの開発計画（スプリント実行計画・並列開発計画）を同じ JSON の形で書き、`ndf lanes init`・`start` が作業をレーンの行へ展開すること。共通の定義（`$defs`）、常に成り立つ条件（I31〜I35・I37）、`after` が指す作業の名前、行の触る場所で見る触る場所の重なり（I13）、`start` の再開の要約の比較と `--resume`、`lane add --replace`、`status` の `work`・`goal`、廃止した語の検査の `deprecated_except`、決定の理由・テスト観点（#4550）。手順は `issue-plan-strategy` の `references/sprint-plan.md`・`parallel-plan.md` が正 |
+| [ndf-stage-reopen-and-approval-hold.md](ndf-stage-reopen-and-approval-hold.md) | 終えた工程の開き直し（`retry --later`・終了の工程への変更要求と却下）、手で終えた承認ゲートの工程の回答待ち（`finish_held`）、待っていない工程への質問と回答（`ndf progress question`）、有効な承認の条件、開き直しで PR の承認の証跡を取り消してマージキューから外すこと、排他と送り直し、手の経路の設計の MVV 判定と証跡（#4520）。語「開き直し」「有効な承認」の SSOT |
+| [ndf-stage-reopen-delivery-and-redo.md](ndf-stage-reopen-delivery-and-redo.md) | 手の経路のデプロイの工程のリリース記録と CD の結果の確かめ、追認、`--no-release`、出したリリースのリクエストの記録と取り下げ（`request_issued`・`ndf progress request-status`）、マージ済みの設計の作り直し用の作業場所の作成・取り込み・片付け（`redo_recorded`・`ndf worktree remove`）（#4520） |
 
 Skill の挙動仕様はここに置かない。Skill に関する詳細は対象 Skill の `SKILL.md` を参照する。
