@@ -17,7 +17,7 @@
 
 - **質問の文**: 質問を組む関数 `gate_questions`（[reading.py](https://github.com/devbasex/ai-plugins/blob/main/plugins/ndf/src/ndf/domains/records/reading.py)）が、設定のリリースの形（`release.form`）をキーにして、表（[release-forms.json](https://github.com/devbasex/ai-plugins/blob/main/plugins/ndf/contracts/domains/release-forms.json)）の列 `approve`（「承認の質問で問う操作」）を質問の文に入れた。`package-plugin` の行は「タグと GitHub Release を作って公開」で固定されていた。タグの有無（`release.tag`）・GitHub Release の有無（`release.github_release`）・届け先（`release.deliveries`）は読まなかった。2026-11-29 に NDF 11.0.52 の `gate_questions('release', 7, '題', 'package-plugin')` を実行し、設定に関わらず「…を承認し、タグと GitHub Release を作って公開してよいですか」が返ることを確かめた
 - **タグ・GitHub Release を作るかどうか**: 実際に作る側（`release-steps publish`）は、設定が `tag: null` なら「タグと GitHub Release を作らない」と止まった。設定を読んだのは作る側だけで、問う側は読まなかった
-- **承認の記録**: `ndf release-steps answer` は、リリースの Pull Request の承認の証跡（承認したことを PR のコメントに残した記録。マーカー `ndf:release-approval`）を書いた。`ndf ci merge` が読んだのは、別のマーカー `ndf:merge-approval` の証跡だけだった。2 つを分けたのは、CD の workflow が `ndf:merge-approval` をリリースの承認として数えないようにするためだった（[ndf-production-merge-approval.md](https://github.com/devbasex/ai-plugins/blob/main/docs/specifications/ndf-production-merge-approval.md)）。リリースの手順書は、`merge.actor: ndf` では会話のセッションが `ndf ci merge` を打たず、workflow の `release-steps merge` が証跡を読んでマージすると書いていた（[release の SKILL.md](https://github.com/devbasex/ai-plugins/blob/main/plugins/ndf/skills/release/SKILL.md) の「リリースの場合」）。利用先のリポジトリは `cd: null` で、この workflow が無かった
+- **承認の記録**: `ndf release-steps answer` は、リリースの Pull Request の承認の証跡（承認したことを PR のコメントに残した記録。マーカー `ndf:release-approval`）を書いた。`ndf ci merge` が読んだのは、別のマーカー `ndf:merge-approval` の証跡だけだった。2 つを分けたのは、CD の workflow が `ndf:merge-approval` をリリースの承認として数えないようにするためだった（[ndf-production-merge-approval.md](https://github.com/devbasex/ai-plugins/blob/main/docs/specifications/ndf-production-merge-approval.md)）。リリースの手順書は、マージを NDF に任せる設定（`merge.actor: ndf`）では、会話のセッション（利用者と対話している AI のセッション）が `ndf ci merge` を打たず、CD の workflow の中の `release-steps merge` が証跡を読んでマージすると書いていた（[release の SKILL.md](https://github.com/devbasex/ai-plugins/blob/main/plugins/ndf/skills/release/SKILL.md) の「リリースの場合」）。利用先のリポジトリは `cd: null` で、この workflow が無かった。起票者が記録した設定は `branch_strategy.release` だけで、利用先の `merge.actor` の値は記録に無い
 - **手順書**: 承認の質問・承認資料・マージの手順を書いた文書（`release`・`development-workflow` の `approval-request.md`・`production-merge.md`）には、ai-plugins の形（版を上げ、タグと GitHub Release を作る）を前提にした記述があった
 
 ## 事象
@@ -48,7 +48,7 @@
 ## 再現手順
 
 1. 利用先のリポジトリと同じ設定（上の JSON）で、`main` 宛ての Pull Request を用意する
-2. `ndf document-rebuild gate --gate release --pr <番号> ...` で質問を記録し、質問の文を読む（事象 1。質問の文は、設定を `package-plugin` の行に差し替えた関数の実行で再現した）
+2. `ndf document-rebuild gate --gate release --pr <番号> ...` で質問を記録し、質問の文を読む（事象 1。この仕様では、質問の文を、このコマンドではなく関数 `gate_questions('release', 7, '題', 'package-plugin')` を直接呼んで再現した）
 3. `ndf release-steps present` → `ndf release-steps answer --by user` で承認を記録する
 4. `ndf ci merge --pr <番号> --approved-head <head> --approved-base main` を打つ（事象 2。この手順は起票者の記録で、この仕様を書いた時点では再現していない）
 
@@ -77,7 +77,7 @@ NDF 11.0.52（Claude Code）。`main` へのマージがそのままデプロイ
 - 承認ゲートの数と置く場所を変えること（承認ゲートは設計とリリースの 2 回のまま）
 - 承認の記録なしに、または `--admin` の迂回でマージする経路を足すこと
 - マージの後のデプロイの結果を読む処理（`cd-result`・リリース記録）
-- 版を上げない `main` 宛ての PR でタグと GitHub Release の作成を問う問題（#4621 の 1 つ目の症状）。この誤った質問を承認資料の確かめで指摘され、質問を出せずに止まる場合も含む
+- ai-plugins の中で、版を上げない `main` 宛ての PR にタグと GitHub Release の作成を問う問題（#4621 の 1 つ目の症状）。この誤った質問を、承認資料を読んで確かめる AI（読み手役）が指摘し、質問を出せずに止まる場合も、この変更の対象から外す
 - #4472（`ci.required_checks` が空のリポジトリで `ndf ci watch` が止まる）
 
 ## 前提
@@ -109,7 +109,7 @@ NDF 11.0.52（Claude Code）。`main` へのマージがそのままデプロイ
 
 | 対象 | 影響 |
 | --- | --- |
-| 公開インタフェース | 変わる。質問の文と選択肢の説明は、設定が `tag` を持たないリポジトリで変わる（それ以外は変わらない。条件 3）。承認を記録してからマージするまでの手順は変わる（どの手段で満たすかは設計で決める。未決の 1 行目）。互換の扱いも設計で決める |
+| 公開インタフェース | 変わる。質問の文と選択肢の説明は、設定の `tag` が `null` のリポジトリで変わる（それ以外は変わらない。条件 3）。条件 1 は `tag: null` かつ `github_release: false` の場合だけを定める。`tag: null` で `github_release: true` の組み合わせをどう問うかは、設計で決める。承認を記録してからマージするまでの手順は変わる（どの手段で満たすかは設計で決める。未決の 1 行目）。互換の扱いも設計で決める |
 | 重さ | これまで、利用先のリポジトリで、リリース承認ゲートと設計承認ゲートのたびに手作業の回避（単発のプランを組んで回答を中継する）が要り、承認が止まる・別の対象を承認するおそれがあった。回避の手段はあった |
 | データ | リリースの形の表（`release-forms.json`）の列 `approve` の持ち方が変わり得る（設計で決める） |
 | 既存の振る舞い | リリース承認ゲートの質問の文、承認の記録とマージの判定、手順書の記述 |
