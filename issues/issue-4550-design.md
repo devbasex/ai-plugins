@@ -23,15 +23,39 @@ graph TD
 
 変更の位置は、図の左の点線（conductor が表を読んで手で起動する経路）と、`ndf lanes init`・`start` が読む入力である。設計に要る今の構造は次のとおりである。
 
-- **`実行計画` はコードから読まれていなかった。** メインディレクトリの `issues/execution-plan-<キー>.md` に置く Markdown の表で、行はバンドルごとの設計の行と実装の行だった（[execution-plan.md](../plugins/ndf/skills/issue-plan-strategy/references/execution-plan.md)）。conductor が工程の終わりごとに表を読み、依存の済んだ行を手で起動していた。プラグインのコード（`plugins/ndf/src`）とコントラクト（`plugins/ndf/contracts`）に `execution-plan` と `実行計画` の出現は 0 件だった（2026-11-29、`git grep -n "execution-plan\|実行計画" -- plugins/ndf/src plugins/ndf/contracts`）。メインディレクトリの `issues/` に開いている `実行計画` のファイルも 0 件だった（2026-11-29、`ls /work/ai-plugins/issues | grep execution-plan`）
-- **11 系のスプリントは、設計から実装の単位までを 1 本のステートマシンで流す。** `ndf progress new <名前> --issues <課題>...` で作ったスプリントは、設計の工程で課題ごとの設計文書を書き、実装の工程で実装計画のレビューの単位ごとに PR を出す（`plugins/ndf/src/ndf/progress/units_invoke.py`）。`実行計画` の設計の行と実装の行は、このステートマシンの中の工程に当たる
-- **`並列の計画` は JSON で、スキーマ `plugins/ndf/contracts/workflow/parallel-plan.schema.json` が形を決める。** `ndf lanes init` が検査を通し、計画のステートマシンとレーンごとのステートマシンを作る（`plugins/ndf/src/ndf/progress/plan/__init__.py` の `create_plan`）。レーンの行はスプリント 1 つ（`{"kind": "sprint", "issues": [...]}`）か開発ループで、レーンの中の行は上から順に 1 つずつ流れる。依存はレーンの単位の `after`（`<レーン>` か `<レーン>/<行>`）だけが持つ
-- **耐久ワークフロー（`plugins/ndf/src/ndf/progress/plan/run.py` の `lanes_workflow`）は、ステートマシンだけを読む。** `plan.json` は入力で、起動の後は読まない。起動する行は計画の決まり（`plugins/ndf/src/ndf/progress/lane/rules.py`）の `next_row` が返す「依存の済んだ最初の未着手の行」で決まり、`wakeable_lanes`・`lane_state`・`ndf lanes row start` の確かめも同じ関数を読む
-- 計画の決まりは、レーン名の重なり・after の先と輪（I21）・同じリポジトリのレーンの間の課題の重なり（I19）・同時に動き得る行の触る場所の重なり（I13）・行の位置（I12a）・別のレーンの after が指す行（I18）である
+**`実行計画` はコードから読まれていなかった。** メインディレクトリの `issues/execution-plan-<キー>.md` に置く Markdown の表だった。行は、バンドルごとの設計の行と実装の行だった（[execution-plan.md](../plugins/ndf/skills/issue-plan-strategy/references/execution-plan.md)）。conductor が工程の終わりごとに表を読み、依存の済んだ行を手で起動していた。
+
+| 探した場所（2026-11-29） | 件数 | 確かめたコマンド |
+| --- | ---: | --- |
+| プラグインのコード（`plugins/ndf/src`）とコントラクト（`plugins/ndf/contracts`）に出てくる `execution-plan` と `実行計画` | 0 | `git grep -n "execution-plan\|実行計画" -- plugins/ndf/src plugins/ndf/contracts` |
+| メインディレクトリの `issues/` に開いている `実行計画` のファイル | 0 | `ls /work/ai-plugins/issues \| grep execution-plan` |
+
+**11 系のスプリントは、設計から実装の単位までを 1 本のステートマシンで流す。** スプリントは `ndf progress new <名前> --issues <課題>...` で作る。設計の工程で課題ごとの設計文書を書き、実装の工程で実装計画のレビューの単位ごとに PR を出す（`plugins/ndf/src/ndf/progress/units_invoke.py`）。`実行計画` の設計の行と実装の行は、このステートマシンの中の工程に当たる。
+
+**`並列の計画` は JSON で、スキーマ `plugins/ndf/contracts/workflow/parallel-plan.schema.json` が形を決める。** `ndf lanes init` が検査を通す。通れば、計画のステートマシンとレーンごとのステートマシンを作る（`plugins/ndf/src/ndf/progress/plan/__init__.py` の `create_plan`）。
+
+- レーンの行は、スプリント 1 つ（`{"kind": "sprint", "issues": [...]}`）か開発ループである
+- レーンの中の行は、上から順に 1 つずつ流れる
+- 依存は、レーンの単位の `after`（`<レーン>` か `<レーン>/<行>`）だけが持つ
+
+**耐久ワークフロー（`plugins/ndf/src/ndf/progress/plan/run.py` の `lanes_workflow`）は、ステートマシンだけを読む。** `plan.json` は入力で、起動の後は読まない。起動する行は、計画の決まり（`plugins/ndf/src/ndf/progress/lane/rules.py`）の `next_row` が決める。返すのは「依存の済んだ最初の未着手の行」である。`wakeable_lanes`・`lane_state`・`ndf lanes row start` の確かめも同じ関数を読む。
+
+計画の決まりは次の 6 つである。
+
+| 決まり | 番号 |
+| --- | --- |
+| レーン名の重なり | — |
+| after の先と輪 | I21 |
+| 同じリポジトリのレーンの間の課題の重なり | I19 |
+| 同時に動き得る行の触る場所の重なり | I13 |
+| 行の位置 | I12a |
+| 別のレーンの after が指す行 | I18 |
 
 ## 文脈と制約
 
-- 受け入れ条件は元の指示の 3 点（名前・形・耐久ワークフローが両方から組む）だけである。まだ main に無い設計（計画を工程ごとに分けて待たせる仕組み https://github.com/devbasex/ai-plugins/issues/4050 ）を前提にせず、レーンが流す作業の呼び方（ https://github.com/devbasex/ai-plugins/issues/4250 ）も変えない
+- 受け入れ条件は元の指示の 3 点（名前・形・耐久ワークフローが両方から組む）だけである
+- まだ main に無い設計を前提にしない（計画を工程ごとに分けて待たせる仕組み https://github.com/devbasex/ai-plugins/issues/4050 ）
+- レーンが流す作業の呼び方を変えない（ https://github.com/devbasex/ai-plugins/issues/4250 ）
 - 耐久ワークフローがファイルでなくステートマシンだけを読む形は変えない。ファイルを直すと再生の結果が変わり、落ちた後の続きが記録と食い違うためである
 - 計画のファイルは入力で、コミットしない（今の `並列の計画` と同じ）
 - 普及のフェーズまで後方互換は求めない（MVV Value 4）。一方で、動いている計画の進行と人の回答は失わない（MVV Value 3）
@@ -230,7 +254,7 @@ sequenceDiagram
 
 - **質問**: 2 つの計画をどうつなぎ、耐久ワークフローがいつ読むか
 - **選んだ案**: レーンの `sprint_plan` にスプリント実行計画の名前を書き、`ndf lanes init`・`start` へ両方のファイルを渡す。作成の時点で作業を行へ展開してステートマシンに書き、耐久ワークフローはステートマシンを読む
-- 採らなかった案: パスで指す（置き場の解決の規則が増え、別の場所から打つと読めない）
+- 採らなかった案: パスで指す（置く場所を解決する規則が増え、別の場所から打つと読めない）
 - 採らなかった案: スプリント実行計画の側にレーンを書く（レーンの事実が 2 つの計画に分かれる）
 - 採らなかった案: 耐久ワークフローが実行中にファイルを読む（ファイルを直すと再生の結果が変わり、落ちた後の続きが記録と食い違う）
 - **代償**: 始めるときに 2 種類のファイルを渡す。作成の後にスプリント実行計画のファイルを直しても反映されない（直すときは今どおり `ndf lanes row add`・`move`・`set` を打つ）
@@ -275,7 +299,7 @@ sequenceDiagram
 ### 決定 9: 計画の記録を 1 か所にするため、閉じるときの投稿と見直しの表をやめ、ステートマシンに寄せる
 
 - **質問**: `実行計画` の「見直し」の表と、閉じるときに最後の PR へ全文を投稿してファイルを消す手順を残すか
-- **選んだ案**: やめる。見直しの理由は `ndf lanes row add`・`row move`・`row cancel`・`set`・`move` の `--reason` が事象に残し、進み具合は `ndf lanes status` が出す。「変更重複」の表も、レーンの中の行は 1 つずつ流れ、レーンの間は I13 が断るので置かない
+- **選んだ案**: やめる。見直しの理由は `ndf lanes row add`・`row move`・`row cancel`・`set`・`move` の `--reason` が事象に残す。進み具合は `ndf lanes status` が出す。「変更重複」の表も、レーンの中の行は 1 つずつ流れ、レーンの間は I13 が断るので置かない
 - 採らなかった案: 投稿を残す（同じ事実を PR のコメントとステートマシンの 2 か所に持ち、並列開発計画には無い手順で形が揃わない）
 - **代償**: 振り返りが読む先が PR のコメントから `ndf lanes status` へ変わる
 - 根拠: Value 8「同じ事実を 2 か所に持たない」・Value 6（MVV バージョン 11）
@@ -283,10 +307,15 @@ sequenceDiagram
 ### 決定 10: 名前を揃える範囲を、今の振る舞いを書く文書に限り、記録として残す文書は直さない
 
 - **質問**: どの文書の名前を直すか
-- **選んだ案**: 手順書（`plugins/ndf/skills/`）・確定仕様（`docs/specifications/`。10 系の記録として残した確定仕様も名前だけは直す）・用語集・契約の説明とその生成文書・利用者向けの文（`README.md`・`docs/ndf-parallel-model.md`・コードのメッセージとコメント）を直す。手順書のファイル `execution-plan.md` は中身を書き直すので `sprint-plan.md` へ改名する。確定仕様のファイル名は変えない
+- **選んだ案**: 次の文書を直す。手順書のファイル `execution-plan.md` は中身を書き直すので `sprint-plan.md` へ改名する。確定仕様のファイル名は変えない
+  - 手順書（`plugins/ndf/skills/`）
+  - 確定仕様（`docs/specifications/`）。10 系の記録として残した確定仕様も、名前だけは直す
+  - 用語集
+  - 契約の説明とその生成文書
+  - 利用者向けの文（`README.md`・`docs/ndf-parallel-model.md`・コードのメッセージとコメント）
 - 採らなかった案: 10 系の記録の確定仕様は直さない（用語集から旧い名前の項目が無くなり、記録を読む人が引けなくなる。受け入れ条件 1 が確定仕様で揃うことを求める）
 - 採らなかった案: `CHANGELOG.md` も直す（リリース済みの版の変更点を書き換える）
-- **代償**: 記録の確定仕様の差分が増える。直さない文書（`CHANGELOG.md`・`docs/archive/`・`docs/ndf-12-survey/`・`scripts/ndf-next-parity/` の記録・過去の会話を写したテストのデータ）には旧い名前が残る
+- **代償**: 記録の確定仕様の差分が増える。直さない文書には旧い名前が残る。直さない文書は `CHANGELOG.md`・`docs/archive/`・`docs/ndf-12-survey/`・`scripts/ndf-next-parity/` の記録・過去の会話を写したテストのデータである
 - 根拠: Value 14・Value 11（MVV バージョン 11）
 
 ## 影響と危険
@@ -297,7 +326,7 @@ sequenceDiagram
 - **動いている計画**: 欄を足すだけで形の番号を上げないため、今の版で動いている計画（`.ndf/parallel/` の計画とその耐久ワークフロー）は今の版のまま流れる
 - **同じファイルを触る別の変更**: 名前の変更は約 100 ファイルに及ぶ。マージの前にベースを取り込み、衝突した箇所は同じ置き換えを当て直す
 - **廃止した語の検査**: 用語集で `実行計画` を廃止した語にしたため、今後足す行の「テスト実行計画」や SQL の実行計画も用語チェックに当たる。説明のために書くときはインラインコードで囲む
-- **この Issue の前の設計文書**: 前の設計の詳細設計書と実装計画（`issues/issue-4550-design-detail.md`・`issues/issue-4550-plan.md`）は引き継がないため、この設計の変更で消した。詳細設計と実装計画は後の工程が書く
+- **この Issue の前の設計文書**: 前の設計の詳細設計書と実装計画は引き継がない。そのため、この設計の変更で消した（`issues/issue-4550-design-detail.md`・`issues/issue-4550-plan.md`）。詳細設計と実装計画は後の工程が書く
 
 ### 代表のリポジトリでの振る舞い
 
