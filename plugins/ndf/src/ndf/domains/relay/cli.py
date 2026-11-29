@@ -196,9 +196,8 @@ def _hub(args: argparse.Namespace) -> int:
         return result.emit(result.result(TOOL, result.OK, f"名前つきのラッパー: {len(rows)} 本", items=rows))
     if args.action == "spawn":
         cwd = str(Path(args.cwd).resolve()) if args.cwd else os.getcwd()
-        # 置き換えは旧版のハブが通常の起動として処理できない種別で頼む（旧版は断り、頼む側が対応版のハブへ送り直す。hub.submit）
-        # 続きの起動と席なしの打ち直しはそれぞれ別の種別で頼み、席なしの断りに登録の識別子を載せない旧版・登録簿を確かめない旧版のハブにも
-        # 断らせる（#4575 の決定 6）
+        # 置き換え・続きの起動・席なしの打ち直しはそれぞれ別の種別で頼む。11.0.54 までのハブは受付箱（hub.REQUESTS_DIR）を読まないので
+        # これらの要求も再起動も処理しない（#4575 の決定 6）。種別を知らないハブが断れば、頼む側が対応版のハブへ送り直す（hub.submit）
         kind = "spawn"
         if args.replace:
             kind = hub.REPLACE_SEATED if args.seated else hub.REPLACE_UNSEATED if args.unseated is not None else hub.REPLACE

@@ -83,8 +83,8 @@ def test_4575_a_retry_keeps_a_session_registered_after_the_no_seat_answer(ctx, b
     assert (got.cause, got.items) == ("refused", []) and ctx.tmux.has("t1") and len(ctx.tmux.started) == started
 
 
-def test_4575_a_retry_is_a_kind_that_an_older_hub_refuses_and_is_written_again(ctx, monkeypatch):
-    """打ち直しは `replace` と別の種別で頼む。登録簿を確かめない旧版のハブが「知らないリクエスト」で断れば、対応版のハブが処理するまで書き直す。"""
+def test_4575_a_retry_is_a_kind_that_an_unaware_hub_refuses_and_is_written_again(ctx, monkeypatch):
+    """打ち直しは `replace` と別の種別で頼む。種別を知らないハブが「知らないリクエスト」で断れば、対応版のハブが処理するまで書き直す。"""
     assert hub.submit(ctx, {"kind": "spawn", "name": "t1", "role": "lane", "plan": "p6"}).ok
     named_cap.write(ctx.state_dir, 3)
     real, kinds = hub.drain, []
@@ -135,8 +135,8 @@ def test_4575_a_retry_with_the_id_from_before_a_restart_keeps_the_restarted_sess
     assert (got.cause, got.items) == ("refused", []) and ctx.tmux.has("t1") and len(ctx.tmux.started) == started
 
 
-def test_4575_a_continuing_start_is_a_kind_that_an_older_hub_refuses_and_is_written_again(ctx, monkeypatch):
-    """最初の続きの起動も `replace` と別の種別で頼む。旧版のハブが「知らないリクエスト」で断れば書き直し、対応版のハブが `no-seat` と識別子を返す。"""
+def test_4575_a_continuing_start_is_a_kind_that_an_unaware_hub_refuses_and_is_written_again(ctx, monkeypatch):
+    """最初の続きの起動も `replace` と別の種別で頼む。種別を知らないハブが「知らないリクエスト」で断れば書き直し、対応版のハブが `no-seat` と識別子を返す。"""
     spawned(ctx, "t1")
     real, kinds = hub.drain, []
 
@@ -154,3 +154,40 @@ def test_4575_a_continuing_start_is_a_kind_that_an_older_hub_refuses_and_is_writ
     got = hub.submit(ctx, replace("t1", seated=True))
     entry = registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]
     assert kinds == [hub.REPLACE_SEATED] and (got.cause, got.items) == ("refused", [no_seat("t1", entry)])
+
+
+OLD_INBOX = "requests-v2"  # 11.0.54 までのハブと頼む側が読み書きする受付箱
+
+
+@pytest.mark.parametrize("asked", [{"kind": "restart", "name": "t1"}, replace("t1", seated=True), {"kind": "spawn", "name": "t2"}])
+def test_4575_requests_of_this_version_are_not_written_where_an_old_hub_reads(ctx, monkeypatch, asked):
+    """新版の頼む側は 11.0.54 までのハブが読む受付箱へ書かない。再起動も続きの起動も旧版に処理させない（決定 6）。"""
+    spawned(ctx, "t1")
+    real, seen = hub.drain, []
+
+    def watching(c):
+        seen.extend((hub.hub_dir(c.state_dir) / OLD_INBOX).glob("*.json"))
+        return real(c)
+
+    monkeypatch.setattr(hub, "drain", watching)
+    hub.submit(ctx, asked)
+    assert hub.REQUESTS_DIR != OLD_INBOX and seen == []
+
+
+def test_4575_this_hub_leaves_requests_of_an_old_requester_to_its_own_drain(ctx):
+    """11.0.54 までの頼む側の要求（`replace` に `seated: true`）は、新版のハブが処理せず、その頼む側の drain に任せる（決定 6）。"""
+    spawned(ctx, "t1")
+    old = hub.hub_dir(ctx.state_dir) / OLD_INBOX / "00000000000000000001-old.json"
+    hub.signals.replace_json(old, {"kind": hub.REPLACE, "name": "t1", "seat": "lane:x:r1", "seated": True, "held": []})
+    assert hub.drain(ctx)
+    assert old.is_file() and not (hub.hub_dir(ctx.state_dir) / "results" / old.name).exists()
+    assert len(ctx.tmux.started) == 1
+
+
+def test_4575_an_old_style_seated_request_is_matched_against_the_seat(ctx):
+    """`replace` に `seated: true` を添えた旧形式の要求も、席を照合する続きの起動として扱い、上限に空きがあっても席の無い登録を置き換えない（決定 6）。"""
+    spawned(ctx, "t1")
+    named_cap.write(ctx.state_dir, 3)
+    got = hub.handle(ctx, {"kind": hub.REPLACE, "name": "t1", "seat": "lane:x:r1", "seated": True})
+    entry = registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]
+    assert (got.cause, got.items) == ("refused", [no_seat("t1", entry)]) and len(ctx.tmux.started) == 1

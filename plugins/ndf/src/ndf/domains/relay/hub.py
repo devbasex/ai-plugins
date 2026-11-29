@@ -1,6 +1,6 @@
 """リレーハブ: 名前つきのラッパーの起動（spawn）・再起動（restart）・停止（stop）・一覧（ls）。
 
-頼む側はリクエストを `relay/hub/requests-v2/<id>.json` へ書き、リレーハブの排他（`hub.lock`）を取れたら自分がリレーハブに
+頼む側はリクエストを `relay/hub/requests-v3/<id>.json` へ書き、リレーハブの排他（`hub.lock`）を取れたら自分がリレーハブに
 なって、溜まったリクエストを古い順に 1 本ずつ処理する（常駐のプロセスを持たない）。結果は `results/<id>.json` へ書き、
 頼んだ側が読んで消す。登録簿 `registry.json` を書くのは排他を持つリレーハブだけである。
 
@@ -12,9 +12,9 @@
   起動の許可が数えた実行中の行を持つレーン（要求の `held`。ラッパーの生死を問わない）との和集合で数える。続きの起動（`--seated`）は、行を始める起動が
   登録簿に書いた席と同じ席なら本数を判定しない。席を書く前のバージョンが書いた行（`seat` のキーが無い）は、役と計画が同じなら初回の
   続きの起動で席を書く（#3989 の決定 3・7）
-- 続きの起動（`--seated`）の要求の種別は `replace-seated` で、`replace` と分ける。席なしの断りに登録の識別子を載せない旧版のハブにも
-  「知らないリクエスト」で断らせ、最初の席の確認から対応版のハブに処理させる（#4575 の決定 6）
-- 置き換えの種別を知らない旧版のハブが処理すると「知らないリクエスト」で返るので、頼む側は同じ中身を新しい要求 ID で書き直し（旧版は結果を
+- 続きの起動（`--seated`）の要求の種別は `replace-seated` で、`replace` と分ける（#4575 の決定 6）。11.0.54 までの頼む側が書く
+  `replace` に `seated: true` を添えた要求も、続きの起動として席を照合する
+- 置き換えの種別を知らないハブが処理すると「知らないリクエスト」で返るので、頼む側は同じ中身を新しい要求 ID で書き直し（そのハブは結果を
   書いてから要求を消すので、同じパスへの書き直しはその削除に消される）、対応版のハブが
   処理するまで待つ（旧版が通常の起動として席を書かずに起動しない）
 - 一覧は登録簿の行に加え、登録簿に無く錠を持つラッパーも `registered: false` で載せる（ハブが数えるラッパーをすべて載せる）
@@ -31,7 +31,9 @@
 - 再起動の結果に、待ちを抱えた実行の一覧（`ndf plan pending`）を載せる（docs/specifications/ndf-rebuild.md の決定 86）
 - リクエストには頼んだ側の導入（プラグインの根とバージョン）を載せ、起動・再起動はリレーハブ自身ではなくその導入の
   `bin/ndf` とバージョンで行う（#3909。更新前に起動したコマンドがリレーハブでも、新しい導入を選んだ頼みを旧版で起動しない）。
-  受付箱は導入を読まない旧版の `requests/` と分け（`REQUESTS_DIR`）、旧版のリレーハブには新しいリクエストを見せない
+  受付箱は旧版の `requests/`（導入を読まない）と `requests-v2/`（席なしの応答と登録の世代を知らない。11.0.54 まで）から分け
+  （`REQUESTS_DIR`）、旧版のリレーハブには新しいリクエストを見せない。旧版の頼む側のリクエストは、その頼む側が自分の drain で処理する
+  （#4575 の決定 6）
 """
 
 from __future__ import annotations
@@ -58,15 +60,17 @@ LOG_FILE = "hub-log.jsonl"
 # 前のバージョンが登録簿の項目に書いた 1 日の起動の回数。読まず、書き戻す項目と一覧から外す（#3864 の決定 13）
 RETIRED_KEYS = ("starts",)
 # 受付箱。導入（plugin_root・version）を読まない旧版は `requests/` だけを読むので、別の名前にして旧版に処理させない（#3909）。
-# 旧版の頼む側は自分の drain で `requests/` を処理する（排他は共通の hub.lock）
-REQUESTS_DIR = "requests-v2"
+# 席なしの応答（no-seat）と登録の世代（launch）を知らない 11.0.54 までのハブは `requests-v2/` を読むので、さらに分ける。旧版のハブが
+# 新しい続きの起動を断って書き直させる往復と、再起動の後も登録の識別子を変えない処理を起こさない（#4575 の決定 6）。
+# 旧版の頼む側は自分の drain で自分の受付箱を処理する（排他は共通の hub.lock）
+REQUESTS_DIR = "requests-v3"
 # 置き換えの起動の要求の種別と、知らない種別への回答の頭（旧版のハブも同じ文で返す）
 REPLACE = "replace"
 # 席なし（no-seat）の応答の後の打ち直しの種別。`replace` と分け、登録簿を確かめない旧版のハブには「知らないリクエスト」で断らせる
 # （旧版が通常の置き換えとして上限だけで通し、応答の後に同じ名前で登録した別の作業を止めない。#4575 の決定 6）
 REPLACE_UNSEATED = "replace-unseated"
-# 続きの起動（`--seated`）の種別。旧版のハブは `replace` の続きの起動の席なしを `no-seat` も登録の識別子も付けずに断り、頼む側は打ち直しへ
-# 進めないので、`replace` と分けて旧版には「知らないリクエスト」で断らせる（#4575 の決定 6）
+# 続きの起動（`--seated`）の種別。`replace` と分け、席を照合する要求を種別で見分ける（#4575 の決定 6）。11.0.54 までの頼む側が書く
+# `replace` と `seated: true` の要求も同じに扱う（`_seated_request`）
 REPLACE_SEATED = "replace-seated"
 REPLACE_KINDS = (REPLACE, REPLACE_SEATED, REPLACE_UNSEATED)
 UNKNOWN_KIND = "知らないリクエスト"
@@ -352,11 +356,17 @@ def _spawn_admitted(
         return refused
     if target and not replacing:
         return Outcome(False, f"{name} は既に動いている", "refused")
-    if req.get("kind") == REPLACE_SEATED:
+    if _seated_request(req):
         refused = _seated_ok(entries, name, str(req.get("seat")), req)
     else:
         refused = _over_cap(ctx, running, name if replacing else None, _held(req) if replacing else ())
     return (name, target) if refused is None else refused
+
+
+def _seated_request(req: Mapping[str, Any]) -> bool:
+    """席を照合する続きの起動か。種別 `replace-seated` と、11.0.54 までの頼む側が書く `replace` に `seated: true` を添えた要求（#4575 の決定 6）。"""
+    kind = req.get("kind")
+    return kind == REPLACE_SEATED or (kind == REPLACE and req.get("seated") is True)
 
 
 def _replace_ready(ctx: Context, name: str, entry: Mapping[str, Any], target: bool) -> Optional[Outcome]:
