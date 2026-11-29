@@ -190,7 +190,7 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 - 試験では、`release.cd` があり `merge_on` を書かない設定で、`present` と承認の `answer` が `outputs.merger: workflow_dispatch` を返し、`next` に `dispatch-merge` を返さないことを確かめる
 
 - `dispatch-merge` は、この設計で足すサブコマンドである。マージ先の設定の `cd.workflow` を起動する要求（REST の `POST /repos/{repo}/actions/workflows/{workflow}/dispatches`）を、同じ承認に対して 1 回だけ送る。`gh workflow run` を直接返さないのは、結果 JSON のコマンドの先頭が `ndf` に限られる（`result.schema.json` の `command`）ためである。会話のセッションが打つ CLI は 1 回で、`gh workflow run` を打つ場合と回数は変わらない
-- この要求は、起動する workflow のファイルを読むブランチ（`ref`）を必須とする（[GitHub REST API](https://docs.github.com/ja/rest/actions/workflows#create-a-workflow-dispatch-event) ）。`ref` には、ベースリポジトリの既定のブランチを使う。利用者が手で起動していた `gh workflow run` も、`--ref` を省くと既定のブランチを使うためである。既定のブランチの名前は、設定を読む `branch_file` の照会に `defaultBranchRef { name }` を載せて同じ要求で得る（`branch_file_with`）。照会の回数は増えない
+- この要求は、起動する workflow のファイルを読むブランチ（`ref`）を必須とする（[GitHub REST API](https://docs.github.com/ja/rest/actions/workflows#create-a-workflow-dispatch-event) ）。`ref` には、ベースリポジトリの既定のブランチを使う。利用者が手で起動していた `gh workflow run` も、`--ref` を省くと既定のブランチを使うためである。既定のブランチの名前は、設定を読む `branch_file` の照会に `defaultBranchRef { name }` を載せて同じ要求で得る（`branch_file_with`）。下の打ち直しの判定に使う PR の `merged` と `isInMergeQueue` も、同じ照会に載せる。照会の回数は増えない
 - 送る本文は `{"ref": "<既定のブランチ>", "inputs": {"step": "merge", "pr": "<番号>", "approval": "<回答の正本のコメントの ID>"}}` である。`inputs` の値はどれも文字列で送る。`approval` は下の打ち直しの判定に使う入力で、テンプレート（`ndf-release.yml`）の `workflow_dispatch` の `inputs` に足す。GitHub は宣言に無い入力を受けると要求を拒むためである
 - 試験では、`dispatch-merge` が送る要求の宛先と本文が上の形になることと、`ref` が照会の応答の既定のブランチから取られることを確かめる
 
@@ -198,18 +198,31 @@ workflow がマージする場合も、マージの起動のしかたは利用�
 
 - `present` と `answer` が返す `dispatch-merge` のコマンドに、`--approval <回答の正本のコメントの ID>` を入れる
 - テンプレートの workflow は、実行の名前（`run-name`）を `ndf merge pr=<番号> approval=<回答の正本のコメントの ID>` にする（`step` が `merge` のときだけ）。名前から PR・承認を特定できるので、起動した実行を API の一覧で見分けられる。承認の正本は PR と HEAD に結び付くので、この 2 つで PR・HEAD・承認の記録が決まる
-- `dispatch-merge` は、起動の前に workflow の実行の一覧（`GET /repos/{repo}/actions/workflows/{workflow}/runs?event=workflow_dispatch`）を 1 回読み、同じ名前の実行を探す。次の表で振る舞いを決める
+- `dispatch-merge` は、起動の前に、同じ承認で起動した実行を workflow の実行の一覧（[GitHub の workflow 実行一覧](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow) 。`GET /repos/{repo}/actions/workflows/{workflow}/runs`）から探す。探す範囲と見分け方は次のとおりにする。範囲を絞らずに先頭のページだけを読むと、同じ承認の実行がそのページに無いときに未起動とみなし、起動の要求と workflow の実行が 1 回ずつ増える（Value 2）
+  - 絞り込みは `event=workflow_dispatch` と `created=>=<回答の正本のコメントの投稿時刻>` にする。同じ承認の実行は、その承認を記録した後にしか起動されないためである。絞り込んだ一覧を、`per_page=100` で最後のページまで読む。ふつうは 1 ページで終わる
+  - 実行の見分けには、各実行の `display_title`（`run-name` を展開した文字列）を使い、`ndf merge pr=<番号> approval=<回答の正本のコメントの ID>` と 1 字も違わないものだけを同じ承認の実行とする
+  - 実行の状態は、`status` が `completed` でなければ未完了とする。`requested`・`waiting`・`pending`・`queued`・`in_progress` のどれも未完了に数える。`completed` の実行は `conclusion` で分ける
+- 振る舞いは、同じ照会で読んだ PR の状態（マージ済みか・キューにあるか）と、同じ承認の実行の状態の組で、次の表のとおりに決める。表の上の行ほど優先する
 
-  | 同じ名前の実行 | 振る舞い | `outputs.dispatch` |
-  | --- | --- | --- |
-  | 無い | 起動の要求を送る | `dispatched` |
-  | 待ち・実行中（`queued`・`in_progress`）か、成功で終わった | 起動の要求を送らず、その実行の URL を返す | `running`・`done` |
-  | 失敗・取り消しで終わった | 起動の要求を送る（同じ承認でのマージのやり直し） | `dispatched` |
+  | PR の状態 | 同じ承認の実行 | 振る舞い | `outputs.dispatch` |
+  | --- | --- | --- | --- |
+  | どれでも | 未完了の実行がある | 起動の要求を送らず、未完了のうち最も早く作られた実行の URL を返す | `running` |
+  | マージ済み | 成功（`conclusion` が `success`）で終わった実行がある | 起動の要求を送らず、その実行の URL を返す | `done` |
+  | マージ済み | 成功で終わった実行が無い | 起動の要求を送る。起動した `release-steps merge` は、マージ済みからの再開（`Lander._resume_merged`）で、ベースへ戻す PR のマージと、不足した記録を補う | `dispatched` |
+  | 未マージで、キューにある | 完了した実行だけか、無い | 起動の要求を送らず、キューの完了を待つ | `queued` |
+  | 未マージで、キューに無い | 完了した実行だけか、無い（成功で終わった実行を含む） | 起動の要求を送る（同じ承認でのマージのやり直し） | `dispatched` |
 
-- 照会と同じ要求で PR がマージ済みと分かれば、実行の一覧も読まず、起動の要求も送らずに `done` を返す
-- 起動の要求を送ってから実行が一覧に載るまでの数秒の間に打ち直した場合は、この確かめでは見分けられない。その場合に備え、テンプレートの workflow に、PR ごとの `concurrency`（`group` に PR の番号を入れ、`cancel-in-progress` は偽）を足す。後から起動した実行は先の実行の終了を待ち、`release-steps merge` がマージ済み・キューにある PR を見て何もせずに終わる
-- `outputs.dispatch` は、`result.schema.json` の `outputs` に、値を列挙した文字列として足す
-- 試験では、同じ `--approval` で `dispatch-merge` を 2 回打つと、起動の要求が 1 回だけ送られ、2 回目は `running` を返すことを確かめる。先の実行が失敗で終わっていれば、2 回目が起動の要求を送ることも確かめる
+  - PR がマージ済みというだけでは `done` にしない。本番の PR をマージした直後に workflow が止まると、ベースへ戻す PR と記録が残るためである。`release-steps merge` は、マージ・ベースへ戻す PR のマージ・記録のすべてを終えたときだけ成功で終わる。この設計はこの終わり方を前提にし、試験で確かめる
+  - 成功で終わったのに PR が未マージなのは、キューへ追加した後にキューの検査で外れた場合か、`release-steps merge` が承認待ちで何もせずに終わった場合である。どちらも同じ承認で起動し直す。承認待ちで終わっていた場合は、起動し直した実行も同じ理由で止まるので、会話のセッションはその実行の結果で手順 4 の表へ進む
+- 起動の要求を送ってから実行が一覧に載るまでの数秒の間に打ち直した場合は、この確かめでは見分けられない。その場合に備え、テンプレートの workflow に、承認ごとの `concurrency`（`group` を `ndf-merge-<PR の番号>-<回答の正本のコメントの ID>` にし、`cancel-in-progress` は偽）を足す。[GitHub Actions の同時実行制御](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency) では、同じ `group` の実行中の 1 件は続き、待機できるのは 1 件だけで、待機中の実行は後から起動した実行で置き換わる（取り消される）
+  - `group` に承認の ID まで入れるのは、置き換わって取り消されるのを同じ承認の重複した実行だけにするためである。最初に起動した実行は実行中のまま続き、取り消されない
+  - 待機していた実行は、先の実行が終わった後に動き、`release-steps merge` がマージ済みの PR を見てマージ済みからの再開へ進む。戻す PR と記録が済んでいれば何もせずに終わる
+  - `dispatch-merge` が `running` で返す URL は、未完了のうち最も早く作られた実行（実行中の 1 件）にする。待機中の実行の URL を返すと、その実行が後の重複で取り消されたときに、利用者が開いた URL の実行が消えるためである
+- `outputs.dispatch` は、`result.schema.json` の `outputs` に、値（`dispatched`・`running`・`done`・`queued`）を列挙した文字列として足す
+- 試験では次を確かめる
+  - 同じ `--approval` で `dispatch-merge` を 2 回打つと、起動の要求が 1 回だけ送られ、2 回目は `running` を返す。同じ承認の実行が一覧の 2 ページ目にあるときも、状態が `waiting`・`pending` のときも、起動の要求を送らない
+  - 先の実行が失敗で終わっていれば、2 回目が起動の要求を送る
+  - 先の実行が成功で終わり、PR がキューに無く未マージなら、起動の要求を送る。PR がマージ済みでも成功で終わった実行が無ければ、起動の要求を送る
 
 **リポジトリと PR 番号の固定**: `present` は、提示に使ったベースリポジトリ（`--repo` か、メインディレクトリの設定のリモートから解決した PR のベースリポジトリ）と PR 番号を、自分と `answer` が返すすべてのコマンドに `--repo <ベースリポジトリ> --pr <番号>` で入れる。対象は、回答のコマンド（`answer`）、写しを補うコマンド（`answer --resume`）、マージのコマンド（`ndf ci merge`・`dispatch-merge`）である。
 
@@ -617,7 +630,7 @@ sequenceDiagram
   - MVV 判定で承認する設定（`pace: fast`・`auto`）では、`answer --by mvv` も正本に 3 行を書くために設定の照会を 1 回打つ。利用者の `answer` の行と同じ +1 で、合計は変わらない
   - PR 自身が配布の設定を変えるかは、設定の照会の同じ GraphQL の中で HEAD の `.ndf/project.json` も読んで見分けるので、照会は増えない。2 つのリリースの設定が違うときだけ、比較の GET（REST）が資料・質問・提示を組むコマンドごとに 1 回増える
   - 却下をキューから外す要求（GraphQL の変更 1 回）は、却下を記録したときに PR がキューにある場合だけ送る。キューにあるかは、`answer` と `present` が既に打つ設定の照会に PR の `isInMergeQueue` を載せて読むので、読み取りは増えない
-  - `dispatch-merge` は、これまでの `gh workflow run` と同じく CLI の起動 1 回と Actions の起動の要求 1 回を使う。これに、`cd.workflow` と既定のブランチを読む設定の照会 1 回と、起動済みの実行を探す一覧の読み取り 1 回が加わる。どれも上の表の「マージの起動」の行に含めた
+  - `dispatch-merge` は、これまでの `gh workflow run` と同じく CLI の起動 1 回と Actions の起動の要求 1 回を使う。これに、`cd.workflow` と既定のブランチを読む設定の照会 1 回と、起動済みの実行を探す一覧の読み取り 1 回が加わる。どれも上の表の「マージの起動」の行に含めた。一覧は承認を記録した時刻より後の実行に絞るので、ふつうは 1 ページで終わる。絞った後も 100 件を超えるときだけ、ページ数ぶん読み取りが増える
   - 起動済みの承認を再開する（同じ承認で `dispatch-merge` を打ち直す）場合の費用を、2 つの案で比べた。一覧を読む案を選ぶ
 
     | 案 | 打ち直し 1 回で増えるもの | 採るか |
