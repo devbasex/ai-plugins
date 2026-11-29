@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+from collections import Counter
+from pathlib import Path
 
+import git_sandbox
 import pytest
 
+from ndf.adapters.git import Git, GitError
+from ndf.contracts import worker_paths, worker_paths_open
 from ndf.core.plan import inputs_decide
 from ndf.core import requirements_decide as rd
+from ndf.core import requirements_docs as docs
 
 PATH = "issues/issue-7-requirements.md"
 ORIGIN = "元の Issue: https://github.com/o/r/issues/{}\n"
@@ -354,3 +361,303 @@ def test_lookup_keeps_the_found_documents_and_the_missing_numbers() -> None:
     doc = _parse(_doc_text(7).encode())
     found = rd.Lookup({7: doc}, (9,))
     assert found.docs[7] is doc and found.missing == (9,)
+
+
+# 読み先を順にたどる読み出し（`ndf.core.requirements_docs`）
+
+NINE = "issues/issue-9-requirements.md"
+
+
+def _write(repo: Path, path: str = PATH, number: int = 7, mark: str = "甲") -> Path:
+    target = repo / path
+    target.parent.mkdir(exist_ok=True)
+    target.write_text(_doc_text(number, criteria=f"- [ ] {mark}\n"), encoding="utf-8")
+    return target
+
+
+def _commit(repo: Path, message: str) -> str:
+    git_sandbox.sh(repo, "add", "-A")
+    git_sandbox.sh(repo, "commit", "--allow-empty", "-qm", message)
+    return git_sandbox.sh(repo, "rev-parse", "HEAD", strip=True)
+
+
+def _track(repo: Path, commit: str) -> None:
+    git_sandbox.sh(repo, "update-ref", "refs/remotes/origin/main", commit)
+
+
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    root = tmp_path / "repo"
+    root.mkdir()
+    git_sandbox.sh(root, "init", "-q", "-b", "main")
+    _track(root, _commit(root, "root"))
+    return root
+
+
+def _kw(repo: Path, **kw) -> dict:
+    return {"root": repo, "git": Git(repo), "repo": "o/r", "base": "main", "remote": "origin", **kw}
+
+
+def _lookup(repo: Path, *numbers: int, **kw) -> rd.Lookup:
+    return docs.lookup(numbers or (7,), **_kw(repo, **kw))
+
+
+def _stops(call, cause: str = "precondition") -> rd.RequirementsError:
+    with pytest.raises(rd.RequirementsError) as caught:
+        call()
+    assert caught.value.cause == cause
+    return caught.value
+
+
+def test_sources_come_from_the_result_schema() -> None:
+    assert docs.SOURCES == ("worktree", "history", "tree", "release")
+
+
+def test_lookup_reads_an_untracked_file_of_the_worktree_without_git(tmp_path: Path) -> None:
+    _write(tmp_path)
+    got = docs.lookup([7], **_kw(tmp_path, git=Git(tmp_path, lambda *a: pytest.fail("git を起動した"))))
+    assert got.missing == ()
+    assert (got.docs[7].path, got.docs[7].source, got.docs[7].commit) == (PATH, "worktree", None)
+
+
+def test_lookup_returns_the_version_deleted_on_this_branch(repo: Path) -> None:
+    _write(repo)
+    held = _commit(repo, "add")
+    _track(repo, held)
+    (repo / PATH).unlink()
+    _commit(repo, "delete")
+    got = _lookup(repo).docs[7]
+    assert (got.source, got.commit, [c.text for c in got.criteria]) == ("history", held, ["甲"])
+
+
+def test_lookup_reads_the_tree_of_the_tracking_branch(repo: Path) -> None:
+    start = git_sandbox.sh(repo, "rev-parse", "HEAD", strip=True)
+    _write(repo)
+    ahead = _commit(repo, "add on base")
+    _track(repo, ahead)
+    git_sandbox.sh(repo, "reset", "-q", "--hard", start)
+    got = _lookup(repo, 7, 9)
+    assert (got.docs[7].source, got.docs[7].commit, got.missing) == ("tree", ahead, (9,))
+
+
+def test_lookup_ignores_a_deletion_before_the_start_point(repo: Path) -> None:
+    # ローカルのベースブランチが古くても、起点（リモート追跡ブランチ）より前の削除は返さない
+    _write(repo)
+    old = _commit(repo, "add")
+    (repo / PATH).unlink()
+    _track(repo, _commit(repo, "delete on base"))
+    git_sandbox.sh(repo, "checkout", "-q", "-b", "work")
+    git_sandbox.sh(repo, "branch", "-f", "main", old)
+    _commit(repo, "work")
+    assert _lookup(repo) == rd.Lookup({}, (7,))
+
+
+def test_lookup_takes_each_number_from_its_first_source(repo: Path) -> None:
+    _write(repo, mark="起点")
+    _track(repo, _commit(repo, "add"))
+    _write(repo, mark="作業中")
+    _write(repo, NINE, 9)
+    got = _lookup(repo, 7, 9)
+    assert {n: d.source for n, d in got.docs.items()} == {7: "worktree", 9: "worktree"}
+    assert [c.text for c in got.docs[7].criteria] == ["作業中"]
+
+
+def test_lookup_reads_only_the_given_ref(repo: Path) -> None:
+    _write(repo, mark="コミット済み")
+    at = _commit(repo, "add")
+    _write(repo, mark="作業中")
+    got = _lookup(repo, ref="HEAD", base="no-such-branch").docs[7]
+    assert (got.source, got.commit, [c.text for c in got.criteria]) == ("tree", at, ["コミット済み"])
+    assert _lookup(repo, 9, ref=at).missing == (9,)
+    _stops(lambda: _lookup(repo, ref="no-such-ref"))
+
+
+def test_lookup_stops_without_the_tracking_branch(repo: Path) -> None:
+    assert "git fetch" in _stops(lambda: _lookup(repo, base="gone")).detail
+
+
+def test_lookup_stops_on_a_shallow_clone(repo: Path, tmp_path: Path) -> None:
+    _commit(repo, "second")
+    clone = tmp_path / "clone"
+    git_sandbox.sh(tmp_path, "clone", "-q", "--depth", "1", repo.as_uri(), str(clone))
+    assert "--unshallow" in _stops(lambda: _lookup(clone)).detail
+
+
+def test_lookup_reports_a_git_failure_as_a_precondition(tmp_path: Path) -> None:
+    _stops(lambda: _lookup(tmp_path))
+
+
+class _CountingGit:
+    """`lookup` が使う `Git` の操作を、git を起動せずに返し、起動 1 回にあたる操作を数える。"""
+
+    def __init__(self, entries: list, store: dict, log: list) -> None:
+        self.entries = entries
+        self.store = store
+        self.log = log
+        self.started: list[str] = []
+
+    @contextlib.contextmanager
+    def isolated(self, objects: Path, id_length: int):
+        yield self
+
+    def commit_or_none(self, ref: str) -> str:
+        self.started.append("rev-parse")
+        return BASE
+
+    def history_start(self) -> tuple[bool, Path, str]:
+        self.started.append("rev-parse")
+        return False, Path("objects"), DELETE
+
+    def name_status_log(self, include, exclude) -> list:
+        self.started.append("log")
+        return self.log
+
+    def tree_entries(self, commit: str, prefix: str) -> list:
+        self.started.append("ls-tree")
+        if self.entries is None:
+            raise GitError("git ls-tree が失敗（終了コード 128）: fatal: not a tree object")
+        return self.entries
+
+    def objects(self, *names: str) -> list:
+        self.started.append("cat-file")
+        return [self.store.get(name) for name in names]
+
+    def blobs(self, *names: str) -> list:
+        return [got[1] if got is not None and got[0] == "blob" else None for got in self.objects(*names)]
+
+
+BASE, KEPT, DELETE = "b" * 40, "c" * 40, "d" * 40
+OLD, NINE_ID = "1" * 40, "9" * 40
+
+
+def _counting(entries, store=None, log=()) -> _CountingGit:
+    return _CountingGit(entries, store or {}, list(log))
+
+
+def _counted_lookup(tmp_path: Path, git: _CountingGit, *numbers: int) -> rd.Lookup:
+    return docs.lookup(numbers or (7,), root=tmp_path, git=git, repo="o/r", base="main", remote="origin")
+
+
+def test_lookup_reads_the_history_and_the_base_tree_within_the_limit(tmp_path: Path) -> None:
+    # 番号が増えても、git の起動は起点の解決・履歴・ツリーの一覧・本文の読み出しの各 1 回以下
+    store = {
+        OLD: ("blob", _doc_text(7).encode()),
+        NINE_ID: ("blob", _doc_text(9).encode()),
+        f"{KEPT}:issues": ("tree", {"issue-7-requirements.md": ("100644", OLD)}),
+        f"{DELETE}:issues": ("tree", {}),
+    }
+    log = [(DELETE, (KEPT,), [("D", PATH, OLD, "100644")])]
+    git = _counting([("100644", "blob", NINE_ID, NINE)], store, log)
+    got = _counted_lookup(tmp_path, git, 7, 9, 10, 11)
+    assert {n: (d.source, d.commit) for n, d in got.docs.items()} == {7: ("history", KEPT), 9: ("tree", BASE)}
+    assert got.missing == (10, 11)
+    assert Counter(git.started) == {"rev-parse": 2, "log": 1, "ls-tree": 1, "cat-file": 2}
+
+
+def test_lookup_does_not_take_an_unreadable_base_tree_as_absent(tmp_path: Path) -> None:
+    # 部分クローンでツリーが手元に無ければ、要求仕様書が無いとはみなさず、git の失敗を示す 1 行で止まる
+    detail = _stops(lambda: _counted_lookup(tmp_path, _counting(None))).detail
+    assert "not a tree object" in detail and "\n" not in detail
+
+
+def test_lookup_does_not_take_an_unreadable_body_as_absent(tmp_path: Path) -> None:
+    detail = _stops(lambda: _counted_lookup(tmp_path, _counting([("100644", "blob", OLD, PATH)]))).detail
+    assert PATH in detail and BASE in detail and "\n" not in detail
+
+
+def test_lookup_reads_only_the_names_of_the_numbers(tmp_path: Path) -> None:
+    entries = [
+        ("100644", "blob", OLD, "issues/issue-78-requirements.md"),
+        ("100644", "blob", OLD, "issues/issue-7-8-requirements.md"),
+        ("100644", "blob", OLD, "issues/issue-007-requirements.md"),
+        ("100644", "blob", OLD, "issues/issue-7-design.md"),
+    ]
+    git = _counting(entries, {OLD: ("blob", b"broken \xff")})
+    assert _counted_lookup(tmp_path, git, 7, 8) == rd.Lookup({}, (7, 8))
+
+
+def test_find_returns_each_doc_once_in_the_given_order(tmp_path: Path) -> None:
+    _write(tmp_path)
+    _write(tmp_path, NINE, 9)
+    assert [d.issue for d in docs.find([9, 7, 9], **_kw(tmp_path))] == [9, 7]
+
+
+def test_find_stops_on_a_missing_number(repo: Path) -> None:
+    _write(repo)
+    error = _stops(lambda: docs.find([7, 9], **_kw(repo)), "incomplete")
+    assert [g["name"] for g in error.gaps] == ["#9"]
+    assert all(g["kind"] and g["reason"] for g in error.gaps)
+
+
+def test_worktree_candidates_match_whole_numbers(tmp_path: Path) -> None:
+    for path, number in (("issues/issue-78-requirements.md", 78), ("issues/issue-7-8-requirements.md", 7)):
+        _write(tmp_path, path, number)
+    assert docs.worktree_candidates(tmp_path, frozenset({7, 8})) == {}
+
+
+def test_worktree_candidates_stop_when_the_root_cannot_be_opened(tmp_path: Path) -> None:
+    # 作業場所の根を開けなければ、要求仕様書が無いとは読まずに止まる
+    assert "no-such" in _stops(lambda: docs.worktree_candidates(tmp_path / "no-such", frozenset({7}))).detail
+
+
+def test_worktree_candidates_without_the_folder_are_empty(tmp_path: Path) -> None:
+    assert docs.worktree_candidates(tmp_path, frozenset({7})) == {}
+
+
+def _link(target: Path, repo: Path) -> None:
+    kept = repo / "kept.md"
+    target.rename(kept)
+    target.symlink_to(kept)
+
+
+def _link_folder(target: Path, repo: Path) -> None:
+    target.parent.rename(repo / "kept")
+    target.parent.symlink_to(repo / "kept")
+
+
+@pytest.mark.parametrize(
+    ("spoil", "kind"),
+    [
+        (_link, "symlink"),
+        (_link_folder, "symlink"),
+        (lambda target, repo: target.chmod(0o666), "foreign"),
+        (lambda target, repo: target.parent.chmod(0o777), "shared"),
+    ],
+)
+def test_worktree_candidates_do_not_read_an_unsafe_file(tmp_path: Path, spoil, kind: str) -> None:
+    spoil(_write(tmp_path), tmp_path)
+    assert kind in _stops(lambda: docs.worktree_candidates(tmp_path, frozenset({7}))).detail
+
+
+def test_worktree_candidates_do_not_read_a_file_with_an_acl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _write(tmp_path)
+    monkeypatch.setattr(worker_paths, "has_acl", lambda fd: True)
+    monkeypatch.setattr(worker_paths.os, "fdopen", lambda *a, **k: pytest.fail("内容を読んだ"))
+    assert "acl" in _stops(lambda: docs.worktree_candidates(tmp_path, frozenset({7}))).detail
+
+
+def test_worktree_candidates_read_a_file_writable_by_the_private_group(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _write(tmp_path).chmod(0o664)
+    _write(tmp_path, NINE, 9).chmod(0o664)
+    monkeypatch.setattr(worker_paths_open, "_private_group", lambda gid: True)
+    assert list(docs.worktree_candidates(tmp_path, frozenset({7, 9}))) == [PATH, NINE]
+
+
+def test_tree_candidates_read_regular_files_and_stop_on_a_link(repo: Path) -> None:
+    _write(repo).chmod(0o755)
+    _write(repo, "issues/issue-78-requirements.md", 78)
+    at = _commit(repo, "executable")
+    assert list(docs.tree_candidates(Git(repo), at, frozenset({7}))) == [PATH]
+    (repo / PATH).unlink()
+    (repo / PATH).symlink_to("issue-78-requirements.md")
+    linked = _commit(repo, "link")
+    _stops(lambda: docs.tree_candidates(Git(repo), linked, frozenset({7})))
+    assert list(docs.tree_candidates(Git(repo), linked, frozenset({78}))) == ["issues/issue-78-requirements.md"]
+
+
+def test_tree_candidates_stop_on_a_directory_of_the_name(repo: Path) -> None:
+    (repo / PATH).mkdir(parents=True)
+    (repo / PATH / "x.md").write_text("x\n", encoding="utf-8")
+    at = _commit(repo, "directory")
+    _stops(lambda: docs.tree_candidates(Git(repo), at, frozenset({7})))

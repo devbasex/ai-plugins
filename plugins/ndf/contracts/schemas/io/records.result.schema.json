@@ -76,6 +76,11 @@
             "type": "string",
             "description": "語を決められない理由（spec）か、記録・判定の理由（cleanup-stage・close-check）"
           },
+          "source": {
+            "type": "string",
+            "enum": ["worktree", "history", "tree", "release"],
+            "description": "要求仕様書を読んだ先（requirements show）。作業場所・このブランチで消した要求仕様書の最後の内容・起点コミットのツリー・リリースしたバージョンの順"
+          },
           "files": {
             "type": "array",
             "items": {
