@@ -15,12 +15,9 @@
 from __future__ import annotations
 
 import graphlib
-import hashlib
-import json
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
 from typing import Any, Optional
 
 import sqlalchemy as sa
@@ -32,111 +29,32 @@ from ndf.contracts.worker_kinds import PRODUCT_VERSION, store_kind_of
 from ndf.core import branch_strategy, production_delivery
 from ndf.progress import lane, model, store
 from ndf.progress.lane import launch, liveness, machine
+from ndf.progress.plan.files import (
+    LANE_SCHEMA as LANE_SCHEMA,
+    PARALLEL_PLAN as PARALLEL_PLAN,
+    PLAN_KINDS as PLAN_KINDS,
+    PLAN_LABELS as PLAN_LABELS,
+    PLAN_SCHEMA as PLAN_SCHEMA,
+    SPRINT_PLAN as SPRINT_PLAN,
+    SPRINT_PLAN_SCHEMA as SPRINT_PLAN_SCHEMA,
+    PlanFile as PlanFile,
+    PlanInputError as PlanInputError,
+    PlanInputs as PlanInputs,
+    _refuse_if as _refuse_if,
+    plan_digest as plan_digest,
+    plan_kind as plan_kind,
+    read_doc as read_doc,
+    read_inputs as read_inputs,
+    read_plan_file as read_plan_file,
+)
 
 # 結果 JSON の tool の名前（サブコマンドのモジュール `cli` の名前から引く）。`ndf.cli` を `cli` の名で束ねると、
 # 副モジュール `ndf.progress.plan.cli` を読む前の `from ndf.progress.plan import cli` が `ndf.cli` を返す
 TOOL = top.tool_of(f"{__name__}.cli")
-# 並列開発計画とレーンの設定の形（レーンは同じファイルの $defs）と、スプリント実行計画の形
-PLAN_SCHEMA = "workflow/parallel-plan.schema.json"
-LANE_SCHEMA = PLAN_SCHEMA + "#/$defs/lane"
-SPRINT_PLAN_SCHEMA = "workflow/sprint-plan.schema.json"
-# 計画のファイルの種類 → 種類を決める最上位の欄とスキーマ（種類の語は created の source.kind に書く値と同じ）
-PARALLEL_PLAN, SPRINT_PLAN = "parallel_plan", "sprint_plan"
-PLAN_KINDS = {PARALLEL_PLAN: ("lanes", PLAN_SCHEMA), SPRINT_PLAN: ("works", SPRINT_PLAN_SCHEMA)}
-PLAN_LABELS = {PARALLEL_PLAN: "並列開発計画", SPRINT_PLAN: "スプリント実行計画"}
 # 回答が載ってから conductor が next を打たないまま、止まりとして知らせるまでの秒の方針（contracts/limits/）
 ANSWER_NEXT = "parallel-run.answer-next"
 # リクエストの行のキーの接頭辞（request-1・request-2…）
 REQUEST_PREFIX = "request-"
-
-
-class PlanInputError(contracts.ContractError):
-    """計画の設定（plan.json）かレーンの設定が読めない・形が違う。"""
-
-
-# --- 設定の読み込み ------------------------------------------------------------------------------
-
-
-def _json_of(path: Path, label: str) -> Any:
-    """ファイルを JSON として読む。読めなければ `PlanInputError`。"""
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise PlanInputError(f"{label} {path} を JSON として読めない: {exc}") from exc
-
-
-def _checked(doc: Any, path: Path, schema: str, label: str) -> dict[str, Any]:
-    """形のバージョンを先に比べ（読めるバージョンより新しければ `InternalError` の precondition）、次にスキーマで形を確かめる。"""
-    found = doc.get("version") if isinstance(doc, dict) else None
-    readable = contracts.load_schema(schema.partition("#")[0])["properties"]["version"]["const"]
-    if type(found) is int and found > readable:
-        raise internal.InternalError("precondition", f"新しいバージョンの{label} {path} を古い NDF が読んだ。プラグインを更新する")
-    errs = contracts.schema_errors(doc, schema)
-    if errs:
-        raise PlanInputError(f"{label} {path} の形が違う: {'; '.join(errs)}")
-    return doc
-
-
-def read_doc(path: Path, schema: str, label: str) -> dict[str, Any]:
-    """設定の JSON を読み、形を確かめて返す。形のバージョンが読めるバージョンより新しければ `InternalError`（precondition）。"""
-    return _checked(_json_of(path, label), path, schema, label)
-
-
-@dataclass(frozen=True)
-class PlanFile:
-    """読んだ計画のファイル 1 つ。`kind` は `PLAN_KINDS` の種類、`digest` は中身の要約（`plan_digest`）。"""
-
-    kind: str
-    doc: dict[str, Any]
-    path: Path
-    digest: str
-
-
-@dataclass(frozen=True)
-class PlanInputs:
-    """作成に渡した計画のファイル。`head` は先頭のファイル、`sprint_plans` は続くスプリント実行計画の名前 → ファイル。"""
-
-    head: PlanFile
-    sprint_plans: dict[str, PlanFile]
-
-
-def plan_kind(doc: Any, path: Path) -> str:
-    """最上位の欄（`lanes` か `works`）で、計画のファイルの種類を決める。どちらも無いか両方あれば `PlanInputError`。"""
-    found = [kind for kind, (key, _) in PLAN_KINDS.items() if isinstance(doc, dict) and key in doc]
-    if len(found) != 1:
-        raise PlanInputError(f"計画のファイル {path} は lanes か works のどちらか 1 つを持つ")
-    return found[0]
-
-
-def plan_digest(doc: Mapping[str, Any]) -> str:
-    """計画の中身の要約（キーの順と空白によらない JSON の SHA-256 の 16 進）。"""
-    text = json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def read_plan_file(path: Path) -> PlanFile:
-    """計画のファイル 1 つを、JSON・種類・形のバージョン・形の順に確かめて読む。"""
-    doc = _json_of(path, "計画のファイル")
-    kind = plan_kind(doc, path)
-    checked = _checked(doc, path, PLAN_KINDS[kind][1], PLAN_LABELS[kind])
-    return PlanFile(kind, checked, path, plan_digest(checked))
-
-
-def read_inputs(paths: Sequence[Path]) -> PlanInputs:
-    """先頭の計画のファイルと、続くスプリント実行計画を読む。並びの形と、同じ名前のファイルが無いこと（I34 の (4)）を確かめる。"""
-    head = read_plan_file(paths[0])
-    if head.kind == SPRINT_PLAN and len(paths) > 1:
-        raise PlanInputError(f"単独のスプリント実行計画 {head.path} は 1 つだけを受け付ける（続けてファイルを渡さない）")
-    rest = [read_plan_file(p) for p in paths[1:]]
-    wrong = [str(f.path) for f in rest if f.kind != SPRINT_PLAN]
-    if wrong:
-        raise PlanInputError(f"並列開発計画の後に続けるのはスプリント実行計画だけ: {', '.join(wrong)}")
-    files = [head, *rest]
-    named: dict[str, list[str]] = {}
-    for f in files:
-        named.setdefault(f.doc["name"], []).append(str(f.path))
-    _refuse_if([f"同じ名前 {n} の計画のファイルが 2 つある（I34）: {', '.join(ps)}" for n, ps in named.items() if len(ps) > 1])
-    return PlanInputs(head, {f.doc["name"]: f for f in rest})
 
 
 def lane_inputs(decl: dict[str, Any]) -> list[dict[str, Any]]:
@@ -343,11 +261,6 @@ def plan_id(repo: str, name: str) -> str:
 def _append(conn: sa.Connection, pid: str, drafts: list[model.EventDraft]) -> list[int]:
     events = store.read_events(conn, pid)
     return store.append_events(conn, pid, drafts, events[-1].seq if events else 0)
-
-
-def _refuse_if(errs: list[str]) -> None:
-    if errs:
-        raise model.Refused("; ".join(errs))
 
 
 def _plan_errors(conn: sa.Connection, pid: str) -> list[str]:
