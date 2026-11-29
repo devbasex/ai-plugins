@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -551,6 +552,12 @@ def _merge_without_waiting_reads_a_queued_check_once(monkeypatch, capsys, last_r
     """--no-wait は、ランナーの割り当てを待つチェックも 1 回だけ読み、マージせずに ci_pending で返す。"""
     hub = _use(monkeypatch, merge_hub.MergeHub(statuses={merge_hub.HEAD: "queued"}))
     _approve(hub)
+
+    def _never_sleep(seconds: float) -> None:
+        raise AssertionError(f"--no-wait で {seconds} 秒待とうとした")
+
+    # 待ちに入る回帰を、実時間で待たずにその場で落とす
+    monkeypatch.setattr(ci_cli, "Watch", functools.partial(ci_cli.Watch, sleep=_never_sleep))
     args = ["merge", "--pr", "7", "--production-gate", "stale", "--approved-head", merge_hub.HEAD, "--approved-base", "main"]
     code = ci_cli.main([*args, "--required", "pytest", "--no-wait"])
     found = _out(capsys, last_result)

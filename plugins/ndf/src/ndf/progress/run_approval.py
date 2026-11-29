@@ -302,7 +302,10 @@ def _finish_held_stage(d: Hands, v: View, m: Move, got: approval_decide.Standing
         detail = (
             f"承認した設計 PR がマージされていない。承認済みのコミット {got.head} をマージしてから ndf progress next {v.machine_id} を打つ"
         )
-        return result.stopped(TOOL, "precondition", detail, next=result.command(TOOL, "next", v.machine_id))
+        # マージの引数は、今の対象と照らして有効と判定した承認の対象から渡す（呼び手が回答を選び直して比べないように）
+        target = {"pr": approval_decide.target_pr(v, m.stage, m.step.gate), "head": got.head, "base": got.base}
+        metrics = {k: value for k, value in target.items() if value is not None}
+        return result.stopped(TOOL, "precondition", detail, next=result.command(TOOL, "next", v.machine_id), metrics=metrics)
     reason = f"手で終えた工程の承認（回答の事象 {m.event.seq}）を読んだ"
     payload = {"output": m.progress.held_finish["output"], "approval": m.event.seq, **released}
     done = model.EventDraft(FINISHED, ACTOR, m.stage.name, reason=reason, payload=payload, rev=v.rev)

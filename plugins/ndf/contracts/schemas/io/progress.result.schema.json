@@ -78,6 +78,18 @@
           "type": "string",
           "description": "モード（show）"
         },
+        "pr": {
+          "type": "integer",
+          "description": "有効な承認の対象の設計 PR の番号（next が未マージの設計 PR の前で precondition で止まったとき）"
+        },
+        "head": {
+          "type": "string",
+          "description": "有効な承認の対象の設計 PR の HEAD の SHA（pr と同じとき）"
+        },
+        "base": {
+          "type": "string",
+          "description": "有効な承認の対象の設計 PR のマージ先（pr と同じとき）"
+        },
         "history": {
           "type": "array",
           "items": {

@@ -117,11 +117,14 @@ def _merge_parser(sub: Any) -> None:
     )
     m.add_argument("--test", action="append", default=[], help="--required で待つときのテストのチェックの名前")
     wait = m.add_mutually_exclusive_group()
-    wait.add_argument("--budget", type=float, help="--required で待つ合計の秒")
+    wait.add_argument("--budget", type=float, help="--required で待つ合計の秒。--no-wait とは同時に渡せない")
     wait.add_argument(
         "--no-wait",
         action="store_true",
-        help="--required のチェックを 1 回だけ読み、結論が出ていなければ待たずに ci_pending で返す（ランナーの割り当ての待ちでも待たない）",
+        help=(
+            "--required のチェックを 1 回だけ読み、結論が出ていなければ待たずに ci_pending で返す（ランナーの割り当ての待ちでも待たない）。"
+            "--budget とは同時に渡せない（--required には、--budget か --no-wait の一方だけを渡す）"
+        ),
     )
     m.set_defaults(run=_merge)
 
