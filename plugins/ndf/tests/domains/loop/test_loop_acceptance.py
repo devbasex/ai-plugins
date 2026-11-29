@@ -219,6 +219,54 @@ def test_record_stops_as_incomplete_when_the_row_keeps_being_reverted(issue, loo
     assert [g["name"] for g in got["gaps"]] == ["7:1", "7:2"]
 
 
+def _reverting_to(issue: dict[str, Any], monkeypatch: pytest.MonkeyPatch, prior: str) -> list[str]:
+    # ロックの外の書き手が、書いた直後に本文を毎回 prior へ戻し続ける。書こうとした本文を返す
+    tried: list[str] = []
+
+    def write(cwd: Path, n: int, body: str) -> None:
+        tried.append(body)
+        issue["body"] = prior
+
+    monkeypatch.setattr(acceptance, "write_body", write)
+    issue["body"] = prior
+    return tried
+
+
+def test_unsettled_record_reports_each_gap_the_detail_and_the_items_of_the_last_body(issue, loop, monkeypatch):
+    # 当て直す回数を変えると detail の回数と書く回数が追う。items は最後に読んだ本文（記録の前）から数える
+    monkeypatch.setattr(acceptance, "reapply_limit", lambda: 2)
+    tried = _reverting_to(issue, monkeypatch, BODY)
+    got = _record(loop, "--pre-merge", "1=pytest", "--post-release", "2")
+    assert got["status"] == "stopped" and got["cause"]["kind"] == "incomplete"
+    reason = "書いた記録が本文から消され続けた"
+    assert got["gaps"] == [
+        {"kind": "criterion", "name": "7:1", "reason": reason},
+        {"kind": "criterion", "name": "7:2", "reason": reason},
+    ]
+    assert got["cause"]["detail"] == ("#7: 当て直しを 2 回しても条件 [1, 2] の記録が本文にそろわない（ロックの外の書き手が上書きしている）")
+    assert got.get("items", []) == [] and len(tried) == 3
+
+
+def test_unsettled_record_names_only_the_criteria_missing_and_counts_the_rows_kept(issue, loop, monkeypatch):
+    # 条件 1 は前の record の記録が残り、条件 2 だけが消され続ける
+    prior = acc.recorded_body(BODY, RUN, DOC7.path, DOC7.criteria, {1: "pytest"}, [])
+    _reverting_to(issue, monkeypatch, prior)
+    got = _record(loop, "--pre-merge", "1=pytest", "--post-release", "2")
+    assert got["cause"]["kind"] == "incomplete" and [g["name"] for g in got["gaps"]] == ["7:2"]
+    assert "条件 [2] の記録が本文にそろわない" in got["cause"]["detail"]
+    assert f"当て直しを {acceptance.reapply_limit()} 回しても" in got["cause"]["detail"]
+    assert got["items"] == [{"kind": "criterion", "name": "1", "result": "マージ前", "means": "pytest"}]
+
+
+def test_unsettled_record_counts_a_row_with_other_means_as_missing(issue, loop, monkeypatch):
+    # 本文に条件 1 の行があっても、手段が今回と違えばそろっていない。items には本文に残った行（古い手段）を返す
+    prior = acc.recorded_body(BODY, RUN, DOC7.path, DOC7.criteria, {1: "古い手段"}, [])
+    _reverting_to(issue, monkeypatch, prior)
+    got = _record(loop, "--pre-merge", "1=新しい手段")
+    assert [g["name"] for g in got["gaps"]] == ["7:1"]
+    assert got["items"] == [{"kind": "criterion", "name": "1", "result": "マージ前", "means": "古い手段"}]
+
+
 def test_show_returns_the_counted_rows_and_the_rows_left_uncounted(issue, loop):
     _record(loop, "--pre-merge", "1=pytest", "--post-release", "2")
     issue["docs"] = {7: _doc(7, "1 つ目（直した）", "2 つ目", "3 つ目（手動確認（マージ前）: arm64 で建てる）")}
