@@ -321,11 +321,19 @@ graph TD
     会話のセッションは、手順 4 の表の「`stopped`（`approval_stale` 以外）で `next` がある」の行のとおり、その `next` を打つ
   - 上限に当たったら、`--wait-run` と同じく `stopped`（`ci_pending`）で `next` を返さない
 - **期限切れや実行が見つからない後の確かめ直し**: 待ちの期限切れと、起動した実行が一覧に見つからない停止は、配布の内容も承認も変わっていない。ここで承認を取り直させると、ワークフローの都合で利用者に操作を求めることになる（Value 1）。そこで、同じ承認のまま、今の状態を確かめ直す経路を持つ
-  - 会話のセッションは、セッションを入れ替えた後や利用者が進み具合を尋ねたときに、同じ `--approval` で待ちのフラグを付けない `dispatch-merge` を 1 回打つ。自動で繰り返しては打たない
-  - `dispatch-merge` は、PR が未マージなら、まず承認が今も有効かを見る（上の「`dispatch-merge` の打ち直し」と同じ判定）。有効でなければ `approval_stale` を返す。承認を取り直すのはこの場合だけである
-  - 有効なら、実行の一覧と PR の状態から上の表のとおり返す。マージまで済んでいれば `done` を返す。期限を過ぎた後に未完了の実行かキューの PR があれば、待ちのコマンドを返しても直ちに期限に当たるだけなので、`next` を返さずに `stopped`（`ci_pending`）で今の実行の URL と状態を返す。同じ承認の実行がまだ 1 件も無ければ（見つからなかった起動が実行を作っていなかった場合）、期限も起動し直しの上限もまだ数え始めていないので、表のとおり起動の要求を送る
-  - 期限を過ぎた後に実行が失敗で終わっていたときは、起動し直しの上限に当たった場合と同じく `stopped` で `next` を返さない
-  - 試験では、`--wait-run` が期限で止まった後に、実行が成功で終わって PR がマージされた状態で待ちのフラグを付けない `dispatch-merge` を打つと、承認を取り直さずに `done` を返すことを確かめる。まだ実行中なら、起動の要求を送らずに `next` 無しの `stopped` を返すことも確かめる
+  - 確かめ直しには、起動の要求を送らない `ndf release-steps dispatch-merge --repo <R> --pr <N> --approval <ID> --recheck` を使う。待ちのフラグを付けない `dispatch-merge` で確かめ直すと、同じ承認の実行が一覧に無いときに起動の要求を送る。起動の要求が受け付けられた後に実行が一覧に見えない場合と、起動の要求をまだ送っていない場合を、一覧だけでは見分けられないので、利用者が進み具合を尋ねるたびに起動の要求と Actions の実行が 1 回ずつ増えうるためである
+  - 会話のセッションは、セッションを入れ替えた後や利用者が進み具合を尋ねたときに、同じ `--approval` で `--recheck` を 1 回打つ。自動で繰り返しては打たない
+  - `--recheck` は、PR が未マージなら、まず承認が今も有効かを見る（上の「`dispatch-merge` の打ち直し」と同じ判定）。有効でなければ `approval_stale` を返す。承認を取り直すのはこの場合だけである
+  - 有効なら、実行の一覧と PR の状態から上の表のとおりに判定する。期限は上の「期限の起点」のとおり一覧から決める。表で起動の要求を送らない行は、表のとおりに返す（`done`、または `running`・`queued` と待ちのコマンドの `next`）。期限を過ぎた後に未完了の実行かキューの PR があれば、待ちのコマンドを返しても直ちに期限に当たるだけなので、`next` を返さずに `stopped`（`ci_pending`）で今の実行の URL と状態を返す
+  - 表で起動の要求を送る行に当たったときは、送らずに次のとおり返す
+
+    | 状態 | 返すもの |
+    | --- | --- |
+    | 同じ承認の実行が一覧に 1 件も無い | `stopped`（`ci_pending`）で、`next` を返さない。理由には、同じ承認の実行が一覧に無いことと、Actions の画面で確かめることを書く。利用者が Actions の画面でも実行が無いと確かめたときだけ、会話のセッションは待ちのフラグも `--recheck` も付けない `dispatch-merge` を 1 回打つ（起動の要求を送る） |
+    | 同じ承認の実行があり、期限の前 | `stopped` と、`next` に `--deadline` を持つ、待ちのフラグを付けない `dispatch-merge`（起動し直すかと上限を上の表で決める） |
+    | 同じ承認の実行があり、期限の後（実行が失敗で終わっていた場合を含む） | 起動し直しの上限に当たった場合と同じく `stopped` で、`next` を返さない |
+
+  - 試験では、`--wait-run` が期限で止まった後に、実行が成功で終わって PR がマージされた状態で `--recheck` を打つと、承認を取り直さずに `done` を返すことを確かめる。まだ実行中なら、起動の要求を送らずに `next` 無しの `stopped` を返すことも確かめる。`--wait-listed` が上限で止まった後に、同じ承認の実行が一覧に無い状態で `--recheck` を打つと、起動の要求を送らずに `next` 無しの `stopped` を返すことも確かめる
 
   - CD の `outputs.stale` は Actions の実行の記録にしか残らず、会話のセッションからは読めない。`--wait-run` は、CD と同じ関数で自分で判定し直して `outputs.stale` を返すので、実行の記録を読まずに手順 4 の表へ進める
 - `outputs.run_id`（整数）と `outputs.run_url`（文字列）は、`result.schema.json` の `outputs` に足す
@@ -877,7 +885,7 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
    | `answer`（却下）がキューから外せずに `TrailError` | 却下は記録した。PR がキューに残っている | 結果の `next`（却下への `answer --resume`）に `--by user` を足して打つ |
    | `dispatch-merge`（`--wait-run` を含む）が `approval_stale` と `outputs.stale: user` | 承認の後に HEAD・マージ先・設定の版のどれかが変わった | 上の「`ndf ci merge` が `approval_stale`」の行と同じく、資料と質問を作り直して提示し、手順 2 で回答を取り直す |
    | `dispatch-merge`（`--wait-run`・`--wait-listed`・`--wait-queue` を含む）が `stopped`（`approval_stale` 以外）で `next` がある | 実行が失敗した（PR がマージ済みで戻す PR か記録が残った場合を含む）か、`--wait-queue` の待つ PR がキューを出た | 結果の `next`（起動し直すかを決める `dispatch-merge`）を打つ |
-   | `dispatch-merge`（待ちのコマンドを含む）が `stopped`（`ci_pending`）で `next` が無い | 通算の待ちの期限に当たったか、起動した実行が一覧に見つからない。配布の内容も承認も変わっていない | 理由の実行の URL を利用者に伝え、自動では打ち直さない。承認は取り直さない。セッションを入れ替えた後や利用者が進み具合を尋ねたときに、同じ `--approval` で待ちのフラグを付けない `dispatch-merge` を 1 回打ち、結果のとおりに進む（「期限切れや実行が見つからない後の確かめ直し」）。`approval_stale` が返ったときだけ、上の `approval_stale` の行へ進む |
+   | `dispatch-merge`（待ちのコマンドを含む）が `stopped`（`ci_pending`）で `next` が無い | 通算の待ちの期限に当たったか、起動した実行が一覧に見つからない。配布の内容も承認も変わっていない | 利用者に確かめる先を伝え、自動では打ち直さない。理由に実行の URL があるときは、その URL を伝える。実行が一覧に見つからず URL が無いときは、対象のリポジトリ（`dispatch-merge` の `--repo` に渡したリポジトリ）の Actions の画面を案内する。承認は取り直さない。セッションを入れ替えた後や利用者が進み具合を尋ねたときに、同じ `--approval` で `dispatch-merge --recheck` を 1 回打ち、結果のとおりに進む（「期限切れや実行が見つからない後の確かめ直し」）。`approval_stale` が返ったときだけ、上の `approval_stale` の行へ進む |
    | `dispatch-merge`（待ちのコマンドを含む）が `stopped`（`ci_pending` 以外）で `next` が無い | 同じ承認での起動し直しの上限に当たった（期限を過ぎた後に実行が失敗した場合を含む） | 理由の実行の URL を利用者に伝え、自動では打ち直さない。原因を直した後は、上の「`ndf ci merge` が `approval_stale`」の行と同じく資料と質問を作り直して提示し、手順 2 で回答を取り直す |
    | 会話のセッションが工程の外で起動した CD（`release-steps merge`）が、`outputs.stale: mvv` を返して承認待ち（`dispatch-merge` の経路では `--wait-run` が同じ `outputs.stale: mvv` を返す） | 更新の前の MVV 判定か、判定の後に設定が変わった MVV 判定しか無い。工程の外なので、MVV 判定を取り直す工程が無い | `release-steps materials` を今と同じ引数に `--out <ファイル>` を添えて打ち、`ndf document-rebuild gate` で質問を組み直す。`present --material <ファイル>` で提示し、手順 2 で利用者の回答（`--by user`）を取る |
 
@@ -1102,7 +1110,7 @@ sequenceDiagram
 ## 影響と危険
 
 - **働く範囲**: NDF の製品全体（利用先のリポジトリでも働く）。ai-plugins 自身の版上げの PR では、質問の文は変わらず、`answer` が書く証跡も今と同じ正本だけである（workflow がマージするので写しは書かない）。ただし、提示のコメントの行が増え、回答の後に `.ndf/project.json` を変えると承認を取り直すようになる（下の「壊れうる箇所」）。版を上げない `main` 宛ての PR では、`release-steps answer` が写しを 1 件足す
-- **プロジェクトごとに違うもの**: 設定（`branch_strategy.release` の `form`・`tag`・`github_release`・`cd`（新しい `merge_on` を含む）・`deliveries`、`approval.via`・`merge.actor`・`merge.method`・`merge.commit`・`release_strategy`、`ci.required_checks`）で受ける。プロジェクトごとの値を受ける引数は足さない。足す引数（`answer` の `--presentation`・`--after`・`--resume`・`--judged-base`・`--judged-config`、`present` の `--reask`、`dispatch-merge` の `--approval`・`--wait-run`・`--wait-listed`・`--wait-queue`）は、`present`・`answer`・MVV 判定の経路が返すコマンドに入る値だけである
+- **プロジェクトごとに違うもの**: 設定（`branch_strategy.release` の `form`・`tag`・`github_release`・`cd`（新しい `merge_on` を含む）・`deliveries`、`approval.via`・`merge.actor`・`merge.method`・`merge.commit`・`release_strategy`、`ci.required_checks`）で受ける。プロジェクトごとの値を受ける引数は足さない。足す引数（`answer` の `--presentation`・`--after`・`--resume`・`--judged-base`・`--judged-config`、`present` の `--reask`、`dispatch-merge` の `--approval`・`--wait-run`・`--wait-listed`・`--wait-queue`・`--deadline`・`--recheck`）は、`present`・`answer`・MVV 判定の経路が返すコマンドに入る値だけである
 - **当たるモード**: リリース承認ゲートを持つモード（`standard`・`light` ほか）
 - **壊れうる箇所**:
   - `release-steps answer` を呼ぶ既存の経路（オーガナイザー（複数のレーンの計画を受け持ち、人へ問う窓口になるセッション）がまとめて出すリリース・`waiting.md` の手順）で、結果の `outputs` が増え、同じ回答の打ち直しが正本を重ねなくなる。読む側は `state` だけを読むので影響しない。実装で呼び出し元を検索して確かめる
