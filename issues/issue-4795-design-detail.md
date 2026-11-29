@@ -456,8 +456,8 @@ plugins/ndf/
 | `present` | 同上 | 変更 | `(hub: GitHub, number: int, material: str, pair: ConfigPair, merger: Merger, reask: bool = False) -> Presented` | 却下の保留の確かめ → 古い形の分岐 → 資料の照合 → 提示を省く判定 → 提示の順に進む |
 | `Shown` | 同上 | 変更 | `NamedTuple(head, material_sha256=None, presentation: Optional[int]=None, after: Optional[str]=None, judged: Optional[Fixed]=None)` | 回答のコマンドが運ぶ値 |
 | `Answered` | 同上 | 新設 | `NamedTuple(judgment, merge_approval: Optional[str], dequeue: Optional[str], origin: int)` | `answer` と `resume` の結果 |
-| `answer` | 同上 | 変更 | `(hub: GitHub, number: int, value: str, by: str, shown: Shown, pair: ConfigPair, merger: Merger, writer: str = WRITER_ANSWER) -> Answered` | 照合し、正本を書き、有効かを読み直し、写しを作り、却下ならキューから外す |
-| `resume` | 同上 | 新設 | `(hub: GitHub, number: int, origin: int, pair: ConfigPair, merger: Merger) -> Answered` | 元の回答から写しだけを補い、却下ならキューから外す |
+| `answer` | 同上 | 変更 | `(hub: GitHub, number: int, value: str, by: str, shown: Shown, pair: ConfigPair, merger: Merger, writer: str = WRITER_ANSWER) -> Answered` | 照合し、正本を書き、有効かを読み直す。却下なら、写しより先に `hub.dequeue` を直接呼んでキューから外す（`dequeue_recorded` は使わない）。その後に写しを作る |
+| `resume` | 同上 | 新設 | `(hub: GitHub, number: int, origin: int, pair: ConfigPair, merger: Merger) -> Answered` | 元の回答から写しだけを補い、却下なら `dequeue_recorded` で確かめた項目にだけキューから外す |
 | `rejected_hold` | 同上 | 新設 | `(comments: Sequence[Authored], viewer: Viewer, pair: ConfigPair, merger: Merger) -> Optional[int]` | 設計文書の「資料の照合で止まる場合の却下の再開」の 5 つの条件がそろえば、却下の正本の ID を返す |
 | `judged` | 同上 | 変更 | `(hub: GitHub, pull: Pull, now: Now, human_only: bool = False) -> Read` | CD の判定に判定の時点の値を渡す |
 | `Now` | `domains/release/approval_decide.py` | 新設 | `NamedTuple(head: str, fixed: Fixed, timeline: Optional[Timeline] = None)` | 判定の時点の HEAD と 4 行と、古い形の記録のときだけ読むタイムライン |
@@ -474,7 +474,8 @@ plugins/ndf/
   - 副作用: 提示するときだけ投稿 1 回。古い形の記録があるときだけタイムラインの GraphQL 1 回
 - `answer`
   - 事前条件: `by == "user"` なら `shown.presentation` と `shown.after` がある。`by == "mvv"` なら `shown.judged` がある
-  - 事後条件: 照合（提示が最新か・4 行・書き手）が 1 つでも通らなければ、どちらの証跡も書かずに `TrailError`（MVV 判定は `JudgmentStale`）。正本を書いた後の読み直しで自分が有効な最新の回答でなければ写しを書かずに `TrailError`。却下では、写しより先に `hub.dequeue` を直接呼ぶ。`dequeue_recorded` は呼ばない（項目を確かめない呼び出し）
+  - 事後条件: 照合（提示が最新か・4 行・書き手）が 1 つでも通らなければ、どちらの証跡も書かずに `TrailError`（MVV 判定は `JudgmentStale`）。正本を書いた後の読み直しで自分が有効な最新の回答でなければ写しを書かずに `TrailError`。却下では、写しより先に `hub.dequeue` を `entry_at` なしで直接呼ぶ。`dequeue_recorded` は呼ばず、外す意図と結果の記録も書かない。外す処理と写しの投稿は、片方が失敗してももう片方を試みる
+    - 直接呼んでよい理由: この呼び出しは、却下の正本を書き、読み直しで却下が有効な最新の回答だと確かめた直後に行う。そのため、その時点でキューにある項目は、どれも却下より前の承認から入ったもので、外すのが正しい。項目を確かめて守る相手（却下より後の承認で入れ直した項目）がまだ無いので、追加時刻の確認も、新しい承認の側が入れ直すための意図と結果の記録も要らない（設計文書の「確かめた項目にだけ外す」の、渡す値が無い呼び出し）。`resume` は、時間を置いて打たれ、その間に後の承認で入れ直された項目がありうるので、`dequeue_recorded` を使う
   - 副作用: 正本・写しの投稿と、却下のときだけキューの GraphQL
 - `resume`
   - 事後条件: 写しの対象と `reaches` は元の提示が固定した値から取る。却下では、4 行の照合が通らなくても、後の承認が無ければ `dequeue_recorded` で確かめた項目にだけ外す。後の承認があれば `superseded`
@@ -491,7 +492,8 @@ plugins/ndf/
 | `answer` | MVV 判定の後に変わった | HEAD・マージ先・設定 | `--presented`・`--judged-*` と `pair` の比較 | 止める（`JudgmentStale`） | `stopped`（`approval_stale`）と `routes.retry` | 工程が流し直す |
 | `answer` | 写しを書けない | REST の失敗 | `write_answer_row` | 正本を残して止める | `stopped`、`outputs.merge_approval: failed`、`next` に `--resume` | `--resume` で補う |
 | `resume` | 写しをまた書けない | REST の失敗が続く | `write_answer_row` | 正本を残して止める | `stopped`、`outputs.merge_approval: failed`、`next` 無し。理由に正本が残ることと写しを補うコマンドを書く | 自動では打ち直さない。原因を直した後に理由のコマンドか `present` から続ける |
-| `answer`・`resume` | キューから外せない | GraphQL の失敗 | `hub.dequeue`・`dequeue_recorded` | 正本を残して止める | `stopped`、`outputs.dequeue: failed`、`next` に却下への `--resume` | `--resume` で外す |
+| `answer` | キューから外せない | GraphQL の失敗 | `hub.dequeue`（直接の呼び出し） | 正本を残し、写しの投稿を試みてから止める | `stopped`、`outputs.dequeue: failed`、`next` に却下への `--resume` | `--resume` で外す（`--resume` は `dequeue_recorded` を使う） |
+| `resume` | キューから外せない | GraphQL の失敗 | `dequeue_recorded` | 正本を残して止める | `stopped`、`outputs.dequeue: failed`、`next` に却下への `--resume` | `--resume` で外す |
 | `answer`・`resume` | 外す前にマージされた | キューが先に完了した | `Dequeued.merged` | 止める（`TrailError`） | 理由にマージコミットの SHA | 戻せない。利用者へ伝える |
 
 ### 処理の手順
