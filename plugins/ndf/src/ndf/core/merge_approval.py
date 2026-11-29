@@ -233,8 +233,8 @@ def write_merge_row(
 
 def _user_rejected(rows: Sequence[MergeRow], target: MergeTarget) -> bool:
     """`target` への利用者の最新の行（`rows` は古い順）が却下か。"""
-    latest = [r.answer for r in rows if r.by == USER_BY and r.target.same(target)][-1:]
-    return latest == [REJECTED]
+    latest = next((r.answer for r in reversed(rows) if r.by == USER_BY and r.target.same(target)), None)
+    return latest == REJECTED
 
 
 def _already_written(rows: Sequence[MergeRow], row: MergeRow, latest_only: bool | None) -> bool:
