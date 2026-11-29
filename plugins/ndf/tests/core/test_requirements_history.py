@@ -290,13 +290,16 @@ def test_branch_deleted_stops_when_both_sides_changed_the_merged_away_content(re
 
 
 def test_branch_deleted_stops_on_a_shallow_clone(repo: Path, tmp_path: Path) -> None:
-    _start(repo)
+    base = _start(repo)
     head = _commit(repo, "next")
     clone = tmp_path / "shallow"
     git_sandbox.sh(tmp_path, "clone", "-q", "--depth", "1", "--branch", "work", repo.as_uri(), str(clone))
+    # 起点が HEAD と異なるので削除を探す範囲があり、浅い履歴では探せない
     with pytest.raises(RequirementsError, match="unshallow") as caught:
-        history.branch_deleted(git.Git(clone), head, frozenset({7}))
+        history.branch_deleted(git.Git(clone), base, frozenset({7}))
     assert caught.value.cause == "precondition"
+    # 起点が HEAD と同じなら探す範囲は空なので、浅い履歴でも止まらない
+    assert history.branch_deleted(git.Git(clone), head, frozenset({7})) == {}
 
 
 def test_branch_deleted_reports_a_git_failure_as_a_precondition(tmp_path: Path) -> None:
