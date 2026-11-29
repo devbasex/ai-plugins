@@ -95,7 +95,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | `contracts/limits/test-run.test.json` | 変更 | テスト 1 回の上限を cross-review も読む | — | — | `read_by` に `ndf.domains.crossreview.round_tests` を足す |
 | `contracts/schemas/io/cross-review.result.schema.json` | 変更 | `items` の `kind` に `test` を足す | — | — | — |
 | `contracts/schemas/io/cross-review.args.schema.json`・`docs/contracts/commands.md` | 変更（生成） | `--state-dir` を必須から外した引数の定義を反映する | `cli._parser` | — | — |
-| `skills/cross-review/SKILL.md`・`skills/cross-review/docs/01-state-and-review.md`・`skills/cross-review/docs/02-fix-and-rotation.md` | 変更 | 保存先・続きの実行・責了・巻き直しの打ち直しの手順を書き直す | — | — | — |
+| `skills/cross-review/SKILL.md`・`skills/cross-review/docs/01-state-and-review.md`・`skills/cross-review/docs/02-fix-and-rotation.md` | 変更 | 保存先・続きの実行・責了と、PR を巻き直した（閉じて出し直した。`02-fix-and-rotation.md` の「PR を巻き直す」）後に `run` を打ち直す手順を書き直す | — | — | — |
 | `docs/glossary/glossary.json`・`docs/glossary/ndf-cross-review.md` | 変更 | 設計文書の「用語」の 4 語を反映する | — | — | — |
 
 ## 保存先の決定（`store`・`cli`・`settings`）
@@ -265,10 +265,10 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 - `next_slot`
   - 事後条件: 通常の枠が残れば `kind: normal` で、`last` は残りが 1 のときだけ真。`extend` が真（前のラウンドが critical で延長へ進む）なら `kind: extension`・`last: True`。通常の枠が 0 で再開で `retry_used` が 0 なら `kind: retry`・`last: True`。止まったラウンドが延長で延長の枠が残れば `kind: extension`
 - `ending`
-  - 事後条件: 次のとおり
+  - 事後条件: 次のとおり（上から順に当てる）
+    - どのラウンドでも、テストが `failed` のままなら、下の 2 つより先に `test_failed`
     - 最後でないラウンド: 修正かテストの修正が入れば None（`changes_required` のまま次へ）、入らずテストが通れば `converged`
     - 最後のラウンド: `PreFix.STOP` なら `max_rounds`。critical で修正が入れば None（延長へ）。critical でなく、修正が入りテストが通り、自己レビューがあれば `signed_off`、自己レビューが無ければ `errored`。修正が入らずテストが通れば `converged`
-    - テストが `failed` のままなら `test_failed`
 
 ### 異常系の処理
 
@@ -322,7 +322,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | `pre_fix` | 判定 1〜3 の各行 | 上限 3 で critical がある最後のラウンドについて、次の 4 件。通常の枠の最後のラウンドで延長の記録 0（`extension_left` 3）なら `FIX`。延長のラウンドで延長の記録 1（今のラウンドを引いて `extension_left` 1）なら `FIX`。延長のラウンドで延長の記録 2（今のラウンドを引いて `extension_left` 0）なら `STOP`。`retry` のラウンドで延長の記録 3（`extension_left` 0）なら `STOP` | — |
 | `ending` | 「最後のラウンドと責了」の表の 4 行 | 指摘 0 件でテストの修正だけが入った最後のラウンドは `signed_off` | 自己レビューが無ければ `errored` |
 | `tests_resume` | HEAD も条件も同じなら真 | HEAD が同じで相手役が違えば偽 | — |
-| `normalize_legacy` | すべてのラウンドに `run: 1`・`kind: normal` | 先行 3（上限 4）は `normal`・`last` 真、先行 4 は `retry` | — |
+| `normalize_legacy` | すべてのラウンドに `run: 1`・`kind: normal` | 判定待ちの記録より前に記録済みのラウンドが 3 つ（上限 4）なら、判定待ちの記録は `normal`・`last` 真。4 つなら `retry` | — |
 
 ## 範囲（`round_scope`・`changes`・`reviewing`）
 
@@ -351,7 +351,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | --- | --- | --- | --- | --- | --- | --- |
 | `merged_since` | `git merge-tree` が終了コード 1 | 衝突 | 終了コード | 既定値で続ける（衝突したファイルだけ `<start>..<head>` にし、その塊を「帰属を判定できない」と記録する） | `warnings` に衝突したファイルの数 | 無し |
 | `merged_since` | `git merge-tree` が 0・1 以外か、git が 2.38 より古い | 引数の誤り・git のバージョン | `GitError` | 止める | `precondition`（git のバージョンと理由） | 作業場所は変えていない。git を上げて打ち直す |
-| `start_of` | `signed_off.commit` が HEAD の祖先でない | 巻き直しで履歴が変わった | `g.is_ancestor` | 既定値で続ける（`rounds[].head` を起点にする） | 無し | 無し |
+| `start_of` | `signed_off.commit` が HEAD の祖先でない | PR の巻き直し（閉じて出し直すこと）などで履歴が書き換わった | `g.is_ancestor` | 既定値で続ける（`rounds[].head` を起点にする） | 無し | 無し |
 
 ### 処理の手順
 
@@ -442,7 +442,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | `run_round_tests` | `round_tests.py` | 新設 | `(run: TestRun, start: str, carried: Sequence[str], fix: Callable[[Sequence[Executed]], bool]) -> dict[str, Any]` | 選ぶ → 実行する → 失敗なら `fix` で直させて選び直す、を回数の上限まで回し、`rounds[].tests` の記録を返す |
 
 - `select`
-  - 事後条件: `Selection.files` は `related.picked_in` の結果と `carried` の和を辞書順に並べたもの。`runs` は `scoped.scoped_runs(suites, files)`、`unrunnable` はその残りのうち、テストのファイルであるもの。`unmapped` は `PickedTests.unmapped` の数
+  - 事後条件: `Selection.files` は `related.picked_in` の結果と `carried` の和を辞書順に並べたもの。`runs` は `scoped.scoped_runs(suites, files)`、`unrunnable` は、`files` のうち `scoped_runs` のどのコマンドにも入らなかった残りのファイルで、テストのファイルであるもの。`unmapped` は `PickedTests.unmapped` の数
   - 副作用: `git diff --name-only --no-renames <start> <head>` の起動・テストのファイルの読み取り
 - `launchable`
   - 事後条件: 先頭が `名前=値` か、先頭の語が `$`・`` ` ``・`'`・`"`・`\`・`~`・`*`・`?`・`[` を含むか、シェルの組み込みか予約語なら None（確かめない）。`/` を含まない名前は `shutil.which(名前, path=path_env)` が None なら理由を返す。`/` を含むパスは `os.access(パス, X_OK)` が偽なら理由を返す。語の切り出しは `shlex.split` で、切り出せなければ None
@@ -662,12 +662,14 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 
 | 順 | 呼ぶもの | 条件 |
 | --- | --- | --- |
-| 1 | `_prepare_round`（範囲）・`round_ci.read_round_ci` | いつも |
-| 2 | `_round_results`・`_enter_raised`・`journal.apply_resolved`・`journal.park_merged`・`_origins` | `_tests_resume` が偽のとき（真なら 1 と 2 を飛ばして 5 へ） |
+| 1 | `_prepare_round`（範囲）・`round_ci.read_round_ci` | `_tests_resume` が偽のとき |
+| 2 | `_round_results`・`_enter_raised`・`journal.apply_resolved`・`journal.park_merged`・`_origins` | `_tests_resume` が偽のとき |
 | 3 | `rounds_decide.critical_like`・`rounds_decide.pre_fix` | 2 の後 |
 | 4 | `_fix_required`（`extra` に CI の失敗と、最後のラウンドで critical が無ければ `self_review` の求め） | `pre_fix` が `FIX` |
-| 5 | `_round_tests`（起点は `round_scope.start_of`） | `pre_fix` が `STOP` 以外 |
+| 5 | `_round_tests`（起点は `round_scope.start_of`） | `pre_fix` が `STOP` 以外か、`_tests_resume` が真のとき |
 | 6 | `_record_fixes`・`_sign_off`・`rounds_decide.ending` | いつも（`STOP` なら `ending` が `max_rounds` を返す） |
+
+`_tests_resume` が真のときは、1〜4 を飛ばして 5 から始める。
 
 - `_drive_rounds` の繰り返しの終わる条件: `_round` が終わり方を返したとき、`rounds_decide.next_slot` が None を返したとき（終わり方は `max_rounds`）
 - `_reusable` は `plan` の前に呼び、`plan` へ真偽を渡す。真なら相手役を起動せずに `_summary(…, reused=True)` を返す（今のまま）
