@@ -149,14 +149,18 @@ def _lane_kind(decl: Mapping[str, Any]) -> str:
     return "sprint" if "sprint_plan" in decl else lane_inputs(dict(decl))[0]["kind"]
 
 
-def lane_payload(decl: Mapping[str, Any], machine_id: str, sprint_plan: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
+def lane_payload(
+    decl: Mapping[str, Any],
+    machine_id: str,
+    sprint_plan: Optional[Mapping[str, Any]] = None,
+    seeds: Sequence[lane.RowSeed] = (),
+) -> dict[str, Any]:
     """計画のステートマシンのレーンの行（`lane_added` の値）。
 
-    スプリント実行計画 `sprint_plan` を指すレーンは、触る場所を作業の触る場所の和にし、指した計画の名前と目標を足す（#4550）。
+    スプリント実行計画 `sprint_plan` を指すレーンは、触る場所を、作業の順に並べ済みの行の種 `seeds`（`lane_seeds`）の触る場所の
+    和にし、指した計画の名前と目標を足す（#4550）。作業の順は `lane_seeds` で 1 回だけ決め、ここでは計算し直さない。
     """
-    touches = (
-        decl["touches"] if sprint_plan is None else list(dict.fromkeys(t for w in work_order(sprint_plan["works"]) for t in w["touches"]))
-    )
+    touches = decl["touches"] if sprint_plan is None else list(dict.fromkeys(t for s in seeds if s.touches is not None for t in s.touches))
     body = {"machine_id": machine_id, "kind": _lane_kind(decl), "touches": touches}
     body["after"] = _after_of(decl)
     if "repo" in decl:
@@ -364,7 +368,7 @@ def create_plan(
     lane_ids = {d["name"]: model.machine_id("lane", repo, lane.lane_table_name(name, d["name"])) for d in doc["lanes"]}
     drafts = [model.EventDraft("created", "organizer", lane.PLAN_ROW, payload=plan_payload(doc, source))]
     for d in doc["lanes"]:
-        body = lane_payload({**d, "after": resolved[d["name"]][0]}, lane_ids[d["name"]], _pointed(d, given))
+        body = lane_payload({**d, "after": resolved[d["name"]][0]}, lane_ids[d["name"]], _pointed(d, given), seeds[d["name"]])
         drafts.append(model.EventDraft("lane_added", "organizer", d["name"], payload=body))
     drafts += [model.EventDraft("plan_started", "organizer")] if start else []
     store.create_machine(conn, ("plan", repo, name), None, None, drafts)
@@ -437,6 +441,9 @@ def move_row(conn: sa.Connection, pid: str, src: tuple[str, str], dest: str, rea
     row = next((r for r in rows[from_lane] if r.key == key), None)
     if row is None:
         raise model.Refused(f"レーン {from_lane} に行 {key} は無い")
+    if row.work is not None:
+        # 移す先へ渡すのは入力だけで、作業の名前・触る場所と、この行を待つ after を移せない（#4550。移し方は lane add --replace で入る）
+        raise model.Refused(f"レーン {from_lane} の行 {key} は作業 {row.work} から作った行で、move で移せない")
     lane.cancel_row(conn, pid, from_lane, key, lane.RowChange("organizer", f"レーン {dest} へ移す: {reason}"))
     return lane.add_row(conn, pid, dest, row.input, lane.RowChange("organizer", f"レーン {from_lane} の行 {key} から移した: {reason}"))
 

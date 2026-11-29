@@ -541,6 +541,30 @@ def test_the_two_plans_make_lanes_whose_rows_are_the_works_in_order(opened, tmp_
     assert lane.wakeable_lanes(view, rows) == [("lfac", "r1")]
 
 
+def test_a_row_made_from_a_work_is_not_moved_to_another_lane(opened, refused):
+    # 移す先へは入力しか渡せず、作業の名前・触る場所と、その行を待つ after が移らない（移し方は lane add --replace で入る）
+    with store.transaction(opened) as conn:
+        pid = plan.create_plan(conn, REPO, P1, True, {"s2400": S2400})
+    assert "review-scope" in refused(opened, lambda conn: plan.move_row(conn, pid, ("lfac", "r1"), "ldoc", "ldoc で流す"))
+    _, rows = _view(opened, pid)
+    assert [r.state for r in rows["lfac"]] == ["pending", "pending"] and len(rows["ldoc"]) == 1
+
+
+def test_cli_start_does_not_resume_a_plan_that_init_made_from_the_two_plans(no_git, capsys, tmp_path):
+    # start は渡したファイルと保存済みの計画を比べないので、作業から作った計画は、比べる再開が入るまで起動しない
+    _cli(capsys, "init", str(_write(tmp_path / "p1.json", P1)), str(_write(tmp_path / "s2400.json", S2400)))
+    other = {
+        "version": 1,
+        "name": "p1",
+        "rules": [],
+        "lanes": [{"name": "x", "touches": ["src/"], "input": {"kind": "loop", "loop": "lx"}}],
+    }
+    code, out = _cli(capsys, "start", _plan_file(tmp_path / "other.json", other))
+    assert out["cause"]["kind"] == "refused" and code != 0
+    _, out = _cli(capsys, "status", "p1")
+    assert out["metrics"]["state"] == "pending"
+
+
 def test_works_are_lined_up_after_what_they_wait_for_then_by_the_file_order():
     # I35: ファイルの並びが b・a・c で b が c の後なら、a・c・b に並ぶ
     works = [work("b", [1], after=("c",)), work("a", [2]), work("c", [3])]

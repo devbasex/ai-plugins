@@ -101,12 +101,27 @@ def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[s
         pid = create_plan(conn, repo, doc, start, sprint_plans, source)
     elif start:
         pid = existing["id"]
+        _refuse_unmatched_start(conn, pid, doc["name"])
         start_plan(conn, pid)
     else:
         raise model.Refused(f"計画 {doc['name']} のステートマシンは既にある", current_id=existing["id"])
     view, _ = lane.read_plan(conn, pid)
     summary = f"計画 {view.name} のステートマシンを作った（{model.label(view.state)}・レーン {len(view.lanes)}）"
     return _ok(summary, plan_id=pid, plan=view.name, state=view.state)
+
+
+def _refuse_unmatched_start(conn: sa.Connection, pid: str, name: str) -> None:
+    """`init` が並列開発計画とスプリント実行計画から作った計画を、`start` の再開で断る（#4550）。
+
+    `start` は渡したファイルと保存済みの計画の中身を比べないまま、同じ名前の計画を起動する。作業から作った計画では、渡した
+    ファイルに無い作業が動き出す。中身の要約を比べる再開（実装計画の Task 5）を入れるまで、この経路を断る。
+    """
+    view, _ = lane.read_plan(conn, pid)
+    if view.source is not None:
+        raise model.Refused(
+            f"計画 {name} は並列開発計画かスプリント実行計画から作ったので、start で再開できない（中身を比べる再開は後の変更で入る）",
+            current_id=pid,
+        )
 
 
 def _cmd_status(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
@@ -341,7 +356,14 @@ def parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="action", required=True)
     init = sub.add_parser("init")
     init.add_argument("plan_file", help="並列開発計画か、単独のスプリント実行計画のファイル")
-    init.add_argument("sprint_plan_files", nargs="*", help="並列開発計画のレーンが指すスプリント実行計画のファイル")
+    init.add_argument(
+        "sprint_plan_files",
+        nargs="*",
+        help=(
+            "先頭に並列開発計画を渡すときは、レーンが参照するスプリント実行計画のファイルをすべて続けて渡す。"
+            "先頭にスプリント実行計画を渡すときは、追加のファイルを渡さない"
+        ),
+    )
     sub.add_parser("start").add_argument("plan_file")
     sub.add_parser("status").add_argument("plan")
     sub.add_parser("run").add_argument("plan")
