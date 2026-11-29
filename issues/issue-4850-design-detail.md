@@ -259,6 +259,9 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 - `plan`
   - 事前条件: `rounds` は `store.progress_broken` を通った並び。`reusable` は `drive._reusable` の結果
   - 事後条件: `RunPlan.normal` は通常の枠（通し番号 1 は `max_rounds`、ほかは 1）、`normal_used`・`extension_used`・`retry_used` は同じ `run` の記録済みのラウンドの `kind` ごとの数。枠は記録から数え直すので、再開で戻らない
+- `pre_fix`
+  - 事前条件: `extension_left` は、この修正を相手役が読む延長のラウンドを、今のラウンドの後にあといくつ回せるかの数。呼び出し元の `drive._drive_rounds` が `max_rounds - extension_used` から、`slot.kind` が `extension` なら 1 を引いて渡す（今のラウンドはまだ `rounds[]` に記録されておらず、`extension_used` に入っていないため。設計文書「実行の通し番号と枠」）。`normal`・`retry` のラウンドでは引かない
+  - 事後条件: `slot.last` が真で `critical` が真なら、`extension_left` が 0 のとき `STOP`、1 以上のとき `FIX`
 - `next_slot`
   - 事後条件: 通常の枠が残れば `kind: normal` で、`last` は残りが 1 のときだけ真。`extend` が真（前のラウンドが critical で延長へ進む）なら `kind: extension`・`last: True`。通常の枠が 0 で再開で `retry_used` が 0 なら `kind: retry`・`last: True`。止まったラウンドが延長で延長の枠が残れば `kind: extension`
 - `ending`
@@ -316,7 +319,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | `plan` | 「実行の通し番号と枠」の表の行ごとに 1 件（設計文書の例の 6 行を含む） | 上限 4 で通常 3 を記録して `changes_required`・修正あり・`last` 偽 → 再開で残り 1。`retry` を使った後の `errored` → 新しい通し番号 | `last` を持たない移したラウンドの `changes_required` は `CONTINUE` |
 | `next_slot` | 通常の枠の最後のラウンドだけ `last` が真 | 延長の枠をちょうど使い切ると None | 延長の枠が 0 で `extend` が真なら `ValueError` |
 | `critical_like` | critical の行・重要度の無い行・足すべき内容のどれか 1 つで真 | major だけなら偽 | 尺度に無い重要度は真 |
-| `pre_fix` | 判定 1〜3 の各行 | 延長の枠の残りが 1 なら `FIX`、0 なら `STOP` | — |
+| `pre_fix` | 判定 1〜3 の各行 | 上限 3 で critical がある最後のラウンドについて、次の 4 件。通常の枠の最後のラウンドで延長の記録 0（`extension_left` 3）なら `FIX`。延長のラウンドで延長の記録 1（今のラウンドを引いて `extension_left` 1）なら `FIX`。延長のラウンドで延長の記録 2（今のラウンドを引いて `extension_left` 0）なら `STOP`。`retry` のラウンドで延長の記録 3（`extension_left` 0）なら `STOP` | — |
 | `ending` | 「最後のラウンドと責了」の表の 4 行 | 指摘 0 件でテストの修正だけが入った最後のラウンドは `signed_off` | 自己レビューが無ければ `errored` |
 | `tests_resume` | HEAD も条件も同じなら真 | HEAD が同じで相手役が違えば偽 | — |
 | `normalize_legacy` | すべてのラウンドに `run: 1`・`kind: normal` | 先行 3（上限 4）は `normal`・`last` 真、先行 4 は `retry` | — |
