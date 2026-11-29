@@ -171,6 +171,35 @@ def test_cli_has_no_limits_subcommand_and_no_plans_option(no_git, capsys, tmp_pa
     assert "plans" not in out["items"][0]
 
 
+_LANE_KEYS = ("lane", "state", "after")
+_ROW_KEYS = ("row", "state", "label", "input", "sprint_id")
+
+
+def _shown(items):
+    """status の項目のうち、#4550 の前からある欄だけ（足した欄を除いて比べる）。"""
+    return [{**{k: i[k] for k in _LANE_KEYS}, "rows": [{k: r[k] for k in _ROW_KEYS} for r in i["rows"]]} for i in items]
+
+
+def test_a_plan_of_input_and_rows_lanes_starts_and_shows_its_status_as_before(no_git, capsys, tmp_path):
+    # #4550: スプリント実行計画を使わない今の形の計画は、今どおり作られて起動し、status の欄も変わらない
+    first = {"name": "a", "touches": ["src/a"], "input": {"kind": "loop", "loop": "la"}}
+    body = _doc(first, _decl("b", [[1], [2]], touches=("src/b",), after=("a",)))
+    code, out = _cli(capsys, "start", _plan_file(tmp_path / "plan.json", body))
+    assert code == 0 and out["metrics"]["state"] == "running"
+    _, out = _cli(capsys, "status", "p6")
+    pending = {"state": "pending", "label": "未着手", "sprint_id": None}
+    assert _shown(out["items"]) == [
+        {"lane": "a", "state": "pending", "after": [], "rows": [{"row": "r1", "input": first["input"], **pending}]},
+        {
+            "lane": "b",
+            "state": "waiting_after",
+            "after": ["a"],
+            "rows": [{"row": f"r{n}", "input": {"kind": "sprint", "issues": [n]}, **pending} for n in (1, 2)],
+        },
+    ]
+    assert out["metrics"]["wakeable"] == [["a", "r1"]]
+
+
 def test_row_moved_to_another_lane(opened):
     pid = _two(opened)
     with store.transaction(opened) as conn:
