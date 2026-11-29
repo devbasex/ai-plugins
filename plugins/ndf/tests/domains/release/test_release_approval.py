@@ -355,6 +355,38 @@ def test_sync_without_diff_is_done_but_other_422_raises() -> None:
         _lander(hub, False, []).land(7)
 
 
+def test_sync_reuses_the_pr_a_parallel_run_made_between_read_and_create() -> None:
+    """#4795: 別の PR の merge の実行が、読んでから作るまでの間に戻す PR を作ると、作る要求の 422 の後に読み直して使う。"""
+    hub = FakeHub(pulls={7: pull(merged=True), 9: pull(number=9, base="develop")})
+    listed = iter([[], [{"number": 9}]])
+    rest = hub.rest
+
+    def racing(method: str, path: str, payload: Any = None, params: Any = None) -> Any:
+        if (method, path) == ("GET", "/repos/o/r/pulls"):
+            hub.requests.append((method, path, payload))
+            return next(listed)
+        return rest(method, path, payload, params)
+
+    hub.rest = racing  # type: ignore[method-assign]
+    hub.responses[("POST", "/repos/o/r/pulls")] = GitHubError("Validation Failed: A pull request already exists", 422)
+    done = _lander(hub, False, []).land(7)
+    assert done.merged and done.sync_pr == 9 and hub.merged == [9]
+
+
+def test_sync_counts_the_pr_a_parallel_run_merged_first_as_done() -> None:
+    """#4795: 並んだ実行が同じ戻す PR を先にマージし、こちらのマージの要求が断られても、PR が入っていれば成功と扱う。"""
+    hub = FakeHub(pulls={7: pull(merged=True), 9: pull(number=9, base="develop")})
+    hub.responses[("GET", "/repos/o/r/pulls")] = [{"number": 9}]
+
+    def lost(number: int, **_: Any) -> MergeOutcome:
+        hub.pulls[number] = pull(number=number, base="develop", merged=True)
+        return MergeOutcome(False, "unknown", "Pull Request is not mergeable", HEAD)
+
+    hub.merge = lost  # type: ignore[method-assign]
+    done = _lander(hub, False, []).land(7)
+    assert done.merged and done.kind is None and done.sync_pr == 9
+
+
 # --- #3506: 迂回の設定（branch_strategy の merge.admin）のある本番のマージ ------------------------------------
 
 REVIEW_RULE = {"type": "pull_request", "parameters": {"required_approving_review_count": 1}}

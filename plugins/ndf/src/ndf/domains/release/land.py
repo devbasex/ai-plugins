@@ -775,19 +775,26 @@ class Lander:
                 )
             self.sleep(min(QUEUE_POLL_SECONDS, left))
 
-    def _open_sync(self) -> int | None:
-        """本番ブランチからベースブランチへ戻す PR の番号（開いたものがあれば使い直し、無ければ作る。差分が無ければ None）。
-
-        head は本番ブランチにする（リリースのブランチはマージの後に自動で消えることがある）。
-        """
+    def _found_sync(self) -> int | None:
+        """開いている、本番ブランチからベースブランチへ戻す PR の番号（無ければ None）。"""
         owner = self.hub.repo.partition("/")[0]
         found = self.hub.rest(
             "GET",
             f"/repos/{self.hub.repo}/pulls",
             params={"state": "open", "head": f"{owner}:{self.production}", "base": self.base},
         )
-        if isinstance(found, list) and found:
-            return int(found[0]["number"])
+        return int(found[0]["number"]) if isinstance(found, list) and found else None
+
+    def _open_sync(self) -> int | None:
+        """本番ブランチからベースブランチへ戻す PR の番号（開いたものがあれば使い直し、無ければ作る。差分が無ければ None）。
+
+        head は本番ブランチにする（リリースのブランチはマージの後に自動で消えることがある）。別の PR の merge の実行と並んで
+        動き（共通の workflow の `concurrency` は PR ごと・承認ごとに分ける。#4795）、読んでから作るまでの間に相手が同じ PR を
+        作ると、作る要求は 422 で断られる。差分が無い 422 のほかは開いた PR を読み直し、あればそれを使う。
+        """
+        number = self._found_sync()
+        if number is not None:
+            return number
         try:
             made = self.hub.rest(
                 "POST",
@@ -800,9 +807,14 @@ class Lander:
                 },
             )
         except GitHubError as exc:
-            if exc.status != UNPROCESSABLE or NOTHING_TO_SYNC_TEXT not in str(exc):
+            if exc.status != UNPROCESSABLE:
                 raise
-            return None
+            if NOTHING_TO_SYNC_TEXT in str(exc):
+                return None
+            number = self._found_sync()
+            if number is None:
+                raise
+            return number
         return int(made["number"])
 
     def _sync(self, pull: Pull, deadline: float, landed: Optional[str] = None) -> Landed:
@@ -820,6 +832,9 @@ class Lander:
         queued = rules is not None and rules.queue
         method = rules.queue_merge_method.lower() if queued and rules is not None and rules.queue_merge_method else SYNC_METHOD
         synced = self._merge(self.hub.pull(number), deadline, method, queue_only=queued)
+        if not synced.merged and synced.kind != MERGE_QUEUE_PENDING and self.hub.pull(number).merged:
+            # 並んだ別の PR の merge の実行が、同じ戻す PR を先にマージした（`_open_sync`）。入っていれば成功と扱う
+            synced = Landed(True, None, f"#{number} は既にマージ済み")
         detail = f"#{pull.number} をマージした。戻す PR: {synced.detail}"
         return synced._replace(sync_pr=number, detail=detail, production_sha=landed)
 
