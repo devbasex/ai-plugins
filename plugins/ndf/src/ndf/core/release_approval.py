@@ -20,7 +20,7 @@ from collections.abc import Sequence
 from typing import NamedTuple, Optional
 
 from ndf import identity
-from ndf.adapters.github import Authored
+from ndf.adapters.github import Authored, text_of
 from ndf.core.approval_words import ANSWERS, BY_LINE, HEAD_LINE, MVV_BY, REJECTED, USER_BY
 
 _NS = identity.FIXED_WORDS["workflow_namespace"]
@@ -276,6 +276,82 @@ def request_in(c: Authored, order: int) -> Optional[Presentation]:
     """コメント `c` を提示として読み、コメントの ID・書き手の ID・編集の有無を持たせる。"""
     got = parse_request(order, c.author, c.body)
     return got._replace(comment_id=c.comment_id, author_id=c.author_id, edited=c.edited) if got is not None else None
+
+
+def presented_material(body: str) -> str:
+    """提示のコメントの本文 `body` から、見出しの部分の後の承認資料（`render_request` が書いた資料）。"""
+    return body.split("\n\n", 1)[1] if "\n\n" in body else ""
+
+
+def legacy_presentation_of(answer: Trail, presented: Sequence[Presentation]) -> Optional[Presentation]:
+    """「回答した提示:」の行が無い古い形の利用者の回答 `answer` が結び付く提示（設計の「古い形の回答と提示の結び付け」）。
+
+    回答のコメントより前に投稿された提示のうち投稿の順で最も新しい提示で、HEAD と資料の SHA-256 が回答と同じものだけ。
+    満たさなければ None（どの提示にも結び付けず、承認にも却下にも数えない）。提示より前に投稿された回答は結び付けない。"""
+    if answer.presentation is not None or answer.by != USER_BY or answer.material is None:
+        return None
+    before = [p for p in presented if p.order < answer.order]
+    if not before:
+        return None
+    nearest = max(before, key=lambda p: p.order)
+    return nearest if nearest.head == answer.sha and nearest.material == answer.material else None
+
+
+class LinkedPull(NamedTuple):
+    """マージ先の設定のファイルを最後に変えたコミットに結び付いた PR（`associatedPullRequests`）。"""
+
+    base: str
+    merged: bool
+    merged_at: str
+
+
+class Timeline(NamedTuple):
+    """古い形の記録のときだけ読む、PR のタイムライン（コメントの投稿とマージ先の変更の順）と設定の履歴。
+
+    `items` は (種類, コメントの ID, 時刻) の古い順の並び（種類は `comment` か `base`。`base` のコメントの ID は 0）。
+    `config_pulls` は、マージ先のブランチで `.ndf/project.json` を最後に変えたコミットに結び付いた PR（読めなければ空）。"""
+
+    items: tuple[tuple[str, int, str], ...]
+    config_pulls: tuple[LinkedPull, ...]
+
+
+def _nodes(node: object, *path: str) -> list:
+    for key in path:
+        node = node.get(key) if isinstance(node, dict) else None
+    return [n for n in node if isinstance(n, dict)] if isinstance(node, list) else []
+
+
+def timeline_of(repository: object) -> Optional[Timeline]:
+    """タイムラインの照会の `repository` の値を読む。PR のタイムラインが無ければ None（読めない）。"""
+    pull = repository.get("pullRequest") if isinstance(repository, dict) else None
+    if not isinstance(pull, dict) or not isinstance(pull.get("timelineItems"), dict):
+        return None
+    items: list[tuple[str, int, str]] = []
+    for n in _nodes(pull, "timelineItems", "nodes"):
+        if n.get("__typename") == "BaseRefChangedEvent":
+            items.append(("base", 0, text_of(n.get("createdAt"))))
+        elif n.get("__typename") == "IssueComment" and isinstance(n.get("databaseId"), int):
+            items.append(("comment", n["databaseId"], text_of(n.get("createdAt"))))
+    history = _nodes(repository, "ref", "target", "history", "nodes")
+    linked = _nodes(history[0], "associatedPullRequests", "nodes") if history else []
+    pulls = tuple(LinkedPull(text_of(p.get("baseRefName")), p.get("merged") is True, text_of(p.get("mergedAt"))) for p in linked)
+    return Timeline(tuple(items), pulls)
+
+
+def legacy_settled(timeline: Timeline, comment_id: int, base: str) -> bool:
+    """古い形の提示 `comment_id` の後に、PR のマージ先も、マージ先 `base` の設定のファイルも変わっていないと証明できるか。
+
+    マージ先は、タイムラインで提示の投稿より後にマージ先の変更（`BaseRefChangedEvent`）が無いことで確かめる（条件 4）。
+    設定は、そのファイルを最後に変えたコミットに結び付いた PR のうち、`base` 宛てでマージ済みの PR の `mergedAt` が提示の
+    投稿時刻より前のときだけ変わっていないとする。コミットの日付と別のブランチ宛ての PR の `mergedAt` は、マージ先へ入った
+    時刻を表さないので使わない。提示がタイムラインに無い・当たる PR が無ければ偽（証明できない）。"""
+    at = next((i for i, item in enumerate(timeline.items) if item[0] == "comment" and item[1] == comment_id), None)
+    if at is None:
+        return False
+    if any(kind == "base" for kind, _, _ in timeline.items[at + 1 :]):
+        return False
+    posted = timeline.items[at][2]
+    return bool(posted) and any(p.base == base and p.merged and "" < p.merged_at < posted for p in timeline.config_pulls)
 
 
 def latest_presentation(presented: Sequence[Presentation], head: str) -> Optional[Presentation]:

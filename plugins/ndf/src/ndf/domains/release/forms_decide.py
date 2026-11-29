@@ -179,3 +179,41 @@ def _tag_part(f: ApprovalFacts, followed: bool) -> str:
     what = "タグと GitHub Release を" if f.github_release else "タグを"
     verb = "作って公開" if f.form.id == "package-plugin" else "作成"
     return verb.join((what, "し" if followed else ""))
+
+
+# NDF 11.0.52 までの承認資料の届き方の文が示した操作の表（`contracts/domains/release-forms-legacy.json`）
+LEGACY_TABLE = "release-forms-legacy"
+# 古い資料のうち引き継げるのは本番チャネルの資料だけ（資料の題で見分ける）と、届き方のセクションの見出し
+_LEGACY_TITLE = "# リリースの承認資料（production）"
+_REACH_HEADING = "## 届き方"
+
+
+def legacy_reach_lines(material: str) -> Optional[tuple[str, ...]]:
+    """NDF 11.0.52 までの承認資料 `material` の「## 届き方」のセクションの行（見出しの次から空行の前まで）。
+
+    資料の題が本番チャネルの資料でない・セクションが無ければ None（古い資料は本番チャネルの資料だけを引き継ぐ）。"""
+    lines = material.splitlines()
+    if not lines or lines[0] != _LEGACY_TITLE or _REACH_HEADING not in lines:
+        return None
+    rest = lines[lines.index(_REACH_HEADING) + 1 :]
+    end = rest.index("") if "" in rest else len(rest)
+    return tuple(rest[:end])
+
+
+def legacy_reach_matches(lines: Sequence[str], f: ApprovalFacts) -> bool:
+    """古い資料の届き方のセクションの行 `lines` が、今の事実 `f` と同じ操作と届け先を示すか（設計の「古い形の承認を引き継ぐ条件」の 1〜3）。
+
+    形の固定の文の行は古い文面の表の行と 1 字も違わずに一致しなければならない（読めない文の操作は分からない）。タグを作ると
+    示した文は今の設定の `tag` が値を持ち `github_release` も同じときだけ、作らないと示した文は `tag` が null のときだけ一致する。
+    届け先の行は、今の事実から同じ `delivery_line` で組んだ行と順を問わずに同じでなければならない。マージ先が本番でなければ偽。"""
+    if f.base != f.production or not lines or f.form.id not in facts.ids(LEGACY_TABLE):
+        return False
+    row = facts.row(LEGACY_TABLE, f.form.id)
+    if lines[0] != f"- 届き方: {f.form.label}: {row['text']}":
+        return False
+    if (f.tag is not None) != row["tag"] or (row["tag"] and f.github_release != row["github_release"]):
+        return False
+    if sorted(lines[1:]) != sorted(delivery_line(d) for d in (*f.automatic, *f.manual)):
+        return False
+    need = row["requires"]
+    return need == "any" or (need == "automatic" and bool(f.automatic)) or (need == "manual" and bool(f.manual))
