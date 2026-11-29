@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 
 from ndf import ci_cli
-from ndf.adapters import github
 from ndf.contracts import causes
 from ndf.core import merge_approval
 
@@ -128,83 +127,7 @@ def test_answer_writes_the_trail_row_of_the_record_and_the_current_pr(hub, tmp_p
     shown = _shown(repo=merge_hub.REPO.upper(), number="7", production=production)
     results = [_answer(tmp_path, capsys, last_result, _record(answer=answer), shown) for _ in range(2)]
     assert [code for code, _ in results] == [0, 0]
-    # 却下は書くたびに PR をマージキューから外す（打ち直しでも外すことだけはやり直す）
-    queue = {"dequeued": True} if answer == "rejected" else {}
-    assert [found["metrics"] for _, found in results] == [
-        {"answer": answer, "written": True, **queue},
-        {"answer": answer, "written": False, **queue},
-    ]
-    assert hub.dequeued == ([7, 7] if answer == "rejected" else [])
+    assert [found["metrics"] for _, found in results] == [{"answer": answer, "written": True}, {"answer": answer, "written": False}]
     assert results[0][1]["items"] == [{"kind": "pr", "number": 7}]
     target = merge_approval.MergeTarget(merge_hub.REPO, 7, "main", merge_hub.HEAD)
     assert merge_approval.merge_rows(hub, 7, hub.viewer()) == [merge_approval.MergeRow(answer, "user", target, production, RECORD_ID)]
-
-
-def test_answer_reports_a_rejection_it_could_not_take_out_of_the_merge_queue(hub, tmp_path, capsys, last_result):
-    """却下を書いた後に PR をマージキューから外せなければ、却下は記録したと分かる形で stopped を返す（キューは止まっていない）。"""
-    hub.dequeue_error = github.GitHubError("forbidden", status=403)
-
-    code, found = _answer(tmp_path, capsys, last_result, _record(answer="rejected"), _shown())
-
-    assert code != 0 and found["status"] == "stopped"
-    assert found["metrics"] == {"answer": "rejected", "written": True, "dequeued": False}
-    assert "マージキューから外せなかった" in found["cause"]["detail"]
-    target = merge_approval.MergeTarget(merge_hub.REPO, 7, "main", merge_hub.HEAD)
-    assert merge_approval.merge_rows(hub, 7, hub.viewer()) == [merge_approval.MergeRow("rejected", "user", target, True, RECORD_ID)]
-
-
-def test_answer_tells_a_rejection_could_not_stop_a_pr_merged_before_the_queue_was_read(hub, tmp_path, capsys, last_result):
-    """却下を書いた後のキューの照会で、PR がキューに無くもうマージされていれば、却下を記録したこととマージを止められなかったことを返す。"""
-    hub.queue_at_dequeue = merge_hub.pull(merged=True)
-
-    code, found = _answer(tmp_path, capsys, last_result, _record(answer="rejected"), _shown())
-
-    assert code == causes.exit_code("precondition") and found["cause"]["kind"] == "precondition"
-    assert found["metrics"] == {"answer": "rejected", "written": True, "dequeued": False}
-    assert "マージを止められなかった" in found["cause"]["detail"] and hub.dequeued == []
-
-
-def test_answer_tells_that_a_target_other_than_the_rejected_one_was_merged(hub, tmp_path, capsys, last_result):
-    """却下を書いた後、却下した対象と違う HEAD の PR がマージ済みなら、却下した対象はマージされていないと分けて返す。"""
-    hub.queue_at_dequeue = merge_hub.pull(head=merge_hub.OTHER, merged=True)
-
-    code, found = _answer(tmp_path, capsys, last_result, _record(answer="rejected"), _shown())
-
-    assert code == 0 and found["metrics"] == {"answer": "rejected", "written": True, "dequeued": True, "merged_other": True}
-    assert "却下した対象はマージされていない" in found["summary"] and hub.dequeued == []
-
-
-def test_answer_does_not_take_out_a_pr_queued_on_a_target_that_was_not_rejected(hub, tmp_path, capsys, last_result):
-    """回答を確かめた後に HEAD が変わってキューに入っていれば、却下していない変更のマージは止めない。"""
-    hub.queue_at_dequeue = merge_hub.pull(head=merge_hub.OTHER, queued=True)
-
-    code, found = _answer(tmp_path, capsys, last_result, _record(answer="rejected"), _shown())
-
-    assert code == 0 and found["metrics"] == {"answer": "rejected", "written": True, "dequeued": True}
-    assert hub.dequeued == []
-
-
-def test_retrying_a_rejection_after_the_user_approved_again_leaves_the_queue_alone(hub, tmp_path, capsys, last_result):
-    """投稿済みの却下を打ち直しても、その後に同じ対象が承認し直されていれば、キューを操作しない（証跡も重ねない）。"""
-    _answer(tmp_path, capsys, last_result, _record(answer="rejected"), _shown())
-    _answer(tmp_path, capsys, last_result, _record(presented_id="pid-2"), _shown(presented_id="pid-2"))
-    comments = len(hub.comments_of[7])
-
-    code, found = _answer(tmp_path, capsys, last_result, _record(answer="rejected"), _shown())
-
-    assert code == 0 and found["metrics"] == {"answer": "rejected", "written": False, "superseded": True}
-    assert hub.dequeued == [7] and len(hub.comments_of[7]) == comments
-
-
-def test_retrying_a_rejection_counts_an_approval_written_again_by_another_account(hub, tmp_path, capsys, last_result):
-    """個人の認証で書いた却下の後に、実行役の認証が同じ対象を承認し直していれば、個人の認証での打ち直しもキューを操作しない。"""
-    _answer(tmp_path, capsys, last_result, _record(answer="rejected"), _shown())
-    hub.login, hub.account_id = "runner[bot]", 2
-    _answer(tmp_path, capsys, last_result, _record(presented_id="pid-2"), _shown(presented_id="pid-2"))
-    hub.login, hub.account_id = "octocat", 1
-    comments = len(hub.comments_of[7])
-
-    code, found = _answer(tmp_path, capsys, last_result, _record(answer="rejected"), _shown())
-
-    assert code == 0 and found["metrics"] == {"answer": "rejected", "written": False, "superseded": True}
-    assert hub.dequeued == [7] and len(hub.comments_of[7]) == comments

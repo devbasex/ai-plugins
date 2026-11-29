@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
-from ndf.adapters import github, github_merge
+from ndf.adapters import github_merge
 from ndf.adapters.github import Authored, FileAt, MergeExpect, MergeOutcome, Pull, Viewer
 
 REPO = "o/r"
@@ -63,21 +63,8 @@ class MergeHub:
     # (workflow, コミット) → workflow の実行の一覧
     runs_of: dict[tuple[str, str], list[dict]] = field(default_factory=dict)
 
-    # 真なら MEMBER・COLLABORATOR の書き手の権限を読めない token（照会が 403・404）
-    permissions_unreadable: bool = False
-    # あれば、マージキューから外す要求がこの失敗で終わる
-    dequeue_error: Optional[Exception] = None
-    # あれば、マージキューから外す前の照会で読む PR（回答を確かめた後に HEAD・マージ先が変わったか、マージされた PR）
-    queue_at_dequeue: Optional[Pull] = None
-
     def trusts(self, authored: Authored) -> bool:
         return authored.association == "OWNER"
-
-    def trust_known(self, authored: Authored) -> Optional[bool]:
-        if self.permissions_unreadable and authored.association in ("MEMBER", "COLLABORATOR"):
-            self.calls.append("permission")
-            return None
-        return self.trusts(authored)
 
     def workflow_runs(self, workflow: str, *, branch: str, head_sha: str) -> list[dict]:
         self.calls.append("workflow_runs")
@@ -133,18 +120,11 @@ class MergeHub:
             return {"html_url": f"https://example.invalid/{number}"}
         return {}
 
-    def dequeue(self, number: int, keep: Optional[Callable[[str, str], bool]] = None) -> str:
-        """キューの状態は持たず、マージ済みでなく `keep` が偽なら外したとして記録する（`queue_at_dequeue` があれば、照会で読む PR）。"""
-        if self.dequeue_error is not None:
-            raise self.dequeue_error
-        now = self.queue_at_dequeue or self.pulls_of.get(number)
-        moved = keep is not None and now is not None and keep(now.base_ref, now.head_sha)
-        if now is not None and now.merged:
-            return github.DEQUEUE_MERGED_OTHER if moved else github.DEQUEUE_MERGED
-        if moved:
-            return github.DEQUEUE_KEPT
+    def dequeue(self, number: int, keep: Optional[Callable[[str, str], bool]] = None) -> None:
+        now = self.pulls_of.get(number)
+        if keep is not None and now is not None and keep(now.base_ref, now.head_sha):
+            return
         self.dequeued.append(number)
-        return github.DEQUEUE_LEFT
 
     def merge(
         self,

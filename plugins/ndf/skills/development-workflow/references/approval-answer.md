@@ -69,7 +69,7 @@ pace と MVV 判定の有無を問わない。利用者へ新しい確認は求�
 
 | 承認ゲート | 順序 |
 | --- | --- |
-| 設計 Pull Request のマージ | `終えた工程` を `ndf progress finish` で終える（設計の工程は回答待ちになる）→ `ndf progress next` の承認資料（「MVV 判定」の欄を持つ）と supervisor の `承認資料` を表の下の項目で比べ、承認の対象が一致するときだけ、両方を示して `next` が返した回答のコマンドで問う → 回答を記録する → [progress-tracking の「回答待ちの後の順序」](../../progress-tracking/SKILL.md#承認ゲートを持つ工程を手で終える)に従い、`ndf ci merge --pr <承認した PR> --approved-head <承認した HEAD> --approved-base <承認したマージ先> --production-gate stale` を打つ（承認した HEAD が既にマージ済みなら打たない。`approval_stale` で止まったら、同じ節の分岐に従う。`ndf ci merge` が `precondition` で止まったら、出力の理由を読み、承認を取り直す前にその前提を直す。たとえば、マージを打つ token の利用者のアカウント ID を読めないときは、承認し直しても証跡を確かめられないので、利用者を読める token で打ち直す）→ `ndf progress next`。`fast`・`auto` で `finish` が承認を省くと返したときは、問わずに `next` を打つ（`next` が承認を記録する。打ち直しとマージの案内は結果に従う） |
+| 設計 Pull Request のマージ | `終えた工程` を `ndf progress finish` で終える（設計の工程は回答待ちになる）→ `ndf progress next` の承認資料（「MVV 判定」の欄を持つ）と supervisor の `承認資料` を表の下の項目で比べ、承認の対象が一致するときだけ、両方を示して `next` が返した回答のコマンドで問う → 回答を記録する → [progress-tracking の「回答待ちの後の順序」](../../progress-tracking/SKILL.md#承認ゲートを持つ工程を手で終える)に従い、`ndf ci merge --pr <承認した PR> --approved-head <承認した HEAD> --approved-base <承認したマージ先> --production-gate stale` を打つ（承認した HEAD が既にマージ済みなら打たない。`approval_stale` か `precondition` で止まったときの進め方は、同じ節にだけ書いてある）→ `ndf progress next`。`fast`・`auto` で `finish` が承認を省くと返したときは、問わずに `next` を打つ（`next` が承認を記録する。打ち直しとマージの案内は結果に従う） |
 | 本番系へ届く操作（デプロイのリリース） | `ndf progress question <ステートマシン> デプロイ` を打つ → その承認資料と supervisor の `承認資料` を表の下の項目で比べ、承認の対象が一致するときだけ、両方を示して問う → 回答を記録する → 事前の承認なら、次のフェーズがリリースし、その出力を添えて `finish`。追認（承認資料に「事前の承認ではない」と出た質問への回答）なら、リリースのフェーズを起動せず、下の「[追認](#追認承認の前に起きたリリース)」に従ってデプロイの工程を閉じる |
 
 **`operation` の設計が返す、外部の本番系への操作の承認ゲートには、`ndf progress question <ステートマシン> デプロイ` を打たない。**

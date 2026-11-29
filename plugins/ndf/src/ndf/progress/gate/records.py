@@ -80,8 +80,6 @@ def rejections(events: Iterable[model.Event]) -> dict[str, int]:
 
 def answers(v: run.View) -> list[dict[str, Any]]:
     """ステートマシンに書いた回答（古い順）。選択肢（`answer`）と変更要求の指摘（`notes`）を分け、理由・回答した者・時刻・質問を持つ。
-    冪等のキー（`key`）と回答の時点で本番へ反映されるマージだったか（`production`）も持ち、証跡だけが欠けた承認を
-    同じ引数で送り直すのに要る値をここから引ける（引継ぎ文書へ写さない。#4520）。
 
     conductor が回答を読む口（#2934・#3174）。回答の SSOT は事象 `answered` で、ここは読むだけである。
     """
@@ -90,12 +88,9 @@ def answers(v: run.View) -> list[dict[str, Any]]:
         if ev.draft.kind != run.ANSWERED:
             continue
         p = run.event_payload(ev)
-        seen = Target.from_dict(p.get("seen"))
         out.append(
             {
                 "seq": ev.seq,
-                # 同じ回答を送り直す `ndf answer --key` の値（証跡だけが欠けたときに引継ぎ文書へ写さずに引く）
-                "key": p.get("key"),
                 "at": ev.at.isoformat(),
                 "stage": ev.draft.row_key,
                 "step": p.get("step"),
@@ -103,9 +98,7 @@ def answers(v: run.View) -> list[dict[str, Any]]:
                 "gate_id": p.get("gate_id"),
                 "answer": p["answer"],
                 "notes": p.get("notes"),
-                "head": seen.head,
-                # 回答の時点で本番へ反映されるマージだったか（None は承認の対象を持たない回答）
-                "production": seen.production,
+                "head": Target.from_dict(p.get("seen")).head,
                 "reason": ev.draft.reason,
                 "by": p["by"] if "by" in p else ev.draft.actor,
                 # 起きたリリースの追認は、事前の承認と取り違えないように示す（#4520）

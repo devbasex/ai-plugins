@@ -55,8 +55,6 @@ PULLS_PER_HEAD = 5
 TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN")
 # GitHub App の bot の login の末尾（`<アプリの slug>[bot]`。commit status の書き手からアプリを引く。#3506）
 BOT_SUFFIX = "[bot]"
-# `GitHub.dequeue` の結果: 外した・キューに無い・キューに無くマージ済み・`keep` が真なので残した
-DEQUEUE_LEFT, DEQUEUE_ABSENT, DEQUEUE_MERGED, DEQUEUE_KEPT, DEQUEUE_MERGED_OTHER = "left", "absent", "merged", "kept", "merged_other"
 # マージの拒否を、拒否の後に読み直した `mergeStateStatus` で種類へ分ける（SF4）。標準エラーの文は読まない
 _REFUSAL_KINDS = {"dirty": "base_conflict", "blocked": "not_ci", "behind": "not_ci", "draft": "not_ci"}
 # マージ先の設定の読み取りに、token の利用者の login とアカウント ID（`viewer`）も同じ 1 回の要求で載せる（承認の証跡の書き手を照らす。#4409）
@@ -331,8 +329,8 @@ class GitHub:
 
     repo: str
     api: Client
-    # 書き手の login → 対象リポジトリでの権限（`known_permission`。読めなければ None）。1 つの書き手を 1 回だけ読む
-    _permissions: dict[str, Optional[str]] = field(default_factory=dict, compare=False, repr=False)
+    # 書き手の login → 対象リポジトリでの権限（`permission`）。1 つの書き手を 1 回だけ読む
+    _permissions: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
     # token の利用者（`viewer`。1 回だけ読む。読んだら 1 件）
     _viewer: list[Viewer] = field(default_factory=list, compare=False, repr=False)
     # 二次レート制限の待ちの終わりを知らせる先。省けば `api` の throttler の `WriteGate`（A5）
@@ -487,19 +485,11 @@ class GitHub:
 
         OWNER はそのまま信用し、MEMBER・COLLABORATOR は対象リポジトリでの権限を読んで write 以上のときだけ信用する。
         """
-        return self.trust_known(authored) is True
-
-    def trust_known(self, authored: Authored) -> Optional[bool]:
-        """`trusts` と同じ判定。ただし MEMBER・COLLABORATOR の権限の照会が 403・404 で読めなければ None。
-
-        `trusts` は読めない書き手を信用しない（偽）。書き手に権限が無いのか、今の token では権限を読めないのかを分けたい
-        呼び手（利用者の却下で承認の送り直しを止めるか決める `merge_approval._rejected_after`）が使う。"""
         if authored.association == OWNER_ASSOCIATION:
             return True
         if authored.association not in PERMISSION_CHECKED_ASSOCIATIONS or not authored.author:
             return False
-        got = self.known_permission(authored.author)
-        return None if got is None else got in WRITE_PERMISSIONS
+        return self.permission(authored.author) in WRITE_PERMISSIONS
 
     def token_trusted(self) -> bool:
         """このクライアントの token で書いた本文を、読み手が `trusts` で信用するか（#3487）。
@@ -521,20 +511,16 @@ class GitHub:
 
         読めない（404・上限でない 403）なら `none` として信用しない。上限と他の失敗は `GitHubError` のまま投げる。
         """
-        return self.known_permission(login) or "none"
-
-    def known_permission(self, login: str) -> Optional[str]:
-        """`permission` と同じ照会。ただし読めない（404・上限でない 403）なら `none` でなく None。書き手ごとに 1 回だけ読む。"""
         if login not in self._permissions:
             self._permissions[login] = self._read_permission(login)
         return self._permissions[login]
 
-    def _read_permission(self, login: str) -> Optional[str]:
+    def _read_permission(self, login: str) -> str:
         try:
             raw = self.rest("GET", f"/repos/{self.repo}/collaborators/{quote(login, safe='')}/permission")
         except GitHubError as exc:
             if exc.quota is None and exc.status in (403, 404):
-                return None
+                return "none"
             raise
         return text_of(raw["permission"]).lower() if isinstance(raw, dict) and "permission" in raw else "none"
 
@@ -960,26 +946,15 @@ class GitHub:
         node = self.repository(github_merge.IN_MERGE_QUEUE_QUERY, {"number": int(number)})["pullRequest"]
         return isinstance(node, dict) and node["isInMergeQueue"] is True
 
-    def dequeue(self, number: int, keep: Optional[Callable[[str, str], bool]] = None) -> str:
-        """PR `number` をマージキューから外し、結果（`DEQUEUE_*`）を返す。入っていなければ何もせず、マージ済みなら
-        `DEQUEUE_MERGED`、そうでなければ `DEQUEUE_ABSENT`。`keep` があれば、キューの状態と同じ 1 回の問い合わせで読んだ
-        今のマージ先と HEAD を渡し、真なら外さずに `DEQUEUE_KEPT`。マージ済みで `keep` が真なら（`keep` の照らす対象と違う
-        マージ先か HEAD がマージされた）`DEQUEUE_MERGED_OTHER`。外したら `DEQUEUE_LEFT`。
-
-        GitHub の外す要求（`dequeuePullRequest`）は PR の ID しか受けず、キューの登録の HEAD やマージ先を指定できない。
-        照会の後、外す要求までの間に同じ PR が別の HEAD かマージ先でキューへ入り直すと、その登録も外れる（呼び手が結果で知らせる）。"""
+    def dequeue(self, number: int, keep: Optional[Callable[[str, str], bool]] = None) -> None:
+        """PR `number` をマージキューから外す（入っていなければ何もしない）。`keep` があれば、キューの状態と同じ 1 回の
+        問い合わせで読んだ今のマージ先と HEAD を渡し、真なら外さない。"""
         node = self.repository(github_merge.IN_MERGE_QUEUE_QUERY, {"number": int(number)})["pullRequest"]
-        if not isinstance(node, dict):
-            return DEQUEUE_ABSENT
-        moved = keep is not None and keep(text_of(node["baseRefName"]), text_of(node["headRefOid"]))
-        if not node["isInMergeQueue"]:
-            if node.get("merged") is not True:
-                return DEQUEUE_ABSENT
-            return DEQUEUE_MERGED_OTHER if moved else DEQUEUE_MERGED
-        if moved:
-            return DEQUEUE_KEPT
+        if not (isinstance(node, dict) and node["isInMergeQueue"]):
+            return
+        if keep is not None and keep(text_of(node["baseRefName"]), text_of(node["headRefOid"])):
+            return
         self._leave_queue(node["id"])
-        return DEQUEUE_LEFT
 
 
 def _issue_filter(labels: Sequence[str], state: str) -> dict[str, Any]:

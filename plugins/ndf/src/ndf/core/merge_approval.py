@@ -15,7 +15,6 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
-from datetime import datetime
 from typing import Callable, Iterable, Iterator, NamedTuple, Sequence
 
 from ndf import identity
@@ -174,45 +173,6 @@ def _unedited_rows(comments: Iterable[Authored]) -> Iterator[tuple[Authored, Mer
             yield c, row._replace(url=c.url)
 
 
-class Judged(NamedTuple):
-    """`merge_approval_of` の結果。`row` は数える承認の証跡（無ければ None）。`user_rejected` は、承認が無く、`target` への
-    利用者の最新の回答が却下であること（利用者の却下で承認が失効したか、承認されていない）。呼び手はこれで、承認を
-    取り直す（利用者へ問い直す）か、欠けた証跡だけを送り直すかを分ける。"""
-
-    row: MergeRow | None
-    user_rejected: bool = False
-
-
-def merge_approval_of(hub: GitHub, target: MergeTarget, viewer: Viewer) -> Judged:
-    """`ndf ci merge` が数える、`target` への有効な承認の証跡（`Judged`）。
-
-    `viewer` が書いた証跡から `merge_judgment` で選んだ承認のコメントより後に、利用者の却下を `viewer` か write 以上の権限を
-    持つ別のアカウントが書いていれば、承認は無効として、`user_rejected` を真にして返す。利用者は `ndf ci answer` を個人の token で打てるので、
-    実行役の token の証跡だけを見ると、利用者が却下した後も投稿済みの承認でマージしてしまうためである。
-    承認が無いときも、`viewer` が書いた利用者の最新の回答が却下なら `user_rejected` を真にする。
-    コメントの一覧は作成の順に並ぶので、同じ秒の却下も並びで先後を決める。照会は送り直しと同じく、条件に当たる書き手ごとに 1 回。
-
-    その書き手の権限を今の token で読めなければ `WriterPermissionUnknown`（権限の無い書き手として扱わず、マージへ進ませない）。
-    `viewer` のアカウント ID が読めていなければ `TrailError`（`NO_LOGIN`）。"""
-    _require_login(viewer)
-    found = list(_unedited_rows(hub.comments(target.number)))
-    mine = _written_by(found, viewer)
-    row = merge_judgment(mine, target)
-    if row is None:
-        return Judged(None, _user_rejected(mine, target))
-    at = next(i for i, (_, r) in enumerate(found) if r is row)
-    refused, unknown = _trusted_rejection(hub, found[at + 1 :], viewer, target)
-    if refused:
-        return Judged(None, True)
-    if unknown:
-        raise WriterPermissionUnknown(
-            f"#{target.number} の承認の後に {'・'.join(unknown)} が書いた却下について、今の認証では書き手の対象リポジトリでの"
-            "権限を確かめられないので、承認がまだ有効かを決められない。PR へのコメントの投稿と、リポジトリのコラボレーターの権限の照会の"
-            "両方ができる、同じアカウントの認証で打ち直す"
-        )
-    return Judged(row)
-
-
 def merge_judgment(rows: Sequence[MergeRow], now: MergeTarget) -> MergeRow | None:
     """今の承認の対象 `now` への、まだ数える承認（`_live_approvals`）のうち最新の 1 件。無ければ None。"""
     live = _live_approvals(rows, now)
@@ -245,14 +205,7 @@ def _points_at(approvals: frozenset[str], row: MergeRow) -> bool:
 
 
 def write_merge_row(
-    hub: GitHub,
-    row: MergeRow,
-    viewer: Viewer,
-    *,
-    latest_only: bool | None = None,
-    preface: str = "",
-    yield_to_user: bool = False,
-    answered_at: datetime | None = None,
+    hub: GitHub, row: MergeRow, viewer: Viewer, *, latest_only: bool | None = None, preface: str = "", yield_to_user: bool = False
 ) -> bool:
     """重なる証跡が無ければ投稿して真、あれば投稿せずに偽（送り直しで重ならない）。値が不正なら `TrailError`。
 
@@ -260,140 +213,28 @@ def write_merge_row(
 
     `preface` は同じコメントの証跡の行の前に置く本文（担い手 `mvv` の行は `MVV_NOTE_HEADING` の見出しが無いと数えない）。
 
-    `yield_to_user` が真なら（担い手が利用者でない承認と、記録済みの利用者の承認の送り直し）、同じ対象への利用者の最新の行が
-    却下のときは投稿せずに `UserRejected`。
+    `yield_to_user` が真なら（担い手が利用者でない承認）、同じ対象への利用者の最新の行が却下のときは投稿せずに `UserRejected`。
     利用者の却下はどのコマンド（`ndf ci answer`・`ndf answer`）で書いても、後からの承認に上書きさせない。同じ 1 回の読み取りで確かめる。
 
-    `answered_at` は記録済みの承認の送り直しで渡す、その承認を記録した時刻。渡すと `yield_to_user` の代わりに、その時刻の秒より後か
-    同じ秒に、権限を確かめた書き手が書いた利用者の却下があるときだけ `UserRejected`（`_rejected_after`）。却下の前の承認と、却下の後の承認し直しを分ける。
-    権限を確かめた書き手の却下が無く、書き手の権限を今の token で読めない却下があるときは、重なる証跡が投稿済みでも投稿せずに
-    `WriterPermissionUnknown`（承認がまだ有効かを確かめられないので、送り直しを成功させない）。
-
     `viewer` のアカウント ID が読めていなければ、重なりを確かめられないので投稿せずに `TrailError`（`merge_rows` が投げる）。"""
-    written, _ = _write_unless_held(
-        hub, row, viewer, latest_only=latest_only, preface=preface, yield_to_user=yield_to_user, answered_at=answered_at
-    )
-    return written
-
-
-def write_rejection(hub: GitHub, row: MergeRow, viewer: Viewer) -> tuple[bool, bool]:
-    """`ndf ci answer` の却下 `row` を `write_merge_row` と同じく書き、投稿したかと、その却下がもう効いていないかを返す。
-
-    効いていないのは、投稿済みの同じ却下の後に同じ対象への承認が書き直され、その承認を `ndf ci merge` が今も数え得るとき
-    （`_approved_again`）。打ち直しで、利用者か実行役が承認し直してキューに入れた PR を外さないためである。投稿の確かめと同じ
-    1 回の読み取りで決める。新しく投稿したときは、その却下が最新なのでいつも効いている。"""
-    written, found = _write_unless_held(hub, row, viewer)
-    return written, (not written) and _approved_again(hub, found, viewer, row.target)
-
-
-def _approved_again(hub: GitHub, found: Sequence[tuple[Authored, MergeRow]], viewer: Viewer, target: MergeTarget) -> bool:
-    """`found`（古い順）に、`target` への承認を `ndf ci merge` が今も数え得る書き手がいるか。
-
-    書き手は `viewer` に限らない。`ndf ci merge` は打つアカウントが書いた証跡を数えるので、利用者の個人の token で却下を書いた後に、
-    実行役の token で承認し直してキューへ入れることがあるためである。書き手ごとに `merge_approval_of` と同じく、その書き手の証跡で
-    選んだ承認の後に、権限を確かめた書き手の利用者の却下が無ければ数え得るとする。`viewer` でない書き手は write 以上の権限を
-    確かめた者だけを数え（キューへ入れられない第三者の承認でキューを残さない）、権限を読めない書き手と、承認の後の却下の書き手の
-    権限を読めないときは数えない（キューから外すのは戻せるが、残すと却下した対象を GitHub がマージし得る）。"""
-    by_writer: defaultdict[int, list[tuple[Authored, MergeRow]]] = defaultdict(list)
-    for c, r in found:
-        if c.author_id > 0:
-            by_writer[c.author_id].append((c, r))
-    for written in by_writer.values():
-        chosen = merge_judgment([r for _, r in written], target)
-        if chosen is None:
-            continue
-        author = written[-1][0]
-        if not same_writer(author, viewer) and hub.trust_known(author) is not True:
-            continue
-        at = next(i for i, (_, r) in enumerate(found) if r is chosen)
-        refused, unknown = _trusted_rejection(hub, found[at + 1 :], Viewer(author.author, author.author_id), target)
-        if not refused and not unknown:
-            return True
-    return False
-
-
-def _write_unless_held(
-    hub: GitHub,
-    row: MergeRow,
-    viewer: Viewer,
-    *,
-    latest_only: bool | None = None,
-    preface: str = "",
-    yield_to_user: bool = False,
-    answered_at: datetime | None = None,
-) -> tuple[bool, list[tuple[Authored, MergeRow]]]:
-    """`write_merge_row` の本体。投稿したかと、読んだ証跡の行とそのコメント（書き手を問わず古い順。投稿した行は含まない）を返す。"""
     if row.answer not in ANSWERS or row.by not in BY_CHOICES:
         raise TrailError(f"#{row.target.number} の証跡の回答 {row.answer!r}・担い手 {row.by!r} を書けない")
     _require_login(viewer)
     found = list(_unedited_rows(hub.comments(row.target.number)))
     rows = _written_by(found, viewer)
-    unknown: tuple[str, ...] = ()
-    if answered_at is not None:
-        refused, unknown = _rejected_after(hub, found, viewer, row.target, answered_at)
-    else:
-        refused = yield_to_user and _user_rejected(rows, row.target)
-    if refused:
+    if yield_to_user and _user_rejected(rows, row.target):
         posted = frozenset(pointer for _, r in found if r.answer == APPROVED for pointer in (r.record_id, r.url) if pointer)
         raise UserRejected(f"#{row.target.number} の同じ承認の対象（マージ先と HEAD）に利用者の却下がある", posted)
-    # 投稿済みかの確認（証跡の重複を防ぐ）より先に止める。送り直しの成功は承認がまだ有効なことを示し、手順書はそれを受けて
-    # `ndf ci merge` へ進む（`ndf ci merge` も `merge_approval_of` で同じ却下を確かめて止まる）
-    if unknown:
-        raise WriterPermissionUnknown(
-            f"#{row.target.number} の承認の後に {'・'.join(unknown)} が書いた却下について、今の認証では書き手の対象リポジトリでの"
-            "権限を確かめられない"
-        )
     if _already_written(rows, row, latest_only):
-        return False, found
+        return False
     Publisher(hub).comment(row.target.number, preface + render_merge_row(row))
-    return True, found
+    return True
 
 
 def _user_rejected(rows: Sequence[MergeRow], target: MergeTarget) -> bool:
     """`target` への利用者の最新の行（`rows` は古い順）が却下か。"""
     latest = [r.answer for r in rows if r.by == USER_BY and r.target.same(target)][-1:]
     return latest == [REJECTED]
-
-
-def _rejected_after(
-    hub: GitHub, found: Sequence[tuple[Authored, MergeRow]], viewer: Viewer, target: MergeTarget, answered_at: datetime
-) -> tuple[bool, tuple[str, ...]]:
-    """`target` への利用者の却下のうち、`answered_at` の秒より後か同じ秒に、権限を確かめた書き手が書いたものが
-    `found` にあるかと、権限を読めなかった書き手（あれば真のときは空）。
-
-    `ndf ci answer` は打った token のアカウントで書くので、利用者の個人の token で書いた却下は、送り直す GitHub App の token の
-    アカウントとは照らせない。そのため書き手は `viewer` に限らず、対象リポジトリへの write 以上の権限を持つ書き手
-    （`GitHub.trust_known`）も数える。write 以上の権限が無いと確かめた書き手（第三者）のコメントでは止めない（利用者が判断を
-    変えていないのに承認を取り直させない）。
-
-    今の token では書き手の権限を読めない（照会が 404 かレート制限でない 403）却下があり、権限を確かめた却下が無ければ、
-    その書き手を返し、呼び手が同じ証跡の投稿済みかによらず止める。権限の無い書き手として扱うと、利用者の正当な却下を無視して古い承認を
-    最新の証跡にするためである。レート制限は `GitHubError` のまま投げる。
-
-    GitHub REST の `created_at` は秒単位で、`answered_at` は秒未満を持つ。先後を決められない同じ秒の却下は後に書かれたものとして
-    扱い、古い承認を最新の証跡にしない。作成の時刻が分からない却下も後に書かれたものとして扱う。権限の照会は、ほかの条件に
-    当たる、`viewer` 以外の MEMBER・COLLABORATOR の書き手にだけ、書き手ごとに 1 回行う（理由と代わりの案は、設計文書 issues/issue-4520-design.md の「送り直しを止める却下の書き手」）。"""
-    since = answered_at.replace(microsecond=0)
-    return _trusted_rejection(hub, ((c, r) for c, r in found if c.created is None or c.created >= since), viewer, target)
-
-
-def _trusted_rejection(
-    hub: GitHub, candidates: Iterable[tuple[Authored, MergeRow]], viewer: Viewer, target: MergeTarget
-) -> tuple[bool, tuple[str, ...]]:
-    """`candidates` のうち `target` への利用者の却下に、`viewer` か write 以上の権限を持つ書き手が書いたものがあるかと、
-    権限を読めなかった書き手（あれば真のときは空）。照会の対象と理由は `_rejected_after` のとおり。"""
-    unknown: dict[str, None] = {}
-    for c, r in candidates:
-        if not (r.by == USER_BY and r.answer == REJECTED and r.target.same(target)):
-            continue
-        if same_writer(c, viewer):
-            return True, ()
-        trusted = hub.trust_known(c)
-        if trusted:
-            return True, ()
-        if trusted is None:
-            unknown[c.author] = None
-    return False, tuple(unknown)
 
 
 def _already_written(rows: Sequence[MergeRow], row: MergeRow, latest_only: bool | None) -> bool:
@@ -512,10 +353,6 @@ def _other_holders(found: Sequence[tuple[Authored, MergeRow]], viewer: Viewer, t
 
 class TrailError(Exception):
     """証跡を書けない・書いた回答が判定に届かない・HEAD が提示から動いた・書き手が回答の手順でない。"""
-
-
-class WriterPermissionUnknown(TrailError):
-    """送り直す承認の後の却下について、書き手の対象リポジトリでの権限を今の token で読めないので、投稿を止めた。"""
 
 
 class UserRejected(TrailError):
