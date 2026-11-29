@@ -121,8 +121,9 @@ def admit(total: int, cap: int) -> bool:
 def waiting(reason: str, got: Optional[Count], cap: Optional[int], own_only: bool = False) -> dict[str, Any]:
     """起動せずに待たせた起動の結果（耐久ワークフローは失敗に数えない）。排他の待ちは数えていないので数と上限が null。
 
-    `own_only` が真（上限に当たり、数えたレーンがどれも自分の計画のもの）なら、本体に `own_only` を載せ、理由に上限を戻すまで
-    解けないことを足す。ほかの計画や手で起動した会話を止めても解けないことを、理由の文だけで分かるようにする（#4575 の決定 6）。"""
+    `own_only` が真（上限に当たり、数えたレーンがどれも自分の計画のもの）なら、本体に `own_only` を載せ、理由に起動できるようになる条件を足す。
+    ほかの計画や手で起動した会話を止めても起動できないことを、理由の文だけで分かるようにする（#4575 の決定 6）。数えたレーンが動いて
+    いれば作業を終えると起動でき、ラッパーが無くどれも起動を待っていれば上限を引き上げるまで起動できないので、両方を書く。"""
     total = got.total if got is not None else None
     body = {"reason": reason, "machine_lanes": total, "cap": cap, "unreadable": list(got.unreadable) if got is not None else []}
     detail = {
@@ -132,7 +133,10 @@ def waiting(reason: str, got: Optional[Count], cap: Optional[int], own_only: boo
     }[reason]
     if own_only and reason == RULE:
         body["own_only"] = True
-        detail += f"（数えた {total} 本はどれもこの計画のレーンで、上限を戻すまで解けない）"
+        detail += (
+            f"（数えた {total} 本はどれもこの計画のレーン。そのレーンが作業を終えるか、上限を引き上げると起動できる。"
+            "数えたレーンのラッパーが無く、どれも起動を待っているなら、上限を引き上げるまで起動できない）"
+        )
     return {"ok": False, "waiting": body, "detail": detail}
 
 
