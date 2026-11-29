@@ -262,7 +262,7 @@ def _in_process_run(
         reader(7)
         return drive.Outcome(review, state / "summary.json", (), (), head, reviewed_pr=read)
 
-    monkeypatch.setattr(cli, "_ready", lambda args: (cfg, saved))
+    monkeypatch.setattr(cli, "_ready", lambda args, stack: (cfg, saved, SimpleNamespace(held=None)))
     monkeypatch.setattr(cli.drive, "drive", fake_drive)
     monkeypatch.setattr(cli, "_report", lambda *a: ([], []))
     monkeypatch.setattr(cli, "HUB", lambda *a: made.append(a) or cli.Hub(None, None, lambda pr: None))

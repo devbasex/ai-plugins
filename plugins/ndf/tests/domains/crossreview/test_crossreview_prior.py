@@ -376,7 +376,7 @@ def test_rewound_pr_gets_its_own_record_and_threads(wt: Path, tmp_path: Path, ca
     old = _state(state_dir)
     assert old["report_pr"] == PR and old["threads"]
     new_pr = PR + 100
-    store.record_current(store.state_pr(state_dir, PR), new_pr)
+    run_cli(capsys, "state-file", "--state-dir", str(state_dir), "--pr", str(PR), "--current", str(new_pr))
     opened = len(hub.port.opened)
     code, got = run_cli(capsys, "report", "--state-dir", str(state_dir), "--pr", str(new_pr))
     assert got["status"] == "ok"

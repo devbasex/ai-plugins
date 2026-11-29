@@ -89,6 +89,11 @@ SUMMARY_NAME = "summary.json"
 CHANGES_REQUIRED = fixgate_decide.CHANGES_REQUIRED
 # 相手役へ渡す資料を置く、実行ごとのディレクトリの名前の頭（後ろは mkdtemp のランダムな文字列。#3955）
 INPUT_PREFIX = "review-input-"
+# 状態が無いのに PR に前の実行の記録のコメントがあるときの注意（#4850 の決定 12）
+NO_STATE_WITH_RECORD = (
+    "状態の記録が無いが、PR に cross-review の記録のコメントがある。ラウンドの進みを読めないので 1 ラウンド目（全差分）から始め、"
+    "未解決の指摘は PR のスレッドと記録のコメントから引き継ぐ"
+)
 # 設計文書の行数の上限
 DOC_LINES = "cross-review.design-doc-lines"
 
@@ -735,11 +740,18 @@ def drive(
             shutil.rmtree(run.input_dir, ignore_errors=True)
 
 
+def _note_lost_progress(run: _Run, prior: carry.Prior) -> None:
+    """状態が無いのに前の実行の記録がある。進みを読めないので 1 ラウンド目から始め、理由を残す（#4850 の決定 12）。"""
+    if not store.list_of(run.data, store.ROUNDS) and prior_decide.has_own_record(prior.comments):
+        run.warnings.append(NO_STATE_WITH_RECORD)
+
+
 def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.ReaderFor]) -> Outcome:
     cfg = run.cfg
     prs = carry.reader(cfg, reader_for, run.warnings)
     run.target_repo = prs.repo() if prs is not None else None
     prior = carry.read_prior(prs, run.warnings)
+    _note_lost_progress(run, prior)
     run.read_pr = reviewed_pr.seen(run, prior.pr)
     # 保存済みのラウンドがどのリポジトリの PR のものか確かめられないので、後で読んだ PR へ結び直さない（#3780）
     if store.repo_of(run.data) is None and store.list_of(run.data, store.ROUNDS):

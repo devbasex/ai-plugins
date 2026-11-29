@@ -51,10 +51,15 @@
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
         "--state-dir": {
-          "type": "string"
+          "type": "string",
+          "description": "状態の保存先。省くと保存先の表の行 cross-review-state（メインディレクトリの下）の <所有者>/<リポジトリ>/pr-<元の番号>/ に置き、対象のリポジトリは --repo か作業場所の origin から決める"
         },
         "--pr": {
           "type": "integer"
+        },
+        "--repo": {
+          "type": "string",
+          "description": "--state-dir を省いたときの対象のリポジトリ（<所有者>/<リポジトリ>）。作業場所の origin より優先する"
         },
         "--findings": {
           "type": "string"
@@ -62,7 +67,6 @@
       },
       "required": [
         "subcommand",
-        "--state-dir",
         "--pr"
       ]
     },
@@ -121,10 +125,15 @@
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
         "--state-dir": {
-          "type": "string"
+          "type": "string",
+          "description": "状態の保存先。省くと保存先の表の行 cross-review-state（メインディレクトリの下）の <所有者>/<リポジトリ>/pr-<元の番号>/ に置き、対象のリポジトリは --repo か作業場所の origin から決める"
         },
         "--pr": {
           "type": "integer"
+        },
+        "--repo": {
+          "type": "string",
+          "description": "--state-dir を省いたときの対象のリポジトリ（<所有者>/<リポジトリ>）。作業場所の origin より優先する"
         },
         "--file": {
           "type": "string"
@@ -135,7 +144,6 @@
       },
       "required": [
         "subcommand",
-        "--state-dir",
         "--pr",
         "--file"
       ]
@@ -196,18 +204,19 @@
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
         "--state-dir": {
-          "type": "string"
+          "type": "string",
+          "description": "状態の保存先。省くと保存先の表の行 cross-review-state（メインディレクトリの下）の <所有者>/<リポジトリ>/pr-<元の番号>/ に置き、対象のリポジトリは --repo か作業場所の origin から決める"
         },
         "--pr": {
           "type": "integer"
         },
         "--repo": {
-          "type": "string"
+          "type": "string",
+          "description": "--state-dir を省いたときの対象のリポジトリ（<所有者>/<リポジトリ>）。作業場所の origin より優先する"
         }
       },
       "required": [
         "subcommand",
-        "--state-dir",
         "--pr"
       ]
     },
@@ -236,10 +245,15 @@
           }
         },
         "--state-dir": {
-          "type": "string"
+          "type": "string",
+          "description": "状態の保存先。省くと保存先の表の行 cross-review-state（メインディレクトリの下）の <所有者>/<リポジトリ>/pr-<元の番号>/ に置き、対象のリポジトリは --repo か作業場所の origin から決める"
         },
         "--pr": {
           "type": "integer"
+        },
+        "--repo": {
+          "type": "string",
+          "description": "--state-dir を省いたときの対象のリポジトリ（<所有者>/<リポジトリ>）。作業場所の origin より優先する"
         }
       },
       "required": [
@@ -247,7 +261,6 @@
         "worktree",
         "--purpose",
         "--base",
-        "--state-dir",
         "--pr"
       ]
     },
@@ -263,7 +276,8 @@
           "type": "integer"
         },
         "--state-dir": {
-          "type": "string"
+          "type": "string",
+          "description": "状態の保存先。省くと保存先の表の行 cross-review-state（メインディレクトリの下）の <所有者>/<リポジトリ>/pr-<元の番号>/ に置き、対象のリポジトリは --repo か作業場所の origin から決める"
         },
         "--base": {
           "type": "string"
@@ -314,7 +328,6 @@
       "required": [
         "subcommand",
         "--pr",
-        "--state-dir",
         "--base"
       ]
     },
@@ -327,10 +340,15 @@
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
         "--state-dir": {
-          "type": "string"
+          "type": "string",
+          "description": "状態の保存先。省くと保存先の表の行 cross-review-state（メインディレクトリの下）の <所有者>/<リポジトリ>/pr-<元の番号>/ に置き、対象のリポジトリは --repo か作業場所の origin から決める"
         },
         "--pr": {
           "type": "integer"
+        },
+        "--repo": {
+          "type": "string",
+          "description": "--state-dir を省いたときの対象のリポジトリ（<所有者>/<リポジトリ>）。作業場所の origin より優先する"
         },
         "--current": {
           "type": "integer"
@@ -338,7 +356,6 @@
       },
       "required": [
         "subcommand",
-        "--state-dir",
         "--pr"
       ]
     },

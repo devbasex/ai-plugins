@@ -1,0 +1,7 @@
+{
+  "summary": "同じ PR の cross-review の状態のロックを待つ上限の秒。同じ PR へ書く公開のロック（github.pr-publish-lock）と同じ値で、指摘の公開の待ちを含む report 1 回が収まる長さ（#4850）",
+  "lock": 900,
+  "read_by": [
+    "ndf.domains.crossreview.store"
+  ]
+}

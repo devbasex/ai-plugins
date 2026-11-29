@@ -34,7 +34,8 @@ def _left_state() -> dict:
     return {
         "pr": 7,
         "target_repo": "o/r",
-        "rounds": [{"round": 2, "head": HEAD2, "verdict": fin.CONVERGED}],
+        # ラウンドの番号は 1 から並べる（飛んだ番号の状態ファイルは、入り口が退避する。#4850 の決定 12）
+        "rounds": [{"round": 1, "head": HEAD1, "verdict": "changes_required"}, {"round": 2, "head": HEAD2, "verdict": fin.CONVERGED}],
         "findings": [
             {**row, "id": "r2-1", "text": "古い行で値を落とす", "check": {"tracks": ["delivered"]}, "mvv": "Value 6"},
             {**row, "id": "r2-2", "text": "古い行の書き方"},
@@ -717,6 +718,12 @@ def _filing(monkeypatch, hub, repos: Repos, primary: Optional[str] = "github") -
     return github
 
 
+def _rewound(state_dir: Path) -> None:
+    """PR 7 を 9 へ巻き直した状態（番号の対応のファイルを書く。#4850）。"""
+    store.write_object(state_dir / store.STATE_NAME.format(pr=7), {**_left_state(), "current_pr": 9, store.CURRENT_SEQ: 1})
+    store.write_object(store.layout_for(state_dir, "", Path()).alias_path(9), {"pr": 7, "seq": 1})
+
+
 def _report_of(state_dir: Path, capsys, pr: int = 7) -> dict:
     code, got = run_cli(capsys, "report", "--state-dir", str(state_dir), "--pr", str(pr))
     assert result.errors(got, code) == [] and code == 0, got
@@ -769,7 +776,7 @@ def test_issue_3780_a_rerun_checks_the_target_once_and_reuses_the_comment_while_
     got = types.SimpleNamespace(review=types.SimpleNamespace(findings=[], final=fin.CONVERGED), warnings=[], reused=True)
 
     def rerun() -> list[str]:
-        return cli._report(cfg, got, lambda: cli.HUB(None, "o/r", tmp_path))[1]
+        return cli._report(store.Held(7, -1, Path()), cfg, got, lambda: cli.HUB(None, "o/r", tmp_path))[1]
 
     rerun()
     warnings = rerun()
@@ -804,7 +811,7 @@ def test_issue_3780_a_rerun_files_after_the_skip_is_resolved(tmp_path: Path, mon
     settings_file.write_text(json.dumps({"issues": {"primary": "markdown" if before == "markdown" else "github"}}), encoding="utf-8")
 
     def rerun() -> None:
-        cli._report(cfg, got, lambda: cli.HUB(None, "o/r", tmp_path))
+        cli._report(store.Held(7, -1, Path()), cfg, got, lambda: cli.HUB(None, "o/r", tmp_path))
 
     rerun()
     rerun()
@@ -826,7 +833,7 @@ def test_filing_skipped_after_a_rewind_takes_no_lock_of_the_origin_pr(tmp_path: 
         locked.append(pr)
         yield
 
-    store.write_object(tmp_path / store.STATE_NAME.format(pr=7), {**_left_state(), "current_pr": 9})
+    _rewound(tmp_path)
     monkeypatch.setattr(cli, "HUB", lambda *a: hub.make(*a)._replace(publishing=lock))
     monkeypatch.setattr(cli_report, "_main_of_cwd", lambda: tmp_path)
     assert cli.main(["report", "--state-dir", str(tmp_path), "--pr", "9"]) == 0
@@ -846,7 +853,7 @@ def test_filing_after_a_rewind_also_takes_the_lock_of_the_origin_pr(repos: Repos
 
     monkeypatch.setattr(cli, "HUB", lambda *a: hub.make(*a)._replace(publishing=lock))
     state_dir = tmp_path / "st"
-    store.write_object(state_dir / store.STATE_NAME.format(pr=7), {**_left_state(), "current_pr": 9})
+    _rewound(state_dir)
     _report_of(state_dir, capsys, 9)
     assert locked == [9, 7] and len(github.issues) == 1
 
