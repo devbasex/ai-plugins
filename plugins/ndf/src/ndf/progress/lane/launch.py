@@ -63,6 +63,7 @@ DEFAULT_MODE = "standard"
 # レーンの conductor の役（ラッパーの登録簿の role）
 ROLE = command.ACTOR
 REFUSAL_CAP = named_cap.REFUSAL
+REFUSAL_NO_SEAT = named_cap.NO_SEAT
 # マシンのレーン数の上限に当たって起動を待たせた理由（machine.RULE もこれを指す）
 MACHINE_LANES = "machine-lanes"
 # 止めた計画で実行中のスプリントを中止する理由
@@ -282,11 +283,15 @@ def prompt(plan: str, lane: str, commands: list[dict[str, Any]]) -> str:
 
 class Seat(NamedTuple):
     """置き換えの起動の席（`<レーンのステートマシンの ID>:<行のキー>`）と、続きの起動か（#3989 の決定 7）。`held` は起動の許可が
-    数えたうちラッパーが動いていない稼働中のレーンの名前で、ハブはそれも数えて最終の判定をする（決定 3）。"""
+    数えたうちラッパーが動いていない稼働中のレーンの名前で、ハブはそれも数えて最終の判定をする（決定 3）。
+
+    `entry` は打つ `bin/ndf` で、None なら打つたびに選ぶ（`installed_entry`）。同じ起動の中の席なしの打ち直しが、最初の起動と
+    同じ導入先を使い、選び直さないために渡す（#4575 の決定 6）。"""
 
     seat: str
     seated: bool = False
     held: tuple[str, ...] = ()
+    entry: Optional[Path] = None
 
 
 def spawn(repo: str, plan: str, lane: str, cwd: Path, first: str, run: Optional[Any] = None) -> dict[str, Any]:
@@ -299,15 +304,21 @@ def spawn(repo: str, plan: str, lane: str, cwd: Path, first: str, run: Optional[
 
 def replace(repo: str, plan: str, lane: str, cwd: Path, first: str, seat: Seat) -> dict[str, Any]:
     """同じ名前のラッパーを、ハブが上限を判定した後に止めて置き換える（`--replace --seat <席>`）。`seat.seated` なら行を始めた
-    起動の席を使う続きの起動（`--seated`。ハブは本数を判定しない）にする（#3989 の決定 7）。"""
+    起動の席を使う続きの起動（`--seated`。ハブは本数を判定しない）にする（#3989 の決定 7）。`seat.entry` があればその `bin/ndf` で
+    打ち、導入先を選び直さない（#4575 の決定 6）。"""
     own = ["--replace", "--seat", seat.seat, *(["--seated"] if seat.seated else [])]
     own += [word for name in seat.held for word in ("--held", name)]
-    return _relay(_spawn_argv(repo, plan, lane, cwd, first, own), None, "ラッパーを起動できない")
+    args = _spawn_args(repo, plan, lane, cwd, first, own)
+    return _relay([str(seat.entry if seat.entry is not None else installed_entry(cwd)), *args], None, "ラッパーを起動できない")
 
 
 def _spawn_argv(repo: str, plan: str, lane: str, cwd: Path, first: str, own: list[str]) -> list[str]:
-    args = ["relay", "spawn", "--name", wrapper_name(repo, plan, lane), *own, "--cwd", str(cwd), "--role", ROLE, "--plan", plan, first]
-    return [str(installed_entry(cwd)), *args]
+    return [str(installed_entry(cwd)), *_spawn_args(repo, plan, lane, cwd, first, own)]
+
+
+def _spawn_args(repo: str, plan: str, lane: str, cwd: Path, first: str, own: list[str]) -> list[str]:
+    """`ndf relay spawn` の引数（打つ `bin/ndf` を除く）。"""
+    return ["relay", "spawn", "--name", wrapper_name(repo, plan, lane), *own, "--cwd", str(cwd), "--role", ROLE, "--plan", plan, first]
 
 
 def stop(repo: str, plan: str, lane: str, run: Optional[Any] = None) -> dict[str, Any]:
@@ -385,6 +396,7 @@ def read_spawn(stdout: str, stderr: str, returncode: int) -> dict[str, Any]:
 
     結果 JSON が読めなければ、詳細は標準エラーの末尾（無ければ終了コード）にする。ハブが本数の上限で断った結果
     （`items` に `refusal: "max-named"`）は、起動の待ち（`waiting`。理由 `machine-lanes`）にする（#3989 の決定 7）。
+    登録簿に席が無いと断った結果（`refusal: "no-seat"`）は、`no_seat` を真にする（呼び手が起動の許可を通して打ち直す。#4575 の決定 6）。
     """
     try:
         out = _last_line(stdout, {})
@@ -392,16 +404,19 @@ def read_spawn(stdout: str, stderr: str, returncode: int) -> dict[str, Any]:
         out = {}
     ok = out.get("status") == result.OK
     detail = out.get("summary") if out else (stderr.strip()[-300:] or f"終了コード {returncode}")
-    refusal = _cap_refusal(out) if isinstance(out, dict) and not ok else None
+    refused = isinstance(out, dict) and not ok
+    refusal = _hub_refusal(out, REFUSAL_CAP) if refused else None
     if refusal is not None:
         wait = {"reason": MACHINE_LANES, "machine_lanes": refusal.get("running"), "cap": refusal.get("cap"), "unreadable": []}
         return {"ok": False, "waiting": wait, "detail": detail}
+    if refused and _hub_refusal(out, REFUSAL_NO_SEAT) is not None:
+        return {"ok": False, "no_seat": True, "detail": detail}
     return {"ok": ok, "detail": detail}
 
 
-def _cap_refusal(out: dict[str, Any]) -> Optional[dict[str, Any]]:
-    """ハブの本数の上限の断り（`items` の `refusal: "max-named"` の項目）。無ければ None。"""
+def _hub_refusal(out: dict[str, Any], kind: str) -> Optional[dict[str, Any]]:
+    """ハブの断りの項目（`items` の `refusal` が `kind` の項目）。無ければ None。"""
     items = out.get("items")
     if not isinstance(items, list):
         return None
-    return next((i for i in items if isinstance(i, dict) and i.get("refusal") == REFUSAL_CAP), None)
+    return next((i for i in items if isinstance(i, dict) and i.get("refusal") == kind), None)

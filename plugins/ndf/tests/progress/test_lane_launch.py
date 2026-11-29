@@ -171,6 +171,8 @@ def test_replace_asks_the_hub_to_replace_and_continue_on_the_seat(tmp_path, monk
     """行を始める起動は `--replace --seat`、続きの起動は同じ席に `--seated` を足す（#3989 の決定 7）。"""
     run, calls = _fake_run(stdout=json.dumps({"tool": "relay", "status": "ok", "summary": "起動した"}) + "\n")
     monkeypatch.setattr(launch, "_run", lambda argv, _: run(argv))
+    # 導入先の選択（`claude plugin list` の子プロセス）は引数の検査に要らないので差し替える
+    monkeypatch.setattr(launch, "installed_entry", lambda cwd: tmp_path / "ndf")
     assert launch.replace("o/r", "p6", "a", tmp_path, "入力", seat)["ok"]
     argv = calls[0]
     at = argv.index("--name") + 2
@@ -569,3 +571,28 @@ def test_3909_stop_still_uses_entry(tmp_path, monkeypatch):
     seen = []
     launch.stop("o/r", "p6", "a", run=_ok_run(seen))
     assert seen[0][0] == str(own / "bin" / "ndf")
+
+
+# --- #4575: 席が無い断りのパースと、選んだ導入先の使い回し（決定 6） ---------------------------------------------------
+
+
+def _refused(item):
+    return json.dumps({"tool": "relay", "status": "stopped", "summary": "断った", "cause": {"kind": "refused"}, "items": [item]})
+
+
+def test_4575_read_spawn_tells_no_seat_apart_from_the_cap():
+    assert launch.read_spawn(_refused({"refusal": "no-seat", "name": "w"}), "", 1) == {"ok": False, "no_seat": True, "detail": "断った"}
+    capped = launch.read_spawn(_refused({"refusal": "max-named", "running": 2, "cap": 2}), "", 1)
+    assert "waiting" in capped and "no_seat" not in capped
+    plain = json.dumps({"tool": "relay", "status": "stopped", "summary": "席が違う", "items": []})
+    assert launch.read_spawn(plain, "", 1) == {"ok": False, "detail": "席が違う"}
+    assert launch.read_spawn("", "壊れた", 1) == {"ok": False, "detail": "壊れた"}
+
+
+def test_4575_replace_launches_with_the_given_entry_without_choosing_again(tmp_path, monkeypatch):
+    run, calls = _fake_run(stdout=json.dumps({"tool": "relay", "status": "ok", "summary": "起動した"}) + "\n")
+    monkeypatch.setattr(launch, "_run", lambda argv, _: run(argv))
+    monkeypatch.setattr(launch, "installed_entry", lambda cwd: pytest.fail("導入先を選び直した"))
+    chosen = tmp_path / "bin" / "ndf"
+    assert launch.replace("o/r", "p6", "a", tmp_path, "入力", launch.Seat("s", entry=chosen))["ok"]
+    assert calls[0][0] == str(chosen)

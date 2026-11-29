@@ -697,3 +697,175 @@ def test_loop_without_dbos_gives_the_same_decisions():
 
     final = loop.run(lambda s, d: run_decide.decide(POLICY, s, d), perform, RunState())
     assert final.as_result() == {"outcome": "completed", "launched": ["a/r1"], "failed": [], "errors": []}
+
+
+# --- 現状固定（#4575 の Task 1）: 再開の指示の項目を持たない記録から、前と同じ操作の列が出る ---------------------------
+
+
+def _replay(snaps, launched):
+    """読み直しのたびに `snaps` を 1 つずつ JSON を通して渡し（記録から読み戻した形）、出た操作の列を返す。起動の結果は `launched`
+    から順に取り、知らせは `request-<番号>`、閉じる・完了は真を返す。読み直しの材料が尽きるか、終われば止める。"""
+    snaps, launched = list(snaps), list(launched)
+    acts, state, done = [], RunState(), None
+    while True:
+        nxt = run_decide.decide(POLICY, state, done)
+        state = nxt.state
+        if nxt.finished:
+            return [*acts, ("finished", state.outcome)]
+        act = nxt.act
+        acts.append(act)
+        if isinstance(act, Observe):
+            if not snaps:
+                return acts
+            done = Done(act, json.loads(json.dumps(snaps.pop(0))))
+        elif isinstance(act, Launch):
+            done = Done(act, launched.pop(0))
+        elif isinstance(act, Report):
+            done = Done(act, f"request-{len(acts)}")
+        else:
+            done = Done(act) if isinstance(act, Sleep) else Done(act, True)
+
+
+def test_4575_a_record_without_recovery_items_replays_into_the_same_acts():
+    """11.0.52 が残した形の写し（指示の項目が無い）の並びから、起動・回答の後の起動・止まりの知らせ・中止・終わりが今と同じ順で出る。
+    指示の無い消えたレーン（ラッパーが止まった a）は知らせだけで、起動の操作を出さない（受け入れ条件 6・非機能の移行性）。"""
+    ok = {"ok": True, "detail": "起動した"}
+    running = [("a", "r1", "s1"), ("b", "r1", "s2")]
+    stall = ("a", "stall:a/r1:stalled", "レーン a の行 r1: ラッパーが止まった", None, "r1")
+    snaps = [
+        _snap(wakeable=[("a", "r1"), ("b", "r1")]),
+        _snap(running=running, answered=[("b", "r1", "s2", 3)]),
+        _snap(running=running, stalls=[stall]),
+        _snap(running=running, reported=["stall:a/r1:stalled"], stalls=[stall]),
+        _snap(state="cancelled", running=[("a", "r1", "s1")]),
+        _snap(state="cancelled"),
+    ]
+    got = _replay(snaps, [ok, {"ok": False, "detail": "tmux が無い"}, ok, ok, ok])
+    reports = [(a.lane, a.key, a.kind) for a in got if isinstance(a, Report)]
+    assert reports == [("a", "stall:a/r1:stalled", run_decide.LANE_STALLED)]
+    assert [a for a in got if not isinstance(a, Report)] == [
+        Observe(),
+        Launch("a", "r1"),
+        Launch("b", "r1"),
+        Sleep(30.0),
+        Observe(),
+        Launch("b", "r1", resume="s2", seq=3),
+        Sleep(30.0),
+        Observe(),
+        Sleep(30.0),
+        Observe(),
+        Sleep(30.0),
+        Observe(),
+        Launch("a", "r1", cancel="s1"),
+        Sleep(30.0),
+        Observe(),
+        ("finished", "stopped"),
+    ]
+    assert isinstance(got[8], Report)
+
+
+# --- #4575 の Task 3: 席が無い続きの起動は、起動の許可を通して席の指定を外して打ち直す（決定 6・受け入れ条件 13） ----------------
+
+
+class _Lane:
+    machine_id = "lane:a"
+
+
+class _View:
+    lanes = {"a": _Lane()}
+
+
+@pytest.fixture
+def lane_launch(monkeypatch, tmp_path):
+    """`launch_lane` の読み取りを偽にし、`installed_entry` と `replace` の呼び出しを数える。`replace` は `answers` を順に返す。"""
+    from contextlib import contextmanager
+
+    from ndf import identity
+    from ndf.contracts import named_cap
+
+    seen = {"entry": 0, "replace": []}
+    answers: list[dict] = []
+
+    @contextmanager
+    def conn(_spec):
+        yield None
+
+    def chosen(cwd):
+        seen["entry"] += 1
+        return tmp_path / "bin" / "ndf"
+
+    def replace(repo, plan_name, lane_name, cwd, first, seat):
+        seen["replace"].append((seat, seat.entry))
+        return answers.pop(0)
+
+    monkeypatch.setattr(run, "_conn", conn)
+    monkeypatch.setattr(run, "first_input", lambda c, pid, act: "入力")
+    monkeypatch.setattr(run.lane, "read_view", lambda c, pid: (_View(), {}))
+    monkeypatch.setattr(run.machine, "lanes_of", lambda view, rows: run.machine.PlanLanes("plan:own", (("w-b", True),)))
+    monkeypatch.setattr(launch, "installed_entry", chosen)
+    monkeypatch.setattr(launch, "replace", replace)
+    monkeypatch.setattr(launch, "wrappers", lambda run=None, activity=False: {})
+    spec = {"repo": "o/r", "plan": "p6", "cwd": str(tmp_path), "plan_id": "plan:own"}
+
+    def launch_with(cap, *results, how=None):
+        named_cap.write(identity.load().state_dir, cap)
+        answers[:] = list(results)
+        return run.launch_lane.__wrapped__(spec, "a", "r1", {"resume": "s1", "seq": 3} if how is None else how)
+
+    return launch_with, seen, tmp_path / "bin" / "ndf"
+
+
+NO_SEAT = {"ok": False, "no_seat": True, "detail": "席が無い"}
+
+
+def test_4575_a_continuing_start_without_a_seat_is_launched_through_the_admission(lane_launch):
+    launch_with, seen, chosen = lane_launch
+    got = launch_with(3, NO_SEAT, {"ok": True, "detail": "起動した"})
+    assert got == {"ok": True, "detail": "起動した", "no_seat": True}
+    (first, first_entry), (again, again_entry) = seen["replace"]
+    assert (first.seated, again.seated, again.seat, again.held) == (True, False, "lane:a:r1", ("w-b",))
+    # 席なしの打ち直しは、同じステップで選んだ導入先を使い、選び直さない
+    assert first_entry == again_entry == chosen and seen["entry"] == 1
+
+
+def test_4575_a_continuing_start_without_a_seat_waits_at_the_cap_without_failing(lane_launch):
+    launch_with, seen, _ = lane_launch
+    got = launch_with(1, NO_SEAT)
+    assert got["ok"] is False and got["no_seat"] is True and got["waiting"]["reason"] == launch.MACHINE_LANES
+    assert len(seen["replace"]) == 1 and seen["entry"] == 1
+
+
+def test_4575_other_refusals_of_a_continuing_start_are_returned_as_they_are(lane_launch):
+    launch_with, seen, _ = lane_launch
+    assert launch_with(3, {"ok": False, "detail": "席が違う"}) == {"ok": False, "detail": "席が違う"}
+    assert len(seen["replace"]) == 1
+
+
+def test_4575_a_start_of_a_row_chooses_the_entry_in_replace_as_now(lane_launch):
+    launch_with, seen, _ = lane_launch
+    assert launch_with(3, {"ok": True, "detail": "起動した"}, how={})["ok"]
+    assert seen["entry"] == 0 and seen["replace"][0][1] is None and seen["replace"][0][0].seated is False
+
+
+@pytest.mark.parametrize(
+    ("snap", "act"),
+    [
+        (_snap(running=[("a", "r1", "s1")], answered=[("a", "r1", "s1", 3)]), Launch("a", "r1", resume="s1", seq=3)),
+        (_snap(state="cancelled", running=[("a", "r1", "s1")]), Launch("a", "r1", cancel="s1")),
+    ],
+)
+def test_4575_a_continuing_start_waiting_at_the_cap_opens_no_launch_failed(snap, act):
+    """席なしの打ち直しが上限で待てば、回答の後の起動も中止の起動も失敗に数えず、「起動に失敗した」を開かず、次の読み直しで打ち直す。"""
+    capped = {
+        "ok": False,
+        "no_seat": True,
+        "waiting": {"reason": launch.MACHINE_LANES, "machine_lanes": 1, "cap": 1, "unreadable": []},
+        "detail": "待つ",
+    }
+    state = RunState()
+    for _ in range(POLICY.attempts + 1):
+        got, state, _ = _step(state, Done(Observe(), snap))
+        assert got == act
+        got, state, _ = _step(state, Done(act, capped))
+        assert got == Sleep(30.0)
+    assert state.failed == () and state.count(act.key) == 0 and state.unreported == ()

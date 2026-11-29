@@ -18,7 +18,10 @@
 - 一覧は登録簿の行に加え、登録簿に無く錠を持つラッパーも `registered: false` で載せる（ハブが数えるラッパーをすべて載せる）
 - 起動が「起動した」を返すのは、ラッパーの錠が取られ、tmux のセッションが残っているときだけ（#2563）
 - ラッパーの保存先（プラグインの `bin/ndf`）が無ければ、理由と打ち直しのコマンドを返す（#2583）
-- バージョンの違うラッパーが動いていれば起動しない（3341-2。`hub_decide.mixed`）
+- バージョンの違うラッパーが動いていれば起動しない（3341-2。`hub_decide.mixed`）。バージョンが未記録の今のバージョンの保存先のラッパーは
+  起動の途中のこともあるので、記録を短く待ってから判定する（`registry.for_mix`。#4575 の決定 7）
+- 登録簿に行が無いか席が空の続きの起動は、`items` に `{"refusal": "no-seat", "name"}` を載せて断る。頼む側は起動の許可を通して
+  `--seated` を外し、許可が数えた `--held` を渡して打ち直す（#4575 の決定 6）。席が空でも役か計画が要求と違う行は項目なしで断る
 - 再起動の結果に、待ちを抱えた実行の一覧（`ndf plan pending`）を載せる（docs/specifications/ndf-rebuild.md の決定 86）
 - リクエストには頼んだ側の導入（プラグインの根とバージョン）を載せ、起動・再起動はリレーハブ自身ではなくその導入の
   `bin/ndf` とバージョンで行う（#3909。更新前に起動したコマンドがリレーハブでも、新しい導入を選んだ頼みを旧版で起動しない）。
@@ -273,25 +276,11 @@ def _next_name(taken: set[str]) -> str:
 def spawn(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     """新しく起動する。`replace` なら同じ名前のラッパーを、止める前に上限を判定してから置き換える（#3989 の決定 7）。"""
     entries = registry.read_registry(hub_dir(ctx.state_dir))
-    running = registry.all_running(ctx.state_dir, ctx.environ)
-    replacing, seated, seat = req.get("kind") == REPLACE, bool(req.get("seated")), req.get("seat")
-    names = {r.name for r in running}
-    name = str(req.get("name") or _next_name(names | set(entries)))
-    registry.wrapper_dir(ctx.state_dir, name)  # 名前の形を tmux を起動する前に確かめる（違えば RegistryError）
-    target = name in names or ctx.tmux.has(name)
-    # 置き換えでは対象を除いてバージョンの混在を判定する（対象だけが旧版なら置き換えで直る）
-    others = [r for r in running if r.name != name] if replacing else running
-    refused = _refused(hub_decide.mixed(ctx.version, others), "precondition")
-    if refused is not None:
-        return refused
-    if target and not replacing:
-        return Outcome(False, f"{name} は既に動いている", "refused")
-    if seated:
-        refused = _seated_ok(entries, name, str(seat), req)
-    else:
-        refused = _over_cap(ctx, running, name if replacing else None, _held(req) if replacing else ())
-    if refused is not None:
-        return refused
+    replacing, seat = req.get("kind") == REPLACE, req.get("seat")
+    admitted = _spawn_admitted(ctx, req, entries, replacing)
+    if isinstance(admitted, Outcome):
+        return admitted
+    name, target = admitted
     entry: dict[str, Any] = {k: req.get(k) for k in ("cwd", "args", "role", "plan")}
     # 席を持たない起動も `seat` のキーを書く（キーの無い行は席を書く前のバージョンの行として扱う。_seated_ok）
     entry["seat"] = seat if replacing else None
@@ -307,6 +296,40 @@ def spawn(ctx: Context, req: Mapping[str, Any]) -> Outcome:
         entries[name] = {**entry, "version": ctx.version}
         registry.save_registry(hub_dir(ctx.state_dir), entries)
     return got
+
+
+def _asked_name(req: Mapping[str, Any]) -> Optional[str]:
+    """要求が名前を指定していればその名前（文字列にする）。無いか空なら None（ハブが名前を付ける）。"""
+    raw = req.get("name")
+    return None if raw is None or raw == "" else str(raw)
+
+
+def _spawn_admitted(
+    ctx: Context, req: Mapping[str, Any], entries: Mapping[str, Mapping[str, Any]], replacing: bool
+) -> Union[Outcome, tuple[str, bool]]:
+    """起動の前の判定（名前の形・バージョンの混在・同じ名前の稼働・席か本数の上限）。通れば（名前, 対象が動いているか）、断るならその結果。"""
+    asked = _asked_name(req)
+    if asked is not None:
+        registry.wrapper_dir(ctx.state_dir, asked)  # 名前の形を記録を待つ前に確かめる（違えば RegistryError）
+    skip = asked if replacing else None
+    # 混在の判定・本数の上限・対象の稼働は、記録を待った後の同じ一覧で判定する（#4575 の決定 7）
+    running = registry.for_mix(ctx.state_dir, ctx.environ, ctx.version, skip, ctx.monotonic, ctx.sleep)
+    names = {r.name for r in running}
+    name = asked if asked is not None else _next_name(names | set(entries))
+    registry.wrapper_dir(ctx.state_dir, name)  # 名前の形を tmux を起動する前に確かめる（違えば RegistryError）
+    target = name in names or ctx.tmux.has(name)
+    # 置き換えでは対象を除いてバージョンの混在を判定する（対象だけが旧版なら置き換えで直る）
+    others = [r for r in running if r.name != skip]
+    refused = _refused(hub_decide.mixed(ctx.version, others), "precondition")
+    if refused is not None:
+        return refused
+    if target and not replacing:
+        return Outcome(False, f"{name} は既に動いている", "refused")
+    if req.get("seated"):
+        refused = _seated_ok(entries, name, str(req.get("seat")), req)
+    else:
+        refused = _over_cap(ctx, running, name if replacing else None, _held(req) if replacing else ())
+    return (name, target) if refused is None else refused
 
 
 def _replace_ready(ctx: Context, name: str, entry: Mapping[str, Any], target: bool) -> Optional[Outcome]:
@@ -344,14 +367,39 @@ def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, r
 
     席を書く前のバージョンが書いた行（`seat` のキーが無い）は、役と計画が要求と同じなら通し、起動の後に席を書く。更新の前から実行中の行の
     続き（回答の後の next・/goal の入れ直し・中止）を断らないためである。頼む側は実行中の行を読んでから続きの起動を打つ。
+
+    行が無いか席が空で断るときは `items` に `no-seat` の項目を載せ、頼む側に起動の許可を通した打ち直しを促す。別の席を持つ行と、
+    役か計画が違う `seat` のキーの無い行は、項目なしで断る（後者は今と同じ扱い。別の作業の行を打ち直しで置き換えさせない。#4575 の決定 6）。
+    席が空の行でも、登録の役か計画が値を持ち要求と違えば、別の作業の行として項目なしで断る（席も役も計画も無い手で起動した行だけを
+    `no-seat` にする）。項目なしの断りでは不一致の中身と確かめる先（`ndf relay ls`）を書く。`no-seat` の理由には、上限の判定を伴う打ち直しを
+    計画の起動の経路に任せることだけを書き、`--seated` を外す指示は書かない（それは頼む側が守る取り決めで、外すときは起動の許可が数えた `--held`
+    も渡す。利用者が直接外すと実行中の作業を持つレーンが数に入らず上限を超える）。
     """
     entry = entries.get(name)
-    if entry is not None and "seat" not in entry and all(entry.get(k) == req.get(k) for k in ("role", "plan")):
+    legacy = entry is not None and "seat" not in entry
+    if legacy and all(entry.get(k) == req.get(k) for k in ("role", "plan")):
         return None
-    if entry is None or entry.get("seat") != seat:
-        held = None if entry is None else entry.get("seat")
-        return Outcome(False, f"{name} の席 {seat} は登録簿に無い（登録簿の席: {held}）。--seated を外して上限の判定を受ける", "refused")
-    return None
+    if entry is not None and entry.get("seat") == seat:
+        return None
+    # 別の作業の行を持つ名前では、打ち直すと上限に空きがあればその作業のラッパーを止めて置き換えるので、不一致の中身と確かめる先だけを示す
+    check = f"`ndf relay ls` で {name} の登録（role・plan・seat）を確かめる。別の作業のレーンなら止めずに残す"
+    if legacy:
+        got = {k: entry.get(k) for k in ("role", "plan")}
+        asked = {k: req.get(k) for k in ("role", "plan")}
+        return Outcome(False, f"{name} の登録は席を書く前のバージョンのもので、役割・計画 {got} が要求 {asked} と違う。{check}", "refused")
+    held = None if entry is None else entry.get("seat")
+    if held:
+        return Outcome(False, f"{name} の登録の席は {held} で、要求の席 {seat} と違う。{check}", "refused")
+    # 席が空でも、登録の役か計画が値を持ち要求と違えば別の作業の行である。`no-seat` を返すと頼む側の打ち直しが置き換えるので、項目なしで断る
+    differs = (
+        {} if entry is None else {k: entry.get(k) for k in ("role", "plan") if entry.get(k) is not None and entry.get(k) != req.get(k)}
+    )
+    if differs:
+        asked = {k: req.get(k) for k in differs}
+        return Outcome(False, f"{name} の登録は席が空で、役割・計画 {differs} が要求 {asked} と違う。{check}", "refused")
+    items = [{"refusal": named_cap.NO_SEAT, "name": name}]
+    why = f"{name} の登録に席 {seat} が無い（登録が無いか席が空）。上限の判定を伴う続きの起動は、計画の起動の経路（`ndf lanes run`）が打ち直す"
+    return Outcome(False, why, "refused", items)
 
 
 def _preflight(ctx: Context, name: str, entry: Mapping[str, Any]) -> Optional[Outcome]:
@@ -375,14 +423,18 @@ def restart(ctx: Context, name: str) -> Outcome:
     entry = entries.get(name)
     if entry is None:
         return Outcome(False, f"{name} は登録簿に無い。spawn で起動する", "invalid")
-    running = registry.all_running(ctx.state_dir, ctx.environ)
+    # 混在の判定・本数の上限・対象の稼働は、記録を待った後の同じ一覧で判定する（#4575 の決定 7）
+    running = registry.for_mix(ctx.state_dir, ctx.environ, ctx.version, name, ctx.monotonic, ctx.sleep)
     others = [r for r in running if r.name != name]
     refused = _refused(hub_decide.mixed(ctx.version, others), "precondition")
     if refused is not None:
         return refused
     target = any(r.name == name for r in running)
     limit = _max_named(ctx)
-    lanes = hub_decide.Lanes(_own_count(running), limit, target)
+    # 上限の集計（`_own_count`）はバージョンの記録のあるラッパーだけを数えるので、差し引くのも集計に含めた対象のときだけにする。止める対象
+    # かどうか（`target`）とは分ける（バージョンが未記録の対象を 2 回引いて上限を超えて起動しない）
+    counted = any(r.name == name and r.version is not None for r in running)
+    lanes = hub_decide.Lanes(_own_count(running), limit, counted)
     decided = hub_decide.restart(lanes)
     if not decided.ok:
         return _cap_refusal(decided.reason, hub_decide.others_running(lanes), limit)
@@ -478,6 +530,12 @@ def _launch(ctx: Context, name: str, entry: Mapping[str, Any], env: Mapping[str,
     refused = _preflight(ctx, name, entry)
     if refused is not None:
         return refused
+    # 前の起動の状態ファイルを `wrapper.prev.json` へ移す（既にあれば上書き）。残すと、起動したばかりのラッパーが書くまで前回の
+    # バージョンが読める。消さずに移すのは、前回のセッションや終わった理由を起動に失敗した後も残すため（#4575 の決定 7、利用者の決定）
+    # 対象のロックは空いていて、ハブの排他の下なので、確かめてから移す間にほかの書き手は無い
+    directory = registry.wrapper_dir(ctx.state_dir, name)
+    if (directory / registry.STATE_FILE).exists():
+        (directory / registry.STATE_FILE).replace(directory / registry.PREV_STATE_FILE)
     ndf = identity.entrypoint(ctx.plugin_root)
     cwd = _workdir(ctx, entry)
     args = [str(a) for a in entry.get("args") or []]  # noqa: NDF501 利用者の入力: 引数が無ければ claude の既定
@@ -488,10 +546,25 @@ def _launch(ctx: Context, name: str, entry: Mapping[str, Any], env: Mapping[str,
 
 
 def _confirm(ctx: Context, name: str) -> Outcome:
-    """ラッパーが錠を取り、tmux のセッションが残るまで待つ。"""
-    lock = registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE
-    _wait_until(ctx, ctx.started, lambda: identity.lock_held(lock))
-    facts = hub_decide.Started(True, ctx.tmux.has(name), identity.lock_held(lock))
+    """ラッパーが起動を続けているか、起動せずに終わったと確定するまで待つ。
+
+    ラッパーは錠を取っただけでは判定で断って終わることがある（記録を待つ間は錠を持ったまま。#4575 の決定 7）。判定と停止要求の処理を
+    通った状態を起動の成功とし、今回のラッパーが書いた `stopped` か、状態を書いた後に錠を放したことを終わりとして、期限を待たずに
+    記録された理由を返す。毎回の確かめは `registry.start_seen` の 1 回の観測（状態ファイルを読んでから錠を見る）で判定する。
+    """
+    directory = registry.wrapper_dir(ctx.state_dir, name)
+    lock = directory / registry.LOCK_FILE
+    seen = [registry.START_UNKNOWN]
+
+    def settled() -> bool:
+        seen[0] = registry.start_seen(directory, lock)
+        return seen[0].up or seen[0].ended is not None
+
+    _wait_until(ctx, ctx.started, settled)
+    last = seen[0]
+    if last.ended is not None:
+        return Outcome(False, f"{name} のラッパーが起動せずに終わった: {last.ended}", "precondition", [{"name": name}])
+    facts = hub_decide.Started(True, ctx.tmux.has(name), last.up)
     got = hub_decide.started(facts, name)
     return Outcome(got.ok, got.reason, "" if got.ok else "precondition", [{"name": name}])
 

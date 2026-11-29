@@ -5,7 +5,8 @@
 | ファイル | 中身 |
 | --- | --- |
 | `relay.lock` | 動いている間ラッパーが排他で持つ。排他が取れなければ動いている（pid の生死では見ない） |
-| `wrapper.json` | 名前・バージョン・状態（`running`・`stalled`・`waiting`・`stopped`）・理由・セグメント・アカウント |
+| `wrapper.json` | 名前・バージョン・状態（`starting`・`running`・`stalled`・`waiting`・`stopped`）・理由・セグメント・アカウント |
+| `wrapper.prev.json` | ハブが起動の前に移した、前の起動の `wrapper.json`（#4575 の決定 7） |
 | `log.jsonl` | セグメントの切り替えと、切り替えない理由が変わったときの 1 行 |
 | `next.json`・`question.json` | hook が書くシグナルファイル（`signals`） |
 | `activity.json` | Stop の hook が書く、最後の応答の時刻・セッション・終えた応答の `uuid`（`reply`）・バックグラウンドの作業の一覧（`id`・`type`。観測できなければ `null`。`signals`） |
@@ -19,18 +20,24 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, NamedTuple, Optional
 
 from ndf import identity
-from ndf.contracts import facts
+from ndf.contracts import facts, limits
 from ndf.domains.relay import hub_decide, signals
 
 NAME_RE = signals.NAME_RE
 LOCK_FILE = "relay.lock"
 STATE_FILE = "wrapper.json"
+# ハブが起動の前に前の起動の `wrapper.json` を移す先（#4575 の決定 7。読み手は持たない）
+PREV_STATE_FILE = "wrapper.prev.json"
 LOG_FILE = "log.jsonl"
 # リレーハブの保存先（`hub.hub_dir`）の下の登録簿
 REGISTRY_FILE = "registry.json"
+# バージョンを記録していないラッパーの記録を読み直して待つ上限と間隔の設定（#4575 の決定 7）
+VERSION_WAIT = "relay.version-wait"
+# ラッパーが錠を取ってから、バージョンの混在の判定を通るまでの状態。ハブはこの状態の間は起動したと返さない（#4575 の決定 7）
+STARTING = "starting"
 
 
 class RegistryError(ValueError):
@@ -59,6 +66,48 @@ def read_state(directory: Path) -> Optional[dict[str, Any]]:
     if not isinstance(data, dict):
         raise RegistryError(f"ラッパーの状態の形が違う（{path}）")
     return data
+
+
+def _state_or_none(directory: Path) -> Optional[dict[str, Any]]:
+    """`wrapper.json`。無いか壊れていれば None（書きかけの状態は、まだ何も書いていないのと同じに扱う）。"""
+    try:
+        return read_state(directory)
+    except RegistryError:  # noqa: NDF401 ファイル: 書きかけの状態は、判定を通ったとも終わったともまだ言えない
+        return None
+
+
+class StartSeen(NamedTuple):
+    """起動したラッパーの 1 回の観測。`up` は判定と停止要求の処理を通って起動を続けているか、`ended` は起動せずに終わったと
+    確定したときの理由（まだ分からなければ None）。"""
+
+    up: bool
+    ended: Optional[str]
+
+
+# まだ何も観測していない（状態が無い）ときの観測
+START_UNKNOWN = StartSeen(False, None)
+
+
+def start_seen(directory: Path, lock: Path) -> StartSeen:
+    """今回の起動のラッパーの状態を 1 回だけ観測する。呼び手は起動の前に前回の状態ファイルを `wrapper.prev.json` へ移しておく。
+
+    状態ファイルを読んでから錠を見る。ラッパーは錠を取った後に状態を書くので、読めた状態は今回のラッパーが錠を取った後のものであり、
+    その後に錠が空いていれば終わったと確定できる（錠を先に見ると、見た後に錠を取って `starting` を書いた起動中のラッパーを
+    終わったと読む）。
+    - 状態が無いか壊れている: まだ分からない
+    - `stopped`（混在の拒否・最初の子の前の停止。錠を持ったまま書く）か、状態を書いた後に錠が空いた: 終わった
+    - 錠を持ち、`STARTING` のまま: まだ分からない（期限まで待つ）
+    - 錠を持ち、それ以外の状態: 起動を続けている
+    """
+    state = _state_or_none(directory)
+    if state is None:
+        return START_UNKNOWN
+    held = identity.lock_held(lock)
+    status = state.get("state")
+    if status == "stopped" or not held:
+        reason = state.get("reason")
+        return StartSeen(False, reason if isinstance(reason, str) and reason else f"ラッパーが状態 {status} のまま終わった")
+    return StartSeen(status != STARTING, None)
 
 
 def write_state(directory: Path, data: Mapping[str, Any]) -> None:
@@ -127,3 +176,63 @@ def legacy_running(environ: Mapping[str, str]) -> list[hub_decide.Running]:
 
 def all_running(state_dir: Path, environ: Mapping[str, str]) -> list[hub_decide.Running]:
     return running(state_dir) + legacy_running(environ)
+
+
+def settled(
+    read: Callable[[], list[hub_decide.Running]],
+    deadline: float,
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
+    waits: Callable[[list[hub_decide.Running]], bool],
+) -> list[hub_decide.Running]:
+    """今のバージョンの保存先のラッパーの一覧（`read`）を、`waits` が偽になるか `deadline`（`clock` の時刻）になるまで読み直し、
+    最後の結果を返す。最初の結果で `waits` が偽なら読み直さない。起動したばかりのラッパーは錠を取った直後にバージョンを書くので、
+    短く待てば記録が現れる（#4575 の決定 7）。
+
+    旧い NDF 10.x のラッパーはいつもバージョンが無いので、渡さない（`for_mix` が分けて読む）。"""
+    interval = limits.value(VERSION_WAIT, "interval")
+    got = read()
+    while waits(got) and clock() < deadline:
+        sleep(interval)
+        got = read()
+    return got
+
+
+def for_mix(
+    state_dir: Path,
+    environ: Mapping[str, str],
+    version: str,
+    skip: Optional[str],
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> list[hub_decide.Running]:
+    """バージョンの混在の判定（`hub_decide.mixed`）が読める稼働の一覧。置き換え対象 `skip` も含めて返し、混在の判定では呼び手が除く。
+    本数の上限の判定と置き換え対象の稼働の確認も、この一覧を使う（読み直した最新の一覧で判定する。#4575 の決定 7）。
+
+    各保存先をまず 1 回ずつ読み、次の両方に当たるときだけ今のバージョンの保存先を `settled` で読み直す。
+    - 今のバージョンの保存先に、`skip` 以外でバージョンが未記録のラッパーがある
+    - 旧い NDF 10.x の保存先の `skip` 以外のラッパーと、記録済みの `skip` 以外のラッパーだけでは、混在で断ることが決まらない
+    読み直した（実際に待った）ときは、待つ間に動き出した 10.x のラッパーも判定に入るよう、旧い保存先も読み直す。
+    混在で断ることが決まったときは、今のバージョンの保存先の未記録のラッパー（`skip` を除く）を一覧から外し、確定した不一致だけを
+    停止の対象として案内させる（記録の途中の同じバージョンのラッパーを旧い NDF と案内しない）。
+    ハブ（起動・再起動）とラッパー自身が同じ順で判定する。"""
+    legacy = legacy_running(environ)
+    reads = [0]
+
+    def read() -> list[hub_decide.Running]:
+        reads[0] += 1
+        return running(state_dir)
+
+    def decided(got: list[hub_decide.Running]) -> bool:
+        known = [r for r in got if r.name != skip and r.version is not None] + [r for r in legacy if r.name != skip]
+        return not hub_decide.mixed(version, known).ok
+
+    def waits(got: list[hub_decide.Running]) -> bool:
+        return any(r.name != skip and r.version is None for r in got) and not decided(got)
+
+    current = settled(read, clock() + limits.seconds(VERSION_WAIT), clock, sleep, waits)
+    if reads[0] > 1:
+        legacy = legacy_running(environ)
+    if decided(current):
+        current = [r for r in current if r.version is not None or r.name == skip]
+    return current + legacy
