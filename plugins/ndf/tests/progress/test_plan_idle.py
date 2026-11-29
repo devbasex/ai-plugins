@@ -314,6 +314,28 @@ def test_refresh_reuses_the_list_while_the_plan_is_unchanged_and_fresh(opened):
     assert len(git.fetched) == 3
 
 
+def test_refresh_reuses_the_list_after_only_adjustments_and_applies_them(opened):
+    pid = _plan(opened)
+    fake, git = _world()
+    clock = Clock()
+    first = _refresh(opened, pid, fake, git, clock, extra=(1, 7))
+    # 調整（idle_adjusted）だけでは取得も GitHub の読み取りもやり直さず、表示のときに調整を当てる
+    with store.transaction(opened) as conn:
+        idle.adjust(conn, pid, 3, "pin", "急ぐ", "organizer")
+        idle.adjust(conn, pid, 40, "exclude", "やらない", "organizer")
+    reads = fake.reads()
+    out = _refresh(opened, pid, fake, git, clock, extra=(1, 7))
+    assert out["metrics"]["reused"] is True and fake.reads() == reads and len(git.fetched) == 1
+    assert _issues_of(out) == [3] + [n for n in _issues_of(first) if n not in (3, 40)]
+    # 調整の後にほかの事象が載れば作り直す
+    with store.transaction(opened) as conn:
+        idle.adjust(conn, pid, 40, "clear", "戻す", "organizer")
+        plan.open_request(conn, pid, {"lane": "a", "kind": "x"}, "何か", "workflow")
+        idle.adjust(conn, pid, 5, "pin", "次に急ぐ", "organizer")
+    assert _refresh(opened, pid, fake, git, clock, extra=(1, 7))["metrics"]["reused"] is False
+    assert len(git.fetched) == 2
+
+
 def test_refresh_rebuilds_when_a_milestone_not_read_before_is_added(opened):
     pid = _plan(opened)
     fake, git = _world()

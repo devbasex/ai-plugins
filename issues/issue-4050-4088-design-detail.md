@@ -566,7 +566,7 @@ plugins/ndf/
 
 **`refresh` の使い回しの判定**（決定 24・I20）。次の 2 つをどちらも満たすとき、前の一覧を返す。取得も GitHub の読み取りもせず、`idle_listed` も書かない。
 
-- 最後の `idle_listed` の番号が、計画のステートマシンの最後の事象の番号と同じ（その後に事象が無い）
+- 最後の `idle_listed` の後に、計画のステートマシンに調整（`idle_adjusted`）のほかの事象が無い。調整は `current` が表示のときに当てるので、作り直さなくても一覧に反映される
 - 最後の `idle_listed` の `fetched_at` から `now()` までが、使い回しの秒を越えていない（`contracts/limits/parallel-run.idle-reuse.json` の `seconds`。既定 1800）
 
 **`refresh` の書き込み。** 取得（`Git.fetch_branch`）と GitHub の読み取りを始める前に、計画の最後の `lane_row_ended` の番号・計画の最後の事象の番号・今の時刻を DB と時計から読み（排他の外。無ければ 0）、`idle_listed` の中身の `ended_seq`・`fetch_seq`・`fetched_at` に載せる。（`fetch_seq`, `fetched_at`）を取得の世代と呼ぶ。
@@ -634,7 +634,7 @@ plugins/ndf/
 
 - `order`: 連番 `01`・`63`・連番無しの 3 つのマイルストーンと、同じマイルストーンの番号の前後
 - `refresh`: 計画の行の課題・設計文書のある課題・設計 PR の開いた課題を除く。まとめた設計文書 `issue-4049-4050-design.md` は両方を除き、詳細設計だけを持つ（`issue-4050-design-detail.md` だけの）課題も除く。`issue-4050-x-design.md` だけの課題は除かない。一括の一覧が、head が `design/issue-2489`・`design/4050-parallel-design-ahead`・`design/4049-4050-x` の開いた PR を返す。このとき #2489・#4049・#4050 を除く。`design/feature-x` は除かない。マイルストーンの一覧に混じった PR を項目に入れない。差し替えた GitHub の書き込みの呼び出しが 0 回。読み取りの呼び出しが、同じ課題を 3 行に持つ 12 行の計画・2 ページのマイルストーン・2 ページの PR の一覧で、束 1 + ページ 2 + ページ 2 の 5 回。読めなければ・取得できなければ `idle_listed` を書かない。リモート名が `upstream` の作業場所で `upstream/<基>` を読む。計画の行の課題がどれもマイルストーンを持たないとき、`--milestone` 無しなら `precondition` で止まり、`--milestone <番号>` を付けるとその指定だけで一覧を作る
-- `refresh` の使い回し（#4088 の 5 点目・I20）: 差し替えた GitHub と時計で、計画に事象の無いまま `refresh` を続けて 5 回打つ。GitHub の読み取りと基のブランチの取得は最初の 1 回分だけで、2 回目以降は `metrics.reused` が真で `idle_listed` を書かない。時計を使い回しの秒より先へ進めた次の `refresh` は作り直す。計画に事象（`lane_row_ended` など）が載った後の `refresh` は秒によらず作り直す
+- `refresh` の使い回し（#4088 の 5 点目・I20）: 差し替えた GitHub と時計で、計画に事象の無いまま `refresh` を続けて 5 回打つ。GitHub の読み取りと基のブランチの取得は最初の 1 回分だけで、2 回目以降は `metrics.reused` が真で `idle_listed` を書かない。時計を使い回しの秒より先へ進めた次の `refresh` は作り直す。計画に事象（`lane_row_ended` など）が載った後の `refresh` は秒によらず作り直す。調整（`idle_adjusted`）だけが載った後は使い回し、調整を当てた一覧を返す
 - 作り直しの取得の始まり: `refresh` が取得を始めた後（差し替えた GitHub の読み取りの中）に最後の行が終わり、その `refresh` が空の一覧を行の終わりより後の番号で書く。それでも `ended_seq` が行の終わりより古いので、`complete_plan` は閉じない。行の終わりの後に取得を始めた `refresh` が書いた後に閉じる
 - 作り直しの取得の世代: 取得 A を始めた後に最後の行が終わり、その後に始めた取得 B が候補 X を含む一覧を書き、続けて A が終わる。このとき A は書かずに `superseded` を返し、今の一覧に X が残り、次の観測で X を割り当てる（書いた順で採ると A が B を置き換えて X を失い落ちる）
 - `design_branch_issues`: 上の head のそれぞれと、数字の無い head（`design/feature-x`。空集合を返す）

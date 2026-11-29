@@ -221,9 +221,12 @@ def _reuse_seconds(warnings: list[str]) -> Optional[float]:
 
 
 def _fresh_enough(view: PlanView, events: Sequence[model.Event], extra: Sequence[int], now: datetime, warnings: list[str]) -> bool:
-    """最後の `idle_listed` の後に事象が無く、渡されたマイルストーンをすべて読んでおり、取得の始まりから使い回しの秒を越えていないか（I20）。"""
+    """最後の `idle_listed` の後に調整（`idle_adjusted`）のほかの事象が無く、渡されたマイルストーンをすべて読んでおり、
+    取得の始まりから使い回しの秒を越えていないか（I20）。調整は `current` が表示のときに当てるので、変化と数えない。"""
     body = view.idle.listed
-    if body is None or not events or view.idle.listed_seq != events[-1].seq:
+    if body is None or not events:
+        return False
+    if any(e.draft.kind != IDLE_ADJUSTED for e in events if e.seq > view.idle.listed_seq):
         return False
     # 前の一覧で読んでいないマイルストーンを足されたら、その課題を入れるために作り直す
     if not {int(m) for m in extra} <= {int(m) for m in body["milestones"]}:
