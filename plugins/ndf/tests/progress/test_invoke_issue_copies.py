@@ -11,7 +11,7 @@ import pytest
 from sprint_fixture import sprint_repo as _sprint_repo
 
 from ndf.adapters import github
-from ndf.contracts import result, worker_paths
+from ndf.contracts import internal, result, worker_paths
 from ndf.core import durable, route
 from ndf.core.plan import runner as plan_runner
 from ndf.progress import invoke, issue_values
@@ -239,7 +239,7 @@ def test_a_stored_result_others_can_replace_does_not_skip_the_run(tmp_path, monk
 def test_a_stored_result_of_a_newer_version_stops_before_its_routes_are_used(tmp_path, monkeypatch, answer):
     work = tmp_path / "w"
     stored = _forged(work)
-    stored.write_text(json.dumps({**json.loads(stored.read_text(encoding="utf-8")), "version": 2}), encoding="utf-8")
+    stored.write_text(json.dumps({**json.loads(stored.read_text(encoding="utf-8")), "version": internal.version() + 1}), encoding="utf-8")
     plan = {"name": "design", "steps": [{"id": "a", "run": ["true"]}]}
     monkeypatch.setattr(route, "templates", lambda: {"design": route.Template("design", "design", "試験のテンプレート", (), plan)})
     run = invoke.StageRun(invoke.PLAN, "design", {"issues": [1]}, (), "none", "design")

@@ -11,7 +11,7 @@ import git_sandbox
 import pytest
 
 from ndf import cli
-from ndf.contracts import result
+from ndf.contracts import internal, result
 from ndf.domains.records import cli as records_cli
 from ndf.domains.records import mvv
 
@@ -404,7 +404,7 @@ def test_mvv_answer_writes_only_an_override_and_signals_count_it(
     row = got["items"][0]
     assert code == 0 and got["summary"] == f"覆しの記録: {row['kind']}"
     assert {k: row[k] for k in ("version", "mvv_version", "repo", "state", "gate", "pr")} == {
-        "version": 1,
+        "version": internal.version(),
         "mvv_version": 1,
         "repo": str(mvv_repo.resolve()),
         "state": "s",

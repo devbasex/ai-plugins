@@ -14,7 +14,8 @@ from ndf import contracts, identity
 from ndf.adapters.git import Completed, Git, GitError
 from ndf.contracts import causes
 from ndf.core import durable
-from ndf.progress import command, definition, invoke, model, stages, store
+from ndf.contracts import internal
+from ndf.progress import command, definition, invoke, model, requirements_stage, stages, store
 
 
 def _run(capsys, last_result, *argv: str) -> tuple[int, dict]:
@@ -24,6 +25,15 @@ def _run(capsys, last_result, *argv: str) -> tuple[int, dict]:
 
 def _new(capsys, last_result, *extra: str) -> tuple[int, dict]:
     return _run(capsys, last_result, "new", "s1", "--mode", "standard", "--issues", "3369", *extra)
+
+
+def _requirements_output(repo: Path, out_file: Path, number: int = 3369) -> Path:
+    """要求仕様書をリポジトリの issues/ に置き、そのパスを持つ要求と受け入れ条件の工程の出力を書く（#4735）。"""
+    path = f"issues/issue-{number}-requirements.md"
+    (repo / "issues").mkdir(exist_ok=True)
+    (repo / path).write_text(f"# 要求仕様書\n\n元の Issue: https://github.com/o/r/issues/{number}\n", encoding="utf-8")
+    out_file.write_text(json.dumps({"steps": [], "summary": "要求を書いた", "outputs": {"requirements_docs": [path]}}))
+    return out_file
 
 
 def test_new_lays_out_every_row_of_the_mode(repo, capsys, last_result):
@@ -58,8 +68,7 @@ def test_unknown_stage_in_disable_is_an_invocation_error(repo, capsys, last_resu
 
 
 def test_requirements_output_marks_the_first_row_finished(repo, capsys, tmp_path, last_result):
-    good = tmp_path / "req.json"
-    good.write_text(json.dumps({"steps": [], "summary": "要求を書いた"}))
+    good = _requirements_output(repo, tmp_path / "req.json")
     _, out = _new(capsys, last_result, "--requirements", str(good))
     assert out["items"][0]["label"] == "終了"
 
@@ -347,8 +356,9 @@ def test_new_stores_the_context_the_enablement_and_the_parent(repo, capsys, last
     table, doc = _stored(out["metrics"]["machine_id"])
     assert table["parent_id"] == "lane:abc:l1" and table["level"] == "sprint" and table["name"] == "s1"
     # MVV の設定が無いリポジトリでは、承認済み MVV の参照は null（#3745）
-    assert doc["context"] == {"version": 1, "issues": [1, 2], "mode": "standard", "pace": "fast", "mvv_ref": None}
-    assert doc["version"] == 1 and doc["definition_version"] == "1.0.0"
+    run_mark = requirements_stage.run_mark(out["metrics"]["machine_id"])
+    assert doc["context"] == {"version": internal.version(), "issues": [1, 2], "mode": "standard", "pace": "fast", "mvv_ref": None, "run": run_mark}
+    assert doc["version"] == internal.version() and doc["definition_version"] == "1.0.0"
     assert doc["mode"] == "standard" and [s["name"] for s in doc["stages"]] == [r["stage"] for r in out["items"]]
     en = doc["enablement"]
     assert en["振り返り"] == {"enabled": False, "reason": "不要", "source": "sprint"}
@@ -358,8 +368,7 @@ def test_new_stores_the_context_the_enablement_and_the_parent(repo, capsys, last
 
 
 def test_new_writes_created_then_disabled_then_finished_events(repo, capsys, tmp_path, last_result):
-    req = tmp_path / "req.json"
-    req.write_text(json.dumps({"steps": [], "summary": "要求を書いた"}))
+    req = _requirements_output(repo, tmp_path / "req.json")
     _, made = _new(capsys, last_result, "--disable", "振り返り=不要", "--requirements", str(req))
     _, shown = _run(capsys, last_result, "show", made["metrics"]["machine_id"])
     history = shown["metrics"]["history"]
@@ -859,7 +868,7 @@ def test_cwd_reaches_the_show_of_the_ndf_progress_entry(repo, outside, capsys, l
     outside()
     code = gate.progress_main(["show", made["metrics"]["machine_id"], "--cwd", str(repo)])
     shown = last_result(capsys.readouterr().out)
-    assert code == 0 and shown["status"] == "ok" and shown["items"][0]["outputs"] == []
+    assert code == 0 and shown["status"] == "ok" and shown["items"][0]["outputs"] == ["requirements_docs"]
 
 
 # --- 流し直しで作業場所を引き継ぐ --carry（#3879 構成要素 9） ---------------------------------------
@@ -887,6 +896,8 @@ def _cancelled_with_worktree(capsys, last_result, tmp_path, outputs: dict | None
     """s1 を作り、工程「作業場所の用意」を outputs で終え、中止する。ステートマシンの ID を返す。"""
     _, made = _sprint(capsys, last_result, "s1")
     tid = made["metrics"]["machine_id"]
+    req = _requirements_output(Path.cwd(), tmp_path / "req.json", 1)
+    assert _run(capsys, last_result, "finish", tid, "要求と受け入れ条件", "--output", str(req), "--reason", "手で")[0] == 0
     if outputs is not None:
         out_file = tmp_path / "worktree.json"
         out_file.write_text(json.dumps({"steps": [], "summary": "作業場所を用意した", "outputs": outputs}))

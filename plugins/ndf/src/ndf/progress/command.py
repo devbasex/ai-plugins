@@ -45,7 +45,7 @@ from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, facts, internal, limits, result
 from ndf.core import branch_strategy, durable
-from ndf.progress import definition, model, stages, store
+from ndf.progress import definition, model, requirements_stage, stages, store
 from ndf.progress.settings_roots import roots_once, settings_root
 from ndf.testing import means
 
@@ -61,7 +61,6 @@ MVV_FILE = identity.FIXED_WORDS["ndf_settings_dir"] + "/" + facts.value("ndf-fil
 TOGGLE_KINDS = {"disable": "disabled", "enable": "enabled"}
 # ステートマシンの作成の時点で済んでいる工程（要求と受け入れ条件）の終了の理由
 DONE_AT_CREATION = "ステートマシンの作成の時点で済んでいる"
-REQUIREMENTS_STAGE = "要求と受け入れ条件"  # `--requirements` が終了のマーカーを付ける工程（工程表の行名）
 # 開発ループの行のステートマシンの定義（工程を持たない。モードの名前の代わりに置く）
 LOOP_SNAPSHOT = stages.Snapshot(mode="loop", definition_version="1.0.0", sha256="", height=0, stages=())
 
@@ -514,22 +513,6 @@ def _new_drafts(snap: stages.Snapshot, enabled: dict[str, stages.Enablement], fi
     return drafts
 
 
-def _requirements(snap: stages.Snapshot, path: str | None) -> list[tuple[str, str]]:
-    """`--requirements` の出力を要求と受け入れ条件の工程の出力の規約で確かめ、終了のマーカーを付ける工程の一覧にする。
-
-    その工程を持たないモードでは別の工程へマーカーを付けず、引数の誤りとして断る。"""
-    if path is None:
-        return []
-    found = [s for s in snap.stages if s.name == REQUIREMENTS_STAGE]
-    if not found:
-        raise definition.WorkflowDefError([f"--requirements: モード {snap.mode} に要求と受け入れ条件の工程が無い"])
-    stage = found[0]
-    errs = definition.validate_stage_output(stage, read_json(Path(path)))
-    if errs:
-        raise definition.WorkflowDefError([f"{stage.name} の出力が規約に合わない: {e}" for e in errs])
-    return [(stage.name, path)]
-
-
 def mvv_ref(cwd: Path) -> str | None:
     """スプリントが参照する承認済みプロジェクト MVV の sha256（MVV の設定の versions の最後）。設定・承認が無ければ None。"""
     versions = ndf_settings(cwd, MVV_FILE).get("versions")
@@ -610,11 +593,17 @@ def _prepare_new(
     if unknown:
         raise definition.WorkflowDefError([f"--disable の工程がモード {a.mode} に無い: {', '.join(unknown)}"])
     enabled = stages.resolve_enabled(snap, None, _declared(cwd), disables)
+    finished, docs = [], {}
+    if a.requirements is not None:
+        given = read_json(Path(a.requirements))
+        finished, docs = requirements_stage.creation_finish(snap, a.requirements, given, Git(cwd).toplevel(), a.issues)
+    run_of = requirements_stage.context_run(machine_context(carry.current), a.carry) if carry else None
     context = {"issues": a.issues, "mode": a.mode, "pace": a.pace, "mvv_ref": mvv_ref(cwd), **_carried(a, snap, disables, carry, repo)}
+    context.update({**docs, "run": run_of or requirements_stage.run_mark(model.machine_id("sprint", repo, a.name))})
     errs = contracts.schema_errors(context, definition.CONTEXT)
     if errs:
         raise definition.WorkflowDefError([f"スプリントの文脈: {e}" for e in errs])
-    return _new_doc(snap, context, enabled), _new_drafts(snap, enabled, _requirements(snap, a.requirements))
+    return _new_doc(snap, context, enabled), _new_drafts(snap, enabled, finished)
 
 
 def _loop_new(a: argparse.Namespace) -> tuple[stages.Snapshot, dict[str, Any], list[model.EventDraft]]:
@@ -711,16 +700,23 @@ def _read_stage_output(a: argparse.Namespace, st: store.Store) -> tuple[Any, sta
     return output, stage, errs, missing
 
 
-def _cmd_finish(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
+def _cmd_finish(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
     output, stage, errs, _missing = _read_stage_output(a, st)
     if errs:
         raise model.Refused(f"{a.stage} の出力が規約に合わない: {'; '.join(errs)}")
+    outputs = output["outputs"] if "outputs" in output else {}
+    if stage.name == requirements_stage.STAGE:
+        with store.transaction(st) as conn:
+            issues = machine_context(read_current(conn, a.machine_id))["issues"]
+        outputs = requirements_stage.with_docs(outputs, Git(cwd).toplevel(), issues)
     dropped: list[str] = []
 
-    def build(rev: int, _snap: stages.Snapshot, _events: list[model.Event]) -> list[model.EventDraft]:
+    def build(rev: int, _snap: stages.Snapshot, events: list[model.Event]) -> list[model.EventDraft]:
         """終了のマーカーと、工程が流れたときと同じ形で出力を文脈へ書く事象（後の工程の入力になる）。"""
-        draft, dropped[:] = stages.outputs_draft(stage, rev, output["outputs"] if "outputs" in output else {}, ACTOR)
+        draft, dropped[:] = stages.outputs_draft(stage, rev, outputs, ACTOR)
         done = model.EventDraft("manual_finished", ACTOR, a.stage, reason=a.reason, payload={"output": a.output}, rev=rev)
+        if stage.name == requirements_stage.STAGE:
+            return requirements_stage.finish_requirements(rev, events, done, draft)
         return [done, *([draft] if draft is not None else [])]
 
     seqs = _append(st, a.machine_id, build)

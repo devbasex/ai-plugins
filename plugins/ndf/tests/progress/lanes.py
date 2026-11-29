@@ -21,6 +21,8 @@ def values(cwd: Path, branch: str) -> dict:
         "pr": 8,
         "delivery": {"target": "t", "kind": "auto", "trigger": "cd", "channel": "production", "versioned": True},
         "product_version": "11.0.0",
+        # 要求と受け入れ条件の工程が書いた要求仕様書のパス（#4735）
+        "requirements_docs": ["issues/issue-1-requirements.md"],
         # すべての単位の PR を集めた時点のコミット（工程「実装」の出力。#3879）
         "gathered": "0" * 40,
         # 承認ゲートの直前の MVV 判定（進め方 normal は省かない）

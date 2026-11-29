@@ -114,6 +114,8 @@ def _flow(repo: Path, monkeypatch, hub: merge_hub.MergeHub) -> SimpleNamespace:
         "pr": SPRINT_PR,
         "product_version": "11.0.0",
         "gathered": gathered,
+        # 要求と受け入れ条件の工程が書いた要求仕様書のパス（#4735）
+        "requirements_docs": ["issues/issue-1-requirements.md"],
     }
     values["delivery"] = {"target": "t", "kind": "auto", "trigger": "cd", "channel": "production", "versioned": True}
     plans: list[str] = []

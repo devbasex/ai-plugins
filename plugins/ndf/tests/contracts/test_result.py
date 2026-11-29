@@ -6,7 +6,10 @@ import json
 import pytest
 
 from ndf import contracts
-from ndf.contracts import exit_codes, result
+from ndf.contracts import exit_codes, internal, result
+
+# 読めるバージョンより 1 つ新しい結果の形のバージョン
+NEWER = internal.version() + 1
 
 GAP = {"kind": "record", "name": "x", "reason": "書けなかった"}
 GO = result.command("go")
@@ -67,7 +70,7 @@ def test_valid_results(obj, code):
         (_stopped(), 10),
         (result.result("t", "ok", "済んだ"), 1),
         ({**result.result("t", "ok", "済んだ"), "extra": 1}, 0),
-        *[({**result.result("t", "ok", "済んだ"), "version": v}, 0) for v in (0, 2, 2.0, "1", True, None)],
+        *[({**result.result("t", "ok", "済んだ"), "version": v}, 0) for v in (0, NEWER, float(NEWER), "1", True, None)],
         ({"tool": "t", "status": "ok", "summary": "s", "items": []}, 0),
         (_stopped(process=[{"run": " ", "result": "x"}]), 1),
         ("not an object", None),
@@ -159,7 +162,7 @@ def test_emit_puts_out_an_unchecked_result_when_the_causes_are_unreadable(contra
 
 
 def test_a_result_of_a_newer_version_is_received_as_stopped():
-    got = result.received({**result.result("t", "ok", "済んだ"), "version": 2})
+    got = result.received({**result.result("t", "ok", "済んだ"), "version": NEWER})
     assert got is not None and got["tool"] == "ndf" and got["cause"]["kind"] == "precondition" and "プラグインを更新する" in got["summary"]
     assert result.received(result.result("t", "ok", "済んだ")) == result.result("t", "ok", "済んだ")
     assert result.received({**result.result("t", "ok", "済んだ"), "version": "1"}) is None

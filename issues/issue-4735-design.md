@@ -947,11 +947,13 @@ NDF の更新より前に実装がマージされた Issue（以下、旧方式�
 
 ## 子の表の変更
 
-`checks/children.json` で変える行を次に示す。この節は設計の承認の後、実装（レビューの単位 `body-rewrite`・`doc-parse`）で足した。承認した設計書に無かったためである。
+`checks/children.json` で変える行を次に示す。この節は設計の承認の後、実装（レビューの単位 `body-rewrite`・`doc-parse`・`run-output`）で足した。承認した設計書に無かったためである。
 
 | 記号か表 | 項目 | 変更の前 | 変更の後 |
 | --- | --- | --- | --- |
 | `C3` | `packages` | `ndf.core.route`・`ndf.core.issue_docs`・`ndf.core.start_point` | `ndf.core.route`・`ndf.core.issue_docs`・`ndf.core.issue_body`・`ndf.core.requirements_decide`・`ndf.core.start_point` |
+| `P1a` | `packages` | `ndf.progress.backup`・`ndf.progress.command`・`ndf.progress.definition`・`ndf.progress.model`・`ndf.progress.settings_roots`・`ndf.progress.stages`・`ndf.progress.store` | 左に `ndf.progress.requirements_stage` を足す（`progress/command.py` が呼ぶので同じ子に置く） |
+| `P1a` | `needs` | `D1`・`D1+`・`D2`・`C1+`・`T1`・`T1+`・`AD1`・`B1` | 左に `C3` を足す（`progress/requirements_stage.py` が要求仕様書の読み出しを使う。どちらも閉じた子なので順番の決まりは当たらない） |
 
 ## 未確認のまま残ること
 

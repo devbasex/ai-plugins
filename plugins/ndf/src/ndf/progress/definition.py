@@ -27,7 +27,7 @@ from typing import Any, NamedTuple, Optional
 from jsonschema import Draft202012Validator
 
 from ndf import contracts, identity
-from ndf.contracts import result
+from ndf.contracts import internal, result
 from ndf.progress import model, stages
 
 DSL = "workflow/dsl/workflow-1.0.3.json"
@@ -35,7 +35,7 @@ NDF_SCHEMA = model.NDF_SCHEMA
 CONTEXT = model.CONTEXT
 X_SOURCE = "x-source"
 MODES_DIR = "workflow/modes"
-STAGES_DIR = "workflow/stages"
+STAGES_DIR = internal.STAGES_DIR
 # 規約の束へ入れるスキーマの保存先（contracts からのパス）
 SCHEMA_DIRS = ("workflow", contracts.SCHEMAS)
 # 入出力の規約の参照の接頭辞（この後ろが contracts からのパス）
@@ -254,7 +254,7 @@ def _tasks(doc: Mapping[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
 
 
 def _ndf_meta(node: Mapping[str, Any]) -> Any:
-    return dig(node, "metadata", NAMESPACE)
+    return dig(node, *internal.NDF_META)
 
 
 def _context_properties() -> Mapping[str, Any]:

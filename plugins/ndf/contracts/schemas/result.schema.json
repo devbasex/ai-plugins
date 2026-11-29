@@ -84,6 +84,7 @@
         "mvv": {"type": "object", "minProperties": 1, "description": "ベースブランチの MVV を読んだ結果。ndf records mvv current は state（approved・unapproved・absent・mismatch）を置き、approved のときだけ version・sha256・path（本文を書いたファイル）・principles_path（共通原則を書いたファイル）・items（Mission・Value 1 などの項目の一覧）も置く。ndf cross-review run は、MVV が承認済みのときだけ、version・sha256・head（レビューしたコミット）と、その MVV で判定した指摘 findings・citations（根拠の記述の誤り）・redlines（必ず人の承認が要る操作）・disputed（見送り）を置く"},
         "mvv_gate": {"type": "object", "required": ["gate", "skip", "why"], "description": "承認ゲートの直前の MVV 判定の結果（形は workflow/context.schema.json の mvv_gate）"},
         "gathered": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "すべての単位の PR をスプリントブランチへマージした時点のスプリントブランチのコミット（形は workflow/context.schema.json の gathered）"},
+        "requirements_docs": {"type": "array", "items": {"type": "string", "pattern": "^issues/issue-[1-9][0-9]*-requirements\\.md$"}, "description": "要求と受け入れ条件の工程が書いた要求仕様書のパス。出力を文脈へ書くコマンドが内容の SHA-256 を添える（形は workflow/context.schema.json の requirements_docs）"},
         "gaps": {
           "description": "ステップが残した欠け（レビューの incomplete）。後のステップが ok でも、プランの結果は incomplete のまま、この欠けを持つ。後のステップの空の配列が前の欠けを消す",
           "type": "array",
