@@ -206,10 +206,7 @@
             "description": "レーンの状態（status）か事象の後の状態（wait）"
           },
           "goal": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": "string",
             "description": "レーンが指したスプリント実行計画の目標（status。指すレーンだけ）"
           },
           "after": {
