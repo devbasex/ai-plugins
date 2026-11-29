@@ -4,7 +4,7 @@
 なって、溜まったリクエストを古い順に 1 本ずつ処理する（常駐のプロセスを持たない）。結果は `results/<id>.json` へ書き、
 頼んだ側が読んで消す。登録簿 `registry.json` を書くのは排他を持つリレーハブだけである。
 
-- 再起動は、止める前に上限を判定し、通ったときだけ止めてから起動する（#2753。`hub_decide.restart`）。上限は名前つきの
+- 再起動は、止める前に上限を判定し、通ったときだけ止めてから起動する（#2753。`_over_cap` が対象を除いた本数で判定する）。上限は名前つきの
   ラッパーの数だけで、1 日の起動の回数を持たない（#3864 の決定 13。暴走止めはラッパーの再起動ループの検出が持つ）
 - 本数の上限は判定のたびにマシンの設定 → 頼む側が要求に載せた値（頼む側の環境変数 → 上限の設定）の順で読む（#3989 の決定 4）。
   上限で断った結果の `items` に `{"refusal": "max-named", "running", "cap"}` の項目を載せる
@@ -430,14 +430,11 @@ def restart(ctx: Context, name: str) -> Outcome:
     if refused is not None:
         return refused
     target = any(r.name == name for r in running)
-    limit = _max_named(ctx)
-    # 上限の集計（`_own_count`）はバージョンの記録のあるラッパーだけを数えるので、差し引くのも集計に含めた対象のときだけにする。止める対象
+    # 上限の集計（`_over_cap`）はバージョンの記録のあるラッパーだけを数え、差し引くのも集計に含めた対象のときだけにする。止める対象
     # かどうか（`target`）とは分ける（バージョンが未記録の対象を 2 回引いて上限を超えて起動しない）
-    counted = any(r.name == name and r.version is not None for r in running)
-    lanes = hub_decide.Lanes(_own_count(running), limit, counted)
-    decided = hub_decide.restart(lanes)
-    if not decided.ok:
-        return _cap_refusal(decided.reason, hub_decide.others_running(lanes), limit)
+    refused = _over_cap(ctx, running, name)
+    if refused is not None:
+        return refused
     env = _checked_env(ctx, name, entry)
     if isinstance(env, Outcome):
         return env
@@ -482,11 +479,6 @@ def _await_exit(ctx: Context, name: str, running: bool) -> Optional[Outcome]:
 def _refused(d: hub_decide.Decision, cause: str) -> Optional[Outcome]:
     """断る判断なら、その理由と `cause` の結果。進めるなら None。"""
     return None if d.ok else Outcome(False, d.reason, cause)
-
-
-def _own_count(running: list[hub_decide.Running]) -> int:
-    """動いているラッパーのうち、この NDF のもの（バージョンを持つもの）の数。"""
-    return len([r for r in running if r.version is not None])
 
 
 def _with_pending(got: Outcome, pending: Mapping[str, Any]) -> Outcome:
