@@ -521,10 +521,13 @@ class Lander:
 
     def _gauged_refusal(self, pull: Pull, human_only: bool) -> Landed | None:
         """CD の判定: マージ先の設定を読み直して判定し、判定を commit status へ付ける。HEAD が動いた・設定が `Lander` を作った
-        ときの設定と違う・承認されていなければ止まった結果（承認されていれば None）。"""
-        got = approval_state(self.hub, pull.number, self.approval, human_only)
-        judgment = got.read.judgment
-        trail.post_status(self.hub, got.read.pull.head_sha, judgment)
+        ときの設定と違う・承認されていなければ止まった結果（承認されていれば None）。
+
+        commit status には `--approval` で絞る前の判定を付ける。同じ HEAD で後から別の承認が記録されたとき、古い承認で
+        起動した実行が、PR の今の承認の状態を pending へ戻さないため。止まるかどうかは指定の承認に絞った判定で決める。"""
+        got = approval_state(self.hub, pull.number, None, human_only)
+        trail.post_status(self.hub, got.read.pull.head_sha, got.read.judgment)
+        judgment = approval_decide.pin_approval(got.read.judgment, self.approval)
         now = got.read.pull
         if now.head_sha != pull.head_sha or now.base_ref != pull.base_ref:
             return Landed(

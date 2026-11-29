@@ -192,12 +192,15 @@ def test_lander_refuses_a_pull_whose_target_moved_away_from_production() -> None
 
 
 def test_lander_with_another_approval_waits() -> None:
-    """承認 A で起動した `release-steps merge --approval A` は、判定の前に承認 B が記録されるとマージしない。"""
+    """承認 A で起動した `release-steps merge --approval A` は、判定の前に承認 B が記録されるとマージしない。
+    このとき commit status は B で承認済みのまま付け、B で起動した実行が待つ必須のチェックを pending へ戻さない。"""
     hub = _hub([_shown(), _user()])
     lander = _lander(hub, approval=2)
     hub.comments_of[7] += [_shown(comment_id=5), _user(presentation=5, comment_id=6)]
     done = lander.land(7)
     assert not done.merged and done.kind == "refused" and hub.merged == []
+    posted = [r[2] for r in hub.requests if r[0] == "POST" and r[1].startswith("/repos/o/r/statuses/")]
+    assert posted and posted[-1]["state"] == "success"
 
 
 def _queue_rules(method: str) -> list[dict]:
