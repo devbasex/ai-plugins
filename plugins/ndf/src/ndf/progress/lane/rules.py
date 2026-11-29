@@ -189,15 +189,28 @@ def _origins(name: str, spec: LaneSpec, rows: list[LaneRow]) -> dict[tuple[str, 
 def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
     """同時に動き得る行の組（前後の鎖が無い別のレーンの行どうし）の間で、触る場所が重なる組（I13）。
 
-    触る場所は出どころの組ごとに 1 回だけ比べ、重なった組の行だけで同時に動き得るかを調べる（#4550）。
+    行のまとめはレーンごとに 1 回だけ作り、触る場所の重なりは触る場所の並びの組ごとに 1 回だけ比べて、この検査の中で使い回す。
+    重なった組の行だけで同時に動き得るかを調べる（#4550）。
     """
     edges, errs = _order_graph(view, lanes), []
+    groups: dict[str, list[tuple[tuple[str, ...], list[LaneRow]]]] = {}
+    hit_memo: dict[tuple[tuple[str, ...], tuple[str, ...]], list[str]] = {}
+
+    def group_of(name: str) -> list[tuple[tuple[str, ...], list[LaneRow]]]:
+        if name not in groups:
+            groups[name] = list(_origins(name, view.lanes[name], lanes[name]).values())
+        return groups[name]
+
+    def hits_of(xs: tuple[str, ...], ys: tuple[str, ...]) -> list[str]:
+        if (xs, ys) not in hit_memo:
+            hit_memo[(xs, ys)] = _touch_hits(xs, ys)
+        return hit_memo[(xs, ys)]
+
     for a, b in itertools.combinations(live, 2):
         if not _same_repo(view, a, b):
             continue
-        groups_a, groups_b = _origins(a, view.lanes[a], lanes[a]), _origins(b, view.lanes[b], lanes[b])
-        for (xs, rows_a), (ys, rows_b) in itertools.product(groups_a.values(), groups_b.values()):
-            hits = _touch_hits(xs, ys)
+        for (xs, rows_a), (ys, rows_b) in itertools.product(group_of(a), group_of(b)):
+            hits = hits_of(xs, ys)
             pairs = _concurrent_pairs(edges, a, rows_a, b, rows_b) if hits else []
             if pairs:
                 errs.append(f"同時に動き得る行 {', '.join(pairs)} の触る場所が重なる（I13）: {', '.join(hits)}")

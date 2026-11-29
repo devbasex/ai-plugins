@@ -460,6 +460,15 @@ def test_rows_of_works_compare_touches_once_per_pair_of_works(monkeypatch):
     assert len(hits) == 1
 
 
+def test_touches_check_groups_each_lane_once_and_compares_the_same_touches_once(monkeypatch):
+    # 同じリポジトリの 3 レーンでも行のまとめはレーンごとに 1 回。作業が違っても触る場所が同じなら比較は 1 回
+    groups, hits = _counted(monkeypatch, "_origins"), _counted(monkeypatch, "_touch_hits")
+    works = {n: [_work_row(f"r{i}", f"{n}{i}", ("src/x/",)) for i in (1, 2, 3)] for n in ("a", "b")}
+    view = _view(_spec("a", ("src/x/",)), _spec("b", ("src/x/",), after=("a",)), _spec("c", ("lib/",), after=("b",)))
+    lane.plan_errors(view, {**works, "c": _lane_rows("pending")})
+    assert (len(groups), len(hits)) == (3, 2)
+
+
 def test_cross_lane_writes_of_one_plan_wait_for_each_other_on_postgresql(pg_url, root):
     """PostgreSQL では、計画の決まりを確かめて書く操作が計画のキーで直列になる（別レーンへの同時の書き込みが互いを見る）。"""
     import sqlalchemy as sa
