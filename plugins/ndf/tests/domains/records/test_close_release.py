@@ -259,6 +259,25 @@ def test_close_release_prunes_closed_issues_on_the_rerun_after_a_failed_prune(ru
     assert run()["status"] == "ok" and ("read", 7) in hub.calls and hub.count("closed") == 0 and hub.count("open") == 0
 
 
+def test_close_release_leaves_an_issue_a_person_reopened_after_a_failed_recheck(run) -> None:
+    hub = run.state["hub"]
+
+    def fail_recheck() -> None:
+        if hub.count("closed") == 2:
+            hub.fail.add(("comments", PR))
+
+    hub.after_close = fail_recheck
+    assert run()["cause"]["kind"] == "incomplete"
+    assert [e.issue for e in close_release.read_closed(run.path)] == [7, 8]
+    # 止まった後に人が #7 を開き直す。打ち直しは #7 を閉じ直さずに報告する
+    hub.issues[7].update(state="OPEN", closedAt="")
+    hub.after_close = lambda: None
+    hub.calls.clear()
+    again = run()
+    assert again["status"] == "ok" and _results(again) == {7: "not_closed", 8: "closed"}
+    assert hub.issues[7]["state"] == "OPEN" and hub.count("closed") == 0 and hub.count("open") == 0
+
+
 def test_close_release_does_not_reopen_an_issue_it_did_not_close(run) -> None:
     hub = run.state["hub"]
     # 人が先に閉じた #8 は、閉じる条件を満たさなくても開き直さずに報告する

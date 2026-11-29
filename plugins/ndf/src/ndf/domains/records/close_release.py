@@ -4,7 +4,7 @@
 
 1. 対応の記録の最新を読む（`record_read.read_with_map`。含めた PR の本文も読む指定）。無ければ何も書かずに `not_applicable` で、
    `outputs` に `release-steps records --bodies` と同じ形の読み出し結果を載せる（担当は保存して `close-check --records` へ進む）
-2. 対象の Issue のうち開いているものを `close_decide.close_verdict` にかけ、閉じてよいものを閉じる
+2. 対象の Issue のうち開いていて状態ファイルに無いものを `close_decide.close_verdict` にかけ、閉じてよいものを閉じる
 3. 閉じた直後に、応答の `closed_at` と確認対象のハッシュ値を状態ファイル（メインディレクトリの `.ndf/closing/`）に書き足す
 4. すべて閉じた後に、対応の記録を読み直す
 5. 状態ファイルの Issue を読み直した記録で同じ判定にかけ、`close_decide.after_close` が `reopen` なら開き直す
@@ -173,8 +173,13 @@ def _close_issue(run: _Run, issue: int, target: str) -> None:
 
 
 def _close_open(run: _Run, view: Mapping[str, Any], m: AcceptanceMap, states: States) -> None:
-    """順 2・3。対象の Issue のうち開いているものを判定し、閉じてよいものを閉じる。閉じている Issue は順 5 で扱う。"""
+    """順 2・3。対象の Issue のうち開いているものを判定し、閉じてよいものを閉じる。
+
+    閉じている Issue と状態ファイルの Issue は順 5 で扱う。前の回に閉じた後で人が開き直した Issue を閉じ直すと、
+    状態ファイルの `closed_at` が新しい値に置き換わり、順 5 の「後で誰かが開いた」の判定に届かないため。"""
     for n in sorted(m.targets):
+        if n in run.held:
+            continue
         state = states[n]
         if state is None:
             run.put(n, FAILED, "Issue として読めない")
