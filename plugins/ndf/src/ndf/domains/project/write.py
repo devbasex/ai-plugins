@@ -26,12 +26,13 @@ from ndf.domains.records import files
 from ndf.domains.project.items import MEASURED, QUESTION, obj, seq, value_digest
 from ndf.domains.project.secret import has_secret, mask, redact
 
-# 解析が測る設定の項目（スキーマの並びの順）。外すのは人が書く項目（検査が読む toolchain・budget を含む）・解析の記録・
-# 形のバージョン・非推奨のキーと、ndf project branch-strategy だけが書くブランチ戦略の設定
+# 解析が測る設定の項目（スキーマの並びの順）。外すのは人が書く項目（検査が読む toolchain・budget と、cross-review の起票が読む
+# 課題の保存先 issues（#3780）を含む）・解析の記録・形のバージョン・非推奨のキーと、ndf project branch-strategy だけが書くブランチ戦略の設定
 ITEM_KEYS = tuple(
     k
     for k, v in contracts.load_json(check.SCHEMA)["properties"].items()
-    if k not in ("$schema", "version", "docs", "analysis", "workflow", "branch_strategy", "toolchain", "budget") and not v.get("deprecated")
+    if k not in ("$schema", "version", "docs", "issues", "analysis", "workflow", "branch_strategy", "toolchain", "budget")
+    and not v.get("deprecated")
 )
 SECRET_REASON = "秘密の形"
 CI_KEY = "test.ci.only"  # `analysis.written` に持つ指紋のキー
@@ -356,18 +357,15 @@ def _build_record(inp: Inputs, doc: dict[str, Any], rows: list[dict[str, Any]]) 
 
 
 def _mask_unread(existing: dict[str, Any]) -> Optional[str]:
-    """読み手の無い項目の値とその指紋（`analysis.written`）を伏せた、差分の前の側の文。どちらも無ければ None。
-    指紋は値のハッシュなので、形の決まった値は候補をハッシュして照らせば言い当てられる。"""
+    """読み手の無い項目の値と、今の解析が書かない項目の指紋（`analysis.written`。旧版の解析が書いた `issues` の指紋を含む。#3780）を
+    伏せた、差分の前の側の文。どちらも無ければ None。指紋は値のハッシュなので、形の決まった値は候補をハッシュして照らせば言い当てられる。"""
     unread, written = analysis_record.UNREAD_ITEMS, analysis_record.written_digests(existing)
-    if not any(k in existing or k in written for k in unread):
+    dropped = [k for k in written if k not in ITEM_KEYS and k != CI_KEY]
+    if not any(k in existing for k in unread) and not dropped:
         return None
-
-    def masked(values: dict[str, Any]) -> dict[str, Any]:
-        return {k: MASK if k in unread else v for k, v in values.items()}
-
-    shown = masked(existing)
+    shown = {k: MASK if k in unread else v for k, v in existing.items()}
     if written:
-        shown["analysis"] = {**existing["analysis"], "written": masked(written)}
+        shown["analysis"] = {**existing["analysis"], "written": {k: MASK if k in dropped else v for k, v in written.items()}}
     return dumps(shown)
 
 

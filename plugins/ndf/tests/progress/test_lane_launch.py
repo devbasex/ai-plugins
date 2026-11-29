@@ -11,6 +11,7 @@ import pytest
 
 from ndf import identity
 from ndf.adapters import claude
+from ndf.contracts import result
 from ndf.progress.lane import LaneRow, launch
 
 
@@ -261,6 +262,43 @@ def test_spawn_reads_the_last_line_as_it_is_now(tmp_path, stdout, stderr, code, 
 )
 def test_read_spawn_reads_only_the_last_line_as_it_is_now(stdout, stderr, code, got):
     assert launch.read_spawn(stdout, stderr, code) == got
+
+
+def _hub_refusal(summary, items=()):
+    """リレーハブが断った結果（`ndf relay spawn` が標準出力へ出す形）。"""
+    return json.dumps(result.stopped("relay", "refused", summary, items=list(items)), ensure_ascii=False) + "\n"
+
+
+def test_read_spawn_marks_a_refusal_that_is_not_about_the_cap():
+    """ハブが席で断った続きの起動は `refused` を持つ。本数の上限の断りは待ちのままで、`refused` を持たない（#4836）。"""
+    seat = "p9-a の席 lane:x:r1 は登録簿に無い（登録簿の席: None）。--seated を外して上限の判定を受ける"
+    assert launch.read_spawn(_hub_refusal(seat), "", 3) == {"ok": False, "detail": seat, "refused": True}
+    capped = launch.read_spawn(_hub_refusal("上限", [{"refusal": "max-named", "running": 3, "cap": 2}]), "", 3)
+    assert capped["waiting"]["cap"] == 2 and "refused" not in capped
+
+
+@pytest.mark.parametrize(
+    ("first", "calls", "got"),
+    [
+        # 席で断られた続きの起動は、行を始める起動と同じ許可で打ち直す（登録簿の席が null・行が無いときに自分で直る）
+        ({"ok": False, "detail": "席が無い", "refused": True}, ["seated", "admitted"], {"ok": True, "detail": "起動した"}),
+        ({"ok": True, "detail": "続けた"}, ["seated"], {"ok": True, "detail": "続けた"}),
+        # 席のほかの理由の失敗は打ち直さない
+        ({"ok": False, "detail": "バージョンが違う"}, ["seated"], {"ok": False, "detail": "バージョンが違う"}),
+    ],
+)
+def test_a_continuing_start_refused_for_its_seat_goes_through_the_admission(first, calls, got):
+    seen = []
+
+    def seated():
+        seen.append("seated")
+        return first
+
+    def admitted():
+        seen.append("admitted")
+        return {"ok": True, "detail": "起動した"}
+
+    assert launch.continued(seated, admitted) == got and seen == calls
 
 
 @pytest.mark.parametrize("stdout", ["[1]", "null", "3", '"ok"'])

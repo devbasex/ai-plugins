@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Optional
 
@@ -142,3 +143,60 @@ def write_recorded(path: Path, text: str) -> None:
         raise
     finally:
         os.close(fd)
+
+
+def settle(paths: Sequence[Path]) -> Optional[str]:
+    """出力先をすべて確かめてから（`check`）、前の起動の出力を片付ける（`clear_previous`）。止めるなら理由（`precondition`）を
+    返す。全部の出力先を確かめてから片付けるので、後の出力先で止まるときに先の出力を空にしない（PR 4638 の r1-9）。"""
+    for stale in paths:
+        try:
+            check(stale)
+        except Unowned:
+            # NDF が書いたと確かめられない既存のファイルは利用者のデータかもしれないので消さない（PR 4638 の C4）
+            return (
+                f"出力先 {stale} に、NDF が書いた出力と確かめられないファイルがある。出力先の指定を誤っていないかを確かめ、"
+                "別のパスを渡すか、そのファイルを確かめて消してから打ち直す"
+            )
+        except OSError as exc:
+            # 出力先の不備は始めに分かるので、相手役を起動する前に止める（レビューの後に書けないと分かっても遅い。#3702）
+            return f"出力先 {stale} に書けない: {exc}"
+    for stale in paths:
+        try:
+            clear_previous(stale)
+        except OSError as exc:
+            return f"出力先 {stale} の前の出力を片付けられない: {exc}"
+    return None
+
+
+def _file_keys(given: str) -> set[object]:
+    """同じファイルかを比べるキー。リンクと相対パスを解決したパスに、既にあるファイルならデバイス番号と inode を足す。
+    ハードリンクはパスを解決しても別の名前のままなので、inode で同じファイルと分かる（PR 4638 の r1-5）。"""
+    path = Path(given).resolve()
+    keys: set[object] = {path}
+    try:
+        st = os.stat(path)
+    except OSError:
+        # 無い出力先はパスだけで比べる（作るのはこの起動なので別名は無い）
+        return keys
+    keys.add((st.st_dev, st.st_ino))
+    return keys
+
+
+def same_file(given: str, others: Sequence[str]) -> bool:
+    """`given` が `others` のどれかと同じファイルか（`_file_keys` で比べる）。"""
+    mine = _file_keys(given)
+    return any(mine & _file_keys(o) for o in others)
+
+
+def shared(paths: Sequence[str]) -> Optional[str]:
+    """出力先 `paths` のうち、同じファイルを指す出力先（重ならなければ None）。
+    リンクと相対パスは解決してから比べ、既にあるファイルはデバイス番号と inode でも比べる（ハードリンク。PR 4638 の r1-5）。
+    出力の隣の記録（`owner_record`）も比べる。出力先が別の出力の記録と同じパスなら、後に書く方が先の出力か記録を
+    上書きするので、作れるかを試す前に止める（PR 4638 の r2-3）。"""
+    seen: set[object] = set()
+    for given in paths:
+        keys = _file_keys(given) | _file_keys(str(owner_record(Path(given))))
+        if keys & seen:
+            return given
+        seen |= keys
+    return None

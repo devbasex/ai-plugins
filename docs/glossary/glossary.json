@@ -8658,6 +8658,76 @@
       "context": "ndf-parallel",
       "meaning": "実行中か区切りで止めた計画に ndf lanes start を実行するか、--instructed を付けずに ndf lanes run で監視を再開したときに、実行中の作業へ記録する指示。耐久ワークフローは、指示のあった作業のレーンが消えていれば 1 回だけ起動し直す",
       "source": "plugins/ndf/skills/development-workflow/references/parallel.md"
+    },
+    {
+      "term": "フェーズ",
+      "context": "ndf-parallel",
+      "meaning": "並列の計画が排他と順序を決める単位で、工程の定義の `metadata.ndf.phase` が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（`contracts/workflow/phases.json`）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "フェーズの排他",
+      "context": "ndf-parallel",
+      "meaning": "ほかのレーンの行との間で、同じフェーズに入ってよいかを決める規則。`none`・`after_touches`・`registered_paths`・`organizer_batch` の 4 種類",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "フェーズの順序",
+      "context": "ndf-parallel",
+      "meaning": "同じ行の中で、どのフェーズが終わった後に始めてよいか。フェーズの表の `requires` が持ち、排他とは別に判定する",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "フェーズの待ち",
+      "context": "ndf-parallel",
+      "meaning": "行がフェーズの最初の工程の手前で、そのフェーズの排他が許すまで止まっている状態。レーンのステートマシンの `row_held` で表す。実装の待ちはその 1 つ",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "担い手",
+      "context": "ndf-parallel",
+      "meaning": "フェーズの工程を流す主体。フェーズの表の `carrier` に、レーンの conductor（`lane`）かオーガナイザー（`organizer`）の値で持つ",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "設計のフェーズ",
+      "context": "ndf-parallel",
+      "meaning": "工程の定義の `metadata.ndf.phase` が `design` の工程の並び。設計承認ゲートと設計 Pull Request のマージを含む",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "実装のフェーズ",
+      "context": "ndf-parallel",
+      "meaning": "工程の定義の `metadata.ndf.phase` が `implement` の工程の並び（`standard` では実装〜Pull Request）",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "実装の待ち",
+      "context": "ndf-parallel",
+      "meaning": "スプリントの行が実装のフェーズの最初の工程の手前で、レーンの `after` を満たし `touches` が確定するまで止まっている状態",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "空いた時間にやることの一覧",
+      "context": "ndf-parallel",
+      "meaning": "計画のステートマシンが持つ、マシンのスロットが空いたときに耐久ワークフローが新しいレーンとして流す課題の並び。優先順位の順に並ぶ",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "割り当て",
+      "context": "ndf-parallel",
+      "meaning": "耐久ワークフローが、空きのある読み直しで、空いた時間にやることの一覧の先頭の課題を新しいレーンとして計画へ足すこと",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
     }
   ]
 }

@@ -33,6 +33,7 @@ from ndf.adapters import claude_gate, claude_precheck, cli_floor, launch_slot, t
 from ndf.adapters.agents import ai_child_env, claude_body, claude_denials, usage_limit
 from ndf.adapters.run_log import child_process_env, record_cost
 from ndf.contracts import facts, limits
+from ndf.values import CLAUDE_COST_KEY
 
 CLAUDE = facts.value("runtimes", "claude", "executable")
 # 導入済みのプラグインの一覧を読む時間の上限の方針（contracts/limits/）
@@ -583,7 +584,7 @@ def _limit_hit(payload: dict, text: str) -> bool:
 
 
 def _total_cost(payload: Mapping[str, Any]) -> Optional[float]:  # 結果の `total_cost_usd` が真偽値でない数値ならその値、ほかは None
-    spent = payload.get("total_cost_usd")
+    spent = payload.get(CLAUDE_COST_KEY)
     return float(spent) if isinstance(spent, (int, float)) and not isinstance(spent, bool) else None
 
 

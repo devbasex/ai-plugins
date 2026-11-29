@@ -13,7 +13,7 @@
     ndf cross-review review-scope <worktree> --state-dir D --pr N --purpose P --base B [--reviewer R ...]   # レビューの範囲（#3181）
     ndf cross-review finish --summary F [--findings F2]            # 終わり方から結果（#2370・#2444）
     ndf cross-review run --pr N --state-dir D --base B [--worktree W] [--branch B2] [--purpose P]
-        [--reviewer R ...] [--max-rounds 3] [--findings F] [--reviewed-out F3]
+        [--reviewer R ...] [--max-rounds N] [--findings F] [--reviewed-out F3]
         [--repo R] [--stop-on-hold] [--reviewed-pr-out F4] [--follow-base]
                                                                    # 収束ループを 1 回の起動で回して終わり方から結果。指摘のスレッドと記録を PR へ書く（#3939）
     ndf cross-review report --state-dir D --pr N [--repo R]       # 状態ファイルから指摘のスレッドと記録を PR へ書く（#3939）
@@ -28,41 +28,42 @@ import argparse
 import contextlib
 import importlib
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable, ContextManager, NamedTuple, Optional, TypeVar
 
 from ndf import cli, identity
 from ndf.adapters import agents, git, run_log
-from ndf.contracts import limits, result, writing
+from ndf.contracts import result, writing
 from ndf.core import route
 from ndf.core.converge import location, participants, worktree
 from ndf.domains.crossreview import (
-    changes,
     drive,
     fixer,
     fixgate_decide,
     journal,
+    leftover,
+    leftover_decide,
+    local_scope,
     outputs,
     push,
     repo,
     report_decide,
-    round_scope,
+    reviewed_pr,
     scope_decide,
     store,
     threads,
 )
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.settings import (
-    MAX_ROUNDS,
     DriveStopped,
     ReviewSettings,
     RunConfig,
+    default_max_rounds,
     outside_checkout,
     read_settings,
 )
-from ndf.domains.records import mvv
 
 TOOL = cli.tool_of(__name__)
 # 作業の名前（lock の理由に載せる）
@@ -87,13 +88,16 @@ class Hub(NamedTuple):
     `reader` は PR のコメントとスレッドを読む口（#3941）。`threads` と `reader` は同じ PR に同じ口を返す（読んだスレッドの
     一覧を書く側で使い回す。PR 3944 の r6-8）。`clean` は書き先に応じた伏せ字（値の並びを 1 回で受ける。記録のコメントの
     末尾の一覧の値を JSON にする前に通す。PR 3944 の r6-4）。`publishing` は同じ PR の公開のロック（`write_gate.pr_lock`。
-    同じ PR へ並んだ公開が同じ指摘を二重に書かない。#4016 の不変条件 I4）。"""
+    同じ PR へ並んだ公開が同じ指摘を二重に書かない。#4016 の不変条件 I4）。`leftovers` は直さずに残した指摘を起票する口を
+    作る（無ければ起票しない。#3780）。"""
 
     comment: Callable[[int, str, Optional[str]], str]
     threads: Callable[[int], threads.Port]
     reader: Callable[[int], threads.Reader]
     clean: Callable[[Sequence[str]], Sequence[str]] = _redacted
     publishing: Callable[[int], ContextManager[Any]] = lambda pr: contextlib.nullcontext()
+    leftovers: Optional[Callable[[int], leftover.Port]] = None
+    repo: str = ""  # 接続先のリポジトリ（`<所有者>/<リポジトリ>`）
 
 
 def _github_hub(repo_arg: Optional[str], state_repo: Optional[str], cwd: Path) -> Hub:
@@ -133,7 +137,11 @@ def _github_hub(repo_arg: Optional[str], state_repo: Optional[str], cwd: Path) -
     def publishing(pr: int) -> ContextManager[Any]:
         return write_gate.pr_lock(slug, pr)
 
-    return Hub(comment, port, port, clean, publishing)
+    def leftovers(pr: int) -> leftover.Port:
+        # 利用者の読み取りはスレッドの書き手の確認と同じ `GitHub.viewer` を使う（1 回だけ読む）
+        return leftover.GitHubIssues(hub, publisher, gh.GitHubError, hub.viewer, block=gate.block)
+
+    return Hub(comment, port, port, clean, publishing, leftovers, slug)
 
 
 # PR へ書く口を作る（テストは偽物に差し替える。#3939）
@@ -329,90 +337,17 @@ def _every_section(purpose: str) -> bool:
     return purpose == route.templates()["design"].purpose
 
 
-class _LocalBase(NamedTuple):
-    """取得済みの参照だけから決めた、差分の比較元のコミットと、MVV を読む参照（決められなければ None）と、`run` がラウンドに
-    記録する比較元のブランチ（決められなければ None。詳細レビューの記録を同じ比較元のものだけ使う。#3702）。"""
-
-    commit: str
-    mvv_ref: Optional[str]
-    branch: Optional[str] = None
-
-
-def _local_base(g: git.Git, remote: str, base: str, branch: Optional[str]) -> _LocalBase:
-    """`run` の起動の始めと同じ決め方で、リモートから取得せずに比較元と MVV を読む参照を決める。
-
-    `--base` がブランチなら、取得済みのリモートのブランチの先頭が両方になる。コミット（SHA・タグなど）なら、MVV は PR の
-    マージ先のブランチから読むので、`run` がラウンドの記録に残した `branch` を使う。記録が無ければ MVV を読む参照は決められない。
-    """
-    tracking = f"refs/remotes/{remote}"
-    commit = base if git.FULL_SHA.match(base) else None
-    if commit is None:
-        name = base.removeprefix(f"{remote}/")
-        try:
-            tip = g.rev_parse(f"{tracking}/{name}")
-            return _LocalBase(tip, tip, name)
-        except git.GitError:
-            commit = g.commit_named(base)
-    if commit is None:
-        # リモートに無い手元だけのブランチ。`run` は止まるので、MVV を読む先も無い
-        return _LocalBase(base, None)
-    return _LocalBase(commit, f"{tracking}/{branch}" if branch is not None else None, branch)
-
-
-def _local_mvv(wt: Path, ref: Optional[str]) -> tuple[str, list[str]]:
-    """参照 `ref` の MVV を見分ける値と注意。確かめられなければ `scope_decide.UNKNOWN_MVV`（全差分になる）。"""
-    if ref is None:
-        why = "MVV を読むブランチを決められない（`--base` は取得済みのリモートのブランチか、`run` に渡したコミットにする）"
-    else:
-        try:
-            return mvv.identity_at(wt, ref), []
-        except mvv.MvvError as exc:
-            why = str(exc)
-    return scope_decide.UNKNOWN_MVV, [f"前のラウンドと MVV が同じかを確かめられないので、全差分を範囲にした: {why}"]
-
-
-def _local_sections(g: git.Git, base: str, wt: Path) -> tuple[list[str], Optional[str]]:
-    """変わった Markdown のセクション。手元のオブジェクトだけで読めなければ、読めない理由（全差分になる）。"""
-    try:
-        return changes.changed_sections(g, base, wt), None
-    except git.GitError as exc:
-        return [], f"変わった文書のセクションを手元のオブジェクトだけで読めないので、全差分を範囲にした: {exc}"
-
-
-def _local_scope(wt: Path, args: argparse.Namespace, data: dict[str, Any], resolved: Resolved) -> tuple[scope_decide.Scope, list[str]]:
-    """次のラウンドの範囲と注意を、手元のオブジェクトと状態の記録 `data` から決める（リモートから取得しない）。"""
-    rounds = store.list_of(data, store.ROUNDS)
-    g = git.Git.offline(wt)
-    # `_resolve` が求めたメインディレクトリから読む（`g.remote()` は `git worktree list` を打ち直す）
-    based = _local_base(g, git.remote_of(resolved.policy.main), args.base, scope_decide.mvv_branch(data))
-    # ラウンドの記録の比較基点は merge-base の SHA（PR 3944 の r2-1）。`--base` の誤りは、セクションを読む前にここで止まる
-    merge_base = g.merge_base(based.commit, "HEAD")
-    sections, unread = _local_sections(g, based.commit, wt)
-    if unread is not None:
-        # 全差分に決まっているので、範囲を変えない MVV を読まない
-        return scope_decide.Scope(scope_decide.FULL, None, ()), [unread]
-    now, unsure = _local_mvv(wt, based.mvv_ref)
-    unit = scope_decide.unit_id(resolved.unit)
-    # `run` と同じく比較元のブランチも照らす（`--base` を替えた打ち直しは全差分。PR 4638 の r1-1）
-    basis = scope_decide.Basis(merge_base, resolved.seats.names, resolved.settings.focus, now, unit=unit, base_branch=based.branch)
-    every = _every_section(args.purpose)
-    prev, reviewed = scope_decide.read_by_all_head(data, basis), round_scope.reviewed(g, data, basis, every)
-    found = scope_decide.review_scope(every, len(rounds) + 1, prev, sections, reviewed)
-    got = round_scope.descended(g, found, "HEAD")
-    return got, unsure if rounds else []
-
-
 def cmd_scope(args: argparse.Namespace) -> int:
     ref = store.state_pr(Path(args.state_dir), args.pr)
     data = store.read_state(ref)
     rounds = store.list_of(data, store.ROUNDS)
     wt = Path(args.worktree)
     # `run` と同じ担当の指定と既定・重点・単位の指示で決める（担当を足した打ち直しで `run` と違う範囲を返さない。重点か単位の
-    # 指示を変えた打ち直しは全差分。PR 3944 の r3-4・r4-3、#4369）
+    # 指示を変えた打ち直しは、設計の PR なら全差分。PR 3944 の r3-4・r4-3、#4369・#3780）
     resolved = _or_stop(lambda: _resolve(wt, args.reviewer))
     if isinstance(resolved, int):
         return resolved
-    got, warnings = _local_scope(wt, args, data, resolved)
+    got, warnings = local_scope.decide(wt, args.base, lambda: _every_section(args.purpose), data, resolved)
     item = {"kind": "scope", "scope": got.kind, "base": got.base, "unreviewed": list(got.unreviewed)}
     summary = f"round {len(rounds) + 1} の範囲は {got.kind}（詳細レビューを通らないセクション {len(got.unreviewed)} 件）"
     return _ok(summary, [item], **({"warnings": warnings} if warnings else {}))
@@ -524,17 +459,18 @@ def _run_config(args: argparse.Namespace) -> RunConfig:
     # 子へ渡すパスの基準を打った場所の cwd にそろえる（相対の --state-dir と別の --worktree で基準が割れない）
     wt = (Path(args.worktree) if args.worktree else Path.cwd()).absolute()
     got = _resolve(wt, args.reviewer)
+    every_section = _every_section(args.purpose)
     return RunConfig(
         worktree=wt,
         branch=args.branch or _branch_of(wt),
         base=args.base,
         pr=args.pr,
         state_dir=Path(args.state_dir).absolute(),
-        every_section=_every_section(args.purpose),
+        every_section=every_section,
         reviewers=got.seats.names,
         may_fill=got.seats.may_fill,
         prefilled=tuple(scope_decide.Filled(s, None, str(got.seats.reason)) for s in got.seats.added),
-        max_rounds=args.max_rounds,
+        max_rounds=default_max_rounds(every_section) if args.max_rounds is None else args.max_rounds,
         handed=_handed(args.findings),
         main=got.policy.main,
         settings=got.settings,
@@ -565,35 +501,100 @@ class ReportFailed(Exception):
     """記録のコメントを書けなかった。"""
 
 
+class Filer(NamedTuple):
+    """直さずに残した指摘の起票の前提。起票先は `locate` が返すメインディレクトリの `.ndf/project.json` で決める（`locate` は
+    起票の候補があるときだけ呼ぶ）。`repo_arg` は `--repo`、`manual` は利用者が打った公開（上限を超えた一覧も読み直し、Issue が無かった指摘も照らし直す）。"""
+
+    locate: Callable[[], Optional[Path]] = lambda: None
+    repo_arg: Optional[str] = None
+    manual: bool = False
+
+
 def _mvv_notices(warnings: Sequence[str]) -> list[str]:
     """コメントに載せる注意のうち、公開済みかの比較に使うもの（MVV の記録の失敗）。"""
     return [w for w in drive.MVV_NOTICES if w in warnings]
 
 
+def _require_target(ref: store.StateRef, data: Mapping[str, Any]) -> None:
+    """元の PR のリポジトリを確かめられない状態なら、起票の候補が無くても、`--repo` が何であっても何も書かずに止める（#3780）。"""
+    if not store.repo_of(data):
+        raise ReportFailed(f"PR #{ref.current_pr} の記録を公開していない（{store.target_unknown(ref.path.parent)}）")
+
+
 def _post_report(
-    state_dir: Path, pr: int, final: Optional[str], warnings: Optional[Sequence[str]], hub_of: Callable[[], Hub]
+    state_dir: Path,
+    pr: int,
+    final: Optional[str],
+    warnings: Optional[Sequence[str]],
+    hub_of: Callable[[], Hub],
+    filer: Filer = Filer(),
 ) -> tuple[str, list[str]]:
     """指摘をインラインのスレッドにして閉じた指摘を resolve し、記録を今の PR 番号へコメントする（#3939）。
 
-    返すのはコメントの URL とスレッドの注意。コメントを書けなければ `ReportFailed`。済んだスレッドとコメントの URL は状態ファイルへ書く。
+    直さずに残した指摘は、記録の前に起票する（`filer`）。
+    返すのはコメントの URL とスレッドと起票の注意。コメントを書けなければ `ReportFailed`。済んだスレッドとコメントの URL は状態ファイルへ書く。
     `warnings` はコメントに載せる注意（None なら、公開のロックの中で読み直した状態ファイルから作る）。
     `hub_of` は PR へ書く口を返す（`run` は読むのに作った口を使い回し、認証を取り直さない）。
     """
     ref = store.state_pr(state_dir, pr)
     if not ref.path.is_file():
         raise ReportFailed(f"PR #{pr} の状態ファイルが {state_dir} に無い")
+    # `--repo` が接続先を決めるので、状態の対象と違えば、どこへ書くより前に公開をまとめて中止する（#3780）
+    state_repo = store.state_repo(ref)
+    if filer.repo_arg and state_repo and filer.repo_arg.casefold() != state_repo.casefold():
+        raise ReportFailed(
+            f"PR #{ref.current_pr} の記録を公開していない（--repo の {filer.repo_arg} と状態ファイルの対象 {state_repo} が違う）"
+        )
+    _require_target(ref, store.read_state(ref))
     try:
         hub = hub_of()
         # 同じ PR の公開のロックの中で状態ファイルを読み直す（後から取った公開は先の記録を見て二重に書かない。#4016）
         with hub.publishing(ref.current_pr):
-            return _publish(ref, final, warnings, hub)
+            return _publish(ref, final, warnings, hub, filer)
     except Exception as exc:
         raise ReportFailed(f"PR #{ref.current_pr} へ cross-review の記録を書けなかった: {type(exc).__name__}: {exc}") from exc
 
 
-def _publish(ref: store.StateRef, final: Optional[str], warnings: Optional[Sequence[str]], hub: Hub) -> tuple[str, list[str]]:
+def _filing_target(data: Mapping[str, Any], main: Optional[Path]) -> tuple[Optional[str], Optional[str]]:
+    """起票先の設定の値と、起票を見送る理由（見送らないか、GitHub にしないと設定していれば None）。GitHub は呼ばない。"""
+    primary, note = leftover.primary_of(main)
+    if primary == leftover.GITHUB and main is not None:
+        # 別のリポジトリの設定で起票を許可しない（許可する設定と起票先を同じリポジトリにする）
+        note = leftover.unconfirmed_target(main, store.repo_of(data))
+    return primary, note
+
+
+def _file_leftovers(ref: store.StateRef, data: dict[str, Any], hub: Hub, filer: Filer) -> list[str]:
+    """直さずに残した指摘を起票し、注意を返す。起票の記録は元の PR に置くので、巻き直しの後は元の番号の公開のロックも取る。"""
+    rows = leftover.candidates(data, manual=filer.manual) if hub.leftovers is not None else []
+    if not rows and (hub.leftovers is None or not leftover.unrecorded_urls(data)):
+        return []
+    # 起票の前提は、公開のロックの待ちとスレッドの同期の後に読む。公開し直すかの判定の結果は使い回さない
+    main = filer.locate()
+    primary, note = _filing_target(data, main)
+    if primary != leftover.GITHUB or note is not None:
+        # 見送るときは元の PR のロックを取らない（取れなくても記録のコメントを書く）
+        leftover.defer(data, rows, note)
+        # 記録のコメントを書けずに止まっても、打ち直しが起票を試みるように残す
+        store.write_object(ref.path, data)
+        return [note] if note else []
+    data.pop(leftover.SKIPPED, None)
+    origin = hub.publishing(ref.origin_pr) if ref.origin_pr != ref.current_pr else contextlib.nullcontext()
+    with origin:
+        save = lambda: store.write_object(ref.path, data)  # noqa: E731
+        filed = leftover.file_issues(data, ref, hub.leftovers(ref.current_pr), save, manual=filer.manual)
+    return filed
+
+
+def _publish(ref: store.StateRef, final: Optional[str], warnings: Optional[Sequence[str]], hub: Hub, filer: Filer) -> tuple[str, list[str]]:
     """同じ PR の公開のロックの中で、状態ファイルの読み取りから記録のコメントと状態の保存までを行う。"""
     data = store.read_state(ref)
+    # ロックを待つ間に対象が消えうるので、書く前に読み直した状態で確かめ直す（#3780）
+    _require_target(ref, data)
+    # 接続先は公開のロックの前の状態で決めたので、読み直した状態の対象と違えば、何も書かずに止める（#3780）
+    target, current = store.repo_of(data), data.get(store.CURRENT_KEY, ref.origin_pr)  # noqa: NDF502 ファイル: 巻き直していなければ今の番号は元の番号
+    if (target and target.casefold() != hub.repo.casefold()) or current != ref.current_pr:
+        raise ReportFailed(f"状態の対象 {target} の PR #{current} が接続先 {hub.repo} の PR #{ref.current_pr} と違う")
     if warnings is None:
         # ロックを待つ間に別の起動が MVV の記録を書けていれば、失敗の注意を載せない
         warnings = [drive.RECORDS_UNWRITTEN] if store.MVV_RECORD_ERROR in data else []
@@ -604,7 +605,8 @@ def _publish(ref: store.StateRef, final: Optional[str], warnings: Optional[Seque
         store.write_object(ref.path, data)
     notes = threads.sync(data, hub.threads(ref.current_pr))
     store.write_object(ref.path, data)
-    body = report_decide.comment(ref.current_pr, data, final, (*warnings, *notes), hub.clean)
+    filing = _file_leftovers(ref, data, hub, filer)
+    body = report_decide.comment(ref.current_pr, data, final, (*warnings, *notes, *filing), hub.clean)
     previous = data.get(report_decide.COMMENT_KEY)
     url = hub.comment(ref.current_pr, body, previous if isinstance(previous, str) else None)
     # 1 つの PR の記録は 1 つのコメントに保つ（打ち直し・次の起動は同じコメントを書き換える）
@@ -615,7 +617,15 @@ def _publish(ref: store.StateRef, final: Optional[str], warnings: Optional[Seque
     else:
         data[report_decide.PUBLISHED_KEY] = report_decide.published_state(ref.current_pr, data, final, _mvv_notices(warnings))
     store.write_object(ref.path, data)
-    return url, notes
+    return url, [*notes, *filing]
+
+
+def _main_of_cwd() -> Optional[Path]:
+    """打った場所のメインディレクトリ。決められなければ None（起票先の設定を読めないので起票しない）。"""
+    try:
+        return location.main_worktree(git.Git(Path.cwd()))
+    except (git.GitError, OSError):  # noqa: NDF401 外部コマンド: 決められなければ呼び手が起票を見送り、注意に出す
+        return None
 
 
 def cmd_report(args: argparse.Namespace) -> int:
@@ -625,7 +635,12 @@ def cmd_report(args: argparse.Namespace) -> int:
     data = store.read_state(ref)
     try:
         url, notes = _post_report(
-            state_dir, args.pr, report_decide.final_of(data), None, lambda: HUB(args.repo, store.state_repo(ref), Path.cwd())
+            state_dir,
+            args.pr,
+            report_decide.final_of(data),
+            None,
+            lambda: HUB(args.repo, store.state_repo(ref), Path.cwd()),
+            Filer(_main_of_cwd, args.repo, manual=True),
         )
     except ReportFailed as exc:
         return _stop("precondition", str(exc))
@@ -654,8 +669,8 @@ def _begin_run(args: argparse.Namespace) -> Optional[int]:
     """`--reviewed-out`・`--reviewed-pr-out` の前の起動が書いた出力を空に戻し（`outputs.check` で全部を確かめてから `outputs.clear_previous`）、`--repo` の対象のリポジトリを
     子の `gh` へ渡す。`--repo` の形が違うか、出力先が重なるか、出力先に書けなければ、止まった結果を出した終了コードを返す
     （書かれないと分かっている出力のために、レビューの token と時間を使わない。#3702）。"""
-    shared = _shared_output(args)
-    if args.findings and shared is None and _same_file(args.findings, _output_paths(args)):
+    shared = outputs.shared(_output_paths(args))
+    if args.findings and shared is None and outputs.same_file(args.findings, _output_paths(args)):
         # 入力の指摘を読む前に片付けで消してしまう（PR 4638 の C4）
         return _stop("invalid", f"入力 --findings {args.findings} を出力先にも渡している")
     if shared is not None:
@@ -670,74 +685,17 @@ def _begin_run(args: argparse.Namespace) -> Optional[int]:
         slug = repo.resolve_target_repo(args.repo, None, Path.cwd()).slug if args.repo is not None else None
     except repo.RepoUnresolved as exc:
         return _stop("invalid", str(exc))
-    stopped = _settle_outputs(args)
+    # 出力先をすべて確かめてから、前の起動の出力を片付ける
+    stopped = outputs.settle([Path(p) for p in _output_paths(args)])
     if stopped is not None:
-        return stopped
+        return _stop("precondition", stopped)
     if slug is not None:
         os.environ[GH_REPO_ENV] = slug
     return None
 
 
-def _settle_outputs(args: argparse.Namespace) -> Optional[int]:
-    """出力先をすべて確かめてから、前の起動の出力を片付ける。止めるなら結果を出した終了コードを返す。"""
-    for stale in _output_paths(args):
-        try:
-            # 全部の出力先を確かめてから片付ける。後の出力先で止まるときに先の出力を空にしない（PR 4638 の r1-9）
-            outputs.check(Path(stale))
-        except outputs.Unowned:
-            # NDF が書いたと確かめられない既存のファイルは利用者のデータかもしれないので消さない（PR 4638 の C4）
-            return _stop(
-                "precondition",
-                f"出力先 {stale} に、NDF が書いた出力と確かめられないファイルがある。出力先の指定を誤っていないかを確かめ、"
-                "別のパスを渡すか、そのファイルを確かめて消してから打ち直す",
-            )
-        except OSError as exc:
-            # 出力先の不備は始めに分かるので、相手役を起動する前に止める（レビューの後に書けないと分かっても遅い。#3702）
-            return _stop("precondition", f"出力先 {stale} に書けない: {exc}")
-    for stale in _output_paths(args):
-        try:
-            outputs.clear_previous(Path(stale))
-        except OSError as exc:
-            return _stop("precondition", f"出力先 {stale} の前の出力を片付けられない: {exc}")
-    return None
-
-
 def _output_paths(args: argparse.Namespace) -> list[str]:
     return [p for p in (args.reviewed_out, args.reviewed_pr_out) if p]
-
-
-def _file_keys(given: str) -> set[object]:
-    """同じファイルかを比べるキー。リンクと相対パスを解決したパスに、既にあるファイルならデバイス番号と inode を足す。
-    ハードリンクはパスを解決しても別の名前のままなので、inode で同じファイルと分かる（PR 4638 の r1-5）。"""
-    path = Path(given).resolve()
-    keys: set[object] = {path}
-    try:
-        st = os.stat(path)
-    except OSError:
-        # 無い出力先はパスだけで比べる（作るのはこの起動なので別名は無い）
-        return keys
-    keys.add((st.st_dev, st.st_ino))
-    return keys
-
-
-def _same_file(given: str, others: Sequence[str]) -> bool:
-    mine = _file_keys(given)
-    return any(mine & _file_keys(o) for o in others)
-
-
-def _shared_output(args: argparse.Namespace) -> Optional[str]:
-    """`--reviewed-out`・`--reviewed-pr-out` のうち、同じファイルを指す出力先（重ならなければ None）。
-    リンクと相対パスは解決してから比べ、既にあるファイルはデバイス番号と inode でも比べる（ハードリンク。PR 4638 の r1-5）。
-    出力の隣の記録（`outputs.owner_record`）も比べる。出力先が別の出力の記録と同じパスなら、後に書く方が先の出力か記録を
-    上書きするので、作れるかを試す前に止める（PR 4638 の r2-3）。"""
-    seen: set[object] = set()
-    for given in (args.reviewed_out, args.reviewed_pr_out):
-        if given:
-            keys = _file_keys(given) | _file_keys(str(outputs.owner_record(Path(given))))
-            if keys & seen:
-                return given
-            seen |= keys
-    return None
 
 
 def _write_reviewed(args: argparse.Namespace, got: drive.Outcome) -> Optional[int]:
@@ -757,15 +715,6 @@ def _write_reviewed(args: argparse.Namespace, got: drive.Outcome) -> Optional[in
     return None
 
 
-def _reviewed_value(got: drive.Outcome) -> Optional[dict[str, Any]]:
-    """結果の `outputs.reviewed`。相手役の全員が読んだ最後のラウンドの HEAD・その比較元のブランチ・読んだと確かめた PR の
-    どれかが決まらなければ None。"""
-    if got.reviewed_head is None or got.reviewed_base is None or got.reviewed_pr is None:
-        return None
-    slug, _, number = got.reviewed_pr.partition("#")
-    return {"repo": slug, "pr": int(number), "head": got.reviewed_head, "base": got.reviewed_base}
-
-
 def cmd_run(args: argparse.Namespace) -> int:
     """収束ループを回して終わり方から結果を出す（`{{review}}` が打つ 1 本）。
 
@@ -774,11 +723,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     修正のコミットはレビューを経ていないため、作業場所の HEAD でなくこの値を「レビューした HEAD」にする。前の起動が書いた出力は始めに空に戻す（空のファイルはそのまま使い、NDF が書いたと確かめられない中身のあるファイルは変えずに止まる。`outputs.check`・`outputs.clear_previous`）ので、
     書けなかった起動の後に前の起動の値が残らない。
 
-    単位の経路の引数（#4369）: `--repo` は保存済みの状態と作業場所のリモートより優先する対象のリポジトリで、子の `gh` にも
-    `GH_REPO` で渡す。`--stop-on-hold` は人の判断を待つ指摘が残れば incomplete にする。`--reviewed-pr-out` は
+    単位の経路の引数（#4369）: `--repo` は作業場所のリモートより優先する対象のリポジトリで、子の `gh` にも `GH_REPO` で渡す。
+    状態ファイルの対象（`target_repo`）と違えば、状態を書く前に `precondition` で止まる（#3780）。`--stop-on-hold` は人の判断を待つ指摘が残れば incomplete にする。`--reviewed-pr-out` は
     `--reviewed-out` を書くときに、実際に読めた PR を `<所有者>/<リポジトリ>#<番号>` で書く（始めに消す）。書くのは、レビューした
     HEAD が読んだ head か、この起動がその PR の head のリポジトリのブランチへ送った修正のコミットのときだけである。この引数を
-    渡した起動は、始めに PR を読めないか head が取得した先頭と違えば、相手役を起動せずに `precondition` で止まる。
+    渡した起動と、状態にまだ対象のリポジトリが無い起動は、始めに PR を読めないか head が取得した先頭と違えば、相手役を
+    起動せずに `precondition` で止まる（同じコマンドを打ち直して再開する）。
 
     `--follow-base`（#3702）の起動は、`--base` でなく PR の今のマージ先を取得して比較元にし、マージ先が前のラウンドと違えば
     新しいマージ先との全差分を読ませる。マージ先を読めなければ、相手役を起動せずに `precondition` で止まる。`--reviewed-pr-out`
@@ -792,6 +742,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     if isinstance(ready, int):
         return ready
     cfg, state_repo = ready
+    if args.repo and state_repo and args.repo.casefold() != state_repo.casefold():
+        # 公開できないレビューに費用を使わず、別の PR の指摘とラウンドを状態へ混ぜない（#3780）
+        return _stop(
+            "precondition",
+            f"--repo の {args.repo} と状態ファイルの対象 {state_repo} が違う。別のリポジトリのレビューは別の --state-dir を指定する",
+        )
     made: list[Hub] = []
 
     def hub_once() -> Hub:
@@ -800,8 +756,25 @@ def cmd_run(args: argparse.Namespace) -> int:
             made.append(HUB(args.repo, state_repo, cfg.worktree))
         return made[0]
 
+    got = _drive_or_stop(cfg, hub_once)
+    if isinstance(got, int):
+        return got
+    if args.follow_base:
+        _ALWAYS_OUTPUTS.set({"reviewed": reviewed_pr.output(got.reviewed_head, got.reviewed_base, got.reviewed_pr)})
+    verdict = fin.finish(got.review, cfg.handed, record_failed=got.mvv_record_failed, stop_on_hold=args.stop_on_hold)
+    refused = _write_reviewed(args, got)
+    if refused is not None:
+        return refused
+    items, warnings = _report(cfg, got, hub_once, args.repo)
+    verdict = _with_leftovers(verdict, items, store.read_state(store.state_pr(cfg.state_dir, cfg.pr)))
+    metrics = {"rounds": got.review.rounds, "findings": len(got.review.findings)}
+    return _emit_verdict(verdict, got.mvv, items=items, metrics=metrics, warnings=warnings, process=list(got.process))
+
+
+def _drive_or_stop(cfg: RunConfig, hub_once: Callable[[], Hub]) -> drive.Outcome | int:
+    """収束ループを回す。止まったら結果を出した終了コードを返す。"""
     try:
-        got = drive.drive(cfg, LAUNCH, lambda pr: hub_once().reader(pr), lambda texts: hub_once().clean(texts))
+        return drive.drive(cfg, LAUNCH, lambda pr: hub_once().reader(pr), lambda texts: hub_once().clean(texts))
     except worktree.WorktreeUnregistered as exc:
         return _unregistered(exc, str(exc.worktree))
     except worktree.SyncRefused as exc:
@@ -811,18 +784,36 @@ def cmd_run(args: argparse.Namespace) -> int:
     except writing.CriteriaBroken as exc:
         # 文書の基準の本文を読めない（指示を作る前。#4285）
         return _stop("invalid", str(exc))
-    if args.follow_base:
-        _ALWAYS_OUTPUTS.set({"reviewed": _reviewed_value(got)})
-    verdict = fin.finish(got.review, cfg.handed, record_failed=got.mvv_record_failed, stop_on_hold=args.stop_on_hold)
-    refused = _write_reviewed(args, got)
-    if refused is not None:
-        return refused
-    items, warnings = _report(cfg, got, hub_once)
-    metrics = {"rounds": got.review.rounds, "findings": len(got.review.findings)}
-    return _emit_verdict(verdict, got.mvv, items=items, metrics=metrics, warnings=warnings, process=list(got.process))
 
 
-def _report(cfg: RunConfig, got: drive.Outcome, hub_of: Callable[[], Hub]) -> tuple[list[dict[str, Any]], list[str]]:
+def _reusable_record(reused: bool, data: Mapping[str, Any], now: str, filer: Filer) -> tuple[bool, Optional[str]]:
+    """公開済みの記録を再利用できるかと、再利用するときに注意へ足す起票の見送りの理由。"""
+    skipped = None
+    previous = data.get(report_decide.COMMENT_KEY)
+    published = reused and isinstance(previous, str) and data.get(report_decide.PUBLISHED_KEY) == now
+    # 起票に失敗するか起票を見送った指摘があれば、同じ状態でも公開し直して起票を打ち直す。今も同じ理由か同じ設定
+    # （起票先が GitHub でない）で見送るだけなら、公開済みの記録を使う。リモートの確認は、起票先の設定が github で、
+    # 前回の見送りが設定によるものでないときだけにする（ほかは公開の中で確認する。#3780）
+    rows = leftover.candidates(data) if published else []
+    if published and (rows or leftover.unrecorded_urls(data)):
+        if leftover.SKIPPED not in data:
+            # 起票の記録へ書けていない URL があれば、行に失敗が無くても公開し直して書き直す
+            published = not (leftover.unrecorded_urls(data) or any(leftover_decide.Filed.ERROR in row for row in rows))
+        else:
+            skipped = data[leftover.SKIPPED]
+            main = filer.locate()
+            primary, note = leftover.primary_of(main)
+            if primary != leftover.GITHUB:
+                published = note == skipped
+            else:
+                # 設定が変わって起票できるようになった打ち直しは、確認せずに公開し直す
+                published = skipped not in (None, leftover.UNDECLARED) and _filing_target(data, main)[1] == skipped
+    return published, skipped
+
+
+def _report(
+    cfg: RunConfig, got: drive.Outcome, hub_of: Callable[[], Hub], repo_arg: Optional[str] = None
+) -> tuple[list[dict[str, Any]], list[str]]:
     """結果の items（指摘と記録のコメント）と注意。記録を PR へ書く。前回の収束を返した起動は、今の PR へ今と同じ状態の
     記録を公開できていれば書き直さない（PR 3944 の r2-10・r3-2。URL があるだけでは、最新のラウンドの公開に失敗した後の
     古い記録かもしれない）。"""
@@ -834,18 +825,36 @@ def _report(cfg: RunConfig, got: drive.Outcome, hub_of: Callable[[], Hub]) -> tu
     previous = data.get(report_decide.COMMENT_KEY)
     # 今回の注意で比べる（状態ファイルへ残せなかった失敗も、前に載せた注意と違えば書き直す）
     now = report_decide.published_state(ref.current_pr, data, got.review.final, _mvv_notices(warnings))
-    published = data.get(report_decide.PUBLISHED_KEY) == now
-    if got.reused and isinstance(previous, str) and published:
+    filer = Filer(lambda: cfg.main, repo_arg)
+    published, skipped = _reusable_record(got.reused, data, now, filer)
+    if published:
         items.append({"kind": "comment", "number": cfg.pr, "url": previous})
-        return items, warnings
+        return items, warnings + ([skipped] if skipped else [])
     try:
         # 状態ファイルは消える作業場所にあるため、記録を PR へ残す。書けなくても終わり方は変えず、注意に残す（#3939）
-        url, notes = _post_report(cfg.state_dir, cfg.pr, got.review.final, got.warnings, hub_of)
+        url, notes = _post_report(cfg.state_dir, cfg.pr, got.review.final, got.warnings, hub_of, filer)
         items.append({"kind": "comment", "number": cfg.pr, "url": url})
         warnings += notes
     except ReportFailed as exc:
-        warnings.append(f"{exc}（ndf cross-review report --state-dir {cfg.state_dir} --pr {cfg.pr} で書き足す）")
+        # 対象の無い状態は report も公開しないので、打ち直しを案内しない
+        retry = f"（ndf cross-review report --state-dir {cfg.state_dir} --pr {cfg.pr} で書き足す）" if store.repo_of(data) else ""
+        warnings.append(f"{exc}{retry}")
     return items, warnings
+
+
+def _with_leftovers(verdict: fin.Verdict, items: list[dict[str, Any]], data: Mapping[str, Any]) -> fin.Verdict:
+    """直さずに残した指摘の残し方を結果の `items` に足し、要約の行と MVV の判断を足した終わり方を返す。起票の URL は公開が行に
+    書くので、記録の公開（`_report`）の後に呼ぶ。"""
+    rows = {str(r.get("id")): r for r in store.list_of(data, store.FINDINGS) if isinstance(r, Mapping)}
+    comment_url = next((i["url"] for i in items if i["kind"] == "comment"), None)
+    for item in items:
+        if item["kind"] == "finding" and item["id"] in rows:
+            item.update(leftover_decide.result_fields(rows[item["id"]], comment_url))
+    line = leftover_decide.summary_line(list(rows.values()))
+    if line is None:
+        return verdict
+    decided = (*verdict.decisions, *leftover_decide.decisions(list(rows.values()), comment_url))
+    return verdict._replace(summary=f"{verdict.summary}。{line}", decisions=decided)
 
 
 # --- 引数 --------------------------------------------------------------------------------
@@ -900,13 +909,16 @@ def _run_parser(add: Callable[..., argparse.ArgumentParser]) -> None:
     r.add_argument("--branch")
     r.add_argument("--purpose", default=TOOL)
     r.add_argument("--reviewer", action="append")
-    r.add_argument("--max-rounds", type=int, default=int(limits.value(MAX_ROUNDS, "count")))
+    r.add_argument("--max-rounds", type=int)
     r.add_argument("--findings")
     r.add_argument(
         "--reviewed-out",
         help="相手役の全員が読めた最後のラウンドの HEAD を指定ファイルに書く。" + _OUTPUT_RULE,
     )
-    r.add_argument("--repo", help="対象のリポジトリ（<所有者>/<リポジトリ>）。保存済みの状態と作業場所のリモートより優先する")
+    r.add_argument(
+        "--repo",
+        help="対象のリポジトリ（<所有者>/<リポジトリ>）。作業場所のリモートより優先する。保存済みの状態の対象と違えば始めずに止まる",
+    )
     r.add_argument("--stop-on-hold", action="store_true", help="人の判断を待つ指摘が残れば incomplete で終える")
     r.add_argument(
         "--reviewed-pr-out",
