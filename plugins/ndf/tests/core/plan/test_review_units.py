@@ -270,7 +270,9 @@ def test_cited_criteria_stops_on_a_cell_of_the_wrong_shape() -> None:
 def test_stamped_puts_the_digest_lines_before_the_first_section_and_reads_them_back() -> None:
     text = _text(_table(HEAD, "| 甲 | Task 1・2 | 1 |"))
     got = units.stamped(text, {8: "b" * 12, 7: "a" * 12})
-    assert got.startswith("# 7: 計画\n\n受け入れ条件のハッシュ値: #7=aaaaaaaaaaaa\n受け入れ条件のハッシュ値: #8=bbbbbbbbbbbb\n\n## タスク分解\n")
+    assert got.startswith(
+        "# 7: 計画\n\n受け入れ条件のハッシュ値: #7=aaaaaaaaaaaa\n受け入れ条件のハッシュ値: #8=bbbbbbbbbbbb\n\n## タスク分解\n"
+    )
     assert got.replace("受け入れ条件のハッシュ値: #7=aaaaaaaaaaaa\n受け入れ条件のハッシュ値: #8=bbbbbbbbbbbb\n\n", "") == text
     assert units.criteria_versions(got) == {7: "a" * 12, 8: "b" * 12}
 
