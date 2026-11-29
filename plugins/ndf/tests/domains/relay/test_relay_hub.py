@@ -894,10 +894,12 @@ def test_4575_a_restart_stops_an_unrecorded_running_target_before_launching(ctx)
     assert len(ctx.tmux.started) == 2 and ctx.tmux.has("t1") and ctx.monotonic.now == 0
 
 
-def test_4575_the_state_file_of_the_previous_start_is_removed_before_launching(ctx):
-    """同じ名前の前の起動の状態ファイルは、tmux を起動する前に消す（起動したばかりのラッパーを前回のバージョンで読まない）。"""
+def test_4575_the_state_file_of_the_previous_start_is_moved_before_launching(ctx):
+    """同じ名前の前の起動の状態ファイルは、tmux を起動する前に `wrapper.prev.json` へ移す（起動したばかりのラッパーを前回の
+    バージョンで読まず、前回の中身は残す。既にある `wrapper.prev.json` は上書きする）。"""
     d = registry.wrapper_dir(ctx.state_dir, "t3")
-    registry.write_state(d, {"version": "10.9.0", "state": "stopped"})
+    registry.write_state(d, {"version": "10.9.0", "state": "stopped", "reason": "前回"})
+    (d / registry.PREV_STATE_FILE).write_text('{"version": "10.8.0"}', encoding="utf-8")
     seen = []
     start = ctx.tmux.start
 
@@ -908,6 +910,15 @@ def test_4575_the_state_file_of_the_previous_start_is_removed_before_launching(c
     ctx.tmux.start = watched
     assert hub.submit(ctx, {"kind": "spawn", "name": "t3"}).ok
     assert seen == [None] and registry.read_state(d)["version"] == VERSION
+    prev = json.loads((d / registry.PREV_STATE_FILE).read_text(encoding="utf-8"))
+    assert (prev["version"], prev["reason"]) == ("10.9.0", "前回")
+
+
+def test_4575_launching_without_a_previous_state_file_leaves_no_prev_file(ctx):
+    """前の起動の状態ファイルが無ければ、何も移さずに起動する。"""
+    d = registry.wrapper_dir(ctx.state_dir, "t3")
+    assert hub.submit(ctx, {"kind": "spawn", "name": "t3"}).ok
+    assert not (d / registry.PREV_STATE_FILE).exists()
 
 
 # --- registry.settled（時計と眠りを差し替える） -----------------------------------------------------------------------

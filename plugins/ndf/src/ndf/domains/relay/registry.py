@@ -6,6 +6,7 @@
 | --- | --- |
 | `relay.lock` | 動いている間ラッパーが排他で持つ。排他が取れなければ動いている（pid の生死では見ない） |
 | `wrapper.json` | 名前・バージョン・状態（`starting`・`running`・`stalled`・`waiting`・`stopped`）・理由・セグメント・アカウント |
+| `wrapper.prev.json` | ハブが起動の前に移した、前の起動の `wrapper.json`（#4575 の決定 7） |
 | `log.jsonl` | セグメントの切り替えと、切り替えない理由が変わったときの 1 行 |
 | `next.json`・`question.json` | hook が書くシグナルファイル（`signals`） |
 | `activity.json` | Stop の hook が書く、最後の応答の時刻・セッション・終えた応答の `uuid`（`reply`）・バックグラウンドの作業の一覧（`id`・`type`。観測できなければ `null`。`signals`） |
@@ -28,6 +29,8 @@ from ndf.domains.relay import hub_decide, signals
 NAME_RE = signals.NAME_RE
 LOCK_FILE = "relay.lock"
 STATE_FILE = "wrapper.json"
+# ハブが起動の前に前の起動の `wrapper.json` を移す先（#4575 の決定 7。読み手は持たない）
+PREV_STATE_FILE = "wrapper.prev.json"
 LOG_FILE = "log.jsonl"
 # リレーハブの保存先（`hub.hub_dir`）の下の登録簿
 REGISTRY_FILE = "registry.json"
@@ -86,7 +89,7 @@ START_UNKNOWN = StartSeen(False, None)
 
 
 def start_seen(directory: Path, lock: Path) -> StartSeen:
-    """今回の起動のラッパーの状態を 1 回だけ観測する。呼び手は起動の前に前回の状態ファイルを消しておく。
+    """今回の起動のラッパーの状態を 1 回だけ観測する。呼び手は起動の前に前回の状態ファイルを `wrapper.prev.json` へ移しておく。
 
     状態ファイルを読んでから錠を見る。ラッパーは錠を取った後に状態を書くので、読めた状態は今回のラッパーが錠を取った後のものであり、
     その後に錠が空いていれば終わったと確定できる（錠を先に見ると、見た後に錠を取って `starting` を書いた起動中のラッパーを

@@ -511,8 +511,12 @@ def _launch(ctx: Context, name: str, entry: Mapping[str, Any], env: Mapping[str,
     refused = _preflight(ctx, name, entry)
     if refused is not None:
         return refused
-    # 前の起動の状態ファイルを消す。残すと、起動したばかりのラッパーが書くまで前回のバージョンが読める（#4575 の決定 7）
-    (registry.wrapper_dir(ctx.state_dir, name) / registry.STATE_FILE).unlink(missing_ok=True)
+    # 前の起動の状態ファイルを `wrapper.prev.json` へ移す（既にあれば上書き）。残すと、起動したばかりのラッパーが書くまで前回の
+    # バージョンが読める。消さずに移すのは、前回のセッションや終わった理由を起動に失敗した後も残すため（#4575 の決定 7、利用者の決定）
+    # 対象のロックは空いていて、ハブの排他の下なので、確かめてから移す間にほかの書き手は無い
+    directory = registry.wrapper_dir(ctx.state_dir, name)
+    if (directory / registry.STATE_FILE).exists():
+        (directory / registry.STATE_FILE).replace(directory / registry.PREV_STATE_FILE)
     ndf = identity.entrypoint(ctx.plugin_root)
     cwd = _workdir(ctx, entry)
     args = [str(a) for a in entry.get("args") or []]  # noqa: NDF501 利用者の入力: 引数が無ければ claude の既定
