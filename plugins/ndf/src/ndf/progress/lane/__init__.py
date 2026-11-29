@@ -435,7 +435,7 @@ def enter_phase(
 
 def _impl_holding(row: LaneRow) -> bool:
     """実装の待ちが解けていない行か（最後の待ちが実装を含み、その後に実装へ入っていない）。"""
-    return row.holding and definition.implementation_phase() in row.held_phase
+    return row.holding_for(definition.implementation_phase())
 
 
 def _implementation_record(row: LaneRow) -> HoldResult:
@@ -568,7 +568,7 @@ def _registration(row: LaneRow, phase: str, paths: Optional[list[str]]) -> Optio
     """フェーズに入る登録: 引数（`--spec-paths`）、無ければ待ちの行がそのフェーズで保存した登録。どちらも無ければ None。"""
     if paths is not None:
         return tuple(paths)
-    return row.held_paths if row.holding and phase in row.held_phase else None
+    return row.held_paths if row.holding_for(phase) else None
 
 
 def hold_phases(conn: sa.Connection, sprint_id: str, items: list[HoldItem]) -> HoldResult:

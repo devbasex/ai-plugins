@@ -168,6 +168,10 @@ class LaneRow:
             return False
         return all(p not in self.entered or self.entered[p] < self.held_seq for p in self.held_phase)
 
+    def holding_for(self, phase: str) -> bool:
+        """待ちが解けていない行で、最後の待ちが `phase` を含むか。"""
+        return self.holding and phase in self.held_phase
+
     @property
     def live(self) -> bool:
         return self.state in (PENDING, RUNNING)
