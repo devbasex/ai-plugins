@@ -49,7 +49,7 @@
 
 ### Task 3: 観測の 1 周を耐久ワークフローに足し、設計の触る場所を記録する
 - **対象ファイル:** `progress/plan/touches.py`・`touches_decide.py`・`run.py`・`run_decide.py`・`__init__.py`、`core/durable.py`、`contracts/limits.py`（以上 `plugins/ndf/src/ndf/` からの相対）、`plugins/ndf/contracts/limits/parallel-run.touches.json`、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/tests/progress/test_plan_touches.py`・`test_plan_run.py`
-- **変更内容:** 詳細設計書の「触る場所の観測」のうち、耐久ワークフローへの組み込み、`observe_cycle`・`record_designs`・`record_touches`・`gh_api`・`ApiDocs`・`counted`。`observe_cycle` が呼ぶのはこの時点では設計の記録だけにする。`gh api` と `gh repo view` の呼び出しは、書く前に手元で打って、出力の形と失敗の終了コードを確かめる
+- **変更内容:** 詳細設計書の「触る場所の観測」のうち、耐久ワークフローへの組み込み、`observe_cycle`・`record_designs`・`record_touches`・`gh_api`・`ApiDocs`・`counted`。`observe_cycle` が呼ぶのはこの時点では設計の記録だけにする。`gh api` の呼び出しは、書く前に手元で打って、出力の形と失敗の終了コードを確かめる。リポジトリの名前は `git.Git.remote_repo` で手元の設定から読む
 - **満たす受け入れ条件:** 4295:1、4295:4
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#4295 の 1」「#4295 の 4・I3」「手順 1・2」「手順 3」「手順 1〜3・I9」の行を縛る。`test_durable_format.py` を流し、`FORMAT_SOURCE_HASH` を書き直す
 
