@@ -59,8 +59,11 @@ def _publish(tmp_path: Path, seed: Path, checkout: str, remote: str = "origin") 
     return configure(work)
 
 
-def _hub(*numbers: int) -> FakeHub:
-    hub = FakeHub(node_data={n: {"number": n, "title": f"PR {n}", "commits": {"nodes": []}} for n in numbers})
+def _hub(tmp_path: Path, *numbers: int) -> FakeHub:
+    """`tmp_path/origin.git` を GitHub の代わりに読む偽物（資料のマージ先の設定を照会で読む。#4795）。"""
+    hub = FakeHub(
+        node_data={n: {"number": n, "title": f"PR {n}", "commits": {"nodes": []}} for n in numbers}, origin=tmp_path / "origin.git"
+    )
     hub.responses[("POST", "/repos/o/r/pulls")] = {"number": 90, "html_url": "https://example.invalid/pull/90"}
     hub.responses[("PATCH", "/repos/o/r/issues/90")] = {"html_url": "https://example.invalid/pull/90"}
     return hub
@@ -91,9 +94,9 @@ def test_web_service_materials_and_assemble_use_package_json(tmp_path: Path) -> 
     """受け入れ条件 3・4: `.claude-plugin` の無い Web サービスで、package.json の前と次を出し、リリースブランチで書き換える。"""
     work = _web(tmp_path, {"src/b.ts": "b\n"})
     target = assemble.Target("production", "patch", "develop", "main", "origin")
-    facts = assemble.collect(work, _hub(5), target, Strategy(WEB))
+    facts = assemble.collect(work, _hub(tmp_path, 5), target, Strategy(WEB))
     assert [p[:3] for p in facts.planned] == [("r", "1.2.2", "1.2.3")] and [p.number for p in facts.pulls] == [5]
-    built = assemble.assemble(work, _hub(5), target, Strategy(WEB))
+    built = assemble.assemble(work, _hub(tmp_path, 5), target, Strategy(WEB))
     assert built.branch == "release/v1.2.3"
     assert json.loads(_show(work, "origin/release/v1.2.3", "package.json"))["version"] == "1.2.3"
 
@@ -103,7 +106,7 @@ def test_web_service_tests_only_change_is_not_released(tmp_path: Path) -> None:
     changed = {"src/foo.test.ts": "t\n", "src/__tests__/bar.ts": "t\n", "tests/Unit/FooTest.php": "t\n"}
     work = _web(tmp_path, changed)
     with pytest.raises(assemble.NothingToRelease):
-        assemble.collect(work, _hub(5), assemble.Target("production", "patch", "develop", "main", "origin"), Strategy(WEB))
+        assemble.collect(work, _hub(tmp_path, 5), assemble.Target("production", "patch", "develop", "main", "origin"), Strategy(WEB))
 
 
 def test_remote_name_comes_from_the_setting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -114,7 +117,7 @@ def test_remote_name_comes_from_the_setting(tmp_path: Path, monkeypatch: pytest.
     commit_files(work, {".ndf/worktree.json": json.dumps({"version": 1, "remote": "upstream"}) + "\n"}, "remote")
     git_sandbox.sh(work, "push", "-q", "upstream", "HEAD:develop")  # 範囲の終点（ベースブランチの HEAD）を手元の HEAD にそろえる
     seen: list[str | None] = []
-    monkeypatch.setattr(release_cli, "_hub", lambda args, remote=None: seen.append(remote) or _hub(5))
+    monkeypatch.setattr(release_cli, "_hub", lambda args, remote=None: seen.append(remote) or _hub(tmp_path, 5))
     out = tmp_path / "materials.md"
     args = ["materials", "--root", str(work), "--base", "develop", "--production", "main", "--channel", "production", "--out", str(out)]
     code = release_cli.main(args)
@@ -144,11 +147,11 @@ def test_flutter_collects_selected_sprints_and_writes_pubspec(tmp_path: Path) ->
     """受け入れ条件 4・12: 選んだスプリントを本番の HEAD へ集め、pubspec.yaml の前と次を出し、ビルド番号を上げて書く。"""
     work = _units_origin(tmp_path, {"pubspec.yaml": "name: app\nversion: 1.2.2+7\n", "lib/a.dart": "a\n"}, FLUTTER)
     target = assemble.Target("production", "patch", "develop", "main", "origin", units=("sprint/a",))
-    facts = assemble.collect(work, _hub(6), target, Strategy(FLUTTER))
+    facts = assemble.collect(work, _hub(tmp_path, 6), target, Strategy(FLUTTER))
     assert [p[:3] for p in facts.planned] == [("r", "1.2.2", "1.2.3")] and [p.number for p in facts.pulls] == [6]
     assert len(git_sandbox.sh(work, "worktree", "list").splitlines()) == 1
     assert git_sandbox.sh(work, "branch", "--list").strip() == "* main"
-    built = assemble.assemble(work, _hub(6), target, Strategy(FLUTTER))
+    built = assemble.assemble(work, _hub(tmp_path, 6), target, Strategy(FLUTTER))
     assert built.branch == "release/v1.2.3"
     assert _show(work, "origin/release/v1.2.3", "pubspec.yaml") == "name: app\nversion: 1.2.3+8\n"
     assert "Merge sprint/a into release/v1.2.3" in git_sandbox.sh(work, "log", "--format=%s", "origin/release/v1.2.3")
@@ -159,7 +162,7 @@ def test_release_branch_without_units_stops(tmp_path: Path) -> None:
     work = _units_origin(tmp_path, {"pubspec.yaml": "version: 1.0.0\n"}, FLUTTER)
     target = assemble.Target("production", "patch", "develop", "main", "origin")
     for entry in (assemble.collect, assemble.assemble):
-        hub = _hub()
+        hub = _hub(tmp_path)
         with pytest.raises(assemble.AssembleError, match="^release_branch の設定では --units に集めるスプリントブランチを渡す$"):
             entry(work, hub, target, Strategy(FLUTTER))
         assert not [r for r in hub.requests if r[0] == "POST"]
@@ -179,12 +182,32 @@ def test_nd_factory_copy_reads_the_previous_tag_and_builds_without_a_version_fil
     """受け入れ条件 3・4・5: タグだけの保存先で、前のバージョンを v1.2.2 から読み、次のタグの名前は v1.2.3 になる。"""
     work = _units_origin(tmp_path, {"README.md": "x\n", "lib/a.dart": "a\n"}, ND_FACTORY, tag="v1.2.2")
     target = assemble.Target("production", "patch", "qa/dev", "main", "origin", units=("sprint/a",))
-    facts = assemble.collect(work, _hub(6), target, Strategy(ND_FACTORY))
+    facts = assemble.collect(work, _hub(tmp_path, 6), target, Strategy(ND_FACTORY))
     tagged = git_sandbox.sh(work, "rev-parse", "v1.2.2^{commit}").strip()
     assert list(facts.planned) == [("r", "1.2.2", "1.2.3", tagged)]
     assert [d.target for d in facts.deliveries] == ["本番"]
-    built = assemble.assemble(work, _hub(6), target, Strategy(ND_FACTORY))
+    built = assemble.assemble(work, _hub(tmp_path, 6), target, Strategy(ND_FACTORY))
     assert built.branch == "release/v1.2.3" and built.version == "1.2.3"
+
+
+def test_4795_tag_store_rebuild_reads_the_next_version_from_the_branch_name(tmp_path: Path) -> None:
+    """#4795: タグだけの保存先で既にある版上げ PR の資料を作り直すと、次のバージョンは head のブランチ名から読む（タグはまだ無い）。
+
+    書式に合わない head のブランチでは、資料を作らずに止まる。"""
+    work = _units_origin(tmp_path, {"README.md": "x\n", "lib/a.dart": "a\n"}, ND_FACTORY, tag="v1.2.2")
+    target = assemble.Target("production", "patch", "qa/dev", "main", "origin", units=("sprint/a",))
+    built = assemble.assemble(work, _hub(tmp_path, 6), target, Strategy(ND_FACTORY))
+    git_sandbox.sh(work, "push", "-q", "origin", f"{built.facts.head}:refs/pull/90/head")
+    hub = _hub(tmp_path, 6)
+    hub.pulls[90] = pull(90, head=built.facts.head, base="main", ref=built.branch)
+    again = assemble.Target("production", "patch", "qa/dev", "main", "origin", pr=90)
+    facts = assemble.collect(work, hub, again, Strategy(ND_FACTORY))
+    tagged = git_sandbox.sh(work, "rev-parse", "v1.2.2^{commit}").strip()
+    assert list(facts.planned) == [("r", "1.2.2", "1.2.3", tagged)] and facts.head == built.facts.head
+    assert [p.number for p in facts.pulls] == [6] and facts.base == "main"
+    hub.pulls[90] = pull(90, head=built.facts.head, base="main", ref="feat/x")
+    with pytest.raises(assemble.AssembleError, match="リリースブランチの書式に合わず"):
+        assemble.collect(work, hub, again, Strategy(ND_FACTORY))
 
 
 # 業務文書だけ（trunk の production_pr、版数なし）
@@ -196,7 +219,7 @@ def test_docs_range_is_the_production_pull_and_has_no_version(tmp_path: Path) ->
     git_sandbox.sh(seed, "switch", "-q", "main")
     work = _publish(tmp_path, seed, "main")
     git_sandbox.sh(work, "push", "-q", "origin", f"{head}:refs/pull/9/head")
-    hub = _hub()
+    hub = _hub(tmp_path)
     hub.pulls[9] = pull(9, head=head, base="main", ref="feat/9")
     target = assemble.Target("production", "patch", "main", "main", "origin", pr=9)
     facts = assemble.collect(work, hub, target, Strategy(section("docs")))
@@ -227,11 +250,11 @@ def test_trunk_collects_each_unit_from_its_previous_tag(tmp_path: Path) -> None:
     commit_files(seed, {"pa/z.py": "z\n"}, "a を直した (#11)")
     work = _publish(tmp_path, seed, "main")
     target = assemble.Target("production", "patch", "main", "main", "origin")
-    facts = assemble.collect(work, _hub(11), target, Strategy(section("plugin")))
+    facts = assemble.collect(work, _hub(tmp_path, 11), target, Strategy(section("plugin")))
     since_a = git_sandbox.sh(work, "rev-parse", "a--v1.0.0^{commit}").strip()
     assert list(facts.planned) == [("a", "1.0.0", "1.0.1", since_a)]
     assert [p.number for p in facts.pulls] == [11]
-    built = assemble.assemble(work, _hub(11), target, Strategy(section("plugin")))
+    built = assemble.assemble(work, _hub(tmp_path, 11), target, Strategy(section("plugin")))
     assert built.branch == "release/v1.0.1"
     # 結果はコントラクトの形に合う（11.0.1 の組み立ては PR を作った後に「outputs に url」で終了コード 2 になった）
     assert result.errors(release_cli.assembled(built)) == []
@@ -265,7 +288,7 @@ def test_trunk_starts_after_an_untagged_newer_version(tmp_path: Path) -> None:
     commit_files(seed, {"pa/z.py": "z\n"}, "a を直した (#11)")
     work = _publish(tmp_path, seed, "main")
     target = assemble.Target("production", "patch", "main", "main", "origin")
-    facts = assemble.collect(work, _hub(11), target, Strategy(section("plugin")))
+    facts = assemble.collect(work, _hub(tmp_path, 11), target, Strategy(section("plugin")))
     assert list(facts.planned) == [("a", "1.1.0", "1.1.1", bumped)]
     assert [p.number for p in facts.pulls] == [11]
 
@@ -285,7 +308,9 @@ def test_trunk_origin_ignores_a_tag_only_in_the_local_clone(tmp_path: Path) -> N
     commit_files(seed, {"pa/x.py": "x\n"}, "a を直した (#11)")
     work = _publish(tmp_path, seed, "main")
     git_sandbox.sh(work, "tag", "a--v1.0.1", "origin/main")
-    facts = assemble.collect(work, _hub(11), assemble.Target("production", "patch", "main", "main", "origin"), Strategy(section("plugin")))
+    facts = assemble.collect(
+        work, _hub(tmp_path, 11), assemble.Target("production", "patch", "main", "main", "origin"), Strategy(section("plugin"))
+    )
     assert [p.number for p in facts.pulls] == [11] and [p.next for p in facts.planned] == ["1.0.1"]
 
 
@@ -308,7 +333,7 @@ def test_trunk_changelog_section_of_each_unit_lists_only_its_own_range(tmp_path:
     commit_files(seed, {"pa/z.py": "z\n", "pb/w.py": "w\n"}, "両方をまた直した (#12)")
     work = _publish(tmp_path, seed, "main")
     target = assemble.Target("production", "patch", "main", "main", "origin")
-    built = assemble.assemble(work, _hub(10, 12), target, Strategy(section("plugin")))
+    built = assemble.assemble(work, _hub(tmp_path, 10, 12), target, Strategy(section("plugin")))
     log = _show(work, f"origin/{built.branch}", "CHANGELOG.md")
     assert log.count("（#12）") == 2 and log.count("（#10）") == 1
     b_section = log[log.index("2.0.1") :]
@@ -326,7 +351,7 @@ def test_unsupported_form_stops_every_step(tmp_path: Path, monkeypatch: pytest.M
     # materials・assemble はメインディレクトリの HEAD のコミットの設定を読むので、扱わない形の設定はコミットする（PR 4854 の r5-5）
     desktop = {"version": 1, "branch_strategy": _with_release("web-develop", form="desktop")}
     commit_files(work, {".ndf/project.json": json.dumps(desktop) + "\n"}, "扱わない形にする")
-    monkeypatch.setattr(release_cli, "_hub", lambda args, remote=None: _hub())
+    monkeypatch.setattr(release_cli, "_hub", lambda args, remote=None: _hub(tmp_path))
     target = ["--base", "develop", "--production", "main", "--channel", "production"]
     for argv in (["materials", *target], ["assemble", *target], ["publish", "--revision", "HEAD"]):
         code = release_cli.main([argv[0], "--root", str(work), *argv[1:]])
@@ -433,7 +458,7 @@ def test_assemble_writes_changelog_and_runs_steps_from_the_release_settings(tmp_
     _merge_pr(seed, "develop", 5, {"src/b.ts": "b\n"})
     work = _publish(tmp_path, seed, "develop")
     today = date.today().isoformat()
-    built = assemble.assemble(work, _hub(5), assemble.Target("production", "patch", "develop", "main", "origin"), Strategy(WEB))
+    built = assemble.assemble(work, _hub(tmp_path, 5), assemble.Target("production", "patch", "develop", "main", "origin"), Strategy(WEB))
     ref = "origin/release/v1.2.3"
     assert built.branch == "release/v1.2.3"
     assert (

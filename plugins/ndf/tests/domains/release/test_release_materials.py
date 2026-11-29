@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ndf.core import release_approval
 from ndf.domains.release import changes_decide, checks_decide, forms_decide, materials_decide, user_config_decide, version_decide
 
 
@@ -38,6 +39,7 @@ def test_only_the_latest_run_of_a_check_is_counted() -> None:
 
 
 SINCE = "d" * 40
+CONFIG = "e" * 40
 
 
 def _facts(
@@ -49,7 +51,7 @@ def _facts(
 ) -> materials_decide.Facts:
     planned = (version_decide.Planned("kit", "1.2.3", "1.2.4", SINCE),) if versioned else ()
     approval = _approval(form)
-    return materials_decide.Facts("production", planned, pulls, changes, instructions, "c" * 40, approval, versioned)
+    return materials_decide.Facts("production", planned, pulls, changes, instructions, "c" * 40, approval, versioned, "main", CONFIG)
 
 
 def _approval(form: str = "package-plugin", **release) -> forms_decide.ApprovalFacts:
@@ -107,6 +109,28 @@ def test_4795_r1_1_materials_of_a_tagged_plugin_keep_the_tag_and_release() -> No
     line = "- 届き方: パッケージ・プラグイン: main へマージし、タグと GitHub Release を作って公開。パッケージの登録先やマーケットプレイスから利用者が取得する"
     assert forms_decide.reach_line(approval) == line and line in materials_decide.render(facts)
     assert "タグ" not in forms_decide.reach_line(_approval())
+
+
+def test_4795_materials_fix_the_head_the_base_and_the_setting_version() -> None:
+    """#4795: 資料は対象のコミットに並べて「マージ先:」「設定のバージョン:」の行を書き、3 行は `material_fixed` で読める。"""
+    text = materials_decide.render(_facts((), ()))
+    assert "\n".join(release_approval.material_lines("c" * 40, "main", CONFIG)) in text
+    assert release_approval.material_fixed(text) == release_approval.MaterialFixed("c" * 40, "main", CONFIG)
+    # 設計 PR の資料のように 2 行が無ければ None、対象のコミットの行が無ければ全体が None
+    assert release_approval.material_fixed("提示したコミット: `" + "c" * 40 + "`（注記）\n") == release_approval.MaterialFixed(
+        "c" * 40, None, None
+    )
+    assert release_approval.material_fixed("# 資料\n") is None
+
+
+def test_4795_materials_show_the_change_of_the_release_setting_only_when_it_changes() -> None:
+    """#4795: PR 自身がリリースの設定を変えるときだけ、変更前と変更後の操作の行を届き方に足す（変更後は届き方と同じ操作）。"""
+    plain = materials_decide.render(_facts((), ()))
+    assert "リリースの設定の変更" not in plain
+    approval = _approval(tag="v{version}", github_release=True)
+    changed = materials_decide.render(_facts((), ())._replace(approval=approval, before="main へマージ"))
+    line = f"- リリースの設定の変更: この PR はマージ後の操作を変える（変更前: main へマージ。変更後: {forms_decide.operation(approval)}）"
+    assert line in changed and changed.index(forms_decide.reach_line(approval)) < changed.index(line)
 
 
 def test_issue_3615_materials_show_the_deliveries_of_the_channel() -> None:

@@ -28,6 +28,7 @@ from collections.abc import Iterable, Sequence
 from typing import NamedTuple
 
 from ndf import identity
+from ndf.core import release_approval
 
 # 回答の語・担い手の語・提示したコミットの行（`core.approval_words`）。REJECTED は読む側（`trail`・`domains.loop.cli`）へ見せるために読む
 from ndf.core.approval_words import ANSWERS, APPROVED, BY_LINE, HEAD_LINE, MVV_BY, REJECTED, USER_BY  # noqa: F401
@@ -97,22 +98,16 @@ def render_request(material: str, head: str, material_sha256: str) -> str:
     return f"{REQUEST_MARK}\n{HEAD_LINE} `{head}`\n{MATERIAL_LINE} `{material_sha256}`\n\n{material.rstrip()}\n"
 
 
-def _line_value(body: str, label: str) -> str | None:
-    """見出し `label` で始まる行の値（最初の 1 行）。無ければ None。"""
-    for line in body.splitlines():
-        if line.startswith(label):
-            return line[len(label) :].strip().strip("`").strip()
-    return None
+_line_value = release_approval.line_value
 
 
 def material_head(material: str) -> str | None:
     """承認資料が対象にしたコミット（行 `HEAD_LINE` の値の先頭の 40 桁の SHA）。無い・形が違えば None。
 
-    SHA の後ろの注記（`（版上げの PR の HEAD）` など）は読まない。
+    SHA の後ろの注記（`（版上げの PR の HEAD）` など）は読まない（`release_approval.material_fixed` と同じ読み方）。
     """
-    got = _line_value(material, HEAD_LINE)
-    found = _SHA.match(got.lstrip("`")) if got is not None else None
-    return found.group(1) if found else None
+    fixed = release_approval.material_fixed(material)
+    return fixed.head if fixed is not None else None
 
 
 def _sha256_of(body: str, label: str) -> str | None:

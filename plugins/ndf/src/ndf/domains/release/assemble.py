@@ -27,6 +27,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 import tempfile
@@ -35,13 +36,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import NamedTuple, Optional
+from typing import NamedTuple, Optional, Union
 
 from ndf.adapters import git as git_mod
-from ndf.adapters.github import PER_PAGE, GitHub, text_of
+from ndf.adapters.github import PER_PAGE, FileAt, GitHub, GitHubError, text_of
 from ndf.adapters.publish import Publisher
-from ndf.core import branch_strategy, branch_strategy_legacy
+from ndf.core import branch_strategy, branch_strategy_legacy, release_config
 from ndf.core.branch_strategy import Strategy
+from ndf.core.merge_approval import TrailError
 from ndf.domains.release import (
     changelog_decide,
     changes_decide,
@@ -75,6 +77,22 @@ class ReleaseOpen(Exception):
 
 class AssembleError(Exception):
     """組み立ての前提が無い（ブランチが既にある・名前の単位が上げる対象に無い・引数が足りない）。"""
+
+
+class BodyUnwritten(Exception):
+    """版上げの PR を作った後に、PR の本文の資料を組めなかった（本文は書かない。#4795）。
+
+    `pr` は作った PR の番号、`refused` は照会の失敗でなく、照会の値で拒んだか（PR が更新された・マージ先に追いついていない）。
+    `assemble` は打ち直さず（リモートにリリースブランチが既にあるとして止まる）、`materials --pr <番号>` で資料を作り直す。"""
+
+    def __init__(self, reason: str, pr: int, refused: bool) -> None:
+        super().__init__(f"{reason}。#{pr} の本文は書かなかった。`release-steps materials --pr {pr}` で資料を作り直し、その資料で提示する")
+        self.pr = pr
+        self.refused = refused
+
+
+# 資料のマージ先と設定のバージョンを読む照会の応答: 既にある PR では PR の HEAD と並べて読んだもの、PR を作る前の集計ではマージ先だけ
+Config = Union[release_config.ConfigPair, release_config.BaseConfig]
 
 
 # `release_branch` の設定で `--units` が空のときの文言
@@ -145,11 +163,12 @@ class _Setting:
 
 @dataclass(frozen=True)
 class _Run:
-    """1 回の実行で共用するもの: GitHub の窓口・組み立ての指定・設定から決めたもの。"""
+    """1 回の実行で共用するもの: GitHub の窓口・組み立ての指定・設定から決めたもの・資料のマージ先の設定（照会の応答。#4795）。"""
 
     hub: GitHub
     target: Target
     setting: _Setting
+    merge: _Merge
 
 
 class _Span(NamedTuple):
@@ -178,9 +197,9 @@ def _provisional(formats: names_decide.NameFormats) -> str:
     return formats.branch_of(store_mod.INITIAL)
 
 
-def _span(repo_git: git_mod.Git, target: Target, kind: SpanKind, hub: GitHub) -> tuple[str, str, Optional[str]]:
-    """要るブランチを取得し、範囲の終点の参照・その参照を 1 度だけ解決したコミットの SHA・（`pr` の取り方では）本番ブランチとの
-    分岐点を返す。`units` は呼び手が組む。
+def _span(repo_git: git_mod.Git, target: Target, kind: SpanKind) -> tuple[str, str, Optional[str]]:
+    """要るブランチを取得し、範囲の終点の参照・その参照を 1 度だけ解決したコミットの SHA・分岐点（ここでは無いので None）を
+    返す。`units` は呼び手が組み、既にある PR（`pr` の取り方を含む）は `_pull_span` が組む。
 
     リモート追跡の参照は別の worktree の取得でも進むので、設定・集計・資料の HEAD には解決した SHA を共用する。参照は
     利用者へ見せる文言にだけ使う（PR 4854 の r2-2）。"""
@@ -194,17 +213,33 @@ def _span(repo_git: git_mod.Git, target: Target, kind: SpanKind, hub: GitHub) ->
         return ref, repo_git.rev_parse(ref), None
     if kind == SpanKind.UNITS:
         raise AssembleError(_UNITS_REQUIRED)
-    if target.pr is None:
-        raise AssembleError("本番の PR が承認の対象の設定（production_pr）では --pr に本番の PR の番号を渡す")
-    pull = hub.pull(target.pr)
+    raise AssembleError("本番の PR が承認の対象の設定（production_pr）では --pr に本番の PR の番号を渡す")
+
+
+def _pull_span(repo_git: git_mod.Git, target: Target, kind: SpanKind, pull: release_config.PullState) -> _Span:
+    """既にある PR（`--pr`）の範囲。終点は、照会で固定した PR の HEAD（`pull.head_sha`）を手元へ取得したコミットである。
+
+    取得は `refs/pull/<番号>/head` の 1 回で、取得した SHA が照会の値と違えば `TrailError`（照会と取得の間に PR の HEAD が
+    進んだか、リモートが `--repo` と別のリポジトリを指している）。取得の失敗は `GitError`。分岐点は、本番の PR（`pr`）と
+    `merge_base_branch`（`base`）で本番ブランチと HEAD から求める。"""
+    want = target.production if kind == SpanKind.PR else target.pr_base
+    if pull.base_ref != want:
+        raise AssembleError(f"#{pull.number} は {want} 宛てでない（{pull.base_ref}）")
+    gather.fetch(repo_git, target.remote, target.production)
     if pull.base_ref != target.production:
-        raise AssembleError(f"#{target.pr} は本番ブランチ {target.production} 宛てでない（{pull.base_ref}）")
-    head = target.ref(f"pull/{target.pr}")
-    done = repo_git.fetch(target.remote, f"+refs/pull/{target.pr}/head:refs/remotes/{head}")
+        gather.fetch(repo_git, target.remote, pull.base_ref)
+    head = target.ref(f"pull/{pull.number}")
+    done = repo_git.fetch(target.remote, f"+refs/pull/{pull.number}/head:refs/remotes/{head}")
     if done.returncode != 0:
-        raise git_mod.GitError(f"{target.remote} の #{target.pr} の先頭を取得できない: {git_mod.mask_urls(done.stderr.strip())}")
+        raise git_mod.GitError(f"{target.remote} の #{pull.number} の先頭を取得できない: {git_mod.mask_urls(done.stderr.strip())}")
     sha = repo_git.rev_parse(head)
-    return head, sha, repo_git.merge_base(target.ref(target.production), sha)
+    if sha != pull.head_sha:
+        raise TrailError(
+            f"#{pull.number} の照会で読んだ HEAD {pull.head_sha[:12]} と、{target.remote} から取得した HEAD {sha[:12]} が違う"
+            f"（照会と取得の間に PR の HEAD が進んだか、{target.remote} が PR のリポジトリと別のリポジトリを指している）。打ち直す"
+        )
+    fork = repo_git.merge_base(target.ref(target.production), sha) if kind in (SpanKind.PR, SpanKind.BASE) else None
+    return _Span(head, sha, fork)
 
 
 @contextmanager
@@ -291,11 +326,10 @@ def _commit(repo_git: git_mod.Git, message: str, allowed: Sequence[str]) -> str:
     return repo_git.rev_parse("HEAD")
 
 
-def _open_pr(hub: GitHub, branch: str, base: str, title: str, body: str) -> tuple[int, str]:
+def _open_pr(hub: GitHub, branch: str, base: str, title: str) -> tuple[int, str]:
+    """本文を空にして PR を作る。本文は、作った PR の HEAD とマージ先の設定を読み直してから書く（`_published_facts`）。"""
     made = hub.rest("POST", f"/repos/{hub.repo}/pulls", {"title": title, "head": branch, "base": base, "body": ""})
-    number = int(made["number"])
-    Publisher(hub).edit_body(number, body)
-    return number, str(made["html_url"])
+    return int(made["number"]), str(made["html_url"])
 
 
 def _since_by_unit(
@@ -313,6 +347,8 @@ def _since_by_unit(
         gather.fetch_tags(repo_git, target.remote)
         return gather.prev_releases(repo_git, store, setting.formats, found, production_ref, published)
     since = since_decide.since_of(setting.kind, production_ref, None, fork)
+    if setting.kind == SpanKind.BASE and fork is not None:  # 既にある版上げの PR は、本番ブランチと HEAD の分岐点から数える
+        since = fork
     return {u.name: since for u in found}
 
 
@@ -339,6 +375,74 @@ def _plan(
         span = f"{sinces[0]}..{shown}" if len(sinces) == 1 else f"単位ごとの起点..{shown}"
         raise NothingToRelease(f"{span} にバージョンを上げる変化が無い")
     return planned
+
+
+def _bumps_of(
+    scope: gather.Scope,
+    run: _Run,
+    read: tuple[Sequence[changes_decide.Change], decl_mod.NdfSettings, gather.RemoteTags],
+    shown: str,
+    pull: Optional[release_config.PullState],
+) -> list[version_decide.Planned]:
+    """バージョンを持つ設定の計画（既にある版上げの PR では `_pulled_plan`、ほかは `_plan`）。持たない設定では空。"""
+    change_list, decl, published = read
+    if not run.setting.versioned:
+        return []
+    return _pulled_plan(scope, run, change_list, decl, pull) if pull is not None else _plan(scope, run, change_list, decl, published, shown)
+
+
+def _pulled_plan(
+    scope: gather.Scope, run: _Run, change_list: Sequence[changes_decide.Change], decl: decl_mod.NdfSettings, pull: release_config.PullState
+) -> list[version_decide.Planned]:
+    """既にある版上げの PR の計画。HEAD は版上げのコミットを含み、保存先のバージョンは既に次のバージョンなので、計画し直さない。
+
+    前のバージョンはマージ先の HEAD の保存先から読む。次のバージョンは、ファイルに書く保存先では HEAD の保存先から、タグだけの保存先では
+    head のブランチ名（リリースブランチの書式）と、版上げのコミットの単位ごとの行から読む（承認の時点では次のバージョンのタグが
+    まだ無い）。上げた単位が無ければ `NothingToRelease`。"""
+    repo_git, until = scope.repo_git, scope.until
+    tip = repo_git.rev_parse(run.target.ref(pull.base_ref))
+    sinces = {u.name: repo_git.rev_parse(scope.since_by_unit[u.name]) for u in scope.units}
+    if isinstance(scope.store, store_mod.TagStore):
+        nexts = _tag_nexts(scope, run, change_list, decl, pull, tip)
+    else:
+        nexts = {
+            u.name: v
+            for u in scope.units
+            if (v := scope.store.read(repo_git, until, u)) is not None and v != scope.store.read(repo_git, tip, u)
+        }
+    planned = [
+        version_decide.Planned(u.name, scope.store.read(repo_git, tip, u) or store_mod.INITIAL, nexts[u.name], sinces[u.name])
+        for u in scope.units
+        if u.name in nexts
+    ]
+    if not planned:
+        raise NothingToRelease(f"#{pull.number} の HEAD でバージョンを上げた単位が無い")
+    return planned
+
+
+def _tag_nexts(
+    scope: gather.Scope,
+    run: _Run,
+    change_list: Sequence[changes_decide.Change],
+    decl: decl_mod.NdfSettings,
+    pull: release_config.PullState,
+    tip: str,
+) -> dict[str, str]:
+    """タグだけの保存先での、既にある版上げの PR の単位ごとの次のバージョン（`_pulled_plan`）。"""
+    version = run.setting.formats.branch_version(pull.head_ref)
+    if version is None:
+        raise AssembleError(f"#{pull.number} の head のブランチ {pull.head_ref} がリリースブランチの書式に合わず、次のバージョンを読めない")
+    messages = scope.repo_git.log_of(f"{tip}..{scope.until}", "--first-parent", "--format=%B%x00").split("\0")
+    approved = next((m for m in messages if record_decide.included_from_message(m.strip()) is not None), None)
+    lines = record_decide.units_from_message(approved) if approved is not None else []
+    if lines:
+        return {unit: v for unit, v, _ in lines}
+    wanted = [p.plugin for p in gather.plan_bumps(scope, change_list, decl, run.target.level, run.target.channel)]
+    if len(wanted) != 1:
+        raise AssembleError(
+            f"#{pull.number} の版上げのコミットに単位ごとの行が無く、どの単位のバージョンか決まらない（変わった単位: {', '.join(wanted) or '無し'}）"
+        )
+    return {wanted[0]: version}
 
 
 class _Read(NamedTuple):
@@ -385,7 +489,74 @@ def _reach(section: Mapping, target: Target) -> tuple[forms_decide.ApprovalFacts
     return forms_decide.facts_of(section, target.pr_base), forms_decide.deliveries_of(_deliveries(section), target.channel)
 
 
-def _facts(root: Path, run: _Run, span: _Span, remote_git: Optional[git_mod.Git] = None) -> _Read:
+class _Merge(NamedTuple):
+    """資料の「マージ先:」「設定のバージョン:」を組むマージ先の設定（照会の応答）と、HEAD がマージ先の HEAD を含むかの確かめ方。"""
+
+    base_ref: str
+    file: FileAt
+    contains: Callable[[str], bool]
+
+
+def _merge_of(config: Config, hub: GitHub, repo_git: git_mod.Git) -> _Merge:
+    """照会の応答からマージ先の設定を取る。含むかは、GitHub にある HEAD（既にある PR）なら比較の GET、手元にしか無い HEAD
+    （PR を作る前の集計と push の前の版上げのコミット）なら手元の Git で確かめる（比較の API は GitHub にある HEAD しか比べられない）。"""
+    if isinstance(config, release_config.ConfigPair):
+        base_ref = config.pull.base_ref
+        return _Merge(base_ref, config.base, lambda head: hub.compare_contains(base_ref, head))
+    tip = config.tip_sha
+    return _Merge(config.base_ref, config.base, lambda head: repo_git.commit_or_none(tip) is not None and repo_git.is_ancestor(tip, head))
+
+
+class _Reached(NamedTuple):
+    """資料の届き方・届け先・マージ先・設定のバージョン・設定の変更前の操作（`materials_decide.Facts` の同じ名前の欄）。"""
+
+    approval: forms_decide.ApprovalFacts
+    deliveries: tuple[forms_decide.Delivery, ...]
+    base: str
+    config_oid: str
+    before: Optional[str]
+
+
+def _merge_section(merge: _Merge) -> tuple[Mapping, str]:
+    """マージ先の設定のセクション（`load` と同じ検査をしたもの）と blob の oid。無い・読めなければ `StrategyError`。"""
+    where = f"マージ先 {merge.base_ref}"
+    if merge.file.oid is None:
+        raise branch_strategy.StrategyError(f"{where} に設定のファイル（{branch_strategy.DECL_DIR}/project.json）が無い")
+    return _project_section(merge.file.text, where), merge.file.oid
+
+
+def _project_section(text: Optional[str], where: str) -> Mapping:
+    """照会で読んだ `.ndf/project.json` の本文の `branch_strategy` のセクション。無い・読めなければ `StrategyError`。"""
+    try:
+        project = json.loads(text) if text is not None else None
+    except ValueError as exc:
+        raise branch_strategy.StrategyError(f"{where} の設定を読めない: {exc}") from None
+    if not isinstance(project, dict):
+        raise branch_strategy.StrategyError(f"{where} に設定のファイル（{branch_strategy.DECL_DIR}/project.json）が無い")
+    return branch_strategy.of_project(project).section
+
+
+def _reached(head_section: Mapping, merge: _Merge, head: str, target: Target) -> _Reached:
+    """届き方と届け先は HEAD の設定から、マージ先と設定のバージョンはマージ先の設定（照会の応答）から組む（#4795 の「設定の取得元」）。
+
+    2 つのリリースの設定が違えば、マージ先の設定での操作を変更前として持つ。違ううえに HEAD がマージ先の HEAD を含まなければ、
+    マージした後の設定が決まらないので `TrailError`。マージ先の設定が無い・壊れていれば `branch_strategy.StrategyError`。"""
+    approval, deliveries = _reach(head_section, target)
+    base_section, oid = _merge_section(merge)
+    before = None
+    if release_config.release_differs(base_section, head_section):
+        if not merge.contains(head):
+            raise TrailError(
+                f"HEAD {head[:12]} はリリースの設定を変えるが、マージ先 {merge.base_ref} の HEAD を含まないので、マージした後の設定が"
+                f"決まらない。{merge.base_ref} に追いつかせてから打ち直す"
+            )
+        before = forms_decide.operation(forms_decide.facts_of(base_section, merge.base_ref))
+    return _Reached(approval, deliveries, merge.base_ref, oid, before)
+
+
+def _facts(
+    root: Path, run: _Run, span: _Span, remote_git: Optional[git_mod.Git] = None, pull: Optional[release_config.PullState] = None
+) -> _Read:
     """作業場所（HEAD が範囲の終点）から承認資料の材料を読む。バージョンを持つ設定で上げるものが無ければ `NothingToRelease`。
 
     `span.until` は解決済みのコミットの SHA で、設定・集計・資料の HEAD に共用する（参照を読み直すと、その間に別の worktree の
@@ -402,12 +573,14 @@ def _facts(root: Path, run: _Run, span: _Span, remote_git: Optional[git_mod.Git]
 
     `remote_git` はリモートに触れる操作（タグの照会と取得）を打つ作業場所で、`root` が一時の作業場所のときは打った作業場所を
     渡す。相対パスのリモートの URL は打った場所を基準に解決されるので、一時の作業場所からは同じリモートを指せない（PR 4854 の
-    r5-6）。省けば `root` で打つ。"""
+    r5-6）。省けば `root` で打つ。
+
+    「マージ先:」「設定のバージョン:」は `run.merge` から、`pull`（既にある版上げの PR）の計画は `_pulled_plan` で組む（#4795）。"""
     hub, target, setting = run.hub, run.target, run.setting
     shown, until, fork = span
     repo_git = git_mod.Git(root)
     net_git = remote_git or repo_git
-    approval, deliveries = _reach(_head_section(repo_git, until), target)
+    reached = _reached(_head_section(repo_git, until), run.merge, until, target)
     decl = decl_mod.load(root)
     published = gather.RemoteTags(net_git, target.remote)  # 起点・出し済みのバージョン・タグの今のバージョンで 1 回だけ読む
     store = store_mod.only_published(store_mod.load(root, setting.strategy, hub.repo), published.names)
@@ -418,7 +591,7 @@ def _facts(root: Path, run: _Run, span: _Span, remote_git: Optional[git_mod.Git]
     paths_by_since = {s: repo_git.changed_files(s, until) for s in set(since_by_unit.values())}
     change_list = gather.changes(paths_by_since, since_by_unit, found, decl)
     scope = gather.Scope(repo_git, store, found, since_by_unit, until)
-    planned = _plan(scope, run, change_list, decl, published, shown or until) if setting.versioned else []
+    planned = _bumps_of(scope, run, (change_list, decl, published), shown or until, pull)
     used = sorted({since_by_unit[p.plugin] for p in planned} or set(since_by_unit.values()))
     numbers_by_since = {s: frozenset(gather.included(repo_git, s, until, target.production, setting.formats)) for s in used}
     numbers = set().union(*numbers_by_since.values())
@@ -432,24 +605,48 @@ def _facts(root: Path, run: _Run, span: _Span, remote_git: Optional[git_mod.Git]
         tuple(change_list),
         tuple(changes_decide.instruction_changes(paths)),
         until,
-        approval,
+        reached.approval,
         setting.versioned,
-        deliveries,
+        reached.base,
+        reached.config_oid,
+        reached.deliveries,
+        reached.before,
     )
     by_unit = {p.plugin: numbers_by_since[since_by_unit[p.plugin]] for p in planned}
     return _Read(facts, store, by_unit)
 
 
-def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> materials_decide.Facts:
+def read_config(hub: GitHub, target: Target) -> Config:
+    """資料のマージ先と設定のバージョンを読む照会（`collect` へ渡す）。`--pr` を渡せば、その PR の今のマージ先と HEAD の設定を並べて
+    読み（`read_pair`）、渡さなければ PR を作る前の集計として、マージ先の設定と HEAD の SHA だけを読む（`read_base`）。"""
+    if target.pr is None:
+        return release_config.read_base(hub, target.pr_base)
+    pull = hub.pull(target.pr)
+    return release_config.read_pair(hub, target.pr, pull.base_ref, pull.head_sha)
+
+
+def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy, config: Optional[Config] = None) -> materials_decide.Facts:
     """承認資料の材料（版上げの計画を含む。ブランチを残さない）。上げるものが無ければ `NothingToRelease`。
 
-    `release_branch` は一時の作業場所で選んだスプリントを集めて読む。`merge_base_branch`・`trunk` は作業場所の HEAD が範囲の
-    終点でなければ `AssembleError` で止まる（ほかのブランチのバージョンから計画するとバージョンが逆行する）。
+    `config` は `read_config` の照会の応答で、資料の「マージ先:」「設定のバージョン:」をここから組む（#4795）。省けば `read_config` で読む。
+
+    - 既にある PR（`ConfigPair`。`--pr` を渡した `materials`。リリース方式を問わない）: 照会で固定した PR の HEAD を手元へ取得して
+      集計する（`_pull_span`）。`production_pr` 以外は、その HEAD を取り出した一時の作業場所で読み、バージョンを計画し直さない
+    - PR を作る前の集計（`BaseConfig`）: `release_branch` は一時の作業場所で選んだスプリントを集めて読む。`merge_base_branch`・
+      `trunk` は作業場所の HEAD が範囲の終点でなければ `AssembleError` で止まる（ほかのブランチのバージョンから計画すると
+      バージョンが逆行する）
     """
     setting = _setting(strategy)
     _require_channel(strategy, target.channel)
-    run = _Run(hub, target, setting)
     repo_git = git_mod.Git(root)
+    config = read_config(hub, target) if config is None else config
+    run = _Run(hub, target, setting, _merge_of(config, hub, repo_git))
+    if isinstance(config, release_config.ConfigPair):
+        span = _pull_span(repo_git, target, setting.kind, config.pull)
+        if setting.kind == SpanKind.PR:
+            return _facts(root, run, span).facts
+        with _workspace(repo_git, span.until) as work:
+            return _facts(work.path, run, span, remote_git=repo_git, pull=config.pull).facts
     if setting.kind == SpanKind.UNITS:
         selected = target.required_units()
         with (
@@ -457,8 +654,8 @@ def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> mate
             units.scratch(repo_git, target.remote, target.production, selected, _provisional(setting.formats)) as made,
         ):
             return _facts(made.path, run, _Span(None, made.head, None), remote_git=repo_git).facts
-    shown, until, fork = _span(repo_git, target, setting.kind, hub)
-    if setting.kind != SpanKind.PR and repo_git.rev_parse("HEAD") != until:
+    shown, until, fork = _span(repo_git, target, setting.kind)
+    if repo_git.rev_parse("HEAD") != until:
         raise AssembleError(f"worktreeの HEAD が {shown} の HEAD でない（範囲の終点で打つ）")
     return _facts(root, run, _Span(shown, until, fork)).facts
 
@@ -595,7 +792,12 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy, *, tod
     組み立ては範囲の終点から作る一時の作業場所で行い、送る前に止まっても送った後でも、その作業場所と作ったブランチを消す
     （`_workspace`）。`root` の作業場所はリモートに触れる操作と参照の解決にだけ使い、ブランチもファイルも変えない。
 
-    `strategy` は CLI がメインディレクトリの HEAD のコミットから読んだ設定で、未コミットの編集を含まない（PR 4854 の r5-5）。"""
+    `strategy` は CLI がメインディレクトリの HEAD のコミットから読んだ設定で、未コミットの編集を含まない（PR 4854 の r5-5）。
+
+    資料の「マージ先:」「設定のバージョン:」は、push の前にマージ先の設定と HEAD の SHA を照会で読み（`read_base`）、版上げのコミットが
+    リリースの設定を変えるならマージ先の HEAD を含むかを手元の Git で確かめる（含まなければ何も送らない）。PR を作った後に、
+    PR の HEAD とマージ先の設定を 1 回の照会で読み直して（`read_pair`）本文を組む。読めない・PR が更新された・マージ先に
+    追いついていなければ、本文を書かずに `BodyUnwritten`（#4795）。"""
     setting = _setting(strategy)
     if setting.kind == SpanKind.PR or not setting.versioned:
         raise NoReleasePr(
@@ -603,19 +805,41 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy, *, tod
         )
     _require_channel(strategy, target.channel)
     repo_git = git_mod.Git(root)
+    merge = _merge_of(release_config.read_base(hub, target.pr_base), hub, repo_git)
     pins: Optional[units.Pins] = None
     if setting.kind == SpanKind.UNITS:
         with _units_errors():
             pins = units.pin(repo_git, target.remote, target.production, target.required_units())
         span = _Span(None, pins.production, None)
     else:
-        span = _Span(*_span(repo_git, target, setting.kind, hub))
+        span = _Span(*_span(repo_git, target, setting.kind))
     with _workspace(repo_git, span[1]) as work:
         if pins is not None:
             span = _Span(None, _build_units(work.git, pins, _provisional(setting.formats)), None)
-        branch, version, title, facts = _build(_Run(hub, target, setting), work, today, span, pins, repo_git)
-    number, url = _open_pr(hub, branch, target.pr_base, title, materials_decide.render(facts))
+        branch, version, title, facts = _build(_Run(hub, target, setting, merge), work, today, span, pins, repo_git)
+    number, url = _open_pr(hub, branch, target.pr_base, title)
+    facts = _published_facts(hub, target, facts, number, repo_git)
+    Publisher(hub).edit_body(number, materials_decide.render(facts))
     return Built(branch, version, number, url, facts)
+
+
+def _published_facts(
+    hub: GitHub, target: Target, facts: materials_decide.Facts, number: int, repo_git: git_mod.Git
+) -> materials_decide.Facts:
+    """作った PR の HEAD とマージ先の設定を 1 回の照会で読み直し、本文の届き方とマージ先・設定のバージョンを組み直す（#4795）。
+
+    照会の失敗・push した SHA と違う HEAD（`PairMoved`）・マージ先に追いついていない・設定が読めないときは `BodyUnwritten`。"""
+    try:
+        pair = release_config.read_pair(hub, number, target.pr_base, facts.head)
+        head_section = _project_section(pair.head.text, f"#{number} の HEAD")
+        reached = _reached(head_section, _merge_of(pair, hub, repo_git), facts.head, target)
+    except release_config.PairMoved as exc:
+        raise BodyUnwritten(str(exc), number, refused=True) from None
+    except GitHubError as exc:
+        raise BodyUnwritten(f"#{number} の HEAD とマージ先の設定を読めない（{exc}）", number, refused=False) from None
+    except (TrailError, branch_strategy.StrategyError, forms_decide.FormUnsupported) as exc:
+        raise BodyUnwritten(str(exc), number, refused=True) from None
+    return facts._replace(**reached._asdict())
 
 
 def _build(
@@ -659,9 +883,9 @@ def _build(
     committed = work.git.changed_files(facts.head, head, "--no-renames")
     written = changes_decide.instruction_changes(committed)
     # 届き方と届け先は、手順の writes が設定を変えたときだけ、そのコミットの設定から組み直して検査する（r3-1）。変えなければ
-    # `_facts` が同じ中身の設定から組んだものを使い、読み直さない（r4 の r1-7）。検査は送る前に済ませる（r4 の r1-3）
+    # `_facts` が同じ中身の設定から組んだものを使い、読み直さない（r4 の r1-7）。検査は送る前に済ませる（r4 の r1-3）。リリースの
+    # 設定がマージ先と違えば、版上げのコミットがマージ先の HEAD を含むかも送る前に手元の Git で確かめる（#4795）
     if _touches_setting(committed):
-        approval, deliveries = _reach(_head_section(work.git, head), target)
-        facts = facts._replace(approval=approval, deliveries=deliveries)
+        facts = facts._replace(**_reached(_head_section(work.git, head), run.merge, head, target)._asdict())
     repo_git.run("push", "--quiet", "--", target.remote, f"{head}:refs/heads/{branch}")
     return branch, branch_unit.next, title, facts._replace(head=head, instructions=tuple(sorted({*facts.instructions, *written})))

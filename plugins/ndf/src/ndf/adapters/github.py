@@ -557,6 +557,12 @@ class GitHub:
         path = f"/repos/{self.repo}/compare/{quote(base, safe='')}...{quote(head, safe='')}"
         return self._counted_pages(path, _Counted("commits", "total_commits", "github.list-pages", f"{base}...{head} のコミットが"))
 
+    def compare_contains(self, base: str, head: str) -> bool:
+        """GitHub にある `head` が `base` の HEAD を含むか（比較の状態が `ahead` か `identical`）。GET 1 回で、一覧は 1 件に絞る（#4795）。"""
+        path = f"/repos/{self.repo}/compare/{quote(base, safe='')}...{quote(head, safe='')}"
+        body = self.rest("GET", path, params={"per_page": 1})
+        return isinstance(body, dict) and body.get("status") in ("ahead", "identical")
+
     def _counted_pages(self, path: str, spec: _Counted) -> list[dict]:
         """件数のキーを持つ REST の一覧を、行が件数に届くか空のページが来るまで読む。`spec.cap` ページを超えたら途中で切らずに止まる。"""
         pages = _page_cap(spec.cap)

@@ -6,6 +6,8 @@
   レーンの記録を読まない（並列リリースでも同じ値になる。#2655）。実行されなかったチェックは内訳に出す（#3169）
 - 「利用者向けの変化」はリリース対象のファイルの変化だけで決める。PR 本文の文は読まない（#2601）
 - 「指示書と設定の変化」は指示書と `.ndf/` の下の変化を並べる（C7 の変更を人が見られる。#3110）
+- 対象のコミットの行に並べて「マージ先:」「設定のバージョン:」の行を書く（`release_approval.material_lines`。#4795）。読み手役の確かめと
+  提示は、この 3 行を今の値と照らす
 - 「届き方」は承認の質問と同じ操作（`forms_decide.reach_line`。#4795）と、設定の届け先（`release.deliveries`）のうち
   そのチャネルの行（ストアの提出・業務文書の提出先など）を出す。バージョンを持たない保存先（`none`）では
   「バージョン」のセクションを出さない（#3615）
@@ -14,9 +16,10 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
-from ndf.domains.release import approval_decide, changes_decide, checks_decide, forms_decide, version_decide
+from ndf.core import release_approval
+from ndf.domains.release import changes_decide, checks_decide, forms_decide, version_decide
 
 
 class PullFact(NamedTuple):
@@ -39,7 +42,12 @@ class Facts(NamedTuple):
     # 届き方の行を質問と同じ操作で組む承認の事実（#4795）。質問と同じく、リリースの PR の HEAD の設定から組む
     approval: forms_decide.ApprovalFacts
     versioned: bool
+    # 資料を組んだときに読んだ PR のマージ先と、マージ先の `.ndf/project.json` の blob の oid（同じ照会の応答の値。#4795）
+    base: str
+    config_oid: str
     deliveries: tuple[forms_decide.Delivery, ...] = ()
+    # PR 自身がリリースの設定を変えるときの、マージ先の設定での操作（変えなければ None。#4795）
+    before: Optional[str] = None
 
 
 # 範囲の起点の SHA を承認資料に出す桁数
@@ -99,16 +107,25 @@ def _verdict(pulls: Sequence[PullFact]) -> str:
     return f"実行されていない PR がある（{', '.join(unrun)}）" if unrun else "すべて通った"
 
 
+def _setting_change(facts: Facts) -> list[str]:
+    """PR 自身がリリースの設定を変えるときの、変更前と変更後の操作の行（変えなければ空）。変更後は届き方と同じ操作である。"""
+    if facts.before is None:
+        return []
+    after = forms_decide.operation(facts.approval)
+    return [f"- リリースの設定の変更: この PR はマージ後の操作を変える（変更前: {facts.before}。変更後: {after}）"]
+
+
 def render(facts: Facts) -> str:
     """承認資料の本文。"""
     versions = ["## バージョン", *_versions(facts.planned), ""] if facts.versioned else []
     lines = [
         f"# リリースの承認資料（{facts.channel}）",
         "",
-        f"{approval_decide.HEAD_LINE} `{facts.head}`",
+        *release_approval.material_lines(facts.head, facts.base, facts.config_oid),
         "",
         "## 届き方",
         forms_decide.reach_line(facts.approval),
+        *_setting_change(facts),
         *(forms_decide.delivery_line(d) for d in facts.deliveries),
         "",
         *versions,

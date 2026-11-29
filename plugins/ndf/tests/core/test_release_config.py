@@ -59,3 +59,30 @@ def test_read_pair_refuses_a_pull_that_moved_while_reading(changed) -> None:
     """照会に使った ref と SHA が同じ応答の PR の状態と違えば、組を返さずに PairMoved。"""
     with pytest.raises(release_config.PairMoved, match="照会の間に PR が更新された"):
         release_config.read_pair(_Hub(_pull(**changed)), 7, "main", HEAD)  # type: ignore[arg-type]
+
+
+class _BaseHub:
+    def __init__(self, tip: Any) -> None:
+        self.tip = tip
+        self.asked: list[tuple[str, str, dict[str, str]]] = []
+
+    def branch_file_with(self, base: str, path: str, selections: dict[str, str]):
+        self.asked.append((base, path, selections))
+        return FileAt("o/r", "base の本文", "c1"), {"tip": self.tip}, []
+
+
+def test_4795_read_base_reads_the_setting_and_the_tip_in_one_request() -> None:
+    """PR を作る前の集計: マージ先の設定と HEAD の SHA を 1 回の照会で読む。HEAD を読めなければ止まる。"""
+    hub = _BaseHub({"target": {"oid": OTHER}})
+    got = release_config.read_base(hub, "main")  # type: ignore[arg-type]
+    assert got == release_config.BaseConfig(FileAt("o/r", "base の本文", "c1"), "main", OTHER)
+    assert len(hub.asked) == 1 and hub.asked[0][:2] == ("main", ".ndf/project.json")
+    assert '"refs/heads/main"' in hub.asked[0][2]["tip"]
+    with pytest.raises(GitHubError, match="HEAD"):
+        release_config.read_base(_BaseHub(None), "main")  # type: ignore[arg-type]
+
+
+def test_4795_release_differs_compares_only_the_release_section() -> None:
+    base = {"branches": {"production": "main"}, "release": {"form": "package-plugin", "tag": None}}
+    assert not release_config.release_differs(base, {**base, "branches": {"production": "other"}})
+    assert release_config.release_differs(base, {**base, "release": {"form": "package-plugin", "tag": "v{version}"}})

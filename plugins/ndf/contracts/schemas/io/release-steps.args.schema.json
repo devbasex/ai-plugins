@@ -166,7 +166,7 @@
         },
         "--pr": {
           "type": "integer",
-          "description": "本番の PR の番号（承認の対象が production_pr の設定で必須）"
+          "description": "既にある PR の番号（承認の対象が production_pr の設定で必須。materials では、版上げの PR の今の HEAD とマージ先で資料を作り直す）"
         }
       },
       "required": [
@@ -311,7 +311,7 @@
         },
         "--pr": {
           "type": "integer",
-          "description": "本番の PR の番号（承認の対象が production_pr の設定で必須）"
+          "description": "既にある PR の番号（承認の対象が production_pr の設定で必須。materials では、版上げの PR の今の HEAD とマージ先で資料を作り直す）"
         },
         "--out": {
           "type": "string",
