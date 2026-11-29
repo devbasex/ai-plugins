@@ -43,7 +43,9 @@ plugins/ndf/
 | `plugins/ndf/contracts/templates/params.json` | 変更 | 差し込み `touches`・`design_pr` を定義する | — | 設定 | — |
 | `plugins/ndf/contracts/templates/parts/steps.json` | 変更 | 共有のステップ `merge` の `run` に記録のファイルを渡し、`probe` を `ndf ci merged` にする | — | 共有のステップ | — |
 | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `merge` がマージを頼む前に対象の PR を記録し、成功の結果に `outputs.pr` を載せる。打ち直しの確かめ `merged` を足す | `adapters/github`、`adapters/git` | モジュール | 新設: `_merged`・`_write_record`。変更: `_merge`・`_parser` |
-| `plugins/ndf/src/ndf/core/plan/runner.py` | 変更 | 新しい実行キーの `run.json` に、マージの記録を書く版で始めた回の印を付ける | — | モジュール | 変更: `_record_run` |
+| `plugins/ndf/src/ndf/core/plan/assemble_decide.py` | 変更 | 打ち直しをまたいで引き継ぐマージの記録のキーを決める | — | モジュール | 新設: `merge_key_for` |
+| `plugins/ndf/src/ndf/core/plan/runner.py` | 変更 | `run.json` にマージの記録のキーと、前の版で始めた回の印を書く | `assemble_decide` | モジュール | 変更: `prepare`・`_record_run` |
+| `plugins/ndf/src/ndf/adapters/github.py` | 変更 | マージ先が記録と違えばマージを頼まない。前の版の回の確かめで、フォークを除いた head のブランチの PR を読む | — | `GitHub`・`HeadPulls` | 新設: `head_pulls`。変更: `merge`・`merge_as_admin`・`_merge_with`・`_preflight` |
 | `plugins/ndf/src/ndf/progress/invoke.py` | 変更 | 差し込み `design_pr` の出所の説明を足す | `core/route` | モジュール | 変更なし（モジュールの説明だけ） |
 | `plugins/ndf/contracts/workflow/stages/implement.json` | 変更 | 工程「実装」が文脈の `design_pr` を受ける | — | 定義 | — |
 | `plugins/ndf/contracts/workflow/stages/document-review.json` | 変更 | 出力 `design_pr` を宣言し、`docs-merge` の出力の名前を付け替える | — | 定義 | — |
@@ -254,37 +256,52 @@ plugins/ndf/
 - `stages.StepDef` に `outputs_as: Mapping[str, str] = field(default_factory=dict)` を足す。`stage-snapshot.schema.json` の `$defs/step` にも足す。前に作ったステートマシンのスナップショットはこの項目を持たないので、既定の空で読む
 - マージした PR の番号は、`ndf ci merge`（`ci_cli._merge`）が返す。成功の結果は今も `items` にマージした番号を持つので、同じ番号を `outputs: {"pr": <番号>}` にも載せる。番号を引き直す呼び出しは足さない
 - 打ち直しの確かめ（`probe`）は、このプランの実行がマージを頼んだ PR の番号だけを見る。これまでの `probe` は、ブランチの名前だけで `gh pr view` を打ち、そのブランチの PR がマージ済みかを見ていた。そのため、同じブランチやコミットから前に出してマージした PR を、今回のマージと取り違えうる。この設計では次のようにする
-  - 記録は実行キー（`core/plan/runner.py` の `prepare` が選ぶ回のキー）ごとに読み書きする。保存先（実行のときの差し込み `{state_dir}`）はプランの実行ごとに 1 つとは限らない。`ndf plan next --fresh` は、同じ保存先のまま新しい実行キーを選ぶ（`assemble_decide.choose_run`）。そのため、保存先にある記録をそのまま使うと、前の実行キーの回がマージした PR を、今の回のマージとして返してしまう
-  - 今の回の実行キーは、保存先の `run.json`（`runner._record_run` が回を始める前に書く）の `key` から読む。`ndf ci merge` と `ndf ci merged` は、`--run {state_dir}/run.json` でこのファイルを受ける
-  - `ndf ci merge` は、マージを頼む直前に、対象の PR を記録のファイルへ書く。中身は `{"key": <実行キー>, "repo": <所有者>/<リポジトリ>, "pr": <番号>}` で、一時ファイルへ書いてから置き換える。置き場は保存先の `merge-target.json` である。パスはテンプレートが決め、AI には選ばせない。記録の `key` が今の回の実行キーと違えば、記録は無いものとして扱い、今の回の記録で上書きする
-  - 今の回の記録が無い実行では、PR の選び方は今のまま変えない（head のブランチの開いた PR を、作業場所の HEAD を添えてマージする）。マージ先の確かめは、この設計の範囲の外で扱う（ https://github.com/devbasex/ai-plugins/issues/4809 ）
-  - 今の回の記録がある実行（マージを頼んだ後の打ち直し）では、`ndf ci merge` は記録の PR だけをマージし、開いた PR を選び直さない。記録の PR が開いていなければ、止まった結果（種類 `precondition`）を返す。同じブランチに、同じコミットから別のマージ先へ出した PR があっても、このプランの実行では扱わない。その PR は、マージ先を確かめて対象を決める新しいプランの実行で扱う
-  - 記録を書く前の版で始めた回は、`run.json` の印で見分ける。この設計の版の `runner._record_run` は、新しい実行キーで `run.json` を書くときに `"merge_record": true` を足す。同じ実行キーの `run.json` が既にあれば、印の有無をそのまま引き継ぐ。そのため、前の版で始めた回は、今の版で再開しても印を持たない。ステップのログ（`steps/merge.log`）は判定に使わない。ログのファイルは、子が標準エラーを出したときに `_keep_stderr` が書くだけで、マージの後に中断した回にあるとは限らないためである
+  - 記録は、実行キーではなく「マージの記録のキー」（`run.json` の `merge_key`）ごとに読み書きする。実行キー（`core/plan/runner.py` の `prepare` が選ぶ回のキー）は、同じマージを続ける打ち直しでも変わるためである。`assemble_decide.choose_run` は、プランの中身（`Plan.digest()` と差し込みの値）か開始点が前の回と違えば、新しい実行キーを選ぶ。そのため、次の 3 つの打ち直しでも実行キーが変わる。(1) 止まった結果の `next`（`runner._result_of`）が案内する `--from merge` を付けた打ち直し。(2) 工程の経路で、試行ごとの差し込み（`plan_attempt`）が変わった打ち直し。(3) 工程の経路で、版上げの後に `progress/invoke.py` の `plan_path` が今の版のテンプレートでプランを書き直した再開（`run` と `probe` が変わり、`Plan.digest()` が変わる）。実行キーで見分けると、この 3 つで記録を引き継げない
+  - 保存先（実行のときの差し込み `{state_dir}`）はプランの実行ごとに 1 つとは限らない。`ndf plan next --fresh` は、同じ保存先のまま新しい実行キーを選ぶ。保存先の記録を無条件に引き継ぐと、前の回がマージした PR を今の回のマージとして返してしまう。そこで、`--fresh` で明示的に新しく始めた回と、前の回が終わった後に新しい実行キーで始めた回だけ、マージの記録のキーを新しくする
+  - `runner.prepare` は、`run.json` を書く回ごとに、マージの記録のキーを次の表で決める。決めるのに使う値（前の `run.json`、`fresh`、前の回が終わったか `finished`）は、`prepare` が `choose_run` を呼ぶときに既に読んでいる。`runner._record_run` は、決めた値を `run.json` の `merge_key` と `legacy_merge` に書く。新しい読み出しは足さない。表は上から順に当てる。前の回が終わっていても、`choose_run` が同じ実行キーを選んだ回（head が前の回の head と同じ）は 1 行目に当たる
+
+| 今の回の実行キーの決まり方 | `merge_key` | `legacy_merge` |
+| --- | --- | --- |
+| 前の `run.json` と同じ実行キーで続ける | 前の `run.json` の値。前の値が無ければ（前の版が書いた `run.json`）今の実行キー | 前の値。前の `merge_key` が無ければ真 |
+| `--fresh` で新しい実行キーを選んだ。前の `run.json` が無い。前の回が終わっていた（`finished`） | 今の実行キー | 偽 |
+| 前の回が終わっておらず、中身か開始点が違うので新しい実行キーを選んだ（上の (1)〜(3) の打ち直し） | 前の `run.json` の値。前の値が無ければ今の実行キー | 前の値。前の `merge_key` が無ければ真 |
+
+  - 表の 2 行目で、前の回が終わっていた場合を新しいキーにするのは、マージを済ませて終わった回の後に、同じブランチから出し直した PR を、前の回の記録で済んだとしないためである。前の回が終わっていない打ち直しは、同じマージ操作の続きとして記録を引き継ぐ
+  - `legacy_merge` が真の回は、記録を書く前の版で始めた回である。前の版の `run.json` は `merge_key` を持たないので、それで見分ける。版上げの再開で実行キーが変わっても、上の表の 1 行目と 3 行目で `legacy_merge` が引き継がれる。ステップのログ（`steps/merge.log`）は判定に使わない。ログのファイルは、子が標準エラーを出したときに `_keep_stderr` が書くだけで、マージの後に中断した回にあるとは限らないためである
+  - `ndf ci merge` と `ndf ci merged` は、`--run {state_dir}/run.json` でこのファイルを受け、`merge_key` と `legacy_merge` を読む。以下、記録の `key` が今の回の `merge_key` と同じ記録を「今の回の記録」と呼ぶ
+  - `ndf ci merge` は、マージを頼む直前に、対象の PR を記録のファイルへ書く。中身は `{"key": <merge_key>, "repo": <所有者>/<リポジトリ>, "pr": <番号>, "base": <マージ先のブランチ>}` で、一時ファイルへ書いてから置き換える。`base` は、対象に選んだときに読んだ PR のマージ先（`Pull.base_ref`）である。置き場は保存先の `merge-target.json` である。パスはテンプレートが決め、AI には選ばせない。記録の `key` が今の回の `merge_key` と違えば、記録は無いものとして扱い、今の回の記録で上書きする
+  - 今の回の記録が無い実行では、PR の選び方は今のまま変えない（head のブランチの開いた PR を、作業場所の HEAD を添えてマージする）。最初に選ぶ PR のマージ先が正しいかの確かめは、この設計の範囲の外で扱う（ https://github.com/devbasex/ai-plugins/issues/4809 ）。この設計は、選んだ後にマージ先が変わらないことだけを確かめる（下の 2 つ）
+  - 今の回の記録がある実行（マージを頼んだ後の打ち直し）では、`ndf ci merge` は記録の PR だけを扱い、開いた PR を選び直さない。記録の PR を読んで、次のとおりにする。マージ先が記録の `base` と違えば、マージを頼まずに止まった結果（種類 `precondition`。理由に記録のマージ先と今のマージ先）を返す。マージ先が同じでマージ済みなら、マージを頼まずに記録の番号を持つ成功の結果を返す。これは `GitHub._preflight` の今の扱い（マージ済みなら成功）と同じで、`probe` が開いていると見た後にマージキューが取り込んだ場合も成功になる。マージされずに閉じていれば、止まった結果（種類 `precondition`）を返す。開いていれば、記録の PR をマージする。同じブランチに、同じコミットから別のマージ先へ出した PR があっても、このプランの実行では扱わない。その PR は、マージ先を確かめて対象を決める新しいプランの実行で扱う
+  - マージ先の確かめは、`GitHub.merge` に新しい引数 `expect_base`（省略可）を足して行う。`_merge_with` は今、要求の直前に読んだ PR の `base_ref` でマージの方式を選び、要求に添えるのは head の SHA だけである。そのため、PR の番号を記録しても、マージ先を変えられるとそのまま別のブランチへマージを頼む。`_preflight` は、`expect_base` があり、読んだ PR の `base_ref` と違えば、マージ済みかの判定より前に、要求を送らない断り（新しい種類 `base_changed`）を返す。`ci_cli._merge` はこの断りを止まった結果（種類 `precondition`）にする。記録の無い最初の実行でも、記録に書いたマージ先を `expect_base` に渡すので、選んでから要求までの間の変更も止まる。PR を読んでから要求を送るまでの間（1 回の要求の往復）の変更は GitHub の API で防げないので扱わない
   - 共有のステップ `merge`（`parts/steps.json`）の `run` を `ndf ci merge --branch {{branch}} --method {{merge_method}} --record {state_dir}/merge-target.json --run {state_dir}/run.json` にし、`probe` を `ndf ci merged --branch {{branch}} --record {state_dir}/merge-target.json --run {state_dir}/run.json` にする。どちらも新しいテンプレートの差し込みを使わないので、`merge` を使う 6 つのテンプレート（`check`・`close`・`design-merge`・`fix`・`merge`・`plan-to-spec`）の `params` は変えない。`merge.json` には `probe` を上書きする記述を置かない
 - `ndf ci merged` は、記録と GitHub の状態から、次の表のとおりに結果を返す。止まった結果は、`core/plan/steps.py` の `_probe` が見分けられる形にする。`_probe` は次の 3 つで結果を読む。(1) 結果 JSON の `status` が `ok` なら済んでいた。(2) 結果 JSON が無く、終了コードが 1（区分 `failed`）なら、まだ済んでいない。(3) 結果 JSON の `status` が `stopped` なら、終了コードに依らず止まった結果。照会の失敗を (2) の形で返すと、`_probe` はマージへ戻るので、照会の失敗は必ず (3) の形で返す
 
 | 状況 | 出力 | 終了コード | `_probe` の扱い |
 | --- | --- | --- | --- |
-| `run.json` に印があり、今の回の記録が無い（記録のファイルが無いか、記録の `key` が今の回の実行キーと違う。今の回は、まだマージを頼んでいない） | 無し | 1 | まだ済んでいないとして `run` へ進む。GitHub は呼ばない。`--fresh` で始めた回が、前の回の記録の PR を済んだとすることは無い |
-| `run.json` に印が無い（記録を書く前の版で始めた回を、今の版で再開した） | 前の版の確かめと同じ判定で、head のブランチの PR のうち最も新しいものがマージ済みで、同じリポジトリの head のブランチに開いた PR が無ければ、その番号を `items` と `outputs.pr` に持つ成功の結果 JSON。ほかは無し。照会するリポジトリは、下の「前の版の回の照会先」で決める | 0 か 1 | 済んでいれば工程の出力に番号が載る。済んでいなければ `run` へ進む |
-| 今の回の記録の PR がマージ済み | `items` と `outputs.pr` に記録の番号を持つ成功の結果 JSON | 0 | 済んでいたとする。同じブランチの開いた PR は見ない |
-| 記録の PR がまだ開いている | 無し | 1 | まだ済んでいないとして `run` へ進む。`run` は記録の PR だけをマージする |
-| 記録の PR がマージされずに閉じた | 止まった結果の JSON（種類 `precondition`） | 3 | 止まった結果を返す。同じブランチの別の PR を選び直さない |
+| 今の回の記録があり、その PR のマージ先が記録の `base` と違う | 止まった結果の JSON（種類 `precondition`。理由に記録のマージ先と今のマージ先） | 3 | 止まった結果を返す。マージ済みでも済んだとしない |
+| 今の回の記録の PR が、記録のマージ先へマージ済み | `items` と `outputs.pr` に記録の番号を持つ成功の結果 JSON | 0 | 済んでいたとする。同じブランチの開いた PR は見ない。`legacy_merge` が真でも、前の版の確かめは打たない |
+| 今の回の記録の PR がまだ開いている | 無し | 1 | まだ済んでいないとして `run` へ進む。`run` は記録の PR だけを扱う |
+| 今の回の記録の PR がマージされずに閉じた | 止まった結果の JSON（種類 `precondition`） | 3 | 止まった結果を返す。同じブランチの別の PR を選び直さない |
+| 今の回の記録が無く（記録のファイルが無いか、記録の `key` が今の回の `merge_key` と違う）、`legacy_merge` が偽。今の回は、まだマージを頼んでいない | 無し | 1 | まだ済んでいないとして `run` へ進む。GitHub は呼ばない。`--fresh` で始めた回が、前の回の記録の PR を済んだとすることは無い |
+| 今の回の記録が無く、`legacy_merge` が真（記録を書く前の版で始め、今の版ではまだマージを頼んでいない回） | 前の版の確かめと同じ判定で、head のブランチの同じリポジトリの PR のうち最も新しいものがマージ済みで、同じリポジトリの head のブランチに開いた PR が無ければ、その番号を `items` と `outputs.pr` に持つ成功の結果 JSON。ほかは無し。照会するリポジトリと読み方は、下の「前の版の回の照会先」と「前の版の回の読み方」で決める | 0 か 1 | 済んでいれば工程の出力に番号が載る。済んでいなければ `run` へ進む |
+
 | GitHub の照会に失敗した（`GitHubError`） | 止まった結果の JSON（`ci_cli.main` が今の `merge` と同じく `result.stopped` で出す） | 区分の終了コード。待てば通る失敗（`infra_wait`）は 75、ほかは種類 `unknown` で 1 | 止まった結果を返す。マージへは戻らない。打ち直すと照会し直す |
 | 記録のファイルか `run.json` を読めない、形が違う | 止まった結果の JSON（種類 `precondition`） | 3 | 止まった結果を返す |
 
-- マージ済みかは記録の番号で `GitHub.pull` を読むので、PR の一覧の枠には依らない。前の版で始めた回だけ、`GitHub.pulls_by_head` と `GitHub.open_pulls_of_head(branch, 1)` でブランチの PR を読む（ページを送り、フォークの同名ブランチを除く）
+- 表は上から順に当てる。今の回の記録があるかを、`legacy_merge` より先に見る。`legacy_merge` が真の回でも、今の版の `ndf ci merge` がマージを頼めば今の回の記録ができる。その後は記録の PR だけで判定し、同じブランチに別の開いた PR があっても未マージとはしない
+- マージ済みかは記録の番号で `GitHub.pull` を読むので、PR の一覧の枠には依らない
+- 前の版の回の読み方: 既存の 2 つの関数は使わない。`GitHub.pulls_by_head` は、状態を問わない一覧から作成の新しい順に 5 件（`PULLS_PER_HEAD`）だけを返し、フォークの同名ブランチを除かず、ページも送らない。同名のフォークの PR が 5 件を占めると、フォークの PR をマージ済みと取り違えるか、同じリポジトリの PR を見落とす。`GitHub.open_pulls_of_head` はフォークを除いてページを送るが、開いた PR しか読まない。そこで、`GitHub` に新しい関数 `head_pulls(branch) -> HeadPulls` を足す。1 回の GraphQL の照会で、同じ `repository` の下の 2 つの一覧を読む。1 つは状態を問わない head のブランチの PR（作成の新しい順）、もう 1 つは開いた PR に絞った一覧で、どちらも 1 ページ 100 件（`PER_PAGE`）である。どちらの一覧からも、フォークの PR（`cross_repository`）を除く。同じリポジトリの PR が 1 件見つかった一覧と、最後のページまで読んだ一覧は、それ以上読まない。どちらかが残れば、残った一覧だけを次のページから同じ照会で読む。戻り値は、同じリポジトリの最も新しい PR（無ければ `None`）と、同じリポジトリの開いた PR があるかの 2 つである。ページは `github.list-pages`（50 ページ）まで送り、超えたら `open_pulls_of_head` と同じく `GitHubError` を投げる。この場合は表の「GitHub の照会に失敗した」の行に当たる
+- 比べた案: `pulls_by_head` で状態を問わない一覧を読み、`open_pulls_of_head(branch, 1)` で開いた PR を読む。API の呼び出しは少なくとも 2 回で、`pulls_by_head` がフォークを除けないので上の取り違えが残る。採らない
 - 前の版の回の照会先: 記録が無いのでリポジトリを記録から読めない。そこで `ndf ci merge` と同じく、ステップの作業場所の宣言済みのリモート（`.ndf/worktree.json` の `remote`、無ければ既定）から求める。`Git(cwd).remote()` でリモートの名前を 1 回だけ解き、その名前を `remote_repo(name)` に渡して `<所有者>/<リポジトリ>` を得る。`gh` が独自に持つ既定のリポジトリや、宣言していない別のリモートは使わない。名前を読めなければ（`GitError`）、`ci_cli.main` が止まった結果（種類 `precondition`）を返す
-- 記録は実行キーごとにある。そのため、同じブランチやコミットから前の回でマージした PR は、今の回の記録に無いので、済んだとされない。同じ保存先で `--fresh` を使って始めた回も同じである。変更を revert した後に同じブランチとコミットで出し直すときは、新しい回（`--fresh` か新しい保存先）で扱うので、新しい PR がマージされるまで工程は完了しない。打ち直したときの結果は、1 回で打ったときと同じになる
-- 工程の経路は、再開のたびに今の版のテンプレートでプランを組み直す（`progress/invoke.py` の `plan_path`）。そのため、前の版でマージした直後に止まった回も、新しい `probe` で再開される。表の 2 行目は、その回を前の版の確かめで終えるためにある。前の版の確かめは、同じブランチから前にマージした PR を取り違えうるが、それは前の版で始めた回に限られる
-- 費用は次のとおりである。これまでの `probe` は、毎回 `gh` を 1 回起動し、API を 1 回呼んでいた
+- 記録はマージの記録のキーごとにある。`--fresh` で始めた回と、マージを済ませて終わった回の次の回は、新しいキーになる。そのため、同じブランチやコミットから前の回でマージした PR は、今の回の記録に無いので、済んだとされない。変更を revert した後に同じブランチとコミットで出し直すときは、新しい回（`--fresh` か新しい保存先）で扱うので、新しい PR がマージされるまで工程は完了しない。一方、終わっていない回の打ち直しは、開始点や中身が変わってもキーを引き継ぐので、マージを頼んだ後に応答を受け取れずに止まった回も、案内された `next` で記録の PR を確かめ直す。打ち直したときの結果は、1 回で打ったときと同じになる
+- 工程の経路は、再開のたびに今の版のテンプレートでプランを組み直す（`progress/invoke.py` の `plan_path`）。そのため、前の版でマージした直後に止まった回も、新しい `probe` で再開される。このとき `Plan.digest()` が変わって実行キーは新しくなるが、前の回は終わっていないので、マージの記録のキーの表の 3 行目で `legacy_merge` が真になる。`probe` の表の最後の行は、その回を前の版の確かめで終えるためにある。前の版の確かめは、同じブランチから前にマージした PR を取り違えうるが、それは前の版で始めた回に限られる
+- 費用は次のとおりである。これまでの `probe` は、毎回 `gh` を 1 回起動し、API を 1 回呼んでいた。表の「`gh` の起動」は、トークンの環境変数が無く、`github.token()` が `gh auth token` でトークンを得る認証のときだけ起きる。そのとき、CLI のバージョンの記録が無い環境では、`cli_floor.refuse_old` が先に `gh --version` を 1 回起動する
 
 | 場面 | 起動するプロセス | API の呼び出し |
 | --- | --- | --- |
-| 今の回の記録が無い（回の最初の実行。ふつうの場合） | `ndf` 1 回 | 0 回 |
-| 今の回の記録がある（マージを頼んだ後の打ち直し）。トークンを環境変数で渡す認証 | `ndf` 1 回 | 1 回（記録の PR の読み出し） |
-| 今の回の記録がある。トークンの環境変数が無く、`gh auth token` でトークンを得る認証（`github.client()`） | `ndf` 1 回と `gh` 1 回 | 1 回 |
-| `run.json` に印が無い（前の版で始めた回の再開。版上げの直後だけ） | 上の 2 行と同じに、照会先を解く `git` 2 回（`git worktree list` と `git remote get-url`）を足す | 2 回（ブランチの PR の一覧と、開いた PR の一覧） |
+| 今の回の記録が無く、`legacy_merge` が偽（回の最初の実行。ふつうの場合） | `ndf` 1 回 | 0 回 |
+| 今の回の記録がある（マージを頼んだ後の打ち直し） | `ndf` 1 回。トークンを `gh` から得るときは `gh` 1 回（バージョンの記録が無ければ 2 回）を足す | 1 回（記録の PR の読み出し） |
+| 今の回の記録が無く、`legacy_merge` が真（前の版で始めた回の再開。版上げの直後だけ） | 上の行と同じに、照会先を解く `git` 2 回（`git worktree list` と `git remote get-url`）を足す | ふつうは 1 回（`head_pulls` の 1 ページ目で、2 つの一覧のどちらにも同じリポジトリの PR が見つかるか、どちらも 1 ページに収まる）。フォークの PR が先頭の 100 件を占めるか、PR が 100 件を超えるときは、残った一覧の 1 ページごとに 1 回増え、最大 50 回（`github.list-pages`）。超えれば止まった結果 |
 
 - 今の版で始めた回では、`ndf ci merged` は `git` を起動しない。リポジトリは記録から読み、HEAD は比べないためである。`run.json` の読み出しはファイル 1 つで、プロセスを起動しない。`ndf ci merge` の起動と API の呼び出しの回数は変わらず、`run.json` の読み出しと記録の書き込み（ファイル 1 つずつ）だけが増える
 - 工程「Pull Request」も共有のステップ `merge` を使うので、その工程の結果にも `outputs.pr` が載る。値はその工程がマージしたスプリントの PR の番号で、文脈の `pr` と同じ番号である。このステップには `outputs_as` を付けないので、`design_pr` には入らない
@@ -293,10 +310,14 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_write_record` | `ci_cli.py` | 新設 | `(path: Path, key: str, repo: str, number: int) -> None` | 記録のファイルを一時ファイル経由で書く |
-| `_merge` | 同上 | 変更 | 変えない | `--record` と `--run` があれば、今の回の記録が無いときはマージを頼む直前に対象の PR を記録し、あるときは記録の PR だけをマージする。成功の結果に `outputs.pr` を載せる |
+| `_write_record` | `ci_cli.py` | 新設 | `(path: Path, key: str, repo: str, number: int, base: str) -> None` | 記録のファイルを一時ファイル経由で書く |
+| `_merge` | 同上 | 変更 | 変えない | `--record` と `--run` があれば、今の回の記録が無いときはマージを頼む直前に対象の PR とマージ先を記録し、あるときは記録の PR だけを扱う。どちらも記録のマージ先を `expect_base` に渡す。成功の結果に `outputs.pr` を載せる |
 | `_merged` | 同上 | 新設 | `(args: argparse.Namespace) -> Optional[dict]` | 上の表の結果を返す。`--record` と `--run` のパスを受ける。まだ済んでいなければ `None`（`main` は何も出さず 1 で終える） |
-| `_record_run` | `core/plan/runner.py` | 変更 | 変えない | 新しい実行キーで `run.json` を書くときに `"merge_record": true` を足し、同じ実行キーなら印の有無を引き継ぐ |
+| `merge`・`merge_as_admin`・`_merge_with` | `adapters/github.py` | 変更 | 引数 `expect_base: Optional[str] = None` を足す | `_preflight` へ渡す |
+| `_preflight` | 同上 | 変更 | `(pull, number, expect_head, expect_base=None)` | `expect_base` があり `pull.base_ref` と違えば、マージ済みかの判定より前に断り `base_changed` を返す |
+| `head_pulls` | 同上（`GitHub` のメソッド） | 新設 | `(branch: str) -> HeadPulls` | 上の「前の版の回の読み方」のとおり、同じリポジトリの最も新しい PR と、開いた PR があるかを返す |
+| `merge_key_for` | `core/plan/assemble_decide.py` | 新設 | `(record: Optional[Mapping[str, Any]], key: str, finished: bool, fresh: bool) -> tuple[str, bool]` | 上の表のとおり、`merge_key` と `legacy_merge` を決める。純粋な関数 |
+| `prepare`・`_record_run` | `core/plan/runner.py` | 変更 | 変えない | `prepare` が `merge_key_for` で決めた値を `Invocation` に持たせ、`_record_run` が `run.json` に書く |
 | `_stage_output` | `progress/run.py` | 変更 | 変えない | ステップごとの出力の名前を、そのステップの `outputs_as` で付け替えてから重ねる |
 | `_step_def` | `progress/definition.py` | 変更 | 変えない | `outputs_as` を `StepDef` へ写す |
 | `_outputs_as_errors` | 同上 | 新設 | `(doc: Mapping[str, Any]) -> list[str]` | 付け替え先が工程の `outputs` に無ければ誤りにする |
@@ -322,10 +343,13 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `_stage_output` | `docs-merge` の `pr` が `design_pr` になる | `docs-pr` の `pr` は残らない | 文脈に `pr` が書かれない |
 | `_outputs_as_errors` | 宣言した付け替え先は通る | `outputs_as` が無いステップ | 宣言に無い付け替え先は誤り |
-| `ci_cli._merge` | 成功の結果の `outputs.pr` が `items` の番号と同じ。マージを頼む前に記録のファイルに番号が書かれている | マージの要求が失敗しても記録は残る。記録がある打ち直しでは、同じブランチに別のマージ先の開いた PR があっても記録の PR だけをマージする | 止まった結果は `outputs` を持たない。記録の PR が閉じていれば `precondition` |
-| `ci_cli._merged` | 今の回の記録の PR がマージ済みなら、同じブランチに開いた PR があっても記録の番号を返す | (a) 同じ保存先で、前の回が記録した PR がマージ済みのまま `--fresh` の回を始めると、記録の `key` が違うので、GitHub を呼ばずに何も出さず 1。(b) `run.json` に印が無く、記録のファイルもステップのログも無い保存先（前の版でマージを頼み、標準エラーを出さずに中断した回）で、ブランチの最も新しい PR がマージ済みで開いた PR が無いときだけ番号を返す。(c) (b) で、宣言済みのリモート `upstream` と宣言していない `origin` の両方に同じ名前のブランチがあると、`upstream` のリポジトリの PR だけを読む | GitHub の照会の失敗で止まった結果の JSON（`unknown` は 1、`infra_wait` は 75）を出し、`_probe` が止まった結果を返してマージへ戻らない。記録か `run.json` が壊れていれば `precondition` の 3 |
+| `ci_cli._merge` | 成功の結果の `outputs.pr` が `items` の番号と同じ。マージを頼む前に記録のファイルに番号とマージ先が書かれている | マージの要求が失敗しても記録は残る。記録がある打ち直しでは、同じブランチに別のマージ先の開いた PR があっても記録の PR だけをマージする。`probe` が開いていると見た記録の PR を、`_merge` が読む前にマージキューが取り込むと、マージを頼まずに記録の番号を持つ成功を返す | 止まった結果は `outputs` を持たない。記録の PR がマージされずに閉じていれば `precondition`。記録の後に、同じ head のまま PR のマージ先を変えると、マージの要求を送らずに `precondition`（送った要求を数えて 0 回を確かめる） |
+| `ci_cli._merged` | 今の回の記録の PR が記録のマージ先へマージ済みなら、同じブランチに開いた PR があっても記録の番号を返す | (a) 同じ保存先で、前の回が記録した PR がマージ済みのまま `--fresh` の回を始めると、記録の `key` が違うので、GitHub を呼ばずに何も出さず 1。(b) `legacy_merge` が真で、記録のファイルもステップのログも無い保存先（前の版でマージを頼み、標準エラーを出さずに中断した回）で、ブランチの同じリポジトリの最も新しい PR がマージ済みで開いた PR が無いときだけ番号を返す。(c) (b) で、宣言済みのリモート `upstream` と宣言していない `origin` の両方に同じ名前のブランチがあると、`upstream` のリポジトリの PR だけを読む。(d) `legacy_merge` が真で今の回の記録があり、記録の PR がマージ済みなら、同じブランチに別の開いた PR があっても記録の番号を返す（`head_pulls` を呼ばない） | GitHub の照会の失敗で止まった結果の JSON（`unknown` は 1、`infra_wait` は 75）を出し、`_probe` が止まった結果を返してマージへ戻らない。記録か `run.json` が壊れていれば `precondition` の 3。記録の PR が記録と違うマージ先へマージ済みなら `precondition` の 3 |
 | `ci_cli._merge` と `--fresh` | 同じ保存先で `--fresh` の回を始めると、前の回の記録を使わず、今の回のブランチの開いた PR を記録してマージする | — | — |
-| `runner._record_run` | 新しい実行キーの `run.json` は印を持つ | 印の無い `run.json` の回を再開しても印は足されない | — |
+| `ci_cli._merge` と通常の打ち直し | マージを頼んだ後に止まった回を、止まった結果の `next`（`--from merge`）で打ち直すと、実行キーは変わるが記録を引き継ぎ、同じ head の別の開いた PR があっても記録の PR だけを確かめる。工程の経路で `plan_attempt` の差し込みが変わった打ち直しも同じ | — | — |
+| `assemble_decide.merge_key_for` | 同じ実行キーなら前の値。終わっていない回の中身か開始点を変えた新しい実行キーでも前の値 | `--fresh`、前の `run.json` が無い、前の回が終わっていた、のどれでも今の実行キーと `legacy_merge` 偽。前の `run.json` に `merge_key` が無ければ、続ける回と引き継ぐ回で今の実行キーと `legacy_merge` 真 | — |
+| `head_pulls` | 1 回の照会で、同じリポジトリの最も新しい PR と開いた PR の有無を返す | 同名のフォークの PR が、状態を問わない一覧の先頭の 100 件を占めると、次のページを読み、フォークの PR を返さない。開いた PR の一覧だけが残れば、その一覧だけを次のページから読む | 50 ページを超えると `GitHubError` |
+| 版上げの再開（工程の経路） | 前の版のテンプレートで組んだプランと `merge_key` の無い `run.json` を置き、前の版でマージを頼んだ直後に中断した保存先を作る。今の版の `plan_path` がプランを書き直し、`ndf plan next` で再開すると、実行キーは変わるが `legacy_merge` が真になり、`probe` が `head_pulls` でマージ済みの番号を返して工程が終わる。開いた PR が無くても止まらない | — | `merge_key` を実行キーだけで決めると、印の無い新しい回として `run` へ進み、開いた PR が無くて止まるので落ちる |
 | 共有のステップ `merge` | `run` と `probe` に `--record {state_dir}/merge-target.json` と `--run {state_dir}/run.json` が渡り、`{state_dir}` が実行のときに埋まる | — | — |
 
 ## 事象のコントラクトと行の触る場所の畳み込み

@@ -21,7 +21,9 @@
 | `plugins/ndf/contracts/templates/params.json` | 差し込み `touches`・`design_pr` を定義する |
 | `plugins/ndf/contracts/templates/parts/steps.json` | 共有のステップ `merge` の `run` に記録のファイルを渡し、`probe` を `ndf ci merged` にする |
 | `plugins/ndf/src/ndf/ci_cli.py` | `merge` がマージを頼む前に対象の PR を記録し、成功の結果に `outputs.pr` を載せる。打ち直しの確かめ `merged` を足す |
-| `plugins/ndf/src/ndf/core/plan/runner.py` | 新しい実行キーの `run.json` に、マージの記録を書く版で始めた回の印を付ける |
+| `plugins/ndf/src/ndf/core/plan/assemble_decide.py` | 打ち直しをまたいで引き継ぐマージの記録のキーを決める |
+| `plugins/ndf/src/ndf/core/plan/runner.py` | `run.json` にマージの記録のキーと、前の版で始めた回の印を書く |
+| `plugins/ndf/src/ndf/adapters/github.py` | マージ先が記録と違えばマージを頼まない。前の版の回の確かめで、フォークを除いた head のブランチの PR を読む |
 | `plugins/ndf/contracts/workflow/stages/implement.json` | 工程「実装」が文脈の `design_pr` を受ける |
 | `plugins/ndf/src/ndf/progress/invoke.py` | モジュールの説明に差し込み `design_pr` の出所を足す |
 | `plugins/ndf/contracts/workflow/stages/document-review.json` | 出力 `design_pr` を宣言し、`docs-merge` の出力の名前を付け替える |
@@ -58,7 +60,7 @@
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理。移す 2 関数は Task 1 のテストで守る
 
 ### Task 4: マージした設計 PR の番号を、工程の出力 `design_pr` に記録する
-- **対象ファイル:** `plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/core/plan/runner.py`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/workflow/stages/document-review.json`、`plugins/ndf/contracts/workflow/ndf.schema.json`、`plugins/ndf/contracts/schemas/internal/stage-snapshot.schema.json`、`plugins/ndf/src/ndf/progress/stages.py`、`plugins/ndf/src/ndf/progress/definition.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/tests/adapters/test_ci_cli.py`、`plugins/ndf/tests/core/plan/test_runner.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/progress/test_run.py`、`plugins/ndf/tests/progress/test_definition.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/core/plan/assemble_decide.py`、`plugins/ndf/src/ndf/core/plan/runner.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/workflow/stages/document-review.json`、`plugins/ndf/contracts/workflow/ndf.schema.json`、`plugins/ndf/contracts/schemas/internal/stage-snapshot.schema.json`、`plugins/ndf/src/ndf/progress/stages.py`、`plugins/ndf/src/ndf/progress/definition.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/tests/adapters/test_ci_cli.py`、`plugins/ndf/tests/adapters/test_github.py`、`plugins/ndf/tests/core/plan/test_assemble.py`、`plugins/ndf/tests/core/plan/test_runner.py`、`plugins/ndf/tests/progress/test_invoke.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/progress/test_run.py`、`plugins/ndf/tests/progress/test_definition.py`
 - **変更内容:** 詳細設計書の「設計 PR の番号の記録と、工程の出力の付け替え」のとおり。`ndf ci merged` が、記録と GitHub の状態から詳細設計書の表のとおりに結果を分け、`core/plan/steps.py` の `_probe` が照会の失敗を止まった結果として扱うことを、テストで縛る
 - **満たす受け入れ条件:** 2037:1（工程の経路の土台）
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「ドキュメントレビューの出力」の 2 行を縛る
