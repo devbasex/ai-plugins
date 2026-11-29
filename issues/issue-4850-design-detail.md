@@ -67,7 +67,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | `src/ndf/domains/crossreview/cli.py` | 変更 | 入り口でロックを取り、保存先を省いた起動の保存先を決める | `store`・`drive`・`report_decide`・`round_ci` | モジュール `cli`、`Hub` | 新設: `_layout`・`_state_session`。変更: `_ready`・`cmd_run`・`cmd_report`・`cmd_state`・`cmd_fix_gate`・`cmd_ingest`・`cmd_scope`・`_post_report`・`_publish`・`_file_leftovers`・`_emit_verdict`・`_with_state`・`_run_parser`・`_github_hub` |
 | `src/ndf/domains/crossreview/settings.py` | 変更 | 保存先の検査を、番号の対応とロックのディレクトリまで広げる | `store` | モジュール `settings` | 変更: `outside_checkout` |
 | `src/ndf/domains/crossreview/rounds_decide.py` | 新設 | 実行の通し番号・枠・最後のラウンド・修正の前の判定・終わり方を決める純粋な関数 | `finish_decide`・`criteria_decide` | モジュール `rounds_decide`、`Slot`・`Start`・`RunPlan`・`PreFix` | `plan`・`next_slot`・`critical_like`・`pre_fix`・`ending`・`tests_resume`・`normalize_legacy` |
-| `src/ndf/domains/crossreview/round_tests.py` | 新設 | 関連するテストを選んで実行し、失敗を修正担当に直させて記録を作る | `ndf.testing.related`・`ndf.testing.scoped`・`ndf.testing.slots`・`ndf.testing.means`・`ndf.adapters.git` | モジュール `round_tests`、`TestRun`・`Selection`・`Executed`・`NotRun` | `settings_hash`・`select`・`launchable`・`execute`・`status_of`・`carried_of`・`run_round_tests` |
+| `src/ndf/domains/crossreview/round_tests.py` | 新設 | 関連するテストを選んで実行し、失敗を修正担当に直させて記録を作る | `ndf.testing.related`・`ndf.testing.scoped`・`ndf.testing.slots`・`ndf.testing.means`・`ndf.adapters.git` | モジュール `round_tests`、`TestRun`・`Selection`・`Executed`・`NotRun` | `approved_suites`・`may_run_locally`・`settings_hash`・`select`・`launchable`・`execute`・`status_of`・`carried_of`・`run_round_tests` |
 | `src/ndf/domains/crossreview/round_ci.py` | 新設 | ラウンドの始めに PR の先頭のコミットの必須のチェックを 1 回読み、修正担当への入力にする | `ndf.adapters.ci`・`ndf.testing.declared`・`ndf.testing.means` | モジュール `round_ci`、`CiPort`・`CiInput` | `ci_names`・`read_round_ci`・`ci_input` |
 | `src/ndf/domains/crossreview/drive.py` | 変更 | ラウンドを計画どおりに回し、テストの成功を条件に終わり方を決める | `rounds_decide`・`round_tests`・`round_ci`・`store` ほか | モジュール `drive`、`Outcome`・`_Run` | 新設: `_round_tests`・`_sign_off`・`_record_fixes`・`_origins`・`_tests_resume`。変更: `drive`・`_start`・`_drive_rounds`・`_round`・`_fix_required`・`_reusable`・`_round_record`・`_verdict`・`_save`・`_keeping`・`_ingest_pending`・`_round_ranges`・`_round_diffs` |
 | `src/ndf/domains/crossreview/finish_decide.py` | 変更 | `signed_off`・`test_failed` とテストの停止理由を結果に反映する | — | モジュール `finish_decide`、`Review` | 変更: `_finish`・`as_review`・`summary_of`。定数 `SIGNED_OFF`・`TEST_FAILED` を足す |
@@ -83,6 +83,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | `src/ndf/domains/crossreview/report_decide.py` | 変更 | 記録のコメントと結果 JSON に責了・テスト・出所・枠を載せる | — | モジュール `report_decide` | 新設: `result_outputs`。変更: `comment`・`_round_rows`・`final_of` |
 | `src/ndf/testing/related.py` | 新設 | 変えたファイルから対応するテストのファイルを選ぶ（cross-review と cross-refactoring が共用） | `ndf.adapters.git` | モジュール `related`、`PickedTests` | `is_test_file`・`module_names`・`imports_of`・`names_match`・`tests_for_change`・`picked_in` |
 | `src/ndf/testing/means.py` | 変更 | テストの設定のハッシュを外から呼べるようにする | — | モジュール `means` | 変更: `_digest` を `suites_digest` に改名して公開 |
+| `src/ndf/testing/slots.py` | 変更 | テストのコマンドへ渡す環境変数を許可の一覧に絞れるようにする（設計文書の決定 5「PR のコードを手元で実行する条件」） | — | モジュール `slots` | 新設: `child_env`。変更: `run_command`（引数 `env` を足す） |
 | `src/ndf/domains/crossrefactor/tests_decide.py` | 変更 | 選び方の本体を `related` へ移し、cross-refactoring だけの関数を残す | `ndf.testing.related` | モジュール `tests_decide` | 削除（`related` へ移す）: `is_test_file`・`module_names`・`imports_of`・`_imported`・`_stem`・`names_match`・`PickedTests`・`_tests_of`・`_parsed_imports`・`_import_index`・`tests_for_change` |
 | `src/ndf/domains/crossrefactor/scope.py` | 変更 | 作業場所からテストを選ぶ処理を `related.picked_in` を呼ぶだけにする | `ndf.testing.related` | モジュール `scope` | 変更: `tests_for_change` |
 | `src/ndf/core/route/launch_scripts.py` | 変更 | 既定のレビューの起動から `--state-dir` を外す | — | モジュール `launch_scripts` | 変更: `review_command`。削除: `REVIEW_STATE` |
@@ -443,7 +444,9 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `settings_hash` | `round_tests.py` | 新設 | `(worktree: Path) -> str` | `test.suites` の設定の内容のハッシュを `means.suites_digest` で返す |
+| `approved_suites` | `round_tests.py` | 新設 | `(g: git.Git, base: str) -> tuple[Any, bool]` | マージ先のコミット `base` の `.ndf/project.json` から `test.suites` を読み、PR の HEAD の `test.suites` と違うかを添えて返す（違えば呼び出し元が `warnings` に載せる） |
+| `may_run_locally` | `round_tests.py` | 新設 | `(cross_repo: bool, permission: Optional[str]) -> bool` | フォークでなく、権限が `admin`・`maintain`・`write` のどれかのときだけ真。権限を読めなかった（None）ときは偽 |
+| `settings_hash` | `round_tests.py` | 新設 | `(suites: Any) -> str` | `approved_suites` が返した `test.suites` の設定の内容のハッシュを `means.suites_digest` で返す。作業場所の設定は読まない |
 | `select` | `round_tests.py` | 新設 | `(work: Path, g: git.Git, start: str, head: str, carried: Sequence[str], suites: Any) -> Selection` | `<start>..<head>` で変わったファイルと引き継いだファイルから、テストのファイルとコマンドを決める |
 | `launchable` | `round_tests.py` | 新設 | `(command: str, path_env: str) -> Optional[str]` | 決定 6 の「コマンドを始める前の確かめ」で、起動できない理由か、確かめない・確かめて通ったなら None を返す |
 | `execute` | `round_tests.py` | 新設 | `(run: TestRun, sel: Selection, head: str, digest: str, previous: Sequence[Mapping[str, Any]]) -> list[Executed]` | 前の記録の成功を再利用しながらコマンドを 1 つずつテストのスロットで実行する |
@@ -451,6 +454,8 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 | `carried_of` | `round_tests.py` | 新設 | `(previous: Optional[Mapping[str, Any]], digest: str) -> list[str]` | 前のラウンドのテストの記録から、成功していないファイルと、設定が変わったときの選んだファイルを返す |
 | `run_round_tests` | `round_tests.py` | 新設 | `(run: TestRun, start: str, carried: Sequence[str], fix: Callable[[Sequence[Executed]], bool]) -> dict[str, Any]` | 選ぶ → 実行する → 失敗なら `fix` で直させて選び直す、を回数の上限まで回し、`rounds[].tests` の記録を返す |
 
+- `may_run_locally`
+  - 引数の出どころ: `drive` が `run` の起動の始めに 1 回だけ、`gh pr view --json isCrossRepository,author` と `gh api repos/{owner}/{repo}/collaborators/{login}/permission` を読み、結果を `_Run` に持つ。ラウンドごとには読み直さない。読み取りに失敗したときは `permission` を None として渡す（実行しない側へ倒す）
 - `select`
   - 事後条件: `Selection.files` は `related.picked_in` の結果と `carried` の和を辞書順に並べたもの。`runs` は `scoped.scoped_runs(suites, files)`、`unrunnable` は、`files` のうち `scoped_runs` のどのコマンドにも入らなかった残りのファイルで、テストのファイルであるもの。`unmapped` は `PickedTests.unmapped` の数
   - 副作用: `git diff --name-only --no-renames <start> <head>` の起動・テストのファイルの読み取り
@@ -459,7 +464,10 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 - `execute`
   - 事前条件: `head` は作業場所の今の HEAD
   - 事後条件: 同じ `head`・同じ `digest`・同じコマンドの文字列で `passed` の記録が `previous` にあるコマンドは、実行せずに `reused: True`・`passed: True` で返す
-  - 副作用: `slots.run_command(command, worktree, timeout, suites=...)` の起動（テストのスロットの取得とテストのプロセス）
+  - 事前条件: `run.local_ok` が真。偽なら `execute` を呼ばず、`run_round_tests` が選んだファイルをすべて `unrunnable` に入れ、`untrusted: True` の記録を作る
+  - 副作用: `slots.run_command(command, worktree, timeout, suites=run.suites, env=slots.child_env(os.environ))` の起動（テストのスロットの取得とテストのプロセス）。`suites` はマージ先から読んだ設定で、作業場所の設定を読み直さない
+- `slots.child_env`
+  - 事後条件: 引数の環境のうち、許可の一覧（`PATH`・`HOME`・`USER`・`LOGNAME`・`SHELL`・`LANG`・`LANGUAGE`・`LC_*`・`TERM`・`TZ`・`TMPDIR`・`XDG_CACHE_HOME`・`XDG_DATA_HOME`・`VIRTUAL_ENV`）の名前の変数だけを持つ新しい辞書を返す。`run_command` は、`env` を受けたときはその辞書にテストのスロットの変数（`held.env`）を足して子へ渡し、`env` を省いたときは今のとおり `os.environ` を渡す（cross-refactoring の呼び出しは変えない）
 - `run_round_tests`
   - 事後条件: 返す記録は設計文書「データ構造」の `rounds[].tests` の形で、`head` は最後にテストした HEAD。`status` が `passed`・`none`・`unrunnable` なら、最後の `head` で選んだ集合の全体が成功か再利用である（I3）
   - 副作用: `fix` の中の修正担当の起動とコミット
@@ -495,7 +503,7 @@ docs/glossary/{glossary.json, ndf-cross-review.md}
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `TestRun` | 型（Protocol: `cfg.worktree`・`g`・`warnings`・`note`） | `round_tests.py` | — |
+| `TestRun` | 型（Protocol: `cfg.worktree`・`g`・`warnings`・`note`・`suites`（マージ先から読んだ `test.suites`）・`local_ok`（`may_run_locally` の結果）） | `round_tests.py` | — |
 | `Selection` | 型（`runs`・`files`・`unrunnable`・`unmapped`・`carried`） | `round_tests.py` | — |
 | `Executed` | 型（`suite`・`command`・`files`・`head`・`code`・`passed`・`reused`） | `round_tests.py` | — |
 | `NotRun` | 型（例外。`cause: str`・`command: str`・`detail: str`） | `round_tests.py` | — |
