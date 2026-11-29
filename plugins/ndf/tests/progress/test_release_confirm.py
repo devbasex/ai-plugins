@@ -17,6 +17,7 @@ from result_json import last_result
 
 from ndf.adapters import ci, git
 from ndf.adapters.github import Authored
+from ndf.adapters.github_merge import FileAt
 from ndf.core import durable, release_record
 from ndf.progress import command as progress_command
 from ndf.progress import delivery_decide, gate, invoke, model, run
@@ -284,7 +285,8 @@ def test_a_deploy_without_a_record_is_not_finished_with_or_without_an_approval(r
 
     out = _deploy(capsys, repo, tid)
 
-    assert out["status"] == "stopped" and out["cause"]["kind"] == "refused", out
+    # 記録はまだ置かれ得るので、待てば変わる断りとして返す（打ち直す側が文で見分けない）
+    assert out["status"] == "stopped" and out["cause"]["kind"] == "ci_pending", out
     assert "リリース記録" in out["cause"]["detail"] and manual._kinds(st, tid, DEPLOY) == ["created"]
 
 
@@ -492,3 +494,14 @@ def test_the_production_settings_are_read_once_with_the_target(repo):
     assert delivery_check.declared(reader.config, repo)["branches"]["production"] == "main"
 
     assert hub.calls.count("branch_file") == 1, hub.calls
+
+
+def test_broken_production_settings_are_not_a_transient_stop(repo):
+    """壊れた本番ブランチの設定は打ち直しても直らないので、打ち直す停止理由（transient）にしない。"""
+    (repo / ".ndf").mkdir()
+    (repo / ".ndf" / "project.json").write_text(merge_hub.project_text(merge_hub.strategy()), encoding="utf-8")
+
+    with pytest.raises(delivery_decide.Unreadable) as got:
+        delivery_check.declared(lambda branch: FileAt("o/r", "{", None), repo)
+
+    assert got.value.kind == "invalid" and "main" in got.value.detail

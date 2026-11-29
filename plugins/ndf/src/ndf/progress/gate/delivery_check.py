@@ -36,7 +36,13 @@ def declared(read_config: ReadConfig, cwd: Path) -> Mapping[str, Any]:
     if not isinstance(production, str):
         return {}
     text = read_config(production).text
-    data = json.loads(text) if text is not None else None
+    try:
+        data = json.loads(text) if text is not None else None
+    except ValueError as exc:
+        # 壊れた設定は打ち直しても直らないので、一時的な失敗（transient）と分ける
+        raise delivery_decide.Unreadable(
+            "invalid", f"本番ブランチ {production} の設定を JSON として読めない。設定を直して打ち直す: {exc}"
+        ) from None
     section = data.get(branch_strategy.SECTION) if isinstance(data, Mapping) else None
     return section if isinstance(section, Mapping) else {}
 
