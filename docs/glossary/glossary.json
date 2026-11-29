@@ -8662,7 +8662,7 @@
     {
       "term": "フェーズ",
       "context": "ndf-parallel",
-      "meaning": "並列の計画が排他と順序を決める単位で、工程の定義の `metadata.ndf.phase` が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（`contracts/workflow/phases.json`）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語",
+      "meaning": "並列開発計画が排他と順序を決める単位で、工程の定義の `metadata.ndf.phase` が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（`contracts/workflow/phases.json`）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語",
       "source": "",
       "pending_source": "issues/issue-4050-4088-design.md"
     },
