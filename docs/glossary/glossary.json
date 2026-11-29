@@ -262,18 +262,16 @@
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
-      "term": "仕様のコピー",
-      "context": "ndf-design",
-      "meaning": "課題の本文にある要求を、設計 PR と一緒にコミットする `issues/` のファイル",
-      "deprecated": [
-        "仕様の写し"
-      ],
-      "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
-    },
-    {
       "term": "要求仕様書",
       "context": "ndf-design",
-      "meaning": "Issue の報告をもとに現状と根本原因を調べ、解決の要求と受け入れ条件を書く、要求の正のファイル（`issues/issue-<番号の並び>-requirements.md`）",
+      "meaning": "Issue の報告をもとに現状と根本原因を調べ、解決の要求と受け入れ条件を書く、要求の正のファイル（`issues/issue-<番号>-requirements.md`）。Issue と 1 対 1 で、Issue の本文へは写さない",
+      "source": "",
+      "pending_source": "issues/issue-4735-design.md"
+    },
+    {
+      "term": "まとめ用の Issue",
+      "context": "ndf-design",
+      "meaning": "同じ要求仕様書で扱う Issue が複数あるときに、それらをまとめるために起票する Issue。本文の 1 行目の `まとめ: #<番号> …` が元の Issue の一覧を持ち、要求仕様書はこの Issue にだけ作る",
       "source": "",
       "pending_source": "issues/issue-4735-design.md"
     },
@@ -3981,12 +3979,6 @@
       "meaning": "要求仕様書の `## 受け入れ条件` のセクションで、コードブロックの外にある行頭のチェックボックスの行を上から数えた順（1 から）。リリース後テストの表の `受け入れ条件` の列は、セルの頭に `<番号>.` で書く",
       "source": "docs/specifications/ndf-sprint-close-acceptance-criteria.md",
       "pending_source": "issues/issue-4735-design.md"
-    },
-    {
-      "term": "受け入れ条件のマーカー",
-      "context": "ndf-workflow",
-      "meaning": "受け入れ条件の番号に合格の行がそろった課題を閉じるとき、sprint-close.py がその行のチェックボックスへ付ける `[x]`",
-      "source": "docs/specifications/ndf-sprint-close-acceptance-criteria.md"
     },
     {
       "term": "合格の行",

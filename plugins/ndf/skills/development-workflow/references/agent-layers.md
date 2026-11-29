@@ -71,14 +71,17 @@ context window を埋めるときは、**読解だけを worker へ出す**。�
 
 ### 実装のフェーズの単位
 
-**実装のフェーズの supervisor は、実行計画の実装の行（レビューの単位 1 つ）ごとに実装のプランを 1 本組む。** 下は課題 1 の条件 1・2 を満たす単位の例で、`acceptance` のステップは `ndf loop acceptance check --issue 1 --criteria 1:1 --criteria 1:2` になる。 単位の名前・含むタスク・満たす受け入れ条件は実装計画の「レビューの単位」の欄から読む。準備のタスクを含む単位を最初に流してスプリントブランチへマージし、残りの単位はその後に始める（残りはスプリントブランチから切るので、マージの前に始めると準備の変更を含まない）。
+**実装のフェーズの supervisor は、実行計画の実装の行（レビューの単位 1 つ）ごとに実装のプランを 1 本組む。** 下は課題 1 の条件 1・2 を満たす単位の例で、`acceptance` のステップは `ndf loop acceptance check --issue 1 --criteria 1:1 --criteria 1:2 --criteria-digest 1:<条件一覧のハッシュ値> --run <実行を指す値> --mode standard` になる。条件一覧のハッシュ値は、実装計画のハッシュ値の行（`ndf records requirements stamp` が書く）か `ndf records requirements show --issue 1` の `criteria_digest` の値、実行を指す値は工程の文脈の `run`（工程の外で手で組むなら `ndf loop acceptance new-run` が発行する値）である。 単位の名前・含むタスク・満たす受け入れ条件は実装計画の「レビューの単位」の欄から読む。準備のタスクを含む単位を最初に流してスプリントブランチへマージし、残りの単位はその後に始める（残りはスプリントブランチから切るので、マージの前に始めると準備の変更を含まない）。
 
 ```sh
 ndf route render implement --set branch=<単位のブランチ> --set base=<スプリントブランチ> --set issue=1 \
-  --add acceptance=--issue --add acceptance=1 --add acceptance=--criteria --add acceptance=1:1 --add acceptance=--criteria --add acceptance=1:2 --out <プラン>
+  --set run=<実行を指す値> --set mode=standard \
+  --add acceptance=--issue --add acceptance=1 --add acceptance=--criteria --add acceptance=1:1 --add acceptance=--criteria --add acceptance=1:2 \
+  --add acceptance=--criteria-digest --add acceptance=1:<条件一覧のハッシュ値> --add acceptance=--run --add acceptance=<実行を指す値> \
+  --add acceptance=--mode --add acceptance=standard --out <プラン>
 ```
 
-- **`acceptance` は並び全体を `--add` で 1 つずつ渡す。** `--issue` を必ず含め（含まない並びはプランを組む時点で断られる）、`--criteria <課題>:<条件>` は値 1 つごとに繰り返す。課題を束ねた単位は課題ごとの `--issue` を渡す（例 `--issue 3 --issue 4`）。渡さなければ `--issue <issue>` が補われ、その課題の条件をすべて照らす。`issue` には単位の課題のうち番号の最も小さいもの（代表の課題）を渡し、PR の題と本文もこの課題から作る
+- **`acceptance` は並び全体を `--add` で 1 つずつ渡す。** `--issue` と `--run` を必ず含め（含まない並びはプランを組む時点で断られる）、`--criteria <課題>:<条件>` は値 1 つごとに繰り返し、条件で絞る課題ごとに `--criteria-digest <課題>:<条件一覧のハッシュ値>` を添える。課題を束ねた単位は課題ごとの `--issue` を渡す（例 `--issue 3 --issue 4`）。渡さなければ `--issue <issue> --run <run> [--mode <mode>]` が補われ、その課題の条件をすべて照らす。`issue` には単位の課題のうち番号の最も小さいもの（代表の課題）を渡し、PR の題と本文もこの課題から作る
 - **単位の欄が無い実装計画（欄ができる前に書いた計画など）と、実装計画を省いた課題は、課題 1 つを 1 単位にする。** 欄が無いことは実装計画の見出しで確かめ、`acceptance` は渡さない。実行計画の行の備考に「単位の欄なし。課題 1 つを 1 単位」と書く
 - **実装のプランは単位の PR に `cross-review` を収束まで回し、レビューした HEAD をプランの状態ディレクトリの `reviewed-head` に書いて終わる。** 単位のマージは単位の worktree で `ndf ci merge --branch <単位のブランチ> --reviewed <reviewed-head のコミット>` を打ち、作業場所の HEAD がレビューした HEAD と違えばマージせずに止まる。スプリントブランチは本番へ届かないので、このマージは承認ゲートに当たらない
 - **すべての単位をマージしたら、工程「実装」の出力に集めた時点 `gathered` を書く。** 工程から組む経路では工程「実装」の `gathered` のステップが `ndf progress gathered` を打つ。supervisor で回すときは手で打つ（下の「supervisor が守る規則」の 15）。工程「コードレビュー」はこの値を起点に、つなぎ目だけをレビューする **工程を自動で進める経路も同じ単位で流す（#4369）。** 工程「実装」は、実装計画のどれかに「レビューの単位」の見出しがあれば、単位ごとに単位のブランチ（`<スプリントブランチ>-u<代表の課題>-<名前の短いハッシュ>`）でプランを流し、単位の PR をスプリントブランチへマージしてから次へ進み、すべての後にスプリントの PR を開いて `gathered` を書く。見出しが無ければ今のとおり 1 本だけ流す。開始時にリモートとの通信かスプリントブランチの取得に失敗すれば、実装を始めずに止まる。ただし、リモートにスプリントブランチがまだ無いと確かめられたとき（初回）は止まらず、ローカルの HEAD にある実装計画で経路を選ぶ。単位の見出しがあり、対象の実装計画に未コミットの変更がある場合は、初回でも実装を始めずに止まるので、コミットするか変更を取り消してから再実行する。単位ごとに流すときは、実装を始める前にスプリントブランチをリモートへ push する。表が読めなければ理由を示して止まる。単位が止まれば後の単位を始めずに工程が止まり、理由に単位の名前と PR の番号が載る。打ち直しはマージ済みの単位を飛ばす。表の読み方は `implementation-plan` の「欄の行が渡る先」にある
@@ -93,7 +96,7 @@ ndf route render implement --set branch=<単位のブランチ> --set base=<ス�
 
 | フェーズ | プラン（`ndf plan` new` の種別） | ステージ（目録 `<out>/sprint.json`） | supervisor で回すとき |
 | --- | --- | --- | --- |
-| 設計 | `new sprint --design <課題>...` の設計のプラン（設計 Pull Request ごと）。終わりの judge が設計承認ゲートを返す。設計書を省くスプリントも `--design` で起動する（工程「設計」が実装計画を載せる） | 設計 → 設計承認ゲート | `--design` を渡さないときの要求と受け入れ条件（`requirements-design`）の工程。設計のプランはこの工程を持つ（課題の本文と仕様のコピーが一致すれば飛ばす） |
+| 設計 | `new sprint --design <課題>...` の設計のプラン（設計 Pull Request ごと）。終わりの judge が設計承認ゲートを返す。設計書を省くスプリントも `--design` で起動する（工程「設計」が実装計画を載せる） | 設計 → 設計承認ゲート | `--design` を渡さないときの要求と受け入れ条件（`requirements-design`）の工程。設計のプランはこの工程を持つ（今の実行の記録でこの工程が完了していれば飛ばす） |
 | 実装 | `new sprint` の実装のプラン（課題ごと。スプリントブランチ宛て。レビューの単位に分けるときは supervisor が単位ごとに組み直す）。スプリントブランチはその前のステージのプランが切る。単発は `new impl` | スプリントブランチ → 実装 | — |
 | 検査 | `new sprint` の検査のプラン（スプリントの Pull Request を出し、リファクタリング・コードレビュー・完了判定を通してマージする）。単発は `new check`、`pace: fast` は `new check --since-last` | 検査 | — |
 | マージ | スプリントの Pull Request のマージは検査のプランが、開発版のデプロイは開発版のリリースプランが持つ（クリーンアップは本番のリリースプランの最後のステップ） | デプロイ（検査のキューが `--then` で流す） | 確定仕様化（`plan-to-spec`）。worker へ委ねるときは全課題を 1 件の worker に委ね、起動指示の「手順」へ `plan-to-spec` の抜粋（`references/excerpt.md`）をコピーする。`normal` のプランはこの工程を持たない（`pace: fast` は `new close` が持つ） |

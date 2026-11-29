@@ -48,6 +48,7 @@
     {"id": "parallel", "location": "ndf-parallel", "path": "<id>/", "kind": "record", "tracked": false, "writer": "計画のステートマシン（P3）", "ends": "cleanup"},
     {"id": "scratch", "location": "ndf-tmp", "path": "<id>/", "kind": "record", "tracked": false, "writer": "各サブコマンド", "ends": "run"},
     {"id": "requirements", "location": "issues", "path": "issue-<n>-requirements.md", "kind": "document", "tracked": true, "writer": "要求の工程", "ends": "archived"},
+    {"id": "requirements-stash", "location": "issues", "path": ".ndf-move-<key>/<name>", "kind": "exchange", "tracked": false, "writer": "作業場所の用意（progress move-requirements。<key> はステートマシンの ID の SHA-256 の先頭 12 桁、<name> は要求仕様書のファイル名。所有者だけのディレクトリ）", "ends": "run"},
     {"id": "design", "location": "issues", "path": "issue-<n>-design.md", "kind": "document", "tracked": true, "writer": "設計の工程", "ends": "archived"},
     {"id": "design-detail", "location": "issues", "path": "issue-<n>-design-detail.md", "kind": "document", "tracked": true, "writer": "詳細設計の工程", "ends": "archived"},
     {"id": "approval", "location": "issues", "path": "approval-<id>.md", "kind": "document", "tracked": false, "writer": "承認ゲート（P2）", "ends": "cleanup"},
