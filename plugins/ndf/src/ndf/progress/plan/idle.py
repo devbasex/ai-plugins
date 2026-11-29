@@ -295,8 +295,12 @@ def _stopped_with(kind: str, detail: str, warnings: list[str]) -> dict[str, Any]
     return out
 
 
-def relist(st: store.Store, pid: str, source: Source, extra_milestones: Sequence[int], actor: str, now: Now) -> dict[str, Any]:
+def relist(
+    st: store.Store, pid: str, source_of: Callable[[], Source], extra_milestones: Sequence[int], actor: str, now: Now
+) -> dict[str, Any]:
     """一覧を作り直す（使い回せれば前の一覧を返す）。GitHub は読むだけで書かない。結果 JSON を返す。
+
+    `source_of` は作り直すときだけ呼ぶ（I20）。使い回すときは git・gh を起動せず、認証が無くても止まらない。
 
     取得の前の読み取りと書き込みは別のトランザクションで、書き込みは計画の排他の中で計画の状態と取得の世代を読み直してから行う。
     """
@@ -306,6 +310,7 @@ def relist(st: store.Store, pid: str, source: Source, extra_milestones: Sequence
     if reused is not None:
         return reused
     try:
+        source = source_of()
         milestones = _milestones(source.gh, start.planned, extra_milestones)
         if not milestones:
             raise Stop("precondition", "読むマイルストーンが無い（計画の行の課題がマイルストーンを持たない）。--milestone <番号> を渡す")

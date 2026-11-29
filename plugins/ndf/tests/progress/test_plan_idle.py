@@ -145,7 +145,7 @@ def _view(st, pid):
 
 
 def _refresh(st, pid, fake, git, clock=None, extra=(), base=BASE, actor="organizer"):
-    return idle.relist(st, pid, idle.Source(_hub(fake), git, base), list(extra), actor, clock if clock is not None else Clock())
+    return idle.relist(st, pid, lambda: idle.Source(_hub(fake), git, base), list(extra), actor, clock if clock is not None else Clock())
 
 
 def _issues_of(out) -> list[int]:
@@ -312,6 +312,20 @@ def test_refresh_reuses_the_list_while_the_plan_is_unchanged_and_fresh(opened):
         plan.open_request(conn, pid, {"lane": "a", "kind": "x"}, "何か", "workflow")
     assert _refresh(opened, pid, fake, git, clock, extra=(1, 7))["metrics"]["reused"] is False
     assert len(git.fetched) == 3
+
+
+def test_refresh_builds_the_source_only_when_it_rebuilds(opened):
+    pid = _plan(opened)
+    fake, git = _world()
+    clock = Clock()
+    built = []
+
+    def source_of():
+        built.append(1)
+        return idle.Source(_hub(fake), git, BASE)
+
+    outs = [idle.relist(opened, pid, source_of, [1, 7], "organizer", clock) for _ in range(3)]
+    assert [o["metrics"]["reused"] for o in outs] == [False, True, True] and len(built) == 1
 
 
 def test_refresh_reuses_the_list_after_only_adjustments_and_applies_them(opened):
@@ -518,6 +532,16 @@ def test_lanes_run_marks_itself_and_its_children_as_the_workflow(where, capsys, 
         assert out["cause"]["kind"] == "refused"
 
 
+def test_relay_children_of_the_workflow_do_not_inherit_its_marker(tmp_path):
+    # 耐久ワークフローの中から中継が起動するセッション（オーガナイザーのセッションなど）を workflow と扱わない
+    from ndf.domains.relay import hub
+
+    parent = {"NDF_LANES_RUN": "p6", "PATH": "/usr/bin"}
+    organizer = hub.spawn_env(parent, tmp_path, "o1", {})
+    assert "NDF_LANES_RUN" not in organizer and plan_cli.caller_actor(organizer) == "organizer"
+    assert plan_cli.caller_actor(hub.spawn_env(parent, tmp_path, "a", {"plan": "p6"})) == "conductor"
+
+
 def test_cli_lets_the_organizer_set_refresh_and_show(where, capsys, monkeypatch):
     seen = []
 
@@ -526,9 +550,9 @@ def test_cli_lets_the_organizer_set_refresh_and_show(where, capsys, monkeypatch)
         return idle.result.result(idle.TOOL, idle.result.OK, "作り直した", metrics={"reused": False})
 
     monkeypatch.setattr(idle, "relist", fake_refresh)
-    monkeypatch.setattr(plan_cli.lane, "base_ref_of", lambda cwd: BASE)
-    monkeypatch.setattr(plan_cli.Git, "remote_repo", lambda self, remote=None: GH_REPO)
-    monkeypatch.setattr(plan_cli.github, "client", lambda: Client("t", transport=httpx.MockTransport(lambda r: httpx.Response(500))))
+    # 読む先は作り直すときだけ組む。使い回しの判定の前に git と gh を起動しない（I20）
+    monkeypatch.setattr(plan_cli.lane, "base_ref_of", lambda cwd: pytest.fail("使い回しの判定の前に git を起動した"))
+    monkeypatch.setattr(plan_cli.github, "client", lambda: pytest.fail("使い回しの判定の前に gh を起動した"))
     code, out = _cli(capsys, "idle", "set", "p6", "--exclude", "5", "--reason", "やらない")
     assert code == 0 and out["status"] == "ok"
     code, out = _cli(capsys, "idle", "refresh", "p6", "--milestone", "3", "--milestone", "4")
