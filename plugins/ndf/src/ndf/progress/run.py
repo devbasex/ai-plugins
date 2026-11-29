@@ -964,20 +964,20 @@ COMMANDS: dict[str, command.Command] = {
 }
 
 
+def add_driving(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    """next・wait・resync の引数。受ける `parser` と、規約の生成の入力の `command.parser` が同じ定義を使う。"""
+    for name, text in (("next", "次の工程を流す"), ("wait", "工程を流す作業の終わりを待つ"), ("resync", "進捗記録を揃え直す")):
+        sub.add_parser(name, help=text).add_argument("machine_id")
+    sub.choices["wait"].add_argument("--timeout", type=float, default=plan_cli.wait_default_seconds(), help="待つ秒数の上限")
+
+
 def parser() -> argparse.ArgumentParser:
     """工程を流すサブコマンド（next・wait・answer・resync・work）と、次の 1 手を足した show の引数。"""
     ap = argparse.ArgumentParser(prog=f"{result.ENTRY} {TOOL}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="action", required=True)
-    for name, text in (
-        ("next", "次の工程を流す"),
-        ("resync", "進捗記録を揃え直す"),
-        ("work", "工程を流す作業（next が起動する）"),
-        ("show", "ステートマシンを表示する"),
-    ):
+    add_driving(sub)
+    for name, text in (("work", "工程を流す作業（next が起動する）"), ("show", "ステートマシンを表示する")):
         sub.add_parser(name, help=text).add_argument("machine_id")
-    w = sub.add_parser("wait", help="工程を流す作業の終わりを待つ")
-    w.add_argument("machine_id")
-    w.add_argument("--timeout", type=float, default=plan_cli.wait_default_seconds())
     ans = sub.add_parser("answer", help="回答を待つ工程へ回答を書く")
     command.add_stage_target(ans)
     ans.add_argument("--answer", required=True, choices=facts.ids(result.ANSWERS))

@@ -88,6 +88,7 @@ def answers(v: run.View) -> list[dict[str, Any]]:
         if ev.draft.kind != run.ANSWERED:
             continue
         p = run.event_payload(ev)
+        seen = Target.from_dict(p.get("seen"))
         out.append(
             {
                 "seq": ev.seq,
@@ -98,7 +99,10 @@ def answers(v: run.View) -> list[dict[str, Any]]:
                 "gate_id": p.get("gate_id"),
                 "answer": p["answer"],
                 "notes": p.get("notes"),
-                "head": Target.from_dict(p.get("seen")).head,
+                "head": seen.head,
+                # 承認の対象の PR とマージ先（MVV 判定が書いた承認は承認資料を作らないので、マージの引数はここから取る）
+                "pr": seen.pr,
+                "base": seen.base,
                 "reason": ev.draft.reason,
                 "by": p["by"] if "by" in p else ev.draft.actor,
                 # 起きたリリースの追認は、事前の承認と取り違えないように示す（#4520）

@@ -605,8 +605,12 @@ def _with_existing_store(cwd: Path, handler: command.Command, a: argparse.Namesp
 
 
 def main(argv: list[str]) -> int:
-    """サブコマンド `ndf progress` のうち工程を流さないもの。`COMMANDS` はここで受け、ほかは `command` へ渡す。"""
-    if not argv or argv[0] not in COMMANDS:
-        return command.main(argv)
-    opened = _with_existing_store if argv[0] == "request-status" else command.with_store
-    return command.run_main(command.parser(), lambda a, cwd: opened(cwd, COMMANDS[a.action], a), argv)
+    """サブコマンド `ndf progress` のうち工程を流さないもの。`COMMANDS` はここで受け、ほかは `command` へ渡す。
+
+    next・wait・resync の引数（`run.add_driving`）は、下位の命令を選ばないとき（規約の生成の `main([])` とヘルプ）だけ足す。
+    `wait` の既定の秒は上限の設定を読んで決まるので、ほかのサブコマンドの起動では読まない。"""
+    if argv and argv[0] in COMMANDS:
+        opened = _with_existing_store if argv[0] == "request-status" else command.with_store
+        return command.run_main(command.parser(), lambda a, cwd: opened(cwd, COMMANDS[a.action], a), argv)
+    listing = not argv or argv[0].startswith("-")
+    return command.main(argv, run.add_driving if listing else None)

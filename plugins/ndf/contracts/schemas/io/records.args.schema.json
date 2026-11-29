@@ -398,6 +398,22 @@
         "--questions-out": {
           "type": "string",
           "description": "作り直した承認の質問（questions）を書くファイル"
+        },
+        "--head": {
+          "type": "string",
+          "description": "承認資料で見た PR の HEAD（違えば止まる）"
+        },
+        "--base": {
+          "type": "string",
+          "description": "承認資料で見た PR のマージ先（違えば止まる）"
+        },
+        "--title-sha256": {
+          "type": "string",
+          "description": "承認資料で見た PR の題の sha256（違えば止まる）"
+        },
+        "--body-sha256": {
+          "type": "string",
+          "description": "承認資料で見た PR の本文の sha256（違えば止まる）"
         }
       },
       "required": [

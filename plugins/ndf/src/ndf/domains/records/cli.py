@@ -19,6 +19,7 @@
     ndf records gws-check                          # gws の認証を確かめる
     ndf records reading prompt|add --file <JSON>   # 読み手役への指示・確認の記録
     ndf records reading check --gate <design|release> --pr <番号> [--material <ファイル>] --questions-out <ファイル>
+                                   [--head <sha>] [--base <ブランチ>] [--title-sha256 <値>] [--body-sha256 <値>]
                                                    # 承認の質問を作り直し、出す前に足りないもの（#4446）
 
 どのサブコマンドも今の位置（`--cwd`。既定はカレントディレクトリ）のリポジトリを対象にする。
@@ -420,7 +421,8 @@ def _reading_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     """承認の質問を作り直して `--questions-out` へ書き、記録と突き合わせる（#4446 の「承認を問う側の手順」の 1）。"""
     material = (root / args.material.expanduser()) if args.material is not None else None
     try:
-        missing, questions = reading.check(args.gate, args.pr, material, root, _repo_hub)
+        expected = {k: getattr(args, k) for k in reading.TARGET_KEYS}
+        missing, questions, target, changed = reading.check(args.gate, args.pr, material, root, _repo_hub, expected)
         (root / args.questions_out.expanduser()).write_text(
             json.dumps({"questions": questions}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
@@ -430,11 +432,19 @@ def _reading_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         return result.stopped(TOOL, "precondition", f"記録か承認資料か質問のファイルを読み書きできない: {exc}")
     except (github_mod.GitHubError, reading.HeadUnknown) as exc:
         return result.stopped(TOOL, "unknown", f"承認する PR を GitHub から読めない: {exc}")
+    shown = {"target": target}
+    if changed:  # 承認資料が古い。記録の有無より先に知らせる（資料と回答のコマンドを取り直してから打ち直す）
+        detail = "承認資料で見た対象と今の PR が違う: " + "・".join(changed)
+        return result.stopped(TOOL, "precondition", detail, items=[{"changed": key} for key in changed], metrics=shown)
     if missing:
         detail = "読み手役が確認した記録が足りない: " + "・".join(missing)
-        return result.stopped(TOOL, "precondition", detail, items=[{"missing": word} for word in missing])
+        return result.stopped(TOOL, "precondition", detail, items=[{"missing": word} for word in missing], metrics=shown)
     return result.result(
-        TOOL, result.OK, "読み手役が確認した記録は、質問・承認する PR・承認資料に合う", outputs={"questions": str(args.questions_out)}
+        TOOL,
+        result.OK,
+        "読み手役が確認した記録は、質問・承認する PR・承認資料に合う",
+        outputs={"questions": str(args.questions_out)},
+        metrics=shown,
     )
 
 
@@ -625,6 +635,10 @@ def _add_reading(sub: Any) -> None:
     c.add_argument("--pr", type=int, required=True, help="承認する PR の番号")
     c.add_argument("--material", type=Path, help="会話のセッションのリリースで present に渡す承認資料のファイル")
     c.add_argument("--questions-out", type=Path, required=True, help="作り直した承認の質問（questions）を書くファイル")
+    c.add_argument("--head", help="承認資料で見た PR の HEAD（違えば止まる）")
+    c.add_argument("--base", help="承認資料で見た PR のマージ先（違えば止まる）")
+    c.add_argument("--title-sha256", help="承認資料で見た PR の題の sha256（違えば止まる）")
+    c.add_argument("--body-sha256", help="承認資料で見た PR の本文の sha256（違えば止まる）")
     c.set_defaults(handler=_reading_check)
 
 

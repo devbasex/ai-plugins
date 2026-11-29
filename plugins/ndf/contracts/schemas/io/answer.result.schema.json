@@ -148,6 +148,20 @@
             ],
             "description": "見た head（list）"
           },
+          "pr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "承認の対象の PR の番号（list）"
+          },
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "承認の対象のマージ先（list）"
+          },
           "reason": {
             "type": [
               "string",

@@ -49,9 +49,14 @@ def _workflow(strategy: Mapping[str, Any], target: Optional[str]) -> tuple[Optio
     holder = release.get("cd")
     if production_merge.DELIVERIES in release:
         listed = release[production_merge.DELIVERIES]
-        rows = [r for r in listed if isinstance(r, Mapping) and r.get("target") == target] if isinstance(listed, list) else []
+        # 検証側（channel が base）の行は同じ target でも本番の CD ではないので、本番チャネルに当たる行だけを照らす
+        rows = (
+            [r for r in listed if production_merge.on_production_channel(r) and r.get("target") == target]
+            if isinstance(listed, list)
+            else []
+        )
         if not rows:
-            return None, f"設定の deliveries に出力の届け先 {target} の行が無く、CD の結果を確かめられない。出力の delivery を直す"
+            return None, f"設定の deliveries に本番の届け先 {target} の行が無く、CD の結果を確かめられない。出力の delivery を直す"
         holder = next((r["result"] for r in rows if isinstance(r.get("result"), Mapping) and r["result"].get("workflow")), None)
     workflow = holder.get("workflow") if isinstance(holder, Mapping) else None
     return (workflow if isinstance(workflow, str) and workflow else None), None

@@ -232,6 +232,26 @@ def test_check_writes_the_rebuilt_question_and_names_what_is_missing(
     assert cli.main(["records", "--cwd", str(repo), "reading", "check", "--file", "entry.json"]) != 0
 
 
+@pytest.mark.parametrize("changed", [[], ["base"], ["head", "body_sha256"]])
+def test_check_returns_the_target_it_read_and_names_what_differs_from_the_material(
+    changed: list, repo: Path, capsys, last_result, monkeypatch, fetched
+) -> None:
+    """`check` は記録と照らした PR の対象を metrics.target に返し、渡した対象と違う項目があれば記録より先にそれで止まる。"""
+    hub = _Hub()
+    monkeypatch.setattr(records_cli, "_repo_hub", lambda repo: hub)
+    target = {"head": HEAD, "base": "main", "title_sha256": reading.sha256("題"), "body_sha256": reading.sha256("本文")}
+    given = {k: ("x" if k in changed else v) for k, v in target.items()}
+    flags = [a for k, v in given.items() for a in (f"--{k.replace('_', '-')}", v)]
+    if changed:  # 対象が違えば、記録を探さない（記録の PR のブランチの git fetch もしない）
+        monkeypatch.setattr(reading, "rows", lambda: pytest.fail("対象が違うのに記録を読んだ"))
+    code = cli.main(
+        ["records", "--cwd", str(repo), "reading", "check", "--gate", "design", "--pr", "7", "--questions-out", "q.json", *flags]
+    )
+    got = last_result(capsys.readouterr().out)
+    assert result.errors(got, code) == [] and got["metrics"]["target"] == target and hub.fetches == 1
+    assert got["items"] == ([{"changed": k} for k in changed] if changed else [{"missing": rd.NO_RECORD}])
+
+
 # --- 読み手役への指示 -----------------------------------------------------------------------------------
 
 
