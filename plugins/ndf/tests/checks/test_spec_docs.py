@@ -403,3 +403,11 @@ def test_the_real_settings_with_legacy_keys_is_checked_after_the_renames(copy):
     (copy.repo / ".ndf" / "mvv.json").write_text(json.dumps(broken), encoding="utf-8")
     found = [f for f in copy.findings() if f.rule == spec_docs.DECL]
     assert [f.detail.split(":")[0] for f in found] == ["/body"]
+
+
+def test_a_reference_to_another_file_is_shown_as_the_json_type_of_its_target():
+    """ほかのファイルへの `$ref` は、結果のスキーマのファイルの位置から解いた参照先の JSON 型で書く（PR 4842 の r1-5）。"""
+    base = f"{spec_model.IO_SCHEMA_DIR}/progress.result.schema.json"
+    assert spec_render.type_word({"$ref": "../../workflow/context.schema.json#/$defs/run"}, base) == "string"
+    assert spec_render.type_word({"$ref": "#/$defs/Suite"}, base) == "Suite"
+    assert spec_render.type_word({"$ref": "missing.schema.json#/$defs/x"}, base) == "x"
