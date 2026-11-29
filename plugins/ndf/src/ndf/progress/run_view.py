@@ -312,16 +312,20 @@ def phase_offered(v: View, s: stages.StageDef) -> bool:
 
 
 def phase_candidates(v: View) -> tuple[stages.StageDef, ...]:
-    """始めてよい未着手の工程を定義の並びの順に返す。フェーズの無い工程（クリーンアップ）は足してそこで止める。
+    """始めてよい未着手の工程を定義の並びの順に返す。フェーズの無い工程（クリーンアップ）でそこで止める。
 
+    フェーズの無い工程は、前の工程がすべて終わっているときだけ（単独で）候補にする。クリーンアップはデプロイのマージと
+    確定仕様化が入力に取る worktree・ブランチを片付けるので、前の工程が待つ間に始めると戻せない。
     フェーズの表を持たない旧形式のスナップショットは、今のとおり定義の並びで最初の終わっていない工程だけを返す。
     """
     out: list[stages.StageDef] = []
+    pending = False
     for s in v.snap.stages:
         if model.is_terminal(stage_state(v, s)):
             continue
         if v.snap.phases is None or s.phase is None:
-            return (*out, s)
+            return tuple(out) if pending else (s,)
+        pending = True
         if phase_offered(v, s):
             out.append(s)
     return tuple(out)

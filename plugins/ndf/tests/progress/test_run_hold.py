@@ -131,8 +131,10 @@ def test_decide_offers_the_stages_whose_required_phases_are_done_in_the_definiti
     _finish(st, tid, *_phase_stages(st, tid, "design"))
     assert _candidates(st, tid)[0] == "実装"
     _finish(st, tid, *_phase_stages(st, tid, "implement"))
-    assert _candidates(st, tid) == ["確定仕様化", "デプロイ", "クリーンアップ"]
-    _finish(st, tid, "確定仕様化", "デプロイ")
+    assert _candidates(st, tid) == ["確定仕様化", "デプロイ"]  # クリーンアップは前の工程が終わるまで候補に入らない
+    _finish(st, tid, "確定仕様化")
+    assert _candidates(st, tid) == ["デプロイ"]
+    _finish(st, tid, "デプロイ")
     assert _candidates(st, tid) == ["クリーンアップ"]
     _finish(st, tid, "クリーンアップ")
     assert _candidates(st, tid) == ["リリース後テスト"]
@@ -228,6 +230,7 @@ def test_a_row_that_waits_at_a_phase_returns_the_hold_from_next_work_and_wait_an
     assert again["metrics"]["held"] == held["metrics"]["held"] == waited["metrics"]["held"] and "next" not in waited
     assert run.wait(st, b, 1.0, sleep=lambda _s: None)["next"]["argv"][2] == "next"  # Env を渡さない wait は待ちを知らない
     assert _lane_kinds(st, pid, "b")[0].count(lane.ROW_HELD) == 1
+    assert not {"デプロイ", "クリーンアップ", "棚卸し"} & set(_started(st, b))  # デプロイが待つ間に片付け・棚卸しを始めない
     with store.transaction(st) as conn:
         lane.end_row(conn, a, "cancelled", "workflow")
     out = lanes.turn(st, b, repo, flowing)
