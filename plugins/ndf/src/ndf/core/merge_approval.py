@@ -278,14 +278,14 @@ def write_revocations(hub: GitHub, revocations: Sequence[Revocation], viewer: Vi
     read: dict[int, list[tuple[Authored, MergeRow]]] = {}
     leaving: dict[int, None] = {}
     others: dict[str, None] = {}
-    applied: list[MergeTarget] = []
+    applied: defaultdict[int, list[MergeTarget]] = defaultdict(list)
     for target, approvals, record_id, unconfirmed in revocations:
         if target.number not in read:
             read[target.number] = list(_unedited_rows(hub.comments(target.number)))
         found = read[target.number]
         if unconfirmed and not _traced(found, target, approvals, record_id):
             continue
-        applied.append(target)
+        applied[target.number].append(target)
         mine = _written_by(found, viewer)
         live = _live_approvals(mine, target)
         holders = _other_holders(found, viewer, target, approvals)
@@ -299,8 +299,7 @@ def write_revocations(hub: GitHub, revocations: Sequence[Revocation], viewer: Vi
             row = MergeRow(REJECTED, REOPEN_BY, target, True, record_id, voids=voids)
             publisher.comment(target.number, render_merge_row(row))
     for number in leaving:
-        revoked = [t for t in applied if t.number == number]
-        hub.dequeue(number, keep=_queued_on_another(hub.repo, number, viewer, read[number], revoked))
+        hub.dequeue(number, keep=_queued_on_another(hub.repo, number, viewer, read[number], applied[number]))
     if others:
         names = "・".join(others)
         raise TrailError(f"取り消す承認の証跡を別のアカウント（{names}）が書いている。承認を書いたアカウントで打ち直す")
