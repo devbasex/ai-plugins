@@ -533,6 +533,11 @@ def parse_worktree_list(text: str) -> list[WorktreeEntry]:
     return [e for e in (_entry(record) for record in text.split("\0\0")) if e is not None]
 
 
+def parse_unwatched_z(text: str) -> list[str]:
+    """`git ls-files -v -z` の出力のうち、`assume-unchanged`（印の英字が小文字）か `skip-worktree`（`S`）が付いたパス。"""
+    return [entry[2:] for entry in text.split("\0") if len(entry) > 2 and (entry[0].islower() or entry[0] == "S")]
+
+
 def parse_status_z(text: str) -> list[str]:
     """`git status --porcelain -z` の出力のパス。改名と複製（状態の先頭が `R`・`C`）は続く項目の変更前のパスも並べる。"""
     fields = text.split("\0")
@@ -900,6 +905,12 @@ class Git:
 
         比べるのは git なので、Git 属性の改行の変換などチェックアウトの規則を通す（変えていない旧版は含まない）。"""
         return parse_status_z(self.run("status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all", "--", *paths))
+
+    def unwatched_among(self, *paths: str) -> list[str]:
+        """`paths` のうち、インデックスで作業ツリーの変更の検出を省く印（`assume-unchanged`・`skip-worktree`）が付いたもの。
+
+        印の付いたパスの変更は `changed_among`（`git status`）に現れないので、HEAD と同じかをそこから判断できない。git の起動は 1 回。"""
+        return parse_unwatched_z(self.run("ls-files", "-v", "-z", "--", *paths))
 
     def worktrees(self) -> list[WorktreeEntry]:
         """このリポジトリの worktree の一覧（先頭はメインディレクトリ）。"""

@@ -15,6 +15,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
 from ndf import contracts
+from ndf.adapters import git as git_adapter
 from ndf.adapters import git_layout
 from ndf.checks import spec_model
 from ndf.contracts import internal
@@ -948,7 +949,7 @@ def test_other_content_at_a_path_not_compared_by_git_is_not_overwritten_after_th
         d.mkdir(parents=True)
     _write(wt, "手で書いた\n".encode())  # 照合の後に権限を直した、未コミットかもしれない編集
     target = requirements_stage.MoveTarget(main_dir, tmp_path, wt, f"{wt}#x", (MOVED,))
-    target.__dict__["_status"] = (frozenset(), frozenset({MOVED}))  # 照合の時点では検査を通らなかった
+    target.__dict__["_status"] = requirements_stage._Checked(frozenset(), frozenset({MOVED}), {})  # 照合の時点では検査を通らなかった
 
     class Stopped(Exception):
         pass
@@ -962,6 +963,66 @@ def test_other_content_at_a_path_not_compared_by_git_is_not_overwritten_after_th
         with pytest.raises(Stopped):
             requirements_stage._write_worktree(place, BODY)
     assert (wt / MOVED).read_bytes() == "手で書いた\n".encode()
+
+
+# --- 照合の後の編集・変更の検出を省く印（PR 4853 のレビュー r6-1・r6-2） ---------------------------------------------
+
+
+class _FakeGit:
+    """git を起動せずに `MoveTarget._status` を照らす（`status` は変更なし、`ls-files` は `unwatched` を返す）。"""
+
+    unwatched: tuple[str, ...] = ()
+
+    def __init__(self, cwd):
+        pass
+
+    def changed_among(self, *paths):
+        return []
+
+    def unwatched_among(self, *paths):
+        return [p for p in paths if p in self.unwatched]
+
+
+def _stopping(monkeypatch):
+    class Stopped(Exception):
+        pass
+
+    def stop(place, why):
+        raise Stopped(why)
+
+    monkeypatch.setattr(requirements_stage, "_return_stash", stop)
+    return Stopped
+
+
+def test_a_file_edited_after_the_status_check_is_not_overwritten(tmp_path, monkeypatch):
+    main_dir, stash_dir, wt = tmp_path / "main", tmp_path / "stash", tmp_path / "wt"
+    for d in (main_dir, stash_dir):
+        d.mkdir(parents=True)
+    _write(wt, OLD)  # 照合の時点ではコミット済みの旧版
+    monkeypatch.setattr(requirements_stage, "Git", _FakeGit)
+    target = requirements_stage.MoveTarget(main_dir, tmp_path, wt, f"{wt}#x", (MOVED,))
+    assert target.dirty == frozenset() and target.unchecked == frozenset()
+    _write(wt, "照合の後に手で書いた\n".encode())  # 先の要求仕様書を移している間の、利用者の編集
+    stopped = _stopping(monkeypatch)
+    with requirements_stage.worker_paths.open_workdir(main_dir) as main, requirements_stage.worker_paths.open_workdir(stash_dir) as stash:
+        place = requirements_stage._Place(None, "m", MOVED, hashlib.sha256(BODY).hexdigest(), target, main, stash)
+        with pytest.raises(stopped):
+            requirements_stage._write_worktree(place, BODY)
+    assert (wt / MOVED).read_bytes() == "照合の後に手で書いた\n".encode()
+
+
+def test_a_path_marked_to_skip_change_detection_is_listed_as_unchecked(tmp_path, monkeypatch):
+    wt = tmp_path / "wt"
+    _write(wt, "assume-unchanged の下で手で書いた\n".encode())
+    monkeypatch.setattr(_FakeGit, "unwatched", (MOVED,))
+    monkeypatch.setattr(requirements_stage, "Git", _FakeGit)
+    target = requirements_stage.MoveTarget(tmp_path, tmp_path, wt, f"{wt}#x", (MOVED,))
+    assert target.unchecked == {MOVED} and target.dirty == frozenset()
+
+
+def test_ls_files_tags_for_skipped_change_detection_are_read():
+    out = "H a.md\0h b.md\0S c.md\0s d.md\0? e.md\0"
+    assert git_adapter.parse_unwatched_z(out) == ["b.md", "c.md", "d.md"]
 
 
 @pytest.mark.parametrize(("body", "found"), [(BODY, True), (b"# edited\n", False)])

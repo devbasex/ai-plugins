@@ -226,7 +226,7 @@ class MoveTarget:
 
     `worktree_id` は移送先の識別子（パスと、管理領域に置いた登録ごとの値 `REGISTRATION`）で、進捗に記録し、再開と完了の判定を
     移送した worktree に結び付ける（同じパスに作り直した worktree を、移送を終えた場所と取り違えない）。git はここでは、メインディレクトリの
-    コミット済みの内容をまとめて読む `cat-file` と、移送先に記録と違う同名のファイルがあるときの `status` を、要ったときに 1 回ずつだけ打つ。
+    コミット済みの内容をまとめて読む `cat-file` と、移送先に記録と違う同名のファイルがあるときの `status` と `ls-files` を、要ったときに 1 回ずつだけ打つ。
     """
 
     main_dir: Path
@@ -241,27 +241,55 @@ class MoveTarget:
         return dict(zip(self.paths, Git(self.main_dir).blobs(*(f"HEAD:{p}" for p in self.paths))))
 
     @functools.cached_property
-    def _status(self) -> tuple[frozenset[str], frozenset[str]]:
-        """移送先で HEAD と違うパスと、git で照らさなかったパスの組。
+    def _status(self) -> _Checked:
+        """移送先の全パスを一度だけ照らした結果（`_Checked`）。
 
-        git は渡したパスのファイルを呼んだ利用者の権限で読むので、渡す前に全パスを `_git_may_read` で確かめ、通ったパスだけを
-        1 回の `status` で照らす。通らなかったパスは照らさずに `unchecked` へ入れる。"""
-        safe = _git_may_read(self.worktree, self.paths)
-        changed = frozenset(Git(self.worktree).changed_among(*safe)) if safe else frozenset()
-        return changed, frozenset(self.paths) - frozenset(safe)
+        git は渡したパスのファイルを呼んだ利用者の権限で読むので、渡す前に全パスを `_git_may_read` で確かめ、その時点のファイルの状態を
+        残す。通ったパスだけを 1 回の `status` で照らし、検出を省く印の付いたパスを 1 回の `ls-files` で探す。通らなかったパスと
+        印の付いたパスは、HEAD と同じかを判断できないので `unchecked` へ入れる。"""
+        safe, seen = _git_may_read(self.worktree, self.paths)
+        changed: frozenset[str] = frozenset()
+        unwatched: frozenset[str] = frozenset()
+        if safe:
+            git = Git(self.worktree)
+            changed = frozenset(git.changed_among(*safe))
+            unwatched = frozenset(git.unwatched_among(*safe))
+        return _Checked(changed, (frozenset(self.paths) - frozenset(safe)) | unwatched, seen)
 
     @property
     def dirty(self) -> frozenset[str]:
         """移送先で HEAD と違うパス（`Git.changed_among`。チェックアウトの規則を通すので、変えていない旧版は含まない）。"""
-        return self._status[0]
+        return self._status.dirty
 
     @property
     def unchecked(self) -> frozenset[str]:
-        """照合の時点で検査を通らず、git で HEAD と照らさなかったパス。
+        """照合の時点で HEAD と同じかを git で判断できなかったパス。
 
-        後から検査を通るようになっても、未コミットの別の内容があるかは分からないので、`_write_worktree` は記録と違う内容があれば
-        上書きせずに止まる（照らし直すために git を打ち直さない）。"""
-        return self._status[1]
+        検査を通らず git に照らさせなかったパスと、インデックスで変更の検出を省く印（`assume-unchanged`・`skip-worktree`）が
+        付いていて `status` に変更が現れないパスである。後から検査を通るようになっても、未コミットの別の内容があるかは分からないので、
+        `_write_worktree` は記録と違う内容があれば上書きせずに止まる（照らし直すために git を打ち直さない）。"""
+        return self._status.unchecked
+
+    def seen(self, path: str) -> Optional[tuple[int, ...]]:
+        """照合の直前に見た `path` のファイルの状態（`_state_of`）。無かったか親が無ければ None。"""
+        return self._status.seen.get(path)
+
+
+@dataclass(frozen=True)
+class _Checked:
+    """`MoveTarget._status` の結果。`seen` は git に照らさせる直前のファイルの状態で、照合の結果をその状態に結び付ける。
+
+    照合の後にファイルが変われば（利用者が後続の要求仕様書を編集したなど）、`dirty` に無いことは今の内容を表さないので、
+    `_write_worktree` は `seen` と今の状態が違えば上書きせずに止まる。"""
+
+    dirty: frozenset[str]
+    unchecked: frozenset[str]
+    seen: Mapping[str, Optional[tuple[int, ...]]]
+
+
+def _state_of(st: Optional[os.stat_result]) -> Optional[tuple[int, ...]]:
+    """ファイルの内容が変われば変わる stat の値の組（inode・サイズ・更新と変更の時刻）。無ければ None。"""
+    return None if st is None else (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
 def move_target(main_dir: Path, to: Path, paths: Sequence[str]) -> MoveTarget:
@@ -389,31 +417,36 @@ def _worktree_dir(worktree: Path, path: str, *, create: bool) -> Iterator[Option
         yield wd
 
 
-def _git_may_read(worktree: Path, paths: Sequence[str]) -> tuple[str, ...]:
-    """`paths` のうち、移送先の親と既存のファイルが順 4 と同じ検査を通るもの（git に読ませてよいもの）。
+def _git_may_read(worktree: Path, paths: Sequence[str]) -> tuple[tuple[str, ...], dict[str, Optional[tuple[int, ...]]]]:
+    """`paths` のうち、移送先の親と既存のファイルが順 4 と同じ検査を通るもの（git に読ませてよいもの）と、通ったパスの今の状態。
 
     親ごとに 1 回、`_worktree_dir` で開いて `check_unshared` で確かめ、既存のファイルは `check_readable(trusted=True)` で
-    `read_bytes(trusted=True)` と同じ検査を本文を読まずに行う。親が無いパスは読むファイルが無いので通す。どちらかが外れたパスは返さない。"""
+    `read_bytes(trusted=True)` と同じ検査を本文を読まずに行う。親が無いパスは読むファイルが無いので通す。どちらかが外れたパスは返さない。
+    状態（`_state_of`）は git に照らさせる前に読むので、照らしている間の変更も、順 4 で今の状態と比べれば違いとして現れる。"""
     by_parent: dict[PurePosixPath, list[str]] = {}
     for path in paths:
         by_parent.setdefault(PurePosixPath(path).parent, []).append(path)
     safe: list[str] = []
+    seen: dict[str, Optional[tuple[int, ...]]] = {}
     for group in by_parent.values():
         try:
             with _worktree_dir(worktree, group[0], create=False) as wd:
                 if wd is None:
                     safe.extend(group)
+                    seen.update(dict.fromkeys(group))
                     continue
                 worker_paths.check_unshared(wd)
                 for path in group:
+                    name = PurePosixPath(path).name
                     try:
-                        worker_paths.check_readable(wd, PurePosixPath(path).name, trusted=True)
+                        worker_paths.check_readable(wd, name, trusted=True)
+                        seen[path] = _state_of(worker_paths.entry_state(wd, name))
                     except _FAILURES:  # noqa: NDF401 ファイル: 検査を通らないファイルは git に読ませない（順 4 が照らしていないパスとして扱う）
                         continue
                     safe.append(path)
         except _FAILURES:  # noqa: NDF401 ファイル: 差し替えられる親の下のパスは git に読ませない（順 4 が照らしていないパスとして扱う）
             continue
-    return tuple(safe)
+    return tuple(safe), seen
 
 
 def _last_step(st: store.Store, machine_id: str, path: str, sha256: str) -> tuple[Optional[MoveStep], Optional[str]]:
@@ -573,8 +606,9 @@ def _write_worktree(place: _Place, data: bytes) -> None:
     親は worktree の根の記述子からリンクをたどらずに開く。開いたら、既存のファイルを読む前に 1 回、親から根までをほかの利用者が
     差し替えられないことを確かめ（`check_unshared`。外れれば書かずに戻して止まる）、書き込みにも同じ記述子を使う。
     既存のファイルは種類とオーナーを開く前に確かめる。
-    記録と違う既存のファイルは、git で HEAD と違うと分かったときと、照合の時点で検査を通らず git で照らしていないとき
-    （`MoveTarget.unchecked`。後から権限が直っても未コミットの編集かどうか分からない）に、上書きせずに戻して止まる。
+    記録と違う既存のファイルは、次のどれかのときに上書きせずに戻して止まる。git で HEAD と違うと分かったとき。照合の時点で
+    git で HEAD と同じかを判断できなかったとき（`MoveTarget.unchecked`。検査を通らなかったパスと、変更の検出を省く印の付いたパス）。
+    照合の後にファイルの状態が変わったとき（`MoveTarget.seen`。照合の結果は今の内容を表さない）。
     新しい本文は所有者だけが読める権限で書き、置き換える旧版のアクセス権を引き継がない（移送元より読める人を広げない）。"""
     with _worktree_dir(place.target.worktree, place.path, create=True) as wd:
         assert wd is not None
@@ -585,6 +619,8 @@ def _write_worktree(place: _Place, data: bytes) -> None:
                 _return_stash(place, f"作業場所 {place.target.worktree} の同じパスの別の内容を、git でコミット済みか照らせなかった")
             if place.path in place.target.dirty:
                 _return_stash(place, f"作業場所 {place.target.worktree} の同じパスに未コミットの別の内容がある")
+            if _state_of(worker_paths.entry_state(wd, place.name)) != place.target.seen(place.path):
+                _return_stash(place, f"作業場所 {place.target.worktree} の同じパスが、コミット済みかを照らした後に変わった")
         if current != data:
             worker_paths.write_file(wd, place.name, data.decode("utf-8"), owner_only=True)
     _record_move(place, MoveStep.WRITTEN)
