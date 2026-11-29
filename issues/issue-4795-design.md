@@ -241,6 +241,24 @@ workflow がマージする場合も、マージの起動のしかたは利用�
   - 先の実行が失敗で終わっていれば、2 回目が起動の要求を送る
   - 先の実行が成功で終わり、PR がキューに無く未マージなら、起動の要求を送る。PR がマージ済みでも成功で終わった実行が無ければ、起動の要求を送る
 
+**起動した実行の特定と結果の受け取り**: 会話のセッションは、起動した実行が終わった後に、マージまで済んだか、承認を取り直す必要があるかを知る必要がある。起動の結果だけでは、どの実行が自分の起動か分からず、承認の後の手順が途中で止まる。そこで、`dispatch-merge` は起動した実行を特定して返し、その実行の終わりを待って結果を返す経路を持つ。
+
+- 起動の要求には、応答に実行の ID と URL を返す指定（`return_run_details: true`）を入れる。応答の `workflow_run_id` と `html_url` を、`outputs.run_id`・`outputs.run_url` で返す（[GitHub REST API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event) ）。`running`・`done` でも、一覧で見つけた実行の ID と URL を同じ項目で返す
+  - 応答が実行の ID を持たない（この指定を受けない GitHub Enterprise Server など）ときは、`outputs.run_id` を返さずに `dispatched` で終える。次の `--wait-run` を打てないので、`next` には同じ `dispatch-merge` のコマンドを入れる。打ち直すと一覧から同じ承認の実行を見つけ、`running` と実行の ID を返す（上の表）
+- `dispatched` と `running` の結果は、`next` に `ndf release-steps dispatch-merge --repo <R> --pr <N> --approval <ID> --wait-run <実行の ID>` を返す。会話のセッションは、これを待ちのコマンドとして背景で 1 回起動する（`waiting.md` の待ち方）
+- `--wait-run` は起動の要求を送らない。指定した実行が完了するまで、実行の状態を読む（`GET /repos/{repo}/actions/runs/{実行の ID}`）。待つ上限は、`ndf ci watch` と同じく `contracts/templates/params.json` の `ci_budget` の既定の秒にする。完了したら、PR の状態と実行の結論で次のとおり返す
+
+  | 実行の結論と PR の状態 | 返すもの |
+  | --- | --- |
+  | `success` で PR がマージ済み | `OK`・`outputs.dispatch: done` |
+  | `cancelled`（同じ承認の後の実行に置き換わった） | 上の表の打ち直しと同じく同じ承認の実行を引き直し、残っていればその実行をそのまま待つ |
+  | それ以外で PR が未マージ | `dispatch-merge` の起動の前と同じ判定で、承認が今も有効かを見る。有効でなければ `approval_stale` と `outputs.stale`。有効なら `stopped`（実行の URL を理由に書く）と、`next` に `--wait-run` を付けない `dispatch-merge`（上の表で起動し直すかを決める） |
+  | 待つ上限に当たった | `stopped`（`ci_pending`）と、`next` に同じ `--wait-run` |
+
+  - CD の `outputs.stale` は Actions の実行の記録にしか残らず、会話のセッションからは読めない。`--wait-run` は、CD と同じ関数で自分で判定し直して `outputs.stale` を返すので、実行の記録を読まずに手順 4 の表へ進める
+- `outputs.run_id`（整数）と `outputs.run_url`（文字列）は、`result.schema.json` の `outputs` に足す
+- 試験では、起動の応答の実行の ID が `outputs.run_id` と `next` の `--wait-run` に入ること、`--wait-run` が実行の結論と PR の状態ごとに上の表のとおり返すことを確かめる。待ちは偽の時計で進め、本物の時間を待たない
+
 **リポジトリと PR 番号の固定**: `present` は、提示に使ったベースリポジトリ（`--repo` か、メインディレクトリの設定のリモートから解決した PR のベースリポジトリ）と PR 番号を、自分と `answer` が返すすべてのコマンドに `--repo <ベースリポジトリ> --pr <番号>` で入れる。対象は、回答のコマンド（`answer`）、写しを補うコマンド（`answer --resume`）、マージのコマンド（`ndf ci merge`・`dispatch-merge`）である。
 
 - 省くと、各コマンドは作業場所の `origin` からリポジトリを解決する。`origin` がフォークの作業場所では、フォークの同じ番号の PR を参照し、上流の PR への承認を記録できず、承認した上流の PR もマージしない
@@ -610,7 +628,7 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
 3. `answer`（`--resume` を含む）か手順 1 の `present` が `OK` で、`outputs.state` が `approved` のときだけ、`outputs.merger` で分けて進める。`rejected` のときと、止まったときは、マージのコマンドを打たない
    - この条件を手順に置くのは、`ndf ci merge` が承認の要らない判定（届け先が手動の行だけで、本番へ自動で反映されない）では証跡を読まずにマージするためである（`ci_cli.py` の `_approved_by`）。却下の写しを書いても、手順 3 を打てばマージされる
    - `workflow`: 承認のコメントで workflow がマージするので、何も打たない
-   - `workflow_dispatch`: 結果の `next`（`ndf release-steps dispatch-merge --repo <ベースリポジトリ> --pr <番号> --approval <回答の正本のコメントの ID>`）を打つ。同じ承認で打ち直しても、起動済みの実行があれば起動し直さない（「`dispatch-merge` の打ち直し」）。`next` が無ければ（`merge_on` を書かない設定）、`release-workflow.md` の手順 4 のとおり `gh workflow run <cd.workflow> -f step=merge -f pr=<番号>` を打つ（「従来のテンプレートからの移行」）
+   - `workflow_dispatch`: 結果の `next`（`ndf release-steps dispatch-merge --repo <ベースリポジトリ> --pr <番号> --approval <回答の正本のコメントの ID>`）を打つ。同じ承認で打ち直しても、起動済みの実行があれば起動し直さない（「`dispatch-merge` の打ち直し」）。結果が `dispatched` か `running` なら、`next` の `--wait-run` を背景で打ち、その結果が `done` なら終える。`approval_stale` か `stopped` なら手順 4 の表へ進む（「起動した実行の特定と結果の受け取り」）。`next` が無ければ（`merge_on` を書かない設定）、`release-workflow.md` の手順 4 のとおり `gh workflow run <cd.workflow> -f step=merge -f pr=<番号>` を打つ（「従来のテンプレートからの移行」）
    - `ndf_ci_merge`: 結果の `next` に入った、次の形のコマンドを打つ。`present` と `answer` が組んで返すので、会話のセッションは引数を組み立てない
 
    ```text
@@ -649,7 +667,9 @@ CD の workflow の承認の判定（`release-steps approval-check` と、`relea
    | `answer` が提示の書き手の違いで `TrailError` | 提示を別のアカウントが書いた | マージを打つ token と同じアカウントで、同じ資料の `present` を打ち直す（新しく提示され、手順 2） |
    | `answer` が「問うた後に別の回答が記録された」で `TrailError` | 結果を受け取れなかった回答を再送する間に、利用者が別の回答を記録した | 同じ資料で手順 1 の `present` を打ち直し、記録済みの回答（`outputs.state`）を利用者に伝える。利用者が回答を改めるときは `present --reask` の `routes` で手順 2 |
 | `answer`（却下）がキューから外せずに `TrailError` | 却下は記録した。PR がキューに残っている | 結果の `next`（却下への `answer --resume`）に `--by user` を足して打つ |
-   | 会話のセッションが工程の外で起動した CD（`release-steps merge`）が、`outputs.stale: mvv` を返して承認待ち | 更新の前の MVV 判定か、判定の後に設定が変わった MVV 判定しか無い。工程の外なので、MVV 判定を取り直す工程が無い | `release-steps materials` を今と同じ引数に `--out <ファイル>` を添えて打ち、`ndf document-rebuild gate` で質問を組み直す。`present --material <ファイル>` で提示し、手順 2 で利用者の回答（`--by user`）を取る |
+   | `dispatch-merge`（`--wait-run` を含む）が `approval_stale` と `outputs.stale: user` | 承認の後に HEAD・マージ先・設定の版のどれかが変わった | 上の「`ndf ci merge` が `approval_stale`」の行と同じく、資料と質問を作り直して提示し、手順 2 で回答を取り直す |
+| `dispatch-merge`（`--wait-run` を含む）が `stopped`（`approval_stale` 以外） | 実行が失敗したか、待つ上限に当たった | 結果の `next` を打つ（失敗なら起動し直すかを決める `dispatch-merge`、上限なら同じ `--wait-run`） |
+| 会話のセッションが工程の外で起動した CD（`release-steps merge`）が、`outputs.stale: mvv` を返して承認待ち（`dispatch-merge` の経路では `--wait-run` が同じ `outputs.stale: mvv` を返す） | 更新の前の MVV 判定か、判定の後に設定が変わった MVV 判定しか無い。工程の外なので、MVV 判定を取り直す工程が無い | `release-steps materials` を今と同じ引数に `--out <ファイル>` を添えて打ち、`ndf document-rebuild gate` で質問を組み直す。`present --material <ファイル>` で提示し、手順 2 で利用者の回答（`--by user`）を取る |
 
 
 ## 処理の流れ
@@ -836,7 +856,7 @@ sequenceDiagram
 ## 影響と危険
 
 - **働く範囲**: NDF の製品全体（利用先のリポジトリでも働く）。ai-plugins 自身では、版上げの PR の質問の文と証跡は変わらない。版を上げない `main` 宛ての PR では、`release-steps answer` が写しを 1 件足す
-- **プロジェクトごとに違うもの**: 設定（`branch_strategy.release` の `form`・`tag`・`github_release`・`cd`（新しい `merge_on` を含む）・`deliveries`、`approval.via`・`merge.actor`・`merge.method`・`merge.commit`・`release_strategy`、`ci.required_checks`）で受ける。プロジェクトごとの値を受ける引数は足さない。足す引数（`answer` の `--presentation`・`--after`・`--resume`・`--judged-base`・`--judged-config`、`present` の `--reask`、`dispatch-merge` の `--approval`）は、`present`・`answer`・MVV 判定の経路が返すコマンドに入る値だけである
+- **プロジェクトごとに違うもの**: 設定（`branch_strategy.release` の `form`・`tag`・`github_release`・`cd`（新しい `merge_on` を含む）・`deliveries`、`approval.via`・`merge.actor`・`merge.method`・`merge.commit`・`release_strategy`、`ci.required_checks`）で受ける。プロジェクトごとの値を受ける引数は足さない。足す引数（`answer` の `--presentation`・`--after`・`--resume`・`--judged-base`・`--judged-config`、`present` の `--reask`、`dispatch-merge` の `--approval`・`--wait-run`）は、`present`・`answer`・MVV 判定の経路が返すコマンドに入る値だけである
 - **当たるモード**: リリース承認ゲートを持つモード（`standard`・`light` ほか）
 - **壊れうる箇所**:
   - `release-steps answer` を呼ぶ既存の経路（オーガナイザーのまとめたリリース・`waiting.md` の手順）で、結果の `outputs` が増え、同じ回答の打ち直しが正本を重ねなくなる。読む側は `state` だけを読むので影響しない。実装で呼び出し元を検索して確かめる
