@@ -109,7 +109,7 @@ def mark_file(worktree: Git) -> Path:
 
 def _has_old_mark(worktree: Git) -> bool:
     """前の位置（worktree の git ディレクトリ）のマーカーがあるか。あれば複製先は前の用意が作ったものである。"""
-    return (Path(worktree.run("rev-parse", "--absolute-git-dir").strip()) / MARK).is_file()
+    return (places.git_dir(worktree.cwd if worktree.cwd is not None else Path.cwd()) / MARK).is_file()
 
 
 def _refuse_links(*paths: Path) -> None:

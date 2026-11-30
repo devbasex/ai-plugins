@@ -692,21 +692,26 @@ plugins/ndf/
 
 満たす決定: 決定 3、受け入れ条件 #4243-1・5・6、I2・I3
 
-この詳細設計では、設計書の「構成要素」の検査 `places` の 3 つの形（(1) 表の列 `root`・`path` を読む、(2) git の共通ディレクトリを求める、(3) 保存先の表に無い NDF のパスを文字列リテラルで直に書く）を、`src/ndf/` の Python のファイルの構文木で見つける。見るのは呼び出し・パスの連結・文字列リテラルだけで、変数の値は追わない。
+この詳細設計では、設計書の「構成要素」の検査 `places` の 3 つの形（(1) 表の列 `root`・`path` を読む、(2) git の共通ディレクトリを求める、(3) 保存先の表に無い NDF のパスを文字列リテラルで直に書く）を、`src/ndf/` の Python のファイルの構文木で見つける。
+
+詳細設計では 4 つ目の形として、(4) 追跡しない保存先のパスを、自分で求めた起点に文字列リテラルで足す形も見つける。worktree の根は git の引数を使わずに求められるので、(2) だけでは受け入れ条件 #4243-6 を満たせないためである。
+
+見るのは呼び出し・パスの連結・文字列リテラルだけで、変数の値は追わない。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `check` | `src/ndf/checks/places.py` | 新設 | `check(scope: Scope, rules: dict[str, Any]) -> list[Finding]` | 例外のモジュールの外で、3 つの形を見つけて違反にする |
+| `check` | `src/ndf/checks/places.py` | 新設 | `check(scope: Scope, rules: dict[str, Any]) -> list[Finding]` | 例外のモジュールの外で、4 つの形を見つけて違反にする |
 | `_table_reads` | `src/ndf/checks/places.py` | 新設 | `_table_reads(tree: ast.Module) -> list[int]` | 表 `locations` の列 `root`・`path` を読む呼び出しの行を返す |
 | `_git_dir_reads` | `src/ndf/checks/places.py` | 新設 | `_git_dir_reads(tree: ast.Module) -> list[int]` | 共通ディレクトリか worktree ごとの git ディレクトリを求める形の行を返す |
-| `_unlisted_paths` | `src/ndf/checks/places.py` | 新設 | `_unlisted_paths(tree: ast.Module, rows: Sequence[str]) -> list[int]` | 直に書いた NDF のディレクトリのパスのうち、表の行 `rows`（相対パス）に当たらない行を返す |
+| `_unlisted_paths` | `src/ndf/checks/places.py` | 新設 | `_unlisted_paths(tree: ast.Module, folders: Collection[str], files: Collection[str]) -> list[int]` | 直に書いた NDF のディレクトリのパスのうち、保存先の行 `folders` にもファイルの行 `files` にも当たらない行を返す |
+| `_joined_untracked_paths` | `src/ndf/checks/places.py` | 新設 | `_joined_untracked_paths(tree: ast.Module, folders: Collection[str], files: Collection[str]) -> list[int]` | 追跡しない保存先 `folders`・ファイル `files` のパスを、起点の後ろに直に足す行を返す |
 | `_table_shape` | `src/ndf/checks/places.py` | 新設 | `_table_shape(rows: Sequence[Mapping[str, Any]]) -> list[str]` | 表 `locations` の行どうしの 3 つの決まり（「保存先の表」）に合わない行の id と理由を返す |
 
 - `check`
   - 事前条件: `scope` は検査が集めたプラグインのファイルを持つ（`run.SELECTED_RULES` の規則と同じ渡し方）
-  - 事後条件: 違反ごとに、ファイル・行・違反の 4 種類（表を読む・git ディレクトリを求める・行の無いパスを書く・表の行どうしの決まり）のどれかを持つ `Finding` がある。例外のモジュールのファイルには、その形の違反が無い
+  - 事後条件: 違反ごとに、ファイル・行・違反の 5 種類（表を読む・git ディレクトリを求める・行の無いパスを書く・追跡しないパスを起点に足す・表の行どうしの決まり）のどれかを持つ `Finding` がある。例外のモジュールのファイルには、その形の違反が無い
   - 副作用: 無い（ファイルを読むだけ）
 
 ### 処理の手順
@@ -719,19 +724,22 @@ plugins/ndf/
 | `_git_dir_reads` | 属性 `common_dir` の呼び出し（`x.common_dir()`）。次の行の形を除く | 違反 |
 | `_git_dir_reads` | 受け手の名前が `places` の呼び出し（`places.common_dir(...)`） | 違反にしない |
 | `_git_dir_reads` | 文字列リテラル `--git-common-dir`・`--absolute-git-dir` | 違反 |
-| `_unlisted_paths` | 文字列リテラル 1 つか、`/`・`+`・`os.path.join`・`Path(...)` で続く文字列リテラル（`identity.FIXED_WORDS["ndf_settings_dir"]` も含む）をつないだ相対パスで、先頭の要素が `.ndf`・`.worktrees`・`.cross_refactoring`・`.ndf-evidence` のどれかであり、下の「行に当たる」を満たさない | 違反 |
-| `_unlisted_paths` | 変数・関数の返り値の所 | そこまでのリテラルだけをつないで判定する。docstring は見ない |
+| `_unlisted_paths` | 文字列リテラル 1 つか、`/`・`+`・f 文字列・`os.path.join`・`Path(...)`・`joinpath` で続く文字列リテラル（`identity.FIXED_WORDS["ndf_settings_dir"]` も含む）をつないだ相対パスで、先頭の要素が `.ndf`・`.worktrees`・`.cross_refactoring`・`.ndf-evidence` のどれかであり、下の「行に当たる」を満たさない | 違反 |
+| `_unlisted_paths` | 変数・関数の返り値の所 | そこまでのリテラルだけをつないで判定する。後ろに続くリテラルは、先頭の `/` を除いて別に判定する。docstring は見ない |
+| `_joined_untracked_paths` | 変数・関数の返り値の後ろに続くリテラルをつないだパスが、`tracked` が偽の `locations` の行の `path` と同じかその下にある。または `tracked` が偽の `ndf-files.json` の行のパスと同じ | 違反 |
+| `_joined_untracked_paths` | 追跡する設定のパス（`top / ".ndf" / "project.json"` など）、起点の無いリテラル（`".ndf/tmp/x"`） | 違反にしない |
 
 - 「行に当たる」は次のどれかである。つないだパスが `.ndf` そのものか、`.ndf` 以外の `locations` の行の `path` と同じかその下にある。または `ndf-files.json` の行のパス（`<locations の path>/<ndf-files の path>`）と同じである。`.ndf/project.json` のような今の設定の読みは行があるので違反にならない
+- 「行に当たる」パスでも、追跡しない保存先のパスを起点の後ろに足せば `_joined_untracked_paths` の違反になる。たとえば `Git(cwd).toplevel() / ".ndf" / "var"` は、linked worktree から打つとメインディレクトリと別の場所を指すので落とす。追跡する設定は worktree ごとのファイルを読むので通す
 - 呼び出し元は `from ndf.core import places` の形で読み込み、`places.common_dir(...)` と書く。別の名前で読み込んだ呼び出しは違反になる
-- 例外のモジュールは、1 つ目の形が `ndf.core.places`・`ndf.place_paths`（列 `path` を読む 1 か所。`places` を読めない層と hook へも同じ読みを渡す）と `ndf.checks` の下（表の形を検査するために表を読む）、3 つ目の形が 1 つ目と同じ、2 つ目の形が設計書の例外の表の 5 つ（`ndf.adapters.git`・`ndf.core.places`・`ndf.core.legacy_store`・`ndf.adapters.launch_approval`・`ndf.domains.crossrefactor.workspace`）である
+- 例外のモジュールは、1 つ目の形が `ndf.core.places`・`ndf.place_paths`（列 `path` を読む 1 か所。`places` を読めない層と hook へも同じ読みを渡す）と `ndf.checks` の下（表の形を検査するために表を読む）、3 つ目と 4 つ目の形が 1 つ目と同じ、2 つ目の形が設計書の例外の表の 5 つ（`ndf.adapters.git`・`ndf.core.places`・`ndf.core.legacy_store`・`ndf.adapters.launch_approval`・`ndf.domains.crossrefactor.workspace`）である
 - 繰り返しはファイルの数で終わる。ファイルごとに構文木を 1 回作る
 
 ### 内部のデータと定数
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| 例外のモジュール | 設定値（3 つの形ごとのモジュール名の配列） | `src/ndf/checks/rules.json` の `places` の `params`（`table_exempt`・`git_dir_exempt`・`path_exempt`） | 上の箇条の値 |
+| 例外のモジュール | 設定値（形ごとのモジュール名の配列。4 つ目の形は `path_exempt` を使う） | `src/ndf/checks/rules.json` の `places` の `params`（`table_exempt`・`git_dir_exempt`・`path_exempt`） | 上の箇条の値 |
 | 規則の名前 | 定数 | `src/ndf/checks/places.py` の `RULE`（`experimental.py` と同じく、モジュール名から作る） | `places` |
 
 ### 異常系の処理
@@ -753,7 +761,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `check` | 置き換えた後の `src/ndf/` で違反が 0 件 | `facts.value("locations", x, "env")` を違反にしない。例外のモジュールの中の `common_dir()` を違反にしない。例外でないモジュールの `places.common_dir(cwd)` を違反にしない。行のある `.ndf/project.json` と、`.ndf-statusline.lock` のような別の名前を違反にしない | 呼び出し元に `facts.value("locations", "worktrees", "path")`・`Git(cwd).common_dir()`・`"--absolute-git-dir"`・`top / ".ndf" / "new-store"` を足すと落ちる。`rules.json` に無いモジュール名を書くと落ちる |
+| `check` | 置き換えた後の `src/ndf/` で違反が 0 件 | `facts.value("locations", x, "env")` を違反にしない。例外のモジュールの中の `common_dir()` を違反にしない。例外でないモジュールの `places.common_dir(cwd)` を違反にしない。行のある `.ndf/project.json` と、`.ndf-statusline.lock` のような別の名前を違反にしない。起点の無い `".ndf/tmp/x"` を違反にしない | 呼び出し元に `facts.value("locations", "worktrees", "path")`・`Git(cwd).common_dir()`・`"--absolute-git-dir"`・`top / ".ndf" / "new-store"`・`f"{top}/.ndf/new-store"`・`top / ".ndf" / "var"` を足すと落ちる。`rules.json` に無いモジュール名を書くと落ちる |
 | `_table_shape` | 今の表で 0 件 | `class` の無い `state` の行を違反にしない | 起点 `main` で `tracked` が偽の行から `class` を消す・`ignored_by` に表に無い id か、自分も `ignored_by` を持つ行の id を書く・子のパスを親の外にすると落ちる |
 
 ## 手順書・用語集・README
