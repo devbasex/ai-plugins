@@ -9,8 +9,21 @@ from pathlib import Path
 
 import pytest
 
+from ndf.adapters import git
 from ndf.core.converge import oscillation
-from ndf.domains.crossreview import carry, cli, drive, leftover, leftover_decide, prior_decide, report_decide, store, threads
+from ndf.domains.crossreview import (
+    carry,
+    cli,
+    drive,
+    leftover,
+    leftover_decide,
+    prior_decide,
+    report_decide,
+    round_scope,
+    scope_decide,
+    store,
+    threads,
+)
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.journal import FindingJournal
 
@@ -567,3 +580,45 @@ def test_broken_leftover_fields_in_the_record_are_ignored() -> None:
     body = report_decide.OPEN_MARK + '[{"id": "r1-1", "text": "A", "parked": "yes", "issue": "秘密の文"}] -->'
     [got] = prior_decide.recorded([prior_decide.Remark("comment", "ndf", report_decide.MARKER + "\n" + body, trusted=True)])[0]
     assert (got.parked, got.issue) == (False, None)
+
+
+# --- 責了の後の差分の起点（#4850 の決定 8） -------------------------------------------------------------
+
+
+@pytest.fixture
+def signed(repos: Repos, tmp_path: Path) -> tuple[git.Git, dict, str]:
+    """相手役が読んだ head・責了としたコミット・その後のコミットを持つ worktree と、責了したラウンドの記録・今の head。"""
+    wt = repos.add_worktree(tmp_path / "start-of")
+    commit(wt, "read.txt", "読んだ", "読んだ")
+    read = sh(wt, "rev-parse", "HEAD").strip()
+    commit(wt, "fix.txt", "直した", "直した")
+    fixed = sh(wt, "rev-parse", "HEAD").strip()
+    commit(wt, "later.txt", "後から", "後から")
+    record = {"head": read, "reviewers": ["codex"], "verdict": fin.SIGNED_OFF, "signed_off": {"commit": fixed}}
+    return git.Git(wt), record, sh(wt, "rev-parse", "HEAD").strip()
+
+
+def test_issue_4850_start_of_a_signed_off_round_is_the_signed_off_commit(signed) -> None:
+    g, record, head = signed
+    basis = scope_decide.Basis(reviewers=("codex",))
+    assert round_scope.start_of(g, record, basis, head) == record["signed_off"]["commit"]
+    assert round_scope.previous_head(g, {"rounds": [record]}, basis, head) == record["signed_off"]["commit"]
+
+
+@pytest.mark.parametrize(
+    "basis",
+    [
+        scope_decide.Basis(reviewers=("codex", "kiro")),  # 読んでいない相手役がいる
+        scope_decide.Basis(reviewers=("codex",), focus=("security",)),  # 重点が違う
+        scope_decide.Basis(reviewers=("codex",), base="0" * 40),  # 比較基点が違う
+    ],
+)
+def test_issue_4850_start_of_other_conditions_is_the_head_the_reviewers_read(signed, basis: scope_decide.Basis) -> None:
+    g, record, head = signed
+    assert round_scope.start_of(g, record, basis, head) == record["head"]
+
+
+def test_issue_4850_start_of_a_signed_off_commit_gone_from_the_history_is_the_read_head(signed) -> None:
+    g, record, head = signed
+    record["signed_off"]["commit"] = "0" * 40
+    assert round_scope.start_of(g, record, scope_decide.Basis(), head) == record["head"]

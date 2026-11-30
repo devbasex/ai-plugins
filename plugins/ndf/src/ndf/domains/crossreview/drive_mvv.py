@@ -53,6 +53,10 @@ def _final_head(run: MvvRun, final: str, rounds: int) -> str:
     last = store.last_round(run.data)
     if rounds == 0 or final == fin.ERROR:
         return run.g.rev_parse("HEAD")
+    signed = last.get(fin.SIGNED)
+    if final == fin.SIGNED_OFF and isinstance(signed, dict):
+        # テストの修正の入った責了は、指摘の修正の記録より後のコミットを責了としている
+        return str(signed["commit"])
     fix = last.get("fix")
     return str(fix["pushed"] if isinstance(fix, dict) and "pushed" in fix else last["head"])
 
@@ -89,6 +93,10 @@ def _check_sent(run: MvvRun, rounds: int) -> tuple[bool, bool]:
     if checked and recorded and rounds > 0 and last.get(fin.MVV_CHECKED) is not True:
         # ラウンドの中の確かめに失敗していた。同じ head を確かめ終えたので、打ち直しが収束を使えるようにする
         last[fin.MVV_CHECKED] = wrote = True
+    signed = last.get(fin.SIGNED)
+    if checked and isinstance(signed, dict) and signed.get("commit") == run.sent and signed.get(fin.MVV_CHECKED) is not True:
+        # 責了としたコミットを確かめ終えた（打ち直しが責了の結果を使える。#4850 の決定 3）
+        signed[fin.MVV_CHECKED] = wrote = True
     return checked, wrote
 
 

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from ndf import identity
 from ndf.domains.crossreview import criteria_decide, leftover_decide, scope_decide, store
 from ndf.domains.crossreview import finish_decide as fin
+from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.records import mvv_decide
 
 if TYPE_CHECKING:
@@ -63,6 +64,7 @@ _COMMENT_ID = re.compile(r"#issuecomment-(\d+)$")
 # 終わり方の表示
 FINAL_LABEL = {
     fin.CONVERGED: "収束した",
+    fin.SIGNED_OFF: "責了（直した側の責任でレビュー済みとした）",
     fin.MAX_ROUNDS: "ラウンドの上限で止まった",
     fin.OSCILLATING: "振動で止まった",
     fin.ERROR: "誤りで止まった",
@@ -82,6 +84,46 @@ def test_items(tests: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:
         | ({"reason": str(cause)} if isinstance(cause, str) else {})
         for r in rows
     ]
+
+
+def _test_runs(tests: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """テストの記録にあるコマンドと成否の並び（テストの出力は持たない）。記録が無ければ空。"""
+    if tests is None:
+        return []
+    runs = (r for r in store.list_of(tests, "runs") if isinstance(r, Mapping))
+    return [{"suite": str(r.get("suite")), "command": str(r.get("command")), "passed": r.get("passed") is True} for r in runs]
+
+
+def result_outputs(signed_off: Optional[Mapping[str, Any]], tests: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    """結果 JSON の `outputs.signed_off`（責了としたコミットと、そのコミットで実行したテストのコマンドと成否）と `outputs.tests`
+    （最後のラウンドテストの記録）。無いものはキーを置かない。修正担当の自己レビューの本文は状態ファイルにだけ置く（#4850）。"""
+    out: dict[str, Any] = {}
+    if signed_off is not None:
+        out["signed_off"] = {"commit": signed_off.get("commit"), "tests": _test_runs(tests)}
+    if tests is not None:
+        out["tests"] = {
+            "status": tests.get("status"),
+            "head": tests.get("head"),
+            "runs": _test_runs(tests),
+            "unrunnable": [str(p) for p in store.list_of(tests, "unrunnable")],
+        }
+    return out
+
+
+def _signed_off_lines(rounds: Sequence[Mapping[str, Any]]) -> list[str]:
+    """記録のコメントの、最後のラウンドの責了とテストのセクション。自己レビューは定型の文だけを載せる（本文は AI の自由記述。#4850 の決定 3）。
+    責了でもなく、手元で実行しなかったテストのファイルも無ければ空。"""
+    last = rounds[-1] if rounds else {}
+    signed = last.get(fin.SIGNED) if last.get("verdict") == fin.SIGNED_OFF else None
+    tests = last.get(fin.TESTS) if isinstance(last.get(fin.TESTS), Mapping) else None
+    lines: list[str] = []
+    if isinstance(signed, Mapping):
+        lines += ["", "### 責了", "", f"責了としたコミット {_short(signed.get('commit'))}。修正担当が直した差分の自己レビューを残した。"]
+        lines += ["", f"関連するテスト: {_cell(None if tests is None else tests.get('status'))}"]
+        lines += [f"- `{_cell(r['command'])}`: {'成功' if r['passed'] else '失敗'}" for r in _test_runs(tests)]
+    if tests is not None and (unrunnable := store.list_of(tests, "unrunnable")):
+        lines += ["", "### 手元で実行しなかったテスト", "", *(f"- `{_cell(p)}`" for p in unrunnable)]
+    return lines
 
 
 # 指摘の終わり方の表示
@@ -209,18 +251,28 @@ def _seats_cell(r: Mapping[str, Any]) -> str:
     return _cell("・".join(seats))
 
 
+def _kind_cell(r: Mapping[str, Any]) -> str:
+    """ラウンドの「種類」のセル（通常か延長。延長は足した理由を添える。#4850 の決定 2）。"""
+    kind = r.get(rd.KIND)
+    if kind != rd.EXTENSION:
+        return "通常" if kind == rd.NORMAL else "—"
+    return _cell(f"延長（{r.get(rd.EXTENDED)}）")
+
+
 def _round_rows(rounds: Sequence[Mapping[str, Any]]) -> list[str]:
     rows = [
-        "| ラウンド | 相手役 | レビューした head | 範囲 | 判定 | 修正のコミット | 送った | 直した指摘 |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| ラウンド | 種類 | 相手役 | レビューした head | 範囲 | 判定 | テスト | 修正のコミット | 送った | 直した指摘 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for r in rounds:
         fix = r.get("fix") if isinstance(r.get("fix"), Mapping) else {}
         fixed = fix.get("fixed") if isinstance(fix.get("fixed"), list) else []
         pushed = "—" if not fix else ("送った" if fix.get("pushed") else "送れていない")
+        tests = r.get(fin.TESTS) if isinstance(r.get(fin.TESTS), Mapping) else {}
         rows.append(
-            f"| {_cell(r.get('round'))} | {_seats_cell(r)} | {_short(r.get('head'))} | {_cell(r.get('scope'))} | {_cell(r.get('verdict'))} "
-            f"| {_short(fix.get('commit'))} | {pushed} | {_cell('・'.join(map(str, fixed)))} |"
+            f"| {_cell(r.get('round'))} | {_kind_cell(r)} | {_seats_cell(r)} | {_short(r.get('head'))} | {_cell(r.get('scope'))} "
+            f"| {_cell(r.get('verdict'))} | {_cell(tests.get('status'))} | {_short(fix.get('commit'))} | {pushed} "
+            f"| {_cell('・'.join(map(str, fixed)))} |"
         )
     return rows
 
@@ -308,6 +360,7 @@ def comment(pr: int, data: Mapping[str, Any], final: Optional[str], warnings: Se
         "### ラウンドと修正",
         "",
         *(_round_rows(rounds) if rounds else ["ラウンドの記録は無い。"]),
+        *_signed_off_lines(rounds),
         "",
         "### 指摘",
         "",

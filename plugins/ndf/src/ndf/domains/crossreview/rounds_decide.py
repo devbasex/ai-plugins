@@ -32,9 +32,9 @@ NORMAL, EXTENSION = "normal", "extension"
 RERUN, REJECTED_BY_GATE, RESUMED, CRITICAL_FIXED = "rerun", "rejected", "resume", "critical"
 CHANGES_REQUIRED = fixgate_decide.CHANGES_REQUIRED
 # 終わった後の掛け直しに当たる、最後のラウンドの判定
-_ENDED = (fin.CONVERGED, fin.MAX_ROUNDS, fin.OSCILLATING, fin.TEST_FAILED)
+_ENDED = (fin.CONVERGED, fin.SIGNED_OFF, fin.MAX_ROUNDS, fin.OSCILLATING, fin.TEST_FAILED)
 # 前回の結果を返せる判定
-_REUSABLE = (fin.CONVERGED,)
+_REUSABLE = fin.REVIEWED
 # 途中で止まったラウンドの判定
 _STOPPED = (fin.ERROR, fin.INCOMPLETE_REVIEWERS)
 
@@ -204,9 +204,10 @@ def pre_fix(slot: Slot, reserve_left_: int, critical: bool, needs_fix: bool) -> 
     return PreFix.TEST
 
 
-def ending(slot: Slot, pre: PreFix, critical: bool, fixed: bool, tests: str) -> Optional[str]:
+def ending(slot: Slot, pre: PreFix, critical: bool, fixed: bool, tests: str, self_review: bool) -> Optional[str]:
     """ラウンドの終わり方（`finish_decide` の FINALS）か、次へ進むなら None。`fixed` は指摘かテストの修正が入ったか、`tests` は
-    ラウンドテストの `status`。最後のラウンドで critical の無い修正が入ったときは、上限で終える（責了は #4850 の Task 8）。"""
+    ラウンドテストの `status`、`self_review` は修正担当が自己レビューを書いたか。最後のラウンドで critical の無い修正が入れば責了
+    （`signed_off`）で、自己レビューが無ければ `errored`（設計文書「最後のラウンドと責了」の表。#4850 の決定 3・不変条件 I4）。"""
     if pre is PreFix.STOP:
         return fin.MAX_ROUNDS
     if tests == fin.TEST_FAILURE:
@@ -215,7 +216,7 @@ def ending(slot: Slot, pre: PreFix, critical: bool, fixed: bool, tests: str) -> 
         return fin.CONVERGED
     if not slot.last or critical:
         return None
-    return fin.MAX_ROUNDS
+    return fin.SIGNED_OFF if self_review else fin.ERROR
 
 
 def tests_resume(last: Mapping[str, Any], head: str, same_conditions: bool) -> bool:

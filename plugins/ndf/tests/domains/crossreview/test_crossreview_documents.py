@@ -91,8 +91,9 @@ def _resume(capsys, monkeypatch, state_dir: Path, wt: Path, *extra: str) -> Reco
 
 
 def _first_round(capsys, monkeypatch, state_dir: Path, wt: Path) -> dict:
-    """major を 1 件直して 1 ラウンドで止めた後の状態。"""
+    """major を 1 件直して 1 ラウンドで止めた後の状態。自己レビューを書かせず責了にしない（次の起動は再開して次のラウンドを回す）。"""
     fake = Recording(state_dir, {"codex": [[MAJOR]], "kiro": [[]]})
+    fake.self_review = None
     _run(capsys, monkeypatch, fake, wt, "--max-rounds", "1")
     return _state(state_dir)
 

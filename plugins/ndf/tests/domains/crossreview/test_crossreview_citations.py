@@ -370,7 +370,7 @@ def test_wrong_version_is_handed_to_the_fixer_until_it_is_corrected(repos: Repos
 @pytest.mark.parametrize("said", [fin.FIXED, fin.SKIPPED])
 def test_error_left_by_the_fixer_stops_whatever_it_answered(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, said: str) -> None:
     """修正担当が「直した」「見送った」と回答しても、根拠の記述が直っていなければ毎ラウンド同じ指摘として残り（相手役へ渡す差分が
-    狭まったラウンドでも PR 全体を確かめる）、上限で止まる。"""
+    狭まったラウンドでも PR 全体を確かめる）、最後のラウンドで終わって欠けに残る。"""
     _push_base(repos)
     _push_pr(repos, "doc.md", "# 設計", WRONG)
     fake = Fixer(tmp_path / "st", wt)
@@ -381,8 +381,8 @@ def test_error_left_by_the_fixer_stops_whatever_it_answered(repos: Repos, wt: Pa
     assert [(g["kind"], g["name"]) for g in got["outputs"]["gaps"]] == [(fin.GAP_MVV, "r1-n1")]
     assert "r1-n1" in got["summary"]
     rounds = [(r["scope"], r["verdict"]) for r in _state(fake.state_dir)["rounds"]]
-    # 最後のラウンドの修正は相手役が読まないまま上限で終わる（#4850 の決定 2）
-    assert rounds == [("full", drive.CHANGES_REQUIRED), ("since", fin.MAX_ROUNDS)]
+    # 最後のラウンドの修正は責了で終わるが、残った誤りは欠けにして止める（#4850 の決定 3）
+    assert rounds == [("full", drive.CHANGES_REQUIRED), ("since", fin.SIGNED_OFF)]
     [row] = _by_ndf(fake.state_dir)
     assert (row["outcome"], row["fixer_reason"]) == (fin.UNRESOLVED, "反しない")
     assert [len(prompt.split("- r1-n1: ")) for agent, _, prompt in fake.prompts if agent == "claude"] == [2, 2]

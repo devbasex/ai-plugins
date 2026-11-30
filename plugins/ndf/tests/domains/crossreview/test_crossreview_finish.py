@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from ndf.contracts import result
-from ndf.domains.crossreview import carry, cli, drive, journal, reviewed_pr, scope_decide, store, threads
+from ndf.domains.crossreview import carry, cli, drive, drive_tests, fixer, journal, reviewed_pr, scope_decide, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.settings import RunConfig
 
@@ -507,6 +507,62 @@ def test_issue_4850_reusable_record_refuses_a_record_without_matching_tests(reco
     assert not scope_decide.reusable_record(record, scope_decide.Basis(), "h1", "d")
 
 
+# --- 責了（#4850 の決定 3・不変条件 I4） ----------------------------------------------------------------
+
+SIGNED = {"commit": "h2", "self_review": "直した差分を読み直した", fin.MVV_CHECKED: True}
+
+
+def test_issue_4850_signed_off_is_ok_like_convergence_and_adds_no_notice() -> None:
+    """受け入れ条件 7: 責了はレビュー済みと同じに扱い、収束と同じく `status: ok` で判断も注意も足さない。"""
+    light = fin.Finding("r1-1", "語の揺れ", fin.UNRESOLVED, None, "minor")
+    verdict = fin.finish(fin.Review(fin.SIGNED_OFF, 4, (light,)))
+    assert (verdict.status, verdict.kind, verdict.decisions, verdict.warnings) == (result.OK, None, (), ())
+    assert fin.SIGNED_OFF in verdict.summary
+
+
+def test_issue_4850_the_summary_keeps_the_signed_off_commit() -> None:
+    review = fin.Review(fin.SIGNED_OFF, 1, (), signed_off=SIGNED, tests={"status": "passed"})
+    assert fin.as_review(fin.summary_of(review, 7)).signed_off == SIGNED
+    assert fin.as_review(fin.summary_of(fin.Review(fin.CONVERGED, 1, ()), 7)).signed_off is None
+
+
+def _signed(tests: object, commit: str = "h2", head: str = "h1", **extra: object) -> dict:
+    return {"verdict": fin.SIGNED_OFF, "head": head, fin.TESTS: tests, "signed_off": {**SIGNED, "commit": commit, **extra}}
+
+
+def test_issue_4850_reusable_record_reads_the_signed_off_commit_not_the_reviewed_head() -> None:
+    """前回の結果を返す条件の `signed_off` の列: 修正の前に読んだ head が今の HEAD と違っても、責了のコミットが等しければ真。"""
+    passed = {"head": "h2", "settings": "d", "status": "passed"}
+    assert scope_decide.reusable_record(_signed(passed), scope_decide.Basis(), "h2", "d")
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        _signed({"head": "h2", "settings": "d", "status": "passed"}, commit="h3"),
+        _signed({"head": "h1", "settings": "d", "status": "passed"}),  # 修正の前のテストでは代えない
+        _signed({"head": "h2", "settings": "other", "status": "passed"}),
+        _signed({"head": "h2", "settings": "d", "status": "failed"}),
+        _signed(None),
+        {"verdict": fin.SIGNED_OFF, "head": "h2", fin.TESTS: {"head": "h2", "settings": "d", "status": "passed"}},
+    ],
+)
+def test_issue_4850_reusable_record_refuses_a_signed_off_record_that_does_not_match(record: dict) -> None:
+    assert not scope_decide.reusable_record(record, scope_decide.Basis(), "h2", "d")
+
+
+def test_issue_4850_signed_off_reuse_needs_the_mvv_check_on_the_signed_off_commit() -> None:
+    """承認済みの MVV があるとき、責了のコミットで根拠の記述を確かめ終えていなければ返さない（修正の前の head の確かめでは代えない）。"""
+    approved = "approved:v1"
+    basis = scope_decide.Basis(mvv=approved)
+    passed = {"head": "h2", "settings": "d", "status": "passed"}
+    row = _signed(passed, **{fin.MVV_CHECKED: False})
+    row |= {fin.MVV_CHECKED: True, scope_decide.MVV: {scope_decide.MVV_ID: approved}}
+    assert not scope_decide.reusable_record(row, basis, "h2", "d")
+    row["signed_off"][fin.MVV_CHECKED] = True
+    assert scope_decide.reusable_record(row, basis, "h2", "d")
+
+
 def _pull(head_repo: object, login: object = "dev") -> dict:
     return {"head": {"repo": head_repo}, "base": {"repo": {"full_name": "o/r"}}, "user": {"login": login}}
 
@@ -526,3 +582,17 @@ def test_issue_4850_the_port_reads_whether_the_pr_is_a_fork_and_the_author_permi
     hub = SimpleNamespace(repo="o/r", rest=lambda method, path: pull, permission=lambda login: asked.append(login) or "write")
     assert threads.GitHubPort(hub, None, 9, RuntimeError).author_access() == want
     assert asked == ([] if want[1] is None else ["dev"])
+
+
+@pytest.mark.parametrize("key", ["fix", drive_tests.TEST_FIXES])
+def test_issue_4850_a_rebased_send_is_not_signed_off(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
+    """指摘の修正でもテストの修正でも、origin の先頭へ載せ直して送れば、下に入ったコミットを誰も読んでいないので責了にしない。"""
+    pushed = fixer.push.PushResult(True, True, "theirs", "h2", None, ())
+    monkeypatch.setattr(fixer.push, "push_fix", lambda *_: pushed)
+    git_ = SimpleNamespace(rev_parse=lambda _: "h2")
+    run = SimpleNamespace(g=git_, cfg=SimpleNamespace(branch="b"), sent="h0", note=lambda *_: None)
+    fix = {"self_review": "直した差分を読み直した"}
+    assert fixer.send_fix(run, 1, "h1", fix)
+    record = {key: fix if key == "fix" else [fix], fin.TESTS: {"head": "h2"}}
+    assert not drive_tests._sign_off(run, record)
+    assert fin.SIGNED not in record

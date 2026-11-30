@@ -90,8 +90,8 @@ def test_release_unlocks_only_ndf_locks(repos: Repos, tmp_path: Path, capsys: py
 def test_cli_lock_reports_the_reason(repos: Repos, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     wt = repos.add_worktree(tmp_path / "pr6")
     assert cli.main(["lock", str(wt), "--pr", "6"]) == 0
-    assert last_result(capsys.readouterr().out)["items"][0]["locked"] == worktree.lock_reason(cli.CROSS_REVIEW, 6)
-    assert worktree.lock_of(git.Git(repos.main), wt) == worktree.lock_reason(cli.CROSS_REVIEW, 6)
+    assert last_result(capsys.readouterr().out)["items"][0]["locked"] == worktree.lock_reason(cli.TOOL, 6)
+    assert worktree.lock_of(git.Git(repos.main), wt) == worktree.lock_reason(cli.TOOL, 6)
 
 
 def test_release_does_not_force_an_unlocked_worktree_with_changes(repos: Repos, tmp_path: Path) -> None:

@@ -44,6 +44,7 @@ from ndf.contracts import result, writing
 from ndf.core import route
 from ndf.core.converge import location, participants, worktree
 from ndf.domains.crossreview import (
+    cli_args,
     cli_report,
     drive,
     fixer,
@@ -72,8 +73,6 @@ from ndf.domains.crossreview.settings import (
 )
 
 TOOL = cli.tool_of(__name__)
-# 作業の名前（lock の理由に載せる）
-CROSS_REVIEW = TOOL
 # PR の head を読むアダプター（依存の欠けを import の時点で見分ける。#2447）
 GITHUB_MODULE = "ndf.adapters.github"
 # `gh` が対象のリポジトリとして読む環境変数
@@ -155,8 +154,9 @@ def _github_hub(repo_arg: Optional[str], state_repo: Optional[str], cwd: Path) -
 HUB: Callable[[Optional[str], Optional[str], Path], Hub] = _github_hub
 
 
-# 打っているコマンドのすべての結果に足す outputs。`run --follow-base` は、止まる結果と前の収束をそのまま返す結果にも
-# `outputs.reviewed` を載せる（打ち直しをまたいで outputs を重ねる読み手に、前の回の値が残らないようにする。#3702）
+# 打っているコマンドのすべての結果に足す outputs。打ち直しや後のレビューをまたいで outputs を重ねる読み手に、前の回の値が
+# 残らないようにする。`run` は止まる結果にも `outputs.signed_off`・`outputs.tests` を載せ、記録が無ければ null（#4850）。
+# `run --follow-base` は `outputs.reviewed` も載せる（#3702）
 _ALWAYS_OUTPUTS: ContextVar[dict[str, Any]] = ContextVar("crossreview_always_outputs")
 # 打っているコマンドのすべての結果に足す注意（状態を開いたときの退避・番号の更新の続き。止まる結果にも載せる。#4850 の決定 12）
 _ALWAYS_WARNINGS: ContextVar[tuple[str, ...]] = ContextVar("crossreview_always_warnings", default=())
@@ -432,14 +432,17 @@ def _review(path: str) -> fin.Review:
     return fin.as_review(store.read_object(Path(path)))
 
 
-def _emit_verdict(verdict: fin.Verdict, mvv: Optional[dict[str, Any]] = None, **extra: Any) -> int:
+def _emit_verdict(verdict: fin.Verdict, mvv: Optional[dict[str, Any]] = None, review: Optional[fin.Review] = None, **extra: Any) -> int:
     """終わり方の結果を出す。outputs の gaps は欠けを後のステップ（CI）の後まで引き継ぐ（空なら前の欠けを消す）。結果 JSON の最上位の
     gaps は incomplete だけが持てるので、ほかの理由で止まったときの欠けは outputs にだけ載せる。指摘の本文や理由を含む値は、結果を
-    集めるログへ秘密を写さないよう、ここで伏せる。`mvv` は outputs の mvv（自由記述を伏せ終えたもの。承認済みの MVV が無ければ None）。"""
+    集めるログへ秘密を写さないよう、ここで伏せる。`mvv` は outputs の mvv（自由記述を伏せ終えたもの。承認済みの MVV が無ければ None）。
+    `review` の責了とテストの記録は outputs の `signed_off`・`tests` にする（`report_decide.result_outputs`。#4850）。"""
     # 記録の欠けの注意は駆動の注意と同じ文なので 1 つにする
     warnings = list(dict.fromkeys([*extra.pop("warnings", ()), *verdict.warnings]))
     summary, decisions, gaps, warnings = run_log.redact([verdict.summary, verdict.decisions, verdict.gaps, warnings])
-    shared = {"decisions": decisions, "warnings": warnings, "outputs": {"gaps": gaps, **({"mvv": mvv} if mvv is not None else {})}, **extra}
+    done = {} if review is None else run_log.redact(report_decide.result_outputs(review.signed_off, review.tests))
+    outputs = {"gaps": gaps, **({"mvv": mvv} if mvv is not None else {}), **done}
+    shared = {"decisions": decisions, "warnings": warnings, "outputs": outputs, **extra}
     if verdict.status == fin.OK:
         return _ok(summary, **shared)
     return _stop(str(verdict.kind), summary, gaps=gaps if verdict.kind == "incomplete" else None, **shared)
@@ -447,10 +450,11 @@ def _emit_verdict(verdict: fin.Verdict, mvv: Optional[dict[str, Any]] = None, **
 
 def cmd_finish(args: argparse.Namespace) -> int:
     try:
-        verdict = fin.finish(_review(args.summary), _handed(args.findings))
+        review = _review(args.summary)
+        verdict = fin.finish(review, _handed(args.findings))
     except ValueError as exc:
         return _stop("invalid", str(exc))
-    return _emit_verdict(verdict)
+    return _emit_verdict(verdict, review=review)
 
 
 def _branch_of(wt: Path) -> str:
@@ -680,7 +684,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     `--follow-base`（#3702）の起動は、`--base` でなく PR の今のマージ先を取得して比較元にし、マージ先が前のラウンドと違えば
     新しいマージ先との全差分を読ませる。マージ先を読めなければ、相手役を起動せずに `precondition` で止まる。`--reviewed-pr-out`
     と同じく読んだ PR を確かめる（PR 4638 の r1-7）。すべての結果の `outputs.reviewed` に `{repo, pr, head, base}` を載せ、
-    決まらなければ null を載せる。
+    決まらなければ null を載せる。すべての結果の `outputs.signed_off`（責了でなければ null）と `outputs.tests`（テストの記録が
+    無ければ null）も載せる（#4850）。
     """
     refused = _begin_run(args)
     if refused is not None:
@@ -712,7 +717,8 @@ def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[s
     if isinstance(got, int):
         return got
     if args.follow_base:
-        _ALWAYS_OUTPUTS.set({"reviewed": reviewed_pr.output(got.reviewed_head, got.reviewed_base, got.reviewed_pr)})
+        reviewed = reviewed_pr.output(got.reviewed_head, got.reviewed_base, got.reviewed_pr)
+        _ALWAYS_OUTPUTS.set({**_ALWAYS_OUTPUTS.get({}), "reviewed": reviewed})
     verdict = fin.finish(got.review, cfg.handed, record_failed=got.mvv_record_failed, stop_on_hold=args.stop_on_hold)
     refused = _write_reviewed(args, got)
     if refused is not None:
@@ -720,7 +726,7 @@ def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[s
     items, warnings = _report(session.held, cfg, got, hub_once, args.repo, args.state_dir)
     verdict = _with_leftovers(verdict, items, store.read_state(store.state_pr(cfg.state_dir, cfg.pr)))
     metrics = {"rounds": got.review.rounds, "findings": len(got.review.findings)}
-    return _emit_verdict(verdict, got.mvv, items=items, metrics=metrics, warnings=warnings, process=list(got.process))
+    return _emit_verdict(verdict, got.mvv, got.review, items=items, metrics=metrics, warnings=warnings, process=list(got.process))
 
 
 def _ci_port(hub: Hub) -> Optional[round_ci.CiPort]:
@@ -834,126 +840,7 @@ def _with_leftovers(verdict: fin.Verdict, items: list[dict[str, Any]], data: Map
     return verdict._replace(summary=f"{verdict.summary}。{line}", decisions=decided)
 
 
-# --- 引数 --------------------------------------------------------------------------------
-
-
-def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog=f"{result.ENTRY} {TOOL}")
-    sub = p.add_subparsers(dest="command", required=True)
-    add = sub.add_parser
-    r = add("target-repo")
-    r.add_argument("--repo")
-    r.add_argument("--state-dir")
-    r.add_argument("--pr", type=int)
-    h = add("head")
-    h.add_argument("--pr", type=int, required=True)
-    h.add_argument("--repo")
-    lk = add("lock")
-    lk.add_argument("worktree")
-    lk.add_argument("--pr", type=int, required=True)
-    lk.add_argument("--tool", default=CROSS_REVIEW)
-    add("check-worktree").add_argument("worktree")
-    rl = add("release")
-    rl.add_argument("worktree")
-    rl.add_argument("--repo-dir", required=True)
-    _with_branch(add("sync"))
-    _with_branch(add("push-fix")).add_argument("--commit")
-    _state_parsers(add)
-    f = add("finish")
-    f.add_argument("--summary", required=True)
-    f.add_argument("--findings")
-    _run_parser(add)
-    _with_state(add("report"))
-    return p
-
-
-# 出力の 2 つの引数に共通する、既存のファイルの扱い（`outputs.clear_previous`。PR 4638 の C4、利用者が選んだ判断 A）
-_OUTPUT_RULE = (
-    "前の起動が書いた出力は始めに空に戻す（書けなかった起動の後に前の値を残さない。ファイルと権限は残す）。空に戻すのは、"
-    "出力の隣の記録（.<名前>.ndf-output.json。権限 0600）が指すのと同じファイルで、中身全体が記録と一致するものだけである。"
-    "空のファイルはそのまま使う。中身が一部でも記録と違うファイル（途中まで書かれたファイルを含む）・同じ中身でも記録と別のファイル・"
-    "記録の無い中身のあるファイル・シンボリックリンク・NDF の記録と読めない記録があるか、出力か記録を作れなければ、どの出力先も"
-    "変えずに、レビューを始めずに precondition で停止する"
-)
-
-
-def _run_parser(add: Callable[..., argparse.ArgumentParser]) -> None:
-    r = add("run")
-    r.add_argument("--pr", type=int, required=True)
-    r.add_argument("--state-dir", help=_STATE_DIR_HELP)
-    r.add_argument("--base", required=True)
-    r.add_argument("--worktree")
-    r.add_argument("--branch")
-    r.add_argument("--purpose", default=TOOL)
-    r.add_argument("--reviewer", action="append")
-    r.add_argument("--max-rounds", type=int)
-    r.add_argument(
-        "--gate-rejections", type=int, default=0, help="その PR の承認ゲートの変更要求の回数。予備延長枠（延長ラウンドの上限）に足す"
-    )
-    r.add_argument("--findings")
-    r.add_argument(
-        "--reviewed-out",
-        help="相手役の全員が読めた最後のラウンドの HEAD を指定ファイルに書く。" + _OUTPUT_RULE,
-    )
-    r.add_argument(
-        "--repo",
-        help="対象のリポジトリ（<所有者>/<リポジトリ>）。作業場所のリモートより優先する。保存済みの状態の対象と違えば始めずに止まる",
-    )
-    r.add_argument("--stop-on-hold", action="store_true", help="人の判断を待つ指摘が残れば incomplete で終える")
-    r.add_argument(
-        "--reviewed-pr-out",
-        help="--reviewed-out と併用する。対象 PR の HEAD（起動時の head か、同じ起動でその PR のブランチへ push した修正コミット）を"
-        "レビューしたと確認できた場合、指定ファイルに <所有者>/<リポジトリ>#<番号> を書く。指定した実行は、起動時に対象 PR を確認できなければ"
-        "レビューを始めずに precondition で停止し、同じ PR を読んだ記録だけを差分の起点や収束結果の再利用に使う。" + _OUTPUT_RULE,
-    )
-    r.add_argument(
-        "--follow-base",
-        action="store_true",
-        help="--base でなく PR の今のマージ先を比較元にする。マージ先が前のラウンドと違えば、新しいマージ先との全差分を読ませる。"
-        "すべての結果の outputs.reviewed に、相手役の全員が読んだ HEAD と比較元と PR（{repo, pr, head, base}）を載せ、決まらなければ"
-        " null を載せる。--reviewed-pr-out と同じく、起動時に対象 PR の head がレビューするブランチの先頭と確認できないか、マージ先を"
-        "取得するリモートが PR のベースリポジトリと一致すると確かめられなければ、レビューを始めずに precondition で停止する。",
-    )
-
-
-def _with_branch(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
-    """worktree と PR のブランチを受けるサブコマンドの共通の引数を足す。"""
-    parser.add_argument("worktree")
-    parser.add_argument("--branch", required=True)
-    return parser
-
-
-# --state-dir の説明（省いたときの保存先。#4850）
-_STATE_DIR_HELP = (
-    "状態の保存先。省くと保存先の表の行 cross-review-state（メインディレクトリの下）の <所有者>/<リポジトリ>/pr-<元の番号>/ に置き、"
-    "対象のリポジトリは --repo か作業場所の origin から決める"
-)
-
-
-def _with_state(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
-    """状態ファイルを読むサブコマンドの共通の引数（--state-dir・--pr・--repo）を足す。"""
-    parser.add_argument("--state-dir", help=_STATE_DIR_HELP)
-    parser.add_argument("--pr", type=int, required=True)
-    parser.add_argument(
-        "--repo", help="--state-dir を省いたときの対象のリポジトリ（<所有者>/<リポジトリ>）。作業場所の origin より優先する"
-    )
-    return parser
-
-
-def _state_parsers(add: Callable[..., argparse.ArgumentParser]) -> None:
-    _with_state(add("state-file")).add_argument("--current", type=int)
-    # --findings は run へ渡した足すべき内容。merge-fix がその id の決定もジャーナルの行にする
-    _with_state(add("fix-gate")).add_argument("--findings")
-    merge = _with_state(add("merge-fix"))
-    merge.add_argument("--file", required=True)
-    merge.add_argument("--findings")
-    # 範囲は起動の前に分かる席（名指しと allowed）で決め、始める前の確かめやラウンドの中で埋める席は含まない（#3955）
-    scope = add("review-scope", help="次のラウンドの範囲。起動の前に分かる席で決め、始める前の確かめやラウンドの中で埋める席は含まない")
-    scope.add_argument("worktree")
-    scope.add_argument("--purpose", required=True)
-    scope.add_argument("--base", required=True)
-    scope.add_argument("--reviewer", action="append")
-    _with_state(scope)
+# --- 命令の振り分け ----------------------------------------------------------------------
 
 
 HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
@@ -975,9 +862,10 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
 
 
 def main(argv: list[str]) -> int:
-    args = _parser().parse_args(argv)
-    follows = args.command == "run" and args.follow_base
-    token = _ALWAYS_OUTPUTS.set({"reviewed": None} if follows else {})
+    args = cli_args.review_parser(TOOL).parse_args(argv)
+    runs = args.command == "run"
+    always: dict[str, Any] = {"signed_off": None, "tests": None} if runs else {}
+    token = _ALWAYS_OUTPUTS.set({**always, "reviewed": None} if runs and args.follow_base else always)
     noted = _ALWAYS_WARNINGS.set(())
     try:
         return HANDLERS[args.command](args)

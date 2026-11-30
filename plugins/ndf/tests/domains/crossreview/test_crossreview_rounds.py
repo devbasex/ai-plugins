@@ -246,15 +246,36 @@ def test_critical_like(open_: list, handed: list, want: bool) -> None:
         (False, rd.PreFix.TEST, False, False, fin.TEST_NONE, fin.CONVERGED),
         # テストの修正だけが入ったラウンドは収束にしない
         (False, rd.PreFix.TEST, False, True, fin.TEST_PASSED, None),
-        (True, rd.PreFix.STOP, True, False, fin.TEST_NOT_RUN, fin.MAX_ROUNDS),
-        (True, rd.PreFix.FIX, True, True, fin.TEST_PASSED, None),
-        (True, rd.PreFix.FIX, False, True, fin.TEST_PASSED, fin.MAX_ROUNDS),
+        # 「最後のラウンドと責了」の表の 4 行（#4850 の決定 3）
         (True, rd.PreFix.TEST, False, False, fin.TEST_UNRUNNABLE, fin.CONVERGED),
+        (True, rd.PreFix.FIX, False, True, fin.TEST_PASSED, fin.SIGNED_OFF),
+        (True, rd.PreFix.FIX, True, True, fin.TEST_PASSED, None),
+        (True, rd.PreFix.STOP, True, False, fin.TEST_NOT_RUN, fin.MAX_ROUNDS),
+        # 指摘 0 件でテストの修正だけが入った最後のラウンドも責了
+        (True, rd.PreFix.TEST, False, True, fin.TEST_PASSED, fin.SIGNED_OFF),
         (True, rd.PreFix.FIX, True, True, fin.TEST_FAILURE, fin.TEST_FAILED),
+        (True, rd.PreFix.FIX, False, True, fin.TEST_FAILURE, fin.TEST_FAILED),
     ],
 )
 def test_ending_rows(last: bool, pre: rd.PreFix, critical: bool, fixed: bool, tests: str, want: Optional[str]) -> None:
-    assert rd.ending(rd.Slot(1, rd.NORMAL, None, last), pre, critical, fixed, tests) == want
+    assert rd.ending(rd.Slot(1, rd.NORMAL, None, last), pre, critical, fixed, tests, True) == want
+
+
+def test_ending_without_a_self_review_is_errored() -> None:
+    """不変条件 I4: 責了の条件に当たっても、修正担当が自己レビューを書かなければ `errored`（次の起動は再開）。"""
+    slot = rd.Slot(4, rd.NORMAL, None, True)
+    assert rd.ending(slot, rd.PreFix.FIX, False, True, fin.TEST_PASSED, False) == fin.ERROR
+    # 責了に当たらない終わり方は自己レビューを問わない
+    assert rd.ending(slot, rd.PreFix.TEST, False, False, fin.TEST_PASSED, False) == fin.CONVERGED
+    assert rd.ending(slot, rd.PreFix.FIX, True, True, fin.TEST_PASSED, False) is None
+
+
+def test_a_signed_off_round_is_reused_or_rerun_like_a_converged_one() -> None:
+    """責了で終えたラウンドは、収束と同じく前回の結果を返すか、終わった後の掛け直しになる。"""
+    counts = rd.Counts(4, 2, 0, 0)
+    signed = [_r(1, fin.SIGNED_OFF, kind=rd.NORMAL, last=True)]
+    assert rd.plan(signed, None, counts, True).start is rd.Start.REUSE
+    assert rd.plan(signed, None, counts, False).start is rd.Start.RERUN
 
 
 def test_tests_resume_needs_the_same_head_and_conditions() -> None:

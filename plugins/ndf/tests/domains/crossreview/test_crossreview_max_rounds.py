@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
 import pytest
 
 from ndf.adapters import git
-from ndf.domains.crossreview import changes, cli
+from ndf.domains.crossreview import changes, cli, cli_args
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 
@@ -65,7 +66,7 @@ def test_default_max_rounds_depends_on_the_purpose(tmp_path: Path, monkeypatch, 
     monkeypatch.setattr(cli, "_policy", lambda wt: cli.Policy(wt, None))
     argv = ["run", "--pr", "1", "--state-dir", str(tmp_path / "st"), "--worktree", str(tmp_path), "--branch", "b"]
     argv += ["--base", "origin/main", "--reviewer", "codex", "--reviewer", "kiro", *extra]
-    assert cli._run_config(cli._parser().parse_args(argv)).max_rounds == limit
+    assert cli._run_config(cli_args.review_parser(cli.TOOL).parse_args(argv)).max_rounds == limit
 
 
 # --- PR を通した通常ラウンドと延長ラウンド（#4850 の決定 2・4） ---------------------------------------------
@@ -84,13 +85,14 @@ def _fixes(fake: Fake) -> int:
 
 
 def test_issue_4850_1_rerun_after_the_limit_runs_only_the_next_round_on_the_fix_diff(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """受け入れ条件 1・2: 上限で止まった PR に同じコマンドを打ち直すと、続きの番号の延長ラウンドが 1 つだけ回り、全差分を読まない。"""
+    """受け入れ条件 1・2: 振動で止まった PR に同じコマンドを打ち直すと、続きの番号の延長ラウンドが 1 つだけ回り、全差分を読まない。
+    最後のラウンドで critical の無い修正は責了で終わるので、コミットを足さずに続きを回すのは止まった終わり方である（決定 3）。"""
     st = tmp_path / "st"
-    _run(capsys, monkeypatch, Fake(st, {"codex": [["一つ目"], ["二つ目"]], "kiro": [[], []]}), wt, "--max-rounds", "2")
-    assert [k[-1] for k in _kinds(st)] == [CHANGES_REQUIRED, fin.MAX_ROUNDS]
+    _run(capsys, monkeypatch, Fake(st, {"codex": [["一つ目"], ["二つ目"], ["一つ目"]], "kiro": [[], [], []]}), wt, "--max-rounds", "3")
+    assert [k[-1] for k in _kinds(st)] == [CHANGES_REQUIRED, CHANGES_REQUIRED, fin.OSCILLATING]
     again = Fake(st, {"codex": [["三つ目"], ["四つ目"]], "kiro": [[], []]})
-    code, got = _run(capsys, monkeypatch, again, wt, "--max-rounds", "2")
-    assert _kinds(st)[2:] == [(3, rd.EXTENSION, rd.RERUN, True, "since", fin.MAX_ROUNDS)]
+    code, got = _run(capsys, monkeypatch, again, wt, "--max-rounds", "3")
+    assert _kinds(st)[3:] == [(4, rd.EXTENSION, rd.RERUN, True, "since", fin.SIGNED_OFF)]
     assert (got["metrics"]["rounds"], sorted(again.calls)) == (1, ["claude", "codex", "kiro"])
 
 
@@ -154,9 +156,17 @@ def test_issue_4850_9_rerun_after_an_error_starts_from_the_next_round(wt: Path, 
 def test_rerun_without_reserve_launches_nobody_until_a_gate_rejection_adds_one(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     """決定 4: 予備延長枠（2）を使い切った PR の掛け直しは、誰も起動せずに incomplete で返す。変更要求の回数を渡せば 1 つ回る。"""
     st = tmp_path / "st"
+
+    def add(name: str) -> None:
+        # 責了で終わった PR の掛け直しは、コミットが足されたときだけラウンドを回す
+        commit(wt, name, "後から\n", "後から足した")
+        sh(wt, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+
     for n in range(3):
+        add(f"later{n}.txt")
         _run(capsys, monkeypatch, Fake(st, {"codex": [[f"{n} つ目"]], "kiro": [[]]}), wt, "--max-rounds", "1")
     assert [k[1:3] for k in _kinds(st)] == [(rd.NORMAL, None), (rd.EXTENSION, rd.RERUN), (rd.EXTENSION, rd.RERUN)]
+    add("later3.txt")
     idle = Fake(st, {})
     code, got = _run(capsys, monkeypatch, idle, wt, "--max-rounds", "1")
     assert (got["status"], got["cause"]["kind"], idle.calls, len(_kinds(st))) == ("stopped", "incomplete", [], 3)
@@ -183,3 +193,71 @@ def test_negative_gate_rejections_is_invalid(wt: Path, tmp_path: Path, capsys, m
     ]
     code, got = run_cli(capsys, *argv, "--reviewer", "codex", "--reviewer", "kiro")
     assert (code != 0, got["cause"]["kind"]) == (True, "invalid")
+
+
+# --- 責了（#4850 の決定 3・不変条件 I4） ---------------------------------------------------------------
+
+
+def _reviewers(fake: Fake) -> list[str]:
+    return sorted(a for a in fake.calls if a != "claude")
+
+
+def test_issue_4850_5_a_major_left_in_the_last_round_is_fixed_and_signed_off(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """受け入れ条件 5・6・7: 最後のラウンドで major だけが残れば、修正担当が直して自己レビューを残し、相手役のラウンドを足さずに
+    責了で終わる。結果 JSON に責了としたコミットとテストが載り、`--reviewed-out` は責了としたコミットになる。"""
+    st, out = tmp_path / "st", tmp_path / "reviewed"
+    fake = Fake(st, {"codex": [["一つ目"]], "kiro": [[]]})
+    code, got = _run(capsys, monkeypatch, fake, wt, "--max-rounds", "1", "--reviewed-out", str(out))
+    head = sh(wt, "rev-parse", "HEAD").strip()
+    record = _state(st)["rounds"][-1]
+    assert (record["verdict"], _fixes(fake), _reviewers(fake)) == (fin.SIGNED_OFF, 1, ["codex", "kiro"])
+    assert record["signed_off"]["commit"] == head != record["head"]
+    assert record["signed_off"]["self_review"] == fake.self_review and record["tests"]["head"] == head
+    assert (got["status"], got["outputs"]["signed_off"]["commit"]) == ("ok", head)
+    assert fake.self_review not in json.dumps(got, ensure_ascii=False)
+    assert out.read_text().strip() == head
+    # 修正担当へ示す結果の JSON の形にも自己レビューのキーがある
+    assert '"self_review": "<' in fake.fix_argv[-1]
+
+
+def test_issue_4850_a_sign_off_without_a_self_review_is_errored(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """不変条件 I4: 修正担当が自己レビューを書かなければ責了にせず `errored` で残す（次の起動は再開する）。"""
+    fake = Fake(tmp_path / "st", {"codex": [["一つ目"]], "kiro": [[]]})
+    fake.self_review = None
+    code, got = _run(capsys, monkeypatch, fake, wt, "--max-rounds", "1")
+    record = _state(tmp_path / "st")["rounds"][-1]
+    assert record["verdict"] == fin.ERROR and "signed_off" not in record
+    assert (code, got["status"], got["cause"]["kind"]) == (1, "stopped", "work_stopped")
+
+
+def test_issue_4850_8_a_critical_fixed_in_the_last_round_is_not_signed_off(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """受け入れ条件 8: critical を直した修正は、修正の後に 0 件に見えても責了にせず、延長ラウンドで相手役が読む。"""
+    fake = Fake(tmp_path / "st", {"codex": [[{"text": "消える", **CRITICAL}], []], "kiro": [[], []]})
+    _run(capsys, monkeypatch, fake, wt, "--max-rounds", "1")
+    assert [k[-1] for k in _kinds(tmp_path / "st")] == [CHANGES_REQUIRED, fin.CONVERGED]
+    assert "自己レビュー" not in fake.fix_argv[-1] and "self_review" not in fake.fix_argv[-1]
+
+
+def test_issue_4850_a_signed_off_head_is_not_reviewed_again(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """前回の結果を返す条件の `signed_off` の列: 責了としたコミットのまま打ち直すと、相手役を起動せずに前回の結果を返す。"""
+    st = tmp_path / "st"
+    _run(capsys, monkeypatch, Fake(st, {"codex": [["一つ目"]], "kiro": [[]]}), wt, "--max-rounds", "1")
+    idle = Fake(st, {})
+    code, got = _run(capsys, monkeypatch, idle, wt, "--max-rounds", "1")
+    assert (idle.calls, got["status"], len(_kinds(st))) == ([], "ok", 1)
+    assert got["outputs"]["signed_off"]["commit"] == sh(wt, "rev-parse", "HEAD").strip()
+
+
+def test_issue_4850_the_next_extension_round_reads_from_the_signed_off_commit(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """決定 3・8: 責了の後にコミットが足されると、延長ラウンドは責了としたコミットからの差分だけを読む（責了の修正を読み直さない）。"""
+    st = tmp_path / "st"
+    _run(capsys, monkeypatch, Fake(st, {"codex": [["一つ目"]], "kiro": [[]]}), wt, "--max-rounds", "1")
+    commit(wt, "later.txt", "後から\n", "後から足した")
+    sh(wt, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+    again = Recording(st, {"codex": [[]], "kiro": [[]]})
+    _run(capsys, monkeypatch, again, wt, "--max-rounds", "1")
+    assert _kinds(st)[-1][1:3] + _kinds(st)[-1][4:] == (rd.EXTENSION, rd.RERUN, "since", fin.CONVERGED)
+    diffs = [v for k, v in again.inputs.items() if k.startswith("round2") and k.endswith(".diff")]
+    assert diffs and all("later.txt" in d and "fix0.txt" not in d for d in diffs)
