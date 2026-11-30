@@ -30,6 +30,8 @@ ndf lanes answer <計画> <リクエスト> --result <回答の語> --reason <�
                                                  開いたリクエストへの回答を 1 回で記録する。承認ゲートの質問では、利用者に示した
                                                  routes の値（--gate・--head など）を続けて渡す。レーンの環境からは打てない
 ndf lanes answered <スプリントのステートマシンの ID> --answer <回答>
+ndf lanes decided <スプリントのステートマシンの ID> --questions <JSON のファイル> --choice <選んだ選択肢> --reason <理由>
+                                                 レーンの conductor が、区分の無い質問を推奨で自分で決めた記録を書く（オーガナイザーへのリクエストは作らない）
 ndf lanes idle refresh <計画> [--milestone <番号>]...   空いた時間にやることの一覧を作り直す（計画に変化が無ければ前の一覧を使う）
 ndf lanes idle set <計画> (--pin|--exclude|--clear) <課題> --reason <理由>   一覧の課題を先頭へ出す・外す・調整を消す
 ndf lanes idle show <計画>                       今の一覧とマシン全体の空きを出す（GitHub を読まない）
@@ -57,6 +59,7 @@ from typing import Any
 import sqlalchemy as sa
 
 from ndf import contracts, identity
+from ndf.cli import ndf_command
 from ndf.adapters import github, launch_records
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, limits, result
@@ -92,6 +95,7 @@ from ndf.progress.plan import (
     read_doc,
     read_inputs,
     read_plan_file,
+    record_decided,
     record_release,
     released_where,
     resume_plan,
@@ -396,6 +400,33 @@ def _cmd_answered(a: argparse.Namespace, conn: sa.Connection, _repo: str) -> dic
     return _ok(f"スプリント {a.sprint_id} の回答をレーンの行へ載せた（次はそのレーンの conductor が next を打つ）", seq=seq)
 
 
+def _reset_denials() -> None:
+    """記録できたら、区分の無い質問の拒否の通算を `ndf relay denials-reset` で 0 に戻す。ラッパーの外（名前が無い）なら何もしない。
+
+    戻せなくても記録は残すので、失敗は断らず警告に残す（層の規則で `progress` は `domains` を読めないので子として打つ）。
+    """
+    name = os.environ.get("NDF_RELAY_NAME")
+    if not name:
+        return
+    done = subprocess.run(ndf_command("relay", "denials-reset", name), capture_output=True, check=False)
+    if done.returncode != 0:
+        log.warning("拒否の通算を戻せなかった", extra={"wrapper": name, "code": done.returncode})
+
+
+def _cmd_decided(a: argparse.Namespace, conn: sa.Connection, _repo: str) -> dict[str, Any]:
+    questions = _read_json_value(Path(a.questions))
+    seq = record_decided(conn, a.sprint_id, questions, a.choice, a.reason)
+    _reset_denials()
+    return _ok(f"スプリント {a.sprint_id} のレーンが自分で決めた質問を記録した", seq=seq)
+
+
+def _read_json_value(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise PlanInputError(f"質問 {path} を JSON として読めない: {exc}") from exc
+
+
 def _row_change(a: argparse.Namespace) -> lane.RowChange:
     return lane.RowChange("conductor", getattr(a, "reason", None), getattr(a, "index", None))
 
@@ -516,6 +547,7 @@ COMMANDS: dict[str, Command] = {
     "question": _cmd_question,
     "release": _cmd_release,
     "answered": _cmd_answered,
+    "decided": _cmd_decided,
     "row": _cmd_row,
 }
 
@@ -629,6 +661,11 @@ def _answer_parsers(sub: Any) -> None:
     answered = sub.add_parser("answered")
     answered.add_argument("sprint_id")
     answered.add_argument("--answer", required=True)
+    decided = sub.add_parser("decided")
+    decided.add_argument("sprint_id")
+    decided.add_argument("--questions", required=True, help="AskUserQuestion の questions を書いた JSON のファイル")
+    decided.add_argument("--choice", required=True, help="選んだ選択肢（推奨の選択肢）")
+    decided.add_argument("--reason", required=True)
     ans = sub.add_parser("answer")
     ans.add_argument("plan")
     ans.add_argument("request", help="開いているリクエストのキー")

@@ -974,3 +974,35 @@ def test_cli_row_by_plan_refuses_an_unknown_plan(repo, capsys, argv):
     code, out = _cli(capsys, "row", *argv)
     assert code == causes.exit_code("refused") and out["cause"]["kind"] == "refused"
     assert out["cause"]["detail"].startswith("計画のステートマシン ") and out["cause"]["detail"].endswith(":nothing は無い")
+
+
+def test_cli_decided_records_the_question_choice_and_reason_of_the_lane(repo, capsys, tmp_path):
+    _cli(capsys, "start", _plan_file(tmp_path / "plan.json", _doc(_decl("a", [[1]]))))
+    sid = _sprint_of_lane(repo, "a", "s1")
+    _cli(capsys, "row", "start", "p6", "a", "r1", "--sprint", sid)
+    questions = tmp_path / "q.json"
+    questions.write_text(json.dumps([{"question": "名前をどうするか"}]), encoding="utf-8")
+    code, out = _cli(capsys, "decided", sid, "--questions", str(questions), "--choice", "A", "--reason", "推奨")
+    assert code == 0 and out["status"] == "ok"
+    _, status = _cli(capsys, "status", "p6")
+    assert status["metrics"]["decided"] == [
+        {"lane": "a", "row": "r1", "questions": [{"question": "名前をどうするか"}], "choice": "A", "reason": "推奨"}
+    ]
+
+
+def test_cli_decided_refuses_without_a_lane_row_and_shows_what_to_do(repo, capsys, tmp_path):
+    _cli(capsys, "start", _plan_file(tmp_path / "plan.json", _doc(_decl("a", [[1]]))))
+    questions = tmp_path / "q.json"
+    questions.write_text("[]", encoding="utf-8")
+    code, out = _cli(capsys, "decided", "nothing", "--questions", str(questions), "--choice", "A", "--reason", "推奨")
+    assert code == causes.exit_code("refused")
+    assert "ndf relay denials-reset" in out["cause"]["detail"]
+
+
+def test_lane_question_copies_the_reading_into_the_request(opened):
+    pid = _two(opened)
+    wrapper = launch.wrapper_name(REPO, "p6", "b")
+    with store.transaction(opened) as conn:
+        key, _ = plan.ask_request(conn, pid, wrapper, {**QUESTION, "source": "gate:design", "reading": "ok"})
+    view, _ = _view(opened, pid)
+    assert (view.requests[key].body["source"], view.requests[key].body["reading"]) == ("gate:design", "ok")

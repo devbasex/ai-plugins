@@ -144,6 +144,7 @@
 | --- | --- |
 | `ndf lanes answer` | `plan`（string・必須・位置）<br>`request`（string・必須・位置）: 開いているリクエストのキー<br>`--result`（string・必須）: 回答の語（利用者に問わずに戻すときは returned）<br>`--reason`（string・必須）<br>`--by`（string・必須・値 `human`・`organizer`）: 回答した者。承認は human だけが記録できる<br>`--gate`（string・任意）: 承認ゲートの質問の id（routes の値）<br>`--head`（string・任意）: 見た PR の head の SHA<br>`--material-sha256`（string・任意）: 見た承認資料の sha256<br>`--body-sha256`（string・任意）: 見た PR の本文の sha256（#4446）<br>`--title-sha256`（string・任意）: 見た PR の題の sha256（承認の質問の文は題から作る。#4446）<br>`--presentation`（string・任意）: 利用者に示した承認資料を識別する値。提示時に承認対象の PR が特定され、routes にこの値が入っている場合は必須。提示時のコマンドから値をそのまま渡す（資料を出し直すと変わる）<br>`--notes`（string・任意）: 変更要求（request_changes）の指摘ファイル<br>`--drop`（array of integer・任意）: 設計承認ゲートで外す課題の番号 |
 | `ndf lanes answered` | `sprint_id`（string・必須・位置）<br>`--answer`（string・必須） |
+| `ndf lanes decided` | `sprint_id`（string・必須・位置）<br>`--questions`（string・必須）: AskUserQuestion の questions を書いた JSON のファイル<br>`--choice`（string・必須）: 選んだ選択肢（推奨の選択肢）<br>`--reason`（string・必須） |
 | `ndf lanes idle refresh` | `plan`（string・必須・位置）<br>`--milestone`（array of integer・任意）: 足して読むマイルストーンの番号 |
 | `ndf lanes idle set` | `plan`（string・必須・位置）<br>`--pin`（integer・任意）: 課題の番号<br>`--exclude`（integer・任意）: 課題の番号<br>`--clear`（integer・任意）: 課題の番号<br>`--reason`（string・必須） |
 | `ndf lanes idle show` | `plan`（string・必須・位置） |
