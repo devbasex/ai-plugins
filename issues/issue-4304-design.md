@@ -213,8 +213,8 @@ graph TD
 | `request_answered`（新設） | オーガナイザー | リクエストのキー | `result`（回答の語）・`reason`・`by`（`human`。`result` が `returned` のときだけ `organizer`）・`row` と `sprint_id`（回答を載せたレーンの作業） | `row` と `sprint_id` が空は、レーンの作業を特定できなかった回答（画面へだけ返す） |
 | `answer_delivered`（新設） | 耐久ワークフロー | リクエストのキー | `via`（`screen` はラッパーが会話へ入力した、`launch` は起動し直した） | — |
 | `release_recorded`（新設） | 耐久ワークフロー | リクエストのキー | `result`（`released` か `rejected`）・`version`・`release`（リリース記録の PR）・`batch`（まとめたリクエストのキー）。`released` では、`store`（バージョンの保存先の種類）と `delivery`（本番の届け先）も持つ。`ndf progress` がレーンの回答として読む | `rejected` では `version`・`release` が空 |
-| `release_assembly_started`（新設） | 耐久ワークフロー | 組み立てのキー（世代の番号） | `generation`（1 から数える）・`batch`（まとめるリクエストのキー）・`level`（上げる桁。指定が無ければ空） | `level` が空は、CD の workflow の既定 |
-| `release_dispatched`（新設） | 耐久ワークフロー | `release_ready` のリクエストのキー | `pr`（版上げの PR）・`head`（提示した HEAD）・`at`（起動した時刻） | — |
+| `release_assembly_started`（新設） | 耐久ワークフロー | 組み立てのキー（世代の番号） | `generation`（1 から数える）・`batch`（まとめるリクエストのキー）・`level`（上げる桁。指定が無ければ空）・`after`（組み立ての起動の前に読んだ、CD の workflow の最新の実行の ID。実行が無ければ 0） | `level` が空は、CD の workflow の既定 |
+| `release_dispatched`（新設） | 耐久ワークフロー | `release_ready` のリクエストのキー | `pr`（版上げの PR）・`head`（提示した HEAD）・`at`（起動した時刻）・`after`（マージの起動の前に読んだ、CD の workflow の最新の実行の ID。実行が無ければ 0） | — |
 | `touches_released`（新設） | 耐久ワークフロー | レーンの名前 | `row`（レーンの作業のキー）・`sprint_id` | — |
 | `touches_restored`（新設） | 耐久ワークフロー | レーンの名前 | `row`・`sprint_id`。工程が開き直されたので、外した触る場所を比較へ戻すことを表す | — |
 | `lane_decided`（新設） | レーンの conductor | レーンの名前 | `row`・`questions`（質問と選択肢）・`choice`（選んだ選択肢）・`reason` | — （レーンの作業が無ければ記録しない） |

@@ -519,7 +519,10 @@ contracts/
   - `close_pull`・`branch_head`
   - `delete_branch`: ブランチ名と期待するコミットを受け、`git push --force-with-lease=refs/heads/<ブランチ>:<コミット> <リモート> :refs/heads/<ブランチ>` で削除する。先頭が違えば `stale info` で断られる（2026-11-29 に一時リポジトリで確かめた）
   - `release_record`: 版上げの PR の番号を受け、リリースのバージョンとリリース記録の PR を返す。記録がそろっていなければ None
-  - `latest_run`: `workflow_dispatch` で始まった `cd.workflow` の実行のうち、最新のものの ID を返す（無ければ 0）。起動の記録の前に読んで残す
+  - `latest_run`: `workflow_dispatch` で始まった `cd.workflow` の実行のうち、最新のものの ID を返す（無ければ 0）。この ID は、起動した実行を引くための基準として記録に残す
+    - 組み立てでは、開始の記録（`release_assembly_started`）を書く前に読み、その記録の `after` に残す
+    - マージでは、`cd.workflow` を起動する前に読み、起動の記録（`release_dispatched`）の `after` に残す
+    - `cd_runs` には、結果を待っている起動の記録の `after` を渡す。マージの待ちに組み立ての `after` を使ってはならない。成功済みの組み立ての実行がマージの実行に数えられ、マージの実行が一覧に現れる前に「すべて終わった」と判定して `release_stuck` を開くためである
   - `cd_runs`: 実行の ID を受け、それより後に `workflow_dispatch` で始まった `cd.workflow` の実行の状態・結果・始まりと終わりの時刻を返す。手元の時計では絞らない（GitHub より進んでいると自分の実行が外れる）
   - `overdue`: 起動の記録の時刻を受け、実行が一覧に現れるのを待つ上限（`contracts/limits/parallel-run.release-listing`）を超えたかを返す。超えたら `release_waiting` を開き、世代は終わらせない
 - `advance_assembly`
