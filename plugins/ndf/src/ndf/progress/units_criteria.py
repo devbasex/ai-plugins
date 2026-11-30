@@ -14,6 +14,7 @@ from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.core import branch_strategy, issue_body, requirements_docs
 from ndf.core.plan import inputs_decide
+from ndf.core.plan.cli import CriteriaStopped
 from ndf.core.plan.review_units_decide import PlanDoc, Unit, UnitsUnreadable, lineup, with_checked_digests
 from ndf.core.requirements_decide import Doc, RequirementsError, needs_requirements
 from ndf.progress.plan_runs import StageRun, UnitsStopped
@@ -36,13 +37,35 @@ def run_of(run: StageRun) -> str:
 def requirements(g: Git, remote: str, issues: Sequence[int], root: Path) -> dict[int, Doc]:
     """Issue ごとの要求仕様書（起点は設定のスプリントの PR のマージ先）。読めなければ要求仕様書の読み出しと同じ停止理由で止める。"""
     try:
-        base = branch_strategy.load(root).pr_target("sprint")
-        docs = requirements_docs.find(issues, root=root, git=g, repo=g.remote_repo(remote), base=base, remote=remote)
-    except branch_strategy.StrategyError as exc:
-        raise UnitsStopped("precondition", f"要求仕様書を読む起点を決められない: {exc.reason}") from None
+        return _found(g, remote, issues, root)
     except RequirementsError as exc:
         raise UnitsStopped(exc.cause, exc.detail) from None
+
+
+def _found(g: Git, remote: str, issues: Sequence[int], root: Path, ref: Optional[str] = None) -> dict[int, Doc]:
+    """`requirements` の読み出し。`ref` を渡せばそのコミットのツリーだけを読む。読めなければ `RequirementsError`。"""
+    try:
+        base = branch_strategy.load(root).pr_target("sprint")
+    except branch_strategy.StrategyError as exc:
+        raise RequirementsError("precondition", f"要求仕様書を読む起点を決められない: {exc.reason}") from None
+    docs = requirements_docs.find(issues, ref=ref, root=root, git=g, repo=g.remote_repo(remote), base=base, remote=remote)
     return {doc.issue: doc for doc in docs}
+
+
+def requirement_counts(root: Path, issues: Sequence[int], mode: str, ref: Optional[str]) -> Optional[dict[int, int]]:
+    """`ndf plan units` が使う受け入れ条件の数（`ndf.cli.PARTS` が渡す）。工程「実装」と同じ読み出しで要求仕様書から数える。
+
+    要求仕様書を持たないモード（`legacy-refactor`）は None で、呼び手が Issue の本文から数える。
+    """
+    if not needs_requirements(mode):
+        return None
+    g = Git(root)
+    try:
+        docs = _found(g, g.remote(), issues, root, ref)
+    except RequirementsError as exc:
+        hint = "。モードが legacy-refactor なら --mode legacy-refactor を渡す" if not mode and exc.cause == "incomplete" else ""
+        raise CriteriaStopped(exc.cause, exc.detail + hint, exc.gaps) from None
+    return doc_counts(docs)(issues)
 
 
 def read_units(g: Git, remote: str, plans: Sequence[PlanDoc], issues: Sequence[int], mode: str, root: Path) -> tuple[Unit, ...]:

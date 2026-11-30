@@ -9,13 +9,15 @@ from pathlib import Path
 
 import git_sandbox
 import pytest
+import strategy_fixture
 
+from ndf import cli as ndf_cli
 from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.core.plan import cli, review_units_decide
 from ndf.core.plan import units_decide as ud
 from ndf.core.plan import units_files as uf
-from ndf.progress import design_record
+from ndf.progress import design_record, units_criteria
 
 from . import _plan_helpers as H
 
@@ -442,15 +444,26 @@ def hub(monkeypatch):
     return made
 
 
+def _requirements(root: Path, issue: int, count: int = 2) -> None:
+    """条件を `count` 件持つ、課題の要求仕様書を作業場所に置く。"""
+    rows = "".join(f"- [ ] {n}. 条件 {n}\n" for n in range(1, count + 1))
+    head = f"# 要求仕様書\n\n元の Issue: https://github.com/o/r/issues/{issue}\n\n"
+    _put(root, f"issue-{issue}-requirements.md", f"{head}## 受け入れ条件\n\n{rows}")
+
+
 @pytest.fixture
 def work(tmp_path, monkeypatch) -> Path:
     root = H.make_repo(tmp_path / "repo")
+    git_sandbox.sh(root, "remote", "add", "origin", "https://github.com/o/r.git")
+    strategy_fixture.write(root, "plugin")
+    for issue in (7, 8, 9):
+        _requirements(root, issue)
     monkeypatch.chdir(root)
     return root
 
 
 def _run(capsys, *argv: str) -> tuple[int, dict]:
-    code = cli.main(["units", *argv])
+    code = cli.main(["units", *argv], requirement_counts=units_criteria.requirement_counts)
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     return code, out
 
@@ -488,7 +501,7 @@ def test_cli_check_returns_one_item_per_unit(hub, work, capsys):
         "touches": ["b.py"],
     }
     assert out["metrics"] == {"units": 2, "violations": 0, "warnings": 0}
-    assert hub.asked == [[7]]
+    assert hub.asked == []
 
 
 def test_cli_check_warns_over_the_target_and_stops_over_the_max(hub, work, capsys):
@@ -519,8 +532,7 @@ def test_cli_check_takes_the_limits_from_the_declaration(hub, work, capsys):
 
 
 def _declare(root: Path, workflow: dict) -> None:
-    (root / ".ndf").mkdir(exist_ok=True)
-    (root / ".ndf" / "project.json").write_text(json.dumps({"workflow": workflow}), encoding="utf-8")
+    strategy_fixture.write(root, "plugin", {"workflow": workflow})
 
 
 def test_cli_check_stops_on_a_missing_file_unless_omitted(hub, work, capsys):
@@ -586,10 +598,68 @@ def test_cli_check_refuses_a_broken_stage_input(hub, work, capsys, monkeypatch, 
 def test_cli_check_of_named_files_reads_every_referred_issue(hub, work, capsys):
     path = _units(work, "7", tasks=[_task("T1", criteria=["9:2"])])
 
-    _, out = _run(capsys, "check", path)
+    _, out = _run(capsys, "check", path, "--mode", "legacy-refactor")
 
     assert out["status"] == "ok"
     assert hub.asked == [[7, 9]]
+
+
+@pytest.mark.parametrize("command", [("check",), ("render",)])
+def test_cli_counts_the_criteria_of_the_requirements_doc(hub, work, capsys, command):
+    # Issue の本文（`_BODY`）の条件は 2 件で、要求仕様書の条件は 3 件。要求仕様書はコミットもベースブランチへの反映もしていない
+    _requirements(work, 7, 3)
+    _units(work, "7", tasks=[_task("T1", criteria=["7:3"])])
+    _put(work, "issue-7-plan.md", _plan(1))
+
+    _, out = _run(capsys, *command, "--issue", "7")
+
+    assert (out["status"], hub.asked) == ("ok", [])
+
+
+def test_cli_check_of_named_files_counts_from_the_requirements_docs(hub, work, capsys):
+    _requirements(work, 9, 3)
+    path = _units(work, "7", tasks=[_task("T1", criteria=["9:3"])])
+
+    _, out = _run(capsys, "check", path)
+
+    assert (out["status"], hub.asked) == ("ok", [])
+
+
+@pytest.mark.parametrize("given", ["argument", "stage_input"])
+def test_cli_check_counts_the_issue_body_in_legacy_refactor(hub, work, capsys, monkeypatch, given):
+    _requirements(work, 7, 3)
+    _units(work, "7", tasks=[_task("T1", criteria=["7:3"])])
+    if given == "argument":
+        argv = ["check", "--issue", "7", "--mode", "legacy-refactor"]
+    else:
+        monkeypatch.setenv("NDF_STAGE_INPUT", json.dumps({"issues": [7], "worktree": str(work), "mode": "legacy-refactor"}))
+        argv = ["check"]
+
+    _, out = _run(capsys, *argv)
+
+    assert [v["rule"] for v in _kinds(out, "violation")] == ["U2"]
+    assert hub.asked == [[7]]
+
+
+def test_ndf_plan_units_counts_from_the_requirements_doc(hub, work, capsys):
+    # エントリポイント（`ndf plan …`）が、要求仕様書を読む部品を渡す
+    _two_units(work)
+
+    code = ndf_cli.main(["plan", "units", "check", "--issue", "7"])
+
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert (code, out["status"], hub.asked) == (0, "ok", [])
+
+
+def test_cli_check_stops_without_the_requirements_doc(hub, work, capsys):
+    _two_units(work)
+    (work / "issues" / "issue-7-requirements.md").unlink()
+    git_sandbox.sh(work, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+    _, out = _run(capsys, "check", "--issue", "7")
+
+    assert (out["status"], out["cause"]["kind"], hub.asked) == ("stopped", "incomplete", [])
+    assert "--mode legacy-refactor" in out["cause"]["detail"]
 
 
 @pytest.mark.parametrize("argv", [[], ["--issue", "7", "issues/issue-7-plan.units.json"], ["../outside.units.json"]])
@@ -604,7 +674,7 @@ def test_cli_check_stops_with_the_github_failure_and_no_violation(hub, work, cap
     _two_units(work)
     hub.error = github.GitHubError("読めない", unreached=unreached)
 
-    _, out = _run(capsys, "check", "--issue", "7")
+    _, out = _run(capsys, "check", "--issue", "7", "--mode", "legacy-refactor")
 
     assert (out["cause"]["kind"], out["items"]) == (kind, [])
 
@@ -642,6 +712,8 @@ def _snapshot(root: Path) -> dict:
 
 def test_cli_design_gate_returns_the_units_of_the_reviewed_commit(reviewed, work, capsys):
     (work / "issues" / "issue-7-plan.units.json").write_text("壊れた", encoding="utf-8")
+    # コミットしていない条件の足し引きは数えない
+    _requirements(work, 7, 5)
     before = _snapshot(work)
 
     _, out = _run(capsys, "check", "--design-gate")
@@ -711,7 +783,7 @@ def test_cli_design_gate_names_the_review_launch_setting(reviewed, work, capsys,
     assert "workflow.launch.review" in out["cause"]["detail"] and "--follow-base" in out["cause"]["detail"]
 
 
-@pytest.mark.parametrize("extra", [("--issue", "7"), ("issues/issue-7-plan.units.json",)])
+@pytest.mark.parametrize("extra", [("--issue", "7"), ("issues/issue-7-plan.units.json",), ("--mode", "standard")])
 def test_cli_design_gate_takes_only_the_stage_input(reviewed, capsys, extra):
     _, out = _run(capsys, "check", "--design-gate", *extra)
 
