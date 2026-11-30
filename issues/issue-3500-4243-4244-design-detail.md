@@ -58,7 +58,7 @@ plugins/ndf/
 | `contracts/schemas/io/places.result.schema.json` | 新設 | 結果 JSON のスキーマ | — | — | — |
 | `contracts/domains/locations.json` | 変更 | 列 `class`・`ignored_by` と行を足し、行 `ndf-sprints` を消す | — | — | — |
 | `src/ndf/domains/worktree/testenv_sweep.py` と `testenv.py` の停止・回収 | 変更 | ほかの worktree の環境には、その環境の worktree の設定を使う | `ndf_settings` | `testenv`・`testenv_sweep` | `target`・`row_target`・`compose_row`・`_reclaim_one`・`_stop_idle` |
-| `contracts/schemas/ndf-settings/worktree.schema.json` | 変更 | `localenv.compose_files` の説明に今の worktree のファイルから読むこと、`testenv.expose` と `testenv.discard_volumes` の説明にメインディレクトリの値に従うこと、全体の説明の「メインディレクトリから読む」にキーごとの読み先を書く。生成する文書は `ndf check --write-spec` で作り直す | — | — | — |
+| `contracts/schemas/ndf-settings/worktree.schema.json` | 変更 | `localenv.compose_files` の説明に今の worktree のファイルから読むこと、`testenv.expose` と `testenv.discard_volumes` の説明にメインディレクトリの値に従うこと、`open_command` と `close_command` の説明にメインディレクトリで実行すること、全体の説明の「メインディレクトリから読む」にキーごとの読み先を書く。生成する文書は `ndf check --write-spec` で作り直す | — | — | — |
 | `contracts/domains/ndf-files.json` | 変更 | 行 `worktree-registry`・`notes` を足し、`project-analysis-ignore` を消し、行 `worktree`・`release` の列 `main_keys` に値を足す | — | — | — |
 | `src/ndf/checks/places.py` | 新設 | 検査 `places` の 3 つの形と、表の行どうしの決まりへの違反を落とす | `checks.model` | `checks.places` | `check` |
 | `src/ndf/checks/rules.json`・`src/ndf/checks/run.py` | 変更 | 規則 `places` を登録する | — | — | — |
@@ -554,11 +554,25 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `closing_target` | `src/ndf/domains/worktree/testenv.py` | 新設 | `closing_target(path: Path, shell: Optional[container.Shell] = None) -> Optional[Target]` | 閉じる操作に使う `Target` を返す。`target(path)` が返せばそれを使う。`None` か `NdfSettingsError` のときは、割り当て表を読み、この worktree の未解放か公開中の行が無ければ `None`。行があれば、メインディレクトリの `testenv` と `compose_files` で `Target` を作り、`section` の `discard_volumes` を `false` にする。メインディレクトリにも `testenv` が無いか読めなければ `TestenvError` |
+| `closing_target` | `src/ndf/domains/worktree/testenv.py` | 新設 | `closing_target(path: Path, shell: Optional[container.Shell] = None) -> Optional[Target]` | 閉じる操作に使う `Target` を返す。`target(path)` が返せばそれを使う。`None` か `NdfSettingsError` のときは、割り当て表を読み、この worktree の未解放か公開中の行が無ければ `None`。行があれば、メインディレクトリの `testenv` と `compose_files` で `Target` を作り、`section` の `discard_volumes` を `false` に、`definitions` をメインディレクトリにする。メインディレクトリにも `testenv` が無いか読めなければ `TestenvError` |
+| `Target` | `src/ndf/domains/worktree/testenv.py` | 変更 | 欄 `definitions: Optional[Path] = None` を足す | compose の定義ファイルを取るディレクトリ。`None` なら対象の worktree（これまでのまま） |
+| `down` | `src/ndf/domains/worktree/testenv.py` | 変更 | シグネチャは変えない | `definitions` があれば、`compose_file_args` でなく `_row_files(t, t.definitions)`（無いファイルは渡さない）を `-f` に渡し、`t.definitions` を作業ディレクトリにして破棄する。破棄の後に `_workdirs` が空でなければ（調べられないときも）、解放せず `TestenvError` にする。渡せる定義が 1 つも無いときは、定義が無い場合のこれまでの扱いと同じく、コンテナが残っていないと確かめられたら解放する |
 | `close_for_removal` | `src/ndf/domains/worktree/testenv_sweep.py` | 変更 | シグネチャは変えない | `closing_target` を使う。`TestenvError` は理由の文字列にして返し、呼び出し元は worktree を外さない |
 
 - `ndf worktree testenv down`・`unexpose`（`domains/worktree/cli_env.py`）も `closing_target` を使う。ほかのサブコマンドは `target` のままである
-- 単体テスト（コマンドを起動する関数は偽物）: 割り当てと公開の行がある worktree で `testenv` を消して `close_for_removal` を呼ぶと、メインディレクトリの `close_command` と、`--volumes` の無い `down` が渡る。メインディレクトリにも `testenv` が無いと理由が返り、行は変わらない。行の無い worktree では `None` が返り、コンテナの実行系を呼ばない
+- 単体テスト（コマンドを起動する関数は偽物）
+  - 割り当てと公開の行がある worktree で `testenv` を消して `close_for_removal` を呼ぶと、メインディレクトリの `close_command` と、`--volumes` の無い `down` が渡る
+  - `testenv` と一緒に compose の定義ファイルを消した（改名した）worktree では、`-f` にメインディレクトリの定義が渡り、作業ディレクトリもメインディレクトリになる。worktree の無いパスは渡らない
+  - 破棄の後に環境のコンテナが残る場合は理由が返り、割り当ては解放されない
+  - メインディレクトリにも `testenv` が無いと理由が返り、行は変わらない。行の無い worktree では `None` が返り、コンテナの実行系を呼ばない
+
+### 公開のコマンドを実行するディレクトリ
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `_expose`・`_unexpose` | `src/ndf/domains/worktree/testenv_sweep.py` | 変更 | シグネチャは変えない | `open_command` と `close_command` を、対象の worktree でなく `t.main_dir` を作業ディレクトリにして実行する（設計書の決定 7） |
+
+- 単体テスト（コマンドを起動する関数は偽物）: linked worktree を対象にした公開と、公開を閉じる操作で、コマンドに渡る作業ディレクトリがメインディレクトリになる
 
 ### ほかの worktree の環境に使う設定
 
@@ -760,8 +774,9 @@ plugins/ndf/
 | `plugins/ndf/skills/development-workflow/references/loop.md` | 開発ループの記録の保存先を `.ndf/var/state/loops/<名>/record.jsonl` にする（`ndf places path ndf-state` で得る） |
 | `plugins/ndf/skills/development-workflow/references/project-analysis.md` | 書き込みのロックを `.ndf/var/locks/branch-strategy.lock` にする |
 | `plugins/ndf/skills/merged/SKILL.md`・`plugins/ndf/skills/release/references/release-steps.md` | 退避した worktree の保存先を `.ndf/var/worktree-trash/` にする |
-| `plugins/ndf/skills/worktree/references/ndf-settings.md` | 「メインディレクトリの設定を読む」を、キーごとの読み方（`deps`・`testenv` は今の worktree、`testenv.expose` はメインディレクトリ、`discard_volumes` はどちらかが残す指定なら残す）に直す |
-| `CHANGELOG.md` | 移行の手順に、共通の git ディレクトリの下に手で置いた上書き値のファイルを、新しい保存先へ移すことを書く |
+| `plugins/ndf/skills/worktree/references/ndf-settings.md` | 「メインディレクトリの設定を読む」を、キーごとの読み方（`deps`・`testenv` は今の worktree、`testenv.expose` はメインディレクトリ、`discard_volumes` はどちらかが残す指定なら残す）に直す。`expose.open_command` の行に、公開と公開を閉じるコマンドはメインディレクトリで実行することを書く |
+| `plugins/ndf/skills/worktree/references/test-execution.md`（公開の手順） | 公開と公開を閉じるコマンドはメインディレクトリで実行し、相対パスはメインディレクトリのファイルを指すことを書く |
+| `CHANGELOG.md` | 移行の手順に、共通の git ディレクトリの下に手で置いた上書き値のファイルを、新しい保存先へ移すことを書く。`testenv.expose` の `open_command`・`close_command` の作業ディレクトリが worktree からメインディレクトリに変わるので、worktree を前提にしたコマンドは書き直すことも書く |
 | `docs/glossary/glossary.json`・`docs/glossary/ndf-worktree.md`・`docs/glossary/ndf-code-structure.md` | 設計書の「用語」の 3 語を反映し、`ndf records glossary render` で作り直す |
 | `plugins/ndf/README.md` | `.ndf/var/` の記録が `git clean -fdx` で消えることと、手順書の AI が `ndf places path` でパスを受け取ることを書く |
 
