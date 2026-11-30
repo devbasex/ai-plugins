@@ -52,6 +52,12 @@ def bound_of(args: argparse.Namespace, pull: Pull, pair: release_config.ConfigPa
     return merge_approval.BoundNow(args.presentation, args.approval, pull.head_sha, pull.base_ref, pair.base.oid, merger)
 
 
+def bound_void_detail(hub: GitHub, pull: Pull, bound: merge_approval.BoundNow, seen: list[github_mod.Authored]) -> Optional[str]:
+    """`bound` の承認した回答が今の有効な回答でなければ、止まる理由の文面（再開の手順を添える）。有効なら None。"""
+    void = merge_approval.bound_void(seen, hub.viewer(), hub.trusts, bound)
+    return ci_queue.void_detail(pull.number, bound.approval, void) if void is not None else None
+
+
 def bound_check(
     args: argparse.Namespace,
     hub: GitHub,
@@ -68,8 +74,7 @@ def bound_check(
         detail = f"#{pull.number} のマージ先の設定のバージョン {ci_queue.config_version(pair.base.oid)} が、承認したバージョン {args.approved_config[:12]} と違う（{ci_queue.REMAKE}）"
     bound = bound_of(args, pull, pair)
     if detail is None and bound is not None:
-        void = merge_approval.bound_void(seen if seen is not None else [], hub.viewer(), hub.trusts, bound)
-        detail = ci_queue.void_detail(pull.number, bound.approval, void) if void is not None else None
+        detail = bound_void_detail(hub, pull, bound, seen if seen is not None else [])
     if detail is None:
         return None
     stopped = stale(target, detail)

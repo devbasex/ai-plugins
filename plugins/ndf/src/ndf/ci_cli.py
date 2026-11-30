@@ -718,14 +718,9 @@ class _Rejudge:
         seen: Optional[list[github_mod.Authored]] = None
         if self.held.bound is not None:
             seen = self._hub.comments(self._pull.number)
-            void = merge_approval.bound_void(seen, self._hub.viewer(), self._hub.trusts, self.held.bound)
+            void = ci_plan.bound_void_detail(self._hub, self._pull, self.held.bound, seen)
             if void is not None:
-                return MergeOutcome(
-                    False,
-                    merge_approval.STALE_KIND,
-                    ci_queue.void_detail(self._pull.number, self.held.bound.approval, void),
-                    self._pull.head_sha,
-                )
+                return MergeOutcome(False, merge_approval.STALE_KIND, void, self._pull.head_sha)
         again = _verdict_of(self._hub, self._pull.base_ref, text, self._hub.repo)
         if not production_merge.needs_approval(again):
             # 承認の要らない経路でマージするので、初めの判定で読んだ担い手を結果に残さない
