@@ -15,9 +15,13 @@ import functools
 import subprocess
 import time
 import uuid
+from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 
+from ndf import identity
+from ndf.contracts import named_cap
 from ndf.core import durable
 from ndf import contracts
 from ndf.progress import command, definition, model, store
@@ -121,7 +125,7 @@ def no_wait_no_child(monkeypatch):
 def detached(monkeypatch):
     """`start` が切り離して起動する `lanes run` の呼び出し（起動せずに記録する）。"""
     calls = []
-    monkeypatch.setattr(plan_run, "detach", lambda name, cwd: calls.append((name, cwd)) or 4242)
+    monkeypatch.setattr(plan_run, "detach", lambda name, cwd, extra=(): calls.append((name, cwd, tuple(extra))) or 4242)
     return calls
 
 
@@ -218,3 +222,58 @@ def refused():
         return got.value.reason
 
     return run
+
+
+class _Lane:
+    machine_id = "lane:a"
+
+
+class _View:
+    lanes = {"a": _Lane()}
+
+
+@pytest.fixture
+def fake_launch_lane(monkeypatch, tmp_path):
+    """`run.launch_lane` の読み取り（接続・最初の入力・レーンの一覧・稼働中のレーン）を偽にし、`installed_entry`・`replace`・
+    ラッパーの一覧（`seen["table"]`）の呼び出しを数える関数。`record(seat)` が `seen["replace"]` に足す値を決める。返す
+    `launch_with(how, *results, cap)` は上限を `cap` にし、`replace` が `results` を順に返すようにしてから、レーン a の作業 r1 を
+    `how` で起動する。"""
+
+    def arrange(record=lambda seat: seat):
+        seen = {"table": {}, "replace": [], "ls": 0, "entry": 0}
+        answers: list[dict] = []
+        entry = tmp_path / "bin" / "ndf"
+
+        @contextmanager
+        def conn(_spec):
+            yield None
+
+        def chosen(cwd):
+            seen["entry"] += 1
+            return entry
+
+        def wrappers(run=None, activity=False):
+            seen["ls"] += 1
+            return seen["table"]
+
+        def replace(repo, plan_name, lane_name, cwd, first, seat):
+            seen["replace"].append(record(seat))
+            return answers.pop(0)
+
+        monkeypatch.setattr(plan_run, "_conn", conn)
+        monkeypatch.setattr(plan_run, "first_input", lambda c, pid, act: "入力")
+        monkeypatch.setattr(plan_run.lane, "read_view", lambda c, pid: (_View(), {}))
+        monkeypatch.setattr(plan_run.machine, "lanes_of", lambda view, rows: plan_run.machine.PlanLanes("plan:own", (("w-b", True),)))
+        monkeypatch.setattr(launch, "installed_entry", chosen)
+        monkeypatch.setattr(launch, "replace", replace)
+        monkeypatch.setattr(launch, "wrappers", wrappers)
+        spec = {"repo": "o/r", "plan": "p6", "cwd": str(tmp_path), "plan_id": "plan:own"}
+
+        def launch_with(how, *results, cap):
+            named_cap.write(identity.load().state_dir, cap)
+            answers[:] = list(results)
+            return plan_run.launch_lane.__wrapped__(spec, "a", "r1", how)
+
+        return SimpleNamespace(launch_with=launch_with, seen=seen, entry=entry)
+
+    return arrange
