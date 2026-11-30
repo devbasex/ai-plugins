@@ -174,3 +174,67 @@ def test_the_product_code_has_no_findings():
     scope = Scope(PLUGIN_ROOT.parents[1], PLUGIN_ROOT, "ndf")
     found = run.select(scope, load_rules(), [places.RULE])
     assert [(f.path, f.line, f.detail) for f in found] == []
+
+
+def _table_text(rows: list[dict]) -> str:
+    """1 行に 1 つの行を書いた表。表の n 番目の行はファイルの n+1 行目になる。"""
+    return '{"rows": [\n' + ",\n".join(json.dumps(row) for row in rows) + "\n]}\n"
+
+
+def test_a_table_row_finding_points_at_the_line_of_its_id(checked, plugin, rules):
+    rows = [
+        {"id": "ok", "root": "state", "path": "ok", "tracked": False},
+        {"id": "bad", "root": "main", "path": ".ndf/bad", "tracked": False},
+        # id をそのまま探せない行は 1 行目を指す
+        {"id": "a:b", "root": "main", "path": ".ndf/a", "tracked": False},
+    ]
+    checked({f"{DOMAINS}/locations.json": _table_text(rows)})
+    found = places.check(plugin.scope(), rules)
+    reason = "追跡しない行の `class` は shared・machine・scratch のどれか"
+    assert [(f.path.rsplit("/", 1)[-1], f.line, f.detail) for f in found] == [
+        ("locations.json", 3, f"表の行: bad: {reason}"),
+        ("locations.json", 1, f"表の行: a:b: {reason}"),
+    ]
+
+
+_UNLISTED = "保存先の表に行の無いパスを直に書く"
+_JOINED = "追跡しない保存先のパスを自分で起点に足す（`ndf.core.places` から引く）"
+
+
+@pytest.mark.parametrize(
+    "code,details",
+    [
+        ('top / ".ndf" / "local.json"', [_JOINED]),
+        ('".ndf/local.json"', []),
+        ('top / ".ndf" / "shared.json"', []),
+        # ファイルの行の末尾の `/` は除いて当てる
+        ('top / ".ndf" / "kept"', []),
+        # 保存先の表に無い行を指すファイルの行は数えない
+        ('top / ".ndf" / "orphan.json"', [_UNLISTED]),
+        # 同じパスのファイルの行は、後の行の `tracked` を使う
+        ('top / ".ndf" / "twice.json"', []),
+    ],
+)
+def test_file_rows_are_joined_to_the_path_of_their_location(checked, plugin, rules, code, details):
+    locations = [{"id": "settings", "root": "repo", "path": ".ndf", "tracked": True}]
+    files = [
+        {"location": "settings", "path": "local.json", "tracked": False},
+        {"location": "settings", "path": "shared.json", "tracked": True},
+        {"location": "settings", "path": "kept/", "tracked": True},
+        {"location": "nowhere", "path": "orphan.json", "tracked": False},
+        {"location": "settings", "path": "twice.json", "tracked": False},
+        {"location": "settings", "path": "twice.json", "tracked": True},
+    ]
+    checked(
+        {
+            f"{DOMAINS}/locations.json": _table_text(locations),
+            f"{DOMAINS}/ndf-files.json": _table_text(files),
+            "src/ndf/a.py": f"y = {code}\n",
+        }
+    )
+    assert [f.detail for f in places.check(plugin.scope(), rules)] == details
+
+
+def test_a_plugin_without_the_file_table_lists_no_files(checked, plugin, rules):
+    (plugin.root / DOMAINS / "ndf-files.json").unlink()
+    assert checked({"src/ndf/a.py": 'y = top / ".ndf" / "project.json"\n'}) == [("a.py", 1)]
