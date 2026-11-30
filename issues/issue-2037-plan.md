@@ -26,12 +26,15 @@
 | `plugins/ndf/skills/implementation-plan/SKILL.md` | Task 3 |
 | `plugins/ndf/tests/core/plan/test_units_files.py` | Task 3 |
 | `plugins/ndf/src/ndf/core/plan/review_units_decide.py` | Task 4 |
-| `plugins/ndf/src/ndf/progress/units_invoke.py` | Task 4 |
+| `plugins/ndf/src/ndf/progress/units_invoke.py` | Task 4・5 |
 | `plugins/ndf/src/ndf/core/route/__init__.py` | Task 4 |
 | `plugins/ndf/contracts/templates/impl.json` | Task 4 |
 | `plugins/ndf/contracts/templates/params.json` | Task 4 |
 | `plugins/ndf/tests/progress/test_units_invoke.py` | Task 4 |
 | `plugins/ndf/tests/route/test_templates.py` | Task 4 |
+| `plugins/ndf/src/ndf/progress/units_conflict.py` | Task 5 |
+| `plugins/ndf/contracts/templates/unit-base-sync.json` | Task 5 |
+| `plugins/ndf/tests/progress/test_units_conflict.py` | Task 5 |
 
 ## タスク分解
 
@@ -61,12 +64,18 @@
 - **満たす受け入れ条件:** 2037:1、2037:5
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#2037 の 1・決定 10」「#2037 の 5」を縛る
 
+### Task 5: 単位の衝突を AI が解く手順へ進める
+- **対象ファイル:** `src/ndf/progress/units_conflict.py`・`src/ndf/progress/units_invoke.py`・`contracts/templates/unit-base-sync.json`・`tests/progress/test_units_conflict.py`（`plugins/ndf/` からの相対）
+- **変更内容:** 詳細設計書の「単位の衝突を解く手順」。処理は `units_conflict.py` に置き、`units_invoke.py`（990 行）には呼び出しの分岐だけを足す
+- **満たす受け入れ条件:** 2037:2
+- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#2037 の E4・決定 11」の 2 行を縛る
+
 ## レビューの単位
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 関数の単位の重なり | Task 1・2・3 | 2037:2・2037:3・2037:4・2037:5・2037:6 | 370 | 1 | 無し | 1 |  |
-| 単位のプランの touches | Task 4 | 2037:1・2037:5 | 200 | 2 | 関数の単位の重なり（units_files.py を両方が変え、単位の触る範囲は新しい判定を前提にする） | 4 |  |
+| 単位のプランの touches | Task 4・5 | 2037:1・2037:2・2037:5 | 350 | 2 | 関数の単位の重なり（units_files.py を両方が変え、単位の触る範囲は新しい判定を前提にする） | 4 |  |
 
 ## 並列と直列
 
@@ -79,7 +88,7 @@
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（プレリファクタリング） | しない | 行数の上限 1,000 に近いのは `progress/units_invoke.py`（990 行）と `core/route/__init__.py`（982 行）だが、足すのは数行で、触るのは 4 タスク中 Task 4 だけである。`test_units_invoke.py`（779 行）と `test_templates.py`（47 件）がある。`units_decide.py` は 476 行、`queue_decide.py` は 162 行 |
+| 実装の前（プレリファクタリング） | しない | 行数の上限 1,000 に近いのは `progress/units_invoke.py`（990 行）と `core/route/__init__.py`（982 行）だが、足すのは数行で、触るのは 5 タスク中 Task 4・5 だけである。`test_units_invoke.py`（779 行）と `test_templates.py`（47 件）がある。`units_decide.py` は 476 行、`queue_decide.py` は 162 行 |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `core/plan/queue_decide.py` の `contains` と `progress/lane/rules.py` の `touch_hit` | 触る範囲の重なりの判定が 2 か所にある。レーンはファイル単位、単位は関数単位という違い（決定 4）を保ったまま、値の分け方と正規化をそろえられるかを見る |
 

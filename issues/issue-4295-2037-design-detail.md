@@ -20,16 +20,17 @@ plugins/ndf/
 ├── src/ndf/
 │   ├── core/            design_results.py*  durable.py  route/__init__.py
 │   │   └── plan/        queue_decide.py  units_decide.py  units_files.py  review_units_decide.py  inputs_decide.py
+│   ├── adapters/        git.py
 │   ├── contracts/       limits.py
 │   ├── domains/         materials/collect.py
-│   └── progress/        definition.py  store.py  units_invoke.py
+│   └── progress/        definition.py  store.py  units_invoke.py  units_conflict.py*
 │       ├── lane/        types.py  fold.py  rules.py  __init__.py  machine.py  launch.py
 │       └── plan/        __init__.py  run.py  run_decide.py  touches.py*  touches_decide.py*
 ├── contracts/
 │   ├── workflow/        progress.json  parallel-plan.schema.json  review-units.schema.json
 │   ├── schemas/         limits.schema.json
 │   ├── limits/          parallel-run.touches.json*
-│   └── templates/       impl.json  params.json
+│   └── templates/       impl.json  params.json  unit-base-sync.json*
 ├── skills/              design/ implementation-plan/ development-workflow/ issue-plan-strategy/
 └── tests/
 ```
@@ -40,9 +41,12 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/core/plan/queue_decide.py` | 変更 | `<パス>::<名前>` を分けて重なりを決める | — | モジュール | 新設: `split_symbol`。変更: `contains` |
 | `plugins/ndf/src/ndf/core/plan/units_decide.py` | 変更 | 規則 U4 を触る範囲の判定にする | `queue_decide` | モジュール | 変更: `_u4` |
-| `plugins/ndf/src/ndf/core/plan/units_files.py` | 変更 | 並列の表の判定をそろえ、並びに触る範囲を載せ、設計書の名前の突き合わせを公開する | `queue_decide` | モジュール | 新設: `design_paths`。変更: `_parallel_rows`・`lineup_from_files`・`_design_rows` |
+| `plugins/ndf/src/ndf/core/plan/units_files.py` | 変更 | 並列の表の判定をそろえ、並びに触る範囲を載せ、設計書の名前の突き合わせを公開し、版の読み取りに締め切りを渡す | `queue_decide` | モジュール | 新設: `design_paths`。変更: `Tree`・`_parallel_rows`・`lineup_from_files`・`_design_rows` |
 | `plugins/ndf/src/ndf/core/plan/review_units_decide.py` | 変更 | 単位が触る範囲を持つ | — | `Unit` | — |
-| `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | 単位の触る範囲を `units.json` に保存し、実装のプランの差し込みへ渡す | `core/route` | モジュール | 変更: `_held_lineup`・`_start_unit` |
+| `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | 単位の触る範囲を `units.json` に保存し、実装のプランの差し込みへ渡す。衝突を停止にせず解く手順へ回す | `core/route`、`units_conflict` | モジュール | 変更: `_held_lineup`・`_start_unit`・`include_sprint`・`merge_unit` |
+| `plugins/ndf/src/ndf/progress/units_conflict.py` | 新設 | 単位の作業場所でスプリントブランチとの衝突を解くプランを流す | `core/route`、`adapters/git`、`plan_runs` | モジュール | 新設: `resolve` |
+| `plugins/ndf/contracts/templates/unit-base-sync.json` | 新設 | 部品 `base-sync` と `fix-base` だけのプラン | `parts/steps.json`、`params.json` | テンプレート | — |
+| `plugins/ndf/src/ndf/adapters/git.py` | 変更 | git の起動に締め切りを当てられるようにする | — | `Git` | 変更: `Git`・`run_git`・`_start` |
 | `plugins/ndf/src/ndf/core/route/__init__.py` | 変更 | `touches` が空ならプランのキーを持たない | — | モジュール | 変更: `rendered` |
 | `plugins/ndf/contracts/templates/impl.json` | 変更 | プランに `touches` を差し込む | `params.json` | テンプレート | — |
 | `plugins/ndf/contracts/templates/params.json` | 変更 | 差し込み `touches`（並び。既定は空）を定義する | — | 設定 | — |
@@ -86,6 +90,8 @@ plugins/ndf/
 | `plugins/ndf/tests/progress/test_plan_run.py` | 変更 | 対象の関数の振る舞いを縛る | — | テスト | — |
 | `plugins/ndf/tests/progress/test_definition.py` | 変更 | 対象の関数の振る舞いを縛る | — | テスト | — |
 | `plugins/ndf/tests/core/test_design_results.py` | 新設 | 対象の関数の振る舞いを縛る | — | テスト | — |
+| `plugins/ndf/tests/adapters/test_git.py` | 変更 | 対象の関数の振る舞いを縛る | — | テスト | — |
+| `plugins/ndf/tests/progress/test_units_conflict.py` | 新設 | 対象の関数の振る舞いを縛る | — | テスト | — |
 | `plugins/ndf/tests/progress/test_plan_touches.py` | 新設 | 対象の関数の振る舞いを縛る | — | テスト | — |
 
 ## 触る範囲の判定
@@ -119,7 +125,7 @@ plugins/ndf/
 
 ## 単位のプランの触る範囲
 
-満たす決定: 決定 10、受け入れ条件 #2037-1・#2037-5
+満たす決定: 決定 10、受け入れ条件 #2037-1・#2037-5。単位の衝突を解く手順は、この節の後の「単位の衝突を解く手順」にある
 
 ### 関数の仕様
 
@@ -142,6 +148,31 @@ plugins/ndf/
 | `_start_unit` | 組んだプランの `touches` が単位の `files` の和 | 補った単位はキーを持たない。`units.json` から読み直しても同じ | — |
 | `rendered` | `--add touches=a.py::f` がプランに載る | 渡さない・空の文字列だけならキーが無い | `--set touches=a.py` は「並びで渡す」で断る |
 
+## 単位の衝突を解く手順
+
+満たす決定: 決定 11（#2037 の要求の E4）
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `include_sprint` | `progress/units_invoke.py` | 変更 | `(ctx: Context, worktree: Path) -> bool` | 衝突したら、今と同じく自分が始めたマージを取り消し、止めずに偽を返す。含んでいるか、マージできれば真 |
+| `resolve` | `progress/units_conflict.py` | 新設 | `(ctx: Context, unit: Unit, worktree: Path, ports: Ports) -> StageResult` | テンプレート `unit-base-sync` を単位の作業場所で流す。保存先は `<単位の保存先>/base-sync/<通し番号>` で、流すたびに新しい番号にする。結果が `ok` でないか、`ok` でも HEAD がスプリントブランチの HEAD を含まなければ、残ったマージを `git merge --abort` で取り消し、`base_conflict`（利用上限は `usage_limit` のまま）の結果を返す |
+| `_start_unit` | `progress/units_invoke.py` | 変更 | 変えない | `include_sprint` が偽なら、`call` を `resolve` にする。`land` は、`ok` なら `units_flow.Outdated` を投げて単位を始め直させ、ほかは `UnitsStopped` を投げる。どちらの場合も `stopped-head` と `merge.json` を書かない |
+| `merge_unit` | 同上 | 変更 | 変えない | 停止の種類が `base_conflict` か、`behind` が真で、HEAD がスプリントブランチの HEAD（取得し直した値）を含まなければ `units_flow.Outdated` を投げる |
+
+- `unit-base-sync.json` のステップは `{"use": "base-sync", "next": "end"}` と `{"use": "fix-base", "next": "end"}` の 2 つである。push・PR・レビュー・CI のステップは持たない。差し込みは `unit_run` が組む値のうち `repo`・`worktree`・`branch`・`remote`・`base`・`unit_file` と、`worker` である。単位の指示のファイル（`unit_file`）は、解く手順の保存先へ `impl` と同じ内容で書く。保存先の番号は、単位の回（`<単位の保存先>/<番号>`）とは別に数える
+- 始め直した単位は、今の打ち直しの判定（`units_flow.resume_of`）をそのまま使う。解いたコミットで HEAD が変わるので、`impl` が成功していた単位は手元のテストから流し直し、作業の途中で止まった単位は同じ回の続きを流す
+- 繰り返しは増えない。`resolve` が `ok` を返すのは HEAD がスプリントブランチの HEAD を含むときだけで、次に衝突するのは別の単位がマージされた後である
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `_start_unit`・`include_sprint` | 衝突すると `resolve` が呼ばれ、`ok` で `Outdated` | 衝突しなければ `resolve` を呼ばない | 解けなければ `UnitsStopped`。`stopped-head` を書かない |
+| `resolve` | 解けると `ok` | 2 回目は別の番号の保存先で流す | `fix-base` の停止でマージが取り消される。`ok` でも HEAD が含まなければ `base_conflict` |
+| `merge_unit` | `base_conflict` で HEAD が含まなければ `Outdated` | 含んでいれば停止 | ほかの断りは今のまま停止 |
+
 ## 設計の読み手
 
 満たす決定: 決定 1・2・9、受け入れ条件 #4295-1・#4295-4
@@ -152,13 +183,16 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `design_commit` | `core/design_results.py` | 新設 | `(cwd: Path, number: int, repo: str, remote: str) -> Optional[str]` | 設計 PR のマージのコミットを `adapters/github` の PR の読み出し（`merged`・`merge_sha`）で得る。手元に無ければ `git fetch <remote> <コミット>` を 1 回打つ。マージ済みでなければ `None` |
-| `scope_of` | 同上 | 新設 | `(issues: Sequence[int], tree: units_files.Tree) -> Scope` | 手順 2〜5。`files` は `::` より前のパス |
+| `design_commit` | `core/design_results.py` | 新設 | `(cwd: Path, number: int, repo: str, remote: str, deadline: float) -> Optional[str]` | 設計 PR のマージのコミットを `adapters/github` の PR の読み出し（`merged`・`merge_sha`）で得る。手元に無ければ `git fetch <remote> <コミット>` を 1 回打つ。マージ済みでなければ `None`。PR の読み出しにも git の呼び出しにも `deadline` を当てる |
+| `scope_of` | 同上 | 新設 | `(issues: Sequence[int], tree: units_files.Tree) -> Scope` | 手順 2〜5。`files` は `::` より前のパス。git の読み出しの締め切りは `tree.deadline` が持つ |
 | `map_paths` | 同上 | 新設 | `(text: str) -> Optional[list[str]]` | 詳細設計の地図の表の「パス」の列の値。表か列が無いか、値の無い行があれば `None` |
 | `design_cells` | `core/plan/inputs_decide.py` | 新設 | `(text: str) -> dict[int, list[str]]` | 「設計の結果」の表の課題ごとの触るファイルのセル。表は `design_handlings` と同じ読み手（`_results_table`）で読む |
 | `design_paths` | `core/plan/units_files.py` | 新設 | `(names: Sequence[str], issues: Sequence[int]) -> list[str]` | 名前の番号の並びに課題を持つ設計書のパス。`_design_rows` もこれを使う |
 | `design_files` | `domains/materials/collect.py` | 変更 | 変えない | 名前の番号を `issue_docs.design_issues` で突き合わせ、値の `::` より前を返す |
+| `Tree` | `core/plan/units_files.py` | 変更 | 末尾に `deadline: Optional[float] = None` | 版の読み取りの `Git` へ締め切りを渡す。省けば今のまま |
+| `Git` | `adapters/git.py` | 変更 | 項目 `deadline: Optional[float] = None` を足す | 締め切りがあれば、`attempt`・`run`・`run_bytes` の起動のたびに残り秒数（`deadline` は `time.monotonic()` の値）を求め、`subprocess.run` の `timeout` に渡す。残りが無ければ起動せずに、時間切れは起動の後に、どちらも `GitError` を投げる。省けば今のまま |
 
+- `deadline` は、呼び手（`record_designs`）が渡す GitHub の呼び出しの締め切り（周の締め切りから自分の DB の `budget` を引いた時刻）である。`design_commit` は PR の読み出しの時間の上限にも残り秒数を渡し、`record_designs` は同じ値を `Tree` に持たせて `scope_of` を呼ぶ。版が手元にあるかの確かめ、`git fetch`、`git ls-tree`、中身の読み出しのすべてがこの締め切りの内で終わる
 - 触るファイルのセルは、コードスパンの外の括弧の注記（全角と半角。入れ子は扱わない）を除いてから `files_cell` で読む。`` `app/(admin)/page.tsx`（`b.py` を参照） `` は `app/(admin)/page.tsx` だけになる
 - 地図の表のパスのうち、「設計の結果」の表に載ったどの課題の値にも無いパスだけを足す。比べる前に両方を `_norm(split_symbol(値)[0])` でそろえる
 - `Scope(files, sources, reason)` の `files` は `Optional[tuple[str, ...]]`。`None` なら `reason` が空でない。すべての課題が `閉じる` なら空の組である
@@ -167,8 +201,8 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `design_commit` | PR か版を取得できない | GitHub・git の失敗 | `design_commit` | `DocsUnreadable` を投げる | 呼び手が失敗の回数を数える | 次の周で打ち直す |
-| `scope_of` | 版の中の文書を読めない | git の失敗、`UnitsFileError` | `scope_of` | `UnitsFileError`（リンク・UTF-8 でない）は `files=None` と理由、git の失敗は `DocsUnreadable` | `touches_found` の `reason` | 同じ版からは同じ結果 |
+| `design_commit` | PR か版を取得できない | GitHub・git の失敗と時間切れ（`git fetch` が止まる場合を含む） | `design_commit` | `DocsUnreadable` を投げる | 呼び手が失敗の回数を数える | 次の周で打ち直す |
+| `scope_of` | 版の中の文書を読めない | git の失敗と時間切れ、`UnitsFileError` | `scope_of` | `UnitsFileError`（リンク・UTF-8 でない）は `files=None` と理由、git の失敗は `DocsUnreadable` | `touches_found` の `reason` | 同じ版からは同じ結果 |
 | `scope_of` | 必要な記載が無い | 設計書が 0 か 2 つ以上、記載が無い、空のセル、地図を読めない | `scope_of` | `files=None` と理由 | 同上 | 同上 |
 
 ### 単体テストの観点
@@ -176,7 +210,8 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `scope_of` | 詳細設計ありは和、無しは結果の表だけ。2 つの課題の和。値に `::` が残らない | すべて `閉じる` で空の組。`マージする` は統合先。別の課題の記載にだけある地図のパスは足さない | 設計書が 0 と 2、空のセル、地図を読めない |
-| `design_commit` | マージ済みでコミット。手元に無ければ `fetch` | 開いた PR で `None` | 取得の失敗で `DocsUnreadable` |
+| `design_commit` | マージ済みでコミット。手元に無ければ `fetch` | 開いた PR で `None`。起動と時計を差し替え、PR の読み出し・版の確かめ・`fetch` のそれぞれに、呼ぶ時点の残り秒数が時間切れの値として渡る | 取得の失敗と `fetch` の時間切れで `DocsUnreadable`。残りが無ければ起動しない。実際の時間切れは待たない |
+| `Git`（締め切り） | 締め切りが無ければ `timeout` を渡さない | `attempt`・`run`・`run_bytes` に残り秒数が渡る（起動を差し替えて確かめる） | 時間切れと残り 0 で `GitError` |
 | `design_files` | 複数の番号の名前を拾う | 戻り値に `::` が残らない | 読めない文書を飛ばす |
 
 ## 事象のコントラクトと行の触る場所の畳み込み
@@ -357,7 +392,7 @@ GitHub の読み出しと DB の書き込みは `plan/touches.py`、判断は `p
   - この順の周では、設計の記録の追記に自分の `budget`、差分の取得の後の追記に自分の `budget` を使っても、GitHub の呼び出しの締め切りまでに相手の `budget` の最大の秒数以上が残る。そのため、差分用の呼び出しを少なくとも 1 つ始められる。後に打つ比較が時間切れになっても、開かなかった相手は `skipped` に数えるだけで失敗にはならず、次の周（元の順）の始めに比べ直す。比較と差分の取得は、どちらかが時間を使い切っても、少なくとも 2 周に 1 回は前進する。`Memory` は再起動で消えるので、再起動の後は元の順から始める。順を変えても、周の中で書く事象の種類と、比較が差分の記録を読むことは変わらないので、知らせの結果は同じである
   - 下限が無いと、たとえば `NDF_PARALLEL_POLL=5` の 1 ホストの PostgreSQL の構成では、周の締め切りが 5 秒、自分の `budget` が 6 秒になる。GitHub の呼び出しの締め切りは周の始めより前になり、ほかの計画を開く予算も残らない。どの周も何も試さずに持ち越すので、DB と GitHub が正常でも最後の観測を書けず、計画が完了しない
   - `floor` が `poll` を超える構成でも、観測が `poll` 秒の内に終われば、`Sleep(max(0, poll − elapsed))` で残りの時間だけ待つ。観測に `poll` 秒以上かかったときは、待たずに読み直す。上の例の 18 秒は観測の締め切りで、固定の待ち時間ではない。DB の待ちが予算を使い切ったときだけ、観測を打った読み直しから次の読み直しまでが最大で 18 秒になる。遅れうるのは観測を打つ読み直し（`touches_every` 回に 1 回）だけである。読み直しの間隔を短くした利用者の構成でも計画が前進することを、1 回の観測の分の遅れより優先する
-- GitHub の呼び出しの締め切りは、周の締め切りから、自分の DB の 1 回の追記の予算（下の `budget`）を引いた時刻とする。取得した後に、その結果を書く追記の時間を残すためである。`touches.observe_cycle` は、GitHub を呼ぶ前ごとに、この締め切りまでの残り時間を求める。残りが無ければ新しい呼び出しを始めず、残りを次の周へ持ち越す。`gh_api` には、その呼び出しの時間切れとして、この残り時間を渡す。一律に `seconds` を渡すと、周の終わり近くに始めた呼び出しが、締め切りを最大 `seconds` 秒越えるためである。時間切れの呼び出しは `FetchError` として扱い、持ち越した走査と同じく次の周で続ける
+- GitHub の呼び出しの締め切りは、周の締め切りから、自分の DB の 1 回の追記の予算（下の `budget`）を引いた時刻とする。取得した後に、その結果を書く追記の時間を残すためである。`touches.observe_cycle` は、GitHub を呼ぶ前ごとに、この締め切りまでの残り時間を求める。残りが無ければ新しい呼び出しを始めず、残りを次の周へ持ち越す。`gh_api` には、その呼び出しの時間切れとして、この残り時間を渡す。設計の読み取り（`design_commit` と `scope_of`）には、この締め切りを渡し、中の git の呼び出しにも同じ残り時間を時間切れとして当てる（「設計の読み手」）。一律に `seconds` を渡すと、周の終わり近くに始めた呼び出しが、締め切りを最大 `seconds` 秒越えるためである。時間切れの呼び出しは `FetchError` として扱い、持ち越した走査と同じく次の周で続ける
 - `compare` にも同じ締め切りを当てる。最後の観測の後の比較は、GitHub を呼ばなくても、マシンの索引と中継の登録簿の読み出し、ほかの計画の DB の読み出し、自分の DB への追記を同期で行う。これらは、読み出しも含めて、ロックの待ちで止まりうる。SQLite では、DB を開くときに保存先の共有のロック（`state.lock`）と DB の実ファイルの共有のロック（`store.db_lock`）を待つ。表のバージョンの確かめも、読み出しも書き込みも `BEGIN IMMEDIATE` で始まるので、相手の書き込みと重なれば、それぞれに既定の待ち（`progress.busy-timeout`、30 秒）が入る。PostgreSQL では、追記の前の `lane.lock_plan` が `pg_advisory_xact_lock` で、ほかの書き手が計画の排他を放すまで待つ。締め切りを当てないと、相手の DB や計画の排他を待つ間、次の読み直しが遅れ、重なりの無いレーンの起動と生死の知らせも遅れる（Value 5）。比較の前の `record_designs` の追記と、差分の取得の後の `record_diffs` の追記も、`record_touches` で計画の排他を取るので、同じく止まりうる。そこで、この設計では、観測の 1 周が使う DB の接続とロックのすべてに 1 つの締め切りを当て、次のようにする
   - 締め切りは、周の始めに決めた絶対時刻（`time.monotonic()` の値）として持つ。接続・ロック・読み出し・追記は、それぞれ待ちを始める時点で、締め切りから残り時間を求める。秒数を一度だけ渡すと、待ちが重なるたびに残り時間を数え直すので、比較全体の期限にならないためである
   - `store.open_existing` に、締め切りの引数 `deadline`（省略可。省略すれば今のまま）を足す。トランザクションには、`store.transaction` に引数を足すのではなく、トランザクションの本体を関数として受ける `store.run_within(store, body, deadline)` を新設する。`store.transaction` は `with` の呼び出し元へ接続を返すので、開始と終了だけをスレッドへ移しても、`with` の中の `lane.lock_plan` と SQL は呼び出し元で動き、PostgreSQL の排他の待ちを締め切りで打ち切れないためである（[contextlib.contextmanager の仕様](https://docs.python.org/3/library/contextlib.html#contextlib.contextmanager)）。`run_within` は、トランザクションの開始、`body(conn)`（計画の排他の取得・読み直し・追記）、コミットを、同じ 1 本のスレッドで続けて動かし、`body` の戻り値を返す。SQLite では呼び出し元のスレッドで動かし、PostgreSQL では使い捨てのスレッドで動かす（下の PostgreSQL の項）。`store.transaction` は変えず、締め切りの無いほかの経路は今のまま使う。`record_touches` は引数 `deadline` を受け、計画の排他の取得と追記を `body` にして `run_within` へ渡す。`compare` がほかの計画の DB を読む操作と、知らせと `seen` を読み直して書く追記も、`run_within` で動かす。`compare` は、索引と登録簿を読む前、ほかの計画の DB をそれぞれ開く前、追記のトランザクションを始める前に残り時間を求め、残りが無ければ何も書かずに打ち切る。`record_designs` と `record_diffs` も、追記を始める前に残り時間を求め、`record_touches` に周の締め切りを渡す
@@ -546,7 +581,7 @@ GitHub の読み出しと DB の書き込みは `plan/touches.py`、判断は `p
 | `observe_cycle` | `gh` を差し替えて 1 周の記録と知らせ。差分の取得を始める前に、設計の記録までの `seen` が書かれている。`completable` は、比較の追記の中で読み直した畳み込みが完了の判定を満たした周だけ真になる。計画の 2 つの行が別々の周に終わると、先に終わった行の最後の観測を書いた周は偽で、後の行の周は真になる。最後の観測を書いた周の 2 回目の比較が締め切りで打ち切られると偽で、次の周の 1 回目の比較が書き終えると真になる。`owed` の相手が復旧して比べ終えた周の 1 回目の比較でも、ほかの完了の条件がそろっていれば真になる。`poll` を 5 秒にし、1 ホストの PostgreSQL の URL（`budget` 6 秒、周の締め切り 18 秒）で、設計の記録の追記に 6 秒、1 回目の比較に 12 秒かかる時計を毎周与えても、差分用の GitHub の呼び出しは 2 周に 1 回以上始まり、読み残しの PR の変えたファイルが記録されて最後の観測に届く（`diff_first` が無いと、差分の呼び出しが 1 回も始まらず落ちる）。差分を先に打った周の比較は `fresh: true` で書かれ、2 回目の比較は打たれない。観測が 1 秒で終わる周の待ちは `Sleep(4)` で、18 秒まで待たない | 打ち直しで知らせが増えない。1 回目の比較の後に差分の記録を書き、2 回目の比較が打ち切られた周は、1 回目の比較で完了の判定が真でも `completable` は偽 | 追記の衝突で打ち切り、次の周で比べる。自分の DB への接続が `ConnectionTimeout`（偽物の接続で投げる）になると、その周だけを打ち切り、耐久ワークフローは止まらない |
 | `record_designs` | 設定を置き換える。印の無い行、作業から作った行、割り当てたレーンの行にも記録する。記録の後に文脈の `design_pr` が変わり、ドキュメントレビューが再び済むと記録し直し、変わらない周と済む前の周は読まない | 上限の 1 回前の失敗と再起動。`record_touches` に周の締め切りが渡る。追記が締め切りで `StoreBusy` になると、事象も失敗の回数も書かず、取得した結果が `Memory` に残る。次の周は GitHub を呼ばずに（呼び出しを数えて確かめる）その結果を最初の追記で書く。この周に設計 PR やマージのコミットを読む照会も打たない。間に文脈の `design_pr` を別の番号に変えると、書き残しを捨てて読み直す。間に `Memory` を空にすると（再起動）、次の周は設計の資料を読み直す | 記載が無ければ 1 度だけ `files: null` |
 | `record_diffs` | ファイルと名前を変えた元のパス。確認の周の走査の間に 1 ページ目へ動いた PR を、読み直しで読み残しに足す | 101 件の一覧、取得の上限。ページの上限に届いた走査は、次の周に続きのページから読み、読み終えた周に読み取り済み時刻を続けた走査の開始へ進める。時間の上限に届いた周は新しい呼び出しを始めない。GitHub の呼び出しは、周の締め切りから自分の `budget` を引いた時刻より後に始めない。差分の取得の後の追記が締め切りで `StoreBusy` になると、読み終えた組は `Memory` に残り、読み取り済み時刻は進まず、次の周は GitHub を呼ばずに（呼び出しを数えて確かめる）その組を最初の追記で書く | head の変化、読む間のマージ先の変化、記録の後にマージ先だけが変わった PR は読み直す、読み残しの間にマージ先を変えて `Memory` を空にしても同じ行で読む、ページの失敗 |
-| `compare` | 知らせと `seen` が同じトランザクション。最後の観測を書いた周の 2 回目の比較は、ほかの計画を読み直して `fresh: true` で書き、計画が次の観測の周を待たずに、次の読み直しで完了する（Task 5）。設計文書のテスト設計の「I6（2 つの計画が同じ周に終わる）」の (a)・(b) の順序で、少なくとも一方に知らせが開く。最後の観測を書いていない周の 2 回目の比較は、索引・登録簿・ほかの計画の DB を読まず（読み出しを数えて確かめる）、1 回目より後に事象のある自分の行だけを比べる。最後の観測を書いた周の読み出しは、ほかの計画が無ければ索引と登録簿の 1 回だけ、K 件あれば DB の読み出しが K 回増える（数えて確かめる）。読めなかった計画を再び読めた周に、境界より後に変わった自分の行がその計画の行と比べられ、`owed` から外れる。読めない間に重なりを解いて戻すと、再発として知らせが開く | 相手を 1 回読んだ後に `Memory` を空にし（再起動）、相手が完了して索引から消えても、記録の所在から最後の観測を読んで知らせを開く。別の計画 B が、自分の最後の観測を書く周の 1 回目の比較より前に完了して索引から消える順序で、1 回目の比較が B の最後の事象まで読んでも `places` に B が残り、2 回目の比較が B を読み直して、同じファイルを変えた組の知らせが開く。最後の観測を書いた周の 2 回目の比較で B の DB を読めないと、`owed` に B が残って完了せず、次の周に読めれば比べてから完了する。A が B の最後の観測を読んだ後、A の最後の観測を書いた周の比較で B の DB を読めず、A の `fresh_seen` が A の最後の観測に届く順序でも、B の DB が復旧した周に B の行が相手に残り、A の最後の差分と B の行が比べられて、同じファイルを変えた組の知らせが開く（`owed` の条件を外すと落ちる）。初めて見つけた計画 C の DB を読めなかった周に、C の所在が `owed` と同じ `touches_compared` の `places` に書かれる。その後 C が完了して索引と登録簿から消え、C の DB が復旧すると、記録の所在から C を読んで比べ、`owed` から外れる（読めた所在だけを `places` に書くと落ちる）。締め切りの残りが 0 になった時点（時計を差し替える）で、DB の読み出しと追記を始めずに打ち切り、次の周に同じ範囲を比べる。時計を差し替え、ほかの計画の DB を開く関数を、1 件目の計画では待たずに `StoreBusy` を投げる偽物に差し替える。このとき、1 件目の計画に渡した締め切りが「今から相手の `budget` 秒後」と「周の締め切りから自分の `budget` 秒前」の早い方であること、1 件目が `owed` に入って `failures` が 1 増えること、2 件目の計画との比較と自分の追記が続くことを確かめる。相手の `budget` 秒も残らない時計では、残りの計画を開かずに `owed` に `skipped: 1` で入れ、`failures` は増やさず、追記は打つ。次の周は、その計画を先に開く。1 周に 1 件しか開けない時計で、3 件の正常な計画 A・B・C を毎周与えると、1〜3 周目に A・B・C が 1 回ずつ開かれ、C が 3 周目までに比べられる（`skipped` の中を ID の順にすると C が開かれず落ちる）。この順は、2 周目の後に `Memory` を空にしても（再起動）、記録の `skipped` から続く。1 周に 1 件しか開けない時計で、読めない計画 2 件が自分の最後の観測より前に `failures` の上限に届くと、最後の観測の後の 2 周で 1 件ずつ開かれて `final_tried` が真になり、3 周目を待たずに計画が完了する。`plan_completed.unverified` には 2 件が載る。同じ時計で、うち 1 件が 2 回目に開いた周に読めると、その計画は比べられて `owed` から外れ、`unverified` には読めなかった 1 件だけが載る。周の締め切りが 60 秒、自分と相手の予算が 10 秒で、先に開く 5 件の計画の読み出しがそれぞれ 9 秒（相手ごとの締め切りの内）かかる時計を毎周与えても、6 件目の計画は 2 周目の始めに開かれて比べられ、`failures` が上限に届いて完了することは無い。各相手に渡した締め切りが、今から 10 秒後を越えないことも確かめる。前の周で `failures` が上限に届いた計画が、自分の最後の観測の後に一度も開かれないまま時間切れで `skipped: 1` になると、計画は完了せず、次の周にその計画を開いた後に完了を判定する。`poll` を 5 秒にし、1 ホストの PostgreSQL の URL（`budget` 6 秒）で周を始めると、周の締め切りは 18 秒後になり、GitHub の呼び出しを 1 回始め、ほかの計画を 1 件開き、自分の追記を書く。`budget` は、SQLite の URL で `peer_wait`、2 ホストの PostgreSQL の URL で `peer_wait + 8` になる。2 ホストの PostgreSQL の相手は、既定の `peer_wait` と時計を少し進めた状態でも、表のバージョンの確かめと読み出しの 2 本の接続を張り、比べ終えて `owed` に入らない。ほかの計画の DB を開く関数が `ConnectionTimeout` を投げる偽物なら、その計画は `StoreBusy` として `owed` に入り、比較は続く。同じ計画を毎周 `StoreBusy` にすると、`failures` が上限に届き、計画が完了する。SQLite では、接続を張る関数を差し替えて、時計を進めながら 2 本の接続を張り、それぞれの `PRAGMA busy_timeout` がその時点の残り時間であることを、打った文の記録で確かめる。`state.lock` と DB の実ファイルのロックを別のハンドルで排他に取っておくと、待たずに `StoreBusy` になる（ファイルのロックは待たずに断られるので、実時間の待ちは入らない）。SQLite で、`keep=False` で開いた相手の保存先は、`Store` を閉じた後に別のハンドルで `state.lock` を排他で待たずに取れる。自分の保存先は、比較の後も共有のロックが残る。PostgreSQL では、スレッドの待ちと接続を差し替えて確かめる。待ちがすぐに時間切れを返す偽物では、呼び出し元が `StoreBusy` を受けて続き、取り消しが 1 回送られる。取り消しが効かない偽物（`cancel_safe` は成功するが文は戻らない）でも、呼び出し元は締め切りで続き、その保存先の次の操作は始めずに「読めない」になる。締め切りが文と文の間に来る時計では、次の文もコミットも送られず、追記は書かれない。`record_touches` の本体（計画の排他の取得と追記）は、`run_within` の作業のスレッドで動く（動いたスレッドを記録して確かめる）。取り消しの要求が戻らない偽物（`cancel_safe` が、テストが放すまで待ち続ける）と、排他を取ったままコミットの応答を待ち続ける作業のスレッドの偽物を組み合わせる。このとき、呼び出し元は締め切りで `StoreBusy` を受けて戻る。終了のスレッドは、`cancel_safe` が戻らないまま、別の接続で控えたプロセスの番号に `pg_terminate_backend(<番号>, 1000)` を打つ。偽物はそれで排他を放して真を返し、同じ計画への締め切りの無い書き込み（レーンの起動の `lane.lock_plan`）が排他を取って進む。`pg_terminate_backend` が偽を返す偽物では `run.log` に 1 行が書かれる。2 ホストの URL で、作業のスレッドの接続が 2 つ目のホストに着き、1 つ目のホストにも同じプロセスの番号の別のセッションがある偽物では、終了のための接続は 2 つ目のホストのアドレスとポートだけへ張られる。偽物の 1 つ目のホストへ着いた場合も、接続の印が一致しないので、`pg_terminate_backend` はどのセッションにも打たれず（偽物のサーバーが受けたシグナルを数えて確かめる）、`run.log` に 1 行が書かれる。元の接続のソケットだけが応答せず、終了のための接続は通る偽物では、終了のスレッドがソケットを `shutdown` し、作業のスレッドが誤りで戻って接続を閉じ、その保存先の次の操作が始まる。`shutdown` の後も作業のスレッドが戻らない偽物では、終了を確かめた時点でその保存先の次の操作が始まり、その操作も締め切りに届くと、さらに次の操作は始まらず「読めない」になる（作業のスレッドが 3 本にならないことを数えて確かめる）。前の取り消しのスレッドと終了のスレッドが戻らないまま残る保存先で、作業のスレッドが終わった後に同じ保存先が再び締め切りに届くと、取り消しのスレッドも終了のスレッドも新しく起こされない（起こしたスレッドを数えて確かめる）。終了のための接続の引数に、`connect_timeout`・`statement_timeout`・TCP の死活の確かめ・`tcp_user_timeout` が載る。締め切りのある接続の `options` に `idle_in_transaction_session_timeout` と `statement_timeout` の値（`seconds` のミリ秒）が載ることを、接続の引数の記録で確かめる。1 秒の待ちは差し替える。`connect_timeout` には 2 が渡る。`57014` の誤りと、`deadline` を渡した操作の `ConnectionTimeout` は `StoreBusy` に、`deadline` の無い操作の `ConnectionTimeout` は `StoreUnreachable` に読み替わる。どのテストも、実際の `busy_timeout`・ロック・接続・スレッドの待ちが切れるのを待たない | 読めない計画を飛ばす |
+| `compare` | 知らせと `seen` が同じトランザクション。最後の観測を書いた周の 2 回目の比較は、ほかの計画を読み直して `fresh: true` で書き、計画が次の観測の周を待たずに、次の読み直しで完了する（比較のタスク）。設計文書のテスト設計の「I6（2 つの計画が同じ周に終わる）」の (a)・(b) の順序で、少なくとも一方に知らせが開く。最後の観測を書いていない周の 2 回目の比較は、索引・登録簿・ほかの計画の DB を読まず（読み出しを数えて確かめる）、1 回目より後に事象のある自分の行だけを比べる。最後の観測を書いた周の読み出しは、ほかの計画が無ければ索引と登録簿の 1 回だけ、K 件あれば DB の読み出しが K 回増える（数えて確かめる）。読めなかった計画を再び読めた周に、境界より後に変わった自分の行がその計画の行と比べられ、`owed` から外れる。読めない間に重なりを解いて戻すと、再発として知らせが開く | 相手を 1 回読んだ後に `Memory` を空にし（再起動）、相手が完了して索引から消えても、記録の所在から最後の観測を読んで知らせを開く。別の計画 B が、自分の最後の観測を書く周の 1 回目の比較より前に完了して索引から消える順序で、1 回目の比較が B の最後の事象まで読んでも `places` に B が残り、2 回目の比較が B を読み直して、同じファイルを変えた組の知らせが開く。最後の観測を書いた周の 2 回目の比較で B の DB を読めないと、`owed` に B が残って完了せず、次の周に読めれば比べてから完了する。A が B の最後の観測を読んだ後、A の最後の観測を書いた周の比較で B の DB を読めず、A の `fresh_seen` が A の最後の観測に届く順序でも、B の DB が復旧した周に B の行が相手に残り、A の最後の差分と B の行が比べられて、同じファイルを変えた組の知らせが開く（`owed` の条件を外すと落ちる）。初めて見つけた計画 C の DB を読めなかった周に、C の所在が `owed` と同じ `touches_compared` の `places` に書かれる。その後 C が完了して索引と登録簿から消え、C の DB が復旧すると、記録の所在から C を読んで比べ、`owed` から外れる（読めた所在だけを `places` に書くと落ちる）。締め切りの残りが 0 になった時点（時計を差し替える）で、DB の読み出しと追記を始めずに打ち切り、次の周に同じ範囲を比べる。時計を差し替え、ほかの計画の DB を開く関数を、1 件目の計画では待たずに `StoreBusy` を投げる偽物に差し替える。このとき、1 件目の計画に渡した締め切りが「今から相手の `budget` 秒後」と「周の締め切りから自分の `budget` 秒前」の早い方であること、1 件目が `owed` に入って `failures` が 1 増えること、2 件目の計画との比較と自分の追記が続くことを確かめる。相手の `budget` 秒も残らない時計では、残りの計画を開かずに `owed` に `skipped: 1` で入れ、`failures` は増やさず、追記は打つ。次の周は、その計画を先に開く。1 周に 1 件しか開けない時計で、3 件の正常な計画 A・B・C を毎周与えると、1〜3 周目に A・B・C が 1 回ずつ開かれ、C が 3 周目までに比べられる（`skipped` の中を ID の順にすると C が開かれず落ちる）。この順は、2 周目の後に `Memory` を空にしても（再起動）、記録の `skipped` から続く。1 周に 1 件しか開けない時計で、読めない計画 2 件が自分の最後の観測より前に `failures` の上限に届くと、最後の観測の後の 2 周で 1 件ずつ開かれて `final_tried` が真になり、3 周目を待たずに計画が完了する。`plan_completed.unverified` には 2 件が載る。同じ時計で、うち 1 件が 2 回目に開いた周に読めると、その計画は比べられて `owed` から外れ、`unverified` には読めなかった 1 件だけが載る。周の締め切りが 60 秒、自分と相手の予算が 10 秒で、先に開く 5 件の計画の読み出しがそれぞれ 9 秒（相手ごとの締め切りの内）かかる時計を毎周与えても、6 件目の計画は 2 周目の始めに開かれて比べられ、`failures` が上限に届いて完了することは無い。各相手に渡した締め切りが、今から 10 秒後を越えないことも確かめる。前の周で `failures` が上限に届いた計画が、自分の最後の観測の後に一度も開かれないまま時間切れで `skipped: 1` になると、計画は完了せず、次の周にその計画を開いた後に完了を判定する。`poll` を 5 秒にし、1 ホストの PostgreSQL の URL（`budget` 6 秒）で周を始めると、周の締め切りは 18 秒後になり、GitHub の呼び出しを 1 回始め、ほかの計画を 1 件開き、自分の追記を書く。`budget` は、SQLite の URL で `peer_wait`、2 ホストの PostgreSQL の URL で `peer_wait + 8` になる。2 ホストの PostgreSQL の相手は、既定の `peer_wait` と時計を少し進めた状態でも、表のバージョンの確かめと読み出しの 2 本の接続を張り、比べ終えて `owed` に入らない。ほかの計画の DB を開く関数が `ConnectionTimeout` を投げる偽物なら、その計画は `StoreBusy` として `owed` に入り、比較は続く。同じ計画を毎周 `StoreBusy` にすると、`failures` が上限に届き、計画が完了する。SQLite では、接続を張る関数を差し替えて、時計を進めながら 2 本の接続を張り、それぞれの `PRAGMA busy_timeout` がその時点の残り時間であることを、打った文の記録で確かめる。`state.lock` と DB の実ファイルのロックを別のハンドルで排他に取っておくと、待たずに `StoreBusy` になる（ファイルのロックは待たずに断られるので、実時間の待ちは入らない）。SQLite で、`keep=False` で開いた相手の保存先は、`Store` を閉じた後に別のハンドルで `state.lock` を排他で待たずに取れる。自分の保存先は、比較の後も共有のロックが残る。PostgreSQL では、スレッドの待ちと接続を差し替えて確かめる。待ちがすぐに時間切れを返す偽物では、呼び出し元が `StoreBusy` を受けて続き、取り消しが 1 回送られる。取り消しが効かない偽物（`cancel_safe` は成功するが文は戻らない）でも、呼び出し元は締め切りで続き、その保存先の次の操作は始めずに「読めない」になる。締め切りが文と文の間に来る時計では、次の文もコミットも送られず、追記は書かれない。`record_touches` の本体（計画の排他の取得と追記）は、`run_within` の作業のスレッドで動く（動いたスレッドを記録して確かめる）。取り消しの要求が戻らない偽物（`cancel_safe` が、テストが放すまで待ち続ける）と、排他を取ったままコミットの応答を待ち続ける作業のスレッドの偽物を組み合わせる。このとき、呼び出し元は締め切りで `StoreBusy` を受けて戻る。終了のスレッドは、`cancel_safe` が戻らないまま、別の接続で控えたプロセスの番号に `pg_terminate_backend(<番号>, 1000)` を打つ。偽物はそれで排他を放して真を返し、同じ計画への締め切りの無い書き込み（レーンの起動の `lane.lock_plan`）が排他を取って進む。`pg_terminate_backend` が偽を返す偽物では `run.log` に 1 行が書かれる。2 ホストの URL で、作業のスレッドの接続が 2 つ目のホストに着き、1 つ目のホストにも同じプロセスの番号の別のセッションがある偽物では、終了のための接続は 2 つ目のホストのアドレスとポートだけへ張られる。偽物の 1 つ目のホストへ着いた場合も、接続の印が一致しないので、`pg_terminate_backend` はどのセッションにも打たれず（偽物のサーバーが受けたシグナルを数えて確かめる）、`run.log` に 1 行が書かれる。元の接続のソケットだけが応答せず、終了のための接続は通る偽物では、終了のスレッドがソケットを `shutdown` し、作業のスレッドが誤りで戻って接続を閉じ、その保存先の次の操作が始まる。`shutdown` の後も作業のスレッドが戻らない偽物では、終了を確かめた時点でその保存先の次の操作が始まり、その操作も締め切りに届くと、さらに次の操作は始まらず「読めない」になる（作業のスレッドが 3 本にならないことを数えて確かめる）。前の取り消しのスレッドと終了のスレッドが戻らないまま残る保存先で、作業のスレッドが終わった後に同じ保存先が再び締め切りに届くと、取り消しのスレッドも終了のスレッドも新しく起こされない（起こしたスレッドを数えて確かめる）。終了のための接続の引数に、`connect_timeout`・`statement_timeout`・TCP の死活の確かめ・`tcp_user_timeout` が載る。締め切りのある接続の `options` に `idle_in_transaction_session_timeout` と `statement_timeout` の値（`seconds` のミリ秒）が載ることを、接続の引数の記録で確かめる。1 秒の待ちは差し替える。`connect_timeout` には 2 が渡る。`57014` の誤りと、`deadline` を渡した操作の `ConnectionTimeout` は `StoreBusy` に、`deadline` の無い操作の `ConnectionTimeout` は `StoreUnreachable` に読み替わる。どのテストも、実際の `busy_timeout`・ロック・接続・スレッドの待ちが切れるのを待たない | 読めない計画を飛ばす |
 | `gh_api` | 標準出力を返す | `-i` のヘッダと本文の分離。GitHub の呼び出しの締め切り（周の締め切りから自分の `budget` を引いた時刻）の 1 秒前に始めた呼び出しには 1 秒の時間切れが渡る。周の締め切りまでの残りは渡らない（時計と起動を差し替えて確かめる） | 非 0 と時間切れで `FetchError` |
 | `record_touches` | 追記する | — | 番号が違えば `Conflict` |
 | `other_views` | 自分の計画を除く | 同じ計画の 2 つの所在は 1 回 | DB の無い所在を飛ばし、その計画の ID と所在を読めなかった側に返す。索引で初めて見つけた計画でも所在を返す |

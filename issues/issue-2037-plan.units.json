@@ -82,6 +82,23 @@
       "after": [
         "T3"
       ]
+    },
+    {
+      "id": "T5",
+      "title": "単位の衝突を AI が解く手順へ進める",
+      "files": [
+        "plugins/ndf/src/ndf/progress/units_conflict.py",
+        "plugins/ndf/src/ndf/progress/units_invoke.py",
+        "plugins/ndf/contracts/templates/unit-base-sync.json",
+        "plugins/ndf/tests/progress/test_units_conflict.py"
+      ],
+      "lines": 150,
+      "criteria": [
+        "2037:2"
+      ],
+      "after": [
+        "T4"
+      ]
     }
   ],
   "units": [
@@ -97,7 +114,8 @@
     {
       "name": "単位のプランの touches",
       "tasks": [
-        "T4"
+        "T4",
+        "T5"
       ],
       "after": [
         {

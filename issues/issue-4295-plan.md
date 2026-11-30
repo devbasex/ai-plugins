@@ -31,6 +31,8 @@
 | `plugins/ndf/src/ndf/core/plan/inputs_decide.py` | Task 3 |
 | `plugins/ndf/src/ndf/core/plan/units_files.py` | Task 3 |
 | `plugins/ndf/tests/core/test_design_results.py` | Task 3 |
+| `plugins/ndf/src/ndf/adapters/git.py` | Task 3 |
+| `plugins/ndf/tests/adapters/test_git.py` | Task 3 |
 | `plugins/ndf/src/ndf/progress/store.py` | Task 4 |
 | `plugins/ndf/src/ndf/core/durable.py` | Task 4・5・6・7・9 |
 | `plugins/ndf/src/ndf/contracts/limits.py` | Task 4 |
@@ -64,10 +66,10 @@
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「I1」「#4295 の 3・I1」「決定 3（待ちが解けた後）」を縛る
 
 ### Task 3: 版の中の設計の文書から触るファイルを求める
-- **対象ファイル:** `src/ndf/core/design_results.py`・`src/ndf/core/plan/inputs_decide.py`・`src/ndf/core/plan/units_files.py`・`tests/core/test_design_results.py`（`plugins/ndf/` からの相対）
-- **変更内容:** 詳細設計書の「設計の読み手」。テストの入力は、設計テンプレートが定める表の形（複数のセル、`::` 付き、扱い 3 種類、括弧の注記）から作る
+- **対象ファイル:** `src/ndf/core/design_results.py`・`src/ndf/core/plan/inputs_decide.py`・`src/ndf/core/plan/units_files.py`・`src/ndf/adapters/git.py`・`tests/core/test_design_results.py`・`tests/adapters/test_git.py`（`plugins/ndf/` からの相対）
+- **変更内容:** 詳細設計書の「設計の読み手」。git の呼び出しの締め切り（`Git`・`Tree` の `deadline`）を含む。テストの入力は、設計テンプレートが定める表の形（複数のセル、`::` 付き、扱い 3 種類、括弧の注記）から作る
 - **満たす受け入れ条件:** 4295:1、4295:4
-- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「手順 1・2」「手順 3」を縛る
+- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「手順 1・2」「手順 3」「決定 1（締め切り）」を縛る
 
 ### Task 4: 観測の DB の操作に締め切りを当てる
 - **対象ファイル:** `src/ndf/progress/store.py`・`src/ndf/core/durable.py`・`src/ndf/contracts/limits.py`・`contracts/limits/parallel-run.touches.json`・`contracts/schemas/limits.schema.json`・`tests/progress/test_plan_touches.py`（`plugins/ndf/` からの相対）
@@ -116,7 +118,7 @@
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 行の触る場所 | Task 1・2 | 4295:3 | 400 | 1 | 無し | 2 |  |
-| 設計の読み手 | Task 3 | 4295:1・4295:4 | 280 | 3 | 単位のプランの touches（#2037。units_files.py を両方が変え、split_symbol を使う） | 5 |  |
+| 設計の読み手 | Task 3 | 4295:1・4295:4 | 330 | 3 | 単位のプランの touches（#2037。units_files.py を両方が変え、split_symbol を使う） | 5 |  |
 | 観測の締め切り | Task 4 | 4295:4 | 380 | 1 | 無し | 3 |  |
 | 設計の記録 | Task 5 | 4295:1・4295:4 | 400 | 4 | 行の触る場所（記録の事象と畳み込みを使う）、設計の読み手（scope_of を呼ぶ）、観測の締め切り（run_within を使い、durable.py を両方が変える） | 6 |  |
 | 差分の記録 | Task 6 | 4295:5・4295:8 | 400 | 5 | 設計の記録（観測の 1 周に足す） | 7 |  |

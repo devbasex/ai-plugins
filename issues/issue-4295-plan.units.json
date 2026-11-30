@@ -50,9 +50,11 @@
         "plugins/ndf/src/ndf/core/design_results.py",
         "plugins/ndf/src/ndf/core/plan/inputs_decide.py",
         "plugins/ndf/src/ndf/core/plan/units_files.py",
-        "plugins/ndf/tests/core/test_design_results.py"
+        "plugins/ndf/tests/core/test_design_results.py",
+        "plugins/ndf/src/ndf/adapters/git.py",
+        "plugins/ndf/tests/adapters/test_git.py"
       ],
-      "lines": 280,
+      "lines": 330,
       "criteria": [
         "4295:1",
         "4295:4"

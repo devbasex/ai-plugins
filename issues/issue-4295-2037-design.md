@@ -44,6 +44,7 @@ graph TD
 | 設計 PR の番号 | 工程「設計」の出力と設計承認ゲートの回答が、文脈の `design_pr` を持つ（`progress/stages.py` の `DESIGN_PR`） |
 | 計画を進める耐久ワークフロー | 読み直しのたびに行のスプリントを読み、止まりを知らせる。GitHub の PR は読まない |
 | 工程「実装」 | `ndf progress units run` が、承認した単位のファイルを単位ごとに流す（`progress/units_invoke.py`）。始める順は単位の `after` だけで決まり、プランの `touches` は読まない |
+| 単位の衝突 | これまで、AI が衝突を解く手順（`base-sync`・`fix-base`）は、`impl` のプランの中の衝突の確かめか CI の待ちが衝突を返したときだけ通っていた。単位を始める時のスプリントブランチのマージ（`units_invoke.include_sprint`）が衝突すると、マージを取り消して `base_conflict` で止まっていた。単位の PR のマージが衝突で断られた場合（`ndf ci merge` の `base_conflict`）も止まっていた。どちらも、打ち直すと同じ所で止まった |
 | 単位の重なり（規則 U4） | 前後の決まらない 2 単位の `files` に同じ文字列があれば誤りにする（`core/plan/units_decide.py` の `_u4`）。同じファイルの別の関数を変える 2 単位も `after` が要り、直列になる。`files` に `a.py` と `a.py::f` を書くと、文字列が違うので重なりを見落とす |
 | 実装のプランの `touches` | 単位を流す処理が組むプランにも、`ndf route render implement` で組むプランにも、`touches` が無い |
 | プランのキュー | `touches` の同じファイルを重なりとする。設定の無いプランはすべてと重なり、`/` で終わる値は数えない（`core/plan/queue_decide.py`） |
@@ -87,7 +88,7 @@ graph TD
 - 計画を作る時点では、オーガナイザーは変えると予想する範囲（粗くてよい）をレーンの触る場所に書く。設計で触る場所を決めるレーンには印 `touches_from_design: true` を付ける。印のあるレーンの行のうち、設計の記録がまだ無く実装も始めていない行は、I13 の触る場所の比較から外れる
 - ドキュメントレビュー（設計 PR のマージ）が済むと、耐久ワークフローが設計 PR のマージのコミットの文書を読み、その行の触る場所を設計の触るファイルと地図の和へ置き換える。工程の開き直しで設計 PR が変われば読み直す（決定 3）
 - 単位の PR を出した後は、耐久ワークフローが変えたファイルを行へ記録し、ほかのレーン（別の計画を含む）と重なればオーガナイザーへ知らせる。レーンは止めない
-- 単位のファイルの `files` に `<パス>::<名前>` を書くと、同じファイルでも名前が交わらない 2 単位は依存が要らず、並列に流れる。単位を流す処理は、その `files` をそのまま実装のプランの `touches` にする（決定 10・11）
+- 単位のファイルの `files` に `<パス>::<名前>` を書くと、同じファイルでも名前が交わらない 2 単位は依存が要らず、並列に流れる。単位を流す処理は、その `files` をそのまま実装のプランの `touches` にする（決定 10・11）。この設計では、並んだ単位がスプリントブランチと衝突したら、止めずに AI が衝突を解く手順へ進める（決定 11）
 
 ## ドメインモデル
 
@@ -235,7 +236,8 @@ graph TD
 | 触る範囲の判定（`core/plan/queue_decide.py`） | 値を「パス」と「名前」に分け、不変条件 I5 で 2 つの値の重なりを決める。キューと単位のファイルの判定が使う唯一の関数にする |
 | 単位の判定（`core/plan/units_decide.py` の `_u4`・`core/plan/units_files.py` の `_parallel_rows`） | 文字列の一致をやめ、触る範囲の判定で単位の重なりを決める |
 | 単位の並び（`core/plan/review_units_decide.Unit`・`units_files.lineup_from_files`） | 単位の触る範囲 `touches`（担当タスクの `files` の和）を持ち、`units.json` に保存する |
-| 単位を流す処理（`progress/units_invoke.py`） | 単位の `touches` を実装のプランの差し込み `touches` に渡す |
+| 単位を流す処理（`progress/units_invoke.py`） | 単位の `touches` を実装のプランの差し込み `touches` に渡す。スプリントブランチのマージの衝突と、衝突で断られた単位の PR のマージを、停止にせず衝突を解く手順へ回す |
+| 単位の衝突を解く手順（新設。`progress/units_conflict.py`・`contracts/templates/unit-base-sync.json`） | 単位の作業場所で、今の手順の部品 `base-sync` と `fix-base` だけを流す。push はしない。解けなければマージを取り消し、`base_conflict` で止める |
 | 実装のプランのテンプレート（`contracts/templates/impl.json`・`params.json`・`core/route/__init__.py` の `render`） | 差し込み `touches`（並び。既定は空）を持つ。空の文字列は「無し」として落とし、残りが無ければプランのキー `touches` を外す。手で組むときは `--add touches=` で渡す |
 | 設計の手順書と実装計画の手順書（`skills/design/references/design-template.md`・`skills/implementation-plan/SKILL.md`） | 触るファイルのセルと単位のファイルの `files` の `<パス>::<名前>` の書き方。単位のファイルは設計の結果の名前を写す。同じファイルを触る単位の依存は、名前が交わるときだけ要る |
 | 材料の収集（`domains/materials/collect.py`） | 触るファイルのセルの値から `::` より前だけをパスとして扱う。設計文書の名前の番号は `core/issue_docs.design_issues` で突き合わせ、複数の番号の名前も拾う（今は先頭の番号だけである） |
@@ -303,7 +305,7 @@ graph TD
 
 ### 設計の結果の読み方（レーンの行の置き換え）
 
-読むのは、利用者が承認した設計、つまり設計 PR がマージされたコミット（版）である。リポジトリは行のレーンのクローン（無ければ計画のリポジトリ）で、版の中の文書はそのクローンの git で読む（`units_files.Tree`）。版が手元に無ければ、宣言済みのリモートから `git fetch` を 1 回打つ。作業場所のファイルと HEAD は読まない。
+読むのは、利用者が承認した設計、つまり設計 PR がマージされたコミット（版）である。リポジトリは行のレーンのクローン（無ければ計画のリポジトリ）で、版の中の文書はそのクローンの git で読む（`units_files.Tree`）。版が手元に無ければ、宣言済みのリモートから `git fetch` を 1 回打つ。作業場所のファイルと HEAD は読まない。この読み取りでは、設計 PR の読み出しと git の呼び出しのすべてに、観測の GitHub の呼び出しと同じ締め切りを当てる（「処理の流れ」の締め切り）。時間切れは取得の失敗として扱う。
 
 GitHub か git の取得の失敗は、失敗の回数を `touches_retry` に記録して次の周で取得し直す（I9）。取得できた資料に必要な記載が無いときと、失敗が上限の回数（`parallel-run.touches` の `attempts`）続いたときは、理由付きの `files: null` を 1 度だけ書く（I3）。
 
@@ -447,6 +449,7 @@ sequenceDiagram
 - 観測の 1 周は、レーンの起動・生死の知らせ・計画の完了の手をすべて打った後、次の読み直しまで待つ手（`parallel-run.poll` の 60 秒）の代わりに打ち、その待ちの時間の中で終える。締め切りと待ちの扱いは、次のとおりである
   - **周の締め切り**: 周の締め切りは、周の始めから、1 周の時間の上限（`parallel-run.touches` の `seconds`、60 秒）と読み直しの間隔の短い方の秒数が経った時刻である。ただし、その秒数が、1 周で作業を前進させるのに要る下限に満たなければ、下限の秒数にする。下限は、自分の DB への追記 2 回とほかの計画 1 件を開くのに要る予算の和である（詳細設計の「触る場所の観測」）。この下限が無いと、たとえば既存の `NDF_PARALLEL_POLL` で読み直しの間隔を 5 秒にした 1 ホストの PostgreSQL の構成では、追記 1 回の予算の 6 秒が周より長くなる。そのため、どの周も GitHub もほかの計画も試さずに持ち越し、計画が完了しない（Value 5）。
   - **GitHub の呼び出しの締め切り**: GitHub の呼び出しを待つのは、周の締め切りから自分の DB への追記の予算を引いた時刻までとする。呼び出しを始める時点で、その時刻までの残り時間を渡す。取得した結果を書く追記の時間を残すためである。
+  - **設計の読み取りの git の締め切り**: この設計では、設計の版を読む git の呼び出し（版が手元にあるかの確かめ、`git fetch`、`git ls-tree`、中身の読み出し）にも、GitHub の呼び出しと同じ締め切りを当てる。呼び出しを始めるたびに残り時間を求め、時間切れの値として渡す。残りが無ければ起動しない。時間切れと起動できなかった場合は、取得の失敗（`DocsUnreadable`）として次の周へ持ち越す。`git fetch` はネットワークを使うので、締め切りが無いと、止まった 1 回が読み直しと、重なりの無いレーンの起動・生死の知らせを遅らせるためである（Value 5）。
   - **DB の読み書きの締め切り**: 比較（ほかの計画の探索、ほかの計画の DB の読み出し、自分の DB への追記）と、比較の前の設計の記録の追記、差分の取得の後の差分の記録の追記には、周の締め切りを当てる。これらは手元の DB の読み書きだが、DB を開くときのロック、読み出しと追記の書き込みのロック（SQLite の既定の待ちは 30 秒）、PostgreSQL の接続と計画の排他で止まりうる。そこで、締め切りは周の始めに決めた絶対時刻として持ち、どの待ちもその時刻を越えない。
   - **PostgreSQL の排他の解放**: PostgreSQL では、排他の取得からコミットまでを 1 本の使い捨てのスレッドで動かし、接続と SQL の実行が待つ間も呼び出し元が締め切りに制御を取り戻せるようにする。
     - スレッド: 締め切りの後は次の文を送らない。締め切りに届いた操作の取り消しと、その接続の終了は、呼び出し元から切り離した別々のスレッドが行い、呼び出し元はどちらの完了も待たない。接続の終了は、取り消しの要求が戻るかに依らず、締め切りから決まった時間の後に始める。
@@ -505,7 +508,7 @@ sequenceDiagram
 - **選んだ案**: `core/design_results.py` を新設し、版の中の文書は `units_files.Tree`、「設計の結果」の表は `inputs_decide` の読み手（`design_handlings` が使う表の読み方に、触るファイルのセルを返す関数を足す）で読む。材料の収集はセルの値の `::` より前だけを使うように直すだけで、移さない
 - 採らなかった案: `progress` から `domains/materials` の読み手を呼ぶ（下の層が上の層を読む依存になる）
 - 採らなかった案: `gh api` で版の木と本文を読む新しい読み手を作る（`Tree` と同じ働きを 2 つ持つ。実装の入口の待ちが今もクローンで `git fetch` を打つので、版の取得を避ける理由が無い）
-- **代償**: 版が手元に無いクローンでは、周の中で `git fetch` を 1 回打つ
+- **代償**: 版が手元に無いクローンでは、周の中で `git fetch` を 1 回打つ。締め切りを渡すために、git の読み出しの部品（`adapters/git.Git` と `units_files.Tree`）に省略できる締め切りを足す。締め切りまでに版を取得できないリモートでは、失敗が上限の回数続くと `files: null` になり、レーンの設定の値で判定する
 - 根拠: Value 11 / Value 9（MVV バージョン 11）
 
 ### 決定 2: AC1 の「地図に載ったファイル」を漏らさないよう、置き換えの元を設計の結果と地図の表のパスの和にする
@@ -693,7 +696,13 @@ sequenceDiagram
 - 採らなかった案: プランのキューだけを関数の単位にする（工程が実際に使う経路はキューを通らず、#2037 の目的が達成されない）
 - 採らなかった案: 単位を流す処理が実行の時にプランの `touches` を比べる（依存は承認で決まり、実行の時に順を変えると承認した分け方と違う順で流れる）
 - 採らなかった案: 規則 U4 をやめる（名前を書かない単位どうしが同じファイルを無順で流れる）
-- **代償**: 同じファイルを触る 2 本が並ぶと、後にマージする単位は、スプリントブランチの最新を取り込んでテストとレビューを通し直す（今の、並列に流れる単位と同じ扱い）。設計に書いた名前の外を変えて衝突すれば base-sync で直す
+- **衝突した単位の扱い**: 並ぶ単位が増えると、後の単位がスプリントブランチと衝突する場合が増える。これまでの単位の経路は、`impl` のプランの外で起きた衝突を解かずに止めていた（「今の姿」の「単位の衝突」）。この設計では、次の 2 つの場合も今の `base-sync`・`fix-base` へ進める（#2037 の要求の E4）
+  - 単位を始める時のマージが衝突した場合: マージを取り消した後、その単位の呼び出しとして、`base-sync` と `fix-base` だけのプラン（`unit-base-sync`）を流す。解けたら単位を始め直し、今の打ち直しの判定で `impl` を流す。別の理由で止まった単位を、相手のマージの後に打ち直した場合もここを通る
+  - 単位の PR のマージが衝突で断られた場合: 単位の HEAD がスプリントブランチの HEAD を含んでいなければ、今の「最新でないので断られた」場合と同じく単位を始め直す。始め直した単位は、上のマージの衝突を通る
+  - `fix-base` で解けなければ、マージを取り消して `base_conflict` で止め、利用者が直す
+- 採らなかった案: 衝突したら止め、利用者が手で解く（同じファイルの末尾に別々の関数を足すだけでも衝突し、後の単位が始まらない。#2037 の要求の E4 は AI が衝突を直す手順へ進むとしている）
+- 採らなかった案: 衝突した単位を `impl` のプランの `base-sync` から始める（作業やテストの途中で止まった単位では、残りの作業を飛ばして push する）
+- **代償**: 同じファイルを触る 2 本が並ぶと、後にマージする単位は、スプリントブランチの最新を取り込んでテストとレビューを通し直す。衝突した場合は、AI の起動（`fix-base`）が 1 回増える。起動は衝突したときだけである
 - 根拠: Value 5 / Value 9（MVV バージョン 11）
 
 ## 影響と危険
@@ -703,8 +712,8 @@ sequenceDiagram
 - **当たるモード**: 置き換えは工程 `document-review` を持つモードのスプリントの行で働く。単位の重なりの判定は、単位のファイルを持つスプリントで働く
 - **承認済みの単位のファイル**: 規則 U4 は、今より重なりを広く拾う場合が 1 つある（`a.py` と `a.py::f` を前後なしで持つ単位）。今の単位のファイルに `::` は無いので、承認済みのファイルの判定は変わらない
 - **壊れうる箇所**: I13 の索引（`_origins`）のキーに行の記録が入る。設計の記録の無い計画で `test_touch_overlap_errors_as_they_are_now` の期待が変わらないことを確かめる。`implementation_wait` の引数が増えるので、4 つの呼び手を同じ単位で直す
-- **行数の上限**（`checks/rules.json` の 1 ファイル 1,000 行）: `progress/units_invoke.py` は 990 行、`core/route/__init__.py` は 982 行である。足すのはそれぞれ数行で、上限の内に収まる。観測の事象の追記は新設の `touches.py` に置き、`progress/plan/__init__.py`（939 行）と `run_decide.py`（954 行）へ足す行を抑える
-- **費用**: 観測の対象の行が動くリポジトリごとに、300 秒ごとに PR の一覧の差分を読む `gh api` を 1 ページにつき 1 回打つ。head かマージ先が変わった PR の分だけ、ファイルを読む呼び出しと読み直しを足す（決定 6 の表）。設計の読みは行と設計 PR の組ごとに 1 回で、`gh` 1 回と git の読み出し数回である。単位を流す経路に足す呼び出しは無い
+- **行数の上限**（`checks/rules.json` の 1 ファイル 1,000 行）: `progress/units_invoke.py` は 990 行、`core/route/__init__.py` は 982 行である。足すのはそれぞれ数行で、上限の内に収まる。衝突を解く手順は新設の `progress/units_conflict.py` に置き、`units_invoke.py` に足すのは呼び出しの分岐だけにする。観測の事象の追記は新設の `touches.py` に置き、`progress/plan/__init__.py`（939 行）と `run_decide.py`（954 行）へ足す行を抑える
+- **費用**: 観測の対象の行が動くリポジトリごとに、300 秒ごとに PR の一覧の差分を読む `gh api` を 1 ページにつき 1 回打つ。head かマージ先が変わった PR の分だけ、ファイルを読む呼び出しと読み直しを足す（決定 6 の表）。設計の読みは行と設計 PR の組ごとに 1 回で、`gh` 1 回と git の読み出し数回である。単位を流す経路では、スプリントブランチとの衝突が起きたときだけ、衝突を解く AI の起動と、単位のテスト・レビュー・CI の通し直しが足される（決定 11）。衝突しなければ足す呼び出しは無い
 
 ### 代表のリポジトリでの振る舞い
 
@@ -760,14 +769,14 @@ sequenceDiagram
 | 決定 6（観測中の別の行への付け替え） | 行 A の単位の PR を記録した後、同じ計画で観測している行 B のスプリントブランチ宛に付け替える。新しい組は A だけに記録され、B の `pulls`・`from`・変えたファイルに入らず、その PR を根拠にした A と B の知らせは開かない。A の最後の観測が済んだ後に付け替えた場合は、B に記録される | 条件を行ごとに独立して当てると、両方の行に記録されて落ちる。終わって観測の対象から外れた行の対応まで優先すると、B に記録されず落ちる |
 | 決定 6（初回の観測の前の付け替え） | 行 A の設計 PR のマージ先を、初回の観測より前に行 B のスプリントブランチへ変える。A は head、B は base で当たるが、PR は A だけに記録される。行の列挙の順を入れ替えても同じ結果になる。A の文脈の `design_pr` がその番号なら、A の head のブランチが変わっていても A に記録される | 列挙の順で最初に当たった行を採ると、順を入れ替えたときに落ちる。base を head より優先すると落ちる |
 | 決定 6（読めない周の追記） | 実行中の行で、初めて振り分けた PR のファイルの取得に失敗する。`pulls` にその PR を持ち `files: []`・`from: []` の `touches_found` が書かれ、`touches_retry` は書かれない。耐久ワークフローを起動し直し、停止中にマージ先を付け替えても、同じ行でファイルが読まれる | 取得に失敗した周に何も書かないと落ちる。読めなかった組を `from` に載せると、読み直されずに落ちる |
-| I6・決定 6 | 前の周の後に更新された PR が 101 本以上ある周で、101 本目の PR の変えたファイルも記録される。head もマージ先も変わらず、読み残しも無い周では、ファイルを読む呼び出しが 0 回である。行が終わる直前に出た PR は、終わった後の 1 周目に一覧とファイルを読めれば、その周の `final` の無い `touches_found` に差分が記録され、重なれば知らせが開く。この周の後は計画が完了しない。次の周で新しく読み終えた組が無ければ、`files: []`・`from: []`・`final: true` が書かれる（ここまで Task 4）。計画は、その周の 2 回目の比較（ほかの計画を読み直した `fresh: true` の比較）が最後の観測まで比べ終えた後に完了する（Task 5） | 1 ページだけ読むと落ちる。head を確かめずにファイルを読むと呼び出しの数で落ちる。終わった行を観測から外すと落ちる。差分を `final: true` の周まで書かないと 1 周目で落ちる。1 周目で計画を完了すると落ちる。`final: true` を書いただけで、`fresh: true` の比較を待たずに計画を完了すると、Task 5 のテストで落ちる |
+| I6・決定 6 | 前の周の後に更新された PR が 101 本以上ある周で、101 本目の PR の変えたファイルも記録される。head もマージ先も変わらず、読み残しも無い周では、ファイルを読む呼び出しが 0 回である。行が終わる直前に出た PR は、終わった後の 1 周目に一覧とファイルを読めれば、その周の `final` の無い `touches_found` に差分が記録され、重なれば知らせが開く。この周の後は計画が完了しない。次の周で新しく読み終えた組が無ければ、`files: []`・`from: []`・`final: true` が書かれる（ここまでは最後の観測のタスク）。計画は、その周の 2 回目の比較（ほかの計画を読み直した `fresh: true` の比較）が最後の観測まで比べ終えた後に完了する（比較のタスク） | 1 ページだけ読むと落ちる。head を確かめずにファイルを読むと呼び出しの数で落ちる。終わった行を観測から外すと落ちる。差分を `final: true` の周まで書かないと 1 周目で落ちる。1 周目で計画を完了すると落ちる。`final: true` を書いただけで、`fresh: true` の比較を待たずに計画を完了すると、比較のタスクのテストで落ちる |
 | I6（最後の観測の持ち越し） | (a) 終わった行の最後の観測の周で、ファイルを読む間に head が変わった PR が残る。読み終えた組は `final` の無い `touches_found` に記録され、`final: true` は書かれず、計画は完了しない。次の周で残りを読み終えると `final: true` が書かれる | 読み残しがあっても `final: true` を書くと落ちる。読み終えた組を捨てると落ちる |
 | I6（最後の観測の持ち越し） | (b) 同じ周で、ファイルの一覧を読めなかった PR が残る。読み終えた組は `final` の無い `touches_found` に記録され、`final: true` は書かれず、計画は完了しない。次の周で残りを読み終えると `final: true` が書かれる。上限の回数続くと、読み終えられなかった PR の番号を理由に持つ `files: null` の最後の観測が書かれ、それまでの記録は残る | 読み残しがあっても `final: true` を書くと落ちる。読み終えた組を捨てると落ちる |
 | I6（最後の観測の持ち越し） | (c) 同じ周で、取得の上限で次の周へ回した PR が残る。読み終えた組は `final` の無い `touches_found` に記録され、`final: true` は書かれず、計画は完了しない。次の周で残りを読み終えると `final: true` が書かれる。この PR だけが残る周は `touches_retry` を増やさない | 読み残しがあっても `final: true` を書くと落ちる。読み終えた組を捨てると落ちる。取得の上限で回した周を失敗に数えると落ちる |
 | I6（最後の観測の持ち越し） | (d) 一覧の 2 ページ目を読む前に、まだ読んでいない 2 ページ目の PR が更新されて 1 ページ目へ動く。その周は読み残しが空でも、一覧の読み取り済み時刻が終わりの後の走査の時刻に届いていなければ `final: true` を書かず、次の周の走査でその PR が読まれてから書かれる | 読み取り済み時刻を最新の更新時刻へ進めるか、確かめの周を待たないと落ちる |
 | I6（最後の観測の持ち越し） | (g) 確認の周（読み取り済み時刻が終わりの後の走査の時刻に届いた周）の走査の間に、まだ読んでいない 2 ページ目の、行の PR が更新されて 1 ページ目へ動く。その周は確認の読み直しの 1 ページ目にその PR が現れ、読み残しに足されて `final: true` を書かない。次の周でその PR のファイルが記録されてから書かれる。1 ページ目の応答の `Date` と同じ秒に更新されて動いた PR も、読み残しに足される（時刻を固定した入力で試す）。読み直した 1 ページ目が 100 件ちょうどで、どれも走査の開始の時刻と等しいか後の PR なら、`final: true` を書かない。その周の 1 ページ目に入り切らず、走査の開始と同じ秒に更新された PR は、次の周の走査で読まれる。PR が 1 本も無いリポジトリでは、空の一覧を読み切った周に `final: true` が書かれる | 確認の読み直しをしないと落ちる。読み直しで見つけた PR を読み残しに足さないと落ちる。走査の開始より厳密に後の PR だけを拾うか、次の周の走査の境界を厳密な `>` で比べると、同じ秒の場合で落ちる。読み直しに走査の開始より前の PR を必ず求めると、空の一覧で落ちる |
 | I6（最後の観測の持ち越し） | (e) 一覧の 2 ページ目の取得に失敗した周。読み残しが空でも `final: true` を書かず、読み取り済み時刻を進めず、行の取得の失敗を 1 つ数える。上限に届くと、読めなかった一覧と分かっている読み残しの番号を理由に持つ `files: null` が書かれる | 一覧の失敗を読み残しの PR だけで数えると落ちる |
-| I6（最後の観測の持ち越し） | (f) PR を出さずに終わった行と、すべての PR を終わる前に記録した行。条件がそろった周に `files: []`・`from: []`・`final: true` が書かれる。その後も、行の変えたファイルは前の記録の和のまま消えない（ここまで Task 4）。計画は、その周の 2 回目の比較（`fresh: true`）が最後の観測まで比べ終えた後に完了する（Task 5） | 新しい組が無い周に記録を書かないと落ちる。空の記録で変えたファイルを上書きすると落ちる。`fresh: true` の比較を待たずに計画を完了すると、Task 5 のテストで落ちる |
+| I6（最後の観測の持ち越し） | (f) PR を出さずに終わった行と、すべての PR を終わる前に記録した行。条件がそろった周に `files: []`・`from: []`・`final: true` が書かれる。その後も、行の変えたファイルは前の記録の和のまま消えない（ここまでは最後の観測のタスク）。計画は、その周の 2 回目の比較（`fresh: true`）が最後の観測まで比べ終えた後に完了する（比較のタスク） | 新しい組が無い周に記録を書かないと落ちる。空の記録で変えたファイルを上書きすると落ちる。`fresh: true` の比較を待たずに計画を完了すると、比較のタスクのテストで落ちる |
 | 決定 6（一覧の差分と取得の上限） | (a) 同じリポジトリで観測の対象の行が 6 本あっても、1 周に一覧を読む呼び出しは 1 ページにつき 1 回である。(b) 一覧の読み取り済み時刻（前に全ページを読めた周の、走査の開始の時刻）より古い PR が現れたページで、一覧の読みが止まる。起動の後の最初の周は、最も早く始まった行の開始の時刻で止まる。(c) 記録に無い組が 42 本ある初回は、1 周に 20 本までファイルを読み、終わった行の組を先に読む。(d) 取得の上限で回した 22 本は、2 周目の一覧に現れなくても（更新時刻が一覧の読み取り済み時刻より古くても）、2 周目と 3 周目で読まれて記録される。ファイルの一覧を読めなかった組と、読む間に head かマージ先が変わった組も、次の周で読まれる。(e) 読み残しがある間に耐久ワークフローを起動し直しても、最初の周で読み残しが戻り、記録される | 行ごとに一覧を読むと (a) の呼び出しの数で落ちる。全ページを読むと (b) で落ちる。取得の上限を超えて読むか、終わった行の組を後に回すと (c) で落ちる。読み残しを一覧の読み取り済み時刻だけで決めると (d) で落ちる。読み残しを起動の後に作り直さないと (e) で落ちる |
 | 決定 6（時計のずれ） | 時刻を固定した入力で試す。(a) 手元の時計を GitHub より 120 秒進めた状態で、行の開始から 60 秒後（GitHub の時刻では開始より 60 秒前）に作った単位の PR が、起動の後の最初の周の一覧で読まれ、変えたファイルが記録される。耐久ワークフローを再起動した後の最初の周でも同じである。(b) 手元の時計を GitHub より 120 秒遅らせた状態でも進めた状態でも、行が終わったと観測した周（1 周目）は `final: true` を書かず、その周の走査の時刻に届いた 2 周目に書く。2 周目の読み取り済み時刻が終わりの後の走査の時刻と等しいときに書き、1 秒前なら書かない。ずれが `skew` を超える場合は試さない | 最初の周の境界に行の開始の時刻をそのまま使うと (a) で落ちる。最後の観測の確かめで手元の時計の `ended_at` と GitHub の時刻を比べると (b) で落ちる。`ended_at` に幅を足して比べると、2 周目に書かれず (b) で落ちる |
 | 決定 6（設計 PR の振り分け） | `branch_strategy.sprint.doc_prs` が `base` の設定で、設計 PR の宛先がベースブランチになる。その設計 PR は head のブランチで行に振り分けられ、変えたファイルが記録される。別の計画の行の設計 PR が同じ設計文書を変えると、知らせが開く。`doc_prs` が `sprint` の設定でも、同じ設計 PR を 2 回記録しない。フォークから、行の設計 PR と同じ名前のブランチで送られた PR は、どの行にも振り分けられない | base だけで振り分けると `doc_prs: base` の設定で落ちる。head のブランチの名前だけを比べると、フォークの PR で落ちる |
@@ -780,12 +789,15 @@ sequenceDiagram
 | #2037 の 1・決定 10 | 触るファイルの重ならない 2 単位の単位のファイルから、単位を流す処理が組んだ 2 本のプランを `ndf plan check` に渡すと 1 組で返る。各プランの `touches` は、その単位の担当タスクの `files` の和で、`units.json` から読み直した打ち直しでも同じになる | `touches` を渡さないと 2 組になって落ちる。`units.json` に保存しないと打ち直しで落ちる |
 | #2037 の 2・決定 11 | 同じファイルの `a.py::f` と `a.py::g` を持つ、前後の無い 2 単位は U4 の違反にならず、単位を流す処理が両方を同時に始める。「並列と直列」の表で互いに並列の相手になる | U4 が文字列の一致のままか、名前を捨てて比べると落ちる |
 | #2037 の 3・4・決定 11 | `a.py` と `a.py::f`、`a.py::C` と `a.py::C.m`、`a.py` と `./a.py` を持つ前後の無い 2 単位は、U4 の違反になる | 文字列の一致で比べると見落として落ちる |
+| #2037 の E4・決定 11（始める時の衝突） | スプリントブランチのマージが衝突する単位（`git` と起動を偽物にする）で、`unit-base-sync` が流れる。解けた後は単位が始め直され、打ち直しの判定どおりに `impl` が流れてマージまで進む。前の回が衝突で断られた単位の打ち直しも同じになる。解けなければマージが取り消され、`base_conflict` で止まり、push は打たれない。解けたと返っても HEAD がスプリントブランチの HEAD を含まなければ、始め直さずに止まる | 衝突を取り消して止めると落ちる。解けないのに始め直すと繰り返して落ちる |
+| #2037 の E4・決定 11（マージの断り） | `ndf ci merge` が `base_conflict` を返し、単位の HEAD がスプリントブランチの HEAD を含まないと、単位が始め直される。含んでいれば `base_conflict` で止まる | `behind` だけで始め直すと落ちる |
 | #2037 の 2・I5 | 同じファイルの別々の名前（`a.py::f` と `a.py::g`）のプラン 2 本が 1 組になる | ファイルの単位だけで比べると落ちる |
 | #2037 の 3・I5 | 同じ名前か、`a.py::C` と `a.py::C.m` のプランは別の組になる | 名前の前方一致を無視すると落ちる |
 | #2037 の 4・I5 | `a.py` と `a.py::f` のプランは別の組になる | 名前の無い値を「どれとも重ならない」と扱うと落ちる |
 | #2037 の 5 | `files` の無い単位と補った単位のプランは `touches` のキーを持たず、すべてと別の組になる。`--add touches=` の空の文字列だけでもキーを持たない。`test_a_plan_without_touches_overlaps_every_plan` が通る | 空の並びをプランへ入れると落ちる |
 | #2037 の 6 | ディレクトリの値は重なりに数えない。`test_a_test_directory_does_not_serialize_plans_touching_other_files` が通る | `::` の分解でディレクトリの判定を外すと落ちる |
 | 決定 1 | `issue-4295-2037-design.md` を、4295 と 2037 のどちらの番号でも、レーンの読み手と材料の収集が拾う。材料の収集は `a.py::f` を `a.py` として扱う。`78` のような番号の一部とは合わせない | 先頭の番号だけと突き合わせると落ちる |
+| 決定 1（締め切り） | git の起動と時計を差し替え、`design_commit` と `scope_of` の git の呼び出し（`git fetch` を含む）のすべてに、呼ぶ時点の残り時間が時間切れの値として渡る。時間切れを投げる偽物では `DocsUnreadable` になり、失敗の回数が 1 増えて次の周で読み直す。残りが無ければ git を起動しない。実際の時間切れは待たない | git の呼び出しに時間切れを渡さないと落ちる |
 
 ## 設計の結果
 
@@ -795,8 +807,8 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4295 | 実装する | — | `plugins/ndf/src/ndf/core/design_results.py`（新設）、`plugins/ndf/src/ndf/core/plan/inputs_decide.py`、`plugins/ndf/src/ndf/core/plan/units_files.py`、`plugins/ndf/src/ndf/core/durable.py`、`plugins/ndf/src/ndf/contracts/limits.py`、`plugins/ndf/src/ndf/progress/definition.py`、`plugins/ndf/src/ndf/progress/store.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/touches.py`（新設）、`plugins/ndf/src/ndf/progress/plan/touches_decide.py`（新設）、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/contracts/workflow/parallel-plan.schema.json`、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/contracts/limits/parallel-run.touches.json`（新設）、`plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/tests/core/test_design_results.py`（新設）、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_lane_machine.py`、`plugins/ndf/tests/progress/test_lane_begin_locked.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_touches.py`（新設）、`plugins/ndf/tests/progress/test_definition.py` |
-| #2037 | 実装する | — | `plugins/ndf/src/ndf/core/plan/queue_decide.py`、`plugins/ndf/src/ndf/core/plan/units_decide.py`、`plugins/ndf/src/ndf/core/plan/units_files.py`、`plugins/ndf/src/ndf/core/plan/review_units_decide.py`、`plugins/ndf/src/ndf/core/route/__init__.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/domains/materials/collect.py`、`plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/contracts/workflow/review-units.schema.json`、`plugins/ndf/skills/design/references/design-template.md`、`plugins/ndf/skills/implementation-plan/SKILL.md`、`plugins/ndf/tests/core/plan/test_queue.py`、`plugins/ndf/tests/core/plan/test_units_decide.py`、`plugins/ndf/tests/core/plan/test_units_files.py`、`plugins/ndf/tests/progress/test_units_invoke.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/domains/materials/test_materials_cli.py` |
+| #4295 | 実装する | — | `plugins/ndf/src/ndf/core/design_results.py`（新設）、`plugins/ndf/src/ndf/adapters/git.py`、`plugins/ndf/src/ndf/core/plan/inputs_decide.py`、`plugins/ndf/src/ndf/core/plan/units_files.py`、`plugins/ndf/src/ndf/core/durable.py`、`plugins/ndf/src/ndf/contracts/limits.py`、`plugins/ndf/src/ndf/progress/definition.py`、`plugins/ndf/src/ndf/progress/store.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/touches.py`（新設）、`plugins/ndf/src/ndf/progress/plan/touches_decide.py`（新設）、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/contracts/workflow/parallel-plan.schema.json`、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/contracts/limits/parallel-run.touches.json`（新設）、`plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/tests/core/test_design_results.py`（新設）、`plugins/ndf/tests/adapters/test_git.py`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_lane_machine.py`、`plugins/ndf/tests/progress/test_lane_begin_locked.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_touches.py`（新設）、`plugins/ndf/tests/progress/test_definition.py` |
+| #2037 | 実装する | — | `plugins/ndf/src/ndf/core/plan/queue_decide.py`、`plugins/ndf/src/ndf/core/plan/units_decide.py`、`plugins/ndf/src/ndf/core/plan/units_files.py`、`plugins/ndf/src/ndf/core/plan/review_units_decide.py`、`plugins/ndf/src/ndf/core/route/__init__.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/units_conflict.py`（新設）、`plugins/ndf/contracts/templates/unit-base-sync.json`（新設）、`plugins/ndf/src/ndf/domains/materials/collect.py`、`plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/contracts/workflow/review-units.schema.json`、`plugins/ndf/skills/design/references/design-template.md`、`plugins/ndf/skills/implementation-plan/SKILL.md`、`plugins/ndf/tests/core/plan/test_queue.py`、`plugins/ndf/tests/core/plan/test_units_decide.py`、`plugins/ndf/tests/core/plan/test_units_files.py`、`plugins/ndf/tests/progress/test_units_invoke.py`、`plugins/ndf/tests/progress/test_units_conflict.py`（新設）、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/domains/materials/test_materials_cli.py` |
 
 ## 未確認のまま残ること
 
