@@ -21,8 +21,8 @@ from typing import Any, Optional
 
 from ndf.contracts import facts, limits
 from ndf.contracts.provider_flag import declared_pairs, metered_checked, provider_on
-from ndf.contracts.url_userinfo import URL_USERINFO
 from ndf.progress.plan import keep_decide
+from ndf.values import URL_USERINFO
 
 # 計画の記録の保存先（`run.record_dir`）の中の、起動し直しに使う値のファイル
 START_FILE = "start.json"

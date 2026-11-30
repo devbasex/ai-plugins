@@ -15,7 +15,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from ndf.contracts.url_userinfo import URL_USERINFO
+from ndf.values import URL_USERINFO
 
 # バックアップに入れない導入の範囲（組織の管理の設定から入る行。#2896）
 UNMANAGED_SKIP = frozenset({"managed"})

@@ -18,7 +18,7 @@ from typing import Any, NamedTuple, Optional
 from urllib.parse import urlsplit
 
 from ndf import identity
-from ndf.contracts.url_userinfo import URL_USERINFO
+from ndf.values import URL_USERINFO
 
 # 完全な SHA と、検証に使える短い SHA（git の既定の短縮の長さ以上）
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
