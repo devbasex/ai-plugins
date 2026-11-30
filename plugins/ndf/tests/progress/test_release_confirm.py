@@ -54,9 +54,9 @@ def repo(tmp_path, monkeypatch):
     answers = {
         ("rev-parse", "--show-toplevel"): f"{path}\n",
         ("rev-parse", "--path-format=absolute", "--git-common-dir"): f"{path / '.git'}\n",
+        ("rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel"): f"{path / '.git'}\n" * 2 + f"{path}\n",
         ("rev-parse", "--is-inside-work-tree"): "true\n",
         ("symbolic-ref", "--short", "HEAD"): "main\n",
-        ("worktree", "list", "--porcelain", "-z"): f"worktree {path}\0HEAD {'0' * 40}\0branch refs/heads/main\0\0",
     }
 
     def start(args, cwd, text, stdin=None, env=None):

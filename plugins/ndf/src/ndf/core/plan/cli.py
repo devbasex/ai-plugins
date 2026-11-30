@@ -28,7 +28,6 @@ import argparse
 import contextlib
 import json
 import os
-import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -40,7 +39,7 @@ from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, exit_codes, internal, limits, result, worker_paths
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
-from ndf.core import actors, durable
+from ndf.core import actors, durable, places
 from ndf.core.plan import files, inputs_decide, model, queue_decide, queue_run, runner, units_files, wait_decide
 
 TOOL = runner.TOOL
@@ -128,8 +127,8 @@ def _cmd_queue(a: argparse.Namespace) -> int:
         stable = queue_run.move_to_stable(cwd)
     except model.PlanError as exc:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
-    except subprocess.CalledProcessError as exc:
-        return result.emit(result.stopped(TOOL, "precondition", f"チェックアウトの根を引けない: {exc}"))
+    except places.PlaceError as exc:
+        return result.emit(result.stopped(TOOL, exc.kind, f"チェックアウトの根を引けない: {exc}"))
     if a.max is not None and a.max < 1:
         return result.emit(result.stopped(TOOL, "invalid", f"--max は 1 以上（入力 {a.max}）"))
     outcomes = queue_run.run(stages, qdir, stable, queue_run.QueueOptions(a.resume, a.fresh, a.max))

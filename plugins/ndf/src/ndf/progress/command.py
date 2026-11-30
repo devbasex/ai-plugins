@@ -48,7 +48,7 @@ from ndf import contracts, identity
 from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, facts, internal, limits, result
-from ndf.core import branch_strategy, durable
+from ndf.core import branch_strategy, durable, places
 from ndf.progress import definition, model, stages, store
 from ndf.progress.settings_roots import ndf_settings, ndf_settings_path, read_json, settings_file_at, roots_once, settings_root
 from ndf.testing import means
@@ -86,13 +86,21 @@ def _without_userinfo(url: str) -> str:
     return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
 
 
-def repo_id(cwd: Path, root: Path) -> str:
-    """リポジトリの識別。リモート名のリモートの URL（userinfo を外す）、無ければメインディレクトリの絶対パス（保存先の 2 つ上の親）。"""
+def repo_id(cwd: Path) -> str:
+    """リポジトリの識別。リモート名のリモートの URL（userinfo を外す）、無ければ git の共通ディレクトリの親の絶対パス。
+
+    git の外と、主 worktree かリモート名を決められないときは `places.PlaceError`（パスへ代えるのはリモートが無いときだけ）。
+    """
+    git = Git(cwd)
     try:
-        return _without_userinfo(Git(cwd).remote_url())
+        remote = git.remote()
+    except GitError as exc:
+        raise places.PlaceError("precondition", f"{cwd} のリポジトリの識別を求められない: {exc}") from None
+    try:
+        return _without_userinfo(git.remote_url(remote))
     except GitError:
-        # リモートの無いリポジトリはメインディレクトリで識別する
-        return str(root.parents[2])
+        # リモートの無いリポジトリ。識別に使うだけで開かないので、`--separate-git-dir` やサブモジュールでも同じ求め方にする
+        return str(places.common_dir(cwd).parent)
 
 
 # --- 工程の定義の条件（`when`）の語のうち、ステートマシンの外（git の差分と設定のファイル・スプリントの文脈）から求める語 ---
@@ -629,9 +637,9 @@ def _cmd_new(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any
         raise definition.WorkflowDefError(["--mode と --issues（開発ループの行なら --loop）を渡す"])
     if a.loop is not None:
         snap, doc, drafts = _loop_new(a)
-        repo = repo_id(cwd, st.root)
+        repo = repo_id(cwd)
     else:
-        repo = repo_id(cwd, st.root)  # 写し元の確かめ（--carry）と保存で同じ識別子を使う
+        repo = repo_id(cwd)  # 写し元の確かめ（--carry）と保存で同じ識別子を使う
         snap, doc, drafts = _sprint_new(a, cwd, st, repo)
     with store.transaction(st) as conn:
         tid = store.create_machine(conn, ("sprint", repo, a.name), a.parent, doc, drafts)
@@ -905,6 +913,7 @@ STOPPABLE = (
     contracts.ContractError,
     GitError,
     identity.IdentityError,
+    places.PlaceError,
     subprocess.CalledProcessError,
     sa.exc.SQLAlchemyError,
 )
@@ -941,6 +950,7 @@ _STOPPED_FROM: tuple[tuple[type[Exception], Callable[[Any], dict[str, Any]]], ..
     (contracts.ContractError, _cause_only("invalid")),
     (GitError, _cause_only("invalid")),
     (identity.IdentityError, _cause_only("config_broken")),
+    (places.PlaceError, lambda exc: result.stopped(TOOL, exc.kind, exc.detail)),
 )
 
 

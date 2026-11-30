@@ -31,7 +31,7 @@ def make(repo, st):
         context = {"issues": list(issues), "mode": "standard", **({} if branch is None else {"branch": branch})}
         doc = {**stages.snapshot_dict(snap), "context": context, "enablement": {}}
         with store.transaction(st) as conn:
-            return store.create_machine(conn, ("sprint", command.repo_id(repo, st.root), name), None, doc, [])
+            return store.create_machine(conn, ("sprint", command.repo_id(repo), name), None, doc, [])
 
     return create
 
@@ -53,7 +53,7 @@ def unit_file(tmp_path) -> Path:
 
 def _guard(repo, st, *, issues=(ISSUE,), base=SPRINT, branch=UNIT, unit_file=None, review_file=...) -> list[str]:
     read = unit_file if review_file is ... else review_file
-    return units_guard.guard(st, command.repo_id(repo, st.root), issues, base, branch, units_guard.Instructions(unit_file, read))
+    return units_guard.guard(st, command.repo_id(repo), issues, base, branch, units_guard.Instructions(unit_file, read))
 
 
 def _launch(st, tid: str, unit_file, record=RECORD, approval=None) -> None:

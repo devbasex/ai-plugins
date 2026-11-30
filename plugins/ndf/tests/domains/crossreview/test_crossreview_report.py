@@ -14,7 +14,7 @@ import pytest
 from ndf.adapters import git, publish
 from ndf.adapters.github import GitHubError, Viewer
 from ndf.contracts import result
-from ndf.core.converge import location
+from ndf.core import places
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import journal, leftover, leftover_decide, report_decide, store, threads, verify_decide
 from ndf.domains.records.mvv import Snapshot
@@ -346,7 +346,7 @@ def test_issue_3780_2_run_resumes_with_the_same_command_after_the_pr_was_not_rea
 
 def test_report_writes_the_record_from_a_left_state_file(tmp_path: Path, capsys, monkeypatch, hub) -> None:
     # 起票の候補が無ければ、主 worktree を調べない
-    monkeypatch.setattr(location, "main_worktree", lambda g: pytest.fail("主 worktree を調べた"))
+    monkeypatch.setattr(places, "main_dir", lambda cwd: pytest.fail("主 worktree を調べた"))
     state_dir = tmp_path / "st"
     store.write_object(state_dir / store.STATE_NAME.format(pr=7), {**_state(), "target_repo": "acme/repo"})
     from ndf.domains.crossreview import cli

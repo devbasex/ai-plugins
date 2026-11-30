@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-import subprocess
 
+import git_sandbox
 import pytest
 
 from ndf.contracts import facts
@@ -111,7 +111,13 @@ def test_a_one_line_distribution_id_and_a_rejection_are_taken(tmp_path, body):
 
 
 def test_the_detached_run_writes_its_output_under_the_plan_record_dir(tmp_path, monkeypatch):
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    """linked worktree から起動しても、記録はメインディレクトリに書き、その worktree を片付けた後も読める（#4243-9）。"""
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    main, linked = tmp_path / "main", tmp_path / "linked"
+    main.mkdir()
+    git_sandbox.sh(main, "init", "-q", "-b", "main")
+    git_sandbox.sh(main, "commit", "-q", "--allow-empty", "-m", "init")
+    git_sandbox.sh(main, "worktree", "add", "-q", "-b", "side", str(linked))
     seen = {}
 
     class _Proc:
@@ -126,7 +132,18 @@ def test_the_detached_run_writes_its_output_under_the_plan_record_dir(tmp_path, 
         return _Proc()
 
     monkeypatch.setattr(run.subprocess, "Popen", popen)
-    assert run.detach("p6", tmp_path) == 4242
+    assert run.detach("p6", linked) == 4242
+    where = main.resolve() / ".ndf" / "parallel" / "p6"
     assert seen["argv"][-3:] == ["lanes", "run", "p6"]
-    assert seen["log"] == str(tmp_path / ".ndf" / "parallel" / "p6" / run.RUN_LOG)
-    assert run.record_dir(tmp_path, "p6") == tmp_path / ".ndf" / "parallel" / "p6"
+    assert seen["log"] == str(where / run.RUN_LOG)
+    assert run.record_dir(linked, "p6") == where
+    git_sandbox.sh(main, "worktree", "remove", "--force", str(linked))
+    assert run.record_dir(main, "p6") == where and (where / run.RUN_LOG).is_file()
+
+
+def test_a_recovery_line_is_a_warning_when_the_record_dir_cannot_be_found(tmp_path, monkeypatch, capsys):
+    """起動し直しの行は、保存先を求められなければ（作業ディレクトリが消えたなど）警告にして続ける。"""
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    spec = {"cwd": str(tmp_path / "gone"), "plan": "p6"}
+    run._log_recovery(spec, "a", "w", "r1", "s1", "理由")
+    assert run.RUN_LOG in capsys.readouterr().err

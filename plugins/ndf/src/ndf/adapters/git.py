@@ -577,11 +577,11 @@ class Git:
         return Path(os.path.realpath(common))
 
     def remote(self) -> str:
-        """この作業場所のリモート名（メインディレクトリの設定の `remote`、無ければ既定）。"""
-        entries = self.worktrees()
-        if not entries:
-            raise GitError("メインディレクトリを求められない（git worktree list が空）")
-        return remote_of(entries[0].path)
+        """この作業場所のリモート名（メインディレクトリの設定の `remote`、無ければ既定）。
+
+        メインディレクトリを求められなければ `GitError`（既定のリモートへ代えない）。
+        """
+        return remote_of(main_worktree_of(self.cwd if self.cwd is not None else Path.cwd()))
 
     def remote_url(self, remote: Optional[str] = None) -> str:
         """リモートの URL。`remote` を省けばこの作業場所のリモート名。引けなければ `GitError`。"""

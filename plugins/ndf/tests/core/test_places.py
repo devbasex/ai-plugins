@@ -11,9 +11,20 @@ import git_sandbox
 import pytest
 
 from ndf import cli
+from ndf.adapters import git
 from ndf.checks import spec_model
 from ndf.contracts import facts
 from ndf.core import places
+from ndf.core.converge import location
+from ndf.core.plan import queue_run
+from ndf.domains.backlog import depth
+from ndf.domains.backlog import state as backlog_state
+from ndf.domains.hooks import strict
+from ndf.domains.hooks.guards import reading_check
+from ndf.domains.project import check
+from ndf.domains.records import mvv
+from ndf.domains.worktree import repo as worktree_repo
+from ndf.progress import command
 
 LOCATIONS = "locations"
 FILES = "ndf-files"
@@ -390,6 +401,97 @@ def test_settings_in_the_main_directory_stay_in_the_settings_contract():
     # 行 worktree-local の保存先を ndf-main にしても、設定の規約（生成する文書とスキーマの検査）に残る
     model = spec_model.load(spec_model.contracts.contracts_dir().parent)
     assert {"worktree", "worktree-local"} <= {d.id for d in model.ndf_settings}
+
+
+# --- 呼び出し元（どれもメインディレクトリを `places` と同じ定義で求める。#4243-2） ---
+
+
+def _layouts(tmp_path: Path) -> list[tuple[Path, Path]]:
+    """（打つ場所, そのリポジトリのメインディレクトリ）の組。通常・`--separate-git-dir`・サブモジュールと、それぞれの linked worktree。"""
+    plain = _repo(tmp_path / "plain")
+    separate = _repo(tmp_path / "separate", f"--separate-git-dir={tmp_path / 'separate.git'}")
+    child = _repo(tmp_path / "child")
+    parent = _repo(tmp_path / "parent")
+    git_sandbox.sh(parent, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(child), "mod")
+    module = parent / "mod"
+    of_plain = _linked(plain, tmp_path / "of-plain")
+    of_module = _linked(module, tmp_path / "of-module")
+    git_sandbox.sh(separate, "config", "core.worktree", str(separate))
+    of_separate = _linked(separate, tmp_path / "of-separate")
+    return [
+        (plain, plain),
+        (of_plain, plain),
+        (separate, separate),
+        (of_separate, separate),
+        (module, module),
+        (of_module, module),
+    ]
+
+
+def test_callers_find_the_same_main_directory_in_every_layout(tmp_path):
+    for cwd, main in _layouts(tmp_path):
+        assert strict.main_dir_of(cwd) == main, cwd
+        assert mvv.repo_key(cwd) == str(main), cwd
+        assert queue_run.stable_dir(cwd) == main, cwd
+        assert location.work_root(git.Git(cwd), "rf1") == main / ".worktrees" / ".ndf" / "rf1", cwd
+        assert backlog_state.state_dir(cwd, "o/r") == main / ".ndf" / "backlog" / "state" / "o__r", cwd
+        assert depth.ndf_settings_path(cwd) == cwd / ".ndf" / "backlog.json", cwd
+        found = worktree_repo.locate(git.Git(cwd))
+        assert (found.main_dir, found.top, found.in_worktree) == (main, cwd, cwd != main), cwd
+        assert check.repo_dirs(cwd)[1:] == (main, places.common_dir(cwd)), cwd
+
+
+def test_callers_read_the_remote_name_of_the_main_directory_in_every_layout(tmp_path):
+    for index, (cwd, main) in enumerate(_layouts(tmp_path)):
+        name = f"up{index}"
+        (main / ".ndf").mkdir(exist_ok=True)
+        (main / ".ndf" / "worktree.json").write_text(f'{{"version": 1, "remote": "{name}"}}', encoding="utf-8")
+        git_sandbox.sh(main, "config", f"remote.{name}.url", f"https://github.com/o/{name}.git")
+        places.forget()
+        assert git.Git(cwd).remote() == name, cwd
+        assert strict._remote_slug(cwd) == f"o/{name}", cwd
+
+
+@pytest.mark.parametrize("name", ["plain", "with space", "a # b ; c", 'quote"d', "back\\slash"])
+def test_the_hook_reads_core_worktree_as_git_writes_it(tmp_path, name):
+    main = _repo(tmp_path / name, f"--separate-git-dir={tmp_path / 'separate.git'}")
+    git_sandbox.sh(main, "config", "core.worktree", str(main))
+    assert strict.main_dir_of(_linked(main, tmp_path / "linked")) == main
+
+
+def test_callers_do_not_guess_when_the_main_directory_cannot_be_found(tmp_path):
+    separate = _repo(tmp_path / "separate", f"--separate-git-dir={tmp_path / 'separate.git'}")
+    linked = _linked(separate, tmp_path / "linked")
+    assert strict.main_dir_of(linked) is None
+    assert strict._remote_slug(linked) is None
+    assert reading_check._tracked(linked, [{"number": 1, "branch": "b"}], 5.0) == {}
+    with pytest.raises(git.GitError):
+        git.Git(linked).remote()
+    with pytest.raises(git.GitError):
+        worktree_repo.locate(git.Git(linked))
+    with pytest.raises(mvv.MvvError):
+        mvv.repo_key(linked)
+    with pytest.raises(check.CheckError):
+        check.repo_dirs(linked)
+    _stops("precondition", lambda: location.work_root(git.Git(linked), "rf1"))
+    # リモートがあっても、識別をパスへ代えずに止まる
+    git_sandbox.sh(separate, "remote", "add", "origin", "https://example.invalid/o/r.git")
+    assert "git config core.worktree" in _stops("precondition", lambda: command.repo_id(linked)).detail
+    with pytest.raises(backlog_state.StateError):
+        backlog_state.state_dir(linked, "o/r")
+
+
+def test_repo_id_without_a_remote_is_the_parent_of_the_common_directory(tmp_path):
+    (tmp_path / "store").mkdir()
+    separate = _repo(tmp_path / "separate", f"--separate-git-dir={tmp_path / 'store' / 'separate.git'}")
+    plain = _repo(tmp_path / "plain")
+    assert command.repo_id(_sub(separate)) == str(tmp_path.resolve() / "store")
+    assert command.repo_id(_linked(plain, tmp_path / "linked")) == str(plain)
+    git_sandbox.sh(plain, "remote", "add", "origin", "https://user:secret@example.invalid/o/r.git")
+    assert command.repo_id(plain) == "https://example.invalid/o/r.git"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _stops("precondition", lambda: command.repo_id(outside))
 
 
 def _places_path(capsys, last_result, *args: str) -> tuple[int, dict]:

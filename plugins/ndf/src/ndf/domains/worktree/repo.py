@@ -13,8 +13,9 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from ndf import identity
-from ndf.adapters.git import Git, GitError, WorktreeEntry
+from ndf.adapters.git import Git, GitError, WorktreeEntry, repo_roots
 from ndf.contracts import facts
+from ndf.core import places
 
 # マージ済みと認められなかったブランチを残すときに添える文（`-D` は NDF が打たず、人が確かめて打つ。C4）
 MANUAL_FORCE = "消すなら人が確かめて -D で消す"
@@ -43,12 +44,13 @@ class Location:
 
 
 def locate(git: Git) -> Location:
-    """`git.cwd` の位置。リポジトリの外なら `GitError`。"""
-    common, top = git.run("rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel").splitlines()[:2]
-    common_dir, top_dir = Path(os.path.realpath(common)), Path(os.path.realpath(top))
-    # 共通ディレクトリがメインディレクトリの直下の .git でなければ（サブモジュールなど）、今の根をメインとみなす
-    main = common_dir.parent if common_dir.name == ".git" else top_dir
-    return Location(main, top_dir)
+    """`git.cwd` の位置。リポジトリの外か、メインディレクトリを求められなければ `GitError`。"""
+    cwd = git.cwd if git.cwd is not None else Path.cwd()
+    try:
+        main = places.main_dir(cwd)
+    except places.PlaceError as exc:
+        raise GitError(str(exc)) from exc
+    return Location(main, repo_roots(cwd).top)
 
 
 # `git worktree list` の 1 件（一覧は `Git.worktrees`。読み方は git のアダプターが持つ）
