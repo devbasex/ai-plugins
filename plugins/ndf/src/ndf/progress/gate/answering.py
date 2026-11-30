@@ -22,7 +22,7 @@ from ndf.contracts import result
 from ndf.core import actors, approval_words, merge_approval
 from ndf.progress import approval_decide, command, folding, invoke, lane, model, plan, reopening, run, stages, store
 from ndf.progress.gate import requests
-from ndf.progress.gate import design
+from ndf.progress.gate import design, lane_notice
 from ndf.progress.gate.asking import (
     ORGANIZER_ANSWERS,
     DESIGN_GATE,
@@ -830,6 +830,7 @@ def lane_env(env: run.Env, cwd: Optional[Path] = None, base: Optional[Callable[[
         hold_all=lane.hold_phases,
         peek=lane.peek_hold,
         review_drift=lane.review_drift,
+        lane_published=partial(lane_notice.write_lane_values, reader, os.environ),
     )
 
 

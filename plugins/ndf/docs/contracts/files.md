@@ -51,6 +51,8 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `mvv-validation` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `mvv-validation.jsonl` | record | — | MVV 判定（M7） | kept | 内部（予告なく変えてよい） |
 | `organizer-answer` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `answers/<id>.json` | exchange | — | 外のオーガナイザー（サービス） | kept | 公開 |
 | `organizer-batch` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `batch.json` | exchange | — | 外のオーガナイザー（サービス） | kept | 公開 |
+| `organizer-lane` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `lanes/<レーン>.json` | exchange | — | 計画とレーンのステートマシン（P3） | replaced | 公開 |
+| `organizer-notice` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `notices/<id>.json` | exchange | — | 計画とレーンのステートマシン（P3）と中継のラッパー | kept | 公開 |
 | `organizer-presented` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `presented/<n>-<k>.json` | exchange | — | リリース（M2） | kept | 公開 |
 | `organizer-progress` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `progress/<n>.json` | exchange | — | リリース（M2） | kept | 公開 |
 | `organizer-range` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `ranges/<n>.json` | exchange | — | 外のオーガナイザー（サービス） | kept | 公開 |
@@ -116,6 +118,8 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `loop-record` | service | — |
 | `organizer-answer` | — | `result` |
 | `organizer-batch` | — | `step`・`lanes` |
+| `organizer-lane` | service | `lane`・`sprint_state`・`touches`・`after_proposed`・`at`・`ndf_version` |
+| `organizer-notice` | service | `kind`・`id`・`lane`・`with`・`files`・`detail`・`at`・`ndf_version` |
 | `organizer-presented` | service | `k`・`auto` |
 | `organizer-progress` | service | `stages` |
 | `organizer-range` | — | `sha`・`version`・`prs`・`lanes` |
