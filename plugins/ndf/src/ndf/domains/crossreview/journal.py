@@ -285,6 +285,16 @@ def experiment_values(
     return count, {s: sum(s in by for by in adopted) / len(adopted) if valued else None for s in seats}
 
 
+def _merged_parking(row: Mapping[str, Any], found: Collection[str]) -> Optional[str]:
+    """出し直しの位置の帰属 `found` から、指摘を直さずに残す理由を返す（残さなければ None。#4850 の決定 8）。"""
+    if leftover_decide.FROM_PR in found:
+        return None
+    if leftover_decide.FROM_UNKNOWN not in found:
+        return leftover_decide.PARKED_BASE
+    protected = leftover_decide.finding_kinds(row) & set(criteria_decide.protect_kinds())
+    return None if row.get(fin.REDLINE) or protected else leftover_decide.PARKED_UNKNOWN
+
+
 class FindingJournal:
     """指摘のジャーナル（id から行の辞書。状態ファイルの findings に並べる形のまま持つ）と、その規則。
 
@@ -561,15 +571,13 @@ class FindingJournal:
             # 行がマージ先の変更を差し引いた差分に載らない記録（`OFF_DIFF`）があっても、帰属は指した行で確かめる
             base = {k: v for k, v in row.items() if k not in ("path", "line", leftover_decide.OFF_DIFF)}
             found = {where(base | _place(r)) for r in self._reports[fid]}
-            if leftover_decide.FROM_PR in found:
-                row.pop(leftover_decide.PARKED_MERGED, None)
-                continue
-            unknown = leftover_decide.FROM_UNKNOWN in found
-            protected = leftover_decide.finding_kinds(row) & set(criteria_decide.protect_kinds())
-            if unknown and (row.get(fin.REDLINE) or protected):
+            reason = _merged_parking(row, found)
+            if reason is None:
+                if leftover_decide.FROM_PR in found:
+                    row.pop(leftover_decide.PARKED_MERGED, None)
                 continue
             row[PARKED] = True
-            row[leftover_decide.PARKED_MERGED] = leftover_decide.PARKED_UNKNOWN if unknown else leftover_decide.PARKED_BASE
+            row[leftover_decide.PARKED_MERGED] = reason
             parked.append(fid)
         return parked
 
