@@ -396,12 +396,7 @@ def _bodies() -> dict[int, str]:
 
 
 def _composed(bodies: dict[int, str]) -> nd.Composed:
-    return nd.build(
-        [
-            nd.UnitInput(u, v, tuple(nd.PullBody(n, f"題名 {n}", bodies[n]) for n in numbers))
-            for u, v, numbers in _UNITS
-        ]
-    )
+    return nd.build([nd.UnitInput(u, v, tuple(nd.PullBody(n, f"題名 {n}", bodies[n]) for n in numbers)) for u, v, numbers in _UNITS])
 
 
 def _bump_body(got: nd.Composed) -> str:

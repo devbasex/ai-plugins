@@ -215,7 +215,11 @@ def cmd_notes(args: argparse.Namespace) -> dict:
         return result.stopped(TOOL, "github", detail, outputs={"changed": True, "head": exc.head, "approval_reset": exc.approval_reset})
     items = [{"kind": "unit", "name": n.unit, "version": n.version, "pulls": list(n.pulls), "notes_sha256": n.sha256} for n in got.notes]
     outputs = {"changed": got.changed, "head": got.head, "approval_reset": got.approval_reset}
-    detail = f"#{args.pr} の変更点を組み直した（{got.head[:12]}）" if got.changed else f"#{args.pr} の変更点は含む PR の本文と同じで、何も変えない"
+    detail = (
+        f"#{args.pr} の変更点を組み直した（{got.head[:12]}）"
+        if got.changed
+        else f"#{args.pr} の変更点は含む PR の本文と同じで、何も変えない"
+    )
     if got.approved:
         detail = f"{detail}。{notes_decide.reset_notice(got.approved)}"
     return result.result(TOOL, result.OK, detail, items, outputs=outputs)
