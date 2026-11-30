@@ -1,3 +1,7 @@
+# 要求仕様: 保存先を決まりどおりに移し、追跡しないものを作る側で無視させる
+
+元の Issue: https://github.com/devbasex/ai-plugins/issues/4244
+
 ## 何が起きたか
 
 2026-11-27 までに、AI の worker が工程の作業ファイルを直接書けずに止まることが 2 回起きた。NDF は進み具合の記録と工程の作業ファイルを `.git/ndf/` の下に置いていて、Claude Code が `.git` の下への書き込みを保護の対象として拒んだためである（worker の結果ファイルの https://github.com/devbasex/ai-plugins/issues/4562 と、承認資料の https://github.com/devbasex/ai-plugins/issues/4590 ）。権限の設定を変えても外れず、コマンド経由で書く回避（ https://github.com/devbasex/ai-plugins/pull/4591 ）を入れた。利用者は 2026-11-27 に、`.git/ndf/` を廃止し、すべてを `.ndf/` の下の追跡しないディレクトリへ移すと決めた。
