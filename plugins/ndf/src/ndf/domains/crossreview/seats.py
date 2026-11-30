@@ -50,10 +50,31 @@ class SeatRun(Protocol):
 
 
 class _SeatResult(NamedTuple):
-    """席 1 回の結果。`findings` は指摘（結果が無ければ None）、`denied` は読み取りを拒否された差分のファイル（claude の席だけ）。"""
+    """席 1 回の結果。`findings` は指摘（結果が無ければ None）、`denied` は読み取りを拒否された差分のファイル（claude の席だけ）、
+    `resolved` は今のコミットに残っていないと回答した指摘の id（#4850 の決定 9）。"""
 
     findings: Optional[list[dict[str, Any]]]
     denied: tuple[Path, ...] = ()
+    resolved: frozenset[str] = frozenset()
+
+
+def _parsed_answer(text: str) -> _SeatResult:
+    """回答の本文の指摘と、確かめ直しの回答 `{"resolved": [{"id": …}]}`（無いか形の違う回答は、何も挙げていないと扱う）。"""
+    listed = participants.listed_of(text, "resolved")
+    resolved = frozenset() if listed is None else frozenset(i for e in listed if isinstance(i := e.get("id"), str))
+    return _SeatResult(participants.findings_of(text), resolved=resolved)
+
+
+def resolved_record(resolved: Mapping[str, frozenset[str]]) -> dict[str, Any]:
+    """席ごとの `resolved` を、判定待ちの記録へ足す形にする。"""
+    return {"resolved": {seat: sorted(ids) for seat, ids in resolved.items()}}
+
+
+def recorded_resolved(held: Mapping[str, Any]) -> dict[str, frozenset[str]]:
+    """`resolved_record` で残した値を戻す。前のバージョンの記録は持たないので空（どの指摘も閉じない）。"""
+    if "resolved" not in held:
+        return {}
+    return {seat: frozenset(ids) for seat, ids in held["resolved"].items()}
 
 
 def _seat_result(
@@ -67,12 +88,12 @@ def _seat_result(
     out = spec.paths.out
     try:
         if spec.agent != participants.FIXER:
-            return _SeatResult(participants.findings_of(participants.answer_text(spec.agent, out)))
+            return _parsed_answer(participants.answer_text(spec.agent, out))
         answer = participants.claude_answer(out) if reply is None else participants.ClaudeAnswer(reply.raw, reply.denials)
     except OSError:  # 出力の無い相手役は回答しなかった扱い（呼び手が注意に載せる）
         return _SeatResult(None)
     denied = participants.denied_reads(answer.denials, required, spec.cwd)
-    return _SeatResult(None, denied) if denied else _SeatResult(participants.findings_of(answer.text))
+    return _SeatResult(None, denied) if denied else _parsed_answer(answer.text)
 
 
 def _unread_hint(seat: str, cause: str, err: Path, local_cause: Optional[str] = None) -> tuple[str, str]:
@@ -158,8 +179,8 @@ def _unread_cause(sandbox: Optional[str], got: _SeatResult, status: agents.Agent
 
 def launch_reviewers(
     run: SeatRun, round_no: int, prompts: Mapping[str, str], required: Sequence[Path], launch: Launcher, suffix: str = ""
-) -> tuple[list[dict[str, Any]], dict[str, Unread]]:
-    """席ごとのリクエストで並べて起動し、指摘と、結果の無い席ごとの直し方と理由を返す。結果の無い席は注意と過程に載せる。
+) -> tuple[list[dict[str, Any]], dict[str, Unread], dict[str, frozenset[str]]]:
+    """席ごとのリクエストで並べて起動し、指摘・結果の無い席ごとの直し方と理由・結果のある席ごとの `resolved` を返す。結果の無い席は注意と過程に載せる。
     `required` はリクエストで渡した差分のファイル（claude の席がその読み取りを拒否されたら結果の無い席と数える）。
     出力の名前・指摘の担当・注意・過程には席の名前を、起動にはランタイムの名前を使う（#3955 の決定 3）。"""
     seats = list(prompts)
@@ -172,6 +193,7 @@ def launch_reviewers(
         experiment.keep_seat(run, seat, got_values)
     raised: list[dict[str, Any]] = []
     unread: dict[str, Unread] = {}
+    resolved: dict[str, frozenset[str]] = {}
     again = "（起動し直した）" if suffix else ""
     for seat, (spec, status, reply) in zip(seats, ran):
         sandbox = agents.sandbox_failed(spec.paths)
@@ -186,7 +208,8 @@ def launch_reviewers(
             continue
         run.note(round_no, seat, f"指摘 {len(found)} 件{again}")
         raised += [{**f, "by": seat} for f in found]
-    return raised, unread
+        resolved[seat] = got.resolved
+    return raised, unread, resolved
 
 
 def filled_warning(f: Filled, when: str) -> str:

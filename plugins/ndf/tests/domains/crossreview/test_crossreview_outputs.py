@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from ndf.domains.crossreview import outputs
+from ndf.domains.crossreview import finish_decide as fin
+from ndf.domains.crossreview import outputs, report_decide
 
 
 def _settle(path: Path) -> None:
@@ -171,3 +172,72 @@ def test_empty_record_counts_as_no_record(tmp_path: Path) -> None:
     outputs.owner_record(out).touch()
     _settle(out)
     assert out.exists() and not outputs.owner_record(out).exists()
+
+
+# --- 責了とテストの記録（#4850 の受け入れ条件 6） -----------------------------------------------------------
+
+SELF_REVIEW = "直した差分を読み直し、境界の値を確かめた"
+SHA = "c" * 40
+TESTS = {
+    "head": SHA,
+    "settings": "d",
+    "status": fin.TEST_PASSED,
+    "runs": [
+        {"suite": "py", "command": "pytest tests/a.py", "files": ["tests/a.py"], "head": SHA, "passed": True, "reused": False},
+        {"suite": "py", "command": "pytest tests/b.py", "files": ["tests/b.py"], "head": "b" * 40, "passed": True, "reused": True},
+    ],
+    "unrunnable": ["tests/c.sh"],
+}
+SIGNED = {"commit": SHA, "self_review": SELF_REVIEW, fin.MVV_CHECKED: True}
+
+
+def _signed_state() -> dict:
+    rounds = [
+        {"round": 1, "kind": "normal", "last": False, "head": "a" * 40, "verdict": "changes_required"},
+        {
+            "round": 2,
+            "kind": "extension",
+            "extended": "rerun",
+            "last": True,
+            "head": "b" * 40,
+            "verdict": fin.SIGNED_OFF,
+            "fix": {"commit": SHA, "pushed": SHA, "fixed": ["r2-1"], "self_review": SELF_REVIEW},
+            "tests": TESTS,
+            "signed_off": SIGNED,
+        },
+    ]
+    return {"rounds": rounds, "findings": []}
+
+
+def test_issue_4850_6_result_outputs_carry_the_signed_off_commit_and_its_tests_but_not_the_self_review() -> None:
+    got = report_decide.result_outputs(SIGNED, TESTS)
+    assert got["signed_off"]["commit"] == SHA
+    assert [(t["command"], t["passed"]) for t in got["signed_off"]["tests"]] == [("pytest tests/a.py", True), ("pytest tests/b.py", True)]
+    assert got["tests"]["status"] == fin.TEST_PASSED and got["tests"]["head"] == SHA
+    assert SELF_REVIEW not in repr(got)
+
+
+def test_issue_4850_6_result_outputs_without_a_sign_off_carry_only_the_tests() -> None:
+    assert "signed_off" not in report_decide.result_outputs(None, TESTS)
+    assert report_decide.result_outputs(None, None) == {}
+
+
+def test_issue_4850_6_the_record_comment_says_signed_off_with_the_commit_and_the_tests() -> None:
+    body = report_decide.comment(7, _signed_state(), report_decide.final_of(_signed_state()))
+    assert report_decide.final_of(_signed_state()) == fin.SIGNED_OFF
+    assert report_decide.FINAL_LABEL[fin.SIGNED_OFF] in body
+    assert f"`{SHA[:9]}`" in body and "pytest tests/a.py" in body and "tests/c.sh" in body
+    assert SELF_REVIEW not in body
+
+
+def test_issue_4850_the_round_table_shows_the_kind_and_the_test_status() -> None:
+    rows = report_decide._round_rows(_signed_state()["rounds"])
+    assert "種類" in rows[0] and "テスト" in rows[0]
+    assert "延長（rerun）" in rows[3] and fin.TEST_PASSED in rows[3]
+    assert len({r.count(" | ") for r in rows}) == 1
+
+
+def test_issue_4850_unrunnable_files_are_listed_only_when_there_are_some() -> None:
+    data = _signed_state()
+    data["rounds"][-1]["tests"] = {**TESTS, "unrunnable": []}
+    assert "手元で実行しなかった" not in report_decide.comment(7, data, fin.SIGNED_OFF)

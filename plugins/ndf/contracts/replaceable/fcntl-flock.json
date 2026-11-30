@@ -1,6 +1,6 @@
 {
-  "summary": "fcntl.flock の直接の呼び出し。filelock で置き換えられる",
+  "summary": "fcntl.flock の直接の呼び出し。filelock で置き換えられる。cross-review の状態のロックは、取った後に開いたファイルとパスの inode を比べるため除く（filelock は比べる手段を持たない。#4850）",
   "find": {"kind": "call", "name": "fcntl.flock"},
   "replace_with": "filelock",
-  "exempt": ["src/ndf/domains/hooks/counter.py", "src/ndf/domains/hooks/env.py", "src/ndf/domains/hooks/outbox.py"]
+  "exempt": ["src/ndf/domains/hooks/counter.py", "src/ndf/domains/hooks/env.py", "src/ndf/domains/hooks/outbox.py", "src/ndf/domains/crossreview/store.py"]
 }

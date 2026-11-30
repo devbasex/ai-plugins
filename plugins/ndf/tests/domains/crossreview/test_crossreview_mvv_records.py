@@ -12,7 +12,7 @@ import pytest
 from ndf.adapters import publish
 from ndf.adapters.github import GitHubError
 from ndf.adapters.github_pulls import PUBLIC
-from ndf.domains.crossreview import cli, drive, store
+from ndf.domains.crossreview import cli, drive, drive_mvv, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.prior_decide import Remark
 from ndf.domains.records import jsonl, mvv
@@ -176,9 +176,9 @@ def test_records_that_cannot_be_written_stop_the_review_until_written(review: Re
     path.mkdir(parents=True)
     got = review.run(Visibility(), kind=STOP)
     assert len(got["outputs"]["mvv"]["citations"]) == 1 and "converged" in got["summary"]
-    assert got["warnings"].count(drive.RECORDS_UNWRITTEN) == 1
+    assert got["warnings"].count(drive_mvv.RECORDS_UNWRITTEN) == 1
     body = review.hub.comments[-1][2]
-    assert drive.RECORDS_UNWRITTEN in body and str(path) not in body + json.dumps(got, ensure_ascii=False)
+    assert drive_mvv.RECORDS_UNWRITTEN in body and str(path) not in body + json.dumps(got, ensure_ascii=False)
     error = _state(review.state)[store.MVV_RECORD_ERROR]
     assert error.startswith("追記: IsADirectoryError: ") and str(path) in error
     # 同じ head の打ち直しは、失敗が続く間は止まったまま PR のコメントを書き直さず、書けたら収束して失敗の注意を消す。また失敗したら止まる
@@ -186,17 +186,17 @@ def test_records_that_cannot_be_written_stop_the_review_until_written(review: Re
     review.run(Visibility(), kind=STOP)
     assert (review.calls, len(review.hub.comments)) == ([], written)
     path.rmdir()
-    assert drive.RECORDS_UNWRITTEN not in review.run(Visibility()).get("warnings", [])
+    assert drive_mvv.RECORDS_UNWRITTEN not in review.run(Visibility()).get("warnings", [])
     assert store.MVV_RECORD_ERROR not in _state(review.state) and len(_reviews()) == 3
     assert (review.calls, len(review.hub.comments)) == ([], written + 1)
-    assert drive.RECORDS_UNWRITTEN not in review.hub.comments[-1][2]
+    assert drive_mvv.RECORDS_UNWRITTEN not in review.hub.comments[-1][2]
     with monkeypatch.context() as broken:
         broken.setattr(mvv, "record_review", _refuse)
         review.run(Visibility(), kind=STOP)
     error = _state(review.state)[store.MVV_RECORD_ERROR]
     assert error.startswith("記録の書き込み: OSError: /mnt/held/records.jsonl") and TOKEN not in error
     assert (review.calls, len(review.hub.comments)) == ([], written + 2)
-    assert drive.RECORDS_UNWRITTEN in review.hub.comments[-1][2]
+    assert drive_mvv.RECORDS_UNWRITTEN in review.hub.comments[-1][2]
 
 
 def test_cause_that_cannot_be_saved_still_stops_the_review(review: Review, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -208,9 +208,9 @@ def test_cause_that_cannot_be_saved_still_stops_the_review(review: Review, monke
     monkeypatch.setattr(drive, "_save", lambda run: _refuse() if store.MVV_RECORD_ERROR in run.data else save(run))
     got = review.run(Visibility(), kind=STOP)
     assert len(got["outputs"]["mvv"]["citations"]) == 1
-    assert {drive.RECORDS_UNWRITTEN, drive.CAUSE_UNSAVED} <= set(got["warnings"])
+    assert {drive_mvv.RECORDS_UNWRITTEN, drive_mvv.CAUSE_UNSAVED} <= set(got["warnings"])
     body = review.hub.comments[-1][2]
-    assert drive.RECORDS_UNWRITTEN in body and FULL not in json.dumps(got, ensure_ascii=False) + body
+    assert drive_mvv.RECORDS_UNWRITTEN in body and FULL not in json.dumps(got, ensure_ascii=False) + body
     review.run(Visibility(), kind=STOP)
     assert (review.calls, len(review.hub.comments)) == ([], written + 1)
 

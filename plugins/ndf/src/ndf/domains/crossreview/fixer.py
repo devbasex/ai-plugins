@@ -21,7 +21,6 @@ from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.journal import FindingJournal
 from ndf.domains.crossreview.settings import RunConfig
 from ndf.domains.records import mvv as mvv_records
-from ndf.testing import declared, scoped
 
 # 修正担当に許す Tool
 FIXER_TOOLS = "Read,Edit,Write,Bash,Grep,Glob"
@@ -32,11 +31,28 @@ FRESH_SUFFIX = FIX_SUFFIX + "-new"
 # 修正担当の会話を続けない理由のうち、駆動が決めるもの（#4013）
 MISSING = "前の会話が見つからない"
 UNSAVED = "会話を保存しない設定"
+# 修正担当の結果ファイルと修正の記録の、責了のラウンドの自己レビューのキー（#4850 の決定 3）
+SELF_REVIEW = "self_review"
+# 修正の記録の、origin の先頭へ載せ直して送ったかのキー（載せ直したラウンドは責了にしない。#4850）
+REBASED = "rebased"
 # 修正担当が会話を続けるときの文脈の窓の手前の余白（#4013）
 RESUME_MARGIN = "cross-review.fixer.resume-margin"
 
 # 担当の起動（テストは偽物に差し替える）
 Launcher = Callable[[agents.Launch], agents.AgentStatus]
+
+
+class FixInput(NamedTuple):
+    """指摘のほかに修正担当へ渡すもの。`test_failures` は `run` が実行して落ちたテスト（コマンドと出力の末尾の組）、`tests_only` は
+    テストの修正だけを頼む起動か（指摘と足すべき内容を渡さない。#4850 の決定 6）、`ci_failed`・`ci_tests` はラウンドを始める
+    時点で分かっていた CI の失敗したチェックの名前とテストの id（#4850 の決定 7）、`self_review` は責了のラウンドで直した差分の
+    自己レビューを結果ファイルの `self_review` に求めるか（#4850 の決定 3）。"""
+
+    test_failures: tuple[tuple[str, str], ...] = ()
+    tests_only: bool = False
+    ci_failed: tuple[str, ...] = ()
+    ci_tests: tuple[str, ...] = ()
+    self_review: bool = False
 
 
 class FixRun(Protocol):
@@ -47,6 +63,7 @@ class FixRun(Protocol):
     ref: store.StateRef
     journal: FindingJournal
     warnings: list[str]
+    data: dict[str, Any]
     snapshot: Optional[mvv_records.Snapshot]
     mvv: Optional[str]
     sent: str
@@ -68,17 +85,25 @@ def _where(f: dict[str, Any]) -> str:
     return f"（{'・'.join(parts)}）" if parts else ""
 
 
-def _fix_prompt(run: FixRun, open_: Sequence[dict[str, Any]], handed: Sequence[fin.Handed], result_path: Path) -> str:
-    lines = [
-        f"PR #{run.ref.current_pr} の worktree {run.cfg.worktree} で、次を 1 件ずつ直すか、理由を添えて見送る。直したらコミットする（push しない）。"
-    ]
+def _fix_prompt(
+    run: FixRun, open_: Sequence[dict[str, Any]], handed: Sequence[fin.Handed], result_path: Path, extra: FixInput = FixInput()
+) -> str:
+    where = f"PR #{run.ref.current_pr} の worktree {run.cfg.worktree} で、"
+    if extra.tests_only:
+        lines = [f"{where}下の「失敗したテスト」を直す。直したらコミットする（push しない）。"]
+    else:
+        lines = [f"{where}次を 1 件ずつ直すか、理由を添えて見送る。直したらコミットする（push しない）。"]
     lines += [f"- {f['id']}: {f['text']}" + _where(f) + criteria_decide.fixer_impact(f) for f in open_]
     lines += [f"- {h.id}: 足すべき内容 {h.text}" for h in handed]
+    # 責了のラウンドは、コミットの無い修正でも `self_review` が要る（無ければ責了にならない）ので、形にもキーを載せる
+    review_key = f', "{SELF_REVIEW}": "<読んで確かめたこと>"' if extra.self_review else ""
     shape = (
         '{"pr": '
         + str(run.ref.origin_pr)
         + ', "commit": "<最後のコミット>", "findings": [{"id": "<上の id>", "outcome": "fixed|deferred", "reason": "<見送った理由>", '
-        + '"defer": "<deferred のときだけ needs_user|filed|not_applicable>"}]}'
+        + '"defer": "<deferred のときだけ needs_user|filed|not_applicable>"}]'
+        + review_key
+        + "}"
     )
     lines += criteria_decide.fixer_block(run.cfg.settings.focus, run.snapshot)
     lines += criteria_decide.unit_block(criteria_decide.FIXER, run.cfg.unit)
@@ -86,9 +111,11 @@ def _fix_prompt(run: FixRun, open_: Sequence[dict[str, Any]], handed: Sequence[f
         lines.append(criteria_decide.fixer_requirements_copy())
     block = criteria_decide.document_block(criteria_decide.FIXER, run.documents)
     lines += block if run.distinction else map(writing.without_distinction, block)
-    # 修正担当は hook の無い起動なので、テストを CI に寄せる決まりは指示で伝える（#4030）
-    if scoped.ci_only(declared.test_section(run.cfg.worktree)):
-        lines.append(criteria_decide.fixer_ci_only())
+    # テストは run が選んで実行する（修正担当は hook の無い起動なので、指示で伝える。#4030・#4850 の決定 5）
+    lines.append(criteria_decide.fixer_tests_by_run())
+    lines += criteria_decide.fixer_failure_lines(extra.test_failures, extra.ci_failed, extra.ci_tests)
+    if extra.self_review:
+        lines.append(criteria_decide.fixer_self_review())
     lines.append(f"終えたら {result_path} へ JSON {shape} を書く。すべての id を載せる。")
     return "\n".join(lines)
 
@@ -144,12 +171,15 @@ def _run_fixer_child(spec: agents.Launch, held: _Held, launch: Launcher) -> agen
 def _fix_record(
     journal: FindingJournal, ref: store.StateRef, path: Path, handed: Sequence[fin.Handed], round_no: int, mvv: Optional[str] = None
 ) -> dict[str, Any]:
-    """修正の結果ファイルを読んでジャーナルへ読み込み、ラウンドの修正の記録（commit・reported・fixed）を返す。`mvv` は
+    """修正の結果ファイルを読んでジャーナルへ読み込み、ラウンドの修正の記録（commit・reported・fixed と、空でなければ修正担当の
+    自己レビュー `self_review`。#4850 の決定 3）を返す。`mvv` は
     修正担当を起動したときの MVV の識別子（前の起動が残した結果では、どの MVV での結果か決められないので None）。番号が合わなければ `store.FixResultMismatch`。"""
     found = store.read_fix_result(path, ref)
     reported = journal.apply_fix(store.list_of(found, store.FINDINGS), handed, round_no, mvv=mvv)
     fixed = [str(f.get("id")) for f in reported if f["outcome"] == fin.FIXED]
-    return {"commit": found.get("commit"), "reported": len(reported), "fixed": fixed}
+    review = found.get(SELF_REVIEW)
+    kept = {SELF_REVIEW: review.strip()} if isinstance(review, str) and review.strip() else {}
+    return {"commit": found.get("commit"), "reported": len(reported), "fixed": fixed, **kept}
 
 
 def take_fix(run: FixRun, path: Path, round_no: int, mvv: Optional[str] = None) -> dict[str, Any]:
@@ -183,15 +213,23 @@ def merge_fix(state_dir: Path, pr: int, path: Path, handed: Sequence[fin.Handed]
 
 
 def run_fixer(
-    run: FixRun, round_no: int, open_: Sequence[dict[str, Any]], handed: Sequence[fin.Handed], launch: Launcher
+    run: FixRun,
+    round_no: int,
+    open_: Sequence[dict[str, Any]],
+    handed: Sequence[fin.Handed],
+    launch: Launcher,
+    extra: FixInput = FixInput(),
 ) -> Optional[dict[str, Any]]:
-    """修正担当を起動して結果を読み込む。結果ファイルが無ければ注意に載せて None。
+    """修正担当を起動して結果を読み込む。結果ファイルが無ければ注意に載せて None。`extra` は指摘のほかに渡すもの
+    （`tests_only` なら `open_` と `handed` を渡さない）。
     起動の前に残っている結果ファイルは退避する（前の起動の結果を今のラウンドの結果と読み違えない）。修正担当が
     DONE で終わらなくても（タイムアウトなど）結果ファイルを書き終えていればマージする（直した・見送ったを失わない）。"""
     result_path = store.fix_result_path(run.cfg.state_dir, run.ref)
     if result_path.is_file():
         consume(result_path, round_no, "stale-round")
-    prompt = _fix_prompt(run, open_, handed, result_path)
+    if extra.tests_only:
+        open_, handed = (), ()
+    prompt = _fix_prompt(run, open_, handed, result_path, extra)
     status, how = _launch_fixer(run, round_no, prompt, result_path, launch)
     if not result_path.is_file():
         warning = f"round {round_no} の修正担当が結果を書かなかった（{status.state}: {status.shown}）"
@@ -258,8 +296,17 @@ def _keep_fixer(run: FixRun, session: claude.Session, status: agents.AgentStatus
     run.fixer_growth = max(run.fixer_growth, resume_decide.grown(context, carried, squeezed, window))
 
 
+def _record_fixes(run: FixRun, before: str, head: str) -> None:
+    """送ったコミット `before..head` を、最後のラウンドの記録の `fixes` に足す（新しい指摘の出所を決める。#4850 の決定 10）。
+    第一親だけをたどる（修正担当がマージした別のブランチのコミットは、修正のコミットに数えない）。"""
+    record = store.last_round(run.data)
+    commits = run.g.run("rev-list", "--first-parent", f"{before}..{head}").split()
+    record[fin.FIXES] = list(dict.fromkeys([*store.list_of(record, fin.FIXES), *commits]))
+
+
 def send_fix(run: FixRun, round_no: int, reviewed_head: str, fix: dict[str, Any], check_commit: bool = True) -> bool:
-    """修正のコミットを送る。コミットが無ければ送らない。送れなければ、このラウンドで直したとした指摘を未解決へ戻し
+    """修正のコミットを送る。コミットが無ければ送らない。拒まれて origin の先頭へ載せ直して送ったら、`fix[REBASED]` を真にして
+    注意に載せる（下に入った origin のコミットは誰も読んでいない）。送れなければ、このラウンドで直したとした指摘を未解決へ戻し
     （PR に届いていない）、注意に載せて False。"""
     if run.g.rev_parse("HEAD") == reviewed_head:
         return True
@@ -268,6 +315,12 @@ def send_fix(run: FixRun, round_no: int, reviewed_head: str, fix: dict[str, Any]
     if sent.ok:
         fix["pushed"] = sent.head
         run.sent = str(sent.head)
+        # 載せ直したときに下に入った origin のコミットは、このラウンドで作ったものでない
+        _record_fixes(run, str(sent.origin_head) if sent.rebased else reviewed_head, run.sent)
+        if sent.rebased:
+            fix[REBASED] = True
+            warning = f"round {round_no} の修正の送信で、レビューしていない origin のコミットが入った"
+            run.note(round_no, "push", "origin の先頭へ載せ直して送った", warning)
         return True
     run.journal.reopen(store.list_of(fix, "fixed"))
     tail = f"（衝突: {', '.join(sent.conflicts)}）" if sent.conflicts else ""

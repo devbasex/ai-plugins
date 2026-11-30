@@ -23,8 +23,8 @@ from ndf.domains.records import usage
 
 # 状態ファイルのキー
 KEY = "experiment_units"
-# 効果指標を書く終わり方（結果を読めないシートがあって終わった場合・振動・誤りは書かない）
-RECORDED = (fin.CONVERGED, fin.MAX_ROUNDS)
+# 効果指標を書く終わり方（結果を読めないシートがあって終わった場合・振動・誤りは書かない）。責了は収束と同じに扱う（#4850）
+RECORDED = (*fin.REVIEWED, fin.MAX_ROUNDS)
 
 
 def start_run(data: dict[str, Any]) -> bool:
@@ -154,5 +154,5 @@ def record(data: dict[str, Any], rows: Sequence[dict[str, Any]], seats: Sequence
 
 def _report(assign_id: str, quality: Optional[float], detail: dict[str, Any], final: str) -> None:
     """効果指標を 1 件書く。ラウンドの上限の null は書かない（`record`）。行が無い単位は null の行と同じく計算に数えない。"""
-    if quality is not None or final == fin.CONVERGED:
+    if quality is not None or final in fin.REVIEWED:
         claude_choice.report_outcome(assign_id, quality, detail)

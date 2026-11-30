@@ -59,7 +59,8 @@ def test_issue_4013_fixer_without_saved_sessions_never_keeps_a_conversation(
     state = _state(fake.state_dir)
     assert [f["outcome"] for f in state["findings"]] == [fin.FIXED, fin.FIXED]
     assert all(
-        set(f)
+        # 前の head からの差分で出た指摘は出所も持つ（#4850 の決定 10）
+        set(f) - {fin.ORIGIN}
         # 直した指摘は直した時刻を持つ（見送りの記録との前後を照らす。#3959）
         == {"by", "id", "key", "outcome", "reason", "round", "section", "text", "severity", "impact", "raised_severity", "occurrence"}
         # 重い指摘は判定役の確認の結果を持つ（#4363）
