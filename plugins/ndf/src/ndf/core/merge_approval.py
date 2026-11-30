@@ -95,11 +95,15 @@ def add_seen_arguments(ap: argparse.ArgumentParser) -> None:
         ap.add_argument(flag, help=text)
 
 
+def seen_pairs(a: argparse.Namespace) -> list[tuple[str, Optional[str]]]:
+    """`add_seen_arguments` で受けた値を、`SEEN_FLAGS` の順の（フラグ, 値）の組にする。"""
+    held = vars(a)
+    return [(flag, held[flag.removeprefix("--").replace("-", "_")]) for flag, _ in SEEN_FLAGS]
+
+
 def seen_argv(a: argparse.Namespace) -> list[str]:
     """`add_seen_arguments` で受けた値を、渡されたものだけ引数の並びへ戻す。"""
-    held = vars(a)
-    pairs = [(flag, held[flag.removeprefix("--").replace("-", "_")]) for flag, _ in SEEN_FLAGS]
-    return [word for flag, value in pairs if value for word in (flag, value)]
+    return [word for flag, value in seen_pairs(a) if value for word in (flag, value)]
 
 
 class MergeTarget(NamedTuple):

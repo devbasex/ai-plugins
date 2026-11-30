@@ -684,8 +684,7 @@ def _missing_presented(a: argparse.Namespace, root: Path) -> list[str]:
     material = material_path(root, replace(asked, target=shown)).exists()
     # `merge_approval.SEEN_FLAGS` の順
     held = (shown.head, material, shown.body, shown.title, shown.presentation)
-    passed = (a.head, a.material_sha256, a.body_sha256, a.title_sha256, a.presentation)
-    return [flag for (flag, _), kept, got in zip(merge_approval.SEEN_FLAGS, held, passed, strict=True) if kept and not got]
+    return [flag for (flag, got), kept in zip(merge_approval.seen_pairs(a), held, strict=True) if kept and not got]
 
 
 def _cmd_give(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
