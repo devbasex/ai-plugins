@@ -398,7 +398,7 @@ plugins/ndf/
 - **停止済みの確定（r3-3）**: `ABSENT` で停止済みを書くときだけ、次の順に進める
   1. 先へ進んだ記録の確認に使ったトランザクションがあれば閉じる
   2. `admitting` が偽なら `machine.admit_lock(limits.seconds(machine.LOCK_POLICY))` を取る。`LockBusy` なら書かずに `busy` を返す。`admitting` が真（呼び手が `admitted` の中で `admit.lock` を持つ）なら取り直さない
-  3. `launch_ticket.quiet(state_dir, wrapper)` を読む（`state_dir` はリレーハブの保存先 `relay-hub`）。偽なら書かずに `starting` を返す（次の観測で読み直す）
+  3. `launch_ticket.quiet(state_dir, wrapper)` を読む。偽なら書かずに `starting` を返す（次の観測で読み直す）。`state_dir` には NDF の状態の保存先（`identity.load().state_dir`。`_relay` やハブが `launch_ticket` へ渡すものと同じ）を渡す。その下の `relay-hub` は `launch_ticket` が足すので、呼び手は足さない
   4. 新しいトランザクションを開いて `lock_plan` を取り、行を読み直す。状態・`seq`・先へ進んだ記録をもう一度確かめてから `move_seat` を打つ
 
 起動の後の確かめ（#4982 の `_reseat` の手順 3。`launch.replace` が戻り、券を閉じた後）:
