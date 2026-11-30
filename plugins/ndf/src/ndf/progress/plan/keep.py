@@ -400,7 +400,7 @@ class _Keeper:
     def _hand_start(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
         self.offset = self.log.stat().st_size if self.log.exists() else 0
         with self.log.open("ab") as out:
-            self.child = self.ports.spawn([str(self.ports.own_entry()), "lanes", "run", self.plan], self.where.cwd, out)
+            self.child = self.ports.spawn([str(self.ports.own_entry()), "lanes", "run", self.plan, "--instructed"], self.where.cwd, out)
         self.started = self.ports.clock()
         _runlog(self.record, f"耐久ワークフローを起動した（pid {self.child.pid}）")
 

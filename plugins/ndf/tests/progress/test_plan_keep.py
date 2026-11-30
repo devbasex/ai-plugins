@@ -429,6 +429,8 @@ class _Kit:
 
     def ports(self):
         def spawn(argv, cwd, log):
+            # 見守りプロセスの子は常に --instructed 付き（指示は start だけが書く）
+            assert argv[1:] == ["lanes", "run", "p6", "--instructed"]
             child = self.children.pop(0)
             log.write(child.output.encode())
             return child
