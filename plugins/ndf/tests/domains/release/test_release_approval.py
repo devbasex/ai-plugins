@@ -116,7 +116,7 @@ def test_the_same_answer_given_twice_posts_one_trail() -> None:
     first, again = (trail.answer(hub, 7, "approved", trail.USER_BY, shown, TRUNK) for _ in range(2))
     assert first.origin == again.origin
 
-    mvv = FakeHub(pulls={7: pull(head=HEAD)})
+    mvv = merge_hub.ReleaseHub()
     first, again = (trail.answer(mvv, 7, "approved", trail.MVV_BY, trail.Shown(HEAD), TRUNK) for _ in range(2))
     assert first.origin == again.origin and len(mvv.comments(7)) == 1
 
