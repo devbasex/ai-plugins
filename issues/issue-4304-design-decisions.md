@@ -257,3 +257,21 @@
 | T16「待ちの警告」 | 前提 1 と、前提 2 の `start` の案内 |
 | T21「手順書と用語集」 | 前提 1〜3 のすべて |
 | ほかの単位（T1〜T6・T12〜T14・T17〜T20） | 前提 2 の呼び名 |
+
+### 前提 5: マージの記録は、プランの結果に引き継いだ `metrics.merge` から読む（2026-11-30、T7 の着手時）
+
+**調べた事実。** 詳細設計書の `merged_rows` の未確認の点（工程の結果の `metrics.merge` と `release-merge` の成功を、どの事象から読むか）を、実際の記録で確かめた。
+
+- `metrics.merge`（`merged`・`already`・`deferred`）は `ndf ci merge` の結果にだけあり、スプリントのステートマシンのどの事象にも残らない。プランのステップの結果を作る `core/plan/steps.py` の `outcome_of` が決まった欄だけを取って `metrics` を捨て、プランの結果（`core/plan/runner.py` の `final_result`）の `metrics` も `round`・`steps` などに限られるためである（`plan.result.schema.json` は `metrics` を閉じている）
+- 実例: 課題 #4575 のスプリント（`sprint:2cea9b46d998:p9-lresume-r2`）の工程「Pull Request」のステップ `pr-merge`（seq 135）の report の `metrics` は `{"round":0,"steps":3}` だけで、マージを先送りした事実は、プランの実行の記録に残った summary の文にしか無い。デプロイのステップ `release`（seq 156）も同じで、`release-merge` が `merged` だったか `already` だったかは事象から分からない
+- 工程の出力（文脈）は PR の番号（`pr`）しか持たない
+
+**この前提での扱い。**
+
+- プランの結果に、中のステップの `metrics.merge` を引き継ぐ（`core/plan/steps.py`・`core/plan/runner.py`・`core/plan/records.py`・`plan.result.schema.json`）。ステップを済みの判定（probe）で飛ばしてマージを打たなかったときは、マージ済みであることを確かめた経路なので `already` を入れる
+- `merged_rows` が数えるのは、工程「Pull Request」のステップ `pr-merge` か、デプロイのステップ `release` の `step_recorded` の `report.metrics.merge` が `merged` か `already` のスプリントだけにする。詳細設計書の「`metrics.merge` が `deferred` でない」から、数える側を値で限る形へ改める。値の無い記録（この変更より前の記録と、止まった `release`）は数えず、触る場所を外さない。誤っても外すのが遅れるだけで、重なる触る場所を見落とす側には倒れないためである
+- 受け入れ条件 5 と I6 の意味（マージの記録があれば外し、先送りだけなら外さない）は変えない
+- 設計書の触るファイルに無い `core/plan/` の 3 ファイルとスキーマを変えるので、単位の Pull Request の本文に、この前提を理由として書く（実装計画のリスクの表の扱い）
+- 代わりに GitHub の PR の状態を読む案は採らない。観測のたびに外部を読むことになり、設計の I6 の「ステートマシンの事象から読む」と違うためである
+
+当たる単位: T7「触る場所を外す」。
