@@ -14,7 +14,7 @@
 
 ## 更新情報
 
-バージョンごとの変更と移行の手順は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) の `mcp-markitdown v<バージョン>` にあります。
+バージョンごとの変更と移行の手順は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) の `mcp-markitdown v<バージョン>` にあります。一覧に無い過去のバージョンの分は、このリポジトリのタグ `ndf--v11.0.61` にある `CHANGELOG.md` を見てください。
 
 ## インストール
 
