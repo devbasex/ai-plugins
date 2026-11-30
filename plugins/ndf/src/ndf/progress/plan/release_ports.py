@@ -146,7 +146,7 @@ def landed_record(root: Path, repo: str, number: int) -> Optional[dict[str, Any]
     command_name = top.tool_of("ndf.domains.release.cli")
     argv = [str(lane_launch.entry()), command_name, "records", "--pr", str(number), "--landed", "--root", str(root), "--repo", repo]
     done = _run(argv, root)
-    out = lane_launch._last_json(done.stdout)
+    out = lane_launch.last_json(done.stdout)
     if out is not None and causes.kind_of(out.get("cause")) == "not_applicable":
         return None
     if out is None or out.get("status") != result.OK:

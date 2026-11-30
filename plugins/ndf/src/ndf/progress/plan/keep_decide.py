@@ -22,6 +22,8 @@ from typing import NamedTuple, Optional
 
 from ndf.progress.plan import run_decide
 
+# 耐久ワークフローを起動し直せないこと・形の番号の違いを知らせるリクエストの種類（`gave_up` が起動し直しをやめたかを持つ）
+RUN_DOWN = "run_down"
 # 計画の終わりの語。子がこの語で終わったら起動し直さない
 FINAL_OUTCOMES = (
     run_decide.OUTCOME_COMPLETED,

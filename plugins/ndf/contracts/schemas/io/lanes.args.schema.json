@@ -212,6 +212,28 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "keep",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "plan": {
+          "type": "string",
+          "x-ndf-positional": true
+        },
+        "--lock-fd": {
+          "type": "integer",
+          "description": "移行で引き継いだ排他のディスクリプタ（置き換わるときだけ付く）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "plan"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "lane add",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

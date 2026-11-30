@@ -29,12 +29,12 @@
           "type": "string",
           "description": "計画の状態（init・start・status・wait）"
         },
-        "run_pid": {
+        "keep_pid": {
           "type": [
             "integer",
             "null"
           ],
-          "description": "切り離して起動した耐久ワークフローの pid（start）。実行中の計画で耐久ワークフローが動いていれば起動せず null"
+          "description": "切り離して起動した見守りプロセスの pid（start）。見守りプロセスが動いていれば起動せず null"
         },
         "lane_machine_id": {
           "type": "string",
@@ -157,7 +157,7 @@
             "string",
             "null"
           ],
-          "description": "耐久ワークフローの終わり方（run）"
+          "description": "耐久ワークフローの終わり方（run）か、見守りプロセスの終わり方（keep）"
         },
         "launched": {
           "type": "array",

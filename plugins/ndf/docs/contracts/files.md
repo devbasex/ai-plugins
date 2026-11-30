@@ -58,6 +58,8 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `organizer-result` | `organizer` env:.（NDF_ORGANIZER_DIR で差し替え） | `results/<n>.json` | exchange | — | リリース（M2） | kept | 公開 |
 | `pace` | `ndf` repo:.ndf | `pace.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `parallel` | `ndf-parallel` repo:.ndf/parallel | `<id>/` | record | — | 計画のステートマシン（P3） | cleanup | 内部（予告なく変えてよい） |
+| `parallel-keep-lock` | `ndf-parallel` repo:.ndf/parallel | `<id>/keep.lock` | exchange | — | 見守りプロセス（ndf lanes keep。計画ごとの排他と pid。#4304） | cleanup | 内部（予告なく変えてよい） |
+| `parallel-start` | `ndf-parallel` repo:.ndf/parallel | `<id>/start.json` | record | — | ndf lanes start（見守りプロセスが起動し直す作業場所と残す変数。権限 0600。#4304） | cleanup | 内部（予告なく変えてよい） |
 | `plan-progress` | `ndf-tmp` repo:.ndf/tmp | `<sprint>/<n>-<plan>-state/progress.jsonl` | record | — | プランの実行（C2） | cleanup | 公開 |
 | `project` | `ndf` repo:.ndf | `project.json` | ndf_settings | 追跡 | 人と解析（M7） | kept | 内部（予告なく変えてよい） |
 | `project-analysis` | `analysis` repo:.ndf/analysis | `project.json` | record | — | 解析（M7） | replaced | 内部（予告なく変えてよい） |

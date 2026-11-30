@@ -101,7 +101,7 @@ from ndf.progress.plan import (
 )
 from ndf.progress.command import FactUnknown
 from ndf.progress.lane import launch
-from ndf.progress.plan import external, idle, run, run_decide, wait
+from ndf.progress.plan import external, idle, keep, run, run_decide, wait
 
 log = logging.getLogger(__name__)
 
@@ -671,6 +671,9 @@ def parser() -> argparse.ArgumentParser:
     _start_args(sub.add_parser("start"))
     sub.add_parser("status").add_argument("plan")
     _lanes_run_args(sub.add_parser("run"))
+    kp = sub.add_parser("keep")
+    kp.add_argument("plan")
+    kp.add_argument("--lock-fd", type=int, default=None, help="移行で引き継いだ排他のディスクリプタ（置き換わるときだけ付く）")
     wt = sub.add_parser("wait")
     wt.add_argument("plan")
     wt.add_argument("--after", type=int, default=0, help="計画のステートマシンの事象の番号（前の wait の next が渡す）")
@@ -725,27 +728,27 @@ def _where(cwd: Path, repo: str | None = None) -> run.Where:
         return run.Where(root=root, url=url, repo=command.repo_id(cwd, st.root), cwd=cwd)
 
 
-def _detach_run(a: argparse.Namespace, out: dict[str, Any], where: run.Where) -> None:
-    """計画を始めた後に、計画を進める耐久ワークフローを切り離して起動し、pid を結果へ載せる。
+class KeepStartError(Exception):
+    """見守りプロセスの起動の値を書けない・起動できない（`start` が `precondition` で止まる）。"""
 
-    前の状態が実行中なら、実行のキーのロックを待たずに 1 回だけ試す。取れれば（`run` が動いていない）放してから
-    `--instructed` で起動し、取れなければ起動せずに pid を null にする（同じ計画の `run` を 2 本にしない）。区切りで
-    止めた計画は試さずに `--instructed` で起動する。指示は `start` が書いてある。作った・未着手の計画は今と同じ。
+
+def _detach_keep(a: argparse.Namespace, out: dict[str, Any], where: run.Where) -> None:
+    """計画を始めた後に、計画を進める耐久ワークフローを見守る見守りプロセスを切り離して起動し、pid を結果へ載せる。
+
+    起動し直しに使う値（作業場所と残す変数。`start.json`）を先に書く。見守りプロセスが既に動いていれば起動せず pid を null にする
+    （2 本にしない）。書けない・起動できなければ `OSError` で止める（計画は始まっている。直して打ち直す）。
     """
     plan = out["metrics"]["plan"]
-    if a.prior == lane.RUNNING:
-        durable.prepare_store(where.root)
-        with durable.run_lock(where.root, run.run_key(plan), wait=False) as held:
-            idle = held is not None
-        out["metrics"]["run_pid"] = run.detach(plan, where.cwd, [INSTRUCTED]) if idle else None
-    elif a.prior == lane.PAUSED:
-        out["metrics"]["run_pid"] = run.detach(plan, where.cwd, [INSTRUCTED])
-    else:
-        out["metrics"]["run_pid"] = run.detach(plan, where.cwd)
+    record = run.record_dir(where.cwd, plan)
+    try:
+        keep.save_start(record, where.cwd, os.environ)
+        out["metrics"]["keep_pid"] = None if keep.alive(record) else keep.detach(plan, where.cwd, dict(os.environ))
+    except OSError as exc:
+        raise KeepStartError(f"見守りプロセスを起動できない（計画 {plan} は始まっている。直して start を打ち直す）: {exc}") from exc
 
 
 # トランザクションと保存先を閉じた後に打つ、サブコマンドごとの後処理
-_AFTER: dict[str, Callable[[argparse.Namespace, dict[str, Any], run.Where], None]] = {"start": _detach_run}
+_AFTER: dict[str, Callable[[argparse.Namespace, dict[str, Any], run.Where], None]] = {"start": _detach_keep}
 # トランザクションを開く前に打つ、サブコマンドごとの前処理（設定のファイルを DB のトランザクションの外で読む）
 _BEFORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {"release": _read_delivered}
 
@@ -758,8 +761,11 @@ def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
     check = _BEFORE_STORE.get(a.action)
     if check is not None:
         check(a, cwd)
+    if a.action == "keep":
+        return _cmd_keep(a, _where(cwd))
     if a.action in SESSIONS:
-        return SESSIONS[a.action](a, _where(cwd))
+        where = _where(cwd)
+        return _ensure_keeper(a, SESSIONS[a.action](a, where), where)
     where = _where(cwd, getattr(a, "known_repo", None))
     before = _BEFORE.get(a.action)
     if before is not None:
@@ -772,6 +778,22 @@ def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
     after = _AFTER.get(a.action)
     if after is not None:
         after(a, out, where)
+    return _ensure_keeper(a, out, where)
+
+
+def _ensure_keeper(a: argparse.Namespace, out: dict[str, Any], where: run.Where) -> dict[str, Any]:
+    """サブコマンドの後に、見守りプロセスが居なければ起動し直す。起動し直せない計画の警告を `warnings` へ足す。"""
+    plan = getattr(a, "plan", None)
+    if COMMANDS.get(a.action) is _cmd_create or SESSIONS.get(a.action) is _cmd_run or not isinstance(plan, str):
+        return out
+    pid = plan_id(where.repo, plan)
+    with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
+        if store.read_machine(conn, pid) is None:
+            return out
+        view, _ = lane.read_plan(conn, pid)
+    _, warning = keep.ensure(where, plan, view, os.environ)
+    if warning is not None:
+        out.setdefault("warnings", []).append(warning)
     return out
 
 
@@ -789,6 +811,25 @@ def _cmd_run(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     final = run.advance(where, a.plan, run.policy(), before)
     summary = f"計画 {a.plan} の耐久ワークフローが終わった（{final['outcome']}・起動した {len(final['launched'])}・起動できなかった {len(final['failed'])}）"
     return result.result(TOOL, result.OK, summary, metrics=final, warnings=final["errors"])
+
+
+def _cmd_keep(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
+    """見守りプロセス。耐久ワークフローを起動し、異常に終わったら起動し直し、計画が終わるまで見守る（#4304）。
+
+    `--lock-fd` は移行で置き換わるときだけ付く（引き継いだ排他のディスクリプタ）。
+    """
+    # 耐久ワークフローの目印（#4050 の決定 23）。起動する子が受け継ぐ
+    os.environ[identity.env_name("lanes-run")] = a.plan
+    final = keep.run(where, a.plan, lock_fd=a.lock_fd)
+    outcome = final["outcome"]
+    if outcome == keep.GAVE_UP:
+        return result.stopped(TOOL, "work_stopped", f"計画 {a.plan} の耐久ワークフローの起動し直しをやめた: {final['reason']}")
+    summary = f"計画 {a.plan} が終わった（{outcome}）"
+    if outcome == keep.ALREADY:
+        summary = f"計画 {a.plan} の見守りプロセスは既に動いている"
+    if outcome == keep.MIGRATED:
+        summary = f"計画 {a.plan} の見守りを導入済みのバージョンへ移した"
+    return result.result(TOOL, result.OK, summary, metrics={"outcome": outcome})
 
 
 def _cmd_wait(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
@@ -821,6 +862,7 @@ _STOPPED: dict[type, Callable[[Any], dict[str, Any]]] = {
     sa.exc.SQLAlchemyError: functools.partial(command.stopped_db, TOOL),
     identity.IdentityError: lambda exc: result.stopped(TOOL, "config_broken", str(exc)),
     github.GitHubError: lambda exc: result.stopped(TOOL, "work_stopped", idle.github_failure(exc)),
+    KeepStartError: lambda exc: result.stopped(TOOL, "precondition", str(exc)),
     subprocess.CalledProcessError: lambda exc: result.stopped(
         TOOL, "precondition", f"git の中で打つ（チェックアウトの保存先を求められない）: {exc}"
     ),
@@ -834,6 +876,7 @@ def _stopped(exc: Exception) -> dict[str, Any]:
 
 STOPPABLE = (
     model.Refused,
+    KeepStartError,
     lane.FormatMismatch,
     durable.StoreStopped,
     sa.exc.SQLAlchemyError,

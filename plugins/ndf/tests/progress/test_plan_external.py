@@ -105,28 +105,3 @@ def test_a_one_line_distribution_id_and_a_rejection_are_taken(tmp_path, body):
     (tmp_path / "answers").mkdir()
     (tmp_path / "answers" / f"{ident}.json").write_text(json.dumps(body), encoding="utf-8")
     assert external.read_answer(tmp_path, ident) == body
-
-
-# --- 計画の記録の保存先 ----------------------------------------------------------------------------
-
-
-def test_the_detached_run_writes_its_output_under_the_plan_record_dir(tmp_path, monkeypatch):
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    seen = {}
-
-    class _Proc:
-        pid = 4242
-
-    real = run.subprocess.Popen
-
-    def popen(argv, **kw):
-        if not hasattr(kw.get("stdout"), "name"):
-            return real(argv, **kw)
-        seen["argv"], seen["log"] = argv, kw["stdout"].name
-        return _Proc()
-
-    monkeypatch.setattr(run.subprocess, "Popen", popen)
-    assert run.detach("p6", tmp_path) == 4242
-    assert seen["argv"][-3:] == ["lanes", "run", "p6"]
-    assert seen["log"] == str(tmp_path / ".ndf" / "parallel" / "p6" / run.RUN_LOG)
-    assert run.record_dir(tmp_path, "p6") == tmp_path / ".ndf" / "parallel" / "p6"
