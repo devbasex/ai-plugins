@@ -698,6 +698,11 @@ def tracked_files(g: Git, commit: str) -> list[str]:
     return _nul_paths(g.run("ls-tree", "-r", "--name-only", "-z", commit))
 
 
+def untracked_paths(g: "Git", *paths: str) -> list[str]:
+    """未追跡のパス（無視するものも含む）。`paths` を渡すと、その下だけ。入れ子のリポジトリは末尾が `/` になる。"""
+    return _nul_paths(g.run("ls-files", "--others", "-z", "--", *paths))
+
+
 def untracked_in_the_way(g: "Git", commit: str, since: Optional[str] = None) -> list[str]:
     """未追跡のファイル（ignored を含む）のうち、`commit` が追跡するパスと重なる（`commit` へ reset すると上書き・削除される）もの。
 
@@ -707,7 +712,7 @@ def untracked_in_the_way(g: "Git", commit: str, since: Optional[str] = None) -> 
     マージと cherry-pick は無視するファイルを黙って上書きするので、収束ループの同期とロールバック（#4566）、開き直した設計の
     作り直し（#4520）が前に確かめる。
     """
-    untracked = _nul_paths(g.run("ls-files", "--others", "-z"))
+    untracked = untracked_paths(g)
     if not untracked:
         return []
     changed = tracked_files(g, commit) if since is None else g.changed_files(since, commit, "--diff-filter=d")

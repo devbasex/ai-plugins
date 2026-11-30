@@ -25,7 +25,7 @@
 - **そのリポジトリで動いている NDF のセッションをすべて止めてから、新しいバージョンへ入れ替える。** ロックの保存先が変わるため、前のバージョンと同時に動かすと、同じ操作を別々のロックで取る。動いている並列開発計画も止める（#4244）
 - 前のバージョンが `.git/ndf/` に書いた記録（`state/`・`worktree-registry.json`・`worktree-trash/`・`release-record/`）は、新しいバージョンが初めて開くときに `.ndf/var/` へ自動で移し、移し先で読めると確かめてから元を消す。移し元と移し先の両方があって中身が違うときは、どちらも変えずに止まり、合わせる手順を示す（#4244）
 - `core.worktree` を設定していない `--separate-git-dir` のリポジトリの linked worktree では、ステートマシンのコマンドが止まる。`git config core.worktree <メインディレクトリ>` を設定する（#4243）
-- **`.ndf/` を `.dockerignore` などのビルドと配布の除外に入れる。** 退避した worktree（`.env` などを含みうる）が `.git/` の下から作業ツリーの `.ndf/var/` へ移る。`.gitignore` の `*` は git にしか効かない（#4244）
+- **`.ndf/` を `.dockerignore` などのビルドとデプロイの除外に入れる。** 退避した worktree（`.env` などを含みうる）が `.git/` の下から、リポジトリのディレクトリの `.ndf/var/` へ移る。`.gitignore` の `*` は git にしか効かない（#4244）
 - テスト環境のスロット固有の上書き値を共通の git ディレクトリの下に手で置いていた場合は、`ndf places path ndf-var --prepare` で得たフォルダの下の `testenv-env/<環境名>/`（ディレクトリは `0700`、ファイルは `0600`）へ移す（#4244）
 - 移した後に前のバージョンへ戻すときは、手で記録を戻す。(1) そのリポジトリの NDF のセッションをすべて止める。(2) `.git/ndf/state/`（目印の `format.json` だけが入っている）を消す。(3) `.ndf/var/` の `state/`・`worktree-registry.json`・`worktree-trash/`・`release-record/` を `.git/ndf/` へ移す。(4) 前のバージョンを入れる。戻した時点で動いていた工程は、その工程からやり直しになることがある（#4244）
 - 途中の cross-refactoring は、前の位置 `.worktrees/.ndf/rf<PR>` のまま続きから動く。移し替えの後に残る `.git/ndf/` の目印・10 系の記録・`.worktrees/.ndf/` の片付けは #4246 で扱う（#4244）

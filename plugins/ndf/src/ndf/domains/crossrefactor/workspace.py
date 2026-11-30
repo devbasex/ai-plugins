@@ -192,10 +192,9 @@ def drop_untracked_results(g: git.Git) -> None:
     入れ子のリポジトリ（一覧の末尾が `/`）は残す。消せなければ `places.PlaceError`。
     """
     assert g.cwd is not None
-    listed = g.run_bytes("ls-files", "-z", "--others", "--", launch_decide.RESULT_DIR)
-    for name in listed.split(b"\0"):
-        if name and not name.endswith(b"/"):
-            _remove_results(g.cwd / os.fsdecode(name))
+    for name in git.untracked_paths(g, launch_decide.RESULT_DIR):
+        if not name.endswith("/"):
+            _remove_results(g.cwd / name)
 
 
 def reset_results(g: git.Git, coding: bool) -> bool:
