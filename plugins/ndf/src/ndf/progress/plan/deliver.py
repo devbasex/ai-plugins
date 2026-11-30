@@ -17,12 +17,12 @@ from ndf.contracts import limits, result
 from ndf.progress import lane, model
 from ndf.progress import plan as table
 from ndf.progress.lane import launch
-from ndf.progress.plan.run_decide import WATCHED_STATES
+from ndf.progress.plan.run_decide import DELIVERY_FAILED, WATCHED_STATES
 
 # 回答を渡した経路（`answer_delivered` の `via`）: 開いた質問の画面へ入力した・回答の後の起動し直しで渡した
 VIA_SCREEN, VIA_LAUNCH = "screen", "launch"
-# 返送できないことを知らせるリクエストの種類と、中身で返送の対象のリクエストのキーを持つ項目
-DELIVERY_FAILED, DELIVERY_FIELD = "delivery_failed", "deliver"
+# 返送できないことを知らせるリクエスト（種類は `run_decide.DELIVERY_FAILED`）の中身で、返送の対象のリクエストのキーを持つ項目
+DELIVERY_FIELD = "deliver"
 # `ndf relay answer` を待つ時間のうち、ラッパーの入力を待つ上限（`answer_seconds`）の外の、サブコマンドの起動と結果の出力の秒
 STARTUP_SECONDS = 30.0
 
@@ -88,21 +88,27 @@ def _what(request: lane.Request) -> str:
 
 
 def _argv_text(command: Mapping[str, Any]) -> str:
-    return " ".join(str(a) for a in command["argv"])
+    """打てるコマンドの文。`ask` のキーは `--<キー> <<キー>>` として後ろに足し、打つ側が埋める。"""
+    asks = [f"--{k} <{k}>" for k in command["ask"]] if "ask" in command else []
+    return " ".join([*(str(a) for a in command["argv"]), *asks])
 
 
-def answer_line(plan: str, request: lane.Request, row: Optional[lane.LaneRow], loop: Optional[str]) -> str:
+def answer_line(plan: str, request: lane.Request, row: Optional[lane.LaneRow], loop: Optional[str], takeover: bool = False) -> str:
     """会話へ入力する 1 行（改行を含まない）。回答・最初に打つ `ndf lanes row resumed`・続け方をこの順に持つ。
 
     `loop` は開発ループの行のループの名前（`launch.loop_of`）。レーンの作業が無い（`row` が None かスプリントの ID が無い）
     回答では、回答の部分だけを持つ。`plan` は呼び手の文脈で、1 行には入れない（ラッパーは計画のレーンのもの）。
+    `takeover` なら、開発ループの行は消えた会話のキーの引き継ぎを `row resumed` より前に置く（#4575 の決定 8。
+    回答の後の起動の `run.first_input` と同じ）。
     """
     del plan
     what = _what(request)
     if row is None or not row.sprint_id:
         return f"{what}。"
-    mark, going_on = launch.resume_commands(row.sprint_id, loop)
-    return f"{what}。最初に `{_argv_text(mark)}` を打ち、続けて `{_argv_text(going_on)}` で工程を続ける。"
+    *before, going_on = launch.resume_commands(row.sprint_id, loop, takeover)
+    steps = "、次に ".join(f"`{_argv_text(c)}`" for c in before)
+    session = "（<session> は今の会話のセッションの ID）" if any(c.get("ask") for c in before) else ""
+    return f"{what}。最初に {steps} を打ち{session}、続けて `{_argv_text(going_on)}` で工程を続ける。"
 
 
 def answer_seconds() -> float:
