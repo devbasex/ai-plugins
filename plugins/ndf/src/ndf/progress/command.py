@@ -676,7 +676,7 @@ def _cmd_show(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, A
     )
 
 
-def _changed(a: argparse.Namespace, st: store.Store, kind: str, payload: dict[str, Any] | None) -> dict[str, Any]:
+def write_stage_event(a: argparse.Namespace, st: store.Store, kind: str, payload: dict[str, Any] | None) -> dict[str, Any]:
     def build(rev: int, snap: stages.Snapshot, _events: list[model.Event]) -> list[model.EventDraft]:
         stage = snap.stage(a.stage)
         if kind == "disabled" and stage.gates:
@@ -693,12 +693,12 @@ def _changed(a: argparse.Namespace, st: store.Store, kind: str, payload: dict[st
 
 
 def _cmd_toggle(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
-    return _changed(a, st, TOGGLE_KINDS[a.action], None)
+    return write_stage_event(a, st, TOGGLE_KINDS[a.action], None)
 
 
 def _cmd_retry(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
     with store.run_lock(st, a.machine_id):
-        return _changed(a, st, "retry", None)
+        return write_stage_event(a, st, "retry", None)
 
 
 def _read_stage_output(a: argparse.Namespace, st: store.Store) -> tuple[Any, stages.StageDef, list[str], list[tuple[str, Optional[str]]]]:
@@ -863,6 +863,8 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("show", help="ステートマシンを表示する").add_argument("machine_id")
     for name in ("disable", "enable", "retry"):
         add_stage_target(sub.add_parser(name, help=f"工程に {name} を書く"))
+    # retry の --carry と reread を受けるのは gate.entry（`progress_main`）
+    sub.choices["retry"].add_argument("--carry", action="store_true", help="会話で受けた設計 PR の回答のファイルを工程の状態へ読み込む")
     finish = sub.add_parser("finish", help="工程に finish を書く")
     add_stage_target(finish)
     finish.add_argument("--output", required=True, help="工程の出力の規約に合う JSON のファイル")
@@ -881,9 +883,7 @@ def parser() -> argparse.ArgumentParser:
     )
     gathered.add_argument("--branch", help="スプリントブランチ（省けば worktree のブランチ）")
     gathered.add_argument("--remote", help="リモート名（省けば worktree の設定の remote か既定）")
-    sub.add_parser("reread", help="承認の前の確認をやり直し、承認ゲートの待ちを出し直す").add_argument(
-        "machine_id"
-    )  # 受けるのは gate.entry
+    sub.add_parser("reread", help="承認の前の確認をやり直し、承認ゲートの待ちを出し直す").add_argument("machine_id")
     add_cwd(sub.choices.values())
     return ap
 

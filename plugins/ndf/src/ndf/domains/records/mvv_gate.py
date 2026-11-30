@@ -43,6 +43,9 @@ JUDGE_LIMIT = "supervise.judge-step"
 DESIGN, RELEASE = "design", "release"
 # 区分 → 判定のステップの id（`progress.model` の 1 か所の表）と、そのステップを持つ工程の文書の名前（`stages/<名前>.json`）
 GATE_STEPS = MVV_GATE_STEPS
+# 承認ゲートが人の回答を待つと決まった判定の入力のキー（`--ask-human`）と、省かない理由
+ASK_HUMAN = "ask_human"
+ASKED = "この承認ゲートは人の回答を待つと決まっているので、MVV 判定で省かない"
 GATE_STAGES = {DESIGN: "design", RELEASE: "deploy"}
 # 省けない区分（リリース）の判定が why に足す理由（#3959 の決定 3）
 RELEASE_KEPT = "リリース承認ゲートは、保留を読む PR の範囲が決まるまで（#4105）MVV 判定で省かない"
@@ -403,6 +406,13 @@ def _judged(
     hub = open_hub(root, remote)
     number = pr_number(root, gate_name, inputs, hub)
     j = _Judging(root, gate_name, hub, number, hub.pull(number))
+    # 判定したマージ先を、どの終わり方の出力にも置く（会話で回答を受ける前に、今の対象の判定かを照らす。#4795）
+    return {**_judge_pull(j, remote, inputs, ask, warnings), "base": j.pull.base_ref}
+
+
+def _judge_pull(j: _Judging, remote: str, inputs: Mapping[str, Any], ask: Ask, warnings: list[dict[str, Any]]) -> dict[str, Any]:
+    """手順 (2) 以降: 決めた PR を判定する。"""
+    root, hub, number, gate_name = j.root, j.hub, j.number, j.gate
     try:
         snap, facts, project = _base_snapshot(j, remote, inputs)
     except (GitError, mvv.MvvError, jsonfile.JsonFileError, identity.IdentityError, OSError) as exc:
@@ -444,6 +454,8 @@ def _judged(
     why = [] if unrecorded is None else ["判定を記録（mvv-validation.jsonl）に書けない: " + j.text("records_unwritable", unrecorded)]
     verdict = _verdict(row)
     skip, why = _skip_decision(facts, verdict, gate_name, inputs.get("pace"), recorded=unrecorded is None, why=why)
+    if inputs.get(ASK_HUMAN):
+        skip, why = False, [ASKED, *why]  # 省かない判定は、マージの承認の証跡の行を書かない
     outcome = _bound(j, rows, mm.gate_outcome(gate_name, verdict, skip, why, rec.holds, pull=(number, j.pull.head_sha)))
     return j.posted_if_current(outcome)
 

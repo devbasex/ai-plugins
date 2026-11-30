@@ -32,8 +32,12 @@ NDF_SCHEMA = "workflow/ndf.schema.json"
 # 承認ゲートを MVV 判定で省ける進め方（文脈の pace の一部）・省いた回答の回答した者・判定の結果を持つ文脈のキー
 MVV_PACES = contracts.schema_enum(CONTEXT, "/$defs/mvv_pace")
 MVV_SERVICE, MVV_KEY = "service:mvv", "mvv_gate"
+# 承認で見た承認資料の SHA-256 のキー（回答の記録の `seen` と、会話で受けた回答のファイル）
+MATERIAL_SHA256 = "material_sha256"
 # 承認ゲートの区分 → その手前の MVV 判定のステップの id（工程の定義 stages/design.json・deploy.json の `<区分>-mvv`。表は 1 か所）
 MVV_GATE_STEPS = {gate: f"{gate}-mvv" for gate in contracts.schema_enum(CONTEXT, "/$defs/mvv_gate/properties/gate")}
+# 承認ゲートが人の回答を待つと決まった工程の MVV 判定へ渡す引数（`ndf records mvv gate`。判定は打つが省かない。#4795）
+ASK_HUMAN_FLAG = "--ask-human"
 # MVV 判定で省いてよい承認ゲートの区分。リリース承認ゲートは保留を読む PR の範囲が決まるまで省かない（#3959 の決定 3。#4105 が足す）
 MVV_SKIP_GATES: tuple[str, ...] = ("design",)
 # 承認ゲートの質問の id の長さ（sha256 の頭）
@@ -235,7 +239,7 @@ def mvv_answer(step: str, kind: str, answer: str, held: Optional[Mapping[str, An
         "gate": gate,
         "gate_id": gate_id,
         # 形は gate.Target.as_dict（承認資料は作らないので sha256 は無い）
-        "seen": {"head": head if isinstance(head, str) else None, "material_sha256": None, **bound},
+        "seen": {"head": head if isinstance(head, str) else None, MATERIAL_SHA256: None, **bound},
         MVV_KEY: dict(held) if held is not None else None,
     }
     return payload, f"MVV 判定で承認ゲート {gate} を省いた"

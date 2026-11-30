@@ -9,7 +9,7 @@
     ndf records mvv current --base <ブランチ> [--allow-mismatch]   # ベースブランチの承認済みの MVV を読み、本文をファイルに書く
     ndf records mvv signals --base <ブランチ>       # ベースブランチの MVV のバージョンで改訂の兆候を数える
     ndf records mvv answer [--version <バージョン>]         # 承認ゲートの回答（標準入力の JSON）を覆しの記録へ写す
-    ndf records mvv gate --gate design|release [--machine <ID>] [--expect-pr <番号>]   # 承認ゲートの直前の MVV 判定（工程の入力は環境変数 NDF_STAGE_INPUT か --machine）
+    ndf records mvv gate --gate design|release [--machine <ID>] [--expect-pr <番号>] [--ask-human]   # 承認ゲートの直前の MVV 判定（工程の入力は環境変数 NDF_STAGE_INPUT か --machine）
     ndf records mvv cite --gate design|release --base <ブランチ> <ファイル>...   # 承認資料の根拠の行を承認済みの MVV で確かめる
     ndf records design check [--result <F>] (<ファイル>... | --base <ブランチ> [--remote <名前>])
                                                    # 番号の無い「人へ残す判断」の行を止める設計の検査（#2912）
@@ -290,6 +290,8 @@ def _mvv_gate(args: argparse.Namespace, root: Path) -> dict[str, Any]:
             judged = None  # 判定する PR を決められなければ、今どおり gate が停止理由を返す
         if judged is not None and judged != args.expect_pr:
             return result.stopped(TOOL, "not_applicable", OTHER_PR)
+    if args.ask_human:
+        inputs = {**inputs, mvv_gate.ASK_HUMAN: True}
     warnings: list[dict[str, Any]] = []
     out = mvv_gate.gate(root, args.gate, inputs, _hub, warnings=warnings)
     summary = "MVV 判定で承認ゲートを省く" if out["skip"] else "承認ゲートを人へ問う: " + " / ".join(out["why"])
@@ -552,6 +554,11 @@ def _add_mvv(sub: Any) -> None:
         default=None,
         help="承認する PR の番号（--gate release のときだけ）。判定に使う入力の PR と違えば、PR を読まず判定もコメントもせずに"
         " not_applicable で止まる",
+    )
+    gate.add_argument(
+        model.ASK_HUMAN_FLAG,
+        action="store_true",
+        help="承認ゲートが人の回答を待つと決まっているときに渡す。判定は打つが省かず、PR にマージの承認の証跡を書かない",
     )
     gate.set_defaults(handler=_mvv_gate)
     cite = m.add_parser("cite")

@@ -42,7 +42,9 @@ def test_the_gate_result_of_progress_is_the_question_with_the_material(st, env, 
     assert meta["kind"] == "design" and meta["head"] == "h1" and out["metrics"]["stage"] == "設計"
     assert out["routes"]["approved"]["argv"][:2] == ["ndf", "answer"]
     text = open(out["presentation_path"], encoding="utf-8").read()
-    assert "f-1（直したとも見送ったとも決めていない）" in text and meta["id"] in text
+    assert (
+        "f-1（直したとも見送ったとも決めていない）" in text and meta["id"] not in text
+    )  # 質問の id は資料に載せない（流し直しても同じ資料の SHA-256 になる。#4795）
     # 書いた承認資料は書き直さない（回答した者が見た sha256 が変わらない）
     again = _asked(st, repo, tid, gate.github_observe(repo, st.root, lambda: _hub("h1")))
     assert again["metrics"]["gate"]["material_sha256"] == gate.material_sha256(Path(out["presentation_path"]))

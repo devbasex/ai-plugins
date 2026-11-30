@@ -39,6 +39,7 @@
         "why": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "省かない理由。省けるなら空"},
         "pr": {"type": "integer", "minimum": 1, "description": "判定した PR の番号。承認資料が質問の PR と照らし、違えば判定を載せない（#3959）。PR を特定する前に止めたら無い"},
         "head": {"type": "string", "minLength": 1, "description": "判定した PR の head の SHA。省いた回答が見た対象（seen）に持ち、後に進んだ head は回答の検証とマージが断る。PR を読む前に止めたら無い"},
+        "base": {"type": "string", "minLength": 1, "description": "判定した PR のマージ先。承認の後に対象が変わって止まった工程で、残っている判定が今の対象のものかを照らす（#4795）。PR を読む前に止めたら無い"},
         "target": {
           "type": "object",
           "description": "判定した PR の承認の対象（#4409 の決定 7）。省いた回答が見た対象（seen）へ写し、デプロイのマージ（release-merge）が承認した HEAD とマージ先として読む。PR を読む前に止めたら無い",
