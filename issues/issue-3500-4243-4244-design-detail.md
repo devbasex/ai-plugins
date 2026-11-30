@@ -556,13 +556,14 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `closing_target` | `src/ndf/domains/worktree/testenv.py` | 新設 | `closing_target(path: Path, shell: Optional[container.Shell] = None) -> Optional[Target]` | 閉じる操作に使う `Target` を返す。`target(path)` が返せばそれを使う。`None` か `NdfSettingsError` のときは、割り当て表を読み、この worktree の未解放か公開中の行が無ければ `None`。行があれば、メインディレクトリの `testenv` と `compose_files` で `Target` を作り、`section` の `discard_volumes` を `false` に、`definitions` をメインディレクトリにする。メインディレクトリにも `testenv` が無いか読めなければ `TestenvError` |
 | `Target` | `src/ndf/domains/worktree/testenv.py` | 変更 | 欄 `definitions: Optional[Path] = None` を足す | compose の定義ファイルを取るディレクトリ。`None` なら対象の worktree（これまでのまま） |
-| `down` | `src/ndf/domains/worktree/testenv.py` | 変更 | シグネチャは変えない | `definitions` があれば、`compose_file_args` でなく `_row_files(t, t.definitions)`（無いファイルは渡さない）を `-f` に渡し、`t.definitions` を作業ディレクトリにして破棄する。破棄の後に `_workdirs` が空でなければ（調べられないときも）、解放せず `TestenvError` にする。渡せる定義が 1 つも無いときは、定義が無い場合のこれまでの扱いと同じく、コンテナが残っていないと確かめられたら解放する |
+| `down` | `src/ndf/domains/worktree/testenv.py` | 変更 | シグネチャは変えない | `definitions` があれば、`compose_file_args` でなく `_row_files(t, t.definitions)`（無いファイルは渡さない）を `-f` に渡し、`t.definitions` を作業ディレクトリにして破棄する。破棄の前に、`_workdirs` の結果と、割り当て表で同じ環境名を持つ行の worktree を `placement.owner_of` へ渡す（`_reclaim_one` と同じ判定）。`_workdirs` が `None`（調べられない）か判定が `FOREIGN` なら、`compose` を打たずに理由を添えた `TestenvError` にする。破棄の引数は `down --remove-orphans` で、`--volumes` は付けない。定義に無いサービスのコンテナも消すためである。破棄が失敗するか、破棄の後に `_workdirs` が空でなければ（調べられないときも）、解放せず `TestenvError` にする。渡せる定義が 1 つも無いときは、定義が無い場合のこれまでの扱いと同じく、コンテナが残っていないと確かめられたら解放する |
 | `close_for_removal` | `src/ndf/domains/worktree/testenv_sweep.py` | 変更 | シグネチャは変えない | `closing_target` を使う。`TestenvError` は理由の文字列にして返し、呼び出し元は worktree を外さない |
 
 - `ndf worktree testenv down`・`unexpose`（`domains/worktree/cli_env.py`）も `closing_target` を使う。ほかのサブコマンドは `target` のままである
 - 単体テスト（コマンドを起動する関数は偽物）
-  - 割り当てと公開の行がある worktree で `testenv` を消して `close_for_removal` を呼ぶと、メインディレクトリの `close_command` と、`--volumes` の無い `down` が渡る
+  - 割り当てと公開の行がある worktree で `testenv` を消して `close_for_removal` を呼ぶと、メインディレクトリの `close_command` と、`--remove-orphans` が付き `--volumes` の無い `down` が渡る
   - `testenv` と一緒に compose の定義ファイルを消した（改名した）worktree では、`-f` にメインディレクトリの定義が渡り、作業ディレクトリもメインディレクトリになる。worktree の無いパスは渡らない
+  - 割り当ての worktree の外から起動されたコンテナがあるか、コンテナを調べられない場合は、`down` が渡らず、理由が返り、割り当ては解放されない
   - 破棄の後に環境のコンテナが残る場合は理由が返り、割り当ては解放されない
   - メインディレクトリにも `testenv` が無いと理由が返り、行は変わらない。行の無い worktree では `None` が返り、コンテナの実行系を呼ばない
 
