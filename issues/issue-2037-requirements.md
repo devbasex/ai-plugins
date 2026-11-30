@@ -1,3 +1,5 @@
+元の Issue: https://github.com/devbasex/ai-plugins/issues/2037
+
 ## 何が起きたか
 
 2026-10-16、同時に進められるはずの実装の作業 3 件が 1 件ずつ順番になり、時間が約 3 倍かかった。

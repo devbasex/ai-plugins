@@ -1,3 +1,5 @@
+元の Issue: https://github.com/devbasex/ai-plugins/issues/4295
+
 ## 何が起きたか
 
 2026-11-22 から 11-24 にかけて、実際には別のファイルしか変えない開発作業どうしが、順番待ちになった。
