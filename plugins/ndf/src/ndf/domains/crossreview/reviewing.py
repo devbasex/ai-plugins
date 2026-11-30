@@ -248,14 +248,22 @@ def review_round(
         raised += found
         from_full += found
         unread = left
-    read = None
-    if full is not None:
-        old = before.filled
-        others = _raised_keys(before.raised) if old is None else old.others
-        keys = frozenset() if old is None else old.keys
-        read = FilledRead(full, keys | _raised_keys(from_full), others | _raised_keys(from_round))
+    read = _filled_read(before, full, from_full, from_round)
     full_seats = tuple(s for s in (*before.full_seats, *filled_now) if s in unread)
     return Reviewed(raised, unread, len(unread) == len(run.seats), read, full_seats, resolved)
+
+
+def _filled_read(
+    before: Reviewed, full: Optional[Path], from_full: Sequence[Mapping[str, Any]], from_round: Sequence[Mapping[str, Any]]
+) -> Optional[FilledRead]:
+    """全差分を読んだ席の指摘 `from_full` とラウンドの差分を読んだ席の指摘 `from_round` のキーを、前の結果 `before` のキーへ足す。
+    全差分のファイル `full` が無ければ None。"""
+    if full is None:
+        return None
+    old = before.filled
+    others = _raised_keys(before.raised) if old is None else old.others
+    keys = frozenset() if old is None else old.keys
+    return FilledRead(full, keys | _raised_keys(from_full), others | _raised_keys(from_round))
 
 
 def _full_request(
