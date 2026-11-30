@@ -281,20 +281,19 @@ def _steady_scrub(
 
     内側の秘密の環境変数の値は呼び手（`Publisher.guarded`）が先に止める。外側は今の検査のまま。
     """
-    parts: list[str] = []
-    dropped: Counter[str] = Counter()
+    pieces: list[tuple[str, bool]] = []
     at = 0
     for start, end in run_log.union_spans([(s, e) for s, e in spans if s < e]):
-        for piece, inside in ((text[at:start], False), (text[start:end], True)):
-            if piece:
-                got = scrub(piece, public, private, () if inside else accounts, bare, [] if inside else None)
-                parts.append(got.text)
-                dropped.update(got.dropped)
+        pieces += [(text[at:start], False), (text[start:end], True)]
         at = end
-    if text[at:]:
-        got = scrub(text[at:], public, private, accounts, bare)
-        parts.append(got.text)
-        dropped.update(got.dropped)
+    pieces.append((text[at:], False))
+    parts: list[str] = []
+    dropped: Counter[str] = Counter()
+    for piece, inside in pieces:
+        if piece:
+            got = scrub(piece, public, private, () if inside else accounts, bare, [] if inside else None)
+            parts.append(got.text)
+            dropped.update(got.dropped)
     if dropped[DropKind.SECRET]:
         dropped[DropKind.SECRET] = 1
     return Scrubbed("".join(parts), dict(dropped))
