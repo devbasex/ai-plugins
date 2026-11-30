@@ -275,3 +275,32 @@
 - 代わりに GitHub の PR の状態を読む案は採らない。観測のたびに外部を読むことになり、設計の I6 の「ステートマシンの事象から読む」と違うためである
 
 当たる単位: T7「触る場所を外す」。
+
+### 前提 6: 組み立てのプランは版上げの PR の上の作業だけを持ち、present の `gate` で終わる（2026-11-30、T10 の着手時）
+
+**調べた事実。** T10 の担当が、テンプレート `lanes-release` の組み方の 3 点（present の終わり方・作業の種類・ステップの出力）を判断待ちとして止まった。コードを読んで確かめた。
+
+- プランのステップの差し込み `{{…}}` は `ndf route` の時点で埋まり、実行中に埋まるのは決まった名前と `--set` だけである（`core/plan/assemble_decide.py:114-121`、`core/plan/runner.py:462-479`）。前のステップの出力（版上げの PR の番号）を、後のステップの引数に使えない
+- ステップの outputs は閉じた語彙（`contracts/schemas/result.schema.json` の `$defs/outputs`）で、語彙に無い名前は `result.emit` が `invalid` に差し替え、プランの結果は outputs を丸ごと捨てる（`contracts/result.py:273-302`、`core/plan/records.py:143-153`）。`bump_pr`・`parent` などは語彙に無い。状態の保存先の `outputs.json` はステップごとに値を持つ（`records.py:97-127`）
+- 回答の行き先（`on_answer`）の無いステップが `gate` を返すと、プランは `gate` で終わり、待ちの実行も目印も残らない（`core/plan/transition_decide.py:224-233`）
+- `ndf release-steps present` の outputs は `head` だけで、資料の SHA-256 は `ndf document-rebuild gate` の `outputs.material.file_sha256` と同じ計算である（`domains/release/trail.py:85-87`）
+- 書き足しと承認資料の用意を受ける作業の種類は `contracts/worker/kinds.json` に無く、種類 `release` は本番へ出す作業である
+- 前提 3 と詳細設計書は、組み立てのプランに片付け・起動・PR の待ちを含む 8 つのステップを並べ、「プランが `ok` で終わったら `ready`」「プランの結果は各ステップの出力 `bump_pr`・`branch`・`head`・`parent`」と書いていた。上の 3 つの事実のため、この形には組めない
+
+**この前提での扱い。**
+
+- 前の版上げの片付け・組み立ての起動・版上げの PR の待ちは、`advance_assembly` が Ports（`cleanup_bump`・`dispatch`・`cd_runs`・`open_bump`）で、1 回の呼び出しで 1 つずつ行う。`dispatch` と `cd_runs` は T11 のマージと共用する。組み立ての起動は `release_dispatched`（`step: assemble`）に記録し、記録があれば起動し直さない。起動した後、記録を書く前に落ちたときは、起動し直す前に `open_bump` を見る
+- 版上げの PR が見つかったら、その `pr`・`branch`・`assembled_head`（見つけた時点の PR の HEAD）を値にして、テンプレート `lanes-release` のプランを起動する。ステップは `guide-worktree`・`guide`・`guide-head`・`material`・`gate`・`reading`・`present` の 7 つである。手引きを持つ手順が無ければ、最初の 3 つを組む時点で省く（`route.unit_template` / `without_steps`）。`present` には `on_answer` を書かない
+- `next_assembly` は、プランが `ok` か `gate` で終わり、ステップ `present` の出力があるときに `ready` を返す。ほかの終わり方は `stuck` である
+- プランの結果は、ステップごとの出力（`core/plan/records.py` に足す読み口 `step_outputs`）で読む。`release_ready` の中身は次のとおりに取る
+  - `pr`・`branch`: 起動の値
+  - `material_file`・`material_sha256`: ステップ `gate` の `material.path`・`material.file_sha256`
+  - `questions_file`: ステップ `reading` の `questions`
+  - `head`: ステップ `present` の `head`
+  - `recorded_head`: `guide-head` の `head` と、その親（Ports に足す `parent`）で進める
+- 作業の種類 `release-guide`（手引きに沿った書き足し）と `release-material`（承認資料の用意）を `kinds.json` に足す。outputs は持たない。書き足しの HEAD は次のステップ `guide-head`（`ndf release-steps approval-state`）が読み、資料は保存先の `material-draft.md` に置く。`approval-state` が提示の前の版上げの PR でも `ok` を返すかは、実装の最初に実際に打って確かめる。返さなければ、HEAD を読む既存の読むだけのコマンドへ替える
+- 新しいサブコマンドは足さない
+- 設計の振る舞い（組み立てが済んだら承認の質問を 1 回出し、回答は `ndf lanes answer` で受け、承認の後にマージと片付けをする）と受け入れ条件は変えない。変わるのは、前提 3 の「8 つのステップを 1 つのプランに並べる」構造で、プランの外の 3 つとプランの中の 7 つに分かれる
+- 採らなかった案: present に `on_answer` を書いて待ちの目印を `ready` と読む案は、回答が届かない待ちの実行が残るので採らない。present をプランから外して `advance_assembly` が打つ案は、present を打つ口が 2 つになるので採らない。1 世代に 2 つのプランを使う案は、サブコマンドと `next_assembly` の分岐が増えるので採らない
+
+当たる単位: T9「リリースの組み立ての判断」（マージ済み。`next_assembly` の `ready` の条件と、起動・PR の待ちの行を T10 の中で足す）・T10「リリースの組み立て」・T11「リリースの結果の記録」（`dispatch`・`cd_runs`・`release_dispatched` の共用）。設計書の触るファイルに無い `core/plan/records.py`・`contracts/worker/kinds.json` を変えるので、単位の Pull Request の本文にこの前提を理由として書く。
