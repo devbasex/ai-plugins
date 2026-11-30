@@ -9,7 +9,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from ndf.progress import definition, invoke, model, run, stages
+import pytest
+
+from ndf.progress import definition, folding, invoke, model, run, stages
 
 STAGE = "デプロイ"
 REV = 1
@@ -115,3 +117,11 @@ def test_the_gate_kind_of_the_step_decides_whether_the_answer_counts():
     for gate, reopened in (("design", []), ("release", ["gate"])):
         s = _stage(_step("gate", listen=True, gate=gate))
         assert _reopened(_view(_answer(5, checked)), s, {"gate": _gate_done(5)}) == reopened
+
+
+@pytest.mark.parametrize(("carried", "left"), [(False, ["plan"]), (True, ["plan", "mvv"])])
+def test_a_stale_retry_rejudges_unless_it_carries_a_conversation_answer(carried, left):
+    done = {"plan": {"status": "ok"}, "mvv": {"outputs": {model.MVV_KEY: {}}}, "gate": {"status": "ok"}}
+    prog = folding.StepProgress(done=done, reopen=("gate",), rejudge=("mvv",), failed=True, stale=True, carried=carried)
+    prog._reopen_gate()
+    assert list(prog.done) == left

@@ -67,7 +67,7 @@ CD のある場合のマージの後は、CD の workflow がタグと GitHub Re
 | プラン | 終え方 | 承認を取る所 |
 | --- | --- | --- |
 | 工程の Pull Request（`pr-merge`）・ドキュメントレビュー（`docs-merge`）・確定仕様化・承認ゲートの無い設計（light） | `defer`: マージせずに `ok`（`metrics.merge: deferred`）で工程を先へ進める。PR は開いたまま | デプロイのリリース承認ゲート。承認の後、テンプレート `release` の最初のステップ `release-merge` が、承認した HEAD の必須のチェック（`ci.required_checks`。無ければ待たない）を確かめて同じ PR をマージする |
-| 工程の設計 PR のマージ（`design-merge`）・デプロイの `release-merge` | `stale`: 承認の後に対象が変わった・証跡が無いときは `approval_stale` で止まる | 工程の結果の `routes.retry`（工程を最初から流し直す記録）と `next`（工程を流す）のコマンドを順に打ち、同じ工程の承認ゲートが今の対象で質問し直す |
+| 工程の設計 PR のマージ（`design-merge`）・デプロイの `release-merge` | `stale`: 承認の後に対象が変わった・証跡が無いときは `approval_stale` で止まる | 工程の結果の `routes.retry`（工程を最初から流し直す記録）と `next`（工程を流す）のコマンドを順に打ち、同じ工程の承認ゲートが今の対象で質問し直す。設計 PR の回答を会話で受けるときは、打つ前に下の「設計 PR の回答を会話で受けたとき」に従う |
 | 単発のプラン（`ndf route run` の `fix`・`close`・`merge`） | `stop`: 承認待ち（終了コード 10、`metrics.gate: production-merge`）で止まる | 結果の `routes` の `ndf plan next ... --answer approved --by human` を打つと、`approve-merge` が証跡を書いて `merge` を打ち直す |
 
 承認ゲートを既に持つ単発のプラン（`check`・`design-merge`）は、`merge-gate`（`ndf ci ask`）への回答の後に `approve-gate` が証跡を書くので、
@@ -77,6 +77,28 @@ CD のある場合のマージの後は、CD の workflow がタグと GitHub Re
 マージされず、デプロイのリリース承認ゲートの承認の後にデプロイの工程がマージする。工程の順はデプロイ → クリーンアップで、
 クリーンアップの時点で PR はマージ済みである。スプリントを通さない `fix`・`close` は Pull Request ごとに止まる
 （1 本のマージが 1 回の本番への反映である）。
+
+## 設計 PR の回答を会話で受けたとき
+
+工程の `design-merge` が `approval_stale` で止まった結果に `outputs.carry_path` があれば、会話で受けた回答を工程へ引き継げる。
+引き継ぐと、流し直した承認ゲートは同じ質問を繰り返さない。`outputs.carry_path` が無い結果では、ファイルを書かずに `routes.retry` と `next` を打つ。
+
+1. 利用者へ `outputs.carry_question` の文と、`outputs.carry_material_path` の承認資料を見せる
+2. 回答を受けたら、ほかの操作より先に、下の JSON を `outputs.carry_path` へ書く。親ディレクトリが無ければ作る。同じディレクトリの
+   一時ファイルに書いてから名前を変え、書きかけのファイルを残さない
+3. 結果の `routes.retry` をそのまま打つ（`--carry` を削らない）。続けて `next` を打つ
+
+| キー | 値 |
+| --- | --- |
+| `repo`・`pr`・`base`・`head`・`question`・`material_sha256` | 結果の `metrics.carry` の同じキーの値を、そのまま写す（`pr` は整数） |
+| `answer` | 利用者の回答。承認は `approved`、却下は `rejected` |
+| `actor` | 回答した人の GitHub の login。token のアカウントから推定しない。分からなければ空の文字列にする（引き継がれず、承認ゲートが質問し直す） |
+| `public_actor` | 環境変数 `NDF_PUBLIC_ACTOR` の値。無ければ空の文字列（PR の証跡には `非公開` と載る） |
+| `route` | `human` |
+| `text` | 利用者が書いた回答の原文 |
+| `received_at` | 回答を受け取った時刻。ISO 8601 の日時（例: `2026-11-30T14:05:00+09:00`） |
+
+`actor`・`public_actor`・`route`・`received_at` は改行を含めない。読み込めなかった理由は `retry` の結果の `warnings` に出る。
 
 ## 選んで集めるリリース方式のリリース
 

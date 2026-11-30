@@ -91,8 +91,10 @@ Take = Callable[[Question], Optional[str]]
 def stale_hint(st: store.Store, v: run.View, m: run.Move, out: dict[str, Any], cwd: Path, observe: Observe) -> dict[str, Any]:
     """`approval_stale` で止まった工程の結果に、会話で受けた回答を書くファイルの場所と、今の対象で組んだ質問の文・承認資料を足す。
 
-    会話のセッションは、利用者へこの質問の文と資料を見せ、回答を受けたら `carry_path` へ会話の回答を書く（手順書）。読み込み済みの会話の回答の
-    ファイルが残っていれば消す（`retry --carry` が消せなかった分）。設計承認ゲートの工程だけが対象で、ほかは結果のままにする。"""
+    会話のセッションは、利用者へこの質問の文と資料を見せ、回答を受けたら `carry_path` へ会話の回答を書く（書き方は development-workflow の
+    production-merge.md）。ファイルへ写す対象の値は `metrics.carry` にキー名のまま置く。読み込み済みの会話の回答のファイルが残っていれば
+    消す（`retry --carry` が消せなかった分）。設計承認ゲートの工程だけが対象で、ほかは結果のままにする。MVV 判定がゲートを省いた工程も
+    結果のままにする（流し直しで判定を打ち直すので、利用者に問わない）。"""
     assert m.stage is not None
     gate = next((s for s in m.stage.steps if s.kind == stages.GATE_KIND and s.gate == DESIGN_GATE), None)
     outputs: dict[str, Any] = {"carry_path": str(run.carry_path(st.root, v.machine_id))}
@@ -102,6 +104,9 @@ def stale_hint(st: store.Store, v: run.View, m: run.Move, out: dict[str, Any], c
     if file.exists() and held is not None and held[1] == sha:
         file.unlink(missing_ok=True)
     if gate is None:
+        return out
+    prog = run.step_progress(v, m.stage.name)
+    if gate.id not in prog.held and model.mvv_skip(prog.done, m.stage.mvv_before(gate.id), gate.gate) is not None:
         return out
     try:
         repo: Optional[str] = Git(cwd).remote_repo()
@@ -115,9 +120,20 @@ def stale_hint(st: store.Store, v: run.View, m: run.Move, out: dict[str, Any], c
     except (model.Refused, OSError) as exc:
         return command.with_warnings(out, after=[f"今の対象で質問と資料を組めなかった: {exc}"])
     outputs.update({"carry_question": gate_summary(asked), "carry_material_path": str(path), "carry_material_sha256": material_sha})
-    out = {**out, "outputs": {**(out["outputs"] if isinstance(out.get("outputs"), dict) else {}), **outputs}}
+    t = asked.target
+    copied = {"repo": t.repo, "pr": t.pr, "base": t.base, "head": t.head, "question": gate_summary(asked)}
+    out = {
+        **out,
+        "outputs": {**(out["outputs"] if isinstance(out.get("outputs"), dict) else {}), **outputs},
+        "metrics": {**out["metrics"], "carry": {**copied, model.MATERIAL_SHA256: material_sha}},
+    }
     if data is not None:
         out["summary"] = f"{out['summary']}。会話で受けた回答のファイルがあるので、質問し直さずに routes の retry を打つ"
+    else:
+        out["summary"] = (
+            f"{out['summary']}。利用者が会話で回答するときは、outputs の carry_question と承認資料を見せ、回答を outputs.carry_path へ"
+            "書いてから routes の retry を打つ（書き方は development-workflow の production-merge.md の「設計 PR の回答を会話で受けたとき」）"
+        )
     return out
 
 

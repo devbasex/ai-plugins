@@ -547,6 +547,8 @@ def _the_stale_result_carries_the_path_the_question_and_the_material(repo, st, e
     o = shown["outputs"]
     assert o["carry_path"] == str(carry.path(st.root, q1.machine_id)) and o["carry_question"] == asking.gate_summary(q1)
     # 利用者へ見せた資料の SHA-256 は、流し直したゲートが組む資料の SHA-256 と同じ（会話の回答と照らして合う）
+    held = shown["metrics"]["carry"]
+    assert carry.errors({**_data(q1), **held}) == [] and held["question"] == o["carry_question"]
     q2, _ = _again(st, repo, env, q1, _data(q1, material_sha256=o["carry_material_sha256"]), capsys, failed=False)
     assert q2.target.material == o["carry_material_sha256"]
     assert shown["routes"]["retry"]["argv"][-1] == "--carry"

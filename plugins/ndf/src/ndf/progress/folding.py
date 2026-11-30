@@ -51,9 +51,12 @@ class StepProgress:
     resets: dict[str, int] = field(default_factory=dict)
     finished_at: dict[str, int] = field(default_factory=dict)
     again: list[dict[str, Any]] = field(default_factory=list)
-    # #4795: `approval_stale` で失敗した行か、その失敗の後の開始で未了に戻す（承認ゲートと、その前の読み手役の）ステップ
+    # #4795: `approval_stale` で失敗した行か、その失敗の後の開始で未了に戻す（承認ゲートと、その前の読み手役の）ステップ。
+    # `rejudge` は承認ゲートの前の MVV 判定のステップ、`carried` は最後の `retry` が会話で受けた回答を取り込んだか
     stale: bool = False
     reopen: tuple[str, ...] = ()
+    rejudge: tuple[str, ...] = ()
+    carried: bool = False
 
     def next_step(self, stage: stages.StageDef) -> Optional[stages.StepDef]:
         for st in stage.steps:
@@ -82,10 +85,18 @@ class StepProgress:
 
     def _reopen_gate(self) -> None:
         """承認の対象が変わって止まった行は、承認ゲートが今の対象で質問し直せるように、ゲートと読み手役を未了に戻す
-        （同じ 2 つを戻す前例は `answering._reopen_unbound`。設計 PR を作るステップは流し直さない）。"""
-        for step in self.reopen:
+        （同じ 2 つを戻す前例は `answering._reopen_unbound`。設計 PR を作るステップは流し直さない）。
+
+        MVV 判定も今の対象で打ち直す。残すと、古い対象の判定がゲートを省くか、承認資料に今の変更の判定が載らない。
+        会話の回答を取り込んだ流し直しだけは残す。判定が変わると承認資料の SHA-256 が変わり、回答を引き継げないためである。"""
+        judged = () if self.carried else tuple(s for s in self.rejudge if _holds_judgement(self.done.get(s)))
+        for step in (*judged, *self.reopen):
             if self.done.pop(step, None) is not None:
                 self.resets[step] = (self.resets[step] if step in self.resets else 0) + 1
+
+    def _retried(self, _ev: model.Event, p: dict[str, Any]) -> None:
+        """流し直しの記録。会話で受けた回答を取り込んだかを残す（`retry --carry`）。"""
+        self.carried = isinstance(p.get("carry"), dict)
 
     def _failed(self, _ev: model.Event, p: dict[str, Any]) -> None:
         """行の失敗。止まったステップが無い（工程全体の出力が規約に合わない）なら、次の開始で初めから流し直す。"""
@@ -128,6 +139,7 @@ _SEES: dict[str, Callable[[StepProgress, model.Event, dict[str, Any]], None]] = 
     STARTED: StepProgress._started,
     FAILED: StepProgress._failed,
     STEP_EVENT: StepProgress._recorded,
+    "retry": StepProgress._retried,
 }
 
 
@@ -141,8 +153,21 @@ def _reopened_steps(stage: stages.StageDef) -> tuple[str, ...]:
     return tuple(out)
 
 
+def _judge_steps(stage: stages.StageDef) -> tuple[str, ...]:
+    """承認ゲートの前の MVV 判定の位置にあるステップ。判定かどうかは済んだ結果で確かめる（`_holds_judgement`）。"""
+    found = (stage.mvv_before(step.id) for step in stage.steps if step.kind == stages.GATE_KIND)
+    return tuple(step for step in found if step is not None)
+
+
+def _holds_judgement(report: Optional[dict[str, Any]]) -> bool:
+    """済んだステップの結果が MVV 判定の出力を持つか。判定のステップの無い古い定義では、直前のステップを戻さない。"""
+    outputs = report.get("outputs") if isinstance(report, dict) else None
+    return isinstance(outputs, dict) and model.MVV_KEY in outputs
+
+
 def step_progress(v: View, stage: str) -> StepProgress:
-    prog = StepProgress(reopen=_reopened_steps(v.snap.stage(stage)))
+    found = v.snap.stage(stage)
+    prog = StepProgress(reopen=_reopened_steps(found), rejudge=_judge_steps(found))
     for ev in v.row_events(stage):
         prog.see(ev)
     return prog
