@@ -58,15 +58,15 @@ ndf loop design-tests --issue <番号>
 | 3 | 設計文書が無い（`not_applicable`） | 3 つの確認を「該当なし（設計文書が無い）」で満たす |
 | 6 | 「確かめられなかった」名前だけが残る（`incomplete`） | 終了コード 2 と同じく自分で確かめる |
 
-## 確認 (b): 既存の確定仕様と変更履歴が変更後の振る舞いと合う
+## 確認 (b): 既存の確定仕様が変更後の振る舞いと合う
 
 起点との merge-base から HEAD までに変えたファイルのパスと、増減したシンボル（定義の名前と `_` を含む大文字の定数）を
-語として集め、`docs/specifications/` の `.md` と `CHANGELOG.md` から、その語を含む文書を探す。同じ差分で足した文書は除く。
+語として集め、`docs/specifications/` の `.md` から、その語を含む文書を探す。同じ差分で足した文書は除く。
 
 ```bash
 git diff --name-only origin/<ベースブランチ>...HEAD          # 変えたファイルのパス
 git diff origin/<ベースブランチ>...HEAD | grep -E '^[-+]'     # 増減した定義の名前と定数を拾う
-grep -rnF -e '<語>' docs/specifications CHANGELOG.md           # 語ごとに一致する行
+grep -rnF -e '<語>' docs/specifications                        # 語ごとに一致する行
 ```
 
 一致した語の種類の多い文書から読み、変更後の振る舞いと合わない記述は同じ PR で直す。直せない記述はセクションに並べる。広く使われるパスは多くの

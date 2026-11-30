@@ -45,9 +45,8 @@ CD の結果の読み方と記録の置き方は [release-steps.md](release-step
 | 導入元の `owner/repo` | `origin` の URL（`--repo` で替えられる） |
 | マーケットプレイスの名前 | `.claude-plugin/marketplace.json` の `name`（無ければリポジトリ名） |
 
-**次の 3 つは、この形を選んだリポジトリが守る約束であり、設定では変えない。** リポジトリのルートの `CHANGELOG.md` と
-見出し `## [<プラグイン> <基底のバージョン>]`、プラグインの保存先 `plugins/<名前>/.claude-plugin/plugin.json`（MCP は
-`plugins/mcp/<名前>/`）、バージョンの形 `X.Y.Z[-dev.N]`。
+**次の 2 つは、この形を選んだリポジトリが守る約束であり、設定では変えない。** プラグインの保存先
+`plugins/<名前>/.claude-plugin/plugin.json`（MCP は `plugins/mcp/<名前>/`）と、バージョンの形 `X.Y.Z[-dev.N]`。
 
 ## このリポジトリでの例
 
@@ -211,7 +210,7 @@ rm -rf "${ISO:?}"
 ### リリースタグを打つ
 
 **公開の処理は `ndf release-steps publish --revision <SHA>` が持つ。** `--revision` のコミットの `plugin.json` のバージョンで、リリースタグと
-GitHub Release（題は `<プラグイン> v<バージョン>`、本文は変更履歴のバージョンのセクション）のうち足りないものを作り、そろっていれば何も変えない。
+GitHub Release（題は `<プラグイン> v<バージョン>`、本文は版上げの PR の本文の変更点（[release-steps.md](release-steps.md) の「版上げの PR の変更点」））のうち足りないものを作り、そろっていれば何も変えない。
 バージョンに接尾辞があるときは何も作らない。同じ名前のタグが別のコミットにあるときは何も作らず `refused`（1）で止まり、既存のタグを書き換えない。
 リリースの workflow は本番ブランチへの push でこのコマンドを呼ぶ。workflow が失敗したときと外したときは、本番チャネルのコミットを渡して同じコマンドを打つ。
 
