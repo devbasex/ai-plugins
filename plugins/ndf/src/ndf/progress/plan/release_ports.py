@@ -1,0 +1,244 @@
+"""まとめたリリースの組み立てが外を呼ぶ口（`release_assemble.Ports`）の本物（#4304 の決定の記録の前提 6）。
+
+- GitHub（PR・ブランチの先頭・workflow の起動と実行・コミットの親）は GitHub の REST、ブランチの条件付きの削除は `git push` で呼ぶ。リポジトリは耐久ワークフローを
+  打った場所（`spec["cwd"]`）で、名前は設定（`.ndf/project.json` の `branch_strategy`）から読む
+- 組み立てのプランは、テンプレート `lanes-release` から組む（`assembly_plan`。手引きを持つ手順が無ければ書き足しの 3 ステップを
+  外す）。世代ごとの保存先（計画の記録の保存先の下の `release-<世代>/`）へ書き、`ndf plan next` を切り離して打つ
+- 失敗は `release_assemble.PortError` で上げる（組み立ては何も書かずに返し、次の観測で打ち直す）
+
+`progress` は `domains` を import しないので、版上げの PR の見分けはブランチ名の書式（`release.branch`、無ければ
+`branch_strategy.RELEASE_BRANCH_DEFAULT`）で行う。
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import subprocess
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import replace
+from datetime import UTC, datetime
+from http import HTTPStatus
+from pathlib import Path
+from typing import Any, Optional
+from urllib.parse import quote
+
+from ndf.adapters import git, github
+from ndf.contracts import facts, worker_kinds
+from ndf.core import branch_strategy, durable, route
+from ndf.core.plan import assemble_decide, records, runner
+from ndf.core.plan.files import read_json
+from ndf.progress import command
+from ndf.progress.lane import launch as lane_launch
+from ndf.progress.plan import release_assemble as ra
+
+# 世代の保存先の中のファイル: 組んだプラン・起動の値（`Ports.plan_result` の `values`）・切り離したプランの出力
+PLAN_FILE, LAUNCH_FILE, LOG_FILE = "plan.json", "launch.json", "run.log"
+# 世代の保存先の名前の頭（`release-<世代>`）
+GENERATION_PREFIX = "release-"
+# 外のコマンドを待つ秒の上限（GitHub の 1 回の呼び出し）と、一覧を読む件数の上限（gh の既定は 20〜30 件で、開いた PR を取りこぼす）
+TIMEOUT, LIST_LIMIT = 120, 100
+# 手引きを持つ手順を探す段階（本番の組み立てで流す手順）と、手引きの入力の名前（作業 `release-guide` の inputs）
+PRODUCTION_STAGE, GUIDES = "production", "guides"
+
+
+def _run(argv: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    """コマンドを打って結果を返す。打てなければ `PortError`（0 以外の終了は呼び手が読む）。"""
+    try:
+        return subprocess.run(list(argv), cwd=str(cwd), capture_output=True, text=True, check=False, timeout=TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ra.PortError(f"{' '.join(argv[:3])} を打てない: {exc}") from None
+
+
+@contextlib.contextmanager
+def _github_failure(what: str) -> Iterator[None]:
+    """GitHub の失敗（`GitHubError`）を `PortError` にする。"""
+    try:
+        yield
+    except github.GitHubError as exc:
+        raise ra.PortError(f"{what}: {exc}") from None
+
+
+def guides_of(root: Path) -> list[str]:
+    """リリースの手順の設定（`.ndf/release.json`）で、本番の組み立ての手順（`stage: production`）が持つ手引きのパス（書いた順）。
+
+    設定が無ければ空。読めなければ `PortError`（手引きを読まないまま組み立てない）。
+    """
+    location = facts.value("ndf-files", "release", "location")
+    path = root / facts.value("locations", location, "path") / facts.value("ndf-files", "release", "path")
+    if not path.is_file():
+        return []
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ra.PortError(f"リリースの手順の設定 {path} を読めない: {exc}") from None
+    steps = raw.get("steps") if isinstance(raw, dict) else None
+    found = steps if isinstance(steps, list) else []
+    return [str(s["guide"]) for s in found if isinstance(s, dict) and s.get("stage") == PRODUCTION_STAGE and s.get("guide")]
+
+
+def assembly_plan(launch: Mapping[str, Any], guides: Sequence[str], repo: Path, remote: str) -> dict[str, Any]:
+    """世代の組み立てのプラン（テンプレート `lanes-release` を `launch` の版上げの PR の番号とブランチで埋めたもの）。
+
+    手引きが無ければ、書き足しの 3 ステップ（`release_assemble.GUIDE_STEPS`）を組む時点で外し、書き足しの worker を起動しない。
+    手引きがあれば、そのパスを作業 `release-guide` の入力 `guides` に渡す。
+    """
+    t = route.templates()[ra.TEMPLATE]
+    if not guides:
+        t = replace(t, plan=route.without_steps(route.expanded(t), ra.GUIDE_STEPS))
+    given: dict[str, route.Value] = {"repo": str(repo), "remote": remote, "branch": str(launch["branch"]), "pr": str(launch["pr"])}
+    values = route.derived_locally(t, given, repo)
+    plan = route.render(t, values)
+    held: dict[str, route.Value] = {GUIDES: list(guides)} if guides else {}
+    work = route.work_values(t, given, {**values, **held}, True)
+    if work is not None:
+        plan[worker_kinds.PLAN_KEY] = work
+    return plan
+
+
+def is_bump_branch(release: Mapping[str, Any], ref: str) -> bool:
+    """ブランチ名がリリースブランチの書式（`release.branch`、無ければ既定）に合うか。"""
+    form = str(release["branch"]) if "branch" in release else branch_strategy.RELEASE_BRANCH_DEFAULT
+    pattern = re.escape(form.replace(branch_strategy.PLUGIN_SLOT, "")).replace(
+        re.escape(branch_strategy.VERSION_SLOT), r"\d[0-9A-Za-z.+-]*"
+    )
+    return re.fullmatch(pattern, ref) is not None
+
+
+def _now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class _Real:
+    """1 つの計画の組み立ての口。`root` はリポジトリの根、`base` は世代の保存先を置くディレクトリ。"""
+
+    def __init__(self, root: Path, base: Path) -> None:
+        self.root, self.base = root, base
+        try:
+            self.strategy = command.strategy(root)
+            repo_git = git.Git(root)
+            self.remote = repo_git.remote()
+            self.hub = github.GitHub(repo_git.remote_repo(self.remote), github.client())
+        except (command.FactUnknown, git.GitError) as exc:
+            raise ra.PortError(f"組み立ての口を用意できない: {exc}") from None
+        self.release = self.strategy.section["release"]
+        self.workflow = quote(str(self.release["cd"]["workflow"]), safe="")
+
+    def generation_dir(self, generation: int) -> Path:
+        return self.base / f"{GENERATION_PREFIX}{generation}"
+
+    def dispatch(self, inputs: Mapping[str, Any]) -> str:
+        at = _now()
+        given = {k: str(v) for k, v in inputs.items() if v is not None}
+        with _github_failure("CD の workflow を起動できない"):
+            self.hub.rest(
+                "POST",
+                f"/repos/{self.hub.repo}/actions/workflows/{self.workflow}/dispatches",
+                {"ref": self.strategy.production, "inputs": given},
+            )
+        return at
+
+    def cd_runs(self, at: str) -> list[dict[str, Any]]:
+        params = {"event": "workflow_dispatch", "created": f">={at}", "per_page": LIST_LIMIT}
+        with _github_failure("CD の workflow の実行を読めない"):
+            body = self.hub.rest("GET", f"/repos/{self.hub.repo}/actions/workflows/{self.workflow}/runs", params=params)
+        return [{"status": r["status"], "conclusion": r["conclusion"]} for r in body["workflow_runs"]]
+
+    def open_bump(self) -> Optional[dict[str, Any]]:
+        with _github_failure("開いた PR を読めない"):
+            rows = self.hub.pages(f"/repos/{self.hub.repo}/pulls", {"state": "open", "base": self.strategy.production})
+        found = sorted(
+            (int(p["number"]), str(p["head"]["ref"]), str(p["head"]["sha"]))
+            for p in rows
+            if is_bump_branch(self.release, str(p["head"]["ref"]))
+        )
+        if not found:
+            return None
+        number, branch, head = found[0]
+        return {"pr": number, "branch": branch, "head": head}
+
+    def start_plan(self, launch: Mapping[str, Any]) -> None:
+        where = self.generation_dir(int(launch["generation"]))
+        where.mkdir(parents=True, exist_ok=True)
+        plan = assembly_plan(launch, guides_of(self.root), self.root, self.remote)
+        (where / PLAN_FILE).write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        values = {k: launch[k] for k in ("pr", "branch", "assembled_head")}
+        (where / LAUNCH_FILE).write_text(json.dumps(values, ensure_ascii=False) + "\n", encoding="utf-8")
+        try:
+            with (where / LOG_FILE).open("ab") as log:
+                subprocess.Popen(
+                    [str(lane_launch.entry()), "plan", "next", str(where / PLAN_FILE)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                    cwd=str(self.root),
+                    env=dict(os.environ),
+                )
+        except OSError as exc:
+            (where / LAUNCH_FILE).unlink(missing_ok=True)
+            raise ra.PortError(f"組み立てのプランを起動できない: {exc}") from None
+
+    def plan_result(self, generation: int) -> Optional[dict[str, Any]]:
+        where = self.generation_dir(generation)
+        launched = where / LAUNCH_FILE
+        if not launched.is_file():
+            return None
+        values = json.loads(launched.read_text(encoding="utf-8"))
+        state_dir = Path(assemble_decide.state_dir_for(str(where / PLAN_FILE), None, str(self.root)))
+        record = read_json(state_dir / runner.RUN_FILE)
+        done = runner.stored_result(state_dir, durable.run_name(record["key"])) if record is not None else None
+        if done is None:
+            return {"status": None, "values": values}
+        items = done["items"]
+        step = items[0].get("step") if items else None
+        steps = records.outputs_by_step(state_dir)
+        return {"status": done["status"], "step": step, "summary": done["summary"], "steps": steps, "values": values}
+
+    def parent(self, commit: str) -> Optional[str]:
+        with _github_failure(f"コミット {commit} の親を読めない"):
+            parents = self.hub.commit_parents(commit)
+        return parents[0] if parents else None
+
+    def pull(self, number: int) -> Optional[dict[str, Any]]:
+        with _github_failure(f"PR #{number} を読めない"):
+            got = self.hub.pull(number)
+        return {"state": ra.PR_MERGED if got.merged else got.state, "head": got.head_sha}
+
+    def close_pull(self, number: int) -> None:
+        with _github_failure(f"PR #{number} を閉じられない"):
+            self.hub.rest("PATCH", f"/repos/{self.hub.repo}/pulls/{number}", {"state": "closed"})
+
+    def branch_head(self, branch: str) -> Optional[str]:
+        try:
+            body = self.hub.rest("GET", f"/repos/{self.hub.repo}/git/ref/heads/{quote(branch, safe='/')}")
+        except github.GitHubError as exc:
+            if exc.status == HTTPStatus.NOT_FOUND:
+                return None
+            raise ra.PortError(f"ブランチ {branch} の先頭を読めない: {exc}") from None
+        return str(body["object"]["sha"])
+
+    def delete_branch(self, branch: str, commit: str) -> bool:
+        ref = f"refs/heads/{branch}"
+        done = _run(["git", "push", f"--force-with-lease={ref}:{commit}", "--", self.remote, f":{ref}"], self.root)
+        # 先頭が `commit` でなければリモートが stale info で断る（断りは削除の失敗として返す）
+        return done.returncode == 0
+
+
+def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
+    """計画 `spec`（耐久ワークフローの起動の値）の組み立ての口。`base` は世代の保存先を置くディレクトリ。"""
+    real = _Real(Path(route.repo_root(Path(spec["cwd"]))), base)
+    return ra.Ports(
+        dispatch=real.dispatch,
+        cd_runs=real.cd_runs,
+        open_bump=real.open_bump,
+        start_plan=real.start_plan,
+        plan_result=real.plan_result,
+        parent=real.parent,
+        pull=real.pull,
+        close_pull=real.close_pull,
+        branch_head=real.branch_head,
+        delete_branch=real.delete_branch,
+    )

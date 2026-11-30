@@ -35,6 +35,11 @@ PROJECT = f"{DECL_DIR}/project.json"
 SCHEMA = contracts.schema_path("ndf-settings/project")
 DEF = "BranchStrategy"
 PR_KINDS = ("sprint", "doc", "release")
+# リリースブランチの名前の書式の既定（設定 `release.branch` が無いとき。`{version}` を置き換える）。`domains/release` の名前の
+# 書式と、並列開発の耐久ワークフローが版上げの PR を見つける口（`progress/plan/release_ports.py`）が読む
+RELEASE_BRANCH_DEFAULT = "release/v{version}"
+# 名前の書式の置き換えの語（`{plugin}` は単位の名前）
+VERSION_SLOT, PLUGIN_SLOT = "{version}", "{plugin}"
 # 停止理由の区分（`contracts/facts/exit-codes.json` の id）
 PRECONDITION, UNREADABLE, VIOLATION = "precondition", "unreadable", "failed"
 # 早送りのマージのコミットの trailer（書く側は release の land、読む側は project の測定。10 系の `release_lib/land_read.py` と同じ名前）

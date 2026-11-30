@@ -15,12 +15,13 @@ from plan_decls import decl as _decl
 from result_json import last_result
 
 from ndf import contracts
-from ndf.contracts import causes
-from ndf.progress import lane, plan, store
+from ndf.contracts import causes, worker_kinds
+from ndf.progress import command, lane, plan, store
 from ndf.progress.plan import RELEASE_KIND, RELEASE_READY
 from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import release_assemble as ra
-from ndf.progress.plan import run_decide
+from ndf.progress.plan import release_ports
+from ndf.progress.plan import run, run_decide
 from ndf.progress.plan.run_decide import Done, Launch, Observe, Sleep
 
 SECTION = {
@@ -178,19 +179,40 @@ def test_recorded_head_stops_at_a_commit_with_another_parent():
 # --- next_assembly ------------------------------------------------------------------------------------
 
 
+SEEN = {
+    "unsettled": False,
+    "started": True,
+    "plan_started": True,
+    "bump": False,
+    "dispatched": True,
+    "runs_done": False,
+    "status": None,
+    "presented": False,
+}
+
+
 @pytest.mark.parametrize(
-    ("seen", "expected"),
+    ("changes", "expected"),
     [
-        ({"unsettled": True, "started": False, "status": None}, "cleanup"),
-        ({"unsettled": True, "started": True, "status": None}, "cleanup"),
-        ({"unsettled": False, "started": False, "status": None}, "start"),
-        ({"unsettled": False, "started": True, "status": None}, "wait"),
-        ({"unsettled": False, "started": True, "status": "ok"}, "ready"),
-        ({"unsettled": False, "started": True, "status": "stopped"}, "stuck"),
+        ({"unsettled": True}, "cleanup"),
+        ({"unsettled": True, "started": False}, "cleanup"),
+        ({"started": False}, "start"),
+        # 起動の記録が無くても、版上げの PR が見つかれば起動し直さずにプランを起動する
+        ({"plan_started": False, "dispatched": False}, "dispatch"),
+        ({"plan_started": False, "dispatched": False, "bump": True}, "launch"),
+        ({"plan_started": False, "bump": True}, "launch"),
+        ({"plan_started": False}, "wait"),
+        ({"plan_started": False, "runs_done": True}, "stuck"),
+        ({}, "wait"),
+        ({"status": "gate", "presented": True}, "ready"),
+        ({"status": "ok", "presented": True}, "ready"),
+        ({"status": "gate"}, "stuck"),
+        ({"status": "stopped", "presented": True}, "stuck"),
+        ({"status": "stopped"}, "stuck"),
     ],
 )
-def test_next_assembly_follows_the_table(seen, expected):
-    assert ra.next_assembly(seen) == expected
+def test_next_assembly_follows_the_table(changes, expected):
+    assert ra.next_assembly({**SEEN, **changes}) == expected
 
 
 # --- next_settle --------------------------------------------------------------------------------------
@@ -357,24 +379,40 @@ def test_4304_a_snapshot_recorded_before_the_release_existed_has_none():
 
 
 class _Hub:
-    """差し替えた外への呼び出し（`ra.Ports`）。PR の状態とブランチの先頭を持ち、呼ばれた順を `calls` に残す。"""
+    """差し替えた外への呼び出し（`ra.Ports`）。PR の状態・ブランチの先頭・開いた版上げの PR・CD の実行・プランの結果を持ち、
+    呼ばれた順を `calls` に残す。"""
 
-    def __init__(self, pulls=None, branches=None, results=None, refuse_delete=False):
+    def __init__(self, pulls=None, branches=None, results=None, refuse_delete=False, bump=None, runs=(), parents=None):
         self.pulls = dict(pulls or {})
         self.branches = dict(branches or {})
         self.results = dict(results or {})
         self.refuse_delete = refuse_delete
+        self.bump = bump
+        self.runs = list(runs)
+        self.parents = dict(parents or {})
         self.calls = []
 
     def ports(self):
         return ra.Ports(
-            start_plan=lambda launch: self.calls.append(("start", launch["generation"], tuple(launch["batch"]), launch["level"])),
+            dispatch=self._dispatch,
+            cd_runs=lambda at: self.runs,
+            open_bump=lambda: self.bump,
+            start_plan=self._start,
             plan_result=lambda generation: self.results.get(generation),
+            parent=lambda commit: self.parents.get(commit),
             pull=lambda number: self.pulls.get(number),
             close_pull=self._close,
             branch_head=lambda branch: self.branches.get(branch),
             delete_branch=self._delete,
         )
+
+    def _dispatch(self, inputs):
+        self.calls.append(("dispatch", inputs["step"], inputs["level"]))
+        return f"t{len(self.calls)}"
+
+    def _start(self, launch):
+        made = (launch["pr"], launch["branch"], launch["assembled_head"])
+        self.calls.append(("start", launch["generation"], tuple(launch["batch"]), launch["level"], *made))
 
     def _close(self, number):
         self.calls.append(("close", number))
@@ -442,31 +480,54 @@ def _close(st, pid, key, level=None):
         plan.close_request(conn, pid, key, "閉じる", level=level)
 
 
-OUTPUTS = {
-    "bump_pr": 900,
-    "branch": "release/v1.0.1",
-    "assembled_head": "c0",
-    "guide_head": "c1",
-    "guide_parent": "c0",
-    "material_file": "/tmp/m.md",
-    "questions_file": "/tmp/q.json",
-    "head": "c1",
-    "material_sha256": "sha",
+BUMP = {"pr": 900, "branch": "release/v1.0.1", "head": "c0"}
+VALUES = {"pr": 900, "branch": "release/v1.0.1", "assembled_head": "c0"}
+MATERIAL = {"path": "/s/material-draft.md", "sha256": "a" * 64, "file_sha256": "b" * 64}
+# 提示まで進んだプランのステップごとの出力（書き足しの後の HEAD は c1 で、その親は組み立ての時点の HEAD c0）
+STEPS = {
+    "guide-head": {"state": "missing", "head": "c1"},
+    "gate": {"questions": "/s/gate/questions.json", "head": "c1", "material": MATERIAL},
+    "reading": {"questions": "/s/questions.json"},
+    "present": {"head": "c1"},
 }
+PRESENTED = {"status": "gate", "step": "present", "summary": "提示した", "steps": STEPS, "values": VALUES}
 
 
-def test_4304_assembly_starts_with_the_record_then_waits_then_opens_release_ready(opened, where):
+def _assembled(st, where, hub, *batch):
+    """開始と起動の後、版上げの PR を見つけてプランを起動したところまで進める（呼び出しは 2 回）。"""
+    assert ra.advance_assembly(where, list(batch), hub.ports())["step"] == "start"
+    hub.bump = dict(BUMP)
+    assert ra.advance_assembly(where, list(batch), hub.ports())["step"] == "launch"
+
+
+def _ready(st, where, hub, first):
+    _assembled(st, where, hub, first)
+    hub.results[1] = PRESENTED
+    hub.parents["c1"] = "c0"
+    return ra.advance_assembly(where, [first], hub.ports())["request"]
+
+
+def test_4304_assembly_starts_with_the_record_and_dispatch_then_waits_for_the_pr_then_launches_the_plan(opened, where):
     pid = where["plan_id"]
     first = _release(opened, pid)
     hub = _Hub()
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "start"
     later = _release(opened, pid)
-    view = _read(opened, pid)
-    assert view.assemblies == ({"generation": 1, "batch": [first], "level": ""},)
-    assert hub.calls == [("start", 1, (first,), None)]
-    hub.results[1] = {"status": None}
+    started = _read(opened, pid).assemblies
+    assert started == ({"generation": 1, "batch": [first], "level": "", "dispatched": {"step": "assemble", "generation": 1, "at": "t1"}},)
+    assert hub.calls == [("dispatch", "assemble", None)]
+    # 版上げの PR が無く、実行が残っている間は待つ。起動の記録があるので、観測のたびに起動し直さない
+    hub.runs = [{"status": "in_progress", "conclusion": None}]
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "wait"
-    hub.results[1] = {"status": "ok", "outputs": OUTPUTS}
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "wait"
+    hub.bump = dict(BUMP)
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "launch"
+    assert hub.calls == [("dispatch", "assemble", None), ("start", 1, (first,), None, 900, "release/v1.0.1", "c0")]
+    hub.results[1] = {"status": None, "values": VALUES}
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "wait"
+    # プランは提示の gate で終わる。中身は起動の値とステップごとの出力から取る
+    hub.results[1] = PRESENTED
+    hub.parents["c1"] = "c0"
     got = ra.advance_assembly(where, [first], hub.ports())
     view = _read(opened, pid)
     ready = view.requests[got["request"]]
@@ -478,31 +539,79 @@ def test_4304_assembly_starts_with_the_record_then_waits_then_opens_release_read
         "pr": 900,
         "branch": "release/v1.0.1",
         "recorded_head": "c1",
-        "material_file": "/tmp/m.md",
-        "questions_file": "/tmp/q.json",
+        "material_file": "/s/material-draft.md",
+        "material_sha256": "b" * 64,
+        "questions_file": "/s/questions.json",
         "head": "c1",
-        "material_sha256": "sha",
     }
     assert ra.phase(view) == {"phase": "ready", "batch": [first], "ready": got["request"]}
     assert later in ra.targets(view)
-    assert hub.calls == [("start", 1, (first,), None)]
+    assert [c[0] for c in hub.calls] == ["dispatch", "start"]
+
+
+def test_4304_a_pr_found_without_the_dispatch_record_launches_the_plan_without_dispatching_again(opened, where):
+    """起動した後、記録を書く前に落ちた: 開始の記録はあるのに起動の記録が無い。PR が見つかれば起動し直さない。"""
+    pid = where["plan_id"]
+    first = _release(opened, pid)
+
+    def down(inputs):
+        raise ra.PortError("workflow を起動できない")
+
+    got = ra.advance_assembly(where, [first], _Hub().ports()._replace(dispatch=down))
+    assert got == {"ok": False, "step": "start", "detail": "workflow を起動できない"}
+    assert "dispatched" not in _read(opened, pid).assemblies[-1]
+    hub = _Hub(bump=dict(BUMP))
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "launch"
+    assert [c[0] for c in hub.calls] == ["start"]
+
+
+def test_4304_without_the_dispatch_record_or_a_pr_the_same_generation_is_dispatched_again(opened, where):
+    pid = where["plan_id"]
+    first = _release(opened, pid)
+
+    def down(inputs):
+        raise ra.PortError("workflow を起動できない")
+
+    ra.advance_assembly(where, [first], _Hub().ports()._replace(dispatch=down))
+    hub = _Hub()
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "dispatch"
+    assert hub.calls == [("dispatch", "assemble", None)]
+    assert _read(opened, pid).assemblies[-1]["dispatched"]["generation"] == 1
+
+
+def test_4304_assembly_runs_that_ended_without_a_pr_open_release_stuck(opened, where):
+    pid = where["plan_id"]
+    first = _release(opened, pid)
+    hub = _Hub()
+    ra.advance_assembly(where, [first], hub.ports())
+    hub.runs = [{"status": "completed", "conclusion": "failure"}]
+    got = ra.advance_assembly(where, [first], hub.ports())
+    stuck = _read(opened, pid).requests[got["request"]]
+    assert stuck.body["kind"] == ra.RELEASE_STUCK and stuck.body["step"] == "assemble"
+    assert (stuck.body["pr"], stuck.body["branch"], stuck.body["recorded_head"]) == (None, None, None)
+    assert [c[0] for c in hub.calls] == ["dispatch"]
+    # 閉じると、片付ける版上げの記録が無いので、次の世代の組み立てへ進む
+    _close(opened, pid, got["request"])
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "start"
+    assert _read(opened, pid).assemblies[-1]["generation"] == 2
 
 
 def test_4304_a_plan_stopped_before_presenting_opens_release_stuck_with_the_recorded_head(opened, where):
     pid = where["plan_id"]
     first = _release(opened, pid)
     hub = _Hub()
-    ra.advance_assembly(where, [first], hub.ports())
-    # 手引きの書き足しの push は親が組み立ての時点の HEAD でないので、記録の HEAD を進めない
-    outputs = {"bump_pr": 900, "branch": "release/v1.0.1", "assembled_head": "c0", "guide_head": "x1", "guide_parent": "zz"}
-    hub.results[1] = {"status": "stopped", "step": "guide", "summary": "worker が止まった", "outputs": outputs}
+    _assembled(opened, where, hub, first)
+    # 書き足しの後の HEAD の親が組み立ての時点の HEAD でない（ほかの人が積んだ）ので、記録の HEAD を進めない
+    steps = {"guide-head": {"state": "missing", "head": "x1"}}
+    hub.results[1] = {"status": "stopped", "step": "material", "summary": "worker が止まった", "steps": steps, "values": VALUES}
+    hub.parents["x1"] = "zz"
     got = ra.advance_assembly(where, [first], hub.ports())
     stuck = _read(opened, pid).requests[got["request"]]
     assert stuck.body == {
         "kind": ra.RELEASE_STUCK,
         "generation": 1,
         "batch": [first],
-        "step": "guide",
+        "step": "material",
         "reason": "worker が止まった",
         "pr": 900,
         "branch": "release/v1.0.1",
@@ -511,34 +620,60 @@ def test_4304_a_plan_stopped_before_presenting_opens_release_stuck_with_the_reco
     assert ra.phase(_read(opened, pid))["phase"] == "stuck"
 
 
+def test_4304_the_recorded_head_advances_to_the_guide_push_and_the_stuck_branch_is_deleted_on_it(opened, where):
+    """提示の前で止まっても、書き足しの push（親が組み立ての時点の HEAD）まで記録の HEAD を進め、組み直しで削除できる。"""
+    pid = where["plan_id"]
+    first = _release(opened, pid)
+    hub = _Hub(pulls={900: {"state": "open", "head": "c1"}}, branches={"release/v1.0.1": "c1"})
+    _assembled(opened, where, hub, first)
+    steps = {"guide-head": {"state": "missing", "head": "c1"}}
+    hub.results[1] = {"status": "stopped", "step": "gate", "summary": "読み手役が止まった", "steps": steps, "values": VALUES}
+    hub.parents["c1"] = "c0"
+    got = ra.advance_assembly(where, [first], hub.ports())
+    assert _read(opened, pid).requests[got["request"]].body["recorded_head"] == "c1"
+    _close(opened, pid, got["request"])
+    hub.calls.clear()
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "cleanup"
+    assert hub.calls == [("close", 900), ("delete", "release/v1.0.1", "c1")]
+
+
+@pytest.mark.parametrize("status", ["ok", "gate"])
+def test_4304_a_plan_that_ended_without_the_present_output_is_stuck(opened, where, status):
+    pid = where["plan_id"]
+    first = _release(opened, pid)
+    hub = _Hub()
+    _assembled(opened, where, hub, first)
+    steps = {k: v for k, v in STEPS.items() if k != "present"}
+    hub.results[1] = {"status": status, "step": "reading", "summary": "質問が合わない", "steps": steps, "values": VALUES}
+    hub.parents["c1"] = "c0"
+    got = ra.advance_assembly(where, [first], hub.ports())
+    assert got["step"] == "stuck"
+    assert _read(opened, pid).requests[got["request"]].body["kind"] == ra.RELEASE_STUCK
+
+
 def test_4304_reassembly_cleans_up_first_then_starts_the_next_generation_with_the_kept_level(opened, where):
     pid = where["plan_id"]
     first = _release(opened, pid)
     hub = _Hub(pulls={900: {"state": "open", "head": "c1"}}, branches={"release/v1.0.1": "c1"})
-    ra.advance_assembly(where, [first], hub.ports())
-    hub.results[1] = {"status": "ok", "outputs": OUTPUTS}
-    ready = ra.advance_assembly(where, [first], hub.ports())["request"]
+    ready = _ready(opened, where, hub, first)
     _close(opened, pid, ready, level="minor")
     hub.calls.clear()
+    hub.bump = None
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "cleanup"
     assert hub.calls == [("close", 900), ("delete", "release/v1.0.1", "c1")]
-    # 組み直しは次の世代の実行で、前の実行の結果を返さない
+    # 組み直しは次の世代で、前の世代のプランの結果を返さない
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "start"
-    assert hub.calls[-1] == ("start", 2, (first,), "minor")
-    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "start"
-    hub.results[2] = {"status": None}
+    assert hub.calls[-1] == ("dispatch", "assemble", "minor")
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "wait"
-    assert [c for c in hub.calls if c[0] == "start"] == [("start", 2, (first,), "minor"), ("start", 2, (first,), "minor")]
-    assert _read(opened, pid).assemblies[-1] == {"generation": 2, "batch": [first], "level": "minor"}
+    assert _read(opened, pid).assemblies[-1]["level"] == "minor"
+    assert [c for c in hub.calls if c[0] == "dispatch"] == [("dispatch", "assemble", "minor")]
 
 
 def test_4304_a_branch_with_stacked_commits_is_not_deleted_and_opens_release_stuck_before_reassembly(opened, where):
     pid = where["plan_id"]
     first = _release(opened, pid)
     hub = _Hub(pulls={900: {"state": "open", "head": "c1"}}, branches={"release/v1.0.1": "c1"})
-    ra.advance_assembly(where, [first], hub.ports())
-    hub.results[1] = {"status": "ok", "outputs": OUTPUTS}
-    ready = ra.advance_assembly(where, [first], hub.ports())["request"]
+    ready = _ready(opened, where, hub, first)
     _close(opened, pid, ready)
     hub.branches["release/v1.0.1"] = "c9"
     got = ra.advance_assembly(where, [first], hub.ports())
@@ -558,23 +693,120 @@ def test_4304_assembly_with_another_batch_or_outside_its_phase_is_stale(opened, 
     first = _release(opened, pid)
     hub = _Hub()
     assert ra.advance_assembly(where, ["request-9"], hub.ports())["stale"] is True
-    ra.advance_assembly(where, [first], hub.ports())
-    hub.results[1] = {"status": "ok", "outputs": OUTPUTS}
-    ra.advance_assembly(where, [first], hub.ports())
+    _ready(opened, where, hub, first)
     assert ra.advance_assembly(where, [first], hub.ports())["stale"] is True
-    assert [c for c in hub.calls if c[0] == "start"] == [("start", 1, (first,), None)]
+    assert [c[0] for c in hub.calls] == ["dispatch", "start"]
 
 
-def test_4304_an_unreachable_port_is_returned_as_a_failure_without_writing(opened, where):
+def test_4304_an_unreachable_port_while_waiting_is_returned_as_a_failure_without_writing(opened, where):
     pid = where["plan_id"]
     first = _release(opened, pid)
-
-    def down(launch):
-        raise ra.PortError("プランを起動できない")
-
-    got = ra.advance_assembly(where, [first], _Hub().ports()._replace(start_plan=down))
-    assert got == {"ok": False, "step": "start", "detail": "プランを起動できない"}
-    # 開始の記録は書いたまま残り、次の呼び出しは同じ世代のプランを起動し直す
     hub = _Hub()
-    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "start"
-    assert hub.calls == [("start", 1, (first,), None)]
+    ra.advance_assembly(where, [first], hub.ports())
+
+    def down():
+        raise ra.PortError("GitHub を読めない")
+
+    got = ra.advance_assembly(where, [first], hub.ports()._replace(open_bump=down))
+    assert got == {"ok": False, "step": "start", "detail": "GitHub を読めない"}
+    assert ra.phase(_read(opened, pid))["phase"] == "assembling"
+
+
+# --- 組み立てのプラン・手引き・版上げの PR の見分け（release_ports。外を呼ばない部分） ------------------------------
+
+
+def test_4304_the_assembly_plan_puts_the_guide_steps_before_the_material_and_passes_the_guide_paths(tmp_path):
+    launch = {"generation": 1, "batch": ["request-1"], "level": None, **VALUES}
+    plan = release_ports.assembly_plan(launch, ["docs/metrics/README.md"], tmp_path, "origin")
+    ids = [s["id"] for s in plan["steps"]]
+    assert ids == ["guide-worktree", "guide", "guide-head", "material", "gate", "reading", "present"]
+    assert all("on_answer" not in s for s in plan["steps"])
+    assert plan[worker_kinds.PLAN_KEY]["values"]["guides"] == ["docs/metrics/README.md"]
+    assert plan["steps"][1]["run"][-1] == "release-guide" and plan["steps"][3]["run"][-1] == "release-material"
+
+
+def test_4304_without_a_guide_the_assembly_plan_has_no_guide_steps_and_no_guide_worker(tmp_path):
+    launch = {"generation": 1, "batch": ["request-1"], "level": None, **VALUES}
+    plan = release_ports.assembly_plan(launch, [], tmp_path, "origin")
+    assert [s["id"] for s in plan["steps"]] == ["material", "gate", "reading", "present"]
+    assert "release-guide" not in json.dumps(plan, ensure_ascii=False)
+
+
+def _release_settings(root, steps):
+    target = root / ".ndf" / "release.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps({"version": 1, "steps": steps}), encoding="utf-8")
+
+
+def test_4304_guides_are_read_from_the_production_steps_of_the_release_settings(tmp_path):
+    assert release_ports.guides_of(tmp_path) == []
+    step = {"name": "記録", "command": ["true"]}
+    _release_settings(
+        tmp_path,
+        [
+            {**step, "stage": "production", "guide": "docs/a.md"},
+            {**step, "stage": "dev", "guide": "docs/dev.md"},
+            {**step, "stage": "production"},
+        ],
+    )
+    assert release_ports.guides_of(tmp_path) == ["docs/a.md"]
+
+
+@pytest.mark.parametrize(
+    ("release", "ref", "expected"),
+    [
+        ({}, "release/v1.0.1", True),
+        ({}, "sprint/4304-x", False),
+        ({}, "release/vnext", False),
+        ({"branch": "rel-{version}"}, "rel-2.0.0", True),
+        ({"branch": "rel-{version}"}, "release/v2.0.0", False),
+    ],
+)
+def test_4304_a_bump_pr_is_told_by_the_release_branch_name(release, ref, expected):
+    assert release_ports.is_bump_branch(release, ref) is expected
+
+
+# --- まとめたリリースの観測と耐久ステップ（#4304 の Task 10） ---------------------------------------------------------
+
+
+class _Strategy:
+    def __init__(self, section):
+        self.section = section
+
+
+def _plan_view():
+    request = lane.Request("request-1", "a", {"kind": RELEASE_KIND}, "理由")
+    return lane.PlanView("m", "p", lane.RUNNING, (), {}, None, requests={"request-1": request})
+
+
+def test_4304_the_read_carries_the_release_phase_only_for_an_assemblable_repository(monkeypatch, tmp_path):
+    monkeypatch.setattr(command, "strategy", lambda cwd: _Strategy(SECTION))
+    assert ra.observed_phase(_plan_view(), tmp_path) == {"phase": "none", "batch": ["request-1"], "ready": None}
+    unfit = {**SECTION, "merge": {"actor": "human"}}
+    monkeypatch.setattr(command, "strategy", lambda cwd: _Strategy(unfit))
+    assert ra.observed_phase(_plan_view(), tmp_path) is None
+
+
+def test_4304_a_repository_whose_settings_cannot_be_read_is_not_assembled(monkeypatch, tmp_path):
+    def unreadable(cwd):
+        raise command.FactUnknown("ブランチ戦略の設定を読めない")
+
+    monkeypatch.setattr(command, "strategy", unreadable)
+    assert ra.observed_phase(_plan_view(), tmp_path) is None
+
+
+def test_4304_perform_hands_the_assemble_act_to_the_durable_step(monkeypatch):
+    seen = []
+    monkeypatch.setattr(run, "assemble_release", lambda spec, batch: seen.append(batch) or {"ok": True, "step": "wait"})
+    done = run._perform({}, run_decide.Assemble(("request-1", "request-2")))
+    assert seen == [["request-1", "request-2"]] and done.value == {"ok": True, "step": "wait"}
+
+
+def test_4304_an_assemble_whose_ports_cannot_be_made_fails_without_writing(monkeypatch, tmp_path):
+    def broken(spec, base):
+        raise ra.PortError("リモートの名前を読めない")
+
+    monkeypatch.setattr(run, "record_dir", lambda cwd, plan: tmp_path / plan)
+    monkeypatch.setattr(release_ports, "real_ports", broken)
+    got = run.assemble_release({"cwd": str(tmp_path), "plan": "p"}, ["request-1"])
+    assert got == {"ok": False, "step": "start", "detail": "リモートの名前を読めない"}

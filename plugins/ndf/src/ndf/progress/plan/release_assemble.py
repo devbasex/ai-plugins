@@ -10,13 +10,16 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
+from ndf import contracts
+from ndf.contracts import result
 from ndf.core import branch_strategy
-from ndf.progress import lane, model, store
-from ndf.progress.lane.types import RELEASE_STUCK
+from ndf.progress import command, lane, model, store
+from ndf.progress.lane.types import DISPATCH_ASSEMBLE, RELEASE_STUCK
 from ndf.progress import plan as table
 from ndf.progress.plan import RELEASE_KIND, RELEASE_LEVELS, RELEASE_READY
 from ndf.progress.plan.run_acts import ASSEMBLE_PHASES
@@ -33,6 +36,7 @@ RELEASE_LEFTOVER = "release_leftover"
 # 組み直すときに指定できる上げる桁（`ndf lanes request close --level`）
 LEVELS = RELEASE_LEVELS
 APPROVED, REJECTED = "approved", "rejected"
+log = logging.getLogger(__name__)
 
 
 def assemblable(section: Mapping[str, Any]) -> Optional[str]:
@@ -93,6 +97,17 @@ def phase(view: lane.PlanView) -> dict[str, Any]:
     return _phase(NONE, targets(view))
 
 
+def observed_phase(view: lane.PlanView, cwd: Path) -> Optional[dict[str, Any]]:
+    """耐久ワークフローの観測が写しに載せる `release`（`phase`）。組み立ての対象でない設定（`assemblable`）と、設定を読めない
+    リポジトリでは None にし、今の手順（`parallel.md` の「まとめたリリース」）のままオーガナイザーが進める。`cwd` は打った場所。"""
+    try:
+        section = command.strategy(cwd).section
+    except command.FactUnknown as exc:
+        log.warning("ブランチ戦略の設定を読めないので、まとめたリリースを組み立てない", extra={"cwd": str(cwd), "error": str(exc)})
+        return None
+    return phase(view) if assemblable(section) is None else None
+
+
 def level_of(view: lane.PlanView, batch: Sequence[str]) -> Optional[str]:
     """まとめたリクエスト `batch` に対して直前に指定された桁（`release_ready` を閉じたときの `--level`）。無ければ None。
 
@@ -118,18 +133,29 @@ def recorded_head(base: str, pushes: Sequence[tuple[str, str]]) -> str:
 
 
 def next_assembly(seen: Mapping[str, Any]) -> str:
-    """組み立ての次の 1 つ（`cleanup`・`start`・`wait`・`ready`・`stuck`）。
+    """組み立ての次の 1 つ（`cleanup`・`start`・`dispatch`・`launch`・`wait`・`ready`・`stuck`）。
 
-    `seen` の項目: `unsettled`（前の版上げの PR かブランチの記録があり、片付いていない）・`started`（この世代のプランを
-    起動した）・`status`（プランの結果の `status`。流れている間は None）。
+    `seen` の項目: `unsettled`（前の版上げの PR かブランチの記録があり、片付いていない）・`started`（この世代の開始の記録が
+    ある）・`plan_started`（この世代の組み立てのプランを起動した）・`bump`（開いた版上げの PR が見つかった）・`dispatched`
+    （この世代の組み立ての起動の記録がある）・`runs_done`（起動した組み立ての実行がすべて終わった）・`status`（プランの結果の
+    `status`。流れている間は None）・`presented`（プランのステップ `present` の出力がある）。
+
+    起動の記録が無くても、版上げの PR が見つかれば起動し直さない（起動した後、記録を書く前に落ちた場合）。プランは提示の
+    `gate` で終わるので、`ok` か `gate` で終わり、提示の出力があるときだけ `ready` にする（#4304 の決定の記録の前提 6）。
     """
     if seen["unsettled"]:
         return "cleanup"
     if not seen["started"]:
         return "start"
+    if not seen["plan_started"]:
+        if seen["bump"]:
+            return "launch"
+        if not seen["dispatched"]:
+            return "dispatch"
+        return "stuck" if seen["runs_done"] else "wait"
     if seen["status"] is None:
         return "wait"
-    return "ready" if seen["status"] == "ok" else "stuck"
+    return "ready" if seen["status"] in PRESENTED_STATUSES and seen["presented"] else "stuck"
 
 
 def next_settle(seen: Mapping[str, Any]) -> str:
@@ -157,18 +183,23 @@ def next_settle(seen: Mapping[str, Any]) -> str:
 
 # --- 組み立てを進める（外を呼ぶ） ---------------------------------------------------------------------
 
-# 組み立てのプランの結果の `outputs` のうち、組み立てが読む値の名前（プランのテンプレートの各ステップが返す）。
-# 版上げの PR・リリースブランチ・組み立ての時点の HEAD・承認資料と質問のファイル・提示した HEAD と資料の SHA-256
-BUMP_PR, BRANCH, ASSEMBLED_HEAD = "bump_pr", "branch", "assembled_head"
-MATERIAL, QUESTIONS, PRESENTED_HEAD = "material_file", "questions_file", "head"
+# 組み立てのプラン（`TEMPLATE`）のステップのうち、組み立てが出力を読むもの。手引きに沿った書き足しの 3 つ（作業場所・
+# 書き足し・書き足しの後の HEAD）は、手引きを持つ手順が無ければ組む時点で外す（#4304 の決定の記録の前提 6）
+GUIDE_STEPS = ("guide-worktree", "guide", "guide-head")
+GUIDE_HEAD = GUIDE_STEPS[-1]
+GATE_STEP, READING_STEP, PRESENT_STEP = "gate", "reading", "present"
+# ステップ `gate`（`ndf document-rebuild gate`）が承認資料のパスと SHA-256 を置く出力の名前（gate が読むスキーマと同じ語）
+GATE_MATERIAL = contracts.schema_enum(contracts.schema_path("internal/reading-docs"), "/$defs/gated")[1]
+# 提示の用意が済んだとみなすプランの結果の `status`。`present` は回答のルート（`on_answer`）を持たないので、プランは `gate` で終わる
+PRESENTED_STATUSES = (result.OK, result.GATE)
 # 資料の SHA-256 は、回答の記録（`ndf lanes answer`）が `release_ready` の中身から読む名前と同じにする
 MATERIAL_SHA256 = model.MATERIAL_KEY
-# リリースブランチへ push するステップの（作ったコミット, その親）の名前の組（push の順）。計画が記録する HEAD を進める
-PUSHES = (("guide_head", "guide_parent"),)
-# 組み立てを進めない片付けの止まりで、`release_stuck` の `step` に置く語
-CLEANUP = "cleanup"
-# PR の状態の語（`Ports.pull` の `state`）
+# 組み立てを進めない止まりで、`release_stuck` の `step` に置く語（片付け・CD の workflow の組み立て）。組み立ての語は、
+# CD の workflow の入力 `step` の値と、起動の記録（`release_dispatched`）の `step` にも使う
+CLEANUP, ASSEMBLE = "cleanup", DISPATCH_ASSEMBLE
+# PR の状態の語（`Ports.pull` の `state`）と、終わった workflow の実行の `status`（`Ports.cd_runs`。GitHub の語）
 PR_OPEN, PR_MERGED = "open", "merged"
+RUN_COMPLETED = "completed"
 ACTOR = model.WORKFLOW_ACTOR
 
 
@@ -179,16 +210,27 @@ class PortError(Exception):
 class Ports(NamedTuple):
     """組み立てが外を呼ぶ口。テストで差し替える。失敗は `PortError` で上げる。
 
-    - `start_plan(launch)`: 組み立てのプランを切り離して起動する。`launch` は `generation`・`batch`・`level`（無ければ None）
-    - `plan_result(generation)`: その世代のプランの結果。起動していなければ None、流れている間は `status` が None の辞書
+    - `dispatch(inputs)`: CD の workflow（`release.cd.workflow`）を `workflow_dispatch` で起動し、起動の直前の時刻（ISO 8601 の UTC）を
+      返す。`inputs` は workflow の入力（`step`・`level`。`level` が None なら付けない）。T11 のマージの起動と共用する
+    - `cd_runs(at)`: 時刻 `at` 以後に `workflow_dispatch` で始まった CD の workflow の実行の（`status`・`conclusion`）の並び
+    - `open_bump()`: 開いた版上げの PR の `pr`・`branch`・`head`（見つけた時点の PR の HEAD）。無ければ None
+    - `start_plan(launch)`: 組み立てのプランを切り離して起動する。`launch` は `generation`・`batch`・`level`（無ければ None）と、
+      版上げの PR の `pr`・`branch`・`assembled_head`
+    - `plan_result(generation)`: その世代のプランの結果。起動していなければ None、流れている間は `status` が None の辞書。
+      終われば `status`・`step`（止まったステップ）・`summary`・`steps`（ステップ → 出力）・`values`（起動の `pr`・`branch`・`assembled_head`）
+    - `parent(commit)`: コミットの親
     - `pull(number)`: PR の `state`（`open`・`closed`・`merged`）と `head`。PR が無ければ None
     - `close_pull(number)`: PR を閉じる
     - `branch_head(branch)`: リモートのブランチの先頭のコミット。ブランチが無ければ None
     - `delete_branch(branch, commit)`: 先頭が `commit` のときだけリモートのブランチを削除する。断られたら偽
     """
 
+    dispatch: Callable[[Mapping[str, Any]], str]
+    cd_runs: Callable[[str], Sequence[Mapping[str, Any]]]
+    open_bump: Callable[[], Optional[Mapping[str, Any]]]
     start_plan: Callable[[Mapping[str, Any]], None]
     plan_result: Callable[[int], Optional[Mapping[str, Any]]]
+    parent: Callable[[str], Optional[str]]
     pull: Callable[[int], Optional[Mapping[str, Any]]]
     close_pull: Callable[[int], None]
     branch_head: Callable[[str], Optional[str]]
@@ -250,18 +292,30 @@ def _bump_left(record: Optional[Mapping[str, Any]], ports: Ports) -> bool:
     return bool(record.get("branch")) and ports.branch_head(str(record["branch"])) is not None
 
 
-def _head_of(outputs: Mapping[str, Any]) -> Optional[str]:
-    """プランの結果から、計画が記録する HEAD（`recorded_head`）。組み立ての時点の HEAD が無ければ None。"""
-    base = outputs.get(ASSEMBLED_HEAD)
+def _step_output(steps: Mapping[str, Any], step: str, key: str) -> Any:
+    """プランのステップ `step` の出力 `key`。ステップの出力が無ければ None。"""
+    found = steps.get(step)
+    return found.get(key) if found is not None else None
+
+
+def _head_of(values: Mapping[str, Any], steps: Mapping[str, Any], ports: Ports) -> Optional[str]:
+    """プランの結果から、計画が記録する HEAD（`recorded_head`）。組み立ての時点の HEAD が無ければ None。
+
+    書き足しの後の HEAD（ステップ `guide-head` の `head`）とその親で 1 回だけ進める。親が組み立ての時点の HEAD でなければ進めない。
+    """
+    base = values.get("assembled_head")
     if base is None:
         return None
-    pushes = [(str(outputs[c]), str(outputs[p])) for c, p in PUSHES if outputs.get(c) and outputs.get(p)]
+    pushed = _step_output(steps, GUIDE_HEAD, "head")
+    parent = ports.parent(str(pushed)) if pushed else None
+    pushes = [(str(pushed), parent)] if pushed and parent is not None else []
     return recorded_head(str(base), pushes)
 
 
-def _made_by_plan(outputs: Mapping[str, Any]) -> dict[str, Any]:
-    """プランが作った版上げの PR・ブランチ・記録の HEAD（片付けが読む中身）。"""
-    return {"pr": outputs.get(BUMP_PR), "branch": outputs.get(BRANCH), "recorded_head": _head_of(outputs)}
+def _made_by_plan(got: Mapping[str, Any], ports: Ports) -> dict[str, Any]:
+    """プランが作った版上げの PR・ブランチ（起動の値）と記録の HEAD（片付けが読む中身）。"""
+    values, steps = got["values"], got["steps"]
+    return {"pr": values.get("pr"), "branch": values.get("branch"), "recorded_head": _head_of(values, steps, ports)}
 
 
 def _open_in(spec: Mapping[str, Any], generation: Optional[int], expect: str, body: dict[str, Any], reason: str) -> Optional[str]:
@@ -291,14 +345,52 @@ def _write_started(spec: Mapping[str, Any], batch: list[str]) -> Optional[dict[s
         return body
 
 
-def _launch_generation(spec: Mapping[str, Any], started: Optional[Mapping[str, Any]], batch: list[str], ports: Ports) -> dict[str, Any]:
-    """開始の記録が無ければ書き、その世代のプランを起動する。"""
-    body = dict(started) if started is not None else _write_started(spec, batch)
+def _level(started: Mapping[str, Any]) -> Optional[str]:
+    return None if started["level"] == "" else str(started["level"])
+
+
+def _write_dispatched(spec: Mapping[str, Any], generation: int, at: str) -> bool:
+    """組み立ての起動の記録（`release_dispatched`。`step` が `assemble`）を書く。観測の後に進みか世代が変わっていれば書かずに偽。"""
+    with _plan_conn(spec) as conn:
+        lane.lock_plan(conn, spec["plan_id"])
+        view = lane.read_plan(conn, spec["plan_id"])[0]
+        if view.state != lane.RUNNING or phase(view)["phase"] != ASSEMBLING or view.assemblies[-1]["generation"] != generation:
+            return False
+        body = {"step": ASSEMBLE, "generation": generation, "at": at}
+        table._append(conn, spec["plan_id"], [model.EventDraft("release_dispatched", ACTOR, str(generation), payload=body)])
+        return True
+
+
+def _dispatch(spec: Mapping[str, Any], started: Mapping[str, Any], ports: Ports, step: str = "dispatch") -> dict[str, Any]:
+    """CD の workflow を `step=assemble` で起動し、起動の記録を書く。桁は開始の記録の値（無ければ workflow の既定）。"""
+    generation = int(started["generation"])
+    at = ports.dispatch({"step": ASSEMBLE, "level": _level(started)})
+    if not _write_dispatched(spec, generation, at):
+        return _moved_on("観測の後に組み立ての進みが変わった")
+    return {"ok": True, "step": step, "generation": generation}
+
+
+def _start(spec: Mapping[str, Any], batch: list[str], ports: Ports) -> dict[str, Any]:
+    """開始の記録を書き、その世代の組み立てを CD の workflow で起動する。起動に失敗しても開始の記録は残る（次は `dispatch`）。"""
+    body = _write_started(spec, batch)
     if body is None:
         return _moved_on("観測の後に組み立ての進みか並びが変わった")
-    level = None if body["level"] == "" else body["level"]
-    ports.start_plan({"generation": body["generation"], "batch": list(body["batch"]), "level": level})
-    return {"ok": True, "step": "start", "generation": body["generation"]}
+    return _dispatch(spec, body, ports, "start")
+
+
+def _launch(spec: Mapping[str, Any], started: Mapping[str, Any], bump: Mapping[str, Any], ports: Ports) -> dict[str, Any]:
+    """見つけた版上げの PR の番号・ブランチ・HEAD を値にして、この世代の組み立てのプランを起動する。"""
+    generation = int(started["generation"])
+    launch = {
+        "generation": generation,
+        "batch": list(started["batch"]),
+        "level": _level(started),
+        "pr": bump["pr"],
+        "branch": bump["branch"],
+        "assembled_head": bump["head"],
+    }
+    ports.start_plan(launch)
+    return {"ok": True, "step": "launch", "generation": generation, "pr": bump["pr"]}
 
 
 def _moved_on(detail: str) -> dict[str, Any]:
@@ -325,24 +417,66 @@ def _cleanup_step(spec: Mapping[str, Any], record: Mapping[str, Any], batch: lis
     return {"ok": True, "step": CLEANUP, "request": key} if key is not None else _moved_on("観測の後に組み立ての進みが変わった")
 
 
-def _plan_ended(spec: Mapping[str, Any], started: Mapping[str, Any], got: Mapping[str, Any]) -> dict[str, Any]:
-    """終わったプランの結果から、`release_ready`（`ok`）か `release_stuck`（ほか）を開く。"""
-    outputs = dict(got["outputs"]) if got.get("outputs") is not None else {}
+def _assembled_without_pr(spec: Mapping[str, Any], started: Mapping[str, Any]) -> dict[str, Any]:
+    """起動した組み立ての実行がすべて終わったのに、版上げの PR が無い。作った PR とブランチを持たない `release_stuck` を開く。"""
+    generation = int(started["generation"])
+    reason = "CD の workflow の組み立ての実行がすべて終わったのに、開いた版上げの PR が無い"
+    body = {
+        "kind": RELEASE_STUCK,
+        "batch": list(started["batch"]),
+        "step": ASSEMBLE,
+        "reason": reason,
+        "pr": None,
+        "branch": None,
+        "recorded_head": None,
+    }
+    key = _open_in(spec, generation, ASSEMBLING, body, "まとめたリリースの組み立てが止まった（assemble）")
+    return {"ok": True, "step": "stuck", "request": key} if key is not None else _moved_on("観測の後に組み立ての進みが変わった")
+
+
+def _plan_ended(spec: Mapping[str, Any], started: Mapping[str, Any], got: Mapping[str, Any], step: str, ports: Ports) -> dict[str, Any]:
+    """終わったプランの結果から、`release_ready`（`step` が `ready`）か `release_stuck`（ほか）を開く。"""
     generation, batch = int(started["generation"]), list(started["batch"])
-    if got["status"] == "ok":
-        shown = {k: outputs.get(k) for k in (MATERIAL, QUESTIONS, PRESENTED_HEAD, MATERIAL_SHA256)}
-        body = {"kind": RELEASE_READY, "batch": batch, **_made_by_plan(outputs), **shown}
-        key = _open_in(spec, generation, ASSEMBLING, body, f"まとめたリリース（版上げの PR #{outputs.get(BUMP_PR)}）の承認を問う")
-        step = "ready"
+    made = _made_by_plan(got, ports)
+    steps = got["steps"]
+    if step == "ready":
+        material = _step_output(steps, GATE_STEP, GATE_MATERIAL)
+        shown = {
+            "material_file": material["path"] if material is not None else None,
+            MATERIAL_SHA256: material["file_sha256"] if material is not None else None,
+            "questions_file": _step_output(steps, READING_STEP, "questions"),
+            "head": steps[PRESENT_STEP].get("head"),
+        }
+        body = {"kind": RELEASE_READY, "batch": batch, **made, **shown}
+        key = _open_in(spec, generation, ASSEMBLING, body, f"まとめたリリース（版上げの PR #{made['pr']}）の承認を問う")
     else:
-        body = {"kind": RELEASE_STUCK, "batch": batch, "step": got.get("step"), "reason": got.get("summary"), **_made_by_plan(outputs)}
+        body = {"kind": RELEASE_STUCK, "batch": batch, "step": got.get("step"), "reason": got.get("summary"), **made}
         key = _open_in(spec, generation, ASSEMBLING, body, f"まとめたリリースの組み立てが止まった（{got.get('step')}）")
-        step = "stuck"
     return {"ok": True, "step": step, "request": key} if key is not None else _moved_on("観測の後に組み立ての進みが変わった")
 
 
+def _assembling_seen(started: Mapping[str, Any], ports: Ports) -> dict[str, Any]:
+    """組み立て中の世代の観測（`next_assembly` の `seen` と、プランの結果 `got`・版上げの PR `bump`）。外を読むのは要る分だけ。"""
+    got = ports.plan_result(int(started["generation"]))
+    dispatched = started.get("dispatched")
+    bump = ports.open_bump() if got is None else None
+    runs = ports.cd_runs(str(dispatched["at"])) if got is None and bump is None and dispatched else []
+    return {
+        "unsettled": False,
+        "started": True,
+        "plan_started": got is not None,
+        "bump": bump,
+        "dispatched": dispatched is not None,
+        "runs_done": bool(runs) and all(r.get("status") == RUN_COMPLETED for r in runs),
+        "status": None if got is None else got.get("status"),
+        "presented": got is not None and got["status"] is not None and PRESENT_STEP in got["steps"],
+        "got": got,
+    }
+
+
 def advance_assembly(spec: Mapping[str, Any], batch: Sequence[str], ports: Ports) -> dict[str, Any]:
-    """まとめたリリースの組み立てを、`next_assembly` の 1 つだけ進める（片付け・開始・待ち・提示の用意・止まり）。
+    """まとめたリリースの組み立てを、`next_assembly` の 1 つだけ進める（片付け・開始と起動・起動し直し・プランの起動・待ち・
+    提示の用意・止まり）。
 
     `spec` は計画の保存先（`url`・`root`・`plan_id`）、`batch` は観測の時点の組み立ての並び。計画が動いていない・進みが組み立ての
     前か組み立て中でない・並びが変わったときは何もせずに `stale` を返す。外への呼び出しの失敗（`PortError`）は、何も書かずに
@@ -357,17 +491,21 @@ def advance_assembly(spec: Mapping[str, Any], batch: Sequence[str], ports: Ports
     try:
         if now["phase"] == NONE:
             record = _previous(view)
-            step = next_assembly({"unsettled": _bump_left(record, ports), "started": False, "status": None})
+            step = next_assembly({"unsettled": _bump_left(record, ports), "started": False})
             if step == CLEANUP and record is not None:
                 return _cleanup_step(spec, record, wanted, ports)
-            return _launch_generation(spec, None, wanted, ports)
+            return _start(spec, wanted, ports)
         started = view.assemblies[-1]
-        got = ports.plan_result(int(started["generation"]))
-        step = next_assembly({"unsettled": False, "started": got is not None, "status": None if got is None else got.get("status")})
-        if got is None:
-            return _launch_generation(spec, started, wanted, ports)
+        seen = _assembling_seen(started, ports)
+        step = next_assembly(seen)
+        if step == "dispatch":
+            return _dispatch(spec, started, ports)
+        if step == "launch":
+            return _launch(spec, started, seen["bump"], ports)
+        if step == "wait":
+            return {"ok": True, "step": "wait"}
+        if not seen["plan_started"]:
+            return _assembled_without_pr(spec, started)
+        return _plan_ended(spec, started, seen["got"], step, ports)
     except PortError as exc:
         return {"ok": False, "step": step, "detail": str(exc)}
-    if step == "wait":
-        return {"ok": True, "step": "wait"}
-    return _plan_ended(spec, started, got)

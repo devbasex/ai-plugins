@@ -64,6 +64,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ndf.adapters.git import GitError
 from ndf.contracts import facts, limits, result
 from ndf.core import durable, loop
 from ndf.core.plan import steps as plan_steps
@@ -72,8 +73,9 @@ from ndf.progress import plan as table
 from ndf.progress.lane import launch, liveness, machine, rules
 from ndf import identity
 from ndf.progress.plan import deliver as delivery
-from ndf.progress.plan import idle, run_decide, run_order
+from ndf.progress.plan import idle, release_assemble, release_ports, run_decide, run_order
 from ndf.progress.plan.run_decide import (
+    Assemble,
     Assign,
     Complete,
     Deliver,
@@ -426,12 +428,13 @@ def observe(spec: dict[str, Any], spent: Sequence[str] = (), settled: Sequence[s
         merged = merged_rows(conn, view, rows)
         targets = _targets(view, rows, settled)
     found = probes(spec["repo"], spec["plan"])
+    release = release_assemble.observed_phase(view, Path(spec["cwd"]))
     if not targets:
-        return run_decide.with_merged(snapshot_of(view, rows, found, moved, spent), merged)
+        return run_decide.with_release(run_decide.with_merged(snapshot_of(view, rows, found, moved, spent), merged), release)
     # 生死の判定が受けた `ndf progress wait` の結果を子の ID ごとに残す（再開の指示の分類が使う。1 回の読み直しの中だけで使う）
     record: dict[str, Mapping[str, Any] | None] = {}
     snap = snapshot_of(view, rows, dataclasses.replace(found, sprint=_recording(found.sprint, record)), moved, spent)
-    snap = run_decide.with_merged(snap, merged)
+    snap = run_decide.with_release(run_decide.with_merged(snap, merged), release)
     return run_decide.with_recovery(snap, _recovering(spec, found, settled, targets, record))
 
 
@@ -849,12 +852,26 @@ def assign_idle(spec: dict[str, Any], issue: int, listed_seq: int, item_seq: int
         return {"ok": False, "detail": str(exc)}
 
 
+@durable.step
+def assemble_release(spec: dict[str, Any], batch: list[str]) -> dict[str, Any]:
+    """まとめたリリースの組み立てを 1 つ進める耐久ステップ（`release_assemble.advance_assembly`。#4304 の決定 11）。
+
+    外を呼ぶ口（`release_ports.real_ports`）を用意できなければ（設定・リモート・保存先を読めない）、何も書かずに失敗を返す（次の観測で
+    打ち直す）。世代ごとの組み立てのプランは、計画の記録の保存先（`record_dir`）の下に置く。"""
+    try:
+        found = release_ports.real_ports(spec, record_dir(Path(spec["cwd"]), spec["plan"]))
+    except (release_assemble.PortError, GitError) as exc:
+        return {"ok": False, "step": "start", "detail": str(exc)}
+    return release_assemble.advance_assembly(spec, batch, found)
+
+
 # リクエストと触る場所を扱う手（手の型 → 耐久ステップを打つ関数）
 _REQUEST_STEPS: dict[type, Callable[[dict[str, Any], Any], Any]] = {
     Withdraw: lambda spec, act: withdraw(spec, act.request, act.lane),
     Deliver: lambda spec, act: deliver(spec, act.request, act.lane, act.row, act.close),
     Release: lambda spec, act: release_touches(spec, act.lane, act.row, act.sprint_id, act.restore),
     Order: lambda spec, act: order_overlap(spec, act.request),
+    Assemble: lambda spec, act: assemble_release(spec, list(act.batch)),
 }
 
 

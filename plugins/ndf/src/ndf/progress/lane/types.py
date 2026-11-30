@@ -18,6 +18,8 @@ DONE_STATES = (COMPLETED, CANCELLED)
 WAITING_AFTER = "waiting_after"
 # まとめたリリースが止まったことを知らせるリクエストの種類。閉じると `ready` が指すリクエストの起動の記録が空に戻る
 RELEASE_STUCK = "release_stuck"
+# 起動の記録（`release_dispatched`）の `step` のうち、組み立ての起動の語。この記録は組み立ての開始の記録へ畳み、リクエストへは畳まない
+DISPATCH_ASSEMBLE = "assemble"
 # フェーズへの出入りの事象（#4050）。行がフェーズに入った・候補の全部が待った（レーン）と、待ちの知らせ（計画）
 ROW_ENTERED, ROW_HELD, LANE_HELD = "row_entered", "row_held", "lane_held"
 # 行の終わりの知らせ（計画。`row_ended` と同じトランザクションで書く。#4050）
