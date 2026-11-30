@@ -75,6 +75,7 @@ def test_versions_must_agree_between_manifests(tmp_path: Path) -> None:
 
 
 def test_ndf_settings_defaults_and_steps(tmp_path: Path) -> None:
+    init_repo(tmp_path)
     assert decl_mod.load(tmp_path) == decl_mod.NdfSettings()
     write_json(
         decl_mod.path_of(tmp_path),
@@ -98,6 +99,11 @@ def test_release_settings_are_read_from_the_working_directory_not_the_main_one(t
     assert decl_mod.path_of(linked) == linked / ".ndf" / "release.json"
     assert decl_mod.load(linked).changelog == "LINKED.md"
     assert decl_mod.load(main).changelog == "MAIN.md"
+
+
+def test_release_settings_outside_git_stop_instead_of_defaulting(tmp_path: Path) -> None:
+    with pytest.raises(decl_mod.NdfSettingsError):
+        decl_mod.load(tmp_path)
 
 
 def test_declared_step_failure_is_reported(tmp_path: Path) -> None:
@@ -460,6 +466,7 @@ def test_release_steps_parser_parses_and_requires_a_command() -> None:
 
 def test_ndf_settings_parse_reads_every_key(tmp_path: Path) -> None:
     """現状固定（_parse）: すべてのキーを読む。`undistributed` は既定（テストのファイルの表）へ足す形で、無ければ空。生の設定を `raw` に持つ。"""
+    init_repo(tmp_path)
     raw = {
         "version": 1,
         "steps": [{"name": "a", "stage": "verify", "command": ["echo", "{version}"], "writes": ["x"], "timeout_seconds": 5}],
@@ -479,6 +486,7 @@ def test_ndf_settings_parse_reads_every_key(tmp_path: Path) -> None:
 
 # NOTE: 現状固定。timeout_seconds に真偽の true を書くと 1 秒として通る（bool は int の一種）。直すなら別の変更で行う。
 def test_ndf_settings_parse_accepts_bool_timeout_as_number(tmp_path: Path) -> None:
+    init_repo(tmp_path)
     write_json(
         decl_mod.path_of(tmp_path), {"version": 1, "steps": [{"name": "a", "stage": "dev", "command": ["t"], "timeout_seconds": True}]}
     )
@@ -511,6 +519,7 @@ def test_ndf_settings_parse_accepts_bool_timeout_as_number(tmp_path: Path) -> No
 )
 def test_ndf_settings_parse_errors(tmp_path: Path, raw: dict, message: str) -> None:
     """現状固定（_parse）: 形の違う設定は、キーごとの文言の `NdfSettingsError`。"""
+    init_repo(tmp_path)
     write_json(decl_mod.path_of(tmp_path), raw)
     with pytest.raises(decl_mod.NdfSettingsError) as caught:
         decl_mod.load(tmp_path)
@@ -519,6 +528,7 @@ def test_ndf_settings_parse_errors(tmp_path: Path, raw: dict, message: str) -> N
 
 def test_ndf_settings_load_errors_name_the_file(tmp_path: Path) -> None:
     """現状固定（load）: 読めない・オブジェクトでない設定はファイルのパスを書いた `NdfSettingsError`。"""
+    init_repo(tmp_path)
     path = decl_mod.path_of(tmp_path)
     assert path == tmp_path / ".ndf" / "release.json"
     path.parent.mkdir(parents=True, exist_ok=True)

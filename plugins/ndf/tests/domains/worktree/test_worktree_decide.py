@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import git_sandbox
 import pytest
 import strategy_fixture
 
@@ -110,6 +111,7 @@ def _write(main: Path, name: str, data: object) -> None:
 
 
 def test_ndf_settings_absent_broken_and_local_overrides(tmp_path: Path) -> None:
+    git_sandbox.sh(tmp_path, "init", "-q")
     assert ndf_settings.load(tmp_path) is None
     _write(tmp_path, "worktree.json", {"version": 2})
     with pytest.raises(ndf_settings.NdfSettingsError):
@@ -136,6 +138,7 @@ def test_ndf_settings_reads_start_and_target_from_the_section(tmp_path: Path, ki
 
 
 def test_ndf_settings_strategy_stops_without_section_or_with_legacy_keys(tmp_path: Path) -> None:
+    git_sandbox.sh(tmp_path, "init", "-q")
     with pytest.raises(ndf_settings.NdfSettingsError, match="ndf project branch-strategy init"):
         ndf_settings.strategy(tmp_path)
     strategy_fixture.write(tmp_path, "docs")

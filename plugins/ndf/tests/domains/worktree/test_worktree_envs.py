@@ -105,6 +105,21 @@ def test_linked_worktree_settings_values_are_ignored(main_repo: Path, run_git: C
     assert any("echo main" in line for line in ran) and not any("echo worktree" in line for line in ran)
 
 
+def test_settings_are_loaded_from_the_main_directory_even_when_asked_from_a_linked_worktree(
+    main_repo: Path, run_git: Callable, tmp_path: Path
+) -> None:
+    _declare(main_repo, run_git, {"deps": {"run": ["echo main"]}})
+    wt = create.create(main_repo, "feat/l").path
+    (wt / ".ndf" / "worktree.json").write_text(json.dumps({"version": 99}), encoding="utf-8")
+    assert ndf_settings.load(wt).raw["deps"] == {"run": ["echo main"]}
+    (main_repo / ".ndf" / "worktree.json").unlink()
+    assert ndf_settings.load(wt) is None  # linked worktree にだけあるファイルは読まない
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    with pytest.raises(ndf_settings.NdfSettingsError):
+        ndf_settings.load(outside)
+
+
 def test_deps_fails_when_git_state_changes_or_path_escapes(main_repo: Path, run_git: Callable) -> None:
     _declare(main_repo, run_git, {"deps": {"run": ["echo x > tracked-by-mistake.txt"]}})
     wt = create.create(main_repo, "feat/e").path

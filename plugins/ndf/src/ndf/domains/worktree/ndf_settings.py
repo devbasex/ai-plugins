@@ -1,7 +1,7 @@
 """worktree の運用の設定（`.ndf/worktree.json` と個人設定 `.ndf/worktree.local.json`）を読む。
 
-設定はメインディレクトリから読む（どの worktree から打っても同じ設定になる）。保存先と名前は事実の表
-（`ndf-files` の `worktree`・`worktree-local` と `locations` の `ndf`）から引き、写さない。
+設定はメインディレクトリから読む（どの worktree から打っても同じ設定になる）。読む位置は、保存先の表の行
+（`ndf-files` の `worktree` の列 `main_keys`・`worktree-local` の保存先）から `core.places` が返す。
 
 - 共有設定が無ければ `None`（worktree の運用を使わないリポジトリ）。読めない・バージョンが違う・旧いブランチ戦略のキーが残れば
   `NdfSettingsError`（旧いキーは位置と移行のコマンドを理由に出す。`core.branch_strategy_legacy`）
@@ -22,9 +22,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf import identity
-from ndf.contracts import facts
 from ndf.core import branch_strategy as bs
 from ndf.core import branch_strategy_legacy as legacy
+from ndf.core import places
 from ndf.domains.worktree import atomic
 
 # 読める設定のバージョン
@@ -59,17 +59,20 @@ class NdfSettingsError(Exception):
     """共有設定が読めない（JSON でない・オブジェクトでない・バージョンが違う・値の形が違う）。"""
 
 
-def _file(row: str, main_dir: Path) -> Path:
-    location = facts.value("ndf-files", row, "location")
-    return main_dir / facts.value("locations", location, "path") / facts.value("ndf-files", row, "path")
-
-
 def shared_file(main_dir: Path) -> Path:
-    return _file("worktree", main_dir)
+    """共有設定を読む位置。求められなければ `NdfSettingsError`。"""
+    try:
+        return places.settings_path("worktree", main_dir)
+    except places.PlaceError as exc:
+        raise NdfSettingsError(str(exc)) from None
 
 
 def local_file(main_dir: Path) -> Path:
-    return _file("worktree-local", main_dir)
+    """個人設定を読む位置。求められなければ `NdfSettingsError`。"""
+    try:
+        return places.file_path("worktree-local", main_dir)
+    except places.PlaceError as exc:
+        raise NdfSettingsError(str(exc)) from None
 
 
 @dataclass(frozen=True)
