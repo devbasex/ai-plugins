@@ -1567,9 +1567,10 @@
     {
       "term": "worktree レジストリ",
       "context": "ndf-worktree",
-      "meaning": "割り当て・ポート・基準のタグ・公開の記録を持つ JSON（.git/ndf/worktree-registry.json）",
+      "meaning": "割り当て・ポート・基準のタグ・公開の記録を持つ JSON（<メインディレクトリ>/.ndf/var/worktree-registry.json）",
       "code": "registry",
-      "source": "docs/specifications/ndf-testenv-lock-and-registry.md"
+      "source": "docs/specifications/ndf-testenv-lock-and-registry.md",
+      "pending_source": "issues/issue-3500-4243-4244-design.md"
     },
     {
       "term": "ポーリング",
@@ -7360,8 +7361,9 @@
     {
       "term": "チェックアウトの保存先",
       "context": "ndf-code-structure",
-      "meaning": "<git の共通ディレクトリ>/<プラグイン名>/state/。どの worktree からも同じ所に解決し、ステートマシンの DB と実行のキーごとの耐久の記録とバックアップを置く（#1142 の作り直し）",
-      "source": "docs/specifications/ndf-next-terms-and-settings-renames.md"
+      "meaning": "<メインディレクトリ>/.ndf/var/state/。どの worktree からも同じ所に解決し、ステートマシンの DB と実行のキーごとの耐久の記録とバックアップを置く（#1142 の作り直し）",
+      "source": "docs/specifications/ndf-next-terms-and-settings-renames.md",
+      "pending_source": "issues/issue-3500-4243-4244-design.md"
     },
     {
       "term": "形の番号",
@@ -7973,6 +7975,13 @@
         "置き場"
       ],
       "code": "location"
+    },
+    {
+      "term": "機械の状態のディレクトリ",
+      "context": "ndf-workflow",
+      "meaning": "メインディレクトリの `.ndf/var/`。ステートマシン・ロック・worktree レジストリ・退避した worktree・リリース記録の共有・cross 系の作業場所を置く、追跡しないディレクトリ。作るときに中へ `*` だけの `.gitignore` を置く",
+      "source": "",
+      "pending_source": "issues/issue-3500-4243-4244-design.md"
     },
     {
       "term": "定義",
