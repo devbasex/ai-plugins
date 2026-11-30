@@ -139,3 +139,58 @@ def test_main_reports_every_escaping_link(tmp_path: Path, capsys) -> None:
         "- plugins/p/skills/a/references/r.md: link escapes plugin: ../../../../../docs/specifications/x.md",
         "- plugins/p/skills/b/SKILL.md: link escapes plugin: ../../../q.md",
     ]
+
+
+def test_git_listing_returns_tracked_and_untracked_under_plugins(tmp_path: Path) -> None:
+    """追跡中と未追跡の `plugins/` の下を相対パスで返す。無視と `plugins/` の外は含めず、消した追跡中のパスは残る。"""
+    git(tmp_path, "init", "-q")
+    write(tmp_path, ".gitignore", "ignored.md\n")
+    write(tmp_path, "plugins/p/tracked.md", "")
+    gone = write(tmp_path, "plugins/p/gone.md", "")
+    git(tmp_path, "add", ".")
+    gone.unlink()
+    write(tmp_path, "plugins/p/新しい 文書.md", "")
+    write(tmp_path, "plugins/p/ignored.md", "")
+    write(tmp_path, "docs/x.md", "")
+    assert sorted(chk._git_listing(tmp_path)) == ["plugins/p/gone.md", "plugins/p/tracked.md", "plugins/p/新しい 文書.md"]
+    assert chk.plugin_files(tmp_path) == [tmp_path / "plugins/p/tracked.md", tmp_path / "plugins/p/新しい 文書.md"]
+
+
+def test_git_listing_of_repository_without_plugins_is_empty_list(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q")
+    assert chk._git_listing(tmp_path) == []
+
+
+def test_git_listing_accepts_symlink_to_top_level(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    write(repo, "plugins/p/a.md", "")
+    git(repo, "init", "-q")
+    (tmp_path / "link").symlink_to(repo, target_is_directory=True)
+    assert chk._git_listing(tmp_path / "link") == ["plugins/p/a.md"]
+
+
+def test_git_listing_is_none_outside_top_level(tmp_path: Path) -> None:
+    """git の外と、作業ツリーの下のディレクトリは None（呼び出し側がディレクトリを辿る）。"""
+    assert chk._git_listing(tmp_path) is None
+    git(tmp_path, "init", "-q")
+    write(tmp_path, "sub/plugins/p/a.md", "")
+    assert chk._git_listing(tmp_path / "sub") is None
+
+
+@pytest.mark.parametrize("command", ["rev-parse", "ls-files"])
+@pytest.mark.parametrize("failure", ["nonzero", "oserror"])
+def test_git_listing_is_none_when_git_fails(tmp_path: Path, monkeypatch, command: str, failure: str) -> None:
+    git(tmp_path, "init", "-q")
+    write(tmp_path, "plugins/p/a.md", "")
+    real_run = subprocess.run
+
+    def fake_run(args, **kwargs):
+        if command not in args:
+            return real_run(args, **kwargs)
+        if failure == "oserror":
+            raise OSError("git を起動できない")
+        return subprocess.CompletedProcess(args, 128, stdout="plugins/p/a.md\0", stderr="fatal")
+
+    monkeypatch.setattr(chk.subprocess, "run", fake_run)
+    assert chk._git_listing(tmp_path) is None
+    assert chk.plugin_files(tmp_path) == [tmp_path / "plugins/p/a.md"]
