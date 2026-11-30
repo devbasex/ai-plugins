@@ -482,6 +482,7 @@ def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement
         "works": [],
         "deliveries": [],
         "merged": [],
+        "overlaps": [],
     }
     assert list(snap) == [
         "state",
@@ -505,6 +506,7 @@ def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement
         "works",
         "deliveries",
         "merged",
+        "overlaps",
     ]
 
 

@@ -69,10 +69,10 @@ from ndf.core import durable, loop
 from ndf.core.plan import steps as plan_steps
 from ndf.progress import command, lane, model, settings_roots, stages, store
 from ndf.progress import plan as table
-from ndf.progress.lane import launch, liveness, machine
+from ndf.progress.lane import launch, liveness, machine, rules
 from ndf import identity
 from ndf.progress.plan import deliver as delivery
-from ndf.progress.plan import idle, run_decide
+from ndf.progress.plan import idle, run_decide, run_order
 from ndf.progress.plan.run_decide import (
     Assign,
     Complete,
@@ -80,6 +80,7 @@ from ndf.progress.plan.run_decide import (
     Done,
     Launch,
     Observe,
+    Order,
     Policy,
     Recovered,
     Release,
@@ -379,7 +380,8 @@ def snapshot_of(
     snap = run_decide.with_idle(snap, items, view.idle.idle_seq, free, _relist(view, now or datetime.now(UTC)), assigned)
     snap = run_decide.with_stalls(snap, got.stalls, got.unknown, got.judged, got.relaunch)
     snap = run_decide.with_stall_requests(snap, stall_requests)
-    snap = run_decide.with_progress(snap, deliveries)
+    overlaps = [r.key for r in view.open_requests() if r.body.get("kind") == rules.TOUCHES_OVERLAP]
+    snap = run_decide.with_progress(snap, deliveries, overlaps)
     return run_decide.with_halts(snap, _halts(view, rows, found))
 
 
@@ -725,6 +727,13 @@ def release_touches(spec: dict[str, Any], lane_name: str, row: str, sprint_id: s
         return write_release(conn, spec["plan_id"], Release(lane_name, row, sprint_id, restore))
 
 
+@durable.step
+def order_overlap(spec: dict[str, Any], request: str) -> dict[str, Any] | None:
+    """重なりの知らせに既定の順序を付ける耐久ステップ（`run_order.write_order`）。"""
+    with _conn(spec) as conn:
+        return run_order.write_order(conn, spec["plan_id"], request)
+
+
 def _relaunch(spec: dict[str, Any], lane_name: str, row: str, first: str) -> dict[str, Any]:
     """動いているレーンの続きの起動（`launch_lane` の続きの分岐と同じ形）を、最初の入力 `first` で打つ。行を始めた起動の席を使い、
     登録簿に席が無ければ起動の許可を通して席の指定を外して打ち直す。"""
@@ -840,7 +849,18 @@ def assign_idle(spec: dict[str, Any], issue: int, listed_seq: int, item_seq: int
         return {"ok": False, "detail": str(exc)}
 
 
+# リクエストと触る場所を扱う手（手の型 → 耐久ステップを打つ関数）
+_REQUEST_STEPS: dict[type, Callable[[dict[str, Any], Any], Any]] = {
+    Withdraw: lambda spec, act: withdraw(spec, act.request, act.lane),
+    Deliver: lambda spec, act: deliver(spec, act.request, act.lane, act.row, act.close),
+    Release: lambda spec, act: release_touches(spec, act.lane, act.row, act.sprint_id, act.restore),
+    Order: lambda spec, act: order_overlap(spec, act.request),
+}
+
+
 def _perform(spec: dict[str, Any], act: run_decide.Act) -> Done:
+    if type(act) in _REQUEST_STEPS:
+        return Done(act, _REQUEST_STEPS[type(act)](spec, act))
     if isinstance(act, Observe):
         return Done(act, observe(spec, list(act.spent), list(act.settled)))
     if isinstance(act, Launch):
@@ -853,12 +873,6 @@ def _perform(spec: dict[str, Any], act: run_decide.Act) -> Done:
     if isinstance(act, Report):
         notice = {**dataclasses.asdict(act), "facts": [list(f) for f in act.facts]}
         return Done(act, report(spec, notice))
-    if isinstance(act, Withdraw):
-        return Done(act, withdraw(spec, act.request, act.lane))
-    if isinstance(act, Deliver):
-        return Done(act, deliver(spec, act.request, act.lane, act.row, act.close))
-    if isinstance(act, Release):
-        return Done(act, release_touches(spec, act.lane, act.row, act.sprint_id, act.restore))
     if isinstance(act, Sleep):
         durable.recv(TOPIC_WAKE, act.seconds)
         return Done(act)
