@@ -20,8 +20,10 @@
 | `src/ndf/progress/lane/__init__.py` | `move_seat`・`record_answer`・`_begin_locked` |
 | `src/ndf/progress/lane/machine.py` | `lanes_of` |
 | `src/ndf/progress/lane/liveness.py` | `gate_question`・`judge`・`judge_lanes`・`classify` |
-| `src/ndf/progress/plan/run.py` | `snapshot_of`・`_seat_items`・`_work_of`・`launch_lane`・`_reseat`・`_same_trial`・`_rebuilt`・`_confirm_seat`・`vacate_lane`・`settle_seat` |
-| `src/ndf/progress/plan/run_decide.py` | `Vacate`・`Settle`・`Launch.seat`／`stops`・`Snapshot` の 3 項目・`with_seats`・`_seated`・`_launches`・`_recoveries`・`_candidates`・`_rank`・`_after_launch`・`_fail` |
+| `src/ndf/progress/lane/launch.py` | `sprint_wait` の時間切れ |
+| `contracts/limits/relay.lanes-ask-gate.json` | 新設（20 秒） |
+| `src/ndf/progress/plan/run.py` | `snapshot_of`・`observe`・`_regates`・`_seat_items`・`_work_of`・`launch_lane`・`_reseat`・`_same_trial`・`_rebuilt`・`_confirm_seat`・`vacate_lane`・`settle_seat` |
+| `src/ndf/progress/plan/run_decide.py` | `Vacate`・`Settle`・`Launch.seat`／`regate`／`stops`・`Snapshot` の 4 項目・`with_seats`・`with_regates`・`_seated`・`_launches`・`_recoveries`・`_candidates`・`_rank`・`_after_launch`・`_fail` |
 | `src/ndf/progress/plan/__init__.py` | `ask_request`・`_row_item` |
 | `src/ndf/progress/plan/cli.py` | `_read_gate`・`_cmd_question`・`_cmd_answered`（`--gate`） |
 | `src/ndf/progress/run_view.py` | `_border_pick` |
@@ -63,10 +65,10 @@
 - **進め方:** 失敗するテスト（状態ごとの生死の種類・返却済みの行の再開の指示は、中止でも next 待ちでもなければ `done`・`ndf lanes status` の `seat`）→ 通す最小実装 → 整理
 
 ### Task 5: 承認の回答とリクエストに質問の id を載せる
-- **対象ファイル:** `src/ndf/domains/relay/signals.py`・`src/ndf/progress/plan/cli.py`・`src/ndf/progress/plan/__init__.py`・`src/ndf/progress/lane/__init__.py`・`src/ndf/progress/gate/release.py`・`docs/contracts/commands.md`・`tests/domains/relay/test_relay_wrapper_question.py`・`tests/progress/test_plan.py`・`tests/progress/test_manual_gate.py`
-- **変更内容:** `write_question` の `source`・`_read_gate`・`ndf lanes question` と `ask_request` の `gate`・`ndf lanes answered --gate` と `record_answer`・`_record_and_send` の `gate`（決定 5）。待ち上限 `relay.lanes-ask` に対する `ndf progress wait` の所要を測って PR に書く
+- **対象ファイル:** `src/ndf/domains/relay/signals.py`・`src/ndf/progress/plan/cli.py`・`src/ndf/progress/plan/__init__.py`・`src/ndf/progress/lane/__init__.py`・`src/ndf/progress/gate/release.py`・`src/ndf/progress/lane/launch.py`・`contracts/limits/relay.lanes-ask-gate.json`・`docs/contracts/commands.md`・`tests/domains/relay/test_relay_wrapper_question.py`・`tests/progress/test_plan.py`・`tests/progress/test_manual_gate.py`
+- **変更内容:** `write_question` の `source`・`_read_gate`・`ndf lanes question` と `ask_request` の `gate`・`ndf lanes answered --gate` と `record_answer`・`_record_and_send` の `gate`（決定 5）。`_read_gate` の `ndf progress wait` には時間切れ `relay.lanes-ask-gate`（20 秒）を付ける。所要を測って PR に書く
 - **満たす受け入れ条件:** 4085:2・4091:4
-- **進め方:** 失敗するテスト（承認ゲートの質問だけがリクエストに `gate` を持つ・`--gate` が事象に載り、省けば今と同じ・外のオーガナイザーのファイルの項目は変わらない）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（承認ゲートの質問だけがリクエストに `gate` を持つ・`--gate` が事象に載り、省けば今と同じ・外のオーガナイザーのファイルの項目は変わらない・時間切れでも `gate` なしのリクエストが開く）→ 通す最小実装 → 整理
 
 ### Task 6: 返却済みの行を、上限の判定を通して取り直す
 - **対象ファイル:** `src/ndf/progress/plan/run.py`・`src/ndf/progress/plan/run_decide.py`・`tests/progress/test_plan_run_seat.py`
@@ -82,9 +84,9 @@
 
 ### Task 8: 待つ行のラッパーを止めてシートを返す
 - **対象ファイル:** `src/ndf/progress/plan/run.py`・`src/ndf/progress/plan/run_decide.py`・`tests/progress/test_plan_run_seat.py`・`tests/progress/test_plan_run.py`
-- **変更内容:** `Vacate`・`vacate_lane`・`_seat_items` の `vacates`・`snapshot_of` の `ndf progress wait` の結果の受け渡し・`_after_launch`／`_fail` の `Vacate` の扱い（決定 2・6）。観測の結果に質問の id が載ることを、承認ゲートで返す試験で確かめる（設計書の「未確認のまま残ること」）
+- **変更内容:** `Vacate`・`vacate_lane`・`_seat_items` の `vacates`・`snapshot_of` の `ndf progress wait` の結果の受け渡し・`_after_launch`／`_fail` の `Vacate` の扱い・出し直しの起動（`_regates`・`with_regates`・`Launch.regate`）（決定 2・6・11）。観測の結果に質問の id が載ることを、承認ゲートで返す試験で確かめる（設計書の「未確認のまま残ること」）
 - **満たす受け入れ条件:** 4085:3・4091:1・4091:2・4091:3
-- **進め方:** 失敗するテスト（T1 の後・停止の後で止めて打ち直す・`registered: true, running: false` は動いていない・停止が尽きると `halt_failed` を 1 回・上限 1 で A が返して B が取り直し C は待つ・設計書の「落ちた場所ごとの続き方」の 9 行がそろう）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（T1 の後・停止の後で止めて打ち直す・`registered: true, running: false` は動いていない・停止が尽きると `halt_failed` を 1 回・上限 1 で A が返して B が取り直し C は待つ・承認の質問が回答の無いまま差し戻されると 1 回だけ起動し直し、回答があれば起動しない・設計書の「落ちた場所ごとの続き方」の 9 行がそろう）→ 通す最小実装 → 整理
 
 ### Task 9: 手順書と確定仕様をシートの状態に合わせる
 - **対象ファイル:** `skills/development-workflow/references/parallel.md`・`skills/development-workflow/references/parallel-checks.md`・`docs/specifications/ndf-parallel-machine-plan-limit.md`（根）・`docs/specifications/ndf-parallel-plan-phases-and-idle-list.md`（根）・`docs/specifications/ndf-parallel-resume-lost-lanes.md`（根）
@@ -136,7 +138,7 @@
 | #4091 は、中継を別のプラグインへ分ける設計（#4171 https://github.com/devbasex/ai-plugins/issues/4171 ）まで進めないという利用者の決定（2026-11-22）がある | 設計承認ゲートで保留を解くかを確かめる（設計書の「実装の前に承認で確かめること」）。解かなければ、どの単位も流さない |
 | 手動の `ndf relay restart` が数える行を読む変更（#4044 https://github.com/devbasex/ai-plugins/issues/4044 ）は 2026-11-30 時点で開いている。先に入れると、ラッパーの落ちたシートありのレーンを手動の再起動が数えないまま返却が有効になる | #4044 が入るまで、この課題の実装を main へマージしない。別の課題の単位なので、単位のファイルの依存には書けない |
 | 起動の途中で一覧に載る前のラッパーを数えず、上限を超えうる（決定 8） | 設計承認ゲートで受け入れるかを確かめる。塞ぐのは #4103 |
-| `ndf lanes question` が打つ `ndf progress wait` が、待ち上限 30 秒を超えるとリクエストが開かない | Task 5 で所要を測る。超えるなら、扱いは設計の判断へ戻す |
+| `ndf lanes question` が打つ `ndf progress wait` が時間切れ（20 秒）を超えると、その質問では行がシートを返さない | リクエストは `gate` なしで開く。Task 5 で所要を測り、超えることが多ければ設計の判断へ戻す |
 
 ## 完了の定義
 

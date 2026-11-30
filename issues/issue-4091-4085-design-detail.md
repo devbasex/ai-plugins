@@ -9,6 +9,7 @@
 ```text
 plugins/ndf/
 ├── contracts/workflow/progress.json        # 事象 row_seat
+├── contracts/limits/relay.lanes-ask-gate.json*  # ndf lanes question が質問の id を読む時間切れ
 ├── docs/contracts/commands.md              # ndf lanes status の seat・ndf lanes answered の --gate
 └── src/ndf/
     ├── progress/lane/
@@ -17,9 +18,10 @@ plugins/ndf/
     │   ├── rules.py                        # GateNow*・gate_request*・seat_wait*
     │   ├── __init__.py                     # SeatMove*・move_seat*・record_answer・_begin_locked
     │   ├── machine.py                      # lanes_of
-    │   └── liveness.py                     # gate_question*・judge・judge_lanes・classify
+    │   ├── liveness.py                     # gate_question*・judge・judge_lanes・classify
+    │   └── launch.py                       # sprint_wait の時間切れ
     ├── progress/plan/
-    │   ├── run.py                          # snapshot_of・launch_lane・vacate_lane*・settle_seat*
+    │   ├── run.py                          # snapshot_of・observe・_regates*・launch_lane・vacate_lane*・settle_seat*
     │   ├── run_decide.py                   # Vacate*・Settle*・Launch.seat・手の並び
     │   ├── __init__.py                     # ask_request・_row_item
     │   └── cli.py                          # answered --gate・question の前処理
@@ -34,14 +36,16 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- |
 | `contracts/workflow/progress.json` | 変更 | 事象 `row_seat`（`level: lane`・`actors: ["workflow"]`・`scope: row`・`from: ["running"]`）を足す | — | — | — |
 | `docs/contracts/commands.md` | 変更 | コマンドの約束を合わせる | — | — | — |
+| `contracts/limits/relay.lanes-ask-gate.json` | 新設 | `ndf lanes question` が質問の id を読む時間切れ（20 秒。`read_by` は `ndf.progress.plan.cli`） | — | — | — |
+| `src/ndf/progress/lane/launch.py` | 変更 | 待ちの読み取りに時間切れを渡せるようにする | 無し | `launch` | `sprint_wait`（変更） |
 | `src/ndf/progress/lane/types.py` | 変更 | シートの状態の型と、数えるかの規則を持つ | 無し | `Seat`・`LaneRow` | `LaneRow.counted`（新設） |
 | `src/ndf/progress/lane/fold.py` | 変更 | 事象を畳み込む | `types` | `fold` | `_row_from`（変更） |
 | `src/ndf/progress/lane/rules.py` | 変更 | シートを返す理由を決める | `types` | `GateNow`・`rules` | `gate_request`・`seat_wait`（新設） |
 | `src/ndf/progress/lane/__init__.py` | 変更 | 遷移を照らして書く | `fold`・`rules` | `SeatMove`・`lane` | `move_seat`（新設）・`record_answer`・`_begin_locked`（変更） |
 | `src/ndf/progress/lane/machine.py` | 変更 | 数える行を `counted` にする | `types` | `machine` | `lanes_of`（変更） |
 | `src/ndf/progress/lane/liveness.py` | 変更 | シートの状態で生死と指示の分類を読む | `types` | `Materials`・`liveness` | `gate_question`（新設）・`judge`・`judge_lanes`・`classify`（変更） |
-| `src/ndf/progress/plan/run.py` | 変更 | 観測と、シートを動かす耐久ステップ | `lane`・`run_decide` | `run` | `vacate_lane`・`settle_seat`（新設）・`snapshot_of`・`launch_lane`（変更） |
-| `src/ndf/progress/plan/run_decide.py` | 変更 | シートの状態で手を選んで並べる | `lane` | `Vacate`・`Settle`・`Launch`・`Snapshot` | `with_seats`（新設）・`_launches`・`_recoveries`・`_candidates`・`_after_launch`・`_fail`（変更） |
+| `src/ndf/progress/plan/run.py` | 変更 | 観測と、シートを動かす耐久ステップ | `lane`・`run_decide` | `run` | `vacate_lane`・`settle_seat`・`_regates`（新設）・`snapshot_of`・`observe`・`launch_lane`（変更） |
+| `src/ndf/progress/plan/run_decide.py` | 変更 | シートの状態で手を選んで並べる | `lane` | `Vacate`・`Settle`・`Launch`・`Snapshot` | `with_seats`・`with_regates`（新設）・`_launches`・`_recoveries`・`_candidates`・`_after_launch`・`_fail`（変更） |
 | `src/ndf/progress/plan/__init__.py` | 変更 | リクエストの `gate` と状態の `seat` | `lane` | `plan` | `ask_request`・`_row_item`（変更） |
 | `src/ndf/progress/plan/cli.py` | 変更 | `--gate` と、質問の id を読む前処理 | `plan`・`lane` | `cli` | `_read_gate`（新設）・`_cmd_question`・`_cmd_answered`（変更） |
 | `src/ndf/progress/run_view.py` | 変更 | 待ちの戻り値をそのまま返す | 無し | `run_view` | `_border_pick`（変更） |
@@ -208,13 +212,14 @@ plugins/ndf/
 | `_cmd_question` | `src/ndf/progress/plan/cli.py` | 変更 | 変えない | `a.gate` を `ask_request` へ渡す |
 | `ask_request` | `src/ndf/progress/plan/__init__.py` | 変更 | `(conn, pid: str, wrapper: str, question: dict[str, Any], gate: Optional[str] = None) -> tuple[str, bool]` | `gate` があればリクエストの本文に載せる |
 | `_cmd_answered` | `src/ndf/progress/plan/cli.py` | 変更 | 変えない | `--gate`（任意）を `record_answer` へ渡す |
+| `sprint_wait` | `src/ndf/progress/lane/launch.py` | 変更 | `(sprint_id: str, run=None, timeout: Optional[float] = None) -> Optional[dict]` | `timeout` を起動の口へ渡し、超えたら（`subprocess.TimeoutExpired`）None を返す。省けばこれまでと同じ |
 | `_record_and_send` | `src/ndf/progress/gate/release.py` | 変更 | 変えない | 計画へ開くリクエストの本文に `gate: q.id` を足す |
 | `_row_item` | `src/ndf/progress/plan/__init__.py` | 変更 | 変えない | 実行中のスプリントの行に `seat`（`status` と、返却中・返却済みなら `wait`）を足す |
 
 - `_read_gate`
   - 事前条件: `_BEFORE["question"]` に置き、DB のトランザクションの外で打つ（`ndf progress wait` が同じ DB を開くため）
   - 事後条件: 区分が `ndf-gate:1` か `ndf-gate:2` で、ラッパーのレーンに実行中の行があり、`gate_question` が値を返せば `a.gate` はその値。ほかは None
-  - 副作用: 質問のファイルと DB を読み、`launch.sprint_wait` で `ndf progress wait <ID> --timeout 0` を打つ
+  - 副作用: 質問のファイルと DB を読み、`launch.sprint_wait` で `ndf progress wait <ID> --timeout 0` を打つ。時間切れは `limits.seconds("relay.lanes-ask-gate")`（20 秒）で、中継の上限 `relay.lanes-ask`（30 秒）より短い
 - `_record_and_send` は、`_request_fields` を変えない。`_request_fields` は外のオーガナイザーへ出すファイルの中身でもあり、`external.request_body` が表に無い項目を断るためである。`gate` は計画へ開く本文を組む行だけで足す
 
 ### 異常系の処理
@@ -223,14 +228,14 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `_read_gate` | 計画・レーン・実行中の行を引けない、待ちの結果を読めない | 計画の外の名前・DB の停止・提示の重なり | `_read_gate` | 既定値（`gate` なし）で続ける | リクエストはこれまでどおり開く | その行は返さず数え続ける |
 | `_read_gate` | 質問のファイルを読めない | 壊れた `question.json` | `_read_question` | 呼び出し元へ返す | これまでと同じ `PlanInputError` | 打ち直せる |
-| `_read_gate` | 待ち上限 `relay.lanes-ask`（30 秒）を超える | `ndf progress wait` が承認資料の作成と GitHub の読み取りに時間を使う | ラッパーの `subcommand.call` | 呼び出し元へ返す | これまでと同じ「載せられなかった理由」 | 計画へのリクエストが開かない。実装で所要を測る |
+| `_read_gate` | `ndf progress wait` が `relay.lanes-ask-gate`（20 秒）を超える | 承認資料の作成と GitHub の読み取りに時間を使う | `launch.sprint_wait` が None を返す | 打ち切り、既定値（`gate` なし）で続ける | 出さない。リクエストはこれまでどおり開く | その行は返さず数え続ける |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `write_question` | `source` が残る | `metadata` の無い質問は `source` を持たない | `metadata` がオブジェクトでなくても書ける |
-| `_read_gate` | 承認ゲートの質問で id を置く | `ndf-ask:` の質問は `ndf progress wait` を打たない | 実行中の行が無ければ None |
+| `_read_gate` | 承認ゲートの質問で id を置く | `ndf-ask:` の質問は `ndf progress wait` を打たない | 実行中の行が無ければ None。時間切れ（差し替えた起動の口が `TimeoutExpired` を投げる）は None で、リクエストは開く |
 | `_cmd_question`・`ask_request` | 本文に `gate` が載る | None なら項目を持たない | 同じ質問の 2 回目は開いたリクエストを使う |
 | `_cmd_answered` | `--gate` が事象に載る | 省けばこれまでと同じ | 計画の外は断る |
 | `_record_and_send` | 計画のリクエストに `gate` が載る | 外のオーガナイザーのファイルの項目は変わらない | — |
@@ -245,6 +250,8 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `snapshot_of` | `src/ndf/progress/plan/run.py` | 変更 | 変えない | スナップショットに `seats`・`vacates`・`settles` を載せる |
+| `_regates` | `src/ndf/progress/plan/run.py` | 新設 | `(spec, view, rows, found: liveness.Probes) -> list` | 承認の質問が回答の無いまま無くなった返却済みの行を（レーン, 行, スプリント, `seq`, 質問の id）で返す |
+| `observe` | `src/ndf/progress/plan/run.py` | 変更 | 変えない | 動いている・区切りで止めた計画で、`_regates` の結果をスナップショットへ載せる（`run_decide.with_regates`） |
 | `_seat_items` | `src/ndf/progress/plan/run.py` | 新設 | `(view, rows, found: Optional[Probes], outputs: Mapping[str, Any]) -> tuple[list, list, list]` | 観測の 3 つの並びを作る |
 | `_work_of` | `src/ndf/progress/plan/run.py` | 変更 | 変えない | `Materials.vacated` に行の状態を渡す |
 | `vacate_lane` | `src/ndf/progress/plan/run.py` | 新設（耐久ステップ） | `(spec: dict, act: dict) -> dict` | T1・T3・T2 を打つ |
@@ -255,7 +262,12 @@ plugins/ndf/
 | `_same_trial` | `src/ndf/progress/plan/run.py` | 新設 | `(row: LaneRow, act: Launch) -> bool` | `act.seat > 0 and row.seat.launch == act.key and row.seat.since > act.seat` を返す |
 | `_rebuilt` | `src/ndf/progress/plan/run.py` | 新設 | `(seat: Seat) -> dict` | 確定した遷移の `cause` から起動の結果を作り直す |
 
-- `snapshot_of`: `found.sprint` を `_recording` で包んでから生死を判定し、受けた結果を `_seat_items` へ渡す。承認ゲートの質問のために `ndf progress wait` を打ち足さない
+- `snapshot_of`: `found.sprint` を `_recording` で包んでから生死を判定し、受けた結果を `_seat_items` へ渡す。`vacates` の承認ゲートの質問のために `ndf progress wait` を打ち足さない
+- `_regates`（設計書の「出し直しの起動」）
+  - 対象: 実行中のスプリントの行で、返却済み・`seat.wait` が `gate:<Q>`・`awaiting_next` でないもの。中止した計画では空を返す
+  - 手順: `found.sprint(sid)`（`ndf progress wait <ID> --timeout 0`）を打ち、その後でスプリントの記録を読む。順を逆にすると、この呼び出しが起こした差し戻し（`present` → `_restart`）を次の観測まで見落とす。`judge_lanes` はシートありでない行を読まないので、行ごとに 1 回である
+  - 事後条件: 次の 3 つがそろう行だけを返す。`store.is_live` が偽。記録に `gate_id == Q` の事象 `answered`（`run.ANSWERED`）が無い。`run.decide` の手が `GATE` でないか、`gate_question` が None でも Q でもない値を返す
+  - 記録を読めなければ返さない（次の観測で読み直す）。`progress/run` の読み取りだけを使い、`progress/gate` は import しない
 - `_seat_items`
   - `seats`: 実行中のスプリントの行の（レーン, 行, スプリント, `status`, `seq`）
   - `vacates`: `seat_wait` が値を返す行と、一覧で動いている返却中の行の（レーン, 行, スプリント, `seq`, `wait`, `request`）。返却中の行の `wait`・`request` は `seat` の値
@@ -327,6 +339,7 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
+| `_regates` | スプリントの記録を開けない・読めない | DB の停止 | `command.STOPPABLE`・`OSError` | 既定値（その行を返さない） | 出さない | 次の観測で読み直す |
 | `_seat_items` | 一覧を読めない | `ndf relay ls` の失敗 | `found.wrappers()` | 既定値（返却中・取り直し中に手を出さない）で続ける | 出さない | 行は数え続け、次の観測で読み直す |
 | `vacate_lane` | ラッパーを止められない | `ndf relay stop` の失敗 | `launch.stop` の結果 | 再試行（手のキーで数える） | 回数が尽きたら `halt_failed` のリクエストを 1 回 | 行は返却中のまま数える。人が止めれば `Settle` が T2 を書く |
 | `vacate_lane`・`settle_seat` | 一覧を読めない・状態が違う | 同上・古い手 | 各手順 | 呼び出し元へ `stale` | 出さない | 失敗に数えない。次の観測で打ち直せる |
@@ -355,6 +368,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `snapshot_of`・`_seat_items` | 返す理由のある行が `vacates` に載る | `registered: true, running: false` の行は動いていない扱い。返却中・取り直し中が無ければ一覧を読み足さない | 一覧を読めなければ `settles` が空 |
 | `_work_of` | 返却済みの行の指示が `done` | — | — |
+| `_regates` | 差し戻された行と、待ちが別の質問の id になった行を返す | Q の回答が記録にある・Q を待ったまま（提示の競合で `gate` でない結果が返る場合を含む）・工程を流す作業が動いている行は返さない | 記録を読めなければ返さない。中止した計画は空 |
 | `vacate_lane` | T1 → 停止 → T2 | T1 の後・停止の後で止めて打ち直しても進む | 停止の失敗・一覧が None は返却中のまま |
 | `settle_seat` | 表の 5 行 | 同じ手の 2 回目は `stale` | — |
 | `_confirm_seat` | 動いていれば `seated`、いなければ `vacated` | — | 読めなければ書かない |
@@ -367,13 +381,14 @@ plugins/ndf/
 
 ## 判断（`plan/run_decide`）
 
-満たす決定: 決定 2・3・6・10、受け入れ条件 #4091-2・#4091-6、S5
+満たす決定: 決定 2・3・6・10・11、受け入れ条件 #4091-2・#4091-6、S5
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `with_seats` | `src/ndf/progress/plan/run_decide.py` | 新設 | `(snap: dict, seats, vacates, settles) -> dict` | スナップショットへ 3 つの並びを載せる |
+| `with_regates` | `src/ndf/progress/plan/run_decide.py` | 新設 | `(snap: dict, regates) -> dict` | スナップショットへ `regates` を載せる |
 | `_seated` | `src/ndf/progress/plan/run_decide.py` | 新設 | `(snap: Snapshot, act: Launch) -> Optional[Launch]` | 続きの手を、出さないか、`seat` を持つ手にする |
 | `_launches` | `src/ndf/progress/plan/run_decide.py` | 変更 | `(snap: Snapshot) -> list[Launch \| Vacate \| Settle]` | `Vacate`・`Settle` を足し、続きの手を `_seated` へ通す |
 | `_recoveries` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない | 起動し直しを `_seated` へ通す |
@@ -382,14 +397,15 @@ plugins/ndf/
 | `_after_launch` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない（`act` は `Launch \| Vacate`） | `stale` を失敗に数えず、`Vacate` を止める手と同じに扱う |
 | `_fail` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない（同上） | `Vacate` の尽きた失敗を `final`・`halt_failed` にする |
 
-- `_seated`: 行が返却中・取り直し中か、`vacates` に載れば None。目標の再設定（`goal` があり `recovery` でない）は、シートありでなければ None。返却済みなら `seat=<観測の seq>`。`seats` に無いスプリントはそのまま返す
+- `_seated`: 行が返却中・取り直し中か、`vacates` に載れば None。目標の再設定（`goal` があり `recovery` でない）は、シートありでなければ None。返却済みなら `seat=<観測の seq>`。`seats` に無いスプリントはそのまま返す。出し直しの起動（`regate` がある）は目標の再設定の条件に当てない
+- 出し直しの起動: `_launches` は `regates` の各行から `Launch(lane, row, goal=sid, regate=Q, seat=seq)` を作る。キーは `regate:<sid>:<Q>`。`_candidates` は `recovery` と同じく `_relaunchable`（目標の再設定の回数）を当てず、失敗の回数と打ち切りは `_fail` がキーで数える。`_of_work` は `regate:<sid>:` で始まるキーもそのスプリントの続きの起動に数える。入力は `first_input` の `goal` の分岐（`launch.goal_prompt`）をそのまま使う
 - `_launches`: 行を始める手と止める手は変えない。`_cancels_given_up` と `_candidates` の絞り込みは、`cancel`・`sprint` を `Launch` の手だけから読む
 - `_after_launch`: 結果が `stale` なら `tried` に足すだけにする（`waiting` と同じ）。`act.stops` の手は `history` と `started` に入れない
 - `Settle` の結果は、`decide` が `tried` に足して `_after_observe` へ進むだけである。`launched` にも失敗にも数えず、打ち切らない
 - `_expire_launched` は変えない。`_launches` に残る `Vacate` と続きの手のキーを、これまでと同じ期限で数える。`_expiry_reason` は `act.stops` で文面を選ぶ
 - `decide`・`_perform` は、`Vacate` を `vacate_lane`、`Settle` を `settle_seat` へ分ける。`Act` に 2 つの型を足す
 
-前の版が記録したスナップショットには `seats`・`vacates`・`settles` が無い。空で補うと、手の並びはこれまでと同じになる。そのため、途中の耐久ワークフローを回復しても呼び出しの順は変わらず、`durable.FORMAT` は上げない。
+前の版が記録したスナップショットには `seats`・`vacates`・`settles`・`regates` が無い。空で補うと、手の並びはこれまでと同じになる。そのため、途中の耐久ワークフローを回復しても呼び出しの順は変わらず、`durable.FORMAT` は上げない。
 
 ### 内部のデータと定数
 
@@ -398,8 +414,9 @@ plugins/ndf/
 | `Vacate`（`lane`・`row`・`sprint`・`seq`・`wait`・`request`） | 手の型。`key` は `vacate:<レーン>/<行>:<wait>`、`stops` は真、`halt`・`recovery` は偽 | `run_decide.py` | — |
 | `Settle`（`lane`・`row`・`sprint`・`seq`） | 手の型。`key` は `settle:<レーン>/<行>:<seq>`、`halt`・`recovery`・`stops` は偽 | `run_decide.py` | — |
 | `Launch.seat` | 欄（キーに入れない） | `run_decide.py` | `0` |
+| `Launch.regate` | 欄（値があればキーは `regate:<goal>:<regate>`） | `run_decide.py` | `None` |
 | `Launch.stops` | 性質（`halt` を返す） | `run_decide.py` | — |
-| `Snapshot.seats`・`vacates`・`settles` | 欄 | `run_decide.py` | 空の並び |
+| `Snapshot.seats`・`vacates`・`settles`・`regates` | 欄 | `run_decide.py` | 空の並び |
 
 ### 異常系の処理
 
@@ -414,6 +431,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `with_seats` | 3 つの並びが載る | 並びの無いスナップショットはこれまでと同じ手の列 | — |
+| `with_regates`・`_launches` | `regates` の行に `regate:` のキーの手が 1 つ出る | 起動できて行がシートありになれば手は出ない | 起動の失敗は同じキーで数え、尽きると `launch_failed` |
 | `_seated` | 返却済みの手が `seat` を持つ | `vacates` に載る行は None | 返却中・取り直し中は None |
 | `_launches`・`_recoveries` | `Vacate`・`Settle` が出る | 取り直した直後も同じキー | 返却中の行に再開の指示の起動し直しが出ない |
 | `_candidates`・`_rank` | 止める手 → シートを空ける手 → 返却済みの行の手 → 新しい行の開始 | 同じ順位の中は今の並び | — |
