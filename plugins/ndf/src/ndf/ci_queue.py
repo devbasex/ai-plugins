@@ -290,10 +290,15 @@ def await_queue(w: Waiting, entry_at: Optional[str], requeued: bool, deadline: O
     return _left(w, entry_at, requeued, until)
 
 
+def _records(w: Waiting) -> tuple[Sequence[Authored], merge_approval.QueueRecords]:
+    """PR のコメントを読み、自分のキューの記録を取り出す。"""
+    seen = w.hub.comments(w.pull.number)
+    return seen, merge_approval.queue_records_of(seen, w.viewer.account_id)
+
+
 def _expired(w: Waiting, entry_at: Optional[str]) -> dict:
     """通算の期限に当たった。自分が結び付けた項目だけを外し、外せて再投入の回数が残れば `--requeue` を返す。"""
-    seen = w.hub.comments(w.pull.number)
-    records = merge_approval.queue_records_of(seen, w.viewer.account_id)
+    _, records = _records(w)
     entry = merge_approval.entry_binding(records, entry_at)
     dequeue: Optional[str] = None
     if entry is not None and entry.approval != w.bound.approval:
