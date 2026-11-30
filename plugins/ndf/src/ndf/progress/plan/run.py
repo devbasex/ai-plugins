@@ -683,7 +683,11 @@ def assign_idle(spec: dict[str, Any], issue: int, listed_seq: int, item_seq: int
 def observe_touches(spec: dict[str, Any]) -> dict[str, Any]:
     """レーンの触る場所の観測を 1 周打つ耐久ステップ（`touches.observe_cycle`）。かかった秒数 `elapsed` を足して返す。"""
     started = time.monotonic()
-    out = touches.observe_cycle(spec, touches.memory_of(spec["plan_id"]))
+    try:
+        out = touches.observe_cycle(spec, touches.memory_of(spec["plan_id"]))
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 観測の失敗でレーンの起動と生死の判定を止めない
+        print(f"ndf lanes: 触る場所の観測を打ち切った: {type(exc).__name__}: {exc}", file=sys.stderr)
+        out = {"completable": False}
     return {**out, "elapsed": time.monotonic() - started}
 
 

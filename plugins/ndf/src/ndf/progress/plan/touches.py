@@ -424,14 +424,19 @@ def _list_pulls(ctx: Cycle, repo: str, targets: Sequence[_Target]) -> _Scan:
     assert started is not None
     if any(t.ended for t in targets):
         _confirm_first_page(ctx, cwd, repo, started, got)
-        if got.failed is not None:
+        if got.failed is not None or not got.complete:
             return got
     memory.since[repo] = started
     return got
 
 
 def _confirm_first_page(ctx: Cycle, cwd: str, repo: str, started: datetime, got: _Scan) -> None:
-    """確認の読み直し: 走査の間に 1 ページ目へ動いた PR を足し、取りこぼしが無いと分かるかを見る（I6 の 1）。"""
+    """確認の読み直し: 走査の間に 1 ページ目へ動いた PR を足し、取りこぼしが無いと分かるかを見る（I6 の 1）。
+
+    時間が残らなければ打たずに、走査が終わっていない周にする（取得の失敗に数えない）。"""
+    if time.monotonic() >= ctx.github_deadline:
+        got.complete = False
+        return
     try:
         _, items = _list_page(ctx, cwd, repo, 1)
     except FetchError as exc:
