@@ -1,0 +1,331 @@
+"""まとめたリリースの承認の後（#4304 の詳細設計の「まとめたリリースの組み立て」）: 手 `Settle`・`advance_settle`・リリース記録の読み。
+
+git・GitHub・workflow の呼び出しは `Ports` で差し替える。
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+
+import pytest
+from plan_decls import REPO
+from release_fakes import (
+    OWN_RUN,
+    POLICY,
+    FakeReleasePorts,
+    close_request,
+    decide_release,
+    open_request,
+    place,
+    read_plan,
+    ready_to_ask,
+    release_request,
+    snapshot_with_release,
+)
+
+from ndf.progress import lane, plan, store
+from ndf.progress.gate import release as release_gate
+from ndf.progress.plan import RELEASE_KIND
+from ndf.progress.plan import release_assemble as ra
+from ndf.progress.plan import release_ports, run, run_assemble, run_decide
+from ndf.progress.plan.run_decide import Done, Observe
+
+
+@pytest.fixture
+def where(progress_url, root, opened):
+    return place(progress_url, root, opened)
+
+
+# --- 手 Settle（判断。純粋） ---------------------------------------------------------------------------
+
+
+def _answered_release(phase="answered"):
+    return {"phase": phase, "batch": ["request-1"], "ready": "request-2"}
+
+
+@pytest.mark.parametrize("now", ["answered", "settling"])
+@pytest.mark.parametrize("plan_state", ["running", "paused"])
+def test_4304_settle_follows_the_answer_once_per_read(now, plan_state):
+    snap = snapshot_with_release(_answered_release(now), state=plan_state)
+    act, state = decide_release(run_decide.RunState(), Done(Observe(), snap))
+    assert act == run_decide.Settle("request-2")
+    act, _ = decide_release(state, Done(act, {"ok": True, "step": "merge"}))
+    assert not isinstance(act, run_decide.Settle)
+
+
+def test_4304_no_settle_without_an_answer_or_in_a_cancelled_plan():
+    waiting = {"phase": "ready", "batch": ["request-1"], "ready": "request-2"}
+    for snap in (snapshot_with_release(waiting), snapshot_with_release(_answered_release(), state="cancelled")):
+        act, _ = decide_release(run_decide.RunState(), Done(Observe(), snap))
+        assert not isinstance(act, run_decide.Settle)
+
+
+def test_4304_settle_failures_in_a_row_end_in_telling():
+    failed = {"ok": False, "step": "record", "detail": "GitHub を読めない"}
+    state = run_decide.RunState()
+    for _ in range(POLICY.attempts):
+        act, state = decide_release(state, Done(Observe(), snapshot_with_release(_answered_release())))
+        act, state = decide_release(state, Done(act, failed))
+    assert act == run_decide.Settle("request-2", failure=failed)
+    act, state = decide_release(state, Done(act, {"ok": True, "step": "waiting"}))
+    assert state.assemble_fails == 0 and not isinstance(act, run_decide.Settle)
+    assert state.errors == ("release: GitHub を読めない",)
+
+
+def test_4304_perform_hands_the_settle_act_to_the_durable_step(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(run_assemble, "settle_release", lambda spec, ready, base: seen.append(ready) or {"ok": True, "step": "wait"})
+    monkeypatch.setattr(run, "record_dir", lambda cwd, plan: tmp_path / plan)
+    done = run._perform({"cwd": str(tmp_path), "plan": "p"}, run_decide.Settle("request-2"))
+    assert seen == ["request-2"] and done.value == {"ok": True, "step": "wait"}
+
+
+# --- advance_settle（承認の後のマージの起動・結果の記録・片付け） -----------------------------------------------
+
+
+def _sprint_lane(st, pid):
+    """レーン a の最初の行を実行中にして、そのスプリントを指すレーンのリリースのリクエストを開く。（リクエスト, スプリントの ID）。"""
+    with store.transaction(st) as conn:
+        view, rows = lane.read_view(conn, pid)
+        sid = store.create_machine(conn, ("sprint", REPO, "a-1"), view.lanes["a"].machine_id, None, [])
+        lane.start_row(conn, pid, "a", rows["a"][0].key, sid)
+    body = {"kind": RELEASE_KIND, "lane": "a", "pr": 10, "id": "lane-release-1", "sprint_state": sid}
+    return open_request(st, pid, body, "organizer"), sid
+
+
+def _answered(st, where, hub, result="approved", level=None):
+    """組み立てて承認の質問を開き、回答を記録したところまで進める。（リクエスト, `release_ready`, スプリントの ID）。"""
+    pid = where["plan_id"]
+    first, sid = _sprint_lane(st, pid)
+    ready = ready_to_ask(st, where, hub, first)
+    with store.transaction(st) as conn:
+        plan.answer_request(conn, pid, ready, plan.RequestAnswer(result, "利用者の回答", "human"))
+    hub.calls.clear()
+    # 組み立ての版上げの PR を片付けた形にして、実行の一覧は指定した分だけを返す
+    hub.bump, hub.runs, hub.latest = None, [], 20
+    return first, ready, sid
+
+
+def _settle_hub():
+    return FakeReleasePorts(pulls={900: {"state": "open", "head": "c1"}}, branches={"release/v1.0.1": "c1"})
+
+
+def _land(hub):
+    hub.pulls[900] = {"state": "merged", "head": "c1"}
+    hub.records[900] = {"version": "1.0.1", "release": 11}
+
+
+def _row_a(st, pid):
+    with store.transaction(st) as conn:
+        return lane.read_view(conn, pid)[1]["a"][0]
+
+
+def test_4304_settle_dispatches_the_merge_once_then_records_and_closes(opened, where):
+    pid = where["plan_id"]
+    hub = _settle_hub()
+    first, ready, sid = _answered(opened, where, hub)
+    assert ra.advance_settle(where, ready, hub.ports())["step"] == "merge"
+    assert hub.calls == [("dispatch", "merge", 900)]
+    assert read_plan(opened, pid).requests[ready].dispatched == {"step": "merge", "after": 20, "at": "t1"}
+    # 起動の記録の後は、実行の結果を待つ。実行の一覧はマージの起動の記録の `after` より後に絞る
+    hub.runs = [{**OWN_RUN, "status": "in_progress", "conclusion": None}]
+    hub.listed_after.clear()
+    assert ra.advance_settle(where, ready, hub.ports())["step"] == "wait"
+    assert hub.listed_after == [20] and len(hub.calls) == 1
+    # マージされても記録がそろうまでは `released` と記録しない
+    hub.pulls[900] = {"state": "merged", "head": "c1"}
+    assert ra.advance_settle(where, ready, hub.ports())["step"] == "wait"
+    assert read_plan(opened, pid).requests[first].release is None
+    _land(hub)
+    assert ra.advance_settle(where, ready, hub.ports())["step"] == "record"
+    view = read_plan(opened, pid)
+    recorded = {"result": "released", "version": "1.0.1", "release": "11", "batch": [first], "store": "unknown"}
+    # I1: 結果を記録してもリクエストは開いたまま。回答はレーンの作業へ載る
+    assert view.requests[first].release == recorded and view.requests[first].closed is None
+    assert view.requests[ready].closed is None and ra.phase(view)["phase"] == "settling"
+    assert _row_a(opened, pid).answered_seq > 0
+    assert ra.advance_settle(where, ready, hub.ports())["step"] == "close"
+    view = read_plan(opened, pid)
+    assert view.requests[ready].closed is not None and view.requests[first].closed is None
+    assert ra.advance_settle(where, ready, hub.ports())["stale"] is True
+    assert len(hub.calls) == 1
+
+
+def test_4304_a_release_merged_by_the_approval_comment_is_recorded_without_dispatching(opened, where):
+    hub = _settle_hub()
+    _first, ready, _sid = _answered(opened, where, hub)
+    _land(hub)
+    assert ra.advance_settle(where, ready, hub.ports())["step"] == "record"
+    assert hub.calls == []
+
+
+def test_4304_a_rejected_release_is_recorded_then_cleaned_up_then_closed(opened, where):
+    pid = where["plan_id"]
+    hub = _settle_hub()
+    first, ready, _sid = _answered(opened, where, hub, "rejected")
+    assert ra.advance_settle(where, ready, hub.ports())["step"] == "record"
+    view = read_plan(opened, pid)
+    assert view.requests[first].release == {"result": "rejected", "version": None, "release": None, "batch": [first]}
+    assert hub.calls == [] and view.requests[ready].closed is None
+    assert ra.advance_settle(where, ready, hub.ports())["step"] == "cleanup"
+    assert hub.calls == [("close", 900), ("delete", "release/v1.0.1", "c1")]
+    view = read_plan(opened, pid)
+    assert view.requests[ready].closed is not None
+    # 却下したリリースは組み立て直さない（返送を待つ間のリクエストは開いたまま）
+    assert view.requests[first].closed is None and ra.phase(view) == {"phase": "none", "batch": [], "ready": None}
+
+
+def test_4304_a_branch_left_after_the_rejection_opens_release_leftover(opened, where):
+    pid = where["plan_id"]
+    hub = _settle_hub()
+    first, ready, _sid = _answered(opened, where, hub, "rejected")
+    ra.advance_settle(where, ready, hub.ports())
+    hub.branches["release/v1.0.1"] = "c9"
+    got = ra.advance_settle(where, ready, hub.ports())
+    view = read_plan(opened, pid)
+    left = view.requests[got["request"]]
+    assert left.body["kind"] == ra.RELEASE_LEFTOVER
+    shown = ("batch", "ready", "pr", "branch", "recorded_head", "current_head")
+    assert [left.body[k] for k in shown] == [[first], ready, 900, "release/v1.0.1", "c1", "c9"]
+    assert view.requests[ready].closed is not None and ra.phase(view)["phase"] == "leftover"
+    # 閉じた後も、却下したリリースは組み立ての対象にならない
+    close_request(opened, pid, got["request"])
+    assert ra.phase(read_plan(opened, pid)) == {"phase": "none", "batch": [], "ready": None}
+
+
+def test_4304_merge_runs_that_ended_without_the_records_open_release_stuck_and_closing_it_dispatches_again(opened, where):
+    pid = where["plan_id"]
+    hub = _settle_hub()
+    first, ready, _sid = _answered(opened, where, hub)
+    ra.advance_settle(where, ready, hub.ports())
+    hub.runs = [{**OWN_RUN, "conclusion": "failure"}]
+    got = ra.advance_settle(where, ready, hub.ports())
+    stuck = read_plan(opened, pid).requests[got["request"]]
+    assert (stuck.body["kind"], stuck.body["step"], stuck.body["ready"], stuck.body["batch"]) == (
+        ra.RELEASE_STUCK,
+        "merge",
+        ready,
+        [first],
+    )
+    assert ra.phase(read_plan(opened, pid))["phase"] == "stuck"
+    assert ra.advance_settle(where, ready, hub.ports())["stale"] is True
+    close_request(opened, pid, got["request"])
+    hub.runs = []
+    assert ra.advance_settle(where, ready, hub.ports())["step"] == "merge"
+    assert ra.advance_settle(where, ready, hub.ports())["step"] == "wait"
+    assert [c for c in hub.calls if c[0] == "dispatch"] == [("dispatch", "merge", 900)] * 2
+
+
+def test_4304_a_merge_that_cannot_be_dispatched_opens_release_stuck(opened, where):
+    pid = where["plan_id"]
+    hub = _settle_hub()
+    _first, ready, _sid = _answered(opened, where, hub)
+
+    def down(inputs):
+        raise ra.PortError("workflow を起動できない")
+
+    got = ra.advance_settle(where, ready, hub.ports()._replace(dispatch=down))
+    body = read_plan(opened, pid).requests[got["request"]].body
+    assert (body["kind"], body["reason"], body["ready"]) == (ra.RELEASE_STUCK, "workflow を起動できない", ready)
+
+
+def test_4304_unreadable_records_write_nothing_and_are_told_after_giving_up(opened, where):
+    pid = where["plan_id"]
+    hub = _settle_hub()
+    first, ready, _sid = _answered(opened, where, hub)
+    hub.pulls[900] = {"state": "merged", "head": "c1"}
+
+    def down(number):
+        raise ra.PortError("リリース記録を読めない")
+
+    got = ra.advance_settle(where, ready, hub.ports()._replace(release_record=down))
+    assert got == {"ok": False, "step": "settle", "detail": "リリース記録を読めない"}
+    assert read_plan(opened, pid).requests[first].release is None
+    told = ra.give_up_settle(where, ready, got)["request"]
+    assert ra.give_up_settle(where, ready, got)["request"] == told
+    assert read_plan(opened, pid).requests[told].body["kind"] == ra.RELEASE_WAITING
+    # 読めて進んだら、知らせを閉じる
+    _land(hub)
+    assert ra.advance_settle(where, ready, hub.ports())["step"] == "record"
+    assert read_plan(opened, pid).requests[told].closed is not None
+
+
+def test_4304_a_dispatched_merge_that_stays_unlisted_is_told(opened, where):
+    pid = where["plan_id"]
+    hub = _settle_hub()
+    _first, ready, _sid = _answered(opened, where, hub)
+    ra.advance_settle(where, ready, hub.ports())
+    hub.late = True
+    told = ra.advance_settle(where, ready, hub.ports())["request"]
+    assert read_plan(opened, pid).requests[told].body["kind"] == ra.RELEASE_WAITING
+    assert ra.phase(read_plan(opened, pid))["phase"] == "answered"
+
+
+def test_4304_no_settle_before_the_answer(opened, where):
+    pid = where["plan_id"]
+    hub = _settle_hub()
+    first = release_request(opened, pid)
+    ready = ready_to_ask(opened, where, hub, first)
+    hub.calls.clear()
+    assert ra.advance_settle(where, ready, hub.ports())["stale"] is True
+    assert hub.calls == []
+
+
+def test_4304_the_gate_takes_the_recorded_result_while_the_request_is_open(opened, where, monkeypatch):
+    pid = where["plan_id"]
+    hub = _settle_hub()
+    first, ready, _sid = _answered(opened, where, hub)
+    _land(hub)
+    ra.advance_settle(where, ready, hub.ports())
+    held = read_plan(opened, pid).requests[first]
+    monkeypatch.setattr(release_gate, "release_request_of", lambda conn, q: (pid, "a", held))
+    got = release_gate._organizer_reply(opened, None, {})
+    assert held.closed is None and (got["result"], got["version"], got["release"]) == ("released", "1.0.1", "11")
+
+
+# --- 本物の口（リリース記録の読み） ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("holders", "expected"),
+    [([12, 11], {"version": "1.0.1", "release": 11}), ([11], None), ([], None)],
+)
+def test_4304_the_release_record_is_read_only_when_every_included_pull_has_it(monkeypatch, tmp_path, holders, expected):
+    outputs = {"version": "1.0.1", "included": [11, 12], "holders": holders}
+    seen = []
+
+    def run_cli(argv, cwd):
+        seen.append(argv[1:6])
+        return subprocess.CompletedProcess(argv, 0, json.dumps({"status": "ok", "summary": "読んだ", "outputs": outputs}) + "\n", "")
+
+    monkeypatch.setattr(release_ports, "_run", run_cli)
+    assert release_ports.landed_record(tmp_path, "o/r", 900) == expected
+    assert seen == [["release-steps", "records", "--pr", "900", "--landed"]]
+
+
+def test_4304_an_unreadable_release_record_is_a_port_failure(monkeypatch, tmp_path):
+    out = json.dumps({"status": "stopped", "summary": "GitHub を読めない"}) + "\n"
+    monkeypatch.setattr(release_ports, "_run", lambda argv, cwd: subprocess.CompletedProcess(argv, 3, out, ""))
+    with pytest.raises(ra.PortError, match="GitHub を読めない"):
+        release_ports.landed_record(tmp_path, "o/r", 900)
+
+
+@pytest.mark.parametrize("result", ["approved", "rejected"])
+@pytest.mark.parametrize("delivery_failed", [False, True])
+def test_4304_a_settled_release_waiting_for_delivery_is_not_assembled_again(opened, where, result, delivery_failed):
+    """I10: `release_ready` を閉じた後、レーンが受け取る前（返送待ちと `delivery_failed` の間）は組み立ての手が出ない。"""
+    pid = where["plan_id"]
+    hub = _settle_hub()
+    first, ready, _sid = _answered(opened, where, hub, result)
+    _land(hub)
+    if result == "rejected":
+        hub.pulls[900] = {"state": "open", "head": "c1"}
+    while ra.advance_settle(where, ready, hub.ports()).get("stale") is not True:
+        pass
+    if delivery_failed:
+        open_request(opened, pid, {"kind": run_decide.DELIVERY_FAILED, "deliver": first})
+    view = read_plan(opened, pid)
+    assert view.requests[ready].closed is not None and view.requests[first].closed is None
+    act, _ = decide_release(run_decide.RunState(), Done(Observe(), snapshot_with_release(ra.phase(view))))
+    assert not isinstance(act, (run_decide.Assemble, run_decide.Settle))

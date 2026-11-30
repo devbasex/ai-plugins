@@ -3,8 +3,8 @@
 計画の記録（`lane.PlanView`）と観測の値から、まとめたリリースの進みと次の 1 つを決める。判断の関数は外を呼ばない。
 進みの語は `PHASES`、組み立ての次の 1 つは `next_assembly`、承認の後の次の 1 つは `next_settle` が返す。
 
-組み立てを進める `advance_assembly` と片付けの `cleanup_bump` は、外への呼び出し（GitHub・git・組み立てのプラン）を `Ports` から受け、
-1 回の呼び出しで `next_assembly` の 1 つだけを行って返る。耐久ステップが長く止まると、レーンの起動と返送も止まるためである。
+組み立てを進める `advance_assembly`・承認の後を進める `advance_settle`・片付けの `cleanup_bump` は、外への呼び出し（GitHub・git・組み立てのプラン）を `Ports` から受け、
+1 回の呼び出しで `next_assembly`・`next_settle` の 1 つだけを行って返る。耐久ステップが長く止まると、レーンの起動と返送も止まるためである。
 """
 
 from __future__ import annotations
@@ -18,17 +18,19 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts
 from ndf.adapters.git import GitError
 from ndf.contracts import result
-from ndf.core import branch_strategy
+from ndf.contracts.worker_kinds import DELIVERY
+from ndf.core import approval_words, branch_strategy
 from ndf.progress import command, lane, model, store
 from ndf.progress.lane.types import DISPATCH_ASSEMBLE, RELEASE_STUCK
 from ndf.progress import plan as table
-from ndf.progress.plan import RELEASE_KIND, RELEASE_LEVELS, RELEASE_READY
-from ndf.progress.plan.run_acts import ASSEMBLE_PHASES
+from ndf.progress.plan import RELEASE_KIND, RELEASE_LEVELS, RELEASE_READY, RELEASED
+from ndf.progress.plan.run_acts import ASSEMBLE_PHASES, SETTLE_PHASES
+from ndf.progress.plan.run_decide import WATCHED_STATES
 
 # スナップショットの `release.phase` の語
 NONE, ASSEMBLING = ASSEMBLE_PHASES
-READY, ANSWERED = "ready", "answered"
-SETTLING, STUCK, LEFTOVER = "settling", "stuck", "leftover"
+ANSWERED, SETTLING = SETTLE_PHASES
+READY, STUCK, LEFTOVER = "ready", "stuck", "leftover"
 PHASES = (NONE, ASSEMBLING, READY, ANSWERED, SETTLING, STUCK, LEFTOVER)
 # 組み立てのプランのテンプレート（`contracts/templates/lanes-release.json`）
 TEMPLATE = "lanes-release"
@@ -38,7 +40,7 @@ RELEASE_LEFTOVER = "release_leftover"
 RELEASE_WAITING = "release_waiting"
 # 組み直すときに指定できる上げる桁（`ndf lanes request close --level`）
 LEVELS = RELEASE_LEVELS
-APPROVED, REJECTED = "approved", "rejected"
+APPROVED, REJECTED = approval_words.ANSWERS
 log = logging.getLogger(__name__)
 
 
@@ -213,6 +215,8 @@ MATERIAL_SHA256 = model.MATERIAL_KEY
 # 組み立てを進めない止まりで、`release_stuck` の `step` に置く語（片付け・CD の workflow の組み立て）。組み立ての語は、
 # CD の workflow の入力 `step` の値と、起動の記録（`release_dispatched`）の `step` にも使う
 CLEANUP, ASSEMBLE = "cleanup", DISPATCH_ASSEMBLE
+# 承認の後のマージの起動の語（CD の workflow の入力 `step` と起動の記録の `step`）と、承認の後の手が失敗を返すときの `step` の語
+MERGE, SETTLE = "merge", "settle"
 # PR の状態の語（`Ports.pull` の `state`）と、終わった workflow の実行の `status`（`Ports.cd_runs`。GitHub の語）
 PR_OPEN, PR_MERGED = "open", "merged"
 RUN_COMPLETED, RUN_SUCCESS = "completed", "success"
@@ -231,7 +235,7 @@ class Ports(NamedTuple):
     """組み立てが外を呼ぶ口。テストで差し替える。失敗は `PortError` で上げる。
 
     - `dispatch(inputs)`: CD の workflow（`release.cd.workflow`）を `workflow_dispatch` で起動し、起動の直前の時刻（ISO 8601 の UTC）を
-      返す。`inputs` は workflow の入力（`step`・`level`。`level` が None なら付けない）。T11 のマージの起動と共用する
+      返す。`inputs` は workflow の入力（組み立ては `step`・`level`、マージは `step`・`pr`。値が None の入力は付けない）
     - `latest_run()`: `workflow_dispatch` で始まった CD の workflow の実行のうち、最新のものの id。無ければ 0
     - `cd_runs(after)`: id が `after` より大きい（後に始まった）同じ実行の（`status`・`conclusion`・`created_at`・`updated_at`）の並び。
       手元の時計で絞らないのは、時計が GitHub より進んでいると自分の実行が外れるためである
@@ -248,6 +252,9 @@ class Ports(NamedTuple):
     - `delete_branch(branch, commit)`: 先頭が `commit` のときだけリモートのブランチを削除する。断られたら偽
     - `discard_local(branch, published)`: 書き足しの作業場所とローカルのブランチのうち、先頭が `published` に含まれ、未コミットの
       変更が無いものを消す。残したものがあればその理由、無ければ空の文字列
+    - `release_record(number)`: マージした版上げの PR のリリースの `version` と、リリース記録の PR `release`（含めた PR のうち番号が
+      最も小さいもの）。含めた PR のすべてがリリース記録を持つまで None
+    - `strategy()`: 記録の時点のブランチ戦略の設定（`release_recorded` の保存先の種類と届け先を決める）
     - `pushed_head(branch)`: 書き足しの作業場所の HEAD。作業場所が無いか、HEAD がリモートのブランチに含まれなければ None
     """
 
@@ -265,6 +272,8 @@ class Ports(NamedTuple):
     delete_branch: Callable[[str, str], bool]
     discard_local: Callable[[str, Sequence[str]], str]
     pushed_head: Callable[[str], Optional[str]]
+    release_record: Callable[[int], Optional[Mapping[str, Any]]]
+    strategy: Callable[[], Optional[branch_strategy.Strategy]]
 
 
 def _discard_local(record: Mapping[str, Any], ports: Ports, *remote_heads: Optional[str]) -> str:
@@ -647,3 +656,204 @@ def advance_assembly(spec: Mapping[str, Any], batch: Sequence[str], ports: Ports
     except PortError as exc:
         failed = {"ok": False, "step": step, "detail": str(exc)}
         return failed if made is None else {**failed, "made": made}
+
+
+# --- 承認の後を進める（外を呼ぶ） -------------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def _settling(spec: Mapping[str, Any], ready: str) -> Iterator[Optional[tuple[Any, lane.PlanView, lane.Lanes]]]:
+    """計画の排他の中で読み直し、`ready` の承認の後の手を進められる間だけ（接続, 計画, 順番表）を渡す。ほかは None。"""
+    with _plan_conn(spec) as conn:
+        lane.lock_plan(conn, spec["plan_id"])
+        view, rows = lane.read_view(conn, spec["plan_id"])
+        yield (conn, view, rows) if _can_settle(view, ready) else None
+
+
+def _can_settle(view: lane.PlanView, ready: str) -> bool:
+    now = phase(view)
+    return view.state in WATCHED_STATES and now["phase"] in SETTLE_PHASES and now["ready"] == ready
+
+
+def _without_result(view: lane.PlanView, batch: Sequence[str]) -> list[str]:
+    """まとめたリクエストのうち、結果の記録（`release_recorded`）が無いもの。"""
+    return [k for k in batch if k in view.requests and view.requests[k].release is None]
+
+
+def _close_waiting(conn: Any, plan_id: str, view: lane.PlanView) -> None:
+    """承認の後の手が進んだら、開いたままの `release_waiting` を閉じる。"""
+    if (waiting := _open_of(view, RELEASE_WAITING)) is not None:
+        table.close_request(conn, plan_id, waiting.key, "まとめたリリースが進んだ", actor=ACTOR)
+
+
+def _open_settling(spec: Mapping[str, Any], ready: str, body: dict[str, Any], reason: str) -> Optional[str]:
+    """承認の後の知らせを開いてキーを返す。同じ種類の開いた知らせがあれば重ねない。進みが変わっていれば書かずに None。"""
+    with _settling(spec, ready) as got:
+        if got is None:
+            return None
+        conn, view, _rows = got
+        if (told := _open_of(view, body["kind"])) is not None:
+            return told.key
+        if body["kind"] != RELEASE_WAITING:
+            _close_waiting(conn, spec["plan_id"], view)
+        return table.open_request(conn, spec["plan_id"], body, reason, ACTOR)
+
+
+def _merge_stuck(spec: Mapping[str, Any], ready: lane.Request, reason: str) -> dict[str, Any]:
+    """承認の後のマージの止まり（`release_stuck`）を開く。閉じると、起動の記録が無効になってマージを起動し直す。"""
+    kept = {k: ready.body.get(k) for k in ("batch", "pr", "branch", "recorded_head")}
+    body = {"kind": RELEASE_STUCK, "step": MERGE, "reason": reason, "ready": ready.key, "generation": ready.body.get("generation"), **kept}
+    key = _open_settling(spec, ready.key, body, f"承認の後のマージが止まった: {reason}")
+    return {"ok": True, "step": "stuck", "request": key} if key is not None else _moved_on("観測の後にまとめたリリースの進みが変わった")
+
+
+def _dispatch_merge(spec: Mapping[str, Any], ready: lane.Request, ports: Ports) -> dict[str, Any]:
+    """CD の workflow を `step=merge` で起動し、起動の記録（`release_dispatched`）を書く。起動の失敗は `release_stuck` にする。"""
+    # この起動の実行は、起動の前の最新の実行より後のものである（組み立ての実行を数えない）
+    after = ports.latest_run()
+    try:
+        at = ports.dispatch({"step": MERGE, "pr": ready.body["pr"]})
+    except PortError as exc:
+        return _merge_stuck(spec, ready, str(exc))
+    with _settling(spec, ready.key) as got:
+        if got is None:
+            return _moved_on("観測の後にまとめたリリースの進みが変わった")
+        conn, view, _rows = got
+        body = {"step": MERGE, "after": after, "at": at}
+        table._append(conn, spec["plan_id"], [model.EventDraft("release_dispatched", ACTOR, ready.key, payload=body)])
+        _close_waiting(conn, spec["plan_id"], view)
+    return {"ok": True, "step": MERGE}
+
+
+def _recorded_result(ready: lane.Request, released: Optional[Mapping[str, Any]], ports: Ports) -> dict[str, Any]:
+    """`release_recorded` に載せる値。`released` はそろったリリース記録（却下なら None）。"""
+    batch = list(ready.body["batch"])
+    if released is None:
+        return {"result": table.REJECTED, "version": None, "release": None, "batch": batch}
+    version = str(released["version"])
+    if errs := table.release_answer_errors(RELEASED, version):
+        raise PortError(f"リリース記録のバージョン {version!r} が 1 行のリリースの識別子でない: {'; '.join(errs)}")
+    store_kind, delivery = table.released_where(ports.strategy())
+    done = {"result": RELEASED, "version": version, "release": str(released["release"]), "batch": batch, "store": store_kind}
+    return done if delivery is None else {**done, DELIVERY: delivery}
+
+
+def _record(spec: Mapping[str, Any], ready: lane.Request, done: Mapping[str, Any]) -> dict[str, Any]:
+    """結果の無い各リクエストへ `release_recorded` を書き、開いたリクエストはレーンの作業へ回答を載せる（閉じない。I1）。"""
+    with _settling(spec, ready.key) as got:
+        if got is None:
+            return _moved_on("観測の後にまとめたリリースの進みが変わった")
+        conn, view, rows = got
+        reason = ready.answer["reason"] if ready.answer is not None else None
+        for key in _without_result(view, done["batch"]):
+            table._append(conn, spec["plan_id"], [model.EventDraft("release_recorded", ACTOR, key, payload=dict(done))])
+            request = view.requests[key]
+            found = table.answered_row(conn, spec["plan_id"], rows, request) if request.closed is None else None
+            if found is not None:
+                lane.record_answer(conn, found[1], {"answer": done["result"], "request": key, "reason": reason}, ACTOR)
+        _close_waiting(conn, spec["plan_id"], view)
+    return {"ok": True, "step": "record", "result": done["result"]}
+
+
+def _finish_release(spec: Mapping[str, Any], ready: lane.Request, step: str, leftover: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """`release_ready` を閉じる。`leftover`（削除できないブランチ）があれば、同じトランザクションで `release_leftover` を開く。"""
+    with _settling(spec, ready.key) as got:
+        if got is None:
+            return _moved_on("観測の後にまとめたリリースの進みが変わった")
+        conn, view, _rows = got
+        _close_waiting(conn, spec["plan_id"], view)
+        out: dict[str, Any] = {"ok": True, "step": step}
+        if leftover is not None:
+            reason = f"承認されなかったリリースのブランチを削除できない: {leftover['reason']}"
+            out["request"] = table.open_request(conn, spec["plan_id"], leftover, reason, ACTOR)
+        table.close_request(conn, spec["plan_id"], ready.key, "まとめたリリースの結果を記録した", actor=ACTOR)
+    return out
+
+
+def _cleanup_rejected(spec: Mapping[str, Any], ready: lane.Request, ports: Ports) -> dict[str, Any]:
+    done, reason = cleanup_bump(ready.body, ports)
+    if done:
+        return _finish_release(spec, ready, CLEANUP)
+    branch = str(ready.body.get("branch"))
+    kept = {k: ready.body.get(k) for k in ("batch", "pr", "branch", "recorded_head")}
+    leftover = {"kind": RELEASE_LEFTOVER, "ready": ready.key, "current_head": ports.branch_head(branch), "reason": reason, **kept}
+    return _finish_release(spec, ready, CLEANUP, leftover)
+
+
+def _settle_seen(ready: lane.Request, to_record: bool, ports: Ports) -> dict[str, Any]:
+    """承認の後の観測（`next_settle` の `seen`）と、そろったリリース記録 `released`・実行が一覧に現れない `unlisted`。
+    外を読むのは要る分だけで、リリース記録は承認で結果の記録が残る間だけ読む。"""
+    answer = ready.answer["result"] if ready.answer is not None else None
+    dispatched = ready.dispatched
+    runs: Sequence[Mapping[str, Any]] = []
+    released: Optional[Mapping[str, Any]] = None
+    if answer == APPROVED and to_record:
+        # 実行を先に読む。逆の順では、読む間に実行が終わって記録がそろうと、止まりと読み違える
+        if dispatched is not None:
+            runs = ports.cd_runs(int(dispatched["after"]))
+        got = ports.pull(int(ready.body["pr"]))
+        if got is not None and got["state"] == PR_MERGED:
+            released = ports.release_record(int(ready.body["pr"]))
+    return {
+        "open": True,
+        "answer": answer,
+        "dispatched": dispatched is not None,
+        "landed": released is not None,
+        "runs_done": bool(runs) and all(r["status"] == RUN_COMPLETED for r in runs),
+        "to_record": to_record,
+        "released": released,
+        "unlisted": answer == APPROVED and to_record and dispatched is not None and not runs and ports.overdue(str(dispatched["at"])),
+    }
+
+
+def _waiting_body(ready: lane.Request, step: str, detail: str) -> dict[str, Any]:
+    return {"kind": RELEASE_WAITING, "batch": list(ready.body["batch"]), "step": step, "reason": detail, "ready": ready.key}
+
+
+def _tell_unlisted_merge(spec: Mapping[str, Any], ready: lane.Request) -> dict[str, Any]:
+    detail = "起動したマージの実行が、CD の workflow の実行の一覧に現れない"
+    reason = f"{detail}。Actions の画面で起動を確かめる。待ちは続けるので、実行が現れれば自動で進む"
+    key = _open_settling(spec, ready.key, _waiting_body(ready, MERGE, detail), reason)
+    return {"ok": True, "step": "waiting", "request": key} if key is not None else _moved_on("観測の後にまとめたリリースの進みが変わった")
+
+
+def give_up_settle(spec: Mapping[str, Any], ready: str, failure: Mapping[str, Any]) -> dict[str, Any]:
+    """失敗が続いた承認の後の手を `release_waiting` で知らせる。進みは変えず、打ち直しは続ける（マージと記録は打ち直せる）。"""
+    request = _plan_view(spec).requests.get(ready)
+    if request is None:
+        return _moved_on("まとめたリリースの承認の質問が無い")
+    step, detail = failure.get("step"), failure.get("detail")
+    reason = f"承認の後のまとめたリリースが失敗し続けている（{step}）: {detail}。打ち直しは続けるので、直れば自動で進む"
+    key = _open_settling(spec, ready, _waiting_body(request, str(step), str(detail)), reason)
+    return {"ok": True, "step": "waiting", "request": key} if key is not None else _moved_on("観測の後にまとめたリリースの進みが変わった")
+
+
+def advance_settle(spec: Mapping[str, Any], ready: str, ports: Ports) -> dict[str, Any]:
+    """回答を記録したまとめたリリース（`release_ready` のキー `ready`）を、`next_settle` の 1 つだけ進める（マージの起動・待ち・
+    止まり・結果の記録・クローズ・却下の後の片付け）。
+
+    計画が動いていない・進みが回答の後でない・`ready` が違うときは何もせずに `stale` を返す。外への呼び出しの失敗
+    （`PortError`）は、何も書かずに `{"ok": False, "step": …, "detail": …}` を返す（次の観測で打ち直す）。
+    """
+    view = _plan_view(spec)
+    if not _can_settle(view, ready):
+        return _moved_on("承認の後の手を進める進みでない")
+    request = view.requests[ready]
+    unrecorded = _without_result(view, request.body["batch"])
+    step = SETTLE
+    try:
+        seen = _settle_seen(request, bool(unrecorded), ports)
+        step = next_settle(seen)
+        if step == MERGE:
+            return _dispatch_merge(spec, request, ports)
+        if step == "record":
+            return _record(spec, request, _recorded_result(request, seen["released"], ports))
+        if step == "close":
+            return _finish_release(spec, request, step)
+        if step == CLEANUP:
+            return _cleanup_rejected(spec, request, ports)
+        if step == "stuck":
+            return _merge_stuck(spec, request, "CD の workflow のマージの実行がすべて終わったのに、リリース記録がそろわない")
+        return _tell_unlisted_merge(spec, request) if seen["unlisted"] else {"ok": True, "step": step}
+    except PortError as exc:
+        return {"ok": False, "step": step, "detail": str(exc)}

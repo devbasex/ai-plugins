@@ -230,6 +230,26 @@ def released(
     return landed, made, by_unit
 
 
+def release_holders(
+    hub: GitHub, number: int, production: str, formats: names_decide.NameFormats
+) -> tuple[str, tuple[int, ...], tuple[int, ...]]:
+    """本番ブランチへマージした版上げの PR `number` の（バージョン, 含めた PR, そのバージョンのリリース記録を持つ PR）。番号は小さい順。
+
+    そうでなければ `NotReleased`。単位ごとのリリースの行があれば、PR はその単位のバージョンの記録を持つかで確かめる（`write` と
+    同じ対象）。`records --landed` が読み、耐久ワークフローがまとめたリリースの結果を確かめる（#4304）。"""
+    _pull, made, by_unit = released(hub, number, production, formats)
+    wanted: dict[int, set[str]] = {}
+    for rec in by_unit or (made,):
+        for n in rec.included:
+            wanted.setdefault(n, set()).add(rec.version)
+    holders = []
+    for n, versions in sorted(wanted.items()):
+        found = record_decide.records(_trusted_bodies(hub, n))
+        if all(record_decide.has_record_of(found, v) for v in versions):
+            holders.append(n)
+    return made.version, tuple(sorted(wanted)), tuple(holders)
+
+
 def _trusted_bodies(hub: GitHub, number: int) -> list[str]:
     """PR `number` のコメントのうち、信用する書き手（`GitHub.trusts`）の本文（古い順）。"""
     return [c.body for c in hub.comments(number) if hub.trusts(c)]

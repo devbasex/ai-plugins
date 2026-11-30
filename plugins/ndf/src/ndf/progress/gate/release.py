@@ -146,7 +146,11 @@ def _close_earlier(conn: Any, plan_id: str, q: Question) -> None:
 
 
 def _organizer_reply(st: store.Store, q: Question, env: Mapping[str, str]) -> Optional[dict[str, Any]]:
-    """リクエストへの回答（外のオーガナイザーのファイルか、計画のステートマシンのまとめたリリースの回答）。無ければ None。"""
+    """リクエストへの回答（外のオーガナイザーのファイルか、計画のステートマシンのまとめたリリースの回答）。無ければ None。
+
+    計画の結果の記録（`release_recorded`）は、リクエストが開いたままでも回答として返す。耐久ワークフローはレーンが受け取った
+    記録の後に閉じるためである（#4304 の I1）。
+    """
     root = external.organizer_dir(env)
     if root is not None:
         return external.read_answer(root, request_id(q))

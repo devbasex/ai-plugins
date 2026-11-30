@@ -1,5 +1,5 @@
 {
-  "summary": "まとめたリリースの組み立ての CD の workflow を起動した後、実行が一覧に現れるのを待つ秒の上限。超えたら release_waiting で人へ知らせる（世代は終わらせない。#4304）",
+  "summary": "まとめたリリースの組み立てかマージの CD の workflow を起動した後、実行が一覧に現れるのを待つ秒の上限。超えたら release_waiting で人へ知らせる（世代は終わらせない。#4304）",
   "seconds": 300,
   "read_by": [
     "ndf.progress.plan.release_ports"

@@ -952,3 +952,23 @@ def test_4575_a_continuing_start_waiting_at_the_cap_opens_no_launch_failed(snap,
         got, state, _ = _step(state, Done(act, capped))
         assert got == Sleep(30.0)
     assert state.failed == () and state.count(act.key) == 0 and state.unreported == ()
+
+
+def test_4304_deliver_release_and_assemble_come_out_from_the_reads_alone():
+    """受け入れ条件 8: 回答の記録のほかにオーガナイザーのコマンドが無くても、返送・触る場所を外す・組み立ての手が出る。"""
+    snap = run_decide.snapshot("running", False, [], [["a", "r1", "s1"]])
+    snap = run_decide.with_halts(run_decide.with_stalls(snap, []), [])
+    snap = run_decide.with_progress(snap, [["request-1", "a", "r1", False, False, False]], [])
+    snap = run_decide.with_merged(snap, [["b", "r1", "s2", False]])
+    snap = run_decide.with_release(snap, {"phase": "none", "batch": ["request-3"], "ready": None})
+    state, done, acts = RunState(), Done(Observe(), snap), []
+    for result in ({"ok": True}, True, {"ok": True, "step": "start"}, None):
+        act, state, _ = _step(state, done)
+        acts.append(act)
+        done = Done(act, result)
+    assert acts == [
+        run_decide.Deliver("request-1", "a", "r1"),
+        run_decide.Release("b", "r1", "s2"),
+        run_decide.Assemble(("request-3",)),
+        Sleep(30.0),
+    ]

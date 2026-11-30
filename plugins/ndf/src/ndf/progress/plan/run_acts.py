@@ -219,4 +219,18 @@ class Assemble:
     failure: Optional[dict[str, Any]] = None
 
 
-Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Deliver, Release, Order, Assemble, Sleep]
+# まとめたリリースの進みのうち、承認の後の手を進める語（回答の後で結果の記録の前・記録の後でクローズか片付けの前）
+PHASE_ANSWERED, PHASE_SETTLING = "answered", "settling"
+SETTLE_PHASES = (PHASE_ANSWERED, PHASE_SETTLING)
+
+
+@dataclass(frozen=True)
+class Settle:
+    """回答を記録した `release_ready`（キー `ready`）の、マージの起動・結果の記録・片付けを 1 つ進める手（#4304 の決定 11）。
+    `failure` があれば、進めずに知らせる（続いた失敗の最後の 1 回の結果を `release_waiting` に載せる）。"""
+
+    ready: str
+    failure: Optional[dict[str, Any]] = None
+
+
+Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Deliver, Release, Order, Assemble, Settle, Sleep]
