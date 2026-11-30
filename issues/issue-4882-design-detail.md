@@ -401,15 +401,16 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `rebuild` | `notes.py` | 新設 | `(hub: GitHub, strategy: Strategy, number: int) -> Rebuilt` | ブロックの番号から PR の本文を読み直し、知らせ → コミットの追加 → 本文の置き換えの順で組み直す |
+| `rebuild` | `notes.py` | 新設 | `(hub: GitHub, strategy: Strategy, number: int, publisher: Publisher) -> Rebuilt` | ブロックの番号から PR の本文を読み直し、`_compose` と同じ手順で組んでから、知らせ → コミットの追加 → 本文の置き換えの順で書く |
 | `_add_commit` | `notes.py` | 新設 | `(hub: GitHub, pull: Pull, notes: Sequence[notes_decide.UnitNotes]) -> str` | 今の HEAD と同じ tree の空のコミットに全単位の `Ndf-Notes` の行を書き、ブランチを早送りで進めて新しい HEAD を返す |
 | `_notify_reset` | `notes.py` | 新設 | `(hub: GitHub, number: int, head: str) -> None` | 承認済みの head で値が変わるとき、その head を指す知らせのコメントを 1 件足す。同じ head を指すコメントがあれば足さない |
 | `cmd_notes` | `cli.py` | 新設 | `(args: argparse.Namespace) -> dict` | `rebuild` を呼び、設計書の「サブコマンド `ndf release-steps notes`」の出力の形にする |
 
 - `rebuild`
   - 事前条件: PR が開いていて、本文にブロックがある
+  - 手順: 組み立ての `_compose` と同じく、`notes_decide.build` で組み、各ブロックを `publisher.guarded(..., steady=notes_decide.inner_spans)` に通し、通した後の文字列で `digest` を求める。本文の書き込み（`edit_body(steady=inner_spans)`）は同じ規則で検査するので、書いた本文のブロックはこの値と一致する。伏せ字の検査の前の文字列で値を求めると、書くときに置き換わった本文とコミットの値が合わず、承認が `stale` のまま公開も止まる。この手順は知らせの投稿とコミットの追加より前に終える
   - 事後条件: 本文のブロックの `digest` が、HEAD から読む `recorded` の値と一致する。値が変わらなければコミットを足さない
-  - 副作用: PR の本文・コメント・コミットの読み取り、知らせのコメントの投稿、git のコミットと参照の更新（API）、本文の書き込み
+  - 副作用: PR の本文・コメント・コミットの読み取り、伏せ字のための公開範囲の照会、知らせのコメントの投稿、git のコミットと参照の更新（API）、本文の書き込み
 - `_add_commit`
   - 副作用: `POST git/commits`（tree は HEAD の tree、親は HEAD）と `PATCH git/refs/heads/<head_ref>`（`force: false`）
 - `_notify_reset`
@@ -422,6 +423,8 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `rebuild` | ブロックが無い・PR が閉じている | 旧い組み立て・閉じた PR | `blocks` が空・`pull.state` | `NotesError("precondition")` を送出 | `stopped`（`precondition`） | 何も書かない |
 | `rebuild` | 含む PR の本文・今の承認を読めない | API の誤り | `GitHubError` | 呼び出し元へ返す | `stopped`（`github`） | 何も書かない。打ち直せる |
 | `rebuild` | 上限を超える | 本文が長い | `excess > 0` | `TooLong` を送出 | `stopped`（`limit`） | 何も書かない |
+| `rebuild` | ブロックに秘密の環境変数の値がある | 含む PR の本文に値が書かれた | `Publisher.guarded` の `SteadySecret`（知らせとコミットの追加より前） | `NotesError("precondition")` を送出 | `stopped`（`precondition`）。値は出さない | 何も書かない。含む PR の本文を直して打ち直す |
+| `rebuild` | 公開範囲を照会できない | API の誤り | `Publisher.guarded` の `GitHubError` | 呼び出し元へ返す | `stopped`（`github`） | 何も書かない。打ち直せる |
 | `_notify_reset` | コメントを投稿できない | API の誤り | `GitHubError` | 呼び出し元へ返す | `stopped`（`github`） | コミットを足していない。打ち直せる |
 | `_add_commit` | 早送りできない | 先に別のコミットが積まれた | `PATCH` の 422 | `GitHubError` を送出 | `stopped`（`github`） | 作ったコミットは参照されないまま残る（GitHub が後で消す）。打ち直せる |
 | `rebuild` | コミットを足した後に本文を書けない | API の誤り | `edit_body` の `GitHubError` | 呼び出し元へ返す | `stopped`（`github`）。`outputs.approval_reset` は成功したときと同じ値 | 打ち直すと値は同じなので、コミットを足さずに本文だけを書く |
@@ -443,7 +446,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `rebuild` | `gather.pull_facts`・`land.approval_state`・`notes_decide` | 読んだ | 使う。承認済みかは `land.approval_state` の `judgment.approved` で読む（承認の方式によらない） |
+| `rebuild` | `gather.pull_facts`・`land.approval_state`・`notes_decide`・`Publisher.guarded` | 読んだ | 使う。承認済みかは `land.approval_state` の `judgment.approved` で読む（承認の方式によらない）。伏せ字の検査は `_compose` と同じく `guarded` に `steady=notes_decide.inner_spans` を渡す |
 | `_add_commit` | `adapters.github` のコミットの作成 | `grep -n "git/commits" src/ndf/adapters/github.py src/ndf/domains/release/*.py` | 読み取り（`commit_parents`）しか無い。`hub.rest` で POST と PATCH を打つ |
 | `_notify_reset` | `trail._has_trusted_mark`（印つきのコメントの有無） | 読んだ | 使う。印は `notes_decide` に置く固定の 1 行と head の SHA |
 | `cmd_notes` | `cli.cmd_approval_state` の形 | 読んだ | 同じ形で書く |
@@ -454,7 +457,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `rebuild` | 本文を差し替えて打つと、ブロックと 1 行だけが変わり、全単位の行のコミットが 1 つ足される | 片方の単位の PR だけ変えても新しいコミットは両方の行を持つ。同じ状態の打ち直しで `changed` が偽。手で直した本文はコミットを足さずに戻る | ブロックが無い・閉じた PR で止まる。本文の書き込みの失敗の後の打ち直しで直る |
+| `rebuild` | 本文を差し替えて打つと、ブロックと 1 行だけが変わり、全単位の行のコミットが 1 つ足される | 片方の単位の PR だけ変えても新しいコミットは両方の行を持つ。同じ状態の打ち直しで `changed` が偽。手で直した本文はコミットを足さずに戻る。伏せ字に置き換わる語（秘密の形など）を含む本文でも、書いた本文のブロックとコミットの値が一致する | ブロックが無い・閉じた PR で止まる。本文の書き込みの失敗の後の打ち直しで直る。秘密の環境変数の値を含むと、知らせもコミットも書かずに止まる |
 | `_notify_reset` | 承認済みで値が変わるとコミットより先に 1 件 | 同じ head を指すコメントがあれば足さない | 投稿の失敗でコミットを足さない |
 | `_add_commit` | tree が HEAD と同じ | — | 早送りできないと止まる |
 
