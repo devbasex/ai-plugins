@@ -110,19 +110,21 @@ def build(tmp: Path) -> dict:
     record(out, "2026-08-01", "9.0.0", None, ["9.0.0", "10.0.0"])  # 打ち切りの時刻を持たない記録は最も古い
     record(out, "2026-09-05", "10.1.0", "2026-09-05T00:00:00Z", ["10.0.0", "10.1.0-dev.1", "10.1.0"])
     record(out, "2026-09-20", "10.9.0", "2026-09-20T00:00:00Z", ["10.9.0"])  # 打ち切りより後の記録は取らない
-    changelog = tmp / "CHANGELOG.md"
-    changelog.write_text(
-        "# Changelog\n\n## [ndf 10.3.0] - x\n\n## [mcp-x 1.0.0] - x\n\n## [ndf 10.2.0] - x\n\n"
-        "## [ndf 10.1.5] - x\n\n## [ndf 10.1.0] - x\n\n## [ndf 10.0.0] - x\n",
-        encoding="utf-8",
-    )
+    # 正式版のタグを持つリポジトリ（CHANGELOG.md を置かない）。配る版 10.3.0 のタグはまだ打たれていない
+    repo = tmp / "repo"
+    repo.mkdir()
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@e"]
+    subprocess.run([*git, "init", "-q"], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "c"], cwd=repo, check=True)
+    for tag in ("ndf--v10.0.0", "ndf--v10.1.0", "ndf--v10.1.5", "ndf--v10.2.0", "ndf--v10.2.1-dev.1", "mcp-x--v1.0.0"):
+        subprocess.run([*git, "tag", tag], cwd=repo, check=True)
     return {
         "claude": tmp / "claude",
         "codex": tmp / "codex",
         "kiro": tmp / "kiro",
         "usage": tmp / "usage",  # 手元の帳簿を読まない
         "out": out,
-        "changelog": changelog,
+        "repo": repo,
     }
 
 
@@ -140,8 +142,8 @@ def run(env: dict, *args: str, until: str | None = UNTIL) -> subprocess.Complete
         str(env["usage"]),
         "--out",
         str(env["out"]),
-        "--changelog",
-        str(env["changelog"]),
+        "--repo",
+        str(env["repo"]),
         *args,
     ]
     if until:
@@ -253,10 +255,27 @@ def test_notes_list_each_mechanical_case(tmp_path):
     lines = section((env["out"] / "2026-09-10.md").read_text(), "比べるときの注意").splitlines()
     few = next(line for line in lines if "2 件以下" in line)
     assert "10.1.0" in few and "10.3.0" in few and "10.2.0" not in few
-    missing = next(line for line in lines if "CHANGELOG.md" in line)
+    missing = next(line for line in lines if "表に出ない版" in line)
     assert "10.1.5" in missing and "10.2.0" not in missing and "10.0.0" not in missing
+    assert "-dev" not in missing and "1.0.0" not in missing
     live = next(line for line in lines if "進行中" in line)
     assert "10.3.0" in live and "10.1.0" not in live and "10.2.0" not in live
+
+
+def test_versions_missing_from_the_table_come_from_tags_without_changelog(tmp_path):
+    """CHANGELOG.md の無い作業場所でも終了コード 0 で、タグから「表に出ない版」を出し「読めない」と書かない。"""
+    env = build(tmp_path)
+    assert not (env["repo"] / "CHANGELOG.md").exists()
+    ok(env, "--released", "10.3.0")
+    md = (env["out"] / "2026-09-10.md").read_text()
+    missing = next(line for line in section(md, "比べるときの注意").splitlines() if "表に出ない版" in line)
+    assert "10.1.5" in missing and "CHANGELOG" not in md.split("## 集計の出力", 1)[0] and "読めない" not in md
+
+
+def test_changelog_argument_is_gone(tmp_path):
+    env = build(tmp_path)
+    p = run(env, "--released", "10.3.0", "--changelog", str(tmp_path / "CHANGELOG.md"))
+    assert p.returncode == 2 and "--changelog" in p.stderr
 
 
 # --- AC8: 差の大きい版 -----------------------------------------------------------

@@ -53,7 +53,12 @@ PRS = [
     {"number": 20, "title": "feat: #3 c", "headRefName": "feat/c", "mergedAt": "2026-09-11T01:00:00Z", "createdAt": "", "state": "MERGED"},
     {"number": 21, "title": "feat: #4 d", "headRefName": "feat/d", "mergedAt": None, "createdAt": "", "state": "OPEN"},
 ]
-CHANGELOG = "# Changelog\n\n## [ndf 10.18.1]\n\n- x (#20)\n\n## [ndf 10.18.0]\n\n- y (#8)\n\n## [ndf 10.17.1]\n\n- z\n"
+# 版 → リリースのコミットのメッセージ（無い版は普通のコミット）。10.18.1 は版上げの PR を merge commit で入れる
+RELEASE_COMMITS = {
+    "10.18.0": "Release: ndf v10.18.0\n\nNdf-Included-Pulls: #8\n",
+    "10.18.1": "Release: ndf v10.18.1\n\nNdf-Included-Pulls: #20\n",
+}
+MERGED_RELEASES = {"10.18.1"}
 A_SID = "aaaaaaaa-0000-0000-0000-000000000001"
 
 
@@ -67,13 +72,28 @@ def _git(repo: Path, *args: str, date: str | None = None) -> None:
 def make_repo(tmp: Path) -> Path:
     repo = tmp / "repo"
     repo.mkdir(parents=True)
-    _git(repo, "init", "-q")
+    _git(repo, "init", "-q", "-b", "main")
     _git(repo, "remote", "add", "origin", "git@github.com:acme/secret-repo.git")
-    (repo / "CHANGELOG.md").write_text(CHANGELOG, encoding="utf-8")
-    _git(repo, "add", ".")
     for i, (v, at) in enumerate(TAGS):
-        _git(repo, "commit", "-q", "--allow-empty", "-m", f"c{i}", date=at)
+        msg = RELEASE_COMMITS.get(v, f"c{i}")
+        if v in MERGED_RELEASES:  # 版上げのコミットはマージの第 2 親の側にある
+            _git(repo, "checkout", "-q", "-b", f"release/v{v}")
+            _git(repo, "commit", "-q", "--allow-empty", "-m", msg, date=at)
+            _git(repo, "checkout", "-q", "main")
+            _git(repo, "merge", "-q", "--no-ff", "-m", f"Merge pull request #{90 + i} from acme/release/v{v}", f"release/v{v}", date=at)
+        else:
+            _git(repo, "commit", "-q", "--allow-empty", "-m", msg, date=at)
         _git(repo, "tag", f"ndf--v{v}")
+    return repo
+
+
+def commit_repo(tmp: Path, messages: list[str]) -> Path:
+    """main に `messages` を古い順に 1 件ずつ積んだリポジトリ。"""
+    repo = tmp / "commits"
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-q", "-b", "main")
+    for msg in messages:
+        _git(repo, "commit", "-q", "--allow-empty", "-m", msg)
     return repo
 
 
@@ -91,18 +111,46 @@ def ts(s: str) -> float:
 def test_releases_include_other_series_and_skip_suffixed_tags(tmp_path):
     rm = rmap(make_repo(tmp_path))
     assert [r.version for r in rm.versions] == ["10.17.1", "10.18.0", "10.18.1"]
-    assert rm.changelog == {20: "10.18.1", 8: "10.18.0"}
+    assert rm.commits == {20: "10.18.1", 8: "10.18.0"}
     # 開発版のタグ（00:10）より後でも、寄せ先は次の正式版
     assert rm.version_at(ts("2026-09-10T00:15:00Z")) == "10.18.0"
 
 
-def test_place_order_is_changelog_then_merged_at_then_time(tmp_path):
+def test_place_order_is_release_commit_then_merged_at_then_time(tmp_path):
     rm = rmap(make_repo(tmp_path))
-    assert rm.place([8], None) == release_map.Placement(8, "10.18.0", "changelog")  # マージの時刻なら 10.17.1
+    assert rm.place([8], None) == release_map.Placement(8, "10.18.0", "release_commit")  # マージの時刻なら 10.17.1
     assert rm.place([7], None) == release_map.Placement(7, "10.18.0", "merged_at")
     pl = rm.place([21], ts("2026-09-11T02:00:00Z"))
     assert (pl.pr, pl.version, pl.by, pl.reason) == (21, "10.18.1", "time_only", "pr_unmerged")
     assert rm.place([], ts("2026-09-12T00:00:00Z")).version is None
+
+
+def test_release_commit_prs_reads_only_release_subjects_and_their_own_lines(tmp_path):
+    hexline = "0123456789abcdef0123456789abcdef01234567"
+    repo = commit_repo(
+        tmp_path,
+        [
+            "Release: ndf v11.0.6\n\nNdf-Included-Pulls: #1 #2\n",
+            # 手の直しのコミットは件名が全体一致しないので読まない
+            "Release: ndf v11.0.7 の変更履歴に #3 を足す\n\nNdf-Included-Pulls: #3\n",
+            # 行の無いリリースのコミットは何も寄せない（マージの時刻へ落ちる）
+            "Release: ndf v11.0.8\n",
+            # 本文の中の件名らしい行・ハッシュらしい行を、別のコミットとして読まない
+            f"Release: ndf v11.0.9\n\n本文の 1 行目\n{hexline}\nRelease: ndf v99.0.0\nNdf-Included-Pulls: #4\n",
+            "Release: ndf v11.0.10\n\nNdf-Included-Pulls: none\n",
+            # 単位ごとの行があれば、その単位の行を採る
+            "Release: ndf v11.0.11\n\nNdf-Included-Pulls: #5 #6\nNdf-Unit-Pulls: ndf 11.0.11 #5\nNdf-Unit-Pulls: mcp-x 1.0.0 #6\n",
+            # 新しい版が先に現れ、先に現れた版を採る
+            "Release: ndf v11.0.12\n\nNdf-Included-Pulls: #2\n",
+            "Release: mcp-x v1.0.1\n\nNdf-Included-Pulls: #7\n",
+        ],
+    )
+    assert release_map.release_commit_prs(repo) == {1: "11.0.6", 2: "11.0.12", 4: "11.0.9", 5: "11.0.11"}
+    assert release_map.release_commit_prs(repo, "mcp-x") == {7: "1.0.1"}
+
+
+def test_release_commit_prs_is_empty_outside_a_repository(tmp_path):
+    assert release_map.release_commit_prs(tmp_path) == {}
 
 
 def test_prs_of_counts_merged_non_release_prs_only(tmp_path):
@@ -242,7 +290,7 @@ def test_b_comes_from_ledger_with_models_and_cache_split(tmp_path):
     assert (impl["kind"], check["kind"], B["r-2/1-design-3"]["kind"]) == ("impl", "check", "design")
     # PR: JSON → report.md → 課題のマージ済みの PR
     assert (impl["pr"], impl["version"], impl["by"]) == (7, "10.18.0", "merged_at")
-    assert (B["r-2/1-design-3"]["pr"], B["r-2/1-design-3"]["version"], B["r-2/1-design-3"]["by"]) == (20, "10.18.1", "changelog")
+    assert (B["r-2/1-design-3"]["pr"], B["r-2/1-design-3"]["version"], B["r-2/1-design-3"]["by"]) == (20, "10.18.1", "release_commit")
     # 帳簿のある範囲では報告を読まない
     assert r["meta"]["ledger_since"] == "2026-09-10T00:05:00Z" and r["meta"]["report_until"] is None
     assert r["meta"]["since"] == "2026-09-10T00:05:00Z"
