@@ -20,6 +20,8 @@
   知らせが閉じたら回数を戻して返送し直す。返送の対象を持つ作業は、回答の後の起動（`Launch.resume`）の候補にならない
 - `Release`: PR のマージの記録があるスプリントの作業の触る場所を、計画の検査の I13 の比較から外す。外した後に工程を開き直した
   作業は比較へ戻す（#4304 の I6）。動いている計画（区切りで止めた計画を含む）で、返送の後・起動の前に 1 件ずつ出す
+- `Order`: 開いている触る場所の重なりの知らせ（`touches_overlap`）に既定の順序を付ける（#4304 の決定 10）。動いている計画で、
+  触る場所の手の後・起動の前に 1 件ずつ出す。輪になって開いたまま残った知らせ（`{"left": True}`）には出し直さない（`noticed`）
 - `Sleep`: 次に読み直すまで待つ
 
 回答の後の再起動のキーは回答の事象の番号を含む。同じ回答では 1 回だけ起動し、次の回答が載れば新しいキーで起動する。
@@ -115,6 +117,7 @@ from ndf.progress.plan.run_acts import (
     RELEASE_READY as RELEASE_READY,
     RELIST_PENDING as RELIST_PENDING,
     RELIST_PREFIX as RELIST_PREFIX,
+    Order as Order,
     Release as Release,
     Report as Report,
     Sleep as Sleep,
@@ -181,6 +184,8 @@ class Snapshot:
     deliveries: list[Any] = field(default_factory=list)
     # 触る場所を外す・比較へ戻す作業（#4304 の I6）。1 件は（レーン, 作業, スプリントの ID, 戻すか）。前のバージョンの写しには無い
     merged: list[Any] = field(default_factory=list)
+    # 開いている触る場所の重なりの知らせのキー（#4304 の決定 10）。前のバージョンの写しには無い
+    overlaps: list[Any] = field(default_factory=list)
 
     @classmethod
     def of(cls, doc: dict[str, Any]) -> Snapshot:
@@ -301,9 +306,10 @@ def with_halts(snap: dict[str, Any], halts: Sequence[tuple[str, str]]) -> dict[s
     return replace(Snapshot.of(snap), halts=[list(h) for h in halts]).as_dict()
 
 
-def with_progress(snap: dict[str, Any], deliveries: Sequence[Sequence[Any]]) -> dict[str, Any]:
-    """写しへ、返送の対象のリクエスト（`deliver.pending` の並び。#4304）を載せる。"""
-    return replace(Snapshot.of(snap), deliveries=[list(d) for d in deliveries]).as_dict()
+def with_progress(snap: dict[str, Any], deliveries: Sequence[Sequence[Any]], overlaps: Sequence[str] = ()) -> dict[str, Any]:
+    """写しへ、返送の対象のリクエスト（`deliver.pending` の並び）と、開いている触る場所の重なりの知らせ（`touches_overlap`）の
+    キーを載せる（#4304）。"""
+    return replace(Snapshot.of(snap), deliveries=[list(d) for d in deliveries], overlaps=list(overlaps)).as_dict()
 
 
 def with_merged(snap: dict[str, Any], merged: Sequence[Sequence[Any]]) -> dict[str, Any]:
@@ -576,12 +582,10 @@ def _after_observe(state: RunState, policy: Policy) -> loop.Next[Act, RunState]:
     notices = _reportable(state, snap)
     if notices:
         return loop.Next.step(notices[0], state)
-    sends = _deliveries(state, snap, policy)
-    if sends:
-        return loop.Next.step(sends[0], state)
-    releases = _touch_moves(snap)
-    if releases:
-        return loop.Next.step(releases[0], state)
+    # 返送・触る場所・既定の順序の手（#4304）を、起動の前にこの順で 1 件ずつ出す
+    pending = [*_deliveries(state, snap, policy), *_touch_moves(snap), *_orders(state, snap)]
+    if pending:
+        return loop.Next.step(pending[0], state)
     if found:
         return loop.Next.step(found[0], state)
     assign = _assignable(snap, found, state.assign_failed)
@@ -939,6 +943,24 @@ def _after_release(state: RunState, act: Release, value: Optional[bool], policy:
     return _after_observe(after, policy)
 
 
+def _orders(state: RunState, snap: Snapshot) -> list[Order]:
+    """既定の順序を付ける手（写しの並びの順）。動いている計画だけで、開いたまま残すと決めた知らせには出さない。"""
+    if snap.state != RUNNING:
+        return []
+    return [Order(request) for request in snap.overlaps if request not in state.noticed]
+
+
+def _after_order(state: RunState, act: Order, value: Optional[dict[str, Any]], policy: Policy) -> loop.Next[Act, RunState]:
+    """順序の手の結果を受けて次の手を返す。写しから当の知らせを外し、開いたまま残した知らせは `noticed` に入れて出し直さない。"""
+    after = replace(state, snapshot=replace(_snap(state), overlaps=[r for r in _snap(state).overlaps if r != act.request]))
+    if value is None:
+        # 計画が動いていないか、知らせが既に閉じていた（写しが古い）。読み直して従う
+        return loop.Next.step(_observe(after, policy), after)
+    if value.get("left"):
+        after = replace(after, noticed=(*after.noticed, act.request))
+    return _after_observe(after, policy)
+
+
 def _after_report(state: RunState, act: Report, value: Any, policy: Policy) -> loop.Next[Act, RunState]:
     """知らせの手の結果を受けて次の手を返す。"""
     rest = replace(state, unreported=tuple(u for u in state.unreported if u.key != act.key))
@@ -946,6 +968,17 @@ def _after_report(state: RunState, act: Report, value: Any, policy: Policy) -> l
         # 計画が終わっていてリクエストを書けなかった（写しが古い）。読み直して計画の状態に従う
         return loop.Next.step(_observe(rest, policy), rest)
     return _after_observe(replace(rest, reported=(*rest.reported, act.key)), policy)
+
+
+# 結果を受けて次の手を返す関数（手の型 → 関数）
+_AFTER: dict[type, Callable[[RunState, Any, Any, Policy], loop.Next[Act, RunState]]] = {
+    Deliver: _after_delivered,
+    Release: _after_release,
+    Order: _after_order,
+    Report: _after_report,
+    Withdraw: _after_withdraw,
+    Assign: _after_assign,
+}
 
 
 def decide(policy: Policy, state: RunState, done: Optional[Done]) -> loop.Next[Act, RunState]:
@@ -959,16 +992,8 @@ def decide(policy: Policy, state: RunState, done: Optional[Done]) -> loop.Next[A
         return _after_observe(_notice_stalls(_tick_deliveries(fresh, policy), policy, continued), policy)
     if isinstance(done.act, Launch):
         return _after_observe(_after_launch(state, done.act, done.value, policy), policy)
-    if isinstance(done.act, Deliver):
-        return _after_delivered(state, done.act, done.value, policy)
-    if isinstance(done.act, Release):
-        return _after_release(state, done.act, done.value, policy)
-    if isinstance(done.act, Report):
-        return _after_report(state, done.act, done.value, policy)
-    if isinstance(done.act, Withdraw):
-        return _after_withdraw(state, done.act, done.value, policy)
-    if isinstance(done.act, Assign):
-        return _after_assign(state, done.act, done.value, policy)
+    if type(done.act) in _AFTER:
+        return _AFTER[type(done.act)](state, done.act, done.value, policy)
     if isinstance(done.act, Complete):
         # 完了を書けなかった（排他の中の読み直しで、一覧か作り直しの待ちが残った）ら、次の観測までの間を置く
         return _finish(state, OUTCOME_COMPLETED) if done.value else loop.Next.step(Sleep(policy.poll), state)

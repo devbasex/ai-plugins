@@ -198,4 +198,11 @@ class Release:
     restore: bool = False
 
 
-Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Deliver, Release, Sleep]
+@dataclass(frozen=True)
+class Order:
+    """開いている触る場所の重なりの知らせ `request` に、既定の順序（`rules.default_order`）を付ける手（#4304 の決定 10）。"""
+
+    request: str
+
+
+Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Deliver, Release, Order, Sleep]
