@@ -353,6 +353,10 @@
           "type": "integer",
           "description": "承認する PR の番号。判定に使う PR（release は入力の pr。design は入力の worktree のブランチの開いた PR で、worktree が無ければ対象のリポジトリのルートのブランチの開いた PR）と違えば、PR の中身を読まず判定もコメントもせずに not_applicable で止まる"
         },
+        "--ask-human": {
+          "type": "boolean",
+          "description": "承認ゲートが人の回答を待つと決まっているときに渡す。判定は打つが省かず、PR にマージの承認の証跡を書かない"
+        },
         "--no-skip": {
           "type": "boolean",
           "description": "承認ゲートを省かない（承認でない回答が残るとき）"

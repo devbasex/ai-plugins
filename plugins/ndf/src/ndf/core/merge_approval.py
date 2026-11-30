@@ -6,6 +6,11 @@
 
 承認の対象は 4 つの値（ベースリポジトリ・PR の番号・マージ先・HEAD）で、証跡の行はその対象・回答・担い手・
 「本番へ反映されるか」・回答の記録の識別子を持つ。
+
+`release-steps answer` は、利用者の回答の SSOT（`ndf:release-approval`）から写しを作る（#4795 の決定 2）。写しは行「元の回答:」に
+SSOT のコメントの ID を持ち、`ndf ci merge` は元の回答が今の HEAD への最新の提示への有効な最新の回答で、承認のときだけ数える（I1）。
+写しを書くかの規則（I4）は `write_answer_row` の 1 か所に置き、`ndf ci answer` も同じ関数で書く（決定 3）。
+
 工程の開き直しは、承認した対象へ担い手 `reopen` の却下の行を足して承認を取り消し、PR をマージキューから外す
 （`write_revocations`）。残す承認が新しいときは、失効させる承認だけを指す却下の行（失効の行）を足す。
 """
@@ -15,11 +20,15 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
-from typing import Callable, Iterable, Iterator, NamedTuple, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from typing import NamedTuple, Optional, Sequence
 
 from ndf import identity
-from ndf.adapters.github import Authored, GitHub, Viewer, same_repo
+from ndf.adapters.github import Authored, GitHub, GitHubError, Viewer, same_repo
+from ndf.adapters.github_merge import REMOVED, Dequeued
 from ndf.adapters.publish import Publisher
+from ndf.contracts import causes
+from ndf.core import release_approval
 from ndf.core.approval_words import ANSWERS, APPROVED, BY_CHOICES, BY_LINE, MVV_BY, REJECTED, REOPEN_BY, USER_BY, By  # noqa: F401
 
 # マージの承認の証跡のマーカー（#4409 の決定 7）。リリースの PR の証跡（`ndf:release-approval`）と別で、`ndf ci merge` だけが読む。
@@ -28,8 +37,15 @@ MERGE_MARK = f"<!-- {identity.MERGE_MARK_WORD} -->"
 MERGE_HEADING = "## マージの承認の証跡"
 ANSWER_LINE = "回答:"
 TARGET_LINE = "対象:"
-PRODUCTION_LINE = "本番へ反映される:"
+# 「本番へ反映される:」の見出しは提示の行と同じ（`release_approval.PRODUCTION_LINE`）
+PRODUCTION_LINE = release_approval.PRODUCTION_LINE
 RECORD_LINE = "回答の記録:"
+# 写しの元の回答（SSOT のコメントの ID）。写しでない証跡（工程の承認ゲート・MVV 判定・`ndf ci answer`）は持たない
+ORIGIN_LINE = "元の回答:"
+# 写しの記録の識別子の接頭辞（`release-approval:<元の回答のコメントの ID>`。打ち直しで写しを重ねない）
+COPY_RECORD = "release-approval"
+# 書き込みの結果（`release-steps answer` の `outputs.merge_approval`）
+WRITTEN, ALREADY, NOT_REQUIRED, FAILED = "written", "already", "not_required", "failed"
 # 担い手 `reopen` の却下の行が、指した承認だけを失効させるときに持つ行（値は承認を指す値の JSON の並び）
 VOIDS_LINE = "失効する承認:"
 _YES, _NO = "はい", "いいえ"
@@ -63,8 +79,19 @@ class MergeRow(NamedTuple):
     target: MergeTarget
     production: bool
     record_id: str
+    # 写しの元の回答（SSOT のコメントの ID）。写しでなければ None
+    origin: Optional[int] = None
+    # 読んだ証跡のコメントの ID（書くときは使わない。並びの比較に使う）
+    comment_id: int = 0
+    # 本文の最後へ足す行（会話で受けた回答を引き継いだときの回答者・読み込んだ主体など。読む側は数えない。#4795）
+    note: str = ""
     url: str = ""
     voids: frozenset[str] = frozenset()
+
+
+def copy_record(origin: int) -> str:
+    """元の回答 `origin` から作る写しの記録の識別子。"""
+    return f"{COPY_RECORD}:{int(origin)}"
 
 
 class Revocation(NamedTuple):
@@ -86,11 +113,12 @@ def presented_record_id(gate_id: str, presentation: str | None) -> str:
 def render_merge_row(row: MergeRow) -> str:
     """証跡のコメントの本文（マーカーと行）。"""
     t = row.target
+    origin = f"{ORIGIN_LINE} {int(row.origin)}\n" if row.origin is not None else ""
     voids = f"{VOIDS_LINE} {json.dumps(sorted(row.voids), ensure_ascii=False)}\n" if row.voids else ""
     return (
         f"{MERGE_MARK}\n{MERGE_HEADING}\n\n{ANSWER_LINE} {row.answer}\n{BY_LINE} {row.by}\n"
         f"{TARGET_LINE} `{t.repo}` {int(t.number)} `{t.base}` `{t.head}`\n"
-        f"{PRODUCTION_LINE} {_YES if row.production else _NO}\n{RECORD_LINE} {row.record_id}\n{voids}"
+        f"{PRODUCTION_LINE} {_YES if row.production else _NO}\n{RECORD_LINE} {row.record_id}\n{origin}{voids}{row.note}"
     )
 
 
@@ -106,7 +134,7 @@ def _parse_merge_row(body: str) -> MergeRow | None:
     if MERGE_MARK not in body:
         return None
     answer, by, target = _line(body, ANSWER_LINE), _line(body, BY_LINE), _line(body, TARGET_LINE)
-    production, record = _line(body, PRODUCTION_LINE), _line(body, RECORD_LINE)
+    production, record, origin = _line(body, PRODUCTION_LINE), _line(body, RECORD_LINE), _line(body, ORIGIN_LINE)
     got = _TARGET.match(target) if target is not None else None
     # 開き直しの担い手は却下の行でだけ数える
     known = by in BY_CHOICES or (by == REOPEN_BY and answer == REJECTED)
@@ -114,9 +142,11 @@ def _parse_merge_row(body: str) -> MergeRow | None:
         return None
     if by == MVV_BY and MVV_NOTE_HEADING not in body:
         return None
+    if origin is not None and (not origin.isdigit() or record != copy_record(int(origin))):
+        return None  # 写しの元の回答と記録の識別子が食い違う行は数えない
     t = MergeTarget(got["repo"], int(got["number"]), got["base"], got["head"])
     voids = _parse_voids(body) if by == REOPEN_BY else frozenset()
-    return MergeRow(str(answer), str(by), t, production == _YES, str(record), voids=voids)
+    return MergeRow(str(answer), str(by), t, production == _YES, str(record), int(origin) if origin is not None else None, voids=voids)
 
 
 def _parse_voids(body: str) -> frozenset[str]:
@@ -146,13 +176,13 @@ def same_writer(c: Authored, viewer: Viewer) -> bool:
     return viewer.account_id > 0 and c.author_id == viewer.account_id
 
 
-def merge_rows(hub: GitHub, number: int, viewer: Viewer) -> list[MergeRow]:
-    """PR のコメントから数える証跡を古い順に返す。書き手が `viewer`（`ndf ci merge` を打つ token の利用者）と同じ
-    アカウントで、編集されていないコメントだけを数える（書き込み権限を持つだけの別の人のコメントは数えない）。
+def counted_rows(comments: Sequence[Authored], viewer: Viewer) -> list[MergeRow]:
+    """読んだコメントの一覧（古い順）から数える証跡を古い順に返す。書き手が `viewer`（`ndf ci merge` を打つ token の利用者）と
+    同じアカウントで、編集されていないコメントだけを数える（書き込み権限を持つだけの別の人のコメントは数えない）。
 
     `viewer` のアカウント ID が読めていない（0）なら、数えずに `TrailError`（理由は `NO_LOGIN`）。"""
     _require_login(viewer)
-    return _written_by(_unedited_rows(hub.comments(number)), viewer)
+    return _written_by(_unedited_rows(comments), viewer)
 
 
 def _written_by(found: Iterable[tuple[Authored, MergeRow]], viewer: Viewer) -> list[MergeRow]:
@@ -170,13 +200,153 @@ def _unedited_rows(comments: Iterable[Authored]) -> Iterator[tuple[Authored, Mer
     for c in comments:
         row = None if c.edited else _parse_merge_row(c.body)
         if row is not None:
-            yield c, row._replace(url=c.url)
+            yield c, row._replace(url=c.url, comment_id=c.comment_id)
 
 
-def merge_judgment(rows: Sequence[MergeRow], now: MergeTarget) -> MergeRow | None:
-    """今の承認の対象 `now` への、まだ数える承認（`_live_approvals`）のうち最新の 1 件。無ければ None。"""
-    live = _live_approvals(rows, now)
+def merge_rows(hub: GitHub, number: int, viewer: Viewer) -> list[MergeRow]:
+    """PR のコメントから数える証跡を古い順に返す（`counted_rows`）。利用者を読めなければ、コメントを読まずに `TrailError`。"""
+    _require_login(viewer)
+    return counted_rows(hub.comments(number), viewer)
+
+
+class BoundNow(NamedTuple):
+    """`bound_void` が照らす今の値。`presentation`・`approval` は `ndf ci merge` が受けた提示と承認した回答のコメントの ID、
+    `head`・`base` は今の PR の HEAD とマージ先、`config` はマージ先の設定の blob の oid、`merger` は `ndf ci merge` が担う主体の値。"""
+
+    presentation: int
+    approval: int
+    head: str
+    base: str
+    config: Optional[str]
+    merger: str
+
+
+class OriginState(NamedTuple):
+    """SSOT 1 件の I1 の判定。`counts` はその写しを承認に数えるか、`rejected_in_chain` はその SSOT が先の承認を取り消す却下か、
+    `order` は並びの比較に使う位置（SSOT のコメントの ID）、`effective` は今の HEAD への最新の提示への有効な最新の回答か。"""
+
+    counts: bool
+    rejected_in_chain: bool
+    order: int
+    effective: bool = False
+
+
+def release_records(
+    comments: Sequence[Authored], viewer: Viewer, head: str, trusts: Callable[[Authored], bool]
+) -> tuple[list[release_approval.Presentation], list[release_approval.Trail]]:
+    """コメントの一覧から、提示（信用する書き手 `trusts` か `viewer` が書いたもの）と、HEAD `head` への SSOT（`viewer` が書いたもの）を
+    読む。どちらも編集されていないものだけ。`viewer` のアカウント ID を読めなければ `TrailError`（`NO_LOGIN`）。"""
+    _require_login(viewer)
+    trails: list[release_approval.Trail] = []
+    shown: list[release_approval.Presentation] = []
+    for i, c in enumerate(comments):
+        if c.edited or c.comment_id <= 0:
+            continue
+        presented = release_approval.request_in(c, i)
+        if presented is not None:
+            if same_writer(c, viewer) or trusts(c):
+                shown.append(presented)
+            continue
+        if not same_writer(c, viewer):
+            continue
+        found = release_approval.trail_of(c, i)
+        if found is not None and found.sha == head:
+            trails.append(found)
+    return shown, trails
+
+
+def bound_void(
+    comments: Sequence[Authored],
+    viewer: Viewer,
+    trusts: Callable[[Authored], bool],
+    now: BoundNow,
+) -> Optional[str]:
+    """提示に結び付いたマージのコマンド（`ndf ci merge` の `--presentation`・`--approval`）の回答が、今の有効な承認でなければ理由の文
+    （#4795 の「承認を却下へ変えた後に古いマージのコマンドを打つ場合」）。有効なら None。
+
+    有効とは、`now.presentation` の提示が今の HEAD への最新の提示で、提示を `viewer` が書き、提示が固定したマージ先・設定のバージョン・
+    主体が今の値と同じで、その提示への有効な最新の回答（`answer_chain`）が `now.approval` の承認であることである。承認が要るかに
+    よらず照らす（届け先が手動だけの設定でも、却下の後の古いコマンドでマージしない）。"""
+    shown, trails = release_records(comments, viewer, now.head, trusts)
+    latest = release_approval.latest_presentation(shown, now.head)
+    if latest is None or latest.comment_id != now.presentation:
+        return f"提示 {now.presentation} が今の HEAD {now.head[:12]} への最新の提示でない"
+    if latest.author_id != viewer.account_id:
+        return f"提示 {now.presentation} を token と別のアカウントが書いた"
+    fixed = latest.fixed
+    if fixed is not None and (fixed.base, fixed.config, fixed.merger) != (now.base, now.config, now.merger):
+        return f"提示 {now.presentation} が固定したマージ先・設定のバージョン・マージする主体が今の値と違う"
+    chain = release_approval.answer_chain(trails, latest)
+    if chain.latest is None or chain.latest.comment_id != now.approval or chain.latest.answer != APPROVED:
+        got = "無い" if chain.latest is None else f"{chain.latest.comment_id}（{chain.latest.answer}）"
+        return f"提示 {now.presentation} への有効な最新の回答が {now.approval} の承認でない（今は {got}）"
+    return None
+
+
+def origin_states(
+    comments: Sequence[Authored], viewer: Viewer, now: MergeTarget, trusts: Callable[[Authored], bool]
+) -> dict[int, OriginState]:
+    """今の HEAD への SSOT ごとの I1 の判定（キーは SSOT のコメントの ID）。SSOT は書き手が `viewer` と同じアカウントで、
+    編集されていないものだけを読む。写しを数えるのは、元の回答が今の HEAD への最新の提示への有効な最新の回答（`answer_chain`）で、
+    利用者の承認のときだけである。却下は、最新の提示への回答の連なりで除かれたもの（規則 2・5）を除き、先の承認を取り消す。
+
+    最新の提示は、`release-steps present`・`answer`・CD の判定（`approval_decide.judge`）と同じ範囲から決める。信用する書き手
+    （`trusts`。ふつうは `GitHub.trusts`）が書き、編集されていない提示をすべて候補にする。token と別のアカウントが同じ HEAD へ
+    新しい資料で提示し直したら、前の提示への承認の写しを数えない（承認を取り直さずにマージしない）。"""
+    shown, trails = release_records(comments, viewer, now.head, trusts)
+    latest = release_approval.latest_presentation(shown, now.head)
+    chain = release_approval.answer_chain(trails, latest) if latest is not None else release_approval.Chain(None, frozenset())
+    answered = {t.order for t in release_approval.answers_to(trails, latest)} if latest is not None else set()
+    out = {}
+    for t in trails:
+        effective = chain.latest is not None and t.order == chain.latest.order
+        counted = t.order in chain.members or t.order not in answered
+        out[t.comment_id] = OriginState(effective and t.answer == APPROVED, t.answer == REJECTED and counted, t.comment_id, effective)
+    return out
+
+
+def merge_judgment(rows: Sequence[MergeRow], now: MergeTarget, origins: Optional[Mapping[int, OriginState]] = None) -> MergeRow | None:
+    """今の承認の対象 `now` への、まだ数える承認（`_live_approvals`）のうち最新の 1 件。無ければ None。
+
+    行は `_in_answer_order` で回答の順に並べてから数える（写しは元の回答の順。`origins` の却下は先の承認を取り消す。I1）。"""
+    live = _live_approvals(_in_answer_order(rows, now, origins), now)
     return live[-1] if live else None
+
+
+def _in_answer_order(rows: Sequence[MergeRow], now: MergeTarget, origins: Optional[Mapping[int, OriginState]]) -> list[MergeRow]:
+    """`now` への行を回答の順に並べる。写し（`origin` を持つ行）は元の回答の投稿の順、ほかはコメントの順で比べる。
+
+    写しの承認は、`origins` が「数える」とした元の回答のものだけを残す。`origins` の却下（`rejected_in_chain`）は、写しが無くても
+    利用者の却下として同じ順に入れる（I1）。"""
+    states = origins if origins is not None else {}
+    events: list[tuple[int, MergeRow]] = []
+    for r in rows:
+        if not r.target.same(now):
+            continue
+        state = states.get(r.origin) if r.origin is not None else None
+        if r.origin is not None and r.answer == APPROVED and not (state is not None and state.counts):
+            continue
+        events.append((state.order if state is not None else r.comment_id, r))
+    events.extend((s.order, MergeRow(REJECTED, USER_BY, now, False, "")) for s in states.values() if s.rejected_in_chain)
+    events.sort(key=lambda e: e[0])
+    return [r for _, r in events]
+
+
+def write_answer_row(hub: GitHub, row: MergeRow, viewer: Viewer, reaches: bool, seen: Optional[Sequence[Authored]] = None) -> str:
+    """利用者の回答をマージの承認の証跡に書く（決定 3。`ndf ci answer` と `release-steps answer` が使う）。
+
+    承認で `reaches`（マージが本番へ反映されるか）が偽なら、読む側が無いので書かずに `NOT_REQUIRED`。却下は `reaches` によらず
+    書く（同じ対象への先の承認を、設定が自動の反映へ戻った後も取り消す）。同じ記録の識別子の証跡があれば書かずに `ALREADY`、
+    書けば `WRITTEN`。値が不正・`viewer` のアカウント ID を読めなければ `TrailError`。投稿の失敗は `GitHubError` のまま送出する。"""
+    if row.answer not in ANSWERS or row.by not in BY_CHOICES:
+        raise TrailError(f"#{row.target.number} の証跡の回答 {row.answer!r}・担い手 {row.by!r} を書けない")
+    if row.answer == APPROVED and not reaches:
+        return NOT_REQUIRED
+    found = counted_rows(seen if seen is not None else hub.comments(row.target.number), viewer)
+    if any(r.record_id == row.record_id for r in found):
+        return ALREADY
+    Publisher(hub).comment(row.target.number, render_merge_row(row))
+    return WRITTEN
 
 
 def _live_approvals(rows: Sequence[MergeRow], now: MergeTarget) -> list[MergeRow]:
@@ -371,6 +541,183 @@ def _other_holders(found: Sequence[tuple[Authored, MergeRow]], viewer: Viewer, t
 
 class TrailError(Exception):
     """証跡を書けない・書いた回答が判定に届かない・HEAD が提示から動いた・書き手が回答の手順でない。"""
+
+
+# 承認の後に対象が変わって止まるときの停止理由の種類（`ndf ci merge` と `release-steps answer --by mvv` が返す）。
+# 同じ種類を `core.plan.runner` も返す。子の表の向きでどちらも読めないので、停止理由の表の行から引く
+STALE_KIND = causes.row("approval_stale").kind
+
+
+class JudgmentStale(TrailError):
+    """MVV 判定の後に HEAD・マージ先・設定が変わった（判定を取り直す。`release-steps` は `approval_stale` で止まる。#4795）。"""
+
+
+# --- キューの記録（#4795 の「キューへの追加の記録」「キュー項目と承認の結び付け」「確かめた項目にだけ外す」） ---------------
+#
+# 提示に結び付いたマージ（`ndf ci merge --approval`）がキューを使うときに PR へ書くコメント。どれも `ndf:release-approval` を
+# 含まないので、CD の workflow の承認の検査は起動しない。数えるのは、照らす書き手（`writer`）が書き、編集されていないものだけ。
+
+_NS = identity.FIXED_WORDS["workflow_namespace"]
+ENQUEUE_MARK = f"<!-- {_NS}:merge-queue-enqueue -->"
+ENTRY_MARK = f"<!-- {_NS}:merge-queue-entry -->"
+DEQUEUE_MARK = f"<!-- {_NS}:merge-queue-dequeue -->"
+DEQUEUE_RESULT_MARK = f"<!-- {_NS}:merge-queue-dequeue-result -->"
+APPROVAL_LINE, TURN_LINE, PRESENTED_LINE = "承認:", "順番:", "提示:"
+CONFIG_LINE, ENTRY_LINE = release_approval.CONFIG_LINE, "追加時刻:"
+CHECKED_LINE, BASIS_LINE, WHY_LINE = "確かめた項目の追加時刻:", "根拠の回答:", "理由:"
+INTENT_LINE, RESULT_LINE, REMOVED_AT_LINE = "意図:", "結果:", "外れた項目の追加時刻:"
+UNCHECKED = "なし（項目を確かめずに外す）"
+UNKNOWN_AT = "不明"
+
+
+class QueueEnqueue(NamedTuple):
+    """キューへの追加の記録（追加の要求を送る直前に書く）。`turn` は「順番:」の値（無ければ None。ほかと重ならない 1 回に数える）。"""
+
+    comment_id: int
+    approval: int
+    turn: Optional[int]
+    created_at: str
+
+
+class QueueEntry(NamedTuple):
+    """キュー項目と承認の結び付け。`entry_at` はその項目の追加時刻、`author_id` は書き手のアカウント ID。"""
+
+    comment_id: int
+    approval: int
+    presentation: int
+    config: Optional[str]
+    entry_at: str
+    author_id: int
+
+
+class QueueIntent(NamedTuple):
+    """外す意図の記録。`entry_at` は確かめた項目の追加時刻（確かめずに外すなら None）、`basis` は根拠にした回答の ID。"""
+
+    comment_id: int
+    entry_at: Optional[str]
+    basis: int
+
+
+class QueueResult(NamedTuple):
+    """外した結果の記録。`intent` は意図の記録のコメントの ID、`entry_at` は実際に外れた項目の追加時刻（不明なら None）。"""
+
+    comment_id: int
+    intent: int
+    result: str
+    entry_at: Optional[str]
+
+
+class QueueRecords(NamedTuple):
+    enqueues: tuple[QueueEnqueue, ...] = ()
+    entries: tuple[QueueEntry, ...] = ()
+    intents: tuple[QueueIntent, ...] = ()
+    results: tuple[QueueResult, ...] = ()
+
+
+def _int_line(body: str, head: str) -> Optional[int]:
+    got = _line(body, head)
+    return int(got) if got is not None and got.isdigit() else None
+
+
+def render_enqueue(approval: int, turn: int) -> str:
+    return f"{ENQUEUE_MARK}\n## キューへの追加の記録\n\n{APPROVAL_LINE} {int(approval)}\n{TURN_LINE} {int(turn)}\n"
+
+
+def render_entry(approval: int, presentation: int, config: Optional[str], entry_at: str) -> str:
+    return (
+        f"{ENTRY_MARK}\n## キューの項目と承認の結び付け\n\n{APPROVAL_LINE} {int(approval)}\n{PRESENTED_LINE} {int(presentation)}\n"
+        f"{CONFIG_LINE} {config if config is not None else 'None'}\n{ENTRY_LINE} {entry_at}\n"
+    )
+
+
+def render_intent(entry_at: Optional[str], basis: int, why: str) -> str:
+    checked = entry_at if entry_at is not None else UNCHECKED
+    return f"{DEQUEUE_MARK}\n## キューから外す意図\n\n{CHECKED_LINE} {checked}\n{BASIS_LINE} {int(basis)}\n{WHY_LINE} {why}\n"
+
+
+def render_result(intent: int, outcome: str, entry_at: Optional[str]) -> str:
+    removed = entry_at if entry_at is not None else UNKNOWN_AT
+    return f"{DEQUEUE_RESULT_MARK}\n## キューから外した結果\n\n{INTENT_LINE} {int(intent)}\n{RESULT_LINE} {outcome}\n{REMOVED_AT_LINE} {removed}\n"
+
+
+def _record_of(c: Authored, out: dict[str, list]) -> None:
+    """コメント 1 件をキューの記録として読み、種類ごとの並び `out` へ足す（読めない記録は数えない）。"""
+    body, cid = c.body, c.comment_id
+    approval = _int_line(body, APPROVAL_LINE)
+    if ENQUEUE_MARK in body and approval is not None:
+        out["enqueues"].append(QueueEnqueue(cid, approval, _int_line(body, TURN_LINE), c.created_at))
+    elif ENTRY_MARK in body and approval is not None:
+        shown, entry_at, config = _int_line(body, PRESENTED_LINE), _line(body, ENTRY_LINE), _line(body, CONFIG_LINE)
+        if shown is not None and entry_at:
+            out["entries"].append(QueueEntry(cid, approval, shown, None if config in (None, "None") else config, entry_at, c.author_id))
+    elif DEQUEUE_RESULT_MARK in body:
+        intent, outcome, at = _int_line(body, INTENT_LINE), _line(body, RESULT_LINE), _line(body, REMOVED_AT_LINE)
+        if intent is not None and outcome:
+            out["results"].append(QueueResult(cid, intent, outcome, None if at in (None, UNKNOWN_AT) else at))
+    elif DEQUEUE_MARK in body:
+        at, basis = _line(body, CHECKED_LINE), _int_line(body, BASIS_LINE)
+        if basis is not None:
+            out["intents"].append(QueueIntent(cid, None if at in (None, UNCHECKED) else at, basis))
+
+
+def queue_records_of(comments: Sequence[Authored], writer: int) -> QueueRecords:
+    """コメントの一覧から、アカウント ID `writer` が書き、編集されていないキューの記録を読む（`writer` が 0 なら何も数えない）。"""
+    out: dict[str, list] = {"enqueues": [], "entries": [], "intents": [], "results": []}
+    for c in comments:
+        if writer > 0 and c.author_id == writer and not c.edited and c.comment_id > 0:
+            _record_of(c, out)
+    return QueueRecords(*(tuple(out[k]) for k in ("enqueues", "entries", "intents", "results")))
+
+
+def valid_enqueues(records: QueueRecords, approval: int) -> list[QueueEnqueue]:
+    """承認 `approval` の有効な追加の記録（承認と順番の組ごとにコメントの ID が最も小さい 1 件。「順番:」の無い記録は 1 回ずつ）。"""
+    mine = [e for e in records.enqueues if e.approval == approval]
+    return release_approval.first_per_key(mine, lambda e: e.turn if e.turn is not None else -e.comment_id, lambda e: e.comment_id)
+
+
+def entry_binding(records: QueueRecords, entry_at: Optional[str]) -> Optional[QueueEntry]:
+    """追加時刻 `entry_at` の項目に結び付いた承認（その時刻を持つ最も新しい結び付け）。無ければ None。"""
+    same = [e for e in records.entries if entry_at is not None and e.entry_at == entry_at]
+    return max(same, key=lambda e: e.comment_id) if same else None
+
+
+def removed_by_other(records: QueueRecords, entry_at: Optional[str], approval: int) -> tuple[bool, bool]:
+    """追加時刻 `entry_at` の自分の項目を、根拠が `approval` と別の回答の外す側が外したか（結果が `removed` で、外れた項目の
+    追加時刻が同じ）と、結果の無い意図の記録があるか（外す側の応答を待っている）。"""
+    intents = {i.comment_id: i for i in records.intents}
+    closed = {r.intent for r in records.results}
+    removed = any(
+        r.result == REMOVED and entry_at is not None and r.entry_at == entry_at and r.intent in intents
+        and intents[r.intent].basis != approval
+        for r in records.results
+    )  # fmt: skip
+    return removed, any(i.comment_id not in closed for i in records.intents)
+
+
+class Recorded(NamedTuple):
+    """`dequeue_recorded` の結果。`recorded` は外す意図の記録を書けたか（書けなければ外された側は入れ直さない）。"""
+
+    dequeued: Dequeued
+    recorded: bool
+
+
+def dequeue_recorded(hub: GitHub, number: int, basis: int, why: str, entry_at: Optional[str]) -> Recorded:
+    """外す意図を記録してから PR をキューから外し（`hub.dequeue`）、外した結果を記録する。
+
+    意図の記録を書けなくても外す（誤ったマージを防ぐ側の操作で、記録は外された側が入れ直すための補助）。そのときは結果の記録を
+    書かない。外す照会と外す変更の間に書き込みを挟まない（意図は照会より前、結果は応答の後に書く）。"""
+    publisher = Publisher(hub)
+    try:
+        intent = publisher.comment(number, render_intent(entry_at, basis, why)).comment_id
+    except GitHubError:  # 意図の記録を書けなくても、外す変更は送る
+        intent = 0
+    got = hub.dequeue(number, entry_at)
+    if intent > 0:
+        try:
+            publisher.comment(number, render_result(intent, got.result, got.entry_at))
+        except GitHubError:  # noqa: S110 ネットワーク: 結果の記録を書けなければ、外された側は意図だけを見て入れ直さない
+            pass
+    return Recorded(got, intent > 0)
 
 
 class UserRejected(TrailError):

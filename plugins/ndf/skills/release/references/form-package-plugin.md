@@ -33,6 +33,8 @@
 上げる幅は workflow の入力の `level`（`patch`・`minor`・`major`）で、承認資料（`materials`）に単位ごとのバージョンの行が出る。
 
 **本番ブランチへのマージの後に、workflow の `record` が含めた PR の各々へリリース記録を書き、`publish` がタグと GitHub Release を作る。**
+作るのは `release.tag` に書式がある設定のタグと、`release.github_release` が真の設定の GitHub Release で、`tag` が `null` なら
+どちらも作らない。
 CD の結果の読み方と記録の置き方は [release-steps.md](release-steps.md) の「デプロイの後にリリース記録を置く」にある。
 
 **リリースの手順（`ndf release-steps`）は、次の値を設定と origin から読む。** リポジトリごとの値を手順に埋め込まない。
@@ -209,6 +211,8 @@ rm -rf "${ISO:?}"
   `remote.origin.fetch` が指定した ref だけを指す
 
 ### リリースタグを打つ
+
+このセクションは `release.tag` に書式がある設定だけに当たる。
 
 **公開の処理は `ndf release-steps publish --revision <SHA>` が持つ。** `--revision` のコミットの `plugin.json` のバージョンで、リリースタグと
 GitHub Release（題は `<プラグイン> v<バージョン>`、本文は変更履歴のバージョンのセクション）のうち足りないものを作り、そろっていれば何も変えない。

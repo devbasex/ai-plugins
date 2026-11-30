@@ -8,10 +8,13 @@ from __future__ import annotations
 
 from typing import Any, Callable, Optional
 
+import httpx
 import pytest
 
 from ndf.adapters import github, github_pulls
 from ndf.adapters.github import FileAt, GitHubError
+
+from ._github_helpers import offline_client
 
 REPO = "o/r"
 PATH = ".ndf/project.json"
@@ -179,3 +182,20 @@ def test_viewer_after_branch_file_with_sends_no_request(viewer, want):
     hub.branch_file_with("main", PATH, {})
     assert hub.viewer() == want
     assert len(wire.seen) == 1
+
+
+_HEAD = "a" * 40
+
+
+@pytest.mark.parametrize(("status", "contains"), [("ahead", True), ("identical", True), ("behind", False), ("diverged", False)])
+def test_4795_compare_contains_reads_the_status_once(status: str, contains: bool) -> None:
+    """#4795: HEAD がマージ先の HEAD を含むかは、比較の GET 1 回の状態で決め、コミットの一覧は 1 件に絞る。"""
+    seen: list[tuple[str, str, Any]] = []
+
+    class _Rest(github.GitHub):
+        def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> Any:
+            seen.append((method, path, params))
+            return {"status": status, "commits": []}
+
+    assert _Rest("o/r", offline_client(lambda r: httpx.Response(500))).compare_contains("main", _HEAD) is contains
+    assert seen == [("GET", f"/repos/o/r/compare/main...{_HEAD}", {"per_page": 1})]

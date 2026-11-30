@@ -306,7 +306,7 @@ def test_the_flow_waits_for_an_answer_before_passing_the_gate(repo, st, env, cap
         v = run.read(st, tid)
         if meanwhile == "reissued":  # 質問の出し直しで、先の承認は数えなくなる
             m = run.decide(v)
-            run._write(st, tid, rechecking._no_report_draft(v, DESIGN, m.step.id, "waiting", m.progress.generation, "出し直し"))
+            run._write(st, tid, rechecking.no_report_draft(v, DESIGN, m.step.id, "waiting", m.progress.generation, "出し直し"))
         elif meanwhile == "moved":  # PR の変化は DB の事象を増やさない
             env.hub.pulls_of[DESIGN_PR] = merge_hub.pull(DESIGN_PR, head=merge_hub.OTHER)
         elif meanwhile == "rejection_not_recorded":  # 却下を投稿した後に、回答の確定が失敗する

@@ -32,8 +32,11 @@ import httpx
 from githubkit import GitHub as Client
 from githubkit.exception import GraphQLFailed, PrimaryRateLimitExceeded, RateLimitExceeded, RequestError, RequestFailed
 
-from ndf.adapters import cli_floor, github_limits, github_merge, github_pulls, write_gate
+from ndf.adapters import cli_floor, github_limits, github_merge, github_pulls, github_queue, write_gate
 from ndf.adapters.github_limits import GRAPHQL, REST, RetryWithin
+
+# 失敗の型は `github_limits` が持つ（`github_queue` が `github` を読まずに受けられる。呼び手は github から読む）
+from ndf.adapters.github_limits import GitHubError as GitHubError
 from ndf.adapters.github_merge import MERGE_QUEUE_PENDING, FileAt, MergeExpect, MergeOutcome
 
 # 呼び手（`ndf.domains.release.land`・`publish`・`ci_cli`）が github から読む、github_merge の名前
@@ -43,7 +46,7 @@ from ndf.adapters.github_merge import landed as landed
 # `Pull`・`Authored`・`text_of`・`same_repo` は呼び手が github から読む名前でもある
 from ndf.adapters.github_pulls import same_repo as same_repo
 from ndf.adapters.github_pulls import PER_PAGE, PULL_FIELDS, Authored, Pull, account_id_of, graphql_string, text_of
-from ndf.adapters.github_rules import NO_RULES, RuleFacts, classic_facts_of, merge_facts, rule_facts_of
+from ndf.adapters.github_rules import NO_RULES, MethodFacts, RuleFacts, classic_facts_of, merge_facts, method_facts_of, rule_facts_of
 from ndf.contracts import limits
 
 T = TypeVar("T")
@@ -69,38 +72,6 @@ PERMISSION_CHECKED_ASSOCIATIONS = frozenset({"MEMBER", "COLLABORATOR"})
 WRITE_PERMISSIONS = frozenset({"admin", "write"})
 # 照会できない状態（#4580）。上限でない 403 と 404 は、権限や利用者が無いのか見えないだけかを区別できない
 UNREADABLE_STATUSES = (403, 404)
-
-
-class GitHubError(Exception):
-    """GitHub の要求が失敗した。`status` は HTTP の状態（届かなければ 0）、`retry_after` は上限の回復までの秒、
-    `quota` は上限に当たったスロット（`rest`・`graphql`。上限でなければ None）。`unreached` は要求が GitHub へ届かなかったマーカーで、
-    状態が 0 でも届いて断られた失敗（GraphQL の誤り・repository が null・ページの上限・認証が無い）は False。
-    `secondary` は二次レート制限か、`hinted` は GitHub が待ちの秒を示したか、`reasons` は拒否の理由の全文（切り詰めない。`of` が書く）。
-    `recorded` は同じ応答について待ちの終わりを知らせ済みか（`_translating` が知らせ直さない）。"""
-
-    secondary = hinted = recorded = False
-    reasons: tuple[str, ...] = ()
-
-    def __init__(
-        self, detail: str, status: int = 0, retry_after: Optional[float] = None, quota: Optional[str] = None, unreached: bool = False
-    ) -> None:
-        super().__init__(detail)
-        self.status = status
-        self.retry_after = retry_after
-        self.quota = quota
-        self.unreached = unreached
-
-    @property
-    def passing(self) -> bool:
-        """打ち直せば通りうる失敗（不達・5xx・上限）か。状態が 0 でも相手が受けて断った失敗（GraphQL の誤り・認証が無い）は偽。"""
-        return self.unreached or self.status >= 500 or self.retry_after is not None or self.status == 429
-
-    @classmethod
-    def of(cls, failure: github_limits.Failure) -> GitHubError:
-        """`github_limits` の写した失敗から作る。"""
-        made = cls(failure.detail, failure.status, failure.retry_after, failure.quota, failure.unreached)
-        made.secondary, made.hinted, made.reasons, made.recorded = failure.secondary, failure.hinted, failure.reasons, failure.recorded
-        return made
 
 
 def unreadable(exc: GitHubError) -> bool:
@@ -261,10 +232,10 @@ class GitHub:
         if self.gate is None:
             object.__setattr__(self, "gate", write_gate.gate_of(self.api.config.throttler))
 
-    def rest(self, method: str, path: str, payload: Any = None, params: Optional[dict] = None) -> Any:
-        """REST の 1 回の要求の本文（JSON なら値、ほかは文字列、空なら None）。失敗は `GitHubError`。"""
+    def rest(self, method: str, path: str, payload: Any = None, params: Optional[dict] = None, headers: Optional[dict] = None) -> Any:
+        """REST の 1 回の要求の本文（JSON なら値、ほかは文字列、空なら None）。`headers` は足す見出し。失敗は `GitHubError`。"""
         with _translating(f"{method} {path}", detail_body=True, gate=self.gate):
-            resp = self.api.request(method, path, json=payload, params=params)
+            resp = self.api.request(method, path, json=payload, params=params, headers=headers)
         return _response_body(resp)
 
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
@@ -278,7 +249,8 @@ class GitHub:
                 if _only_not_found(exc) and exc.response.data is not None:
                     return exc.response.data
                 messages = "; ".join(e.message for e in exc.response.errors)
-                raise GitHubError.of(github_limits.graphql_failure(messages, resp.raw_response)) from None
+                types = tuple(e.type for e in exc.response.errors if isinstance(e.type, str))
+                raise GitHubError.of(github_limits.graphql_failure(messages, resp.raw_response, types)) from None
             except PrimaryRateLimitExceeded as exc:
                 limited = github_limits.graphql_limited(exc)
                 if limited is None:
@@ -550,6 +522,20 @@ class GitHub:
         path = f"/repos/{self.repo}/compare/{quote(base, safe='')}...{quote(head, safe='')}"
         return self._counted_pages(path, _Counted("commits", "total_commits", "github.list-pages", f"{base}...{head} のコミットが"))
 
+    def compare_contains(self, base: str, head: str) -> bool:
+        """GitHub にある `head` が `base` の HEAD を含むか（比較の状態が `ahead` か `identical`）。GET 1 回で、一覧は 1 件に絞る（#4795）。"""
+        return self.compare_tip(base, head)[0]
+
+    def compare_tip(self, base: str, head: str) -> tuple[bool, str]:
+        """`compare_contains` と同じ GET 1 回で、`head` が `base` の HEAD を含むかと、比べた `base` の HEAD の SHA を返す（#4795）。
+
+        早送りは、ここで比べた HEAD から本番のブランチが動いていないときだけ進める（本番の HEAD を別の要求で読まない）。"""
+        path = f"/repos/{self.repo}/compare/{quote(base, safe='')}...{quote(head, safe='')}"
+        body = self.rest("GET", path, params={"per_page": 1})
+        tip = body.get("base_commit") if isinstance(body, dict) else None
+        sha = text_of(tip.get("sha")) if isinstance(tip, dict) else ""
+        return isinstance(body, dict) and body.get("status") in ("ahead", "identical"), sha
+
     def _counted_pages(self, path: str, spec: _Counted, query: Optional[dict] = None) -> list[dict]:
         """件数のキーを持つ REST の一覧を、行が件数に届くか空のページが来るまで読む。`spec.cap` ページを超えたら途中で切らずに止まる。
         `query` はページの指定に足す絞り込み。"""
@@ -598,6 +584,15 @@ class GitHub:
         """ブランチに当たる規則（`GET /rules/branches/<名前>`）を全ページ読む。`github.list-pages` ページを超えたら `GitHubError`
         （必須のチェックの規則が後ろのページにあっても落とさない。#3506）。"""
         return [r for r in self.pages(f"/repos/{self.repo}/rules/branches/{quote(branch, safe='')}") if isinstance(r, dict)]
+
+    def method_rules(self, branch: str, classic_strict: bool = False, classic_present: bool = False) -> Optional[MethodFacts]:
+        """マージの進め方の確かめの事実（#4795）。読むのは規則の一覧だけで、ruleset ごとの GET・ブランチの GET・従来の保護の GET を
+        打たない（従来の保護の値は、呼び手が設定の照会で読んだものを渡す）。読めなければ None（呼び手が止める）。"""
+        try:
+            rules = self.branch_rules(branch)
+        except GitHubError:  # noqa: NDF401 ネットワーク: 読めない事実は None で返し、ndf ci merge が送らずに止まる
+            return None
+        return method_facts_of(rules, classic_strict, classic_present)
 
     def rule_facts(self, branch: str) -> Optional[RuleFacts]:
         """本番ブランチの ruleset と従来のブランチ保護から、有無・承認の数・merge queue の有無・最新のマージの要否・
@@ -783,7 +778,7 @@ class GitHub:
             try:
                 out.update(self.aliased({k: selections[k] for k in keys}))
             except GitHubError as exc:
-                if exc.passing or exc.quota is not None or exc.status in (401, 403):
+                if exc.recoverable or exc.status in (401, 403):
                     rest = tuple(k for b in batches[i:] for k in b)
                     out.update(dict.fromkeys(rest))
                     unread.append(Unread(rest, exc))
@@ -808,7 +803,7 @@ class GitHub:
             try:
                 data = self.graphql(github_pulls.VIEWER, {})
             except GitHubError as exc:
-                if exc.quota is not None or exc.passing:
+                if exc.recoverable:
                     raise
                 data = {}
             self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
@@ -832,12 +827,22 @@ class GitHub:
         違えばキューへ入れずに断る。偽なら（プランの merge ステップ。方式は自動で決めた既定値）キューの方式に従う。
         `jump` はキューへ入れるときに先頭へ入れる（版上げの PR。#3672 の決定 18）。
         `expect`（`ndf ci merge` の判定の値）があれば、PR を読み直さずに `expect.pull` で先の確認をし、要求を送る直前に
-        マージ先・HEAD・設定の oid を照らす（#4409 の決定 8）。
+        マージ先・HEAD・設定の oid を照らす（#4409 の決定 8）。`expect.queue_only` なら REST のマージを送らず、キューへの追加だけを
+        送る（キューの無いマージ先は `refused`。#4795）。
         """
-        route = github_merge.MergeRoute(
-            self._send_rest_merge, lambda exc: exc.status in github_merge.MERGE_REFUSED_STATUS, "", require_method, jump
-        )
+        refused = lambda exc: exc.status in github_merge.MERGE_REFUSED_STATUS  # noqa: E731
+        queue_only = expect is not None and expect.queue_only
+        route = github_merge.MergeRoute(self._send_rest_merge, refused, "", require_method, jump, queue_only)
         return self._merge_with(number, expect_head, method, route, expect)
+
+    def enqueue(
+        self, number: int, expect_head: Optional[str] = None, method: Optional[str] = None, require_method: bool = False, jump: bool = False
+    ) -> MergeOutcome:
+        """`merge` と同じ先の確認と方式の選択を通り、REST のマージを送らずにキューへの追加だけを送る（`release-steps merge` の本番の
+        PR と、ベースブランチにキューがあるときの戻す PR。キューの無いマージ先は `refused`。#4795）。"""
+        refused = lambda exc: exc.status in github_merge.MERGE_REFUSED_STATUS  # noqa: E731
+        route = github_merge.MergeRoute(self._send_rest_merge, refused, "", require_method, jump, True)
+        return self._merge_with(number, expect_head, method, route)
 
     def merge_as_admin(self, number: int, expect_head: str, method: Optional[str] = None) -> MergeOutcome:
         """PR を管理者の迂回でマージする（#3506 の決定 5）。`merge` と同じ先の確認を通り、GraphQL の `mergePullRequest` を
@@ -884,6 +889,8 @@ class GitHub:
             stop = self._verify_before_send(number, state, expect)
             if stop is not None:
                 return stop
+        if route.queue_only:
+            return github_queue.enqueue_only(self, pull, chosen if route.require_method else None, route.jump, expect)
         try:
             landed = route.send(number, pull, chosen)
         except GitHubError as exc:
@@ -918,11 +925,14 @@ class GitHub:
         stop = self._verify_before_send(pull.number, repo, expect) if expect is not None else None
         if stop is None and method is not None:
             stop = github_merge.queue_method_refusal(pull, method, github_merge.queue_merge_method(repo.get("mergeQueue")))
+        entry_at = github_merge.entry_of(node)
         if stop is None and not node["isInMergeQueue"]:
-            stop = self._put_in_queue(pull, node["id"], jump, expect)
+            stop = expect.before_enqueue() if expect is not None and expect.before_enqueue is not None else None
+            stop, entry_at = self._put_in_queue(pull, node["id"], jump, expect) if stop is None else (stop, None)
         if stop is not None:
             return stop
-        return MergeOutcome(False, MERGE_QUEUE_PENDING, f"#{pull.number} をマージキューへ入れた（マージキューの待ち）", pull.head_sha)
+        detail = f"#{pull.number} をマージキューへ入れた（マージキューの待ち）"
+        return MergeOutcome(False, MERGE_QUEUE_PENDING, detail, pull.head_sha, entry_at=entry_at)
 
     def _queue_state(self, pull: Pull, expect: Optional[MergeExpect]) -> dict[str, Any]:
         """マージキューの状態の問い合わせ。`expect` があれば確かめの項目を足して同じ 1 回で読む。"""
@@ -940,34 +950,37 @@ class GitHub:
             self._leave_queue(node["id"])
         return stop
 
-    def _leave_queue(self, node_id: Any) -> None:
-        """ノード ID `node_id` の PR をマージキューから外す要求を打つ（キューにあるかは呼び手が確かめる）。"""
-        self.graphql(github_merge.DEQUEUE_MUTATION, {"id": node_id})
+    def _leave_queue(self, node_id: Any) -> Optional[str]:
+        """ノード ID の PR をキューから外し、実際に外れた項目の追加時刻を返す（`github_queue.leave`）。"""
+        return github_queue.leave(self, node_id)
 
-    def _put_in_queue(self, pull: Pull, node_id: Any, jump: bool, expect: Optional[MergeExpect]) -> Optional[MergeOutcome]:
-        """PR を HEAD のままキューへ入れる。`expect` があれば入れた後に読み直し、マージ先が変わっていれば外して
-        `github_merge.TARGET_MOVED` で断る。"""
-        self.graphql(github_merge.ENQUEUE_MUTATION, {"id": node_id, "head": pull.head_sha, "jump": bool(jump)})
+    def _put_in_queue(
+        self, pull: Pull, node_id: Any, jump: bool, expect: Optional[MergeExpect]
+    ) -> tuple[Optional[MergeOutcome], Optional[str]]:
+        """PR を HEAD のままキューへ入れ、受理された追加の追加時刻を添える。`expect` があれば入れた後に読み直し、マージ先が
+        変わっていれば外して `github_merge.TARGET_MOVED` で断る。"""
+        data = self.graphql(github_merge.ENQUEUE_MUTATION, {"id": node_id, "head": pull.head_sha, "jump": bool(jump)})
+        entry_at = github_merge.entry_of(data.get("enqueuePullRequest"))
         if expect is None:
-            return None
+            return None, entry_at
         after = self.pull(pull.number)
         if after.base_ref == expect.base:
-            return None
+            return None, entry_at
         self._leave_queue(node_id)
         detail = f"#{pull.number} のマージ先がキューへ入れた後に {expect.base} から {after.base_ref} へ変わった。キューから外した"
-        return MergeOutcome(False, github_merge.TARGET_MOVED, detail, after.head_sha)
+        return MergeOutcome(False, github_merge.TARGET_MOVED, detail, after.head_sha), None
+
+    def update_ref(self, branch: str, before: str, after: str) -> Optional[str]:
+        """ブランチ `branch` を `before` から `after` へ進める（`github_queue.update_ref`。#4795）。"""
+        return github_queue.update_ref(self, branch, before, after)
 
     def in_merge_queue(self, number: int) -> bool:
         """PR `number` が今マージキューに入っているか（キューが外したら偽）。"""
-        node = self.repository(github_merge.IN_MERGE_QUEUE_QUERY, {"number": int(number)})["pullRequest"]
-        return isinstance(node, dict) and node["isInMergeQueue"] is True
+        return github_queue.in_queue(self, number)
 
-    def dequeue(self, number: int, keep: Optional[Callable[[str, str], bool]] = None) -> None:
-        """PR `number` をマージキューから外す（入っていなければ何もしない）。`keep` があれば、キューの状態と同じ 1 回の
-        問い合わせで読んだ今のマージ先と HEAD を渡し、真なら外さない。"""
-        node = self.repository(github_merge.IN_MERGE_QUEUE_QUERY, {"number": int(number)})["pullRequest"]
-        if not (isinstance(node, dict) and node["isInMergeQueue"]):
-            return
-        if keep is not None and keep(*github_pulls.target_of(node)):
-            return
-        self._leave_queue(node["id"])
+    def dequeue(
+        self, number: int, entry_at: Optional[str] = None, keep: Optional[Callable[[str, str], bool]] = None
+    ) -> github_merge.Dequeued:
+        """PR `number` をマージキューから外し、結果を返す（`github_queue.dequeue`。#4795）。`keep` があれば、外す前の照会で読んだ
+        今のマージ先と HEAD を渡し、真なら外さない（`superseded`）。"""
+        return github_queue.dequeue(self, number, entry_at, keep)

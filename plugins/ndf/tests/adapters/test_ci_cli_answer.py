@@ -130,4 +130,5 @@ def test_answer_writes_the_trail_row_of_the_record_and_the_current_pr(hub, tmp_p
     assert [found["metrics"] for _, found in results] == [{"answer": answer, "written": True}, {"answer": answer, "written": False}]
     assert results[0][1]["items"] == [{"kind": "pr", "number": 7}]
     target = merge_approval.MergeTarget(merge_hub.REPO, 7, "main", merge_hub.HEAD)
-    assert merge_approval.merge_rows(hub, 7, hub.viewer()) == [merge_approval.MergeRow(answer, "user", target, production, RECORD_ID)]
+    rows = [r._replace(comment_id=0) for r in merge_approval.merge_rows(hub, 7, hub.viewer())]
+    assert rows == [merge_approval.MergeRow(answer, "user", target, production, RECORD_ID)]

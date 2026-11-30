@@ -21,6 +21,7 @@ from ndf.contracts import result
 from ndf.core import merge_approval
 from ndf.progress import (
     approval_decide,
+    carry,
     command,
     definition,
     delivery_decide,
@@ -219,7 +220,9 @@ def _retry_stopped(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[st
         whole = f"ステートマシンは{model.label(v.whole)}。" if model.is_terminal(v.whole) else ""
         raise model.Refused(whole + refused)
     if state == "failed":
-        return command._changed(a, st, "retry", None)
+        return carry.retry_failed(a, st)
+    if a.carry:
+        raise model.Refused("--carry は失敗した工程の打ち直しにだけ指定できる")
     return _reopen_stage(a, cwd, st)
 
 

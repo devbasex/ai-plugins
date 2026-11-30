@@ -202,6 +202,17 @@ def landed_squash(hub: GitHub, production: str, sha: str) -> Optional[Pull]:
     return pull._replace(merge_sha=sha)
 
 
+def closed_squash(hub: GitHub, production: str, pull: Pull) -> Optional[Pull]:
+    """閉じた PR `pull` を `strict` の squash で本番ブランチ `production` へ入れた正規のコミット（`landed_squash`）があれば、
+    マージのコミットをそれにした PR。無ければ None。開いた PR・マージ済みの PR・本番宛てでない PR は GitHub を読まない。"""
+    if pull.state != "closed" or pull.merged or pull.base_ref != production:
+        return None
+    for row in hub.compare_commits(pull.head_sha, production):
+        if record_decide.landed_trailers(text_of(row["commit"]["message"])) == (pull.number, pull.head_sha):
+            return landed_squash(hub, production, text_of(row["sha"]))
+    return None
+
+
 def _landed_by(hub: GitHub, number: int, production: str, production_sha: Optional[str]) -> Optional[Pull]:
     """PR `number` を `strict` の squash で本番へ入れたコミット `production_sha` が正規のもの（`landed_squash`）なら、
     マージのコミットを `production_sha` にしたその PR。そうでなければ None。"""

@@ -1,0 +1,57 @@
+name: ndf release queue check
+
+# merge queue の検査で、承認した PR の設定のバージョンと承認を照らすテンプレート（#4795）。
+# ndf ci merge が承認に結び付けて merge queue へ入れた PR を、承認者が確かめた設定と違う状態でマージさせない。
+#
+# 置き方:
+# - マージ先のルールセットの「マージ前にワークフローの成功を必須にする」（workflows の規則）で、このファイルの
+#   コミットの SHA を固定する。規則が固定した定義で動くので、キューで先に並んだ PR がこのファイルを書き換えても照らし合わせは残る
+# - 同じリポジトリの .github/workflows/ へ置くと、規則の実行とは別にふつうの起動でも動く。規則が指す定義は、起動の対象に
+#   ならない場所（組織の別のリポジトリなど）へ置く
+# - マージ先の必須のチェックに ndf-release-config を入れ、発行元を GitHub Actions に固定する。キューのグループの方式は ALLGREEN
+#
+# 置くときに書き換える所:
+# - NDF_TAG: 動かす NDF の ai-plugins のタグ
+
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  ndf-release-config:
+    name: ndf-release-config
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # pull_request では照らさずに成功で終える（必須のチェックは、キューへ入れる前の PR にも同じ名前の結果を求める）
+      - name: Pass on pull requests
+        if: github.event_name != 'merge_group'
+        run: echo "照らすのは merge queue の検査だけ"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'merge_group'
+        with:
+          repository: devbasex/ai-plugins
+          ref: NDF_TAG
+          path: ndf
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        if: github.event_name == 'merge_group'
+        with:
+          version: 0.13.7
+          enable-cache: true
+          cache-dependency-glob: ndf/plugins/ndf/uv.lock
+      - name: Check the approval and the config version of the queued pull request
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+        run: >-
+          ndf/plugins/ndf/bin/ndf ci queue-check --repo "$REPO" --group-head "$GROUP_HEAD" --group-base "$GROUP_BASE"
+          --head-ref "$HEAD_REF"
