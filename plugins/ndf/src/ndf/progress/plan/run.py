@@ -25,6 +25,8 @@
   承認ゲートや質問の回答を待つ行は正常な待ちで知らせない。同じレーン・行・判定では 1 回だけ知らせる。知らせには
   最後に動いた時刻（レーンの行とスプリントのステートマシンの最後の事象の時刻）と起動の試みの回数・最後の結果を載せ、
   レーンが動き出したらリクエストを閉じる（#2585）
+- 回答か結果を記録した開いたリクエスト（#4304）は、同じ質問が開いているラッパーへ `ndf relay answer` で、そうでなければ回答の後の
+  起動し直しで返送し、レーンが受け取った記録（`row_resumed`）の後に閉じる。返送できなければ `delivery_failed` のリクエストで知らせる
 - 最後の行が終わったレーンのラッパーがまだ動いていれば止める（#3173）。止められなければリクエスト（中身の `kind` は
   `halt_failed`）で知らせる
 - 登録簿に席が無い続きの起動（手で起動したレーンなど）は、リレーハブが `no-seat` で断る。行を始める起動と同じ起動の許可を通して、
@@ -60,8 +62,9 @@ from ndf.core import durable, loop
 from ndf.progress import command, lane, model, settings_roots, store
 from ndf.progress import plan as table
 from ndf.progress.lane import launch, liveness, machine
+from ndf.progress.plan import deliver as delivery
 from ndf.progress.plan import run_decide
-from ndf.progress.plan.run_decide import Complete, Done, Launch, Observe, Policy, Recovered, Report, RunState, Sleep, Withdraw
+from ndf.progress.plan.run_decide import Complete, Deliver, Done, Launch, Observe, Policy, Recovered, Report, RunState, Sleep, Withdraw
 
 # 実行のキーの接頭辞（計画の名前を後ろに付ける）と、耐久ワークフローの ID の接尾辞
 RUN_PREFIX = "lanes-"
@@ -71,16 +74,21 @@ TOPIC_WAKE = "wake"
 POLL_ENV = "NDF_PARALLEL_POLL"
 # 起動できなかったレーン・止まったレーンの知らせ（計画のステートマシンのリクエストの中身の kind）と、リクエストを書く主体
 LAUNCH_FAILED, LANE_STALLED, HALT_FAILED = run_decide.LAUNCH_FAILED, run_decide.LANE_STALLED, run_decide.HALT_FAILED
-# リクエストの中身で、知らせのキーを持つ項目（知らせの kind → 項目）と、リクエストの理由
-NOTICE_FIELDS = {LAUNCH_FAILED: "launch", LANE_STALLED: "stall", HALT_FAILED: "halt"}
+DELIVERY_FAILED = run_decide.DELIVERY_FAILED
+# リクエストの中身で、知らせのキーを持つ項目（知らせの kind → 項目）と、リクエストの理由。返送できない知らせのキーは
+# 返送の対象のリクエストのキーで、返送の対象の選び方（`deliver.pending`）が同じ項目を読む
+NOTICE_FIELDS = {LAUNCH_FAILED: "launch", LANE_STALLED: "stall", HALT_FAILED: "halt", DELIVERY_FAILED: delivery.DELIVERY_FIELD}
 NOTICE_REASONS = {
     LAUNCH_FAILED: "レーン {} を起動できない",
     LANE_STALLED: "レーン {} が止まった",
     HALT_FAILED: "終わったレーン {} のラッパーを止められない",
+    DELIVERY_FAILED: "レーン {} へ回答を返送できない",
 }
 REPORT_ACTOR = model.WORKFLOW_ACTOR
 # 切り離した `ndf lanes run` の出力を足していく、計画の記録の保存先の中のファイル
 RUN_LOG = "run.log"
+# 返送の打ち直しの回数と、渡してから受け取った記録を待つ秒の上限（#4304）
+DELIVER_LIMITS = "parallel-run.deliver"
 
 
 @dataclass(frozen=True)
@@ -111,6 +119,8 @@ def policy() -> Policy:
         poll=poll,
         attempts=int(limits.value("parallel-run.launch", "attempts")),
         up=limits.seconds("parallel-run.launch"),
+        deliver_attempts=int(limits.value(DELIVER_LIMITS, "attempts")),
+        deliver_grace=limits.seconds(DELIVER_LIMITS),
     )
 
 
@@ -251,7 +261,10 @@ def snapshot_of(
         found = dataclasses.replace(found, sprint=_recording(found.sprint, record))
     live = _live(view, rows)
     running = [(name, r.key, r.sprint_id) for name, r in live]
-    answered = [item for name, r in live if (item := _answered_item(name, r, r.sprint_id)) is not None]
+    deliveries = delivery.pending(view, rows)
+    # 回答か結果を記録した開いたリクエストを持つ作業は返送だけが扱い、回答の後の起動の候補にしない（#4304）
+    delivering = _delivering(deliveries)
+    answered = [item for name, r in live if (name, r.key) not in delivering and (item := _answered_item(name, r, r.sprint_id)) is not None]
     reported = [r.body[NOTICE_FIELDS[r.body["kind"]]] for r in view.open_requests() if r.body.get("kind") in NOTICE_FIELDS]
     stall_requests = [(r.key, r.lane, r.body["stall"]) for r in view.open_requests() if r.body.get("kind") == LANE_STALLED]
     wakeable = lane.wakeable_lanes(view, rows)
@@ -259,7 +272,13 @@ def snapshot_of(
     snap = run_decide.snapshot(view.state, lane.plan_complete(view, rows), wakeable, running, reported, answered)
     snap = run_decide.with_stalls(snap, got.stalls, got.unknown, got.judged, got.relaunch)
     snap = run_decide.with_stall_requests(snap, stall_requests)
+    snap = run_decide.with_progress(snap, deliveries)
     return run_decide.with_halts(snap, _halts(view, rows, found))
+
+
+def _delivering(deliveries: Sequence[delivery.Delivery]) -> set[tuple[str, str]]:
+    """返送の対象のリクエストを持つ（レーン, 作業のキー）。作業を特定できなかったリクエストは数えない。"""
+    return {(d.lane, d.row) for d in deliveries if d.row}
 
 
 def _live(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]]) -> list[tuple[str, lane.LaneRow]]:
@@ -337,13 +356,15 @@ def _recovering(
     asking = {r.lane for r in view.open_requests() if r.body.get("kind") in ASKING_KINDS}
     done = set(settled)
     active = {str(r.sprint_id): (name, r) for name, r in _live(view, rows)}
+    delivering = _delivering(delivery.pending(view, rows))
     works: list[dict[str, Any]] = []
-    # 回答の項目は、判定の前の対象とこの読みの対象の和について、この読みの値にする（実行中でない・続きを待たない作業は None）
+    # 回答の項目は、判定の前の対象とこの読みの対象の和について、この読みの値にする（実行中でない・続きを待たない作業と、
+    # 返送だけが扱う作業は None）
     answered: dict[str, tuple[Any, ...] | None] = dict.fromkeys(targets)
     for sid, (name, r) in active.items():
         pending = _pending_instruction(r, done)
         if sid in answered or pending:
-            answered[sid] = _answered_item(name, r, sid)
+            answered[sid] = None if (name, r.key) in delivering else _answered_item(name, r, sid)
         if pending:
             works.append(_work_of(read, name, r, sid, name in asking))
     ended = tuple(sid for sid in targets if sid not in active)
@@ -571,6 +592,69 @@ def withdraw(spec: dict[str, Any], request: str, lane_name: str) -> bool | None:
         return withdraw_report(conn, spec["plan_id"], request, lane_name)
 
 
+def _relaunch(spec: dict[str, Any], lane_name: str, row: str, first: str) -> dict[str, Any]:
+    """動いているレーンの続きの起動（`launch_lane` の続きの分岐と同じ形）を、最初の入力 `first` で打つ。行を始めた起動の席を使い、
+    登録簿に席が無ければ起動の許可を通して席の指定を外して打ち直す。"""
+    with _conn(spec) as conn:
+        view, rows = lane.read_view(conn, spec["plan_id"])
+        own = machine.lanes_of(view, rows)
+        seat = f"{view.lanes[lane_name].machine_id}:{row}"
+    wrapper = launch.wrapper_name(spec["repo"], spec["plan"], lane_name)
+    chosen = launch.installed_entry(Path(spec["cwd"]))
+
+    def go(held: tuple[str, ...] = (), seated: bool = False) -> dict[str, Any]:
+        return launch.replace(spec["repo"], spec["plan"], lane_name, Path(spec["cwd"]), first, launch.Seat(seat, seated, held, chosen))
+
+    got = go(seated=True)
+    if not got.get("no_seat"):
+        return got
+    where = machine.PlanPlace(spec["plan_id"], spec["cwd"], spec["plan"])
+    return _retry_without_seat(own, wrapper, where, False, go)
+
+
+@durable.step
+def deliver(spec: dict[str, Any], request: str, lane_name: str, row: str, close: bool) -> dict[str, Any]:
+    """回答か結果を記録したリクエストを返送する耐久ステップ（#4304）。`close` が真なら、受け取った記録を確かめて閉じる
+    （`{"closed": 真偽}`）。
+
+    偽なら、質問の `tool_use_id` を持ち、前に画面へ渡していないリクエストは、開いた質問のラッパーへ `ndf relay answer` で渡す。
+    渡せなければ（質問が開いていない・入力できなかった）、回答の後の起動し直しで渡す。レーンの作業が空のリクエストは起動し直さない。
+    渡せたら `answer_delivered` を書いて `{"ok": True, ...}`、渡せなければ `{"ok": False, "detail": ...}` を返す。計画が動いていない・
+    リクエストが閉じていれば何もせずに `stale` を持つ結果を返す。"""
+    plan_id = spec["plan_id"]
+    if close:
+        with _conn(spec) as conn:
+            closed = delivery.close_delivered(conn, plan_id, request)
+        return {"ok": bool(closed), "closed": closed, "stale": closed is None}
+    with _conn(spec) as conn:
+        view, rows = lane.read_view(conn, plan_id)
+        found = view.requests.get(request)
+        if view.state not in run_decide.WATCHED_STATES or found is None or found.closed is not None:
+            return {"ok": False, "stale": True, "detail": f"リクエスト {request} は返送の対象でなくなった"}
+        work = next((r for r in rows[lane_name] if r.key == row), None) if row else None
+        line = delivery.answer_line(spec["plan"], found, work, launch.loop_of(lane_name, work) if work is not None else None)
+    tool_use_id = found.body.get("tool_use_id")
+    detail = "画面へ渡す質問が無い"
+    if tool_use_id and found.delivered != delivery.VIA_SCREEN:
+        sent = delivery.to_wrapper(spec["repo"], spec["plan"], lane_name, str(tool_use_id), line)
+        if sent["ok"]:
+            return _delivered(spec, request, delivery.VIA_SCREEN, sent)
+        detail = str(sent["detail"])
+    if work is None or not work.sprint_id:
+        return {"ok": False, "detail": f"{detail}。続ける作業が無いので起動し直せない"}
+    got = _relaunch(spec, lane_name, row, line)
+    if not got.get("ok"):
+        return got
+    return _delivered(spec, request, delivery.VIA_LAUNCH, got)
+
+
+def _delivered(spec: dict[str, Any], request: str, via: str, got: dict[str, Any]) -> dict[str, Any]:
+    """渡せた返送の記録（`answer_delivered`）を書き、結果を返す。"""
+    with _conn(spec) as conn:
+        written = delivery.record_delivered(conn, spec["plan_id"], request, via)
+    return {"ok": True, "via": via, "detail": str(got["detail"]), "stale": written is None}
+
+
 @durable.step
 def complete(spec: dict[str, Any]) -> bool:
     """計画を完了にする耐久ステップ（書けたら真）。"""
@@ -591,6 +675,8 @@ def _perform(spec: dict[str, Any], act: run_decide.Act) -> Done:
         return Done(act, report(spec, notice))
     if isinstance(act, Withdraw):
         return Done(act, withdraw(spec, act.request, act.lane))
+    if isinstance(act, Deliver):
+        return Done(act, deliver(spec, act.request, act.lane, act.row, act.close))
     if isinstance(act, Sleep):
         durable.recv(TOPIC_WAKE, act.seconds)
         return Done(act)
@@ -600,7 +686,14 @@ def _perform(spec: dict[str, Any], act: run_decide.Act) -> Done:
 @durable.workflow
 def lanes_workflow(spec: dict[str, Any]) -> dict[str, Any]:
     """計画が終わるまで、判断のループで読み直し・起動・完了を回す。"""
-    pol = Policy(poll=float(spec["poll"]), attempts=int(spec["attempts"]), up=float(spec.get("up") or math.inf))
+    pol = Policy(
+        poll=float(spec["poll"]),
+        attempts=int(spec["attempts"]),
+        up=float(spec.get("up") or math.inf),
+        # 返送の上限を持たない前のバージョンの起動の値は、判断の既定値で読む
+        deliver_attempts=int(spec.get("deliver_attempts") or Policy.deliver_attempts),
+        deliver_grace=float(spec.get("deliver_grace") or math.inf),
+    )
     final = loop.run(functools.partial(run_decide.decide, pol), functools.partial(_perform, spec), RunState())
     return final.as_result()
 
@@ -620,6 +713,8 @@ def spec_of(where: Where, plan_id: str, plan: str, pol: Policy) -> dict[str, Any
         "attempts": pol.attempts,
         # 耐久の記録へ書くので、期限の無い（無限の）秒は None にする
         "up": pol.up if math.isfinite(pol.up) else None,
+        "deliver_attempts": pol.deliver_attempts,
+        "deliver_grace": pol.deliver_grace if math.isfinite(pol.deliver_grace) else None,
     }
 
 

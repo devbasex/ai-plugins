@@ -13,6 +13,9 @@
 - `Report`: 起動できなかったレーンと、止まったレーン（生死の判定が `stalled`・`ended`・`idle_conductor`。`ndf.progress.lane.liveness`）を、
   計画のステートマシンのリクエスト（`request_opened`）としてオーガナイザーへ知らせる
 - `Withdraw`: 止まりを知らせたリクエストのうち、レーンが動き出した（判定が止まりでなくなった）ものを閉じる（#2585）
+- `Deliver`: 回答か結果を記録した開いたリクエストをレーンへ返送し、レーンが受け取った記録の後に閉じる（#4304）。渡してからの
+  猶予（`Policy.deliver_grace`）の間は打ち直さず、失敗が `Policy.deliver_attempts` 回に達したら `delivery_failed` で知らせる。
+  知らせが閉じたら回数を戻して返送し直す。返送の対象を持つ作業は、回答の後の起動（`Launch.resume`）の候補にならない
 - `Sleep`: 次に読み直すまで待つ
 
 回答の後の再起動のキーは回答の事象の番号を含む。同じ回答では 1 回だけ起動し、次の回答が載れば新しいキーで起動する。
@@ -211,7 +214,22 @@ class Sleep:
     seconds: float
 
 
-Act = Union[Observe, Launch, Complete, Report, Withdraw, Sleep]
+# 回答を返送できない（上限の回数まで渡せないか、渡してもレーンが受け取らない）ことを知らせるリクエストの種類（#4304）
+DELIVERY_FAILED = "delivery_failed"
+
+
+@dataclass(frozen=True)
+class Deliver:
+    """回答か結果を記録したリクエスト `request` を、レーン `lane` の作業 `row`（特定できなければ空の文字列）へ返送する手（#4304）。
+    `close` が真なら、受け取った記録（レーンの作業が空なら渡した記録）を確かめて閉じる手。"""
+
+    request: str
+    lane: str
+    row: str
+    close: bool = False
+
+
+Act = Union[Observe, Launch, Complete, Report, Withdraw, Deliver, Sleep]
 
 
 @dataclass(frozen=True)
@@ -232,6 +250,9 @@ class Policy:
     attempts: int
     # 起動してから行が実行中になるまでを待つ秒。越えたら起動の失敗の 1 回として数える
     up: float = float("inf")
+    # 返送を打つ回数（失敗がこの回数に達したら `delivery_failed` で知らせる）と、渡してから受け取った記録を待つ秒（#4304）
+    deliver_attempts: int = 3
+    deliver_grace: float = float("inf")
 
 
 @dataclass(frozen=True)
@@ -254,6 +275,9 @@ class Snapshot:
     halts: list[Any] = field(default_factory=list)
     # 再開の指示のある実行中の作業（#4575）。1 件は {lane, row, sid, seq, awaiting, answered_seq, kind}。前のバージョンの写しには無い
     works: list[Any] = field(default_factory=list)
+    # 返送の対象のリクエスト（#4304）。1 件は（リクエスト, レーン, レーンの作業, 渡した記録があるか, 受け取った記録があるか,
+    # `delivery_failed` が開いているか）。前のバージョンの写しには無い
+    deliveries: list[Any] = field(default_factory=list)
 
     @classmethod
     def of(cls, doc: dict[str, Any]) -> Snapshot:
@@ -312,9 +336,15 @@ class RunState:
     errors: tuple[str, ...] = field(default=())
     handled: tuple[str, ...] = ()
     forgotten: tuple[str, ...] = ()
+    # 返送の（リクエスト, 失敗の回数, 渡してからの観測の回数）（#4304）
+    delivered: tuple[tuple[str, int, int], ...] = ()
 
     def count(self, key: str) -> int:
         return next((n for k, n in self.attempts if k == key), 0)
+
+    def delivery(self, request: str) -> tuple[int, int]:
+        """返送の（失敗の回数, 渡してからの観測の回数）。数えていなければ (0, 0)。"""
+        return next(((f, w) for r, f, w in self.delivered if r == request), (0, 0))
 
     def as_result(self) -> dict[str, Any]:
         return {"outcome": self.outcome, "launched": list(self.started), "failed": list(self.failed), "errors": list(self.errors)}
@@ -364,6 +394,11 @@ def with_stall_requests(snap: dict[str, Any], requests: Sequence[tuple[str, str,
 def with_halts(snap: dict[str, Any], halts: Sequence[tuple[str, str]]) -> dict[str, Any]:
     """写しへ、最後の行が終わったのにラッパーが動いているレーンの（レーン, 最後の行）を載せる（#3173）。"""
     return replace(Snapshot.of(snap), halts=[list(h) for h in halts]).as_dict()
+
+
+def with_progress(snap: dict[str, Any], deliveries: Sequence[Sequence[Any]]) -> dict[str, Any]:
+    """写しへ、返送の対象のリクエスト（`deliver.pending` の並び。#4304）を載せる。"""
+    return replace(Snapshot.of(snap), deliveries=[list(d) for d in deliveries]).as_dict()
 
 
 class Recovered(NamedTuple):
@@ -570,6 +605,9 @@ def _after_observe(state: RunState, policy: Policy) -> loop.Next[Act, RunState]:
     notices = _reportable(state, snap)
     if notices:
         return loop.Next.step(notices[0], state)
+    sends = _deliveries(state, snap, policy)
+    if sends:
+        return loop.Next.step(sends[0], state)
     if found:
         return loop.Next.step(found[0], state)
     if snap.state == CANCELLED and _cancels_given_up(state, snap):
@@ -603,8 +641,82 @@ def _reportable(state: RunState, snap: Snapshot) -> list[Report]:
     if snap.state == PAUSED:
         sids = {instruction_sprint(t) for t in state.forgotten}
         instructed = [u for u in state.unreported if u.kind == LAUNCH_FAILED and any(_of_work(u.key, s) for s in sids)]
-        return [u for u in state.unreported if u.kind == LANE_STALLED or u in instructed]
+        return [u for u in state.unreported if u.kind in (LANE_STALLED, DELIVERY_FAILED) or u in instructed]
     return []
+
+
+def _deliveries(state: RunState, snap: Snapshot, policy: Policy) -> list[Deliver]:
+    """返送する・閉じるリクエストの手（#4304）。閉じる手を先に、それぞれ計画の並びの順に返す。
+
+    受け取った記録のあるリクエストと、レーンの作業が空で渡した記録のあるリクエストは閉じる。ほかは、`delivery_failed` が
+    開いておらず、失敗が上限に達しておらず、渡した記録が無いか渡してからの猶予（`Policy.deliver_grace`）を過ぎたものを返送する。"""
+    if snap.state not in WATCHED_STATES:
+        return []
+    closing: list[Deliver] = []
+    sending: list[Deliver] = []
+    for request, lane, row, delivered, resumed, failed_open in snap.deliveries:
+        if resumed or (not row and delivered):
+            closing.append(Deliver(request, lane, row, close=True))
+            continue
+        fails, waits = state.delivery(request)
+        if failed_open or fails >= policy.deliver_attempts:
+            continue
+        if delivered and waits * policy.poll < policy.deliver_grace:
+            continue
+        sending.append(Deliver(request, lane, row))
+    return closing + sending
+
+
+def _counted(state: RunState, request: str, fails: int, waits: int) -> RunState:
+    rest = tuple(d for d in state.delivered if d[0] != request)
+    return replace(state, delivered=(*rest, (request, fails, waits)))
+
+
+def _delivery_failure(state: RunState, request: str, lane: str, detail: str, policy: Policy) -> RunState:
+    """返送の失敗を 1 回数える。上限に達したら `delivery_failed` の知らせを `unreported` に置く。"""
+    fails, waits = state.delivery(request)
+    fails += 1
+    error = f"{request}: {detail}"
+    state = replace(_counted(state, request, fails, waits), errors=(*state.errors, error))
+    if fails < policy.deliver_attempts:
+        return state
+    notice = Report(lane, request, f"リクエスト {request} の回答をレーン {lane} へ返送できない: {detail}", DELIVERY_FAILED)
+    return replace(state, unreported=(*state.unreported, notice))
+
+
+def _tick_deliveries(state: RunState, policy: Policy) -> RunState:
+    """読み直しの直後に、返送の回数と猶予を数え直す。写しに無い（閉じた）リクエストの回数は捨てる。
+
+    渡した記録があって受け取った記録が無いリクエストは、渡してからの観測の回数を 1 つ進め、猶予を過ぎた観測で失敗を 1 回数える。
+    上限に達して知らせた `delivery_failed` が閉じたら（開いておらず、書く前の知らせにも無ければ）、回数を 0 に戻す。"""
+    before = state
+    state = replace(state, delivered=())
+    queued = {u.key for u in before.unreported if u.kind == DELIVERY_FAILED}
+    for request, lane, row, delivered, resumed, failed_open in _snap(before).deliveries:
+        fails, waits = before.delivery(request)
+        if not failed_open and fails >= policy.deliver_attempts and request not in queued:
+            fails, waits = 0, 0
+        elif not failed_open and delivered and row and not resumed:
+            waits += 1
+            if (waits - 1) * policy.poll < policy.deliver_grace <= waits * policy.poll:
+                state = _counted(state, request, fails, waits)
+                state = _delivery_failure(state, request, lane, "渡してからの猶予の内にレーンが受け取らない", policy)
+                continue
+        state = _counted(state, request, fails, waits)
+    return state
+
+
+def _after_deliver(state: RunState, act: Deliver, value: dict[str, Any], policy: Policy) -> RunState:
+    """返送の結果を数え、写しからそのリクエストを外す（1 回の読み直しで同じ手を 2 回出さない）。渡せたら猶予を数え直し、
+    渡せなければ失敗を 1 回数える。マシンの上限で待たされた・写しが古かった返送は数えない。"""
+    snap = _snap(state)
+    state = replace(state, snapshot=replace(snap, deliveries=[d for d in snap.deliveries if d[0] != act.request]))
+    if act.close or value.get("waiting") or value.get("stale"):
+        return state
+    if value["ok"]:
+        fails, _ = state.delivery(act.request)
+        return _counted(state, act.request, fails, 0)
+    return _delivery_failure(state, act.request, act.lane, str(value["detail"]), policy)
 
 
 def _withdrawable(snap: Snapshot) -> list[Withdraw]:
@@ -787,9 +899,15 @@ def decide(policy: Policy, state: RunState, done: Optional[Done]) -> loop.Next[A
         snap = Snapshot.of(done.value)
         continued = _continued(state)
         fresh = _expire_launched(_settle(replace(_reopen_closed(state, snap), snapshot=snap, tried=())), policy)
-        return _after_observe(_notice_stalls(fresh, policy, continued), policy)
+        return _after_observe(_notice_stalls(_tick_deliveries(fresh, policy), policy, continued), policy)
     if isinstance(done.act, Launch):
         return _after_observe(_after_launch(state, done.act, done.value, policy), policy)
+    if isinstance(done.act, Deliver):
+        after = _after_deliver(state, done.act, done.value, policy)
+        if done.value.get("stale"):
+            # 計画が動いていないか、リクエストが既に閉じていた（写しが古い）。読み直して従う
+            return loop.Next.step(_observe(after, policy), after)
+        return _after_observe(after, policy)
     if isinstance(done.act, Report):
         rest = replace(state, unreported=tuple(u for u in state.unreported if u.key != done.act.key))
         if done.value is None:

@@ -17,12 +17,12 @@ from ndf.contracts import limits, result
 from ndf.progress import lane, model
 from ndf.progress import plan as table
 from ndf.progress.lane import launch
-from ndf.progress.plan.run_decide import WATCHED_STATES
+from ndf.progress.plan.run_decide import DELIVERY_FAILED, WATCHED_STATES
 
 # 回答を渡した経路（`answer_delivered` の `via`）: 開いた質問の画面へ入力した・回答の後の起動し直しで渡した
 VIA_SCREEN, VIA_LAUNCH = "screen", "launch"
-# 返送できないことを知らせるリクエストの種類と、中身で返送の対象のリクエストのキーを持つ項目
-DELIVERY_FAILED, DELIVERY_FIELD = "delivery_failed", "deliver"
+# 返送できないことを知らせるリクエスト（種類は `run_decide.DELIVERY_FAILED`）の中身で、返送の対象のリクエストのキーを持つ項目
+DELIVERY_FIELD = "deliver"
 # `ndf relay answer` を待つ時間のうち、ラッパーの入力を待つ上限（`answer_seconds`）の外の、サブコマンドの起動と結果の出力の秒
 STARTUP_SECONDS = 30.0
 
