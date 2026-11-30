@@ -157,27 +157,34 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `include_sprint` | `progress/units_invoke.py` | 変更 | `(ctx: Context, unit_dir: Path, worktree: Path) -> bool` | 衝突したら、今と同じく自分が始めたマージを取り消し、止めずに偽を返す。含んでいるか、マージできれば真。マージの前にマージの記録を書き、成功か取り消しの後に消す |
-| `resolve` | `progress/units_conflict.py` | 新設 | `(ctx: Context, unit: Unit, worktree: Path, ports: Ports, resume: bool = False) -> StageResult` | テンプレート `unit-base-sync` を単位の作業場所で流す。`resume` が真なら、ステップ `base-sync` を外して流す。流す前にマージの記録を書き、解けた後と取り消しの後に消す。保存先は `<単位の保存先>/base-sync/<通し番号>` で、流すたびに新しい番号にする。結果が `ok` でないか、`ok` でも HEAD がスプリントブランチの HEAD を含まなければ、残ったマージを `git merge --abort` で取り消し、`base_conflict`（利用上限は `usage_limit` のまま）の結果を返す |
-| `interrupted` | 同上 | 新設 | `(ctx: Context, unit_dir: Path, worktree: Path) -> bool` | 中断で残った、NDF が始めたマージがあるかを返す。真は、マージの記録があり、`MERGE_HEAD` があり、HEAD が記録の `head` と同じで、`MERGE_HEAD` が取得し直したスプリントブランチの HEAD の祖先である場合だけ。記録があって `MERGE_HEAD` が無ければ、記録を消して偽 |
+| `resolve` | `progress/units_conflict.py` | 新設 | `(ctx: Context, unit: Unit, worktree: Path, ports: Ports, resume: bool = False) -> StageResult` | テンプレート `unit-base-sync` を単位の作業場所で流す。`resume` が真なら、ステップ `base-sync` を外して流す。成功の条件と、記録とマージの扱いは、下の箇条にある |
+| `interrupted` | 同上 | 新設 | `(ctx: Context, unit_dir: Path, worktree: Path) -> bool` | NDF が始めて残ったマージの続きを解けるかを返す。条件は下の箇条にある。記録があって `MERGE_HEAD` が無ければ、記録を消して偽 |
 | `unit_worktree` | `progress/units_invoke.py` | 変更 | 引数に単位の保存先 `unit_dir: Path` を足す | 既にある作業場所で `interrupted` が真なら、`_check_clean` と単位のブランチの fast-forward を通さずに返す。偽なら今のまま |
 | `_start_unit` | `progress/units_invoke.py` | 変更 | 変えない | 打ち直しの判定（`resume_of`）より先に `interrupted` を確かめ、真なら `include_sprint` を呼ばずに `call` を `resolve`（`resume=True`）にする。偽で `include_sprint` が偽なら、`call` を `resolve` にする。`land` は、`ok` なら `units_flow.Outdated` を投げて単位を始め直させ、ほかは `UnitsStopped` を投げる。どちらの場合も `stopped-head` と `merge.json` を書かない |
 | `merge_unit` | 同上 | 変更 | 変えない | 停止の種類が `base_conflict` か、`behind` が真で、HEAD がスプリントブランチの HEAD（取得し直した値）を含まなければ `units_flow.Outdated` を投げる |
 
 - `unit-base-sync.json` のステップは `{"use": "base-sync", "next": "end"}` と `{"use": "fix-base", "next": "end"}` の 2 つである。push・PR・レビュー・CI のステップは持たない。差し込みは `unit_run` が組む値のうち `repo`・`worktree`・`branch`・`remote`・`base`・`unit_file` と、`worker` である。単位の指示のファイル（`unit_file`）は、解く手順の保存先へ `impl` と同じ内容で書く。保存先の番号は、単位の回（`<単位の保存先>/<番号>`）とは別に数える
 - 始め直した単位は、今の打ち直しの判定（`units_flow.resume_of`）をそのまま使う。解いたコミットで HEAD が変わるので、`impl` が成功していた単位は手元のテストから流し直し、作業の途中で止まった単位は同じ回の続きを流す
+- `resolve` は、流すたびに新しい番号の保存先 `<単位の保存先>/base-sync/<通し番号>` を使う。流す前にマージの記録を書く
+- `resolve` の成功の条件は、結果が `ok` で、`MERGE_HEAD` が無く、HEAD が取り込む対象のコミットを含むことである。対象は流す前に控える。`resume` が偽ならスプリントブランチの HEAD、真なら残っていた `MERGE_HEAD` である。流している間に別の単位がマージされても失敗にしない。進んだ分は、始め直した単位の `include_sprint` が取り込む
+- 成功すれば記録を消す。成功しなければ、`git merge --abort` を打たず、マージと記録を残す。結果はプランの停止の種類（`base_conflict`・`usage_limit` など）のまま返し、`ok` なのに条件を満たさない場合は `base_conflict` にする
+- `interrupted` が真になるのは、次のすべてに当たる場合である
+  - マージの記録があり、HEAD が記録の `head` と同じである
+  - `MERGE_HEAD` があり、取得し直したスプリントブランチの HEAD の祖先である
+  - 作業場所の変更（ステージ済み・未ステージ・追跡していないファイル）のパスが、マージの両側のどちらかが、分かれた所（`git merge-base HEAD MERGE_HEAD`）から変えたファイルに収まる。両側の一覧は `git diff --name-only --no-renames` で求める
 - マージの記録は `<単位の保存先>/sprint-merge.json`（`{"head": <マージの前の HEAD>}`）である。回の記録と同じく、`units_flow.write_round_record` と同じ書き方で書き、呼んだ利用者が持ち、ほかが書き込めないものだけを読む
-- 中断した場合は次のように続く。結果が返る前にプロセスが止まっても、記録と `MERGE_HEAD` が残る。打ち直すと `interrupted` が真になり、`fix-base` の worker が解きかけの作業場所の続きを解く。`base-sync` を外すのは、進行中のマージがある作業場所の `git pull` が終了コード 128 で失敗し、`fix-base` へ進まないためである。`--from fix-base` も使わない。`base-sync` は再開の開始点より前にあると毎回通すステップ（`queue_decide.RESUME_ALWAYS`）なので、同じ失敗になる
+- 中断した場合と、解けずに止まった場合は次のように続く。結果が返る前にプロセスが止まっても、記録と `MERGE_HEAD` が残る。打ち直すと `interrupted` が真になり、`fix-base` の worker が解きかけの作業場所の続きを解く。`base-sync` を外すのは、進行中のマージがある作業場所の `git pull` が終了コード 128 で失敗し、`fix-base` へ進まないためである。`--from fix-base` も使わない。`base-sync` は再開の開始点より前にあると毎回通すステップ（`queue_decide.RESUME_ALWAYS`）なので、同じ失敗になる
 - コミットの後に中断した場合は `MERGE_HEAD` が無いので、記録を消して今の打ち直しの扱いになる
-- 繰り返しは増えない。`resolve` が `ok` を返すのは HEAD がスプリントブランチの HEAD を含むときだけで、次に衝突するのは別の単位がマージされた後である
+- 繰り返しは増えない。`resolve` が成功するのは対象のコミットを取り込んだときだけで、次に衝突するのは別の単位がマージされた後である。成功しないまま残ったマージは、利用者が打ち直したときにだけ解き直す
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_start_unit`・`include_sprint` | 衝突すると `resolve` が呼ばれ、`ok` で `Outdated` | 衝突しなければ `resolve` を呼ばない | 解けなければ `UnitsStopped`。`stopped-head` を書かない |
-| `resolve` | 解けると `ok` | 2 回目は別の番号の保存先で流す | `fix-base` の停止でマージが取り消される。`ok` でも HEAD が含まなければ `base_conflict` |
+| `_start_unit`・`include_sprint` | 衝突すると `resolve` が呼ばれ、成功で `Outdated` | 衝突しなければ `resolve` を呼ばない | 解けなければ `UnitsStopped`。`stopped-head` を書かない |
+| `resolve` | 解けると `ok` | 2 回目は別の番号の保存先で流す。流している間と中断の間にスプリントブランチが進んでも、対象のコミットを含めば成功 | `fix-base` の停止と `usage_limit` で、マージと記録が残る。`ok` でも `MERGE_HEAD` が残るか対象を含まなければ `base_conflict` |
 | `merge_unit` | `base_conflict` で HEAD が含まなければ `Outdated` | 含んでいれば停止 | ほかの断りは今のまま停止 |
-| `interrupted`・`unit_worktree`（中断の後の打ち直し） | 記録と `MERGE_HEAD` があれば真で、`_check_clean` で止まらず、`base-sync` を外した解く手順が流れる。単位を始める時のマージと、解く手順のどちらの中断でも同じ | `MERGE_HEAD` が無ければ記録を消し、今の扱い | 記録が無い、HEAD が記録と違う、`MERGE_HEAD` がスプリントブランチの祖先でない場合は、今のとおり止まり、マージを取り消さない |
+| `interrupted`・`unit_worktree`（中断の後の打ち直し） | 記録と `MERGE_HEAD` があれば真で、`_check_clean` で止まらず、`base-sync` を外した解く手順が流れる。単位を始める時のマージと、解く手順のどちらの中断でも同じ | `MERGE_HEAD` が無ければ記録を消し、今の扱い。マージの両側が変えたファイルだけの変更は真 | 記録が無い、HEAD が記録と違う、`MERGE_HEAD` がスプリントブランチの祖先でない、どちらの側も変えていないファイルに変更がある場合は偽で、今のとおり止まり、作業場所を変えない |
 
 ## 設計の読み手
 

@@ -66,9 +66,9 @@
 
 ### Task 5: 単位の衝突を AI が解く手順へ進める
 - **対象ファイル:** `src/ndf/progress/units_conflict.py`・`src/ndf/progress/units_invoke.py`・`contracts/templates/unit-base-sync.json`・`tests/progress/test_units_conflict.py`（`plugins/ndf/` からの相対）
-- **変更内容:** 詳細設計書の「単位の衝突を解く手順」。処理は `units_conflict.py` に置き、`units_invoke.py`（990 行）には呼び出しの分岐だけを足す。途中で中断した後の打ち直し（マージの記録と `interrupted`）を含む
+- **変更内容:** 詳細設計書の「単位の衝突を解く手順」。処理は `units_conflict.py` に置き、`units_invoke.py`（990 行）には呼び出しの分岐だけを足す。解く手順が途中で止まった後の打ち直し（マージの記録と `interrupted`）を含む
 - **満たす受け入れ条件:** 2037:2
-- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#2037 の E4・決定 11」の 3 行を縛る
+- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#2037 の E4・決定 11」の各行を縛る
 
 ## レビューの単位
 
