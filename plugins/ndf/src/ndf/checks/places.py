@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from functools import partial
 from typing import Any, Optional
 
@@ -248,21 +248,15 @@ def _file_rows(files_table: Optional[Source], rows: Sequence[Mapping[str, Any]])
     return {f"{paths[r['location']]}/{r['path']}".rstrip("/"): r for r in _rows(files_table) if r["location"] in paths}
 
 
-def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
-    """例外のモジュールの外の 4 つの形と、保存先の表の行どうしの決まりへの違反を返す。"""
-    table, files_table = _table(scope, TABLE), _table(scope, FILES)
-    if table is None:
-        return []
-    rows = _rows(table)
-    found = _row_findings(table, rows)
+def _shapes(
+    rows: Sequence[Mapping[str, Any]], file_rows: Mapping[str, Mapping[str, Any]], git_dir_args: Collection[str]
+) -> tuple[tuple[str, Callable[[ast.Module], list[int]], str], ...]:
+    """違反の形の `(例外のモジュールの名前の欄, 違反の行を探す関数, 違反の説明)` の並び。"""
     folders = {row["path"] for row in rows}
-    file_rows = _file_rows(files_table, rows)
     files = set(file_rows)
     untracked_folders = {row["path"] for row in rows if not row["tracked"]}
     untracked_files = {path for path, row in file_rows.items() if not row["tracked"]}
-    params, git_dir_args = rules[RULE]["params"], rules[RULE]["git_dir_args"]
-    found += _missing_exempt(scope, params)
-    shapes = (
+    return (
         ("table_exempt", _table_reads, "保存先の表を読む（`ndf.core.places` から引く）"),
         ("git_dir_exempt", partial(_git_dir_reads, args=git_dir_args), "git ディレクトリを自分で求める（`ndf.core.places` から引く）"),
         ("path_exempt", partial(_unlisted_paths, folders=folders, files=files), "保存先の表に行の無いパスを直に書く"),
@@ -272,6 +266,19 @@ def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
             "追跡しない保存先のパスを自分で起点に足す（`ndf.core.places` から引く）",
         ),
     )
+
+
+def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
+    """例外のモジュールの外の 4 つの形と、保存先の表の行どうしの決まりへの違反を返す。"""
+    table, files_table = _table(scope, TABLE), _table(scope, FILES)
+    if table is None:
+        return []
+    rows = _rows(table)
+    found = _row_findings(table, rows)
+    file_rows = _file_rows(files_table, rows)
+    params, git_dir_args = rules[RULE]["params"], rules[RULE]["git_dir_args"]
+    found += _missing_exempt(scope, params)
+    shapes = _shapes(rows, file_rows, git_dir_args)
     for src in scope.code():
         module = module_name(scope, src)
         for key, finder, detail in shapes:
