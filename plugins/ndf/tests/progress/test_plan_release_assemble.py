@@ -717,11 +717,11 @@ def test_4304_an_unreachable_port_while_waiting_is_returned_as_a_failure_without
 
 def test_4304_the_assembly_plan_puts_the_guide_steps_before_the_material_and_passes_the_guide_paths(tmp_path):
     launch = {"generation": 1, "batch": ["request-1"], "level": None, **VALUES}
-    plan = release_ports.assembly_plan(launch, ["docs/metrics/README.md"], tmp_path, "origin")
+    plan = release_ports.assembly_plan(launch, ["docs/release-guide.md"], tmp_path, "origin")
     ids = [s["id"] for s in plan["steps"]]
     assert ids == ["guide-worktree", "guide", "guide-head", "material", "gate", "reading", "present"]
     assert all("on_answer" not in s for s in plan["steps"])
-    assert plan[worker_kinds.PLAN_KEY]["values"]["guides"] == ["docs/metrics/README.md"]
+    assert plan[worker_kinds.PLAN_KEY]["values"]["guides"] == ["docs/release-guide.md"]
     assert plan["steps"][1]["run"][-1] == "release-guide" and plan["steps"][3]["run"][-1] == "release-material"
 
 
