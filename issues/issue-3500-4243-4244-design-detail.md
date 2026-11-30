@@ -76,7 +76,7 @@ plugins/ndf/
 | `src/ndf/domains/worktree/create.py` | 変更 | 根の `.gitignore` の登録の確かめをやめ、保存先を `prepare` で作る | `core.places` | `create` | `_check_location`・`create` |
 | `src/ndf/domains/worktree/testenv.py`・`src/ndf/domains/worktree/setup.py` | 変更 | 証跡の保存先を `prepare` で作り、`info/exclude` へ書かない | `core.places` | `testenv`・`setup` | `_exclude_evidence`（削除） |
 | `src/ndf/domains/crossrefactor/workspace.py`・`src/ndf/domains/crossrefactor/launch_decide.py` | 変更 | 作業場所の保存先を `prepare` で作り、`info/exclude` へ書かない | `core.places` | `workspace`・`launch_decide` | `_dir_of`・`root_of`・`_exclude_results`（削除）・`prepare`・`reset_results` |
-| `src/ndf/domains/crossrefactor/{launch,drive,final_gate}.py` | 変更 | 担当の起動の直前と起点を取る直前に `.cross_refactoring/` を作り直す | `crossrefactor.workspace` | 各モジュール | `run`・`_items`・`_flaky_fix`・最後の修正の繰り返し |
+| `src/ndf/domains/crossrefactor/{launch,drive,final_gate,local_gate}.py` | 変更 | 担当の起動の直前と起点を取る前に `.cross_refactoring/` を作り直す | `crossrefactor.workspace` | 各モジュール | `run`・`_items`・`_flaky_fix`・最後の修正の繰り返し・`run_local_gate` |
 | `src/ndf/domains/project/{write,cli,analysis_record}.py` | 変更 | 解析の `.gitignore` を自分で書かない | `core.places` | 各モジュール | — |
 | ほかの呼び出し元 | 変更 | 保存先を `places` で求める | `core.places` | — | 「呼び出し元の置き換え」の表 |
 | `tests/core/test_places.py`・`tests/core/test_legacy_store.py`・`tests/checks/test_places.py` | 新設 | 単体テスト | — | — | — |
@@ -292,7 +292,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `migrate` | 旧 `state.lock` を取れない | 前のバージョンのセッションが共有で持ち続ける・移し替え中の別のプロセスが上限を超えて持つ | `durable_locks.exclusive_lock` の `StoreInUse` | `LegacyError` にし、オーナーを添える。何も消さない | `precondition`・終了コード 3。オーナーとロックのパス | 後始末は無い。セッションを止めて再実行する |
-| `migrate` | コピーの検証に通らない | 移し元の破損・コピーの途中の書き込み | `_same` | 一時の名前を消し、`LegacyError` にする | `precondition`・終了コード 3。対象と、違った項目（表の名前と行数など） | 移し元は残る。原因を直して再実行する |
+| `migrate` | コピーの検証に通らない | 移し元の破損・コピーの途中の書き込み | `_same` | 一時の名前を消し、`LegacyError` にする | `precondition`・終了コード 3。対象と、違ったファイルの相対パス（DB は DB の名前） | 移し元は残る。原因を直して再実行する |
 | `migrate` | 移し元と移し先の両方があり、中身が違う | 移し替えの後に前のバージョンが旧位置へ書いた | `_decide` | どちらも変えず `LegacyError` にする | `precondition`・終了コード 3。2 つのパス | 人がどちらを残すかを決めて片方を消し、再実行する |
 | `migrate` | コピー・`rename`・削除の `OSError` | 権限・ディスク・別のファイルシステム | 各操作 | 一時の名前があれば消し、`LegacyError` にする | `precondition`・終了コード 3。パスと理由 | 次のプロセスが残りを片付けてやり直す |
 | `migrate` | SQLite の backup API の失敗 | 移し元が DB として開けない | `_copy_sqlite` | 上と同じ | 上と同じ | 上と同じ |
@@ -313,7 +313,8 @@ plugins/ndf/
 - 排他を取る前に見るのは `_pending` だけで、何も消さない。排他を取れたら `_sweep` を行い、対象ごとに `_decide` をやり直す
 - 繰り返しは 4 つの対象で終わる
 - `_same` はシンボリックリンクをたどらない。両方がリンクで `os.readlink` の値が同じなら同じとみなす。片方だけがリンクなら違うとみなす。一覧はディレクトリを指すリンクの中へ降りずに作る
-- 計算量の注意: `_same` のファイルの一覧とサイズの比べは、`progress-work/` のファイル数（ai-plugins の実物で 4,507、2026-11-29）に比例する。SQLite は表ごとの `count(*)` を移し元と移し先で 1 回ずつ打つ
+- `_same` は中身を比べる。ファイルは相対パスの一覧と、ファイルごとの SHA-256（`hashlib`）を比べる。backup API で写した DB は、`sqlite3.Connection.iterdump()` の出力を移し元と移し先で比べる。コピーの検証と `_decide` の `RESUME` の判定は、同じ `_same` を使う。サイズや行数だけの比べを `_decide` 用に別に持たない
+- 計算量の注意: `_same` は移し元と移し先の全ファイルと全行を 1 回ずつ読むので、時間は合計の大きさに比例する（`progress-work/` のファイル数は ai-plugins の実物で 4,507、2026-11-29。所要時間は測っていない）。走るのは移し替えのときだけで、移し終えた後のコマンドは `_pending` で終わる
 
 ### 内部のデータと定数
 
@@ -358,7 +359,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `migrate` | 前のバージョンの形の `state/`（実際に進めたスプリントの DB と耐久の記録）を移し、`ndf progress` が同じ状態を返す。4 つのうち 3 つだけある形で、ステートマシンを開かない処理から呼んでも移る | `-wal` が残った `progress.sqlite`。`progress.sqlite` の無い `state/`。目印だけの `state/` で何もしない。`state/` だけを移した所で止めて再実行すると残りが移る | コピーの途中・検証の前・名前の付け替えの前で止めると元が残り、最終の名前が無い。付け替えの後で止めると再実行が続ける。削除の途中で止めると再実行が削除を続け、目印もできる。両方あり中身が違うと止まる。排他の待ちを偽物の時計で上限まで進めると止まり、一時の名前は消されずに残る。ディレクトリを指すリンク・相対のリンク・指す先の無いリンクを持つ `worktree-trash/` を移すと、どれも同じ `readlink` の値のリンクのまま移る。`worktree-trash/` の `uv.lock`・DB でない `*.sqlite`・`-wal` で終わる名前のファイルが、同じ中身で移し先に残る。`state/progress-work/` の下の `uv.lock` と、オーナーを書いた `state/dbos/run-*.lock` も、同じ中身で移し先に残る。`state/dbos/broken/` の壊れた DB と `state/backup/` の DB があっても移り、同じ中身で残る |
+| `migrate` | 前のバージョンの形の `state/`（実際に進めたスプリントの DB と耐久の記録）を移し、`ndf progress` が同じ状態を返す。4 つのうち 3 つだけある形で、ステートマシンを開かない処理から呼んでも移る | `-wal` が残った `progress.sqlite`。`progress.sqlite` の無い `state/`。目印だけの `state/` で何もしない。`state/` だけを移した所で止めて再実行すると残りが移る | コピーの途中・検証の前・名前の付け替えの前で止めると元が残り、最終の名前が無い。付け替えの後で止めると再実行が続ける。削除の途中で止めると再実行が削除を続け、目印もできる。両方あり中身が違うと止まる。ファイルのサイズが同じで中身が違う場合と、DB の行数が同じで行の値が違う場合も止まり、両方が残る。排他の待ちを偽物の時計で上限まで進めると止まり、一時の名前は消されずに残る。ディレクトリを指すリンク・相対のリンク・指す先の無いリンクを持つ `worktree-trash/` を移すと、どれも同じ `readlink` の値のリンクのまま移る。`worktree-trash/` の `uv.lock`・DB でない `*.sqlite`・`-wal` で終わる名前のファイルが、同じ中身で移し先に残る。`state/progress-work/` の下の `uv.lock` と、オーナーを書いた `state/dbos/run-*.lock` も、同じ中身で移し先に残る。`state/dbos/broken/` の壊れた DB と `state/backup/` の DB があっても移り、同じ中身で残る |
 | `moved` | 目印があれば真 | 目印の無い `state/` で偽 | 読めない `format.json` で偽 |
 | `relocate` | 文字列・入れ子の辞書・列・タプル・コマンドの途中のパスを置き換える | `state.lock`・`state.v10-x` を置き換えない。パスが無ければ同じオブジェクトを返す | 文字列以外の値（数・None）はそのまま |
 | `original` | `relocate` した値に通すと元に戻る | 上と同じ | 上と同じ |
@@ -380,7 +381,7 @@ plugins/ndf/
 | `stored_result` | `src/ndf/core/plan/runner.py` | 変更 | `stored_result(state_dir: Path, run: str) -> Optional[dict[str, Any]]`（変えない） | 読んだ結果に `relocate` を通して返す |
 | `_spec` | `src/ndf/core/plan/runner.py` | 変更 | `_spec(inv: Invocation) -> dict[str, Any]`（変えない） | `inv.plan.raw` と `inv.values` に `relocate` を通してから入力を組む |
 | `_paths_of` | `src/ndf/core/plan/runner.py` | 新設 | `_paths_of(record: Optional[dict[str, Any]], moved: bool) -> str` | 設計書の `run.json` の表に従い、`legacy` か `current` を返す |
-| `prepare` | `src/ndf/core/plan/runner.py` | 変更 | シグネチャは変えない | `_paths_of` が `legacy` なら、要約（`run_digest` の入力）とオーナーの名前（`owner_of` の入力）に `original` を通す |
+| `prepare` | `src/ndf/core/plan/runner.py` | 変更 | シグネチャは変えない | `_paths_of` が `legacy` なら、プランの中身（`plan.raw`）・`--set` の値（`sets`）・オーナーの名前の入力（`owner_of` の状態の保存先）に `original` を通してから、要約とオーナーの名前を求める |
 | `_record_run` | `src/ndf/core/plan/runner.py` | 変更 | `_record_run(inv: Invocation, end_head: Optional[str] = None) -> None`（変えない） | `run.json` に `paths`（`inv.paths`）を書く |
 | `Invocation` | `src/ndf/core/plan/runner.py` | 変更 | 欄 `paths: str = "current"` を足す | `prepare` が決めた値を `_record_run` へ渡す |
 | `hand_plan_values` | `src/ndf/contracts/worker_kinds.py` | 変更 | シグネチャは変えない | 書く前に値へ `relocate` を通す |
@@ -390,6 +391,9 @@ plugins/ndf/
 - `prepare`（`runner`）
   - 事後条件: 移し替えの目印のあるリポジトリで `run.json` の `paths` が無いか `legacy` なら、要約とオーナーの名前は移し替えの前と同じ値である。目印の無いリポジトリでは `original` を通さない
   - 副作用: 無い（`run.json` を書くのは `_record_run`）
+  - 要約の求め方: `run_digest` の第 1 引数は、`Plan.digest()` が `plan.raw` から作ったハッシュの文字列である。この文字列に `original` を通してもパスは戻らないので、ハッシュを取る前の値に通す。`legacy` なら `run_digest(dataclasses.replace(plan, raw=original(plan.raw, pair)).digest(), original(sets, pair))` とする。`Plan.digest` と `run_digest` のシグネチャは変えない
+  - 順序: 今の `prepare` は状態の保存先を決める前に要約を求めている。要約の計算を、状態の保存先を決めて `run.json` を読み、`_paths_of` を呼んだ後へ移す
+  - `original` を通すのは要約とオーナーの名前の入力だけである。実行に渡すプラン・差し込みの値・打ち直しの引数は、新しい位置のままにする
 
 事象（イベントの記録。`progress/store.py` が読む行）の値からパスを取り出して開く処理は、設計書の「未確認のまま残ること」の 3 のとおり実装で `git grep` で数え、見つけた所で `relocate` を通す。数えるときは、事象の値の読み出し（`progress/store.py` の行の読み出し）から呼ばれる関数のうち、値を `Path` に渡す所を探す。
 
@@ -415,7 +419,7 @@ plugins/ndf/
 | `deserialize` | 旧位置のパスを入力に持つ実行を回復すると、新しい位置のパスで続く | パスの無い入力は変わらない | — |
 | `read_marker`・`stored_result` | 返る承認資料のパスが新しい位置にあり、そのファイルがある | — | — |
 | `_paths_of` | 表の 4 行のとおりの値を返す | 目印の無いリポジトリで `current` | — |
-| `prepare`（`runner`） | 移し替えの前からの保存先で、要約とオーナーの名前が変わらない。移し替えの後に使い始めた保存先で `original` を通さない | 次の回でも `paths` が `legacy` のまま | — |
+| `prepare`（`runner`） | 移し替えの前からの保存先で、要約とオーナーの名前が変わらない。移し替えの後に、プランの中身と `--set` の値を新しい位置のパスで組み直しても、旧位置のパスで求めた要約と同じになる。移し替えの後に使い始めた保存先で `original` を通さない | 次の回でも `paths` が `legacy` のまま | — |
 
 ## 呼び出し元の置き換え
 
@@ -579,7 +583,7 @@ plugins/ndf/
 
 満たす決定: 決定 6、受け入れ条件 #4244-11・12・13・14、#3500-5・6、I7
 
-この詳細設計では、設計書の「`.cross_refactoring/` の作り直し」の 4 行の判定を 1 つの関数にし、担当の起動の直前と、起点のコミットを取る 3 つの所の直前に呼ぶ。引数 `coding` は、表 `loop-phases` の `coding` の値である。真はコードを書く工程、偽は読み取りの工程を指す。
+この詳細設計では、設計書の「`.cross_refactoring/` の作り直し」の 4 行の判定を 1 つの関数にし、担当の起動の直前と、起点のコミットを取る 4 つの所の前に呼ぶ。引数 `coding` は、表 `loop-phases` の `coding` の値である。真はコードを書く工程、偽は読み取りの工程を指す。
 
 ### 関数の仕様
 
@@ -592,8 +596,12 @@ plugins/ndf/
 | 項目の実装の起点を取る所（`drive.py` の `item["start"] = ...` の直前） | `src/ndf/domains/crossrefactor/drive.py` | 変更 | — | `reset_results(run.work, coding=True)` を呼んでから HEAD を取る |
 | `_flaky_fix` | `src/ndf/domains/crossrefactor/drive.py` | 変更 | `_flaky_fix(run: _Run) -> None`（変えない） | 起点を取る直前に `reset_results(run.work, coding=True)` を呼ぶ |
 | 最後の修正の繰り返しの 1 回（`final_gate.py` の `before = g.rev_parse("HEAD")` の直前） | `src/ndf/domains/crossrefactor/final_gate.py` | 変更 | — | `reset_results(g, coding=True)` を呼んでから HEAD を取る |
+| `run_local_gate` | `src/ndf/domains/crossrefactor/local_gate.py` | 変更 | シグネチャは変えない | 周ごとに、`head == tip`（送るコミットが無い）の判定の後・`_refuse_protected_change` の前で `reset_results(gate.g, coding=True)` を呼ぶ。真なら `head` を `rev_parse("HEAD")` で取り直す。以後のテスト・push・`state["fixing"]["before"]`・`final_gate.check_fix` はこの `head` を使う |
 | `IGNORE_ENTRY` | `src/ndf/domains/crossrefactor/launch_decide.py` | 変更 | — | 差分から外すための値として残し、`info/exclude` の行としては使わない |
 
+- `run_local_gate`
+  - 事後条件: 直しの起点 `before` は削除のコミットより後の HEAD である。送るコミットが無い周では、削除のコミットを足さない
+  - 再開: `_check_pending_fix` は変えない。`run_local_gate` の先頭で、`reset_results` より先に、記録した `before` で範囲を検査する。`before` は削除のコミットを含む HEAD なので、削除は `before` からの差分に入らない。削除のコミットの後・`state["fixing"]` の記録の前に中断した場合は、保留中の直しが無く、次の周の `reset_results` は何も足さない
 - `reset_results`
   - 事前条件: `g.cwd` は担当が動く作業ディレクトリ（`work/` か `read/<相手役>/`）の最上位である
   - 事後条件: `git ls-files .cross_refactoring` が空で、`.cross_refactoring/` には `*` だけの `.gitignore` がある。ほかのファイル・ステージ済みの変更・コミットしていない編集は変わらない。`coding` が偽なら HEAD は動かない
@@ -638,7 +646,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `reset_results` | 未追跡の作業ファイルがある作業場所で、起動の時点で `git ls-files .cross_refactoring` が空 | HEAD にあった作業場所で HEAD が削除だけのコミット 1 つ進み、ステージ済みの変更が索引に残る。索引にだけある作業場所で HEAD が動かない。読み取りの工程で HEAD が動かない | コミットの失敗で担当を起動しない |
-| 起点を取る所 | 項目の起点が削除のコミットになる。最後の修正で、担当の偽物に範囲の中だけを直させると、範囲の検査が通る | `info/exclude` に行が足されない | — |
+| 起点を取る所 | 項目の起点が削除のコミットになる。2 つの最終ゲートの直しで、担当の偽物に範囲の中だけを直させると、範囲の検査が通る。手元の最終ゲートは、直しの後・検査の前に中断して再開しても検査が通る | `info/exclude` に行が足されない。手元の最終ゲートは、送るコミットが無い周で削除のコミットを足さない | — |
 
 ## 証跡と解析の保存先
 

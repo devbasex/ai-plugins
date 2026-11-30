@@ -339,8 +339,10 @@
         "plugins/ndf/src/ndf/domains/crossrefactor/launch_decide.py",
         "plugins/ndf/src/ndf/domains/crossrefactor/drive.py",
         "plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py",
         "plugins/ndf/tests/domains/crossrefactor/test_launch_and_phase.py",
         "plugins/ndf/tests/domains/crossrefactor/test_gate_and_probe.py",
+        "plugins/ndf/tests/domains/crossrefactor/test_local_gate.py",
         "plugins/ndf/tests/domains/crossrefactor/test_workspace_gate.py"
       ],
       "lines": 350,
