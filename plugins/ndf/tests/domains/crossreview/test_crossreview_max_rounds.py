@@ -216,6 +216,8 @@ def test_issue_4850_5_a_major_left_in_the_last_round_is_fixed_and_signed_off(wt:
     assert (got["status"], got["outputs"]["signed_off"]["commit"]) == ("ok", head)
     assert fake.self_review not in json.dumps(got, ensure_ascii=False)
     assert out.read_text().strip() == head
+    # 修正担当へ示す結果の JSON の形にも自己レビューのキーがある
+    assert '"self_review": "<' in fake.fix_argv[-1]
 
 
 def test_issue_4850_a_sign_off_without_a_self_review_is_errored(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -233,7 +235,7 @@ def test_issue_4850_8_a_critical_fixed_in_the_last_round_is_not_signed_off(wt: P
     fake = Fake(tmp_path / "st", {"codex": [[{"text": "消える", **CRITICAL}], []], "kiro": [[], []]})
     _run(capsys, monkeypatch, fake, wt, "--max-rounds", "1")
     assert [k[-1] for k in _kinds(tmp_path / "st")] == [CHANGES_REQUIRED, fin.CONVERGED]
-    assert "自己レビュー" not in fake.fix_argv[-1]
+    assert "自己レビュー" not in fake.fix_argv[-1] and "self_review" not in fake.fix_argv[-1]
 
 
 def test_issue_4850_a_signed_off_head_is_not_reviewed_again(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
