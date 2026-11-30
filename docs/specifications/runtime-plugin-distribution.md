@@ -233,11 +233,11 @@ bash scripts/validate-runtime-plugins.sh
 | Claude Code | `claude plugin validate` が使える環境では NDF と marketplace を検証 |
 | Kiro CLI | NDF installer と MCP installer の `--dry-run` |
 | 版数・Skill 数 | Claude 版 `plugin.json` の `version` を基準に、Codex 版 `version`、marketplace と両 plugin.json の description 内 `(vX.Y.Z)`、description の Skill 数と `manifests/<runtime>-skills.txt` の実数を突き合わせる |
-| docs | `scripts/check-markdown-links.py` による local link 検証 |
+| Skill の文書 | `check-plugin-links.py`（プラグインの外を指す相対リンク）と `check-legacy-script-calls.py`（旧いスクリプトの呼び出し） |
 
 ## CI
 
-`.github/workflows/runtime-plugin-validate.yml` は生成物の build check、Skill frontmatter check、manifest validation、Markdown link check を実行する。
+`.github/workflows/runtime-plugin-validate.yml` は生成物の build check、Skill frontmatter check、manifest validation を実行する。
 
 `.github/workflows/runtime-plugin-smoke.yml` は runtime ごとの非認証 container smoke test を実行する。
 

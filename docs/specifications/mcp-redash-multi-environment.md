@@ -141,7 +141,7 @@ Redash への接続可否や API 権限は、利用者が設定した `REDASH_*_
 - 存在しない suffix の削除が変更なしの成功扱いになること。
 - `.mcp.json` が壊れている場合に上書きしないこと。
 - `/redash status` が secret 値を出さず、未設定の環境変数名だけを警告すること。
-- `bash scripts/validate-runtime-plugins.sh` が runtime リリース対象の同期、manifest、`.mcp.json`、installer、docs link を検証すること。
+- `bash scripts/validate-runtime-plugins.sh` が runtime リリース対象の同期、manifest、`.mcp.json`、installer を検証すること。
 
 ## 関連リンク
 
