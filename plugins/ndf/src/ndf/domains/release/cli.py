@@ -67,7 +67,7 @@ TOOL = cli.tool_of(__name__)
 
 
 def _common_of_root(args: argparse.Namespace) -> Optional[Path]:
-    """`--root` の共通の git ディレクトリ（git の外なら None）。"""
+    """`--root` の共通の git ディレクトリ（git の外なら None）。`--root` が git の中かの判定に使う。"""
     try:
         return places.common_dir(Path(args.root))
     except places.PlaceError:  # noqa: NDF401 外部コマンド: git の外はメインディレクトリが無いので None
@@ -248,8 +248,7 @@ def _record_args(args: argparse.Namespace, strategy: branch_strategy.Strategy) -
 
 
 def _hands(args: argparse.Namespace) -> record_unversioned.Hands:
-    # 共通の git ディレクトリは `places` がプロセスの中で覚えた値を渡し、`share_dir` が git を起動し直さないようにする
-    return record_unversioned.Hands(git_mod.Git(Path(args.root)), common=_common_of_root(args))
+    return record_unversioned.Hands(git_mod.Git(Path(args.root)))
 
 
 def _unversioned_result(args: argparse.Namespace, strategy: branch_strategy.Strategy, given: record_unversioned.Unversioned) -> dict:

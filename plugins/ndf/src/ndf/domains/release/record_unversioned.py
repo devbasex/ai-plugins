@@ -49,15 +49,13 @@ class Unversioned(NamedTuple):
 
 
 class Hands(NamedTuple):
-    """手元の git と、届け先の結果を読む手段（時計・待機・子のプロセスの起動・HTTP の送り先。テストが差し替える）。
-    `common` は呼び手が解決済みの共通の git ディレクトリ（None なら `share_dir` が git を起動して解決する）。"""
+    """手元の git と、届け先の結果を読む手段（時計・待機・子のプロセスの起動・HTTP の送り先。テストが差し替える）。"""
 
     repo_git: Git
     now: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
     run: Callable[..., Any] = delivery_confirm.subprocess.run
     transport: Any = None
-    common: Optional[Path] = None
 
     def reach(self, hub: GitHub, production: str, workdir: Optional[Path] = None) -> delivery_confirm.Reach:
         return delivery_confirm.Reach(hub, production, workdir, self.now, self.sleep, self.run, self.transport)
@@ -381,7 +379,7 @@ def _shape(hub: GitHub, hands: Hands, number: int, production: str, release: Map
     included = _record_pulls(hub, pull, production, names_decide.formats_of(release))
     state = _trusted_state(hub, included[0], args.version, commit)
     # 残った保存先の掃除は push を読むかによらず毎回行う（保存先の解決は CLI が済ませた値を使い、git を起動しない）
-    share = share_dir(hands)
+    share = share_dir(hands.repo_git.cwd)
     sweep_shares(share, _share_age(release))
     prefix = _resolve_prefix(hub, hands, _Landing(number, production, pull, commit), state, share, args)
     targets = _record_targets(prefix, args)

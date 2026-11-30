@@ -1,4 +1,4 @@
-"""`release` の CLI がメインディレクトリと共通の git ディレクトリを `--root` から得る振る舞い（`_main_dir` と `_hands`）。"""
+"""`release` の CLI がメインディレクトリを `--root` から得る振る舞い（`_main_dir` と `_hands`）。"""
 
 from __future__ import annotations
 
@@ -32,18 +32,15 @@ def _args(root: Path) -> argparse.Namespace:
     return argparse.Namespace(root=str(root))
 
 
-def test_main_dir_and_common_dir_of_a_linked_worktree_are_those_of_the_main_one(tmp_path: Path) -> None:
+def test_main_dir_of_a_linked_worktree_is_the_main_one(tmp_path: Path) -> None:
     main = _repo(tmp_path / "main")
     linked = _linked(main, tmp_path / "linked")
     assert release_cli._main_dir(_args(linked)) == main
-    hands = release_cli._hands(_args(linked))
-    assert hands.common == main / ".git"
-    assert hands.repo_git.cwd == linked
+    assert release_cli._hands(_args(linked)).repo_git.cwd == linked
 
 
-def test_outside_git_main_dir_is_the_root_and_common_dir_is_unresolved(tmp_path: Path) -> None:
+def test_outside_git_main_dir_is_the_root(tmp_path: Path) -> None:
     assert release_cli._main_dir(_args(tmp_path)) == tmp_path
-    assert release_cli._hands(_args(tmp_path)).common is None
 
 
 def test_main_dir_that_cannot_be_found_stops_instead_of_reading_the_working_directory(tmp_path: Path) -> None:

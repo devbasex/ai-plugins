@@ -51,7 +51,7 @@ from ndf.contracts.worker_kinds import (
     write_released,
     write_values,
 )
-from ndf.core import durable, production_merge, route
+from ndf.core import durable, places, production_merge, route
 from ndf.core.route import launch_scripts
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import files as plan_files
@@ -572,7 +572,7 @@ def _prepared(run: StageRun, work_dir: Path, cwd: Path) -> PreparedPlan:
 
     テンプレートはどちらも `_template_of` のもの（名前で引き直すと、上書きで外したステップが打ち直しで戻る）。
     """
-    t, held = _template_of(run), read_values(work_dir)
+    t, held = _template_of(run), places.relocated(read_values(work_dir), places.read_pair(cwd))
     if t is not None and held is not None and held["plan"] == run.name:
         return PreparedPlan(t, held["values"], held["local_tests"], released_of(held))
     prepared = prepare_plan(run, work_dir, cwd)
@@ -608,13 +608,13 @@ def plan_path(run: StageRun, work_dir: Path, cwd: Path) -> Path:
         return wd.path / name
 
 
-def plan_start(work_dir: Path) -> Optional[str]:
+def plan_start(work_dir: Path, pair: Optional[Any] = None) -> Optional[str]:
     """プランを打ち直す開始点。前の回が止まっていれば、その結果の打ち直し（`next`）の `--from`（止まったステップ）。
 
     止まっていなければ前の回の開始点（承認の回答を渡すときも同じ回に届く）。前の回が無ければ None（初めから）。
     実装のプランは、PR の番号の記録の無い保存先を、番号を読むステップから流さない（`_before_pr_number`）。
     """
-    record, done = plan_runs.previous(work_dir)
+    record, done = plan_runs.previous(work_dir, pair)
     if record is None:
         return None
     again = plan_runs.from_of(done["next"]) if done is not None and done["status"] == result.STOPPED and "next" in done else None
@@ -637,18 +637,18 @@ def _before_pr_number(work_dir: Path, record: Mapping[str, Any], start: str) -> 
     return PR_STEP if route.may_read_pr_number(plan, start, PR_STEP) else start
 
 
-def stored_gate_routes(work_dir: Path) -> Optional[dict[str, Any]]:
+def stored_gate_routes(work_dir: Path, pair: Optional[Any] = None) -> Optional[dict[str, Any]]:
     """前の回が承認ゲートで終わっていれば、その結果の routes（回答 → 続きのコマンドか None）。ほかは None。
 
     終わった回へ `--answer` を渡しても、プランはバックアップの結果を返すだけである。続きは routes の開始点から新しい回で流す。
     """
-    _, done = plan_runs.previous(work_dir)
+    _, done = plan_runs.previous(work_dir, pair)
     if done is None or done["status"] != result.GATE or not isinstance(done.get("routes"), dict):
         return None
     return dict(done["routes"])
 
 
-def plan_attempt(run: StageRun, work_dir: Path) -> int:
+def plan_attempt(run: StageRun, work_dir: Path, pair: Optional[Any] = None) -> int:
     """プランの回の打ち直しの数。打ち直し（`retries` が増えたか `again`）で前の回が終わっていれば 1 つ上げて保存先に残す。
 
     差し込み `progress_attempt` に載せて回のキーを変える。開始点と head が前の回と同じでも、プランが終わった回のバックアップの結果を
@@ -658,7 +658,7 @@ def plan_attempt(run: StageRun, work_dir: Path) -> int:
     held = plan_files.read_json(path)
     attempt, seen = (int(held["attempt"]), int(held["retries"])) if held is not None else (0, 0)
     retried = run.retries > seen
-    _, done = plan_runs.previous(work_dir)
+    _, done = plan_runs.previous(work_dir, pair)
     if (run.again or retried) and done is not None:
         attempt += 1
     if held is None or attempt != held["attempt"] or retried:
@@ -676,13 +676,14 @@ def plan_argv(run: StageRun, work_dir: Path, answer: Optional[str], cwd: Path) -
     作業場所（`worktree`）は `--set` に載せず、埋めたプランの作業場所で渡す（`plan_path`）。前の回が承認ゲートで終わって
     いれば、回答の routes の開始点から `--answer` 無しで新しい回を流す（`stored_gate_routes`）。
     """
-    routes = stored_gate_routes(work_dir) if answer else None
+    pair = places.read_pair(cwd)
+    routes = stored_gate_routes(work_dir, pair) if answer else None
     if routes is not None:
         start, answer = plan_runs.from_of(routes[answer] if answer in routes else None), None
     else:
-        start = plan_start(work_dir)
+        start = plan_start(work_dir, pair)
         start = start if start is not None else run.start
-    attempt = plan_attempt(run, work_dir)
+    attempt = plan_attempt(run, work_dir, pair)
     argv = ndf_command(
         PLAN, "next", str(plan_path(run, work_dir, cwd)), *(["--from", start] if start else []), "--state-dir", str(work_dir)
     )
@@ -695,16 +696,17 @@ def plan_argv(run: StageRun, work_dir: Path, answer: Optional[str], cwd: Path) -
     return argv + (["--answer", answer, "--by", PLAN_ANSWER_BY] if answer else [])
 
 
-def _no_route(run: StageRun, work_dir: Path, answer: Optional[str]) -> Optional[StageResult]:
+def _no_route(run: StageRun, work_dir: Path, answer: Optional[str], cwd: Path) -> Optional[StageResult]:
     """承認ゲートで終わった回への回答に続きが無いときの結果。承認ならプランは終わり、ほかは承認されなかった。続きがあれば None。
 
     承認の回答では、続きがあるかを見る前に、判断を求めたステップ自身の欠け（`metrics.missing_outputs`）を見て、あれば続けずに
     bad_report で止める。続けた後のステップや先のステップが同じキーを返すと、欠けが合成した出力で隠れるためである（#4513）。
     """
-    routes = stored_gate_routes(work_dir) if answer else None
+    pair = places.read_pair(cwd)
+    routes = stored_gate_routes(work_dir, pair) if answer else None
     if routes is None:
         return None
-    done = plan_runs.previous(work_dir)[1] if answer == APPROVED else None
+    done = plan_runs.previous(work_dir, pair)[1] if answer == APPROVED else None
     missing = definition.waited_missing(done)
     if missing:
         detail = definition.answered_gap_detail(missing, definition.gate_summary_of(done))
@@ -838,7 +840,7 @@ def _call_plan(run: StageRun, cwd: Path, work_dir: Path, answer: Optional[str], 
         if _template_of(run) is None:
             return StageResult(result.stopped(PLAN, "precondition", f"プランのテンプレート {run.name} が無い"), {})
         work_dir = _checked_dir(work_dir)  # 以後の読み書きと `--state-dir` は、プランと同じ確かめたディレクトリで行う
-        ended = _no_route(run, work_dir, answer)
+        ended = _no_route(run, work_dir, answer, cwd)
         if ended is not None:
             return ended
         argv = plan_argv(run, work_dir, answer, cwd)

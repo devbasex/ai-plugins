@@ -161,6 +161,12 @@ def _plan_template(monkeypatch, name: str = "design", params: tuple[str, ...] = 
     return t
 
 
+@pytest.fixture(autouse=True)
+def _in_a_repository(tmp_path):
+    """`runner.prepare` は作業ディレクトリのリポジトリから作業場所の保存先を求める。"""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+
+
 def _plan_file(tmp_path: Path, name: str = "design") -> Path:
     """プランの実行（runner）へ直に渡すプランのファイル。"""
     path = tmp_path / f"{name}-plan.json"

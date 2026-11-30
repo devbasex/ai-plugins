@@ -43,7 +43,7 @@ from ndf.contracts.worker_kinds import (
     work_dir_of,
     work_kinds,
 )
-from ndf.core import branch_strategy, route
+from ndf.core import branch_strategy, places, route
 from ndf.progress import command, invoke, model, reopening, run, store, units_cli
 from ndf.progress.gate.answering import (
     Answer,
@@ -477,7 +477,8 @@ def _work_handoff(kind: str, state_dir: Path, cwd: Optional[str]) -> WorkHandoff
     worker_paths.report_paths(state_dir, kind, resolve=False)  # 名前の形を開く前に確かめる
     with worker_paths.open_resolved(state_dir) as wd:
         paths = worker_paths.report_paths(wd.path, kind, resolve=False)
-        saved = values_in(wd)
+        # 移し替えの前に書いた値の旧位置のパスは、確かめ・作業場所の決定・起動指示の前に読み替える
+        saved = places.relocated(values_in(wd), places.read_pair(Path(cwd) if cwd else Path.cwd()))
         if saved is None:
             raise WorkUnready(
                 f"保存先 {state_dir} に差し込みの値（{invoke.VALUES_FILE}）が無い（工程が組むか、ndf route render・run で組んだプランを"
