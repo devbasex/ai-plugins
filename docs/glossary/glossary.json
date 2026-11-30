@@ -2608,7 +2608,8 @@
       "meaning": "1 回のリリースとして出す課題と Pull Request のセット。版数を持つプロジェクトでは 1 つのバージョンになる。期間ではなく、1 回のリリースとして出す中身で切る。工程はスプリント単位で 1 回ずつ通し、モードもスプリントで 1 つにする",
       "code": "sprint",
       "deprecated": [
-        "ミッション"
+        "ミッション",
+        "ライン"
       ],
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
@@ -5055,10 +5056,7 @@
       "term": "レーン",
       "context": "ndf-parallel",
       "meaning": "並列開発計画の下で、名前つきのラッパー 1 本が進める開発の流れ。最初の入力には、初期の 1 行（input）か行の一覧（rows）を指定する。スプリント実行計画の名前（sprint_plan）も指定でき、参照したスプリント実行計画の作業を順に起動する行へ展開する。レーンのリポジトリは計画の保存先と違ってもよい（別のリポジトリのレーン）。名前は役割を含めず、役割は計画の設定の入力で読む。物理層のラッパーとフロー層の流れの組",
-      "source": "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md",
-      "deprecated": [
-        "ライン"
-      ]
+      "source": "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md"
     },
     {
       "term": "同時実行数の 1 つ分",
