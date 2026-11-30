@@ -1,12 +1,18 @@
 {
   "version": 1,
-  "issues": [4091, 4085],
+  "issues": [
+    4091,
+    4085
+  ],
   "tasks": [
     {
       "id": "T1",
       "issue": 4091,
       "title": "今の数え方と続きの手の起動を縛る退行テスト",
-      "files": ["plugins/ndf/tests/progress/test_lane_machine.py", "plugins/ndf/tests/progress/test_plan_run.py"],
+      "files": [
+        "plugins/ndf/tests/progress/test_lane_machine.py",
+        "plugins/ndf/tests/progress/test_plan_run.py"
+      ],
       "lines": 100,
       "criteria": [],
       "after": []
@@ -14,7 +20,7 @@
     {
       "id": "T2",
       "issue": 4085,
-      "title": "席の 4 つの段階と数える規則",
+      "title": "シートの状態と数える規則",
       "files": [
         "plugins/ndf/contracts/workflow/progress.json",
         "plugins/ndf/src/ndf/progress/lane/types.py",
@@ -23,114 +29,253 @@
         "plugins/ndf/tests/progress/test_lane.py",
         "plugins/ndf/tests/progress/test_lane_machine.py"
       ],
-      "lines": 350,
-      "criteria": ["4085:1"],
-      "after": ["T1"]
+      "lines": 280,
+      "criteria": [
+        "4085:1"
+      ],
+      "after": [
+        "T1"
+      ]
     },
     {
       "id": "T3",
-      "issue": 4085,
-      "title": "席を返す理由を 1 か所で決め、表の遷移だけを書く",
+      "issue": 4091,
+      "title": "返す理由を決め、照らして遷移を書き、シートを返す行は実装に入らない",
       "files": [
+        "plugins/ndf/src/ndf/progress/lane/types.py",
         "plugins/ndf/src/ndf/progress/lane/rules.py",
         "plugins/ndf/src/ndf/progress/lane/__init__.py",
-        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py",
+        "plugins/ndf/src/ndf/progress/run_view.py",
         "plugins/ndf/tests/progress/test_lane.py",
+        "plugins/ndf/tests/progress/test_lane_begin_locked.py",
         "plugins/ndf/tests/progress/test_run_hold.py"
       ],
       "lines": 400,
-      "criteria": ["4091:4", "4085:2"],
-      "after": ["T2"]
+      "criteria": [
+        "4091:4"
+      ],
+      "after": [
+        "T2"
+      ]
     },
     {
       "id": "T4",
       "issue": 4091,
-      "title": "席の段階で生死を読み、一覧が要るかを決める",
+      "title": "シートの状態で生死と再開の指示を分類し、状態を表示する",
       "files": [
         "plugins/ndf/src/ndf/progress/lane/liveness.py",
-        "plugins/ndf/tests/progress/test_lane.py"
+        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/progress/test_lane_liveness.py",
+        "plugins/ndf/tests/progress/test_plan.py"
       ],
-      "lines": 150,
+      "lines": 250,
       "criteria": [],
-      "after": ["T2"]
+      "after": [
+        "T3"
+      ]
     },
     {
       "id": "T5",
       "issue": 4085,
-      "title": "待つ行のラッパーを止めて席を返す耐久ステップ",
+      "title": "承認の回答とリクエストに質問の id を載せる",
       "files": [
-        "plugins/ndf/src/ndf/progress/plan/run.py",
-        "plugins/ndf/src/ndf/progress/plan/run_decide.py",
-        "plugins/ndf/tests/progress/test_plan_run.py"
+        "plugins/ndf/src/ndf/domains/relay/signals.py",
+        "plugins/ndf/src/ndf/progress/plan/cli.py",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py",
+        "plugins/ndf/src/ndf/progress/gate/release.py",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/domains/relay/test_relay_wrapper_question.py",
+        "plugins/ndf/tests/progress/test_plan.py",
+        "plugins/ndf/tests/progress/test_manual_gate.py"
       ],
-      "lines": 500,
-      "criteria": ["4091:1", "4085:3"],
-      "after": ["T3", "T4"]
+      "lines": 300,
+      "criteria": [
+        "4085:2",
+        "4091:4"
+      ],
+      "after": [
+        "T4"
+      ]
     },
     {
       "id": "T6",
       "issue": 4091,
-      "title": "返した席を上限の判定を通して取り直し、失敗で返却済みへ戻す",
+      "title": "返却済みの行を、上限の判定を通して取り直す",
       "files": [
         "plugins/ndf/src/ndf/progress/plan/run.py",
         "plugins/ndf/src/ndf/progress/plan/run_decide.py",
-        "plugins/ndf/src/ndf/progress/plan/__init__.py",
-        "plugins/ndf/tests/progress/test_plan_run.py",
-        "plugins/ndf/tests/progress/test_lane_machine.py"
+        "plugins/ndf/tests/progress/test_plan_run_seat.py"
       ],
       "lines": 500,
-      "criteria": ["4091:2", "4091:3", "4091:5", "4091:6", "4088:1", "4088:2"],
-      "after": ["T5"]
+      "criteria": [
+        "4091:2",
+        "4091:3",
+        "4091:5",
+        "4091:6"
+      ],
+      "after": [
+        "T4"
+      ]
     },
     {
       "id": "T7",
       "issue": 4091,
-      "title": "確定仕様・手順書・#4050 の文書を席の段階に合わせる",
+      "title": "起動の中断で残った取り直し中の行を、確かめの手で決める",
       "files": [
-        "docs/specifications/ndf-parallel-machine-plan-limit.md",
-        "plugins/ndf/skills/development-workflow/references/parallel.md",
-        "plugins/ndf/skills/development-workflow/references/parallel-checks.md",
-        "plugins/ndf/docs/contracts/commands.md",
-        "docs/glossary/glossary.json",
-        "docs/glossary.md",
-        "issues/issue-4050-4088-design.md",
-        "issues/issue-4050-4088-design-detail.md",
-        "issues/issue-4050-requirements.md"
+        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py",
+        "plugins/ndf/tests/progress/test_plan_run_seat.py",
+        "plugins/ndf/tests/progress/test_plan_run_recovery.py"
       ],
       "lines": 250,
-      "criteria": ["4091:7"],
-      "after": ["T6"]
+      "criteria": [
+        "4091:3"
+      ],
+      "after": [
+        "T6"
+      ]
+    },
+    {
+      "id": "T8",
+      "issue": 4085,
+      "title": "待つ行のラッパーを止めてシートを返す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py",
+        "plugins/ndf/tests/progress/test_plan_run_seat.py",
+        "plugins/ndf/tests/progress/test_plan_run.py"
+      ],
+      "lines": 500,
+      "criteria": [
+        "4085:3",
+        "4091:1",
+        "4091:2",
+        "4091:3"
+      ],
+      "after": [
+        "T5",
+        "T7"
+      ]
+    },
+    {
+      "id": "T9",
+      "issue": 4091,
+      "title": "手順書と確定仕様をシートの状態に合わせる",
+      "files": [
+        "plugins/ndf/skills/development-workflow/references/parallel.md",
+        "plugins/ndf/skills/development-workflow/references/parallel-checks.md",
+        "docs/specifications/ndf-parallel-machine-plan-limit.md",
+        "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md",
+        "docs/specifications/ndf-parallel-resume-lost-lanes.md"
+      ],
+      "lines": 200,
+      "criteria": [
+        "4091:7"
+      ],
+      "after": [
+        "T8"
+      ]
     }
   ],
   "units": [
     {
-      "name": "席の段階",
-      "tasks": ["T1", "T2"],
+      "name": "シートの状態",
+      "tasks": [
+        "T1",
+        "T2"
+      ],
+      "after": []
+    },
+    {
+      "name": "返す理由と遷移",
+      "tasks": [
+        "T3"
+      ],
       "after": [
-        {"unit": "一覧からの割り当て", "issue": 4050, "reason": "席の段階が #4050 の row_held・begin_implementation・続きの手（released・answered）の上に乗り、同じ progress.json・types.py・fold.py を触る"}
+        {
+          "unit": "シートの状態",
+          "reason": "seat_wait・move_seat が LaneRow.seat と SEAT_MOVES を読む"
+        }
       ]
     },
     {
-      "name": "返す理由と生死",
-      "tasks": ["T3", "T4"],
-      "after": [{"unit": "席の段階", "reason": "seat_wait・move_seat・judge が LaneRow.seat と MOVES を読む"}]
-    },
-    {
-      "name": "席の返却",
-      "tasks": ["T5"],
-      "after": [{"unit": "返す理由と生死", "reason": "返却の手が seat_wait・move_seat・needs_table を呼ぶ"}]
-    },
-    {
-      "name": "席の取り直し",
-      "tasks": ["T6"],
-      "after": [{"unit": "席の返却", "reason": "取り直しは返却済みの行から始まり、同じ run.py・run_decide.py を触る"}]
-    },
-    {
-      "name": "席の段階の文書",
-      "tasks": ["T7"],
+      "name": "生死と指示の分類",
+      "tasks": [
+        "T4"
+      ],
       "after": [
-        {"unit": "席の取り直し", "reason": "文書が実装した席の段階・数え方・生死の判定を書く"},
-        {"unit": "手順書と契約", "issue": 4050, "reason": "同じ parallel.md・parallel-checks.md・commands.md・用語集を触り、#4050 の書いた節の上に足す"}
+        {
+          "unit": "返す理由と遷移",
+          "reason": "同じ plan/__init__.py を触り、そこから lane/types.py へ移した定数の上に変える"
+        }
+      ]
+    },
+    {
+      "name": "質問の id の記録",
+      "tasks": [
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "生死と指示の分類",
+          "reason": "_read_gate が gate_question を呼び、同じ plan/__init__.py・commands.md を触る"
+        }
+      ]
+    },
+    {
+      "name": "シートの取り直し",
+      "tasks": [
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "生死と指示の分類",
+          "reason": "起動の手が move_seat と取り直し中の生死の判定を使い、同じ run.py を触る"
+        }
+      ]
+    },
+    {
+      "name": "取り直しの確かめ",
+      "tasks": [
+        "T7"
+      ],
+      "after": [
+        {
+          "unit": "シートの取り直し",
+          "reason": "確かめの手が取り直しの _confirm_seat とスナップショットの並びを使う"
+        }
+      ]
+    },
+    {
+      "name": "シートの返却",
+      "tasks": [
+        "T8"
+      ],
+      "after": [
+        {
+          "unit": "取り直しの確かめ",
+          "reason": "返した行を取り直す経路と確かめの手が先に無いと、返却中・返却済みの行が残る"
+        },
+        {
+          "unit": "質問の id の記録",
+          "reason": "承認ゲートで返す条件が、リクエストと回答の質問の id を読む"
+        }
+      ]
+    },
+    {
+      "name": "手順書と確定仕様",
+      "tasks": [
+        "T9"
+      ],
+      "after": [
+        {
+          "unit": "シートの返却",
+          "reason": "文書が実装した状態・数え方・生死の判定を書く"
+        }
       ]
     }
   ]
