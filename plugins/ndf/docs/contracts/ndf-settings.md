@@ -4,7 +4,7 @@
 
 リポジトリの `.ndf/` に置く設定（人が決める設定のファイル）である。SSOT は保存先の表（`contracts/domains/ndf-files.json` の種類 `ndf_settings` の行）と設定のスキーマで、読み手は表の `keys` に無いキーを読まない。範囲のチームは git が追跡するファイル、個人は追跡しないファイルである
 
-改名表（`contracts/data/ndf-settings-renames.json`）にある旧い項目が残る設定は、読む側が項目の名前を示して止まる。`ndf settings migrate --root <リポジトリ>` で差分を示し、承認してから `--apply <差分のハッシュ>` で書く。release の `changelog`・project の `branch_strategy.release.changelog_heading`・instructions の `released.source: changelog`（`released` ごと）は取り除かれる
+改名表（`contracts/data/ndf-settings-renames.json`）にある旧い項目が残る設定は、読む側があれば項目の名前を示して止まる（指示書の設定は読むコマンドが無く止まらない）。`ndf settings migrate --root <リポジトリ>` で差分を示し、承認してから `--apply <差分のハッシュ>` で書く。release の `changelog`・project の `branch_strategy.release.changelog_heading`・instructions の `released.source: changelog`（`released` ごと）は取り除かれる
 
 ## `.ndf/ask.json`（ask）
 
