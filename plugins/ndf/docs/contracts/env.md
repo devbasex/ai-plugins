@@ -77,7 +77,10 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `KIRO_AGENT` | runtime | string | — | Kiro のエージェントの名前（ホストの推定） | 内部（予告なく変えてよい） |
 | `KIRO_PLUGIN_ROOT` | runtime | path | — | Kiro のプラグインの根（ホストの推定） | 内部（予告なく変えてよい） |
 | `LANG` | user | string | — | 利用者のロケール。届け先の結果を読むコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
+| `LANGUAGE` | user | string | — | メッセージの言語の優先順。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
+| `LC_*` | user | string | — | ロケールの分類ごとの上書き（LC_ALL・LC_CTYPE など。末尾の * は前方一致）。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `LC_ALL` | user | string | — | 利用者のロケールの上書き。届け先の結果を読むコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
+| `LOGNAME` | user | string | — | ログインの名前。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `NDF_ACCOUNTS_DIR` | user | path | — | アカウントの登録の保存先（ndf relay account の登録のサブコマンド）。無ければ <共有の設定ディレクトリ>/ndf/accounts（旧いプラグインと同じ保存先） | 内部（予告なく変えてよい） |
 | `NDF_ACCOUNT_GENERATION` | ndf | string | — | 登録済みアカウントの子で、起動を確かめた登録の世代（空文字は世代の無い登録）。子の ndf plan がリースと上限の後の替え先の判断に使う。従量の接続と API キーの子には渡さない | 内部（予告なく変えてよい） |
 | `NDF_AI_CHILD` | ndf | flag | — | NDF が非対話で起動した AI の子（worker・Skill を回す起動・判定・相手役・修正担当・委譲）のマーカー。起動の承認と取り消しはこの値があれば拒む（#1959）。無ければ NDF が起動した AI の中ではない。中継が起動する対話のセッションへは渡さない | 内部（予告なく変えてよい） |
@@ -139,10 +142,13 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_VERSION` | service | string | — | サービスの実行ジョブが入れた NDF のバージョン（開発版は <version>@<コミットの SHA>） | 公開 |
 | `NDF_WORKFLOW_MODE` | ndf | string | — | プランの実行がステップの子へ渡す工程のモード（工程の入力の mode。standard など。#2944）。起動の値を選ぶ処理は、引数の mode が無ければこの値を使用量ログと実験の記録の行の mode にする。割り付ける組と確率は変えない。工程の入力に mode が無ければプランの実行が子の環境から外し、行の欄を省く。中継が起動する対話のセッションへは渡さない | 内部（予告なく変えてよい） |
 | `PATH` | user | string | — | 外部 CLI（gh・claude・codex）の実行ファイルを探す道。下限の比べ（cli_floor）が、起動へ渡す環境に無ければこのプロセスの値で、起動と同じ実行ファイルを解く。どちらにも無ければ既定の道（os.defpath） | 内部（予告なく変えてよい） |
+| `SHELL` | user | path | — | 利用者のシェル。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `SLACK_BOT_TOKEN` | user | string | 秘密 | Slack の通知のトークン。無ければ通知しない | 内部（予告なく変えてよい） |
 | `SLACK_CHANNEL_ID` | user | string | — | Slack の通知先のチャンネル | 内部（予告なく変えてよい） |
+| `TERM` | user | string | — | 端末の種類。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `TMPDIR` | user | path | — | 一時ファイルの置き先。届け先の結果を読むコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `TZ` | user | string | — | 利用者のタイムゾーン。届け先の結果を読むコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
+| `USER` | user | string | — | 利用者の名前。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `UV_PROJECT_ENVIRONMENT` | ndf | path | — | bin/ndf が NDF の依存の環境（<キャッシュ>/ndf/venv/<バージョン>）を指して uv へ渡す。中継が起動するセッションへ渡すと、セッションの中の uv run が NDF の環境を書き換えるため渡さない | 内部（予告なく変えてよい） |
 | `UV_RUN_RECURSION_DEPTH` | runtime | integer | — | uv run が入れ子の深さとして入れる。中継が起動するセッションへ渡すと、セッションの中の uv run の深さを誤って数えるため渡さない | 内部（予告なく変えてよい） |
 | `VIRTUAL_ENV` | runtime | path | — | uv run が NDF の依存の環境を指して入れる。中継が起動するセッションへ渡すと、セッションの中の uv と python が NDF の環境を使うため渡さない | 内部（予告なく変えてよい） |
@@ -151,5 +157,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `VSCODE_GIT_ASKPASS_NODE` | user | path | — | VS Code の git 認証の部品。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
 | `VSCODE_GIT_IPC_HANDLE` | user | path | — | VS Code の git 認証の通り道。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
 | `XDG_BIN_HOME` | user | path | — | PATH のエントリポイント（ndf-relay）を置く保存先。無ければ ~/.local/bin | 内部（予告なく変えてよい） |
+| `XDG_CACHE_HOME` | user | path | — | キャッシュの置き先。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `XDG_CONFIG_HOME` | user | path | — | XDG の設定の保存先。無ければ ~/.config。GitHub CLI などの子のコマンドが設定を読む場所を決める | 内部（予告なく変えてよい） |
+| `XDG_DATA_HOME` | user | path | — | データの置き先。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `XDG_STATE_HOME` | user | path | — | XDG の状態の保存先。無ければ ~/.local/state | 内部（予告なく変えてよい） |

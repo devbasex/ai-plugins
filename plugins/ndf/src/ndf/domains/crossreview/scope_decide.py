@@ -352,16 +352,45 @@ def origin_record(state: Mapping[str, Any], basis: Basis) -> Optional[Mapping[st
     return record if _same_pr(record, basis) else None
 
 
-def read_by_all_head(state: Mapping[str, Any], basis: Basis = Basis()) -> Optional[str]:
-    """相手役の全員が読めた最後のラウンドの head（無ければ None）。読めなかった相手役のいるラウンド
+def starts_from_signed_off(record: Mapping[str, Any], basis: Basis) -> bool:
+    """起点のラウンドの責了としたコミットを差分の起点にしてよい条件（比較基点・相手役・重点・単位の指示・対象の PR・比較元の
+    ブランチが今と同じ。#4850 の決定 8）。違えば相手役が読んだ head を起点にして、責了の修正も読ませる。"""
+    return _matches(record, basis._replace(mvv=None), checked=False)
+
+
+def read_by_all_record(state: Mapping[str, Any], basis: Basis = Basis()) -> Optional[Mapping[str, Any]]:
+    """相手役の全員が読めた最後のラウンドの記録（無ければ None）。読めなかった相手役のいるラウンド
     （`finish_decide.INCOMPLETE_REVIEWERS`）の head を起点にすると、同じ head で打ち直したときに空の差分が渡り、
     読めなかった相手役が元の差分を一度も読まずに収束できるため、飛ばす（#3941）。そのラウンドの記録が `basis` に合わなければ
     （`_matches`）None。収束の使い回しと設計の PR の差分の起点が使う（実装の PR の起点は `origin_record`。#3780）。"""
     r = _last_read(state)
-    if r is None:
-        return None
-    head = r.get("head")
-    return head if _matches(r, basis) and isinstance(head, str) and head else None
+    return r if r is not None and r.get("head") and _matches(r, basis) else None
+
+
+def read_by_all_head(state: Mapping[str, Any], basis: Basis = Basis()) -> Optional[str]:
+    """`read_by_all_record` のラウンドの head（無ければ None）。"""
+    r = read_by_all_record(state, basis)
+    head = None if r is None else r.get("head")
+    return head if isinstance(head, str) else None
+
+
+def reusable_record(record: Mapping[str, Any], basis: Basis, head: str, digest: str) -> bool:
+    """前回の結果を返せる記録か（#4850 の決定 3・6・不変条件 I3）。収束で終わったラウンドならその head、責了で終わったラウンドなら
+    責了としたコミット（`signed_off.commit`。修正の前に相手役が読んだ head は違ってよい）が今の HEAD で、記録が `basis` に合い
+    （`_matches`。責了の MVV の根拠の確かめは `signed_off.mvv_checked` で見る）、そのラウンドテストの記録がそのコミット・同じ設定の
+    ハッシュ `digest` で成功か対象なしか手段なしのときだけ真。テストの記録の無い記録（ラウンドテストを足す前に書いた記録）は偽で、
+    テストを実行し直す。"""
+    verdict, signed = record.get("verdict"), record.get(fin.SIGNED)
+    if verdict == fin.SIGNED_OFF and isinstance(signed, Mapping):
+        read, record = signed.get("commit"), {**record, fin.MVV_CHECKED: signed.get(fin.MVV_CHECKED)}
+    else:
+        read = record.get("head") if verdict == fin.CONVERGED else None
+    if read != head or not _matches(record, basis):
+        return False
+    tests = record.get(fin.TESTS)
+    if not isinstance(tests, Mapping):
+        return False
+    return tests.get("head") == head and tests.get("settings") == digest and tests.get("status") in fin.TESTS_SETTLED
 
 
 def review_scope(every_section: bool, round_no: int, prev_head: Optional[str], sections: Iterable[str], reviewed: Collection[str]) -> Scope:

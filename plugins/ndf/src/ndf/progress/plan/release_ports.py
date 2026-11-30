@@ -29,6 +29,7 @@ from urllib.parse import quote
 from ndf import cli as top
 from ndf import contracts
 from ndf.adapters import git, github
+from ndf.adapters.github_pulls import head_in_repo
 from ndf.contracts import causes, facts, limits, result, worker_kinds
 from ndf.core import branch_strategy, durable, route
 from ndf.core.plan import assemble_decide, records, runner
@@ -116,11 +117,6 @@ def is_bump_branch(release: Mapping[str, Any], ref: str) -> bool:
         .replace(re.escape(branch_strategy.VERSION_SLOT), r"\d[0-9A-Za-z.+-]*")
     )
     return re.fullmatch(pattern, ref) is not None
-
-
-def _in_repo(head: Mapping[str, Any], repo: str) -> bool:
-    """PR の head のブランチがリポジトリ `repo` にあるか。head のリポジトリが null（消されたフォーク）なら偽。"""
-    return head["repo"] is not None and str(head["repo"]["full_name"]).lower() == repo.lower()
 
 
 def _alive(pid: int) -> bool:
@@ -219,7 +215,7 @@ class _Real:
         found = sorted(
             (int(p["number"]), str(p["head"]["ref"]), str(p["head"]["sha"]), str(p["created_at"]))
             for p in rows
-            if _in_repo(p["head"], self.hub.repo) and is_bump_branch(self.release, str(p["head"]["ref"]))
+            if head_in_repo(p["head"], self.hub.repo) and is_bump_branch(self.release, str(p["head"]["ref"]))
         )
         if not found:
             return None

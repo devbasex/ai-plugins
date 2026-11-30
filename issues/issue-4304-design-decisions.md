@@ -304,3 +304,21 @@
 - 採らなかった案: present に `on_answer` を書いて待ちの目印を `ready` と読む案は、回答が届かない待ちの実行が残るので採らない。present をプランから外して `advance_assembly` が打つ案は、present を打つ口が 2 つになるので採らない。1 世代に 2 つのプランを使う案は、サブコマンドと `next_assembly` の分岐が増えるので採らない
 
 当たる単位: T9「リリースの組み立ての判断」（マージ済み。`next_assembly` の `ready` の条件と、起動・PR の待ちの行を T10 の中で足す）・T10「リリースの組み立て」・T11「リリースの結果の記録」（`dispatch`・`cd_runs`・`release_dispatched` の共用）。設計書の触るファイルに無い `core/plan/records.py`・`contracts/worker/kinds.json` を変えるので、単位の Pull Request の本文にこの前提を理由として書く。
+
+### 前提 7: main の取り込みで合わせた扱い（2026-11-30、スプリントの PR の取り込み時）
+
+**調べた事実。** スプリントの Pull Request https://github.com/devbasex/ai-plugins/pull/5026 に main を取り込むときに、次の 4 つが、承認の後に main へ入った変更と重なった。
+
+- main の `ndf release-steps answer --by user` は、`--presentation` と `--after` を必須にした。まとめたリリースの回答は、この 2 つを渡していなかった
+- 利用者の回答を重ねて記録しない仕組みは、スプリントの側と main の側の両方にあった。main の側は、同じ回答の再送を判定する
+- main は CD の設定 `release.cd.merge_on: dispatch`（ #4795 https://github.com/devbasex/ai-plugins/issues/4795 ）を足した。この設定では、マージの workflow の起動に承認の ID が要る。まとめたリリースの起動は、承認の ID を渡さない
+- コントラクトのバージョンは、スプリントと main の両方が足していた
+
+**この前提での扱い。**
+
+- まとめたリリースの回答に要る 2 つは、`ndf release-steps present` の outputs に足し、`release_ready` の中身に写して、`ndf lanes answer` が渡す
+- 利用者の回答の重複を防ぐ仕組みは、スプリントの側のものを捨て、main の再送の判定に任せる。代償として、却下の後に古い `--after` のまま承認すると断られる。承認するには提示し直しが要る
+- `release.cd.merge_on: dispatch` の設定では、まとめたリリースのマージが断られる。この設計の範囲外として、 https://github.com/devbasex/ai-plugins/issues/5027 に残した
+- コントラクトのバージョンは、スプリントの変更を main の次のバージョンの 36 にした（main の 35 は変えない）
+
+当たる単位: T10「リリースの組み立て」・T11「リリースの結果の記録」。コントラクトのバージョンは、コントラクトを変える単位のすべて。

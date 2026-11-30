@@ -283,32 +283,34 @@ def test_a_removal_is_matched_in_order_and_at_the_position_of_the_current_fix(se
 
 
 def test_a_commit_that_is_not_local_gives_none_or_a_git_error(wt: Path) -> None:
-    """比べるコミットが無ければ、`new_in_pr` は None を返し（呼び手は全差分にする）、`since_diff` は例外を返す。"""
+    """比べるコミットが無ければ、`new_in_pr` は None を返し（呼び手は全差分にする）、`merged_since` は例外を返す。"""
     head = _head(wt)
     previous, current = changes.Range("0" * 40, head), changes.Range(head, head)
     assert changes.new_in_pr(git.Git.offline(wt), previous, current, {}) is None
     with pytest.raises(git.GitError):
-        changes.since_diff(git.Git.offline(wt), previous, current, (), {})
+        changes.merged_since(git.Git.offline(wt), previous.base, head, head)
 
 
-def test_since_diff_is_limited_to_pr_files_and_appends_the_new_ones(wt: Path) -> None:
-    """#3780: 前の head からの差分は PR が変えるファイルだけにし、新しく PR の変更になったファイルは今の PR の差分も続ける。"""
+def test_new_pr_files_are_appended_to_the_merged_diff(wt: Path) -> None:
+    """#3780・#4850: ラウンドの差分はマージ先の変更を差し引き、新しく PR の変更になったファイルは今の PR の差分を続ける。"""
     base = _start(wt, {"a[1].txt": _lines(), "old.txt": _lines()})
     head = _write(wt, {"a[1].txt": _lines((10, "pr")), "old.txt": None, "名前.txt": _lines()}, "PR")
     moved = _move_base(wt, {"other.txt": "マージしただけ\n"})
     _merge_target(wt)
     _write(wt, {"a[1].txt": _lines((10, "直し"))}, "直し")
-    previous, current = changes.Range(base, head), changes.Range(moved, _head(wt))
+    current = changes.Range(moved, _head(wt))
+    assert base != moved
     g = git.Git.offline(wt)
-    plain = changes.since_diff(g, previous, current, (), {})
-    assert "+直し" in plain and "other.txt" not in plain and "名前.txt" not in plain
-    added = changes.since_diff(g, previous, current, ("名前.txt",), {})
-    assert added.startswith(plain)
-    assert "rename from old.txt" in added[len(plain) :] and "a[1].txt" not in added[len(plain) :]
+    plain = changes.merged_since(g, head, current.head, moved)
+    assert "+直し" in plain.text and "other.txt" not in plain.text and "名前.txt" not in plain.text
+    added = changes.with_new_in_pr(g, plain, current, ("名前.txt",), {})
+    assert added.text.startswith(plain.text)
+    assert "rename from old.txt" in added.text[len(plain.text) :] and "a[1].txt" not in added.text[len(plain.text) :]
+    assert changes.handed_files(g, added) == ("a[1].txt", "old.txt", "名前.txt")
 
 
 def test_the_listing_read_by_new_in_pr_is_not_read_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    """#3780: 同じ `listed` を渡した `since_diff` は、`new_in_pr` が読んだ一覧を読み直さない（git の応答を差し替える）。"""
+    """#3780: 同じ `listed` を渡した `with_new_in_pr` は、`new_in_pr` が読んだ一覧を読み直さない（git の応答を差し替える）。"""
     listed_spans: list[str] = []
 
     def run_bytes(self: git.Git, *args: str, **kw: object) -> bytes:
@@ -320,25 +322,13 @@ def test_the_listing_read_by_new_in_pr_is_not_read_again(monkeypatch: pytest.Mon
     previous, current = changes.Range("b1", "h1"), changes.Range("b2", "h2")
     listed: changes.Listings = {}
     assert changes.new_in_pr(git.Git(), previous, current, listed) == ()
-    assert changes.since_diff(git.Git(), previous, current, (), listed) == ""
+    changes.with_new_in_pr(git.Git(), changes.MergedDiff("h1", "h2"), current, ("a.txt",), listed)
     assert listed_spans == ["b1...h1", "b2...h2", "h1..h2"]
 
 
-def test_since_diff_of_the_same_base_reads_no_listing(monkeypatch: pytest.MonkeyPatch) -> None:
-    """#3780: 比較基点が同じなら、変わったファイルの一覧を読まずに前の head からの差分を作る（git の応答を差し替える）。"""
-    calls: list[tuple[str, ...]] = []
-
-    def run_bytes(self: git.Git, *args: str, **kw: object) -> bytes:
-        calls.append(args)
-        return b""
-
-    monkeypatch.setattr(git.Git, "run_bytes", run_bytes)
-    assert changes.since_diff(git.Git(), changes.Range("b", "h1"), changes.Range("b", "h2"), (), {}) == ""
-    assert len(calls) == 1 and "--raw" not in calls[0] and "h1...h2" in calls[0]
-
-
-def test_since_diff_without_pr_files_is_empty(wt: Path) -> None:
-    """絞るファイルが無いときに、パスの指定の無い `git diff`（全差分）を打たない。"""
-    base = _head(wt)
-    moved = commit(wt, "other.txt", "x\n", "比較先")
-    assert changes.since_diff(git.Git.offline(wt), changes.Range(base, base), changes.Range(moved, moved), (), {}) == ""
+def test_a_diff_without_new_files_or_commits_starts_no_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    """起点と head が同じで足すファイルも無ければ、git を起動せずに空の差分にする。"""
+    monkeypatch.setattr(git, "_start", lambda *a, **k: pytest.fail("git を起動した"))
+    merged = changes.merged_since(git.Git(), "h", "h", "b")
+    assert changes.with_new_in_pr(git.Git(), merged, changes.Range("b", "h"), (), {}).text == ""
+    assert changes.handed_files(git.Git(), merged) == ()

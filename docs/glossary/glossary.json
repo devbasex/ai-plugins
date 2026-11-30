@@ -3328,8 +3328,7 @@
       "term": "ラウンドを足す",
       "context": "ndf-cross-review",
       "meaning": "終わった後に同じコマンドを実行し直し、延長ラウンドを 1 つ回すこと",
-      "source": "",
-      "pending_source": "issues/issue-4850-design.md"
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md"
     },
     {
       "term": "hook の締め切り",
@@ -4103,40 +4102,35 @@
     {
       "term": "責了",
       "context": "ndf-cross-review",
-      "meaning": "cross-review の終わり方の 1 つ。最後のラウンドで修正が入り（修正が必須の major・CI の失敗・テストの失敗のどれかを直した）、修正の前の判定に critical が無いとき、修正担当が直して自己レビューを残し、関連するテストが成功したことで終える。指摘が 0 件でも、CI かテストの失敗を直したラウンドは責了になる。レビュー済みと同じに扱う",
-      "source": "",
-      "pending_source": "issues/issue-4850-design.md",
+      "meaning": "cross-review の終わり方の 1 つ。最後のラウンドで修正が入り（修正が必須の major・CI の失敗・テストの失敗のどれかを直した）、修正の前の判定に critical が無いとき、修正担当が直して自己レビューを残し、関連するテストの失敗も中断も無ければ終える（手元で実行しなかったテストは CI で確かめる）。指摘が 0 件でも、CI かテストの失敗を直したラウンドは責了になる。レビュー済みと同じに扱う",
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "signed_off"
     },
     {
       "term": "通常ラウンド",
       "context": "ndf-cross-review",
       "meaning": "cross-review のラウンドのうち、最初の起動から番号の順に回すもの。1 つの PR を通して --max-rounds（設計の PR は 3、ほかは 4）まで回し、途中で止まった後の再開では残りを続けて回す",
-      "source": "",
-      "pending_source": "issues/issue-4850-design.md",
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "normal"
     },
     {
       "term": "延長ラウンド",
       "context": "ndf-cross-review",
       "meaning": "cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、延長ラウンドの途中で止まった後の再開、最後のラウンドで critical を直した後に足す。相手役は、通常ラウンドと同じ範囲の規則で、前に読まれたコミットからの差分を読む。回せる数は予備延長枠の大きさまでである",
-      "source": "",
-      "pending_source": "issues/issue-4850-design.md",
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "extension"
     },
     {
       "term": "関連するテスト",
       "context": "ndf-cross-review",
       "meaning": "ラウンドで変わったファイルから機械が選んだ、手元で実行するテストのファイル",
-      "source": "",
-      "pending_source": "issues/issue-4850-design.md"
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md"
     },
     {
       "term": "予備延長枠",
       "context": "ndf-cross-review",
       "meaning": "cross-review の 1 つの PR で延長ラウンドを回せる数。基本の大きさ 2 に、その PR の承認ゲートの変更要求の回数を足した数である。PR を通して数え、再開でも掛け直しでも戻らない。使い切った後は、延長ラウンドを足さずに人へ戻す",
-      "source": "",
-      "pending_source": "issues/issue-4850-design.md",
+      "source": "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "cross-review.extension-rounds"
     },
     {

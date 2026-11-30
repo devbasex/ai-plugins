@@ -1,0 +1,7 @@
+{
+  "path": "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py",
+  "name": "remote-origin",
+  "kind": "not-a-violation",
+  "reason": "指摘の行の鍵の名前 origin（新しい指摘の出所。#4850 の決定 10）。リモート名でない",
+  "count": 1
+}

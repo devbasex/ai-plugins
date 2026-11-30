@@ -18,11 +18,11 @@ import pytest
 
 from ndf.adapters import agents, git
 from ndf.contracts import result
-from ndf.domains.crossreview import cli, drive, fixer, report_decide, settings, store
+from ndf.domains.crossreview import cli, cli_args, criteria_decide, drive, fixer, report_decide, settings, store
 from ndf.domains.crossreview import finish_decide as fin
 
 from ._judge import answer, holding, is_judge
-from ._repos import BRANCH, Repos, commit, previous_output, run_cli, sh
+from ._repos import BRANCH, Repos, commit, run_cli, sh
 
 PR = 41
 FAIL = "fail"
@@ -53,6 +53,8 @@ class Fake:
         self.script = script
         self.decide = decide if decide is not None else (lambda fid: {"outcome": fin.FIXED})
         self.after_commit: Optional[Callable[[], None]] = None
+        # 責了のラウンドで求められたときに結果ファイルへ書く自己レビュー（None なら書かない。#4850 の決定 3）
+        self.self_review: Optional[str] = "直した差分を読み直した"
         self.calls: list[str] = []
         # 起動の中身の並び（起動の引数を見るテストが使う。#4013）
         self.launches: list[agents.Launch] = []
@@ -121,7 +123,9 @@ class Fake:
             spec.paths.err.write_text(SANDBOX_ERR, encoding="utf-8")
             said = ["round の差分と worktree を読み取れませんでした。レビューは未実施です"]
         # 台本の指摘は本文の文字列（起きることの 1 文つき。#4014）か、相手役の出力の形の辞書（重要度・位置つき。#3941）
-        body = {"findings": [{"text": t, "section": "", "impact": IMPACT} if isinstance(t, str) else t for t in said]}
+        # 辞書の台本は、指摘（`findings`）に確かめ直しの回答（`resolved`。#4850 の決定 9）を添える
+        lines, extra = (said["findings"], {"resolved": [{"id": i} for i in said["resolved"]]}) if isinstance(said, dict) else (said, {})
+        body = {"findings": [{"text": t, "section": "", "impact": IMPACT} if isinstance(t, str) else t for t in lines], **extra}
         text = f"考えた {{途中}}\n{json.dumps(body, ensure_ascii=False)}\n"
         # 席の claude は --output-format json の外側の JSON の result に本文を返す
         spec.paths.out.write_text(json.dumps({"result": text}, ensure_ascii=False) if seated else text, encoding="utf-8")
@@ -140,6 +144,8 @@ class Fake:
         decided = [{"id": i, **d} for i in ids if (d := self.decide(i)) is not None]
         ref = store.state_pr(self.state_dir, PR)
         out = {"pr": ref.origin_pr, "commit": sha, "findings": decided}
+        if self.self_review is not None and criteria_decide.fixer_self_review() in prompt:
+            out["self_review"] = self.self_review
         store.fix_result_path(self.state_dir, ref).write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
         spec.paths.out.write_text("{}", encoding="utf-8")
         return agents.AgentStatus(spec.agent, agents.AgentState.DONE, 0, "", ())
@@ -151,8 +157,8 @@ def seat_of(spec: agents.Launch) -> str:
     return name.split("-", 1)[1].removesuffix("-retry")
 
 
-# 修正担当の結果に載る指摘の id と、その指摘を作ったもの
-MADE_BY = (("n1", "ndf"), ("r1-1", "codex"))
+# 修正担当の結果に載る指摘の id と、その指摘を作ったもの・上限 4 の最後でない通常ラウンドの記録の種類（#4850 の決定 2）
+MADE_BY, NORMAL = (("n1", "ndf"), ("r1-1", "codex")), {"kind": "normal", "last": False}
 
 
 def _run(capsys, monkeypatch, fake: Fake, wt: Path, *extra: str) -> tuple[int, dict]:
@@ -176,7 +182,9 @@ def test_loop_fixes_pushes_and_converges(repos: Repos, wt: Path, tmp_path: Path,
     fake = Fake(tmp_path / "st", {"codex": [["セクション B の根拠が無い"], []], "kiro": [["セクション B の根拠が無い", "語の定義"], []]})
     code, got = _run(capsys, monkeypatch, fake, wt)
     assert (code, got["status"], got["metrics"]) == (0, "ok", {"rounds": 2, "findings": 2})
-    assert got["outputs"] == {"gaps": []}
+    assert (got["outputs"]["gaps"], set(got["outputs"])) == ([], {"gaps", "signed_off", "tests"})
+    # 責了でない結果は null を置き、プランが重ねた前の回の責了を消す（#4850）
+    assert got["outputs"]["signed_off"] is None
     state = _state(fake.state_dir)
     assert [r["verdict"] for r in state["rounds"]] == [drive.CHANGES_REQUIRED, fin.CONVERGED]
     assert [r["scope"] for r in state["rounds"]] == ["full", "since"]
@@ -192,33 +200,6 @@ def test_fixer_streams_its_output_so_the_monitor_sees_it_working(wt: Path, tmp_p
     _run(capsys, monkeypatch, fake, wt)
     at = fake.fix_argv.index("--output-format")
     assert fake.fix_argv[at + 1 : at + 3] == ["stream-json", "--verbose"]
-
-
-def test_reviewed_out_is_the_head_the_last_round_read_not_the_fix(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """PR 3888 の指摘: 最後のラウンドで修正のコミットを作って incomplete で終えても、--reviewed-out にはレビュー担当が
-    読んだ（修正の前の）HEAD を書く。始めに前の起動の値を消す。"""
-    before = sh(wt, "rev-parse", "HEAD").strip()
-    out = tmp_path / "reviewed-head"
-    (tmp_path / "st").mkdir()
-    previous_output(out, "0" * 40 + "\n")
-    fake = Fake(tmp_path / "st", {"codex": [["一つ目"]], "kiro": [[]]})
-    _run(capsys, monkeypatch, fake, wt, "--max-rounds", "1", "--reviewed-out", str(out))
-    after = sh(wt, "rev-parse", "HEAD").strip()
-    assert after != before
-    assert out.read_text().strip() == before == _state(fake.state_dir)["rounds"][-1]["head"]
-
-
-def test_reviewed_out_is_not_written_when_no_reviewer_answers_this_run(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """PR 3888 の r2-1: 前の起動のラウンドが状態ファイルに残っていても、今回の起動で全員が無回答なら --reviewed-out を
-    書かない（前の起動の head を復活させない）。"""
-    out = tmp_path / "reviewed-head"
-    state_dir = tmp_path / "st"
-    _run(capsys, monkeypatch, Fake(state_dir, {"codex": [["一つ目"]], "kiro": [[]]}), wt, "--max-rounds", "1", "--reviewed-out", str(out))
-    assert out.read_text().strip() == _state(state_dir)["rounds"][-1]["head"]
-    code, got = _run(capsys, monkeypatch, Fake(state_dir, {"codex": [FAIL, FAIL], "kiro": [FAIL, FAIL]}), wt, "--reviewed-out", str(out))
-    # 全員が読めなければ precondition で止まる（#3893）
-    assert got["cause"]["kind"] == "precondition"
-    assert out.read_text() == ""  # 前の起動の出力は同じファイルのまま空に戻す（PR 4638 の r1-3）
 
 
 def test_issue_2370_limit_with_unresolved_is_incomplete_with_gaps_in_outputs(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -420,7 +401,7 @@ def test_issue_4109_resend_does_not_restore_a_finding_made_by_ndf(repos: Repos, 
     # 送り直した直後に見る（後の処理が未解決へ戻して隠さないように）
     assert seen == [{"n1": fin.UNRESOLVED, "r1-1": fin.FIXED}]
     first = next(x for x in report_decide.comment(PR, _state(state_dir), None).splitlines() if x.startswith("| 1 |"))
-    assert first.endswith("| r1-1 |")
+    assert first.endswith("| r1-1 | — |")
 
 
 def test_run_config_resolves_relative_paths_from_the_caller(tmp_path: Path, monkeypatch) -> None:
@@ -429,7 +410,7 @@ def test_run_config_resolves_relative_paths_from_the_caller(tmp_path: Path, monk
     # 一時の場所は git の作業場所でないので、ランタイムの設定は無い扱いにする
     monkeypatch.setattr(cli, "_policy", lambda wt: cli.Policy(wt, None))
     argv = ["run", "--pr", str(PR), "--state-dir", "st", "--worktree", "wt", "--branch", BRANCH, "--base", "origin/main"]
-    cfg = cli._run_config(cli._parser().parse_args([*argv, "--reviewer", "codex", "--reviewer", "kiro"]))
+    cfg = cli._run_config(cli_args.review_parser(cli.TOOL).parse_args([*argv, "--reviewer", "codex", "--reviewer", "kiro"]))
     assert (cfg.worktree, cfg.state_dir) == (tmp_path.resolve() / "wt", tmp_path.resolve() / "st")
 
 
@@ -517,6 +498,10 @@ def _rounds_without_heads(state: dict) -> list[dict]:
     return out
 
 
+def _unmapped(round_no: int, n: int) -> str:
+    return f"round {round_no}: 変えたファイルのうち {n} 件に対応するテストが無い"
+
+
 def test_run_records_the_journal_process_and_summary(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     fake = Recording(
         tmp_path / "st", {"codex": [["セクション B の根拠が無い"], []], "kiro": [["セクション B の根拠が無い", "語の定義"], []]}
@@ -535,7 +520,8 @@ def test_run_records_the_journal_process_and_summary(wt: Path, tmp_path: Path, c
         {"run": "round 2 codex", "result": "指摘 0 件"},
         {"run": "round 2 kiro", "result": "指摘 0 件"},
     ]
-    assert "warnings" not in got
+    # 文書と修正のファイルには対応するテストが無いので、ラウンドテストは none で、その数だけが注意に載る（#4850 の決定 6）
+    assert got["warnings"] == [_unmapped(1, 2), _unmapped(2, 1)]
     state = _state(fake.state_dir)
     assert _findings(state) == [
         _entry("r1-1", "codex", "セクション B の根拠が無い", fin.FIXED, 1),
@@ -544,12 +530,19 @@ def test_run_records_the_journal_process_and_summary(wt: Path, tmp_path: Path, c
     assert state["pr"] == PR
     assert state["reviewed_sections"] == ["doc.md#セクション A", "doc.md#セクション B", "doc.md#設計"]
     fix = {"fixed": ["r1-1", "r1-2"], "reported": 2}
-    assert _rounds_without_heads(state) == [
-        {"fix": fix, "judge_output": "round1-verify", "round": 1, "scope": "full", "verdict": drive.CHANGES_REQUIRED},
-        {"round": 2, "scope": "since", "verdict": fin.CONVERGED},
+    rounds = _rounds_without_heads(state)
+    assert [r.pop("tests")["status"] for r in rounds] == ["none", "none"]
+    # 修正のコミットを残し、前の head からの差分のラウンドは新しい指摘の出所の数を持つ（#4850 の決定 10）
+    assert len(rounds[0].pop("fixes")) == 1
+    assert rounds[1].pop("origins") == {"fix": 0, "change": 0, "earlier": 0, "unknown": 0}
+    assert rounds == [
+        {"fix": fix, "judge_output": "round1-verify", "round": 1, "scope": "full", "verdict": drive.CHANGES_REQUIRED, **NORMAL},
+        {"round": 2, "scope": "since", "verdict": fin.CONVERGED, **NORMAL},
     ]
     made_by_reviewer = {"mvv": None, "redline": False, "by_ndf": False, "defer": None, "parked": False}
-    assert store.read_object(fake.state_dir / drive.SUMMARY_NAME) == {
+    summary = store.read_object(fake.state_dir / drive.SUMMARY_NAME)
+    assert summary.pop("tests")["status"] == "none"
+    assert summary == {
         "final": fin.CONVERGED,
         "findings": [
             {
@@ -603,8 +596,8 @@ def test_run_reopens_a_fixed_finding_that_returns(wt: Path, tmp_path: Path, caps
     """直した指摘が次のラウンドで戻れば、同じ id のまま未解決へ戻して round を書き換え、もう一度修正担当へ渡す。"""
     fake = Recording(tmp_path / "st", {"codex": [["一つ目"], ["一つ目"]], "kiro": [[], []]})
     code, got = _run(capsys, monkeypatch, fake, wt, "--max-rounds", "2")
-    assert (code, got["summary"]) == (0, "2 ラウンドで max_rounds。指摘 1 件（直した 1・見送った 0・未解決 0）")
-    assert got["warnings"] == ["収束ループは max_rounds で終わった（欠けは 0 件）"]
+    assert (code, got["summary"]) == (0, "2 ラウンドで signed_off。指摘 1 件（直した 1・見送った 0・未解決 0）")
+    assert got["warnings"] == [_unmapped(1, 2), _unmapped(2, 2)]
     assert [p["run"] for p in got["process"]] == [
         "round 1 codex",
         "round 1 kiro",
@@ -616,10 +609,11 @@ def test_run_reopens_a_fixed_finding_that_returns(wt: Path, tmp_path: Path, caps
         "round 2 claude",
     ]
     state = _state(fake.state_dir)
-    assert _findings(state) == [_entry("r1-1", "codex", "一つ目", fin.FIXED, 2)]
-    assert [r["verdict"] for r in state["rounds"]] == [drive.CHANGES_REQUIRED, drive.CHANGES_REQUIRED]
+    # 戻った指摘は新しい指摘に数え、行が無ければ出所は unknown（#4850 の決定 10）
+    assert _findings(state) == [{**_entry("r1-1", "codex", "一つ目", fin.FIXED, 2), "origin": "unknown"}]
+    assert [r["verdict"] for r in state["rounds"]] == [drive.CHANGES_REQUIRED, fin.SIGNED_OFF]
     assert [p for a, name, p in fake.prompts if a == "claude"][1].count("- r1-1: 一つ目") == 1
-    assert store.read_object(fake.state_dir / drive.SUMMARY_NAME)["final"] == fin.MAX_ROUNDS
+    assert store.read_object(fake.state_dir / drive.SUMMARY_NAME)["final"] == fin.SIGNED_OFF
 
 
 def test_run_fixer_without_a_result_is_a_warning_and_errored(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -638,7 +632,7 @@ def test_run_fixer_without_a_result_is_a_warning_and_errored(wt: Path, tmp_path:
     assert got["process"][-1] == {"run": "round 1 claude", "result": f"結果無し（failed）（新しい会話: {fixer.UNSAVED}）"}
     state = _state(fake.state_dir)
     assert _findings(state) == [_entry("r1-1", "codex", "直す", fin.UNRESOLVED, 1)]
-    assert _rounds_without_heads(state) == [{"round": 1, "scope": "full", "verdict": fin.ERROR, "judge_output": "round1-verify"}]
+    assert _rounds_without_heads(state) == [{"round": 1, "scope": "full", "verdict": fin.ERROR, "judge_output": "round1-verify", **NORMAL}]
     assert store.read_object(fake.state_dir / drive.SUMMARY_NAME)["final"] == fin.ERROR
     again = Fake(fake.state_dir, {"codex": [["直す"], []], "kiro": [[], []]})
     code, got = _run(capsys, monkeypatch, again, wt)
@@ -709,21 +703,6 @@ def test_run_leftover_fix_result_for_another_pr_is_invalid(wt: Path, tmp_path: P
     fake = Fake(state_dir, {"codex": [[]], "kiro": [[]]})
     code, got = _run(capsys, monkeypatch, fake, wt)
     assert got["cause"]["kind"] == "invalid" and fake.calls == []
-
-
-def test_reviewed_out_skips_a_round_some_reviewers_could_not_read(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """PR 3944 の r2-3: 一部の相手役が読めなかったラウンドの HEAD は --reviewed-out へ書かず、今回の起動で全員が読めた最後の
-    ラウンドの HEAD を書く。そのようなラウンドが無ければ書かない。"""
-    out = tmp_path / "reviewed"
-    fake = Fake(tmp_path / "st", {"codex": [["直す"], FAIL, FAIL], "kiro": [[], []], "claude": [FAIL]})
-    _run(capsys, monkeypatch, fake, wt, "--reviewed-out", str(out))
-    rounds = _state(fake.state_dir)["rounds"]
-    assert rounds[-1]["verdict"] == fin.INCOMPLETE_REVIEWERS
-    assert out.read_text().strip() == rounds[0]["head"] != rounds[1]["head"]
-    # 状態の保存先が違う起動（差分のレビュー）も、前の起動が書いた出力を片付ける（PR 4638 の r1-1）
-    again = Fake(tmp_path / "st2", {"codex": [FAIL, FAIL], "kiro": [[]], "claude": [FAIL]})
-    _run(capsys, monkeypatch, again, wt, "--reviewed-out", str(out))
-    assert out.read_text() == ""  # 前の起動の出力は同じファイルのまま空に戻す（PR 4638 の r1-3）
 
 
 def test_focus_comes_from_the_main_directory_not_the_pr_head(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -976,7 +955,7 @@ def test_issue_4014_impact_reaches_the_fixer_and_rates_findings_without_a_severi
     assert "- r1-1: 保存が止まる（major）— 起きること: 入力が消える" in fix
     assert "- r1-2: 認可が抜ける（major）— 起きること: 他人の記録が読める" in fix
     assert "r1-3" not in fix
-    assert got["outputs"] == {"gaps": []}
+    assert set(got["outputs"]) == {"gaps", "signed_off", "tests"}
     assert [i for i in got["items"] if i["kind"] == "finding"] == [
         {"kind": "finding", "id": "r1-1", "outcome": fin.FIXED},
         {"kind": "finding", "id": "r1-2", "outcome": fin.FIXED},
