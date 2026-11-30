@@ -27,7 +27,7 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "項目の種類（pull・tag・release・path・config・worktree・delivery・comment・unit）"
+            "description": "項目の種類（pull・tag・release・path・config・worktree・delivery・comment・unit・redacted）"
           },
           "number": {
             "type": "integer",
@@ -75,6 +75,19 @@
           "url": {
             "type": "string",
             "description": "消せずに残った自分のコメントの URL（comment。#4580）"
+          },
+          "unit": {
+            "type": "string",
+            "description": "伏せ字の検査に当たった単位（公開の停止の redacted。#4882）"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "伏せ字の検査に当たった行番号（redacted。公開では単位の変更点の開始のマーカーの次の行が 1）"
+          },
+          "rule": {
+            "type": "string",
+            "description": "当たった規則の種類（redacted。secret_shape・secret_value・private_ref・home・email）。値は出さない"
           },
           "chars": {
             "type": "integer",

@@ -155,7 +155,7 @@ def pinned_included(hub: GitHub, number: int, production: str, formats: names_de
         found = ", ".join([*(f"#{n}" for n in added), *merged])
         steps = (
             "組み立ての対象のブランチに入れる変更（機能の修正など）だけを、ファイル名でなく変更の目的で選んで退避し"
-            "（版上げのコミット・CHANGELOG の本文・guide に従った追記など、このバージョンのために作った内容は退避せず、組み立て直した後に作り直す）、"
+            "（版上げのコミット・guide に従った追記など、このバージョンのために作った内容は退避せず、組み立て直した後に作り直す）、"
             "版上げの PR を閉じてそのブランチを消し（削除は戻せないので、方法にかかわらず実行の前に人の承認を得る）、"
             "退避した変更を組み立ての対象のブランチ宛ての PR にしてプロジェクトの手順でレビュー・マージし（直接コミットや直接の push はしない）、"
             "マージを確かめてから assemble で組み立て直す"
@@ -204,7 +204,7 @@ def commit_pull_rows(hub: GitHub, revision: str) -> list[Any]:
     return rows if isinstance(rows, list) else []
 
 
-def _merged_into(row: Any, production: str) -> bool:
+def merged_into(row: Any, production: str) -> bool:
     """PR の一覧の行（REST の形）が、本番ブランチ `production` 宛てのマージ済みの PR か。"""
     if not isinstance(row, dict) or row.get("merged_at") is None:
         return False
@@ -214,7 +214,7 @@ def _merged_into(row: Any, production: str) -> bool:
 def _landed_with(row: Any, production: str, revision: str, merge: Mapping[str, Any]) -> bool:
     """PR の一覧の行が、コミット `revision` で本番ブランチへ入ったマージ済みの PR か。`merge.commit` が `rebase` ならマージの
     コミットの一致を求めない（積み直すと、版数を変えたコミットの後に別のコミットが並ぶ）。"""
-    if not _merged_into(row, production):
+    if not merged_into(row, production):
         return False
     return merge["commit"] == "rebase" or text_of(row.get("merge_commit_sha")) == revision
 
@@ -249,7 +249,8 @@ def bump_pull(
 
     `commits/<SHA>/pulls` の行から `_landed_with` で選び、無ければ `strict` の squash の PR（`_strict_landed`）、それも無ければ
     リリースブランチの名前で引く（`_by_branch_name`。1 つの API の応答だけに預けない）。`released` は出した (単位, バージョン)、
-    `merge` は設定の `branch_strategy.merge`。閉じただけの PR は返さない。"""
+    `merge` は設定の `branch_strategy.merge`。閉じただけの PR は返さない。`released` が空なら名前では引かない
+    （版上げに見えないコミット）。"""
     hit = next((r for r in commit_pull_rows(hub, revision) if _landed_with(r, production, revision, merge)), None)
     if hit is not None:
         return BumpPull(hub.pull(int(hit["number"])), None)

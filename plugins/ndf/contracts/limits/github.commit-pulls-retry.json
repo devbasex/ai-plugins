@@ -1,0 +1,8 @@
+{
+  "summary": "公開が、版上げに見えるコミットの版上げの PR を見つけられないときの読み直し。マージの直後は PR の一覧が空で返ることがある。attempts 回まで interval 秒ずつ空けて読み直し、無ければ Release を作らずに止まる（#4882）",
+  "attempts": 5,
+  "interval": 10,
+  "read_by": [
+    "ndf.domains.release.tagging"
+  ]
+}

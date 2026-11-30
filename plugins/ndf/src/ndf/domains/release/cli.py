@@ -14,7 +14,8 @@
 | `record` | workflow | `record.write`（含めた PR の各々へリリース記録を書く。本番ブランチへのマージの後）。`--version` は `record_unversioned.write_unversioned`（バージョンの無いリリース記録を届け先ごとに確かめて書く）、`--correct-targets` は `record_unversioned.correct_targets` |
 | `verification-record` | 会話のセッション | `record.write_verification`（リリース後テストの記録を、リリース記録と同じ PR へ書く。リリースの PR なら記録を持つ PR を示して止まる） |
 | `records` | 会話のセッション | `record.read`（PR のリリース記録とリリース後テストの記録を読む）。`--version` などを渡すと `record_read.read_release`（閉じる手順の読み取り）、`--pr-body-only` は `record_read.pr_body_only` |
-| `publish` | workflow | `tagging`（タグと GitHub Release） |
+| `publish` | workflow | `tagging`（タグと GitHub Release。本文は版上げの PR の変更点） |
+| `notes-check` | 会話のセッション | `Publisher.locate`（Release の本文へ入れる文を、公開と同じ伏せ字の規則で確かめる。何も書かない。#4882） |
 
 `assemble`・`materials`・`publish` は、メインディレクトリのブランチ戦略の設定（リリースの形・バージョンの保存先・名前の書式・
 リリース方式）と、メインディレクトリの `.ndf/worktree.json` の `remote`（リモート名。1 回の実行で 1 度だけ求める）で動く。
@@ -402,9 +403,40 @@ def cmd_publish(args: argparse.Namespace) -> dict:
     strategy = _strategy(args)
     if not tagging.makes_tags(strategy):
         return result.stopped(TOOL, "not_applicable", "設定の release.tag が null で、タグと GitHub Release を作らない")
-    made = tagging.publish(Path(args.root), _hub(args), args.revision, strategy, args.since)
-    created = sum(1 for m in made if m.result == tagging.CREATED)
-    return result.result(TOOL, result.OK, f"タグと GitHub Release を {created} 件作った", [m.item() for m in made])
+    try:
+        made = tagging.publish(Path(args.root), _hub(args), args.revision, strategy, args.since)
+    except tagging.PublishStopped as exc:
+        return _publish_stopped(exc)
+    return result.result(TOOL, result.OK, f"タグと GitHub Release を {_created_count(made)} 件作った", [m.item() for m in made])
+
+
+def _created_count(made: list[tagging.Made]) -> int:
+    return sum(1 for m in made if m.result == tagging.CREATED)
+
+
+def _publish_stopped(exc: tagging.PublishStopped) -> dict:
+    """公開の停止の結果（止まったコミット・作った件数・再実行の打ち方。伏せ字の当たりは値を出さない）。"""
+    detail = (
+        f"コミット {exc.revision} で公開を止めた（このコミットのタグと GitHub Release は作っていない。前のコミットで {_created_count(exc.made)} 件作った）: "
+        f"{exc}。原因を直し、この公開を起動した workflow の実行を再実行する（`gh run rerun <実行の番号> --failed`。"
+        "workflow_dispatch の step=publish は使わない）"
+    )
+    if exc.hits:
+        detail += (
+            "。当たった値が版上げの PR の本文にあるなら本文を直さず（コミットの値と合わなくなる）、release の手順の"
+            "「止まったバージョンの変更点の届け方」に従う（書き写す文は `ndf release-steps notes-check` で確かめる）"
+        )
+    items = [m.item() for m in exc.made]
+    items += [{"kind": "redacted", "unit": unit, "line": line, "rule": rule} for unit, line, rule in exc.hits]
+    return result.stopped(TOOL, exc.kind, detail, items=items)
+
+
+def cmd_notes_check(args: argparse.Namespace) -> dict:
+    hits = publish_mod.Publisher(_hub(args)).locate(Path(args.file).read_text(encoding="utf-8"))
+    if not hits:
+        return result.result(TOOL, result.OK, "伏せ字の規則に当たる所は無い（秘密の環境変数の値は、打つ環境にあるものだけを調べた）")
+    items = [{"kind": "redacted", "line": line, "rule": rule} for line, rule in hits]
+    return result.stopped(TOOL, "precondition", f"伏せ字の規則に当たる所が {len(items)} 件ある。値を除いて打ち直す", items=items)
 
 
 def cmd_sync_base(args: argparse.Namespace) -> dict:
@@ -548,6 +580,10 @@ def _base_arg(p: argparse.ArgumentParser) -> None:
     p.add_argument("--base", required=True)
 
 
+def _notes_file(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--file", required=True, help="調べる文のファイル")
+
+
 def _snapshot_out(p: argparse.ArgumentParser) -> None:
     p.add_argument("--out", required=True)
 
@@ -575,6 +611,7 @@ ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.Argume
     cmd_verification_record: (_pr, _verification),
     cmd_records: (_pr, _records_selection),
     cmd_publish: (_revision,),
+    cmd_notes_check: (_notes_file,),
     cmd_sync_base: (_main_dir_arg, _base_arg),
     cmd_config_snapshot: (_snapshot_out,),
     cmd_config_check: (_before,),

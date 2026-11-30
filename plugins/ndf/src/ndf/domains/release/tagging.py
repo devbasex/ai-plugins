@@ -4,31 +4,42 @@
 - 出したバージョンは保存先のアダプターから求める。ファイルを持つ保存先（`paths()` が空でない）は、そのコミットと第 1 親で
   バージョンが変わった単位（第 1 親との差分でバージョンを持つパスが変わった単位だけを読む）。ファイルを持たない保存先（`tag`）は、
   そのコミットをマージのコミットとして本番ブランチへ入ったマージ済みの PR か、`strict` の squash で閉じて入れた PR（正規の squash。
-  `record.landed_squash` と共有）の head の名前をリリースブランチの書式で読む。接尾辞の付いたバージョン（開発版）は出さない
+  `record.landed_squash` と共有）の head の名前をリリースブランチの書式で読む。`merge.commit` が `rebase` なら、積み直した
+  途中のコミット（本番へマージ済みの PR があり、マージのコミットだけが違う）では出さず、PR の最後のコミットで出す。
+  接尾辞の付いたバージョン（開発版）は出さない
 - 1 回の push で本番へ入ったコミット（`since` から first-parent で古い順）を 1 回の起動で順に公開する。出すバージョンがある
-  コミットだけ、そのコミットの中身（保存先・CHANGELOG）を読む。作業場所の HEAD と違うコミットは一時の作業場所へ取り出して読み、
+  コミットだけ、そのコミットの中身（保存先）を読む。作業場所の HEAD と違うコミットは一時の作業場所へ取り出して読み、
   抜けるときに外す。単位のバージョンを持つ定義どうしがそろわなければ（Claude Code と Codex の定義の食い違い）タグを作らず止まる
 - タグ（設定の書式の名前）が無ければ、そのコミットを指す参照として作る。あれば、コミットまでたどった指す先を比べ、同じなら作らず、
   別のコミットなら動かさずに `TagMoved` で止まる（I7。#3615 の決定 12）
-- GitHub Release は設定の `release.github_release` が真のときだけ、無ければ CHANGELOG のそのバージョンのセクションを本文にして作る。
-  セクションが無ければ `<単位の名前> v<バージョン>` の 1 行。今の Latest が同じ単位のより新しいバージョンなら Latest にしない
+- GitHub Release は設定の `release.github_release` が真のときだけ作る（偽なら PR を読まない）。既にある Release は変えない。
+  今の Latest が同じ単位のより新しいバージョンなら Latest にしない
+- Release の本文は、そのコミットで本番へ入った版上げの PR の本文の、その単位の変更点のブロックから作る（`_release_notes`。
+  #4882）。PR のコミットに単位の `Ndf-Notes` の行が無い（手でバージョンを上げた PR）か、版上げに見えないコミットで PR が
+  無ければ `<単位の名前> v<バージョン>` の 1 行
+- 版上げに見えるコミット（`looks_like_bump`）で PR が見つからなければ `github.commit-pulls-retry` の回数だけ読み直す。
+  見つからない・GitHub を読めない・ブロックがコミットの値と違う・伏せる値があるときは、そのコミットのタグも Release も
+  作らずに `PublishStopped` で止まる。それより前のコミットで作ったものは残り、打ち直すと残りを作る
 """
 
 from __future__ import annotations
 
 import shutil
 import tempfile
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from functools import partial
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, NamedTuple, Optional
+from typing import Any, NamedTuple, Optional, TypeVar
 
 from ndf.adapters import git as git_mod
+from ndf.adapters import publish as publish_mod
 from ndf.adapters.github import GitHub, GitHubError, text_of
+from ndf.contracts import limits
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import changelog_decide, forms_decide, names_decide, record, version_decide
-from ndf.domains.release import ndf_settings as decl_mod
+from ndf.domains.release import forms_decide, included_decide, names_decide, notes_decide, record, version_decide
 from ndf.domains.release import version_store as store_mod
 
 # GET で対象が無いときの状態
@@ -40,10 +51,29 @@ TAG, RELEASE = "tag", "release"
 ANNOTATED = "tag"
 # 作業場所の HEAD と違うコミットを取り出す一時の作業場所の接頭辞
 SCRATCH_PREFIX = "ndf-release-publish-"
+# 版上げの PR を見つけられないときの読み直しの方針
+RETRY = "github.commit-pulls-retry"
+# 版上げの PR の題の、単位とバージョンより前（squash と rebase の版上げのコミットの件名の先頭）
+RELEASE_PREFIX = included_decide.RELEASE_TITLE.partition("{")[0]
+T = TypeVar("T")
 
 
 class TagMoved(Exception):
     """同じ名前のタグが、出したコミットと別のコミットを指している（動かさない）。"""
+
+
+class PublishStopped(Exception):
+    """公開がコミット `revision` で止まった（そのコミットのタグも Release も作っていない）。
+
+    `kind` は停止の種類（`github`・`precondition`）、`hits` は伏せ字の検査に当たった所の (単位, 行番号, 種類) で、値は持たない。
+    `made` は止まる前に作ったか確かめた結果（`publish` が入れる）。"""
+
+    def __init__(self, kind: str, revision: str, reason: str, hits: Sequence[tuple[str, int, str]] = ()) -> None:
+        self.kind = kind
+        self.revision = revision
+        self.hits = tuple(hits)
+        self.made: list[Made] = []
+        super().__init__(reason)
 
 
 class Made(NamedTuple):
@@ -107,7 +137,7 @@ def _release(hub: GitHub, formats: names_decide.NameFormats, unit: str, version:
     if _get(hub, f"/repos/{hub.repo}/releases/tags/{tag}") is not None:
         return Made(RELEASE, tag, EXISTS)
     latest = _makes_latest(hub, formats, unit, version)
-    hub.rest("POST", f"/repos/{hub.repo}/releases", {"tag_name": tag, "name": title, "body": notes or title, "make_latest": latest})
+    hub.rest("POST", f"/repos/{hub.repo}/releases", {"tag_name": tag, "name": title, "body": notes, "make_latest": latest})
     return Made(RELEASE, tag, CREATED)
 
 
@@ -118,21 +148,30 @@ def _landed_here(row: Any, production: str, revision: str) -> bool:
     return isinstance(row.get("base"), dict) and text_of(row["base"].get("ref")) == production
 
 
-def _released_by_branch(hub: GitHub, formats: names_decide.NameFormats, revision: str, production: str) -> Optional[str]:
+def _released_by_branch(
+    hub: GitHub, formats: names_decide.NameFormats, revision: str, production: str, rebased: bool
+) -> Optional[list[str]]:
     """そのコミットで本番ブランチへ入ったマージ済みの PR（無ければ、そのコミットで `strict` の squash で閉じて入れた PR）の head の
-    名前を、リリースブランチの書式で読んだバージョン。無ければ None。
+    名前を、リリースブランチの書式で読んだバージョン（0 か 1 件）。そのコミットで本番へ入った PR が 1 つも無ければ None。
 
-    コミットを含むだけの PR（別のブランチへマージした PR・前に入った PR）のバージョンでは作らない。"""
-    merged = [row for row in record.commit_pull_rows(hub, revision) if _landed_here(row, production, revision)]
+    コミットを含むだけの PR（別のブランチへマージした PR・前に入った PR）のバージョンでは作らない。`rebased`（`merge.commit`
+    が `rebase`）で、本番へマージ済みの PR があってマージのコミットだけが違えば、積み直した途中のコミットなので空
+    （PR の最後のコミットで出す）。"""
+    rows = record.commit_pull_rows(hub, revision)
+    merged = [row for row in rows if _landed_here(row, production, revision)]
     for row in merged:
         name = text_of(row["head"]["ref"]) if isinstance(row.get("head"), dict) else ""
         version = formats.branch_version(name)
         if version is not None:
-            return version
-    if merged:  # マージで入ったコミットは squash の早送りでない（コミットを読み足さない）
-        return None
+            return [version]
+    # マージで入ったコミットは squash の早送りでない（コミットを読み足さない）
+    if merged or (rebased and any(record.merged_into(row, production) for row in rows)):
+        return []
     landed = record.landed_squash(hub, production, revision)  # strict の squash は PR を閉じる（マージ済みにならない）
-    return formats.branch_version(landed.head_ref) if landed is not None else None
+    if landed is None:
+        return None
+    version = formats.branch_version(landed.head_ref)
+    return [version] if version is not None else []
 
 
 def _released_by_files(
@@ -154,16 +193,21 @@ def _released_by_files(
 
 
 def _released(
-    repo_git: git_mod.Git, store: store_mod.VersionStore, hub: GitHub, formats: names_decide.NameFormats, revision: str, production: str
-) -> list[tuple[store_mod.Unit, str]]:
-    """そのコミットで出したバージョン（単位の順。接尾辞の付いたバージョンを除く）。"""
+    repo_git: git_mod.Git, store: store_mod.VersionStore, hub: GitHub, strategy: Strategy, revision: str
+) -> Optional[list[tuple[store_mod.Unit, str]]]:
+    """そのコミットで出したバージョン（単位の順。接尾辞の付いたバージョンを除く）。タグだけの保存先で、そのコミットで本番へ
+    入った PR が 1 つも無ければ None（版上げに見えれば呼び手が読み直す）。"""
+    formats = names_decide.formats_of(strategy.section["release"])
     found = store.units()
     formats.require_unit_names(u.name for u in found)
     if store.paths():
         out = _released_by_files(repo_git, store, found, revision)
     else:
-        version = _released_by_branch(hub, formats, revision, production)
-        out = [(unit, version) for unit in found] if version is not None else []
+        rebased = strategy.merge_commit == "rebase"
+        versions = _released_by_branch(hub, formats, revision, strategy.production, rebased)
+        if versions is None:
+            return None
+        out = [(unit, version) for version in versions for unit in found]
     return [(u, v) for u, v in out if not version_decide.is_dev(v)]
 
 
@@ -199,8 +243,132 @@ def _checkout(repo_git: git_mod.Git, root: Path, head: str, revision: str) -> It
         shutil.rmtree(parent, ignore_errors=True)
 
 
-def _publish_at(here: Path, hub: GitHub, strategy: Strategy, revision: str, released: list[tuple[store_mod.Unit, str]]) -> list[Made]:
-    """`revision` の中身を取り出した `here` の保存先と CHANGELOG で、出したバージョンのタグと GitHub Release を作る。
+def looks_like_bump(repo_git: git_mod.Git, revision: str, formats: names_decide.NameFormats) -> bool:
+    """コミットが版上げに見えるか（見えるコミットで PR が無いのは、一覧がまだ返らないだけと扱う）。次のどれかで真。
+
+    - そのコミットか、それが持ち込んだコミット（`<コミット>^1..<コミット>`）に `Ndf-Notes` の行がある
+    - 件名が `Release: ` で始まる
+    - 件名がリリースブランチからのマージ（`Merge pull request #N from …` か `Land #N from …`）である"""
+    subject = repo_git.run("log", "-1", "--format=%s", git_mod.END_OF_OPTIONS, revision).strip()
+    branch = included_decide.merged_branch(subject)
+    if subject.startswith(RELEASE_PREFIX) or (branch is not None and formats.is_release_branch(branch)):
+        return True
+    brought = repo_git.attempt("log", "--format=%B", git_mod.END_OF_OPTIONS, f"{revision}^1..{revision}")
+    messages = brought.stdout if brought.returncode == 0 else repo_git.run("log", "-1", "--format=%B", git_mod.END_OF_OPTIONS, revision)
+    return bool(notes_decide.notes_of_message(messages))
+
+
+def _await_bump_pull(find: Callable[[], Optional[T]], sleep: Callable[[float], None], revision: str) -> T:
+    """版上げの PR が見つかるまで `find` を読み直す。上限まで無ければ `PublishStopped`（`github`）。"""
+    for _ in range(int(limits.value(RETRY, "attempts"))):
+        sleep(limits.value(RETRY, "interval"))
+        got = find()
+        if got is not None:
+            return got
+    raise PublishStopped("github", revision, "版上げに見えるコミットだが、本番へ入った版上げの PR が見つからない")
+
+
+def _released_or_reread(
+    repo_git: git_mod.Git,
+    revision: str,
+    formats: names_decide.NameFormats,
+    find: Callable[[], Optional[list[tuple[store_mod.Unit, str]]]],
+    sleep: Callable[[float], None],
+) -> list[tuple[store_mod.Unit, str]]:
+    """`find`（`_released`）の結果。タグだけの保存先で版上げに見えるコミットの PR が無ければ読み直す。"""
+    try:
+        got = find()
+        if got is None:
+            got = _await_bump_pull(find, sleep, revision) if looks_like_bump(repo_git, revision, formats) else []
+    except GitHubError as exc:
+        raise PublishStopped("github", revision, str(exc)) from exc
+    return got
+
+
+def _bump_bodies(
+    hub: GitHub,
+    repo_git: git_mod.Git,
+    strategy: Strategy,
+    revision: str,
+    released: Sequence[tuple[str, str]],
+    sleep: Callable[[float], None],
+) -> dict[str, str]:
+    """単位ごとの Release の本文（伏せ字の検査の前）。版上げの PR のブロックか、`<単位> v<バージョン>` の 1 行。"""
+    formats = names_decide.formats_of(strategy.section["release"])
+    bump = looks_like_bump(repo_git, revision, formats)
+
+    def find() -> Optional[record.BumpPull]:
+        by_name = released if bump else ()  # 版上げに見えないコミットは名前では引かない
+        return record.bump_pull(hub, formats, revision, strategy.production, by_name, strategy.section["merge"])
+
+    found = find()
+    if found is None and bump:
+        found = _await_bump_pull(find, sleep, revision)
+    out = {unit: f"{unit} v{version}" for unit, version in released}
+    if found is None:
+        return out
+    values = notes_decide.recorded(found.release_commits(hub), found.pull.head_sha)
+    if values is None:  # 手でバージョンを上げた PR
+        return out
+    noted = {key: values[key] for key in released if key in values}
+    differs = notes_decide.mismatched(found.pull.body, noted)
+    if differs:
+        raise PublishStopped(
+            "precondition",
+            revision,
+            f"#{found.pull.number} の本文の変更点がコミットの値と違う: {'、'.join(differs)}。本文の編集履歴からブロックを戻して再実行する",
+        )
+    blocks = {(b.unit, b.version): b.text for b in notes_decide.blocks(found.pull.body)}
+    return out | {unit: notes_decide.release_body(blocks[(unit, version)]) for unit, version in noted}
+
+
+def _require_unredacted(hub: GitHub, revision: str, notes: Mapping[str, str]) -> None:
+    """全単位の本文を伏せ字の検査に通し、変わる本文があれば、全単位の当たりを集めて 1 度に止まる。"""
+    publisher = publish_mod.Publisher(hub)
+    hits: list[tuple[str, int, str]] = []
+    changed: list[str] = []
+    for unit, body in notes.items():
+        try:
+            (safe,), _ = publisher.guarded(body, steady=publish_mod.whole)
+        except publish_mod.SteadySecret:
+            safe = None
+        if safe != body:
+            changed.append(unit)
+            hits += [(unit, line, rule) for line, rule in publisher.locate(body)]
+    if changed:
+        listed = "、".join(f"{unit} の {line} 行目（{rule}）" for unit, line, rule in hits)
+        reason = f"Release の本文が伏せ字の検査で変わる（{'、'.join(changed)}）: {listed}"
+        raise PublishStopped("precondition", revision, reason, hits)
+
+
+def _release_notes(
+    hub: GitHub,
+    repo_git: git_mod.Git,
+    strategy: Strategy,
+    revision: str,
+    released: Sequence[tuple[store_mod.Unit, str]],
+    sleep: Callable[[float], None],
+) -> dict[str, str]:
+    """単位の名前 → Release の本文。タグを作る前に全単位分を決め、決められなければ `PublishStopped`。"""
+    try:
+        out = _bump_bodies(hub, repo_git, strategy, revision, [(u.name, v) for u, v in released], sleep)
+        _require_unredacted(hub, revision, out)
+    except record.ManyBumpPulls as exc:
+        raise PublishStopped("precondition", revision, str(exc)) from exc
+    except (GitHubError, record.RecordError) as exc:
+        raise PublishStopped("github", revision, str(exc)) from exc
+    return out
+
+
+def _publish_at(
+    here: Path,
+    hub: GitHub,
+    strategy: Strategy,
+    revision: str,
+    released: list[tuple[store_mod.Unit, str]],
+    notes: Mapping[str, str],
+) -> list[Made]:
+    """`revision` の中身を取り出した `here` の保存先で、出したバージョンのタグと GitHub Release（本文は `notes`）を作る。
 
     単位のバージョンを持つ定義どうしがそろわなければ、1 件も作らずに `StoreError`。"""
     release = strategy.section["release"]
@@ -208,8 +376,6 @@ def _publish_at(here: Path, hub: GitHub, strategy: Strategy, revision: str, rele
     store = store_mod.load(here, strategy, hub.repo)
     for unit, _ in released:
         store.require_consistent(unit)
-    log_path = decl_mod.load(here).changelog_path(here)
-    log_text = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""
     out: list[Made] = []
     for unit, ver in released:
         tag = formats.tag_of(unit.name, ver)
@@ -217,14 +383,22 @@ def _publish_at(here: Path, hub: GitHub, strategy: Strategy, revision: str, rele
             continue
         out.append(_tag(hub, tag, revision))
         if release["github_release"] is True:
-            notes = changelog_decide.notes(log_text, formats.heading_pattern(unit.name, ver))
-            out.append(_release(hub, formats, unit.name, ver, notes))
+            out.append(_release(hub, formats, unit.name, ver, notes[unit.name]))
     return out
 
 
-def publish(root: Path, hub: GitHub, revision: str, strategy: Strategy, since: Optional[str] = None) -> list[Made]:
+def publish(
+    root: Path,
+    hub: GitHub,
+    revision: str,
+    strategy: Strategy,
+    since: Optional[str] = None,
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+) -> list[Made]:
     """`revision`（`since` を渡せば `since` から `revision` までの first-parent のコミットを古い順に）で足りないタグと
-    GitHub Release を作り、1 件ずつの結果を返す。タグの書式が `null` なら空。出すバージョンの無いコミットは中身を取り出さない。"""
+    GitHub Release を作り、1 件ずつの結果を返す。タグの書式が `null` なら空。出すバージョンの無いコミットは中身を取り出さない。
+    止まったコミットで `PublishStopped`（`made` は前のコミットで作ったもの）。`sleep` は読み直しの間の待ち。"""
     if not makes_tags(strategy):
         return []
     formats = names_decide.formats_of(strategy.section["release"])
@@ -233,9 +407,16 @@ def publish(root: Path, hub: GitHub, revision: str, strategy: Strategy, since: O
     head = repo_git.rev_parse("HEAD")
     out: list[Made] = []
     for rev in revisions(repo_git, revision, since):
-        released = _released(repo_git, store, hub, formats, rev, strategy.production)
-        if not released:
-            continue
+        try:
+            find = partial(_released, repo_git, store, hub, strategy, rev)
+            released = _released_or_reread(repo_git, rev, formats, find, sleep)
+            if not released:
+                continue
+            with_release = strategy.section["release"]["github_release"] is True
+            notes = _release_notes(hub, repo_git, strategy, rev, released, sleep) if with_release else {}
+        except PublishStopped as exc:
+            exc.made = out
+            raise
         with _checkout(repo_git, root, head, rev) as here:
-            out += _publish_at(here, hub, strategy, rev, released)
+            out += _publish_at(here, hub, strategy, rev, released, notes)
     return out
