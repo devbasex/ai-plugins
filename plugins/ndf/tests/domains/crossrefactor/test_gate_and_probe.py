@@ -244,3 +244,20 @@ def test_sending_is_not_blocked_by_a_progress_file_the_remote_head_still_tracks(
     sha = final_gate.send(g, "main")
     assert git.Git(origin).run("rev-parse", "refs/heads/main").strip() == sha
     assert git.Git(origin).run("ls-tree", "-r", "--name-only", sha, "--", LEFTOVER) == ""
+
+
+def test_dropping_untracked_results_removes_ignored_files_and_keeps_tracked_ones_and_link_targets(tmp_path, monkeypatch):
+    g = _repo_with_leftover(tmp_path, monkeypatch)
+    assert g.cwd is not None
+    folder = g.cwd / launch_decide.RESULT_DIR
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.log").write_text("外\n", encoding="utf-8")
+    (folder / ".gitignore").write_text("*\n", encoding="utf-8")
+    (folder / "深い").mkdir()
+    (folder / "深い" / "進捗 1.log").write_text("今の起動\n", encoding="utf-8")
+    (folder / "link").symlink_to(outside)
+    (g.cwd / "memo.txt").write_text("外の未追跡\n", encoding="utf-8")
+    workspace.drop_untracked_results(g)
+    assert g.run("ls-files", "-z", "--others", "--", launch_decide.RESULT_DIR) == ""
+    assert (g.cwd / LEFTOVER).is_file() and (g.cwd / "memo.txt").is_file() and (outside / "keep.log").is_file()

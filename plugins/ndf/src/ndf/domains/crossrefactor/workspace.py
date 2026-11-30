@@ -187,8 +187,14 @@ def drop_untracked_results(g: git.Git) -> None:
 
     PR のブランチへ合わせる前に呼ぶ。リモートの先頭が前の実行の作業ファイルを追跡していると、担当が残した同じ名前の
     未追跡の進捗ファイルを上書きするとして同期が `SyncRefused` になり、打ち直しても進まない。
+
+    NDF は無視されたファイルも消す指定を付けた git の掃除を打たない（#4244）ので、一覧を取って 1 つずつ消す。
+    入れ子のリポジトリ（一覧の末尾が `/`）は残す。消せなければ `places.PlaceError`。
     """
-    g.run("clean", "-f", "-d", "-x", "-q", "--", launch_decide.RESULT_DIR)
+    assert g.cwd is not None
+    for name in git.untracked_paths(g, launch_decide.RESULT_DIR):
+        if not name.endswith("/"):
+            _remove_results(g.cwd / name)
 
 
 def reset_results(g: git.Git, coding: bool) -> bool:
