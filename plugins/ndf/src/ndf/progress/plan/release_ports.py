@@ -101,10 +101,27 @@ def assembly_plan(launch: Mapping[str, Any], guides: Sequence[str], repo: Path, 
 def is_bump_branch(release: Mapping[str, Any], ref: str) -> bool:
     """ブランチ名がリリースブランチの書式（`release.branch`、無ければ既定）に合うか。"""
     form = str(release["branch"]) if "branch" in release else branch_strategy.RELEASE_BRANCH_DEFAULT
-    pattern = re.escape(form.replace(branch_strategy.PLUGIN_SLOT, "")).replace(
-        re.escape(branch_strategy.VERSION_SLOT), r"\d[0-9A-Za-z.+-]*"
+    pattern = (
+        re.escape(form)
+        .replace(re.escape(branch_strategy.PLUGIN_SLOT), "[^/]+")
+        .replace(re.escape(branch_strategy.VERSION_SLOT), r"\d[0-9A-Za-z.+-]*")
     )
     return re.fullmatch(pattern, ref) is not None
+
+
+def _alive(pid: int) -> bool:
+    """プロセスが生きているか（ゾンビは終わったものとして扱う）。"""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return True
+    return stat.rpartition(")")[2].split()[0] != "Z"
 
 
 def _now() -> str:
@@ -168,7 +185,7 @@ class _Real:
         (where / LAUNCH_FILE).write_text(json.dumps(values, ensure_ascii=False) + "\n", encoding="utf-8")
         try:
             with (where / LOG_FILE).open("ab") as log:
-                subprocess.Popen(
+                proc = subprocess.Popen(
                     [str(lane_launch.entry()), "plan", "next", str(where / PLAN_FILE)],
                     stdin=subprocess.DEVNULL,
                     stdout=log,
@@ -177,6 +194,7 @@ class _Real:
                     cwd=str(self.root),
                     env=dict(os.environ),
                 )
+            (where / LAUNCH_FILE).write_text(json.dumps({**values, "pid": proc.pid}, ensure_ascii=False) + "\n", encoding="utf-8")
         except OSError as exc:
             (where / LAUNCH_FILE).unlink(missing_ok=True)
             raise ra.PortError(f"組み立てのプランを起動できない: {exc}") from None
@@ -187,10 +205,20 @@ class _Real:
         if not launched.is_file():
             return None
         values = json.loads(launched.read_text(encoding="utf-8"))
+        pid = values.pop("pid", None)
         state_dir = Path(assemble_decide.state_dir_for(str(where / PLAN_FILE), None, str(self.root)))
         record = read_json(state_dir / runner.RUN_FILE)
         done = runner.stored_result(state_dir, durable.run_name(record["key"])) if record is not None else None
         if done is None:
+            if pid is not None and not _alive(int(pid)):
+                # 結果を書く前にプロセスが終わった（起動直後の失敗・再起動など）。待ち続けず止まりにする
+                return {
+                    "status": "failed",
+                    "step": "plan",
+                    "summary": f"組み立てのプランのプロセスが結果を書く前に終わった（{where / LOG_FILE} を参照）",
+                    "steps": {},
+                    "values": values,
+                }
             return {"status": None, "values": values}
         items = done["items"]
         step = items[0].get("step") if items else None
