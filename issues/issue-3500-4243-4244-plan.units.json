@@ -249,6 +249,10 @@
         "plugins/ndf/src/ndf/core/plan/runner.py",
         "plugins/ndf/src/ndf/core/plan/cli.py",
         "plugins/ndf/src/ndf/contracts/worker_kinds.py",
+        "plugins/ndf/src/ndf/core/refs/__init__.py",
+        "plugins/ndf/src/ndf/progress/plan_runs.py",
+        "plugins/ndf/src/ndf/progress/invoke.py",
+        "plugins/ndf/src/ndf/progress/units_flow.py",
         "plugins/ndf/tests/core/test_legacy_store.py",
         "plugins/ndf/tests/core/plan/test_runner.py"
       ],
@@ -365,6 +369,7 @@
         "plugins/ndf/skills/worktree/references/test-execution.md",
         "plugins/ndf/skills/worktree/schemas/registry.schema.json",
         "plugins/ndf/skills/cross-refactoring/SKILL.md",
+        "plugins/ndf/skills/development-workflow/references/agent-layers.md",
         "plugins/ndf/README.md",
         "docs/glossary/glossary.json",
         "docs/glossary/ndf-worktree.md",
