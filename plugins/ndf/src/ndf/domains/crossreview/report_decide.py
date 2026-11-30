@@ -259,10 +259,18 @@ def _kind_cell(r: Mapping[str, Any]) -> str:
     return _cell(f"延長（{r.get(rd.EXTENDED)}）")
 
 
+def _origins_cell(r: Mapping[str, Any]) -> str:
+    """ラウンドの「新しい指摘の出所」のセル（出所ごとの数。数の無いラウンドは「—」。#4850 の決定 10）。"""
+    counts = r.get(fin.ORIGINS)
+    if not isinstance(counts, Mapping):
+        return "—"
+    return _cell("・".join(f"{kind} {_cell(counts.get(kind))}" for kind in fin.ORIGIN_KINDS))
+
+
 def _round_rows(rounds: Sequence[Mapping[str, Any]]) -> list[str]:
     rows = [
-        "| ラウンド | 種類 | 相手役 | レビューした head | 範囲 | 判定 | テスト | 修正のコミット | 送った | 直した指摘 |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| ラウンド | 種類 | 相手役 | レビューした head | 範囲 | 判定 | テスト | 修正のコミット | 送った | 直した指摘 | 新しい指摘の出所 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for r in rounds:
         fix = r.get("fix") if isinstance(r.get("fix"), Mapping) else {}
@@ -272,7 +280,7 @@ def _round_rows(rounds: Sequence[Mapping[str, Any]]) -> list[str]:
         rows.append(
             f"| {_cell(r.get('round'))} | {_kind_cell(r)} | {_seats_cell(r)} | {_short(r.get('head'))} | {_cell(r.get('scope'))} "
             f"| {_cell(r.get('verdict'))} | {_cell(tests.get('status'))} | {_short(fix.get('commit'))} | {pushed} "
-            f"| {_cell('・'.join(map(str, fixed)))} |"
+            f"| {_cell('・'.join(map(str, fixed)))} | {_origins_cell(r)} |"
         )
     return rows
 

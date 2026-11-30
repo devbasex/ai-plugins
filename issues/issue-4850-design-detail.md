@@ -787,7 +787,7 @@ docs/glossary.md
 | `_parked_reason` | `leftover_decide.py` | 変更（責務） | 今のまま | `PARKED_BASE`・`PARKED_UNKNOWN` の理由を返す |
 
 - `blame_lines` の副作用: `git blame` の起動（ファイルごとに 1 回）
-- `drive._origins` は、レビューの範囲が前のラウンドの head からの差分であるラウンドだけで呼ぶ。`blame_lines` の結果を、前のラウンド（今のラウンドの 1 つ前の番号のラウンド）の `fixes` と照らして、設計文書の決定 10 の 4 つ（`fix`・`change`・`earlier`・`unknown`）に分け、`record["origins"]` に数を書く
+- `drive._origins` は、レビューの範囲が前のラウンドの head からの差分であるラウンドだけで呼ぶ。`blame_lines` の結果を、すべてのラウンドの記録の `fixes` と照らして（差分の起点は相手役が読めずに止まったラウンドを飛ばすので、1 つ前の番号のラウンドに限らない。起点以前の修正は `blame_lines` が None を返す）、設計文書の決定 10 の 4 つ（`fix`・`change`・`earlier`・`unknown`）に分け、`record["origins"]` に数を書く
 
 ### 異常系の処理
 

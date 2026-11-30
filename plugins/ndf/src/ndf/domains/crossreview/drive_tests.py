@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any, Optional
 
-from ndf.domains.crossreview import drive_mvv, fixer, fixgate_decide, round_ci, round_tests, scope_decide, store
+from ndf.domains.crossreview import drive_mvv, fixer, fixgate_decide, round_ci, round_tests, scope_decide, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.crossreview.fixer import Launcher
@@ -21,6 +21,18 @@ TEST_FIXES = "test_fixes"
 # ラウンドの記録の CI の読み取りのキー（#4850 の決定 7）
 CI_KEY = "ci"
 SUITES_DIFFER = f"PR が `{round_tests.PROJECT_FILE}` の `test.suites` を変えているが、関連するテストはマージ先の設定で実行した（PR の設定はマージの後から使う）"
+
+
+def local_ok(prs: Optional[threads.Reader], warnings: list[str]) -> bool:
+    """PR のコードを手元で実行してよいか（フォークでなく、作者が書き込みの権限を持つ）。PR を読めなければ実行しない側へ倒す。"""
+    if prs is None:
+        return False
+    try:
+        cross, permission = prs.author_access()
+    except Exception as exc:  # noqa: BLE001 ネットワーク: 読めなければ手元で実行しない（テストは CI に任せる）
+        warnings.append(f"PR の作者の権限を読めない（関連するテストを手元で実行しない）: {exc}")
+        return False
+    return round_tests.may_run_locally(cross, permission)
 
 
 def wants_self_review(record: dict[str, Any]) -> bool:

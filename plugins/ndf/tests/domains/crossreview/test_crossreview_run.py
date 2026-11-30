@@ -401,7 +401,7 @@ def test_issue_4109_resend_does_not_restore_a_finding_made_by_ndf(repos: Repos, 
     # 送り直した直後に見る（後の処理が未解決へ戻して隠さないように）
     assert seen == [{"n1": fin.UNRESOLVED, "r1-1": fin.FIXED}]
     first = next(x for x in report_decide.comment(PR, _state(state_dir), None).splitlines() if x.startswith("| 1 |"))
-    assert first.endswith("| r1-1 |")
+    assert first.endswith("| r1-1 | — |")
 
 
 def test_run_config_resolves_relative_paths_from_the_caller(tmp_path: Path, monkeypatch) -> None:
@@ -532,6 +532,9 @@ def test_run_records_the_journal_process_and_summary(wt: Path, tmp_path: Path, c
     fix = {"fixed": ["r1-1", "r1-2"], "reported": 2}
     rounds = _rounds_without_heads(state)
     assert [r.pop("tests")["status"] for r in rounds] == ["none", "none"]
+    # 修正のコミットを残し、前の head からの差分のラウンドは新しい指摘の出所の数を持つ（#4850 の決定 10）
+    assert len(rounds[0].pop("fixes")) == 1
+    assert rounds[1].pop("origins") == {"fix": 0, "change": 0, "earlier": 0, "unknown": 0}
     assert rounds == [
         {"fix": fix, "judge_output": "round1-verify", "round": 1, "scope": "full", "verdict": drive.CHANGES_REQUIRED, **NORMAL},
         {"round": 2, "scope": "since", "verdict": fin.CONVERGED, **NORMAL},
@@ -606,7 +609,8 @@ def test_run_reopens_a_fixed_finding_that_returns(wt: Path, tmp_path: Path, caps
         "round 2 claude",
     ]
     state = _state(fake.state_dir)
-    assert _findings(state) == [_entry("r1-1", "codex", "一つ目", fin.FIXED, 2)]
+    # 戻った指摘は新しい指摘に数え、行が無ければ出所は unknown（#4850 の決定 10）
+    assert _findings(state) == [{**_entry("r1-1", "codex", "一つ目", fin.FIXED, 2), "origin": "unknown"}]
     assert [r["verdict"] for r in state["rounds"]] == [drive.CHANGES_REQUIRED, fin.SIGNED_OFF]
     assert [p for a, name, p in fake.prompts if a == "claude"][1].count("- r1-1: 一つ目") == 1
     assert store.read_object(fake.state_dir / drive.SUMMARY_NAME)["final"] == fin.SIGNED_OFF

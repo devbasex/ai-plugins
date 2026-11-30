@@ -727,3 +727,21 @@ def test_apply_resolved_never_closes_redline_ndf_or_parked_findings() -> None:
     before = [dict(r) for r in journal.rows.values()]
     assert journal.apply_resolved(_resolved("r1-1", "r1-n1", "r1-2"), ["codex", "kiro"], True, frozenset()) == []
     assert list(journal.rows.values()) == before
+
+
+# --- 新しい指摘の出所（#4850 の決定 10）-------------------------------------------------------
+
+
+def test_mark_origins_writes_the_origin_on_the_named_rows() -> None:
+    journal = drive.FindingJournal([_held("r1-1"), _held("r2-1")])
+    journal.mark_origins({"r2-1": "fix"})
+    assert journal.rows["r2-1"]["origin"] == "fix" and "origin" not in journal.rows["r1-1"]
+
+
+def test_arrived_lists_new_and_returned_findings_and_a_returned_one_drops_its_old_origin() -> None:
+    journal = drive.FindingJournal([_row("r1-1", "直した", 1, fin.FIXED), _row("r1-2", "残る", 1)])
+    journal.rows["r1-1"]["origin"] = "earlier"
+    journal.enter(3, [_told("直した"), _told("残る"), _told("新しい")])
+    # 戻った指摘は今のラウンドの行になるので、新しい指摘の番号はその次になる
+    assert journal.arrived == frozenset({"r1-1", "r3-2"})
+    assert "origin" not in journal.rows["r1-1"]

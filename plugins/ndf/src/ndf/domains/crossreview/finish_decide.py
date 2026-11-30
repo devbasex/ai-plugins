@@ -59,6 +59,10 @@ INCOMPLETE_REVIEWERS, TEST_FAILED = "incomplete_reviewers", "test_failed"
 FINALS = (CONVERGED, SIGNED_OFF, MAX_ROUNDS, OSCILLATING, ERROR, INCOMPLETE_REVIEWERS, TEST_FAILED)
 # 要約の欄（終わり方より先に当てる停止理由の種類と詳細・最後のラウンドテストの記録・責了の記録）。後ろの 2 つはラウンドの記録の欄の名前でもある
 STOP, TESTS, SIGNED = "stop", "tests", "signed_off"
+# ラウンドの記録の、そのラウンドで作ったコミットと、新しい指摘の出所の数のキー。指摘の行の出所のキーと、出所の種類（#4850 の決定 10）
+FIXES, ORIGINS, ORIGIN = "fixes", "origins", "origin"
+ORIGIN_FIX, ORIGIN_CHANGE, ORIGIN_EARLIER, ORIGIN_UNKNOWN = "fix", "change", "earlier", "unknown"
+ORIGIN_KINDS = (ORIGIN_FIX, ORIGIN_CHANGE, ORIGIN_EARLIER, ORIGIN_UNKNOWN)
 # ラウンドテストの記録の `status`（`round_tests` が決める）と、収束の妨げにならない状態（#4850 の決定 6・不変条件 I3）
 TEST_PASSED, TEST_FAILURE, TEST_NONE, TEST_UNRUNNABLE, TEST_NOT_RUN = "passed", "failed", "none", "unrunnable", "not_run"
 TESTS_SETTLED = (TEST_PASSED, TEST_NONE, TEST_UNRUNNABLE)
