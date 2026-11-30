@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import git_sandbox
@@ -155,6 +156,22 @@ def test_sweep_skips_a_locked_pr_and_removes_the_state_when_only_logs_remain(tmp
     # 記録がログだけで空になったので、状態ファイルと空のディレクトリも消える。ロックファイルは残る
     assert not other.exists()
     assert (tmp_path / "locks" / "rf8.lock").exists()
+
+
+def test_sweep_expires_logs_left_at_the_previous_location(tmp_path, monkeypatch):
+    # 片付けの済んだ前の位置は `root_of` が返さないので、新しい位置の掃除が見る
+    monkeypatch.delenv("NDF_WORKTREE_BASE", raising=False)
+    repo = SimpleNamespace(common_dir=lambda: tmp_path / ".git")
+    now = 100 * KEEP
+    previous = tmp_path / ".worktrees" / ".ndf"
+    own = tmp_path / ".ndf" / "var" / "work" / "rf7"
+    logs = [_log(previous / f"rf{n}", "local-gate-0-head-1.log", 50 * KEEP, now, {}) for n in (7, 8)]
+    held = workspace.hold_pr(previous, 8)
+    assert workspace.sweep(repo, own, now) == 1
+    assert not (previous / "rf7").exists() and logs[1].exists()
+    held.release()
+    assert workspace.sweep(repo, own, now) == 1
+    assert not (previous / "rf8").exists()
 
 
 def test_sweep_verify_trees_respects_the_lock_kinds(tmp_path, monkeypatch):

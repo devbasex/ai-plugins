@@ -114,9 +114,9 @@ def _owned_legacy(legacy: Path, common: Path) -> bool:
     return _work_common(legacy / "work") == common or _recorded_repo(legacy) == str(common)
 
 
-def _previous_root(common: Path, pr: int) -> Path:
-    """`NDF_WORKTREE_BASE` が無いときの、前のバージョンの作業場所の根。"""
-    return common.parent / places.relpath("worktrees") / identity.FIXED_WORDS["ndf_settings_dir"] / f"rf{pr}"
+def _previous_dir(common: Path) -> Path:
+    """`NDF_WORKTREE_BASE` が無いときの、前のバージョンの作業場所の親ディレクトリ。"""
+    return common.parent / places.relpath("worktrees") / identity.FIXED_WORDS["ndf_settings_dir"]
 
 
 def _holds_work(root: Path) -> bool:
@@ -141,7 +141,7 @@ def root_of(repo: git.Git, pr: int) -> Path:
     common = repo.common_dir()
     shared = _shared_base()
     if shared is None:
-        previous = _previous_root(common, pr)
+        previous = _previous_dir(common) / f"rf{pr}"
         return previous if _holds_work(previous) else fresh
     legacy = shared / f"rf{pr}"
     if not legacy.is_dir() or not _owned_legacy(legacy, common):
@@ -389,13 +389,17 @@ def _sweep_other(root: Path, keep: float, now: float) -> int:
         held.release()
 
 
-def sweep_gate_logs(parent: Path, legacy: Optional[Path], repo_id: str, own: Path, keep: float, now: float) -> int:
+def sweep_gate_logs(
+    parent: Path, legacy: Optional[Path], repo_id: str, own: Path, keep: float, now: float, previous: Optional[Path] = None
+) -> int:
     """同じリポジトリの PR の、記録のある期限切れの手元の最終ゲートのログを消し、件数を返す。`own` のロックを持って呼ぶ。
 
-    ほかの PR の `rf<PR>/` は、その PR のロックを待たずに取れたときだけ扱う。前のバージョンの場所（`legacy` の直下）は、状態の
-    `repo` が `repo_id` と一致するものだけを見る。
+    ほかの PR の `rf<PR>/` は、その PR のロックを待たずに取れたときだけ扱う（ロックは `rf<PR>/` の親のもの）。前のバージョンの場所
+    （`legacy` の直下）は、状態の `repo` が `repo_id` と一致するものだけを見る。`previous`（このリポジトリだけが使った前の位置の
+    親）の `rf<PR>/` はすべて見る。
     """
-    roots = [p for p in sorted(parent.glob("rf*")) if p.is_dir()] if parent.is_dir() else []
+    parents = [d for d in (parent, previous) if d is not None and d.is_dir()]
+    roots = [p for d in parents for p in sorted(d.glob("rf*")) if p.is_dir()]
     total = 0
     for root in dict.fromkeys([*roots, *_legacy_roots(legacy, repo_id)]):
         total += _sweep_one(root, keep, now) if root == own else _sweep_other(root, keep, now)
@@ -403,9 +407,14 @@ def sweep_gate_logs(parent: Path, legacy: Optional[Path], repo_id: str, own: Pat
 
 
 def sweep(repo: git.Git, own: Path, now: float) -> int:
-    """`run` と `release` が自分のロックを取った後に呼ぶ期限切れの掃除。消せなくても止めない。"""
+    """`run` と `release` が自分のロックを取った後に呼ぶ期限切れの掃除。消せなくても止めない。
+
+    `NDF_WORKTREE_BASE` が無ければ、前のバージョンの位置に残ったログも消す。
+    """
     try:
-        return sweep_gate_logs(own.parent, _shared_base(), str(repo.common_dir()), own, limits.seconds(GATE_LOG_KEEP), now)
+        common, shared = repo.common_dir(), _shared_base()
+        previous = _previous_dir(common) if shared is None else None
+        return sweep_gate_logs(own.parent, shared, str(common), own, limits.seconds(GATE_LOG_KEEP), now, previous)
     except OSError as exc:
         print(f"⚠ 手元の最終ゲートのログを片付けられなかった（結果は変えない）: {exc}", file=sys.stderr)
         return 0
