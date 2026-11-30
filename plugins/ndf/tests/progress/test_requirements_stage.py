@@ -225,6 +225,19 @@ def test_the_saved_definition_of_an_old_machine_gets_the_requirements_docs_key()
     assert internal.read_record("stage-snapshot", {**old, "stages": [], "context": {"issues": [1]}, "enablement": {}})["stages"] == []
 
 
+def test_a_saved_definition_gets_the_optional_inputs_the_current_definition_added():
+    """今の形で保存した定義に、今の定義が後から足した任意の入力（工程「実装」の `run`）が無くても、読むと補う（#4972）。"""
+    raw = _SNAPSHOT_DICT(definition.load_definition("standard"))
+    rows = [{**s, "optional_inputs": [k for k in s["optional_inputs"] if k != "run"]} for s in raw["stages"]]
+    saved = stages.snapshot_from(
+        internal.read_record("stage-snapshot", {**raw, "stages": rows, "context": {"issues": [1]}, "enablement": {}})
+    )
+    assert "run" not in saved.stage("実装").optional_inputs
+    got = definition.with_current_optional_inputs(saved)
+    assert got.stage("実装").optional_inputs[-1] == "run"
+    assert set(got.stage("実装").optional_inputs) == set(definition.load_definition("standard").stage("実装").optional_inputs)
+
+
 def test_finish_on_a_finished_stage_of_a_machine_saved_before_the_update_keeps_the_docs(repo, capsys, tmp_path, last_result, monkeypatch):
     """要求の工程が完了し、作業場所が無い旧い実行。要求の工程はやり直さず、finish で出力を記録する。"""
     path = _doc(repo)

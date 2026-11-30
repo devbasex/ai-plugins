@@ -419,7 +419,7 @@ def read_current(conn: Any, machine_id: str) -> Current:
         raise model.Refused(f"ステートマシン {machine_id} は無い")
     rev, saved = store.read_definition(conn, machine_id)
     raw = internal.read_record(internal.STAGE_SNAPSHOT, saved)
-    return Current(rev, raw, stages.snapshot_from(raw), store.read_events(conn, machine_id))
+    return Current(rev, raw, definition.with_current_optional_inputs(stages.snapshot_from(raw)), store.read_events(conn, machine_id))
 
 
 # 追記の打ち直し（`requirements_stage` も使うので store が持つ）。呼び手は今の名前で読む
