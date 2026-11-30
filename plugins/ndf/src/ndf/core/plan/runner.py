@@ -484,6 +484,30 @@ def _paths_kind(record: Optional[dict[str, Any]], moved: bool) -> str:
     return CURRENT_PATHS if "paths" in record and record["paths"] == CURRENT_PATHS else LEGACY_PATHS
 
 
+def _previous_record(state_dir: Path) -> Optional[dict[str, Any]]:
+    """前の回の記録（`run.json`）。"""
+    return read_json(state_dir / RUN_FILE)
+
+
+def _path_shape(record: Optional[dict[str, Any]], pair: Optional[Any]) -> tuple[str, Optional[Any]]:
+    """パスの形（`paths`）と、要約とオーナーの名前を旧位置の形にする組（今の位置のまま求めるなら None）。"""
+    paths = _paths_kind(record, pair is not None)
+    return paths, pair if paths == LEGACY_PATHS else None
+
+
+def _digest_of(plan: model.Plan, sets: Mapping[str, str], before: Optional[Any]) -> str:
+    """実行の要約。`before` があれば旧位置の形のプランと差し込みの値から求める。"""
+    return assemble_decide.run_digest(replace(plan, raw=places.as_recorded(plan.raw, before)).digest(), places.as_recorded(sets, before))
+
+
+def _select_run(
+    root: Path, record: Optional[dict[str, Any]], run: assemble_decide.RunPlan, head: Optional[str], fresh: bool
+) -> assemble_decide.RunChoice:
+    """前の回の記録と耐久の記録の保存先から、続ける回か新しい回を選ぶ。"""
+    finished = record is not None and _finished(root, record["key"])
+    return assemble_decide.choose_run(record, run, head, finished, fresh=fresh, taken=lambda key: _recorded_key(root, key))
+
+
 def prepare(
     root: Path,
     plan_path: Path,
@@ -508,22 +532,12 @@ def prepare(
     plan = model.load(plan_path)
     if start is not None and start not in plan.order and start not in routing.PLAN_TARGETS:
         raise model.PlanError(f"{plan.name} に {start} は無い")
-    sdir = places.relocated(resolve_state_dir(plan_path, state_dir, plan, cwd).as_posix(), pair)
-    sdir = Path(sdir)
+    sdir = Path(places.relocated(resolve_state_dir(plan_path, state_dir, plan, cwd).as_posix(), pair))
     head = _head(plan)
-    record = read_json(sdir / RUN_FILE)
-    paths = _paths_kind(record, pair is not None)
-    before = pair if paths == LEGACY_PATHS else None
-    digest = assemble_decide.run_digest(replace(plan, raw=places.as_recorded(plan.raw, before)).digest(), places.as_recorded(sets, before))
-    finished = record is not None and _finished(root, record["key"])
-    choice = assemble_decide.choose_run(
-        record,
-        assemble_decide.RunPlan(plan.name, digest, start),
-        head,
-        finished,
-        fresh=opts.fresh,
-        taken=lambda key: _recorded_key(root, key),
-    )
+    record = _previous_record(sdir)
+    paths, before = _path_shape(record, pair)
+    digest = _digest_of(plan, sets, before)
+    choice = _select_run(root, record, assemble_decide.RunPlan(plan.name, digest, start), head, opts.fresh)
     abs_plan = (cwd / plan_path) if not plan_path.is_absolute() else plan_path
     base = _base_values(plan, sdir, abs_plan, places.prepare("cross-work", cwd))
     base["owner"] = assemble_decide.owner_of(plan.name, places.as_recorded(str(sdir), before))
