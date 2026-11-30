@@ -559,7 +559,7 @@ contracts/
 | `phase` | 開いた `release_ready` があり、回答の記録がある | `answered`（記録が済んでいなければ）か `settling` |
 | `phase` | 開始の記録があり、同じ世代の `release_ready` も `release_stuck` も、開いたものと閉じたもののどちらも無い | `assembling`（`batch` は開始の記録の並び） |
 | `phase` | ほかで、`targets` が空でない | `none`（対象がある） |
-| `next_assembly` | 前の版上げの PR かブランチの記録があり、片付いていない | `cleanup` |
+| `next_assembly` | 前の版上げの PR かブランチの記録があり、片付いていない（結果が `released` と記録された版上げは数えない） | `cleanup` |
 | `next_assembly` | この世代のプランを起動していない（開始の記録が無い場合を含む） | `start` |
 | `next_assembly` | プランが流れている | `wait` |
 | `next_assembly` | プランが `ok` で終わった | `ready` |

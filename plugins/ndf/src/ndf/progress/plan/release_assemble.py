@@ -333,6 +333,19 @@ def _previous(view: lane.PlanView) -> Optional[dict[str, Any]]:
     return next((b for b in reversed(held) if b.get("pr") is not None or b.get("branch")), None)
 
 
+def _released(view: lane.PlanView, record: Mapping[str, Any]) -> bool:
+    """記録の版上げの PR を本番へ出し終えたと、計画に記録してあるか（その PR の `release_ready` の並びに `released` の結果がある）。
+
+    PR の状態では見分けない。`strict` の squash で本番へ入れた PR は、マージ済みにならず閉じる。
+    """
+    number = record.get("pr")
+    if number is None:
+        return False
+    batch = [k for r in _of_kind(view, RELEASE_READY) if r.body.get("pr") == number for k in r.body["batch"]]
+    recorded = [view.requests[k].release for k in batch if k in view.requests]
+    return any(r is not None and r["result"] == RELEASED for r in recorded)
+
+
 def _bump_left(record: Optional[Mapping[str, Any]], ports: Ports) -> bool:
     """前の版上げが片付いていないか: PR がマージされておらず、PR が開いているかブランチが残っている。"""
     if record is None:
@@ -630,7 +643,9 @@ def advance_assembly(spec: Mapping[str, Any], batch: Sequence[str], ports: Ports
     try:
         if now["phase"] == NONE:
             record = _previous(view)
-            step = next_assembly({"unsettled": _bump_left(record, ports), "started": False})
+            # 出し終えた版上げは、マージ済みの PR と同じく、リモートのブランチを消さず止めもしない
+            unsettled = record is not None and not _released(view, record) and _bump_left(record, ports)
+            step = next_assembly({"unsettled": unsettled, "started": False})
             if step == CLEANUP and record is not None:
                 return _cleanup_step(spec, record, wanted, ports)
             if record is not None:
