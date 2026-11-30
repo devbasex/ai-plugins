@@ -96,8 +96,15 @@ class AskSteps:
     def _ask_failed(self, question: Mapping[str, Any]) -> None:
         """質問を載せられなかった回数を数え、次の打ち直しの時刻を決める。別の質問なら 1 から数え直す。"""
         a, key = self.asking, self._forward_key(question)
-        a.failures = a.failures + 1 if a.key == key else 1
-        a.key, a.due = key, self.clock() + self.s.ask_retry.delay(a.failures)
+        failures = a.failures + 1 if a.key == key else 1
+        a.key = key
+        self._count_failure(failures)
+
+    def _count_failure(self, failures: int) -> None:
+        """失敗の回数を `failures` にして、次の打ち直しの時刻を置く。"""
+        a = self.asking
+        a.failures = failures
+        a.due = self.clock() + self.s.ask_retry.delay(failures)
 
     def _on_ask_stalled(self, step: switch_decide.Step, sec: Section) -> Optional[Ended]:
         """質問を残して子を止め、状態を質問の止まりにして保持を始める。終わり（`Ended`）は子が終わらないときだけ返す。
@@ -135,8 +142,7 @@ class AskSteps:
         a = self.asking
         note = self._ask_plan(a.kept)
         if note:
-            a.failures += 1
-            a.due = self.clock() + self.s.ask_retry.delay(a.failures)
+            self._count_failure(a.failures + 1)
             self._write_state("stalled", f"{a.reason}。{NOT_REPOSTED.format(note=note)}", stall=STALL_ASK)
             return None
         a.held = "done"
