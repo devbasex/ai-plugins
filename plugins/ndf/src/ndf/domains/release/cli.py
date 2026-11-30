@@ -164,7 +164,7 @@ def cmd_present(args: argparse.Namespace) -> dict:
 def present_routes(pr: int, head: str, material_sha256: str) -> dict:
     """回答ごとに打つ `answer`。担い手（`by`）は打つ側が埋める（`ask` はキーの名前で、打つ側が `--by <値>` を足す）。
     提示した資料の SHA-256 を固定する（利用者の回答は最新の提示の資料と照らす。#4446）。"""
-    fixed = ("--presented", head, "--material-sha256", material_sha256)
+    fixed = merge_approval.release_flags(head, material_sha256)
     return {
         answer: result.command(TOOL, "answer", "--pr", str(pr), "--answer", answer, *fixed, ask=("by",))
         for answer in approval_decide.ANSWERS
@@ -455,9 +455,10 @@ def _material(p: argparse.ArgumentParser) -> None:
 
 def _answer_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--answer", choices=approval_decide.ANSWERS, required=True)
-    p.add_argument("--presented", required=True, help="提示した HEAD の SHA（present の outputs.head）")
+    p.add_argument(merge_approval.PRESENTED_FLAG, required=True, help="提示した HEAD の SHA（present の outputs.head）")
     p.add_argument(
-        "--material-sha256", help="回答した承認資料のファイル全体の SHA-256（--by user で必須。present の routes が固定する。#4446）"
+        merge_approval.MATERIAL_FLAG,
+        help="回答した承認資料のファイル全体の SHA-256（--by user で必須。present の routes が固定する。#4446）",
     )
     p.add_argument(
         "--by",

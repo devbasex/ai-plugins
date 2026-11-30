@@ -176,6 +176,7 @@ def answer(hub: GitHub, number: int, value: str, by: str, presented: Shown, writ
     `writer` は設定から決めた書き手（`trail_writer`）。回答の手順でなければ書かずに `TrailError`（書き手を 1 つに保つ。#3671）。
     利用者の回答（`--by user`）は回答した資料の SHA-256 が要り、今の HEAD への最新の提示の資料と違えば書かない。MVV 判定の
     回答は資料の SHA-256 を受けず、提示が無くても今の HEAD で書く（#4446）。
+    判定に使っている証跡が同じ回答・HEAD・担い手・資料なら投稿しない（打ち直しで同じ証跡を重ねない）。
     """
     if writer != WRITER_ANSWER:
         raise TrailError(
@@ -195,6 +196,10 @@ def answer(hub: GitHub, number: int, value: str, by: str, presented: Shown, writ
             raise TrailError(
                 f"#{number} の回答の資料 {str(material_sha256)[:12]} が最新の提示 {shown} と違う（提示し直した資料に回答を取り直す）"
             )
+    held = got.judgment.trail
+    same = (value, pull.head_sha, by, material_sha256)
+    if held is not None and got.judgment.state == value and (held.answer, held.sha, held.by, held.material) == same:
+        return got.judgment
     Publisher(hub).comment(number, approval_decide.render_trail(value, pull.head_sha, by, material_sha256))
     after = read(hub, number)
     if after.judgment.state != value or after.pull.head_sha != pull.head_sha:

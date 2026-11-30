@@ -26,7 +26,7 @@ from ndf import cli as top
 from ndf import contracts
 from ndf.contracts import internal, limits, named_cap, result
 from ndf.contracts.worker_kinds import PRODUCT_VERSION, store_kind_of
-from ndf.core import branch_strategy, production_delivery
+from ndf.core import approval_words, branch_strategy, production_delivery
 from ndf.progress import lane, model, store
 from ndf.progress.lane import launch, liveness, machine
 from ndf.progress.plan.files import (
@@ -47,6 +47,7 @@ from ndf.progress.plan.files import (
     read_inputs as read_inputs,
     read_plan_file as read_plan_file,
 )
+from ndf.progress.plan.run_decide import RELEASE_READY
 
 # 結果 JSON の tool の名前（サブコマンドのモジュール `cli` の名前から引く）。`ndf.cli` を `cli` の名で束ねると、
 # 副モジュール `ndf.progress.plan.cli` を読む前の `from ndf.progress.plan import cli` が `ndf.cli` を返す
@@ -637,7 +638,7 @@ def ask_request(conn: sa.Connection, pid: str, wrapper: str, question: dict[str,
     held = next((r for r in view.open_requests() if _same_question(r, name, question)), None)
     if held is not None:
         return held.key, False
-    fields = ("tool_use_id", "session_id", "questions", "cwd", "at")
+    fields = ("tool_use_id", "session_id", "questions", "cwd", "at", "source")
     body = {"kind": QUESTION_KIND, "lane": name, "wrapper": wrapper, **{k: question.get(k) for k in fields}}
     return open_request(conn, pid, body, f"レーン {name} の質問（AskUserQuestion）", model.WORKFLOW_ACTOR), True
 
@@ -647,6 +648,90 @@ def close_request(conn: sa.Connection, pid: str, key: str, reason: str, actor: s
     view, _ = lane.read_plan(conn, pid)
     _check_request(view, key)
     _append(conn, pid, [model.EventDraft("request_closed", actor, key, reason=reason)])
+
+
+# --- リクエストへの回答（`ndf lanes answer`。#4304） ----------------------------------------------------------
+
+# 利用者に問わずにレーンへ戻す回答の語と、回答した者の語
+RETURNED = "returned"
+BY_HUMAN, BY_ORGANIZER = "human", "organizer"
+
+
+@dataclass(frozen=True)
+class RequestAnswer:
+    """開いたリクエストへの回答の記録 1 件。`by` は `human` か `organizer`。"""
+
+    result: str
+    reason: str
+    by: str
+
+
+def gate_question(request: lane.Request) -> bool:
+    """承認ゲートの質問か。区分の接頭辞は guard `reading-check` の `params`（`contracts/hooks/guards.json`）が持つ。"""
+    guards = contracts.load_json("hooks/guards.json")["guards"]
+    prefix = next(g["params"]["gate_prefix"] for g in guards if "gate_prefix" in g["params"])
+    source = request.body.get("source")
+    return isinstance(source, str) and source.startswith(prefix)
+
+
+def answerable_request(view: lane.PlanView, key: str, answer: RequestAnswer) -> lane.Request:
+    """回答を記録できるリクエストかを確かめて返す（書かない）。当たれば `model.Refused`。
+
+    - 利用者に問わずに記録できるのは、レーンへ戻す `returned` だけで、ほかの回答は `by` が `human` のときだけ記録する（I11）
+    - `release_ready` は戻す先のレーンが無いので、`approved` か `rejected` だけを受ける
+    - 回答の記録は 1 回だけで、違う回答の打ち直しは断る（I2）
+    """
+    _check_request(view, key)
+    request = view.requests[key]
+    if answer.by not in (BY_HUMAN, BY_ORGANIZER):
+        raise model.Refused(f"回答した者 {answer.by} は {BY_HUMAN} か {BY_ORGANIZER} のどちらでもない")
+    if answer.by != BY_HUMAN and answer.result != RETURNED:
+        raise model.Refused(
+            f"--by {answer.by} で記録できるのは、利用者に問わずに戻す {RETURNED} だけ。利用者の回答は --by {BY_HUMAN} で打つ"
+        )
+    if request.body.get("kind") == RELEASE_READY and answer.result not in approval_words.ANSWERS:
+        raise model.Refused(
+            f"{RELEASE_READY} の回答は {' か '.join(approval_words.ANSWERS)}。組み直すときは ndf lanes request close {view.name} {key} で閉じる"
+        )
+    if request.answer is not None and request.answer["result"] != answer.result:
+        raise model.Refused(f"リクエスト {key} には回答 {request.answer['result']} を記録済みで、違う回答は記録できない")
+    return request
+
+
+def answered_row(conn: sa.Connection, pid: str, rows: lane.Lanes, request: lane.Request) -> Optional[tuple[str, str]]:
+    """回答を載せるレーンの作業（行のキー, スプリントの ID）。特定できなければ None。
+
+    リクエストの中身の `sprint_state`（レーンのリリースのリクエストが持つ）があればその作業、無ければそのレーンの実行中の作業。
+    `release_ready` は戻す先のレーンを持たない。
+    """
+    if request.body.get("kind") == RELEASE_READY:
+        return None
+    sprint_id = request.body.get("sprint_state")
+    if sprint_id:
+        found = lane.sprint_row(conn, sprint_id)
+        return (found[2].key, sprint_id) if found is not None and found[0] == pid else None
+    row = liveness.running_row(rows[request.lane]) if request.lane in rows else None
+    return (row.key, str(row.sprint_id)) if row is not None else None
+
+
+def answer_request(conn: sa.Connection, pid: str, key: str, answer: RequestAnswer) -> tuple[bool, bool]:
+    """回答を計画（`request_answered`）とレーンの作業（`row_answered`）へ同じトランザクションで記録する。
+
+    返りは（新しく書いたか, レーンの作業を特定できたか）。同じ回答の打ち直しは何も書かない。リクエストは閉じない
+    （レーンが受け取った記録の後に閉じる。I1）。承認ゲートの回答と証跡は、呼ぶ前に書けていること。
+    """
+    lane.lock_plan(conn, pid)
+    view, rows = lane.read_view(conn, pid)
+    request = answerable_request(view, key, answer)
+    if request.answer is not None:
+        return False, request.answer.get("row") is not None
+    found = answered_row(conn, pid, rows, request)
+    row, sprint_id = found if found is not None else (None, None)
+    payload = {"result": answer.result, "reason": answer.reason, "by": answer.by, "row": row, "sprint_id": sprint_id}
+    _append(conn, pid, [model.EventDraft("request_answered", BY_ORGANIZER, key, reason=answer.reason, payload=payload)])
+    if sprint_id is not None:
+        lane.record_answer(conn, sprint_id, {"answer": answer.result, "request": key, "reason": answer.reason})
+    return True, sprint_id is not None
 
 
 # まとめたリリースの回答

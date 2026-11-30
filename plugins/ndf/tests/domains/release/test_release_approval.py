@@ -96,6 +96,18 @@ def test_answer_is_refused_when_it_does_not_reach_the_record() -> None:
         trail.answer(hub, 7, "approved", trail.MVV_BY, presented=trail.Shown(HEAD))
 
 
+def test_the_same_answer_given_twice_posts_one_trail() -> None:
+    """同じ回答の打ち直し（`ndf lanes answer` の再試行）は証跡を重ねない。違う回答と、その後の元の回答は投稿する。"""
+    hub = FakeHub(pulls={7: pull(head=HEAD)}, comments_of={7: [_asked("approved", HEAD)[0]]})
+
+    def answer(value: str) -> tuple[bool, int]:
+        got = trail.answer(hub, 7, value, trail.USER_BY, presented=trail.Shown(HEAD, MAT))
+        return got.approved, len(hub.comments(7)) - 1
+
+    assert [answer("approved"), answer("approved")] == [(True, 1), (True, 1)]
+    assert [answer("rejected"), answer("approved")] == [(False, 2), (True, 3)]
+
+
 def test_answer_is_refused_when_head_moved_or_the_material_is_not_the_latest_presented() -> None:
     hub = FakeHub(pulls={7: pull(head=HEAD)})
     with pytest.raises(trail.TrailError, match="動いた"):

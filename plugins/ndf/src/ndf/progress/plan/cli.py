@@ -25,6 +25,9 @@ ndf lanes question <計画> --wrapper <ラッパーの名前> --question <questi
 ndf lanes release <計画> <リクエスト>... --result released|rejected --reason <理由> [--version <バージョン>] [--release <PR>]
                                                  まとめたリリースの回答を記録し、まとめたリクエストを閉じる。released なら、打った
                                                  作業ディレクトリ（リリースしたリポジトリ）の設定から届け先と保存先の種類も記録する
+ndf lanes answer <計画> <リクエスト> --result <回答の語> --reason <理由> --by human|organizer
+                                                 開いたリクエストへの回答を 1 回で記録する。承認ゲートの質問では、利用者に示した
+                                                 routes の値（--gate・--head など）を続けて渡す。レーンの環境からは打てない
 ndf lanes answered <スプリントのステートマシンの ID> --answer <回答>
 ndf lanes row add|move|cancel|carry|start|end|resumed ...   （レーンの conductor が打つ。レーンのステートマシン）
 
@@ -39,6 +42,7 @@ import argparse
 import functools
 import json
 import logging
+import os
 import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -50,22 +54,30 @@ import sqlalchemy as sa
 from ndf import contracts, identity
 from ndf.adapters.git import GitError
 from ndf.contracts import causes, limits, result
-from ndf.core import durable
+from ndf.core import actors, durable, merge_approval
 from ndf.progress import command, lane, model, store
 from ndf.progress.plan import (
+    BY_HUMAN,
+    BY_ORGANIZER,
     LANE_SCHEMA,
     RELEASE_RESULTS,
     RELEASED,
+    RETURNED,
     SPRINT_PLAN,
     TOOL,
     PlanInputError,
     PlanInputs,
     ReleaseAnswer,
+    RequestAnswer,
     add_lane,
+    answer_request,
+    answerable_request,
+    answered_row,
     ask_request,
     change_lane,
     close_request,
     create_plan,
+    gate_question,
     move_row,
     pause_plan,
     plan_doc_of,
@@ -82,7 +94,8 @@ from ndf.progress.plan import (
     stop_plan,
 )
 from ndf.progress.command import FactUnknown
-from ndf.progress.plan import run, wait
+from ndf.progress.lane import launch
+from ndf.progress.plan import external, run, run_decide, wait
 
 log = logging.getLogger(__name__)
 
@@ -267,6 +280,104 @@ def _cmd_release(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[
     )
 
 
+def _refuse_from_lane(_a: argparse.Namespace, _cwd: Path) -> None:
+    """レーンの会話からの回答を断る。レーンの AI が、自分の送ったリクエストに回答できないようにする（I11）。"""
+    if actors.relay_plan(os.environ) or external.organizer_dir(os.environ) is not None:
+        raise model.Refused("レーンからは回答できない（環境変数 NDF_RELAY_PLAN か NDF_ORGANIZER_DIR がある）。回答はオーガナイザーが打つ")
+
+
+def _cmd_request_answer(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
+    """回答の記録。承認ゲートの回答か承認の証跡を書けた後に、計画とレーンの作業へ記録する。
+
+    途中で落ちても同じ引数で打ち直せる（承認ゲートの回答は冪等のキーがリクエストのキーで、証跡は同じ行を重ねない）。
+    記録済みの同じ回答は、承認ゲートの回答も証跡も打たずに成功で返す。
+
+    回答の有無を読むところから記録するまでを、リクエストごとの排他（`store.run_lock`）で囲む。並行する違う回答が
+    どちらも証跡を書くと、計画の記録と PR の最新の証跡が食い違うため。排他を取れない呼び出しは何も書かずに断る。
+    """
+    answer = RequestAnswer(a.result, a.reason, a.by)
+    with store.open_store(where.url, where.root) as st:
+        with store.transaction(st) as conn:
+            pid = _pid(conn, where.repo, a.plan)
+        with store.run_lock(st, f"{pid}/request/{a.request}"):
+            got = _record_request_answer(a, st, pid, answer)
+        if isinstance(got, dict):
+            return got
+        request, new, in_lane, written = got
+        warnings = [*st.warnings, *written]
+    said = "記録した" if new else "記録してある"
+    out = _ok(f"計画 {a.plan} のリクエスト {a.request} の回答（{a.result}）を{said}", request=a.request, result=a.result)
+    if not in_lane and request.body.get("kind") != run_decide.RELEASE_READY:
+        warnings.append(f"回答を載せるレーンの作業を特定できないので、レーン {request.lane} の画面へだけ返す")
+    if warnings:
+        out["warnings"] = warnings
+    return out
+
+
+def _record_request_answer(
+    a: argparse.Namespace, st: store.Store, pid: str, answer: RequestAnswer
+) -> dict[str, Any] | tuple[lane.Request, bool, bool, list[str]]:
+    """リクエストごとの排他の中で打つ部分。承認ゲートの回答か証跡を書けなければ、その結果を返して何も記録しない。
+
+    書けたら、リクエスト・新しく記録したか・レーンの作業へ載せたか・証跡のコマンドの警告を返す。"""
+    with store.transaction(st) as conn:
+        view, rows = lane.read_view(conn, pid)
+        request = answerable_request(view, a.request, answer)
+        found = answered_row(conn, pid, rows, request)
+    written: list[str] = []
+    argv = _evidence_argv(a, request, found) if request.answer is None else None
+    if argv is not None:
+        got = _sub_result(argv)
+        if got["status"] != result.OK:
+            return got
+        written = got["warnings"] if "warnings" in got else []
+    with store.transaction(st) as conn:
+        new, in_lane = answer_request(conn, pid, a.request, answer)
+    return request, new, in_lane, written
+
+
+def _evidence_argv(a: argparse.Namespace, request: lane.Request, found: tuple[str, str] | None) -> list[str] | None:
+    """記録の前に打つコマンドの引数。無ければ None（区分が承認ゲートでない質問と、`returned`）。
+
+    - `release_ready`: `ndf release-steps answer --by user`。提示した HEAD と資料はリクエストの中身から読む
+    - 承認ゲートの質問: `ndf answer`。冪等のキーはリクエストのキー。承認ゲートの値は利用者に示した routes の値をそのまま渡し、
+      足りない値は `--require-presented` を受けた `ndf answer` が断る
+    """
+    body = request.body
+    if body.get("kind") == run_decide.RELEASE_READY:
+        argv = ["release-steps", "answer", "--pr", str(body["pr"]), "--answer", a.result, "--by", merge_approval.USER_BY]
+        return [*argv, *merge_approval.release_flags(str(body["head"]), str(body[model.MATERIAL_KEY]))]
+    if a.result == RETURNED:
+        return None
+    if not gate_question(request):
+        # 渡された承認ゲートの値を捨てて記録しない（区分を運ぶ前の hook が書いた質問は、承認ゲートの質問と確かめられない）
+        if a.gate or merge_approval.seen_argv(a):
+            raise model.Refused(
+                f"リクエスト {a.request} は承認ゲートの質問と確かめられず、承認ゲートの回答を記録できない。"
+                f"ndf lanes answer を --result {RETURNED} で打って、レーンに区分を付けて質問し直させる"
+            )
+        return None
+    if found is None:
+        raise model.Refused(f"レーン {request.lane} の実行中の作業が無く、承認ゲートの回答を書くステートマシンを特定できない")
+    if not a.gate:
+        raise PlanInputError("承認ゲートの引数が足りない: --gate（利用者に示した質問の routes の値をそのまま渡す）")
+    argv = ["answer", found[1], "--gate", a.gate, "--result", a.result, "--reason", a.reason, "--by", BY_HUMAN]
+    argv += ["--key", f"lanes:{a.request}", "--require-presented"]
+    argv += merge_approval.seen_argv(a) + (["--notes", a.notes] if a.notes else [])
+    return [*argv, "--drop", *(str(n) for n in a.drop)] if a.drop else argv
+
+
+def _sub_result(argv: list[str]) -> dict[str, Any]:
+    """承認の記録を書く自分のサブコマンドを打つ。書けなければ元の停止の理由を持つ結果を返す。"""
+    got = launch._probe(launch._entry(*argv), None)
+    if got is None:
+        return result.stopped(TOOL, "unknown", f"ndf {argv[0]} の結果を読めない（同じコマンドを打ち直す）")
+    if got["status"] == result.OK:
+        return got
+    cause = got["cause"] if "cause" in got else {"kind": "unknown", "detail": got["summary"]}
+    return result.stopped(TOOL, cause["kind"], cause["detail"], retry_after=cause.get("retry_after"))
+
+
 def _cmd_answered(a: argparse.Namespace, conn: sa.Connection, _repo: str) -> dict[str, Any]:
     seq = lane.record_answer(conn, a.sprint_id, {"answer": a.answer})
     if seq is None:
@@ -429,6 +540,23 @@ def _start_args(begin: argparse.ArgumentParser) -> None:
     resume.ndf_one_of = either
 
 
+def _answer_parsers(sub: Any) -> None:
+    """answer と answered の引数。answer の承認ゲートの引数は `ndf answer` と同じ名前で受ける。"""
+    answered = sub.add_parser("answered")
+    answered.add_argument("sprint_id")
+    answered.add_argument("--answer", required=True)
+    ans = sub.add_parser("answer")
+    ans.add_argument("plan")
+    ans.add_argument("request", help="開いているリクエストのキー")
+    ans.add_argument("--result", required=True, help="回答の語（利用者に問わずに戻すときは returned）")
+    ans.add_argument("--reason", required=True)
+    ans.add_argument("--by", required=True, choices=(BY_HUMAN, BY_ORGANIZER), help="回答した者。承認は human だけが記録できる")
+    ans.add_argument("--gate", help="承認ゲートの質問の id（routes の値）")
+    merge_approval.add_seen_arguments(ans)
+    ans.add_argument("--notes", help="変更要求（request_changes）の指摘ファイル")
+    ans.add_argument("--drop", type=int, nargs="*", default=[], help="設計承認ゲートで外す課題の番号")
+
+
 def _lanes_run_args(rn: argparse.ArgumentParser) -> None:
     """`run` の引数。`--instructed` は `start` が再開の指示を書いてから切り離して打つときに付ける（#4575）。"""
     rn.add_argument("plan")
@@ -490,9 +618,7 @@ def parser() -> argparse.ArgumentParser:
     rel.add_argument("--reason", required=True)
     rel.add_argument("--version")
     rel.add_argument("--release")
-    ans = sub.add_parser("answered")
-    ans.add_argument("sprint_id")
-    ans.add_argument("--answer", required=True)
+    _answer_parsers(sub)
     _row_parser(sub)
     return ap
 
@@ -535,7 +661,7 @@ _BEFORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {"release": _re
 
 
 # 保存先を準備する前に打つ、サブコマンドごとの前処理（保存先を変えずに断れる誤りを先に断る）
-_BEFORE_STORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {"start": _check_start}
+_BEFORE_STORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {"start": _check_start, "answer": _refuse_from_lane}
 
 
 def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
@@ -586,7 +712,12 @@ def _cmd_wait(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     return result.result(TOOL, result.OK, got["summary"], items=got["items"], metrics=got["metrics"], next=got["next"])
 
 
-SESSIONS: dict[str, Callable[[argparse.Namespace, run.Where], dict[str, Any]]] = {"run": _cmd_run, "wait": _cmd_wait, "status": _cmd_status}
+SESSIONS: dict[str, Callable[[argparse.Namespace, run.Where], dict[str, Any]]] = {
+    "run": _cmd_run,
+    "wait": _cmd_wait,
+    "status": _cmd_status,
+    "answer": _cmd_request_answer,
+}
 
 
 # 止まった例外の型 → 結果を作る関数（例外の MRO を順にたどって引く。表に無ければ invalid）

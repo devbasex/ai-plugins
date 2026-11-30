@@ -178,6 +178,9 @@ class Complete:
 
 # 計画のステートマシンのリクエストの中身の kind: 起動できなかったレーン・止まったレーン・終わったのにラッパーを止められないレーン
 LAUNCH_FAILED, LANE_STALLED, HALT_FAILED = "launch_failed", "lane_stalled", "halt_failed"
+# まとめたリリースの承認を利用者へ問うリクエストの種類。中身の `pr`（版上げの PR）・`head`（提示した HEAD）・
+# `material_sha256`（承認資料の SHA-256）は、回答の記録（`ndf lanes answer`）が承認の証跡を書くのに読む
+RELEASE_READY = "release_ready"
 
 
 @dataclass(frozen=True)
