@@ -27,6 +27,8 @@
   レーンが動き出したらリクエストを閉じる（#2585）
 - 回答か結果を記録した開いたリクエスト（#4304）は、同じ質問が開いているラッパーへ `ndf relay answer` で、そうでなければ回答の後の
   起動し直しで返送し、レーンが受け取った記録（`row_resumed`）の後に閉じる。返送できなければ `delivery_failed` のリクエストで知らせる
+- まとめたリリースの承認の回答の後は、マージの起動・結果の記録・却下の後の片付けを 1 周に 1 つ進める（`release_assemble.advance_settle`。
+  #4304）。結果を記録したリクエストは、下の返送と同じに閉じる
 - 最後の行が終わったレーンのラッパーがまだ動いていれば止める（#3173）。止められなければリクエスト（中身の `kind` は
   `halt_failed`）で知らせる
 - 登録簿に席が無い続きの起動（手で起動したレーンなど）は、リレーハブが `no-seat` で断る。行を始める起動と同じ起動の許可を通して、
@@ -858,6 +860,7 @@ _REQUEST_STEPS: dict[type, Callable[[dict[str, Any], Any], Any]] = {
     Release: lambda spec, act: release_touches(spec, act.lane, act.row, act.sprint_id, act.restore),
     Order: lambda spec, act: order_overlap(spec, act.request),
     Assemble: lambda spec, act: run_assemble.perform(spec, act, record_dir(Path(spec["cwd"]), spec["plan"])),
+    run_decide.Settle: lambda spec, act: run_assemble.perform(spec, act, record_dir(Path(spec["cwd"]), spec["plan"])),
 }
 
 

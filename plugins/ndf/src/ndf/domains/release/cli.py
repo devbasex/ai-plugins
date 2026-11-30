@@ -12,7 +12,7 @@
 | `merge` | workflow | `land`（証跡の後に、ブランチ戦略の設定の主体と方式で入れ、要ればベースブランチへ戻す PR） |
 | `record` | workflow | `record.write`（含めた PR の各々へリリース記録を書く。本番ブランチへのマージの後）。`--version` は `record_unversioned.write_unversioned`（バージョンの無いリリース記録を届け先ごとに確かめて書く）、`--correct-targets` は `record_unversioned.correct_targets` |
 | `verification-record` | 会話のセッション | `record.write_verification`（リリース後テストの記録を、リリース記録と同じ PR へ書く。リリースの PR なら記録を持つ PR を示して止まる） |
-| `records` | 会話のセッション | `record.read`（PR のリリース記録とリリース後テストの記録を読む）。`--version` などを渡すと `record_read.read_release`（閉じる手順の読み取り）、`--pr-body-only` は `record_read.pr_body_only` |
+| `records` | 会話のセッション | `record.read`（PR のリリース記録とリリース後テストの記録を読む）。`--version` などを渡すと `record_read.read_release`（閉じる手順の読み取り）、`--pr-body-only` は `record_read.pr_body_only`、`--landed` は `record.release_holders` |
 | `publish` | workflow | `tagging`（タグと GitHub Release） |
 
 `assemble`・`materials`・`publish` は、メインディレクトリのブランチ戦略の設定（リリースの形・バージョンの保存先・名前の書式・
@@ -352,9 +352,23 @@ def _release_names(args: argparse.Namespace) -> tuple[str | None, names_decide.N
     return strategy.production, names_decide.formats_of(strategy.section["release"])
 
 
+def _records_landed(args: argparse.Namespace) -> dict:
+    """本番へマージした版上げの PR の、バージョン・含めた PR・記録を持つ PR（#4304）。"""
+    strategy = _strategy(args)
+    formats = names_decide.formats_of(strategy.section["release"])
+    version, included, holders = record.release_holders(_hub(args), args.pr, strategy.production, formats)
+    outputs = {"version": version, "included": list(included), "holders": list(holders)}
+    detail = f"#{args.pr} の含めた PR {len(included)} 本のうち {len(holders)} 本が v{version} のリリース記録を持つ"
+    return result.result(TOOL, result.OK, detail, outputs=outputs)
+
+
 def cmd_records(args: argparse.Namespace) -> dict:
     select = record_read.Selection(args.version, args.release, args.unit)
     reads_release = select != record_read.Selection(None, None, None) or args.bodies or args.issues is not None
+    if args.landed:
+        if reads_release or args.pr_body_only:
+            raise record.RecordError("--landed は --version・--release・--unit・--bodies・--issues・--pr-body-only と一緒に渡さない")
+        return _records_landed(args)
     if args.pr_body_only:
         if reads_release:
             raise record.RecordError("--pr-body-only は --version・--release・--unit・--bodies・--issues と一緒に渡さない")
@@ -514,6 +528,11 @@ def _records_selection(p: argparse.ArgumentParser) -> None:
     p.add_argument("--issues", type=int, nargs="+", help="テストする組（to_test）を作る課題の番号。渡すと含めた PR の本文を読まない")
     p.add_argument(
         "--pr-body-only", action="store_true", help="リリース記録を選ばず、--pr の PR の本文だけを返す（デプロイを飛ばした経路）"
+    )
+    p.add_argument(
+        "--landed",
+        action="store_true",
+        help="--pr を本番へマージした版上げの PR として読み、バージョン・含めた PR・そのバージョンのリリース記録を持つ PR を返す",
     )
 
 

@@ -1,5 +1,6 @@
-"""まとめたリリースの組み立てが外を呼ぶ口（`release_assemble.Ports`）の本物（#4304 の決定の記録の前提 6）。
+"""まとめたリリースの組み立てと承認の後の手が外を呼ぶ口（`release_assemble.Ports`）の本物（#4304 の決定の記録の前提 6）。
 
+- リリース記録は、自分のサブコマンド `ndf release-steps records --landed` で読む（`landed_record`）
 - GitHub（PR・ブランチの先頭・workflow の起動と実行・コミットの親）は GitHub の REST、ブランチの条件付きの削除は `git push` で呼ぶ。リポジトリは耐久ワークフローを
   打った場所（`spec["cwd"]`）で、名前は設定（`.ndf/project.json` の `branch_strategy`）から読む
 - 組み立てのプランは、テンプレート `lanes-release` から組む（`assembly_plan`。手引きを持つ手順が無ければ書き足しのステップを
@@ -25,9 +26,10 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
 
+from ndf import cli as top
 from ndf import contracts
 from ndf.adapters import git, github
-from ndf.contracts import facts, limits, worker_kinds
+from ndf.contracts import causes, facts, limits, result, worker_kinds
 from ndf.core import branch_strategy, durable, route
 from ndf.core.plan import assemble_decide, records, runner
 from ndf.core.plan.files import read_json
@@ -133,6 +135,28 @@ def _alive(pid: int) -> bool:
     except OSError:  # noqa: NDF401 ファイル: /proc の状態を読めなければゾンビか見分けられず、生きているとして扱う
         return True
     return stat.rpartition(")")[2].split()[0] != "Z"
+
+
+def landed_record(root: Path, repo: str, number: int) -> Optional[dict[str, Any]]:
+    """マージした版上げの PR `number` の `version` と、リリース記録の PR `release`（含めた PR のうち番号が最も小さいもの）。
+
+    含めた PR のすべてがリリース記録を持つまでと、本番へ入っていない（停止理由の種類が `not_applicable`。人が閉じた PR など）
+    間は None。サブコマンドの結果が読めない・ほかの理由で `ok` でなければ `PortError`。
+    """
+    command_name = top.tool_of("ndf.domains.release.cli")
+    argv = [str(lane_launch.entry()), command_name, "records", "--pr", str(number), "--landed", "--root", str(root), "--repo", repo]
+    done = _run(argv, root)
+    out = lane_launch._last_json(done.stdout)
+    if out is not None and causes.kind_of(out.get("cause")) == "not_applicable":
+        return None
+    if out is None or out.get("status") != result.OK:
+        why = out.get("summary") if out is not None else done.stderr.strip()[-300:]
+        raise ra.PortError(f"#{number} のリリース記録を読めない: {why}")
+    got = out["outputs"]
+    included = got["included"]
+    if not included or set(included) - set(got["holders"]):
+        return None
+    return {"version": got["version"], "release": min(included)}
 
 
 def _now() -> str:
@@ -339,6 +363,15 @@ class _Real:
             return None
         return head if self._published(where, head, ["FETCH_HEAD"]) else None
 
+    def release_record(self, number: int) -> Optional[dict[str, Any]]:
+        return landed_record(self.root, self.hub.repo, number)
+
+    def current_strategy(self) -> branch_strategy.Strategy:
+        try:
+            return command.strategy(self.root)
+        except (command.FactUnknown, git.GitError) as exc:
+            raise ra.PortError(f"記録の時点の設定を読めない: {exc}") from None
+
     def _published(self, cwd: Path, ref: str, published: Sequence[str]) -> bool:
         return any(_run(["git", "merge-base", "--is-ancestor", ref, c], cwd).returncode == 0 for c in published)
 
@@ -367,4 +400,6 @@ def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
         delete_branch=real.delete_branch,
         discard_local=real.discard_local,
         pushed_head=real.pushed_head,
+        release_record=real.release_record,
+        strategy=real.current_strategy,
     )

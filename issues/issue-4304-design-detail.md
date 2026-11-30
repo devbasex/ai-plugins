@@ -529,7 +529,7 @@ contracts/
   - 事後条件: `start` では、開始の記録（`release_assembly_started`。無ければ書く）の世代のプランが起動している。`ready` では `release_ready` が開いている（中身は、世代の番号・開始の記録の並び・版上げの PR・承認資料と質問のファイルのパス・提示した HEAD・資料の SHA-256）。`stuck` では `release_stuck` が開いている（中身は、世代の番号・止まったステップ・理由・作った PR とブランチ・計画が記録した HEAD）
   - 副作用: 自分のサブコマンド（`ndf route`・`ndf plan`）の起動、GitHub の呼び出し、ステートマシンへの追記
 - `advance_settle`
-  - 事後条件: `merge` では `release_dispatched` がある。`record` では、`release_ready` の並びの各リクエストに `release_recorded` があり、各レーンの作業に回答が載っている。`close` では `release_ready` が閉じている。`cleanup`（却下だけ）では、片付けを行った後に `release_ready` が閉じていて、削除できないブランチがあれば同じトランザクションで `release_leftover` が開いている。順は、承認では `record` → `close`、却下では `record` → `cleanup` である。`release_ready` が開いている間しか `Settle` が出ないので、片付けより先に閉じない
+  - 事後条件: `merge` では `release_dispatched` がある。`record` では、`release_ready` の並びの各リクエストに `release_recorded` があり、各レーンの作業に回答が載っている。`close` では、出し終えた版上げを片付けた後に `release_ready` が閉じている（削除できないブランチは残し、リクエストは開かない）。`cleanup`（却下だけ）では、片付けを行った後に `release_ready` が閉じていて、削除できないブランチがあれば同じトランザクションで `release_leftover` が開いている。順は、承認では `record` → `close`、却下では `record` → `cleanup` である。`release_ready` が開いている間しか `Settle` が出ないので、片付けより先に閉じない
   - 副作用: 同上
 - `recorded_head`
   - 事後条件: 並びを前から読み、親が直前の値と同じコミットだけで値を進める。親が違うコミットに当たったら、そこで止めて、それより後ろも読まない
@@ -559,7 +559,7 @@ contracts/
 | `phase` | 開いた `release_ready` があり、回答の記録がある | `answered`（記録が済んでいなければ）か `settling` |
 | `phase` | 開始の記録があり、同じ世代の `release_ready` も `release_stuck` も、開いたものと閉じたもののどちらも無い | `assembling`（`batch` は開始の記録の並び） |
 | `phase` | ほかで、`targets` が空でない | `none`（対象がある） |
-| `next_assembly` | 前の版上げの PR かブランチの記録があり、片付いていない | `cleanup` |
+| `next_assembly` | 前の版上げの PR かブランチの記録があり、片付いていない（結果が `released` と記録された版上げは数えない） | `cleanup` |
 | `next_assembly` | この世代のプランを起動していない（開始の記録が無い場合を含む） | `start` |
 | `next_assembly` | プランが流れている | `wait` |
 | `next_assembly` | プランが `ok` で終わった | `ready` |
@@ -568,12 +568,12 @@ contracts/
 | `next_settle` | 起動の記録があり、リリース記録がそろわず、実行が残っているか一覧にまだ無い | `wait` |
 | `next_settle` | 起動の記録があり、実行がすべて終わったのに、リリース記録がそろわない | `stuck`（`release_stuck` を開く） |
 | `next_settle` | 次の両方に当たる。(1) 回答が `rejected` である、または版上げの PR がマージされてリリース記録がそろっている。(2) `release_recorded` の無いリクエストがある | `record` |
-| `next_settle` | 全リクエストに `release_recorded` があり、`release_ready` が開いていて、回答が `approved` | `close` |
+| `next_settle` | 全リクエストに `release_recorded` があり、`release_ready` が開いていて、回答が `approved` | `close`（出し終えた版上げを片付けてから `release_ready` を閉じる） |
 | `next_settle` | 全リクエストに `release_recorded` があり、`release_ready` が開いていて、回答が `rejected` | `cleanup`（片付けの後に `release_ready` を閉じる。片付かなければ `release_leftover` も開く） |
 | `next_settle` | `release_ready` が閉じている | `done` |
 
 - `release_recorded` の値: `version` は `ports.release_record` のバージョン、`release` はその記録の PR（含めた PR のうち番号が最も小さいもの）、`store`・`delivery` は `ports.strategy` の設定から `plan.released_where` で決める。`batch` は `release_ready` の並びである
-- `ports.release_record` は、自分のサブコマンド `ndf release-steps records --pr <版上げの PR> --landed` を打つ。`holders` が `included` のすべてになるまで None を返す
+- `ports.release_record` は、自分のサブコマンド `ndf release-steps records --pr <版上げの PR> --landed` を打つ。`holders` が `included` のすべてになるまでと、版上げの PR が本番へ入っていない（停止理由の種類が `not_applicable`）間は None を返す。`strict` の squash で閉じた版上げの PR は、本番ブランチの直近のコミット（1 ページ）から、コミットメッセージの末尾の記録（trailer）がその PR を指すものを探して確かめる
 - `release_dispatched` が有効なのは、その後に、同じ `release_ready` を指す `release_stuck` が閉じられていない間である
 - 繰り返しの終わる条件: `advance_assembly` と `advance_settle` は、1 回の呼び出しで表の 1 行だけを行って返る。`wait` は何もせずに返る
 - どの PR・ブランチ・HEAD を片付けるかは、直前の `release_ready`・`release_stuck` の中身から読む。組み立てのプランが提示の前に止まった場合は、プランの結果から `recorded_head` で求め、`release_stuck` の中身に書く。プランの結果は、各ステップの出力 `bump_pr`・`branch`・`head`・`parent` である

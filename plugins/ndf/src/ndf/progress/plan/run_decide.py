@@ -25,6 +25,8 @@
 - `Assemble`: まとめたリリースの組み立てを 1 つ進める（#4304 の決定 11）。動いている計画で、写しの `release` の進みが組み立ての前
   （対象がある）か組み立て中のときに、順序の手の後・起動の前に 1 回の観測で 1 回だけ出す。承認待ち・止まり・残ったブランチの
   知らせの間は出さない（I10）
+- `Settle`: 回答を記録したまとめたリリースの、マージの起動・結果の記録・片付けを 1 つ進める（#4304 の決定 11）。動いている計画
+  （区切りで止めた計画を含む）で、順序の手の後・組み立ての手の前に 1 回の観測で 1 回だけ出す。回答の記録が無い間は出さない（I10）
 - `Sleep`: 次に読み直すまで待つ
 
 回答の後の再起動のキーは回答の事象の番号を含む。同じ回答では 1 回だけ起動し、次の回答が載れば新しいキーで起動する。
@@ -94,6 +96,8 @@ from ndf.progress.plan.run_acts import (
     Act as Act,
     Assemble as Assemble,
     ASSEMBLE_PHASES as ASSEMBLE_PHASES,
+    SETTLE_PHASES as SETTLE_PHASES,
+    Settle as Settle,
     Assign as Assign,
     ASSIGN_PREFIX as ASSIGN_PREFIX,
     _cancel_key as _cancel_key,
@@ -220,7 +224,7 @@ class RunState:
     forgotten: tuple[str, ...] = ()
     # 返送の（リクエスト, 失敗の回数, 渡してからの観測の回数）（#4304）
     delivered: tuple[tuple[str, int, int], ...] = ()
-    # まとめたリリースの組み立てが続けて失敗した回数
+    # まとめたリリースの手（組み立て・承認の後）が続けて失敗した回数。2 つの手は同じ観測で出ないので 1 つで数える
     assemble_fails: int = 0
 
     def count(self, key: str) -> int:
@@ -858,31 +862,37 @@ def _after_order(state: RunState, act: Order, value: Optional[dict[str, Any]], p
     return _after_observe(after, policy)
 
 
-def _release_act(snap: Snapshot) -> list[Assemble]:
-    """写しの `release` から出すまとめたリリースの手（#4304 の決定 11）。動いている計画で、組み立ての前（対象がある）か組み立て中なら
-    `Assemble`。承認待ち（`ready`）・止まり（`stuck`）・残ったブランチの知らせ（`leftover`）の間は何もしない（I10）。"""
+def _release_act(snap: Snapshot) -> list[Assemble | Settle]:
+    """写しの `release` から出すまとめたリリースの手（#4304 の決定 11）。回答の記録の後（`answered`・`settling`）は、区切りで
+    止めた計画を含む動いている計画で `Settle`。組み立ての前（対象がある）か組み立て中は、動いている計画で `Assemble`。
+    承認待ち（`ready`）・止まり（`stuck`）・残ったブランチの知らせ（`leftover`）の間は何もしない（I10）。"""
     got = snap.release
-    if snap.state != RUNNING or got is None or got["phase"] not in ASSEMBLE_PHASES or not got["batch"]:
+    if got is None:
+        return []
+    if got["phase"] in SETTLE_PHASES:
+        return [Settle(got["ready"])] if snap.state in WATCHED_STATES else []
+    if snap.state != RUNNING or got["phase"] not in ASSEMBLE_PHASES or not got["batch"]:
         return []
     return [Assemble(tuple(got["batch"]))]
 
 
-def _after_assemble(state: RunState, act: Assemble, value: dict[str, Any], policy: Policy) -> loop.Next[Act, RunState]:
-    """組み立ての手の結果を受けて次の手を返す。1 回の観測で 1 回だけ出すよう、写しから進みを外す。進められなかった組み立ては
-    `errors` に残し、次の観測で打ち直す。続けて `Policy.attempts` 回失敗したら、打ち切るか知らせる手（`release_assemble.give_up`）を出す。
-    写しが古ければ読み直す。"""
+def _after_release_step(state: RunState, act: Assemble | Settle, value: dict[str, Any], policy: Policy) -> loop.Next[Act, RunState]:
+    """まとめたリリースの手の結果を受けて次の手を返す。1 回の観測で 1 回だけ出すよう、写しから進みを外す。進められなかった手は
+    `errors` に残し、次の観測で打ち直す。続けて `Policy.attempts` 回失敗したら、打ち切るか知らせる手（`failure` 付き。
+    `release_assemble.give_up`・`give_up_settle`）を出す。写しが古ければ読み直す。"""
     after = replace(state, snapshot=replace(_snap(state), release=None))
     if value.get("stale"):
         return loop.Next.step(_observe(after, policy), after)
     if value.get("ok"):
         return _after_observe(replace(after, assemble_fails=0), policy)
     fails = after.assemble_fails + 1
-    error = f"assemble: {value.get('detail')}"
+    label = "assemble" if isinstance(act, Assemble) else "release"
+    error = f"{label}: {value.get('detail')}"
     # 打ち切らずに打ち直し続ける失敗があるので、直前と同じ文は積まない
     errors = after.errors if after.errors[-1:] == (error,) else (*after.errors, error)
     after = replace(after, assemble_fails=fails, errors=errors)
     if fails >= policy.attempts:
-        return loop.Next.step(Assemble(act.batch, failure=value), after)
+        return loop.Next.step(replace(act, failure=value), after)
     return _after_observe(after, policy)
 
 
@@ -900,7 +910,8 @@ _AFTER: dict[type, Callable[[RunState, Any, Any, Policy], loop.Next[Act, RunStat
     Deliver: _after_delivered,
     Release: _after_release,
     Order: _after_order,
-    Assemble: _after_assemble,
+    Assemble: _after_release_step,
+    Settle: _after_release_step,
     Report: _after_report,
     Withdraw: _after_withdraw,
     Assign: _after_assign,
