@@ -19,13 +19,14 @@ from typing import Iterable, Optional
 
 from ndf import identity
 from ndf.adapters.git import Git, GitError
+from ndf.contracts import facts
 
 # 作り直せる生成物（退避せずに捨てる。パスのどこかのディレクトリがこの名前なら、その下ごと当たる）
 REGENERABLE = frozenset({".venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
 # 名前だけでは生成物と決められないディレクトリと、同じ階層にあれば生成物とみなす作り直しの設定
 MANIFEST_REGENERABLE = {"target": ("Cargo.toml", "pom.xml", "dbt_project.yml")}
 # 退避先の保存先の名前（git の共通ディレクトリの下の、プラグイン名の保存先に置く）
-TRASH_DIR = "worktree-trash"
+TRASH_DIR = Path(facts.value("locations", "worktree-trash", "path")).name
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
