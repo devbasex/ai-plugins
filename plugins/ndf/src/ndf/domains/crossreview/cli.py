@@ -432,14 +432,17 @@ def _review(path: str) -> fin.Review:
     return fin.as_review(store.read_object(Path(path)))
 
 
-def _emit_verdict(verdict: fin.Verdict, mvv: Optional[dict[str, Any]] = None, **extra: Any) -> int:
+def _emit_verdict(verdict: fin.Verdict, mvv: Optional[dict[str, Any]] = None, review: Optional[fin.Review] = None, **extra: Any) -> int:
     """終わり方の結果を出す。outputs の gaps は欠けを後のステップ（CI）の後まで引き継ぐ（空なら前の欠けを消す）。結果 JSON の最上位の
     gaps は incomplete だけが持てるので、ほかの理由で止まったときの欠けは outputs にだけ載せる。指摘の本文や理由を含む値は、結果を
-    集めるログへ秘密を写さないよう、ここで伏せる。`mvv` は outputs の mvv（自由記述を伏せ終えたもの。承認済みの MVV が無ければ None）。"""
+    集めるログへ秘密を写さないよう、ここで伏せる。`mvv` は outputs の mvv（自由記述を伏せ終えたもの。承認済みの MVV が無ければ None）。
+    `review` の責了とテストの記録は outputs の `signed_off`・`tests` にする（`report_decide.result_outputs`。#4850）。"""
     # 記録の欠けの注意は駆動の注意と同じ文なので 1 つにする
     warnings = list(dict.fromkeys([*extra.pop("warnings", ()), *verdict.warnings]))
     summary, decisions, gaps, warnings = run_log.redact([verdict.summary, verdict.decisions, verdict.gaps, warnings])
-    shared = {"decisions": decisions, "warnings": warnings, "outputs": {"gaps": gaps, **({"mvv": mvv} if mvv is not None else {})}, **extra}
+    done = {} if review is None else run_log.redact(report_decide.result_outputs(review.signed_off, review.tests))
+    outputs = {"gaps": gaps, **({"mvv": mvv} if mvv is not None else {}), **done}
+    shared = {"decisions": decisions, "warnings": warnings, "outputs": outputs, **extra}
     if verdict.status == fin.OK:
         return _ok(summary, **shared)
     return _stop(str(verdict.kind), summary, gaps=gaps if verdict.kind == "incomplete" else None, **shared)
@@ -447,10 +450,11 @@ def _emit_verdict(verdict: fin.Verdict, mvv: Optional[dict[str, Any]] = None, **
 
 def cmd_finish(args: argparse.Namespace) -> int:
     try:
-        verdict = fin.finish(_review(args.summary), _handed(args.findings))
+        review = _review(args.summary)
+        verdict = fin.finish(review, _handed(args.findings))
     except ValueError as exc:
         return _stop("invalid", str(exc))
-    return _emit_verdict(verdict)
+    return _emit_verdict(verdict, review=review)
 
 
 def _branch_of(wt: Path) -> str:
@@ -720,7 +724,7 @@ def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[s
     items, warnings = _report(session.held, cfg, got, hub_once, args.repo, args.state_dir)
     verdict = _with_leftovers(verdict, items, store.read_state(store.state_pr(cfg.state_dir, cfg.pr)))
     metrics = {"rounds": got.review.rounds, "findings": len(got.review.findings)}
-    return _emit_verdict(verdict, got.mvv, items=items, metrics=metrics, warnings=warnings, process=list(got.process))
+    return _emit_verdict(verdict, got.mvv, got.review, items=items, metrics=metrics, warnings=warnings, process=list(got.process))
 
 
 def _ci_port(hub: Hub) -> Optional[round_ci.CiPort]:

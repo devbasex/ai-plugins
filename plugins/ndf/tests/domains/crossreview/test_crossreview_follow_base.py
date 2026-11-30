@@ -195,3 +195,18 @@ def test_pr_4638_r1_7_follow_base_checks_the_pr_head(wt: Path, tmp_path: Path, c
     fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
     code, got = _run(capsys, monkeypatch, fake, wt, "--follow-base")
     assert (got["cause"]["kind"], fake.calls, got["outputs"]) == ("precondition", [], {"reviewed": None})
+
+
+def test_issue_4850_7_a_signed_off_commit_is_reported_as_the_reviewed_head(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
+    """受け入れ条件 7: 責了で終わったら、`outputs.reviewed.head` と `--reviewed-out` と `--reviewed-pr-out` は、修正の前に相手役が
+    読んだ head でなく責了としたコミットとその PR になる（次のステップと承認資料がレビュー済みとして読む）。打ち直しも同じ値を返す。"""
+    monkeypatch.setattr(reviewed_pr, "_pushes_to", lambda run, head_repo: True)  # テストのリモートの URL は PR のリポジトリでない
+    out, pr_out = tmp_path / "reviewed", tmp_path / "reviewed-pr"
+    extra = ("--follow-base", "--max-rounds", "1", "--reviewed-out", str(out), "--reviewed-pr-out", str(pr_out))
+    fake = Fake(tmp_path / "st", {"codex": [["一つ目"]], "kiro": [[]]})
+    for run in (fake, Fake(tmp_path / "st", {})):
+        code, got = _run(capsys, monkeypatch, run, wt, *extra)
+        assert (code, got["outputs"]["reviewed"]) == (0, _reviewed(hub, wt, "main"))
+        head = got["outputs"]["signed_off"]["commit"]
+        assert head == got["outputs"]["reviewed"]["head"] != _state(fake.state_dir)["rounds"][-1]["head"]
+        assert (out.read_text().strip(), pr_out.read_text().strip()) == (head, f"{hub.port.repo_name}#{PR}")

@@ -418,3 +418,13 @@ def test_the_journal_keeps_every_seat_that_raised_a_finding() -> None:
     assert journal.rows["r1-1"]["raisers"] == ["codex", "kiro"]
     journal.enter(2, [{"text": "同じ指摘", "by": "codex"}, {"text": "別の指摘", "by": "kiro"}])
     assert journal.rows["r1-1"]["raisers"] == ["codex", "kiro"] and len(journal.rows) == 2
+
+
+def test_issue_4850_a_signed_off_review_is_recorded_like_a_converged_one(monkeypatch, outcomes) -> None:
+    """責了はレビュー済みと同じに扱うので、効果指標も収束と同じに書く（#4850 の決定 3）。"""
+    monkeypatch.setenv("NDF_CHARGE_TO", "design-unit")
+    data, journal = _data(), FindingJournal()
+    _entered(data, journal, 1, _major("一つ目", "codex"))
+    _decide(journal, fin.FIXED)
+    _record(data, journal, fin.SIGNED_OFF)
+    assert outcomes["design-unit"] == (0.5, {"major": 1})

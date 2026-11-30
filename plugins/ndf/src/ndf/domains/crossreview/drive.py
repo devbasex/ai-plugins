@@ -31,6 +31,8 @@
    落ちれば修正担当に直させて送り、`cross-review.test-fix-attempts` の回数を使い切っても落ちれば `test_failed` で終える。テストが
    通るまで次のラウンドの相手役を起動しない。テストの修正が入ったラウンドは収束にしない。テストを実行できなければ（空き待ち・
    メモリ・起動できない）その停止理由で止まり、同じ HEAD と条件で打ち直すとそのラウンドテストから続ける（#4850 の決定 5・6）
+7. 最後のラウンドで critical と同じに扱う項目が無く修正が入れば、相手役のラウンドを足さずに責了（`signed_off`）で終える。修正担当に
+   直した差分の自己レビューを求め、無ければ `errored`。責了としたコミットをレビューした HEAD にする（#4850 の決定 3）
 
 ラウンドは PR を通して通常ラウンド（`--max-rounds` まで）と延長ラウンド（予備延長枠まで）で数え、掛け直しは延長ラウンドを 1 つ
 足す。予備延長枠の残らない最後のラウンドで critical と同じに扱う項目が残れば、修正担当を起動せずに人へ戻す（`rounds_decide`。#4850 の決定 2・4）。
@@ -42,7 +44,7 @@
 状態ファイルへ rounds・reviewed_sections・ジャーナル（findings）をラウンドごとに書き、終わったら、最後のコミットの根拠の記述を
 確かめてから `summary.json`（`finish_decide` が読む形）を書き、MVV に反するとした指摘を MVV の記録に残す（#4076）。始めに worktree の管理情報を確かめ（#3109）、origin の先頭へ合わせ（#2440）、
 前の起動が残した修正の結果ファイルを読み込む（#2770）。別の保存先で始めた起動は、前の実行が PR に開いたまま残した
-自分の指摘のスレッドと、最新の記録のコメントに残ったスレッドの無い未解決の指摘を引き継ぐ（`carry`。#3941）。最後のラウンドが収束で、そのラウンドテストが同じ head・設定で通っていて、その head と比較基点（`--base` と HEAD の
+自分の指摘のスレッドと、最新の記録のコメントに残ったスレッドの無い未解決の指摘を引き継ぐ（`carry`。#3941）。最後のラウンドが収束か責了で、そのラウンドテストが同じ head・設定で通っていて、その head（責了は責了としたコミット）と比較基点（`--base` と HEAD の
 merge-base の SHA）と MVV とレビューの単位の指示が今と同じで、今回の相手役が全員そのラウンドを読んでいれば、相手役を起動せずに前回の結果を返す（#3941）。修正の結果は状態ファイルへ書いてから結果ファイルを
 ラウンドの名前へ移し、送る（push が例外で止まっても、次の起動が記録から再開できる）。前の起動が送れなかった修正の
 コミットが残っていれば、始めに送ってから進む。
@@ -362,10 +364,10 @@ def _summary(run: _Run, final: str, rounds: int, reused: bool = False) -> Outcom
     if not reused:  # 前回の結果を返すだけの打ち直しは、別の費用を負う先に指標を書かない
         experiment.record(run.data, list(run.journal.rows.values()), run.seats, final)
     path = run.cfg.state_dir / SUMMARY_NAME
-    tests = store.last_round(run.data).get(fin.TESTS)
-    review = fin.Review(
-        final, rounds, run.journal.findings(), check.checked, check.unsent, run.stop, tests if isinstance(tests, dict) else None
-    )
+    last = store.last_round(run.data)
+    tests, signed = last.get(fin.TESTS), last.get(fin.SIGNED) if final == fin.SIGNED_OFF else None
+    review = fin.Review(final, rounds, run.journal.findings(), check.checked, check.unsent, run.stop)
+    review = review._replace(tests=tests if isinstance(tests, dict) else None, signed_off=signed)
     store.write_object(path, fin.summary_of(review, run.ref.origin_pr))
     results, failed = drive_mvv._mvv_results(run)
     read = reviewed_pr.read_by_all_this_run(run.data, rounds)
@@ -779,10 +781,11 @@ def _fix_required(
     launch: Launcher,
 ) -> Optional[str]:
     """修正必須のラウンドで修正担当を起動し、結果を送る。`pending` は修正担当へ渡す未解決の指摘とまだ決めていない足すべき内容
-    （`FindingJournal.pending`）。ラウンドの始めに読んだ CI の失敗（`record["ci"]`）も渡す。終わり方か、次へ進むなら None。"""
+    （`FindingJournal.pending`）。ラウンドの始めに読んだ CI の失敗（`record["ci"]`）も渡す。責了にできるラウンドは自己レビューも
+    求める（`drive_tests.wants_self_review`）。終わり方か、次へ進むなら None。"""
     open_, handed = pending
     ci_failed = round_ci.ci_input(record.get(CI_KEY))
-    extra = fixer.FixInput(ci_failed=ci_failed.failed, ci_tests=ci_failed.tests)
+    extra = fixer.FixInput(ci_failed=ci_failed.failed, ci_tests=ci_failed.tests, self_review=drive_tests.wants_self_review(record))
     _save(run)
     fix = fixer.run_fixer(run, round_no, open_, handed, launch, extra)
     if fix is None:
@@ -802,15 +805,15 @@ def _fix_required(
 
 
 def _reusable(run: _Run) -> bool:
-    """前回の結果をそのまま返せるか（最後のラウンドが収束で、その head が今の HEAD、比較基点が今の `--base` と HEAD の
-    merge-base の SHA と同じで、今回の相手役が全員そのラウンドを読んでいて、未解決の指摘も決めていない足すべき内容も無い）。
+    """前回の結果をそのまま返せるか（最後のラウンドが収束か責了で、その head（責了は責了としたコミット）が今の HEAD、比較基点が
+    今の `--base` と HEAD の merge-base の SHA と同じで、今回の相手役が全員そのラウンドを読んでいて、未解決の指摘も決めていない足すべき内容も無い）。
     比較基点が違えば PR の全差分が変わっている（PR 3944 の r2-1）。読んでいない相手役がいれば全差分から読ませる（r2-2）。
     そのラウンドと今の重点が違えば、足した重点でまだ読んでいないので回し直す（r4-3）。単位の指示の中身が違えば、今の範囲で
     まだ読んでいないので回し直す（#4369）。PR を巻き直した後（#3780）と、そのラウンドが読んだ PR が違うとき（#4369。識別子の記録が無い
     ラウンドは、読んだ PR の確認を求める起動だけが違うとみなす）は回し直す。MVV が違えば、今の MVV に反しないかをまだ
     確かめていないので回し直す（#4076）。"""
     last = store.last_round(run.data)
-    if last.get("verdict") != fin.CONVERGED:
+    if last.get("verdict") not in fin.REVIEWED:
         return False
     head = run.g.rev_parse("HEAD")
     # 前回埋めた席を欠けた相手役の代わりにも数える（名指しが 1 者なら数えない。#3955）。テストの記録も同じ head・設定で要る（#4850）
@@ -881,10 +884,10 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.Reader
     run.plan = _plan(run)
     if run.plan.start is rd.Start.REUSE:
         # 変わっていない PR を回し直さない（相手役の起動の分の費用をかけない。#3941）
-        n = len(store.list_of(run.data, store.ROUNDS))
-        run.process.append({"run": f"round {n}", "result": "head が変わっていないので前回の結果（converged）を返した"})
+        n, previous = len(store.list_of(run.data, store.ROUNDS)), str(store.last_round(run.data)["verdict"])
+        run.process.append({"run": f"round {n}", "result": f"head が変わっていないので前回の結果（{previous}）を返した"})
         seats.reused_warnings(run)
-        return _summary(run, fin.CONVERGED, n, reused=True)
+        return _summary(run, previous, n, reused=True)
     run.remarks = prior.comments
     run.unread_reviews = lambda: carry.read_reviews(prs, run.warnings)
     run.warnings += [seats.filled_warning(f, "起動の前") for f in cfg.prefilled]
@@ -936,7 +939,7 @@ def _rounds_from(run: _Run, launch: Launcher) -> Outcome:
         _save(run)
         if ended is not None:
             return _summary(run, ended, resumed)
-        # 止まったラウンドが最後のラウンドなら、critical を直した（critical の無い修正は上限で終わる）
+        # 止まったラウンドが最後のラウンドなら、critical を直した（critical の無い修正は責了で終わる）
         extend = rd.CRITICAL_FIXED if store.last_round(run.data).get(rd.LAST) else None
     elif plan.start is rd.Start.PENDING:
         slot, extend = rd.resumed_slot(run.data[store.PENDING_REVIEW]["record"]), None

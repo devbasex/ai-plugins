@@ -147,13 +147,17 @@ def test_issue_4850_12_13_tests_that_stay_red_end_in_test_failed_without_another
 
 
 def test_issue_4850_13_a_test_fix_in_a_round_without_findings_is_not_convergence(tested: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """条件 13・不変条件 I3: 指摘が 0 件でも、テストの修正が入ったラウンドは収束にしない（相手役がまだ読んでいない）。"""
+    """条件 13・不変条件 I3: 指摘が 0 件でも、テストの修正が入ったラウンドは収束にしない（相手役がまだ読んでいない）。最後の
+    ラウンドなら、修正担当の自己レビューを残して責了で終える（#4850 の決定 3）。"""
     fake = Ordered(tmp_path / "st", {})
     _commands(monkeypatch, fake, [1])
     code, got = _run(capsys, monkeypatch, fake, tested, "--max-rounds", "1")
     assert (code, got["status"]) == (0, "ok")
-    assert store.read_object(fake.state_dir / drive.SUMMARY_NAME)["final"] == fin.MAX_ROUNDS
-    assert _state(fake.state_dir)["rounds"][-1]["verdict"] == fin.MAX_ROUNDS
+    assert store.read_object(fake.state_dir / drive.SUMMARY_NAME)["final"] == fin.SIGNED_OFF
+    record = _state(fake.state_dir)["rounds"][-1]
+    assert (record["verdict"], record["signed_off"]["self_review"]) == (fin.SIGNED_OFF, fake.self_review)
+    assert record["signed_off"]["commit"] == record["tests"]["head"] == got["outputs"]["signed_off"]["commit"]
+    assert [t["passed"] for t in got["outputs"]["signed_off"]["tests"]] == [True]
 
 
 def test_issue_4850_14_ci_only_runs_only_the_related_tests_by_scope_command(tested: Path, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -349,3 +353,15 @@ def test_issue_2468_wrong_limits_stop_the_run_before_any_launch(repos: Repos, wt
 )
 def test_issue_2468_the_settings_schema_takes_limits_only_in_version_1(body: dict, valid: bool) -> None:
     assert (contracts.schema_errors(body, "schemas/ndf-settings/review.schema.json") == []) is valid
+
+
+def test_issue_4850_a_test_fix_without_its_own_self_review_is_not_signed_off(tested: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """不変条件 I4: テストの修正が入ったら、指摘の修正の自己レビューでは後の差分を読んだことにならないので、`errored` で残す。"""
+    fake = Ordered(tmp_path / "st", {"codex": [["実装が違う"]], "kiro": [[]]})
+    # 1 回目の修正（指摘）だけが自己レビューを書く
+    fake.after_commit = lambda: setattr(fake, "self_review", fake.self_review if fake._fixes == 1 else None)
+    _commands(monkeypatch, fake, [1])
+    _run(capsys, monkeypatch, fake, tested, "--max-rounds", "1")
+    record = _state(fake.state_dir)["rounds"][-1]
+    assert (record["verdict"], len(record[drive.TEST_FIXES])) == (fin.ERROR, 1)
+    assert record["fix"]["self_review"] and "self_review" not in record[drive.TEST_FIXES][0] and "signed_off" not in record

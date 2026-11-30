@@ -85,13 +85,14 @@ def _fixes(fake: Fake) -> int:
 
 
 def test_issue_4850_1_rerun_after_the_limit_runs_only_the_next_round_on_the_fix_diff(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """受け入れ条件 1・2: 上限で止まった PR に同じコマンドを打ち直すと、続きの番号の延長ラウンドが 1 つだけ回り、全差分を読まない。"""
+    """受け入れ条件 1・2: 振動で止まった PR に同じコマンドを打ち直すと、続きの番号の延長ラウンドが 1 つだけ回り、全差分を読まない。
+    最後のラウンドで critical の無い修正は責了で終わるので、コミットを足さずに続きを回すのは止まった終わり方である（決定 3）。"""
     st = tmp_path / "st"
-    _run(capsys, monkeypatch, Fake(st, {"codex": [["一つ目"], ["二つ目"]], "kiro": [[], []]}), wt, "--max-rounds", "2")
-    assert [k[-1] for k in _kinds(st)] == [CHANGES_REQUIRED, fin.MAX_ROUNDS]
+    _run(capsys, monkeypatch, Fake(st, {"codex": [["一つ目"], ["二つ目"], ["一つ目"]], "kiro": [[], [], []]}), wt, "--max-rounds", "3")
+    assert [k[-1] for k in _kinds(st)] == [CHANGES_REQUIRED, CHANGES_REQUIRED, fin.OSCILLATING]
     again = Fake(st, {"codex": [["三つ目"], ["四つ目"]], "kiro": [[], []]})
-    code, got = _run(capsys, monkeypatch, again, wt, "--max-rounds", "2")
-    assert _kinds(st)[2:] == [(3, rd.EXTENSION, rd.RERUN, True, "since", fin.MAX_ROUNDS)]
+    code, got = _run(capsys, monkeypatch, again, wt, "--max-rounds", "3")
+    assert _kinds(st)[3:] == [(4, rd.EXTENSION, rd.RERUN, True, "since", fin.SIGNED_OFF)]
     assert (got["metrics"]["rounds"], sorted(again.calls)) == (1, ["claude", "codex", "kiro"])
 
 
@@ -155,9 +156,17 @@ def test_issue_4850_9_rerun_after_an_error_starts_from_the_next_round(wt: Path, 
 def test_rerun_without_reserve_launches_nobody_until_a_gate_rejection_adds_one(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     """決定 4: 予備延長枠（2）を使い切った PR の掛け直しは、誰も起動せずに incomplete で返す。変更要求の回数を渡せば 1 つ回る。"""
     st = tmp_path / "st"
+
+    def add(name: str) -> None:
+        # 責了で終わった PR の掛け直しは、コミットが足されたときだけラウンドを回す
+        commit(wt, name, "後から\n", "後から足した")
+        sh(wt, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+
     for n in range(3):
+        add(f"later{n}.txt")
         _run(capsys, monkeypatch, Fake(st, {"codex": [[f"{n} つ目"]], "kiro": [[]]}), wt, "--max-rounds", "1")
     assert [k[1:3] for k in _kinds(st)] == [(rd.NORMAL, None), (rd.EXTENSION, rd.RERUN), (rd.EXTENSION, rd.RERUN)]
+    add("later3.txt")
     idle = Fake(st, {})
     code, got = _run(capsys, monkeypatch, idle, wt, "--max-rounds", "1")
     assert (got["status"], got["cause"]["kind"], idle.calls, len(_kinds(st))) == ("stopped", "incomplete", [], 3)

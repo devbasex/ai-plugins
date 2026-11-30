@@ -1,4 +1,5 @@
-"""ラウンドテスト（#4850 の決定 5・6）。`drive` から、修正の後（修正が要らなければレビューの後）に呼ぶ。
+"""ラウンドテスト（#4850 の決定 5・6）と、その後の終わり方・責了の記録（決定 3）。`drive` から、修正の後（修正が要らなければ
+レビューの後）に呼ぶ。
 
 `drive.py` をファイルの上限（`rules.json` の `max_lines`）の内に収めるために分けた。状態ファイルへは `run.save()` で書き、
 `drive` を import しない。
@@ -9,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any, Optional
 
-from ndf.domains.crossreview import fixer, fixgate_decide, round_ci, round_tests, scope_decide, store
+from ndf.domains.crossreview import drive_mvv, fixer, fixgate_decide, round_ci, round_tests, scope_decide, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.crossreview.fixer import Launcher
@@ -22,9 +23,35 @@ CI_KEY = "ci"
 SUITES_DIFFER = f"PR が `{round_tests.PROJECT_FILE}` の `test.suites` を変えているが、関連するテストはマージ先の設定で実行した（PR の設定はマージの後から使う）"
 
 
+def wants_self_review(record: dict[str, Any]) -> bool:
+    """このラウンドの修正が責了にできるか（最後のラウンドで critical と同じに扱う項目が無い。修正担当へ `self_review` を求める。
+    #4850 の決定 3）。"""
+    return bool(record.get(rd.LAST)) and not record.get(rd.CRITICAL_KEY)
+
+
+def _self_review(record: dict[str, Any]) -> Optional[str]:
+    """このラウンドの最後の修正の自己レビュー（無ければ None）。テストの修正が入ったラウンドは、指摘の修正の自己レビューでは
+    後から直した差分を読んだことにならないので、最後のテストの修正のものを使う。"""
+    fixes = record.get(TEST_FIXES)
+    last = fixes[-1] if fixes else record.get("fix")
+    found = last.get(fixer.SELF_REVIEW) if isinstance(last, dict) else None
+    return found if isinstance(found, str) else None
+
+
+def _sign_off(run: Any, record: dict[str, Any]) -> bool:
+    """責了の記録 `record["signed_off"]`（責了としたコミット・自己レビュー・MVV の根拠の確かめ）を書く（不変条件 I4）。テストした
+    コミットが PR に届いた最後のコミットでなければ偽。MVV の根拠の確かめは、終わりの確かめ（`drive_mvv`）が済んだら真にする。"""
+    review = _self_review(record)
+    if review is None or record[fin.TESTS].get("head") != run.sent:
+        return False
+    record[fin.SIGNED] = {"commit": run.sent, fixer.SELF_REVIEW: review, fin.MVV_CHECKED: drive_mvv._mvv_checked(run, run.sent)}
+    return True
+
+
 def after_tests(run: Any, round_no: int, record: dict[str, Any], start: str, launch: Launcher) -> Optional[str]:
     """ラウンドテストを回し、終わり方か、次へ進むなら None を返す（`rounds_decide.ending`）。テストの修正を送れないか、テストを
     実行できなければ `errored`。テストの修正が入ったラウンドは収束にせず、次のラウンドの相手役にその差分を読ませる（不変条件 I3）。
+    最後のラウンドで critical の無い修正が入れば責了（`_sign_off`）で、責了の条件がそろわなければ `errored`（不変条件 I4）。
     修正の前の判定は、レビューの判定（`changes_required` なら修正担当が直した）と、ラウンドの記録の種類と critical の有無から読む。"""
     reviewed = record["verdict"]
     status = _round_tests(run, round_no, record, start, launch)
@@ -32,7 +59,10 @@ def after_tests(run: Any, round_no: int, record: dict[str, Any], start: str, lau
         record["verdict"] = fin.ERROR
         return fin.ERROR
     pre = rd.PreFix.FIX if reviewed == CHANGES_REQUIRED else rd.PreFix.TEST
-    ended = rd.ending(rd.resumed_slot(record), pre, bool(record.get(rd.CRITICAL_KEY)), bool(record.get("fix")), status)
+    critical, fixed = bool(record.get(rd.CRITICAL_KEY)), bool(record.get("fix"))
+    ended = rd.ending(rd.resumed_slot(record), pre, critical, fixed, status, _self_review(record) is not None)
+    if ended == fin.SIGNED_OFF and not _sign_off(run, record):
+        ended = fin.ERROR
     record["verdict"] = CHANGES_REQUIRED if ended is None else ended
     return ended
 
@@ -105,7 +135,7 @@ def _fix_tests(run: Any, round_no: int, record: dict[str, Any], failed: Sequence
     欠けで止まらず、送れなかったコミットを送り直せる）。"""
     before = run.g.rev_parse("HEAD")
     run.save()
-    extra = fixer.FixInput(tuple((e.command, e.output) for e in failed), tests_only=True)
+    extra = fixer.FixInput(tuple((e.command, e.output) for e in failed), tests_only=True, self_review=wants_self_review(record))
     fix = fixer.run_fixer(run, round_no, (), (), launch, extra)
     if fix is None:
         return False

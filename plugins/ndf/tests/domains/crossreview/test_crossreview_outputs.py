@@ -194,8 +194,17 @@ SIGNED = {"commit": SHA, "self_review": SELF_REVIEW, fin.MVV_CHECKED: True}
 def _signed_state() -> dict:
     rounds = [
         {"round": 1, "kind": "normal", "last": False, "head": "a" * 40, "verdict": "changes_required"},
-        {"round": 2, "kind": "extension", "extended": "rerun", "last": True, "head": "b" * 40, "verdict": fin.SIGNED_OFF,
-         "fix": {"commit": SHA, "pushed": SHA, "fixed": ["r2-1"], "self_review": SELF_REVIEW}, "tests": TESTS, "signed_off": SIGNED},
+        {
+            "round": 2,
+            "kind": "extension",
+            "extended": "rerun",
+            "last": True,
+            "head": "b" * 40,
+            "verdict": fin.SIGNED_OFF,
+            "fix": {"commit": SHA, "pushed": SHA, "fixed": ["r2-1"], "self_review": SELF_REVIEW},
+            "tests": TESTS,
+            "signed_off": SIGNED,
+        },
     ]
     return {"rounds": rounds, "findings": []}
 
@@ -221,9 +230,9 @@ def test_issue_4850_6_the_record_comment_says_signed_off_with_the_commit_and_the
     assert SELF_REVIEW not in body
 
 
-def test_issue_4850_the_round_table_shows_the_slot_and_the_test_status() -> None:
+def test_issue_4850_the_round_table_shows_the_kind_and_the_test_status() -> None:
     rows = report_decide._round_rows(_signed_state()["rounds"])
-    assert "枠" in rows[0] and "テスト" in rows[0]
+    assert "種類" in rows[0] and "テスト" in rows[0]
     assert "延長（rerun）" in rows[3] and fin.TEST_PASSED in rows[3]
     assert len({r.count(" | ") for r in rows}) == 1
 

@@ -338,7 +338,9 @@ def as_review(data: Mapping[str, Any]) -> Review:
     stopped = (str(stop[0]), str(stop[1])) if isinstance(stop, list) and len(stop) == 2 else None
     tests, signed = data.get(TESTS), data.get(SIGNED)
     review = Review(str(data.get("final")), done, as_findings(findings), data.get(MVV_CHECKED) is not False, count)
-    return review._replace(stop=stopped, tests=tests if isinstance(tests, dict) else None, signed_off=signed if isinstance(signed, dict) else None)
+    return review._replace(
+        stop=stopped, tests=tests if isinstance(tests, dict) else None, signed_off=signed if isinstance(signed, dict) else None
+    )
 
 
 def summary_of(review: Review, pr: int) -> dict[str, Any]:
