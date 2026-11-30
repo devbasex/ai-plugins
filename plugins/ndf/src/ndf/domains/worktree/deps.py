@@ -12,7 +12,8 @@
 用意したマーカーは worktree の `.ndf/tmp/ndf-deps`（保存先の表の行 `ndf-tmp`）に、今の HEAD と設定の中身の要約を書く。
 マーカーとそのフォルダがリンクなら、たどって読み書きせずに `DepsError` にする。`if_unprepared` では
 マーカーが今のものと同じなら何もしない。マーカーが別の HEAD・設定のもの（前に用意した worktree）なら、既にある複製の複製先は
-そのまま使い、無い複製先の複製と `run` だけをやり直す。
+そのまま使い、無い複製先の複製と `run` だけをやり直す。前の位置（`<worktree の git ディレクトリ>/ndf-deps`）の
+マーカーだけがある worktree も前に用意したものとして同じに扱う（前のマーカーは有るかを見るだけで、書かず移さない）。
 """
 
 from __future__ import annotations
@@ -104,6 +105,11 @@ def mark_file(worktree: Git) -> Path:
         return places.prepare("ndf-tmp", cwd) / MARK
     except places.PlaceError as exc:
         raise DepsError(f"マーカーの保存先を用意できない: {exc}") from exc
+
+
+def _has_old_mark(worktree: Git) -> bool:
+    """前の位置（worktree の git ディレクトリ）のマーカーがあるか。あれば複製先は前の用意が作ったものである。"""
+    return (Path(worktree.run("rev-parse", "--absolute-git-dir").strip()) / MARK).is_file()
 
 
 def _refuse_links(*paths: Path) -> None:
@@ -289,7 +295,7 @@ def prepare(worktree: Path, if_unprepared: bool = False, shell: Optional[contain
     out = Prepared(steps=sum(len(v) for v in steps.values()))
     if out.steps == 0:
         return out
-    redo = if_unprepared and previous is not None
+    redo = if_unprepared and (previous is not None or _has_old_mark(wt))
     marker.unlink(missing_ok=True)
     before, since = wt.run("status", "--porcelain"), time.time()
     _do_steps(main_dir, worktree, steps, redo, out, shell if shell is not None else container.Shell())
