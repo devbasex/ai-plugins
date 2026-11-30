@@ -1,5 +1,9 @@
 # #4091 #4085: 待つ行の席を 4 つの段階で返し・取り直す
 
+> **この実装計画は、書き直すまで実装に使わない。** 前の版の設計に沿った内容のままで、今の設計書 [issue-4091-4085-design.md](./issue-4091-4085-design.md) と食い違う（単位のファイル `issue-4091-4085-plan.units.json` も同じ）。
+> 主な違いは、状態の欄の名前（`phase` でなく `status`）、ハブの排他と `quiet`・`probe` を使わないこと、`ndf lanes answered --gate` とレーンの質問のリクエストの `gate` があることである。
+> 設計の承認の後、実装の前に今の設計書に合わせて書き直す。
+
 ## 関連リンク
 
 - 要求仕様: [issue-4091-requirements.md](./issue-4091-requirements.md)（#4091 https://github.com/devbasex/ai-plugins/issues/4091 ）・[issue-4085-requirements.md](./issue-4085-requirements.md)（#4085 https://github.com/devbasex/ai-plugins/issues/4085 ）。#4088（ https://github.com/devbasex/ai-plugins/issues/4088 ）の 1・2 点もこの計画で満たす。受け入れ条件は `<課題>:<番号>` で指す

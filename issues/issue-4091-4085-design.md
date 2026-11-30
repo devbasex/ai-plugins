@@ -1,6 +1,12 @@
-# 並列開発計画: 待つ行のシートを返して取り直し、どこで落ちても上限を超えない（#4091 #4085）
+# 並列開発計画: 待つ行のシートを返して取り直し、どこで落ちても同じ手で続ける（#4091 #4085）
 
 これまで、実装の待ちや承認ゲートの回答の待ちで何もしていない行も、ラッパーを動かしたままマシンのスロットを 1 本ずつ使ってきた。この設計では行のシートを 4 つの状態を持つ値にし、ラッパーの停止を一覧で確かめた返却済みだけを、マシン全体の稼働中の数から外す。状態の移りは 1 種類の事象で記録する。耐久ワークフローの観測（定期の読み直し）が、毎回、記録とラッパーの一覧から次の手（起動や停止の操作）を求め直すので、どこで落ちても同じ手の打ち直しで続く。採らなかった案は「決定の記録」に、比べた製品は「外部の調査」にある。
+
+## 実装の前に承認で確かめること
+
+**この設計の承認では、#4091 の保留を解くかを承認する人に確かめる。** 2026-11-30 時点の #4091 の本文には、中継を別のプラグインへ分ける設計（#4171 https://github.com/devbasex/ai-plugins/issues/4171 ）でまとめて扱うまで、この課題の設計・実装を進めないという利用者の決定（2026-11-22）がある。2026-11-30 時点で、保留を解いた記録は無く、#4171 は開いていて設計の文書も無い。#4085 は同じ点を #4091 へ移しているので、扱いは #4091 に従う。承認で保留を解かない場合は、この設計の実装を始めない。保留を解く場合は、解いた人・日付・理由を #4091 の本文に記録する。
+
+**もう 1 点、上限を 1 本超えうる場合を受け入れるかを確かめる。** この設計では、取り直しの起動が失敗と返り、一覧でラッパーが動いていないと読めた行を返却済みにする。起動の途中で一覧に載る前のラッパーは見えないので、#4103 が実装されるまで、その間だけ上限を超えうる（決定 4・8）。要求仕様の受け入れ条件 3 の補足は「結果が分からない間の行は数え続ける」と書いていて、この設計と食い違う。数え続ける形にすると、起動の結果を確かめる手段（#4103）が無い間、失敗した行が取り直し中のまま残り、打ち直せなくなる。
 
 ## 今の姿
 
@@ -86,7 +92,7 @@ stateDiagram-v2
 | レーン（`progress/lane`） | 行・シート・シートの状態・数える行 | シートの状態（`Seat`）・事象 `row_seat`・シートを返す理由（`seat_wait`）・数える規則・`row_answered` の質問の id |
 | 計画の実行（`progress/plan`） | 観測・手・続きの手のキー | 返却の手（`Vacate`）・確かめの手（`Settle`）・続きの手の状態による分岐・`ndf lanes answered --gate`・`ndf lanes status` のシートの状態 |
 
-レーンが供給者、計画の実行が顧客である（顧客 / 供給者）。計画の実行は `LaneRow.seat` と `move_seat` だけを使い、どの状態を数えるか・書く前に何を照らすかはレーンが決める。リレー（`domains/relay`）は変えない。承認ゲート（`progress/gate`）は、リリース承認のリクエストに質問の id を足すだけである。
+レーンが供給者、計画の実行が顧客である（顧客 / 供給者）。計画の実行は `LaneRow.seat` と `move_seat` だけを使い、どの状態を数えるか・書く前に何を照らすかはレーンが決める。リレー（`domains/relay`）の起動と停止の経路は変えず、質問のファイル（`question.json`）に質問の区分を 1 項目足すだけである。承認ゲート（`progress/gate`）は、リリース承認のリクエストに質問の id を足すだけである。
 
 ### 集約
 
@@ -101,9 +107,9 @@ stateDiagram-v2
 | `status` | `seated`（シートあり）・`vacating`（返却中）・`vacated`（返却済み）・`reseating`（取り直し中） |
 | `seq` | 最後の `row_seat` の番号。無ければ行の開始の番号。手はこの値を持ち、書く前に照らす |
 | `since` | 今のシートを得た時点。最後に `reseating` へ移った `row_seat` の番号、無ければ行の開始の番号 |
-| `wait` | 返した理由の待ちのキー（`held:<row_held の番号>` か `gate:<質問の id>`） |
+| `wait` | 最後に返した理由の待ちのキー（`held:<row_held の番号>` か `gate:<質問の id>`）。取り直した後も、次に返すまで持ち越す |
 | `request` | 承認ゲートで返したときの、計画のリクエストのキー |
-| `launch` | 取り直し中へ移した続きの手のキー |
+| `launch` | 最後に取り直し中へ移した続きの手のキー。起動の成否が決まった後も、次に取り直すまで持ち越す |
 | `cause` | 最後の `row_seat` の理由。同じ手の打ち直しが、確定した遷移の結果を作り直すときに読む |
 
 ### 状態と事象の表
@@ -113,7 +119,7 @@ stateDiagram-v2
 | # | 前 | 引き金 | 後 | 手（耐久ステップ） | 排他 | 書く前に照らす条件 | 失敗・中断のとき |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | T1 | シートあり | 観測の `seat_wait` が待ちの理由を返した | 返却中 | `Vacate`（`vacate_lane`） | `lock_plan` | `status == seated`・`seq` が同じ・`seat_wait` を記録だけで読み直して同じ待ちのキー | コミットの前の中断は何も残さず、次の観測が求め直す |
-| T2 | 返却中 | 一覧を読めて、そのレーンのラッパーが動いていない | 返却済み | `Vacate` の続きか `Settle`（`settle_seat`） | `lock_plan` | `status == vacating`・`seq` が同じ | 一覧を読めなければ書かない（数え続ける） |
+| T2 | 返却中 | 一覧を読めて、そのレーンのラッパーが動いていない | 返却済み | `Settle`（`settle_seat`）。`Vacate` がラッパーを止めた直後の続きでも書く | `lock_plan` | `status == vacating`・`seq` が同じ | 一覧を読めなければ書かない（数え続ける） |
 | T3 | 返却中 | 一覧で、そのレーンのラッパーが動いている | 返却中のまま（ラッパーを止める） | `Vacate` | なし（止めるのは排他の外） | — | 停止に失敗した回数は、今の「ラッパーを止める手」と同じく手のキーで数える。決まった回数に達したら `halt_failed` を 1 回知らせて打ち直さない（`final`）。行は数え続けるので上限は超えない |
 | T4 | 返却済み | 続きの手が当たり、上限の判定を通った | 取り直し中 | `Launch`（`launch_lane` の返却済みの分岐） | `admit.lock` → `lock_plan` | `status == vacated`・`seq` が同じ | 上限なら書かずに待つ（失敗に数えない） |
 | T5 | 取り直し中 | ラッパーの起動が成功した | シートあり | `Launch` | `admit.lock` の中の `lock_plan` | `status == reseating`・`seq` が同じ | コミットの前に中断したら、同じ手の打ち直しが T7 で決める。コミットの後・結果の保存の前なら、打ち直しは起動せずに結果だけを作り直す |
@@ -130,12 +136,19 @@ stateDiagram-v2
 | 返却済み | 数えない | T4（上限の判定を通す） | 出さない | 書かない | 同上 |
 | 取り直し中 | 数える | 出さない（`Settle` か打ち直しが先） | 出さない | 書く（起動した conductor の `next` が T5 のコミットより先に来ても止めない） | `RESUMING`。止まりにしない |
 
-**シートを返す理由（`seat_wait`）は、次の 2 つだけである。** どちらも、回答の後の next を待っていない（`awaiting_next` が偽）シートありの行に限る。
+**シートを返す理由（`seat_wait`）は、次の 2 つだけである。** どちらも、次の 3 つをすべて満たす行に限る。
+
+- シートありで、回答の後の next を待っていない（`awaiting_next` が偽）
+- 計画が中止されていない。中止の手で起動した conductor を、中止が終わる前に止めないためである
+- 今の待ちのキーが、`seat.wait`（最後に返した待ちのキー）と違う。取り直した行を、同じ待ちでもう一度返さないためである。中止や再開の指示で起動した後も同じである
+
 
 | 待ちのキー | 返す条件 |
 | --- | --- |
 | `held:<row_held の番号>` | 待ちの行（`holding`）で、待ったフェーズに実装を含み、待つ先が残る（待ちが解けていない）。確定仕様化だけの待ちでは返さない（要求仕様の起票者の推定 S3） |
-| `gate:<質問の id Q>` | スプリントが承認ゲートの質問 Q を待ち（観測が `ndf progress wait --timeout 0` の結果から読む）、Q のリクエストが計画に開いていて、`gate == Q` の `row_answered` が無い。リクエストは、リリース承認なら `kind == lane-release` で `gate == Q`・`sprint_state` が合うもの、ほかの承認ゲートならそのレーンの開いた `lane_question` である |
+| `gate:<質問の id Q>` | スプリントが承認ゲートの質問 Q を待ち（観測が `ndf progress wait --timeout 0` の結果から読む）、Q のリクエストが計画に開いていて、`gate == Q` の `row_answered` が無い。Q のリクエストは、本文の `gate` が Q のものだけである。リリース承認では `kind == lane-release` で `sprint_state` が合うもの、ほかの承認ゲートではそのレーンの `lane_question` である |
+
+**レーンの質問に Q を載せるのは、リクエストを開く `ndf lanes question` である。** 質問の hook は `question.json` に質問の区分（`metadata.source`）を足す。`ndf lanes question` は、区分が承認ゲート（`ndf-gate:1`・`ndf-gate:2`）のときに `ndf progress wait <スプリントの ID> --timeout 0` を打ち、返った質問の id（`metrics.gate.id`）をリクエストの本文の `gate` に載せる。区分が違う質問と、質問の id を読めない質問には `gate` を載せない。`gate` の無いリクエストでは行を返さない（数え続ける）。そのため、前の質問や承認ゲートでない質問のリクエストが開いたままでも、conductor が Q の質問を出す前には止めない。
 
 ### 不変条件
 
@@ -146,8 +159,17 @@ stateDiagram-v2
 | S3 | 1 つの行のシートの事象は、手が観測した `seq` と今の `seq` が同じときだけ書かれる | 全遷移の照らす条件（`move_seat`） | 書かずに `stale` を返す |
 | S4 | 返却中・返却済みの行は、実装のフェーズに入らない | フェーズに入る記録を書く関数（`enter_phase`・`begin_implementation`）が排他の中でシートの状態を読む | 書かず、呼び出し元には今の待ちを戻り値で返す |
 | S5 | 同じ行に同時に打たれる手は 1 つで、返却中・取り直し中の行には続きの手も再開の指示の起動し直しも出ない | `_launches`・`_recoveries` がシートの状態で手を選ぶ | 手を作らない |
-| S6 | 取り直しの手は、打ち直されても 2 本目のラッパーを起動せず、T5 の後の打ち直しでも起動済みの conductor を置き換えない | `launch_lane` は、取り直し中の行では T7 だけを行う。シートありの行でも、T4 が保存した起動のキーと `since` で同じ試行と分かれば結果だけを返す | 起動しない |
+| S6 | 取り直しの手は、打ち直されても 2 本目のラッパーを起動せず、T5 の後の打ち直しでも起動済みの conductor を置き換えない | `launch_lane` は、同じ試行の打ち直し（下の式）なら起動しない。取り直し中の行では T7 だけを行い、移り終えた行では結果だけを返す | 起動しない |
 | S7 | 承認ゲートの回答済みは質問の id で決まり、前の質問への回答で今の質問を回答済みと読まない | `seat_wait` が `row_answered.gate` を今の質問 Q と比べる | Q の回答が無ければ返す |
+
+**同じ試行の打ち直しと、期限の後の再試行は、手が持つ番号で見分ける。** 続きの手（`Launch`）は、返却済みの行から作るときに、観測した `seq` を `seat` に持つ。シートありの行から作る手の `seat` は 0 である。`seat` はキーに入れない。次の 3 つがすべて成り立てば、同じ試行の打ち直しである。
+
+```text
+手.seat > 0  かつ  行.seat.launch == 手.key  かつ  行.seat.since > 手.seat
+```
+
+- 中断した耐久ステップの回復は、同じ引数（同じ `seat`）で打ち直すので、この式が成り立つ。行がシートありか返却済みへ移り終えていれば、最後の `cause` から結果を作り直して返す（`launched`・`present` は成功、`launch_failed`・`absent` は失敗、`refused` は上限の待ち）
+- conductor が `next` の前に落ちた後の再試行は、期限の後の観測がシートありの行から新しく作る手で、`seat` が 0 である。式は成り立たないので、今のとおり置き換えて起動する
 
 ### ドメインイベント
 
@@ -170,6 +192,7 @@ T6・T7 の `vacated` は、E3 を取り消して E2 の後の状態へ戻す。
 | シートを返す理由（`seat_wait`。新設） | 返す理由を 1 つの純粋な関数で決める。観測と書く前の読み直しが同じ関数を読む | `lane/rules.py` |
 | シートの遷移の書き込み（`move_seat`。新設） | 表の遷移を、照らす条件つきで 1 トランザクションで書く | `lane/__init__.py` |
 | 回答の記録（`record_answer`・`ndf lanes answered --gate`） | 回答に質問の id を載せる | `lane/__init__.py`・`plan/cli.py` |
+| レーンの質問のリクエスト（`write_question`・`ndf lanes question`・`ask_request`） | 質問の区分を残し、承認ゲートの質問のリクエストに質問の id（`gate`）を載せる | `domains/relay/signals.py`・`plan/cli.py`・`plan/__init__.py` |
 | リリース承認のリクエスト（`_request_fields`） | リクエストに質問の id（`gate`）を載せる | `gate/release.py` |
 | 数える行の規則（`lanes_of`・`held_seats`） | `LaneRow.counted` の行を持つレーンを数える | `lane/machine.py` |
 | 生死の判定（`judge`・`judge_lanes`） | シートの状態で生死を読み、返却中・取り直し中の行があれば一覧を読む | `lane/liveness.py` |
@@ -185,13 +208,28 @@ T6・T7 の `vacated` は、E3 を取り消して E2 の後の状態へ戻す。
 | 中身 | 値 |
 | --- | --- |
 | `status` | 移った後の状態 |
-| `cause` | `held`・`gate`・`stopped`・`absent`・`admitted`・`launched`・`launch_failed`・`refused`・`present` |
+| `cause` | 下の表の 9 つの値 |
 | `wait`・`request`・`launch` | 「集約」の同じ名前の値 |
 
+| `cause` | 書く遷移 | 意味 |
+| --- | --- | --- |
+| `held` | T1 | 実装の待ちで返し始めた |
+| `gate` | T1 | 承認ゲートの回答の待ちで返し始めた |
+| `stopped` | T2（`Vacate`） | ラッパーを止め、動いていないと確かめた |
+| `absent` | T2（`Settle`）・T7 | 観測した時点でラッパーが動いていなかった |
+| `admitted` | T4 | 上限の判定を通り、取り直し始めた |
+| `launched` | T5 | 起動に成功した |
+| `present` | T6（動いていた場合）・T7 | 起動の成功は返っていないが、一覧でラッパーが動いていた |
+| `launch_failed` | T6 | 起動に失敗し、ラッパーが動いていなかった |
+| `refused` | T6 | リレーハブが上限で断り、ラッパーが動いていなかった |
+
+- **質問のファイル `question.json`** に `source`（質問の区分）を足す。**レーンの質問のリクエスト**の中身に `gate`（質問の id）を足す。区分が承認ゲートのときだけ載る
 - **事象 `row_answered`** の中身に `gate`（質問の id）を足す。`--gate` を渡したときだけ載る
 - **リリース承認のリクエスト**の中身に `gate`（質問の id）を足す
 - **`LaneRow.seat`** は「集約」の 7 つの値で、次のように畳み込む。`row_seat` の無い行は `seated` で、`seq` と `since` は行の開始の番号である
-  - `status`・`seq`・`wait`・`request`・`launch`・`cause`: 最後の `row_seat` から
+  - `status`・`seq`・`cause`: 最後の `row_seat` から
+  - `wait`・`request`: 最後に `vacating` へ移した `row_seat` から（次の T1 まで持ち越す）
+  - `launch`: 最後の `reseating` の `row_seat` から（次の T4 まで持ち越す）
   - `since`: 最後の `reseating` の番号から
 - **`LaneRow.answered_gates`** は、`gate` を持つ `row_answered` の質問の id の集合である
 - **`LaneRow.counted`** は `state == running and seat.status != vacated` である
@@ -200,8 +238,11 @@ T6・T7 の `vacated` は、E3 を取り消して E2 の後の状態へ戻す。
 | 項目 | どの行か | 組の中身 |
 | --- | --- | --- |
 | `seats` | 実行中のスプリントの行 | （レーン, 行, スプリント, `status`, `seq`） |
-| `vacates` | T1 か T2・T3 を打つ行 | （レーン, 行, スプリント, `seq`, `wait`, `request`） |
-| `settles` | 起動の手を打っていないときに観測が見つけた取り直し中の行 | （レーン, 行, スプリント, `seq`） |
+| `vacates` | T1 を打つ行（`seat_wait` が理由を返すシートありの行）と、T3 を打つ行（一覧でラッパーが動いている返却中の行） | （レーン, 行, スプリント, `seq`, `wait`, `request`） |
+| `settles` | 一覧を読めてラッパーが動いていない返却中の行（T2）と、起動の手を打っていないときに観測が見つけた取り直し中の行（T7） | （レーン, 行, スプリント, `seq`） |
+
+- `Vacate` のキーは `vacate:<レーン>/<行>:<待ちのキー>`、`Settle` のキーは `settle:<レーン>/<行>:<seq>` である。`Vacate` の停止の失敗が尽きて打ち切られた後でも、人がラッパーを止めれば、行は `settles` に載り、別のキーの `Settle` が T2 を書く。`Settle` は打ち切らない
+- 続きの手（`Launch`）に `seat`（返却済みの行から作る手は観測した `seq`、ほかは 0）を足す
 
 - 時系列の扱い: シートの状態は追記だけの事象から導き、今の値は最新の `row_seat` から引く。上書きしない
 - 移行: 無い。`row_seat` の無い動いている行は、入れた後の最初の観測からシートありとして扱う
@@ -213,6 +254,7 @@ T6・T7 の `vacated` は、E3 を取り消して E2 の後の状態へ戻す。
 | --- | --- | --- |
 | `contracts/workflow/progress.json` | 事象 `row_seat`（`level: lane`・書き込み元 `workflow`・`scope: row`・`from: running`）を足す | 足すだけ |
 | `ndf lanes answered <ID> --answer <回答>` | `--gate <質問の id>`（文字列・任意）を足す。渡すと `row_answered` に `gate` が載る。出力と失敗の形は変えない | 省いても今のとおり動く。その回答は今の質問に結ばれないが、回答の後の next は出るので、返却済みの行も T4 で取り直す |
+| `ndf lanes question`・`question.json` | `question.json` に `source` を足す。`ndf lanes question` は、承認ゲートの質問ならリクエストに `gate` を載せる。引数と出力は変えない | 足すだけ。`source` の無い `question.json` には `gate` を載せない |
 | `ndf lanes status` | 行の項目に `seat`（`status` と、返却中・返却済みなら `wait`）を足す | 足すだけ |
 | 手順書 `skills/development-workflow/references/parallel.md` | 承認ゲートの回答とリリース承認の回答の手順で、`ndf lanes answered` に `--gate` を添える。値は、設計承認などでは `ndf answer` に渡した質問の id、リリース承認ではリクエストの `gate` | — |
 
@@ -243,6 +285,7 @@ flowchart TD
   EP["フェーズに入る記録<br>（enter_phase・begin_implementation）"] --> SE
   RA["回答の記録<br>（ndf lanes answered --gate）"] --> SW
   RQ["リリース承認のリクエスト<br>（_request_fields）"] --> SW
+  LQ["レーンの質問のリクエスト<br>（ndf lanes question）"] --> SW
   PS["計画の状態<br>（ndf lanes status）"] --> SE
 ```
 
@@ -282,9 +325,9 @@ sequenceDiagram
 | 止めた後・T2 の前 | 返却中 | 数える | 次の観測か打ち直しが一覧を読み、T2 |
 | T4 の後・起動の前 | 取り直し中 | 数える | 打ち直しは保存した起動のキーで同じ手と確かめ、`Settle` は番号で照らす。どちらも一覧を読み、動いていなければ T7 で返却済み、次の観測で T4 から |
 | 起動の後・T5 の前 | 取り直し中 | 数える | 同上で、動いていれば T7 でシートあり |
-| T5 の後・耐久ステップの結果の保存の前 | シートあり | 数える | 打ち直しは、保存した起動のキーと `since` で同じ試行と分かり、起動せずに成功の結果を作り直す |
+| T5 の後・耐久ステップの結果の保存の前 | シートあり | 数える | 回復の打ち直しは同じ `seat` を持つので、同じ試行の式が成り立ち、起動せずに成功の結果を作り直す |
 | 起動の結果が失敗（起動の確かめの失敗・応答待ちの切れ） | 取り直し中 | 数える | 同じ手が一覧を読み、動いていればシートあり、動いていなければ T6 で返却済み。一覧を読めなければ取り直し中のまま、次の観測の `Settle` が決める |
-| T5 の後・`next` の前に conductor が落ちた | シートあり | 数える | 続きの手が同じキーで候補に残り、期限の後に今の `_expire_launched` が失敗の 1 回として数えて、置き換えで打ち直す（#4088 の 2） |
+| T5 の後・`next` の前に conductor が落ちた | シートあり | 数える | 続きの手が同じキーで候補に残り、期限の後に今の `_expire_launched` が失敗の 1 回として数える。次の手はシートありの行から作るので `seat` が 0 で、置き換えて打ち直す（#4088 の 2） |
 | ラッパーの一覧を読めない | どの状態でも変わらない | 返却済み以外は数える | 読めた次の観測で続く |
 
 ## 決定の記録
@@ -296,8 +339,12 @@ sequenceDiagram
   - `vacated` へは、一覧でラッパーが動いていないと確かめたときだけ移る（S1）
   - `vacated` から出るのは、起動の排他の中で上限の判定を通ったときだけである（S2）
   - 数える規則は `LaneRow.counted` の 1 か所にある（#4085 の 1）。起動の許可・ハブへ渡す名前の一覧（#4044 の `ndf lanes seats` も）・計画の索引の後始末（#4051）が同じ規則を読む
-- 採らなかった案: 事象 4 種と番号の比べで表す（#4050 の詳細設計の旧版。7 つの性質が手ごとに別の組み合わせで読まれ、組み合わせの抜けが穴になる形だった。#4085 の 1 は、待ちの行を一律に除いた規則と、取り直しの組み合わせの抜けだった）
+- 採らなかった案: 事象 4 種と番号の比べで表す（#4050 の詳細設計の旧版。行の性質を `parked`・`stop_pending`・`seat_progressed` ほか 7 つ、事象の番号の比べから導いていた。手ごとに別の組み合わせで読むので、組み合わせの抜けが穴になる形だった。#4085 の 1 は、待ちの行を一律に除いた規則と、取り直しの組み合わせの抜けだった）
 - 採らなかった案: 返すと決めた時点で数えなくする（止める前・止められないときに動いているラッパーを数え落とし、上限を超えて起動する）
+- **返す時点**: 待ちを見つけた最初の観測で返す。空きを待つレーンがあるかは見ない
+  - 費用: 待ち 1 回につき、停止が 1 回増える。conductor の起動と読み直しの回数は増えない。今も、待ちが解けた行と回答の後の next は、動いているラッパーを置き換えて新しい conductor を起動する（`launch_lane`）。中止も同じである
+  - 採らなかった案: 空きを待つ作業があるときだけ返す（別の計画の待ちは、その計画の観測からは見えない。マシン全体の待ちを記録する仕組みが新しく要る）
+  - 採らなかった案: 決まった時間が過ぎてから返す（起動の回数は減らないのに、新しい定数が要り、その間スロットが空かない）
 - **代償**: 返却中の間（止まるのを確かめるまでの数十秒）は、待つ行もスロットを使う。ラッパーの一覧を読めない間は、返却が進まない
 - 根拠: Value 8「データ構造は正規化を既定にし、同じ事実を 2 か所に持たない」・Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」（MVV バージョン 11）。PRD1・PRD2
 
@@ -317,11 +364,11 @@ sequenceDiagram
   - **手とキー**: 回答の後の next・待ちが解けた行の起動し直し・中止・再開の指示の起動し直しで、キーも同じにする。返却済みなら上限の判定を通して T4〜T6、シートありなら今の置き換えである
   - **世代を入れない**: キーは回答か待ちの記録の番号だけで決まり、シートを返したかで変わらない。そのため、取り直した直後の観測で同じ回答の手が別のキーで出ない
   - **失敗の扱い**: 失敗の数え方・起動したまま待つ手の期限・打ち切りの知らせは今の `_expire_launched`・`_fail` のまま、キーで数える。取り直した conductor が `next` の前に落ちたときも、続きの手が候補に残り、期限の後に失敗として数えて置き換えで打ち直す（#4088 の 2）
-  - **打ち直し**: 取り直しの手の打ち直しは、T4 が行に保存した起動のキーと `since` で同じ試行かを見分ける。同じ試行なら T7 で確かめるか結果だけを作り直し、2 本目の起動も起動済みの conductor の置き換えもしない（S6）
-  - **返し直し**: 同じ待ちのまま返し直すことは起きない。T1 は新しい待ちの記録か未回答の質問を要し、続きの手が残る行を返さないので、世代が無くてもキーが詰まらない
+  - **打ち直し**: 取り直しの手の打ち直しは、手が持つ `seat` と、行に保存した起動のキーと `since` で同じ試行かを見分ける（不変条件の後の式）。同じ試行なら T7 で確かめるか結果だけを作り直し、2 本目の起動も起動済みの conductor の置き換えもしない（S6）
+  - **返し直し**: 同じ待ちのまま返し直すことは起きない。`seat_wait` は、最後に返した待ちのキー（`seat.wait`）と同じ待ち・中止した計画の行・続きの手が残る行を返さないので、世代が無くてもキーが詰まらない
 - 採らなかった案: 起動のキーにシートの世代を入れ、失敗のキーを別に持つ（#4050 の詳細設計の旧版。式が手順と関数で食い違い、取り直した直後に同じ回答を別のキーで起動して conductor を置き換える形だった）
 - 採らなかった案: 取り直した行のラッパーが消えたのを見てシートを返し直す（起動の途中の行と見分けるには、起動の排他の中の読み直しが要る。対象が 1 レーンだけの計画では一覧が読まれない形だった。#4088 の 2）
-- **代償**: 取り直した conductor が `next` の前に落ちると、期限（`parallel-run.launch` の秒）の間はシートを使ったまま待つ。今の回答の後の next と同じ待ちである
+- **代償**: 取り直した conductor が `next` の前に落ちると、期限（`parallel-run.launch` の秒）の間はシートを使ったまま待つ。今の回答の後の next と同じ待ちである。中止や再開の指示で取り直した行は、同じ待ちが続いてもシートを返さない
 - 根拠: Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」・Value 3「判断の要らない手順は仕組みが進めるので、結果が実行ごとにばらつかない」（MVV バージョン 11）
 
 ### 決定 4: 起動の失敗でシートを残さないため、取り直しの失敗は返した理由の条件を照らさずに返却済みへ戻す
@@ -340,11 +387,12 @@ sequenceDiagram
 ### 決定 5: 続けて承認を待つ行もシートを返すため、承認の回答を番号でなく質問の id で結ぶ
 
 - **質問**: 承認ゲートの回答を待つ行が回答済みかを、何で決めるか（#4085 の 2）
-- **選んだ案**: `ndf lanes answered` に `--gate <質問の id>` を足し、`row_answered` に質問の id を載せる。リリース承認のリクエストにも質問の id（`gate`）を載せる。`seat_wait` が `gate:<Q>` を返すのは、スプリントが今待つ質問 Q のリクエストが計画に開いていて、`gate == Q` の `row_answered` が無いときである（「状態と事象の表」の後の表）。同じシートの間に設計承認を受けた後でリリース承認を待っても、前の回答は Q と違う id なので、今の質問を回答済みと読まない（S7）
+- **選んだ案**: `ndf lanes answered` に `--gate <質問の id>` を足し、`row_answered` に質問の id を載せる。リリース承認のリクエストと、承認ゲートのレーンの質問のリクエストにも質問の id（`gate`）を載せる。`seat_wait` が `gate:<Q>` を返すのは、スプリントが今待つ質問 Q のリクエストが計画に開いていて、`gate == Q` の `row_answered` が無いときである（「状態と事象の表」の後の表）。同じシートの間に設計承認を受けた後でリリース承認を待っても、前の回答は Q と違う id なので、今の質問を回答済みと読まない（S7）
 - 採らなかった案: 回答の番号と、シートを得た番号を比べる（#4050 の詳細設計の旧版。同じシートの間に設計承認を受けた後でリリース承認を待つと、前の回答で今のゲートまで回答済みと読む形だった）
 - 採らなかった案: リクエストが閉じたかだけで決める（レーンの質問のリクエストは、オーガナイザーが回答とは別の操作で閉じるので、回答の時点と揃わない）
 - 採らなかった案: リリース承認のリクエストの ID の文字列から質問の id を切り出す（提示の識別子が後ろに付く形に依存し、形が変わると黙って外れる）
-- **代償**: `--gate` を付けずに回答すると、その回答は今の質問に結ばれない。回答の後の next は `--gate` の有無によらず出るので、続きは止まらない
+- 採らなかった案: レーンの質問は「そのレーンの開いた `lane_question` がある」で足りるとする（リクエストはオーガナイザーが回答とは別の操作で閉じるので、前の質問や承認ゲートでない質問のリクエストが残る。Q の質問を出す前の conductor を止め、承認が誰にも問われなくなる）
+- **代償**: `--gate` を付けずに回答すると、その回答は今の質問に結ばれない。回答の後の next は `--gate` の有無によらず出るので、続きは止まらない。同じ行がもう一度シートを返すこともない。next を待つ間は返さず、next の後はスプリントが Q を待たず、一度返した待ちは `seat.wait` で除くからである。承認ゲートの質問のたびに、`ndf lanes question` が `ndf progress wait` を 1 回打つ
 - 根拠: Value 8「業務の規則は、コードだけでなくデータの制約（スキーマ・型・データベースの制約）でも守られる」（MVV バージョン 11）
 
 ### 決定 6: 止められないラッパーを数え落とさないため、返却の取り消しを持たず、返却中のまま数えて人へ戻す
@@ -376,7 +424,7 @@ sequenceDiagram
 
 - **質問**: 返却済みへ移す前の「ラッパーがもう起きない」の確かめを、この課題でどこまで持つか
 - **選んだ案**: この課題は、一覧を読めてラッパーが動いていないことだけで T2・T6・T7 を書く
-  - 排他は `lock_plan` だけにし、リレーのコード（`src/ndf/domains/relay/`）は変えない
+  - 排他は `lock_plan` だけにし、リレーの起動と停止のコードは変えない（`src/ndf/domains/relay/` で変えるのは、質問のファイルに区分を足す `signals.py` だけである）
   - 起動の途中のラッパーを一覧に載せて見分けることと、手動の再起動と起動の許可を前後に並べることは、#4103 の設計（起動の券と起動の目印。[issue-4103-design.md](./issue-4103-design.md)）が持つ。#4103 は T2・T6・T7 の条件を「動いても起動の途中でもない」に置き換える
   - 実装の順は #4044 → この課題 → #4103 である（#4103 の設計がこの課題の 4 つの状態の上に乗るため）
 - 採らなかった案: ハブの排他の中で溜まった起動の要求を処理してから一覧を読み、tmux のセッションの有無も読む（#4091 の前の設計。3 ラウンドの cross-review で毎回新しい経路の穴が出て、#4103 の設計が別の仕組みで置き換えた）
@@ -407,7 +455,7 @@ sequenceDiagram
   - #4044・#4051 は `machine.py` の索引の関数を触る。この課題は `lanes_of`・`held_seats` の数える行（`counted`）だけを変えるので、ファイルの上では順を問わない。後から入る側が rebase する
   - #4103 は `machine.py`・`liveness.py`・`lane/launch.py` を触る。後から入る #4103 が rebase し、T2・T6・T7 の条件を置き換える
 - **変えない規則**: 始めてよいレーンを選ぶ規則（`wakeable_lanes`）の「`after` の起点に未着手の行が残るレーンは、空きが 2 以上の観測でだけ返す」は変えない。シートを返すようになっても、この規則は上限を超えない側にあり、緩めると待ちの組み合わせの検討が新しく要る
-- **中継の分離（#4171）との関係**: #4091 の本文には、2026-11-22 の利用者の決定として、シートの返却の系統を #4171 の設計でまとめて扱うまで保留する記述がある。この設計は、リレーのコードとハブの約束を変えない形（決定 8・9）で、#4171 の分離の設計を先取りしない
+- **中継の分離（#4171）との関係**: #4091 の本文には、2026-11-22 の利用者の決定として、シートの返却の系統を #4171 の設計でまとめて扱うまで保留する記述がある。この設計は、リレーの起動と停止のコードとハブの約束を変えない形（決定 8・9）で、#4171 の分離の設計を先取りしない。ただし、保留が解けたことにはならない（「実装の前に承認で確かめること」）
 
 ### 代表のリポジトリでの振る舞い
 
@@ -430,13 +478,25 @@ sequenceDiagram
 | シートを返す | 実装の待ちか承認ゲートの回答の待ちの行のラッパーを止め、止まったと一覧で確かめた後に、マシン全体の稼働中の数から外すこと | 追加（`ndf-parallel`） |
 | シートを取り直す | シートを返した行を、行を始める起動と同じく上限の判定を通して起動し直すこと。上限なら待つ | 追加（`ndf-parallel`） |
 
+次は今ある語で、この文書を読むのに要るものを挙げる。
+
+| 語 | 意味 |
+| --- | --- |
+| conductor | レーンのラッパーの中で動き、スプリントの工程を進める Claude のセッション |
+| オーガナイザー | 並列開発計画全体を受け持つセッション。レーンの質問と承認を利用者へ問い、回答をレーンへ届ける |
+| `next` | `ndf progress next`。conductor がスプリントを次の工程へ進めるコマンドである。回答の後や待ちが解けた後に、これを打たせる入力で conductor を起動し直すのが「回答の後の next」などの続きの手 |
+| リレー（中継） | claude をラッパーで包んで起動・停止する仕組み。コードは `domains/relay` |
+| リレーハブ | ラッパーの起動の要求を受けて処理し、上限を判定するプロセス |
+| 計画の索引 | マシンの状態の保存先にある、動いている計画の一覧。マシン全体の数を数えるときに、ほかの計画を見つけるために読む |
+| `wakeable_lanes` の `after` の規則 | `wakeable_lanes` は始めてよい行を選ぶ関数、`after` は「このレーンは、指したレーンの後に始める」という順の指定である |
+
 ## テスト設計
 
 受け入れ条件は `<課題>-<番号>` で指す（#4085 の 1〜3 は #4091 の 3・4 と同じ振る舞いを縛る）。
 
 | 受け入れ条件・不変条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
-| #4091-1・S1 | 実装の待ちの行と、設計承認・リリース承認のリクエストが開いた行が T1 → T3 → T2 で返却済みになり、`count` に入らず、`judge` が `HELD`・`WAITING_ANSWER` を返して止まりを知らせない。リクエストが載る前・確定仕様化だけの待ち・開発ループの行では T1 を打たない | `vacated` 以外を数えから外すと、リクエストを照らさずに返すと、一覧に `registered: true, running: false` の行が載るだけで動いていると読むと落ちる |
+| #4091-1・S1 | 実装の待ちの行と、設計承認・リリース承認のリクエストが開いた行が T1 → T3 → T2 で返却済みになり、`count` に入らず、`judge` が `HELD`・`WAITING_ANSWER` を返して止まりを知らせない。リクエストが載る前・前の質問や承認ゲートでない質問のリクエストだけが開く間・確定仕様化だけの待ち・開発ループの行・中止した計画・取り直した後の同じ待ちでは T1 を打たない | `vacated` 以外を数えから外すと、リクエストを照らさずに返すと、一覧に `registered: true, running: false` の行が載るだけで動いていると読むと落ちる |
 | #4091-2・S2 | 上限 1 で、返却済みの行に回答が載り、別の計画の行が動いていると T4 を書かずに待ち、空いたら T4・T5 で起動する。同じ回答で 2 回起動しない。起動が続けて失敗すると、`parallel-run.launch` の回数で `launch_failed` を 1 回知らせる | 上限を読まずに起動すると、キーに世代を入れて取り直しの直後に別のキーの手が出ると落ちる |
 | #4091-2 | シートありの行の続きの手（待ちが解けた行の起動し直し・回答の後の next）は、上限 1 をその行自身が使っていても待たずに置き換えで起動し、上限の判定を通るのは返却済みの行の手だけである | シートありの行の続きの手に上限を読ませると落ちる |
 | #4091-3・#4085-1・#4085-3・S3・S6 | 「落ちた場所ごとの続き方」の 9 行を 1 つずつ、耐久ステップをその位置で止めて打ち直すか次の観測を回して確かめる。どの時点でも、別の計画の起動の許可が数える本数が上限を超えない。取り直した直後にラッパーだけが落ちても、別の計画が上限を超えて起動しない | 返却を書いた時点で数えなくすると、取り直し中を数えないと、取り直し中の打ち直しで 2 回起動すると、T5 の後の打ち直しで置き換えると、起動の失敗ですぐ返却済みにすると、`row_seat` を書いた後・止める前の中断で停止を見送ると落ちる |
@@ -466,8 +526,10 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4091 | 実装する | — | `plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/gate/release.py`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`docs/specifications/ndf-parallel-machine-plan-limit.md`、`docs/specifications/ndf-parallel-plan-phases-and-idle-list.md`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_lane_machine.py`、`plugins/ndf/tests/progress/test_lane_liveness.py`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_run_recovery.py`、`plugins/ndf/tests/progress/test_run_hold.py`、`plugins/ndf/tests/progress/test_plan_run_seat.py`（新設） |
+| #4091 | 実装する | — | `plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/gate/release.py`、`plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`docs/specifications/ndf-parallel-machine-plan-limit.md`、`docs/specifications/ndf-parallel-plan-phases-and-idle-list.md`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_lane_machine.py`、`plugins/ndf/tests/progress/test_lane_liveness.py`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_run_recovery.py`、`plugins/ndf/tests/progress/test_run_hold.py`、`plugins/ndf/tests/progress/test_plan_run_seat.py`（新設）、`issues/issue-4091-design-detail.md`、`issues/issue-4091-4085-plan.md` |
 | #4085 | マージする | #4091 | （1 点目は決定 1、2 点目は決定 5、3 点目は決定 2） |
+
+**詳細設計と実装計画は、この版の設計に合わせて書き直してから使う。** [issue-4091-design-detail.md](./issue-4091-design-detail.md) と [issue-4091-4085-plan.md](./issue-4091-4085-plan.md)（単位のファイルを含む）は前の版の設計のままで、この文書と食い違う。書き直しは、この設計の承認の後、実装の前の詳細設計と実装計画の工程で行う。
 
 ## 未確認のまま残ること
 
