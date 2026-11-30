@@ -258,8 +258,8 @@ def _ingest_pending(run: _Run) -> None:
     last = store.last_round(run.data)
     pending = store.pending_fix_result(run.cfg.state_dir, run.ref)
     gate = fixgate_decide.require_fix_for_changes(len(rounds), last.get("verdict"), last.get("fix"), str(pending) if pending else None)
-    if gate.kind == fixgate_decide.STOP and rd.LAST not in last:
-        # この設計で回したラウンド（`last` を持つ）は、修正担当の途中で止まったものとして再開する（#4850 の決定 2）
+    if gate.kind == fixgate_decide.STOP and rd.LAST not in last and rd.KIND not in last:
+        # この設計で回したか移したラウンド（`last` か `kind` を持つ）は、修正担当の途中で止まったものとして再開する（#4850 の決定 2・13）
         raise DriveStopped("work_stopped", str(gate.reason))
     if gate.kind == fixgate_decide.INGEST and pending is not None:
         try:

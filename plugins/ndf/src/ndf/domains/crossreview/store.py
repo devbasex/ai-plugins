@@ -13,6 +13,9 @@ PR を巻き直す（閉じて新しい番号で出し直す）と、状態フ�
 保存先は PR ごとに 1 つ（#4850 の決定 1）: 保存先の表の行 `cross-review-state` の下の `<所有者>/<リポジトリ>/pr-<元の番号>/`。
 今の番号から元の番号は、番号の対応のファイル `aliases/pr-<今の番号>.json` で引く（ほかの PR の状態ファイルは開かない）。
 同じ PR の状態を読んでから書き換えるまでの処理は、入り口で `state_lock` を取って 1 つにする（不変条件 I6）。
+
+既定の配置では、状態ファイルの無い PR は 11.0.54 までの保存先（プランの作業場所の下の `progress-work/`）の状態ファイルからも元の
+番号を引き（移すのは `migration`。決定 13）、`run` の始めに古い保存先を消す（`sweep`。決定 1）。
 """
 
 from __future__ import annotations
@@ -21,13 +24,17 @@ import contextlib
 import fcntl
 import json
 import os
+import re
+import shutil
+import subprocess
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Mapping
-from datetime import datetime, timezone
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
+from ndf import identity
 from ndf.contracts import facts, limits
 from ndf.domains.crossreview import repo
 
@@ -41,6 +48,10 @@ LOCK_NAME = "locks/pr-{pr}.lock"
 STATE_LOCK = "cross-review.state-lock"
 LOCK_POLL = 0.5
 RELOCK_ATTEMPTS = 3
+# 古い保存先を残す日数の方針の名前と、PR の状態を照会した日時を書く保存先の中のファイル
+KEEP_DAYS = "cross-review.state-keep-days"
+SWEPT_NAME = "swept.json"
+SWEPT_AT = "checked_at"
 # 進みを復元できない状態ファイルを退避する名前に足す語（`<元の名前の幹>-broken-<時刻>.json`）
 BROKEN_MARK = "-broken-"
 # 状態ファイルのキー
@@ -95,10 +106,13 @@ class LockMisuse(Exception):
 
 class Layout(NamedTuple):
     """状態の保存先の配置。`base` は既定の配置なら `<根>/<所有者>/<リポジトリ>`、`--state-dir` の配置ならその値。
-    `explicit` が真なら、PR の保存先はどの番号でも `base` そのもの。"""
+    `explicit` が真なら、PR の保存先はどの番号でも `base` そのもの。`main`（メインディレクトリ）と `slug`（小文字の
+    `<所有者>/<リポジトリ>`）は既定の配置だけが持ち、11.0.54 までの状態を探すときと掃除が使う。"""
 
     base: Path
     explicit: bool
+    main: Optional[Path] = None
+    slug: str = ""
 
     def pr_dir(self, pr: int) -> Path:
         return self.base if self.explicit else self.base / PR_DIR.format(pr=pr)
@@ -185,8 +199,9 @@ def layout_for(state_dir: Optional[Path], repo_slug: str, main: Path) -> Layout:
     指しうる形なら `repo.RepoUnresolved`。"""
     if state_dir is not None:
         return Layout(state_dir, True)
-    owner, _, name = repo.require_valid(repo_slug, "対象").lower().partition("/")
-    return Layout(main / facts.value("locations", "cross-review-state", "path") / owner / name, False)
+    slug = repo.require_valid(repo_slug, "対象").lower()
+    owner, _, name = slug.partition("/")
+    return Layout(main / facts.value("locations", "cross-review-state", "path") / owner / name, False, main, slug)
 
 
 def _contents(path: Path, what: str) -> Optional[bytes]:
@@ -216,9 +231,79 @@ def _alias(layout: Layout, pr: int, notes: Optional[list[str]]) -> Optional[dict
     return found
 
 
+# --- 11.0.54 までの状態ファイルを探す（#4850 の決定 13。移すのは `migration`） ---------------------------
+
+
+class Candidate(NamedTuple):
+    """11.0.54 までの状態ファイルの 1 つ。"""
+
+    path: Path
+    data: dict[str, Any]
+    mtime: float
+
+    @property
+    def ref(self) -> StateRef:
+        origin = self.data.get(ORIGIN_KEY)
+        current = self.data.get(CURRENT_KEY, origin)  # noqa: NDF502 ファイル: 巻き直していなければ今の番号は元の番号
+        return StateRef(origin if type(origin) is int else 0, current if type(current) is int else 0, self.path)
+
+
+def plan_work_dirs(layout: Layout) -> Optional[Path]:
+    """11.0.54 までの状態を探すディレクトリ（プランの作業場所の根）。`--state-dir` の配置か、git の外か、無ければ None。"""
+    if layout.explicit or layout.main is None:
+        return None
+    # 進行の読み込みは重いので、移す元を探すときだけ読む
+    from ndf.core import durable
+    from ndf.progress import run_view
+
+    try:
+        root = durable.store_root(identity.load().name, layout.main)
+    except (OSError, subprocess.CalledProcessError):  # noqa: NDF401 外部コマンド: git の外には移す元が無い
+        return None
+    found = run_view.work_root(root, "").parent
+    return found if found.is_dir() else None
+
+
+def legacy_candidates(layout: Layout, paths: Iterable[Path], notes: Optional[list[str]] = None) -> list[Candidate]:
+    """読めて、対象のリポジトリが配置と同じ候補。読めないファイルは注意に載せて外す。"""
+    found = []
+    for path in sorted(paths):
+        try:
+            data, mtime = read_object(path), path.stat().st_mtime
+        except (StateBroken, OSError) as exc:
+            if notes is not None:
+                notes.append(f"11.0.54 までの状態ファイル {path} を読めないので移さない: {exc}")
+            continue
+        slug = repo_of(data)
+        if slug is not None and slug.lower() == layout.slug:
+            found.append(Candidate(path, data, mtime))
+    return found
+
+
+def _file_matches(path: Path, needle: re.Pattern[bytes]) -> bool:
+    """ファイルの中身に `needle` があるか。読めないファイルは候補にしない。"""
+    try:
+        return needle.search(path.read_bytes()) is not None
+    except OSError:  # noqa: NDF401 ファイル: 読めないファイルは候補にしない
+        return False
+
+
+def _legacy_origin(layout: Layout, pr: int) -> int:
+    """11.0.54 までの状態ファイルから引いた元の番号。当たらなければ渡された番号。名前の当たらないときだけ、今の番号が
+    渡された番号のファイル（巻き直した PR）を中身の文字列で絞ってから読む。"""
+    root = plan_work_dirs(layout)
+    if root is None or legacy_candidates(layout, root.rglob(STATE_NAME.format(pr=pr))):
+        return pr
+    needle = re.compile(rb'"%s"\s*:\s*%d\b' % (CURRENT_KEY.encode(), pr))
+    rewound = [path for path in root.rglob(STATE_NAME.format(pr="*")) if _file_matches(path, needle)]
+    found = [c for c in legacy_candidates(layout, rewound) if c.data.get(CURRENT_KEY) == pr and c.ref.origin_pr]
+    return max(found, key=lambda c: c.mtime).ref.origin_pr if found else pr
+
+
 def resolve(layout: Layout, pr: int, notes: Optional[list[str]] = None) -> StateRef:
     """渡された番号から元の番号の状態ファイルを決める（ロックは取らない）。今の番号は渡された番号を仮に置く（確かな値は
-    `open_state` が状態ファイルから読む）。読むのは渡された番号の対応のファイル 1 つだけで、ほかの PR の状態ファイルは開かない。"""
+    `open_state` が状態ファイルから読む）。読むのは渡された番号の対応のファイル 1 つだけで、ほかの PR の状態ファイルは開かない。
+    どちらにも当たらなければ、11.0.54 までの状態ファイルから元の番号を引く（まだ無いパスを返し、`open_state` が移す）。"""
     own = layout.pr_dir(pr) / STATE_NAME.format(pr=pr)
     if own.is_file():
         return StateRef(pr, pr, own)
@@ -228,7 +313,8 @@ def resolve(layout: Layout, pr: int, notes: Optional[list[str]] = None) -> State
         target = layout.pr_dir(origin) / STATE_NAME.format(pr=origin)
         if target.is_file():
             return StateRef(origin, pr, target)
-    return StateRef(pr, pr, own)
+    origin = _legacy_origin(layout, pr)
+    return StateRef(origin, pr, layout.pr_dir(origin) / STATE_NAME.format(pr=origin))
 
 
 # このプロセスが持っている状態のロックのファイル（同じロックを自分で待たない）
@@ -373,6 +459,92 @@ def open_state(held: Held, layout: Layout, pr: int) -> Opened:
             write_locked(held, ref, data)
             notes.append(f"PR #{ref.origin_pr} の今の番号の更新が途中で止まっていたので、今の番号を #{pr} に直した")
     return Opened(_ref_of(ref.path, data, ref.origin_pr), data, tuple(notes))
+
+
+# --- 古い保存先の掃除（#4850 の決定 1） -----------------------------------------------------
+
+
+def _recent(value: Optional[float], now: datetime, keep: timedelta) -> bool:
+    return value is not None and now.timestamp() - value <= keep.total_seconds()
+
+
+def _updated(directory: Path) -> float:
+    """保存先の最後の更新の時刻（照会の記録は数えない）。"""
+    times = [p.stat().st_mtime for p in directory.iterdir() if p.name != SWEPT_NAME]
+    return max(times) if times else directory.stat().st_mtime
+
+
+def _checked(directory: Path) -> Optional[float]:
+    """PR の状態を前に照会した時刻。記録が無いか読めなければ None。"""
+    try:
+        return datetime.fromisoformat(str(read_object(directory / SWEPT_NAME)[SWEPT_AT])).timestamp()
+    except (StateBroken, KeyError, ValueError):  # noqa: NDF401 ファイル: 記録が無ければ照会する
+        return None
+
+
+def _try_lock(path: Path) -> Optional[int]:
+    """待たずに取った状態のロック。ほかの処理か自分が持っていれば None。"""
+    if path in _HELD:
+        return None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _delete_pr(layout: Layout, origin: int) -> None:
+    """保存先 → 番号の対応 → ロックのファイルの順に消す（途中で止まれば次の起動で再び候補になる）。"""
+    shutil.rmtree(layout.pr_dir(origin))
+    for alias in layout.base.glob(ALIAS_NAME.format(pr="*")):
+        try:
+            owner = read_object(alias).get(ORIGIN_KEY)
+        except StateBroken:  # noqa: S112 ファイル: 読めない対応はどの PR のものか分からないので残す
+            continue
+        if owner == origin:
+            alias.unlink(missing_ok=True)
+    layout.lock_path(origin).unlink(missing_ok=True)
+
+
+def _sweep_pr_dir(layout: Layout, origin: int, now: datetime, keep: timedelta, pr_closed: Callable[[int], Optional[bool]]) -> None:
+    directory = layout.pr_dir(origin)
+    if _recent(_updated(directory), now, keep) or _recent(_checked(directory), now, keep):
+        return
+    fd = _try_lock(layout.lock_path(origin))
+    if fd is None:
+        return
+    try:
+        try:
+            current = _ref_of(directory, read_object(directory / STATE_NAME.format(pr=origin)), origin).current_pr
+        except StateBroken:
+            current = origin  # 今の番号を読めなければ元の番号の PR で決める
+        if pr_closed(current) is True:
+            _delete_pr(layout, origin)
+        else:
+            write_object(directory / SWEPT_NAME, {SWEPT_AT: now.isoformat()})
+    finally:
+        _release(fd)
+
+
+def sweep(layout: Layout, now: datetime, pr_closed: Callable[[int], Optional[bool]]) -> list[str]:
+    """最後の更新から保持の日数を過ぎ、`pr_closed` が真を返した PR の保存先を消し、消せなかった注意を返す。閉じていないか読めない
+    （偽か None）保存先は照会の日時を書き、同じ日数が過ぎるまで照会しない。`--state-dir` の配置は掃除しない。"""
+    if layout.explicit:
+        return []
+    keep = timedelta(days=limits.value(KEEP_DAYS, "count"))
+    notes: list[str] = []
+    for directory in sorted(layout.base.glob(PR_DIR.format(pr="*"))):
+        number = directory.name.removeprefix(PR_DIR.format(pr=""))
+        if not number.isdecimal() or not directory.is_dir():
+            continue
+        try:
+            _sweep_pr_dir(layout, int(number), now, keep, pr_closed)
+        except OSError as exc:
+            notes.append(f"古い状態の保存先 {directory} を消せない: {exc}")
+    return notes
 
 
 def write_locked(held: Held, ref: StateRef, data: dict[str, Any]) -> None:
