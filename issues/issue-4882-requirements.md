@@ -1,6 +1,6 @@
 ## 何が起きたか
 
-これまで、変更点はリポジトリの `CHANGELOG.md`（バージョンごとの変更点を書き足していくファイル）にためてきた。2026-11-30 の時点で、このファイルは 4,000 行を超えていた。利用者は同じ日に「CHANGELOG をファイルとして持つことを廃止する」と決めた。理由は、AI エージェントが開発を進める速さでは行数が膨大になり、保守が難しくなったことだった。
+これまで、変更点はリポジトリの `CHANGELOG.md`（バージョンごとの変更点を書き足していくファイル）にためてきた。2026-11-30 の時点で、このファイルは 4,000 行を超えていた。このリポジトリの開発の依頼者は、同じ日に「CHANGELOG をファイルとして持つことを廃止する」と決めた（以下、この文書の「利用者」は NDF のプラグインを使う人を指す）。理由は、AI エージェントが開発を進める速さでは行数が膨大になり、保守が難しくなったことだった。
 
 同じ理由で、これまで行ってきた文書のリンクの追跡と修正もやめる方針で、こちらは別の Issue で扱う（ https://github.com/devbasex/ai-plugins/issues/4883 ）。
 
@@ -28,7 +28,7 @@
 3. AI が版上げの PR のブランチで、各 PR の本文から CHANGELOG のセクションを手で組み直してコミットしていた（手順は `release` の [release-steps.md の「CHANGELOG の本文」](https://github.com/devbasex/ai-plugins/blob/ndf--v11.0.58/plugins/ndf/skills/release/references/release-steps.md)）。写すコードは無かった
 4. 本番ブランチへのマージの後、公開の処理が、CHANGELOG のそのセクションを GitHub Release（GitHub 上でバージョンごとに公開する説明ページ）の本文にしていた。セクションが無ければ、本文は `<名前> v<バージョン>` の 1 行にしていた
 
-つまり、**これまで GitHub Release の本文の入手元は CHANGELOG のセクションだけだった。** CHANGELOG の無いリポジトリでは、Release の本文は 1 行だけになっていた。一方でこれまでの手順書は、プラグインを配るリポジトリでは根の `CHANGELOG.md` を変えられない約束としていた（`release` の `references/form-package-plugin.md`）。また、版上げの PR の本文には承認資料が機械で組まれていたが、各 PR の「利用者向けの変化」の文は載らず、変わったファイルの件数だけが載っていた。
+つまり、**これまで GitHub Release の本文の入手元は CHANGELOG のセクションだけだった。** CHANGELOG の無いリポジトリでは、Release の本文は 1 行だけになっていた。一方でこれまでの手順書は、プラグインを配るリポジトリが根に `CHANGELOG.md` を置くことを、設定では外せない必須の決まりとしていた（`release` の `references/form-package-plugin.md`）。つまり、コードはファイルが無くても動くのに、手順書の上ではファイルを無くせなかった。この食い違いも、この変更で無くす。また、版上げの PR の本文には承認資料が機械で組まれていたが、各 PR の「利用者向けの変化」の文は載らず、変わったファイルの件数だけが載っていた。
 
 過去の変更点が GitHub Release にも残っているかを、2026-11-30（`ndf` 11.0.58）に突き合わせた。比べたのは、CHANGELOG の各バージョンのセクションと、`gh api repos/devbasex/ai-plugins/releases --paginate` で取得した Release の本文である。結果は次のとおりだった。
 
@@ -118,8 +118,8 @@
 - [ ] 11. すでにある GitHub Release は、公開の処理を打ち直しても本文が変わらない
 - [ ] 12. GitHub Release を作らない設定（`release.github_release` が偽）のリポジトリでは Release を作らず、変更点は版上げの PR の本文に載る
 - [ ] 13. 設定のスキーマは、`.ndf/release.json` の `changelog`、`.ndf/project.json` の `changelog_heading`、指示書の設定（`.ndf/instructions.json`）の `released.source: changelog` を受け付けない
-- [ ] 14. 13 の項目が残る設定ファイルを読むコマンドは、残っている項目の名前と `ndf settings migrate` の打ち方を示して止まる。`ndf settings migrate` はその項目を取り除く差分を示し、適用した後の設定はスキーマに合う
-- [ ] 15. 手順書（`release`・`pr`・`development-workflow`・`quality-gates`・`document-style`）・コントラクト・用語集に、CHANGELOG を書く・読む・組み直す手順と約束が無い。`release` の手順は、移行の手順に載せたコマンドの確認を版上げの PR の本文に対して行う
+- [ ] 14. 13 の項目が残る設定ファイルを読むコマンド（版上げの PR の組み立てと公開の処理。設定を読み込む関数 `ndf_settings.load` を通るもの）は、残っている項目の名前と `ndf settings migrate` の打ち方を示して止まる。`ndf settings migrate` はその項目を取り除く差分を示し、適用した後の設定はスキーマに合う
+- [ ] 15. 手順書（`release`・`pr`・`development-workflow`・`quality-gates`・`document-style`）・コントラクト・用語集に、CHANGELOG を書く・読む・組み直す手順と約束が無い。`release` の手順は、これまで CHANGELOG のバージョンのセクションに載せたコマンドを対象のランタイムごとに実行して確かめていた（`release` の SKILL.md の「変更履歴のバージョンのセクション」）。この確かめを、版上げの PR の本文の「移行の手順」に載せたコマンドに対して行う
 - [ ] 16. このリポジトリに `CHANGELOG.md` と `docs/changelog/before-ndf-v10.md` が無い
 - [ ] 17. README（根・NDF・playwright-kit・MCP の各プラグイン）の、バージョンごとの変更点の案内は、GitHub Releases の一覧（ https://github.com/devbasex/ai-plugins/releases ）を指す
 - [ ] 18. 「含まない」に挙げた記録の文書を除く追跡中のファイルに、`CHANGELOG.md` への Markdown のリンクが 0 件である

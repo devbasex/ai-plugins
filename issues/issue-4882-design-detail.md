@@ -12,6 +12,20 @@
 - `ndf_settings._parse`
 - `release_map.ReleaseMap.__init__`
 
+## この文書で使う語
+
+設計書の「用語」に載る語のほか、この文書は次の語を使う。
+
+| 語 | 意味 |
+| --- | --- |
+| 単位 | バージョンを別々に上げる対象（このリポジトリではプラグインのディレクトリ）。コードでは `Unit` で、ディレクトリは `Unit.dir` |
+| 単位の外の PR | どの単位のディレクトリのファイルも変えていない PR |
+| 代表の単位 | リリースブランチの名前（`release/v<バージョン>`）のバージョンを決める単位（`assemble._select_branch_unit` が選ぶ）。単位の外の PR はこの単位のブロックに載せる（設計書の決定 2） |
+| 置き換える箇条 | 実装の PR の本文の `## 置き換える箇条` のセクション。同じバージョンの後の PR が、前の PR の「利用者向けの変化」の項目を取り下げるために書く。`Replace` の `source` は書いた PR の番号、`target` は取り下げる項目を持つ PR の番号、`text` は取り下げる項目の 1 行目の文である |
+| 提示・回答・判定 | リリースの承認の 3 つの操作。提示は NDF が承認資料を版上げの PR にコメントとして投稿すること（そのコメントが「提示のコメント」で、GitHub のコメントの長さの上限 65,536 文字を受ける）。回答は承認する人の答えを証跡のコメントに記録すること。判定はマージの前に承認が有効かを決めること |
+| 読み手役 | 承認を求める前に、承認資料を承認する人の立場で読み、通じない文を挙げる AI（`ndf document-rebuild gate` が起動する） |
+| 寄せ方 | このリポジトリのスクリプトが、PR をどのバージョンに対応づけたかの方法の名前。リリースのコミットの行から決めたら `release_commit`、マージの時刻から決めたら `merged_at` |
+
 ## 地図
 
 パッケージ・モジュール構成（触るファイルだけ。`*` は新設、`-` は削除）:
@@ -73,7 +87,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `plugins/ndf/src/ndf/domains/release/names_decide.py` | 変更 | CHANGELOG の見出しの書式を持たなくなる | — | `NameFormats` | 削除: `changelog_heading`・`heading_of`・`heading_pattern`・`versions_pattern`。変更: `require_unit_names`・`formats_of` |
 | `plugins/ndf/src/ndf/domains/release/ndf_settings.py` | 変更 | 項目 `changelog` を持たず、残っていれば止まる | `domains.settings.renames` | `NdfSettings` | 削除: `changelog`・`changelog_path`・`DEFAULT_CHANGELOG`。変更: `load`・`_parse` |
 | `plugins/ndf/src/ndf/domains/release/route_decide.py`・`version_decide.py`・`__init__.py` | 変更 | モジュールの説明の文から CHANGELOG を消す | — | モジュール | 関数は変えない |
-| `plugins/ndf/src/ndf/adapters/publish.py` | 変更 | 呼び手が渡した範囲に、打つ環境に依らない伏せ字の規則を当てる（理由は設計書の「ブロックの伏せ字」） | `run_log` | `Publisher` | 新設: `SteadySecret`・`whole`・`_steady_scrub`・`locate`。変更: `guarded`・`edit_body`・`comment_unchanged` |
+| `plugins/ndf/src/ndf/adapters/publish.py` | 変更 | 呼び手が渡した範囲に、コマンドを実行する環境に依らない伏せ字の規則を当てる（理由は設計書の「ブロックの伏せ字」） | `run_log` | `Publisher` | 新設: `SteadySecret`・`whole`・`_steady_scrub`・`locate`。変更: `guarded`・`edit_body`・`comment_unchanged` |
 | `plugins/ndf/src/ndf/domains/records/reading.py` | 変更 | ブロックを目印に置き換える・戻す 1 組と、2 つのハッシュの形の使い分け | `release.notes_decide` | モジュール | 新設: `mask_notes`・`restore_notes`。変更: `material_hashes`・`material_matches` |
 | `plugins/ndf/src/ndf/domains/docrebuild/gate.py` | 変更 | `--gate release` で読み手役にブロックを渡さず、終わったら戻す | `reading` | `Run`・モジュール | 新設: `_unmask_material`。変更: `Run.publish_all`・`plan_reads`・`verify_worker`・`drive_gate`・`write_records` |
 | `plugins/ndf/src/ndf/domains/docrebuild/gate_decide.py` | 変更 | 本文から写した行の変更の判定で、目印の行を写した行に数える | `reading` | モジュール | 変更: `body_edited` |
@@ -110,7 +124,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `render_block` | `notes_decide.py` | 新設 | `(unit: str, version: str, pulls: Sequence[int], changes: Sequence[str], migration: Sequence[str]) -> str` | 開始と終わりのマーカーで囲んだ 1 単位のブロックの文字列を作る |
 | `digest` | `notes_decide.py` | 新設 | `(block: str) -> str` | 改行を LF にそろえ、行末の空白を除いた文字列の SHA-256 を返す |
 | `blocks` | `notes_decide.py` | 新設 | `(text: str) -> list[Block]` | 本文から、開始と終わりのマーカーがそろった組を、単位・バージョン・番号・範囲つきで読み戻す |
-| `inner_spans` | `notes_decide.py` | 新設 | `(text: str) -> list[tuple[int, int]]` | 組の範囲（両方のマーカーを含む）を返す。伏せ字の規則を当てる範囲として `Publisher` に渡す |
+| `inner_spans` | `notes_decide.py` | 新設 | `(text: str) -> list[tuple[int, int]]` | 組になったマーカーごとに、開始のマーカーの行の先頭から終わりのマーカーの行の末尾までの範囲を返す。名前の「内側」は組の内側の意味で、返す範囲はマーカーの行も含む。伏せ字の規則を当てる範囲として `Publisher` に渡す |
 | `replace_blocks` | `notes_decide.py` | 新設 | `(body: str, notes: Sequence[UnitNotes], unmatched: str) -> str` | 本文の単位ごとのブロックと「当たらなかった置き換える箇条」の行だけを置き換える |
 | `release_body` | `notes_decide.py` | 新設 | `(block: str) -> str` | マーカーを外し、`#### ` の見出しを `## ` にした Release の本文を返す |
 | `notes_trailer` | `notes_decide.py` | 新設 | `(unit: str, version: str, sha256: str) -> str` | 行 `Ndf-Notes: <単位> <バージョン> <64 桁>` を作る |
@@ -144,7 +158,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | --- | --- | --- |
 | `sections` | セクションが無い | その種類は空で、「中身あり」は偽 |
 | `sections` | 中身が「無し」か「なし」だけ | 空で、「中身あり」は偽 |
-| `sections` | 最初の `- ` の行より前に地の文がある | 地の文を `- <題名>（#番号）` の項目の下に字下げして先頭の項目にする（`build` が題名を渡す） |
+| `sections` | 最初の `- ` の行より前に地の文がある | `sections` は地の文を先頭の項目として返す。`build` が、その PR の題名で `- <題名>（#番号）` の項目を作り、地の文をその下へ字下げして置く |
 | `build`（利用者向けの変化） | そのセクションに中身が無い PR | `- <題名>（#番号）` の 1 行 |
 | `build`（移行の手順） | そのセクションに中身が無い PR | 載せない。全 PR がそうなら見出しを置かない |
 | `build`（置き換える箇条） | 指す PR が同じブロックにあり、正規化した文が項目の 1 行目と一致 | その項目の全体を利用者向けの変化から外す。移行の手順は外さない |
@@ -175,7 +189,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `sections` | `changelog_decide._span`（見出しの範囲） | `grep -n "def _span" domains/release/changelog_decide.py` | 使えない。CHANGELOG の見出しの式で範囲を取り、コードブロックの中の行を見分けない |
-| `has_notes` | `materials_decide`（#2601 で PR の本文を読まない） | ファイルを読んだ | 無い（新しい判定） |
+| `has_notes` | `materials_decide`（#2601 の直しで、「利用者向けの変化なし」の表示を PR の本文で決めないようにしたため、本文を読まない） | ファイルを読んだ | 無い（新しい判定） |
 | `build`・`render_block` | `changelog_decide.block` | 読んだ | 使えない。題名の 1 行だけを並べる |
 | `digest` | `trail.material_digest`・`reading.sha256` | `grep -rn "hashlib.sha256" src/ndf/domains/release` | 正規化（LF・行末の空白）が無いので使えない。ハッシュの計算は `reading.sha256` と同じ `hashlib` で書く |
 | `blocks`・`inner_spans`・`replace_blocks` | `approval_decide.material_head`（1 行の値を読む） | 読んだ | 使えない。組の範囲を扱わない |
@@ -226,7 +240,8 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 - `changed_by_pull`
   - 副作用: `git diff --name-only -z <sha>^1 <sha>` を PR ごとに 1 回
 - `outside_span`
-  - 事前条件: `kind` が `TRUNK` か `UNITS` で、ディレクトリが根でない単位がある（呼び手が見る。それ以外は `OutsideSpan(representative_since, frozenset())` を返し、API を呼ばない）
+  - 事前条件: `kind` が `TRUNK` か `UNITS` で、ディレクトリが根でない単位がある。当たるかは呼び手が見てから呼ぶ
+  - 当たらないまま呼ばれたときは、この関数は API を呼ばずに `OutsideSpan(representative_since, frozenset())` を返す
   - 事後条件: 起点の SHA は手元の履歴にある
   - 副作用: リモートのタグを読む（`RemoteTags`）。`record.bump_pull` で PR の一覧・コミットを読む。直前の終点が手元に無ければ `git fetch <remote> refs/pull/<番号>/head`
 
@@ -243,7 +258,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `outside_span` | 版数を持つ `merge_base_branch`（`kind` が `BASE`） | 代表の単位の範囲の起点。API を呼ばない |
+| `outside_span` | 版数を持つ `merge_base_branch`（開発のベースブランチから本番ブランチへ入れる方式で、バージョンの保存先を持つもの。`kind` が `BASE`） | 代表の単位の範囲の起点。API を呼ばない |
 | `outside_span` | リモートの正式タグが本番の first-parent に無い | 代表の単位の範囲の起点 |
 | `outside_span` | タグのコミットに版上げの PR が無いか、その PR に `Ndf-Included-Pulls` の行を持つコミットが無い | タグのコミット。除く番号は空 |
 | `outside_span` | 組み立てのコミットが見つかった | その第 1 親と範囲の終点の merge-base。除く番号はそのコミットの含む PR の行の番号 |
@@ -356,7 +371,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `render` | `materials_decide.py` | 変更 | シグネチャは変えない | 「利用者向けの変化」に、ファイルの件数・振り分けの 3 行・単位ごとの `### <単位> <バージョン>` とブロックを出す。件数と「利用者向けの変化なし」はファイルの変化だけで決める（#2601 の直しを保つ） |
+| `render` | `materials_decide.py` | 変更 | シグネチャは変えない | 「利用者向けの変化」に、ファイルの件数・振り分けの 3 行・単位ごとの `### <単位> <バージョン>` とブロックを出す。件数と「利用者向けの変化なし」はファイルの変化だけで決める（#2601 の直しを保つ。PR の本文が「無し」でも、リリース対象のファイルが変わっていれば「利用者向けの変化なし」と出さない） |
 
 ### 内部のデータと定数
 
@@ -370,7 +385,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `render` | 単位ごとのブロックが見出しの後に並ぶ | リリース対象のファイルが 0 件でも、PR の本文が「無し」だけのとき件数の行は変えない | — |
+| `render` | 単位ごとのブロックが見出しの後に並ぶ | 件数の行は、ファイルの変化だけで決まる。リリース対象のファイルが 0 件の場合も、PR の本文が「無し」だけの場合も、件数の行は PR の本文の中身で変わらない | — |
 
 ## 組み直し
 
@@ -462,7 +477,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `recorded_notes` | コミットを読めない | API の誤り | `GitHubError` | 呼び出し元へ返す（承認と数えない側へ倒す） | 提示・回答は `stopped`。判定の workflow は今の `_stopped_of` の写し方 | 書いていない。打ち直せる |
+| `recorded_notes` | コミットを読めない | API の誤り | `GitHubError` | 呼び出し元へ返す（承認と数えない側へ倒す） | 提示・回答は `stopped`。判定の workflow（`approval-check`）は、今の `domains/release/cli.py` の `_stopped_of` が `GitHubError` を `stopped` に写す扱い（待てば直る誤りは `infra_wait`、ほかは `unknown`）を変えない | 書いていない。打ち直せる |
 | `present` | 資料か本文のブロックが値と違う | 古い資料・書き直した本文 | `notes_gap` | `TrailError` を送出 | `stopped`（`refused`）。違う単位を示し、`notes` と資料の組み直しを案内する | 打ち直せる |
 | `present` | 提示のコメントの形が上限を超える | 組み立ての後に資料が伸びた | `notes_decide.excess` | `TrailError` を送出 | `stopped`（`refused`）。ブロックの外を縮めるよう示す | 打ち直せる |
 | `answer` | 本文のブロックが値と違う | 承認の前に本文が直された | `notes_gap` | `TrailError` を送出 | `stopped`（`refused`） | 証跡は書かない |
@@ -494,7 +509,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `guarded` | `publish.py` | 変更 | `(self, *texts: str, assume_public: bool = False, steady: Optional[Callable[[str], Sequence[tuple[int, int]]]] = None) -> tuple[list[str], dict[str, int]]` | `steady` が返す範囲の内側だけ、アカウント名を照らさず、秘密の環境変数の値があれば `SteadySecret` を送出する。外側と `steady` を省いた呼び手は今の検査のまま |
+| `guarded` | `publish.py` | 変更 | `(self, *texts: str, assume_public: bool = False, steady: Optional[Callable[[str], Sequence[tuple[int, int]]]] = None) -> tuple[list[str], dict[str, int]]` | `steady` が返す範囲の内側だけ、アカウント名を伏せ字に置き換えず、秘密の環境変数の値があれば `SteadySecret` を送出する。外側と `steady` を省いた呼び手は今の検査のまま |
 | `edit_body`・`comment_unchanged` | `publish.py` | 変更 | 末尾に `steady` の同じ引数を足す | `guarded` へ渡す |
 | `_steady_scrub` | `publish.py` | 新設 | `(text: str, spans: Sequence[tuple[int, int]], public: bool, private: set[str], accounts: Iterable[str], bare: Optional[str]) -> Scrubbed` | 範囲の内側と外側に分けて `scrub` を当て、内側は `accounts=()` と秘密の形だけで伏せる |
 | `whole` | `publish.py` | 新設 | `(text: str) -> list[tuple[int, int]]` | 本文の全体を 1 つの範囲として返す（公開の Release の本文に使う） |
