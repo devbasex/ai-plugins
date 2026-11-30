@@ -24,6 +24,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `ANTHROPIC_GOOGLE_CLOUD_LOCATION` | user | string | — | Google Cloud の上の Claude Platform の地域（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる。API キーの設定が併用できる | 内部（予告なく変えてよい） |
 | `ANTHROPIC_GOOGLE_CLOUD_PROJECT` | user | string | — | Google Cloud の上の Claude Platform のプロジェクト（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
 | `ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID` | user | string | — | Google Cloud の上の Claude Platform のワークスペース（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
+| `ANTHROPIC_MODEL` | user | string | — | Claude Code が使うモデル。Bedrock の接続確認と、従量の接続の子の起動の --model が読む。見守りプロセス（ndf lanes keep）は、呼び出し元の値を取り除いて計画を始めたときの値を入れる。AWS のアカウント ID を含む ARN を指定できるので tmux の引数に載せない | 内部（予告なく変えてよい） |
 | `ANTHROPIC_ORGANIZATION_ID` | user | string | — | 認証のプロファイルの組織（認証の優先順位でログインより上に来る源）。登録済みアカウントと従量の接続の子へ渡さない | 内部（予告なく変えてよい） |
 | `ANTHROPIC_PROFILE` | user | string | — | 認証のプロファイルの名前（認証の優先順位でログインより上に来る源）。登録済みアカウントと従量の接続の子へ渡さない | 内部（予告なく変えてよい） |
 | `ANTHROPIC_VERTEX_BASE_URL` | user | string | — | Vertex AI の接続先（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる。API キーの設定が併用できる | 内部（予告なく変えてよい） |

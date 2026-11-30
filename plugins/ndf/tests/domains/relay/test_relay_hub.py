@@ -274,9 +274,10 @@ def test_secret_values_never_reach_the_tmux_arguments():
 
 
 def test_tmux_args_omit_values_that_may_hold_credentials():
-    env = {"ANTHROPIC_BASE_URL": "https://user:token@proxy", "AWS_PROFILE": "prod", "NDF_RELAY_NAME": "t1"}
+    env = {"ANTHROPIC_BASE_URL": "https://user:token@proxy", "AWS_PROFILE": "prod", "ANTHROPIC_MODEL": "arn:m", "NDF_RELAY_NAME": "t1"}
     joined = " ".join(new_session_args("t1", Path("/w"), ["ndf"], env))
     assert "NDF_RELAY_NAME=t1" in joined and "token@proxy" not in joined and "AWS_PROFILE" not in joined
+    assert "ANTHROPIC_MODEL" not in joined
 
 
 def test_tmux_runner_failures_are_reported():

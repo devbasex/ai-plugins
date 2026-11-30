@@ -12,16 +12,15 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Mapping
 from typing import Any
+
+from ndf.values import URL_USERINFO
 
 # バックアップに入れない導入の範囲（組織の管理の設定から入る行。#2896）
 UNMANAGED_SKIP = frozenset({"managed"})
 # 範囲の既定（導入一覧の行に scope が無いとき）
 DEFAULT_SCOPE = "user"
-# 取得元の URL の利用者の情報
-_USERINFO = re.compile(r"([A-Za-z][\w+.-]*://)[^/@\s]+@")
 # Codex の取得元の表から写すキー
 CODEX_SOURCE_KEYS = ("source_type", "source", "ref")
 # バックアップのキーの前置き
@@ -39,7 +38,7 @@ def mask(value: Any) -> Any:
         return {k: mask(v) for k, v in value.items()}
     if isinstance(value, list):
         return [mask(v) for v in value]
-    return _USERINFO.sub(r"\1***@", value) if isinstance(value, str) else value
+    return URL_USERINFO.sub("***@", value) if isinstance(value, str) else value
 
 
 def _text(row: Mapping[str, Any], key: str) -> str:
