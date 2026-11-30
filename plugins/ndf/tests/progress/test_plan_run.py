@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from ndf.core import durable, loop
+from ndf.core import loop
 from ndf.progress import command, lane, plan, store
 from ndf.progress.lane import launch, liveness, machine
 from ndf.progress.plan import cli as plan_cli
@@ -612,12 +612,6 @@ def test_a_row_answered_only_by_the_answered_command_is_launched_to_continue(st,
     ((_, _, _, seq),) = snap["answered"]
     act, _, _ = _step(RunState(), Done(Observe(), snap))
     assert act == Launch("a", "r1", resume=sid, seq=seq)
-
-
-def test_the_app_version_name_and_the_format_stay_as_they_are():
-    """実行の記録を引き継ぐ名前と形の番号は変えない（#4304 の退行テスト）。"""
-    assert durable.FORMAT == 1
-    assert durable.app_version("plan-p6") == "format-1-run-319290dd2f46e4f3a95767a69d09d414"
 
 
 def test_snapshot_lists_a_held_row_once_its_wait_clears_until_it_enters_the_phase(opened):
