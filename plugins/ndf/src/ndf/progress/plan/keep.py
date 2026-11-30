@@ -68,7 +68,7 @@ def _holds_secret(value: str) -> bool:
     return got is None or bool(_names(secret=True) & set(got))
 
 
-def _chosen(environ: Mapping[str, str]) -> set[Optional[str]]:
+def _direct_clouds(environ: Mapping[str, str]) -> set[Optional[str]]:
     """`environ` が直接選んでいる提供元のクラウド（列 `cloud`）。値を解けない選択は、選んでいるとして扱う。"""
     return {r.get("cloud") for r in facts.rows("env", provider=True) if provider_on(environ.get(str(r["id"]))) is not False}
 
@@ -76,10 +76,10 @@ def _chosen(environ: Mapping[str, str]) -> set[Optional[str]]:
 def _clouds(environ: Mapping[str, str]) -> set[Optional[str]]:
     """`environ` と、その中の読める従量の接続の設定が選んでいる提供元のクラウド。
 
-    従量の接続の子は親の環境の認証の鍵を使うので、設定の中の選択も、鍵を数える判定と除く判定に含める。
+    従量の接続の子は親の環境の認証のキーを使うので、設定の中の選択も、キーを数える判定と除く判定に含める。
     """
     declared = (_declared(environ[name]) for name in _fallback() if name in environ)
-    return _chosen(environ).union(*(_chosen(d) for d in declared if d is not None))
+    return _direct_clouds(environ).union(*(_direct_clouds(d) for d in declared if d is not None))
 
 
 def counted_secrets(environ: Mapping[str, str]) -> list[str]:
@@ -90,7 +90,7 @@ def counted_secrets(environ: Mapping[str, str]) -> list[str]:
     """
     clouds = _clouds(environ)
     groups = {"auth-any", "header"}
-    if not _chosen(environ):
+    if not _direct_clouds(environ):
         groups.add("auth")
     if "aws" in clouds:
         groups |= {"aws", "aws-key"}
