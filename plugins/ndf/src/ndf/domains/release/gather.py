@@ -182,7 +182,7 @@ def _named(found: Sequence[tuple[str, str]], units: Sequence[store_mod.Unit]) ->
     return sorted(out)
 
 
-def _released_at(
+def _newest_release(
     repo_git: git_mod.Git, formats: names_decide.NameFormats, units: Sequence[store_mod.Unit], production_ref: str, published: RemoteTags
 ) -> Optional[tuple[str, list[tuple[str, str]]]]:
     """本番ブランチの first-parent の履歴で最も新しいリモートの正式タグのコミットと、そのコミットのタグの (単位, バージョン)。
@@ -227,7 +227,7 @@ def outside_span(scope: Scope, hub: GitHub, kind: SpanKind, lookup: BumpLookup, 
     当たるのは `kind` が `TRUNK`・`UNITS` で、ディレクトリが根でない単位があるときだけで、当たらなければ API を呼ばずに代表の
     単位の範囲の起点 `representative_since` を返す（版数を持つ `merge_base_branch` を含む）。当たるときは次の順に決める。
 
-    1. 本番ブランチの first-parent で最も新しいリモートの正式タグ（`_released_at`）。無ければ `representative_since`
+    1. 本番ブランチの first-parent で最も新しいリモートの正式タグ（`_newest_release`）。無ければ `representative_since`
     2. そのタグのコミットで本番へ入った版上げの PR（`record.bump_pull`。探す途中で読んだ PR のコミットは読み直さない）と、その組み立てのコミット（`_assembled`）。
        どちらかが無ければ（手で上げたタグ）タグのコミットから集め、除く番号は空
     3. 組み立てのコミットの第 1 親（直前の終点。`_reachable_end` で手元に置く）と範囲の終点の merge-base から集め、直前の含む PR の番号を除く
@@ -237,7 +237,7 @@ def outside_span(scope: Scope, hub: GitHub, kind: SpanKind, lookup: BumpLookup, 
     if kind not in (SpanKind.TRUNK, SpanKind.UNITS) or all(u.dir == "" for u in scope.units):
         return kept
     production_ref = f"{lookup.remote}/{lookup.production}"
-    tagged = _released_at(scope.repo_git, lookup.formats, scope.units, production_ref, lookup.published)
+    tagged = _newest_release(scope.repo_git, lookup.formats, scope.units, production_ref, lookup.published)
     if tagged is None:
         return kept
     sha, released = tagged

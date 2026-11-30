@@ -121,7 +121,7 @@ def rebuild(hub: GitHub, strategy: Strategy, number: int, publisher: Publisher) 
     want = {(n.unit, n.version): n.sha256 for n in got.notes}
     stale = recorded != want
     # 本文のブロックの不一致は承認の判定を stale にするので、除いて読む（承認の後に手で直された本文でも知らせる）
-    approved = pull.head_sha if stale and land.approval_state(hub, strategy, number, notes_checked=False).judgment.approved else ""
+    approved = pull.head_sha if stale and land.approval_state(hub, number, notes_checked=False).read.judgment.approved else ""
     if approved:
         _notify_reset(hub, number, approved)
     head = _add_commit(hub, pull, got.notes) if stale else pull.head_sha

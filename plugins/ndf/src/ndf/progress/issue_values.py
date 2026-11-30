@@ -2,12 +2,15 @@
 
 課題の題と本文は試行ごとにプランの実行の保存先へ初回に 1 度だけ写し、同じ試行の以後の呼び出しは写しを使う。
 新しい試行の始まりに `clear_values` が写しと差し込みの値（単位ごとの保存先の分と単位の並びを含む）を消す。
+
+要求仕様書を持つモードの PR の本文は、PR を作る直前に `ndf records requirements pr-body` が head の要求仕様書から
+`requirements_refs` の文に置き換える（#4735 の Task 12）。プランを組む時点に書く本文のファイルは変えない。
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
@@ -15,6 +18,7 @@ from ndf.adapters import git, github
 from ndf.contracts import worker_paths
 from ndf.contracts.worker_kinds import VALUES_FILE
 from ndf.core import route
+from ndf.core.requirements_decide import Doc
 
 # 課題の本文を書き出す保存先のファイルと、題の写し（プランの実行の保存先の下）
 ISSUE_BODY_FILE = "issue-{number}-body.md"
@@ -106,6 +110,16 @@ def _held_title(wd: worker_paths.WorkDir, copy_name: str, body_name: str, repo: 
     if not isinstance(held, dict) or held.get("repo") != repo:
         return None
     return held["title"] if isinstance(held.get("title"), str) else None
+
+
+def requirements_refs(docs: Sequence[Doc], issues: Sequence[int], repo: str) -> str:
+    """PR の本文: 要求仕様書ごとのリンクの行（読んだコミットを指す）と、全 Issue の `Refs #<番号>` の行（どちらも重ねない）。
+
+    `Refs` の行の形は `pr` のテンプレートと同じで、スプリントを閉じる工程が本文から Issue を拾う。
+    """
+    paths = {doc.path: doc.commit for doc in docs}
+    lines = [f"要求仕様書: [{path}](https://github.com/{repo}/blob/{commit}/{path})" for path, commit in paths.items()]
+    return "\n".join([*lines, *(f"Refs #{n}" for n in dict.fromkeys(issues))]) + "\n"
 
 
 def clear_values(state_dirs: Iterable[Path]) -> None:

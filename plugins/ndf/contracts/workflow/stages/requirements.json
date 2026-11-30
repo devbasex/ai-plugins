@@ -26,6 +26,9 @@
       "inputs": [
         "issues",
         "mode"
+      ],
+      "outputs": [
+        "requirements_docs"
       ]
     }
   },

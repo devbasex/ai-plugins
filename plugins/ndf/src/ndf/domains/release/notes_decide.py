@@ -26,11 +26,12 @@ import hashlib
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Optional
 
 from ndf import identity
 from ndf.contracts import facts, limits
 from ndf.contracts.closing import CLOSING
+from ndf.core import release_approval
 from ndf.domains.release import approval_decide, record_decide
 
 _NS = identity.FIXED_WORDS["workflow_namespace"]
@@ -137,7 +138,7 @@ def _heading(section: str) -> str:
     return facts.value(PR_BODY, section, "text")
 
 
-def _section_lines(body: str) -> dict[str, list[_Line]]:
+def _change_section_lines(body: str) -> dict[str, list[_Line]]:
     """本文をセクションごとの行に分ける（見出しの行・区切りの行・closing keywords の行は含まず、文の中の closing keywords は外す）。"""
     heads = {_heading(s): s for s in (CHANGES, MIGRATION, REPLACES)}
     stops = tuple(r["text"] for r in facts.rows(PR_BODY) if r["kind"] != "section")
@@ -206,7 +207,7 @@ def _is_none(items: Sequence[str]) -> bool:
 
 def sections(body: str) -> Sections:
     """PR の本文から、利用者向けの変化・移行の手順・置き換える箇条の 3 つのセクションを取り出す。"""
-    scanned = _section_lines(body)
+    scanned = _change_section_lines(body)
     changes = _split_items(scanned[CHANGES])
     replaces = tuple(
         Replace(0, int(m.group(1)), m.group(2)) for ln in scanned[REPLACES] if not ln.code for m in [_REPLACE.match(ln.text)] if m
@@ -301,9 +302,9 @@ def digest(block: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def excess(material: str) -> int:
+def excess(material: str, fixed: Optional[release_approval.Fixed] = None, repo: str = "", number: int = 0) -> int:
     """本文を提示のコメントの形にした長さが上限を超えた文字数（0 以下は収まる）。"""
-    shaped = approval_decide.render_request(material, _HEAD_PLACEHOLDER, _SHA256_PLACEHOLDER)
+    shaped = approval_decide.render_request(material, _HEAD_PLACEHOLDER, _SHA256_PLACEHOLDER, fixed, repo, number)
     return len(shaped) - int(limits.value("github.body-chars", "count"))
 
 

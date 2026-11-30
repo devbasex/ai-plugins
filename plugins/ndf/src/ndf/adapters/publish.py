@@ -500,7 +500,10 @@ class Publisher:
         if safe != body:
             return None
         made = self.hub.rest("POST", f"/repos/{self.hub.repo}/issues/{int(number)}/comments", {"body": body})
-        return Published(int(number), str(made["html_url"]), dropped)
+        made_id = made.get("id")
+        return Published(
+            int(number), str(made["html_url"]), dropped, made_id if isinstance(made_id, int) and not isinstance(made_id, bool) else 0
+        )
 
     def edit_body(self, number: int, body: str, steady: Optional[Steady] = None) -> Published:
         """Issue か PR の本文を書き換える（PR の本文も Issue の API で書ける）。`steady` は `guarded` へ渡す。"""

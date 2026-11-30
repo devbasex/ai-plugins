@@ -1,7 +1,8 @@
 # リリースを利用者のリポジトリから起動する
 
-NDF（ndf-next）のリリースの書く操作（リリースブランチの組み立て・マージ・タグ）は、利用者のリポジトリの GitHub Actions の
-workflow が行う。会話のセッションは承認資料を組んで見せ、回答を書くだけを持つ。
+NDF（ndf-next）の workflow を置くリポジトリでは、リリースの書く操作（リリースブランチの組み立て・マージ・タグ）を利用者の
+リポジトリの GitHub Actions の workflow が行う。会話のセッションは承認資料を組んで見せ、回答を書き、設定によっては
+workflow を起動する。タグと GitHub Release を作るかは `release.tag`・`release.github_release` が決める。
 
 ## 例: Web サービスのリポジトリで 1.2.3 を出す
 
@@ -23,8 +24,22 @@ workflow が行う。会話のセッションは承認資料を組んで見せ�
 2. 会話のセッションで承認資料を組む: `ndf release-steps materials --base dev --production prod --channel production --out materials.md`
 3. Actions の画面か `gh workflow run ndf-release.yml -f step=assemble` で組み立てる。`release/v1.2.3` のブランチと `prod` 宛ての
    リリースの PR ができ、`package.json` の `version` が 1.2.3 になる
-4. 承認の後に `gh workflow run ndf-release.yml -f step=merge -f pr=<リリースの PR の番号>` でマージする
-5. `prod` への push でテンプレートが `publish` を流し、タグ `v1.2.3` と GitHub Release を作る
+4. 承認の後にマージする。起動のしかたは `release.cd.merge_on` で決まる（下の表）。この例は書いていないので、
+   `gh workflow run ndf-release.yml -f step=merge -f pr=<リリースの PR の番号>` を打つ
+5. `prod` への push でテンプレートが `publish` を流す。この例は `tag` が `v{version}`・`github_release` が真なので、
+   タグ `v1.2.3` と GitHub Release を作る（`tag` が `null` ならどちらも作らない）
+
+| `release.cd.merge_on` | 承認の後の起動 |
+| --- | --- |
+| `approval_comment` | 承認の証跡のコメントで workflow が起動する形。会話のセッションは何も打たない。workflow に `issue_comment` で起動する定義を持つリポジトリだけが書く |
+| `dispatch` | 会話のセッションが `answer` の結果の `next`（`ndf release-steps dispatch-merge`）を打つ。テンプレートの `approval` の入力で、その承認だけをマージする |
+| 書かない | 会話のセッションが `gh workflow run <workflow> -f step=merge -f pr=<番号>` を打つ（更新の前のテンプレートでも動く） |
+
+**写し済みのテンプレートを `dispatch` へ移すときは、次の順に行う。** 逆にすると、1 が済むまで `dispatch-merge` の起動が拒まれる。
+
+1. `.github/workflows/ndf-release.yml` を今のテンプレートで置き換える（`approval`・`dispatch` の入力、`run-name`、ジョブの
+   `actions: read`、`NDF_TAG`）
+2. `.ndf/project.json` の `release.cd` に `merge_on: dispatch` を書く
 
 ## テンプレートの置き方
 
@@ -46,6 +61,8 @@ workflow が行う。会話のセッションは承認資料を組んで見せ�
 | `channel`・`level` | `assemble` | チャネル（`production`・`dev`）と上げる幅（`patch`・`minor`・`major`） |
 | `units` | `assemble` | `release_branch` の設定で集めるスプリントブランチ（空白か改行の区切り） |
 | `pr` | `merge` | マージするリリースの PR の番号 |
+| `approval` | `merge` | この承認でだけマージする承認のコメントの ID（`dispatch-merge` が渡す） |
+| `dispatch` | `merge` | 起動の記録のコメントの ID（実行の名前にだけ使う。`dispatch-merge` が渡す） |
 
 ## 要る権限
 
@@ -55,8 +72,8 @@ workflow が行う。会話のセッションは承認資料を組んで見せ�
 | ステップ | 権限 |
 | --- | --- |
 | `assemble` | `contents: write`（リリースブランチを送る）・`pull-requests: write`（リリースの PR）・`checks: read`・`statuses: read` |
-| `merge` | `contents: write`・`pull-requests: write`・`checks: read`・`statuses: write`（承認の判定を書く） |
-| `publish` | `contents: write`（タグと GitHub Release）・`pull-requests: read`（版上げの PR の本文の変更点と、保存先 `tag` で公開するバージョンを読む） |
+| `merge` | `contents: write`・`pull-requests: write`・`checks: read`・`statuses: write`（承認の判定を書く）・`actions: read`（前の実行の記録を読む） |
+| `publish` | `contents: write`（`release.tag`・`release.github_release` が決めるタグと GitHub Release）・`pull-requests: read`（版上げの PR の本文の変更点と、保存先 `tag` で公開するバージョンを読む） |
 
 `release_token` を渡さず `github.token` で `assemble` を流すときは、リポジトリの Settings → Actions → General の
 Workflow permissions で **Allow GitHub Actions to create and approve pull requests** を有効にする。既定（個人のリポジトリ。
@@ -88,11 +105,24 @@ Workflow permissions で **Allow GitHub Actions to create and approve pull reque
 - `merge` は秘密が無いと本番ブランチへ入れる前に止まる。`github.token` が書いたリリース記録は、読む側が信用しないためである
 - `assemble` が流す `.ndf/release.json` の手順へは、このトークンを渡さない（環境から消し、作業場所の `.git/config` にも残さない）
 
+## merge queue の検査を置く
+
+`merge.method` が `merge-queue` で、会話のセッションの `ndf ci merge` が本番へのマージをキューへ入れるリポジトリは、
+テンプレート [ndf-release-queue-check.yml](../assets/workflows/ndf-release-queue-check.yml) を置く。キューの検査が、
+承認の時点と同じ設定のバージョンでマージされるかを照らす。`--approved-config` を受けた `ndf ci merge` は、次の 4 つがそろわなければ
+キューへ入れずに `refused` で止まる。
+
+- マージ先のルールセットの `workflows` の規則（マージ前にワークフローの成功を必須にする）で、このファイルをコミットの SHA で
+  固定する。規則が指す定義は、ふつうの起動の対象にならない場所（組織の別のリポジトリなど）へ置く
+- 同じルールセットの必須のチェックに `ndf-release-config` を入れ、発行元を GitHub Actions にする
+- merge queue のグループの方式を `ALLGREEN` にする
+- テンプレートの `NDF_TAG` を、動かす NDF のタグに書き換える
+
 ## 会話のセッションとの分け方
 
 | 場 | 持つサブコマンド |
 | --- | --- |
-| 会話のセッション | `materials`（承認資料を組む）・`present`（承認資料を見せる）・`answer`（回答を書く）・`notes`（変更点を組み直す） |
+| 会話のセッション | `materials`（承認資料を組む）・`present`（承認資料を見せる）・`answer`（回答を書く）・`notes`（変更点を組み直す）・`dispatch-merge`（`merge_on: dispatch` の設定） |
 | workflow | `assemble`・`merge`（と `record`）・`publish` |
 
 ## ほかの CI から呼ぶ
@@ -103,7 +133,7 @@ GitHub Actions 以外の CI のテンプレートは無い。同じ並びのサ�
 ndf release-steps assemble --root . --channel production --level patch --base dev --production prod
 ndf release-steps merge --root . --pr <リリースの PR の番号> --budget 3600
 ndf release-steps record --root . --pr <リリースの PR の番号> --production prod --production-sha <本番へ入れたコミット>
-ndf release-steps publish --root . --revision <本番ブランチへ入ったコミット>
+ndf release-steps publish --root . --revision <本番ブランチへ入ったコミット>   # release.tag が null の設定では打たない
 ```
 
 `release_branch` の設定では `assemble` と `materials` に `--units <スプリントブランチ>...` を、承認の対象が `production_pr` の設定では

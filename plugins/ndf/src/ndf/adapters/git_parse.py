@@ -1,0 +1,230 @@
+"""git の出力と URL の読み取り（純粋な関数。git を起動しない）。
+
+`ndf.adapters.git` が起動した git の出力の形と、リモートの URL の形をここで読む。呼ぶ側は `ndf.adapters.git` から同じ名前で引く。
+読めない出力は `GitError` で返し、黙って空を返さない。
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import NamedTuple, Optional
+from urllib.parse import urlsplit
+
+# git の出力のうち UTF-8 でないバイト（パスの名前など）を、引数に渡すと元のバイトへ戻る形で持つ符号化の誤りの扱い
+SURROGATE = "surrogateescape"
+# 完全な SHA と、検証に使える短い SHA（git の既定の短縮の長さ以上）
+FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
+SHORT_SHA = re.compile(r"^[0-9a-f]{7,40}$")
+# `git diff --shortstat` の 1 行（`N files changed, A insertions(+), D deletions(-)`）
+_SHORTSTAT = re.compile(r"(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?")
+# scp の形のリモートの URL（`[<利用者>@]<ホスト>:<パス>`）
+_SCP_URL = re.compile(r"^(?:[^@/:]+@)?(?P<host>[^/:]+):(?P<path>.+)$")
+# GitHub のリモートの URL のスキームと、そのスキームで GitHub を指すホスト（`ssh.github.com` は SSH を 443 番で使う接続先）
+_SSH_HOSTS = frozenset({"github.com", "ssh.github.com"})
+_GITHUB_HOSTS = {"https": frozenset({"github.com"}), "http": frozenset({"github.com"}), "git": frozenset({"github.com"}), "ssh": _SSH_HOSTS}
+# git の引数に渡してよい GitHub の URL の 3 つの形（全体一致で使う）。方式は小文字だけを受け（git は `HTTPS://` を `remote-HTTPS` という
+# 別の helper で読もうとして失敗する）、ホスト名だけ大文字小文字を区別しない。`re.ASCII` は `ı` などの別の文字が大文字小文字の同一視で一致するのを防ぐ。クエリ・`#`・空白・`%`・余分なパスの要素はどの形にも合わない
+_TARGET_REPO_PATH = r"(?P<owner>[A-Za-z0-9_.-]+)/(?P<name>[A-Za-z0-9_.-]+)/?"
+_TARGET_URLS = tuple(
+    re.compile(head + _TARGET_REPO_PATH, re.ASCII)
+    for head in (
+        r"https://(?:(?P<secret>[^\s/?#@%\\]*)@)?(?i:github\.com)(?::443)?/",
+        r"ssh://git(?P<secret>:[^\s/?#@%\\]*)?@(?i:github\.com)(?::22)?/",
+        r"git@(?i:github\.com):",
+    )
+)
+
+# GitHub のリポジトリのパス。所有者と名前に使える文字だけを受け、クエリ・フラグメント・余分な階層を含むパスは受けない
+_REPO_PATH = re.compile(r"^/?(?P<owner>[A-Za-z0-9-]+)/(?P<name>[A-Za-z0-9._-]+?)(?:\.git)?/?$")
+
+# git の誤りの文に出る URL の、伏せる部分（利用者の情報と、`?`・`#` から後ろ）。トークンを URL に埋めたリモートの誤りに出る
+_URL_USERINFO = re.compile(r"(?<=://)[^\s/?#]*@")
+_URL_QUERY = re.compile(r"(://[^\s?#]*[?#])\S+")
+# `git log --format` で各コミットの行の先頭に置くマーカー（差分の統計の行と見分ける）
+_COMMIT_MARK = "@"
+# `name_status_log` の `-z` の出力で、コミットの見出しの項目の先頭に置くマーカー（`--raw` の項目は `:` で始まる）
+_HEAD_MARK = "\x01"
+
+# `git log` が標準出力へ混ぜる、差分を省いた警告の行の先頭（`LC_ALL=C`）
+_DIFF_WARNING = "diff: warning: "
+# `git log` の 1 コミット（コミット・親・（状態・パス・変更前の blob・変更前のモード））
+LogEntry = tuple[str, tuple[str, ...], list[tuple[str, str, str, str]]]
+
+# ブランチの参照の接頭辞（`git worktree list --porcelain` の branch の行）
+HEADS = "refs/heads/"
+
+
+class GitError(Exception):
+    """git が失敗した・出力が読めない・引数が誤り。"""
+
+
+def mask_urls(text: str) -> str:
+    """git の誤りの文から、URL の認証情報とクエリを伏せる（結果 JSON・ログに出すため）。"""
+    return _URL_QUERY.sub(r"\1***", _URL_USERINFO.sub("***@", text))
+
+
+def sha_matches(expected: str, actual: str) -> bool:
+    """`expected`（完全か短い SHA）が完全な SHA `actual` を指すか（#2041）。
+
+    短い SHA は先頭の一致で比べる。形が SHA でない値は `GitError`（黙って不一致にしない）。
+    """
+    want, got = expected.strip().lower(), actual.strip().lower()
+    if not SHORT_SHA.match(want):
+        raise GitError(f"SHA として読めない（7〜40 桁の 16 進）: {expected!r}")
+    if not FULL_SHA.match(got):
+        raise GitError(f"比べる相手が完全な SHA でない: {actual!r}")
+    return got.startswith(want)
+
+
+def decode_output(raw: bytes) -> str:
+    """git の出力のバイト列を文字列にする。UTF-8 でないバイト（パスの名前など）は、引数に渡すと元のバイトへ戻る形で持つ。"""
+    return raw.decode("utf-8", SURROGATE)
+
+
+def parse_shortstat(text: str) -> int:
+    """`--shortstat` の 1 行から、足した行と消した行の和を返す。行が無ければ 0。"""
+    m = _SHORTSTAT.search(text)
+    if m is None:
+        return 0
+    return sum(int(g) for g in m.groups()[1:] if g is not None)
+
+
+def first_parent_lines(log_text: str) -> dict[str, int]:
+    """`git log --first-parent --diff-merges=first-parent --shortstat --format=@%H` の出力を、コミットごとの変更行数にする。"""
+    out: dict[str, int] = {}
+    current: Optional[str] = None
+    for line in log_text.splitlines():
+        if line.startswith(_COMMIT_MARK):
+            current = line[len(_COMMIT_MARK) :].strip()
+            out[current] = 0
+        elif current is not None and line.strip():
+            out[current] += parse_shortstat(line)
+    return out
+
+
+def parse_name_status_log(text: str) -> list[LogEntry]:
+    """`git log --raw --no-renames -z --format=%x01%H %P` の出力を、（コミット・親・（状態・パス・変更前の blob とモード））にする。
+
+    項目は NUL 区切りで、見出しの次は変更ごとの `:<モード> <モード> <blob> <blob> <状態>` とパスの 2 項目。親が 3 つ以上の
+    マージコミットは、見出しの後に再マージを省く警告の行（`_DIFF_WARNING`）が入るので読み飛ばす（親は残し、変更は空）。
+    """
+    out: list[LogEntry] = []
+    fields = iter(text.split("\0"))
+    for field in fields:
+        while field.startswith(_DIFF_WARNING):
+            field = field.partition("\n")[2]
+        if field.startswith(_HEAD_MARK):
+            commit, *parents = field[len(_HEAD_MARK) :].split()
+            out.append((commit, tuple(parents), []))
+        elif field.lstrip("\n"):
+            # コミットの最初の変更の項目は、見出しとの間の改行が先頭に付く
+            meta = field.lstrip("\n").split()
+            path = next(fields, "")
+            if not out or len(meta) != 5 or not meta[0].startswith(":") or not path:
+                raise GitError(f"git log の出力を読めない: {field!r}")
+            out[-1][2].append((meta[4], path, meta[2], meta[0][1:]))
+    return out
+
+
+def parse_tree(raw: bytes, id_bytes: int) -> dict[str, tuple[str, str]]:
+    """ツリーのオブジェクトの中身（`<モード> <名前>\\0<id のバイト列>` の並び）を、名前ごとの（モード・id）にする。"""
+    out: dict[str, tuple[str, str]] = {}
+    at = 0
+    while at < len(raw):
+        end = raw.index(b"\0", at)
+        mode, _, name = raw[at:end].partition(b" ")
+        out[name.decode("utf-8", SURROGATE)] = (mode.decode("ascii"), raw[end + 1 : end + 1 + id_bytes].hex())
+        at = end + 1 + id_bytes
+    return out
+
+
+def repo_of_url(url: str) -> Optional[str]:
+    """リモートの URL の `<所有者>/<リポジトリ>`。GitHub の URL でなければ None。
+
+    ホストとパスを分けて読むので、パスの中に `github.com` を持つほかのホストの URL は GitHub とみなさない。認証情報・クエリ・
+    フラグメントを除いたパスから所有者と名前だけを取る（URL に埋めたトークンを使用量ログなどへ写さない。#1959）。
+    パスがリポジトリの形でなければ None。
+    """
+    url = url.strip()
+    if "://" in url:
+        try:
+            parts = urlsplit(url)
+        except ValueError:  # noqa: NDF401 利用者の入力: 形の壊れた URL は GitHub のリポジトリと確かめられない
+            return None
+        scheme, host, path = parts.scheme, parts.hostname, parts.path
+    else:
+        m = _SCP_URL.match(url)
+        if m is None:
+            return None
+        scheme, host, path = "ssh", m.group("host").lower(), m.group("path")
+    if scheme not in _GITHUB_HOSTS or host not in _GITHUB_HOSTS[scheme]:
+        return None
+    found = _REPO_PATH.match(path)
+    return f"{found.group('owner')}/{found.group('name')}" if found else None
+
+
+class GitHubTarget(NamedTuple):
+    """引数に渡す GitHub の URL の中身。URL そのものは認証情報を含み得るので持たない。"""
+
+    repo: str
+    secret: bool
+
+
+def github_target(url: str) -> Optional[GitHubTarget]:
+    """URL の全体が 3 つの形（https・ssh・scp）に合えばリポジトリと認証情報の有無。合わなければ None。
+
+    送り先を確かめる側が使う。`repo_of_url` と違い、前後の空白も、GitHub の別の接続先（`ssh.github.com`）も受けない。
+    """
+    m = next((m for m in (pattern.fullmatch(url) for pattern in _TARGET_URLS) if m), None)
+    if m is None:
+        return None
+    owner, name = m["owner"], m["name"].removesuffix(".git")
+    if owner in (".", "..") or name in ("", ".", ".."):
+        return None
+    return GitHubTarget(f"{owner}/{name}", m.groupdict().get("secret") is not None)
+
+
+class WorktreeEntry(NamedTuple):
+    """`git worktree list` の 1 件。`branch` は detached HEAD なら `None`。"""
+
+    path: Path
+    head: str
+    branch: Optional[str]
+    prunable: bool = False
+    locked: bool = False
+
+
+def _short_branch(ref: Optional[str]) -> Optional[str]:
+    """branch の行の参照（`refs/heads/<名前>`）の名前。ブランチの参照でなければ `None`。"""
+    return ref[len(HEADS) :] if ref is not None and ref.startswith(HEADS) else None
+
+
+def _entry(record: str) -> Optional[WorktreeEntry]:
+    """worktree 1 件の項目（NUL 区切り）を読む。`worktree` の行が無ければ `None`。"""
+    fields = dict(f.partition(" ")[::2] for f in record.split("\0") if f)
+    if "worktree" not in fields:
+        return None
+    head = fields["HEAD"] if "HEAD" in fields else ""
+    return WorktreeEntry(Path(fields["worktree"]), head, _short_branch(fields.get("branch")), "prunable" in fields, "locked" in fields)
+
+
+def parse_worktree_list(text: str) -> list[WorktreeEntry]:
+    """`git worktree list --porcelain -z` の出力を読む（項目は NUL、worktree は空の項目で区切られる）。先頭はメインディレクトリ。"""
+    return [e for e in (_entry(record) for record in text.split("\0\0")) if e is not None]
+
+
+def parse_status_z(text: str) -> list[str]:
+    """`git status --porcelain -z` の出力のパス。改名と複製（状態の先頭が `R`・`C`）は続く項目の変更前のパスも並べる。"""
+    fields = text.split("\0")
+    out, i = [], 0
+    while i < len(fields):
+        entry = fields[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        out.append(entry[3:])
+        if entry[0] in "RC" and i < len(fields):
+            out.append(fields[i])
+            i += 1
+    return out

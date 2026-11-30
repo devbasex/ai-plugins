@@ -158,6 +158,31 @@ def test_load_at_ref_reads_target_branch(make_repo):
     assert "`nope`" in e.value.reason
 
 
+def test_pr_4854_load_at_commit_reads_the_commit_not_the_working_files(make_repo):
+    """PR 4854 の r1-1: コミットの中身を読み、作業場所の未コミットの変更は使わない。"""
+    root = make_repo({"project.json": {"version": 1, "branch_strategy": section("docs")}})
+    (root / ".ndf" / "project.json").write_text(json.dumps({"version": 1, "branch_strategy": section("plugin")}), encoding="utf-8")
+    assert bs.load_at_commit(bs.Git(cwd=root), "HEAD").section == section("docs")
+
+
+@pytest.mark.parametrize(
+    "files,where",
+    [
+        ({"project.json": None}, "セクション `branch_strategy` がありません"),
+        ({"project.json": 3}, "セクション `branch_strategy` がありません"),
+        ({"worktree.json": {"version": 1, "base_branch": "develop"}}, "`.ndf/worktree.json` の `/base_branch`"),
+        ({"release.json": {"version": 1, "version_files": ["a"]}}, "`.ndf/release.json` の `/version_files`"),
+    ],
+)
+def test_pr_4854_load_at_commit_checks_shape_and_legacy_keys_of_the_commit(make_repo, files, where):
+    """PR 4854 の r1-4・r1-5: トップレベルが JSON オブジェクトでない設定と、コミットが持ち込んだ旧いキーで止まる。"""
+    ndf = {"project.json": {"version": 1, "branch_strategy": section("plugin")}, **files}
+    root = make_repo(ndf)
+    with pytest.raises(bs.StrategyError) as e:
+        bs.load_at_commit(bs.Git(cwd=root), "HEAD")
+    assert where in e.value.reason
+
+
 def test_get_reads_one_value():
     s = bs.Strategy(section("mobile"))
     assert bs.get(s, "/branches/base") == "develop"

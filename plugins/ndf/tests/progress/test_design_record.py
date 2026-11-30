@@ -268,7 +268,7 @@ def test_mismatches_reports_a_record_head_that_cannot_be_fetched(work):
 
 def _files(root, record) -> list[ud.UnitFile]:
     tree = uf.Tree(root, record["review"]["head"])
-    return [uf.load(tree, path) for path in sorted(uf.find(tree, record["targets"]["issues"]).values())]
+    return [uf.load(tree, path) for path in sorted(uf.find_paths(tree, record["targets"]["issues"]).values())]
 
 
 @pytest.mark.parametrize(("drop", "left"), [([8], [7, 9]), ([9], [7, 8])])

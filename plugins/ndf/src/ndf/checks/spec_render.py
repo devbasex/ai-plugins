@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import posixpath
 import re
 from collections.abc import Mapping
 from itertools import takewhile
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
-from ndf import identity
+from ndf import contracts, identity
 from ndf.checks.model import CheckError
 from ndf.checks.spec_args import Arg, ArgTree
 from ndf.checks.spec_model import (
@@ -181,23 +182,50 @@ def args_schema(command: CommandSpec) -> dict[str, Any]:
 # --- 型の語 ---
 
 
-def type_word(schema: Any) -> str:
-    """スキーマの型を短い語にする（`string`・`array of string`・`Suite` など）。"""
+class SchemaFile(NamedTuple):
+    """型の語の `$ref` を解く基準: 規約のディレクトリ `root`（`contracts`）と、スキーマのファイルの `root` からのパス `rel`。"""
+
+    root: Path
+    rel: str
+
+
+def type_word(schema: Any, base: SchemaFile | None = None) -> str:
+    """スキーマの型を短い語にする（`string`・`array of string`・`Suite` など）。
+
+    `base` はスキーマのファイルの位置。渡すと、ほかのファイルへの `$ref` を `base.root` の中のファイルの位置から解き、参照先の型の語にする
+    （`workflow/context.schema.json#/$defs/run` は `string`）。同じファイルの `$defs` への参照と、解けない参照は参照先の名前にする。"""
     if not isinstance(schema, dict):
         return NONE
     if "$ref" in schema:
-        return schema["$ref"].rsplit("/", 1)[-1]
+        target = _ref_target(schema["$ref"], base)
+        return type_word(*target) if target is not None else schema["$ref"].rsplit("/", 1)[-1]
     for key in ("anyOf", "oneOf"):
         if key in schema:
-            return " か ".join(dict.fromkeys(type_word(s) for s in schema[key]))
+            return " か ".join(dict.fromkeys(type_word(s, base) for s in schema[key]))
     if "const" in schema:
         return f"const {json.dumps(schema['const'], ensure_ascii=False)}"
     kind = schema.get("type")
     if isinstance(kind, list):
         return " か ".join(kind)
     if kind == "array" and "items" in schema:
-        return f"array of {type_word(schema['items'])}"
+        return f"array of {type_word(schema['items'], base)}"
     return kind if isinstance(kind, str) else NONE
+
+
+def _ref_target(ref: str, base: SchemaFile | None) -> tuple[dict[str, Any], SchemaFile] | None:
+    """ほかのファイルへの `$ref` の参照先と、そのファイルの位置。`base` のファイルの位置から解く（JSON Schema 2020-12 の
+    参照解決と同じ基準）。読むのは `base.root` の中のファイルだけで、今の保存先には依らない。`base` が無い・同じファイルの中・
+    `base.root` に無い参照は None。"""
+    path, _, pointer = ref.partition("#")
+    if base is None or not path:
+        return None
+    rel = posixpath.normpath(posixpath.join(posixpath.dirname(base.rel), path))
+    if rel.startswith("..") or not (base.root / rel).is_file():
+        return None
+    node: Any = contracts.load_schema(rel, base.root)
+    for key in pointer.split("/")[1:]:
+        node = node.get(key) if isinstance(node, dict) else None
+    return (node, SchemaFile(base.root, rel)) if isinstance(node, dict) else None
 
 
 def _value(value: Any) -> str:
@@ -341,10 +369,10 @@ def _arg_text(arg: Arg) -> str:
     return f"{code(name)}（{'・'.join(parts)}）" + (f": {arg.help}" if arg.help else "")
 
 
-def _props_text(schema: Any) -> str:
+def _props_text(schema: Any, base: SchemaFile | None = None) -> str:
     if not isinstance(schema, dict) or not opt(schema, "properties", {}):
         return "決まった項目を持たない"
-    return "・".join(f"{code(k)}（{type_word(v)}）" for k, v in sorted(opt(schema, "properties", {}).items()))
+    return "・".join(f"{code(k)}（{type_word(v, base)}）" for k, v in sorted(opt(schema, "properties", {}).items()))
 
 
 def _public_calls(command: CommandSpec, entrypoints: tuple[dict[str, Any], ...]) -> str:
@@ -364,21 +392,22 @@ def _public_calls(command: CommandSpec, entrypoints: tuple[dict[str, Any], ...])
     return f"外の呼び手が頼ってよい呼び方は {shown} だけで、ほかは内部（予告なく変えてよい）。"
 
 
-def _items_text(schema: Any) -> str:
+def _items_text(schema: Any, base: SchemaFile | None = None) -> str:
     """結果の `items` の要素の文。要素が `oneOf` で形を分けていれば、形ごとに説明の最初の文・`kind` の値・項目を箇条書きにする。"""
     shapes = opt(schema, "oneOf", None) if isinstance(schema, dict) else None
     if not isinstance(shapes, list) or not shapes:
-        return f"`items` の要素: {_props_text(schema)}"
+        return f"`items` の要素: {_props_text(schema, base)}"
     lines = [f"`items` の要素は次の {len(shapes)} つの形のどれかである。各項目の意味は結果のスキーマにある。\n"]
     for shape in shapes:
         kind = opt(opt(opt(shape, "properties", {}), "kind", {}), "const", None) if isinstance(shape, dict) else None
         title = str(opt(shape, "description", "")).split("。")[0] if isinstance(shape, dict) else ""
         mark = f"（`kind` が {code(kind)}）" if kind is not None else ""
-        lines.append(f"- {title}{mark}: {_props_text(shape)}")
+        lines.append(f"- {title}{mark}: {_props_text(shape, base)}")
     return "\n".join(lines)
 
 
-def _command(command: CommandSpec, entrypoints: tuple[dict[str, Any], ...]) -> list[str]:
+def _command(command: CommandSpec, root: Path | None, entrypoints: tuple[dict[str, Any], ...]) -> list[str]:
+    """サブコマンド 1 つのセクション。`root` は規約を読んだ `contracts` のディレクトリで、結果のスキーマの `$ref` をここから解く。"""
     links = f"[引数のスキーマ](../../{args_rel(command.name)})・[結果のスキーマ](../../{result_rel(command.name)})"
     scope = _public_calls(command, entrypoints)
     out = [f"## `{ENTRY} {command.name}`\n", f"{SURFACE_WORDS[command.surface]}。{scope}{links}\n"]
@@ -389,7 +418,9 @@ def _command(command: CommandSpec, entrypoints: tuple[dict[str, Any], ...]) -> l
         for path, args in leaves(command.args)
     ]
     props = opt(command.result_schema, "properties", {}) if command.result_schema is not None else {}
-    result = f"結果の `metrics`: {_props_text(opt(props, 'metrics', None))}。{_items_text(opt(opt(props, 'items', {}), 'items', None))}\n"
+    base = SchemaFile(root, f"{IO_SCHEMA_DIR}/{io_schema_rel(command.name, 'result')}") if root is not None else None
+    metrics, items = opt(props, "metrics", None), opt(opt(props, "items", {}), "items", None)
+    result = f"結果の `metrics`: {_props_text(metrics, base)}。{_items_text(items, base)}\n"
     return [*out, md_table(["呼び方", "引数"], rows), result]
 
 
@@ -402,7 +433,7 @@ def page_commands(model: SpecModel) -> str:
     )
     body: list[str] = []
     for command in model.commands:
-        body += _command(command, model.entrypoints)
+        body += _command(command, model.contracts_root, model.entrypoints)
     return _page("commands.md", intro, body)
 
 

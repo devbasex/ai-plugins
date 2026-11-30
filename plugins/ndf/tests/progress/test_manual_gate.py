@@ -92,7 +92,9 @@ def _finish(capsys, repo, tid: str, stage: str, outputs: dict, *, check: bool = 
 
 def _before_design(capsys, repo, tid: str) -> None:
     """設計より前の工程を手で終える。"""
-    assert _finish(capsys, repo, tid, "要求と受け入れ条件", {})["status"] == "ok"
+    # 要求と受け入れ条件の工程は要求仕様書のパスを出す（#4735）
+    docs = {"requirements_docs": lanes.written_docs(repo, [ISSUE])}
+    assert _finish(capsys, repo, tid, "要求と受け入れ条件", docs)["status"] == "ok"
     assert _finish(capsys, repo, tid, "作業場所の用意", {"worktree": str(repo), "branch": "sprint/s1"})["status"] == "ok"
 
 
@@ -304,7 +306,7 @@ def test_the_flow_waits_for_an_answer_before_passing_the_gate(repo, st, env, cap
         v = run.read(st, tid)
         if meanwhile == "reissued":  # 質問の出し直しで、先の承認は数えなくなる
             m = run.decide(v)
-            run._write(st, tid, rechecking._no_report_draft(v, DESIGN, m.step.id, "waiting", m.progress.generation, "出し直し"))
+            run._write(st, tid, rechecking.no_report_draft(v, DESIGN, m.step.id, "waiting", m.progress.generation, "出し直し"))
         elif meanwhile == "moved":  # PR の変化は DB の事象を増やさない
             env.hub.pulls_of[DESIGN_PR] = merge_hub.pull(DESIGN_PR, head=merge_hub.OTHER)
         elif meanwhile == "rejection_not_recorded":  # 却下を投稿した後に、回答の確定が失敗する

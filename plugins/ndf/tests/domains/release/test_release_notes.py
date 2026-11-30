@@ -413,6 +413,7 @@ def _hub(monkeypatch: pytest.MonkeyPatch, approved: bool = False) -> _GitHub:
     got = _composed(_bodies())
     hub = _GitHub(pulls={BUMP: pull(BUMP, body=_bump_body(got))})
     hub.node_data.update({n: {"title": f"題名 {n}", "body": b} for n, b in _bodies().items()})
+    _set_merge_target(hub, _strategy())
     hub.commits_of[HEAD] = [{"sha": HEAD, "parents": [{"sha": "base"}], "commit": {"message": _message(got)}}]
     if approved:
         hub.reviews_of[BUMP] = [
@@ -425,6 +426,11 @@ def _strategy() -> Strategy:
     s = section("web-develop")
     s["approval"]["via"] = "review"
     return Strategy(s)
+
+
+def _set_merge_target(hub: _GitHub, strategy: Strategy) -> None:
+    """承認の判定が読むマージ先の設定（#4795）。"""
+    hub.files = {"main": (json.dumps({"version": 1, "branch_strategy": strategy.section}), "c1")}
 
 
 def _rebuild(hub: _GitHub) -> notes.Rebuilt:
@@ -519,6 +525,7 @@ def test_rebuild_posts_the_notice_when_the_approved_body_block_was_edited_by_han
     strategy = _strategy()
     if via == "trail":
         strategy = Strategy(section("web-develop"))
+        _set_merge_target(hub, strategy)
         body = approval_decide.render_trail(approval_decide.APPROVED, HEAD, trail.USER_BY, None)
         hub.comments_of[BUMP] = [Authored("octocat", "OWNER", body)]
     current = hub.pulls[BUMP]

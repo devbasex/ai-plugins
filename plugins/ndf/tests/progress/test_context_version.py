@@ -103,13 +103,13 @@ def test_a_sprint_released_before_the_rename_resumes_with_the_same_version(monke
     assert current.snapshot == _snapshot()
     assert _given_to_verification(current) == {"product_version": VERSION}
     merged = command.machine_context(current)
-    assert merged["version"] == 1
+    assert merged["version"] == internal.version()
     assert command.facts_of(("release_record",), merged, tmp_path) == {"release_record": True}
 
 
 def test_outputs_without_a_version_keep_the_version_of_the_context(monkeypatch, tmp_path):
     current = _read(monkeypatch, _doc(), [_recorded(1, {"pr": 3}), _recorded(2, {"pr": 4})])
-    assert command.machine_context(current) == {**INITIAL, "version": 1, "pr": 4}
+    assert command.machine_context(current) == {**INITIAL, "version": internal.version(), "pr": 4}
     assert command.facts_of(("release_record",), command.machine_context(current), tmp_path) == {"release_record": False}
 
 
@@ -119,7 +119,7 @@ def test_only_the_outputs_of_the_given_revision_are_composed():
 
 
 def test_a_context_of_a_newer_version_stops_both_readers(monkeypatch):
-    doc = {**_doc(), "context": {**INITIAL, "version": 2}}
+    doc = {**_doc(), "context": {**INITIAL, "version": internal.version() + 1}}
     current = _read(monkeypatch, doc, [])
     for read in (run.View("m", 1, current.snapshot, current.raw, []).context, lambda: command.machine_context(current)):
         with pytest.raises(internal.InternalError) as exc:
@@ -132,7 +132,7 @@ def test_a_context_of_a_newer_version_stops_both_readers(monkeypatch):
 
 def test_a_snapshot_of_a_newer_version_is_not_read(monkeypatch):
     with pytest.raises(internal.InternalError) as exc:
-        _read(monkeypatch, {**_doc(), "version": 2}, [])
+        _read(monkeypatch, {**_doc(), "version": internal.version() + 1}, [])
     assert exc.value.kind == "precondition"
 
 

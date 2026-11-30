@@ -319,7 +319,7 @@ def _task_rules(
             if limit is None:
                 bad.append(Finding("U2", "", f"{f.path}: タスク {t.id} の受け入れ条件 {ref} は対象外の課題を指す"))
             elif not 1 <= int(number) <= limit:
-                bad.append(Finding("U2", "", f"{f.path}: タスク {t.id} の受け入れ条件 {ref} が #{issue} の本文に無い"))
+                bad.append(Finding("U2", "", f"{f.path}: タスク {t.id} の受け入れ条件 {ref} が #{issue} の受け入れ条件に無い"))
 
 
 def _task_cycle(f: UnitFile, known: Mapping[str, Task], bad: list[Finding]) -> None:
