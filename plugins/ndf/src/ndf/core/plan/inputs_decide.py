@@ -34,7 +34,7 @@ _COMMENT_OR_TAG = re.compile(rf"<!(?=--).*?(?:-->|\Z)|({open_tag})", re.DOTALL)
 _UNFINISHED_TAG = re.compile(rf"""<[A-Za-z][A-Za-z0-9\-]*{attribute}*(?:\s+{attr_name}\s*(=)\s*("[^"]*|'[^']*)?|\s*/?)\Z""")
 
 
-def _recording(rule: Callable[[StateInline, bool], bool]) -> Callable[[StateInline, bool], bool]:
+def _span_noting(rule: Callable[[StateInline, bool], bool]) -> Callable[[StateInline, bool], bool]:
     """インラインの規則が読み取った範囲を `env["spans"]` に残す規則。"""
 
     def run(state: StateInline, silent: bool) -> bool:
@@ -50,8 +50,8 @@ def _recording(rule: Callable[[StateInline, bool], bool]) -> Callable[[StateInli
 
 # コード表記と本物の HTML コメントの位置を読む（`<!--` を含む段落と見出しだけに使う。引数なしの設定は CommonMark）
 _INLINE = MarkdownIt()
-_INLINE.inline.ruler.at("backticks", _recording(backtick))
-_INLINE.inline.ruler.at("html_inline", _recording(html_inline))
+_INLINE.inline.ruler.at("backticks", _span_noting(backtick))
+_INLINE.inline.ruler.at("html_inline", _span_noting(html_inline))
 
 
 def _comment_spans(content: str) -> list[tuple[bool, int, int]]:
