@@ -36,6 +36,7 @@ from ndf.core.plan.files import read_json
 from ndf.progress import command
 from ndf.progress.lane import launch as lane_launch
 from ndf.progress.plan import release_assemble as ra
+from ndf.values import DISPATCH_EVENT
 
 # 世代の保存先の中のファイル: 組んだプラン・起動の値（`Ports.plan_result` の `values`）・切り離したプランの出力
 PLAN_FILE, LAUNCH_FILE, LOG_FILE = "plan.json", "launch.json", "run.log"
@@ -194,7 +195,7 @@ class _Real:
 
     def _dispatched_runs(self) -> list[dict[str, Any]]:
         """`workflow_dispatch` で始まった CD の workflow の実行（GitHub の REST の形。新しい順の先頭 `LIST_LIMIT` 件）。"""
-        params = {"event": "workflow_dispatch", "per_page": LIST_LIMIT}
+        params = {"event": DISPATCH_EVENT, "per_page": LIST_LIMIT}
         with _github_failure("CD の workflow の実行を読めない"):
             body = self.hub.rest("GET", f"/repos/{self.hub.repo}/actions/workflows/{self.workflow}/runs", params=params)
         return list(body["workflow_runs"])

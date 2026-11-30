@@ -60,8 +60,11 @@ def _question(conn, pid, **body):
     return plan.open_request(conn, pid, {"lane": "a", "kind": plan.QUESTION_KIND, **body}, "質問", "workflow")
 
 
+SHOWN = {"repo": "o/r", "presentation": 11, "after": 0}
+
+
 def _release_ready(conn, pid):
-    body = {"kind": run_decide.RELEASE_READY, "pr": 900, "head": HEAD, "material_sha256": SHA}
+    body = {"kind": run_decide.RELEASE_READY, "pr": 900, "head": HEAD, "material_sha256": SHA, **SHOWN}
     return plan.open_request(conn, pid, body, "まとめたリリースの承認", "workflow")
 
 
@@ -306,8 +309,8 @@ def test_cli_answer_of_a_release_writes_the_trail_by_release_steps_answer(planne
     assert code == 0 and "warnings" not in out and planned.written() == (1, 0) and commands.given == []
     (argv,) = commands
     assert argv == [
-        "release-steps", "answer", "--pr", "900", "--answer", "approved", "--by", "user",
-        "--presented", HEAD, "--material-sha256", SHA,
+        "release-steps", "answer", "--repo", "o/r", "--pr", "900", "--answer", "approved", "--by", "user",
+        "--presented", HEAD, "--material-sha256", SHA, "--presentation", "11", "--after", "none",
     ]  # fmt: skip
     parsed = release_cli._parser().parse_args(argv[1:])
     assert (parsed.pr, parsed.answer, parsed.by, parsed.presented) == (900, "approved", trail.USER_BY, HEAD)

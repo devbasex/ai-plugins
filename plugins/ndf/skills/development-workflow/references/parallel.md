@@ -147,7 +147,8 @@ CD の workflow（`cd.workflow`）を持つ・承認の対象が版上げの PR�
    3. `ndf records reading check --gate release --pr <番号> --material <outputs.material.path> --questions-out <ファイル>` で突き合わせる（`<ファイル>` は新しく作った一時ディレクトリの中の、まだ無いファイル）
    4. `ndf release-steps present --pr <番号> --material <outputs.material.path>` で提示し、3 が書き出した質問を 1 字も変えずに
       `AskUserQuestion`（`ndf-gate:2`）で問う
-   5. `present` の routes の `ndf release-steps answer ... --presented <HEAD> --material-sha256 <資料の SHA-256>` に `--by user` を足して打つ
+   5. `present` の routes の `ndf release-steps answer`（引数を削らない）に `--by user` を足して打ち、
+      [承認からマージまでの手順](production-merge.md#承認からマージまでの手順)の手順 3 で `outputs.merger` に従って進める
 3. 結果を `ndf lanes release p1 <リクエスト>... --result released --version <バージョン> --release <リリース記録の PR> --reason <理由>` で記録する。
    承認されなければ `--result rejected`。まとめたリクエストは同じトランザクションで閉じる
 4. リクエストごとに `ndf lanes answered <sprint_state> --answer <released か rejected>` を打つ。起きたレーンの conductor がスプリントを続けると、`ndf progress` が

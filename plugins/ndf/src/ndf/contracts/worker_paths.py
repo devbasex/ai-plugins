@@ -22,6 +22,7 @@ from typing import Literal, NamedTuple, Optional
 from ndf.contracts.worker_paths_open import ACL_FIRST_ENTRY as _ACL_FIRST_ENTRY
 from ndf.contracts.worker_paths_open import ACL_TYPE_EXTENDED as _ACL_TYPE_EXTENDED
 from ndf.contracts.worker_paths_open import darwin_acl_lib as _darwin_acl_lib
+from ndf.contracts.worker_paths_open import others_write as _others_write
 from ndf.contracts.worker_paths_open import (
     EntryError,
     EntryUnsafe,
@@ -33,6 +34,7 @@ from ndf.contracts.worker_paths_open import (
     dir_id,
     held_dir,
     held_dir_id,
+    open_existing_subdir,
     open_or_create,
     open_resolved,
     open_subdir,
@@ -61,18 +63,22 @@ __all__ = [
     "check_removable",
     "check_unshared",
     "check_writable",
+    "create_file",
     "dir_id",
     "entry_state",
+    "has_acl",
     "held_dir",
     "held_dir_id",
     "held_target",
     "names_a_directory",
+    "open_existing_subdir",
     "open_lock",
     "open_or_create",
     "open_resolved",
     "open_subdir",
     "open_workdir",
     "prepare_paths",
+    "read_bytes",
     "read_file",
     "remove_file",
     "report_name",
@@ -97,6 +103,9 @@ DONE_SUFFIX = ".done"
 
 
 RESULT_SUFFIX = ".result.json"
+
+# `write_file` が新しい inode に付けるアクセス権: 既存のファイルからコピーする・コピーして書き込みを所有者だけにする・0600
+_Access = Literal["copy", "private", "owner_only"]
 
 
 class NameInvalid(ValueError):
@@ -306,33 +315,61 @@ def _open_file(wd: WorkDir, name: str) -> Optional[int]:
 
 
 def read_file(wd: WorkDir, name: str, *, owned: bool = False) -> Optional[str]:
-    """名前のファイルを UTF-8 で読む。無ければ None。
+    """名前のファイルを UTF-8 で読む。無ければ None。検査は `read_bytes` と同じ。"""
+    data = read_bytes(wd, name, owned=owned)
+    if data is None:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise EntryUnreadable(name, str(e)) from None
+
+
+def read_bytes(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = False) -> Optional[bytes]:
+    """名前のファイルを元のバイト列で読む。無ければ None。
 
     開いた記述子を確かめ、同じ記述子から読むので、確かめの後に名前を差し替えられても読むのは確かめた inode である。
     `owned` なら、呼んだ利用者が持ち、グループとほかの利用者が書き込めないファイルだけを読み、ほかは `EntryUnsafe`
     （`foreign`）で止める（共有の保存先で別の利用者が用意・書き換えできる中身を、呼んだ利用者の権限で使わないため）。
     書き込めるかはモードのビットと、開いた記述子の拡張 ACL で見る（`_others_may_write`）。
+    `trusted` なら、呼んだ利用者か root が持ち、ほかの利用者が書き込めず（`check_owned` と同じ判定で、利用者だけの個人グループの
+    書き込みは許す）、拡張 ACL の項目が無いファイルだけを読み、ほかは `EntryUnsafe`（`foreign`・`acl`）で止める。
+    `trusted` は種類とオーナーを開く前にも確かめる。デバイスファイルは本文を読まなくても開くだけで副作用があり得るためである。
+    所属の判定（全件の列挙）は開いた記述子で 1 回だけ行う。開く前に無い名前は、開かずに None を返す。
+    `trusted` は先に `check_unshared(wd)` を呼んで使う。確かめた項目と開く項目が同じであることは、その検査（`wd` の中の名前を
+    ほかの利用者が作れず、差し替えられない）が支える。
     """
+    if trusted:
+        before = entry_state(wd, name)
+        if before is None:
+            return None
+        if before.st_uid not in (0, os.geteuid()):
+            raise EntryUnsafe(name, "foreign")
     fd = _open_file(wd, name)
     if fd is None:
         return None
     try:
-        st = os.fstat(fd)
-        kind = _unsafe_kind(st)
-        if kind:
-            raise EntryUnsafe(name, kind)
-        if owned and (st.st_uid != os.geteuid() or _others_may_write(fd, st)):
-            raise EntryUnsafe(name, "foreign")
+        _check_opened(fd, name, owned=owned, trusted=trusted)
         with os.fdopen(fd, "rb", closefd=False) as f:
-            data = f.read()
+            return f.read()
     except OSError as e:
         raise EntryUnreadable(name, e.strerror or str(e)) from None
     finally:
         os.close(fd)
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError as e:
-        raise EntryUnreadable(name, str(e)) from None
+
+
+def _check_opened(fd: int, name: str, *, owned: bool, trusted: bool) -> None:
+    """`read_bytes` が開いた記述子の検査。外れれば `EntryUnsafe`。"""
+    st = os.fstat(fd)
+    kind = _unsafe_kind(st)
+    if kind:
+        raise EntryUnsafe(name, kind)
+    if owned and (st.st_uid != os.geteuid() or _others_may_write(fd, st)):
+        raise EntryUnsafe(name, "foreign")
+    if trusted and (st.st_uid not in (0, os.geteuid()) or _others_write(st)):
+        raise EntryUnsafe(name, "foreign")
+    if trusted and has_acl(fd):
+        raise EntryUnsafe(name, "acl")
 
 
 def open_lock(wd: WorkDir, name: str) -> int:
@@ -377,6 +414,32 @@ def _publish_lock(wd: WorkDir, name: str) -> None:
             _drop_inherited_acl(fd, name)
         with contextlib.suppress(FileExistsError):  # noqa: NDF402 ファイル: 間に別の追記が公開したロックを使う
             os.link("data", name, src_dir_fd=tmp_fd, dst_dir_fd=wd.fd, follow_symlinks=False)
+    finally:
+        _clean_tmp(wd, tmp_fd, tmp, owned, created=created, published=True)
+
+
+def create_file(wd: WorkDir, name: str, data: bytes) -> bool:
+    """`name` が無いときだけ `data` のファイルを作る。作れば真、名前が埋まっていれば何も変えずに偽。
+
+    私有の一時ディレクトリに書いてから `os.link` で公開する（既にある名前を上書きしない）。公開の前に親から継いだ拡張 ACL を外し、
+    アクセス権は作成のときの umask に従う（コミット済みの内容へ戻すファイルを、ほかの追跡ファイルと同じ権限で作るため。#4735）。
+    """
+    _check_name(name)
+    tmp, tmp_fd = _make_tmp_dir(wd)
+    owned: Optional[os.stat_result] = None
+    created = False
+    try:
+        owned = _tmp_owned(tmp, tmp_fd)
+        fd = os.open("data", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644, dir_fd=tmp_fd)
+        created = True
+        with os.fdopen(fd, "wb") as f:
+            _drop_inherited_acl(f.fileno(), name)
+            f.write(data)
+        try:
+            os.link("data", name, src_dir_fd=tmp_fd, dst_dir_fd=wd.fd, follow_symlinks=False)
+        except FileExistsError:  # noqa: NDF401 ファイル: 名前が埋まっていることを偽で呼ぶ側へ返す
+            return False
+        return True
     finally:
         _clean_tmp(wd, tmp_fd, tmp, owned, created=created, published=True)
 
@@ -439,12 +502,14 @@ def check_writable(wd: WorkDir, name: str) -> Optional[os.stat_result]:
     return existing
 
 
-def write_file(wd: WorkDir, name: str, text: str, *, private: bool = False) -> None:
+def write_file(wd: WorkDir, name: str, text: str, *, private: bool = False, owner_only: bool = False) -> None:
     """私有の一時ディレクトリに作った新しい inode を `name` へ公開する。既存のファイルを開かず、切り詰めない。
 
     `private` なら、公開する前に新しい inode からグループとほかの利用者の書き込み権限を外す（既存のファイルからコピーした
     モードにも当てる）。`read_file(owned=True)` で読み直す値（`values.json`）と起動指示を、umask や前のファイルの
     アクセス権によらず、書き換えられない状態で公開するため。
+    `owner_only` なら、公開する前に新しい inode を所有者だけが読み書きできる権限（0600）にし、置き換える既存のファイルの
+    アクセス権を引き継がない（要求仕様書の写しを、前のファイルのグループの読み取り権限で読めるようにしない。#4735）。
 
     置き換えを許すのは、呼んだ利用者が書き込める既存のファイルだけである（読み取り専用なら `PermissionError`）。
     作業ディレクトリの権限（グループ書き込み・sticky bit の有無）だけでは拒まず、置き換えを拒まれる組（`check_writable`）を
@@ -463,12 +528,14 @@ def write_file(wd: WorkDir, name: str, text: str, *, private: bool = False) -> N
     だけをコピーして置き換えると読める人が広がりうるためである（拡張 ACL のあるファイルでは、モードのグループのビットは
     所有グループの権限ではなく ACL のマスクである）。
     """
-    with staged_write(wd, name, text, private=private):
+    with staged_write(wd, name, text, private=private, owner_only=owner_only):
         pass
 
 
 @contextlib.contextmanager
-def staged_write(wd: WorkDir, name: str, text: str, *, retire: Iterable[str] = (), private: bool = False) -> Iterator[dict[str, str]]:
+def staged_write(
+    wd: WorkDir, name: str, text: str, *, retire: Iterable[str] = (), private: bool = False, owner_only: bool = False
+) -> Iterator[dict[str, str]]:
     """`write_file` の一時ファイルを作ってアクセス権まで設定し、`retire` の名前を退けてから本体を走らせ、本体が終えたら `name` へ公開する。
 
     置き換えを拒む条件（読み取り専用・`EntryUnsafe`（`owner`・`acl`）など）は退ける前に上がる。`retire` の名前は
@@ -477,7 +544,7 @@ def staged_write(wd: WorkDir, name: str, text: str, *, retire: Iterable[str] = (
     退けている途中・本体・公開（sticky bit の所有者の制約などで `os.replace` が落ちる）のどれかが上げれば、退けた名前を
     元の名前が空いているときだけ元へ戻し（`_restore_retired`）、一時ファイルを片付けて上げ直す。元の名前が埋まっている
     （退けた後に別の手が同じ名前へ書いた）などで戻せなかった名前があれば、上書きせずに一時ディレクトリごと残し、
-    元の例外を原因にした `RetiredKept`（回収先のパスを持つ）を上げる。`private` は `write_file` と同じ。
+    元の例外を原因にした `RetiredKept`（回収先のパスを持つ）を上げる。`private` と `owner_only` は `write_file` と同じ。
     """
     existing = check_writable(wd, name)
     data = text.encode("utf-8")
@@ -492,7 +559,7 @@ def staged_write(wd: WorkDir, name: str, text: str, *, retire: Iterable[str] = (
         owned = _tmp_owned(tmp, tmp_fd)
         fd = os.open("data", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=tmp_fd)
         created = True
-        _fill_data(wd, fd, name, data, existing, private=private)
+        _fill_data(wd, fd, name, data, existing, access="owner_only" if owner_only else "private" if private else "copy")
         yield _retire_all(wd, tmp_fd, retire, retired)
         os.replace("data", name, src_dir_fd=tmp_fd, dst_dir_fd=wd.fd)
         created = False
@@ -536,18 +603,22 @@ def _tmp_owned(tmp: str, tmp_fd: int) -> os.stat_result:
     return st
 
 
-def _fill_data(wd: WorkDir, fd: int, name: str, data: bytes, existing: Optional[os.stat_result], *, private: bool = False) -> None:
+def _fill_data(wd: WorkDir, fd: int, name: str, data: bytes, existing: Optional[os.stat_result], *, access: _Access = "copy") -> None:
     """開いた一時ファイル `fd` から継いだ拡張 ACL を外し、置き換える既存のファイルのアクセス権をコピーしてから中身を書き、閉じる。
 
     置き換える既存のファイルが拡張 ACL を持つなら、何も退けない・公開しないうちに `EntryUnsafe`（`acl`）で止まる。
-    `private` なら、コピーした後のモードからグループとほかの利用者の書き込みのビットを外す（同じ記述子に対する `fchmod`）。
+    `access` が `private` なら、コピーした後のモードからグループとほかの利用者の書き込みのビットを外す（同じ記述子に対する
+    `fchmod`）。`owner_only` なら、既存のファイルのアクセス権をコピーせずに 0600 にする（コピーしないので、既存のファイルの
+    ACL も問わない）。
     """
     with os.fdopen(fd, "wb") as f:
         _drop_inherited_acl(f.fileno(), name)  # 無い名前へ作るときも親の既定の ACL を継ぐ
-        if existing is not None:
+        if access == "owner_only":
+            os.fchmod(f.fileno(), 0o600)
+        elif existing is not None:
             _refuse_acl(wd, name, existing)
             _inherit_access(f.fileno(), name, existing)
-        if private:
+        if access == "private":
             os.fchmod(f.fileno(), stat.S_IMODE(os.fstat(f.fileno()).st_mode) & 0o755)
         f.write(data)
 
@@ -582,6 +653,13 @@ def _refuse_acl(wd: WorkDir, name: str, existing: os.stat_result) -> None:
             raise EntryUnsafe(name, "acl")
     finally:
         os.close(fd)
+
+
+def has_acl(fd: int) -> bool:
+    """開いた記述子 `fd` に拡張 ACL の項目があるか。確かめられなければ（手段の無い OS を含む）真。"""
+    if hasattr(os, "getxattr"):
+        return _has_acl(fd)
+    return sys.platform != "darwin" or _has_acl_darwin(fd)
 
 
 def _has_acl(fd: int) -> bool:

@@ -478,7 +478,10 @@ def test_4304_assembly_starts_with_the_record_and_dispatch_then_waits_for_the_pr
         "material_file": "/s/material-draft.md",
         "material_sha256": "b" * 64,
         "questions_file": "/s/questions.json",
+        "repo": "o/r",
         "head": "c1",
+        "presentation": 11,
+        "after": 0,
     }
     assert ra.phase(view) == {"phase": "ready", "batch": [first], "ready": got["request"]}
     assert later in ra.targets(view)

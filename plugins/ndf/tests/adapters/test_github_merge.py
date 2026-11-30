@@ -86,7 +86,7 @@ class Wire:
 
 
 def _verify_data(base: str = "main", head: str = HEAD, oid: str = "c1", text: str = "{}", repo: str = REPO, in_queue: bool = False) -> dict:
-    pr = {"baseRefName": base, "headRefOid": head, "id": "PR_7", "isInMergeQueue": in_queue}
+    pr = {"baseRefName": base, "headRefOid": head, "id": "PR_7", "isInMergeQueue": in_queue, "merged": False}
     return {"nameWithOwner": repo, "pullRequest": pr, "config": {"oid": oid, "text": text}}
 
 

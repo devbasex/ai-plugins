@@ -11,7 +11,7 @@ import git_sandbox
 import pytest
 
 from ndf import cli
-from ndf.contracts import result
+from ndf.contracts import internal, result
 from ndf.domains.records import cli as records_cli
 from ndf.domains.records import mvv
 
@@ -24,7 +24,18 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
+# `close-check --verification` はデプロイを飛ばした実行の ID を要る（#4735）。実行の確かめは `test_close_skipped_deploy` が見る
+MACHINE = "sprint:000000000000:s1"
+
+
+@pytest.fixture(autouse=True)
+def _deploy_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(records_cli, "_skipped_deploy", lambda root, machine_id, issue, record: None)
+
+
 def _run(capsys: pytest.CaptureFixture[str], last_result, *argv: str) -> tuple[int, dict]:
+    if "--verification" in argv and "--skipped-deploy" not in argv:
+        argv = (*argv, "--skipped-deploy", MACHINE)
     code = cli.main(["records", *argv])
     got = last_result(capsys.readouterr().out)
     assert result.errors(got, code) == []
@@ -404,7 +415,7 @@ def test_mvv_answer_writes_only_an_override_and_signals_count_it(
     row = got["items"][0]
     assert code == 0 and got["summary"] == f"覆しの記録: {row['kind']}"
     assert {k: row[k] for k in ("version", "mvv_version", "repo", "state", "gate", "pr")} == {
-        "version": 1,
+        "version": internal.version(),
         "mvv_version": 1,
         "repo": str(mvv_repo.resolve()),
         "state": "s",

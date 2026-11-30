@@ -179,7 +179,7 @@ flowchart LR
 | 規則 | 当たる組み方 | 扱い |
 | --- | --- | --- |
 | U1 | ファイルの中でタスクの `id` か単位の名前が重なる。1 つの単位の `tasks` に同じタスクが重なる。1 つの課題を 2 つのファイルが持つ。指した先が無い。タスクか単位の依存が輪になる | 止める |
-| U2 | ファイルにタスクか単位が無い。タスクが 0 個か 2 個以上の単位にある。タスクの `issue` がファイルの `issues` に無い。`criteria` がスプリントの対象でない課題を指す（統合元は対象に含む）。番号が 1 未満か本文の受け入れ条件の数より大きい | 止める |
+| U2 | ファイルにタスクか単位が無い。タスクが 0 個か 2 個以上の単位にある。タスクの `issue` がファイルの `issues` に無い。`criteria` がスプリントの対象でない課題を指す（統合元は対象に含む）。番号が 1 未満かその課題の受け入れ条件の数より大きい | 止める |
 | U3 | 別の単位に属する 2 つのタスクの依存を、単位の依存（間接を含む）が覆っていない。同じ単位の中の依存は当たらない | 止める |
 | U4 | 依存（間接を含む）で前後が決まらない 2 つの単位が、同じファイルを触る。1 つの組の違反は重なるファイルをまとめて 1 件にする | 止める |
 | U5 | 単位の依存の理由が前後の空白を除くと空 | 止める |
@@ -200,8 +200,8 @@ U4 は、ファイルから触る単位を引く索引で候補の組を集め�
 
 | コマンド | 入力 | 動き |
 | --- | --- | --- |
-| `ndf plan units render --issue N... [--omitted N]...` | `--issue` はスプリントの全課題、`--omitted` は実装計画を省いた課題（工程の出力 `plan_omitted` と同じ値） | 全課題の単位のファイルから実行順を導き、組の実装計画すべての「レビューの単位」と「並列と直列」の表を書き直す。続けて同じプロセスで同じ入力の `check --docs` を返す。置き換える直前に実装計画を読み直し、読んだ後に変わっていればどれも書き換えずに `stopped`（`precondition`） |
-| `ndf plan units check [--issue N]... [--omitted N]... [<ファイル>...] [--docs] [--design-gate]` | `--issue` が無く環境変数 `NDF_STAGE_INPUT` があれば、入力の `issues`・`plan_omitted`・`worktree` を使う | 確かめの結果 JSON を返す。ファイルは書かない |
+| `ndf plan units render --issue N... [--omitted N]... [--mode <モード>]` | `--issue` はスプリントの全課題、`--omitted` は実装計画を省いた課題（工程の出力 `plan_omitted` と同じ値） | 全課題の単位のファイルから実行順を導き、組の実装計画すべての「レビューの単位」と「並列と直列」の表を書き直す。続けて同じプロセスで同じ入力の `check --docs` を返す。置き換える直前に実装計画を読み直し、読んだ後に変わっていればどれも書き換えずに `stopped`（`precondition`） |
+| `ndf plan units check [--issue N]... [--omitted N]... [<ファイル>...] [--docs] [--design-gate] [--mode <モード>]` | `--issue` が無く環境変数 `NDF_STAGE_INPUT` があれば、入力の `issues`・`plan_omitted`・`worktree` を使う | 確かめの結果 JSON を返す。ファイルは書かない |
 
 `check` の結果 JSON:
 
@@ -221,9 +221,15 @@ U4 は、ファイルから触る単位を引く索引で候補の組を集め�
 | 表 | 実装計画の 2 つの表が `render_tables` の結果と違う（手で直した表） |
 
 課題の扱いは、番号の並びに課題を含む設計書（`issues/issue-<番号の並び>-design.md`。`-design-detail.md` は含めない）の
-「設計の結果」の表から読み、設計書の無い課題は「実装する」とする。受け入れ条件の数は、課題の本文を 1 回の一括読み取りで
-読んで数える。読む課題は、`--issue` があればその課題（統合元を含む）、無ければ読んだファイルの `issues` とタスクの
-`criteria` が指す課題である。取得の失敗は GitHub の失敗として止め、違反にしない。
+「設計の結果」の表から読み、設計書の無い課題は「実装する」とする。受け入れ条件の数は、工程「実装」と同じく要求仕様書
+（`issues/issue-<番号>-requirements.md`）から同じ読み出し（`requirements_docs.find_for_sprint`）で数える。作業場所の
+ファイルを先に読むので、コミットやベースブランチへの反映の前でもよい。`--design-gate` は `reviewed.head` のコミットの
+要求仕様書だけを読む。読む課題は、`--issue` があればその課題（統合元を含む）、無ければ読んだファイルの `issues` と
+タスクの `criteria` が指す課題である。要求仕様書が無いか読めなければ、読み出しの停止理由で止める。
+
+モードが `legacy-refactor` のときだけ、課題の本文を 1 回の一括読み取りで読んで数える。取得の失敗は GitHub の失敗として
+止め、違反にしない。モードは引数 `--mode`、無ければ `NDF_STAGE_INPUT` の `mode` で、どちらも無ければ要求仕様書を持つ
+モードとして扱う（`--design-gate` は `NDF_STAGE_INPUT` の `mode` だけを読む）。
 
 `--design-gate`（ステップ `units-check`）は次のように動く。
 
@@ -368,7 +374,7 @@ push には照合した URL の文字列をそのまま渡し、リモート名�
 
 | 相手 | 使い方 |
 | --- | --- |
-| GitHub GraphQL | 単位の PR のマージキューの状態（`GitHub.pulls(rest_fallback=False)`）、課題の本文の一括読み取り（受け入れ条件の数） |
+| GitHub GraphQL | 単位の PR のマージキューの状態（`GitHub.pulls(rest_fallback=False)`）、課題の本文の一括読み取り（`legacy-refactor` の受け入れ条件の数） |
 | GitHub REST・`gh` | 設計 PR の URL・HEAD・マージ先・衝突の有無（`ndf ci watch`・`ndf ci merge`） |
 | git | 記録の HEAD のコミットの読み取り（`git ls-tree`・`git show`）、反映の取得と push（照合した URL） |
 
@@ -379,7 +385,8 @@ push には照合した URL の文字列をそのまま渡し、リモート名�
 | `units_files.load` | JSON でない・スキーマに合わない・パスがディレクトリかシンボリックリンク | `invalid`。ファイル名と行かタスクの `id` |
 | `units_files.limits_of` | `target_lines` が `max_lines` 以上 | `invalid` |
 | `ndf plan units check` | 欠落・番号の重なり・タスクの集合の違い・表の食い違い・違反 | `invalid` |
-| 同 | 課題の本文を読めない | GitHub の失敗の分類のまま |
+| 同 | 要求仕様書が無いか読めない（`legacy-refactor` 以外） | 要求仕様書の読み出しの停止理由（`incomplete`・`check_failed`・`precondition`） |
+| 同 | 課題の本文を読めない（`legacy-refactor`） | GitHub の失敗の分類のまま |
 | `design-pr-review` | `outputs.reviewed` が無いか null | `approval_stale`。`retry` の後はレビューから流れる |
 | `docs-ci` | 閉じた PR | `precondition`。レビューから流し直さない |
 | 同 | HEAD かマージ先がレビューと違う | `approval_stale`。レビューから流し直す |

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import gc
+import io
 import json
 import os
 import subprocess
+import weakref
 from pathlib import Path
 
 import git_sandbox
@@ -369,6 +372,174 @@ def test_blobs_reads_every_name_in_one_run(monkeypatch: pytest.MonkeyPatch) -> N
     assert [(s["cmd"], s["input"]) for s in seen] == [(["git", "cat-file", "--batch"], b"HEAD:a\nHEAD:nope\nHEAD:d\nHEAD:b\n")]
 
 
+class _KeptInput(io.BytesIO):
+    """閉じた後も書かれた入力を読める標準入力。"""
+
+    def close(self) -> None:
+        pass
+
+
+class _FakeBatch:
+    """`subprocess.Popen` の代わり。`cat-file --batch` の出力を先に持ち、書かれた入力を記録する。"""
+
+    started: list["_FakeBatch"] = []
+
+    def __init__(self, cmd, **kwargs) -> None:
+        self.cmd, self.stdin, self.returncode = cmd, _KeptInput(), 0
+        self.stdout, self.stderr = io.BufferedReader(io.BytesIO(_FakeBatch.out)), io.BufferedReader(io.BytesIO(b""))
+        _FakeBatch.started.append(self)
+
+    def wait(self):
+        return self.returncode
+
+    out = b""
+
+
+class _FakeThread:
+    """`threading.Thread` の代わり。実のスレッドを起動せず、`start` の中で処理をその場で動かす。
+
+    `stages` に何本目の `start` をどの段階で中断するかを置く。launch: 起動の前。started: 起動した後の開始の完了の前
+    （`ident` が付いた後で、処理はこの後に動く。`pending` に残す）。after: 開始を終えた後。
+    """
+
+    stages: dict[int, str] = {}
+    calls = 0
+    made: list["_FakeThread"] = []
+    pending: list = []
+
+    def __init__(self, target, daemon) -> None:
+        self._run, self._started = target, False
+        _FakeThread.made.append(self)
+
+    def start(self) -> None:
+        _FakeThread.calls += 1
+        stage = _FakeThread.stages.get(_FakeThread.calls, "")
+        if stage == "launch":
+            raise KeyboardInterrupt
+        if stage == "started":
+            _FakeThread.pending.append(self)
+            raise KeyboardInterrupt
+        self._started = True
+        self._run()
+        if stage == "after":
+            raise KeyboardInterrupt
+
+    def join(self, timeout=None) -> None:
+        # 実の `threading.Thread` と同じく、開始の完了の前の `join` は誤り
+        if not self._started:
+            raise RuntimeError("cannot join thread before it is started")
+
+
+@pytest.fixture
+def fake_threads(monkeypatch: pytest.MonkeyPatch) -> type[_FakeThread]:
+    _FakeThread.stages, _FakeThread.calls, _FakeThread.made, _FakeThread.pending = {}, 0, [], []
+    monkeypatch.setattr(git, "_Thread", _FakeThread)
+    return _FakeThread
+
+
+def test_object_reader_reads_every_call_with_one_run(monkeypatch: pytest.MonkeyPatch, fake_threads) -> None:
+    # 前に読んだ結果を見てから頼み足しても、`cat-file` の起動は 1 回。抜けるときにパイプをすべて閉じる
+    oid = b"a" * 40
+    _FakeBatch.started, _FakeBatch.out = [], oid + b" blob 2\na\n\n" + b"HEAD:nope missing\n" + oid + b" blob 1\nb\n"
+    monkeypatch.setattr(subprocess, "Popen", _FakeBatch)
+    with git.Git(Path("/w")).object_reader() as read:
+        assert read() == []
+        assert read("HEAD:a", "HEAD:nope") == [("blob", b"a\n"), None]
+        assert read("HEAD:b") == [("blob", b"b")]
+    assert [(p.cmd, p.stdin.getvalue()) for p in _FakeBatch.started] == [(["git", "cat-file", "--batch"], b"HEAD:a\nHEAD:nope\nHEAD:b\n")]
+    (proc,) = _FakeBatch.started
+    assert proc.stdout.closed and proc.stderr.closed
+
+
+def test_object_reader_frees_the_batch_without_the_cycle_collector(monkeypatch: pytest.MonkeyPatch, fake_threads) -> None:
+    # 読み出しを終えた `cat-file` の記録（標準エラーの全量など）は、循環の回収を待たずに解放される
+    made: list[weakref.ref] = []
+
+    class Recorded(git._Batch):
+        def __init__(self, *args) -> None:
+            super().__init__(*args)
+            made.append(weakref.ref(self))
+
+    oid = b"a" * 40
+    _FakeBatch.started, _FakeBatch.out = [], oid + b" blob 2\na\n\n"
+    monkeypatch.setattr(subprocess, "Popen", _FakeBatch)
+    monkeypatch.setattr(git, "_Batch", Recorded)
+    gc.disable()
+    try:
+        with git.Git(Path("/w")).object_reader() as read:
+            assert read("HEAD:a") == [("blob", b"a\n")]
+        del read
+        assert [ref() for ref in made] == [None]
+    finally:
+        gc.enable()
+
+
+class _InterruptedBatch(_FakeBatch):
+    """`_FakeBatch` に、終わらせる・待つの順を記録する `kill` と `wait` を足したもの。"""
+
+    events: list[str] = []
+
+    def kill(self) -> None:
+        _InterruptedBatch.events.append("kill")
+
+    def wait(self):
+        _InterruptedBatch.events.append("wait")
+        return -9
+
+
+@pytest.mark.parametrize(
+    ("where", "stage"),
+    [
+        ("drain", "launch"),
+        ("drain", "started"),
+        ("drain", "after"),
+        ("writer", "launch"),
+        ("writer", "started"),
+        ("writer", "after"),
+        ("read", ""),
+    ],
+)
+def test_object_reader_kills_git_and_keeps_the_interrupt(monkeypatch: pytest.MonkeyPatch, fake_threads, where: str, stage: str) -> None:
+    # 一括読み出しの中断（標準エラーを読むスレッドと書き込みのスレッドの起動の前・起動した後の開始の完了の前・開始の後、
+    # 応答の読み出しの途中）では、どこで中断されても git を終わらせてから終わりを待ち、パイプを閉じて、元の中断をそのまま
+    # 通す（後始末の誤りで置き換えない）。開始の完了の前に中断されたスレッドは、後から動いても何もしない
+    _FakeBatch.started, _FakeBatch.out, _InterruptedBatch.events = [], b"", []
+    monkeypatch.setattr(subprocess, "Popen", _InterruptedBatch)
+    names = ["HEAD:a"]
+    if where == "read":
+
+        def interrupted(stream):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(git, "_batch_entry", interrupted)
+    else:
+        # 標準エラーを読むスレッド（1 本目）か書き込みのスレッド（2 本目）の `start` で中断する
+        fake_threads.stages = {1 if where == "drain" else 2: stage}
+        if where == "writer":
+            names = [f"HEAD:{i:05d}" for i in range(1000)]  # `PIPE_BUF` より長い入力で、書き込みのスレッドを使わせる
+    with pytest.raises(KeyboardInterrupt):
+        with git.Git(Path("/w")).object_reader() as read:
+            read(*names)
+    (proc,) = _FakeBatch.started
+    assert _InterruptedBatch.events == ["kill", "wait"]
+    assert proc.stdout.closed and proc.stderr.closed
+    written = proc.stdin.getvalue()
+    for thread in fake_threads.pending:
+        thread._run()  # 閉じた標準エラーを読む・標準入力へ書くと、ここで誤りか書き込みになる
+    assert proc.stdin.getvalue() == written
+    assert len(fake_threads.made) == (2 if where == "writer" else 1)
+    # 終えた処理も取り消した処理も、オーナー（`_Batch`）への参照を残さない
+    assert all(thread._run.__self__._target is None for thread in fake_threads.made)
+
+
+def test_object_reader_does_not_start_git_without_a_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    _FakeBatch.started = []
+    monkeypatch.setattr(subprocess, "Popen", _FakeBatch)
+    with git.Git(Path("/w")).object_reader() as read:
+        assert read() == []
+    assert _FakeBatch.started == []
+
+
 @pytest.mark.parametrize(
     ("ref", "want"), [("", "a" * 40), ("refs/tags/v1", "a" * 40), ("refs/heads/v1", None), ("refs/remotes/origin/v1", None), (None, None)]
 )
@@ -557,6 +728,130 @@ def test_commit_or_none_tells_unreadable_refs_from_git_failures() -> None:
     assert git.Git(runner=_fake_cwd(1)).commit_or_none("x") is None
     with pytest.raises(git.GitError, match="終了コード 128"):
         git.Git(runner=_fake_cwd(128, stderr="fatal\n")).commit_or_none("x")
+
+
+def test_name_status_log_reads_every_commit_with_parents_and_old_blobs(monkeypatch: pytest.MonkeyPatch) -> None:
+    c1, c2, c3, old, new = ("1" * 40, "2" * 40, "3" * 40, "a" * 40, "b" * 40)
+    out = (
+        f"\x01{c3} {c2} {c1}\0\n:100644 000000 {old} {'0' * 40} D\0issues/日本 語.md\0:000000 100644 {'0' * 40} {new} A\0b.md\0"
+        f"\x01{c2} {c1} {c3} {c1}\0diff: warning: Skipping remerge-diff for octopus merges.\n\x01{c1} \0"
+    ).encode("utf-8")
+    seen: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, out, b"")
+
+    monkeypatch.setattr(git.subprocess, "run", fake_run)
+    with git.Git().isolated(Path("objects"), 40) as local:
+        assert local.name_status_log([c3], [c1]) == [
+            (c3, (c2, c1), [("D", "issues/日本 語.md", old, "100644"), ("A", "b.md", "0" * 40, "000000")]),
+            (c2, (c1, c3, c1), []),
+            (c1, (), []),
+        ]
+    assert len(seen) == 1
+    assert seen[0][-3:] == ["--end-of-options", c3, f"^{c1}"]
+    assert "--diff-merges=remerge" in seen[0]
+
+
+def test_history_reads_run_in_a_git_dir_without_the_user_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # 利用者の設定を読めば、再マージが外部のマージドライバーを起動し、置換参照が本文を変え、部分クローンは取得を始める
+    seen: list[dict[str, str]] = []
+
+    def fake_run(cmd, **kwargs):
+        env = kwargs["env"]
+        alternates = (Path(env["GIT_DIR"]) / "objects" / "info" / "alternates").read_text(encoding="utf-8")
+        seen.append({**env, "alternates": alternates})
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(git.subprocess, "run", fake_run)
+    with git.Git(tmp_path).isolated(tmp_path / "objects", 40) as local:
+        local.name_status_log(["1" * 40], [])
+        local.objects()
+    assert len(seen) == 2
+    for env in seen:
+        assert env["GIT_CONFIG_GLOBAL"] == os.devnull and env["GIT_CONFIG_NOSYSTEM"] == "1"
+        assert env["GIT_COMMON_DIR"] == env["GIT_DIR"] and env["GIT_OBJECT_DIRECTORY"].startswith(env["GIT_DIR"])
+        assert env["GIT_NO_LAZY_FETCH"] == "1" and env["GIT_NO_REPLACE_OBJECTS"] == "1"
+        assert env["alternates"] == f"{tmp_path / 'objects'}\n"
+    assert not Path(seen[0]["GIT_DIR"]).exists()
+
+
+def _log_once(include: list[str]) -> list:
+    with git.Git().isolated(Path("objects"), 40) as local:
+        return local.name_status_log(include, [])
+
+
+def test_name_status_log_on_an_old_git_stops_without_retrying(monkeypatch: pytest.MonkeyPatch) -> None:
+    # git 2.36 以上が必須。`--diff-merges=remerge` を受けない git では別の指定で打ち直さない（#4735 の決定 13）
+    seen: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 128, b"", b"fatal: unrecognized argument: --diff-merges=remerge\n")
+
+    monkeypatch.setattr(git.subprocess, "run", fake_run)
+    with pytest.raises(git.GitError, match="diff-merges"):
+        _log_once(["3" * 40])
+    assert len(seen) == 1
+
+
+def test_name_status_log_stops_when_git_reports_an_error_with_exit_code_0(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(git.subprocess, "run", lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, b"", b"error: unable to create\n"))
+    with pytest.raises(git.GitError, match="unable to create"):
+        _log_once(["1" * 40])
+
+
+@pytest.mark.parametrize(("include", "exclude"), [(["HEAD"], []), (["a" * 40], ["origin/main"]), (["a" * 40 + "..x"], []), ([], [])])
+def test_name_status_log_takes_only_full_shas(monkeypatch: pytest.MonkeyPatch, include, exclude) -> None:
+    monkeypatch.setattr(git.subprocess, "run", lambda *a, **k: pytest.fail("git を起動した"))
+    with pytest.raises(ValueError):
+        git.Git().name_status_log(include, exclude)
+
+
+def test_tree_entries_lists_only_the_given_paths_from_any_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    repo, _ = _init_repo(tmp_path, {"base.md": "base\n"})
+    for path, text in {"issues/a b.md": "a\n", "issues/sub/日本.md": "b\n", "issues/other.md": "c\n", "other/c.md": "c\n"}.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text, encoding="utf-8")
+    git_sandbox.sh(repo, "add", "-A")
+    git_sandbox.sh(repo, "commit", "-qm", "files")
+    head = git_sandbox.sh(repo, "rev-parse", "HEAD", strip=True)
+    got = git.Git(repo / "other").tree_entries(head, "issues/a b.md", "issues/sub", "issues/*.md", "issues/none.md")
+    # ディレクトリはエントリとして返し、下へは降りない。パスはワイルドカードとして読まない
+    assert [(mode, kind, path) for mode, kind, _, path in got] == [("100644", "blob", "issues/a b.md"), ("040000", "tree", "issues/sub")]
+    assert git.Git(repo).blobs(got[0][2]) == [b"a\n"]
+    assert git.Git(repo).tree_entries(head) == []
+    with pytest.raises(git.GitError):
+        git.Git(repo).tree_entries("0" * 40, "issues/a b.md")
+
+
+def test_missing_objects_returns_only_the_absent_paths_even_with_parent_and_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    repo, base = _init_repo(tmp_path, {"base.md": "base\n"})
+    (repo / "issues").mkdir()
+    (repo / "issues" / "a.md").write_text("a\n")
+    git_sandbox.sh(repo, "add", "-A")
+    git_sandbox.sh(repo, "commit", "-qm", "files")
+    head = git_sandbox.sh(repo, "rev-parse", "HEAD", strip=True)
+    specs = [f"{head}:issues", f"{head}:issues/a.md", f"{head}:issues/none.md", f"{base}:issues", "f" * 40]
+    # 親のディレクトリと子のファイルを一緒に渡しても、指定ごとに判定する
+    assert git.Git(repo).missing_objects(specs) == {f"{head}:issues/none.md", f"{base}:issues", "f" * 40}
+    assert git.Git(repo).missing_objects([]) == frozenset()
+
+
+def test_fetch_commits_takes_only_full_shas() -> None:
+    calls = []
+
+    def runner(args, cwd):
+        calls.append(args)
+        return git.Completed(0, "", "")
+
+    assert git.Git(runner=runner).fetch_commits("origin", ["a" * 40]).returncode == 0
+    assert calls == [["fetch", "-q", "--no-tags", "--", "origin", "a" * 40]]
+    with pytest.raises(ValueError):
+        git.Git(runner=runner).fetch_commits("origin", ["main"])
 
 
 @pytest.mark.parametrize(

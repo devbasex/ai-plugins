@@ -24,8 +24,8 @@ from ndf.progress import approval_decide, command, folding, invoke, lane, model,
 from ndf.progress.gate import requests
 from ndf.progress.gate import design, lane_notice
 from ndf.progress.gate.asking import (
-    ORGANIZER_ANSWERS,
     DESIGN_GATE,
+    ORGANIZER_ANSWERS,
     REJECTING,
     RELEASE_GATE,
     TOOL,
@@ -52,6 +52,7 @@ from ndf.progress.run_view import (
     NO_RELEASE,
     NO_RELEASE_REASON,
     REJECTING_KEY,
+    RELEASE_PR,
     closes_only,
 )
 
@@ -385,7 +386,7 @@ def _post_trail(q: Question, a: Answer, seen: Target, by: str, post: Post, *, re
     if target is None or a.value not in _TRAIL_ANSWERS:
         return
     record = presented_id(replace(q, target=seen))
-    row = merge_approval.MergeRow(_TRAIL_ANSWERS[a.value], by, target, seen.production is True, record)
+    row = merge_approval.MergeRow(_TRAIL_ANSWERS[a.value], by, target, seen.production is True, record, note=a.note)
     if resend:
         post(row, resend=True)
     else:
@@ -484,6 +485,8 @@ def _check_answer(conn: Any, v: run.View, a: Answer, ports: _Ports, root: Path, 
     # 追認とリリースせずに閉じる承認は、マージの事前の承認ではないので証跡を書かない（却下の証跡は書く）
     if purpose and a.value == run.APPROVED:
         by = None
+    if ports.carried is not None:
+        record = {**record, "carried": dict(ports.carried)}
     return _Checked(q, a, seen, text, purpose, effects, _plan_reopen(v, q, a, text, effects), record), by
 
 
@@ -593,6 +596,8 @@ class Outward(NamedTuple):
     revoke: reopening.Revoke = _no_revoke
     released: Released = never_released
     env: Mapping[str, str] = os.environ
+    # 会話で受けた回答から引き継いだ記録（`carrying.Carry.record`。回答の事象の `carried` に置く。#4795）
+    carried: Optional[Mapping[str, Any]] = None
 
 
 def _needs_stopped_work(v: run.View, a: Answer, root: Path) -> bool:
@@ -628,7 +633,7 @@ def answer(
     if not ACTORS.match(a.by):
         raise model.Refused(actors.invalid_message(a.by))
     text = folding.notes_text(a.value, a.notes)
-    ports = _Ports(observe, post, outward.revoke, outward.released, outward.env)
+    ports = _Ports(observe, post, outward.revoke, outward.released, outward.env, outward.carried)
     out = _answer_locked(st, machine_id, a, text, ports, stopped=False)
     if out is None:
         # 作業の排他が要ると分かったら、何も書かずに排他を放し、取得の順を守って最初から読み直す
@@ -645,6 +650,8 @@ class _Ports(NamedTuple):
     revoke: reopening.Revoke
     released: Released
     env: Mapping[str, str]
+    # 会話で受けた回答から引き継いだ記録（`carrying.Carry.record`。回答の事象の `carried` に置き、証跡へ公開用の行を足す）
+    carried: Optional[Mapping[str, Any]] = None
 
 
 def _answer_locked(
@@ -713,19 +720,19 @@ def _answer_result(v: run.View, got: _Checked, done: tuple[list[int], Optional[s
     summary = f"工程 {q.stage} へ回答 {a.value} を書いた（{a.by}）{note}。続きは ndf progress next で流す"
     metrics = {"machine_id": v.machine_id, "seqs": seqs, "gate_id": q.id, "carried_row": carried}
     following = result.command("progress", "next", v.machine_id)
-    out = result.result(TOOL, result.OK, summary, items=_reopened_items(reopened), metrics=metrics, next=following)
+    out = result.result(TOOL, result.OK, summary, items=reopened_items(reopened), metrics=metrics, next=following)
     warned = got.planned.warnings if got.planned is not None else []
     return command.with_warnings(out, after=[*warned, *record_answer(v, q, a, rejections_path)])
 
 
-def _reopened_items(names: Sequence[str]) -> list[dict[str, str]]:
+def reopened_items(names: Sequence[str]) -> list[dict[str, str]]:
     return [{"kind": "reopened", "stage": name} for name in names]
 
 
 # 承認ゲートの回答だけが文脈へ書くキー（工程の定義の outputs には置かない）。まとめたリリースのリリース記録の PR は
 # オーガナイザーの回答だけが運び、デプロイの作業は返さない。工程の outputs に置くと、工程の終わりの検証が
 # 作業の出力にこのキーを求め、人が回答したデプロイが必ず止まる（#2783）
-ANSWER_OUTPUTS = {RELEASE_GATE: ("release_pr",)}
+ANSWER_OUTPUTS = {RELEASE_GATE: (RELEASE_PR,)}
 
 
 def _outputs(v: run.View, q: Question, a: Answer) -> list[model.EventDraft]:
@@ -784,7 +791,10 @@ def _ensure_trail(conn: Any, v: run.View, held: model.Event, a: Answer, post: Po
         target=seen,
     )
     by = _trail_by(conn, q, replace(a, by=str(p.get("by"))), seen)
-    return _no_trail if by is None else partial(_post_trail, q, a, seen, by, post, resend=True)
+    held = p.get("carried")
+    note = held.get("public_note") if isinstance(held, dict) else None
+    noted = replace(a, note=note) if isinstance(note, str) else a
+    return _no_trail if by is None else partial(_post_trail, q, noted, seen, by, post, resend=True)
 
 
 def _same(held: model.Event, a: Answer, machine_id: str) -> dict[str, Any]:
@@ -802,7 +812,7 @@ def _same(held: model.Event, a: Answer, machine_id: str) -> dict[str, Any]:
         TOOL,
         result.OK,
         summary,
-        items=_reopened_items(names),
+        items=reopened_items(names),
         metrics=metrics,
         next=result.command("progress", "next", machine_id),
     )

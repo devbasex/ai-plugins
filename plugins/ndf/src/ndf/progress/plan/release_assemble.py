@@ -19,7 +19,7 @@ from ndf import contracts
 from ndf.adapters.git import GitError
 from ndf.contracts import result
 from ndf.contracts.worker_kinds import DELIVERY
-from ndf.core import approval_words, branch_strategy
+from ndf.core import approval_words, branch_strategy, merge_approval
 from ndf.progress import command, lane, model, store
 from ndf.progress.lane.types import DISPATCH_ASSEMBLE, RELEASE_STUCK
 from ndf.progress import plan as table
@@ -579,7 +579,8 @@ def _plan_ended(spec: Mapping[str, Any], started: Mapping[str, Any], got: Mappin
             "material_file": material["path"] if material is not None else None,
             MATERIAL_SHA256: material["file_sha256"] if material is not None else None,
             "questions_file": _step_output(steps, READING_STEP, "questions"),
-            "head": steps[PRESENT_STEP].get("head"),
+            # 回答のコマンドに固定する提示の値（`ndf lanes answer` が読む）
+            **{name: steps[PRESENT_STEP].get(name) for name in merge_approval.ReleaseShown._fields},
         }
         body = {"kind": RELEASE_READY, "batch": batch, **made, **shown}
         key = _open_in(spec, generation, ASSEMBLING, body, f"まとめたリリース（版上げの PR #{made['pr']}）の承認を問う")

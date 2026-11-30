@@ -33,3 +33,7 @@ class LastOne(Generic[_Key, _Value]):
         if self._last is None or self._last[0] is not key:
             self._last = (key, self._compute(key))
         return self._last[1]
+
+
+# GitHub Actions の、手で起動した実行の出来事の名前（実行の一覧の絞り込み）
+DISPATCH_EVENT = "workflow_dispatch"

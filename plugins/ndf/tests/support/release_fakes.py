@@ -135,7 +135,7 @@ STEPS = {
     "guide-head": {"state": "missing", "head": "c1"},
     "gate": {"questions": "/s/gate/questions.json", "head": "c1", "material": MATERIAL},
     "reading": {"questions": "/s/questions.json"},
-    "present": {"head": "c1"},
+    "present": {"repo": "o/r", "head": "c1", "presentation": 11, "after": 0},
 }
 PRESENTED = {"status": "gate", "step": "present", "summary": "提示した", "steps": STEPS, "values": VALUES}
 

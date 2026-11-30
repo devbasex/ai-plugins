@@ -144,7 +144,7 @@ contracts/
   - 事後条件: 手順は次の順で、途中で断られたら後ろを行わない
     1. 計画を読み、リクエストの種類・区分（リクエストの中身の `source`）・`--by` を `answer_request` と同じ規則で確かめる
     2. 承認ゲートの質問（`source` が `ndf-gate:`）で `returned` でなければ、`progress.gate.answering.answer` を呼ぶ。渡すのは、冪等のキー `lanes:<リクエストのキー>` と、渡された `--gate`・`--head`・`--material-sha256`・`--body-sha256`・`--title-sha256`・`--presentation`・`--notes`・`--drop` である
-    3. `release_ready` なら、自分のサブコマンド `ndf release-steps answer --pr <版上げの PR> --answer <result> --by user --presented <中身の HEAD> --material-sha256 <中身の値>` を打つ
+    3. `release_ready` なら、自分のサブコマンド `ndf release-steps answer --repo <中身のリポジトリ> --pr <版上げの PR> --answer <result> --by user --presented <中身の HEAD> --material-sha256 <中身の値> --presentation <中身の提示の ID> --after <中身の前の回答の ID か none>` を打つ（値は組み立ての提示の出力）
     4. トランザクションで `answer_request` を呼ぶ。レーンの作業を特定できなかった回答では、結果の `warnings` に、画面へだけ返すことを載せる
   - 副作用: GitHub への証跡のコメント（手順 2・3）、ステートマシンへの追記
 - `_detach_keep`

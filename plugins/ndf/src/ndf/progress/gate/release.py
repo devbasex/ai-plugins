@@ -35,6 +35,7 @@ from ndf.progress.gate.asking import (
     waiting,
 )
 from ndf.progress.plan import external
+from ndf.progress.run_view import RELEASE_PR
 
 # 外のオーガナイザーの回答 → 承認ゲートの回答
 
@@ -163,7 +164,7 @@ def _organizer_reply(st: store.Store, q: Question, env: Mapping[str, str]) -> Op
 
 
 # まとめたリリースの回答のキー → スプリントの文脈のキー（デプロイの出力）
-RELEASED_OUTPUTS = {"version": PRODUCT_VERSION, "release": "release_pr"}
+RELEASED_OUTPUTS = {"version": PRODUCT_VERSION, "release": RELEASE_PR}
 # 回答に残せるバージョンの保存先の種類（`ndf lanes release` が記録し、外のオーガナイザーは回答のファイルに書ける）
 RELEASE_STORES = STORE_KINDS
 

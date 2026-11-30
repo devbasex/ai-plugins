@@ -28,7 +28,7 @@ from packaging.version import VERSION_PATTERN, Version
 from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.scalarstring import LiteralScalarString
 
-from ndf.checks.model import CheckError, Finding, Scope, Workflow, read_workflow
+from ndf.checks.model import WORKFLOWS_KEY, CheckError, Finding, Scope, Workflow, read_workflow
 from ndf.contracts import toolchain as contract
 
 RULE = __name__.rsplit(".", 1)[-1]
@@ -275,7 +275,7 @@ class _Checker:
     def workflows(self) -> list[Finding]:
         allowed = set(_items(self.settings, "python_ci"))
         compat = self.settings["python_compat"] if "python_compat" in self.settings else {}
-        compat_files = {p for _, p in self.files(_items(compat, "workflows")) if p is not None}
+        compat_files = {p for _, p in self.files(_items(compat, WORKFLOWS_KEY)) if p is not None}
         found = []
         for wf in self.scope.workflows:
             rel = self.scope.rel(wf.path)
@@ -359,6 +359,6 @@ def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
         return []
     checker = _Checker(scope, rules, settings)
     found = checker.pyprojects() + checker.launchers()
-    if "workflows" in settings:
+    if WORKFLOWS_KEY in settings:
         found += checker.workflows()
     return found

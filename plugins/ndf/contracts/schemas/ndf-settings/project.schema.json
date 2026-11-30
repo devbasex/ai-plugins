@@ -640,6 +640,13 @@
                     "workflow": {
                       "type": "string",
                       "minLength": 1
+                    },
+                    "merge_on": {
+                      "description": "CD の workflow の release-steps merge を起動するしかた。approval_comment は承認の証跡のコメント、dispatch は承認の記録の後に ndf release-steps dispatch-merge が起動する。書かなければ従来のテンプレート（承認の後に step=merge を手で起動する。#4795）",
+                      "enum": [
+                        "approval_comment",
+                        "dispatch"
+                      ]
                     }
                   }
                 }

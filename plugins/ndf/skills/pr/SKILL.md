@@ -128,6 +128,9 @@ gh pr edit <番号> --body-file /tmp/pr-body.md [--title "<タイトル>"]
 
 - 本文に `モード: <モード>` の 1 行を書く。モードは `development-workflow` が判定した値である。スプリントの Pull Request の
   「## 通した工程」はステートマシン（`ndf progress`）が書き直すため、手で書かない
+- **要求を本文へ写さない。** 設計と実装の Pull Request の本文は、要求仕様書（`issues/issue-<番号>-requirements.md`）へのリンクと
+  `Refs #<番号>` だけで要求を指す。工程を流すプランでは、PR を作る直前に `ndf records requirements pr-body` が push した head の
+  要求仕様書から本文を置き換えるので、手で写さない。要求を直すときは要求仕様書の差分にし、本文は書き替えない
 - `gh pr edit` が GraphQL の上限で断られたら、REST で打ち直す: `gh api -X PATCH repos/<所有者>/<リポジトリ>/pulls/<番号> -F body=@/tmp/pr-body.md`
 
 **Test plan には実行したコマンドと終了コードを書く。証跡は `exit=0` にする**（「通った」という語を

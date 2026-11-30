@@ -255,6 +255,28 @@ def load_at_ref(root: Path, ref: str, git: Optional[Git] = None) -> Strategy:
         raise StrategyError(f"ref `{ref}` の設定を読めない（{exc}）", UNREADABLE) from None
 
 
+def load_at_commit(git: Git, commit: str) -> Strategy:
+    """コミット `commit` の `.ndf/` の設定を git を 1 回だけ起動して読み（`cat-file --batch`）、`load` と同じ検査をする。
+
+    `load_at_ref` と同じく旧いキー・トップレベルの形・スキーマを検査する。ref の有無は確かめないので、解決済みのコミットに使う。"""
+    names = list(legacy.FILES.values())
+    try:
+        found = dict(zip(names, git.blobs(*(f"{commit}:{DECL_DIR}/{name}" for name in names))))
+    except GitError as exc:
+        raise StrategyError(f"`{commit}` の設定を読めない（{exc}）", UNREADABLE) from None
+
+    def read(name: str) -> Optional[str]:
+        blob = found[name]
+        if blob is None:
+            return None
+        try:
+            return blob.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise StrategyError(f"`{commit}` の `{DECL_DIR}/{name}` を読めない（{exc}）", UNREADABLE) from None
+
+    return _check_files(_read_files(read))
+
+
 def get(strategy: Strategy, pointer: str) -> Any:
     """セクションの中の 1 つの値を JSON Pointer で引く。無ければ StrategyError。"""
     if pointer and not pointer.startswith("/"):

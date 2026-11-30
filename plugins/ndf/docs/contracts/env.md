@@ -63,10 +63,13 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `CODEX_HOME` | runtime | path | — | Codex の設定の保存先（ホストの推定と使用量の読み取り） | 内部（予告なく変えてよい） |
 | `CODEX_PLUGIN_ROOT` | runtime | path | — | Codex のプラグインの根（ホストの推定） | 内部（予告なく変えてよい） |
 | `GH_CONFIG_DIR` | user | path | — | GitHub CLI の設定の保存先。無ければ XDG_CONFIG_HOME の下の gh | 内部（予告なく変えてよい） |
-| `GH_REPO` | ndf | string | — | gh の対象の owner/repo。ndf cross-review run --repo が相手役と修正担当の gh へ渡す値を入れる。gh pr merge を止める hook は、利用者の置いた値をマージ先のリポジトリの判定に読む | 内部（予告なく変えてよい） |
+| `GH_REPO` | ndf | string | — | gh の対象の owner/repo。ndf cross-review run --repo が相手役と修正担当の gh へ渡す値を入れる。gh pr merge を止める hook は、利用者の置いた値をマージ先のリポジトリの判定に読む。ndf records requirements pr-body は、PR の作り先が --remote のリポジトリと同じかの判定に読む | 内部（予告なく変えてよい） |
 | `GH_TOKEN` | user | string | 秘密 | GitHub の API のトークン | 公開 |
 | `GITHUB_EVENT_PATH` | ci | path | — | GitHub Actions の事象の JSON。検査が PR 本文を読む | 内部（予告なく変えてよい） |
+| `GITHUB_OUTPUT` | ci | path | — | GitHub Actions の手順の出力のファイル。release-steps merge --approval が done_comment（後処理の完了の記録のコメントの ID）を足す。無ければ書かない | 内部（予告なく変えてよい） |
 | `GITHUB_REPOSITORY` | ci | string | — | GitHub Actions が渡す owner/repo | 内部（予告なく変えてよい） |
+| `GITHUB_RUN_ID` | ci | string | — | GitHub Actions の実行の ID。release-steps merge --approval が後処理の完了の記録に書く。無ければ 0 を書く（#4795） | 内部（予告なく変えてよい） |
+| `GITHUB_SERVER_URL` | ci | string | — | GitHub の URL。release-steps merge --approval が後処理の完了の記録に書く実行の URL を組む。無ければ https://github.com | 内部（予告なく変えてよい） |
 | `GIT_ASKPASS` | user | path | — | git の認証の問い合わせ先。VS Code の窓の中の値は窓を閉じると固まるため、中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
 | `GOOGLE_APPLICATION_CREDENTIALS` | user | path | — | Google Cloud の資格情報のファイルのパス。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
 | `GOOGLE_WORKSPACE_CLI_TOKEN` | user | string | 秘密 | gws（Google Workspace の CLI）へ渡すトークン。あれば gws の認証の確かめは、gws auth status が auth_method: none を返しても認証済みとする。無ければ gws auth status で決め、credential_source が none のときと、client_secret.json で auth_method が none のときだけ未認証とする | 内部（予告なく変えてよい） |

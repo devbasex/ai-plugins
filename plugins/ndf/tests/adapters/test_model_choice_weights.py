@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from ndf.adapters import model_choice as mc
+from ndf.contracts import internal
 from ndf.contracts.internal import InternalError
 
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
@@ -114,7 +115,7 @@ def test_update_weights_replaces_the_entry_of_the_same_key_and_drops_past_ones(t
     new = _entry(root, at=_at(NOW))
     mc.update_weights(store, NOW, new)
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert data["version"] == 1 and data["entries"] == [new]
+    assert data["version"] == internal.version() and data["entries"] == [new]
     assert path.stat().st_mode & 0o777 == 0o600
 
 

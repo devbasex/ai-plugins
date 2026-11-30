@@ -16,7 +16,7 @@ from result_json import last_result
 
 from ndf.adapters.github import Authored, GitHubError
 from ndf.core import merge_approval
-from ndf.progress import command, gate, invoke, model, reopening, run, store
+from ndf.progress import command, gate, invoke, model, records, reopening, run, store
 from ndf.progress.gate import asking, finishing
 
 # 設計承認ゲートが工程「設計」にある並びで確かめる（#3702 で承認ゲートはドキュメントレビューの終わりへ移った）
@@ -50,6 +50,8 @@ def env(repo, monkeypatch):
         records=lambda cwd: recs,
         sleep=lambda s: None,
     )
+    # 「通した工程」の確認の表は要求仕様書を読む（リモートの無い試験のリポジトリでは読めない）ので空にする（#4735）
+    monkeypatch.setattr(records, "pr_tables", lambda v, cwd: [])
     monkeypatch.setattr(finishing, "github_records", lambda cwd: recs)
     monkeypatch.setattr(finishing, "shared_hub", lambda cwd: lambda: hub)
     return SimpleNamespace(env=e, values=values, calls=calls, script=script, records=recs, hub=hub)
@@ -304,7 +306,8 @@ def test_a_later_approval_from_elsewhere_is_not_revoked(repo, st, env, capsys):
     out = _retry(capsys, tid, DESIGN, "--later", "keep")
 
     assert out["status"] == "ok", out
-    assert _judgment(env, target) == row
+    got = _judgment(env, target)
+    assert got is not None and got._replace(comment_id=0) == row  # 読んだ行は証跡のコメントの ID を持つ
     # 残る承認の PR はキューから外さない
     assert env.hub.dequeued == []
     # 残した承認のコメントが後で編集されても、取り消した承認は数え直さない

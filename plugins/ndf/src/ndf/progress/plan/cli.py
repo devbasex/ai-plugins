@@ -354,14 +354,16 @@ def _record_request_answer(
 def _evidence_argv(a: argparse.Namespace, request: lane.Request, found: tuple[str, str] | None) -> list[str] | None:
     """記録の前に打つコマンドの引数。無ければ None（区分が承認ゲートでない質問と、`returned`）。
 
-    - `release_ready`: `ndf release-steps answer --by user`。提示した HEAD と資料はリクエストの中身から読む
+    - `release_ready`: `ndf release-steps answer --by user`。提示した HEAD・資料・提示の ID・前の回答はリクエストの中身から読む
     - 承認ゲートの質問: `ndf answer`。冪等のキーはリクエストのキー。承認ゲートの値は利用者に示した routes の値をそのまま渡し、
       足りない値は `--require-presented` を受けた `ndf answer` が断る
     """
     body = request.body
     if body.get("kind") == run_decide.RELEASE_READY:
-        argv = ["release-steps", "answer", "--pr", str(body["pr"]), "--answer", a.result, "--by", merge_approval.USER_BY]
-        return [*argv, *merge_approval.release_flags(str(body["head"]), str(body[model.MATERIAL_KEY]))]
+        shown = merge_approval.ReleaseShown(**{name: body[name] for name in merge_approval.ReleaseShown._fields})
+        argv = ["release-steps", "answer", "--repo", shown.repo, "--pr", str(body["pr"]), "--answer", a.result]
+        flags = merge_approval.release_flags(shown.head, str(body[model.MATERIAL_KEY]), shown.presentation, shown.after)
+        return [*argv, "--by", merge_approval.USER_BY, *flags]
     if a.result == RETURNED:
         return None
     if not gate_question(request):
