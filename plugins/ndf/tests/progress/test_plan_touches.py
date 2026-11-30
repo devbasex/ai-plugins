@@ -14,12 +14,13 @@ import pytest
 import sqlalchemy as sa
 
 from ndf.core import durable
-from ndf.progress import lane, model, plan, store, store_deadline
+from ndf.progress import command, lane, model, plan, store, store_deadline
 from ndf.progress.plan import run_decide, touches
 from ndf.progress.plan import touches_decide as decide
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
+from result_json import last_result
 
 # --- 観測の DB の操作の締め切り -------------------------------------------------------------
 
@@ -643,3 +644,18 @@ def test_an_overlap_with_a_row_of_another_plan_is_told_to_each_plan_without_afte
         [],
     )
     assert [p["plan_id"] for p in view.places] == [other] and view.owed == {} and lane.plan_errors(view, rows) == []
+
+
+def test_the_observer_reads_the_review_stage_of_a_real_sprint(st, capsys):
+    """観測がスプリントの文脈と、工程「ドキュメントレビュー」の終了を本物のステートマシンから読む。"""
+    assert command.main(["new", "s1", "--mode", "standard", "--issues", "3092"]) == 0
+    sid = last_result(capsys.readouterr().out)["metrics"]["machine_id"]
+    with store.transaction(st) as conn:
+        context, reviewed = touches._sprint(conn, sid)
+    assert not reviewed and context["issues"] == [3092] and lane.context_design_pr(context) is None
+    with store.transaction(st) as conn:
+        current = command.read_current(conn, sid)
+        name = next(s.name for s in current.snapshot.stages if s.id == "document-review")
+        for kind, state in (("started", None), ("finished", None)):
+            store.append_latest(conn, sid, [model.EventDraft(kind, "workflow", name, state=state, rev=current.rev)])
+        assert touches._sprint(conn, sid)[1]
