@@ -71,6 +71,25 @@ def test_deps_prepares_copies_and_runs_then_marks(main_repo: Path, run_git: Call
     assert deps.prepare(wt, if_unprepared=True).skipped
 
 
+# 前の位置のマーカーだけがある worktree は、書き換えた複製先を残して用意をやり直せる。
+def test_deps_redoes_over_a_worktree_marked_at_the_old_place(main_repo: Path, run_git: Callable) -> None:
+    (main_repo / ".gitignore").write_text(".worktrees/\ncfg.local\n", encoding="utf-8")
+    _declare(main_repo, run_git, {"deps": {"copy_as_real": ["cfg.local"]}})
+    (main_repo / "cfg.local").write_text("c", encoding="utf-8")
+    wt = create.create(main_repo, "feat/old").path
+    assert not deps.prepare(wt).failed
+    deps.mark_file(Git(wt)).unlink()
+    old = Path(Git(wt).run("rev-parse", "--absolute-git-dir").strip()) / deps.MARK
+    old.write_text("head=x decl=y\n", encoding="utf-8")
+    (wt / "cfg.local").write_text("edited", encoding="utf-8")
+
+    got = deps.prepare(wt, if_unprepared=True)
+    assert (got.failed, got.skipped) == ("", False)
+    assert (wt / "cfg.local").read_text(encoding="utf-8") == "edited"
+    assert old.read_text(encoding="utf-8") == "head=x decl=y\n"
+    assert deps.prepare(wt, if_unprepared=True).skipped
+
+
 def test_linked_worktree_settings_values_are_ignored(main_repo: Path, run_git: Callable) -> None:
     """linked worktree で `.ndf/worktree.json` のどのキーを変えても、そこで打つコマンドはメインディレクトリの値を使う。"""
     shared = {

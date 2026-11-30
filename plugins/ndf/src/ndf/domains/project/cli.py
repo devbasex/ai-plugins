@@ -217,14 +217,14 @@ def _write(args: argparse.Namespace) -> int:
     """書き出す。`--dry-run` でなければ、設定と記録を読む前から最後のファイルを書くまで、ブランチ戦略の書き込みと同じロックを持つ。"""
     try:
         dirs = check.repo_dirs(Path(args.root).resolve())
-        lock = nullcontext() if args.dry_run else FileLock(str(bw.lock_at(dirs.common)), timeout=limits.seconds(bw.LOCK_LIMIT))
+        lock = nullcontext() if args.dry_run else FileLock(str(bw.lock_at(dirs.main)), timeout=limits.seconds(bw.LOCK_LIMIT))
         with lock:
             planned = write.plan(_inputs(args, dirs))
             if not args.dry_run:
                 _commit(dirs.main, planned)
     except Timeout:  # OSError の子なので、ロックのファイルを作れないときより先に見る
         return result.emit(result.stopped(TOOL, "check_failed", "別の実行が設定を書いています。終わってから打ち直してください"))
-    except OSError as exc:  # ロックのファイルを作れない（git の共通ディレクトリに書けない）など
+    except OSError as exc:  # ロックのファイルを作れない（`.ndf/var/locks/` に書けない）など
         return result.emit(result.stopped(TOOL, "check_failed", f"設定を書けない: {exc}"))
     except jsonfile.JsonFileError as exc:
         return result.emit(result.stopped(TOOL, "invalid", f"既存の設定が壊れている（作り直さない）: {exc}。直してから打ち直す"))

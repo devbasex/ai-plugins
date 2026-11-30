@@ -1,6 +1,6 @@
 """殻: cross-refactoring の作業場所の準備と片付け（#3106・#750）。
 
-作業場所の根は `ndf.core.converge.location` の保存先の `rf<PR>`。中に次を置く。
+作業場所の根は保存先の表の行 `cross-work`（メインディレクトリの `.ndf/var/work`）の `rf<PR>`。中に次を置く。
 
 | パス | 中身 |
 | --- | --- |
@@ -10,9 +10,11 @@
 | `state.json` | 状態ファイル（`store`） |
 | `verify-<ランダム>/` | 手元の最終ゲートの検証用の作業場所（`local_gate.verify_tree`。打ち終えたら取り除く） |
 
-保存先は `ndf.core.converge.location` が決める。環境変数 `NDF_WORKTREE_BASE` で保存先を複数のリポジトリが共有するときだけ、
+環境変数 `NDF_WORKTREE_BASE`（行の列 `env`）で保存先を複数のリポジトリが共有するときだけ、
 `<保存先>/repo-<リポジトリのキー>/rf<PR>` に置く（#4566。キーは git の共通ディレクトリの実パスの SHA-256 の先頭 16 文字）。
 前のバージョンが保存先の直下に作った `rf<PR>/` は、オーナーが自分と確かめられれば移さずに使い続ける。
+`NDF_WORKTREE_BASE` が無く、前のバージョンの位置 `<メインディレクトリ>/.worktrees/.ndf/rf<PR>` が途中の状態なら、
+新しい場所が無い間はそこを使い続ける（push していないコミットと worktree の登録を失わない）。
 
 同じ PR の `run` と `release` は `<親>/locks/rf<PR>.lock` の排他ロックを待たずに取る（`hold_pr`）。ロックファイルは
 `rf<PR>/` の外に置き、消さない。
@@ -38,16 +40,19 @@ from typing import Any, Optional
 
 from filelock import FileLock
 
-from ndf import slot_pool
+from ndf import identity, slot_pool
 from ndf.adapters import git
-from ndf.contracts import limits
-from ndf.core.converge import location, worktree
+from ndf.contracts import facts, limits
+from ndf.core import places
+from ndf.core.converge import worktree
 from ndf.domains.crossrefactor import launch_decide, store
 
 # 手元の最終ゲートのログの名前の頭と、残す秒の方針（#4566）
 GATE_LOG_PREFIX = "local-gate-"
 GATE_LOG_KEEP = "cross-refactoring.gate-log.keep"
 LOCKS_DIR = "locks"
+# 作業場所の保存先を差し替える環境変数
+SHARED_ENV = facts.value("locations", "cross-work", "env")
 # 状態ファイルのうち、期限切れの掃除だけが残すキー（`gate_logs` と、前のバージョンの場所の `repo`）
 LOG_ONLY_KEYS = frozenset({"gate_logs", "repo"})
 
@@ -68,7 +73,7 @@ class Workspace:
 
 
 def _shared_base() -> Optional[Path]:
-    declared = os.environ.get(location.BASE_ENV, "")
+    declared = os.environ.get(SHARED_ENV, "")
     return Path(declared) if declared else None
 
 
@@ -76,16 +81,13 @@ def repo_key(common: Path) -> str:
     return hashlib.sha256(str(common).encode("utf-8")).hexdigest()[:16]
 
 
-def _dir_of(common: Path) -> Path:
-    shared = _shared_base()
-    if shared is None:
-        return location.default_base(common.parent)
-    return shared / f"repo-{repo_key(common)}"
-
-
-def repo_dir(repo: git.Git) -> Path:
-    """このリポジトリの PR の作業場所を置く親ディレクトリ。`NDF_WORKTREE_BASE` があれば `<保存先>/repo-<キー>`。"""
-    return _dir_of(repo.common_dir())
+def _dir_of(repo: git.Git) -> Path:
+    """このリポジトリの PR の作業場所を置く親ディレクトリ（保存先を用意する）。`NDF_WORKTREE_BASE` があれば
+    `<保存先>/repo-<キー>`。求められなければ `places.PlaceError`。"""
+    base = places.prepare("cross-work", repo.cwd if repo.cwd is not None else Path.cwd())
+    if _shared_base() is None:
+        return base
+    return base / f"repo-{repo_key(repo.common_dir())}"
 
 
 def _work_common(work: Path) -> Optional[Path]:
@@ -112,17 +114,37 @@ def _owned_legacy(legacy: Path, common: Path) -> bool:
     return _work_common(legacy / "work") == common or _recorded_repo(legacy) == str(common)
 
 
-def root_of(repo: git.Git, pr: int) -> Path:
-    """PR の作業場所の根（ふだんは `repo_dir(repo)/rf<PR>`）。
+def _previous_dir(common: Path) -> Path:
+    """`NDF_WORKTREE_BASE` が無いときの、前のバージョンの作業場所の親ディレクトリ。"""
+    return common.parent / places.relpath("worktrees") / identity.FIXED_WORDS["ndf_settings_dir"]
 
+
+def _holds_work(root: Path) -> bool:
+    """`root` の状態ファイルが読め、ログの記録のほかのキーを持つ（片付けの済んだ場所・ログだけの場所は偽）。"""
+    try:
+        held = store.load(store.path_of(root))
+    except store.StateBroken:  # noqa: NDF401 ファイル: 読めない状態ファイルの場所は使い続けない
+        return False
+    return bool(set(held) - LOG_ONLY_KEYS)
+
+
+def root_of(repo: git.Git, pr: int) -> Path:
+    """PR の作業場所の根（ふだんは `_dir_of(repo)/rf<PR>`）。
+
+    `NDF_WORKTREE_BASE` が無く、新しい場所が無く、前のバージョンの位置が途中の状態なら、その場所を返す。
     `NDF_WORKTREE_BASE` があり、新しい場所が無く、保存先の直下に前のバージョンの `rf<PR>/` があってオーナーが自分と
     確かめられれば、その場所を返す（状態ファイルへ `repo` を書く）。確かめられない場所は使わない。
     """
+    fresh = _dir_of(repo) / f"rf{pr}"
+    if fresh.exists():
+        return fresh
     common = repo.common_dir()
-    fresh = _dir_of(common) / f"rf{pr}"
     shared = _shared_base()
-    legacy = shared / f"rf{pr}" if shared is not None else None
-    if legacy is None or fresh.exists() or not legacy.is_dir() or not _owned_legacy(legacy, common):
+    if shared is None:
+        previous = _previous_dir(common) / f"rf{pr}"
+        return previous if _holds_work(previous) else fresh
+    legacy = shared / f"rf{pr}"
+    if not legacy.is_dir() or not _owned_legacy(legacy, common):
         return fresh
     if _recorded_repo(legacy) != str(common):
         path = store.path_of(legacy)
@@ -367,13 +389,14 @@ def _sweep_other(root: Path, keep: float, now: float) -> int:
         held.release()
 
 
-def sweep_gate_logs(parent: Path, legacy: Optional[Path], repo_id: str, own: Path, keep: float, now: float) -> int:
+def sweep_gate_logs(parents: Sequence[Path], legacy: Optional[Path], repo_id: str, own: Path, keep: float, now: float) -> int:
     """同じリポジトリの PR の、記録のある期限切れの手元の最終ゲートのログを消し、件数を返す。`own` のロックを持って呼ぶ。
 
-    ほかの PR の `rf<PR>/` は、その PR のロックを待たずに取れたときだけ扱う。前のバージョンの場所（`legacy` の直下）は、状態の
-    `repo` が `repo_id` と一致するものだけを見る。
+    ほかの PR の `rf<PR>/` は、その PR のロックを待たずに取れたときだけ扱う（ロックは `rf<PR>/` の親のもの）。前のバージョンの場所
+    （`legacy` の直下）は、状態の `repo` が `repo_id` と一致するものだけを見る。`parents`（今の位置の親と、このリポジトリだけが
+    使った前の位置の親）の `rf<PR>/` はすべて見る。
     """
-    roots = [p for p in sorted(parent.glob("rf*")) if p.is_dir()] if parent.is_dir() else []
+    roots = [p for d in parents if d.is_dir() for p in sorted(d.glob("rf*")) if p.is_dir()]
     total = 0
     for root in dict.fromkeys([*roots, *_legacy_roots(legacy, repo_id)]):
         total += _sweep_one(root, keep, now) if root == own else _sweep_other(root, keep, now)
@@ -381,9 +404,14 @@ def sweep_gate_logs(parent: Path, legacy: Optional[Path], repo_id: str, own: Pat
 
 
 def sweep(repo: git.Git, own: Path, now: float) -> int:
-    """`run` と `release` が自分のロックを取った後に呼ぶ期限切れの掃除。消せなくても止めない。"""
+    """`run` と `release` が自分のロックを取った後に呼ぶ期限切れの掃除。消せなくても止めない。
+
+    `NDF_WORKTREE_BASE` が無ければ、前のバージョンの位置に残ったログも消す。
+    """
     try:
-        return sweep_gate_logs(own.parent, _shared_base(), str(repo.common_dir()), own, limits.seconds(GATE_LOG_KEEP), now)
+        common, shared = repo.common_dir(), _shared_base()
+        parents = [own.parent] if shared is not None else [own.parent, _previous_dir(common)]
+        return sweep_gate_logs(parents, shared, str(common), own, limits.seconds(GATE_LOG_KEEP), now)
     except OSError as exc:
         print(f"⚠ 手元の最終ゲートのログを片付けられなかった（結果は変えない）: {exc}", file=sys.stderr)
         return 0

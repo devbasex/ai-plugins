@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -254,18 +255,17 @@ def test_cleanup_records_merge_commit_for_evacuated_files(main_repo: Path, run_g
     assert json.loads(trash.record_of(dest).read_text(encoding="utf-8"))["merge_commit"] == merge
 
 
-# 現状固定（I-022）: 状態ファイル（排他・ジャーナル・退避先）の保存先は、どこから呼んでも共通の git ディレクトリの実体の下。
-def test_state_files_live_under_common_git_dir_from_main_and_worktree(main_repo: Path, tmp_path: Path) -> None:
+# 状態ファイル（排他・ジャーナル・退避先）の保存先は、どこから呼んでもメインディレクトリの `.ndf/var/` の下（#4244-2・6）。
+def test_state_files_live_under_the_main_ndf_var_from_main_and_worktree(main_repo: Path, tmp_path: Path) -> None:
     from ndf.domains.worktree import allocations, mainlock, trash
 
     wt = create.create(main_repo, "feat/state").path
     link = tmp_path / "link"
     link.symlink_to(main_repo)
-    common = Path(os.path.realpath(main_repo / ".git"))
+    var = Path(os.path.realpath(main_repo)) / ".ndf" / "var"
     for where in (main_repo, wt, link):
         g = Git(where)
-        assert mainlock.lock_file(g) == common / "ndf-main.lock"
-        var = Path(os.path.realpath(main_repo)) / ".ndf" / "var"
+        assert mainlock.lock_file(g) == var / "locks" / "main.lock"
         assert allocations.allocations_path(g) == var / "worktree-registry.json"
         assert trash.trash_root(g) == var / "worktree-trash"
 
@@ -294,3 +294,124 @@ def test_state_files_propagate_git_failure(tmp_path: Path) -> None:
     for find in (mainlock.lock_file, allocations.allocations_path, trash.trash_root):
         with pytest.raises(GitError):
             find(Git(outside))
+
+
+# #4244-6: ロックを移した後も、同じロックは 2 つ目が取れず、`.git/` の下には何も作らない。
+@pytest.mark.parametrize("name", ["main", "branch-strategy", "acceptance"])
+def test_moved_locks_cannot_be_held_twice(main_repo: Path, name: str) -> None:
+    from filelock import FileLock, Timeout
+
+    from ndf.domains.loop import acceptance
+    from ndf.domains.project import strategy_write
+    from ndf.domains.worktree import mainlock
+
+    wt = create.create(main_repo, "feat/locks").path
+    find = {
+        "main": lambda where: mainlock.lock_file(Git(where)),
+        "branch-strategy": strategy_write.lock_path,
+        "acceptance": lambda where: acceptance.lock_path(where, 7),
+    }[name]
+    first, second = find(main_repo), find(wt)
+    assert first == second
+    assert first.parent == Path(os.path.realpath(main_repo)) / ".ndf" / "var" / "locks"
+    with FileLock(str(first), timeout=0):
+        with pytest.raises(Timeout):
+            with FileLock(str(second), timeout=0):
+                pass
+    assert not list((main_repo / ".git").glob("ndf*"))
+
+
+def _prepared(main_repo: Path, run_git: Callable) -> Path:
+    """依存の用意を済ませた worktree。"""
+    from ndf.domains.worktree import deps
+
+    (main_repo / ".ndf" / "worktree.json").write_text('{"version": 1, "deps": {"run": ["true"]}}', encoding="utf-8")
+    run_git(main_repo, "commit", "-q", "-am", "deps")
+    wt = create.create(main_repo, "feat/mark", start="develop").path
+    assert not deps.prepare(wt).failed
+    return wt
+
+
+# #4244-1: 依存の用意の目印は worktree の `.ndf/tmp/` に置き、git のディレクトリには置かない。
+def test_deps_mark_lives_in_the_worktree_tmp_not_in_the_git_dir(main_repo: Path, run_git: Callable) -> None:
+    from ndf.domains.worktree import deps
+
+    wt = _prepared(main_repo, run_git)
+    assert deps.mark_file(Git(wt)) == Path(os.path.realpath(wt)) / ".ndf" / "tmp" / "ndf-deps"
+    assert deps.mark_file(Git(wt)).is_file()
+    assert Git(wt).run("status", "--porcelain") == ""
+    assert not list((main_repo / ".git").rglob("ndf-deps"))
+    assert deps.prepare(wt, if_unprepared=True).skipped
+
+
+# 目印の保存先はブランチの中身が決められるので、リンクをたどって worktree の外へ書かない。
+@pytest.mark.parametrize("linked", [".ndf/tmp", ".ndf/tmp/ndf-deps"])
+def test_deps_mark_is_not_written_through_a_symlink(main_repo: Path, run_git: Callable, tmp_path: Path, linked: str) -> None:
+    from ndf.domains.worktree import deps
+
+    wt = _prepared(main_repo, run_git)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "ndf-deps").write_text("keep", encoding="utf-8")
+    target = wt / linked
+    if target.is_dir():
+        shutil.rmtree(target)
+        target.symlink_to(outside)
+    else:
+        target.unlink()
+        target.symlink_to(outside / "ndf-deps")
+    with pytest.raises(deps.DepsError):
+        deps.prepare(wt)
+    assert (outside / "ndf-deps").read_text(encoding="utf-8") == "keep"
+    assert sorted(p.name for p in outside.iterdir()) == ["ndf-deps"]
+
+
+def _evacuate(main_repo: Path, wt: Path):
+    from ndf.domains.worktree import trash
+
+    return trash.evacuate(Git(main_repo), wt, "feat/mark", Git(wt).rev_parse("HEAD"))
+
+
+# 目印と NDF が置いた `.gitignore` は退避せずに捨てる。
+def test_evacuate_drops_the_deps_mark_without_keeping_it(main_repo: Path, run_git: Callable) -> None:
+    wt = _prepared(main_repo, run_git)
+    got = _evacuate(main_repo, wt)
+    assert (got.dest, got.moved) == (None, ())
+    assert not (wt / ".ndf" / "tmp").exists()
+    run_git(main_repo, "worktree", "remove", str(wt))
+
+
+# `.ndf/` に追跡するファイルが無い worktree では、空になった `.ndf/` も残さない。
+def test_evacuate_leaves_no_empty_ndf_folder(main_repo: Path) -> None:
+    from ndf.domains.worktree import deps
+
+    wt = create.create(main_repo, "feat/bare").path
+    Git(wt).run("rm", "-q", "-r", "--ignore-unmatch", ".ndf")
+    deps.mark_file(Git(wt)).write_text("k", encoding="utf-8")
+    got = _evacuate(main_repo, wt)
+    assert got.dest is None and not (wt / ".ndf").exists()
+
+
+# `.ndf/tmp/` のほかのファイルと、利用者が書いた `.gitignore` は退避する。
+def test_evacuate_keeps_other_files_in_ndf_tmp(main_repo: Path, run_git: Callable) -> None:
+    wt = _prepared(main_repo, run_git)
+    (wt / ".ndf" / "tmp" / "junit.xml").write_text("<x/>", encoding="utf-8")
+    (wt / ".ndf" / "tmp" / ".gitignore").write_text("*\n!keep\n", encoding="utf-8")
+    got = _evacuate(main_repo, wt)
+    assert got.dest is not None
+    assert (got.dest / ".ndf" / "tmp" / "junit.xml").is_file()
+    assert (got.dest / ".ndf" / "tmp" / ".gitignore").is_file()
+    assert not (got.dest / ".ndf" / "tmp" / "ndf-deps").exists()
+
+
+# `.ndf/tmp` がリンクなら、その先のファイルを消さない。
+def test_evacuate_does_not_delete_through_a_symlinked_tmp(main_repo: Path, tmp_path: Path) -> None:
+    wt = create.create(main_repo, "feat/link").path
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "ndf-deps").write_text("keep", encoding="utf-8")
+    (outside / ".gitignore").write_text("*\n", encoding="utf-8")
+    (wt / ".ndf").mkdir(exist_ok=True)
+    (wt / ".ndf" / "tmp").symlink_to(outside)
+    _evacuate(main_repo, wt)
+    assert sorted(p.name for p in outside.iterdir()) == [".gitignore", "ndf-deps"]

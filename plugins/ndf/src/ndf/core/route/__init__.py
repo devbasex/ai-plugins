@@ -19,7 +19,8 @@
         テンプレートの一覧（名前・リクエストの種類・使う差し込み）
     ndf route render <リクエストの種類> --out <plan.json> [--set <名前>=<値>]... [--add <名前>=<値>]...
         テンプレートを選んで埋め、プランのファイルを書く。`--add` は並びの名前へ値を 1 つ足す。`repo` を省けば打った場所の
-        git の根、`worktree` を省けば根の `.worktrees/<branch>` にする（サブモジュールでもそのworktreeの根。#2054）。
+        git の根、`worktree` を省けばメインディレクトリの `.worktrees/<branch>` にする（サブモジュールではその
+        メインディレクトリの下。#2054）。
         省いた作業場所が使えなければ書かずに止まる。`base` を省けば根のブランチ戦略の設定（`.ndf/project.json` の
         `branch_strategy`）のスプリントの PR のマージ先（`Strategy.pr_target`）にし、設定が無い・旧いキーが残る・スキーマに
         落ちるときは既定ブランチへ倒さずに止まる。`merge_method` を省けば `base` のブランチで許された方式
@@ -63,7 +64,7 @@ from ndf.adapters import git, github, github_merge
 from ndf.contracts import causes, exit_codes, limits, result, worker_kinds
 from ndf.contracts.exit_codes import OK
 from ndf.contracts.routing import END
-from ndf.core import branch_strategy
+from ndf.core import branch_strategy, places
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import model, steps
 from ndf.core.route import launch_scripts, local_tests
@@ -86,8 +87,6 @@ TARGET_KEYS = ("next", "on_fail")
 TARGET_TABLE_KEYS = ("on_cause", "on_answer")
 # 同じ原因の続きの上限の設定
 REPEAT_LIMIT = "supervise.step-rerun"
-# 作業場所を省いたときの保存先（リポジトリの根の下）
-WORKTREES = ".worktrees"
 _PARAM = re.compile(r"\{\{([a-z_][a-z0-9_]*)\}\}")
 # 受け入れ条件の確かめ（`ndf loop acceptance check`）の引数の旗。`--issue` は必ず含め、どちらも後に値を 1 つ持つ
 ACCEPTANCE_ISSUE = "--issue"
@@ -802,10 +801,18 @@ def derived_locally(t: Template, given: Mapping[str, Value], cwd: Path) -> dict[
     if _omitted(t, out, "remote") and "repo" in out:
         out["remote"] = _remote_of_repo(Path(str(out["repo"])))
     if _omitted(t, out, "worktree") and isinstance(out.get("branch"), str):
-        out["worktree"] = str(Path(str(out["repo"])) / WORKTREES / out["branch"])
+        out["worktree"] = str(_worktrees_dir(Path(str(out["repo"]))) / out["branch"])
     if _omitted(t, out, "base") and "repo" in out and t.name not in REVIEW_SOURCES:
         out["base"] = default_base(Path(str(out["repo"])))
     return out
+
+
+def _worktrees_dir(repo: Path) -> Path:
+    """開発の worktree の親（保存先の表の行 `worktrees`。linked worktree の `repo` でもメインディレクトリの下）。"""
+    try:
+        return places.resolve("worktrees", repo)
+    except places.PlaceError as exc:
+        raise RouteError(f"作業場所の保存先を求められない: {exc}") from None
 
 
 def merge_base(values: Mapping[str, Value]) -> Optional[str]:

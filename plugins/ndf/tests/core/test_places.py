@@ -95,6 +95,13 @@ def test_repo_row_is_under_the_worktree_it_is_asked_from(tmp_path):
     assert not (main / ".ndf").exists() and not (linked / ".ndf").exists()
 
 
+def test_notes_are_shared_in_the_main_directory_and_tmp_stays_in_each_worktree(tmp_path):
+    main = _repo(tmp_path / "main")
+    linked = _linked(main, tmp_path / "linked")
+    assert places.resolve("ndf-notes", _sub(linked)) == main / ".ndf" / "notes"
+    assert places.resolve("ndf-tmp", linked) == linked / ".ndf" / "tmp"
+
+
 def _stops(kind: str, call) -> places.PlaceError:
     with pytest.raises(places.PlaceError) as stopped:
         call()
@@ -434,7 +441,7 @@ def test_callers_find_the_same_main_directory_in_every_layout(tmp_path):
         assert strict.main_dir_of(cwd) == main, cwd
         assert mvv.repo_key(cwd) == str(main), cwd
         assert queue_run.stable_dir(cwd) == main, cwd
-        assert location.work_root(git.Git(cwd), "rf1") == main / ".worktrees" / ".ndf" / "rf1", cwd
+        assert location.work_root(git.Git(cwd), "rf1") == main / ".ndf" / "var" / "work" / "rf1", cwd
         assert backlog_state.state_dir(cwd, "o/r") == main / ".ndf" / "backlog" / "state" / "o__r", cwd
         assert depth.ndf_settings_path(cwd) == cwd / ".ndf" / "backlog.json", cwd
         found = worktree_repo.locate(git.Git(cwd))

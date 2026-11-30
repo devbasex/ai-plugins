@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import git_sandbox
@@ -28,7 +29,44 @@ def _repo(tmp_path: Path, name: str, monkeypatch: pytest.MonkeyPatch) -> git.Git
 def test_without_the_shared_base_the_root_is_unchanged(tmp_path, monkeypatch):
     monkeypatch.delenv("NDF_WORKTREE_BASE", raising=False)
     repo = _repo(tmp_path, "a", monkeypatch)
-    assert workspace.root_of(repo, 7) == (tmp_path / "a").resolve() / ".worktrees" / ".ndf" / "rf7"
+    assert workspace.root_of(repo, 7) == (tmp_path / "a").resolve() / ".ndf" / "var" / "work" / "rf7"
+    assert repo.run("status", "--porcelain") == ""
+
+
+def _old_root(repo: git.Git) -> Path:
+    return repo.common_dir().parent / ".worktrees" / ".ndf" / "rf7"
+
+
+def test_a_root_in_progress_at_the_previous_location_is_kept(tmp_path, monkeypatch):
+    monkeypatch.delenv("NDF_WORKTREE_BASE", raising=False)
+    repo = _repo(tmp_path, "a", monkeypatch)
+    old = _old_root(repo)
+    store.save(store.path_of(old), {"items": []})
+    assert workspace.root_of(repo, 7) == old
+    git_sandbox.sh(repo.cwd, "worktree", "add", "-q", "-b", "feat", str(tmp_path / "wt"))
+    assert workspace.root_of(git.Git(tmp_path / "wt"), 7) == old
+
+
+@pytest.mark.parametrize("held", [None, "", "broken", {}, {"gate_logs": []}, {"gate_logs": [], "repo": "/r"}])
+def test_a_finished_root_at_the_previous_location_is_not_used(tmp_path, monkeypatch, held):
+    monkeypatch.delenv("NDF_WORKTREE_BASE", raising=False)
+    repo = _repo(tmp_path, "a", monkeypatch)
+    old = _old_root(repo)
+    old.mkdir(parents=True)
+    if isinstance(held, dict):
+        store.save(store.path_of(old), held)
+    elif held is not None:
+        store.path_of(old).write_text(held, encoding="utf-8")
+    assert workspace.root_of(repo, 7) != old
+
+
+def test_the_new_root_wins_over_the_previous_location(tmp_path, monkeypatch):
+    monkeypatch.delenv("NDF_WORKTREE_BASE", raising=False)
+    repo = _repo(tmp_path, "a", monkeypatch)
+    fresh = workspace.root_of(repo, 7)
+    fresh.mkdir(parents=True)
+    store.save(store.path_of(_old_root(repo)), {"items": []})
+    assert workspace.root_of(repo, 7) == fresh
 
 
 def test_two_repositories_sharing_the_base_get_different_roots(tmp_path, monkeypatch):
@@ -88,7 +126,7 @@ def test_sweep_removes_only_recorded_expired_logs(tmp_path):
     os.utime(stray, (0, 0))
     other = own / "logs" / "agent.out"
     other.write_text("a", encoding="utf-8")
-    assert workspace.sweep_gate_logs(tmp_path, None, "r", own, KEEP, now) == 1
+    assert workspace.sweep_gate_logs([tmp_path], None, "r", own, KEEP, now) == 1
     assert not old.exists() and fresh.exists() and stray.exists() and other.exists()
     assert [e["name"] for e in store.load(store.path_of(own))["gate_logs"]] == ["local-gate-1-head-1.log"]
 
@@ -102,7 +140,7 @@ def test_sweep_keeps_a_file_put_later_under_the_same_name(tmp_path):
     path.rename(tmp_path / "moved.log")
     path.write_text("user", encoding="utf-8")
     os.utime(path, (0, 0))
-    assert workspace.sweep_gate_logs(tmp_path, None, "r", own, KEEP, now) == 0
+    assert workspace.sweep_gate_logs([tmp_path], None, "r", own, KEEP, now) == 0
     assert path.exists()
 
 
@@ -112,12 +150,28 @@ def test_sweep_skips_a_locked_pr_and_removes_the_state_when_only_logs_remain(tmp
     state8: dict[str, Any] = {}
     _log(other, "local-gate-0-head-1.log", KEEP + DAY, now, state8)
     held = workspace.hold_pr(tmp_path, 8)
-    assert workspace.sweep_gate_logs(tmp_path, None, "r", own, KEEP, now) == 0
+    assert workspace.sweep_gate_logs([tmp_path], None, "r", own, KEEP, now) == 0
     held.release()
-    assert workspace.sweep_gate_logs(tmp_path, None, "r", own, KEEP, now) == 1
+    assert workspace.sweep_gate_logs([tmp_path], None, "r", own, KEEP, now) == 1
     # 記録がログだけで空になったので、状態ファイルと空のディレクトリも消える。ロックファイルは残る
     assert not other.exists()
     assert (tmp_path / "locks" / "rf8.lock").exists()
+
+
+def test_sweep_expires_logs_left_at_the_previous_location(tmp_path, monkeypatch):
+    # 片付けの済んだ前の位置は `root_of` が返さないので、新しい位置の掃除が見る
+    monkeypatch.delenv("NDF_WORKTREE_BASE", raising=False)
+    repo = SimpleNamespace(common_dir=lambda: tmp_path / ".git")
+    now = 100 * KEEP
+    previous = tmp_path / ".worktrees" / ".ndf"
+    own = tmp_path / ".ndf" / "var" / "work" / "rf7"
+    logs = [_log(previous / f"rf{n}", "local-gate-0-head-1.log", 50 * KEEP, now, {}) for n in (7, 8)]
+    held = workspace.hold_pr(previous, 8)
+    assert workspace.sweep(repo, own, now) == 1
+    assert not (previous / "rf7").exists() and logs[1].exists()
+    held.release()
+    assert workspace.sweep(repo, own, now) == 1
+    assert not (previous / "rf8").exists()
 
 
 def test_sweep_verify_trees_respects_the_lock_kinds(tmp_path, monkeypatch):

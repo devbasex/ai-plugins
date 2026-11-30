@@ -25,9 +25,10 @@ from typing import Any
 
 from filelock import FileLock
 
-from ndf import cli, identity
+from ndf import cli
 from ndf.adapters import git, github
 from ndf.contracts import limits, result
+from ndf.core import places
 from ndf.domains.loop import acceptance_decide as acc
 
 # 結果の tool は親のサブコマンド `ndf loop` の名前
@@ -84,8 +85,9 @@ def parse_pre_merge(values: list[str]) -> dict[int, str]:
 
 
 def lock_path(cwd: Path, issue: int) -> Path:
-    """課題ごとの記録のロック。Git の共通ディレクトリの下に置き、同じリポジトリの worktree のすべてが共有する。"""
-    return git.Git(cwd).common_dir() / identity.load().name / f"acceptance-{int(issue)}.lock"
+    """課題ごとの記録のロック。保存先の表の行 `ndf-locks` に置き、同じリポジトリの worktree のすべてが共有する。
+    保存先を求められなければ `places.PlaceError`。"""
+    return places.prepare("ndf-locks", cwd) / f"acceptance-{int(issue)}.lock"
 
 
 def _unsettled(body: str, want: dict[int, acc.Check | None]) -> list[int]:
@@ -118,7 +120,6 @@ def _record(a: argparse.Namespace) -> dict[str, Any]:
     if not pre and not a.post_release:
         raise acc.AcceptanceError("--pre-merge か --post-release を 1 つ以上渡す")
     path = lock_path(a.cwd, a.issue)
-    path.parent.mkdir(parents=True, exist_ok=True)
     # 読む・書く・読み直すを課題ごとに直列にする。取れなければ Timeout（store_in_use）で何も書かない（#3879）
     with FileLock(str(path), timeout=limits.seconds("locks.append")):
         body = read_body(a.cwd, a.issue)
