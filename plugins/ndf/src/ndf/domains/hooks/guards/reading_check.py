@@ -5,9 +5,10 @@
 
 1. 区分が無い質問は通す
 2. 人のいない実行（`NDF_FACTORY_RUN`）は通す
-3. 記録を開けない・新しいバージョンの行がある・リポジトリの名前が決まらないときは通し、計測に `reading: unreadable` を残す
-4. 同じ質問の記録が無い、または承認する PR の head が記録と違えば止める
-5. ほかは通す。head を読めない PR があれば計測に `reading: no_head` を残す
+3. リポジトリの中でメインディレクトリを求められなければ止める（リモート名が分からず、記録と head を調べられない）
+4. 記録を開けない・新しいバージョンの行がある・リポジトリの名前が決まらないときは通し、計測に `reading: unreadable` を残す
+5. 同じ質問の記録が無い、または承認する PR の head が記録と違えば止める
+6. ほかは通す。head を読めない PR があれば計測に `reading: no_head` を残す
 
 PR の head は、手元のリモート追跡ブランチから git を 1 回だけ起動して読む。後の guard が質問を転送する時間を残すため、git に使うのは
 hook の締め切りから余白を引いた残りまでとし、残りが無ければ起動しない（head を読めない PR として扱う）。
@@ -50,6 +51,11 @@ GATE_REASON = (
     "会話のセッションのリリースでは `ndf document-rebuild gate --gate release --pr <番号> --material <ファイル>` を打ち直してから、"
     "記録した質問を 1 字も変えずに出す。手順は Skill development-workflow の references/approval-request.md にある。"
 )
+NO_MAIN_REASON = (
+    "{kind}を止めた。メインディレクトリを求められず、読み手役の確認の記録と Pull Request の head を調べられない。"
+    "bare でないリポジトリなら `git config core.worktree <メインディレクトリ>` を設定してから、同じ質問を出し直す。"
+    "bare のリポジトリの worktree からは出せないので、通常の clone の会話で出す。"
+)
 
 
 def check(ctx, svc) -> Verdict:
@@ -57,6 +63,8 @@ def check(ctx, svc) -> Verdict:
     if kind is None or ctx.env.get("NDF_FACTORY_RUN"):
         return passing()
     root = _repo_root(Path(ctx.cwd))
+    if root is not None and main_dir_of(root) is None:
+        return deny(NO_MAIN_REASON.format(kind=dict(_KINDS)[kind]))
     repo = _remote_slug(root) if root is not None else None
     rows = _recorded(_checks_path(ctx.env, svc.state_dir)) if repo is not None else None
     if root is None or repo is None or rows is None:

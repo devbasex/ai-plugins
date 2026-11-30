@@ -474,6 +474,9 @@ def test_callers_do_not_guess_when_the_main_directory_cannot_be_found(tmp_path):
     with pytest.raises(check.CheckError):
         check.repo_dirs(linked)
     _stops("precondition", lambda: location.work_root(git.Git(linked), "rf1"))
+    # リモートがあっても、識別をパスへ代えずに止まる
+    git_sandbox.sh(separate, "remote", "add", "origin", "https://example.invalid/o/r.git")
+    assert "git config core.worktree" in _stops("precondition", lambda: command.repo_id(linked)).detail
     with pytest.raises(backlog_state.StateError):
         backlog_state.state_dir(linked, "o/r")
 

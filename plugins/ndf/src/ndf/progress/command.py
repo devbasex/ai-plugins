@@ -89,10 +89,15 @@ def _without_userinfo(url: str) -> str:
 def repo_id(cwd: Path) -> str:
     """リポジトリの識別。リモート名のリモートの URL（userinfo を外す）、無ければ git の共通ディレクトリの親の絶対パス。
 
-    git の外なら `places.PlaceError`。
+    git の外と、主 worktree かリモート名を決められないときは `places.PlaceError`（パスへ代えるのはリモートが無いときだけ）。
     """
+    git = Git(cwd)
     try:
-        return _without_userinfo(Git(cwd).remote_url())
+        remote = git.remote()
+    except GitError as exc:
+        raise places.PlaceError("precondition", f"{cwd} のリポジトリの識別を求められない: {exc}") from None
+    try:
+        return _without_userinfo(git.remote_url(remote))
     except GitError:
         # リモートの無いリポジトリ。識別に使うだけで開かないので、`--separate-git-dir` やサブモジュールでも同じ求め方にする
         return str(places.common_dir(cwd).parent)
