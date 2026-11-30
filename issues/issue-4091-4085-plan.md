@@ -14,7 +14,7 @@
 | --- | --- |
 | `contracts/workflow/progress.json` | 事象 `row_seat` |
 | `docs/contracts/commands.md` | `ndf lanes status` の `seat`、`ndf lanes answered` の `--gate` |
-| `src/ndf/progress/lane/types.py` | `Seat`・シートの状態の定数・`LaneRow.seat`／`answered_gates`／`counted`／`stalled`・`GateNow`・`SeatMove`・リクエストの種類の定数 |
+| `src/ndf/progress/lane/types.py` | `Seat`・シートの状態の定数・`LaneRow.seat`／`answered_gates`／`counted`／`stalled`／`regated`・`GateNow`・`SeatMove`・リクエストの種類の定数 |
 | `src/ndf/progress/lane/fold.py` | `row_seat` と `row_answered` の `gate` の畳み込み |
 | `src/ndf/progress/lane/rules.py` | `gate_request`・`seat_wait` |
 | `src/ndf/progress/lane/__init__.py` | `move_seat`・`record_answer`・`_begin_locked` |
@@ -48,7 +48,7 @@
 
 ### Task 2: シートの状態と数える規則
 - **対象ファイル:** `contracts/workflow/progress.json`・`src/ndf/progress/lane/types.py`・`src/ndf/progress/lane/fold.py`・`src/ndf/progress/lane/machine.py`・`tests/progress/test_lane.py`・`tests/progress/test_lane_machine.py`
-- **変更内容:** `Seat`・状態の定数・`SEAT_MOVES`・事象 `row_seat` と畳み込み・`LaneRow.counted`・`LaneRow.stalled`（シートありの行だけ、回答と最後の `row_seat` の遅い方から数える）。`lanes_of` が `counted` で数える（決定 1）
+- **変更内容:** `Seat`・状態の定数・`SEAT_MOVES`・事象 `row_seat` と畳み込み・`LaneRow.counted`・`LaneRow.regated`・`LaneRow.stalled`（シートありの行だけ、回答と最後の `row_seat` の遅い方から数える）。`lanes_of` が `counted` で数える（決定 1）
 - **満たす受け入れ条件:** 4085:1
 - **進め方:** 失敗するテスト（返却済みだけを数えない・返却中と取り直し中はラッパーが一覧に無くても数える・`row_seat` の無い行はシートあり）→ 通す最小実装 → 整理
 
@@ -62,7 +62,7 @@
 - **対象ファイル:** `src/ndf/progress/lane/liveness.py`・`src/ndf/progress/plan/run.py`・`src/ndf/progress/plan/__init__.py`・`docs/contracts/commands.md`・`tests/progress/test_lane_liveness.py`・`tests/progress/test_plan.py`
 - **変更内容:** `gate_question`・`judge`・`judge_lanes`・`classify`（`Materials.vacated`）・`_work_of`・`_row_item` の `seat`・`wait_released`（`run._released` を移す）・`machine_waits`
 - **満たす受け入れ条件:** 無し（4091:1 の「止まりの知らせを出さない」はこの分類の上で Task 8 が満たす）
-- **進め方:** 失敗するテスト（状態ごとの生死の種類・返却済みの行の再開の指示は、中止でも next 待ちでもなければ `done`・`ndf lanes status` の `seat`・上限が埋まると回答の載った返却済みの行は `RESUMING` で `machine_wait` が載る・`regate:` で取り直した行はラッパーが無ければ `ended`）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（状態ごとの生死の種類・返却済みの行の再開の指示は、中止でも next 待ちでもなければ `done`・`ndf lanes status` の `seat`・上限が埋まると回答の載った返却済みの行は `RESUMING` で `machine_wait` が載る・`regated` の行はラッパーが無ければ `ended`）→ 通す最小実装 → 整理
 
 ### Task 5: 承認の回答とリクエストに質問の id を載せる
 - **対象ファイル:** `src/ndf/domains/relay/signals.py`・`src/ndf/progress/plan/cli.py`・`src/ndf/progress/plan/__init__.py`・`src/ndf/progress/lane/__init__.py`・`src/ndf/progress/gate/release.py`・`src/ndf/progress/lane/launch.py`・`contracts/limits/relay.lanes-ask-gate.json`・`docs/contracts/commands.md`・`tests/domains/relay/test_relay_wrapper_question.py`・`tests/progress/test_plan.py`・`tests/progress/test_manual_gate.py`
@@ -84,9 +84,9 @@
 
 ### Task 8: 待つ行のラッパーを止めてシートを返す
 - **対象ファイル:** `src/ndf/progress/plan/run.py`・`src/ndf/progress/plan/run_decide.py`・`tests/progress/test_plan_run_seat.py`・`tests/progress/test_plan_run.py`
-- **変更内容:** `Vacate`・`vacate_lane`・`_seat_items` の `vacates`・`snapshot_of` の `ndf progress wait` の結果の受け渡し・`_after_launch`／`_fail` の `Vacate` の扱い・出し直しの起動（`_regates`・`with_regates`・`Launch.regate`・`_continued` の `regate:`）（決定 2・6・11）。観測の結果に質問の id が載ることを、承認ゲートで返す試験で確かめる（設計書の「未確認のまま残ること」）
+- **変更内容:** `Vacate`・`vacate_lane`・`_seat_items` の `vacates`・`snapshot_of` の `ndf progress wait` の結果の受け渡し・`_after_launch`／`_fail` の `Vacate` の扱い・出し直しの起動（`_regates`・`with_regates`・`Launch.regate`・`_continued` の `regate:`・`regated` で `ended` の行の回数の上限つきの打ち直しと、その間の知らせの抑え）（決定 2・6・11）。観測の結果に質問の id が載ることを、承認ゲートで返す試験で確かめる（設計書の「未確認のまま残ること」）
 - **満たす受け入れ条件:** 4085:3・4091:1・4091:2・4091:3
-- **進め方:** 失敗するテスト（T1 の後・停止の後で止めて打ち直す・`registered: true, running: false` は動いていない・停止が尽きると `halt_failed` を 1 回・上限 1 で A が返して B が取り直し C は待つ・承認の質問が回答の無いまま差し戻されると 1 回だけ起動し直し、回答があれば起動しない・設計書の「落ちた場所ごとの続き方」の 9 行がそろう）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（T1 の後・停止の後で止めて打ち直す・`registered: true, running: false` は動いていない・停止が尽きると `halt_failed` を 1 回・上限 1 で A が返して B が取り直し C は待つ・承認の質問が回答の無いまま差し戻されると 1 回だけ起動し直し、回答があれば起動しない・起動し直した conductor のラッパーが無くなると上限の回数まで打ち直し、尽きたら `ended` を知らせる・設計書の「落ちた場所ごとの続き方」の 9 行がそろう）→ 通す最小実装 → 整理
 
 ### Task 9: 手順書と確定仕様をシートの状態に合わせる
 - **対象ファイル:** `skills/development-workflow/references/parallel.md`・`skills/development-workflow/references/parallel-checks.md`・`docs/specifications/ndf-parallel-machine-plan-limit.md`（根）・`docs/specifications/ndf-parallel-plan-phases-and-idle-list.md`（根）・`docs/specifications/ndf-parallel-resume-lost-lanes.md`（根）
