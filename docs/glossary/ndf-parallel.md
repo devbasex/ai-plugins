@@ -29,7 +29,7 @@
 | ランナー | — | 作業を動かす 1 台。スタンドアロンではマシンそのもの、Factory を使う形では実行を受け取る手元のマシンか ECS のタスク。Factory の実行ジョブの中のプログラムはランナーのエージェントと呼ぶ | — | — | `docs/specifications/ndf-parallel-other-repo-lanes-and-outside-plan.md` |
 | レーン | — | 並列開発計画の下で、名前つきのラッパー 1 本が進める開発の流れ。最初の入力には、初期の 1 行（input）か行の一覧（rows）を指定する。スプリント実行計画の名前（sprint_plan）も指定でき、参照したスプリント実行計画の作業を順に起動する行へ展開する。レーンのリポジトリは計画の保存先と違ってもよい（別のリポジトリのレーン）。名前は役割を含めず、役割は計画の設定の入力で読む。物理層のラッパーとフロー層の流れの組 | — | — | `plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md` |
 | ライン | `LaneRow` | 並列開発計画で、レーンに順に並ぶ作業の 1 件。具体的な 1 本を指すときはレーンと書き、作業の単位を抽象的に指すときにラインと書く | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
-| 同時実行数の 1 つ分 | — | 並列開発計画で、ラインを始めた起動が上限の判定を通って得た、マシン全体の同時実行数の 1 本分の数え上げ。実行中のスプリントのラインが 1 つずつ持つ | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
+| 同時実行数の 1 つ分 | — | 並列開発計画で、ラインを始めた起動が上限の判定を通って得た、マシン全体の同時実行数の 1 本分。実行中のスプリントのラインが 1 つずつ持つ | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
 | 数え方の状態 | `seat` | 実行中のスプリントのラインを同時実行数に数えるかを表す状態。稼働中（seated）・終了処理中（vacating）・停止済み（vacated）・再起動中（reseating）の 4 つで、マシン全体の同時実行数に数えないのは停止済みだけ | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
 | 待機中のレーンの終了 | — | 実装の待ちか承認ゲートの回答の待ちのレーンのラッパーを止め、止まったと一覧で確かめた後に、マシン全体の同時実行数から外すこと | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
 | 停止済みレーンの起動し直し | — | 終了して停止済みになったレーンを、ラインを始める起動と同じく上限の判定を通して（同時実行数の空きを確かめて）起動し直すこと。上限なら待つ | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
