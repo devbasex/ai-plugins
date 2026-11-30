@@ -117,6 +117,9 @@ class Layout(NamedTuple):
     def pr_dir(self, pr: int) -> Path:
         return self.base if self.explicit else self.base / PR_DIR.format(pr=pr)
 
+    def state_path(self, pr: int) -> Path:
+        return self.pr_dir(pr) / STATE_NAME.format(pr=pr)
+
     def alias_path(self, pr: int) -> Path:
         return self.base / ALIAS_NAME.format(pr=pr)
 
@@ -304,17 +307,17 @@ def resolve(layout: Layout, pr: int, notes: Optional[list[str]] = None) -> State
     """渡された番号から元の番号の状態ファイルを決める（ロックは取らない）。今の番号は渡された番号を仮に置く（確かな値は
     `open_state` が状態ファイルから読む）。読むのは渡された番号の対応のファイル 1 つだけで、ほかの PR の状態ファイルは開かない。
     どちらにも当たらなければ、11.0.54 までの状態ファイルから元の番号を引く（まだ無いパスを返し、`open_state` が移す）。"""
-    own = layout.pr_dir(pr) / STATE_NAME.format(pr=pr)
+    own = layout.state_path(pr)
     if own.is_file():
         return StateRef(pr, pr, own)
     alias = _alias(layout, pr, notes)
     if alias is not None:
         origin = alias[ORIGIN_KEY]
-        target = layout.pr_dir(origin) / STATE_NAME.format(pr=origin)
+        target = layout.state_path(origin)
         if target.is_file():
             return StateRef(origin, pr, target)
     origin = _legacy_origin(layout, pr)
-    return StateRef(origin, pr, layout.pr_dir(origin) / STATE_NAME.format(pr=origin))
+    return StateRef(origin, pr, layout.state_path(origin))
 
 
 # このプロセスが持っている状態のロックのファイル（同じロックを自分で待たない）
