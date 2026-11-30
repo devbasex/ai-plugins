@@ -56,6 +56,7 @@ from ndf.domains.relay import (
 )
 from ndf.domains.relay.lane_question import AskPlan
 from ndf.domains.relay.launch_target import Choice, Target
+from ndf.domains.relay.wrapper_answer import AnswerSteps
 from ndf.domains.relay.wrapper_auth import AuthSteps
 from ndf.domains.relay.wrapper_busy import _BUSY_ALLOW, BusySteps
 from ndf.domains.relay.wrapper_fetch import FetchSteps
@@ -68,7 +69,7 @@ SCREEN_KEEP = 65536
 READ_SIZE = 65536
 DEFAULT_DIMS = (40, 120)
 # 停止シグナルファイル（`ndf relay stop --all`）があるときに打たない手（セグメントを替える・再起動する・引継ぎを頼む）
-STOP_HELD = frozenset({"switch", "account", "restart", "handover"})
+STOP_HELD = frozenset({"switch", "account", "restart", "handover", "answer"})
 # プラグインの更新（#3812）。端末の 1 行は子が居ない間に出す
 UPDATE_FAILED_LINE = "ndf-relay: プラグインを更新できなかった（{reason}）。{launched} で次のセグメントを起動する"
 UNKNOWN_VERSION = "不明なバージョン"
@@ -97,7 +98,7 @@ SPIN_LINE = (
 )
 AGAIN_RUN = " /exit し、ndf relay run で起動し直す"
 # 次のセグメントを起動する手（セグメントの終わりの時刻を書く）
-LAUNCHES = frozenset({"switch", "account", "restart", "handover"})
+LAUNCHES = frozenset({"switch", "account", "restart", "handover", "answer"})
 
 
 @dataclass(frozen=True)
@@ -210,6 +211,9 @@ class Section:
     # キーの子の起動の後の設定の変更の検出（`_drift`）: 次に比べるスタンプ（None は未確かめ）と、同じ名前の登録し直しで止めたか
     drift_stamps: Optional[dict[str, Optional[tuple]]] = None
     rekeyed: bool = False
+    # この見回りで読んだ、開いている質問と同じ ID の回答（`answer.json`）と、回答の 1 行で続けた子の結果を待つ回答の ID（#4304）
+    answer: Optional[dict[str, Any]] = None
+    answering: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -264,7 +268,7 @@ def exit_code(child: PtyProcess) -> Optional[int]:
     return None
 
 
-class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySteps):
+class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySteps, AnswerSteps):
     """`spawn`・`clock`・`out`・`stdin_fd`・`wall`（壁時計）はテストで差し替える。"""
 
     def __init__(
@@ -384,7 +388,9 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         self._queue_fetch(self.wall.now())
         nxt = self._next_mark(sec)
         alive = sec.child.isalive()
+        self._note_answer(sec, alive)
         question, forwarded, qid = self._question(sec, alive)
+        answer_line = self._answer_line(sec, qid if question else None)
         screen = observe.plain(bytes(sec.screen))
         now = self.clock()
         spin = self._spin(sec, now)
@@ -422,6 +428,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
             end_ready=stopped,
             drift_pick=self._revoked_pick(sec, self.wall.now()) if stopped else None,
             metered=account_decide.metered(sec.account),
+            answer_line=answer_line,
         )
         return self._with_background(sec, state)
 
@@ -643,6 +650,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         "finish": _on_finish,
         "spin": _on_spin,
         "revoked": StopSteps._on_revoked,
+        "answer": AnswerSteps._on_answer,
     }
 
     def _start(self, req: Launch) -> Optional[Ended]:

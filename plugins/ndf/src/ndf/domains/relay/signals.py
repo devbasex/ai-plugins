@@ -11,6 +11,8 @@
 | `busy-<起動の ID>.json` | 子の会話の hook（SessionStart・PreToolUse の `relay-busy` と Stop の `relay-marker`） | その起動のバックグラウンドの作業の件数。ラッパーは書かず、ほかの起動のものを消すだけである（#4049） |
 | `keep-<会話の ID>.json` | 起床の hook（Stop のバックグラウンド）と UserPromptSubmit の guard（`turn`） | 会話ごとのキャッシュの起床の状態（世代・待ち・起床のフラグ）。子を止める排他の中で書く（#4068） |
 | `cache-log.jsonl` | 同上 | 起床の記録（待ちの始まりと終わり・起床・その結果・やめた理由）。`ndf relay cache report` が集計する（#4068） |
+| `answer.json` | `ndf relay answer` | 開いている質問の ID と回答の 1 行。ラッパーが子を止め、同じ会話をその 1 行で続ける（#4304） |
+| `answer-result.json` | 中継のラッパー | 回答の結果（`entered`・`failed`）。`ndf relay answer` が読んで成否を返す（#4304） |
 
 オーガナイザーのレーン（`NDF_ORGANIZER_DIR` と `NDF_ORGANIZER_LANE`）では、質問を `questions/<レーン>.json` へも書く
 （#3035）。どれも一時の名前で書いて名前を変える。
@@ -41,6 +43,10 @@ QUESTION_FILE = "question.json"
 LAUNCH_FILE = "launch.json"
 LAUNCH_ENV = "NDF_RELAY_LAUNCH"
 ACTIVITY_FILE = "activity.json"
+# 開いている質問への回答の 1 行（`ndf relay answer` が書き、ラッパーが読む）と、その結果（ラッパーが書く。#4304）
+ANSWER_FILE = "answer.json"
+ANSWER_RESULT_FILE = "answer-result.json"
+ANSWER_RESULTS = ("entered", "failed")
 BUSY_PREFIX = "busy-"
 BUSY_SOURCES = ("session", "start", "stop")
 # 起動の ID の形（ラッパーが作る `uuid.uuid4().hex`）
@@ -406,6 +412,69 @@ def drop_question(directory: Path, match: Optional[Mapping[str, Any]], wait: flo
         except OSError:  # noqa: NDF401 ファイル: 消せなければ残し、呼び出し元は止めない側へ倒れる
             return "failed"
         return "dropped"
+
+
+def dashed_line(line: str) -> bool:
+    """回答の 1 行が `-` で始まるか。
+
+    1 行は `claude --resume <ID> ...` の起動の引数の最後に区切りの `--` を挟まずに付くので、`-` で始まる行は claude が
+    オプションとして読む（`--dangerously-skip-permissions` なら権限の確かめを外して起動する）。`ndf relay answer` と
+    ラッパーの読み手は、この行を受けない。
+    """
+    return line.startswith("-")
+
+
+def write_answer(directory: Path, tool_use_id: str, line: str, wait: float) -> str:
+    """同じ ID の質問が開いていれば `answer.json` を書き、`written` を返す。開いていなければ何も書かずに `no_question`。
+
+    質問のファイルと同じ排他の中で、開いている質問の ID を確かめてから書く。前の試行の `failed` の結果は同じ排他の中で消す
+    （前の失敗を今の試行の結果として読まない）。排他を `wait` 秒までに取れなければ `busy`。`written` は渡せたことを表さない
+    （渡せたかはラッパーが `answer-result.json` に書く。#4304）。
+    """
+    with held(directory / STOP_LOCK, wait) as got:
+        if not got:
+            return "busy"
+        try:
+            question = read_question(directory)
+        except SignalError:  # 読めない質問は ID を確かめられないので、開いていないとして書かない
+            question = None
+        if question is None or question_id(question) != tool_use_id:
+            return "no_question"
+        before = read_answer_result(directory)
+        if before is not None and before["result"] == "failed":
+            drop(directory, ANSWER_RESULT_FILE)
+        replace_json(directory / ANSWER_FILE, {"tool_use_id": tool_use_id, "line": line, "at": now_iso()})
+        return "written"
+
+
+def _strings(path: Path, keys: tuple[str, ...]) -> Optional[dict[str, Any]]:
+    """`keys` がどれも文字列の JSON の中身。無い・読めない・形が違えば None。"""
+    try:
+        data = _read(path)
+    except (SignalError, OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 読めない回答のファイルは無いとして扱う
+        return None
+    return data if data is not None and all(isinstance(data.get(key), str) for key in keys) else None
+
+
+def read_answer_signal(directory: Path) -> Optional[dict[str, Any]]:
+    """`answer.json`（`tool_use_id`・`line`・`at`）。無い・読めない・形が違えば None。"""
+    return _strings(directory / ANSWER_FILE, ("tool_use_id", "line"))
+
+
+def write_answer_result(directory: Path, tool_use_id: str, result: str, detail: str = "") -> bool:
+    """回答の結果 `answer-result.json`（`result` は `entered`・`failed`）を書く。書けなければ偽。"""
+    data = {"tool_use_id": tool_use_id, "result": result, "detail": detail, "at": now_iso()}
+    try:
+        replace_json(directory / ANSWER_RESULT_FILE, data)
+    except OSError:  # noqa: NDF401 ファイル: 書けなければ ndf relay answer が結果の無い時間切れで断る
+        return False
+    return True
+
+
+def read_answer_result(directory: Path) -> Optional[dict[str, Any]]:
+    """回答の結果。無い・読めない・形が違えば None。"""
+    got = _strings(directory / ANSWER_RESULT_FILE, ("tool_use_id", "result"))
+    return got if got is not None and got["result"] in ANSWER_RESULTS else None
 
 
 def drop(directory: Path, name: str) -> None:

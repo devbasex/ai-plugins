@@ -57,6 +57,8 @@ class Policy(NamedTuple):
     max_chars: Optional[int] = None
     rest_seconds: Optional[float] = None
     lock_seconds: Optional[float] = None
+    # ndf relay answer が入力の結果を待つ秒（`relay.lanes-ask`。#4304）
+    answer_seconds: Optional[float] = None
     rounds: Optional[int] = None
     model: Optional[str] = None
     runtimes: Optional[list[str]] = None

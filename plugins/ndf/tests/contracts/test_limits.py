@@ -103,6 +103,7 @@ _SCHEMA_VALUE_KEYS = (
     "max_chars",
     "rest_seconds",
     "lock_seconds",
+    "answer_seconds",
     "rounds",
     "retries",
     "max_bytes",

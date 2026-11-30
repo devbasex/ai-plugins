@@ -881,7 +881,7 @@ contracts/
 | --- | --- | --- | --- | --- |
 | `write_answer` | `domains/relay/signals.py` | 新設 | `(directory: Path, tool_use_id: str, line: str, wait: float) -> str` | 同じ ID の質問が開いていれば `answer.json` を書く。結果の語（`written`・`no_question`）を返す。`written` は、渡せたことを表さない |
 | `write_answer_result`・`read_answer_result` | `domains/relay/signals.py` | 新設 | `(directory: Path, tool_use_id: str, result: str, detail: str = "") -> bool`・`(directory: Path) -> Optional[dict[str, Any]]` | 回答の結果のファイル `answer-result.json`（`result` は `entered`・`failed`）を書く・読む |
-| `Wrapper._note_answer` | `domains/relay/wrapper.py` | 新設 | `(self, sec: Section) -> None` | 回答の 1 行で続けた子の起動の記録（`signals.read_busy`）があれば `entered` を、記録の前に子が終わっていれば `failed` を書く。見回りのたびに、子の終わりを扱う前に呼ぶ |
+| `Wrapper._note_answer` | `domains/relay/wrapper.py` | 新設 | `(self, sec: Section) -> None` | 回答の 1 行で続けた子の起動の記録（`signals.read_busy`）があり、1 行を保留していなければ `entered` を書く。API キーの子は 1 行を起動の引数に載せずに保留し（`sec.held`）、最初の払い出しの後に端末へ送る。SessionStart は払い出しより前に動くので、送るまでは `entered` を書かない。1 行を送る前に止める必要が立ったとき（`sec.must_end`）と、起動の記録の前に子が終わったときは、`failed` を書く。見回りのたびに、子の終わりを扱う前に呼ぶ |
 | `read_answer` | `domains/relay/signals.py` | 新設 | `(directory: Path) -> Optional[dict[str, Any]]` | `answer.json`（`tool_use_id`・`line`・`at`）を読む |
 | `read_denied` | `domains/relay/signals.py` | 新設 | `(directory: Path) -> Optional[dict[str, Any]]` | `denied.json` を読む |
 | `SectionState` | `domains/relay/switch_decide.py` | 変更 | 項目 `answer_line: Optional[str] = None`・`ask_failures: int = 0`・`ask_limit: int = 0`・`ask_retry_due: bool = True`・`ask_held: Optional[str] = None`・`denied: Optional[str] = None` を足す | 見回り 1 回に、回答・載せられなかった回数・次の打ち直しの時刻が来たか・質問の止まりの保持・上限を越えた拒否を持たせる。`ask_held` は `unsent`（質問を載せ直す）か `done`（載った、または拒否で止めた） |
@@ -920,6 +920,8 @@ contracts/
 | `Wrapper._on_answer` | 止める排他を取れない | 質問の hook が同じ排他を持っている | `_stop_for_answer` が `held` | 再試行（次の見回り。`answer.json` を残す） | 無し | 排他が空かないまま `answer_seconds` を過ぎれば、`ndf relay answer` が `not_entered` で断り、耐久ワークフローが起動し直しで返す |
 | `Wrapper._on_answer` | 同じ会話を続けられない | `claude --resume` の失敗 | `_start` の結果 | 止める（今の起動の失敗と同じに、ラッパーが終わる） | ラッパーの記録（`log.jsonl`）に 1 行 | `failed` を書くので `ndf relay answer` が `not_entered` で断る。耐久ワークフローは起動し直しで返し、レーンの作業が空の回答は閉じずに失敗を数える |
 | `_answer` | レーンの環境からの `ndf relay answer` | `NDF_RELAY_PLAN` か `NDF_ORGANIZER_DIR` がある | `_answer` の最初 | 止める | `stopped`（`cause.kind` は `refused`） | 何も書かない |
+| `_answer`・`Wrapper._answer_line` | `-` で始まる回答の 1 行 | 1 行は `claude` の起動の引数の最後に `--` を挟まずに付き、オプションとして読まれる（決定 5 の「残る危険」） | `signals.dashed_line` | 止める | `ndf relay answer` は `stopped`（`cause.kind` は `invalid`）。ラッパーが読んだ行は `failed` | `ndf relay answer` は何も書かない。ラッパーは `answer.json` を消し、子を止めない |
+| `Wrapper._note_answer` | API キーの子が、保留した 1 行を送る前に止まる | 最初の払い出しを見届けられない（`_must_end` が保留を捨てる） | `sec.must_end` | 止める | `failed` | 起動の記録（SessionStart）があっても、保留した 1 行を端末へ送るまで `entered` を書かない |
 | `Wrapper._on_wait_like` | `ndf lanes question` の失敗 | 計画の DB の排他・時間切れ・計画のレーンでない | `self._ask_plan` が理由を返す | 再試行（間隔を倍々に広げる） | 状態の理由に「計画のリクエストへ載せられない」 | 失敗が `attempts` 回に達したら `ask_stalled`。同じ質問は同じリクエストにまとまる（今の `_same_question`） |
 | `Wrapper._on_ask_stalled` | 質問を保存できない | 保存先の権限 | `OSError` | 既定値で続ける（子は止め、理由にパスを載せない） | 状態の理由に「質問を保存できなかった」 | 止まりは知らせる |
 | `Wrapper._write_state` | 停止の知らせを書けない | 外のオーガナイザーの保存先の権限 | サブコマンドの終了コード | 既定値で続ける | ラッパーの記録に 1 行 | 状態は止まりのまま。次の状態の変化では書き直さない |

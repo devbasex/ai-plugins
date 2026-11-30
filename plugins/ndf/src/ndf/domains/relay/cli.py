@@ -16,6 +16,7 @@
     ndf relay mark <session_id>                               # 子へ入力を送る前に中継のマーカーを立てる
                                                               # （docs/specifications/ndf-rebuild.md の決定 92）
     ndf relay decide < セグメントの状態の JSON                       # セグメントを切り替えるかの判断（#2962）
+    ndf relay answer <名前> --tool-use-id <ID> --line <1 行>   # 開いている質問へ回答の 1 行を渡す（#4304）
 
 サブコマンドの説明は `COMMANDS` と `cli_account` の `ACCOUNT_COMMANDS`・`ACCOUNT_REGISTRY`、`cli_context` の `CONTEXT_COMMANDS`・`cli_cache` の `CACHE_COMMANDS` の表から作り、`--help` の一覧と実装が食い違わない（#2898）。
 """
@@ -29,6 +30,7 @@ import json
 import os
 import sys
 import termios
+import time
 import tty
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
@@ -37,6 +39,7 @@ from ndf import cli, identity
 from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
 from ndf.contracts import causes, facts, limits, result
+from ndf.core import actors
 from ndf.contracts import named_cap
 from ndf.domains.relay import (
     account_decide,
@@ -78,6 +81,7 @@ COMMANDS = {
     "ls": "名前つきのラッパーの一覧と状態",
     "cap": "同時に動かすラッパーとレーンの数の上限（マシンの設定）を出す・書く（--named）・消す（--clear）",
     "pending": "再起動の前に、待ちを抱えた実行の一覧を出す",
+    "answer": "名前つきのラッパーで開いている質問へ回答の 1 行を渡し、ラッパーが会話へ入力するのを待つ",
     "mark": "子へ入力を送る前に中継のマーカーを立てる",
     "decide": "セグメントの状態の JSON（標準入力）から次の手を出す",
     "notice": "カットポイントのアナウンスの 1 文を出す（呼び手がラッパーの直接の子か）",
@@ -162,6 +166,56 @@ def _decide() -> int:
     step = switch_decide.decide(state)._asdict()
     del step["busy"]  # 子を止める直前の読み直しの条件はラッパーの中だけの値
     return result.emit(result.result(TOOL, result.OK, step["reason"], items=[step]))
+
+
+def _answer(args: argparse.Namespace) -> int:
+    """`ndf relay answer`: 開いている質問へ回答の 1 行を渡し、ラッパーが同じ会話へ入力した結果を待つ（#4304）。
+
+    レーンの環境（`NDF_RELAY_PLAN` か `NDF_ORGANIZER_DIR` がある）からは何も書かずに断る。この拒否は、レーンの AI が回答のつもりで
+    打ってしまう取り違えを防ぐものである。わざと変数を外して打つ（`env -u`）のは防がない。利用者のアカウントで動く AI による
+    偽装は脅威の対象に入れない、という前提（設計の決定 5 の「残る危険」）による。`-` で始まる行は、claude がオプションとして
+    読むので断る（`signals.dashed_line`）。同じ ID を入力済みなら打ち直しは成功で返す。
+    結果は `relay.lanes-ask` の `answer_seconds` まで待ち、`entered` なら成功、`failed` と時間切れは `not_entered` で断る。
+    """
+    if actors.relay_plan(os.environ) or os.environ.get("NDF_ORGANIZER_DIR"):
+        return result.emit(
+            result.stopped(TOOL, "refused", "レーンからは回答を渡せない（環境変数 NDF_RELAY_PLAN か NDF_ORGANIZER_DIR がある）")
+        )
+    if signals.dashed_line(args.line):
+        return result.emit(result.stopped(TOOL, "invalid", "回答の 1 行が - で始まる（claude の起動の引数でオプションとして読まれる）"))
+    directory = registry.wrapper_dir(identity.load().state_dir, args.name)
+    tid = args.tool_use_id
+    if _already_entered(directory, tid):
+        return result.emit(result.result(TOOL, result.OK, f"質問 {tid} への回答は入力済み"))
+    if not identity.lock_held(directory / registry.LOCK_FILE):
+        return result.emit(result.stopped(TOOL, "no_question", f"ラッパー {args.name} が動いていない"))
+    deadline = time.monotonic() + limits.value("relay.lanes-ask", "answer_seconds")
+    written = signals.write_answer(directory, tid, args.line, max(0.0, deadline - time.monotonic()))
+    if written == "no_question":
+        return result.emit(result.stopped(TOOL, "no_question", f"ラッパー {args.name} で質問 {tid} が開いていない"))
+    got = _wait_result(directory, tid, deadline) if written == "written" else None
+    if got is not None and got["result"] == "entered":
+        return result.emit(result.result(TOOL, result.OK, f"質問 {tid} への回答の 1 行を会話へ入力した"))
+    detail = got["detail"] if got is not None and got.get("detail") else "上限までに入力の結果が無い"
+    return result.emit(result.stopped(TOOL, "not_entered", f"質問 {tid} への回答を入力できなかった: {detail}"))
+
+
+def _already_entered(directory: Path, tool_use_id: str) -> bool:
+    got = signals.read_answer_result(directory)
+    return got is not None and got["tool_use_id"] == tool_use_id and got["result"] == "entered"
+
+
+def _wait_result(directory: Path, tool_use_id: str, deadline: float) -> Optional[dict[str, Any]]:
+    """同じ ID の回答の結果を `deadline`（`time.monotonic`）まで待つ。来なければ None。"""
+    tick = limits.value("relay.tick", "interval")
+    while True:
+        got = signals.read_answer_result(directory)
+        if got is not None and got["tool_use_id"] == tool_use_id:
+            return got
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        time.sleep(min(tick, left))
 
 
 def hub_context(environ: Mapping[str, str]) -> hub.Context:
@@ -411,6 +465,9 @@ def _parser() -> argparse.ArgumentParser:
     stop.add_argument("name", nargs="?", help="止めるラッパーの名前")
     stop.add_argument("--all", action="store_true", help="動いている名前つきのラッパーをすべて止める")
     p["mark"].add_argument("session_id")
+    p["answer"].add_argument("name", help="回答を渡す名前つきのラッパー")
+    p["answer"].add_argument("--tool-use-id", required=True, help="開いている質問の ID（AskUserQuestion の tool_use_id）")
+    p["answer"].add_argument("--line", required=True, help="会話へ入力する回答の 1 行（- で始まる行は断る）")
     return parser
 
 
@@ -479,6 +536,7 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "pending": lambda a: _pending(),
     "mark": lambda a: _mark(a.session_id),
     "decide": lambda a: _decide(),
+    "answer": _answer,
     "notice": lambda a: _notice(),
     "context": lambda a: cli_context.CONTEXT_HANDLERS[a.context_action](a),
     "cache": lambda a: cli_cache.CACHE_HANDLERS[a.cache_action](a),

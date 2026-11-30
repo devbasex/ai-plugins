@@ -56,6 +56,8 @@ BACKGROUND_UNKNOWN = (
 )
 # 質問を転送する理由。質問の ID を入れて、直前と同じ理由を省く記録でも別の質問の行を残す（#3814）
 FORWARD = "AskUserQuestion の質問 {id} を人かオーガナイザーへ転送する（hook は待たない）"
+# 開いている質問へ回答の 1 行を渡す理由（#4304。子を止め、同じ会話をその 1 行で続ける）
+ANSWER = "質問 {id} への回答を受けた。子を止め、回答の 1 行で同じ会話を続ける"
 # 質問の ID が分からないときの理由（今の入力の JSON の文）
 FORWARD_UNKNOWN = "AskUserQuestion の質問を人かオーガナイザーへ回す（hook は待たない）"
 # 転送した質問の回答を待つ理由（#3814。子を止めず、子の端末へ書かない）
@@ -90,6 +92,7 @@ class SectionState:
       止めた後に取り直した替え先の判断（`end_ready` が偽の間は None。#3864 の決定 12）
     - `metered`: 今の起動先が従量の接続か（見回りで戻るときの 1 行を選ぶ。#3864 の決定 8）
     - `background`: 今の起動のバックグラウンドの作業の記録。None は不明か、読んでいない（`needs_background`。#4049）
+    - `answer_line`: 開いている質問と同じ ID の回答の 1 行（`answer.json`。無ければ None。#4304）
     """
 
     question: bool
@@ -117,11 +120,12 @@ class SectionState:
     drift_pick: Optional[Pick] = None
     metered: bool = False
     background: Optional[Background] = None
+    answer_line: Optional[str] = None
 
 
 class Step(NamedTuple):
     """次の手。`kind` は `wait`・`active`・`forward`・`switch`・`account`・`wait_reset`・`wait_background`・`stalled`・`handover`・
-    `restart`・`finish`・`spin`・`revoked`。
+    `restart`・`finish`・`spin`・`revoked`・`answer`。
 
     `prompt` は子へ送る 1 行、`account` は次に使うアカウント（替えないときは None）。`busy` は子を止める直前に記録を読み直す条件
     （`zero` は作業 0 件、`none_running` は作業も監視も 0 件か不明のときだけ止める。None は読み直さない。#4049）。
@@ -199,9 +203,7 @@ def decide(state: SectionState) -> Step:
     if revoked is not None:
         return revoked
     if state.question:
-        if state.question_forwarded:
-            return Step("wait", QUESTION_PENDING)
-        return Step("forward", FORWARD_UNKNOWN if state.question_id is None else FORWARD.format(id=state.question_id))
+        return _question(state)
     if state.spin_held and not state.child_alive:
         # 保持の間に子が終われば、上限の表示が残っていても待たずに spin で終わる（替え先の現れで再起動しない）
         return _ended(state)
@@ -223,6 +225,15 @@ def decide(state: SectionState) -> Step:
     step = _alive(state, quiet)
     # 止めてよい時点を待つ間も、文脈の上限の引継ぎと出力の止まりの再起動は先に打つ（tool_use のままハングした子を残さない）
     return guarded if guarded is not None and step.kind == "active" else step
+
+
+def _question(state: SectionState) -> Step:
+    """開いている質問の手。同じ ID の回答があれば `answer`、転送していれば待ち、していなければ `forward`。"""
+    if state.answer_line is not None:
+        return Step("answer", ANSWER.format(id=state.question_id), prompt=state.answer_line)
+    if state.question_forwarded:
+        return Step("wait", QUESTION_PENDING)
+    return Step("forward", FORWARD_UNKNOWN if state.question_id is None else FORWARD.format(id=state.question_id))
 
 
 def _revoked(state: SectionState) -> Optional[Step]:

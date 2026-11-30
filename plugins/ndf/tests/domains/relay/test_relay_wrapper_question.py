@@ -344,3 +344,152 @@ def test_a_broken_config_ends_when_the_child_ends_by_itself(tmp_path):
     child = AskingChild({1: "q"}, exit_at=5)
     ended, _, _ = run_wrapper(tmp_path, [child], _broken_next)
     assert ended.cause == "config_broken" and child.killed is None
+
+
+# --- 開いている質問へ回答の 1 行を渡す（#4304 の Task 4） ---
+
+
+class AnsweredChild(AskingChild):
+    """`ask` の回で質問 `qid` を書き、`answer_at` の回に `ndf relay answer` の代わりに回答の 1 行を書く。"""
+
+    def __init__(self, qid: str, line: str, ask: int = 1, answer_at: int = 2, answer_id: str | None = None):
+        super().__init__({ask: qid})
+        self.answer = (answer_at, answer_id or qid, line)
+        self.wrote: str | None = None
+
+    def isalive(self):
+        at, tid, line = self.answer
+        alive = super().isalive()
+        if self.polls == at and self.wrote is None:
+            self.wrote = signals.write_answer(self.where[0], tid, line, 0.1)
+        return alive
+
+
+def test_an_answer_resumes_the_same_conversation_with_the_line_as_the_first_input(tmp_path):
+    # 質問のファイルが在っても子を止め、回答の 1 行を最初の入力にして同じ会話を 1 回だけ続ける。
+    # 続けた子の起動の記録を確かめてから entered を書く（answer.json を書けただけでは渡せたことにしない）
+    first = AnsweredChild("Q", "質問「好きな色は？」への回答: 青")
+    ended, spawn, w = run_wrapper(tmp_path, [first, no_work(FakeChild([], 0))])
+    assert ended.cause == "" and first.wrote == "written" and len(spawn.calls) == 2
+    (one, _), (two, _) = spawn.calls
+    assert two == [wrapper.CLAUDE, "--resume", one[2], "--model", "x", "質問「好きな色は？」への回答: 青"]
+    assert first.killed is not None and first.killed[1] is False  # 起動の記録と質問のファイルを外してから止めた
+    assert not (w.dir / signals.ANSWER_FILE).exists()
+    got = signals.read_answer_result(w.dir)
+    assert (got["tool_use_id"], got["result"]) == ("Q", "entered")
+    assert len(rows_of(w, "answer")) == 1
+
+
+def test_an_answer_whose_resumed_child_ends_before_its_record_is_failed(tmp_path):
+    # 続けた子が起動の記録（SessionStart の hook）を書く前に終われば failed を書く
+    first = AnsweredChild("Q", "回答: 赤")
+    ended, spawn, w = run_wrapper(tmp_path, [first, FakeChild([], 0)])
+    assert ended.cause == "" and len(spawn.calls) == 2
+    got = signals.read_answer_result(w.dir)
+    assert (got["tool_use_id"], got["result"]) == ("Q", "failed")
+
+
+def test_an_answer_to_another_question_is_dropped_without_stopping_the_child(tmp_path):
+    # 開いている質問と ID が違う回答（書いた後に質問が替わった）は消して failed を書き、子を止めない
+    child = AskingChild({1: "R"}, exit_at=6)
+
+    def started(directory, session_id, launch):
+        child.where = (directory, session_id, launch)
+        signals.replace_json(directory / signals.ANSWER_FILE, {"tool_use_id": "Q", "line": "回答", "at": "x"})
+
+    child.started = started
+    ended, spawn, w = run_wrapper(tmp_path, [child])
+    assert ended.cause == "" and len(spawn.calls) == 1 and child.killed is None
+    assert not (w.dir / signals.ANSWER_FILE).exists()
+    got = signals.read_answer_result(w.dir)
+    assert (got["tool_use_id"], got["result"]) == ("Q", "failed")
+
+
+def _open_question(p, qid: str = "Q") -> None:
+    payload = {"tool_use_id": qid, "tool_input": {"questions": [{"question": qid}]}}
+    assert signals.write_question(p.w.dir / signals.QUESTION_FILE, p.sec.session_id, payload, 0.1, launch=p.sec.launch)
+
+
+def test_stop_for_answer_does_not_stop_the_child_for_another_question(patrol):
+    p = patrol()
+    _open_question(p, "R")
+    assert p.w._stop_for_answer(p.sec, "Q") == "mismatch"
+    assert p.sec.child.alive and signals.question_present(p.w.dir)
+
+
+def test_an_answer_is_kept_while_the_stop_lock_is_held(patrol, hold_lock):
+    # 子を止める排他を質問の hook が持っていれば、answer.json を残して次の見回りで止め直す
+    p = patrol()
+    _open_question(p)
+    assert signals.write_answer(p.w.dir, "Q", "回答", 0.1) == "written"
+    fd = hold_lock(p.w.dir / signals.STOP_LOCK)
+    try:
+        assert p.look().kind == "answer"
+    finally:
+        os.close(fd)
+    assert p.sec.child.alive and (p.w.dir / signals.ANSWER_FILE).exists()
+    assert signals.read_answer_result(p.w.dir) is None
+    assert p.look().kind == "answer"
+    assert len(p.spawn.calls) == 2 and p.spawn.calls[1][0][-1] == "回答"
+
+
+def test_an_answer_line_starting_with_a_dash_is_failed_without_stopping_the_child(patrol):
+    # ndf relay answer を通らずに書かれた - で始まる行も、claude の起動の引数に載せない
+    p = patrol()
+    _open_question(p)
+    signals.replace_json(p.w.dir / signals.ANSWER_FILE, {"tool_use_id": "Q", "line": "--dangerously-skip-permissions", "at": "x"})
+    assert p.look().kind != "answer"
+    assert p.sec.child.alive and len(p.spawn.calls) == 1
+    got = signals.read_answer_result(p.w.dir)
+    assert (got["tool_use_id"], got["result"]) == ("Q", "failed")
+
+
+def test_an_answer_held_for_the_first_payout_is_entered_only_after_it_is_typed(patrol):
+    # API キーの子は 1 行を保留し、最初の払い出しの後に端末へ送る。起動の記録（SessionStart）だけでは entered にしない
+    p = patrol()
+    p.sec.answering, p.sec.held = "Q", [b"held"]
+    p.busy(0)
+    p.w._note_answer(p.sec, True)
+    assert signals.read_answer_result(p.w.dir) is None and p.sec.answering == "Q"
+    p.sec.held = None  # 送った（`_first_payout`）
+    p.w._note_answer(p.sec, True)
+    got = signals.read_answer_result(p.w.dir)
+    assert (got["tool_use_id"], got["result"]) == ("Q", "entered")
+
+
+def test_an_answer_dropped_by_a_child_that_must_end_is_failed(patrol):
+    # 払い出しで止める必要が立つと、保留した 1 行は送らずに捨てる（`_must_end`）ので failed にする
+    p = patrol()
+    p.sec.answering, p.sec.held = "Q", [b"held"]
+    p.busy(0)
+    p.w._must_end(p.sec, "drift", now=True)
+    p.w._note_answer(p.sec, True)
+    got = signals.read_answer_result(p.w.dir)
+    assert (got["tool_use_id"], got["result"]) == ("Q", "failed") and p.sec.answering is None
+
+
+def test_write_answer_needs_the_same_open_question_and_clears_a_failed_result(tmp_path):
+    d = tmp_path / "w"
+    d.mkdir()
+    assert signals.write_answer(d, "Q", "回答", 0.1) == "no_question"
+    payload = {"tool_use_id": "Q", "tool_input": {"questions": []}}
+    assert signals.write_question(d / signals.QUESTION_FILE, "s", payload, 0.1)
+    assert signals.write_answer(d, "R", "回答", 0.1) == "no_question"
+    assert not (d / signals.ANSWER_FILE).exists()
+    assert signals.write_answer_result(d, "Q", "failed", "前の試行")
+    assert signals.write_answer(d, "Q", "回答", 0.1) == "written"
+    assert signals.read_answer_result(d) is None  # 前の試行の失敗を今の試行の結果として読まない
+    got = signals.read_answer_signal(d)
+    assert (got["tool_use_id"], got["line"]) == ("Q", "回答")
+
+
+def _state(**changes) -> switch_decide.SectionState:
+    values = dict(question=True, question_forwarded=True, question_id="Q", next_block=None, child_alive=True, child_exit=None)
+    return switch_decide.SectionState(**{**values, **changes})
+
+
+def test_decide_answers_an_open_question_with_the_line():
+    step = switch_decide.decide(_state(answer_line="回答"))
+    assert (step.kind, step.prompt) == ("answer", "回答")
+    assert switch_decide.decide(_state(answer_line="回答", question_forwarded=False)).kind == "answer"
+    assert switch_decide.decide(_state()).kind == "wait"
