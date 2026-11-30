@@ -860,6 +860,82 @@ def test_4795_another_command_that_took_my_entry_out_lets_me_requeue_once(monkey
     assert hub.enqueued == [7, 7] and hub.merged == [7]
 
 
+
+def _take_out_in_two_steps(result_after: bool) -> Callable[[merge_hub.MergeHub], None]:
+    """別の承認の後始末が、意図の記録を書いて自分の項目を外し、結果の記録は次の眠りの後で書く（`result_after` が偽なら書かない）。
+    入れ直した後はキューがマージする。"""
+    from ndf.core import merge_approval
+
+    state: dict[str, object] = {}
+
+    def step(h: merge_hub.MergeHub) -> None:
+        if h.enqueued == [7] and h.pulls_of[7].queued:
+            entry = h.entries[7]
+            state["entry"] = entry
+            state["intent"] = trail_publisher(h).comment(7, merge_approval.render_intent(entry, 12345, "別の承認の後始末")).comment_id
+            h.leave_queue(7)
+        elif "intent" in state and result_after and "result" not in state:
+            state["result"] = True
+            trail_publisher(h).comment(7, merge_approval.render_result(int(state["intent"]), "removed", str(state["entry"])))
+        elif h.pulls_of[7].queued:
+            h.land_queue(7)
+
+    return step
+
+
+def test_i002_a_result_recorded_while_waiting_after_leaving_is_read_again_and_requeues(monkeypatch, capsys, last_result) -> None:
+    """キューを出たときに外す意図だけがあれば一度待ってコメントを読み直し、読み直した記録の結果（`removed`）で 1 回だけ入れ直す。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, on_sleep=None)
+    bound = _bound(hub, section)
+    hub.on_sleep = _take_out_in_two_steps(result_after=True)
+    assert _run(_merge_cmd(*bound), capsys, last_result)["kind"] == "ok"
+    assert hub.enqueued == [7, 7] and hub.merged == [7]
+
+
+def test_i002_an_intent_without_a_result_after_reading_again_stops_without_requeueing(monkeypatch, capsys, last_result) -> None:
+    """読み直しても外す意図に結果が無ければ入れ直さず、確かめられなかったことと打ち直しの案内を添えて `refused`。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, on_sleep=None)
+    bound = _bound(hub, section)
+    hub.on_sleep = _take_out_in_two_steps(result_after=False)
+    found = _run(_merge_cmd(*bound), capsys, last_result)
+    assert found["kind"] == "refused" and "確かめられなかった" in found["cause"]["detail"]
+    assert "マージされずにマージキューから外れた" in found["cause"]["detail"]
+    assert hub.enqueued == [7] and hub.merged == []
+
+
+def test_i002_leaving_the_queue_without_any_record_stops_at_once(monkeypatch, capsys, last_result) -> None:
+    """外した記録が 1 件も無くキューを出たら（キューの検査で外れた）、待たずに入れ直さず `refused`。確かめの案内は添えない。"""
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, on_sleep=None)
+    bound = _bound(hub, section)
+    hub.on_sleep = lambda h: h.leave_queue(7)
+    found = _run(_merge_cmd(*bound), capsys, last_result)
+    assert found["kind"] == "refused" and "確かめられなかった" not in found["cause"]["detail"]
+    assert hub.enqueued == [7] and hub.merged == []
+
+
+def test_i002_an_entry_already_bound_to_the_approval_is_not_bound_again(monkeypatch, capsys, last_result) -> None:
+    """キューに入った PR の項目が今の承認に結び付いていれば、結び付けを書き足さずに待ち、キューのマージで `OK`。"""
+    from ndf.core import merge_approval
+
+    hub, bound = _queued_and_bound(monkeypatch)
+    assert _run(_merge_cmd(*bound), capsys, last_result)["kind"] == "ok"
+    assert len(_marks(hub, merge_approval.ENTRY_MARK)) == 1 and hub.enqueued == [] and hub.merged == [7]
+
+
+def test_i002_an_unbound_entry_in_the_queue_is_bound_once_and_awaited(monkeypatch, capsys, last_result) -> None:
+    """キューに入った PR の項目に結び付けが無ければ 1 件だけ書き、追加の要求は送らずに待つ。"""
+    from ndf.core import merge_approval
+
+    section = _section()
+    hub = _bound_hub(monkeypatch, section, queued=True)
+    bound = _bound(hub, section)
+    assert _run(_merge_cmd(*bound), capsys, last_result)["kind"] == "ok"
+    entries = _marks(hub, merge_approval.ENTRY_MARK)
+    assert len(entries) == 1 and hub.entries.get(7) is None and hub.enqueued == [] and hub.merged == [7]
+
 # --- キューの検査（`ndf ci queue-check`） ----------------------------------------------------------------------------------
 
 
