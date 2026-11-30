@@ -123,7 +123,9 @@ class Fake:
             spec.paths.err.write_text(SANDBOX_ERR, encoding="utf-8")
             said = ["round の差分と worktree を読み取れませんでした。レビューは未実施です"]
         # 台本の指摘は本文の文字列（起きることの 1 文つき。#4014）か、相手役の出力の形の辞書（重要度・位置つき。#3941）
-        body = {"findings": [{"text": t, "section": "", "impact": IMPACT} if isinstance(t, str) else t for t in said]}
+        # 辞書の台本は、指摘（`findings`）に確かめ直しの回答（`resolved`。#4850 の決定 9）を添える
+        lines, extra = (said["findings"], {"resolved": [{"id": i} for i in said["resolved"]]}) if isinstance(said, dict) else (said, {})
+        body = {"findings": [{"text": t, "section": "", "impact": IMPACT} if isinstance(t, str) else t for t in lines], **extra}
         text = f"考えた {{途中}}\n{json.dumps(body, ensure_ascii=False)}\n"
         # 席の claude は --output-format json の外側の JSON の result に本文を返す
         spec.paths.out.write_text(json.dumps({"result": text}, ensure_ascii=False) if seated else text, encoding="utf-8")

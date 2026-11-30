@@ -19,7 +19,7 @@
    新しく出たか戻った critical・major があれば、読むだけの claude（判定役。`verify`）を 1 回起動して起きるかを確かめ、
    成り立たないと分かった指摘を minor へ下げる（下げない指摘は `verify_decide`。#4363）。実装の PR の 2 ラウンド目以降は、
    前のラウンドから変えていない行の major などを直さずに残す（線引き。`leftover_decide.proceeds`。比較先の変化で PR の変更に
-   ファイルが足されたラウンドと、変えた行を読めないラウンドはしない。#3780）
+   ファイルが足されたラウンドと、変えた行を読めないラウンドはしない。#3780）。未解決の指摘は相手役に確かめ直させ、全席の回答で閉じる（#4850）
 4. 収束の妨げになる重さ（`criteria_decide.blocking`）の未解決の指摘と、まだ決めていない足すべき内容（`--findings`。#2444）が
    無ければ収束。必ず人の承認が要る操作に当たる指摘（`mvv` が `P`・`C` の番号）は、修正担当へ渡さず、収束も止めず、
    人の承認を待つ指摘として残す（#4076）。前々ラウンドの指摘が戻っていれば振動で止める
@@ -700,17 +700,17 @@ def _keeping(run: _Run, slot: rd.Slot, prep: reviewing.Prepared, got: reviewing.
 
 
 def _enter_raised(run: _Run, slot: rd.Slot, prep: reviewing.Prepared, got: reviewing.Reviewed, launch: Launcher) -> Checked:
-    """相手役の指摘をジャーナルへ入れ、判定役の確認と線引きを済ませて、振動の判定のキーを足す。返すのは確認の結果。"""
-    round_no = slot.round
-    keys = run.journal.enter(round_no, got.raised, run.mvv_items, run.mvv)
+    """相手役の指摘をジャーナルへ入れ、確かめ直し・判定役の確認・線引きを済ませて、振動の判定のキーを足す。返すのは確認の結果。"""
+    keys = run.journal.enter(slot.round, got.raised, run.mvv_items, run.mvv)
+    reviewing.close_resolved(run, prep, got)
     # 設計と実装の効果指標は修正の前の指摘とその時の重要度で数える（後のラウンドで行の round と重要度が変わる。#2944）
-    experiment.keep_first(run.data, round_no, run.journal.entered_serious, not got.unread)
+    experiment.keep_first(run.data, slot.round, run.journal.entered_serious, not got.unread)
     run.warnings += run.journal.warnings
     carry.detach_revived(run)
-    touched = _touched(run, round_no, prep, got)
+    touched = _touched(run, slot.round, prep, got)
     keeping = _keeping(run, slot, prep, got, launch)
-    checked = _confirm_heavy(run, round_no, prep.diff, keeping, _wants_tracks(run, touched), got.filled)
-    parked = _sort_leftovers(run, touched, checked, prep, got) | _park_merged(run, round_no, prep.merged)
+    checked = _confirm_heavy(run, slot.round, prep.diff, keeping, _wants_tracks(run, touched), got.filled)
+    parked = _sort_leftovers(run, touched, checked, prep, got) | _park_merged(run, slot.round, prep.merged)
     # 確認で下げた指摘と直さずに残した指摘は、修正担当へ渡らないので振動の判定のキーに数えない
     run.history.append(keys - checked.lowered - parked)
     return checked

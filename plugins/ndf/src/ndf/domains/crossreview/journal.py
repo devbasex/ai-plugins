@@ -62,6 +62,8 @@ FIXER_REASON = "fixer_reason"
 CITATION_KEY = "citation_key"
 # 指摘を挙げた相手役の席の並び（#2944 の効果指標。`by` は最初に挙げた席だけを持つ）
 RAISERS = "raisers"
+# 相手役の確かめ直しで直したにした指摘の理由（#4850 の決定 9）
+RECHECKED = "相手役が今のコミットに残っていないと確かめた"
 
 
 def new_occurrence() -> str:
@@ -719,6 +721,27 @@ class FindingJournal:
     def handable(self) -> list[dict[str, Any]]:
         """修正担当へ渡す未解決の指摘（直さずに残す指摘は渡さない）。"""
         return [f for f in self.rows.values() if f.get("outcome") == fin.UNRESOLVED and _blocking(f) and not f.get(PARKED)]
+
+    def recheck_rows(self) -> list[dict[str, Any]]:
+        """相手役に確かめ直させる指摘。修正担当へ渡す指摘のうち、NDF が機械の確かめで作ったものを除く（必ず人の承認が要る操作に
+        当たる指摘と直さずに残す指摘は `handable` が除く。#4850 の不変条件 I7）。"""
+        return [f for f in self.handable() if not _made_by_ndf(f)]
+
+    def apply_resolved(
+        self, resolved: Mapping[str, frozenset[str]], seats: Sequence[str], head_ok: bool, raised_keys: frozenset[str]
+    ) -> list[str]:
+        """確かめ直しの対象のうち、必要な全席 `seats` が `resolved` に挙げた指摘を直したにし、その id を返す（#4850 の決定 9）。
+        `head_ok` は回答が今の HEAD を対象にしたか。同じラウンドで出し直された指摘（キーが `raised_keys` にある）は残す。"""
+        if not head_ok or not seats:
+            return []
+        # 回答の無い席があれば、どの指摘も全席が挙げたことにならない
+        if any(s not in resolved for s in seats):
+            return []
+        listed = frozenset.intersection(*(resolved[s] for s in seats))
+        closed = [f for f in self.recheck_rows() if f["id"] in listed and f.get("key") not in raised_keys]
+        for row in closed:
+            row |= {"outcome": fin.FIXED, "reason": RECHECKED, REVIEW_FIXED_AT: jsonl.now_exact()}
+        return [str(f["id"]) for f in closed]
 
     def pending(self, handed: Sequence[fin.Handed]) -> tuple[list[dict[str, Any]], list[fin.Handed]]:
         """修正担当へ渡す未解決の指摘と、まだ決めていない足すべき内容。"""

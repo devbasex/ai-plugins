@@ -667,3 +667,63 @@ def test_finding_without_a_key_is_replaced_by_a_new_one() -> None:
     assert journal.ingest_citations([_error()], V11, 1)
     assert not journal.ingest_citations([_error()], V11, 1)
     assert {fid: f["outcome"] for fid, f in journal.rows.items()} == {"t77": fin.FIXED, "r1-n1": fin.UNRESOLVED}
+
+
+# --- 未解決の指摘の確かめ直し（#4850 の決定 9・不変条件 I7）----------------------------------
+
+
+def _held(fid: str, severity: str = "major", **other) -> dict:
+    return {**_row(fid, f"指摘 {fid}", 1, by="codex"), "severity": severity, **other}
+
+
+def _resolved(*ids: str, seats=("codex", "kiro")) -> dict[str, frozenset[str]]:
+    return {seat: frozenset(ids) for seat in seats}
+
+
+def test_recheck_rows_are_the_open_findings_an_ai_may_close() -> None:
+    journal = drive.FindingJournal(
+        [
+            _held("r1-1"),
+            _held("r1-2", "critical"),
+            _held("r1-3", "minor"),
+            _held("r1-4", outcome=fin.FIXED),
+            _held("r1-5", **{fin.REDLINE: True}),
+            _held("r1-n1", by="ndf"),
+            _held("r1-6", parked=True),
+        ]
+    )
+    assert [r["id"] for r in journal.recheck_rows()] == ["r1-1", "r1-2"]
+
+
+def test_apply_resolved_closes_the_findings_every_seat_listed() -> None:
+    journal = drive.FindingJournal([_held("r1-1"), _held("r1-2")])
+    got = journal.apply_resolved(_resolved("r1-1", "r9-9"), ["codex", "kiro"], True, frozenset())
+    assert got == ["r1-1"]
+    row = journal.rows["r1-1"]
+    assert (row["outcome"], row["reason"]) == (fin.FIXED, journal_mod.RECHECKED)
+    assert isinstance(row[REVIEW_FIXED_AT], str)
+    assert journal.rows["r1-2"]["outcome"] == fin.UNRESOLVED
+
+
+@pytest.mark.parametrize(
+    ("resolved", "head_ok", "raised"),
+    [
+        ({"codex": frozenset({"r1-1"}), "kiro": frozenset()}, True, frozenset()),
+        ({"codex": frozenset({"r1-1"})}, True, frozenset()),
+        (_resolved("r1-1"), False, frozenset()),
+        (_resolved("r1-1"), True, frozenset({"指摘 r1-1"})),
+    ],
+    ids=["1 席だけ", "1 席の結果が無い", "別の HEAD の回答", "同じラウンドで出し直し"],
+)
+def test_apply_resolved_keeps_the_finding_open_unless_every_condition_holds(resolved, head_ok, raised) -> None:
+    journal = drive.FindingJournal([{**_held("r1-1"), "key": "指摘 r1-1"}])
+    assert journal.apply_resolved(resolved, ["codex", "kiro"], head_ok, raised) == []
+    assert journal.rows["r1-1"]["outcome"] == fin.UNRESOLVED
+
+
+def test_apply_resolved_never_closes_redline_ndf_or_parked_findings() -> None:
+    rows = [_held("r1-1", **{fin.REDLINE: True}), _held("r1-n1", by="ndf"), _held("r1-2", parked=True)]
+    journal = drive.FindingJournal(rows)
+    before = [dict(r) for r in journal.rows.values()]
+    assert journal.apply_resolved(_resolved("r1-1", "r1-n1", "r1-2"), ["codex", "kiro"], True, frozenset()) == []
+    assert list(journal.rows.values()) == before
