@@ -519,13 +519,7 @@ class FindingJournal:
                 continue
             passed = self.passed(fid, touched, unconfirmed=fid in unconfirmed)
             if not passed:
-                row[PARKED] = True
-                row.pop(leftover_decide.PARKED_MERGED, None)
-                row[leftover_decide.PARKED_ON_LINE] = any("line" in _place(r) for r in self._reports[fid])
-                url = filed.get(leftover_decide.normalized(row["text"]))
-                if url and not row.get(leftover_decide.Filed.URL):
-                    # Issue が消されていることがあるので、起票の公開で確かめてから `issue` にする
-                    row[leftover_decide.Filed.PRIOR] = url
+                self._park(fid, row, filed)
                 parked.add(row["key"])
             else:
                 row.pop(PARKED, None)
@@ -533,6 +527,16 @@ class FindingJournal:
         for fid in self.raised_ids:
             self._check_post_line(self.rows[fid], touched)
         return frozenset(parked)
+
+    def _park(self, fid: str, row: dict[str, Any], filed: Mapping[str, str]) -> None:
+        """指摘 `fid` の行を直さずに残す形にする。`filed` は正規化した本文から起票済みの Issue の URL を引く表。"""
+        row[PARKED] = True
+        row.pop(leftover_decide.PARKED_MERGED, None)
+        row[leftover_decide.PARKED_ON_LINE] = any("line" in _place(r) for r in self._reports[fid])
+        url = filed.get(leftover_decide.normalized(row["text"]))
+        if url and not row.get(leftover_decide.Filed.URL):
+            # Issue が消されていることがあるので、起票の公開で確かめてから `issue` にする
+            row[leftover_decide.Filed.PRIOR] = url
 
     def passed(self, fid: str, touched: leftover_decide.Touched, *, unconfirmed: bool = False) -> list[dict[str, Any]]:
         """直前の `enter` で出た指摘 `fid` の出し直しの位置のうち、修正へ進むもの（空なら直さずに残す）。"""
