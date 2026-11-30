@@ -1,0 +1,234 @@
+"""ラウンドの計画（#4850 の決定 2・4。純粋な関数）。
+
+ラウンドを PR を通して通常ラウンド（`kind: normal`。`--max-rounds` まで）と延長ラウンド（`kind: extension`。予備延長枠まで）で
+数える。数は状態ファイルのラウンドの記録から数え直すので、再開でも掛け直しでも戻らない（不変条件 I2）。予備延長枠の大きさは、
+上限の設定 `cross-review.extension-rounds` の値に承認ゲートの変更要求の回数を足した数である。
+
+- `plan`: 起動の扱い（設計文書「ラウンドの数え方」の起動の扱いの表を上から当てる）と、PR を通した数
+- `next_slot`: 次のラウンドの番号・種類・延長の理由・最後のラウンドか（回せなければ None）
+- `critical_like`・`pre_fix`: 修正の前の判定（critical と同じに扱う項目があり、予備延長枠の残らない最後のラウンドは修正担当を起動しない）
+- `ending`: ラウンドの終わり方
+- `tests_resume`: 止まったラウンドテストから続けるか（決定 6 の「`not_run` の再開」）
+
+状態もファイルも読まない。
+"""
+
+from __future__ import annotations
+
+import enum
+from collections.abc import Mapping, Sequence
+from typing import Any, NamedTuple, Optional
+
+from ndf.domains.crossreview import criteria_decide, fixgate_decide
+from ndf.domains.crossreview import finish_decide as fin
+
+# ラウンドの記録のキー（`rounds[].kind`・`extended`・`last`）と状態の変更要求の回数のキー
+KIND, EXTENDED, LAST, GATE_REJECTIONS = "kind", "extended", "last", "gate_rejections"
+# 修正の前の判定で critical と同じに扱う項目があった最後のラウンドが持つキー（再開でテストから続けたときに延長ラウンドを足すかを決める）
+CRITICAL_KEY = "critical_like"
+# `rounds[].kind` の値
+NORMAL, EXTENSION = "normal", "extension"
+# `rounds[].extended` の値（延長ラウンドを足した理由）
+RERUN, REJECTED_BY_GATE, RESUMED, CRITICAL_FIXED = "rerun", "rejected", "resume", "critical"
+CHANGES_REQUIRED = fixgate_decide.CHANGES_REQUIRED
+# 終わった後の掛け直しに当たる、最後のラウンドの判定
+_ENDED = (fin.CONVERGED, fin.MAX_ROUNDS, fin.OSCILLATING, fin.TEST_FAILED)
+# 前回の結果を返せる判定
+_REUSABLE = (fin.CONVERGED,)
+# 途中で止まったラウンドの判定
+_STOPPED = (fin.ERROR, fin.INCOMPLETE_REVIEWERS)
+
+
+class Start(enum.Enum):
+    """起動の扱い。"""
+
+    PENDING = "pending"  # 判定待ちのラウンドのやり直し
+    FIRST = "first"  # 最初の起動
+    REUSE = "reuse"  # 相手役を起動せずに前回の結果を返す
+    REJECTED = "rejected"  # 変更要求の後の掛け直し
+    RERUN = "rerun"  # 終わった後の掛け直し
+    RESUME = "resume"  # 途中で止まった後の再開
+
+
+class PreFix(enum.Enum):
+    """修正の前の判定。"""
+
+    STOP = "stop"  # 修正担当を起動せずに止まる
+    FIX = "fix"  # 修正担当が直す
+    TEST = "test"  # 修正担当を起動せずにテストへ進む
+
+
+class Slot(NamedTuple):
+    """次に回すラウンド。"""
+
+    round: int
+    kind: str
+    extended: Optional[str]
+    last: bool
+
+    def record(self) -> dict[str, Any]:
+        """ラウンドの記録に書くキー。"""
+        return {KIND: self.kind, LAST: self.last, **({EXTENDED: self.extended} if self.extended else {})}
+
+
+class Counts(NamedTuple):
+    """計画に渡す数。`max_rounds` は `--max-rounds`、`reserve` は上限の設定 `cross-review.extension-rounds` の値、`rejections` は
+    `--gate-rejections` の値（省略は 0）、`recorded_rejections` は状態の `gate_rejections`（無ければ 0）。"""
+
+    max_rounds: int
+    reserve: int
+    rejections: int
+    recorded_rejections: int
+
+
+class RoundPlan(NamedTuple):
+    """PR を通した数。`normal` は `--max-rounds`、`reserve` は予備延長枠の大きさ、`rejections` は状態へ書く変更要求の回数。
+    `stopped_kind`・`stopped_extended` は `RESUME` のときの止まったラウンドの `kind` と `extended`。"""
+
+    start: Start
+    normal: int
+    reserve: int
+    rejections: int
+    normal_used: int
+    extension_used: int
+    stopped_kind: Optional[str] = None
+    stopped_extended: Optional[str] = None
+
+
+def kind_of(row: Mapping[str, Any]) -> str:
+    """ラウンドの種類。`kind` を持たないラウンド（11.0.54 までの状態のラウンド）は通常ラウンドに数える。"""
+    return EXTENSION if row.get(KIND) == EXTENSION else NORMAL
+
+
+def _count(rounds: Sequence[Mapping[str, Any]], kind: str) -> int:
+    return sum(1 for r in rounds if isinstance(r, Mapping) and kind_of(r) == kind)
+
+
+def _tests_status(row: Mapping[str, Any]) -> Optional[str]:
+    tests = row.get(fin.TESTS)
+    return str(tests.get("status")) if isinstance(tests, Mapping) else None
+
+
+def _start(last: Mapping[str, Any], rejected: bool, reusable: bool) -> Start:
+    """記録の最後のラウンドから決める起動の扱い（ラウンドの記録があり、判定待ちのラウンドが無いとき）。"""
+    verdict = last.get("verdict")
+    if rejected:
+        return Start.REJECTED
+    if verdict in _REUSABLE and reusable:
+        return Start.REUSE
+    if verdict in _ENDED:
+        return Start.RERUN
+    if LAST not in last:
+        # 11.0.54 までの状態から移したラウンドは、上限で終わったのか、次のラウンドの前に止まったのかを見分けられない
+        return Start.RERUN
+    if verdict == CHANGES_REQUIRED or verdict in _STOPPED or _tests_status(last) == fin.TEST_NOT_RUN:
+        return Start.RESUME
+    return Start.RERUN
+
+
+def plan(rounds: Sequence[Mapping[str, Any]], pending: Optional[Mapping[str, Any]], counts: Counts, reusable: bool) -> RoundPlan:
+    """起動の扱いと PR を通した数。`pending` は判定待ちのラウンドの記録、`reusable` は前回の結果を返す条件を満たすか。
+    判定待ちの記録が `kind` を持たなければ `ValueError`。"""
+    if pending is not None and KIND not in pending:
+        raise ValueError("判定待ちのラウンドの記録がラウンドの種類（kind）を持たない")
+    counted = max(counts.rejections, counts.recorded_rejections)
+    used = (_count(rounds, NORMAL), _count(rounds, EXTENSION))
+    base = RoundPlan(Start.FIRST, counts.max_rounds, counts.reserve + counted, counted, *used)
+    if pending is not None:
+        return base._replace(start=Start.PENDING)
+    if not rounds:
+        return base
+    last = rounds[-1]
+    start = _start(last, counts.rejections > counts.recorded_rejections, reusable)
+    if start is not Start.RESUME:
+        return base._replace(start=start)
+    extended = last.get(EXTENDED)
+    stopped = kind_of(last)
+    return base._replace(start=start, stopped_kind=stopped, stopped_extended=extended if stopped == EXTENSION else None)
+
+
+def first_extend(plan_: RoundPlan, last: Mapping[str, Any]) -> Optional[str]:
+    """起動の最初の `next_slot` に渡す延長ラウンドの理由（`next_slot` の事前条件）。止まったラウンドが critical と同じに扱う項目を
+    直していれば（修正の記録と `critical_like` を持つ）`critical`。critical の無い修正の後で止まったラウンド（送れなかった・テストの
+    途中で止まった）は、止まったラウンドの種類どおりに続ける（`last` だけで critical を直したとみなさない）。"""
+    if plan_.start is Start.RERUN:
+        return RERUN
+    if plan_.start is Start.REJECTED:
+        return REJECTED_BY_GATE
+    if plan_.start is not Start.RESUME:
+        return None
+    if _fixed_critical(last):
+        return CRITICAL_FIXED
+    return plan_.stopped_extended if plan_.stopped_kind == EXTENSION else None
+
+
+def _fixed_critical(row: Mapping[str, Any]) -> bool:
+    """ラウンドが critical と同じに扱う項目を修正担当に直させたか。"""
+    return bool(row.get("fix")) and bool(row.get(CRITICAL_KEY))
+
+
+def next_slot(plan_: RoundPlan, done: Sequence[Mapping[str, Any]], number: int, extend: Optional[str]) -> Optional[Slot]:
+    """次のラウンド。回せなければ None。`extend` が `critical` で予備延長枠が残らず、最後のラウンドが critical と同じに扱う項目を
+    直した `changes_required` なら、`pre_fix` を通さずに修正担当を起動した誤りとして `ValueError`。"""
+    normal_left = plan_.normal - _count(done, NORMAL)
+    if extend is None and normal_left > 0:
+        return Slot(number, NORMAL, None, normal_left == 1)
+    reason = RESUMED if extend is None else extend
+    if plan_.reserve - _count(done, EXTENSION) > 0:
+        return Slot(number, EXTENSION, reason, True)
+    last = done[-1] if done else {}
+    if reason == CRITICAL_FIXED and last.get("verdict") == CHANGES_REQUIRED and _fixed_critical(last):
+        raise ValueError(f"round {number - 1} で critical を直したが、その修正を読む延長ラウンドが残らない")
+    return None
+
+
+def reserve_left(plan_: RoundPlan, done: Sequence[Mapping[str, Any]], slot: Slot) -> int:
+    """この修正を相手役が読む延長ラウンドを、今のラウンドの後にあといくつ回せるか。`done` は今のラウンドを含まない記録。"""
+    return plan_.reserve - _count(done, EXTENSION) - (1 if slot.kind == EXTENSION else 0)
+
+
+def critical_like(open_: Sequence[Mapping[str, Any]], handed: Sequence[Any]) -> bool:
+    """critical と同じに扱う項目（critical・重要度の無いか尺度に無い指摘・まだ決めていない足すべき内容）があるか（決定 3）。"""
+    if handed:
+        return True
+    heaviest = criteria_decide.heaviest()
+    return any(criteria_decide.severity_of(row.get("severity")) in (None, heaviest) for row in open_)
+
+
+def pre_fix(slot: Slot, reserve_left_: int, critical: bool, needs_fix: bool) -> PreFix:
+    """修正の前の判定。上から当てる: 1. 最後のラウンドで critical があり予備延長枠が残らない 2. 直すものがある 3. どれも無い。"""
+    if slot.last and critical and reserve_left_ <= 0:
+        return PreFix.STOP
+    if critical or needs_fix:
+        return PreFix.FIX
+    return PreFix.TEST
+
+
+def ending(slot: Slot, pre: PreFix, critical: bool, fixed: bool, tests: str) -> Optional[str]:
+    """ラウンドの終わり方（`finish_decide` の FINALS）か、次へ進むなら None。`fixed` は指摘かテストの修正が入ったか、`tests` は
+    ラウンドテストの `status`。最後のラウンドで critical の無い修正が入ったときは、上限で終える（責了は #4850 の Task 8）。"""
+    if pre is PreFix.STOP:
+        return fin.MAX_ROUNDS
+    if tests == fin.TEST_FAILURE:
+        return fin.TEST_FAILED
+    if not fixed:
+        return fin.CONVERGED
+    if not slot.last or critical:
+        return None
+    return fin.MAX_ROUNDS
+
+
+def tests_resume(last: Mapping[str, Any], head: str, same_conditions: bool) -> bool:
+    """止まったラウンドテストから続けるか（最後のラウンドがテストを実行できずに止まり、今の HEAD がそのテストの HEAD で、
+    レビューの条件も同じ）。"""
+    tests = last.get(fin.TESTS)
+    if last.get("verdict") != fin.ERROR or not isinstance(tests, Mapping) or tests.get("status") != fin.TEST_NOT_RUN:
+        return False
+    return tests.get("head") == head and same_conditions
+
+
+def resumed_slot(last: Mapping[str, Any]) -> Slot:
+    """記録済みのラウンドをそのままやり直すときの番号・種類（判定待ちのラウンドのやり直しと、止まったテストからの再開）。"""
+    extended = last.get(EXTENDED)
+    number = last.get("round")
+    return Slot(number if type(number) is int else 0, kind_of(last), extended if isinstance(extended, str) else None, bool(last.get(LAST)))

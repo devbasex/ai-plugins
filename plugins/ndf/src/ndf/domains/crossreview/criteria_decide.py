@@ -93,6 +93,11 @@ def _lightest_blocking() -> str:
     return _edge(True, min)
 
 
+def heaviest() -> str:
+    """尺度で最も重い重さ（critical。#4850 の決定 3 の延長ラウンドの判定が使う）。"""
+    return _edge(True, max)
+
+
 def heaviest_light() -> str:
     """収束の妨げにならない重さのうち最も重いもの（minor）。"""
     return _edge(False, max)

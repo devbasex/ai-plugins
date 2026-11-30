@@ -301,6 +301,11 @@
         "--max-rounds": {
           "type": "integer"
         },
+        "--gate-rejections": {
+          "type": "integer",
+          "default": 0,
+          "description": "その PR の承認ゲートの変更要求の回数。予備延長枠（延長ラウンドの上限）に足す"
+        },
         "--findings": {
           "type": "string"
         },
