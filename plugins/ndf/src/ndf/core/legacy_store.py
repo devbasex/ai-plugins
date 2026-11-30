@@ -4,7 +4,10 @@
 
 - 対象（`TARGETS`）ごとに、一時の名前へのコピー・移し元との中身の比べ・最終の名前への `rename`・移し元の削除用の名前への
   `rename`・削除の順で移す。最終の名前を持つのは、比べを通った中身だけである
-- 一時の名前と削除用の名前を消す・コピーする・`rename` するのは、旧 `state.lock` の排他を持つ間だけである
+- `state/` の外の 3 つは、前のバージョンが旧 `state.lock` を取らずに書く。コピーの前に移し元を作業用の名前へ `rename` して
+  書き込み先から切り離す。割り当て表は、前のバージョンが書き換えに使う `.lock` の排他も持つ
+- 一時・作業用・削除用の名前を消す・コピーする・`rename` するのは、旧 `state.lock` の排他を持つ間だけである。
+  中身を比べずに消すのは、一時の名前と削除用の名前だけである
 - `state/` を移した後の旧位置には、前のバージョンが開けない目印（番号 `MOVED_FORMAT` の `format.json`）だけを残す
 - 途中の実行が持つ旧位置の絶対パスは、記録を書き換えず、使うときに `relocate` で読み替える
 """
@@ -22,7 +25,7 @@ import sqlite3
 import stat
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
@@ -35,11 +38,11 @@ T = TypeVar("T")
 
 # 旧位置の名前。定数 1 つずつの代入にしないのは、検査 const-fact が同じ文字列の別の語彙（`state` など）と同じ事実に数えるため。
 # DB の名前は上の層（`progress.store`）が持ち、core からは読めない。`state/` の直下の、NDF が開いて使うステートマシンの DB である
-STATE, TRASH, PROGRESS_DB = "state", "worktree-trash", "progress.sqlite"
+STATE, REGISTRY, TRASH, PROGRESS_DB = "state", "worktree-registry.json", "worktree-trash", "progress.sqlite"
 # 移す対象（旧位置の直下の名前。移し先でも同じ名前）
-TARGETS = (STATE, "worktree-registry.json", TRASH, "release-record")
-# コピーの途中の一時の名前と、比べを通った後の移し元の削除用の名前の接尾辞
-MIGRATING, REMOVING = ".migrating", ".removing"
+TARGETS = (STATE, REGISTRY, TRASH, "release-record")
+# コピーの途中の一時の名前、書き込み先から切り離した移し元の作業用の名前、比べを通った後の移し元の削除用の名前の接尾辞
+MIGRATING, MOVING, REMOVING = ".migrating", ".moving", ".removing"
 # 旧位置に残す目印の番号。前のバージョンの保存先の番号より大きい固定の値で、前のバージョンは開かずに止まる
 MOVED_FORMAT = 100
 MOVED_KEY = "moved_to"
@@ -76,8 +79,10 @@ def moved(legacy: Path) -> bool:
 
 
 def pending(legacy: Path) -> bool:
-    """移し替えが要るか（移し元か、削除の残りがある）。何も作らず、何も消さない。"""
-    return any(_has_source(legacy, name) or os.path.lexists(legacy / f"{name}{REMOVING}") for name in TARGETS)
+    """移し替えが要るか（移し元か、中断の残りがある）。何も作らず、何も消さない。"""
+    return any(
+        _has_source(legacy, name) or any(os.path.lexists(legacy / f"{name}{suffix}") for suffix in (MOVING, REMOVING)) for name in TARGETS
+    )
 
 
 def migrate(legacy: Path, var_dir: Path) -> tuple[str, ...]:
@@ -118,7 +123,10 @@ def _has_source(legacy: Path, name: str) -> bool:
 
 
 def _sweep(legacy: Path, var_dir: Path) -> None:
-    """前に止まったプロセスの残り（一時の名前と削除用の名前）を消す。排他を持つ間にだけ呼ぶ。"""
+    """前に止まったプロセスの残り（一時の名前と削除用の名前）を消す。排他を持つ間にだけ呼ぶ。
+
+    作業用の名前は比べを通っていないので消さず、`_move_detached` が移し元として続きを行う。
+    """
     for name in TARGETS:
         _remove(var_dir / f"{name}{MIGRATING}")
     # 削除用の名前は比べと最終の名前への付け替えが済んだ後にしか付かないので、目印を書いてから中身を比べずに消す
@@ -131,27 +139,67 @@ def _sweep(legacy: Path, var_dir: Path) -> None:
 def _migrate_target(legacy: Path, var_dir: Path, name: str) -> bool:
     """対象 1 つを移す。移し元が無ければ偽。"""
     source, target = legacy / name, var_dir / name
-    if not _has_source(legacy, name):
-        return False
     with _as_legacy_error(source):
-        if not os.path.lexists(target):
-            _copy_verified(source, target, name)
-        # 最終の名前への付け替えの後に止まった状態は、中身が同じなので移し元の削除から続ける
-        elif (differs := _difference(source, target, name)) is not None:
-            raise LegacyError(
-                f"移し元と移し先の中身が違う（{differs}）。残す方を決めて片方を消してから打ち直す: {source} と {target}",
-                (source, target),
-            )
-        _drop_source(legacy, var_dir, name)
+        if name != STATE:
+            return _move_detached(legacy, var_dir, name)
+        # `state/` の書き手は旧 `state.lock` を共有で持つので、排他の下では切り離さずに移せる
+        if not _has_source(legacy, name):
+            return False
+        _settle(source, source, target, name)
+        _drop_source(legacy, var_dir, source, name)
     return True
 
 
-def _copy_verified(source: Path, target: Path, name: str) -> None:
+def _move_detached(legacy: Path, var_dir: Path, name: str) -> bool:
+    """移し元を作業用の名前へ切り離してから移す。前に止まって残った作業用の名前があれば、先にそれを移す。
+
+    切り離した後に前のバージョンが旧位置へ書いたものは移し元の名前に残り、移し先と違えば止まって両方が残る。
+    """
+    source, held = legacy / name, legacy / f"{name}{MOVING}"
+    if not (os.path.lexists(source) or os.path.lexists(held)):
+        return False
+    # 割り当て表の読み・書き換え・置き換えの途中で切り離さない
+    writers = locks.file_run_lock(legacy / f"{name}.lock", wait=True) if name == REGISTRY else nullcontext()
+    with writers:
+        if os.path.lexists(held):
+            _move_held(legacy, var_dir, name)
+        if os.path.lexists(source):
+            os.rename(source, held)
+            _move_held(legacy, var_dir, name)
+    return True
+
+
+def _move_held(legacy: Path, var_dir: Path, name: str) -> None:
+    """作業用の名前の移し元を移す。失敗すれば、移し元の名前が空いていれば戻す。"""
+    source, held = legacy / name, legacy / f"{name}{MOVING}"
+    try:
+        _settle(held, source, var_dir / name, name)
+    except (OSError, sqlite3.Error, LegacyError) as exc:
+        if os.path.lexists(source):
+            raise LegacyError(f"{exc}（移し元は {held} に残した）", (source, held, var_dir / name)) from exc
+        os.rename(held, source)
+        raise
+    _drop_source(legacy, var_dir, held, name)
+
+
+def _settle(actual: Path, source: Path, target: Path, name: str) -> None:
+    """移し元の中身を移し先にそろえる。`actual` は今の移し元のパス、`source` は知らせる文に出す移し元の名前。"""
+    if not os.path.lexists(target):
+        _copy_verified(actual, source, target, name)
+    # 最終の名前への付け替えの後に止まった状態は、中身が同じなので移し元の削除から続ける
+    elif (differs := _difference(actual, target, name)) is not None:
+        raise LegacyError(
+            f"移し元と移し先の中身が違う（{differs}）。残す方を決めて片方を消してから打ち直す: {source} と {target}",
+            (source, target),
+        )
+
+
+def _copy_verified(actual: Path, source: Path, target: Path, name: str) -> None:
     """一時の名前へコピーし、移し元と比べて、同じなら最終の名前にする。失敗すれば一時の名前のコピーを消す。"""
     tmp = target.with_name(f"{name}{MIGRATING}")
     try:
-        _copy(source, tmp, name)
-        differs = _difference(source, tmp, name)
+        _copy(actual, tmp, name)
+        differs = _difference(actual, tmp, name)
         if differs is not None:
             raise LegacyError(f"コピーが移し元と違う（{differs}）: {source}", (source,))
         # コピーは移し元の権限を引き継ぐので、退避した worktree（`.env` などが入る）は利用者本人だけにする
@@ -265,10 +313,10 @@ def _same_database(source: Path, copied: Path) -> bool:
         return all(a == b for a, b in itertools.zip_longest(before.iterdump(), after.iterdump()))
 
 
-def _drop_source(legacy: Path, var_dir: Path, name: str) -> None:
-    """移し元を削除用の名前にしてから消す（削除の途中で止まっても、欠けた移し元を残さない）。"""
+def _drop_source(legacy: Path, var_dir: Path, source: Path, name: str) -> None:
+    """比べを通った移し元を削除用の名前にしてから消す（削除の途中で止まっても、欠けた移し元を残さない）。"""
     removing = legacy / f"{name}{REMOVING}"
-    os.rename(legacy / name, removing)
+    os.rename(source, removing)
     if name == STATE:
         _write_marker(legacy, var_dir)
     _remove(removing)

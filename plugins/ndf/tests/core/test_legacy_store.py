@@ -166,7 +166,7 @@ def test_all_four_targets_move_with_the_same_contents_and_report_one_line(dirs, 
     assert all((moved_trash / n).is_symlink() for n in links)
     assert (var_dir / "worktree-registry.json").read_text() == "{}"
     assert (var_dir / "release-record" / "12.json").read_text() == "{}"
-    assert sorted(os.listdir(legacy)) == ["state", "state.lock"]
+    assert sorted(os.listdir(legacy)) == ["state", "state.lock", "worktree-registry.json.lock"]
     err = capsys.readouterr().err.splitlines()
     assert len(err) == 1 and str(var_dir) in err[0] and "worktree-trash" in err[0]
     os.chmod(moved_trash / "b" / "ro", 0o700)
@@ -371,6 +371,69 @@ def test_both_sides_with_different_contents_stop_and_keep_both(dirs, differs):
         legacy_store.migrate(legacy, var_dir)
     assert err.value.paths == (state, new)
     assert _rows(state / "progress.sqlite") == ["a", "b"] and new.exists()
+
+
+# --- 前のバージョンの書き込み ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["worktree-registry.json", "worktree-trash", "release-record"])
+def test_what_an_old_session_writes_during_the_move_is_not_deleted(dirs, monkeypatch, name):
+    legacy, var_dir = dirs
+    single = name.endswith(".json")
+    written = legacy / name if single else legacy / name / "late" / ".env"
+    _write(legacy / name if single else legacy / name / "b" / "f", "before")
+    # 比べを通った直後に、前のバージョンが旧位置へ書く
+    real = legacy_store._difference
+
+    def difference(source, copied, target):
+        found = real(source, copied, target)
+        _write(written, "late")
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(legacy_store, "_difference", difference)
+        assert legacy_store.migrate(legacy, var_dir) == (name,)
+
+    assert written.read_text() == "late"
+    with pytest.raises(legacy_store.LegacyError):
+        legacy_store.migrate(legacy, var_dir)
+    assert written.read_text() == "late"
+
+
+def test_stopping_with_a_detached_source_is_finished_by_a_rerun(dirs, monkeypatch):
+    legacy, var_dir = dirs
+    _write(legacy / "worktree-trash" / "b" / ".env", "e")
+    with monkeypatch.context() as patch:
+        patch.setattr(legacy_store, "_difference", _stop)
+        with pytest.raises(Stopped):
+            legacy_store.migrate(legacy, var_dir)
+    assert (legacy / "worktree-trash.moving" / "b" / ".env").exists() and legacy_store.pending(legacy)
+
+    assert legacy_store.migrate(legacy, var_dir) == ("worktree-trash",)
+    assert (var_dir / "worktree-trash" / "b" / ".env").read_text() == "e"
+    assert os.listdir(legacy) == ["state.lock"]
+
+
+def test_a_failed_move_puts_the_detached_source_back(dirs, monkeypatch):
+    legacy, var_dir = dirs
+    _write(legacy / "release-record" / "1.json", "{}")
+    _tamper_copy(monkeypatch, lambda dst: (dst / "1.json").unlink())
+    with pytest.raises(legacy_store.LegacyError) as err:
+        legacy_store.migrate(legacy, var_dir)
+    assert err.value.paths == (legacy / "release-record",)
+    assert (legacy / "release-record" / "1.json").read_text() == "{}"
+    assert not (legacy / "release-record.moving").exists()
+
+
+def test_the_registry_lock_held_by_an_old_session_stops_the_move(dirs, clock):
+    legacy, var_dir = dirs
+    _write(legacy / "worktree-registry.json", "{}")
+    with open(legacy / "worktree-registry.json.lock", "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        with pytest.raises(legacy_store.LegacyError):
+            legacy_store.migrate(legacy, var_dir)
+    assert (legacy / "worktree-registry.json").read_text() == "{}"
+    assert os.listdir(var_dir) == [".gitignore"]
 
 
 # --- 排他 -----------------------------------------------------------------------------------

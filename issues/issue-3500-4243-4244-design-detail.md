@@ -291,7 +291,8 @@ plugins/ndf/
   - 事後条件（あわせて成り立つこと）:
     - 最終の名前（`.ndf/var/<対象>`）があれば、検証を通った中身である
     - `.ndf/var/*.migrating` と `<legacy>/*.removing` は残っていない（排他を取れずに止まったときを除く）
-  - 副作用: 旧 `state.lock` の排他を上限まで待って取る。コピー・`rename`・削除。`state/` を移したら `<legacy>/state/format.json` を書く
+    - `<legacy>/*.moving` は、失敗して元の名前へ戻せなかったときと、途中で止まったときだけ残る
+  - 副作用: 旧 `state.lock` の排他を上限まで待って取る。割り当て表を移すときは `worktree-registry.json.lock` の排他も取る。コピー・`rename`・削除。`state/` を移したら `<legacy>/state/format.json` を書く
 - `relocate`・`original`
   - 事前条件: `pair.old` と `pair.new` は実体の絶対パスの文字列である
   - 事後条件: 置き換えるのは、パスの後ろが文字列の終わりか、名前に使う文字（英数字・`_`・`.`・`-`）以外の文字のときだけである。`state.lock` や `state.v10-*` は置き換えない。置き換える箇所が無ければ、同じオブジェクトを返す
@@ -303,6 +304,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `migrate` | 旧 `state.lock` を取れない | 前のバージョンのセッションが共有で持ち続ける・移し替え中の別のプロセスが上限を超えて持つ | `durable_locks.exclusive_lock` の `StoreInUse` | `LegacyError` にし、オーナーを添える。何も消さない | `precondition`・終了コード 3。オーナーとロックのパス | 後始末は無い。セッションを止めて再実行する |
 | `migrate` | コピーの検証に通らない | 移し元の破損・コピーの途中の書き込み | `_same` | 一時の名前のコピーを消し、`LegacyError` にする | `precondition`・終了コード 3。対象と、違ったファイルの相対パス（DB は DB の名前） | 移し元は残る。原因を直して再実行する |
+| `migrate` | `worktree-registry.json.lock` を取れない | 前のバージョンが割り当て表を書き換えている | `durable_locks.file_run_lock` の `StoreInUse` | `LegacyError` にし、オーナーを添える | `precondition`・終了コード 3。ロックのパス | 割り当て表は残る。再実行する |
 | `migrate` | 移し元と移し先の両方があり、中身が違う | 移し替えの後に前のバージョンが旧位置へ書いた | `_decide` | どちらも変えず `LegacyError` にする | `precondition`・終了コード 3。2 つのパス | 人がどちらを残すかを決めて片方を消し、再実行する |
 | `migrate` | コピー・`rename`・削除の `OSError` | 権限・ディスク・別のファイルシステム | 各操作 | 一時の名前のコピーがあれば消し、`LegacyError` にする | `precondition`・終了コード 3。パスと理由 | 次のプロセスが残りを片付けてやり直す |
 | `migrate` | SQLite の backup API の失敗 | 移し元が DB として開けない | `_copy_sqlite` | 上と同じ | 上と同じ | 上と同じ |
@@ -313,15 +315,16 @@ plugins/ndf/
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `pending` | 4 つの対象のどれも無く、`*.removing` も無い。`state/` は目印だけ | 偽を返し、`migrate` は排他を取らずに空のタプルを返す |
+| `pending` | 4 つの対象のどれも無く、`*.moving`・`*.removing` も無い。`state/` は目印だけ | 偽を返し、`migrate` は排他を取らずに空のタプルを返す |
 | `_decide` | 移し元が無い | `SKIP` |
-| `_decide` | 移し元がある、移し先が無い | `MOVE`（コピー → 検証 → 最終の名前へ `rename` → 移し元を `*.removing` へ `rename` → 対象が `state/` なら元の位置に目印を残す → `*.removing` を削除） |
+| `_decide` | 移し元がある、移し先が無い | `MOVE`（`state/` の外は移し元を `*.moving` へ `rename` → コピー → 検証 → 最終の名前へ `rename` → 移し元を `*.removing` へ `rename` → 対象が `state/` なら元の位置に目印を残す → `*.removing` を削除） |
 | `_decide` | 移し元がある、移し先があり `_same` が同じ | `RESUME`（移し元を `*.removing` へ `rename` から続ける） |
 | `_decide` | 移し元がある、移し先があり同じでない | `CONFLICT`（`LegacyError`） |
 | `_sweep` | 排他を取れた後 | `.ndf/var/*.migrating` と `<legacy>/*.removing` を消す。`state.removing` があり目印が無ければ、消す前に目印を書く |
 
 - 排他を取る前に見るのは `pending` だけで、何も消さない。排他を取れたら `_sweep` を行い、対象ごとに `_decide` をやり直す
 - 繰り返しは 4 つの対象で終わる
+- `*.moving` が残っていれば、移し元より先に同じ判定で移す
 - `_same` はシンボリックリンクをたどらない。両方がリンクで `os.readlink` の値が同じなら同じとみなす。片方だけがリンクなら違うとみなす。一覧はディレクトリを指すリンクの中へ降りずに作る
 - `_same` は中身を比べる。ファイルは相対パスの一覧と、ファイルごとの SHA-256（`hashlib`）を比べる。backup API で写した DB は、`sqlite3.Connection.iterdump()` の出力を移し元と移し先で比べる。コピーの検証と `_decide` の `RESUME` の判定は、同じ `_same` を使う。サイズや行数だけの比べを `_decide` 用に別に持たない
 - 計算量の注意: `_same` は移し元と移し先の全ファイルと全行を 1 回ずつ読むので、時間は合計の大きさに比例する（`progress-work/` のファイル数は ai-plugins の実物で 4,507、2026-11-29。所要時間は測っていない）。走るのは移し替えのときだけで、移し終えた後のコマンドは `pending` で終わる
@@ -332,7 +335,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `Pair` | 型（`old: str`・`new: str`） | `src/ndf/core/legacy_store.py` | — |
 | `TARGETS` | 定数（対象の名前の並び） | `src/ndf/core/legacy_store.py` | `("state", "worktree-registry.json", "worktree-trash", "release-record")` |
-| `MIGRATING`・`REMOVING` | 定数（一時の名前と削除用の名前の接尾辞） | `src/ndf/core/legacy_store.py` | `".migrating"`・`".removing"` |
+| `MIGRATING`・`MOVING`・`REMOVING` | 定数（一時・作業用・削除用の名前の接尾辞） | `src/ndf/core/legacy_store.py` | `".migrating"`・`".moving"`・`".removing"` |
 | `MOVED_FORMAT` | 定数（目印の形の番号） | `src/ndf/core/legacy_store.py` | `100`。`durable.STORE_FORMAT`（2026-11-29 は 2）より大きい固定の値で、`durable` が後で番号を上げても追い越さない |
 | 目印の中身 | JSON（`format`・`moved_to`） | `<legacy>/state/format.json` | `{"format": 100, "moved_to": "<.ndf/var/state の絶対パス>"}` |
 | backup API で写す DB | 定数（`state/` からの相対の形） | `progress.sqlite` と、`dbos/` の直下の `*.sqlite`（下の階層は含めない）。接尾辞は `durable_sweep.DB_SUFFIX`、ディレクトリの名前は `durable` の定数を引く | — |
@@ -345,6 +348,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | アップグレードの直後に `ndf` を打つ複数のプロセス（レーン・SessionStart hook・セッション） | `<legacy>/`・`.ndf/var/` | 旧 `state.lock`（`<legacy>/state.lock`）の排他を `durable_locks.exclusive_lock` で上限まで待って取り、移し替えが終わるまで持つ | 取れた後に判定し直すので、先のプロセスが移し終えていれば何もしない |
 | 前のバージョンのセッション | 旧 `state/` | 前のバージョンは旧 `state.lock` を共有で持つので、持っている間は排他が取れない | 上限を超えたら止まり、何も消さない |
+| 前のバージョンの `ndf worktree`・`ndf release`（旧 `state.lock` を取らない） | 旧位置の割り当て表・`worktree-trash/`・`release-record/` | 移し元を `*.moving` へ切り離してからコピーする。割り当て表は `worktree-registry.json.lock` の排他も持つ | 切り離した後の書き込みは元の名前に残り、移し先と違えば止まる |
 | 移し替えの後の前のバージョン | 旧 `state/` | 目印の番号で `_refuse_newer` が止める | — |
 
 ### ログと記録の出力
