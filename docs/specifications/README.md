@@ -248,5 +248,7 @@
 | [ndf-stage-reopen-delivery-and-redo.md](ndf-stage-reopen-delivery-and-redo.md) | 手の経路のデプロイの工程のリリース記録と CD の結果の確かめ、追認、`--no-release`、出したリリースのリクエストの記録と取り下げ（`request_issued`・`ndf progress request-status`）、マージ済みの設計の作り直し用の作業場所の作成・取り込み・片付け（`redo_recorded`・`ndf worktree remove`）（#4520） |
 | [ndf-requirements-doc-as-source.md](ndf-requirements-doc-as-source.md) | 要求の正を要求仕様書（`issues/issue-<番号>-requirements.md`）にし、Issue の本文を報告のまま残すこと。読むコマンド `ndf records requirements show` の読み先の順と `--release`、消えた要求仕様書の最終版の選び方、実行の印と条件のハッシュ値で結ぶ確認の表、本文の書き換えの共通化、実装の単位とスプリント PR の前の全件の確認、PR の本文と承認資料、`move-requirements`、まとめ用の Issue の常に成り立つ条件・決定の理由・テスト観点（#4735）。語「要求仕様書」「まとめ用の Issue」「受け入れ条件の番号」の SSOT。手順は `requirements-design` の SKILL.md が正 |
 | [ndf-requirements-doc-as-source-release-and-close.md](ndf-requirements-doc-as-source-release-and-close.md) | 要求仕様書を要求の正にする仕組みのうちリリースから Issue を閉じるまで。リリースの対応の記録（`acceptance`）、確認対象のハッシュ値、閉じる判定（`close-check`）、閉じた後の照合し直し（`ndf records close-release`）、閉じるときの表の整理、リリース後テストでの読み出し（#4735） |
+| [ndf-parallel-touches-observation.md](ndf-parallel-touches-observation.md) | 並列の計画の行の触る場所を設計の触るファイルと地図へ置き換え（`touches_from_design`）、単位の PR が変えたファイルを記録して重なりを知らせる（`touches_overlap`）観測。常に成り立つ条件（I1〜I9）、実装の入口の待ち、計画の完了（#4295） |
+| [ndf-touch-symbols-and-unit-conflict.md](ndf-touch-symbols-and-unit-conflict.md) | 触るファイルの `<パス>::<名前>` と重なりの判定（I5。キューと U4 が共有）、単位の実装のプランの `touches`、単位の衝突を解く手順と中断の続き（#2037） |
 
 Skill の挙動仕様はここに置かない。Skill に関する詳細は対象 Skill の `SKILL.md` を参照する。
