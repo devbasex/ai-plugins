@@ -296,23 +296,14 @@ def _cmd_request_answer(a: argparse.Namespace, where: run.Where) -> dict[str, An
     どちらも証跡を書くと、計画の記録と PR の最新の証跡が食い違うため。排他を取れない呼び出しは何も書かずに断る。
     """
     answer = RequestAnswer(a.result, a.reason, a.by)
-    written: list[str] = []
     with store.open_store(where.url, where.root) as st:
         with store.transaction(st) as conn:
             pid = _pid(conn, where.repo, a.plan)
         with store.run_lock(st, f"{pid}/request/{a.request}"):
-            with store.transaction(st) as conn:
-                view, rows = lane.read_view(conn, pid)
-                request = answerable_request(view, a.request, answer)
-                found = answered_row(conn, pid, rows, request)
-            argv = _evidence_argv(a, request, found) if request.answer is None else None
-            if argv is not None:
-                got = _sub_result(argv)
-                if got["status"] != result.OK:
-                    return got
-                written = got["warnings"] if "warnings" in got else []
-            with store.transaction(st) as conn:
-                new, in_lane = answer_request(conn, pid, a.request, answer)
+            got = _record_request_answer(a, st, pid, answer)
+        if isinstance(got, dict):
+            return got
+        request, new, in_lane, written = got
         warnings = [*st.warnings, *written]
     said = "記録した" if new else "記録してある"
     out = _ok(f"計画 {a.plan} のリクエスト {a.request} の回答（{a.result}）を{said}", request=a.request, result=a.result)
@@ -321,6 +312,28 @@ def _cmd_request_answer(a: argparse.Namespace, where: run.Where) -> dict[str, An
     if warnings:
         out["warnings"] = warnings
     return out
+
+
+def _record_request_answer(
+    a: argparse.Namespace, st: store.Store, pid: str, answer: RequestAnswer
+) -> dict[str, Any] | tuple[lane.Request, bool, bool, list[str]]:
+    """リクエストごとの排他の中で打つ部分。承認ゲートの回答か証跡を書けなければ、その結果を返して何も記録しない。
+
+    書けたら、リクエスト・新しく記録したか・レーンの作業へ載せたか・証跡のコマンドの警告を返す。"""
+    with store.transaction(st) as conn:
+        view, rows = lane.read_view(conn, pid)
+        request = answerable_request(view, a.request, answer)
+        found = answered_row(conn, pid, rows, request)
+    written: list[str] = []
+    argv = _evidence_argv(a, request, found) if request.answer is None else None
+    if argv is not None:
+        got = _sub_result(argv)
+        if got["status"] != result.OK:
+            return got
+        written = got["warnings"] if "warnings" in got else []
+    with store.transaction(st) as conn:
+        new, in_lane = answer_request(conn, pid, a.request, answer)
+    return request, new, in_lane, written
 
 
 def _evidence_argv(a: argparse.Namespace, request: lane.Request, found: tuple[str, str] | None) -> list[str] | None:
