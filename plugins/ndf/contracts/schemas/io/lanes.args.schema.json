@@ -820,6 +820,10 @@
             "type": "string"
           },
           "description": "知らせ済みの止まり（<レーン>/<行>）"
+        },
+        "--keeper-down-known": {
+          "type": "boolean",
+          "description": "見守りプロセスが居ないことを通知済みとする（前の wait の next が渡す）"
         }
       },
       "required": [
