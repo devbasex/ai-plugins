@@ -13,6 +13,7 @@ from githubkit import GitHub as Client
 
 from ndf import cli
 from ndf.adapters import github
+from ndf.contracts import internal
 from ndf.contracts.internal import InternalError
 from ndf.domains.records import jsonl, usage
 from ndf.domains.records import usage_decide as ud
@@ -126,10 +127,11 @@ def test_a_row_that_does_not_fit_is_reported_and_a_newer_version_stops_the_write
     assert usage.record_subagent(payload, env, warnings=warnings) is not None
     assert warnings == [{"kind": "broken_rows", "path": str(path), "lines": [1]}]
     assert usage.report(path, date(2026, 11, 14), date(2026, 11, 14), lambda q: 0)["broken_rows"] == 1
-    path.write_text('{"version": 2}\n', encoding="utf-8")
+    newer = json.dumps({"version": internal.version() + 1}) + "\n"
+    path.write_text(newer, encoding="utf-8")
     with pytest.raises(InternalError):
         usage.record_subagent(payload, env, warnings=[])
-    assert path.read_text(encoding="utf-8") == '{"version": 2}\n'
+    assert path.read_text(encoding="utf-8") == newer
 
 
 def test_the_meta_of_the_cli_row_takes_only_the_columns_of_the_schema(tmp_path: Path, capsys) -> None:

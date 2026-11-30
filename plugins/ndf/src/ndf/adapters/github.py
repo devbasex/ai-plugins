@@ -492,9 +492,16 @@ class GitHub:
         """PR `number` のコミットの数（REST の `commits`）。"""
         return int(self.rest("GET", f"/repos/{self.repo}/pulls/{int(number)}")["commits"])
 
+    def comment(self, comment_id: int) -> Any:
+        """コメント `comment_id` の REST の中身（`GET /issues/comments/<id>`）。失敗は `GitHubError`。"""
+        return self.rest("GET", self._comment_path(comment_id))
+
+    def _comment_path(self, comment_id: int) -> str:
+        return f"/repos/{self.repo}/issues/comments/{int(comment_id)}"
+
     def delete_comment(self, comment_id: int) -> None:
         """コメント `comment_id` を消す（`DELETE /issues/comments/<id>`。#4580 で自分が書いたコメントを消す）。失敗は `GitHubError`。"""
-        self.rest("DELETE", f"/repos/{self.repo}/issues/comments/{int(comment_id)}")
+        self.rest("DELETE", self._comment_path(comment_id))
 
     def branch_activity(self, branch: str) -> Iterator[dict]:
         """ブランチ `branch` の更新（`GET /activity?ref=refs/heads/<branch>`。`before`・`after`・`activity_type`）を新しい順に返す。

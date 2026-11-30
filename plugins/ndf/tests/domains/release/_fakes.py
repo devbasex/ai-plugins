@@ -29,6 +29,24 @@ def pull(number: int = 7, head: str = HEAD, base: str = "main", ref: str = "rele
     return Pull(number, "open", merged, head, ref, base, body, "clean", "octocat", "OWNER")
 
 
+def merged_node(number: int, body: str = "", merged_at: str = "2026-11-01T00:00:00Z", author: str = "octocat") -> dict:
+    """対応の記録が読む GraphQL の形の、マージ済みの PR（`node_data` に無い PR の既定）。"""
+    return {
+        "number": number,
+        "state": "MERGED",
+        "merged": True,
+        "mergedAt": merged_at,
+        "headRefOid": f"head-of-{number}",
+        "headRefName": f"feat/{number}",
+        "baseRefName": "main",
+        "body": body,
+        "mergeStateStatus": "UNKNOWN",
+        "author": {"login": author},
+        "authorAssociation": "OWNER" if author == "octocat" else "CONTRIBUTOR",
+        "mergeCommit": {"oid": f"merge-of-{number}", "parents": {"nodes": [{"oid": f"base-of-{number}"}]}},
+    }
+
+
 @dataclass
 class FakeHub:
     """`GitHub` の代わり。書いたコメントは `comments_of` に足し、REST の要求は `requests` に残す。"""
@@ -44,6 +62,8 @@ class FakeHub:
     merge_required: list[bool] = field(default_factory=list)
     drop_comments: bool = False
     node_data: dict[int, dict] = field(default_factory=dict)
+    # `nodes` で読んだ (節点, 番号) の並び
+    node_reads: list[tuple[str, tuple[int, ...]]] = field(default_factory=list)
     runs: list[dict] = field(default_factory=list)
     status_list: list[dict] = field(default_factory=list)
     bot_apps: dict[str, int] = field(default_factory=dict)
@@ -177,6 +197,9 @@ class FakeHub:
         return self.graphql_data
 
     def nodes(self, numbers: Any, node: str, fields: str, batch: str = "github.graphql-batch") -> dict[int, dict]:
+        self.node_reads.append((node, tuple(sorted(int(n) for n in numbers))))
+        if node == "pullRequest" and "mergedAt" in fields:  # 対応の記録が読む含めた PR（#4735）
+            return {int(n): self.node_data.get(int(n), merged_node(int(n))) for n in numbers}
         return {int(n): self.node_data.get(int(n), {}) for n in numbers}
 
     def commit_parents(self, sha: str) -> list[str]:

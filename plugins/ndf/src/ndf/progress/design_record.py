@@ -264,8 +264,8 @@ def _file_mismatches(
     try:
         old_listing = approved.listing()
         old_names, new_names = sorted(old_listing), sorted(listing)
-        old_read = set(units_files.find(approved, read, old_names).values())
-        new_read = set(units_files.find(now, read, new_names).values())
+        old_read = set(units_files.find_paths(approved, read, old_names).values())
+        new_read = set(units_files.find_paths(now, read, new_names).values())
     except units_files.UnitsFileError as exc:
         return [str(exc)], parsed
     before, after = units_files.paths_naming(old_names, issues), units_files.paths_naming(new_names, issues)

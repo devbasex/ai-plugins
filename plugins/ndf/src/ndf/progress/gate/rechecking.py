@@ -490,7 +490,7 @@ def _reread_direct(st: store.Store, machine_id: str, cwd: Path, env: run.Env) ->
     pr = ["--pr", str(q.pr)] if q.pr is not None else []
     argv = [invoke.PACKAGE, "document-rebuild", "gate", "--gate", str(m.step.gate), *pr]
     try:
-        inputs = redo.redirect_inputs(redo.for_stage(v, m.stage), invoke.resolve_inputs(m.stage, v.context()))
+        inputs = redo.redirect_inputs(redo.for_stage(v, m.stage), invoke.resolve_inputs(m.stage, v.input_context()))
     except invoke.StageInputError as exc:
         return result.stopped(TOOL, exc.kind, str(exc), items=exc.items)
     call = invoke.StageRun(invoke.SCRIPT, invoke.PACKAGE, inputs, m.stage.outputs, "none", "reading", {"argv": argv})

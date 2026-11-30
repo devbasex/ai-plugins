@@ -70,7 +70,7 @@ ndf progress show <ステートマシンの ID>
 | 工程を飛ばす・飛ばしを戻す | `ndf progress disable <ID> <工程> --reason "<理由>"`・`ndf progress enable <ID> <工程> --reason "<理由>"` |
 | 失敗した工程をやり直す | `ndf progress retry <ID> <工程> --reason "<理由>"` |
 | 終了した工程・手で終えて承認を待つ工程をやり直す | `ndf progress retry <ID> <工程> --reason "<理由>" --later reopen`（`--later keep` は後ろの工程を残す。下の「[工程を開き直す](#工程を開き直す)」） |
-| プランの外で済ませた工程を終える（supervisor で回したフェーズの工程を含む） | `ndf progress finish <ID> <工程> --output <工程の出力の JSON> --reason "<理由>"`。出力の `outputs` に要る文脈のキーは `show` の各行の `outputs`、型は [context.schema.json](../../contracts/workflow/context.schema.json)。承認ゲートを持つ工程（設計・デプロイ）は下の「[承認ゲートを持つ工程を手で終える](#承認ゲートを持つ工程を手で終える)」 |
+| プランの外で済ませた工程を終える（supervisor で回したフェーズの工程を含む） | `ndf progress finish <ID> <工程> --output <工程の出力の JSON> --reason "<理由>"`。出力の `outputs` に要る文脈のキーは `show` の各行の `outputs`、型は [context.schema.json](../../contracts/workflow/context.schema.json)。要求と受け入れ条件の工程の `requirements_docs` だけは要求仕様書のパスの文字列の並びで書き、SHA-256 は書かない（形は [stage-io.schema.json](../../contracts/workflow/stage-io.schema.json) の `requirements-given`）。承認ゲートを持つ工程（設計・デプロイ）は下の「[承認ゲートを持つ工程を手で終える](#承認ゲートを持つ工程を手で終える)」 |
 | 回答を待っていない承認ゲートの工程の質問を作る | `ndf progress question <ID> <工程> [--pr <番号>]`。結果（`gate`）が承認資料と回答ごとの `ndf answer` を返す。打つ場面と回答の記録は `development-workflow` の `references/approval-answer.md` |
 | リリースのリクエストが今の質問のものかを確かめる | `ndf progress request-status <ID> <リクエストの id>`。何も書かず、`metrics.valid` を返す。打つのは外のオーガナイザーである（`development-workflow` の `references/parallel.md`） |
 | スプリントを中止する | `ndf progress cancel <ID> --reason "<理由>"` |
@@ -228,8 +228,27 @@ ndf progress show <ステートマシンの ID>
 
 ### 手順
 
-閉じる操作のサブコマンドは無い。記録と本文の読み取りを `ndf release-steps records` で、閉じる条件の判定を
-`ndf records close-check` で行い、閉じるのは `gh` で手で行う。
+**デプロイを飛ばした実行でなければ、先に `records` を打たずに `ndf records close-release` を打つ。** 対応の記録
+（リリース記録の PR の、本番へ入れた要求仕様書と確認の表の記録）があるリリースでは、このコマンドが閉じる判定・`gh issue close`・
+閉じた後の確かめ直し（閉じている間に記録が変わった Issue の開き直し）・確認の表の整理（`prune`）までを 1 回で行う。
+手順書の AI は `close-check`・`gh issue close`・確かめ直し・`prune` を組み立てない。途中で止まると閉じた Issue と表が食い違うためである。
+
+```bash
+ndf records close-release --pr <記録の PR> --version <値> [--unit <リリースの単位>] [--release <本番の PR>] --stage <最終工程> [--require]
+```
+
+記録の PR・値・`--unit`・`--release`・`--require` の決め方は下の手順 1・3 と同じで、`--stage` は最終工程（`デプロイ`・`リリース後テスト`・`振り返り`）である。
+
+| 結果 | 続き |
+| --- | --- |
+| `ok` | `items[].result`（`closed`・`already_closed`・`not_closed`・`gate`・`reopened`・`failed`）を手順 5 の表にして報告する |
+| `stopped`（`incomplete`） | 読み直し・開き直し・表の整理の途中で止まり、状態ファイル（メインディレクトリの `.ndf/closing/`）が残っている。同じコマンドを打ち直すと続きから進む |
+| `stopped`（`store_in_use`） | 同じリリースの `close-release` が動いている。終わってから打ち直す |
+| `stopped`（`precondition`） | 何も閉じていないか、状態ファイルを読めない。`summary` の理由を報告の「失敗」に載せる |
+| `stopped`（`not_applicable`） | 対応の記録が無いリリース（更新より前の workflow が書いたリリースなど）。`outputs` は `release-steps records --bodies` と同じ形なので、`<作業の保存先>/records.json` へ保存し、手順 2 から進む |
+
+**デプロイを飛ばした実行と、`close-release` が `not_applicable` を返したときは、下の手順で閉じる。** 記録と本文の読み取りを
+`ndf release-steps records` で、閉じる条件の判定を `ndf records close-check` で行い、閉じるのは `gh` で手で行う。
 
 1. **記録の PR と値を決め、記録を読む。** 記録の PR はリリース記録を持つ PR である（下の「リリース記録」。別の実行なら
    `retrospective` の「Pull Request の番号を特定する」で引く）。**workflow でリリースする形とバージョン番号を持たないリポジトリでは、
@@ -286,17 +305,10 @@ ndf progress show <ステートマシンの ID>
    `outputs.release.unconfirmed` に載った届け先は、反映を CD の結果でなく、実環境の確認（`observed`）か申告（`attested`）で
    記録した届け先である。閉じる報告に届け先の名前と区分を載せる
 4. **閉じる。** 条件を満たした課題だけを `gh issue close <課題> --comment "<最終工程> を終えたので閉じる（記録: <記録の PR の URL>）"`
-   で閉じ、`gh issue view <課題> --json state` で `CLOSED` を確かめる。条件 2 を満たした課題は、閉じる前に本文の
-   `## 受け入れ条件` のチェックボックスへマーカー（`[x]`）を付ける（`gh issue edit <課題> --body-file <ファイル>`。変えるのは
-   チェックボックスの空白 1 文字だけで、セクションの外と説明の行は変えない）。他のリポジトリの課題の本文は書かない。
-   次の 2 つの経路では、条件 2 を満たしたかでなく、`close-check` の結果の `outputs.verified` が真のときだけマーカーを付ける。
-   偽なら本文を変えず、閉じる報告に「テストで未確認」と書く
-
-   | 経路 | マーカーを付ける条件 |
-   | --- | --- |
-   | バージョン番号を持たないリポジトリ（`branch_strategy.release.version_store.kind` が `none`） | `outputs.verified` が真 |
-   | `conditions.release_verification.excluded` が真 | `outputs.verified` が真 |
-   | ほか | 条件 2 を満たした |
+   で閉じ、`gh issue view <課題> --json state` で `CLOSED` を確かめる。**閉じるときに本文の受け入れ条件へ `[x]` を付けない。**
+   受け入れ条件は要求仕様書だけが持ち、Issue の本文は報告のまま残すためである（マージの後の本文の書き込みも無くなる）。
+   バージョン番号を持たないリポジトリと `conditions.release_verification.excluded` が真の経路で `close-check` の結果の
+   `outputs.verified` が偽なら、閉じる報告に「テストで未確認」と書く
 5. **報告する。** 課題ごとに次のどれかを表にして載せる
 
 | 結果 | 意味 | 報告に載せるもの |
@@ -305,6 +317,17 @@ ndf progress show <ステートマシンの ID>
 | 前から閉じていた | 手順の前から閉じていた（既定ブランチへのマージで GitHub が閉じた場合を含む） | 番号。閉じる条件を満たさなければ、その理由を添え、受け入れ条件を確かめるか開き直すかを人が決める（開き直さない） |
 | 閉じなかった | 閉じる条件に当たらない | 番号と理由（いつ閉じるか） |
 | 失敗 | 状態か本文を読めない、閉じた後も `CLOSED` でない | 番号・理由・やり直すコマンド。最終工程を完了と報告せず、棚卸しへ進まずに止まる |
+
+### まとめ用の Issue を閉じた後
+
+**まとめ用の Issue（本文の 1 行目が `まとめ: #7 #8` の形の Issue。`requirements-design` の手順 7a）は、ほかの Issue と同じ手順で閉じる。**
+閉じた後に、conductor が 1 行目の一覧の元の Issue を 1 件ずつ確かめて閉じる。閉じるための新しいコマンドは無い。
+
+1. 元の Issue の報告を読み、報告された不具合がまとめ用の Issue の受け入れ条件で直ったことを、その条件の確認の記録
+   （`ndf loop acceptance show --issue <まとめ用の番号> --release <記録の PR> --version <値>`）で確かめる
+2. 直っていれば、`gh issue close <元の番号> --comment "まとめ用の Issue #<番号> で直したので閉じる（確認の記録: <URL>）"` で閉じる
+3. 直っていなければ開いたままにし、まとめ用の Issue の 1 行目の一覧からその番号を外す（`gh issue edit <まとめ用の番号> --body-file <直した本文>`。
+   変えるのは 1 行目だけ）。閉じなかった理由を報告に載せる
 
 閉じなかった課題があっても棚卸しへ進む。人は報告で閉じなかった課題と理由を読み、条件を満たす工程を通してから
 この手順をやり直すか、確かめて手で閉じる。

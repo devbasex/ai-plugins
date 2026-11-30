@@ -74,9 +74,9 @@ def test_find_looks_up_issues_by_the_numbers_in_the_name(tmp_path):
     other = _units(tmp_path, "78")
     tree = uf.Tree(tmp_path)
 
-    assert uf.find(tree, [7, 8]) == {7: joined, 8: joined}
-    assert uf.find(tree, [78]) == {78: other}
-    assert uf.find(tree, [9]) == {}
+    assert uf.find_paths(tree, [7, 8]) == {7: joined, 8: joined}
+    assert uf.find_paths(tree, [78]) == {78: other}
+    assert uf.find_paths(tree, [9]) == {}
 
 
 def test_find_refuses_one_issue_in_two_files(tmp_path):
@@ -84,7 +84,7 @@ def test_find_refuses_one_issue_in_two_files(tmp_path):
     _units(tmp_path, "7-8")
 
     with pytest.raises(uf.UnitsFileError) as stopped:
-        uf.find(uf.Tree(tmp_path), [7])
+        uf.find_paths(uf.Tree(tmp_path), [7])
 
     assert "#7" in str(stopped.value)
 
@@ -142,7 +142,7 @@ def test_commit_tree_reads_the_commit_and_not_the_working_tree(tmp_path):
     _units(root, "9")
     tree = uf.Tree(root, "HEAD")
 
-    assert uf.find(tree, [7, 9]) == {7: path}
+    assert uf.find_paths(tree, [7, 9]) == {7: path}
     assert uf.load(tree, path).issues == (7,)
     with pytest.raises(uf.UnitsFileError) as stopped:
         uf.load(tree, "issues/issue-8-plan.units.json")

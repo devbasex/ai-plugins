@@ -47,17 +47,15 @@ import sqlalchemy as sa
 from ndf import contracts, identity
 from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
-from ndf.contracts import causes, facts, internal, limits, result
+from ndf.contracts import causes, facts, internal, result
 from ndf.core import branch_strategy, durable
-from ndf.progress import definition, model, stages, store
+from ndf.progress import definition, model, requirements_stage, stages, store
 from ndf.progress.settings_roots import ndf_settings, ndf_settings_path, read_json, settings_file_at, roots_once, settings_root
 from ndf.testing import means
 
 # 結果 JSON の tool の名前はサブコマンドの名前（パッケージの名前）と同じ
 TOOL = __package__.rpartition(".")[2]
-ACTOR = "conductor"
-# 番号のぶつかり（同時の追記）で読み直して書き直す回数の方針（contracts/limits/）
-APPEND = "progress.append"
+ACTOR = store.ACTOR
 PROJECT_FILE = identity.FIXED_WORDS["ndf_settings_dir"] + "/project.json"
 # プロジェクト MVV の設定（表 ndf-files の mvv。スプリントの文脈の mvv_ref の出所）
 MVV_FILE = identity.FIXED_WORDS["ndf_settings_dir"] + "/" + facts.value("ndf-files", "mvv", "path")
@@ -65,7 +63,6 @@ MVV_FILE = identity.FIXED_WORDS["ndf_settings_dir"] + "/" + facts.value("ndf-fil
 TOGGLE_KINDS = {"disable": "disabled", "enable": "enabled"}
 # ステートマシンの作成の時点で済んでいる工程（要求と受け入れ条件）の終了の理由
 DONE_AT_CREATION = "ステートマシンの作成の時点で済んでいる"
-REQUIREMENTS_STAGE = "要求と受け入れ条件"  # `--requirements` が終了のマーカーを付ける工程（工程表の行名）
 # 開発ループの行のステートマシンの定義（工程を持たない。モードの名前の代わりに置く）
 LOOP_SNAPSHOT = stages.Snapshot(mode="loop", definition_version="1.0.0", sha256="", height=0, stages=())
 
@@ -421,26 +418,12 @@ def read_current(conn: Any, machine_id: str) -> Current:
     if store.read_machine(conn, machine_id) is None:
         raise model.Refused(f"ステートマシン {machine_id} は無い")
     rev, saved = store.read_definition(conn, machine_id)
-    raw = internal.read_record("stage-snapshot", saved)
+    raw = internal.read_record(internal.STAGE_SNAPSHOT, saved)
     return Current(rev, raw, stages.snapshot_from(raw), store.read_events(conn, machine_id))
 
 
-def append_attempts() -> int:
-    """番号のぶつかりで読み直して書き直す回数。"""
-    return int(limits.value(APPEND, "attempts"))
-
-
-def retrying_transaction(st: store.Store, write: Callable[[Any], list[int]]) -> list[int]:
-    """`write(conn)` を 1 つのトランザクションで打つ。番号がぶつかれば（`store.Conflict`）`append_attempts` 回まで打ち直す。"""
-    attempts = append_attempts()
-    for attempt in range(1, attempts + 1):
-        try:
-            with store.transaction(st) as conn:
-                return write(conn)
-        except store.Conflict:
-            if attempt == attempts:
-                raise
-    raise AssertionError("到達しない")
+# 追記の打ち直し（`requirements_stage` も使うので store が持つ）。呼び手は今の名前で読む
+append_attempts, retrying_transaction = store.append_attempts, store.retrying_transaction
 
 
 def _append(
@@ -488,22 +471,6 @@ def _new_drafts(snap: stages.Snapshot, enabled: dict[str, stages.Enablement], fi
     for name, output in finished:
         drafts.append(model.EventDraft("manual_finished", ACTOR, name, reason=DONE_AT_CREATION, payload={"output": output}, rev=1))
     return drafts
-
-
-def _requirements(snap: stages.Snapshot, path: str | None) -> list[tuple[str, str]]:
-    """`--requirements` の出力を要求と受け入れ条件の工程の出力の規約で確かめ、終了のマーカーを付ける工程の一覧にする。
-
-    その工程を持たないモードでは別の工程へマーカーを付けず、引数の誤りとして断る。"""
-    if path is None:
-        return []
-    found = [s for s in snap.stages if s.name == REQUIREMENTS_STAGE]
-    if not found:
-        raise definition.WorkflowDefError([f"--requirements: モード {snap.mode} に要求と受け入れ条件の工程が無い"])
-    stage = found[0]
-    errs = definition.validate_stage_output(stage, read_json(Path(path)))
-    if errs:
-        raise definition.WorkflowDefError([f"{stage.name} の出力が規約に合わない: {e}" for e in errs])
-    return [(stage.name, path)]
 
 
 def mvv_ref(cwd: Path) -> str | None:
@@ -573,7 +540,7 @@ def _new_doc(snap: stages.Snapshot, context: dict[str, Any], enabled: Mapping[st
     """保存する定義の改訂の文書。文脈も文書も核で今の形を確かめてから返す（形が違えば書かずに `InternalError`）。"""
     written = internal.write_record("context", context)
     enablement = {k: vars(v) for k, v in enabled.items()}
-    return internal.write_record("stage-snapshot", {**stages.snapshot_dict(snap), "context": written, "enablement": enablement})
+    return internal.write_record(internal.STAGE_SNAPSHOT, {**stages.snapshot_dict(snap), "context": written, "enablement": enablement})
 
 
 def _prepare_new(
@@ -581,17 +548,24 @@ def _prepare_new(
 ) -> tuple[dict[str, Any], list[model.EventDraft]]:
     """引数の --disable と文脈を確かめ、保存する定義の改訂の文書と最初の事象の下書きを作る。
 
-    出力のキーを持つ工程を無効にしたら、そのキーを `carry`（`--carry` の中止したステートマシン）の文脈から写す。"""
+    出力のキーを持つ工程を無効にしたら、そのキーを `carry`（`--carry` の中止したステートマシン）の文脈から写す。
+    `--requirements` の要求仕様書は `cwd` のメインディレクトリから読む。"""
     disables = dict(item.split("=", 1) for item in a.disable)
     unknown = stages.unknown_stages(snap, disables)
     if unknown:
         raise definition.WorkflowDefError([f"--disable の工程がモード {a.mode} に無い: {', '.join(unknown)}"])
     enabled = stages.resolve_enabled(snap, None, _declared(cwd), disables)
+    finished, docs = [], {}
+    if a.requirements is not None:
+        given = read_json(Path(a.requirements))
+        finished, docs = requirements_stage.creation_finish(snap, a.requirements, given, cwd, a.issues)
+    run_of = requirements_stage.context_run(machine_context(carry.current), a.carry) if carry else None
     context = {"issues": a.issues, "mode": a.mode, "pace": a.pace, "mvv_ref": mvv_ref(cwd), **_carried(a, snap, disables, carry, repo)}
+    context.update({**docs, "run": run_of or requirements_stage.run_mark(model.machine_id("sprint", repo, a.name))})
     errs = contracts.schema_errors(context, definition.CONTEXT)
     if errs:
         raise definition.WorkflowDefError([f"スプリントの文脈: {e}" for e in errs])
-    return _new_doc(snap, context, enabled), _new_drafts(snap, enabled, _requirements(snap, a.requirements))
+    return _new_doc(snap, context, enabled), _new_drafts(snap, enabled, finished)
 
 
 def _loop_new(a: argparse.Namespace) -> tuple[stages.Snapshot, dict[str, Any], list[model.EventDraft]]:
@@ -632,7 +606,8 @@ def _cmd_new(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any
         repo = repo_id(cwd, st.root)
     else:
         repo = repo_id(cwd, st.root)  # 写し元の確かめ（--carry）と保存で同じ識別子を使う
-        snap, doc, drafts = _sprint_new(a, cwd, st, repo)
+        with roots_once():  # 設定の読み出しと、要求仕様書を読むメインディレクトリの判定で、根を 1 回だけ求める
+            snap, doc, drafts = _sprint_new(a, cwd, st, repo)
     with store.transaction(st) as conn:
         tid = store.create_machine(conn, ("sprint", repo, a.name), a.parent, doc, drafts)
         current = read_current(conn, tid)
@@ -649,12 +624,14 @@ def ratifies(ev: model.Event) -> bool:
 
 def _cmd_show(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
     with store.transaction(st) as conn:
-        rev, _, snap, events = read_current(conn, a.machine_id)
+        current = read_current(conn, a.machine_id)
+    rev, _, snap, events = current
     rows = _rows(snap, events, rev)
     whole = model.table_state("sprint", events)
     # 起きたリリースの追認の回答は、事前の承認と取り違えないように示す（#4520）
     history = [{**e.as_dict(), **({"note": "追認"} if ratifies(e) else {})} for e in events]
     metrics = {"machine_id": a.machine_id, "mode": snap.mode, "rev": rev, "state": whole, "history": history}
+    metrics["run"] = requirements_stage.context_run(machine_context(current), a.machine_id)  # 手で確かめた結果を記録する担当が読む
     return result.result(
         TOOL, result.OK, f"ステートマシン {a.machine_id} は{model.label(whole)}（{len(rows)} 行）", items=rows, metrics=metrics
     )
@@ -858,6 +835,8 @@ def parser(driving: Optional[AddSubcommands] = None, extra: Iterable[AddSubcomma
     if driving is not None:
         driving(sub)
     sub.add_parser("reread", help="承認の前の確認をやり直し、承認ゲートの待ちを出し直す").add_argument("machine_id")
+    # 受けるのは gate.entry
+    requirements_stage.add_parser(sub.add_parser(requirements_stage.ACTION, help="要求仕様書を記録と照らして worktree へ移す"))
     add_cwd(sub.choices.values())
     for add in extra:
         add(sub)

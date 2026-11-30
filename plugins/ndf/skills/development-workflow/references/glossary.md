@@ -211,7 +211,8 @@ flowchart TB
 | 実装計画 | `implementation-plan` が `issues/` に書く、実装の前の計画 | `issues/{feature-name}.md`（タスク ID があれば `issues/TASK-1234_<説明>.md`） | [implementation-plan](../../implementation-plan/SKILL.md) |
 | 確定仕様化 | 完了した実装計画を `docs/` の確定仕様へ書き直す工程 | `/ndf:plan-to-spec` | [plan-to-spec](../../plan-to-spec/SKILL.md) |
 | 用語集の設定 | プロジェクトの用語集の保存先・形式・チェックの対象を持つファイル。設計の工程を持つモードでは、これと用語集が揃うまで設計へ入らない | `.ndf/glossary.json` | [glossary-format.md](../../requirements-design/references/glossary-format.md) |
-| 仕様のコピー | 課題の本文（仕様の正）にある要求を、設計 Pull Request と一緒にコミットする `issues/` のファイル | `issues/issue-<番号>-requirements.md` | [requirements-design](../../requirements-design/SKILL.md) の手順 7 |
+| 要求仕様書 | Issue の報告をもとに今の姿と根本原因を調べ、要求と受け入れ条件を書く要求の正のファイル。Issue と 1 対 1 で、Issue の本文へは写さない | `issues/issue-<番号>-requirements.md`、`ndf records requirements show` | [requirements-design](../../requirements-design/SKILL.md) の手順 7 |
+| まとめ用の Issue | 同じ要求仕様書で扱う Issue が複数あるときに起票し、本文の 1 行目 `まとめ: #<番号> …` で元の Issue を結ぶ Issue。要求仕様書はこの Issue にだけ作る | `まとめ:` の行 | [requirements-design](../../requirements-design/SKILL.md) の手順 7a |
 | 振り返り | 進め方で変えることを記録し、起票の取りこぼしを拾う工程 | `/ndf:retrospective` | [retrospective](../../retrospective/SKILL.md) |
 
 ## 語を足すときの規則

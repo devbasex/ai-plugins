@@ -11,12 +11,15 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any, NamedTuple
 
-from ndf import identity
+from ndf import contracts, identity
 
 # リリース記録のマーカー
 RECORD_MARK = f"<!-- {identity.FIXED_WORDS['workflow_namespace']}:release-record -->"
 # 実環境の確認で反映を確かめた届け先の `confirmation` の値（この届け先だけが `evidence` を持つ）
 OBSERVED = "observed"
+# 対応の記録の形を持つスキーマ（#4735。型と選び方は `ndf.domains.release.acceptance_record_decide`）と、リリース記録の JSON の対応の記録のキー
+ACCEPTANCE_SCHEMA_FILE = contracts.schema_path("release-verification")
+(ACCEPTANCE_KEY,) = contracts.schema_enum(ACCEPTANCE_SCHEMA_FILE, "/$defs/acceptance_key")
 # 本文の JSON のコードブロック（マーカーの後の最初のもの）
 _JSON_BLOCK = re.compile(r"^```json\n(?P<body>.*?)\n```$", re.MULTILINE | re.DOTALL)
 
@@ -42,7 +45,8 @@ class Evidence(NamedTuple):
 class Record(NamedTuple):
     """リリース記録 1 件。`included` は含めた PR の番号（小さい順）。`unit` は単位が 2 つ以上のリリースの単位の名前（1 つなら None）。
 
-    `commit` 以降はバージョン番号を持たないリポジトリの記録だけが持つ（#4580。モジュールの説明の表の後）。"""
+    `commit` から `evidence` まではバージョン番号を持たないリポジトリの記録だけが持つ（#4580。モジュールの説明の表の後）。
+    `acceptance` は記録の PR の記録だけが持つ対応の記録の JSON（#4735。`acceptance_record_decide`）。"""
 
     version: str
     release: int
@@ -54,6 +58,7 @@ class Record(NamedTuple):
     push: Push | None = None
     confirmation: Mapping[str, str] | None = None
     evidence: Mapping[str, Evidence] | None = None
+    acceptance: Mapping[str, Any] | None = None
 
     def as_json(self) -> dict[str, Any]:
         got: dict[str, Any] = {"version": self.version, "release": self.release, "included": list(self.included)}
@@ -69,6 +74,8 @@ class Record(NamedTuple):
                 got["push"] = self.push._asdict()
             if self.evidence is not None:
                 got["evidence"] = {name: e._asdict() for name, e in self.evidence.items()}
+        if self.acceptance is not None:
+            got[ACCEPTANCE_KEY] = dict(self.acceptance)
         return got
 
 
@@ -172,7 +179,10 @@ def parse_record_json(got: Mapping[str, Any]) -> Record | None:
         return None
     if unit is not None and (not isinstance(unit, str) or not unit):
         return None
-    made = Record(version, release, included, unit)
+    acceptance = got[ACCEPTANCE_KEY] if ACCEPTANCE_KEY in got else None
+    if acceptance is not None and not isinstance(acceptance, dict):
+        return None
+    made = Record(version, release, included, unit, acceptance=acceptance)
     if "commit" in got or "targets" in got:
         return _unversioned_of(got, made)
     return made

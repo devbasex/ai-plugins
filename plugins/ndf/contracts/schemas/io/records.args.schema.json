@@ -53,6 +53,10 @@
           "type": "string",
           "description": "release-steps records --version の出力（結果 JSON）を保存したファイル。届け先ごとに判定する"
         },
+        "--skipped-deploy": {
+          "type": "string",
+          "description": "デプロイを飛ばした実行のステートマシンの ID（--verification と一緒に必須。記録の state_machine と同じ値）"
+        },
         "--require": {
           "type": "boolean",
           "description": "記録が無ければ閉じない"
@@ -61,6 +65,55 @@
       "required": [
         "subcommand",
         "issue"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "close-release",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--pr": {
+          "type": "integer",
+          "description": "記録の PR（リリース記録と対応の記録を持つ PR）の番号"
+        },
+        "--version": {
+          "type": "string",
+          "description": "閉じるリリースの値（リリース記録の version）。渡した値の記録だけから代表とテストの記録を選ぶ"
+        },
+        "--release": {
+          "type": "integer",
+          "description": "本番の PR の番号。渡すとその本番の PR の記録だけから選ぶ"
+        },
+        "--unit": {
+          "type": "string",
+          "description": "リリースの単位の名前（単位が 2 つ以上のリリース）。渡すとその単位の記録だけから選ぶ"
+        },
+        "--stage": {
+          "type": "string",
+          "enum": [
+            "デプロイ",
+            "リリース後テスト",
+            "振り返り"
+          ],
+          "description": "最終工程（閉じる条件 3 の記録の求め方が決まる）"
+        },
+        "--require": {
+          "type": "boolean",
+          "description": "リリース後テストの記録が無ければ閉じない"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--pr",
+        "--version",
+        "--stage"
       ]
     },
     {
@@ -447,6 +500,133 @@
       "required": [
         "subcommand",
         "--file"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "requirements pr-body",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--issue": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "PR の対象の Issue の番号（繰り返せる。無ければ本文を変えない）"
+        },
+        "--mode": {
+          "type": "string",
+          "default": "",
+          "description": "工程の入力のモード（legacy-refactor なら本文を変えない。空は要求仕様書を求める）"
+        },
+        "--branch": {
+          "type": "string",
+          "description": "PR の head にするブランチ"
+        },
+        "--remote": {
+          "type": "string",
+          "description": "head を照会し、リンクのリポジトリにする git のリモートの名前"
+        },
+        "--out": {
+          "type": "string",
+          "description": "置き換える PR の本文のファイル"
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "-- の後に、本文を作った後に置き換わるコマンド",
+          "x-ndf-positional": true
+        }
+      },
+      "required": [
+        "subcommand",
+        "--branch",
+        "--remote",
+        "--out"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "requirements show",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--issue": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "要求仕様書を読む Issue の番号（繰り返せる）"
+        },
+        "--ref": {
+          "type": "string",
+          "description": "そのコミットかブランチのツリーだけを読む"
+        },
+        "--release": {
+          "type": "integer",
+          "description": "リリース記録の PR。その対応の記録が指す本番へ入れた内容を読む（--version と一緒に）"
+        },
+        "--version": {
+          "type": "string",
+          "description": "--release のリリース記録の値"
+        },
+        "--unit": {
+          "type": "string",
+          "description": "--release のリリースの単位の名前（単位が 2 つ以上のときだけ）"
+        },
+        "--base": {
+          "type": "string",
+          "description": "起点のベースブランチ（既定は設定のスプリントの PR のマージ先）"
+        },
+        "--out": {
+          "type": "string",
+          "description": "要求仕様書の本文の出力先ディレクトリ。本文は元と同じファイル名で保存し、出力ファイルの権限を 0600 にする"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--issue"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "requirements stamp",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--plan": {
+          "type": "string",
+          "description": "条件一覧のハッシュ値の行を書く実装計画（作業場所の issues/ の issue-<番号>-plan.md）"
+        },
+        "--base": {
+          "type": "string",
+          "description": "起点のベースブランチ（既定は設定のスプリントの PR のマージ先）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--plan"
       ]
     },
     {

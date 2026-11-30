@@ -16,7 +16,7 @@ from typing import Any, Optional
 
 from ndf.contracts import result
 from ndf.contracts.worker_kinds import DELIVERY, PRODUCT_VERSION, Recorded, recorded_of
-from ndf.progress import invoke, model, stages, store
+from ndf.progress import invoke, model, requirements_stage, stages, store
 from ndf.progress.records import failure_summary
 
 ACTOR = invoke.ACTOR
@@ -52,6 +52,8 @@ DEFINITION_MIGRATED = _event_kind("definition_migrated")
 # 読んだ記録の PR。`NO_RELEASE` は、それで無効にした工程の事象の `cause` でもある（このデプロイを開き直すと有効に戻す）
 NO_RELEASE, NO_RELEASE_REASON = "no_release", "no_release_reason"
 AFTER_RELEASE, RECORD_PR = model.AFTER_RELEASE, "record_pr"
+# 文脈のリリースの PR の番号のキー（承認ゲートの回答が書き、手で終えるデプロイの工程の確かめが読む）
+RELEASE_PR = "release_pr"
 # 出したリリースのリクエストの記録（ステートマシン全体の事象。`gate.requests`）
 REQUEST_ISSUED = _event_kind("request_issued")
 # 工程を無効にする事象の種類
@@ -109,6 +111,13 @@ class View:
     def context(self) -> dict[str, Any]:
         """スプリントの文脈。作成の時点の値に、工程が書いた出力（`outputs_recorded`）を順に重ねる。"""
         return stages.compose_context(self.doc["context"], stages.recorded_outputs(self.events, self.rev))
+
+    def input_context(self) -> dict[str, Any]:
+        """工程の入力を解く文脈。`run`（実行を指す値）を持たない旧いステートマシンは、ID から導いた値を足す
+        （`requirements_stage.context_run`。工程の任意の入力 `run` が、単位ごとの確認とスプリント PR の前の全件の確認で同じ
+        値になる。#4735）。"""
+        found = self.context()
+        return {**found, requirements_stage.RUN: requirements_stage.context_run(found, self.machine_id)}
 
     def stage_events(self, stage: str) -> list[model.Event]:
         """工程のすべての改訂の事象（開き直しや改訂で消えない記録を読む）。"""
