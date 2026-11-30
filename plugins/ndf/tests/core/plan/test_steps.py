@@ -141,8 +141,12 @@ def test_outcome_of_picks_the_merge_of_the_result(metrics, merge):
     assert steps.outcome_of(_step(), 0, "")["merge"] is None
 
 
-def test_a_merge_step_skipped_by_its_probe_is_already_merged(tmp_path):
-    """済んだかの確かめ（probe）で飛ばしたマージは、マージ済みを確かめた経路なので `already` を持つ。ほかのステップは持たない。"""
+def test_a_merge_step_skipped_by_its_probe_is_already_merged(tmp_path, monkeypatch):
+    """済んだかの確かめ（probe）で飛ばしたマージは、マージ済みを確かめた経路なので `already` を持つ。ほかのステップは持たない。
+
+    子は起動せず、probe の `subprocess.run` を「済んでいた」（終了コード 0・出力なし）の結果に差し替える。
+    """
+    monkeypatch.setattr(steps.subprocess, "run", lambda args, **kwargs: steps.subprocess.CompletedProcess(args, 0, stdout="", stderr=""))
     merge = _ctx(tmp_path, run=["ndf", "ci", "merge", "--branch", "b"], probe=["true"])
     assert steps.run(merge, merge.plan.steps[0])["merge"] == "already"
     push = _ctx(tmp_path, run=["git", "push"], probe=["true"])
