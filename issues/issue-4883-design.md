@@ -215,7 +215,7 @@ python3 scripts/check-required-checks.py --repo devbasex/ai-plugins --branch mai
 
 | 箇所 | 扱い |
 | --- | --- |
-| 実装の単位（実装を PR に分ける単位）ごとに PR を出すと、ジョブを消した後の単位の PR が、`.ndf/project.json` に残る `markdown-link-check` を待つ恐れがある | ジョブの削除と `.ndf/project.json` の書き換えは同じ実装の単位にする |
+| 実装の単位（実装を PR に分ける単位）ごとに PR を出すと、ジョブを消した後の単位の PR が、`.ndf/project.json` に残る `markdown-link-check` を待つ恐れがある | 単位の PR が待つチェックは実装の開始時に固定される。開始前に `workflow.unit_required_checks` へ `markdown-link-check` を除いた一覧を宣言し、ジョブを消す単位で削る（実装計画の「実装の開始前の準備」） |
 | スクリプトを消した後に、`plugins/ndf/skills/` に名前が残ると旧い呼び出しの検査が落ちる | `AUTHORING.md` を同じ単位で直す |
 | `test_check_required_checks.py` は、実物の workflow と固定の必須の一覧を突き合わせる | ジョブの削除と同じ単位で一覧を直す |
 | 同じファイルを触る開いている PR | 2026-11-30 に開いている PR の変更ファイルを、検査・workflow・`.ndf/project.json`・4 つの Skill で絞った。当たりは PR 4548 の `quality-gates/references/design-match.md` だけで、この設計は触らない。後から対象に足した `development-workflow/references/workflow-modes.md` を変える開いている PR は、同じ日に調べて 0 件だった |

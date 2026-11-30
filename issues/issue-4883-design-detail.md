@@ -228,12 +228,13 @@ run python3 "$ROOT_DIR/scripts/check-legacy-script-calls.py" --root "$ROOT_DIR"
 
 満たす決定: 決定 1、受け入れ条件 11・12
 
-次の 3 か所を削る。ジョブの削除と同じ実装の単位（実装を PR に分ける単位）にする（設計書の「影響と危険」）。
+次の表の項目を削る。ジョブの削除と同じ実装の単位（実装を PR に分ける単位）にする（設計書の「影響と危険」）。
 
 | キー | 削るもの |
 | --- | --- |
 | `test.suites` | `name` が `markdown-link-check` の項目 |
 | `ci.required_checks` | `markdown-link-check` |
+| `workflow.unit_required_checks` | キーごと（実装の開始前にこのスプリントのためだけに足す。実装計画の「実装の開始前の準備」） |
 | `docs.tested` | `docs/specifications/doc-consistency-checks.md` と `test_check_markdown_links.py` を組にした項目 |
 
 `docs/specifications/doc-consistency-checks.md` を名指すテストは、削る `test_check_markdown_links.py` だけである。そのため組ごと削る（2026-11-30 に `git grep -n doc-consistency-checks -- '*.py'` で確かめた）。
