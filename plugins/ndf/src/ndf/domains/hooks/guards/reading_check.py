@@ -103,7 +103,9 @@ def denial(kind: str, words: Sequence[str]) -> str:
 
 def kind_of(source: Optional[str]) -> Optional[str]:
     """質問の区分（`ndf-gate:` か `ndf-ask:`）。区分の無い質問は None。"""
-    return next((k for k, _ in _KINDS if source is not None and source.startswith(k)), None)
+    if source is None:
+        return None
+    return next((k for k, _ in _KINDS if source.startswith(k)), None)
 
 
 def _checks_path(env: Mapping[str, str], state_dir: Path) -> Path:
