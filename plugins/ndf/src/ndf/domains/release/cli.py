@@ -120,8 +120,10 @@ def _target(args: argparse.Namespace, remote: str) -> assemble.Target:
 
 
 def cmd_assemble(args: argparse.Namespace) -> dict:
+    # 設定の誤りは、GitHub の認証より先に返す
+    strategy = _strategy(args)
     remote = _remote_name(args)
-    return assembled(assemble.assemble(Path(args.root), _hub(args, remote), _target(args, remote), _strategy(args)))
+    return assembled(assemble.assemble(Path(args.root), _hub(args, remote), _target(args, remote), strategy))
 
 
 def assembled(built: assemble.Built) -> dict:

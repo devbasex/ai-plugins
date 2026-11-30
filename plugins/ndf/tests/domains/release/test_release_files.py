@@ -794,11 +794,10 @@ def test_ndf_settings_parse_reads_every_key(tmp_path: Path) -> None:
         "steps": [{"name": "a", "stage": "verify", "command": ["echo", "{version}"], "writes": ["x"], "timeout_seconds": 5}],
         "undistributed": ["docs/"],
         "bump_undistributed": True,
-        "changelog": "docs/CL.md",
     }
     write_json(decl_mod.path_of(tmp_path), raw)
     got = decl_mod.load(tmp_path)
-    assert got == decl_mod.NdfSettings((decl_mod.Step("a", "verify", ("echo", "{version}"), ("x",), 5.0),), ("docs/",), True, "docs/CL.md")
+    assert got == decl_mod.NdfSettings((decl_mod.Step("a", "verify", ("echo", "{version}"), ("x",), 5.0),), ("docs/",), True)
     assert got.raw == raw
     write_json(decl_mod.path_of(tmp_path), {"version": 1, "undistributed": []})
     assert decl_mod.load(tmp_path) == decl_mod.NdfSettings(undistributed=())
@@ -821,9 +820,8 @@ def test_ndf_settings_parse_accepts_bool_timeout_as_number(tmp_path: Path) -> No
         ({}, "設定の version が 1 でない: None"),
         ({"version": "1"}, "設定の version が 1 でない: '1'"),
         ({"version": 1, "steps": {}}, "steps は配列"),
-        ({"version": 1, "bump_undistributed": "yes"}, "bump_undistributed は真偽、changelog は文字列"),
-        ({"version": 1, "bump_undistributed": None}, "bump_undistributed は真偽、changelog は文字列"),
-        ({"version": 1, "changelog": 3}, "bump_undistributed は真偽、changelog は文字列"),
+        ({"version": 1, "bump_undistributed": "yes"}, "bump_undistributed は真偽"),
+        ({"version": 1, "bump_undistributed": None}, "bump_undistributed は真偽"),
         ({"version": 1, "undistributed": "x"}, "undistributed は文字列の配列"),
         ({"version": 1, "steps": [1]}, "steps の行がオブジェクトでない: 1"),
         (
@@ -867,7 +865,7 @@ def test_release_steps_args_table_matches_handlers() -> None:
 
 
 def test_name_formats_current_behavior() -> None:
-    """現状固定（I-021）: 名前の書式の作る側と読み戻す側。タグと見出しは基底のバージョン（接尾辞を落とす）で作り、
+    """現状固定（I-021）: 名前の書式の作る側と読み戻す側。タグは基底のバージョン（接尾辞を落とす）で作り、
     リリースブランチは接尾辞もビルドのメタデータも残す。リリースブランチの `{plugin}` は空で埋め、`{version}` の無い書式は読み戻さない。"""
     default = names_decide.NameFormats(None)
     assert default.branch_of("1.2.3-dev.4") == "release/v1.2.3-dev.4" and default.branch_of("1.2.3+b.1") == "release/v1.2.3+b.1"
@@ -877,18 +875,12 @@ def test_name_formats_current_behavior() -> None:
     assert not default.is_release_branch("release/v01.2.3")
     with pytest.raises(names_decide.FormatMismatch, match=r"リリースブランチ（release/v\{version\}）でない: 'release/v1.2'"):
         default.version_of_branch("release/v1.2")
-    assert default.heading_of("kit", "1.2.3-dev.4", "2026-11-17") == "## [kit 1.2.3] - 2026-11-17"
-    assert default.heading_pattern("kit", "1.2.3-dev.4").fullmatch("## [kit 1.2.3] - 2026-11-17")
 
-    custom = names_decide.NameFormats(
-        "{plugin}/v{version}/{version}", branch="{plugin}rel/{version}", changelog_heading="### {plugin} v{version} ({date})"
-    )
+    custom = names_decide.NameFormats("{plugin}/v{version}/{version}", branch="{plugin}rel/{version}")
     assert custom.tag_of("a.b", "1.2.3-dev.4") == "a.b/v1.2.3/1.2.3"
     assert custom.version_of_tag("a.b", "a.b/v1.2.3/1.2.3") == "1.2.3" and custom.version_of_tag("a.b", "a.b/v1.2.3/1.2.4") is None
     assert custom.branch_of("1.2.3") == "rel/1.2.3" and custom.version_of_branch("rel/1.2.3") == "1.2.3"
     assert not custom.is_release_branch("a.brel/1.2.3")
-    assert custom.heading_of("a.b", "1.2.3-dev.4", "2026-11-17") == "### a.b v1.2.3 (2026-11-17)"
-    assert custom.heading_pattern("a.b", "1.2.3-dev.4").fullmatch("### a.b v1.2.3 (2026-11-17)")
 
     fixed = names_decide.NameFormats("latest", branch="release")
     assert fixed.tag_of("app", "1.2.3") == "latest" and fixed.version_of_tag("app", "latest") is None

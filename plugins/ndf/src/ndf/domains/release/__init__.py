@@ -9,9 +9,9 @@
 
 | 段階 | モジュール |
 | --- | --- |
-| 設定から選ぶ | `forms_decide`（リリースの形の表）・`names_decide`（タグ・リリースブランチ・CHANGELOG の見出しの書式）・`since_decide`（範囲の起点と終点） |
+| 設定から選ぶ | `forms_decide`（リリースの形の表）・`names_decide`（タグ・リリースブランチの書式）・`since_decide`（範囲の起点と終点） |
 | 材料を集める | `version_store`（バージョンの保存先のアダプター）・`plugins`（マーケットプレイスとプラグインの定義）・`ndf_settings`（設定と設定の手順）・`units`（`release_branch` のスプリントを集める）・`gather` |
-| 組み立て | `assemble`（版上げ・CHANGELOG・設定の手順・PR） |
+| 組み立て | `assemble`（版上げ・変更点・設定の手順・PR） |
 | 提示と承認 | `materials_decide`（承認資料）・`approval_decide`（証跡の判定）・`trail`（証跡の読み書き） |
 | マージ | `land`（証跡の後のマージとベースブランチへ戻す PR）・`cleanup`（worktree のクリーンアップ） |
 | リリース記録 | `record_decide`（記録の本文と読み方）・`record`（含めた PR の各々へ書く・同じ PR へリリース後テストの記録を書く） |

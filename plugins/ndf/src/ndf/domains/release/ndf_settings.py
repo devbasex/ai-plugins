@@ -1,14 +1,14 @@
 """リリースの設定（`.ndf/release.json`）を読み、設定の手順を流す。
 
 保存先と名前は事実の表（`ndf-files` の `release` と `locations` の `ndf`）から引き、写さない。設定が無ければ
-既定の値（手順なし・テストをリリース対象に数えない・CHANGELOG は根の `CHANGELOG.md`）で進める。
+既定の値（手順なし・テストをリリース対象に数えない）で進める。無くした項目が残る設定では止まり、位置と
+`ndf settings migrate` を理由に出す（#4882）。
 
 | キー | 意味 | 既定 |
 | --- | --- | --- |
 | `steps` | リリースの段階で流すコマンド（`name`・`stage`・`command`・`writes`・`timeout_seconds`）。`command` の `{version}` は出すバージョンに置き換える | 無し |
 | `undistributed` | リリース対象に関わらないファイルの形（バージョンの単位の根からの gitignore の形）。テストのファイルの表から作る既定（`changes_decide.default_undistributed`）へ足す | 無し（既定だけ） |
 | `bump_undistributed` | リリース対象に関わらない変化だけのプラグインもバージョンを上げるか（#2217） | 偽 |
-| `changelog` | CHANGELOG のファイル（リポジトリの根から） | `CHANGELOG.md` |
 
 トークン消費の記録のような、リポジトリ固有のリリースの作業は設定の手順に書く（NDF は中身を知らない）。
 版数の保存先と版上げで書き換える追加のファイルは、ブランチ戦略の設定（`.ndf/project.json` の `branch_strategy` の
@@ -28,6 +28,7 @@ from ndf import contracts
 from ndf.adapters import github as github_mod
 from ndf.contracts import facts
 from ndf.domains.release import plugins as plugins_mod
+from ndf.domains.settings import renames
 
 # 環境変数で渡す git の設定の名前の頭（`GIT_CONFIG_COUNT`・`GIT_CONFIG_KEY_<n>`・`GIT_CONFIG_VALUE_<n>`・`GIT_CONFIG_PARAMETERS`）
 _GIT_CONFIG_ENV = "GIT_CONFIG_"
@@ -40,8 +41,6 @@ _STEP_SCHEMA = _SCHEMA["steps"]["items"]["properties"]
 STAGES = tuple(_STEP_SCHEMA["stage"]["enum"])
 # 手順の時間の既定（秒）
 DEFAULT_TIMEOUT = _STEP_SCHEMA["timeout_seconds"]["default"]
-# CHANGELOG のファイルの既定（リポジトリの根から）
-DEFAULT_CHANGELOG = _SCHEMA["changelog"]["default"]
 # 手順のコマンドで出すバージョンに置き換える語
 VERSION_PLACEHOLDER = "{version}"
 
@@ -69,19 +68,10 @@ class NdfSettings:
     # 既定（テストのファイルの表）へ足す形。既定はここに写さない（#3615 の決定 5）
     undistributed: tuple[str, ...] = ()
     bump_undistributed: bool = False
-    changelog: str = DEFAULT_CHANGELOG
     raw: dict = field(default_factory=dict, compare=False, repr=False)
 
     def for_stage(self, stage: str) -> list[Step]:
         return [s for s in self.steps if s.stage == stage]
-
-    def changelog_path(self, root: Path) -> Path:
-        """CHANGELOG の解決先。親ディレクトリ参照やシンボリックリンクでリポジトリの外を指せば `NdfSettingsError`
-        （判定は `plugins.inside` の 1 か所。外のファイルを書き換えず、外の中身を GitHub Release に載せない）。"""
-        try:
-            return plugins_mod.inside(root, self.changelog)
-        except plugins_mod.PluginsError as exc:
-            raise NdfSettingsError(f"changelog: {exc}") from None
 
 
 def path_of(root: Path) -> Path:
@@ -116,21 +106,22 @@ def _step(raw: object) -> Step:
     return Step(name, stage, tuple(command), writes, float(timeout))
 
 
-def _parse(raw: dict) -> NdfSettings:
+def _parse(raw: dict, root: Path) -> NdfSettings:
     if raw.get("version") != READABLE_VERSION:
         raise NdfSettingsError(f"設定の version が {READABLE_VERSION} でない: {raw.get('version')!r}")
+    removed = renames.legacy_detail("release", raw, root)
+    if removed:
+        raise NdfSettingsError(removed)
     steps = _value(raw, "steps", [])
     if not isinstance(steps, list):
         raise NdfSettingsError("steps は配列")
     flag = _value(raw, "bump_undistributed", False)
-    changelog = _value(raw, "changelog", NdfSettings.changelog)
-    if not isinstance(flag, bool) or not isinstance(changelog, str):
-        raise NdfSettingsError("bump_undistributed は真偽、changelog は文字列")
+    if not isinstance(flag, bool):
+        raise NdfSettingsError("bump_undistributed は真偽")
     return NdfSettings(
         tuple(_step(s) for s in steps),
         _strings(raw, "undistributed", ()),
         flag,
-        changelog,
         raw,
     )
 
@@ -146,7 +137,7 @@ def load(root: Path) -> NdfSettings:
         raise NdfSettingsError(f"{path} を読めない: {exc}") from None
     if not isinstance(raw, dict):
         raise NdfSettingsError(f"{path} が JSON のオブジェクトでない")
-    return _parse(raw)
+    return _parse(raw, root)
 
 
 def step_env(environ: Mapping[str, str]) -> dict[str, str]:
