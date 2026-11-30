@@ -41,19 +41,22 @@ def wants_self_review(record: dict[str, Any]) -> bool:
     return bool(record.get(rd.LAST)) and not record.get(rd.CRITICAL_KEY)
 
 
+def _round_fixes(record: dict[str, Any]) -> list[Any]:
+    """このラウンドの修正の並び（指摘の修正、テストの修正の順）。指摘の修正の記録が無ければ先頭は None。"""
+    return [record.get("fix"), *store.list_of(record, TEST_FIXES)]
+
+
 def _self_review(record: dict[str, Any]) -> Optional[str]:
     """このラウンドの自己レビュー（最後の修正のもの）。修正のどれか 1 つに無ければ None。指摘の修正の自己レビューでは後のテストの
     修正の差分を、テストの修正の自己レビューでは前の指摘の修正の差分を読んだことにならない（不変条件 I4）。"""
-    fixes = [record.get("fix"), *store.list_of(record, TEST_FIXES)]
-    found = [f.get(fixer.SELF_REVIEW) if isinstance(f, dict) else None for f in fixes if f is not None]
+    found = [f.get(fixer.SELF_REVIEW) if isinstance(f, dict) else None for f in _round_fixes(record) if f is not None]
     return found[-1] if found and all(isinstance(text, str) for text in found) else None
 
 
 def _rebased(record: dict[str, Any]) -> bool:
     """このラウンドの修正（指摘・テスト）の送信のどれかが origin の先頭へ載せ直したか。下に入った origin のコミットは相手役も
     修正担当の自己レビューも読んでいない。"""
-    fixes = [record.get("fix"), *store.list_of(record, TEST_FIXES)]
-    return any(isinstance(f, dict) and bool(f.get(fixer.REBASED)) for f in fixes)
+    return any(isinstance(f, dict) and bool(f.get(fixer.REBASED)) for f in _round_fixes(record))
 
 
 def _sign_off(run: Any, record: dict[str, Any]) -> bool:
