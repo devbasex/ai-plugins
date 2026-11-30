@@ -1,0 +1,422 @@
+# リリース: 変更点を版上げの PR の本文に機械で組み、GitHub Release で届ける（#4882）
+
+これまで NDF はバージョンごとの利用者向けの変化と移行の手順を `CHANGELOG.md` に書き足し、AI が版上げのたびに各 PR の本文から手で組み直していたため、ファイルが 1 週間で 700 行増え、組み直しの作業と誤りも生んでいた。この設計では、版上げの PR を組み立てるときに NDF が含む PR の本文から単位（プラグイン）ごとの変更点を機械で組んで版上げの PR の本文に載せ、公開の処理がその変更点を GitHub Release の本文へコピーするようにする。あわせてこの設計では、承認の後に本文の変更点が変われば承認を数え直し、CHANGELOG を読み書きするコードと設定の項目と、このリポジトリの CHANGELOG を無くす。採らなかった案は「決定の記録」に、外部の製品とツールの調査は末尾の「外部の調査」にある。
+
+## 今の姿
+
+何が起きたか・目的・受け入れ条件は要求仕様（[issue-4882-requirements.md](./issue-4882-requirements.md)、正は #4882 の本文）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+
+次の図は、2026-11-30（`ndf` 11.0.58）までの変更点の流れである。太い枠の 3 つが、この設計で変える箇所である。
+
+```mermaid
+graph TD
+    A[実装の PR の本文<br/>利用者向けの変化・移行の手順] --> B[組み立て assemble<br/>CHANGELOG に題名だけ書く]
+    B --> C[AI が手で本文を組み直し<br/>CHANGELOG へコミット]
+    C --> D[承認資料の提示と承認<br/>HEAD のコミットに対して]
+    D --> E[公開 publish<br/>CHANGELOG のセクションを読む]
+    E --> F[GitHub Release]
+    style B stroke-width:4px
+    style C stroke-width:4px
+    style E stroke-width:4px
+```
+
+設計に要る今の構造は次のとおりである（`plugins/ndf/src/ndf/domains/release/` の下）。
+
+| 箇所 | 今の振る舞い |
+| --- | --- |
+| 組み立て（`assemble.py` の `_write`） | 本番のバージョンで `CHANGELOG.md` があれば、単位ごとに見出しと含む PR の題名の行を書く。書いてよいパスに CHANGELOG を足す |
+| CHANGELOG の部品（`changelog_decide.py`） | セクションを組む・差し込む・読み出す。組み立てと公開だけが呼ぶ |
+| 含む PR の取得（`gather.pull_facts`） | GraphQL で題と CI の結論だけを読む。本文は読まない |
+| 承認資料（`materials_decide.render`） | 「利用者向けの変化」は、リリース対象のファイルの件数だけを出す（PR の本文を読まない。不具合 #2601「承認資料の『配布物の変化なし』が、配布されるファイルの変化を見ずに PR 本文の『利用者向けの変化: 無し』だけで付く」 https://github.com/devbasex/ai-plugins/issues/2601 の直し） |
+| 承認の証跡（`trail.py`・`approval_decide.py`） | 提示は「提示したコミット」と資料の SHA-256 を、回答は「承認したコミット」を持つ。判定は PR の今の HEAD に当てた回答で決まり、本文の変化を見ない |
+| 公開（`tagging.py` の `_publish_at`） | 出したコミットの中身の CHANGELOG から、その単位とバージョンのセクションを読んで Release の本文にする。無ければ `<名前> v<バージョン>` の 1 行 |
+| 設定 | `.ndf/release.json` の `changelog`、`.ndf/project.json` の `branch_strategy.release.changelog_heading`、`.ndf/instructions.json` の `released.source: changelog` |
+| リリースのコミット | 件名 `Release: <単位> v<バージョン>` と、行 `Ndf-Included-Pulls: #…`（単位が 2 つ以上なら単位ごとの行 `Ndf-Unit-Pulls: <単位> <バージョン> #…` も）を持つ |
+
+PR とバージョンの対応づけ（`scripts/lib/release_map.py`）は、CHANGELOG のセクションの `#番号` を第 1 の手がかりにしている。
+
+## 文脈と制約
+
+- 承認は PR の HEAD のコミットに対して数える。本文を書き換えても HEAD は動かないので、変更点を本文へ移すと、今の判定のままでは承認の後の書き換えを見落とす
+- GitHub の PR の本文は 65,536 文字まで、Release の本文は 125,000 文字までである（外部の調査の STD2・STD3）。承認資料と変更点を合わせた本文は前者に収める
+- 公開の処理は本番ブランチへの push で workflow が打ち、打ち直してよい（足りないものだけを作る）。既にあるタグと Release は変えない（P3）
+- バージョンの単位ごとに範囲の起点が違う。範囲の終点まで本番ブランチへ入った PR はすべての単位の範囲に入りうる
+- 普及のフェーズの前なので、無くす設定の項目を読み続ける後方互換は持たない（要求の前提 2）。移行は `ndf settings migrate` で行う
+- 版上げの PR は workflow の権限（`NDF_RELEASE_TOKEN`）で作られる。本文の書き換えには、その PR に書き込める権限が要る
+- 不具合 #2601 の直しを保つ。「利用者向けの変化なし」はリリース対象のファイルの変化だけで決め、PR の本文の文では決めない
+
+## 解き方の全体像
+
+```mermaid
+graph TD
+    A[実装の PR の本文] --> B[組み立て assemble<br/>単位ごとに変更点を組む]
+    B --> C[版上げの PR の本文<br/>承認資料と変更点]
+    G[組み直し notes] -->|本文の変更点を<br/>置き換える| C
+    C --> D[承認の証跡<br/>変更点の SHA-256 も持つ]
+    D --> E[公開 publish<br/>本文から単位の変更点を読む]
+    E --> F[GitHub Release]
+```
+
+この設計では、実装を終えた後に次の形にする。
+
+- 組み立てが含む PR の本文を読み、単位ごとの変更点を版上げの PR の本文にマーカーで囲んで載せる。`CHANGELOG.md` は読みも書きもしない
+- 承認の前に含む PR の本文を直したら、新しいサブコマンド `ndf release-steps notes --pr <版上げの PR>` で、PR を閉じずに変更点だけを組み直す
+- 提示と回答は、本文の変更点の SHA-256 を証跡に書く。判定は、承認したときの変更点が今の本文の変更点と同じときだけ承認を数える
+- 公開は、出したコミットで本番へ入った版上げの PR の本文から、その単位の変更点を読んで Release の本文にする。PR を読めなければ Release を作らずに止まる
+- このリポジトリでは `CHANGELOG.md` と `docs/changelog/before-ndf-v10.md` を消し、README は GitHub Releases の一覧を指す。PR とバージョンの対応づけは、リリースのコミットの行から読む
+
+## ドメインモデル
+
+### コンテキスト
+
+| コンテキスト | 何の語が 1 つの意味に決まるか |
+| --- | --- |
+| リリース（`ndf-release`） | 版上げの PR・変更点・含む PR・承認の証跡・GitHub Release |
+
+コンテキストは 1 つで、ほかのコンテキストとの関係は変わらない。
+
+### 集約
+
+| 集約 | オーナー（書き換えてよいもの） | 根 | エンティティ | 値オブジェクト |
+| --- | --- | --- | --- | --- |
+| 変更点 | 組み立て（`assemble`）と組み直し（`notes`） | 版上げの PR の本文の、単位 1 つ分の変更点のブロック | — | 単位とバージョン・含む PR の番号の並び・利用者向けの変化の箇条・移行の手順の箇条 |
+| 承認の証跡 | 提示（`present`）と回答（`answer`） | 証跡のコメント | — | 承認したコミット・資料の SHA-256・変更点の SHA-256 |
+| GitHub Release | 公開（`publish`） | Release | — | タグ・題・本文 |
+
+変更点は版上げの PR の本文の中にだけ持つ。ほかの保存先（承認資料のコピー・Release）は、この本文から作る。
+
+### 不変条件
+
+| # | 集約 | 条件 | 破れたときの扱い |
+| --- | --- | --- | --- |
+| I1 | 変更点 | 単位の変更点は、その単位のブロックに並べた番号の PR の本文だけから組む。組んだ後に人や AI の編集を挟まない | 組み直しで本文から作り直す |
+| I2 | 変更点 | 含む PR の本文を 1 件でも取得できないとき、または組んだ本文が PR の本文の上限を超えるときは、版上げの PR を作らず、組み直しなら本文を書き換えない | 失敗として理由を返す |
+| I3 | 承認の証跡 | 承認は、回答したときの変更点の SHA-256 が今の本文の変更点の SHA-256 と一致するときだけ数える | 判定を `stale` にし、提示し直させる |
+| I4 | GitHub Release | Release の本文は、その単位のブロックの中身から作り、ほかの単位の箇条を含まない。版上げの PR を読めなければ Release を作らない | 公開を止め、打ち直しで作る |
+| I5 | GitHub Release | 既にある Release は変えない | 作らずに `exists` を返す（今の振る舞い） |
+| I6 | 変更点 | NDF は `CHANGELOG.md` を読まず、書かない | — |
+
+### ドメインイベント
+
+| # | イベント | 発生元 | 受け手 |
+| --- | --- | --- | --- |
+| E1 | 版上げの PR を組み立てた | 組み立て（workflow） | 承認資料の提示 |
+| E2 | 版上げの PR の本文に変更点を載せた | 組み立て | 提示・回答・公開 |
+| E3 | 変更点を直して組み直した | 組み直し（会話のセッション） | 承認の判定（`approval-check` が本文の編集で起動する） |
+| E4 | リリースを承認した | 回答 | マージ |
+| E5 | GitHub Release を公開した | 公開（workflow） | 利用者 |
+
+## 構成要素
+
+| 要素 | 責務 |
+| --- | --- |
+| 変更点の部品（新設 `notes_decide.py`） | 実装の PR の本文からセクションを取り出し、単位ごとのブロックを組む・本文から読み戻す・置き換える・SHA-256 を求める。置き換える箇条を当てる。純粋な関数 |
+| 含む PR の取得（`gather.py`） | 題と CI に加えて本文を読む。範囲の PR ごとに、その PR のコミットが変えたファイルを git から読む |
+| 組み立て（`assemble.py`） | CHANGELOG を書かず、単位ごとのブロックを本文に載せる。本文の長さを push の前に確かめる |
+| 承認資料（`materials_decide.py`） | 「利用者向けの変化」に、ファイルの件数に続けて単位ごとのブロックと、どの単位にも載らない PR を出す |
+| 組み直し（新設 `notes.py` とサブコマンド `notes`） | 本文のブロックの番号から PR の本文を読み直し、ブロックだけを置き換える |
+| 承認の証跡（`trail.py`・`approval_decide.py`） | 提示と回答に変更点の SHA-256 の行を書き、判定で今の本文と比べる |
+| 公開（`tagging.py`） | 出したコミットで本番へ入った PR の本文から、その単位のブロックを Release の本文にする |
+| 設定（`ndf_settings.py`・`names_decide.py`・スキーマ・改名表・`ndf settings migrate`） | CHANGELOG の項目を無くし、残っていれば名前と移行のコマンドを示して止める。`migrate` が消す |
+| このリポジトリのスクリプト（`scripts/`） | PR とバージョンの対応づけと、トークン消費の記録の注記を、タグとリリースのコミットから作る |
+| 手順書・文書 | CHANGELOG の手順を消し、変更点と GitHub Release の案内へ置き換える |
+
+`changelog_decide.py` は消す。
+
+## 入出力のコントラクト
+
+### 版上げの PR の本文の変更点のブロック
+
+承認資料の「## 利用者向けの変化」のセクションに、単位ごとに次の形で置く。マーカーの名前空間（`ndf`）は `identity.FIXED_WORDS["workflow_namespace"]` から作る。
+
+```markdown
+## 利用者向けの変化
+- ndf: リリース対象のファイル 12 件
+- どの単位の変更点にも載らない PR: #4855
+
+### ndf 11.0.59
+<!-- ndf:release-notes ndf 11.0.59 #4820 #4899 -->
+#### 利用者向けの変化
+
+- 開発コンテナの再起動などで…（#4820）
+  - 実行中の計画へ `start` を打っても…
+- 並列の計画のオーガナイザーの仕事を…（#4899）
+
+#### 移行の手順
+
+- 前の版で作って動いている…（#4820）
+<!-- ndf:release-notes-end -->
+```
+
+| 項目 | 決まり |
+| --- | --- |
+| 開始のマーカー | `<!-- ndf:release-notes <単位> <バージョン> #<番号>… -->`。番号はその単位の変更点に載せた PR（小さい順）。0 件なら `none` |
+| 利用者向けの変化 | 番号の順に、各 PR の `## 利用者向けの変化` の箇条の 1 行目の末尾へ `（#番号）` を付ける。字下げした子の箇条は親の下に 1 階層の入れ子（`  - `）で残す。セクションが無い PR と、中身が「無し」「なし」だけの PR は `- <題名>（#番号）` の 1 行 |
+| 移行の手順 | 番号の順に、各 PR の `## 移行の手順` の箇条を `（#番号）` つきで並べる。「無し」「なし」だけの PR は載せない。0 件なら見出し `#### 移行の手順` を置かない |
+| 置き換える箇条 | 同じブロックの後の PR の `## 置き換える箇条` の `- #<前の PR>: <文>` と、前の PR の箇条の 1 行目を、末尾の `（#N…）` / `(#N…)` を外し空白の続きを 1 つにして比べ、一致した箇条（子の箇条を含む）を利用者向けの変化から外す。前の PR の移行の手順は外さない |
+| 変更点の SHA-256 | 本文の中のブロックを、開始から終わりのマーカーまで（両方を含む）出てくる順に改行でつないだ文字列の SHA-256。ブロックが無ければ空の文字列の SHA-256 |
+| 長さ | 組んだ本文全体が 65,536 文字を超えたら失敗にする（上限の宣言に足す。値は `contracts/limits/` が持つ） |
+
+### Release の本文
+
+ブロックの中身（マーカーを除く）の見出し `#### 利用者向けの変化`・`#### 移行の手順` を `## ` に直したもの。題は今と同じ `<単位> v<バージョン>`。
+
+| 公開するコミットの状態 | Release の本文 |
+| --- | --- |
+| そのコミットで本番へ入った PR があり、本文にその単位とバージョンのブロックがある | ブロックの中身 |
+| そのコミットで本番へ入った PR があり、ブロックが無い（手でバージョンを上げた PR） | `<単位> v<バージョン>` の 1 行 |
+| そのコミットで本番へ入った PR が無い（直接のコミット） | `<単位> v<バージョン>` の 1 行 |
+| PR の一覧か本文を GitHub から読めない（404 を除く誤り） | Release を作らずに `stopped`（`cause.kind: github`）。打ち直すと作る |
+
+「そのコミットで本番へ入った PR」は、今の `_released_by_branch` と同じ判定（マージのコミットが一致するマージ済みの PR、無ければ `strict` の squash で閉じて入れた PR）で探す。
+
+### サブコマンド `ndf release-steps notes`
+
+| 項目 | 内容 |
+| --- | --- |
+| 名前 | `ndf release-steps notes --pr <版上げの PR>` |
+| 入力 | 版上げの PR の番号（必須）。PR は開いていること |
+| 出力（成功） | `status: ok`。`outputs.changed`（本文を書き換えたか）・`outputs.notes_sha256`。`items` に単位ごとの `{"kind": "unit", "name", "version", "pulls"}` |
+| 失敗の形 | ブロックが無い・PR が閉じている → `stopped`（`precondition`）。含む PR の本文を読めない → `stopped`（`github`）。上限を超える → `stopped`（`limit`）。どの失敗でも本文を書き換えない |
+| 互換性 | 新設。既存の呼び出しは無い |
+
+承認の後に打つと、判定は `stale` になる（I3）。手順書は「提示の前に打つ。打ったら承認資料を本文から作り直して提示し直す」と書く。
+
+### 承認の証跡の行
+
+| コメント | 足す行 |
+| --- | --- |
+| 提示（`present`） | `提示した変更点: <64 桁>`（提示したときの本文の変更点の SHA-256） |
+| 回答（`answer`） | `承認した変更点: <64 桁>`（回答したときの本文の変更点の SHA-256）。利用者の回答は、最新の提示の値と今の本文の値が違えば書かずに止まる |
+
+判定（`approval_decide.judge`）は、今の本文の変更点の SHA-256 を受け取り、行の値が一致しない承認を数えない。行を持たない証跡は、今の本文にブロックが無いときだけ一致と数える（11.0.58 までに組んだ版上げの PR）。
+
+### 設定
+
+| ファイル | 無くす項目 | `ndf settings migrate` の操作 |
+| --- | --- | --- |
+| `.ndf/release.json` | `changelog` | 項目を消す |
+| `.ndf/project.json` | `branch_strategy.release.changelog_heading` | 項目を消す |
+| `.ndf/instructions.json` | `released.source` の値 `changelog` と `released.path` | `source` が `changelog` の `released` を丸ごと消す（見出しの式はタグに使えないため） |
+
+改名表（`contracts/data/ndf-settings-renames.json`）に、同じファイルの中で消す行（列 `new` が `null`・`new_file` を持たない）を足す。消す条件の値を持つ行は、列 `when`（JSON Pointer → 値）で表す。設定を読む側は、旧いキーと同じ関数（`renames.legacy_detail`）で、残った項目の名前と `ndf settings migrate --root <根>` の打ち方を示して止まる。
+
+### 実装の PR の本文の部品（`contracts/domains/pr-body.json`）
+
+`changes`・`migration` の行の `reader` を「版上げの PR の変更点と GitHub Release（M2）」に直す。`## 置き換える箇条` の行（order 25）を足す。
+
+## 処理の流れ
+
+```mermaid
+sequenceDiagram
+    participant W as workflow
+    participant P as 版上げの PR
+    participant S as 会話のセッション
+    participant G as GitHub Release
+    W->>W: 含む PR の題・CI・本文・変えたファイルを読む
+    alt 本文を読めない・上限を超える
+        W-->>W: push せずに失敗（I2）
+    end
+    W->>P: push と PR の作成（本文に変更点）
+    S->>P: notes（必要なときだけ）
+    S->>P: present（変更点の SHA-256）
+    S->>P: answer（変更点の SHA-256）
+    W->>P: approval-check（本文の編集でも起動）
+    W->>P: merge（今の本文の変更点で判定）
+    W->>P: publish が本番へ入った PR の本文を読む
+    alt 読めない
+        W-->>W: Release を作らずに失敗（I4）
+    end
+    W->>G: 単位のブロックを本文にして作る
+```
+
+図に含めない構成要素は、変更点の部品と承認資料（組み立てと組み直しの中で呼ばれる）、設定・このリポジトリのスクリプト・手順書（リリースの流れの外で読まれる）である。
+
+組み立ての中の順序は、範囲の読み取り → 単位ごとの PR の振り分け → 本文の取得と変更点の組み立て → 本文の長さの検査 → バージョンの書き込みとコミット → push → PR の作成である。長さの検査を push の前に置くので、失敗しても版上げのブランチは残らない。
+
+## 決定の記録
+
+### 決定 1: 承認する人が見たものと利用者へ届くものを一致させるため、変更点を版上げの PR の本文に機械で組み、公開はその本文からコピーする
+
+- **質問**: GitHub Release の本文をどこで、いつ組むか
+- **選んだ案**: 組み立てが含む PR の本文から変更点を組んで版上げの PR の本文に載せ、公開はその本文のブロックを Release へコピーする
+- 採らなかった案: 公開の時に含む PR の本文から直接組む（承認の後に含む PR の本文が直されると、承認していない文が届く）
+- 採らなかった案: GitHub の自動生成のリリースノート（PRD1。題名とラベルの分類だけで、PR の本文の「利用者向けの変化」と移行の手順を載せられない）
+- 採らなかった案: release-please・Changesets を導入する（LIB1・LIB2。どちらも CHANGELOG のファイルを正として書き、Release はそこから作る。ファイルを持たない目的と合わない。release-please の変更点の上書きもマージ済みの PR の本文の書き換えに頼る）
+- 採らなかった案: 変更点を版上げのブランチのファイルにコミットする（バージョンごとに増えるファイルを持つことになり、CHANGELOG と同じ問題が残る）
+- **代償**: 公開の処理が GitHub の API で PR の本文を読むようになり、API が使えないと公開が止まる。打ち直せば作れる
+- 作り方: 自前で作る
+- 比べた候補: PRD1 / PRD2 / LIB1 / LIB2 / LIB3 / STD1
+- 根拠: Value 1「そこには、作る要否が決められた書式でそろい、一度で読み切れる量の材料が届く」・Value 3「判断の要らない手順（待ち・集計・検査・記録・整形・起動の組み立て）は仕組みが進めるので、結果が実行ごとにばらつかない」・Value 8（MVV バージョン 11）。PRD1・LIB1・LIB2
+
+### 決定 2: ほかのプラグインの変更がそのプラグインの Release に載らないよう、単位の変更点には、その単位のディレクトリの下を変えた PR だけを載せる
+
+- **質問**: バージョンの単位が 2 つ以上あるとき、どの PR の箇条をどの単位の変更点に載せるか
+- **選んだ案**: 単位の範囲の含む PR のうち、その PR のコミット（本番ブランチの first-parent のコミット。単位のマージの中の PR はその側の first-parent のコミット）が単位のディレクトリ（`Unit.dir`）の下のファイルを変えたものだけを載せる。ディレクトリがリポジトリの根（単位が 1 つ）なら範囲の含む PR のすべてを載せる。どの単位にも載らない PR は、承認資料の「どの単位の変更点にも載らない PR」の行に番号を並べる
+- 採らなかった案: 単位の範囲の含む PR をすべて載せる（今の CHANGELOG の組み立てと同じ。範囲の起点は単位ごとの前のリリースなので、まれに上げる単位の Release に、その間のほかの単位の PR が数十件並ぶ。2026-11-23 の mcp-serena 3.0.5 では、AI が手で 1 件に絞っていた）
+- 採らなかった案: PR の本文に単位を書かせる（実装の PR の本文の形を変え、書き忘れで漏れる）
+- **代償**: リリース対象のファイルに触れない PR（設計文書だけの PR など）は、どの Release にも載らない。承認資料の行で人が気づける。リリースの記録（行 `Ndf-Unit-Pulls`）は範囲の含む PR のままで、変更点の並びと定義が分かれる
+- 根拠: Value 4「ai-plugins の流儀を、使う側のプロジェクトに持ち込まない」・Value 1（MVV バージョン 11）
+
+### 決定 3: 承認の後に本文の変更点が書き換わったら承認を数えないよう、変更点の SHA-256 を証跡に書いて判定で比べる
+
+- **質問**: 承認の記録は PR の HEAD を指し本文の変化を含まない。承認の後に本文の変更点が書き換えられたときをどう扱うか（要求の「未決」）
+- **選んだ案**: 提示と回答に、そのときの本文の変更点の SHA-256 を書く。判定は今の本文の値と一致する承認だけを数え、一致しなければ `stale` にする。本文の編集で `approval-check` の workflow が起動する（`pull_request_target` の `edited`）ので、commit status も外れる
+- 採らなかった案: 何もしない（CHANGELOG のときは書き換えがコミットになり承認が外れていた。本文へ移すと、承認していない文が Release に届く経路が新しくできる）
+- 採らなかった案: 組み直しのたびに空のコミットを積んで HEAD を動かす（CI が走り直す。`gh pr edit` での手の書き換えは捕まえられない）
+- 採らなかった案: 承認の後は組み直しのサブコマンドを断る（手の書き換えを捕まえられない）
+- **代償**: 証跡の形に 2 行が増え、判定が PR の本文を読む。旧い形の証跡は、ブロックの無い本文にだけ数える
+- 根拠: Value 1「承認の場には、決めたこと・まだ確かめていないこと・MVV に照らした判定が中身の分かる語でそろって届き」・Value 15（MVV バージョン 11）
+
+### 決定 4: 版上げの PR を閉じずに変更点を直せるよう、ブロックに埋めた番号から読み直すサブコマンドを足す
+
+- **質問**: 承認の前に含む PR の本文を直したとき、版上げの PR の変更点をどう組み直すか
+- **選んだ案**: `ndf release-steps notes --pr <番号>` が、本文のブロックの開始のマーカーにある単位・バージョン・番号から PR の本文を読み直し、ブロックだけを置き換える。git の履歴も範囲も読まない
+- 採らなかった案: 組み立てをやり直す（PR を閉じてブランチを消す操作は戻せず、人の承認が要る）
+- 採らなかった案: AI が本文を手で直す（今の手の組み直しと同じ誤りが起きる）
+- 採らなかった案: 組み直しで範囲から振り分けをやり直す（組み立てと同じ git の作業場所が要り、会話のセッションから打てない）
+- **代償**: 組み直しは PR の振り分けを変えない。振り分けを変えるには組み立て直す
+- 根拠: Value 3「同じ操作を打ち直しても、結果は 1 回打ったときと変わらない」・Value 15（MVV バージョン 11）
+
+### 決定 5: 無くす設定が黙って無視されないよう、改名表に消す行を足し、読む側が止まって `ndf settings migrate` が消す
+
+- **質問**: 無くす 3 つの項目が残る設定ファイルをどう扱うか
+- **選んだ案**: 改名表に同じファイルの中で消す行を足す。`ndf settings migrate` が消す差分を示し、`--apply` で書く。読む側は今の旧いキーと同じ文面で止まる。`released.source: changelog` は `released` を丸ごと消す
+- 採らなかった案: スキーマから消すだけにする（スキーマの誤りで止まり、何をすればよいかが出ない）
+- 採らなかった案: `released.source: changelog` をタグの読み方へ書き換える（見出しの式からタグの式は作れない。誤った式を書くより消して利用者が書き直す）
+- **代償**: 改名表の行の種類が 1 つ増え、`ndf settings migrate` が消す操作（JSON Patch の `remove`）を持つ
+- 根拠: Value 4「普及のフェーズに入るまで、後方互換は求めない。旧い設定の形を残す互換の仕組みを持たず、移行のコマンドできれいな最終形へ移す」（MVV バージョン 11）
+
+### 決定 6: CHANGELOG を消しても PR とバージョンを同じ結果で対応づけるため、計測のスクリプトはリリースのコミットの行を読む
+
+- **質問**: `scripts/lib/release_map.py` の第 1 の手がかり（CHANGELOG のセクションの `#番号`）を何に置き換えるか
+- **選んだ案**: 本番ブランチの履歴のリリースのコミット（件名 `Release: <単位> v<バージョン>`）の行 `Ndf-Included-Pulls`（単位ごとの行があればそちら）から PR → バージョンを読む。寄せ方の名前 `changelog` は `release_commit` に変える
+- 採らなかった案: GitHub Release の本文の `#番号` を読む（Release の無いバージョンが 37 ある。API を呼ぶ）
+- 採らなかった案: PR へ書いたリリースの記録のコメントを読む（PR ごとに API を呼ぶ）
+- **代償**: 行を持たないリリースのコミット（2026-11-30 の時点で 11.0.31 と、11.0.1 より前）は、マージの時刻の寄せ方へ落ちる。件名は `Release: <単位> v<バージョン>` の全体に一致するものだけを読む（`Release: ndf v11.0.7 の変更履歴に…` のような手の直しのコミットを読まない）
+- 根拠: Value 2「利用者が払う費用（LLM の token・API の利用料・CI の時間・マシンの資源）が小さい」・Value 13（MVV バージョン 11）
+
+2026-11-30 に、11.0.49〜11.0.58 の 10 バージョンで、CHANGELOG のセクションの番号とリリースのコミットの行の番号を比べた。CHANGELOG にだけある番号 15 件はすべて課題の番号（PR でない）だった。行にだけある PR（11.0.53 の #4549・#4769・#4771・#4794）は、マージの時刻の寄せ方でも 11.0.53 に寄る（マージの時刻が 11.0.52 のタグの後で 11.0.53 のタグの前）。
+
+## 影響と危険
+
+- **働く範囲**: NDF を使うすべてのリポジトリで働く。版上げの PR を組み立てるリリース方式（`trunk`・`release_branch`・版数を持つ `merge_base_branch`）で変更点が組まれる。版上げの PR を作らない方式（`production_pr`）には変更点のブロックが無く、Release は 1 行のままになる
+- **プロジェクトごとに違うもの**: 単位とディレクトリは保存先の設定（`branch_strategy.release` の保存先）から受ける。GitHub Release を作るかは `release.github_release` で受ける。本文の上限は上限の宣言で受ける
+- **当たるモード**: リリースの工程だけ（モードによらない）
+- **CHANGELOG を持ち続けるリポジトリ**: NDF は書かなくなる。`.ndf/release.json` の `steps` に自分のコマンドを置き、`writes` に `CHANGELOG.md` を申告すれば書ける。実装の PR の「移行の手順」に載せる
+- **`approval.via: review` のリポジトリ**: 証跡を書かず GitHub のレビューで承認するので、決定 3 の比べ方は効かない。GitHub のレビューの承認は本文の編集で外れない。人が GitHub の画面で本文を見て承認する前提は今と同じである
+- **進行中の版上げの PR**: リリースの時点で開いている版上げの PR は、旧い組み立てで作られブロックを持たない。証跡に変更点の行が無くても数え、公開は Release を 1 行で作る。マージの前に閉じて組み立て直せば、新しい形になる
+- **PR の本文の秘密の伏せ字**: 本文の書き込み（`Publisher.edit_body`）が値を伏せたときは、伏せた後の本文から SHA-256 を求める（提示と回答と判定が同じ本文を読む）
+- **同じファイルを触る別の変更**: リリースに含む PR の範囲の誤り（#4660 https://github.com/devbasex/ai-plugins/issues/4660 ・#4279 https://github.com/devbasex/ai-plugins/issues/4279 ）が `gather.py` を変えうる。先にマージされた側に合わせる
+
+### 代表のリポジトリでの振る舞い
+
+| 代表のリポジトリ | 設定の要点 | 直した後に起きること | この種類で扱えなくなること |
+| --- | --- | --- | --- |
+| Web サービス（単位 1 つ・`trunk`） | 単位のディレクトリが根。`github_release` が真 | 含む PR のすべての変更点が版上げの PR の本文に載り、マージの後に Release になる | 無し |
+| モバイルアプリ（ストアへの提出） | 単位 1 つ。届け先にストアの行 | 変更点は版上げの PR の本文に載る。ストアの説明文に使うなら本文のブロックからコピーする（これまで CHANGELOG からコピーしていた手順があれば、本文へ読み替える） | 無し |
+| 業務文書だけ（バージョンを持たない保存先 `none`） | 版上げの PR を作らない | 変化は無い。Release も作らない | 無し |
+
+### ai-plugins だけの事情
+
+| 値 | 置く所 | 持つ Issue |
+| --- | --- | --- |
+| `CHANGELOG.md` と `docs/changelog/before-ndf-v10.md` を消す | このリポジトリのファイル | #4882 |
+| `released` をタグの読み方（`source: tags`・`pattern: ^ndf--v(?P<version>\d+\.\d+\.\d+)$`）にする | `.ndf/instructions.json` | #4882 |
+| 文書の検査の対象（`docs.tested`）と CI の対象のパスから `CHANGELOG.md` を外す | `.ndf/project.json`・`.github/workflows/runtime-plugin-validate.yml` | #4882 |
+| 用語集の対象外から `docs/changelog/**` を外す | `.ndf/glossary.json` | #4882 |
+
+## 用語
+
+| 用語 | 意味 | 用語集への反映 |
+| --- | --- | --- |
+| 変更点 | 版上げの PR の本文に、NDF が単位ごとに組んでマーカーで囲んで載せる、利用者向けの変化の一覧と移行の手順の一覧。その単位の GitHub Release の本文になる。廃止した語「バージョンのセクション」の置き換え先 | 追加（`ndf-release`） |
+| 版上げの PR | 本文に変更点を持つようになり、CHANGELOG を書かない | 意味の変更（`ndf-release`） |
+| 版上げのコミット | CHANGELOG のセクションを変えなくなる | 意味の変更（`ndf-release`） |
+| 置き換える箇条 | 外す先が CHANGELOG から変更点に変わる | 意味の変更（`ndf-release`） |
+| 利用者向けの変化なし | 載せない先が CHANGELOG から変更点に変わる | 意味の変更（`ndf-release`） |
+| 名前の書式 | CHANGELOG の見出しの書式を持たなくなる | 意味の変更（`ndf-release`） |
+| 更新情報のセクション | 参照する先が GitHub Releases の一覧に変わる | 意味の変更（`ndf-release`） |
+| バージョンのセクション | CHANGELOG のバージョンのセクション。CHANGELOG を持たなくなるので廃止し、「変更点」の廃止した語にする | 廃止（`ndf-release`） |
+
+## テスト設計
+
+| 受け入れ条件・不変条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
+| --- | --- | --- |
+| 1・I6 | `CHANGELOG.md` を持つ作業場所と持たない作業場所で組み立てると、どちらもコミットの差分に `CHANGELOG.md` が無い | 組み立てが CHANGELOG を書く・作る |
+| 2・I1 | 子の箇条を持つ 2 本の PR の本文から組んだブロックが、番号の順・末尾の `（#番号）`・1 階層の入れ子を保つ。単位が 2 つのとき、それぞれのブロックにその単位のディレクトリを変えた PR だけが載り、どれにも載らない PR が承認資料の行に出る | 子の箇条を落とす。番号を付けない。単位の振り分けを外して全 PR を載せる |
+| 3 | 移行の手順を持つ PR と持たない PR の組で、手順が `（#番号）` つきで並ぶ。全 PR が無しの単位には見出しが無い | 0 件でも見出しを出す |
+| 4 | セクションの無い PR、「無し」だけ、「なし」だけの PR が、それぞれ題名と番号の 1 行になる | 「なし」を箇条として載せる |
+| 5 | 後の PR の置き換える箇条が指す前の PR の箇条（末尾の番号と空白の違いを含む）が外れ、子の箇条も外れ、前の PR の移行の手順は残る。ほかの単位のブロックの PR を指す行は何も外さない | 文の比べ方を完全一致にする。移行の手順も外す |
+| 6・I2 | 含む PR の本文の取得が誤りを返すと、組み立ては push もしない。組んだ本文が上限を超えると同じ。組み直しは本文を書き換えずに `stopped` | push の後に検査する。取得できない PR を飛ばす |
+| 7 | 含む PR の本文を差し替えてから `notes` を打つと、ブロックだけが新しい本文に置き換わり、ほかのセクションは 1 字も変わらない。同じ状態で打ち直すと `changed` が偽 | ブロックの外を書き換える。打ち直しで本文が変わる |
+| 8・I4 | 単位 2 つの版上げの PR を本番へ入れたコミットで公開すると、各 Release の本文が自分の単位のブロックの中身で、見出しが `## ` に直る | ほかの単位のブロックを含める。ブロックを読まずに 1 行にする |
+| 9・I4 | PR の一覧か本文の取得が 404 以外の誤りを返すと、Release を作る要求を出さずに失敗する。取得を直して打ち直すと本文のそろった Release ができる | 誤りのときに 1 行の Release を作る |
+| 10 | ブロックの無い PR で入ったコミットと、PR の無いコミットの公開で、本文が `<単位> v<バージョン>` の 1 行になる | ブロックが無いと止まる |
+| 11・I5 | 同じタグの Release がある状態で公開を打ち直すと、作成も更新の要求も出ない | 既存の Release を書き換える |
+| 12 | `github_release` が偽の設定で組み立てると本文にブロックが載り、公開は Release を作らず PR の本文も読まない | 偽のとき組み立てがブロックを省く |
+| 13 | 3 つの項目を持つ設定がスキーマの検証で落ちる。`released.source: tags` は通る | スキーマに項目を残す |
+| 14 | 3 つの項目が残る設定で、組み立て・公開・`ndf settings migrate` を打つと、前の 2 つは項目の名前と移行のコマンドを示して止まり、`migrate` は消す差分を示す。`--apply` の後の設定がスキーマに合う。`released.source: tags` の `released` は消さない | 止まらずに既定で進む。`tags` の `released` まで消す |
+| 15 | 手順書の検査（参照切れのチェックスクリプト）が通る。文言は照合しない | — |
+| 16・17・18・19 | 実装の PR で `git ls-files` と受け入れ条件 18 のコマンドを打った結果を PR の本文に載せる（`.md` の文言を照合するテストは書かない） | — |
+| 20 | `CHANGELOG.md` の無い作業場所で `token-usage-snapshot.py --released <バージョン>` の注記を作ると、CHANGELOG の注記が出ず、タグから読んだ版で「表に出ない版」の注記が出る | CHANGELOG を読もうとして「読めない」の注記を出す |
+| 21 | リリースのコミットの行を持つ git の履歴の模型で、行の番号がそのバージョンへ寄る。行の無いリリースのコミットはマージの時刻へ落ちる。実装の PR で 11.0.49〜11.0.58 の対応づけを削除の前後で比べた結果を本文に載せる | 行を読まずにマージの時刻だけで寄せる |
+| 22 | 全体テスト・`claude plugin validate .`・CI | — |
+| 23 | リリース後テストで、このリリースの Release の本文を版上げの PR の本文と見比べる | — |
+| I3 | 変更点の値を持つ承認の後に本文のブロックを 1 字変えると判定が `stale` になり、戻すと `approved` に戻る。行を持たない旧い承認は、ブロックの無い本文では数え、ブロックのある本文では数えない。利用者の回答は、最新の提示と今の本文の値が違えば書かれない | 判定で本文を比べない。旧い承認をいつも数える |
+
+## 設計の結果
+
+| 課題 | 扱い | 統合先 | 触るファイル |
+| --- | --- | --- | --- |
+| #4882 | 実装する | — | `plugins/ndf/src/ndf/domains/release/notes_decide.py`（新設）、`plugins/ndf/src/ndf/domains/release/notes.py`（新設）、`plugins/ndf/src/ndf/domains/release/changelog_decide.py`（削除）、`plugins/ndf/src/ndf/domains/release/assemble.py`、`plugins/ndf/src/ndf/domains/release/gather.py`、`plugins/ndf/src/ndf/domains/release/materials_decide.py`、`plugins/ndf/src/ndf/domains/release/tagging.py`、`plugins/ndf/src/ndf/domains/release/trail.py`、`plugins/ndf/src/ndf/domains/release/approval_decide.py`、`plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/src/ndf/domains/release/names_decide.py`、`plugins/ndf/src/ndf/domains/release/ndf_settings.py`、`plugins/ndf/src/ndf/domains/release/__init__.py`、`plugins/ndf/src/ndf/domains/release/record.py`、`plugins/ndf/src/ndf/domains/release/route_decide.py`、`plugins/ndf/src/ndf/domains/release/version_decide.py`、`plugins/ndf/src/ndf/checks/experimental.py`、`plugins/ndf/src/ndf/core/branch_strategy.py`、`plugins/ndf/src/ndf/domains/settings/renames.py`、`plugins/ndf/src/ndf/domains/settings/cli.py`、`plugins/ndf/src/ndf/contracts/settings_renames.py`、`plugins/ndf/contracts/data/ndf-settings-renames.json`、`plugins/ndf/contracts/schemas/ndf-settings/release.schema.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/contracts/schemas/ndf-settings/instructions.schema.json`、`plugins/ndf/skills/release/schemas/release.schema.json`、`plugins/ndf/skills/release/schemas/instructions.schema.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/pr-body.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/release/SKILL.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/skills/release/references/form-package-plugin.md`、`plugins/ndf/skills/release/references/instruction-files.md`、`plugins/ndf/skills/pr/SKILL.md`、`plugins/ndf/skills/development-workflow/references/production-merge.md`、`plugins/ndf/skills/development-workflow/references/waiting.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`plugins/ndf/skills/document-style/SKILL.md`、`plugins/ndf/skills/quality-gates/references/design-match.md`、`plugins/ndf/README.md`、`plugins/playwright-kit/README.md`、`plugins/mcp/mcp-aws-docs/README.md`、`plugins/mcp/mcp-bigquery/README.md`、`plugins/mcp/mcp-chrome-devtools/README.md`、`plugins/mcp/mcp-dbhub/README.md`、`plugins/mcp/mcp-devin/README.md`、`plugins/mcp/mcp-markitdown/README.md`、`plugins/mcp/mcp-notion/README.md`、`plugins/mcp/mcp-playwright/README.md`、`plugins/mcp/mcp-redash/README.md`、`plugins/mcp/mcp-serena/README.md`、`README.md`、`AGENTS.md`、`CLAUDE.md`、`CHANGELOG.md`（削除）、`docs/changelog/before-ndf-v10.md`（削除）、`docs/versioning-and-distribution.md`、`docs/plugin-development-guide.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-release.md`、`docs/specifications/README.md`、`docs/specifications/cross-review-participants-and-seats.md`、`docs/specifications/ndf-approval-gate-names.md`、`docs/specifications/ndf-deploy-and-release-terms.md`、`docs/specifications/ndf-document-rebuild.md`、`docs/specifications/ndf-google-workspace-gws.md`、`docs/specifications/ndf-instruction-files-check.md`、`docs/specifications/ndf-knowledge-and-kiro.md`、`docs/specifications/ndf-next-repo-neutral-defaults.md`、`docs/specifications/ndf-production-release-record.md`、`docs/specifications/ndf-release-approval-included-prs.md`、`docs/specifications/ndf-release-approval-rebuild-and-replacements.md`、`docs/specifications/ndf-release-approved-commit.md`、`docs/specifications/ndf-release-other-plugin-levels-and-migration.md`、`docs/specifications/ndf-release-pr-and-merge-route-terms.md`、`docs/specifications/ndf-release-production-land-and-trunk-sprint.md`、`docs/specifications/ndf-release-readme-update-info.md`、`docs/specifications/ndf-release-steps-and-token-usage-snapshot.md`、`docs/specifications/ndf-release-via-cd.md`、`docs/specifications/ndf-split-tables-toolchain-and-budget.md`、`docs/specifications/ndf-sprint-plan-and-parallel-plan.md`、`docs/specifications/ndf-supervise-plan-limits-and-slow-watch.md`、`docs/specifications/ndf-supervise-queue-concurrent-files-and-prerequisites.md`、`docs/specifications/quality-gates-design-match.md`、`docs/specifications/removed-rebuild-design-docs.md`、`.github/workflows/release-cd.yml`、`.github/workflows/runtime-plugin-validate.yml`、`.ndf/instructions.json`、`.ndf/project.json`、`.ndf/glossary.json`、`scripts/lib/release_map.py`、`scripts/token-usage-snapshot.py`、`scripts/token-usage.py`、`scripts/measure/claude-p-usage.py`、`scripts/check-doc-line-limit.py`、`scripts/check-doc-staleness.py`、`scripts/validate-runtime-plugins.sh`、`plugins/ndf/tests/domains/release/test_release_notes.py`（新設）、`plugins/ndf/tests/domains/release/test_release_assemble.py`、`plugins/ndf/tests/domains/release/test_release_decide.py`、`plugins/ndf/tests/domains/release/test_release_files.py`、`plugins/ndf/tests/domains/release/test_release_names.py`、`plugins/ndf/tests/domains/release/test_release_repos.py`、`plugins/ndf/tests/domains/release/test_trail.py`、`plugins/ndf/tests/domains/release/test_release_approval.py`、`plugins/ndf/tests/domains/settings/test_renames.py`、`plugins/ndf/tests/domains/settings/test_cli.py`、`plugins/ndf/tests/checks/test_experimental.py`、`scripts/tests/test_token_usage_snapshot.py`、`scripts/tests/test_token_usage.py`、`scripts/tests/test_claude_p_usage.py`、`scripts/tests/test_doc_line_limit.py`、`scripts/tests/test_doc_staleness.py`、`scripts/tests/doc_staleness_helpers.py` |
+
+`CHANGELOG.md` をただのサンプルのファイルの名前として使うテスト（`plugins/ndf/tests/domains/loop/test_loop_check_trigger.py`・`scripts/tests/test_ci_heavy_skip.py`・`scripts/tests/test_check_legacy_branch_decl.py`）と、会話の文の見本（`plugins/ndf/tests/domains/hooks/fixtures/wait-corpus.json`）は、NDF が CHANGELOG を読むことに依らないので変えない。`docs/ndf-swap-doc-destinations.md` は 11.0.0 の入れ替えの記録で、`CHANGELOG.md` へのリンクを持たないので変えない。
+
+## 未確認のまま残ること
+
+| 項目 | 内容 |
+| --- | --- |
+| Release の本文の上限 | 125,000 文字は GitHub の公式の文書に無く、他のツールの不具合報告の値である（STD3）。PR の本文の上限（65,536 文字）より大きいので、ブロックの中身は必ず収まる。実際の上限はこのリリースの公開で確かめられない（そこまで長い本文を作らない） |
+| マージキューで入れたコミットと PR の対応 | 公開は `commits/<SHA>/pulls` で本番へ入った PR を探す。11.0.x の公開は同じ判定でタグの保存先 `tag` のバージョンを読んでおり、マージキューのコミットでも PR が返ると見ているが、ファイルの保存先（このリポジトリの `plugin`）でこの判定を使うのは初めてである。この変更を含むリリースの公開（受け入れ条件 23）で分かる |
+
+## 外部の調査
+
+| 種類 | 調べるか | 理由 |
+| --- | --- | --- |
+| 標準・仕様 | 調べる | 変更履歴の書き方の事実上の標準と、GitHub の本文の長さの上限がある |
+| 主要な製品 | 調べる | GitHub が Release の本文を自動で作る機能を持つ |
+| ライブラリとサービス | 調べる | Release の本文を作る既存のツール（release-please・Changesets・git-cliff）がある |
+
+### 標準・仕様
+
+| # | 標準・仕様 | 何を定めているか | 設計への反映 | 出典 |
+| --- | --- | --- | --- | --- |
+| STD1 | Keep a Changelog 1.1.0 | 変更履歴は人のために書き、バージョンごとに 1 項目を持ち、同じ種類の変更をまとめる | 単位とバージョンごとに 1 つのブロックにし、利用者向けの変化と移行の手順に分けて人が読む文で載せる。ファイルに書き足す形は採らない | https://keepachangelog.com/en/1.1.0/ （2026-11-30） |
+| STD2 | GitHub の PR の本文の上限 | PR の本文は 65,536 コードポイントまで（API の PATCH で確かめた値） | 組んだ本文がこれを超えたら組み立てを止める | https://github.com/dead-claudia/github-limits （2026-11-30） |
+| STD3 | GitHub Release の本文の上限 | API で作る Release の本文は 125,000 文字まで（公式の文書に無く、利用者の報告の値） | PR の本文の上限より大きいので、ブロックの中身を切り詰めない | https://github-redirect.dependabot.com/intuit/auto/issues/2418 （2026-11-30） |
+
+### 主要な製品
+
+| # | 製品 | どう解いているか | 設計への反映 | 出典 |
+| --- | --- | --- | --- | --- |
+| PRD1 | GitHub の自動生成のリリースノート | マージ済みの PR の題名と寄稿者を並べ、`.github/release.yml` のラベルで分類・除外する。PR の本文は読まない | 移行の手順と PR の本文の文を載せられないので採らない | https://docs.github.com/en/repositories/releasing-projects-on-github/automatically-generated-release-notes （2026-11-30） |
+| PRD2 | releaser-pleaser | PR の説明の `rp-commits` のコードブロックで、リリースノートの文を PR ごとに上書きする | 変更点の文の出所を PR の本文に置く形は同じ。上書きのブロックは持たず、実装の PR の本文のセクションをそのまま使う | https://apricote.github.io/releaser-pleaser/print.html （2026-11-30） |
+
+### ライブラリとサービス
+
+| # | 候補 | バージョン | ライセンス | 最後のリリースの日付 | 終了のアナウンス | 要件を満たすか | 出典 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| LIB1 | release-please | 確かめていない | Apache-2.0 | 確かめていない | 無し | 満たさない。CHANGELOG のファイルを書き、Conventional Commits の件名から組む。PR の本文の `BEGIN_COMMIT_OVERRIDE` で文を上書きできるが、マージ済みの PR の本文を書き換える運用になる | https://github.com/googleapis/release-please （2026-11-30） |
+| LIB2 | Changesets | 確かめていない | 確かめていない | 確かめていない | 確かめていない | 満たさない。変更ごとのファイル（changeset）から CHANGELOG を組み、Release はそこから作る形が多い（公式の action が Release の本文を作るかは確かめていない） | https://github.com/darkbasic/changesets-action （2026-11-30） |
+| LIB3 | git-cliff | 確かめていない | 確かめていない | 確かめていない | 確かめていない | 満たさない。git の履歴の件名（Conventional Commits）から変更履歴を作り、PR の本文を読まない | https://classic.yarnpkg.com/en/package/git-cliff （2026-11-30） |
+
+### 確かめられなかったこと
+
+| 対象 | 試した手段 | 結果と理由 |
+| --- | --- | --- |
+| release-please・Changesets・git-cliff の最新のバージョンと日付 | 試していない | 3 つとも要件の時点で満たさないと分かり、上限の前に調べるのをやめた |
+| Changesets の公式の action が Release の本文を作るか | 検索の語 `changesets "release notes" GitHub Release body from changeset files` | 公式の文書が検索の結果に出なかった |
+| GitHub Release の本文の上限の公式の値 | 検索の語 `GitHub release notes body "125000" characters limit` | 公式の文書が見つからず、他のツールの報告だけだった |
+
+調べた量: 候補 8 件・取得の試み 6 回。
