@@ -104,7 +104,7 @@ def _committed_strategy(args: argparse.Namespace) -> branch_strategy.Strategy:
 
     リリース方式・ブランチとタグの命名・バージョンの保存先は、作られる版上げの PR と承認資料を決めるので、利用者が編集中の未コミットの
     設定を読まない。同じコミットから打てば、同じ PR と資料になる（PR 4854 の r5-5）。git の外では `--root` のファイルを読む。"""
-    if _common_of_root(args) is None:
+    if not _inside_git(args):
         return branch_strategy.load(Path(args.root))
     return branch_strategy.load_at_commit(git_mod.Git(_main_dir(args)), "HEAD")
 
@@ -119,7 +119,7 @@ def _committed_remote(args: argparse.Namespace) -> str:
 
     送り先は作業中の設定でなく、同じコミットに記録した設定から決める（PR 4854 の t4731591604）。git の外では `--root` の
     ファイルを読む。"""
-    if _common_of_root(args) is None:
+    if not _inside_git(args):
         return git_mod.remote_of(Path(args.root))
     return git_mod.remote_at_commit(git_mod.Git(_main_dir(args)), "HEAD")
 
