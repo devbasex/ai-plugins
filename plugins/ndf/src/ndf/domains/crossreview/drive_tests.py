@@ -30,12 +30,11 @@ def wants_self_review(record: dict[str, Any]) -> bool:
 
 
 def _self_review(record: dict[str, Any]) -> Optional[str]:
-    """このラウンドの最後の修正の自己レビュー（無ければ None）。テストの修正が入ったラウンドは、指摘の修正の自己レビューでは
-    後から直した差分を読んだことにならないので、最後のテストの修正のものを使う。"""
-    fixes = record.get(TEST_FIXES)
-    last = fixes[-1] if fixes else record.get("fix")
-    found = last.get(fixer.SELF_REVIEW) if isinstance(last, dict) else None
-    return found if isinstance(found, str) else None
+    """このラウンドの自己レビュー（最後の修正のもの）。修正のどれか 1 つに無ければ None。指摘の修正の自己レビューでは後のテストの
+    修正の差分を、テストの修正の自己レビューでは前の指摘の修正の差分を読んだことにならない（不変条件 I4）。"""
+    fixes = [record.get("fix"), *store.list_of(record, TEST_FIXES)]
+    found = [f.get(fixer.SELF_REVIEW) if isinstance(f, dict) else None for f in fixes if f is not None]
+    return found[-1] if found and all(isinstance(text, str) for text in found) else None
 
 
 def _sign_off(run: Any, record: dict[str, Any]) -> bool:

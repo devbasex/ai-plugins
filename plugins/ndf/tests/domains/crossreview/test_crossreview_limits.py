@@ -365,3 +365,19 @@ def test_issue_4850_a_test_fix_without_its_own_self_review_is_not_signed_off(tes
     record = _state(fake.state_dir)["rounds"][-1]
     assert (record["verdict"], len(record[drive.TEST_FIXES])) == (fin.ERROR, 1)
     assert record["fix"]["self_review"] and "self_review" not in record[drive.TEST_FIXES][0] and "signed_off" not in record
+
+
+def test_issue_4850_8_a_finding_fix_without_a_self_review_is_not_signed_off_by_a_later_test_fix(
+    tested: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """条件 8・不変条件 I4: 指摘の修正に自己レビューが無ければ、後のテストの修正が書いても、指摘の修正の差分は誰も読み直して
+    いないので責了にせず `errored` で残す。"""
+    fake = Ordered(tmp_path / "st", {"codex": [["実装が違う"]], "kiro": [[]]})
+    text, fake.self_review = fake.self_review, None
+    # 2 回目の修正（テストの修正）だけが自己レビューを書く
+    fake.after_commit = lambda: setattr(fake, "self_review", text if fake._fixes == 2 else None)
+    _commands(monkeypatch, fake, [1])
+    _run(capsys, monkeypatch, fake, tested, "--max-rounds", "1")
+    record = _state(fake.state_dir)["rounds"][-1]
+    assert (record["verdict"], len(record[drive.TEST_FIXES])) == (fin.ERROR, 1)
+    assert "self_review" not in record["fix"] and record[drive.TEST_FIXES][0]["self_review"] and "signed_off" not in record
