@@ -315,15 +315,10 @@ plugin の README はデプロイで変えない。質は実装の PR の本文�
   | --- | --- |
   | 版上げの PR を作る（`approval.target` が `release_pr` で、`release.version_store.kind` が `none` でない） | `ndf release-steps record --root . --pr <リリースの PR> --production <本番ブランチ> --production-sha <本番へ入れたコミット>` を打つ |
   | `release.version_store.kind` が `none` | `record` に `--version` と `--environment` を付け、反映を確かめた届け先ごとに打つ（[バージョン番号を持たないリポジトリで届け先ごとに記録する](references/release-steps.md#バージョン番号を持たないリポジトリで届け先ごとに記録する)） |
-  | 上のどちらでもない（`approval.target` が `production_pr` で、バージョンの保存先がある） | `record` は打たない（版上げの PR が無く止まる）。下の「出力物」の `## リリース記録` を本番の PR へコメントで足し、表の下のとおりに進める |
+  | 上のどちらでもない（`approval.target` が `production_pr` で、バージョンの保存先がある） | `record` は打たない（版上げの PR が無く止まる）。下の「出力物」の `## リリース記録` を、本番の PR へコメントで足す |
 
-  表の 3 行目の設定では、プログラムが読むリリース記録を書けない。コメントで足す `## リリース記録` は人が読むためのもので、次の 2 つは使えない。
-
-  - リリース後テストの記録を書く `ndf release-steps verification-record`（`precondition` で止まる）
-  - 記録から課題を閉じてよいかを判定する `ndf records close-check`（閉じてよいと判定しない）
-
-  この設定では、リリース後テストの結果を本番の PR へ普通のコメントで残す。課題は AI が閉じない。テストの結果と開いたままの
-  課題の一覧を利用者に示し、閉じるかは利用者が決める。
+  表の 3 行目の設定では、機械が読むリリース記録を書けない。リリース後テストと課題を閉じる工程も進め方が変わるので、
+  [機械が読むリリース記録を書けない設定](../progress-tracking/SKILL.md#機械が読むリリース記録を書けない設定)に従う。
 
 1. 組み立て: `gh workflow run <workflow> -f step=assemble -f level=<patch|minor|major>`（開発版は `-f channel=dev`）
 2. 承認: 「公開前の提示と承認」のとおり `present` で見せ、承認を得てから `answer` を打つ
