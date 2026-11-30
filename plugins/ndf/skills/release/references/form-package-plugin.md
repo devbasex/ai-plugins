@@ -212,9 +212,11 @@ rm -rf "${ISO:?}"
 **公開の処理は `ndf release-steps publish --revision <SHA>` が持つ。** `--revision` のコミットの `plugin.json` のバージョンで、リリースタグと
 GitHub Release（題は `<プラグイン> v<バージョン>`、本文は版上げの PR の本文の変更点（[release-steps.md](release-steps.md) の「版上げの PR の変更点」））のうち足りないものを作り、そろっていれば何も変えない。
 バージョンに接尾辞があるときは何も作らない。同じ名前のタグが別のコミットにあるときは何も作らず `refused`（1）で止まり、既存のタグを書き換えない。
-リリースの workflow は本番ブランチへの push でこのコマンドを呼ぶ。workflow が失敗したときと外したときは、本番チャネルのコミットを渡して同じコマンドを打つ。
+リリースの workflow は本番ブランチへの push でこのコマンドを呼ぶ。**workflow が失敗したときは、手元で打たず、原因を直して
+その実行を再実行する**（[release-steps.md](release-steps.md) の「公開が止まったとき」）。
 
-手で打つときの形（`claude plugin tag` で手元の HEAD へ打たない。workflow の公開が別のコミットを指すタグで止まる）:
+手で打つのは、workflow を置かないか外したリポジトリに限り、人の承認を得てから行う。その形は次のとおり（`claude plugin tag` で
+手元の HEAD へ打たない。後で workflow を置くと、公開が別のコミットを指すタグで止まる）:
 
 ```bash
 ndf release-steps publish --root . --revision <本番チャネルのコミット>
@@ -246,7 +248,7 @@ git rev-parse HEAD                            # 送ったコミット
 | 対象だけを固定 | 別名のマーケットプレイスを 1 つ作り、`git-subdir` で対象のパスと `ref` / `sha` を直接指す | 利用者が定義ファイルを持つ必要がある |
 
 `release.deliveries` の行が `publishes_release: true` のリポジトリでは、CD を外す手順も承認資料の「取り消しの手段」へ書く。
-ワークフローを無効にし、ブランチ戦略の設定の `release.deliveries` を手動の行へ戻し、手元で
+ワークフローを無効にし、ブランチ戦略の設定の `release.deliveries` を手動の行へ戻し、人の承認を得てから手元で
 `ndf release-steps publish --root . --revision <SHA>` を打つ。
 この手順はリリースタグと GitHub Release の作り方を戻すもので、利用者へ届いたバージョンは戻らない。
 
