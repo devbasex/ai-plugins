@@ -322,7 +322,7 @@ def test_impl_with_an_acceptance_of_several_issues_takes_the_representative_issu
     monkeypatch.setattr(issue_values, "issue_text", lambda location, n, repo=None: (f"#{n} の題", f"#{n} の本文"))
     monkeypatch.setattr(route, "default_merge_method", lambda repo, base, remote=None, **_: "squash")
     run = _stage_run_of("impl", repo, [4, 3])
-    run = replace(run, inputs={**run.inputs, "acceptance": ["--issue", "3", "--issue", "4"]})
+    run = replace(run, inputs={**run.inputs, "acceptance": ["--issue", "3", "--issue", "4", "--run", "5d1c9e0a44b7"]})
     work = tmp_path / "w"
     work.mkdir()
     got = invoke.template_values(route.choose("implement"), run, work, repo, project=PROJECT, local_tests=True)
@@ -414,9 +414,9 @@ def test_the_impl_plan_checks_the_acceptance_records_of_the_issue_after_the_work
     # #1682: 実装のプランは worker の後に、課題の受け入れ条件の確認の区分を照らす（記録の無い条件が残れば止まる）
     plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, "impl")
     ids = [s["id"] for s in plan["steps"]]
-    check = next(s for s in plan["steps"] if s["id"] == "acceptance")
+    got = next(s for s in plan["steps"] if s["id"] == "acceptance")["run"]
     assert ids[ids.index("work") + 1] == "acceptance"
-    assert check["run"] == ["ndf", "loop", "acceptance", "check", "--issue", "3092"]
+    assert got[:7] == ["ndf", "loop", "acceptance", "check", "--issue", "3092", "--run"] and got[8:] == ["--mode", "light"]
 
 
 def test_review_without_a_ndf_settings_runs_cross_review_with_the_pr_made_before_the_step(tmp_path, monkeypatch):
@@ -602,9 +602,9 @@ def test_the_sprint_pr_refers_to_every_bundled_issue(tmp_path):
     run = invoke.StageRun(invoke.PLAN, "pr", {"issues": [4211, 3908]}, (), "none", "pr")
     pr = route.templates()["pr"]
     assert invoke._fill_refs(pr, {}, run) == {"refs": ["3908", "4211"]}
-    # 渡した値は上書きせず、`refs` を持たないテンプレートと課題の無い入力には足さない
+    # 渡した値は上書きせず、`refs` を持たないテンプレートと課題の無い入力には足さない。実装のプランは本文を要求仕様書から作る課題として受ける（#4735）
     assert invoke._fill_refs(pr, {"refs": ["1"]}, run) == {}
-    assert invoke._fill_refs(route.templates()["impl"], {}, run) == {}
+    assert [invoke._fill_refs(route.templates()[n], {}, run) for n in ("merged", "impl")] == [{}, {"refs": ["3908", "4211"]}]
     assert invoke._fill_refs(pr, {}, replace(run, inputs={})) == {}
 
 

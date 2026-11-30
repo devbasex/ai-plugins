@@ -294,7 +294,7 @@ def _send_back(
     answered, stage, step, gate, generation = m.event, m.stage.name, m.step.id, m.step.gate, m.progress.generation
 
     def wait(at: run.View) -> list[model.EventDraft]:
-        return [_no_report_draft(at, stage, step, "waiting", generation, why), *_reading_reset(at, stage, gate)]
+        return [no_report_draft(at, stage, step, "waiting", generation, why), *reading_reset(at, stage, gate)]
 
     drafts = back.drafts if back.drafts is not None else wait
     undo: list[bool] = []
@@ -392,9 +392,9 @@ def _reopen_unbound(
             return []
         held.append(got)
         name, step = got.stage.name, got.step
-        reset = [_no_report_draft(now, name, step.id, stages.RESET, got.generation, UNBOUND_REASON)] if got.consumed else []
-        wait = _no_report_draft(now, name, step.id, "waiting", got.generation, UNBOUND_REASON)
-        return [*reset, wait, *_reading_reset(now, name, step.gate), *_undropped(now, name, got.answered)]
+        reset = [no_report_draft(now, name, step.id, stages.RESET, got.generation, UNBOUND_REASON)] if got.consumed else []
+        wait = no_report_draft(now, name, step.id, "waiting", got.generation, UNBOUND_REASON)
+        return [*reset, wait, *reading_reset(now, name, step.gate), *_undropped(now, name, got.answered)]
 
     def after(conn: Any) -> None:
         if held:
@@ -409,13 +409,13 @@ def _reopen_unbound(
     return UNBOUND_REASON if held else None
 
 
-def _no_report_draft(v: run.View, stage: str, step: str, status: str, generation: int, reason: str) -> model.EventDraft:
+def no_report_draft(v: run.View, stage: str, step: str, status: str, generation: int, reason: str) -> model.EventDraft:
     """報告を持たないステップ記録の事象の下書き（待ちへの書き直しと、未了への戻し）。"""
     payload = {"step": step, "status": status, "report": None, "generation": generation, "reason": reason}
     return run.step_event(v, stage, payload)
 
 
-def _reading_reset(v: run.View, stage: str, gate: Optional[str]) -> list[model.EventDraft]:
+def reading_reset(v: run.View, stage: str, gate: Optional[str]) -> list[model.EventDraft]:
     """同じ工程の、承認ゲート `gate` の前の読み手役のステップを未了に戻す事象（#4446）。待ちへ戻すときと同じトランザクションで書く。
 
     戻すと工程を進める仕組みが読み手役のステップを打ち直し、今の PR の題・本文・head で記録を作り直してから承認ゲートの待ちに入る。
@@ -425,7 +425,7 @@ def _reading_reset(v: run.View, stage: str, gate: Optional[str]) -> list[model.E
     if reading is None or reading.id not in prog.done:
         return []
     why = "承認ゲートの待ちへ戻したので、読み手役のステップから今の対象で打ち直す"
-    return [_no_report_draft(v, stage, reading.id, stages.RESET, prog.generation, why)]
+    return [no_report_draft(v, stage, reading.id, stages.RESET, prog.generation, why)]
 
 
 # 承認の前の確認をやり直して待ちを出し直す理由（承認ゲートの待ちの記録に残る）
@@ -456,8 +456,8 @@ def reread(st: store.Store, machine_id: str, cwd: Path, env: run.Env) -> dict[st
         same = n.action == run.Action.GATE and n.step is not None and n.step.id == step.id and n.progress is not None
         if not same or n.progress is None or n.progress.anchor != anchor:
             return []
-        wait = _no_report_draft(now, stage.name, step.id, "waiting", n.progress.generation, REREAD_REASON)
-        return [wait, *_reading_reset(now, stage.name, step.gate)]
+        wait = no_report_draft(now, stage.name, step.id, "waiting", n.progress.generation, REREAD_REASON)
+        return [wait, *reading_reset(now, stage.name, step.gate)]
 
     # 回答を読む操作と回答（`approval_lock`）を止めてから、待ちが同じと確かめて取り消し、書き直す
     with _driving(st, machine_id), store.approval_lock(st, machine_id):
@@ -490,7 +490,7 @@ def _reread_direct(st: store.Store, machine_id: str, cwd: Path, env: run.Env) ->
     pr = ["--pr", str(q.pr)] if q.pr is not None else []
     argv = [invoke.PACKAGE, "document-rebuild", "gate", "--gate", str(m.step.gate), *pr]
     try:
-        inputs = redo.redirect_inputs(redo.for_stage(v, m.stage), invoke.resolve_inputs(m.stage, v.context()))
+        inputs = redo.redirect_inputs(redo.for_stage(v, m.stage), invoke.resolve_inputs(m.stage, v.input_context()))
     except invoke.StageInputError as exc:
         return result.stopped(TOOL, exc.kind, str(exc), items=exc.items)
     call = invoke.StageRun(invoke.SCRIPT, invoke.PACKAGE, inputs, m.stage.outputs, "none", "reading", {"argv": argv})

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import functools
 import os
 import stat
@@ -656,8 +657,14 @@ def test_a_sprint_a_worktree_and_a_work_place_create_nothing_under_git(tmp_path,
     assert finishing.main(["new", "s1", "--mode", "standard", "--issues", "4244"]) == 0
     sprint = last_result(capsys.readouterr().out)["metrics"]["machine_id"]
     output = tmp_path / "plan.json"
-    output.write_text('{"steps": [], "summary": "手で行った"}', encoding="utf-8")
+    # 要求と受け入れ条件の工程の出力は、メインディレクトリの要求仕様書のパスを持つ（#4735）
+    doc = "issues/issue-4244-requirements.md"
+    (main / "issues").mkdir()
+    (main / doc).write_text("# 要求仕様書\n\n元の Issue: https://github.com/o/r/issues/4244\n", encoding="utf-8")
+    output.write_text(json.dumps({"steps": [], "summary": "手で行った", "outputs": {"requirements_docs": [doc]}}), encoding="utf-8")
     assert finishing.main(["finish", sprint, "要求と受け入れ条件", "--output", str(output), "--reason", "通し"]) == 0
+    (main / doc).unlink()  # テストが置いた入力。後の「未追跡のファイルが無い」の確かめに数えない
+    (main / "issues").rmdir()
     worktree_create.create(main, "topic", start="main", git=git.Git(cwd))
     head = git.Git(cwd).rev_parse("HEAD")
     work = workspace.prepare(git.Git(cwd), 7, head, ["codex"])

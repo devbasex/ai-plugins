@@ -12,12 +12,16 @@ ndf plan pending
     チェックアウトの保存先から、待ちを抱えた（PENDING・ENQUEUED・DELAYED）実行を並べる（B5）
 ndf plan check <plan.json>...
     プランの形と、キューの組（触るファイルの重なり・前提）を確かめる
-ndf plan units check [--issue N]... [--omitted N]... [<単位のファイル>...] [--docs] [--design-gate]
+ndf plan units check [--issue N]... [--omitted N]... [<単位のファイル>...] [--docs] [--design-gate] [--mode <モード>]
     単位のファイルを 1 つのグラフにして確かめる。`--issue` が無ければ環境変数 `NDF_STAGE_INPUT` の `issues`・`plan_omitted`・
     `worktree` を使う。`--design-gate` は `NDF_STAGE_INPUT` の `reviewed` が指すレビューした HEAD のコミットを読み、`--docs` が
     無くても実装計画と突き合わせて、通れば結果の `outputs.design_units` に返す（ファイルは書かない）
-ndf plan units render --issue N [--issue N]... [--omitted N]...
+ndf plan units render --issue N [--issue N]... [--omitted N]... [--mode <モード>]
     実装計画の「レビューの単位」と「並列と直列」の表を書き直し、続けて `check --docs` をする
+
+`units` の受け入れ条件の数は、要求仕様書から数える（`--design-gate` はレビューした HEAD のコミットの要求仕様書）。
+モードが `legacy-refactor` のときだけ課題の本文から数える。モードは `--mode`、無ければ `NDF_STAGE_INPUT` の `mode`。
+要求仕様書の読み出しは上の層にあるので、`main` が `requirement_counts` で受ける（`ndf.cli.PARTS`）。
 
 結果 JSON を標準出力へ 1 行で出す。
 """
@@ -30,7 +34,7 @@ import json
 import os
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Mapping, NamedTuple, NoReturn, Optional
 
@@ -235,12 +239,22 @@ def _cmd_check(a: argparse.Namespace) -> int:
     )
 
 
+# 要求仕様書から条件を数える部品（根・課題・モード・読むコミット）。要求仕様書を持たないモードは None を返す
+RequirementCounts = Callable[[Path, Sequence[int], str, Optional[str]], Optional[dict[int, int]]]
+
+
 class _UnitsStopped(Exception):
     """`units` を止める理由。`kind` は停止理由の語。"""
 
-    def __init__(self, kind: str, detail: str) -> None:
+    def __init__(self, kind: str, detail: str, gaps: Sequence[dict[str, str]] = ()) -> None:
         super().__init__(detail)
         self.kind = kind
+        # 結果のコントラクトは、gaps を incomplete の停止にだけ許す
+        self.extra: dict[str, Any] = {"gaps": list(gaps)} if kind == "incomplete" else {}
+
+
+class CriteriaStopped(_UnitsStopped):
+    """`RequirementCounts` が要求仕様書を読めずに止める。"""
 
 
 class _StageInput(NamedTuple):
@@ -252,6 +266,7 @@ class _StageInput(NamedTuple):
     branch: Optional[str] = None
     design_pr: Optional[int] = None
     reviewed: Optional[Mapping[str, Any]] = None
+    mode: str = ""
 
 
 class _Targets(NamedTuple):
@@ -276,10 +291,20 @@ def _hub(root: Path) -> github.GitHub:
     return github.GitHub(Git(root).remote_repo(), github.client())
 
 
-def _criteria_counts(root: Path, issues: tuple[int, ...]) -> dict[int, int]:
-    """課題ごとの受け入れ条件の数（本文を 1 回の一括読み取りで読み、数えるためだけに使う）。"""
+def _criteria_counts(
+    counted: Optional[RequirementCounts], root: Path, issues: tuple[int, ...], mode: str, ref: Optional[str]
+) -> dict[int, int]:
+    """課題ごとの受け入れ条件の数。工程「実装」と同じく要求仕様書から数える（`ref` を渡せばそのコミットだけを読む）。
+
+    `legacy-refactor` は要求仕様書を持たないので、課題の本文を 1 回の一括読み取りで読み、数えるためだけに使う。
+    """
     if not issues:
         return {}
+    if counted is None:
+        raise _UnitsStopped("precondition", "要求仕様書を読む部品が無い（`ndf plan units` はエントリポイントから打つ）")
+    found = counted(root, issues, mode, ref)
+    if found is not None:
+        return found
     bodies = _hub(root).nodes(issues, "issue", "body")
     unread = [n for n in issues if n not in bodies or not isinstance(bodies[n].get("body"), str)]
     if unread:
@@ -320,6 +345,7 @@ def _stage_input(raw: str) -> _StageInput:
         branch=lambda v: isinstance(v, str) and bool(v),
         design_pr=lambda v: type(v) is int and v > 0,
         reviewed=_reviewed_form,
+        mode=lambda v: isinstance(v, str),
     )
     if not isinstance(held, dict):
         raise _UnitsStopped("invalid", f"環境変数 {STAGE_INPUT_ENV} は JSON の object にする")
@@ -383,12 +409,13 @@ def _checked_units(a: argparse.Namespace, targets: _Targets, reviewed: Optional[
     """確かめの結果。`reviewed` があればレビューした HEAD のコミットを読み、通れば `outputs.design_units` を返す。"""
     tree = units_files.Tree(targets.root, None if reviewed is None else reviewed.head)
     limits_held = units_files.limits_of(units_files.project_of(tree))
+    mode = a.mode if a.mode is not None else targets.inputs.mode
     if targets.paths:
         loaded = [units_files.load(tree, path) for path in targets.paths]
-        counts = _criteria_counts(targets.root, units_files.issues_referred(loaded))
+        counts = _criteria_counts(a.requirement_counts, targets.root, units_files.issues_referred(loaded), mode, tree.commit)
         report = units_files.check_files(tree, loaded, limits_held, counts, docs)
     else:
-        counts = _criteria_counts(targets.root, targets.issues)
+        counts = _criteria_counts(a.requirement_counts, targets.root, targets.issues, mode, tree.commit)
         report = units_files.check(tree, targets.issues, targets.omitted, limits_held, counts, docs)
     bad = [{"kind": "violation", **found._asdict()} for found in units_files.stop_findings(report)]
     warnings = [f"{w.rule} {w.unit}: {w.reason}" for w in report.judgement.warnings]
@@ -437,7 +464,7 @@ def _render(targets: _Targets) -> None:
 
 def _units(a: argparse.Namespace) -> dict[str, Any]:
     gate = a.units_cmd == "check" and a.design_gate
-    if gate and (a.issues is not None or a.omitted is not None or a.files):
+    if gate and (a.issues is not None or a.omitted is not None or a.files or a.mode is not None):
         raise _UnitsStopped("invalid", f"--design-gate は工程の入力（{STAGE_INPUT_ENV}）だけで確かめる")
     targets = _targets(a, Path.cwd())
     if a.units_cmd == "render":
@@ -452,7 +479,7 @@ def _cmd_units(a: argparse.Namespace) -> int:
     try:
         return result.emit(_units(a))
     except _UnitsStopped as exc:
-        return result.emit(result.stopped(TOOL, exc.kind, str(exc)))
+        return result.emit(result.stopped(TOOL, exc.kind, str(exc), **exc.extra))
     except units_files.UnitsFileError as exc:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
     except github.GitHubError as exc:
@@ -469,6 +496,11 @@ _DESIGN_GATE_HELP = (
     "workflow.launch.review で起動を差し替えている場合は、その起動に --follow-base を渡して得た結果を使う。"
     "実装計画を省いた課題があれば、その番号を整数の配列（例 [3702]）として plan_omitted に渡す。位置引数、--issue、--omitted は指定しない。"
     "作業場所の HEAD が reviewed.head と一致し、そのコミットの検査を通ると outputs.design_units を返す"
+)
+
+
+_MODE_HELP = (
+    f"工程のモード。legacy-refactor なら受け入れ条件を課題の本文から数え、ほかは要求仕様書から数える。省けば {STAGE_INPUT_ENV} の mode"
 )
 
 
@@ -518,6 +550,7 @@ def _parser() -> argparse.ArgumentParser:
     ur.add_argument("--issue", dest="issues", type=int, action="append", required=True, help="スプリントの全課題の番号（1 つ以上）")
     for one in (uc, ur):
         one.add_argument("--omitted", type=int, action="append", help="実装計画を省いた課題の番号")
+        one.add_argument("--mode", help=_MODE_HELP)
         one.set_defaults(fn=_cmd_units)
     uc.add_argument("files", nargs="*", help="単位のファイルを直に指す（--issue・--omitted と併せて渡さない）")
     uc.add_argument(
@@ -545,7 +578,7 @@ def _relocate_args(a: argparse.Namespace) -> None:
         setattr(a, name, places.relocated(getattr(a, name), a.pair))
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], *, requirement_counts: Optional[RequirementCounts] = None) -> int:
     try:
         a = _parser().parse_args(argv)
     except SystemExit as exc:
@@ -554,4 +587,5 @@ def main(argv: list[str]) -> int:
         _relocate_args(a)
     except places.PlaceError as exc:
         return result.emit(result.stopped(TOOL, exc.kind, exc.detail))
+    a.requirement_counts = requirement_counts
     return a.fn(a)

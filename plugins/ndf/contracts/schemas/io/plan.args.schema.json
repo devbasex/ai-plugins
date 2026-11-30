@@ -157,6 +157,10 @@
           },
           "description": "実装計画を省いた課題の番号"
         },
+        "--mode": {
+          "type": "string",
+          "description": "工程のモード。legacy-refactor なら受け入れ条件を課題の本文から数え、ほかは要求仕様書から数える。省けば NDF_STAGE_INPUT の mode"
+        },
         "files": {
           "type": "array",
           "items": {
@@ -199,6 +203,10 @@
             "type": "integer"
           },
           "description": "実装計画を省いた課題の番号"
+        },
+        "--mode": {
+          "type": "string",
+          "description": "工程のモード。legacy-refactor なら受け入れ条件を課題の本文から数え、ほかは要求仕様書から数える。省けば NDF_STAGE_INPUT の mode"
         }
       },
       "required": [

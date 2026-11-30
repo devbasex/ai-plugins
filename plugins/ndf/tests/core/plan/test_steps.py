@@ -10,6 +10,7 @@ from pathlib import Path
 import git_sandbox
 import pytest
 
+from ndf.contracts import internal
 from ndf.core.plan import model, steps
 
 
@@ -36,7 +37,16 @@ def test_outcome_reads_the_last_result_line():
 
 @pytest.mark.parametrize("status", ["ok", "gate", "まだ無い語"])
 def test_outcome_of_a_newer_version_is_stopped_before_its_values_are_used(status):
-    line = json.dumps({"version": 2, "tool": "t", "status": status, "summary": "s", "outputs": {"pr": 3}, "routes": {"approved": "x"}})
+    line = json.dumps(
+        {
+            "version": internal.version() + 1,
+            "tool": "t",
+            "status": status,
+            "summary": "s",
+            "outputs": {"pr": 3},
+            "routes": {"approved": "x"},
+        }
+    )
     out = steps.outcome_of(_step(), 0, line)
     assert (out["status"], out["kind"], out["outputs"], out["routes"]) == ("stopped", "precondition", None, None)
 

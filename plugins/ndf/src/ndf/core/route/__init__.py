@@ -67,7 +67,8 @@ from ndf.contracts.routing import END
 from ndf.core import branch_strategy, places
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import model, steps
-from ndf.core.route import launch_scripts, local_tests
+from ndf.core.requirements_decide import needs_requirements
+from ndf.core.route import acceptance_args, launch_scripts, local_tests
 from ndf.testing import declared, scoped
 
 TOOL = cli.tool_of(__name__)
@@ -80,6 +81,8 @@ USE = "use"
 # 共有のステップの PR の番号の取り方のキー: `command`（番号を出力するコマンド。引数は `$1` で読む）を run の要素の中の
 # `@pr_command` へ、`arg` を run の要素 `@pr_arg` へ差し込む。展開の時点で組み込み、実行時にシェルを増やさない
 PR_SOURCE = "pr_source"
+# PR を作るステップの run の前に置くコマンド（要求仕様書から PR の本文を作り直す。`_by_body_from` が付け外す。#4735 の決定 9）
+BODY_FROM = "body_from"
 # 手元でテストを打つステップの id。CI テストの設定（`test.ci.only`）があるリポジトリのプランからは外す（#3473）
 LOCAL_TEST_STEPS = ("test", "test-all", "ci-local")
 # ステップのルートのキー: 1 つのルートを持つキーと、場合 → ルートの対応表を持つキー（ステップを外すときに付け替える）
@@ -88,12 +91,11 @@ TARGET_TABLE_KEYS = ("on_cause", "on_answer")
 # 同じ原因の続きの上限の設定
 REPEAT_LIMIT = "supervise.step-rerun"
 _PARAM = re.compile(r"\{\{([a-z_][a-z0-9_]*)\}\}")
-# 受け入れ条件の確かめ（`ndf loop acceptance check`）の引数の旗。`--issue` は必ず含め、どちらも後に値を 1 つ持つ
-ACCEPTANCE_ISSUE = "--issue"
-ACCEPTANCE_CRITERIA = "--criteria"
-ACCEPTANCE_FLAGS = (ACCEPTANCE_ISSUE, ACCEPTANCE_CRITERIA)
-# 補い（`launch_values`）が値を作る差し込み → 作るのに読む差し込み。ステップで使わなくても、補いの元としてテンプレートが受ける
-LAUNCH_SOURCES = {"acceptance": ("issue",)}
+# 受け入れ条件の確かめ（`ndf loop acceptance check`）の引数の旗（`acceptance_args` が持つ。行数の上限のため移した）
+ACCEPTANCE_ISSUE = acceptance_args.ISSUE
+ACCEPTANCE_CRITERIA = acceptance_args.CRITERIA
+# 補いの元（`acceptance_args.LAUNCH_SOURCES`。`ndf.progress.invoke` がこの名前で読む）
+LAUNCH_SOURCES = acceptance_args.LAUNCH_SOURCES
 # テンプレート → そのテンプレートの既定の `{{review}}` と省いた `{{base}}` だけが読む差し込み（扱いは `LAUNCH_SOURCES` と同じ）。
 # 設計 PR のレビューは、PR の番号から既定のレビューの起動を組み、設計の検査の起点（`base`）を PR の今のマージ先にする
 REVIEW_SOURCES = {"design-pr-review": ("design_pr",)}
@@ -350,14 +352,9 @@ def _value_of(name: str, given: Mapping[str, Value], defs: Mapping[str, Param]) 
     return value
 
 
-def with_sources(used: set[str], given: Collection[str] = ()) -> set[str]:
-    """使う差し込みに、補い（`LAUNCH_SOURCES`）の元の差し込みを足す。値を与えた差し込みは補わないので、その元は足さない。"""
-    return used.union(*(LAUNCH_SOURCES[n] for n in used if n in LAUNCH_SOURCES and n not in given))
-
-
 def _used_by(t: Template, *, local_tests: bool = True, given: Collection[str] = ()) -> set[str]:
     """テンプレートのプランが使う差し込みと、補いの元（`LAUNCH_SOURCES`・`REVIEW_SOURCES`）。"""
-    used = with_sources(used_names(expanded(t, local_tests=local_tests)), given)
+    used = acceptance_args.with_sources(used_names(expanded(t, local_tests=local_tests)), given)
     if t.name not in REVIEW_SOURCES or (REVIEW_FILLED & used) <= set(given):
         return used
     return used.union(REVIEW_SOURCES[t.name])
@@ -430,6 +427,16 @@ def _local_refactor_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
     return {**plan, "steps": steps}
 
 
+def _by_body_from(plan: Mapping[str, Any], values: Mapping[str, Value]) -> dict[str, Any]:
+    """`refs` が 1 件以上で `mode` が要求仕様書を持つなら、`body_from` を持つステップの run の先頭にそのコマンドを付ける。
+    そうでなければ `body_from` を取り除くだけにする（共有の run のまま）。埋めた後のプランに `body_from` は残らない。"""
+    mode = values.get("mode")
+    use = bool(values.get("refs")) and needs_requirements(mode if isinstance(mode, str) else "")
+    bare = [{k: v for k, v in step.items() if k != BODY_FROM} for step in plan["steps"]]
+    found = zip(plan["steps"], bare)
+    return {**plan, "steps": [{**b, "run": [*s[BODY_FROM], *b["run"]]} if use and BODY_FROM in s else b for s, b in found]}
+
+
 def render(t: Template, given: Mapping[str, Value], *, local_tests: bool = True) -> dict[str, Any]:
     """テンプレートを埋めたプラン（`model.parse` を通る形）。誤りは `RouteError`。
 
@@ -442,7 +449,7 @@ def render(t: Template, given: Mapping[str, Value], *, local_tests: bool = True)
 def rendered(t: Template, given: Mapping[str, Value], *, local_tests: bool = True) -> tuple[dict[str, Any], list[str]]:
     """`render` と同じプランと、埋める前の形（`_by_refactor_gate` で組み替えたもの）から取った作業の名前（現れた順。#4513）。"""
     values = resolve(t, given, local_tests=local_tests)
-    shape = _by_refactor_gate(t.name, expanded(t, local_tests=local_tests), values)
+    shape = _by_body_from(_by_refactor_gate(t.name, expanded(t, local_tests=local_tests), values), values)
     plan = _fill(shape, values)
     try:
         model.parse(plan)
@@ -722,9 +729,9 @@ def launch_values(t: Template, values: Mapping[str, Value], *, issues: Sequence[
     実装のテンプレートで `issue` が無く `acceptance` があれば、その `--issue` の最小の番号にする（代表の課題。実装前の確かめの
     `guard` が読む。課題を束ねた単位は `acceptance` だけで組める）。
 
-    `review` は `review_launch` で組み、`acceptance` は `issue` があれば `--issue <issue>`（課題の条件をすべて照らす）。
-    課題をまとめた単位（`issues` が 2 つ以上）は、課題ごとの `--issue` を番号の順に並べる（#3908 の決定 7。代表の課題
-    （`issue`）だけでは残りの課題の条件を検証しない）。決まらない差し込みは含めない。
+    `review` は `review_launch` で組み、`acceptance` は `issue` があれば `--issue <issue>`（課題の条件をすべて照らす）に、値
+    `run`・`mode` の `--run`・`--mode` を足す（`acceptance_args.default_args`）。課題をまとめた単位（`issues` が 2 つ以上）は、
+    課題ごとの `--issue` を番号の順に並べる（#3908 の決定 7）。決まらない差し込みは含めない。
     """
     out: dict[str, Value] = {}
     if t.name in REVIEW_SOURCES and _omitted(t, values, "base"):
@@ -735,12 +742,11 @@ def launch_values(t: Template, values: Mapping[str, Value], *, issues: Sequence[
             out["review"] = review
     issue = values.get("issue")
     if t.name == "impl" and _omitted(t, values, "issue"):
-        named_issues = acceptance_issues(values.get("acceptance"))
+        named_issues = acceptance_issues(values.get(acceptance_args.PARAM))
         if named_issues:
             out["issue"] = min(named_issues, key=int)
-    if _omitted(t, values, "acceptance") and isinstance(issue, str) and issue:
-        named = sorted({issue, *issues}, key=int) if len(issues) > 1 else [issue]
-        out["acceptance"] = [arg for n in named for arg in (ACCEPTANCE_ISSUE, n)]
+    if _omitted(t, values, acceptance_args.PARAM) and isinstance(issue, str) and issue:
+        out[acceptance_args.PARAM] = acceptance_args.default_args(issue, issues, values)
     return out
 
 
@@ -752,18 +758,13 @@ def acceptance_issues(acceptance: Optional[Value]) -> list[str]:
 
 
 def check_acceptance(values: Mapping[str, Value]) -> None:
-    """渡した `acceptance` の並びに `--issue` が無いか、`--issue`・`--criteria` の後に値が無ければ `RouteError`。
+    """渡した `acceptance` の並びに `--issue`・`--run` が無いか、旗の後に値が無ければ `RouteError`（`acceptance_args.lack`）。
 
-    既定の補いは値を渡さなかったときだけ働くため、`--issue` の欠けた並びはプランを組む時点に断る（#3879 決定 6）。
+    既定の補いは値を渡さなかったときだけ働くため、欠けた並びはプランを組む時点に断る（#3879 決定 6）。
     """
-    found = values.get("acceptance")
-    if not isinstance(found, list):
-        return
-    if ACCEPTANCE_ISSUE not in found:
-        raise RouteError(f"acceptance に {ACCEPTANCE_ISSUE} が無い: {' '.join(found)}")
-    for i, arg in enumerate(found):
-        if arg in ACCEPTANCE_FLAGS and (i + 1 == len(found) or found[i + 1].startswith("--")):
-            raise RouteError(f"acceptance の {arg} の後に値が無い: {' '.join(found)}")
+    reason = acceptance_args.lack(values.get(acceptance_args.PARAM))
+    if reason is not None:
+        raise RouteError(reason)
 
 
 def launched(t: Template, values: Mapping[str, Value], *, issues: Sequence[str] = ()) -> tuple[dict[str, Value], dict[str, Value]]:

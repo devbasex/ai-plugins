@@ -5,7 +5,7 @@
 | コンテキスト | 意味 | 語の数 | ファイル |
 | --- | --- | ---: | --- |
 | プロジェクトの用語集（`project-glossary`） | 各プロジェクトが持つユビキタス言語。語・意味・コンテキスト・廃止した語・SSOT | 15 | `docs/glossary/project-glossary.md` |
-| NDF の開発ワークフロー（`ndf-workflow`） | NDF が提供する工程・承認ゲート・モード・ステップの語。development-workflow/references/glossary.md が持つ | 142 | `docs/glossary/ndf-workflow.md` |
+| NDF の開発ワークフロー（`ndf-workflow`） | NDF が提供する工程・承認ゲート・モード・ステップの語。development-workflow/references/glossary.md が持つ | 141 | `docs/glossary/ndf-workflow.md` |
 | NDF の並列開発計画（`ndf-parallel`） | 並列開発計画がレーンを同時に進め、オーガナイザーがレーンのリクエストへ答え、エピックを進めるときの語。レーン・一時レーン・計画のジャーナル・マシンの上限 | 129 | `docs/glossary/ndf-parallel.md` |
 | NDF の開発ループと MVV（`ndf-loop`） | 開発ループがスプリントを続けて選び、pace と MVV 判定で承認ゲートを通すときの語。選定・予算・止まる条件・出し直しの指摘・MVV | 50 | `docs/glossary/ndf-loop.md` |
 | NDF のプランの実行（`ndf-supervise`） | supervise.py がプランをキューで流し、ステップを進めて結果を残すときの語。プラン・ステップ・ステージ・上限・進捗ログ | 63 | `docs/glossary/ndf-supervise.md` |
@@ -22,7 +22,7 @@
 | NDF の cross-review（`ndf-cross-review`） | Pull Request のレビューを CLI へ委譲し、指摘の修正と検証を定めた回数と終了条件で行う機能の用語。指摘・反証・総評・修正担当・責了 | 52 | `docs/glossary/ndf-cross-review.md` |
 | NDF の cross-refactoring（`ndf-cross-refactoring`） | 想定最大時間に収まるリファクタリング計画を立てて通す語。改善候補・改善項目・配分テーブル・最終ゲート | 73 | `docs/glossary/ndf-cross-refactoring.md` |
 | NDF のラッパー（`ndf-relay`） | ラッパーがセッションを切り替え、シェルの設定へ組み込まれるときの語 | 94 | `docs/glossary/ndf-relay.md` |
-| NDF のリリース（`ndf-release`） | release が走らせるリリースの種別・リリースコマンド・公開操作・リリース記録の語 | 121 | `docs/glossary/ndf-release.md` |
+| NDF のリリース（`ndf-release`） | release が走らせるリリースの種別・リリースコマンド・公開操作・リリース記録の語 | 122 | `docs/glossary/ndf-release.md` |
 | NDF の指示書チェック（`ndf-instructions`） | instructions-check.py が見る指示書・スコープ・読み込み量・リリース済みバージョンの語 | 7 | `docs/glossary/ndf-instructions.md` |
 | NDF の課題の棚卸し（`ndf-issue-upkeep`） | backlog-refinement と out-of-scope が課題を分類し、起票するときの語。区分・現象レイヤー・修正レイヤー・起票先 | 74 | `docs/glossary/ndf-issue-upkeep.md` |
 | NDF の worktree（`ndf-worktree`） | worktree の設定・セッション開始 hook・テスト環境の割り当ての語 | 33 | `docs/glossary/ndf-worktree.md` |

@@ -19,6 +19,7 @@
     {"id": "ndf-parallel", "root": "main", "path": ".ndf/parallel", "tracked": false, "class": "shared"},
     {"id": "analysis", "root": "repo", "path": ".ndf/analysis", "tracked": false, "class": "scratch"},
     {"id": "ndf-loop", "root": "main", "path": ".ndf/loop", "tracked": false, "class": "machine"},
+    {"id": "ndf-closing", "root": "main", "path": ".ndf/closing", "tracked": false, "class": "machine"},
     {"id": "backlog-state", "root": "main", "path": ".ndf/backlog/state", "tracked": false, "env": "NDF_UPKEEP_STATE_DIR", "class": "shared"},
     {"id": "ndf-var", "root": "main", "path": ".ndf/var", "tracked": false, "class": "machine"},
     {"id": "ndf-state", "root": "main", "path": ".ndf/var/state", "tracked": false, "class": "machine", "ignored_by": "ndf-var"},

@@ -6,16 +6,29 @@ PR・マージ先のブランチごとの設定（`.ndf/project.json` の本文�
 
 from __future__ import annotations
 
+import base64
 import json
+import re
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
 from ndf.adapters import github_merge
-from ndf.adapters.github import Authored, FileAt, MergeExpect, MergeOutcome, Pull, Viewer
+from ndf.adapters.github import Authored, FileAt, GitHubError, MergeExpect, MergeOutcome, Pull, Viewer
+from ndf.adapters.github_rules import MethodFacts, method_facts_of
 
 REPO = "o/r"
 HEAD = "a" * 40
 OTHER = "b" * 40
+# 偽の壁時計の始まり（キューの追加時刻とコメントの作成時刻。`ci_queue.clock` を `MergeHub.now` に差し替えるテストが使う）
+EPOCH = datetime(2026, 11, 29, tzinfo=timezone.utc).timestamp()
+# キューの検査の定義を置く別のリポジトリ（`workflows` の規則の `repository_id`）
+FLOWS_REPO_ID, FLOWS_REPO = 99, "o/flows"
+
+
+def iso(at: float) -> str:
+    return datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def strategy(base: str = "main", production: str = "main", deliveries: Any = "auto", cd: Any = None) -> dict:
@@ -60,15 +73,56 @@ class MergeHub:
     # コミット → 必須のチェック `pytest` の結論。無いコミットは success
     conclusions: dict[str, str] = field(default_factory=dict)
     checked: list[str] = field(default_factory=list)
+    # PR の HEAD のコミット → 設定の (本文, oid)（`release_config.read_pair` の HEAD の設定）。無いコミットはマージ先の設定と同じ
+    head_files: dict[str, tuple[Optional[str], Optional[str]]] = field(default_factory=dict)
+    # 書いたコメントの数（コメントの ID に使う）と、本文にこの文字列を含む投稿を失敗させる（写しの投稿の失敗を作る）
+    made: int = 0
+    failing_posts: tuple[str, ...] = ()
+    # 古い形の記録のときだけ打つタイムラインの照会（`repository`）の応答。None なら読めない（`GitHubError`）
+    timeline: Optional[dict[str, Any]] = None
+    # ブランチ → 規則の一覧（`method_rules`。無いブランチは規則が無い）と、読めないことにするブランチ
+    rules_of: dict[str, list[dict]] = field(default_factory=dict)
+    rules_unreadable: tuple[str, ...] = ()
+    # 照会の応答の従来のブランチ保護（`read_pair` の `strict_protected`・`protected`）
+    classic: Optional[dict[str, Any]] = None
+    # head がマージ先の HEAD を含むか（`compare_tip`）と、比べたマージ先の HEAD
+    contains: bool = True
+    tip: str = "f" * 40
+    # マージで渡された方式と、早送りの参照の更新（ブランチ, 前, 後）。`ref_moved` なら参照の更新を拒む
+    methods: list[Optional[str]] = field(default_factory=list)
+    refs: list[tuple[str, str, str]] = field(default_factory=list)
+    ref_moved: bool = False
+    # 送る直前の確かめ（`expect.rejudge`）を呼ぶ前に打つ関数（CI を待つ間の却下などを作る）
+    before_verify: Optional[Any] = None
+    # --- 偽のマージキュー（#4795）: PR → 項目の追加時刻、キューへの追加の要求の数、外す変更を失敗させるか ---
+    entries: dict[int, str] = field(default_factory=dict)
+    enqueued: list[int] = field(default_factory=list)
+    dequeue_fails: bool = False
+    # 外す変更の失敗の種類（`Dequeued.cause`）
+    dequeue_cause: str = "other"
+    dequeue_retry_after: Optional[float] = None
+    # 偽の壁時計（`ci_queue.clock`）と、`ci_queue.sleep` が眠るたびに呼ぶ関数（キューのマージ・設定の変更などを作る）
+    now: float = EPOCH
+    on_sleep: Optional[Callable[["MergeHub"], None]] = None
+    # GitHub Actions の稼働状況（`actions_status`）を読むたびに先頭から返す値（空なら operational）
+    statuses: list[Optional[str]] = field(default_factory=list)
+    # キューの検査の定義（規則の SHA → 本文）と API の URL
+    workflow_files: dict[str, str] = field(default_factory=dict)
+    api: Any = field(default_factory=lambda: SimpleNamespace(config=SimpleNamespace(base_url="https://api.github.com/")))
+    # 本文にこの文字列を含む投稿の前に打つ関数（並ぶ 2 つのコマンドの順を作る）
+    before_post: Optional[Callable[["MergeHub", str], None]] = None
     # (workflow, コミット) → workflow の実行の一覧
     runs_of: dict[tuple[str, str], list[dict]] = field(default_factory=dict)
-
-    def trusts(self, authored: Authored) -> bool:
-        return authored.association == "OWNER"
 
     def commit_workflow_runs(self, workflow: str, *, branch: str, head_sha: str) -> list[dict]:
         self.calls.append("commit_workflow_runs")
         return list(self.runs_of.get((workflow, head_sha), []))
+
+    def repository(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        self.calls.append("timeline")
+        if self.timeline is None:
+            raise GitHubError("タイムラインを読めない（偽の失敗）")
+        return self.timeline
 
     def check_runs(self, sha: str) -> list[dict]:
         self.calls.append("check_runs")
@@ -99,8 +153,27 @@ class MergeHub:
         return FileAt(self.file_repo or self.repo, text, oid)
 
     def branch_file_with(self, base: str, path: str, selections: dict[str, str]) -> tuple[FileAt, dict[str, Any], list[Any]]:
-        """`branch_file` と同じ値に、選択ごとの None（読めない）と、失敗した後続の要求の空の並びを添える。"""
-        return self.branch_file(base, path), {k: None for k in selections}, []
+        """`branch_file` と同じ値に、選択ごとの応答と、失敗した後続の要求の空の並びを添える。PR の状態（`pullRequest(number)`）と
+        HEAD の設定（`object(expression)`）だけに応じ、ほかの選択は None（読めない）にする。"""
+        found = self.branch_file(base, path)
+        out: dict[str, Any] = {}
+        for key, sel in selections.items():
+            number = re.search(r"pullRequest\(number: (\d+)\)", sel)
+            expr = re.search(r'object\(expression: "([0-9a-f]{40}):', sel)
+            if number and int(number.group(1)) in self.pulls_of:
+                out[key] = _pull_node(self.pulls_of[int(number.group(1))], self.entries.get(int(number.group(1))))
+            elif expr:
+                text, oid = self.head_files.get(expr.group(1), self.files.get(base, (None, None)))
+                out[key] = {"oid": oid, "text": text} if oid is not None else None
+            elif "branchProtectionRule" in sel:
+                out[key] = {"branchProtectionRule": self.classic}
+            else:
+                out[key] = None
+        return found, out, []
+
+    def trusts(self, authored: Authored) -> bool:
+        """書き手の関係が `OWNER` のコメントを信用する（`GitHub.trusts` の代わり）。"""
+        return authored.association == "OWNER"
 
     def viewer(self) -> Viewer:
         return Viewer(self.login, self.account_id)
@@ -115,16 +188,110 @@ class MergeHub:
     def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> Any:
         if method == "POST" and path.endswith("/comments"):
             self.calls.append("post_comment")
+            if self.before_post is not None:
+                self.before_post(self, payload["body"])
+            if any(mark in payload["body"] for mark in self.failing_posts):
+                raise GitHubError("コメントを投稿できない（偽の失敗）")
             number = int(path.split("/")[-2])
-            self.comments_of.setdefault(number, []).append(Authored(self.login, "OWNER", payload["body"], author_id=self.account_id))
-            return {"html_url": f"https://example.invalid/{number}"}
+            self.made += 1
+            made = Authored(self.login, "OWNER", payload["body"], author_id=self.account_id, comment_id=self.made, created_at=iso(self.now))
+            self.comments_of.setdefault(number, []).append(made)
+            return {"html_url": f"https://example.invalid/{number}", "id": self.made}
+        if path == f"/repositories/{FLOWS_REPO_ID}":
+            return {"full_name": FLOWS_REPO}
+        if path.startswith(f"/repos/{FLOWS_REPO}/contents/"):
+            text = self.workflow_files.get(str((params or {}).get("ref")))
+            if text is None:
+                raise GitHubError("定義が無い（偽の 404）", status=404)
+            return {"content": base64.b64encode(text.encode("utf-8")).decode("ascii")}
+        if "/git/commits" in path:
+            # 早送りのマージのコミット（読んだ head の木と、作ったコミット）
+            return {"tree": {"sha": "e" * 40}} if method == "GET" else {"sha": "d" * 40}
         return {}
 
-    def dequeue(self, number: int, keep: Optional[Callable[[str, str], bool]] = None) -> None:
-        now = self.pulls_of.get(number)
-        if keep is not None and now is not None and keep(now.base_ref, now.head_sha):
-            return
+    def dequeue(
+        self, number: int, entry_at: Optional[str] = None, keep: Optional[Callable[[str, str], bool]] = None
+    ) -> github_merge.Dequeued:
+        """`GitHub.dequeue` の結果の表（マージ済み・キューに無い・項目の入れ替わり・失敗・外した）を真似る。
+
+        `keep` を渡す呼び方（承認の取り消し `merge_approval.write_revocations`）は、キューの状態を問わずに外したと数え、
+        今のマージ先と HEAD で `keep` が真なら外さない（`superseded`）。"""
+        if keep is not None:
+            held = self.pulls_of.get(number)
+            if held is not None and keep(held.base_ref, held.head_sha):
+                return github_merge.Dequeued(github_merge.SUPERSEDED)
+            self.dequeued.append(number)
+            return github_merge.Dequeued(github_merge.REMOVED)
+        self.calls.append("dequeue")
+        p = self.pulls_of[number]
+        if p.merged:
+            return github_merge.Dequeued(github_merge.DEQUEUE_MERGED, "m" * 40)
+        if not p.queued:
+            return github_merge.Dequeued(github_merge.NOT_QUEUED)
+        now = self.entries.get(number)
+        if entry_at is not None and now != entry_at:
+            return github_merge.Dequeued(github_merge.ENTRY_CHANGED, None, now)
+        # `dequeued` は外す変更を送った PR（キューに無い・項目が違う PR には送らない）
         self.dequeued.append(number)
+        if self.dequeue_fails:
+            return github_merge.Dequeued(github_merge.DEQUEUE_FAILED, cause=self.dequeue_cause, retry_after=self.dequeue_retry_after)
+        self.leave_queue(number)
+        return github_merge.Dequeued(github_merge.REMOVED, None, now)
+
+    def leave_queue(self, number: int) -> None:
+        """PR をキューから外す（キューの検査で外れた場合も同じ）。"""
+        self.pulls_of[number] = self.pulls_of[number]._replace(queued=False)
+        self.entries.pop(number, None)
+
+    def put_in_queue(self, number: int) -> str:
+        """PR をキューへ入れ、項目の追加時刻（偽の壁時計）を返す。"""
+        self.enqueued.append(number)
+        self.pulls_of[number] = self.pulls_of[number]._replace(queued=True)
+        self.entries[number] = iso(self.now)
+        return self.entries[number]
+
+    def land_queue(self, number: int = 7) -> None:
+        """キューが PR をマージした。"""
+        self.leave_queue(number)
+        self.pulls_of[number] = self.pulls_of[number]._replace(merged=True, state="closed")
+        self.merged.append(number)
+
+    def _queue_only(self, number: int, expect: Optional[MergeExpect]) -> MergeOutcome:
+        """`GitHub.merge`（`expect.queue_only`）の真似: キューに無ければ、`before_enqueue` が止めなければ入れる。"""
+        head = self.pulls_of[number].head_sha
+        if not self.pulls_of[number].queued:
+            stop = expect.before_enqueue() if expect is not None and expect.before_enqueue is not None else None
+            if stop is not None:
+                return stop
+            self.put_in_queue(number)
+        return MergeOutcome(False, github_merge.MERGE_QUEUE_PENDING, f"#{number} をキューへ入れた", head, entry_at=self.entries.get(number))
+
+    def actions_status(self) -> Optional[str]:
+        self.calls.append("actions_status")
+        return self.statuses.pop(0) if self.statuses else "operational"
+
+    def branch_rules(self, branch: str) -> list[dict]:
+        self.calls.append("branch_rules")
+        if branch in self.rules_unreadable:
+            raise GitHubError("規則を読めない（偽の失敗）")
+        return list(self.rules_of.get(branch, []))
+
+    def method_rules(self, branch: str, classic_strict: bool = False, classic_present: bool = False) -> Optional[MethodFacts]:
+        self.calls.append("method_rules")
+        if branch in self.rules_unreadable:
+            return None
+        return method_facts_of(self.rules_of.get(branch, []), classic_strict, classic_present)
+
+    def compare_tip(self, base: str, head: str) -> tuple[bool, str]:
+        self.calls.append("compare_tip")
+        return self.contains, self.tip
+
+    def update_ref(self, branch: str, before: str, after: str) -> Optional[str]:
+        self.calls.append("update_ref")
+        if self.ref_moved:
+            return "参照が動いた（偽の拒否）"
+        self.refs.append((branch, before, after))
+        return None
 
     def merge(
         self,
@@ -136,15 +303,37 @@ class MergeHub:
         expect: Optional[MergeExpect] = None,
     ) -> MergeOutcome:
         self.calls.append("merge")
+        self.methods.append(method)
         now = self.pull_at_merge or self.pulls_of[number]
+        if now.merged:
+            return MergeOutcome(True, None, f"#{number} は既にマージ済み", now.head_sha)
         if expect is not None:
+            if self.before_verify is not None:
+                self.before_verify(self)
             if now.base_ref != expect.base or now.head_sha != expect.head:
                 return MergeOutcome(False, github_merge.TARGET_MOVED, "確かめで変わった", now.head_sha)
             text, oid = (self.files_at_merge or self.files).get(expect.base, (None, None))
-            if oid != expect.config_oid:
+            if oid != expect.config_oid or expect.always:
                 stop = expect.rejudge(text)
                 if stop is not None:
                     return stop
+        if expect is not None and expect.queue_only:
+            return self._queue_only(number, expect)
         self.merged.append(number)
         self.pulls_of[number] = self.pulls_of[number]._replace(merged=True, state="closed")
         return MergeOutcome(True, None, f"#{number} をマージした", now.head_sha)
+
+
+class ReleaseHub(MergeHub):
+    """`release-steps present`・`answer` も打てる偽物。信用する書き手の扱い（`trusts`）は `MergeHub` と同じ。"""
+
+
+def _pull_node(p: Pull, entry_at: Optional[str] = None) -> dict[str, Any]:
+    """`Pull.from_graphql` が読む形の PR の状態。`entry_at` はキューの項目の追加時刻。"""
+    return {
+        "number": p.number, "state": p.state.upper(), "merged": p.merged, "headRefOid": p.head_sha, "headRefName": p.head_ref,
+        "baseRefName": p.base_ref, "body": p.body, "mergeStateStatus": p.merge_state.upper(), "author": {"login": p.author},
+        "authorAssociation": p.association, "mergeCommit": None, "title": "", "isInMergeQueue": p.queued,
+        "isCrossRepository": p.cross_repository, "mergedAt": None,
+        "mergeQueueEntry": {"enqueuedAt": entry_at} if entry_at is not None and p.queued else None,
+    }  # fmt: skip

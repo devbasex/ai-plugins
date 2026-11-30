@@ -1,0 +1,12 @@
+{
+  "summary": "提示に結び付いたマージの、キューへの再投入の回数（最初の追加を含まない）とキューの検査が追加の記録の後に結び付けのコメントを待つ上限の秒、release-steps dispatch-merge の同じ承認・同じスロットでの起動し直しの回数（最初の起動を含まない）・上限を数え直せる再開の回数・起動の要求から実行が一覧に載るまでを待つ上限の秒（#4795）",
+  "requeue": 1,
+  "binding_seconds": 120,
+  "retry": 1,
+  "reopen": 1,
+  "listed_seconds": 300,
+  "read_by": [
+    "ndf.ci_queue",
+    "ndf.domains.release.dispatch"
+  ]
+}

@@ -171,6 +171,8 @@ class SpecModel:
     manual_ids: tuple[str, ...]
     skill_io_ids: tuple[str, ...]
     public: PublicIds = field(default_factory=frozenset)
+    # 規約を読んだ `contracts` のディレクトリ。描画がほかのファイルへの `$ref` をここから解く（`load` の後は保存先が元へ戻るため）
+    contracts_root: Path | None = None
 
     @property
     def orders(self) -> dict[str, str]:
@@ -242,6 +244,7 @@ def _load(plugin_root: Path) -> SpecModel:
         manual_ids=tuple(sorted(facts.ids("manual-args"))),
         skill_io_ids=tuple(sorted(facts.ids("skill-io"))),
         public=public,
+        contracts_root=contracts.contracts_dir(),
     )
 
 
@@ -414,8 +417,10 @@ def _without_result_ref(schema: dict[str, Any]) -> dict[str, Any]:
 
 @contracts.cached_reader
 def result_validator(name: str) -> Draft202012Validator | None:
-    """サブコマンド `name` の結果のスキーマ（結果のコントラクトへの `$ref` を外したもの）の検証器。スキーマが無ければ `None`。"""
+    """サブコマンド `name` の結果のスキーマ（結果のコントラクトへの `$ref` を外したもの）の検証器。スキーマが無ければ `None`。
+
+    同梱のほかのスキーマへの `$ref`（`workflow/context.schema.json#/$defs/run` など）は同梱の登録簿で解き、同じ制約を写さずに参照する。"""
     path = contracts.contracts_dir() / IO_SCHEMA_DIR / io_schema_rel(name, "result")
     if not path.is_file():
         return None
-    return Draft202012Validator(_without_result_ref(_checked_schema(path)))
+    return Draft202012Validator(_without_result_ref(_checked_schema(path)), registry=contracts.shipped_registry())

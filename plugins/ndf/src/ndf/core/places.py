@@ -251,6 +251,11 @@ def prepare(name: str, cwd: Path, env: Optional[Mapping[str, str]] = None) -> Pa
     return path
 
 
+def prepare_locks(cwd: Path) -> Path:
+    """ロックのファイルの保存先（行 `ndf-locks`）を用意してパスを返す。同じリポジトリの worktree のすべてが共有する。"""
+    return prepare("ndf-locks", cwd)
+
+
 def _add_ignore_line(folder: Path, line: str) -> None:
     """`folder` の `.gitignore` に行 `line` が無ければ末尾に足す。リンクはたどって書かない。"""
     target = folder / ".gitignore"

@@ -44,7 +44,7 @@ from typing import Any, Optional
 from filelock import FileLock
 
 from ndf import identity, slot_pool
-from ndf.adapters import git
+from ndf.adapters import git, git_untracked
 from ndf.contracts import facts, limits
 from ndf.core import places
 from ndf.core.converge import worktree
@@ -192,7 +192,7 @@ def drop_untracked_results(g: git.Git) -> None:
     入れ子のリポジトリ（一覧の末尾が `/`）は残す。消せなければ `places.PlaceError`。
     """
     assert g.cwd is not None
-    for name in git.untracked_paths(g, launch_decide.RESULT_DIR):
+    for name in git_untracked.untracked_paths(g, launch_decide.RESULT_DIR):
         if not name.endswith("/"):
             _remove_results(g.cwd / name)
 

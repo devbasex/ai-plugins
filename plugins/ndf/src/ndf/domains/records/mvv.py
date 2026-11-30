@@ -149,7 +149,7 @@ def _decl_blob(g: git_mod.Git, commit: str) -> Optional[str]:
     """コミットのツリーにある設定の blob の名前。エントリが無いと確かめられたときだけ None（読めなければ `MvvError`）。"""
     where = f"{commit} の {decl_path()}"
     try:
-        listed = g.run("ls-tree", "-z", "--full-tree", commit, "--", decl_path())
+        listed = g.run("ls-tree", "-z", git_mod.FULL_TREE, commit, "--", decl_path())
     except git_mod.GitError as exc:
         raise MvvError(f"{where} があるかを確かめられない: {exc}") from exc
     if not listed:

@@ -360,9 +360,10 @@ def test_release_steps_is_registered_and_stops_with_cause(monkeypatch: pytest.Mo
 def test_approval_check_skips_sprint_pulls_on_trunk(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     """trunk で本番宛てでも、head がリリースブランチの書式に合わない PR は証跡を読まず not_applicable で終える。"""
     hub = FakeHub(pulls={7: pull(ref="sprint/x")})
+    # 判定はマージ先の設定で行う（#4795）
+    hub.files = {"main": (json.dumps({"version": 1, "branch_strategy": strategy("plugin").section}), "c1")}
     monkeypatch.setattr(release_cli, "_hub", lambda args, remote=None: hub)
-    monkeypatch.setattr(release_cli, "_strategy", lambda args: strategy("plugin"))
-    monkeypatch.setattr(release_cli.trail, "check", lambda *a, **k: pytest.fail("証跡を読んだ"))
+    monkeypatch.setattr(release_cli.land, "gauge", lambda *a, **k: pytest.fail("証跡を読んだ"))
     code = release_cli.main(["approval-check", "--pr", "7", "--production", "main"])
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert out["status"] == "stopped" and out["cause"]["kind"] == "not_applicable" and code != 0
@@ -405,19 +406,37 @@ def test_release_steps_parser_current_behavior() -> None:
     expected = {
         "assemble": common + target,
         "materials": common + target + [opt("--out")],
-        "present": common + [pr, opt("--material")],
+        "present": common + [pr, opt("--material"), ("--reask", False, False, None, None, "_StoreTrueAction")],
         "answer": common
         + [
             pr,
-            req("--answer", choices=("approved", "rejected")),
-            req("--presented"),
+            opt("--answer", choices=("approved", "rejected")),
+            opt("--presented"),
+            ("--resume", False, None, None, int, "_StoreAction"),
             opt("--material-sha256"),
+            ("--presentation", False, None, None, int, "_StoreAction"),
+            opt("--after"),
+            opt("--judged-base"),
+            opt("--judged-config"),
             req("--by", choices=("user", "mvv")),
         ],
         "approval-check": common + [pr, req("--production")],
         "approval-state": common + [pr],
         "pull-checks": common + [pr],
-        "merge": common + [pr, req("--budget", float)],
+        "merge": common + [pr, req("--budget", float), opt("--approval")],
+        "dispatch-merge": common
+        + [
+            pr,
+            req("--approval", int),
+            opt("--deadline"),
+            ("--wait-run", False, None, None, int, "_StoreAction"),
+            ("--wait-listed", False, False, None, None, "_StoreTrueAction"),
+            ("--wait-queue", False, False, None, None, "_StoreTrueAction"),
+            ("--recheck", False, False, None, None, "_StoreTrueAction"),
+            ("--redispatch", False, False, None, None, "_StoreTrueAction"),
+            ("--reopen", False, False, None, None, "_StoreTrueAction"),
+            ("--after-cancel", False, None, None, int, "_StoreAction"),
+        ],
         "record": common
         + [
             pr,
@@ -430,7 +449,17 @@ def test_release_steps_parser_current_behavior() -> None:
             ("--correct-targets", False, False, None, None, "_StoreTrueAction"),
             opt("--reason"),
         ],
-        "verification-record": common + [pr, req("--record")],
+        "record-acceptance": common
+        + [
+            pr,
+            req("--version"),
+            req("--commit"),
+            ("--release-pr", False, None, None, int, "_StoreAction"),
+            ("--included", True, None, None, int, "_AppendAction"),
+            opt("--unit"),
+            opt("--reason"),
+        ],
+        "verification-record": common + [pr, req("--record"), opt("--records")],
         "records": common
         + [
             pr,

@@ -29,6 +29,7 @@ from ndf import identity
 from ndf.adapters import github
 from ndf.contracts import result
 from ndf.core import route
+from ndf.core.route import acceptance_args
 from ndf.progress import command, design_record, model, run, store, units_guard, units_invoke, units_sync
 from ndf.progress.run_view import completion_warnings
 
@@ -50,6 +51,8 @@ def add_parsers(sub: Any) -> None:
     check.add_argument("--unit-file", required=True, help="担当への指示を書いたファイルのパス。指示がない場合は `--unit-file=` を指定する")
     # 実装のプランは受け入れ条件の確かめの引数の並び（`{{acceptance}}`）をそのまま足すので、課題のほかのフラグは受けて使わない
     check.add_argument(route.ACCEPTANCE_CRITERIA, action="append", help="受け付けるが使わない（受け入れ条件の確かめの引数）")
+    for flag in (acceptance_args.RUN, acceptance_args.MODE, acceptance_args.DIGEST):
+        check.add_argument(flag, action="append", help="受け付けるが使わない（受け入れ条件の確かめの引数。#4735）")
     check.add_argument("--no-criteria", action="store_true", help="受け付けるが使わない（受け入れ条件の確かめの引数）")
     command.add_cwd(units.choices.values())
 

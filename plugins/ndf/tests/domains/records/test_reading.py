@@ -9,6 +9,7 @@ from typing import Any
 
 import git_sandbox
 import pytest
+import strategy_fixture
 
 from ndf import cli
 from ndf.adapters.github import GitHubError
@@ -230,6 +231,61 @@ def test_check_writes_the_rebuilt_question_and_names_what_is_missing(
     written = json.loads((repo / "q.json").read_text(encoding="utf-8"))["questions"]
     assert written == reading.gate_questions("design", 7, "題", None)
     assert cli.main(["records", "--cwd", str(repo), "reading", "check", "--file", "entry.json"]) != 0
+
+
+class _ReleaseHub(_Hub):
+    """`_Hub` に、マージ先と PR の HEAD の設定を 1 回で読む照会（`branch_file_with`）を足した偽物。"""
+
+    def __init__(self, base_text: str, head_text: str) -> None:
+        super().__init__()
+        self.base_text, self.head_text, self.pairs = base_text, head_text, 0
+
+    def branch_file_with(self, base: str, path: str, selections: dict[str, str]):
+        from ndf.adapters.github import FileAt
+
+        self.pairs += 1
+        pull = {"number": 7, "state": "OPEN", "merged": False, "headRefOid": HEAD, "headRefName": "design/x", "baseRefName": base, "body": "",
+                "mergeStateStatus": "CLEAN", "author": None, "authorAssociation": "OWNER", "mergeCommit": None}  # fmt: skip
+        got = {"head": {"oid": "h1", "text": self.head_text}, "pull": pull, "default": {"name": "main"}, "strict": None}
+        return FileAt("o/r", self.base_text, "c1"), {k: got.get(k) for k in selections}, []
+
+
+def _project(target: str, tag=None) -> str:
+    deliveries = [
+        {"target": target, "kind": "auto", "trigger": "main へのマージ", "branch": "main", "channel": "production", "versioned": True}
+    ]
+    release = {
+        "form": "package-plugin",
+        "version_store": {"kind": "none"},
+        "tag": tag,
+        "github_release": tag is not None,
+        "cd": None,
+        "deliveries": deliveries,
+    }
+    return json.dumps({"version": 1, "branch_strategy": {**strategy_fixture.section("web-trunk"), "release": release}})
+
+
+def test_4795_check_builds_the_release_question_from_the_settings_of_the_pr_head(repo: Path, capsys, last_result, monkeypatch) -> None:
+    """I2（設定の取得元）: 手元・マージ先・PR の HEAD の設定を違う届け先にすると、質問は PR の HEAD の設定から組まれる（照会は 1 回）。"""
+    (repo / ".ndf").mkdir()
+    (repo / ".ndf" / "project.json").write_text(_project("手元の届け先", tag="v{version}"), encoding="utf-8")
+    hub = _ReleaseHub(_project("マージ先の届け先"), _project("HEAD の届け先"))
+    monkeypatch.setattr(records_cli, "_repo_hub", lambda repo: hub)
+    cli.main(["records", "--cwd", str(repo), "reading", "check", "--gate", "release", "--pr", "7", "--questions-out", "q.json"])
+    got = last_result(capsys.readouterr().out)
+    assert got["cause"]["kind"] == "precondition" and got["items"] == [{"missing": rd.NO_RECORD}] and hub.pairs == 1, got
+    (q,) = json.loads((repo / "q.json").read_text(encoding="utf-8"))["questions"]
+    assert "HEAD の届け先" in q["question"] and "マージ先の届け先" not in q["question"] and "手元" not in q["question"]
+    assert "タグ" not in q["question"]
+
+
+def test_4795_check_stops_when_the_pr_head_has_no_settings(repo: Path, capsys, last_result, monkeypatch) -> None:
+    """受け入れ条件 4: PR の HEAD に設定が無ければ、質問を作らずに precondition で止まる。"""
+    hub = _ReleaseHub(_project("マージ先の届け先"), None)  # type: ignore[arg-type]
+    monkeypatch.setattr(records_cli, "_repo_hub", lambda repo: hub)
+    cli.main(["records", "--cwd", str(repo), "reading", "check", "--gate", "release", "--pr", "7", "--questions-out", "q.json"])
+    got = last_result(capsys.readouterr().out)
+    assert got["cause"]["kind"] == "precondition" and "質問を作れない" in got["cause"]["detail"] and not (repo / "q.json").exists()
 
 
 @pytest.mark.parametrize("changed", [[], ["base"], ["head", "body_sha256"]])

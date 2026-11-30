@@ -32,7 +32,7 @@ from ndf import contracts, identity
 from ndf.adapters import claude_choice
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub
-from ndf.contracts import internal, result, worker_paths
+from ndf.contracts import causes, internal, result, worker_paths
 from ndf.contracts.worker_kinds import (
     DELIVERY,
     PRODUCT_VERSION,
@@ -44,7 +44,8 @@ from ndf.contracts.worker_kinds import (
     work_kinds,
 )
 from ndf.core import branch_strategy, places, route
-from ndf.progress import command, invoke, model, reopening, run, store, units_cli
+from ndf.progress import carry, command, invoke, model, reopening, requirements_stage, run, stages, store, units_cli
+from ndf.progress.gate import carrying
 from ndf.progress.gate.answering import (
     Answer,
     Observe,
@@ -58,13 +59,17 @@ from ndf.progress.gate.answering import (
     shared_hub,
 )
 from ndf.progress.gate.asking import (
+    DESIGN_GATE,
     RELEASE_GATE,
     TOOL,
     Question,
     Target,
     busy_result,
     gate_result,
+    judged_elsewhere,
+    present_material,
     question,
+    gate_summary,
     showing,
     waiting,
     with_presented_pr,
@@ -78,22 +83,100 @@ from ndf.progress.plan import external
 from ndf.progress.records import github_records, sync_records
 
 
+class Carried(Exception):
+    """流し直した設計承認ゲートが、会話で受けた回答を引き継いで回答を記録した（`present` が上げ、`_progress` が続きを流す）。"""
+
+    def __init__(self, summary: str) -> None:
+        super().__init__(summary)
+        self.summary = summary
+
+
+# 会話の回答を引き継ぐ口（質問を渡し、回答を記録したら回答の要約、しなければ None）
+Take = Callable[[Question], Optional[str]]
+
+
+class Presenting(NamedTuple):
+    """`present` の振る舞いの指定。`again` は打った操作と引き継ぐ引数、`take` は会話の回答を引き継ぐ口（無ければ引き継がない）。"""
+
+    again: Sequence[str] = ("next",)
+    take: Optional[Take] = None
+
+
+def stale_hint(st: store.Store, v: run.View, m: run.Move, out: dict[str, Any], cwd: Path, observe: Observe) -> dict[str, Any]:
+    """`approval_stale` で止まった工程の結果に、会話で受けた回答を書くファイルの場所と、今の対象で組んだ質問の文・承認資料を足す。
+
+    会話のセッションは、利用者へこの質問の文と資料を見せ、回答を受けたら `carry_path` へ会話の回答を書く（書き方は development-workflow の
+    production-merge.md）。ファイルへ写す対象の値は `metrics.carry` にキー名のまま置く。読み込み済みの会話の回答のファイルが残っていれば
+    消す（`retry --carry` が消せなかった分）。設計承認ゲートの工程だけが対象で、ほかは結果のままにする。MVV 判定がゲートを省いた工程も
+    結果のままにする（流し直しで判定を打ち直すので、利用者に問わない）。残っている MVV 判定が今の対象と違う工程も質問と資料を足さない
+    （判定の載らない資料で回答を受けない。流し直しで判定を打ち直し、省けなければ承認ゲートがその判定を載せて質問する）。"""
+    assert m.stage is not None
+    gate = next((s for s in m.stage.steps if s.kind == stages.GATE_KIND and s.gate == DESIGN_GATE), None)
+    outputs: dict[str, Any] = {"carry_path": str(run.carry_path(st.root, v.machine_id))}
+    file = Path(outputs["carry_path"])
+    data, sha, _why = carry.read(file)
+    held = carrying.live_carry(v, m.stage.name)
+    if file.exists() and held is not None and held[1] == sha:
+        file.unlink(missing_ok=True)
+    if gate is None:
+        return out
+    prog = run.step_progress(v, m.stage.name)
+    if gate.id not in prog.held and model.mvv_skip(prog.done, m.stage.mvv_before(gate.id), gate.gate) is not None:
+        return out
+    try:
+        repo: Optional[str] = Git(cwd).remote_repo()
+    except GitError:
+        repo = None
+    try:
+        preview = question(v, replace(m, action=run.Action.GATE, step=gate, progress=run.step_progress(v, m.stage.name)), repo=repo)
+        seen = observe(preview)
+        asked = replace(preview, target=replace(seen, material=None))
+        if judged_elsewhere(v, asked):
+            why = "残っている MVV 判定が今の対象と違うので、会話では回答を受けず、routes の retry と next で判定を打ち直す（省けなければ承認ゲートが質問する）"
+            return {**out, "summary": f"{out['summary']}。{why}"}
+        path, material_sha, _held = present_material(st.root, v, asked, private=st.private)
+    except (model.Refused, OSError) as exc:
+        return command.with_warnings(out, after=[f"今の対象で質問と資料を組めなかった: {exc}"])
+    outputs.update({"carry_question": gate_summary(asked), "carry_material_path": str(path), "carry_material_sha256": material_sha})
+    t = asked.target
+    copied = {"repo": t.repo, "pr": t.pr, "base": t.base, "head": t.head, "question": gate_summary(asked)}
+    out = {
+        **out,
+        "outputs": {**(out["outputs"] if isinstance(out.get("outputs"), dict) else {}), **outputs},
+        "metrics": {**out["metrics"], "carry": {**copied, model.MATERIAL_KEY: material_sha}},
+    }
+    if data is not None:
+        out["summary"] = f"{out['summary']}。会話で受けた回答のファイルがあるので、質問し直さずに routes の retry を打つ"
+    else:
+        out["summary"] = (
+            f"{out['summary']}。利用者が会話で回答するときは、outputs の carry_question と承認資料を見せ、回答を outputs.carry_path へ"
+            "書いてから routes の retry を打つ（書き方は development-workflow の production-merge.md の「設計 PR の回答を会話で受けたとき」）"
+        )
+    return out
+
+
 def present(
     st: store.Store,
     machine_id: str,
     cwd: Path,
     out: dict[str, Any],
     observe: Observe,
-    again: Sequence[str] = ("next",),
+    how: Presenting = Presenting(),
 ) -> dict[str, Any]:
     """`ndf progress` の結果（next・wait・work）が承認ゲート（`ndf.listen`）の待ちなら、質問・承認資料・回答ごとのルートの結果に
     差し替える。リリース承認ゲートならレーンのリリースのリクエストも出す（`request_release`）。
 
     提示の書き換えとリクエストの発行は `showing` の中で行う。`showing` が書かなければ、質問を作らずに
-    `ndf progress <again の先頭> <ID> <again の残り>` を案内する（`busy_result`）。`again` は打った操作と引き継ぐ引数で、
-    `reread` だけは `wait`。"""
+    `ndf progress <again の先頭> <ID> <again の残り>` を案内する（`busy_result`）。`how.again` は打った操作と引き継ぐ引数で、
+    `reread` だけは `wait`。
+
+    `approval_stale` で止まった結果には、会話で受けた回答を書くファイルの場所と、今の対象の質問の文・承認資料を足す（`stale_hint`）。
+    `how.take` があれば、質問と資料を組んだ後・回答を待つ前に、会話で受けた回答を引き継ぐ（記録したら `Carried` を上げる）。"""
     v = run.read(st, machine_id)
     m = run.decide(v)
+    if m.action == run.Action.FAILED and m.stage is not None and out["status"] == result.STOPPED:
+        kind = causes.kind_of(out.get("cause"))
+        return stale_hint(st, v, m, out, cwd, observe) if kind == run.APPROVAL_STALE else out
     if out["status"] != result.GATE or m.action != run.Action.GATE or m.step is None or not invoke.is_listen(m.step):
         return out
     try:
@@ -115,8 +198,12 @@ def present(
     try:
         with showing(st, v, asked, current) as shown:
             if shown is None:
+                again = how.again
                 return command.with_warnings(busy_result(machine_id, cwd, again[0], machine_id, *again[1:]), before=warned)
             q, path = shown
+            taken = how.take(q) if how.take is not None else None
+            if taken is not None:
+                raise Carried(taken)
             try:
                 sent = request_release(st, v, q, os.environ)
             except (model.Refused, external.ExchangeError, OSError) as exc:
@@ -673,7 +760,13 @@ def _progress(a: argparse.Namespace, cwd: Path, st: store.Store, observe: Option
     hub = shared_hub(cwd)
     reader = TargetReader(hub)  # 1 回の呼び出しで、対象の PR とマージ先の設定を 1 回だけ読む
     seen = observe if observe is not None else github_observe(cwd, st.root, hub, reader)
-    take = partial(_took, st, a.machine_id, seen, github_post(cwd, hub) if observe is None else no_post)
+    post = github_post(cwd, hub) if observe is None else no_post
+    take = partial(_took, st, a.machine_id, seen, post)
+    viewer = (lambda: hub().viewer()) if observe is None else (lambda: None)
+
+    def carried(q: Question) -> Optional[str]:
+        return carrying.take_carry(st, a.machine_id, q, carrying.Taking(seen, post, viewer))
+
     revoke = finishing.revoker(hub, "承認の待ちを書き直さない")
     # 承認の取り消しと待ちの書き直しは、工程を進める操作だけが作業の排他の中で行う（`verify`）。ほかは違いを知らせるだけ
     docs_only = git_docs_only(cwd)
@@ -684,12 +777,20 @@ def _progress(a: argparse.Namespace, cwd: Path, st: store.Store, observe: Option
         before = [take(), recheck(st, a.machine_id, seen, docs_only, revoke, Recheck(advancing=False))]
     verify = verifier(st, seen, docs_only, revoke, reader.forget, take if advancing else lambda: None)
     env = replace(_drive_env(st, cwd, reader, revoke, hub), verify=verify)
-    out = run.COMMANDS[a.action](run.with_env(a, env), cwd, st)
-    if a.action == "wait":
-        reader.forget()  # 待ちの間に PR が変わりうるので、承認資料は読み直した対象で作る（`work` はステップを流すたびに捨てる）
     # 打ち直しでも、指定された待ちの上限を使う
     again = (a.action, "--timeout", str(a.timeout)) if a.action == "wait" else (a.action,)
-    return command.with_warnings(present(st, a.machine_id, cwd, out, seen, again=again), before=[w for w in before if w])
+    for _ in range(2):  # 会話の回答を引き継いだら、回答を読んで続きを流す（1 回の next でマージまで進む）
+        out = run.COMMANDS[a.action](run.with_env(a, env), cwd, st)
+        if a.action == "wait":
+            reader.forget()  # 待ちの間に PR が変わりうるので、承認資料は読み直した対象で作る（`work` はステップを流すたびに捨てる）
+        try:
+            return command.with_warnings(
+                present(st, a.machine_id, cwd, out, seen, Presenting(again, carried)), before=[w for w in before if w]
+            )
+        except Carried as done:
+            before.append(done.summary)
+            reader.forget()  # 記録した回答で続きを流すので、対象を読み直す
+    raise model.Refused("会話で受けた回答を引き継いだが、続きを流せなかった。ndf progress next を打ち直す")
 
 
 def _took(st: store.Store, machine_id: str, observe: Observe, post: Post = no_post) -> Optional[str]:
@@ -709,12 +810,19 @@ def _cmd_reread(a: argparse.Namespace, cwd: Path, st: store.Store, observe: Opti
     verify = verifier(st, seen, git_docs_only(cwd), revoke, reader.forget)
     out = reread(st, a.machine_id, cwd, replace(_drive_env(st, cwd, reader, revoke, hub), verify=verify))
     # 待ちの書き直しと読み手役のステップは済んでいるので、提示の競合では打ち直さず、今の待ちを表示する `wait` を案内する
-    return present(st, a.machine_id, cwd, out, seen, again=("wait",))
+    return present(st, a.machine_id, cwd, out, seen, Presenting(("wait",)))
 
 
 def reread_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog=f"{result.ENTRY} progress reread", description="承認の前の確認をやり直し、承認ゲートの待ちを出し直す")
     ap.add_argument("machine_id", help="承認ゲートで人の回答を待っているスプリントのステートマシンの ID")
+    return ap
+
+
+def move_parser() -> argparse.ArgumentParser:
+    prog = f"{result.ENTRY} progress {requirements_stage.ACTION}"
+    ap = requirements_stage.add_parser(argparse.ArgumentParser(prog=prog, description="要求仕様書を記録と照らして worktree へ移す"))
+    command.add_cwd([ap])
     return ap
 
 
@@ -755,13 +863,15 @@ def _progress_units(argv: list[str]) -> int:
 def progress_main(argv: list[str]) -> int:
     """サブコマンド `ndf progress`（サブコマンドの表の `progress` の行が `ndf.progress.gate.progress_cli` を指す）。
 
-    `reread` は承認ゲートの待ちの出し直し（#4446）。工程を流すサブコマンド（next・wait・answer・resync・work・show）は、スプリントの完了と同じトランザクションでレーンの行を
-    終える `Env`（`lane_env`。決定 17）で流し、`units`（`units_cli`）にも同じ `Env` を渡す。ほか（new・disable・finish など）は `finishing.main` へ渡す。P1b（`run`）はレーンを読まない
+    `reread` は承認ゲートの待ちの出し直し（#4446）、`move-requirements` は要求仕様書の移送（#4735）。工程を流すサブコマンド（next・wait・answer・resync・work・show）は、スプリントの完了と同じトランザクションでレーンの行を
+    終える `Env`（`lane_env`。決定 17）で流し、`units`（`units_cli`）にも同じ `Env` を渡す。ほか（new・disable・finish など）は `finishing.main` へ渡す。`retry` の `--carry` は会話で受けた回答のファイルを工程の状態へ読み込む（`carry.retry_failed`。#4795）。P1b（`run`）はレーンを読まない
     """
     if argv and argv[0] in run.COMMANDS:
         return command.run_main(run.parser(), lambda a, cwd: command.with_store(cwd, _progress, a), argv)
     if argv and argv[0] == "reread":
         return command.run_main(reread_parser(), lambda a, cwd: command.with_store(cwd, _cmd_reread, a), argv[1:])
+    if argv and argv[0] == requirements_stage.ACTION:
+        return command.run_main(move_parser(), lambda a, cwd: command.with_store(cwd, requirements_stage.move_requirements, a), argv[1:])
     if argv and argv[0] == "units":
         return _progress_units(argv)
     return finishing.main(argv, (units_cli.add_parsers,))

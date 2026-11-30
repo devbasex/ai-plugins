@@ -262,20 +262,16 @@
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
-      "term": "仕様のコピー",
-      "context": "ndf-design",
-      "meaning": "課題の本文にある要求を、設計 PR と一緒にコミットする `issues/` のファイル",
-      "deprecated": [
-        "仕様の写し"
-      ],
-      "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
-    },
-    {
       "term": "要求仕様書",
       "context": "ndf-design",
-      "meaning": "Issue の報告をもとに現状と根本原因を調べ、解決の要求と受け入れ条件を書く、要求の正のファイル（`issues/issue-<番号の並び>-requirements.md`）",
-      "source": "",
-      "pending_source": "issues/issue-4735-design.md"
+      "meaning": "Issue の報告をもとに現状と根本原因を調べ、解決の要求と受け入れ条件を書く、要求の正のファイル（`issues/issue-<番号>-requirements.md`）。Issue と 1 対 1 で、Issue の本文へは写さない",
+      "source": "docs/specifications/ndf-requirements-doc-as-source.md"
+    },
+    {
+      "term": "まとめ用の Issue",
+      "context": "ndf-design",
+      "meaning": "同じ要求仕様書で扱う Issue が複数あるときに、それらをまとめるために起票する Issue。本文の 1 行目の `まとめ: #<番号> …` が元の Issue の一覧を持ち、要求仕様書はこの Issue にだけ作る",
+      "source": "docs/specifications/ndf-requirements-doc-as-source.md"
     },
     {
       "term": "待ち通知",
@@ -3621,8 +3617,9 @@
     {
       "term": "更新情報のセクション",
       "context": "ndf-release",
-      "meaning": "plugin の README の `## 更新情報` のセクション。バージョンを名乗らず、CHANGELOG.md のバージョンのセクションを参照する固定の案内だけを持つ。リリースの手順（bump・changelog・notes）は書かない",
+      "meaning": "plugin の README の `## 更新情報` のセクション。バージョンを名乗らず、GitHub Releases の一覧（バージョンごとの変更点）を参照する固定の案内だけを持つ。リリースの手順は書かない",
       "source": "docs/specifications/ndf-release-readme-update-info.md",
+      "pending_source": "issues/issue-4882-design.md",
       "deprecated": [
         "更新情報の節"
       ]
@@ -3635,6 +3632,12 @@
       "deprecated": [
         "版の節"
       ]
+    },
+    {
+      "term": "変更点",
+      "context": "ndf-release",
+      "meaning": "版上げの PR の本文に、NDF が単位ごとに組んでマーカーで囲んで載せる、利用者向けの変化の一覧と移行の手順の一覧。そのバージョンの利用者向けの変化と移行の手順の全件の SSOT で、その単位の GitHub Release の本文になる",
+      "pending_source": "issues/issue-4882-design.md"
     },
     {
       "term": "範囲の終点",
@@ -3947,7 +3950,7 @@
     {
       "term": "版上げの PR",
       "context": "ndf-release",
-      "meaning": "head が release/v<バージョン> で、版数と CHANGELOG を書き、承認の対象 release_pr でリリース承認ゲートの承認を受ける本番ブランチ宛ての PR。どのリリース方式でもマージの前に切る。リリース方式 trunk では本番ブランチから切り、版数と CHANGELOG だけを変える。ほかの行ではベースブランチか本番ブランチから切り、まだ本番へ出ていない変更（ベースブランチに入った変更か、集めたスプリント）も持つ",
+      "meaning": "head が release/v<バージョン> で、版数を書き、本文に承認資料と単位ごとの変更点を持ち、承認の対象 release_pr でリリース承認ゲートの承認を受ける本番ブランチ宛ての PR。どのリリース方式でもマージの前に切る。リリース方式 trunk では本番ブランチから切り、版数（と設定の手順が書くファイル）だけを変える。ほかの行ではベースブランチか本番ブランチから切り、まだ本番へ出ていない変更（ベースブランチに入った変更か、集めたスプリント）も持つ",
       "source": "docs/specifications/ndf-release-approval-included-prs.md",
       "pending_source": "issues/issue-3672-design.md"
     },
@@ -3986,14 +3989,7 @@
       "term": "受け入れ条件の番号",
       "context": "ndf-workflow",
       "meaning": "要求仕様書の `## 受け入れ条件` のセクションで、コードブロックの外にある行頭のチェックボックスの行を上から数えた順（1 から）。リリース後テストの表の `受け入れ条件` の列は、セルの頭に `<番号>.` で書く",
-      "source": "docs/specifications/ndf-sprint-close-acceptance-criteria.md",
-      "pending_source": "issues/issue-4735-design.md"
-    },
-    {
-      "term": "受け入れ条件のマーカー",
-      "context": "ndf-workflow",
-      "meaning": "受け入れ条件の番号に合格の行がそろった課題を閉じるとき、sprint-close.py がその行のチェックボックスへ付ける `[x]`",
-      "source": "docs/specifications/ndf-sprint-close-acceptance-criteria.md"
+      "source": "docs/specifications/ndf-requirements-doc-as-source.md"
     },
     {
       "term": "合格の行",
@@ -4031,8 +4027,9 @@
     {
       "term": "置き換える箇条",
       "context": "ndf-release",
-      "meaning": "後の PR の本文の `## 置き換える箇条` のセクションに書く行。同じバージョンに含む前の PR の「利用者向けの変化」の箇条を指し、その箇条を CHANGELOG と承認資料の「配る中身」から除く",
-      "source": "plugins/ndf/skills/release/references/release-steps.md"
+      "meaning": "後の PR の本文の `## 置き換える箇条` のセクションに書く行。同じバージョンに含む前の PR の「利用者向けの変化」の箇条を指し、NDF が変更点を組むときにその箇条を除く",
+      "source": "plugins/ndf/skills/release/references/release-steps.md",
+      "pending_source": "issues/issue-4882-design.md"
     },
     {
       "term": "状態の保存先",
@@ -5667,8 +5664,9 @@
     {
       "term": "利用者向けの変化なし",
       "context": "ndf-release",
-      "meaning": "PR の本文の `## 利用者向けの変化` が「無し」（「なし」も同じ）だけを持つこと。承認資料の「含む PR」の行にマーカーを付け、CHANGELOG のバージョンのセクションと「配る中身」には載せない。セクションの無い本文（題名で代える）とは別に扱う",
+      "meaning": "PR の本文の `## 利用者向けの変化` が「無し」（「なし」も同じ）だけを持つこと。変更点には題名と番号の 1 行だけを載せ、移行の手順には載せない。承認資料の「利用者向けの変化」の件数と「利用者向けの変化なし」の表示はこれと別で、PR の本文でなくリリース対象のファイルの変化だけで決める",
       "source": "docs/specifications/ndf-release-approval-included-prs.md",
+      "pending_source": "issues/issue-4882-design.md",
       "deprecated": [
         "配布物の変化なし"
       ]
@@ -7671,7 +7669,7 @@
     {
       "term": "版上げのコミット",
       "context": "ndf-release",
-      "meaning": "版上げの PR の中で、バージョンの保存先のファイルと CHANGELOG のバージョンのセクションを変えるコミット。リリースの工程が版上げの PR のマージの前に入れる",
+      "meaning": "版上げの PR の中で、バージョンの保存先のファイル（と設定の手順が書くファイル）を変え、単位ごとの変更点の SHA-256 の行を持つコミット。リリースの工程が版上げの PR のマージの前に入れる",
       "pending_source": "issues/issue-3672-design.md"
     },
     {
@@ -8417,8 +8415,9 @@
     {
       "term": "名前の書式",
       "context": "ndf-release",
-      "meaning": "リリースタグ・CHANGELOG のバージョンのセクションの見出し・リリースブランチの名前を、バージョン（と必要ならプラグインの名前）から作る書式。`.ndf/project.json` のセクション `branch_strategy` の `release` で変えられ、無ければ今の形になる",
-      "source": "docs/specifications/ndf-next-repo-neutral-defaults.md"
+      "meaning": "リリースタグ・リリースブランチの名前を、バージョン（と必要ならプラグインの名前）から作る書式。`.ndf/project.json` のセクション `branch_strategy` の `release` で変えられ、無ければ今の形になる",
+      "source": "docs/specifications/ndf-next-repo-neutral-defaults.md",
+      "pending_source": "issues/issue-4882-design.md"
     },
     {
       "term": "リリース対象外のファイル",

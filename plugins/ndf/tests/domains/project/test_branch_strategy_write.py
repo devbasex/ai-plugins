@@ -179,7 +179,8 @@ def test_migrate_remove_row_only_clears_the_key_the_check_found(tmp_path):
 @pytest.mark.skipif(not (REPO_ROOT / ".ndf" / "project.json").is_file(), reason="プラグインだけを写した実行にはリポジトリの設定が無い")
 def test_ai_plugins_section_is_the_plugin_row_with_its_measured_facts():
     """ai-plugins の `.ndf/project.json` のセクションは、`init --kind plugin` に ai-plugins の測った事実を渡した結果と一致する。
-    移行が持ち込んだ利用者の値（届け先 `release.deliveries`・レビューの単位 `reviews`）だけが init の外にある。"""
+    移行が持ち込んだ利用者の値（届け先 `release.deliveries`・レビューの単位 `reviews`）と、既定を持たず利用者が書く
+    マージの起動のしかた（`release.cd.merge_on`。#4795 の設計書の「入出力のコントラクト」）だけが init の外にある。"""
     declared = json.loads((REPO_ROOT / ".ndf" / "project.json").read_text(encoding="utf-8"))[bs.SECTION]
     facts = {"production": "main", "plugin": "ndf", "runtimes": ["claude", "codex"], "workflow": "release-cd.yml", "merge_queue": True}
     init, questions = bw.init_values("plugin", facts, bw.load_presets())
@@ -187,6 +188,7 @@ def test_ai_plugins_section_is_the_plugin_row_with_its_measured_facts():
     carried = copy.deepcopy(declared)
     carried.pop("reviews", None)
     carried["release"].pop("deliveries", None)
+    carried["release"]["cd"].pop("merge_on", None)
     assert carried == init
 
 

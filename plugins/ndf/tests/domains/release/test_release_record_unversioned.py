@@ -191,6 +191,21 @@ def test_rerun_with_the_same_arguments_keeps_and_does_not_query_cd(tmp_path: Pat
     assert [len(_written(hub, n)) for n in (11, 12, PROD)] == [1, 1, 1]
 
 
+def test_only_the_first_record_of_the_record_pull_carries_the_acceptance(tmp_path: Path) -> None:
+    """記録の PR（#11）の最初の届け先の記録だけが対応の記録を持ち、2 つ目の届け先の呼び出しは作り直さない（#4735）。"""
+    hub = _push_activity(_hub(cd_runs=[[SUCCESS]]))
+    repo = Repo(tmp_path)
+    _write(hub, repo, _args(WEB))
+    reads = len(hub.node_reads)
+    _write(hub, repo, _args(WORKER))
+    assert [(r.environments, r.acceptance is not None) for r in _written(hub, 11)] == [((WEB,), True), ((WORKER,), False)]
+    assert not [r for n in (12, PROD) for r in _written(hub, n) if r.acceptance is not None]
+    assert len(hub.node_reads) == reads
+    held = _written(hub, 11)[0].acceptance
+    assert held is not None and (held["commit"], held["release_pr"]) == (COMMIT, PROD)
+    assert [run["pr"] for run in held["runs"]] == [11, 12, PROD]
+
+
 def test_a_rerun_after_a_partial_write_writes_only_the_missing_pulls(tmp_path: Path) -> None:
     """一部の PR への投稿が失敗した後の打ち直しは、書けた PR を飛ばし、書けなかった PR だけへ書く。"""
     hub = _push_activity(_hub(cd_runs=[[SUCCESS]]))

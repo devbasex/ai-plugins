@@ -97,7 +97,9 @@ class Records:
 
 
 @pytest.fixture
-def env(repo):
+def env(repo, monkeypatch):
+    # 「通した工程」の確認の表は要求仕様書を読む（リモートの無い試験のリポジトリでは読めない）ので、本文の保存先と一緒に差し替える
+    monkeypatch.setattr(records, "pr_tables", lambda v, cwd: [])
     fake, recs, launched, slept = Fake(repo), Records(), [], []
     e = run.Env(
         facts=lambda words, ctx, cwd: {w: True for w in words},
@@ -434,7 +436,7 @@ def test_retry_keeps_the_steps_when_the_saved_output_passes_the_current_contract
         older.setattr(
             definition,
             "check_stage_output",
-            lambda stage, obj: (["知らないキー"], []) if stage.name == "作業場所の用意" else real(stage, obj),
+            lambda stage, obj, *a, **k: (["知らないキー"], []) if stage.name == "作業場所の用意" else real(stage, obj, *a, **k),
         )
         assert lanes.turn(st, tid, repo, env.env)["cause"]["kind"] == "bad_report"
         assert _labels(st, tid)["作業場所の用意"] == "failed"

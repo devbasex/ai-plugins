@@ -14,7 +14,8 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
-from ndf.adapters.git import Git, GitError, mask_urls, picked_marker, same_worktree, untracked_in_the_way, worktree_identity
+from ndf.adapters.git import Git, GitError, mask_urls, picked_marker, same_worktree, worktree_identity
+from ndf.adapters.git_untracked import untracked_in_the_way
 from ndf.adapters.github import GitHubError, Pull
 from ndf.contracts import causes, result
 from ndf.core import places

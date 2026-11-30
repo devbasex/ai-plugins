@@ -301,7 +301,7 @@ def test_state_files_propagate_git_failure(tmp_path: Path) -> None:
 def test_moved_locks_cannot_be_held_twice(main_repo: Path, name: str) -> None:
     from filelock import FileLock, Timeout
 
-    from ndf.domains.loop import acceptance
+    from ndf.core import issue_body
     from ndf.domains.project import strategy_write
     from ndf.domains.worktree import mainlock
 
@@ -309,7 +309,7 @@ def test_moved_locks_cannot_be_held_twice(main_repo: Path, name: str) -> None:
     find = {
         "main": lambda where: mainlock.lock_file(Git(where)),
         "branch-strategy": strategy_write.lock_path,
-        "acceptance": lambda where: acceptance.lock_path(where, 7),
+        "acceptance": lambda where: issue_body.BodyLocks(where).path(7),
     }[name]
     first, second = find(main_repo), find(wt)
     assert first == second

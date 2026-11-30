@@ -12,7 +12,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.contracts import facts, result
+from ndf.contracts import causes, facts, result
+from ndf.core import merge_approval
 from ndf.progress import definition, invoke, model, stages
 from ndf.progress.run_view import (
     ANSWERED,
@@ -22,6 +23,7 @@ from ndf.progress.run_view import (
     FINISHED,
     REJECTING_KEY,
     REOPENED,
+    RETRY_EVENT,
     STARTED,
     STEP_EVENT,
     View,
@@ -35,6 +37,10 @@ def answer_word(word: str) -> str:
     return str(facts.row(result.ANSWERS, word)["id"])
 
 
+# 会話で受けた回答が今の対象と合わず、使わないと決めた記録のステップの状態
+CARRY_DROPPED = "carry_dropped"
+# `retry` の payload のキー。会話の回答のファイルがあったが読み込めなかった理由
+CARRY_UNREAD = "carry_unread"
 # 回答の語（変更要求）
 REQUEST_CHANGES = answer_word("request_changes")
 # 工程の開始の事象の payload のキー。出力の失敗の後でも、終わったステップの記録を残して始めた
@@ -73,6 +79,13 @@ class StepProgress:
     hand_judged: Optional[str] = None
     # `answer` の後に却下か変更要求の投稿を試みた承認ゲートの区分（`approval_decide.rejection_posted_after` と同じ失効条件）
     rejecting: set[Optional[str]] = field(default_factory=set)
+    # #4795: `approval_stale` で失敗した行か、その失敗の後の開始で未了に戻す（承認ゲートと、その前の読み手役の）ステップ。
+    # `rejudge` は承認ゲートの前の MVV 判定のステップ、`carried` は最後の `retry` が会話で受けた回答を読み込んだか
+    stale: bool = False
+    reopen: tuple[str, ...] = ()
+    rejudge: tuple[str, ...] = ()
+    carried: bool = False
+    gates: tuple[str, ...] = ()  # 工程の承認ゲートのステップ
 
     def next_step(self, stage: stages.StageDef) -> Optional[stages.StepDef]:
         if self.held_finish is not None:
@@ -100,16 +113,41 @@ class StepProgress:
         if self.failed:
             self.retries += 1
             self.done = {} if self.redo and not p.get(KEEP_STEPS) else self.done
-            self.failed = self.redo = False
+            if self.stale:
+                self._reopen_gate()
+            self.failed = self.redo = self.stale = False
+
+    def _reopen_gate(self) -> None:
+        """承認の対象が変わって止まった行は、承認ゲートが今の対象で質問し直せるように、ゲートと読み手役を未了に戻す
+        （同じ 2 つを戻す前例は `answering._reopen_unbound`。設計 PR を作るステップは流し直さない）。
+
+        MVV 判定も今の対象で打ち直す。残すと、古い対象の判定がゲートを省くか、承認資料に今の変更の判定が載らない。
+        会話の回答を読み込んだ流し直しだけは残す。判定が変わると承認資料の SHA-256 が変わり、回答を引き継げないためである。"""
+        judged = () if self.carried else tuple(s for s in self.rejudge if _holds_judgement(self.done.get(s)))
+        for step in (*judged, *self.reopen):
+            if self.done.pop(step, None) is not None:
+                self.resets[step] = (self.resets[step] if step in self.resets else 0) + 1
+
+    def _retried(self, _ev: model.Event, p: dict[str, Any]) -> None:
+        """流し直しの記録。会話で受けた回答を読み込んだかを残す（`retry --carry`）。
+
+        会話の回答のファイルがあった工程（読み込めなかったときを含む）の承認ゲートは、以後 MVV 判定で省かない。人が一度回答した
+        ゲートを、回答（却下を含む）を使えなくなった後に AI の承認で通さないためである。"""
+        self.carried = isinstance(p.get("carry"), dict)
+        if self.carried or p.get(CARRY_UNREAD):
+            self.held.update(self.gates)
 
     def _failed(self, _ev: model.Event, p: dict[str, Any]) -> None:
         """行の失敗。止まったステップが無い（工程全体の出力が規約に合わない）なら、次の開始で初めから流し直す。"""
         self.failed, self.held_finish = True, None
         self.redo = "step" in p and p["step"] is None
+        self.stale = causes.kind_of(p.get("cause")) == merge_approval.STALE_KIND
 
     def _recorded(self, ev: model.Event, p: dict[str, Any]) -> None:
         """ステップの記録。終わったなら結果を残し、未了に戻す記録（`stages.RESET`）なら結果を捨て、ほかは待ちにする。数え始めをここへ移す。"""
         step = p["step"]
+        if p["status"] == CARRY_DROPPED:
+            return  # 会話で受けた回答を使わないと決めた記録（進みは変えない）
         if p["status"] == FINISHED:
             self.done[step], self.waiting = p["report"], None
             self.finished_at[step] = ev.seq
@@ -185,14 +223,49 @@ _SEES: dict[str, Callable[[StepProgress, model.Event, dict[str, Any]], None]] = 
     STARTED: StepProgress._started,
     FAILED: StepProgress._failed,
     STEP_EVENT: StepProgress._recorded,
+    RETRY_EVENT: StepProgress._retried,
     REOPENED: StepProgress._reopened,
     FINISH_HELD: StepProgress._finish_held,
     APPROVAL_POSTING: StepProgress._posting,
 }
 
 
+def _reopened_steps(stage: stages.StageDef) -> tuple[str, ...]:
+    """`approval_stale` の後の流し直しで未了に戻すステップ: 承認ゲートと、その前の読み手役。"""
+    out: list[str] = []
+    for step in stage.steps:
+        if step.kind == stages.GATE_KIND:
+            reading = stage.reading_for(step.gate)
+            out += [step.id, *([reading.id] if reading is not None else [])]
+    return tuple(out)
+
+
+def _judge_steps(stage: stages.StageDef) -> tuple[str, ...]:
+    """承認ゲートの前の MVV 判定の位置にあるステップ。判定かどうかは済んだ結果で確かめる（`_holds_judgement`）。"""
+    found = (stage.mvv_before(step.id) for step in stage.steps if step.kind == stages.GATE_KIND)
+    return tuple(step for step in found if step is not None)
+
+
+def _holds_judgement(report: Optional[dict[str, Any]]) -> bool:
+    """済んだステップの結果が MVV 判定の出力を持つか。判定のステップの無い古い定義では、直前のステップを戻さない。"""
+    outputs = report.get("outputs") if isinstance(report, dict) else None
+    return isinstance(outputs, dict) and model.MVV_KEY in outputs
+
+
+def judging_run(s: stages.StageDef, step: stages.StepDef, prog: StepProgress, run: invoke.StageRun) -> invoke.StageRun:
+    """人の回答を待つと決まった承認ゲートの MVV 判定のステップには、省かない引数を足す（#4795）。
+
+    省ける判定は PR にマージの承認の証跡を書くので、足さないと、ゲートが人を待つ間も AI の承認で別の経路からマージできる。"""
+    asked = any(g.kind == stages.GATE_KIND and g.id in prog.held and model.MVV_GATE_STEPS.get(g.gate) == step.id for g in s.steps)
+    if not asked:
+        return run
+    return replace(run, args={**run.args, "argv": [*run.args["argv"], model.ASK_HUMAN_FLAG]})
+
+
 def step_progress(v: View, stage: str) -> StepProgress:
-    prog = StepProgress()
+    found = v.snap.stage(stage)
+    gates = tuple(step.id for step in found.steps if step.kind == stages.GATE_KIND)
+    prog = StepProgress(reopen=_reopened_steps(found), rejudge=_judge_steps(found), gates=gates)
     for ev in v.row_events(stage):
         prog.see(ev)
     return prog

@@ -1,12 +1,18 @@
-"""GitHub の PR と本文の読み取りの型、マージ済みの PR の読み取り、GraphQL の問い合わせ文とその応答の読み取り（型は `ndf.adapters.github` が同じ名前で読み直す）。"""
+"""GitHub の PR と本文の読み取りの型、マージ済みの PR の読み取り、GraphQL の問い合わせ文とその応答の読み取り（型は `ndf.adapters.github` が同じ名前で読み直す）。
+
+gh が PR を作るリポジトリ（`default_repo`）もここで読む。
+"""
 
 from __future__ import annotations
 
 import re
+import subprocess
 from collections.abc import Iterable, Sequence
 from datetime import datetime
+from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
 
+from ndf.adapters import cli_floor
 from ndf.contracts import limits
 
 # GitHub の closing keywords（https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue）。
@@ -77,6 +83,12 @@ def _login(user: Any) -> str:
 def _oid_of(commit: Any) -> str:
     """GraphQL の `mergeCommit` の oid。マージされていない（null）・形が違えば空文字。"""
     return text_of(commit.get("oid")) if isinstance(commit, dict) else ""
+
+
+def merge_commit_of(node: dict) -> Optional[str]:
+    """PR の GraphQL の応答 `node` のマージコミットの oid（応答にマージコミットが無ければ None）。"""
+    commit = node.get("mergeCommit")
+    return _oid_of(commit) if isinstance(commit, dict) else None
 
 
 def account_id_of(raw: Any) -> int:
@@ -153,6 +165,8 @@ class Authored(NamedTuple):
     created: datetime | None = None
     # コメントの ID（REST の `id`。自分が書いたコメントを消すのに使う。#4580）。無ければ 0
     comment_id: int = 0
+    # 作成の時刻（REST の `created_at`。キューの検査が追加の記録と項目の追加時刻を比べ（#4795）、最後のリリース記録より後の振り返りかを比べる（#4735））。無ければ空
+    created_at: str = ""
 
     @classmethod
     def from_rest(cls, raw: dict) -> Authored:
@@ -165,7 +179,15 @@ class Authored(NamedTuple):
         comment_id = raw.get("id")
         comment_id = comment_id if isinstance(comment_id, int) and not isinstance(comment_id, bool) else 0
         return cls(
-            _login(user), association, text_of(raw["body"]), url, edited, account_id_of(user), created=written, comment_id=comment_id
+            _login(user),
+            association,
+            text_of(raw["body"]),
+            url,
+            edited,
+            account_id_of(user),
+            created=written,
+            comment_id=comment_id,
+            created_at=created if isinstance(created, str) else "",
         )
 
 
@@ -275,6 +297,22 @@ def merged_pulls(hub: _Reader, heads: Iterable[str], base: str) -> dict[str, Mer
     first = hub.aliased({head: _merged_selection(head, base) for head in sorted(set(heads))})
     found = {head: _own_pull(hub, head, base, conn) for head, conn in first.items() if conn}
     return {head: pull for head, pull in found.items() if pull is not None}
+
+
+def default_repo(cwd: Path, error: type[Exception]) -> str:
+    """`cwd` で gh が PR を作るリポジトリ（`gh repo view --json nameWithOwner`）。調べられなければ `error(<理由>)`。
+
+    `ndf.adapters.github` がこのモジュールを読むので、例外の型は呼び手から受け取る（`cli_floor.refuse_old` と同じ形）。
+    """
+    try:
+        cli_floor.refuse_old("gh", "gh", error, cwd=cwd)
+        argv = ["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]
+        done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, check=False)
+    except OSError as exc:
+        raise error(f"gh を起動できない: {exc}") from None
+    if done.returncode != 0 or not done.stdout.strip():
+        raise error(f"gh の作り先を調べられない: {done.stderr.strip()}")
+    return done.stdout.strip()
 
 
 # GraphQL の問い合わせ文と、その応答の読み取り（`ndf.adapters.github.GitHub` が使う。送受信はしない）

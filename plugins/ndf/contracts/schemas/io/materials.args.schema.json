@@ -18,7 +18,7 @@
         "--root": {
           "type": "string",
           "default": ".",
-          "description": "リポジトリの作業場所"
+          "description": "リポジトリの作業場所（中のディレクトリでもよい）"
         },
         "--out": {
           "type": "string",

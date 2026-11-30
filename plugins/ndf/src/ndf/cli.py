@@ -109,6 +109,11 @@ COMMANDS: dict[str, str] = {
     "worker": "ndf.core.worker",
     "worktree": "ndf.domains.worktree.cli",
 }
+# サブコマンドの `main` へキーワードで渡す、上の層の部品（引数の名前 → `<モジュール>:<属性>`）。サブコマンドのモジュールが
+# 依存の向き（`checks/children.json`）で直に読めないものを、すべてのサブコマンドを振り分けるここで組む
+PARTS: dict[str, dict[str, str]] = {
+    "plan": {"requirement_counts": "ndf.progress.units_criteria:requirement_counts"},
+}
 # NDF 自身の開発のサブコマンド（使い方の表示に出さない。名前で呼べば動く。#3617 の決定 11）
 DEVELOPER_COMMANDS = frozenset({"check", "manifests", "samples"})
 # 結果 JSON を出さないサブコマンド（標準出力を置き換えた CLI に渡し、失敗は標準エラーだけに書く。#1959 の `ndf delegate-run`）
@@ -222,10 +227,16 @@ def _run(args: list[str]) -> int:
     return _call(args[0], module, args[1:])
 
 
+def _wired_parts(name: str) -> dict[str, object]:
+    """`PARTS` の、サブコマンド `name` へ渡す部品。"""
+    found = {key: path.partition(":") for key, path in (PARTS[name] if name in PARTS else {}).items()}
+    return {key: getattr(importlib.import_module(module), attr) for key, (module, _, attr) in found.items()}
+
+
 def _call(name: str, module: str, argv: list[str]) -> int:
     """サブコマンドの `main` を呼ぶ。結果 JSON を出さずに抜けた例外と使い方の誤りも、結果 JSON にして返す。"""
     try:
-        return importlib.import_module(module).main(argv)
+        return importlib.import_module(module).main(argv, **_wired_parts(name))
     except SystemExit as exc:
         if exc.code != ARGPARSE_USAGE_EXIT:
             raise

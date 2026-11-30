@@ -31,19 +31,21 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import contracts, identity
 from ndf.adapters import github, github_merge, github_pulls
-from ndf.adapters.git import HEADS, Git, mask_urls
+from ndf.adapters.git import HEADS, Git, GitError, mask_urls
 from ndf.cli import ndf_command
 from ndf.contracts import named_cap, result, worker_paths
 from ndf.core import branch_strategy, json_pointer, places, route
+from ndf.core.route import acceptance_args as route_acceptance
 from ndf.core.route import launch_scripts
 from ndf.core.issue_docs import plan_issues
 from ndf.core.plan import files as plan_files
-from ndf.core.plan import inputs_decide, units_files
+from ndf.core.plan import units_files
 from ndf.core.plan import units_decide as ud
 from ndf.core.plan import runner as plan_runner
-from ndf.core.plan.review_units_decide import PlanDoc, Unit, UnitsUnreadable, acceptance_args, has_units, lineup, unit_key
+from ndf.core.plan.review_units_decide import PlanDoc, Unit, acceptance_args, has_units, unit_key
 from ndf.core.plan.transition_decide import USAGE_LIMIT
-from ndf.progress import issue_values, refactor_values, units_flow, units_queue
+from ndf.core.requirements_decide import needs_requirements
+from ndf.progress import issue_values, refactor_values, units_criteria, units_flow, units_queue
 from ndf.progress.command import PROJECT_FILE
 from ndf.progress.settings_roots import ndf_settings_in
 from ndf.progress.issue_values import UNITS_DIR, UNITS_FILE
@@ -52,8 +54,6 @@ from ndf.testing import scoped
 
 # 単位の PR で待つチェックの設定のキー（`workflow` の下。書かなければ `ci.required_checks` を読む。#4369 の決定 13）
 UNIT_CHECKS = "unit_required_checks"
-# `git ls-remote --exit-code` が、該当する ref が無いときに返す終了コード
-LS_REMOTE_ABSENT = 2
 # 単位のブランチ名に付ける、単位の名前の sha256 の先頭の字数
 UNIT_HASH_CHARS = 8
 # 承認した文書を送るコミットの記録（ステートマシンの作業の保存先。`{"record_head", "commit"}`）
@@ -174,17 +174,20 @@ def prepare(run: StageRun, work_dir: Path, cwd: Path) -> Optional[Lineup]:
         project = ndf_settings_in(root, PROJECT_FILE)
         branch = _checked_branch(run, branch, project)
     source, bodies = "", None
+    mode = units_criteria.mode_of(run)
     if sprint.required or seen.unit_files:
-        units, source, checked, bodies = _units_from_files(
-            g, root, sprint, issues, seen.plans, lambda ns: _count_sprint_criteria(g, remote, ns)
-        )
+        docs = units_criteria.requirements(g, remote, issues, root) if needs_requirements(mode) else None
+        counted = units_criteria.doc_counts(docs) if docs is not None else (lambda ns: units_criteria.count_sprint_criteria(g, remote, ns))
+        units, source, checked, bodies = _units_from_files(g, root, sprint, issues, seen.plans, counted)
+        if docs is not None:
+            units = units_criteria.checked_digests(seen.plans, units, issues, docs)
         # 送るのは記録との比較と確かめを通ったコミットだけにする（止まる実装の手元のコミットを、共有のブランチに残さない）
         _push_sprint(g, remote, branch, checked)
     else:
         if sprint.new_definition:
             detail = "実装計画にレビューの単位の欄があるのに、単位のファイル（issues/issue-<番号>-plan.units.json）が無い"
             raise UnitsStopped("invalid", detail)
-        units = _read_units(g, remote, seen.plans, issues)
+        units = units_criteria.read_units(g, remote, seen.plans, issues, mode, root)
         _push_sprint(g, remote, branch, "HEAD")
     return _announced(work_dir, branch, Lineup(units, _unit_ci(project, branch), source, bodies))
 
@@ -295,10 +298,14 @@ def _fetched_tip(g: Git, remote: str, branch: str) -> Optional[tuple[str, str]]:
     if fetched.returncode == 0:
         head, tip = g.commits_of("HEAD", f"refs/remotes/{remote}/{branch}")
         return head, tip
-    probe = g.attempt("ls-remote", "--exit-code", "--heads", remote, f"{HEADS}{branch}")
-    if probe.returncode == LS_REMOTE_ABSENT:
+    try:
+        found: Optional[str] = g.remote_head(remote, branch)
+        why = ""
+    except GitError as exc:
+        found, why = "", str(exc)
+    if found is None:
         return None
-    raise UnitsStopped("precondition", f"{remote} の {branch} を取得できない: {mask_urls(fetched.stderr.strip() or probe.stderr.strip())}")
+    raise UnitsStopped("precondition", f"{remote} の {branch} を取得できない: {mask_urls(fetched.stderr.strip()) or why}")
 
 
 def _is_sprint_plan(path: str, issues: Sequence[int]) -> bool:
@@ -386,28 +393,6 @@ def _catch_up(g: Git, remote: str, branch: str, head: str, tip: str) -> bool:
     return True
 
 
-def _read_units(g: Git, remote: str, plans: Sequence[PlanDoc], issues: Sequence[int]) -> tuple[Unit, ...]:
-    """すべての実装計画の表を読む。"""
-    counts = _count_sprint_criteria(g, remote, issues)
-    try:
-        return lineup(plans, counts, issues)
-    except UnitsUnreadable as exc:
-        raise UnitsStopped("invalid", "実装計画のレビューの単位を読めない: " + "; ".join(exc.reasons)) from None
-
-
-def _count_sprint_criteria(g: Git, remote: str, issues: Sequence[int]) -> dict[int, int]:
-    """課題の本文の受け入れ条件の数。本文は数えるためだけに使い、ほかへ渡さない。"""
-    hub = github.GitHub(g.remote_repo(remote), github.client())
-    bodies = hub.nodes(issues, "issueOrPullRequest", github.BODY_FIELDS)
-    return {n: _criteria_count(bodies[n]) for n in issues}
-
-
-def _criteria_count(node: Mapping[str, Any]) -> int:
-    """課題の本文の受け入れ条件の数（`ndf loop acceptance check` と同じ数え方）。本文が無ければ 0。"""
-    body = node["body"] if "body" in node else None
-    return len(inputs_decide.criteria(body)) if isinstance(body, str) else 0
-
-
 def _unit_ci(project: Mapping[str, Any], branch: str) -> dict[str, Any]:
     """単位の PR で待つチェックと、それを読んだ設定のキー（決定 13）。`workflow.unit_required_checks` が無ければ `ci.required_checks`。"""
     workflow = project["workflow"] if isinstance(project.get("workflow"), Mapping) else {}
@@ -426,6 +411,7 @@ def _unit_json(unit: Unit) -> dict[str, Any]:
         "criteria": [list(c) for c in unit.criteria],
         "after": list(unit.after),
         "task_ids": [list(t) for t in unit.task_ids],
+        "digests": [list(d) for d in unit.digests],
     }
 
 
@@ -449,6 +435,9 @@ def run_stage(run: StageRun, work_dir: Path, cwd: Path, ports: Ports) -> Optiona
     """
     held = plan_files.read_json(work_dir / UNITS_FILE)
     found = _held_lineup(held) if held is not None else prepare(run, work_dir, cwd)
+    if held is not None and found is not None and units_criteria.stale_digests(Git(_work_location(run, cwd)), found.units):
+        # 並びを作った後に条件一覧が変わった。実装計画から並びを作り直す（直っていなければ同じ理由で止まる）
+        found = prepare(run, work_dir, cwd)
     if found is None:
         return None
     ctx = _unit_context(run, work_dir, cwd, found)
@@ -520,6 +509,7 @@ def _held_lineup(held: Mapping[str, Any]) -> Optional[Lineup]:
                 "criteria": tuple((int(i), int(n)) for i, n in u["criteria"]),
                 "after": tuple(u["after"] if "after" in u else ()),
                 "task_ids": tuple((str(t), int(i)) for t, i in (u["task_ids"] if "task_ids" in u else ())),
+                "digests": tuple((int(i), str(d)) for i, d in (u["digests"] if "digests" in u else [])),
             }
         )
         for u in held["units"]
@@ -799,14 +789,15 @@ def unit_run(ctx: Context, unit: Unit, worktree: Path, round_dir: Path, start: O
     issued = issue_values.issue_values(ctx.run.inputs, ctx.work_dir, worktree, number=unit.issue, repo=ctx.repo)
     if issued is None:
         raise UnitsStopped("precondition", f"課題 #{unit.issue} の作成者に書き込み権限が無く、題と本文を作業へ渡さない")
+    run_mark = units_criteria.run_of(ctx.run)
     bodies = ctx.bodies[unit_key(unit.issue, unit.name)] if ctx.source and not unit.supplemented else []
-    unit_file = "" if unit.supplemented else str(_write_unit_file(round_dir, unit, ctx.source, bodies))
+    unit_file = "" if unit.supplemented else str(_write_unit_file(round_dir, unit, ctx.source, bodies, run_mark))
     overrides: dict[str, route.Value] = {
         **issued,
         "branch": unit_branch(ctx.branch, unit),
         "base": ctx.branch,
         "remote": ctx.remote,
-        "acceptance": acceptance_args(unit),
+        route_acceptance.PARAM: acceptance_args(unit, run_mark, units_criteria.mode_of(ctx.run)),
         "review": launch_scripts.unit_review_launch(ctx.repo, ctx.review),
         "unit_file": unit_file,
     }
@@ -818,7 +809,7 @@ def unit_run(ctx: Context, unit: Unit, worktree: Path, round_dir: Path, start: O
     env = {GH_REPO_ENV: ctx.repo, **({UNIT_FILE_ENV: unit_file} if unit_file else {})}
     if ctx.run.sprint is not None and ctx.run.sprint.launched is not None:
         # 実装のプランの確かめ（guard）が照らす記録を、起動の前に残す（#3702 の決定 12）
-        issues = [unit.issue, *map(int, route.acceptance_issues(overrides["acceptance"]))]
+        issues = [unit.issue, *map(int, route.acceptance_issues(overrides[route_acceptance.PARAM]))]
         ctx.run.sprint.launched(overrides["branch"], ctx.branch, issues=issues, unit_file=Path(unit_file) if unit_file else None)
     plain = ctx.run.plain()
     template = route.unit_template(route.templates()["impl"], ctx.repo, drop)
@@ -834,12 +825,14 @@ def _task_texts(root: Path, source: str, units: Sequence[Unit]) -> dict[str, lis
         raise UnitsStopped("invalid", str(exc)) from None
 
 
-def _write_unit_file(round_dir: Path, unit: Unit, source: str, bodies: Sequence[str]) -> Path:
+def _write_unit_file(round_dir: Path, unit: Unit, source: str, bodies: Sequence[str], run_mark: str) -> Path:
     """単位の範囲の指示（決定 8）を回の保存先へ書き直す。条件は番号だけを書き、課題の本文は写さない。
 
     単位のファイルから流す単位は、担当タスクの所属の課題と、コミット `source` の実装計画の本文（依存の順）を持つ（#3702）。
+    確認の記録（`ndf loop acceptance record`）に渡す実行を指す値と、条件が指す Issue ごとの条件一覧のハッシュ値も書く（#4735）。
     """
     criteria = "、".join(f"課題 #{i} の {n}" for i, n in unit.criteria) if unit.criteria else "無し"
+    digests = "、".join(f"#{i}={d}" for i, d in unit.digests) if unit.digests else "無し"
     owners = dict(unit.task_ids)
     tasks = "、".join(f"Task {t}（課題 #{owners[f'T{t}']}）" if owners else f"Task {t}" for t in unit.tasks)
     text = f"""# レビューの単位: {unit.name}
@@ -847,6 +840,8 @@ def _write_unit_file(round_dir: Path, unit: Unit, source: str, bodies: Sequence[
 - 実装計画: {unit.plan}
 - 含むタスク: {tasks}
 - 満たす受け入れ条件: {criteria}
+- 実行を指す値（record と check の --run）: {run_mark}
+- 条件一覧のハッシュ値（record の --criteria-digest）: {digests}
 
 この PR は、上の単位のタスクだけを実装する。後の単位のタスクは実装しない。
 
@@ -913,6 +908,7 @@ def sprint_pr(ctx: Context, ports: Ports, landed: Callable[[str], Sequence[githu
     if tip != head:
         _check_sprint_branch(g, ctx)
         raise UnitsStopped("precondition", _tip_mismatch(g, ctx, tip, head))
+    units_criteria.all_recorded(ctx.run, ctx.sprint, ctx.remote, ctx.repo)
     t = route.templates()["pr"]
     template = replace(t, plan=route.without_steps(route.expanded(t), SPRINT_PR_DROP))
     run = replace(ctx.run.plain(), name=t.name, template=template, overrides={"remote": ctx.remote}, env_extra={GH_REPO_ENV: ctx.repo})

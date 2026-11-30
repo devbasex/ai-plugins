@@ -95,7 +95,7 @@ def _sprints(st: store.Store, repo: str, issues: Collection[int], base: str) -> 
             outputs = store.read_events_of_kind(conn, definitions.keys(), stages.OUTPUTS_EVENT)
         views = []
         for mid, (rev, saved) in definitions.items():
-            initial = internal.read_record("stage-snapshot", saved)["context"]
+            initial = internal.read_record(internal.STAGE_SNAPSHOT, saved)["context"]
             written = stages.recorded_outputs(outputs[mid] if mid in outputs else [], rev)
             if not _covers(stages.compose_context(initial, written), issues, base):
                 continue

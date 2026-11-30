@@ -234,7 +234,7 @@ def test_stored_result_moves_outputs_backed_up_before_the_rename(tmp_path):
 
 
 def test_stored_result_of_a_newer_version_is_refused(tmp_path):
-    newer = {**result.result("plan", "gate", "待つ", routes={"approved": None}), "version": 2}
+    newer = {**result.result("plan", "gate", "待つ", routes={"approved": None}), "version": internal.version() + 1}
     records.write_json(runner.result_path(tmp_path, "r1"), newer)
     with pytest.raises(internal.InternalError) as exc:
         runner.stored_result(tmp_path, "r1")

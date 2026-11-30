@@ -133,3 +133,57 @@ def test_current_default_valid_treats_every_earlier_row_as_a_record():
 def test_current_tables_after_the_next_section_are_not_read():
     body = _body("| 条件 | 区分 |\n| --- | --- |\n| 1 | マージ前 |") + "\n## 次\n\n| 2 | リリース後 |\n"
     assert check_rows(body, CHECKS_HEAD) == [(1, ["1", "マージ前"])]
+
+
+# 実行と要求仕様書の組ごとの確認の表（#4735 の Task 9）
+
+from ndf.core.plan.inputs_decide import RunTable, TableRow, counted, read_tables  # noqa: E402
+
+RUN_A, RUN_B = "5d1c9e0a44b7", "0123456789ab"
+DOC = "issues/issue-7-requirements.md"
+V1, V2, V3 = "3f9a0c1b7d2e", "8b41e6a0c95f", "aaaaaaaaaaaa"
+
+
+def _run_table(run: str, path: str, *rows: str) -> str:
+    return "\n".join([f"### 実行 {run} / {path}", "", "| 条件 | 区分 | 手段 | 条件のハッシュ値 |", "| :--- | :--- | :--- | :--- |", *rows])
+
+
+def test_read_tables_reads_each_run_and_path_under_the_checks_section():
+    body = _body(
+        _run_table(RUN_A, DOC, f"| 1 | マージ前 | test_requirements_docs | {V1} |", f"| 2 | リリース後 | — | {V2} |"),
+        _run_table(RUN_B, DOC, f"| 1 | マージ前 | `a \\| b` | {V1} |"),
+    )
+    assert read_tables(body) == {
+        (RUN_A, DOC): RunTable(RUN_A, DOC, (TableRow("マージ前", "test_requirements_docs", V1, 1), TableRow("リリース後", "", V2, 2))),
+        (RUN_B, DOC): RunTable(RUN_B, DOC, (TableRow("マージ前", "`a | b`", V1, 1),)),
+    }
+
+
+def test_read_tables_skips_rows_without_means_kind_or_version_and_tables_outside_the_section():
+    body = _body(
+        _run_table(
+            RUN_A,
+            DOC,
+            f"| 1 | マージ前 | — | {V1} |",
+            f"| 2 | 未定 | x | {V2} |",
+            "| 3 | リリース後 | — |  |",
+            f"| 4 | リリース後 | — | {V3} |",
+        )
+    )
+    fenced = "```md\n" + _run_table(RUN_B, DOC, f"| 1 | マージ前 | a | {V1} |") + "\n```\n"
+    commented = "<!--\n" + _run_table(RUN_B, "x.md", f"| 1 | マージ前 | a | {V1} |") + "\n-->\n"
+    after = "\n## 次\n\n" + _run_table(RUN_B, "y.md", f"| 1 | マージ前 | a | {V1} |") + "\n"
+    assert read_tables(body + fenced + commented + after) == {(RUN_A, DOC): RunTable(RUN_A, DOC, (TableRow("リリース後", "", V3, 4),))}
+    assert read_tables("本文だけ\n") == {}
+    # 実行の見出しの無い今の形の表は読まない
+    assert read_tables(_body("| 条件 | 区分 | 手段 |\n| --- | --- | --- |\n| 1 | マージ前 | a |")) == {}
+
+
+def test_counted_follows_the_version_not_the_number():
+    table = RunTable(RUN_A, DOC, (TableRow("マージ前", "t", V1, 1), TableRow("リリース後", "", V2, 2)))
+    # 並べ替えた条件にも記録が付いたまま、今の番号で返る
+    assert counted(table, [(1, V2), (2, V1)]) == {1: TableRow("リリース後", "", V2, 1), 2: TableRow("マージ前", "t", V1, 2)}
+    # 文を直した条件（ハッシュ値が違う）は記録なし
+    assert counted(table, [(1, V3), (2, V2)]) == {2: TableRow("リリース後", "", V2, 2)}
+    # 組の表が無ければ 0 件
+    assert counted(None, [(1, V1)]) == {}
