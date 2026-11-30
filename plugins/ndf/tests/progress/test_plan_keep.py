@@ -135,6 +135,18 @@ def test_a_fallback_declaration_is_counted_when_it_holds_a_secret_or_cannot_be_r
     assert keep.counted_secrets({FALLBACK: value}) == counted
 
 
+@pytest.mark.parametrize(
+    "declared, keys",
+    [
+        (PLAIN_FALLBACK, AWS_KEYS),
+        ("CLAUDE_CODE_USE_FOUNDRY=1 ANTHROPIC_FOUNDRY_RESOURCE=r", FOUNDRY_KEYS),
+    ],
+)
+def test_keys_of_a_provider_chosen_in_the_fallback_declaration_are_counted(declared, keys):
+    # 親の環境は提供元を選んでいないので、提供元を使わない認証も数える
+    assert set(keep.counted_secrets({FALLBACK: declared, **keys, **LOGIN})) == set(keys) | set(LOGIN)
+
+
 def test_the_start_file_holds_only_kept_values_and_secret_names(tmp_path):
     record = tmp_path / "record"
     environ = {
@@ -215,3 +227,8 @@ def test_restart_env_keeps_aws_keys_only_when_neither_side_chooses_an_aws_provid
     assert keep.restart_env(dict(AWS_KEYS), _saved()) == AWS_KEYS
     assert keep.restart_env({**AWS_KEYS, "CLAUDE_CODE_USE_BEDROCK": "1"}, _saved()) == {}
     assert keep.restart_env(dict(AWS_KEYS), _saved(CLAUDE_CODE_USE_MANTLE="1")) == {"CLAUDE_CODE_USE_MANTLE": "1"}
+
+
+def test_restart_env_drops_aws_keys_when_a_fallback_declaration_chooses_an_aws_provider():
+    assert keep.restart_env(dict(AWS_KEYS), _saved(**{FALLBACK: PLAIN_FALLBACK})) == {FALLBACK: PLAIN_FALLBACK}
+    assert keep.restart_env({**AWS_KEYS, FALLBACK: PLAIN_FALLBACK}, _saved()) == {}

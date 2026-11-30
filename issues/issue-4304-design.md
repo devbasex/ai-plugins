@@ -407,7 +407,7 @@ stateDiagram-v2
      - 従量の接続の設定を持つ `NDF_SUPERVISE_CLAUDE_FALLBACK`
      - 下の「残す変数」（呼び出し元の値を取り除き、手順 3 で `start` で残した値を入れる）
 
-     ただし AWS の鍵（`AWS_KEY_ENV`）は、アプリの配布などにも使う。そのため、`start` の環境と呼び出し元の環境のどちらも AWS を使う提供元（Bedrock など）を選んでいなければ、取り除かない
+     ただし AWS の鍵（`AWS_KEY_ENV`）は、アプリの配布などにも使う。そのため、`start` の環境と呼び出し元の環境のどちらも AWS を使う提供元（Bedrock など）を選んでいなければ、取り除かない。ここでの選択には、読める `NDF_SUPERVISE_CLAUDE_FALLBACK` の中の提供元の選択も含める
   3. `start` で残した値を入れる。`start` の時点で未設定だった変数は、取り除いたままにする
 - 残す変数は、次の 2 つと、下で述べる秘密を含まない `NDF_SUPERVISE_CLAUDE_FALLBACK` に限り、ほかは保存しない。`GH_TOKEN` のように値そのものが秘密の変数は保存しない
   - 環境変数のコントラクト（`contracts/domains/env.json`）に持たせる固定の一覧。最初の中身は `CLAUDE_CONFIG_DIR`・`NDF_SHARED_CONFIG_DIR`・`CODEX_HOME`・`NDF_STATE_HOME`・`XDG_STATE_HOME`・`XDG_CONFIG_HOME`・`GH_CONFIG_DIR`・`NDF_CLAUDE_ACCOUNT`・`CLAUDE_CODE_PLUGIN_CACHE_DIR` である
@@ -415,14 +415,14 @@ stateDiagram-v2
 - この 2 つと、数える秘密の変数・取り除く変数の一覧は、どれも `env.json` の列 `keeper` に持つ。見守りプロセスも `account_registry` の定数もそこから得る（決定 14）
 - 秘密の値は残せない。そのため、`start` の環境に、選ばれている提供元と認証の方式が実際に使う秘密の変数があった計画では、その名前だけを記録し、サブコマンドは見守りプロセスを起動し直さない。違う認証と課金先でレーンが起動しないようにするためである。この判定で数える変数（あれば、起動し直せない計画にする変数）は、次の表のとおりである。
 
-  | `start` の環境で選んでいる提供元 | 数える秘密の変数 |
+  | `start` の環境か、その読める `NDF_SUPERVISE_CLAUDE_FALLBACK` で選んでいる提供元 | 数える秘密の変数 |
   | --- | --- |
-  | 無し | `ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN` |
+  | 無し（`start` の環境だけで判定する。`NDF_SUPERVISE_CLAUDE_FALLBACK` の中の選択は見ない） | `ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN` |
   | AWS を使うもの（Bedrock など） | `AWS_BEARER_TOKEN_BEDROCK`・`AWS_KEY_ENV`・`ANTHROPIC_AWS_API_KEY` |
   | Foundry | `ANTHROPIC_FOUNDRY_API_KEY`・`ANTHROPIC_FOUNDRY_AUTH_TOKEN` |
   | Google Cloud を使うもの（Vertex など） | 無し |
 
-  提供元によらず、`ANTHROPIC_AUTH_TOKEN` と `ANTHROPIC_CUSTOM_HEADERS` も数える。LLM ゲートウェイを通して Bedrock や Vertex を使う構成では、提供元を選んでいても、ゲートウェイの認証に `ANTHROPIC_AUTH_TOKEN` を使うことがあるためである。提供元の選択が無ければ、環境にある AWS と Foundry の鍵は数えない。
+  提供元によらず、`ANTHROPIC_AUTH_TOKEN` と `ANTHROPIC_CUSTOM_HEADERS` も数える。LLM ゲートウェイを通して Bedrock や Vertex を使う構成では、提供元を選んでいても、ゲートウェイの認証に `ANTHROPIC_AUTH_TOKEN` を使うことがあるためである。環境にも `NDF_SUPERVISE_CLAUDE_FALLBACK` にも提供元の選択が無ければ、環境にある AWS と Foundry の鍵は数えない。従量の接続の子は親の環境の鍵を使うので、fallback の中の選択も数える判定に含める。
 
   従量の接続の設定を持つ `NDF_SUPERVISE_CLAUDE_FALLBACK`（保存した設定より先に読む）は、値の中身で扱いを分ける。値の中に秘密の変数（`SECRET_ENV` の変数か、`env.json` で秘密の行の変数）があるか、値を `KEY=VALUE` の並びとして読めなければ、数える。どちらでもなければ、値をそのまま保存し、起動し直すときに入れる。`env.json` はこの変数を秘密の行にしているが、秘密を含まない値に限って保存する。
 

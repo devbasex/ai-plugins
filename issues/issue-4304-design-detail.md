@@ -681,9 +681,9 @@ contracts/
 | `decide` | 子が `running`・導入済みのバージョンが自分と違う・`formats` が `different`・`told_format` が偽 | `tell_format`（`told_format` を真にし、`checked` に導入済みのバージョンを置く） |
 | `decide` | 子が `running`・`formats` が `different`（知らせ済み）か `missing` | `watch`。`checked` に導入済みのバージョンを置く |
 | `decide` | ほか（`formats` が None を含む） | `watch`。`uptime` が `stable_seconds` 以上なら、失敗の回数を 0 に戻す。それより前には戻さない |
-| `counted_secrets` | 提供元の選択が無い | `ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN` のうち、環境にあるもの |
-| `counted_secrets` | AWS を使う提供元 | `AWS_BEARER_TOKEN_BEDROCK`・AWS の鍵・`ANTHROPIC_AWS_API_KEY` のうち、環境にあるもの |
-| `counted_secrets` | Foundry | `ANTHROPIC_FOUNDRY_API_KEY`・`ANTHROPIC_FOUNDRY_AUTH_TOKEN` のうち、環境にあるもの |
+| `counted_secrets` | 環境に提供元の選択が無い（fallback の中の選択は見ない） | `ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN` のうち、環境にあるもの |
+| `counted_secrets` | 環境か読める `NDF_SUPERVISE_CLAUDE_FALLBACK` が AWS を使う提供元を選ぶ | `AWS_BEARER_TOKEN_BEDROCK`・AWS の鍵・`ANTHROPIC_AWS_API_KEY` のうち、環境にあるもの |
+| `counted_secrets` | 環境か読める `NDF_SUPERVISE_CLAUDE_FALLBACK` が Foundry を選ぶ | `ANTHROPIC_FOUNDRY_API_KEY`・`ANTHROPIC_FOUNDRY_AUTH_TOKEN` のうち、環境にあるもの |
 | `counted_secrets` | 提供元によらない | `ANTHROPIC_AUTH_TOKEN`・`ANTHROPIC_CUSTOM_HEADERS` のうち、環境にあるもの |
 | `counted_secrets` | `NDF_SUPERVISE_CLAUDE_FALLBACK` があり、値に秘密の変数があるか、`KEY=VALUE` の並びとして読めない | `NDF_SUPERVISE_CLAUDE_FALLBACK` を数える。どちらでもなければ数えず、`save_start` が値を残す |
 
@@ -709,13 +709,13 @@ contracts/
 | `auth` | 秘密: `ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN`。秘密でない: `ANTHROPIC_PROFILE`・`ANTHROPIC_FEDERATION_RULE_ID`・`ANTHROPIC_ORGANIZATION_ID` | 今ある | 秘密の変数は、提供元を選んでいないときに数える |
 | `auth-any` | `ANTHROPIC_AUTH_TOKEN`（秘密） | 今ある | 提供元によらず数える |
 | `aws` | 秘密: `AWS_BEARER_TOKEN_BEDROCK`・`ANTHROPIC_AWS_API_KEY`。秘密でない: `AWS_PROFILE`・`AWS_CONFIG_FILE`・`AWS_SHARED_CREDENTIALS_FILE`・`ANTHROPIC_AWS_WORKSPACE_ID`・`CLAUDE_CODE_SKIP_BEDROCK_AUTH`・`CLAUDE_CODE_SKIP_MANTLE_AUTH`・`CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH` | 9 行を足す | 秘密の変数は、AWS を使う提供元を選んでいるときに数える |
-| `aws-key` | `AWS_ACCESS_KEY_ID`・`AWS_SECRET_ACCESS_KEY`・`AWS_SESSION_TOKEN`（秘密） | 3 行を足す | AWS を使う提供元を選んでいるときに数える。取り除くのは、`start` の環境か呼び出し元の環境が AWS を使う提供元を選んでいるときだけ |
+| `aws-key` | `AWS_ACCESS_KEY_ID`・`AWS_SECRET_ACCESS_KEY`・`AWS_SESSION_TOKEN`（秘密） | 3 行を足す | AWS を使う提供元を選んでいるときに数える。取り除くのは、`start` の環境か呼び出し元の環境（それぞれの読める `NDF_SUPERVISE_CLAUDE_FALLBACK` を含む）が AWS を使う提供元を選んでいるときだけ |
 | `google` | `GOOGLE_APPLICATION_CREDENTIALS`・`ANTHROPIC_VERTEX_PROJECT_ID`・`ANTHROPIC_GOOGLE_CLOUD_PROJECT`・`ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID`・`CLAUDE_CODE_SKIP_VERTEX_AUTH`・`CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH`（秘密でない） | 6 行を足す | 数える変数は無い |
 | `foundry` | 秘密: `ANTHROPIC_FOUNDRY_API_KEY`・`ANTHROPIC_FOUNDRY_AUTH_TOKEN`。秘密でない: `ANTHROPIC_FOUNDRY_RESOURCE`・`CLAUDE_CODE_SKIP_FOUNDRY_AUTH` | 4 行を足す | 秘密の変数は、Foundry を選んでいるときに数える |
 | `endpoint` | `ANTHROPIC_BASE_URL`・`ANTHROPIC_BEDROCK_BASE_URL`・`ANTHROPIC_BEDROCK_MANTLE_BASE_URL`・`ANTHROPIC_AWS_BASE_URL`・`ANTHROPIC_VERTEX_BASE_URL`・`ANTHROPIC_GOOGLE_CLOUD_BASE_URL`・`ANTHROPIC_FOUNDRY_BASE_URL`・`AWS_REGION`・`AWS_DEFAULT_REGION`・`CLOUD_ML_REGION`・`ANTHROPIC_GOOGLE_CLOUD_LOCATION`（秘密でない） | 11 行を足す | 数える変数は無い |
 | `header` | `ANTHROPIC_CUSTOM_HEADERS`（秘密） | 1 行を足す | 提供元によらず数える |
 
-- `auth` から `header` までの 8 つの値の行と、今の列 `provider` が真の行が、従量の接続で比べる変数である。見守りプロセスは、この変数を取り除き、秘密でないものは `start` で残した値を入れる（設計書の「見守りプロセス」の手順 2・3 と「残す変数」）
+- `auth` から `header` までの 8 つの値の行と、今の列 `provider` が真の行が、従量の接続で比べる変数である。この組の定義は `contracts/provider_flag.py`（`metered_checked`）の 1 か所に置き、`account_registry.METERED_CHECKED` も見守りプロセスもそれを参照する。見守りプロセスは、この変数を取り除き、秘密でないものは `start` で残した値を入れる（設計書の「見守りプロセス」の手順 2・3 と「残す変数」）
 - 足す 36 行は、34 個の変数と、`keep` の 2 個である。34 個は、今の `account_registry.py` の組にあって `env.json` に行が無い変数（上の表の `aws`・`aws-key`・`google`・`foundry`・`endpoint`・`header`）である。34 個の `area` は `accounts`、`set_by` は `user` にする。`XDG_CONFIG_HOME` は今の `XDG_STATE_HOME` の行と同じ `identity`・`user`、`GH_CONFIG_DIR` は今の `GH_TOKEN` の行と同じ `ci`・`user` にする。列 `child` は付けない。中継が起動する子への渡し方は、今のとおり `session_env.py` が `METERED_CHECKED` で決める
 - `keep.py` は、変数の名前を文字列リテラルで持たない。`counted_secrets` と `restart_env` は、列 `keeper`・`secret`・`provider`・`child` の値で行を引く。処理の手順の表の変数の名前は、列の値に当たる行を示したものである
 

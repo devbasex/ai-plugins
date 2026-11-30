@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.contracts import facts, limits
-from ndf.contracts.provider_flag import provider_on
+from ndf.contracts.provider_flag import metered_checked, provider_on
 from ndf.progress.plan import keep_decide
 
 # 計画の記録の保存先（`run.record_dir`）の中の、起動し直しに使う値のファイル
@@ -45,43 +45,52 @@ def _names(**where: Any) -> set[str]:
     return set(facts.ids("env", **where))
 
 
-def _compared() -> set[str]:
-    """従量の接続で比べる変数（提供元の選択と、列 `keeper` が認証と接続先の組の行）。"""
-    groups = {str(r["id"]) for r in facts.rows("env") if r.get("keeper") not in (None, "keep", "drop")}
-    return groups | _names(provider=True)
-
-
-def _clouds(environ: Mapping[str, str]) -> set[Optional[str]]:
-    """選んでいる提供元が使うクラウド（列 `cloud`）。値を解けない選択は、選んでいるとして扱う。"""
-    return {r.get("cloud") for r in facts.rows("env", provider=True) if provider_on(environ.get(str(r["id"]))) is not False}
-
-
 def _fallback() -> set[str]:
     """従量の接続の設定を値に持つ変数（列 `keeper` が drop の秘密の行）。値の中身で残すかを決める。"""
     return _names(keeper="drop", secret=True)
 
 
-def _holds_secret(declared: str) -> bool:
-    """従量の接続の設定が秘密の変数を持つか。`KEY=VALUE` の並びとして読めない値は、持つとして扱う。"""
+def _declared(value: str) -> Optional[dict[str, str]]:
+    """従量の接続の設定を `KEY=VALUE` の並びとして読む。読めなければ None。"""
     try:
-        words = shlex.split(declared)
-    except ValueError:  # noqa: NDF401 ファイル: 読めない値は秘密を持つとして扱い、保存しない
-        return True
+        words = shlex.split(value)
+    except ValueError:  # noqa: NDF401 ファイル: 読めない値は None を返し、呼び手が秘密を持つとして扱う
+        return None
     pairs = [w.partition("=") for w in words]
     if any(not sep or not _DECL_KEY.fullmatch(k) for k, sep, _ in pairs):
-        return True
-    return bool(_names(secret=True) & {k for k, _, _ in pairs})
+        return None
+    return {k: v for k, _, v in pairs}
+
+
+def _holds_secret(value: str) -> bool:
+    """従量の接続の設定が秘密の変数を持つか。読めない値は、持つとして扱う。"""
+    got = _declared(value)
+    return got is None or bool(_names(secret=True) & set(got))
+
+
+def _chosen(environ: Mapping[str, str]) -> set[Optional[str]]:
+    """`environ` が直接選んでいる提供元のクラウド（列 `cloud`）。値を解けない選択は、選んでいるとして扱う。"""
+    return {r.get("cloud") for r in facts.rows("env", provider=True) if provider_on(environ.get(str(r["id"]))) is not False}
+
+
+def _clouds(environ: Mapping[str, str]) -> set[Optional[str]]:
+    """`environ` と、その中の読める従量の接続の設定が選んでいる提供元のクラウド。
+
+    従量の接続の子は親の環境の認証の鍵を使うので、設定の中の選択も、鍵を数える判定と除く判定に含める。
+    """
+    declared = (_declared(environ[name]) for name in _fallback() if name in environ)
+    return _chosen(environ).union(*(_chosen(d) for d in declared if d is not None))
 
 
 def counted_secrets(environ: Mapping[str, str]) -> list[str]:
     """計画を始めた環境で、選んでいる提供元と認証の方式が使う秘密の変数の名前を返す。
 
-    提供元を選んでいなければ提供元を使わない認証、AWS と Foundry を選んでいればその認証とキーを数える。
+    環境が提供元を選んでいなければ提供元を使わない認証、環境か従量の接続の設定が AWS と Foundry を選んでいればその認証とキーを数える。
     LLM ゲートウェイの認証とヘッダーは提供元によらず数える。
     """
     clouds = _clouds(environ)
     groups = {"auth-any", "header"}
-    if not clouds:
+    if not _chosen(environ):
         groups.add("auth")
     if "aws" in clouds:
         groups |= {"aws", "aws-key"}
@@ -95,7 +104,7 @@ def counted_secrets(environ: Mapping[str, str]) -> list[str]:
 def save_start(record: Path, cwd: Path, environ: Mapping[str, str]) -> None:
     """作業場所・残す変数の値・数えた秘密の変数の名前を `start.json`（権限 0600）へ書く。書けなければ `OSError`。"""
     counted = counted_secrets(environ)
-    kept = _names(keeper="keep", secret=False) | (_compared() - _names(secret=True)) | (_fallback() - set(counted))
+    kept = _names(keeper="keep", secret=False) | (set(metered_checked()) - _names(secret=True)) | (_fallback() - set(counted))
     body = {"cwd": str(cwd), "env": {k: v for k, v in environ.items() if k in kept}, "counted": counted}
     record.mkdir(parents=True, exist_ok=True)
     # 一時ファイルは 0600 で作られる。置き換えるまで、読み手は前の中身を読む
@@ -127,13 +136,13 @@ def read_start(record: Path) -> Optional[dict[str, Any]]:
 def restart_env(caller: Mapping[str, str], saved: Mapping[str, Any]) -> dict[str, str]:
     """起動し直しの環境。呼び出し元から中継とセッションの変数とアカウントの変数を除き、計画を始めた時の値を入れる。
 
-    AWS のアクセスキーはアプリを利用者へ届ける操作などにも使うので、計画を始めた環境と呼び出し元のどちらかが AWS を使う提供元を
-    選んでいるときだけ除く。
+    AWS のアクセスキーはアプリを利用者へ届ける操作などにも使うので、計画を始めた環境と呼び出し元のどちらかが（従量の接続の設定を
+    含めて）AWS を使う提供元を選んでいるときだけ除く。
     """
     rows = facts.rows("env")
     drop = {str(r["id"]) for r in rows if r.get("area") in _SESSION_AREAS and str(r["id"]).startswith("NDF_")}
     drop |= {str(r["id"]) for r in rows if "child" in r}  # 子への渡し方を持つ行は、セッションかアカウントの変数
-    drop |= _names(keeper="keep") | _names(keeper="drop") | _compared()
+    drop |= _names(keeper="keep") | _names(keeper="drop") | set(metered_checked())
     if "aws" not in _clouds(caller) | _clouds(saved["env"]):
         drop -= _names(keeper="aws-key")
     return {**{k: v for k, v in caller.items() if k not in drop}, **saved["env"]}
