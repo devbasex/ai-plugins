@@ -2,8 +2,16 @@
 
 設計文書 [issue-4982-design.md](./issue-4982-design.md)（以下「設計書」）の構成要素を、ファイルと関数の粒度へ下ろした文書である。T1〜T8 は設計書の「状態と事象の表」の遷移、S1〜S7 は同じ設計書の「不変条件」を指す。この設計では、「状態と事象の表」に無い状態の遷移をコードが記録しないようにする。「受け入れ条件 N」は要求仕様 [issue-4982-requirements.md](./issue-4982-requirements.md) の番号である。パスは `plugins/ndf/` からの相対で書く。この文書は、#4050（並列の計画で、待機中のレーンの空きへ別の設計を流す変更。実装済み）の実装を前提にする。使うのは、`row_held`、`row_entered`、回答が記録されたラインと待ちが解けたラインを続ける操作である。
 
-この文書で使う語は次のとおりである。
+この文書で使う語は次のとおりである。数え方の状態・4 つの状態・操作のうちの `Vacate` と `Settle`・出し直しの起動は、この設計で新しく作るものである。
 
+- 続きの操作: 始まったラインの conductor をもう一度起動する操作（回答の後の next、待ちが解けたラインの起動し直し、中止、`/goal` の入れ直しなど。コードの `act.continues`）
+- 再開の指示: `ndf lanes start` で、消えた作業の起動し直しを求める指示。分類の `done` は指示を終わったことにする、`lost` は起動し直す、`carry` は次の観測まで持ち越すことである
+- 待ちのライン（`holding`）: `row_held` を記録した後、待ったフェーズのどれにもまだ入っていない実行中のライン。`held_waits` は待ったフェーズごとの待つ先の一覧で、空になればそのフェーズの待ちは解けている
+- 開発ループのライン: スプリントでないライン（`input.kind` が `sprint` でない）
+- next 待ち（`awaiting_next`）: 回答が記録された後、conductor がまだ `ndf progress next` を実行していないこと
+- 止める操作: 終わったレーンのラッパーを止める `Launch`（`halt` が真）
+- 番号（`seq`・`since`）: レーンの記録の事象の通し番号。`seq` は数え方の状態を最後に移した事象（無ければラインの開始）の番号、`since` は今の起動を数え始めた事象の番号
+- 区分: `question.json` の `source` の値。`ndf-gate:1` は設計の承認、`ndf-gate:2` は本番系へ届く操作の承認、`ndf-ask:` で始まる値はほかの質問
 - レーン: 並列の計画で、1 本のラッパーが進める開発の流れ。作業が順に並ぶ
 - ライン: レーンに順に並ぶ作業の 1 件（コードの `LaneRow`）。「ラインを終了する」「終了処理」は、そのラインを実行しているラッパーを止めることで、作業の打ち切りではない
 - conductor: ラッパーの中で工程を進める claude のセッション
@@ -25,13 +33,15 @@
 | T3 | 終了処理中のまま | ラッパーが動いているので止める |
 | T4 | 停止済み → 再起動中 | 続きの操作が上限の判定を通った |
 | T5 | 再起動中 → 稼働中 | 起動の成功 |
-| T6 | 再起動中 → 停止済み（動いていれば稼働中） | 起動の失敗かハブの上限の断り |
+| T6 | 再起動中 → 停止済み（起動の失敗でラッパーが動いていれば稼働中） | 起動の失敗か、ハブの上限の断り（断りでラッパーが動いていれば何も書かない） |
 | T7 | 再起動中 → 稼働中か停止済み | 起動の中断の後の確かめ |
 | T8 | どれでも → 数えない | ラインの終わり |
 
 **起動の途中のラッパーの確かめと、手動の再起動の直列化は、この文書の範囲に無い。** 設計書の決定 8 のとおり #4103 が持つ。この実装は `src/ndf/domains/relay/` のうち `signals.py` だけを変える。前の版の詳細設計にあった該当の手順は、git の履歴（`issues/issue-4091-design-detail.md`）で読める。
 
 ## 地図
+
+地図の `*` は、この設計で新設するものである。
 
 ```text
 plugins/ndf/
@@ -100,7 +110,7 @@ plugins/ndf/
 | --- | --- |
 | `row_started` | `seat = Seat(SEATED, seq=この番号, since=この番号)` |
 | `row_seat` | `status`・`cause`・`seq`・`at`（事象の時刻）はこの事象の値。`vacating` なら `wait`・`request` を置き換える。`reseating` なら `launch` を置き換え、`since` をこの番号にする。ほかは前の値を持ち越す |
-| `row_answered` | 今の欄に加え、中身に `gate` があれば `answered_gates` に足す |
+| `row_answered` | これまで変える欄に加え、中身に `gate` があれば `answered_gates` に足す |
 
 ### 内部のデータと定数
 
@@ -298,7 +308,7 @@ plugins/ndf/
 | `_same_trial` | `src/ndf/progress/plan/run.py` | 新設 | `(row: LaneRow, act: Launch) -> bool` | `act.seat > 0 and row.seat.launch == act.key and row.seat.since > act.seat` を返す |
 | `_rebuilt` | `src/ndf/progress/plan/run.py` | 新設 | `(seat: Seat) -> dict` | 確定した遷移の `cause` から起動の結果を作り直す |
 
-- `snapshot_of`: `found.sprint` を `_recording` で包んでから生死を判定し、受けた結果を `_seat_items` へ渡す。`vacates` の承認ゲートの質問のために `ndf progress wait` を追加で実行しない。`row.regated` で生死の判定が `ENDED` のラインは、（レーン, ライン, スプリント, `seat.launch` の質問の id）を `regates` に載せる（再実行。判定の結果を使い、読み足さない）
+- `snapshot_of`: `found.sprint` を `_recording` で包んでから生死を判定し、受けた結果を `_seat_items` へ渡す。`vacates` の承認ゲートの質問のために `ndf progress wait` を追加で実行しない。`row.regated` で生死の判定が `ENDED` のラインは、（レーン, ライン, スプリント, `seat.launch` の質問の id）を `regates` に載せる（出し直しの起動をもう一度実行するためである。判定の結果を使い、読み足さない）
 - `_regates`（設計書の「出し直しの起動」）
   - 対象: 実行中のスプリントのラインで、停止済み・`seat.wait` が `gate:<Q>`・`awaiting_next` でないもの。中止した計画では空を返す
   - 手順: `found.sprint(sid)`（`ndf progress wait <ID> --timeout 0`）を実行し、その後でスプリントの記録を読む。`ndf progress wait` は読むだけでなく、承認の対象が変わっていれば工程を先頭へ戻す（差し戻し。`present` → `_restart`）。順を逆にすると、この呼び出しが起こした差し戻しを次の観測まで見落とす。`judge_lanes` は稼働中でないラインを読まないので、ラインごとに 1 回である
@@ -347,7 +357,7 @@ plugins/ndf/
 | 5 | `act.seat == 0` で、ラインが稼働中でない | `stale` |
 | 6 | ほか | これまでどおり（再開の指示の確かめ → `go(seated=True)` → 登録簿に同時実行数の分が無ければ `_retry_without_seat`） |
 
-順 1・2 は、再開の指示の確かめ（`_relaunch_check`）より先に適用する。後に適用すると、`_relaunch_check` が起動済みのラッパーを見つけ、`_same_trial` の分岐へ進まずに成功を返して、T5 が書かれないためである。順 3 の操作が再開の指示の起動し直しなら、`_reseat` の前に `_relaunch_check` を実行する。順 4 は `_reseat` を呼ばないので実行しない。
+順 1・2 は、再開の指示の確かめ（`_relaunch_check`）より先に適用する。後に適用すると、`_relaunch_check` が起動済みのラッパーを見つけ、`_same_trial` の分岐へ進まずに成功を返して、T5 が書かれないためである。順 3 の操作が再開の指示の起動し直しなら、`_reseat` の前に `_relaunch_check` を実行する。順 4 は `_reseat` を呼ばないので、`_relaunch_check` も実行しない。
 
 `_reseat` は `machine.admitted` を実行し、その `go(held)` の中で次の順に進める。
 

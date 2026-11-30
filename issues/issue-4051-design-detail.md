@@ -124,7 +124,7 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   稼働中の数の数�
 
 ## 単体テストの観点
 
-> **[#4092 の詳細設計](./issue-4092-design-detail.md) の「単体テストの観点」を合わせて読む。** 実装するときは、下の表を次のように読み替える。「読んだ計画の ID が索引の `plan_id` と違う」の観点は実装しない。`advance` が例外で終わった後は、数えるラインの有無を読まずに索引を残す。#4092 の詳細設計の表の観点も加えて実装する。
+> **[#4092 の詳細設計](./issue-4092-design-detail.md) の「単体テストの観点」を合わせて読む。** 実装するときは、下の表を次のように読み替える。「読んだ計画の ID が索引の `plan_id` と違う」の観点は実装しない（置き換え後の `unindex_idle` は `plan_id` を指定して計画を読むので、ID の比較が無くなる）。`advance` が例外で終わった後は、数えるラインの有無を読まずに索引を残す（`unindex_idle` は呼ぶが、計画を読まない）。このため「本体が例外で落ち、`unindex_idle` も `OSError` を出すとき」の観点は残し、`unindex_idle` を偽物に差し替えて `OSError` を出させ、本体の例外が優先されることを確かめる。#4092 の詳細設計の表の観点も加えて実装する。
 
 | 観点 | 置き場 |
 | --- | --- |
@@ -135,6 +135,6 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   稼働中の数の数�
 | 本体が例外で落ち、`unindex_idle` も `OSError` を出すとき、`_indexed_until_done` が本体の例外を外へ出す。本体が終わったときは `OSError` を外へ出す | `tests/progress/test_plan_run.py` |
 | 耐久ワークフローの終わりを通らず索引が残った計画を、実行中のラインがあれば `machine_plans`（`machine_count` 経由）が 1 本、無ければ 0 本と数える | 同上 |
 | 前提: 区切りで止めた計画が、実行中のラインを残したまま、耐久ワークフローが例外で終わる。期待: 索引が残り、登録簿の行が無くても、上限 1 の別の計画の `admitted` が待つ。`cancel_failed` で終わった計画も同じ | `tests/progress/test_plan_run.py`（`where` の計画を使う） |
-| 完了・中止（行が無くなった）・区切り（行が無くなった）で `advance` が終わった後、索引が無い | 同上 |
+| 完了・中止・区切りのどれかで、実行中のラインが無くなって `advance` が終わった後、索引が無い | 同上 |
 | 計画が `completed` で保存済みのまま索引だけが残った状態（完了の保存の後・索引を消す前に落ちた）から `advance` を打ち直すと、`OUTCOME_COMPLETED` を返し、索引が無い。DBOS を起動しない（`durable.session` を通らない） | 同上 |
 | 計画が `completed` で索引が無いときの打ち直しは `durable.run_lock` を呼ばずに `OUTCOME_COMPLETED` を返す。索引が残るときの打ち直しは、`durable.run_lock` を `wait` が真になる呼び方（省くか真を渡す）で呼び、ロックの中で索引を消して `OUTCOME_COMPLETED` を返す。ロックの待ちは本物の時間で確かめず、`durable.run_lock` を偽物に差し替える。偽物は渡された `wait` を記録し、「持ち主が放した」状態で入る。テストは、入る時点で索引が残り、抜ける時点で索引が無いことを確かめる。別のスレッドと時間の待ちは使わない | 同上 |
