@@ -15,7 +15,6 @@ import pytest
 from ndf.core import durable, legacy_store
 from ndf.core import durable_locks as locks
 from ndf.progress import model, store
-from ._durable_helpers import run_key_process
 
 SPRINT = ("sprint", "devbasex/ai-plugins", "4244-r1")
 
@@ -33,6 +32,17 @@ def dirs(tmp_path):
     var_dir.mkdir(parents=True)
     (var_dir / ".gitignore").write_text("*\n")
     return legacy, var_dir
+
+
+@durable.workflow
+def _legacy_move_waiting() -> None:
+    """移し替えの前に待ちのまま残る耐久ワークフロー（遅らせてキューへ入れるので、テストの間は流れない）。"""
+
+
+def _leave_a_pending_run(state: Path) -> None:
+    with durable.session(state, "sprint-4244"):
+        durable.enqueue(durable.queue("legacy-move"), _legacy_move_waiting, "wf-sprint-4244", delay_seconds=3600)
+    durable.release_store(state)
 
 
 def _write(path: Path, text: str) -> Path:
@@ -90,7 +100,7 @@ def test_a_running_sprint_reads_the_same_after_the_move_and_can_go_on(dirs):
     with store.open_store(store.default_url(state), state) as opened, store.transaction(opened) as conn:
         store.create_machine(conn, SPRINT, None, {"stages": []}, [])
     durable.release_store(state)
-    run_key_process(state, "sprint-4244", "wait")
+    _leave_a_pending_run(state)
     before = _read_machine(state), _pending_runs(state)
     assert before[1]  # 途中の耐久ワークフローがある
     assert legacy_store.pending(legacy)
