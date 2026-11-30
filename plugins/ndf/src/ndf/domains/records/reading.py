@@ -288,12 +288,17 @@ def restore_notes(masked: str, kept: Sequence[str]) -> Optional[str]:
     return "".join([*out, masked[pos:]])
 
 
+def read_form(body: str, masked: bool) -> str:
+    """読ませる形の本文。`masked` が真なら変更点のブロックを目印にし、偽なら本文のまま（#4882）。"""
+    return mask_notes(body)[0] if masked else body
+
+
 def material_hashes(text: str, expected: str, masked: bool = False) -> tuple[str, str]:
     """承認資料の（読ませた本文のハッシュ, ファイル全体のハッシュ）。読ませた本文は `split_section` の規則でセクションを除く。
 
     `text` はブロックを含む形で受ける。`masked` が真なら、読ませた本文のハッシュはブロックを目印にした形から求める（#4882）。"""
     body, _ = split_section(text, expected)
-    return sha256(mask_notes(body)[0] if masked else body), sha256(text)
+    return sha256(read_form(body, masked)), sha256(text)
 
 
 def material_matches(text: str, expected: str, done: Mapping[str, Any], masked: bool = False) -> bool:
