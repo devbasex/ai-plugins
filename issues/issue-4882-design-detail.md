@@ -408,7 +408,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `cmd_notes` | `cli.py` | 新設 | `(args: argparse.Namespace) -> dict` | `rebuild` を呼び、設計書の「サブコマンド `ndf release-steps notes`」の出力の形にする |
 
 - `rebuild`
-  - 事前条件: PR が開いていて、本文にブロックがある
+  - 事前条件: PR が開いていて、head がこのリポジトリにあり、head のブランチ名が設定のリリースブランチの書式に合う。本文にブロックがあり、版上げのコミットの行にあるすべての単位のブロックがそろう
   - 手順: 組み立ての `_compose` と同じく、`notes_decide.build` で組み、各ブロックを `publisher.guarded(..., steady=notes_decide.inner_spans)` に通し、通した後の文字列で `digest` を求める。本文の書き込み（`edit_body(steady=inner_spans)`）は同じ規則で検査するので、書いた本文のブロックはこの値と一致する。伏せ字の検査の前の文字列で値を求めると、書くときに置き換わった本文とコミットの値が合わず、承認が `stale` のまま公開も止まる。この手順は知らせの投稿とコミットの追加より前に終える
   - 事後条件: 本文のブロックの `digest` が、HEAD から読む `recorded` の値と一致する。値が変わらなければコミットを足さない
   - 副作用: PR の本文・コメント・コミットの読み取り、伏せ字のための公開範囲の照会、知らせのコメントの投稿、git のコミットと参照の更新（API）、本文の書き込み
@@ -422,6 +422,8 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `rebuild` | ブロックが無い・PR が閉じている | 旧い組み立て・閉じた PR | `blocks` が空・`pull.state` | `NotesError("precondition")` を送出 | `stopped`（`precondition`） | 何も書かない |
+| `rebuild` | 版上げの PR でない | フォークの PR・ほかのブランチの PR の番号を渡した | `pull.cross_repository`・`is_release_branch(pull.head_ref)` | `NotesError("precondition")` を送出 | `stopped`（`precondition`） | 何も書かない |
+| `rebuild` | 一部の単位のブロックが無い | 手の編集でブロックを消した・終わりのマーカーを壊した | 版上げのコミットの行にある単位が `blocks` に無い | `NotesError("precondition")` を送出 | `stopped`（`precondition`） | 何も書かない。本文を戻して打ち直す |
 | `rebuild` | 含む PR の本文・今の承認を読めない | API の誤り | `GitHubError` | 呼び出し元へ返す | `stopped`（`github`） | 何も書かない。打ち直せる |
 | `rebuild` | 上限を超える | 本文が長い | `excess > 0` | `TooLong` を送出 | `stopped`（`limit`） | 何も書かない |
 | `rebuild` | ブロックに秘密の環境変数の値がある | 含む PR の本文に値が書かれた | `Publisher.guarded` の `SteadySecret`（知らせとコミットの追加より前） | `NotesError("precondition")` を送出 | `stopped`（`precondition`）。値は出さない | 何も書かない。含む PR の本文を直して打ち直す |
@@ -447,7 +449,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `rebuild` | `gather.pull_facts`・`land.approval_state`・`notes_decide`・`Publisher.guarded` | 読んだ | 使う。承認済みかは `land.approval_state` の `judgment.approved` で読む（承認の方式によらない）。伏せ字の検査は `_compose` と同じく `guarded` に `steady=notes_decide.inner_spans` を渡す |
+| `rebuild` | `gather.pull_facts`・`land.approval_state`・`notes_decide`・`Publisher.guarded` | 読んだ | 使う。承認済みかは `land.approval_state(..., notes_checked=False)` の `judgment.approved` で読む（承認の方式によらない。本文のブロックの不一致は判定に使わない）。伏せ字の検査は `_compose` と同じく `guarded` に `steady=notes_decide.inner_spans` を渡す |
 | `_add_commit` | `adapters.github` のコミットの作成 | `grep -n "git/commits" src/ndf/adapters/github.py src/ndf/domains/release/*.py` | 読み取り（`commit_parents`）しか無い。`hub.rest` で POST と PATCH を打つ |
 | `_notify_reset` | `trail._has_trusted_mark`（印つきのコメントの有無） | 読んだ | 使う。印は `notes_decide` に置く固定の 1 行と head の SHA |
 | `cmd_notes` | `cli.cmd_approval_state` の形 | 読んだ | 同じ形で書く |

@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from ndf.adapters import publish
-from ndf.adapters.github import GitHubError
+from ndf.adapters.github import Authored, GitHubError
 from ndf.contracts import facts, limits
 from ndf.core.branch_strategy import Strategy
 from ndf.domains.release import approval_decide, assemble, cli, notes, trail
@@ -488,6 +488,45 @@ def test_rebuild_stops_without_writing_when_closed_or_without_blocks(monkeypatch
     with pytest.raises(nd.NotesError):
         _rebuild(hub)
     assert hub.writes() == []
+
+
+@pytest.mark.parametrize("broken", ["removed_block", "broken_end_marker"])
+def test_rebuild_stops_without_writing_when_a_recorded_unit_has_no_block(monkeypatch, broken):
+    hub = _hub(monkeypatch)
+    current = hub.pulls[BUMP]
+    kit = nd.blocks(current.body)[1].text
+    damaged = "" if broken == "removed_block" else kit.replace(nd.END_MARK, "")
+    hub.pulls[BUMP] = current._replace(body=current.body.replace(kit, damaged))
+    hub.node_data[10]["body"] = _pull_body("- a を直し直した")
+    with pytest.raises(nd.NotesError, match="playwright-kit 1.0.1"):
+        _rebuild(hub)
+    assert hub.writes() == []
+
+
+@pytest.mark.parametrize("change", [{"cross_repository": True}, {"head_ref": "main"}])
+def test_rebuild_stops_without_writing_unless_the_head_is_a_bump_branch_of_this_repository(monkeypatch, change):
+    hub = _hub(monkeypatch)
+    hub.pulls[BUMP] = hub.pulls[BUMP]._replace(**change)
+    hub.node_data[10]["body"] = _pull_body("- a を直し直した")
+    with pytest.raises(nd.NotesError):
+        _rebuild(hub)
+    assert hub.writes() == []
+
+
+@pytest.mark.parametrize("via", ["review", "trail"])
+def test_rebuild_posts_the_notice_when_the_approved_body_block_was_edited_by_hand(monkeypatch, via):
+    hub = _hub(monkeypatch, approved=via == "review")
+    strategy = _strategy()
+    if via == "trail":
+        strategy = Strategy(section("web-develop"))
+        body = approval_decide.render_trail(approval_decide.APPROVED, HEAD, trail.USER_BY, None)
+        hub.comments_of[BUMP] = [Authored("octocat", "OWNER", body)]
+    current = hub.pulls[BUMP]
+    hub.pulls[BUMP] = current._replace(body=current.body.replace("a を直した", "a を書き換えた"))
+    hub.node_data[10]["body"] = _pull_body("- a を直し直した")
+    got = notes.rebuild(hub, strategy, BUMP, publish.Publisher(hub, frozenset()))
+    assert got.approval_reset and got.approved == HEAD
+    assert any(nd.RESET_MARK in c.body for c in hub.comments(BUMP))
 
 
 def test_rebuild_stops_without_writing_when_an_included_pull_is_unreadable(monkeypatch):

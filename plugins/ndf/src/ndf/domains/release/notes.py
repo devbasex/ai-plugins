@@ -2,11 +2,13 @@
 
 手順（`rebuild`）:
 
-1. PR が開いていて、本文にブロックがあることを確かめる（無ければ `NotesError`）
+1. PR の head がこのリポジトリの版上げのブランチ（設定の書式）で、PR が開いていて、本文にブロックがあり、版上げのコミットの
+   行 `Ndf-Notes` のすべての単位のブロックが本文にそろうことを確かめる（当たらなければ `NotesError`）
 2. ブロックの番号の PR の本文を読み直し（`gather.pull_facts`）、組み立てと同じく `notes_decide.build` で組み、各ブロックを伏せ字の
    検査（ブロックの内側は打つ環境に依らない規則）に通した文字列で SHA-256 を求める。書いた本文のブロックはこの値と一致する
 3. 置き換えた本文が提示のコメントの上限を超えれば `assemble.TooLong`
-4. 版上げのコミットの値と違い、今の head が承認済みなら、その head を指す知らせのコメントを先に 1 件足す（`_notify_reset`）
+4. 版上げのコミットの値と違い、今の head が承認済みなら、その head を指す知らせのコメントを先に 1 件足す（`_notify_reset`）。
+   承認済みかは、本文のブロックの不一致を除いて判定する
 5. 値が違えば、HEAD と同じ tree の空のコミットに全単位の `Ndf-Notes` の行を書いてブランチを早送りで進める（`_add_commit`）
 6. 本文が変われば書く。コミットを足した後に書けなければ `BodyUnwritten`（打ち直すとコミットを足さずに本文だけを書く）
 
@@ -15,14 +17,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import NamedTuple
 from urllib.parse import quote
 
 from ndf.adapters.github import GitHub, GitHubError, Pull
 from ndf.adapters.publish import Publisher
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import assemble, gather, land, notes_decide, trail
+from ndf.domains.release import assemble, gather, land, names_decide, notes_decide, trail
 
 # 組み直しのコミットの件名
 COMMIT_TITLE = "Notes: 変更点を組み直す"
@@ -54,6 +56,29 @@ class BodyUnwritten(Exception):
         return bool(self.approved)
 
 
+def _require_bump_branch(pull: Pull, strategy: Strategy) -> None:
+    """head がこのリポジトリの版上げのブランチでなければ `NotesError`。`_add_commit` はこのリポジトリの同じ名前のブランチを PR の
+    head へ進めるので、フォークの PR やほかのブランチでは未レビューのコミットが入る。"""
+    if pull.cross_repository:
+        raise notes_decide.NotesError(f"#{pull.number} の head はフォークにある（版上げの PR でない）")
+    formats = names_decide.formats_of(strategy.section["release"])
+    if not formats.is_release_branch(pull.head_ref):
+        raise notes_decide.NotesError(
+            f"#{pull.number} は版上げの PR でない（head {pull.head_ref}。リリースブランチの書式 {formats.branch} に合わない）"
+        )
+
+
+def _require_all_units(pull: Pull, found: Sequence[notes_decide.Block], recorded: Mapping[tuple[str, str], str]) -> None:
+    """版上げのコミットに記録された単位のブロックが本文に無ければ `NotesError`。残った単位だけで組むと、欠けた単位の行が無い
+    コミットが最新になり、その単位の変更点が記録から落ちる。"""
+    keys = {(b.unit, b.version) for b in found}
+    missing = [f"{u} {v}" for u, v in recorded if (u, v) not in keys]
+    if missing:
+        raise notes_decide.NotesError(
+            f"#{pull.number} の本文に、版上げのコミットが持つ変更点のブロック {'、'.join(missing)} が無い（本文を戻してから打つ）"
+        )
+
+
 def _blocks_of(pull: Pull) -> list[notes_decide.Block]:
     """組み直すブロック（同じ単位とバージョンのブロックが複数あれば先頭。`replace_blocks` はすべてを同じブロックへ置き換える）。"""
     if pull.state != "open":
@@ -83,13 +108,18 @@ def _included_inputs(hub: GitHub, found: Sequence[notes_decide.Block]) -> list[n
 def rebuild(hub: GitHub, strategy: Strategy, number: int, publisher: Publisher) -> Rebuilt:
     """版上げの PR `number` の変更点を組み直す（モジュールの説明の手順）。"""
     pull = hub.pull(number)
-    units = _included_inputs(hub, _blocks_of(pull))
+    _require_bump_branch(pull, strategy)
+    found = _blocks_of(pull)
+    recorded = trail.recorded_notes(hub, pull)
+    _require_all_units(pull, found, recorded or {})
+    units = _included_inputs(hub, found)
     got = assemble.compose_notes(units, publisher)
     body = notes_decide.replace_blocks(pull.body, got.notes, notes_decide.unmatched_line(got.unmatched))
     assemble.check_length(body, units)
     want = {(n.unit, n.version): n.sha256 for n in got.notes}
-    stale = trail.recorded_notes(hub, pull) != want
-    approved = pull.head_sha if stale and land.approval_state(hub, strategy, number).judgment.approved else ""
+    stale = recorded != want
+    # 本文のブロックの不一致は承認の判定を stale にするので、除いて読む（承認の後に手で直された本文でも知らせる）
+    approved = pull.head_sha if stale and land.approval_state(hub, strategy, number, notes_checked=False).judgment.approved else ""
     if approved:
         _notify_reset(hub, number, approved)
     head = _add_commit(hub, pull, got.notes) if stale else pull.head_sha

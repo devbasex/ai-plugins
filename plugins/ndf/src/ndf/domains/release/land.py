@@ -339,22 +339,24 @@ def _bypasses(landing: route_decide.Landing, approvals: int) -> bool:
     return landing.admin and approvals >= 1
 
 
-def approval_state(hub: GitHub, strategy: Strategy, number: int) -> trail.Read:
+def approval_state(hub: GitHub, strategy: Strategy, number: int, notes_checked: bool = True) -> trail.Read:
     """`merge` と同じ承認の条件で証跡を読んで判定する（何も書かない。承認を得たリリースの再開の判断に使う）。
     ruleset を読むのは迂回の設定だけで、読めなければ利用者の証跡だけを数える（厳しい側）。
-    `approval.via: review` では証跡でなく GitHub のレビューの承認（`trail.review_commit`）を読む。"""
+    `approval.via: review` では証跡でなく GitHub のレビューの承認（`trail.review_commit`）を読む。
+    `notes_checked` が偽なら本文の変更点のブロックの不一致を見ず、承認が今の HEAD を指すかだけを返す（組み直しの知らせの要否。
+    マージの判断には使わない）。"""
     if strategy.approval_via == "review":
-        return _review_state(hub, number)
+        return _review_state(hub, number, notes_checked)
     landing = route_decide.landing_of(strategy)
     rules = hub.rule_facts(strategy.production) if landing.admin else None
     human_only = landing.admin and (rules is None or _bypasses(landing, rules.approvals))
-    return trail.read(hub, number, human_only)
+    return trail.read(hub, number, human_only, notes_checked)
 
 
-def _review_state(hub: GitHub, number: int) -> trail.Read:
+def _review_state(hub: GitHub, number: int, notes_checked: bool = True) -> trail.Read:
     """`approval.via: review` の判定。承認のレビューのコミットが今の HEAD と同じなら承認。"""
     pull = hub.pull(number)
-    gap = trail.notes_gap(hub, pull)
+    gap = trail.notes_gap(hub, pull) if notes_checked else []
     if gap:
         return trail.Read(pull, approval_decide.notes_stale(gap, pull.head_sha))
     commit, head = trail.review_commit(hub, number), pull.head_sha

@@ -132,18 +132,18 @@ def notes_gap(hub: GitHub, pull: Pull, body: Optional[str] = None) -> list[str]:
     return notes_decide.mismatched(pull.body if body is None else body, got) if got else []
 
 
-def read(hub: GitHub, number: int, human_only: bool = False) -> Read:
+def read(hub: GitHub, number: int, human_only: bool = False, notes_checked: bool = True) -> Read:
     """PR と、信用する書き手の証跡からの判定。`human_only` なら利用者の証跡だけを数える（迂回の前提。#3506 の I9）。"""
-    return judged(hub, hub.pull(number), human_only)
+    return judged(hub, hub.pull(number), human_only, notes_checked)
 
 
-def judged(hub: GitHub, pull: Pull, human_only: bool = False) -> Read:
+def judged(hub: GitHub, pull: Pull, human_only: bool = False, notes_checked: bool = True) -> Read:
     """読んだ PR `pull` と、信用する書き手の証跡からの判定（PR を読み直さない。読んだばかりの呼び手が使う）。
-    `human_only` は `read` と同じ。"""
+    `human_only` は `read` と同じ。`notes_checked` が偽なら本文の変更点のブロックの不一致を判定に使わない。"""
     found = hub.comments(pull.number)
     comments = [(c.author, c.body, _counts(hub, c, human_only)) for c in found]
     shown = approval_decide.presentations((c.author, c.body, not c.edited and hub.trusts(c)) for c in found)
-    gap = notes_gap(hub, pull)
+    gap = notes_gap(hub, pull) if notes_checked else []
     if gap:
         return Read(pull, approval_decide.notes_stale(gap, pull.head_sha), tuple(shown))
     return Read(pull, approval_decide.judge(approval_decide.trails(comments), shown, pull.head_sha), tuple(shown))
