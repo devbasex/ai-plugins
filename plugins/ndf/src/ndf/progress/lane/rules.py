@@ -257,16 +257,20 @@ def row_scope(view: PlanView, lane: str, row: LaneRow) -> tuple[Touch, ...]:
     return tuple(Touch(v, False) for v in row_touches(view.lanes[lane], row))
 
 
-def touches_unsettled(view: PlanView, lane: str, row: LaneRow) -> bool:
-    """設計の値を待つ行か。`touches_from_design` のレーンの、設計の結果を持つモードの実装前のスプリントの行で、設計の記録がまだ無い。"""
-    key = (lane, row.key)
+def _uses_design_touches(view: PlanView, lane: str, row: LaneRow) -> bool:
+    """設計の値を使う行か。`touches_from_design` のレーンの、設計の結果を持つモードの実装前のスプリントの行。"""
     return (
         view.lanes[lane].touches_from_design
         and row.input.get("kind") == "sprint"
         and row_mode(row) in view.design_modes
         and row.design_phase
-        and (key not in view.touches or view.touches[key].design_seq == 0)
     )
+
+
+def touches_unsettled(view: PlanView, lane: str, row: LaneRow) -> bool:
+    """設計の値を待つ行か。`touches_from_design` のレーンの、設計の結果を持つモードの実装前のスプリントの行で、設計の記録がまだ無い。"""
+    key = (lane, row.key)
+    return _uses_design_touches(view, lane, row) and (key not in view.touches or view.touches[key].design_seq == 0)
 
 
 _Origin = tuple[tuple[Touch, ...], list[LaneRow]]
@@ -620,13 +624,7 @@ def touches_wait(view: PlanView, lanes: Lanes, lane: str, key: str) -> list[str]
         return []
     waits: list[str] = []
     got = view.touches.get((lane, key))
-    designing = (
-        view.lanes[lane].touches_from_design
-        and row.input.get("kind") == "sprint"
-        and row_mode(row) in view.design_modes
-        and row.design_phase
-    )
-    if designing:
+    if _uses_design_touches(view, lane, row):
         if got is None or got.design_seq == 0:
             waits.append("touches_design")
         else:
