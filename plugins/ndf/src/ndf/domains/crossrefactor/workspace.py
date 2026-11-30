@@ -131,6 +131,19 @@ def _holds_work(root: Path) -> bool:
     return bool(set(held) - LOG_ONLY_KEYS)
 
 
+def _take_over_legacy(legacy: Path, common: Path) -> bool:
+    """保存先の直下の前のバージョンの `rf<PR>/` を引き継げれば真（状態ファイルへ `repo` を書く）。
+
+    ディレクトリが無いか、オーナーが `common` のリポジトリと確かめられなければ偽で、何も書かない。
+    """
+    if not legacy.is_dir() or not _owned_legacy(legacy, common):
+        return False
+    if _recorded_repo(legacy) != str(common):
+        path = store.path_of(legacy)
+        store.save(path, {**store.load(path), "repo": str(common)})
+    return True
+
+
 def root_of(repo: git.Git, pr: int) -> Path:
     """PR の作業場所の根（ふだんは `_dir_of(repo)/rf<PR>`）。
 
@@ -147,12 +160,7 @@ def root_of(repo: git.Git, pr: int) -> Path:
         previous = _previous_dir(common) / f"rf{pr}"
         return previous if _holds_work(previous) else fresh
     legacy = shared / f"rf{pr}"
-    if not legacy.is_dir() or not _owned_legacy(legacy, common):
-        return fresh
-    if _recorded_repo(legacy) != str(common):
-        path = store.path_of(legacy)
-        store.save(path, {**store.load(path), "repo": str(common)})
-    return legacy
+    return legacy if _take_over_legacy(legacy, common) else fresh
 
 
 def hold_pr(parent: Path, pr: int) -> Optional[FileLock]:
