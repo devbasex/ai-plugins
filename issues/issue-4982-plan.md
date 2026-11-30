@@ -25,15 +25,16 @@
 | `src/ndf/progress/lane/launch.py` | `sprint_wait` の時間切れ |
 | `contracts/limits/relay.lanes-ask-gate.json` | 新設（20 秒） |
 | `src/ndf/progress/plan/run.py` | `snapshot_of`・`observe`・`_regates`・`_seat_items`・`_work_of`・`launch_lane`・`_reseat`・`_same_trial`・`_rebuilt`・`_confirm_seat`・`vacate_lane`・`settle_seat` |
-| `src/ndf/progress/plan/run_decide.py` | `Vacate`・`Settle`・`Launch.seat`／`regate`／`stops`・`Snapshot` の 4 項目・`with_seats`・`with_regates`・`_seated`・`_launches`・`_recoveries`・`_candidates`・`_rank`・`_after_launch`・`_fail`・`_reportable`・`_cancels_given_up` |
+| `src/ndf/progress/plan/run_decide.py` | `Vacate`・`Settle`・`Launch.seat`／`regate`／`stops`・`Snapshot` の 4 項目・`with_seats`・`with_regates`・`_seated`・`_launches`・`_recoveries`・`_candidates`・`_rank`・`_after_launch`・`_fail`・`_reportable` |
 | `src/ndf/progress/plan/__init__.py` | `ask_request`・`_row_item`・`wait_released`・`machine_waits` |
+| `src/ndf/progress/plan/wait.py` | `read_seen` |
 | `src/ndf/progress/plan/cli.py` | `_read_gate`・`_cmd_question`・`_cmd_answered`（`--gate`） |
 | `src/ndf/progress/run_view.py` | `_border_pick` |
 | `src/ndf/progress/gate/release.py` | `_record_and_send` |
 | `src/ndf/domains/relay/signals.py` | `write_question` |
 | `skills/development-workflow/references/parallel.md`・`parallel-checks.md` | 詳細設計書の「手順書と契約」の表のとおり |
 | `docs/specifications/ndf-parallel-machine-plan-limit.md`・`ndf-parallel-plan-phases-and-idle-list.md`・`ndf-parallel-resume-lost-lanes.md`（根） | 設計書の「確定仕様の書き換え」の表のとおり |
-| `tests/progress/` の `test_lane.py`・`test_lane_begin_locked.py`・`test_lane_machine.py`・`test_lane_liveness.py`・`test_plan.py`・`test_plan_run.py`・`test_plan_run_recovery.py`・`test_run_hold.py`・`test_plan_run_seat.py`（新設） | 詳細設計書の「単体テストの観点」 |
+| `tests/progress/` の `test_lane.py`・`test_lane_begin_locked.py`・`test_lane_machine.py`・`test_lane_liveness.py`・`test_plan.py`・`test_plan_run.py`・`test_plan_run_recovery.py`・`test_run_hold.py`・`test_plan_wait.py`・`test_plan_run_seat.py`（新設） | 詳細設計書の「単体テストの観点」 |
 | `tests/domains/relay/test_relay_wrapper_question.py`・`tests/progress/test_manual_gate.py` | 質問の区分とリリース承認のリクエストの `gate`。詳細設計書のテストの一覧に無いが、`write_question` と `_record_and_send` を今覆うテストがここにあるので足す |
 
 用語集の 4 語（同時実行数の 1 つ分・数え方の状態・待機中のレーンの終了・停止済みレーンの起動し直し）は設計 PR で足したので、実装では変えない。
@@ -85,10 +86,10 @@
 - **進め方:** 失敗するテスト（一覧で動いていれば稼働中、いなければ停止済み・起動した conductor が先へ進んでいれば、いなくても稼働中（`consumed`）にして `ended` を知らせる・読めなければ書かない・`seats` の無いスナップショットは今と同じ操作の列）→ 通す最小実装 → 整理
 
 ### Task 8: 待機中のスプリントのラッパーを止めて同時実行数から外す
-- **対象ファイル:** `src/ndf/progress/plan/run.py`・`src/ndf/progress/plan/run_decide.py`・`tests/progress/test_plan_run_seat.py`・`tests/progress/test_plan_run.py`
-- **変更内容:** `Vacate`・`vacate_lane`・`_seat_items` の `vacates`・`snapshot_of` の `ndf progress wait` の結果の受け渡し・`_after_launch`／`_fail` の `Vacate` の扱い・区切りで止めた計画と中止した計画で止められないラッパーを人へ知らせる扱い（`_reportable`・`_cancels_given_up`。決定 6）・出し直しの起動（`_regates`・`with_regates`・`Launch.regate`・`_continued` の `regate:`・`regated` で `ended` のスプリントの回数の上限つきの再実行と、その間の通知の抑制）（決定 2・6・11）。観測の結果に質問の id が載ることを、承認ゲートで終了するテストで確かめる（設計書の「未確認のまま残ること」）
+- **対象ファイル:** `src/ndf/progress/plan/run.py`・`src/ndf/progress/plan/run_decide.py`・`src/ndf/progress/plan/wait.py`・`tests/progress/test_plan_run_seat.py`・`tests/progress/test_plan_run.py`・`tests/progress/test_plan_wait.py`
+- **変更内容:** `Vacate`・`vacate_lane`・`_seat_items` の `vacates`・`snapshot_of` の `ndf progress wait` の結果の受け渡し・`_after_launch`／`_fail` の `Vacate` の扱い・区切りで止めた計画と中止した計画で止められないラッパーを人へ知らせる扱い（`_reportable`・`read_seen`。決定 6）・出し直しの起動（`_regates`・`with_regates`・`Launch.regate`・`_continued` の `regate:`・`regated` で `ended` のスプリントの回数の上限つきの再実行と、その間の通知の抑制）（決定 2・6・11）。観測の結果に質問の id が載ることを、承認ゲートで終了するテストで確かめる（設計書の「未確認のまま残ること」）
 - **満たす受け入れ条件:** 4982:10・4982:1・4982:2・4982:3
-- **進め方:** 失敗するテスト（T1 の後・停止の後で止めて再実行する・`registered: true, running: false` は動いていない・停止の失敗が回数の上限に達すると `halt_failed` を 1 回（区切りで止めた計画でも出る）・中止した計画では `cancel_failed` で終わる・上限 1 で A を終了して B が起動し直し C は待つ・承認の質問が回答の無いまま差し戻されると 1 回だけ起動し直し、回答があれば起動しない・起動し直した conductor のラッパーが無くなると上限の回数まで再実行し、回数の上限に達したら `ended` を知らせる・設計書の「落ちた場所ごとの続き方」の 10 行がそろう）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（T1 の後・停止の後で止めて再実行する・`registered: true, running: false` は動いていない・停止の失敗が回数の上限に達すると `halt_failed` を 1 回（区切りで止めた計画でも出る）・中止した計画では `ndf lanes wait` が終わらず、猶予を過ぎたら `new_stalls` に載せる・上限 1 で A を終了して B が起動し直し C は待つ・承認の質問が回答の無いまま差し戻されると 1 回だけ起動し直し、回答があれば起動しない・起動し直した conductor のラッパーが無くなると上限の回数まで再実行し、回数の上限に達したら `ended` を知らせる・設計書の「落ちた場所ごとの続き方」の 10 行がそろう）→ 通す最小実装 → 整理
 
 ### Task 9: 手順書と確定仕様を数え方の状態に合わせる
 - **対象ファイル:** `skills/development-workflow/references/parallel.md`・`skills/development-workflow/references/parallel-checks.md`・`docs/specifications/ndf-parallel-machine-plan-limit.md`（根）・`docs/specifications/ndf-parallel-plan-phases-and-idle-list.md`（根）・`docs/specifications/ndf-parallel-resume-lost-lanes.md`（根）

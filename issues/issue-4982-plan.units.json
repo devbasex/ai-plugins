@@ -147,8 +147,10 @@
       "files": [
         "plugins/ndf/src/ndf/progress/plan/run.py",
         "plugins/ndf/src/ndf/progress/plan/run_decide.py",
+        "plugins/ndf/src/ndf/progress/plan/wait.py",
         "plugins/ndf/tests/progress/test_plan_run_seat.py",
-        "plugins/ndf/tests/progress/test_plan_run.py"
+        "plugins/ndf/tests/progress/test_plan_run.py",
+        "plugins/ndf/tests/progress/test_plan_wait.py"
       ],
       "lines": 500,
       "criteria": [
