@@ -628,6 +628,8 @@ def peek_hold(conn: sa.Connection, sprint_id: str) -> Optional[HoldResult]:
     if not all(waiting.values()):
         return None
     return HoldResult(record={**row.held, "waiting": waiting, "seq": row.held_seq})
+
+
 def request_recovery(conn: sa.Connection, plan_id: str, actor: str) -> list[str]:
     """再開の指示: 実行中の作業すべてへ `row_recovery_requested` を書き、そのスプリントの ID を返す（#4575 の決定 1）。
 

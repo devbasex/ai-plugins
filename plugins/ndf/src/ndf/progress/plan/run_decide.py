@@ -460,6 +460,8 @@ def _assignable(snap: Snapshot, acts: list[Launch], failed: Sequence[tuple[int, 
     skip = still_skipped(snap.idle, failed)
     skipped = tuple((int(i), int(s)) for i, s in failed if int(i) in skip)
     return Assign(issue, snap.listed_seq, item_seq, skipped)
+
+
 class Recovered(NamedTuple):
     """再開の指示（#4575）のある作業を、生死の判定の後に計画とレーンの順番表を 1 回読み直して分類した結果。読むのは耐久
     ワークフロー（`ndf.progress.plan.run`）で、`with_recovery` が写しへ載せる。

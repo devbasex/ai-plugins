@@ -346,6 +346,8 @@ def test_judge_lanes_reads_no_sprint_wait_for_a_held_row():
     probes = liveness.Probes(wrapper_name=lambda n: n, wrappers=lambda: {}, sprint=lambda sid: read.append(sid))
     got = liveness.judge_lanes({"a": [HELD_ROW]}, probes)
     assert got["a"].kind == liveness.HELD and read == []
+
+
 # --- 指示のあった作業の分類（#4575 の Task 4・設計書の「指示のあった作業の分類」） -------------------------------
 
 

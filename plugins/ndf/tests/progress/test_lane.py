@@ -758,6 +758,8 @@ def test_start_row_records_gated(opened):
     _start(opened, pid, "a", "r1", "sa")
     row = _rows(opened, pid)[1]["a"][0]
     assert row.gated and row.design_phase and not row.implementing
+
+
 # --- 再開の指示（#4575 の Task 4・決定 1・不変条件 I1） ------------------------------------------------
 
 
