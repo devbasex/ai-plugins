@@ -186,14 +186,17 @@ def row_touches(spec: LaneSpec, row: LaneRow) -> tuple[str, ...]:
     return row.touches if row.work is not None and row.touches is not None else spec.touches
 
 
-def _origins(name: str, spec: LaneSpec, rows: list[LaneRow]) -> dict[tuple[str, ...], tuple[tuple[str, ...], list[LaneRow]]]:
+def _origins(
+    name: str, spec: LaneSpec, rows: list[LaneRow], released: frozenset[tuple[str, str]] = frozenset()
+) -> dict[tuple[str, ...], tuple[tuple[str, ...], list[LaneRow]]]:
     """レーンの終わっていない行を、触る場所の出どころのキーでまとめる（キー → 触る場所と行の並び）。
 
     作業から作った行のキーは（レーン, 作業の名前）、それ以外の行はレーンの `touches` を共有するので（レーン,）。
+    触る場所を外した行（`released` の（レーン, 行）。PR をマージした作業。#4304 の I6）は比較に入れない。
     """
     found: dict[tuple[str, ...], tuple[tuple[str, ...], list[LaneRow]]] = {}
     for row in rows:
-        if row.live:
+        if row.live and (name, row.key) not in released:
             key = (name, row.work) if row.work is not None else (name,)
             found.setdefault(key, (row_touches(spec, row), []))[1].append(row)
     return found
@@ -220,7 +223,7 @@ class _TouchIndex:
 def _by_touches(view: PlanView, lanes: Lanes, name: str) -> dict[tuple[str, ...], list[list[LaneRow]]]:
     """レーンの出どころを触る場所の並びでまとめる（並び → 出どころの行の並び）。"""
     by_touches: dict[tuple[str, ...], list[list[LaneRow]]] = {}
-    for touches, rows in _origins(name, view.lanes[name], lanes[name]).values():
+    for touches, rows in _origins(name, view.lanes[name], lanes[name], view.released).values():
         by_touches.setdefault(touches, []).append(rows)
     return by_touches
 

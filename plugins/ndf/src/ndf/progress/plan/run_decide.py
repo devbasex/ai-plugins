@@ -18,6 +18,8 @@
 - `Deliver`: 回答か結果を記録した開いたリクエストをレーンへ返送し、レーンが受け取った記録の後に閉じる（#4304）。渡してからの
   猶予（`Policy.deliver_grace`）の間は打ち直さず、失敗が `Policy.deliver_attempts` 回に達したら `delivery_failed` で知らせる。
   知らせが閉じたら回数を戻して返送し直す。返送の対象を持つ作業は、回答の後の起動（`Launch.resume`）の候補にならない
+- `Release`: PR のマージの記録があるスプリントの作業の触る場所を、計画の検査の I13 の比較から外す。外した後に工程を開き直した
+  作業は比較へ戻す（#4304 の I6）。動いている計画（区切りで止めた計画を含む）で、返送の後・起動の前に 1 件ずつ出す
 - `Sleep`: 次に読み直すまで待つ
 
 回答の後の再起動のキーは回答の事象の番号を含む。同じ回答では 1 回だけ起動し、次の回答が載れば新しいキーで起動する。
@@ -113,6 +115,7 @@ from ndf.progress.plan.run_acts import (
     RELEASE_READY as RELEASE_READY,
     RELIST_PENDING as RELIST_PENDING,
     RELIST_PREFIX as RELIST_PREFIX,
+    Release as Release,
     Report as Report,
     Sleep as Sleep,
     Withdraw as Withdraw,
@@ -176,6 +179,8 @@ class Snapshot:
     # 返送の対象のリクエスト（#4304）。1 件は（リクエスト, レーン, レーンの作業, 渡した記録があるか, 受け取った記録があるか,
     # `delivery_failed` が開いているか）。前のバージョンの写しには無い
     deliveries: list[Any] = field(default_factory=list)
+    # 触る場所を外す・比較へ戻す作業（#4304 の I6）。1 件は（レーン, 作業, スプリントの ID, 戻すか）。前のバージョンの写しには無い
+    merged: list[Any] = field(default_factory=list)
 
     @classmethod
     def of(cls, doc: dict[str, Any]) -> Snapshot:
@@ -299,6 +304,11 @@ def with_halts(snap: dict[str, Any], halts: Sequence[tuple[str, str]]) -> dict[s
 def with_progress(snap: dict[str, Any], deliveries: Sequence[Sequence[Any]]) -> dict[str, Any]:
     """写しへ、返送の対象のリクエスト（`deliver.pending` の並び。#4304）を載せる。"""
     return replace(Snapshot.of(snap), deliveries=[list(d) for d in deliveries]).as_dict()
+
+
+def with_merged(snap: dict[str, Any], merged: Sequence[Sequence[Any]]) -> dict[str, Any]:
+    """写しへ、触る場所を外す・比較へ戻す作業（`run.merged_rows` の並び。#4304 の I6）を載せる。"""
+    return replace(Snapshot.of(snap), merged=[list(m) for m in merged]).as_dict()
 
 
 def with_released(snap: dict[str, Any], released: Sequence[tuple[str, str, str, int]]) -> dict[str, Any]:
@@ -569,6 +579,9 @@ def _after_observe(state: RunState, policy: Policy) -> loop.Next[Act, RunState]:
     sends = _deliveries(state, snap, policy)
     if sends:
         return loop.Next.step(sends[0], state)
+    releases = _touch_moves(snap)
+    if releases:
+        return loop.Next.step(releases[0], state)
     if found:
         return loop.Next.step(found[0], state)
     assign = _assignable(snap, found, state.assign_failed)
@@ -908,6 +921,24 @@ def _after_delivered(state: RunState, act: Deliver, value: dict[str, Any], polic
     return _after_observe(after, policy)
 
 
+def _touch_moves(snap: Snapshot) -> list[Release]:
+    """触る場所を外す・比較へ戻す手（写しの並びの順）。動いている計画（区切りで止めた計画を含む）だけで出す。"""
+    if snap.state not in WATCHED_STATES:
+        return []
+    return [Release(lane, row, sid, bool(restore)) for lane, row, sid, restore in snap.merged]
+
+
+def _after_release(state: RunState, act: Release, value: Optional[bool], policy: Policy) -> loop.Next[Act, RunState]:
+    """触る場所の手の結果を受けて次の手を返す。同じ観測で同じ手を 2 回出さないよう、写しから当の作業を外す。"""
+    snap = _snap(state)
+    rest = [m for m in snap.merged if (m[0], m[1]) != (act.lane, act.row)]
+    after = replace(state, snapshot=replace(snap, merged=rest))
+    if value is None:
+        # 計画が動いていなかった（写しが古い）。読み直して従う
+        return loop.Next.step(_observe(after, policy), after)
+    return _after_observe(after, policy)
+
+
 def _after_report(state: RunState, act: Report, value: Any, policy: Policy) -> loop.Next[Act, RunState]:
     """知らせの手の結果を受けて次の手を返す。"""
     rest = replace(state, unreported=tuple(u for u in state.unreported if u.key != act.key))
@@ -930,6 +961,8 @@ def decide(policy: Policy, state: RunState, done: Optional[Done]) -> loop.Next[A
         return _after_observe(_after_launch(state, done.act, done.value, policy), policy)
     if isinstance(done.act, Deliver):
         return _after_delivered(state, done.act, done.value, policy)
+    if isinstance(done.act, Release):
+        return _after_release(state, done.act, done.value, policy)
     if isinstance(done.act, Report):
         return _after_report(state, done.act, done.value, policy)
     if isinstance(done.act, Withdraw):

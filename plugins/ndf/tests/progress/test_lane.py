@@ -5,6 +5,7 @@ DB を使うテストは `opened`（SQLite と PostgreSQL の両方）で流す�
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -391,6 +392,23 @@ def _lane_rows(*states):
 )
 def test_touch_overlap_errors_as_they_are_now(view, rows, errors):
     assert lane.plan_errors(view, rows) == errors
+
+
+@pytest.mark.parametrize(
+    ("released", "errors"),
+    [
+        # 外していなければ今のとおり比べる（外した記録が無い・戻した記録がある）
+        (frozenset(), ["同時に動き得る行 a/r1・b/r1, a/r2・b/r1 の触る場所が重なる（I13）: src/a・src/a"]),
+        # PR をマージした a/r1 だけを比較から外す。同じレーンの残りの a/r2 は今のとおり比べる（I6）
+        ({("a", "r1")}, ["同時に動き得る行 a/r2・b/r1 の触る場所が重なる（I13）: src/a・src/a"]),
+        ({("a", "r1"), ("a", "r2")}, []),
+        # 別のレーンの同じ名前の作業は外さない
+        ({("c", "r1")}, ["同時に動き得る行 a/r1・b/r1, a/r2・b/r1 の触る場所が重なる（I13）: src/a・src/a"]),
+    ],
+)
+def test_4304_rows_whose_touches_were_released_are_left_out_of_the_comparison(released, errors):
+    view = dataclasses.replace(_view(_spec("a"), _spec("b")), released=frozenset(released))
+    assert lane.plan_errors(view, {"a": _lane_rows("running", "pending"), "b": _lane_rows("pending")}) == errors
 
 
 # --- 行の前後の鎖（レーンの中の並びと after）の現状固定 ------------------------------------------------
