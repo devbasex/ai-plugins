@@ -404,17 +404,10 @@ class _Scan:
     failed: Optional[str] = None
 
 
-def _list_pulls(ctx: Cycle, repo: str, targets: Sequence[_Target]) -> _Scan:
-    """PR の一覧を更新の新しい順に読み取り済み時刻まで読む。途中で止めた走査は続きのページから読む。"""
-    memory, cwd = ctx.memory, targets[0].clone
-    starts = [t.row.started_at for t in targets if t.row.started_at is not None]
-    if repo not in memory.since and starts:
-        memory.since[repo] = min(starts) - timedelta(seconds=ctx.skew)
-    since = memory.since[repo] if repo in memory.since else None
-    if since is None:
-        return _Scan()
-    got = _Scan(since=since)
-    started, page = memory.scans.pop(repo) if repo in memory.scans else (None, 1)
+def _scan_pages(ctx: Cycle, cwd: str, repo: str, started: Optional[datetime], page: int, got: _Scan) -> tuple[Optional[datetime], int]:
+    """`page` から上限と締め切りまでページを送って `got` へ足し、走査の開始時刻と次に読むページを返す。"""
+    since = got.since
+    assert since is not None
     read = 0
     while read < ctx.pages and time.monotonic() < ctx.github_deadline:
         try:
@@ -431,6 +424,21 @@ def _list_pulls(ctx: Cycle, repo: str, targets: Sequence[_Target]) -> _Scan:
             got.complete = True
             break
         page += 1
+    return started, page
+
+
+def _list_pulls(ctx: Cycle, repo: str, targets: Sequence[_Target]) -> _Scan:
+    """PR の一覧を更新の新しい順に読み取り済み時刻まで読む。途中で止めた走査は続きのページから読む。"""
+    memory, cwd = ctx.memory, targets[0].clone
+    starts = [t.row.started_at for t in targets if t.row.started_at is not None]
+    if repo not in memory.since and starts:
+        memory.since[repo] = min(starts) - timedelta(seconds=ctx.skew)
+    since = memory.since[repo] if repo in memory.since else None
+    if since is None:
+        return _Scan()
+    got = _Scan(since=since)
+    started, page = memory.scans.pop(repo) if repo in memory.scans else (None, 1)
+    started, page = _scan_pages(ctx, cwd, repo, started, page, got)
     if not got.complete:
         if started is not None:
             memory.scans[repo] = (started, page)
