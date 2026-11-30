@@ -549,7 +549,23 @@ plugins/ndf/
 | 文書 | 書くこと |
 | --- | --- |
 | `docs/contracts/commands.md` | `ndf lanes status` のスプリントの `seat` と、停止済みのスプリントのレーンの `machine_wait`、`ndf lanes answered` の `--gate` |
-| `skills/development-workflow/references/parallel.md` | 回答の手順で `ndf lanes answered` に `--gate` を添える。値は、設計承認などでは `ndf answer` に渡した質問の id、リリース承認ではリクエストの `gate`。終了処理中・停止済みの読み方と、`halt_failed` のときに人がラッパーを止める操作。`wait` で終える条件を、`metrics.state` が終わりであることから、結果に `next` が無いことへ変える。中止した計画の `metrics.new_stalls` に `:vacating` で終わるキーがあれば、`ndf relay stop` でラッパーを止め、`ndf lanes run <計画名>` を背景で打ってから `next` を打つこと（中止した計画では `ndf lanes idle refresh` を打たない）。出し直しの起動が回数の上限に達した `ended` の通知では、開いたままの古い質問のリクエストを閉じてから `ndf lanes start` で再開を指示すること |
+| `skills/development-workflow/references/parallel.md` | 回答の手順で `ndf lanes answered` に `--gate` を添える。値は、設計承認などでは `ndf answer` に渡した質問の id、リリース承認ではリクエストの `gate`。終了処理中・停止済みの読み方と、`halt_failed` のときに人がラッパーを止める操作。`wait` で終える条件を、`metrics.state` が終わりであることから、結果に `next` が無いことへ変える。中止した計画の `metrics.new_stalls` に `:vacating` で終わるキーがあるときの対応（下の「中止した計画でラッパーを止められないときの手順」）。出し直しの起動が回数の上限に達した `ended` の通知では、開いたままの古い質問のリクエストを閉じてから `ndf lanes start` で再開を指示すること |
 | `skills/development-workflow/references/parallel-checks.md` | 「マシン全体の同時実行数」で、停止済みのスプリントは数えない |
 | `docs/specifications/` の 3 本 | 設計書の「確定仕様の書き換え」の表のとおり |
 | 用語集 | 設計書の「用語」の 5 語 |
+
+### 中止した計画でラッパーを止められないときの手順
+
+`parallel.md` には次の手順を書く。この場面は耐久ワークフローの停止が効かなかった後なので、オーガナイザーの停止も効かないことがある。`next` はキーを `--known-stalls` に入れ、同じキーは二度と `new_stalls` に載らない。そのため、止められたかをオーガナイザーが確かめ、止められなければ利用者へ問う。
+
+1. キー `<レーン>/<行のキー>:vacating` のレーンと行を利用者へ伝える
+2. `ndf relay stop <ラッパー>` でラッパーを止める。成功したら、`ndf lanes run <計画名>` を背景で打ち、`next` を打つ。中止した計画では `ndf lanes idle refresh` を打たない
+3. 次の 2 つのどちらかなら、理由（コマンドの失敗の出力、または終了処理中のままであること）を添えて、利用者に問う
+   - `ndf relay stop` が失敗した
+   - 手順 2 の後に返った `wait` の `metrics.stalls` に、同じキーが残る（`ndf lanes status` でも終了処理中のままである）
+4. 利用者の答えがあるまで、`wait` を打ち直さない。打ち直しても同じキーは知らされず、起きるたびにトークンを使うだけになる
+
+| 利用者の答え | オーガナイザーがすること |
+| --- | --- |
+| 利用者がラッパーを止めた | `ndf lanes run <計画名>` を背景で打ち、`next` を打つ。同じキーがまだ残れば、手順 3 へ戻る |
+| 今は止めない | `[ndf-parallel] finished <計画名>` の行を出して待ちを終える。レーンごとの結果の要約に、次の 3 点を載せる。そのスプリントは終了処理中のままで中止されていない。同時実行数を 1 つ使い続ける。続けるには、ラッパーを止めてから `ndf lanes run <計画名>` を打つ |

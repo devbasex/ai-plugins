@@ -32,7 +32,7 @@
 | `src/ndf/progress/run_view.py` | `_border_pick` |
 | `src/ndf/progress/gate/release.py` | `_record_and_send` |
 | `src/ndf/domains/relay/signals.py` | `write_question` |
-| `skills/development-workflow/references/parallel.md`・`parallel-checks.md` | 詳細設計書の「手順書と契約」の表のとおり |
+| `skills/development-workflow/references/parallel.md`・`parallel-checks.md` | 詳細設計書の「手順書と契約」の表と手順のとおり |
 | `docs/specifications/ndf-parallel-machine-plan-limit.md`・`ndf-parallel-plan-phases-and-idle-list.md`・`ndf-parallel-resume-lost-lanes.md`（根） | 設計書の「確定仕様の書き換え」の表のとおり |
 | `tests/progress/` の `test_lane.py`・`test_lane_begin_locked.py`・`test_lane_machine.py`・`test_lane_liveness.py`・`test_plan.py`・`test_plan_run.py`・`test_plan_run_recovery.py`・`test_run_hold.py`・`test_plan_wait.py`・`test_plan_run_seat.py`（新設） | 詳細設計書の「単体テストの観点」 |
 | `tests/domains/relay/test_relay_wrapper_question.py`・`tests/progress/test_manual_gate.py` | 質問の区分とリリース承認のリクエストの `gate`。詳細設計書のテストの一覧に無いが、`write_question` と `_record_and_send` を今覆うテストがここにあるので足す |
@@ -93,7 +93,7 @@
 
 ### Task 9: 手順書と確定仕様を数え方の状態に合わせる
 - **対象ファイル:** `skills/development-workflow/references/parallel.md`・`skills/development-workflow/references/parallel-checks.md`・`docs/specifications/ndf-parallel-machine-plan-limit.md`（根）・`docs/specifications/ndf-parallel-plan-phases-and-idle-list.md`（根）・`docs/specifications/ndf-parallel-resume-lost-lanes.md`（根）
-- **変更内容:** 詳細設計書の「手順書と契約」の表と、設計書の「確定仕様の書き換え」の表のとおり。起動の途中の確かめ（#4103 https://github.com/devbasex/ai-plugins/issues/4103 ）は書かない
+- **変更内容:** 詳細設計書の「手順書と契約」の表と手順、設計書の「確定仕様の書き換え」の表のとおり。起動の途中の確かめ（#4103 https://github.com/devbasex/ai-plugins/issues/4103 ）は書かない
 - **満たす受け入れ条件:** 4982:7
 - **進め方:** テスト駆動を適用しない（文書で、`.md` の文言を照合するテストは書かない方針のため）。`machine.py`・`liveness.py`・`plan/run.py` と読み合わせる
 
