@@ -8,7 +8,7 @@
 | `issues/*.md` | 未完了の issue の実装計画・研究メモ。1 issue = 1 ファイル |
 
 11.0.x までに完了した課題の記録を置いていた `old/` は #4474 で消した。消す前の版は [eb4d652de の `issues/old/`](https://github.com/devbasex/ai-plugins/tree/eb4d652deeb08105ef65a4353aa3c58a6c92e289/issues/old) にある。
-確定した仕様は [docs/specifications/](../docs/specifications/) を、リリース済みの変更点は [CHANGELOG.md](../CHANGELOG.md) を参照する。
+確定した仕様は [docs/specifications/](../docs/specifications/) を、リリース済みの変更点は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) を参照する。
 
 ## 完了した課題の扱い
 

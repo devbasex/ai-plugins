@@ -46,7 +46,7 @@
 | 決定 | 理由 |
 | --- | --- |
 | CI の待ちは本番の取り込みの中（`land_approved` の手前）に置き、`land_approved` は待たない | `release-steps.py land` の単独の呼び出しの引数・結果・終了コードを変えないため。`land_approved` の検査の確かめは実行中と失敗を分けず、1 と 75 を分けられない |
-| trunk は承認した head と PR の今の head の完全な一致だけで入れる。分かれた経路は、承認したコミットから比べて許容に収まった先端を入れる | trunk の承認は版上げの PR の head そのものを対象にするため、承認の後の差は必ず承認の外である。分かれた経路の承認は開発版の時点のコミットを対象にし、本番のプランの版上げ・CHANGELOG が必ず後に積まれるため、許容の比べ方を承認の延長として扱う |
+| trunk は承認した head と PR の今の head の完全な一致だけで入れる。分かれた経路は、承認したコミットから比べて許容に収まった先端を入れる | trunk の承認は版上げの PR の head そのものを対象にするため、承認の後の差は必ず承認の外である。分かれた経路の承認は開発版の時点のコミットを対象にし、本番のプランの版上げのコミットが必ず後に積まれるため、許容の比べ方を承認の延長として扱う |
 | `queued` では公開せず、打ち直しで公開する | merge queue へ入れた PR は合成のブランチの検査が通った後に入る。1 回目の中で待つと、CI の待ちと合わせて上限が 2 倍になる |
 | `queued` と `human` を同じ公開の欠け（6）で返し、新しい終了コードを足さない | CD のある本番のプランは 10 を「承認がまだ無い」として扱っており、承認ゲートの範囲の値を足すと経路ごとに扱いが分かれる |
 | trunk の `release --channel prod` は「PR を開く → 承認を照らす → 取り込む」の順で動く | 1 つのコマンドが承認の有無で止まる形を CD のある本番が既に持つ。開く用と入れる用にコマンドを分けると、打ち直しの説明が経路ごとに分かれる |
@@ -167,7 +167,7 @@ merge queue の状態は GitHub の GraphQL API の PR の項目 `merged`・`sta
 種類 `prod-trunk` のステップの並びは次のとおりである。
 
 ```text
-bump → bump-others → changelog → notes → snapshot →（sync）→ release → trial → facts → explain → others →（MVV 判定: mvv → note）→ approve → release
+bump → bump-others → snapshot →（sync）→ release → trial → facts → explain → others →（MVV 判定: mvv → note）→ approve → release
 ```
 
 - `trial`（`supervise_lib/release_trunk.py` の `trial_step`）: normal は `verify-install --ref release/v<版> --expect <版> --runtimes <並び>`。

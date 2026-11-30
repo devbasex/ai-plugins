@@ -104,7 +104,7 @@ PR のコメントとして公開され、差分や PR の本文に仕込まれ�
 
 **`--restricted` を含む起動にだけ、claude の下限 2.1.316 を当てる（`cli-floors.json` の claude の行の `flag_floors`）。**
 
-- 2.1.315 以前は、読み取りの許可の規則が当たると `--restricted` のセッションでも作業ディレクトリの外のファイルをアップロードしうる不具合があった（[Claude Code の変更履歴の 2.1.316](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21316)）。席の起動は `--allowed-tools` に `Read` を渡すので当たる
+- 2.1.315 以前は、読み取りの許可の規則が当たると `--restricted` のセッションでも作業ディレクトリの外のファイルをアップロードしうる不具合があった（[Claude Code の 2.1.316 の GitHub Release](https://github.com/anthropics/claude-code/releases/tag/v2.1.316)）。席の起動は `--allowed-tools` に `Read` を渡すので当たる
 - `cli_floor.require(name, argv0, env, cwd, args)` は起動の引数に `flag_floors` の引数があればその下限と比べ、版を確かめられなければ `Unverified`（`TooOld` の派生）で断る。境界の不具合を含む版を通さないためである。`agents._guarded_run` は例外を `refused` にし、その席は結果が無い席として扱う
 - `flag_floors` の引数を含まない起動は、今のとおり `min_version`（2.1.268）と比べ、版を読めなければ通す
 - 共通の下限を上げないのは、席を埋めない実行を止めないためである。上げると修正担当の claude も 2.1.268〜2.1.315 で断られ、codex と kiro が両方読める実行まで止まる。古い claude の環境では、席を埋める場面でだけ席の claude が断られ、`incomplete_reviewers` か `precondition` で止まる
