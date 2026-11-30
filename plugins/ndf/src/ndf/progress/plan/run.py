@@ -170,11 +170,8 @@ def policy() -> Policy:
 # --- 耐久ステップ -------------------------------------------------------------------------------
 
 
-@contextlib.contextmanager
-def _conn(spec: dict[str, Any]) -> Iterator[Any]:
-    """耐久ステップがステートマシンを読み書きする接続（保存先を開き、トランザクションを張る）。"""
-    with store.open_store(spec["url"], Path(spec["root"])) as st, store.transaction(st) as conn:
-        yield conn
+# 耐久ステップの接続。`release_assemble` は `run` を import できないので、定義はそちらに置く
+_conn = release_assemble._plan_conn
 
 
 def probes(repo: str, plan: str) -> liveness.Probes:

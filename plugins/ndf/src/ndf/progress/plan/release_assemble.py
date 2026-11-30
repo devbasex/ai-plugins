@@ -318,6 +318,7 @@ def _delete_remote(branch: str, now: Optional[str], recorded: Any, ports: Ports)
 
 @contextlib.contextmanager
 def _plan_conn(spec: Mapping[str, Any]) -> Iterator[Any]:
+    """耐久ステップがステートマシンを読み書きする接続（保存先を開き、トランザクションを張る）。`run._conn` もこれを指す。"""
     with store.open_store(spec["url"], Path(spec["root"])) as st, store.transaction(st) as conn:
         yield conn
 
