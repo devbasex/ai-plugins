@@ -309,7 +309,7 @@ def pending(run: ReviewingRun, record: Mapping[str, Any], prep: Prepared, got: R
         "raised": got.raised,
         "unread": list(got.unread),
         "full_seats": list(got.full_seats),
-        "resolved": {seat: sorted(ids) for seat, ids in got.resolved.items()},
+        **seats.resolved_record(got.resolved),
         "filled": None if filled is None else {"keys": sorted(filled.keys), "others": sorted(filled.others)},
     }
 
@@ -342,9 +342,7 @@ def kept(run: ReviewingRun, round_no: int, prep: Prepared, basis: scope_decide.B
     unread = {seat: seats.Unread("", "", "") for seat in held["unread"]}
     started = f"結果の無い席（{'・'.join(unread)}）だけを起動する" if unread else "相手役を起動しない"
     run.process.append({"run": f"round {round_no}", "result": f"判定待ちで残った相手役の結果を使い、{started}"})
-    # 前のバージョンの記録は `resolved` を持たない（どの指摘も閉じない）
-    resolved = {seat: frozenset(ids) for seat, ids in held["resolved"].items()} if "resolved" in held else {}
-    return Reviewed(list(held["raised"]), unread, False, read, tuple(held["full_seats"]), resolved)
+    return Reviewed(list(held["raised"]), unread, False, read, tuple(held["full_seats"]), seats.recorded_resolved(held))
 
 
 def _prompt_diffs(run: ReviewingRun, prep: Prepared) -> tuple[Path, ...]:

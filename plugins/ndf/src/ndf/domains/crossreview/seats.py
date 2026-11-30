@@ -58,11 +58,23 @@ class _SeatResult(NamedTuple):
     resolved: frozenset[str] = frozenset()
 
 
-def _answered(text: str) -> _SeatResult:
+def _parsed_answer(text: str) -> _SeatResult:
     """回答の本文の指摘と、確かめ直しの回答 `{"resolved": [{"id": …}]}`（無いか形の違う回答は、何も挙げていないと扱う）。"""
     listed = participants.listed_of(text, "resolved")
     resolved = frozenset() if listed is None else frozenset(i for e in listed if isinstance(i := e.get("id"), str))
     return _SeatResult(participants.findings_of(text), resolved=resolved)
+
+
+def resolved_record(resolved: Mapping[str, frozenset[str]]) -> dict[str, Any]:
+    """席ごとの `resolved` を、判定待ちの記録へ足す形にする。"""
+    return {"resolved": {seat: sorted(ids) for seat, ids in resolved.items()}}
+
+
+def recorded_resolved(held: Mapping[str, Any]) -> dict[str, frozenset[str]]:
+    """`resolved_record` で残した値を戻す。前のバージョンの記録は持たないので空（どの指摘も閉じない）。"""
+    if "resolved" not in held:
+        return {}
+    return {seat: frozenset(ids) for seat, ids in held["resolved"].items()}
 
 
 def _seat_result(
@@ -76,12 +88,12 @@ def _seat_result(
     out = spec.paths.out
     try:
         if spec.agent != participants.FIXER:
-            return _answered(participants.answer_text(spec.agent, out))
+            return _parsed_answer(participants.answer_text(spec.agent, out))
         answer = participants.claude_answer(out) if reply is None else participants.ClaudeAnswer(reply.raw, reply.denials)
     except OSError:  # 出力の無い相手役は回答しなかった扱い（呼び手が注意に載せる）
         return _SeatResult(None)
     denied = participants.denied_reads(answer.denials, required, spec.cwd)
-    return _SeatResult(None, denied) if denied else _answered(answer.text)
+    return _SeatResult(None, denied) if denied else _parsed_answer(answer.text)
 
 
 def _unread_hint(seat: str, cause: str, err: Path, local_cause: Optional[str] = None) -> tuple[str, str]:

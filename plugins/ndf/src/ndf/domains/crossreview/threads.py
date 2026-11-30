@@ -230,6 +230,11 @@ def restored(finding: Mapping[str, Any], thread: prior_decide.Thread) -> Optiona
     return {"comment": thread.comment, "replied": mark.closed or _replied(thread, occurrence), "resolved": thread.resolved}
 
 
+def mark_settled(mark: dict[str, Any]) -> None:
+    """指摘の記録を、返信も resolve も済んだ（し直さない）にする。"""
+    mark |= {"replied": True, "resolved": True}
+
+
 def refreshed(finding: Mapping[str, Any], mark: Mapping[str, Any], thread: prior_decide.Thread) -> dict[str, Any]:
     """最初のコメントの id を持つ指摘の記録を、同じ id のスレッドの返信と resolve の状態で更新する（`comment` は変えない）。"""
     own = finding_of(thread.body)
