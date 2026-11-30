@@ -98,7 +98,7 @@ def mark_file(worktree: Git) -> Path:
 
     保存先は worktree の中で、ブランチの中身がリンクを置ける。たどると worktree の外のファイルを書き換えうる。
     """
-    cwd = worktree.cwd if worktree.cwd is not None else Path.cwd()
+    cwd = worktree.workdir()
     try:
         folder = places.resolve("ndf-tmp", cwd)
         _refuse_links(folder.parent, folder, folder / MARK)
@@ -109,7 +109,7 @@ def mark_file(worktree: Git) -> Path:
 
 def _has_old_mark(worktree: Git) -> bool:
     """前の位置（worktree の git ディレクトリ）のマーカーがあるか。あれば複製先は前の用意が作ったものである。"""
-    return (places.git_dir(worktree.cwd if worktree.cwd is not None else Path.cwd()) / MARK).is_file()
+    return (places.git_dir(worktree.workdir()) / MARK).is_file()
 
 
 def _refuse_links(*paths: Path) -> None:

@@ -48,7 +48,7 @@ def now() -> str:
 def allocations_path(git: Git) -> Path:
     """割り当て表の保存先（保存先の表の行 `worktree-registry`）。求められなければ `GitError`。"""
     try:
-        return places.prepare_file("worktree-registry", git.cwd if git.cwd is not None else Path.cwd())
+        return places.prepare_file("worktree-registry", git.workdir())
     except places.PlaceError as exc:
         raise GitError(str(exc)) from exc
 

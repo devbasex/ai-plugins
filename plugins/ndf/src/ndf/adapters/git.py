@@ -552,6 +552,10 @@ class Git:
             raise _failed(args, done.returncode, done.stderr.decode("utf-8", "replace"))
         return done.stdout
 
+    def workdir(self) -> Path:
+        """git を起動する作業ディレクトリ（`cwd` が None なら今の `Path.cwd()`）。"""
+        return self.cwd if self.cwd is not None else Path.cwd()
+
     def toplevel(self) -> Path:
         """作業場所の worktree の根（`git rev-parse --show-toplevel`。サブモジュールならそのworktree）。失敗は `GitError`。
 
@@ -865,7 +869,7 @@ class Git:
 
         メインディレクトリのパスも要る呼び手が、求め直さずに済むよう両方を返す。
         """
-        main = main_worktree_of(self.cwd if self.cwd is not None else Path.cwd())
+        main = main_worktree_of(self.workdir())
         return main, remote_of(main)
 
     def remote_url(self, remote: Optional[str] = None) -> str:

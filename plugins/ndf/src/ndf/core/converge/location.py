@@ -15,4 +15,4 @@ from ndf.core import places
 
 def work_root(g: git.Git, tool_dir: str) -> Path:
     """1 回の作業の作業場所の根（`<保存先>/<tool_dir>`。例: `rf3101`）。保存先を用意する。求められなければ `places.PlaceError`。"""
-    return places.prepare("cross-work", g.cwd if g.cwd is not None else Path.cwd()) / tool_dir
+    return places.prepare("cross-work", g.workdir()) / tool_dir

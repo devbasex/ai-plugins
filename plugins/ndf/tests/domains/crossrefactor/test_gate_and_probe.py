@@ -99,6 +99,9 @@ class _Git:
     def __init__(self, cwd: Path) -> None:
         self.cwd = cwd
 
+    def workdir(self) -> Path:
+        return self.cwd
+
     def rev_parse(self, ref: str) -> str:
         return "a" * 40
 

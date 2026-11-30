@@ -44,7 +44,7 @@ class Location:
 
 def locate(git: Git) -> Location:
     """`git.cwd` の位置。リポジトリの外か、メインディレクトリを求められなければ `GitError`。"""
-    cwd = git.cwd if git.cwd is not None else Path.cwd()
+    cwd = git.workdir()
     try:
         main = places.main_dir(cwd)
     except places.PlaceError as exc:

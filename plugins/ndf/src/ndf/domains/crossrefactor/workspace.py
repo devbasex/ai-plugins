@@ -87,7 +87,7 @@ def repo_key(common: Path) -> str:
 def _dir_of(repo: git.Git) -> Path:
     """このリポジトリの PR の作業場所を置く親ディレクトリ（保存先を用意する）。`NDF_WORKTREE_BASE` があれば
     `<保存先>/repo-<キー>`。求められなければ `places.PlaceError`。"""
-    base = places.prepare("cross-work", repo.cwd if repo.cwd is not None else Path.cwd())
+    base = places.prepare("cross-work", repo.workdir())
     if _shared_base() is None:
         return base
     return base / f"repo-{repo_key(repo.common_dir())}"

@@ -31,7 +31,7 @@ _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 def trash_root(git: Git) -> Path:
     """退避先の親（保存先の表の行 `worktree-trash`。所有者だけが読み書きできる）。求められなければ `GitError`。"""
     try:
-        return places.prepare("worktree-trash", git.cwd if git.cwd is not None else Path.cwd())
+        return places.prepare("worktree-trash", git.workdir())
     except places.PlaceError as exc:
         raise GitError(str(exc)) from exc
 

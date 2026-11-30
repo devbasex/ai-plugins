@@ -26,7 +26,7 @@ POLICY = "merged.main-lock"
 def lock_file(git: Git) -> Path:
     """排他のファイルの保存先（`<メインディレクトリ>/.ndf/var/locks/main.lock`。フォルダを用意する）。求められなければ `GitError`。"""
     try:
-        return places.prepare("ndf-locks", git.cwd if git.cwd is not None else Path.cwd()) / LOCK_NAME
+        return places.prepare("ndf-locks", git.workdir()) / LOCK_NAME
     except places.PlaceError as exc:
         raise GitError(str(exc)) from exc
 

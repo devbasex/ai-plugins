@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters import ci, git, github
@@ -179,7 +178,7 @@ def run_gate(
             return {**_record("passed", round_no, sha), "means": MEANS, "checks": list(cfg.required)}
         if kind != "test_failed" or round_no == cfg.max_fix:
             raise GateStopped(kind, f"最終ゲートの CI が通らない（{watched.reading.verdict}）", _record(kind, round_no, sha))
-        source = ci.FailedTestSource.from_work(g.cwd if g.cwd is not None else Path.cwd())
+        source = ci.FailedTestSource.from_work(g.workdir())
         nodes = port.failed_tests(hub, watched, source)
         failed = nodes if nodes else _names(watched.reading.failed_tests)
         workspace.reset_results(g, coding=True)
