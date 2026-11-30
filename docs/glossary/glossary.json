@@ -3628,14 +3628,19 @@
       ]
     },
     {
+      "term": "バージョンのセクション",
+      "context": "ndf-release",
+      "meaning": "CHANGELOG.md の `## [<plugin> <基底のバージョン>]` の見出しから次の `## ` までのセクション。そのバージョンの利用者向けの変化と移行の手順の全件の SSOT",
+      "source": "docs/specifications/ndf-release-readme-update-info.md",
+      "deprecated": [
+        "版の節"
+      ]
+    },
+    {
       "term": "変更点",
       "context": "ndf-release",
       "meaning": "版上げの PR の本文に、NDF が単位ごとに組んでマーカーで囲んで載せる、利用者向けの変化の一覧と移行の手順の一覧。そのバージョンの利用者向けの変化と移行の手順の全件の SSOT で、その単位の GitHub Release の本文になる",
-      "pending_source": "issues/issue-4882-design.md",
-      "deprecated": [
-        "版の節",
-        "バージョンのセクション"
-      ]
+      "pending_source": "issues/issue-4882-design.md"
     },
     {
       "term": "範囲の終点",
