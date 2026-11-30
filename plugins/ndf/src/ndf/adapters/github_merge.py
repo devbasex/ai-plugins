@@ -168,13 +168,19 @@ REMOVED, NOT_QUEUED, DEQUEUE_FAILED, DEQUEUE_MERGED, SUPERSEDED, ENTRY_CHANGED =
 )  # fmt: skip
 
 
+# 外せなかった失敗の種類（`outputs.dequeue_cause`。#4795）。`transient` は通信の失敗・5xx・上限・一時的な GraphQL の誤り、
+# `permission` は 401・403 か権限の不足の GraphQL の誤り
+TRANSIENT, PERMISSION, OTHER_CAUSE = "transient", "permission", "other"
+
+
 class Dequeued(NamedTuple):
     """キューから外した結果。`merge_sha` はマージ済みのときのマージのコミット、`entry_at` は `removed` なら実際に外れた項目の
-    追加時刻（応答に無ければ None）、`entry_changed` なら照会で読んだ今の項目の追加時刻。"""
+    追加時刻（応答に無ければ None）、`entry_changed` なら照会で読んだ今の項目の追加時刻。`cause` は `failed` のときの失敗の種類。"""
 
     result: str
     merge_sha: Optional[str] = None
     entry_at: Optional[str] = None
+    cause: Optional[str] = None
 
 
 def entry_of(node: Any) -> Optional[str]:
@@ -188,7 +194,7 @@ def dequeue_decision(node: Any, entry_at: Optional[str]) -> Optional[Dequeued]:
     """外す前の照会の PR の節点から、外す変更を送らずに返す結果。送るなら None。`merged` か `isInMergeQueue` を読めなければ失敗
     （キューに残ってマージされうる PR を、キューに無いと扱わない）。`entry_at` を渡したら、今の項目の追加時刻が違えば外さない。"""
     if not isinstance(node, dict) or not isinstance(node.get("merged"), bool) or not isinstance(node.get("isInMergeQueue"), bool):
-        return Dequeued(DEQUEUE_FAILED)
+        return Dequeued(DEQUEUE_FAILED, cause=OTHER_CAUSE)
     if node["merged"]:
         commit = node.get("mergeCommit")
         return Dequeued(DEQUEUE_MERGED, text_of(commit.get("oid")) if isinstance(commit, dict) else None)

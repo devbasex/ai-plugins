@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 
 import pytest
@@ -217,6 +218,38 @@ def test_4795_a_user_answer_of_release_steps_lets_ndf_ci_merge_merge(monkeypatch
     assert _answer(hub, "approved", _material()).merge_approval == "written"
     assert ci_cli.main(APPROVED) == 0
     assert hub.merged == [7]
+
+
+@pytest.mark.parametrize("required", [[], ["pytest"]], ids=["no_required", "required"])
+def test_4795_the_next_of_answer_merges_as_it_is_printed(monkeypatch, capsys, last_result, tmp_path, required) -> None:
+    """条件 5: `release-steps present` → `answer --by user` が返した `next` を、引数を足さずに打つと `main` へ入る。承認の後に
+    マージ先の設定が変わっていれば、同じコマンドは `approval_stale` で止まる。"""
+    from ndf.domains.release import cli as release_cli
+
+    section = strategy_fixture.section("web-trunk")
+    section["release"] = {**section["release"], **ISSUE_4795_RELEASE}
+    section["merge"] = {**section["merge"], "method": "strict", "commit": "squash"}
+    text = json.dumps({"version": 1, "branch_strategy": section, "ci": {"required_checks": required}})
+    hub = _issue_4795_hub(monkeypatch)
+    hub.files = {"main": (text, "c1")}
+    monkeypatch.setattr(release_cli, "_hub", lambda *_a, **_k: hub)
+    monkeypatch.setattr(release_cli, "_strategy", lambda _args: Strategy(section))
+    path = tmp_path / "material.md"
+    path.write_text(_material(), encoding="utf-8")
+
+    def steps(*argv: str) -> dict:
+        release_cli.main(list(argv))
+        return last_result(capsys.readouterr().out)
+
+    shown = steps("present", "--pr", "7", "--material", str(path))
+    argv = steps(*shown["routes"]["approved"]["argv"][2:], "--by", "user")["next"]["argv"][2:]
+    hub.files = {"main": (text, "c2")}
+    assert ci_cli.main(list(argv)) != 0
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "approval_stale" and hub.refs == []
+    hub.files = {"main": (text, "c1")}
+    assert ci_cli.main(list(argv)) == 0, capsys.readouterr().out
+    assert [r[0] for r in hub.refs] == ["main"]
+    assert hub.checked == ([merge_hub.HEAD, merge_hub.HEAD] if required else [])
 
 
 def test_4795_a_release_trail_alone_is_not_counted_by_ndf_ci_merge(monkeypatch) -> None:

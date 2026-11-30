@@ -58,6 +58,7 @@ class Failure(NamedTuple):
     hinted: bool = False
     reasons: tuple[str, ...] = ()
     recorded: bool = False  # `retry_after` 以上の待ちを同じ応答について知らせ済み（`tell` が知らせ直さない）
+    types: tuple[str, ...] = ()  # GraphQL の誤りの種類（`errors[].type`）
 
 
 class GitHubError(Exception):
@@ -69,6 +70,7 @@ class GitHubError(Exception):
 
     secondary = hinted = recorded = False
     reasons: tuple[str, ...] = ()
+    types: tuple[str, ...] = ()  # GraphQL の誤りの種類（`of` が書く）
 
     def __init__(
         self, detail: str, status: int = 0, retry_after: Optional[float] = None, quota: Optional[str] = None, unreached: bool = False
@@ -89,6 +91,7 @@ class GitHubError(Exception):
         """写した失敗（`Failure`）から作る。"""
         made = cls(failure.detail, failure.status, failure.retry_after, failure.quota, failure.unreached)
         made.secondary, made.hinted, made.reasons, made.recorded = failure.secondary, failure.hinted, failure.reasons, failure.recorded
+        made.types = failure.types
         return made
 
 
@@ -347,11 +350,11 @@ def failure_of(exc: RequestFailed | RequestError | write_gate.Busy, label: str, 
     return Failure(f"GitHub が断った（{status}）: {label}{body}", status, reasons=reasons)
 
 
-def graphql_failure(messages: str, response: httpx.Response) -> Failure:
+def graphql_failure(messages: str, response: httpx.Response, types: tuple[str, ...] = ()) -> Failure:
     """GraphQL の HTTP 200 の誤り（`messages` は誤りの `message` を `; ` でつないだ文）の写し。二次レート制限なら上限として写す。"""
     limit = limit_of(HTTPStatus.OK, response.headers, messages, time.time())
     if limit is None:
-        return Failure(f"GraphQL の誤り: {messages}")
+        return Failure(f"GraphQL の誤り: {messages}", types=types)
     detail = f"GitHub の上限（{GRAPHQL} のスロット・secondary rate limit）: {GRAPHQL}: {messages}"
     recorded = _recorded(response, limit.seconds)
     return Failure(detail, 0, limit.seconds, GRAPHQL, secondary=True, hinted=limit.hinted, reasons=(messages,), recorded=recorded)

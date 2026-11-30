@@ -57,11 +57,16 @@ _MERGER = "ndf_ci_merge"
 CI_BUDGET_PARAMS = "templates/params.json"
 
 
+def default_budget() -> str:
+    """工程の `ci_budget` の既定の秒（`--budget` に渡す形）。"""
+    return str(contracts.load_json(CI_BUDGET_PARAMS)["params"]["ci_budget"]["default"])
+
+
 def wait_seconds(args: argparse.Namespace) -> float:
     """キューの待ちの通算の秒（`--budget`。無ければ工程の `ci_budget` の既定）。"""
     if args.budget is not None:
         return float(args.budget)
-    return float(contracts.load_json(CI_BUDGET_PARAMS)["params"]["ci_budget"]["default"])
+    return float(default_budget())
 
 
 def actions_status(base_url: Any) -> Optional[str]:

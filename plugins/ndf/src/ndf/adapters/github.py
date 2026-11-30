@@ -273,7 +273,8 @@ class GitHub:
                 if _only_not_found(exc) and exc.response.data is not None:
                     return exc.response.data
                 messages = "; ".join(e.message for e in exc.response.errors)
-                raise GitHubError.of(github_limits.graphql_failure(messages, resp.raw_response)) from None
+                types = tuple(e.type for e in exc.response.errors if isinstance(e.type, str))
+                raise GitHubError.of(github_limits.graphql_failure(messages, resp.raw_response, types)) from None
             except PrimaryRateLimitExceeded as exc:
                 limited = github_limits.graphql_limited(exc)
                 if limited is None:

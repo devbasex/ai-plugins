@@ -98,6 +98,8 @@ class MergeHub:
     entries: dict[int, str] = field(default_factory=dict)
     enqueued: list[int] = field(default_factory=list)
     dequeue_fails: bool = False
+    # 外す変更の失敗の種類（`Dequeued.cause`）
+    dequeue_cause: str = "other"
     # 偽の壁時計（`ci_queue.clock`）と、`ci_queue.sleep` が眠るたびに呼ぶ関数（キューのマージ・設定の変更などを作る）
     now: float = EPOCH
     on_sleep: Optional[Callable[["MergeHub"], None]] = None
@@ -214,7 +216,7 @@ class MergeHub:
         # `dequeued` は外す変更を送った PR（キューに無い・項目が違う PR には送らない）
         self.dequeued.append(number)
         if self.dequeue_fails:
-            return github_merge.Dequeued(github_merge.DEQUEUE_FAILED)
+            return github_merge.Dequeued(github_merge.DEQUEUE_FAILED, cause=self.dequeue_cause)
         self.leave_queue(number)
         return github_merge.Dequeued(github_merge.REMOVED, None, now)
 

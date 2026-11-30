@@ -72,7 +72,7 @@ GitHub Release を作る（CD のある場合は workflow が作り、会話の�
 
    | `outputs.merger` | 打つもの |
    | --- | --- |
-   | `ndf_ci_merge` | 結果の `next`（`ndf ci merge …`。承認した HEAD とマージ先を固定する） |
+   | `ndf_ci_merge` | 結果の `next`（`ndf ci merge …`）を、引数を足さず削らずに打つ。承認した HEAD とマージ先を固定し、提示への利用者の回答なら設定のバージョン・提示・回答に結び付ける。方式はマージ先の設定の `merge.commit`、待つチェックは `ci.required_checks` |
    | `workflow` | 何も打たない |
    | `workflow_dispatch` で `next` がある | `next`（`ndf release-steps dispatch-merge …`）を打つ。待ちは下の表 |
    | `workflow_dispatch` で `next` が無い（`merge_on` を書かない設定） | `gh workflow run <release.cd.workflow> --repo <outputs.repo> -f step=merge -f pr=<番号>` |
@@ -90,7 +90,7 @@ GitHub Release を作る（CD のある場合は workflow が作り、会話の�
    | `approval_stale`（`ndf ci merge`・`dispatch-merge`）、`answer`・`present` が HEAD・マージ先・設定のバージョンの違いで止まった、CD の判定が承認待ち | 前のコマンドの引数を引き継がず、`ndf release-steps materials` で資料を作り直し（版上げの PR は [release-steps.md の「承認資料の対象のコミットを合わせる」](../../release/references/release-steps.md#承認資料の対象のコミットを合わせる)）、手順 1 から回答を取り直す |
    | `answer` が提示の書き手の違いで止まった | マージを打つ token と同じ GitHub アカウントで、同じ資料の `present` を打ち直し、手順 2 |
    | `answer` が「問うた後に別の回答が記録された」で止まった | 同じ資料で `present` を打ち直し、記録済みの回答を利用者に伝える。利用者が回答を改めるときは `present --reask` の `routes` で手順 2 |
-   | `answer`（却下）・`answer --resume` が PR をマージキューから外せない | `next` があれば `--by user` を足して打つ。無ければ打ち直さず、PR がキューに残っていることと理由の文を利用者にそのまま伝える |
+   | `answer`（却下）・`answer --resume` が PR をマージキューから外せない | `next` があれば `--by user` を足して打つ。無ければ、PR がキューに残っていること（本番へマージされうる）と理由の文を利用者にそのまま伝え、下の `outputs.dequeue_cause` の表で分ける |
    | `ndf ci merge` が `ci_pending` | `next`（`--requeue` を足したコマンド）があれば背景で 1 回打つ。無ければ打ち直さず、理由と `outputs.dequeue` を利用者に伝える |
    | `ndf ci merge` が `refused` | 理由に書かれた直し方（`merge.method` と GitHub の規則の食い違いなど）を利用者に伝える |
    | `dispatch-merge` が `stopped`（`approval_stale` 以外）で `next` がある | `next` を問わずに打つ |
@@ -98,6 +98,14 @@ GitHub Release を作る（CD のある場合は workflow が作り、会話の�
    | `dispatch-merge` が `outputs.dispatch: cancelled` で `next` が無い | 実行の URL を利用者に伝え、起動し直さない。利用者が続けるよう指示したときだけ `--after-cancel <実行の ID>` を 1 回打つ |
    | `dispatch-merge` が起動し直しの上限で `next` が無い | 実行の URL を利用者に伝える。原因を直した後に、同じ `--approval` で `--reopen` を 1 回打つ |
    | 工程の外で起動した CD が `outputs.stale: mvv` で承認待ち | 資料を作り直して `present` から利用者の回答（`--by user`）を取る |
+
+   却下でキューから外せず `next` が無いときは、`outputs.dequeue_cause`（失敗の種類）で分ける。理由の文の
+   `answer --resume` に `--by user` を足して打つのは、次の 1 回だけである。
+
+   | `outputs.dequeue_cause` | すること |
+   | --- | --- |
+   | `transient`（通信の失敗・GitHub の 5xx・上限・一時的な GraphQL のエラー） | `GET https://www.githubstatus.com/api/v2/components.json` の `API Requests` を読み、`operational` に戻ったと確かめてから、利用者の連絡を待たずに 1 回打つ。障害の最中なら間を空けて（`test-triage.check-wait` の間隔）読み直す。その 1 回でも外せなければ、打たずに理由を利用者に伝えて終える |
+   | `permission`（401・403・権限の不足）・`other` | 打たない。token の権限など人が直す点を理由の文に添えて利用者に戻す。利用者が直したと伝えたら 1 回打つ |
 
 ## マージ先ごとの判定
 
