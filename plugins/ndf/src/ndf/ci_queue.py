@@ -114,7 +114,8 @@ class Waiting(NamedTuple):
     argv: Sequence[str] = ()
 
 
-def _items(number: int, merge_sha: str = "") -> list[dict]:
+def pr_items(number: int, merge_sha: str = "") -> list[dict]:
+    """PR の項目。マージした・マージ済みだった PR は、GitHub が返したマージコミットを持つ（単位を流す処理が、スプリントの作業場所を最後の単位のマージ結果まで進めるのに使う。#4369）。"""
     return [{"kind": "pr", "number": number, **({"merge_sha": merge_sha} if merge_sha else {})}]
 
 
@@ -124,13 +125,13 @@ def _pending(w: Waiting, detail: str, dequeue: Optional[str] = None, again: bool
     if again and w.argv:
         extra["next"] = result.command(*w.argv, *(() if "--requeue" in w.argv else ("--requeue",)))
     number = w.pull.number
-    return result.stopped(TOOL, github_merge.MERGE_QUEUE_PENDING, detail, instance=w.pull.head_sha, items=_items(number), **extra)
+    return result.stopped(TOOL, github_merge.MERGE_QUEUE_PENDING, detail, instance=w.pull.head_sha, items=pr_items(number), **extra)
 
 
 def stale(w: Waiting, detail: str, dequeue: Optional[str]) -> dict:
     extra: dict[str, Any] = {"outputs": {"dequeue": dequeue}} if dequeue is not None else {}
     number = w.pull.number
-    return result.stopped(TOOL, merge_approval.STALE_KIND, detail, instance=w.pull.head_sha, items=_items(number), **extra)
+    return result.stopped(TOOL, merge_approval.STALE_KIND, detail, instance=w.pull.head_sha, items=pr_items(number), **extra)
 
 
 def _valid_now(
@@ -234,7 +235,7 @@ def _enqueue(w: Waiting, records: merge_approval.QueueRecords, deadline: Optiona
     if outcome.kind == _LIMIT:
         return _pending(w, outcome.detail)
     if outcome.kind == _UNRECORDED:
-        return result.stopped(TOOL, "transient", outcome.detail, instance=w.pull.head_sha, items=_items(w.pull.number))
+        return result.stopped(TOOL, "transient", outcome.detail, instance=w.pull.head_sha, items=pr_items(w.pull.number))
     entry_at = outcome.entry_at
     if outcome.kind == _OTHER:
         entry_at = _appeared(w)
@@ -279,7 +280,7 @@ def await_queue(w: Waiting, entry_at: Optional[str], requeued: bool, deadline: O
         return stale(w, f"{exc}（{_REMAKE}）", got)
     if pair.pull.merged:
         detail = f"#{w.pull.number} がマージキューでマージされた"
-        return result.result(TOOL, result.OK, detail, items=_items(w.pull.number), metrics={"merge": "merged"})
+        return result.result(TOOL, result.OK, detail, items=pr_items(w.pull.number), metrics={"merge": "merged"})
     if pair.base.oid != w.bound.config:
         got = release_hold(w.hub, w.pull, w.bound.approval, Held(pair.pull.enqueued_at, pair.base.oid), "マージ先の設定が変わった")
         detail = f"#{w.pull.number} のマージ先の設定がキューで待つ間に承認したバージョンから {config_version(pair.base.oid)} へ変わった（{_REMAKE}）"
@@ -324,14 +325,14 @@ def _left(w: Waiting, entry_at: Optional[str], requeued: bool, until: float) -> 
     detail = f"#{w.pull.number} がマージされずにマージキューから外れた（キューの検査で外れたか、ほかの操作が外した）"
     if pending:
         detail += "。ほかのコマンドが外したかを確かめられなかった。この承認のマージのコマンドを打ち直せばキューへ入れ直せる"
-    return result.stopped(TOOL, "refused", detail, instance=w.pull.head_sha, items=_items(w.pull.number))
+    return result.stopped(TOOL, "refused", detail, instance=w.pull.head_sha, items=pr_items(w.pull.number))
 
 
 # --- キューの検査（`ndf ci queue-check`） -----------------------------------------------------------------------------------
 
 
 def _fail(number: int, detail: str) -> dict:
-    return result.stopped(TOOL, "refused", f"#{number} のキューの検査: {detail}", items=_items(number))
+    return result.stopped(TOOL, "refused", f"#{number} のキューの検査: {detail}", items=pr_items(number))
 
 
 def _trusted_writers(seen: Sequence[Authored], mark: str, trusts: Callable[[Authored], bool]) -> set[int]:
@@ -409,7 +410,7 @@ def queue_check(hub: GitHub, args: argparse.Namespace) -> dict:
         return _fail(number, f"キューのマージ先の設定のバージョン {group.base_oid} が承認した {entry.config} と違う")
     if group.group_oid not in (entry.config, group.head_oid):
         return _fail(number, f"グループのコミットの設定のバージョン {group.group_oid} が承認した組み合わせと違う")
-    return result.result(TOOL, result.OK, f"#{number} の承認 {entry.approval} と設定のバージョンを照らした", items=_items(number))
+    return result.result(TOOL, result.OK, f"#{number} の承認 {entry.approval} と設定のバージョンを照らした", items=pr_items(number))
 
 
 def _unbound(hub: GitHub, number: int, head: str, seen: Sequence[Authored]) -> dict:
@@ -418,4 +419,4 @@ def _unbound(hub: GitHub, number: int, head: str, seen: Sequence[Authored]) -> d
     latest = release_approval.latest_presentation(shown, head)
     if latest is not None and latest.fixed is not None and latest.fixed.merger == _MERGER:
         return _fail(number, "ndf ci merge が担う提示への項目なのに、承認との結び付けの記録が無い")
-    return result.result(TOOL, result.OK, f"#{number} は提示に結び付いたマージの項目でないので照らさない", items=_items(number))
+    return result.result(TOOL, result.OK, f"#{number} は提示に結び付いたマージの項目でないので照らさない", items=pr_items(number))

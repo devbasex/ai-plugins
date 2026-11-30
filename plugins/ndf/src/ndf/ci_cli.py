@@ -339,9 +339,8 @@ def _held_target(shown: dict) -> Optional[merge_approval.MergeTarget]:
         return None
 
 
-def _pr_item_list(number: int, merge_sha: str = "") -> list[dict]:
-    """PR の項目。マージした・マージ済みだった PR は、GitHub が返したマージコミットを持つ（単位を流す処理が、スプリントの作業場所を最後の単位のマージ結果まで進めるのに使う。#4369）。"""
-    return [{"kind": "pr", "number": number, **({"merge_sha": merge_sha} if merge_sha else {})}]
+# PR の項目の組み立ては ci_queue.pr_items が正本（キューの待ちの結果と同じ形にする）
+_pr_item_list = ci_queue.pr_items
 
 
 def _asking(target: merge_approval.MergeTarget, verdict: Verdict, out: Optional[str], summary: str) -> dict:
