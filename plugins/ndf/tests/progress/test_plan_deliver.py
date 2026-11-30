@@ -262,3 +262,14 @@ def test_record_and_close_on_a_closed_request_write_nothing(opened):
         assert deliver.record_delivered(conn, pid, key, deliver.VIA_SCREEN) is None
         assert deliver.close_delivered(conn, pid, key) is None
         assert _events(conn, pid, "answer_delivered") == []
+
+
+def test_answer_line_with_takeover_puts_the_loop_takeover_before_row_resumed():
+    # 再開の指示を受けた開発ループの行の起動し直しは、消えた会話のキーを row resumed より前に引き継ぐ（#4575 の決定 8）
+    request = lane.Request("q1", "a", {}, "質問", answer={"result": "A 案", "reason": "推奨", "row": "r1"})
+    row = lane.LaneRow("r1", {"kind": "loop"}, lane.RUNNING, sprint_id="s1", recovery_seq=5)
+    line = deliver.answer_line("p", request, row, "a", takeover=True)
+    assert "\n" not in line
+    takeover_at = line.index("ndf loop start a --row s1 --takeover --session <session>")
+    assert takeover_at < line.index("ndf lanes row resumed s1") < line.index("ndf loop get a")
+    assert "ndf loop start" not in deliver.answer_line("p", request, row, "a")

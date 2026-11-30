@@ -632,7 +632,10 @@ def deliver(spec: dict[str, Any], request: str, lane_name: str, row: str, close:
         if view.state not in run_decide.WATCHED_STATES or found is None or found.closed is not None:
             return {"ok": False, "stale": True, "detail": f"リクエスト {request} は返送の対象でなくなった"}
         work = next((r for r in rows[lane_name] if r.key == row), None) if row else None
-        line = delivery.answer_line(spec["plan"], found, work, launch.loop_of(lane_name, work) if work is not None else None)
+        loop = launch.loop_of(lane_name, work) if work is not None else None
+        line = delivery.answer_line(spec["plan"], found, work, loop)
+        # 起動し直しの新しい会話は、再開の指示を受けた作業なら消えた会話のキーを引き継ぐ（#4575 の決定 8。`first_input` と同じ条件）
+        relaunch_line = delivery.answer_line(spec["plan"], found, work, loop, work is not None and work.recovery_seq > 0)
     tool_use_id = found.body.get("tool_use_id")
     detail = "画面へ渡す質問が無い"
     if tool_use_id and found.delivered != delivery.VIA_SCREEN:
@@ -642,7 +645,7 @@ def deliver(spec: dict[str, Any], request: str, lane_name: str, row: str, close:
         detail = str(sent["detail"])
     if work is None or not work.sprint_id:
         return {"ok": False, "detail": f"{detail}。続ける作業が無いので起動し直せない"}
-    got = _relaunch(spec, lane_name, row, line)
+    got = _relaunch(spec, lane_name, row, relaunch_line)
     if not got.get("ok"):
         return got
     return _delivered(spec, request, delivery.VIA_LAUNCH, got)

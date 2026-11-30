@@ -88,21 +88,27 @@ def _what(request: lane.Request) -> str:
 
 
 def _argv_text(command: Mapping[str, Any]) -> str:
-    return " ".join(str(a) for a in command["argv"])
+    """打てるコマンドの文。`ask` のキーは `--<キー> <<キー>>` として後ろに足し、打つ側が埋める。"""
+    asks = [f"--{k} <{k}>" for k in command.get("ask", [])]
+    return " ".join([*(str(a) for a in command["argv"]), *asks])
 
 
-def answer_line(plan: str, request: lane.Request, row: Optional[lane.LaneRow], loop: Optional[str]) -> str:
+def answer_line(plan: str, request: lane.Request, row: Optional[lane.LaneRow], loop: Optional[str], takeover: bool = False) -> str:
     """会話へ入力する 1 行（改行を含まない）。回答・最初に打つ `ndf lanes row resumed`・続け方をこの順に持つ。
 
     `loop` は開発ループの行のループの名前（`launch.loop_of`）。レーンの作業が無い（`row` が None かスプリントの ID が無い）
     回答では、回答の部分だけを持つ。`plan` は呼び手の文脈で、1 行には入れない（ラッパーは計画のレーンのもの）。
+    `takeover` なら、開発ループの行は消えた会話のキーの引き継ぎを `row resumed` より前に置く（#4575 の決定 8。
+    回答の後の起動の `run.first_input` と同じ）。
     """
     del plan
     what = _what(request)
     if row is None or not row.sprint_id:
         return f"{what}。"
-    mark, going_on = launch.resume_commands(row.sprint_id, loop)
-    return f"{what}。最初に `{_argv_text(mark)}` を打ち、続けて `{_argv_text(going_on)}` で工程を続ける。"
+    *before, going_on = launch.resume_commands(row.sprint_id, loop, takeover)
+    steps = "、次に ".join(f"`{_argv_text(c)}`" for c in before)
+    session = "（<session> は今の会話のセッションの ID）" if any(c.get("ask") for c in before) else ""
+    return f"{what}。最初に {steps} を打ち{session}、続けて `{_argv_text(going_on)}` で工程を続ける。"
 
 
 def answer_seconds() -> float:
