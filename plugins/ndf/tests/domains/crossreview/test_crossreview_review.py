@@ -11,7 +11,7 @@ import pytest
 
 from ndf.adapters.github import Viewer
 from ndf.domains.crossreview import finish_decide as fin
-from ndf.domains.crossreview import drive, journal, prior_decide, report_decide, store, threads
+from ndf.domains.crossreview import drive, journal, prior_decide, report_decide, reviewing, store, threads
 
 from ._judge import holding
 from .conftest import FakePort
@@ -481,3 +481,12 @@ def test_issue_4850_19_the_resolved_answers_survive_an_interrupted_judge(wt: Pat
     _run(capsys, monkeypatch, second, wt, "--max-rounds", "3")
     rows = {r["id"]: r for r in _state(second.state_dir)["findings"]}
     assert (rows["r1-1"]["outcome"], rows["r1-1"]["reason"]) == (fin.FIXED, journal.RECHECKED)
+
+
+def test_the_recheck_line_hides_credentials_quoted_in_a_finding() -> None:
+    """指摘が引用した資格情報の値は、次のラウンドの指示（別のランタイムの引数）へ渡さない。"""
+    token = "ghp_" + "Zq7x" * 9
+    row = {"id": "r1-1", "text": f"config のトークン {token} がコミットされている", "path": f"{token}.env", "line": 3}
+    line = reviewing._recheck_line(row)
+    assert line.startswith("- r1-1（") and "がコミットされている" in line
+    assert "ghp_" not in line and "Zq7x" not in line

@@ -156,10 +156,11 @@ def review_prompt(run: ReviewingRun, round_no: int, prep: Prepared, remarks: Opt
 
 
 def _recheck_line(row: Mapping[str, Any]) -> str:
-    """確かめ直しの指摘 1 件の番号・場所・本文。"""
+    """確かめ直しの指摘 1 件の番号・場所・本文。ジャーナルの本文は相手役の出力そのままで、指示は別のランタイムのプロセスの
+    引数になるので、秘密（`run_log.redact`）を伏せる。"""
     path, line = leftover_decide.location(row)
     place = "場所の記録なし" if path is None else path if line is None else f"{path}:{line}"
-    return f"- {row['id']}（{place}）: {row['text']}"
+    return str(run_log.redact(f"- {row['id']}（{place}）: {row['text']}"))
 
 
 class FilledRead(NamedTuple):
