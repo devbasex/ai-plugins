@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 from urllib.parse import quote
 
 from ndf.adapters.github import GitHub, GitHubError, Pull
@@ -68,9 +68,11 @@ def _require_bump_branch(pull: Pull, strategy: Strategy) -> None:
         )
 
 
-def _require_all_units(pull: Pull, found: Sequence[notes_decide.Block], recorded: Mapping[tuple[str, str], str]) -> None:
+def _require_all_units(pull: Pull, found: Sequence[notes_decide.Block], recorded: Optional[Mapping[tuple[str, str], str]]) -> None:
     """版上げのコミットに記録された単位のブロックが本文に無ければ `NotesError`。残った単位だけで組むと、欠けた単位の行が無い
-    コミットが最新になり、その単位の変更点が記録から落ちる。"""
+    コミットが最新になり、その単位の変更点が記録から落ちる。値の無いコミット（None）は照らさない。"""
+    if recorded is None:
+        return
     keys = {(b.unit, b.version) for b in found}
     missing = [f"{u} {v}" for u, v in recorded if (u, v) not in keys]
     if missing:
@@ -111,7 +113,7 @@ def rebuild(hub: GitHub, strategy: Strategy, number: int, publisher: Publisher) 
     _require_bump_branch(pull, strategy)
     found = _blocks_of(pull)
     recorded = trail.recorded_notes(hub, pull)
-    _require_all_units(pull, found, recorded or {})
+    _require_all_units(pull, found, recorded)
     units = _included_inputs(hub, found)
     got = assemble.compose_notes(units, publisher)
     body = notes_decide.replace_blocks(pull.body, got.notes, notes_decide.unmatched_line(got.unmatched))
