@@ -18,6 +18,7 @@ from typing import Any, NamedTuple, Optional
 from urllib.parse import urlsplit
 
 from ndf import identity
+from ndf.contracts.url_userinfo import URL_USERINFO
 
 # 完全な SHA と、検証に使える短い SHA（git の既定の短縮の長さ以上）
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -47,7 +48,6 @@ _REPO_PATH = re.compile(r"^/?(?P<owner>[A-Za-z0-9-]+)/(?P<name>[A-Za-z0-9._-]+?)
 # `git cat-file --batch` がオブジェクトごとに置く見出しの行（無い名前の行は `<名前> missing`）
 _BATCH_HEAD = re.compile(rb"^[0-9a-f]{40,64} (\S+) ([0-9]+)$")
 # git の誤りの文に出る URL の、伏せる部分（利用者の情報と、`?`・`#` から後ろ）。トークンを URL に埋めたリモートの誤りに出る
-_URL_USERINFO = re.compile(r"(?<=://)[^\s/?#]*@")
 _URL_QUERY = re.compile(r"(://[^\s?#]*[?#])\S+")
 # `git log --format` で各コミットの行の先頭に置くマーカー（差分の統計の行と見分ける）
 _COMMIT_MARK = "@"
@@ -173,7 +173,7 @@ def same_worktree(path: Path, made: Optional[str]) -> bool:
 
 def mask_urls(text: str) -> str:
     """git の誤りの文から、URL の認証情報とクエリを伏せる（結果 JSON・ログに出すため）。"""
-    return _URL_QUERY.sub(r"\1***", _URL_USERINFO.sub("***@", text))
+    return _URL_QUERY.sub(r"\1***", URL_USERINFO.sub("***@", text))
 
 
 def _failed(args: tuple[str, ...], returncode: int, stderr: str) -> GitError:

@@ -144,7 +144,7 @@
 - **選んだ案**: 一覧は環境変数のコントラクト（`plugins/ndf/contracts/domains/env.json`）の列 `keeper` の 1 か所に持つ。`env.json` に行が無い AWS・Google Cloud・Foundry・接続先・ヘッダーの変数は行を足す。見守りプロセス（`keep.py`）はコントラクトから読む。`account_registry.py` の定数も、文字列リテラルの並びをやめて `env.json` から得る
 - 採らなかった案: `keep.py` が `account_registry` の定数を import する（見守りプロセスは `progress` のモジュールで、`progress` は `domains` を import しない）
 - 採らなかった案: `env.json` に一覧を足し、`account_registry` の定数は今のまま残して、2 つの一致をテストで確かめる（同じ事実を 2 か所に書くことになる。テストは食い違いを知らせるだけで、直す場所は 2 か所のままである）
-- **代償**: `env.json` に 36 行が増える。`account_registry.py` の定数の並びが、表の並びに変わる（含む変数の集合は変わらない）
+- **代償**: `env.json` に 37 行が増える。`account_registry.py` の定数の並びが、表の並びに変わる（含む変数の集合は変わらない）
 - 根拠: Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」（MVV バージョン 11）
 
 ## 承認の後に決まった前提（2026-11-30）

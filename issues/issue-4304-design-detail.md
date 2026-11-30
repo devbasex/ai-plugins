@@ -705,7 +705,7 @@ contracts/
 
 | 列 `keeper` の値 | 当たる変数 | `env.json` の行 | 見守りプロセスの扱い |
 | --- | --- | --- | --- |
-| `keep` | `CLAUDE_CONFIG_DIR`・`NDF_SHARED_CONFIG_DIR`・`CODEX_HOME`・`NDF_STATE_HOME`・`XDG_STATE_HOME`・`XDG_CONFIG_HOME`・`GH_CONFIG_DIR`・`NDF_CLAUDE_ACCOUNT`・`CLAUDE_CODE_PLUGIN_CACHE_DIR` | `XDG_CONFIG_HOME`・`GH_CONFIG_DIR` の 2 行を足す。ほかの 7 行は今ある | 取り除き、`start` で残した値を入れる |
+| `keep` | `CLAUDE_CONFIG_DIR`・`NDF_SHARED_CONFIG_DIR`・`CODEX_HOME`・`NDF_STATE_HOME`・`XDG_STATE_HOME`・`XDG_CONFIG_HOME`・`GH_CONFIG_DIR`・`NDF_CLAUDE_ACCOUNT`・`CLAUDE_CODE_PLUGIN_CACHE_DIR`・`ANTHROPIC_MODEL` | `XDG_CONFIG_HOME`・`GH_CONFIG_DIR`・`ANTHROPIC_MODEL` の 3 行を足す。ほかの 7 行は今ある | 取り除き、`start` で残した値を入れる |
 | `drop` | `NDF_CLAUDE_API_KEY_NAME`・`NDF_CLAUDE_API_KEY_GENERATION`・`NDF_CLAUDE_KEY_ACCOUNT`・`NDF_SUPERVISE_CLAUDE_FALLBACK` | 今ある | 取り除く。`NDF_SUPERVISE_CLAUDE_FALLBACK` は、秘密を含まない値に限り `start` の値を残す（処理の手順の最後の行） |
 | `auth` | 秘密: `ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN`。秘密でない: `ANTHROPIC_PROFILE`・`ANTHROPIC_FEDERATION_RULE_ID`・`ANTHROPIC_ORGANIZATION_ID` | 今ある | 秘密の変数は、提供元を選んでいないときに数える |
 | `auth-any` | `ANTHROPIC_AUTH_TOKEN`（秘密） | 今ある | 提供元によらず数える |
@@ -717,7 +717,7 @@ contracts/
 | `header` | `ANTHROPIC_CUSTOM_HEADERS`（秘密） | 1 行を足す | 提供元によらず数える |
 
 - `auth` から `header` までの 8 つの値の行と、今の列 `provider` が真の行が、従量の接続で比べる変数である。この組の定義は `contracts/provider_flag.py`（`metered_checked`）の 1 か所に置き、`account_registry.METERED_CHECKED` も見守りプロセスもそれを参照する。見守りプロセスは、この変数を取り除き、秘密でないものは `start` で残した値を入れる（設計書の「見守りプロセス」の手順 2・3 と「残す変数」）
-- 足す 36 行は、34 個の変数と、`keep` の 2 個である。34 個は、今の `account_registry.py` の組にあって `env.json` に行が無い変数（上の表の `aws`・`aws-key`・`google`・`foundry`・`endpoint`・`header`）である。34 個の `area` は `accounts`、`set_by` は `user` にする。`XDG_CONFIG_HOME` は今の `XDG_STATE_HOME` の行と同じ `identity`・`user`、`GH_CONFIG_DIR` は今の `GH_TOKEN` の行と同じ `ci`・`user` にする。列 `child` は付けない。中継が起動する子への渡し方は、今のとおり `session_env.py` が `METERED_CHECKED` で決める
+- 足す 37 行は、34 個の変数と、`keep` の 3 個である。34 個は、今の `account_registry.py` の組にあって `env.json` に行が無い変数（上の表の `aws`・`aws-key`・`google`・`foundry`・`endpoint`・`header`）である。34 個の `area` は `accounts`、`set_by` は `user` にする。`XDG_CONFIG_HOME` は今の `XDG_STATE_HOME` の行と同じ `identity`・`user`、`GH_CONFIG_DIR` は今の `GH_TOKEN` の行と同じ `ci`・`user` にする。`ANTHROPIC_MODEL` は `accounts`・`user` にし、AWS のアカウント ID を含む ARN を指定できるので `tmux_arg: false` を付ける。列 `child` は付けない。中継が起動する子への渡し方は、今のとおり `session_env.py` が `METERED_CHECKED` で決める
 - `keep.py` は、変数の名前を文字列リテラルで持たない。`counted_secrets` と `restart_env` は、列 `keeper`・`secret`・`provider`・`child` の値で行を引く。処理の手順の表の変数の名前は、列の値に当たる行を示したものである
 
 `account_registry.py` の定数は、次のように得る。行は `contracts.facts` で読み、並びは表の並びになる。
@@ -774,7 +774,7 @@ contracts/
 | `decide`・`needs_probe` | 処理の手順の表の行ごと | 間隔が `max_seconds` で止まる。`attempts` 回目の失敗で `give_up`。`uptime` が `stable_seconds` の手前（見回りの間隔より長くても）では失敗の回数が戻らず、以上で戻る | `formats` が None では移らず、知らせもせず、次も `needs_probe` が真。`different` と `missing` の後は、同じ導入済みのバージョンで `needs_probe` が偽、別のバージョンで真。`told_format` が真なら 2 回目を知らせない |
 | `counted_secrets` | 設計書の表の 4 行 | 提供元の選択が無く AWS か Foundry の鍵だけがある環境は空。`CLAUDE_CODE_USE_BEDROCK` と `ANTHROPIC_AUTH_TOKEN` がある環境は数える | 読めない値・表に無い名前を持つ値・URL に userinfo がある `NDF_SUPERVISE_CLAUDE_FALLBACK` と、URL に userinfo がある接続先は数える。値が空の秘密の変数は数えない |
 | `save_start` | 残す変数の値と、数えた名前だけがある | 秘密を含まない `NDF_SUPERVISE_CLAUDE_FALLBACK` は値を残す | `GH_TOKEN`・`GITHUB_TOKEN` の値が無い。権限が 0600 |
-| `restart_env` | `start` で設定されていた値になる（`CLAUDE_CODE_PLUGIN_CACHE_DIR` を含む） | `start` で未設定の変数は、呼び出し元にあっても無い。どちらの環境も提供元を選んでいなければ AWS の鍵は残る | 呼び出し元だけにある `NDF_SUPERVISE_CLAUDE_FALLBACK`・`NDF_CLAUDE_ACCOUNT`・`ANTHROPIC_API_KEY` が無い |
+| `restart_env` | `start` で設定されていた値になる（`CLAUDE_CODE_PLUGIN_CACHE_DIR` を含む） | `start` で未設定の変数は、呼び出し元にあっても無い。どちらの環境も提供元を選んでいなければ AWS の鍵は残る | 呼び出し元だけにある `NDF_SUPERVISE_CLAUDE_FALLBACK`・`NDF_CLAUDE_ACCOUNT`・`ANTHROPIC_API_KEY`・`ANTHROPIC_MODEL` が無い |
 | `ensure` | 居なければ `start.json` の作業場所で `detach` が呼ばれる | 動いていれば何もしない。計画が動いていなければ何もしない | `counted` が空でない計画と、やめた `run_down` が開いている計画では、`detach` が呼ばれずに警告が返る |
 | `hold` | 1 本目は取れる | 取った排他のディスクリプタを `fd` に渡すと取れる | 2 本目は None。`fd` を渡さずに開き直すと None |
 | `probe` | `metrics.formats` が自分と同じ結果では `same`、違う結果では `different`（`run` の引数で呼び出しを差し替える） | `metrics` に項目が無い結果（この設計の前のバージョン）は `missing` | 終了コードが 0 でないと None |

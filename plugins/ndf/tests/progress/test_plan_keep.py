@@ -223,6 +223,7 @@ def test_restart_env_replaces_a_lane_account_with_the_values_at_start():
         "NDF_CLAUDE_API_KEY_NAME": "n",
         "ANTHROPIC_API_KEY": "sk",
         "ANTHROPIC_BASE_URL": "u",
+        "ANTHROPIC_MODEL": "lane-model",
         "CLAUDE_CODE_USE_VERTEX": "1",
         "CLAUDE_CODE_PLUGIN_CACHE_DIR": "/lane/plugins",
         "NDF_RELAY_PLAN": "p",
@@ -236,6 +237,10 @@ def test_restart_env_replaces_a_lane_account_with_the_values_at_start():
     }
     got = keep.restart_env(caller, _saved(CLAUDE_CODE_PLUGIN_CACHE_DIR="/start/plugins", CODEX_HOME="/codex"))
     assert got == {"PATH": "/bin", "GH_TOKEN": "gh", "CLAUDE_CODE_PLUGIN_CACHE_DIR": "/start/plugins", "CODEX_HOME": "/codex"}
+
+
+def test_restart_env_takes_the_model_from_the_start():
+    assert keep.restart_env({"ANTHROPIC_MODEL": "lane"}, _saved(ANTHROPIC_MODEL="start")) == {"ANTHROPIC_MODEL": "start"}
 
 
 def test_restart_env_keeps_the_fallback_saved_at_start():
