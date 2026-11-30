@@ -86,6 +86,8 @@ def lane_payload(
     body["after"] = _after_of(decl)
     if "repo" in decl:
         body["repo"] = decl["repo"]
+    if decl.get("touches_from_design"):
+        body["touches_from_design"] = True
     if sprint_plan is not None:
         body.update(sprint_plan=sprint_plan["name"], goal=sprint_plan["goal"])
     return body

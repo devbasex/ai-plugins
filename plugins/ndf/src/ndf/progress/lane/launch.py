@@ -59,9 +59,8 @@ from ndf.contracts import result
 from ndf.contracts import named_cap
 from ndf.progress import command
 from ndf.progress.lane import CANCELLED, LaneRow, PlanView
+from ndf.progress.lane.types import DEFAULT_MODE
 
-# 行の入力の args に --mode が無いときのモード
-DEFAULT_MODE = "standard"
 # レーンの conductor の役（ラッパーの登録簿の role）
 ROLE = command.ACTOR
 REFUSAL_CAP = named_cap.REFUSAL

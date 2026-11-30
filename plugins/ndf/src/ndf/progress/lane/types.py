@@ -22,6 +22,10 @@ ROW_ENTERED, ROW_HELD, LANE_HELD = "row_entered", "row_held", "lane_held"
 LANE_ROW_ENDED = "lane_row_ended"
 # 待つ間に変わったファイルを conductor が読んで続けると判断した事象（#4050 の E7a）
 ROW_DRIFT_REVIEWED = "row_drift_reviewed"
+# 行の触る場所の観測の事象（計画。#4295）。設計で確定した触るファイルと、単位の PR が変えたファイル
+TOUCHES_FOUND = "touches_found"
+# 行の入力の args に --mode が無いときのモード
+DEFAULT_MODE = "standard"
 # 空いた時間にやることの一覧の事象（計画。#4050 の決定 7）と、一覧を作り直す時点になる行の終わりの知らせ（計画）
 IDLE_LISTED, IDLE_ADJUSTED, LANE_ROW_ENDED = "idle_listed", "idle_adjusted", "lane_row_ended"
 
@@ -62,6 +66,37 @@ class LaneSpec:
     idle: Optional[int] = None
     sprint_plan: Optional[str] = None
     goal: Optional[str] = None
+    # 設計で触る場所を決めるレーンの印。設計の記録の無い設計中の行を I13 の触る場所の比較から外す（#4295）
+    touches_from_design: bool = False
+
+
+@dataclass(frozen=True)
+class RowTouches:
+    """行の `touches_found` の畳み込み（#4295）。
+
+    `design_seq`（0 は記録なし）・`design_pr` は直近の設計の記録の事象の番号と読んだ設計 PR、`design` はその一覧
+    （読めなかった記録は None）。`changed` は変えたファイルの和、`read` は読んだ（リポジトリ, PR, マージ先, head）、
+    `pulls` は行へ振り分けた（リポジトリ, PR）、`final_seq` は最後の観測の事象の番号。
+    """
+
+    design_seq: int = 0
+    design_pr: Optional[int] = None
+    design: Optional[tuple[str, ...]] = None
+    changed: frozenset[str] = frozenset()
+    read: frozenset[tuple[str, int, str, str]] = frozenset()
+    pulls: frozenset[tuple[str, int]] = frozenset()
+    final_seq: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class ScopeChange:
+    """触る場所か `after` を変えた事象 1 件。`row` が None ならレーンの設定の変更。変えていない項目は None。"""
+
+    seq: int
+    lane: str
+    row: Optional[str] = None
+    files: Optional[tuple[str, ...]] = None
+    after: Optional[tuple[str, ...]] = None
 
 
 @dataclass(frozen=True)
@@ -93,6 +128,11 @@ class PlanView:
     idle: IdleFold = field(default_factory=IdleFold)
     # 作成に渡した計画のファイルの種類と要約（created の source。#4550 の前に作った計画は None）
     source: Optional[dict[str, Any]] = None
+    # （レーン, 行）→ 行の観測の記録と、触る場所か after を変えた事象の並び（事象の順。#4295）
+    touches: dict[tuple[str, str], RowTouches] = field(default_factory=dict)
+    scope_log: tuple[ScopeChange, ...] = ()
+    # 工程 document-review を持つモードの名前（`read_plan` が埋める。#4295）
+    design_modes: frozenset[str] = frozenset()
 
     def open_requests(self) -> list[Request]:
         return [r for r in self.requests.values() if r.closed is None]
@@ -211,6 +251,17 @@ class RowSeed:
     input: dict[str, Any]
     work: Optional[str] = None
     touches: Optional[tuple[str, ...]] = None
+
+
+def mode_of(row: LaneRow) -> str:
+    """行の入力の args の `--mode`（`--mode=` の形を含む）。無ければ `DEFAULT_MODE`。"""
+    args = [str(a) for a in row.args]
+    for at, arg in enumerate(args):
+        if arg == "--mode" and at + 1 < len(args):
+            return args[at + 1]
+        if arg.startswith("--mode="):
+            return arg.removeprefix("--mode=")
+    return DEFAULT_MODE
 
 
 Lanes = Mapping[str, list[LaneRow]]

@@ -11,10 +11,26 @@ import dataclasses
 import graphlib
 import itertools
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
+from ndf.core.plan import queue_decide
 from ndf.progress import definition, model, stages
-from ndf.progress.lane.types import CANCELLED, COMPLETED, DONE_STATES, PENDING, RUNNING, WAITING_AFTER, Lanes, LaneRow, LaneSpec, PlanView
+from ndf.progress.lane.types import (
+    CANCELLED,
+    COMPLETED,
+    DONE_STATES,
+    PENDING,
+    RUNNING,
+    WAITING_AFTER,
+    Lanes,
+    LaneRow,
+    LaneSpec,
+    PlanView,
+    mode_of,
+)
+
+# 設計の結果を機械で読む工程（この工程を持つモードの行だけが、設計の値を待つ）
+DESIGN_STAGE = "document-review"
 
 
 def _rows_of(lanes: Lanes, name: str) -> list[LaneRow]:
@@ -176,26 +192,97 @@ def _concurrent_pairs(
     return [f"{a}/{x.key}・{b}/{y.key}" for x, y in itertools.product(xs, ys) if _concurrent(edges, (a, x.key), (b, y.key))]
 
 
-def _touch_hits(xs: tuple[str, ...], ys: tuple[str, ...]) -> list[str]:
+class Touch(NamedTuple):
+    """触る場所の値 1 つ。`literal` が真なら Git のファイルパスそのもの（設計の記録と変えたファイル）で、
+    glob と接頭辞として解釈しない。偽はレーンの触る場所の設定の値（パターン）である。"""
+
+    value: str
+    literal: bool
+
+
+def covers(decl: str, path: str) -> bool:
+    """パターン `decl` が、リテラルのパス `path` を含むか。`decl` だけを接頭辞か glob として解釈する。"""
+    pattern, plain = decl.rstrip("/"), path.rstrip("/")
+    if plain == pattern or plain.startswith(pattern + "/") or (path.endswith("/") and pattern.startswith(plain + "/")):
+        return True
+    return _literal_prefix(pattern) is not None and fnmatch.fnmatchcase(plain, pattern)
+
+
+def touches_meet(a: Touch, b: Touch) -> bool:
+    """2 つの触る場所の値が重なるか。比べ方はパターンかリテラルかで分ける（#4295）。"""
+    if not a.literal and not b.literal:
+        return touch_hit(a.value, b.value)
+    if a.literal and b.literal:
+        x, y = queue_decide._norm(a.value), queue_decide._norm(b.value)
+        return x == y or (x.endswith("/") and y.startswith(x)) or (y.endswith("/") and x.startswith(y))
+    pattern, literal = (a, b) if b.literal else (b, a)
+    return covers(pattern.value, queue_decide._norm(literal.value))
+
+
+def _touch_hits(xs: Sequence[Touch], ys: Sequence[Touch]) -> list[str]:
     """2 つの触る場所の並びの重なる組。"""
-    return sorted({f"{x}・{y}" for x, y in itertools.product(xs, ys) if touch_hit(x, y)})
+    return sorted({f"{x.value}・{y.value}" for x, y in itertools.product(xs, ys) if touches_meet(x, y)})
 
 
 def row_touches(spec: LaneSpec, row: LaneRow) -> tuple[str, ...]:
-    """行の触る場所。作業から作った行は作業の触る場所、それ以外の行はレーンの `touches`（#4550）。"""
+    """行の触る場所の設定。作業から作った行は作業の触る場所、それ以外の行はレーンの `touches`（#4550）。"""
     return row.touches if row.work is not None and row.touches is not None else spec.touches
 
 
-def _origins(name: str, spec: LaneSpec, rows: list[LaneRow]) -> dict[tuple[str, ...], tuple[tuple[str, ...], list[LaneRow]]]:
+def _recorded(view: PlanView, lane: str, row: LaneRow) -> Optional[tuple[str, ...]]:
+    """行の触る場所に使う設計の記録の一覧。無い・読めなかった記録か、記録の後に設定が直されたなら None。
+
+    記録の後にレーンの触る場所の設定を変えた（`ndf lanes set --touches`）終わっていない行は、設定が勝つ。作業から作った行は
+    レーンの設定を使わないので対象にしない。
+    """
+    key = (lane, row.key)
+    got = view.touches[key] if key in view.touches else None
+    if got is None or got.design is None:
+        return None
+    if row.live and row.work is None:
+        if any(c.lane == lane and c.row is None and c.files is not None and c.seq > got.design_seq for c in view.scope_log):
+            return None
+    return got.design
+
+
+def row_scope(view: PlanView, lane: str, row: LaneRow) -> tuple[Touch, ...]:
+    """行の触る場所（#4295 の I1）。設計の記録があれば記録、無ければ設定。"""
+    found = _recorded(view, lane, row)
+    if found is not None:
+        return tuple(Touch(v, True) for v in found)
+    return tuple(Touch(v, False) for v in row_touches(view.lanes[lane], row))
+
+
+def touches_unsettled(view: PlanView, lane: str, row: LaneRow) -> bool:
+    """設計の値を待つ行か。印のあるレーンの、設計の結果を持つモードの実装前のスプリントの行で、設計の記録がまだ無い。"""
+    key = (lane, row.key)
+    return (
+        view.lanes[lane].touches_from_design
+        and row.input.get("kind") == "sprint"
+        and mode_of(row) in view.design_modes
+        and row.design_phase
+        and (key not in view.touches or view.touches[key].design_seq == 0)
+    )
+
+
+_Origin = tuple[tuple[Touch, ...], list[LaneRow]]
+
+
+def _origins(view: PlanView, name: str, rows: list[LaneRow]) -> dict[tuple[str, ...], _Origin]:
     """レーンの終わっていない行を、触る場所の出どころのキーでまとめる（キー → 触る場所と行の並び）。
 
-    作業から作った行のキーは（レーン, 作業の名前）、それ以外の行はレーンの `touches` を共有するので（レーン,）。
+    設計の記録を使う行のキーは（レーン, `@row`, 行のキー）、作業から作った行は（レーン, 作業の名前）、それ以外の行はレーンの
+    `touches` を共有するので（レーン,）。設計の値を待つ行は比べないので入れない（#4295）。
     """
-    found: dict[tuple[str, ...], tuple[tuple[str, ...], list[LaneRow]]] = {}
+    found: dict[tuple[str, ...], _Origin] = {}
     for row in rows:
-        if row.live:
+        if not row.live or touches_unsettled(view, name, row):
+            continue
+        if _recorded(view, name, row) is not None:
+            key: tuple[str, ...] = (name, "@row", row.key)
+        else:
             key = (name, row.work) if row.work is not None else (name,)
-            found.setdefault(key, (row_touches(spec, row), []))[1].append(row)
+        found.setdefault(key, (row_scope(view, name, row), []))[1].append(row)
     return found
 
 
@@ -211,16 +298,16 @@ class _TouchIndex:
 
     live: list[str]
     edges: dict[tuple[str, str], set[tuple[str, str]]]
-    keys: list[tuple[str, ...]]
+    keys: list[tuple[Touch, ...]]
     groups: dict[str, list[tuple[int, list[list[LaneRow]]]]]
     holders: dict[int, dict[Any, list[tuple[int, int]]]]
     members: dict[Any, list[int]]
 
 
-def _by_touches(view: PlanView, lanes: Lanes, name: str) -> dict[tuple[str, ...], list[list[LaneRow]]]:
+def _by_touches(view: PlanView, lanes: Lanes, name: str) -> dict[tuple[Touch, ...], list[list[LaneRow]]]:
     """レーンの出どころを触る場所の並びでまとめる（並び → 出どころの行の並び）。"""
-    by_touches: dict[tuple[str, ...], list[list[LaneRow]]] = {}
-    for touches, rows in _origins(name, view.lanes[name], lanes[name]).values():
+    by_touches: dict[tuple[Touch, ...], list[list[LaneRow]]] = {}
+    for touches, rows in _origins(view, name, lanes[name]).values():
         by_touches.setdefault(touches, []).append(rows)
     return by_touches
 
@@ -232,7 +319,7 @@ def _touch_index(view: PlanView, lanes: Lanes, live: list[str]) -> _TouchIndex:
     """
     repo_of = {name: view.lane_repo(name) for name in live}
     shared = collections.Counter(repo_of.values())
-    ids: dict[tuple[str, ...], int] = {}
+    ids: dict[tuple[Touch, ...], int] = {}
     index = _TouchIndex(live, _order_graph(view, lanes), [], {}, {}, {})
     for pos, name in enumerate(live):
         repo = repo_of[name]

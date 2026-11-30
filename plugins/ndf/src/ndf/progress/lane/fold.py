@@ -19,11 +19,14 @@ from ndf.progress.lane.types import (
     ROW_DRIFT_REVIEWED,
     ROW_ENTERED,
     ROW_HELD,
+    TOUCHES_FOUND,
     IdleFold,
     LaneRow,
     LaneSpec,
     PlanView,
     Request,
+    RowTouches,
+    ScopeChange,
 )
 
 
@@ -41,6 +44,7 @@ def _spec(name: str, body: Mapping[str, Any]) -> LaneSpec:
         idle=None if body.get("idle") is None else int(body["idle"]),
         sprint_plan=body.get("sprint_plan"),
         goal=body.get("goal"),
+        touches_from_design=bool(body.get("touches_from_design")),
     )
 
 
@@ -62,15 +66,51 @@ def _plan_base(machine_id: str, body: Mapping[str, Any], state: str, repo: Optio
     )
 
 
-def _fold_plan_event(view: PlanView, d: model.EventDraft) -> PlanView:
+def _scope_change(view: PlanView, seq: int, lane: str, body: Mapping[str, Any]) -> PlanView:
+    """レーンの追加と変更の、触る場所と `after` を `scope_log` に積む。"""
+    files, after = (None if k not in body else tuple(body[k]) for k in ("touches", "after"))
+    if files is None and after is None:
+        return view
+    return replace(view, scope_log=(*view.scope_log, ScopeChange(seq, lane, files=files, after=after)))
+
+
+def _fold_touches(view: PlanView, ev: model.Event) -> PlanView:
+    """`touches_found` を行ごとに畳み込む。設計の記録は置き換え、差分は和を足す（読めなかった差分は和を消さない）。"""
+    body, lane = ev.draft.payload, ev.draft.row_key
+    key = (lane, body["row"])
+    held = view.touches[key] if key in view.touches else RowTouches()
+    files = body.get("files")
+    if body["source"] == "design":
+        design = None if files is None else tuple(files)
+        got = replace(held, design_seq=ev.seq, design_pr=body.get("design_pr"), design=design)
+        view = replace(view, scope_log=(*view.scope_log, ScopeChange(ev.seq, lane, row=body["row"], files=design)))
+    else:
+        read = {(f["repo"], int(f["pr"]), f["base"], f["head"]) for f in body.get("from") or ()}
+        pulls = {(p["repo"], int(p["pr"])) for p in body.get("pulls") or ()}
+        got = replace(
+            held,
+            changed=held.changed | set(files or ()),
+            read=held.read | read,
+            pulls=held.pulls | pulls,
+            final_seq=ev.seq if body.get("final") else held.final_seq,
+        )
+    return replace(view, touches={**view.touches, key: got})
+
+
+def _fold_plan_event(view: PlanView, ev: model.Event) -> PlanView:
+    d = ev.draft
     body, key = d.payload, d.row_key
     if d.kind == "lane_added":
-        return replace(view, lanes={**view.lanes, key: _spec(key, body)})
+        added = replace(view, lanes={**view.lanes, key: _spec(key, body)})
+        return _scope_change(added, ev.seq, key, body)
     if d.kind == "lane_changed":
         if key == PLAN_ROW:
             # 計画の上限の変更の事象（11.0.13 までの max_lanes・max_plans。#3989 で廃止）は計画の状態を変えない
             return view
-        return replace(view, lanes={**view.lanes, key: _changed_spec(view.lanes[key], body)})
+        changed = replace(view, lanes={**view.lanes, key: _changed_spec(view.lanes[key], body)})
+        return _scope_change(changed, ev.seq, key, body)
+    if d.kind == TOUCHES_FOUND:
+        return _fold_touches(view, ev)
     if d.kind == "request_opened":
         req = Request(key, body.get("lane"), dict(body["body"]), d.reason)
         return replace(view, requests={**view.requests, key: req})
@@ -88,7 +128,7 @@ def fold_plan(machine_id: str, events: list[model.Event], repo: Optional[str] = 
     state = model.table_state("plan", events)
     view = _plan_base(machine_id, created[0].draft.payload, state, repo)
     for ev in events:
-        view = _fold_plan_event(view, ev.draft)
+        view = _fold_plan_event(view, ev)
     return replace(view, idle=fold_idle(events))
 
 

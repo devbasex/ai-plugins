@@ -31,8 +31,12 @@ from ndf.progress import command, definition, model, store
 from ndf.progress.lane.fold import fold_lane as fold_lane
 from ndf.progress.lane.fold import fold_plan as fold_plan
 from ndf.progress.lane.rules import (
+    DESIGN_STAGE as DESIGN_STAGE,
     after_met as after_met,
     row_touches as row_touches,
+    row_scope as row_scope,
+    touches_meet as touches_meet,
+    Touch as Touch,
     change_errors as change_errors,
     held_waits as held_waits,
     implementation_wait as implementation_wait,
@@ -71,6 +75,10 @@ from ndf.progress.lane.types import (
     PlanView as PlanView,
     Request as Request,
     RowSeed as RowSeed,
+    RowTouches as RowTouches,
+    ScopeChange as ScopeChange,
+    TOUCHES_FOUND as TOUCHES_FOUND,
+    mode_of as mode_of,
 )
 
 # 行のキーの接頭辞（r1・r2…）
@@ -125,7 +133,8 @@ def read_plan(conn: sa.Connection, plan_id: str) -> tuple[PlanView, list[model.E
     if meta is None or meta["level"] != "plan":
         raise model.Refused(f"計画のステートマシン {plan_id} は無い")
     events = store.read_events(conn, plan_id)
-    return fold_plan(plan_id, events, meta["repo"]), events
+    view = fold_plan(plan_id, events, meta["repo"])
+    return replace(view, design_modes=definition.modes_with_stage(DESIGN_STAGE)), events
 
 
 def read_lanes(conn: sa.Connection, view: PlanView) -> dict[str, list[model.Event]]:
@@ -458,11 +467,11 @@ def changed_since(git: Git, base_sha: str, head_sha: str) -> Optional[list[str]]
         return None
 
 
-def touched_changes(paths: Optional[Sequence[str]], touches: Sequence[str]) -> Optional[list[str]]:
-    """変わったパスのうち、レーンの `touches` のどれかに当たるもの（昇順）。`paths` が None なら None。Git を読まない。"""
+def touched_changes(paths: Optional[Sequence[str]], touches: Sequence[Touch]) -> Optional[list[str]]:
+    """変わったパス（リテラル）のうち、行の触る場所のどれかに当たるもの（昇順）。`paths` が None なら None。Git を読まない。"""
     if paths is None:
         return None
-    return sorted({p for p in paths if any(touch_hit(p, t) for t in touches)})
+    return sorted({p for p in paths if any(touches_meet(t, Touch(p, True)) for t in touches)})
 
 
 @dataclass(frozen=True)
@@ -493,7 +502,7 @@ def begin_implementation(conn: sa.Connection, sprint_id: str, stage: str, reader
 
     Git（取得・参照・差分）は計画の排他の外で読み、排他の中で最新の計画を読み直して開始を書く。待つときは書かずに
     `HoldItem`（基のブランチのコミット付き）を返し、待ちは `hold_phases` が書く。待ちが解けた行は、待ち始めてから基の
-    ブランチで変わったファイルのうち `touches` に当たるものを `drift` に載せ、空でないか読めなければ確認待ちにする。
+    ブランチで変わったファイルのうち行の触る場所（`row_scope`）に当たるものを `drift` に載せ、空でないか読めなければ確認待ちにする。
     """
     for _ in range(2):
         found = sprint_row(conn, sprint_id)
@@ -537,7 +546,7 @@ def _begin_locked(conn: sa.Connection, sprint_id: str, stage: str, got: _Fetched
     if holding:
         if got.sha is None:
             return None
-        found_drift = touched_changes(got.paths, row_touches(view.lanes[name], row))
+        found_drift = touched_changes(got.paths, row_scope(view, name, row))
         base_sha = row.hold_base[1] if row.hold_base is not None else None
         payload.update(drift=found_drift, base_sha=base_sha, review=found_drift is None or bool(found_drift))
     checked_write(conn, view.machine_id, name, [model.EventDraft(ROW_ENTERED, PHASE_ACTOR, row.key, payload=payload)])
