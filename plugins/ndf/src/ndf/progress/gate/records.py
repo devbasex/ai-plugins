@@ -15,6 +15,7 @@ from typing import Any, Optional
 
 from ndf import identity
 from ndf.contracts import facts
+from ndf.core import places
 from ndf.progress import approval_decide, invoke, model, run, stages
 from ndf.progress.gate.asking import REJECTING, Answer, Question, Target, sprint_issues
 from ndf.progress.run_view import AFTER_RELEASE, read_accepted_head
@@ -26,7 +27,7 @@ def mvv_state_dir() -> Path:
     """MVV の記録とスナップショットの保存先（表 locations の mvv-state。環境変数があればその位置、無ければ状態の保存先）。"""
     var = facts.value("locations", "mvv-state", "env")
     # 環境変数があれば identity を読まない。状態の保存先を解けなければ IdentityError のまま
-    return Path(os.environ[var]) if os.environ.get(var) else identity.load().state_dir / facts.value("locations", "mvv-state", "path")
+    return Path(os.environ[var]) if os.environ.get(var) else identity.load().state_dir / places.relpath("mvv-state")
 
 
 def mvv_record_path(file_id: str) -> Path:

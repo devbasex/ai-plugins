@@ -22,9 +22,8 @@ from jsonschema.exceptions import SchemaError, ValidationError
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
-from ndf.identity import ROOT
+from ndf.place_paths import CONTRACTS_DIR as DEFAULT_DIR
 
-DEFAULT_DIR = ROOT / "contracts"
 SCHEMAS = "schemas"
 # 分けた表のディレクトリで、この文字で始まるファイルは項目でなく表そのものの値（`_meta.json` など）
 META_PREFIX = "_"

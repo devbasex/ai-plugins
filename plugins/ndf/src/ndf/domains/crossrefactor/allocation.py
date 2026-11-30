@@ -16,7 +16,7 @@ from typing import Any, Optional
 
 from ndf import identity
 from ndf.adapters import git
-from ndf.contracts import facts
+from ndf.core import places
 from ndf.domains.crossrefactor import allocation_decide, allocation_history_decide
 
 DEFAULTS_PATH = identity.ROOT / "skills" / "cross-refactoring" / "data" / "allocation-defaults.json"
@@ -44,8 +44,7 @@ def _object(path: Path) -> dict[str, Any]:
 
 
 def _declared(root: Path) -> Optional[dict[str, Any]]:
-    location = facts.value("ndf-files", "estimate", "location")
-    path = root / facts.value("locations", location, "path") / facts.value("ndf-files", "estimate", "path")
+    path = root / places.file_relpath("estimate")
     return _object(path) if path.is_file() else None
 
 

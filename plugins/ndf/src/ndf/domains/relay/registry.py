@@ -23,7 +23,8 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Optional
 
 from ndf import identity
-from ndf.contracts import facts, limits
+from ndf.contracts import limits
+from ndf.core import places
 from ndf.domains.relay import hub_decide, signals
 
 NAME_RE = signals.NAME_RE
@@ -45,7 +46,7 @@ class RegistryError(ValueError):
 
 
 def wrappers_dir(state_dir: Path) -> Path:
-    return state_dir / facts.value("locations", "relay-wrappers", "path")
+    return state_dir / places.relpath("relay-wrappers")
 
 
 def wrapper_dir(state_dir: Path, name: str) -> Path:

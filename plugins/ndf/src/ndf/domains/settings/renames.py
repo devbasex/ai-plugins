@@ -21,7 +21,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf import contracts
-from ndf.contracts import facts, settings_renames
+from ndf.contracts import settings_renames
+from ndf.core import places
 
 # 配列のすべての要素を指す参照トークン
 EVERY = "*"
@@ -48,9 +49,8 @@ class LegacyKey:
 
 
 def relpath(file: str) -> str:
-    """設定ファイルの根からの相対パス（表 ndf-files の location から表 locations の path を引き、ndf-files の path を継ぐ）。"""
-    location = facts.value("ndf-files", file, "location")
-    return f"{facts.value('locations', location, 'path')}/{facts.value('ndf-files', file, 'path')}"
+    """設定ファイルの根からの相対パス（`places.file_relpath`）。"""
+    return places.file_relpath(file)
 
 
 def load() -> tuple[Rename, ...]:
