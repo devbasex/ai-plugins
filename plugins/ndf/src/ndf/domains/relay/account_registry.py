@@ -30,6 +30,7 @@ from filelock import FileLock, Timeout
 from ndf import identity
 from ndf.adapters import training, training_cache
 from ndf.contracts import facts, limits
+from ndf.contracts.provider_flag import provider_on
 from ndf.domains.relay import signals
 
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
@@ -55,9 +56,6 @@ SYNC_TMP_FORMAT = "{path}.ndf-sync.{round}.tmp"  # 同期の一時ファイル�
 REMOVING_DIR = ".removing"  # 外した登録の残りを消し終えるまで置く（`unregister`）
 # 提供元の選択の変数（子の環境の表の provider の行。親の環境から外す・実効の設定の確かめ・従量の接続の検証が同じ分類を使う）
 PROVIDER_ENV = facts.ids("env", provider=True)
-# 提供元の選択の値の読み方（Claude Code の真偽の解釈と同じ。大文字小文字を問わない）
-_PROVIDER_TRUE = ("1", "true", "yes", "on")
-_PROVIDER_FALSE = ("", "0", "false", "no", "off")
 # 従量の接続で比べる変数の組（提供元の選択のほか）。環境変数の表の列 `keeper` の値で、組に入る変数と秘密かどうか（列 `secret`）は
 # 表の 1 か所が持つ（#4304 の決定 14。見守りプロセスも同じ列を読む）。下の定数の並びは表の並びになる
 _AUTH_KEEPER = ("auth", "auth-any")
@@ -155,21 +153,6 @@ def store_dir(environ: Mapping[str, str]) -> Path:
     if forced:
         return Path(forced)
     return shared_config_dir(environ) / identity.FINAL_NAME / "accounts"
-
-
-def provider_on(value: Optional[str]) -> Optional[bool]:
-    """提供元の選択の変数の値の真偽（Claude Code の解釈と同じ）。`1`・`true`・`yes`・`on` は真、無い・空・`0`・`false`・`no`・`off` は偽。
-
-    大文字小文字と前後の空白を問わない。それ以外の値は解けないので None（提供元を 1 つに選べない設定として呼び手が外す）。
-    """
-    if value is None:
-        return False
-    v = value.strip().lower()
-    if v in _PROVIDER_TRUE:
-        return True
-    if v in _PROVIDER_FALSE:
-        return False
-    return None
 
 
 def metered_kind(env: Mapping[str, str]) -> Optional[str]:
