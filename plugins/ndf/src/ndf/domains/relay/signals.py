@@ -307,6 +307,13 @@ class _Unchecked:
 UNCHECKED = _Unchecked()
 
 
+def question_source(tool_input: Any) -> Optional[str]:
+    """AskUserQuestion の入力が運ぶ質問の区分（`metadata.source`）。文字列で無ければ None。"""
+    metadata = tool_input.get("metadata") if isinstance(tool_input, dict) else None
+    source = metadata.get("source") if isinstance(metadata, dict) else None
+    return source if isinstance(source, str) else None
+
+
 def write_question(
     path: Path, session_id: str, payload: Mapping[str, Any], wait: float, launch: Union[str, None, _Unchecked] = UNCHECKED
 ) -> bool:
@@ -327,9 +334,8 @@ def write_question(
         "cwd": payload.get("cwd"),
         "at": now_iso(),
     }
-    metadata = tool_input.get("metadata") if isinstance(tool_input, dict) else None
-    source = metadata.get("source") if isinstance(metadata, dict) else None
-    if isinstance(source, str):
+    source = question_source(tool_input)
+    if source is not None:
         data["source"] = source
     if isinstance(launch, _Unchecked):
         return write_json(path, data, wait)

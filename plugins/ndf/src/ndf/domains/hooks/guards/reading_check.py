@@ -27,6 +27,7 @@ from ndf.domains.hooks import budget, tables
 from ndf.domains.hooks.strict import _git_dir, _remote_slug, _repo_root
 from ndf.domains.hooks.verdict import Verdict, deny, passing
 from ndf.domains.records import reading_decide as rd
+from ndf.domains.relay.signals import question_source
 
 # 締め切りの時計（`svc.deadline` と同じ基準）。テストで差し替える
 monotonic = time.monotonic
@@ -55,7 +56,7 @@ GATE_REASON = (
 
 
 def check(ctx, svc) -> Verdict:
-    kind = _kind(ctx.tool_input.get("metadata"))
+    kind = _kind(question_source(ctx.tool_input))
     if kind is None or ctx.env.get("NDF_FACTORY_RUN"):
         return passing()
     root = _repo_root(Path(ctx.cwd))
@@ -79,10 +80,9 @@ def denial(kind: str, words: Sequence[str]) -> str:
     return template.format(kind=dict(_KINDS)[kind], words="・".join(words), why="。".join(_REASONS[w] for w in words))
 
 
-def _kind(metadata: Any) -> Optional[str]:
+def _kind(source: Optional[str]) -> Optional[str]:
     """質問の区分（`ndf-gate:` か `ndf-ask:`）。区分の無い質問は None。"""
-    source = metadata.get("source") if isinstance(metadata, dict) else None
-    return next((k for k, _ in _KINDS if isinstance(source, str) and source.startswith(k)), None)
+    return next((k for k, _ in _KINDS if source is not None and source.startswith(k)), None)
 
 
 def _checks_path(env: Mapping[str, str], state_dir: Path) -> Path:

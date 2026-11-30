@@ -336,7 +336,7 @@ def _evidence_argv(a: argparse.Namespace, request: lane.Request, found: tuple[st
         if a.gate or merge_approval.seen_argv(a):
             raise model.Refused(
                 f"リクエスト {a.request} は承認ゲートの質問と確かめられず、承認ゲートの回答を記録できない。"
-                f"ndf lanes answer を --result {RETURNED} で打って、レーンに区分を付けて問い直させる"
+                f"ndf lanes answer を --result {RETURNED} で打って、レーンに区分を付けて質問し直させる"
             )
         return None
     if found is None:
