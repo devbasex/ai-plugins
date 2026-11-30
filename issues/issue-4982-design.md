@@ -31,7 +31,7 @@
 
 何が起きたか・目的・受け入れ条件は要求仕様（[issue-4982-requirements.md](./issue-4982-requirements.md)。まとめの課題は #4982 https://github.com/devbasex/ai-plugins/issues/4982 ）にある。この文書の「受け入れ条件 N」はその番号である。パスは `plugins/ndf/` からの相対で書く。コードの識別子の `seat`・`Seat` は、数え方の状態を指す。
 
-**#4091 と #4085 を 1 本にまとめたのは、#4085 の 3 点が、#4091 が作る待機中のラインの終了と起動し直しの同じ不足が原因だったためである。** #4050 の詳細設計の旧版は、数え方の状態を事象の番号の大小の組み合わせ（終了を記録した番号と起動し直した番号の比べなど）で表し、操作ごとに別の条件で読み直していた。組み合わせの抜けが、操作ごとに別の穴になった。状態そのものを 1 つの値で持てば、この種の穴は生まれない。同じ原因の #4088（ https://github.com/devbasex/ai-plugins/issues/4088 ）の 1・2 点も、受け入れ条件 5・6 として満たす。#4088 は 3〜7 点が別に残るので、このスプリントでは閉じない。
+**#4091 と #4085 の要求と設計を #4982 の 1 本にまとめたのは、#4085 の 3 点が、#4091 が作る待機中のラインの終了と起動し直しの同じ不足が原因だったためである。** #4050 の詳細設計の旧版は、数え方の状態を事象の番号の大小の組み合わせ（終了を記録した番号と起動し直した番号の比べなど）で表し、操作ごとに別の条件で読み直していた。組み合わせの抜けが、操作ごとに別の穴になった。状態そのものを 1 つの値で持てば、この種の穴は生まれない。同じ原因の #4088（ https://github.com/devbasex/ai-plugins/issues/4088 ）の 1・2 点も、受け入れ条件 5・6 として満たす。#4088 は 3〜7 点が別に残るので、このスプリントでは閉じない。
 
 2026-11-30 に main の `1dda49771` で確かめた。#4050 は 11.0.59 で実装された（確定仕様 [ndf-parallel-plan-phases-and-idle-list.md](../docs/specifications/ndf-parallel-plan-phases-and-idle-list.md)）。待機中のラインは同時実行数に数えられたまま動き、終了して同時実行数から外す仕組みは無い。
 
@@ -634,14 +634,14 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4982 | 実装する | — | `plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/contracts/limits/relay.lanes-ask-gate.json`（新設）、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/gate/release.py`、`plugins/ndf/src/ndf/progress/run_view.py`、`plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`docs/specifications/ndf-parallel-machine-plan-limit.md`、`docs/specifications/ndf-parallel-plan-phases-and-idle-list.md`、`docs/specifications/ndf-parallel-resume-lost-lanes.md`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_lane_begin_locked.py`、`plugins/ndf/tests/progress/test_lane_machine.py`、`plugins/ndf/tests/progress/test_lane_liveness.py`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_run_recovery.py`、`plugins/ndf/tests/progress/test_run_hold.py`、`plugins/ndf/tests/progress/test_plan_run_seat.py`（新設）、`issues/issue-4982-design-detail.md`、`issues/issue-4982-4085-4091-plan.md` |
+| #4982 | 実装する | — | `plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/contracts/limits/relay.lanes-ask-gate.json`（新設）、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/gate/release.py`、`plugins/ndf/src/ndf/progress/run_view.py`、`plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`docs/specifications/ndf-parallel-machine-plan-limit.md`、`docs/specifications/ndf-parallel-plan-phases-and-idle-list.md`、`docs/specifications/ndf-parallel-resume-lost-lanes.md`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_lane_begin_locked.py`、`plugins/ndf/tests/progress/test_lane_machine.py`、`plugins/ndf/tests/progress/test_lane_liveness.py`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_run_recovery.py`、`plugins/ndf/tests/progress/test_run_hold.py`、`plugins/ndf/tests/progress/test_plan_run_seat.py`（新設）、`issues/issue-4982-design-detail.md`、`issues/issue-4982-plan.md` |
 | #4091 | マージする | #4982 | （本体。受け入れ条件 1〜7） |
 | #4085 | マージする | #4982 | （受け入れ条件 8〜10。1 点目は決定 1、2 点目は決定 5、3 点目は決定 2） |
 | #4088 | マージする | #4982 | （1・2 点目だけ。受け入れ条件 5・6。決定 4・3。3〜7 点目は #4088 に残る） |
 
 表の「マージする」は PR のマージではなく、まとめの課題 #4982 の要求と設計にまとめて実装することを指す。#4103 はこの表に載せない（保留中の別の設計。決定 8）。
 
-実装の順とタスクの分け方は、実装計画 [issue-4982-4085-4091-plan.md](./issue-4982-4085-4091-plan.md)（単位のファイルを含む）にある。
+実装の順とタスクの分け方は、実装計画 [issue-4982-plan.md](./issue-4982-plan.md)（単位のファイルを含む）にある。
 
 ## 未確認のまま残ること
 

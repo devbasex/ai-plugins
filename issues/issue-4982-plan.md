@@ -1,8 +1,10 @@
 # #4982: 待機中のレーンを終了して後で起動し直す
 
+受け入れ条件のハッシュ値: #4982=309e8d14ca74
+
 ## 関連リンク
 
-- 要求仕様: [issue-4982-requirements.md](./issue-4982-requirements.md)（まとめの課題 #4982 https://github.com/devbasex/ai-plugins/issues/4982 ）。受け入れ条件は `<課題>:<番号>` で指す。`4091:1`〜`4091:7` は要求仕様書の条件 1〜7、`4085:1`〜`4085:3` は条件 8〜10 である（工程の記録の課題が #4085・#4091 のため、この形で書く）
+- 要求仕様: [issue-4982-requirements.md](./issue-4982-requirements.md)（まとめの課題 #4982 https://github.com/devbasex/ai-plugins/issues/4982 ）。受け入れ条件は `4982:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
 - 設計書: [issue-4982-design.md](./issue-4982-design.md)。詳細設計書は [issue-4982-design-detail.md](./issue-4982-design-detail.md)。関数の仕様・処理の順・単体テストの観点は詳細設計書にある
 - モード: `standard`（`ndf lanes status` の結果と、マシン全体の同時実行数の数え方を変えるため）
 
@@ -49,49 +51,49 @@
 ### Task 2: 同時実行数に数えるかの状態と規則
 - **対象ファイル:** `contracts/workflow/progress.json`・`src/ndf/progress/lane/types.py`・`src/ndf/progress/lane/fold.py`・`src/ndf/progress/lane/machine.py`・`tests/progress/test_lane.py`・`tests/progress/test_lane_machine.py`
 - **変更内容:** `Seat`・状態の定数・`SEAT_MOVES`・事象 `row_seat` と畳み込み・`LaneRow.counted`・`LaneRow.regated`・`LaneRow.stalled`（稼働中のラインだけ、回答と最後の `row_seat` の遅い方から数える）。`lanes_of` が `counted` で数える（決定 1）
-- **満たす受け入れ条件:** 4085:1
+- **満たす受け入れ条件:** 4982:8
 - **進め方:** 失敗するテスト（停止済みだけを数えない・終了処理中と再起動中はラッパーが一覧に無くても数える・`row_seat` の無いラインは稼働中）→ 通す最小実装 → 整理
 
 ### Task 3: 終了する理由を決め、照合して遷移を書き、終了処理中・停止済みのラインは実装に入らない
 - **対象ファイル:** `src/ndf/progress/lane/types.py`・`src/ndf/progress/lane/rules.py`・`src/ndf/progress/lane/__init__.py`・`src/ndf/progress/plan/__init__.py`・`src/ndf/progress/run_view.py`・`tests/progress/test_lane.py`・`tests/progress/test_lane_begin_locked.py`・`tests/progress/test_run_hold.py`
 - **変更内容:** `GateNow`・`SeatMove`・`gate_request`・`seat_wait`・`move_seat`・`_begin_locked`・`_border_pick`。`QUESTION_KIND`・`RELEASE_KIND` は `lane/types.py` へ移し、`plan/__init__.py` は同じ名前で公開し続ける（決定 2・5）
-- **満たす受け入れ条件:** 4091:4（終了する理由の側）
+- **満たす受け入れ条件:** 4982:4（終了する理由の側）
 - **進め方:** 失敗するテスト（前の質問の回答だけがあり次の質問を待つラインは `gate:<次の質問>`・表に無い遷移と番号の違う操作は書かない・終了処理中と停止済みは `row_entered` を書かない）→ 通す最小実装 → 整理
 
 ### Task 4: 数え方の状態で生死と再開の指示を分類し、状態を表示する
 - **対象ファイル:** `src/ndf/progress/lane/liveness.py`・`src/ndf/progress/plan/run.py`・`src/ndf/progress/plan/__init__.py`・`docs/contracts/commands.md`・`tests/progress/test_lane_liveness.py`・`tests/progress/test_plan.py`
 - **変更内容:** `gate_question`・`judge`・`judge_lanes`・`classify`（`Materials.vacated`）・`_work_of`・`_row_item` の `seat`・`wait_released`（`run._released` を移す）・`machine_waits`
-- **満たす受け入れ条件:** 無し（4091:1 の「停滞の通知を出さない」はこの分類の上で Task 8 が満たす）
+- **満たす受け入れ条件:** 無し（4982:1 の「停滞の通知を出さない」はこの分類の上で Task 8 が満たす）
 - **進め方:** 失敗するテスト（状態ごとの生死の種類・停止済みのラインの再開の指示は、中止でも next 待ちでもなければ `done`・`ndf lanes status` の `seat`・上限が埋まると回答が記録された停止済みのラインは `RESUMING` で `machine_wait` が載る・`regated` のラインはラッパーが無ければ `ended`）→ 通す最小実装 → 整理
 
 ### Task 5: 承認の回答とリクエストに質問の id を載せる
 - **対象ファイル:** `src/ndf/domains/relay/signals.py`・`src/ndf/progress/plan/cli.py`・`src/ndf/progress/plan/__init__.py`・`src/ndf/progress/lane/__init__.py`・`src/ndf/progress/gate/release.py`・`src/ndf/progress/lane/launch.py`・`contracts/limits/relay.lanes-ask-gate.json`・`docs/contracts/commands.md`・`tests/domains/relay/test_relay_wrapper_question.py`・`tests/progress/test_plan.py`・`tests/progress/test_manual_gate.py`
 - **変更内容:** `write_question` の `source`・`_read_gate`・`ndf lanes question` と `ask_request` の `gate`・`ndf lanes answered --gate` と `record_answer`・`_record_and_send` の `gate`（決定 5）。`_read_gate` の `ndf progress wait` には時間切れ `relay.lanes-ask-gate`（20 秒）を付ける。所要を測って PR に書く
-- **満たす受け入れ条件:** 4085:2・4091:4
+- **満たす受け入れ条件:** 4982:9・4982:4
 - **進め方:** 失敗するテスト（承認ゲートの質問だけがリクエストに `gate` を持つ・`--gate` が事象に載り、省けば今と同じ・外のオーガナイザーのファイルの項目は変わらない・時間切れでも `gate` なしのリクエストが開く）→ 通す最小実装 → 整理
 
 ### Task 6: 停止済みのラインを、上限の判定を通して起動し直す
 - **対象ファイル:** `src/ndf/progress/plan/run.py`・`src/ndf/progress/plan/run_decide.py`・`tests/progress/test_plan_run_seat.py`
 - **変更内容:** `Launch.seat`・`Snapshot` の `seats`・`vacates`・`settles` と `with_seats`・`_seated`・`launch_lane` の分岐・`_reseat`・`_confirm_seat`・`_same_trial`・`_rebuilt`・`_rank`（停止済みのラインの操作を新しいラインの開始より先に実行する）・`stale` を失敗に数えない（決定 3・4・10）。終了する操作はまだ無いので、停止済みのラインはテストが記録して作る
-- **満たす受け入れ条件:** 4091:2・4091:3（起動し直しの側）・4091:5・4091:6
+- **満たす受け入れ条件:** 4982:2・4982:3（起動し直しの側）・4982:5・4982:6
 - **進め方:** 失敗するテスト（上限 1 で待ち、空いたら 1 回だけ起動・T4 の後と T5 の後で止めて再実行しても起動は合わせて 1 回・リクエストを閉じた後の起動の失敗は停止済みへ戻る・`next` の前に conductor が落ちる）→ 通す最小実装 → 整理
 
 ### Task 7: 起動の中断で残った再起動中のラインを、確かめの操作で決める
 - **対象ファイル:** `src/ndf/progress/plan/run.py`・`src/ndf/progress/plan/run_decide.py`・`tests/progress/test_plan_run_seat.py`・`tests/progress/test_plan_run_recovery.py`
 - **変更内容:** `Settle`・`settle_seat`・`_seat_items` の `settles`・`_candidates` の順 1。途中の耐久ワークフローを回復しても操作の順が変わらないことを確かめる（`durable.FORMAT` は上げない）
-- **満たす受け入れ条件:** 4091:3
+- **満たす受け入れ条件:** 4982:3
 - **進め方:** 失敗するテスト（一覧で動いていれば稼働中、いなければ停止済み・読めなければ書かない・`seats` の無いスナップショットは今と同じ操作の列）→ 通す最小実装 → 整理
 
 ### Task 8: 待機中のラインのラッパーを止めて同時実行数から外す
 - **対象ファイル:** `src/ndf/progress/plan/run.py`・`src/ndf/progress/plan/run_decide.py`・`tests/progress/test_plan_run_seat.py`・`tests/progress/test_plan_run.py`
 - **変更内容:** `Vacate`・`vacate_lane`・`_seat_items` の `vacates`・`snapshot_of` の `ndf progress wait` の結果の受け渡し・`_after_launch`／`_fail` の `Vacate` の扱い・出し直しの起動（`_regates`・`with_regates`・`Launch.regate`・`_continued` の `regate:`・`regated` で `ended` のラインの回数の上限つきの再実行と、その間の通知の抑制）（決定 2・6・11）。観測の結果に質問の id が載ることを、承認ゲートで終了するテストで確かめる（設計書の「未確認のまま残ること」）
-- **満たす受け入れ条件:** 4085:3・4091:1・4091:2・4091:3
+- **満たす受け入れ条件:** 4982:10・4982:1・4982:2・4982:3
 - **進め方:** 失敗するテスト（T1 の後・停止の後で止めて再実行する・`registered: true, running: false` は動いていない・停止の失敗が回数の上限に達すると `halt_failed` を 1 回・上限 1 で A を終了して B が起動し直し C は待つ・承認の質問が回答の無いまま差し戻されると 1 回だけ起動し直し、回答があれば起動しない・起動し直した conductor のラッパーが無くなると上限の回数まで再実行し、回数の上限に達したら `ended` を知らせる・設計書の「落ちた場所ごとの続き方」の 9 行がそろう）→ 通す最小実装 → 整理
 
 ### Task 9: 手順書と確定仕様を数え方の状態に合わせる
 - **対象ファイル:** `skills/development-workflow/references/parallel.md`・`skills/development-workflow/references/parallel-checks.md`・`docs/specifications/ndf-parallel-machine-plan-limit.md`（根）・`docs/specifications/ndf-parallel-plan-phases-and-idle-list.md`（根）・`docs/specifications/ndf-parallel-resume-lost-lanes.md`（根）
 - **変更内容:** 詳細設計書の「手順書と契約」の表と、設計書の「確定仕様の書き換え」の表のとおり。起動の途中の確かめ（#4103 https://github.com/devbasex/ai-plugins/issues/4103 ）は書かない
-- **満たす受け入れ条件:** 4091:7
+- **満たす受け入れ条件:** 4982:7
 - **進め方:** テスト駆動を適用しない（文書で、`.md` の文言を照合するテストは書かない方針のため）。`machine.py`・`liveness.py`・`plan/run.py` と読み合わせる
 
 ## レビューの単位
@@ -100,14 +102,14 @@
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 数え方の状態 | Task 1・2 | 4085:1 | 380 | 1 | 無し | 1 |  |
-| 終了する理由と状態遷移 | Task 3 | 4091:4 | 400 | 2 | 数え方の状態（seat_wait・move_seat が LaneRow.seat と SEAT_MOVES を読む） | 2 |  |
+| 数え方の状態 | Task 1・2 | 4982:8 | 380 | 1 | 無し | 1 |  |
+| 終了する理由と状態遷移 | Task 3 | 4982:4 | 400 | 2 | 数え方の状態（seat_wait・move_seat が LaneRow.seat と SEAT_MOVES を読む） | 2 |  |
 | 生死と指示の分類 | Task 4 | 無し | 250 | 3 | 終了する理由と状態遷移（同じ plan/__init__.py を触り、この単位が lane/types.py へ移した定数を前提に変更する） | 3 |  |
-| 質問の id の記録 | Task 5 | 4085:2・4091:4 | 300 | 4 | 生死と指示の分類（_read_gate が gate_question を呼び、同じ plan/__init__.py・commands.md を触る） | 4 |  |
-| 停止済みレーンの起動し直し | Task 6 | 4091:2・4091:3・4091:5・4091:6 | 500 | 4 | 生死と指示の分類（起動の操作が move_seat と再起動中の生死の判定を使い、同じ run.py を触る） | 5 |  |
-| 起動し直しの結果の確認 | Task 7 | 4091:3 | 250 | 5 | 停止済みレーンの起動し直し（確かめの操作が起動し直しの _confirm_seat とスナップショットの並びを使う） | 6 |  |
-| 待機中のレーンの終了 | Task 8 | 4085:3・4091:1・4091:2・4091:3 | 500 | 6 | 起動し直しの結果の確認（ラッパーを終了したラインを起動し直す経路と確かめの操作が先に無いと、終了処理中・停止済みのラインが残る）、質問の id の記録（承認ゲートで終了する条件が、リクエストと回答の質問の id を読む） | 7 |  |
-| 手順書と確定仕様 | Task 9 | 4091:7 | 200 | 7 | 待機中のレーンの終了（文書が実装した状態・数え方・生死の判定を書く） | 8 |  |
+| 質問の id の記録 | Task 5 | 4982:4・4982:9 | 300 | 4 | 生死と指示の分類（_read_gate が gate_question を呼び、同じ plan/__init__.py・commands.md を触る） | 4 |  |
+| 停止済みレーンの起動し直し | Task 6 | 4982:2・4982:3・4982:5・4982:6 | 500 | 4 | 生死と指示の分類（起動の操作が move_seat と再起動中の生死の判定を使い、同じ run.py を触る） | 5 |  |
+| 起動し直しの結果の確認 | Task 7 | 4982:3 | 250 | 5 | 停止済みレーンの起動し直し（確かめの操作が起動し直しの _confirm_seat とスナップショットの並びを使う） | 6 |  |
+| 待機中のレーンの終了 | Task 8 | 4982:1・4982:2・4982:3・4982:10 | 500 | 6 | 起動し直しの結果の確認（ラッパーを終了したラインを起動し直す経路と確かめの操作が先に無いと、終了処理中・停止済みのラインが残る）、質問の id の記録（承認ゲートで終了する条件が、リクエストと回答の質問の id を読む） | 7 |  |
+| 手順書と確定仕様 | Task 9 | 4982:7 | 200 | 7 | 待機中のレーンの終了（文書が実装した状態・数え方・生死の判定を書く） | 8 |  |
 
 ## 並列と直列
 
@@ -142,5 +144,5 @@
 
 ## 完了の定義
 
-- [ ] 受け入れ条件 4091:1〜7・4085:1〜3 をすべて満たし、条件ごとに検証手段と結果が対応している
+- [ ] 受け入れ条件 4982:1〜10 をすべて満たし、条件ごとに検証手段と結果が対応している
 - [ ] `standard` の検証の段階（`quality-gates`）を通している
