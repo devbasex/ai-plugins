@@ -255,7 +255,7 @@ Git の起動は、有無の確かめ・`git fetch`・`git log`・ツリーの�
 | `show` | `--issue` を繰り返せる。要求仕様書ごとに、読むコマンドと同じ要素と、Issue と実行ごとの区分・手段（`checks`）を返す。数えない行は理由を付けて別に挙げる。`--run` なら本文の表を、`--release` なら対応の記録のコピーを読む |
 | `check` | `--run` が必須。Issue ごとに要求仕様書の条件と記録を照らし、記録の無い条件を `gaps` に載せる。`--criteria <Issue>:<条件の番号>` はその Issue の条件だけを照らし（同じ Issue の指定は和集合）、その Issue の `--criteria-digest` が要る |
 | `new-run` | 手の作業の実行の印を無作為に発行する。打つたびに違う値を返す |
-| `prune` | 閉じた Issue の確認の表を整理する（「閉じるときの表の整理」） |
+| `prune` | 閉じた Issue の確認の表を整理する（[ndf-requirements-doc-as-source-release-and-close.md](ndf-requirements-doc-as-source-release-and-close.md) の「閉じるときの表の整理」） |
 
 実行の印は作業の始め方で決まる。作業ごとに必ず別の値になるようにし、共通の既定値は持たない。コマンドは本文の今の状態から実行の印を推し量らない。
 
@@ -370,142 +370,9 @@ Refs #7
 
 止まったときは担当が内容を読み、今の内容でよければ `ndf progress finish` で記録し直す。ステートマシンを使わない作業は照合する記録が無いので、`worktree` の手順でメインディレクトリの変更を移す。worktree を使わない変更では、要求仕様書をそのまま置いてその変更のコミットに含める。
 
-### リリースの対応の記録
+### リリースから閉じるまで
 
-何を配布し、どの実行で何を確かめたかは、リリースした時点でリリース記録のコメントの `acceptance` に固定する。リリース後テストはこの記録だけを読み、PR の本文と Issue の確認の表を読み直さない。どちらもマージの後に書き換えられるためである。
-
-```json
-"acceptance": {
-  "commit": "<配布コミット>",
-  "release_pr": 30,
-  "release_head": "<リリースの PR の head>",
-  "runs": [{
-    "pr": 21, "head": "<マージした時点の head>", "base": "<マージコミットの第 1 親>", "merged_at": "<時刻>",
-    "issues": [7, 9], "run": "5d1c9e0a44b7", "mode": "standard",
-    "tables": [{"requirements": "issues/issue-7-requirements.md",
-                "rows": [{"criterion": "3f9a0c1b7d2e", "kind": "マージ前", "means": "test_requirements_docs"}]}]
-  }],
-  "targets": [{"issue": 7, "target": "c41d0a97e2b5"}, {"issue": 9, "target": "0f6b2d8a13ce"}]
-}
-```
-
-| 要素 | 形 |
-| --- | --- |
-| `commit` | 本番へ入れたコミット。`strict` の squash でリリースの PR が未マージのまま閉じる場合も含み、リリースブランチで足した直しも入っている |
-| `release_pr`・`release_head` | 本番へ入れた PR とその head。リリースの PR を作らない形では省く |
-| `runs` | 配布に含めた PR ごとに 1 件。スプリント PR の実行の行をコピーする。行が無い PR は `Refs` と closing keywords の Issue を `issues` にし、`run` と `mode` を空、`tables` を空の配列にする |
-| `head`・`base`・`merged_at` | 書いた時点の値を固定する。`release_pr` と同じ PR が `strict` の squash で未マージなら、`base` を配布コミットの第 1 親、`merged_at` を空にし、読む側は最も新しくマージしたものとして扱う。ほかの PR がマージ済みでなければ何も書かずに `precondition` で止まる |
-| `tables` | 実行の行の `確認の表` ごとに、その Issue の本文から、その実行の印と要求仕様書のパスの表をコピーする |
-| 要求仕様書の本文 | 持たない。固定したコミットから同じ結果に決まるためである |
-| `targets` | Issue ごとの確認対象のハッシュ値（下の「確認対象のハッシュ値」） |
-
-| リリースの形 | 書くコマンド |
-| --- | --- |
-| workflow でリリースする | `ndf release-steps record` がリリース記録の JSON に `acceptance` を入れる |
-| バージョン番号を持たないリポジトリ | `ndf release-steps record --version <値> --environment <届け先>` が最初の届け先の記録に入れる |
-| それ以外（`## リリース記録` を手で置く） | 続けて `ndf release-steps record-acceptance --pr <記録の PR> --version <値> --commit <配布コミット> [--release-pr <番号>] --included <PR>... [--unit <単位>]` を打つ |
-
-- **対応の記録は記録の PR の 1 か所にだけ置く。** workflow とバージョン番号を持たないリポジトリでは `included` のうち番号が最も小さい PR、それ以外は担当がリリース記録を置いた PR である
-- **一度確定した対応の記録は作り直さない。** 記録の PR に同じ値と単位の有効な `acceptance` があれば、残りのリリース記録だけを書く。`record` が途中の PR で失敗して打ち直す場合も、2 つ目以降の届け先と届け先の一覧の訂正（`--correct-targets`）でも、`acceptance` は 1 回目のまま残る
-- `acceptance` の無い旧い記録には、`record-acceptance` が元の記録を指すコメントを 1 回だけ追記する
-- 記録に誤りがあれば `record-acceptance --reason <理由>` が訂正のコメントを追記し、読む側は最も新しい訂正を使う。元のコメントは残す
-- 読む側は信用する書き手が投稿した `acceptance` だけを読み、投稿の後に編集されたコメントは読まずに `precondition` で止まる。並行した 2 つの `record` が両方とも書いた場合は、訂正が無ければ最初の投稿を使う
-- リリースの単位が 2 つ以上のときは単位ごとに 1 件を持ち、`runs` はその単位の `included` の PR だけから作る。単位が複数なのに `--unit` が無ければ `precondition` で止まる
-- `runs` の `issues` を PR の本文から取る場合は、信用する書き手の本文だけを使う。権限の無い人の PR の本文で、テストと閉じる対象の Issue を選ばせないためである
-
-### 確認対象のハッシュ値
-
-**テストの合否は、確かめた時点の対応の記録に結ぶ。** 訂正で配布の内容や確認する対象が変わった後に、古い合格で Issue を閉じないためである。値は Issue ごとに持ち、その Issue のテストで実際に読む内容が変わったときだけ変える。書くコマンドが決めて `targets` に入れ、読む側は計算し直さない。
-
-| 書く場面 | 決め方 |
-| --- | --- |
-| 最初の対応の記録 | `commit`、Issue の番号、その Issue に選ぶ実行（マージが最も新しい実行）の `pr`・`head`・`run`・`mode`・`tables` の SHA-256 の先頭 12 桁 |
-| 訂正 | 訂正の前と後で、Issue ごとに読み出し結果（上の値と、`--release` で読む要求仕様書のパスと内容）を比べる。同じなら前の値を引き継ぎ、違うか Issue が足されたら、前の値と訂正後の読み出し結果をつないだものの SHA-256 にする |
-
-訂正を取り消して元の内容に戻しても、前の値には戻らない。別の PR の `base` や `merged_at` の訂正は、選ぶ要求仕様書か確認の表が変わらない限り値を変えない。JSON にするときはキーを名前順に並べて空白を入れず（UTF-8）、`tables` は要求仕様書のパス、`rows` は条件のハッシュ値の順に並べる。
-
-| 段階 | すること |
-| --- | --- |
-| `ndf release-steps records` | 対応の記録があれば、対象の Issue を `runs` の `issues` の和にして `outputs.issues` で、Issue ごとの値と最初の記録から変わったか足されたかを `outputs.acceptance_targets` で返す。`--issues` を渡しても記録の一覧を使い、`--bodies` を渡しても PR の本文と権限を読まない（`bodies` は `null`）。`to_test` は常に返す。対応の記録が無ければ `outputs.issues` のキーを持たない |
-| `acceptance show --release` | 保存した `records` の出力を `--records` で受け、自分が読んだ記録の Issue の集合と値を比べる。違えば `precondition` で止まり、担当は `records` から打ち直す |
-| `verification-record` | 同じ出力を `--records` で受け、テストの記録の行の `target` に値を書く。対応の記録がある値で `--records` が無ければ `precondition` |
-| `to_test`・`close-check` | 値が今と同じ行だけを数える |
-
-### 閉じる判定（`close-check`）
-
-対応の記録がある値では、`close-check` は Issue ごとに次の順で当てはめる。バージョン番号を持たないリポジトリでは届け先ごとに当てはめる。
-
-| Issue の状態 | 扱い |
-| --- | --- |
-| 数える行がある | 次の表の求め方で合否を出す |
-| 数える行が無く、値の違う行か値の無い行がある | 閉じずに「再検証待ち」を理由にする |
-| 数える行が無く、`--require` が有効で、設定でリリース後テストの条件を外していない | 閉じない |
-| 数える行が無く、訂正で値が変わったか足された Issue で、そのリリースと単位にテストの記録が 1 件以上ある | 今の値の行ができるまで閉じない |
-| ほか | 「その Issue の行が無い」扱い |
-
-| 形 | 合否の求め方 |
-| --- | --- |
-| バージョン番号を持つ | 同じ値・単位の記録のうち、その Issue の数える行を持つ最後の 1 件の行で出す |
-| バージョン番号を持たない | 値が同じすべての行を、届け先と Issue の組ごとに `pair_verdict` でまとめる。`retest_reason` を持つ最後の行より前を捨て、残りに不合格があれば不合格、無くて合格があれば合格、保留だけなら保留 |
-
-対応の記録がある値では、値を持たない行は数えない。どの内容を確かめた行かを特定できないためである。
-
-テストの記録を直接渡す `close-check --verification` は、デプロイを飛ばした実行だけで受け、`--skipped-deploy <ステートマシンの ID>` を必須にする。コマンドはステートマシンを読んでデプロイの工程が飛ばされたことと、対象の Issue がその実行の入力にあることを確かめ、テストの記録の `state_machine` が同じ ID であることも確かめる。前の実行の記録で今回の Issue を閉じないためである。
-
-### 閉じた後の照合し直し（`ndf records close-release`）
-
-`close-check` は保存した `records` の出力だけを見るので、保存した後の訂正を知らない。そこで対応の記録がある値では、閉じる・照合し直す・開き直す・表を整理するを 1 つのコマンドにまとめた。手順書の AI、CLI の利用者、Factory は同じコマンドを打つ。手順書の AI が出力を状態として書き留めて組み立てる形は、呼ぶ側ごとに同じ管理を実装し直すことになり、人が閉じた Issue の開き直しを防げないので採らない。
-
-```text
-ndf records close-release --pr <記録の PR> --version <値> [--unit <単位>] [--release <本番の PR>] --stage <デプロイ|リリース後テスト|振り返り> [--require]
-```
-
-| 順 | すること |
-| --- | --- |
-| 1 | 対応の記録の最新を読み、対象の Issue と確認対象のハッシュ値を得る。対応の記録が無ければ何も書かずに `not_applicable` を返し、`outputs` に `release-steps records --bodies` と同じ形の読み出し結果を載せる。担当はそれで `close-check --records` と `gh issue close` の手順へ進む |
-| 2 | 開いている対象の Issue を閉じる条件の判定にかけ、閉じてよいものを閉じる。状態ファイルにある Issue は、開いていても閉じずに順 5 へ回す（人が開き直した操作を打ち消さない） |
-| 3 | 閉じた直後に、応答の `closed_at` とハッシュ値を状態ファイルに書き足す |
-| 4 | すべて閉じた後に、対応の記録を読み直す |
-| 5 | 状態ファイルにある Issue を、読み直した記録で同じ判定にかける。対象から外れた Issue と閉じてよいとならない Issue は開き直し、「再検証待ち」と報告する。`closed_at` が変わった Issue（後で人が開いて閉じ直した）は触らずに報告する |
-| 6 | 対象の Issue と状態ファイルの Issue のうち、今閉じているものの確認の表を整理する |
-| 7 | 状態ファイルを消す |
-
-閉じる条件は `progress-tracking` の閉じる条件と同じで、設定の `workflow.close` で外した条件は求めない。
-
-| 条件 | 判定 |
-| --- | --- |
-| 1. 本番へのリリース記録がある | リリース記録は本番へ入れたバージョンにだけ書かれるので、開発版にしか届いていなければ閉じない。バージョン番号を持たないリポジトリでは、対象の届け先のすべてに反映の記録があること |
-| 2. リリース後テストの結果 | 不合格があれば閉じない。保留は人が決める。記録そのものを求めるのは `--require` があるか `--stage` が `リリース後テスト` のとき |
-| 3. 最終工程の記録 | `振り返り` は、Issue の本文に `振り返り: <コメントの URL>` の行があり、そのコメントが最後のリリース記録（`released_at`）より後に投稿されていること |
-
-状態ファイルは、どの worktree からも同じ位置になるメインディレクトリの追跡しないディレクトリ `.ndf/closing/`（保存先 `ndf-closing`）に置く。ファイル名は記録の PR・値・単位からコマンドが決める。読み直しか開き直しに失敗すれば状態ファイルを残して `incomplete` を返し、打ち直しが続きを行う。表の整理に失敗しても閉じた Issue は開き直さない。結果の `items` は Issue ごとに `closed`・`already_closed`・`not_closed`・`gate`・`reopened`・`failed` と理由を返す。
-
-### 閉じるときの表の整理
-
-確認の表は Issue を閉じるときに本文から消す。保留の解消と再検証に使う内容は、リリース記録のコピーにあるためである。対応の記録がある値では `close-release` の順 6 が行う。手で打つときは `ndf loop acceptance prune --issue 7 --issue 9 --release <記録の PR> --version <値> [--unit <単位>]` を使う。デプロイを飛ばした実行はリリース記録が無いので `--no-release` を渡し、表をすべてコメントに残してから消す。`--release` と `--no-release` のどちらも無ければ何も変えない。
-
-| 表の状態 | 扱い |
-| --- | --- |
-| 対応の記録のコピーと同じ（行の条件のハッシュ値・区分・手段の集合が同じ） | 本文から消す |
-| コピーが無い、またはコピーと違う（中止した実行など） | 表を Issue のコメントに残してから、本文から消す |
-
-- コメントに残す表には、表の文の SHA-256 の先頭 12 桁を持つ識別子（`<!-- ndf:acceptance-table <値> -->`）を付ける。信用する書き手のコメントに同じ識別子と表があれば、投稿せずに本文の更新から再開する。投稿の後に本文の更新に失敗して打ち直しても、同じ表を重ねて投稿しないためである
-- 退避する表があるときは、コメントに残したことを確かめた後で、本文をロックの中で読み直してから 1 回の PATCH で消す。照会と投稿の間に画面から本文が編集されても、その変更を残すためである。その間に変わった表は消さずに残して報告する
-
-### リリース後テストでの読み出し
-
-リリース後テストは、リリース 1 件につき `ndf loop acceptance show` を 1 回だけ打つ。新方式の Issue のすべてを `--issue`、記録の PR を `--release`、バージョンを `--version`、書き出し先を `--out`、保存した `records` の出力を `--records` で渡す。本文のファイルと確認の区分が同じ結果に返る。区分は対応の記録のコピーから読み、Issue の本文は読まない。
-
-`checks` は Issue ごとに、`runs` のうちその Issue を含みマージが最も新しい実行を 1 つ選び、その実行の行だけを返す（`{"issue": 7, "run": "5d1c9e0a44b7", "pr": 21, "rows": []}`）。そのような実行が無いか実行の印が空の Issue は区分を返さず、担当はすべての条件を確かめる。
-
-**区分が `マージ前` というだけでは合格にしない。** 確かめた後に、別の単位やリリースブランチで対象のコードが変わることがある。実行し直さずに合格にできるのは、次をすべて確かめられる条件だけである。
-
-- 手段のテストかコマンドの成功が、マージした PR の CI か完了判定の記録にあり、対象のコミットが分かる
-- 行の条件のハッシュ値が、配布した要求仕様書の条件の文と合う
-- 証跡の検証の対象範囲に、対象のコミットと配布コミットの差分が無い（`git --literal-pathspecs diff --quiet <対象のコミット> <配布コミット> -- <パス>...`）
-- 差分を見る前に、対象範囲のパスが対象のコミットのツリーにあることを `git cat-file --batch-check` の 1 回で確かめる。`git diff --quiet` はどちらのコミットにも無いパスでも終了コード 0 を返すためである。`git ls-tree` は親子のパスを一緒に渡すと親が出力に現れないので使わない
-
-旧方式の Issue は要求仕様書を読むコマンドに渡さず、担当が手で読む（手順は `requirements-design` の `references/in-progress-work.md`）。
+リリースの対応の記録、確認対象のハッシュ値、閉じる判定（`close-check`）、閉じた後の照合し直し（`ndf records close-release`）、閉じるときの表の整理、リリース後テストでの読み出しは [ndf-requirements-doc-as-source-release-and-close.md](ndf-requirements-doc-as-source-release-and-close.md) にある。
 
 ### まとめ用の Issue
 
@@ -626,3 +493,4 @@ ndf records close-release --pr <記録の PR> --version <値> [--unit <単位>] 
 - 受け入れ条件の番号ごとの合格で閉じて印を付けていた旧い形（印は付けなくなった）: [ndf-sprint-close-acceptance-criteria.md](ndf-sprint-close-acceptance-criteria.md)
 - 要求仕様のコピーを組にしていたドキュメント再構成の旧い形（組にするのは設計書の名前の番号ごとの `issue-<番号>-requirements.md` だけになった）: [ndf-document-rebuild-default-launch.md](ndf-document-rebuild-default-launch.md)
 - リリース記録の形: [ndf-production-release-record.md](ndf-production-release-record.md)
+- リリースから閉じるまで（対応の記録・確認対象のハッシュ値・`close-release`・表の整理）: [ndf-requirements-doc-as-source-release-and-close.md](ndf-requirements-doc-as-source-release-and-close.md)
