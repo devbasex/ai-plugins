@@ -285,6 +285,7 @@ _CODE = re.compile(r"`([^`]+)`")
 RESULTS_HEADING = "## 設計の結果"
 _ISSUE_CELL = re.compile(r"^#(\d+)$")
 MERGE_HANDLING = "マージする"
+FILES_COLUMN = "触るファイル"
 _LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+\.md)(?:#[^)]*)?\)")
 _T = TypeVar("_T")
 
@@ -768,15 +769,15 @@ def design_handlings(text: str) -> dict[int, tuple[str, Optional[int]]]:
     return out
 
 
-def _results_table(text: str) -> Optional[list[list[str]]]:
-    """「設計の結果」の、見出しに「課題」「扱い」があり次の行が区切りの最初の表の行（見出し・区切り・本文）。無ければ None。
+def section_tables(text: str, heading: str) -> list[list[list[str]]]:
+    """見出し `heading` のセクションの表（見出し・区切り・本文の行を列に分けたもの）。見出しの次の行が区切りの表だけ。
 
     表は囲みの外で表の行（`_table_line`。表の行の直後の、先頭の `|` を省いた区切りの行を含む）が続く範囲で、空行・本文の
     行・囲みで切れる。"""
     lines = body_lines(text)
-    span = section_span(lines, RESULTS_HEADING)
+    span = section_span(lines, heading)
     if span is None:
-        return None
+        return []
     tables: list[list[str]] = []
     last = -2
     # 添字は本文の行のもの。囲みの行も数に入るので、囲みを挟んだ 2 つの表はつながらない
@@ -789,11 +790,29 @@ def _results_table(text: str) -> Optional[list[list[str]]]:
         else:
             tables.append([line])
         last = i
-    for table in tables:
-        head = split_row(table[0])
-        if len(table) >= 2 and "課題" in head and "扱い" in head and _is_rule(table[1]):
-            return [split_row(line) for line in table]
-    return None
+    return [[split_row(line) for line in table] for table in tables if len(table) >= 2 and _is_rule(table[1])]
+
+
+def _results_table(text: str) -> Optional[list[list[str]]]:
+    """「設計の結果」の、見出しに「課題」「扱い」がある最初の表の行（見出し・区切り・本文）。無ければ None。"""
+    return next((t for t in section_tables(text, RESULTS_HEADING) if "課題" in t[0] and "扱い" in t[0]), None)
+
+
+def design_cells(text: str) -> dict[int, list[str]]:
+    """「設計の結果」の表の {課題の番号: 触るファイルのセル（行の順）}。表は `design_handlings` と同じもの。"""
+    rows = _results_table(text)
+    if rows is None:
+        return {}
+    head = rows[0]
+    at_issue = head.index("課題")
+    at_files = head.index(FILES_COLUMN) if FILES_COLUMN in head else None
+    out: dict[int, list[str]] = {}
+    for row in rows[2:]:
+        issue = _ISSUE_CELL.match(row[at_issue]) if len(row) > at_issue else None
+        if issue is not None:
+            cell = row[at_files] if at_files is not None and len(row) > at_files else ""
+            out.setdefault(int(issue.group(1)), []).append(cell)
+    return out
 
 
 def merged_files(results: Sequence[DesignResult]) -> tuple[str, ...]:

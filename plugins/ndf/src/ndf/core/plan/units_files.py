@@ -70,6 +70,11 @@ class Tree(NamedTuple):
 
     root: Path
     commit: Optional[str] = None
+    # コミットの読み取りの git に当てる締め切り（`time.monotonic()` の値。`Git.deadline`）
+    deadline: Optional[float] = None
+
+    def _git(self) -> Git:
+        return Git(self.root, deadline=self.deadline)
 
     def listing(self) -> dict[str, Optional[tuple[str, str, str]]]:
         """`issues/` の直下の項目（ファイルのほか、ディレクトリとリンクも含む）。値はコミットなら (モード, 種類, id)、worktree なら None。"""
@@ -128,12 +133,12 @@ class Tree(NamedTuple):
             if kind != "blob":
                 raise UnitsFileError(f"{path}: ディレクトリは読まない")
             ids[path] = oid
-        blobs = dict(zip(ids, Git(self.root).blobs(*ids.values()))) if ids else {}
+        blobs = dict(zip(ids, self._git().blobs(*ids.values()))) if ids else {}
         return {path: blobs[path] if path in blobs else None for path in paths}
 
     def _entries(self, *specs: str) -> dict[str, tuple[str, str, str]]:
         """コミットの `git ls-tree` の {パス: (モード, 種類, id)}。"""
-        out = Git(self.root).run_bytes("ls-tree", "-z", END_OF_OPTIONS, str(self.commit), "--", *specs)
+        out = self._git().run_bytes("ls-tree", "-z", END_OF_OPTIONS, str(self.commit), "--", *specs)
         found: dict[str, tuple[str, str, str]] = {}
         for record in out.decode("utf-8", "replace").split("\0"):
             if record:
@@ -310,12 +315,17 @@ def _collect(
     return Collected(files, skipped, excluded, tuple(n for n in rest if n not in found), handled)
 
 
+def design_paths(names: Sequence[str], issues: Sequence[int]) -> list[str]:
+    """名前の番号の並びに課題のどれかを持つ設計書（`issues/issue-<番号の並び>-design.md`）のパス。"""
+    return [path for path in names if _numbers_in(_DESIGN_PATH, path) & set(issues)]
+
+
 def _design_rows(
     tree: Tree, listing: Mapping[str, Optional[tuple[str, str, str]]], issues: Sequence[int]
 ) -> dict[int, list[tuple[str, Optional[int]]]]:
     """課題ごとの、名前の番号にその課題を持つ設計書の「設計の結果」の（扱い, 統合先）。設計書のパスの順に並ぶ。"""
-    named = {path: _numbers_in(_DESIGN_PATH, path) & set(issues) for path in sorted(listing)}
-    texts = tree.read_all([path for path, found in named.items() if found], listing)
+    named = {path: _numbers_in(_DESIGN_PATH, path) & set(issues) for path in design_paths(sorted(listing), issues)}
+    texts = tree.read_all(list(named), listing)
     rows: dict[int, list[tuple[str, Optional[int]]]] = {}
     for path, text in texts.items():
         if text is None:

@@ -386,8 +386,12 @@ class GitHub:
             variables["after"] = conn["pageInfo"]["endCursor"]
         raise _too_many_pages(f"ブランチ {branch} の開いた PR の一覧が", pages, "github.list-pages")
 
-    def pull(self, number: int) -> Pull:
-        """PR を REST で読む。REST のスロットが一次の上限なら GraphQL のスロットで読み替える（不足 g）。二次レート制限は読み替えない。"""
+    def pull(self, number: int, timeout: Optional[float] = None) -> Pull:
+        """PR を REST で読む。REST のスロットが一次の上限なら GraphQL のスロットで読み替える（不足 g）。二次レート制限は読み替えない。
+
+        `timeout` はこの照会の時間の上限の秒（None は既定）。"""
+        if timeout is not None:
+            return self._limited_to(timeout).pull(number)
         try:
             return self._rest_pull(number)
         except GitHubError as exc:
