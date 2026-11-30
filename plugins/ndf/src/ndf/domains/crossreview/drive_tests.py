@@ -47,6 +47,17 @@ def _sign_off(run: Any, record: dict[str, Any]) -> bool:
     return True
 
 
+def unsigned_stop(final: str, record: dict[str, Any]) -> Optional[tuple[str, str]]:
+    """最後のラウンドが `errored` なら、欠けが 0 件でも成功にしない停止（`Review.stop`）。最後の修正を相手役も修正担当も読み直して
+    いないまま次の工程へ進めない（不変条件 I4）。ほかは None。"""
+    if final != fin.ERROR or not record.get(rd.LAST):
+        return None
+    return (
+        fin.WORK_STOPPED,
+        "最後のラウンドが責了の条件（自己レビュー・修正の送信・テストの成功）をそろえずに誤りで終わった（打ち直すと再開する）",
+    )
+
+
 def after_tests(run: Any, round_no: int, record: dict[str, Any], start: str, launch: Launcher) -> Optional[str]:
     """ラウンドテストを回し、終わり方か、次へ進むなら None を返す（`rounds_decide.ending`）。テストの修正を送れないか、テストを
     実行できなければ `errored`。テストの修正が入ったラウンドは収束にせず、次のラウンドの相手役にその差分を読ませる（不変条件 I3）。

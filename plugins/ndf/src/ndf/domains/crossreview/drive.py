@@ -366,7 +366,9 @@ def _summary(run: _Run, final: str, rounds: int, reused: bool = False) -> Outcom
     path = run.cfg.state_dir / SUMMARY_NAME
     last = store.last_round(run.data)
     tests, signed = last.get(fin.TESTS), last.get(fin.SIGNED) if final == fin.SIGNED_OFF else None
-    review = fin.Review(final, rounds, run.journal.findings(), check.checked, check.unsent, run.stop)
+    review = fin.Review(
+        final, rounds, run.journal.findings(), check.checked, check.unsent, run.stop or drive_tests.unsigned_stop(final, last)
+    )
     review = review._replace(tests=tests if isinstance(tests, dict) else None, signed_off=signed)
     store.write_object(path, fin.summary_of(review, run.ref.origin_pr))
     results, failed = drive_mvv._mvv_results(run)

@@ -361,7 +361,8 @@ def test_issue_4850_a_test_fix_without_its_own_self_review_is_not_signed_off(tes
     # 1 回目の修正（指摘）だけが自己レビューを書く
     fake.after_commit = lambda: setattr(fake, "self_review", fake.self_review if fake._fixes == 1 else None)
     _commands(monkeypatch, fake, [1])
-    _run(capsys, monkeypatch, fake, tested, "--max-rounds", "1")
+    got = _run(capsys, monkeypatch, fake, tested, "--max-rounds", "1")
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "work_stopped")
     record = _state(fake.state_dir)["rounds"][-1]
     assert (record["verdict"], len(record[drive.TEST_FIXES])) == (fin.ERROR, 1)
     assert record["fix"]["self_review"] and "self_review" not in record[drive.TEST_FIXES][0] and "signed_off" not in record
@@ -377,7 +378,8 @@ def test_issue_4850_8_a_finding_fix_without_a_self_review_is_not_signed_off_by_a
     # 2 回目の修正（テストの修正）だけが自己レビューを書く
     fake.after_commit = lambda: setattr(fake, "self_review", text if fake._fixes == 2 else None)
     _commands(monkeypatch, fake, [1])
-    _run(capsys, monkeypatch, fake, tested, "--max-rounds", "1")
+    got = _run(capsys, monkeypatch, fake, tested, "--max-rounds", "1")
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "work_stopped")
     record = _state(fake.state_dir)["rounds"][-1]
     assert (record["verdict"], len(record[drive.TEST_FIXES])) == (fin.ERROR, 1)
     assert "self_review" not in record["fix"] and record[drive.TEST_FIXES][0]["self_review"] and "signed_off" not in record
