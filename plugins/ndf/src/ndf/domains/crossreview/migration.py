@@ -4,7 +4,8 @@
 読むので、判定を使う移行は `store` の外に置き、入り口が状態のロックの下で `store.open_state` の前に呼ぶ。
 
 候補の選び方: 途中の作業（判定待ちか、マージを待つ修正の結果）を持つ候補を先に、その中では最後のラウンドの head がほかのすべての
-head を祖先に持つ候補を、そのような候補が無ければ最終更新の新しい候補を選ぶ。
+head を祖先に持つ候補を、そのような候補が無ければ最終更新の新しい候補を選ぶ。今の番号（`current_pr`）は選んだ候補に限らず、
+巻き直した番号を持つ候補のうち最終更新の新しいものから引き継ぐ（通常と差分の保存先の片方だけが巻き直しを知ることがある）。
 """
 
 from __future__ import annotations
@@ -48,6 +49,12 @@ def _choose(g: git.Git, found: list[store.Candidate]) -> store.Candidate:
     pool = busy if busy else found
     latest = [c for c in pool if all(_read_after(g, _head(c), _head(o)) for o in pool if o is not c)]
     return max(latest if latest else pool, key=lambda c: c.mtime)
+
+
+def _rewound(found: list[store.Candidate], origin: int) -> Optional[int]:
+    """巻き直した後の今の番号。元の番号と違う `current_pr` を持つ候補のうち、最終更新の新しいものの値。無ければ None。"""
+    held = [c for c in found if type(c.data.get(store.CURRENT_KEY)) is int and c.data[store.CURRENT_KEY] != origin]
+    return max(held, key=lambda c: c.mtime).data[store.CURRENT_KEY] if held else None
 
 
 def _mark(row: dict[str, Any]) -> Any:
@@ -121,9 +128,11 @@ def migrate_legacy(held: store.Held, layout: store.Layout, pr: int, max_rounds: 
         added = _add_unresolved(data, [c for c in usable if c is not chosen])
         _normalize(data, max_rounds)
         fix_result = _copy_fix_result(chosen, data, target, notes)
-    current = data.get(store.CURRENT_KEY)
-    if type(current) is int and current != origin:
+    current = _rewound(found if usable else [chosen], origin)
+    if current is not None:
         data[store.CURRENT_SEQ] = 1
+        if usable:
+            data[store.CURRENT_KEY] = current
         store.write_object(layout.alias_path(current), {store.ORIGIN_KEY: origin, store.ALIAS_SEQ: 1})
     store.write_locked(held, ref, data)
     notes.append(

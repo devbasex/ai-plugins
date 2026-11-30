@@ -449,6 +449,19 @@ def test_issue_4850_10_the_number_after_reopening_migrates_to_the_origin(repos: 
     assert store.read_object(layout.alias_path(CURRENT)) == {"pr": ORIGIN, "seq": 1} and opened.data["current_seq"] == 1
 
 
+def test_issue_4850_10_the_number_after_reopening_is_taken_from_a_candidate_not_chosen(repos: Repos) -> None:
+    """選ばない候補だけが巻き直しを知っていても、今の番号は最終更新の新しい巻き直しの番号を引き継ぐ。"""
+    first, later = _head(repos, "a"), _head(repos, "b")
+    _legacy(repos.main, "g0/cross-review", mtime=1_000, current_pr=CURRENT - 1, rounds=[_old_round(1, first)])
+    _legacy(repos.main, "g1/cross-review", mtime=2_000, current_pr=CURRENT, rounds=[_old_round(1, first)])
+    _legacy(repos.main, "g0/cross-review-delta", mtime=3_000, rounds=[_old_round(1, later)])
+    layout = store.layout_for(None, SLUG, repos.main)
+    opened = _open(layout, CURRENT)
+    assert opened.data["rounds"][0]["head"] == later
+    assert (opened.ref.origin_pr, opened.ref.current_pr, opened.data["current_seq"]) == (ORIGIN, CURRENT, 1)
+    assert store.read_object(layout.alias_path(CURRENT)) == {"pr": ORIGIN, "seq": 1}
+
+
 def test_issue_4850_10_fix_result_is_copied_only_when_it_belongs_to_the_last_round(repos: Repos) -> None:
     path = _legacy(repos.main, "g0/cross-review", rounds=[_old_round(1, fix=False)])
     other = _legacy(repos.main, "g0/cross-review", name_pr=9, rounds=[_old_round(1, fix=False)])
