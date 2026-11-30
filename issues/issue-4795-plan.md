@@ -173,6 +173,7 @@
 
 - **対象ファイル:** `skills/release/SKILL.md`・`skills/release/references/release-steps.md`・`skills/release/references/release-workflow.md`・`skills/development-workflow/references/production-merge.md`・`skills/development-workflow/references/approval-request.md`
 - **変更内容:** タグ・GitHub Release の作成を無条件の手順として書いた箇所を、`release.tag`・`release.github_release` が決める場合の説明に直す。承認からマージまでの手順を、マージする主体（`ndf_ci_merge`・workflow・人）で場合分けして `production-merge.md` に書く。`answer --by user` に `--presentation` が要るようになるため、`present` の `routes` を使わずに `answer` を組む呼び出し元（オーガナイザーのまとめたリリース・`waiting.md` の手順）を検索し、`routes` から組むように直す（設計書の「壊れうる箇所」）。検索で見つかった地図の外のファイルは、このタスクの変更内容に足して理由を書く
+- **地図の外で直したファイル:** `references/parallel.md`・`references/waiting.md`（`answer` を `routes` を使わずに組んでいた呼び出し元）、`references/conductor-entrypoints.md`（マージする主体を workflow に固定していた）、`development-workflow` の `SKILL.md`（`production-merge.md` の改めた見出しを指していた）、`release` の `references/form-package-plugin.md`（タグと GitHub Release を無条件の手順として書いていた。条件 10）
 - **満たす受け入れ条件:** 5・10
 - **進め方:** テスト駆動を適用しない。`.md` の文言を照合するテストは書かない決まりで（テスト設計の「条件 10」）、レビューする人が差分を読んで確かめる
 
@@ -190,7 +191,7 @@
 | CD の判定とマージ | Task 10 | 4795:5・7・9 | 約 900 | +858 −70（`merge_done` の実行の確かめと開始時の完了の記録の確かめは Task 11 へ） |
 | workflow の起動と待ち | Task 11・12 | 4795:5 | 約 950 | +1935 −36（Task 12 は未実施。Task 10 から移した `ndf ci merge --production-gate stale` の CD の扱いを含む） |
 | 設計 PR の回答の控え | Task 13 | 4795:6 | 約 400 | （実装の後に書き足す） |
-| 手順書 | Task 14 | 4795:5・10 | 約 300 | （実装の後に書き足す） |
+| 手順書 | Task 14 | 4795:5・10 | 約 300 | +173 −51 |
 
 見込みの合計が 1,000 行を大きく超えるため、タスクの依存の向き（質問 → 資料 → 回答の記録 → `ndf ci merge` → CD → 設計 PR → 手順書）で 11 の単位に分けた。表の順に流せば、どの単位も前の単位の上で単独にテストが通る。行数は `git diff --shortstat <ベース>...HEAD -- . ':(exclude)uv.lock' ':(exclude)issues/issue-*'` で数える。
 
