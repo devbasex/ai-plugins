@@ -10,10 +10,10 @@ import collections
 import dataclasses
 import graphlib
 import itertools
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Optional
 
-from ndf.progress import model
+from ndf.progress import definition, model, stages
 from ndf.progress.lane.types import CANCELLED, COMPLETED, DONE_STATES, PENDING, RUNNING, WAITING_AFTER, Lanes, LaneRow, LaneSpec, PlanView
 
 
@@ -31,10 +31,15 @@ def _target(ref: str) -> tuple[str, Optional[str]]:
     return lane, (row if row else None)  # noqa: NDF501 ファイル: 計画の参照に行の名前が無ければレーン全体を指す
 
 
+def _rows_matching(rows: list[LaneRow], row: Optional[str]) -> list[LaneRow]:
+    """`after` の参照が指す行。行の名前（`row`）が無ければレーンの全行。"""
+    return [r for r in rows if row is None or r.key == row]
+
+
 def after_met(ref: str, lanes: Lanes) -> bool:
     """`after` の 1 つが満たされたか。行なら完了か中止、レーンなら全行が完了か中止。"""
     lane, row = _target(ref)
-    rows = [r for r in _rows_of(lanes, lane) if row is None or r.key == row]
+    rows = _rows_matching(_rows_of(lanes, lane), row)
     return bool(rows) and all(r.state in DONE_STATES for r in rows)
 
 
@@ -99,27 +104,35 @@ def touch_hit(x: str, y: str) -> bool:
     return fnmatch.fnmatch(px, py) or fnmatch.fnmatch(py, px)
 
 
-def _after_sources(ref: str, lanes: Lanes, started: bool) -> list[tuple[str, str]]:
-    """`after` の 1 つが指す起点の行。行の指定ならその行、レーンならその末尾の行。
+def _after_sources(ref: str, lanes: Lanes, ended: bool) -> list[tuple[str, str]]:
+    """`after` の 1 つが指す起点の行。行の指定ならその行、レーンならその末尾の行。レーンに行が無ければ空。
 
-    レーン全体を指す `after` の後続が既に始まっていれば、後続より前にあるのは始まった時点で終わっていた行
-    （未着手でない行の末尾）だけで、後から足した未着手の行は後続の始まった行の前に無い。レーンに行が無ければ空。
+    `ended` が真なら、起点のうち終わった（完了か中止の）行だけを採る。設計中でない（実装を始めた・終わった）行の前に
+    あるのは、その時点で終わっていた起点の行だけだからである（決定 14）。
     """
     lane, row = _target(ref)
+    return [(lane, key) for key in _after_source_keys(_rows_of(lanes, lane), row, ended)]
+
+
+def _after_source_keys(rows: list[LaneRow], row: Optional[str], ended: bool) -> list[str]:
+    """`after` の起点のレーンの行 `rows` から、起点の行の名前を絞り込む（規則は `_after_sources`）。
+
+    行の指定（`row`）で終わっていない行も採るときは、順番表に無い名前でもそのまま返す（無い名前は `_after_errors` が知らせる）。
+    """
+    if ended:
+        return [r.key for r in _rows_matching(rows, row) if r.state in DONE_STATES]
     if row is not None:
-        return [(lane, row)]
-    rows = _rows_of(lanes, lane)
-    if started:
-        rows = [r for r in rows if r.state != PENDING]
-    return [(lane, rows[-1].key)] if rows else []
+        return [row]
+    return [rows[-1].key] if rows else []
 
 
 def _order_graph(view: PlanView, lanes: Lanes) -> dict[tuple[str, str], set[tuple[str, str]]]:
     """行の前後の鎖（レーンの中の並びと after）。辺は前の行 → 後の行。
 
-    後続のレーンが既に始まっていれば、レーン全体を指す `after` の辺は実際の開始の前後で引く。始まった行へは
-    始まった時点で終わっていた起点の行から、まだ始まっていない行（最初の未着手の行）へは起点の末尾の行から引く
-    （未着手の行は `after` の全行が終わるまで始まらない。`next_row`）。
+    `after` の辺は行ごとに引く。起点の末尾から引くのは、`after` を待ってから進む行だけである。スプリントの行では設計中の行
+    （未着手か、`gated` を持ちまだ実装を始めていない行。実装は `after` を満たすまで始まらない）、開発ループの行では未着手の行
+    （行は `after` を満たすまで始まらない）。ほかの行（実装を始めた・終わった・`gated` を持たない更新の前の実行中の行）へは、
+    起点の終わった行からだけ引く（決定 14・I5）。
     """
     edges: dict[tuple[str, str], set[tuple[str, str]]] = {}
     for name, rows in lanes.items():
@@ -129,12 +142,10 @@ def _order_graph(view: PlanView, lanes: Lanes) -> dict[tuple[str, str], set[tupl
         spec = view.lanes.get(name)
         if not nodes or spec is None:
             continue
-        started = rows[0].state != PENDING
-        pending = next(((name, r.key) for r in rows if r.state == PENDING), None)
-        for ref in spec.after:
-            _link(edges, _after_sources(ref, lanes, started), nodes[0])
-            if started and pending is not None:
-                _link(edges, _after_sources(ref, lanes, False), pending)
+        for r in rows:
+            fresh = r.state == PENDING if r.input.get("kind") == "loop" else r.design_phase
+            for ref in spec.after:
+                _link(edges, _after_sources(ref, lanes, ended=not fresh), (name, r.key))
     return edges
 
 
@@ -170,7 +181,7 @@ def _touch_hits(xs: tuple[str, ...], ys: tuple[str, ...]) -> list[str]:
     return sorted({f"{x}・{y}" for x, y in itertools.product(xs, ys) if touch_hit(x, y)})
 
 
-def _row_touches(spec: LaneSpec, row: LaneRow) -> tuple[str, ...]:
+def row_touches(spec: LaneSpec, row: LaneRow) -> tuple[str, ...]:
     """行の触る場所。作業から作った行は作業の触る場所、それ以外の行はレーンの `touches`（#4550）。"""
     return row.touches if row.work is not None and row.touches is not None else spec.touches
 
@@ -184,7 +195,7 @@ def _origins(name: str, spec: LaneSpec, rows: list[LaneRow]) -> dict[tuple[str, 
     for row in rows:
         if row.live:
             key = (name, row.work) if row.work is not None else (name,)
-            found.setdefault(key, (_row_touches(spec, row), []))[1].append(row)
+            found.setdefault(key, (row_touches(spec, row), []))[1].append(row)
     return found
 
 
@@ -327,7 +338,11 @@ def change_errors(view: PlanView, rows: list[LaneRow], lane: str, draft: model.E
 
 
 def next_row(view: PlanView, lanes: Lanes, lane: str) -> Optional[dict[str, Any]]:
-    """レーンの次に始める行（最初の未着手の行）と、満たされていない after。無ければ None。"""
+    """レーンの次に始める行（最初の未着手の行）と、満たされていない after。無ければ None。
+
+    スプリントの行は `after` を見ずに始まる（`after` は実装のフェーズを始める条件。`implementation_wait`）ので、
+    `waiting_after` は常に空である。開発ループの行は `after` を満たすまで始まらない（#4050）。
+    """
     rows = _rows_of(lanes, lane)
     if any(r.state == RUNNING for r in rows):
         return None
@@ -335,16 +350,49 @@ def next_row(view: PlanView, lanes: Lanes, lane: str) -> Optional[dict[str, Any]
     if not pending:
         return None
     row = pending[0]
-    waiting = [a for a in view.lanes[lane].after if not after_met(a, lanes)]
+    sprint = row.input.get("kind") == "sprint"
+    waiting = [] if sprint else implementation_wait(view, lanes, lane)
     return {"lane": lane, "row": row.key, "input": row.input, "waiting_after": waiting}
 
 
-def wakeable_lanes(view: PlanView, lanes: Lanes) -> list[tuple[str, str]]:
-    """実行中の行が無く、after を満たす未着手の行があるレーンを（レーン, 行のキー）で、計画の並びの順に返す。"""
+def _after_depth(view: PlanView) -> dict[str, int]:
+    """レーンの `after` の辺の深さ（起点の無いレーンが 0）。輪があっても止まる（輪は書き込みの検査 I21 が断る）。"""
+    depth: dict[str, int] = {}
+
+    def walk(name: str, seen: frozenset[str]) -> int:
+        if name in depth:
+            return depth[name]
+        if name in seen or name not in view.lanes:
+            return -1
+        got = 1 + max((walk(_target(a)[0], seen | {name}) for a in view.lanes[name].after), default=-1)
+        depth[name] = got
+        return got
+
+    for name in view.lanes:
+        walk(name, frozenset())
+    return depth
+
+
+def _source_pending(ref: str, lanes: Lanes) -> bool:
+    """`after` の 1 つが指す起点に、まだ始めていない行が残るか。"""
+    lane, row = _target(ref)
+    return any(r.state == PENDING for r in _rows_matching(_rows_of(lanes, lane), row))
+
+
+def wakeable_lanes(view: PlanView, lanes: Lanes, free: Optional[int] = None) -> list[tuple[str, str]]:
+    """始めてよい未着手の行を持つレーンを（レーン, 行のキー）で、`after` の起点が先に来る順（同じ順位は計画の並び）で返す。
+
+    待つ行は席を返さないので、`after` の起点に未着手の行が残るスプリントの行は、マシンの空き `free` が 2 以上のときだけ返す
+    （起点が始めるスロットを 1 つ残す）。`free` が None の呼び手は空きで絞らない（#4050 の決定 15）。
+    """
     if view.state != RUNNING:
         return []
-    found = (next_row(view, lanes, name) for name in view.lanes)
-    return [(n["lane"], n["row"]) for n in found if n is not None and not n["waiting_after"]]
+    depth = _after_depth(view)
+    names = sorted(view.lanes, key=lambda n: depth[n])
+    found = [n for n in (next_row(view, lanes, name) for name in names) if n is not None and not n["waiting_after"]]
+    if free is not None and free < 2:
+        found = [n for n in found if not any(_source_pending(a, lanes) for a in view.lanes[n["lane"]].after)]
+    return [(n["lane"], n["row"]) for n in found]
 
 
 def plan_complete(view: PlanView, lanes: Lanes) -> bool:
@@ -362,3 +410,68 @@ def lane_state(view: PlanView, lanes: Lanes, lane: str) -> str:
     if nxt is not None:
         return WAITING_AFTER if nxt["waiting_after"] else PENDING
     return COMPLETED if any(r.state == COMPLETED for r in rows) else CANCELLED
+
+
+# --- フェーズの排他（#4050） ---------------------------------------------------------------------------
+
+
+def phase_of(row: LaneRow) -> Optional[str]:
+    """行が占めるフェーズ。実行中で、最後の `row_entered` が最後の `row_held` より新しければそのフェーズ（I14）。"""
+    if row.state != RUNNING or row.entered_seq <= row.held_seq:
+        return None
+    return row.phase
+
+
+def occupants(view: PlanView, lanes: Lanes, lane: str, phase: str) -> list[str]:
+    """同じリポジトリの別のレーンで、`phase` を占める実行中のスプリントの行（`<レーン>/<行>`）。開発ループの行は数えない。"""
+    return [
+        f"{name}/{r.key}"
+        for name in view.lanes
+        if name != lane and _same_repo(view, name, lane)
+        for r in _rows_of(lanes, name)
+        if r.input.get("kind") != "loop" and phase_of(r) == phase
+    ]
+
+
+def registered_phases() -> set[str]:
+    """登録したパスの重なりで排他するフェーズ（確定仕様化）の id。入る前に登録が要る。"""
+    return {p.id for p in definition.load_phases().values() if p.registered}
+
+
+def spec_overlaps(view: PlanView, lanes: Lanes, lane: str, paths: Optional[Sequence[str]]) -> list[str]:
+    """確定仕様化を占める別のレーンの行のうち、登録したパスが `paths` と重なる行（`touch_hit` の規則）。`paths` が空か None なら空。"""
+    if paths is None:
+        return []
+    taken = {o for phase in registered_phases() for o in occupants(view, lanes, lane, phase)}
+    return [
+        f"{name}/{r.key}"
+        for name in view.lanes
+        for r in _rows_of(lanes, name)
+        if f"{name}/{r.key}" in taken and any(touch_hit(p, q) for p in paths for q in r.spec_paths)
+    ]
+
+
+def implementation_wait(view: PlanView, lanes: Lanes, lane: str) -> list[str]:
+    """実装のフェーズに入る前に待つ先: レーンの `after` のうち満たしていない値を、設定の順に返す（#4050 の決定 2）。"""
+    return [a for a in view.lanes[lane].after if not after_met(a, lanes)]
+
+
+PhaseWait = Callable[[PlanView, Lanes, str, LaneRow, str, Optional[tuple[str, ...]]], list[str]]
+
+
+# 排他の規則（phases.json の exclusion）→ 待つ先を求める判定。表に無い規則（none・organizer_batch）は待たない
+EXCLUSION_WAITS: dict[str, PhaseWait] = {
+    stages.AFTER_TOUCHES: lambda view, lanes, lane, _row, _phase, _paths: implementation_wait(view, lanes, lane),
+    stages.REGISTERED_PATHS: lambda view, lanes, lane, _row, _phase, paths: spec_overlaps(view, lanes, lane, paths),
+}
+
+
+def phase_wait(view: PlanView, lanes: Lanes, lane: str, row: LaneRow, phase: str, paths: Optional[tuple[str, ...]]) -> list[str]:
+    """行が `phase` に入る前に待つ先。フェーズの表の排他の規則から判定を引く。空なら入ってよい。"""
+    rule = definition.load_phases()[phase].exclusion
+    return EXCLUSION_WAITS[rule](view, lanes, lane, row, phase, paths) if rule in EXCLUSION_WAITS else []
+
+
+def held_waits(view: PlanView, lanes: Lanes, lane: str, row: LaneRow) -> dict[str, list[str]]:
+    """待ちの行が待ったフェーズのそれぞれで、保存した登録のまま求め直した待つ先（フェーズ → 待つ先）。"""
+    return {p: phase_wait(view, lanes, lane, row, p, row.held_paths) for p in row.held_phase}

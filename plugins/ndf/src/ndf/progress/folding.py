@@ -292,6 +292,7 @@ class Move:
     step: Optional[stages.StepDef] = None
     progress: Optional[StepProgress] = None
     event: Optional[model.Event] = None
+    candidates: tuple[stages.StageDef, ...] = ()  # START の候補の工程（定義の並びの順。`run_view.choose_phase`）
 
 
 def stage_output(s: stages.StageDef, prog: StepProgress) -> tuple[dict[str, Any], dict[str, Any]]:
