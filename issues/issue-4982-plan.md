@@ -1,6 +1,6 @@
 # #4982: 待機中のレーンを終了して後で起動し直す
 
-受け入れ条件のハッシュ値: #4982=309e8d14ca74
+受け入れ条件のハッシュ値: #4982=6856fe5791f6
 
 ## 関連リンク
 
@@ -82,13 +82,13 @@
 - **対象ファイル:** `src/ndf/progress/plan/run.py`・`src/ndf/progress/plan/run_decide.py`・`tests/progress/test_plan_run_seat.py`・`tests/progress/test_plan_run_recovery.py`
 - **変更内容:** `Settle`・`settle_seat`・`_seat_items` の `settles`・`_candidates` の順 1。途中の耐久ワークフローを回復しても操作の順が変わらないことを確かめる（`durable.FORMAT` は上げない）
 - **満たす受け入れ条件:** 4982:3
-- **進め方:** 失敗するテスト（一覧で動いていれば稼働中、いなければ停止済み・読めなければ書かない・`seats` の無いスナップショットは今と同じ操作の列）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（一覧で動いていれば稼働中、いなければ停止済み・起動した conductor が先へ進んでいれば、いなくても稼働中（`consumed`）にして `ended` を知らせる・読めなければ書かない・`seats` の無いスナップショットは今と同じ操作の列）→ 通す最小実装 → 整理
 
 ### Task 8: 待機中のラインのラッパーを止めて同時実行数から外す
 - **対象ファイル:** `src/ndf/progress/plan/run.py`・`src/ndf/progress/plan/run_decide.py`・`tests/progress/test_plan_run_seat.py`・`tests/progress/test_plan_run.py`
 - **変更内容:** `Vacate`・`vacate_lane`・`_seat_items` の `vacates`・`snapshot_of` の `ndf progress wait` の結果の受け渡し・`_after_launch`／`_fail` の `Vacate` の扱い・出し直しの起動（`_regates`・`with_regates`・`Launch.regate`・`_continued` の `regate:`・`regated` で `ended` のラインの回数の上限つきの再実行と、その間の通知の抑制）（決定 2・6・11）。観測の結果に質問の id が載ることを、承認ゲートで終了するテストで確かめる（設計書の「未確認のまま残ること」）
 - **満たす受け入れ条件:** 4982:10・4982:1・4982:2・4982:3
-- **進め方:** 失敗するテスト（T1 の後・停止の後で止めて再実行する・`registered: true, running: false` は動いていない・停止の失敗が回数の上限に達すると `halt_failed` を 1 回・上限 1 で A を終了して B が起動し直し C は待つ・承認の質問が回答の無いまま差し戻されると 1 回だけ起動し直し、回答があれば起動しない・起動し直した conductor のラッパーが無くなると上限の回数まで再実行し、回数の上限に達したら `ended` を知らせる・設計書の「落ちた場所ごとの続き方」の 9 行がそろう）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（T1 の後・停止の後で止めて再実行する・`registered: true, running: false` は動いていない・停止の失敗が回数の上限に達すると `halt_failed` を 1 回・上限 1 で A を終了して B が起動し直し C は待つ・承認の質問が回答の無いまま差し戻されると 1 回だけ起動し直し、回答があれば起動しない・起動し直した conductor のラッパーが無くなると上限の回数まで再実行し、回数の上限に達したら `ended` を知らせる・設計書の「落ちた場所ごとの続き方」の 10 行がそろう）→ 通す最小実装 → 整理
 
 ### Task 9: 手順書と確定仕様を数え方の状態に合わせる
 - **対象ファイル:** `skills/development-workflow/references/parallel.md`・`skills/development-workflow/references/parallel-checks.md`・`docs/specifications/ndf-parallel-machine-plan-limit.md`（根）・`docs/specifications/ndf-parallel-plan-phases-and-idle-list.md`（根）・`docs/specifications/ndf-parallel-resume-lost-lanes.md`（根）

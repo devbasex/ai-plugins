@@ -33,7 +33,7 @@
 | T3 | 終了処理中のまま | ラッパーが動いているので止める |
 | T4 | 停止済み → 再起動中 | 続きの操作が上限の判定を通った |
 | T5 | 再起動中 → 稼働中 | 起動の成功 |
-| T6 | 再起動中 → 停止済み（起動の失敗でラッパーが動いていれば稼働中） | 起動の失敗か、ハブの上限の断り（断りでラッパーが動いていれば何も書かない） |
+| T6 | 再起動中 → 停止済み（起動の失敗でラッパーが動いているか、conductor が先へ進んでいれば稼働中） | 起動の失敗か、ハブの上限の断り（断りでラッパーが動いていれば何も書かない） |
 | T7 | 再起動中 → 稼働中か停止済み | 起動の中断の後の確かめ |
 | T8 | どれでも → 数えない | ラインの終わり |
 
@@ -229,7 +229,7 @@ plugins/ndf/
 | `classify` | `src/ndf/progress/lane/liveness.py` | 変更 | 変えない（`Materials` に `vacated: bool = False` を足す） | 順 2 の次に「停止済みで、中止でも next 待ちでもなければ `done`」を適用する |
 
 - `held_seats`・`count`・`admitted` は変えない。`lanes_of` の値を読むためである
-- `judge` は上から順に適用する。(1) ラインが無ければこれまでどおり。(2) `awaiting_next` なら、数え方の状態によらず `RESUMING`。(3) `VACATING`・`VACATED` で `seat.wait` が `held:` なら `HELD`、`gate:` なら `WAITING_ANSWER`。(4) `RESEATING` なら `RESUMING`。(5) `row.regated` が真で、`sprint == SPRINT_GATE`、一覧を読めて、ラッパーが動いていなければ `ENDED`。(6) ほかはこれまでの順。(2)〜(4) は `STALL_KINDS` に入らない
+- `judge` は上から順に適用する。(1) ラインが無ければこれまでどおり。(2) `awaiting_next` なら、数え方の状態によらず `RESUMING`。(3) `VACATING`・`VACATED` で `seat.wait` が `held:` なら `HELD`、`gate:` なら `WAITING_ANSWER`。(4) `RESEATING` なら `RESUMING`。(5) `row.regated` が真か `seat.cause` が `consumed` で、`sprint == SPRINT_GATE`、一覧を読めて、ラッパーが動いていなければ `ENDED`。(6) ほかはこれまでの順。(2)〜(4) は `STALL_KINDS` に入らない
 - `classify` の今の順は、(1) 一覧を読めなければ `carry`、(2) ラッパーが動いていれば `done`、(3) 回答待ちのリクエストが開いていれば `carry`、(4) スプリントの記録を読めないか工程が動いていれば `carry`、(5) ほかは `lost` である（(3)(4) の中止した計画の例外は今のまま）。`carry` は次の観測まで持ち越す、`done` は指示を終わったことにする、`lost` は消えたとみなして起動し直す、という分類である。停止済みのラインを `done` にする条件は (2) と (3) の間に足す
 - `gate_question` は `metrics.gate.id` を読む。次の 2 つの場合は None になる。(a) `ndf plan` で流すプランの中の承認ゲート。この結果には値が載らない。(b) 承認資料を出す操作が、回答・開き直し・別の提示と同時になって質問を作らなかった結果（`gate/asking.py` の `busy_result`）。値が承認ゲートの工程の待ちの結果に載ることは、コードで読んだだけである（`gate/entry.py` の `present` が `gate/asking.py` の `gate_result` を返す）。実行した結果では確かめていない（設計書の「未確認のまま残ること」の 1 行目）
 
@@ -239,7 +239,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `lanes_of` | 停止済みのラインだけのレーンは数えない | 終了処理中・再起動中はラッパーが無くても数える | — |
 | `gate_question` | 承認ゲートの結果から id を返す | `metrics.gate` の無い `gate` の結果は None | 結果なし・停止の結果は None |
-| `judge` | 状態ごとの種類を返す。`regated` のラインはラッパーが無ければ `ENDED` | 停止済みで回答が記録されたラインは `RESUMING`。`regated` のラインも、ラッパーが動いている場合と一覧を読めない場合は、停滞とみなさない | 終了処理中・停止済み・再起動中は、ラッパーの一覧を読めなくても同じ |
+| `judge` | 状態ごとの種類を返す。`regated` のラインと `cause` が `consumed` のラインは、承認ゲートの待ちでもラッパーが無ければ `ENDED` | 停止済みで回答が記録されたラインは `RESUMING`。`regated` のラインも、ラッパーが動いている場合と一覧を読めない場合は、停滞とみなさない | 終了処理中・停止済み・再起動中は、ラッパーの一覧を読めなくても同じ |
 | `classify` | 停止済みは `done` | 中止か next 待ちの停止済みは今の順で `lost` | 一覧を読めなければ `carry` |
 
 ## 回答と質問の記録（`plan/cli`・`plan/__init__`・`signals`・`gate/release`）
@@ -325,6 +325,7 @@ plugins/ndf/
   - 副作用: 終了処理中・再起動中のラインがあるときに `found.wrappers()` を読む。結果は 1 回の観測の中で覚えるので、生死の判定と合わせて高々 1 回である。中止した計画では生死を判定しないので、`judge_lanes` でなくここで読む
   - `found` が None のスナップショット（`read_snapshot`）では `vacates`・`settles` が空になる
 - ラッパーが動いているかは、どの関数も `liveness.wrapper_running` で読む
+- `_confirm_seat`: 一覧で動いていないとき、`lock_plan` の中で読み直したラインが次をすべて満たせば、`gone` でなく `seated`（`cause=consumed`）を書く。`seat.launch` が `next:` で始まる・`awaiting_next` が偽・`holding` が偽（設計書の「起動した conductor が先へ進んでいたラインは、ラッパーが落ちていても停止済みにしない」）
 
 ### 処理の手順
 
@@ -342,7 +343,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | 終了処理中 | 動いていない | T2（`absent`） | `ok` |
 | 終了処理中 | 動いている | 書かない（止めるのは `Vacate`） | `stale` |
-| 再起動中 | `_confirm_seat(gone="absent")` に任せる | 動いていれば T7 の `seated`（`present`）、いなければ `vacated`（`absent`） | `ok` |
+| 再起動中 | `_confirm_seat(gone="absent")` に任せる | 動いていれば T7 の `seated`（`present`）。いなければ、先へ進んだ記録があれば `seated`（`consumed`）、無ければ `vacated`（`absent`） | `ok` |
 | どれでも | 読めない | 書かない | `stale` |
 | 番号か状態が違う | 読まない | 書かない | `stale` |
 
@@ -368,10 +369,11 @@ plugins/ndf/
 | 起動の結果 | 一覧 | 書くもの | 返す結果 |
 | --- | --- | --- | --- |
 | 成功 | 読まない | T5（`launched`） | 起動の結果 |
-| ハブの断り（`waiting`） | 動いていない | T6（`refused`） | 起動の結果（待ち） |
+| ハブの断り（`waiting`） | 動いていない | T6（`refused`）。ハブが起動していないので、先へ進んだ記録は読まない | 起動の結果（待ち） |
 | ハブの断り | 動いている・読めない | 書かない（次の観測の `Settle`） | 起動の結果（待ち） |
 | ほかの失敗 | 動いている | `seated`（`present`） | `{"ok": true}` |
-| ほかの失敗 | 動いていない | T6（`launch_failed`） | 起動の結果（失敗） |
+| ほかの失敗 | 動いていない（先へ進んだ記録がある） | `seated`（`consumed`） | `{"ok": true}` |
+| ほかの失敗 | 動いていない（記録が無い） | T6（`launch_failed`） | 起動の結果（失敗） |
 | ほかの失敗 | 読めない | 書かない（次の観測の `Settle`） | 起動の結果（失敗） |
 
 `admitted` が待たせた・排他を取れない・上限の値が壊れている・索引を書けないときは `go` が呼ばれず、ラインは停止済みのままになる。
@@ -380,7 +382,7 @@ plugins/ndf/
 
 | 最後の `cause` | 返す結果 |
 | --- | --- |
-| `launched`・`present` | `{"ok": true, "detail": …}` |
+| `launched`・`present`・`consumed` | `{"ok": true, "detail": …}` |
 | `launch_failed`・`absent` | `{"ok": false, "detail": …}` |
 | `refused` | `{"ok": false, "waiting": {"reason": "machine-lanes", "machine_lanes": null, "cap": null, "unreadable": []}, "detail": …}` |
 | ほか | `{"ok": false, "stale": true, "detail": …}` |
@@ -421,9 +423,9 @@ plugins/ndf/
 | `_regates` | 差し戻されたラインと、待ちが別の質問の id になったラインを返す | Q の回答が記録にある・Q を待ったまま（提示の競合で `gate` でない結果が返る場合を含む）・工程を流す作業が動いているラインは返さない | 記録を読めなければ返さない。中止した計画は空 |
 | `vacate_lane` | T1 → 停止 → T2 | T1 の後・停止の後で止めて再実行しても進む | 停止の失敗・一覧が None は終了処理中のまま |
 | `settle_seat` | 表の 5 行 | 同じ操作の 2 回目は `stale` | — |
-| `_confirm_seat` | 動いていれば `seated`、いなければ `vacated` | — | 読めなければ書かない |
+| `_confirm_seat` | 動いていれば `seated`、いなければ `vacated` | いなくても、`next:` のキーで起動した conductor が先へ進んでいれば `seated`（`consumed`）。`awaiting_next` か `holding` のラインと、`cancel:`・`regate:` のキーは `vacated` | 読めなければ書かない |
 | `launch_lane` | 順 1〜6 | 同じキーで `seat == 0` の後続の操作は、今のとおりラッパーを置き換えて起動する | 停止済みのラインへの `seat == 0` の操作は `stale` |
-| `_reseat` | 表の 6 行 | 上限 1 で別の計画が動けば T4 を書かない | T4 が None なら起動しない |
+| `_reseat` | 表の 7 行 | 上限 1 で別の計画が動けば T4 を書かない | T4 が None なら起動しない |
 | `_same_trial` | T4 の後の同じ操作は真 | `seat == 0` は偽 | 別の T4 の後の古い操作は偽 |
 | `_rebuilt` | `cause` ごとの結果 | `refused` は待ち | `held`・`gate` は `stale` |
 
