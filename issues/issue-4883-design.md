@@ -251,6 +251,8 @@ python3 scripts/check-required-checks.py --repo devbasex/ai-plugins --branch mai
 | 13 | 切り替えの PR の本文の手順を管理者が読み、マージの後に `check-required-checks.py` を打つ（手動確認） | — |
 | 14 | 全体テスト・`claude plugin validate .`・CI | — |
 
+ファイルと関数の粒度は、詳細設計書（[issue-4883-design-detail.md](./issue-4883-design-detail.md)）にある。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
