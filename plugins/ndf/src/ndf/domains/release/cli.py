@@ -8,6 +8,7 @@
 | `answer` | 会話のセッション | `trail.answer`（回答を証跡に書き、届いたかを確かめる） |
 | `approval-check` | workflow | `trail.check`（証跡の判定を commit status へ） |
 | `approval-state` | 会話のセッション | `land.approval_state`（`merge` と同じ承認の条件の判定を読むだけ） |
+| `notes` | 会話のセッション | `notes.rebuild`（版上げの PR を閉じずに、本文の変更点を含む PR の本文から組み直す。#4882） |
 | `pull-checks` | 会話のセッション | `record.pinned_included` と `gather.pull_facts`（版上げの PR に含まれる各 PR の最新の CI の結果を取得し、対象の PR と検査の結果を承認資料に貼れる形で出力する） |
 | `merge` | workflow | `land`（証跡の後に、ブランチ戦略の設定の主体と方式で入れ、要ればベースブランチへ戻す PR） |
 | `record` | workflow | `record.write`（含めた PR の各々へリリース記録を書く。本番ブランチへのマージの後）。`--version` は `record_unversioned.write_unversioned`（バージョンの無いリリース記録を届け先ごとに確かめて書く）、`--correct-targets` は `record_unversioned.correct_targets` |
@@ -46,6 +47,8 @@ from ndf.domains.release import (
     land,
     materials_decide,
     names_decide,
+    notes,
+    notes_decide,
     record,
     record_decide,
     record_read,
@@ -200,6 +203,26 @@ def cmd_approval_state(args: argparse.Namespace) -> dict:
     got = land.approval_state(_hub(args), _strategy(args), args.pr)
     outputs = {"state": got.judgment.state, "head": got.pull.head_sha}
     return result.result(TOOL, result.OK, f"#{args.pr} の承認の判定: {got.judgment.detail}", outputs=outputs)
+
+
+def cmd_notes(args: argparse.Namespace) -> dict:
+    """変更点を組み直す。コミットを足した後に本文を書けなければ `github` で止まり、`outputs` は成功したときと同じ値を持つ。"""
+    hub = _hub(args)
+    try:
+        got = notes.rebuild(hub, _strategy(args), args.pr, publish_mod.Publisher(hub))
+    except notes.BodyUnwritten as exc:
+        detail = f"{exc}。{notes_decide.reset_notice(exc.approved)}" if exc.approved else str(exc)
+        return result.stopped(TOOL, "github", detail, outputs={"changed": True, "head": exc.head, "approval_reset": exc.approval_reset})
+    items = [{"kind": "unit", "name": n.unit, "version": n.version, "pulls": list(n.pulls), "notes_sha256": n.sha256} for n in got.notes]
+    outputs = {"changed": got.changed, "head": got.head, "approval_reset": got.approval_reset}
+    detail = (
+        f"#{args.pr} の変更点を組み直した（{got.head[:12]}）"
+        if got.changed
+        else f"#{args.pr} の変更点は含む PR の本文と同じで、何も変えない"
+    )
+    if got.approved:
+        detail = f"{detail}。{notes_decide.reset_notice(got.approved)}"
+    return result.result(TOOL, result.OK, detail, items, outputs=outputs)
 
 
 def cmd_pull_checks(args: argparse.Namespace) -> dict:
@@ -545,6 +568,7 @@ ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.Argume
     cmd_answer: (_pr, _answer_args),
     cmd_approval_check: (_pr, _production),
     cmd_approval_state: (_pr,),
+    cmd_notes: (_pr,),
     cmd_pull_checks: (_pr,),
     cmd_merge: (_pr, _budget),
     cmd_record: (_pr, _production, _production_sha, _unversioned),
@@ -581,6 +605,7 @@ _ERRORS: tuple[tuple[type[Exception], str], ...] = (
     (units.UnitsError, "precondition"),
     (tagging.TagMoved, "refused"),
     (assemble.TooLong, "limit"),
+    (notes_decide.NotesError, "precondition"),
     (publish_mod.SteadySecret, "precondition"),
     (assemble.AssembleError, "precondition"),
     (assemble.ReleaseOpen, "refused"),
@@ -598,7 +623,7 @@ _ERRORS: tuple[tuple[type[Exception], str], ...] = (
 
 
 # GitHub の誤りを停止の種類 `github` で返すサブコマンド（何も書かずに止まり、打ち直せる。#4882）
-_GITHUB_STOPS = frozenset({"assemble"})
+_GITHUB_STOPS = frozenset({"assemble", "notes"})
 
 
 def _stopped_of(exc: Exception, command: Optional[str] = None) -> dict:

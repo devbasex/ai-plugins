@@ -38,6 +38,8 @@ START_MARK = f"<!-- {_NS}:release-notes"
 END_MARK = f"<!-- {_NS}:release-notes-end -->"
 # 版上げのコミットに書く、単位ごとの変更点の SHA-256 の行の名前
 TRAILER = "Ndf-Notes"
+# 承認済みの head から組み直すときの知らせのコメントの目印（目印と head の SHA で、同じ知らせを足さない）
+RESET_MARK = f"<!-- {_NS}:release-notes-reset -->"
 # PR の本文の部品の表と、変更点に使うセクションの行
 PR_BODY = "pr-body"
 CHANGES, MIGRATION, REPLACES = "changes", "migration", "replaces"
@@ -408,3 +410,13 @@ def mismatched(body: str, recorded: Mapping[tuple[str, str], str]) -> list[str]:
     for b in blocks(body):
         found[(b.unit, b.version)].append(digest(b.text))
     return [f"{u} {v}" for (u, v), sha in recorded.items() if not found[(u, v)] or any(d != sha for d in found[(u, v)])]
+
+
+def reset_notice(head: str) -> str:
+    """承認済みの head `head` から変更点を組み直すときの知らせの 1 文（コメントと結果の要約に使う）。"""
+    return f"変更点を組み直す。`{head}` への承認は組み直す前の内容へのものなので、承認し直してからマージする"
+
+
+def reset_comment(head: str) -> str:
+    """知らせのコメントの本文（目印の行と知らせの 1 文）。"""
+    return f"{RESET_MARK}\n{reset_notice(head)}\n"
