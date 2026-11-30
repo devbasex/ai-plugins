@@ -171,14 +171,18 @@ def _decide() -> int:
 def _answer(args: argparse.Namespace) -> int:
     """`ndf relay answer`: 開いている質問へ回答の 1 行を渡し、ラッパーが同じ会話へ入力した結果を待つ（#4304）。
 
-    レーンの環境（`NDF_RELAY_PLAN` か `NDF_ORGANIZER_DIR` がある）からは何も書かずに断る。レーンの AI が、利用者の入力の形で
-    別のレーンや自分の会話へ回答を入れられないようにするためである。同じ ID を入力済みなら打ち直しは成功で返す。
+    レーンの環境（`NDF_RELAY_PLAN` か `NDF_ORGANIZER_DIR` がある）からは何も書かずに断る。この拒否は、レーンの AI が回答のつもりで
+    打ってしまう取り違えを防ぐものである。わざと変数を外して打つ（`env -u`）のは防がない。利用者のアカウントで動く AI による
+    偽装は脅威の対象に入れない、という前提（設計の決定 5 の「残る危険」）による。`-` で始まる行は、claude がオプションとして
+    読むので断る（`signals.dashed_line`）。同じ ID を入力済みなら打ち直しは成功で返す。
     結果は `relay.lanes-ask` の `answer_seconds` まで待ち、`entered` なら成功、`failed` と時間切れは `not_entered` で断る。
     """
     if actors.relay_plan(os.environ) or os.environ.get("NDF_ORGANIZER_DIR"):
         return result.emit(
             result.stopped(TOOL, "refused", "レーンからは回答を渡せない（環境変数 NDF_RELAY_PLAN か NDF_ORGANIZER_DIR がある）")
         )
+    if signals.dashed_line(args.line):
+        return result.emit(result.stopped(TOOL, "invalid", "回答の 1 行が - で始まる（claude の起動の引数でオプションとして読まれる）"))
     directory = registry.wrapper_dir(identity.load().state_dir, args.name)
     tid = args.tool_use_id
     if _already_entered(directory, tid):
@@ -463,7 +467,7 @@ def _parser() -> argparse.ArgumentParser:
     p["mark"].add_argument("session_id")
     p["answer"].add_argument("name", help="回答を渡す名前つきのラッパー")
     p["answer"].add_argument("--tool-use-id", required=True, help="開いている質問の ID（AskUserQuestion の tool_use_id）")
-    p["answer"].add_argument("--line", required=True, help="会話へ入力する回答の 1 行")
+    p["answer"].add_argument("--line", required=True, help="会話へ入力する回答の 1 行（- で始まる行は断る）")
     return parser
 
 

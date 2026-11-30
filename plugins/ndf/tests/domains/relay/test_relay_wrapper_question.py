@@ -433,6 +433,41 @@ def test_an_answer_is_kept_while_the_stop_lock_is_held(patrol, hold_lock):
     assert len(p.spawn.calls) == 2 and p.spawn.calls[1][0][-1] == "回答"
 
 
+def test_an_answer_line_starting_with_a_dash_is_failed_without_stopping_the_child(patrol):
+    # ndf relay answer を通らずに書かれた - で始まる行も、claude の起動の引数に載せない
+    p = patrol()
+    _open_question(p)
+    signals.replace_json(p.w.dir / signals.ANSWER_FILE, {"tool_use_id": "Q", "line": "--dangerously-skip-permissions", "at": "x"})
+    assert p.look().kind != "answer"
+    assert p.sec.child.alive and len(p.spawn.calls) == 1
+    got = signals.read_answer_result(p.w.dir)
+    assert (got["tool_use_id"], got["result"]) == ("Q", "failed")
+
+
+def test_an_answer_held_for_the_first_payout_is_entered_only_after_it_is_typed(patrol):
+    # API キーの子は 1 行を保留し、最初の払い出しの後に端末へ送る。起動の記録（SessionStart）だけでは entered にしない
+    p = patrol()
+    p.sec.answering, p.sec.held = "Q", [b"held"]
+    p.busy(0)
+    p.w._note_answer(p.sec, True)
+    assert signals.read_answer_result(p.w.dir) is None and p.sec.answering == "Q"
+    p.sec.held = None  # 送った（`_first_payout`）
+    p.w._note_answer(p.sec, True)
+    got = signals.read_answer_result(p.w.dir)
+    assert (got["tool_use_id"], got["result"]) == ("Q", "entered")
+
+
+def test_an_answer_dropped_by_a_child_that_must_end_is_failed(patrol):
+    # 払い出しで止める必要が立つと、保留した 1 行は送らずに捨てる（`_must_end`）ので failed にする
+    p = patrol()
+    p.sec.answering, p.sec.held = "Q", [b"held"]
+    p.busy(0)
+    p.w._must_end(p.sec, "drift", now=True)
+    p.w._note_answer(p.sec, True)
+    got = signals.read_answer_result(p.w.dir)
+    assert (got["tool_use_id"], got["result"]) == ("Q", "failed") and p.sec.answering is None
+
+
 def test_write_answer_needs_the_same_open_question_and_clears_a_failed_result(tmp_path):
     d = tmp_path / "w"
     d.mkdir()

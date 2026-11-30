@@ -414,6 +414,16 @@ def drop_question(directory: Path, match: Optional[Mapping[str, Any]], wait: flo
         return "dropped"
 
 
+def dashed_line(line: str) -> bool:
+    """回答の 1 行が `-` で始まるか。
+
+    1 行は `claude --resume <ID> ...` の起動の引数の最後に区切りの `--` を挟まずに付くので、`-` で始まる行は claude が
+    オプションとして読む（`--dangerously-skip-permissions` なら権限の確かめを外して起動する）。`ndf relay answer` と
+    ラッパーの読み手は、この行を受けない。
+    """
+    return line.startswith("-")
+
+
 def write_answer(directory: Path, tool_use_id: str, line: str, wait: float) -> str:
     """同じ ID の質問が開いていれば `answer.json` を書き、`written` を返す。開いていなければ何も書かずに `no_question`。
 

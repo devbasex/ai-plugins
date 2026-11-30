@@ -3,7 +3,8 @@
 `ndf relay answer` が書いた `answer.json` の ID が開いている質問と同じなら、質問の hook と同じ排他の中で起動の記録と
 質問のファイルを外してから子を止め、同じ会話をその 1 行で続ける（`claude --resume <ID> <1 行>`）。開いていた質問は、
 Claude Code が中断として閉じ、1 行を次の入力として受ける（2026-11-30 に Claude Code 2.1.332 の実の子で確かめた）。
-渡せたか（`entered`）は、続けた子の起動の記録（子の SessionStart の hook が書く）を確かめてから書く。
+渡せたか（`entered`）は、続けた子の起動の記録（子の SessionStart の hook が書く）を確かめ、API キーの子では保留した 1 行を
+端末へ送った後に書く。1 行は `claude` の起動の引数の最後に付くので、`-` で始まる行（`signals.dashed_line`）は受けない。
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ Section = Any  # `wrapper.Section`（import の輪を作らないよう型の名
 CLOSED = "質問が閉じたか替わった"
 NOT_STOPPED = "子が終わらない"
 ENDED_EARLY = "続けた子が会話を始める前に終わった"
+NOT_TYPED = "続けた子を、回答の 1 行を入力する前に止めることになった"
+DASHED = "回答の 1 行が - で始まり、claude がオプションとして読む"
 ENTERED = "回答の 1 行で会話を続けた"
 
 
@@ -40,6 +43,9 @@ class AnswerSteps:
         sec.answer = None
         got = signals.read_answer_signal(self.dir)
         if got is None:
+            return None
+        if signals.dashed_line(got["line"]):  # `ndf relay answer` を通らずに書かれた行も起動の引数に載せない
+            self._answer_failed(got["tool_use_id"], DASHED)
             return None
         if qid is not None and got["tool_use_id"] == qid:
             sec.answer = got
@@ -100,14 +106,21 @@ class AnswerSteps:
             return "stopped" if self._stop_child(sec) else "alive"
 
     def _note_answer(self, sec: Section, alive: bool) -> None:
-        """回答の 1 行で続けた子の起動の記録があれば `entered` を、記録の前に子が終わっていれば `failed` を書く。
+        """回答の 1 行で続けた子が 1 行を受けたら `entered` を、受ける前に止まるか終われば `failed` を書く。
 
+        受けたと見なすのは、子の起動の記録（子の SessionStart の hook が書く）があり、1 行を保留していない場合だけである。
+        API キーの子は、1 行を起動の引数に載せず `sec.held` に保留し、最初の払い出しを見届けてから端末へ送る（`_first_payout`）。
+        SessionStart は払い出しより前に動くので、起動の記録だけで `entered` にすると、送る前に払い出しで止まった回答を失う。
+        止める必要が立った子（`sec.must_end`）は保留した 1 行を送らずに捨てるので `failed` にする。
         見回りのたびに、子の終わりを扱う前に呼ぶ（`alive` はその見回りで読んだ子の生き死に）。
         """
         tool_use_id = sec.answering
         if tool_use_id is None:
             return
-        if signals.read_busy(self.dir, sec.launch, sec.session_id) is not None:
+        if sec.must_end:
+            sec.answering = None
+            self._answer_result(tool_use_id, "failed", NOT_TYPED)
+        elif sec.held is None and signals.read_busy(self.dir, sec.launch, sec.session_id) is not None:
             sec.answering = None
             self._answer_result(tool_use_id, "entered", ENTERED)
         elif not alive:

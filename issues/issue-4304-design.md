@@ -250,7 +250,7 @@ graph TD
 | `ndf release-steps records --pr <版上げの PR> --landed`（引数を足す） | 本番へマージした版上げの PR の番号 | 結果 JSON。`version`（版上げのバージョン）・`included`（含めた PR）・`holders`（そのバージョンのリリース記録を持つ PR） | 本番へマージしていない・版上げの PR でないは、理由を付けて止まる | `--landed` の無い今の使い方は変えない |
 | `ndf lanes request close ... --level patch\|minor\|major`（引数を足す） | `release_ready` のキーと、組み直す桁 | 結果 JSON。閉じて桁を記録したこと | `release_ready` でないリクエストに付けると断る | `--level` の無い今の使い方は変えない |
 | `ndf relay denials-reset <ラッパーの名前>` | ラッパーの名前 | 結果 JSON。区分の無い質問の拒否の通算の回数を 0 にしたこと | ラッパーが動いていなければ何もせずに成功で返す | 新設 |
-| `ndf relay answer <ラッパーの名前> --tool-use-id <ID> --line <1 行>` | 開いている質問の ID と、会話へ入力する 1 行 | 結果 JSON。ラッパーが回答の 1 行を同じ会話へ入力したこと。この設計では、コマンドはラッパーが入力の結果を書くまで待つ（上限 `relay.lanes-ask` の `answer_seconds`） | その ID の質問が開いていない・ラッパーが動いていないは `no_question` で断る。ラッパーが入力できなかった・上限までに結果が無いは `not_entered` で断る。同じ ID の回答を入力済みなら、打ち直しは成功で返す。この設計では、レーンの環境（`NDF_RELAY_PLAN` か `NDF_ORGANIZER_DIR` がある）から打った `ndf relay answer` は、何も書かずに断る。レーンの AI が、利用者の入力の形で別のレーンや自分の会話へ回答を入れられないようにするためである | 新設 |
+| `ndf relay answer <ラッパーの名前> --tool-use-id <ID> --line <1 行>` | 開いている質問の ID と、会話へ入力する 1 行 | 結果 JSON。ラッパーが回答の 1 行を同じ会話へ入力したこと。この設計では、コマンドはラッパーが入力の結果を書くまで待つ（上限 `relay.lanes-ask` の `answer_seconds`） | その ID の質問が開いていない・ラッパーが動いていないは `no_question` で断る。ラッパーが入力できなかった・上限までに結果が無いは `not_entered` で断る。同じ ID の回答を入力済みなら、打ち直しは成功で返す。この設計では、レーンの環境（`NDF_RELAY_PLAN` か `NDF_ORGANIZER_DIR` がある）から打った `ndf relay answer` は、何も書かずに断る。レーンの AI が回答のつもりで打ってしまう取り違えを防ぐためである。この拒否は、AI がわざと環境変数を外して打つ場合を防がない（決定 5 の「残る危険」）。1 行は `claude` の起動の引数の最後に付くので、`-` で始まる行は `invalid` で断る | 新設 |
 
 `ndf lanes answer` の `--result` に渡す語は、リクエストで決まる。
 

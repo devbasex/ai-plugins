@@ -351,7 +351,7 @@
         },
         "--line": {
           "type": "string",
-          "description": "会話へ入力する回答の 1 行"
+          "description": "会話へ入力する回答の 1 行（- で始まる行は断る）"
         }
       },
       "required": [

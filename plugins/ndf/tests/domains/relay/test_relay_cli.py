@@ -924,6 +924,13 @@ def test_answer_from_a_lane_is_refused_without_writing(answering, monkeypatch, c
     assert not (answering / signals.ANSWER_FILE).exists()
 
 
+def test_answer_line_starting_with_a_dash_is_refused_without_writing(answering, capsys, last_result):
+    # 1 行は claude の起動の引数の最後に付くので、- で始まる行はオプションとして読まれる
+    assert cli.main([*ANSWER[:4], "--line=--dangerously-skip-permissions"]) != 0
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "invalid"
+    assert not (answering / signals.ANSWER_FILE).exists()
+
+
 def test_answer_succeeds_once_the_wrapper_has_entered_the_line(answering, monkeypatch, capsys, last_result):
     def wrapper_enters(seconds):
         got = signals.read_answer_signal(answering)
