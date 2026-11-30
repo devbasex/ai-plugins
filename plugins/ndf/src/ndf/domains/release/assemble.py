@@ -327,8 +327,8 @@ def _unit_trailers(read: _Read) -> str:
     return "".join(lines)
 
 
-def _notes_trailers(notes: Sequence[notes_decide.UnitNotes]) -> str:
-    """リリースのコミットへ書く、全単位の変更点の SHA-256 の行（`Ndf-Notes`）。"""
+def notes_trailers(notes: Sequence[notes_decide.UnitNotes]) -> str:
+    """リリースのコミットへ書く、全単位の変更点の SHA-256 の行（`Ndf-Notes`。組み直しのコミットも同じ行を書く）。"""
     return "".join(f"{notes_decide.notes_trailer(n.unit, n.version, n.sha256)}\n" for n in notes)
 
 
@@ -454,17 +454,25 @@ def _with_notes(read: _Read, publisher: Publisher) -> _Read:
     求める。ブロックに秘密の環境変数の値があれば `SteadySecret`。"""
     if not read.placed:
         return read
-    got = notes_decide.build(_unit_inputs(read))
+    got = compose_notes(_unit_inputs(read), publisher)
+    return read._replace(facts=read.facts._replace(notes=got.notes, unmatched=got.unmatched))
+
+
+def compose_notes(units: Sequence[notes_decide.UnitInput], publisher: Publisher) -> notes_decide.Composed:
+    """単位ごとの変更点を組み、各ブロックを伏せ字の検査に通した文字列と、その文字列の SHA-256 にする（組み直しも同じ手順）。
+
+    本文の書き込み（`edit_body(steady=inner_spans)`）は同じ規則で検査するので、書いた本文のブロックはこの値と一致する。"""
+    got = notes_decide.build(units)
     safe, _dropped = publisher.guarded(*(n.block for n in got.notes), steady=notes_decide.inner_spans)
     notes = tuple(n._replace(block=b, sha256=notes_decide.digest(b)) for n, b in zip(got.notes, safe, strict=True))
-    return read._replace(facts=read.facts._replace(notes=notes, unmatched=got.unmatched))
+    return got._replace(notes=notes)
 
 
-def _check_length(read: _Read) -> None:
-    """承認資料を提示のコメントの形にした長さが上限を超えれば `TooLong`（push の前に確かめ、何も書かない）。"""
-    over = notes_decide.excess(materials_decide.render(read.facts))
+def check_length(material: str, units: Sequence[notes_decide.UnitInput]) -> None:
+    """承認資料 `material` を提示のコメントの形にした長さが上限を超えれば `TooLong`（書く前に確かめ、何も書かない）。"""
+    over = notes_decide.excess(material)
     if over > 0:
-        items = [{"kind": "pull", "number": n, "chars": c} for n, c in notes_decide.pull_chars(_unit_inputs(read))]
+        items = [{"kind": "pull", "number": n, "chars": c} for n, c in notes_decide.pull_chars(units)]
         raise TooLong(over, items)
 
 
@@ -514,7 +522,7 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> Bui
         repo_git.run("switch", "--quiet", "--detach", until)
     publisher = Publisher(hub)  # 伏せ字の検査と本文の書き込みで公開範囲の照会の結果を共有する
     read = _with_notes(_facts(root, hub, target, setting, until, fork), publisher)
-    _check_length(read)
+    check_length(materials_decide.render(read.facts), _unit_inputs(read))
     facts = read.facts
     if target.is_production:
         opened = open_releases(hub, target, setting.formats)
@@ -530,7 +538,7 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> Bui
     repo_git.run("switch", "--quiet", "--create", branch, facts.head)
     allowed = _write(root, decl_mod.load(root), read)
     title = included_decide.RELEASE_TITLE.format(unit=branch_unit.plugin, version=branch_unit.next)
-    trailers = f"{record_decide.included_trailer(p.number for p in facts.pulls)}\n{_unit_trailers(read)}{_notes_trailers(facts.notes)}"
+    trailers = f"{record_decide.included_trailer(p.number for p in facts.pulls)}\n{_unit_trailers(read)}{notes_trailers(facts.notes)}"
     message = f"{title}\n\n{trailers}"
     head = _commit_and_push(repo_git, target.remote, branch, message, allowed)
     # 指示書と設定の変化には、組み立てのコミット（手順の writes を含む）で変えたものも足す（承認するコミットの最終差分に合わせる）

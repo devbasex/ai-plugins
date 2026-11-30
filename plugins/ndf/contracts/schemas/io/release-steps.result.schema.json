@@ -27,7 +27,7 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "項目の種類（pull・tag・release・path・config・worktree・delivery・comment）"
+            "description": "項目の種類（pull・tag・release・path・config・worktree・delivery・comment・unit）"
           },
           "number": {
             "type": "integer",
@@ -58,7 +58,7 @@
           },
           "name": {
             "type": "string",
-            "description": "タグか GitHub Release の名前（tag・release）。届け先の名前（delivery）"
+            "description": "タグか GitHub Release の名前（tag・release）。届け先の名前（delivery）。単位の名前（組み直しの unit）"
           },
           "path": {
             "type": "string",
@@ -75,6 +75,26 @@
           "url": {
             "type": "string",
             "description": "消せずに残った自分のコメントの URL（comment。#4580）"
+          },
+          "chars": {
+            "type": "integer",
+            "description": "PR が変更点へ入れる文字数（長さの上限を超えて止まった組み立て・組み直しの pull。#4882）"
+          },
+          "version": {
+            "type": "string",
+            "description": "単位のバージョン（組み直しの unit。#4882）"
+          },
+          "pulls": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "単位の変更点に載せた PR の番号（組み直しの unit。#4882）"
+          },
+          "notes_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "単位の変更点の SHA-256（組み直しの unit。版上げのコミットの Ndf-Notes の行と同じ値。#4882）"
           }
         },
         "required": [

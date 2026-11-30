@@ -396,6 +396,7 @@ def test_release_steps_parser_current_behavior() -> None:
         ],
         "approval-check": common + [pr, req("--production")],
         "approval-state": common + [pr],
+        "notes": common + [pr],
         "pull-checks": common + [pr],
         "merge": common + [pr, req("--budget", float)],
         "record": common
