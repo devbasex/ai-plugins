@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import tempfile
-from datetime import date
 from pathlib import Path
 
 import git_sandbox
@@ -21,7 +20,7 @@ import pytest
 
 from ndf.contracts import result
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import assemble, names_decide, record, record_decide
+from ndf.domains.release import assemble, names_decide, notes_decide, record, record_decide
 from ndf.adapters import git as git_mod
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release import units as units_mod
@@ -278,8 +277,8 @@ def test_trunk_origin_ignores_a_tag_only_in_the_local_clone(tmp_path: Path) -> N
     assert [p.number for p in facts.pulls] == [11] and [p.next for p in facts.planned] == ["1.0.1"]
 
 
-def test_trunk_changelog_section_of_each_unit_lists_only_its_own_range(tmp_path: Path) -> None:
-    """起点の違う単位を一緒に上げても、各単位の CHANGELOG のセクションにはその単位の範囲の PR だけが載る。"""
+def test_trunk_notes_block_of_each_unit_lists_only_its_own_range(tmp_path: Path) -> None:
+    """起点の違う単位を一緒に上げても、各単位の変更点のブロックにはその単位の範囲の PR だけが載る。CHANGELOG は変えない（#4882）。"""
     manifest = {"plugins": [{"name": "a", "source": "./pa"}, {"name": "b", "source": "./pb"}]}
     seed = _seed(
         tmp_path,
@@ -296,12 +295,11 @@ def test_trunk_changelog_section_of_each_unit_lists_only_its_own_range(tmp_path:
     commit_files(seed, {"pa/z.py": "z\n", "pb/w.py": "w\n"}, "両方をまた直した (#12)")
     work = _publish(tmp_path, seed, "main")
     target = assemble.Target("production", "patch", "main", "main", "origin")
-    built = assemble.assemble(work, _hub(10, 12), target, Strategy(section("plugin")))
-    log = _show(work, f"origin/{built.branch}", "CHANGELOG.md")
-    assert log.count("（#12）") == 2 and log.count("（#10）") == 1
-    b_section = log[log.index("2.0.1") :]
-    b_section = b_section[: b_section.find("\n## ", 1)] if "\n## " in b_section[1:] else b_section
-    assert "（#10）" not in b_section and "（#12）" in b_section
+    hub = _hub(10, 12)
+    built = assemble.assemble(work, hub, target, Strategy(section("plugin")))
+    assert _show(work, f"origin/{built.branch}", "CHANGELOG.md") == "# 変更履歴\n"
+    body = next(p for m, path, p in hub.requests if (m, path) == ("PATCH", "/repos/o/r/issues/90"))["body"]
+    assert [(b.unit, b.pulls) for b in notes_decide.blocks(body)] == [("a", (10, 12)), ("b", (12,))]
     message = git_sandbox.sh(work, "log", "-1", "--format=%B", f"origin/{built.branch}")
     assert "Ndf-Included-Pulls: #10 #12" in message  # リリース記録が読む、承認資料の「含む PR」
     # 単位が 2 つなら、単位ごとのバージョンとその単位の範囲の PR の行も書く（記録が PR へその単位のバージョンを書く）
@@ -396,12 +394,11 @@ def test_units_build_uses_the_pinned_shas_after_the_sprint_moves(tmp_path: Path)
     assert "late.txt" not in git_sandbox.sh(work, "ls-tree", "--name-only", final)
 
 
-def test_assemble_writes_changelog_and_runs_steps_from_the_release_settings(tmp_path: Path) -> None:
-    """現状固定（I-020）: 組み立ては `.ndf/release.json` を読み、`changelog` のパスの CHANGELOG へ今日の日付の見出しを足し、
-    本番の段階（production）の手順だけを出すバージョンで流して、リリースブランチの 1 つのコミットへ入れる。"""
+def test_assemble_runs_steps_from_the_release_settings_and_writes_no_changelog(tmp_path: Path) -> None:
+    """現状固定（I-020）: 組み立ては `.ndf/release.json` を読み、本番の段階（production）の手順だけを出すバージョンで流して、
+    リリースブランチの 1 つのコミットへ入れる。CHANGELOG はどのパスのものも書かない（#4882）。"""
     settings = {
         "version": 1,
-        "changelog": "docs/CHANGES.md",
         "steps": [
             {"name": "stamp", "stage": "production", "command": ["sh", "-c", "printf %s {version} > STAMP.txt"], "writes": ["STAMP.txt"]},
             {"name": "dev-only", "stage": "dev", "command": ["sh", "-c", "printf dev > DEV.txt"]},
@@ -418,13 +415,10 @@ def test_assemble_writes_changelog_and_runs_steps_from_the_release_settings(tmp_
     git_sandbox.sh(seed, "branch", "develop")
     _merge_pr(seed, "develop", 5, {"src/b.ts": "b\n"})
     work = _publish(tmp_path, seed, "develop")
-    today = date.today().isoformat()
     built = assemble.assemble(work, _hub(5), assemble.Target("production", "patch", "develop", "main", "origin"), Strategy(WEB))
     ref = "origin/release/v1.2.3"
     assert built.branch == "release/v1.2.3"
-    assert (
-        _show(work, ref, "docs/CHANGES.md") == f"# 変更履歴\n\n## [r 1.2.3] - {today}\n\n- PR 5（#5）\n\n## v1.2.2 - 2026-01-01\n\n- 前\n"
-    )
+    assert _show(work, ref, "docs/CHANGES.md") == "# 変更履歴\n\n## v1.2.2 - 2026-01-01\n\n- 前\n"
     assert _show(work, ref, "CHANGELOG.md") == "# 使わない\n"
     assert _show(work, ref, "STAMP.txt") == "1.2.3"
     assert "DEV.txt" not in git_sandbox.sh(work, "ls-tree", "--name-only", ref)

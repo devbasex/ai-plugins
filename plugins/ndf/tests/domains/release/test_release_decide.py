@@ -4,7 +4,17 @@ from __future__ import annotations
 
 import pytest
 
-from ndf.domains.release import changelog_decide, changes_decide, included_decide, names_decide, sync_decide, version_decide
+from ndf.domains.release import (
+    changelog_decide,
+    changes_decide,
+    forms_decide,
+    included_decide,
+    materials_decide,
+    names_decide,
+    notes_decide,
+    sync_decide,
+    version_decide,
+)
 
 # ai-plugins の設定のタグの書式（リリースブランチと見出しは既定）
 PLUGIN_NAMES = names_decide.NameFormats("{plugin}--v{version}")
@@ -83,6 +93,48 @@ def test_issue_2601_user_facing_change_is_decided_by_files() -> None:
     shipped = changes_decide.changes({"p": ["p/skills/a.md"]}, {"p": "p"}, ())
     assert changes_decide.distribution_changed(only_tests) is False
     assert changes_decide.distribution_changed(shipped) is True
+
+
+def _material(changes: tuple[changes_decide.Change, ...], bodies: dict[int, str]) -> materials_decide.Facts:
+    """単位 kit（1.2.4）に、`bodies` の PR を載せた変更点を組んだ承認資料の材料。"""
+    pulls = tuple(notes_decide.PullBody(n, f"PR {n}", b) for n, b in sorted(bodies.items()))
+    composed = notes_decide.build([notes_decide.UnitInput("kit", "1.2.4", pulls)])
+    planned = (version_decide.Planned("kit", "1.2.3", "1.2.4", "a" * 40),)
+    return materials_decide.Facts(
+        "production", planned, (), changes, (), "c" * 40, forms_decide.form_of("package-plugin"), True,
+        notes=composed.notes, representative="kit", outside=(7,), unplaced=(8,), unmatched=composed.unmatched,
+    )  # fmt: skip
+
+
+def test_issue_4882_render_puts_each_unit_block_after_its_heading() -> None:
+    """「利用者向けの変化」の件数の行の後に、振り分けの 3 行と、単位ごとの見出しとブロックが並ぶ（受け入れ条件 2）。"""
+    shipped = (changes_decide.Change("kit", ("tools/kit/a.py",), ()),)
+    facts = _material(shipped, {5: "## 利用者向けの変化\n\n- 直した\n  - 子の箇条\n", 7: "## 移行の手順\n\n- 設定を消す\n"})
+    text = materials_decide.render(facts)
+    section = text[text.index("## 利用者向けの変化") : text.index("## 指示書と設定の変化")]
+    block = facts.notes[0].block
+    assert section.index("- kit: リリース対象のファイル 1 件") < section.index(
+        "どの単位のディレクトリも変えていないので kit に載せた PR: #7"
+    )
+    assert "- どの単位の変更点にも載らない PR: #8" in section and "- 当たらなかった置き換える箇条: 無し" in section
+    assert f"### kit 1.2.4\n{block}\n" in section
+    assert "- 直した（#5）\n  - 子の箇条" in block and "- 設定を消す（#7）" in block
+    assert notes_decide.mismatched(text, {("kit", "1.2.4"): facts.notes[0].sha256}) == []
+
+
+@pytest.mark.parametrize("body", ["", "## 利用者向けの変化\n\n無し\n"])
+@pytest.mark.parametrize("shipped", [(), (changes_decide.Change("kit", ("tools/kit/a.py",), ()),)])
+def test_issue_4882_render_counts_by_files_not_by_pull_bodies(body: str, shipped: tuple[changes_decide.Change, ...]) -> None:
+    """件数の行と「利用者向けの変化なし」はファイルの変化だけで決まり、PR の本文が「無し」でも変わらない（#2601 を保つ）。"""
+    text = materials_decide.render(_material(shipped, {5: body}))
+    expected = "- kit: リリース対象のファイル 1 件" if shipped else "- 利用者向けの変化なし（リリース対象のファイルの変化が 0 件）"
+    assert text.split("## 利用者向けの変化\n", 1)[1].split("\n", 1)[0] == expected
+
+
+def test_issue_4882_render_has_no_block_without_composed_notes() -> None:
+    """変更点を組んでいない材料（バージョンを上げない設定など）には、振り分けの行もブロックも出さない。"""
+    facts = _material((), {5: ""})._replace(notes=(), representative="", outside=(), unplaced=())
+    assert "release-notes" not in materials_decide.render(facts) and "載らない PR" not in materials_decide.render(facts)
 
 
 def test_issue_3615_tests_of_other_languages_are_undistributed_by_the_shared_table() -> None:
