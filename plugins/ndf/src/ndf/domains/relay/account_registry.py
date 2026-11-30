@@ -30,7 +30,7 @@ from filelock import FileLock, Timeout
 from ndf import identity
 from ndf.adapters import training, training_cache
 from ndf.contracts import facts, limits
-from ndf.contracts.provider_flag import AUTH_KEEPER, checked_rows, metered_checked, provider_on
+from ndf.contracts.provider_flag import AUTH_KEEPER, checked_rows, declared_pairs, metered_checked, provider_on
 from ndf.domains.relay import signals
 
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
@@ -610,18 +610,11 @@ def parse_declared(raw: str) -> dict[str, str]:
     """環境変数の従量の接続の設定を検証して解く。`shlex.split` が通り、すべての語が `KEY=VALUE`（`KEY` は `[A-Z_][A-Z0-9_]*`）で、
     空でなく、ラッパーが確定する変数を持たず、提供元を 1 つに選べる（`metered_kind` が None でない）こと。外れれば `DeclError`。
     """
-    try:
-        words = shlex.split(raw)
-    except ValueError as exc:
-        raise DeclError("unparsable") from exc
-    if not words:
+    out = declared_pairs(raw)
+    if out is None:
+        raise DeclError("unparsable")
+    if not out:
         raise DeclError("empty")
-    out: dict[str, str] = {}
-    for word in words:
-        k, sep, v = word.partition("=")
-        if not sep or not re.fullmatch(r"[A-Z_][A-Z0-9_]*", k):
-            raise DeclError("unparsable")
-        out[k] = v
     fixed = tuple(sorted(k for k in out if _wrapper_fixed(k)))
     if fixed:
         raise DeclError("fixed", fixed)

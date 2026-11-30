@@ -681,11 +681,12 @@ contracts/
 | `decide` | 子が `running`・導入済みのバージョンが自分と違う・`formats` が `different`・`told_format` が偽 | `tell_format`（`told_format` を真にし、`checked` に導入済みのバージョンを置く） |
 | `decide` | 子が `running`・`formats` が `different`（知らせ済み）か `missing` | `watch`。`checked` に導入済みのバージョンを置く |
 | `decide` | ほか（`formats` が None を含む） | `watch`。`uptime` が `stable_seconds` 以上なら、失敗の回数を 0 に戻す。それより前には戻さない |
-| `counted_secrets` | 環境に提供元の選択が無い（fallback の中の選択は見ない） | `ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN` のうち、環境にあるもの |
-| `counted_secrets` | 環境か読める `NDF_SUPERVISE_CLAUDE_FALLBACK` が AWS を使う提供元を選ぶ | `AWS_BEARER_TOKEN_BEDROCK`・AWS の鍵・`ANTHROPIC_AWS_API_KEY` のうち、環境にあるもの |
-| `counted_secrets` | 環境か読める `NDF_SUPERVISE_CLAUDE_FALLBACK` が Foundry を選ぶ | `ANTHROPIC_FOUNDRY_API_KEY`・`ANTHROPIC_FOUNDRY_AUTH_TOKEN` のうち、環境にあるもの |
-| `counted_secrets` | 提供元によらない | `ANTHROPIC_AUTH_TOKEN`・`ANTHROPIC_CUSTOM_HEADERS` のうち、環境にあるもの |
-| `counted_secrets` | `NDF_SUPERVISE_CLAUDE_FALLBACK` があり、値に秘密の変数があるか、`KEY=VALUE` の並びとして読めない | `NDF_SUPERVISE_CLAUDE_FALLBACK` を数える。どちらでもなければ数えず、`save_start` が値を残す |
+| `counted_secrets` | 環境に提供元の選択が無い（fallback の中の選択は見ない） | `ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN` のうち、空でない値で環境にあるもの |
+| `counted_secrets` | 環境か読める `NDF_SUPERVISE_CLAUDE_FALLBACK` が AWS を使う提供元を選ぶ | `AWS_BEARER_TOKEN_BEDROCK`・AWS の鍵・`ANTHROPIC_AWS_API_KEY` のうち、空でない値で環境にあるもの |
+| `counted_secrets` | 環境か読める `NDF_SUPERVISE_CLAUDE_FALLBACK` が Foundry を選ぶ | `ANTHROPIC_FOUNDRY_API_KEY`・`ANTHROPIC_FOUNDRY_AUTH_TOKEN` のうち、空でない値で環境にあるもの |
+| `counted_secrets` | 提供元によらない | `ANTHROPIC_AUTH_TOKEN`・`ANTHROPIC_CUSTOM_HEADERS` のうち、空でない値で環境にあるもの |
+| `counted_secrets` | `NDF_SUPERVISE_CLAUDE_FALLBACK` が空でなく、`KEY=VALUE` の並びとして読めないか、`env.json` の秘密でない行に無い `KEY` を持つか、URL に userinfo がある値を持つ | `NDF_SUPERVISE_CLAUDE_FALLBACK` を数える。どれでもなければ数えず、`save_start` が値を残す |
+| `counted_secrets` | 残す変数の値の URL に userinfo がある | その変数を数える。`save_start` は値を残さない |
 
 - `run` の繰り返しの終わる条件: `finish` か `give_up`。`migrate` は、プロセスを置き換えるので戻らない
 - 見回りの間隔は、今の読み直しの間隔（`parallel-run.poll`）を使う
@@ -771,7 +772,7 @@ contracts/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `decide`・`needs_probe` | 処理の手順の表の行ごと | 間隔が `max_seconds` で止まる。`attempts` 回目の失敗で `give_up`。`uptime` が `stable_seconds` の手前（見回りの間隔より長くても）では失敗の回数が戻らず、以上で戻る | `formats` が None では移らず、知らせもせず、次も `needs_probe` が真。`different` と `missing` の後は、同じ導入済みのバージョンで `needs_probe` が偽、別のバージョンで真。`told_format` が真なら 2 回目を知らせない |
-| `counted_secrets` | 設計書の表の 4 行 | 提供元の選択が無く AWS か Foundry の鍵だけがある環境は空。`CLAUDE_CODE_USE_BEDROCK` と `ANTHROPIC_AUTH_TOKEN` がある環境は数える | 読めない `NDF_SUPERVISE_CLAUDE_FALLBACK` は数える |
+| `counted_secrets` | 設計書の表の 4 行 | 提供元の選択が無く AWS か Foundry の鍵だけがある環境は空。`CLAUDE_CODE_USE_BEDROCK` と `ANTHROPIC_AUTH_TOKEN` がある環境は数える | 読めない値・表に無い名前を持つ値・URL に userinfo がある `NDF_SUPERVISE_CLAUDE_FALLBACK` と、URL に userinfo がある接続先は数える。値が空の秘密の変数は数えない |
 | `save_start` | 残す変数の値と、数えた名前だけがある | 秘密を含まない `NDF_SUPERVISE_CLAUDE_FALLBACK` は値を残す | `GH_TOKEN`・`GITHUB_TOKEN` の値が無い。権限が 0600 |
 | `restart_env` | `start` で設定されていた値になる（`CLAUDE_CODE_PLUGIN_CACHE_DIR` を含む） | `start` で未設定の変数は、呼び出し元にあっても無い。どちらの環境も提供元を選んでいなければ AWS の鍵は残る | 呼び出し元だけにある `NDF_SUPERVISE_CLAUDE_FALLBACK`・`NDF_CLAUDE_ACCOUNT`・`ANTHROPIC_API_KEY` が無い |
 | `ensure` | 居なければ `start.json` の作業場所で `detach` が呼ばれる | 動いていれば何もしない。計画が動いていなければ何もしない | `counted` が空でない計画と、やめた `run_down` が開いている計画では、`detach` が呼ばれずに警告が返る |

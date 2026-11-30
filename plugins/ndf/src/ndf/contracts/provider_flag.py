@@ -1,7 +1,10 @@
-"""提供元の選択の変数（環境変数の表の `provider` の行）の値の読み方と、従量の接続で比べる変数の組。中継と見守りプロセスが同じ定義を使う。"""
+"""提供元の選択の変数（環境変数の表の `provider` の行）の値の読み方、従量の接続で比べる変数の組、従量の接続の設定の並びの読み方。
+中継と見守りプロセスが同じ定義を使う。"""
 
 from __future__ import annotations
 
+import re
+import shlex
 from typing import Any, Optional
 
 from ndf.contracts import facts
@@ -14,6 +17,22 @@ _CHECKED_KEEPER = (*AUTH_KEEPER, "aws", "aws-key", "google", "foundry", "endpoin
 # Claude Code の真偽の解釈と同じ（大文字小文字を問わない）
 _TRUE = ("1", "true", "yes", "on")
 _FALSE = ("", "0", "false", "no", "off")
+_DECL_KEY = re.compile(r"[A-Z_][A-Z0-9_]*")
+
+
+def declared_pairs(raw: str) -> Optional[dict[str, str]]:
+    """従量の接続の設定（`NDF_SUPERVISE_CLAUDE_FALLBACK` の値）を `KEY=VALUE` の並びとして読む。
+
+    `shlex.split` が通らないか、`KEY=VALUE`（`KEY` は `[A-Z_][A-Z0-9_]*`）でない語があれば None。語が無ければ空。扱いは呼び手が決める。
+    """
+    try:
+        words = shlex.split(raw)
+    except ValueError:  # noqa: NDF401 ファイル: 読めない値は None を返し、扱いは呼び手が決める
+        return None
+    pairs = [w.partition("=") for w in words]
+    if any(not sep or not _DECL_KEY.fullmatch(k) for k, sep, _ in pairs):
+        return None
+    return {k: v for k, _, v in pairs}
 
 
 def provider_on(value: Optional[str]) -> Optional[bool]:
