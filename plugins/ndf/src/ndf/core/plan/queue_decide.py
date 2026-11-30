@@ -70,7 +70,10 @@ def declares_dir(path: str) -> bool:
 def split_symbol(value: str) -> tuple[str, Optional[str]]:
     """値を最初の `::` でパスと名前（関数・クラス）に分ける。名前が無いか空なら None。"""
     path, _, name = value.partition("::")
-    return path, name.strip() or None
+    name = name.strip()
+    if not name:
+        return path, None
+    return path, name
 
 
 def file_of(value: str) -> str:

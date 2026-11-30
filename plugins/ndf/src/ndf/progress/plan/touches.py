@@ -150,7 +150,10 @@ def _retry_draft(
     lane_name: str, row: str, source: str, count: Optional[int], reason: str, extra: Optional[Mapping[str, Any]] = None
 ) -> model.EventDraft:
     """取得の失敗の回数の下書き。`extra` は `source` の後に足す項目。"""
-    body = {"row": row, "source": source, **(extra or {}), lane.FAILURES: count, "reason": reason}
+    body: dict[str, Any] = {"row": row, "source": source}
+    if extra is not None:
+        body.update(extra)
+    body.update({lane.FAILURES: count, "reason": reason})
     return _event_of(lane.TOUCHES_RETRY, lane_name, body)
 
 

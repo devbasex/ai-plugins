@@ -201,9 +201,9 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
     if d.kind == "row_resumed":
         return replace(row, resumed_seq=ev.seq)
     if d.kind == ROW_ENTERED:
-        return _entered(row, ev)
+        return _apply_entered(row, ev)
     if d.kind == ROW_HELD:
-        return _held(row, ev)
+        return _apply_held(row, ev)
     if d.kind == ROW_DRIFT_REVIEWED:
         return replace(row, drift_reviewed=True)
     if d.kind == "row_recovery_requested":
@@ -217,7 +217,7 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
     )
 
 
-def _entered(row: LaneRow, ev: model.Event) -> LaneRow:
+def _apply_entered(row: LaneRow, ev: model.Event) -> LaneRow:
     """`row_entered`: 入った工程と仕様のパス。実装の工程なら実装の開始も当てる。"""
     d = ev.draft
     phase, paths = d.payload["phase"], d.payload.get("paths")
@@ -226,7 +226,7 @@ def _entered(row: LaneRow, ev: model.Event) -> LaneRow:
     return _implementing(row, ev.seq, d.payload) if phase == definition.implementation_phase() else row
 
 
-def _held(row: LaneRow, ev: model.Event) -> LaneRow:
+def _apply_held(row: LaneRow, ev: model.Event) -> LaneRow:
     """`row_held`: 待ちの番号・時刻・中身。待ちの基点は最初に得た値を保つ。"""
     d = ev.draft
     paths = d.payload.get("paths")
