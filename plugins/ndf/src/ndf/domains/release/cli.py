@@ -457,7 +457,8 @@ def _answer_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--answer", choices=approval_decide.ANSWERS, required=True)
     p.add_argument(merge_approval.PRESENTED_FLAG, required=True, help="提示した HEAD の SHA（present の outputs.head）")
     p.add_argument(
-        merge_approval.MATERIAL_FLAG, help="回答した承認資料のファイル全体の SHA-256（--by user で必須。present の routes が固定する。#4446）"
+        merge_approval.MATERIAL_FLAG,
+        help="回答した承認資料のファイル全体の SHA-256（--by user で必須。present の routes が固定する。#4446）",
     )
     p.add_argument(
         "--by",

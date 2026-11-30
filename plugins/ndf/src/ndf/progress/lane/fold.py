@@ -138,6 +138,8 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
         return replace(row, answered_seq=ev.seq, answered_at=ev.at)
     if d.kind == "row_resumed":
         return replace(row, resumed_seq=ev.seq)
+    if d.kind == "row_recovery_requested":
+        return replace(row, recovery_seq=ev.seq)
     sprint = d.payload.get("sprint_id") if d.payload else None
     if d.state is None:
         return row

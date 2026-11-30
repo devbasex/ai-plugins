@@ -347,16 +347,20 @@ def create_plan(
     return pid
 
 
-def start_plan(conn: sa.Connection, pid: str, view: Optional[lane.PlanView] = None) -> None:
-    """計画を始める（オーガナイザー）。区切りで止めた計画は、同じ名前のまま止めた所から再開する。
+def start_plan(conn: sa.Connection, pid: str) -> str:
+    """計画を始める（オーガナイザー）。区切りで止めた計画は、同じ名前のまま止めた所から再開する。前の状態を返す。
 
-    同じトランザクションで読み込み済みの `view` を渡せば、計画を読み直さない。
+    実行中の計画は断らず、何も書かない（再開の指示は呼び手が書く。#4575 の決定 1）。排他（`lock_plan`）を状態を
+    読むより前に取り、`stop --now`（`cancel_pending`）と追記の順をそろえる。読んでから書くと、PostgreSQL で 2 つが
+    計画の同じ次の事象の番号を待ち合い、片方がデッドロックで落ちる。
     """
-    if view is None:
-        view, _ = lane.read_plan(conn, pid)
-    if view.state not in (lane.PENDING, lane.PAUSED):
+    lane.lock_plan(conn, pid)
+    view, _ = lane.read_plan(conn, pid)
+    if view.state not in (lane.PENDING, lane.PAUSED, lane.RUNNING):
         raise model.Refused(f"計画 {view.name} は{model.label(view.state)}で、始められない", current_id=pid)
-    _append(conn, pid, [model.EventDraft("plan_started", "organizer")])
+    if view.state != lane.RUNNING:
+        _append(conn, pid, [model.EventDraft("plan_started", "organizer")])
+    return view.state
 
 
 def source_mismatch(saved: Optional[Mapping[str, Any]], inputs: PlanInputs) -> Optional[str]:
@@ -376,18 +380,20 @@ def source_mismatch(saved: Optional[Mapping[str, Any]], inputs: PlanInputs) -> O
     )
 
 
-def start_from(conn: sa.Connection, repo: str, inputs: PlanInputs) -> str:
-    """渡したファイルから計画を始める。計画が無ければ作って始め、あれば要約を比べてから始めるか再開する（#4550）。"""
+def start_from(conn: sa.Connection, repo: str, inputs: PlanInputs) -> tuple[str, Optional[str]]:
+    """渡したファイルから計画を始める。計画が無ければ作って始め、あれば要約を比べてから始めるか再開する（#4550）。
+
+    計画の ID と前の状態（作ったときは None）を返す。
+    """
     doc, sprint_plans = plan_doc_of(inputs)
     pid = plan_id(repo, doc["name"])
     if store.read_machine(conn, pid) is None:
-        return create_plan(conn, repo, doc, True, sprint_plans, source_of(inputs))
+        return create_plan(conn, repo, doc, True, sprint_plans, source_of(inputs)), None
     view, _ = lane.read_plan(conn, pid)
     reason = source_mismatch(view.source, inputs)
     if reason is not None:
         raise PlanInputError(reason)
-    start_plan(conn, pid, view)
-    return pid
+    return pid, start_plan(conn, pid)
 
 
 def missing_plan(name: str) -> model.Refused:
@@ -405,11 +411,13 @@ def saved_plan(conn: sa.Connection, repo: str, name: str) -> tuple[str, lane.Pla
     return pid, view
 
 
-def resume_plan(conn: sa.Connection, repo: str, name: str) -> str:
-    """ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画が無ければ作らずに断る（#4550）。"""
-    pid, view = saved_plan(conn, repo, name)
-    start_plan(conn, pid, view)
-    return pid
+def resume_plan(conn: sa.Connection, repo: str, name: str) -> tuple[str, str]:
+    """ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画が無ければ作らずに断る（#4550）。
+
+    計画の ID と前の状態を返す。
+    """
+    pid, _ = saved_plan(conn, repo, name)
+    return pid, start_plan(conn, pid)
 
 
 def _close_request(request: Optional[str], reason: str) -> list[model.EventDraft]:
@@ -596,6 +604,9 @@ def open_request(conn: sa.Connection, pid: str, body: dict[str, Any], reason: st
 
 # レーンの質問（AskUserQuestion）のリクエストの種類（中継のラッパーが `ndf lanes question` で書く。#3035）
 QUESTION_KIND = "lane_question"
+# レーンのリリース承認のリクエストの種類（`ndf.progress.gate` が書く。リクエストの ID の頭にも使う）。再開の指示の分類も読むので、
+# `progress.gate` から読む向きの輪を作らないようここに置く（#4575）
+RELEASE_KIND = "lane-release"
 
 
 def lane_of_wrapper(view: lane.PlanView, wrapper: str) -> Optional[str]:

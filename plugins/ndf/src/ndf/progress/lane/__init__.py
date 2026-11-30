@@ -340,6 +340,26 @@ def record_resumed(conn: sa.Connection, sprint_id: str, actor: str) -> Optional[
     return _mark(conn, sprint_id, lambda r: model.EventDraft("row_resumed", actor, r.key))
 
 
+def request_recovery(conn: sa.Connection, plan_id: str, actor: str) -> list[str]:
+    """再開の指示: 実行中の作業すべてへ `row_recovery_requested` を書き、そのスプリントの ID を返す（#4575 の決定 1）。
+
+    書き手は `start` がオーガナイザー、`run` が耐久ワークフロー（`actor`）。中止した計画でも書き、未着手と終わった作業には
+    書かない。計画の状態は呼び手が確かめる。排他（`lock_plan`）を取ってから同じトランザクションで計画と順番表を読み直す。
+    排他の前に読んだ内容は古い恐れがあり、作業が切り替わると終わった作業へ書いたり、いま動いている作業へ書き漏らしたりする。
+    指示は組み換えでないので計画の決まり（`checked_write`）を通さない。
+    """
+    lock_plan(conn, plan_id)
+    view, _ = read_plan(conn, plan_id)
+    running = []
+    for name, evs in read_lanes(conn, view).items():
+        rows = [r for r in fold_lane(evs) if r.active]
+        if rows:
+            drafts = [model.EventDraft("row_recovery_requested", actor, r.key) for r in rows]
+            store.append_events(conn, view.lanes[name].machine_id, drafts, evs[-1].seq)
+        running += [r.sprint_id for r in rows]
+    return running
+
+
 def cancel_pending(conn: sa.Connection, view: PlanView, reason: str) -> list[str]:
     """計画の中止: 全レーンの未着手の行を中止にする（オーガナイザー）。実行中の行のスプリントの ID を返す。
 
