@@ -338,14 +338,34 @@ def _deliveries(strategy: Strategy) -> list:
     return release["deliveries"] if "deliveries" in release else []
 
 
+def _eligible_outside(
+    scope: gather.Scope,
+    hub: GitHub,
+    target: Target,
+    setting: _Setting,
+    published: gather.RemoteTags,
+    commits_by_since: Mapping[str, dict[int, str]],
+    representative: str,
+) -> dict[int, str]:
+    """単位の外の PR を集める範囲（`gather.outside_span`）の PR の番号からコミットの SHA への対応（除く番号を外したもの）。
+
+    範囲の起点が `commits_by_since` にあれば、読んだコミットをそのまま使う。"""
+    lookup = gather.BumpLookup(setting.formats, target.remote, target.production, setting.strategy.section["merge"], published)
+    span = gather.outside_span(scope, hub, setting.kind, lookup, scope.since_by_unit[representative])
+    reached = commits_by_since.get(span.start)
+    if reached is None:
+        reached = gather.included_commits(scope.repo_git, span.start, scope.until, target.production, setting.formats)
+    return {n: sha for n, sha in reached.items() if n not in span.excluded}
+
+
 def _facts(root: Path, hub: GitHub, target: Target, setting: _Setting, until: str, fork: Optional[str]) -> _Read:
     """作業場所（HEAD が範囲の終点）から承認資料の材料を読む。バージョンを持つ設定で上げるものが無ければ `NothingToRelease`。
 
     変わったファイルと含む PR は、同じ範囲の起点ごとに 1 回だけ読み、バージョンの判定・指示書の集計・単位ごとの含む PR で共有する。
     `production_pr` では承認の対象の本番の PR（`--pr`）を含む PR に必ず入れ、件名に番号が無くても CI を集める。
 
-    版上げの PR を組む設定では、単位の外の PR を集める範囲（`gather.outside_span`）の PR も読み、含む PR と合わせた本文を 1 度だけ
-    取得してから、変えたファイルで単位へ振り分ける（`_place`。振り分けが本文の中身を読むため、取得の後に置く）。"""
+    版上げの PR を組む設定では、単位の外の PR を集める範囲（`gather.outside_span`）の PR（`_eligible_outside`）も読み、含む PR と
+    合わせた本文を 1 度だけ取得してから、変えたファイルで単位へ振り分ける（`_place_pulls`。振り分けが本文の中身を読むため、取得の後に置く）。"""
     repo_git = git_mod.Git(root)
     decl = decl_mod.load(root)
     published = gather.RemoteTags(repo_git, target.remote)  # 起点・出し済みのバージョン・タグの今のバージョンで 1 回だけ読む
@@ -365,21 +385,11 @@ def _facts(root: Path, hub: GitHub, target: Target, setting: _Setting, until: st
     by_unit = {p.plugin: frozenset(commits_by_since[since_by_unit[p.plugin]]) for p in planned}
     composing = setting.versioned and setting.kind != SpanKind.PR  # 版上げの PR を組む設定だけ変更点を組む
     representative = _select_branch_unit(planned, target.plugin).plugin if composing else ""
-    eligible: dict[int, str] = {}
-    if composing:
-        lookup = gather.BumpLookup(setting.formats, target.remote, target.production, setting.strategy.section["merge"], published)
-        span = gather.outside_span(scope, hub, setting.kind, lookup, since_by_unit[representative])
-        reached = commits_by_since.get(span.start)
-        if reached is None:
-            reached = gather.included_commits(repo_git, span.start, until, target.production, setting.formats)
-        eligible = {n: sha for n, sha in reached.items() if n not in span.excluded}
+    eligible = _eligible_outside(scope, hub, target, setting, published, commits_by_since, representative) if composing else {}
     fetched = {f.number: f for f in gather.pull_facts(hub, sorted(numbers | set(eligible)))}
     placement = _Placement({}, (), ())
     if composing:
-        commits = {n: sha for got in (*commits_by_since.values(), eligible) for n, sha in got.items() if n in fetched}
-        files = gather.changed_by_pull(repo_git, commits) if any(u.dir for u in found) else {}
-        pulls = {n: (files[n] if n in files else frozenset(), fetched[n].body) for n in commits}
-        placement = _place({u.name: u.dir for u in found}, by_unit, pulls, frozenset(eligible), representative)
+        placement = _place_pulls(repo_git, found, by_unit, commits_by_since, eligible, fetched, representative)
     paths = sorted({p for s in used for p in paths_by_since[s]})
     facts = materials_decide.Facts(
         target.channel,
@@ -434,6 +444,24 @@ def _place(
     unplaced = tuple(n for n in stray if n in ranged and n not in outside)
     placed[representative] = sorted({*placed[representative], *outside})
     return _Placement({u: tuple(ns) for u, ns in placed.items()}, outside, unplaced)
+
+
+def _place_pulls(
+    repo_git: git_mod.Git,
+    found: Sequence[store_mod.Unit],
+    by_unit: Mapping[str, frozenset[int]],
+    commits_by_since: Mapping[str, dict[int, str]],
+    eligible: Mapping[int, str],
+    fetched: Mapping[int, materials_decide.PullFact],
+    representative: str,
+) -> _Placement:
+    """本文を読めた PR（`fetched`）の変えたファイルを読み、単位へ振り分ける（`_place`）。
+
+    ディレクトリを持つ単位が無ければ、変えたファイルは読まない。"""
+    commits = {n: sha for got in (*commits_by_since.values(), eligible) for n, sha in got.items() if n in fetched}
+    files = gather.changed_by_pull(repo_git, commits) if any(u.dir for u in found) else {}
+    pulls = {n: (files[n] if n in files else frozenset(), fetched[n].body) for n in commits}
+    return _place({u.name: u.dir for u in found}, by_unit, pulls, frozenset(eligible), representative)
 
 
 def _unit_inputs(read: _Read) -> list[notes_decide.UnitInput]:
