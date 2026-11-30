@@ -696,8 +696,7 @@ def withdraw_report(conn: Any, plan_id: str, request: str, lane_name: str) -> bo
     """止まりの知らせのリクエストを、レーンが動き出したので閉じる（#2585）。計画が動いていない・区切りで止めた計画でない・
     リクエストが既に閉じていれば書かずに None を返す。"""
     view, _ = lane.read_plan(conn, plan_id)
-    found = view.requests.get(request)
-    if view.state not in run_decide.WATCHED_STATES or found is None or found.closed is not None:
+    if delivery.watched_open(view, request) is None:
         return None
     table.close_request(conn, plan_id, request, f"レーン {lane_name} が動き出した", REPORT_ACTOR)
     return True
@@ -776,8 +775,8 @@ def deliver(spec: dict[str, Any], request: str, lane_name: str, row: str, close:
         return {"ok": bool(closed), "closed": closed, "stale": closed is None}
     with _conn(spec) as conn:
         view, rows = lane.read_view(conn, plan_id)
-        found = view.requests.get(request)
-        if view.state not in run_decide.WATCHED_STATES or found is None or found.closed is not None:
+        found = delivery.watched_open(view, request)
+        if found is None:
             return {"ok": False, "stale": True, "detail": f"リクエスト {request} は返送の対象でなくなった"}
         work = next((r for r in rows[lane_name] if r.key == row), None) if row else None
         loop = launch.loop_of(lane_name, work) if work is not None else None

@@ -150,12 +150,19 @@ def to_wrapper(repo: str, plan: str, lane_name: str, tool_use_id: str, line: str
     return {"ok": False, "detail": f"{kind}: {out['summary']}"}
 
 
+def watched_open(view: lane.PlanView, request: str) -> Optional[lane.Request]:
+    """計画が動いていて（区切りで止めた計画を含む）リクエストが開いていれば、そのリクエスト。ほかは None の純粋な関数。"""
+    found = view.requests.get(request)
+    if view.state not in WATCHED_STATES or found is None or found.closed is not None:
+        return None
+    return found
+
+
 def _watched_request(conn: Any, plan_id: str, request: str) -> Optional[tuple[lane.PlanView, dict[str, list[lane.LaneRow]]]]:
     """計画の錠を取り、計画が動いていて（区切りで止めた計画を含む）リクエストが開いていれば、読み直した計画と順番表。ほかは None。"""
     lane.lock_plan(conn, plan_id)
     view, rows = lane.read_view(conn, plan_id)
-    found = view.requests.get(request)
-    if view.state not in WATCHED_STATES or found is None or found.closed is not None:
+    if watched_open(view, request) is None:
         return None
     return view, rows
 
