@@ -47,7 +47,10 @@ plugins/ndf/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `src/ndf/core/places.py` | 新設 | 保存先の表からパスを求め、用意し、無視させる唯一のモジュール | `contracts.facts`・`identity`・`adapters.git`・`core.legacy_store` | `places`・`PlaceError` | `resolve`・`prepare`・`file_path`・`settings_path`・`prepare_file`・`relpath`・`file_relpath`・`main_dir`・`common_dir`・`legacy_pair`・`read_pair`・`forget` |
+| `src/ndf/core/places.py` | 新設 | 保存先の表からパスを求め、用意し、無視させる唯一のモジュール | `contracts.facts`・`identity`・`place_paths`・`adapters.git`・`core.legacy_store` | `places`・`PlaceError` | `resolve`・`prepare`・`file_path`・`settings_path`・`prepare_file`・`relpath`・`file_relpath`・`main_dir`・`common_dir`・`legacy_pair`・`read_pair`・`forget` |
+| `src/ndf/place_paths.py` | 新設 | 保存先の表の列 `path` を読み、起点からの相対パスを返す。`places` を読めない層（`contracts`・`adapters`）と hook も呼ぶ | `identity`（ほかは標準ライブラリだけ） | `place_paths`・`UnknownPlace` | `rel`・`file_rel`、定数 `CONTRACTS_DIR` |
+| `src/ndf/contracts/__init__.py` | 変更 | コントラクトの保存先の既定を `place_paths.CONTRACTS_DIR` から得る（同じ値を 2 か所に書かない） | `place_paths` | `contracts` | — |
+| `contracts/hooks/imports.json` | 変更 | hook のエントリポイントが読めるモジュール（`entry.modules`）に `ndf.place_paths` を足す | — | — | — |
 | `src/ndf/core/legacy_store.py` | 新設 | `.git/ndf/` の 4 つの対象を検証つきで 1 回だけ移し、旧位置のパスを読み替える | `core.durable_locks`・`sqlite3` | `legacy_store`・`LegacyError`・`Pair` | `pending`・`migrate`・`moved`・`relocate`・`original` |
 | `src/ndf/adapters/git.py` | 変更 | 主 worktree を求める手順を持ち、`Git.remote()` もそれを使う | — | `adapters.git` | `repo_roots`・`main_worktree_of`・`forget_roots`・`remote` |
 | `src/ndf/domains/records/mvv.py`・`src/ndf/domains/hooks/{strict.py,guards/reading_check.py,guards/context_limit.py}` | 変更 | 主 worktree の求め方をそろえる | `core.places`（hook はファイルを読む `strict.main_dir_of`） | 各モジュール | `repo_key`・`main_dir_of`・`_remote_slug`・`_tracked` |
@@ -99,8 +102,9 @@ plugins/ndf/
 | `file_path` | `src/ndf/core/places.py` | 新設 | `file_path(row: str, cwd: Path, env: Mapping[str, str] \| None = None) -> Path` | 表 `ndf-files` の行 `row` のファイルの絶対パスを返す |
 | `settings_path` | `src/ndf/core/places.py` | 新設 | `settings_path(row: str, cwd: Path) -> Path` | 表 `ndf-files` の設定の行 `row` を読む位置を返す。行の列 `main_keys` が列 `keys` をすべて含めば、メインディレクトリのファイルである。そうでなければ `file_path(row, cwd)` と同じである。ファイルが在るかは見ない（「設定の読み」） |
 | `prepare_file` | `src/ndf/core/places.py` | 新設 | `prepare_file(row: str, cwd: Path, env: Mapping[str, str] \| None = None) -> Path` | ファイルの保存先のフォルダを用意し、追跡するフォルダの中の追跡しないファイルなら `.ndf/.gitignore` に行を足す。ファイルは作らない |
-| `relpath` | `src/ndf/core/places.py` | 新設 | `relpath(name: str) -> str` | 行 `name` の起点からの相対パス（列 `path`）を返す。正規表現や表示のように、起点を足さずに相対パスだけが要る所が使う |
-| `file_relpath` | `src/ndf/core/places.py` | 新設 | `file_relpath(row: str) -> str` | 行 `row` の、保存先の起点からの相対パス（`<locations の path>/<ndf-files の path>`）を返す。`settings/renames.relpath` の今の中身を移す |
+| `relpath` | `src/ndf/core/places.py` | 新設 | `relpath(name: str) -> str` | 行 `name` の起点からの相対パス（列 `path`）を返す。行が無ければ `PlaceError`、あれば `place_paths.rel` の値である。正規表現や表示のように相対パスだけが要る所と、起点を自分で持つ呼び出し元が使う |
+| `file_relpath` | `src/ndf/core/places.py` | 新設 | `file_relpath(row: str) -> str` | 行 `row` の、保存先の起点からの相対パス（`<locations の path>/<ndf-files の path>`）を返す。行が無ければ `PlaceError`、あれば `place_paths.file_rel` の値である。`settings/renames.relpath` の今の中身を移す |
+| `rel`・`file_rel` | `src/ndf/place_paths.py` | 新設 | `rel(name: str) -> str`・`file_rel(row: str) -> str` | `relpath`・`file_relpath` と同じ値を、表のファイルを標準ライブラリで読んで返す。行が無ければ `UnknownPlace`（`LookupError`）。表は 1 プロセスに 1 回だけ読む。表の形は確かめない（規則 `facts` が確かめる）。`places` を読めない `contracts`・`adapters` の層と hook が直に呼ぶ |
 | `main_dir` | `src/ndf/core/places.py` | 新設 | `main_dir(cwd: Path) -> Path` | 主 worktree の最上位を返す。`adapters.git.main_worktree_of` を呼び、`GitError` を `PlaceError` に包む |
 | `common_dir` | `src/ndf/core/places.py` | 新設 | `common_dir(cwd: Path) -> Path` | 覚えた git の共通ディレクトリ（実体のパス）を返す。識別の値を作る所が、git を打ち足さずに使う |
 | `legacy_pair` | `src/ndf/core/places.py` | 新設 | `legacy_pair(cwd: Path) -> legacy_store.Pair` | 旧位置 `<共通ディレクトリ>/<identity の name>/state` と新しい位置 `<メインディレクトリ>/.ndf/var/state` の組を返す |
@@ -479,7 +483,10 @@ plugins/ndf/
 | `domains/release/ndf_settings.py` の `path_of` | `root / 表のパス / ファイルのパス`（`root` はコマンドの `--root` か、出すリビジョンを取り出した作業場所） | `places.file_path("release", root)` を返す。読む位置は変わらない |
 | `domains/settings/renames.py` の `relpath` | 表 `locations` の `path` を読む | `places.file_relpath(file)` を返す |
 | `domains/relay/context_records.py` の `HANDOFF_PATH` | `facts.value("locations", "ndf-handoff", "path")` | `places.relpath("ndf-handoff")` |
-| `adapters/launch_settings.py`・`adapters/model_choice.py`・`contracts/named_cap.py`・`core/converge/participants.py`・`domains/crossrefactor/allocation.py`・`domains/crossreview/settings.py`・`domains/records/usage.py`・`domains/relay/{accounts,cli,hub,registry}.py`・`domains/worktree/merged.py`・`progress/gate/records.py`・`domains/hooks/guards/reading_check.py` | 起点（`state_dir`・`main`・`root`・`claude_config_root`）に表の `path` を自分で足す | `places.resolve(<行>, cwd, env)` か `places.file_path(<行>, cwd, env)`。起点が `state`・`config` の行は git を打たない |
+| `core/converge/participants.py`・`domains/crossrefactor/allocation.py`・`domains/crossreview/settings.py`・`domains/records/usage.py`・`domains/relay/{accounts,hub,registry}.py`・`domains/worktree/merged.py`・`progress/gate/records.py` | 起点（引数の `state_dir`・受け取った根・環境変数の値・`claude_config_root`）に表の `path` を自分で足す | 起点はこれまでどおり呼び出し元が持ち、足す相対パスを `places.relpath(<行>)` か `places.file_relpath(<行>)` から得る。`places.resolve`・`places.file_path` にしない。引数の `state_dir` が無視され、git の外やシンボリックリンクの根・相対の環境変数の値を受けたときの結果が変わるためである |
+| `domains/relay/cli.py` | 状態の保存先に表の `path` を自分で足す | `places.resolve(<行>, cwd, env)`。起点が `state` の行は git を打たない |
+| `adapters/launch_settings.py`・`adapters/model_choice.py`・`contracts/named_cap.py`・`domains/hooks/guards/reading_check.py` | 起点（`state_dir`・`root`）に表の `path` を自分で足す | 起点はこれまでどおり呼び出し元が持ち、足す相対パスを `place_paths.rel(<行>)` か `place_paths.file_rel(<行>)` から得る。`places` は使えない。層の順（contracts → adapters → core）で下の層から `core` を読めず、hook のエントリポイントは `jsonschema` と `ndf.contracts` を読めない（`contracts/hooks/imports.json`）ためである。`reading_check.py` が読む列 `env` はこれまでのまま |
+| `progress/redo.py` の `_plan_workspace`・`progress/gate/checks.py` の `mvv_decls`・`progress/units_invoke.py` の `_plans_at` | 表 `locations` の `path` を `facts.value` で読む（メインディレクトリに足す・相対パスの文字列を作る・git へ渡すパスにする） | `places.relpath(<行>)` か `places.file_relpath(<行>)` |
 | `domains/worktree/setup.py` の `init` | `.ndf/.gitignore` が無いときだけ、`worktree.local.json` の行を書く | 設定を作ったときも既にあったときも `places.prepare_file("worktree-local", main_dir)` を呼ぶ。`PlaceError` はこれまでどおり警告にする |
 | `domains/worktree/create.py` の `create` | `.ndf/.gitignore` を扱わない | worktree の設定があるときは `places.prepare_file("worktree-local", g.cwd)` を呼ぶ。`PlaceError` は `Created.warnings` に載せ、作成は止めない |
 | `progress/plan/external.py` | 表の列 `env` だけを読む | 変えない（検査 `places` は列 `root`・`path` だけを見る） |
@@ -717,7 +724,7 @@ plugins/ndf/
 
 - 「行に当たる」は次のどれかである。つないだパスが `.ndf` そのものか、`.ndf` 以外の `locations` の行の `path` と同じかその下にある。または `ndf-files.json` の行のパス（`<locations の path>/<ndf-files の path>`）と同じである。`.ndf/project.json` のような今の設定の読みは行があるので違反にならない
 - 呼び出し元は `from ndf.core import places` の形で読み込み、`places.common_dir(...)` と書く。別の名前で読み込んだ呼び出しは違反になる
-- 例外のモジュールは、1 つ目の形が `ndf.core.places` と `ndf.checks` の下（表の形を検査するために表を読む）、3 つ目の形が 1 つ目と同じ、2 つ目の形が設計書の例外の表の 5 つ（`ndf.adapters.git`・`ndf.core.places`・`ndf.core.legacy_store`・`ndf.adapters.launch_approval`・`ndf.domains.crossrefactor.workspace`）である
+- 例外のモジュールは、1 つ目の形が `ndf.core.places`・`ndf.place_paths`（列 `path` を読む 1 か所。`places` を読めない層と hook へも同じ読みを渡す）と `ndf.checks` の下（表の形を検査するために表を読む）、3 つ目の形が 1 つ目と同じ、2 つ目の形が設計書の例外の表の 5 つ（`ndf.adapters.git`・`ndf.core.places`・`ndf.core.legacy_store`・`ndf.adapters.launch_approval`・`ndf.domains.crossrefactor.workspace`）である
 - 繰り返しはファイルの数で終わる。ファイルごとに構文木を 1 回作る
 
 ### 内部のデータと定数

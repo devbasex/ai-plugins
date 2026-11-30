@@ -16,7 +16,7 @@ from typing import Any, Optional, Protocol
 
 from ndf.adapters.git import Git, GitError, mask_urls, picked_marker, same_worktree, untracked_in_the_way, worktree_identity
 from ndf.adapters.github import GitHubError, Pull
-from ndf.contracts import causes, facts, result
+from ndf.contracts import causes, result
 from ndf.core import places
 from ndf.progress import command, invoke, model, redo_decide, stages, store
 
@@ -198,7 +198,7 @@ def _plan_workspace(st: store.Store, v: Machine, main: Path, rec: Record) -> Rec
         context = v.context()
         issue = context["issues"][0] if context.get("issues") else 0
         branch = redo_decide.branch_name(issue, v.machine_id, rec["generation"])
-        planned = {"path": str(main / facts.value("locations", "worktrees", "path") / branch), "branch": branch}
+        planned = {"path": str(main / places.relpath("worktrees") / branch), "branch": branch}
     taken = _taken_names(Git(main), rec["remote"], Path(planned["path"]), planned["branch"])
     if taken:
         raise Stop(

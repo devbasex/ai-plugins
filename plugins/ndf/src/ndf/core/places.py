@@ -1,6 +1,7 @@
 """保存先の表（`locations`・`ndf-files`）からパスを求め、用意し、無視させる。
 
-表の列 `root`・`path` を読んでパスを作るのはこのモジュールだけで、呼ぶ側は保存先の名前と作業ディレクトリを渡す。
+起点（表の列 `root`）からパスを作るのはこのモジュールだけで、呼ぶ側は保存先の名前と作業ディレクトリを渡す。起点からの相対パス
+（列 `path`）は `ndf.place_paths` から引く（下の層と hook も同じものを読む）。
 どの worktree のどのディレクトリから求めても、メインディレクトリに 1 つの保存先は同じパスになる。求められないときは
 推測のパスを返さず `PlaceError` にする。起点は同じプロセスの中で覚える（`forget` で消す）。
 
@@ -22,7 +23,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import identity
+from ndf import identity, place_paths
 from ndf.adapters import git
 from ndf.contracts import facts
 
@@ -104,18 +105,19 @@ def resolve(name: str, cwd: Path, env: Optional[Mapping[str, str]] = None) -> Pa
     row = _row("locations", name)
     env = os.environ if env is None else env
     override = _override(row, env)
-    return override if override is not None else _origin(row, cwd, env) / row["path"]
+    return override if override is not None else _origin(row, cwd, env) / relpath(name)
 
 
 def relpath(name: str) -> str:
     """行 `name` の起点からの相対パス。起点を足さずに表示や正規表現で使う。"""
-    return _row("locations", name)["path"]
+    _row("locations", name)
+    return place_paths.rel(name)
 
 
 def file_relpath(row: str) -> str:
     """表 `ndf-files` の行 `row` の、保存先の起点からの相対パス。"""
-    found = _row("ndf-files", row)
-    return f"{relpath(found['location'])}/{found['path']}"
+    _row("ndf-files", row)
+    return place_paths.file_rel(row)
 
 
 def file_path(row: str, cwd: Path, env: Optional[Mapping[str, str]] = None) -> Path:

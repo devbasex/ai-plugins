@@ -33,8 +33,8 @@ from ndf import contracts, identity
 from ndf.adapters import github, github_merge, github_pulls
 from ndf.adapters.git import HEADS, Git, mask_urls
 from ndf.cli import ndf_command
-from ndf.contracts import facts, named_cap, result, worker_paths
-from ndf.core import branch_strategy, json_pointer, route
+from ndf.contracts import named_cap, result, worker_paths
+from ndf.core import branch_strategy, json_pointer, places, route
 from ndf.core.route import launch_scripts
 from ndf.core.issue_docs import plan_issues
 from ndf.core.plan import files as plan_files
@@ -308,9 +308,7 @@ def _is_sprint_plan(path: str, issues: Sequence[int]) -> bool:
 
 def _plans_at(g: Git, commit: str, issues: Sequence[int]) -> _Seen:
     """コミットにあるスプリントの課題の実装計画と、単位のファイルがあるか。"""
-    names = [
-        p for p in g.run("ls-tree", "-z", "--name-only", commit, "--", f"{facts.value('locations', 'issues', 'path')}/").split("\0") if p
-    ]
+    names = [p for p in g.run("ls-tree", "-z", "--name-only", commit, "--", f"{places.relpath('issues')}/").split("\0") if p]
     paths = [p for p in names if _is_sprint_plan(p, issues)]
     blobs = g.blobs(*(f"{commit}:{p}" for p in paths)) if paths else []
     plans = [PlanDoc(p, plan_issues(p), b.decode("utf-8")) for p, b in zip(paths, blobs) if b is not None]

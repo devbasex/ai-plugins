@@ -23,6 +23,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf import place_paths
 from ndf.adapters import git as git_mod
 from ndf.domains.hooks import budget, tables
 from ndf.domains.hooks.strict import _remote_slug, _repo_root, main_dir_of
@@ -94,7 +95,7 @@ def _kind(metadata: Any) -> Optional[str]:
 def _checks_path(env: Mapping[str, str], state_dir: Path) -> Path:
     """記録のファイル（`ndf.domains.records.reading.checks_path` と同じ保存先）。"""
     where = _fact("locations", "mvv-state")
-    base = Path(env[where["env"]]) if env.get(where["env"]) else state_dir / where["path"]
+    base = Path(env[where["env"]]) if env.get(where["env"]) else state_dir / place_paths.rel("mvv-state")
     return base / _fact("ndf-files", "reading-checks")["path"]
 
 
