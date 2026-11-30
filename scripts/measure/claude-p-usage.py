@@ -1321,7 +1321,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--since", help="範囲の始まり（ISO 8601。既定は帳簿の最も古い行の時刻）")
     ap.add_argument("--until")
-    ap.add_argument("--repo", type=Path, default=REPO, help="タグ・リリースのコミット・gh・帳簿のファイル名を決めるリポジトリ（既定 %(default)s）")
+    ap.add_argument(
+        "--repo", type=Path, default=REPO, help="タグ・リリースのコミット・gh・帳簿のファイル名を決めるリポジトリ（既定 %(default)s）"
+    )
     ap.add_argument(
         "--plugin",
         default=release_map.DEFAULT_PLUGIN,
