@@ -27,7 +27,7 @@ from ndf.adapters.publish import Publisher
 from ndf.ci_queue import OPERATIONAL, RETRY, actions_status, wait_seconds
 from ndf.contracts import limits, result
 from ndf.core import release_approval
-from ndf.domains.release import approval_decide, done_read, land, route_decide
+from ndf.domains.release import approval_decide, done_read, land, record, route_decide
 from ndf.domains.release import dispatch_decide as dd
 from ndf.domains.release.approval_decide import RunFacts
 
@@ -78,8 +78,11 @@ def read_state(hub: GitHub, args: DispatchArgs) -> Read | dict:
     if workflow is None:
         detail = f"#{args.number} のマージ先の設定は release.cd.merge_on が dispatch でない。release-workflow.md の手順 4 のとおり起動する"
         return result.stopped(TOOL, "invalid", detail)
+    # `strict` の squash の早送りは PR をマージ済みにせず閉じる。本番に入っていれば、判定の PR の状態をマージ済みにする
+    squashed = record.closed_squash(hub, strategy.production, pull) is not None
+    state_pull = pair.pull._replace(merged=True) if squashed else pair.pull
     stale: Optional[tuple[str, Optional[str]]] = None
-    if pair.pull.merged:
+    if state_pull.merged:
         comments = tuple(hub.comments(args.number))
     else:
         judged = land.gauge(hub, pull, (pair, strategy), args.approval).read
@@ -90,11 +93,11 @@ def read_state(hub: GitHub, args: DispatchArgs) -> Read | dict:
     runs = runs_of(hub, workflow, since, args.number, args.approval)
     intents = frozenset(i.comment_id for i in slots.intents)
     done = (
-        done_read.read_done(hub, comments, pair.pull, args.approval, (workflow, pair.default_branch, intents), runs)
-        if pair.pull.merged
+        done_read.read_done(hub, comments, state_pull, args.approval, (workflow, pair.default_branch, intents), runs)
+        if state_pull.merged
         else None
     )
-    state = dd.DispatchState(args.number, args.approval, pair.pull, runs, slots, done, stale, clock(), args.flags, _limits())
+    state = dd.DispatchState(args.number, args.approval, state_pull, runs, slots, done, stale, clock(), args.flags, _limits())
     return Read(state, workflow, pair.default_branch, since)
 
 
