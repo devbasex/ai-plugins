@@ -1,0 +1,16 @@
+{
+  "template": "unit-base-sync",
+  "purpose": "unit_base_sync",
+  "summary": "単位の衝突を解く: 単位の作業場所でスプリントブランチを取り込み（base-sync）、衝突すれば worker が解いてコミットする（fix-base）。push・PR・レビュー・CI は持たない。工程「実装」の単位を流す処理だけが流し、解いた後に単位を始め直す（#2037）",
+  "params": ["repo", "worktree", "branch", "remote", "base", "unit_file", "worker"],
+  "plan": {
+    "name": "unit-base-sync-{{branch}}",
+    "repo": "{{repo}}",
+    "worktree": "{{worktree}}",
+    "unit_file": "{{unit_file}}",
+    "steps": [
+      {"use": "base-sync", "next": "end"},
+      {"use": "fix-base", "next": "end"}
+    ]
+  }
+}

@@ -44,7 +44,7 @@ from ndf.core.plan import runner as plan_runner
 from ndf.core.plan.review_units_decide import PlanDoc, Unit, acceptance_args, unit_key
 from ndf.core.plan.transition_decide import USAGE_LIMIT
 from ndf.core.requirements_decide import needs_requirements
-from ndf.progress import issue_values, units_criteria, units_flow, units_queue, units_read
+from ndf.progress import issue_values, units_conflict, units_criteria, units_flow, units_queue, units_read
 from ndf.progress.command import PROJECT_FILE
 from ndf.progress.settings_roots import ndf_settings_in
 from ndf.progress.issue_values import UNITS_DIR, UNITS_FILE
@@ -536,13 +536,17 @@ def _start_unit(
 
     マージだけを打ち直す判定はスプリントブランチをマージする前の HEAD で行う（マージするとレビューした HEAD と合わなくなる）。
     """
-    worktree = unit_worktree(ctx, branch, ports)
-    state = units_flow.round_state(ctx.work_dir / UNITS_DIR / branch)
+    unit_dir = ctx.work_dir / UNITS_DIR / branch
+    worktree = unit_worktree(ctx, branch, ports, unit_dir)
+    state = units_flow.round_state(unit_dir)
     g = Git(worktree)
     call = None
     round_dir = state.round_dir
+    if units_conflict.interrupted(worktree, unit_dir, ctx.remote, ctx.branch):
+        return _resolving(ctx, unit, worktree, unit_dir, ports, resume=True)
     if units_flow.resume_of(state, g.rev_parse("HEAD"), ctx.local_tests).action != "merge":
-        include_sprint(ctx, worktree)
+        if not include_sprint(ctx, unit_dir, worktree):
+            return _resolving(ctx, unit, worktree, unit_dir, ports)
         resume = units_flow.resume_of(state, g.rev_parse("HEAD"), ctx.local_tests)
         round_dir = _next_round(state) if resume.new_round else state.round_dir
         planned = unit_run(ctx, unit, worktree, round_dir, resume.start)
@@ -550,7 +554,7 @@ def _start_unit(
         def call() -> StageResult:
             return ports.call_plan(planned, round_dir)
 
-    waiting_file = units_queue.queue_file(ctx.work_dir / UNITS_DIR / branch)
+    waiting_file = units_queue.queue_file(unit_dir)
 
     def merge() -> tuple[dict[str, Any], github_pulls.MergedPull]:
         """マージした PR（マージの応答にマージコミットが無ければ `merge_sha` は空）を返す。"""
@@ -575,6 +579,33 @@ def _start_unit(
         if got.status != result.OK:
             raise _unit_stop_of(got.report, "impl が止まった", _ci_note(ctx, got.report))
         return merge()
+
+    return units_flow.Started(call, land)
+
+
+def _resolving(ctx: Context, unit: Unit, worktree: Path, unit_dir: Path, ports: Ports, resume: bool = False) -> units_flow.Started:
+    """スプリントブランチとの衝突を解く手順を流す単位。解けたら単位を始め直し、解けなければ止める（回の記録は書かない）。"""
+    round_dir = units_conflict.next_dir(unit_dir)
+    bodies = ctx.bodies[unit_key(unit.issue, unit.name)] if ctx.source and not unit.supplemented else []
+    run_mark = units_criteria.run_of(ctx.run)
+    unit_file = "" if unit.supplemented else str(_write_unit_file(round_dir, unit, ctx.source, bodies, run_mark))
+    overrides: dict[str, route.Value] = {
+        "branch": unit_branch(ctx.branch, unit),
+        "base": ctx.branch,
+        "remote": ctx.remote,
+        "unit_file": unit_file,
+    }
+    env = {GH_REPO_ENV: ctx.repo, **({UNIT_FILE_ENV: unit_file} if unit_file else {})}
+    run = replace(ctx.run, env_extra=env)
+
+    def call() -> StageResult:
+        return units_conflict.resolve(run, overrides, worktree, unit_dir, ports, resume)
+
+    def land(got: Optional[StageResult]) -> tuple[dict[str, Any], github_pulls.MergedPull]:
+        assert got is not None, "解く手順は呼び出しを持つ"
+        if got.status != result.OK:
+            raise _unit_stop_of(got.report, "スプリントブランチとの衝突を解けない")
+        raise units_flow.Outdated("base_conflict", f"{unit.name} の衝突を解いたので、単位を始め直す")
 
     return units_flow.Started(call, land)
 
@@ -648,10 +679,11 @@ def _fetch_sprint(g: Git, ctx: Context) -> str:
     return g.rev_parse(f"refs/remotes/{ctx.remote}/{ctx.branch}")
 
 
-def unit_worktree(ctx: Context, branch: str, ports: Ports) -> Path:
+def unit_worktree(ctx: Context, branch: str, ports: Ports, unit_dir: Path) -> Path:
     """単位の作業場所。スプリントブランチと単位のブランチを取得し直し、docs/specifications/ndf-implement-stage-review-units.md の「単位のブランチと作業場所」の表で用意する。
 
     既にある作業場所に未コミットの変更か進行中のマージがあれば、スプリントブランチのマージも `impl` もせずに止める（利用者の変更に触れない）。
+    NDF が始めて残ったマージ（`units_conflict.interrupted`）は、続きを解くのでそのまま返す。
     """
     g = Git(ctx.sprint)
     tracking = f"refs/remotes/{ctx.remote}/{ctx.branch}"
@@ -670,6 +702,8 @@ def unit_worktree(ctx: Context, branch: str, ports: Ports) -> Path:
     path = next((e.path for e in g.worktrees() if e.branch == branch and not e.prunable), None)
     if path is None:
         path = _created(ctx, branch, ports)
+    elif units_conflict.interrupted(path, unit_dir, ctx.remote, ctx.branch):
+        return path
     else:
         _check_clean(path)
     if behind:
@@ -703,20 +737,24 @@ def _check_clean(path: Path) -> None:
         raise UnitsStopped("precondition", f"単位の作業場所 {path} に{what}がある。コミットするか取り消してから打ち直す")
 
 
-def include_sprint(ctx: Context, worktree: Path) -> None:
+def include_sprint(ctx: Context, unit_dir: Path, worktree: Path) -> bool:
     """単位の作業場所がスプリントブランチの HEAD（取得済み）を含まなければ `git merge --no-edit` でマージする（I3）。
 
-    衝突すれば、この関数が始めたマージだけを取り消して止める（呼ぶ前からあるマージは `unit_worktree` が先に止める）。
+    衝突すれば、この関数が始めたマージだけを取り消して偽を返し、呼び手が衝突を解く手順へ回す（呼ぶ前からあるマージは
+    `unit_worktree` が先に止める）。マージの間は `units_conflict` の記録を置き、中断しても打ち直しで続きを解ける。
     """
     g = Git(worktree)
     tip = g.rev_parse(f"refs/remotes/{ctx.remote}/{ctx.branch}")
     if g.is_ancestor(tip, "HEAD"):
-        return
+        return True
+    units_conflict.begin_merge(unit_dir, g.rev_parse("HEAD"))
     done = g.attempt("merge", "--no-edit", "-q", tip)
     if done.returncode != 0:
         g.attempt("merge", "--abort")
-        detail = f"{ctx.branch} の HEAD をマージすると衝突するので、そのマージを取り消した: {mask_urls(done.stderr.strip() or done.stdout.strip())}"
-        raise UnitsStopped("base_conflict", detail)
+        said = mask_urls(done.stderr.strip() or done.stdout.strip())
+        print(f"ndf progress: {ctx.branch} の HEAD をマージすると衝突するので取り消し、衝突を解く手順へ回す: {said}", file=sys.stderr)
+    units_conflict.end_merge(unit_dir)
+    return done.returncode == 0
 
 
 def unit_run(ctx: Context, unit: Unit, worktree: Path, round_dir: Path, start: Optional[str]) -> StageRun:
@@ -805,7 +843,7 @@ def merge_unit(ctx: Context, branch: str, worktree: Path, round_dir: Path, ports
 
     PR の番号とレビューした HEAD は、同じ回の保存先から読む。どちらかが無ければマージを打たずに止める。
     PR がマージキューの待ちになれば `units_flow.Queued` で返す。
-    head が最新でないので断られ、単位を始め直せば進むときは `units_flow.Outdated` で止める。
+    head が最新でないか衝突で断られ、単位を始め直せば進むときは `units_flow.Outdated` で止める。
     スプリントの作業場所はここでは進めない（進めるのは `advance` と `sprint_pr`）。
     """
     number, reviewed = _pr_number(round_dir), units_flow.saved_head(round_dir / units_flow.REVIEWED_HEAD_FILE)
@@ -826,9 +864,11 @@ def merge_unit(ctx: Context, branch: str, worktree: Path, round_dir: Path, ports
         if stop.kind == github_merge.MERGE_QUEUE_PENDING:
             raise units_flow.Queued(stop.kind, stop.detail, retry_after=stop.retry_after)
         g = Git(worktree)
-        # 最新化を必須とするスプリントブランチは、別の単位のマージで古くなった HEAD を断る。HEAD がスプリントブランチの HEAD を
-        # 含むのに `behind` なら、始め直しても変わらないので失敗にする
-        if report["metrics"].get("behind") is True and not g.is_ancestor(_fetch_sprint(g, ctx), "HEAD"):
+        # 最新化を必須とするスプリントブランチは別の単位のマージで古くなった HEAD を断り（`behind`）、衝突するマージは
+        # `base_conflict` で断る。始め直せば取り込んで解ける。HEAD がスプリントブランチの HEAD を含むのに断られたのなら、
+        # 始め直しても変わらないので失敗にする
+        behind = stop.kind == "base_conflict" or report["metrics"].get("behind") is True
+        if behind and not g.is_ancestor(_fetch_sprint(g, ctx), "HEAD"):
             raise units_flow.Outdated(stop.kind, stop.detail, retry_after=stop.retry_after)
         raise stop
     return report
