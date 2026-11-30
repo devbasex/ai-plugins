@@ -120,8 +120,8 @@ graph TD
 | 承認資料（`materials_decide.py`） | 「利用者向けの変化」に、ファイルの件数に続けて単位ごとのブロックと、どの単位にも載らない PR を出す |
 | 組み直し（新設 `notes.py` とサブコマンド `notes`） | 本文のブロックの番号から PR の本文を読み直し、ブロックを置き換える。値が変わったら、全単位の行を持つ空のコミットを版上げのブランチに足す。承認済みの PR で値が変わったら知らせる |
 | 承認の提示と判定（`trail.py`・`approval_decide.py`・`land.py` の GitHub のレビューの判定） | 本文のブロックをコミットの値と照らす。違えば、提示せず、回答を書かず、承認を数えない。証跡の形は変えない。コミットの値は head の SHA が同じ間は変わらないので、1 回の実行で head ごとに 1 度だけ読んで使い回す。本文は、判定のために読んだ PR の値を使う（読み直さない） |
-| 本文の伏せ字（`adapters/publish.py`） | 変更点のブロックの内側を、打つ環境に依らない規則で検査する（下の「ブロックの伏せ字」） |
-| 承認資料の確認（`domains/docrebuild/gate.py`・`gate_decide.py` と起動指示 `contracts/worker/document-rebuild-gate.md`） | 変更点のブロックを読み手役に読ませず、直させない（下の「承認資料の確認（`gate`）とブロック」） |
+| 本文の伏せ字（`adapters/publish.py`） | 呼び手が引数で指定したときだけ、変更点のブロックの内側を、打つ環境に依らない規則で検査する（下の「ブロックの伏せ字」） |
+| 承認資料の確認（`domains/docrebuild/gate.py`・`gate_decide.py`・`domains/records/reading.py` と起動指示 `contracts/worker/document-rebuild-gate.md`） | 変更点のブロックを読み手役に読ませず、直させない。ブロックを目印に置き換える関数と戻す関数は `reading.py` に 1 組だけ置く（下の「承認資料の確認（`gate`）とブロック」） |
 | 公開（`tagging.py`） | 公開するコミットで本番へ入った PR を探し（版上げに見えるのに見つからなければ読み直す）、その PR の本文から単位のブロックを取る。コミットの値と照らし、伏せ字の検査に通してから Release の本文にする |
 | 設定（`ndf_settings.py`・`names_decide.py`・スキーマ・改名表・`ndf settings migrate`） | CHANGELOG の項目を無くし、残っていれば名前と移行のコマンドを示して止める。`migrate` が消す |
 | このリポジトリのスクリプト（`scripts/`） | PR とバージョンの対応づけと、トークン消費の記録の注記を、タグとリリースのコミットから作る |
@@ -178,7 +178,17 @@ graph TD
 | 打った環境のアカウント名（ログインの名前・ホームのディレクトリ名） | 照らさない（`runner`・`node` のような普通の語が本文に出る） |
 | 打った環境の秘密の環境変数の値 | 置き換えない。値が含まれていれば、何も書かずに止まる |
 
-この規則は `Publisher.guarded` が持ち、開始と終わりのマーカーの内側には、どの呼び手（組み立て・組み直し・`gate`・提示・PR の本文を書くほかの操作）でも当てる。マーカーの外側の検査は変えない。公開が作る Release の本文はマーカーを持たないので、公開は本文の全体をこの規則で検査する。
+この規則は、呼び手が引数で指定したときだけ当てる。指定しない呼び手（レビューのコメント・Issue の作成・記録のコメントなど）は、本文にマーカーがあっても今の検査のままにする。マーカーを引用しただけの文で、アカウント名が公開のリポジトリに出ないようにするためである。
+
+指定するのは次の呼び手である。
+
+| 呼び手 | 規則を当てる範囲 |
+| --- | --- |
+| 組み立てと組み直し（版上げの PR の本文の書き込み） | マーカーの内側 |
+| `gate`（`--gate release` のとき）と提示（`present`） | マーカーの内側 |
+| 公開（Release の本文） | 本文の全体（Release の本文はマーカーを持たない） |
+
+内側に数えるのは、開始のマーカーと終わりのマーカーがそろい、間に別の開始のマーカーが無い組だけである。片方だけのマーカーの周りと、組の外側は、今の検査のままにする。
 
 ### 承認資料の確認（`gate`）とブロック
 
@@ -186,7 +196,21 @@ graph TD
 
 - 読み手役に渡す承認資料では、ブロックを単位ごとの 1 行の目印に置き換える。目印は「（<単位> <バージョン> の変更点は NDF が入れる。読む対象外）」と読める行である
 - 読み手役が終わったら、目印をブロックの元の文字列に戻す。目印の行が消えた・変わった・増えたときは、確認の欠けにする
-- 読ませた本文のハッシュは目印に置き換えた形で記録する。ファイル全体のハッシュ（提示が照らす値）は、ブロックを戻した形で記録する
+- 置き換えるのは `--gate release` の承認資料だけである。目印への置き換えと復元は、`domains/records/reading.py` の 1 組の関数で行う
+
+ハッシュと中身を扱う処理は、次の表の形を使う。「目印の形」はブロックを目印に置き換えた本文、「戻した形」はブロックを含む本文である。
+
+| 処理 | 使う形 |
+| --- | --- |
+| 読ませた本文のハッシュ（`material_hashes` の 1 つ目。読ませた行と完了の行の値、`outputs.material.sha256`） | 目印の形 |
+| ファイル全体のハッシュ（`material_hashes` の 2 つ目。`outputs.material.file_sha256`、提示が照らす値、同じコメントの有無） | 戻した形 |
+| 承認の前の突き合わせ（`material_matches`。`records reading check --material` と `gate` の前の確認のコピー） | 渡すのは戻した形。1 つ目は関数の中で目印の形にしてから求める |
+| 読み直すかの判定（`plan_reads` の、始めの本文と完了の行の比較） | 目印の形 |
+| 読み手役に渡すファイル（`material.md`・`previous-material.md`）と、変わった段落の切り出し、残った文の引き継ぎの照合 | 目印の形 |
+| 読み手役が返したハッシュの照合（`verify_worker`） | 目印の形。ブロックを戻すのは照合の後 |
+| 前の確認のコピーの保存、本文から写した行を変えたかの判定、伏せ字の検査、PR へのコメント | 戻した形 |
+
+確認が途中で止まる場合も、`material.md` を戻した形にしてから結果を返す。目印の残ったファイルが提示に渡らないようにするためである。目印の行が消えたか変わって元の位置に戻せないときは、`material.md` を読ませる前の本文（ブロックを含む）に書き戻す。
 
 変更点の文を直したいときは、含む PR の本文を直して `notes` を打つ。
 
@@ -245,18 +269,18 @@ Ndf-Notes: <単位> <バージョン> <変更点の SHA-256（64 桁）>
 | --- | --- |
 | 名前 | `ndf release-steps notes --pr <版上げの PR>` |
 | 入力 | 版上げの PR の番号（必須）。PR は開いていること |
-| すること | 変更点を組み直す。どれかの単位の値が版上げのコミットの行と違えば、同じ内容（tree）の空のコミット `Notes: 変更点を組み直す` に全単位の行を書き、GitHub の API で版上げのブランチへ足す（早送りだけ）。続けて本文のブロックと「当たらなかった置き換える箇条」を置き換える |
+| すること | 変更点を組み直す。順序は次のとおりである。(1) 承認済みの head の値が変わるなら、先に知らせのコメントを投稿する（下の説明）。(2) どれかの単位の値が版上げのコミットの行と違えば、同じ内容（tree）の空のコミット `Notes: 変更点を組み直す` に全単位の行を書き、GitHub の API で版上げのブランチへ足す（早送りだけ）。(3) 本文のブロックと「当たらなかった置き換える箇条」を置き換える |
 | 権限 | 版上げのブランチにコミットを足せること（contents の書き込み）と、PR の本文を書けること |
 | 出力（成功） | `status: ok`。`outputs.changed`（本文かコミットを変えたか）・`outputs.head`・`outputs.approval_reset`（承認済みの head から値を変えたか）。`items` に単位ごとの `{"kind": "unit", "name", "version", "pulls", "notes_sha256"}` |
-| 失敗の形 | ブロックが無い・PR が閉じている → `stopped`（`precondition`）。含む PR の本文を読めない → `stopped`（`github`）。上限を超える → `stopped`（`limit`）。この 3 つは何も書かない。コミットを足した後に本文を書けなければ `stopped`（`github`）で、打ち直すと本文だけを書く |
+| 失敗の形 | ブロックが無い・PR が閉じている → `stopped`（`precondition`）。含む PR の本文を読めない・今の承認を読めない・知らせのコメントを投稿できない → `stopped`（`github`）。上限を超える → `stopped`（`limit`）。ここまではコミットも本文も書かない。コミットを足した後に本文を書けなければ `stopped`（`github`）で、打ち直すと本文だけを書く |
 | 互換性 | 新設。既存の呼び出しは無い |
 
 承認の後に打って値が変わると HEAD が動き、NDF の判定は承認の方式によらず前の承認を数えない。NDF のマージは、新しい HEAD の承認が無ければ入れない。
 
-人が GitHub の画面からマージする場合は、リポジトリの設定によって前の承認の表示が残る。マージする人が気づけるように、`notes` は打つ前に今の HEAD の承認を読み、承認済みで値が変わるときは次の 2 つを行う。組み直しは断らない（断ると、承認の後に誤りを直す手段が PR を閉じることだけになる）。
+人が GitHub の画面からマージする場合は、リポジトリの設定によって前の承認の表示が残る。マージする人が気づけるように、`notes` は打つ前に今の HEAD の承認を読み、承認済みで値が変わるときは次の 2 つを行う。コメントはコミットを足す前に投稿する。コミットや本文の書き込みに失敗して打ち直すと、head はもう承認済みと読めないことがあるためである。組み直しは断らない（断ると、承認の後に誤りを直す手段が PR を閉じることだけになる）。
 
-- 版上げの PR に「変更点を組み直した。前の承認は組み直す前の内容へのものなので、承認し直してからマージする」とコメントする
-- 出力の `outputs.approval_reset` を真にし、同じ文を出す
+- 版上げの PR に「変更点を組み直す。`<承認済みの head の SHA>` への承認は組み直す前の内容へのものなので、承認し直してからマージする」とコメントする。同じ head を指すコメントがあれば足さない
+- 出力の `outputs.approval_reset` を真にし、同じ文を出す（コミットの後で止まった場合の出力も同じ）
 
 手順書は「打ったら承認資料を本文から作り直して提示し直す」と書く。本文を手で直しただけのときは、打つと本文が元の値に戻り、コミットは足さない。
 
@@ -454,7 +478,7 @@ PR が変えたファイルは、「その PR のコミット」と第 1 親の�
 | 4 | セクションの無い PR、「無し」だけ、「なし」だけの PR が、それぞれ題名と番号の 1 行になる | 「なし」を箇条として載せる |
 | 5 | 置き換える箇条が指す PR の項目（末尾の番号と空白の違いを含む）が、番号の大小によらず全体で外れ、指した PR の移行の手順は残る。一致しない行と、ほかの単位の PR だけを指す行は何も外さず、承認資料の「当たらなかった置き換える箇条」に出る | 文の比べ方を完全一致にする。移行の手順も外す。番号が大きい側からだけ当てる。一致しない行を黙って捨てる |
 | 6・I2 | 含む PR の本文の取得が誤りを返すと、組み立ては push もしない。提示のコメントの形が上限を超えると同じ（本文だけなら上限内の長さを含む）。組み直しは何も書かずに `stopped` | push の後に検査する。本文だけの長さで確かめる。取得できない PR を飛ばす |
-| 7 | 含む PR の本文を差し替えてから `notes` を打つと、ブロックと当たらなかった行だけが置き換わり、全単位の行を持つコミットが 1 つ足される。単位 2 つで片方の PR の本文だけを変えても、新しいコミットは両方の行を持ち、変えていない単位は照らし合わせと公開に値が使われる。同じ状態で打ち直すと `changed` が偽。本文を手で直してから打つと、コミットを足さずに本文が戻る。承認済みの head で値が変わると、コメントが 1 件足され `approval_reset` が真になる | ブロックの外を書き換える。変わった単位の行だけを書く。打ち直しでコミットが増える。本文の書き込みに失敗した後の打ち直しで直らない。承認済みでも知らせない |
+| 7 | 含む PR の本文を差し替えてから `notes` を打つと、ブロックと当たらなかった行だけが置き換わり、全単位の行を持つコミットが 1 つ足される。単位 2 つで片方の PR の本文だけを変えても、新しいコミットは両方の行を持ち、変えていない単位は照らし合わせと公開に値が使われる。同じ状態で打ち直すと `changed` が偽。本文を手で直してから打つと、コミットを足さずに本文が戻る。承認済みの head で値が変わると、コミットより先にコメントが 1 件足され `approval_reset` が真になる。コメントの投稿に失敗するとコミットを足さない。本文の書き込みに失敗した後に打ち直しても、コメントは残っていて 2 件にならない | ブロックの外を書き換える。変わった単位の行だけを書く。打ち直しでコミットが増える。本文の書き込みに失敗した後の打ち直しで直らない。承認済みでも知らせない。コミットや本文の書き込みの後にコメントする |
 | 8・I4 | 単位 2 つの版上げの PR を本番へ入れたコミットで公開すると、各 Release の本文が自分の単位のブロックの中身で、見出しが `## ` に直る | ほかの単位のブロックを含める。ブロックを読まずに 1 行にする |
 | 9・I4 | PR の一覧・本文・コミットの取得が誤り（404 を含む）を返すと、Release を作る要求を出さずに失敗する。版上げに見えるコミット（行がある・squash の件名・rebase の件名・リリースブランチからのマージの件名）で一覧が空なら読み直し、途中で返れば本文のそろった Release を作り、上限まで空なら作らずに失敗する。時計は差し替え、実時間を待たない。`merge.commit` が rebase で版数を変えたコミットの後にコミットがあっても、PR が見つかる | 404 や空の一覧を「PR 無し」として 1 行の Release を作る。行の有無だけで版上げを見分ける。読み直さない。rebase でマージのコミットの一致を求める |
 | 10 | コミットの行の無い PR で入ったコミットと、版上げに見えないコミット（PR 無し）の公開で、本文が `<単位> v<バージョン>` の 1 行になる。後者は一覧を読み直さない | 行が無いと止まる。直接のコミットでも読み直す |
@@ -469,15 +493,15 @@ PR が変えたファイルは、「その PR のコミット」と第 1 親の�
 | 22 | 全体テスト・`claude plugin validate .`・CI | — |
 | 23 | リリース後テストで、このリリースの Release の本文を版上げの PR の本文と見比べる | — |
 | I3 | 本文のブロックを 1 字変えると、提示と回答は止まり、判定は `stale` になる（`gate` の証跡でも GitHub のレビューでも）。戻すと `approved` に戻る。古い承認資料を渡した提示は止まる。改行コードと行末の空白だけの違いは一致と数える。コミットの行の無い PR では照らさない。同じ head で判定を繰り返しても、コミットの読み取りは 1 度である | 判定で本文を比べない。提示で資料を比べない。レビューの方式だけ比べない。判定のたびにコミットを読む |
-| 伏せ字の規則 | アカウント名の語（`runner` など）を含むブロックが、アカウント名の違う 2 つの環境で同じ文字列になり、マーカーの外の同じ語は置き換わる。ブロックに秘密の環境変数の値があると、何も書かずに止まる | ブロックの内側にアカウント名の置き換えを当てる。秘密の値を黙って通す |
-| 承認資料の確認 | ブロックのある承認資料で `gate` を打つと、読み手役に渡るファイルにブロックの中身が無く、終了後の資料のブロックは元と 1 字も変わらない。目印の行を変えると欠けになる | ブロックを読み手役に渡す。戻さずに記録する |
+| 伏せ字の規則 | 規則を指定した呼び手では、アカウント名の語（`runner` など）を含むブロックが、アカウント名の違う 2 つの環境で同じ文字列になり、マーカーの外の同じ語は置き換わる。ブロックに秘密の環境変数の値があると、何も書かずに止まる。指定しない呼び手（コメント・Issue の作成）では、マーカーの内側のアカウント名も置き換わる。開始のマーカーだけの本文は内側が無いと数える | ブロックの内側にアカウント名の置き換えを当てる。秘密の値を黙って通す。マーカーの有無だけで規則を緩める。対にならないマーカーから後ろを内側にする |
+| 承認資料の確認 | ブロックのある承認資料で `gate` を打つと、読み手役に渡るファイル（前に読ませた資料を含む）にブロックの中身が無く、終了後の資料のブロックは元と 1 字も変わらない。目印の行を変えると欠けになる。直後の `records reading check --material` は `material_changed` を返さず、ブロックを 1 字変えると返す。同じ資料で打ち直すと読み直さない。変更要求で止まった後のファイルもブロックを含む | ブロックを読み手役に渡す。戻さずに記録する。2 つのハッシュを同じ形の本文から求める。止まった経路で戻さない |
 | I4（公開の照らし合わせ） | マージの後に本文のブロックを直して公開すると、Release を作る要求を出さずに失敗し、戻して打ち直すと作る。ブロックに秘密の形の値があると作らない | 今の本文をそのまま送る。伏せ字の検査を通さない |
 
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4882 | 実装する | — | `plugins/ndf/src/ndf/domains/release/notes_decide.py`（新設）、`plugins/ndf/src/ndf/domains/release/notes.py`（新設）、`plugins/ndf/src/ndf/domains/release/changelog_decide.py`（削除）、`plugins/ndf/src/ndf/domains/release/assemble.py`、`plugins/ndf/src/ndf/domains/release/gather.py`、`plugins/ndf/src/ndf/domains/release/materials_decide.py`、`plugins/ndf/src/ndf/domains/release/tagging.py`、`plugins/ndf/src/ndf/domains/release/trail.py`、`plugins/ndf/src/ndf/domains/release/approval_decide.py`、`plugins/ndf/src/ndf/domains/release/land.py`、`plugins/ndf/src/ndf/domains/release/record_decide.py`、`plugins/ndf/src/ndf/adapters/publish.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate_decide.py`、`plugins/ndf/contracts/worker/document-rebuild-gate.md`、`plugins/ndf/contracts/limits/github.commit-pulls-retry.json`（新設）、`plugins/ndf/tests/adapters/test_publish.py`、`plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py`、`plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/src/ndf/domains/release/names_decide.py`、`plugins/ndf/src/ndf/domains/release/ndf_settings.py`、`plugins/ndf/src/ndf/domains/release/__init__.py`、`plugins/ndf/src/ndf/domains/release/record.py`、`plugins/ndf/src/ndf/domains/release/route_decide.py`、`plugins/ndf/src/ndf/domains/release/version_decide.py`、`plugins/ndf/src/ndf/checks/experimental.py`、`plugins/ndf/src/ndf/core/branch_strategy.py`、`plugins/ndf/src/ndf/domains/settings/renames.py`、`plugins/ndf/src/ndf/domains/settings/cli.py`、`plugins/ndf/src/ndf/contracts/settings_renames.py`、`plugins/ndf/contracts/data/ndf-settings-renames.json`、`plugins/ndf/contracts/schemas/ndf-settings/release.schema.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/contracts/schemas/ndf-settings/instructions.schema.json`、`plugins/ndf/skills/release/schemas/release.schema.json`、`plugins/ndf/skills/release/schemas/instructions.schema.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/pr-body.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/release/SKILL.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/skills/release/references/form-package-plugin.md`、`plugins/ndf/skills/release/references/instruction-files.md`、`plugins/ndf/skills/pr/SKILL.md`、`plugins/ndf/skills/development-workflow/references/production-merge.md`、`plugins/ndf/skills/development-workflow/references/waiting.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`plugins/ndf/skills/document-style/SKILL.md`、`plugins/ndf/skills/quality-gates/references/design-match.md`、`plugins/ndf/README.md`、`plugins/playwright-kit/README.md`、`plugins/mcp/mcp-aws-docs/README.md`、`plugins/mcp/mcp-bigquery/README.md`、`plugins/mcp/mcp-chrome-devtools/README.md`、`plugins/mcp/mcp-dbhub/README.md`、`plugins/mcp/mcp-devin/README.md`、`plugins/mcp/mcp-markitdown/README.md`、`plugins/mcp/mcp-notion/README.md`、`plugins/mcp/mcp-playwright/README.md`、`plugins/mcp/mcp-redash/README.md`、`plugins/mcp/mcp-serena/README.md`、`README.md`、`AGENTS.md`、`CLAUDE.md`、`CHANGELOG.md`（削除）、`docs/changelog/before-ndf-v10.md`（削除）、`docs/versioning-and-distribution.md`、`docs/plugin-development-guide.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-release.md`、`docs/specifications/README.md`、`docs/specifications/cross-review-participants-and-seats.md`、`docs/specifications/ndf-approval-gate-names.md`、`docs/specifications/ndf-deploy-and-release-terms.md`、`docs/specifications/ndf-document-rebuild.md`、`docs/specifications/ndf-google-workspace-gws.md`、`docs/specifications/ndf-instruction-files-check.md`、`docs/specifications/ndf-knowledge-and-kiro.md`、`docs/specifications/ndf-next-repo-neutral-defaults.md`、`docs/specifications/ndf-production-release-record.md`、`docs/specifications/ndf-release-approval-included-prs.md`、`docs/specifications/ndf-release-approval-rebuild-and-replacements.md`、`docs/specifications/ndf-release-approved-commit.md`、`docs/specifications/ndf-release-other-plugin-levels-and-migration.md`、`docs/specifications/ndf-release-pr-and-merge-route-terms.md`、`docs/specifications/ndf-release-production-land-and-trunk-sprint.md`、`docs/specifications/ndf-release-readme-update-info.md`、`docs/specifications/ndf-release-steps-and-token-usage-snapshot.md`、`docs/specifications/ndf-release-via-cd.md`、`docs/specifications/ndf-split-tables-toolchain-and-budget.md`、`docs/specifications/ndf-sprint-plan-and-parallel-plan.md`、`docs/specifications/ndf-supervise-plan-limits-and-slow-watch.md`、`docs/specifications/ndf-supervise-queue-concurrent-files-and-prerequisites.md`、`docs/specifications/quality-gates-design-match.md`、`docs/specifications/removed-rebuild-design-docs.md`、`.github/workflows/release-cd.yml`、`.github/workflows/runtime-plugin-validate.yml`、`.ndf/instructions.json`、`.ndf/project.json`、`.ndf/glossary.json`、`scripts/lib/release_map.py`、`scripts/token-usage-snapshot.py`、`scripts/token-usage.py`、`scripts/measure/claude-p-usage.py`、`scripts/check-doc-line-limit.py`、`scripts/check-doc-staleness.py`、`scripts/validate-runtime-plugins.sh`、`plugins/ndf/tests/domains/release/test_release_notes.py`（新設）、`plugins/ndf/tests/domains/release/test_release_assemble.py`、`plugins/ndf/tests/domains/release/test_release_decide.py`、`plugins/ndf/tests/domains/release/test_release_files.py`、`plugins/ndf/tests/domains/release/test_release_names.py`、`plugins/ndf/tests/domains/release/test_release_repos.py`、`plugins/ndf/tests/domains/release/test_trail.py`、`plugins/ndf/tests/domains/release/test_release_approval.py`、`plugins/ndf/tests/domains/settings/test_renames.py`、`plugins/ndf/tests/domains/settings/test_cli.py`、`plugins/ndf/tests/checks/test_experimental.py`、`scripts/tests/test_token_usage_snapshot.py`、`scripts/tests/test_token_usage.py`、`scripts/tests/test_claude_p_usage.py`、`scripts/tests/test_doc_line_limit.py`、`scripts/tests/test_doc_staleness.py`、`scripts/tests/doc_staleness_helpers.py` |
+| #4882 | 実装する | — | `plugins/ndf/src/ndf/domains/release/notes_decide.py`（新設）、`plugins/ndf/src/ndf/domains/release/notes.py`（新設）、`plugins/ndf/src/ndf/domains/release/changelog_decide.py`（削除）、`plugins/ndf/src/ndf/domains/release/assemble.py`、`plugins/ndf/src/ndf/domains/release/gather.py`、`plugins/ndf/src/ndf/domains/release/materials_decide.py`、`plugins/ndf/src/ndf/domains/release/tagging.py`、`plugins/ndf/src/ndf/domains/release/trail.py`、`plugins/ndf/src/ndf/domains/release/approval_decide.py`、`plugins/ndf/src/ndf/domains/release/land.py`、`plugins/ndf/src/ndf/domains/release/record_decide.py`、`plugins/ndf/src/ndf/adapters/publish.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate_decide.py`、`plugins/ndf/src/ndf/domains/records/reading.py`、`plugins/ndf/tests/domains/records/test_reading.py`、`plugins/ndf/contracts/worker/document-rebuild-gate.md`、`plugins/ndf/contracts/limits/github.commit-pulls-retry.json`（新設）、`plugins/ndf/tests/adapters/test_publish.py`、`plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py`、`plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/src/ndf/domains/release/names_decide.py`、`plugins/ndf/src/ndf/domains/release/ndf_settings.py`、`plugins/ndf/src/ndf/domains/release/__init__.py`、`plugins/ndf/src/ndf/domains/release/record.py`、`plugins/ndf/src/ndf/domains/release/route_decide.py`、`plugins/ndf/src/ndf/domains/release/version_decide.py`、`plugins/ndf/src/ndf/checks/experimental.py`、`plugins/ndf/src/ndf/core/branch_strategy.py`、`plugins/ndf/src/ndf/domains/settings/renames.py`、`plugins/ndf/src/ndf/domains/settings/cli.py`、`plugins/ndf/src/ndf/contracts/settings_renames.py`、`plugins/ndf/contracts/data/ndf-settings-renames.json`、`plugins/ndf/contracts/schemas/ndf-settings/release.schema.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/contracts/schemas/ndf-settings/instructions.schema.json`、`plugins/ndf/skills/release/schemas/release.schema.json`、`plugins/ndf/skills/release/schemas/instructions.schema.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/pr-body.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/release/SKILL.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/skills/release/references/form-package-plugin.md`、`plugins/ndf/skills/release/references/instruction-files.md`、`plugins/ndf/skills/pr/SKILL.md`、`plugins/ndf/skills/development-workflow/references/production-merge.md`、`plugins/ndf/skills/development-workflow/references/waiting.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`plugins/ndf/skills/document-style/SKILL.md`、`plugins/ndf/skills/quality-gates/references/design-match.md`、`plugins/ndf/README.md`、`plugins/playwright-kit/README.md`、`plugins/mcp/mcp-aws-docs/README.md`、`plugins/mcp/mcp-bigquery/README.md`、`plugins/mcp/mcp-chrome-devtools/README.md`、`plugins/mcp/mcp-dbhub/README.md`、`plugins/mcp/mcp-devin/README.md`、`plugins/mcp/mcp-markitdown/README.md`、`plugins/mcp/mcp-notion/README.md`、`plugins/mcp/mcp-playwright/README.md`、`plugins/mcp/mcp-redash/README.md`、`plugins/mcp/mcp-serena/README.md`、`README.md`、`AGENTS.md`、`CLAUDE.md`、`CHANGELOG.md`（削除）、`docs/changelog/before-ndf-v10.md`（削除）、`docs/versioning-and-distribution.md`、`docs/plugin-development-guide.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-release.md`、`docs/specifications/README.md`、`docs/specifications/cross-review-participants-and-seats.md`、`docs/specifications/ndf-approval-gate-names.md`、`docs/specifications/ndf-deploy-and-release-terms.md`、`docs/specifications/ndf-document-rebuild.md`、`docs/specifications/ndf-google-workspace-gws.md`、`docs/specifications/ndf-instruction-files-check.md`、`docs/specifications/ndf-knowledge-and-kiro.md`、`docs/specifications/ndf-next-repo-neutral-defaults.md`、`docs/specifications/ndf-production-release-record.md`、`docs/specifications/ndf-release-approval-included-prs.md`、`docs/specifications/ndf-release-approval-rebuild-and-replacements.md`、`docs/specifications/ndf-release-approved-commit.md`、`docs/specifications/ndf-release-other-plugin-levels-and-migration.md`、`docs/specifications/ndf-release-pr-and-merge-route-terms.md`、`docs/specifications/ndf-release-production-land-and-trunk-sprint.md`、`docs/specifications/ndf-release-readme-update-info.md`、`docs/specifications/ndf-release-steps-and-token-usage-snapshot.md`、`docs/specifications/ndf-release-via-cd.md`、`docs/specifications/ndf-split-tables-toolchain-and-budget.md`、`docs/specifications/ndf-sprint-plan-and-parallel-plan.md`、`docs/specifications/ndf-supervise-plan-limits-and-slow-watch.md`、`docs/specifications/ndf-supervise-queue-concurrent-files-and-prerequisites.md`、`docs/specifications/quality-gates-design-match.md`、`docs/specifications/removed-rebuild-design-docs.md`、`.github/workflows/release-cd.yml`、`.github/workflows/runtime-plugin-validate.yml`、`.ndf/instructions.json`、`.ndf/project.json`、`.ndf/glossary.json`、`scripts/lib/release_map.py`、`scripts/token-usage-snapshot.py`、`scripts/token-usage.py`、`scripts/measure/claude-p-usage.py`、`scripts/check-doc-line-limit.py`、`scripts/check-doc-staleness.py`、`scripts/validate-runtime-plugins.sh`、`plugins/ndf/tests/domains/release/test_release_notes.py`（新設）、`plugins/ndf/tests/domains/release/test_release_assemble.py`、`plugins/ndf/tests/domains/release/test_release_decide.py`、`plugins/ndf/tests/domains/release/test_release_files.py`、`plugins/ndf/tests/domains/release/test_release_names.py`、`plugins/ndf/tests/domains/release/test_release_repos.py`、`plugins/ndf/tests/domains/release/test_trail.py`、`plugins/ndf/tests/domains/release/test_release_approval.py`、`plugins/ndf/tests/domains/settings/test_renames.py`、`plugins/ndf/tests/domains/settings/test_cli.py`、`plugins/ndf/tests/checks/test_experimental.py`、`scripts/tests/test_token_usage_snapshot.py`、`scripts/tests/test_token_usage.py`、`scripts/tests/test_claude_p_usage.py`、`scripts/tests/test_doc_line_limit.py`、`scripts/tests/test_doc_staleness.py`、`scripts/tests/doc_staleness_helpers.py` |
 
 次のファイルは変えない。
 
