@@ -470,11 +470,8 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float) -> s
 
 def _strings(path: Path, keys: tuple[str, ...]) -> Optional[dict[str, Any]]:
     """`keys` がどれも文字列の JSON の中身。無い・読めない・形が違えば None。"""
-    try:
-        data = _read(path)
-    except (SignalError, OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 読めない回答のファイルは無いとして扱う
-        return None
-    return data if data is not None and all(isinstance(data.get(key), str) for key in keys) else None
+    data = _read_or_empty(path)
+    return data if all(isinstance(data.get(key), str) for key in keys) else None
 
 
 def read_answer_signal(directory: Path) -> Optional[dict[str, Any]]:
