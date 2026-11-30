@@ -838,8 +838,13 @@ def _after_release(state: RunState, act: Release, value: Optional[bool], policy:
     snap = _snap(state)
     rest = [m for m in snap.merged if (m[0], m[1]) != (act.lane, act.row)]
     after = replace(state, snapshot=replace(snap, merged=rest))
-    if value is None:
-        # 計画が動いていなかった（写しが古い）。読み直して従う
+    # None は計画が動いていなかった（写しが古い）
+    return _reobserve_or_continue(after, value is None, policy)
+
+
+def _reobserve_or_continue(after: RunState, stale: bool, policy: Policy) -> loop.Next[Act, RunState]:
+    """写しが古ければ読み直して従い、そうでなければ今の写しで次の手を決める。"""
+    if stale:
         return loop.Next.step(_observe(after, policy), after)
     return _after_observe(after, policy)
 
