@@ -292,6 +292,7 @@
         "plugins/ndf/src/ndf/domains/project/strategy_write.py",
         "plugins/ndf/src/ndf/domains/loop/acceptance.py",
         "plugins/ndf/src/ndf/domains/worktree/deps.py",
+        "plugins/ndf/src/ndf/domains/worktree/trash.py",
         "plugins/ndf/tests/domains/worktree/test_worktree_git.py"
       ],
       "lines": 180,
@@ -314,7 +315,8 @@
         "plugins/ndf/src/ndf/core/plan/runner.py",
         "plugins/ndf/tests/core/converge/test_converge_locks.py",
         "plugins/ndf/tests/domains/crossrefactor/test_workspace_gate.py",
-        "plugins/ndf/tests/core/plan/test_runner.py"
+        "plugins/ndf/tests/core/plan/test_runner.py",
+        "plugins/ndf/tests/route/test_templates.py"
       ],
       "lines": 220,
       "criteria": [
