@@ -1,0 +1,229 @@
+{
+  "version": 1,
+  "issues": [
+    4883
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "配る Skill の外向きリンクの検査を新しく置く",
+      "files": [
+        "scripts/check-plugin-links.py",
+        "scripts/tests/test_check_plugin_links.py"
+      ],
+      "lines": 270,
+      "criteria": [
+        "4883:1",
+        "4883:3"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "check-plugin-refs の判定から .md を外す",
+      "files": [
+        "scripts/check-plugin-refs.py",
+        "scripts/tests/test_check_plugin_refs.py"
+      ],
+      "lines": 50,
+      "criteria": [
+        "4883:1",
+        "4883:5"
+      ],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "旧い検査のテストを削る",
+      "files": [
+        "scripts/tests/test_check_markdown_links.py",
+        "scripts/pytest-shard-seconds.json",
+        ".ndf/project.json"
+      ],
+      "lines": 873,
+      "criteria": [
+        "4883:11"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "製品の Skill の手順からリンクの追跡を削る",
+      "files": [
+        "plugins/ndf/skills/plan-to-spec/SKILL.md",
+        "plugins/ndf/skills/plan-to-spec/references/excerpt.md",
+        "plugins/ndf/skills/quality-gates/SKILL.md",
+        "plugins/ndf/skills/quality-gates/references/definition-of-done.md",
+        "plugins/ndf/skills/tdd-cycle/SKILL.md",
+        "plugins/ndf/skills/tdd-cycle/references/test-quality.md",
+        "plugins/ndf/skills/ml-model-structure/SKILL.md",
+        "plugins/ndf/skills/development-workflow/references/workflow-modes.md"
+      ],
+      "lines": 60,
+      "criteria": [
+        "4883:7",
+        "4883:8",
+        "4883:9",
+        "4883:10",
+        "4883:15"
+      ],
+      "after": []
+    },
+    {
+      "id": "T5",
+      "title": "確定仕様の記述を直す",
+      "files": [
+        "docs/specifications/README.md",
+        "docs/specifications/doc-consistency-checks.md",
+        "docs/specifications/removed-rebuild-design-docs.md",
+        "docs/specifications/ndf-rebuild.md",
+        "docs/specifications/runtime-plugin-distribution.md",
+        "docs/specifications/ndf-whole-test-duration.md",
+        "docs/specifications/cross-refactoring-apply-intake.md",
+        "docs/specifications/cross-refactoring-lint-suite-and-ci-coverage.md",
+        "docs/specifications/cross-refactoring-round-tests-and-assess.md",
+        "docs/specifications/cross-review-evidence-based.md",
+        "docs/specifications/cross-review-launch-outcome.md",
+        "docs/specifications/cross-review-participants-and-seats-10x.md",
+        "docs/specifications/ndf-design-phase.md",
+        "docs/specifications/ndf-development-document-roles.md",
+        "docs/specifications/ndf-document-rebuild.md",
+        "docs/specifications/ndf-parallel-cross-repo-lane.md",
+        "docs/specifications/ndf-post-release-records-close-gate-and-handoff-sections.md",
+        "docs/specifications/ndf-relay-docs-match-11-wrapper.md",
+        "docs/specifications/ndf-relay-launch-failure.md",
+        "docs/specifications/ndf-release-readme-update-info.md",
+        "docs/specifications/ndf-repo-assumptions-check.md",
+        "docs/specifications/ndf-workflow-unit-and-gates.md"
+      ],
+      "lines": 300,
+      "criteria": [
+        "4883:11"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "検査の呼び出しと CI の設定を切り替える",
+      "files": [
+        "scripts/validate-runtime-plugins.sh",
+        "scripts/tests/test_validate_wiring.py",
+        ".github/workflows/runtime-plugin-validate.yml",
+        ".ndf/project.json",
+        "scripts/tests/test_check_required_checks.py",
+        "scripts/ci-heavy-skip.py",
+        "scripts/check-skill-repo-assumptions.py"
+      ],
+      "lines": 80,
+      "criteria": [
+        "4883:3",
+        "4883:4",
+        "4883:6",
+        "4883:11",
+        "4883:12"
+      ],
+      "after": [
+        "T1",
+        "T3"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "旧い検査のスクリプトと使わなくなる読み取りを削る",
+      "files": [
+        "scripts/check-markdown-links.py",
+        "scripts/lib/md.py",
+        "plugins/ndf/skills/AUTHORING.md"
+      ],
+      "lines": 520,
+      "criteria": [
+        "4883:1",
+        "4883:2",
+        "4883:6",
+        "4883:14"
+      ],
+      "after": [
+        "T3",
+        "T6"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "指示書と案内を直す",
+      "files": [
+        "AGENTS.md",
+        "CONTRIBUTING.md",
+        ".github/pull_request_template.md",
+        "issues/README.md"
+      ],
+      "lines": 20,
+      "criteria": [
+        "4883:11"
+      ],
+      "after": [
+        "T6"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "新しい検査と判定の絞り込み",
+      "tasks": [
+        "T1",
+        "T2"
+      ],
+      "after": []
+    },
+    {
+      "name": "旧い検査のテストの削除",
+      "tasks": [
+        "T3"
+      ],
+      "after": [
+        {
+          "unit": "新しい検査と判定の絞り込み",
+          "reason": "削るテストが確かめていた外向きリンクの観点を、先に新しいテストへ移す"
+        }
+      ]
+    },
+    {
+      "name": "手順と確定仕様",
+      "tasks": [
+        "T4",
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "新しい検査と判定の絞り込み",
+          "reason": "確定仕様が新しい検査 check-plugin-links.py を指す"
+        }
+      ]
+    },
+    {
+      "name": "切り替えと旧い検査の削除",
+      "tasks": [
+        "T6",
+        "T7",
+        "T8"
+      ],
+      "after": [
+        {
+          "unit": "新しい検査と判定の絞り込み",
+          "reason": "呼び出しを新しい検査へ切り替える"
+        },
+        {
+          "unit": "旧い検査のテストの削除",
+          "reason": "同じ .ndf/project.json を変え、テストを残したままスクリプトを消すとテストが落ちる"
+        },
+        {
+          "unit": "手順と確定仕様",
+          "reason": "ジョブを消した後の単位の PR は結果の来ない markdown-link-check を待って止まるので、ジョブを消す単位を最後にする"
+        }
+      ]
+    }
+  ]
+}
