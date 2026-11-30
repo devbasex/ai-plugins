@@ -118,7 +118,8 @@ def git_calls(monkeypatch):
 
 
 def _run(repo: Path, **inputs) -> StageRun:
-    held = {"issues": [3, 4], "worktree": str(repo), "branch": BRANCH, **inputs}
+    # 既定は Issue の本文から条件を数える legacy-refactor（要求仕様書を読む経路は mode を渡して試す。#4735）
+    held = {"issues": [3, 4], "worktree": str(repo), "branch": BRANCH, "mode": "legacy-refactor", **inputs}
     return StageRun("plan", "impl", held, (), "s", "implement", per_unit=True)
 
 
@@ -687,7 +688,7 @@ def test_the_unit_instruction_holds_the_approved_task_bodies_in_dependency_order
     monkeypatch.setattr(issue_values, "issue_values", lambda *a, **k: {})
     # 開始前の確かめで読んだ本文を引き継ぎ、起動のために読み直さない
     monkeypatch.setattr(units_files, "task_texts", lambda *a: pytest.fail("本文を読み直した"))
-    ctx = units_invoke._unit_context(_run(sprint), work, sprint, found)
+    ctx = units_invoke._unit_context(_run(sprint, run="r1"), work, sprint, found)
 
     run = units_invoke.unit_run(ctx._replace(run=replace(ctx.run, generation=1)), found.units[0], sprint, tmp_path / "round", None)
 
@@ -697,7 +698,7 @@ def test_the_unit_instruction_holds_the_approved_task_bodies_in_dependency_order
     assert "Task 3（課題 #3）、Task 1（課題 #3）" in text
     assert text.index("下ごしらえの本文") < text.index("読み手の本文")
     assert "承認していない本文" not in text and "書き手の本文" not in text
-    assert run.overrides["acceptance"] == ["--issue", "3", "--criteria", "3:1"]
+    assert run.overrides["acceptance"] == ["--issue", "3", "--criteria", "3:1", "--run", "r1", "--mode", "legacy-refactor"]
 
 
 def test_the_task_bodies_are_cut_at_the_next_task():

@@ -22,7 +22,7 @@
   "metadata": {
     "ndf": {
       "stage": "リリース後テスト",
-      "phase": "close",
+      "phase": "verify",
       "inputs": [
         "product_version"
       ]

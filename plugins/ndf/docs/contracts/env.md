@@ -28,10 +28,13 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `CLAUDE_PLUGIN_ROOT` | runtime | path | — | プラグインの根。無ければ読み手の位置から求める。ホストの推定では Claude Code のマーカー。bin/ndf が自分の根を入れるため、中継が起動するセッションへ渡さない（セッションの hook には Claude Code が入れる） | 内部（予告なく変えてよい） |
 | `CODEX_HOME` | runtime | path | — | Codex の設定の保存先（ホストの推定と使用量の読み取り） | 内部（予告なく変えてよい） |
 | `CODEX_PLUGIN_ROOT` | runtime | path | — | Codex のプラグインの根（ホストの推定） | 内部（予告なく変えてよい） |
-| `GH_REPO` | ndf | string | — | gh の対象の owner/repo。ndf cross-review run --repo が相手役と修正担当の gh へ渡す値を入れる。gh pr merge を止める hook は、利用者の置いた値をマージ先のリポジトリの判定に読む | 内部（予告なく変えてよい） |
+| `GH_REPO` | ndf | string | — | gh の対象の owner/repo。ndf cross-review run --repo が相手役と修正担当の gh へ渡す値を入れる。gh pr merge を止める hook は、利用者の置いた値をマージ先のリポジトリの判定に読む。ndf records requirements pr-body は、PR の作り先が --remote のリポジトリと同じかの判定に読む | 内部（予告なく変えてよい） |
 | `GH_TOKEN` | user | string | 秘密 | GitHub の API のトークン | 公開 |
 | `GITHUB_EVENT_PATH` | ci | path | — | GitHub Actions の事象の JSON。検査が PR 本文を読む | 内部（予告なく変えてよい） |
+| `GITHUB_OUTPUT` | ci | path | — | GitHub Actions の手順の出力のファイル。release-steps merge --approval が done_comment（後処理の完了の記録のコメントの ID）を足す。無ければ書かない | 内部（予告なく変えてよい） |
 | `GITHUB_REPOSITORY` | ci | string | — | GitHub Actions が渡す owner/repo | 内部（予告なく変えてよい） |
+| `GITHUB_RUN_ID` | ci | string | — | GitHub Actions の実行の ID。release-steps merge --approval が後処理の完了の記録に書く。無ければ 0 を書く（#4795） | 内部（予告なく変えてよい） |
+| `GITHUB_SERVER_URL` | ci | string | — | GitHub の URL。release-steps merge --approval が後処理の完了の記録に書く実行の URL を組む。無ければ https://github.com | 内部（予告なく変えてよい） |
 | `GIT_ASKPASS` | user | path | — | git の認証の問い合わせ先。VS Code の窓の中の値は窓を閉じると固まるため、中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
 | `GOOGLE_WORKSPACE_CLI_TOKEN` | user | string | 秘密 | gws（Google Workspace の CLI）へ渡すトークン。あれば gws の認証の確かめは、gws auth status が auth_method: none を返しても認証済みとする。無ければ gws auth status で決め、credential_source が none のときと、client_secret.json で auth_method が none のときだけ未認証とする | 内部（予告なく変えてよい） |
 | `HOME` | user | path | — | 利用者のホームディレクトリ。worktree の書き込み先の判定が ~ で始まるパスを解くときと、学習の結果のキャッシュの保存先を求めるときに読む。無ければ ~ を空として解く | 内部（予告なく変えてよい） |
@@ -63,6 +66,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_FACTORY_RUN` | service | flag | — | サービスの実行ジョブの中で動いているマーカー | 公開 |
 | `NDF_HOOK_OFF` | user | string | — | 止める guard の名前をカンマでつなぐ。all で全部を止める。無ければ全部の guard が働く。閾値はこの変数で受けず、上限の設定から読む | 内部（予告なく変えてよい） |
 | `NDF_ISSUE_REQUEST_FILE` | service | path | — | 作業のリポジトリと別の起票先への起票を、承認資料を書かずにリクエストの 1 行（{repo, title, body, labels} の JSON）として足すファイル。サービスが起票するかを決める。無ければ承認資料で止まる | 公開 |
+| `NDF_LANES_RUN` | ndf | string | — | 計画を進める耐久ワークフロー（ndf lanes run）が起動の最初に置く計画の名前。ワークフローが起動する子のプロセスへは渡すが、中継が起動する対話のセッションへは渡さない（中継から起動したオーガナイザーのセッションを workflow と扱わないため）。あれば ndf lanes idle の書き手を workflow として扱い、オーガナイザーだけが書ける一覧の事象（idle_listed・idle_adjusted）を断る。書き手は環境変数で決める | 内部（予告なく変えてよい） |
 | `NDF_LAUNCH_CODEX_EFFORT` | user | string | — | NDF が起動する Codex の推論の強さ（model_reasoning_effort）の一時的な上書き（#2944）。値は表 launch-experiments の codex の順位にあるものだけで、無い値は起動しない。効いた起動は実験に数えない。無ければ実験の割り付けか基準の組の値 | 内部（予告なく変えてよい） |
 | `NDF_LAUNCH_CODEX_MODEL` | user | string | — | NDF が起動する Codex のモデルの一時的な上書き（#2944）。効いた起動は実験に数えない。無ければ実験の割り付けか基準の組の値。改行を含む値は起動しない | 内部（予告なく変えてよい） |
 | `NDF_LAUNCH_EFFORT` | user | string | — | NDF が起動する claude -p の effort の一時的な上書き（#2944）。値は表 launch-experiments の claude の順位にあるものだけで、無い値は起動しない。効いた起動は実験に数えず、子の環境から CLAUDE_CODE_EFFORT_LEVEL を外す。無ければ CLAUDE_CODE_EFFORT_LEVEL か実験の値 | 内部（予告なく変えてよい） |

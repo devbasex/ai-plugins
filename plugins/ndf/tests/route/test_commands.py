@@ -376,7 +376,9 @@ def _serve_pull(monkeypatch, head: str, body: str) -> list[dict]:
                 pr = {"baseRefName": "develop", "headRefOid": head}
                 return httpx.Response(200, json={"data": {"repository": {"nameWithOwner": _REPO, "pullRequest": pr, "config": config}}})
             if "object(expression" in query:
-                return httpx.Response(200, json={"data": {"repository": {"nameWithOwner": _REPO, "object": config}}})
+                # `release_config.read_pair` は同じ要求のエイリアスで PR の状態も読む（#4795）
+                pulls = {a: node for a in re.findall(r"(a\d+): pullRequest\(number", query)}
+                return httpx.Response(200, json={"data": {"repository": {"nameWithOwner": _REPO, "object": config, **pulls}}})
             aliases = re.findall(r"(a\d+): pullRequests", query)
             return httpx.Response(200, json={"data": {"repository": {a: {"nodes": [node]} for a in aliases}}})
         if request.method == "PUT":

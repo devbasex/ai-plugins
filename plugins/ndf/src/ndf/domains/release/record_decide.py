@@ -5,7 +5,7 @@
 
 | 記録 | マーカー | 本文の JSON |
 | --- | --- | --- |
-| リリース記録 | `RECORD_MARK` | `version`（v の前置きの無い版数）・`release`（リリースの PR の番号）・`included`（含めた PR の番号）・単位が 2 つ以上のときだけ `unit`（単位の名前） |
+| リリース記録 | `RECORD_MARK` | `version`（v の前置きの無い版数）・`release`（リリースの PR の番号）・`included`（含めた PR の番号）・単位が 2 つ以上のときだけ `unit`（単位の名前）・記録の PR の記録だけ `acceptance`（対応の記録。#4735） |
 | リリース後テストの記録 | `VERIFICATION_MARK` | スキーマ `release-verification` の形（`version`・`issues`） |
 | 対象の一覧の訂正の記録 | `CORRECTION_MARK` | `version`・`commit`・`targets`（新しい一覧）・`previous`（前の一覧）・`reason`（#4580） |
 
@@ -29,6 +29,10 @@ from typing import Any, NamedTuple
 from ndf import identity
 from ndf.core.branch_strategy import TRAILER_HEAD, TRAILER_PR
 from ndf.core.production_merge import DELIVERIES
+
+# 対応の記録のスキーマとキー（#4735。`acceptance_record_decide` がここから引く）
+from ndf.core.release_record import ACCEPTANCE_KEY as ACCEPTANCE_KEY
+from ndf.core.release_record import ACCEPTANCE_SCHEMA_FILE as ACCEPTANCE_SCHEMA_FILE
 from ndf.core.release_record import OBSERVED, RECORD_MARK, Record, filled, name_list, payload_of, records
 
 # 記録を扱う呼び手がここからも引く（読めない記録の例外・証跡と push の形・1 件の読み取り）
@@ -175,14 +179,14 @@ def representative(found: Sequence[Record], targets: tuple[str, ...] | None) -> 
     return next((r for r in reversed(found) if r.targets is None or r.targets == targets), None)
 
 
-def counted(releases: Sequence[Record], representative: Record, targets: tuple[str, ...]) -> list[Record]:
+def counted_records(releases: Sequence[Record], representative: Record, targets: tuple[str, ...]) -> list[Record]:
     """反映がそろったかを数える記録。代表と `version`・`release`・`unit`・`commit` が同じで `targets` が正の一覧の記録（古い順）。"""
     key = (representative.version, representative.release, representative.unit, representative.commit)
     return [r for r in releases if (r.version, r.release, r.unit, r.commit) == key and r.targets == targets]
 
 
 def missing_in(counted_records: Sequence[Record], targets: tuple[str, ...]) -> tuple[str, ...]:
-    """`counted` で選んだ記録の `environments` が覆わない届け先（`targets` の順）。"""
+    """`counted_records` で選んだ記録の `environments` が覆わない届け先（`targets` の順）。"""
     covered = {e for r in counted_records for e in r.environments}
     return tuple(t for t in targets if t not in covered)
 
@@ -193,12 +197,12 @@ def listed_names(names: Sequence[str] | None) -> str:
 
 
 def complete_of(releases: Sequence[Record], representative: Record, targets: tuple[str, ...]) -> tuple[bool, tuple[str, ...]]:
-    """`counted` の記録の `environments` が `targets` を覆うかと、まだ反映の記録が無い届け先（`targets` の順）。"""
-    missing = missing_in(counted(releases, representative, targets), targets)
+    """`counted_records` の記録の `environments` が `targets` を覆うかと、まだ反映の記録が無い届け先（`targets` の順）。"""
+    missing = missing_in(counted_records(releases, representative, targets), targets)
     return not missing, missing
 
 
-def _pair_rows(verifications: Sequence[Mapping[str, Any]], environment: str | None, issue: int) -> list[Mapping[str, Any]]:
+def pair_rows(verifications: Sequence[Mapping[str, Any]], environment: str | None, issue: int) -> list[Mapping[str, Any]]:
     """届け先 `environment`（None は届け先を問わない）と課題 `issue` の組の行（古い順）。"""
     rows = []
     for v in verifications:
@@ -215,7 +219,7 @@ def pair_verdict(verifications: Sequence[Mapping[str, Any]], environment: str | 
 
     最後に `retest_reason` を持つ行より前の行を捨て、残りを投稿の順によらずに合わせる。不合格が 1 つでもあれば不合格、
     無ければ合格が 1 つでもあれば合格（保留は合格を打ち消さない）、保留だけなら保留。"""
-    rows = _pair_rows(verifications, environment, issue)
+    rows = pair_rows(verifications, environment, issue)
     start = max((i for i, r in enumerate(rows) if r.get("retest_reason")), default=0)
     results = {r.get("result") for r in rows[start:]}
     if not results:
@@ -227,9 +231,36 @@ def pair_verdict(verifications: Sequence[Mapping[str, Any]], environment: str | 
     return "not_run"
 
 
-def to_test(released: Sequence[str | None], issues: Sequence[int], verifications: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """テストを始めてよい届け先と課題の組（行が無い組と保留の組。届け先の順・課題の順）。`released` は反映の記録がある届け先。"""
-    return [{"environment": e, "issue": n} for e in released for n in issues if pair_verdict(verifications, e, n) in (None, "not_run")]
+def current_checks(verifications: Iterable[Mapping[str, Any]], targets: Mapping[int, str] | None) -> list[Mapping[str, Any]]:
+    """`targets`（Issue ごとの確認対象のハッシュ値。対応の記録がある値だけ）があれば、各テストの記録の行を、`target` がその Issue の
+    今の値と同じ行だけにした並び（古い順を保つ。#4735）。ハッシュ値を持たない行と、対象に無い Issue の行は数えない。`targets` が None なら
+    そのまま。"""
+    if targets is None:
+        return list(verifications)
+    out: list[Mapping[str, Any]] = []
+    for v in verifications:
+        issues = v.get("issues")
+        rows = [r for r in (issues if isinstance(issues, list) else ()) if isinstance(r, dict) and _current_row(r, targets)]
+        out.append({**v, "issues": rows})
+    return out
+
+
+def _current_row(row: Mapping[str, Any], targets: Mapping[int, str]) -> bool:
+    number = row.get("number")
+    return isinstance(number, int) and number in targets and row.get("target") == targets[number]
+
+
+def to_test(
+    released: Sequence[str | None],
+    issues: Sequence[int],
+    verifications: Sequence[Mapping[str, Any]],
+    targets: Mapping[int, str] | None = None,
+) -> list[dict[str, Any]]:
+    """テストを始めてよい届け先と課題の組（行が無い組と保留の組。届け先の順・課題の順）。`released` は反映の記録がある届け先。
+
+    `targets` があれば、確認対象のハッシュ値が今と同じ行だけを数える（`current_checks`）。"""
+    checks = current_checks(verifications, targets)
+    return [{"environment": e, "issue": n} for e in released for n in issues if pair_verdict(checks, e, n) in (None, "not_run")]
 
 
 def _first_parent_messages(commits: Sequence[Mapping[str, Any]], head: str) -> list[str]:

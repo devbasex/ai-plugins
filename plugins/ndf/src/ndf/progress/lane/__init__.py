@@ -17,24 +17,34 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Optional
 
 import sqlalchemy as sa
 
 from ndf import identity
+from ndf.adapters.git import Git, GitError
 from ndf.core import durable
-from ndf.progress import model, store
+from ndf.progress import command, definition, model, store
 from ndf.progress.lane.fold import fold_lane as fold_lane
 from ndf.progress.lane.fold import fold_plan as fold_plan
 from ndf.progress.lane.rules import (
     after_met as after_met,
+    row_touches as row_touches,
     change_errors as change_errors,
+    held_waits as held_waits,
+    implementation_wait as implementation_wait,
     lane_state as lane_state,
     next_row as next_row,
+    occupants as occupants,
+    phase_of as phase_of,
+    phase_wait as phase_wait,
     plan_complete as plan_complete,
     plan_errors as plan_errors,
+    registered_phases as registered_phases,
+    spec_overlaps as spec_overlaps,
     touch_hit as touch_hit,
     wakeable_lanes as wakeable_lanes,
 )
@@ -42,6 +52,14 @@ from ndf.progress.lane.types import (
     CANCELLED as CANCELLED,
     COMPLETED as COMPLETED,
     DONE_STATES as DONE_STATES,
+    LANE_HELD as LANE_HELD,
+    LANE_ROW_ENDED as LANE_ROW_ENDED,
+    ROW_ENTERED as ROW_ENTERED,
+    ROW_DRIFT_REVIEWED as ROW_DRIFT_REVIEWED,
+    ROW_HELD as ROW_HELD,
+    BaseRef as BaseRef,
+    HoldItem as HoldItem,
+    HoldResult as HoldResult,
     PAUSED as PAUSED,
     PENDING as PENDING,
     PLAN_ROW as PLAN_ROW,
@@ -282,7 +300,8 @@ def start_row(conn: sa.Connection, plan_id: str, lane: str, key: str, sprint_id:
         raise model.Refused(f"行 {lane}/{key} の after がまだ満たされていない: {', '.join(nxt['waiting_after'])}")
     version = ndf_version()
     warnings = format_check(view, current_formats(), version)
-    payload: dict[str, Any] = {"sprint_id": sprint_id}
+    # gated: フェーズの待ちを持つバージョンで始めた行（I13 のグラフが設計中の行と読む。決定 14）
+    payload: dict[str, Any] = {"sprint_id": sprint_id, "gated": True}
     if warnings:
         payload["ndf_version_mismatch"] = {"plan": view.ndf_version, "self": version}
     checked_write(conn, plan_id, lane, [model.EventDraft("row_started", "conductor", key, payload=payload)])
@@ -307,6 +326,8 @@ def end_row(conn: sa.Connection, sprint_id: str, outcome: str, actor: str) -> Op
 
     スプリントのステートマシンの `completed` か `cancelled` を書いたのと同じトランザクションの中で呼ぶ。
     レーンの行が無ければ None。同じスプリントの行が既に終わっていれば書かずに同じ結果を返す（冪等）。
+    行を終えたら、計画へ知らせ `lane_row_ended`（レーン・行・終わり方）を同じトランザクションで書く（#4050）。
+    終わった（完了か中止の）計画のステートマシンへは書けないので、知らせを書かない（中止した計画の実行中の行の終わり）。
     """
     found = sprint_row(conn, sprint_id)
     if found is None:
@@ -315,6 +336,10 @@ def end_row(conn: sa.Connection, sprint_id: str, outcome: str, actor: str) -> Op
     if row.state == RUNNING:
         draft = model.EventDraft("row_ended", actor, row.key, state=outcome, payload={"sprint_id": sprint_id})
         checked_write(conn, plan_id, lane, [draft])
+        view, _ = read_plan(conn, plan_id)
+        if view.state not in DONE_STATES:
+            notice = {"lane": lane, "row": row.key, "outcome": outcome}
+            store.append_latest(conn, plan_id, [model.EventDraft(LANE_ROW_ENDED, actor, lane, payload=notice)])
     view, rows = _lane_rows(conn, plan_id, lane)
     return next_row(view, rows, lane)
 
@@ -338,6 +363,291 @@ def record_answer(conn: sa.Connection, sprint_id: str, answer: dict[str, Any]) -
 def record_resumed(conn: sa.Connection, sprint_id: str, actor: str) -> Optional[int]:
     """conductor が回答の後の `ndf progress next` を打ったマーカー。レーンの外なら None。"""
     return _mark(conn, sprint_id, lambda r: model.EventDraft("row_resumed", actor, r.key))
+
+
+# フェーズの境の事象の書き手（フェーズに入るのは、行の conductor が打つ `ndf progress next`・`work`）
+PHASE_ACTOR = command.ACTOR
+
+
+def _locked_row(conn: sa.Connection, sprint_id: str) -> Optional[tuple[PlanView, dict[str, list[LaneRow]], str, LaneRow]]:
+    """計画の排他を取り、スプリントを持つレーンの行を最新の計画で読み直す。計画の外のスプリントなら None。"""
+    found = sprint_row(conn, sprint_id)
+    if found is None:
+        return None
+    plan_id, name, row = found
+    lock_plan(conn, plan_id)
+    view, rows = read_view(conn, plan_id)
+    return view, rows, name, _row(rows[name], row.key, name)
+
+
+def base_ref_of(cwd: Path) -> BaseRef:
+    """基のブランチの参照: 作業場所のリモート名と、ブランチ戦略のスプリントの PR のマージ先（`origin` を決め打ちしない）。
+
+    実装の待ち（`ndf.progress.gate.answering`）と空いた時間にやることの一覧（`ndf lanes idle refresh`）が読む。"""
+    remote = Git(cwd).remote()
+    try:
+        branch = command.strategy(cwd).pr_target("sprint")
+    except command.FactUnknown as exc:
+        raise GitError(str(exc)) from exc
+    return BaseRef(remote, branch, f"{remote}/{branch}")
+
+
+@dataclass(frozen=True)
+class GitReader:
+    """実装の待ちが基のブランチを読む部品: 参照を組む `base` と、打つ作業場所の `git`。呼ばずに渡し、Git が要る行だけが呼ぶ。"""
+
+    base: Callable[[], BaseRef]
+    git: Callable[[], Git]
+
+
+def enter_phase(
+    conn: sa.Connection, sprint_id: str, stage: str, phase: str, paths: Optional[list[str]], reader: Optional[GitReader] = None
+) -> Optional[HoldResult]:
+    """行がフェーズの最初の工程を始める手前: 待つ先が無ければ `row_entered` を書いて入る。あれば書かずに候補を返す（#4050）。
+
+    待ちの記録は、候補の全部が待つと決まったときに `hold_phases` だけが書く。既にそのフェーズを占める行は書かずに入る
+    （打ち直しで増やさない）。実装のフェーズは `begin_implementation` へ委ねる（`reader` は Git が要るときだけ呼ぶ）。
+    計画の外のスプリントなら None。
+    """
+    if phase == definition.implementation_phase():
+        return begin_implementation(conn, sprint_id, stage, reader)
+    found = _locked_row(conn, sprint_id)
+    if found is None:
+        return None
+    view, rows, name, row = found
+    if row.state != RUNNING:
+        return HoldResult(ended=row.state)
+    if phase_of(row) == phase:
+        return HoldResult(enter=True)
+    registered = _registration(row, phase, paths)
+    if registered is None and phase in registered_phases():
+        return HoldResult(register=True)
+    waiting = phase_wait(view, rows, name, row, phase, registered)
+    if waiting:
+        return HoldResult(held=HoldItem(stage, phase, tuple(waiting), registered))
+    payload: dict[str, Any] = {"phase": phase, "stage": stage, **({"paths": list(registered)} if registered is not None else {})}
+    checked_write(conn, view.machine_id, name, [model.EventDraft(ROW_ENTERED, PHASE_ACTOR, row.key, payload=payload)])
+    return HoldResult(enter=True)
+
+
+# --- 実装の待ち（#4050 の決定 2・5・6） ---------------------------------------------------------------
+
+
+def _impl_holding(row: LaneRow) -> bool:
+    """実装の待ちが解けていない行か（最後の待ちが実装を含み、その後に実装へ入っていない）。"""
+    return row.holding_for(definition.implementation_phase())
+
+
+def _implementation_record(row: LaneRow) -> HoldResult:
+    """実装の開始を記録済みの行の結果: 確認待ちなら確認、そうでなければ入った（記録の drift）。"""
+    drift = None if row.drift is None else list(row.drift)
+    return HoldResult(review=True, drift=drift) if row.awaiting_review else HoldResult(enter=True, drift=drift)
+
+
+def _base_tip(base: BaseRef, git: Git) -> str:
+    """基のブランチを、マージする追跡参照を明示した refspec で 1 回取得し、その追跡参照のコミットを読む。失敗は `GitError`。"""
+    git.fetch_branch_or_raise(base.remote, base.branch)
+    return git.rev_parse(base.ref)
+
+
+def changed_since(git: Git, base_sha: str, head_sha: str) -> Optional[list[str]]:
+    """`base_sha` から `head_sha` までに変わったパス（計画の排他の外で打つ）。読めなければ None。"""
+    try:
+        return git.changed_files(base_sha, head_sha)
+    except GitError:  # noqa: NDF401 外部コマンド: 差分を読めなければ null で記録し、conductor の確認へ回す
+        return None
+
+
+def touched_changes(paths: Optional[Sequence[str]], touches: Sequence[str]) -> Optional[list[str]]:
+    """変わったパスのうち、レーンの `touches` のどれかに当たるもの（昇順）。`paths` が None なら None。Git を読まない。"""
+    if paths is None:
+        return None
+    return sorted({p for p in paths if any(touch_hit(p, t) for t in touches)})
+
+
+@dataclass(frozen=True)
+class _Fetched:
+    """排他の外で読んだ Git の値。`sha` は取得した基のブランチのコミット、`paths` は待ちが解けた行の変わったパス。"""
+
+    base: Optional[BaseRef] = None
+    sha: Optional[str] = None
+    paths: Optional[list[str]] = None
+
+
+def _read_base(row: LaneRow, waiting: list[str], reader: Optional[GitReader]) -> _Fetched:
+    """手順 2: Git が要る行（新しく待つ行と、待ちが解けた行）だけ、排他の外で取得して読む。ほかの行は何も打たない。"""
+    holding = _impl_holding(row)
+    if (holding and waiting) or (not holding and not waiting):
+        return _Fetched()
+    if reader is None:
+        raise GitError("基のブランチを読む部品が渡されていない")
+    ref, g = reader.base(), reader.git()
+    sha = _base_tip(ref, g)
+    if holding and row.hold_base is not None:
+        return _Fetched(ref, sha, changed_since(g, row.hold_base[1], sha))
+    return _Fetched(ref, sha)
+
+
+def begin_implementation(conn: sa.Connection, sprint_id: str, stage: str, reader: Optional[GitReader]) -> Optional[HoldResult]:
+    """実装のフェーズの最初の工程の手前で、待つ先か実装の開始のどちらかを決める（#4050 の決定 2・5）。計画の外なら None。
+
+    Git（取得・参照・差分）は計画の排他の外で読み、排他の中で最新の計画を読み直して開始を書く。待つときは書かずに
+    `HoldItem`（基のブランチのコミット付き）を返し、待ちは `hold_phases` が書く。待ちが解けた行は、待ち始めてから基の
+    ブランチで変わったファイルのうち `touches` に当たるものを `drift` に載せ、空でないか読めなければ確認待ちにする。
+    """
+    for _ in range(2):
+        found = sprint_row(conn, sprint_id)
+        if found is None:
+            return None
+        plan_id, name, row = found
+        if row.state != RUNNING:
+            return HoldResult(ended=row.state)
+        if row.implementing:
+            return _implementation_record(row)
+        view, rows = read_view(conn, plan_id)
+        waiting = implementation_wait(view, rows, name)
+        try:
+            got = _read_base(row, waiting, reader)
+        except GitError as exc:
+            return HoldResult(failed=f"基のブランチを取得して読めず、実装の待ちも開始も書かなかった: {exc}")
+        outcome = _begin_locked(conn, sprint_id, stage, got)
+        if outcome is not None:
+            return outcome
+    raise model.Refused(f"スプリント {sprint_id} の実装の待つ先が、読み直すたびに変わる。next を打ち直す")
+
+
+def _begin_locked(conn: sa.Connection, sprint_id: str, stage: str, got: _Fetched) -> Optional[HoldResult]:
+    """手順 3〜5: 計画の排他の中で読み直し、待つか開始を書く。排他の外で読んだ値と食い違えば None（やり直す）。"""
+    found = _locked_row(conn, sprint_id)
+    assert found is not None  # 排他の外で計画の行と読んだスプリントは、計画の行から外れない
+    view, rows, name, row = found
+    if row.state != RUNNING:
+        return HoldResult(ended=row.state)
+    if row.implementing:
+        return _implementation_record(row)
+    waiting = implementation_wait(view, rows, name)
+    holding = _impl_holding(row)
+    phase = definition.implementation_phase()
+    if waiting:
+        return _held_result(row, holding, got, HoldItem(stage, phase, tuple(waiting)))
+    if not holding and got.sha is not None:
+        return None
+    payload: dict[str, Any] = {"phase": phase, "stage": stage, "review": False}
+    found_drift: Optional[list[str]] = None
+    if holding:
+        if got.sha is None:
+            return None
+        found_drift = touched_changes(got.paths, row_touches(view.lanes[name], row))
+        base_sha = row.hold_base[1] if row.hold_base is not None else None
+        payload.update(drift=found_drift, base_sha=base_sha, review=found_drift is None or bool(found_drift))
+    checked_write(conn, view.machine_id, name, [model.EventDraft(ROW_ENTERED, PHASE_ACTOR, row.key, payload=payload)])
+    if payload["review"]:
+        return HoldResult(review=True, drift=found_drift)
+    return HoldResult(enter=True, drift=found_drift if holding else None)
+
+
+def _held_result(row: LaneRow, holding: bool, got: _Fetched, item: HoldItem) -> Optional[HoldResult]:
+    """待つときの結果。基準は、待っている行なら最初の待ちの値、新しく待つなら排他の外で読んだ値。読めていなければ None（やり直す）。"""
+    if holding:
+        first = row.hold_base
+        base = row.held.get("base") if row.held is not None else None
+        ref, base_sha = first if first else (None, None)
+    elif got.sha is None or got.base is None:
+        return None
+    else:
+        base, ref, base_sha = got.base.branch, got.base.ref, got.sha
+    return HoldResult(held=replace(item, base=base, ref=ref, base_sha=base_sha))
+
+
+def review_drift(conn: sa.Connection, sprint_id: str, reason: str) -> Optional[int]:
+    """変わったファイルを読んで続けると判断した記録（`row_drift_reviewed`）。確認待ちの行にだけ 1 回書く。書かなければ None。"""
+    found = sprint_row(conn, sprint_id)
+    if found is None or not found[2].awaiting_review:
+        return None
+    plan_id, name, row = found
+    draft = model.EventDraft(ROW_DRIFT_REVIEWED, PHASE_ACTOR, row.key, payload={"reason": reason})
+    return checked_write(conn, plan_id, name, [draft])[0]
+
+
+def _registration(row: LaneRow, phase: str, paths: Optional[list[str]]) -> Optional[tuple[str, ...]]:
+    """フェーズに入る登録: 引数（`--spec-paths`）、無ければ待ちの行がそのフェーズで保存した登録。どちらも無ければ None。"""
+    if paths is not None:
+        return tuple(paths)
+    return row.held_paths if row.holding_for(phase) else None
+
+
+def hold_phases(conn: sa.Connection, sprint_id: str, items: list[HoldItem]) -> HoldResult:
+    """候補の全部が待つとき: 最新の計画で確かめ直し、`row_held` と計画の `lane_held` を 1 回だけ書く（I2。#4050）。
+
+    待つ先が空いた候補があれば書かずに `retry`。同じフェーズの並びを同じ登録で待つ行は、書かずに今の待ちを返す。
+    """
+    found = _locked_row(conn, sprint_id)
+    if found is None:
+        raise model.Refused(f"スプリント {sprint_id} は計画のレーンの行に無く、待ちを書けない")
+    view, rows, name, row = found
+    if row.state != RUNNING:
+        return HoldResult(ended=row.state)
+    waiting: dict[str, list[str]] = {}
+    for item in items:
+        now = phase_wait(view, rows, name, row, item.phase, item.paths)
+        if not now:
+            return HoldResult(retry=item.stage)
+        waiting[item.phase] = now
+    phases = tuple(i.phase for i in items)
+    paths = next((i.paths for i in items if i.paths is not None), None)
+    if row.holding and row.held is not None and row.held_phase == phases and row.held_paths == paths:
+        return HoldResult(record={**row.held, "seq": row.held_seq})
+    payload: dict[str, Any] = {"phase": list(phases), "waiting": waiting, "stage": [i.stage for i in items]}
+    if paths is not None:
+        payload["paths"] = list(paths)
+    impl = next((i for i in items if i.base_sha is not None), None)
+    if impl is not None:
+        # 変わったファイルの基準は行の最初の実装の待ちの値で、2 回目以降の待ちはそれを写す
+        ref, sha = row.hold_base if row.hold_base is not None else (impl.ref, impl.base_sha)
+        payload.update(base=impl.base, ref=ref, base_sha=sha)
+    (seq,) = checked_write(conn, view.machine_id, name, [model.EventDraft(ROW_HELD, PHASE_ACTOR, row.key, payload=payload)])
+    notice = {"lane": name, "row": row.key, "phase": list(phases), "waiting": waiting, "held_seq": seq}
+    store.append_latest(conn, view.machine_id, [model.EventDraft(LANE_HELD, PHASE_ACTOR, name, payload=notice)])
+    return HoldResult(record={**payload, "seq": seq})
+
+
+def peek_hold(conn: sa.Connection, sprint_id: str) -> Optional[HoldResult]:
+    """書かずに今の待ちを読む。待ちの行で、待ったフェーズのどれもまだ待つ先を持てば、最新の計画で求め直した待つ先を返す。
+
+    変わったファイルの確認待ちの行は、確認（`review`）を返す。"""
+    found = sprint_row(conn, sprint_id)
+    if found is None:
+        return None
+    plan_id, name, row = found
+    if row.awaiting_review:
+        return _implementation_record(row)
+    if not row.holding or row.held is None:
+        return None
+    view, rows = read_view(conn, plan_id)
+    waiting = held_waits(view, rows, name, row)
+    if not all(waiting.values()):
+        return None
+    return HoldResult(record={**row.held, "waiting": waiting, "seq": row.held_seq})
+
+
+def request_recovery(conn: sa.Connection, plan_id: str, actor: str) -> list[str]:
+    """再開の指示: 実行中の作業すべてへ `row_recovery_requested` を書き、そのスプリントの ID を返す（#4575 の決定 1）。
+
+    書き手は `start` がオーガナイザー、`run` が耐久ワークフロー（`actor`）。中止した計画でも書き、未着手と終わった作業には
+    書かない。計画の状態は呼び手が確かめる。排他（`lock_plan`）を取ってから同じトランザクションで計画と順番表を読み直す。
+    排他の前に読んだ内容は古い恐れがあり、作業が切り替わると終わった作業へ書いたり、いま動いている作業へ書き漏らしたりする。
+    指示は組み換えでないので計画の決まり（`checked_write`）を通さない。
+    """
+    lock_plan(conn, plan_id)
+    view, _ = read_plan(conn, plan_id)
+    running = []
+    for name, evs in read_lanes(conn, view).items():
+        rows = [r for r in fold_lane(evs) if r.active]
+        if rows:
+            drafts = [model.EventDraft("row_recovery_requested", actor, r.key) for r in rows]
+            store.append_events(conn, view.lanes[name].machine_id, drafts, evs[-1].seq)
+        running += [r.sprint_id for r in rows]
+    return running
 
 
 def cancel_pending(conn: sa.Connection, view: PlanView, reason: str) -> list[str]:

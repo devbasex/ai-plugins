@@ -78,8 +78,8 @@ from ndf.domains.crossreview import (
     leftover_decide,
     prior_decide,
     report_decide,
-    reviewed_pr,
     resume_decide,
+    reviewed_pr,
     reviewing,
     round_ci,
     round_scope,
@@ -459,8 +459,8 @@ def _prepare_round(run: _Run, round_no: int) -> reviewing.Prepared:
     changed = changes.changed(run.g, cfg.base_commit, cfg.worktree)
     _oversized_docs(run, changed.docs)
     run.documents = any(p.endswith(".md") for p in changed.files)
-    run.distinction = any(issue_docs.design_issues(p) or issue_docs.requirements_issues(p) for p in changed.files)
-    run.requirements_copy = any(issue_docs.requirements_issues(p) for p in changed.files)
+    run.distinction = any(issue_docs.design_issues(p) or issue_docs.requirements_issue(p) is not None for p in changed.files)
+    run.requirements_copy = any(issue_docs.requirements_issue(p) is not None for p in changed.files)
     sections = changes.sections(changed.docs)
     head = run.g.rev_parse("HEAD")
     merge_base = _merge_base(run, head)

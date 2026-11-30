@@ -172,12 +172,13 @@ def test_a_plan_of_input_and_rows_lanes_starts_and_shows_its_status_as_before(no
         {"lane": "a", "state": "pending", "after": [], "rows": [{"row": "r1", "input": first["input"], **pending}]},
         {
             "lane": "b",
-            "state": "waiting_after",
+            # スプリントの行は after を見ずに始まる（#4050 の決定 2）。after は実装のフェーズの前で待つ
+            "state": "pending",
             "after": ["a"],
             "rows": [{"row": f"r{n}", "input": {"kind": "sprint", "issues": [n]}, **pending} for n in (1, 2)],
         },
     ]
-    assert out["metrics"]["wakeable"] == [["a", "r1"]]
+    assert out["metrics"]["wakeable"] == [["a", "r1"], ["b", "r1"]]
 
 
 def test_row_moved_to_another_lane(opened):
@@ -507,10 +508,11 @@ def test_the_two_plans_make_lanes_whose_rows_are_the_works_in_order(opened, tmp_
     assert view.source == source and view.lanes["lfac"].sprint_plan == "s2400"
     assert view.lanes["lfac"].touches == ("plugins/ndf/skills/cross-review/", "docs/") and rows["lfac"][1].touches == ("docs/",)
     assert plan._works_by_lane(view, rows) == {"lfac": {"review-scope": "r1", "issue-3010": "r2"}}
-    # 耐久ワークフローは、先のレーンが終われば作業の最初の行を起動する
+    # 先のレーンが終われば、作業の最初の行が実装のフェーズへ入れる（スプリントの行は after を見ずに始まる。#4050 の決定 2）
     _run_sprint(opened, pid, "lroot", "r1", "s-root")
     view, rows = _view(opened, pid)
-    assert lane.wakeable_lanes(view, rows) == [("lfac", "r1")]
+    free = [(n, k) for n, k in lane.wakeable_lanes(view, rows) if not lane.implementation_wait(view, rows, n)]
+    assert free == [("lfac", "r1")]
 
 
 def test_a_row_made_from_a_work_is_not_moved_to_another_lane(opened, refused):
@@ -600,7 +602,7 @@ def test_start_refuses_a_file_for_a_plan_of_an_older_version_and_points_to_resum
         plan.start_from(conn, REPO, inputs)
     assert _view(opened, pid)[0].state == "pending"
     with store.transaction(opened) as conn:
-        assert plan.resume_plan(conn, REPO, body["name"]) == pid
+        assert plan.resume_plan(conn, REPO, body["name"]) == (pid, "pending")
     view, rows = _view(opened, pid)
     assert view.state == "running" and list(rows) == ["a"]
 
@@ -865,7 +867,7 @@ def advanced(monkeypatch):
     """`lanes run` が耐久ワークフローへ渡す保存先（`run.Where`）を記録し、進めずに断る。"""
     seen = []
 
-    def advance(where, name, policy):
+    def advance(where, name, policy, before=None):
         seen.append(where)
         raise model.Refused("進めない")
 

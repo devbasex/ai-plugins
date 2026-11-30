@@ -52,7 +52,7 @@ ndf plan wait <プラン>.json
 | `ndf route render immediate_fix` | CI が通るまで待ってマージするプランを作る（上の「プランを作って流す」） |
 | `ndf release-steps materials` | 本番の承認資料のうち機械で作れる部分を書き出す |
 | `ndf release-steps present` | 承認資料を、提示した HEAD の SHA を添えてリリースの Pull Request へコメントする |
-| `ndf release-steps answer` | 承認の回答を証跡のコメントに書く。マージは workflow（`merge`）が行う。分け方は [release-steps.md](../../release/references/release-steps.md) の「サブコマンド」 |
+| `ndf release-steps answer` | 承認の回答を証跡のコメントに書く。マージする主体は結果の `outputs.merger`（[production-merge.md](production-merge.md#承認からマージまでの手順)）。分け方は [release-steps.md](../../release/references/release-steps.md) の「サブコマンド」 |
 | `ndf release-steps records` | Pull Request のリリース記録とリリース後テストの記録を読む |
 | `ndf worktree merged` | マージ済みの PR の worktree とブランチを片付け、メインディレクトリをマージする |
 

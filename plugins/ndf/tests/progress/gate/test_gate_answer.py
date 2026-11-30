@@ -190,14 +190,16 @@ def test_reread_asks_again_with_a_new_question_after_the_reading_step(st, env, n
 
 
 def test_the_sprint_completion_ends_the_lane_row(st, env, lane_sprint, flow):
-    # 決定 17: スプリントの完了と同じトランザクションでレーンの行を終える
+    # 決定 17: スプリントの完了と同じトランザクションでレーンの行を終える。計画のレーンの行は確定仕様化の手前で
+    # 書くパスの登録を求められる（決定 18）ので、重なりを見ない登録（`--spec-paths none`）で入る
     pid, tid = lane_sprint()
     with_lane = gate.lane_env(env)
     flow.turn(tid, with_lane)
     _give(st, tid, _waiting(st, tid))
     assert flow.turn(tid, with_lane)["metrics"]["stage"] == "デプロイ"
     _give(st, tid, _waiting(st, tid), key="k-2")
-    assert flow.turn(tid, with_lane)["metrics"]["state"] == "completed"
+    assert flow.turn(tid, with_lane)["metrics"]["register"]["phase"] == "spec"
+    assert flow.turn(tid, with_lane, spec_paths=[])["metrics"]["state"] == "completed"
     assert _lane_rows(st, pid)[0].state == lane.COMPLETED
 
 

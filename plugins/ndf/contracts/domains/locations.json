@@ -15,6 +15,7 @@
     {"id": "ndf-parallel", "root": "repo", "path": ".ndf/parallel", "tracked": false},
     {"id": "analysis", "root": "repo", "path": ".ndf/analysis", "tracked": false},
     {"id": "ndf-loop", "root": "main", "path": ".ndf/loop", "tracked": false},
+    {"id": "ndf-closing", "root": "main", "path": ".ndf/closing", "tracked": false},
     {"id": "backlog-state", "root": "main", "path": ".ndf/backlog/state", "tracked": false, "env": "NDF_UPKEEP_STATE_DIR"},
     {"id": "cross-review-state", "root": "main", "path": ".ndf/cross-review", "tracked": false},
     {"id": "worktrees", "root": "repo", "path": ".worktrees", "tracked": false},

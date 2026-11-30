@@ -32,7 +32,7 @@ def _head(candidate: store.Candidate) -> Optional[str]:
     return head if isinstance(head, str) and head else None
 
 
-def _read_after(g: git.Git, later: Optional[str], earlier: Optional[str]) -> bool:
+def _read_later(g: git.Git, later: Optional[str], earlier: Optional[str]) -> bool:
     """`later` の head が `earlier` の head を祖先に持つか。読んだラウンドの無い候補はどれより前とする。"""
     if earlier is None:
         return True
@@ -44,10 +44,10 @@ def _read_after(g: git.Git, later: Optional[str], earlier: Optional[str]) -> boo
         return False
 
 
-def _choose(g: git.Git, found: list[store.Candidate]) -> store.Candidate:
+def _pick_candidate(g: git.Git, found: list[store.Candidate]) -> store.Candidate:
     busy = [c for c in found if c.data.get(store.PENDING_REVIEW) or store.pending_fix_result(c.path.parent, c.ref)]
     pool = busy if busy else found
-    latest = [c for c in pool if all(_read_after(g, _head(c), _head(o)) for o in pool if o is not c)]
+    latest = [c for c in pool if all(_read_later(g, _head(c), _head(o)) for o in pool if o is not c)]
     return max(latest if latest else pool, key=lambda c: c.mtime)
 
 
@@ -121,7 +121,7 @@ def migrate_legacy(held: store.Held, layout: store.Layout, pr: int, max_rounds: 
     if not found:
         return Migrated(None, None, 0, tuple(notes))
     usable = [c for c in found if store.progress_broken(c.data) is None]
-    chosen = _choose(git.Git(layout.main), usable if usable else found)
+    chosen = _pick_candidate(git.Git(layout.main), usable if usable else found)
     data, added, fix_result = dict(chosen.data), 0, None
     # 進みを復元できない内容は、そのまま移して `open_state` に退避させる
     if usable:

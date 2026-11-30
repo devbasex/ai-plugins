@@ -529,6 +529,15 @@ def test_follow_without_redlines_skips_and_the_record_is_reused(repo: Path, note
     assert [r["boundary"] for r in rows] == [[], []] and "reused_from" in rows[1]
 
 
+def test_a_gate_waiting_for_a_human_writes_no_merge_approval(repo: Path, notes: list[tuple[int, str]]) -> None:
+    # #4795: 省ける判定でも、人を待つ承認ゲートでは省かず、PR にマージの承認の証跡を残さない
+    out = mvv_gate.gate(repo, "design", _inputs(**{mvv_gate.ASK_HUMAN: True}), _hub(5, DOCS), Ask(FOLLOW))
+    assert (out["skip"], out["why"][0]) == (False, mvv_gate.ASKED) and "target" not in out
+    ((_number, text),) = notes
+    hub = SimpleNamespace(comments=lambda n: [github.Authored("octocat", "OWNER", text, author_id=1)])
+    assert not merge_approval.merge_rows(hub, 5, github.Viewer("octocat", 1))  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize(("number", "gate", "case"), [(2213, "design", DESIGN_2213), (2704, "release", DESIGN_2704)])
 def test_redlines_in_the_verdict_keep_the_gate_2213_2704(
     repo: Path, number: int, gate: str, case: dict[str, Any], notes: list[tuple[int, str]]

@@ -24,7 +24,7 @@ def _stage_doc(name: str, row: str, steps: list[dict], **meta) -> dict:
         "document": {"dsl": "1.0.3", "namespace": "ndf", "name": name, "version": "1.0.0"},
         "input": {"schema": {"resource": {"endpoint": E + "stage-in"}}},
         "output": {"schema": {"resource": {"endpoint": E + "stage-out"}}},
-        "metadata": {"ndf": {"stage": row, "phase": "close", **meta}},
+        "metadata": {"ndf": {"stage": row, "phase": "verify", **meta}},
         "do": steps,
     }
 
@@ -69,10 +69,85 @@ def _refactor_stage_takes_the_issues_to_read_their_implementation_plans(mode):
     assert definition.load_definition(mode).stage("リファクタリング").inputs == ("worktree", "branch", "issues")
 
 
-def test_standard_puts_the_closing_stages_in_the_close_phase():
-    # 工程の並びと数は test_each_mode_keeps_its_current_stages_steps_and_gate_positions が確かめる。ここはまとめの工程の所属だけ
-    closing = [s.name for s in definition.load_definition("standard").stages if s.phase == "close"]
-    assert closing == ["確定仕様化", "リリース後テスト", "振り返り", "棚卸し"]
+# --- フェーズの表（#4050 の受け入れ条件 17・21） --------------------------------------------------------
+
+# #4050 の本文の「フェーズの順序」の図・設計文書の「7 つのフェーズと排他」・本文の「コンテキストの依存と担い手」の表
+PHASES = {
+    "design": ((), "none", "none", "lane"),
+    "implement": (("design",), "after_touches", "strong", "lane"),
+    "release": (("implement",), "organizer_batch", "weak", "organizer"),
+    "spec": (("implement",), "registered_paths", "medium", "lane"),
+    "verify": (("release",), "none", "weak", "organizer"),
+    "retrospective": (("verify",), "none", "strong", "lane"),
+    "backlog": (("retrospective", "spec"), "none", "weak", "organizer"),
+}
+
+
+def test_the_phase_table_holds_the_order_the_exclusion_and_the_carrier_of_the_seven_phases():
+    got = definition.load_phases()
+    assert {k: (p.requires, p.exclusion, p.context, p.carrier) for k, p in got.items()} == PHASES
+    assert all(p.id == k and p.name for k, p in got.items())
+
+
+def _phase_rows(**changed):
+    rows = [{"id": k, "name": k, "exclusion": e, "requires": list(r), "context": c, "carrier": w} for k, (r, e, c, w) in PHASES.items()]
+    return {"phases": [{**row, **changed[row["id"]]} if row["id"] in changed else row for row in rows]}
+
+
+@pytest.mark.parametrize(
+    ("changed", "word"),
+    [
+        ({"design": {"requires": ["backlog"]}}, "輪"),
+        ({"verify": {"requires": ["close"]}}, "close"),
+    ],
+    ids=["cycle", "unknown-id"],
+)
+def test_a_phase_table_with_a_cycle_or_an_unknown_requirement_is_refused(changed, word):
+    with pytest.raises(definition.WorkflowDefError) as info:
+        definition.phases_from(_phase_rows(**changed))
+    assert any(word in e for e in info.value.errors)
+
+
+@pytest.mark.parametrize("mode", definition.modes())
+def test_every_stage_is_in_one_of_the_seven_phases_and_only_the_cleanup_has_none(mode):
+    # 4050:17: 工程の定義の phase が 7 つのフェーズの値のどれかで、クリーンアップだけが phase を持たない
+    snap = definition.load_definition(mode)
+    assert {s.name for s in snap.stages if s.phase is None} == {"クリーンアップ"}
+    assert {s.phase for s in snap.stages if s.phase is not None} <= set(PHASES)
+    assert snap.phases == definition.load_phases()
+
+
+def test_the_closing_stages_have_their_own_phases():
+    got = {s.name: s.phase for s in definition.load_definition("documentation").stages}
+    want = {"デプロイ": "release", "確定仕様化": "spec", "体裁レビュー": "verify", "リリース後テスト": "verify"}
+    assert {k: got[k] for k in want} == want
+    assert (got["振り返り"], got["棚卸し"]) == ("retrospective", "backlog")
+
+
+def test_a_stage_whose_phase_is_not_in_the_table_is_refused():
+    docs = {"a": _stage_doc("a", "甲", [_step("work", "work", "none")], phase="close")}
+    assert any("close" in e for e in _errors(_mode_doc([("甲", "a")]), docs))
+
+
+def test_a_stage_without_a_phase_passes_and_is_kept_through_the_snapshot():
+    doc = _stage_doc("a", "甲", [_step("work", "work", "none")])
+    del doc["metadata"]["ndf"]["phase"]
+    snap = definition.build(_mode_doc([("甲", "a")]), {"a": doc})
+    assert snap.stages[0].phase is None
+    raw = {**stages.snapshot_dict(snap), "context": {}, "enablement": {}}
+    assert stages.snapshot_from(internal.read_record("stage-snapshot", raw)) == snap
+
+
+def test_a_snapshot_saved_before_the_phase_table_reads_without_phases_and_keeps_its_close_stages():
+    # 旧形式のスナップショット（phases を持たず、工程の phase に close が残る）は、突き合わせずに読む
+    snap = definition.load_definition("operation")
+    raw = {**stages.snapshot_dict(snap), "context": {}, "enablement": {}}
+    del raw["phases"]
+    for stage in raw["stages"]:
+        if stage["phase"] in ("spec", "verify", "retrospective", "backlog"):
+            stage["phase"] = "close"
+    old = stages.snapshot_from(internal.read_record("stage-snapshot", raw))
+    assert old.phases is None and old.stage("確定仕様化").phase == "close"
 
 
 def test_modes_are_ordered_by_height():
@@ -535,6 +610,8 @@ def test_context_schema_holds_the_closed_vocabulary():
         "product_version",
         "release_pr",
         "gathered",
+        "run",
+        "requirements_docs",
         "plan_omitted",
         "reviewed",
         "design_units",

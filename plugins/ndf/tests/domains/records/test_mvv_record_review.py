@@ -103,7 +103,7 @@ def test_deferred_finding_is_recorded_and_counted_as_a_sign_of_revision(root: Pa
     [review], [signal] = _reviews(), _signals()
     key = mvv.record_key(VALUE["text"])
     shared = {
-        "version": 1,
+        "version": internal.version(),
         "repo": str(root),
         "pr": PR,
         "key": key,

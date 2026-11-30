@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import git
-from ndf.adapters.github_pulls import Pull, same_repo, target_of, text_of
+from ndf.adapters.github_pulls import Pull, merge_commit_of, same_repo, target_of, text_of
 from ndf.adapters.github_rules import PULL_REQUEST_RULE
 
 # マージの方式 → 「基底に含まれたか」の確かめ方（3378-2）。ancestry は head が基底の祖先か、merged は PR がマージ済み
@@ -72,7 +72,7 @@ MERGE_QUEUE_REFUSED_STATUS = 405
 MERGE_QUEUE_PENDING = "ci_pending"
 MERGE_QUEUE_STATE_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!, $branch: String!) { repository(owner: $owner, name: $name) {"
-    " pullRequest(number: $number) { id isMergeQueueEnabled isInMergeQueue }"
+    " pullRequest(number: $number) { id isMergeQueueEnabled isInMergeQueue mergeQueueEntry { enqueuedAt } }"
     " mergeQueue(branch: $branch) { configuration { mergeMethod } } } }"
 )
 # 確かめの項目（PR のマージ先・HEAD・ベースリポジトリと、マージ先の設定の blob の oid と本文。#4409 の決定 8）
@@ -85,19 +85,29 @@ VERIFY_QUERY = (
 # キューの状態の問い合わせに確かめの項目を足したもの（要求を増やさずに照らす）
 MERGE_QUEUE_VERIFY_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!, $branch: String!, $expr: String!) { repository(owner: $owner, name: $name) { "
-    + _VERIFY_FIELDS.format(extra=" id isMergeQueueEnabled isInMergeQueue")
+    + _VERIFY_FIELDS.format(extra=" id isMergeQueueEnabled isInMergeQueue mergeQueueEntry { enqueuedAt }")
     + " mergeQueue(branch: $branch) { configuration { mergeMethod } } } }"
 )
+# キューから外す前の照会（#4795）。マージ済み・キューに無い・項目が入れ替わったを見分け、外す項目の追加時刻を確かめる
 IN_MERGE_QUEUE_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {"
-    " pullRequest(number: $number) { id isInMergeQueue baseRefName headRefOid } } }"
+    " pullRequest(number: $number) { id isInMergeQueue merged mergeCommit { oid } mergeQueueEntry { enqueuedAt } baseRefName headRefOid } } }"
 )
 # `jump` は版上げの PR をキューの先頭へ入れる指定（#3672 の決定 18。承認の範囲を版上げの PR の head に固定する）
 ENQUEUE_MUTATION = (
     "mutation($id: ID!, $head: GitObjectID!, $jump: Boolean) {"
-    " enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head, jump: $jump}) { clientMutationId } }"
+    " enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head, jump: $jump}) { mergeQueueEntry { enqueuedAt } } }"
 )
-DEQUEUE_MUTATION = "mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { clientMutationId } }"
+# 応答は実際に外れた項目の追加時刻を返す（確かめた後に項目が入れ替わっても、外れた側の承認が入れ直せる。#4795）
+DEQUEUE_MUTATION = "mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { mergeQueueEntry { enqueuedAt } } }"
+# 早送りで参照を進める（#4795）。`beforeOid` を付け、参照が確かめた HEAD から 1 字でも動いていれば GitHub が拒む。`updateRefs` は
+# リポジトリのノード ID を求めるので、`REPOSITORY_ID_QUERY` で読む
+REPOSITORY_ID_QUERY = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id } }"
+UPDATE_REFS_MUTATION = (
+    "mutation($repo: ID!, $name: GitRefname!, $after: GitObjectID!, $before: GitObjectID!) {"
+    " updateRefs(input: {repositoryId: $repo, refUpdates: [{name: $name, afterOid: $after, beforeOid: $before, force: false}]})"
+    " { clientMutationId } }"
+)
 # PR 本文の「マージの前に決める」残リスクのマーカーと、決めたことを表すチェック済みの項目（#2602）
 PREMERGE_MARK = "マージの前に決める"
 _CHECKED_ITEM = re.compile(r"^\s*[-*+]\s+\[[xX]\]\s")
@@ -135,6 +145,8 @@ class MergeOutcome(NamedTuple):
     head_sha: str
     merge_sha: str = ""
     behind: bool = False
+    # キューへ入れた・既にあった項目の追加時刻（`mergeQueueEntry { enqueuedAt }`。キューの待ちだけが持つ。#4795）
+    entry_at: Optional[str] = None
 
 
 class FileAt(NamedTuple):
@@ -152,6 +164,51 @@ class Verified(NamedTuple):
     head: str
     repo: str
     config: FileAt
+
+
+# キューから外した結果（`GitHub.dequeue`・`outputs.dequeue`。#4795）。`superseded` は外す側の判定が外さないと決めた結果
+REMOVED, NOT_QUEUED, DEQUEUE_FAILED, DEQUEUE_MERGED, SUPERSEDED, ENTRY_CHANGED = (
+    "removed", "not_queued", "failed", "merged", "superseded", "entry_changed",
+)  # fmt: skip
+
+
+# 外せなかった失敗の種類（`outputs.dequeue_cause`。#4795）。`transient` は通信の失敗・5xx・上限・一時的な GraphQL の誤り、
+# `permission` は 401・403 か権限の不足の GraphQL の誤り
+TRANSIENT, PERMISSION, OTHER_CAUSE = "transient", "permission", "other"
+
+
+class Dequeued(NamedTuple):
+    """キューから外した結果。`merge_sha` はマージ済みのときのマージのコミット、`entry_at` は `removed` なら実際に外れた項目の
+    追加時刻（応答に無ければ None）、`entry_changed` なら照会で読んだ今の項目の追加時刻。`cause` は `failed` のときの失敗の種類、
+    `retry_after` は失敗が上限のときの解除までの秒。"""
+
+    result: str
+    merge_sha: Optional[str] = None
+    entry_at: Optional[str] = None
+    cause: Optional[str] = None
+    retry_after: Optional[float] = None
+
+
+def entry_of(node: Any) -> Optional[str]:
+    """PR の節点か応答の `mergeQueueEntry { enqueuedAt }`（無ければ None）。"""
+    entry = node.get("mergeQueueEntry") if isinstance(node, dict) else None
+    at = entry.get("enqueuedAt") if isinstance(entry, dict) else None
+    return at if isinstance(at, str) and at else None
+
+
+def dequeue_decision(node: Any, entry_at: Optional[str]) -> Optional[Dequeued]:
+    """外す前の照会の PR の節点から、外す変更を送らずに返す結果。送るなら None。`merged` か `isInMergeQueue` を読めなければ失敗
+    （キューに残ってマージされうる PR を、キューに無いと扱わない）。`entry_at` を渡したら、今の項目の追加時刻が違えば外さない。"""
+    if not isinstance(node, dict) or not isinstance(node.get("merged"), bool) or not isinstance(node.get("isInMergeQueue"), bool):
+        return Dequeued(DEQUEUE_FAILED, cause=OTHER_CAUSE)
+    if node["merged"]:
+        return Dequeued(DEQUEUE_MERGED, merge_commit_of(node))
+    if not node["isInMergeQueue"]:
+        return Dequeued(NOT_QUEUED)
+    now = entry_of(node)
+    if entry_at is not None and now != entry_at:
+        return Dequeued(ENTRY_CHANGED, None, now)
+    return None
 
 
 def premerge_risks(body: str) -> list[str]:
@@ -243,6 +300,12 @@ class MergeExpect(NamedTuple):
     config_path: str
     config_oid: Optional[str]
     rejudge: Callable[[Optional[str]], Optional["MergeOutcome"]]
+    # 真なら設定の oid が同じでも `rejudge` を呼ぶ（`--approval` を受けた `ndf ci merge` が送る直前に回答を照らし直す。#4795）
+    always: bool = False
+    # キューへの追加の要求の直前（確かめの後）に呼ぶ。止めるなら結果を返す（追加の記録を書き、追加を 1 回に確定する。#4795）
+    before_enqueue: Optional[Callable[[], Optional["MergeOutcome"]]] = None
+    # 真なら REST のマージを送らず、キューへの追加だけを送る（提示に結び付いたマージ。#4795）
+    queue_only: bool = False
 
 
 def landed(pull: Pull, method: str, base_ref: str, repo: git.Git) -> bool:
@@ -282,6 +345,8 @@ class MergeRoute:
     how: str
     require_method: bool = False
     jump: bool = False
+    # 真なら `send` を打たず、キューへの追加だけを送る（`GitHub.merge` の `queue_only`。#4795）
+    queue_only: bool = False
 
 
 def refused_by_graphql(exc: Failure) -> bool:
@@ -297,6 +362,11 @@ def file_at(repo: dict, key: str) -> FileAt:
     return FileAt(text_of(repo.get("nameWithOwner")), text, blob["oid"] if blob is not None else None)
 
 
+def file_in(name: str, node: object) -> FileAt:
+    """リポジトリ `name` の `object(expression)` の応答 `node` を `FileAt` にする。"""
+    return file_at({"nameWithOwner": name, "object": node}, "object")
+
+
 def verified_of(repo: dict) -> Verified:
     node = repo.get("pullRequest") if isinstance(repo.get("pullRequest"), dict) else {}
     return Verified(*target_of(node), text_of(repo.get("nameWithOwner")), file_at(repo, "config"))
@@ -304,8 +374,8 @@ def verified_of(repo: dict) -> Verified:
 
 def verify(number: int, fresh: Verified, expect: MergeExpect, repo: str) -> Optional[MergeOutcome]:
     """確かめの応答 `fresh` と判定に使った値を比べる。マージ先・HEAD が違えば `TARGET_MOVED`、
-    ベースリポジトリが違えば `refused`。設定の oid だけが違えば、同じ応答の本文で判定をやり直す（設定を読み直す要求を
-    足さない）。送ってよければ None。"""
+    ベースリポジトリが違えば `refused`。設定の oid だけが違えば（`expect.always` なら同じでも）、同じ応答の本文で判定をやり直す
+    （設定を読み直す要求を足さない）。送ってよければ None。"""
     moved = TARGET_MOVED
     if fresh.base != expect.base:
         return MergeOutcome(
@@ -315,6 +385,6 @@ def verify(number: int, fresh: Verified, expect: MergeExpect, repo: str) -> Opti
         return MergeOutcome(False, moved, f"#{number} の HEAD が判定した {expect.head[:12]} から {fresh.head[:12]} へ動いた", fresh.head)
     if not same_repo(fresh.repo, repo):
         return MergeOutcome(False, "refused", f"#{number} のベースリポジトリ {fresh.repo} が {repo} と違う", fresh.head)
-    if fresh.config.oid != expect.config_oid:
+    if fresh.config.oid != expect.config_oid or expect.always:
         return expect.rejudge(fresh.config.text)
     return None

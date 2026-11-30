@@ -20,7 +20,7 @@ from ndf.contracts.worker_kinds import DELIVERY, PRODUCT_VERSION
 from ndf.core import branch_strategy, production_merge, release_record
 from ndf.progress import command, delivery_decide, model, run
 from ndf.progress.gate.targets import TargetReader
-from ndf.progress.run_view import DEPLOY_STAGE_ID, NO_RELEASE, RECORD_PR
+from ndf.progress.run_view import DEPLOY_STAGE_ID, NO_RELEASE, RECORD_PR, RELEASE_PR
 
 # PR を読む口（承認の対象の読み取りと同じ応答を使い回すときに渡す）
 ReadPull = Callable[[int], Pull]
@@ -142,7 +142,7 @@ def pull_number(value: Any) -> Optional[int]:
 
 def default_record_pr(context: Mapping[str, Any]) -> Optional[int]:
     """記録を持つ PR の既定。文脈の `release_pr`、無ければ `pr`。"""
-    released_by = pull_number(context.get("release_pr"))
+    released_by = pull_number(context.get(RELEASE_PR))
     return released_by if released_by is not None else pull_number(context.get("pr"))
 
 

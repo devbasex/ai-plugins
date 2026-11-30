@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import stat
 from pathlib import Path
 from types import SimpleNamespace
@@ -68,12 +69,25 @@ def _step(out: Path, step_id: str) -> dict:
 def test_render_implement_checks_the_acceptance_of_the_issue(tmp_path):
     """現状固定（#3879 Task 4）: 今の supervisor の呼び方（acceptance を渡さない）では、課題の受け入れ条件をすべて照らす。"""
     out = tmp_path / "impl.json"
-    assert route.main(["render", *_impl_args(out, tmp_path)]) == 0
-    assert _step(out, "acceptance")["run"] == ["ndf", "loop", "acceptance", "check", "--issue", "1"]
+    assert route.main(["render", *_impl_args(out, tmp_path, "--set", f"run={RUN}", "--set", "mode=standard")]) == 0
+    assert _step(out, "acceptance")["run"] == ["ndf", "loop", "acceptance", "check", "--issue", "1", "--run", RUN, "--mode", "standard"]
+
+
+def test_render_implement_without_a_run_issues_a_random_run(tmp_path):
+    """#4735 の決定 10: ステートマシンを使わずに組むプランは、組むたびに無作為な実行を指す値を発行してプランに持つ。"""
+    found = []
+    for name in ("a.json", "b.json"):
+        out = tmp_path / name
+        assert route.main(["render", *_impl_args(out, tmp_path)]) == 0
+        argv = _step(out, "acceptance")["run"]
+        assert argv[4:7] == ["--issue", "1", "--run"] and re.fullmatch(r"[0-9a-f]{12}", argv[7]) and len(argv) == 8
+        found.append(argv[7])
+    assert found[0] != found[1]
 
 
 # 設計書の決定 1 のコマンドの acceptance（課題 1 の条件 1・2 だけを照らす）
-_UNIT_ACCEPTANCE = ["--issue", "1", "--criteria", "1:1", "--criteria", "1:2"]
+RUN = "5d1c9e0a44b7"
+_UNIT_ACCEPTANCE = ["--issue", "1", "--criteria", "1:1", "--criteria", "1:2", "--criteria-digest", "1:3f9a0c1b7d2e", "--run", RUN]
 
 
 def test_render_implement_with_the_command_of_decision_1(tmp_path):
@@ -88,7 +102,7 @@ def test_render_implement_with_the_command_of_decision_1(tmp_path):
 def test_render_implement_takes_an_acceptance_of_several_issues_without_an_issue(tmp_path):
     """PR 3888 の指摘: acceptance を渡せば issue は要らない（単独の課題を持たない、課題を束ねた単位も組める）。"""
     out = tmp_path / "impl.json"
-    acceptance = ["--issue", "3", "--issue", "4"]
+    acceptance = ["--issue", "3", "--issue", "4", "--run", RUN]
     args = _impl_args(out, tmp_path)
     at = args.index("issue=1")
     del args[at - 1 : at + 1]
@@ -231,7 +245,10 @@ def test_launch_values_fill_the_review_from_the_remote_base_for_impl():
     given = {"branch": "u1", "base": "sprint/x", "remote": "upstream", "issue": "1"}
     got = route.launch_values(_launch_template("impl"), given)
     assert got["review"] == launch_scripts.review_launch("impl", "u1", "upstream/sprint/x")
-    assert got["acceptance"] == ["--issue", "1"]
+    assert got["acceptance"][:3] == ["--issue", "1", "--run"]
+    assert route.launch_values(_launch_template("impl"), {**given, "run": RUN, "mode": "light"})["acceptance"] == [
+        "--issue", "1", "--run", RUN, "--mode", "light",
+    ]  # fmt: skip
     without = {k: v for k, v in given.items() if k != "remote"}
     assert route.launch_values(_launch_template("impl"), without)["review"] == launch_scripts.review_launch("impl", "u1", "origin/sprint/x")
 
@@ -246,7 +263,15 @@ def test_launch_values_keep_the_base_for_other_templates_and_skip_given_values()
 
 @pytest.mark.parametrize(
     "acceptance",
-    [["--criteria", "1:2"], ["--issue"], ["--issue", "1", "--criteria"], ["--issue", "--criteria", "1:1"]],
+    [
+        ["--criteria", "1:2", "--run", RUN],
+        ["--issue", "1"],
+        ["--issue", "--run", RUN],
+        ["--issue", "1", "--criteria", "--run", RUN],
+        ["--issue", "--criteria", "1:1", "--run", RUN],
+        ["--issue", "1", "--run"],
+        ["--issue", "1", "--run", RUN, "--criteria-digest"],
+    ],
 )
 def test_check_acceptance_refuses_a_list_without_an_issue_or_a_value(acceptance):
     with pytest.raises(route.RouteError, match="acceptance"):
@@ -254,8 +279,8 @@ def test_check_acceptance_refuses_a_list_without_an_issue_or_a_value(acceptance)
 
 
 def test_check_acceptance_passes_a_list_with_an_issue_and_the_values():
-    route.check_acceptance({"acceptance": ["--issue", "1", "--criteria", "1:1", "--criteria", "1:2"]})
-    route.check_acceptance({"acceptance": ["--issue", "3", "--issue", "4"]})
+    route.check_acceptance({"acceptance": _UNIT_ACCEPTANCE})
+    route.check_acceptance({"acceptance": ["--issue", "3", "--issue", "4", "--run", RUN, "--mode", "standard"]})
     route.check_acceptance({})
 
 

@@ -16,6 +16,33 @@ PAUSED = "paused"
 DONE_STATES = (COMPLETED, CANCELLED)
 # レーンの状態の語のうち、行の状態に無いもの（after 待ち）
 WAITING_AFTER = "waiting_after"
+# フェーズへの出入りの事象（#4050）。行がフェーズに入った・候補の全部が待った（レーン）と、待ちの知らせ（計画）
+ROW_ENTERED, ROW_HELD, LANE_HELD = "row_entered", "row_held", "lane_held"
+# 行の終わりの知らせ（計画。`row_ended` と同じトランザクションで書く。#4050）
+LANE_ROW_ENDED = "lane_row_ended"
+# 待つ間に変わったファイルを conductor が読んで続けると判断した事象（#4050 の E7a）
+ROW_DRIFT_REVIEWED = "row_drift_reviewed"
+# 空いた時間にやることの一覧の事象（計画。#4050 の決定 7）と、一覧を作り直す時点になる行の終わりの知らせ（計画）
+IDLE_LISTED, IDLE_ADJUSTED, LANE_ROW_ENDED = "idle_listed", "idle_adjusted", "lane_row_ended"
+
+
+@dataclass(frozen=True)
+class IdleFold:
+    """計画の一覧の事象の畳み込み（`fold.fold_idle`）。
+
+    `listed` は最後の `idle_listed` の中身（無ければ None）と `listed_seq` はその番号、`adjusted` は課題 → 最後の調整
+    （`pin`・`exclude` と書いた番号。`clear` で消える）、`ended_seq` は最後の `lane_row_ended` の番号（無ければ 0）。
+    `touched` は課題 → 最後の `idle_adjusted` の番号（`clear` も含む。項目の世代に使う）、`idle_seq` は最後の `idle_listed`・
+    `idle_adjusted` の番号、`ended_at` は最後の `lane_row_ended` の時刻（#4050 の Task 12）。
+    """
+
+    listed: Optional[dict[str, Any]] = None
+    listed_seq: int = 0
+    adjusted: dict[int, tuple[str, int]] = field(default_factory=dict)
+    ended_seq: int = 0
+    touched: dict[int, int] = field(default_factory=dict)
+    idle_seq: int = 0
+    ended_at: Optional[datetime] = None
 
 
 @dataclass(frozen=True)
@@ -31,6 +58,8 @@ class LaneSpec:
     touches: tuple[str, ...]
     after: tuple[str, ...] = ()
     repo: Optional[str] = None
+    # 一覧から割り当てたレーンの課題（`lane_added` の `idle`。人が足したレーンは None。#4050 の Task 12）
+    idle: Optional[int] = None
     sprint_plan: Optional[str] = None
     goal: Optional[str] = None
 
@@ -61,6 +90,7 @@ class PlanView:
     lanes: dict[str, LaneSpec] = field(default_factory=dict)
     requests: dict[str, Request] = field(default_factory=dict)
     repo: Optional[str] = None
+    idle: IdleFold = field(default_factory=IdleFold)
     # 作成に渡した計画のファイルの種類と要約（created の source。#4550 の前に作った計画は None）
     source: Optional[dict[str, Any]] = None
 
@@ -78,7 +108,8 @@ class PlanView:
 
 @dataclass(frozen=True)
 class LaneRow:
-    """レーンのステートマシンの行（スプリント 1 つ）。`answered_seq`・`resumed_seq` は回答と next のマーカーの事象の番号。
+    """レーンのステートマシンの行（スプリント 1 つ）。`answered_seq`・`resumed_seq` は回答と next のマーカーの事象の番号、
+    `recovery_seq` は最後の再開の指示（`row_recovery_requested`。#4575）の事象の番号で、指示が無ければ 0。
 
     `work` と `touches` は、スプリント実行計画の作業から作った行の作業の名前と触る場所（#4550。それ以外の行は None）。
     """
@@ -91,8 +122,57 @@ class LaneRow:
     answered_seq: int = 0
     answered_at: Optional[datetime] = None
     resumed_seq: int = 0
+    # 最後の row_entered のフェーズと番号、フェーズごとの最後の row_entered の番号（#4050）
+    phase: Optional[str] = None
+    entered_seq: int = 0
+    entered: dict[str, int] = field(default_factory=dict)
+    # 確定仕様化に入ったときの登録（書く確定仕様のパス。空は重なりを見ない登録 none）
+    spec_paths: tuple[str, ...] = ()
+    # 最後の row_held の番号・時刻・中身と、待ったフェーズの並び・確定仕様化の登録
+    held_seq: int = 0
+    held_at: Optional[datetime] = None
+    held: Optional[dict[str, Any]] = None
+    held_phase: tuple[str, ...] = ()
+    held_paths: Optional[tuple[str, ...]] = None
+    # row_started の gated（フェーズの待ちを持つバージョンで始めた行。無い実行中の行は更新の前に始めた行）
+    gated: bool = False
+    # 実装のフェーズの最後の row_entered の番号（実装の開始。0 は未記録）
+    implementing_seq: int = 0
+    # 最初の実装の待ちの（ref, base_sha）。変わったファイルの基準で、後の row_held で上書きしない
+    hold_base: Optional[tuple[str, str]] = None
+    # 実装の row_entered の drift（待った行だけ。読めなければ None）・review と、row_drift_reviewed の有無
+    drift: Optional[tuple[str, ...]] = None
+    review: bool = False
+    drift_reviewed: bool = False
+    recovery_seq: int = 0
     work: Optional[str] = None
     touches: Optional[tuple[str, ...]] = None
+
+    @property
+    def implementing(self) -> bool:
+        """実装の開始（`row_entered`（`implement`））を記録した行か。"""
+        return self.implementing_seq > 0
+
+    @property
+    def design_phase(self) -> bool:
+        """設計中の行か: 未着手か、`gated` を持ちまだ実装を始めていない実行中の行（I13 のグラフで起点の末尾から辺を引く行。決定 14）。"""
+        return self.state == PENDING or (self.state == RUNNING and self.gated and not self.implementing)
+
+    @property
+    def awaiting_review(self) -> bool:
+        """実装の開始を記録し、変わったファイルの確認（`--drift-reviewed`）を待つ行か。"""
+        return self.implementing and self.review and not self.drift_reviewed
+
+    @property
+    def holding(self) -> bool:
+        """待ちが解けていない行か。最後の row_held の後に、待ったフェーズのどれにも入っていない実行中の行（#4050）。"""
+        if self.state != RUNNING or self.held_seq == 0:
+            return False
+        return all(p not in self.entered or self.entered[p] < self.held_seq for p in self.held_phase)
+
+    def holding_for(self, phase: str) -> bool:
+        """待ちが解けていない行で、最後の待ちが `phase` を含むか。"""
+        return self.holding and phase in self.held_phase
 
     @property
     def live(self) -> bool:
@@ -134,3 +214,49 @@ class RowSeed:
 
 
 Lanes = Mapping[str, list[LaneRow]]
+
+
+@dataclass(frozen=True)
+class HoldItem:
+    """フェーズに入れなかった候補の 1 つ（書く前の待ち）。`waiting` は待つ先、`paths` は確定仕様化の登録。"""
+
+    stage: str
+    phase: str
+    waiting: tuple[str, ...]
+    paths: Optional[tuple[str, ...]] = None
+    # 実装の待ちだけが持つ基のブランチ・読んだ追跡参照・そのコミット（排他の外で取得して読んだ値）
+    base: Optional[str] = None
+    ref: Optional[str] = None
+    base_sha: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class HoldResult:
+    """フェーズの境の結果（どれか 1 つを持つ）。
+
+    `enter` は入った（`row_entered` を書いたか、既に入っていた）、`held` は待つ先がある候補（書いていない）、
+    `register` は確定仕様化に入る登録（書く確定仕様のパス）が無い（書いていない）、
+    `record` は候補の全部が待つときの `row_held` の中身（`seq` を足す）、`ended` は終わった行の状態、
+    `retry` は確かめ直すと待つ先が空いた候補の工程、`review` は変わったファイルの確認待ち（`drift` を持つ）、
+    `failed` は基のブランチを取得できず待ちも開始も書かなかった理由である。`enter` の `drift` は待った行の変わったファイル
+    （待たなかった行は None）。
+    """
+
+    enter: bool = False
+    review: bool = False
+    drift: Optional[list[str]] = None
+    failed: Optional[str] = None
+    held: Optional[HoldItem] = None
+    register: bool = False
+    record: Optional[dict[str, Any]] = None
+    ended: Optional[str] = None
+    retry: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class BaseRef:
+    """基のブランチの参照: リモート名・ブランチ・追跡参照（`<remote>/<branch>`）。`origin` を決め打ちしない。"""
+
+    remote: str
+    branch: str
+    ref: str

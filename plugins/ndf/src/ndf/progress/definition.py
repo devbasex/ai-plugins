@@ -19,6 +19,9 @@
 
 from __future__ import annotations
 
+import dataclasses
+import functools
+import graphlib
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -27,7 +30,7 @@ from typing import Any, NamedTuple, Optional
 from jsonschema import Draft202012Validator
 
 from ndf import contracts, identity
-from ndf.contracts import result
+from ndf.contracts import internal, result
 from ndf.contracts.worker_kinds import DELIVERY, PRODUCT_VERSION
 from ndf.progress import model, stages
 
@@ -36,7 +39,9 @@ NDF_SCHEMA = model.NDF_SCHEMA
 CONTEXT = model.CONTEXT
 X_SOURCE = "x-source"
 MODES_DIR = "workflow/modes"
-STAGES_DIR = "workflow/stages"
+STAGES_DIR = internal.STAGES_DIR
+# 7 つのフェーズの表（#4050）
+PHASES = "workflow/phases.json"
 # 規約の束へ入れるスキーマの保存先（contracts からのパス）
 SCHEMA_DIRS = ("workflow", contracts.SCHEMAS)
 # 入出力の規約の参照の接頭辞（この後ろが contracts からのパス）
@@ -82,10 +87,20 @@ def _schema_files() -> list[str]:
 
 
 @contracts.cached_reader
+def _schema_defs() -> Mapping[str, Any]:
+    """規約のファイルの束（絶対の `$id` を付けたもの）。1 プロセスに 1 回だけ読み、参照ごとの検証器が共有する（書き換えない）。"""
+    return {rel: {**contracts.load_schema(rel), "$id": URI_ROOT + rel} for rel in _schema_files()}
+
+
+@contracts.cached_reader
 def _io_validator(ref: str) -> Draft202012Validator:
-    """規約のファイルを束にし、絶対の `$id` を付けて、`ref` を引く検証器を作る。"""
-    defs = {rel: {**contracts.load_json(rel), "$id": URI_ROOT + rel} for rel in _schema_files()}
-    bundle = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": URI_ROOT + "bundle.json", "$defs": defs, "$ref": ref}
+    """規約のファイルの束から、`ref` を引く検証器を作る。束は `_schema_defs` を共有し、参照ごとに読み直さない。"""
+    bundle = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": URI_ROOT + "bundle.json",
+        "$defs": _schema_defs(),
+        "$ref": ref,
+    }
     return Draft202012Validator(bundle)
 
 
@@ -95,12 +110,12 @@ def _errors(validator: Draft202012Validator, instance: Any) -> list[str]:
 
 
 def ref_target(ref: str) -> Any:
-    """規約の参照が指す値。指す先が無ければ None。"""
+    """規約の参照が指す値。指す先が無ければ None。ファイルは検証器の束（`_schema_defs`）と同じ `contracts.load_schema` の読み込みを使う。"""
     if not ref.startswith(URI_ROOT):
         return None
     rel, _, pointer = ref[len(URI_ROOT) :].partition("#")
     try:
-        node: Any = contracts.load_json(rel)
+        node: Any = contracts.load_schema(rel)
     except contracts.ContractError:  # noqa: NDF401 ファイル: 読めない規約のファイルは指す先が無いとして返す
         return None
     for part in (p.replace("~1", "/").replace("~0", "~") for p in pointer.split("/") if p):
@@ -207,19 +222,21 @@ def generated_outputs(stage_id: str) -> tuple[str, ...]:
 
 
 def check_stage_output(
-    stage: stages.StageDef, obj: Any, *, handwritten: bool = False, no_release: bool = False
+    stage: stages.StageDef, obj: Any, ref: Optional[str] = None, *, handwritten: bool = False, no_release: bool = False
 ) -> tuple[list[str], list[tuple[str, Optional[str]]]]:
     """工程の出力を確かめ、誤りと、欠けた文脈のキーと取り場所の組（工程の定義の `outputs` の順）を返す。
 
+    `ref` を渡すと、工程の出力の規約の代わりにそれで照らす（共通の項目を先に照らした要求の工程が、`outputs` だけを照らす）。
     `optional_outputs` のキーは、無くても欠けにしない。手で書いた出力（`handwritten`）には、NDF が作るキー
     （`generated_outputs`）を求めない。リリースしないで終える出力（`no_release`）には、出したバージョンと届け先と MVV 判定を
     求めず、前の 2 つがあれば誤りにする。"""
+    found = ref if ref is not None and stage.output_ref is not None else stage.output_ref
     skipped = (*stage.optional_outputs, *(generated_outputs(stage.id) if handwritten else ()))
     unreleased = (PRODUCT_VERSION, DELIVERY) if no_release else ()
     if no_release:
         skipped = (*skipped, *unreleased, model.MVV_KEY)
     keys = tuple(k for k in stage.outputs if k not in skipped)
-    errs, missing = _validate_stage(stage, obj, stage.output_ref, keys, "outputs", "出力")
+    errs, missing = _validate_stage(stage, obj, found, keys, "outputs", "出力")
     written = obj.get("outputs") if isinstance(obj, dict) else None
     errs += [f"リリースしないで終える出力に {k} は書けない" for k in unreleased if isinstance(written, dict) and k in written]
     return errs, missing
@@ -275,7 +292,7 @@ def _tasks(doc: Mapping[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
 
 
 def _ndf_meta(node: Mapping[str, Any]) -> Any:
-    return dig(node, "metadata", NAMESPACE)
+    return dig(node, *internal.NDF_META)
 
 
 def _context_properties() -> Mapping[str, Any]:
@@ -429,6 +446,38 @@ def _mode_keys(stage_id: str, meta: Mapping[str, Any], ran: set[str]) -> dict[st
     return held
 
 
+def phases_from(doc: Mapping[str, Any]) -> dict[str, stages.PhaseDef]:
+    """フェーズの表の文書を行にする。`requires` が表に無い `id` を指すか輪を作れば `WorkflowDefError`。"""
+    rows = {
+        p["id"]: stages.PhaseDef(p["id"], p["name"], p["exclusion"], tuple(p["requires"]), p["context"], p["carrier"])
+        for p in doc["phases"]
+    }
+    errs = [f"フェーズ {k} の requires が表に無いフェーズ {r} を指す" for k, p in rows.items() for r in p.requires if r not in rows]
+    if not errs:
+        try:
+            graphlib.TopologicalSorter({k: p.requires for k, p in rows.items()}).prepare()
+        except graphlib.CycleError as exc:
+            errs.append(f"フェーズの requires が輪を作る: {' → '.join(exc.args[1])}")
+    if errs:
+        raise WorkflowDefError(errs)
+    return rows
+
+
+def load_phases() -> dict[str, stages.PhaseDef]:
+    """フェーズの表（`workflow/phases.json`）を読み、`requires` の先と輪を確かめて返す。"""
+    return phases_from(contracts.load_json(PHASES))
+
+
+def implementation_phase() -> str:
+    """レーンの after を満たすまで入らないフェーズ（実装）の id。実装の待ちと I13 の辺の切り替えはこのフェーズで読む（#4050）。"""
+    return next(p.id for p in load_phases().values() if p.exclusion == stages.AFTER_TOUCHES)
+
+
+def _phase_errors(defs: Iterable[stages.StageDef], phases: Mapping[str, stages.PhaseDef]) -> list[str]:
+    """フェーズの表に無い `phase` を持つ工程（I16。新しいスナップショットを作るときだけ確かめる）。"""
+    return [f"工程 {s.name} の phase {s.phase} がフェーズの表に無い" for s in defs if s.phase is not None and s.phase not in phases]
+
+
 def _stage_def(doc: Mapping[str, Any], mode: str) -> stages.StageDef:
     meta = _ndf_meta(doc)
     name = meta["stage"]
@@ -436,7 +485,7 @@ def _stage_def(doc: Mapping[str, Any], mode: str) -> stages.StageDef:
     return stages.StageDef(
         id=doc["document"]["name"],
         name=name,
-        phase=meta["phase"],
+        phase=meta.get("phase"),
         steps=steps,
         when=tuple(meta["when"]) if "when" in meta else (),
         per_issue=bool(meta.get("per_issue")),
@@ -491,8 +540,10 @@ def build(mode_doc: Mapping[str, Any], stage_docs: Mapping[str, Any]) -> stages.
     if errs:
         raise WorkflowDefError(errs)
     defs = tuple(_stage_def(stage_docs[ref], mode) for _, ref in called)
+    phases = load_phases()
     errs = (
-        stages.check_unique_stage_names(defs)
+        _phase_errors(defs, phases)
+        + stages.check_unique_stage_names(defs)
         + stages.check_gate_conditions(defs)
         + stages.check_order([st for s in defs for st in s.steps])
     )
@@ -500,7 +551,7 @@ def build(mode_doc: Mapping[str, Any], stage_docs: Mapping[str, Any]) -> stages.
         raise WorkflowDefError(errs)
     doc = mode_doc["document"]
     digest = _digest(mode_doc, [stage_docs[ref] for _, ref in called])
-    return stages.Snapshot(doc["name"], doc["version"], digest, _ndf_meta(mode_doc)["height"], defs)
+    return stages.Snapshot(doc["name"], doc["version"], digest, _ndf_meta(mode_doc)["height"], defs, phases)
 
 
 def modes() -> list[str]:
@@ -519,6 +570,29 @@ def load_definition(mode: str) -> stages.Snapshot:
     return build(contracts.load_json(f"{MODES_DIR}/{mode}.json"), _stage_docs())
 
 
+@functools.cache
+def _current_optional_inputs(mode: str, load: Callable[[str], stages.Snapshot]) -> dict[str, tuple[str, ...]]:
+    """モード `mode` の今の定義（`load` で読む）の、工程ごとの任意の入力（工程の名前 → キー）。モードの定義が無ければ空。
+
+    `load` をキーに含めるので、定義の読み方を差し替えたときに、前の読み方で覚えた値を返さない。"""
+    if mode not in modes():
+        return {}
+    return {s.name: s.optional_inputs for s in load(mode).stages}
+
+
+def with_current_optional_inputs(snap: stages.Snapshot) -> stages.Snapshot:
+    """保存した定義の工程に、同じモードの今の定義が後から足した任意の入力を補う（#4972）。
+
+    工程の入力は保存した定義のキーだけを文脈から取るので、更新の後に足した任意の入力（工程「実装」の `run` など）は、
+    更新より前に作ったステートマシンに届かない。任意の入力は文脈に無ければ読まないので、補っても振る舞いは変わらない。"""
+    current = _current_optional_inputs(snap.mode, load_definition)
+    rows = []
+    for s in snap.stages:
+        added = tuple(k for k in (current[s.name] if s.name in current else ()) if k not in s.optional_inputs)
+        rows.append(dataclasses.replace(s, optional_inputs=(*s.optional_inputs, *added)) if added else s)
+    return dataclasses.replace(snap, stages=tuple(rows))
+
+
 def stage_io(name: str) -> stages.StageDef:
     """工程の文書 `name`（`stages/<name>.json`）の入力の規則だけを持つ定義（ステップを持たない）。
 
@@ -529,7 +603,7 @@ def stage_io(name: str) -> stages.StageDef:
     return stages.StageDef(
         id=doc["document"]["name"],
         name=meta["stage"],
-        phase=meta["phase"],
+        phase=meta.get("phase"),
         steps=(),
         inputs=tuple(meta["inputs"]) if "inputs" in meta else (),
         optional_inputs=tuple(meta["optional_inputs"]) if "optional_inputs" in meta else (),

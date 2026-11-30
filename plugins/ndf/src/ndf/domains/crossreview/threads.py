@@ -123,7 +123,7 @@ class Reader(Protocol):
     def author_access(self) -> tuple[bool, Optional[str]]: ...
 
 
-def _repo_name(pull: Mapping[str, Any], side: str) -> Optional[str]:
+def _side_repo(pull: Mapping[str, Any], side: str) -> Optional[str]:
     """PR の応答の `head`・`base` のリポジトリの `<所有者>/<名前>`（無ければ None）。"""
     ref = pull.get(side)
     repo = ref.get("repo") if isinstance(ref, dict) else None
@@ -552,7 +552,7 @@ class GitHubPort:
         ラウンドテストが PR のコードを手元で実行してよいかを決める（`round_tests.may_run_locally`。#4850 の決定 5）。読めなければ例外。"""
         raw = self.hub.rest("GET", f"/repos/{self.hub.repo}/pulls/{self.pr}")
         # 消したフォークの PR は head の repo が null になる。名前を読めなければフォークとみなす（実行しない側）
-        head, base = _repo_name(raw, "head"), _repo_name(raw, "base")
+        head, base = _side_repo(raw, "head"), _side_repo(raw, "base")
         user = raw.get("user")
         login = user.get("login") if isinstance(user, dict) else None
         return head is None or head != base, self.hub.permission(login) if isinstance(login, str) and login else None

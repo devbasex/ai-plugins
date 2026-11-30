@@ -1,0 +1,7 @@
+{
+  "summary": "最後の行が終わった後に一覧の作り直しが済まないまま、耐久ワークフローが知らせ relist_pending を出すまでの秒（回答の後の next を止まりとみなす parallel-run.answer-next と同じ長さ）",
+  "seconds": 600,
+  "read_by": [
+    "ndf.progress.plan.idle"
+  ]
+}

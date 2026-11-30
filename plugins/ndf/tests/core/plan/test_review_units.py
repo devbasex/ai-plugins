@@ -227,19 +227,69 @@ def test_lineup_rejects_units_that_share_the_issue_and_the_name() -> None:
     assert "A" in "\n".join(caught.value.reasons)
 
 
+RUN = "5d1c9e0a44b7"
+
+
 @pytest.mark.parametrize(
     ("unit", "args"),
     [
         (
-            units.Unit("A", 7, "p", (1,), ((8, 2), (7, 1)), False),
-            ["--issue", "7", "--issue", "8", "--criteria", "8:2", "--criteria", "7:1"],
+            units.Unit("A", 7, "p", (1,), ((8, 2), (7, 1)), False, digests=((7, "a" * 12), (8, "b" * 12))),
+            ["--issue", "7", "--issue", "8", "--criteria", "8:2", "--criteria", "7:1"]
+            + ["--criteria-digest", f"7:{'a' * 12}", "--criteria-digest", f"8:{'b' * 12}", "--run", RUN, "--mode", "standard"],
         ),
-        (units.Unit("A", 7, "p", (1,), (), False), ["--issue", "7", "--no-criteria"]),
-        (units.Unit("issue-9", 9, "", (), (), True), ["--issue", "9"]),
+        (units.Unit("A", 7, "p", (1,), (), False), ["--issue", "7", "--no-criteria", "--run", RUN, "--mode", "standard"]),
+        (units.Unit("issue-9", 9, "", (), (), True), ["--issue", "9", "--run", RUN, "--mode", "standard"]),
     ],
 )
 def test_acceptance_args_follow_the_unit(unit: units.Unit, args: list[str]) -> None:
-    assert units.acceptance_args(unit) == args
+    assert units.acceptance_args(unit, RUN, "standard") == args
+
+
+def test_acceptance_args_without_a_mode_leave_the_mode_out() -> None:
+    assert units.acceptance_args(units.Unit("issue-9", 9, "", (), (), True), RUN) == ["--issue", "9", "--run", RUN]
+
+
+# --- 条件一覧のハッシュ値と単位の外の条件（#4735 の決定 10） ---
+
+DIGEST = "3f9a0c1b7d2e"
+
+
+def _stamped(table: str, *extra: str, digest: str | None = DIGEST) -> units.PlanDoc:
+    text = _text(table) + "".join(f"\n{line}\n" for line in extra)
+    return _plan(units.stamped(text, {7: digest}) if digest is not None else text)
+
+
+def test_lineup_with_digests_gives_the_units_the_digest_of_their_issues() -> None:
+    plan = _stamped(_table(HEAD, "| A | Task 1 | 1 |", "| B | Task 2 | 2 |"))
+    found = units.lineup([plan], {7: 2}, [7], {7: DIGEST})
+    assert [u.digests for u in found] == [((7, DIGEST),), ((7, DIGEST),)]
+    # legacy-refactor（digests を渡さない）は今のまま
+    assert [u.digests for u in units.lineup([plan], {7: 2}, [7])] == [(), ()]
+
+
+@pytest.mark.parametrize(("digest", "part"), [(None, "無い"), ("0" * 12, "今の値と違う")])
+def test_lineup_with_digests_stops_on_a_missing_or_stale_digest_line(digest: str | None, part: str) -> None:
+    plan = _stamped(_table(HEAD, "| A | Task 1〜2 | 1〜2 |"), digest=digest)
+    with pytest.raises(units.UnitsUnreadable) as caught:
+        units.lineup([plan], {7: 2}, [7], {7: DIGEST})
+    assert part in caught.value.reasons[0] and DIGEST in caught.value.reasons[0] and "stamp --plan" in caught.value.reasons[0]
+
+
+def test_lineup_with_digests_stops_on_a_criterion_no_unit_takes() -> None:
+    plan = _stamped(_table(HEAD, "| A | Task 1〜2 | 1 |"))
+    with pytest.raises(units.UnitsUnreadable) as caught:
+        units.lineup([plan], {7: 3}, [7], {7: DIGEST})
+    assert caught.value.reasons == ("どの単位にも「単位の外」の行にも無い受け入れ条件: #7:2・#7:3",)
+    outside = _stamped(
+        _table(HEAD, "| A | Task 1〜2 | 1 |"), "単位の外: #7:2（リリース後、conductor）", "単位の外: #7:3（マージ前、conductor）"
+    )
+    assert [u.name for u in units.lineup([outside], {7: 3}, [7], {7: DIGEST})] == ["A"]
+
+
+def test_outside_units_reads_the_lines_outside_code_blocks() -> None:
+    text = "単位の外: #7:2（リリース後、conductor）\n```text\n単位の外: #7:3（マージ前、conductor）\n```\n単位の外: #7:4（未定、x）\n"
+    assert units.outside_units(text) == ((7, 2, "リリース後", "conductor"),)
 
 
 def test_the_example_of_the_implementation_plan_skill_is_readable_once_rendered() -> None:
@@ -249,3 +299,54 @@ def test_the_example_of_the_implementation_plan_skill_is_readable_once_rendered(
     view = ud.View("issues/issue-7-plan.units.json", "本体", 1, 1, (), (7,), ("T1", "T2"), ("7:1", "7:2"), 300, None, ())
     (unit,) = units.lineup([_plan(uf.render_tables(template, [view]))], {7: 2}, [7])
     assert (unit.name, unit.tasks, unit.criteria) == ("本体", (1, 2), ((7, 1), (7, 2)))
+
+
+def test_cited_criteria_reads_the_cells_without_the_sprint_and_the_counts() -> None:
+    table = _table(HEAD, "| 甲 | Task 1 | 1・8:2〜3 |", "| 乙 | Task 2 | 無し |", "| 丙 | Task 2 | 99 |")
+    spans = units.cited_criteria(_plan(_text(table)))
+    assert spans == ((7, range(1, 2)), (8, range(2, 4)), (7, range(99, 100)))
+    assert units.expand_spans(spans) == ((7, 1), (8, 2), (8, 3), (7, 99))
+
+
+def test_cited_criteria_keeps_a_huge_range_unexpanded() -> None:
+    table = _table(HEAD, "| 甲 | Task 1 | 1〜999999999999 |")
+    assert units.cited_criteria(_plan(_text(table))) == ((7, range(1, 1000000000000)),)
+
+
+def test_cited_criteria_stops_on_a_cell_of_the_wrong_shape() -> None:
+    with pytest.raises(units.UnitsUnreadable) as caught:
+        units.cited_criteria(_plan(_text(_table(HEAD, "| 甲 | Task 1 | 条件 1 |"))))
+    assert "1 行目" in caught.value.reasons[0]
+
+
+def test_stamped_puts_the_digest_lines_before_the_first_section_and_reads_them_back() -> None:
+    text = _text(_table(HEAD, "| 甲 | Task 1・2 | 1 |"))
+    got = units.stamped(text, {8: "b" * 12, 7: "a" * 12})
+    assert got.startswith(
+        "# 7: 計画\n\n受け入れ条件のハッシュ値: #7=aaaaaaaaaaaa\n受け入れ条件のハッシュ値: #8=bbbbbbbbbbbb\n\n## タスク分解\n"
+    )
+    assert got.replace("受け入れ条件のハッシュ値: #7=aaaaaaaaaaaa\n受け入れ条件のハッシュ値: #8=bbbbbbbbbbbb\n\n", "") == text
+    assert units.criteria_versions(got) == {7: "a" * 12, 8: "b" * 12}
+
+
+def test_stamped_replaces_the_lines_in_place_and_keeps_the_rest() -> None:
+    text = "# 題\n\n受け入れ条件のハッシュ値: #7=aaaaaaaaaaaa\n前書き\n受け入れ条件のハッシュ値: #9=cccccccccccc\n\n## レビューの単位\n"
+    got = units.stamped(text, {7: "d" * 12})
+    assert got == "# 題\n\n受け入れ条件のハッシュ値: #7=dddddddddddd\n前書き\n\n## レビューの単位\n"
+    assert units.stamped(got, {7: "d" * 12}) == got
+
+
+def test_criteria_versions_skip_the_lines_in_a_code_block() -> None:
+    assert units.criteria_versions("```\n受け入れ条件のハッシュ値: #7=aaaaaaaaaaaa\n```\n") == {}
+
+
+def test_the_digest_lines_are_read_and_written_only_before_the_first_section() -> None:
+    example = "<pre>\n受け入れ条件のハッシュ値: #7=aaaaaaaaaaaa\n</pre>"
+    text = f"# 7: 計画\n\n{example}\n\n## 説明\n\n受け入れ条件のハッシュ値: #7=bbbbbbbbbbbb\n"
+    assert units.criteria_versions(text) == {}
+    got = units.stamped(text, {7: "c" * 12})
+    assert (
+        got
+        == f"# 7: 計画\n\n{example}\n\n受け入れ条件のハッシュ値: #7=cccccccccccc\n\n## 説明\n\n受け入れ条件のハッシュ値: #7=bbbbbbbbbbbb\n"
+    )
+    assert units.criteria_versions(got) == {7: "c" * 12}

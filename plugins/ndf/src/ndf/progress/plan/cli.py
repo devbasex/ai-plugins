@@ -6,9 +6,11 @@ ndf lanes init <計画のファイル> [<スプリント実行計画のファイ
                                                  単独のスプリント実行計画（レーン 1 つの計画にする。続けて渡さない）
 ndf lanes start <計画のファイル> [<スプリント実行計画のファイル>...]
                                                  init と同じに作り（作ってあれば、渡したファイルが作成のときと同じかを確かめて読み）、
-                                                 計画を始めて耐久ワークフローを切り離して起動する
-ndf lanes start --resume <計画>                   ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する
-ndf lanes run <計画>                             計画を進める耐久ワークフローを前で流す（start が切り離して打つ）
+                                                 計画を始めて耐久ワークフローを切り離して起動する。実行中か区切りで止めた計画なら、
+                                                 実行中の作業へ再開の指示を書く（実行中の計画では、耐久ワークフローが動いていないときだけ起動する）
+ndf lanes start --resume <計画>                   ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する（再開の指示は上と同じ）
+ndf lanes run <計画> [--instructed]              計画を進める耐久ワークフローを前で流す。実行のキーのロックを取った後に実行中の作業へ
+                                                 再開の指示を書く（start が切り離して打つ --instructed は書かない）
 ndf lanes wait <計画> [--after <番号>]           計画の知らせ（リクエスト・終わり・止まり）を、渡した番号より後からすべて待って返す
 ndf lanes status <計画>                          計画とレーンのステートマシンから計画の状態を出す
 ndf lanes lane add <計画> <lane.json> [<スプリント実行計画のファイル>] [--replace <レーン>/<行>] [--request <リクエスト>]
@@ -24,6 +26,9 @@ ndf lanes release <計画> <リクエスト>... --result released|rejected --rea
                                                  まとめたリリースの回答を記録し、まとめたリクエストを閉じる。released なら、打った
                                                  作業ディレクトリ（リリースしたリポジトリ）の設定から届け先と保存先の種類も記録する
 ndf lanes answered <スプリントのステートマシンの ID> --answer <回答>
+ndf lanes idle refresh <計画> [--milestone <番号>]...   空いた時間にやることの一覧を作り直す（計画に変化が無ければ前の一覧を使う）
+ndf lanes idle set <計画> (--pin|--exclude|--clear) <課題> --reason <理由>   一覧の課題を先頭へ出す・外す・調整を消す
+ndf lanes idle show <計画>                       今の一覧とマシン全体の空きを出す（GitHub を読まない）
 ndf lanes row add|move|cancel|carry|start|end|resumed ...   （レーンの conductor が打つ。レーンのステートマシン）
 
 書き手はステップごとに 1 つに寄る。計画のステートマシンのサブコマンドの書き手はオーガナイザー（作成・レーンをまたぐ変更・中止・リクエストを閉じる・
@@ -37,8 +42,9 @@ import argparse
 import functools
 import json
 import logging
+import os
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -46,7 +52,8 @@ from typing import Any
 import sqlalchemy as sa
 
 from ndf import contracts, identity
-from ndf.adapters.git import GitError
+from ndf.adapters import github, launch_records
+from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, limits, result
 from ndf.core import durable
 from ndf.progress import command, lane, model, store
@@ -80,11 +87,16 @@ from ndf.progress.plan import (
     stop_plan,
 )
 from ndf.progress.command import FactUnknown
-from ndf.progress.plan import run, wait
+from ndf.progress.plan import idle, run, wait
 
 log = logging.getLogger(__name__)
 
 Command = Callable[[argparse.Namespace, sa.Connection, str], dict[str, Any]]
+
+# `start` が再開の指示を書く前の状態（実行中・区切り停止）。中止した計画は `start` が断る
+RECOVERED_STATES = (lane.RUNNING, lane.PAUSED)
+# `start` が切り離して起動する `run` の引数（指示は `start` が書いてある）
+INSTRUCTED = "--instructed"
 
 
 def _ok(summary: str, **metrics: Any) -> dict[str, Any]:
@@ -128,11 +140,19 @@ def _check_start(a: argparse.Namespace, cwd: Path) -> None:
 
 
 def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
+    """計画を作る（`init`・`start`）。`start` は作ってあれば始め、実行中か区切りで止めた計画なら同じトランザクションで
+    再開の指示を書く（#4575 の決定 1）。前の状態（作ったときは None）を `a.prior` に置き、後処理（`_detach_run`）が読む。"""
+    a.prior = None
     if a.resume is not None:
-        pid = resume_plan(conn, repo, a.resume)
+        pid, a.prior = resume_plan(conn, repo, a.resume)
     else:
         inputs = read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
-        pid = start_from(conn, repo, inputs) if a.action == "start" else _init(conn, repo, inputs)
+        if a.action == "start":
+            pid, a.prior = start_from(conn, repo, inputs)
+        else:
+            pid = _init(conn, repo, inputs)
+    if a.prior in RECOVERED_STATES:
+        lane.request_recovery(conn, pid, "organizer")
     view, _ = lane.read_plan(conn, pid)
     summary = f"計画 {view.name} のステートマシンを作った（{model.label(view.state)}・レーン {len(view.lanes)}）"
     return _ok(summary, plan_id=pid, plan=view.name, state=view.state)
@@ -309,6 +329,65 @@ def _row_resumed(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
     return _ok(f"スプリント {a.sprint_id} の回答の後の next を記録した", seq=seq)
 
 
+def caller_actor(environ: Mapping[str, str]) -> str:
+    """CLI を打った書き手（#4050 の決定 23）。オーガナイザーでないものを先に見て決め、`organizer` に決め打ちしない。
+
+    (1) 中継の子（`NDF_RELAY_PLAN`）は conductor (2) 耐久ワークフローの起動経路（`NDF_LANES_RUN`）は workflow
+    (3) NDF が起動した AI の子・人のいない実行・外のオーガナイザーのレーン（`launch_records.unattended`）は conductor (4) ほかは organizer。
+    """
+    if environ.get(identity.env_name("relay-plan")):
+        return "conductor"
+    if environ.get(identity.env_name("lanes-run")):
+        return model.WORKFLOW_ACTOR
+    if launch_records.unattended(environ):
+        return "conductor"
+    return "organizer"
+
+
+def _idle_refresh(a: argparse.Namespace, where: run.Where, pid: str, st: store.Store) -> dict[str, Any]:
+    actor = caller_actor(os.environ)
+    model.check_writer("plan", "idle_listed", actor)
+
+    def source_of() -> idle.Source:
+        # 作り直すときだけ組む。使い回すときに git と gh を起動しない（#4088 の決定 24・I20）
+        git = Git(where.cwd)
+        base = lane.base_ref_of(where.cwd)
+        return idle.Source(github.GitHub(git.remote_repo(base.remote), github.client()), git, base)
+
+    return idle.relist(st, pid, source_of, a.milestone, actor, lambda: datetime.now(UTC))
+
+
+def _idle_set(a: argparse.Namespace, _where: run.Where, pid: str, st: store.Store) -> dict[str, Any]:
+    how, issue = next((h, getattr(a, h)) for h in idle.HOWS if getattr(a, h) is not None)
+    with store.transaction(st) as conn:
+        idle.adjust(conn, pid, issue, how, a.reason, caller_actor(os.environ))
+    return _ok(f"計画 {a.plan} の一覧の課題 #{issue} を {how} にした", issue=issue, how=how)
+
+
+def _idle_show(a: argparse.Namespace, where: run.Where, pid: str, st: store.Store) -> dict[str, Any]:
+    with store.transaction(st) as conn:
+        view, rows = lane.read_view(conn, pid)
+    return idle.show_of(pid, view, rows, run.probes(where.repo, a.plan).wrappers())
+
+
+_IDLE: dict[str, Callable[[argparse.Namespace, run.Where, str, store.Store], dict[str, Any]]] = {
+    "refresh": _idle_refresh,
+    "set": _idle_set,
+    "show": _idle_show,
+}
+
+
+def _cmd_idle(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
+    """空いた時間にやることの一覧（`refresh`・`set`・`show`）。書き手は `caller_actor` が決め、事象の `actors` が断る。"""
+    with store.open_store(where.url, where.root) as st:
+        with store.transaction(st) as conn:
+            pid = _pid(conn, where.repo, a.plan)
+        out = _IDLE[a.idle_action](a, where, pid, st)
+        if st.warnings:
+            out.setdefault("warnings", []).extend(st.warnings)
+    return out
+
+
 COMMANDS: dict[str, Command] = {
     "init": _cmd_create,
     "start": _cmd_create,
@@ -388,6 +467,20 @@ def _row_parser(sub: Any) -> None:
     resumed.set_defaults(row_handler=_row_resumed, row_by_plan=False)
 
 
+def _idle_parser(sub: Any) -> None:
+    idle_sub = sub.add_parser("idle", help="空いた時間にやることの一覧（オーガナイザー）").add_subparsers(dest="idle_action", required=True)
+    rf = idle_sub.add_parser("refresh")
+    rf.add_argument("plan")
+    rf.add_argument("--milestone", type=int, action="append", default=[], help="足して読むマイルストーンの番号")
+    st = idle_sub.add_parser("set")
+    st.add_argument("plan")
+    how = st.add_mutually_exclusive_group(required=True)
+    for name in idle.HOWS:
+        how.add_argument(f"--{name}", type=int, help="課題の番号")
+    st.add_argument("--reason", required=True)
+    idle_sub.add_parser("show").add_argument("plan")
+
+
 # `ndf lanes init`・`start` の計画のファイルの引数の説明（引数のスキーマと commands.md の生成元）
 _PLAN_FILE_HELP = "並列開発計画か、単独のスプリント実行計画のファイル"
 _SPRINT_PLAN_FILES_HELP = (
@@ -414,20 +507,8 @@ def _start_args(begin: argparse.ArgumentParser) -> None:
     resume.ndf_one_of = either
 
 
-def parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog=f"ndf {TOOL}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = ap.add_subparsers(dest="action", required=True)
-    init = sub.add_parser("init")
-    init.add_argument("plan_file", help=_PLAN_FILE_HELP)
-    init.add_argument("sprint_plan_files", nargs="*", help=_SPRINT_PLAN_FILES_HELP)
-    init.set_defaults(resume=None)
-    _start_args(sub.add_parser("start"))
-    sub.add_parser("status").add_argument("plan")
-    sub.add_parser("run").add_argument("plan")
-    wt = sub.add_parser("wait")
-    wt.add_argument("plan")
-    wt.add_argument("--after", type=int, default=0, help="計画のステートマシンの事象の番号（前の wait の next が渡す）")
-    wt.add_argument("--known-stalls", nargs="*", default=[], help="知らせ済みの止まり（<レーン>/<行>）")
+def _lane_add_parser(sub: Any) -> None:
+    """`lane add` の引数。"""
     add = sub.add_parser("lane").add_subparsers(dest="lane_action", required=True).add_parser("add")
     add.add_argument("plan")
     add.add_argument("lane_file")
@@ -439,6 +520,29 @@ def parser() -> argparse.ArgumentParser:
         help="作業から作った未着手の行を中止し、足すレーンへ移す（足すレーンは作業 1 つのスプリント実行計画を参照する）",
     )
     add.add_argument("--request")
+
+
+def _lanes_run_args(rn: argparse.ArgumentParser) -> None:
+    """`run` の引数。`--instructed` は `start` が再開の指示を書いてから切り離して打つときに付ける（#4575）。"""
+    rn.add_argument("plan")
+    rn.add_argument(INSTRUCTED, action="store_true", help="再開の指示を書かない（start が書いてから切り離して打つ）")
+
+
+def parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog=f"ndf {TOOL}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="action", required=True)
+    init = sub.add_parser("init")
+    init.add_argument("plan_file", help=_PLAN_FILE_HELP)
+    init.add_argument("sprint_plan_files", nargs="*", help=_SPRINT_PLAN_FILES_HELP)
+    init.set_defaults(resume=None)
+    _start_args(sub.add_parser("start"))
+    sub.add_parser("status").add_argument("plan")
+    _lanes_run_args(sub.add_parser("run"))
+    wt = sub.add_parser("wait")
+    wt.add_argument("plan")
+    wt.add_argument("--after", type=int, default=0, help="計画のステートマシンの事象の番号（前の wait の next が渡す）")
+    wt.add_argument("--known-stalls", nargs="*", default=[], help="知らせ済みの止まり（<レーン>/<行>）")
+    _lane_add_parser(sub)
     st = sub.add_parser("set")
     st.add_argument("plan")
     st.add_argument("lane")
@@ -469,6 +573,7 @@ def parser() -> argparse.ArgumentParser:
     rel.add_argument("--reason", required=True)
     rel.add_argument("--version")
     rel.add_argument("--release")
+    _idle_parser(sub)
     ans = sub.add_parser("answered")
     ans.add_argument("sprint_id")
     ans.add_argument("--answer", required=True)
@@ -488,13 +593,27 @@ def _where(cwd: Path, repo: str | None = None) -> run.Where:
         return run.Where(root=root, url=url, repo=command.repo_id(cwd, st.root), cwd=cwd)
 
 
-def _detach_run(out: dict[str, Any], cwd: Path) -> None:
-    """計画を始めた後に、計画を進める耐久ワークフローを切り離して起動し、pid を結果へ載せる。"""
-    out["metrics"]["run_pid"] = run.detach(out["metrics"]["plan"], cwd)
+def _detach_run(a: argparse.Namespace, out: dict[str, Any], where: run.Where) -> None:
+    """計画を始めた後に、計画を進める耐久ワークフローを切り離して起動し、pid を結果へ載せる。
+
+    前の状態が実行中なら、実行のキーのロックを待たずに 1 回だけ試す。取れれば（`run` が動いていない）放してから
+    `--instructed` で起動し、取れなければ起動せずに pid を null にする（同じ計画の `run` を 2 本にしない）。区切りで
+    止めた計画は試さずに `--instructed` で起動する。指示は `start` が書いてある。作った・未着手の計画は今と同じ。
+    """
+    plan = out["metrics"]["plan"]
+    if a.prior == lane.RUNNING:
+        durable.prepare_store(where.root)
+        with durable.run_lock(where.root, run.run_key(plan), wait=False) as held:
+            idle = held is not None
+        out["metrics"]["run_pid"] = run.detach(plan, where.cwd, [INSTRUCTED]) if idle else None
+    elif a.prior == lane.PAUSED:
+        out["metrics"]["run_pid"] = run.detach(plan, where.cwd, [INSTRUCTED])
+    else:
+        out["metrics"]["run_pid"] = run.detach(plan, where.cwd)
 
 
 # トランザクションと保存先を閉じた後に打つ、サブコマンドごとの後処理
-_AFTER: dict[str, Callable[[dict[str, Any], Path], None]] = {"start": _detach_run}
+_AFTER: dict[str, Callable[[argparse.Namespace, dict[str, Any], run.Where], None]] = {"start": _detach_run}
 # トランザクションを開く前に打つ、サブコマンドごとの前処理（設定のファイルを DB のトランザクションの外で読む）
 _BEFORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {"release": _read_delivered}
 
@@ -520,12 +639,22 @@ def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
             out.setdefault("warnings", []).extend(st.warnings)
     after = _AFTER.get(a.action)
     if after is not None:
-        after(out, cwd)
+        after(a, out, where)
     return out
 
 
+def _instruct(where: run.Where, plan: str) -> None:
+    """直接打った `run` の再開の指示（#4575 の決定 2）。書き手は耐久ワークフロー。"""
+    with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
+        lane.request_recovery(conn, plan_id(where.repo, plan), model.WORKFLOW_ACTOR)
+
+
 def _cmd_run(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
-    final = run.advance(where, a.plan, run.policy())
+    """耐久ワークフローを流す。`--instructed` でなければ、実行のキーのロックを取った後、DBOS を起動する前に指示を書く。"""
+    # 耐久ワークフローの目印（#4050 の決定 23）。前景でも detach の子でもここを通り、このプロセスと起動する子が書き手 workflow になる
+    os.environ[identity.env_name("lanes-run")] = a.plan
+    before = None if a.instructed else functools.partial(_instruct, where, a.plan)
+    final = run.advance(where, a.plan, run.policy(), before)
     summary = f"計画 {a.plan} の耐久ワークフローが終わった（{final['outcome']}・起動した {len(final['launched'])}・起動できなかった {len(final['failed'])}）"
     return result.result(TOOL, result.OK, summary, metrics=final, warnings=final["errors"])
 
@@ -543,7 +672,12 @@ def _cmd_wait(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     return result.result(TOOL, result.OK, got["summary"], items=got["items"], metrics=got["metrics"], next=got["next"])
 
 
-SESSIONS: dict[str, Callable[[argparse.Namespace, run.Where], dict[str, Any]]] = {"run": _cmd_run, "wait": _cmd_wait, "status": _cmd_status}
+SESSIONS: dict[str, Callable[[argparse.Namespace, run.Where], dict[str, Any]]] = {
+    "run": _cmd_run,
+    "wait": _cmd_wait,
+    "status": _cmd_status,
+    "idle": _cmd_idle,
+}
 
 
 # 止まった例外の型 → 結果を作る関数（例外の MRO を順にたどって引く。表に無ければ invalid）
@@ -553,6 +687,7 @@ _STOPPED: dict[type, Callable[[Any], dict[str, Any]]] = {
     durable.StoreStopped: lambda exc: exc.stopped(TOOL),
     sa.exc.SQLAlchemyError: functools.partial(command.stopped_db, TOOL),
     identity.IdentityError: lambda exc: result.stopped(TOOL, "config_broken", str(exc)),
+    github.GitHubError: lambda exc: result.stopped(TOOL, "work_stopped", idle.github_failure(exc)),
     subprocess.CalledProcessError: lambda exc: result.stopped(
         TOOL, "precondition", f"git の中で打つ（チェックアウトの保存先を求められない）: {exc}"
     ),
@@ -572,6 +707,7 @@ STOPPABLE = (
     contracts.ContractError,
     GitError,
     identity.IdentityError,
+    github.GitHubError,
     subprocess.CalledProcessError,
 )
 

@@ -11,9 +11,10 @@ import pytest
 from sprint_fixture import sprint_repo as _sprint_repo
 
 from ndf.adapters import github
-from ndf.contracts import result, worker_paths
+from ndf.contracts import internal, result, worker_paths
 from ndf.core import durable, route
 from ndf.core.plan import runner as plan_runner
+from ndf.core.requirements_decide import Doc, parse_doc
 from ndf.progress import invoke, issue_values
 
 PROJECT = {
@@ -239,9 +240,34 @@ def test_a_stored_result_others_can_replace_does_not_skip_the_run(tmp_path, monk
 def test_a_stored_result_of_a_newer_version_stops_before_its_routes_are_used(tmp_path, monkeypatch, answer):
     work = tmp_path / "w"
     stored = _forged(work)
-    stored.write_text(json.dumps({**json.loads(stored.read_text(encoding="utf-8")), "version": 2}), encoding="utf-8")
+    stored.write_text(json.dumps({**json.loads(stored.read_text(encoding="utf-8")), "version": internal.version() + 1}), encoding="utf-8")
     plan = {"name": "design", "steps": [{"id": "a", "run": ["true"]}]}
     monkeypatch.setattr(route, "templates", lambda: {"design": route.Template("design", "design", "試験のテンプレート", (), plan)})
     run = invoke.StageRun(invoke.PLAN, "design", {"issues": [1]}, (), "none", "design")
     got = invoke.invoke(run, tmp_path, work, answer, runner=lambda *a: pytest.fail("打たない"))
     assert got.status == "stopped" and got.cause["kind"] == "precondition" and got.outputs == {}
+
+
+# --- PR の本文を要求仕様書の参照にする（#4735 の Task 12） ---
+
+
+def _req_doc(number: int, commit: str = "c" * 40) -> Doc:
+    raw = f"元の Issue: https://github.com/o/r/issues/{number}\n\n## 受け入れ条件\n\n- [ ] 条件\n".encode()
+    return parse_doc(f"issues/issue-{number}-requirements.md", raw, source="tree", commit=commit, repo="o/r")
+
+
+def test_requirements_refs_link_each_document_at_its_commit_and_refer_every_issue():
+    docs = [_req_doc(7), _req_doc(9, "d" * 40)]
+    assert issue_values.requirements_refs(docs, [7, 9, 12], "o/r").splitlines() == [
+        f"要求仕様書: [issues/issue-7-requirements.md](https://github.com/o/r/blob/{'c' * 40}/issues/issue-7-requirements.md)",
+        f"要求仕様書: [issues/issue-9-requirements.md](https://github.com/o/r/blob/{'d' * 40}/issues/issue-9-requirements.md)",
+        "Refs #7",
+        "Refs #9",
+        "Refs #12",
+    ]
+
+
+def test_requirements_refs_do_not_repeat_a_document_or_an_issue():
+    doc = _req_doc(7)
+    got = issue_values.requirements_refs([doc, doc], [7, 7], "o/r").splitlines()
+    assert [line.split(":")[0] for line in got] == ["要求仕様書", "Refs #7"]

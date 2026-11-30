@@ -2,7 +2,7 @@
   "template": "impl",
   "purpose": "implement",
   "summary": "実装: 今の HEAD がマージ済みなら流さずに終える → 実装のプランの確かめ（guard。分け方の承認が要るスプリントでは単位を流す処理が起動した単位だけを通し、打ち直しでも毎回通す。#3702）→ worker の実装 → 受け入れ条件の確認の区分の検証（acceptance の課題と条件。記録の無い条件が残れば止まる。#1682）→ 手元のテスト → マージ先のマージ（先へ進んでいれば）→ push → PR（番号を保存し、後の衝突の確かめ・レビュー・CI はその番号を使う） → レビューの前の CI（落ちればレビューへ進まずに直し、push して CI を待ち直す。テストの落ちは push の前に手元で通し、テスト以外のチェックの落ちは落ちたテストが無いので直して直接 push する。#4850 の決定 14） → マージ先の取得 → 単位の PR のレビュー（起点は <リモート>/<base>）（レビュー担当が最後に読んだ HEAD を記録する）→ push → 今の HEAD がレビューした HEAD かの確かめ → CI → CI が通った HEAD がレビューした HEAD かの確かめ（どちらの確かめも、後のコミット（CI の修正など）があれば、同じレビューを掛け直す（延長ラウンド。#4850 の決定 11）。レビューがどのコミットも読まずに incomplete で終われば（延長ラウンドが残らないなど。読んだ HEAD の記録が無く未解決のフラグがある）、2 つの確かめは通して CI まで進める） → 未解決の指摘が無いかの確かめ（レビューが未解決の指摘を残して incomplete で終わればフラグを置き、CI まで進めてから incomplete で止まる。フラグは、レビューのステップが成功したときだけ消す（消せなければ止まる））。手元のテストと CI の落ちは同じ原因の続きを数え、落ちたテストを手元で通してから push する",
-  "params": ["repo", "worktree", "branch", "remote", "base", "title", "body_file", "issue", "acceptance", "review", "test_command", "worker", "ci_budget", "required", "tests", "unit_file"],
+  "params": ["repo", "worktree", "branch", "remote", "base", "title", "body_file", "issue", "acceptance", "review", "test_command", "worker", "ci_budget", "required", "tests", "unit_file", "run", "mode", "refs"],
   "plan": {
     "name": "impl-{{branch}}",
     "repo": "{{repo}}",
@@ -21,7 +21,7 @@
       {"use": "test", "on_cause": {"test_failed": "test-repeat"}},
       {"use": "base-sync", "id": "base-merge"},
       {"use": "push", "on_fail": "fix-push"},
-      {"use": "pr"},
+      {"use": "pr", "body_from": ["ndf", "records", "requirements", "pr-body", "--issue={{refs}}", "--mode={{mode}}", "--branch={{branch}}", "--remote={{remote}}", "--out={{body_file}}", "--"]},
       {"use": "conflict-check", "run": ["sh", "-c", "stop() { printf '{\"status\": \"stopped\", \"cause\": {\"kind\": \"precondition\"}, \"summary\": \"%s\"}\\n' \"$1\"; exit 2; }; n=$(cat \"$0\") && [ -n \"$n\" ] || stop 'PR の番号の記録（実行の保存先の pr-number）を読めないか、空である'; s=$(gh pr view \"$n\" --json mergeStateStatus --jq .mergeStateStatus) && [ -n \"$s\" ] || stop \"PR #$n のマージ可否（mergeStateStatus）を取得できない\"; test \"$s\" != DIRTY", "{state_dir}/pr-number"], "exit_cause": {"1": "base_conflict", "2": "precondition"}},
       {"use": "ci", "id": "ci-before-review", "pr_source": {"command": "cat \"$1\"", "arg": "{state_dir}/pr-number"}, "on_cause": {"test_failed": "repeat-check-before-review", "check_failed": "repeat-check-lint-before-review", "base_conflict": "base-sync"}},
       {"id": "base-fetch", "run": ["git", "fetch", "{{remote}}", "{{base}}"]},

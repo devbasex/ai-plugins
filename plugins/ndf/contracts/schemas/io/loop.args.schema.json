@@ -21,18 +21,96 @@
           "items": {
             "type": "integer"
           },
-          "description": "照らす課題（繰り返せる）"
+          "description": "照らす Issue（繰り返せる）"
+        },
+        "--mode": {
+          "type": "string",
+          "description": "工程の入力のモード。legacy-refactor なら突き合わせずに ok を返す"
+        },
+        "--criteria-digest": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "'<Issue>:<条件一覧のハッシュ値>'。--criteria で条件を絞る Issue に要る"
         },
         "--criteria": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "'<課題>:<条件の番号>'。その課題はこの条件だけを照らす"
+          "description": "'<Issue>:<条件の番号>'。その Issue はこの条件だけを照らす"
         },
         "--no-criteria": {
           "type": "boolean",
           "description": "受け入れ条件を持たないレビュー単位では、記録を確認せずに ok を返す。--criteria と同時には指定できない"
+        },
+        "--run": {
+          "type": "string",
+          "description": "実行を指す値（12 桁の 16 進）"
+        },
+        "--base": {
+          "type": "string",
+          "description": "要求仕様書を読む起点のベースブランチ（既定は設定のスプリントの PR のマージ先）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--issue",
+        "--run"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "acceptance new-run",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "acceptance prune",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--issue": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "閉じた Issue（繰り返せる）"
+        },
+        "--release": {
+          "type": "integer",
+          "description": "リリース記録の PR。その対応の記録のコピーと同じ表を消し、ほかはコメントへ残してから消す（--version と一緒に）"
+        },
+        "--version": {
+          "type": "string",
+          "description": "--release のリリース記録の値"
+        },
+        "--unit": {
+          "type": "string",
+          "description": "--release のリリースの単位の名前（単位が 2 つ以上のときだけ）"
+        },
+        "--no-release": {
+          "type": "boolean",
+          "description": "リリース記録の無い実行（デプロイを飛ばした実行）。表をすべてコメントへ残してから消す"
         }
       },
       "required": [
@@ -52,6 +130,14 @@
           "type": "string",
           "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
         },
+        "--issue": {
+          "type": "integer",
+          "description": "要求仕様書の番号の Issue"
+        },
+        "--criteria-digest": {
+          "type": "string",
+          "description": "条件を確かめたときの条件一覧のハッシュ値（ndf records requirements show の値）"
+        },
         "--pre-merge": {
           "type": "array",
           "items": {
@@ -66,13 +152,20 @@
           },
           "description": "リリースの後でしか確かめられない条件の番号"
         },
-        "--issue": {
-          "type": "integer"
+        "--run": {
+          "type": "string",
+          "description": "実行を指す値（12 桁の 16 進）"
+        },
+        "--base": {
+          "type": "string",
+          "description": "要求仕様書を読む起点のベースブランチ（既定は設定のスプリントの PR のマージ先）"
         }
       },
       "required": [
         "subcommand",
-        "--issue"
+        "--issue",
+        "--criteria-digest",
+        "--run"
       ]
     },
     {
@@ -88,7 +181,39 @@
           "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
         },
         "--issue": {
-          "type": "integer"
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "読む Issue（繰り返せる）"
+        },
+        "--run": {
+          "type": "string",
+          "description": "実行を指す値（12 桁の 16 進）。Issue の本文の表を読む"
+        },
+        "--release": {
+          "type": "integer",
+          "description": "リリース記録の PR。その対応の記録のコピーと本番へ入れた要求仕様書を読む（--version と一緒に）"
+        },
+        "--version": {
+          "type": "string",
+          "description": "--release のリリース記録の値"
+        },
+        "--unit": {
+          "type": "string",
+          "description": "--release のリリースの単位の名前（単位が 2 つ以上のときだけ）"
+        },
+        "--records": {
+          "type": "string",
+          "description": "--release と一緒に、直前に保存した release-steps records の出力のファイル"
+        },
+        "--out": {
+          "type": "string",
+          "description": "--release で読んだ要求仕様書の本文の出力先ディレクトリ（権限は 0600）"
+        },
+        "--base": {
+          "type": "string",
+          "description": "要求仕様書を読む起点のベースブランチ（既定は設定のスプリントの PR のマージ先）"
         }
       },
       "required": [
@@ -592,6 +717,10 @@
         "--row": {
           "type": "string",
           "description": "結び付けるレーンの行のステートマシンの ID（`ndf progress new --loop` の結果）"
+        },
+        "--takeover": {
+          "type": "boolean",
+          "description": "同じ作業のループなら、ほかのセッションの期限内のキーも引き継ぐ（--row が要る。#4575）"
         }
       },
       "required": [

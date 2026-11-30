@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import dataclasses
+from pathlib import Path
 from types import SimpleNamespace
 
 from ndf.contracts import result
@@ -103,7 +104,7 @@ def _finish(monkeypatch, done):
     s = _deploy()
     monkeypatch.setattr(run, "step_progress", lambda v, name: SimpleNamespace(done=done))
     written: list = []
-    d = SimpleNamespace(write=lambda *drafts: written.extend(drafts), warnings=[])
+    d = SimpleNamespace(write=lambda *drafts: written.extend(drafts), warnings=[], cwd=Path("."))
     run._finish_stage(d, SimpleNamespace(rev=5), s)
     return s, written, d
 
