@@ -27,7 +27,7 @@ import os
 import re
 import time
 from pathlib import Path
-from typing import List, NamedTuple, Optional, Tuple, Union
+from typing import Iterator, List, NamedTuple, Optional, Tuple, Union
 
 from ndf import identity
 from ndf.adapters import git as git_mod
@@ -494,20 +494,27 @@ def _config_value(raw: str) -> str:
     return "".join(out).strip()
 
 
+def _config_lines(text: str) -> Iterator[Tuple[str, str]]:
+    """git の config の見出し以外の行を、属するセクションの見出し（最初の見出しより前は空）との組で返す。どちらも前後の空白を除く。"""
+    section = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("["):
+            section = line
+        else:
+            yield section, line
+
+
 def _core_worktree(common: Path) -> Optional[Path]:
     """共通ディレクトリの `config` の `core.worktree` が指すディレクトリ（相対の値は共通ディレクトリから解く）。無ければ None。"""
     try:
         text = (common / "config").read_text(encoding="utf-8")
     except OSError:  # noqa: NDF401 ファイル: 設定を読めなければ core.worktree は無い
         return None
-    section, found = "", None
-    for raw in text.splitlines():
-        line = raw.strip()
-        if line.startswith("["):
-            section = line.lower()
-            continue
+    found = None
+    for section, line in _config_lines(text):
         key, has_value, value = line.partition("=")
-        if section != "[core]" or not has_value or key.strip().lower() != "worktree":
+        if section.lower() != "[core]" or not has_value or key.strip().lower() != "worktree":
             continue
         value = _config_value(value)
         found = Path(os.path.realpath(common / value)) if value else None
@@ -555,12 +562,8 @@ def _remote_slug(repo_root: Path) -> Optional[str]:
         text = (git_dir / "config").read_text(encoding="utf-8")
     except (OSError, git_mod.RemoteError):  # noqa: NDF401 ファイル: 設定か設定を読めなければリモートは不明
         return None
-    section = ""
-    for raw in text.splitlines():
-        line = raw.strip()
-        if line.startswith("["):
-            section = line
-        elif section == header and line.replace(" ", "").startswith("url="):
+    for section, line in _config_lines(text):
+        if section == header and line.replace(" ", "").startswith("url="):
             return slug_of_url(line.split("=", 1)[1].strip())
     return None
 
