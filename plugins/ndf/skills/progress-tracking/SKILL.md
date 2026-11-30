@@ -209,8 +209,7 @@ ndf progress show <ステートマシンの ID>
 ### 機械が読むリリース記録を書けない設定
 
 ブランチ戦略の設定が `approval.target: production_pr` で、`release.version_store.kind` が `none` でないリポジトリでは、
-`ndf release-steps record` が止まり、機械が読むリリース記録を書けない
-（[#4936](https://github.com/devbasex/ai-plugins/issues/4936)）。この設定では、各工程の担当が次のように進める。
+`ndf release-steps record` が止まり、機械が読むリリース記録を書けない。この設定では、各工程の担当が次のように進める。
 デプロイを飛ばした実行は `record` が書く記録を使わずに閉じられるので、この設定でも上の「手順」に従う。
 
 | 担当 | すること |
