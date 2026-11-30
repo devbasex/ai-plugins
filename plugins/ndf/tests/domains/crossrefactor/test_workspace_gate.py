@@ -126,7 +126,7 @@ def test_sweep_removes_only_recorded_expired_logs(tmp_path):
     os.utime(stray, (0, 0))
     other = own / "logs" / "agent.out"
     other.write_text("a", encoding="utf-8")
-    assert workspace.sweep_gate_logs(tmp_path, None, "r", own, KEEP, now) == 1
+    assert workspace.sweep_gate_logs([tmp_path], None, "r", own, KEEP, now) == 1
     assert not old.exists() and fresh.exists() and stray.exists() and other.exists()
     assert [e["name"] for e in store.load(store.path_of(own))["gate_logs"]] == ["local-gate-1-head-1.log"]
 
@@ -140,7 +140,7 @@ def test_sweep_keeps_a_file_put_later_under_the_same_name(tmp_path):
     path.rename(tmp_path / "moved.log")
     path.write_text("user", encoding="utf-8")
     os.utime(path, (0, 0))
-    assert workspace.sweep_gate_logs(tmp_path, None, "r", own, KEEP, now) == 0
+    assert workspace.sweep_gate_logs([tmp_path], None, "r", own, KEEP, now) == 0
     assert path.exists()
 
 
@@ -150,9 +150,9 @@ def test_sweep_skips_a_locked_pr_and_removes_the_state_when_only_logs_remain(tmp
     state8: dict[str, Any] = {}
     _log(other, "local-gate-0-head-1.log", KEEP + DAY, now, state8)
     held = workspace.hold_pr(tmp_path, 8)
-    assert workspace.sweep_gate_logs(tmp_path, None, "r", own, KEEP, now) == 0
+    assert workspace.sweep_gate_logs([tmp_path], None, "r", own, KEEP, now) == 0
     held.release()
-    assert workspace.sweep_gate_logs(tmp_path, None, "r", own, KEEP, now) == 1
+    assert workspace.sweep_gate_logs([tmp_path], None, "r", own, KEEP, now) == 1
     # 記録がログだけで空になったので、状態ファイルと空のディレクトリも消える。ロックファイルは残る
     assert not other.exists()
     assert (tmp_path / "locks" / "rf8.lock").exists()
