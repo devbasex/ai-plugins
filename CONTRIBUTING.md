@@ -55,8 +55,9 @@ cd .worktrees/feature/<名前>
 
 ## 手元での検証
 
-**Pull Request を出す前に、次の 4 つをこの順で実行します。** 継続的統合が実行するものと同じ
-チェックです。リポジトリの根から実行します。
+**Pull Request を出す前に、次の 4 つをこの順で実行します。** どれも継続的統合が実行するチェックですが、
+継続的統合のチェックはこれで全部ではありません。変更した場所によって追加するコマンドは、下のコードの後に
+書いています。リポジトリの根から実行します。
 
 ```bash
 # 1. テスト（継続的統合と同じ範囲を 1 回の起動で回す。-n auto でコア数だけ並列に回す）
@@ -98,7 +99,14 @@ bash scripts/build-runtime-plugins.sh --check
 bash scripts/validate-runtime-plugins.sh
 ```
 
-`plugins/ndf/skills/` だけを触った場合は 1〜4 で足ります。
+`plugins/ndf/skills/` だけを触った場合は、1〜4 に加えて次の 2 つを実行します。Skill からプラグインの
+外を指す相対リンクと、廃止したスクリプトの呼び出し方（`$SCRIPTS/<名前>.py` など）を調べます。1〜4 では
+どちらも見つからず、継続的統合の `runtime-plugin-validate` で失敗します。
+
+```bash
+python3 scripts/check-plugin-links.py --root .
+python3 scripts/check-legacy-script-calls.py --root .
+```
 
 ## 一括の整形と git blame
 
