@@ -187,4 +187,15 @@ class Deliver:
     close: bool = False
 
 
-Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Deliver, Sleep]
+@dataclass(frozen=True)
+class Release:
+    """PR をマージしたレーン `lane` の作業 `row`（スプリント `sprint_id`）の触る場所を、計画の検査の I13 の比較から外す手（#4304 の I6）。
+    `restore` が真なら、外した後に工程を開き直した作業を比較へ戻す手。作業そのものは計画から外さない。"""
+
+    lane: str
+    row: str
+    sprint_id: str
+    restore: bool = False
+
+
+Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Deliver, Release, Sleep]

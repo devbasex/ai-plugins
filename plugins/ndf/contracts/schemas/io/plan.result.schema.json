@@ -29,6 +29,11 @@
           "type": "integer",
           "description": "流したステップの数（next）"
         },
+        "merge": {
+          "type": "string",
+          "enum": ["merged", "already", "deferred"],
+          "description": "この回のステップが残したマージの結果（ndf ci merge の metrics.merge。済んだかの確かめで飛ばしたマージは already。next の終わった回。マージを打ったステップがあるときだけ）"
+        },
         "models": {
           "type": "object",
           "description": "ステップの id ごとの、worker の起動の指定した値と実際のモデル（next の終わった回。起動の値を持つステップがあるときだけ）",

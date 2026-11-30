@@ -127,3 +127,23 @@ def test_the_child_gets_the_plan_values_of_the_context_even_inside_a_run_log(tmp
     assert steps._launch(ctx, plan.steps[0]) == "proc"
     got = seen["env"]
     assert (got["NDF_PLAN_RUN_ID"], got["NDF_STEP_ID"], got["NDF_STEP_ATTEMPT"], got["NDF_RUN_ID"]) == ("run-1", "s", "2", "親の実行ログ")
+
+
+# --- マージの結果（`metrics.merge`）をプランの結果へ引き継ぐ（#4304 の Task 7） ---------------------------------
+
+
+@pytest.mark.parametrize(
+    ("metrics", "merge"), [({"merge": "deferred"}, "deferred"), ({"merge": "merged"}, "merged"), ({}, None), (None, None)]
+)
+def test_outcome_of_picks_the_merge_of_the_result(metrics, merge):
+    line = json.dumps({"tool": "ci", "status": "ok", "summary": "s", **({"metrics": metrics} if metrics is not None else {})})
+    assert steps.outcome_of(_step(), 0, line)["merge"] == merge
+    assert steps.outcome_of(_step(), 0, "")["merge"] is None
+
+
+def test_a_merge_step_skipped_by_its_probe_is_already_merged(tmp_path):
+    """済んだかの確かめ（probe）で飛ばしたマージは、マージ済みを確かめた経路なので `already` を持つ。ほかのステップは持たない。"""
+    merge = _ctx(tmp_path, run=["ndf", "ci", "merge", "--branch", "b"], probe=["true"])
+    assert steps.run(merge, merge.plan.steps[0])["merge"] == "already"
+    push = _ctx(tmp_path, run=["git", "push"], probe=["true"])
+    assert steps.run(push, push.plan.steps[0])["merge"] is None

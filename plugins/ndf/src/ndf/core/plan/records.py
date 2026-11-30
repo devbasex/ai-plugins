@@ -1,5 +1,6 @@
 """プランの回をまたぐ記録（状態の保存先の `prs.json`・`outputs.json`・`step-gaps.json`・`step-missing.json`・`models.json`・
-`assigns.json`・`progress.jsonl`）の読み書き。`models.json` と `assigns.json` だけは回をまたがず、書いた回の id を持つ（#2944）。
+`assigns.json`・`step-merge.json`・`progress.jsonl`）の読み書き。`models.json`・`assigns.json`・`step-merge.json` は回をまたがず、
+書いた回の id を持つ（#2944・#4304）。
 
 書くのは耐久ステップ（`runner.run_step`・`runner.record_choices`）で、読むのはプランの結果を組む `runner` である。
 """
@@ -36,6 +37,8 @@ PROGRESS_FILE = "progress.jsonl"
 MODELS_FILE = "models.json"
 # 回の工程の割り付け ID（assigns）と、検査の結果を待つ修正（pending）。回の id（run）が違う記録は使わない（#2944）
 ASSIGNS_FILE = "assigns.json"
+# 回のステップが残した最後のマージの結果（プランの結果の metrics.merge に載せる。#4304 の Task 7）。回の id（run）が違う記録は使わない
+MERGE_FILE = "step-merge.json"
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +56,20 @@ def recorded_models(state_dir: Path, run_id: Optional[str]) -> dict[str, Any]:
         return {}
     steps = found["steps"] if "steps" in found else None
     return steps if isinstance(steps, dict) else {}
+
+
+def _keep_merge(state_dir: Path, run_id: Optional[str], merge: str) -> None:
+    """回 `run_id` のステップが残したマージの結果を残す（後のステップの結果で置き換える）。"""
+    write_json(state_dir / MERGE_FILE, {"run": run_id, "merge": merge})
+
+
+def recorded_merge(state_dir: Path, run_id: Optional[str]) -> Optional[str]:
+    """回 `run_id` のステップが残したマージの結果。無いか、別の回の記録なら None。"""
+    found = read_json(state_dir / MERGE_FILE)
+    if found is None or "run" not in found or found["run"] != run_id:
+        return None
+    got = found["merge"] if "merge" in found else None
+    return got if isinstance(got, str) else None
 
 
 def read_assigns(state_dir: Path) -> dict[str, Any]:
