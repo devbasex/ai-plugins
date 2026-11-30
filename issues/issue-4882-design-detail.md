@@ -2,7 +2,15 @@
 
 設計書 [issue-4882-design.md](./issue-4882-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。読み手は実装する人とコードを読むレビュー担当で、要る構成要素の小見出しだけを引いて読む。
 
-数えた結果: 新設する関数は 30 を超え、シグネチャを変える既存の関数は 12 ある（`assemble.assemble`・`assemble._write`・`tagging.publish`・`tagging._publish_at`・`Publisher.guarded`・`Publisher.edit_body`・`Publisher.comment_unchanged`・`reading.material_hashes`・`reading.material_matches`・`branch_strategy._check_files`・`ndf_settings._parse`・`release_map.ReleaseMap.__init__`）。そのため設計書の「どこを変えるか」には畳まず、この文書に書く。
+数えた結果、新設する関数は 30 を超え、シグネチャを変える既存の関数は 12 ある。そのため設計書の「どこを変えるか」には書かず、この文書に書く。シグネチャを変える 12 の関数は次のとおりである。
+
+- `assemble.assemble`・`assemble._write`
+- `tagging.publish`・`tagging._publish_at`
+- `Publisher.guarded`・`Publisher.edit_body`・`Publisher.comment_unchanged`
+- `reading.material_hashes`・`reading.material_matches`
+- `branch_strategy._check_files`
+- `ndf_settings._parse`
+- `release_map.ReleaseMap.__init__`
 
 ## 地図
 
@@ -37,7 +45,15 @@ plugins/ndf/
 scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 ```
 
-依存の向き: 純粋な判断の `notes_decide` は `approval_decide`（提示のコメントの形）・`record_decide`（first-parent のメッセージ）と、契約の表（`contracts.facts`）だけに依る。副作用を持つ `assemble`・`notes`・`tagging`・`trail`・`land`・`reading` が `notes_decide` を呼ぶ。`adapters/publish.py` は `domains` を読まない。ブロックの内側の範囲は、呼び手が関数（`notes_decide.inner_spans`）で渡す。`core/branch_strategy.py` は、`domains/settings/renames.py` の `legacy_detail` を新たに呼ぶ。`renames.py` は `ndf.contracts` だけに依存するので、循環はできない。設計書に「構造」のセクションは無く、型の関係は下の各表で示す。
+依存の向きは次のとおりである。設計書に「構造」のセクションは無く、型の関係は下の各表で示す。
+
+- 純粋な判断の `notes_decide` は、次の 3 つだけに依る
+  - `approval_decide`（提示のコメントの形）
+  - `record_decide`（first-parent のメッセージ）
+  - 契約の表（`contracts.facts`）
+- 副作用を持つ `assemble`・`notes`・`tagging`・`trail`・`land`・`reading` が `notes_decide` を呼ぶ
+- `adapters/publish.py` は `domains` を読まない。ブロックの内側の範囲は、呼び手が関数（`notes_decide.inner_spans`）で渡す
+- `core/branch_strategy.py` は、`domains/settings/renames.py` の `legacy_detail` を新たに呼ぶ。`renames.py` は `ndf.contracts` だけに依存するので、循環はできない
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -57,7 +73,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `plugins/ndf/src/ndf/domains/release/names_decide.py` | 変更 | CHANGELOG の見出しの書式を持たなくなる | — | `NameFormats` | 削除: `changelog_heading`・`heading_of`・`heading_pattern`・`versions_pattern`。変更: `require_unit_names`・`formats_of` |
 | `plugins/ndf/src/ndf/domains/release/ndf_settings.py` | 変更 | 項目 `changelog` を持たず、残っていれば止まる | `domains.settings.renames` | `NdfSettings` | 削除: `changelog`・`changelog_path`・`DEFAULT_CHANGELOG`。変更: `load`・`_parse` |
 | `plugins/ndf/src/ndf/domains/release/route_decide.py`・`version_decide.py`・`__init__.py` | 変更 | モジュールの説明の文から CHANGELOG を消す | — | モジュール | 関数は変えない |
-| `plugins/ndf/src/ndf/adapters/publish.py` | 変更 | 呼び手が渡した範囲に、打つ環境に依らない伏せ字の規則を当てる | `run_log` | `Publisher` | 新設: `SteadySecret`・`whole`・`_steady_scrub`。変更: `guarded`・`edit_body`・`comment_unchanged` |
+| `plugins/ndf/src/ndf/adapters/publish.py` | 変更 | 呼び手が渡した範囲に、打つ環境に依らない伏せ字の規則を当てる（理由は設計書の「ブロックの伏せ字」） | `run_log` | `Publisher` | 新設: `SteadySecret`・`whole`・`_steady_scrub`。変更: `guarded`・`edit_body`・`comment_unchanged` |
 | `plugins/ndf/src/ndf/domains/records/reading.py` | 変更 | ブロックを目印に置き換える・戻す 1 組と、2 つのハッシュの形の使い分け | `release.notes_decide` | モジュール | 新設: `mask_notes`・`restore_notes`。変更: `material_hashes`・`material_matches` |
 | `plugins/ndf/src/ndf/domains/docrebuild/gate.py` | 変更 | `--gate release` で読み手役にブロックを渡さず、終わったら戻す | `reading` | `Run`・モジュール | 新設: `_unmask_material`。変更: `Run.publish_all`・`plan_reads`・`verify_worker`・`drive_gate`・`write_records` |
 | `plugins/ndf/src/ndf/domains/docrebuild/gate_decide.py` | 変更 | 本文から写した行の変更の判定で、目印の行を写した行に数える | `reading` | モジュール | 変更: `body_edited` |
@@ -89,7 +105,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `sections` | `notes_decide.py` | 新設 | `(body: str) -> Sections` | PR の本文から、利用者向けの変化・移行の手順・置き換える箇条の 3 つのセクションを取り出す |
-| `has_notes` | `notes_decide.py` | 新設 | `(body: str) -> bool` | 単位の外の PR を代表の単位に載せる条件（2 つのセクションのどちらかに「無し」「なし」以外の中身がある）を判定する |
+| `has_notes` | `notes_decide.py` | 新設 | `(body: str) -> bool` | 単位の外の PR を代表の単位に載せる条件（「利用者向けの変化」か「移行の手順」のどちらかに、「無し」「なし」以外の中身がある）を判定する |
 | `build` | `notes_decide.py` | 新設 | `(units: Sequence[UnitInput]) -> Composed` | 単位ごとの入力から、置き換える箇条を当てたブロックと SHA-256、当たらなかった箇条を組む |
 | `render_block` | `notes_decide.py` | 新設 | `(unit: str, version: str, pulls: Sequence[int], changes: Sequence[str], migration: Sequence[str]) -> str` | 開始と終わりのマーカーで囲んだ 1 単位のブロックの文字列を作る |
 | `digest` | `notes_decide.py` | 新設 | `(block: str) -> str` | 改行を LF にそろえ、行末の空白を除いた文字列の SHA-256 を返す |
@@ -129,8 +145,8 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `sections` | セクションが無い | その種類は空で、「中身あり」は偽 |
 | `sections` | 中身が「無し」か「なし」だけ | 空で、「中身あり」は偽 |
 | `sections` | 最初の `- ` の行より前に地の文がある | 地の文を `- <題名>（#番号）` の項目の下に字下げして先頭の項目にする（`build` が題名を渡す） |
-| `build`（利用者向けの変化） | 中身ありでない PR | `- <題名>（#番号）` の 1 行 |
-| `build`（移行の手順） | 中身ありでない PR | 載せない。全 PR がそうなら見出しを置かない |
+| `build`（利用者向けの変化） | そのセクションに中身が無い PR | `- <題名>（#番号）` の 1 行 |
+| `build`（移行の手順） | そのセクションに中身が無い PR | 載せない。全 PR がそうなら見出しを置かない |
 | `build`（置き換える箇条） | 指す PR が同じブロックにあり、正規化した文が項目の 1 行目と一致 | その項目の全体を利用者向けの変化から外す。移行の手順は外さない |
 | `build`（置き換える箇条） | どのブロックでも一致しない | 何も外さず `unmatched` に入れる |
 
@@ -366,7 +382,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | --- | --- | --- | --- | --- |
 | `rebuild` | `notes.py` | 新設 | `(hub: GitHub, strategy: Strategy, number: int) -> Rebuilt` | ブロックの番号から PR の本文を読み直し、知らせ → コミットの追加 → 本文の置き換えの順で組み直す |
 | `_add_commit` | `notes.py` | 新設 | `(hub: GitHub, pull: Pull, notes: Sequence[notes_decide.UnitNotes]) -> str` | 今の HEAD と同じ tree の空のコミットに全単位の `Ndf-Notes` の行を書き、ブランチを早送りで進めて新しい HEAD を返す |
-| `_notify_reset` | `notes.py` | 新設 | `(hub: GitHub, number: int, head: str) -> None` | 承認済みの head を指す知らせのコメントを、同じ head のものが無ければ 1 件足す |
+| `_notify_reset` | `notes.py` | 新設 | `(hub: GitHub, number: int, head: str) -> None` | 承認済みの head で値が変わるとき、その head を指す知らせのコメントを 1 件足す。同じ head を指すコメントがあれば足さない |
 | `cmd_notes` | `cli.py` | 新設 | `(args: argparse.Namespace) -> dict` | `rebuild` を呼び、設計書の「サブコマンド `ndf release-steps notes`」の出力の形にする |
 
 - `rebuild`
@@ -387,7 +403,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `rebuild` | 上限を超える | 本文が長い | `excess > 0` | `TooLong` を送出 | `stopped`（`limit`） | 何も書かない |
 | `_notify_reset` | コメントを投稿できない | API の誤り | `GitHubError` | 呼び出し元へ返す | `stopped`（`github`） | コミットを足していない。打ち直せる |
 | `_add_commit` | 早送りできない | 先に別のコミットが積まれた | `PATCH` の 422 | `GitHubError` を送出 | `stopped`（`github`） | 作ったコミットは参照されないまま残る（GitHub が後で消す）。打ち直せる |
-| `rebuild` | コミットを足した後に本文を書けない | API の誤り | `edit_body` の `GitHubError` | 呼び出し元へ返す | `stopped`（`github`）。`outputs.approval_reset` は同じ値 | 打ち直すと値は同じなので、コミットを足さずに本文だけを書く |
+| `rebuild` | コミットを足した後に本文を書けない | API の誤り | `edit_body` の `GitHubError` | 呼び出し元へ返す | `stopped`（`github`）。`outputs.approval_reset` は成功したときと同じ値 | 打ち直すと値は同じなので、コミットを足さずに本文だけを書く |
 
 ### 並行と排他
 
@@ -522,7 +538,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | --- | --- | --- | --- | --- |
 | `mask_notes` | `reading.py` | 新設 | `(text: str) -> tuple[str, tuple[str, ...]]` | ブロックを単位ごとの 1 行の目印に置き換えた本文と、元のブロックの並びを返す |
 | `restore_notes` | `reading.py` | 新設 | `(masked: str, kept: Sequence[str]) -> Optional[str]` | 目印の行を元のブロックに戻す。目印が消えた・変わった・増えたら None |
-| `material_hashes` | `reading.py` | 変更 | `(text: str, expected: str, masked: bool = False) -> tuple[str, str]` | `masked` が真なら、1 つ目を目印の形、2 つ目を戻した形から求める。`text` は戻した形で受ける |
+| `material_hashes` | `reading.py` | 変更 | `(text: str, expected: str, masked: bool = False) -> tuple[str, str]` | `masked` が真なら、1 つ目を目印の形、2 つ目を戻した形から求める。`text` は戻した形で受ける。2 つの値の使い道は設計書の「承認資料の確認（`gate`）とブロック」の表にある |
 | `material_matches` | `reading.py` | 変更 | `(text: str, expected: str, done: Mapping[str, Any], masked: bool = False) -> bool` | 戻した形で受け、`material_hashes` と同じ使い分けで照らす |
 | `Run.publish_all` | `gate.py` | 変更 | シグネチャは変えない | `--gate release` では `steady=notes_decide.inner_spans` を渡す |
 | `plan_reads` | `gate.py` | 変更 | シグネチャは変えない | `material.md`・`previous-material.md` を目印の形で置き、元のブロックを `Plan` に持つ |
@@ -576,7 +592,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | --- | --- | --- | --- | --- |
 | `publish` | `tagging.py` | 変更 | `(root: Path, hub: GitHub, revision: str, strategy: Strategy, since: Optional[str] = None, *, sleep: Callable[[float], None] = time.sleep) -> list[Made]` | 引数 `sleep` を足す（読み直しの待ちをテストで差し替える）。止まったコミットで `PublishStopped` を送出し、それより前に作ったものは残す |
 | `_publish_at` | `tagging.py` | 変更 | `(here: Path, hub: GitHub, strategy: Strategy, revision: str, released: list[tuple[store_mod.Unit, str]], notes: Mapping[str, str]) -> list[Made]` | CHANGELOG を読まず、`notes`（単位 → Release の本文）を使う |
-| `_released` | `tagging.py` | 変更 | シグネチャは変えない | 保存先 `tag` で版上げに見えるコミットの PR が見つからなければ、読み直し、上限まで無ければ `PublishStopped`（`github`） |
+| `_released` | `tagging.py` | 変更 | シグネチャは変えない | バージョンの保存先が `tag` のとき、版上げに見えるコミットの PR が見つからなければ、読み直し、上限まで無ければ `PublishStopped`（`github`） |
 | `_release_notes` | `tagging.py` | 新設 | `(hub: GitHub, repo_git: git_mod.Git, strategy: Strategy, revision: str, released: Sequence[tuple[store_mod.Unit, str]], sleep: Callable[[float], None]) -> dict[str, str]` | 設計書の「Release の本文」の表で、単位ごとの本文を決める。止まる行では `PublishStopped` |
 | `looks_like_bump` | `tagging.py` | 新設 | `(repo_git: git_mod.Git, revision: str, formats: names_decide.NameFormats) -> bool` | 設計書の「版上げに見えるコミット」の 3 条件のどれかに当たるかを返す |
 | `_release` | `tagging.py` | 変更 | シグネチャは変えない | 本文を `Publisher.guarded(notes, steady=whole)` に通し、変われば作らずに `PublishStopped`（`precondition`） |
@@ -634,7 +650,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `_release_notes` | 単位 2 つの各 Release が自分のブロックで、見出しが `## ` | 行の無い PR と、版上げに見えない直接のコミットは 1 行で、後者は読み直さない。`github_release` が偽なら PR を読まない | 404 を含む誤りで作らない。値が違うと作らない |
 | `looks_like_bump` | 行・squash の件名・rebase の件名・リリースブランチからのマージの件名 | — | — |
 | `bump_pull` | `commits/<SHA>/pulls` が空でも名前で引ける。squash で本文に行が無くても PR のコミットの行で選ぶ | rebase で版数を変えたコミットの後にコミットがある | — |
-| `publish` | 途中で返れば本文のそろった Release を作る。止まった後に同じ `--revision`・`--since` で打ち直すと残りを作る。時計を差し替えて実時間を待たない | 既にある Release は作成も更新もしない | 上限まで空なら止まる |
+| `publish` | 読み直しの途中で PR が見つかれば本文のそろった Release を作る。止まった後に同じ `--revision`・`--since` で打ち直すと残りを作る。時計を差し替えて実時間を待たない | 既にある Release は作成も更新もしない | 上限まで空なら止まる |
 | `_release` | — | — | 秘密の形の値で作らない |
 
 ## 設定
