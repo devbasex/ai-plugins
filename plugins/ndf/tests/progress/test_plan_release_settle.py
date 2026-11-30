@@ -13,7 +13,12 @@ from plan_decls import REPO
 from release_fakes import (
     OWN_RUN,
     POLICY,
+    PRESENTED,
+    STEPS,
+    VALUES,
+    BUMP,
     FakeReleasePorts,
+    assembled,
     close_request,
     decide_release,
     open_request,
@@ -361,3 +366,150 @@ def test_4304_a_settled_release_waiting_for_delivery_is_not_assembled_again(open
     assert view.requests[ready].closed is not None and view.requests[first].closed is None
     act, _ = decide_release(run_decide.RunState(), Done(Observe(), snapshot_with_release(ra.phase(view))))
     assert not isinstance(act, (run_decide.Assemble, run_decide.Settle))
+
+
+# --- 知らせを開いた結果（開けたら step と request、観測の後に進みが変わっていれば stale） ------------------------------
+
+
+def _down(*_args):
+    raise ra.PortError("呼び出せない")
+
+
+def _after(call, interrupt):
+    """`call` を呼ぶ直前に `interrupt` を挟む。"""
+
+    def wrapped(*args):
+        interrupt()
+        return call(*args)
+
+    return wrapped
+
+
+def _interrupt_after_read(monkeypatch, interrupt):
+    """計画を読んだ直後（書く前）に `interrupt` を挟む。"""
+    read = ra._plan_view
+
+    def wrapped(spec):
+        view = read(spec)
+        interrupt()
+        return view
+
+    monkeypatch.setattr(ra, "_plan_view", wrapped)
+
+
+def _tell_cleanup(st, where, monkeypatch, interrupt):
+    hub = _settle_hub()
+    first = release_request(st, where["plan_id"])
+    close_request(st, where["plan_id"], ready_to_ask(st, where, hub, first))
+    hub.branches["release/v1.0.1"] = "c9"
+    ports = hub.ports()
+    return ra.advance_assembly(where, [first], ports._replace(branch_head=_after(ports.branch_head, interrupt)))
+
+
+def _tell_foreign_bump(st, where, monkeypatch, interrupt):
+    first = release_request(st, where["plan_id"])
+    ports = FakeReleasePorts(bump=dict(BUMP)).ports()
+    return ra.advance_assembly(where, [first], ports._replace(open_bump=_after(ports.open_bump, interrupt)))
+
+
+def _tell_runs_without_pr(st, where, monkeypatch, interrupt):
+    hub = FakeReleasePorts()
+    first = release_request(st, where["plan_id"])
+    ra.advance_assembly(where, [first], hub.ports())
+    hub.runs = [{**OWN_RUN, "conclusion": "failure"}]
+    ports = hub.ports()
+    return ra.advance_assembly(where, [first], ports._replace(cd_runs=_after(ports.cd_runs, interrupt)))
+
+
+def _tell_unlisted_run(st, where, monkeypatch, interrupt):
+    hub = FakeReleasePorts()
+    first = release_request(st, where["plan_id"])
+    ra.advance_assembly(where, [first], hub.ports())
+    hub.late = True
+    ports = hub.ports()
+    return ra.advance_assembly(where, [first], ports._replace(overdue=_after(ports.overdue, interrupt)))
+
+
+def _tell_plan_ended(result):
+    def told(st, where, monkeypatch, interrupt):
+        hub = FakeReleasePorts(parents={"c1": "c0"})
+        first = release_request(st, where["plan_id"])
+        assembled(st, where, hub, first)
+        hub.results[1] = result
+        ports = hub.ports()
+        return ra.advance_assembly(where, [first], ports._replace(parent=_after(ports.parent, interrupt)))
+
+    return told
+
+
+def _tell_give_up(dispatched):
+    def told(st, where, monkeypatch, interrupt):
+        first = release_request(st, where["plan_id"])
+        ports = FakeReleasePorts().ports()
+        ra.advance_assembly(where, [first], ports if dispatched else ports._replace(dispatch=_down))
+        _interrupt_after_read(monkeypatch, interrupt)
+        return ra.give_up(where, [first], {"ok": False, "step": "assemble", "detail": "読めない"})
+
+    return told
+
+
+def _tell_merge_stuck(st, where, monkeypatch, interrupt):
+    hub = _settle_hub()
+    ready = _answered(st, where, hub)[1]
+    return ra.advance_settle(where, ready, hub.ports()._replace(dispatch=_after(_down, interrupt)))
+
+
+def _tell_unlisted_merge_run(st, where, monkeypatch, interrupt):
+    hub = _settle_hub()
+    ready = _answered(st, where, hub)[1]
+    ra.advance_settle(where, ready, hub.ports())
+    hub.late = True
+    ports = hub.ports()
+    return ra.advance_settle(where, ready, ports._replace(overdue=_after(ports.overdue, interrupt)))
+
+
+def _tell_give_up_settle(st, where, monkeypatch, interrupt):
+    ready = _answered(st, where, _settle_hub())[1]
+    _interrupt_after_read(monkeypatch, interrupt)
+    return ra.give_up_settle(where, ready, {"ok": False, "step": "record", "detail": "読めない"})
+
+
+_STOPPED = {"status": "stopped", "step": "material", "summary": "止まった", "steps": STEPS, "values": VALUES}
+_ASSEMBLY_MOVED = "観測の後に組み立ての進みが変わった"
+_SETTLE_MOVED = "観測の後にまとめたリリースの進みが変わった"
+_TOLD = [
+    pytest.param(_tell_cleanup, "cleanup", _ASSEMBLY_MOVED, id="cleanup"),
+    pytest.param(_tell_foreign_bump, "stuck", _ASSEMBLY_MOVED, id="foreign-bump"),
+    pytest.param(_tell_runs_without_pr, "stuck", _ASSEMBLY_MOVED, id="runs-without-pr"),
+    pytest.param(_tell_unlisted_run, "waiting", _ASSEMBLY_MOVED, id="unlisted-run"),
+    pytest.param(_tell_plan_ended(PRESENTED), "ready", _ASSEMBLY_MOVED, id="plan-ready"),
+    pytest.param(_tell_plan_ended(_STOPPED), "stuck", _ASSEMBLY_MOVED, id="plan-stopped"),
+    pytest.param(_tell_give_up(False), "stuck", _ASSEMBLY_MOVED, id="give-up-stuck"),
+    pytest.param(_tell_give_up(True), "waiting", _ASSEMBLY_MOVED, id="give-up-waiting"),
+    pytest.param(_tell_merge_stuck, "stuck", _SETTLE_MOVED, id="merge-stuck"),
+    pytest.param(_tell_unlisted_merge_run, "waiting", _SETTLE_MOVED, id="unlisted-merge"),
+    pytest.param(_tell_give_up_settle, "waiting", _SETTLE_MOVED, id="give-up-settle"),
+]
+
+
+@pytest.mark.parametrize(("tell", "step", "_moved"), _TOLD)
+def test_4304_an_opened_notice_returns_the_step_and_the_request(opened, where, monkeypatch, tell, step, _moved):
+    got = tell(opened, where, monkeypatch, lambda: None)
+    assert got == {"ok": True, "step": step, "request": got["request"]}
+    assert read_plan(opened, where["plan_id"]).requests[got["request"]].closed is None
+
+
+@pytest.mark.parametrize(("tell", "_step", "moved"), _TOLD)
+def test_4304_a_notice_after_the_plan_moved_on_is_stale_and_opens_nothing(opened, where, monkeypatch, tell, _step, moved):
+    pid = where["plan_id"]
+    before = []
+
+    def stop():
+        if not before:
+            before.append(set(read_plan(opened, pid).requests))
+            with store.transaction(opened) as conn:
+                plan.stop_plan(conn, pid, "観測の後に止めた")
+
+    got = tell(opened, where, monkeypatch, stop)
+    assert got == {"ok": False, "stale": True, "detail": moved}
+    assert set(read_plan(opened, pid).requests) == before[0]
