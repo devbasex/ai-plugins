@@ -333,7 +333,8 @@ def cmd_answer(args: argparse.Namespace) -> dict:
         if exc.merger is not None:
             outputs["merger"] = exc.merger.value
         outputs.update(_dequeue_outputs(exc.dequeue))
-        return result.stopped(TOOL, "refused", str(exc), outputs=outputs, next=upcoming)
+        wait = exc.dequeue.retry_after if exc.dequeue is not None else None  # キューから外せない理由が上限なら解除までの秒
+        return result.stopped(TOOL, "refused", str(exc), retry_after=wait, outputs=outputs, next=upcoming)
     outputs = {"state": got.judgment.state, "merge_approval": got.merge_approval, "repo": hub.repo}
     if got.merger is not None:
         outputs["merger"] = got.merger.value

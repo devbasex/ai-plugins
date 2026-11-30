@@ -175,12 +175,14 @@ TRANSIENT, PERMISSION, OTHER_CAUSE = "transient", "permission", "other"
 
 class Dequeued(NamedTuple):
     """キューから外した結果。`merge_sha` はマージ済みのときのマージのコミット、`entry_at` は `removed` なら実際に外れた項目の
-    追加時刻（応答に無ければ None）、`entry_changed` なら照会で読んだ今の項目の追加時刻。`cause` は `failed` のときの失敗の種類。"""
+    追加時刻（応答に無ければ None）、`entry_changed` なら照会で読んだ今の項目の追加時刻。`cause` は `failed` のときの失敗の種類、
+    `retry_after` は失敗が上限のときの解除までの秒。"""
 
     result: str
     merge_sha: Optional[str] = None
     entry_at: Optional[str] = None
     cause: Optional[str] = None
+    retry_after: Optional[float] = None
 
 
 def entry_of(node: Any) -> Optional[str]:

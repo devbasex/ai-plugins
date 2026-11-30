@@ -969,3 +969,12 @@ def test_a_failed_dequeue_returns_the_cause(monkeypatch, capsys, last_result, tm
     hub.dequeue_fails = False
     done = _run(capsys, last_result, got["next"])
     assert done["outputs"]["dequeue"] == "removed" and "dequeue_cause" not in done["outputs"]
+
+
+def test_a_dequeue_stopped_by_a_limit_returns_the_wait(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """上限で外せないときは、打ち直すまでの秒を cause.retry_after で返す（稼働状況に現れない失敗）。"""
+    hub = _release_hub(monkeypatch, dequeue_fails=True, dequeue_cause="transient", dequeue_retry_after=60.0)
+    _queued(hub)
+    got = _presented_answer(capsys, last_result, tmp_path, "rejected")
+    assert got["cause"]["retry_after"] == 60.0
+    assert _run(capsys, last_result, got["next"])["cause"]["retry_after"] == 60.0

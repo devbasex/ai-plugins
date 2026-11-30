@@ -31,11 +31,20 @@
 
 | 条件 | `outputs.merger` | 承認する場所 | マージする主体と、承認の後に会話のセッションがすること |
 | --- | --- | --- | --- |
-| `approval.via` が `review` | `review` | GitHub のレビューの承認 | 今の経路のマージ。回答を `answer` で書かない |
+| `approval.via` が `review` | `review` | GitHub のレビューの承認 | 下の「レビューで承認する設定のマージ」。回答を `answer` で書かない |
 | `merge.actor` が `human` | `human` | 承認資料を示した相手のマージ | 人。回答を `answer` で書かない |
 | `release.cd` があり、PR を CD の workflow が扱う。`release.cd.merge_on` が `approval_comment` | `workflow` | 会話の回答を `answer` で書く | 承認の記録のコメントで workflow がマージする。何も打たない |
 | 同上で、`merge_on` が `dispatch` か、書かれていない | `workflow_dispatch` | 同上 | workflow がマージする。起動は会話のセッションが行う（下の手順 3） |
 | 上のどれにも当たらない（`release.cd` が `null`、または workflow が扱わない PR） | `ndf_ci_merge` | 同上 | 会話のセッションが、結果の `next` の `ndf ci merge` を打つ |
+
+**レビューで承認する設定のマージ**は `ndf release-steps merge` が行う。write 以上の権限を持つ人の承認のレビューが
+今の HEAD を指すときだけマージする。会話のセッションは利用者にレビューの承認を依頼し、承認を得た後に次のように進める。
+`merge.actor` が `human` なら、どちらも打たずに人のマージを待つ。
+
+| 設定 | マージする主体 | 会話のセッションがすること |
+| --- | --- | --- |
+| `release.cd` があり、PR を workflow が扱う | workflow の `merge` | `gh workflow run <release.cd.workflow> --repo <outputs.repo> -f step=merge -f pr=<番号>` で起動し、結果を読む。止まったら理由を利用者に伝える |
+| `release.cd` が `null`、または workflow が扱わない PR | 会話のセッション | `ndf release-steps merge --root . --pr <番号> --budget 3600` を背景で打つ |
 
 workflow が扱う PR は、マージ先が本番ブランチで、`release_strategy` が `trunk` ならリリースブランチの書式の head の PR である。
 バージョンを上げない本番宛ての PR は workflow が扱わないので `ndf_ci_merge` になる。
@@ -72,7 +81,7 @@ GitHub Release を作る（CD のある場合は workflow が作り、会話の�
 
    | `outputs.merger` | 打つもの |
    | --- | --- |
-   | `ndf_ci_merge` | 結果の `next`（`ndf ci merge …`）を、引数を足さず削らずに打つ。承認した HEAD とマージ先を固定し、提示への利用者の回答なら設定のバージョン・提示・回答に結び付ける。方式はマージ先の設定の `merge.commit`、待つチェックは `ci.required_checks` |
+   | `ndf_ci_merge` | 結果の `next`（`ndf ci merge …`）を、引数を足さず削らずに打つ。承認した HEAD とマージ先を固定し、提示への利用者の回答なら設定のバージョン・提示・回答に結び付ける。方式はマージ先の設定の `merge.commit`、待つチェックは `ci.required_checks`。CI とマージキューを長く待つので、背景（`run_in_background: true`。時間の上限は指定できる最大）で 1 回起動し、終わりの通知で結果を読む |
    | `workflow` | 何も打たない |
    | `workflow_dispatch` で `next` がある | `next`（`ndf release-steps dispatch-merge …`）を打つ。待ちは下の表 |
    | `workflow_dispatch` で `next` が無い（`merge_on` を書かない設定） | `gh workflow run <release.cd.workflow> --repo <outputs.repo> -f step=merge -f pr=<番号>` |
@@ -100,11 +109,13 @@ GitHub Release を作る（CD のある場合は workflow が作り、会話の�
    | 工程の外で起動した CD が `outputs.stale: mvv` で承認待ち | 資料を作り直して `present` から利用者の回答（`--by user`）を取る |
 
    却下でキューから外せず `next` が無いときは、`outputs.dequeue_cause`（失敗の種類）で分ける。理由の文の
-   `answer --resume` に `--by user` を足して打つのは、次の 1 回だけである。
+   `answer --resume` に `--by user` を足して打つのは、次の 1 回だけである。結果に `cause.retry_after`（秒）があれば、失敗は
+   GitHub の上限である。上限は稼働状況に現れないので、稼働状況は読まず、その秒が過ぎてから 1 回打つ。
 
    | `outputs.dequeue_cause` | すること |
    | --- | --- |
-   | `transient`（通信の失敗・GitHub の 5xx・上限・一時的な GraphQL のエラー） | `GET https://www.githubstatus.com/api/v2/components.json` の `API Requests` を読み、`operational` に戻ったと確かめてから、利用者の連絡を待たずに 1 回打つ。障害の最中なら間を空けて（`test-triage.check-wait` の間隔）読み直す。その 1 回でも外せなければ、打たずに理由を利用者に伝えて終える |
+   | `transient` で `cause.retry_after` がある（上限） | 背景でその秒を待ってから 1 回打つ。その 1 回でも外せなければ、打たずに理由を利用者に伝えて終える |
+   | `transient` で `cause.retry_after` が無い（通信の失敗・GitHub の 5xx・一時的な GraphQL のエラー） | `GET https://www.githubstatus.com/api/v2/components.json` の `API Requests` を読み、`operational` に戻ったと確かめてから、利用者の連絡を待たずに 1 回打つ。障害の最中なら間を空けて（`test-triage.check-wait` の間隔）読み直す。その 1 回でも外せなければ、打たずに理由を利用者に伝えて終える |
    | `permission`（401・403・権限の不足）・`other` | 打たない。token の権限など人が直す点を理由の文に添えて利用者に戻す。利用者が直したと伝えたら 1 回打つ |
 
 ## マージ先ごとの判定

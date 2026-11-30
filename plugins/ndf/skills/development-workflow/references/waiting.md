@@ -214,9 +214,10 @@ ndf plan wait plan-1101.json plan-1102.json plan-release-dev.json
 4. 承認の後、リリースのワークフローを `new release --channel prod --dev-state <開発版のプランの状態ディレクトリ> --state <状態>` で作り、
    `queue <リリースのワークフロー>` と `wait <リリースのワークフロー>` をバックグラウンドで起動する。リリースのワークフローの先頭の `approve` が、
    開発版の facts の承認したコミットと 3 の記録を照らして承認資料へ承認の記録を書く（記録が無い・facts の後に承認資料が
-   書き直されていれば、書かずに承認ゲートで止まり `release` へ進まない）。状態のファイルが無いときは、`approve` の前に
-   `ndf release-steps present` が返した `routes` の `answer` に `--by user` を足して打ち、承認の記録を書いておく
-   （[承認からマージまでの手順](production-merge.md#承認からマージまでの手順)）。
+   書き直されていれば、書かずに承認ゲートで止まり `release` へ進まない）。状態のファイルが無いときは、3 の回答を承認の記録に
+   使わない。`approve` の前に、[承認からマージまでの手順](production-merge.md#承認からマージまでの手順)の手順 1・2 で
+   提示して回答を取り直す。`ndf release-steps present --pr <番号> --material <承認資料>` で提示し、`gate` が返ったら
+   その内容で利用者に質問する。回答を得てから、`routes` の `answer` に `--by user` を足して打つ。`present` より前に得た回答では打たない。
    リリースのワークフローのステップの最後はクリーンアップ（`ndf release-steps cleanup`）で、リリースの PR（`release/v<バージョン>` → main）と
    スプリントの PR（`--prs`）のブランチ・worktree を片付ける。`git branch -D` が要るブランチがあれば承認ゲートで止まる
 5. どこかのプランが止まったら、原因を直してから `queue --resume <パス>` と `wait <パス>` をバックグラウンドで起動する。
@@ -260,9 +261,9 @@ ndf plan wait plan-1101.json plan-1102.json plan-release-dev.json
   ステージは前のステージがすべて完了のときだけ流れる。承認の後に別のエントリポイントから入るステップ（`merge-approved`・`promote-approved`）
   は `--from <プラン名>=<ステップ>` を足す
 - ステージの番号とプランのファイル名は `new sprint` の出力（`sprint.json` の `ステージ`）が正である
-- `--state` を渡さないスプリントでは、リリース承認ゲートで
-  `ndf release-steps present` が返した `routes` の `answer` に `--by user` を足して打つ
-  （[承認からマージまでの手順](production-merge.md#承認からマージまでの手順)）
+- `--state` を渡さないスプリントのリリース承認ゲートでは、先に `ndf release-steps present --pr <番号> --material <承認資料>` で
+  提示する。`gate` が返ったら、その内容で利用者に質問する。回答を得てから、`routes` の `answer` に `--by user` を足して打つ
+  （[承認からマージまでの手順](production-merge.md#承認からマージまでの手順)の手順 1・2）
 - 確定仕様化・振り返り・棚卸しは `normal` のプランが持たないため、supervisor で回す（[agent-layers.md](agent-layers.md) の表のマージ・仕上げの行）
 - 本番の後に続けるコマンドは [relay.md](relay.md)、`pace: fast` と `pace: auto` の並びは [pace.md](pace.md) にある
 

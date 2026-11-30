@@ -299,8 +299,15 @@ plugin の README はデプロイで変えない。質は実装の PR の本文�
 
 **ブランチ戦略の設定でリリースし、CD の workflow がある形では、組み立てから公開までを workflow が行う**（置き方は
 [references/release-workflow.md](references/release-workflow.md)、打ち方は [references/release-steps.md](references/release-steps.md)）。
-会話のセッションは workflow を起動し、承認を取り、結果を読む。`release.cd` が `null` の形では 1 と 4 の workflow は無く、
-マージは `outputs.merger` に従う。`stopped` なら `summary` を報告して止まる。
+会話のセッションは workflow を起動し、承認を取り、結果を読む。`stopped` なら `summary` を報告して止まる。
+
+**`release.cd` が `null` の形では workflow が無いので、組み立てと公開も会話のセッションが打つ。**
+
+- 組み立て（下の 1 の代わり）: `ndf release-steps assemble --root . --channel production --level <patch|minor|major> --base <ベースブランチ> --production <本番ブランチ>`
+  （開発版とリリース方式ごとの引数は [references/release-workflow.md](references/release-workflow.md) の「ほかの CI から呼ぶ」）
+- 承認とマージ（下の 2・3）: マージは `outputs.merger` に従う
+- 公開（下の 4 の代わり）: マージの後に `ndf release-steps record --root . --pr <リリースの PR> --production <本番ブランチ> --production-sha <本番へ入れたコミット>` を打つ。
+  `release.tag` に書式があれば、続けて `ndf release-steps publish --root . --revision <本番ブランチへ入ったコミット>` を打つ
 
 1. 組み立て: `gh workflow run <workflow> -f step=assemble -f level=<patch|minor|major>`（開発版は `-f channel=dev`）
 2. 承認: 「公開前の提示と承認」のとおり `present` で見せ、承認を得てから `answer` を打つ

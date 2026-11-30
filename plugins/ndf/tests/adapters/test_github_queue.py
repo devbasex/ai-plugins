@@ -137,6 +137,12 @@ def test_a_failed_dequeue_names_the_cause_of_the_failure(error, want) -> None:
     assert _hub(Wire(_node(), _node(), leave_error=error)).dequeue(7).cause == want
 
 
+def test_a_failed_dequeue_keeps_the_wait_of_a_limit() -> None:
+    limit = GitHubError("一次の上限", status=403, retry_after=60.0, quota="graphql")
+    assert _hub(Wire(limit)).dequeue(7).retry_after == 60.0
+    assert _hub(Wire(_node(), _node(), leave_error=limit)).dequeue(7).retry_after == 60.0
+
+
 def test_a_graphql_error_keeps_its_types(monkeypatch) -> None:
     """GraphQL の誤りの種類（`errors[].type`）を `GitHubError.types` に残す（権限の不足を見分ける）。"""
     errors = [SimpleNamespace(type="FORBIDDEN", message="Resource not accessible by integration")]

@@ -54,8 +54,8 @@ def _cause_of(exc: GitHubError) -> str:
     return github_merge.TRANSIENT if any(p in text for p in TRANSIENT_PHRASES) else github_merge.OTHER_CAUSE
 
 
-def _failed(cause: str) -> Dequeued:
-    return Dequeued(github_merge.DEQUEUE_FAILED, cause=cause)
+def _failed(exc: GitHubError) -> Dequeued:
+    return Dequeued(github_merge.DEQUEUE_FAILED, cause=_cause_of(exc), retry_after=exc.retry_after)
 
 
 def _queue_node(hub: GitHub, number: int) -> Any:
@@ -80,25 +80,25 @@ def dequeue(hub: GitHub, number: int, entry_at: Optional[str] = None) -> Dequeue
     try:
         node = _queue_node(hub, number)
     except GitHubError as exc:  # 照会できなければキューに残りうるので失敗として返す
-        return _failed(_cause_of(exc))
+        return _failed(exc)
     early = github_merge.dequeue_decision(node, entry_at)
     if early is not None:
         return early
     try:
         return Dequeued(github_merge.REMOVED, None, leave(hub, node["id"]))
     except GitHubError as exc:  # 外す変更の失敗は、照会を 1 回だけ打ち直して見分ける
-        return _after_failed_leave(hub, number, _cause_of(exc))
+        return _after_failed_leave(hub, number, _failed(exc))
 
 
-def _after_failed_leave(hub: GitHub, number: int, cause: str) -> Dequeued:
-    """外す変更が失敗した後の照会の打ち直し。その間にキューがマージを終えていれば `merged`、ほかは `failed`（`cause` は
-    外す変更の失敗の種類）。"""
+def _after_failed_leave(hub: GitHub, number: int, failed: Dequeued) -> Dequeued:
+    """外す変更が失敗した後の照会の打ち直し。その間にキューがマージを終えていれば `merged`、ほかは `failed`（外す変更の
+    失敗の結果）。"""
     try:
         again = _queue_node(hub, number)
     except GitHubError:  # 打ち直しも読めなければキューに残りうるので失敗として返す
-        return _failed(cause)
+        return failed
     merged = github_merge.dequeue_decision(again, None)
-    return merged if merged is not None and merged.result == github_merge.DEQUEUE_MERGED else _failed(cause)
+    return merged if merged is not None and merged.result == github_merge.DEQUEUE_MERGED else failed
 
 
 def enqueue_only(hub: GitHub, pull: Pull, method: Optional[str], jump: bool, expect: Optional[MergeExpect]) -> MergeOutcome:
