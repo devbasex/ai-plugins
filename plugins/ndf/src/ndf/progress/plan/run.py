@@ -268,7 +268,7 @@ def last_moved(conn: Any, view: lane.PlanView, rows: dict[str, list[lane.LaneRow
     return out
 
 
-def _merge_recorded(payload: Mapping[str, Any]) -> bool:
+def merge_recorded(payload: Mapping[str, Any]) -> bool:
     """ステップの記録 1 件が PR のマージの記録か: 数えるステップの結果が ok で、`metrics.merge` がマージ済みの語。
 
     回答の待ちの記録は結果を持たず、止まったステップの結果は ok でないので数えない。"""
@@ -288,7 +288,7 @@ def merge_counted(events: Sequence[model.Event]) -> bool:
     for ev in events:
         if ev.draft.kind == REOPENED:
             counted = False
-        elif ev.draft.kind == STEP_EVENT and ev.draft.payload is not None and _merge_recorded(ev.draft.payload):
+        elif ev.draft.kind == STEP_EVENT and ev.draft.payload is not None and merge_recorded(ev.draft.payload):
             counted = True
     return counted
 

@@ -397,7 +397,7 @@ class Env:
     # 作り直し用のブランチからマージした PR を読む口。無ければマージ済みを記録しない
     pulls_of_head: Optional[redo.PullsOfHead] = None
     # 外のオーガナイザーの下のレーンで、スプリントの PR の作成・マージのステップが終わった時点の今の値と知らせを書く口。警告を返す
-    lane_published: Callable[[View, stages.StageDef, stages.StepDef], list[str]] = lambda _v, _s, _step: []
+    lane_published: Callable[[View, stages.StageDef, stages.StepDef, Mapping[str, Any]], list[str]] = lambda _v, _s, _step, _report: []
 
 
 def resync(st: store.Store, machine_id: str, cwd: Path, env: Env) -> dict[str, Any]:
@@ -876,7 +876,7 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
     if step.kind == "merge" and res.status == result.OK:
         d.warnings.extend(redo.note_merged(d.st, v, rec, d.env.pulls_of_head))
     if res.status == result.OK:
-        d.warnings.extend(d.env.lane_published(v, s, step))
+        d.warnings.extend(d.env.lane_published(v, s, step, res.report))
     return _step_draft(v, s, step, prog, res)
 
 

@@ -188,7 +188,7 @@ class _FakeGit:
         return list(self.files)
 
 
-def _publish(root, name, step_kind, files, stage_id="pull-request"):
+def _publish(root, name, step_kind, files, stage_id="pull-request", step_id=None, merge="merged", status="ok"):
     from types import SimpleNamespace
 
     from ndf.progress import lane
@@ -196,8 +196,10 @@ def _publish(root, name, step_kind, files, stage_id="pull-request"):
 
     reader = lane.GitReader(lambda: lane.BaseRef("origin", "main", "origin/main"), lambda: _FakeGit(files))
     env = {"NDF_ORGANIZER_DIR": str(root), "NDF_ORGANIZER_LANE": name, "NDF_VERSION": "11.0.0"}
+    step = SimpleNamespace(id=step_id or ("pr-merge" if step_kind == "merge" else "pr"), kind=step_kind)
+    report = {"status": status, "metrics": {} if merge is None else {"merge": merge}}
     return lane_notice.write_lane_values(
-        reader, env, SimpleNamespace(machine_id=f"state-{name}"), SimpleNamespace(id=stage_id), SimpleNamespace(kind=step_kind)
+        reader, env, SimpleNamespace(machine_id=f"state-{name}"), SimpleNamespace(id=stage_id), step, report
     )
 
 
@@ -211,6 +213,23 @@ def test_creating_the_sprint_pr_writes_the_lane_value_and_merging_empties_it(tmp
     assert held["touches"] == ["docs/a.md", "src/x.py"] and held["sprint_state"] == "state-loop-a" and held["ndf_version"] == "11.0.0"
     assert set(held) == set(facts.value("ndf-files", "organizer-lane", "fields"))
     assert _publish(tmp_path, "loop-a", "merge", ["ignored"]) == []
+    assert _lane_file(tmp_path, "loop-a")["touches"] == []
+
+
+@pytest.mark.parametrize("merge", ["deferred", None])
+def test_a_merge_step_that_did_not_merge_keeps_the_touches(tmp_path, merge):
+    """マージを先送りした（PR が開いたままの）結果では、触る場所を空にしない（#4304 の決定 12）。"""
+    _publish(tmp_path, "loop-a", "work", ["src/x.py"])
+    assert _publish(tmp_path, "loop-a", "merge", [], merge=merge) == []
+    assert _lane_file(tmp_path, "loop-a")["touches"] == ["src/x.py"]
+
+
+@pytest.mark.parametrize("merge", ["merged", "already"])
+def test_the_release_merge_of_the_deploy_stage_empties_the_touches(tmp_path, merge):
+    """先送りしたマージは、デプロイのステップ `release`（中の `release-merge`）がマージした時点で空にする。"""
+    _publish(tmp_path, "loop-a", "work", ["src/x.py"])
+    _publish(tmp_path, "loop-a", "merge", [], merge="deferred")
+    assert _publish(tmp_path, "loop-a", "release", [], stage_id="deploy", step_id="release", merge=merge) == []
     assert _lane_file(tmp_path, "loop-a")["touches"] == []
 
 
@@ -241,12 +260,9 @@ def test_nothing_is_written_outside_the_pull_request_stage_or_without_a_destinat
     from ndf.progress.gate import lane_notice
 
     reader = lane.GitReader(lambda: None, lambda: None)
-    assert (
-        lane_notice.write_lane_values(
-            reader, {}, SimpleNamespace(machine_id="m"), SimpleNamespace(id="pull-request"), SimpleNamespace(kind="work")
-        )
-        == []
-    )
+    step = SimpleNamespace(id="pr", kind="work")
+    stage = SimpleNamespace(id="pull-request")
+    assert lane_notice.write_lane_values(reader, {}, SimpleNamespace(machine_id="m"), stage, step, {"status": "ok"}) == []
 
 
 def test_a_failed_write_is_a_warning_not_an_error(tmp_path):
