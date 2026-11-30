@@ -33,6 +33,7 @@ from typing import Any, Optional
 from ndf import cli
 from ndf.adapters import git as git_mod
 from ndf.adapters import github as github_mod
+from ndf.adapters import publish as publish_mod
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_kinds
 from ndf.core import branch_strategy, merge_approval
@@ -579,6 +580,8 @@ _ERRORS: tuple[tuple[type[Exception], str], ...] = (
     (store_mod.StoreError, "precondition"),
     (units.UnitsError, "precondition"),
     (tagging.TagMoved, "refused"),
+    (assemble.TooLong, "limit"),
+    (publish_mod.SteadySecret, "precondition"),
     (assemble.AssembleError, "precondition"),
     (assemble.ReleaseOpen, "refused"),
     (trail.TrailError, "refused"),
@@ -594,10 +597,19 @@ _ERRORS: tuple[tuple[type[Exception], str], ...] = (
 )
 
 
-def _stopped_of(exc: Exception) -> dict:
+# GitHub の誤りを停止の種類 `github` で返すサブコマンド（何も書かずに止まり、打ち直せる。#4882）
+_GITHUB_STOPS = frozenset({"assemble"})
+
+
+def _stopped_of(exc: Exception, command: Optional[str] = None) -> dict:
+    """例外を停止の結果にする。`command` はサブコマンドの名前（GitHub の誤りの種類を決める）。"""
     if isinstance(exc, github_mod.GitHubError):
+        if command in _GITHUB_STOPS:
+            return result.stopped(TOOL, "github", str(exc), retry_after=exc.retry_after)
         kind = "infra_wait" if exc.retry_after is not None else "unknown"
         return result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)
+    if isinstance(exc, assemble.TooLong):
+        return result.stopped(TOOL, "limit", str(exc), items=exc.items, outputs={"excess": exc.excess})
     kind = next(k for t, k in _ERRORS if isinstance(exc, t))
     return result.stopped(TOOL, kind, str(exc))
 
@@ -607,5 +619,5 @@ def main(argv: list[str]) -> int:
     try:
         out = HANDLERS[args.command](args)
     except (github_mod.GitHubError, *(t for t, _k in _ERRORS)) as exc:
-        out = _stopped_of(exc)
+        out = _stopped_of(exc, args.command)
     return result.emit(out)

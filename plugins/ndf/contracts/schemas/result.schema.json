@@ -122,6 +122,7 @@
         },
         "state": {"type": "string", "minLength": 1, "description": "release-steps: 承認の判定（answer・approval-check・approval-state。release-cd.yml の approval-check が読む）"},
         "writer": {"type": "string", "minLength": 1, "description": "release-steps present: 承認の証跡の書き手"},
+        "excess": {"type": "integer", "minimum": 1, "description": "release-steps assemble: 変更点を載せた承認資料を提示のコメントの形にしたとき、長さの上限を超えた文字数（停止の種類 limit。#4882）"},
         "records": {"type": "boolean", "description": "release-steps merge: 本番へ入った後にリリース記録を書くか（release-cd.yml が読む）"},
         "production_sha": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "release-steps merge: 本番へ入ったコミット（release-cd.yml が読む）"},
         "sync_pr": {"type": "integer", "minimum": 1, "description": "release-steps merge: 本番の変更をベースへ戻す PR"},
