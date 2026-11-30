@@ -299,6 +299,10 @@
         "--expect-pr": {
           "type": "integer",
           "description": "承認する PR の番号（--gate release のときだけ）。判定に使う入力の PR と違えば、PR を読まず判定もコメントもせずに not_applicable で止まる"
+        },
+        "--ask-human": {
+          "type": "boolean",
+          "description": "承認ゲートが人の回答を待つと決まっているときに渡す。判定は打つが省かず、PR にマージの承認の証跡を書かない"
         }
       },
       "required": [

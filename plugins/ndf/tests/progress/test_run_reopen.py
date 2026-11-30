@@ -149,3 +149,12 @@ def test_a_gate_asked_in_the_conversation_waits_even_when_the_new_judgement_coul
     ]
     v = run.View("m", REV, snap, {}, events)
     assert run._running_move(v, snap.stages[0]).action == action
+
+
+def test_only_the_judgement_of_a_gate_waiting_for_a_human_is_told_not_to_skip():
+    mvv = stages.StepDef("design-mvv", STAGE, "ndf.script", "record", "r")
+    gate = stages.StepDef("design-gate", STAGE, definition.LISTEN_CALL, stages.GATE_KIND, "r", gate="design")
+    s = _stage(mvv, gate)
+    call = invoke.StageRun(invoke.SCRIPT, invoke.PACKAGE, {}, (), "none", "record", {"argv": ["ndf"]})
+    for held, argv in ((set(), ["ndf"]), ({"design-gate"}, ["ndf", model.ASK_HUMAN_FLAG])):
+        assert folding.judging_run(s, mvv, folding.StepProgress(held=held), call).args["argv"] == argv

@@ -37,7 +37,7 @@ from ndf.contracts.worker_kinds import Recorded
 from ndf.core import durable, merge_approval
 from ndf.core.plan import cli as plan_cli
 from ndf.progress import carry, command, definition, invoke, issue_values, model, stages, store
-from ndf.progress.folding import REQUEST_CHANGES, StepProgress, answer_word, step_progress
+from ndf.progress.folding import REQUEST_CHANGES, StepProgress, answer_word, judging_run, step_progress
 from ndf.progress.records import Records, github_records, sync_records
 from ndf.progress.run_view import (
     ACTOR,
@@ -861,6 +861,7 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
     answers = StageAnswers(v, s.name)
     approved = approved_seen(answers, d.st.root)
     run = replace(invoke.stage_run(s, step, inputs), notes=prog.notes, retries=prog.retries, approved=approved)
+    run = judging_run(s, step, prog, run)
     if invoke.kind_of(step) == invoke.PLAN:
         run = replace(run, released=_released_reader(answers))
     waited = prog.waiting is not None and prog.waiting["step"] == step.id

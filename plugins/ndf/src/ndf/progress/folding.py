@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Optional
 
 from ndf.contracts import causes, facts, result
@@ -54,7 +54,7 @@ class StepProgress:
     finished_at: dict[str, int] = field(default_factory=dict)
     again: list[dict[str, Any]] = field(default_factory=list)
     # #4795: `approval_stale` で失敗した行か、その失敗の後の開始で未了に戻す（承認ゲートと、その前の読み手役の）ステップ。
-    # `rejudge` は承認ゲートの前の MVV 判定のステップ、`carried` は最後の `retry` が会話で受けた回答を取り込んだか
+    # `rejudge` は承認ゲートの前の MVV 判定のステップ、`carried` は最後の `retry` が会話で受けた回答を読み込んだか
     stale: bool = False
     reopen: tuple[str, ...] = ()
     rejudge: tuple[str, ...] = ()
@@ -91,16 +91,16 @@ class StepProgress:
         （同じ 2 つを戻す前例は `answering._reopen_unbound`。設計 PR を作るステップは流し直さない）。
 
         MVV 判定も今の対象で打ち直す。残すと、古い対象の判定がゲートを省くか、承認資料に今の変更の判定が載らない。
-        会話の回答を取り込んだ流し直しだけは残す。判定が変わると承認資料の SHA-256 が変わり、回答を引き継げないためである。"""
+        会話の回答を読み込んだ流し直しだけは残す。判定が変わると承認資料の SHA-256 が変わり、回答を引き継げないためである。"""
         judged = () if self.carried else tuple(s for s in self.rejudge if _holds_judgement(self.done.get(s)))
         for step in (*judged, *self.reopen):
             if self.done.pop(step, None) is not None:
                 self.resets[step] = (self.resets[step] if step in self.resets else 0) + 1
 
     def _retried(self, _ev: model.Event, p: dict[str, Any]) -> None:
-        """流し直しの記録。会話で受けた回答を取り込んだかを残す（`retry --carry`）。
+        """流し直しの記録。会話で受けた回答を読み込んだかを残す（`retry --carry`）。
 
-        会話の回答のファイルがあった工程（読み込めなかったときを含む）の承認ゲートは、以後 MVV 判定で省かない。人が一度答えた
+        会話の回答のファイルがあった工程（読み込めなかったときを含む）の承認ゲートは、以後 MVV 判定で省かない。人が一度回答した
         ゲートを、回答（却下を含む）を使えなくなった後に AI の承認で通さないためである。"""
         self.carried = isinstance(p.get("carry"), dict)
         if self.carried or p.get(CARRY_UNREAD):
@@ -171,6 +171,16 @@ def _holds_judgement(report: Optional[dict[str, Any]]) -> bool:
     """済んだステップの結果が MVV 判定の出力を持つか。判定のステップの無い古い定義では、直前のステップを戻さない。"""
     outputs = report.get("outputs") if isinstance(report, dict) else None
     return isinstance(outputs, dict) and model.MVV_KEY in outputs
+
+
+def judging_run(s: stages.StageDef, step: stages.StepDef, prog: StepProgress, run: invoke.StageRun) -> invoke.StageRun:
+    """人の回答を待つと決まった承認ゲートの MVV 判定のステップには、省かない引数を足す（#4795）。
+
+    省ける判定は PR にマージの承認の証跡を書くので、足さないと、ゲートが人を待つ間も AI の承認で別の経路からマージできる。"""
+    asked = any(g.kind == stages.GATE_KIND and g.id in prog.held and model.MVV_GATE_STEPS.get(g.gate) == step.id for g in s.steps)
+    if not asked:
+        return run
+    return replace(run, args={**run.args, "argv": [*run.args["argv"], model.ASK_HUMAN_FLAG]})
 
 
 def step_progress(v: View, stage: str) -> StepProgress:
