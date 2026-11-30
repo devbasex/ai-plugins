@@ -26,12 +26,13 @@ from filelock import FileLock, Timeout
 
 from ndf.adapters.git import Git
 from ndf.contracts import limits
+from ndf.core import places
 from ndf.domains.worktree import container, ndf_settings, deps, allocations, localenv, outcomes, repo, testenv_decide
 from ndf.testing import testenv as placement
 
 SECTION = ndf_settings.TESTENV
-# 証跡の保存先（worktree の下。共通の git ディレクトリの info/exclude で追跡から外す）
-EVIDENCE = ".ndf-evidence"
+# 証跡の保存先（worktree の下。用意するときに中の `.gitignore` で追跡から外す）
+EVIDENCE = places.relpath("testenv-evidence")
 # 同じテスト環境の実行の目印を待つ上限の方針（contracts/limits/）
 INUSE_LOCK = "worktree.inuse-lock"
 
@@ -314,14 +315,15 @@ def down(t: Target, volumes: bool = False) -> int:
 # --- テストの実行 --------------------------------------------------------------
 
 
-def _exclude_evidence(t: Target) -> None:
-    """証跡の保存先を、共通の git ディレクトリの info/exclude へ登録する（worktree 固有の exclude は git が読まない）。"""
-    exclude = Git(t.path).common_dir() / "info" / "exclude"
-    exclude.parent.mkdir(parents=True, exist_ok=True)
-    lines = exclude.read_text(encoding="utf-8").splitlines() if exclude.is_file() else []
-    if f"{EVIDENCE}/" not in lines:
-        with exclude.open("a", encoding="utf-8") as f:
-            f.write(f"{EVIDENCE}/\n")
+def _prepare_evidence_root(t: Target) -> None:
+    """証跡の保存先を用意する。リンクをたどって worktree の外へ書かないように、外を指していれば `TestenvError`。"""
+    real = os.path.realpath(t.path / EVIDENCE)
+    if not t.contains(real):
+        raise TestenvError(f"証跡の保存先が worktree の外を指す: {real}")
+    try:
+        places.prepare("testenv-evidence", t.path)
+    except places.PlaceError as exc:
+        raise TestenvError(str(exc)) from exc
 
 
 def _kind_values(spec: dict[str, Any], ports: dict[str, Any]) -> dict[str, str]:
@@ -336,13 +338,13 @@ def _kind_values(spec: dict[str, Any], ports: dict[str, Any]) -> dict[str, str]:
 
 
 def _prepare_evidence(t: Target, environment: str, out: Optional[Path]) -> str:
-    """証跡の保存先を決めて作り、info/exclude へ登録して実体のパスを返す。worktree の外を指せば `TestenvError`。"""
+    """証跡の保存先を決めて作り、実体のパスを返す。worktree の外を指せば `TestenvError`。"""
     where = out if out is not None else t.path / EVIDENCE / f"{environment}-{time.strftime(allocations.COMPACT_STAMP, time.gmtime())}"
     real = os.path.realpath(where if where.is_absolute() else t.path / where)
     if not t.contains(real):
         raise TestenvError(f"証跡の保存先が worktree の外を指す: {real}")
+    _prepare_evidence_root(t)
     Path(real).mkdir(parents=True, exist_ok=True)
-    _exclude_evidence(t)
     return real
 
 
@@ -365,11 +367,10 @@ def reach(t: Target, service: str) -> dict[str, str]:
     if not t.shell.has_docker():
         raise TestenvError(f"コンテナの実行系（{t.shell.docker}）が見つからない")
     values = compose_env(t)
-    _exclude_evidence(t)
+    _prepare_evidence_root(t)
     token = secrets.token_hex(16)
     rel = f"{EVIDENCE}/reach-{token}"
     mark = t.path / rel
-    mark.parent.mkdir(exist_ok=True)
     mark.write_text(token, encoding="utf-8")
     try:
         done = t.shell.docker_run("compose", "exec", "-T", service, "cat", rel, env=values, cwd=t.path)

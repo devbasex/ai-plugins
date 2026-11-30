@@ -14,21 +14,20 @@ from typing import Iterable, Optional
 
 from ndf import identity
 from ndf.adapters.git import Git, GitError, WorktreeEntry, repo_roots
-from ndf.contracts import facts
 from ndf.core import places
 
 # マージ済みと認められなかったブランチを残すときに添える文（`-D` は NDF が打たず、人が確かめて打つ。C4）
 MANUAL_FORCE = "消すなら人が確かめて -D で消す"
 
 
-def worktrees_dir(main_dir: Path) -> Path:
-    """開発 worktree を置くディレクトリ（メインディレクトリの下）。"""
-    return main_dir / facts.value("locations", "worktrees", "path")
+def worktrees_dir(cwd: Path) -> Path:
+    """開発 worktree を置くディレクトリ（メインディレクトリの下）を用意して返す（中の `.gitignore` が git に無視させる）。"""
+    return places.prepare("worktrees", cwd)
 
 
-def worktree_path(main_dir: Path, branch: str) -> Path:
-    """ブランチの worktree の保存先 `<メインディレクトリ>/.worktrees/<ブランチ>`。"""
-    return worktrees_dir(main_dir) / branch
+def worktree_path(cwd: Path, branch: str) -> Path:
+    """ブランチの worktree の保存先 `<メインディレクトリ>/.worktrees/<ブランチ>`（親のディレクトリを用意する）。"""
+    return worktrees_dir(cwd) / branch
 
 
 @dataclass(frozen=True)
@@ -58,8 +57,8 @@ Worktree = WorktreeEntry
 
 
 def dev_worktrees(main_dir: Path, items: Iterable[Worktree]) -> list[Worktree]:
-    """保存先 `.worktrees/` の下（その下の `.ndf/` の作業用を除く）の worktree。"""
-    root = os.path.realpath(worktrees_dir(main_dir))
+    """保存先 `.worktrees/` の下（その下の `.ndf/` の作業用を除く）の worktree。一覧を絞るだけなので保存先は作らない。"""
+    root = os.path.realpath(places.resolve("worktrees", main_dir))
     scratch = os.path.join(root, identity.FIXED_WORDS["ndf_settings_dir"])
     picked = []
     for item in items:

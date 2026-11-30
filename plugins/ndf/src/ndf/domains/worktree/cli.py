@@ -28,7 +28,7 @@ from ndf import cli, identity
 from ndf.adapters import github as github_mod
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import result
-from ndf.core import durable
+from ndf.core import durable, places
 from ndf.domains.worktree import (
     cleanup,
     cleanup_decide,
@@ -166,7 +166,7 @@ def _guard(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
     decl = ndf_settings.load(where.main_dir)
     if decl is None:
         return result.result(TOOL, result.OK, "設定が無いリポジトリでは案内しない")
-    wdir = repo.worktrees_dir(where.main_dir).relative_to(where.main_dir).as_posix()
+    wdir = places.relpath("worktrees")  # 案内では保存先を作らない
     location = guard_decide.Location(str(where.main_dir), where.in_worktree, decl.allow_paths, wdir)
     base = os.path.realpath(args.base if args.base is not None else args.cwd)
     paths = guard_decide.flagged(args.paths, base, location)
@@ -306,6 +306,8 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         return result.stopped(TOOL, "precondition", str(exc))
     except GitError as exc:
         return result.stopped(TOOL, "unknown", str(exc))
+    except places.PlaceError as exc:
+        return result.stopped(TOOL, exc.kind, str(exc))
     except github_mod.GitHubError as exc:
         kind = "infra_wait" if exc.retry_after is not None else "unknown"
         return result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)
