@@ -13,7 +13,7 @@ graph TD
     W2[CI のジョブ<br/>runtime-plugin-validate] --> V[validate-runtime-plugins.sh<br/>変える]
     V --> L
     W3[CI のジョブ<br/>script-structure-check] --> R[check-plugin-refs.py<br/>変える]
-    S[製品の 4 つの Skill の手順<br/>変える]
+    S[製品の 5 つの Skill の手順<br/>変える]
 ```
 
 設計に要る、これまでの構造は次の 4 つである（2026-11-30、`ndf` 11.0.60 の作業場所で確かめた）。
@@ -53,7 +53,7 @@ graph TD
 | # | 機能 | 誰が使うか |
 | --- | --- | --- |
 | F1 | 配る Skill の外向きリンクの検査（`check-plugin-links.py`） | このリポジトリの開発者と CI |
-| F2 | リンクの追跡を求めない `plan-to-spec`・`quality-gates`・`tdd-cycle`・`ml-model-structure` の手順 | NDF の利用者と AI |
+| F2 | リンクの追跡を求めない `plan-to-spec`・`quality-gates`・`tdd-cycle`・`ml-model-structure`・`development-workflow` の手順 | NDF の利用者と AI |
 
 ## 構成要素
 
@@ -69,7 +69,7 @@ graph TD
 | main の ruleset | 必須のチェックから `markdown-link-check` を外す |
 | `scripts/check-skill-repo-assumptions.py` | このスクリプトが持つ、このリポジトリだけの語の一覧で、`check-markdown-links` を `check-plugin-links` に替える |
 | テストと、テストの所要時間の表（`test_check_required_checks.py`・`test_check_plugin_refs.py`・`pytest-shard-seconds.json`）、`ci-heavy-skip.py` の説明 | 消えるジョブ名・スクリプト名・「リンクを CI が確かめる」の説明を合わせる |
-| 製品の 4 つの Skill と `AUTHORING.md` | リンクを追跡して直す手順と完了の条件を削る（下の表） |
+| 製品の 5 つの Skill と `AUTHORING.md` | リンクを追跡して直す手順と完了の条件を削る（下の表） |
 | 指示書・貢献の案内・PR テンプレート・`issues/README.md`・確定仕様 | 検査と付け替えの記述を直す |
 
 製品の Skill は次のように変える。
@@ -81,6 +81,7 @@ graph TD
 | `quality-gates/SKILL.md`・`references/definition-of-done.md` | 「リンクと記法のチェック」を「記法と行数のチェック」にする。「リンクが切れていない」を削り、`light` の「リンクと手順が実行可能」は「手順が実行可能」にする |
 | `tdd-cycle/SKILL.md`・`references/test-quality.md` | 文書の変更の代わりの確認を「手順の実行可能性を確認する」にする。例 8 の表の参照切れの行と、「削除してよいテスト」の項にある、参照切れを述べた括弧書きを削る。`.md` の文言を確かめるテストを書かない決まりは残す |
 | `ml-model-structure/SKILL.md` | パスの更新の対象をコードとビルドが読むパスに限り、完了の確認の「dead link なし」を削る |
+| `development-workflow/references/workflow-modes.md` | モードの例の表で、文書の更新（`light`）の「リンクと手順の実行可能性を確認する」を「手順の実行可能性を確認する」にする |
 | `AUTHORING.md` | CI で同じワークフローが打つスクリプトの例から、消すスクリプトを外す |
 
 ## 入出力のコントラクト
@@ -108,13 +109,14 @@ sequenceDiagram
     participant A as AI（承認を受けて操作）
     participant G as main の ruleset
     participant O as ほかの開いている PR
-    P->>P: markdown-link-check を除くチェックが通るのを待つ
+    P->>P: markdown-link-check と required-checks-check を除くチェックが通るのを待つ
     A->>G: 必須から markdown-link-check を外す
-    A->>P: required-checks-check を打ち直し、merge queue へ入れる
+    A->>P: required-checks-check を打ち直し、通ることを確かめて merge queue へ入れる
     P-->>G: マージ（ジョブが main から消える）
     A->>O: 切り替えの間に required-checks-check が落ちた PR のブランチを main へ追従させる
 ```
 
+- ruleset から外す前は、実装の PR の `required-checks-check` は必ず落ちる。PR はジョブ `markdown-link-check` を消すのに、ruleset にはその名前が必須として残り、「消えた必須」と判定されるためである。ruleset から外した後に打ち直せば通る（この検査は実行のたびに今の ruleset を読む）
 - ruleset を変える前に今の必須の一覧を読み、`markdown-link-check` の 1 件だけを除いて書く。書いた後に読み直す
 - 切り替えの間に落ちた PR は、打ち直し（re-run）では直らない。打ち直しは元のコミットのワークフローを使うためである。main の取り込みで新しい実行を起こす
 - 実装の PR がマージできないと分かったら、ruleset へ `markdown-link-check` を戻す
@@ -155,14 +157,14 @@ python3 scripts/check-required-checks.py --repo devbasex/ai-plugins --branch mai
 - **代償**: 数十行の自前の検査を保守する
 - 作り方: 自前で作る・ライブラリやサービスを使う
 - 比べた候補: LIB1 / LIB2 / LIB3
-- 根拠: Value 9「1 つのモジュール・クラス・関数が 1 つの責務を持ち、名前から役割が読める」・Value 12（MVV バージョン 11）
+- 根拠: Value 9「1 つのモジュール・クラス・関数が 1 つの責務を持ち、名前から役割が読める」・Value 12「広く利用され、メンテナンスが活発で実績のある、著名かつ最新のものがあればそれが使われ、独自実装はできるだけ避けられる」（MVV バージョン 11。リンクの読み取りは広く使われるライブラリに任せ、要件を満たすものが見つからなかった範囲の判定だけを自前で書く）
 
 ### 決定 3: 配る Skill を漏れなく見るため、対象を plugin.json を持つプラグインの Skill にする
 
 - **質問**: 「配る Skill」をどう決めるか
 - **選んだ案**: `.claude-plugin/plugin.json` を持つディレクトリの `skills/<名前>/`。一覧の書式（`skills.json`・`*-skills.txt`）に依らず、`playwright-kit` と MCP のプラグインも入る。2026-11-30 に同じ範囲を読み、外向きのリンクは 0 件だった
 - 採らなかった案: 今のまま `manifests/skills.json` を持つプラグインだけ（受け入れ条件 3 の「プラグインとして配る Skill」を満たさない）
-- **代償**: `skills/` の直下の文書（`AUTHORING.md`）は、今と同じく対象外のままになる。この文書は `docs/` を指すリンクを 4 件持つ
+- **代償**: `skills/` の直下の文書（`AUTHORING.md`）は、今と同じく対象外のままになる。この文書はプラグインのディレクトリにあるので利用者の環境へもコピーされ、`docs/` を指すリンク 5 か所（宛先は 4 つ）は利用者の環境では開けない。それでも直さないのは、リンク先が、このリポジトリで Skill を編集する人向けの手順・実測の記録・公式文書の写しだからである。製品の Skill が `AUTHORING.md` を参照するのは本文に書かれた基準を指すためで、利用者の作業にこれらのリンク先は要らない。要求の受け入れ条件 3 が対象にするのも Skill の文書である
 - 根拠: Value 4「ai-plugins の流儀を、使う側のプロジェクトに持ち込まない」（MVV バージョン 11）。STD2
 
 ### 決定 4: README のリンク切れで CI を落とさないため、check-plugin-refs の `check --tree current` の判定は .md を読まない
@@ -194,14 +196,14 @@ python3 scripts/check-required-checks.py --repo devbasex/ai-plugins --branch mai
 
 - **質問**: ruleset の変更とジョブの削除を、どの順で行うか
 - **選んだ案**: 実装の PR をマージする直前に ruleset から外し、すぐマージする（「処理の流れ」）
-- 採らなかった案: 先に `required-checks-allow.json` の追加待ち（`awaiting`）へ載せる PR を出し、ruleset を外してから、ジョブを消す PR を出す（ほかの PR は落ちない。ただし PR が 2 本になり、1 本目の宣言は 2 本目で消すだけのものになる）
+- 採らなかった案: 先に `required-checks-allow.json` の追加待ち（`awaiting`）へジョブ名 `markdown-link-check` を載せる PR を出し、ruleset を外してから、ジョブを消す PR を出す（`awaiting` に載せた名前は、必須に無くても「未登録」の失敗にならないので、ジョブが残る間もほかの PR は落ちない。ただし PR が 2 本になり、1 本目の宣言は 2 本目で消すだけのものになる）
 - 採らなかった案: マージの後に ruleset を外す（実装の PR が、結果の来ないチェックを待ってマージできない）
 - **代償**: 切り替えの数分の間に実行された `required-checks-check` は落ち、そのブランチは main の取り込みが要る
 - 根拠: Value 5「完璧なものより、小さく「たぶん動く」ものが早く届く」・Value 3（MVV バージョン 11）。STD1
 
 ## 影響と危険
 
-- **働く範囲**: CI・検査・指示書の変更はこのリポジトリだけで働く。4 つの Skill の手順の変更は、NDF を使うすべてのリポジトリで働く
+- **働く範囲**: CI・検査・指示書の変更はこのリポジトリだけで働く。5 つの Skill の手順の変更は、NDF を使うすべてのリポジトリで働く
 - **プロジェクトごとに違うもの**: 設定も引数も足さない。利用者が自分で置いたリンクの検査には触れない
 - **当たるモード**: このスプリントは、開発の進め方の区分（モード）の `standard` で進める。利用先ではモードが `documentation`（文書だけの変更）・`light` のときの完了の定義と、確定仕様化の手順が変わる
 
@@ -212,7 +214,7 @@ python3 scripts/check-required-checks.py --repo devbasex/ai-plugins --branch mai
 | 実装の単位（実装を PR に分ける単位）ごとに PR を出すと、ジョブを消した後の単位の PR が、`.ndf/project.json` に残る `markdown-link-check` を待つ恐れがある | ジョブの削除と `.ndf/project.json` の書き換えは同じ実装の単位にする |
 | スクリプトを消した後に、`plugins/ndf/skills/` に名前が残ると旧い呼び出しの検査が落ちる | `AUTHORING.md` を同じ単位で直す |
 | `test_check_required_checks.py` は、実物の workflow と固定の必須の一覧を突き合わせる | ジョブの削除と同じ単位で一覧を直す |
-| 同じファイルを触る開いている PR | 2026-11-30 に開いている PR の変更ファイルを、検査・workflow・`.ndf/project.json`・4 つの Skill で絞った。当たりは PR 4548 の `quality-gates/references/design-match.md` だけで、この設計は触らない |
+| 同じファイルを触る開いている PR | 2026-11-30 に開いている PR の変更ファイルを、検査・workflow・`.ndf/project.json`・4 つの Skill で絞った。当たりは PR 4548 の `quality-gates/references/design-match.md` だけで、この設計は触らない。後から対象に足した `development-workflow/references/workflow-modes.md` を変える開いている PR は、同じ日に調べて 0 件だった |
 | CHANGELOG の廃止（#4882）の実装が、指示書や `.ndf/project.json` を同時に変える | 後からマージする側が main を取り込んで直す |
 
 ### 代表のリポジトリでの振る舞い
@@ -240,7 +242,7 @@ python3 scripts/check-required-checks.py --repo devbasex/ai-plugins --branch mai
 | 4 | 旧い呼び出しの検査の今のテストが通る | 中身は変えない |
 | 5 | `check-plugin-refs.py` が workflow・設定・コードの指す無いパスで落ちる | `.md` 以外まで除くと落ちる |
 | 6 | 残す検査の今のテストが通る | 中身は変えない |
-| 7〜11 | レビューで見る（`.md` の文言を確かめるテストは書かない） | — |
+| 7〜11・15 | レビューで見る（`.md` の文言を確かめるテストは書かない） | — |
 | 12 | `test_check_required_checks.py` が、実物の workflow と直した一覧で失敗 0 件になる。CI の `required-checks-check` が通る | ジョブか一覧の片方だけを直すと落ちる |
 | 13 | 実装の PR の本文の手順を管理者が読み、マージの後に `check-required-checks.py` を打つ（手動確認） | — |
 | 14 | 全体テスト・`claude plugin validate .`・CI | — |
@@ -249,7 +251,7 @@ python3 scripts/check-required-checks.py --repo devbasex/ai-plugins --branch mai
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4883 | 実装する | — | `scripts/check-plugin-links.py`、`scripts/tests/test_check_plugin_links.py`、`scripts/check-markdown-links.py`、`scripts/tests/test_check_markdown_links.py`、`scripts/lib/md.py`、`scripts/validate-runtime-plugins.sh`、`scripts/tests/test_validate_wiring.py`、`scripts/check-plugin-refs.py`、`scripts/tests/test_check_plugin_refs.py`、`scripts/check-skill-repo-assumptions.py`、`scripts/tests/test_check_required_checks.py`、`scripts/ci-heavy-skip.py`、`scripts/pytest-shard-seconds.json`、`.github/workflows/runtime-plugin-validate.yml`、`.github/pull_request_template.md`、`.ndf/project.json`、`AGENTS.md`、`CONTRIBUTING.md`、`issues/README.md`、`plugins/ndf/skills/AUTHORING.md`、`plugins/ndf/skills/plan-to-spec/SKILL.md`、`plugins/ndf/skills/plan-to-spec/references/excerpt.md`、`plugins/ndf/skills/quality-gates/SKILL.md`、`plugins/ndf/skills/quality-gates/references/definition-of-done.md`、`plugins/ndf/skills/tdd-cycle/SKILL.md`、`plugins/ndf/skills/tdd-cycle/references/test-quality.md`、`plugins/ndf/skills/ml-model-structure/SKILL.md`、`docs/specifications/README.md`、`docs/specifications/doc-consistency-checks.md`、`docs/specifications/removed-rebuild-design-docs.md`、`docs/specifications/ndf-rebuild.md`、`docs/specifications/runtime-plugin-distribution.md`、`docs/specifications/ndf-whole-test-duration.md`、`docs/specifications/cross-refactoring-apply-intake.md`、`docs/specifications/cross-refactoring-lint-suite-and-ci-coverage.md`、`docs/specifications/cross-refactoring-round-tests-and-assess.md`、`docs/specifications/cross-review-evidence-based.md`、`docs/specifications/cross-review-launch-outcome.md`、`docs/specifications/cross-review-participants-and-seats-10x.md`、`docs/specifications/ndf-design-phase.md`、`docs/specifications/ndf-development-document-roles.md`、`docs/specifications/ndf-document-rebuild.md`、`docs/specifications/ndf-parallel-cross-repo-lane.md`、`docs/specifications/ndf-post-release-records-close-gate-and-handoff-sections.md`、`docs/specifications/ndf-relay-docs-match-11-wrapper.md`、`docs/specifications/ndf-relay-launch-failure.md`、`docs/specifications/ndf-release-readme-update-info.md`、`docs/specifications/ndf-repo-assumptions-check.md`、`docs/specifications/ndf-workflow-unit-and-gates.md` |
+| #4883 | 実装する | — | `scripts/check-plugin-links.py`、`scripts/tests/test_check_plugin_links.py`、`scripts/check-markdown-links.py`、`scripts/tests/test_check_markdown_links.py`、`scripts/lib/md.py`、`scripts/validate-runtime-plugins.sh`、`scripts/tests/test_validate_wiring.py`、`scripts/check-plugin-refs.py`、`scripts/tests/test_check_plugin_refs.py`、`scripts/check-skill-repo-assumptions.py`、`scripts/tests/test_check_required_checks.py`、`scripts/ci-heavy-skip.py`、`scripts/pytest-shard-seconds.json`、`.github/workflows/runtime-plugin-validate.yml`、`.github/pull_request_template.md`、`.ndf/project.json`、`AGENTS.md`、`CONTRIBUTING.md`、`issues/README.md`、`plugins/ndf/skills/AUTHORING.md`、`plugins/ndf/skills/plan-to-spec/SKILL.md`、`plugins/ndf/skills/plan-to-spec/references/excerpt.md`、`plugins/ndf/skills/quality-gates/SKILL.md`、`plugins/ndf/skills/quality-gates/references/definition-of-done.md`、`plugins/ndf/skills/tdd-cycle/SKILL.md`、`plugins/ndf/skills/tdd-cycle/references/test-quality.md`、`plugins/ndf/skills/ml-model-structure/SKILL.md`、`plugins/ndf/skills/development-workflow/references/workflow-modes.md`、`docs/specifications/README.md`、`docs/specifications/doc-consistency-checks.md`、`docs/specifications/removed-rebuild-design-docs.md`、`docs/specifications/ndf-rebuild.md`、`docs/specifications/runtime-plugin-distribution.md`、`docs/specifications/ndf-whole-test-duration.md`、`docs/specifications/cross-refactoring-apply-intake.md`、`docs/specifications/cross-refactoring-lint-suite-and-ci-coverage.md`、`docs/specifications/cross-refactoring-round-tests-and-assess.md`、`docs/specifications/cross-review-evidence-based.md`、`docs/specifications/cross-review-launch-outcome.md`、`docs/specifications/cross-review-participants-and-seats-10x.md`、`docs/specifications/ndf-design-phase.md`、`docs/specifications/ndf-development-document-roles.md`、`docs/specifications/ndf-document-rebuild.md`、`docs/specifications/ndf-parallel-cross-repo-lane.md`、`docs/specifications/ndf-post-release-records-close-gate-and-handoff-sections.md`、`docs/specifications/ndf-relay-docs-match-11-wrapper.md`、`docs/specifications/ndf-relay-launch-failure.md`、`docs/specifications/ndf-release-readme-update-info.md`、`docs/specifications/ndf-repo-assumptions-check.md`、`docs/specifications/ndf-workflow-unit-and-gates.md` |
 
 確定仕様は、検査を打つ・CI が落とす・リンクを付け替えて保つという記述を直す。`doc-consistency-checks.md` は、リンクの検査の仕様を削り、次の 3 つを持つ形にする。用語集がこの文書を出典にしているため、ファイル名は変えない。
 
