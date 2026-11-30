@@ -43,6 +43,7 @@ ndf lanes row add|move|cancel|carry|start|end|resumed ...   （レーンの cond
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import functools
 import json
 import logging
@@ -678,6 +679,9 @@ def parser() -> argparse.ArgumentParser:
     wt.add_argument("plan")
     wt.add_argument("--after", type=int, default=0, help="計画のステートマシンの事象の番号（前の wait の next が渡す）")
     wt.add_argument("--known-stalls", nargs="*", default=[], help="知らせ済みの止まり（<レーン>/<行>）")
+    wt.add_argument(
+        "--keeper-down-known", action="store_true", help="見守りプロセスが居ないことを通知済みとする（前の wait の next が渡す）"
+    )
     _lane_add_parser(sub)
     st = sub.add_parser("set")
     st.add_argument("plan")
@@ -840,11 +844,16 @@ def _cmd_wait(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
 
         def read() -> wait.Seen:
             with store.transaction(st) as conn:
-                return wait.read_seen(conn, pid, a.after, wait.now())
+                seen = wait.read_seen(conn, pid, a.after, wait.now())
+                view, _ = lane.read_plan(conn, pid)
+            state, _ = keep.ensure(where, a.plan, view, os.environ)
+            return replace(seen, keeper="down" if state == "down" else "up")
 
-        seen = wait.wait(read, a.known_stalls, limits.seconds(wait.POLL))
-    got = wait.report(a.plan, seen, a.known_stalls)
-    return result.result(TOOL, result.OK, got["summary"], items=got["items"], metrics=got["metrics"], next=got["next"])
+        seen = wait.wait(read, a.known_stalls, limits.seconds(wait.POLL), keeper_known=a.keeper_down_known)
+    got = wait.report(a.plan, seen, a.known_stalls, seen.keeper_known)
+    return result.result(
+        TOOL, result.OK, got["summary"], items=got["items"], metrics=got["metrics"], next=got["next"], warnings=got["warnings"]
+    )
 
 
 SESSIONS: dict[str, Callable[[argparse.Namespace, run.Where], dict[str, Any]]] = {
