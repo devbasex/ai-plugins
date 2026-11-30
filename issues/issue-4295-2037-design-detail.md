@@ -14,6 +14,9 @@
 - 「知らせ」は、計画に開くリクエスト（`kind: touches_overlap`）として書く。回答して閉じるのはオーガナイザーである（設計文書の「重なりの知らせ」）
 - 「版」は、設計 PR がマージされたコミットを指す（リリースの版数ではない）
 - 受け入れ条件は `#4295-1` のように「課題-番号」で書く
+- 「読み直し」は、耐久ワークフローが計画を読み直す 1 回（`parallel-run.poll`、既定 60 秒ごと）である。「周」は、読み直しの何回かに 1 回打つ観測の 1 回（`parallel-run.touches` の `interval`、既定 300 秒ごと）である
+- 「最後の観測」は、行が終わった後に PR の差分を取りこぼしなく読み、`final: true` を付けて記録することである。読み終えられない周が上限の回数続けば、`files: null` で記録して終える。条件は設計文書の「最後の観測」にある
+- 「マシンの計画の索引」（以下「マシンの索引」）は、このマシンで動いている計画の所在（計画の ID・作業ディレクトリ・計画の名前）を、状態の保存先の `parallel/plans/` に 1 計画 1 ファイルで書いたものである。起動の許可が通ったときに書き、耐久ワークフローが終わるときに消す。「中継の登録簿」は、セッションを起動して見張る `ndf relay` のプロセス（ラッパー）の一覧である。どちらも今ある仕組みである
 - パスは、断りが無ければ `plugins/ndf/` からの相対である。地図の表だけはリポジトリの根からの相対で書く
 
 ## 地図
@@ -46,7 +49,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/core/plan/queue_decide.py` | 変更 | `<パス>::<名前>` を分けて重なりを決める | — | モジュール | 新設: `split_symbol`。変更: `contains` |
 | `plugins/ndf/src/ndf/core/plan/units_decide.py` | 変更 | 規則 U4 を触る範囲の判定にする | `queue_decide` | モジュール | 変更: `_u4` |
-| `plugins/ndf/src/ndf/core/plan/units_files.py` | 変更 | 並列の表の判定をそろえ、並びに触る範囲を載せ、設計書の名前の突き合わせを公開し、版の読み取りに締め切りを渡す | `queue_decide` | モジュール | 新設: `design_paths`。変更: `Tree`・`_parallel_rows`・`lineup_from_files`・`_design_rows` |
+| `plugins/ndf/src/ndf/core/plan/units_files.py` | 変更 | 並列の表の判定をそろえ、単位の一覧の各単位に触る範囲を持たせ、設計書の名前の突き合わせを公開し、版の読み取りに締め切りを渡す | `queue_decide` | モジュール | 新設: `design_paths`。変更: `Tree`・`_parallel_rows`・`lineup_from_files`・`_design_rows` |
 | `plugins/ndf/src/ndf/core/plan/review_units_decide.py` | 変更 | 単位が触る範囲を持つ | — | `Unit` | — |
 | `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | 単位の触る範囲を `units.json` に保存し、実装のプランの差し込みへ渡す。衝突を停止にせず解く手順へ回す | `core/route`、`units_conflict` | モジュール | 変更: `_held_lineup`・`_start_unit`・`unit_worktree`・`include_sprint`・`merge_unit`。移す: 下の `units_read.py` の関数 |
 | `plugins/ndf/src/ndf/progress/units_read.py` | 新設 | 実装計画を読んで単位の並びの材料を作る関数を `units_invoke.py` から移す（振る舞いは変えない） | `units_files`、`review_units_decide`、`adapters` | モジュール | 移す: `_Seen`・`_is_sprint_plan`・`_plans_at`・`_uncommitted`・`_worktree_plans`・`_read_units`・`_count_sprint_criteria`・`_criteria_count`・`_unit_ci`・`_unit_json` |
@@ -144,8 +147,8 @@ plugins/ndf/
 | `_start_unit` | 同上 | 変更 | 変えない | 差し込みの上書きに `touches` を単位の値で足す |
 | `rendered` | `core/route/__init__.py` | 変更 | 変えない | 埋めた後の `touches` から空の文字列を除き、空ならプランのキー `touches` を外す |
 
-- `impl.json` のプランに `"touches": ["{{touches}}"]` を足し、`params` に `touches` を足す。`params.json` の `touches` は `list: true`、既定は空の並びである。空の文字列は「無し」で、キーを残さない。空の並びをプランに残すと、どのプランとも重ならないとみなされるためである
-- `progress/units_invoke.py` は 990 行で、この節と「単位の衝突を解く手順」の追加を足すと 1 ファイルの上限 1,000 行を超える。そのため、最初に、実装計画を読む関数（地図の `units_read.py` の行）を `progress/units_read.py` へ移すだけのコミットを作る。`units_read` は `units_invoke` を読み込まない。`UNIT_CHECKS` は `_unit_ci` と一緒に移す
+- `impl.json` のプランに `"touches": ["{{touches}}"]` を足し、`params` に `touches` を足す。`params.json` の `touches` は `list: true`、既定は空の並びである。空の文字列は「無し」で、キーを残さない。これまでのキューの判定では、キー `touches` の無いプランはすべてのプランと重なり、空の並びを持つプランはどれとも重ならない。そのため、値が無いときは空の並びを残さず、キーごと外す
+- 今の `progress/units_invoke.py` は 990 行で、この節と「単位の衝突を解く手順」の追加を足すと 1 ファイルの上限 1,000 行を超える。そのため、最初に、実装計画を読む関数（地図の `units_read.py` の行）を `progress/units_read.py` へ移すだけのコミットを作る。`units_read` は `units_invoke` を読み込まない。`UNIT_CHECKS` は `_unit_ci` と一緒に移す
 - `launch_values` は変えない。設計の結果は読まず、`design_pr` の差し込みも足さない（決定 10）
 - 手で組むときは `--add touches=<値>` を値ごとに繰り返す
 
@@ -164,7 +167,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `include_sprint` | `progress/units_invoke.py` | 変更 | `(ctx: Context, unit_dir: Path, worktree: Path) -> bool` | 衝突したら、今と同じく自分が始めたマージを取り消し、止めずに偽を返す。含んでいるか、マージできれば真。マージの前に `units_conflict.begin_merge` でマージの記録を書き、成功か取り消しの後に `end_merge` で消す |
+| `include_sprint` | `progress/units_invoke.py` | 変更 | `(ctx: Context, unit_dir: Path, worktree: Path) -> bool` | これまでは、衝突すると自分が始めたマージを取り消し、`base_conflict` で止めていた。この変更の後は、取り消すところまでは同じで、止めずに偽を返し、呼び手が衝突を解く手順へ回す。含んでいるか、マージできれば真。マージの前に `units_conflict.begin_merge` でマージの記録を書き、成功か取り消しの後に `end_merge` で消す |
 | `begin_merge`・`end_merge` | `progress/units_conflict.py` | 新設 | `(unit_dir: Path, head: str) -> None`・`(unit_dir: Path) -> None` | マージの記録を書く・消す。記録の形と場所はこのモジュールだけが持つ |
 | `resolve` | `progress/units_conflict.py` | 新設 | `(run: plan_runs.StageRun, overrides: Mapping[str, route.Value], worktree: Path, unit_dir: Path, ports: Ports, resume: bool = False) -> StageResult` | テンプレート `unit-base-sync` を単位の作業場所で流す。`overrides` は呼び手の `units_invoke` が組む差し込み（`unit_file` を含む）である。`resume` が真なら、ステップ `base-sync` を外して流す。成功の条件と、記録とマージの扱いは、下の箇条にある |
 | `interrupted` | 同上 | 新設 | `(worktree: Path, unit_dir: Path, remote: str, base: str) -> bool` | NDF が始めて残ったマージの続きを解けるかを返す。`base` はスプリントブランチである。条件は下の箇条にある。記録があって `MERGE_HEAD` が無ければ、記録を消して偽 |
@@ -181,7 +184,7 @@ plugins/ndf/
 - `interrupted` が真になるのは、次のすべてに当たる場合である
   - マージの記録があり、HEAD が記録の `head` と同じである
   - `MERGE_HEAD` があり、取得し直したスプリントブランチの HEAD の祖先である
-  - 作業場所の変更（ステージ済み・未ステージ・追跡していないファイル）のパスが、マージの両側のどちらかが、分かれた所（`git merge-base HEAD MERGE_HEAD`）から変えたファイルに収まる。両側の一覧は `git diff --name-only --no-renames` で求める
+  - 作業場所で変更のあるパス（ステージ済み・未ステージ・追跡していないファイル）が、すべて次の一覧に含まれる。一覧は、分岐点（`git merge-base HEAD MERGE_HEAD`）から HEAD の側か `MERGE_HEAD` の側が変えたファイルである。両側の一覧は `git diff --name-only --no-renames` で求める
   - 記録に `state` があれば、今の作業場所の状態の値がそれと同じである
 - 作業場所の状態の値は、`git ls-files -s -z` の出力と、変更しているパスごとの内容（無いファイルはその印、シンボリックリンクはリンク先）を、パスの順に並べた sha256 である
 - マージの記録は `<単位の保存先>/sprint-merge.json`（`{"head": <マージの前の HEAD>}`。解く手順が結果を返して止まった後は `state` に作業場所の状態の値を足す）である。回の記録と同じく、`units_flow.write_round_record` と同じ書き方で書き、呼んだ利用者が持ち、ほかが書き込めないものだけを読む
@@ -215,7 +218,7 @@ plugins/ndf/
 | `design_paths` | `core/plan/units_files.py` | 新設 | `(names: Sequence[str], issues: Sequence[int]) -> list[str]` | 名前の番号の並びに課題を持つ設計書のパス。`_design_rows` もこれを使う |
 | `design_files` | `domains/materials/collect.py` | 変更 | 変えない | 名前の番号を `issue_docs.design_issues` で突き合わせ、値の `::` より前を返す |
 | `Tree` | `core/plan/units_files.py` | 変更 | 末尾に `deadline: Optional[float] = None` | 版の読み取りの `Git` へ締め切りを渡す。省けば今のまま |
-| `Git` | `adapters/git.py` | 変更 | 項目 `deadline: Optional[float] = None` を足す | 締め切りがあれば、`attempt`・`run`・`run_bytes` の起動のたびに残り秒数（`deadline` は `time.monotonic()` の値）を求め、`subprocess.run` の `timeout` に渡す。残りが無ければ起動せずに、時間切れは起動の後に、どちらも `GitError` を投げる。省けば今のまま |
+| `Git` | `adapters/git.py` | 変更 | 項目 `deadline: Optional[float] = None` を足す | 締め切りがあれば、`attempt`・`run`・`run_bytes` の起動のたびに残り秒数（`deadline` は `time.monotonic()` の値）を求め、`subprocess.run` の `timeout` に渡す。次の 2 つの場合は `GitError` を投げる。(1) 残り時間が無い（git を起動しない）。(2) 起動した git が時間切れになった。省けば今のまま |
 
 - `deadline` は、呼び手（`record_designs`）が渡す GitHub の呼び出しの締め切り（周の締め切りから自分の DB の `budget` を引いた時刻）である。`design_commit` は PR の読み出しの時間の上限にも残り秒数を渡し、`record_designs` は同じ値を `Tree` に持たせて `scope_of` を呼ぶ。版が手元にあるかの確かめ、`git fetch`、`git ls-tree`、中身の読み出しのすべてがこの締め切りの内で終わる
 - 触るファイルのセルは、コードスパンの外の括弧の注記（全角と半角。入れ子は扱わない）を除いてから `files_cell` で読む。`` `app/(admin)/page.tsx`（`b.py` を参照） `` は `app/(admin)/page.tsx` だけになる
@@ -335,7 +338,7 @@ plugins/ndf/
 | `touches_wait` | 同上 | 新設 | `(view: PlanView, lanes: Lanes, lane: str, key: str) -> list[str]` | 行が実装の入口で待つ先を返す（I8・決定 3） |
 | `_touch_hits` | 同上 | 変更 | `(a: Sequence[Touch], b: Sequence[Touch]) -> list[str]` | レーンの型でなく、触る場所の並びを受け、`touches_meet` で比べる |
 | `_origins` | 同上 | 変更 | `(view: PlanView, name: str, rows: list[LaneRow])` | 行を出どころごとにまとめるキーを、設計の記録がある行は（レーン, 行のキー）にし、値を `row_scope` にする。ほかの行のまとめ方は今のまま。索引（`_touch_index`・`_TouchIndex`）の並びは `Touch` の組になる |
-| `_touch_errors` | 同上 | 変更 | 変えない | 索引の組ごとの比べ方は今のまま。設計の値を待つ行を索引へ入れない。誤りの文の形は変えない |
+| `_touch_errors` | 同上 | 変更 | 変えない | どの組を比べるか（索引の引き方と組の回し方）は今のまま。2 つの値が重なるかの判定は、`_touch_hits` が使う `touches_meet` に変わる。設計の値を待つ行を索引へ入れない。誤りの文の形は変えない |
 | `implementation_wait` | 同上 | 変更 | `(view: PlanView, lanes: Lanes, lane: str, key: str) -> list[str]` | 今の `after` の待つ先の後ろに `touches_wait` の戻り値を足す |
 | `next_row`・`EXCLUSION_WAITS` | 同上 | 変更 | 変えない | `implementation_wait` に行のキーを渡す |
 | `read_view` | `progress/lane/__init__.py` | 変更 | 変えない | 返す `PlanView` の `current_design_prs` を埋める。待ちの判定の呼び手（実装の入口・待ちの解放・状態の表示）は、どれもこの関数で計画を読む |
@@ -350,7 +353,7 @@ plugins/ndf/
     3. `owed` が空である。または、`view.owed` のどの計画も、`failures` が上限（`parallel-run.touches` の `attempts`）に届き、かつ「`skipped` が 0 か `final_tried` が真」である
   - 上限に届いていても、最後の観測の後にまだ開いていない計画（`skipped` が 1 以上で `final_tried` が偽）は、復旧していれば比べられるので、完了を待つ
   - 最後の観測の後に一度開いて読めなかった計画は、その後に開かなかった周があっても待たない
-  - 1 周に開ける計画が 1 件の構成で、上限に届いた計画が 2 件あると、毎周どちらかの `skipped` が 1 以上になり、`skipped` だけで決めると完了しないためである
+  - `skipped` に加えて `final_tried` も見るのは、次の場合に完了できなくなるためである。1 周に開ける計画が 1 件の構成で、上限に届いた計画が 2 件あると、毎周どちらかの `skipped` が 1 以上になり、`skipped` だけで決めると完了しない
   - 開いた `touches_overlap` は、回答していないリクエストに数えない（決定 7）
 - `row_scope`: 設計の記録が一覧（空を含む）で、かつ「終わっていない行で、記録より後にレーンの触る場所の設定を変えた」に当たらなければ記録、ほかは設定。記録から得た値は `Touch(value, literal=True)`、設定から得た値は `Touch(value, literal=False)` にする。設計の記録の値は Git のファイルパスそのものなので、角括弧などの glob の記号を解釈しない
 - `overlap_pairs`
@@ -407,7 +410,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `touches_unsettled` | 印ありの既定のモード | `--mode light`、開発ループの行、実装を始めた行は偽 | 印なしは偽 |
 | `row_scope` | 記録の一覧 | 空の一覧は設定へ落とさない。記録の後の `set --touches` は設定 | `files: null` は設定 |
-| `overlap_pairs` | 3 つの比べ方。`files` の値は、glob と変えたファイルなら変えたファイルのパス、glob と実ファイルの宣言なら宣言のパス、glob どうしなら ` & ` でつないだ値で、向きを入れ替えても同じ。変えたファイル `data/report[1].csv` と `data/report1.csv` は重ならず、設定の `data/report[1].csv` と変えたファイル `data/report1.csv` は重なる。設計の記録の `data/report[1].csv` と `data/report1.csv` は重ならない。`scope_files` の要素は表示の値と宣言の組を持つ | 設定の `src` と `src/main.py` は重なり、`label` は `src/main.py`（向きを入れ替えても同じ）。設定の `src` と `src` は `src`。設定の `src` と `src/**/*.py` が重なれば、`label` は ` & ` でつないだ値。終わった行を相手に残す条件。リポジトリ違いは比べない。クローンのパスが違っても名前が同じなら比べる | 後で始まった行とは比べない |
+| `overlap_pairs` | 知らせる 3 通りの組（変えたファイルと触る場所、変えたファイルどうし、触る場所どうし。設計文書の「重なりの知らせの組の規則」の表）。`files` の値は、glob と変えたファイルなら変えたファイルのパス、glob と実ファイルの宣言なら宣言のパス、glob どうしなら ` & ` でつないだ値で、向きを入れ替えても同じ。変えたファイル `data/report[1].csv` と `data/report1.csv` は重ならず、設定の `data/report[1].csv` と変えたファイル `data/report1.csv` は重なる。設計の記録の `data/report[1].csv` と `data/report1.csv` は重ならない。`scope_files` の要素は表示の値と宣言の組を持つ | 設定の `src` と `src/main.py` は重なり、`label` は `src/main.py`（向きを入れ替えても同じ）。設定の `src` と `src` は `src`。設定の `src` と `src/**/*.py` が重なれば、`label` は ` & ` でつないだ値。終わった行を相手に残す条件。リポジトリ違いは比べない。クローンのパスが違っても名前が同じなら比べる | 後で始まった行とは比べない |
 | `touches_wait` | 戻り値の 3 つの待つ先。記録の `design_pr` が `current_design_prs` と違う印のある行は `touches_design` | `with` にだけ載る行。番号が同じなら `touches_design` を返さない | `source: diff` の知らせだけなら空 |
 | `read_view` | 記録を持つ実装前の行に、文脈の今の `design_pr` が載る | 実装を始めた行と記録の無い行は読まない | — |
 | `_touch_errors` | 記録のファイルが別なら通る。設計の記録の `data/report[1].csv` と `data/report1.csv` は通る | 設計の値を待つ行を外す | 印なしは `test_touch_overlap_errors_as_they_are_now` のまま |
@@ -436,14 +439,14 @@ GitHub の読み出しと DB の書き込みは `plan/touches.py`、判断は `p
   - 完了の判定はメモリの上の畳み込みに当てるだけなので、DB の読み出しも、プロセスの起動も増えない。比較の後に差分の記録を書き、その後の 2 回目の比較が打ち切られた周は、最後に書いた追記が比較の追記でないので、`completable` を真にしない
   - 計画のほかの行が実行中であれば、完了の判定は偽になる。そのため、行が別々の周に終わっても、最後に終わった行の周より前の周では `completable` は立たず、通常の待ちに入る
   - 増える費用は、計画ごとに完了する直前の 1 回だけの読み直しである。読み直しの `run.observe` は、DB の読み出し 1 回とラッパーの一覧 1 回を打つ。計画の行はすべて終わっているので、スプリントの待ちの照会は打たない。完了の判定は観測より先に行うので、その読み直しで完了の手を返す。比較の後に行の状態が変わって完了の条件が崩れていれば、その読み直しから通常の待ちに戻る。`completable` も耐久の記録に残る値なので、再開しても同じ手の順になる
-- 観測の 1 周は、読み直しの間の待ち（`Sleep(poll)`）の時間を使う。周の締め切りは、周の始めから `max(min(seconds, poll), floor)` 秒後である。`floor` が `min(seconds, poll)` 以下の構成（既定の `poll` 60 秒を含む）では、観測を打った読み直しから次の読み直しまでの間は、観測を打たない読み直しと同じく `poll` 秒を超えない。観測の間に起動できるようになったレーンと生死の変化は、待っている間に起きたものと同じく、次の読み直しで扱う。この構成では、観測の 1 周がレーンの起動と生死の知らせを、これまでの読み直しの間隔より遅らせることは無い（Value 5）
+- 観測の 1 周は、読み直しの間の待ち（`Sleep(poll)`）の時間を使う。周の締め切りは、周の始めから `max(min(seconds, poll), floor)` 秒後である（`floor` は、次の項目で定義する、前進に要る周の長さの下限である）。`floor` が `min(seconds, poll)` 以下の構成（既定の `poll` 60 秒を含む）では、観測を打った読み直しから次の読み直しまでの間は、観測を打たない読み直しと同じく `poll` 秒を超えない。観測の間に起動できるようになったレーンと生死の変化は、待っている間に起きたものと同じく、次の読み直しで扱う。この構成では、観測の 1 周がレーンの起動と生死の知らせを、これまでの読み直しの間隔より遅らせることは無い（Value 5）
 - `floor`（前進に要る周の長さの下限）は、`2 × 自分の budget + 相手の budget の最大` である。相手は、周の始めに自分の計画の `places` にある計画で、無ければ相手の項は自分の `budget` にする。内訳は、比較の前の設計の記録の追記 1 回、ほかの計画 1 件を開く待ち、比較の追記 1 回である。`compare` は `skipped` の計画を先に開くので、`floor` があれば、比較の前に設計の資料を GitHub から読まない周では、少なくとも 1 件のほかの計画を開き、自分の追記まで書ける。設計の資料を読む周がその時間を使い切っても、読んだ結果は記録か書き残しに移り、同じ行では読み直さない。行の数は有限なので、その後の周でほかの計画を開く。GitHub の呼び出しの締め切り（周の締め切りから自分の `budget` を引いた時刻）も、周の始めから `budget + 相手の budget の最大` 秒より後になるので、呼び出しを 1 つも始められない周は無い
   - ただし、`floor` は差分の取得の時間までは押さえていない。上の内訳を使い切る周、たとえば、読み直しの間隔を 5 秒にした PostgreSQL の構成（`budget` 6 秒、周の締め切り 18 秒）で、設計の記録の追記に 6 秒、比較（相手の読み出しと自分の追記）に 12 秒かかると、比較が終わった時点で GitHub の呼び出しの締め切り（周の始めから 12 秒後）を過ぎている。そのため、差分用の GitHub の呼び出しを始められない。そこで、差分の取得を比較より先に打つ周を設ける。読み残しの PR か最後の観測の済んでいない終わった行があるのに、差分用の GitHub の呼び出しを 1 つも始められなかった周は、`Memory` の `diff_first` を真にする。`diff_first` が真の次の周は、設計の記録 → 差分の記録 → 比較（ほかの計画を探して読み直し、`fresh: true` で書く）の順で打ち、2 回目の比較は打たない。その周に差分用の呼び出しを 1 つでも始めれば `diff_first` を偽に戻し、次の周から元の順に戻る
   - この順の周では、設計の記録の追記に自分の `budget`、差分の取得の後の追記に自分の `budget` を使っても、GitHub の呼び出しの締め切りまでに相手の `budget` の最大の秒数以上が残る。そのため、差分用の呼び出しを少なくとも 1 つ始められる。後に打つ比較が時間切れになっても、開かなかった相手は `skipped` に数えるだけで失敗にはならず、次の周（元の順）の始めに比べ直す。比較と差分の取得は、どちらかが時間を使い切っても、少なくとも 2 周に 1 回は前進する。`Memory` は再起動で消えるので、再起動の後は元の順から始める。順を変えても、周の中で書く事象の種類と、比較が差分の記録を読むことは変わらないので、知らせの結果は同じである
   - 下限が無いと、たとえば `NDF_PARALLEL_POLL=5` の 1 ホストの PostgreSQL の構成では、周の締め切りが 5 秒、自分の `budget` が 6 秒になる。GitHub の呼び出しの締め切りは周の始めより前になり、ほかの計画を開く予算も残らない。どの周も何も試さずに持ち越すので、DB と GitHub が正常でも最後の観測を書けず、計画が完了しない
   - `floor` が `poll` を超える構成でも、観測が `poll` 秒の内に終われば、`Sleep(max(0, poll − elapsed))` で残りの時間だけ待つ。観測に `poll` 秒以上かかったときは、待たずに読み直す。上の例の 18 秒は観測の締め切りで、固定の待ち時間ではない。DB の待ちが予算を使い切ったときだけ、観測を打った読み直しから次の読み直しまでが最大で 18 秒になる。遅れうるのは観測を打つ読み直し（`touches_every` 回に 1 回）だけである。読み直しの間隔を短くした利用者の構成でも計画が前進することを、1 回の観測の分の遅れより優先する
 - GitHub の呼び出しの締め切りは、周の締め切りから、自分の DB の 1 回の追記の予算（下の `budget`）を引いた時刻とする。取得した後に、その結果を書く追記の時間を残すためである。`touches.observe_cycle` は、GitHub を呼ぶ前ごとに、この締め切りまでの残り時間を求める。残りが無ければ新しい呼び出しを始めず、残りを次の周へ持ち越す。`gh_api` には、その呼び出しの時間切れとして、この残り時間を渡す。設計の読み取り（`design_commit` と `scope_of`）には、この締め切りを渡し、中の git の呼び出しにも同じ残り時間を時間切れとして当てる（「設計の読み手」）。一律に `seconds` を渡すと、周の終わり近くに始めた呼び出しが、締め切りを最大 `seconds` 秒越えるためである。時間切れの呼び出しは `FetchError` として扱い、持ち越した走査と同じく次の周で続ける
-- `compare` にも同じ締め切りを当てる。最後の観測の後の比較は、GitHub を呼ばなくても、マシンの索引と中継の登録簿の読み出し、ほかの計画の DB の読み出し、自分の DB への追記を同期で行う。これらは、読み出しも含めて、ロックの待ちで止まりうる。SQLite では、DB を開くときに保存先の共有のロック（`state.lock`）と DB の実ファイルの共有のロック（`store.db_lock`）を待つ。表のバージョンの確かめも、読み出しも書き込みも `BEGIN IMMEDIATE` で始まるので、相手の書き込みと重なれば、それぞれに既定の待ち（`progress.busy-timeout`、30 秒）が入る。PostgreSQL では、追記の前の `lane.lock_plan` が `pg_advisory_xact_lock` で、ほかの書き手が計画の排他を放すまで待つ。締め切りを当てないと、相手の DB や計画の排他を待つ間、次の読み直しが遅れ、重なりの無いレーンの起動と生死の知らせも遅れる（Value 5）。比較の前の `record_designs` の追記と、差分の取得の後の `record_diffs` の追記も、`record_touches` で計画の排他を取るので、同じく止まりうる。そこで、この設計では、観測の 1 周が使う DB の接続とロックのすべてに 1 つの締め切りを当て、次のようにする
+- `compare` にも同じ締め切りを当てる。最後の観測の後の比較は、GitHub を呼ばなくても、マシンの索引と中継の登録簿の読み出し、ほかの計画の DB の読み出し、自分の DB への追記を同期で行う。これらは、読み出しも含めて、ロックの待ちで止まりうる。これまでの実装の SQLite では、DB を開くときに保存先の共有のロック（`state.lock`）と DB の実ファイルの共有のロック（`store.db_lock`）を待つ。表のバージョンの確かめも、読み出しも書き込みも `BEGIN IMMEDIATE` で始まるので、相手の書き込みと重なれば、それぞれに既定の待ち（`progress.busy-timeout`、30 秒）が入る。これまでの実装の PostgreSQL では、追記の前の `lane.lock_plan` が `pg_advisory_xact_lock` で、ほかの書き手が計画の排他を放すまで待つ。締め切りを当てないと、相手の DB や計画の排他を待つ間、次の読み直しが遅れ、重なりの無いレーンの起動と生死の知らせも遅れる（Value 5）。比較の前の `record_designs` の追記と、差分の取得の後の `record_diffs` の追記も、`record_touches` で計画の排他を取るので、同じく止まりうる。そこで、この設計では、観測の 1 周が使う DB の接続とロックのすべてに 1 つの締め切りを当て、次のようにする
   - 締め切りは、周の始めに決めた絶対時刻（`time.monotonic()` の値）として持つ。接続・ロック・読み出し・追記は、それぞれ待ちを始める時点で、締め切りから残り時間を求める。秒数を一度だけ渡すと、待ちが重なるたびに残り時間を数え直すので、比較全体の期限にならないためである
   - `store.open_existing` に、締め切りの引数 `deadline`（省略可。省略すれば今のまま）を足す。トランザクションには、`store.transaction` に引数を足すのではなく、トランザクションの本体を関数として受ける `store.run_within(store, body, deadline)` を新設する。`store.transaction` は `with` の呼び出し元へ接続を返すので、開始と終了だけをスレッドへ移しても、`with` の中の `lane.lock_plan` と SQL は呼び出し元で動き、PostgreSQL の排他の待ちを締め切りで打ち切れないためである（[contextlib.contextmanager の仕様](https://docs.python.org/3/library/contextlib.html#contextlib.contextmanager)）。`run_within` は、トランザクションの開始、`body(conn)`（計画の排他の取得・読み直し・追記）、コミットを、同じ 1 本のスレッドで続けて動かし、`body` の戻り値を返す。SQLite では呼び出し元のスレッドで動かし、PostgreSQL では使い捨てのスレッドで動かす（下の PostgreSQL の項）。`store.transaction` は変えず、締め切りの無いほかの経路は今のまま使う。`record_touches` は引数 `deadline` を受け、計画の排他の取得と追記を `body` にして `run_within` へ渡す。`compare` がほかの計画の DB を読む操作と、知らせと `seen` を読み直して書く追記も、`run_within` で動かす。`compare` は、索引と登録簿を読む前、ほかの計画の DB をそれぞれ開く前、追記のトランザクションを始める前に残り時間を求め、残りが無ければ何も書かずに打ち切る。`record_designs` と `record_diffs` も、追記を始める前に残り時間を求め、`record_touches` に周の締め切りを渡す
   - 締め切りに届いて書けなかった設計の記録は、事象を書かず、失敗の回数も増やさない。取得した設計の結果（触るファイル・出典・読めなかった理由）は、`Memory` の行ごとの設計の書き残しに、読んだリポジトリ（`<所有者>/<リポジトリ>`）と設計 PR の番号を照合のキーにして残す。マージのコミットは、キーではなく、書き残しの出典（`from` の `commit`）として持つ。次の周の `record_designs` は、行のリポジトリ（`Memory` がクローンのパスごとに持つ `<所有者>/<リポジトリ>`）と、行の文脈の `design_pr` が書き残しのキーと同じなら、GitHub を呼ばずに書き残しを最初の追記で書く。違えば書き残しを捨てて読み直す。行の文脈が持つのは `design_pr` の番号だけで、マージのコミットを持たない。そのため、コミットまで照合すると、GitHub から引き直す照会が周ごとに 1 回増える。マージ済みの PR のマージのコミットと、その版の文書はマージの後に変わらないので、リポジトリと番号が同じなら、書き残しの中身は次の周も正しい。追記が通ったら書き残しを消す。再起動で `Memory` が消えれば、まだ記録の無い行として設計の資料を読み直す。締め切りに届いて書けなかった差分の取得結果は、`Memory` の行ごとの読み残しに、読み終えた組（変えたファイルと、読んだ head とマージ先）のまま残す。リポジトリの一覧の読み取り済み時刻は進めず、`final` も書かない。次の周は、その組を GitHub から取り直さずに最初の追記で書き、I6 の条件はその周で求め直す。`from` は head とマージ先ごとの記録なので、間に head かマージ先が変わっても、残した組の中身は読んだ組について正しい。再起動で `Memory` が消えれば、ほかの読み残しと同じく取り直す
