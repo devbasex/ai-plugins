@@ -18,7 +18,7 @@
 - conductor と supervisor の作業メモは、メインディレクトリの `.ndf/notes/<スプリントの名前>/` に書き、スプリントの最後の工程（棚卸し）の後に conductor が消す（#4244）
 - 追跡しないフォルダは、NDF が作るときに中へ `*` だけの `.gitignore` を置く。根の `.gitignore` と `info/exclude` には書かず、`ndf worktree create` は `.worktrees/` の登録が無くても作る（#4244）
 - cross-refactoring: 担当の起動の前と直しの起点の前に `.cross_refactoring/` を作り直す。追跡されていた作業ファイルは追跡から外す（#4244）
-- `.ndf/` の下の追跡しないディレクトリは、`git clean -fdx` で消える（#4244）
+- `.ndf/` の下の追跡しないディレクトリは、`git clean -fdx` で消える。進行中のスプリントの記録に加えて、`.ndf/var/worktree-trash/` に退避した利用者のファイル（`.env` や未追跡のメモ。Git に無いので戻せない）と、`.ndf/var/testenv-env/` に置いた資格情報も消える。打つ前に、必要なものを別の場所へ写す（#4244）
 
 ### 移行の手順
 
