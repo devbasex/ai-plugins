@@ -89,7 +89,7 @@ def _what(request: lane.Request) -> str:
 
 def _argv_text(command: Mapping[str, Any]) -> str:
     """打てるコマンドの文。`ask` のキーは `--<キー> <<キー>>` として後ろに足し、打つ側が埋める。"""
-    asks = [f"--{k} <{k}>" for k in command.get("ask", [])]
+    asks = [f"--{k} <{k}>" for k in command["ask"]] if "ask" in command else []
     return " ".join([*(str(a) for a in command["argv"]), *asks])
 
 
