@@ -552,6 +552,16 @@ def test_listing_shows_a_wrapper_outside_the_registry(ctx, hold_lock):
     assert rows["t1"]["registered"] is True and rows["t1"]["version"] == VERSION
 
 
+def test_listing_carries_the_stall_of_a_running_wrapper(ctx):
+    # 質問の止まり（stall: "ask"）を一覧の行に載せる（#4304）。止まっているラッパーの行には載せない
+    _spawned(ctx, "t1")
+    d = registry.wrapper_dir(ctx.state_dir, "t1")
+    registry.write_state(d, {**registry.read_state(d), "state": "stalled", "stall": "ask"})
+    assert [(r["state"], r["stall"]) for r in hub.listing(ctx)] == [("stalled", "ask")]
+    registry.write_state(d, {**registry.read_state(d), "state": "waiting", "stall": None})
+    assert [r["stall"] for r in hub.listing(ctx)] == [None]
+
+
 # 現状固定（I-002）: 上限の断りの項目の running は対象を除いた本数。対象が止まっていれば除かない
 def test_a_restart_refused_by_the_cap_names_the_count_without_the_running_target(ctx):
     named_cap.write(ctx.state_dir, 3)

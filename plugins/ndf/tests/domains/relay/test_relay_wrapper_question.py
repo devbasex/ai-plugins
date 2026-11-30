@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from ndf.contracts import limits
-from ndf.domains.relay import accounts, signals, switch_decide, wrapper, wrapper_launch
+from ndf.domains.relay import accounts, registry, signals, stop_signal, switch_decide, wrapper, wrapper_ask, wrapper_launch
 from ndf.domains.relay.account_decide import Usage
 from relay_children import (
     LIMIT_LINE,
@@ -493,3 +493,168 @@ def test_decide_answers_an_open_question_with_the_line():
     assert (step.kind, step.prompt) == ("answer", "回答")
     assert switch_decide.decide(_state(answer_line="回答", question_forwarded=False)).kind == "answer"
     assert switch_decide.decide(_state()).kind == "wait"
+
+
+# --- 載せられない質問の打ち直しと、質問の止まり（#4304 の受け入れ条件 4・I4） ------------------------------------
+
+
+def test_decide_forwards_until_the_failures_reach_the_limit_then_stalls_on_the_question():
+    # 判断の関数に回数を与えて確かめ、時間を待たない
+    open_q = dict(question_forwarded=False, ask_limit=5)
+    assert switch_decide.decide(_state(**open_q, ask_failures=4)).kind == "forward"
+    stalled = switch_decide.decide(_state(**open_q, ask_failures=5))
+    assert stalled.kind == "ask_stalled" and stalled.reason == switch_decide.ASK_UNSENT
+    # 上限 0 は計画のレーンでない（数えない）
+    assert switch_decide.decide(_state(question_forwarded=False, ask_failures=9)).kind == "forward"
+
+
+def test_decide_waits_for_the_retry_time_instead_of_retrying_every_patrol():
+    assert switch_decide.decide(_state(question_forwarded=False, ask_limit=5, ask_failures=1, ask_retry_due=False)).kind == "wait"
+    assert switch_decide.decide(_state(question_forwarded=False, ask_limit=5, ask_failures=1)).kind == "forward"
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_decide_holds_a_question_stall_without_restarting_the_ended_child(exit_code):
+    ended = dict(question=False, question_forwarded=False, question_id=None, child_alive=False, child_exit=exit_code)
+    assert switch_decide.decide(_state(**ended, ask_held="unsent")).kind == "repost"
+    assert switch_decide.decide(_state(**ended, ask_held="unsent", ask_retry_due=False)).kind == "wait"
+    assert switch_decide.decide(_state(**ended, ask_held="done")).kind == "wait"
+    # 保持は API キーの子の停止（`_revoked`）よりも先
+    assert switch_decide.decide(_state(**ended, ask_held="done", must_end=True, end_ready=True)).kind == "wait"
+
+
+def test_decide_stalls_on_denials_over_the_limit_even_without_an_open_question():
+    step = switch_decide.decide(_state(question=False, question_id=None, denied="同じ理由の拒否が 4 回続いた"))
+    assert step.kind == "ask_stalled" and "同じ理由の拒否が 4 回続いた" in step.reason
+
+
+def _failing_plan(asked: list, results: list):
+    """計画のリクエストへ載せる手の偽物。呼ばれた時刻を `asked` に残し、`results` を先頭から返す（尽きたら失敗の理由）。"""
+
+    def ask_plan(path):
+        asked.append(json.loads(path.read_text(encoding="utf-8"))["tool_use_id"])
+        return results.pop(0) if results else "計画の DB の排他を取れない"
+
+    return ask_plan
+
+
+def _tries(p, seconds: list[float]) -> list[str]:
+    """`seconds` の秒ずつ時計を進めて見回り、各回の手の種類を返す。"""
+    return [p.later(s).kind for s in seconds]
+
+
+def test_a_question_that_cannot_reach_the_plan_is_retried_with_doubling_intervals_then_stalls(patrol):
+    asked: list = []
+    p = patrol(ask_plan=_failing_plan(asked, []))
+    child = p.sec.child
+    _open_question(p)
+    assert p.look().kind == "forward" and len(asked) == 1
+    state, reason = p.state()
+    assert state == "waiting" and "計画のリクエストへ載せられない" in reason
+    # 5・10・20・40 秒の間隔で打ち直す（見回りごとには打たない）
+    assert _tries(p, [4, 1]) == ["wait", "forward"] and len(asked) == 2
+    assert _tries(p, [9, 1]) == ["wait", "forward"] and len(asked) == 3
+    assert _tries(p, [19, 1]) == ["wait", "forward"] and len(asked) == 4
+    assert _tries(p, [39, 1]) == ["wait", "forward"] and len(asked) == 5
+    # 上限の 5 回に達したら子を止め、質問の止まりにする
+    assert p.look().kind == "ask_stalled"
+    assert not child.isalive() and len(p.spawn.made) == 1
+    data = registry.read_state(p.w.dir)
+    kept = p.w.dir / wrapper_ask.KEPT_FILE
+    assert (data["state"], data["stall"]) == ("stalled", "ask") and str(kept) in data["reason"]
+    saved = json.loads(kept.read_text(encoding="utf-8"))
+    assert saved["tool_use_id"] == "Q" and saved["session_id"] == p.sec.session_id
+    assert not signals.question_present(p.w.dir) and signals.current_launch(p.w.dir) is None
+
+
+def test_a_question_stall_is_held_and_reposted_until_it_reaches_the_plan_once(patrol):
+    asked: list = []
+    results: list = []
+    p = patrol(ask_plan=_failing_plan(asked, results))
+    _open_question(p)
+    for s in [0, 5, 10, 20, 40]:
+        p.later(s)
+    assert p.look().kind == "ask_stalled" and len(asked) == 5
+    # 保持の間は子を起動し直さず、打ち直しの間隔は倍々に広がる（次は 80 秒後）
+    assert p.later(79).kind == "wait" and len(asked) == 5
+    assert p.later(1).kind == "repost" and len(asked) == 6
+    assert p.state()[0] == "stalled"
+    results.append("")  # 次の載せ直しは載る
+    assert p.later(159).kind == "wait"
+    assert p.later(1).kind == "repost" and len(asked) == 7
+    data = registry.read_state(p.w.dir)
+    assert data["state"] == "waiting" and data.get("stall") is None
+    # 載った後は載せ直さず、子も起動し直さない（リクエストは 1 件だけ）
+    assert [p.later(1000).kind for _ in range(3)] == ["wait"] * 3
+    assert len(asked) == 7 and len(p.spawn.made) == 1
+
+
+def test_denials_over_the_limit_stop_the_child_without_putting_the_question_on_the_plan(patrol):
+    asked: list = []
+    p = patrol(ask_plan=_failing_plan(asked, []))
+    child = p.sec.child
+    payload = {"tool_use_id": "D", "tool_input": {"questions": [{"question": "どちらにする？"}]}}
+    assert signals.write_denied(p.w.dir, p.sec.launch, p.sec.session_id, payload, "同じ理由の拒否が 4 回続いた", 0.1)
+    assert p.look().kind == "ask_stalled"
+    data = registry.read_state(p.w.dir)
+    assert not child.isalive() and (data["state"], data["stall"]) == ("stalled", "ask")
+    assert "同じ理由の拒否が 4 回続いた" in data["reason"] and str(p.w.dir / wrapper_ask.KEPT_FILE) in data["reason"]
+    assert not (p.w.dir / signals.DENIED_FILE).exists()
+    # 拒否で止めた質問は載せ直さない
+    assert [p.later(1000).kind for _ in range(2)] == ["wait"] * 2 and asked == [] and len(p.spawn.made) == 1
+
+
+def test_denials_of_another_launch_are_dropped_without_stopping_the_child(patrol):
+    p = patrol()
+    payload = {"tool_use_id": "D", "tool_input": {"questions": [{"question": "q"}]}}
+    assert signals.write_denied(p.w.dir, "0" * 32, p.sec.session_id, payload, "前の起動の拒否", 0.1)
+    assert p.look().kind != "ask_stalled" and p.sec.child.isalive()
+    assert not (p.w.dir / signals.DENIED_FILE).exists()
+
+
+def test_a_question_that_cannot_be_kept_still_stalls_without_a_path(patrol, monkeypatch):
+    p = patrol(ask_plan=_failing_plan([], []))
+
+    def refuse(self, sec, question):
+        raise PermissionError("書けない")
+
+    _open_question(p)
+    for s in [0, 5, 10, 20, 40]:
+        p.later(s)
+    monkeypatch.setattr(wrapper.Wrapper, "_keep_question", refuse)
+    assert p.look().kind == "ask_stalled"
+    data = registry.read_state(p.w.dir)
+    assert (data["state"], data["stall"]) == ("stalled", "ask") and wrapper_ask.NOT_KEPT in data["reason"]
+    assert not p.sec.child.isalive()
+    assert str(p.w.dir / wrapper_ask.KEPT_FILE) not in data["reason"]
+
+
+def test_a_held_question_stall_ends_on_the_stop_signal(tmp_path, monkeypatch):
+    # 保持の間は子が居なくても、停止シグナルファイルで終わる。保持の間は API キーの子の処理（_key_step）を打たない
+    child = AskingChild({}, exit_at=None)
+
+    def started(directory, session_id, launch):
+        child.where = (directory, session_id, launch)
+        payload = {"tool_use_id": "D", "tool_input": {"questions": [{"question": "q"}]}}
+        assert signals.write_denied(directory, launch, session_id, payload, "拒否が続いた", 0.1)
+
+    child.started = started
+    real = wrapper.Wrapper._write_state
+    keys = []
+
+    def stalled_then_stop(self, state, reason, stall=None):
+        real(self, state, reason, stall)
+        if stall == wrapper_ask.STALL_ASK:
+            keys.clear()
+            stop_signal.location_stop(self.dir)
+
+    real_key = wrapper.Wrapper._key_step
+
+    def key_step(self):
+        keys.append(1)
+        return real_key(self)
+
+    monkeypatch.setattr(wrapper.Wrapper, "_write_state", stalled_then_stop)
+    monkeypatch.setattr(wrapper.Wrapper, "_key_step", key_step)
+    ended, spawn, w = run_wrapper(tmp_path, [child])
+    assert ended.reason == wrapper.STOP_REASON and len(spawn.calls) == 1 and keys == []

@@ -5,23 +5,26 @@ DB もプロセスも読まない純粋な関数である。材料は 3 つで�
 - レーンのステートマシンの行（`LaneRow`）: 実行中か・回答が載った後に next を待っているか
 - スプリントのステートマシンの待ち（`ndf progress wait <ID> --timeout 0` の結果）: 承認ゲートの回答を待っている（`gate`）・
   工程を流す作業が動いている（`working`）・conductor の手を待っている（`idle`）・読めない（`unknown`）
-- ラッパーの一覧の行（`ndf relay ls` の 1 行）: 動いているか・ラッパーの状態（`running`・`waiting`・`stalled`）と理由。
+- ラッパーの一覧の行（`ndf relay ls` の 1 行）: 動いているか・ラッパーの状態（`running`・`waiting`・`stalled`）と理由・
+  止まりの原因（`stall`。質問の止まりは `ask`）。
   一覧を読めなかった回は `listed` を偽にする
 
 判定の規則（上から先に当たったもの）:
 
 1. 実行中の行が無い → `idle`（判定しない）
 2. 回答が載った後に next が打たれていない → `resuming`（耐久ワークフローが conductor を再起動する。止まりにしない）
-3. スプリントが承認ゲートや質問の回答を待っている → `waiting_answer`（正常な待ち。止まりとして知らせない）
-4. ラッパーの一覧を読めなかった・スプリントの待ちを読めなかった → `unknown`（一覧に無いことを止まりと読まない）
-5. ラッパーが動いていて状態が `stalled`（認証の失敗で `/goal` が外れた など） → `stalled`（ラッパーの理由を添える）
-6. ラッパーが動いていて、conductor が応答を終え、バックグラウンドの作業が無いまま `parallel-run.idle` の秒を過ぎた → `idle_conductor`
+3. ラッパーが動いていて、質問の止まり（`stall` が `ask`。載せられない質問か拒否が続いた質問で子を止めた）→ `ask_stalled`
+   （#4304 の I4。承認ゲートの待ちより先に判定する。`/goal` の入れ直しの対象にしない）
+4. スプリントが承認ゲートや質問の回答を待っている → `waiting_answer`（正常な待ち。止まりとして知らせない）
+5. ラッパーの一覧を読めなかった・スプリントの待ちを読めなかった → `unknown`（一覧に無いことを止まりと読まない）
+6. ラッパーが動いていて状態が `stalled`（認証の失敗で `/goal` が外れた など） → `stalled`（ラッパーの理由を添える）
+7. ラッパーが動いていて、conductor が応答を終え、バックグラウンドの作業が無いまま `parallel-run.idle` の秒を過ぎた → `idle_conductor`
    （#4036。活動（`Activity`）を読めなければ当たらない）
-7. ラッパーが動いている → `alive`
-8. スプリントの工程を流す作業が動いている → `working`（conductor が落ちても作業は続く。終わってから止まりになる）
-9. ほか（ラッパーが一覧に無い・止まっていて、スプリントは conductor の手を待つ） → `ended`
+8. ラッパーが動いている → `alive`
+9. スプリントの工程を流す作業が動いている → `working`（conductor が落ちても作業は続く。終わってから止まりになる）
+10. ほか（ラッパーが一覧に無い・止まっていて、スプリントは conductor の手を待つ） → `ended`
 
-止まりとして知らせるのは `stalled`・`ended`・`idle_conductor` だけである（`STALL_KINDS`）。
+止まりとして知らせるのは `stalled`・`ask_stalled`・`ended`・`idle_conductor` だけである（`STALL_KINDS`）。
 
 `stalled`（認証の失敗で `/goal` が外れた）のレーンは、子を起動するアカウントが使える（`Probes.account_ok`）なら、
 耐久ワークフローが `/goal` を入れた入力で再起動する（#3243）。使えなければ止まりとして知らせる。
@@ -52,14 +55,16 @@ IDLE, RESUMING, WAITING_ANSWER, UNKNOWN, STALLED, ALIVE, WORKING, ENDED = (
     "ended",
 )
 IDLE_CONDUCTOR = "idle_conductor"
+ASK_STALLED = "ask_stalled"
 # 止まりとして知らせる判定
-STALL_KINDS = (STALLED, ENDED, IDLE_CONDUCTOR)
+STALL_KINDS = (STALLED, ASK_STALLED, ENDED, IDLE_CONDUCTOR)
 # 何もしていないとみなすまでの秒を持つ方針（`contracts/limits/parallel-run.idle.json`）
 IDLE_POLICY = "parallel-run.idle"
 # スプリントのステートマシンの待ち（`sprint_wait` が `ndf progress wait` の結果から決める）
 SPRINT_GATE, SPRINT_WORKING, SPRINT_IDLE, SPRINT_UNKNOWN = "gate", "working", "idle", "unknown"
-# ラッパーの状態のうち、止まりと読むもの（`ndf relay ls` の `state`）
+# ラッパーの状態のうち、止まりと読むもの（`ndf relay ls` の `state`）と、質問の止まりの原因（`stall`）
 WRAPPER_STALLED = "stalled"
+WRAPPER_STALL_ASK = "ask"
 # 再開の指示のあった作業の分類（`classify`）: 済ませる・持ち越す・消えた
 DONE, CARRY, LOST = "done", "carry", "lost"
 
@@ -155,6 +160,8 @@ def judge(
     key, sid = row.key, row.sprint_id
     if row.awaiting_next:
         return Liveness(RESUMING, "回答が載った後の next を conductor が打つのを待つ（耐久ワークフローが再起動する）", key, sid)
+    if wrapper_running(wrapper) and wrapper is not None and wrapper.get("stall") == WRAPPER_STALL_ASK:
+        return Liveness(ASK_STALLED, f"conductor のラッパーが質問で止まっている: {wrapper.get('reason') or '理由の記録が無い'}", key, sid)
     if sprint == SPRINT_GATE:
         return Liveness(WAITING_ANSWER, "スプリントが承認ゲートか質問の回答を待っている", key, sid)
     if not listed or sprint == SPRINT_UNKNOWN:

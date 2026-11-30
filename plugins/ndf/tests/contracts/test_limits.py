@@ -104,6 +104,8 @@ _SCHEMA_VALUE_KEYS = (
     "rest_seconds",
     "lock_seconds",
     "answer_seconds",
+    "retry_seconds",
+    "retry_max_seconds",
     "denials",
     "denials_total",
     "rounds",
