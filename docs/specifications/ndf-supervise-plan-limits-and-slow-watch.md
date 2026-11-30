@@ -143,7 +143,7 @@
 | `new fix` | 14 | 実装と同じ | merge→base-return: 13 | 140 |
 | 検査（`new check`） | 11 | base-sync→fix-base: 2、test-all→judge: 3 | merge→base-return: 6 | 44 |
 | スプリントの検査 | 13 | 検査と同じ | merge→base-return: 6 | 46 |
-| 開発版のデプロイ（`new release`・スプリント） | 11 | bump・changelog・notes・sync→judge: 各 3、release→judge: 4、verify: 5、facts: 6、explain: 7、others: 8 | 無し | 137 |
+| 開発版のデプロイ（`new release`・スプリント） | 11 | bump・版の説明の 2 ステップ・sync→judge: 各 3、release→judge: 4、verify: 5、facts: 6、explain: 7、others: 8 | 無し | 137 |
 
 ### 流す前の照合と数え方
 

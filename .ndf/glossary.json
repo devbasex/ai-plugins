@@ -37,7 +37,6 @@
         "docs/articles/**",
         "docs/archive/**",
         "docs/development-history/**",
-        "docs/changelog/**",
         "docs/metrics/**",
         ".ndf/mvv.md",
         ".ndf/mvv.json",

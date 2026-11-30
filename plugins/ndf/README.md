@@ -72,8 +72,8 @@ agy と Kiro CLI へは配りません。最後に配ったのは v10.27.4 で�
 
 ## 更新情報
 
-バージョンごとの変更と移行の手順は [CHANGELOG.md](https://github.com/devbasex/ai-plugins/blob/main/CHANGELOG.md) の `[ndf <バージョン>]` のセクションにあります。
-10 系から 11.0.0 へ上げるときは、11.0.0 のセクションの手順（動いている計画とラッパーを止めてから更新する）に従ってください。
+バージョンごとの変更と移行の手順は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) の `ndf v<バージョン>` にあります。
+10 系から 11.0.0 へ上げるときは、[ndf v11.0.0](https://github.com/devbasex/ai-plugins/releases/tag/ndf--v11.0.0) の移行の手順（動いている計画とラッパーを止めてから更新する）に従ってください。
 
 ## Playwright テストについて
 

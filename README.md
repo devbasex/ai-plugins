@@ -121,7 +121,7 @@ ndf に入るもの:
 | [mcp-devin](./plugins/mcp/mcp-devin/) | DeepWiki のリポジトリ解説 |
 | [mcp-markitdown](./plugins/mcp/mcp-markitdown/) | PDF・Office 文書の Markdown への変換 |
 
-版ごとの変更点は [CHANGELOG.md](./CHANGELOG.md) にあります。
+バージョンごとの変更点は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) にあります。
 
 ### NDF の Skill の一覧
 
@@ -143,7 +143,7 @@ Claude Code向け core 50個、Codex向け core 46個です（配る先は [mani
 | --- | --- |
 | NDF の使い方の詳細 | [plugins/ndf/README.md](./plugins/ndf/README.md)、[docs/ndf-plugin-reference.md](./docs/ndf-plugin-reference.md) |
 | 並行開発の役割と用語 | [docs/ndf-parallel-model.md](./docs/ndf-parallel-model.md) |
-| 版ごとの変更点 | [CHANGELOG.md](./CHANGELOG.md) |
+| バージョンごとの変更点 | [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) |
 | 過去の版へ戻す | [docs/versioning-and-distribution.md の「利用者が過去の版へ戻る」](./docs/versioning-and-distribution.md#利用者が過去の版へ戻る) |
 | 質問・不具合の報告・要望 | [SUPPORT.md](./SUPPORT.md) |
 | 脆弱性の報告 | [SECURITY.md](./SECURITY.md)。**公開の issue には書かないでください** |

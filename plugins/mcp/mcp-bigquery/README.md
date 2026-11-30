@@ -127,7 +127,7 @@ codex plugin add mcp-bigquery@ai-plugins
 
 ## 更新情報
 
-版ごとの変更と移行の手順は [CHANGELOG.md](https://github.com/devbasex/ai-plugins/blob/main/CHANGELOG.md) の `[mcp-bigquery <版>]` の節にあります。
+バージョンごとの変更と移行の手順は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) の `mcp-bigquery v<バージョン>` にあります。
 
 ## 使用方法
 

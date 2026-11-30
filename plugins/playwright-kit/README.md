@@ -49,7 +49,7 @@ codex plugin add playwright-kit@ai-plugins
 
 ## 更新情報
 
-版ごとの変更と移行の手順は [CHANGELOG.md](https://github.com/devbasex/ai-plugins/blob/main/CHANGELOG.md) の `[playwright-kit <版>]` の節にあります。
+バージョンごとの変更と移行の手順は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) の `playwright-kit v<バージョン>` にあります。
 
 ## NDF との関係
 

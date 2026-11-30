@@ -18,7 +18,6 @@ on:
       - ".githooks/**"
       - ".ndf/**"
       - "AGENTS.md"
-      - "CHANGELOG.md"
       - "CLAUDE.md"
       - "KIRO.md"
       - "README.md"

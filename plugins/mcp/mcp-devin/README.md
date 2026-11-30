@@ -27,7 +27,7 @@ DEVIN_API_KEY=your-devin-api-key
 
 ## 更新情報
 
-版ごとの変更と移行の手順は [CHANGELOG.md](https://github.com/devbasex/ai-plugins/blob/main/CHANGELOG.md) の `[mcp-devin <版>]` の節にあります。
+バージョンごとの変更と移行の手順は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) の `mcp-devin v<バージョン>` にあります。
 
 ## インストール
 
