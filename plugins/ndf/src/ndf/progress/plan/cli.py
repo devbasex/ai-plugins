@@ -777,7 +777,9 @@ def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
             out.setdefault("warnings", []).extend(st.warnings)
     after = _AFTER.get(a.action)
     if after is not None:
+        # 後処理が見守りプロセスを起動した（または既に居ると確かめた）ので、`ensure` で重ねて起動しない
         after(a, out, where)
+        return out
     return _ensure_keeper(a, out, where)
 
 
