@@ -92,7 +92,7 @@
         "plugins/ndf/contracts/templates/unit-base-sync.json",
         "plugins/ndf/tests/progress/test_units_conflict.py"
       ],
-      "lines": 150,
+      "lines": 200,
       "criteria": [
         "2037:2"
       ],
