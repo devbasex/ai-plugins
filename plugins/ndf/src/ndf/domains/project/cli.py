@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import time
 from contextlib import nullcontext
 from pathlib import Path
@@ -33,6 +34,7 @@ from filelock import FileLock, Timeout
 from ndf import cli, contracts
 from ndf.adapters import git
 from ndf.contracts import limits, result
+from ndf.core import places
 from ndf.domains.project import analysis_record, check, measure_ci, measure_repo, secret, strategy_cli, write
 from ndf.domains.project import strategy_write as bw
 from ndf.domains.project.items import STATUSES, unknown
@@ -185,13 +187,13 @@ def _put(f: write.File) -> None:
 
 
 def _guard_record(main: Path, planned: write.Plan, creates_ignore: bool) -> None:
-    """記録のディレクトリの下へ書く計画なら、記録が git に無視されることを確かめる（確かめられなければ `WriteError`）。
-    `.gitignore` を作るときは、記録のディレクトリの下に追跡されたファイルが
+    """記録のディレクトリの下へ書くか、中の `.gitignore` を作るなら、記録が git に無視されることを確かめる（確かめられなければ
+    `WriteError`）。`.gitignore` を作るときは、記録のディレクトリの下に追跡されたファイルが
     無いことを確かめる。同じディレクトリの `.gitignore` の `*` はどの除外の設定より優先されるので、追跡されていなければ記録は無視される。
     `.gitignore` が既にあるときは、計画の `git check-ignore` の結果を使う。どちらの回も、計画の `git check-ignore` が判定できなかったら止める。"""
     record = files.relpath("project-analysis")
     folder = str(Path(record).parent)
-    if not any(f.path.parent == main / folder for f in planned.files):
+    if not creates_ignore and not any(f.path.parent == main / folder for f in planned.files):
         return
     if planned.ignored.error is not None:  # 記録のパスを git が扱えない（保存先が別の場所へのリンクなど）。作る回も書かない
         raise _unsure(folder, planned.ignored.error)
@@ -202,11 +204,12 @@ def _guard_record(main: Path, planned: write.Plan, creates_ignore: bool) -> None
 
 
 def _commit(main: Path, planned: write.Plan) -> None:
-    """計画のファイルを順に書く（`.gitignore` が先）。記録のディレクトリの下へ書くときは、どのファイルを書くよりも前に、記録が git に
-    無視されることを確かめる（止めるときは何も書かずに `WriteError`）。"""
-    ignore = [f for f in planned.files if f.path == files.path(main, "project-analysis-ignore")]
-    _guard_record(main, planned, bool(ignore))
-    for f in ignore + [f for f in planned.files if f not in ignore]:
+    """記録のディレクトリを用意して（中の `.gitignore` が無ければ作る）から、計画のファイルを順に書く。どのファイルを書くよりも前に、
+    記録が git に無視されることを確かめる（止めるときは何も作らず書かずに `WriteError`）。"""
+    ignore = files.path(main, "project-analysis").parent / ".gitignore"
+    _guard_record(main, planned, not os.path.lexists(ignore))
+    places.prepare("analysis", main)
+    for f in planned.files:
         _put(f)
 
 
@@ -225,7 +228,7 @@ def _write(args: argparse.Namespace) -> int:
         return result.emit(result.stopped(TOOL, "check_failed", f"設定を書けない: {exc}"))
     except jsonfile.JsonFileError as exc:
         return result.emit(result.stopped(TOOL, "invalid", f"既存の設定が壊れている（作り直さない）: {exc}。直してから打ち直す"))
-    except (check.CheckError, write.WriteError) as exc:
+    except (check.CheckError, places.PlaceError, write.WriteError) as exc:
         return result.emit(result.stopped(TOOL, "check_failed", str(exc)))
     return result.emit(_report_write(planned, args.dry_run))
 

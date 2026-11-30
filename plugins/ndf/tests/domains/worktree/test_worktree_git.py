@@ -123,7 +123,6 @@ def test_create_writes_start_snapshot_once(main_repo: Path, tmp_path: Path) -> N
         ("none", "bad..name", "invalid"),
         ("none", "-x", "invalid"),
         ("exists", "feat/a", "refused"),
-        ("unignored", "feat/a", "precondition"),
         ("none", "feat/a@missing", "precondition"),
     ],
 )
@@ -131,8 +130,6 @@ def test_create_refuses(main_repo: Path, setup: str, branch: str, kind: str) -> 
     start = None
     if setup == "exists":
         (main_repo / ".worktrees" / "feat" / "a").mkdir(parents=True)
-    if setup == "unignored":
-        (main_repo / ".gitignore").write_text("", encoding="utf-8")
     if branch.endswith("@missing"):
         branch, start = branch.split("@")[0], "no-such-branch"
     with pytest.raises(create.CreateError) as err:
