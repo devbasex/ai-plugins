@@ -106,7 +106,7 @@ from ndf.progress.plan import (
 )
 from ndf.progress.command import FactUnknown
 from ndf.progress.lane import launch
-from ndf.progress.plan import external, idle, keep, run, run_decide, wait
+from ndf.progress.plan import idle, keep, run, run_decide, wait
 
 log = logging.getLogger(__name__)
 
@@ -297,7 +297,7 @@ def _cmd_release(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[
 
 def _refuse_from_lane(_a: argparse.Namespace, _cwd: Path) -> None:
     """レーンの会話からの回答を断る。レーンの AI が、自分の送ったリクエストに回答できないようにする（I11）。"""
-    if actors.relay_plan(os.environ) or external.organizer_dir(os.environ) is not None:
+    if actors.from_lane(os.environ):
         raise model.Refused("レーンからは回答できない（環境変数 NDF_RELAY_PLAN か NDF_ORGANIZER_DIR がある）。回答はオーガナイザーが打つ")
 
 
