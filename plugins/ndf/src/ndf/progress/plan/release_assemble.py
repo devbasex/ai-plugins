@@ -480,12 +480,13 @@ def give_up(spec: Mapping[str, Any], batch: Sequence[str], failure: Mapping[str,
             return _tell_waiting(spec, view, wanted, failure)
     generation = view.assemblies[-1]["generation"] if now["phase"] == ASSEMBLING else None
     step, detail = failure.get("step"), failure.get("detail")
-    body = {"kind": RELEASE_STUCK, "batch": wanted, "step": step, "reason": detail, **failure.get("made", _NOTHING_MADE)}
+    made = failure["made"] if "made" in failure else _NOTHING_MADE
+    body = {"kind": RELEASE_STUCK, "batch": wanted, "step": step, "reason": detail, **made}
     key = _open_in(spec, generation, now["phase"], body, f"まとめたリリースの組み立ての失敗が続いた（{step}）: {detail}")
     return {"ok": True, "step": "stuck", "request": key} if key is not None else _moved_on("観測の後に組み立ての進みが変わった")
 
 
-def _made(pr: Any, branch: Any, head: Any) -> dict[str, Any]:
+def _bump_made(pr: Any, branch: Any, head: Any) -> dict[str, Any]:
     return {"pr": pr, "branch": branch, "recorded_head": head}
 
 
@@ -558,14 +559,14 @@ def advance_assembly(spec: Mapping[str, Any], batch: Sequence[str], ports: Ports
             return _dispatch(spec, started, ports)
         if step == "launch":
             bump = seen["bump"]
-            made = _made(bump["pr"], bump["branch"], bump["head"])
+            made = _bump_made(bump["pr"], bump["branch"], bump["head"])
             return _launch(spec, started, seen["bump"], ports)
         if step == "wait":
             return {"ok": True, "step": "wait"}
         if not seen["plan_started"]:
             return _assembled_without_pr(spec, started)
         values = seen["got"]["values"]
-        made = _made(values.get("pr"), values.get("branch"), values.get("assembled_head"))
+        made = _bump_made(values.get("pr"), values.get("branch"), values.get("assembled_head"))
         return _plan_ended(spec, started, seen["got"], step, ports)
     except PortError as exc:
         failed = {"ok": False, "step": step, "detail": str(exc)}

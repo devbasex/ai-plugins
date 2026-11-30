@@ -189,9 +189,13 @@ class _Real:
             self._launch_plan(where, launch)
         except (OSError, contracts.ContractError) as exc:
             # プランを組めない設定・保存先へ書けない・起動できない。起動の値を残すと起動済みと読まれるので消す
-            with contextlib.suppress(OSError):
+            detail = str(exc)
+            try:
                 (where / LAUNCH_FILE).unlink(missing_ok=True)
-            raise ra.PortError(f"組み立てのプランを起動できない: {exc}") from None
+            except OSError as left:
+                # 消せなくても起動できない失敗として知らせ、残った起動の値も理由に添える
+                detail = f"{detail}（起動の値を消せない: {left}）"
+            raise ra.PortError(f"組み立てのプランを起動できない: {detail}") from None
 
     def _launch_plan(self, where: Path, launch: Mapping[str, Any]) -> None:
         where.mkdir(parents=True, exist_ok=True)

@@ -21,7 +21,7 @@ from ndf.progress.plan import RELEASE_KIND, RELEASE_READY
 from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import release_assemble as ra
 from ndf.progress.plan import release_ports
-from ndf.progress.plan import run, run_decide
+from ndf.progress.plan import run, run_assemble, run_decide
 from ndf.progress.plan.run_decide import Done, Launch, Observe, Sleep
 
 SECTION = {
@@ -878,10 +878,11 @@ def test_4304_a_place_outside_a_git_repository_is_not_assembled(tmp_path):
     assert ra.observed_phase(_plan_view(), tmp_path) is None
 
 
-def test_4304_perform_hands_the_assemble_act_to_the_durable_step(monkeypatch):
+def test_4304_perform_hands_the_assemble_act_to_the_durable_step(monkeypatch, tmp_path):
     seen = []
-    monkeypatch.setattr(run, "assemble_release", lambda spec, batch: seen.append(batch) or {"ok": True, "step": "wait"})
-    done = run._perform({}, run_decide.Assemble(("request-1", "request-2")))
+    monkeypatch.setattr(run_assemble, "assemble_release", lambda spec, batch, base: seen.append(batch) or {"ok": True, "step": "wait"})
+    monkeypatch.setattr(run, "record_dir", lambda cwd, plan: tmp_path / plan)
+    done = run._perform({"cwd": str(tmp_path), "plan": "p"}, run_decide.Assemble(("request-1", "request-2")))
     assert seen == [["request-1", "request-2"]] and done.value == {"ok": True, "step": "wait"}
 
 
@@ -889,7 +890,6 @@ def test_4304_an_assemble_whose_ports_cannot_be_made_fails_without_writing(monke
     def broken(spec, base):
         raise ra.PortError("リモートの名前を読めない")
 
-    monkeypatch.setattr(run, "record_dir", lambda cwd, plan: tmp_path / plan)
     monkeypatch.setattr(release_ports, "real_ports", broken)
-    got = run.assemble_release({"cwd": str(tmp_path), "plan": "p"}, ["request-1"])
+    got = run_assemble.assemble_release({"cwd": str(tmp_path), "plan": "p"}, ["request-1"], str(tmp_path / "p"))
     assert got == {"ok": False, "step": "assemble", "detail": "リモートの名前を読めない"}

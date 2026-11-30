@@ -64,7 +64,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from ndf.adapters.git import GitError
 from ndf.contracts import facts, limits, result
 from ndf.core import durable, loop
 from ndf.core.plan import steps as plan_steps
@@ -73,7 +72,7 @@ from ndf.progress import plan as table
 from ndf.progress.lane import launch, liveness, machine, rules
 from ndf import identity
 from ndf.progress.plan import deliver as delivery
-from ndf.progress.plan import idle, release_assemble, release_ports, run_decide, run_order
+from ndf.progress.plan import idle, release_assemble, run_assemble, run_decide, run_order
 from ndf.progress.plan.run_decide import (
     Assemble,
     Assign,
@@ -852,38 +851,13 @@ def assign_idle(spec: dict[str, Any], issue: int, listed_seq: int, item_seq: int
         return {"ok": False, "detail": str(exc)}
 
 
-@durable.step
-def assemble_release(spec: dict[str, Any], batch: list[str]) -> dict[str, Any]:
-    """まとめたリリースの組み立てを 1 つ進める耐久ステップ（`release_assemble.advance_assembly`。#4304 の決定 11）。
-
-    外を呼ぶ口（`release_ports.real_ports`）を用意できなければ（設定・リモート・保存先を読めない）、何も書かずに失敗を返す（次の観測で
-    打ち直す）。世代ごとの組み立てのプランは、計画の記録の保存先（`record_dir`）の下に置く。"""
-    try:
-        found = release_ports.real_ports(spec, record_dir(Path(spec["cwd"]), spec["plan"]))
-    except (release_assemble.PortError, GitError) as exc:
-        return {"ok": False, "step": release_assemble.ASSEMBLE, "detail": str(exc)}
-    return release_assemble.advance_assembly(spec, batch, found)
-
-
-@durable.step
-def give_up_assembly(spec: dict[str, Any], batch: list[str], failure: dict[str, Any]) -> dict[str, Any]:
-    """失敗が続いた組み立てを打ち切るか知らせて人へ戻す耐久ステップ（`release_assemble.give_up`）。"""
-    return release_assemble.give_up(spec, batch, failure)
-
-
-def _assemble(spec: dict[str, Any], act: Assemble) -> dict[str, Any]:
-    if act.failure is not None:
-        return give_up_assembly(spec, list(act.batch), act.failure)
-    return assemble_release(spec, list(act.batch))
-
-
 # リクエストと触る場所を扱う手（手の型 → 耐久ステップを打つ関数）
 _REQUEST_STEPS: dict[type, Callable[[dict[str, Any], Any], Any]] = {
     Withdraw: lambda spec, act: withdraw(spec, act.request, act.lane),
     Deliver: lambda spec, act: deliver(spec, act.request, act.lane, act.row, act.close),
     Release: lambda spec, act: release_touches(spec, act.lane, act.row, act.sprint_id, act.restore),
     Order: lambda spec, act: order_overlap(spec, act.request),
-    Assemble: _assemble,
+    Assemble: lambda spec, act: run_assemble.perform(spec, act, record_dir(Path(spec["cwd"]), spec["plan"])),
 }
 
 
