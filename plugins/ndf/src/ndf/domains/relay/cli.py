@@ -180,7 +180,7 @@ def _answer(args: argparse.Namespace) -> int:
     読むので断る（`signals.dashed_line`）。同じ ID を入力済みなら打ち直しは成功で返す。
     結果は `relay.lanes-ask` の `answer_seconds` まで待ち、`entered` なら成功、`failed` と時間切れは `not_entered` で断る。
     """
-    if actors.from_lane(os.environ):
+    if actors.relay_plan(os.environ) or os.environ.get("NDF_ORGANIZER_DIR"):
         return result.emit(
             result.stopped(TOOL, "refused", "レーンからは回答を渡せない（環境変数 NDF_RELAY_PLAN か NDF_ORGANIZER_DIR がある）")
         )
