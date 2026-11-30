@@ -79,7 +79,7 @@ concurrency:
   # publish は公開するコミットごとに分ける（同じ組で待つ実行は 1 件だけで、次の本番の push が待っている publish を取り消すため）。
   # merge は PR ごと、承認の ID があれば承認ごとに分ける（別の承認の実行が待っている実行を取り消さない。#4795）
   # 組で待てる実行は 1 件だけなので、本番への merge を 1 つの組にすると 3 件目が待っている実行を取り消す。並んだ merge が共有する
-  # 戻す PR は release-steps merge が読み直して重なりを吸収する（設計 issues/issue-4795-design.md の「並んで動く」の表）
+  # 戻す PR は release-steps merge が読み直して重なりを吸収する（確定仕様 docs/specifications/ndf-release-approval-from-settings.md の「CD の workflow の判定」）
   group: >-
     ${{ inputs.step == 'merge'
     && format('ndf-merge-{0}-{1}{2}', github.repository, inputs.pr, inputs.approval != '' && format('-{0}', inputs.approval) || '')
