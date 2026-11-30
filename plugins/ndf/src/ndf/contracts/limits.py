@@ -70,6 +70,11 @@ class Policy(NamedTuple):
     versions: Optional[tuple[str, ...]] = None
     calls: Optional[int] = None
     start: Optional[int] = None
+    # レーンの触る場所の観測（`parallel-run.touches`。#4295）だけが持つ値
+    fetches: Optional[int] = None
+    pages: Optional[int] = None
+    skew: Optional[float] = None
+    peer_wait: Optional[float] = None
     # 読み手の指定: 方針を引くモジュールの名前（規則 `limit-readers` が実際の読み手と突き合わせる。値として引かない）
     read_by: tuple[str, ...] = ()
 

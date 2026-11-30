@@ -1,0 +1,13 @@
+{
+  "summary": "レーンの触る場所の観測。間隔の秒（interval）・1 周の GitHub の取得の PR の本数（fetches）・一覧のページ数（pages）・1 周の時間の上限の秒で PostgreSQL の締め切りのある接続のサーバー側の上限にもする値（seconds）・同じ対象の失敗の回数（attempts）・最初の周の一覧の境界を遡る時計のずれの幅の秒（skew）・ほかの計画の DB を 1 件開くのに待つ秒（peer_wait）",
+  "interval": 300,
+  "fetches": 20,
+  "pages": 10,
+  "seconds": 60,
+  "attempts": 3,
+  "skew": 300,
+  "peer_wait": 2,
+  "read_by": [
+    "ndf.progress.store"
+  ]
+}

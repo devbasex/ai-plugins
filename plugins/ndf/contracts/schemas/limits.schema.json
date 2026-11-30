@@ -65,6 +65,10 @@
       "additionalProperties": {"type": "integer", "minimum": 0},
       "description": "相手ごとの要求の数の上限（samples.fetch）"
     },
+    "fetches": {"type": "integer", "minimum": 1, "description": "観測の 1 周で変えたファイルを読む PR の本数の上限（parallel-run.touches）"},
+    "pages": {"type": "integer", "minimum": 1, "description": "観測の 1 周で読むリポジトリごとの PR の一覧のページ数の上限（parallel-run.touches）"},
+    "skew": {"type": "number", "minimum": 0, "description": "手元の時計と相手の時計のずれの幅の秒（parallel-run.touches）"},
+    "peer_wait": {"type": "number", "minimum": 0, "description": "ほかの保存先の DB を 1 回開いて読むのに待つ秒（parallel-run.touches）"},
     "rounds": {"type": "integer", "minimum": 1, "description": "判定の例を打つ周の数（hook.stop-wait.judge）"},
     "auth_markers": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "認証の失敗と読む本文の文字列（hook.stop-wait.judge）"},
     "endpoint": {"$ref": "#/$defs/endpoint"},

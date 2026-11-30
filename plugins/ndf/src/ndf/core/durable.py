@@ -500,11 +500,13 @@ def _retire_store(root: Path, found: int, now: datetime) -> Path:
     return target
 
 
-def _hold_shared(root: Path) -> IO[str]:
+def _hold_shared(root: Path, wait: bool = True) -> IO[str]:
+    """保存先のロックを共有で取る。`wait` が偽なら待たずに試し、取れなければ `StoreInUse`。"""
     path = locks.store_lock_path(root)
     handle = locks.open_lock_file(path)
     try:
-        locks.lock(handle, fcntl.LOCK_SH, True, path)
+        if not locks.lock(handle, fcntl.LOCK_SH, wait, path):
+            raise StoreInUse(f"保存先をほかのプロセスが使っている: {path}", (path,))
     except StoreInUse:
         handle.close()
         raise
@@ -560,11 +562,13 @@ def prepare_store(root: Path, now: datetime | None = None) -> StoreReady:
             pending_count = _report_retired(root, moved)
 
 
-def hold_existing_store(root: Path) -> bool:
+def hold_existing_store(root: Path, keep: bool = True, wait: bool = True) -> bool | IO[str]:
     """保存先が既に今の形なら、何も書かずに共有のロックを持って（プロセスが終わるまで）真を返す（読むだけの経路。#3959）。
 
     無い・空・形が古い保存先は、作成も退避もせずに偽。新しすぎれば `StoreFormatNewer`。`prepare_store` と違い、
-    `format.json` の DBOS の記録もそろえない。
+    `format.json` の DBOS の記録もそろえない。`keep` が偽で、このプロセスがまだロックを持っていなければ、取ったロックを
+    持ち続けずに返し、呼び手が閉じて放す（ほかの計画を一度読むだけの経路。#4295）。`wait` が偽ならロックを待たずに取り、
+    取れなければ `StoreInUse`。
     """
     if root in _held_stores:
         return True
@@ -572,9 +576,11 @@ def hold_existing_store(root: Path) -> bool:
     _refuse_newer(root, found)
     if found != STORE_FORMAT:
         return False
-    shared = _hold_shared(root)
+    shared = _hold_shared(root, wait)
     found = _read_format(root)  # 共有を取る間に退避されていないか読み直す
     if found == STORE_FORMAT:
+        if not keep:
+            return shared
         _held_stores[root] = shared
         return True
     shared.close()

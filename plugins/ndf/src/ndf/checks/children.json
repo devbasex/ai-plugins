@@ -23,7 +23,7 @@
     "AD3+": {"issue": 3290, "packages": [], "needs": ["AD3", "D1+", "T1+"], "order": 4, "lane": "lr-fix-b", "closed": false},
     "C2": {"issue": 3291, "packages": ["ndf.core.plan"], "needs": ["C1", "C1+", "D1", "D1+", "T1", "T1+", "AD1", "AD3"], "order": 4, "lane": "lr-flow", "closed": true},
     "C2+": {"issue": 4409, "packages": [], "needs": ["C2", "PM1"], "order": 5, "lane": "l4409", "closed": true},
-    "P1a": {"issue": 3369, "packages": ["ndf.progress.backup", "ndf.progress.command", "ndf.progress.definition", "ndf.progress.model", "ndf.progress.requirements_stage", "ndf.progress.settings_roots", "ndf.progress.stages", "ndf.progress.store"], "needs": ["D1", "D1+", "D2", "C1+", "T1", "T1+", "AD1", "B1", "C3"], "order": 4, "lane": "lr-rf", "closed": true},
+    "P1a": {"issue": 3369, "packages": ["ndf.progress.backup", "ndf.progress.command", "ndf.progress.definition", "ndf.progress.model", "ndf.progress.requirements_stage", "ndf.progress.settings_roots", "ndf.progress.stages", "ndf.progress.store", "ndf.progress.store_deadline"], "needs": ["D1", "D1+", "D2", "C1+", "T1", "T1+", "AD1", "B1", "C3"], "order": 4, "lane": "lr-rf", "closed": true},
     "M3b": {"issue": 3407, "packages": ["ndf.domains.relay"], "needs": ["D2", "AD2", "AD3", "T1"], "order": 4, "lane": "lr-fix-b", "closed": true},
     "X9": {"issue": 3604, "packages": ["ndf.__main__"], "needs": ["X0", "AD3", "M3b", "MC1"], "order": 9, "lane": "lracct", "closed": true},
     "X9+": {"issue": 1959, "packages": [], "needs": ["X9", "M7"], "order": 9, "lane": "lmodel", "closed": false},
