@@ -23,6 +23,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf.adapters import cli_floor
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import limits
 from ndf.core import design_results
@@ -320,7 +321,8 @@ def record_designs(ctx: Cycle) -> None:
 
 
 def gh_api(cwd: Path, path: str, *flags: str, timeout: float) -> str:
-    """`gh api` を打ち、標準出力を返す。非 0 と時間切れは `FetchError`。"""
+    """`gh api` を打ち、標準出力を返す。非 0 と時間切れと下限より古い `gh` は `FetchError`。"""
+    cli_floor.refuse_old("gh", "gh", FetchError, cwd=cwd)
     try:
         done = subprocess.run(["gh", "api", *flags, path], cwd=str(cwd), capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:

@@ -2433,6 +2433,7 @@ DYNAMIC_TAILS = {
     # 判断の入力（`launch_inputs.Reader`）が起動できるかを確かめる起動引数。`_start` と同じ `args` の並び
     ("domains/relay/wrapper.py", "__init__"): None,
     ("domains/relay/cli.py", "_passthrough"): None,
+    ("progress/plan/touches.py", "gh_api"): [("progress/plan/touches.py", "_gh_call", 2)],
 }
 # claude のトップレベルの引数を組み立てるモジュール（語の並びの頭に実行ファイルを置かない引数の字面）
 CLAUDE_TOP_MODULES = ("adapters/claude.py", "domains/relay/wrapper.py")
