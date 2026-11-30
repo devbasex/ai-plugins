@@ -222,10 +222,10 @@ def test_issue_4850_a_sign_off_without_a_self_review_is_errored(wt: Path, tmp_pa
     """不変条件 I4: 修正担当が自己レビューを書かなければ責了にせず `errored` で残す（次の起動は再開する）。"""
     fake = Fake(tmp_path / "st", {"codex": [["一つ目"]], "kiro": [[]]})
     fake.self_review = None
-    got = _run(capsys, monkeypatch, fake, wt, "--max-rounds", "1")
+    code, got = _run(capsys, monkeypatch, fake, wt, "--max-rounds", "1")
     record = _state(tmp_path / "st")["rounds"][-1]
     assert record["verdict"] == fin.ERROR and "signed_off" not in record
-    assert (got["status"], got["cause"]["kind"]) == ("stopped", "work_stopped")
+    assert (code, got["status"], got["cause"]["kind"]) == (1, "stopped", "work_stopped")
 
 
 def test_issue_4850_8_a_critical_fixed_in_the_last_round_is_not_signed_off(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
