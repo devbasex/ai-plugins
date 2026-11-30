@@ -109,9 +109,9 @@
 
 ### Task 10: 実装の入口で設計の重なりを待ち、手順書を直す
 - **対象ファイル:** `src/ndf/progress/lane/rules.py`・`src/ndf/progress/lane/__init__.py`・`skills/issue-plan-strategy/references/parallel-plan.md`・`skills/development-workflow/references/parallel-checks.md`・`skills/development-workflow/references/parallel.md`・`tests/progress/test_lane.py`・`tests/progress/test_lane_begin_locked.py`（`plugins/ndf/` からの相対）
-- **変更内容:** 詳細設計書の `implementation_wait`（行のキーを足す）・`next_row`・`EXCLUSION_WAITS`・`begin_implementation`・`_begin_locked` と、「計画の書き方・規約と、オーガナイザーの手順」の表。手順書の文を照合するテストは書かない
+- **変更内容:** 詳細設計書の `implementation_wait`（行のキーを足す）・`next_row`・`EXCLUSION_WAITS`・`begin_implementation`・`_begin_locked`・`read_view`（文脈の今の `design_pr` を載せる）と、「計画の書き方・規約と、オーガナイザーの手順」の表。手順書の文を照合するテストは書かない
 - **満たす受け入れ条件:** 4295:2、4295:6、4295:8
-- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#4295 の 2」「決定 3（設計の重なりの待ち）」「I8」を縛る
+- **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#4295 の 2」「決定 3（設計の重なりの待ち）」「決定 3（開き直しの待ち）」「I8」を縛る
 
 ## レビューの単位
 

@@ -28,7 +28,7 @@ plugins/ndf/
 │   ├── adapters/        git.py
 │   ├── contracts/       limits.py
 │   ├── domains/         materials/collect.py
-│   └── progress/        definition.py  store.py  units_invoke.py  units_conflict.py*
+│   └── progress/        definition.py  store.py  units_invoke.py  units_read.py*  units_conflict.py*
 │       ├── lane/        types.py  fold.py  rules.py  __init__.py  machine.py  launch.py
 │       └── plan/        __init__.py  run.py  run_decide.py  touches.py*  touches_decide.py*
 ├── contracts/
@@ -48,7 +48,8 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/core/plan/units_decide.py` | 変更 | 規則 U4 を触る範囲の判定にする | `queue_decide` | モジュール | 変更: `_u4` |
 | `plugins/ndf/src/ndf/core/plan/units_files.py` | 変更 | 並列の表の判定をそろえ、並びに触る範囲を載せ、設計書の名前の突き合わせを公開し、版の読み取りに締め切りを渡す | `queue_decide` | モジュール | 新設: `design_paths`。変更: `Tree`・`_parallel_rows`・`lineup_from_files`・`_design_rows` |
 | `plugins/ndf/src/ndf/core/plan/review_units_decide.py` | 変更 | 単位が触る範囲を持つ | — | `Unit` | — |
-| `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | 単位の触る範囲を `units.json` に保存し、実装のプランの差し込みへ渡す。衝突を停止にせず解く手順へ回す | `core/route`、`units_conflict` | モジュール | 変更: `_held_lineup`・`_start_unit`・`unit_worktree`・`include_sprint`・`merge_unit` |
+| `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | 単位の触る範囲を `units.json` に保存し、実装のプランの差し込みへ渡す。衝突を停止にせず解く手順へ回す | `core/route`、`units_conflict` | モジュール | 変更: `_held_lineup`・`_start_unit`・`unit_worktree`・`include_sprint`・`merge_unit`。移す: 下の `units_read.py` の関数 |
+| `plugins/ndf/src/ndf/progress/units_read.py` | 新設 | 実装計画を読んで単位の並びの材料を作る関数を `units_invoke.py` から移す（振る舞いは変えない） | `units_files`、`review_units_decide`、`adapters` | モジュール | 移す: `_Seen`・`_is_sprint_plan`・`_plans_at`・`_uncommitted`・`_worktree_plans`・`_read_units`・`_count_sprint_criteria`・`_criteria_count`・`_unit_ci`・`_unit_json` |
 | `plugins/ndf/src/ndf/progress/units_conflict.py` | 新設 | 単位の作業場所でスプリントブランチとの衝突を解くプランを流す | `core/route`、`adapters/git`、`plan_runs` | モジュール | 新設: `resolve`・`interrupted` |
 | `plugins/ndf/contracts/templates/unit-base-sync.json` | 新設 | 部品 `base-sync` と `fix-base` だけのプラン | `parts/steps.json`、`params.json` | テンプレート | — |
 | `plugins/ndf/src/ndf/adapters/git.py` | 変更 | git の起動に締め切りを当てられるようにする | — | `Git` | 変更: `Git`・`run_git`・`_start` |
@@ -65,7 +66,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/progress/lane/types.py` | 変更 | 行の触る場所と比較の状態の型 | — | `LaneSpec`・`PlanView`・`LaneRow`・`RowTouches`・`ScopeChange`・`DEFAULT_MODE` | 新設: `mode_of` |
 | `plugins/ndf/src/ndf/progress/lane/fold.py` | 変更 | 新しい事象を畳み込む | `types` | モジュール | 新設: `_fold_touches`。変更: `_spec`・`_fold_plan_event`・`fold_plan`・`_row_from` |
 | `plugins/ndf/src/ndf/progress/lane/rules.py` | 変更 | I13 と `drift` が行の触る場所を使い、重なりの組と待ちを求める | `types`、`core/plan/queue_decide` | モジュール | 新設: `touches_unsettled`・`row_scope`・`covers`・`touches_meet`・`overlap_pairs`・`ordered_since`・`touches_wait`。変更: `_origins`・`_touch_hits`・`_touch_errors`・`implementation_wait`・`next_row`・`EXCLUSION_WAITS`・`plan_complete` |
-| `plugins/ndf/src/ndf/progress/lane/__init__.py` | 変更 | `design_modes` を載せ、実装の入口が行の待つ先と触る場所を使う | `progress/definition` | モジュール | 変更: `read_plan`・`begin_implementation`・`_begin_locked`・`touched_changes` |
+| `plugins/ndf/src/ndf/progress/lane/__init__.py` | 変更 | `design_modes` を載せ、実装の入口が行の待つ先と触る場所を使う | `progress/definition` | モジュール | 変更: `read_plan`・`read_view`・`begin_implementation`・`_begin_locked`・`touched_changes` |
 | `plugins/ndf/src/ndf/progress/lane/machine.py` | 変更 | マシンのほかの計画の畳み込みを返す | `lane` | モジュール | 新設: `other_views` |
 | `plugins/ndf/src/ndf/progress/lane/launch.py` | 変更 | `DEFAULT_MODE` を `types` から読む | `types` | モジュール | — |
 | `plugins/ndf/src/ndf/progress/definition.py` | 変更 | 工程を持つモードの名前を返す | — | モジュール | 新設: `modes_with_stage` |
@@ -144,6 +145,7 @@ plugins/ndf/
 | `rendered` | `core/route/__init__.py` | 変更 | 変えない | 埋めた後の `touches` から空の文字列を除き、空ならプランのキー `touches` を外す |
 
 - `impl.json` のプランに `"touches": ["{{touches}}"]` を足し、`params` に `touches` を足す。`params.json` の `touches` は `list: true`、既定は空の並びである。空の文字列は「無し」で、キーを残さない。空の並びをプランに残すと、どのプランとも重ならないとみなされるためである
+- `progress/units_invoke.py` は 990 行で、この節と「単位の衝突を解く手順」の追加を足すと 1 ファイルの上限 1,000 行を超える。そのため、最初に、実装計画を読む関数（地図の `units_read.py` の行）を `progress/units_read.py` へ移すだけのコミットを作る。`units_read` は `units_invoke` を読み込まない。`UNIT_CHECKS` は `_unit_ci` と一緒に移す
 - `launch_values` は変えない。設計の結果は読まず、`design_pr` の差し込みも足さない（決定 10）
 - 手で組むときは `--add touches=<値>` を値ごとに繰り返す
 
@@ -162,7 +164,8 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `include_sprint` | `progress/units_invoke.py` | 変更 | `(ctx: Context, unit_dir: Path, worktree: Path) -> bool` | 衝突したら、今と同じく自分が始めたマージを取り消し、止めずに偽を返す。含んでいるか、マージできれば真。マージの前にマージの記録を書き、成功か取り消しの後に消す |
+| `include_sprint` | `progress/units_invoke.py` | 変更 | `(ctx: Context, unit_dir: Path, worktree: Path) -> bool` | 衝突したら、今と同じく自分が始めたマージを取り消し、止めずに偽を返す。含んでいるか、マージできれば真。マージの前に `units_conflict.begin_merge` でマージの記録を書き、成功か取り消しの後に `end_merge` で消す |
+| `begin_merge`・`end_merge` | `progress/units_conflict.py` | 新設 | `(unit_dir: Path, head: str) -> None`・`(unit_dir: Path) -> None` | マージの記録を書く・消す。記録の形と場所はこのモジュールだけが持つ |
 | `resolve` | `progress/units_conflict.py` | 新設 | `(run: plan_runs.StageRun, overrides: Mapping[str, route.Value], worktree: Path, unit_dir: Path, ports: Ports, resume: bool = False) -> StageResult` | テンプレート `unit-base-sync` を単位の作業場所で流す。`overrides` は呼び手の `units_invoke` が組む差し込み（`unit_file` を含む）である。`resume` が真なら、ステップ `base-sync` を外して流す。成功の条件と、記録とマージの扱いは、下の箇条にある |
 | `interrupted` | 同上 | 新設 | `(worktree: Path, unit_dir: Path, remote: str, base: str) -> bool` | NDF が始めて残ったマージの続きを解けるかを返す。`base` はスプリントブランチである。条件は下の箇条にある。記録があって `MERGE_HEAD` が無ければ、記録を消して偽 |
 | `unit_worktree` | `progress/units_invoke.py` | 変更 | 引数に単位の保存先 `unit_dir: Path` を足す | 既にある作業場所で `interrupted` が真なら、`_check_clean` と単位のブランチの fast-forward を通さずに返す。偽なら今のまま |
@@ -171,26 +174,29 @@ plugins/ndf/
 
 - `unit-base-sync.json` のステップは `{"use": "base-sync", "next": "end"}` と `{"use": "fix-base", "next": "end"}` の 2 つである。push・PR・レビュー・CI のステップは持たない。差し込みは `unit_run` が組む値のうち `repo`・`worktree`・`branch`・`remote`・`base`・`unit_file` と、`worker` である。単位の指示のファイル（`unit_file`）は、呼び手の `units_invoke._write_unit_file` が解く手順の保存先へ `impl` と同じ内容で書き、差し込みの値として渡す。`units_conflict` は `units_invoke` を読み込まない（`units_invoke` が `units_conflict` を読むためである）。保存先の番号は、単位の回（`<単位の保存先>/<番号>`）とは別に数える
 - 始め直した単位は、今の打ち直しの判定（`units_flow.resume_of`）をそのまま使う。解いたコミットで HEAD が変わるので、`impl` が成功していた単位は手元のテストから流し直し、作業の途中で止まった単位は同じ回の続きを流す
-- `resolve` は、流すたびに新しい番号の保存先 `<単位の保存先>/base-sync/<通し番号>` を使う。流す前にマージの記録を書く
+- `resolve` は、流すたびに新しい番号の保存先 `<単位の保存先>/base-sync/<通し番号>` を使う。流す前にマージの記録を書く（`state` は持たない）
+- `resume` が真で、残っていた記録に `state` が無ければ（結果を返す前にプロセスが落ちた）、記録を書き直す前に、変更しているファイルと追跡していないファイルを `<今回の保存先>/before/<相対パス>` へ写し、写した場所を標準エラーへ 1 行出す。写しは呼んだ利用者だけが読める権限にし、シンボリックリンクはリンクのまま写す。写せなければ `precondition` で止め、解かない
 - `resolve` の成功の条件は、結果が `ok` で、`MERGE_HEAD` が無く、HEAD が取り込む対象のコミットを含むことである。対象は流す前に控える。`resume` が偽ならスプリントブランチの HEAD、真なら残っていた `MERGE_HEAD` である。流している間に別の単位がマージされても失敗にしない。進んだ分は、始め直した単位の `include_sprint` が取り込む
-- 成功すれば記録を消す。成功しなければ、`git merge --abort` を打たず、マージと記録を残す。結果はプランの停止の種類（`base_conflict`・`usage_limit` など）と `retry_after` を保って返し、`ok` なのに条件を満たさない場合は `base_conflict` にする
+- 成功すれば記録を消す。成功しなければ、`git merge --abort` を打たず、マージと記録を残し、記録に `state` を足す。結果はプランの停止の種類（`base_conflict`・`usage_limit` など）と `retry_after` を保って返し、`ok` なのに条件を満たさない場合は `base_conflict` にする
 - `interrupted` が真になるのは、次のすべてに当たる場合である
   - マージの記録があり、HEAD が記録の `head` と同じである
   - `MERGE_HEAD` があり、取得し直したスプリントブランチの HEAD の祖先である
   - 作業場所の変更（ステージ済み・未ステージ・追跡していないファイル）のパスが、マージの両側のどちらかが、分かれた所（`git merge-base HEAD MERGE_HEAD`）から変えたファイルに収まる。両側の一覧は `git diff --name-only --no-renames` で求める
-- マージの記録は `<単位の保存先>/sprint-merge.json`（`{"head": <マージの前の HEAD>}`）である。回の記録と同じく、`units_flow.write_round_record` と同じ書き方で書き、呼んだ利用者が持ち、ほかが書き込めないものだけを読む
-- 中断した場合と、解けずに止まった場合は次のように続く。結果が返る前にプロセスが止まっても、記録と `MERGE_HEAD` が残る。打ち直すと `interrupted` が真になり、`fix-base` の worker が解きかけの作業場所の続きを解く。`base-sync` を外すのは、進行中のマージがある作業場所の `git pull` が終了コード 128 で失敗し、`fix-base` へ進まないためである。`--from fix-base` も使わない。`base-sync` は再開の開始点より前にあると毎回通すステップ（`queue_decide.RESUME_ALWAYS`）なので、同じ失敗になる
+  - 記録に `state` があれば、今の作業場所の状態の値がそれと同じである
+- 作業場所の状態の値は、`git ls-files -s -z` の出力と、変更しているパスごとの内容（無いファイルはその印、シンボリックリンクはリンク先）を、パスの順に並べた sha256 である
+- マージの記録は `<単位の保存先>/sprint-merge.json`（`{"head": <マージの前の HEAD>}`。解く手順が結果を返して止まった後は `state` に作業場所の状態の値を足す）である。回の記録と同じく、`units_flow.write_round_record` と同じ書き方で書き、呼んだ利用者が持ち、ほかが書き込めないものだけを読む
+- 中断した場合と、解けずに止まった場合は次のように続く。結果が返る前にプロセスが止まっても、記録と `MERGE_HEAD` が残る。解けずに止まった後に利用者が作業場所を変えると、`interrupted` が偽になり、`_check_clean` が `precondition` で止める。利用者がマージをコミットするか取り消せば `MERGE_HEAD` が無くなり、次の打ち直しは今の扱いになる。変えていなければ、打ち直すと `interrupted` が真になり、`fix-base` の worker が解きかけの作業場所の続きを解く。`base-sync` を外すのは、進行中のマージがある作業場所の `git pull` が終了コード 128 で失敗し、`fix-base` へ進まないためである。`--from fix-base` も使わない。`base-sync` は再開の開始点より前にあると毎回通すステップ（`queue_decide.RESUME_ALWAYS`）なので、同じ失敗になる
 - コミットの後に中断した場合は `MERGE_HEAD` が無いので、記録を消して今の打ち直しの扱いになる
-- 衝突・解消・始め直しが際限なく繰り返されることは無い。`resolve` が成功するのは対象のコミットを取り込んだときだけで、次に衝突するのは別の単位がマージされた後である。成功しないまま残ったマージは、利用者が打ち直したときにだけ解き直す
+- 衝突・解消・始め直しが際限なく繰り返されることは無い。`resolve` が成功するのは対象のコミットを取り込んだときだけで、次に衝突するのは別の単位がマージされた後である。成功しないまま残ったマージは、利用者が打ち直したときにだけ解き直す（作業場所が変わっていれば解き直さない）
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_start_unit`・`include_sprint` | 衝突すると `resolve` が呼ばれ、成功で `Outdated` | 衝突しなければ `resolve` を呼ばない | 解けなければ `UnitsStopped`。`stopped-head` を書かない |
-| `resolve` | 解けると `ok` | 2 回目は別の番号の保存先で流す。流している間と中断の間にスプリントブランチが進んでも、対象のコミットを含めば成功 | `fix-base` の停止と `usage_limit` で、マージと記録が残る。`ok` でも `MERGE_HEAD` が残るか対象を含まなければ `base_conflict` |
+| `resolve` | 解けると `ok` | 2 回目は別の番号の保存先で流す。流している間と中断の間にスプリントブランチが進んでも、対象のコミットを含めば成功 | `fix-base` の停止と `usage_limit` で、マージと記録が残り、記録に `state` が足される。`state` の無い記録の再開は、解く前の内容を `before/` に写す。`ok` でも `MERGE_HEAD` が残るか対象を含まなければ `base_conflict` |
 | `merge_unit` | `base_conflict` で HEAD が含まなければ `Outdated` | 含んでいれば停止 | ほかの断りは今のまま停止 |
-| `interrupted`・`unit_worktree`（中断の後の打ち直し） | 記録と `MERGE_HEAD` があれば真で、`_check_clean` で止まらず、`base-sync` を外した解く手順が流れる。単位を始める時のマージと、解く手順のどちらの中断でも同じ | `MERGE_HEAD` が無ければ記録を消し、今の扱い。マージの両側が変えたファイルだけの変更は真 | 記録が無い、HEAD が記録と違う、`MERGE_HEAD` がスプリントブランチの祖先でない、どちらの側も変えていないファイルに変更がある場合は偽で、今のとおり止まり、作業場所を変えない |
+| `interrupted`・`unit_worktree`（中断の後の打ち直し） | 記録と `MERGE_HEAD` があれば真で、`_check_clean` で止まらず、`base-sync` を外した解く手順が流れる。単位を始める時のマージと、解く手順のどちらの中断でも同じ | `MERGE_HEAD` が無ければ記録を消し、今の扱い。マージの両側が変えたファイルだけの変更は真 | 記録が無い、HEAD が記録と違う、`MERGE_HEAD` がスプリントブランチの祖先でない、どちらの側も変えていないファイルに変更がある場合と、記録の `state` と今の状態が違う場合は偽で、今のとおり止まり、作業場所を変えない |
 
 ## 設計の読み手
 
@@ -263,6 +269,7 @@ plugins/ndf/
 | `PlanView.places` | 最後の `touches_compared` の値。ほかの計画の所在（`plan_id`・`cwd`・`plan`） | 同上 | 空 |
 | `PlanView.owed` | 最後の `touches_compared` の値。読めなかったほかの計画の ID → 下の表のキー | 同上 | 空 |
 | `PlanView.design_modes` | 工程 `document-review` を持つモードの名前の集まり | 同上 | 空 |
+| `PlanView.current_design_prs` | （レーン, 行）→ スプリントの文脈の今の `design_pr`（無ければ `None`）。設計の記録を持ち、実装をまだ始めていないスプリントの行だけを持つ。事象の畳み込みではなく、`lane/__init__.py` の `read_view` が同じ DB のスプリントのステートマシンから、`stages.compose_context` と `stages.recorded_outputs` で文脈を組んで埋める | 同上 | 空 |
 | `LaneRow.added_seq`・`started_seq`・`started_at`・`ended_at` | 型の項目。レーンのステートマシンの事象の番号と時刻 | 同上 | 0 か `None` |
 | `DEFAULT_MODE` | 定数。`launch.py` から移す | 同上 | `standard` |
 
@@ -331,6 +338,7 @@ plugins/ndf/
 | `_touch_errors` | 同上 | 変更 | 変えない | 索引の組ごとの比べ方は今のまま。設計の値を待つ行を索引へ入れない。誤りの文の形は変えない |
 | `implementation_wait` | 同上 | 変更 | `(view: PlanView, lanes: Lanes, lane: str, key: str) -> list[str]` | 今の `after` の待つ先の後ろに `touches_wait` の戻り値を足す |
 | `next_row`・`EXCLUSION_WAITS` | 同上 | 変更 | 変えない | `implementation_wait` に行のキーを渡す |
+| `read_view` | `progress/lane/__init__.py` | 変更 | 変えない | 返す `PlanView` の `current_design_prs` を埋める。待ちの判定の呼び手（実装の入口・待ちの解放・状態の表示）は、どれもこの関数で計画を読む |
 | `begin_implementation`・`_begin_locked` | `progress/lane/__init__.py` | 変更 | 変えない | 同じく行のキーを渡し、`drift` を `row_scope` で絞る |
 | `touched_changes` | 同上 | 変更 | `(paths: Optional[Sequence[str]], touches: Sequence[Touch]) -> Optional[list[str]]` | 変わったパス（リテラル）を `touches_meet` で絞る |
 | `plan_complete` | 同上 | 変更 | `(view: PlanView, lanes: Lanes, require_final: bool = False) -> bool` | 計画の完了を判定する。条件は下の「`plan_complete` の完了の条件」 |
@@ -362,7 +370,7 @@ plugins/ndf/
   - `Overlap.scope_files` は触る場所どうしの比べ方で当たった分。設計の値を待つ行は触る場所どうしの比べ方から外し、変えたファイルとの比べ方では設定の値を使う
 - `ordered_since` の鎖は `_order_graph` で作る。行の状態は今の値を使い、`after` だけを時点ごとの値にする。別の計画の組は偽
 - `touches_wait` の戻り値は次の 3 つを持つ。空なら待たない
-  - `touches_design`: 設計の値を待つ行（記録が無い）
+  - `touches_design`: 設計の値を待つ行（記録が無い）。または、5 条件のうち 1〜4 を満たす行で、直近の設計の記録の `design_pr` が `view.current_design_prs` の値と違う（開き直しで設計 PR が作り直された）
   - `touches_compare`: 設計の値を待つ行だった行で、`view.seen[view.machine_id]` が行の `design_seq` より小さい
   - `touches_overlap:<リクエストのキー>`: `design_files` が空でない開いた知らせの `lane`・`row` か `with` に、この行が書かれている
 - 実装の入口で待つ行の解放（耐久ワークフローの `released`）と状態の表示（`held_waits`）は、`phase_wait` を通して同じ待つ先を読むので変えない。待つ先の文字列はレーン名として解釈されない
@@ -400,7 +408,8 @@ plugins/ndf/
 | `touches_unsettled` | 印ありの既定のモード | `--mode light`、開発ループの行、実装を始めた行は偽 | 印なしは偽 |
 | `row_scope` | 記録の一覧 | 空の一覧は設定へ落とさない。記録の後の `set --touches` は設定 | `files: null` は設定 |
 | `overlap_pairs` | 3 つの比べ方。`files` の値は、glob と変えたファイルなら変えたファイルのパス、glob と実ファイルの宣言なら宣言のパス、glob どうしなら ` & ` でつないだ値で、向きを入れ替えても同じ。変えたファイル `data/report[1].csv` と `data/report1.csv` は重ならず、設定の `data/report[1].csv` と変えたファイル `data/report1.csv` は重なる。設計の記録の `data/report[1].csv` と `data/report1.csv` は重ならない。`scope_files` の要素は表示の値と宣言の組を持つ | 設定の `src` と `src/main.py` は重なり、`label` は `src/main.py`（向きを入れ替えても同じ）。設定の `src` と `src` は `src`。設定の `src` と `src/**/*.py` が重なれば、`label` は ` & ` でつないだ値。終わった行を相手に残す条件。リポジトリ違いは比べない。クローンのパスが違っても名前が同じなら比べる | 後で始まった行とは比べない |
-| `touches_wait` | 戻り値の 3 つの待つ先 | `with` にだけ載る行 | `source: diff` の知らせだけなら空 |
+| `touches_wait` | 戻り値の 3 つの待つ先。記録の `design_pr` が `current_design_prs` と違う印のある行は `touches_design` | `with` にだけ載る行。番号が同じなら `touches_design` を返さない | `source: diff` の知らせだけなら空 |
+| `read_view` | 記録を持つ実装前の行に、文脈の今の `design_pr` が載る | 実装を始めた行と記録の無い行は読まない | — |
 | `_touch_errors` | 記録のファイルが別なら通る。設計の記録の `data/report[1].csv` と `data/report1.csv` は通る | 設計の値を待つ行を外す | 印なしは `test_touch_overlap_errors_as_they_are_now` のまま |
 | `ordered_since` | `after` を足して外した組は真 | `seq` より前に外した順序は偽。間のレーンを通した鎖も真 | 別の計画の組は偽 |
 | `plan_complete` | `final_seq` があり、`fresh_seen` が届いていれば真。開いた `touches_overlap` があっても真（`reorderable` を持つ知らせを含む）。`owed` の計画の `failures` が上限に届き、`skipped` が 0 なら真。上限に届いた計画が 2 件あり、片方が `skipped: 1`・`final_tried: true` で、もう片方が `skipped: 0` なら真 | 始まらずに中止した行は求めない。`fresh_seen` が `final_seq` の 1 つ前なら偽。`owed` の計画の `failures` が上限の 1 つ前なら偽。`failures` が上限に届いていても、`skipped` が 1 以上で `final_tried` が偽なら偽 | `final_seq` が無ければ偽。ほかの種類の回答していないリクエストがあれば偽 |

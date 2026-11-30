@@ -68,13 +68,14 @@
         "plugins/ndf/src/ndf/core/plan/review_units_decide.py",
         "plugins/ndf/src/ndf/core/plan/units_files.py",
         "plugins/ndf/src/ndf/progress/units_invoke.py",
+        "plugins/ndf/src/ndf/progress/units_read.py",
         "plugins/ndf/src/ndf/core/route/__init__.py",
         "plugins/ndf/contracts/templates/impl.json",
         "plugins/ndf/contracts/templates/params.json",
         "plugins/ndf/tests/progress/test_units_invoke.py",
         "plugins/ndf/tests/route/test_templates.py"
       ],
-      "lines": 200,
+      "lines": 360,
       "criteria": [
         "2037:1",
         "2037:5"

@@ -27,6 +27,7 @@
 | `plugins/ndf/tests/core/plan/test_units_files.py` | Task 3 |
 | `plugins/ndf/src/ndf/core/plan/review_units_decide.py` | Task 4 |
 | `plugins/ndf/src/ndf/progress/units_invoke.py` | Task 4・5 |
+| `plugins/ndf/src/ndf/progress/units_read.py` | Task 4 |
 | `plugins/ndf/src/ndf/core/route/__init__.py` | Task 4 |
 | `plugins/ndf/contracts/templates/impl.json` | Task 4 |
 | `plugins/ndf/contracts/templates/params.json` | Task 4 |
@@ -60,14 +61,14 @@
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#2037 の 2・決定 11」「#2037 の 3・4・決定 11」を縛る
 
 ### Task 4: 単位の触る範囲を実装のプランの `touches` にする
-- **対象ファイル:** `src/ndf/core/plan/review_units_decide.py`・`src/ndf/core/plan/units_files.py`・`src/ndf/progress/units_invoke.py`・`src/ndf/core/route/__init__.py`・`contracts/templates/impl.json`・`contracts/templates/params.json`・`tests/progress/test_units_invoke.py`・`tests/route/test_templates.py`（`plugins/ndf/` からの相対）
-- **変更内容:** 詳細設計書の「単位のプランの触る範囲」。`units_invoke.py` は 990 行なので、足すのは差し込み 1 件と読み直しの 1 行にとどめる。1,000 行を超えるなら `_write_unit_file` を同じタスクで別のモジュールへ移す。手で組むコマンドは、書く前に打って確かめる
+- **対象ファイル:** `src/ndf/core/plan/review_units_decide.py`・`src/ndf/core/plan/units_files.py`・`src/ndf/progress/units_invoke.py`・`src/ndf/progress/units_read.py`・`src/ndf/core/route/__init__.py`・`contracts/templates/impl.json`・`contracts/templates/params.json`・`tests/progress/test_units_invoke.py`・`tests/route/test_templates.py`（`plugins/ndf/` からの相対）
+- **変更内容:** 詳細設計書の「単位のプランの触る範囲」。`units_invoke.py` は 990 行で、Task 4・5 の追加を足すと上限の 1,000 行を超える。そのため、最初に実装計画を読む関数を `units_read.py` へ移すだけのコミットを作る（移す関数は詳細設計書の「地図」）。手で組むコマンドは、書く前に打って確かめる
 - **満たす受け入れ条件:** 2037:1、2037:5
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#2037 の 1・決定 10」「#2037 の 5」を縛る
 
 ### Task 5: 単位の衝突を AI が解く手順へ進める
 - **対象ファイル:** `src/ndf/progress/units_conflict.py`・`src/ndf/progress/units_invoke.py`・`contracts/templates/unit-base-sync.json`・`tests/progress/test_units_conflict.py`・`tests/progress/test_units_run.py`（`plugins/ndf/` からの相対）
-- **変更内容:** 詳細設計書の「単位の衝突を解く手順」。処理は `units_conflict.py` に置き、`units_invoke.py`（990 行）には呼び出しの分岐だけを足す。解く手順が途中で止まった後の打ち直し（マージの記録と `interrupted`）を含む
+- **変更内容:** 詳細設計書の「単位の衝突を解く手順」。衝突を解く処理とマージの記録は `units_conflict.py` に置き、`units_invoke.py` には呼び出しと分岐を足す（行数の余裕は Task 4 の移動で作る）。解く手順が途中で止まった後の打ち直し（マージの記録と `interrupted`）を含む
 - **満たす受け入れ条件:** 2037:2
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#2037 の E4・決定 11」の各行を縛る
 
@@ -76,7 +77,7 @@
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 関数の単位の重なり | Task 1・2・3 | 2037:2・2037:3・2037:4・2037:5・2037:6 | 370 | 1 | 無し | 1 |  |
-| 単位のプランの touches | Task 4・5 | 2037:1・2037:2・2037:5 | 400 | 2 | 関数の単位の重なり（units_files.py を両方が変え、単位の触る範囲は新しい判定を前提にする） | 4 |  |
+| 単位のプランの touches | Task 4・5 | 2037:1・2037:2・2037:5 | 560 | 2 | 関数の単位の重なり（units_files.py を両方が変え、単位の触る範囲は新しい判定を前提にする） | 4 |  |
 
 ## 並列と直列
 
@@ -89,7 +90,7 @@
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（プレリファクタリング） | しない | 行数の上限 1,000 に近いのは `progress/units_invoke.py`（990 行）と `core/route/__init__.py`（982 行）だが、足すのは数行で、触るのは 5 タスク中 Task 4・5 だけである。`test_units_invoke.py`（779 行）と `test_templates.py`（47 件）がある。`units_decide.py` は 476 行、`queue_decide.py` は 162 行 |
+| 実装の前（プレリファクタリング） | `progress/units_invoke.py` の実装計画を読む関数を `progress/units_read.py` へ移す（Task 4 の最初） | `units_invoke.py` は 990 行で、Task 4・5 の追加を足すと上限の 1,000 行を超える。`core/route/__init__.py`（982 行）は足すのが数行なので分けない。`test_units_invoke.py`（779 行）と `test_templates.py`（47 件）がある。`units_decide.py` は 476 行、`queue_decide.py` は 162 行 |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `core/plan/queue_decide.py` の `contains` と `progress/lane/rules.py` の `touch_hit` | 触る範囲の重なりの判定が 2 か所にある。レーンはファイル単位、単位は関数単位という違い（決定 4）を保ったまま、値の分け方と正規化をそろえられるかを見る |
 
