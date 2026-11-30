@@ -230,7 +230,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `included_commits` | `gather.py` | 新設 | `(repo_git: git_mod.Git, since: str, until: str, production: str, formats: names_decide.NameFormats) -> dict[int, str]` | 範囲の含む PR の番号から、件名に番号を読んだコミットの SHA への対応を返す |
 | `included` | `gather.py` | 変更 | シグネチャは変えない | `included_commits` のキーを小さい順に返す（責務と失敗の扱いは今のまま） |
 | `changed_by_pull` | `gather.py` | 新設 | `(repo_git: git_mod.Git, commits: Mapping[int, str]) -> dict[int, frozenset[str]]` | PR ごとに、そのコミットと第 1 親の差分のファイルを返す |
-| `outside_span` | `gather.py` | 新設 | `(scope: Scope, hub: GitHub, kind: SpanKind, formats: names_decide.NameFormats, remote: str, production: str, representative_since: str) -> OutsideSpan` | 単位の外の PR を集める範囲の起点と、除く番号を、設計書の「直前の終点」の表で決める |
+| `outside_span` | `gather.py` | 新設 | `(scope: Scope, hub: GitHub, kind: SpanKind, formats: names_decide.NameFormats, remote: str, production: str, representative_since: str, merge: Mapping[str, Any]) -> OutsideSpan` | 単位の外の PR を集める範囲の起点と、除く番号を、設計書の「直前の終点」の表で決める。`merge` は設定の `branch_strategy.merge` で、`record.bump_pull` へそのまま渡す |
 
 - `pull_facts`
   - 事後条件: 返す `PullFact` は `body` を持つ。返る件数が渡した番号より少なくても失敗にしない。足りない番号は PR でないので、呼び手（`assemble._facts`・`notes.rebuild`）は含む PR にも変更点にも入れず、変えたファイルの読み取りと振り分けも返った番号だけで行う。読み取りの失敗は件数でなく `GitHubError` で知る（GraphQL は「その番号の PR が無い」だけの誤りを null で返し、ほかの誤りは `GitHubError` にする）
@@ -243,6 +243,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 - `outside_span`
   - 事前条件: `kind` が `TRUNK` か `UNITS` で、ディレクトリが根でない単位がある。当たるかは呼び手が見てから呼ぶ
   - 当たらないまま呼ばれたときは、この関数は API を呼ばずに `OutsideSpan(representative_since, frozenset())` を返す
+  - 呼び手の `assemble._facts` は、`merge` に `setting.strategy.section["merge"]` を渡す。既定の値は持たせない。`tagging._release_notes` と同じ設定を渡すことで、`merge.commit` が `rebase` のときも同じ PR を選ぶ
   - 事後条件: 起点の SHA は手元の履歴にある
   - 副作用: リモートのタグを読む（`RemoteTags`）。`record.bump_pull` で PR の一覧・コミットを読む。直前の終点が手元に無ければ `git fetch <remote> refs/pull/<番号>/head`
 
@@ -643,7 +644,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 - `bump_pull`
   - 事後条件: 返す PR は、`revision` で本番へ入った PR である。`merge`・`squash` ではマージのコミットが `revision` と一致するマージ済みの PR か `record.landed_squash(hub, production, revision)` が返す PR、`rebase` ではマージ済みの PR。閉じただけの PR（閉じて組み立て直した前の版上げの PR）は返さない
   - 副作用: GitHub の API の読み取り
-  - 呼び手: `_release_notes` と `gather.outside_span`（タグのコミットを `revision` に渡す）。どちらも同じ選び方になる
+  - 呼び手: `_release_notes` と `gather.outside_span`（タグのコミットを `revision` に渡す）。`merge` には、どちらも設定の `strategy.section["merge"]` を渡す（`outside_span` は `assemble._facts` から受け取った値を渡す）。同じ設定を渡すので、どちらも同じ選び方になる
 
 ### 異常系の処理
 
