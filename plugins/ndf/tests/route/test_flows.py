@@ -32,7 +32,7 @@ def test_ci_fix_runs_failed_tests_locally_before_push():
     """#3188: CI の修正は、落ちたテストを手元で打って通してから push する（#3879 から push-fixed。レビューを経ずに CI へ戻る）。
 
     手元で落ちれば同じ原因の数え（repeat-check）を通って ci-fix へ戻り（push しない）、同じ原因で CI を往復しない。
-    CI を待つのは修正の前と後の 2 回だけ。
+    レビューの後に CI を待つのは修正の前と後の 2 回だけ。
     """
     script = {"ci": [stopped("test_failed")], "ci-local": [stopped("test_failed")]}
     visited, state = walk(plan_of("implement"), script)
@@ -219,8 +219,8 @@ def test_design_plan_checks_ci_after_push():
     push → PR → レビュー → push の後の CI の待ちが確かめる。"""
     visited, state = walk(plan_of("design"), {})
     assert visited == [
-        "design", "rebuild", "design-check", "push", "pr", "head-check", "review", "design-check-reviewed", "push-reviewed",
-        "conflict-check", "ci",
+        "design", "rebuild", "design-check", "base-merge", "push", "pr", "head-check", "ci-before-review", "review",
+        "design-check-reviewed", "push-reviewed", "conflict-check", "ci",
     ]  # fmt: skip
     assert state.status == OK
 
@@ -248,7 +248,7 @@ def test_design_plan_rereads_pr_head_until_github_catches_up():
     """#3292: 既存の PR へ push した直後は GitHub の PR の head の更新が遅れる。読み直して揃えばレビューへ進む。"""
     visited, state = walk(plan_of("design"), {"head-check": [stopped("precondition")]})
     i = visited.index("head-check")
-    assert visited[i : i + 3] == ["head-check", "head-check", "review"]
+    assert visited[i : i + 4] == ["head-check", "head-check", "ci-before-review", "review"]
     assert state.status == OK
 
 
@@ -270,11 +270,84 @@ def test_design_review_gets_rebuild_findings():
 FAILED_CHECK = stopped("check_failed")
 
 
+@pytest.mark.parametrize("purpose", ["implement", "design"])
+def test_ci_passes_after_merging_the_base_before_the_review_starts(purpose):
+    """#4850 の決定 14: レビューの前に、マージ先をマージして push し、CI を待ってから review へ進む。レビューの後の CI も待つ。"""
+    visited, state = walk(plan_of(purpose), {})
+    at = visited.index("review")
+    assert visited.index("base-merge") < visited.index("push") < visited.index("ci-before-review") < at
+    assert "ci" in visited[at:] and state.status == OK
+
+
+def test_impl_ci_failure_before_the_review_is_fixed_without_reviewing():
+    """#4850 の決定 14: レビューの前の CI が落ちたら review へ進まずに ci-fix が直し、手元のテストと push の後に CI を待ち直す。"""
+    script = {"ci-before-review": [stopped("test_failed")], "ci-local-before-review": [stopped("test_failed")]}
+    visited, state = walk(plan_of("implement"), script)
+    i = visited.index("ci-before-review")
+    assert visited[i + 1 : visited.index("review")] == [
+        "repeat-check-before-review", "ci-fix-before-review", "ci-local-before-review", "repeat-check-before-review",
+        "ci-fix-before-review", "ci-local-before-review", "push", "pr", "conflict-check", "ci-before-review", "base-fetch",
+    ]  # fmt: skip
+    assert state.status == OK
+
+
+def test_impl_check_failure_before_the_review_is_fixed_and_pushed_without_the_local_test():
+    """#4850 の決定 14: テスト以外のチェックの落ちも review へ進まずに ci-fix が直す。落ちたテストが無いので
+    ci-local-before-review（--failed-from）を通らずに push し、CI を待ち直す。"""
+    visited, state = walk(plan_of("implement"), {"ci-before-review": [stopped("check_failed")]})
+    i = visited.index("ci-before-review")
+    assert visited[i + 1 : visited.index("review")] == [
+        "repeat-check-lint-before-review", "ci-fix-lint-before-review", "push", "pr", "conflict-check", "ci-before-review",
+        "base-fetch",
+    ]  # fmt: skip
+    assert state.status == OK
+
+
+@pytest.mark.parametrize("kind", ["test_failed", "check_failed"])
+def test_design_ci_failure_before_the_review_is_fixed_without_reviewing(kind):
+    """#4850 の決定 14: 設計のプランも、レビューの前の CI の落ちは review へ進まずに直し、設計の検査を通して push し直す。"""
+    visited, state = walk(plan_of("design"), {"ci-before-review": [stopped(kind)]})
+    i = visited.index("ci-before-review")
+    assert visited[i + 1 : visited.index("review")] == [
+        "repeat-check-before-review", "ci-fix-before-review", "design-check", "base-merge", "push", "pr", "head-check",
+        "ci-before-review",
+    ]  # fmt: skip
+    assert state.status == OK
+
+
+@pytest.mark.parametrize("purpose", ["implement", "design"])
+def test_same_ci_failure_streak_before_the_review_stops_to_human(purpose):
+    """#2844: レビューの前の CI の落ちが同じ原因で続いたら、review へ進まずに fix_limit で人へ戻す。"""
+    script = {"ci-before-review": [stopped("test_failed")], "repeat-check-before-review": [stopped("fix_limit")]}
+    visited, state = walk(plan_of(purpose), script)
+    assert "review" not in visited
+    assert (state.status, state.kind) == (STOPPED, "fix_limit")
+
+
+@pytest.mark.parametrize("purpose", ["implement", "design"])
+def test_base_merge_conflict_is_fixed_before_the_first_push(purpose):
+    """#4850 の決定 14: マージ先のマージが衝突したら worker が解いてから push する（設計は設計の検査を通る）。"""
+    visited, state = walk(plan_of(purpose), {"base-merge": [stopped("base_conflict")]})
+    i = visited.index("base-merge")
+    between = visited[i + 1 : visited.index("push")]
+    assert between == (["fix-base"] if purpose == "implement" else ["fix-base-merge", "design-check", "base-merge"])
+    assert state.status == OK
+
+
+def test_conflicted_pr_before_the_review_is_synced_instead_of_waiting_for_ci():
+    """#2752: レビューの前の CI の待ちが衝突を返したら、マージ先をマージして push し直し、CI を待ってからレビューする。"""
+    for purpose, sync in (("implement", "base-sync"), ("design", "base-merge")):
+        visited, state = walk(plan_of(purpose), {"ci-before-review": [stopped("base_conflict")]})
+        i = visited.index("ci-before-review")
+        assert visited[i + 1 : i + 3] == [sync, "push"], purpose
+        assert visited.index("review") > i and state.status == OK, purpose
+
+
 def test_design_plan_fixes_a_failed_design_check_and_checks_again():
     """#2912 決定 2: 設計のプランは push の前に設計の検査を打ち、落ちれば同じ原因を数えて worker が直し、検査へ戻る。"""
     visited, state = walk(plan_of("design"), {"design-check": [FAILED_CHECK]})
     i = visited.index("design-check")
-    assert visited[i : i + 5] == ["design-check", "design-check-repeat", "design-check-fix", "design-check", "push"]
+    assert visited[i : i + 5] == ["design-check", "design-check-repeat", "design-check-fix", "design-check", "base-merge"]
     assert state.status == OK
 
 
@@ -354,8 +427,8 @@ def test_impl_plan_ends_when_ci_passes_at_the_reviewed_head():
     """#3879 決定 2: 実装のプランは単位の PR をレビューしてから CI を待ち、CI が通った HEAD がレビューした HEAD なら終える。"""
     visited, state = walk(plan_of("implement"), {})
     assert visited == [
-        "done-check", "guard", "work", "acceptance", "test", "push", "pr", "conflict-check", "base-fetch", "review",
-        "push-reviewed", "review-head", "ci", "head-reviewed", "resolved",
+        "done-check", "guard", "work", "acceptance", "test", "base-merge", "push", "pr", "conflict-check", "ci-before-review",
+        "base-fetch", "review", "push-reviewed", "review-head", "ci", "head-reviewed", "resolved",
     ]  # fmt: skip
     assert state.status == OK
 

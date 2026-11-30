@@ -61,8 +61,13 @@ DESIGN_SYNC_FILE = "design-sync.json"
 # 単位の回の保存先の、PR の番号（`impl` の `pr` のステップが書く）と単位の範囲の指示（`unit_run` が書く）のファイル
 PR_NUMBER_FILE = Path(launch_scripts.PR_NUMBER_FILE).name
 UNIT_FILE = "unit.md"
-# 単位の PR で待つチェックが空のとき、`impl` から外すステップ（`ci` と、その失敗からしか行かないもの。#4369 の決定 13）
-CI_STEPS = ("ci", "repeat-check", "ci-fix", "ci-local", "push-fixed")
+# 単位の PR で待つチェックが空のとき、`impl` から外すステップ（CI の待ちと、その失敗からしか行かないもの。#4369 の決定 13）
+CI_STEPS = (
+    *route.CI_WAIT_STEPS,
+    *("repeat-check-before-review", "ci-fix-before-review", "ci-local-before-review"),
+    *("repeat-check-lint-before-review", "ci-fix-lint-before-review"),
+    *("repeat-check", "ci-fix", "ci-local", "push-fixed"),
+)
 # スプリントの PR を開くプランの保存先（工程の保存先の下）と、そのプランから外すステップ（単位の変更はマージで送り済み）
 SPRINT_PR_DIR = "sprint-pr"
 SPRINT_PR_DROP = ("push", "fix-push")
@@ -674,7 +679,7 @@ def _pr_number(round_dir: Path) -> Optional[int]:
 
 def _ci_note(ctx: Context, report: Mapping[str, Any]) -> str:
     """CI のステップで止まった単位の理由に足す、待つチェックの名前を読んだ設定のキー。"""
-    if units_flow.stopped_step(report) != "ci":
+    if units_flow.stopped_step(report) not in route.CI_WAIT_STEPS:
         return ""
     return f"（待つチェック {', '.join(ctx.unit_ci['required'])} は {ctx.unit_ci['key']} の設定）"
 

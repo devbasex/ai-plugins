@@ -13,7 +13,7 @@ from ndf.contracts.exit_codes import OK
 from ndf.core import route
 from ndf.core.route import launch_scripts
 from ndf.core.plan import assemble_decide, model
-from ndf.progress import definition
+from ndf.progress import definition, units_invoke
 
 from ._flow import fake_bin, plan_of, run_step, step_of, stopped, values, walk
 
@@ -183,9 +183,10 @@ def _impl_steps(**given) -> dict[str, dict]:
 def test_impl_reviews_the_unit_pr_between_pr_and_ci_and_checks_the_reviewed_head_after_ci():
     ids = [s["id"] for s in plan_of("implement")["steps"]]
     at = ids.index("pr")
+    assert ids[at - 2 : at] == ["base-merge", "push"]
     assert ids[at : at + 10] == [
-        "pr", "conflict-check", "base-fetch", "review", "push-reviewed", "review-head", "ci", "head-reviewed", "resolved",
-        ids[at + 9],
+        "pr", "conflict-check", "ci-before-review", "base-fetch", "review", "push-reviewed", "review-head", "ci", "head-reviewed",
+        "resolved",
     ]  # fmt: skip
     steps = _impl_steps()
     assert steps["base-fetch"]["run"] == ["git", "fetch", "<remote>", "<base>"]
@@ -451,7 +452,7 @@ def test_impl_plan_carries_the_unit_file_which_is_empty_by_default():
 
 # --- 単位の経路のテンプレートとレビューの起動（#4369） ---
 
-_CI_ONLY_REACHABLE = ["ci", "repeat-check", "ci-fix", "ci-local", "push-fixed"]
+_CI_ONLY_REACHABLE = list(units_invoke.CI_STEPS)
 
 
 def _targets(step: dict) -> set[str]:
@@ -464,7 +465,8 @@ def test_unit_template_drops_the_done_check_and_gives_the_repository_to_ci():
     plan = route.render(t, values("implement"))
     ids = [s["id"] for s in plan["steps"]]
     assert ids[:2] == ["guard", "work"] and "done-check" not in ids
-    assert next(s for s in plan["steps"] if s["id"] == "ci")["run"][-2:] == ["--repo", "o/r"]
+    for step_id in ("ci-before-review", "ci"):
+        assert next(s for s in plan["steps"] if s["id"] == step_id)["run"][-2:] == ["--repo", "o/r"]
     # 元のテンプレートは変えない
     assert [s["id"] for s in plan_of("implement")["steps"]][:2] == ["done-check", "guard"]
     assert "--repo" not in next(s for s in plan_of("implement")["steps"] if s["id"] == "ci")["run"]
@@ -483,6 +485,7 @@ def test_unit_template_without_ci_needs_no_ci_values_and_keeps_no_route_to_it(lo
     assert "ci-fix" not in route.kinds_of(t, local_tests)
     visited, _ = walk(plan, {})
     assert visited[visited.index("review-head") + 1] == "head-reviewed"
+    assert visited[visited.index("conflict-check") + 1] == "base-fetch"
 
 
 def _fake_review(tmp_path):
