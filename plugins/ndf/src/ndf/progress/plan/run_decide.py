@@ -620,15 +620,15 @@ def _tick_deliveries(state: RunState, policy: Policy) -> RunState:
     queued = {u.key for u in before.unreported if u.kind == DELIVERY_FAILED}
     for request, lane, row, delivered, resumed, failed_open in _snap(before).deliveries:
         fails, waits = before.delivery(request)
+        expired = False
         if not failed_open and fails >= policy.deliver_attempts and request not in queued:
             fails, waits = 0, 0
         elif not failed_open and delivered and row and not resumed:
             waits += 1
-            if (waits - 1) * policy.poll < policy.deliver_grace <= waits * policy.poll:
-                state = _counted(state, request, fails, waits)
-                state = _delivery_failure(state, request, lane, "渡してからの猶予の内にレーンが受け取らない", policy)
-                continue
+            expired = (waits - 1) * policy.poll < policy.deliver_grace <= waits * policy.poll
         state = _counted(state, request, fails, waits)
+        if expired:
+            state = _delivery_failure(state, request, lane, "渡してからの猶予の内にレーンが受け取らない", policy)
     return state
 
 
