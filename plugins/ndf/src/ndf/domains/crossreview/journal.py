@@ -534,7 +534,8 @@ class FindingJournal:
     def park_merged(self, fids: Sequence[str], where: Callable[[Mapping[str, Any]], str]) -> list[str]:
         """直前の `enter` で出た指摘 `fids` のうち、出し直しのどの位置も PR の変更を指さない未解決の指摘に `parked` を付け、
         その id を返す（#4850 の決定 8）。`where` は指摘の位置の帰属（`leftover_decide` の FROM_*）。帰属を判定できない指摘のうち
-        人の承認が要るもの（`redline`）は残さない（残すと次の工程への進行を止められない）。"""
+        人の承認が要るもの（`redline`）と保護の種類を持つもの（`criteria_decide.protect_kinds`）は残さない（残すと次の工程への
+        進行を止められない）。"""
         parked: list[str] = []
         for fid in fids:
             row = self.rows[fid]
@@ -547,7 +548,8 @@ class FindingJournal:
                 row.pop(leftover_decide.PARKED_MERGED, None)
                 continue
             unknown = leftover_decide.FROM_UNKNOWN in found
-            if unknown and row.get(fin.REDLINE):
+            protected = leftover_decide.finding_kinds(row) & set(criteria_decide.protect_kinds())
+            if unknown and (row.get(fin.REDLINE) or protected):
                 continue
             row[PARKED] = True
             row[leftover_decide.PARKED_MERGED] = leftover_decide.PARKED_UNKNOWN if unknown else leftover_decide.PARKED_BASE

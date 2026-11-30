@@ -612,3 +612,26 @@ def test_issue_4850_18_findings_outside_the_pr_changes_are_parked_but_not_an_unk
     ]
     # `redline` は修正担当へ渡さず人の承認を待つ。直さずに残した扱いにはしない
     assert PARKED not in journal.rows["r2-3"] and [r["id"] for r in journal.handable()] == ["r2-4", "r2-5"]
+
+
+@pytest.mark.parametrize(
+    "marks",
+    [
+        *(pytest.param({"protect": [kind]}, id=kind) for kind in criteria_decide.protect_kinds()),
+        pytest.param({"check": {"tracks": ["secret"]}}, id="tracked"),
+    ],
+)
+def test_issue_4850_18_an_unknown_finding_of_a_protect_kind_is_not_parked(marks: dict) -> None:
+    """#4850 の決定 8: 帰属を判定できない指摘のうち保護の種類を持つものは残さない。マージ先の変更と分かる指摘は残す。"""
+    journal = journal_mod.FindingJournal()
+    journal.enter(
+        2,
+        [
+            _told("判定できない行", severity="critical", path="unknown.py", line=1),
+            _told("main の行", severity="critical", path="base.py", line=1),
+        ],
+    )
+    for row in journal.rows.values():
+        row |= marks
+    assert journal.park_merged(list(journal.rows), lambda row: row["path"].removesuffix(".py")) == ["r2-2"]
+    assert [r["id"] for r in journal.handable()] == ["r2-1"]
