@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 import git_sandbox
 import pytest
 
+from ndf import cli
 from ndf.checks import spec_model
 from ndf.contracts import facts
 from ndf.core import places
@@ -389,3 +390,56 @@ def test_settings_in_the_main_directory_stay_in_the_settings_contract():
     # 行 worktree-local の保存先を ndf-main にしても、設定の規約（生成する文書とスキーマの検査）に残る
     model = spec_model.load(spec_model.contracts.contracts_dir().parent)
     assert {"worktree", "worktree-local"} <= {d.id for d in model.ndf_settings}
+
+
+def _places_path(capsys, last_result, *args: str) -> tuple[int, dict]:
+    """`ndf places path` を打ち、終了コードと結果 JSON を返す。"""
+    code = cli.main(["places", "path", *args])
+    return code, last_result(capsys.readouterr().out)
+
+
+def test_places_path_returns_the_absolute_path_without_making_the_folder(tmp_path, capsys, last_result):
+    main = _repo(tmp_path / "main")
+    linked = _linked(main, tmp_path / "linked")
+    code, report = _places_path(capsys, last_result, "ndf-notes", "--cwd", str(_sub(linked)))
+    assert (code, report["tool"], report["status"]) == (0, "places", "ok")
+    assert report["outputs"] == {"id": "ndf-notes", "path": str(main / ".ndf" / "notes")}
+    assert not (main / ".ndf").exists()
+
+
+def test_places_path_prepare_ignores_the_folder_before_returning_it(tmp_path, monkeypatch, capsys, last_result):
+    main = _repo(tmp_path / "main")
+    monkeypatch.chdir(main)
+    code, report = _places_path(capsys, last_result, "ndf-notes", "--prepare")
+    assert (code, report["status"]) == (0, "ok")
+    assert report["outputs"]["path"] == str(main / ".ndf" / "notes")
+    assert (main / ".ndf" / "notes" / ".gitignore").read_text(encoding="utf-8") == "*\n"
+
+
+def test_places_path_of_an_unknown_name_exits_with_2(tmp_path, capsys, last_result):
+    main = _repo(tmp_path / "main")
+    code, report = _places_path(capsys, last_result, "no-such-place", "--cwd", str(main))
+    assert (code, report["status"], report["cause"]["kind"]) == (2, "stopped", "invalid")
+    assert "outputs" not in report
+
+
+def test_places_path_outside_a_repository_exits_with_3(tmp_path, capsys, last_result):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    code, report = _places_path(capsys, last_result, "ndf-var", "--cwd", str(outside))
+    assert (code, report["status"], report["cause"]["kind"]) == (3, "stopped", "precondition")
+    assert "outputs" not in report
+
+
+def test_places_path_names_the_paths_of_a_stop_in_the_cause(tmp_path, monkeypatch, capsys, last_result):
+    main = _repo(tmp_path / "main")
+    named, unnamed = tmp_path / "old", tmp_path / "new"
+
+    def stop(name, cwd, env=None):
+        raise places.PlaceError("precondition", f"{named} を移せない", (named, unnamed))
+
+    monkeypatch.setattr(places, "resolve", stop)
+    code, report = _places_path(capsys, last_result, "ndf-var", "--cwd", str(main))
+    detail = report["cause"]["detail"]
+    assert code == 3
+    assert detail.count(str(named)) == 1 and str(unnamed) in detail
