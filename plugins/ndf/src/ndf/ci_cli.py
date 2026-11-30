@@ -830,7 +830,7 @@ def _merge(args: argparse.Namespace) -> dict:
         return stopped
     head = args.approved_head if args.approved_head is not None else head
     try:
-        pair = release_config.read_pair(hub, pull.number, pull.base_ref, pull.head_sha)
+        pair = release_config.read_pair_of(hub, pull)
     except release_config.PairMoved as exc:
         return _moved(args, target, str(exc), pull.head_sha)
     verdict = _verdict_of(hub, pull.base_ref, pair.base.text, pair.base.repo)

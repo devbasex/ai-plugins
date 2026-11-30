@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Any, NamedTuple, Optional
+from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import github_merge
 from ndf.adapters.github import FileAt, GitHub, GitHubError
@@ -49,6 +49,19 @@ class BaseConfig(NamedTuple):
     tip_sha: str
 
 
+class PullRefs(Protocol):
+    """設定の組を読むのに使う PR の番号・マージ先・HEAD（`Pull`・`PullView`・`PullState` が満たす）。"""
+
+    @property
+    def number(self) -> int: ...
+
+    @property
+    def base_ref(self) -> str: ...
+
+    @property
+    def head_sha(self) -> str: ...
+
+
 class PairMoved(GitHubError):
     """照会に使った `base_ref`・`head_sha` が、同じ応答の PR の状態と違った（照会の間に PR が更新された）。"""
 
@@ -65,6 +78,11 @@ def _selections(number: int, base_ref: str, head_sha: str) -> dict[str, str]:
         "default": "defaultBranchRef { name }",
         "strict": f"ref(qualifiedName: {ref}) {{ branchProtectionRule {{ requiresStrictStatusChecks }} }}",
     }
+
+
+def read_pair_of(hub: GitHub, pull: PullRefs) -> ConfigPair:
+    """PR `pull` の番号・マージ先・HEAD で `read_pair` を読む。"""
+    return read_pair(hub, pull.number, pull.base_ref, pull.head_sha)
 
 
 def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str) -> ConfigPair:

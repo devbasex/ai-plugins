@@ -363,7 +363,7 @@ class Gauged(NamedTuple):
 
 def config_of(hub: GitHub, pull: Pull) -> tuple[release_config.ConfigPair, Strategy]:
     """PR のマージ先の設定（照会 1 回）と、その本文の `branch_strategy`（手元の設定を読まない）。読めなければ `StrategyError`。"""
-    pair = release_config.read_pair(hub, pull.number, pull.base_ref, pull.head_sha)
+    pair = release_config.read_pair_of(hub, pull)
     try:
         project = json.loads(pair.base.text) if pair.base.text is not None else None
     except ValueError as exc:

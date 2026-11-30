@@ -622,7 +622,7 @@ def read_config(hub: GitHub, target: Target) -> Config:
     if target.pr is None:
         return release_config.read_base(hub, target.pr_base)
     pull = hub.pull(target.pr)
-    return release_config.read_pair(hub, target.pr, pull.base_ref, pull.head_sha)
+    return release_config.read_pair_of(hub, pull)
 
 
 def collect(root: Path, hub: GitHub, target: Target, strategy: Strategy, config: Optional[Config] = None) -> materials_decide.Facts:

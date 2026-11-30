@@ -177,7 +177,7 @@ def strict_fast_forward(
     if early is not None:
         return early
     try:
-        again = release_config.read_pair(hub, pull.number, pull.base_ref, pull.head_sha)
+        again = release_config.read_pair_of(hub, pull)
     except release_config.PairMoved as exc:
         return MergeOutcome(False, github_merge.TARGET_MOVED, str(exc), pull.head_sha)
     if again.base.oid != pair.base.oid or rejudge.held.bound is not None:

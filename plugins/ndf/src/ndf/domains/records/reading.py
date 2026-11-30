@@ -319,7 +319,7 @@ def pull_release_facts(hub: GitHub, view: pull_view.PullView) -> tuple[forms_dec
     """PR `view` のマージ先と HEAD の設定を 1 回で読み（`release_config.read_pair`）、HEAD の設定の承認の事実と照会の応答を返す。
 
     照会の失敗は `GitHubError`（`PairMoved` を含む）、設定から質問を作れなければ `FormMissing`。"""
-    pair = release_config.read_pair(hub, view.number, view.base_ref, view.head_sha)
+    pair = release_config.read_pair_of(hub, view)
     return release_facts(pair.head.text, view.base_ref), pair
 
 

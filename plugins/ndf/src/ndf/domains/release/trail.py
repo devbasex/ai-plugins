@@ -222,7 +222,7 @@ class _Now(NamedTuple):
 
 def _fixed_now(hub: GitHub, pull: Pull, strategy: Strategy) -> _Now:
     """今の 4 行を読む（マージ先と PR の HEAD の設定の照会 1 回）。本番へ反映されるかは両方の設定の論理和で決める（I4）。"""
-    return now_of(hub, pull, release_config.read_pair(hub, pull.number, pull.base_ref, pull.head_sha), strategy)
+    return now_of(hub, pull, release_config.read_pair_of(hub, pull), strategy)
 
 
 def now_of(hub: GitHub, pull: Pull, pair: release_config.ConfigPair, strategy: Strategy) -> _Now:
@@ -748,7 +748,7 @@ def _resume_hold(
     """却下への `--resume` で、PR がキューにあり却下より後の承認が無ければ、判定に使った照会の項目にだけ外す。"""
     if _later_approval(hub, pull, merger, found, got, trail.comment_id):
         return github_merge.Dequeued(github_merge.SUPERSEDED)
-    pair = release_config.read_pair(hub, pull.number, pull.base_ref, pull.head_sha)
+    pair = release_config.read_pair_of(hub, pull)
     if not pair.pull.in_queue:
         return github_merge.Dequeued(github_merge.NOT_QUEUED)
     return _hold(hub, pull.number, trail.comment_id, pair.pull.enqueued_at)

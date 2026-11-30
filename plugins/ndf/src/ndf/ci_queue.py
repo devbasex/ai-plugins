@@ -254,14 +254,15 @@ def _enqueue(w: Waiting, records: merge_approval.QueueRecords, deadline: Optiona
     return await_queue(w, entry_at, deadline is not None, deadline)
 
 
+def _read_pair(w: Waiting) -> release_config.ConfigPair:
+    """待っている PR `w.pull` の設定の組を読む。"""
+    return release_config.read_pair_of(w.hub, w.pull)
+
+
 def _appeared(w: Waiting) -> Optional[str]:
     """同じ承認の別のコマンドの追加で、PR がキューに現れるまで待つ。現れたらその項目の追加時刻。"""
-
-    def read() -> release_config.ConfigPair:
-        return release_config.read_pair(w.hub, w.pull.number, w.pull.base_ref, w.pull.head_sha)
-
     until = clock() + float(limits.value(RETRY, "binding_seconds"))
-    pair, done = poll(read, lambda p: p.pull.in_queue or p.pull.merged, until, clock, sleep)
+    pair, done = poll(lambda: _read_pair(w), lambda p: p.pull.in_queue or p.pull.merged, until, clock, sleep)
     return pair.pull.enqueued_at if done and pair.pull.in_queue else None
 
 
@@ -270,14 +271,11 @@ def await_queue(w: Waiting, entry_at: Optional[str], requeued: bool, deadline: O
     started = epoch_of(entry_at)
     until = deadline if deadline is not None else (started if started is not None else clock()) + w.budget
 
-    def read() -> release_config.ConfigPair:
-        return release_config.read_pair(w.hub, w.pull.number, w.pull.base_ref, w.pull.head_sha)
-
     def settled(p: release_config.ConfigPair) -> bool:
         return p.pull.merged or not p.pull.in_queue or p.base.oid != w.bound.config or p.pull.enqueued_at != entry_at
 
     try:
-        pair, done = poll(read, settled, until, clock, sleep)
+        pair, done = poll(lambda: _read_pair(w), settled, until, clock, sleep)
     except release_config.PairMoved as exc:
         got = release_hold(w.hub, w.pull, w.bound.approval, Held(entry_at, w.bound.config), "PR が動いた")
         return stale(w, f"{exc}（{_REMAKE}）", got)
