@@ -2,12 +2,12 @@
 
 設計書 [issue-4882-design.md](./issue-4882-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。読み手は実装する人とコードを読むレビュー担当で、要る構成要素の小見出しだけを引いて読む。
 
-数えた結果、新設する関数は 30 を超え、シグネチャを変える既存の関数は 12 ある。そのため設計書の「どこを変えるか」には書かず、この文書に書く。シグネチャを変える 12 の関数は次のとおりである。
+数えた結果、新設する関数は 30 を超え、シグネチャを変える既存の関数は 13 ある。そのため設計書の「どこを変えるか」には書かず、この文書に書く。シグネチャを変える 13 の関数は次のとおりである。
 
 - `assemble.assemble`・`assemble._write`
 - `tagging.publish`・`tagging._publish_at`
 - `Publisher.guarded`・`Publisher.edit_body`・`Publisher.comment_unchanged`
-- `reading.material_hashes`・`reading.material_matches`
+- `reading.material_hashes`・`reading.material_matches`・`reading._material_changed`
 - `branch_strategy._check_files`
 - `ndf_settings._parse`
 - `release_map.ReleaseMap.__init__`
@@ -65,7 +65,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `plugins/ndf/src/ndf/domains/release/materials_decide.py` | 変更 | 「利用者向けの変化」にブロックと振り分けの行を出す | `notes_decide` | モジュール | 変更: `PullFact`・`Facts`・`render` |
 | `plugins/ndf/src/ndf/domains/release/record.py` | 変更 | 版上げの PR の探し方（コミットから・リリースブランチの名前から）を公開と組み立てで共有する | `adapters.github` | モジュール | 新設: `bump_pull`・`_by_branch_name`。変更: 文言（CHANGELOG を消す） |
 | `plugins/ndf/src/ndf/domains/release/record_decide.py` | 変更 | first-parent のメッセージの読み出しを公開の関数にする | — | モジュール | 変更: `_first_parent_messages` → `first_parent_messages` |
-| `plugins/ndf/src/ndf/domains/release/tagging.py` | 変更 | 公開するコミットの版上げの PR の本文から Release の本文を作り、照らしてから作る | `notes_decide`・`record`・`adapters.publish` | モジュール | 新設: `looks_like_bump`・`_release_notes`・`PublishStopped`。変更: `publish`・`_publish_at`・`_released`・`_release` |
+| `plugins/ndf/src/ndf/domains/release/tagging.py` | 変更 | 公開するコミットの版上げの PR の本文から Release の本文を作り、照らしてから作る | `notes_decide`・`record`・`adapters.publish` | モジュール | 新設: `looks_like_bump`・`_release_notes`・`PublishStopped`。変更: `publish`・`_publish_at`・`_released` |
 | `plugins/ndf/src/ndf/domains/release/trail.py` | 変更 | 提示・回答・判定で本文のブロックをコミットの値と照らす | `notes_decide` | モジュール | 新設: `recorded_notes`・`notes_gap`。変更: `judged`・`present`・`answer` |
 | `plugins/ndf/src/ndf/domains/release/approval_decide.py` | 変更 | 本文の不一致を `stale` の判定にする | — | モジュール | 新設: `notes_stale` |
 | `plugins/ndf/src/ndf/domains/release/land.py` | 変更 | GitHub のレビューの判定でも本文を照らす | `trail` | モジュール | 変更: `_review_state`・`Lander._review_refusal`・`Lander._approved_at` |
@@ -151,7 +151,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `build`（置き換える箇条） | どのブロックでも一致しない | 何も外さず `unmatched` に入れる |
 
 - 正規化: 末尾の `（#N…）` と `(#N…)` を外し、空白の続きを 1 つにする
-- 繰り返しの終わる条件: 項目の切り出しは、次の行頭の `- ` か、次の `## ` の見出し（コードブロックの中を除く）で終わる
+- 繰り返しの終わる条件: 項目の切り出しは、次の行頭の `- ` か、セクションの区切り（次の `## ` の見出し・`pr-body.json` の `line` と `trailer` の行。コードブロックの中を除く）で終わる。課題を閉じる語と参照だけの行は項目に入れない
 - 計算量の注意: 置き換える箇条の照合は、指す PR の項目だけと比べる（全項目と総当たりしない）
 
 ### 内部のデータと定数
@@ -192,7 +192,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `sections` | 3 つのセクションを取り出す | 箇条の無い地の文だけ・コードブロックの中の `## `・`- ` | — |
+| `sections` | 3 つのセクションを取り出す | 箇条の無い地の文だけ・コードブロックの中の `## `・`- `。最後の見出しのセクションの後ろの `モード: ` の行・レビュー言語の指定・生成の署名・`Closes #N` が項目に入らない | — |
 | `has_notes` | どちらかに中身がある PR は真 | 「無し」「なし」だけ・セクションが無い | — |
 | `build` | 2 本の PR で番号の順・`（#番号）`・入れ子を保ち 1 行も落とさない | 移行の手順が 0 件で見出しが無い・置き換える箇条の番号の大小が逆 | 一致しない箇条は外さず `unmatched` に入る |
 | `digest` | 同じ文字列は同じ値 | CRLF と LF・行末の空白だけの違いは同じ値 | — |
@@ -211,14 +211,14 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `pull_facts` | `gather.py` | 変更 | `(hub: GitHub, numbers: Sequence[int]) -> list[materials_decide.PullFact]` | 題と CI に加えて本文を読む（`PULL_SELECTION` に `body` を足す）。PR でない番号を落とすのは今のまま |
+| `pull_facts` | `gather.py` | 変更 | `(hub: GitHub, numbers: Sequence[int]) -> list[materials_decide.PullFact]` | 題と CI に加えて本文を読む（`PULL_SELECTION` に `body` を足す）。PR でない番号（GraphQL の node が null。squash の件名の `(#N)` が課題を指すものなど）を落とすのは今のまま |
 | `included_commits` | `gather.py` | 新設 | `(repo_git: git_mod.Git, since: str, until: str, production: str, formats: names_decide.NameFormats) -> dict[int, str]` | 範囲の含む PR の番号から、件名に番号を読んだコミットの SHA への対応を返す |
 | `included` | `gather.py` | 変更 | シグネチャは変えない | `included_commits` のキーを小さい順に返す（責務と失敗の扱いは今のまま） |
 | `changed_by_pull` | `gather.py` | 新設 | `(repo_git: git_mod.Git, commits: Mapping[int, str]) -> dict[int, frozenset[str]]` | PR ごとに、そのコミットと第 1 親の差分のファイルを返す |
 | `outside_span` | `gather.py` | 新設 | `(scope: Scope, hub: GitHub, kind: SpanKind, formats: names_decide.NameFormats, remote: str, production: str, representative_since: str) -> OutsideSpan` | 単位の外の PR を集める範囲の起点と、除く番号を、設計書の「直前の終点」の表で決める |
 
 - `pull_facts`
-  - 事後条件: 返す `PullFact` は `body` を持つ。読めた番号の数が渡した数より少なければ、呼び手（`assemble._facts`・`notes.rebuild`）が止める
+  - 事後条件: 返す `PullFact` は `body` を持つ。返る件数が渡した番号より少なくても失敗にしない。足りない番号は PR でないので、呼び手（`assemble._facts`・`notes.rebuild`）は含む PR にも変更点にも入れず、変えたファイルの読み取りと振り分けも返った番号だけで行う。読み取りの失敗は件数でなく `GitHubError` で知る（GraphQL は「その番号の PR が無い」だけの誤りを null で返し、ほかの誤りは `GitHubError` にする）
   - 副作用: GitHub の GraphQL を `github.graphql-batch-checks` 件ごとに 1 回
 - `included_commits`
   - 事後条件: 値の SHA は、範囲の終点の first-parent か、スプリントブランチのマージの第 2 親の first-parent にある
@@ -272,7 +272,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `pull_facts` | 本文が `PullFact.body` に入る | 空の本文 | API の誤りを送出する |
+| `pull_facts` | 本文が `PullFact.body` に入る | 空の本文。PR でない番号は落とし、失敗にしない | API の誤りを送出する |
 | `included_commits` | スプリント経由の PR がスプリントブランチの側のコミットを指す | 単位のマージが 0 件 | — |
 | `changed_by_pull` | 単位のマージ全体ではなく PR のコミットの差分 | 第 1 親が無いコミット | — |
 | `outside_span` | 4 行の場合のそれぞれ。squash・rebase で直前の終点が祖先でない履歴 | 消したプラグインのタグが最も新しい | API の誤りで送出する。`merge_base_branch` で API を呼ばない |
@@ -306,7 +306,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `assemble` | 含む PR の本文を 1 件でも読めない | API の誤り・PR でない番号 | `pull_facts` の戻りの件数が足りない | `GitHubError` を送出（I2） | `stopped`（`github`）。読めない番号を示す | push の前。打ち直せる |
+| `assemble` | 含む PR の本文を読めない | API の誤り | `pull_facts` の `GitHubError` | 呼び出し元へ返す（I2） | `stopped`（`github`） | push の前。打ち直せる |
 | `assemble` | 長さの上限を超える | PR の本文が長い | `notes_decide.excess(render(facts)) > 0`（push の前） | `TooLong` を送出 | `stopped`（`limit`）。`outputs.excess` と `items` | 何も書かない。PR の本文を縮めて打ち直す |
 | `_compose` | ブロックに秘密の環境変数の値がある | 本文に値が書かれた | `Publisher.guarded` の `SteadySecret` | 呼び出し元へ返す | `stopped`（`precondition`）。値は出さない | push の前。本文を直して打ち直す |
 | `_open_pr` | 本文を書けない | API の誤り | `GitHubError` | 呼び出し元へ返す | `stopped`（`github`） | ブランチと PR は残る。PR を閉じて組み立て直す（今と同じ） |
@@ -344,7 +344,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | --- | --- | --- | --- |
 | `assemble` | `CHANGELOG.md` の有無によらず差分に無い。本文のブロックとコミットの値が一致する | 単位 2 つ・根でない単位 1 つ・`github_release` が偽でもブロックを載せる | 本文の取得の誤りで push しない。上限を超えると push せず `TooLong` |
 | `_write` | 保存先と手順の `writes` だけを書いてよいパスにする | — | — |
-| `_facts` | 振り分けの表の 4 行 | 起点の違う 2 単位で古い単位だけを上げる | — |
+| `_facts` | 振り分けの表の 4 行 | 起点の違う 2 単位で古い単位だけを上げる。件名の末尾が課題の番号のコミットが範囲にあっても組み立てが通り、その番号は含む PR にも変更点にも入らない | — |
 | `_compose` | 伏せ字の後の文字列で SHA-256 を求める | — | 秘密の環境変数の値で止まる |
 | `_unit_trailers` | 代表の単位の行に単位の外の PR が入る | 単位 1 つでは行を書かない | — |
 
@@ -540,11 +540,15 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `restore_notes` | `reading.py` | 新設 | `(masked: str, kept: Sequence[str]) -> Optional[str]` | 目印の行を元のブロックに戻す。目印が消えた・変わった・増えたら None |
 | `material_hashes` | `reading.py` | 変更 | `(text: str, expected: str, masked: bool = False) -> tuple[str, str]` | `masked` が真なら、1 つ目を目印の形、2 つ目を戻した形から求める。`text` は戻した形で受ける。2 つの値の使い道は設計書の「承認資料の確認（`gate`）とブロック」の表にある |
 | `material_matches` | `reading.py` | 変更 | `(text: str, expected: str, done: Mapping[str, Any], masked: bool = False) -> bool` | 戻した形で受け、`material_hashes` と同じ使い分けで照らす |
-| `Run.publish_all` | `gate.py` | 変更 | シグネチャは変えない | `--gate release` では `steady=notes_decide.inner_spans` を渡す |
+| `_material_changed` | `reading.py` | 変更 | `(done, docs, view, material, masked: bool) -> bool` | 呼び手 `check`（`records reading check`）が `gate == "release"` を `masked` に渡し、`material_matches` へ渡す。`material` が無い経路はコメントと本文を照らすので変えない |
+| `Run.publish_all` | `gate.py` | 変更 | シグネチャは変えない | `--gate release` では `steady=notes_decide.inner_spans` を渡す。`SteadySecret` は `Precondition` にする |
+| `post_material` | `gate.py` | 変更 | シグネチャは変えない | 戻した形を投稿する。`publish_all` を通らず `Publisher.comment_unchanged` を直接呼ぶので、`--gate release` ではここでも `steady=notes_decide.inner_spans` を渡し、`SteadySecret` は `Precondition` にする |
+| `working_material` | `gate.py` | 変更 | シグネチャは変えない | 返す本文は戻した形。前の確認のコピーを照らす `material_matches` に、`--gate release` なら `masked=True` を渡す |
+| `complete_check` | `gate.py` | 変更 | シグネチャは変えない | `material.md` は戻した形で読む。`--gate release` では、読ませた本文のハッシュ・残った文の引き継ぎの照合・変わった段落の切り出しに `mask_notes` を通した目印の形を使い、`post_material`・コメントの有無・本文から写した行の判定・`Final.text` には戻した形を使う。`Final` に項目 `masked: bool` を足し、`Final.sha256` は目印の形から求める |
 | `plan_reads` | `gate.py` | 変更 | シグネチャは変えない | `material.md`・`previous-material.md` を目印の形で置き、元のブロックを `Plan` に持つ |
 | `verify_worker` | `gate.py` | 変更 | シグネチャは変えない | ハッシュの照合を目印の形で行った後、`_unmask_material` で戻す。戻せなければ欠け |
 | `_unmask_material` | `gate.py` | 新設 | `(run: Run, plan: Plan) -> Optional[str]` | `material.md` を戻した形に書き戻す。戻せなければ読ませる前の本文を書き戻して None |
-| `drive_gate` | `gate.py` | 変更 | シグネチャは変えない | 止まる経路（`Incomplete`・`Stop`・変更要求）でも、返す前に `_unmask_material` を通す |
+| `drive_gate` | `gate.py` | 変更 | シグネチャは変えない | 止まる経路（`Incomplete`・`Stop`・変更要求）でも、返す前に `_unmask_material` を通す。読ませる対象が無く `verify_worker` を呼ばない経路では、`complete_check` の前に通す（戻すのは 1 回の実行で 1 度） |
 | `write_records` | `gate.py` | 変更 | シグネチャは変えない | 1 つ目のハッシュを目印の形、2 つ目と前の確認のコピーを戻した形で書く |
 | `body_edited` | `gate_decide.py` | 変更 | シグネチャは変えない | 戻した形どうしで比べる（目印の行を写した行の変更に数えない） |
 
@@ -593,9 +597,8 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `publish` | `tagging.py` | 変更 | `(root: Path, hub: GitHub, revision: str, strategy: Strategy, since: Optional[str] = None, *, sleep: Callable[[float], None] = time.sleep) -> list[Made]` | 引数 `sleep` を足す（読み直しの待ちをテストで差し替える）。止まったコミットで `PublishStopped` を送出し、それより前に作ったものは残す |
 | `_publish_at` | `tagging.py` | 変更 | `(here: Path, hub: GitHub, strategy: Strategy, revision: str, released: list[tuple[store_mod.Unit, str]], notes: Mapping[str, str]) -> list[Made]` | CHANGELOG を読まず、`notes`（単位 → Release の本文）を使う |
 | `_released` | `tagging.py` | 変更 | シグネチャは変えない | バージョンの保存先が `tag` のとき、版上げに見えるコミットの PR が見つからなければ、読み直し、上限まで無ければ `PublishStopped`（`github`） |
-| `_release_notes` | `tagging.py` | 新設 | `(hub: GitHub, repo_git: git_mod.Git, strategy: Strategy, revision: str, released: Sequence[tuple[store_mod.Unit, str]], sleep: Callable[[float], None]) -> dict[str, str]` | 設計書の「Release の本文」の表で、単位ごとの本文を決める。止まる行では `PublishStopped` |
+| `_release_notes` | `tagging.py` | 新設 | `(hub: GitHub, repo_git: git_mod.Git, strategy: Strategy, revision: str, released: Sequence[tuple[store_mod.Unit, str]], sleep: Callable[[float], None]) -> dict[str, str]` | 設計書の「Release の本文」の表で、単位ごとの本文を決め、決めた本文を `Publisher.guarded(本文, steady=whole)` に通す。止まる行と、通した結果が変わる本文では `PublishStopped`。タグを作る `_publish_at` より前に全単位分を終える |
 | `looks_like_bump` | `tagging.py` | 新設 | `(repo_git: git_mod.Git, revision: str, formats: names_decide.NameFormats) -> bool` | 設計書の「版上げに見えるコミット」の 3 条件のどれかに当たるかを返す |
-| `_release` | `tagging.py` | 変更 | シグネチャは変えない | 本文を `Publisher.guarded(notes, steady=whole)` に通し、変われば作らずに `PublishStopped`（`precondition`） |
 | `bump_pull` | `record.py` | 新設 | `(hub: GitHub, formats: names_decide.NameFormats, revision: str, production: str, released: Sequence[tuple[str, str]], merge: Mapping[str, Any]) -> Optional[Pull]` | 設計書の「版上げの PR の探し方」の 2 つの方法で PR を探す。無ければ None |
 | `_by_branch_name` | `record.py` | 新設 | `(hub: GitHub, formats: names_decide.NameFormats, production: str, released: Sequence[tuple[str, str]]) -> Optional[Pull]` | リリースブランチの名前の閉じた PR のうち、PR のコミットに出した単位とバージョンの `Ndf-Notes` の行があるものを返す |
 | `PublishStopped` | `tagging.py` | 新設 | `class PublishStopped(Exception)`。項目 `kind: str`・`revision: str` | 止まったコミットと原因の種類を運ぶ |
@@ -604,7 +607,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 - `_release_notes`
   - 事前条件: `release.github_release` が真（偽なら呼ばず、PR の本文も読まない）
   - 事後条件: 返す本文は、その単位のブロックの `release_body` か、`<単位> v<バージョン>` の 1 行のどちらか
-  - 副作用: `commits/<SHA>/pulls`・`pulls?state=closed&head=…`・PR のコミットの読み取り、読み直しの間の `sleep`
+  - 副作用: `commits/<SHA>/pulls`・`pulls?state=closed&head=…`・PR のコミットの読み取り、読み直しの間の `sleep`、伏せ字のための公開範囲の照会
 - `bump_pull`
   - 副作用: GitHub の API の読み取り
 
@@ -615,7 +618,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `_release_notes` | 一覧・本文・コミットの取得が失敗する（404 を含む） | API の誤り | `GitHubError` | `PublishStopped("github")` を送出 | `stopped`（`github`）。止まったコミットの SHA と再実行の打ち方 | タグは作っていない。workflow の実行を再実行すると作る |
 | `_release_notes` | 版上げに見えるのに上限まで PR が見つからない | 一覧が空のまま | 読み直しの回数 | `PublishStopped("github")` を送出 | 同上 | 同上 |
 | `_release_notes` | 本文のブロックが無いか値と違う | 承認の後や公開の前に本文が直された | `notes_decide.mismatched` | `PublishStopped("precondition")` を送出 | `stopped`（`precondition`）。本文の編集履歴から戻す案内 | 戻して再実行すると作る |
-| `_release` | 伏せ字の検査で本文が変わる | 秘密などが入っている | `guarded` の戻りが元と違うか `SteadySecret` | `PublishStopped("precondition")` を送出 | `stopped`（`precondition`） | タグは作った後。再実行でタグは `exists`、Release を作る |
+| `_release_notes` | 伏せ字の検査で本文が変わる | 秘密などが入っている・参照先が非公開に変わった | `guarded` の戻りが元と違うか `SteadySecret`（公開範囲を照会できない `GitHubError` は `PublishStopped("github")`） | `PublishStopped("precondition")` を送出 | `stopped`（`precondition`）。値は出さない | タグも Release も作っていない。原因が本文の外（参照先の公開範囲など）なら直して再実行する。本文にあるなら、直すとコミットの値と合わなくなるので CD ではこのバージョンを公開できない。次のバージョンで出す |
 | `publish` | 途中のコミットで止まる | 上の各行 | `PublishStopped` | 送出する（前のコミットの結果は捨てない） | `cmd_publish` が作った件数と止まった SHA を示す | 再実行で作り終えた分は `exists` |
 
 ### 処理の手順
@@ -651,7 +654,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `looks_like_bump` | 行・squash の件名・rebase の件名・リリースブランチからのマージの件名 | — | — |
 | `bump_pull` | `commits/<SHA>/pulls` が空でも名前で引ける。squash で本文に行が無くても PR のコミットの行で選ぶ | rebase で版数を変えたコミットの後にコミットがある | — |
 | `publish` | 読み直しの途中で PR が見つかれば本文のそろった Release を作る。止まった後に同じ `--revision`・`--since` で打ち直すと残りを作る。時計を差し替えて実時間を待たない | 既にある Release は作成も更新もしない | 上限まで空なら止まる |
-| `_release` | — | — | 秘密の形の値で作らない |
+| `publish`（伏せ字の検査） | — | — | 秘密の形の値を含む本文では、タグも Release も作らない |
 
 ## 設定
 
@@ -722,7 +725,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | 「表に出ない版」の注記 | `scripts/token-usage-snapshot.py` | 変更 | 引数 `--changelog` を消す | タグ（`load_releases`）から読んだ版で注記を作る |
 
 - `release_commit_prs`
-  - 副作用: `git log --first-parent --format=%H%x00%s%x00%b` を 1 回
+  - 副作用: `git log --format=%H%x00%s%x00%b <本番ブランチ>` を 1 回。`--first-parent` は付けない。このリポジトリは版上げの PR を merge commit で入れる（`merge.commit: merge`）ので、本番ブランチの first-parent に並ぶのはマージのコミット（件名 `Merge pull request #N from …/release/v…`）で、件名が `Release: …` の版上げのコミットは第 2 親の側にある
 
 ### 異常系の処理
 
@@ -742,7 +745,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `release_commit_prs` | 行の番号がそのバージョンへ寄る | 行の無いリリースのコミットはマージの時刻へ落ちる。`Release: ndf v11.0.7 の変更履歴に…` を読まない | — |
+| `release_commit_prs` | 行の番号がそのバージョンへ寄る。版上げの PR を merge commit で入れた履歴（版上げのコミットがマージの第 2 親の側にある）でも読む | 行の無いリリースのコミットはマージの時刻へ落ちる。`Release: ndf v11.0.7 の変更履歴に…` を読まない | — |
 | 注記 | `CHANGELOG.md` の無い作業場所で、タグから「表に出ない版」の注記が出る | — | 「読めない」の注記を出さない |
 
 ## 手順書・文書
