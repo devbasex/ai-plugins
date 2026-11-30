@@ -17,7 +17,7 @@ from ndf.adapters import ci
 from ndf.adapters.github import MERGE_QUEUE_PENDING, Authored, GitHubError, MergeOutcome, Pull
 from ndf.core.branch_strategy import Strategy
 from ndf.core import merge_approval
-from ndf.domains.release import approval_decide, land, trail
+from ndf.domains.release import approval_decide, land, notes_decide, trail
 from ndf.domains.release import cli as release_cli
 
 from ._fakes import HEAD, OTHER, FakeHub, pull, section, strategy
@@ -747,3 +747,97 @@ def test_gate_gives_up_after_the_page_limit() -> None:
         lander._gate(pull())
     assert [v["after"] for v in _graphql_vars(hub)] == [None] + ["c1"] * (land.QUEUE_PAGES - 1)
     assert _compared_heads(hub) == [HEAD]
+
+
+# --- 本文の変更点のブロックとコミットの値の照らし合わせ（#4882 の決定 3・不変条件 I3） ---
+
+_BLOCK = notes_decide.render_block("ndf", "1.2.4", [5], ["- 変化した（#5）"], [])
+
+
+def _noted(body: str = f"## 利用者向けの変化\n{_BLOCK}\n", block: str = _BLOCK, comments: list[Authored] | None = None) -> FakeHub:
+    """版上げのコミットに `block` の SHA-256 の行を持ち、本文が `body` の PR #7（head は HEAD）。"""
+    message = f"版上げ\n\n{notes_decide.notes_trailer('ndf', '1.2.4', notes_decide.digest(block))}\n"
+    hub = FakeHub(pulls={7: pull(body=body)}, comments_of={7: list(comments or [])})
+    hub.commits_of[HEAD] = [{"sha": HEAD, "commit": {"message": message}, "parents": [{"sha": OTHER}]}]
+    return hub
+
+
+def _with_body(hub: FakeHub, body: str) -> None:
+    hub.pulls[7] = hub.pulls[7]._replace(body=body)
+
+
+def _edited(body: str = _BLOCK) -> str:
+    return body.replace("変化した", "変化しだ")
+
+
+def test_judged_counts_the_answer_only_while_the_body_block_matches_the_commit() -> None:
+    """I3: 本文のブロックを 1 字変えると証跡があっても stale、戻すと approved。改行と行末の空白の違いは一致に数える。"""
+    hub = _noted(comments=_asked("approved", HEAD))
+    assert trail.read(hub, 7).judgment.approved
+    _with_body(hub, f"## 利用者向けの変化\n{_edited()}\n")
+    got = trail.read(hub, 7).judgment
+    assert got.state == approval_decide.STALE and "ndf 1.2.4" in got.detail
+    _with_body(hub, f"## 利用者向けの変化\n{_BLOCK}\n".replace("\n", "  \r\n"))
+    assert trail.read(hub, 7).judgment.approved
+
+
+def test_judged_does_not_compare_a_pull_without_the_notes_line() -> None:
+    """行の無い PR は照らさない（ブロックが無くても今の判定のまま）。"""
+    hub = FakeHub(pulls={7: pull(body="本文")}, comments_of={7: _asked("approved", HEAD)})
+    assert trail.read(hub, 7).judgment.approved
+
+
+def test_recorded_notes_reads_the_commits_once_per_head_and_raises_api_errors() -> None:
+    hub = _noted()
+    first = trail.recorded_notes(hub, hub.pull(7))
+    assert first == {("ndf", "1.2.4"): notes_decide.digest(_BLOCK)}
+    assert trail.recorded_notes(hub, hub.pull(7)) == first and hub.compared == [("main", HEAD)]
+
+    class Broken(FakeHub):
+        def compare_commits(self, base: str, head: str) -> list[dict]:
+            raise GitHubError("compare に失敗した")
+
+    with pytest.raises(GitHubError):
+        trail.recorded_notes(Broken(repo="o/broken", pulls={7: pull()}), pull())
+
+
+def test_present_refuses_a_stale_material_or_body_block_and_an_oversized_request() -> None:
+    material = f"{approval_decide.HEAD_LINE} `{HEAD}`\n\n## 利用者向けの変化\n{_BLOCK}\n"
+    for hub, given in ((_noted(), _edited(material)), (_noted(body=_edited(f"{_BLOCK}\n")), material)):
+        with pytest.raises(trail.TrailError, match="ndf 1.2.4"):
+            trail.present(hub, 7, given)
+        assert hub.comments(7) == []
+    hub = _noted()
+    with pytest.raises(trail.TrailError, match="上限"):
+        trail.present(hub, 7, material + "あ" * 70000)
+    assert hub.comments(7) == []
+    assert trail.present(hub, 7, material).asked and approval_decide.REQUEST_MARK in hub.comments(7)[0].body
+
+
+def test_answer_does_not_write_when_the_body_block_differs() -> None:
+    hub = _noted(body=_edited(f"{_BLOCK}\n"))
+    with pytest.raises(trail.TrailError, match="ndf 1.2.4"):
+        trail.answer(hub, 7, "approved", trail.MVV_BY, presented=trail.Shown(HEAD))
+    assert hub.comments(7) == []
+
+
+def _review_lander(hub: FakeHub) -> land.Lander:
+    s = section("web-develop")
+    s["approval"]["via"] = "review"
+    return land.Lander(hub, Strategy(s), 60.0)
+
+
+def test_review_approval_is_not_counted_while_the_body_block_differs() -> None:
+    """I3: GitHub のレビューの方式でも、本文のブロックが違えば承認と数えない。戻せば承認。"""
+    hub = _noted()
+    hub.reviews_of[7] = [{"state": "APPROVED", "commit_id": HEAD, "user": {"login": "octocat"}, "submitted_at": "2026-01-01T00:00:00Z"}]
+    lander = _review_lander(hub)
+    assert land.approval_state(hub, lander.strategy, 7).judgment.approved
+    assert lander._review_refusal(pull(), hub.pull(7)) is None and lander._approved_at(7, HEAD)
+    _with_body(hub, _edited(f"{_BLOCK}\n"))
+    assert land.approval_state(hub, lander.strategy, 7).judgment.state == approval_decide.STALE
+    refused = lander._review_refusal(pull(), hub.pull(7))
+    assert refused is not None and refused.kind == "refused" and "ndf 1.2.4" in refused.detail
+    assert not lander._approved_at(7, HEAD)
+    _with_body(hub, f"{_BLOCK}\n")
+    assert land.approval_state(hub, lander.strategy, 7).judgment.approved and lander._approved_at(7, HEAD)

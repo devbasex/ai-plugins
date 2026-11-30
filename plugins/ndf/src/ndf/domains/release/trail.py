@@ -20,6 +20,10 @@
 回答は提示した HEAD へのもので、回答するときに HEAD が動いていれば書かずに断る（見ていないコミットを承認しない）。
 今の HEAD への最新の提示と同じ資料への回答が既にあれば、提示（質問）を送らない（同じ質問を繰り返さない。#3671）。
 資料が違えば、回答があっても提示し直す。利用者の回答は提示した資料の SHA-256 を持ち、最新の提示と違えば書かない（#4446）。
+
+版上げの PR の本文の変更点のブロックは、版上げのコミットの行 `Ndf-Notes` の値と照らす（#4882 の決定 3・不変条件 I3）。違えば、
+証跡によらず判定を `stale` にし、提示せず、回答を書かない（承認していない変更点を承認と数えない）。コミットの値は head の SHA が
+同じ間は変わらないので、1 回の実行で (リポジトリ, head) ごとに 1 度だけ読む（`recorded_notes`）。行の無い PR は照らさない。
 """
 
 from __future__ import annotations
@@ -27,16 +31,16 @@ from __future__ import annotations
 import hashlib
 import re
 from enum import StrEnum
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 from ndf import identity
 from ndf.adapters.github import WRITE_PERMISSIONS, Authored, GitHub, GitHubError, Pull, text_of
-from ndf.adapters.publish import Publisher
+from ndf.adapters.publish import Publisher, SteadySecret
 from ndf.contracts import facts
 from ndf.core.branch_strategy import Strategy
 from ndf.core.merge_approval import BY_LINE, MVV_BY, USER_BY, TrailError
 from ndf.core.production_merge import PROJECT_FILE
-from ndf.domains.release import approval_decide
+from ndf.domains.release import approval_decide, notes_decide
 
 # 迂回の記録のマーカーと行の見出し（旧いプラグインと同じ文字列。作り直しは旧いプラグインを読み込まないため別に持つ）
 ADMIN_MARK = f"<!-- {identity.FIXED_WORDS['workflow_namespace']}:admin-merge -->"
@@ -64,6 +68,9 @@ APPROVAL_STATES = "approval-states"
 
 # レビューの判定を変える状態（COMMENTED は変えない。GitHub のレビューの判定と同じ）
 REVIEW_VERDICTS = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
+
+# 1 回の実行で読んだ、(リポジトリ, head) ごとの版上げのコミットの変更点の値（`recorded_notes`）
+_RECORDED: dict[tuple[str, str], Optional[dict[tuple[str, str], str]]] = {}
 
 
 def trail_writer(strategy: Strategy, merged_by_human: bool) -> str:
@@ -110,6 +117,21 @@ def _rejects(c: Authored) -> bool:
     return got is not None and got.answer == approval_decide.REJECTED
 
 
+def recorded_notes(hub: GitHub, pull: Pull) -> Optional[dict[tuple[str, str], str]]:
+    """開いた PR のコミットの行 `Ndf-Notes` の値（`notes_decide.recorded`）。無ければ None。同じ実行で同じ head は 1 度だけ読む
+    （マージキューの読み直しで照会を増やさない）。読めなければ `GitHubError` を送出する（承認と数えない側へ倒す）。"""
+    key = (hub.repo, pull.head_sha)
+    if key not in _RECORDED:
+        _RECORDED[key] = notes_decide.recorded(hub.compare_commits(pull.base_ref, pull.head_sha), pull.head_sha)
+    return _RECORDED[key]
+
+
+def notes_gap(hub: GitHub, pull: Pull, body: Optional[str] = None) -> list[str]:
+    """本文 `body`（省けば `pull.body`）のブロックがコミットの値と違う単位（`<単位> <バージョン>`）。値の無い PR は空。"""
+    got = recorded_notes(hub, pull)
+    return notes_decide.mismatched(pull.body if body is None else body, got) if got else []
+
+
 def read(hub: GitHub, number: int, human_only: bool = False) -> Read:
     """PR と、信用する書き手の証跡からの判定。`human_only` なら利用者の証跡だけを数える（迂回の前提。#3506 の I9）。"""
     return judged(hub, hub.pull(number), human_only)
@@ -121,6 +143,9 @@ def judged(hub: GitHub, pull: Pull, human_only: bool = False) -> Read:
     found = hub.comments(pull.number)
     comments = [(c.author, c.body, _counts(hub, c, human_only)) for c in found]
     shown = approval_decide.presentations((c.author, c.body, not c.edited and hub.trusts(c)) for c in found)
+    gap = notes_gap(hub, pull)
+    if gap:
+        return Read(pull, approval_decide.notes_stale(gap, pull.head_sha), tuple(shown))
     return Read(pull, approval_decide.judge(approval_decide.trails(comments), shown, pull.head_sha), tuple(shown))
 
 
@@ -154,8 +179,21 @@ def present(hub: GitHub, number: int, material: str) -> Presented:
     if shown != pull.head_sha:
         target = shown[:12] if shown else "（資料に無い）"
         raise TrailError(f"#{number} の承認資料が対象にしたコミット {target} が今の HEAD {pull.head_sha[:12]} でない（資料を組み直す）")
+    for where, gap in (("承認資料", notes_gap(hub, pull, material)), ("PR の本文", notes_gap(hub, pull))):
+        if gap:
+            raise TrailError(
+                f"#{number} の{where}の変更点のブロック {'、'.join(gap)} が {pull.head_sha[:12]} のコミットの値と違う"
+                "（変更点のブロックを組み直してから資料を作り直す）"
+            )
+    over = notes_decide.excess(material)
+    if over > 0:
+        raise TrailError(f"#{number} の提示のコメントが上限を {over} 文字超える（変更点のブロックの外を縮める）")
     request = approval_decide.render_request(material, pull.head_sha, sha)
-    if Publisher(hub).comment_unchanged(number, request) is None:
+    try:
+        posted = Publisher(hub).comment_unchanged(number, request, steady=notes_decide.inner_spans)
+    except SteadySecret:
+        raise TrailError(f"#{number} の承認資料の変更点のブロックに秘密の環境変数の値がある（値を消してから組み直す）") from None
+    if posted is None:
         raise TrailError(
             f"#{number} の承認資料に、PR へ書く前に伏せる値（秘密など）がある。示す本文と回答の資料が違わないように、"
             "ndf document-rebuild gate が返した資料で提示し直す"
@@ -188,6 +226,9 @@ def answer(hub: GitHub, number: int, value: str, by: str, presented: Shown, writ
     pull = got.pull
     if pull.head_sha != head:
         raise TrailError(f"#{number} の HEAD が提示した {head[:12]} から {pull.head_sha[:12]} へ動いた（提示し直す）")
+    gap = notes_gap(hub, pull)
+    if gap:
+        raise TrailError(f"#{number} の回答を書かない: {approval_decide.notes_stale(gap, pull.head_sha).detail}")
     if by == USER_BY:
         latest = approval_decide.latest_presentation(got.presented, pull.head_sha)
         if material_sha256 is None or latest is None or latest.material != material_sha256:
