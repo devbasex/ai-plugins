@@ -215,7 +215,7 @@ ndf plan wait plan-1101.json plan-1102.json plan-release-dev.json
    **状態のファイルが無いスプリント（`--state` を渡さない）は、質問の前にリリースの PR を作り、手順 4 と 5 を使わない。**
    承認はリリースの PR の HEAD に対して記録するので、PR が無いと記録できないためである。次の順に進める。
 
-   1. [release の「4. 公開する」](../../release/SKILL.md#4-公開する)の組み立てで、版を上げてリリースの PR を作る
+   1. [release の「4. 公開する」](../../release/SKILL.md#4-公開する)の組み立てで、バージョンを上げてリリースの PR を作る
    2. その PR の承認資料を用意し（[承認資料の対象のコミットを合わせる](../../release/references/release-steps.md#承認資料の対象のコミットを合わせる)）、
       [承認からマージまでの手順](production-merge.md#承認からマージまでの手順)の手順 1 で提示する
    3. `gate` が返ったら、その内容で 1 回だけ質問する。同じ回答で、上の `ndf plan next` と、`present` の `routes` の `answer`
@@ -270,7 +270,7 @@ ndf plan wait plan-1101.json plan-1102.json plan-release-dev.json
   は `--from <プラン名>=<ステップ>` を足す
 - ステージの番号とプランのファイル名は `new sprint` の出力（`sprint.json` の `ステージ`）が正である
 - `--state` を渡さないスプリントは、リリース承認ゲートから上の「1 スプリントの流し方」の手順 3 の「状態のファイルが無いスプリント」の
-  順で進め、6 の本番のプランを流さない
+  順で進め、6 のリリースのワークフローを流さない
 - 確定仕様化・振り返り・棚卸しは `normal` のプランが持たないため、supervisor で回す（[agent-layers.md](agent-layers.md) の表のマージ・仕上げの行）
 - 本番の後に続けるコマンドは [relay.md](relay.md)、`pace: fast` と `pace: auto` の並びは [pace.md](pace.md) にある
 
