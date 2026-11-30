@@ -15,7 +15,8 @@ DBOS は起動するか記録を読むときに初めて import する（`_load`
 - `executor_id` と `application_name` はどちらもキーの名前（`run_name`）にする。DBOS のキューの取り出しは
   `application_name` で絞られるため、別のキーのプロセスがよそのキューを流さない
 - アプリのバージョンは形の番号とキーの名前 `format-<FORMAT>-<キーの名前>` に固定し、NDF のバージョンが上がっても途中の実行を回復する。
-  DBOS の版名は DB 全体で一意のため、1 つの DB をキーごとに分ける URL でも衝突しないようキーの名前を入れる
+  DBOS の版名は DB 全体で一意のため、1 つの DB をキーごとに分ける URL でも衝突しないようキーの名前を入れる。
+  自分の番号（`revision`）を持つ呼び手は `format-<FORMAT>-r<番号>-<キーの名前>` にし、番号が違う実行は回復しない
 - 終わったキーのファイルは `dbos/retired/` へ、壊れたファイルは `dbos/broken/` へ移し、移してから `KEEP` の日数で消す。
   URL では、実行の一覧のキーの実行がすべて終わって `KEEP` の日数を過ぎたときだけ消す（`sweep`・`sweep_url`）
 
@@ -385,14 +386,18 @@ def run_name(run_key: str) -> str:
     return RUN_PREFIX + hashlib.sha256(run_key.encode()).hexdigest()[:32]
 
 
-def app_version(run_key: str) -> str:
+def app_version(run_key: str, revision: int = 0) -> str:
     """実行のキーのアプリのバージョン。
 
     キーごとに 1 つで、NDF のバージョンを上げても変わらない（docs/specifications/ndf-rebuild.md の決定 84）。
 
     DBOS の `application_versions.version_name` は DB 全体で一意なので、キーの名前を入れて 1 つの DB のキーどうしで分ける。
+
+    `revision` は、1 つの種類の耐久ワークフローだけが手の並びを変えたときに上げる番号で、`FORMAT` を上げずに前の実行の回復を止める。
+    0 は番号を持たない名前になる。
     """
-    return f"format-{FORMAT}-{run_name(run_key)}"
+    own = f"r{revision}-" if revision else ""
+    return f"format-{FORMAT}-{own}{run_name(run_key)}"
 
 
 def run_url(root: Path, run_key: str) -> str:
@@ -785,7 +790,7 @@ def pending(root_or_url: Path | str) -> list[RunRecord]:
 # --- 起動と停止 -------------------------------------------------------------------------
 
 
-def launch(database_url: str, run_key: str) -> None:
+def launch(database_url: str, run_key: str, revision: int = 0) -> None:
     """DBOS を実行のキーの名前と形の番号のバージョンで起動し、
     同じキーの途中の耐久ワークフローを回復する（docs/specifications/ndf-rebuild.md の決定 81・84）。
 
@@ -804,7 +809,7 @@ def launch(database_url: str, run_key: str) -> None:
         "name": name,
         "system_database_url": database_url,
         "executor_id": name,
-        "application_version": app_version(run_key),
+        "application_version": app_version(run_key, revision),
         "log_level": LOG_LEVEL,
         "serializer": _serializer(),
         "notification_listener_polling_interval_sec": limits.value(POLL, "interval"),
@@ -848,12 +853,14 @@ def shutdown() -> None:
 
 
 @contextmanager
-def session(root: Path, run_key: str, database_url: str | None = None, before: Callable[[], None] | None = None) -> Iterator[SweepResult]:
+def session(
+    root: Path, run_key: str, database_url: str | None = None, before: Callable[[], None] | None = None, revision: int = 0
+) -> Iterator[SweepResult]:
     """1 つの実行のキーで DBOS を使うセグメント。保存先を用意し、キーのロックを取り、片付けてから起動する。
 
     `before` はロックを取った後、片付けと DBOS の起動の前に打つ（#4575 の決定 2）。失敗すれば DBOS を起動せず、
     ロックを放して例外を呼び手へ渡す。抜けるときに DBOS を閉じ、SQLite ならキーの耐久ワークフローがすべて
-    終わっていれば retired/ へ移す。渡す値は起動の前の片付けの結果。
+    終わっていれば retired/ へ移す。渡す値は起動の前の片付けの結果。`revision` はアプリのバージョンに入る（`app_version`）。
     """
     prepare_store(root)
     url = database_url or run_url(root, run_key)
@@ -862,7 +869,7 @@ def session(root: Path, run_key: str, database_url: str | None = None, before: C
         if before is not None:
             before()
         swept = sweep(root) if sqlite else sweep_url(root, url)
-        launch(url, run_key)
+        launch(url, run_key, revision)
         try:
             yield swept
         finally:

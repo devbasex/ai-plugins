@@ -96,6 +96,9 @@ from ndf.progress.plan.run_decide import (
 # 実行のキーの接頭辞（計画の名前を後ろに付ける）と、耐久ワークフローの ID の接尾辞
 RUN_PREFIX = "lanes-"
 WORKFLOW_SUFFIX = "-lanes"
+# 並列の進行の番号。この耐久ワークフローの手の並びを変えるバージョンで上げる。耐久ワークフローの ID とアプリのバージョンに入り、
+# 番号が違うバージョンは前の実行を回復せず、計画とレーンのステートマシンから読み直して始める（#4304）。形の番号には含めない
+LANES_REVISION = 2
 # 読み直しの待ちを早めに起動する話題（送り手はまだ無く、期限で起きる）
 TOPIC_WAKE = "wake"
 POLL_ENV = "NDF_PARALLEL_POLL"
@@ -148,7 +151,7 @@ def run_key(plan: str) -> str:
 
 def workflow_id(plan: str, attempt: int = 1) -> str:
     """計画の耐久ワークフローの ID。2 本目以降（前の 1 本が `cancel_failed` で終わった後）は番号を付ける。"""
-    base = f"{durable.run_name(run_key(plan))}{WORKFLOW_SUFFIX}"
+    base = f"{durable.run_name(run_key(plan))}{WORKFLOW_SUFFIX}-r{LANES_REVISION}"
     return base if attempt == 1 else f"{base}-{attempt}"
 
 
@@ -941,7 +944,7 @@ def advance(where: Where, plan: str, pol: Policy, before: Callable[[], None] | N
         view, _ = lane.read_plan(conn, plan_id)
     if view.state == run_decide.COMPLETED:
         return RunState(outcome=run_decide.OUTCOME_COMPLETED).as_result()
-    with durable.session(where.root, run_key(plan), before=before), _indexed_until_done(plan_id):
+    with durable.session(where.root, run_key(plan), before=before, revision=LANES_REVISION), _indexed_until_done(plan_id):
         attempt = 1
         while True:
             wid = workflow_id(plan, attempt)

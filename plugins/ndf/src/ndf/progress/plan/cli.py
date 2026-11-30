@@ -183,13 +183,16 @@ def _init(conn: sa.Connection, repo: str, inputs: PlanInputs) -> str:
 
 def _cmd_status(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     """計画の状態。生死の材料（`ndf progress wait` など同じ DB を開くサブコマンド）は、ステートマシンを読んでトランザクションを
-    閉じてから読む（耐久ワークフローの `observe` と同じ順）。"""
+    閉じてから読む（耐久ワークフローの `observe` と同じ順）。
+
+    `metrics.formats` は自分の形の番号。見守りプロセスが、導入済みのバージョンのこの値を読む（#4304 の決定 13）。"""
     with store.open_store(where.url, where.root) as st:
         with store.transaction(st) as conn:
             pid = _pid(conn, where.repo, a.plan)
             view, rows = lane.read_view(conn, pid)
         warnings = list(st.warnings)
     out = status_of(pid, view, rows, datetime.now(UTC), run.probes(where.repo, a.plan))
+    out["metrics"]["formats"] = lane.current_formats()
     if warnings:
         out.setdefault("warnings", []).extend(warnings)
     return out

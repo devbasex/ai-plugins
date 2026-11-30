@@ -219,7 +219,7 @@ def test_advance_hands_before_to_the_durable_session(no_git, capsys, tmp_path, m
     seen = []
 
     @contextlib.contextmanager
-    def session(root, key, database_url=None, before=None):
+    def session(root, key, database_url=None, before=None, revision=0):
         seen.append(before)
         raise model.Refused("進めない")
         yield

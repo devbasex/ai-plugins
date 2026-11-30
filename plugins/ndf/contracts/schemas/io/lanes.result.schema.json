@@ -145,6 +145,13 @@
           },
           "description": "リリースの回答 → リクエストの数（status）"
         },
+        "formats": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "打った NDF の形の番号（status）。名前 → 番号。見守りプロセスが導入済みのバージョンの値を読み、計画が記録した値と違うバージョンへは移らない"
+        },
         "outcome": {
           "type": [
             "string",

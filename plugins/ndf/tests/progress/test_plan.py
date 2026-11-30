@@ -148,6 +148,8 @@ def test_cli_has_no_limits_subcommand_and_no_plans_option(no_git, capsys, tmp_pa
     assert plan_cli.main(argv) == causes.exit_code("invalid")
     _, out = _cli(capsys, "status", "p6")
     assert "max_lanes" not in out["metrics"] and "max_plans" not in out["metrics"]
+    # 見守りプロセスが、導入済みのバージョンの形の番号をここから読む（#4304 の決定 13）
+    assert out["metrics"]["formats"] == lane.current_formats()
     assert "plans" not in out["items"][0]
 
 
