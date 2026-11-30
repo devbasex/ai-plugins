@@ -56,18 +56,17 @@ def plugin_files(root: Path) -> list[Path]:
     return sorted({path for path in paths if path.is_file()})
 
 
+def _is_skill_document(document: Path, plugin: Path) -> bool:
+    """`plugin` の `skills/<名前>/` の下の `.md` か。"""
+    skills = plugin / "skills"
+    return document.suffix == ".md" and document.is_relative_to(skills) and document.parent != skills
+
+
 def skill_documents(root: Path) -> list[tuple[Path, Path]]:
     """（配る Skill の文書, そのプラグインのルート）の組。`skills/` の直下の文書は含めない。"""
     files = plugin_files(root)
     plugins = [f.parent.parent for f in files if f.name == "plugin.json" and f.parent.name == ".claude-plugin"]
-    return sorted(
-        (document, plugin)
-        for plugin in plugins
-        for document in files
-        if document.suffix == ".md"
-        and document.is_relative_to(plugin / "skills")
-        and len(document.relative_to(plugin / "skills").parts) > 1
-    )
+    return sorted((document, plugin) for plugin in plugins for document in files if _is_skill_document(document, plugin))
 
 
 def link_targets(text: str) -> list[str]:
