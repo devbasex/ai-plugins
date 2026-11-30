@@ -370,7 +370,8 @@ def replace_blocks(body: str, notes: Sequence[UnitNotes], unmatched: str) -> str
     new = {(n.unit, n.version): n.block for n in notes}
     out, pos = [], 0
     for b in found:
-        out += [_replace_unmatched_line(body[pos : b.start], unmatched), new.get((b.unit, b.version), b.text)]
+        key = (b.unit, b.version)
+        out += [_replace_unmatched_line(body[pos : b.start], unmatched), new[key] if key in new else b.text]
         pos = b.end
     return "".join([*out, _replace_unmatched_line(body[pos:], unmatched)])
 
@@ -383,7 +384,7 @@ def release_body(block: str) -> str:
     if lines and _END_LINE.match(lines[-1]):
         lines = lines[:-1]
     heads = {_sub_heading(s): _heading(s) for s in (CHANGES, MIGRATION)}
-    return "\n".join(heads.get(w.rstrip(), w) for w in lines)
+    return "\n".join(heads[w.rstrip()] if w.rstrip() in heads else w for w in lines)
 
 
 def notes_trailer(unit: str, version: str, sha256: str) -> str:
