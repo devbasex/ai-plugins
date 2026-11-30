@@ -405,6 +405,8 @@ class _Hub:
         self.runs = list(runs)
         self.parents = dict(parents or {})
         self.calls = []
+        self.discarded = []
+        self.left = ""
 
     def ports(self):
         return ra.Ports(
@@ -418,7 +420,12 @@ class _Hub:
             close_pull=self._close,
             branch_head=lambda branch: self.branches.get(branch),
             delete_branch=self._delete,
+            discard_local=self._discard,
         )
+
+    def _discard(self, branch, published):
+        self.discarded.append((branch, tuple(published)))
+        return self.left
 
     def _dispatch(self, inputs):
         self.calls.append(("dispatch", inputs["step"], inputs["level"]))
@@ -473,6 +480,17 @@ def test_4304_cleanup_bump_of_a_merged_pr_or_a_missing_branch_is_settled_without
     hub = _Hub(pulls=pulls, branches=branches)
     assert ra.cleanup_bump(RECORD, hub.ports())[0] is True
     assert hub.calls == []
+
+
+def test_4304_cleanup_bump_discards_the_local_work_the_remote_holds_and_tells_what_it_kept():
+    hub = _Hub(pulls={900: {"state": "closed", "head": "c2"}}, branches={"release/v1.0.1": "c2"})
+    hub.left = "残した: 作業場所"
+    done, reason = ra.cleanup_bump(RECORD, hub.ports())
+    assert (done, hub.discarded) == (False, [("release/v1.0.1", ("c1", "c2"))])
+    assert "残した: 作業場所" in reason
+    merged = _Hub(pulls={900: {"state": "merged", "head": "c1"}})
+    assert ra.cleanup_bump(RECORD, merged.ports())[0] is True
+    assert merged.discarded == [("release/v1.0.1", ("c1", "c1"))]
 
 
 @pytest.fixture
@@ -701,7 +719,10 @@ def test_4304_a_branch_with_stacked_commits_is_not_deleted_and_opens_release_stu
     assert ra.phase(_read(opened, pid))["phase"] == "stuck"
     del hub.branches["release/v1.0.1"]
     _close(opened, pid, got["request"])
+    hub.discarded.clear()
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "start"
+    # リモートが片付いた後に始めるときも、手元に残った書き足しの作業場所とブランチを記録の HEAD までで片付ける
+    assert hub.discarded == [("release/v1.0.1", ("c1",))]
 
 
 def test_4304_assembly_with_another_batch_or_outside_its_phase_is_stale(opened, where):
@@ -802,6 +823,9 @@ def test_4304_the_assembly_plan_puts_the_guide_steps_before_the_material_and_pas
     assert all("on_answer" not in s for s in plan["steps"])
     assert plan[worker_kinds.PLAN_KEY]["values"]["guides"] == ["docs/release-guide.md"]
     assert plan["steps"][1]["run"][-1] == "release-guide" and plan["steps"][4]["run"][-1] == "release-material"
+    # 作業場所は組み立ての時点の HEAD から作り、書き足しの後の HEAD は PR でなく作業場所から読む
+    assert plan["steps"][0]["run"][-1] == "c0"
+    assert "approval-state" not in plan["steps"][2]["run"] and "rev-parse HEAD" in plan["steps"][2]["run"][2]
 
 
 def test_4304_without_a_guide_the_assembly_plan_has_no_guide_steps_and_no_guide_worker(tmp_path):
@@ -809,6 +833,38 @@ def test_4304_without_a_guide_the_assembly_plan_has_no_guide_steps_and_no_guide_
     plan = release_ports.assembly_plan(launch, [], tmp_path, "origin")
     assert [s["id"] for s in plan["steps"]] == ["material", "gate", "reading", "present"]
     assert "release-guide" not in json.dumps(plan, ensure_ascii=False)
+
+
+def test_4304_reading_and_present_take_the_material_the_gate_wrote(tmp_path):
+    launch = {"generation": 1, "batch": ["request-1"], "level": None, **VALUES}
+    steps = {s["id"]: s["run"] for s in release_ports.assembly_plan(launch, [], tmp_path, "origin")["steps"]}
+
+    def given(step, flag):
+        return steps[step][steps[step].index(flag) + 1]
+
+    final = given("gate", "--state-dir") + "/material.md"
+    assert final == "{state_dir}/gate/material.md"
+    assert given("reading", "--material") == given("present", "--material") == final
+
+
+def test_4304_a_dead_assembly_plan_is_launched_again_up_to_the_limit_then_fails(monkeypatch, tmp_path):
+    spawned = []
+
+    class _Proc:
+        pid = 4242
+
+    monkeypatch.setattr(release_ports.subprocess, "Popen", lambda argv, **kwargs: spawned.append(argv) or _Proc())
+    monkeypatch.setattr(release_ports, "_alive", lambda pid: False)
+    real = object.__new__(release_ports._Real)
+    real.root, real.base = tmp_path, tmp_path
+    where = real.generation_dir(1)
+    where.mkdir()
+    real._spawn(where, VALUES, 1)
+    assert real.plan_result(1) == {"status": None, "values": VALUES}
+    assert real.plan_result(1) == {"status": None, "values": VALUES}
+    got = real.plan_result(1)
+    assert (got["status"], got["step"], got["values"]) == ("failed", "plan", VALUES)
+    assert len(spawned) == 3 and len({tuple(argv) for argv in spawned}) == 1
 
 
 def _release_settings(root, steps):

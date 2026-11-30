@@ -31,6 +31,7 @@
     "gate": {"summary": "承認ゲートの資料を作って人の回答を待つ起動の引数の並び（承認ゲートの結果 JSON を返す）。既定は工程の外でテンプレートを使うときの値で、ndf progress の工程から呼ぶプランでは承認を工程の承認ゲートが決めるため、待たずに通す起動を入れる", "list": true, "default": ["ndf", "ci", "ask", "--branch", "{{branch}}", "--presented-out", "{state_dir}/presented-merge-gate.json"]},
     "production_gate": {"summary": "ndf ci merge --production-gate。マージ先が自動反映の本番チャネルで承認の証跡が無いときの終え方（stop は承認待ちで止まる、defer はマージせずに ok で先へ進む、stale は approval_stale で止まる）。既定は単発のプランの stop。ndf progress の工程から組むプランでは、Pull Request・ドキュメントレビュー・確定仕様化は defer、設計 PR のマージ（design-merge・design-merge-approved）とデプロイは stale にする（#4409）", "default": "stop"},
     "pr": {"summary": "デプロイの工程の入力の PR の番号（スプリントの PR）。テンプレート release の最初のステップがマージする"},
+    "assembled_head": {"summary": "まとめたリリースの組み立ての時点の版上げの PR の HEAD。耐久ワークフローが版上げの PR を見つけたときの値を入れる"},
     "approved_head": {"summary": "承認ゲートで承認した PR の HEAD。ndf progress が同じ工程の承認ゲートの回答の事象から入れる（設計 PR のマージは承認の記録の値。旧版の回答や記録の無い回答なら空で、マージは止まる）"},
     "approved_repo": {"summary": "承認した PR の <所有者>/<リポジトリ>。approved_head と同じ所から入れる"},
     "approved_pr": {"summary": "承認した PR の番号。approved_head と同じ所から入れる"},

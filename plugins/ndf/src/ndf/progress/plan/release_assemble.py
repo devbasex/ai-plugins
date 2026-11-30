@@ -226,6 +226,8 @@ class Ports(NamedTuple):
     - `close_pull(number)`: PR を閉じる
     - `branch_head(branch)`: リモートのブランチの先頭のコミット。ブランチが無ければ None
     - `delete_branch(branch, commit)`: 先頭が `commit` のときだけリモートのブランチを削除する。断られたら偽
+    - `discard_local(branch, published)`: 書き足しの作業場所とローカルのブランチのうち、先頭が `published` に含まれ、未コミットの
+      変更が無いものを消す。残したものがあればその理由、無ければ空の文字列
     """
 
     dispatch: Callable[[Mapping[str, Any]], str]
@@ -238,29 +240,45 @@ class Ports(NamedTuple):
     close_pull: Callable[[int], None]
     branch_head: Callable[[str], Optional[str]]
     delete_branch: Callable[[str, str], bool]
+    discard_local: Callable[[str, Sequence[str]], str]
+
+
+def _discard_local(record: Mapping[str, Any], ports: Ports, *remote_heads: Optional[str]) -> str:
+    """書き足しの作業場所とローカルのブランチを、記録の HEAD かリモートの先頭 `remote_heads` に含まれる分だけ消す。残した理由を返す。"""
+    branch = record.get("branch")
+    published = [str(c) for c in (record.get("recorded_head"), *remote_heads) if c]
+    return ports.discard_local(str(branch), published) if branch and published else ""
 
 
 def cleanup_bump(record: Mapping[str, Any], ports: Ports) -> tuple[bool, str]:
-    """前の版上げの PR を閉じ、計画が作ったリリースブランチを削除する。（片付いたか, 理由）。
+    """前の版上げの PR を閉じ、計画が作ったリリースブランチと、書き足しの作業場所・ローカルのブランチを削除する。（片付いたか, 理由）。
 
-    `record` は直前の `release_ready`・`release_stuck` の中身（`pr`・`branch`・`recorded_head`）。PR がマージ済みなら何も
-    しない。ブランチは先頭が記録の HEAD のときだけ、期待するコミットを条件にして削除する。先頭が違えば削除せずに偽を返す。
+    `record` は直前の `release_ready`・`release_stuck` の中身（`pr`・`branch`・`recorded_head`）。PR がマージ済みならリモートの
+    ブランチは消さない。リモートのブランチは先頭が記録の HEAD のときだけ、期待するコミットを条件にして削除する。先頭が違えば削除せずに
+    偽を返す。手元は失うものの無いものだけを消し、残しても片付いたかは変えない（理由に添える）。
     """
     number, branch, recorded = record.get("pr"), record.get("branch"), record.get("recorded_head")
     if number is not None:
         got = ports.pull(int(number))
         if got is not None and got["state"] == PR_MERGED:
-            return True, f"版上げの PR #{number} はマージ済みで、ブランチを削除しない"
+            left = _discard_local(record, ports, got["head"])
+            return True, " ".join(filter(None, [f"版上げの PR #{number} はマージ済みで、ブランチを削除しない", left]))
         if got is not None and got["state"] == PR_OPEN:
             ports.close_pull(int(number))
     if not branch:
         return True, "削除するブランチの記録が無い"
     now = ports.branch_head(str(branch))
+    left = _discard_local(record, ports, now)
+    done, reason = _delete_remote(str(branch), now, recorded, ports)
+    return done, " ".join(filter(None, [reason, left]))
+
+
+def _delete_remote(branch: str, now: Optional[str], recorded: Any, ports: Ports) -> tuple[bool, str]:
     if now is None:
         return True, f"ブランチ {branch} は既に無い"
     if now != recorded:
         return False, f"ブランチ {branch} の先頭 {now} が、計画の記録した HEAD {recorded} と違う（ほかのコミットが積まれた）"
-    if not ports.delete_branch(str(branch), str(recorded)):
+    if not ports.delete_branch(branch, str(recorded)):
         return False, f"ブランチ {branch} の削除が断られた（記録した HEAD {recorded} の後に push された）"
     return True, f"ブランチ {branch} を削除した"
 
@@ -304,7 +322,7 @@ def _step_output(steps: Mapping[str, Any], step: str, key: str) -> Any:
 def _head_of(values: Mapping[str, Any], steps: Mapping[str, Any], ports: Ports) -> Optional[str]:
     """プランの結果から、計画が記録する HEAD（`recorded_head`）。組み立ての時点の HEAD が無ければ None。
 
-    書き足しの後の HEAD（ステップ `guide-head` の `head`）とその親で 1 回だけ進める。親が組み立ての時点の HEAD でなければ進めない。
+    書き足しの後の作業場所の HEAD（ステップ `guide-head` の `head`。PR の今の HEAD ではない）とその親で 1 回だけ進める。親が組み立ての時点の HEAD でなければ進めない。
     """
     base = values.get("assembled_head")
     if base is None:
@@ -551,6 +569,9 @@ def advance_assembly(spec: Mapping[str, Any], batch: Sequence[str], ports: Ports
             step = next_assembly({"unsettled": _bump_left(record, ports), "started": False})
             if step == CLEANUP and record is not None:
                 return _cleanup_step(spec, record, wanted, ports)
+            if record is not None:
+                # リモートが片付いた後に残った手元（片付けのステップの失敗・人がブランチを消した場合）を消す
+                _discard_local(record, ports)
             return _start(spec, wanted, ports)
         started = view.assemblies[-1]
         seen = _assembling_seen(started, ports)

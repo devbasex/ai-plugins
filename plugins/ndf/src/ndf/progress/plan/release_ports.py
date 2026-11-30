@@ -27,7 +27,7 @@ from urllib.parse import quote
 
 from ndf import contracts
 from ndf.adapters import git, github
-from ndf.contracts import facts, worker_kinds
+from ndf.contracts import facts, limits, worker_kinds
 from ndf.core import branch_strategy, durable, route
 from ndf.core.plan import assemble_decide, records, runner
 from ndf.core.plan.files import read_json
@@ -39,6 +39,8 @@ from ndf.progress.plan import release_assemble as ra
 PLAN_FILE, LAUNCH_FILE, LOG_FILE = "plan.json", "launch.json", "run.log"
 # 世代の保存先の名前の頭（`release-<世代>`）
 GENERATION_PREFIX = "release-"
+# 組み立てのプランを起動する回数の上限（`attempts`。最初の 1 回を含む）を持つ上限の名前
+LAUNCH_LIMITS = "parallel-run.release-plan"
 # 外のコマンドを待つ秒の上限（GitHub の 1 回の呼び出し）と、一覧を読む件数の上限（gh の既定は 20〜30 件で、開いた PR を取りこぼす）
 TIMEOUT, LIST_LIMIT = 120, 100
 # 手引きを持つ手順を探す段階（本番の組み立てで流す手順）と、手引きの入力の名前（作業 `release-guide` の inputs）
@@ -90,6 +92,7 @@ def assembly_plan(launch: Mapping[str, Any], guides: Sequence[str], repo: Path, 
     if not guides:
         t = replace(t, plan=route.without_steps(route.expanded(t), ra.GUIDE_STEPS))
     given: dict[str, route.Value] = {"repo": str(repo), "remote": remote, "branch": str(launch["branch"]), "pr": str(launch["pr"])}
+    given["assembled_head"] = str(launch["assembled_head"])
     values = route.derived_locally(t, given, repo)
     plan = route.render(t, values)
     held: dict[str, route.Value] = {GUIDES: list(guides)} if guides else {}
@@ -202,7 +205,12 @@ class _Real:
         plan = assembly_plan(launch, guides_of(self.root), self.root, self.remote)
         (where / PLAN_FILE).write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         values = {k: launch[k] for k in ("pr", "branch", "assembled_head")}
-        (where / LAUNCH_FILE).write_text(json.dumps(values, ensure_ascii=False) + "\n", encoding="utf-8")
+        self._spawn(where, values, 1)
+
+    def _spawn(self, where: Path, values: Mapping[str, Any], attempt: int) -> None:
+        """`attempt` 回目の `ndf plan next` を切り離して打つ。打つ前に回数を書き、起動できなくても 1 回に数える。"""
+        held = {**values, "attempt": attempt}
+        (where / LAUNCH_FILE).write_text(json.dumps(held, ensure_ascii=False) + "\n", encoding="utf-8")
         with (where / LOG_FILE).open("ab") as log:
             proc = subprocess.Popen(
                 [str(lane_launch.entry()), "plan", "next", str(where / PLAN_FILE)],
@@ -213,7 +221,17 @@ class _Real:
                 cwd=str(self.root),
                 env=dict(os.environ),
             )
-        (where / LAUNCH_FILE).write_text(json.dumps({**values, "pid": proc.pid}, ensure_ascii=False) + "\n", encoding="utf-8")
+        (where / LAUNCH_FILE).write_text(json.dumps({**held, "pid": proc.pid}, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    def _resume(self, where: Path, values: Mapping[str, Any], attempt: int) -> bool:
+        """上限の回数まで同じプランを打ち直す（耐久の記録の止まった所から続く）。上限に達していれば打たずに偽を返す。"""
+        if attempt >= int(limits.value(LAUNCH_LIMITS, "attempts")):
+            return False
+        try:
+            self._spawn(where, values, attempt + 1)
+        except OSError as exc:
+            raise ra.PortError(f"組み立てのプランを打ち直せない: {exc}") from None
+        return True
 
     def plan_result(self, generation: int) -> Optional[dict[str, Any]]:
         where = self.generation_dir(generation)
@@ -221,13 +239,15 @@ class _Real:
         if not launched.is_file():
             return None
         values = json.loads(launched.read_text(encoding="utf-8"))
-        pid = values.pop("pid", None)
+        pid, attempt = values.pop("pid", None), values.pop("attempt", 1)
         state_dir = Path(assemble_decide.state_dir_for(str(where / PLAN_FILE), None, str(self.root)))
         record = read_json(state_dir / runner.RUN_FILE)
         done = runner.stored_result(state_dir, durable.run_name(record["key"])) if record is not None else None
         if done is None:
             if pid is not None and not _alive(int(pid)):
-                # 結果を書く前にプロセスが終わった（起動直後の失敗・再起動など）。待ち続けず止まりにする
+                # 結果を書く前にプロセスが終わった（再起動・バージョンの入れ替えでの停止など）。打ち直しの回数が尽きていれば止まりにする
+                if self._resume(where, values, int(attempt)):
+                    return {"status": None, "values": values}
                 return {
                     "status": "failed",
                     "step": "plan",
@@ -264,6 +284,34 @@ class _Real:
             raise ra.PortError(f"ブランチ {branch} の先頭を読めない: {exc}") from None
         return str(body["object"]["sha"])
 
+    def discard_local(self, branch: str, published: Sequence[str]) -> str:
+        """書き足しの作業場所（`.worktrees/<branch>`）とローカルのブランチのうち、失うものの無いものを消す。残した理由を返す。
+
+        失うものが無いとは、先頭が `published`（リモートにあったコミット）に含まれ、作業場所に未コミットの変更が無いことである。
+        """
+        where = self.root / route.WORKTREES / branch
+        left = []
+        if (where / ".git").exists():
+            # 未コミットと未追跡の変更がある作業場所は、`--force` の無い削除を git が断る
+            if not (
+                self._published(where, "HEAD", published)
+                and _run(["git", "worktree", "remove", "--", str(where)], self.root).returncode == 0
+            ):
+                left.append(f"作業場所 {where}")
+        ref = f"refs/heads/{branch}"
+        try:
+            held = git.Git(self.root).commit_or_none(ref)
+        except git.GitError as exc:
+            raise ra.PortError(f"ローカルのブランチ {branch} を読めない: {exc}") from None
+        if held is not None:
+            # `branch -D` は、どこかの作業場所がチェックアウトしているブランチを断る
+            if not (self._published(self.root, ref, published) and _run(["git", "branch", "-D", "--", branch], self.root).returncode == 0):
+                left.append(f"ローカルのブランチ {branch}")
+        return f"未 push か未コミットがあり得るので残した: {'・'.join(left)}" if left else ""
+
+    def _published(self, cwd: Path, ref: str, published: Sequence[str]) -> bool:
+        return any(_run(["git", "merge-base", "--is-ancestor", ref, c], cwd).returncode == 0 for c in published)
+
     def delete_branch(self, branch: str, commit: str) -> bool:
         ref = f"refs/heads/{branch}"
         done = _run(["git", "push", f"--force-with-lease={ref}:{commit}", "--", self.remote, f":{ref}"], self.root)
@@ -285,4 +333,5 @@ def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
         close_pull=real.close_pull,
         branch_head=real.branch_head,
         delete_branch=real.delete_branch,
+        discard_local=real.discard_local,
     )
