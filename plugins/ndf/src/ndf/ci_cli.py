@@ -798,10 +798,12 @@ def _approval_of(
     # 照らし合わせと証跡の判定は同じ 1 回の一覧を使う（提示に結び付いたマージと CD の扱う PR では、承認が要らない判定でも読む）
     seen = hub.comments(pull.number) if cd is not None or (bound is not None and pair.base.oid == args.approved_config) else None
     stale = _bound_check(args, hub, pull, target, pair, seen)
-    old = trail.cd_mvv_stale(hub, pull, cd, seen) if stale is None and cd is not None and seen is not None else None
-    stale = _stale(target, f"#{pull.number} の{old.detail}") if old is not None else stale
     if stale is not None:
         return None, bound, stale
+    if cd is not None and seen is not None:
+        old = trail.cd_mvv_stale(hub, pull, cd, seen)
+        if old is not None:
+            return None, bound, _stale(target, f"#{pull.number} の{old.detail}")
     approved_by, unapproved = _approved_by(args, hub, pull, target, verdict, seen)
     return approved_by, bound, unapproved
 
