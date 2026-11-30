@@ -220,18 +220,6 @@ def read_peer(source: PeerSource, deadline: float) -> PlanSide:
         return store.run_within(st, body, deadline)
 
 
-def other_views(own_id: str, places: Iterable[tuple[str, str]], deadline: float) -> tuple[list[PlanSide], dict[str, PlanPlace]]:
-    """ほかの計画の畳み込みと、読めなかった計画の ID → 所在。"""
-    sides: list[PlanSide] = []
-    unreadable: dict[str, PlanPlace] = {}
-    for source in peer_sources(own_id, places):
-        try:
-            sides.append(read_peer(source, deadline))
-        except _UNREADABLE:
-            unreadable[source.place.plan_id] = source.place
-    return sides, unreadable
-
-
 def _index_dir() -> Path:
     return identity.load().state_dir / INDEX_PATH
 
