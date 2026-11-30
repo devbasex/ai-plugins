@@ -119,19 +119,22 @@ def pr_items(number: int, merge_sha: str = "") -> list[dict]:
     return [{"kind": "pr", "number": number, **({"merge_sha": merge_sha} if merge_sha else {})}]
 
 
+def _stopped(w: Waiting, kind: str, detail: str, dequeue: Optional[str], next_command: Optional[dict[str, Any]] = None) -> dict:
+    """待ちの PR で止まる結果。`dequeue` があれば `outputs.dequeue` に、`next_command` があれば `next` に載せる。"""
+    extra: dict[str, Any] = {"outputs": {"dequeue": dequeue}} if dequeue is not None else {}
+    if next_command is not None:
+        extra["next"] = next_command
+    return result.stopped(TOOL, kind, detail, instance=w.pull.head_sha, items=pr_items(w.pull.number), **extra)
+
+
 def _pending(w: Waiting, detail: str, dequeue: Optional[str] = None, again: bool = False) -> dict:
     """キューの待ちで止まる結果（`ci_pending`）。`again` なら `--requeue` を足した同じコマンドを `next` に返す。"""
-    extra: dict[str, Any] = {"outputs": {"dequeue": dequeue}} if dequeue is not None else {}
-    if again and w.argv:
-        extra["next"] = result.command(*w.argv, *(() if "--requeue" in w.argv else ("--requeue",)))
-    number = w.pull.number
-    return result.stopped(TOOL, github_merge.MERGE_QUEUE_PENDING, detail, instance=w.pull.head_sha, items=pr_items(number), **extra)
+    following = result.command(*w.argv, *(() if "--requeue" in w.argv else ("--requeue",))) if again and w.argv else None
+    return _stopped(w, github_merge.MERGE_QUEUE_PENDING, detail, dequeue, following)
 
 
 def stale(w: Waiting, detail: str, dequeue: Optional[str]) -> dict:
-    extra: dict[str, Any] = {"outputs": {"dequeue": dequeue}} if dequeue is not None else {}
-    number = w.pull.number
-    return result.stopped(TOOL, merge_approval.STALE_KIND, detail, instance=w.pull.head_sha, items=pr_items(number), **extra)
+    return _stopped(w, merge_approval.STALE_KIND, detail, dequeue)
 
 
 def _valid_now(
