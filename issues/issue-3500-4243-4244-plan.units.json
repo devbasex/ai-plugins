@@ -171,31 +171,22 @@
     },
     {
       "id": "T8",
-      "title": "設定の読みをキー単位（main_keys）にする",
+      "title": "設定を読む位置を一覧の宣言（main_keys）から得る",
       "issue": 4244,
       "files": [
         "plugins/ndf/src/ndf/domains/worktree/ndf_settings.py",
-        "plugins/ndf/src/ndf/domains/release/cli.py",
         "plugins/ndf/src/ndf/domains/release/ndf_settings.py",
-        "plugins/ndf/src/ndf/domains/worktree/cleanup.py",
-        "plugins/ndf/src/ndf/domains/worktree/cli.py",
-        "plugins/ndf/src/ndf/domains/worktree/create.py",
-        "plugins/ndf/src/ndf/domains/worktree/deps.py",
-        "plugins/ndf/src/ndf/domains/worktree/localenv.py",
-        "plugins/ndf/src/ndf/domains/worktree/merged.py",
-        "plugins/ndf/src/ndf/domains/worktree/setup.py",
-        "plugins/ndf/src/ndf/domains/worktree/testenv.py",
+        "plugins/ndf/src/ndf/domains/release/cli.py",
         "plugins/ndf/tests/domains/worktree/test_worktree_envs.py",
-        "plugins/ndf/tests/domains/release/test_release_common_dir_cache.py",
-        "plugins/ndf/contracts/schemas/ndf-settings/worktree.schema.json",
-        "plugins/ndf/src/ndf/domains/worktree/testenv_sweep.py",
-        "plugins/ndf/src/ndf/domains/worktree/cli_env.py"
+        "plugins/ndf/tests/domains/release/test_release_common_dir_cache.py"
       ],
-      "lines": 250,
+      "lines": 80,
       "criteria": [
         "4244:9"
       ],
-      "after": []
+      "after": [
+        "T3"
+      ]
     },
     {
       "id": "T9",
@@ -221,7 +212,9 @@
         "4243:8",
         "4244:10"
       ],
-      "after": []
+      "after": [
+        "T6"
+      ]
     },
     {
       "id": "T10",
@@ -378,8 +371,7 @@
         "plugins/ndf/skills/development-workflow/references/loop.md",
         "plugins/ndf/skills/development-workflow/references/project-analysis.md",
         "plugins/ndf/skills/merged/SKILL.md",
-        "plugins/ndf/skills/release/references/release-steps.md",
-        "plugins/ndf/skills/worktree/references/ndf-settings.md"
+        "plugins/ndf/skills/release/references/release-steps.md"
       ],
       "lines": 150,
       "criteria": [
@@ -491,8 +483,8 @@
       ],
       "after": [
         {
-          "unit": "表の呼び出し元の置き換え",
-          "reason": "同じファイル（worktree/merged.py）を触り、places の表の列 main_keys を読む"
+          "unit": "places",
+          "reason": "設定を読む位置を places.settings_path から得る"
         }
       ]
     },
@@ -503,8 +495,8 @@
       ],
       "after": [
         {
-          "unit": "設定の読み",
-          "reason": "同じファイル（worktree の create・testenv・setup・cli）を触る"
+          "unit": "メインディレクトリの統一",
+          "reason": "同じファイル（worktree の cli.py・repo.py）を触る"
         }
       ]
     },
@@ -527,6 +519,10 @@
         {
           "unit": "places のコマンド",
           "reason": "同じテストのファイル（tests/core/test_places.py）を触る"
+        },
+        {
+          "unit": "メインディレクトリの統一",
+          "reason": "同じファイル（progress/command.py）を触る"
         }
       ]
     },
@@ -588,6 +584,10 @@
         {
           "unit": "無視の用意",
           "reason": "無視の用意の置き換えが済まないと検査が落ちる"
+        },
+        {
+          "unit": "表の呼び出し元の置き換え",
+          "reason": "表の呼び出し元の置き換えが済まないと検査が落ちる"
         }
       ]
     }

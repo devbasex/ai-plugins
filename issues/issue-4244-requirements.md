@@ -25,7 +25,7 @@
 
 これまで、`ndf worktree create` は、根の `.gitignore` に `.worktrees/` の登録が無いと作らずに止まった（`plugins/ndf/src/ndf/domains/worktree/create.py:68`）。cross-refactoring の作業ファイル（`.cross_refactoring/`）と worktree のテスト環境の証跡（`.ndf-evidence/`）は、NDF が git の共通ディレクトリの `info/exclude` に登録して無視させていた（`domains/crossrefactor/workspace.py:150`・`domains/worktree/testenv.py:316`）。
 
-これまで、設定ファイルの `.ndf/worktree.json` と `.ndf/release.json` は、ファイル全体をメインディレクトリから読んでいた。linked worktree のブランチで値を変えても、マージしてメインディレクトリを最新にするまで効かなかった。
+これまで、設定ファイルの `.ndf/worktree.json` は、ファイル全体をメインディレクトリから読んでいた。linked worktree のブランチで値を変えても、マージしてメインディレクトリを最新にするまで効かなかった。一方で、工程が書くファイルの一覧（`plugins/ndf/contracts/domains/ndf-files.json`）は、このファイルの保存先を今の worktree としていて、コードと食い違っていた。`.ndf/release.json` は、コマンドを打った作業場所から読んでいて、一覧と合っていた（2026-11-30 に、`plugins/ndf/src/ndf/domains/worktree/ndf_settings.py` の `load` と `plugins/ndf/src/ndf/domains/release/assemble.py` の `decl_mod.load(root)` で確かめた。この要求の前の版は、`release.json` もメインディレクトリから読んでいたと書いていた）。
 
 ## 何を足すか・変えるか
 
@@ -35,7 +35,7 @@
 | 工程の作業ファイルの書き方 | AI は直接書けず、コマンド経由で書いた | 保存先が `.git/` の外になり、AI が直接書ける |
 | cross-review と cross-refactoring の作業場所 | メインディレクトリの `.worktrees/.ndf/`。保存先の表に行が無かった | メインディレクトリの `.ndf/` の下の追跡しないディレクトリ。保存先の表に行がある |
 | conductor と supervisor の作業メモ | テストの出力と同じ `.ndf/tmp/` を慣習で使っていた | メインディレクトリに 1 つの、作業メモだけの保存先を持つ。テストの出力は worktree ごとの `.ndf/tmp/` に残す |
-| `.ndf/worktree.json`・`.ndf/release.json` | ファイル全体をメインディレクトリから読んだ | PR で差し替えられては困るキーだけメインディレクトリから読み、ほかのキーは今の worktree のファイルから読む |
+| `.ndf/worktree.json` を読む位置の宣言 | コードはファイル全体をメインディレクトリから読み、一覧は今の worktree のファイルとしていた | 読む位置は変えない。一覧の列 `main_keys`（メインディレクトリから読むキーの宣言）に全キーを書き、コードは読む位置を宣言から得る |
 | `ndf worktree create` | 根の `.gitignore` に登録が無いと止まった | 登録が無くても作る。NDF は根の `.gitignore` を書かない |
 | `.cross_refactoring/` と `.ndf-evidence/` の無視 | `info/exclude` に登録した。追跡済みのファイルには効かなかった | 作るときに中へ `*` だけの `.gitignore` を置く。`info/exclude` には書かない |
 | cross-refactoring の作業ファイル（事例 1） | 一度入ると追跡され続けた | 担当の起動の前に作り直し、追跡されていれば追跡から外す |
@@ -45,7 +45,7 @@
 - この変更の後、前のバージョンが `.git/ndf/` の下に書いた記録は、メインディレクトリの `.ndf/` の下へ移る。動いているスプリントは移した後も続きから進む（受け入れ条件 4）
 - この変更の後、NDF の記録は作業ディレクトリの中の無視されたフォルダにあるので、利用者が `git clean -fdx` を打つと消える。これまでは `.git/` の下にあり、消えなかった
 - ロックの保存先が変わるため、新しいバージョンへの入れ替えは、そのリポジトリで動いている NDF のセッションをすべて止めてから行う（前提 3）
-- この変更の後、linked worktree のブランチで `.ndf/worktree.json` の一部のキーを変えると、その worktree ではマージの前から効く
+- この変更では、`.ndf/worktree.json` と `.ndf/release.json` を読む位置は変わらない。linked worktree のブランチで `.ndf/worktree.json` を変えても、これまでどおり、マージしてメインディレクトリを最新にするまで効かない
 - この変更では、利用者が根の `.gitignore` と `info/exclude` に書いた既存の行は消さない
 
 ## なぜ困るか
@@ -69,7 +69,7 @@
 - `.git/ndf/` の下と `.git/` の直下に NDF が置いているもの（ステートマシンの DB・耐久の記録・工程の作業ファイル・開発ループの記録・ロック・worktree レジストリ・退避した worktree）を、メインディレクトリの `.ndf/` の下の追跡しないディレクトリへ移すこと。前のバージョンの記録の移し替えを含む
 - cross-review と cross-refactoring の作業場所を、メインディレクトリの `.ndf/` の下へ移すこと
 - conductor と supervisor の作業メモの保存先を、テストの出力と分けて決めること
-- `.ndf/worktree.json`・`.ndf/release.json` のうち、メインディレクトリから読むキーをキー単位で決めること
+- `.ndf/worktree.json` をメインディレクトリから読むことを、工程が書くファイルの一覧の列 `main_keys` に宣言し、コードが読む位置を宣言から得るようにすること
 - `ndf worktree create` が根の `.gitignore` の登録を求めるのをやめること
 - NDF が `info/exclude` へ書くのをやめること（`.cross_refactoring/` と `.ndf-evidence/`）
 - 事例 1: 担当の起動の前に、担当が動くディレクトリの `.cross_refactoring/` を作り直すこと（前の作業ファイルを消し、追跡されていれば追跡からも外す）
@@ -82,6 +82,7 @@
 - 外部サービスへ示す開発ループの記録と計画の進みのファイルのパスのコントラクト（ https://github.com/devbasex/ai-plugins/issues/4237 で扱う）
 - 担当が `git add -f` で入れた作業ファイルを、その起動のコミットから除くこと（コミットの作り直しはしない）
 - 根の `.gitignore` を NDF が書くこと、利用者が書いた既存の行を消すこと
+- `.ndf/worktree.json` の依存の用意（`deps`）とテスト環境（`testenv`）を、ブランチの worktree に書いた値から読むこと（ https://github.com/devbasex/ai-plugins/issues/4932 で扱う）。レビューされていないブランチが書いたコマンドが利用者のマシンで動くようになる変更で、人の承認が要る。保存先と無視の仕方（この課題の主題）の外にある
 
 ## 前提
 
@@ -101,7 +102,7 @@
       未確認: これまでの排他の振る舞いは確かめていない。これまでのテスト（`plugins/ndf/tests/domains/worktree/test_worktree_git.py:271`）はロックのファイルのパスだけを確かめていて、排他を確かめるテストは見つからなかった（2026-11-29、main 8d79fbe96 で `git grep -n -E 'mainlock|main_lock' -- plugins/ndf/tests`）
 - [ ] 7. cross-review と cross-refactoring の作業場所は、メインディレクトリの `.ndf/` の下に作られ、保存先の表に行がある。環境変数 `NDF_WORKTREE_BASE` に値があるときは、これまでと同じくその値の位置に作られる
 - [ ] 8. conductor と supervisor の作業メモの保存先が保存先の表に 1 行あり、linked worktree から求めてもメインディレクトリの下のパスになる。テストの出力の保存先（`.ndf/tmp`）は、linked worktree から求めるとその worktree の下のパスになる
-- [ ] 9. linked worktree で `.ndf/worktree.json` の依存の用意のキー（`deps`）を変えると、その worktree で打った NDF のコマンドは変えた値を使う。同じ worktree で、メインディレクトリから読むキー（`guard`・`remote` と、`.ndf/release.json` のすべてのキー）を変えても、メインディレクトリの値が使われる
+- [ ] 9. `.ndf/worktree.json` は、どの worktree で NDF のコマンドを打っても、メインディレクトリの値が使われる。linked worktree でどのキー（`deps`・`guard`・`remote` など）を変えても、その worktree で打ったコマンドはメインディレクトリの値を使う。工程が書くファイルの一覧（`ndf-files.json`）の行 `worktree` の列 `main_keys` に、その行のキーがすべて挙がっている。`.ndf/release.json` は、これまでどおりコマンドを打った作業場所の値が使われる
 - [ ] 10. 根の `.gitignore` に `.worktrees/` が無いリポジトリで、`ndf worktree create` が worktree を作って終了コード 0 で終わる。終わった後、根の `.gitignore` は変わっていない（上位の課題の受け入れ条件 3 に当たる）
 - [ ] 11. 事例 1（追跡されていないとき）: `.cross_refactoring/` に前の起動の作業ファイルが追跡されずに残っている作業場所で、担当を起動する直前に、`.cross_refactoring/` には `*` だけの `.gitignore` だけがあり、`git ls-files .cross_refactoring` が空である（上位の課題の受け入れ条件 5 に当たる）
 - [ ] 12. 事例 1（追跡されているとき）: `.cross_refactoring/` のファイルが追跡されている作業場所で、担当を起動する直前に、`git ls-files .cross_refactoring` が空で、`.cross_refactoring/` には `*` だけの `.gitignore` だけがある。担当の次のコミットの後も `git ls-files .cross_refactoring` が空である（上位の課題の受け入れ条件 5 に当たる）
@@ -123,7 +124,7 @@
 
 | 対象 | 影響 |
 | --- | --- |
-| 公開インタフェース | 変わる（互換あり）。`ndf worktree create` は `.worktrees/` の登録が無くても止まらない。状態の保存先が `.git/ndf/` の下からメインディレクトリの `.ndf/` の下へ変わり、前のバージョンの記録は移して読む。保存先を差し替える環境変数（`NDF_PROGRESS_DB`・`NDF_WORKTREE_BASE`）の意味は変わらない。`.ndf/worktree.json` の一部のキーは、今の worktree のファイルから読むようになる |
+| 公開インタフェース | 変わる（互換あり）。`ndf worktree create` は `.worktrees/` の登録が無くても止まらない。状態の保存先が `.git/ndf/` の下からメインディレクトリの `.ndf/` の下へ変わり、前のバージョンの記録は移して読む。保存先を差し替える環境変数（`NDF_PROGRESS_DB`・`NDF_WORKTREE_BASE`）の意味は変わらない。設定のファイル（`.ndf/worktree.json`・`.ndf/release.json`）を読む位置は変わらない |
 | データ | 状態ファイルの形は変わらない。保存先が変わり、前のバージョンの記録を移す（受け入れ条件 4・5） |
 | 既存の振る舞い | 担当の起動の前に、前の起動の進捗のファイルが消える。作業ファイルが追跡されていたときは、次のコミットに削除が入る。NDF の記録は `git clean -fdx` で消えるようになる。conductor と supervisor の作業メモの保存先が変わる |
 
@@ -151,7 +152,7 @@
 | S1 | ロックを `.git/ndf/locks/` へ、cross-review・cross-refactoring の作業場所を `.git/ndf/work/` へ移す | 2026-11-23 に承認された設計（ https://github.com/devbasex/ai-plugins/pull/4197 ）の、保存先ごとの決まりの表 | 採らない。2026-11-27 の利用者の決定（`.git/ndf/` の廃止）で、移す先はメインディレクトリの `.ndf/` の下になった（受け入れ条件 1・2・7） |
 | S2 | 最初のタスクとして、相手役が `.git/ndf/work/` の worktree に書けるかを確かめる。書けなければ作業場所を今の場所に残す | 同じ設計の「未確認のまま残ること」の 1 | 移す先が変わったので、確かめる対象を新しい作業場所にして受け入れ条件 17 に採る。「今の場所に残す」は採らず、書けなければ設計へ戻す |
 | S3 | 作業メモの保存先の名前を `.ndf/notes/` にする | 同じ設計の、保存先ごとの決まりの表 | 名前は条件にせず、設計で決める（受け入れ条件 8） |
-| S4 | メインディレクトリから読むキーは、`.ndf/worktree.json` の `guard`・`remote` と、`.ndf/release.json` のすべてのキーである | 同じ設計の、保存先ごとの決まりの表 | 受け入れ条件 9 |
+| S4 | メインディレクトリから読むキーは、`.ndf/worktree.json` の `guard`・`remote` と、`.ndf/release.json` のすべてのキーである | 同じ設計の、保存先ごとの決まりの表 | 一部を採る。`worktree.json` は、今のコードがファイル全体をメインディレクトリから読むので、全キーをメインディレクトリから読むキーとして宣言する（受け入れ条件 9）。`guard`・`remote` のほかのキーを今の worktree から読むようにする変更は、人の承認が要る権限の変更なので、この要求に含めず https://github.com/devbasex/ai-plugins/issues/4932 で扱う。`release.json` は、今のコードが作業場所から読んでいたので（2026-11-30 に確かめた）、読む位置を変えず、宣言も足さない |
 | S5 | 作業ファイルが追跡されていたら、NDF が削除だけのコミットを 1 つ足す | 同じ設計の決定 3 | 手段は条件にせず、設計で決める。受け入れ条件 12 は追跡から外れていることだけを見る |
 | S6 | 動いている途中のスプリントの記録を、入れ替えの後も続きから進められるようにする | 利用者の文には無い。上位の課題の本文に AI が足した記録の「設計で扱うこと」 | 受け入れ条件 4 |
 | S7 | 移し替えは、移した先で読めることを確かめてから元を消す | 2026-11-29 に要求を書くときに、移し替えが途中で止まったときの扱いが無いことから足した | 受け入れ条件 5 |
