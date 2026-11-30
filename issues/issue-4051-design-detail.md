@@ -4,6 +4,10 @@
 
 ## 地図
 
+> **この詳細設計は、[#4092 の詳細設計](./issue-4092-design-detail.md) が一部を置き換えている。食い違う所は #4092 が正である。** 置き換わるのは、この地図、「索引を消す条件」の `unindex_idle`、「耐久ワークフローの終わり」の `_indexed_until_done`・`advance`、単体テストの観点の一部である。#4092 は `store.py` の `open_reader`、`machine.py` の `read_plan_at`、`run_decide.py` の変更を足す。
+>
+> 別の worktree から回復した計画の索引が古い所在を指したまま残る不具合（#4097 https://github.com/devbasex/ai-plugins/issues/4097 ）の解き方は、この文書にも #4092 の詳細設計にもまだ無い。#4097 は要求仕様の「今の状態」で #4051 の実装の範囲なので、実装の前に設計を足す。
+
 パッケージ・モジュール構成（触るファイルだけ）:
 
 ```text
@@ -25,6 +29,8 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   稼働中の数の数�
 | `docs/specifications/ndf-parallel-machine-plan-limit.md` | 変更 | 確定仕様 | — | — | — |
 
 ## 索引を消す条件（`machine.py`）
+
+> **`unindex_idle` は [#4092 の詳細設計](./issue-4092-design-detail.md) の「開いて読む」で置き換わった。** 下の `unindex_idle(where: PlanPlace)`、`read_lanes` で読むこと、計画の ID の比較、異常系の「読んだ計画の ID が索引と違う」の行は、置き換え前の形である。置き換えた後は `unindex_idle(plan_id, url, root, settled)` である。`is_indexed` は変わらない。
 
 満たす決定: 決定 1・決定 3・決定 5、受け入れ条件 1・4・5
 
@@ -62,6 +68,8 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   稼働中の数の数�
 
 ## 耐久ワークフローの終わり（`run.py`）
 
+> **`_indexed_until_done` と `advance` の呼び方は [#4092 の詳細設計](./issue-4092-design-detail.md) の「耐久ワークフローの終わり」で置き換わった。** 下の「終わり方を問わず読んで消す」形と、`PlanPlace` を作って渡す記述、`cwd` をそろえる段落は、置き換え前の形である。置き換えた後は、例外で終わったときや `pending` が残るときは索引を残す。`cwd` をそろえる段落は、回復した実行の所在を扱えない（地図の注の #4097）。完了済みの早期 return でロックを待って取る点は変わらない。
+
 満たす決定: 決定 1・決定 2、受け入れ条件 1・4
 
 ### 関数の仕様
@@ -98,6 +106,8 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   稼働中の数の数�
 
 ## 確定仕様（`docs/specifications/ndf-parallel-machine-plan-limit.md`）
 
+> **索引を消す条件には [#4092 の詳細設計](./issue-4092-design-detail.md) の分も書く。** 下の表の「決定 1」の条件に加えて、例外で終わったときと `pending` が残るときに残すことを書く。読み方は `read_plan_at` による読み取りだけの形である。
+
 満たす決定: 決定 4、受け入れ条件 2・3
 
 | 節 | 書き直す中身 |
@@ -112,6 +122,8 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   稼働中の数の数�
 
 ## 単体テストの観点
 
+> **[#4092 の詳細設計](./issue-4092-design-detail.md) の「単体テストの観点」を合わせて読む。** 下の「読んだ計画の ID が索引の `plan_id` と違う」の行は消す。本体が例外で終わった後は、数える行の有無を読まずに索引を残す。#4092 の行を足す。
+
 | 観点 | 置き場 |
 | --- | --- |
 | 実行中の行を持つ計画で `unindex_idle` が偽を返し索引が残る。行を終えると真を返し索引が消える | `tests/progress/test_lane_machine.py`（`other_repo` の計画を使う） |
@@ -123,4 +135,4 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   稼働中の数の数�
 | 区切りで止めた計画が実行中の行を持ったまま耐久ワークフローが例外で終わった後、索引が残り、登録簿の行が無くても別の計画の上限 1 の `admitted` が待つ。`cancel_failed` で終わったときも同じ | `tests/progress/test_plan_run.py`（`where` の計画を使う） |
 | 完了・中止（行が無くなった）・区切り（行が無くなった）で `advance` が終わった後、索引が無い | 同上 |
 | 計画が `completed` で保存済みのまま索引だけが残った状態（完了の保存の後・索引を消す前に落ちた）から `advance` を打ち直すと、`OUTCOME_COMPLETED` を返し、索引が無い。DBOS を起動しない（`durable.session` を通らない） | 同上 |
-| 計画が `completed` で索引が無いときの打ち直しは `durable.run_lock` を呼ばずに `OUTCOME_COMPLETED` を返す。索引が残り、掃除（`durable_sweep._retire_finished`）が実行のキーのロックを持つ間に打ち直すと、掃除がロックを放した後に `OUTCOME_COMPLETED` を返し、索引が無い（掃除の側のロックはテストの中で別のスレッドが `locks.file_run_lock` を持ち、少し後に放して作る） | 同上 |
+| 計画が `completed` で索引が無いときの打ち直しは `durable.run_lock` を呼ばずに `OUTCOME_COMPLETED` を返す。索引が残るときの打ち直しは、`durable.run_lock` を `wait` が真になる呼び方（省くか真を渡す）で呼び、ロックの中で索引を消して `OUTCOME_COMPLETED` を返す。ロックの待ちは本物の時間で確かめず、`durable.run_lock` を偽物に差し替える。偽物は渡された `wait` を記録し、「持ち主が放した」状態で入る。テストは、入る時点で索引が残り、抜ける時点で索引が無いことを確かめる。別のスレッドと時間の待ちは使わない | 同上 |
