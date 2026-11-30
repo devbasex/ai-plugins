@@ -47,7 +47,7 @@ TRANSIENT_PHRASES = ("something went wrong while executing your query",)
 
 def _cause_of(exc: GitHubError) -> str:
     """外せなかった失敗の種類（`github_merge.TRANSIENT` など）。打ち直せば通りうる失敗（上限の 403 も）を先に見分ける。"""
-    if exc.passing or exc.quota is not None:
+    if exc.recoverable:
         return github_merge.TRANSIENT
     if exc.status in (401, 403) or any(t in PERMISSION_TYPES for t in exc.types):
         return github_merge.PERMISSION
@@ -121,7 +121,7 @@ def update_ref(hub: GitHub, branch: str, before: str, after: str) -> Optional[st
     try:
         hub.graphql(github_merge.UPDATE_REFS_MUTATION, variables)
     except GitHubError as exc:
-        if exc.passing or exc.quota is not None or exc.status in (401, 403):
+        if exc.recoverable or exc.status in (401, 403):
             raise
         return str(exc)
     return None

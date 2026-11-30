@@ -86,6 +86,11 @@ class GitHubError(Exception):
         """打ち直せば通りうる失敗（不達・5xx・上限）か。状態が 0 でも相手が受けて断った失敗（GraphQL の誤り・認証が無い）は偽。"""
         return self.unreached or self.status >= 500 or self.retry_after is not None or self.status == 429
 
+    @property
+    def recoverable(self) -> bool:
+        """打ち直せば通りうる失敗（`passing`）か、上限に当たった失敗（`quota` がある。待ちの秒が無い 403 も）か。"""
+        return self.passing or self.quota is not None
+
     @classmethod
     def of(cls, failure: Failure) -> GitHubError:
         """写した失敗（`Failure`）から作る。"""

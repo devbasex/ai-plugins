@@ -771,7 +771,7 @@ class GitHub:
             try:
                 out.update(self.aliased({k: selections[k] for k in keys}))
             except GitHubError as exc:
-                if exc.passing or exc.quota is not None or exc.status in (401, 403):
+                if exc.recoverable or exc.status in (401, 403):
                     rest = tuple(k for b in batches[i:] for k in b)
                     out.update(dict.fromkeys(rest))
                     unread.append(Unread(rest, exc))
@@ -796,7 +796,7 @@ class GitHub:
             try:
                 data = self.graphql(github_pulls.VIEWER, {})
             except GitHubError as exc:
-                if exc.quota is not None or exc.passing:
+                if exc.recoverable:
                     raise
                 data = {}
             self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
