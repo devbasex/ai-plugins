@@ -1,10 +1,15 @@
 # #4982 の詳細設計: 数え方の状態・待機中のレーンの終了・起動し直し
 
-設計文書 [issue-4982-design.md](./issue-4982-design.md)（以下「設計書」）の構成要素を、ファイルと関数の粒度へ下ろした文書である。T1〜T8 は設計書の「状態と事象の表」の遷移、S1〜S7 は「不変条件」を指し、コードは、その表に無い状態の遷移を記録しない。「受け入れ条件 N」は要求仕様 [issue-4982-requirements.md](./issue-4982-requirements.md) の番号である。パスは `plugins/ndf/` からの相対で書く。この文書は #4050 の実装（`row_held`・`row_entered`・回答と待ちが解けたラインの続きの操作）を前提にする。
+設計文書 [issue-4982-design.md](./issue-4982-design.md)（以下「設計書」）の構成要素を、ファイルと関数の粒度へ下ろした文書である。T1〜T8 は設計書の「状態と事象の表」の遷移、S1〜S7 は同じ設計書の「不変条件」を指す。この設計では、「状態と事象の表」に無い状態の遷移をコードが記録しないようにする。「受け入れ条件 N」は要求仕様 [issue-4982-requirements.md](./issue-4982-requirements.md) の番号である。パスは `plugins/ndf/` からの相対で書く。この文書は、#4050（並列の計画で、待機中のレーンの空きへ別の設計を流す変更。実装済み）の実装を前提にする。使うのは、`row_held`、`row_entered`、回答が記録されたラインと待ちが解けたラインを続ける操作である。
 
 この文書で使う語は次のとおりである。
 
-- ライン: レーンに順に並ぶ作業の 1 件（コードの `LaneRow`）
+- レーン: 並列の計画で、1 本のラッパーが進める開発の流れ。作業が順に並ぶ
+- ライン: レーンに順に並ぶ作業の 1 件（コードの `LaneRow`）。「ラインを終了する」「終了処理」は、そのラインを実行しているラッパーを止めることで、作業の打ち切りではない
+- conductor: ラッパーの中で工程を進める claude のセッション
+- オーガナイザー: 並列の計画全体を受け持ち、レーンの質問と承認を利用者へ問うセッション
+- 耐久ワークフロー・観測: `ndf lanes run` が計画ごとに 1 本動かす処理と、その定期の読み直し
+- リレーハブ（ハブ）: ラッパーの起動の要求を受けて処理し、上限を判定するプロセス
 - ラッパー: レーンの claude を起動して包む親プロセス
 - 数え方の状態: ラインを同時実行数に数えるかを表す値（コードの `Seat`）。この設計では、実装の待ちや承認の回答を待つラインはラッパーを終了して同時実行数から外し、再開するときに空きを確かめて起動し直す
 - 4 つの状態: 稼働中（`seated`）・終了処理中（`vacating`）・停止済み（`vacated`）・再起動中（`reseating`）。数えないのは停止済みだけである
@@ -216,7 +221,7 @@ plugins/ndf/
 - `held_seats`・`count`・`admitted` は変えない。`lanes_of` の値を読むためである
 - `judge` は上から順に適用する。(1) ラインが無ければこれまでどおり。(2) `awaiting_next` なら、数え方の状態によらず `RESUMING`。(3) `VACATING`・`VACATED` で `seat.wait` が `held:` なら `HELD`、`gate:` なら `WAITING_ANSWER`。(4) `RESEATING` なら `RESUMING`。(5) `row.regated` が真で、`sprint == SPRINT_GATE`、一覧を読めて、ラッパーが動いていなければ `ENDED`。(6) ほかはこれまでの順。(2)〜(4) は `STALL_KINDS` に入らない
 - `classify` の今の順は、(1) 一覧を読めなければ `carry`、(2) ラッパーが動いていれば `done`、(3) 回答待ちのリクエストが開いていれば `carry`、(4) スプリントの記録を読めないか工程が動いていれば `carry`、(5) ほかは `lost` である（(3)(4) の中止した計画の例外は今のまま）。`carry` は次の観測まで持ち越す、`done` は指示を終わったことにする、`lost` は消えたとみなして起動し直す、という分類である。停止済みのラインを `done` にする条件は (2) と (3) の間に足す
-- `gate_question` は `metrics.gate.id` を読む。この値が承認ゲートの工程の待ちの結果に載ることは、コードで読んだ（`gate/entry.py` の `present` が `gate/asking.py` の `gate_result` を返す）。実行した結果では確かめていない（設計書の「未確認のまま残ること」の 1 行目）。プランの中の承認ゲートには載らず、None になる。承認資料を出す操作が、回答・開き直し・別の提示と同時になって質問を作らなかった結果（`gate/asking.py` の `busy_result`）も同じである
+- `gate_question` は `metrics.gate.id` を読む。次の 2 つの場合は None になる。(a) `ndf plan` で流すプランの中の承認ゲート。この結果には値が載らない。(b) 承認資料を出す操作が、回答・開き直し・別の提示と同時になって質問を作らなかった結果（`gate/asking.py` の `busy_result`）。値が承認ゲートの工程の待ちの結果に載ることは、コードで読んだだけである（`gate/entry.py` の `present` が `gate/asking.py` の `gate_result` を返す）。実行した結果では確かめていない（設計書の「未確認のまま残ること」の 1 行目）
 
 ### 単体テストの観点
 
@@ -224,7 +229,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `lanes_of` | 停止済みのラインだけのレーンは数えない | 終了処理中・再起動中はラッパーが無くても数える | — |
 | `gate_question` | 承認ゲートの結果から id を返す | `metrics.gate` の無い `gate` の結果は None | 結果なし・停止の結果は None |
-| `judge` | 状態ごとの種類を返す。`regated` のラインはラッパーが無ければ `ENDED` | 停止済みで回答が記録されたラインは `RESUMING`。`regated` のラインもラッパーが動くか一覧を読めなければ停滞とはみなさない | 終了処理中・停止済み・再起動中は、ラッパーの一覧を読めなくても同じ |
+| `judge` | 状態ごとの種類を返す。`regated` のラインはラッパーが無ければ `ENDED` | 停止済みで回答が記録されたラインは `RESUMING`。`regated` のラインも、ラッパーが動いている場合と一覧を読めない場合は、停滞とみなさない | 終了処理中・停止済み・再起動中は、ラッパーの一覧を読めなくても同じ |
 | `classify` | 停止済みは `done` | 中止か next 待ちの停止済みは今の順で `lost` | 一覧を読めなければ `carry` |
 
 ## 回答と質問の記録（`plan/cli`・`plan/__init__`・`signals`・`gate/release`）
@@ -247,7 +252,7 @@ plugins/ndf/
 | `machine_waits` | `src/ndf/progress/plan/__init__.py` | 変更 | 変えない | 起動できるラインを持つレーンに加え、停止済みで `awaiting_next` か `wait_released` のラインを持つレーンにも、上限を超えるなら `machine_wait` の中身を返す |
 
 - `_read_gate`
-  - 事前条件: `_BEFORE["question"]` に置き、DB のトランザクションの外で打つ（`ndf progress wait` が同じ DB を開くため）
+  - 事前条件: コマンドの本体の前に実行する前処理の表 `_BEFORE["question"]` に置き、DB のトランザクションの外で打つ（`ndf progress wait` が同じ DB を開くため）
   - 事後条件: 区分が `ndf-gate:1` か `ndf-gate:2` で、ラッパーのレーンに実行中のラインがあり、`gate_question` が値を返せば `a.gate` はその値。ほかは None
   - 副作用: 質問のファイルと DB を読み、`launch.sprint_wait` で `ndf progress wait <ID> --timeout 0` を実行する。時間切れは `limits.seconds("relay.lanes-ask-gate")`（20 秒）で、中継の上限 `relay.lanes-ask`（30 秒）より短い
 - `_record_and_send` は、`_request_fields` を変えない。`_request_fields` は外のオーガナイザーへ出すファイルの中身でもあり、`external.request_body` が表に無い項目を断るためである。`gate` は計画へ開く本文を組むコードの行だけで足す
@@ -296,9 +301,9 @@ plugins/ndf/
 - `snapshot_of`: `found.sprint` を `_recording` で包んでから生死を判定し、受けた結果を `_seat_items` へ渡す。`vacates` の承認ゲートの質問のために `ndf progress wait` を追加で実行しない。`row.regated` で生死の判定が `ENDED` のラインは、（レーン, ライン, スプリント, `seat.launch` の質問の id）を `regates` に載せる（再実行。判定の結果を使い、読み足さない）
 - `_regates`（設計書の「出し直しの起動」）
   - 対象: 実行中のスプリントのラインで、停止済み・`seat.wait` が `gate:<Q>`・`awaiting_next` でないもの。中止した計画では空を返す
-  - 手順: `found.sprint(sid)`（`ndf progress wait <ID> --timeout 0`）を実行し、その後でスプリントの記録を読む。順を逆にすると、この呼び出しが起こした差し戻し（`present` → `_restart`）を次の観測まで見落とす。`judge_lanes` は稼働中でないラインを読まないので、ラインごとに 1 回である
+  - 手順: `found.sprint(sid)`（`ndf progress wait <ID> --timeout 0`）を実行し、その後でスプリントの記録を読む。`ndf progress wait` は読むだけでなく、承認の対象が変わっていれば工程を先頭へ戻す（差し戻し。`present` → `_restart`）。順を逆にすると、この呼び出しが起こした差し戻しを次の観測まで見落とす。`judge_lanes` は稼働中でないラインを読まないので、ラインごとに 1 回である
   - 事後条件: 次の 3 つがそろうラインだけを返す
-    1. `store.is_live` が偽（同じスプリントの記録を流す処理か `ndf progress next` が、実行中でも起動の途中でもない）
+    1. `store.is_live` が偽（同じスプリントの工程を進める処理（`ndf progress next` など）が、実行中でも起動の途中でもない）
     2. 記録に `gate_id == Q` の事象 `answered`（`run.ANSWERED`）が無い
     3. 次のどちらかが成り立つ。スプリントの記録から `run.decide` が決める操作が `GATE` でない。または、`gate_question` が Q と違う質問の id を返す（None は違う id に数えない）
   - 承認資料の提示がほかの操作（回答・開き直し・別の提示）と同時になって `ndf progress wait` が `gate` でない結果を返しても、記録が承認ゲートの待ちなら返さない
@@ -342,12 +347,12 @@ plugins/ndf/
 | 5 | `act.seat == 0` で、ラインが稼働中でない | `stale` |
 | 6 | ほか | これまでどおり（再開の指示の確かめ → `go(seated=True)` → 登録簿に同時実行数の分が無ければ `_retry_without_seat`） |
 
-順 1・2 は、再開の指示の確かめ（`_relaunch_check`）より先に適用する。後に適用すると、起動済みのラッパーを見て実行せずに成功を返し、T5 が書かれないためである。順 3 の操作が再開の指示の起動し直しなら、`_reseat` の前に `_relaunch_check` を実行する。順 4 は `_reseat` を呼ばないので実行しない。
+順 1・2 は、再開の指示の確かめ（`_relaunch_check`）より先に適用する。後に適用すると、`_relaunch_check` が起動済みのラッパーを見つけ、`_same_trial` の分岐へ進まずに成功を返して、T5 が書かれないためである。順 3 の操作が再開の指示の起動し直しなら、`_reseat` の前に `_relaunch_check` を実行する。順 4 は `_reseat` を呼ばないので実行しない。
 
 `_reseat` は `machine.admitted` を実行し、その `go(held)` の中で次の順に進める。
 
 1. T4（`reseating`・`cause=admitted`・`launch=act.key`）を書く。None なら起動せずに `stale`
-2. `go(held)`（`seated=False`）で起動する
+2. `go(held)`（`seated=False`）で起動する（`go` の引数 `seated` は登録簿にある同時実行数の 1 つ分をそのまま使う指定、`held` は起動の許可が数えたレーンの名前の一覧である。数え方の状態の `seated` や待ちのキーの `held:` とは別である）
 3. 結果に従って次の表のとおり書く
 
 | 起動の結果 | 一覧 | 書くもの | 返す結果 |
@@ -407,7 +412,7 @@ plugins/ndf/
 | `vacate_lane` | T1 → 停止 → T2 | T1 の後・停止の後で止めて再実行しても進む | 停止の失敗・一覧が None は終了処理中のまま |
 | `settle_seat` | 表の 5 行 | 同じ操作の 2 回目は `stale` | — |
 | `_confirm_seat` | 動いていれば `seated`、いなければ `vacated` | — | 読めなければ書かない |
-| `launch_lane` | 順 1〜6 | 同じキーの `seat == 0` の後続の操作は置き換える | 停止済みのラインへの `seat == 0` の操作は `stale` |
+| `launch_lane` | 順 1〜6 | 同じキーで `seat == 0` の後続の操作は、今のとおりラッパーを置き換えて起動する | 停止済みのラインへの `seat == 0` の操作は `stale` |
 | `_reseat` | 表の 6 行 | 上限 1 で別の計画が動けば T4 を書かない | T4 が None なら起動しない |
 | `_same_trial` | T4 の後の同じ操作は真 | `seat == 0` は偽 | 別の T4 の後の古い操作は偽 |
 | `_rebuilt` | `cause` ごとの結果 | `refused` は待ち | `held`・`gate` は `stale` |
@@ -432,7 +437,7 @@ plugins/ndf/
 | `_after_launch` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない（`act` は `Launch \| Vacate`） | `stale` を失敗に数えず、`Vacate` を止める操作と同じに扱う |
 | `_fail` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない（同上） | `Vacate` の、回数の上限に達した失敗を `final`・`halt_failed` にする |
 
-- `_seated`: ラインが終了処理中・再起動中か、`vacates` に載れば None。目標の再設定の操作（`goal` があり `recovery` でなく、`regate` も無い）は、ラインが稼働中でなければ None。それ以外の操作は、ラインが停止済みなら `seat=<観測の seq>` を持たせる。`seats` に無いスプリントはそのまま返す。出し直しの起動（`regate` がある）は `goal` を持つが、目標の再設定には含めず「それ以外の操作」として扱う
+- `_seated`: ラインが終了処理中・再起動中か、`vacates` に載れば None。目標の再設定（`/goal` の入れ直し）の操作（`goal` があり `recovery` でなく、`regate` も無い）は、ラインが稼働中でなければ None。それ以外の操作は、ラインが停止済みなら `seat=<観測の seq>` を持たせる。`seats` に無いスプリントはそのまま返す。出し直しの起動（`regate` がある）は `goal` を持つが、目標の再設定には含めず「それ以外の操作」として扱う
 - 出し直しの起動
   - 作る操作: `_launches` は `regates` の各ラインから `Launch(lane, row, goal=sid, regate=Q)` を作り、`_seated` へ通す（停止済みのラインは `seat=<観測の seq>`、再実行する稼働中のラインは 0）
   - キー: `regate:<sid>:<Q>`
@@ -452,8 +457,8 @@ plugins/ndf/
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `Vacate`（`lane`・`row`・`sprint`・`seq`・`wait`・`request`） | 操作の型。`key` は `vacate:<レーン>/<行>:<wait>`、`stops` は真、`halt`・`recovery` は偽 | `run_decide.py` | — |
-| `Settle`（`lane`・`row`・`sprint`・`seq`） | 操作の型。`key` は `settle:<レーン>/<行>:<seq>`、`halt`・`recovery`・`stops` は偽 | `run_decide.py` | — |
+| `Vacate`（`lane`・`row`・`sprint`・`seq`・`wait`・`request`） | 操作の型。`key` は `vacate:<レーン>/<ライン>:<wait>`、`stops` は真、`halt`・`recovery` は偽 | `run_decide.py` | — |
+| `Settle`（`lane`・`row`・`sprint`・`seq`） | 操作の型。`key` は `settle:<レーン>/<ライン>:<seq>`、`halt`・`recovery`・`stops` は偽 | `run_decide.py` | — |
 | `Launch.seat` | 欄（キーに入れない） | `run_decide.py` | `0` |
 | `Launch.regate` | 欄（値があればキーは `regate:<goal>:<regate>`） | `run_decide.py` | `None` |
 | `Launch.stops` | 性質（`halt` を返す） | `run_decide.py` | — |
