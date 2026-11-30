@@ -10,7 +10,7 @@ Skill を配る対象へ載せる手順（manifests・生成物・数の記載�
 
 本規約のうち機械的に判定できる項目は `scripts/check-skill-frontmatter.py` がチェックし、
 継続的インテグレーションで実行する（`scripts/build-runtime-plugins.sh --check` /
-`scripts/validate-runtime-plugins.sh` / `scripts/check-markdown-links.py` と同じワークフロー）。
+`scripts/validate-runtime-plugins.sh` と同じワークフロー）。
 
 ```bash
 python3 scripts/check-skill-frontmatter.py           # チェック
