@@ -305,7 +305,7 @@ plugins/ndf/
 | `migrate` | 旧 `state.lock` を取れない | 前のバージョンのセッションが共有で持ち続ける・移し替え中の別のプロセスが上限を超えて持つ | `durable_locks.exclusive_lock` の `StoreInUse` | `LegacyError` にし、オーナーを添える。何も消さない | `precondition`・終了コード 3。オーナーとロックのパス | 後始末は無い。セッションを止めて再実行する |
 | `migrate` | コピーの検証に通らない | 移し元の破損・コピーの途中の書き込み | `_same` | 一時の名前のコピーを消し、`LegacyError` にする | `precondition`・終了コード 3。対象と、違ったファイルの相対パス（DB は DB の名前） | 移し元は残る。原因を直して再実行する |
 | `migrate` | `worktree-registry.json.lock` を取れない | 前のバージョンが割り当て表を書き換えている | `durable_locks.file_run_lock` の `StoreInUse` | `LegacyError` にし、オーナーを添える | `precondition`・終了コード 3。ロックのパス | 割り当て表は残る。再実行する |
-| `migrate` | 移し元と移し先の両方があり、中身が違う | 移し替えの後に前のバージョンが旧位置へ書いた | `_decide` | どちらも変えず `LegacyError` にする | `precondition`・終了コード 3。2 つのパス | 人がどちらを残すかを決めて片方を消し、再実行する |
+| `migrate` | 移し元と移し先の両方があり、中身が違う | 移し替えの後に前のバージョンが旧位置へ書いた | `_decide` | どちらも変えず `LegacyError` にする | `precondition`・終了コード 3。2 つのパスと、対象ごとの合わせる手順 | 片方を丸ごと消さない。人が設計書の「中身が違うときの合わせ方」で合わせて、再実行する |
 | `migrate` | コピー・`rename`・削除の `OSError` | 権限・ディスク・別のファイルシステム | 各操作 | 一時の名前のコピーがあれば消し、`LegacyError` にする | `precondition`・終了コード 3。パスと理由 | 次のプロセスが残りを片付けてやり直す |
 | `migrate` | SQLite の backup API の失敗 | 移し元が DB として開けない | `_copy_sqlite` | 上と同じ | 上と同じ | 上と同じ |
 

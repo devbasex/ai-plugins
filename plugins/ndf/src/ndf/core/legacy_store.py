@@ -176,7 +176,9 @@ def _move_held(legacy: Path, var_dir: Path, name: str) -> None:
         _settle(held, source, var_dir / name, name)
     except (OSError, sqlite3.Error, LegacyError) as exc:
         if os.path.lexists(source):
-            raise LegacyError(f"{exc}（移し元は {held} に残した）", (source, held, var_dir / name)) from exc
+            raise LegacyError(
+                f"{exc}（{source} が作り直されていたので、ここでの移し元は {held} に残した）", (source, held, var_dir / name)
+            ) from exc
         os.rename(held, source)
         raise
     _drop_source(legacy, var_dir, held, name)
@@ -189,9 +191,29 @@ def _settle(actual: Path, source: Path, target: Path, name: str) -> None:
     # 最終の名前への付け替えの後に止まった状態は、中身が同じなので移し元の削除から続ける
     elif (differs := _difference(actual, target, name)) is not None:
         raise LegacyError(
-            f"移し元と移し先の中身が違う（{differs}）。残す方を決めて片方を消してから打ち直す: {source} と {target}",
+            f"移し元と移し先の中身が違う（{differs}）。別々の記録が入っていることがあるので、どちらも丸ごと消さない。"
+            f"{_merge_steps(name)}: 移し元 {source}、移し先 {target}",
             (source, target),
         )
+
+
+def _merge_steps(name: str) -> str:
+    """移し元と移し先の中身が違うときに、どちらの記録も失わずに打ち直せるようにする手順。"""
+    if name == STATE:
+        return (
+            "移し元と移し先の両方を別の場所へバックアップする。ステートマシンの DB は 2 つを合わせられないので、"
+            "使う方を移し先に置き、移し元を消して打ち直す。バックアップは消さない"
+        )
+    if name == REGISTRY:
+        return (
+            "両方を別の場所へバックアップする。移し元にだけある割り当ての行を移し先へ足し、同じ id の行は移し元の内容にしてから、"
+            "移し元を消して打ち直す"
+        )
+    return (
+        "移し元にだけあるファイルは移し先の同じ相対パスへ移し、中身が同じファイルは移し元の方を消す。"
+        "中身が違うファイルは両方を別の場所へバックアップしてから移し先で合わせ、移し元の方を消す。"
+        "移し元が空になったら、移し元のディレクトリを消して打ち直す"
+    )
 
 
 def _copy_verified(actual: Path, source: Path, target: Path, name: str) -> None:
