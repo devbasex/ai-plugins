@@ -190,18 +190,14 @@ def test_impl_reviews_the_unit_pr_between_pr_and_ci_and_checks_the_reviewed_head
     steps = _impl_steps()
     assert steps["base-fetch"]["run"] == ["git", "fetch", "<remote>", "<base>"]
     assert steps["review"]["on_cause"] == {"incomplete": "mark-unresolved"}
-    assert steps["review"]["run"][3:8] == [
-        "{state_dir}/reviewed-head", "{state_dir}/unresolved", "{state_dir}/unresolved-delta", "{state_dir}/delta-recheck",
-        "{state_dir}/delta-base",
-    ]  # fmt: skip
-    assert steps["review-head"]["on_cause"] == {"unreviewed": "review-delta"}
+    assert steps["review"]["run"][3:5] == ["{state_dir}/reviewed-head", "{state_dir}/unresolved"]
+    assert steps["review-head"]["on_cause"] == {"unreviewed": "review"}
     assert steps["ci"]["next"] == "head-reviewed"
-    assert steps["head-reviewed"]["on_cause"] == {"unreviewed": "review-delta"}
+    assert steps["head-reviewed"]["on_cause"] == {"unreviewed": "review"}
     assert (steps["resolved"]["exit_cause"], steps["resolved"]["next"]) == ({"1": "incomplete"}, "end")
-    assert steps["review-delta"]["next"] == "push-reviewed"
-    assert steps["review-delta"]["on_cause"] == {"incomplete": "mark-delta-unresolved"}
     assert steps["mark-unresolved"]["next"] == "push-reviewed"
-    assert steps["mark-delta-unresolved"]["next"] == "push-reviewed"
+    # 差分のレビューのステップは持たず、掛け直し（延長ラウンド）は同じ review のステップで打つ（#4850 の決定 11）
+    assert not {"review-delta", "mark-delta-unresolved"} & set(steps)
 
 
 def test_impl_acceptance_defaults_to_the_issue():
@@ -494,7 +490,7 @@ def _fake_review(tmp_path):
     body = """
 printf '%s\\n' "$@" > "$ARGS_FILE"
 p=; for a in "$@"; do
-  [ "$p" = --reviewed-out ] && echo abc > "$a"
+  [ "$p" = --reviewed-out ] && [ -z "$NO_HEAD" ] && echo abc > "$a"
   [ "$p" = --reviewed-pr-out ] && [ -n "$WROTE" ] && printf '%s\\n' "$WROTE" > "$a"
   p=$a
 done
@@ -536,6 +532,13 @@ def test_unit_review_stops_when_the_reviewed_pr_differs_or_is_not_written(tmp_pa
     assert not (state / "reviewed-head").exists()
 
 
+def test_unit_review_keeps_incomplete_when_no_commit_was_read(tmp_path, monkeypatch):
+    # #4850 の決定 4: 延長ラウンドが残らない掛け直しは何も書かない。PR の取り違え（precondition）にせず incomplete のまま返す
+    monkeypatch.setenv("NO_HEAD", "1")
+    done, _ = _run_unit_review(tmp_path, monkeypatch, wrote="", code=6)
+    assert (done.returncode, done.stdout) == (6, "")
+
+
 def test_unit_review_keeps_the_exit_code_of_a_failed_launch_and_removes_the_reviewed_head(tmp_path, monkeypatch):
     done, state = _run_unit_review(tmp_path, monkeypatch, wrote="o/r#12", code=4)
     assert (done.returncode, done.stdout) == (4, "")
@@ -549,11 +552,10 @@ def test_unit_review_does_not_launch_without_a_pr_number(tmp_path, monkeypatch, 
     assert not (tmp_path / "review-args").exists()
 
 
-@pytest.mark.parametrize("step_id", ["review", "review-delta"])
-def test_impl_review_steps_with_the_unit_launch_stop_on_another_pr(tmp_path, monkeypatch, step_id):
-    """初回と差分のレビューのステップに単位の起動を入れても、後ろに足した引数が届き、違う PR を読めば止まる。"""
+def test_impl_review_step_with_the_unit_launch_stops_on_another_pr(tmp_path, monkeypatch):
+    """レビューのステップに単位の起動を入れても、後ろに足した引数が届き、違う PR を読めば止まる。"""
     review = launch_scripts.unit_review_launch("o/r", [str(_fake_review(tmp_path))])
-    step = step_of(plan_of("implement", review=review), step_id)
+    step = step_of(plan_of("implement", review=review), "review")
     state = _state(tmp_path, "12")
     (state / "reviewed-head").write_text("abc\n", encoding="utf-8")
     monkeypatch.setenv("ARGS_FILE", str(tmp_path / "review-args"))
@@ -605,3 +607,5 @@ def test_review_command_picks_the_purpose_of_the_template(name, purpose):
     argv = launch_scripts.review_command(name, "main")
 
     assert argv[argv.index("--purpose") + 1] == purpose
+    # 状態の保存先はレビューがリポジトリと PR の番号から決める（#4850 の決定 1・11）
+    assert "--state-dir" not in argv

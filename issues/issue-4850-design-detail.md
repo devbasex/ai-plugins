@@ -853,6 +853,7 @@ docs/glossary.md
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `review_command` | `core/route/launch_scripts.py` | 変更（責務） | 今のまま | `--state-dir` を渡さない `ndf cross-review run` を組む |
+| `rejection_values` | `progress/plan_runs.py` | 新設 | `(run: StageRun, values) -> dict` | 工程の世代が 1 以上で、起動の並びが `ndf cross-review run` を持つときだけ `--gate-rejections <世代>` を足す。`workflow.launch.review` で別のコマンドに差し替えた起動には足さない |
 | `REVIEW_STATE` | `core/route/launch_scripts.py` | 削除 | — | 使う先が無くなる |
 
 `impl.json` のステップは次のように変える。
@@ -860,8 +861,9 @@ docs/glossary.md
 | ステップ | 変える中身 |
 | --- | --- |
 | `review` | `exec` をやめ、`"$@" --reviewed-out "$0"` の終了コードを受け、0 のときだけ `rm -f {state_dir}/unresolved` をしてから同じ終了コードで終わる。差分のレビューのフラグ（`unresolved-delta`・`delta-recheck`・`delta-base`）の引数を外す |
-| `review-head`・`head-reviewed` | `delta-recheck` の確かめを外し、`on_cause` の `unreviewed` を `review` へ向ける |
-| `resolved` | 確かめるフラグを `{state_dir}/unresolved` だけにする |
+| `review-head`・`head-reviewed` | `delta-recheck` の確かめを外し、`on_cause` の `unreviewed` を `review` へ向ける。レビューした HEAD の記録が無く `{state_dir}/unresolved` があれば通す（延長ラウンドが残らない掛け直しはどのコミットも読まないので、CI まで進めて `resolved` で `incomplete` にする。決定 4） |
+| `resolved` | 確かめるフラグを `{state_dir}/unresolved` だけにする。レビューした HEAD の記録が無ければ、未レビューのコミットが残ることも出力する |
+| 単位の経路の `{{review}}`（`UNIT_REVIEW`） | 終了コード 6 で `--reviewed-out` が書かれていなければ、読んだ PR を確かめずに 6 のまま返す |
 | `review-delta`・`mark-delta-unresolved` | 削除する |
 
 ### 異常系の処理
