@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
-import os
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -18,8 +17,6 @@ from ndf.core.plan import assemble_decide, cli, model, records, runner
 from . import _plan_helpers as H
 
 import scenes
-
-PLUGIN_SRC = Path(__file__).resolve().parents[3] / "src"
 
 
 # --- 現状固定テスト: `runner.prepare` を同じプロセスで呼ぶ（DBOS を開かない） ---
@@ -554,57 +551,51 @@ def test_the_waiting_marker_and_the_stored_result_are_read_with_the_new_paths(in
     assert runner.read_marker(sdir, run)["shown"]["presentation_path"] == f"{pair.old}/m.md"
 
 
-def test_a_run_waiting_for_approval_in_the_old_place_recovers_the_same_round_after_the_move(in_repo, capsys):
-    """旧位置で承認を待っている実行は、移し替えの後に旧位置の引数で回答しても同じ回で回復し、済んだステップを打ち直さず、
-    残りのステップは新しい位置のパスを受け取る（#4244）。"""
+def _fake_waiting_run(monkeypatch) -> tuple[list, list]:
+    """承認の回答の待ちで止まった耐久ワークフローの偽物。回答が届けば終わる。送った回答と、始め直した ID を返す。"""
+    sent: list = []
+    spawned: list = []
+    final = {"status": "ok", "kind": None, "detail": None, "last": "b", "count": 3}
+    monkeypatch.setattr(durable, "session", lambda *_: contextlib.nullcontext())
+    monkeypatch.setattr(durable, "status", lambda _id: "SUCCESS" if sent else "PENDING")
+    monkeypatch.setattr(durable, "send", lambda *a: sent.append(a))
+    monkeypatch.setattr(durable, "spawn", lambda _fn, wid, *_: spawned.append(wid))
+    monkeypatch.setattr(durable, "result", lambda _id: final)
+    return sent, spawned
+
+
+def test_a_run_waiting_for_approval_in_the_old_place_recovers_the_same_round_after_the_move(in_repo, capsys, monkeypatch):
+    """旧位置で承認を待っている実行は、移し替えの後に旧位置の引数で回答すると、同じ回の待っている耐久ワークフローへ回答が届き、
+    始め直さない（#4244）。記録から読むパスの読み替えは `test_durable_store.py` が確かめる。"""
     repo = in_repo.resolve()
     old = repo / ".git" / "ndf" / "state"
     new = repo / ".ndf" / "var" / "state"
-    work_dir, log = old / "progress-work" / "x", repo / "steps.log"
-    note = f"open({str(log)!r}, 'a').write(sys.argv[1] + ' ' + sys.argv[2] + chr(10))"
-    gate = json.dumps(result.result("ci", "gate", "待つ", metrics={"presented_id": "p1"}, presentation_path=str(work_dir / "m.md")))
-    steps = [
-        {"id": "a", "run": [sys.executable, "-c", f"import sys; {note}", "a", "{state_dir}"]},
-        {"id": "merge", "run": [sys.executable, "-c", f"import sys; print({gate!r}); sys.exit(10)"], "on_answer": {"approved": "b"}},
-        {"id": "b", "run": [sys.executable, "-c", f"import sys; {note}", "b", "{state_dir}"]},
-    ]
-    # 保存先に先に形の番号を書く（番号の無い保存先は、開くときに退避される）
-    durable.release_store(durable.prepare_store(old).root)
+    work_dir, moved_dir = old / "progress-work" / "x", new / "progress-work" / "x"
+    steps = [{"id": "a", "run": ["true"]}, {"id": "merge", "run": ["true"], "on_answer": {"approved": "b"}}, {"id": "b", "run": ["true"]}]
+    # 前のバージョンが承認の待ちで残す形（`run.json` に `paths` が無く、目印は旧位置のパスを持つ）
     plan = work_dir / "g.json"
     plan.parent.mkdir(parents=True)
     plan.write_text(json.dumps({"name": "g", "repo": str(repo), "steps": steps}), encoding="utf-8")
     (work_dir / "m.md").write_text("承認資料", encoding="utf-8")
-    env = {**os.environ, "PYTHONPATH": str(PLUGIN_SRC)}
-    previous = [sys.executable, str(Path(__file__).with_name("_previous_version_run.py")), str(repo), str(old), str(work_dir), str(plan)]
-    first = subprocess.run(previous, cwd=repo, env=env, capture_output=True, text=True)
-    assert json.loads(first.stdout.splitlines()[-1])["status"] == "gate", first.stderr
-    before = json.loads((work_dir / runner.RUN_FILE).read_text(encoding="utf-8"))
-    before.pop("paths")  # 前のバージョンはこのキーを書かない
-    (work_dir / runner.RUN_FILE).write_text(json.dumps(before), encoding="utf-8")
+    digest = assemble_decide.run_digest(model.load(plan).digest(), {})
+    key = assemble_decide.run_key("g", digest, None, _head_of(repo), 0)
+    _write_record(work_dir, key=key, name="g", digest=digest, start=None, round=0, heads=[_head_of(repo)])
+    run = durable.run_name(key)
+    shown = {"presented_id": "p1", "presentation_path": str(work_dir / "m.md")}
+    marker = {"step": "merge", "seq": 1, "run": run, "shown": shown, "routes": {"approved": None}}
+    runner.write_json(runner.waiting_path(work_dir, run), marker)
+    sent, spawned = _fake_waiting_run(monkeypatch)
+    places.forget()
 
-    moved_dir = new / "progress-work" / "x"
-    capsys.readouterr()
     cli.main(["wait", str(plan), "--state-dir", str(work_dir), "--timeout", "0"])
-    shown = json.loads(capsys.readouterr().out.splitlines()[-1])["items"][0]
-    assert shown["presentation_path"] == str(moved_dir / "m.md") and Path(shown["presentation_path"]).is_file()
-    argv = [
-        sys.executable,
-        "-m",
-        "ndf",
-        "plan",
-        "next",
-        str(plan),
-        "--state-dir",
-        str(work_dir),
-        "--answer",
-        "approved",
-        "--by",
-        "conductor",
-    ]
-    done = subprocess.run(argv, cwd=repo, env=env, capture_output=True, text=True)
-    out = json.loads(done.stdout.splitlines()[-1])
-    assert (out["status"], out["run_id"]) == ("ok", durable.run_name(before["key"])), done.stdout + done.stderr
-    assert log.read_text(encoding="utf-8").splitlines() == [f"a {work_dir}", f"b {moved_dir}"]
-    assert sorted(p.name for p in old.iterdir()) == ["format.json"] and not (repo / ".git" / "ndf" / "work").exists()
+    item = json.loads(capsys.readouterr().out.splitlines()[-1])["items"][0]
+    assert item["presentation_path"] == str(moved_dir / "m.md") and Path(item["presentation_path"]).is_file()
+    cli.main(["next", str(plan), "--state-dir", str(work_dir), "--answer", "approved", "--by", "conductor"])
+    out = json.loads(capsys.readouterr().out.splitlines()[-1])
+
+    assert (out["status"], out["run_id"]) == ("ok", run), out
+    assert sent == [(f"{run}-plan", "approved", runner.TOPIC_ANSWER)] and spawned == []
+    assert json.loads(runner.answer_path(moved_dir, "merge").read_text(encoding="utf-8"))["presented_id"] == "p1"
+    assert sorted(p.name for p in old.iterdir()) == ["format.json"]
     after = json.loads((moved_dir / runner.RUN_FILE).read_text(encoding="utf-8"))
-    assert (after["key"], after["digest"], after["paths"]) == (before["key"], before["digest"], "legacy")
+    assert (after["key"], after["digest"], after["paths"]) == (key, digest, "legacy")
