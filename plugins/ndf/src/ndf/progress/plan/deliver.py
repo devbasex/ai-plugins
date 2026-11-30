@@ -150,7 +150,8 @@ def to_wrapper(repo: str, plan: str, lane_name: str, tool_use_id: str, line: str
 
 
 def _watched_request(conn: Any, plan_id: str, request: str) -> Optional[tuple[lane.PlanView, dict[str, list[lane.LaneRow]]]]:
-    """計画が動いていて（区切りで止めた計画を含む）、リクエストが開いていれば、読み直した計画と順番表。ほかは None。"""
+    """計画の錠を取り、計画が動いていて（区切りで止めた計画を含む）リクエストが開いていれば、読み直した計画と順番表。ほかは None。"""
+    lane.lock_plan(conn, plan_id)
     view, rows = lane.read_view(conn, plan_id)
     found = view.requests.get(request)
     if view.state not in WATCHED_STATES or found is None or found.closed is not None:
@@ -163,7 +164,6 @@ def record_delivered(conn: Any, plan_id: str, request: str, via: str) -> bool | 
 
     計画が動いていない・リクエストが閉じていれば書かずに None（判断が読み直す）。
     """
-    lane.lock_plan(conn, plan_id)
     got = _watched_request(conn, plan_id, request)
     if got is None:
         return None
@@ -179,7 +179,6 @@ def close_delivered(conn: Any, plan_id: str, request: str) -> bool | None:
     レーンの作業を特定できなかった回答は、渡した記録で閉じる。受け取った記録が無ければ書かずに偽。計画が動いていない・
     リクエストが閉じていれば書かずに None。
     """
-    lane.lock_plan(conn, plan_id)
     got = _watched_request(conn, plan_id, request)
     if got is None:
         return None
