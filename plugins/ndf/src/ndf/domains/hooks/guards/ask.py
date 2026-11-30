@@ -127,8 +127,7 @@ def _lane_denial(ctx, svc, kind: str, wait: float) -> Optional[Verdict]:
     区分の無い質問は同じ文（質問の並びのハッシュ）ごとの回数と通算を、読み手役の記録で拒否した質問は文が違っても結果の語ごとの
     回数を数える。区分つきで `reading-check` の結果が無い質問（締め切りで呼ばれなかったなど）は、調べられなかった質問として通す。
     """
-    source = signals.question_source(ctx.tool_input)
-    category = reading_check.kind_of(source)
+    category = _category(ctx)
     if category is None:
         key, reason = signals.NO_SOURCE + rd.question_key(ctx.tool_input.get("questions")), no_source_denial(kind)
     else:
@@ -166,9 +165,14 @@ def _denial_limit(key: str) -> int:
     return int(tables.policy_value("relay.lanes-ask", key))
 
 
+def _category(ctx) -> Optional[str]:
+    """質問の区分（`reading_check.kind_of` の値）。区分の無い質問は None。"""
+    return reading_check.kind_of(signals.question_source(ctx.tool_input))
+
+
 def _question_extra(ctx) -> dict[str, str]:
     """質問のファイルへ足す項目。区分つきの質問は読み手役の記録の検査の結果（結果が無ければ `unreadable`）を持つ。"""
-    if reading_check.kind_of(signals.question_source(ctx.tool_input)) is None:
+    if _category(ctx) is None:
         return {}
     return {"reading": reading_check.outcome_of(ctx.payload) or "unreadable"}
 
