@@ -46,7 +46,7 @@ graph TD
 - 実装の後は、切れたリンクと消した文書を指すリンクを理由に落ちる CI のチェックが無くなるようにする
 - 配る Skill からプラグインの外を指す相対リンクは、引き続き落ちるようにする
 - 製品の Skill は、利用者のリポジトリでもリンクの追跡と修正を求めないようにする
-- 必須のチェック `markdown-link-check` は、実装の PR をマージする直前に ruleset から外す
+- 必須のチェック `markdown-link-check` は、ジョブの削除を main へ入れる PR をマージする直前に ruleset から外す（「処理の流れ」）
 
 ## 機能一覧
 
@@ -101,11 +101,15 @@ graph TD
 
 ## 処理の流れ
 
-必須のチェックの切り替えは、次の順にする。実装の PR の本文にこの手順を書く。
+必須のチェックの切り替えは、ジョブの削除を main へ入れる PR（以下「切り替えの PR」）を基準に、次の順にする。スプリントで進める場合、切り替えの PR はスプリントの PR（スプリントブランチから main へ出す PR）である。実装の単位ごとの PR はスプリントブランチ宛てなので、切り替えの PR ではない。
+
+- ruleset から外すのは、切り替えの PR をマージする直前である。ジョブを消す単位の PR をマージする時点では、main にジョブが残っているので ruleset を変えない
+- この手順は切り替えの PR の本文に書く
+- 打ち直す `required-checks-check` は、切り替えの PR のものである
 
 ```mermaid
 sequenceDiagram
-    participant P as 実装の PR
+    participant P as 切り替えの PR（main 宛て）
     participant A as AI（承認を受けて操作）
     participant G as main の ruleset
     participant O as ほかの開いている PR
@@ -116,10 +120,10 @@ sequenceDiagram
     A->>O: 切り替えの間に required-checks-check が落ちた PR のブランチを main へ追従させる
 ```
 
-- ruleset から外す前は、実装の PR の `required-checks-check` は必ず落ちる。PR はジョブ `markdown-link-check` を消すのに、ruleset にはその名前が必須として残り、「消えた必須」と判定されるためである。ruleset から外した後に打ち直せば通る（この検査は実行のたびに今の ruleset を読む）
+- ruleset から外す前は、切り替えの PR の `required-checks-check` は必ず落ちる。PR はジョブ `markdown-link-check` を消すのに、ruleset にはその名前が必須として残り、「消えた必須」と判定されるためである。ruleset から外した後に打ち直せば通る（この検査は実行のたびに今の ruleset を読む）
 - ruleset を変える前に今の必須の一覧を読み、`markdown-link-check` の 1 件だけを除いて書く。書いた後に読み直す
 - 切り替えの間に落ちた PR は、打ち直し（re-run）では直らない。打ち直しは元のコミットのワークフローを使うためである。main の取り込みで新しい実行を起こす
-- 実装の PR がマージできないと分かったら、ruleset へ `markdown-link-check` を戻す
+- 切り替えの PR がマージできないと分かったら、ruleset へ `markdown-link-check` を戻す
 - マージの後に次のコマンドを打ち、0 で終わることを確かめる
 
 ```bash
@@ -195,9 +199,9 @@ python3 scripts/check-required-checks.py --repo devbasex/ai-plugins --branch mai
 ### 決定 7: 結果の来ないチェックを待たせないため、ruleset を先に外して 1 つの PR でマージする
 
 - **質問**: ruleset の変更とジョブの削除を、どの順で行うか
-- **選んだ案**: 実装の PR をマージする直前に ruleset から外し、すぐマージする（「処理の流れ」）
+- **選んだ案**: 切り替えの PR（ジョブの削除を main へ入れる PR。「処理の流れ」）をマージする直前に ruleset から外し、すぐマージする
 - 採らなかった案: 先に `required-checks-allow.json` の追加待ち（`awaiting`）へジョブ名 `markdown-link-check` を載せる PR を出し、ruleset を外してから、ジョブを消す PR を出す（`awaiting` に載せた名前は、必須に無くても「未登録」の失敗にならないので、ジョブが残る間もほかの PR は落ちない。ただし PR が 2 本になり、1 本目の宣言は 2 本目で消すだけのものになる）
-- 採らなかった案: マージの後に ruleset を外す（実装の PR が、結果の来ないチェックを待ってマージできない）
+- 採らなかった案: マージの後に ruleset を外す（切り替えの PR が、結果の来ないチェックを待ってマージできない）
 - **代償**: 切り替えの数分の間に実行された `required-checks-check` は落ち、そのブランチは main の取り込みが要る
 - 根拠: Value 5「完璧なものより、小さく「たぶん動く」ものが早く届く」・Value 3（MVV バージョン 11）。STD1
 
@@ -244,7 +248,7 @@ python3 scripts/check-required-checks.py --repo devbasex/ai-plugins --branch mai
 | 6 | 残す検査の今のテストが通る | 中身は変えない |
 | 7〜11・15 | レビューで見る（`.md` の文言を確かめるテストは書かない） | — |
 | 12 | `test_check_required_checks.py` が、実物の workflow と直した一覧で失敗 0 件になる。CI の `required-checks-check` が通る | ジョブか一覧の片方だけを直すと落ちる |
-| 13 | 実装の PR の本文の手順を管理者が読み、マージの後に `check-required-checks.py` を打つ（手動確認） | — |
+| 13 | 切り替えの PR の本文の手順を管理者が読み、マージの後に `check-required-checks.py` を打つ（手動確認） | — |
 | 14 | 全体テスト・`claude plugin validate .`・CI | — |
 
 ## 設計の結果
@@ -265,7 +269,7 @@ python3 scripts/check-required-checks.py --repo devbasex/ai-plugins --branch mai
 
 | 判断 | 当たるレッドライン | なぜ当たるか |
 | --- | --- | --- |
-| main の ruleset の必須のチェックから `markdown-link-check` を外す（決定 1・7） | C2 | マージの条件を変える。この設計の承認で見て、操作は実装の PR のマージの直前に行う |
+| main の ruleset の必須のチェックから `markdown-link-check` を外す（決定 1・7） | C2 | マージの条件を変える。この設計の承認で見て、操作は切り替えの PR のマージの直前に行う |
 | `.ndf/project.json` と `AGENTS.md` の運用の記述を書き換える | C7 | 利用者の設定と指示書の書き換え。実装の中でコミットし、承認ゲートで見る |
 
 ## 未確認のまま残ること
