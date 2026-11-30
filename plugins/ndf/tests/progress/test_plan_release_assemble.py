@@ -188,6 +188,7 @@ SEEN = {
     "runs_done": False,
     "status": None,
     "presented": False,
+    "foreign": False,
 }
 
 
@@ -201,6 +202,8 @@ SEEN = {
         ({"plan_started": False, "dispatched": False}, "dispatch"),
         ({"plan_started": False, "dispatched": False, "bump": True}, "launch"),
         ({"plan_started": False, "bump": True}, "launch"),
+        ({"plan_started": False, "foreign": True}, "stuck"),
+        ({"plan_started": False, "dispatched": False, "foreign": True}, "stuck"),
         ({"plan_started": False}, "wait"),
         ({"plan_started": False, "runs_done": True}, "stuck"),
         ({}, "wait"),
@@ -407,11 +410,13 @@ class _Hub:
         self.calls = []
         self.discarded = []
         self.left = ""
+        self.pushed = None
 
     def ports(self):
         return ra.Ports(
             dispatch=self._dispatch,
-            cd_runs=lambda at: self.runs,
+            # 版上げの PR があり、実行を指定していなければ、その PR を作った実行を返す
+            cd_runs=lambda at: self.runs if self.runs or self.bump is None else [OWN_RUN],
             open_bump=lambda: self.bump,
             start_plan=self._start,
             plan_result=lambda generation: self.results.get(generation),
@@ -421,6 +426,7 @@ class _Hub:
             branch_head=lambda branch: self.branches.get(branch),
             delete_branch=self._delete,
             discard_local=self._discard,
+            pushed_head=lambda branch: self.pushed,
         )
 
     def _discard(self, branch, published):
@@ -449,6 +455,8 @@ class _Hub:
         return True
 
 
+# `BUMP` の PR を作った、成功した組み立ての実行
+OWN_RUN = {"status": "completed", "conclusion": "success", "created_at": "2000-01-01T00:00:00Z", "updated_at": "2000-01-01T00:02:00Z"}
 RECORD = {"pr": 900, "branch": "release/v1.0.1", "recorded_head": "c1"}
 
 
@@ -514,7 +522,7 @@ def _close(st, pid, key, level=None):
         plan.close_request(conn, pid, key, "閉じる", level=level)
 
 
-BUMP = {"pr": 900, "branch": "release/v1.0.1", "head": "c0"}
+BUMP = {"pr": 900, "branch": "release/v1.0.1", "head": "c0", "created_at": "2000-01-01T00:01:00Z"}
 VALUES = {"pr": 900, "branch": "release/v1.0.1", "assembled_head": "c0"}
 MATERIAL = {"path": "/s/material-draft.md", "sha256": "a" * 64, "file_sha256": "b" * 64}
 # 提示まで進んだプランのステップごとの出力（書き足しの後の HEAD は c1 で、その親は組み立ての時点の HEAD c0）
@@ -548,13 +556,18 @@ def test_4304_assembly_starts_with_the_record_and_dispatch_then_waits_for_the_pr
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "start"
     later = _release(opened, pid)
     started = _read(opened, pid).assemblies
-    assert started == ({"generation": 1, "batch": [first], "level": "", "dispatched": {"step": "assemble", "generation": 1, "at": "t1"}},)
+    dispatched = {"step": "assemble", "generation": 1, "at": "t1"}
+    assert started == ({"generation": 1, "batch": [first], "level": "", "at": started[0]["at"], "dispatched": dispatched},)
     assert hub.calls == [("dispatch", "assemble", None)]
     # 版上げの PR が無く、実行が残っている間は待つ。起動の記録があるので、観測のたびに起動し直さない
-    hub.runs = [{"status": "in_progress", "conclusion": None}]
+    running = {**OWN_RUN, "status": "in_progress", "conclusion": None}
+    hub.runs = [running]
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "wait"
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "wait"
     hub.bump = dict(BUMP)
+    # 実行が終わるまでは、開いた PR を自分のものと決めない
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "wait"
+    hub.runs = [OWN_RUN]
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "launch"
     assert hub.calls == [("dispatch", "assemble", None), ("start", 1, (first,), None, 900, "release/v1.0.1", "c0")]
     hub.results[1] = {"status": None, "values": VALUES}
@@ -618,7 +631,7 @@ def test_4304_assembly_runs_that_ended_without_a_pr_open_release_stuck(opened, w
     first = _release(opened, pid)
     hub = _Hub()
     ra.advance_assembly(where, [first], hub.ports())
-    hub.runs = [{"status": "completed", "conclusion": "failure"}]
+    hub.runs = [{**OWN_RUN, "conclusion": "failure"}]
     got = ra.advance_assembly(where, [first], hub.ports())
     stuck = _read(opened, pid).requests[got["request"]]
     assert stuck.body["kind"] == ra.RELEASE_STUCK and stuck.body["step"] == "assemble"
@@ -669,6 +682,38 @@ def test_4304_the_recorded_head_advances_to_the_guide_push_and_the_stuck_branch_
     hub.calls.clear()
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "cleanup"
     assert hub.calls == [("close", 900), ("delete", "release/v1.0.1", "c1")]
+
+
+@pytest.mark.parametrize(
+    "runs",
+    [
+        # 起動の記録の後の実行が失敗した・PR が成功した実行の間の外で作られた
+        [{**OWN_RUN, "conclusion": "failure"}],
+        [{**OWN_RUN, "updated_at": "2000-01-01T00:00:30Z"}],
+    ],
+)
+def test_4304_a_bump_pr_not_made_by_the_dispatched_run_is_not_used(opened, where, runs):
+    pid = where["plan_id"]
+    first = _release(opened, pid)
+    hub = _Hub()
+    ra.advance_assembly(where, [first], hub.ports())
+    hub.bump, hub.runs = dict(BUMP), runs
+    got = ra.advance_assembly(where, [first], hub.ports())
+    body = _read(opened, pid).requests[got["request"]].body
+    assert (body["kind"], body["pr"], body["branch"]) == (ra.RELEASE_STUCK, None, None)
+    assert [c[0] for c in hub.calls] == ["dispatch"]
+
+
+@pytest.mark.parametrize(("step", "expected"), [("guide", "c1"), ("guide-worktree", "c0")])
+def test_4304_a_stop_after_the_guide_push_records_the_pushed_head(opened, where, step, expected):
+    pid = where["plan_id"]
+    first = _release(opened, pid)
+    hub = _Hub()
+    _assembled(opened, where, hub, first)
+    hub.results[1] = {"status": "stopped", "step": step, "summary": "止まった", "steps": {}, "values": VALUES}
+    hub.pushed, hub.parents["c1"] = "c1", "c0"
+    got = ra.advance_assembly(where, [first], hub.ports())
+    assert _read(opened, pid).requests[got["request"]].body["recorded_head"] == expected
 
 
 @pytest.mark.parametrize("status", ["ok", "gate"])
@@ -799,7 +844,7 @@ def test_4304_giving_up_a_failing_launch_opens_release_stuck_with_the_bump_to_cl
 def test_4304_a_pr_from_a_fork_is_not_a_bump_pr():
     def row(number, repo):
         head = {"ref": "release/v9.9.9", "sha": f"c{number}", "repo": None if repo is None else {"full_name": repo}}
-        return {"number": number, "head": head}
+        return {"number": number, "head": head, "created_at": "2000-01-01T00:00:00Z"}
 
     class _Pulls:
         repo = "example/app"
@@ -809,7 +854,7 @@ def test_4304_a_pr_from_a_fork_is_not_a_bump_pr():
 
     real = object.__new__(release_ports._Real)
     real.hub, real.release, real.strategy = _Pulls(), {}, type("S", (), {"production": "main"})()
-    assert real.open_bump() == {"pr": 3, "branch": "release/v9.9.9", "head": "c3"}
+    assert real.open_bump() == {"pr": 3, "branch": "release/v9.9.9", "head": "c3", "created_at": "2000-01-01T00:00:00Z"}
 
 
 # --- 組み立てのプラン・手引き・版上げの PR の見分け（release_ports。外を呼ばない部分） ------------------------------

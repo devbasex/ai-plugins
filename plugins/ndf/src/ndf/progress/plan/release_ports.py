@@ -19,7 +19,6 @@ import re
 import subprocess
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Optional
@@ -133,10 +132,6 @@ def _alive(pid: int) -> bool:
     return stat.rpartition(")")[2].split()[0] != "Z"
 
 
-def _now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 class _Real:
     """1 つの計画の組み立ての口。`root` はリポジトリの根、`base` は世代の保存先を置くディレクトリ。"""
 
@@ -156,7 +151,7 @@ class _Real:
         return self.base / f"{GENERATION_PREFIX}{generation}"
 
     def dispatch(self, inputs: Mapping[str, Any]) -> str:
-        at = _now()
+        at = ra.utc_stamp()
         given = {k: str(v) for k, v in inputs.items() if v is not None}
         with _github_failure("CD の workflow を起動できない"):
             self.hub.rest(
@@ -170,21 +165,22 @@ class _Real:
         params = {"event": "workflow_dispatch", "created": f">={at}", "per_page": LIST_LIMIT}
         with _github_failure("CD の workflow の実行を読めない"):
             body = self.hub.rest("GET", f"/repos/{self.hub.repo}/actions/workflows/{self.workflow}/runs", params=params)
-        return [{"status": r["status"], "conclusion": r["conclusion"]} for r in body["workflow_runs"]]
+        kept = ("status", "conclusion", "created_at", "updated_at")
+        return [{k: r[k] for k in kept} for r in body["workflow_runs"]]
 
     def open_bump(self) -> Optional[dict[str, Any]]:
         with _github_failure("開いた PR を読めない"):
             rows = self.hub.pages(f"/repos/{self.hub.repo}/pulls", {"state": "open", "base": self.strategy.production})
         # フォークの PR は版上げの PR にしない（外の人がブランチ名を合わせるだけで承認の質問に載るのを防ぐ）
         found = sorted(
-            (int(p["number"]), str(p["head"]["ref"]), str(p["head"]["sha"]))
+            (int(p["number"]), str(p["head"]["ref"]), str(p["head"]["sha"]), str(p["created_at"]))
             for p in rows
             if _in_repo(p["head"], self.hub.repo) and is_bump_branch(self.release, str(p["head"]["ref"]))
         )
         if not found:
             return None
-        number, branch, head = found[0]
-        return {"pr": number, "branch": branch, "head": head}
+        number, branch, head, created_at = found[0]
+        return {"pr": number, "branch": branch, "head": head, "created_at": created_at}
 
     def start_plan(self, launch: Mapping[str, Any]) -> None:
         where = self.generation_dir(int(launch["generation"]))
@@ -252,7 +248,8 @@ class _Real:
                     "status": "failed",
                     "step": "plan",
                     "summary": f"組み立てのプランのプロセスが結果を書く前に終わった（{where / LOG_FILE} を参照）",
-                    "steps": {},
+                    # 終わったステップの出力（書き足しの後の HEAD など）は、結果が無くても読む
+                    "steps": records.outputs_by_step(state_dir) if record is not None else {},
                     "values": values,
                 }
             return {"status": None, "values": values}
@@ -309,6 +306,20 @@ class _Real:
                 left.append(f"ローカルのブランチ {branch}")
         return f"未 push か未コミットがあり得るので残した: {'・'.join(left)}" if left else ""
 
+    def pushed_head(self, branch: str) -> Optional[str]:
+        """書き足しの作業場所（`.worktrees/<branch>`）の HEAD のうち、リモートのブランチに含まれるもの。無ければ None。"""
+        where = self.root / route.WORKTREES / branch
+        if not (where / ".git").exists():
+            return None
+        try:
+            head = git.Git(where).commit_or_none("HEAD")
+        except git.GitError as exc:
+            raise ra.PortError(f"作業場所 {where} の HEAD を読めない: {exc}") from None
+        # ブランチを取得できなければ push 済みと確かめられないので、記録の HEAD を進めない
+        if head is None or _run(["git", "fetch", "--", self.remote, f"refs/heads/{branch}"], where).returncode != 0:
+            return None
+        return head if self._published(where, head, ["FETCH_HEAD"]) else None
+
     def _published(self, cwd: Path, ref: str, published: Sequence[str]) -> bool:
         return any(_run(["git", "merge-base", "--is-ancestor", ref, c], cwd).returncode == 0 for c in published)
 
@@ -334,4 +345,5 @@ def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
         branch_head=real.branch_head,
         delete_branch=real.delete_branch,
         discard_local=real.discard_local,
+        pushed_head=real.pushed_head,
     )

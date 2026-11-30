@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import logging
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -135,15 +136,31 @@ def recorded_head(base: str, pushes: Sequence[tuple[str, str]]) -> str:
     return head
 
 
+def utc_stamp() -> str:
+    """組み立ての開始と起動の時刻（GitHub の `created_at` と文字列で比べられる ISO 8601 の UTC）。"""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def bump_owner(created_at: str, runs: Sequence[Mapping[str, Any]]) -> str:
+    """時刻 `created_at` に作られた版上げの PR が、この世代の起動より後の実行 `runs` の作ったものか（`OWN`・`WAIT`・`FOREIGN`）。
+
+    `OWN` は、成功した実行の始まりから終わりまでの間に作られた PR だけである。終わっていない実行があれば、決めずに `WAIT`。
+    """
+    if any(r["conclusion"] == RUN_SUCCESS and r["created_at"] <= created_at <= r["updated_at"] for r in runs):
+        return OWN
+    return WAIT if any(r["status"] != RUN_COMPLETED for r in runs) else FOREIGN
+
+
 def next_assembly(seen: Mapping[str, Any]) -> str:
     """組み立ての次の 1 つ（`cleanup`・`start`・`dispatch`・`launch`・`wait`・`ready`・`stuck`）。
 
     `seen` の項目: `unsettled`（前の版上げの PR かブランチの記録があり、片付いていない）・`started`（この世代の開始の記録が
-    ある）・`plan_started`（この世代の組み立てのプランを起動した）・`bump`（開いた版上げの PR が見つかった）・`dispatched`
+    ある）・`plan_started`（この世代の組み立てのプランを起動した）・`bump`（この世代の実行が作った版上げの PR が開いている）・
+    `foreign`（開いた版上げの PR が、この世代の実行の作ったものでない）・`dispatched`
     （この世代の組み立ての起動の記録がある）・`runs_done`（起動した組み立ての実行がすべて終わった）・`status`（プランの結果の
     `status`。流れている間は None）・`presented`（プランのステップ `present` の出力がある）。
 
-    起動の記録が無くても、版上げの PR が見つかれば起動し直さない（起動した後、記録を書く前に落ちた場合）。プランは提示の
+    起動の記録が無くても、この世代の実行が作った版上げの PR が見つかれば起動し直さない（起動した後、記録を書く前に落ちた場合）。プランは提示の
     `gate` で終わるので、`ok` か `gate` で終わり、提示の出力があるときだけ `ready` にする（#4304 の決定の記録の前提 6）。
     """
     if seen["unsettled"]:
@@ -153,6 +170,8 @@ def next_assembly(seen: Mapping[str, Any]) -> str:
     if not seen["plan_started"]:
         if seen["bump"]:
             return "launch"
+        if seen["foreign"]:
+            return "stuck"
         if not seen["dispatched"]:
             return "dispatch"
         return "stuck" if seen["runs_done"] else "wait"
@@ -202,7 +221,11 @@ MATERIAL_SHA256 = model.MATERIAL_KEY
 CLEANUP, ASSEMBLE = "cleanup", DISPATCH_ASSEMBLE
 # PR の状態の語（`Ports.pull` の `state`）と、終わった workflow の実行の `status`（`Ports.cd_runs`。GitHub の語）
 PR_OPEN, PR_MERGED = "open", "merged"
-RUN_COMPLETED = "completed"
+RUN_COMPLETED, RUN_SUCCESS = "completed", "success"
+# 開いた版上げの PR を誰が作ったかの語（`bump_owner`）
+OWN, WAIT, FOREIGN = "own", "wait", "foreign"
+# 書き足しの worker が push し得るステップ。ここで止まると `GUIDE_HEAD` の出力が無いので、作業場所の HEAD を読む
+GUIDE_PUSHING = ("guide", GUIDE_HEAD)
 ACTOR = model.WORKFLOW_ACTOR
 
 
@@ -215,8 +238,9 @@ class Ports(NamedTuple):
 
     - `dispatch(inputs)`: CD の workflow（`release.cd.workflow`）を `workflow_dispatch` で起動し、起動の直前の時刻（ISO 8601 の UTC）を
       返す。`inputs` は workflow の入力（`step`・`level`。`level` が None なら付けない）。T11 のマージの起動と共用する
-    - `cd_runs(at)`: 時刻 `at` 以後に `workflow_dispatch` で始まった CD の workflow の実行の（`status`・`conclusion`）の並び
-    - `open_bump()`: 開いた版上げの PR の `pr`・`branch`・`head`（見つけた時点の PR の HEAD）。無ければ None
+    - `cd_runs(at)`: 時刻 `at` 以後に `workflow_dispatch` で始まった CD の workflow の実行の（`status`・`conclusion`・`created_at`・
+      `updated_at`）の並び
+    - `open_bump()`: 開いた版上げの PR の `pr`・`branch`・`head`（見つけた時点の PR の HEAD）・`created_at`。無ければ None
     - `start_plan(launch)`: 組み立てのプランを切り離して起動する。`launch` は `generation`・`batch`・`level`（無ければ None）と、
       版上げの PR の `pr`・`branch`・`assembled_head`
     - `plan_result(generation)`: その世代のプランの結果。起動していなければ None、流れている間は `status` が None の辞書。
@@ -228,6 +252,7 @@ class Ports(NamedTuple):
     - `delete_branch(branch, commit)`: 先頭が `commit` のときだけリモートのブランチを削除する。断られたら偽
     - `discard_local(branch, published)`: 書き足しの作業場所とローカルのブランチのうち、先頭が `published` に含まれ、未コミットの
       変更が無いものを消す。残したものがあればその理由、無ければ空の文字列
+    - `pushed_head(branch)`: 書き足しの作業場所の HEAD。作業場所が無いか、HEAD がリモートのブランチに含まれなければ None
     """
 
     dispatch: Callable[[Mapping[str, Any]], str]
@@ -241,6 +266,7 @@ class Ports(NamedTuple):
     branch_head: Callable[[str], Optional[str]]
     delete_branch: Callable[[str, str], bool]
     discard_local: Callable[[str, Sequence[str]], str]
+    pushed_head: Callable[[str], Optional[str]]
 
 
 def _discard_local(record: Mapping[str, Any], ports: Ports, *remote_heads: Optional[str]) -> str:
@@ -319,15 +345,20 @@ def _step_output(steps: Mapping[str, Any], step: str, key: str) -> Any:
     return found.get(key) if found is not None else None
 
 
-def _head_of(values: Mapping[str, Any], steps: Mapping[str, Any], ports: Ports) -> Optional[str]:
+def _head_of(got: Mapping[str, Any], ports: Ports) -> Optional[str]:
     """プランの結果から、計画が記録する HEAD（`recorded_head`）。組み立ての時点の HEAD が無ければ None。
 
-    書き足しの後の作業場所の HEAD（ステップ `guide-head` の `head`。PR の今の HEAD ではない）とその親で 1 回だけ進める。親が組み立ての時点の HEAD でなければ進めない。
+    書き足しの後の作業場所の HEAD（ステップ `guide-head` の `head`。PR の今の HEAD ではない）とその親で 1 回だけ進める。親が
+    組み立ての時点の HEAD でなければ進めない。書き足しのステップ（`GUIDE_PUSHING`）で止まったときは、作業場所の push 済みの
+    HEAD を同じ条件で使う（worker が push した後に止まる場合）。
     """
+    values, steps = got["values"], got["steps"]
     base = values.get("assembled_head")
     if base is None:
         return None
     pushed = _step_output(steps, GUIDE_HEAD, "head")
+    if pushed is None and got.get("step") in GUIDE_PUSHING:
+        pushed = ports.pushed_head(str(values["branch"]))
     parent = ports.parent(str(pushed)) if pushed else None
     pushes = [(str(pushed), parent)] if pushed and parent is not None else []
     return recorded_head(str(base), pushes)
@@ -335,8 +366,8 @@ def _head_of(values: Mapping[str, Any], steps: Mapping[str, Any], ports: Ports) 
 
 def _made_by_plan(got: Mapping[str, Any], ports: Ports) -> dict[str, Any]:
     """プランが作った版上げの PR・ブランチ（起動の値）と記録の HEAD（片付けが読む中身）。"""
-    values, steps = got["values"], got["steps"]
-    return {"pr": values.get("pr"), "branch": values.get("branch"), "recorded_head": _head_of(values, steps, ports)}
+    values = got["values"]
+    return {"pr": values.get("pr"), "branch": values.get("branch"), "recorded_head": _head_of(got, ports)}
 
 
 def _open_in(spec: Mapping[str, Any], generation: Optional[int], expect: str, body: dict[str, Any], reason: str) -> Optional[str]:
@@ -365,7 +396,7 @@ def _write_started(spec: Mapping[str, Any], batch: list[str]) -> Optional[dict[s
             return None
         generation = len(view.assemblies) + 1
         level = level_of(view, batch)
-        body = {"generation": generation, "batch": batch, "level": "" if level is None else level}
+        body = {"generation": generation, "batch": batch, "level": "" if level is None else level, "at": utc_stamp()}
         draft = model.EventDraft("release_assembly_started", ACTOR, str(generation), payload=body)
         table._append(conn, spec["plan_id"], [draft])
         return body
@@ -463,9 +494,14 @@ def _stuck_without_pr(spec: Mapping[str, Any], generation: Optional[int], expect
     return {"ok": True, "step": "stuck", "request": key} if key is not None else _moved_on("観測の後に組み立ての進みが変わった")
 
 
-def _assembled_without_pr(spec: Mapping[str, Any], started: Mapping[str, Any]) -> dict[str, Any]:
-    """起動した組み立ての実行がすべて終わったのに、版上げの PR が無い。"""
+def _assembled_without_pr(spec: Mapping[str, Any], started: Mapping[str, Any], other: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    """この組み立てが作った版上げの PR が無い。`other` は開いているがこの組み立てのものと確かめられない版上げの PR。"""
     reason = "CD の workflow の組み立ての実行がすべて終わったのに、開いた版上げの PR が無い"
+    if other is not None:
+        reason = (
+            f"開いている版上げの PR #{other['pr']}（ブランチ {other['branch']}）は、この組み立ての実行が作ったと確かめられないので"
+            "使わない。PR を閉じるかマージしてから、このリクエストを閉じる"
+        )
     return _stuck_without_pr(spec, int(started["generation"]), ASSEMBLING, list(started["batch"]), reason)
 
 
@@ -530,18 +566,28 @@ def _plan_ended(spec: Mapping[str, Any], started: Mapping[str, Any], got: Mappin
 
 
 def _assembling_seen(started: Mapping[str, Any], ports: Ports) -> dict[str, Any]:
-    """組み立て中の世代の観測（`next_assembly` の `seen` と、プランの結果 `got`・版上げの PR `bump`）。外を読むのは要る分だけ。"""
+    """組み立て中の世代の観測（`next_assembly` の `seen` と、プランの結果 `got`・版上げの PR `bump`・使わない PR `other`）。
+    外を読むのは要る分だけ。
+
+    開いた版上げの PR は、起動の記録（無ければ開始の記録）の時刻より後の実行が作ったもの（`bump_owner`）だけを使う。
+    起動の記録があるのに実行がまだ一覧に無ければ、誰が作ったかを決めずに待つ。
+    """
     got = ports.plan_result(int(started["generation"]))
     dispatched = started.get("dispatched")
-    bump = ports.open_bump() if got is None else None
-    runs = ports.cd_runs(str(dispatched["at"])) if got is None and bump is None and dispatched else []
+    found = ports.open_bump() if got is None else None
+    since = str((dispatched or started)["at"])
+    runs = ports.cd_runs(since) if got is None and (found is not None or dispatched) else []
+    owner = bump_owner(str(found["created_at"]), runs) if found is not None else None
+    foreign = owner == FOREIGN and bool(runs or not dispatched)
     return {
         "unsettled": False,
         "started": True,
         "plan_started": got is not None,
-        "bump": bump,
-        "dispatched": dispatched is not None,
-        "runs_done": bool(runs) and all(r.get("status") == RUN_COMPLETED for r in runs),
+        "bump": found if owner == OWN else None,
+        "foreign": foreign,
+        "other": found if foreign else None,
+        "dispatched": dispatched is not None or owner == WAIT,
+        "runs_done": bool(runs) and all(r["status"] == RUN_COMPLETED for r in runs),
         "status": None if got is None else got.get("status"),
         "presented": got is not None and got["status"] is not None and PRESENT_STEP in got["steps"],
         "got": got,
@@ -585,7 +631,7 @@ def advance_assembly(spec: Mapping[str, Any], batch: Sequence[str], ports: Ports
         if step == "wait":
             return {"ok": True, "step": "wait"}
         if not seen["plan_started"]:
-            return _assembled_without_pr(spec, started)
+            return _assembled_without_pr(spec, started, seen["other"])
         values = seen["got"]["values"]
         made = _bump_made(values.get("pr"), values.get("branch"), values.get("assembled_head"))
         return _plan_ended(spec, started, seen["got"], step, ports)
