@@ -291,23 +291,28 @@ def _cmd_request_answer(a: argparse.Namespace, where: run.Where) -> dict[str, An
 
     途中で落ちても同じ引数で打ち直せる（承認ゲートの回答は冪等のキーがリクエストのキーで、証跡は同じ行を重ねない）。
     記録済みの同じ回答は、承認ゲートの回答も証跡も打たずに成功で返す。
+
+    回答の有無を読むところから記録するまでを、リクエストごとの排他（`store.run_lock`）で囲む。並行する違う回答が
+    どちらも証跡を書くと、計画の記録と PR の最新の証跡が食い違うため。排他を取れない呼び出しは何も書かずに断る。
     """
     answer = RequestAnswer(a.result, a.reason, a.by)
     written: list[str] = []
     with store.open_store(where.url, where.root) as st:
         with store.transaction(st) as conn:
             pid = _pid(conn, where.repo, a.plan)
-            view, rows = lane.read_view(conn, pid)
-            request = answerable_request(view, a.request, answer)
-            found = answered_row(conn, pid, rows, request)
-        argv = _evidence_argv(a, request, found) if request.answer is None else None
-        if argv is not None:
-            got = _sub_result(argv)
-            if got["status"] != result.OK:
-                return got
-            written = got["warnings"] if "warnings" in got else []
-        with store.transaction(st) as conn:
-            new, in_lane = answer_request(conn, pid, a.request, answer)
+        with store.run_lock(st, f"{pid}/request/{a.request}"):
+            with store.transaction(st) as conn:
+                view, rows = lane.read_view(conn, pid)
+                request = answerable_request(view, a.request, answer)
+                found = answered_row(conn, pid, rows, request)
+            argv = _evidence_argv(a, request, found) if request.answer is None else None
+            if argv is not None:
+                got = _sub_result(argv)
+                if got["status"] != result.OK:
+                    return got
+                written = got["warnings"] if "warnings" in got else []
+            with store.transaction(st) as conn:
+                new, in_lane = answer_request(conn, pid, a.request, answer)
         warnings = [*st.warnings, *written]
     said = "記録した" if new else "記録してある"
     out = _ok(f"計画 {a.plan} のリクエスト {a.request} の回答（{a.result}）を{said}", request=a.request, result=a.result)

@@ -343,3 +343,21 @@ def test_cli_answer_does_not_drop_gate_values_of_a_question_without_a_source(pla
     code, out = _answer(capsys, key, "approved", "human", *more)
     assert code == causes.exit_code("refused") and "確かめられず" in out["cause"]["detail"]
     assert planned.written() == (0, 0) and commands == []
+
+
+def test_cli_answer_of_a_release_writes_no_trail_while_the_same_request_is_being_answered(planned, commands, capsys, monkeypatch):
+    # I2: 証跡を書いている間の違う回答は、証跡も記録も書かずに断る。打ち直しは記録済みの回答を読んで断る
+    key = planned.run(lambda conn: _release_ready(conn, planned.pid))
+    probe, during = launch._probe, []
+
+    def answer_while_writing(argv, run):
+        if not during:
+            during.append(None)  # 排他が無いときに、内側の呼び出しがさらに入れ子にならないようにする
+            during[0] = _answer(capsys, key, "rejected")
+        return probe(argv, run)
+
+    monkeypatch.setattr(launch, "_probe", answer_while_writing)
+    assert _answer(capsys, key)[0] == 0
+    assert during[0][0] == causes.exit_code("refused")
+    assert _answer(capsys, key, "rejected")[0] == causes.exit_code("refused")
+    assert len(commands) == 1 and planned.written() == (1, 0)
