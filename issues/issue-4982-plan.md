@@ -75,9 +75,9 @@
 
 ### Task 6: 停止済みのスプリントを、上限の判定を通して起動し直す
 - **対象ファイル:** `src/ndf/progress/plan/run.py`・`src/ndf/progress/plan/run_decide.py`・`tests/progress/test_plan_run_seat.py`
-- **変更内容:** `Launch.seat`・`Snapshot` の `seats`・`vacates`・`settles` と `with_seats`・`_seated`・`launch_lane` の分岐・`_reseat`・`_confirm_seat`・`_same_trial`・`_rebuilt`・`_rank`（停止済みのスプリントの操作を新しいスプリントか開発ループの開始より先に実行する）・`stale` を失敗に数えない（決定 3・4・10）。終了する操作はまだ無いので、停止済みのスプリントはテストが記録して作る
+- **変更内容:** `Launch.seat`・`Snapshot` の `seats`・`vacates`・`settles` と `with_seats`・`_seated`・`launch_lane` の分岐・`_reseat`・`_confirm_seat`・`_same_trial`・`_rebuilt`・`_rank`（停止済みのスプリントの操作を新しいスプリントか開発ループの開始より先に実行する）・`stale` を失敗に数えない・`RunState.reseats` と、区切りで止めた計画でも停止済みのスプリントの起動し直しの `launch_failed` を知らせる `_reportable`（決定 3・4・10）。終了する操作はまだ無いので、停止済みのスプリントはテストが記録して作る
 - **満たす受け入れ条件:** 4982:2・4982:3（起動し直しの側）・4982:5・4982:6
-- **進め方:** 失敗するテスト（上限 1 で待ち、空いたら 1 回だけ起動・T4 の後と T5 の後で止めて再実行しても起動は合わせて 1 回・リクエストを閉じた後の起動の失敗は停止済みへ戻る・`next` の前に conductor が落ちる）→ 通す最小実装 → 整理
+- **進め方:** 失敗するテスト（上限 1 で待ち、空いたら 1 回だけ起動・T4 の後と T5 の後で止めて再実行しても起動は合わせて 1 回・リクエストを閉じた後の起動の失敗は停止済みへ戻る・区切りで止めた計画でも起動し直しの失敗が上限に達すると `launch_failed` を 1 回・`next` の前に conductor が落ちる）→ 通す最小実装 → 整理
 
 ### Task 7: 起動の中断で残った再起動中のスプリントを、確かめの操作で決める
 - **対象ファイル:** `src/ndf/progress/plan/run.py`・`src/ndf/progress/plan/run_decide.py`・`tests/progress/test_plan_run_seat.py`・`tests/progress/test_plan_run_recovery.py`

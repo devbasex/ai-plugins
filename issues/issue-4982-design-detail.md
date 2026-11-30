@@ -399,7 +399,7 @@ plugins/ndf/
 | `vacate_lane`・`settle_seat` | 一覧を読めない・状態が違う | 同上・古い操作 | 各手順 | 呼び出し元へ `stale` | 出さない | 失敗に数えない。次の観測で再実行できる |
 | `_confirm_seat` | 一覧を読めない | 同上 | `launch.wrappers()` | 呼び出し元へ None | 出さない | 再起動中のまま数える |
 | `_reseat` | 上限・起動の排他を取れない | ほかのレーンで同時実行数が上限に達している | `machine.admitted` | 呼び出し元へ返す（待ち） | `ndf lanes status` の読み方は変わらない | 停止済みのまま。次の観測で再実行できる |
-| `_reseat` | 起動の失敗 | tmux・起動の確かめ・応答待ちの切れ | `go` の結果と一覧 | 再試行（操作のキーで数える） | 回数の上限に達したら `launch_failed` のリクエスト | 上の表のとおり。2 本目は起動しない |
+| `_reseat` | 起動の失敗 | tmux・起動の確かめ・応答待ちの切れ | `go` の結果と一覧 | 再試行（操作のキーで数える） | 回数の上限に達したら `launch_failed` のリクエスト（区切りで止めた計画でも書く） | 上の表のとおり。2 本目は起動しない |
 | `launch_lane` | `launch.Unsupported` | 起動の入力を組めない | `first_input` | これまでどおり `final` の失敗 | `launch_failed` | スプリントは停止済みのまま |
 
 ### 並行と排他
@@ -450,7 +450,7 @@ plugins/ndf/
 | `_rank` | `src/ndf/progress/plan/run_decide.py` | 新設 | `(act) -> int` | 止める操作 0・`Vacate` と `Settle` 1・`seat > 0` の `Launch` 2・ほか 3 |
 | `_after_launch` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない（`act` は `Launch \| Vacate`） | `stale` を失敗に数えず、`Vacate` を止める操作と同じに扱う |
 | `_fail` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない（同上） | `Vacate` の、回数の上限に達した失敗を `final`・`halt_failed` にする |
-| `_reportable` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない | 区切りで止めた計画でも、終了の操作（キーが `vacate:` で始まる）の `halt_failed` を書く |
+| `_reportable` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない | 区切りで止めた計画でも、終了の操作（キーが `vacate:` で始まる）の `halt_failed` と、キーが `RunState.reseats` にある `launch_failed` を返す |
 
 - `_seated`: スプリントが終了処理中・再起動中か、`vacates` に載れば None。目標の再設定（`/goal` の入れ直し）の操作（`goal` があり `recovery` でなく、`regate` も無い）は、スプリントが稼働中でなければ None。それ以外の操作は、スプリントが停止済みなら `seat=<観測の seq>` を持たせる。`seats` に無いスプリントはそのまま返す。出し直しの起動（`regate` がある）は `goal` を持つが、目標の再設定には含めず「それ以外の操作」として扱う
 - 出し直しの起動
@@ -461,7 +461,8 @@ plugins/ndf/
   - 続きの起動の数え方: `_of_work` は `regate:<sid>:` で始まるキーもそのスプリントの続きの起動に数える
   - 起動の入力: `first_input` の `goal` の分岐（`launch.goal_prompt`）をそのまま使う
 - `_launches`: スプリントや開発ループを始める操作と止める操作は変えない。`_cancels_given_up` と `_candidates` の絞り込みは、`cancel`・`sprint` を `Launch` の操作だけから読む
-- `_after_launch`: 結果が `stale` なら `tried` に足すだけにする（`waiting` と同じ）。`act.stops` の操作は `history` と `started` に入れない
+- `_after_launch`: 結果が `stale` なら `tried` に足すだけにする（`waiting` と同じ）。`act.stops` の操作は `history` と `started` に入れない。待ちでも `stale` でもない結果の `Launch` が `seat > 0` か `regate` を持てば、そのキーを `reseats` に足す
+- 区切りで止めた計画の起動の失敗（設計書の決定 4）: `_reportable` は、今の「再開の指示を受けた作業の `launch_failed`」に加えて、キーが `reseats` にある `launch_failed` を返す。`reseats` で持つのは、起動に一度成功した後の再実行が `seat` 0 の操作になり、操作の値からは停止済みからの起動し直しと分からないためである。期限切れの失敗（`_expire_launched`）も同じキーなので含まれる。`reseats` は判断の状態で、記録した操作と結果から毎回同じ値になる。前の版の記録の操作は `seat` も `regate` も持たないので空のままで、`durable.FORMAT` は上げない
 - `Settle` の結果は、`decide` が `tried` に足して `_after_observe` へ進むだけである。`launched` にも失敗にも数えず、打ち切らない
 - `_expire_launched` は変えない。`_launches` に残る `Vacate` と続きの操作のキーを、これまでと同じ期限で数える。`_expiry_reason` は `act.stops` で文面を選ぶ
 - `decide`・`_perform` は、`Vacate` を `vacate_lane`、`Settle` を `settle_seat` へ分ける。`Act` に 2 つの型を足す
@@ -478,6 +479,7 @@ plugins/ndf/
 | `Launch.regate` | 欄（値があればキーは `regate:<goal>:<regate>`） | `run_decide.py` | `None` |
 | `Launch.stops` | 性質（`halt` を返す） | `run_decide.py` | — |
 | `Snapshot.seats`・`vacates`・`settles`・`regates` | 欄 | `run_decide.py` | 空の並び |
+| `RunState.reseats`（停止済みからの起動し直しと出し直しの起動を実行したキー） | 欄 | `run_decide.py` | 空の組 |
 
 ### 異常系の処理
 
@@ -502,7 +504,7 @@ plugins/ndf/
 | `_candidates`・`_rank` | 止める操作 → 同時実行の空きを作る操作 → 停止済みのスプリントの操作 → 新しいスプリントか開発ループの開始 | 同じ順位の中は今の並び | — |
 | `_after_launch` | `Vacate` の成功は `launched` | `stale` は失敗に数えない | 起動し直した 1 スプリントの conductor が next の前に落ちると、期限の後に同じキーで再実行する |
 | `_fail` | `Vacate` の失敗が上限に達すると `halt_failed` | `Settle` は数えない | — |
-| `_reportable` | 区切りで止めた計画で、`vacate:` のキーの `halt_failed` を返す | `halt:` のキーの `halt_failed` は、区切りでは返さない | — |
+| `_reportable` | 区切りで止めた計画で、`vacate:` のキーの `halt_failed` と、`seat > 0` か `regate:` で起動したキーの `launch_failed` を返す | 起動の成功の後、`seat` 0 の同じキーの再実行が上限に達した `launch_failed` も返す。`halt:` のキーの `halt_failed` は、区切りでは返さない | 停止済みから起動し直していないキーの `launch_failed` は、再開の指示が無ければ返さない |
 
 ## 計画の知らせ（`plan/wait`）
 
