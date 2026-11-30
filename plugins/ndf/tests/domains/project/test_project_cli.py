@@ -709,10 +709,13 @@ def test_check_ignored_reads_sources_with_a_colon_and_skips_negated_rules(monkey
 
 
 def _tree(repo: Path) -> tuple[bytes | None, dict[str, bytes]]:
-    """索引とworktreeの状態（.git/index の中身と、.git の外の各ファイル（無視されたものを含む）のパスと中身）。git は起動しない。"""
+    """索引とworktreeの状態（.git/index の中身と、.git の外の各ファイル（無視されたものを含む）のパスと中身）。git は起動しない。
+    書き込みの前に取るロックの保存先（`.ndf/var/`。自分で無視させる機械の状態）は数えない。"""
     index = repo / ".git" / "index"
     contents = {
-        str(f.relative_to(repo)): f.read_bytes() for f in sorted(repo.rglob("*")) if f.is_file() and ".git" not in f.relative_to(repo).parts
+        str(f.relative_to(repo)): f.read_bytes()
+        for f in sorted(repo.rglob("*"))
+        if f.is_file() and ".git" not in f.relative_to(repo).parts and f.relative_to(repo).parts[:2] != (".ndf", "var")
     }
     return (index.read_bytes() if index.exists() else None), contents
 
@@ -758,7 +761,7 @@ def test_a_held_lock_stops_the_write_without_reading(repo, tmp_path, monkeypatch
     measure = _checks_file(tmp_path, repo)
     real = cli.limits.seconds
     monkeypatch.setattr(cli.limits, "seconds", lambda name: 0 if name == "branch-strategy.write-lock" else real(name))
-    with FileLock(str(bw.lock_at(check.repo_dirs(repo).common))):
+    with FileLock(str(bw.lock_at(repo))):
         assert _write_cli(repo, measure) == 1
         assert _stopped(capsys, last_result) == "別の実行が設定を書いています。終わってから打ち直してください"
         assert cli.main(["write", "--root", str(repo), "--measure", str(measure), "--dry-run"]) == 2  # --dry-run はロックを取らない

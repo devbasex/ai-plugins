@@ -20,7 +20,7 @@ from ndf.core import branch_strategy_legacy as legacy
 from ndf.domains.project import strategy_measure, strategy_migrate
 from ndf.domains.project import strategy_write as bw
 
-from ._branch_strategy import fake_api, git, history_repo, make_repo, run_cli
+from ._branch_strategy import fake_api, history_repo, make_repo, run_cli
 
 REPO_ROOT = Path(__file__).resolve().parents[5]  # このリポジトリ（ai-plugins）の根
 
@@ -127,14 +127,14 @@ def test_remove_section(tmp_path):
     assert bw.plan_remove(root).diff == []
 
 
-def test_lock_is_shared_with_the_10_series(tmp_path, monkeypatch):
-    """錠は git の共通ディレクトリの `ndf-branch-strategy.lock`（10 系と同じ実ファイル）で、取られていれば書かない。"""
+def test_lock_is_under_the_main_ndf_var_and_blocks_the_write(tmp_path, monkeypatch):
+    """錠はメインディレクトリの `.ndf/var/locks/branch-strategy.lock` で、取られていれば書かない。"""
     root = make_repo(tmp_path, {"project.json": {"version": 1}})
     plan = bw.plan_write(root, section("docs"))
-    common = Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
-    assert bw.lock_path(root) == bw.lock_at(common) == common / "ndf-branch-strategy.lock"
+    lock = Path(root).resolve() / ".ndf" / "var" / "locks" / "branch-strategy.lock"
+    assert bw.lock_path(root) == bw.lock_at(root) == lock
     monkeypatch.setattr(bw.limits, "seconds", lambda name: 0.1)
-    with FileLock(str(common / "ndf-branch-strategy.lock")):
+    with FileLock(str(lock)):
         with pytest.raises(bw.WriteError) as e:
             bw.commit_plan(root, plan, plan.digest)
     assert "別の実行" in e.value.reason

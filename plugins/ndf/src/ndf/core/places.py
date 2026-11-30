@@ -203,6 +203,14 @@ def _write_ignore_all(folder: Path) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def own_ignore(folder: Path) -> Optional[Path]:
+    """`folder` の `.gitignore` が、用意が置く中身のままのファイルならそのパス。無い・リンク・中身が違えば None。"""
+    target = folder / ".gitignore"
+    if target.is_symlink() or not target.is_file() or target.read_bytes() != IGNORE_ALL.encode():
+        return None
+    return target
+
+
 def _make(folder: Path, ignore: bool, private: bool) -> None:
     """フォルダを作り、`ignore` なら無視させる。無視させられなければ、この呼び出しで作ったフォルダを残さない。"""
     existed = folder.is_dir()

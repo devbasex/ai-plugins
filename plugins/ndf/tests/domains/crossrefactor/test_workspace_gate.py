@@ -28,7 +28,44 @@ def _repo(tmp_path: Path, name: str, monkeypatch: pytest.MonkeyPatch) -> git.Git
 def test_without_the_shared_base_the_root_is_unchanged(tmp_path, monkeypatch):
     monkeypatch.delenv("NDF_WORKTREE_BASE", raising=False)
     repo = _repo(tmp_path, "a", monkeypatch)
-    assert workspace.root_of(repo, 7) == (tmp_path / "a").resolve() / ".worktrees" / ".ndf" / "rf7"
+    assert workspace.root_of(repo, 7) == (tmp_path / "a").resolve() / ".ndf" / "var" / "work" / "rf7"
+    assert repo.run("status", "--porcelain") == ""
+
+
+def _old_root(repo: git.Git) -> Path:
+    return repo.common_dir().parent / ".worktrees" / ".ndf" / "rf7"
+
+
+def test_a_root_in_progress_at_the_previous_location_is_kept(tmp_path, monkeypatch):
+    monkeypatch.delenv("NDF_WORKTREE_BASE", raising=False)
+    repo = _repo(tmp_path, "a", monkeypatch)
+    old = _old_root(repo)
+    store.save(store.path_of(old), {"items": []})
+    assert workspace.root_of(repo, 7) == old
+    git_sandbox.sh(repo.cwd, "worktree", "add", "-q", "-b", "feat", str(tmp_path / "wt"))
+    assert workspace.root_of(git.Git(tmp_path / "wt"), 7) == old
+
+
+@pytest.mark.parametrize("held", [None, "", "broken", {}, {"gate_logs": []}, {"gate_logs": [], "repo": "/r"}])
+def test_a_finished_root_at_the_previous_location_is_not_used(tmp_path, monkeypatch, held):
+    monkeypatch.delenv("NDF_WORKTREE_BASE", raising=False)
+    repo = _repo(tmp_path, "a", monkeypatch)
+    old = _old_root(repo)
+    old.mkdir(parents=True)
+    if isinstance(held, dict):
+        store.save(store.path_of(old), held)
+    elif held is not None:
+        store.path_of(old).write_text(held, encoding="utf-8")
+    assert workspace.root_of(repo, 7) != old
+
+
+def test_the_new_root_wins_over_the_previous_location(tmp_path, monkeypatch):
+    monkeypatch.delenv("NDF_WORKTREE_BASE", raising=False)
+    repo = _repo(tmp_path, "a", monkeypatch)
+    fresh = workspace.root_of(repo, 7)
+    fresh.mkdir(parents=True)
+    store.save(store.path_of(_old_root(repo)), {"items": []})
+    assert workspace.root_of(repo, 7) == fresh
 
 
 def test_two_repositories_sharing_the_base_get_different_roots(tmp_path, monkeypatch):
