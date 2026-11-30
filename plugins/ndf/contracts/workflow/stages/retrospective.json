@@ -22,7 +22,7 @@
   "metadata": {
     "ndf": {
       "stage": "振り返り",
-      "phase": "close",
+      "phase": "retrospective",
       "inputs": [
         "issues"
       ]

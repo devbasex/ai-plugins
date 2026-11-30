@@ -22,7 +22,7 @@
   "metadata": {
     "ndf": {
       "stage": "棚卸し",
-      "phase": "close",
+      "phase": "backlog",
       "inputs": [
         "issues"
       ]

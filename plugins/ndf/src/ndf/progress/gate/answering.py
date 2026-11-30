@@ -810,11 +810,32 @@ def _same(held: model.Event, a: Answer, machine_id: str) -> dict[str, Any]:
     return command.with_warnings(out, after=warnings)
 
 
-def lane_env(env: run.Env) -> run.Env:
+def lane_env(env: run.Env, cwd: Optional[Path] = None, base: Optional[Callable[[], lane.BaseRef]] = None) -> run.Env:
     """スプリントの完了と同じトランザクションで、スプリントを持つレーンの行を終える `Env`（決定 17。レーンの外なら何もしない）。
 
-    あわせて、スプリントが計画のレーンの行にあるかを読む口（読み手役のステップを済ませる判定。#4446）を足す。"""
-    return replace(env, ended=lambda conn, machine_id: lane.end_row(conn, machine_id, lane.COMPLETED, run.ACTOR), in_lane=in_lane)
+    あわせて、スプリントが計画のレーンの行にあるかを読む口（読み手役のステップを済ませる判定。#4446）と、フェーズの境で
+    入るか待つかをレーンへ書く口・今の待ちを読む口・変わったファイルの確認を書く口（#4050）を足す。実装の待ちの Git の
+    部品（基のブランチの参照 `base` と `cwd` の `Git`）は、呼ばずに渡す（Git が要る行だけが呼ぶ）。`base` を省けば、
+    `cwd` のリモート名とブランチ戦略のスプリントの PR のマージ先から組む。"""
+    where = cwd if cwd is not None else Path.cwd()
+
+    def git() -> Git:
+        return Git(where)
+
+    reader = lane.GitReader(base if base is not None else (lambda: base_ref_of(where)), git)
+    return replace(
+        env,
+        ended=lambda conn, machine_id: lane.end_row(conn, machine_id, lane.COMPLETED, run.ACTOR),
+        in_lane=in_lane,
+        hold=lambda conn, machine_id, s, phase, paths: lane.enter_phase(conn, machine_id, s.name, phase, paths, reader),
+        hold_all=lane.hold_phases,
+        peek=lane.peek_hold,
+        review_drift=lane.review_drift,
+    )
+
+
+# 実装の待ちが読む基のブランチ（一覧の作り直しと同じ関数）
+base_ref_of = lane.base_ref_of
 
 
 def in_lane(st: store.Store, machine_id: str) -> bool:

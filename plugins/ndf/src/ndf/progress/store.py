@@ -575,6 +575,11 @@ def append_events(
     return _write_drafts(ctx, kept)
 
 
+def append_latest(conn: sa.Connection, machine_id: str, drafts: list[model.EventDraft]) -> list[int]:
+    """最後の番号を読み、その後へ事象を追記する。呼び手が事象を読まずに書くとき（計画の排他の中など）に使う。"""
+    return append_events(conn, machine_id, drafts, last_seq(conn, machine_id))
+
+
 # 判定の出力（`model.MVV_KEY`）を payload に持つ事象の種類 → 出力を持つ object までの payload のキー
 _MVV_HOLDERS = {
     model.rules()[("sprint", "step_recorded")].kind: ("report", "outputs"),

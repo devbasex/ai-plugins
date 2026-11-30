@@ -659,7 +659,7 @@ def ask_parser() -> argparse.ArgumentParser:
 
 def _drive_env(st: store.Store, cwd: Path, reader: TargetReader, revoke: reopening.Revoke, hub: Callable[[], GitHub]) -> run.Env:
     """レーンの行を終え、記録した承認を今の対象に照らし、境界の前になる承認を取り消せて、MVV の承認の証跡を書ける `Env`。"""
-    env = lane_env(run.Env(facts=command.facts_of))
+    env = lane_env(run.Env(facts=command.facts_of), cwd)
     trail = partial(mvv_trail.ensure, hub)
     confirm = delivery_check.held_check(hub, cwd, reader)
     env = replace(env, standing=standing(reader, st.root), confirm=confirm, forget=reader.forget, revoke=revoke, mvv_trail=trail)

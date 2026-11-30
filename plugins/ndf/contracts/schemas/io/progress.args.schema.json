@@ -326,6 +326,17 @@
           "type": "string",
           "x-ndf-positional": true
         },
+        "--spec-paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "確定仕様化に入る前に登録する、書く確定仕様のパス（glob 可）。重なりを見ないなら none"
+        },
+        "--drift-reviewed": {
+          "type": "string",
+          "description": "実装の待ちの間に変わったファイルを確かめて、続けると判断した理由"
+        },
         "--cwd": {
           "type": "string",
           "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"

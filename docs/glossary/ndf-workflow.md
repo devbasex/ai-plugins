@@ -111,6 +111,7 @@ NDF が提供する工程・承認ゲート・モード・ステップの語。d
 | 文字列 | — | 文字の並びとして持つ値 | 字で持（単独） | — | `docs/specifications/ndf-glossary-deprecated-meaning.md` |
 | バージョン | — | ソフトウェア・文書・形式・設定を区別する番号か名前 | 版（単独） | — | `plugins/ndf-next/skills/development-workflow/references/glossary.md` |
 | 保存先 | `location` | ファイル・ディレクトリを置く場所。ndf-next では保存先の表（contracts/domains/locations.json）が ID ごとに持つ | 置き場 | — | `plugins/ndf-next/skills/development-workflow/references/glossary.md` |
+| 機械の状態のディレクトリ | — | メインディレクトリの `.ndf/var/`。ステートマシン・ロック・worktree レジストリ・退避した worktree・リリース記録の共有・cross 系の作業場所を置く、追跡しないディレクトリ。作るときに中へ `*` だけの `.gitignore` を置く | — | — | — |
 | 定義 | — | コントラクトの表やスキーマに書いて決めること（「表に定義する」） | 宣言 | — | `plugins/ndf-next/skills/development-workflow/references/glossary.md` |
 | キー | `key` | 行・記録・ロックを引く識別子 | 鍵（単独） | — | `plugins/ndf-next/skills/development-workflow/references/glossary.md` |
 | 起動 | `launch` | プロセス・セッションを始めること。始め直すことは再起動と呼ぶ。課題を新しく作ることは起票と呼ぶ | 起こす、起こし、起こさ、起こせ | — | `plugins/ndf-next/skills/development-workflow/references/glossary.md` |

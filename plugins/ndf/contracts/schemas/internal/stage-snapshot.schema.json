@@ -13,6 +13,7 @@
     "sha256": {"type": "string", "description": "モードの定義と工程の定義の指紋（開発ループの行は空）"},
     "height": {"type": "integer", "minimum": 0, "description": "モードの重さの順"},
     "stages": {"type": "array", "items": {"$ref": "#/$defs/stage"}, "description": "工程の定義（並びの順）"},
+    "phases": {"type": "array", "items": {"$ref": "#/$defs/phase"}, "description": "作ったときのフェーズの表（workflow/phases.json）の写し。無い文書は #4050 の前の旧形式で、工程を定義の並びのまま流す"},
     "context": {"type": "object", "description": "作成の時点の文脈（形は workflow/context.schema.json で、内部データの種類 context として読む）"},
     "enablement": {"type": "object", "additionalProperties": {"$ref": "#/$defs/enablement"}, "description": "工程の名前 → 有効と無効"}
   },
@@ -26,7 +27,7 @@
       "properties": {
         "id": {"type": "string", "minLength": 1},
         "name": {"type": "string", "minLength": 1},
-        "phase": {"type": "string", "minLength": 1},
+        "phase": {"$ref": "#/$defs/optional_text", "description": "工程のフェーズ。null はフェーズの境にならない工程（クリーンアップ）。旧形式の文書は close を持つ"},
         "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}},
         "when": {"$ref": "#/$defs/keys"},
         "per_issue": {"type": "boolean"},
@@ -37,6 +38,19 @@
         "optional_inputs": {"$ref": "#/$defs/keys"},
         "input_ref": {"$ref": "#/$defs/optional_text"},
         "output_ref": {"$ref": "#/$defs/optional_text"}
+      }
+    },
+    "phase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "exclusion", "requires", "context", "carrier"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "name": {"type": "string", "minLength": 1},
+        "exclusion": {"type": "string", "minLength": 1},
+        "requires": {"$ref": "#/$defs/keys"},
+        "context": {"type": "string", "minLength": 1},
+        "carrier": {"type": "string", "minLength": 1}
       }
     },
     "step": {

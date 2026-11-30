@@ -130,8 +130,9 @@ def _replaced(opened, tmp_path, pid, src, body=None):
 
 
 def _wakeable(opened, pid):
+    """起動できる行のうち、実装のフェーズへ入れる行。スプリントの行は after を見ずに始まり、after は実装の前で待つ（#4050 の決定 2）。"""
     view, rows = _view(opened, pid)
-    return lane.wakeable_lanes(view, rows)
+    return [(n, k) for n, k in lane.wakeable_lanes(view, rows) if not lane.implementation_wait(view, rows, n)]
 
 
 def test_replace_moves_the_last_row_and_repoints_the_afters_that_wait_for_it(opened, tmp_path):
