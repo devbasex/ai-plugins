@@ -108,7 +108,8 @@ class PlanView:
 
 @dataclass(frozen=True)
 class LaneRow:
-    """レーンのステートマシンの行（スプリント 1 つ）。`answered_seq`・`resumed_seq` は回答と next のマーカーの事象の番号。
+    """レーンのステートマシンの行（スプリント 1 つ）。`answered_seq`・`resumed_seq` は回答と next のマーカーの事象の番号、
+    `recovery_seq` は最後の再開の指示（`row_recovery_requested`。#4575）の事象の番号で、指示が無ければ 0。
 
     `work` と `touches` は、スプリント実行計画の作業から作った行の作業の名前と触る場所（#4550。それ以外の行は None）。
     """
@@ -143,6 +144,7 @@ class LaneRow:
     drift: Optional[tuple[str, ...]] = None
     review: bool = False
     drift_reviewed: bool = False
+    recovery_seq: int = 0
     work: Optional[str] = None
     touches: Optional[tuple[str, ...]] = None
 

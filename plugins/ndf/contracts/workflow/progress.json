@@ -63,6 +63,7 @@
     {"level": "lane", "kind": "row_held", "actors": ["conductor"], "scope": "row", "from": ["running"]},
     {"level": "lane", "kind": "row_entered", "actors": ["conductor"], "scope": "row", "from": ["running"]},
     {"level": "lane", "kind": "row_drift_reviewed", "actors": ["conductor"], "scope": "row", "from": ["running"]},
+    {"level": "lane", "kind": "row_recovery_requested", "actors": ["organizer", "workflow"], "scope": "row", "from": ["running"]},
     {"level": "plan", "kind": "created", "actors": ["organizer"], "scope": "row", "from": ["new"]},
     {"level": "plan", "kind": "lane_added", "actors": ["organizer", "workflow"], "scope": "row", "from": ["new"]},
     {"level": "plan", "kind": "lane_changed", "actors": ["organizer"], "scope": "row"},

@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 REPO = "https://example.invalid/o/r"
+# 席が無いと断られた置き換えの起動の結果（`launch.replace` の偽が返す）
+NO_SEAT = {"ok": False, "no_seat": True, "detail": "席が無い"}
 
 
 def decl(name: str, rows: Any, touches: Any = ("src/a",), after: Any = ()) -> dict[str, Any]:

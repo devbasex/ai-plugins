@@ -519,7 +519,7 @@ def test_lanes_run_marks_itself_and_its_children_as_the_workflow(where, capsys, 
     monkeypatch.setenv("NDF_LANES_RUN", "")
     seen = []
 
-    def fake_advance(where, name, pol):
+    def fake_advance(where, name, pol, before=None):
         seen.append(plan_cli.caller_actor(os.environ))
         return {"outcome": "completed", "launched": [], "failed": [], "errors": []}
 

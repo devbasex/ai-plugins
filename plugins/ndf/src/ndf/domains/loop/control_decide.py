@@ -117,20 +117,24 @@ def _lease_refusal(state: rec.LoopState, c: Ctx) -> Optional[Decision]:
     return None
 
 
-def start(state: rec.LoopState, c: Ctx, ttl: float, row: Optional[str] = None) -> Decision:
+def start(state: rec.LoopState, c: Ctx, ttl: float, row: Optional[str] = None, takeover: bool = False) -> Decision:
     """キーを取る（持っていれば延ばす）。ほかのセッションの生きたキーがあれば断る。
 
     `row` はレーンの行のステートマシンの ID。初めてなら結び付け、別のステートマシンに結び付いたループは断る。
+    `takeover` なら、ほかのセッションの期限内のキーも引き継ぐ（#4575 の決定 8。消えた conductor の起動し直しが使う）。
+    引き継げるのは `row` があり、ループがその作業に結び付いているか、どの作業にも結び付いていないときだけである。
     """
+    if takeover and row is None:
+        return refuse(INVALID, "--takeover は --row（引き継ぐ作業のステートマシンの ID）と使う")
     if state.status == rec.HALTED:
         return refuse(REFUSED, f"ループ {c.name} は止めた。新しい名前で始める")
-    if state.held_by_other(c.session, c.now):
-        return refuse(
-            REFUSED, f"ループ {c.name} のキーはセッション {state.holder} が持つ（期限 {state.lease_until:.0f}）", get_step(c.name)
-        )
     if row is not None and state.row is not None and row != state.row:
         return refuse(
             REFUSED, f"ループ {c.name} はレーンの行のステートマシン {state.row} に結び付いている（渡したのは {row}）", get_step(c.name)
+        )
+    if state.held_by_other(c.session, c.now) and not takeover:
+        return refuse(
+            REFUSED, f"ループ {c.name} のキーはセッション {state.holder} が持つ（期限 {state.lease_until:.0f}）", get_step(c.name)
         )
     events = [rec.event(rec.LEASE_TAKEN, c.now, session=c.session, until=c.now + ttl)]
     if row is not None and state.row is None:

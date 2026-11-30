@@ -136,6 +136,8 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
         return replace(row, held_seq=ev.seq, held_at=ev.at, held=dict(d.payload), held_phase=held[0], held_paths=held[1], hold_base=base)
     if d.kind == ROW_DRIFT_REVIEWED:
         return replace(row, drift_reviewed=True)
+    if d.kind == "row_recovery_requested":
+        return replace(row, recovery_seq=ev.seq)
     sprint = d.payload.get("sprint_id") if d.payload else None
     if d.state is None:
         return row

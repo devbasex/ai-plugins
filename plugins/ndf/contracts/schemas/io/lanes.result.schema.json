@@ -30,8 +30,11 @@
           "description": "計画の状態（init・start・status・wait）"
         },
         "run_pid": {
-          "type": "integer",
-          "description": "切り離して起動した耐久ワークフローの pid（start）"
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "切り離して起動した耐久ワークフローの pid（start）。実行中の計画で耐久ワークフローが動いていれば起動せず null"
         },
         "lane_machine_id": {
           "type": "string",
