@@ -400,12 +400,12 @@ def _cmd_answered(a: argparse.Namespace, conn: sa.Connection, _repo: str) -> dic
     return _ok(f"スプリント {a.sprint_id} の回答をレーンの行へ載せた（次はそのレーンの conductor が next を打つ）", seq=seq)
 
 
-def _reset_denials() -> None:
+def _reset_lane_denials() -> None:
     """記録できたら、区分の無い質問の拒否の通算を `ndf relay denials-reset` で 0 に戻す。ラッパーの外（名前が無い）なら何もしない。
 
     戻せなくても記録は残すので、失敗は断らず警告に残す（層の規則で `progress` は `domains` を読めないので子として打つ）。
     """
-    name = os.environ.get("NDF_RELAY_NAME")
+    name = os.environ.get(identity.env_name("relay-name"))
     if not name:
         return
     done = subprocess.run(ndf_command("relay", "denials-reset", name), capture_output=True, check=False)
@@ -416,7 +416,7 @@ def _reset_denials() -> None:
 def _cmd_decided(a: argparse.Namespace, conn: sa.Connection, _repo: str) -> dict[str, Any]:
     questions = _read_json_value(Path(a.questions))
     seq = record_decided(conn, a.sprint_id, questions, a.choice, a.reason)
-    _reset_denials()
+    _reset_lane_denials()
     return _ok(f"スプリント {a.sprint_id} のレーンが自分で決めた質問を記録した", seq=seq)
 
 

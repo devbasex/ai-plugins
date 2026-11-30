@@ -689,7 +689,7 @@ def ask_request(conn: sa.Connection, pid: str, wrapper: str, question: dict[str,
 
 
 # 区分の無い質問をレーンが自分で決めて記録するときの書き込み元（`ndf lanes decided` はレーンの conductor が打つ）
-DECIDER_ACTOR = "conductor"
+DECIDER_ACTOR = lane.PHASE_ACTOR
 
 
 def record_decided(conn: sa.Connection, sprint_id: str, questions: Any, choice: str, reason: str) -> int:

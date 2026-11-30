@@ -21,6 +21,9 @@ from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import run as plan_run
 from plan_decls import REPO, doc, sprint_decl, sprint_doc, work
 from plan_decls import decl as _decl
+from plan_cli_calls import run_cli as _cli
+from plan_cli_calls import sprint_of_lane as _sprint_of_lane
+from plan_cli_calls import write_plan_file as _plan_file
 from result_json import last_result
 
 
@@ -342,16 +345,6 @@ def repo(tmp_path, monkeypatch, detached):
     monkeypatch.chdir(path)
     yield path
     durable.release_store(durable.store_root(identity.load().name, path))
-
-
-def _cli(capsys, *argv: str) -> tuple[int, dict]:
-    code = plan_cli.main(list(argv))
-    return code, last_result(capsys.readouterr().out)
-
-
-def _plan_file(path: Path, doc: dict) -> str:
-    path.write_text(json.dumps(doc), encoding="utf-8")
-    return str(path)
 
 
 def test_subcommand_is_in_the_table():
@@ -924,15 +917,6 @@ def _ok_row(out: dict) -> tuple[str, dict]:
     return out["summary"], out["metrics"]
 
 
-def _sprint_of_lane(repo: Path, lane_name: str, name: str) -> str:
-    """CLI と同じ保存先に、レーンのステートマシンを親に持つスプリントのステートマシンを作る。"""
-    root = durable.store_root(identity.load().name, repo)
-    rid = command.repo_id(repo, root)
-    with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
-        view, _ = lane.read_plan(conn, plan.plan_id(rid, "p6"))
-        return store.create_machine(conn, ("sprint", rid, name), view.lanes[lane_name].machine_id, None, [])
-
-
 def test_cli_row_start_resumed_end_by_sprint(repo, capsys, tmp_path):
     _cli(capsys, "start", _plan_file(tmp_path / "plan.json", _doc(_decl("a", [[1], [2]]))))
     sid = _sprint_of_lane(repo, "a", "s1")
@@ -974,29 +958,6 @@ def test_cli_row_by_plan_refuses_an_unknown_plan(repo, capsys, argv):
     code, out = _cli(capsys, "row", *argv)
     assert code == causes.exit_code("refused") and out["cause"]["kind"] == "refused"
     assert out["cause"]["detail"].startswith("計画のステートマシン ") and out["cause"]["detail"].endswith(":nothing は無い")
-
-
-def test_cli_decided_records_the_question_choice_and_reason_of_the_lane(repo, capsys, tmp_path):
-    _cli(capsys, "start", _plan_file(tmp_path / "plan.json", _doc(_decl("a", [[1]]))))
-    sid = _sprint_of_lane(repo, "a", "s1")
-    _cli(capsys, "row", "start", "p6", "a", "r1", "--sprint", sid)
-    questions = tmp_path / "q.json"
-    questions.write_text(json.dumps([{"question": "名前をどうするか"}]), encoding="utf-8")
-    code, out = _cli(capsys, "decided", sid, "--questions", str(questions), "--choice", "A", "--reason", "推奨")
-    assert code == 0 and out["status"] == "ok"
-    _, status = _cli(capsys, "status", "p6")
-    assert status["metrics"]["decided"] == [
-        {"lane": "a", "row": "r1", "questions": [{"question": "名前をどうするか"}], "choice": "A", "reason": "推奨"}
-    ]
-
-
-def test_cli_decided_refuses_without_a_lane_row_and_shows_what_to_do(repo, capsys, tmp_path):
-    _cli(capsys, "start", _plan_file(tmp_path / "plan.json", _doc(_decl("a", [[1]]))))
-    questions = tmp_path / "q.json"
-    questions.write_text("[]", encoding="utf-8")
-    code, out = _cli(capsys, "decided", "nothing", "--questions", str(questions), "--choice", "A", "--reason", "推奨")
-    assert code == causes.exit_code("refused")
-    assert "ndf relay denials-reset" in out["cause"]["detail"]
 
 
 def test_lane_question_copies_the_reading_into_the_request(opened):
