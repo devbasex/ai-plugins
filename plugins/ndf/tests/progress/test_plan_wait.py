@@ -187,13 +187,13 @@ def _run_wait(states, keeper_known=False):
     """見回りの結果の並びを与えて `wait` を回す。並びを読み切った読みが、上限の秒に達する読み。"""
     reads = iter(states)
     slept = []
-    ticks = iter([0] * len(states) + [999])
+    ticks = iter([0] * len(states) + [10**6])
     seen = wait.wait(
         lambda: replace(_seen(last=1), keeper=next(reads)),
         [],
         100,
         sleep=slept.append,
-        clock=lambda: next(ticks) if len(slept) < len(states) - 1 else 999,
+        clock=lambda: next(ticks),
         keeper_known=keeper_known,
     )
     return seen, len(slept)
