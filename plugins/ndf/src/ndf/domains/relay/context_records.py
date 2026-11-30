@@ -22,7 +22,7 @@ from typing import Any, Iterable, Mapping, Optional
 
 from ndf import identity
 from ndf.adapters import git
-from ndf.contracts import facts
+from ndf.core import places
 from ndf.domains.records import jsonl, usage_decide
 from ndf.domains.relay import context_thresholds as ct
 from ndf.domains.relay import signals
@@ -32,7 +32,7 @@ MARK_HANDOFF, MARK_RESTORED = "引継ぎ開始", "復元完了"
 MARKS = (MARK_HANDOFF, MARK_RESTORED)
 EVENT_DECISION = "判定"
 UNKNOWN = "不明"
-HANDOFF_PATH = re.compile(re.escape(facts.value("locations", "ndf-handoff", "path") + "/"))
+HANDOFF_PATH = re.compile(re.escape(places.relpath("ndf-handoff") + "/"))
 CACHE_1H = 3600  # 呼び出しの間隔がこれを超えたら、1 時間のキャッシュが切れたとみなす
 ISSUE = re.compile(r"(?:^|[^0-9A-Za-z_/])#?([0-9]+)\b")
 NOISE = re.compile(r"[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}|[0-9]+(?:\.[0-9]+)+")

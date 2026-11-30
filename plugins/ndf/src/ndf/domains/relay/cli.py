@@ -36,8 +36,9 @@ from typing import Any, Callable, Mapping, Optional
 from ndf import cli, identity
 from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
-from ndf.contracts import causes, facts, limits, result
+from ndf.contracts import causes, limits, result
 from ndf.contracts import named_cap
+from ndf.core import places
 from ndf.domains.relay import (
     account_decide,
     accounts,
@@ -302,7 +303,7 @@ def wrapper_settings(name: str, rest: list[str], parsed: Optional[claude_args.Pa
         cwd=cwd,
         env=session_env.tool_env(environ),
         timeout=limits.seconds("relay.plugin-update"),
-        lock=identity.claude_config_root(environ) / facts.value("locations", "relay-plugin-update", "path"),
+        lock=places.resolve("relay-plugin-update", Path("."), environ),
         version=raw if isinstance(raw, str) else None,
     )
     return wrapper.Settings(

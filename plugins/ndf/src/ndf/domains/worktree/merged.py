@@ -36,6 +36,7 @@ from ndf import identity
 from ndf.adapters.git import Git, picked_marker, same_worktree
 from ndf.adapters.github import Pull
 from ndf.contracts import facts
+from ndf.core import places
 from ndf.core.branch_strategy import Strategy
 from ndf.domains.worktree import mainlock, merged_decide, ndf_settings, outcomes, removal, repo, testenv, trash
 
@@ -270,7 +271,7 @@ def _material_copies(repo: str) -> dict[int, list[Path]]:
     `ndf.domains.records.reading` を読めない（子の表の依存の向き）。
     """
     var = facts.value("locations", "mvv-state", "env")
-    base = Path(os.environ[var]) if os.environ.get(var) else identity.load().state_dir / facts.value("locations", "mvv-state", "path")
+    base = Path(os.environ[var]) if os.environ.get(var) else identity.load().state_dir / places.relpath("mvv-state")
     pattern = facts.value("ndf-files", "reading-materials", "path")
     found: dict[int, list[Path]] = {}
     for path in sorted((base / pattern.replace("<repo>", repo.replace("/", "__"))).parent.glob("*.md")):
