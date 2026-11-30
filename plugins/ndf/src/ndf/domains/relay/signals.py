@@ -572,6 +572,11 @@ def write_denied(directory: Path, launch: Optional[str], session_id: str, payloa
         return got
 
 
+def read_denied(directory: Path) -> Optional[dict[str, Any]]:
+    """`denied.json`（拒否が上限を越えた質問と理由）。無い・読めない・`reason` が文字列でなければ None（#4304）。"""
+    return _strings(directory / DENIED_FILE, ("reason",))
+
+
 def drop(directory: Path, name: str) -> None:
     """読み終えたシグナルファイルを消す。"""
     (directory / name).unlink(missing_ok=True)

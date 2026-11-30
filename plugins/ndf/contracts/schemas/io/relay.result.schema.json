@@ -680,6 +680,13 @@
             ],
             "description": "終わったバックグラウンドの作業を除いた、まだ走っているとみなすバックグラウンドの作業の数（hub ls。確かめられなければ null）"
           },
+          "stall": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "止まりの原因。質問の止まり（載せられない質問か拒否が続いた質問で子を止めた）は ask（hub ls。#4304。動いていない・原因の無い行は null）"
+          },
           "registered": {
             "type": "boolean",
             "description": "登録簿に行があるか。偽は錠を持つだけのラッパー（hub ls）"

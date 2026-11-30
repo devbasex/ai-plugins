@@ -59,6 +59,9 @@ class Policy(NamedTuple):
     lock_seconds: Optional[float] = None
     # ndf relay answer が入力の結果を待つ秒（`relay.lanes-ask`。#4304）
     answer_seconds: Optional[float] = None
+    # レーンの質問を載せられなかったときの打ち直しの最初の秒と頭打ちの秒（`relay.lanes-ask`。#4304）
+    retry_seconds: Optional[float] = None
+    retry_max_seconds: Optional[float] = None
     # レーンの質問の拒否が上限を越えたとみなす、同じ理由の回数と区分の無い質問の通算（`relay.lanes-ask`。#4304）
     denials: Optional[int] = None
     denials_total: Optional[int] = None

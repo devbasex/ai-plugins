@@ -60,6 +60,7 @@ from ndf.domains.relay import (
     stop_signal,
     switch_decide,
     wrapper,
+    wrapper_ask,
 )
 from ndf.domains.relay import account_registry, cli_account, cli_cache, cli_context
 from ndf.domains.relay.tmux import Tmux
@@ -390,10 +391,17 @@ def wrapper_settings(name: str, rest: list[str], parsed: Optional[claude_args.Pa
         guards=account_decide.Guards(limits.value("relay.five-hour-guard", "count"), limits.value("relay.weekly-guard", "count")),
         transcript_bytes=int(limits.value("relay.transcript-tail", "count")),
         ask_plan=lane_question.plan_asker(environ, name, cwd, ident.root, limits.seconds("relay.lanes-ask")),
+        ask_retry=_ask_retry(),
         update=updater,
         confirm=updater.confirm,
         fetch=accounts.fetch_usage,
     )
+
+
+def _ask_retry() -> wrapper_ask.AskRetry:
+    """載せられない質問の打ち直しの値（`relay.lanes-ask`。#4304 の I4）。"""
+    attempts, first, cap = (limits.value("relay.lanes-ask", key) for key in ("attempts", "retry_seconds", "retry_max_seconds"))
+    return wrapper_ask.AskRetry(int(attempts), first, cap)
 
 
 def _passthrough(rest: list[str], parsed: claude_args.Parsed) -> int:

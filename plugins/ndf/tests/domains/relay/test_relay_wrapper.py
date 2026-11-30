@@ -370,6 +370,7 @@ def test_state_file_records_the_wrapper_and_the_section(tmp_path):
         "cwd": str(tmp_path),
         "state": "stopped",
         "reason": ended.reason,
+        "stall": None,
         "section": 1,
         "session_id": argv[2],
         "account": None,
