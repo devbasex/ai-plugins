@@ -211,12 +211,17 @@ def merged_into(row: Any, production: str) -> bool:
     return isinstance(row.get("base"), dict) and text_of(row["base"].get("ref")) == production
 
 
+def merged_at_commit(row: Any, production: str, revision: str) -> bool:
+    """PR の一覧の行が、本番ブランチ `production` 宛てのマージ済みの PR で、マージのコミットが `revision` か。"""
+    return merged_into(row, production) and text_of(row.get("merge_commit_sha")) == revision
+
+
 def _landed_with(row: Any, production: str, revision: str, merge: Mapping[str, Any]) -> bool:
     """PR の一覧の行が、コミット `revision` で本番ブランチへ入ったマージ済みの PR か。`merge.commit` が `rebase` ならマージの
     コミットの一致を求めない（積み直すと、版数を変えたコミットの後に別のコミットが並ぶ）。"""
-    if not merged_into(row, production):
-        return False
-    return merge["commit"] == "rebase" or text_of(row.get("merge_commit_sha")) == revision
+    if merge["commit"] == "rebase":
+        return merged_into(row, production)
+    return merged_at_commit(row, production, revision)
 
 
 def _strict_landed(hub: GitHub, production: str, revision: str, merge: Mapping[str, Any]) -> Optional[Pull]:

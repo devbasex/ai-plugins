@@ -141,13 +141,6 @@ def _release(hub: GitHub, formats: names_decide.NameFormats, unit: str, version:
     return Made(RELEASE, tag, CREATED)
 
 
-def _landed_here(row: Any, production: str, revision: str) -> bool:
-    """PR の行が、そのコミット `revision` で本番ブランチ `production` へ入ったマージ済みの PR か（マージのコミットが `revision`）。"""
-    if not isinstance(row, dict) or row.get("merged_at") is None or text_of(row.get("merge_commit_sha")) != revision:
-        return False
-    return isinstance(row.get("base"), dict) and text_of(row["base"].get("ref")) == production
-
-
 def _released_by_branch(
     hub: GitHub, formats: names_decide.NameFormats, revision: str, production: str, rebased: bool
 ) -> Optional[list[str]]:
@@ -158,7 +151,7 @@ def _released_by_branch(
     が `rebase`）で、本番へマージ済みの PR があってマージのコミットだけが違えば、積み直した途中のコミットなので空
     （PR の最後のコミットで出す）。"""
     rows = record.commit_pull_rows(hub, revision)
-    merged = [row for row in rows if _landed_here(row, production, revision)]
+    merged = [row for row in rows if record.merged_at_commit(row, production, revision)]
     for row in merged:
         name = text_of(row["head"]["ref"]) if isinstance(row.get("head"), dict) else ""
         version = formats.branch_version(name)
