@@ -226,6 +226,17 @@ def _strict_landed(hub: GitHub, production: str, revision: str, merge: Mapping[s
     return landed_squash(hub, production, revision)
 
 
+class BumpPull(NamedTuple):
+    """版上げの PR と、探す途中で読んだその PR のコミット（`release_commits`。名前で引いたときだけ読む。読んでいなければ None）。"""
+
+    pull: Pull
+    commits: Optional[list[dict]]
+
+    def release_commits(self, hub: GitHub) -> list[dict]:
+        """PR のコミット。探す途中で読んでいればそれを使い、読み直さない。"""
+        return self.commits if self.commits is not None else release_commits(hub, self.pull)
+
+
 def bump_pull(
     hub: GitHub,
     formats: names_decide.NameFormats,
@@ -233,7 +244,7 @@ def bump_pull(
     production: str,
     released: Sequence[tuple[str, str]],
     merge: Mapping[str, Any],
-) -> Optional[Pull]:
+) -> Optional[BumpPull]:
     """コミット `revision` で本番ブランチ `production` へ入った版上げの PR。無ければ None。
 
     `commits/<SHA>/pulls` の行から `_landed_with` で選び、無ければ `strict` の squash の PR（`_strict_landed`）、それも無ければ
@@ -241,17 +252,17 @@ def bump_pull(
     `merge` は設定の `branch_strategy.merge`。閉じただけの PR は返さない。"""
     hit = next((r for r in commit_pull_rows(hub, revision) if _landed_with(r, production, revision, merge)), None)
     if hit is not None:
-        return hub.pull(int(hit["number"]))
+        return BumpPull(hub.pull(int(hit["number"])), None)
     landed = _strict_landed(hub, production, revision, merge)
     if landed is not None:
-        return landed
-    return _by_branch_name(hub, formats, revision, production, released, merge)
+        return BumpPull(landed, None)
+    return _by_branch_name(hub, formats, revision, production, released, merge, landed)
 
 
-def _has_notes(hub: GitHub, pull: Pull, released: Sequence[tuple[str, str]]) -> bool:
+def _has_notes(commits: Sequence[dict], released: Sequence[tuple[str, str]]) -> bool:
     """PR のコミット（`release_commits`）のどれかに、出した単位とバージョンの `Ndf-Notes` の行があるか。"""
     wanted = set(released)
-    return any(wanted & set(notes_decide.notes_of_message(text_of(c["commit"]["message"]))) for c in release_commits(hub, pull))
+    return any(wanted & set(notes_decide.notes_of_message(text_of(c["commit"]["message"]))) for c in commits)
 
 
 def _by_branch_name(
@@ -261,11 +272,13 @@ def _by_branch_name(
     production: str,
     released: Sequence[tuple[str, str]],
     merge: Mapping[str, Any],
-) -> Optional[Pull]:
+    landed: Optional[Pull],
+) -> Optional[BumpPull]:
     """出したバージョンのリリースブランチの名前の閉じた PR のうち、コミット `revision` で本番へ入った PR（`_landed_with` か
-    `_strict_landed`）で、PR のコミットに出した単位とバージョンの `Ndf-Notes` の行があるもの。2 つ以上なら `ManyBumpPulls`。"""
+    `landed`）で、PR のコミットに出した単位とバージョンの `Ndf-Notes` の行があるもの。2 つ以上なら `ManyBumpPulls`。
+
+    `landed` は呼び手が読んだ `_strict_landed` の結果（同じ入力で読み直さない）。読んだ PR のコミットは結果と一緒に返す。"""
     owner = hub.repo.partition("/")[0]
-    landed = _strict_landed(hub, production, revision, merge)
     found: list[Pull] = []
     for branch in sorted({formats.branch_of(version) for _unit, version in released}):
         query = {"state": "closed", "base": production, "head": f"{owner}:{branch}"}
@@ -275,9 +288,10 @@ def _by_branch_name(
                 found.append(hub.pull(number))
             elif landed is not None and landed.number == number:
                 found.append(landed)
-    picked = [p for p in found if _has_notes(hub, p, released)]
+    read = (BumpPull(p, release_commits(hub, p)) for p in found)
+    picked = [b for b in read if _has_notes(b.release_commits(hub), released)]
     if len(picked) > 1:
-        raise ManyBumpPulls(revision, [p.number for p in picked])
+        raise ManyBumpPulls(revision, [b.pull.number for b in picked])
     return picked[0] if picked else None
 
 

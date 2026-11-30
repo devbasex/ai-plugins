@@ -466,8 +466,9 @@ def _bump_pull(head: str, merge_sha: str) -> Pull:
 KIT = (store_mod.Unit("kit", "tools/kit"),)
 
 
-def _lookup(merge: str = "squash") -> gather.BumpLookup:
-    return gather.BumpLookup(FORMATS, "origin", "main", {"commit": merge, "method": "merge-queue"})
+def _lookup(work: Path, merge: str = "squash") -> gather.BumpLookup:
+    published = gather.RemoteTags(git_mod.Git(work), "origin")
+    return gather.BumpLookup(FORMATS, "origin", "main", {"commit": merge, "method": "merge-queue"}, published)
 
 
 def _scope(work: Path, units: tuple[store_mod.Unit, ...] = KIT) -> gather.Scope:
@@ -481,7 +482,7 @@ def test_outside_span_starts_at_the_previous_end_even_when_it_is_not_an_ancestor
     #2 は落ちず、積み直された直前の含む PR #1 は除く。直前の終点が手元に無ければ PR の head を取得する。"""
     work, shas = _released_origin(tmp_path, merge)
     hub = _bump_hub(shas, shas["tag"] if merge == "squash" else "f" * 40)
-    got = gather.outside_span(_scope(work), hub, SpanKind.TRUNK, _lookup(merge), "SINCE")
+    got = gather.outside_span(_scope(work), hub, SpanKind.TRUNK, _lookup(work, merge), "SINCE")
     assert got == gather.OutsideSpan(shas["c0"], frozenset({1}))
     assert set(gather.included(git_mod.Git(work), got.start, "origin/main", "main", FORMATS)) - got.excluded == {2, 3}
     assert git_mod.Git(work).commit_or_none(shas["A"]) == shas["A"]
@@ -490,10 +491,11 @@ def test_outside_span_starts_at_the_previous_end_even_when_it_is_not_an_ancestor
 def test_outside_span_starts_at_the_tag_without_a_bump_pull_or_an_assembled_commit(tmp_path: Path) -> None:
     """タグのコミットに版上げの PR が無いか、その PR に含む PR の行を持つコミットが無ければ（手で上げたタグ）、タグのコミットから。"""
     work, shas = _released_origin(tmp_path, "squash")
-    assert gather.outside_span(_scope(work), FakeHub(), SpanKind.UNITS, _lookup(), "SINCE") == gather.OutsideSpan(shas["tag"], frozenset())
+    got = gather.outside_span(_scope(work), FakeHub(), SpanKind.UNITS, _lookup(work), "SINCE")
+    assert got == gather.OutsideSpan(shas["tag"], frozenset())
     hub = _bump_hub(shas, shas["tag"])
     hub.commits_of[shas["A"]] = [_rest_commit(shas["A"], "Release: kit v1.2.4", shas["c0"])]
-    assert gather.outside_span(_scope(work), hub, SpanKind.TRUNK, _lookup(), "SINCE") == gather.OutsideSpan(shas["tag"], frozenset())
+    assert gather.outside_span(_scope(work), hub, SpanKind.TRUNK, _lookup(work), "SINCE") == gather.OutsideSpan(shas["tag"], frozenset())
 
 
 def test_outside_span_reads_the_newest_tag_of_a_removed_plugin(tmp_path: Path) -> None:
@@ -502,7 +504,7 @@ def test_outside_span_reads_the_newest_tag_of_a_removed_plugin(tmp_path: Path) -
     _sh(work, "tag", "gone--v0.2.0", shas["c4"])
     _sh(work, "push", "-q", "origin", "gone--v0.2.0")
     hub = FakeHub()
-    assert gather.outside_span(_scope(work), hub, SpanKind.TRUNK, _lookup(), "SINCE") == gather.OutsideSpan(shas["c4"], frozenset())
+    assert gather.outside_span(_scope(work), hub, SpanKind.TRUNK, _lookup(work), "SINCE") == gather.OutsideSpan(shas["c4"], frozenset())
     assert ("GET", f"/repos/o/r/commits/{shas['c4']}/pulls", None) in hub.requests
 
 
@@ -513,7 +515,7 @@ def test_outside_span_keeps_the_unit_since_without_a_remote_formal_tag(tmp_path:
     _sh(work, "tag", "kit--v1.2.5-dev.1", shas["c4"])
     _sh(work, "push", "-q", "origin", "kit--v1.2.5-dev.1")
     hub = FakeHub()
-    assert gather.outside_span(_scope(work), hub, SpanKind.TRUNK, _lookup(), "SINCE") == gather.OutsideSpan("SINCE", frozenset())
+    assert gather.outside_span(_scope(work), hub, SpanKind.TRUNK, _lookup(work), "SINCE") == gather.OutsideSpan("SINCE", frozenset())
     assert hub.requests == []
 
 
@@ -522,7 +524,7 @@ def test_outside_span_calls_no_api_when_it_does_not_apply(tmp_path: Path, kind: 
     """版数を持つ `merge_base_branch` と、ディレクトリが根の単位だけの構成では、直前の終点を調べず API を呼ばない。"""
     work, shas = _released_origin(tmp_path, "squash")
     hub = _bump_hub(shas, shas["tag"])
-    assert gather.outside_span(_scope(work, units), hub, kind, _lookup(), "SINCE") == gather.OutsideSpan("SINCE", frozenset())
+    assert gather.outside_span(_scope(work, units), hub, kind, _lookup(work), "SINCE") == gather.OutsideSpan("SINCE", frozenset())
     assert hub.requests == [] and hub.compared == []
 
 
@@ -532,4 +534,4 @@ def test_outside_span_raises_when_the_api_fails(tmp_path: Path) -> None:
     hub = FakeHub()
     hub.responses[("GET", f"/repos/o/r/commits/{shas['tag']}/pulls")] = GitHubError("bad gateway", 502)
     with pytest.raises(GitHubError):
-        gather.outside_span(_scope(work), hub, SpanKind.TRUNK, _lookup(), "SINCE")
+        gather.outside_span(_scope(work), hub, SpanKind.TRUNK, _lookup(work), "SINCE")

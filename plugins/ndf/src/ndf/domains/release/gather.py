@@ -45,12 +45,14 @@ class OutsideSpan(NamedTuple):
 
 
 class BumpLookup(NamedTuple):
-    """直前の版上げの PR を引く設定: 名前の書式・リモート・本番ブランチの名前と、設定の `branch_strategy.merge`。"""
+    """直前の版上げの PR を引く設定: 名前の書式・リモート・本番ブランチの名前と、設定の `branch_strategy.merge`、
+    組み立てで共有するリモートのタグ（`RemoteTags`。`ls-remote` を読み直さない）。"""
 
     formats: names_decide.NameFormats
     remote: str
     production: str
     merge: Mapping[str, Any]
+    published: RemoteTags
 
 
 class Scope(NamedTuple):
@@ -226,7 +228,7 @@ def outside_span(scope: Scope, hub: GitHub, kind: SpanKind, lookup: BumpLookup, 
     単位の範囲の起点 `representative_since` を返す（版数を持つ `merge_base_branch` を含む）。当たるときは次の順に決める。
 
     1. 本番ブランチの first-parent で最も新しいリモートの正式タグ（`_released_at`）。無ければ `representative_since`
-    2. そのタグのコミットで本番へ入った版上げの PR（`record.bump_pull`。読み直さない）と、その組み立てのコミット（`_assembled`）。
+    2. そのタグのコミットで本番へ入った版上げの PR（`record.bump_pull`。探す途中で読んだ PR のコミットは読み直さない）と、その組み立てのコミット（`_assembled`）。
        どちらかが無ければ（手で上げたタグ）タグのコミットから集め、除く番号は空
     3. 組み立てのコミットの第 1 親（直前の終点。`_reachable_end` で手元に置く）と範囲の終点の merge-base から集め、直前の含む PR の番号を除く
 
@@ -235,15 +237,15 @@ def outside_span(scope: Scope, hub: GitHub, kind: SpanKind, lookup: BumpLookup, 
     if kind not in (SpanKind.TRUNK, SpanKind.UNITS) or all(u.dir == "" for u in scope.units):
         return kept
     production_ref = f"{lookup.remote}/{lookup.production}"
-    tagged = _released_at(scope.repo_git, lookup.formats, scope.units, production_ref, RemoteTags(scope.repo_git, lookup.remote))
+    tagged = _released_at(scope.repo_git, lookup.formats, scope.units, production_ref, lookup.published)
     if tagged is None:
         return kept
     sha, released = tagged
-    pull = record.bump_pull(hub, lookup.formats, sha, lookup.production, released, lookup.merge)
-    built = _assembled(record.release_commits(hub, pull), pull.head_sha) if pull is not None else None
-    if pull is None or built is None:
+    bump = record.bump_pull(hub, lookup.formats, sha, lookup.production, released, lookup.merge)
+    built = _assembled(bump.release_commits(hub), bump.pull.head_sha) if bump is not None else None
+    if bump is None or built is None:
         return OutsideSpan(sha, frozenset())
-    end = _reachable_end(scope.repo_git, lookup.remote, pull.number, built[0])
+    end = _reachable_end(scope.repo_git, lookup.remote, bump.pull.number, built[0])
     return OutsideSpan(scope.repo_git.merge_base(end, scope.until), frozenset(built[1]))
 
 

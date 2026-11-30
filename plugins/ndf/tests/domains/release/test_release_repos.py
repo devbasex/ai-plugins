@@ -497,7 +497,7 @@ def test_bump_pull_reads_the_merged_pull_of_the_commit() -> None:
     _bump(hub, 7, merged=True)
     hub.responses[("GET", f"/repos/o/r/commits/{REVISION}/pulls")] = [_row(5, True, "d" * 40), _row(7, True, REVISION)]
     got = record.bump_pull(hub, names_decide.NameFormats(None), REVISION, "main", RELEASED, SQUASH)
-    assert got is not None and got.number == 7
+    assert got is not None and (got.pull.number, got.commits) == (7, None)
     assert not [r for r in hub.requests if r[0] == "PAGES"]
 
 
@@ -507,8 +507,10 @@ def test_bump_pull_finds_the_pull_by_branch_name_when_the_commit_has_no_pulls() 
     _bump(hub, 7, merged=True)
     _by_name(hub, _row(7, True, REVISION))
     got = record.bump_pull(hub, names_decide.NameFormats(None), REVISION, "main", RELEASED, SQUASH)
-    assert got is not None and (got.number, got.body) == (7, "")
+    assert got is not None and (got.pull.number, got.pull.body) == (7, "")
     assert ("PAGES", LIST_PATH, {"state": "closed", "base": "main", "head": "o:release/v1.2.4"}) in hub.requests
+    compared = list(hub.compared)
+    assert got.release_commits(hub) == hub.commits_of["7" * 40] and hub.compared == compared  # 選ぶときに読んだコミットを読み直さない
 
 
 def test_bump_pull_skips_a_closed_pull_rebuilt_under_the_same_name() -> None:
@@ -518,7 +520,7 @@ def test_bump_pull_skips_a_closed_pull_rebuilt_under_the_same_name() -> None:
     _bump(hub, 7, merged=True)
     _by_name(hub, _row(6, False, None), _row(7, True, REVISION))
     got = record.bump_pull(hub, names_decide.NameFormats(None), REVISION, "main", RELEASED, SQUASH)
-    assert got is not None and got.number == 7
+    assert got is not None and got.pull.number == 7
 
 
 def test_bump_pull_needs_the_notes_line_of_the_released_unit() -> None:
@@ -540,8 +542,11 @@ def test_bump_pull_by_name_reads_a_pull_closed_by_strict_squash() -> None:
     hub.responses[("GET", f"/repos/o/r/compare/main...{REVISION}")] = {"status": "identical"}
     _by_name(hub, _row(7, False, None))
     strict = {"commit": "squash", "method": "strict"}
-    got = record._by_branch_name(hub, names_decide.NameFormats(None), REVISION, "main", RELEASED, strict)
-    assert got is not None and (got.number, got.merge_sha) == (7, REVISION)
+    landed = record._strict_landed(hub, "main", REVISION, strict)
+    got = record._by_branch_name(hub, names_decide.NameFormats(None), REVISION, "main", RELEASED, strict, landed)
+    assert got is not None and (got.pull.number, got.pull.merge_sha) == (7, REVISION)
+    landing = f"/repos/o/r/git/commits/{REVISION}"
+    assert [r for r in hub.requests if r[1] == landing] == [("GET", landing, None)]  # `_strict_landed` を読み直さない
 
 
 def test_bump_pull_with_rebase_does_not_need_the_merge_commit() -> None:
@@ -551,7 +556,7 @@ def test_bump_pull_with_rebase_does_not_need_the_merge_commit() -> None:
     hub.responses[("GET", f"/repos/o/r/commits/{REVISION}/pulls")] = [_row(7, True, "f" * 40), _row(8, True, "f" * 40, base="develop")]
     rebase = {"commit": "rebase", "method": "merge-queue"}
     got = record.bump_pull(hub, names_decide.NameFormats(None), REVISION, "main", RELEASED, rebase)
-    assert got is not None and got.number == 7
+    assert got is not None and got.pull.number == 7
 
 
 def test_bump_pull_stops_when_two_pulls_match() -> None:
