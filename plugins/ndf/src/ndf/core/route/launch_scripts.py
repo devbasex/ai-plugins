@@ -12,7 +12,6 @@ from ndf import identity
 # 設定（`workflow.launch.review`）が無いときの `{{review}}`: 設計のテンプレートは purpose design、ほかは code の
 # `ndf cross-review run` を、ステップを打つ時点でブランチの PR の番号を読んで `--pr` に足して打つ。設計のプランは PR を
 # プランの中（pr のステップ）で作るため、組む時点に番号が無い。打つ時点で読めば、PR を作った後の番号で組める
-REVIEW_STATE = "{state_dir}/cross-review"
 REVIEW_WITH_PR = 'n=$(gh pr view "$0" --json number --jq .number) && [ -n "$n" ] || exit 1; exec "$@" --pr "$n"'
 # design-pr-review の既定の `{{review}}`: `$0` は決まった PR の番号（`design_pr`。ブランチ名で探すと対象が変わりうる）。その URL を
 # `gh` で 1 回読み、リポジトリと番号を組で渡す。github.com でない URL は、同じ名前の別の PR に置き換えず止める
@@ -96,10 +95,12 @@ def review_launch(template_name: str, branch: str, base: str) -> list[str]:
 
 
 def review_command(template_name: str, base: str) -> list[str]:
-    """設定が無いときのレビューの起動そのもの（`--pr` を持たない `ndf cross-review run`）。設計の文書を読むテンプレートは purpose design。"""
+    """設定が無いときのレビューの起動そのもの（`--pr` を持たない `ndf cross-review run`）。設計の文書を読むテンプレートは purpose design。
+
+    `--state-dir` は渡さない（状態の保存先は、レビューがリポジトリと PR の番号から決める。#4850 の決定 1・11）。"""
     purpose = "design" if template_name in ("design", "design-pr-review") else "code"
     entry = identity.FIXED_WORDS["entrypoint"]
-    return [entry, "cross-review", "run", "--state-dir", REVIEW_STATE, "--base", base, "--purpose", purpose]
+    return [entry, "cross-review", "run", "--base", base, "--purpose", purpose]
 
 
 def unit_review_launch(repo: str, command: Sequence[str]) -> list[str]:

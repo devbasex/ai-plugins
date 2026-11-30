@@ -64,6 +64,8 @@ class StageRun:
     # 行の打ち直し（conductor の retry）の回数と、方針による自動の打ち直しか。プランはどちらでも新しい回を始める（`plan_attempt`）
     retries: int = 0
     again: bool = False
+    # 工程の世代（承認ゲートの request_changes の回答と開き直しで 1 つ上がる）。レビューの起動へ渡す（`rejection_values`）
+    generation: int = 0
     # 同じ工程の承認ゲートの最新の承認の回答が見た対象（事象の `seen`。`gate.Target.as_dict` の形）。無ければ None（#4409）
     approved: Optional[dict[str, Any]] = None
     # 工程が承認ゲートを持つか（light の設計のように持たない工程のマージは、承認をデプロイへ先送りする。#4409）
@@ -187,6 +189,17 @@ def require_reviewed(run: StageRun, got: StageResult, tool: str) -> StageResult:
         return got
     detail = "設計の PR のレビューの結果に、レビューした対象（outputs.reviewed）が無い"
     return StageResult(result.stopped(tool, plan_runner.APPROVAL_STALE, detail), {})
+
+
+def rejection_values(run: StageRun, values: Mapping[str, route.Value]) -> dict[str, route.Value]:
+    """レビューの起動 `{{review}}` の後ろに足す `--gate-rejections <工程の世代>`（予備延長枠に足す変更要求の回数。#4850 の決定 4）。
+
+    世代が 0（変更要求も開き直しも無い）か、レビューの起動を持たないプランには足さない。
+    """
+    review = values.get("review")
+    if not run.generation or not isinstance(review, list):
+        return {}
+    return {"review": [*review, "--gate-rejections", str(run.generation)]}
 
 
 # --- 作業の結果 ----------------------------------------------------------------------------
