@@ -221,6 +221,36 @@ def test_parked_finding_not_asked_to_the_judge_stays_parked() -> None:
     assert row[PARKED] is True and journal.handable() == []
 
 
+@pytest.mark.parametrize(
+    ("again", "on_line"),
+    [pytest.param(UNCHANGED, True, id="with-line"), pytest.param({"path": "b.py"}, False, id="without-line")],
+)
+def test_a_finding_left_parked_rewrites_the_reason_from_this_rounds_reports(again: dict, on_line: bool) -> None:
+    journal, row = _parked()
+    row[leftover_decide.PARKED_MERGED] = leftover_decide.PARKED_BASE
+    row[leftover_decide.PARKED_ON_LINE] = not on_line
+    journal.enter(3, [_told(**again)])
+    assert journal.sort(TOUCHED) == frozenset({row["key"]})
+    assert row[leftover_decide.PARKED_ON_LINE] is on_line
+    assert leftover_decide.PARKED_MERGED not in row
+    # 残した指摘の位置は置き換えない
+    assert (row["line"], row[PARKED]) == (5, True)
+
+
+@pytest.mark.parametrize("held", [pytest.param(False, id="no-issue"), pytest.param(True, id="has-issue")])
+def test_a_parked_finding_takes_the_carried_url_as_prior_only_without_an_issue(held: bool) -> None:
+    url = "https://github.com/o/r/issues/1"
+    journal = journal_mod.FindingJournal()
+    journal.enter(2, [_told(**UNCHANGED)], ITEMS, V11)
+    row = journal.rows["r2-1"]
+    journal.filed.append((leftover_decide.normalized(row["text"]), url))
+    if held:
+        row[leftover_decide.Filed.URL] = "https://github.com/o/r/issues/2"
+    journal.sort(TOUCHED)
+    assert row[PARKED] is True
+    assert row.get(leftover_decide.Filed.PRIOR) == (None if held else url)
+
+
 def test_a_finding_that_once_proceeded_keeps_proceeding() -> None:
     journal = journal_mod.FindingJournal()
     journal.enter(2, [_told(path="a.py", line=10)])
