@@ -80,6 +80,11 @@ def common_dir(cwd: Path) -> Path:
     return _roots(cwd).common
 
 
+def git_dir(cwd: Path) -> Path:
+    """`cwd` の worktree の git ディレクトリ（実体のパス）。前のバージョンがここへ置いたファイルを読むときに使う。"""
+    return _roots(cwd).git_dir
+
+
 def forget() -> None:
     """プロセスの中で覚えた起点と、移し替えを済ませた記録を消す。"""
     git.forget_roots()
