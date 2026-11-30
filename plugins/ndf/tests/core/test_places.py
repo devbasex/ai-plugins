@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 import git_sandbox
 import pytest
 
-from ndf import cli
+from ndf import cli, identity
 from ndf.adapters import git
 from ndf.checks import spec_model
 from ndf.contracts import facts
@@ -676,3 +676,26 @@ def test_a_sprint_a_worktree_and_a_work_place_create_nothing_under_git(tmp_path,
     assert (main / ".worktrees" / "topic").is_dir()
     for top in (main, cwd):
         assert git_sandbox.sh(top, "status", "--porcelain", "--untracked-files=all") == ""
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda cwd: places.resolve("state-root", cwd),
+        lambda cwd: places.resolve("ndf-var", cwd),
+        lambda cwd: places.legacy_pair(cwd),
+    ],
+    ids=["state-row", "migration", "legacy-pair"],
+)
+def test_an_unreadable_identity_stops_as_a_precondition_with_its_message(tmp_path, monkeypatch, call):
+    main = _repo(tmp_path / "main")
+
+    def broken():
+        raise identity.IdentityError("plugin.json を読めない: x", kind="config_broken", paths=(tmp_path / "x",))
+
+    monkeypatch.setattr(identity, "load", broken)
+    stopped = _stops("precondition", lambda: call(main))
+    assert stopped.detail == str(stopped) == "plugin.json を読めない: x"
+    # 元の例外の kind と paths は引き継がず、元の例外は連鎖に出さない
+    assert stopped.paths == ()
+    assert stopped.__cause__ is None and stopped.__suppress_context__
