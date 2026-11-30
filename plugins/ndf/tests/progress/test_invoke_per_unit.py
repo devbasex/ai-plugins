@@ -194,6 +194,7 @@ def test_the_start_of_the_run_is_used_only_without_a_start_from_the_record(tmp_p
 PASSES_PR = [
     *("done-check", "guard", "work", "acceptance", "test", "fix", "test-repeat", "base-merge", "push", "pr", "fix-push", "base-sync"),
     *("repeat-check-before-review", "ci-fix-before-review", "ci-local-before-review", "fix-base"),
+    *("repeat-check-lint-before-review", "ci-fix-lint-before-review"),
 ]
 # 番号を読まずに終わるステップ（保存した記録だけで完了を確かめる）
 NEVER_READS_PR = ["resolved"]

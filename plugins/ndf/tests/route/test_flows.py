@@ -291,6 +291,18 @@ def test_impl_ci_failure_before_the_review_is_fixed_without_reviewing():
     assert state.status == OK
 
 
+def test_impl_check_failure_before_the_review_is_fixed_and_pushed_without_the_local_test():
+    """#4850 の決定 14: テスト以外のチェックの落ちも review へ進まずに ci-fix が直す。落ちたテストが無いので
+    ci-local-before-review（--failed-from）を通らずに push し、CI を待ち直す。"""
+    visited, state = walk(plan_of("implement"), {"ci-before-review": [stopped("check_failed")]})
+    i = visited.index("ci-before-review")
+    assert visited[i + 1 : visited.index("review")] == [
+        "repeat-check-lint-before-review", "ci-fix-lint-before-review", "push", "pr", "conflict-check", "ci-before-review",
+        "base-fetch",
+    ]  # fmt: skip
+    assert state.status == OK
+
+
 @pytest.mark.parametrize("kind", ["test_failed", "check_failed"])
 def test_design_ci_failure_before_the_review_is_fixed_without_reviewing(kind):
     """#4850 の決定 14: 設計のプランも、レビューの前の CI の落ちは review へ進まずに直し、設計の検査を通して push し直す。"""

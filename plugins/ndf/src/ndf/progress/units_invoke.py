@@ -65,6 +65,7 @@ UNIT_FILE = "unit.md"
 CI_STEPS = (
     *route.CI_WAIT_STEPS,
     *("repeat-check-before-review", "ci-fix-before-review", "ci-local-before-review"),
+    *("repeat-check-lint-before-review", "ci-fix-lint-before-review"),
     *("repeat-check", "ci-fix", "ci-local", "push-fixed"),
 )
 # スプリントの PR を開くプランの保存先（工程の保存先の下）と、そのプランから外すステップ（単位の変更はマージで送り済み）
