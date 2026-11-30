@@ -123,8 +123,7 @@ def _released_by_branch(hub: GitHub, formats: names_decide.NameFormats, revision
     名前を、リリースブランチの書式で読んだバージョン。無ければ None。
 
     コミットを含むだけの PR（別のブランチへマージした PR・前に入った PR）のバージョンでは作らない。"""
-    rows = hub.rest("GET", f"/repos/{hub.repo}/commits/{revision}/pulls")
-    merged = [row for row in (rows if isinstance(rows, list) else []) if _landed_here(row, production, revision)]
+    merged = [row for row in record.commit_pull_rows(hub, revision) if _landed_here(row, production, revision)]
     for row in merged:
         name = text_of(row["head"]["ref"]) if isinstance(row.get("head"), dict) else ""
         version = formats.branch_version(name)

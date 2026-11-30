@@ -99,3 +99,19 @@ def test_several_units_need_a_changelog_heading_with_the_unit() -> None:
         keep.require_unit_names(["a", "b"])
     with pytest.raises(names_decide.FormatMismatch, match="CHANGELOG"):
         names_decide.NameFormats(None, changelog_heading=KEEP_A_CHANGELOG).require_unit_names(["a", "b"])
+
+
+@pytest.mark.parametrize(
+    ("fmt", "name", "want"),
+    [
+        ("{plugin}--v{version}", "gone--v0.2.0", ("gone", "0.2.0")),
+        ("{plugin}@{version}/{plugin}", "kit@1.2.3/kit", ("kit", "1.2.3")),
+        ("{plugin}@{version}/{plugin}", "kit@1.2.3/other", None),
+        ("v{version}", "v1.2.3", ("", "1.2.3")),
+        ("v{version}", "release-1.2.3", None),
+        (None, "v1.2.3", None),
+    ],
+)
+def test_unit_of_tag_reads_the_unit_of_any_tag(fmt: str | None, name: str, want: tuple[str, str] | None) -> None:
+    """知らない単位（消したプラグイン）のタグも単位とバージョンを読む。書式が単位を持たなければ単位は空文字（#4882）。"""
+    assert names_decide.NameFormats(fmt).unit_of_tag(name) == want

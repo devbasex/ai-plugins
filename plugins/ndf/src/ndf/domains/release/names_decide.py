@@ -43,11 +43,19 @@ def _fill(fmt: str, unit: str, version: str, date: str = "") -> str:
     return fmt.replace(PLUGIN, unit).replace(VERSION, version).replace(DATE, date)
 
 
+def _plugin_form(unit: Optional[str], again: bool) -> str:
+    """`{plugin}` を置き換える形（`unit` が None なら名前付きの組 `plugin`。2 度目は同じ名前への参照）。"""
+    if unit is not None:
+        return re.escape(unit)
+    return "(?P=plugin)" if again else r"(?P<plugin>.+?)"
+
+
 def _pattern(fmt: str, unit: Optional[str], version: Optional[str] = None) -> re.Pattern[str]:
     """書式の置き換えの語の外をエスケープし、語を形に置き換えた全体一致の式（`version` を省けば名前付きの組 `version` を持ち、
-    渡せばそのバージョンだけに当たる。`unit` が None ならどの単位の名前にも当たる）。"""
+    渡せばそのバージョンだけに当たる。`unit` が None ならどの単位の名前にも当たり、名前付きの組 `plugin` を持つ）。"""
     parts: list[str] = []
     named = False
+    unit_named = False
     at = 0
     for m in _PLACEHOLDER.finditer(fmt):
         parts.append(re.escape(fmt[at : m.start()]))
@@ -58,7 +66,8 @@ def _pattern(fmt: str, unit: Optional[str], version: Optional[str] = None) -> re
             parts.append("(?P=version)" if named else f"(?P<version>{_VERSION_FORM})")
             named = True
         elif word == PLUGIN:
-            parts.append(re.escape(unit) if unit is not None else r".+?")
+            parts.append(_plugin_form(unit, unit_named))
+            unit_named = True
         else:
             parts.append(_DATE_FORM)
         at = m.end()
@@ -106,6 +115,15 @@ class NameFormats:
     def version_of_tag(self, unit: str, name: str) -> Optional[str]:
         """タグの名前がその単位の書式に全体一致すればバージョン。合わなければ None。"""
         return None if self.tag is None else _read(self.tag, unit, name)
+
+    def unit_of_tag(self, name: str) -> Optional[tuple[str, str]]:
+        """タグの名前を書式で読んだ (単位, バージョン)。単位を知らないタグ（消したプラグインのタグ）も読む。書式が単位を持たなければ
+        単位は空文字。合わない・タグを作らない書式なら None。"""
+        m = None if self.tag is None else _pattern(self.tag, None).fullmatch(name)
+        if m is None or "version" not in m.groupdict() or not semver.Version.is_valid(m.group("version")):
+            return None
+        groups = m.groupdict()
+        return (groups["plugin"] if "plugin" in groups else ""), groups["version"]
 
     def branch_of(self, version: str) -> str:
         """リリースブランチの名前。"""

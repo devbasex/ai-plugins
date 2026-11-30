@@ -21,7 +21,7 @@ import pytest
 
 from ndf.contracts import result
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import assemble, record_decide
+from ndf.domains.release import assemble, names_decide, record, record_decide
 from ndf.adapters import git as git_mod
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release import units as units_mod
@@ -456,3 +456,110 @@ def test_present_routes_fit_the_result_contract() -> None:
     )
     assert result.errors(got) == []
     assert all(route["ask"] == ["by"] for route in got["routes"].values())
+
+
+# 版上げの PR の探し方（`record.bump_pull`。#4882）: 公開するコミットと、出した単位とバージョン
+REVISION = "c" * 40
+RELEASED = [("kit", "1.2.4")]
+SQUASH = {"commit": "squash", "method": "merge-queue"}
+LIST_PATH = "/repos/o/r/pulls"
+NOTES = f"Release: kit v1.2.4\n\n{record_decide.INCLUDED_TRAILER}: #1\nNdf-Notes: kit 1.2.4 {'0' * 64}\n"
+
+
+def _row(number: int, merged: bool, merge_sha: str | None, base: str = "main") -> dict:
+    """PR の一覧の 1 行（REST の形。`merged`・`mergeable_state` を持たない）。"""
+    merged_at = "2026-11-30T00:00:00Z" if merged else None
+    return {
+        "number": number,
+        "merged_at": merged_at,
+        "merge_commit_sha": merge_sha,
+        "base": {"ref": base},
+        "head": {"ref": "release/v1.2.4"},
+    }
+
+
+def _bump(hub: FakeHub, number: int, merged: bool, message: str = NOTES) -> str:
+    """版上げの PR `number` を足し、その PR のコミット（compare で読む）を 1 つにする。head の SHA を返す。"""
+    head = str(number) * 40
+    got = pull(number, head=head, ref="release/v1.2.4", merged=merged)._replace(state="closed", merge_sha=REVISION if merged else "")
+    hub.pulls[number] = got
+    hub.commits_of[head] = [{"sha": head, "commit": {"message": message}, "parents": [{"sha": "p" * 40}]}]
+    return head
+
+
+def _by_name(hub: FakeHub, *rows: dict) -> None:
+    hub.lists[(LIST_PATH, "o:release/v1.2.4")] = list(rows)
+
+
+def test_bump_pull_reads_the_merged_pull_of_the_commit() -> None:
+    """`merge`・`squash` では、マージのコミットが公開するコミットと一致する PR を選ぶ。コミットを含むだけの PR は選ばない。"""
+    hub = FakeHub()
+    _bump(hub, 7, merged=True)
+    hub.responses[("GET", f"/repos/o/r/commits/{REVISION}/pulls")] = [_row(5, True, "d" * 40), _row(7, True, REVISION)]
+    got = record.bump_pull(hub, names_decide.NameFormats(None), REVISION, "main", RELEASED, SQUASH)
+    assert got is not None and got.number == 7
+    assert not [r for r in hub.requests if r[0] == "PAGES"]
+
+
+def test_bump_pull_finds_the_pull_by_branch_name_when_the_commit_has_no_pulls() -> None:
+    """`commits/<SHA>/pulls` が空でも、リリースブランチの名前で閉じた PR を引ける。本文に行が無くても PR のコミットの行で選ぶ。"""
+    hub = FakeHub()
+    _bump(hub, 7, merged=True)
+    _by_name(hub, _row(7, True, REVISION))
+    got = record.bump_pull(hub, names_decide.NameFormats(None), REVISION, "main", RELEASED, SQUASH)
+    assert got is not None and (got.number, got.body) == (7, "")
+    assert ("PAGES", LIST_PATH, {"state": "closed", "base": "main", "head": "o:release/v1.2.4"}) in hub.requests
+
+
+def test_bump_pull_skips_a_closed_pull_rebuilt_under_the_same_name() -> None:
+    """閉じて組み立て直した前の版上げの PR は、同じ名前と同じ `Ndf-Notes` の行を持っても選ばない。"""
+    hub = FakeHub()
+    _bump(hub, 6, merged=False)
+    _bump(hub, 7, merged=True)
+    _by_name(hub, _row(6, False, None), _row(7, True, REVISION))
+    got = record.bump_pull(hub, names_decide.NameFormats(None), REVISION, "main", RELEASED, SQUASH)
+    assert got is not None and got.number == 7
+
+
+def test_bump_pull_needs_the_notes_line_of_the_released_unit() -> None:
+    """名前で引いた PR のコミットに、出した単位とバージョンの `Ndf-Notes` の行が無ければ選ばない。"""
+    hub = FakeHub()
+    _bump(hub, 7, merged=True, message="Release: kit v1.2.4\n\nNdf-Notes: other 1.2.4 " + "0" * 64)
+    _by_name(hub, _row(7, True, REVISION))
+    assert record.bump_pull(hub, names_decide.NameFormats(None), REVISION, "main", RELEASED, SQUASH) is None
+
+
+def test_bump_pull_by_name_reads_a_pull_closed_by_strict_squash() -> None:
+    """`strict` の squash で閉じた（マージ済みでない）版上げの PR も、正規の squash（`record.landed_squash`）なら名前で引ける。"""
+    hub = FakeHub()
+    head = _bump(hub, 7, merged=False)
+    hub.pulls[7] = hub.pulls[7]._replace(state="open")
+    message = f"Land #7\n\nNDF-Landed-PR: 7\nNDF-Approved-Head: {head}\n"
+    hub.responses[("GET", f"/repos/o/r/git/commits/{REVISION}")] = {"message": message, "tree": {"sha": "w" * 40}}
+    hub.responses[("GET", f"/repos/o/r/git/commits/{head}")] = {"message": NOTES, "tree": {"sha": "w" * 40}}
+    hub.responses[("GET", f"/repos/o/r/compare/main...{REVISION}")] = {"status": "identical"}
+    _by_name(hub, _row(7, False, None))
+    strict = {"commit": "squash", "method": "strict"}
+    got = record._by_branch_name(hub, names_decide.NameFormats(None), REVISION, "main", RELEASED, strict)
+    assert got is not None and (got.number, got.merge_sha) == (7, REVISION)
+
+
+def test_bump_pull_with_rebase_does_not_need_the_merge_commit() -> None:
+    """`rebase` では、版数を変えたコミットの後にコミットが並びマージのコミットが公開するコミットと違っても、マージ済みの PR を選ぶ。"""
+    hub = FakeHub()
+    _bump(hub, 7, merged=True)
+    hub.responses[("GET", f"/repos/o/r/commits/{REVISION}/pulls")] = [_row(7, True, "f" * 40), _row(8, True, "f" * 40, base="develop")]
+    rebase = {"commit": "rebase", "method": "merge-queue"}
+    got = record.bump_pull(hub, names_decide.NameFormats(None), REVISION, "main", RELEASED, rebase)
+    assert got is not None and got.number == 7
+
+
+def test_bump_pull_stops_when_two_pulls_match() -> None:
+    """名前で引いて当たる版上げの PR が 2 つ以上なら、選ばずに `ManyBumpPulls` で番号を返す。"""
+    hub = FakeHub()
+    _bump(hub, 6, merged=True)
+    _bump(hub, 7, merged=True)
+    _by_name(hub, _row(6, True, REVISION), _row(7, True, REVISION))
+    with pytest.raises(record.ManyBumpPulls) as raised:
+        record.bump_pull(hub, names_decide.NameFormats(None), REVISION, "main", RELEASED, SQUASH)
+    assert raised.value.numbers == (6, 7)

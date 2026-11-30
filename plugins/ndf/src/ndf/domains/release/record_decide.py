@@ -232,18 +232,23 @@ def to_test(released: Sequence[str | None], issues: Sequence[int], verifications
     return [{"environment": e, "issue": n} for e in released for n in issues if pair_verdict(verifications, e, n) in (None, "not_run")]
 
 
-def first_parent_messages(commits: Sequence[Mapping[str, Any]], head: str) -> list[str]:
-    """PR のコミット（REST の `compare` の `commits` の形）を、HEAD `head` から first-parent で辿ったメッセージ（新しい順）。
+def first_parent_commits(commits: Sequence[Mapping[str, Any]], head: str) -> list[Mapping[str, Any]]:
+    """PR のコミット（REST の `compare` の `commits` の形）を、HEAD `head` から first-parent で辿ったコミット（新しい順）。
     辿るのは PR のコミットの中だけで、PR の外（base から辿れるコミット）に出たら止まる。"""
     by_sha = {str(c["sha"]): c for c in commits}
-    out: list[str] = []
+    out: list[Mapping[str, Any]] = []
     sha = head
     while sha in by_sha:
         commit = by_sha.pop(sha)
-        out.append(str(commit["commit"]["message"]))
+        out.append(commit)
         parents = commit["parents"]
         sha = str(parents[0]["sha"]) if parents else ""
     return out
+
+
+def first_parent_messages(commits: Sequence[Mapping[str, Any]], head: str) -> list[str]:
+    """PR のコミットを HEAD `head` から first-parent で辿ったメッセージ（新しい順。`first_parent_commits`）。"""
+    return [str(c["commit"]["message"]) for c in first_parent_commits(commits, head)]
 
 
 def first_parent_subjects(commits: Sequence[Mapping[str, Any]], head: str) -> list[str]:
