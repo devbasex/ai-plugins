@@ -3,8 +3,9 @@
 - 前提のプランがすべて `ok` で終わっていなければ流さない（`blocked_reason`）
 - 再開の開始点より前にある `RESUME_ALWAYS` のステップは毎回通す（`resume_prelude`。#3114・#3047）
 - 触るファイルの設定（`touches`）の無いプランは、すべてのプランと重なるものとして直列にする（#2165）
-- 設定の値は、リポジトリの根からの相対のパス。重なるのは同じファイルの設定どうしだけである。`/` で終わる値（ディレクトリ）は
-  重なりに数えない。テストのディレクトリのような多くのプランが触る保存先で、別のファイルを触るプランを直列にしない（#1811）
+- 設定の値は、リポジトリの根からの相対のパスか `<パス>::<名前>`。重なるのは同じファイルの設定どうしだけである。両方が名前を
+  持てば、名前が交わるときだけ重なる（#2037）。`/` で終わる値（ディレクトリ）は重なりに数えない。テストのディレクトリのような
+  多くのプランが触る保存先で、別のファイルを触るプランを直列にしない（#1811）
 """
 
 from __future__ import annotations
@@ -65,11 +66,24 @@ def declares_dir(path: str) -> bool:
     return path.strip().endswith("/") or not _norm(path)
 
 
+def split_symbol(value: str) -> tuple[str, Optional[str]]:
+    """値を最初の `::` でパスと名前（関数・クラス）に分ける。名前が無いか空なら None。"""
+    path, _, name = value.partition("::")
+    return path, name.strip() or None
+
+
 def contains(a: str, b: str) -> bool:
-    """設定 `a` と `b` が同じファイルを指すか。ディレクトリの設定はどれとも重ならない（#1811）。"""
-    if declares_dir(a) or declares_dir(b):
+    """設定 `a` と `b` が重なるか。ディレクトリの設定はどれとも重ならない（#1811）。
+
+    同じファイルで片方が名前を持たなければ重なる。両方が名前を持てば、等しいか、一方がもう一方の中にある
+    （`<名前>.` で始まる）ときだけ重なる（#2037）。
+    """
+    (path_a, name_a), (path_b, name_b) = split_symbol(a), split_symbol(b)
+    if declares_dir(path_a) or declares_dir(path_b) or _norm(path_a) != _norm(path_b):
         return False
-    return _norm(a) == _norm(b)
+    if name_a is None or name_b is None:
+        return True
+    return name_a == name_b or name_a.startswith(f"{name_b}.") or name_b.startswith(f"{name_a}.")
 
 
 def shared_hits(a: Sequence[str], b: Sequence[str]) -> list[str]:
