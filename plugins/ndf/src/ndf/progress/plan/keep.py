@@ -234,7 +234,7 @@ def detach(plan: str, cwd: Path, env: Mapping[str, str]) -> int:
 
 def gave_up_open(view: lane.PlanView) -> bool:
     """起動し直しをやめた知らせ（開いた `run_down` で `gave_up` が真）があるか。"""
-    return any(r.body.get("kind") == keep_decide.RUN_DOWN and r.body.get("gave_up") for r in view.open_requests())
+    return any(table.gave_up_down(r) for r in view.open_requests())
 
 
 def ensure(where: plan_run.Where, plan: str, view: lane.PlanView, environ: Mapping[str, str]) -> tuple[str, Optional[str]]:

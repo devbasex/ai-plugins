@@ -374,12 +374,12 @@ def start_plan(conn: sa.Connection, pid: str) -> str:
     if view.state != lane.RUNNING:
         _append(conn, pid, [model.EventDraft("plan_started", "organizer")])
     for r in view.open_requests():
-        if _gave_up_down(r):
+        if gave_up_down(r):
             _append(conn, pid, [model.EventDraft("request_closed", "organizer", r.key, reason="start を打ち直した")])
     return view.state
 
 
-def _gave_up_down(request: lane.Request) -> bool:
+def gave_up_down(request: lane.Request) -> bool:
     """起動し直しをやめた知らせ（`run_down` で `gave_up` が真）か。`start` だけが閉じる。"""
     return request.body.get("kind") == keep_decide.RUN_DOWN and bool(request.body.get("gave_up"))
 
@@ -720,7 +720,7 @@ def close_request(conn: sa.Connection, pid: str, key: str, reason: str, actor: s
     """
     view, _ = lane.read_plan(conn, pid)
     _check_request(view, key)
-    if _gave_up_down(view.requests[key]):
+    if gave_up_down(view.requests[key]):
         raise model.Refused(
             f"リクエスト {key} は起動し直しをやめた知らせで、閉じられない。理由を直して ndf lanes start {view.name} を打ち直す"
         )
