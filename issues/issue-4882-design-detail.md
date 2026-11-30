@@ -618,7 +618,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `_release_notes` | 一覧・本文・コミットの取得が失敗する（404 を含む） | API の誤り | `GitHubError` | `PublishStopped("github")` を送出 | `stopped`（`github`）。止まったコミットの SHA と再実行の打ち方 | タグは作っていない。workflow の実行を再実行すると作る |
 | `_release_notes` | 版上げに見えるのに上限まで PR が見つからない | 一覧が空のまま | 読み直しの回数 | `PublishStopped("github")` を送出 | 同上 | 同上 |
 | `_release_notes` | 本文のブロックが無いか値と違う | 承認の後や公開の前に本文が直された | `notes_decide.mismatched` | `PublishStopped("precondition")` を送出 | `stopped`（`precondition`）。本文の編集履歴から戻す案内 | 戻して再実行すると作る |
-| `_release_notes` | 伏せ字の検査で本文が変わる | 秘密などが入っている・参照先が非公開に変わった | `guarded` の戻りが元と違うか `SteadySecret`（公開範囲を照会できない `GitHubError` は `PublishStopped("github")`） | `PublishStopped("precondition")` を送出 | `stopped`（`precondition`）。値は出さない | タグも Release も作っていない。原因が本文の外（参照先の公開範囲など）なら直して再実行する。本文にあるなら、直すとコミットの値と合わなくなるので CD ではこのバージョンを公開できない。次のバージョンで出す |
+| `_release_notes` | 伏せ字の検査で本文が変わる | 秘密などが入っている・参照先が非公開に変わった | `guarded` の戻りが元と違うか `SteadySecret`（公開範囲を照会できない `GitHubError` は `PublishStopped("github")`） | `PublishStopped("precondition")` を送出 | `stopped`（`precondition`）。値は出さない | タグも Release も作っていない。原因が本文の外（参照先の公開範囲など）なら直して再実行する。本文にあるなら、直すとコミットの値と合わなくなるので CD ではこのバージョンを公開できない。次のバージョンを出すだけでは変更点は届かないので、停止の出力は設計書の「止まったバージョンの変更点の届け方」の手順を案内する |
 | `publish` | 途中のコミットで止まる | 上の各行 | `PublishStopped` | 送出する（前のコミットの結果は捨てない） | `cmd_publish` が作った件数と止まった SHA を示す | 再実行で作り終えた分は `exists` |
 
 ### 処理の手順
@@ -756,7 +756,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/skills/release/SKILL.md`・`references/release-steps.md`・`references/form-package-plugin.md`・`references/instruction-files.md` | CHANGELOG の手順を消し、変更点・`notes`・上限を超えたときの直し方・公開が止まったときの再実行を書く |
+| `plugins/ndf/skills/release/SKILL.md`・`references/release-steps.md`・`references/form-package-plugin.md`・`references/instruction-files.md` | CHANGELOG の手順を消し、変更点・`notes`・上限を超えたときの直し方・公開が止まったときの再実行・止まったバージョンの変更点の届け方を書く |
 | `plugins/ndf/skills/pr/SKILL.md`・`plugins/ndf/skills/development-workflow/references/production-merge.md`・`waiting.md`・`glossary.md`・`plugins/ndf/skills/document-style/SKILL.md`・`plugins/ndf/skills/quality-gates/references/design-match.md` | 「CHANGELOG のバージョンのセクション」を「変更点」と GitHub Release に改める。`## 置き換える箇条` の書き方を足す |
 | `plugins/ndf/docs/contracts/ndf-settings.md` | 3 つの項目を消し、移行を書く |
 | `plugins/ndf/README.md`・`plugins/playwright-kit/README.md`・`plugins/mcp/mcp-*/README.md`（10 本）・`README.md` | 更新情報の参照先を GitHub Releases の一覧にする |

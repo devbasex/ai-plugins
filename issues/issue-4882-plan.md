@@ -113,7 +113,7 @@
 ### Task 12: 手順書と NDF の文書を、変更点と GitHub Release に合わせる
 
 - **対象ファイル:** `plugins/ndf/skills/release/SKILL.md`・`references/release-steps.md`・`references/form-package-plugin.md`・`references/instruction-files.md`、`plugins/ndf/skills/pr/SKILL.md`、`plugins/ndf/skills/development-workflow/references/production-merge.md`・`waiting.md`・`glossary.md`、`plugins/ndf/skills/document-style/SKILL.md`、`plugins/ndf/skills/quality-gates/references/design-match.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-release.md`
-- **変更内容:** 詳細設計書の「手順書・文書」の表の上 3 行と用語集の行のとおり、CHANGELOG を書く・読む・組み直す手順を消し、変更点・`notes`・上限を超えたときの直し方・公開が止まったときの再実行・`## 置き換える箇条` の書き方・設定の移行を書く。`release` の手順は、移行の手順に載せたコマンドの確認を版上げの PR の本文に対して行う
+- **変更内容:** 詳細設計書の「手順書・文書」の表の上 3 行と用語集の行のとおり、CHANGELOG を書く・読む・組み直す手順を消し、変更点・`notes`・上限を超えたときの直し方・公開が止まったときの再実行・止まったバージョンの変更点の届け方・`## 置き換える箇条` の書き方・設定の移行を書く。`release` の手順は、移行の手順に載せたコマンドの確認を版上げの PR の本文に対して行う
 - **満たす受け入れ条件:** 15
 - **進め方:** テスト駆動を適用しない（文書の変更。`.md` の文言を照合するテストは書かない）。手順書に書くコマンドは書く前に実行して確かめ、参照切れはチェックスクリプトと `ndf check` で見る
 
