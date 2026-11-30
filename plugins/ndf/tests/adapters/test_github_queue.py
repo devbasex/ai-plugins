@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, Optional
 
 import httpx
 import pytest
+from githubkit.exception import GraphQLFailed
 
 from ndf import ci_queue
 from ndf.adapters import github, github_merge, http
@@ -19,16 +21,19 @@ AT, OTHER_AT = "2026-11-29T00:00:00Z", "2026-11-29T00:05:00Z"
 class Wire:
     """照会（`IN_MERGE_QUEUE_QUERY`）・外す変更・追加の変更の偽物。`nodes` は照会ごとに先頭から返す PR の節点。"""
 
-    def __init__(self, *nodes: Any, leave_fails: bool = False, removed_at: Optional[str] = AT) -> None:
+    def __init__(
+        self, *nodes: Any, leave_fails: bool = False, removed_at: Optional[str] = AT, leave_error: Optional[GitHubError] = None
+    ) -> None:
         self.nodes = list(nodes)
-        self.leave_fails, self.removed_at = leave_fails, removed_at
+        self.leave_fails, self.removed_at = leave_fails or leave_error is not None, removed_at
+        self.leave_error = leave_error or GitHubError("外せない（偽の失敗）")
         self.seen: list[str] = []
 
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
         if "dequeuePullRequest" in query:
             self.seen.append("dequeue")
             if self.leave_fails:
-                raise GitHubError("外せない（偽の失敗）")
+                raise self.leave_error
             return {"dequeuePullRequest": {"mergeQueueEntry": {"enqueuedAt": self.removed_at} if self.removed_at else None}}
         if "enqueuePullRequest" in query:
             self.seen.append("enqueue")
@@ -80,8 +85,8 @@ def _node(merged: Any = False, queued: Any = True, entry: Optional[str] = AT) ->
         (_node(merged=True, queued=False), None, github_merge.Dequeued("merged", "m" * 40), False),
         (_node(queued=False, entry=None), None, github_merge.Dequeued("not_queued"), False),
         (_node(), None, github_merge.Dequeued("removed", None, AT), True),
-        (_node(merged=None), None, github_merge.Dequeued("failed"), False),
-        (None, None, github_merge.Dequeued("failed"), False),
+        (_node(merged=None), None, github_merge.Dequeued("failed", cause="other"), False),
+        (None, None, github_merge.Dequeued("failed", cause="other"), False),
         # 確かめた項目と違う項目がキューにあれば外さず、今の項目の追加時刻を返す
         (_node(entry=OTHER_AT), AT, github_merge.Dequeued("entry_changed", None, OTHER_AT), False),
         (_node(), AT, github_merge.Dequeued("removed", None, AT), True),
@@ -103,6 +108,56 @@ def test_dequeue_reads_once_more_after_a_failed_change_and_reports_a_merge() -> 
 
 def test_a_failed_query_is_a_failure_not_an_empty_queue() -> None:
     assert _hub(Wire(GitHubError("読めない"))).dequeue(7).result == "failed"
+
+
+def _graphql_error(*types: str, message: str = "断った（偽の失敗）") -> GitHubError:
+    error = GitHubError(f"GraphQL の誤り: {message}")
+    error.types = types
+    return error
+
+
+@pytest.mark.parametrize(
+    ("error", "want"),
+    [
+        (GitHubError("502", status=502), "transient"),
+        (GitHubError("届かない", unreached=True), "transient"),
+        (GitHubError("二次の上限", status=403, retry_after=60.0, quota="graphql"), "transient"),
+        (_graphql_error(message="Something went wrong while executing your query."), "transient"),
+        (GitHubError("403", status=403), "permission"),
+        (GitHubError("401", status=401), "permission"),
+        (_graphql_error("FORBIDDEN"), "permission"),
+        (_graphql_error("INSUFFICIENT_SCOPES"), "permission"),
+        (_graphql_error("UNPROCESSABLE"), "other"),
+        (GitHubError("404", status=404), "other"),
+    ],
+)
+def test_a_failed_dequeue_names_the_cause_of_the_failure(error, want) -> None:
+    """却下で外せなかった失敗の種類（`outputs.dequeue_cause`）。照会の失敗でも外す変更の失敗でも同じ分け方にする。"""
+    assert _hub(Wire(error)).dequeue(7).cause == want
+    assert _hub(Wire(_node(), _node(), leave_error=error)).dequeue(7).cause == want
+
+
+def test_a_failed_dequeue_keeps_the_wait_of_a_limit() -> None:
+    limit = GitHubError("一次の上限", status=403, retry_after=60.0, quota="graphql")
+    assert _hub(Wire(limit)).dequeue(7).retry_after == 60.0
+    assert _hub(Wire(_node(), _node(), leave_error=limit)).dequeue(7).retry_after == 60.0
+
+
+def test_a_graphql_error_keeps_its_types(monkeypatch) -> None:
+    """GraphQL の誤りの種類（`errors[].type`）を `GitHubError.types` に残す（権限の不足を見分ける）。"""
+    errors = [SimpleNamespace(type="FORBIDDEN", message="Resource not accessible by integration")]
+    failed = GraphQLFailed(SimpleNamespace(errors=errors, data=None))
+
+    def refuse(_resp: Any) -> Any:
+        raise failed
+
+    hub = github.GitHub(REPO, github.client(auth="t"))
+    raw = SimpleNamespace(raw_response=httpx.Response(200))
+    monkeypatch.setattr(hub.api.graphql, "_request", lambda *_a: raw)
+    monkeypatch.setattr(hub.api.graphql, "parse_graphql_response", refuse)
+    with pytest.raises(GitHubError) as caught:
+        hub.graphql(github_merge.DEQUEUE_MUTATION, {"id": "PR_7"})
+    assert caught.value.types == ("FORBIDDEN",)
 
 
 def test_queue_only_sends_no_rest_merge_and_returns_the_accepted_entry() -> None:

@@ -286,6 +286,20 @@ def test_strict_without_ruleset_fast_forwards_only_a_head_that_contains_the_tip(
     assert not done.merged and done.kind == "refused" and "進んだ" in done.detail
 
 
+def test_a_pull_closed_by_a_squash_fast_forward_resumes_the_sync_to_the_base() -> None:
+    """`strict` の squash の早送りは PR をマージ済みにせず閉じる。本番に正規の squash があれば、ベースブランチへ戻す。"""
+    squashed, tree = "d" * 40, {"sha": "e" * 40}
+    hub = FakeHub(pulls={7: pull(head=H1)._replace(state="closed"), 9: pull(number=9, head=TIP, base="develop", ref="main")})
+    message = f"Land #7\n\n{land.trailers(7, H1, TIP)}\n"
+    hub.commits_of["main"] = [{"sha": squashed, "commit": {"message": message}}]
+    hub.responses[("GET", f"/repos/o/r/git/commits/{squashed}")] = {"message": message, "tree": tree}
+    hub.responses[("GET", f"/repos/o/r/git/commits/{H1}")] = {"message": "Release", "tree": tree}
+    hub.responses[("GET", f"/repos/o/r/compare/main...{squashed}")] = {"status": "identical"}
+    hub.responses[("POST", "/repos/o/r/pulls")] = {"number": 9}
+    done = _lander(hub, strategy("web-develop", method="strict", commit="squash")).land(7)
+    assert done.merged and done.production_sha == squashed and done.sync_pr == 9 and hub.merged == [9]
+
+
 def _review(state: str, sha: str, login: str = "octocat", at: str = "2026-01-01T00:00:00Z") -> dict:
     return {"state": state, "commit_id": sha, "user": {"login": login}, "submitted_at": at}
 

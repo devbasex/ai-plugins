@@ -123,6 +123,7 @@
         "merge_approval": {"type": "string", "enum": ["written", "already", "not_required", "failed"], "description": "release-steps answer: マージの承認の証跡の写しを書いたか（#4795）"},
         "repo": {"type": "string", "pattern": "^[^/\\s]+/[^/\\s]+$", "description": "release-steps present・answer: 提示を固定したベースリポジトリ（<所有者>/<リポジトリ>。#4795）"},
         "dequeue": {"type": "string", "enum": ["removed", "not_queued", "failed", "merged", "superseded", "entry_changed"], "description": "release-steps answer（却下）・ndf ci merge（古いコマンド・キューの待ちの期限）: PR をマージキューから外した結果（#4795）"},
+        "dequeue_cause": {"type": "string", "enum": ["transient", "permission", "other"], "description": "release-steps answer（却下）: dequeue が failed のときの失敗の種類（transient は通信の失敗・5xx・上限・一時的な GraphQL の誤り、permission は 401・403・権限の不足。#4795）"},
         "stale": {"type": "string", "enum": ["user", "mvv"], "description": "release-steps merge・approval-check・approval-state: 承認と数えなかった古い判定の種類（user は利用者の回答が指す提示、mvv は MVV 判定の SSOT が固定した値が今と違う。#4795）"},
         "done_comment": {"type": "integer", "minimum": 1, "description": "release-steps merge --approval: 書いた後処理の完了の記録のコメントの ID（#4795）"},
         "dispatch": {"type": "string", "enum": ["dispatched", "running", "done", "queued", "cancelled"], "description": "release-steps dispatch-merge: 起動したか・同じ承認の実行が動いているか・後処理まで済んだか・PR がキューにあるか・実行が取り消されたか（#4795）"},

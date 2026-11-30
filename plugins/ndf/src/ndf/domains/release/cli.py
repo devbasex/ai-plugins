@@ -33,14 +33,15 @@ import os
 import re
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
-from ndf import cli
+from ndf import ci_queue, cli
 from ndf.adapters import git as git_mod
 from ndf.adapters import github as github_mod
+from ndf.adapters import github_merge
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_kinds
-from ndf.core import branch_strategy, merge_approval, release_approval, release_config
+from ndf.core import branch_strategy, json_pointer, merge_approval, release_approval, release_config
 from ndf.domains.release import (
     approval_decide,
     assemble,
@@ -197,7 +198,9 @@ def cmd_present(args: argparse.Namespace) -> dict:
         if shown.copy_missing and answered is not None:
             detail = f"{detail}。マージの承認の証跡の写しが欠けているので、写しを補う"
             return result.result(TOOL, result.OK, detail, outputs=outputs, next=resume_command(hub.repo, args.pr, answered.comment_id))
-        upcoming = merge_next(hub.repo, args.pr, (head, shown.base), shown.merger, strategy, answered) if shown.judgment.approved else None
+        upcoming = None
+        if shown.judgment.approved:
+            upcoming = merge_next(hub.repo, args.pr, Approved(head, shown.base, shown.terms), shown.merger, strategy, answered)
         return result.result(TOOL, result.OK, detail, outputs=outputs, next=upcoming)
     verb = "の回答を質問し直す" if shown.after else "を提示した。回答を待つ"
     return result.result(
@@ -228,20 +231,54 @@ def resume_command(repo: str, pr: int, origin: int) -> dict:
     return result.command(TOOL, "answer", "--repo", repo, "--pr", str(pr), "--resume", str(origin), ask=("by",))
 
 
-def merge_command(repo: str, pr: int, head: str, base: str) -> dict:
-    """承認した HEAD とマージ先を固定した `ndf ci merge`（主体が `ndf_ci_merge` のときに次に打つ）。"""
-    return result.command("ci", "merge", "--repo", repo, "--pr", str(pr), "--approved-head", head, "--approved-base", base)
+class Approved(NamedTuple):
+    """承認した対象（HEAD とマージ先）と、`ndf ci merge` に入れる値。"""
+
+    head: str
+    base: str
+    terms: trail.MergeTerms = trail.MergeTerms()
+
+
+def _merge_settings(text: Optional[str]) -> tuple[Optional[str], list[str]]:
+    """マージ先の `.ndf/project.json` の本文の `merge.commit` と `ci.required_checks`。読めない・無い値は空（設定の検査は
+    `ndf ci merge` が行う）。"""
+    try:
+        project = json.loads(text) if text is not None else None
+    except ValueError:  # 壊れた設定は値が無いとして扱う（`ndf ci merge` が止める）
+        return None, []
+    commit = json_pointer.value_of(project, f"/{branch_strategy.SECTION}/merge/commit")
+    checks = json_pointer.value_of(project, "/ci/required_checks")
+    required = [c for c in checks if isinstance(c, str) and c] if isinstance(checks, list) else []
+    return (commit if isinstance(commit, str) and commit else None), required
+
+
+def merge_command(repo: str, pr: int, approved: Approved) -> dict:
+    """主体が `ndf_ci_merge` のときに次に打つ `ndf ci merge`（打つ側は引数を足さない）。承認した HEAD とマージ先を固定し、
+    提示を指す利用者の回答なら設定のバージョン・提示・回答に結び付ける。方式と必須のチェックはマージ先の設定の値で、
+    必須のチェックがあれば工程の CI の待ちと同じ秒（`ci_budget` の既定）を添える。"""
+    head, base, terms = approved
+    argv = ["merge", "--repo", repo, "--pr", str(pr), "--approved-head", head, "--approved-base", base]
+    if terms.config is not None:
+        argv += ["--approved-config", terms.config, "--presentation", str(terms.presentation), "--approval", str(terms.approval)]
+    commit, required = _merge_settings(terms.project)
+    if commit is not None:
+        argv += ["--method", commit]
+    if required:
+        for name in required:
+            argv += ["--required", name]
+        argv += ["--budget", ci_queue.default_budget()]
+    return result.command("ci", *argv)
 
 
 def merge_next(
-    repo: str, pr: int, target: tuple[str, str], merger: Optional[route_decide.Merger], strategy: branch_strategy.Strategy,
+    repo: str, pr: int, target: tuple, merger: Optional[route_decide.Merger], strategy: branch_strategy.Strategy,
     trail_: Optional[approval_decide.Trail],
 ) -> Optional[dict]:  # fmt: skip
-    """承認の後にマージする主体ごとのコマンド。`ndf_ci_merge` は承認した HEAD とマージ先（`target`）を固定した `ndf ci merge`、
-    `merge_on: dispatch` の `workflow_dispatch` は承認の SSOT `trail_` の ID を渡す `dispatch-merge`。ほか（workflow が承認のコメントで
-    起動する・`merge_on` を書かない従来のテンプレート・人やレビュー）は None。"""
+    """承認の後にマージする主体ごとのコマンド。`ndf_ci_merge` は承認した対象（`target` は `Approved` の値の並び）の `ndf ci merge`
+    （`merge_command`）、`merge_on: dispatch` の `workflow_dispatch` は承認の SSOT `trail_` の ID を渡す `dispatch-merge`。ほか
+    （workflow が承認のコメントで起動する・`merge_on` を書かない従来のテンプレート・人やレビュー）は None。"""
     if merger == route_decide.Merger.NDF_CI_MERGE:
-        return merge_command(repo, pr, *target)
+        return merge_command(repo, pr, Approved(*target))
     cd = strategy.section["release"].get("cd")
     dispatching = merger == route_decide.Merger.WORKFLOW_DISPATCH and isinstance(cd, dict) and cd.get("merge_on") == "dispatch"
     if not dispatching or trail_ is None or trail_.comment_id <= 0:
@@ -271,6 +308,13 @@ def _shown_of(args: argparse.Namespace) -> trail.Shown | str:
     return trail.Shown(args.presented, args.material_sha256, args.presentation, after, judged)
 
 
+def _dequeue_outputs(got: Optional[github_merge.Dequeued]) -> dict[str, str]:
+    """却下で PR をキューから外した結果の `outputs`（外せなければ失敗の種類も）。外さない回答は空。"""
+    if got is None:
+        return {}
+    return {"dequeue": got.result, **({"dequeue_cause": got.cause} if got.cause is not None else {})}
+
+
 def cmd_answer(args: argparse.Namespace) -> dict:
     strategy = _strategy(args)
     shown = _shown_of(args) if args.resume is None else None
@@ -288,18 +332,17 @@ def cmd_answer(args: argparse.Namespace) -> dict:
         outputs = {"merge_approval": exc.copied, "repo": hub.repo}
         if exc.merger is not None:
             outputs["merger"] = exc.merger.value
-        if exc.dequeue is not None:
-            outputs["dequeue"] = exc.dequeue
-        return result.stopped(TOOL, "refused", str(exc), outputs=outputs, next=upcoming)
+        outputs.update(_dequeue_outputs(exc.dequeue))
+        wait = exc.dequeue.retry_after if exc.dequeue is not None else None  # キューから外せない理由が上限なら解除までの秒
+        return result.stopped(TOOL, "refused", str(exc), retry_after=wait, outputs=outputs, next=upcoming)
     outputs = {"state": got.judgment.state, "merge_approval": got.merge_approval, "repo": hub.repo}
     if got.merger is not None:
         outputs["merger"] = got.merger.value
-    if got.dequeue is not None:
-        outputs["dequeue"] = got.dequeue
+    outputs.update(_dequeue_outputs(got.dequeue))
     answered = got.judgment.trail
-    upcoming = (
-        merge_next(hub.repo, args.pr, (answered.sha, got.base), got.merger, strategy, answered) if got.approved and answered else None
-    )
+    upcoming = None
+    if got.approved and answered:
+        upcoming = merge_next(hub.repo, args.pr, Approved(answered.sha, got.base, got.terms), got.merger, strategy, answered)
     summary = f"#{args.pr} の回答が証跡に届いた: {got.judgment.detail}（マージの承認の証跡の写し: {got.merge_approval}）"
     if got.merger is not None and got.merger != route_decide.Merger.NDF_CI_MERGE:
         # この設定では ndf ci merge がマージしないので、写しを書かずに断る（条件 8。届いたと返してマージが止まらない）
@@ -366,9 +409,14 @@ def cmd_merge(args: argparse.Namespace) -> dict:
     approval = int(args.approval) if args.approval is not None else None
     hub = _hub(args)
     # 本番のブランチ・承認とマージの方式は、判定で読むマージ先の設定で決める（手元の設定を読まない。#4795）
-    pair, strategy = land.config_of(hub, hub.pull(args.pr))
+    pull = hub.pull(args.pr)
+    pair, strategy = land.config_of(hub, pull)
     cd = strategy.section["release"].get("cd")
-    if isinstance(cd, dict) and cd.get("merge_on") == "dispatch" and approval is None:
+    # 人がマージした後の打ち直しは本番へ何も入れず、承認の ID も無いので通す（ベースブランチへ戻すために打つ）
+    human_merged = strategy.merge_actor == "human" and pull.merged
+    # `approval.via: review` は承認の回答のコメントが無く `dispatch-merge` も使えないので、ID なしで通す（`Lander` がレビューの承認で判定する）
+    needs_id = not human_merged and strategy.approval_via != "review"
+    if isinstance(cd, dict) and cd.get("merge_on") == "dispatch" and approval is None and needs_id:
         return result.stopped(
             TOOL, "invalid", f"#{args.pr}: この設定では承認の ID を指定して起動する。ndf release-steps dispatch-merge で起動する"
         )

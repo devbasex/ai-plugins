@@ -285,6 +285,28 @@ def test_merge_on_dispatch_needs_the_approval_id(monkeypatch: pytest.MonkeyPatch
     assert got["cause"]["kind"] == "invalid" and "dispatch-merge" in got["cause"]["detail"] and hub.merged == []
 
 
+@pytest.mark.parametrize("merged", [True, False])
+def test_merge_on_dispatch_lets_a_human_merged_pull_through_without_the_approval_id(monkeypatch: pytest.MonkeyPatch, merged: bool) -> None:
+    """人がマージする設定では承認の ID が無いので、マージ済みの PR はベースブランチへ戻すために通す。未マージは `invalid` のまま。"""
+    sec = _section({"workflow": "ndf-release.yml", "merge_on": "dispatch"}, actor="human")
+    hub = _hub([], sec=sec)
+    hub.pulls[7] = pull(merged=merged)
+    monkeypatch.setattr(release_cli, "_hub", lambda args, remote=None: hub)
+    monkeypatch.setattr(land.Lander, "land", lambda self, number: land.Landed(True, None, "戻した"))
+    got = release_cli.cmd_merge(_merge_args(None))
+    assert (got["status"] == "ok") is merged and hub.merged == []
+
+
+def test_merge_on_dispatch_lets_a_review_approval_through_without_the_approval_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`approval.via: review` は承認の ID が無い（`dispatch-merge` も使えない）ので、`invalid` にせず `Lander` へ進む。"""
+    sec = _section({"workflow": "ndf-release.yml", "merge_on": "dispatch"})
+    sec["approval"]["via"] = "review"
+    hub = _hub([], sec=sec)
+    monkeypatch.setattr(release_cli, "_hub", lambda args, remote=None: hub)
+    monkeypatch.setattr(land.Lander, "land", lambda self, number: land.Landed(True, None, "入れた"))
+    assert release_cli.cmd_merge(_merge_args(None))["status"] == "ok"
+
+
 def test_merge_on_is_declared_in_the_schema() -> None:
     sec = _section({"workflow": "ndf-release.yml", "merge_on": "dispatch"})
     assert branch_strategy.of_project({"version": 1, "branch_strategy": sec}).section["release"]["cd"]["merge_on"] == "dispatch"

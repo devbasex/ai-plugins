@@ -168,6 +168,7 @@ def test_merge_row_scenes(request, scene, values):
 
 # --- #4795 の Task 4: マージする主体・写しの書き込み・写しを数える条件 ------------------------------------------------
 
+import json  # noqa: E402
 from typing import Any, Optional  # noqa: E402
 
 from ndf.adapters.github import GitHubError  # noqa: E402
@@ -899,3 +900,81 @@ def test_a_rejection_after_the_queue_merged_says_it_cannot_be_undone(monkeypatch
     hub.pulls_of[7] = hub.pulls_of[7]._replace(merged=True)
     got = _steps(capsys, last_result, *shown["routes"]["rejected"]["argv"][2:], "--by", "user")
     assert got["status"] == "stopped" and "キューから外す前にマージされました" in got["cause"]["detail"]
+
+
+# --- #4795 の Task 14: 返すマージのコマンドの引数と、キューから外せなかった失敗の種類 ---------------------------------------
+
+
+def _settings(commit: str = "squash", required: tuple[str, ...] = ("pytest", "lint"), **merge: Any) -> dict[str, Any]:
+    """マージ先の `.ndf/project.json`（`merge.commit` と `ci.required_checks` を持つ）の `files`。"""
+    got = section("web-trunk")
+    got["merge"] = {**got["merge"], "commit": commit, **merge}
+    project = {"version": 1, "branch_strategy": got, "ci": {"required_checks": list(required)}}
+    return {"main": (json.dumps(project), "c1")}
+
+
+def _merge_argv(*extra: str) -> list[str]:
+    head = ["ndf", "ci", "merge", "--repo", "o/r", "--pr", "7", "--approved-head", HEAD, "--approved-base", "main"]
+    return [*head, *extra]
+
+
+def _bound_argv(hub: merge_hub.MergeHub, *extra: str) -> list[str]:
+    """最新の提示と最新の回答に結び付いたマージのコマンド（`extra` は `--method` より後ろ）。"""
+    shown, answered = _presentations(hub)[-1], _canonical_rows(hub)[-1]
+    bound = ["--approved-config", "c1", "--presentation", str(shown.comment_id), "--approval", str(answered.comment_id)]
+    return _merge_argv(*bound, *extra)
+
+
+REQUIRED_ARGS = ("--method", "squash", "--required", "pytest", "--required", "lint", "--budget", "3600")
+
+
+def test_the_merge_command_carries_the_presented_values_and_the_merge_target_settings(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """条件 5: answer と回答済みの present が返すマージのコマンドは、提示した設定のバージョン・提示・回答の ID と、マージ先の
+    設定の merge.commit・ci.required_checks と、ci_budget の既定を持つ。"""
+    hub = _release_hub(monkeypatch, files=_settings())
+    got = _presented_answer(capsys, last_result, tmp_path)
+    assert got["next"]["argv"] == _bound_argv(hub, *REQUIRED_ARGS)
+    assert _present(capsys, last_result, tmp_path)["next"]["argv"] == got["next"]["argv"]
+
+
+def test_the_merge_command_omits_the_checks_and_the_budget_without_required_checks(monkeypatch, capsys, last_result, tmp_path) -> None:
+    hub = _release_hub(monkeypatch, files=_settings("merge", ()))
+    got = _presented_answer(capsys, last_result, tmp_path)
+    assert got["next"]["argv"] == _bound_argv(hub, "--method", "merge")
+
+
+def test_the_merge_command_after_a_resumed_copy_carries_the_same_values(monkeypatch, capsys, last_result, tmp_path) -> None:
+    hub = _release_hub(monkeypatch, files=_settings(), failing_posts=(merge_approval.MERGE_MARK,))
+    got = _presented_answer(capsys, last_result, tmp_path)
+    hub.failing_posts = ()
+    assert _run(capsys, last_result, got["next"])["next"]["argv"] == _bound_argv(hub, *REQUIRED_ARGS)
+
+
+def test_the_merge_command_of_an_mvv_answer_has_no_presentation_to_bind(monkeypatch, capsys, last_result) -> None:
+    """MVV 判定の回答は提示を指さないので、結び付けの 3 つの引数を持たない（方式と必須のチェックは持つ）。"""
+    _release_hub(monkeypatch, files=_settings())
+    got = _steps(capsys, last_result, "answer", "--pr", "7", "--answer", "approved", "--presented", HEAD, "--by", "mvv")
+    assert got["next"]["argv"] == _merge_argv(*REQUIRED_ARGS)
+
+
+@pytest.mark.parametrize("cause", ["transient", "permission", "other"])
+def test_a_failed_dequeue_returns_the_cause(monkeypatch, capsys, last_result, tmp_path, cause) -> None:
+    """条件 7: 却下で PR をキューから外せないとき、answer と answer --resume が失敗の種類を outputs.dequeue_cause で返す。"""
+    hub = _release_hub(monkeypatch, dequeue_fails=True, dequeue_cause=cause)
+    _queued(hub)
+    got = _presented_answer(capsys, last_result, tmp_path, "rejected")
+    assert got["outputs"]["dequeue"] == "failed" and got["outputs"]["dequeue_cause"] == cause
+    again = _run(capsys, last_result, got["next"])
+    assert again["outputs"]["dequeue_cause"] == cause and "next" not in again
+    hub.dequeue_fails = False
+    done = _run(capsys, last_result, got["next"])
+    assert done["outputs"]["dequeue"] == "removed" and "dequeue_cause" not in done["outputs"]
+
+
+def test_a_dequeue_stopped_by_a_limit_returns_the_wait(monkeypatch, capsys, last_result, tmp_path) -> None:
+    """上限で外せないときは、打ち直すまでの秒を cause.retry_after で返す（稼働状況に現れない失敗）。"""
+    hub = _release_hub(monkeypatch, dequeue_fails=True, dequeue_cause="transient", dequeue_retry_after=60.0)
+    _queued(hub)
+    got = _presented_answer(capsys, last_result, tmp_path, "rejected")
+    assert got["cause"]["retry_after"] == 60.0
+    assert _run(capsys, last_result, got["next"])["cause"]["retry_after"] == 60.0

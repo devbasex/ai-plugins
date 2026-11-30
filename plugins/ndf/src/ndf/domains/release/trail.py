@@ -173,6 +173,26 @@ def user_judgment_at(hub: GitHub, number: int, sha: str) -> approval_decide.Judg
     return got if got.trail is not None and got.trail.sha == sha else None
 
 
+class MergeTerms(NamedTuple):
+    """承認の後の `ndf ci merge` に入れる値。`project` はマージ先の `.ndf/project.json` の本文（方式と必須のチェックの取得元）。
+    `config`・`presentation`・`approval` は、提示が固定した設定のバージョン・提示と承認した回答のコメントの ID（提示を指す利用者の
+    回答でなければ None・0 で、コマンドを提示と回答に結び付けない）。"""
+
+    project: Optional[str] = None
+    config: Optional[str] = None
+    presentation: int = 0
+    approval: int = 0
+
+
+def _terms(now: _Now, answered: approval_decide.Trail, presentation: int) -> MergeTerms:
+    """回答 `answered`（提示 `presentation` への回答）で打つマージの値。MVV 判定の回答は提示を指さず、マージ先に設定が
+    無ければ照らすバージョンが無いので、どちらも結び付けない。"""
+    bound = answered.by == USER_BY and presentation > 0 and answered.comment_id > 0 and now.pair.base.oid is not None
+    if not bound:
+        return MergeTerms(now.pair.base.text)
+    return MergeTerms(now.pair.base.text, now.fixed.config, presentation, answered.comment_id)
+
+
 class Presented(NamedTuple):
     """提示の結果。`asked` が偽なら質問を送っていない（今の HEAD への回答が既にある `judgment` を返す）。
 
@@ -189,6 +209,7 @@ class Presented(NamedTuple):
     presentation: int = 0
     after: int = 0
     fixed: Optional[release_approval.Fixed] = None
+    terms: MergeTerms = MergeTerms()
 
 
 class _Now(NamedTuple):
@@ -359,13 +380,13 @@ def present(hub: GitHub, number: int, material: str, strategy: Strategy, reask: 
     if latest is not None and legacy is not None:
         missing = now.merger == Merger.NDF_CI_MERGE and _copy_missing(legacy, got.comments, viewer, now.fixed.production)
         args = (now.merger, pull.base_ref, missing, latest.comment_id, legacy.comment_id, now.fixed)
-        return Presented(pull.head_sha, False, _judgment_of(legacy), *args)
+        return Presented(pull.head_sha, False, _judgment_of(legacy), *args, _terms(now, legacy, latest.comment_id))
     chain = _chain(hub, got.comments, latest)
     if latest is not None and chain.latest is not None and _skips(latest, chain, sha, now, viewer):
         answered = chain.latest
         missing = not reask and now.merger == Merger.NDF_CI_MERGE and _copy_missing(answered, got.comments, viewer, now.fixed.production)
         args = (now.merger, pull.base_ref, missing, latest.comment_id, answered.comment_id, now.fixed)
-        return Presented(pull.head_sha, reask, _judgment_of(answered), *args)
+        return Presented(pull.head_sha, reask, _judgment_of(answered), *args, _terms(now, answered, latest.comment_id))
     wrong = release_approval.material_wrong(material, pull.head_sha, pull.base_ref, now.fixed.config)
     if wrong:
         raise TrailError(
@@ -435,8 +456,9 @@ class Answered(NamedTuple):
     origin: int
     merger: Optional[Merger] = None
     base: str = ""
-    # 却下で PR をマージキューから外した結果（`github_merge.REMOVED` など。外さない回答は None。#4795）
-    dequeue: Optional[str] = None
+    # 却下で PR をマージキューから外した結果（外さない回答は None。#4795）
+    dequeue: Optional[github_merge.Dequeued] = None
+    terms: MergeTerms = MergeTerms()
 
     @property
     def approved(self) -> bool:
@@ -453,25 +475,27 @@ class CopyFailed(TrailError):
         origin: int,
         resumed: bool,
         merger: Optional[Merger] = None,
-        dequeue: Optional[str] = None,
+        dequeue: Optional[github_merge.Dequeued] = None,
         copied: str = merge_approval.FAILED,
     ) -> None:
         super().__init__(detail)
         self.origin, self.resumed, self.merger, self.dequeue, self.copied = origin, resumed, merger, dequeue, copied
 
 
-def _hold(hub: GitHub, number: int, origin: int, entry_at: Optional[str] = None) -> str:
+def _hold(hub: GitHub, number: int, origin: int, entry_at: Optional[str] = None) -> github_merge.Dequeued:
     """却下 `origin` を記録した後に、PR をマージキューから外す（設計の「キューに入った後の却下」。外す意図と結果を記録する）。
 
     却下を記録した直後の `answer` は追加時刻を渡さない（却下の前に読んだ項目は、却下の後にキューにある項目を確かめる値にならない）。"""
-    return merge_approval.dequeue_recorded(hub, number, origin, "却下を記録した", entry_at).dequeued.result
+    return merge_approval.dequeue_recorded(hub, number, origin, "却下を記録した", entry_at).dequeued
 
 
-def _held(number: int, origin: int, dequeue: Optional[str], copied: str, merger: Optional[Merger], resumed: bool) -> None:
+def _held(number: int, origin: int, dequeue: Optional[github_merge.Dequeued], copied: str, merger: Optional[Merger], resumed: bool) -> None:
     """却下でキューから外せなかったか、外す前にマージされていれば止まる（SSOT は残す）。外せた・キューに無ければ何もしない。"""
-    if dequeue == github_merge.DEQUEUE_MERGED:
+    if dequeue is None:
+        return
+    if dequeue.result == github_merge.DEQUEUE_MERGED:
         raise TrailError(f"#{number} はキューから外す前にマージされました（却下は記録した）。戻すには別の PR を出す")
-    if dequeue == github_merge.DEQUEUE_FAILED:
+    if dequeue.result == github_merge.DEQUEUE_FAILED:
         redo = f"ndf release-steps answer --repo <リポジトリ> --pr {number} --resume {origin} --by user"
         detail = f"#{number} の却下（コメント {origin}）は記録したが、PR をマージキューから外せない。{redo} で外し直す（写し: {copied}）"
         raise CopyFailed(detail, origin, resumed, merger, dequeue, copied)
@@ -502,7 +526,7 @@ class _Copying(NamedTuple):
     fixed: release_approval.Fixed
     seen: Sequence[Authored] = ()
     # 却下で PR をマージキューから外した結果（写しの失敗の理由と結果へ添える。外さない回答は None）
-    dequeue: Optional[str] = None
+    dequeue: Optional[github_merge.Dequeued] = None
 
 
 def _write_copy(hub: GitHub, pull: Pull, value: str, origin: int, copying: _Copying, resumed: bool) -> str:
@@ -519,7 +543,7 @@ def _write_copy(hub: GitHub, pull: Pull, value: str, origin: int, copying: _Copy
             f"#{pull.number} の回答の SSOT（コメント {origin}）は書いたが、マージの承認の証跡の写しを書けない: {exc}。"
             f"SSOT は残っている。原因を直した後に {redo} で写しだけを補う"
         )
-        if copying.dequeue == github_merge.DEQUEUE_FAILED:
+        if copying.dequeue is not None and copying.dequeue.result == github_merge.DEQUEUE_FAILED:
             detail += "。PR をマージキューからも外せなかった（同じ --resume が両方を補う）"
         raise CopyFailed(detail, origin, resumed, Merger.NDF_CI_MERGE, copying.dequeue) from exc
 
@@ -615,7 +639,8 @@ def answer(hub: GitHub, number: int, value: str, by: str, presented: Shown, stra
     if copying:
         copied = _write_copy(hub, pull, value, origin, _Copying(viewer, shown.fixed, found, dequeue), False)
     _held(number, origin, dequeue, copied, now.merger, resumed=False)
-    return Answered(_judgment_of(effective), copied, origin, now.merger, pull.base_ref, dequeue)
+    terms = _terms(now, effective, shown.comment_id)
+    return Answered(_judgment_of(effective), copied, origin, now.merger, pull.base_ref, dequeue, terms)
 
 
 def _answer_mvv(hub: GitHub, number: int, value: str, presented: Shown, strategy: Strategy) -> Answered:
@@ -629,10 +654,12 @@ def _answer_mvv(hub: GitHub, number: int, value: str, presented: Shown, strategy
     pull = got.pull
     moved = f"HEAD が判定した {presented.head[:12]} から {pull.head_sha[:12]} へ動いた"
     judged: Optional[release_approval.Fixed] = None
+    project: Optional[str] = None
     if presented.judged is not None:
         if pull.head_sha != presented.head:
             raise merge_approval.JudgmentStale(f"#{number} の MVV 判定の後に {moved}。判定を取り直す")
-        fixed = _fixed_now(hub, pull, strategy).fixed
+        now = _fixed_now(hub, pull, strategy)
+        fixed, project = now.fixed, now.pair.base.text
         wrong = [
             f"{name.rstrip(':')}（判定 {a}、今は {b}）"
             for name, a, b in (
@@ -651,7 +678,10 @@ def _answer_mvv(hub: GitHub, number: int, value: str, presented: Shown, strategy
     after = read(hub, number)
     if after.judgment.state != value or after.pull.head_sha != pull.head_sha:
         raise TrailError(f"#{number} へ書いた回答 {value} が判定に届いていない（判定: {after.judgment.detail}）")
-    return Answered(after.judgment, merge_approval.NOT_REQUIRED, posted.comment_id, merger, pull.base_ref)
+    if project is None and value == approval_decide.APPROVED and merger == Merger.NDF_CI_MERGE:
+        project = hub.branch_file(pull.base_ref, PROJECT_FILE).text  # 返すマージのコマンドの方式と必須のチェックの取得元
+    terms = MergeTerms(project)
+    return Answered(after.judgment, merge_approval.NOT_REQUIRED, posted.comment_id, merger, pull.base_ref, terms=terms)
 
 
 def resume(hub: GitHub, number: int, origin: int, by: str, strategy: Strategy) -> Answered:
@@ -686,10 +716,13 @@ def resume(hub: GitHub, number: int, origin: int, by: str, strategy: Strategy) -
             f"#{number} の元の回答（コメント {origin}）は、今の HEAD {pull.head_sha[:12]} への最新の提示への有効な最新の回答でない"
             "（その後に回答か提示があった）。present を打ち直して今の回答を確かめる"
         )
-    fixed = _origin_fixed(hub, got, trail, strategy, viewer)
-    copied = _write_copy(hub, pull, trail.answer, origin, _Copying(viewer, fixed, found, dequeue), True)
+    current = _origin_fixed(hub, got, trail, strategy, viewer)
+    copied = _write_copy(hub, pull, trail.answer, origin, _Copying(viewer, current.fixed, found, dequeue), True)
     _held(number, origin, dequeue, copied, merger, resumed=True)
-    return Answered(_judgment_of(trail), copied, origin, merger, pull.base_ref, dequeue)
+    # 「回答した提示:」の無い古い形の回答は、今の HEAD への最新の提示への回答と確かめてある（`_origin_fixed`）
+    latest = approval_decide.latest_presentation(got.presented, pull.head_sha)
+    presentation = trail.presentation if trail.presentation is not None else latest.comment_id if latest is not None else 0
+    return Answered(_judgment_of(trail), copied, origin, merger, pull.base_ref, dequeue, _terms(current, trail, presentation))
 
 
 def _later_approval(hub: GitHub, pull: Pull, merger: Merger, found: Sequence[Authored], got: Read, origin: int) -> bool:
@@ -709,18 +742,20 @@ def _later_approval(hub: GitHub, pull: Pull, merger: Merger, found: Sequence[Aut
     return False
 
 
-def _resume_hold(hub: GitHub, pull: Pull, merger: Merger, found: Sequence[Authored], got: Read, trail: approval_decide.Trail) -> str:
+def _resume_hold(
+    hub: GitHub, pull: Pull, merger: Merger, found: Sequence[Authored], got: Read, trail: approval_decide.Trail
+) -> github_merge.Dequeued:
     """却下への `--resume` で、PR がキューにあり却下より後の承認が無ければ、判定に使った照会の項目にだけ外す。"""
     if _later_approval(hub, pull, merger, found, got, trail.comment_id):
-        return github_merge.SUPERSEDED
+        return github_merge.Dequeued(github_merge.SUPERSEDED)
     pair = release_config.read_pair(hub, pull.number, pull.base_ref, pull.head_sha)
     if not pair.pull.in_queue:
-        return github_merge.NOT_QUEUED
+        return github_merge.Dequeued(github_merge.NOT_QUEUED)
     return _hold(hub, pull.number, trail.comment_id, pair.pull.enqueued_at)
 
 
-def _origin_fixed(hub: GitHub, got: Read, trail: approval_decide.Trail, strategy: Strategy, viewer: Viewer) -> release_approval.Fixed:
-    """写しの元の回答 `trail` が回答した提示の固定した 4 行（今と違えば `TrailError`。I2）。
+def _origin_fixed(hub: GitHub, got: Read, trail: approval_decide.Trail, strategy: Strategy, viewer: Viewer) -> _Now:
+    """写しの元の回答 `trail` が回答した提示の固定した 4 行が今と同じと確かめた、今の値（違えば `TrailError`。I2）。
 
     「回答した提示:」を持たない古い形の回答は、`present` と同じ古い形の分岐（`_legacy`）で引き継げるときだけ今の 4 行を返す。
     提示を固定した値を持ち token と同じアカウントが書いた提示として読めなければ `TrailError`（present を打ち直す）。"""
@@ -733,7 +768,7 @@ def _origin_fixed(hub: GitHub, got: Read, trail: approval_decide.Trail, strategy
                 f"#{number} の元の回答（コメント {trail.comment_id}）は古い形の提示への回答で、資料の届き方・マージ先・設定が今と"
                 "同じだと確かめられない。present を打ち直して新しい形の資料で質問し直す"
             )
-        return now.fixed
+        return now
     shown = next((p for p in got.presented if p.comment_id == trail.presentation), None)
     if shown is None or shown.fixed is None or not _mine(shown.author_id, viewer):
         raise TrailError(
@@ -741,7 +776,7 @@ def _origin_fixed(hub: GitHub, got: Read, trail: approval_decide.Trail, strategy
             "提示として読めない。present を打ち直す"
         )
     _refuse_changed(number, shown.fixed, now)
-    return shown.fixed
+    return now
 
 
 def post_status(hub: GitHub, sha: str, judgment: approval_decide.Judgment) -> None:

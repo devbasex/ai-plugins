@@ -919,17 +919,17 @@ class Lander:
         """`--approval` を受けた実行で、同じ承認の後処理の完了の記録（先の実行が書いたもの）があれば、マージの判定へ進まずに終える
         結果（設計の「`release-steps merge` の最初の確かめ」）。成功で終わった先の実行があるだけでは終えない。読めなければ None。
 
-        完了の記録は本番へ入った後にしか書かれず、意図の記録は `merge_on: dispatch` のときだけ書かれる。そのため、PR がマージ済みで
-        `merge_on` が `dispatch` のときだけコメントを読む（ほかの実行では読み取りを増やさない）。意図の記録を書くのは会話のセッションの
+        完了の記録は本番へ入った後にしか書かれず、意図の記録は `merge_on: dispatch` のときだけ書かれる。そのため、`pull` が本番へ
+        入った PR（`land` がマージ済みか squash で閉じて入れたと確かめたもの）で `merge_on` が `dispatch` のときだけコメントを読む（ほかの実行では読み取りを増やさない）。意図の記録を書くのは会話のセッションの
         `dispatch-merge` で、workflow の token のアカウント（ボットなど）とは限らない。そこで、書き手は承認の SSOT を書いたアカウントで照らす。"""
         workflow = route_decide.dispatch_workflow_of(self.strategy)
-        if self.approval is None or not pull.merged or workflow is None:
+        if self.approval is None or workflow is None:
             return None
         try:
             comments = tuple(self.hub.comments(pull.number))
             writer = next((c.author_id for c in comments if c.comment_id == self.approval), 0)
             slots = approval_decide.dispatch_slots(comments, writer, self.approval)
-            state = release_config.PullState(pull.number, pull.base_ref, pull.head_ref, pull.head_sha, pull.merged, pull.queued, None, None)
+            state = release_config.PullState(pull.number, pull.base_ref, pull.head_ref, pull.head_sha, True, pull.queued, None, None)
             intents = frozenset(i.comment_id for i in slots.intents)
             found = done_read.read_done(self.hub, comments, state, self.approval, (workflow, self.default_branch, intents))
         except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ記録が無いものとしてマージの判定へ進む（重複は再開が吸収する）
@@ -946,11 +946,10 @@ class Lander:
         """
         deadline = self.clock() + self.budget
         pull = self.hub.pull(number)
-        finished = self._already_done(pull)
-        if finished is not None:
-            return finished
-        if pull.merged:
-            return self._resume_merged(number, pull, deadline)
+        # `strict` の squash（`ndf ci merge` の早送りを含む）は PR をマージ済みにせず閉じる。本番に入っていればマージ済みと同じに扱う
+        landed = pull if pull.merged else record.closed_squash(self.hub, self.production, pull)
+        if landed is not None:
+            return self._already_done(landed) or self._resume_merged(number, landed, deadline)
         route = route_decide.route_of(self.strategy)
         if route.release_pr and route.bump:
             # 版上げの PR はリリースのブランチから出す。`production_pr` ではスプリントの PR が本番の PR を兼ね、

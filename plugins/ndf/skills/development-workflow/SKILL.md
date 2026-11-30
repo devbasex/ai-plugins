@@ -369,11 +369,9 @@ CI の結果の監視が読んだ結論と改修の回数は、プランの状�
 デプロイの工程が承認を得てからマージする。単発のプラン（`fix`・`close`）は、同じ条件で承認待ちで止まる。
 判定の表・止める場所・承認の後の続け方は [references/production-merge.md](references/production-merge.md) にある。
 
-**マージからリリースまでの工程は、リリースの場合（CD の有無・レビュー必須の有無・迂回の設定）で 4 つに分かれる。**
-CD があり、レビューなしでマージできるなら、リリース承認をマージの前にリリースの PR の証跡のコメントで取り、NDF が `--admin` なしでマージして
-CD が反映する。CD があり、レビューが必須なら PR のレビューの承認をリリース承認とみなす。迂回の設定もあれば、利用者の証跡で承認を取り、NDF が管理者の迂回でマージする。
-CD が無ければ今の `release` の工程のまま、マージの後に手でリリースする。場合ごとの承認の場所とマージの主体は
-[references/production-merge.md](references/production-merge.md) の「リリースの場合ごとの承認の場所とマージの主体」にある。
+**マージからリリースまでの工程は、ブランチ戦略の設定（`approval.via`・`merge.actor`・`release.cd`）で決まる。** リリース承認を取る
+場所とマージする主体の分け方と、承認からマージまでの手順は
+[references/production-merge.md](references/production-merge.md) の「承認する場所とマージする主体」「承認からマージまでの手順」にある。
 
 **どのブランチが本番チャネルかは、ブランチ戦略の設定（`.ndf/project.json` の `branch_strategy`）の
 `branches.production` が決める。** 設定が無い・壊れているときは既定ブランチへ倒さずに止まる。

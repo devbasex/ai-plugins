@@ -39,6 +39,25 @@ GITHUB_COM_API = "api.github.com"
 GITHUB_COM_ACTIONS_APP = 15368
 
 
+# 権限の不足を表す GraphQL の誤りの種類と、一時的な失敗を表す GraphQL の誤りの文（小文字で比べる）
+PERMISSION_TYPES = ("FORBIDDEN", "INSUFFICIENT_SCOPES")
+TRANSIENT_PHRASES = ("something went wrong while executing your query",)
+
+
+def _cause_of(exc: GitHubError) -> str:
+    """外せなかった失敗の種類（`github_merge.TRANSIENT` など）。打ち直せば通りうる失敗（上限の 403 も）を先に見分ける。"""
+    if exc.passing or exc.quota is not None:
+        return github_merge.TRANSIENT
+    if exc.status in (401, 403) or any(t in PERMISSION_TYPES for t in exc.types):
+        return github_merge.PERMISSION
+    text = str(exc).lower()
+    return github_merge.TRANSIENT if any(p in text for p in TRANSIENT_PHRASES) else github_merge.OTHER_CAUSE
+
+
+def _failed(exc: GitHubError) -> Dequeued:
+    return Dequeued(github_merge.DEQUEUE_FAILED, cause=_cause_of(exc), retry_after=exc.retry_after)
+
+
 def _queue_node(hub: GitHub, number: int) -> Any:
     return hub.repository(github_merge.IN_MERGE_QUEUE_QUERY, {"number": int(number)}).get("pullRequest")
 
@@ -60,25 +79,26 @@ def dequeue(hub: GitHub, number: int, entry_at: Optional[str] = None) -> Dequeue
     照会と外す変更の間にほかの要求を挟まない。照会の失敗・値の欠けは `failed`（キューに無いと扱わない）。"""
     try:
         node = _queue_node(hub, number)
-    except GitHubError:  # 照会できなければキューに残りうるので失敗として返す
-        return Dequeued(github_merge.DEQUEUE_FAILED)
+    except GitHubError as exc:  # 照会できなければキューに残りうるので失敗として返す
+        return _failed(exc)
     early = github_merge.dequeue_decision(node, entry_at)
     if early is not None:
         return early
     try:
         return Dequeued(github_merge.REMOVED, None, leave(hub, node["id"]))
-    except GitHubError:  # 外す変更の失敗は、照会を 1 回だけ打ち直して見分ける
-        return _after_failed_leave(hub, number)
+    except GitHubError as exc:  # 外す変更の失敗は、照会を 1 回だけ打ち直して見分ける
+        return _after_failed_leave(hub, number, _failed(exc))
 
 
-def _after_failed_leave(hub: GitHub, number: int) -> Dequeued:
-    """外す変更が失敗した後の照会の打ち直し。その間にキューがマージを終えていれば `merged`、ほかは `failed`。"""
+def _after_failed_leave(hub: GitHub, number: int, failed: Dequeued) -> Dequeued:
+    """外す変更が失敗した後の照会の打ち直し。その間にキューがマージを終えていれば `merged`、ほかは `failed`（外す変更の
+    失敗の結果）。"""
     try:
         again = _queue_node(hub, number)
     except GitHubError:  # 打ち直しも読めなければキューに残りうるので失敗として返す
-        return Dequeued(github_merge.DEQUEUE_FAILED)
+        return failed
     merged = github_merge.dequeue_decision(again, None)
-    return merged if merged is not None and merged.result == github_merge.DEQUEUE_MERGED else Dequeued(github_merge.DEQUEUE_FAILED)
+    return merged if merged is not None and merged.result == github_merge.DEQUEUE_MERGED else failed
 
 
 def enqueue_only(hub: GitHub, pull: Pull, method: Optional[str], jump: bool, expect: Optional[MergeExpect]) -> MergeOutcome:

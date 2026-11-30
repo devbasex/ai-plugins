@@ -586,6 +586,29 @@ def test_release_steps_merge_with_the_done_record_ends_without_merging(monkeypat
     assert got.merged and got.kind is None and not hub.merged and "後処理" in got.detail
 
 
+def test_a_pull_closed_by_a_squash_fast_forward_with_the_done_record_ends_without_dispatching(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`strict` の squash は PR を閉じる（マージ済みにならない）。本番に正規の squash があれば、`dispatch-merge` も
+    `release-steps merge --approval` も完了の記録を読み、起動も 2 件目の完了の記録の書き込みもしない。"""
+    hub = _hub()
+    _bind(monkeypatch, hub)
+    squashed, tree = "d" * 40, {"sha": "e" * 40}
+    message = f"Land #7\n\n{land.trailers(7, HEAD, 'c' * 40)}\n"
+    hub.pulls[7] = pull()._replace(state="closed")
+    hub.commits_of["main"] = [{"sha": squashed, "commit": {"message": message}}]
+    hub.responses[("GET", f"/repos/o/r/git/commits/{squashed}")] = {"message": message, "tree": tree}
+    hub.responses[("GET", f"/repos/o/r/git/commits/{HEAD}")] = {"message": "Release", "tree": tree}
+    hub.responses[("GET", f"/repos/o/r/compare/main...{squashed}")] = {"status": "identical"}
+    hub.actions_runs.append(_run(901, 101, conclusion="success"))
+    hub._comment(7, release_approval.render_dispatch(APPROVAL, "merge", None, 1))
+    done = _done_comment(hub, 901)
+    hub.artifacts[901] = [release_approval.DONE_ARTIFACT.format(comment=done)]
+    assert _go(hub)["outputs"]["dispatch"] == dd.DONE and not hub.dispatched
+    pair, strategy = land.config_of(hub, hub.pull(7))
+    before = len(hub.comments_of[7])
+    got = land.Lander(hub, strategy, 60, config_oid="c1", approval=APPROVAL, default_branch=pair.default_branch).land(7)
+    assert got.merged and "後処理" in got.detail and not hub.merged and len(hub.comments_of[7]) == before
+
+
 def test_cli_dispatch_merge_parses_the_exclusive_flags(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[dispatch.DispatchArgs] = []
     monkeypatch.setattr(release_cli, "_hub", lambda args: None)
