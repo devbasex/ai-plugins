@@ -72,8 +72,9 @@ from ndf.progress import plan as table
 from ndf.progress.lane import launch, liveness, machine, rules
 from ndf import identity
 from ndf.progress.plan import deliver as delivery
-from ndf.progress.plan import idle, run_decide, run_order
+from ndf.progress.plan import idle, release_assemble, run_assemble, run_decide, run_order
 from ndf.progress.plan.run_decide import (
+    Assemble,
     Assign,
     Complete,
     Deliver,
@@ -426,12 +427,13 @@ def observe(spec: dict[str, Any], spent: Sequence[str] = (), settled: Sequence[s
         merged = merged_rows(conn, view, rows)
         targets = _targets(view, rows, settled)
     found = probes(spec["repo"], spec["plan"])
+    release = release_assemble.observed_phase(view, Path(spec["cwd"]))
     if not targets:
-        return run_decide.with_merged(snapshot_of(view, rows, found, moved, spent), merged)
+        return run_decide.with_release(run_decide.with_merged(snapshot_of(view, rows, found, moved, spent), merged), release)
     # 生死の判定が受けた `ndf progress wait` の結果を子の ID ごとに残す（再開の指示の分類が使う。1 回の読み直しの中だけで使う）
     record: dict[str, Mapping[str, Any] | None] = {}
     snap = snapshot_of(view, rows, dataclasses.replace(found, sprint=_recording(found.sprint, record)), moved, spent)
-    snap = run_decide.with_merged(snap, merged)
+    snap = run_decide.with_release(run_decide.with_merged(snap, merged), release)
     return run_decide.with_recovery(snap, _recovering(spec, found, settled, targets, record))
 
 
@@ -855,6 +857,7 @@ _REQUEST_STEPS: dict[type, Callable[[dict[str, Any], Any], Any]] = {
     Deliver: lambda spec, act: deliver(spec, act.request, act.lane, act.row, act.close),
     Release: lambda spec, act: release_touches(spec, act.lane, act.row, act.sprint_id, act.restore),
     Order: lambda spec, act: order_overlap(spec, act.request),
+    Assemble: lambda spec, act: run_assemble.perform(spec, act, record_dir(Path(spec["cwd"]), spec["plan"])),
 }
 
 

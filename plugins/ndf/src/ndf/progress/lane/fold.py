@@ -11,6 +11,7 @@ from typing import Any, Optional
 
 from ndf.progress import definition, model
 from ndf.progress.lane.types import (
+    DISPATCH_ASSEMBLE,
     IDLE_ADJUSTED,
     IDLE_LISTED,
     LANE_ROW_ENDED,
@@ -109,6 +110,10 @@ def _fold_progress_event(view: PlanView, d: model.EventDraft) -> PlanView:
         return replace(view, decided=(*view.decided, {"lane": key, **body}))
     if d.kind == "release_assembly_started":
         return replace(view, assemblies=(*view.assemblies, dict(body)))
+    if d.kind == "release_dispatched" and body.get("step") == DISPATCH_ASSEMBLE:
+        # 組み立ての起動の記録は、同じ世代の開始の記録の `dispatched` に置く（#4304 の決定の記録の前提 6）
+        got = tuple({**a, "dispatched": dict(body)} if a["generation"] == body["generation"] else a for a in view.assemblies)
+        return replace(view, assemblies=got)
     return _fold_request_event(view, d)
 
 

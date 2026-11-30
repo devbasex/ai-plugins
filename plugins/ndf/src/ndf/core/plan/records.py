@@ -130,6 +130,19 @@ def _stored_entries(state_dir: Path) -> list[dict[str, Any]]:
     ]
 
 
+def outputs_by_step(state_dir: Path) -> dict[str, dict[str, Any]]:
+    """ステップ → そのステップが渡した outputs（`outputs.json` の要素を、ステップごとに書いた順で重ねたもの）。
+
+    プランの結果は語彙の外の値を落とし、ステップの区別も持たないので、どのステップの値かを読む呼び手が使う（まとめたリリースの
+    組み立てが、承認資料・質問・提示した HEAD をステップから読む。#4304 の決定の記録の前提 6）。ステップの分からない要素は載せない。
+    """
+    found: dict[str, dict[str, Any]] = {}
+    for entry in _stored_entries(state_dir):
+        if entry["step"] is not None:
+            found.setdefault(str(entry["step"]), {}).update(entry["outputs"])
+    return found
+
+
 def read_result(path: Path) -> Optional[dict[str, Any]]:
     """結果のバックアップ `path`。無ければ None。旧い形の outputs は今の形へ移す。新しいバージョンなら `InternalError`（precondition）。"""
     found = read_json(path)
