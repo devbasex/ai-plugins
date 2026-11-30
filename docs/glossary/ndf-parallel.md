@@ -27,12 +27,11 @@
 | anon の起点 | — | スプリント実行計画の開始時（動いている本数が 0）に測った cgroup の anon。1 本の重さを測る差の基準 | — | — | `docs/specifications/ndf-execution-plan-and-parallel-capacity.md` |
 | 判定の区分 | — | parallel-measure.py capacity が本数を決めた理由の区分。grow（足してよい）/ hold（今の本数を超えて足さない）/ shrink（1 本減らす） | — | — | `docs/specifications/ndf-execution-plan-and-parallel-capacity.md` |
 | ランナー | — | 作業を動かす 1 台。スタンドアロンではマシンそのもの、Factory を使う形では実行を受け取る手元のマシンか ECS のタスク。Factory の実行ジョブの中のプログラムはランナーのエージェントと呼ぶ | — | — | `docs/specifications/ndf-parallel-other-repo-lanes-and-outside-plan.md` |
-| レーン | — | 並列開発計画の下で、名前つきのラッパー 1 本が進める開発の流れ。最初の入力には、初期の 1 行（input）か行の一覧（rows）を指定する。スプリント実行計画の名前（sprint_plan）も指定でき、参照したスプリント実行計画の作業を順に起動する行へ展開する。レーンのリポジトリは計画の保存先と違ってもよい（別のリポジトリのレーン）。名前は役割を含めず、役割は計画の設定の入力で読む。物理層のラッパーとフロー層の流れの組 | — | — | `plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md` |
-| ライン | `LaneRow` | 並列開発計画で、レーンに順に並ぶ作業の 1 件。レーン（ラッパー 1 本が進める開発の流れ）とは別のもので、1 本のレーンが複数のラインを順に持つ。状態と待ちを持つのはラインで、マシン全体の同時実行数はレーンの本数で数える。作業の単位はライン、ラッパーが進める流れはレーンと書く | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
-| 同時実行数の 1 つ分 | — | 並列開発計画で、ラインを始めた起動が上限の判定を通って得た、マシン全体の同時実行数の 1 本分。実行中のスプリントのラインが 1 つずつ持つ | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
-| 数え方の状態 | `seat` | 実行中のスプリントのラインを同時実行数に数えるかを表す状態。稼働中（seated）・終了処理中（vacating）・停止済み（vacated）・再起動中（reseating）の 4 つで、マシン全体の同時実行数に数えないのは停止済みだけ | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
-| 待機中のレーンの終了 | — | 実装の待ちか承認ゲートの回答の待ちのラインのラッパーを止め、止まったと一覧で確かめた後に、マシン全体の同時実行数から外すこと。名前の「レーン」は、そのラインを実行中に持つレーンを指す | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
-| 停止済みレーンの起動し直し | — | 停止済みのラインを、ラインを始める起動と同じく上限の判定を通して（同時実行数の空きを確かめて）起動し直すこと。上限なら待つ。名前の「レーン」は、そのラインを持つレーンを指す | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
+| レーン | — | 並列開発計画の下で、名前つきのラッパー 1 本が進める開発の流れ。最初の入力には、初期の 1 行（input）か行の一覧（rows）を指定する。スプリント実行計画の名前（sprint_plan）も指定でき、参照したスプリント実行計画の作業を順に起動する行へ展開する。レーンのリポジトリは計画の保存先と違ってもよい（別のリポジトリのレーン）。名前は役割を含めず、役割は計画の設定の入力で読む。物理層のラッパーとフロー層の流れの組 | ライン | — | `plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md` |
+| 同時実行数の 1 つ分 | — | 並列開発計画で、スプリントを始めた起動が上限の判定を通って得た、マシン全体の同時実行数の 1 本分。実行中のスプリントが 1 つずつ持つ | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
+| 数え方の状態 | `seat` | 実行中のスプリントを同時実行数に数えるかを表す状態。稼働中（seated）・終了処理中（vacating）・停止済み（vacated）・再起動中（reseating）の 4 つで、マシン全体の同時実行数に数えないのは停止済みだけ | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
+| 待機中のレーンの終了 | — | 実装の待ちか承認ゲートの回答の待ちのスプリントのラッパーを止め、止まったと一覧で確かめた後に、マシン全体の同時実行数から外すこと。名前の「レーン」は、そのスプリントを実行中に持つレーンを指す | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
+| 停止済みレーンの起動し直し | — | 停止済みのスプリントを、スプリントを始める起動と同じく上限の判定を通して（同時実行数の空きを確かめて）起動し直すこと。上限なら待つ。名前の「レーン」は、そのスプリントを持つレーンを指す | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
 | オーガナイザー | — | --parallel <計画名> で起動した conductor の役割。レーンの承認待ちをリクエストとして受けて問うか自分で決め、回答を送る（設計の承認ではレーンのリポジトリで設計 Pull Request をマージする）。レーンの起動・再起動・監視とリリースのまとめは耐久ワークフローが行う。人との窓口は計画ごとにオーガナイザー 1 つ。リレーハブとは別。並列開発計画のまとめ役はオーケストレーターと呼ばない。開発者ごとの手元のマシンでは手元で起動しない | — | — | `docs/specifications/ndf-parallel-durable-lane-launch.md` |
 | リリースの組み方 | — | リリースのリクエストを受けたときに、まとめたリリースをどう扱うか。組む・組まない・組めないの 3 つがあり、設定から決まる | 配布の組み方 | — | `docs/specifications/ndf-parallel-organizer.md` |
 | 一時レーン | — | オーナーのいない共有の作業（まとめたリリースプランの実行・その失敗の対応・止まったレーンの保留したループの 1 回の残り・released の後のバージョンの要るまとめ）のために耐久ワークフローが起動するラッパー（<計画名>-rel<連番>、役割 helper）。同時に 1 本までで、作業を終えると自分で止まる | — | — | `docs/specifications/ndf-parallel-durable-lane-launch.md` |

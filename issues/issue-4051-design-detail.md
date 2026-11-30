@@ -2,7 +2,7 @@
 
 設計文書 [issue-4051-design.md](./issue-4051-design.md) の解き方を、ファイルと関数の粒度へ下ろした文書である。新設する関数が 2 つ（`machine.unindex_idle`・`machine.is_indexed`）・シグネチャを変える関数が 1 つ（`run._indexed_until_done`）あるので別ファイルにした。パスは `plugins/ndf/` からの相対で書く。
 
-この文書の「行」は、並列の計画のレーンに順に並ぶ作業の 1 件（ライン。コードの `LaneRow`）を指す。「登録簿の行」だけは、登録簿の一覧の 1 件を指す。
+この文書の「行」は、並列の計画のレーンに順に並ぶスプリントか開発ループの 1 件（コードの名前は `LaneRow`）を指す。「登録簿の行」だけは、登録簿の一覧の 1 件を指す。
 
 ## 地図
 
@@ -45,7 +45,7 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   稼働中の数の数�
 
 - `unindex_idle`
   - 事前条件: 呼ぶのはその計画の耐久ワークフロー（実行のキーのロックを持つ）だけである（[設計書](./issue-4051-design.md) の決定 2）
-  - 事後条件: `read_lanes(Path(where.cwd), where.plan)` が `readable` で、`key` が `where.plan_id` に等しく、`lanes` の組（ラッパーの名前, 真偽値）に真偽値が真のものが無いとき、索引のファイルが無い。それ以外は索引のファイルを変えない。真偽値は `lanes_of` が決めた値をそのまま使い（今は `state == running` のラインの有無で、スプリントの ID の有無を問わない）、`liveness.running_row`（スプリントの ID が付いたラインだけを探す）では判定しない
+  - 事後条件: `read_lanes(Path(where.cwd), where.plan)` が `readable` で、`key` が `where.plan_id` に等しく、`lanes` の組（ラッパーの名前, 真偽値）に真偽値が真のものが無いとき、索引のファイルが無い。それ以外は索引のファイルを変えない。真偽値は `lanes_of` が決めた値をそのまま使い（今は `state == running` のスプリントか開発ループの有無で、スプリントの ID の有無を問わない）、`liveness.running_row`（スプリントの ID が付いたスプリントか開発ループだけを探す）では判定しない
   - 副作用: 計画のステートマシンを 1 回読む。索引のファイルを消すことがある
 
 - `is_indexed`
@@ -124,17 +124,17 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   稼働中の数の数�
 
 ## 単体テストの観点
 
-> **[#4092 の詳細設計](./issue-4092-design-detail.md) の「単体テストの観点」を合わせて読む。** 実装するときは、下の表を次のように読み替える。「読んだ計画の ID が索引の `plan_id` と違う」の観点は実装しない（置き換え後の `unindex_idle` は `plan_id` を指定して計画を読むので、ID の比較が無くなる）。`advance` が例外で終わった後は、数えるラインの有無を読まずに索引を残す（`unindex_idle` は呼ぶが、計画を読まない）。このため「本体が例外で落ち、`unindex_idle` も `OSError` を出すとき」の観点は残し、`unindex_idle` を偽物に差し替えて `OSError` を出させ、本体の例外が優先されることを確かめる。#4092 の詳細設計の表の観点も加えて実装する。
+> **[#4092 の詳細設計](./issue-4092-design-detail.md) の「単体テストの観点」を合わせて読む。** 実装するときは、下の表を次のように読み替える。「読んだ計画の ID が索引の `plan_id` と違う」の観点は実装しない（置き換え後の `unindex_idle` は `plan_id` を指定して計画を読むので、ID の比較が無くなる）。`advance` が例外で終わった後は、数えるレーンの有無を読まずに索引を残す（`unindex_idle` は呼ぶが、計画を読まない）。このため「本体が例外で落ち、`unindex_idle` も `OSError` を出すとき」の観点は残し、`unindex_idle` を偽物に差し替えて `OSError` を出させ、本体の例外が優先されることを確かめる。#4092 の詳細設計の表の観点も加えて実装する。
 
 | 観点 | 置き場 |
 | --- | --- |
 | 実行中の行を持つ計画で `unindex_idle` が偽を返し索引が残る。行を終えると真を返し索引が消える | `tests/progress/test_lane_machine.py`（`other_repo` の計画を使う） |
-| スプリントの ID が付く前の実行中のラインだけを持つ計画で、`unindex_idle` が偽を返し索引が残る | 同上 |
+| スプリントの ID が付く前の実行中のスプリントか開発ループだけを持つ計画で、`unindex_idle` が偽を返し索引が残る | 同上 |
 | 読めない所在（DB の無いチェックアウト）の `unindex_idle` が偽を返し索引が残る | 同上 |
 | 読んだ計画の ID が索引の `plan_id` と違うとき、`unindex_idle` が偽を返し索引が残る | 同上 |
 | 本体が例外で落ち、`unindex_idle` も `OSError` を出すとき、`_indexed_until_done` が本体の例外を外へ出す。本体が終わったときは `OSError` を外へ出す | `tests/progress/test_plan_run.py` |
-| 耐久ワークフローの終わりを通らず索引が残った計画を、実行中のラインがあれば `machine_plans`（`machine_count` 経由）が 1 本、無ければ 0 本と数える | 同上 |
-| 前提: 区切りで止めた計画が、実行中のラインを残したまま、耐久ワークフローが例外で終わる。期待: 索引が残り、登録簿の行が無くても、上限 1 の別の計画の `admitted` が待つ。`cancel_failed` で終わった計画も同じ | `tests/progress/test_plan_run.py`（`where` の計画を使う） |
-| 完了・中止・区切りのどれかで、実行中のラインが無くなって `advance` が終わった後、索引が無い | 同上 |
+| 耐久ワークフローの終わりを通らず索引が残った計画を、実行中のスプリントか開発ループがあれば `machine_plans`（`machine_count` 経由）が 1 本、無ければ 0 本と数える | 同上 |
+| 前提: 区切りで止めた計画が、実行中のスプリントか開発ループを残したまま、耐久ワークフローが例外で終わる。期待: 索引が残り、登録簿の行が無くても、上限 1 の別の計画の `admitted` が待つ。`cancel_failed` で終わった計画も同じ | `tests/progress/test_plan_run.py`（`where` の計画を使う） |
+| 完了・中止・区切りのどれかで、実行中のスプリントか開発ループが無くなって `advance` が終わった後、索引が無い | 同上 |
 | 計画が `completed` で保存済みのまま索引だけが残った状態（完了の保存の後・索引を消す前に落ちた）から `advance` を打ち直すと、`OUTCOME_COMPLETED` を返し、索引が無い。DBOS を起動しない（`durable.session` を通らない） | 同上 |
 | 計画が `completed` で索引が無いときの打ち直しは `durable.run_lock` を呼ばずに `OUTCOME_COMPLETED` を返す。索引が残るときの打ち直しは、`durable.run_lock` を `wait` が真になる呼び方（省くか真を渡す）で呼び、ロックの中で索引を消して `OUTCOME_COMPLETED` を返す。ロックの待ちは本物の時間で確かめず、`durable.run_lock` を偽物に差し替える。偽物は渡された `wait` を記録し、「持ち主が放した」状態で入る。テストは、入る時点で索引が残り、抜ける時点で索引が無いことを確かめる。別のスレッドと時間の待ちは使わない | 同上 |

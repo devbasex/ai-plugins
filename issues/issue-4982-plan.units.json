@@ -39,7 +39,7 @@
     {
       "id": "T3",
       "issue": 4982,
-      "title": "終了する理由を決め、照合して遷移を書き、終了処理中・停止済みのラインは実装に入らない",
+      "title": "終了する理由を決め、照合して遷移を書き、終了処理中・停止済みのスプリントは実装に入らない",
       "files": [
         "plugins/ndf/src/ndf/progress/lane/types.py",
         "plugins/ndf/src/ndf/progress/lane/rules.py",
@@ -105,7 +105,7 @@
     {
       "id": "T6",
       "issue": 4982,
-      "title": "停止済みのラインを、上限の判定を通して起動し直す",
+      "title": "停止済みのスプリントを、上限の判定を通して起動し直す",
       "files": [
         "plugins/ndf/src/ndf/progress/plan/run.py",
         "plugins/ndf/src/ndf/progress/plan/run_decide.py",
@@ -125,7 +125,7 @@
     {
       "id": "T7",
       "issue": 4982,
-      "title": "起動の中断で残った再起動中のラインを、確かめの操作で決める",
+      "title": "起動の中断で残った再起動中のスプリントを、確かめの操作で決める",
       "files": [
         "plugins/ndf/src/ndf/progress/plan/run.py",
         "plugins/ndf/src/ndf/progress/plan/run_decide.py",
@@ -143,7 +143,7 @@
     {
       "id": "T8",
       "issue": 4982,
-      "title": "待機中のラインのラッパーを止めて同時実行数から外す",
+      "title": "待機中のスプリントのラッパーを止めて同時実行数から外す",
       "files": [
         "plugins/ndf/src/ndf/progress/plan/run.py",
         "plugins/ndf/src/ndf/progress/plan/run_decide.py",
@@ -259,7 +259,7 @@
       "after": [
         {
           "unit": "起動し直しの結果の確認",
-          "reason": "ラッパーを終了したラインを起動し直す経路と確かめの操作が先に無いと、終了処理中・停止済みのラインが残る"
+          "reason": "ラッパーを終了したスプリントを起動し直す経路と確かめの操作が先に無いと、終了処理中・停止済みのスプリントが残る"
         },
         {
           "unit": "質問の id の記録",
