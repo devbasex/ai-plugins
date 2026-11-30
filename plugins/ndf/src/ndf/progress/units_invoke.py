@@ -55,7 +55,7 @@ from ndf.testing import scoped
 UNIT_HASH_CHARS = 8
 # 承認した文書を送るコミットの記録（ステートマシンの作業の保存先。`{"record_head", "commit"}`）
 DESIGN_SYNC_FILE = "design-sync.json"
-# 単位の回の保存先の、PR の番号（`impl` の `pr` のステップが書く）と単位の範囲の指示（`unit_run` が書く）のファイル
+# 単位の回の保存先の、PR の番号（`impl` の `pr` のステップが書く）と単位の範囲の指示（`_unit_file_and_env` が書く）のファイル
 PR_NUMBER_FILE = Path(launch_scripts.PR_NUMBER_FILE).name
 UNIT_FILE = "unit.md"
 # 単位の PR で待つチェックが空のとき、`impl` から外すステップ（`ci` と、その失敗からしか行かないもの。#4369 の決定 13）
@@ -573,16 +573,13 @@ def _start_unit(
 def _resolving(ctx: Context, unit: Unit, worktree: Path, unit_dir: Path, ports: Ports, resume: bool = False) -> units_flow.Started:
     """スプリントブランチとの衝突を解く手順を流す単位。解けたら単位を始め直し、解けなければ止める（回の記録は書かない）。"""
     round_dir = units_conflict.next_dir(unit_dir)
-    bodies = ctx.bodies[unit_key(unit.issue, unit.name)] if ctx.source and not unit.supplemented else []
-    run_mark = units_criteria.run_of(ctx.run)
-    unit_file = "" if unit.supplemented else str(_write_unit_file(round_dir, unit, ctx.source, bodies, run_mark))
+    unit_file, env = _unit_file_and_env(ctx, unit, round_dir)
     overrides: dict[str, route.Value] = {
         "branch": unit_branch(ctx.branch, unit),
         "base": ctx.branch,
         "remote": ctx.remote,
         "unit_file": unit_file,
     }
-    env = {GH_REPO_ENV: ctx.repo, **({UNIT_FILE_ENV: unit_file} if unit_file else {})}
     run = replace(ctx.run, env_extra=env)
 
     def call() -> StageResult:
@@ -753,8 +750,7 @@ def unit_run(ctx: Context, unit: Unit, worktree: Path, round_dir: Path, start: O
     if issued is None:
         raise UnitsStopped("precondition", f"課題 #{unit.issue} の作成者に書き込み権限が無く、題と本文を作業へ渡さない")
     run_mark = units_criteria.run_of(ctx.run)
-    bodies = ctx.bodies[unit_key(unit.issue, unit.name)] if ctx.source and not unit.supplemented else []
-    unit_file = "" if unit.supplemented else str(_write_unit_file(round_dir, unit, ctx.source, bodies, run_mark))
+    unit_file, env = _unit_file_and_env(ctx, unit, round_dir)
     overrides: dict[str, route.Value] = {
         **issued,
         "branch": unit_branch(ctx.branch, unit),
@@ -771,7 +767,6 @@ def unit_run(ctx: Context, unit: Unit, worktree: Path, round_dir: Path, start: O
         overrides["required"] = [str(c) for c in ctx.unit_ci["required"]]
     else:
         drop += CI_STEPS
-    env = {GH_REPO_ENV: ctx.repo, **({UNIT_FILE_ENV: unit_file} if unit_file else {})}
     if ctx.run.sprint is not None and ctx.run.sprint.launched is not None:
         # 実装のプランの確かめ（guard）が照らす記録を、起動の前に残す（#3702 の決定 12）
         issues = [unit.issue, *map(int, route.acceptance_issues(overrides[route_acceptance.PARAM]))]
@@ -780,6 +775,18 @@ def unit_run(ctx: Context, unit: Unit, worktree: Path, round_dir: Path, start: O
     template = route.unit_template(route.templates()["impl"], ctx.repo, drop)
     inputs = {**plain.inputs, "worktree": str(worktree)}
     return replace(plain, inputs=inputs, overrides=overrides, template=template, env_extra=env, start=start)
+
+
+def _unit_file_and_env(ctx: Context, unit: Unit, round_dir: Path) -> tuple[str, dict[str, str]]:
+    """単位の範囲の指示を回の保存先へ書き、そのパスと、単位のプランの子へ渡す環境変数を返す。
+
+    補った単位は指示を書かず、パスは空で、指示のファイルの環境変数を渡さない。
+    """
+    unit_file = ""
+    if not unit.supplemented:
+        bodies = ctx.bodies[unit_key(unit.issue, unit.name)] if ctx.source else []
+        unit_file = str(_write_unit_file(round_dir, unit, ctx.source, bodies, units_criteria.run_of(ctx.run)))
+    return unit_file, {GH_REPO_ENV: ctx.repo, **({UNIT_FILE_ENV: unit_file} if unit_file else {})}
 
 
 def _task_texts(root: Path, source: str, units: Sequence[Unit]) -> dict[str, list[str]]:
