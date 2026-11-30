@@ -4,7 +4,9 @@
 - 出したバージョンは保存先のアダプターから求める。ファイルを持つ保存先（`paths()` が空でない）は、そのコミットと第 1 親で
   バージョンが変わった単位（第 1 親との差分でバージョンを持つパスが変わった単位だけを読む）。ファイルを持たない保存先（`tag`）は、
   そのコミットをマージのコミットとして本番ブランチへ入ったマージ済みの PR か、`strict` の squash で閉じて入れた PR（正規の squash。
-  `record.landed_squash` と共有）の head の名前をリリースブランチの書式で読む。接尾辞の付いたバージョン（開発版）は出さない
+  `record.landed_squash` と共有）の head の名前をリリースブランチの書式で読む。`merge.commit` が `rebase` なら、積み直した
+  途中のコミット（本番へマージ済みの PR があり、マージのコミットだけが違う）では出さず、PR の最後のコミットで出す。
+  接尾辞の付いたバージョン（開発版）は出さない
 - 1 回の push で本番へ入ったコミット（`since` から first-parent で古い順）を 1 回の起動で順に公開する。出すバージョンがある
   コミットだけ、そのコミットの中身（保存先）を読む。作業場所の HEAD と違うコミットは一時の作業場所へ取り出して読み、
   抜けるときに外す。単位のバージョンを持つ定義どうしがそろわなければ（Claude Code と Codex の定義の食い違い）タグを作らず止まる
@@ -146,18 +148,24 @@ def _landed_here(row: Any, production: str, revision: str) -> bool:
     return isinstance(row.get("base"), dict) and text_of(row["base"].get("ref")) == production
 
 
-def _released_by_branch(hub: GitHub, formats: names_decide.NameFormats, revision: str, production: str) -> Optional[list[str]]:
+def _released_by_branch(
+    hub: GitHub, formats: names_decide.NameFormats, revision: str, production: str, rebased: bool
+) -> Optional[list[str]]:
     """そのコミットで本番ブランチへ入ったマージ済みの PR（無ければ、そのコミットで `strict` の squash で閉じて入れた PR）の head の
     名前を、リリースブランチの書式で読んだバージョン（0 か 1 件）。そのコミットで本番へ入った PR が 1 つも無ければ None。
 
-    コミットを含むだけの PR（別のブランチへマージした PR・前に入った PR）のバージョンでは作らない。"""
-    merged = [row for row in record.commit_pull_rows(hub, revision) if _landed_here(row, production, revision)]
+    コミットを含むだけの PR（別のブランチへマージした PR・前に入った PR）のバージョンでは作らない。`rebased`（`merge.commit`
+    が `rebase`）で、本番へマージ済みの PR があってマージのコミットだけが違えば、積み直した途中のコミットなので空
+    （PR の最後のコミットで出す）。"""
+    rows = record.commit_pull_rows(hub, revision)
+    merged = [row for row in rows if _landed_here(row, production, revision)]
     for row in merged:
         name = text_of(row["head"]["ref"]) if isinstance(row.get("head"), dict) else ""
         version = formats.branch_version(name)
         if version is not None:
             return [version]
-    if merged:  # マージで入ったコミットは squash の早送りでない（コミットを読み足さない）
+    # マージで入ったコミットは squash の早送りでない（コミットを読み足さない）
+    if merged or (rebased and any(record.merged_into(row, production) for row in rows)):
         return []
     landed = record.landed_squash(hub, production, revision)  # strict の squash は PR を閉じる（マージ済みにならない）
     if landed is None:
@@ -185,16 +193,18 @@ def _released_by_files(
 
 
 def _released(
-    repo_git: git_mod.Git, store: store_mod.VersionStore, hub: GitHub, formats: names_decide.NameFormats, revision: str, production: str
+    repo_git: git_mod.Git, store: store_mod.VersionStore, hub: GitHub, strategy: Strategy, revision: str
 ) -> Optional[list[tuple[store_mod.Unit, str]]]:
     """そのコミットで出したバージョン（単位の順。接尾辞の付いたバージョンを除く）。タグだけの保存先で、そのコミットで本番へ
     入った PR が 1 つも無ければ None（版上げに見えれば呼び手が読み直す）。"""
+    formats = names_decide.formats_of(strategy.section["release"])
     found = store.units()
     formats.require_unit_names(u.name for u in found)
     if store.paths():
         out = _released_by_files(repo_git, store, found, revision)
     else:
-        versions = _released_by_branch(hub, formats, revision, production)
+        rebased = strategy.merge_commit == "rebase"
+        versions = _released_by_branch(hub, formats, revision, strategy.production, rebased)
         if versions is None:
             return None
         out = [(unit, version) for version in versions for unit in found]
@@ -398,7 +408,7 @@ def publish(
     out: list[Made] = []
     for rev in revisions(repo_git, revision, since):
         try:
-            find = partial(_released, repo_git, store, hub, formats, rev, strategy.production)
+            find = partial(_released, repo_git, store, hub, strategy, rev)
             released = _released_or_reread(repo_git, rev, formats, find, sleep)
             if not released:
                 continue

@@ -204,7 +204,7 @@ def commit_pull_rows(hub: GitHub, revision: str) -> list[Any]:
     return rows if isinstance(rows, list) else []
 
 
-def _merged_into(row: Any, production: str) -> bool:
+def merged_into(row: Any, production: str) -> bool:
     """PR の一覧の行（REST の形）が、本番ブランチ `production` 宛てのマージ済みの PR か。"""
     if not isinstance(row, dict) or row.get("merged_at") is None:
         return False
@@ -214,7 +214,7 @@ def _merged_into(row: Any, production: str) -> bool:
 def _landed_with(row: Any, production: str, revision: str, merge: Mapping[str, Any]) -> bool:
     """PR の一覧の行が、コミット `revision` で本番ブランチへ入ったマージ済みの PR か。`merge.commit` が `rebase` ならマージの
     コミットの一致を求めない（積み直すと、版数を変えたコミットの後に別のコミットが並ぶ）。"""
-    if not _merged_into(row, production):
+    if not merged_into(row, production):
         return False
     return merge["commit"] == "rebase" or text_of(row.get("merge_commit_sha")) == revision
 

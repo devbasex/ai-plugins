@@ -557,6 +557,27 @@ def test_publish_with_tag_only_store_rereads_a_release_commit(tmp_path: Path) ->
     assert [m.name for m in made if m.kind == "tag"] == ["v1.2.3"] and waited == [10]
 
 
+def test_publish_with_tag_only_store_and_rebase_publishes_at_the_last_commit(tmp_path: Path) -> None:
+    """`rebase` で版上げの PR のコミットが 2 つ以上なら、積み直した途中のコミットでは止まらずに何も作らず、最後のコミットで作る。"""
+    hub = FakeHub()
+    root, before = _tag_only_repo(tmp_path, hub, [])
+    shas = []
+    for message in ("Release: app v1.2.3", "直し"):
+        git_sandbox.sh(root, "commit", "-q", "--allow-empty", "-m", message)
+        shas.append(git_sandbox.sh(root, "rev-parse", "HEAD").strip())
+    middle, last = shas
+    _bump_pull(hub, last, (_block(),))
+    hub.responses[("GET", f"/repos/o/r/commits/{middle}/pulls")] = hub.responses[("GET", f"/repos/o/r/commits/{last}/pulls")]
+    _absent(hub, "v1.2.3")
+    got = _tag_only()
+    rebase = Strategy({**got.section, "merge": {**got.section["merge"], "commit": "rebase"}})
+    waited, sleep = _waits()
+    made = tagging.publish(root, hub, last, rebase, since=before, sleep=sleep)
+    assert [m.name for m in made if m.kind == "tag"] == ["v1.2.3"] and waited == []
+    assert [p["sha"] for m, path, p in hub.requests if m == "POST" and path.endswith("/git/refs")] == [last]
+    assert not [path for m, path, _ in hub.requests if path.endswith(f"/git/commits/{middle}")]
+
+
 @pytest.mark.parametrize(
     ("message", "want"),
     [
