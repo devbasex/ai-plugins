@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional
 
+import semver
 import sqlalchemy as sa
 
 from ndf import cli as top
@@ -48,6 +49,9 @@ from ndf.progress.plan.files import (
     read_plan_file as read_plan_file,
 )
 from ndf.progress.plan.run_decide import RELEASE_READY
+
+# 組み直す `release_ready` を閉じるときに指定できる上げる桁（`ndf lanes request close --level`）
+RELEASE_LEVELS = tuple(semver.Version.NAMES[:3])
 
 # 結果 JSON の tool の名前（サブコマンドのモジュール `cli` の名前から引く）。`ndf.cli` を `cli` の名で束ねると、
 # 副モジュール `ndf.progress.plan.cli` を読む前の `from ndf.progress.plan import cli` が `ndf.cli` を返す
@@ -643,11 +647,20 @@ def ask_request(conn: sa.Connection, pid: str, wrapper: str, question: dict[str,
     return open_request(conn, pid, body, f"レーン {name} の質問（AskUserQuestion）", model.WORKFLOW_ACTOR), True
 
 
-def close_request(conn: sa.Connection, pid: str, key: str, reason: str, actor: str = "organizer") -> None:
-    """回答していないリクエストを採らずに閉じる（オーガナイザー。止まりの知らせはレーンが動き出したら耐久ワークフローが閉じる）。"""
+def close_request(conn: sa.Connection, pid: str, key: str, reason: str, actor: str = "organizer", level: Optional[str] = None) -> None:
+    """回答していないリクエストを採らずに閉じる（オーガナイザー。止まりの知らせはレーンが動き出したら耐久ワークフローが閉じる）。
+
+    `level` は `release_ready` を閉じて組み直すときの上げる桁で、閉じる事象に載せる（省けば直前の桁を保つ。`release_assemble.level_of`）。
+    """
     view, _ = lane.read_plan(conn, pid)
     _check_request(view, key)
-    _append(conn, pid, [model.EventDraft("request_closed", actor, key, reason=reason)])
+    if level is not None:
+        if view.requests[key].body.get("kind") != RELEASE_READY:
+            raise model.Refused(f"--level を付けて閉じられるのは {RELEASE_READY} のリクエストだけで、{key} はそうでない")
+        if level not in RELEASE_LEVELS:
+            raise model.Refused(f"--level は {' / '.join(RELEASE_LEVELS)} のどれか（渡された値: {level}）")
+    payload = {"level": level} if level is not None else None
+    _append(conn, pid, [model.EventDraft("request_closed", actor, key, reason=reason, payload=payload)])
 
 
 # --- リクエストへの回答（`ndf lanes answer`。#4304） ----------------------------------------------------------

@@ -292,6 +292,15 @@
         },
         "--reason": {
           "type": "string"
+        },
+        "--level": {
+          "type": "string",
+          "enum": [
+            "major",
+            "minor",
+            "patch"
+          ],
+          "description": "release_ready を閉じて組み直すときに上げる桁（省けば直前に指定した桁を保つ）"
         }
       },
       "required": [
