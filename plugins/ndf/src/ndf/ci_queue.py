@@ -49,6 +49,18 @@ _OTHER, _LIMIT, _UNRECORDED = "queue_other", "queue_limit", "queue_unrecorded"
 # 提示に結び付いたマージが止まったときに添える再開の手順（`ndf ci merge` と同じ文）
 REMAKE = "資料と質問を作り直して提示し直す"
 _REMAKE = REMAKE
+
+
+def void_detail(number: int, approval: int, why: str) -> str:
+    """承認した回答が今の有効な回答でなくなったときの文（`ndf ci merge` とキューの待ちで同じ文）。"""
+    return f"#{number} の承認した回答 {approval} が、今の有効な回答ではない（{why}。{_REMAKE}）"
+
+
+def config_version(oid: Optional[str]) -> str:
+    """マージ先の設定のバージョンの表示（先頭 12 文字。無ければ「（無い）」）。"""
+    return oid[:12] if oid else "（無い）"
+
+
 _GROUP = re.compile(r"^(?:refs/heads/)?gh-readonly-queue/(?P<base>.+)/pr-(?P<number>\d+)-(?P<head>[0-9a-f]{40})$")
 _MERGER = "ndf_ci_merge"
 
@@ -234,9 +246,7 @@ def _enqueue(w: Waiting, records: merge_approval.QueueRecords, deadline: Optiona
     void = merge_approval.bound_void(w.hub.comments(w.pull.number), w.viewer, w.hub.trusts, w.bound)
     if void is not None:
         got = merge_approval.dequeue_recorded(w.hub, w.pull.number, w.bound.approval, "追加の後に承認が有効でなくなった", entry_at)
-        return stale(
-            w, f"#{w.pull.number} の承認した回答 {w.bound.approval} が、今の有効な回答ではない（{void}。{_REMAKE}）", got.dequeued.result
-        )
+        return stale(w, void_detail(w.pull.number, w.bound.approval, void), got.dequeued.result)
     return await_queue(w, entry_at, deadline is not None, deadline)
 
 
@@ -272,8 +282,7 @@ def await_queue(w: Waiting, entry_at: Optional[str], requeued: bool, deadline: O
         return result.result(TOOL, result.OK, detail, items=_items(w.pull.number), metrics={"merge": "merged"})
     if pair.base.oid != w.bound.config:
         got = release_hold(w.hub, w.pull, w.bound.approval, Held(pair.pull.enqueued_at, pair.base.oid), "マージ先の設定が変わった")
-        now = pair.base.oid[:12] if pair.base.oid else "（無い）"
-        detail = f"#{w.pull.number} のマージ先の設定がキューで待つ間に承認したバージョンから {now} へ変わった（{_REMAKE}）"
+        detail = f"#{w.pull.number} のマージ先の設定がキューで待つ間に承認したバージョンから {config_version(pair.base.oid)} へ変わった（{_REMAKE}）"
         return stale(w, detail, got)
     if not done:
         return _expired(w, entry_at)

@@ -615,7 +615,7 @@ _REMAKE = ci_queue.REMAKE
 
 
 def _void_detail(pull: Pull, bound: merge_approval.BoundNow, why: str) -> str:
-    return f"#{pull.number} の承認した回答 {bound.approval} が、今の有効な回答ではない（{why}。{_REMAKE}）"
+    return ci_queue.void_detail(pull.number, bound.approval, why)
 
 
 def _bound_of(args: argparse.Namespace, pull: Pull, pair: release_config.ConfigPair) -> Optional[merge_approval.BoundNow]:
@@ -639,8 +639,7 @@ def _bound_check(
     （止まると返した後に、失効した承認でキューがマージしない）。通れば None。"""
     detail: Optional[str] = None
     if args.approved_config is not None and pair.base.oid != args.approved_config:
-        now = pair.base.oid[:12] if pair.base.oid else "（無い）"
-        detail = f"#{pull.number} のマージ先の設定のバージョン {now} が、承認したバージョン {args.approved_config[:12]} と違う（{_REMAKE}）"
+        detail = f"#{pull.number} のマージ先の設定のバージョン {ci_queue.config_version(pair.base.oid)} が、承認したバージョン {args.approved_config[:12]} と違う（{_REMAKE}）"
     bound = _bound_of(args, pull, pair)
     if detail is None and bound is not None:
         void = merge_approval.bound_void(seen if seen is not None else [], hub.viewer(), hub.trusts, bound)
