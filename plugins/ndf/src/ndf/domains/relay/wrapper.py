@@ -65,6 +65,7 @@ from ndf.domains.relay.wrapper_busy import _BUSY_ALLOW, BusySteps
 from ndf.domains.relay.wrapper_fetch import FetchSteps
 from ndf.domains.relay.wrapper_guard import GuardSteps
 from ndf.domains.relay.wrapper_launch import AGAIN_RESTART, LAUNCH_FAILED, STOP_REASON, Ended, Halt, Launched, LaunchSteps
+from ndf.domains.relay import wrapper_notice
 from ndf.domains.relay.wrapper_stop import StopSteps
 
 # 画面の末尾として残すバイト数（上限と認証の失敗の行を探す範囲）
@@ -972,6 +973,8 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
                 "transcript": self._recorded_transcript(sec) if sec else None,
             },
         )
+        if state == "stalled" and (failed := wrapper_notice.stall(self.s.environ, self.s.version, reason)):
+            self._log({"kind": "organizer_notice", "ok": False, "reason": failed})
 
     def _recorded_transcript(self, sec: Section) -> str:
         """子の会話の記録の場所（`wrapper.json` の `transcript`）。
