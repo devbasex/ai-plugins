@@ -98,6 +98,8 @@ class Cycle:
     final_written: bool = False
     completable: bool = False
     failed_peers: set[str] = field(default_factory=set)
+    # 直近の `_observed_rows` でスプリントの記録を読めなかった（レーン, 行, 理由）
+    unreadable: list[tuple[str, lane.LaneRow, str]] = field(default_factory=list)
 
     @property
     def pid(self) -> str:
@@ -200,17 +202,20 @@ def _sprint(conn: Any, sprint_id: str) -> tuple[Mapping[str, Any], bool]:
 
 
 def _observed_rows(ctx: Cycle) -> list[_Target]:
+    ctx.unreadable = []
     chosen = [(name, row) for name in ctx.view.lanes for row in ctx.rows[name] if _observed(ctx, name, row)]
     if not chosen:
         return []
 
     def read(conn: Any) -> list[Any]:
         out = []
-        for _, row in chosen:
+        for name, row in chosen:
             try:
                 out.append(_sprint(conn, str(row.sprint_id)))
             except command.STOPPABLE as exc:  # noqa: NDF401 読めないスプリントの行は次の周で読み直す
-                _tell(f"スプリント {row.sprint_id} を読めない: {type(exc).__name__}")
+                reason = f"スプリント {row.sprint_id} を読めない: {type(exc).__name__}"
+                _tell(reason)
+                ctx.unreadable.append((name, row, reason))
                 out.append(None)
         return out
 
@@ -555,9 +560,37 @@ def _closing(ctx: Cycle, target: _Target, scan: _Scan, file_failed: bool) -> tup
     return final, drafts
 
 
+def _count_unreadable(ctx: Cycle) -> None:
+    """スプリントの記録を読めない行を、取得の失敗に数える（I9）。
+
+    終わった行は、上限に届けば理由付きの `files: null` で最後の観測を終える。設計の記録を待つ実行中の行は、回数だけを
+    上限まで書き、待ちは解かない（`lane.observation_urgent` が上限に届いた行を急ぐ条件から外す）。
+    """
+    drafts: list[model.EventDraft] = []
+    finals = False
+    for name, row, reason in ctx.unreadable:
+        ended = row.state in lane.DONE_STATES
+        if not ended and not (row.holding and "touches_design" in lane.touches_wait(ctx.view, ctx.rows, name, row.key)):
+            continue
+        source = DIFF if ended else DESIGN
+        held = ctx.view.retries.get((name, row.key, source))
+        failures = 0 if held is None else held[0]
+        if not ended and failures >= ctx.attempts:
+            continue
+        count, reached = decide.counted_failures(failures, True, ctx.attempts)
+        retry = {"row": row.key, "source": source, lane.FAILURES: count, "reason": reason}
+        drafts.append(_event_of(lane.TOUCHES_RETRY, name, retry))
+        if ended and reached:
+            drafts.append(_unreadable_final((name, row.key), reason))
+            finals = True
+    _record(ctx, drafts)
+    ctx.final_written = ctx.final_written or finals
+
+
 def record_diffs(ctx: Cycle) -> None:
     """PR の一覧の差分を読み、読み残しの組の変えたファイルを記録し、最後の観測を書く。"""
     found = _observed_rows(ctx)
+    _count_unreadable(ctx)
     unnamed = [_unreadable_final(t.key, "リポジトリの名前を読めない") for t in found if not t.named and t.ended]
     if unnamed:
         _record(ctx, unnamed)

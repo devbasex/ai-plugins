@@ -500,6 +500,25 @@ def test_the_plan_completes_only_after_the_last_observation_of_every_row(running
         assert plan.complete_plan(conn, running.pid, require_final=True)
 
 
+def test_an_ended_sprint_that_cannot_be_read_ends_with_an_unknown_final_after_the_attempts(running, github, monkeypatch):
+    """読めないスプリントの行も上限で最後の観測を終え、計画の完了と観測の間隔を戻す。"""
+    with store.open_store(running.url, running.root) as st, store.transaction(st) as conn:
+        for sid in [rows[0].sprint_id for rows in lane.read_view(conn, running.pid)[1].values()]:
+            lane.end_row(conn, sid, "completed", "conductor")
+
+    def unreadable(_conn, _sid):
+        raise model.Refused("壊れた記録")
+
+    monkeypatch.setattr(touches, "_sprint", unreadable)
+    for _ in range(2):
+        _observe(running)
+    assert lane.observation_urgent(*_view(running))
+    _observe(running)
+    view, rows = _view(running)
+    assert view.retries[("a", "r1", "diff")] == (3, None)
+    assert lane.plan_complete(view, rows, True) and not lane.observation_urgent(view, rows)
+
+
 def test_a_list_that_cannot_be_read_ends_with_an_unknown_final_after_the_attempts(running, github):
     github.designs = {"a": ["src/x.py"], "b": ["src/y.py"]}
     github.broken = True
@@ -618,6 +637,9 @@ def test_the_observation_is_urgent_while_only_it_can_move_the_plan():
     marked = _lane_view("a", marked=("a",))
     assert lane.observation_urgent(marked, {"a": [held]}) and not lane.observation_urgent(marked, {"a": [_row()]})
     assert not lane.observation_urgent(_lane_view("a"), {"a": [held]})
+    given_up = dataclasses.replace(marked, retries={("a", "r1", "design"): (3, None)})
+    assert not lane.observation_urgent(given_up, {"a": [held]})
+    assert lane.implementation_wait(given_up, {"a": [held]}, "a", "r1") == ["touches_design"]
     done = {"a": [_row("completed", started_seq=1)]}
     specs = _lane_view("a").lanes
     view = lane.PlanView("p", "p", "running", (), {}, None, specs, touches={("a", "r1"): lane.RowTouches(final_seq=4)})

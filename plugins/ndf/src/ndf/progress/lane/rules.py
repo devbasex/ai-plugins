@@ -533,11 +533,17 @@ def observation_urgent(view: PlanView, lanes: Lanes) -> bool:
     """触る場所の観測を、観測の間隔を待たずに読み直しのたびに打つか（#4295）。
 
     観測だけが先へ進める次のどれかがある間は真: 設計の記録か比較を待つ待ちの行・終わって最後の観測の無いスプリントの行・
-    全行が終わった後の、完了に要る比較の残り。
+    全行が終わった後の、完了に要る比較の残り。設計の記録を待つ行でも、取得の失敗が上限に届いた行は数えない。
     """
     rows = [(name, r) for name in view.lanes for r in _rows_of(lanes, name)]
-    observed_waits = {"touches_design", "touches_compare"}
-    if any(r.holding and observed_waits & set(touches_wait(view, lanes, name, r.key)) for name, r in rows):
+    attempts = int(limits.value(TOUCHES, "attempts"))
+
+    def waiting(name: str, row: LaneRow) -> set[str]:
+        waits = {"touches_design", "touches_compare"} & set(touches_wait(view, lanes, name, row.key))
+        held = view.retries.get((name, row.key, "design"))
+        return waits - {"touches_design"} if held is not None and held[0] >= attempts else waits
+
+    if any(r.holding and waiting(name, r) for name, r in rows):
         return True
     if any(
         r.input.get("kind") == "sprint" and r.started_seq > 0 and r.state in DONE_STATES and final_seq(view, name, r.key) is None
