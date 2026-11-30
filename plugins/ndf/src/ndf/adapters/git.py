@@ -698,12 +698,12 @@ def tracked_files(g: Git, commit: str) -> list[str]:
     return _nul_paths(g.run("ls-tree", "-r", "--name-only", "-z", commit))
 
 
-def untracked_paths(g: "Git", *paths: str) -> list[str]:
+def untracked_paths(g: Git, *paths: str) -> list[str]:
     """未追跡のパス（無視するものも含む）。`paths` を渡すと、その下だけ。入れ子のリポジトリは末尾が `/` になる。"""
     return _nul_paths(g.run("ls-files", "--others", "-z", "--", *paths))
 
 
-def untracked_in_the_way(g: "Git", commit: str, since: Optional[str] = None) -> list[str]:
+def untracked_in_the_way(g: Git, commit: str, since: Optional[str] = None) -> list[str]:
     """未追跡のファイル（ignored を含む）のうち、`commit` が追跡するパスと重なる（`commit` へ reset すると上書き・削除される）もの。
 
     `since` を渡すと、`since` との分岐点から `commit` までに足すか変えるパス（改名は新しいパス）だけと照らす。
