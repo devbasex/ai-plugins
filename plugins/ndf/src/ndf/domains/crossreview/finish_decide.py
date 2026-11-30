@@ -60,6 +60,8 @@ GAP_NO_REASON = "skip_without_reason"
 GAP_MVV = "mvv_unresolved"
 # 人の判断を待つ指摘（`stop_on_hold` のときだけ）
 GAP_HELD = "held_finding"
+# 延長ラウンドが要るのに予備延長枠が残らない（#4850 の決定 4）
+GAP_NO_EXTENSION = "no_extension_round"
 # 承認ゲートの判定に要る MVV の記録の行を書けなかった（#3959）
 RECORD_FAILED = "mvv_record_failed"
 # 必ず人の承認が要る操作に当たる指摘かどうかの欄（ジャーナルと要約の指摘）
@@ -243,17 +245,28 @@ def finish(
     return Verdict(STOPPED, RECORD_FAILED, summary, verdict.gaps, verdict.decisions, warnings)
 
 
-def _finish(review: Review, handed: Sequence[Handed], stop_on_hold: bool) -> Verdict:
+def _early(review: Review) -> Optional[Verdict]:
+    """指摘を数える前に決まる結果（入力の誤り・ラウンドテストを実行できない停止・1 ラウンドも終えない誤り）。無ければ None。"""
     bad = _bad_input(review)
     if bad is not None:
         return Verdict(STOPPED, "invalid", bad, (), (), ())
-    if review.stop is not None:
+    if review.stop is not None and review.stop[0] != "incomplete":
         return Verdict(STOPPED, review.stop[0], f"ラウンドテストを実行できずに止まった: {review.stop[1]}", (), (), ())
     if review.final == ERROR and review.rounds == 0:
         return Verdict(STOPPED, "work_stopped", "収束ループが 1 ラウンドも終えずに誤りで終わった", (), (), ())
+    return None
+
+
+def _finish(review: Review, handed: Sequence[Handed], stop_on_hold: bool) -> Verdict:
+    early = _early(review)
+    if early is not None:
+        return early
     decisions, gaps = _handed(handed, review.findings)
     gaps = _finding_gaps(review.findings, mvv_checked=review.mvv_checked, unsent_citations=review.unsent_citations) + gaps
     counts = _counts(review.findings)
+    if review.stop is not None:  # 予備延長枠を使い切った（ラウンドを足さずに人へ戻す。#4850 の決定 4）
+        gaps.append(_gap(GAP_NO_EXTENSION, "rounds", review.stop[1]))
+        return Verdict(STOPPED, "incomplete", f"{review.stop[1]}。{counts}", tuple(gaps), tuple(decisions), ())
     if review.final == INCOMPLETE_REVIEWERS:
         summary = f"{review.rounds} ラウンドで {review.final}（相手役が起動し直しても差分を読めなかった。理由は warnings）。{counts}"
         return Verdict(STOPPED, "work_stopped", summary, tuple(gaps), tuple(decisions), ())

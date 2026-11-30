@@ -71,6 +71,8 @@ class RunConfig:
     unit: str = ""
     check_pr: bool = False
     follow_base: bool = False
+    # その PR の承認ゲートの変更要求の回数（`--gate-rejections`。予備延長枠の大きさに足す。#4850 の決定 4）
+    gate_rejections: int = 0
 
 
 def settings_path(root: Path, file_id: str) -> Path:

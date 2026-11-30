@@ -153,7 +153,7 @@ def test_issue_4850_13_a_test_fix_in_a_round_without_findings_is_not_convergence
     code, got = _run(capsys, monkeypatch, fake, tested, "--max-rounds", "1")
     assert (code, got["status"]) == (0, "ok")
     assert store.read_object(fake.state_dir / drive.SUMMARY_NAME)["final"] == fin.MAX_ROUNDS
-    assert _state(fake.state_dir)["rounds"][-1]["verdict"] == drive.CHANGES_REQUIRED
+    assert _state(fake.state_dir)["rounds"][-1]["verdict"] == fin.MAX_ROUNDS
 
 
 def test_issue_4850_14_ci_only_runs_only_the_related_tests_by_scope_command(tested: Path, tmp_path: Path, capsys, monkeypatch) -> None:

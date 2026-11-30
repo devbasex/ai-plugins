@@ -381,7 +381,8 @@ def test_error_left_by_the_fixer_stops_whatever_it_answered(repos: Repos, wt: Pa
     assert [(g["kind"], g["name"]) for g in got["outputs"]["gaps"]] == [(fin.GAP_MVV, "r1-n1")]
     assert "r1-n1" in got["summary"]
     rounds = [(r["scope"], r["verdict"]) for r in _state(fake.state_dir)["rounds"]]
-    assert rounds == [("full", drive.CHANGES_REQUIRED), ("since", drive.CHANGES_REQUIRED)]
+    # 最後のラウンドの修正は相手役が読まないまま上限で終わる（#4850 の決定 2）
+    assert rounds == [("full", drive.CHANGES_REQUIRED), ("since", fin.MAX_ROUNDS)]
     [row] = _by_ndf(fake.state_dir)
     assert (row["outcome"], row["fixer_reason"]) == (fin.UNRESOLVED, "反しない")
     assert [len(prompt.split("- r1-n1: ")) for agent, _, prompt in fake.prompts if agent == "claude"] == [2, 2]

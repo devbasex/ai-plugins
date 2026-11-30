@@ -151,8 +151,8 @@ def seat_of(spec: agents.Launch) -> str:
     return name.split("-", 1)[1].removesuffix("-retry")
 
 
-# 修正担当の結果に載る指摘の id と、その指摘を作ったもの
-MADE_BY = (("n1", "ndf"), ("r1-1", "codex"))
+# 修正担当の結果に載る指摘の id と、その指摘を作ったもの・上限 4 の最後でない通常ラウンドの記録の種類（#4850 の決定 2）
+MADE_BY, NORMAL = (("n1", "ndf"), ("r1-1", "codex")), {"kind": "normal", "last": False}
 
 
 def _run(capsys, monkeypatch, fake: Fake, wt: Path, *extra: str) -> tuple[int, dict]:
@@ -552,8 +552,8 @@ def test_run_records_the_journal_process_and_summary(wt: Path, tmp_path: Path, c
     rounds = _rounds_without_heads(state)
     assert [r.pop("tests")["status"] for r in rounds] == ["none", "none"]
     assert rounds == [
-        {"fix": fix, "judge_output": "round1-verify", "round": 1, "scope": "full", "verdict": drive.CHANGES_REQUIRED},
-        {"round": 2, "scope": "since", "verdict": fin.CONVERGED},
+        {"fix": fix, "judge_output": "round1-verify", "round": 1, "scope": "full", "verdict": drive.CHANGES_REQUIRED, **NORMAL},
+        {"round": 2, "scope": "since", "verdict": fin.CONVERGED, **NORMAL},
     ]
     made_by_reviewer = {"mvv": None, "redline": False, "by_ndf": False, "defer": None, "parked": False}
     summary = store.read_object(fake.state_dir / drive.SUMMARY_NAME)
@@ -626,7 +626,7 @@ def test_run_reopens_a_fixed_finding_that_returns(wt: Path, tmp_path: Path, caps
     ]
     state = _state(fake.state_dir)
     assert _findings(state) == [_entry("r1-1", "codex", "一つ目", fin.FIXED, 2)]
-    assert [r["verdict"] for r in state["rounds"]] == [drive.CHANGES_REQUIRED, drive.CHANGES_REQUIRED]
+    assert [r["verdict"] for r in state["rounds"]] == [drive.CHANGES_REQUIRED, fin.MAX_ROUNDS]
     assert [p for a, name, p in fake.prompts if a == "claude"][1].count("- r1-1: 一つ目") == 1
     assert store.read_object(fake.state_dir / drive.SUMMARY_NAME)["final"] == fin.MAX_ROUNDS
 
@@ -647,7 +647,7 @@ def test_run_fixer_without_a_result_is_a_warning_and_errored(wt: Path, tmp_path:
     assert got["process"][-1] == {"run": "round 1 claude", "result": f"結果無し（failed）（新しい会話: {fixer.UNSAVED}）"}
     state = _state(fake.state_dir)
     assert _findings(state) == [_entry("r1-1", "codex", "直す", fin.UNRESOLVED, 1)]
-    assert _rounds_without_heads(state) == [{"round": 1, "scope": "full", "verdict": fin.ERROR, "judge_output": "round1-verify"}]
+    assert _rounds_without_heads(state) == [{"round": 1, "scope": "full", "verdict": fin.ERROR, "judge_output": "round1-verify", **NORMAL}]
     assert store.read_object(fake.state_dir / drive.SUMMARY_NAME)["final"] == fin.ERROR
     again = Fake(fake.state_dir, {"codex": [["直す"], []], "kiro": [[], []]})
     code, got = _run(capsys, monkeypatch, again, wt)
