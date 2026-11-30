@@ -11,6 +11,7 @@
 | `pull-checks` | 会話のセッション | `record.pinned_included` と `gather.pull_facts`（版上げの PR に含まれる各 PR の最新の CI の結果を取得し、対象の PR と検査の結果を承認資料に貼れる形で出力する） |
 | `merge` | workflow | `land`（証跡の後に、ブランチ戦略の設定の主体と方式で入れ、要ればベースブランチへ戻す PR） |
 | `record` | workflow | `record.write`（含めた PR の各々へリリース記録を書く。本番ブランチへのマージの後）。`--version` は `record_unversioned.write_unversioned`（バージョンの無いリリース記録を届け先ごとに確かめて書く）、`--correct-targets` は `record_unversioned.correct_targets` |
+| `record-acceptance` | 会話のセッション | `acceptance_record.record_acceptance`（手で置いたリリース記録に、リリースの対応の記録を記録の PR へ 1 回足す。#4735） |
 | `verification-record` | 会話のセッション | `record.write_verification`（リリース後テストの記録を、リリース記録と同じ PR へ書く。リリースの PR なら記録を持つ PR を示して止まる） |
 | `records` | 会話のセッション | `record.read`（PR のリリース記録とリリース後テストの記録を読む）。`--version` などを渡すと `record_read.read_release`（閉じる手順の読み取り）、`--pr-body-only` は `record_read.pr_body_only` |
 | `publish` | workflow | `tagging`（タグと GitHub Release） |
@@ -35,8 +36,11 @@ from ndf.adapters import git as git_mod
 from ndf.adapters import github as github_mod
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_kinds
-from ndf.core import branch_strategy, merge_approval
+from ndf.core import branch_strategy, merge_approval, requirements_history
+from ndf.core.requirements_decide import RequirementsError
 from ndf.domains.release import (
+    acceptance_record,
+    acceptance_record_decide,
     approval_decide,
     assemble,
     cleanup,
@@ -326,13 +330,55 @@ def cmd_record(args: argparse.Namespace) -> dict:
     return result.result(TOOL, result.OK, detail, [w.item() for w in written], outputs=outputs)
 
 
+def _release_reader(args: argparse.Namespace, repo: str) -> acceptance_record.ReadDocs:
+    """本番へ入れた要求仕様書を `--root` の作業場所の git で読む関数（訂正の読み比べに使う。要求仕様書の失敗は `precondition`）。"""
+
+    def read(m: acceptance_record_decide.AcceptanceMap, numbers: frozenset[int]) -> list[Any]:
+        git = git_mod.Git(Path(args.root))
+        try:
+            return requirements_history.release_docs(
+                git, _remote_name(args), m.as_json(), numbers, repo, acceptance_record_decide.oldest_base(m)
+            )
+        except RequirementsError as exc:
+            raise acceptance_record_decide.AcceptanceError(f"本番へ入れた要求仕様書を読めない: {exc.detail}") from None
+
+    return read
+
+
+def cmd_record_acceptance(args: argparse.Namespace) -> dict:
+    given = acceptance_record.given_of(args)
+    hub = _hub(args)
+    state, made, url = acceptance_record.record_acceptance(hub, given, record.require_trusted_writer, _release_reader(args, hub.repo))
+    issues = acceptance_record_decide.map_issues(made)
+    items: list[dict[str, Any]] = [{"kind": "pull", "number": given.pr, "result": state}]
+    if url:
+        items.append({"kind": "comment", "url": url})
+        what = "対応の記録の訂正" if given.reason is not None else "対応の記録"
+        detail = f"#{given.pr} へ値 {given.version} の{what}を書いた（Issue {len(issues)} 件・含めた PR {len(made.runs)} 本）"
+    else:
+        detail = f"#{given.pr} に値 {given.version} の有効な対応の記録が既にあり、書かなかった"
+    return result.result(TOOL, result.OK, detail, items)
+
+
 def cmd_verification_record(args: argparse.Namespace) -> dict:
     payload = json.loads(Path(args.record).read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
         raise record.RecordError(f"{args.record} はオブジェクトの JSON でない")
+    targets = None
+    if args.records is not None:
+        try:
+            targets = acceptance_record.saved_targets(args.records)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            return result.stopped(
+                TOOL, "precondition", f"--records の {args.records} を読めない: {exc}。release-steps records から打ち直す"
+            )
+        if targets is None:
+            return result.stopped(
+                TOOL, "precondition", f"--records の {args.records} に acceptance_targets が無い（対応の記録が無い値は渡さない）"
+            )
     try:
-        url = record.write_verification(_hub(args), args.pr, payload, lambda: _release_names(args), _unversioned_store(args))
-    except (record.RecordElsewhere, record.RetestWithoutReason) as exc:
+        url = record.write_verification(_hub(args), args.pr, payload, lambda: _release_names(args), _unversioned_store(args), targets)
+    except (record.RecordElsewhere, record.RetestWithoutReason, record.RecordsRequired) as exc:
         return result.stopped(TOOL, "precondition", str(exc), items=exc.items)
     return result.result(TOOL, result.OK, f"#{args.pr} へリリース後テストの記録を書いた: {url}")
 
@@ -503,12 +549,14 @@ def _unversioned(p: argparse.ArgumentParser) -> None:
 
 def _verification(p: argparse.ArgumentParser) -> None:
     p.add_argument("--record", required=True, help="リリース後テストの記録の JSON（スキーマ release-verification）")
+    p.add_argument(
+        "--records",
+        help="直前に保存した release-steps records の出力のファイル。行の target に確認対象のハッシュ値を書く（対応の記録がある値で必須）",
+    )
 
 
 def _records_selection(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--version", help="閉じるリリースの値（リリース記録の version）。渡した値の記録だけから代表とテストの記録を選ぶ")
-    p.add_argument("--release", type=int, help="本番の PR の番号。渡すとその本番の PR の記録だけから選ぶ")
-    p.add_argument("--unit", help="リリースの単位の名前（単位が 2 つ以上のリリース）。渡すとその単位の記録だけから選ぶ")
+    record_read.add_selection(p)
     p.add_argument("--bodies", action="store_true", help="代表のリリース記録の含めた PR の本文と、書き手を信用するかも返す")
     p.add_argument("--issues", type=int, nargs="+", help="テストする組（to_test）を作る課題の番号。渡すと含めた PR の本文を読まない")
     p.add_argument(
@@ -547,6 +595,7 @@ ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.Argume
     cmd_pull_checks: (_pr,),
     cmd_merge: (_pr, _budget),
     cmd_record: (_pr, _production, _production_sha, _unversioned),
+    cmd_record_acceptance: (_pr, acceptance_record.add_record_acceptance),
     cmd_verification_record: (_pr, _verification),
     cmd_records: (_pr, _records_selection),
     cmd_publish: (_revision,),
@@ -585,6 +634,7 @@ _ERRORS: tuple[tuple[type[Exception], str], ...] = (
     (branch_strategy.StrategyError, "precondition"),
     (record.NotReleased, "not_applicable"),
     (record.RecordError, "precondition"),
+    (acceptance_record_decide.AcceptanceError, "precondition"),
     (record_decide.UnreadableRecord, "invalid"),
     (decl_mod.NdfSettingsError, "precondition"),
     (decl_mod.StepFailed, "check_failed"),

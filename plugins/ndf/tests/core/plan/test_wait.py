@@ -7,7 +7,7 @@ import json
 import pytest
 from result_json import last_result
 
-from ndf.contracts import causes, result
+from ndf.contracts import causes, internal, result
 from ndf.core import durable
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import runner
@@ -183,7 +183,7 @@ def test_an_old_marker_does_not_take_a_presentation_of_another_run(waiting):
 def test_a_stored_result_of_a_newer_version_is_watched_as_stopped(tmp_path):
     plan, sdir = tmp_path / "w.json", tmp_path / "sd"
     plan.write_text(json.dumps({"name": "w", "steps": [H.py_step("s", "pass")]}), encoding="utf-8")
-    _finished(sdir, _started(sdir), {"status": "gate", "version": 2, "routes": {"approved": None}})
+    _finished(sdir, _started(sdir), {"status": "gate", "version": internal.version() + 1, "routes": {"approved": None}})
     got = plan_cli._watched(plan, str(sdir))
     assert (got.status, got.kind, got.routes) == ("stopped", "precondition", None)
 

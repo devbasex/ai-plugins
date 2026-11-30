@@ -101,14 +101,24 @@ def require_tree_inside(top: Path, plugin_root: Path) -> None:
                 raise ContractError(f"コントラクト {path} がディレクトリのリンクである")
 
 
+def _path_in(root: Path, rel: str) -> Path:
+    """規約のディレクトリ `root` の下の `<rel>`。`root` を含むプラグイン（`root.parent`）の外を指すなら読む前に断る。"""
+    return require_inside(root / rel, root.parent)
+
+
+def load_json_in(root: Path, rel: str) -> Any:
+    """規約のディレクトリ `root` の下の `<rel>` を読む。プラグインの外を指すリンク・同じキーが 2 つあるものは断る。"""
+    return read_json(_path_in(root, rel))
+
+
 def load_json(rel: str) -> Any:
     """`contracts/<rel>` を読む。同じキーが 2 つあれば断る（後の値で黙って上書きしない）。"""
-    return read_json(require_inside(_dir / rel, _dir.parent))
+    return load_json_in(_dir, rel)
 
 
 def load_text(rel: str) -> str:
     """`contracts/<rel>` の本文（JSON でないファイル。AI への指示に入れる文書など）。"""
-    return _read_text(require_inside(_dir / rel, _dir.parent))
+    return _read_text(_path_in(_dir, rel))
 
 
 def read_json(path: Path) -> Any:
@@ -156,7 +166,7 @@ def item_keys(names: Iterable[str]) -> list[str]:
 
 def _list_keys(rel: str) -> list[str]:
     """`contracts/<rel>/` の項目のキー（`item_keys`）。中身は読まない。"""
-    root = require_inside(_dir / rel, _dir.parent)
+    root = _path_in(_dir, rel)
     if not root.is_dir():
         raise ContractError(f"分けた表のディレクトリ {root} が無い")
     try:
@@ -227,10 +237,17 @@ def load_as(rel: str, error_cls: type[ContractError]) -> Any:
         return load_json(rel)
 
 
+def load_schema(path: str, root: Path | None = None) -> Mapping[str, Any]:
+    """スキーマのファイル `<root>/<path>` を 1 プロセスに 1 回読む（検証器・値をスキーマから組み立てる定数・規約の文書の描画が共有する）。
+
+    `root` は規約のディレクトリで、省くと今の保存先（`contracts_dir()`）。今の保存先を渡しても同じキャッシュを引く。
+    プラグインの外を指すリンクは `load_json` と同じく断る。返す値は書き換えない。"""
+    return _schema_in(_dir if root is None else root, path)
+
+
 @cached_reader
-def load_schema(path: str) -> Mapping[str, Any]:
-    """スキーマのファイルを 1 プロセスに 1 回読む（検証器と、値をスキーマから組み立てる定数が共有する）。返す値は書き換えない。"""
-    return load_json(path)
+def _schema_in(root: Path, path: str) -> Mapping[str, Any]:
+    return load_json_in(root, path)
 
 
 def schema_enum(path: str, pointer: str) -> tuple[str, ...]:
@@ -252,7 +269,9 @@ def _shipped_validator(rel: str) -> Draft202012Validator:
     if pointer:
         if "$defs" not in schema:
             raise ContractError(f"スキーマ {path} に $defs が無い（{rel} を引けない）")
-        schema = {"$schema": schema.get("$schema"), "$defs": schema["$defs"], "$ref": f"#{pointer}"}
+        # `$id` も残し、`$defs` の中のほかのファイルへの `$ref` を元のファイルと同じ基準で解く（#4735）
+        base = {"$id": schema["$id"]} if "$id" in schema else {}
+        schema = {"$schema": schema.get("$schema"), **base, "$defs": schema["$defs"], "$ref": f"#{pointer}"}
     return Draft202012Validator(schema, registry=_SHIPPED_REGISTRY)
 
 
@@ -263,6 +282,11 @@ def _retrieve(uri: str) -> Resource:
 
 # リリース後テストの記録の定義が文脈の定義（`workflow/context.schema.json#/$defs/distribution_id`）を参照するため（#4513）
 _SHIPPED_REGISTRY: Registry = Registry(retrieve=_retrieve)
+
+
+def shipped_registry() -> Registry:
+    """同梱のスキーマどうしの `$ref` を解く登録簿（`contracts` の下の相対パスで引く）。結果のスキーマの検証器も使う（#4735）。"""
+    return _SHIPPED_REGISTRY
 
 
 @cached_reader

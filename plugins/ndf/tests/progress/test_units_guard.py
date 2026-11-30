@@ -281,15 +281,16 @@ def test_the_implement_plan_guards_after_the_done_check_and_passes_the_current_s
     check = steps[1]
 
     assert [s["id"] for s in steps[:2]] == ["done-check", "guard"]
-    assert check["run"] == [
-        "ndf", "progress", "units", "guard", "--issue", str(ISSUE), "--issue", str(ISSUE), "--base", SPRINT,
-        "--branch", UNIT, "--unit-file=",
-    ]  # fmt: skip
+    # 補った `acceptance` は実行を指す値（`--run`。ステートマシンの外では組むたびに発行する。#4735）も持つ
+    assert check["run"][:8] == ["ndf", "progress", "units", "guard", "--issue", str(ISSUE), "--issue", str(ISSUE)]
+    assert check["run"][8] == "--run" and check["run"][10:] == ["--base", SPRINT, "--branch", UNIT, "--unit-file="]
     assert gate.progress_main([*check["run"][2:], "--cwd", str(repo)]) == 0
 
 
 def test_a_bundled_plan_guards_every_issue_of_its_acceptance(tmp_path):
-    plan = _render(tmp_path, *(x for v in ("--issue", "5", "--issue", "4") for x in ("--add", f"acceptance={v}")), issue=False)
+    plan = _render(
+        tmp_path, *(x for v in ("--issue", "5", "--issue", "4", "--run", "r1") for x in ("--add", f"acceptance={v}")), issue=False
+    )
 
     assert plan["steps"][1]["run"][4:10] == ["--issue", "4", "--issue", "5", "--issue", "4"]
 

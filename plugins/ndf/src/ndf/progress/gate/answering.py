@@ -24,8 +24,8 @@ from ndf.progress import approval_decide, command, folding, invoke, lane, model,
 from ndf.progress.gate import requests
 from ndf.progress.gate import design
 from ndf.progress.gate.asking import (
-    ORGANIZER_ANSWERS,
     DESIGN_GATE,
+    ORGANIZER_ANSWERS,
     REJECTING,
     RELEASE_GATE,
     TOOL,
@@ -52,6 +52,7 @@ from ndf.progress.run_view import (
     NO_RELEASE,
     NO_RELEASE_REASON,
     REJECTING_KEY,
+    RELEASE_PR,
     closes_only,
 )
 
@@ -713,19 +714,19 @@ def _answer_result(v: run.View, got: _Checked, done: tuple[list[int], Optional[s
     summary = f"工程 {q.stage} へ回答 {a.value} を書いた（{a.by}）{note}。続きは ndf progress next で流す"
     metrics = {"machine_id": v.machine_id, "seqs": seqs, "gate_id": q.id, "carried_row": carried}
     following = result.command("progress", "next", v.machine_id)
-    out = result.result(TOOL, result.OK, summary, items=_reopened_items(reopened), metrics=metrics, next=following)
+    out = result.result(TOOL, result.OK, summary, items=reopened_items(reopened), metrics=metrics, next=following)
     warned = got.planned.warnings if got.planned is not None else []
     return command.with_warnings(out, after=[*warned, *record_answer(v, q, a, rejections_path)])
 
 
-def _reopened_items(names: Sequence[str]) -> list[dict[str, str]]:
+def reopened_items(names: Sequence[str]) -> list[dict[str, str]]:
     return [{"kind": "reopened", "stage": name} for name in names]
 
 
 # 承認ゲートの回答だけが文脈へ書くキー（工程の定義の outputs には置かない）。まとめたリリースのリリース記録の PR は
 # オーガナイザーの回答だけが運び、デプロイの作業は返さない。工程の outputs に置くと、工程の終わりの検証が
 # 作業の出力にこのキーを求め、人が回答したデプロイが必ず止まる（#2783）
-ANSWER_OUTPUTS = {RELEASE_GATE: ("release_pr",)}
+ANSWER_OUTPUTS = {RELEASE_GATE: (RELEASE_PR,)}
 
 
 def _outputs(v: run.View, q: Question, a: Answer) -> list[model.EventDraft]:
@@ -802,7 +803,7 @@ def _same(held: model.Event, a: Answer, machine_id: str) -> dict[str, Any]:
         TOOL,
         result.OK,
         summary,
-        items=_reopened_items(names),
+        items=reopened_items(names),
         metrics=metrics,
         next=result.command("progress", "next", machine_id),
     )

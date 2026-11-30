@@ -16,7 +16,7 @@ from result_json import last_result
 
 from ndf.adapters.github import Authored, GitHubError
 from ndf.core import merge_approval
-from ndf.progress import command, gate, invoke, model, reopening, run, store
+from ndf.progress import command, gate, invoke, model, records, reopening, run, store
 from ndf.progress.gate import asking, finishing
 
 # 設計承認ゲートが工程「設計」にある並びで確かめる（#3702 で承認ゲートはドキュメントレビューの終わりへ移った）
@@ -50,6 +50,8 @@ def env(repo, monkeypatch):
         records=lambda cwd: recs,
         sleep=lambda s: None,
     )
+    # 「通した工程」の確認の表は要求仕様書を読む（リモートの無い試験のリポジトリでは読めない）ので空にする（#4735）
+    monkeypatch.setattr(records, "pr_tables", lambda v, cwd: [])
     monkeypatch.setattr(finishing, "github_records", lambda cwd: recs)
     monkeypatch.setattr(finishing, "shared_hub", lambda cwd: lambda: hub)
     return SimpleNamespace(env=e, values=values, calls=calls, script=script, records=recs, hub=hub)

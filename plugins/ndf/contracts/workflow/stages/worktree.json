@@ -29,6 +29,9 @@
       "outputs": [
         "worktree",
         "branch"
+      ],
+      "optional_inputs": [
+        "requirements_docs"
       ]
     }
   },

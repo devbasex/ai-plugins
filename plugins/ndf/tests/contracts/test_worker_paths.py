@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import os
+import stat
 import struct
 from pathlib import Path
 
@@ -115,6 +116,17 @@ def test_write_file_creates_and_replaces_with_new_inode(workdir):
     assert (d / "old").stat().st_ino != before
     assert (d / "empty").stat().st_size == 0
     assert sorted(p.name for p in d.iterdir()) == ["empty", "new", "old"]
+
+
+def test_write_file_owner_only_places_0600_without_inheriting_the_old_mode(workdir):
+    d, _ = workdir
+    (d / "old").write_text("前", encoding="utf-8")
+    (d / "old").chmod(0o644)
+    with worker_paths.open_workdir(d) as wd:
+        worker_paths.write_file(wd, "old", "後", owner_only=True)
+        worker_paths.write_file(wd, "new", "作った", owner_only=True)
+    assert [stat.S_IMODE((d / n).stat().st_mode) for n in ("old", "new")] == [0o600, 0o600]
+    assert (d / "old").read_text(encoding="utf-8") == "後"
 
 
 @pytest.mark.parametrize(("name", "kind"), [("sym", "symlink"), ("hard", "hardlink")])
@@ -784,3 +796,88 @@ def test_read_file_owned_refuses_a_file_with_an_extended_acl_on_macos(tmp_path, 
         with pytest.raises(worker_paths.EntryUnsafe, match="foreign"):
             worker_paths.read_file(wd, "v", owned=True)
         assert worker_paths.read_file(wd, "v") == "値"
+
+
+def test_read_bytes_returns_the_raw_content_or_none(workdir):
+    d, _ = workdir
+    (d / "a").write_bytes(b"\xff\r\n")
+    with worker_paths.open_workdir(d) as wd:
+        assert worker_paths.read_bytes(wd, "a") == b"\xff\r\n"
+        assert worker_paths.read_bytes(wd, "none") is None
+
+
+def test_read_bytes_rejects_a_link(workdir):
+    d, outside = workdir
+    (d / "a").symlink_to(outside)
+    with worker_paths.open_workdir(d) as wd, pytest.raises(worker_paths.EntryUnsafe):
+        worker_paths.read_bytes(wd, "a")
+
+
+def test_read_bytes_trusted_refuses_a_special_file_without_opening_it(workdir, monkeypatch):
+    # 開くだけで副作用があり得る特殊ファイルは、開く前に拒む（デバイスは作れないので FIFO で確かめる）
+    d, _ = workdir
+    os.mkfifo(d / "a")
+    monkeypatch.setattr(worker_paths, "_open_file", lambda *a: pytest.fail("開いた"))
+    with worker_paths.open_workdir(d) as wd, pytest.raises(worker_paths.EntryUnsafe, match="other"):
+        worker_paths.read_bytes(wd, "a", trusted=True)
+
+
+def test_read_bytes_trusted_does_not_open_a_name_that_was_absent(workdir, monkeypatch):
+    d, _ = workdir
+    monkeypatch.setattr(worker_paths, "_open_file", lambda *a: pytest.fail("開いた"))
+    with worker_paths.open_workdir(d) as wd:
+        assert worker_paths.read_bytes(wd, "none", trusted=True) is None
+
+
+def test_read_bytes_trusted_refuses_a_file_others_may_write_or_with_an_acl(workdir, monkeypatch):
+    d, _ = workdir
+    (d / "a").write_bytes(b"x")
+    (d / "a").chmod(0o666)
+    with worker_paths.open_workdir(d) as wd, pytest.raises(worker_paths.EntryUnsafe, match="foreign"):
+        worker_paths.read_bytes(wd, "a", trusted=True)
+    (d / "a").chmod(0o644)
+    monkeypatch.setattr(worker_paths, "has_acl", lambda fd: True)
+    with worker_paths.open_workdir(d) as wd, pytest.raises(worker_paths.EntryUnsafe, match="acl"):
+        worker_paths.read_bytes(wd, "a", trusted=True)
+
+
+@pytest.mark.skipif(not hasattr(os, "getxattr"), reason="Linux の POSIX ACL")
+def test_has_acl_reads_the_opened_file_and_assumes_one_when_unknown(workdir, monkeypatch):
+    _, outside = workdir
+    fd = os.open(outside, os.O_RDONLY)
+    try:
+        assert worker_paths.has_acl(fd) is False
+
+        def refused(*args, **kwargs):
+            raise OSError(errno.EACCES, "denied")
+
+        monkeypatch.setattr(os, "getxattr", refused)
+        assert worker_paths.has_acl(fd) is True
+    finally:
+        os.close(fd)
+
+
+def test_open_existing_subdir_opens_without_creating_or_following_a_link(workdir):
+    d, _ = workdir
+    (d / "sub").mkdir()
+    (d / "link").symlink_to(d / "sub")
+    with worker_paths.open_workdir(d) as wd:
+        with worker_paths.open_existing_subdir(wd, "sub") as sub:
+            assert sub.path == d / "sub"
+        with pytest.raises(FileNotFoundError):
+            with worker_paths.open_existing_subdir(wd, "none"):
+                pass
+        with pytest.raises(worker_paths.EntryUnsafe, match="symlink"):
+            with worker_paths.open_existing_subdir(wd, "link"):
+                pass
+    assert not (d / "none").exists()
+
+
+def test_create_file_creates_only_when_the_name_is_empty(tmp_path):
+    d = tmp_path / "w"
+    d.mkdir()
+    with worker_paths.open_workdir(d) as wd:
+        assert worker_paths.create_file(wd, "a.md", b"one") is True
+        assert worker_paths.create_file(wd, "a.md", b"two") is False
+    assert (d / "a.md").read_bytes() == b"one"
+    assert sorted(p.name for p in d.iterdir()) == ["a.md"]  # 一時ディレクトリを残さない

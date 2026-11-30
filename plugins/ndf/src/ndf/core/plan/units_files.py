@@ -203,7 +203,7 @@ def _numbers_in(pattern: re.Pattern[str], path: str) -> frozenset[int]:
     return frozenset(int(n) for n in found.group(1).split("-")) if found else frozenset()
 
 
-def find(tree: Tree, issues: Sequence[int], names: Optional[Sequence[str]] = None) -> dict[int, str]:
+def find_paths(tree: Tree, issues: Sequence[int], names: Optional[Sequence[str]] = None) -> dict[int, str]:
     """課題の番号 → ファイル名の番号の並びにその課題を持つ単位のファイル。無い課題は入らない。2 つあれば `UnitsFileError`。
 
     `names` に `tree.names()` を渡すと、一覧を取り直さない。
@@ -303,7 +303,7 @@ def _collect(
     excluded = tuple(n for n in wanted if handled[n][0] in EXCLUDED_HANDLINGS)
     skipped = tuple(n for n in wanted if n in set(omitted) and n not in excluded)
     rest = [n for n in wanted if n not in excluded and n not in skipped]
-    found = find(tree, rest, sorted(listing))
+    found = find_paths(tree, rest, sorted(listing))
     paths = list(dict.fromkeys(found[n] for n in rest if n in found))
     texts = tree.read_all([path for path in paths if path not in parsed], listing)
     files = tuple(parsed[path] if path in parsed else parse_text(path, texts[path]) for path in paths)

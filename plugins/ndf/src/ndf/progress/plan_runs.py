@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf import contracts
-from ndf.contracts import result, worker_paths
+from ndf.contracts import internal, result, worker_paths
 from ndf.contracts.worker_kinds import Recorded
 from ndf.core import durable, route
 from ndf.core.plan import files as plan_files
@@ -211,7 +211,8 @@ def finished(run: StageRun, report: dict[str, Any]) -> StageResult:
     given = report["outputs"] if isinstance(report.get("outputs"), dict) else {}
     kept, dropped = stages.keep_declared(run.outputs, given)
     warnings = tuple(f"工程の定義の outputs に無いキーを捨てた: {k}" for k in dropped)
-    errs = value_errors(kept)
+    # 要求仕様書はパスの並び（result.schema.json）で返り、工程の終わりに `requirements_stage.checked_output` が照らして組にする
+    errs = value_errors({k: v for k, v in kept.items() if k != internal.REQUIREMENTS_DOCS})
     if errs:
         return bad_report(run, "; ".join(errs))
     return StageResult(report, kept, warnings)
