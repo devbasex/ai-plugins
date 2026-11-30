@@ -33,27 +33,24 @@ from ndf import contracts, identity
 from ndf.adapters import github, github_merge, github_pulls
 from ndf.adapters.git import HEADS, Git, GitError, mask_urls
 from ndf.cli import ndf_command
-from ndf.contracts import facts, named_cap, result, worker_paths
+from ndf.contracts import named_cap, result, worker_paths
 from ndf.core import branch_strategy, json_pointer, route
 from ndf.core.route import acceptance_args as route_acceptance
 from ndf.core.route import launch_scripts
-from ndf.core.issue_docs import plan_issues
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import units_files
 from ndf.core.plan import units_decide as ud
 from ndf.core.plan import runner as plan_runner
-from ndf.core.plan.review_units_decide import PlanDoc, Unit, acceptance_args, has_units, unit_key
+from ndf.core.plan.review_units_decide import PlanDoc, Unit, acceptance_args, unit_key
 from ndf.core.plan.transition_decide import USAGE_LIMIT
 from ndf.core.requirements_decide import needs_requirements
-from ndf.progress import issue_values, refactor_values, units_criteria, units_flow, units_queue
+from ndf.progress import issue_values, units_criteria, units_flow, units_queue, units_read
 from ndf.progress.command import PROJECT_FILE
 from ndf.progress.settings_roots import ndf_settings_in
 from ndf.progress.issue_values import UNITS_DIR, UNITS_FILE
 from ndf.progress.plan_runs import SprintPlan, StageResult, StageRun, UnitsStopped
 from ndf.testing import scoped
 
-# 単位の PR で待つチェックの設定のキー（`workflow` の下。書かなければ `ci.required_checks` を読む。#4369 の決定 13）
-UNIT_CHECKS = "unit_required_checks"
 # 単位のブランチ名に付ける、単位の名前の sha256 の先頭の字数
 UNIT_HASH_CHARS = 8
 # 承認した文書を送るコミットの記録（ステートマシンの作業の保存先。`{"record_head", "commit"}`）
@@ -120,16 +117,6 @@ class Context(NamedTuple):
     bodies: Mapping[str, Sequence[str]] = MappingProxyType({})
 
 
-class _Seen(NamedTuple):
-    """コミット 1 つの、スプリントの課題の実装計画と、単位のファイルがあるか。"""
-
-    plans: list[PlanDoc]
-    unit_files: bool
-
-    def has_units(self) -> bool:
-        return self.unit_files or any(has_units(p.text) for p in self.plans)
-
-
 # --- 開始前の確かめ -----------------------------------------------------------------------------
 
 
@@ -152,12 +139,12 @@ def prepare(run: StageRun, work_dir: Path, cwd: Path) -> Optional[Lineup]:
     branch = _current_branch(g)
     remote = g.remote()
     fetched = _fetched_tip(g, remote, branch) if branch is not None else None
-    uncommitted = _uncommitted(g, issues)
+    uncommitted = units_read.uncommitted(g, issues)
     # 各コミットは 1 度だけ読む（手元と取得先が同じコミットなら取得先を読まず、進めた後も読み直さない）
     head, tip = fetched if fetched is not None else ("HEAD", None)
-    at_head = _plans_at(g, head, issues)
-    at_tip = at_head if tip is None or tip == head else _plans_at(g, tip, issues)
-    left = _Seen(_worktree_plans(root, uncommitted), bool(units_files.paths_naming(uncommitted, issues)))
+    at_head = units_read.plans_at(g, head, issues)
+    at_tip = at_head if tip is None or tip == head else units_read.plans_at(g, tip, issues)
+    left = units_read.Seen(units_read.worktree_plans(root, uncommitted), bool(units_files.paths_naming(uncommitted, issues)))
     if not (sprint.required or at_head.has_units() or at_tip.has_units() or left.has_units()):
         return _plain_route(work_dir)
     if uncommitted:
@@ -189,7 +176,7 @@ def prepare(run: StageRun, work_dir: Path, cwd: Path) -> Optional[Lineup]:
             raise UnitsStopped("invalid", detail)
         units = units_criteria.read_units(g, remote, seen.plans, issues, mode, root)
         _push_sprint(g, remote, branch, "HEAD")
-    return _announced(work_dir, branch, Lineup(units, _unit_ci(project, branch), source, bodies))
+    return _announced(work_dir, branch, Lineup(units, units_read.unit_ci(project, branch), source, bodies))
 
 
 def _announced(work_dir: Path, branch: str, found: Lineup) -> Lineup:
@@ -199,7 +186,7 @@ def _announced(work_dir: Path, branch: str, found: Lineup) -> Lineup:
         f"（{found.unit_ci['key']}）",
         file=sys.stderr,
     )
-    units = [_unit_json(u) for u in found.units]
+    units = [units_read.unit_json(u) for u in found.units]
     held = {"route": "units", "units": units, "unit_ci": found.unit_ci, "source": found.source}
     plan_files.write_json(work_dir / UNITS_FILE, held)
     return found
@@ -308,34 +295,6 @@ def _fetched_tip(g: Git, remote: str, branch: str) -> Optional[tuple[str, str]]:
     raise UnitsStopped("precondition", f"{remote} の {branch} を取得できない: {mask_urls(fetched.stderr.strip()) or why}")
 
 
-def _is_sprint_plan(path: str, issues: Sequence[int]) -> bool:
-    """スプリントの課題の実装計画のパスか（名前の番号のどれかがスプリントの課題）。"""
-    return bool(plan_issues(path) & set(issues))
-
-
-def _plans_at(g: Git, commit: str, issues: Sequence[int]) -> _Seen:
-    """コミットにあるスプリントの課題の実装計画と、単位のファイルがあるか。"""
-    names = [
-        p for p in g.run("ls-tree", "-z", "--name-only", commit, "--", f"{facts.value('locations', 'issues', 'path')}/").split("\0") if p
-    ]
-    paths = [p for p in names if _is_sprint_plan(p, issues)]
-    blobs = g.blobs(*(f"{commit}:{p}" for p in paths)) if paths else []
-    plans = [PlanDoc(p, plan_issues(p), b.decode("utf-8")) for p, b in zip(paths, blobs) if b is not None]
-    return _Seen(plans, bool(units_files.paths_naming(names, issues)))
-
-
-def _uncommitted(g: Git, issues: Sequence[int]) -> list[str]:
-    """変更・削除がコミットされていないか、追跡されていない、スプリントの課題の実装計画と単位のファイルのパス。"""
-    changed = g.status_paths()
-    return sorted({p for p in changed if _is_sprint_plan(p, issues)} | units_files.paths_naming(changed, issues))
-
-
-def _worktree_plans(root: Path, paths: Sequence[str]) -> list[PlanDoc]:
-    """worktree にある未コミットの実装計画（削除されたものは読まない）。"""
-    found = (p for p in paths if plan_issues(p) and (root / p).is_file())
-    return [PlanDoc(p, plan_issues(p), (root / p).read_text(encoding="utf-8")) for p in found]
-
-
 def _plain_route(work_dir: Path) -> None:
     plan_files.write_json(work_dir / UNITS_FILE, {"route": "plain", "units": []})
     return None
@@ -393,28 +352,6 @@ def _catch_up(g: Git, remote: str, branch: str, head: str, tip: str) -> bool:
     if done.returncode != 0:
         raise UnitsStopped("precondition", f"{branch} を {remote} の HEAD へ進められない: {mask_urls(done.stderr.strip())}")
     return True
-
-
-def _unit_ci(project: Mapping[str, Any], branch: str) -> dict[str, Any]:
-    """単位の PR で待つチェックと、それを読んだ設定のキー（決定 13）。`workflow.unit_required_checks` が無ければ `ci.required_checks`。"""
-    workflow = project["workflow"] if isinstance(project.get("workflow"), Mapping) else {}
-    if UNIT_CHECKS in workflow:
-        return {"base": branch, "required": list(workflow[UNIT_CHECKS]), "key": f"workflow.{UNIT_CHECKS}"}
-    section, key = refactor_values.REQUIRED_CHECKS
-    ci = project[section] if isinstance(project.get(section), Mapping) else {}
-    held = ci[key] if key in ci else []
-    return {"base": branch, "required": list(held) if isinstance(held, list) else [], "key": ".".join(refactor_values.REQUIRED_CHECKS)}
-
-
-def _unit_json(unit: Unit) -> dict[str, Any]:
-    return {
-        **unit._asdict(),
-        "tasks": list(unit.tasks),
-        "criteria": [list(c) for c in unit.criteria],
-        "after": list(unit.after),
-        "task_ids": [list(t) for t in unit.task_ids],
-        "digests": [list(d) for d in unit.digests],
-    }
 
 
 def unit_branch(sprint: str, unit: Unit) -> str:
