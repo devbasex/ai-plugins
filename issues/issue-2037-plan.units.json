@@ -116,13 +116,24 @@
     {
       "name": "単位のプランの touches",
       "tasks": [
-        "T4",
-        "T5"
+        "T4"
       ],
       "after": [
         {
           "unit": "関数の単位の重なり",
           "reason": "units_files.py を両方が変え、単位の触る範囲は新しい判定を前提にする"
+        }
+      ]
+    },
+    {
+      "name": "単位の衝突を解く手順",
+      "tasks": [
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "単位のプランの touches",
+          "reason": "units_invoke.py を両方が変え、単位の指示のファイルを同じ書き方で渡す"
         }
       ]
     }

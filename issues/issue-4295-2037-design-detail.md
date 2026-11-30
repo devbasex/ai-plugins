@@ -262,7 +262,7 @@ plugins/ndf/
 | `ScopeChange(seq, lane, row, files, after)` | 型。触る場所か `after` を変えた事象 1 件。`row` が `None` ならレーンの設定の変更。変えていない項目は `None` | 同上 | — |
 | `PlanView.touches` | （レーン, 行）→ `RowTouches` | 同上 | 空 |
 | `PlanView.scope_log` | `ScopeChange` の並び（事象の順） | 同上 | 空 |
-| `PlanView.retries` | （レーン, 行, `source`）→ 失敗の回数 | 同上 | 空 |
+| `PlanView.retries` | （レーン, 行, `source`）→ 失敗の回数と、数えている `design_pr`（`design` だけ。文脈の番号と違えば 0 として扱う） | 同上 | 空 |
 | `PlanView.fresh_seen` | 最後の `fresh: true` の `touches_compared` の `seen`（ほかの計画を読み直した比較が比べ終えた番号）。計画の完了の判定（I6）に使う | 同上 | 空 |
 | `PlanView.seen` | 最後の `touches_compared` の値。比べ終えた事象の番号（ステートマシンの ID → 番号） | 同上 | 空 |
 | `PlanView.design_overlaps` | 最後の `touches_compared` の値。触る場所どうしで重なっているファイル | 同上 | 空 |
@@ -626,7 +626,7 @@ GitHub の読み出しと DB の書き込みは `plan/touches.py`、判断は `p
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `decide` | 5 回に 1 回 `Touches`。同じ読み直しでレーンの起動か知らせの手があれば、それらを先に返してから `Touches` を返し、`Touches` の結果の後は `Sleep(poll − elapsed)`。`spent` が 45 秒なら 15 秒、`poll` 以上なら 0 秒。`completable` が真の結果の後は `Sleep` を返さずに次の読み直しを返し、その読み直しで完了の手を返す | `touches_every` が 0 なら返さない。同じ読み直しで 2 回目の `Touches` を返さない。`completable` が真でも完了の条件がそろわなければ、その読み直しの後は通常の `Sleep(poll)` に戻る | 止めた計画では返さない |
+| `decide` | 5 回に 1 回 `Touches`。同じ読み直しでレーンの起動か知らせの手があれば、それらを先に返してから `Touches` を返し、`Touches` の結果の後は `Sleep(poll − elapsed)`。`elapsed` が 45 秒なら 15 秒、`poll` 以上なら 0 秒。`completable` が真の結果の後は `Sleep` を返さずに次の読み直しを返し、その読み直しで完了の手を返す | `touches_every` が 0 なら返さない。同じ読み直しで 2 回目の `Touches` を返さない。`completable` が真でも完了の条件がそろわなければ、その読み直しの後は通常の `Sleep(poll)` に戻る | 止めた計画では返さない |
 | `snapshot_of`・`complete_plan` | `final` があり、`fresh_seen` が届いていれば完了。`owed` の計画が上限に届いて完了すると、`plan_completed` の `unverified` にその計画の ID と理由が載る | 入力に `touches_every` が無ければ求めない | 無ければ完了しない |
 | `observe_cycle` | 下の「`observe_cycle` の観点」 | 同左 | 同左 |
 | `record_designs` | 下の「`record_designs` の観点」 | 同左 | 同左 |
