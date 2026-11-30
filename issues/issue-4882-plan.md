@@ -106,7 +106,7 @@
 ### Task 11: このリポジトリのスクリプトを CHANGELOG から切り離す
 
 - **対象ファイル:** `scripts/lib/release_map.py`、`scripts/token-usage-snapshot.py`、`scripts/token-usage.py`、`scripts/measure/claude-p-usage.py`、`scripts/check-doc-line-limit.py`、`scripts/check-doc-staleness.py`、`scripts/validate-runtime-plugins.sh`、テスト `scripts/tests/test_token_usage_snapshot.py`・`test_token_usage.py`・`test_claude_p_usage.py`・`test_doc_line_limit.py`・`test_doc_staleness.py`・`doc_staleness_helpers.py`
-- **変更内容:** 詳細設計書の「このリポジトリのスクリプト」のとおり、`release_commit_prs` を作り、`changelog_prs` を消し、寄せ方の値を `changelog` から `release_commit` にする（決定 6）。`token-usage-snapshot.py` の引数 `--changelog` を消し、「表に出ない版」の注記をタグから作る。`CHANGELOG.md` の行の上限の規則と更新情報の文を消す
+- **変更内容:** 詳細設計書の「このリポジトリのスクリプト」のとおり、`release_commit_prs` を作り、`changelog_prs` を消し、寄せ方の値を `changelog` から `release_commit` にする（決定 6）。`token-usage-snapshot.py` の引数 `--changelog` を消し、「表に出ない版」の注記をタグから作る。`CHANGELOG.md` の行の上限の規則と更新情報の文を消す。ただし `scripts/check-doc-line-limit.py` の除外の一覧（`EXEMPT`）から `CHANGELOG.md` を外す変更は、この Task では行わず Task 13 で行う（ファイルを消すのと同じコミットにしないと、どちらの順でも行の上限の検査が落ちる。2026-11-30 に conductor が決めた）
 - **満たす受け入れ条件:** 20・21
 - **進め方:** 失敗するテスト（リリースのコミットの行を持つ git の履歴の模型）→ 通す最小実装 → 整理。条件 21 は、11.0.49〜11.0.58 の対応づけを変更の前後で比べた結果を単位の PR の本文に載せる
 
@@ -119,8 +119,8 @@
 
 ### Task 13: リポジトリの文書の参照を GitHub Release に改め、CHANGELOG を消す
 
-- **対象ファイル:** `README.md`、`plugins/ndf/README.md`、`plugins/playwright-kit/README.md`、`plugins/mcp/mcp-{aws-docs,bigquery,chrome-devtools,dbhub,devin,markitdown,notion,playwright,redash,serena}/README.md`、`AGENTS.md`、`CLAUDE.md`、`docs/versioning-and-distribution.md`、`docs/plugin-development-guide.md`、`docs/specifications/` の 24 本（設計書の「設計の結果」の一覧）、`.ndf/project.json`、`.ndf/glossary.json`、`.github/workflows/runtime-plugin-validate.yml`、`plugins/ndf/src/ndf/checks/experimental.py`、テスト `plugins/ndf/tests/checks/test_experimental.py`、`CHANGELOG.md`（削除）、`docs/changelog/before-ndf-v10.md`（削除）
-- **変更内容:** README の更新情報の参照先を GitHub Releases の一覧（ https://github.com/devbasex/ai-plugins/releases ）にする。指示書・版とリリースの文書・今の振る舞いを述べる確定仕様の `CHANGELOG.md` の参照を、変更点と GitHub Release に改める。`.ndf/project.json`・`.ndf/glossary.json`・`runtime-plugin-validate.yml` と `experimental.DOC_FILES` から `CHANGELOG.md` を外し、2 つのファイルを消す。設計書の「設計の結果」の「変えないファイル」は触らない
+- **対象ファイル:** `README.md`、`plugins/ndf/README.md`、`plugins/playwright-kit/README.md`、`plugins/mcp/mcp-{aws-docs,bigquery,chrome-devtools,dbhub,devin,markitdown,notion,playwright,redash,serena}/README.md`、`AGENTS.md`、`CLAUDE.md`、`docs/versioning-and-distribution.md`、`docs/plugin-development-guide.md`、`docs/specifications/` の 24 本（設計書の「設計の結果」の一覧）、`.ndf/project.json`、`.ndf/glossary.json`、`.github/workflows/runtime-plugin-validate.yml`、`plugins/ndf/src/ndf/checks/experimental.py`、`scripts/check-doc-line-limit.py`（`EXEMPT` だけ）、テスト `plugins/ndf/tests/checks/test_experimental.py`、`CHANGELOG.md`（削除）、`docs/changelog/before-ndf-v10.md`（削除）
+- **変更内容:** README の更新情報の参照先を GitHub Releases の一覧（ https://github.com/devbasex/ai-plugins/releases ）にする。指示書・版とリリースの文書・今の振る舞いを述べる確定仕様の `CHANGELOG.md` の参照を、変更点と GitHub Release に改める。`.ndf/project.json`・`.ndf/glossary.json`・`runtime-plugin-validate.yml` と `experimental.DOC_FILES`、`scripts/check-doc-line-limit.py` の `EXEMPT` から `CHANGELOG.md` を外し、2 つのファイルを消す（`EXEMPT` の変更と `CHANGELOG.md` の削除は同じコミットにする。Task 11 から移した）。設計書の「設計の結果」の「変えないファイル」は触らない
 - **満たす受け入れ条件:** 16・17・18・19・22
 - **進め方:** テスト駆動を適用しない（文書と設定の変更）。`experimental.DOC_FILES` だけは、`test_experimental.py` を先に直してから変える。条件 16〜19 は `git ls-files` と受け入れ条件 18 のコマンドを打った結果を単位の PR の本文に載せ、条件 22 は全体テスト・`claude plugin validate .`・CI で確かめる
 
