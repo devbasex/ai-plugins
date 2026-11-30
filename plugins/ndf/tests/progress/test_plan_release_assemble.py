@@ -20,6 +20,8 @@ from ndf.progress import lane, plan, store
 from ndf.progress.plan import RELEASE_KIND, RELEASE_READY
 from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import release_assemble as ra
+from ndf.progress.plan import run_decide
+from ndf.progress.plan.run_decide import Done, Launch, Observe, Sleep
 
 SECTION = {
     "release_strategy": "trunk",
@@ -276,3 +278,303 @@ def test_cli_request_close_passes_the_level_and_refuses_other_words(no_git, caps
         "schemas/io/lanes.args.schema.json",
     )
     assert errs == []
+
+
+# --- 手 Assemble（判断。純粋） -------------------------------------------------------------------------
+
+POLICY = run_decide.Policy(poll=30.0, attempts=2)
+
+
+def _snapshot(release, state="running", wakeable=(), overlaps=()):
+    snap = run_decide.snapshot(state, False, list(wakeable), [["a", "r1", "s1"]])
+    snap = run_decide.with_halts(run_decide.with_stalls(snap, []), [])
+    return run_decide.with_release(run_decide.with_progress(snap, [], list(overlaps)), release)
+
+
+def _decide(state, done):
+    nxt = run_decide.decide(POLICY, state, done)
+    return nxt.act, nxt.state
+
+
+@pytest.mark.parametrize("now", ["none", "assembling"])
+def test_4304_assemble_follows_the_order_and_comes_before_the_launch(now):
+    release = {"phase": now, "batch": ["request-1"], "ready": None}
+    act, state = _decide(run_decide.RunState(), Done(Observe(), _snapshot(release, wakeable=[["c", "r1"]], overlaps=["q1"])))
+    assert act == run_decide.Order("q1")
+    act, state = _decide(state, Done(act, {"closed": True}))
+    assert act == run_decide.Assemble(("request-1",))
+    # 1 回の観測に 1 回だけ出し、次は今のとおり起動へ進む
+    act, state = _decide(state, Done(act, {"ok": True, "step": "start"}))
+    assert act == Launch("c", "r1")
+
+
+@pytest.mark.parametrize(
+    "release",
+    [
+        None,
+        {"phase": "none", "batch": [], "ready": None},
+        {"phase": "ready", "batch": ["request-1"], "ready": "request-2"},
+        {"phase": "stuck", "batch": ["request-1"], "ready": None},
+        {"phase": "leftover", "batch": ["request-1"], "ready": "request-2"},
+    ],
+)
+def test_4304_no_assemble_without_targets_or_while_one_is_presented_stuck_or_left_over(release):
+    act, _ = _decide(run_decide.RunState(), Done(Observe(), _snapshot(release)))
+    assert act == Sleep(30.0)
+
+
+@pytest.mark.parametrize("plan_state", ["paused", "cancelled"])
+def test_4304_a_plan_that_is_not_running_does_not_assemble(plan_state):
+    release = {"phase": "none", "batch": ["request-1"], "ready": None}
+    act, _ = _decide(run_decide.RunState(), Done(Observe(), _snapshot(release, state=plan_state)))
+    assert not isinstance(act, run_decide.Assemble)
+
+
+def test_4304_an_assemble_the_plan_could_not_take_leads_to_reading_again():
+    release = {"phase": "assembling", "batch": ["request-1"], "ready": None}
+    act, state = _decide(run_decide.RunState(), Done(Observe(), _snapshot(release)))
+    act, state = _decide(state, Done(act, {"stale": True}))
+    assert isinstance(act, Observe)
+
+
+def test_4304_a_failed_assemble_is_kept_as_an_error_and_tried_on_the_next_read():
+    release = {"phase": "none", "batch": ["request-1"], "ready": None}
+    act, state = _decide(run_decide.RunState(), Done(Observe(), _snapshot(release)))
+    act, state = _decide(state, Done(act, {"ok": False, "detail": "GitHub を読めない"}))
+    assert act == Sleep(30.0)
+    assert state.errors == ("assemble: GitHub を読めない",)
+    act, _ = _decide(state, Done(Observe(), _snapshot(release)))
+    assert act == run_decide.Assemble(("request-1",))
+
+
+def test_4304_a_snapshot_recorded_before_the_release_existed_has_none():
+    snap = run_decide.snapshot("running", False, [], [])
+    snap.pop("release")
+    assert run_decide.Snapshot.of(snap).release is None
+
+
+# --- cleanup・advance_assembly（GitHub・git・プランの呼び出しは Ports で差し替える） ------------------------------
+
+
+class _Hub:
+    """差し替えた外への呼び出し（`ra.Ports`）。PR の状態とブランチの先頭を持ち、呼ばれた順を `calls` に残す。"""
+
+    def __init__(self, pulls=None, branches=None, results=None, refuse_delete=False):
+        self.pulls = dict(pulls or {})
+        self.branches = dict(branches or {})
+        self.results = dict(results or {})
+        self.refuse_delete = refuse_delete
+        self.calls = []
+
+    def ports(self):
+        return ra.Ports(
+            start_plan=lambda launch: self.calls.append(("start", launch["generation"], tuple(launch["batch"]), launch["level"])),
+            plan_result=lambda generation: self.results.get(generation),
+            pull=lambda number: self.pulls.get(number),
+            close_pull=self._close,
+            branch_head=lambda branch: self.branches.get(branch),
+            delete_branch=self._delete,
+        )
+
+    def _close(self, number):
+        self.calls.append(("close", number))
+        self.pulls[number] = {**self.pulls[number], "state": "closed"}
+
+    def _delete(self, branch, commit):
+        self.calls.append(("delete", branch, commit))
+        if self.refuse_delete or self.branches.get(branch) != commit:
+            return False
+        del self.branches[branch]
+        return True
+
+
+RECORD = {"pr": 900, "branch": "release/v1.0.1", "recorded_head": "c1"}
+
+
+def test_4304_cleanup_bump_closes_the_open_bump_pr_then_deletes_the_branch_on_the_recorded_head():
+    hub = _Hub(pulls={900: {"state": "open", "head": "c1"}}, branches={"release/v1.0.1": "c1"})
+    assert ra.cleanup_bump(RECORD, hub.ports())[0] is True
+    assert hub.calls == [("close", 900), ("delete", "release/v1.0.1", "c1")]
+
+
+def test_4304_cleanup_bump_does_not_delete_a_branch_someone_stacked_commits_on():
+    hub = _Hub(pulls={900: {"state": "closed", "head": "c2"}}, branches={"release/v1.0.1": "c2"})
+    done, reason = ra.cleanup_bump(RECORD, hub.ports())
+    assert (done, hub.calls) == (False, [])
+    assert "c2" in reason and "c1" in reason
+
+
+def test_4304_cleanup_bump_stops_when_the_conditional_delete_is_refused():
+    """先頭を比べた後に push されても、期待するコミットを条件にした削除が断る（その断りを片付けの失敗にする）。"""
+    hub = _Hub(pulls={900: {"state": "closed", "head": "c1"}}, branches={"release/v1.0.1": "c1"}, refuse_delete=True)
+    assert ra.cleanup_bump(RECORD, hub.ports())[0] is False
+    assert hub.calls == [("delete", "release/v1.0.1", "c1")]
+
+
+@pytest.mark.parametrize(
+    ("pulls", "branches"),
+    [({900: {"state": "merged", "head": "c1"}}, {"release/v1.0.1": "c1"}), ({900: {"state": "closed", "head": "c1"}}, {})],
+)
+def test_4304_cleanup_bump_of_a_merged_pr_or_a_missing_branch_is_settled_without_deleting(pulls, branches):
+    hub = _Hub(pulls=pulls, branches=branches)
+    assert ra.cleanup_bump(RECORD, hub.ports())[0] is True
+    assert hub.calls == []
+
+
+@pytest.fixture
+def where(progress_url, root, opened):
+    """計画（レーン a）を作り、`advance_assembly` へ渡す保存先の値を返す。"""
+    pid = _plan(opened)
+    return {"url": progress_url, "root": str(root), "plan_id": pid, "plan": "p"}
+
+
+def _open(st, pid, body, actor="workflow"):
+    with store.transaction(st) as conn:
+        return plan.open_request(conn, pid, body, "理由", actor)
+
+
+def _release(st, pid, lane_name="a"):
+    return _open(st, pid, {"kind": RELEASE_KIND, "lane": lane_name, "pr": 10}, "organizer")
+
+
+def _close(st, pid, key, level=None):
+    with store.transaction(st) as conn:
+        plan.close_request(conn, pid, key, "閉じる", level=level)
+
+
+OUTPUTS = {
+    "bump_pr": 900,
+    "branch": "release/v1.0.1",
+    "assembled_head": "c0",
+    "guide_head": "c1",
+    "guide_parent": "c0",
+    "material_file": "/tmp/m.md",
+    "questions_file": "/tmp/q.json",
+    "head": "c1",
+    "material_sha256": "sha",
+}
+
+
+def test_4304_assembly_starts_with_the_record_then_waits_then_opens_release_ready(opened, where):
+    pid = where["plan_id"]
+    first = _release(opened, pid)
+    hub = _Hub()
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "start"
+    later = _release(opened, pid)
+    view = _read(opened, pid)
+    assert view.assemblies == ({"generation": 1, "batch": [first], "level": ""},)
+    assert hub.calls == [("start", 1, (first,), None)]
+    hub.results[1] = {"status": None}
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "wait"
+    hub.results[1] = {"status": "ok", "outputs": OUTPUTS}
+    got = ra.advance_assembly(where, [first], hub.ports())
+    view = _read(opened, pid)
+    ready = view.requests[got["request"]]
+    # 組み立ての間に届いたリクエストは並びに入らず、次の回の対象に残る
+    assert ready.body == {
+        "kind": RELEASE_READY,
+        "generation": 1,
+        "batch": [first],
+        "pr": 900,
+        "branch": "release/v1.0.1",
+        "recorded_head": "c1",
+        "material_file": "/tmp/m.md",
+        "questions_file": "/tmp/q.json",
+        "head": "c1",
+        "material_sha256": "sha",
+    }
+    assert ra.phase(view) == {"phase": "ready", "batch": [first], "ready": got["request"]}
+    assert later in ra.targets(view)
+    assert hub.calls == [("start", 1, (first,), None)]
+
+
+def test_4304_a_plan_stopped_before_presenting_opens_release_stuck_with_the_recorded_head(opened, where):
+    pid = where["plan_id"]
+    first = _release(opened, pid)
+    hub = _Hub()
+    ra.advance_assembly(where, [first], hub.ports())
+    # 手引きの書き足しの push は親が組み立ての時点の HEAD でないので、記録の HEAD を進めない
+    outputs = {"bump_pr": 900, "branch": "release/v1.0.1", "assembled_head": "c0", "guide_head": "x1", "guide_parent": "zz"}
+    hub.results[1] = {"status": "stopped", "step": "guide", "summary": "worker が止まった", "outputs": outputs}
+    got = ra.advance_assembly(where, [first], hub.ports())
+    stuck = _read(opened, pid).requests[got["request"]]
+    assert stuck.body == {
+        "kind": ra.RELEASE_STUCK,
+        "generation": 1,
+        "batch": [first],
+        "step": "guide",
+        "reason": "worker が止まった",
+        "pr": 900,
+        "branch": "release/v1.0.1",
+        "recorded_head": "c0",
+    }
+    assert ra.phase(_read(opened, pid))["phase"] == "stuck"
+
+
+def test_4304_reassembly_cleans_up_first_then_starts_the_next_generation_with_the_kept_level(opened, where):
+    pid = where["plan_id"]
+    first = _release(opened, pid)
+    hub = _Hub(pulls={900: {"state": "open", "head": "c1"}}, branches={"release/v1.0.1": "c1"})
+    ra.advance_assembly(where, [first], hub.ports())
+    hub.results[1] = {"status": "ok", "outputs": OUTPUTS}
+    ready = ra.advance_assembly(where, [first], hub.ports())["request"]
+    _close(opened, pid, ready, level="minor")
+    hub.calls.clear()
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "cleanup"
+    assert hub.calls == [("close", 900), ("delete", "release/v1.0.1", "c1")]
+    # 組み直しは次の世代の実行で、前の実行の結果を返さない
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "start"
+    assert hub.calls[-1] == ("start", 2, (first,), "minor")
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "start"
+    hub.results[2] = {"status": None}
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "wait"
+    assert [c for c in hub.calls if c[0] == "start"] == [("start", 2, (first,), "minor"), ("start", 2, (first,), "minor")]
+    assert _read(opened, pid).assemblies[-1] == {"generation": 2, "batch": [first], "level": "minor"}
+
+
+def test_4304_a_branch_with_stacked_commits_is_not_deleted_and_opens_release_stuck_before_reassembly(opened, where):
+    pid = where["plan_id"]
+    first = _release(opened, pid)
+    hub = _Hub(pulls={900: {"state": "open", "head": "c1"}}, branches={"release/v1.0.1": "c1"})
+    ra.advance_assembly(where, [first], hub.ports())
+    hub.results[1] = {"status": "ok", "outputs": OUTPUTS}
+    ready = ra.advance_assembly(where, [first], hub.ports())["request"]
+    _close(opened, pid, ready)
+    hub.branches["release/v1.0.1"] = "c9"
+    got = ra.advance_assembly(where, [first], hub.ports())
+    stuck = _read(opened, pid).requests[got["request"]]
+    assert stuck.body["kind"] == ra.RELEASE_STUCK and stuck.body["step"] == "cleanup"
+    assert (stuck.body["recorded_head"], stuck.body["current_head"], stuck.body["branch"]) == ("c1", "c9", "release/v1.0.1")
+    assert "release/v1.0.1" in hub.branches
+    # 止まりの間は組み立てへ進まない。ブランチが無くなった後に閉じると、組み立てへ進む
+    assert ra.phase(_read(opened, pid))["phase"] == "stuck"
+    del hub.branches["release/v1.0.1"]
+    _close(opened, pid, got["request"])
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "start"
+
+
+def test_4304_assembly_with_another_batch_or_outside_its_phase_is_stale(opened, where):
+    pid = where["plan_id"]
+    first = _release(opened, pid)
+    hub = _Hub()
+    assert ra.advance_assembly(where, ["request-9"], hub.ports())["stale"] is True
+    ra.advance_assembly(where, [first], hub.ports())
+    hub.results[1] = {"status": "ok", "outputs": OUTPUTS}
+    ra.advance_assembly(where, [first], hub.ports())
+    assert ra.advance_assembly(where, [first], hub.ports())["stale"] is True
+    assert [c for c in hub.calls if c[0] == "start"] == [("start", 1, (first,), None)]
+
+
+def test_4304_an_unreachable_port_is_returned_as_a_failure_without_writing(opened, where):
+    pid = where["plan_id"]
+    first = _release(opened, pid)
+
+    def down(launch):
+        raise ra.PortError("プランを起動できない")
+
+    got = ra.advance_assembly(where, [first], _Hub().ports()._replace(start_plan=down))
+    assert got == {"ok": False, "step": "start", "detail": "プランを起動できない"}
+    # 開始の記録は書いたまま残り、次の呼び出しは同じ世代のプランを起動し直す
+    hub = _Hub()
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "start"
+    assert hub.calls == [("start", 1, (first,), None)]

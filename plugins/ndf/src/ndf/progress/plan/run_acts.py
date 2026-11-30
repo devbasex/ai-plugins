@@ -205,4 +205,16 @@ class Order:
     request: str
 
 
-Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Deliver, Release, Order, Sleep]
+# まとめたリリースの進み（`release_assemble.PHASES`）のうち、組み立てを進める語（組み立ての前で対象がある・組み立て中）
+PHASE_NONE, PHASE_ASSEMBLING = "none", "assembling"
+ASSEMBLE_PHASES = (PHASE_NONE, PHASE_ASSEMBLING)
+
+
+@dataclass(frozen=True)
+class Assemble:
+    """まとめたリリースの組み立てを 1 つ進める手（#4304 の決定 11）。`batch` は観測の時点の組み立ての並び（`release_assemble.phase`）。"""
+
+    batch: tuple[str, ...]
+
+
+Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Deliver, Release, Order, Assemble, Sleep]

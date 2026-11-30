@@ -22,6 +22,9 @@
   作業は比較へ戻す（#4304 の I6）。動いている計画（区切りで止めた計画を含む）で、返送の後・起動の前に 1 件ずつ出す
 - `Order`: 開いている触る場所の重なりの知らせ（`touches_overlap`）に既定の順序を付ける（#4304 の決定 10）。動いている計画で、
   触る場所の手の後・起動の前に 1 件ずつ出す。輪になって開いたまま残った知らせ（`{"left": True}`）には出し直さない（`noticed`）
+- `Assemble`: まとめたリリースの組み立てを 1 つ進める（#4304 の決定 11）。動いている計画で、写しの `release` の進みが組み立ての前
+  （対象がある）か組み立て中のときに、順序の手の後・起動の前に 1 回の観測で 1 回だけ出す。承認待ち・止まり・残ったブランチの
+  知らせの間は出さない（I10）
 - `Sleep`: 次に読み直すまで待つ
 
 回答の後の再起動のキーは回答の事象の番号を含む。同じ回答では 1 回だけ起動し、次の回答が載れば新しいキーで起動する。
@@ -76,7 +79,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, NamedTuple, Optional
 
@@ -89,6 +92,8 @@ from ndf.progress.lane.types import CANCELLED, COMPLETED, PAUSED, RUNNING
 # 手と知らせの種類・起動のキーは `run_acts` にあり、ここからも読める
 from ndf.progress.plan.run_acts import (
     Act as Act,
+    Assemble as Assemble,
+    ASSEMBLE_PHASES as ASSEMBLE_PHASES,
     Assign as Assign,
     ASSIGN_PREFIX as ASSIGN_PREFIX,
     _cancel_key as _cancel_key,
@@ -124,6 +129,20 @@ from ndf.progress.plan.run_acts import (
     Withdraw as Withdraw,
 )
 
+# 写しの形と、写しへ観測を載せる関数は `run_snapshot` にあり、ここからも読める
+from ndf.progress.plan.run_snapshot import (
+    Snapshot as Snapshot,
+    snapshot as snapshot,
+    with_stalls as with_stalls,
+    with_stall_requests as with_stall_requests,
+    with_halts as with_halts,
+    with_progress as with_progress,
+    with_release as with_release,
+    with_merged as with_merged,
+    with_released as with_released,
+    with_idle as with_idle,
+)
+
 
 @dataclass(frozen=True)
 class Done:
@@ -147,53 +166,6 @@ class Policy:
     # 返送を打つ回数（失敗がこの回数に達したら `delivery_failed` で知らせる）と、渡してから受け取った記録を待つ秒（#4304）
     deliver_attempts: int = 3
     deliver_grace: float = float("inf")
-
-
-@dataclass(frozen=True)
-class Snapshot:
-    """`Observe` の結果の写し（判断の内側で読む形）。耐久の記録との境界では `as_dict` の辞書（`snapshot` の形）にする。
-    項目の並びは辞書のキーの並びと同じで、値は JSON にできるリストのまま持つ。"""
-
-    state: str
-    complete: bool
-    wakeable: list[Any]
-    running: list[Any]
-    reported: list[Any]
-    # 回答の後の再起動（3346-5）より前のバージョンが記録した写しには無いので、空で補って読む
-    answered: list[Any] = field(default_factory=list)
-    stalls: list[Any] = field(default_factory=list)
-    unknown: list[Any] = field(default_factory=list)
-    judged: bool = False
-    relaunch: list[Any] = field(default_factory=list)
-    stall_requests: list[Any] = field(default_factory=list)
-    halts: list[Any] = field(default_factory=list)
-    # フェーズの待ちが解けた行（#4050）。待ちを持つ前のバージョンが記録した写しには無いので、空で補って読む
-    released: list[Any] = field(default_factory=list)
-    # 空いた時間にやることの一覧の（課題, 項目の世代）・一覧の世代・作り直しの待ち（`pending`・`ended`・`overdue`・`detail`）・
-    # マシンの空き（#4050 の Task 12）。前のバージョンが記録した写しには無いので、空・0・None・None で補う
-    idle: list[Any] = field(default_factory=list)
-    listed_seq: int = 0
-    relist: Optional[dict[str, Any]] = None
-    free: Optional[int] = None
-    # 一覧から割り当てて、まだ行を始めていないレーン（#4050 の Task 12）。前のバージョンが記録した写しには無いので、空で補う
-    assigned: list[Any] = field(default_factory=list)
-    # 再開の指示のある実行中の作業（#4575）。1 件は {lane, row, sid, seq, awaiting, answered_seq, kind}。前のバージョンの写しには無い
-    works: list[Any] = field(default_factory=list)
-    # 返送の対象のリクエスト（#4304）。1 件は（リクエスト, レーン, レーンの作業, 渡した記録があるか, 受け取った記録があるか,
-    # `delivery_failed` が開いているか）。前のバージョンの写しには無い
-    deliveries: list[Any] = field(default_factory=list)
-    # 触る場所を外す・比較へ戻す作業（#4304 の I6）。1 件は（レーン, 作業, スプリントの ID, 戻すか）。前のバージョンの写しには無い
-    merged: list[Any] = field(default_factory=list)
-    # 開いている触る場所の重なりの知らせのキー（#4304 の決定 10）。前のバージョンの写しには無い
-    overlaps: list[Any] = field(default_factory=list)
-
-    @classmethod
-    def of(cls, doc: dict[str, Any]) -> Snapshot:
-        """耐久の記録の辞書から写しを作る（知らないキーは読まない）。"""
-        return cls(**{f.name: doc[f.name] for f in fields(cls) if f.name in doc})
-
-    def as_dict(self) -> dict[str, Any]:
-        return {f.name: getattr(self, f.name) for f in fields(self)}
 
 
 class LaunchTry(NamedTuple):
@@ -258,83 +230,6 @@ class RunState:
 
     def as_result(self) -> dict[str, Any]:
         return {"outcome": self.outcome, "launched": list(self.started), "failed": list(self.failed), "errors": list(self.errors)}
-
-
-def snapshot(
-    state: str,
-    complete: bool,
-    wakeable: list[tuple[str, str]],
-    running: list[tuple[str, str, str]],
-    reported: Sequence[str] = (),
-    answered: Sequence[tuple[str, str, str, int]] = (),
-) -> dict[str, Any]:
-    """`Observe` の結果の形（耐久の記録へ書くので JSON にできる値だけにする）。`running` は（レーン, 行, スプリントの ID）、
-    `reported` は計画のステートマシンに開いている、起動できなかった知らせのリクエストの起動のキー、`answered` は回答が載った後に next が
-    打たれていない実行中の行の（レーン, 行, スプリントの ID, 回答の事象の番号）。止まったレーンは空で、`with_stalls` が、
-    開いている止まりの知らせのリクエストは `with_stall_requests` が載せる。"""
-    return Snapshot(
-        state=state,
-        complete=complete,
-        wakeable=[list(w) for w in wakeable],
-        running=[list(r) for r in running],
-        reported=list(reported),
-        answered=[list(a) for a in answered],
-    ).as_dict()
-
-
-def with_stalls(
-    snap: dict[str, Any],
-    stalls: Sequence[Sequence[Any]],
-    unknown: Sequence[str] = (),
-    judged: bool = True,
-    relaunch: Sequence[tuple[str, str, str]] = (),
-) -> dict[str, Any]:
-    """コピーへ生死の判定を載せる。`stalls` は止まったレーンの（レーン, 知らせのキー, 理由, 最後に動いた時刻, 行, バックグラウンドの作業の数）、
-    `unknown` は判定が unknown のレーン、`judged` はこの読み直しで判定したか（判定しなければリクエストを閉じない）、
-    `relaunch` は `/goal` を入れ直して再起動できる（アカウントが使える）止まったレーンの（レーン, 行, スプリントの ID）。"""
-    judged_part = {"unknown": list(unknown), "judged": judged, "relaunch": [list(r) for r in relaunch]}
-    return replace(Snapshot.of(snap), stalls=[list(t) for t in stalls], **judged_part).as_dict()
-
-
-def with_stall_requests(snap: dict[str, Any], requests: Sequence[tuple[str, str, str]]) -> dict[str, Any]:
-    """写しへ、開いている止まりの知らせのリクエストの（リクエストのキー, レーン, 知らせのキー）を載せる（#2585）。"""
-    return replace(Snapshot.of(snap), stall_requests=[list(r) for r in requests]).as_dict()
-
-
-def with_halts(snap: dict[str, Any], halts: Sequence[tuple[str, str]]) -> dict[str, Any]:
-    """写しへ、最後の行が終わったのにラッパーが動いているレーンの（レーン, 最後の行）を載せる（#3173）。"""
-    return replace(Snapshot.of(snap), halts=[list(h) for h in halts]).as_dict()
-
-
-def with_progress(snap: dict[str, Any], deliveries: Sequence[Sequence[Any]], overlaps: Sequence[str] = ()) -> dict[str, Any]:
-    """写しへ、返送の対象のリクエスト（`deliver.pending` の並び）と、開いている触る場所の重なりの知らせ（`touches_overlap`）の
-    キーを載せる（#4304）。"""
-    return replace(Snapshot.of(snap), deliveries=[list(d) for d in deliveries], overlaps=list(overlaps)).as_dict()
-
-
-def with_merged(snap: dict[str, Any], merged: Sequence[Sequence[Any]]) -> dict[str, Any]:
-    """写しへ、触る場所を外す・比較へ戻す作業（`run.merged_rows` の並び。#4304 の I6）を載せる。"""
-    return replace(Snapshot.of(snap), merged=[list(m) for m in merged]).as_dict()
-
-
-def with_released(snap: dict[str, Any], released: Sequence[tuple[str, str, str, int]]) -> dict[str, Any]:
-    """写しへ、フェーズの待ちが解けてまだフェーズに入っていない行の（レーン, 行, スプリントの ID, 待ちの事象の番号）を載せる（#4050）。"""
-    return replace(Snapshot.of(snap), released=[list(r) for r in released]).as_dict()
-
-
-def with_idle(
-    snap: dict[str, Any],
-    items: Sequence[tuple[int, int]],
-    listed_seq: int,
-    free: Optional[int],
-    relist: Optional[dict[str, Any]] = None,
-    assigned: Sequence[str] = (),
-) -> dict[str, Any]:
-    """写しへ、空いた時間にやることの一覧の（課題, 項目の世代）・一覧の世代・マシンの空き・作り直しの待ち・一覧から割り当てて
-    まだ行を始めていないレーンを載せる（#4050 の Task 12）。"""
-    snapshot = Snapshot.of(snap)
-    got = replace(snapshot, idle=[list(i) for i in items], listed_seq=listed_seq, free=free, relist=relist, assigned=list(assigned))
-    return got.as_dict()
 
 
 def still_skipped(items: Sequence[Sequence[int]], failed: Sequence[Sequence[int]]) -> set[int]:
@@ -582,8 +477,8 @@ def _after_observe(state: RunState, policy: Policy) -> loop.Next[Act, RunState]:
     notices = _reportable(state, snap)
     if notices:
         return loop.Next.step(notices[0], state)
-    # 返送・触る場所・既定の順序の手（#4304）を、起動の前にこの順で 1 件ずつ出す
-    pending = [*_deliveries(state, snap, policy), *_touch_moves(snap), *_orders(state, snap)]
+    # 返送・触る場所・既定の順序・まとめたリリースの手（#4304）を、起動の前にこの順で 1 件ずつ出す
+    pending = [*_deliveries(state, snap, policy), *_touch_moves(snap), *_orders(state, snap), *_release_act(snap)]
     if pending:
         return loop.Next.step(pending[0], state)
     if found:
@@ -961,6 +856,26 @@ def _after_order(state: RunState, act: Order, value: Optional[dict[str, Any]], p
     return _after_observe(after, policy)
 
 
+def _release_act(snap: Snapshot) -> list[Assemble]:
+    """写しの `release` から出すまとめたリリースの手（#4304 の決定 11）。動いている計画で、組み立ての前（対象がある）か組み立て中なら
+    `Assemble`。承認待ち（`ready`）・止まり（`stuck`）・残ったブランチの知らせ（`leftover`）の間は何もしない（I10）。"""
+    got = snap.release
+    if snap.state != RUNNING or got is None or got["phase"] not in ASSEMBLE_PHASES or not got["batch"]:
+        return []
+    return [Assemble(tuple(got["batch"]))]
+
+
+def _after_assemble(state: RunState, act: Assemble, value: dict[str, Any], policy: Policy) -> loop.Next[Act, RunState]:
+    """組み立ての手の結果を受けて次の手を返す。1 回の観測で 1 回だけ出すよう、写しから進みを外す。進められなかった組み立ては
+    `errors` に残し、次の観測で打ち直す。写しが古ければ読み直す。"""
+    after = replace(state, snapshot=replace(_snap(state), release=None))
+    if value.get("stale"):
+        return loop.Next.step(_observe(after, policy), after)
+    if not value.get("ok"):
+        after = replace(after, errors=(*after.errors, f"assemble: {value.get('detail')}"))
+    return _after_observe(after, policy)
+
+
 def _after_report(state: RunState, act: Report, value: Any, policy: Policy) -> loop.Next[Act, RunState]:
     """知らせの手の結果を受けて次の手を返す。"""
     rest = replace(state, unreported=tuple(u for u in state.unreported if u.key != act.key))
@@ -975,6 +890,7 @@ _AFTER: dict[type, Callable[[RunState, Any, Any, Policy], loop.Next[Act, RunStat
     Deliver: _after_delivered,
     Release: _after_release,
     Order: _after_order,
+    Assemble: _after_assemble,
     Report: _after_report,
     Withdraw: _after_withdraw,
     Assign: _after_assign,
