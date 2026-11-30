@@ -250,11 +250,14 @@ def _commit_and_push(repo_git: git_mod.Git, remote: str, branch: str, message: s
     return repo_git.rev_parse("HEAD")
 
 
-def _open_pr(hub: GitHub, branch: str, base: str, title: str, body: str) -> tuple[int, str]:
-    """PR を作り、本文を書く。変更点のブロックの内側は打つ環境に依らない規則で検査する（SHA-256 を求めた文字列と同じにする）。"""
+def _open_pr(hub: GitHub, publisher: Publisher, branch: str, base: str, title: str, body: str) -> tuple[int, str]:
+    """PR を作り、本文を書く。変更点のブロックの内側は打つ環境に依らない規則で検査する（SHA-256 を求めた文字列と同じにする）。
+
+    publisher は変更点の伏せ字の検査で使ったものを受け取り、公開範囲の照会の結果を使い回す（GitHub への照会を増やさない）。
+    """
     made = hub.rest("POST", f"/repos/{hub.repo}/pulls", {"title": title, "head": branch, "base": base, "body": ""})
     number = int(made["number"])
-    Publisher(hub).edit_body(number, body, steady=notes_decide.inner_spans)
+    publisher.edit_body(number, body, steady=notes_decide.inner_spans)
     return number, str(made["html_url"])
 
 
@@ -509,7 +512,8 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> Bui
     else:
         until, fork = _span(repo_git, target, setting.kind, hub)
         repo_git.run("switch", "--quiet", "--detach", until)
-    read = _with_notes(_facts(root, hub, target, setting, until, fork), Publisher(hub))
+    publisher = Publisher(hub)  # 伏せ字の検査と本文の書き込みで公開範囲の照会の結果を共有する
+    read = _with_notes(_facts(root, hub, target, setting, until, fork), publisher)
     _check_length(read)
     facts = read.facts
     if target.is_production:
@@ -532,5 +536,5 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> Bui
     # 指示書と設定の変化には、組み立てのコミット（手順の writes を含む）で変えたものも足す（承認するコミットの最終差分に合わせる）
     written = changes_decide.instruction_changes(repo_git.changed_files(facts.head, head))
     facts = facts._replace(head=head, instructions=tuple(sorted({*facts.instructions, *written})))
-    number, url = _open_pr(hub, branch, target.pr_base, title, materials_decide.render(facts))
+    number, url = _open_pr(hub, publisher, branch, target.pr_base, title, materials_decide.render(facts))
     return Built(branch, branch_unit.next, number, url, facts)
