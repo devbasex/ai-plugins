@@ -122,7 +122,9 @@ NO_RESERVE = (
     "承認ゲートの変更要求の後なら --gate-rejections に変更要求の回数を渡して打ち直す"
 )
 # 予備延長枠の残らない最後のラウンドで critical と同じに扱う項目が残ったときの注意（#4850 の決定 4）
-CRITICAL_LEFT = "round {n} は最後のラウンドで critical と同じに扱う指摘が残るが、その修正を読む延長ラウンドが残らないので、修正担当を起動せずに止める"
+CRITICAL_LEFT = (
+    "round {n} は最後のラウンドで critical と同じに扱う指摘が残るが、その修正を読む延長ラウンドが残らないので、修正担当を起動せずに止める"
+)
 
 
 class Outcome(NamedTuple):

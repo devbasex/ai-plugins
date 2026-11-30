@@ -168,6 +168,18 @@ def test_rerun_without_reserve_launches_nobody_until_a_gate_rejection_adds_one(w
 
 def test_negative_gate_rejections_is_invalid(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     monkeypatch.setattr(cli, "LAUNCH", Fake(tmp_path / "st", {}))
-    argv = ["run", "--pr", "1", "--state-dir", str(tmp_path / "st"), "--base", "origin/main", "--worktree", str(wt), "--gate-rejections", "-1"]
+    argv = [
+        "run",
+        "--pr",
+        "1",
+        "--state-dir",
+        str(tmp_path / "st"),
+        "--base",
+        "origin/main",
+        "--worktree",
+        str(wt),
+        "--gate-rejections",
+        "-1",
+    ]
     code, got = run_cli(capsys, *argv, "--reviewer", "codex", "--reviewer", "kiro")
     assert (code != 0, got["cause"]["kind"]) == (True, "invalid")

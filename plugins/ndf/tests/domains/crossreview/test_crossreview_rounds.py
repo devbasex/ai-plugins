@@ -27,7 +27,9 @@ def _normal(n: int, verdict: str = CR, max_rounds: int = 4) -> list[dict]:
     return [_r(i, CR if i < n else verdict, last=i == max_rounds, fix=FIX) for i in range(1, n + 1)]
 
 
-def _plan(rounds: list[dict], pending: Optional[dict] = None, rejections: int = 0, recorded: int = 0, reusable: bool = False) -> rd.RoundPlan:
+def _plan(
+    rounds: list[dict], pending: Optional[dict] = None, rejections: int = 0, recorded: int = 0, reusable: bool = False
+) -> rd.RoundPlan:
     return rd.plan(rounds, pending, rd.Counts(4, 2, rejections, recorded), reusable)
 
 
