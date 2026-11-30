@@ -1,3 +1,7 @@
+# 要求仕様: 保存先の表の起点をそろえ、保存先のパスを求める関数を 1 つにする
+
+元の Issue: https://github.com/devbasex/ai-plugins/issues/4243
+
 ## 何が起きたか
 
 2026-11-23 に、NDF が作るファイルの保存先を AI の worker がコードと実物で突き合わせた（上位の課題 https://github.com/devbasex/ai-plugins/issues/3500 の「今の姿」の記録）。そのとき、NDF のコマンドが保存先のパスを、呼び出す場所ごとに別々の方法で求めていることが分かった。
