@@ -28,25 +28,27 @@ import md  # noqa: E402  Markdown の構造は lib/md.py（markdown-it-py）で�
 INLINE_HTML_RE = re.compile(r"<a\s+[^>]*href=[\"']([^\"']+)[\"']", re.IGNORECASE)
 
 
+def _git_output(root: Path, *args: str) -> str | None:
+    """`root` で git を実行した標準出力。終了コードが 0 でなければ None。"""
+    done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    return done.stdout if done.returncode == 0 else None
+
+
 def _git_listing(root: Path) -> list[str] | None:
     """`root` が git の作業ツリーの最上位なら、`plugins/` の下の追跡中と未追跡（無視を除く）のパス。ほかは None。
 
     無視されたファイル（`.venv` の中の依存の文書など）を読まないために git で一覧を取る。
     """
     try:
-        top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-        if top.returncode != 0 or Path(top.stdout.strip()).resolve() != root.resolve():
+        top = _git_output(root, "rev-parse", "--show-toplevel")
+        if top is None or Path(top.strip()).resolve() != root.resolve():
             return None
-        listed = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "plugins"],
-            capture_output=True,
-            text=True,
-        )
+        listed = _git_output(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "plugins")
     except OSError:
         return None
-    if listed.returncode != 0:
+    if listed is None:
         return None
-    return [rel for rel in listed.stdout.split("\0") if rel]
+    return [rel for rel in listed.split("\0") if rel]
 
 
 def plugin_files(root: Path) -> list[Path]:
