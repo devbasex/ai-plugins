@@ -227,13 +227,9 @@ def review_round(
         required = tuple(dict.fromkeys((*required, *full_required)))
     more, unread, answered = seats.launch_reviewers(run, round_no, prompts, required, launch)
     resolved = {**before.resolved, **answered}
-    retry = [s for s in unread if participants.runtime_of(s) != participants.FIXER]
-    if retry:
-        again_found, again, answered = seats.launch_reviewers(run, round_no, dict.fromkeys(retry, prompt), required, launch, RETRY_SUFFIX)
-        more += again_found
-        resolved |= answered
-        merged = {**again, **{s: unread[s] for s in unread if s not in retry}}
-        unread = {s: merged[s] for s in run.seats if s in merged}
+    again_found, unread, answered = _retry_silent(run, round_no, unread, prompt, required, launch)
+    more += again_found
+    resolved |= answered
     # 全差分を読んだ席の指摘と、ラウンドの差分を読んだ席の指摘を分ける（判定役へ渡す差分が違う）
     from_full = [f for f in more if f["by"] in before.full_seats]
     from_round = [f for f in more if f["by"] not in before.full_seats]
@@ -251,6 +247,24 @@ def review_round(
     read = _filled_read(before, full, from_full, from_round)
     full_seats = tuple(s for s in (*before.full_seats, *filled_now) if s in unread)
     return Reviewed(raised, unread, len(unread) == len(run.seats), read, full_seats, resolved)
+
+
+def _retry_silent(
+    run: ReviewingRun,
+    round_no: int,
+    unread: dict[str, seats.Unread],
+    prompt: str,
+    required: tuple[Path, ...],
+    launch: Launcher,
+) -> tuple[list[dict[str, Any]], dict[str, seats.Unread], dict[str, frozenset[str]]]:
+    """結果の無い claude 以外の席だけを 1 度だけ起動し直す（#3941）。起動し直しで増えた指摘・まだ結果の無い席（席の順）・
+    起動し直した席ごとの `resolved` を返す。対象の席が無ければ起動せず、`unread` をそのまま返す。"""
+    retry = [s for s in unread if participants.runtime_of(s) != participants.FIXER]
+    if not retry:
+        return [], unread, {}
+    found, again, answered = seats.launch_reviewers(run, round_no, dict.fromkeys(retry, prompt), required, launch, RETRY_SUFFIX)
+    merged = {**again, **{s: unread[s] for s in unread if s not in retry}}
+    return found, {s: merged[s] for s in run.seats if s in merged}, answered
 
 
 def _filled_read(
