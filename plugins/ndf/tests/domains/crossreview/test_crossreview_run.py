@@ -844,6 +844,7 @@ def test_pr_settings_hidden_by_an_unsent_commit_are_warned(repos: Repos, wt: Pat
 def test_unresolved_policy_location_stops_before_any_launch(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     """PR 3944 の r2-7: ランタイムの設定の保存先（メインディレクトリ）を決められなければ、設定が無いときと分けて、どの担当も
     起動する前に precondition で止める。"""
+
     def broken(cwd):
         raise places.PlaceError("precondition", "common dir を読めない")
 

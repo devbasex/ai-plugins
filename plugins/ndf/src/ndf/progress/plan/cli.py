@@ -589,7 +589,7 @@ def _where(cwd: Path, repo: str | None = None) -> run.Where:
     root, url = command.prepare_checkout_store(cwd)
     if repo is not None:
         return run.Where(root=root, url=url, repo=repo, cwd=cwd)
-    with store.open_store(url, root) as st:
+    with store.open_store(url, root):
         return run.Where(root=root, url=url, repo=command.repo_id(cwd), cwd=cwd)
 
 

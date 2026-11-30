@@ -451,6 +451,13 @@ def test_callers_read_the_remote_name_of_the_main_directory_in_every_layout(tmp_
         assert strict._remote_slug(cwd) == f"o/{name}", cwd
 
 
+@pytest.mark.parametrize("name", ["plain", "with space", "a # b ; c", 'quote"d', "back\\slash"])
+def test_the_hook_reads_core_worktree_as_git_writes_it(tmp_path, name):
+    main = _repo(tmp_path / name, f"--separate-git-dir={tmp_path / 'separate.git'}")
+    git_sandbox.sh(main, "config", "core.worktree", str(main))
+    assert strict.main_dir_of(_linked(main, tmp_path / "linked")) == main
+
+
 def test_callers_do_not_guess_when_the_main_directory_cannot_be_found(tmp_path):
     separate = _repo(tmp_path / "separate", f"--separate-git-dir={tmp_path / 'separate.git'}")
     linked = _linked(separate, tmp_path / "linked")

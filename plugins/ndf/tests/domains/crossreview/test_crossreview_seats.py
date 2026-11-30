@@ -10,7 +10,7 @@ from typing import Callable, NamedTuple, Optional
 
 import pytest
 
-from ndf.adapters import agents, git
+from ndf.adapters import agents
 from ndf.contracts import result
 from ndf.domains.crossreview import cli, drive, seats
 from ndf.domains.crossreview import finish_decide as fin

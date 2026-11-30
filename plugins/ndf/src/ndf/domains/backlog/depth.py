@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ndf.contracts import facts, limits
+from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.backlog import state
 from ndf.domains.backlog.model import OVERHAUL, RAN, REVIEW, TIMED_OUT, is_positive_int

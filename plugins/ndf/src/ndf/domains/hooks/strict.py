@@ -36,8 +36,8 @@ from ndf.domains.hooks import strict_shell, tables
 from ndf.domains.hooks.verdict import Verdict, deny
 from ndf.testing import weight
 
-# git の設定の、二重引用符で囲んだ値
-_QUOTED_VALUE = re.compile(r'^"((?:[^"\\]|\\.)*)"')
+# git の設定の値の 1 文字（エスケープした文字・二重引用符・その他）
+_CONFIG_CHAR = re.compile(r'\\(.)|(")|(.)')
 # マージ先のリポジトリの設定（ブランチ戦略の設定の届け先の行を読む）
 _PROJECT_FILE = production_merge.PROJECT_FILE
 # ブランチ戦略の設定の保存先（`core.branch_strategy` は jsonschema に依るので、ここでは標準ライブラリで読む）
@@ -479,6 +479,21 @@ def _linked_git_dir(dot: Path) -> Optional[Path]:
     return Path(os.path.realpath(dot.parent / line[len("gitdir:") :].strip()))
 
 
+def _config_value(raw: str) -> str:
+    """git の設定の値を読む。エスケープを外し、二重引用符の外の `#`・`;` から後ろはコメントとして除く。"""
+    out: list[str] = []
+    quoted = False
+    for found in _CONFIG_CHAR.finditer(raw.strip()):
+        escaped, quote, char = found.groups()
+        if quote:
+            quoted = not quoted
+            continue
+        if char in ("#", ";") and not quoted:
+            break
+        out.append(escaped or char)
+    return "".join(out).strip()
+
+
 def _core_worktree(common: Path) -> Optional[Path]:
     """共通ディレクトリの `config` の `core.worktree` が指すディレクトリ（相対の値は共通ディレクトリから解く）。無ければ None。"""
     try:
@@ -494,9 +509,7 @@ def _core_worktree(common: Path) -> Optional[Path]:
         key, has_value, value = line.partition("=")
         if section != "[core]" or not has_value or key.strip().lower() != "worktree":
             continue
-        value = value.strip()
-        quoted = _QUOTED_VALUE.match(value)
-        value = re.sub(r"\\(.)", r"\1", quoted.group(1)) if quoted else re.split(r"[#;]", value)[0].strip()
+        value = _config_value(value)
         found = Path(os.path.realpath(common / value)) if value else None
     return found
 
