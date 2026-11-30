@@ -253,6 +253,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `pull_facts` | 本文を読めない | API の誤り・レート制限 | `hub.nodes` の `GitHubError` | 呼び出し元へ返す | 組み立ては `stopped`（`github`） | push の前なので何も残らない。打ち直せる |
 | `included_commits`・`changed_by_pull` | git が失敗する | 浅い取得・壊れた参照 | `git_mod.GitError` | 呼び出し元へ返す | `stopped`（`precondition`） | 打ち直せる |
 | `outside_span` | 版上げの PR・コミット・比較の API が失敗する | API の誤り | `GitHubError` | 呼び出し元へ返す（I2 と同じ） | `stopped`（`github`） | push の前。打ち直せる |
+| `outside_span` | タグのコミットに当たる版上げの PR が 2 つ以上ある | 同じリリースブランチの名前の PR が、同じコミットで本番へ入ったと読める | `record.ManyBumpPulls` | 呼び出し元へ返す | `stopped`（`precondition`）。当たった PR の番号を出す | push の前。打ち直せる |
 | `outside_span` | `refs/pull/<番号>/head` を取得できない | 権限・ネットワーク | `fetch` の終了コード | `GitError` を送出 | `stopped`（`precondition`） | 打ち直せる |
 
 ### 処理の手順
@@ -626,7 +627,8 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `_release_notes` | `tagging.py` | 新設 | `(hub: GitHub, repo_git: git_mod.Git, strategy: Strategy, revision: str, released: Sequence[tuple[store_mod.Unit, str]], sleep: Callable[[float], None]) -> dict[str, str]` | 設計書の「Release の本文」の表で、単位ごとの本文を決め、決めた本文を `Publisher.guarded(本文, steady=whole)` に通す。止まる行と、通した結果が変わる本文では `PublishStopped`。タグを作る `_publish_at` より前に全単位分を終える。当たった単位があっても残りの単位を調べ、全単位の当たりを `Publisher.locate` で集めて 1 度に送出する。行番号は `release_body` の行で数える（`release_body` はマーカーの行を除くほかは行を足さず消さないので、開始のマーカーの次の行が 1 になる） |
 | `looks_like_bump` | `tagging.py` | 新設 | `(repo_git: git_mod.Git, revision: str, formats: names_decide.NameFormats) -> bool` | 設計書の「版上げに見えるコミット」の 3 条件のどれかに当たるかを返す |
 | `bump_pull` | `record.py` | 新設 | `(hub: GitHub, formats: names_decide.NameFormats, revision: str, production: str, released: Sequence[tuple[str, str]], merge: Mapping[str, Any]) -> Optional[Pull]` | 設計書の「版上げの PR の探し方」の 2 つの方法で PR を探す。無ければ None |
-| `_by_branch_name` | `record.py` | 新設 | `(hub: GitHub, formats: names_decide.NameFormats, production: str, released: Sequence[tuple[str, str]]) -> Optional[Pull]` | リリースブランチの名前の閉じた PR のうち、PR のコミットに出した単位とバージョンの `Ndf-Notes` の行があるものを返す |
+| `_by_branch_name` | `record.py` | 新設 | `(hub: GitHub, formats: names_decide.NameFormats, revision: str, production: str, released: Sequence[tuple[str, str]], merge: Mapping[str, Any]) -> Optional[Pull]` | リリースブランチの名前の閉じた PR のうち、コミット `revision` で本番へ入った PR（設計書の「版上げの PR の探し方」の表）で、PR のコミットに出した単位とバージョンの `Ndf-Notes` の行があるものを返す。当たる PR が 2 つ以上なら `ManyBumpPulls` を送出する |
+| `ManyBumpPulls` | `record.py` | 新設 | `class ManyBumpPulls(Exception)`。項目 `numbers: tuple[int, ...]` | 公開するコミットに当たる版上げの PR が 2 つ以上あることを運ぶ |
 | `PublishStopped` | `tagging.py` | 新設 | `class PublishStopped(Exception)`。項目 `kind: str`・`revision: str`・`hits: tuple[tuple[str, int, str], ...]`（単位・行番号・規則の種類） | 止まったコミットと原因の種類と、伏せ字の検査に当たった所を運ぶ。値は持たない |
 | `cmd_publish` | `cli.py` | 変更 | シグネチャは変えない | `PublishStopped` を `stopped` にし、止まったコミットの SHA・作った件数・再実行の打ち方（`gh run rerun <実行の番号> --failed`）を書く。`hits` は `items` に `{"kind": "redacted", "unit", "line", "rule"}` で出す |
 | `cmd_notes_check` | `cli.py` | 新設 | `(args: argparse.Namespace) -> dict` | `ndf release-steps notes-check --file <ファイル>`。ファイルを `Publisher.locate` に通し、当たりが無ければ `ok`、あれば `stopped`（`precondition`）で `items` に行番号と規則の種類を返す。値は出さず、何も書かない |
@@ -636,7 +638,9 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
   - 事後条件: 返す本文は、その単位のブロックの `release_body` か、`<単位> v<バージョン>` の 1 行のどちらか
   - 副作用: `commits/<SHA>/pulls`・`pulls?state=closed&head=…`・PR のコミットの読み取り、読み直しの間の `sleep`、伏せ字のための公開範囲の照会
 - `bump_pull`
+  - 事後条件: 返す PR は、`revision` で本番へ入った PR である。`merge`・`squash` ではマージのコミットが `revision` と一致するマージ済みの PR か `record.landed_squash(hub, production, revision)` が返す PR、`rebase` ではマージ済みの PR。閉じただけの PR（閉じて組み立て直した前の版上げの PR）は返さない
   - 副作用: GitHub の API の読み取り
+  - 呼び手: `_release_notes` と `gather.outside_span`（タグのコミットを `revision` に渡す）。どちらも同じ選び方になる
 
 ### 異常系の処理
 
@@ -644,6 +648,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | --- | --- | --- | --- | --- | --- | --- |
 | `_release_notes` | 一覧・本文・コミットの取得が失敗する（404 を含む） | API の誤り | `GitHubError` | `PublishStopped("github")` を送出 | `stopped`（`github`）。止まったコミットの SHA と再実行の打ち方 | タグは作っていない。workflow の実行を再実行すると作る |
 | `_release_notes` | 版上げに見えるのに上限まで PR が見つからない | 一覧が空のまま | 読み直しの回数 | `PublishStopped("github")` を送出 | 同上 | 同上 |
+| `_release_notes` | 公開するコミットに当たる版上げの PR が 2 つ以上ある | 同じリリースブランチの名前の PR が、同じコミットで本番へ入ったと読める | `record.ManyBumpPulls` | `PublishStopped("precondition")` を送出 | `stopped`（`precondition`）。当たった PR の番号を出す | タグも Release も作っていない。PR を確かめてから再実行する |
 | `_release_notes` | 本文のブロックが無いか値と違う | 承認の後や公開の前に本文が直された | `notes_decide.mismatched` | `PublishStopped("precondition")` を送出 | `stopped`（`precondition`）。本文の編集履歴から戻す案内 | 戻して再実行すると作る |
 | `_release_notes` | 伏せ字の検査で本文が変わる | 秘密などが入っている・参照先が非公開に変わった | `guarded` の戻りが元と違うか `SteadySecret`（公開範囲を照会できない `GitHubError` は `PublishStopped("github")`） | `PublishStopped("precondition")` を送出 | `stopped`（`precondition`）。当たった単位・行番号・規則の種類を出し、値は出さない | タグも Release も作っていない。原因が本文の外（参照先の公開範囲など）なら直して再実行する。本文にあるなら、直すとコミットの値と合わなくなるので CD ではこのバージョンを公開できない。次のバージョンを出すだけでは変更点は届かないので、停止の出力は設計書の「止まったバージョンの変更点の届け方」の手順を案内する |
 | `publish` | 途中のコミットで止まる | 上の各行 | `PublishStopped` | 送出する（前のコミットの結果は捨てない） | `cmd_publish` が作った件数と止まった SHA を示す | 再実行で作り終えた分は `exists` |
@@ -666,7 +671,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `bump_pull` | `tagging._released_by_branch`・`_landed_here`・`record.landed_squash` | 読んだ | `merge`・`squash` の選び方は `_landed_here` と `landed_squash` を使う。`rebase` と名前で引く方法は新設 |
-| `_by_branch_name` | `record.release_commits`・`names_decide.NameFormats.branch_of` | 読んだ | 使う |
+| `_by_branch_name` | `record.release_commits`・`names_decide.NameFormats.branch_of`・`record.landed_squash` | 読んだ | 使う。`strict` の squash で入れた PR は `landed_squash` で見分ける |
 | `_release_notes` | `notes_decide.mismatched`・`release_body`・`recorded` | — | 使う |
 | `looks_like_bump` | `included_decide._MERGE`・`_LAND`・`RELEASE_TITLE` | 読んだ | 件名の式を使う。`Release: ` の前置きは `RELEASE_TITLE` から作る |
 | `PublishStopped` | `TagMoved` | 読んだ | 同じく `tagging.py` の例外として置く |
@@ -679,7 +684,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | --- | --- | --- | --- |
 | `_release_notes` | 単位 2 つの各 Release が自分のブロックで、見出しが `## ` | 行の無い PR と、版上げに見えない直接のコミットは 1 行で、後者は読み直さない。`github_release` が偽なら PR を読まない | 404 を含む誤りで作らない。値が違うと作らない |
 | `looks_like_bump` | 行・squash の件名・rebase の件名・リリースブランチからのマージの件名 | — | — |
-| `bump_pull` | `commits/<SHA>/pulls` が空でも名前で引ける。squash で本文に行が無くても PR のコミットの行で選ぶ | rebase で版数を変えたコミットの後にコミットがある | — |
+| `bump_pull` | `commits/<SHA>/pulls` が空でも名前で引ける。squash で本文に行が無くても PR のコミットの行で選ぶ。`strict` の squash で閉じた PR を名前で引ける | rebase で版数を変えたコミットの後にコミットがある。閉じて組み立て直した前の版上げの PR が同じ名前で残っていても選ばない | 当たる PR が 2 つ以上なら `ManyBumpPulls` |
 | `publish` | 読み直しの途中で PR が見つかれば本文のそろった Release を作る。止まった後に同じ `--revision`・`--since` で打ち直すと残りを作る。時計を差し替えて実時間を待たない | 既にある Release は作成も更新もしない | 上限まで空なら止まる |
 | `publish`（伏せ字の検査） | — | — | 秘密の形の値を含む本文では、タグも Release も作らない。停止の出力に単位と行番号があり、値が無い |
 | `cmd_notes_check` | 当たりの無いファイルは `ok` | — | 当たりがあれば `stopped` で、出力に値が無い |
