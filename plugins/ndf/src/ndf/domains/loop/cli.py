@@ -189,8 +189,11 @@ def _named(sub: Any, cmd: str, help_text: str, write: Optional[Write] = None, se
 
 
 def _add_writes(sub: Any) -> None:
-    t = _named(sub, "start", "オーナーのキーを取る", lambda s, c, a: ctl.start(s, c, limits.seconds(LEASE_POLICY), a.row), True)
+    t = _named(sub, "start", "オーナーのキーを取る", lambda s, c, a: ctl.start(s, c, limits.seconds(LEASE_POLICY), a.row, a.takeover), True)
     t.add_argument("--row", default=None, help="結び付けるレーンの行のステートマシンの ID（`ndf progress new --loop` の結果）")
+    t.add_argument(
+        "--takeover", action="store_true", help="同じ作業のループなら、ほかのセッションの期限内のキーも引き継ぐ（--row が要る。#4575）"
+    )
     s = _named(sub, "select", "候補から課題を選んで周を始める", _select, True)
     s.add_argument("--candidates", type=Path, required=True, help="候補の行の JSON の配列のファイル")
     s.add_argument("--first", type=int, nargs="*", default=[], help="先頭に選ぶ課題（直して出し直すと回答した課題）")

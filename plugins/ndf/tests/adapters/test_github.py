@@ -15,7 +15,7 @@ import pytest
 from githubkit.exception import RateLimitExceeded, RequestFailed
 from githubkit.response import Response
 
-from ndf.adapters import git, github, github_merge
+from ndf.adapters import git, github, github_merge, github_pulls
 
 from ._github_helpers import RouteServer, graphql_pull_node, hub, pull_json
 
@@ -99,22 +99,26 @@ def test_merge_proceeds_when_premerge_risk_is_checked() -> None:
 
 
 @pytest.mark.parametrize(
-    ("status", "after", "kind"),
+    ("status", "after", "kind", "behind"),
     [
-        (405, _pull(mergeable_state="dirty"), "base_conflict"),
-        (405, _pull(mergeable_state="blocked"), "not_ci"),
-        (405, _pull(mergeable_state="clean"), "unknown"),
-        (409, _pull(head=OTHER), "refused"),
+        (405, _pull(mergeable_state="dirty"), "base_conflict", False),
+        (405, _pull(mergeable_state="blocked"), "not_ci", False),
+        (405, _pull(mergeable_state="behind"), "not_ci", True),
+        (405, _pull(mergeable_state="clean"), "unknown", False),
+        (409, _pull(head=OTHER), "refused", False),
+        # 送った後に HEAD かマージ先が変わった PR の `behind` は、断りの理由と読まない
+        (409, _pull(head=OTHER, mergeable_state="behind"), "refused", False),
+        (405, {**_pull(mergeable_state="behind"), "base": {"ref": "main"}}, "not_ci", False),
     ],
 )
-def test_merge_refusal_is_classified_from_merge_state(status: int, after: dict, kind: str) -> None:
+def test_merge_refusal_is_classified_from_merge_state(status: int, after: dict, kind: str, behind: bool) -> None:
     # SF4: 拒否の理由は読み直した mergeStateStatus で決め、標準エラーの文を読まない
     server = Server({
         ("GET", f"/repos/{REPO}/pulls/7"): [httpx.Response(200, json=_pull()), httpx.Response(200, json=after)],
         ("PUT", f"/repos/{REPO}/pulls/7/merge"): [httpx.Response(status, json={"message": "no"})],
     })  # fmt: skip
     out = _hub(server).merge(7)
-    assert (out.merged, out.kind) == (False, kind)
+    assert (out.merged, out.kind, out.behind) == (False, kind, behind)
 
 
 @pytest.mark.parametrize(("in_queue", "enqueued", "jump"), [(False, 1, False), (False, 1, True), (True, 0, True)])
@@ -605,15 +609,17 @@ def test_default_client_falls_back_without_waiting_for_the_rate_limit_reset() ->
     assert got[7] is not None and got[7].head_sha == HEAD
 
 
-def test_pulls_do_not_fall_back_past_the_rest_fallback_limit() -> None:
+@pytest.mark.parametrize(("numbers", "fallback"), [(range(1, 50), True), ([7], False)], ids=["past-the-limit", "issue-3702-not-allowed"])
+def test_pulls_do_not_fall_back_past_the_rest_fallback_limit(numbers, fallback: bool) -> None:
+    """上限を超える件数と、`rest_fallback=False`（#3702）は、GraphQL の利用枠の失敗を REST へ読み替えずにそのまま上げる。"""
     seen: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request.url.path)
-        return _limited(request)
+        return _limited(request) if request.url.path == "/graphql" else httpx.Response(200, json=_pull())
 
     with pytest.raises(github.GitHubError) as err:
-        _hub(handler).pulls(range(1, 50))
+        _hub(handler).pulls(numbers, rest_fallback=fallback)
     assert err.value.quota == github.GRAPHQL and seen == ["/graphql"]
 
 
@@ -634,7 +640,7 @@ def test_visibilities_read_every_repo_in_one_query_and_unknown_is_not_public() -
 
     hub, queries = _hub_graphql(answer)
     got = hub.visibilities(["a/pub", "b/priv", "c/gone"])
-    assert got == {"a/pub": "PUBLIC", "b/priv": "PRIVATE", "c/gone": github.UNKNOWN}
+    assert got == {"a/pub": "PUBLIC", "b/priv": "PRIVATE", "c/gone": github_pulls.UNKNOWN}
     assert len(queries) == 1
 
 

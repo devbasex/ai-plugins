@@ -288,7 +288,7 @@ def _judgment_of(t: approval_decide.Trail) -> approval_decide.Judgment:
     return approval_decide.Judgment(t.answer, f"{t.author} が {t.sha[:12]} を{verb}", t)
 
 
-def _skips(shown: approval_decide.Presentation, chain: release_approval.Chain, sha: str, now: _Now, viewer: Viewer) -> bool:
+def _skipped_rows(shown: approval_decide.Presentation, chain: release_approval.Chain, sha: str, now: _Now, viewer: Viewer) -> bool:
     """提示を省くか: 最新の提示の資料と 4 行が今と同じで、その提示への回答がある。主体が `ndf ci merge` なら、提示と回答を
     token と同じアカウントが書いている（`ndf ci merge` は別のアカウントの提示への回答から作った写しを数えない）。"""
     answered = chain.latest
@@ -382,7 +382,7 @@ def present(hub: GitHub, number: int, material: str, strategy: Strategy, reask: 
         args = (now.merger, pull.base_ref, missing, latest.comment_id, legacy.comment_id, now.fixed)
         return Presented(pull.head_sha, False, _judgment_of(legacy), *args, _terms(now, legacy, latest.comment_id))
     chain = _chain(hub, got.comments, latest)
-    if latest is not None and chain.latest is not None and _skips(latest, chain, sha, now, viewer):
+    if latest is not None and chain.latest is not None and _skipped_rows(latest, chain, sha, now, viewer):
         answered = chain.latest
         missing = not reask and now.merger == Merger.NDF_CI_MERGE and _copy_missing(answered, got.comments, viewer, now.fixed.production)
         args = (now.merger, pull.base_ref, missing, latest.comment_id, answered.comment_id, now.fixed)
@@ -577,7 +577,7 @@ def _current_presentation(number: int, got: Read, shown: Shown) -> approval_deci
     return latest
 
 
-def _refuse_changed(number: int, fixed: release_approval.Fixed, now: _Now) -> None:
+def _refuse_moved(number: int, fixed: release_approval.Fixed, now: _Now) -> None:
     """提示が固定した 4 行が今と違えば、どちらの証跡も書かずに `TrailError`（回答の時点の値で証跡を書かない。I2）。"""
     wrong = release_approval.fixed_mismatch(fixed, now.fixed)
     if wrong:
@@ -607,7 +607,7 @@ def answer(hub: GitHub, number: int, value: str, by: str, presented: Shown, stra
         raise TrailError(f"#{number} の HEAD が提示した {presented.head[:12]} から {pull.head_sha[:12]} へ動いた（提示し直す）")
     shown = _current_presentation(number, got, presented)
     now = _fixed_now(hub, pull, strategy)
-    _refuse_changed(number, shown.fixed, now)
+    _refuse_moved(number, shown.fixed, now)
     copying = now.merger == Merger.NDF_CI_MERGE
     # 写しを書く前提（利用者・提示の書き手）は、SSOT を書く前に確かめる（読めずに止まっても SSOT だけが残らない）
     viewer = _viewer(hub, number) if copying else hub.viewer()
@@ -775,7 +775,7 @@ def _origin_fixed(hub: GitHub, got: Read, trail: approval_decide.Trail, strategy
             f"#{number} の元の回答（コメント {trail.comment_id}）が回答した提示を、固定した値を持ち token と同じアカウントが書いた"
             "提示として読めない。present を打ち直す"
         )
-    _refuse_changed(number, shown.fixed, now)
+    _refuse_moved(number, shown.fixed, now)
     return now
 
 

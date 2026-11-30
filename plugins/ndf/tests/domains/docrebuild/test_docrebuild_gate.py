@@ -853,9 +853,9 @@ def test_no_doc_fix_keeps_docs_out_of_the_fixable_files(tmp_path: Path) -> None:
 
 def _check(w: World, material: Optional[Path] = None, gate_name: str = "design") -> list[str]:
     before = w.hub.fetches
-    missing, questions = reading.check(gate_name, 7, material, w.cwd, lambda repo: w.hub)  # type: ignore[arg-type,return-value]
-    assert w.hub.fetches == before + 1 and rd.question_key(questions) == checks_rows()[-1]["question_key"]
-    return missing
+    got = reading.check(gate_name, 7, material, w.cwd, lambda repo: w.hub)  # type: ignore[arg-type]
+    assert w.hub.fetches == before + 1 and rd.question_key(got.questions) == checks_rows()[-1]["question_key"]
+    return got.missing
 
 
 def _patched(w: World, monkeypatch: pytest.MonkeyPatch) -> World:
@@ -902,8 +902,7 @@ def test_check_on_the_material_route_and_a_renamed_title(tmp_path: Path, monkeyp
     trimmed.write_text(final.read_text(encoding="utf-8").split("\n\n" + reading.BEGIN)[0], encoding="utf-8")
     assert _check(w, trimmed, "release") == ["material_changed"]
     w.hub.title = "別の題"
-    missing, _ = reading.check("release", 7, final, w.cwd, lambda repo: w.hub)  # type: ignore[arg-type]
-    assert missing == [rd.NO_RECORD]
+    assert reading.check("release", 7, final, w.cwd, lambda repo: w.hub).missing == [rd.NO_RECORD]  # type: ignore[arg-type]
 
 
 def test_a_redacted_remained_quote_is_carried_without_keeping_the_original():

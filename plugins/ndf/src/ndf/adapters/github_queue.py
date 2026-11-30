@@ -12,13 +12,14 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
 from typing import Any, Optional, Protocol
 from urllib.parse import quote, urlsplit
 
 from ndf.adapters import github_merge
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.github_merge import Dequeued, MergeExpect, MergeOutcome
-from ndf.adapters.github_pulls import Pull, text_of
+from ndf.adapters.github_pulls import Pull, target_of, text_of
 
 
 class GitHub(Protocol):
@@ -73,8 +74,9 @@ def in_queue(hub: GitHub, number: int) -> bool:
     return github_merge.dequeue_decision(_queue_node(hub, number), None) is None
 
 
-def dequeue(hub: GitHub, number: int, entry_at: Optional[str] = None) -> Dequeued:
+def dequeue(hub: GitHub, number: int, entry_at: Optional[str] = None, keep: Optional[Callable[[str, str], bool]] = None) -> Dequeued:
     """PR `number` をキューから外す。`entry_at` を渡したら、照会で読んだ今の項目の追加時刻が同じときだけ外す（`entry_changed`）。
+    `keep` を渡したら、同じ照会で読んだ今のマージ先と HEAD を渡し、真なら外さない（`superseded`）。
 
     照会と外す変更の間にほかの要求を挟まない。照会の失敗・値の欠けは `failed`（キューに無いと扱わない）。"""
     try:
@@ -84,6 +86,8 @@ def dequeue(hub: GitHub, number: int, entry_at: Optional[str] = None) -> Dequeue
     early = github_merge.dequeue_decision(node, entry_at)
     if early is not None:
         return early
+    if keep is not None and keep(*target_of(node)):
+        return Dequeued(github_merge.SUPERSEDED)
     try:
         return Dequeued(github_merge.REMOVED, None, leave(hub, node["id"]))
     except GitHubError as exc:  # 外す変更の失敗は、照会を 1 回だけ打ち直して見分ける

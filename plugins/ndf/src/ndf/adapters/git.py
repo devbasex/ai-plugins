@@ -29,6 +29,19 @@ _SCP_URL = re.compile(r"^(?:[^@/:]+@)?(?P<host>[^/:]+):(?P<path>.+)$")
 # GitHub のリモートの URL のスキームと、そのスキームで GitHub を指すホスト（`ssh.github.com` は SSH を 443 番で使う接続先）
 _SSH_HOSTS = frozenset({"github.com", "ssh.github.com"})
 _GITHUB_HOSTS = {"https": frozenset({"github.com"}), "http": frozenset({"github.com"}), "git": frozenset({"github.com"}), "ssh": _SSH_HOSTS}
+# git の引数に渡してよい GitHub の URL の 3 つの形（全体一致で使う）。方式は小文字だけを受け（git は `HTTPS://` を `remote-HTTPS` という
+# 別の helper で読もうとして失敗する）、ホスト名だけ大文字小文字を区別しない。`re.ASCII` は `ı` などの別の文字が大文字小文字の同一視で一致するのを防ぐ。クエリ・`#`・空白・`%`・余分なパスの要素はどの形にも合わない
+_TARGET_REPO_PATH = r"(?P<owner>[A-Za-z0-9_.-]+)/(?P<name>[A-Za-z0-9_.-]+)/?"
+_TARGET_URLS = tuple(
+    re.compile(head + _TARGET_REPO_PATH, re.ASCII)
+    for head in (
+        r"https://(?:(?P<secret>[^\s/?#@%\\]*)@)?(?i:github\.com)(?::443)?/",
+        r"ssh://git(?P<secret>:[^\s/?#@%\\]*)?@(?i:github\.com)(?::22)?/",
+        r"git@(?i:github\.com):",
+    )
+)
+# git が URL の先頭を置き換える設定のキー（git はキーのセクション名と変数名を小文字で出す）
+_REWRITE_KEYS = r"^url\..*\.(insteadof|pushinsteadof)$"
 # GitHub のリポジトリのパス。所有者と名前に使える文字だけを受け、クエリ・フラグメント・余分な階層を含むパスは受けない
 _REPO_PATH = re.compile(r"^/?(?P<owner>[A-Za-z0-9-]+)/(?P<name>[A-Za-z0-9._-]+?)(?:\.git)?/?$")
 # `git cat-file --batch` がオブジェクトごとに置く見出しの行（無い名前の行は `<名前> missing`）
@@ -63,7 +76,7 @@ FIXED_DIFF = ("--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/",
 
 
 def tracking_refspec(remote: str, name: str) -> str:
-    """ブランチ `name` を追跡参照 `refs/remotes/<remote>/<name>` へ取る refspec（`remote.<remote>.fetch` の設定によらない）。"""
+    """ブランチ `name`（末尾の `*` も可）を追跡参照 `refs/remotes/<remote>/<name>` へ取る refspec（`remote.<remote>.fetch` の設定によらない）。"""
     return f"+refs/heads/{name}:refs/remotes/{remote}/{name}"
 
 
@@ -162,6 +175,28 @@ def run_git(args: list[str], cwd: Optional[Path], env: Optional[Mapping[str, str
     return Completed(proc.returncode, proc.stdout, proc.stderr)
 
 
+def picked_marker(commit: str) -> str:
+    """`git cherry-pick -x` がコミットメッセージに残す、移した元のコミットの行（衝突を解いて `--continue` しても残る）。"""
+    return f"(cherry picked from commit {commit})"
+
+
+def worktree_identity(path: Path) -> Optional[str]:
+    """worktree `path` の `.git` ファイルの inode と更新時刻（ナノ秒）。読めなければ None。
+
+    `git worktree add` が作るファイルなので、外して同じパスとブランチで作り直した worktree は違う値になる。
+    """
+    try:
+        found = os.stat(Path(path) / ".git")
+    except OSError:  # noqa: NDF401 ファイル: 読めない worktree は同じものと確かめられないので None
+        return None
+    return f"{found.st_ino}:{found.st_mtime_ns}"
+
+
+def same_worktree(path: Path, made: Optional[str]) -> bool:
+    """worktree `path` が、識別の値 `made`（`worktree_identity`）を記録したときのものか。値が無いか読めなければ偽。"""
+    return made is not None and worktree_identity(path) == made
+
+
 def mask_urls(text: str) -> str:
     """git の誤りの文から、URL の認証情報とクエリを伏せる（結果 JSON・ログに出すため）。"""
     return _URL_QUERY.sub(r"\1***", _URL_USERINFO.sub("***@", text))
@@ -182,6 +217,11 @@ def sha_matches(expected: str, actual: str) -> bool:
     if not FULL_SHA.match(got):
         raise GitError(f"比べる相手が完全な SHA でない: {actual!r}")
     return got.startswith(want)
+
+
+def decode_output(raw: bytes) -> str:
+    """git の出力のバイト列を文字列にする。UTF-8 でないバイト（パスの名前など）は、引数に渡すと元のバイトへ戻る形で持つ。"""
+    return raw.decode("utf-8", "surrogateescape")
 
 
 def parse_shortstat(text: str) -> int:
@@ -228,6 +268,27 @@ def repo_of_url(url: str) -> Optional[str]:
         return None
     found = _REPO_PATH.match(path)
     return f"{found.group('owner')}/{found.group('name')}" if found else None
+
+
+class GitHubTarget(NamedTuple):
+    """引数に渡す GitHub の URL の中身。URL そのものは認証情報を含み得るので持たない。"""
+
+    repo: str
+    secret: bool
+
+
+def github_target(url: str) -> Optional[GitHubTarget]:
+    """URL の全体が 3 つの形（https・ssh・scp）に合えばリポジトリと認証情報の有無。合わなければ None。
+
+    送り先を確かめる側が使う。`repo_of_url` と違い、前後の空白も、GitHub の別の接続先（`ssh.github.com`）も受けない。
+    """
+    m = next((m for m in (pattern.fullmatch(url) for pattern in _TARGET_URLS) if m), None)
+    if m is None:
+        return None
+    owner, name = m["owner"], m["name"].removesuffix(".git")
+    if owner in (".", "..") or name in ("", ".", ".."):
+        return None
+    return GitHubTarget(f"{owner}/{name}", m.groupdict().get("secret") is not None)
 
 
 class WorktreeEntry(NamedTuple):
@@ -314,6 +375,10 @@ class Git:
         """
         return Path(self.run("rev-parse", "--show-toplevel").strip())
 
+    def head_name(self) -> str:
+        """今チェックアウトしているブランチの名前（`git rev-parse --abbrev-ref HEAD`）。detached HEAD なら `HEAD`。失敗は `GitError`。"""
+        return self.run("rev-parse", "--abbrev-ref", "HEAD").strip()
+
     def rev_parse(self, ref: str) -> str:
         """参照（短い SHA・ブランチ・タグ）をコミットの完全な SHA へ解決する（#2041）。"""
         sha = self.run("rev-parse", "--verify", "--quiet", END_OF_OPTIONS, f"{ref}^{{commit}}").strip()
@@ -384,6 +449,19 @@ class Git:
         """`ancestor` が `descendant` の祖先か。git の失敗（終了コード 1 以外）は `GitError`。"""
         return self._probe("祖先", "merge-base", "--is-ancestor", "--", ancestor, descendant)
 
+    def contained(self, shas: Iterable[str], of: str) -> frozenset[str]:
+        """完全な SHA `shas` のうち、手元にあり `of` の履歴に含まれるコミット。件数によらず git の起動は 2 回までである。"""
+        wanted = sorted({s for s in shas if FULL_SHA.match(s)})
+        if not wanted:
+            return frozenset()
+        stdin = "".join(f"{s}\n" for s in wanted).encode("ascii")
+        kinds = self.run_bytes("cat-file", "--batch-check=%(objecttype)", stdin=stdin).split(b"\n")
+        held = [s for s, kind in zip(wanted, kinds) if kind == b"commit"]
+        if not held:
+            return frozenset()
+        # `of` から届かないコミットの一覧に無いものが、`of` の履歴にある
+        return frozenset(held) - frozenset(self.run("rev-list", END_OF_OPTIONS, *held, f"^{of}").split())
+
     def has_ref(self, ref: str) -> bool:
         """完全な参照の名前（`refs/heads/<名前>` など）があるか。git の失敗（終了コード 1 以外）は `GitError`。"""
         return self._probe("参照", "show-ref", "--verify", "--quiet", "--", ref)
@@ -408,6 +486,12 @@ class Git:
             return Completed(128, "", str(e))
         return self.attempt("checkout", "-q", "--detach", sha)
 
+    def checkout_paths(self, commit: str, paths: Sequence[str]) -> None:
+        """`paths` の中身を `commit` のものにする（索引と作業場所）。`commit` は `-` で始まらない完全な SHA に限る。"""
+        if not FULL_SHA.match(commit):
+            raise GitError(f"完全な SHA でない: {commit!r}")
+        self.run("checkout", "-q", commit, "--", *paths)
+
     def merge_ff(self, ref: str, *options: str) -> Completed:
         """`ref` を fast-forward だけでマージする。結果はそのまま返す。`ref` を option として読ませない（3364-7）。
 
@@ -421,7 +505,7 @@ class Git:
         `-z` で NUL 区切りに読む。改行区切りでは、既定の `core.quotePath` が日本語・タブ・引用符を含むパスを
         引用・エスケープした文字列のまま返し、呼び手が実際のファイルを開けない。
         """
-        return [p for p in self.run("diff", "--name-only", "-z", *options, END_OF_OPTIONS, f"{base}...{head}").split("\0") if p]
+        return _nul_paths(self.run("diff", "--name-only", "-z", *options, END_OF_OPTIONS, f"{base}...{head}"))
 
     def changed_lines(self, base: str, head: str, exclude: Iterable[str] = ()) -> int:
         """`base..head` の first-parent の各コミットの変更行数の和。`exclude` のコミットの分は数えない（#3087）。
@@ -460,6 +544,16 @@ class Git:
         remote = remote if remote is not None else self.remote()
         return self.run("remote", "get-url", "--", remote).strip()
 
+    def fetch_urls(self) -> dict[str, str]:
+        """リモートの名前 → 取得の URL（`remote_url` と同じ値）を、git の 1 回の起動で読む。認証情報を含み得る。"""
+        found: dict[str, str] = {}
+        for line in self.run("remote", "-v").splitlines():
+            name, _, rest = line.partition("\t")
+            url, marked, _ = rest.rpartition(" (fetch)")  # 部分クローンは後ろにフィルターの表示が続く
+            if marked:
+                found[name] = url
+        return found
+
     def remote_repo(self, remote: Optional[str] = None) -> str:
         """リモートの `<所有者>/<リポジトリ>`。`remote` を省けばこの作業場所のリモート名。GitHub の URL でなければ `GitError`。
 
@@ -476,6 +570,30 @@ class Git:
         なければ None）。"""
         return [repo_of_url(url) for url in self.run("remote", "get-url", "--push", "--all", "--", remote).splitlines()]
 
+    def push_urls(self, remote: str) -> list[str]:
+        """`git push <remote>` の送り先の URL（`pushurl`・`insteadOf`・`pushInsteadOf` を 1 回当てた値）。認証情報を含み得る。
+
+        バイト列で読み、git が URL ごとに足す LF だけで区切る。テキストで読んで `splitlines` すると、URL の末尾の CR が落ちて
+        設定の値と違う URL になる。UTF-8 でないバイトは、引数に渡すと元のバイトへ戻る形で持つ。
+        """
+        out = self.run_bytes("remote", "get-url", "--push", "--all", "--", remote)
+        return [decode_output(line) for line in out.split(b"\n")[:-1]]
+
+    def rewrites_again(self, url: str) -> bool:
+        """`url` を `git fetch`・`git push` の引数に渡すと、git が別の値に読み替えうるか。
+
+        `insteadOf`・`pushInsteadOf` の置き換え元が URL の先頭に一致するか、URL と同じ名前のリモートがあれば真。
+        """
+        args = ("config", "--null", "--get-regexp", _REWRITE_KEYS)
+        done = self.attempt(*args)
+        if done.returncode not in (0, 1):  # 1 は一致する設定が無い
+            raise _failed(args, done.returncode, done.stderr)
+        for entry in done.stdout.split("\0"):
+            _, has_value, prefix = entry.partition("\n")
+            if has_value and url.startswith(prefix):
+                return True
+        return url in self.run("remote").splitlines()
+
     def remote_default_branch(self, remote: Optional[str] = None) -> Optional[str]:
         """リモートの既定ブランチ（取得済みの `refs/remotes/<remote>/HEAD` の指す先から `<remote>/` を外した名前）。
 
@@ -488,6 +606,16 @@ class Git:
         if not name.startswith(prefix) or name == prefix:
             return None
         return name[len(prefix) :]
+
+    def unmerged_entries(self) -> dict[tuple[str, str], tuple[str, str]]:
+        """インデックスの衝突の項目。（パス, ステージの番号。2 はマージされる側、3 はマージする側）→（モード, オブジェクト）。"""
+        found: dict[tuple[str, str], tuple[str, str]] = {}
+        for line in _nul_paths(self.run("ls-files", "-u", "-z")):
+            meta, _, name = line.partition("\t")
+            if name:
+                mode, oid, stage = meta.split()
+                found[name, stage] = (mode, oid)
+        return found
 
     def status_paths(self) -> list[str]:
         """未コミットの変更のパス（追跡していないファイルは中まで含める）。改名と複製は変更前のパスも含める。"""
@@ -514,3 +642,42 @@ class Git:
         done = self.fetch_branch(remote, name)
         if done.returncode != 0:
             raise GitError(f"{remote} の {name} をマージできない: {mask_urls(done.stderr.strip())}")
+
+
+def _nul_paths(text: str) -> list[str]:
+    """`-z` の出力（NUL 区切りのパス一覧）を空の項目を除いて読む。"""
+    return [p for p in text.split("\0") if p]
+
+
+def tracked_files(g: Git, commit: str) -> list[str]:
+    """コミットのツリーの追跡ファイル。"""
+    return _nul_paths(g.run("ls-tree", "-r", "--name-only", "-z", commit))
+
+
+def untracked_in_the_way(g: "Git", commit: str, since: Optional[str] = None) -> list[str]:
+    """未追跡のファイル（ignored を含む）のうち、`commit` が追跡するパスと重なる（`commit` へ reset すると上書き・削除される）もの。
+
+    `since` を渡すと、`since` との分岐点から `commit` までに足すか変えるパス（改名は新しいパス）だけと照らす。
+
+    親子のパスも重なりとして数える（追跡されるファイルの親のディレクトリにある未追跡のファイル、未追跡のファイルの下に追跡されるパス）。
+    マージと cherry-pick は無視するファイルを黙って上書きするので、収束ループの同期とロールバック（#4566）、開き直した設計の
+    作り直し（#4520）が前に確かめる。
+    """
+    untracked = _nul_paths(g.run("ls-files", "--others", "-z"))
+    if not untracked:
+        return []
+    changed = tracked_files(g, commit) if since is None else g.changed_files(since, commit, "--diff-filter=d")
+    files = set(changed)
+    dirs = {d for f in files for d in _parents(f)}
+    return [p for p in untracked if _clashes(p, files, dirs)]
+
+
+def _parents(path: str) -> list[str]:
+    """`path` の親のディレクトリ（根に近い順。`a/b/c` なら `a` と `a/b`）。"""
+    parts = path.split("/")
+    return ["/".join(parts[:i]) for i in range(1, len(parts))]
+
+
+def _clashes(path: str, files: set[str], dirs: set[str]) -> bool:
+    """`path` が追跡されるファイルかディレクトリと同じか、追跡されるファイルを親に持つか。"""
+    return path in files or path in dirs or any(p in files for p in _parents(path))

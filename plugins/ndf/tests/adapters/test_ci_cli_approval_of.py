@@ -1,6 +1,6 @@
 """`ci_cli._approval_of` の照らし合わせの順序（I-009 の書き換えの前に今の振る舞いを固定する）。
 
-提示に結び付いたマージの照らし合わせ（`_bound_check`）が止めればそれを返し、CD の照らし合わせ（`trail.cd_mvv_stale`）と
+提示に結び付いたマージの照らし合わせ（`ci_plan.bound_check`）が止めればそれを返し、CD の照らし合わせ（`trail.cd_mvv_stale`）と
 証跡の判定（`_approved_by`）を打たない。通れば CD の扱う PR で古い MVV 判定を `approval_stale` にし、どちらも通れば `_approved_by`
 の値を返す。コメントの一覧は要るときだけ 1 回読み、3 つの判定へ同じ一覧を渡す。
 """
@@ -76,7 +76,7 @@ def _wire(
         calls.approved_by.append(seen)
         return approved
 
-    monkeypatch.setattr(ci_cli, "_bound_check", bound_check)
+    monkeypatch.setattr(ci_cli.ci_plan, "bound_check", bound_check)
     monkeypatch.setattr(ci_cli.trail, "cd_now", cd_now)
     monkeypatch.setattr(ci_cli.trail, "cd_mvv_stale", cd_mvv_stale)
     monkeypatch.setattr(ci_cli, "_approved_by", approved_by)

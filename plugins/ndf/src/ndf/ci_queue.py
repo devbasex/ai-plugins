@@ -26,7 +26,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import cli, contracts
 from ndf.adapters import github_merge, github_queue, http
-from ndf.adapters.ci import poll
+from ndf.adapters.ci import check_wait_interval, poll
 from ndf.adapters.github import Authored, GitHub, GitHubError, MergeOutcome, Pull, Viewer
 from ndf.adapters.publish import Publisher
 from ndf.contracts import limits, result
@@ -293,7 +293,7 @@ def await_queue(w: Waiting, entry_at: Optional[str], requeued: bool, deadline: O
     return _left(w, entry_at, requeued, until)
 
 
-def _records(w: Waiting) -> tuple[Sequence[Authored], merge_approval.QueueRecords]:
+def _queue_records(w: Waiting) -> tuple[Sequence[Authored], merge_approval.QueueRecords]:
     """PR のコメントを読み、自分のキューの記録を取り出す。"""
     seen = w.hub.comments(w.pull.number)
     return seen, merge_approval.queue_records_of(seen, w.viewer.account_id)
@@ -301,7 +301,7 @@ def _records(w: Waiting) -> tuple[Sequence[Authored], merge_approval.QueueRecord
 
 def _expired(w: Waiting, entry_at: Optional[str]) -> dict:
     """通算の期限に当たった。自分が結び付けた項目だけを外し、外せて再投入の回数が残れば `--requeue` を返す。"""
-    _, records = _records(w)
+    _, records = _queue_records(w)
     entry = merge_approval.entry_binding(records, entry_at)
     dequeue: Optional[str] = None
     if entry is not None and entry.approval != w.bound.approval:
@@ -324,7 +324,7 @@ def _left(w: Waiting, entry_at: Optional[str], requeued: bool, until: float) -> 
     records = merge_approval.queue_records_of(seen, w.viewer.account_id)
     removed, pending = merge_approval.removed_by_other(records, entry_at, w.bound.approval)
     if not removed and pending:
-        sleep(limits.value("test-triage.check-wait", "interval"))
+        sleep(check_wait_interval())
         seen = w.hub.comments(w.pull.number)
         records = merge_approval.queue_records_of(seen, w.viewer.account_id)
         removed, pending = merge_approval.removed_by_other(records, entry_at, w.bound.approval)

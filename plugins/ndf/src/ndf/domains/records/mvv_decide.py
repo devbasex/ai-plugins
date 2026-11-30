@@ -59,6 +59,10 @@ _SETTLED_DEFERS = (DEFER_FILED, DEFER_NOT_APPLICABLE)
 REVIEW_FIXED_AT = "fixed_at"
 # NDF が機械で確かめて作った指摘（根拠の記述の誤り）の `by`
 BY_NDF = identity.FIXED_WORDS["entrypoint"]
+# 呼び手が cross-review へ渡した足すべき内容（`--findings`）の行の `by`。PR のスレッドを持たない
+BY_HANDED = "handed"
+# 記録の欄: レビューした PR の GitHub のリポジトリ（`review_target` の値）
+REVIEW_TARGET = "github_repo"
 # 終わり方ごとの、記録に残す自由記述の欄
 _REVIEW_NOTES = {REVIEW_DEFERRED: "reason", REVIEW_REDLINE: "text"}
 # 前の記録と比べる欄（最初の組は MVV と指摘の状態、次の組は記録の中身）
@@ -323,11 +327,14 @@ class Judged(NamedTuple):
     def free_fields(self) -> dict[str, str]:
         """記録に残す自由記述（記録の欄の名前 → 伏せる前の値）。
 
-        根拠の記述の誤りが引いた項目、見送りの理由、必ず人の承認が要る操作に当たる指摘の本文のうち、文字列のもの。
+        根拠の記述の誤りが引いた項目、見送りの理由、必ず人の承認が要る操作に当たる指摘の本文、見送った足すべき内容
+        （変更要求など。`BY_HANDED`）の本文のうち、文字列のもの。
         """
         held = {"item": self.row.get("cited")} if self.item is None and not self.plain else {}
         note = _REVIEW_NOTES.get(self.outcome)
         held |= {note: self.row.get(note)} if note is not None else {}
+        if self.outcome == REVIEW_DEFERRED and self.row.get("by") == BY_HANDED:
+            held["text"] = self.row.get("text")
         return {k: v for k, v in held.items() if isinstance(v, str)}
 
     @property
@@ -454,8 +461,17 @@ def review_recorded(last: Optional[Mapping[str, Any]], entry: Mapping[str, Any])
     return all(last.get(k) == entry.get(k) for k in keys)
 
 
+def review_target(slug: str) -> str:
+    """記録の `github_repo` の値（GitHub の `<所有者>/<リポジトリ>`。大文字と小文字を区別しない名前なので小文字にそろえる）。"""
+    return slug.casefold()
+
+
+# `github_repo` の無い行の保留の書き出し
+_UNNAMED_HOLD = "所属を確認できない旧記録（どのリポジトリの PR #{pr} の指摘か分からないため、人の判断が必要）: "
+
+
 def review_holds(
-    rows: Iterable[Mapping[str, Any]], broken: int, repo: str, prs: Iterable[int], mvv: tuple[int, str], *, hidden: str
+    rows: Iterable[Mapping[str, Any]], broken: int, repos: tuple[str, str], prs: Iterable[int], mvv: tuple[int, str], *, hidden: str
 ) -> list[str]:
     """PR `prs` のレビューの記録 `rows`（`mvv-review` の行）のうち、承認ゲートを省かない保留（#3959 の決定 2・11）。
 
@@ -463,17 +479,28 @@ def review_holds(
     (1) 最後の `redline` の行より後に同じキーの `fixed` が無い（バージョンを問わない）。(2) 最後の行が今の MVV（`mvv` の
     （バージョン, sha256）の組）の伏せた行。(3) 今の MVV の `deferred` のうち区分が `needs_user`・無い・知らない値のものがあり、
     その後に今の MVV の `fixed` が無い。伏せた行の本文・理由の代わりに `hidden` を載せる。`broken` は読めなかった行の数。
+
+    `repos` は（メインディレクトリ, GitHub の `<所有者>/<リポジトリ>`）の組で、読むのはそのメインディレクトリの行のうち、その
+    GitHub のリポジトリの行と、`github_repo` の無い行である（同じ clone から別のリポジトリの同じ番号の PR もレビューするため）。
+    `github_repo` の無い行はどのリポジトリの記録か分からないので、そのリポジトリの行と分けて並べる。その保留は、`github_repo` の
+    無い行の `fixed` でも、そのリポジトリの行の `fixed` でも解かず、承認ゲートで人が判断する。`head` が判定する PR のコミットでも
+    そのリポジトリの行にしない（本家とフォークは PR の番号とコミットを共有しうるので、所属の証明にならない。行はほかに
+    所属を確かめられる欄を持たない）。その保留の文は、判定する PR の指摘と読めないよう、所属を確認できないため人の判断が
+    要ることを先に示す（`_UNNAMED_HOLD`）。
     """
-    wanted = set(prs)
+    repo, wanted, ours = repos[0], set(prs), review_target(repos[1])
     mine = [r for r in rows if r.get("kind") == MVV_REVIEW and r.get("repo") == repo and r.get("pr") in wanted]
-    keyed: dict[tuple[Any, Any], list[Mapping[str, Any]]] = {}
+    keyed: dict[tuple[Any, Any, Any], list[Mapping[str, Any]]] = {}
     for r in sorted(mine, key=lambda r: internal.epoch(str(r.get("at")))):
-        keyed.setdefault((r.get("pr"), r.get("key")), []).append(r)
+        named = r.get(REVIEW_TARGET)
+        if named == ours or (named is None and r.get("outcome") != REVIEW_FIXED):
+            keyed.setdefault((r.get("pr"), named, r.get("key")), []).append(r)
     out = [f"mvv-validation.jsonl に読めない行が {broken} 件ある"] if broken else []
-    for (pr, _), seq in keyed.items():
+    for (pr, named, _), seq in keyed.items():
         hold = _key_hold(seq, mvv, hidden)
         if hold is not None:
-            out.append(f"PR #{pr} の {hold}")
+            head = _UNNAMED_HOLD.format(pr=pr) if named is None else f"PR #{pr} の "
+            out.append(f"{head}{hold}")
     return out
 
 
@@ -515,7 +542,9 @@ def _key_hold(seq: Sequence[Mapping[str, Any]], mvv: tuple[int, str], hidden: st
     if held is None:
         return None
     kind = held[REVIEW_DEFER] if isinstance(held.get(REVIEW_DEFER), str) else "区分なし"
-    return f"{_named(held)}（deferred・{kind}）: {hidden if held.get('withheld') else _note(held, 'reason')}"
+    body = " ".join(_note(held, "text").split())  # 足すべき内容の本文（PR のスレッドが無いので、承認資料へ本文も載せる）
+    shown = _note(held, "reason") + (f"（指摘の本文: {body}）" if body else "")
+    return f"{_named(held)}（deferred・{kind}）: {hidden if held.get('withheld') else shown}"
 
 
 def signals_ref(base_branch: str, remote: str) -> str:

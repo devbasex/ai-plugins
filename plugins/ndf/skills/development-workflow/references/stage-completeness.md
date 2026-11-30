@@ -29,7 +29,7 @@
 通過記録はステートマシンが持つ。`ndf progress show <ステートマシンの ID>` は工程ごとの状態を結果 JSON で返す。
 
 - **書き手はプランと conductor である。** プランは流した工程の終わりを書き、conductor は工程を飛ばす・戻す・手で終えるときに
-  `ndf progress disable`・`ndf progress enable`・`ndf progress retry`・`ndf progress finish` を `<ステートマシンの ID> <工程> --reason <理由>` で打つ（`finish` は `--output <出力のファイル>` も要る）
+  `ndf progress disable`・`ndf progress enable`・`ndf progress retry`・`ndf progress finish` を `<ステートマシンの ID> <工程> --reason <理由>` で打つ（`finish` は `--output <出力のファイル>`、終了した工程の `retry` は `--later reopen|keep` も要る）
 - **工程名は工程表の行名である。** [SKILL.md](../SKILL.md) の「モードごとに起動する Skill」の表と、工程の定義（`contracts/workflow/modes/`）が同じ並びを持つ
 - **「1 つの Pull Request に 1 つのモード」は、スプリントに 1 つのモードで表す。** モードは `ndf progress new --mode` で決め、スプリントの課題すべてに当たる
 

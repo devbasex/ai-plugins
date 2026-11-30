@@ -8,7 +8,10 @@
 `state_dir` を渡すと（スプリントの開始）、セクションの全体をその下へスナップショットとして書く（`ndf_settings.write_start_snapshot`）。
 
 - 取得（`git fetch origin`）は作る前に 1 回だけ行う。失敗しても止めず `warnings` に載せる（origin の無い
-  リポジトリでもローカルのブランチから切れる）。hook は取得しない（hook の外で通信する決まり）
+  リポジトリでもローカルのブランチから切れる）。`require_fetch` を渡すと、起点にするブランチ（と、作るブランチと同じ名前で始まる
+  ブランチ）を refspec で指定して 1 回で取得し、起点は今回取得した `refs/remotes/<リモート名>/<起点>` に限る。失敗したら何も
+  作らずに止める（開き直した設計の作り直しは、マージしたばかりの設計を含む今のベースから切る必要がある。fetch の refspec を
+  絞ったクローンでは、指定の無い fetch が起点を取得しないまま成功する）。hook は取得しない（hook の外で通信する決まり）
 - 起点は origin に参照があればそれ、無ければローカルのブランチから切る。どちらにも無ければ作らずに止める
 - ブランチが既にあれば、そのブランチを checkout した worktree を作る（新しいブランチを切らない）。ローカルに無く origin に
   あれば（CD が作った版上げのブランチなど）、origin のブランチを追うローカルのブランチを作る（起点から切り直さない）
@@ -21,12 +24,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.adapters.git import Git
+from ndf.adapters.git import Git, mask_urls, tracking_refspec
 from ndf.domains.worktree import ndf_settings, repo
 
 
 class CreateError(Exception):
-    """作れない。`kind` は停止理由の表の種類（`invalid`・`precondition`・`refused`・`unknown`）。"""
+    """作れない。`kind` は停止理由の表の種類（`invalid`・`precondition`・`refused`・`transient`・`unknown`）。"""
 
     def __init__(self, kind: str, detail: str) -> None:
         super().__init__(detail)
@@ -72,6 +75,19 @@ def _fetch(git: Git, remote: str) -> list[str]:
     return [] if done.returncode == 0 else [f"git fetch {remote} が失敗した（取得済みの参照で続けた）: {done.stderr.strip()}"]
 
 
+def _fetch_declared(git: Git, remote: str, base: str, branch: str) -> str:
+    """ベースブランチを取得して、その追跡参照の完全な名前を返す。取れなければ `CreateError`（transient）。
+
+    同じ 1 回で、作るブランチと同じ名前のリモートのブランチも取る（あれば作り直さない）。末尾の `*` は、そのブランチが
+    リモートに無くても fetch を失敗させないためである。
+    """
+    done = git.fetch(remote, tracking_refspec(remote, base), tracking_refspec(remote, f"{branch}*"))
+    if done.returncode != 0:
+        why = mask_urls(done.stderr.strip())
+        raise CreateError("transient", f"git fetch {remote} で {base} を取得できないので作らない（打ち直す）: {why}")
+    return f"refs/remotes/{remote}/{base}"
+
+
 def _start_ref(git: Git, base: str, remote: str) -> str:
     if git.has_ref(f"refs/remotes/{remote}/{base}"):
         return f"{remote}/{base}"
@@ -92,7 +108,12 @@ def _snapshot(main_dir: Path, state_dir: Optional[Path]) -> Optional[dict[str, A
 
 
 def create(
-    main_dir: Path, branch: str, start: Optional[str] = None, git: Optional[Git] = None, state_dir: Optional[Path] = None
+    main_dir: Path,
+    branch: str,
+    start: Optional[str] = None,
+    git: Optional[Git] = None,
+    state_dir: Optional[Path] = None,
+    require_fetch: bool = False,
 ) -> Created:
     """worktree を作る。git の失敗は `GitError` のまま返す（呼び手が結果 JSON にする）。"""
     g = git if git is not None else Git(main_dir)
@@ -106,8 +127,12 @@ def create(
     base = start_branch(main_dir) if start is None else start
     snap = _snapshot(main_dir, state_dir)
     remote = g.remote()
-    warnings = _fetch(g, remote)
-    ref = _start_ref(g, base, remote)
+    if require_fetch:
+        warnings: list[str] = []
+        ref = _fetch_declared(g, remote, base, branch)
+    else:
+        warnings = _fetch(g, remote)
+        ref = _start_ref(g, base, remote)
     if g.has_ref(f"refs/heads/{branch}"):
         g.run("worktree", "add", "-q", str(target), branch)
         return Created(target, branch, base, branch, False, warnings, snap)

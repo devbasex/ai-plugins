@@ -58,6 +58,24 @@ def test_deprecated_in_meanings_skips_code_live_terms_and_kanji_neighbours() -> 
     assert all(f["term"] != "ゲート" for f in found)
 
 
+def test_deprecated_in_meanings_skips_deprecated_except_words() -> None:
+    g = {
+        "contexts": [{"id": "c", "name": "c"}],
+        "terms": [
+            {
+                "context": "c",
+                "term": "スプリント実行計画",
+                "meaning": "テスト実行計画とは別の計画",
+                "deprecated": ["実行計画"],
+                "deprecated_except": ["テスト実行計画"],
+            },
+            {"context": "c", "term": "並列開発計画", "meaning": "実行計画を並べる"},
+        ],
+    }
+    found = gd.deprecated_in_meanings(g)
+    assert found == [{"context": "c", "term": "並列開発計画", "word": "実行計画"}]
+
+
 def _root(tmp_path: Path, g: dict, **decl: object) -> Path:
     (tmp_path / ".ndf").mkdir()
     base = {"source": "glossary.json", "document": "docs/words.md"}

@@ -11,10 +11,13 @@ import pytest
 
 from ndf.adapters.github import GitHubError, Viewer
 from ndf.core import merge_approval
-from ndf.progress import carry, command, gate, model, run
-from ndf.progress.gate import answering, asking
+from ndf.progress import carry, command, gate, model, run, store
+from ndf.progress.gate import asking, carrying
+from ndf.progress.run_view import APPROVAL_POSTING
 
 import scenes
+
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
 
 HEAD = "a" * 40
 
@@ -67,7 +70,7 @@ class Posts:
         self.rows: list[merge_approval.MergeRow] = []
         self.fail = fail
 
-    def __call__(self, row: merge_approval.MergeRow) -> bool:
+    def __call__(self, row: merge_approval.MergeRow, *, resend: bool = False) -> bool:
         if self.fail:
             raise GitHubError("届かない", unreached=True)
         if any(r.record_id == row.record_id for r in self.rows):
@@ -122,6 +125,20 @@ def _a_recorded_answer_without_its_trail_writes_it_on_resend(repo, st, env, caps
     posts = Posts()
     _give(st, q, post=posts)
     assert [r.record_id for r in posts.rows] == [asking.presented_id(q)]
+
+
+def _a_resend_of_an_approval_older_than_a_rejection_posting_writes_no_trail(repo, st, env, capsys):
+    """r4-1: 却下の投稿を試みた後は、先の承認を同じキーで送り直しても（別のアカウントでも）証跡を書かない。"""
+    q = _asked(st, repo, env, capsys)
+    _give(st, q, post=lambda row: False)
+    v = run.read(st, q.machine_id)
+    payload = {"rejecting": q.gate, "record": "r2"}
+    draft = model.EventDraft(APPROVAL_POSTING, run.CONDUCTOR, q.stage, payload=payload, rev=v.rev)
+    with store.transaction(st) as conn:
+        store.append_events(conn, v.machine_id, [draft], v.events[-1].seq)
+    posts = Posts()
+    _give(st, q, post=posts)
+    assert posts.rows == []
 
 
 def _a_resend_by_another_actor_is_refused_and_writes_no_trail(repo, st, env, capsys):
@@ -280,6 +297,10 @@ def _stale_routes_carry_the_retry_and_the_next(repo, st, env, capsys):
         scenes.scene(
             _a_recorded_answer_without_its_trail_writes_it_on_resend, id="a_recorded_answer_without_its_trail_writes_it_on_resend"
         ),
+        scenes.scene(
+            _a_resend_of_an_approval_older_than_a_rejection_posting_writes_no_trail,
+            id="a_resend_of_an_approval_older_than_a_rejection_posting_writes_no_trail",
+        ),
         *[
             scenes.scene(
                 _an_answer_not_by_the_user_is_refused_for_a_production_merge,
@@ -379,7 +400,7 @@ def _again(st, repo, env, q1: gate.Question, data: dict | None, capsys, failed: 
 
 def _take(st, q, viewer=Viewer("bob", 42), env_=None):
     posts = Posts()
-    got = answering.take_carry(st, q.machine_id, q, answering.Taking(lambda _q, **_: _target(), posts, lambda: viewer, env_ or {}))
+    got = carrying.take_carry(st, q.machine_id, q, carrying.Taking(lambda _q, **_: _target(), posts, lambda: viewer, env_ or {}))
     return got, posts
 
 
@@ -392,7 +413,7 @@ def _retry_carry_takes_the_file_into_the_state_and_removes_it(repo, st, env, cap
     _stale_failure(st, q1)
     out = _retry(st, q1, _data(q1), capsys)
     assert not carry.path(st.root, q1.machine_id).exists() and "会話の回答を読み込んだ" in out["summary"]
-    held = answering.live_carry(run.read(st, q1.machine_id), q1.stage)
+    held = carrying.live_carry(run.read(st, q1.machine_id), q1.stage)
     assert held is not None and held[0]["actor"] == "alice"
 
 
@@ -400,14 +421,14 @@ def _retry_carry_without_the_file_retries_without_failing(repo, st, env, capsys)
     q1 = _with_material(st, _asked(st, repo, env, capsys))
     _stale_failure(st, q1)
     _retry(st, q1, None, capsys)
-    assert answering.live_carry(run.read(st, q1.machine_id), q1.stage) is None
+    assert carrying.live_carry(run.read(st, q1.machine_id), q1.stage) is None
 
 
 def _retry_carry_with_a_broken_file_retries_and_warns(repo, st, env, capsys):
     q1 = _with_material(st, _asked(st, repo, env, capsys))
     _stale_failure(st, q1)
     out = _retry(st, q1, _data(q1, actor=""), capsys)
-    assert answering.live_carry(run.read(st, q1.machine_id), q1.stage) is None
+    assert carrying.live_carry(run.read(st, q1.machine_id), q1.stage) is None
     assert any("actor" in w for w in out["warnings"]) and carry.path(st.root, q1.machine_id).exists()
 
 
@@ -428,7 +449,7 @@ def _a_matching_carry_records_the_answer_without_asking_again(repo, st, env, cap
     assert p["answer"] == "approved" and p["by"] == "human"
     assert held["actor"] == "alice" and "申告" in held["actor_note"] and "@bob（ID 42" in held["taker"]
     assert held["route"] == "human" and held["text"] == "承認します（秘密の原文）" and held["sha256"] and held["retry_seq"]
-    assert answering.live_carry(run.read(st, q2.machine_id), q2.stage) is None  # 回答と同じ追記で会話の回答が消える
+    assert carrying.live_carry(run.read(st, q2.machine_id), q2.stage) is None  # 回答と同じ追記で会話の回答が消える
     note = posts.rows[0].note
     assert "alice-public" in note and "bob-public" in note and held["sha256"] in note
     plain = note.replace("alice-public", "").replace("bob-public", "")
@@ -480,7 +501,7 @@ def _a_later_direct_answer_clears_the_carry(repo, st, env, capsys):
     gate.answer(
         st, q2.machine_id, gate.Answer(q2.id, "request_changes", "回答した", "human", "k1", notes, seen), lambda _q: _target(), Posts()
     )
-    assert answering.live_carry(run.read(st, q2.machine_id), q2.stage) is None
+    assert carrying.live_carry(run.read(st, q2.machine_id), q2.stage) is None
 
 
 @pytest.mark.parametrize(
@@ -499,7 +520,7 @@ def test_a_carry_that_differs_in_any_of_the_six_values_is_dropped(repo, st, env,
     q2, _out = _again(st, repo, env, q1, _data(q1, **{name: value}), capsys)
     got, posts = _take(st, q2)
     assert got is None and not posts.rows and not _the_answered(st, q2)
-    assert answering.live_carry(run.read(st, q2.machine_id), q2.stage) is None
+    assert carrying.live_carry(run.read(st, q2.machine_id), q2.stage) is None
 
 
 def _a_carry_without_the_answerer_is_not_taken(repo, st, env, capsys):
@@ -513,8 +534,8 @@ def _a_failed_trail_keeps_the_carry_and_the_next_run_records_it(repo, st, env, c
     q1 = _with_material(st, _asked(st, repo, env, capsys))
     q2, _out = _again(st, repo, env, q1, _data(q1), capsys)
     with pytest.raises(GitHubError):
-        answering.take_carry(st, q2.machine_id, q2, answering.Taking(lambda _q, **_: _target(), Posts(fail=True), lambda: None, {}))
-    assert answering.live_carry(run.read(st, q2.machine_id), q2.stage) is not None
+        carrying.take_carry(st, q2.machine_id, q2, carrying.Taking(lambda _q, **_: _target(), Posts(fail=True), lambda: None, {}))
+    assert carrying.live_carry(run.read(st, q2.machine_id), q2.stage) is not None
     got, _ = _take(st, q2)
     assert got is not None
 
@@ -523,9 +544,9 @@ def _a_plain_retry_after_a_carry_clears_it(repo, st, env, capsys):
     q1 = _with_material(st, _asked(st, repo, env, capsys))
     _stale_failure(st, q1)
     _retry(st, q1, _data(q1), capsys)
-    code = command.main(["retry", q1.machine_id, q1.stage, "--reason", "r"])
+    code = gate.progress_main(["retry", q1.machine_id, q1.stage, "--reason", "r"])
     capsys.readouterr()
-    assert code != 0 or answering.live_carry(run.read(st, q1.machine_id), q1.stage) is None
+    assert code != 0 or carrying.live_carry(run.read(st, q1.machine_id), q1.stage) is None
 
 
 def _the_stale_route_always_carries_the_flag(repo, st, env, capsys):
@@ -571,7 +592,9 @@ def _present_hands_a_carry_to_take_and_stops_the_gate_when_it_records(repo, st, 
     out = run.advance(st, q2.machine_id, repo, env)
     seen = []
     with pytest.raises(gate.entry.Carried) as caught:
-        gate.present(st, q2.machine_id, repo, out, lambda _q, **_: _target(), take=lambda q: seen.append(q) or "記録した")
+        gate.present(
+            st, q2.machine_id, repo, out, lambda _q, **_: _target(), gate.entry.Presenting(take=lambda q: seen.append(q) or "記録した")
+        )
     assert caught.value.summary == "記録した" and seen[0].target.material == q2.target.material
 
 

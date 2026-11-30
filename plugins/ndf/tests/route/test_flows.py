@@ -76,6 +76,14 @@ def test_conflicted_pr_is_synced_instead_of_waiting_for_ci():
         assert state.status == OK
 
 
+def test_docs_ci_syncs_a_conflicted_pr_and_returns_to_review():
+    """#3702: 承認の前の衝突は解いて push し、HEAD が変われば CI の待ちを起動せず approval_stale でレビューへ戻す。"""
+    script = {"ci": [stopped("base_conflict")], "head-check": [stopped("approval_stale")]}
+    visited, state = walk(plan_of("docs_ci"), script)
+    assert visited == ["ci", "base-sync", "push", "head-check"]
+    assert (state.status, state.kind) == (STOPPED, "approval_stale")
+
+
 def test_design_worker_gate_ends_plan_at_gate():
     """#2867: 設計のプランで worker が承認ゲートを返すと、失敗でなく承認ゲートで終わる（人の判断待ちへ移せる）。"""
     visited, state = walk(plan_of("design"), {"design": [gate()]})
@@ -346,7 +354,7 @@ def test_impl_plan_ends_when_ci_passes_at_the_reviewed_head():
     """#3879 決定 2: 実装のプランは単位の PR をレビューしてから CI を待ち、CI が通った HEAD がレビューした HEAD なら終える。"""
     visited, state = walk(plan_of("implement"), {})
     assert visited == [
-        "done-check", "work", "acceptance", "test", "push", "pr", "conflict-check", "base-fetch", "review",
+        "done-check", "guard", "work", "acceptance", "test", "push", "pr", "conflict-check", "base-fetch", "review",
         "push-reviewed", "review-head", "ci", "head-reviewed", "resolved",
     ]  # fmt: skip
     assert state.status == OK

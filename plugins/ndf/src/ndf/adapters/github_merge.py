@@ -91,7 +91,7 @@ MERGE_QUEUE_VERIFY_QUERY = (
 # キューから外す前の照会（#4795）。マージ済み・キューに無い・項目が入れ替わったを見分け、外す項目の追加時刻を確かめる
 IN_MERGE_QUEUE_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {"
-    " pullRequest(number: $number) { id isInMergeQueue merged mergeCommit { oid } mergeQueueEntry { enqueuedAt } } } }"
+    " pullRequest(number: $number) { id isInMergeQueue merged mergeCommit { oid } mergeQueueEntry { enqueuedAt } baseRefName headRefOid } } }"
 )
 # `jump` は版上げの PR をキューの先頭へ入れる指定（#3672 の決定 18。承認の範囲を版上げの PR の head に固定する）
 ENQUEUE_MUTATION = (
@@ -134,6 +134,9 @@ class MergeOutcome(NamedTuple):
     """マージの結果。`kind` は断りの停止理由の種類（`refused`・`METHOD_REFUSED`・`base_conflict`・`not_ci`・`unknown`）か待ち（`MERGE_QUEUE_PENDING`）。
 
     `merge_sha` はマージで本流へ入ったコミット（GitHub がマージの応答か PR の欄で返したときだけ。ほかは空）。
+    `behind` は、head が最新でないので断られたか。拒否の後に読み直した PR の head とマージ先が要求を送ったときと同じで、`kind` が
+    `not_ci`、`mergeStateStatus` が `behind` のときだけ真である。`not_ci` は `blocked`・`draft` も含むので、最新化すれば通る断りは
+    この値で見分ける。
     """
 
     merged: bool
@@ -141,6 +144,7 @@ class MergeOutcome(NamedTuple):
     detail: str
     head_sha: str
     merge_sha: str = ""
+    behind: bool = False
     # キューへ入れた・既にあった項目の追加時刻（`mergeQueueEntry { enqueuedAt }`。キューの待ちだけが持つ。#4795）
     entry_at: Optional[str] = None
 

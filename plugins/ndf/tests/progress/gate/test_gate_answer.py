@@ -11,6 +11,8 @@ from ndf import cli, identity
 from ndf.contracts import result
 from ndf.progress import gate, invoke, lane, model, run, store
 
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
 
 BY, KEY = "service:factory", "k-1"
 

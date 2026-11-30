@@ -25,7 +25,7 @@ G2 の目標は、機械で決まる分をスクリプトへ移すと洗い出�
 
 | 語 | 意味 |
 | --- | --- |
-| 形 | 記録とコマンドの世代。`before` は入れ替えの前（10 系のコマンド・旧い進捗の記録・並列の計画の台帳）、`after` は入れ替えの後（11 系のコマンド・選択の記録） |
+| 形 | 記録とコマンドの世代。`before` は入れ替えの前（10 系のコマンド・旧い進捗の記録・並列開発計画の台帳）、`after` は入れ替えの後（11 系のコマンド・選択の記録） |
 | 規則 | scripted-flow の洗い出しの一覧の 1 行（R01〜R27）。AI が分岐と例外の行き先を決めている箇所で、前後の形を突き合わせる鍵 |
 | 出所 | 規則と形ごとに、G に足す回数を取る記録の種類（`transcripts`・`progress`・`ledger`・`records`・`none`） |
 | conductor の回 | 会話の記録で役割が conductor で、結果の `next` か `routes` のとおりでない回（出力の `value`） |
@@ -49,7 +49,7 @@ G1〜G3 の前の値は、規則の名前を洗い出しの一覧の番号へ手
 
 ## 対象範囲
 
-- **含む**: `scripts/measure/ai-branching.py` と規則の表 `ai-branching-rules.json`・分類の表 `ai-branching-measures.json`、`scripts/token-usage.py` の期間と一意な PR、`scripts/measure/claude-p-usage.py` の副命令 `launches`・`plan-cost`・`measure`。数える入力は、会話の記録・プランの進捗の記録（`progress.jsonl`）・並列の計画の台帳・使用量ログ
+- **含む**: `scripts/measure/ai-branching.py` と規則の表 `ai-branching-rules.json`・分類の表 `ai-branching-measures.json`、`scripts/token-usage.py` の期間と一意な PR、`scripts/measure/claude-p-usage.py` の副命令 `launches`・`plan-cost`・`measure`。数える入力は、会話の記録・プランの進捗の記録（`progress.jsonl`）・並列開発計画の台帳・使用量ログ
 - **含まない**: CI の検査（ラチェット）。会話の記録は利用者の手元にしか無く、CI で読めない。構造の物差し（`structure-baseline.py`）は [ndf-rebuild-libraries.md](ndf-rebuild-libraries.md)、AI が陥りやすい作りの数（`ai-smells.py`）は [ndf-rebuild-data-and-smells.md](ndf-rebuild-data-and-smells.md) が持つ
 - **プロジェクトごとに違うもの**: 無い。計測のスクリプトは配らず、このリポジトリの根に置く（[ndf-rebuild-libraries.md](ndf-rebuild-libraries.md) の決定 12）。対象のリポジトリは引数 `--repo` で受ける
 
@@ -88,7 +88,7 @@ G に足すのは、規則と形ごとに決めた出所 1 つの回数だけで
 ### 前の形の数え方
 
 - **プランの記録**: `--ndf` の下と `--state` の下のすべての `progress.jsonl` を 1 回ずつ読む。実行の区切りと前の実行の終わり方はファイルの全行から組み、数えるのは期間の内の行だけである。`run` の行の `from`（途中からの再開）を直前の実行の終わり方で分け、`attention` を理由ごとに、`judge` のステップを決定ごとに、行を `kind` ごとに数える
-- **並列の計画の台帳**: `<ndf>/parallel/*/ledger.jsonl` の `ask` を `source` ごとに、`resume` の `take` と `settle` の `result` を数える
+- **並列開発計画の台帳**: `<ndf>/parallel/*/ledger.jsonl` の `ask` を `source` ごとに、`resume` の `take` と `settle` の `result` を数える
 - **会話の記録**: `assistant` の行の `tool_use` を id で 1 度だけ数え、規則の表の行で照らす。1 つのコマンドが 2 つの規則に当たれば、それぞれに数える
 
 会話の数は、NDF そのものを開発した会話（同じコマンドを調べた回）を含む上限の値である。回数は「AI が出力を読んで次の手を決めた跡」の件数で、すべてが誤りではない。

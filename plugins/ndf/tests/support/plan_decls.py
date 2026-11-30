@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 REPO = "https://example.invalid/o/r"
+# 席が無いと断られた置き換えの起動の結果（`launch.replace` の偽が返す）
+NO_SEAT = {"ok": False, "no_seat": True, "detail": "席が無い"}
 
 
 def decl(name: str, rows: Any, touches: Any = ("src/a",), after: Any = ()) -> dict[str, Any]:
@@ -20,3 +22,19 @@ def decl(name: str, rows: Any, touches: Any = ("src/a",), after: Any = ()) -> di
 def doc(*lanes: dict[str, Any], rules: Any = (), **extra: Any) -> dict[str, Any]:
     """計画の設定（名前は p6）。`extra` は計画の設定のほかの項目。"""
     return {"version": 1, "name": "p6", "rules": list(rules), "lanes": list(lanes), **extra}
+
+
+def work(name: str, issues: Any, touches: Any = ("src/a",), after: Any = (), **extra: Any) -> dict[str, Any]:
+    """スプリント実行計画の作業。`after` は同じ計画の作業の名前、`extra` は `args` など。"""
+    body = {"name": name, "issues": list(issues), "touches": list(touches), **extra}
+    return {**body, "after": list(after)} if after else body
+
+
+def sprint_doc(name: str, *works: dict[str, Any], goal: str = "レビューの範囲を絞る") -> dict[str, Any]:
+    """スプリント実行計画。"""
+    return {"version": 1, "name": name, "goal": goal, "works": list(works)}
+
+
+def sprint_decl(name: str, sprint_plan: str, after: Any = ()) -> dict[str, Any]:
+    """スプリント実行計画を指すレーンの設定（`touches` は書かない）。"""
+    return {"name": name, "sprint_plan": sprint_plan, "after": list(after)}

@@ -1,6 +1,6 @@
-# 並列の計画: 1 スプリントのレーンはリリースを待たずにまとめへ進み、耐久ワークフローに止められ、承認した範囲のまま出る
+# 並列開発計画: 1 スプリントのレーンはリリースを待たずにまとめへ進み、耐久ワークフローに止められ、承認した範囲のまま出る
 
-並列の計画（`--parallel <計画名>`）の 1 スプリントのレーンは、リリースの依頼を送った後、答えを待たずに版の要らない
+並列開発計画（`--parallel <計画名>`）の 1 スプリントのレーンは、リリースの依頼を送った後、答えを待たずに版の要らない
 まとめ（確定仕様化・振り返り・棚卸し）を流し、最後に終わりの記録を計画の台帳へ書いて終わる。耐久ワークフロー
 （`parallel.py run`）はその記録を読んでレーンのラッパーを止め、`after` でそのレーンを待つレーンを起動する。
 リリース後テストと課題を閉じる作業（版の要るまとめ）は、`released` の答えの後に、出した版の上で一時レーンが流す。
@@ -14,7 +14,7 @@
 | レーンの終わり・止める・問い・版の要るまとめの待ち | [`lib/parallel_end.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/lib/parallel_end.py) |
 | レーンのまとめのプランの組み立て | [`supervise_lib/sprint_lane_close.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/supervise_lib/sprint_lane_close.py) |
 | 台帳の行の種類 | [`contracts/forms/parallel-ledger.json`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/contracts/forms/parallel-ledger.json)・[ndf-parallel-plan-ledger.md](ndf-parallel-plan-ledger.md) |
-| 並列の計画とオーガナイザーの全体 | [ndf-parallel-organizer.md](ndf-parallel-organizer.md) |
+| 並列開発計画とオーガナイザーの全体 | [ndf-parallel-organizer.md](ndf-parallel-organizer.md) |
 | レーンの本番のステージと経路 | [ndf-parallel-lane-prod-stage-and-dropped-issues.md](ndf-parallel-lane-prod-stage-and-dropped-issues.md) |
 
 ## 概要
@@ -217,7 +217,7 @@ graph TD
 
 ## 運用
 
-未確認のまま残っていることは次の 3 つで、次の並列の計画の台帳とプランの状態ディレクトリを読むと分かる。
+未確認のまま残っていることは次の 3 つで、次の並列開発計画の台帳とプランの状態ディレクトリを読むと分かる。
 
 | 項目 | 確かめ方 |
 | --- | --- |

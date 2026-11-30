@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional
@@ -52,6 +52,7 @@ from ndf.progress.lane.types import (
     LaneSpec as LaneSpec,
     PlanView as PlanView,
     Request as Request,
+    RowSeed as RowSeed,
 )
 
 # 行のキーの接頭辞（r1・r2…）
@@ -172,17 +173,33 @@ def checked_write(conn: sa.Connection, plan_id: str, lane: str, drafts: list[mod
     return store.append_events(conn, view.lanes[lane].machine_id, drafts, last)
 
 
-def create_lane(conn: sa.Connection, key: tuple[str, str, str], plan_id: str, inputs: list[dict[str, Any]]) -> str:
+def _seed_payload(seed: RowSeed) -> dict[str, Any]:
+    """最初の行の `row_added` の値。作業から作る行は作業の名前と触る場所も書く（#4550）。"""
+    payload: dict[str, Any] = {"input": seed.input, "index": None}
+    if seed.work is not None:
+        payload.update(work=seed.work, touches=[] if seed.touches is None else list(seed.touches))
+    return payload
+
+
+def lane_key(repo: str, plan: str, lane: str) -> tuple[str, str, str]:
+    """レーンのステートマシンの ID の組（種類・リポジトリ・表の名前）。"""
+    return ("lane", repo, lane_table_name(plan, lane))
+
+
+def create_lane(conn: sa.Connection, key: tuple[str, str, str], plan_id: str, seeds: Sequence[RowSeed]) -> str:
     """レーンのステートマシンを作り、最初の順番表の行を未着手で書く（作るのはオーガナイザー）。`key` は（リポジトリ, 計画, レーン）。
 
     計画の決まりの検査は、呼び手（計画のステートマシンの関数）が全レーンを作った後に 1 度だけ行う。
     """
-    repo, plan, lane = key
     drafts = [
-        model.EventDraft("row_added", "organizer", f"{ROW_PREFIX}{i}", payload={"input": inp, "index": None})
-        for i, inp in enumerate(inputs, start=1)
+        model.EventDraft("row_added", "organizer", k, payload=_seed_payload(s)) for k, s in zip(first_keys(seeds), seeds, strict=True)
     ]
-    return store.create_machine(conn, ("lane", repo, lane_table_name(plan, lane)), plan_id, None, drafts)
+    return store.create_machine(conn, lane_key(*key), plan_id, None, drafts)
+
+
+def first_keys(seeds: Sequence[RowSeed]) -> list[str]:
+    """`create_lane` が最初の順番表の行に付けるキー（種の並びの順に r1・r2…）。"""
+    return [f"{ROW_PREFIX}{i}" for i in range(1, len(seeds) + 1)]
 
 
 def _require_lane(view: PlanView, lane: str) -> None:
@@ -321,6 +338,26 @@ def record_answer(conn: sa.Connection, sprint_id: str, answer: dict[str, Any]) -
 def record_resumed(conn: sa.Connection, sprint_id: str, actor: str) -> Optional[int]:
     """conductor が回答の後の `ndf progress next` を打ったマーカー。レーンの外なら None。"""
     return _mark(conn, sprint_id, lambda r: model.EventDraft("row_resumed", actor, r.key))
+
+
+def request_recovery(conn: sa.Connection, plan_id: str, actor: str) -> list[str]:
+    """再開の指示: 実行中の作業すべてへ `row_recovery_requested` を書き、そのスプリントの ID を返す（#4575 の決定 1）。
+
+    書き手は `start` がオーガナイザー、`run` が耐久ワークフロー（`actor`）。中止した計画でも書き、未着手と終わった作業には
+    書かない。計画の状態は呼び手が確かめる。排他（`lock_plan`）を取ってから同じトランザクションで計画と順番表を読み直す。
+    排他の前に読んだ内容は古い恐れがあり、作業が切り替わると終わった作業へ書いたり、いま動いている作業へ書き漏らしたりする。
+    指示は組み換えでないので計画の決まり（`checked_write`）を通さない。
+    """
+    lock_plan(conn, plan_id)
+    view, _ = read_plan(conn, plan_id)
+    running = []
+    for name, evs in read_lanes(conn, view).items():
+        rows = [r for r in fold_lane(evs) if r.active]
+        if rows:
+            drafts = [model.EventDraft("row_recovery_requested", actor, r.key) for r in rows]
+            store.append_events(conn, view.lanes[name].machine_id, drafts, evs[-1].seq)
+        running += [r.sprint_id for r in rows]
+    return running
 
 
 def cancel_pending(conn: sa.Connection, view: PlanView, reason: str) -> list[str]:

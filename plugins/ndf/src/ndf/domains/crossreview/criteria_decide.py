@@ -8,6 +8,7 @@
   収束の妨げになる側に倒すのは、ジャーナルへ入れる処理を通らない行（引き継いだ行・前のバージョンの行）を読むときである
 - 重点（基準 3）は `.ndf/review.json` の `version: 1` の `focus` だけを読む。`version: 2`・`3` のプロファイルは
   読まず、形が違えば `ReviewDeclInvalid`（黙って無視しない）
+- 同じ `version: 1` の `limits` は、費用と時間の上限（`rounds`・`seconds`・`usd`。どれも省ける）である（#2468）
 - レビューの単位の指示（`NDF_UNIT_FILE`）があれば、単位の範囲と例外を相手役と修正担当の両方へ渡す（`unit_block`。#4369）
 - 基準 5（プロジェクト MVV に反しないか）は、ベースブランチの MVV が承認済みのときだけ指示に載せる。MVV の本文と
   NDF の共通原則は、起動の始めに保存したスナップショットのパスで渡す（#4076）
@@ -16,6 +17,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional
@@ -33,6 +35,11 @@ TABLE = "data/review-criteria.json"
 DECL_VERSION = 1
 # 文書の基準を足す指示の相手
 REVIEWER, FIXER = "reviewer", "fixer"
+# 指摘の行の欄のうち、このモジュールと判定役の判断も読むもの。指摘に一度でも示された保護の種類と、判定役の確認の結果、
+# その中の「確認で下げた」を表す欄（#4363。書くのは `journal`）
+PROTECT, CHECK, LOWERED = "protect", "check", "lowered"
+# 指摘の行の欄のうち、相手役が挙げた元の重要度（#4014）
+RAISED_SEVERITY = "raised_severity"
 # 修正担当の会話を保存するかのキー（#4013）
 FIXER_SESSIONS = "fixer_sessions"
 # 必ず人の承認が要る操作の番号（`P1`・`C7`。MVV の項目の `Value 5`・`Vision` と見分ける）
@@ -41,6 +48,14 @@ _REDLINE = re.compile(r"[A-Z][0-9]+")
 
 class ReviewDeclInvalid(ValueError):
     """`.ndf/review.json` の形が違うか、cross-review が読まないバージョンである。"""
+
+
+class ProjectLimits(NamedTuple):
+    """`.ndf/review.json` の `limits`（#2468）。ラウンド数・秒・費用（ドル）で、上限の無いものは None。"""
+
+    rounds: Optional[int] = None
+    seconds: Optional[float] = None
+    usd: Optional[float] = None
 
 
 @contracts.cached_reader
@@ -78,13 +93,13 @@ def _lightest_blocking() -> str:
     return _edge(True, min)
 
 
-def _heaviest_light() -> str:
+def heaviest_light() -> str:
     """収束の妨げにならない重さのうち最も重いもの（minor）。"""
     return _edge(False, max)
 
 
 def _has_impact(impact: object) -> bool:
-    """起きることの 1 文を持つか（空白を除いて空でない文字列。`journal._text` と同じ規則）。"""
+    """起きることの 1 文を持つか（空白を除いて空でない文字列。`raised_decide.nonblank_text` と同じ規則）。"""
     return isinstance(impact, str) and bool(impact.strip())
 
 
@@ -96,15 +111,22 @@ def effective_severity(severity: Optional[str], impact: object, *, redline: bool
     if severity is not None and not blocking(severity):
         return severity
     if not redline and not _has_impact(impact):
-        return _heaviest_light()
+        return heaviest_light()
     return severity if severity is not None else _lightest_blocking()
 
 
+def is_lowered(row: Mapping[str, Any]) -> bool:
+    """判定役の確認で下げた指摘か（#4363）。"""
+    check = row.get(CHECK)
+    return isinstance(check, Mapping) and bool(check.get(LOWERED))
+
+
 def downgraded(row: Mapping[str, Any]) -> bool:
-    """ジャーナルへ入れるときに minor へ下げた行か（#4014）。`raised_severity` の無い行（引き継いだ行・前のバージョンの行）は偽。"""
-    if "raised_severity" not in row:
+    """ジャーナルへ入れるときに minor へ下げた行か（#4014）。`raised_severity` の無い行（引き継いだ行・前のバージョンの行）と、
+    判定役の確認で下げた行（#4363）は偽。"""
+    if "raised_severity" not in row or is_lowered(row):
         return False
-    return blocking(severity_of(row["raised_severity"])) and row.get("severity") == _heaviest_light()
+    return blocking(severity_of(row["raised_severity"])) and row.get("severity") == heaviest_light()
 
 
 def heavier(known: Optional[str], raised: Optional[str]) -> Optional[str]:
@@ -118,6 +140,33 @@ def heavier_raised(known: Optional[str], raised: Optional[str]) -> Optional[str]
     if known is None or raised is None:
         return raised if known is None else known
     return heavier(known, raised)
+
+
+def protect_kinds() -> tuple[str, ...]:
+    """保護の種類（秘密・認証認可・利用者のデータ・戻せない操作・人の安全。#4363）。"""
+    return tuple(_table()["kinds"]["protect"])
+
+
+def filed_kinds() -> tuple[str, ...]:
+    """直さずに残すときに起票する指摘の種類（#3780）。"""
+    return tuple(_table()["kinds"]["filed"])
+
+
+def track_kinds() -> tuple[str, ...]:
+    """判定役が回答の `tracks` に書く指摘の種類の全部（保護の種類と、利用者に届いた不具合・承認資料の正しさ。#4363）。"""
+    return (*protect_kinds(), *_table()["kinds"]["other"])
+
+
+def verify_text() -> Mapping[str, Any]:
+    """判定役への指示の文（#4363）。"""
+    return _table()["verify"]
+
+
+def protect_of(value: object) -> tuple[str, ...]:
+    """値が並びなら、保護の種類だけを表の順で重ねずに返す。並びでなければ空（#4363）。"""
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple(kind for kind in protect_kinds() if kind in value)
 
 
 def focus_of(raw: Any, where: str) -> tuple[str, ...]:
@@ -143,6 +192,40 @@ def fixer_sessions_of(raw: Mapping[str, Any], where: str) -> bool:
     if not isinstance(value, bool):
         raise ReviewDeclInvalid(f"{where} の {FIXER_SESSIONS} が {value!r}。true か false を書く")
     return value
+
+
+def _positive_finite(got: object) -> bool:
+    """`seconds`・`usd` の範囲。スキーマの exclusiveMinimum 0 と maximum（倍精度の最大値）と同じ。"""
+    return isinstance(got, (int, float)) and not isinstance(got, bool) and 0 < got <= sys.float_info.max
+
+
+def _rounds_ok(got: object) -> bool:
+    """`rounds` の範囲。スキーマの integer・minimum 1 と同じく、整数は大きさを問わず受け、`4.0` のような小数表記は
+    有限の整数値だけを受ける（倍精度の上限は秒と費用だけに当てる）。"""
+    if isinstance(got, bool):
+        return False
+    if isinstance(got, float):
+        return got.is_integer() and got >= 1
+    return isinstance(got, int) and got >= 1
+
+
+def project_limits_of(raw: Mapping[str, Any], where: str) -> ProjectLimits:
+    """`.ndf/review.json` の中身（`focus_of` が version を確かめた後）から、書かれた上限（#2468）。`limits` と各キーは省ける。
+    `rounds` は 1 以上の整数値（JSON Schema の integer と同じく `4.0` も受け、`int` にして返す）、`seconds`・`usd` は正の
+    有限の数だけを受け、知らないキーと形の違いは `ReviewDeclInvalid`。例外の文は結果 JSON に出るので、書かれた値と知らないキーの
+    名前を載せない（誤って貼られた認証情報を出さない）。"""
+    if "limits" not in raw:
+        return ProjectLimits()
+    value = raw["limits"]
+    if not isinstance(value, Mapping) or not set(value) <= set(ProjectLimits._fields):
+        keys = "・".join(ProjectLimits._fields)
+        raise ReviewDeclInvalid(f"{where} の limits の形が違う。{keys} だけを持つオブジェクトを書く")
+    for key, got in value.items():
+        if not (_rounds_ok(got) if key == "rounds" else _positive_finite(got)):
+            wanted = "1 以上の整数" if key == "rounds" else "正の数"
+            raise ReviewDeclInvalid(f"{where} の limits.{key} の形か範囲が違う。{wanted}を書く")
+    declared = ProjectLimits(**value)
+    return declared if declared.rounds is None else declared._replace(rounds=int(declared.rounds))
 
 
 def approved(mvv: Optional[Snapshot]) -> Optional[Snapshot]:
@@ -190,7 +273,7 @@ def reviewer_block(focus: Sequence[str], mvv: Optional[Snapshot] = None) -> list
     names = "・".join(facts.ids(SEVERITIES))
     impact = t["impact"]["reviewer"].format(
         blocking="・".join(facts.ids(SEVERITIES, blocking=True)),
-        light_first=_heaviest_light(),
+        light_first=heaviest_light(),
         light="・".join(facts.ids(SEVERITIES, blocking=False)),
     )
     return [
@@ -199,6 +282,7 @@ def reviewer_block(focus: Sequence[str], mvv: Optional[Snapshot] = None) -> list
         *criteria_lines(focus, mvv),
         f"書かないもの: {'・'.join(t['not_written'])}",
         f"対応のアクションの無いもの（{'・'.join(t['no_action'])}）は指摘にしない。",
+        t["protect"]["reviewer"].format(kinds="・".join(protect_kinds())),
         f"重要度 severity は {names} から選ぶ。{impact}",
         *_mvv_lines("reviewer", mvv),
     ]
@@ -258,6 +342,35 @@ def unit_block(role: str, unit: str) -> list[str]:
     return [text["heading"], unit.rstrip(), text[role]]
 
 
+def document_line(documents: bool, rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    """判定役の指示の「指摘の基準」に足す行（#4363）。文書を含む PR（`documents`）で、渡す指摘 `rows` に文書の指摘がありうる
+    ときは、文書の基準の 1 行と、文書の種類ごとの読み手のセクションと、補足の扱いの段落（`writing.supplement_rules`）と、その行が指す 4 つの型と 2 つの区分のセクション。ほかは空で、
+    基準を読めなければ `writing.CriteriaBroken`。4 つの型は想定した読み手で判定するので、読み手の表も渡す。
+
+    文書の指摘がありうるのは、`path` が Markdown の指摘と、`path` の無い指摘（場所が分からないので含める）である。
+    本文は指示に埋め込む。ファイルを読ませると、文書の指摘を確かめるたびに Tool の呼び出しと入力の token が増える。"""
+    if not documents or all(_in_code(row.get("path")) for row in rows):
+        return []
+    return [
+        _document_item(),
+        _table()["document"]["excerpt"],
+        writing.readers_section(),
+        writing.supplement_rules(),
+        writing.types_section(),
+    ]
+
+
+def _in_code(path: object) -> bool:
+    """指摘の `path` が、Markdown でないファイルを指すか（`path` が無ければ偽）。"""
+    return isinstance(path, str) and bool(path) and not path.endswith(".md")
+
+
+def _document_item() -> str:
+    """文書の基準（基準 6）の 1 行。"""
+    doc = _table()["document"]
+    return f"{doc['number']}. {doc['text']}"
+
+
 def document_block(role: str, documents: bool, previous: Optional[Previous] = None) -> list[str]:
     """文書を含む PR（`documents`）の指示に足す「文書の指摘の基準」のセクション（#4285 の決定 4〜6）。含まなければ空。
 
@@ -266,7 +379,7 @@ def document_block(role: str, documents: bool, previous: Optional[Previous] = No
     if not documents:
         return []
     doc = _table()["document"]
-    lines = ["## 文書の指摘の基準", "この PR は文書を変えているので、次の基準を足す。", f"{doc['number']}. {doc['text']}"]
+    lines = ["## 文書の指摘の基準", "この PR は文書を変えているので、次の基準を足す。", _document_item()]
     if role == REVIEWER:
         lines += doc["fields"]
         if previous is not None:

@@ -170,7 +170,7 @@ def deadline_of(s: DispatchState, given: Optional[str], own_intent_at: Optional[
     return iso_of(start + s.limits.budget) if start is not None else None
 
 
-def _passed(s: DispatchState, deadline: Optional[str]) -> bool:
+def _checks_passed(s: DispatchState, deadline: Optional[str]) -> bool:
     at = epoch_of(deadline)
     return at is not None and s.now >= at
 
@@ -222,7 +222,7 @@ def _reopen_action(s: DispatchState) -> Action:
     """`--reopen`: 上限の停止（スロットを使い切ったか、未マージで今の再開から数えた通算の期限を過ぎた）の後で、再開の回数が残るときだけ
     再開の記録を書く。どちらの停止も `_limit_stop` が `--reopen` を案内する（設計の「上限の後の再開」の (2)）。"""
     exhausted = any(s.slots.used(slot) >= s.limits.retry + 1 for slot in (SLOT_MERGE, SLOT_POST))
-    expired = not s.pull.merged and _passed(s, deadline_of(s, None, None))
+    expired = not s.pull.merged and _checks_passed(s, deadline_of(s, None, None))
     if not (exhausted or expired):
         return Action(
             STOPPED,
@@ -275,7 +275,7 @@ def after_listed(s: DispatchState, outage: Optional[str]) -> Action:
 def _table(s: DispatchState) -> Action:
     """「`dispatch-merge` の打ち直し」の表。"""
     dl = deadline_of(s, s.flags.deadline, None)
-    late = not s.pull.merged and _passed(s, dl)
+    late = not s.pull.merged and _checks_passed(s, dl)
     running = pick_running(s.runs, s.limits.waiting)
     if running is not None:
         if s.flags.mode == RECHECK and late:
@@ -293,9 +293,9 @@ def _send_or_stop(s: DispatchState, slot: str, dl: Optional[str]) -> Action:
     """起動の要求を送る行に当たったとき（順 6〜8）。"""
     if s.slots.used(slot) >= s.limits.retry + 1:
         return _limit_stop(s, f"スロット {slot} の起動の回数を使い切った")
-    if not s.pull.merged and _passed(s, s.flags.deadline):
+    if not s.pull.merged and _checks_passed(s, s.flags.deadline):
         return Action(STOPPED, f"#{s.number} の承認 {s.approval} の待ちの期限 {s.flags.deadline} を過ぎた", PENDING)
-    if not s.pull.merged and _passed(s, dl):
+    if not s.pull.merged and _checks_passed(s, dl):
         return _limit_stop(s, f"通算の期限 {dl} を過ぎた")
     if s.flags.mode == RECHECK:
         return _recheck_stop(s, dl)

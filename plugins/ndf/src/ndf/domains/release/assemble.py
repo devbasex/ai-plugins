@@ -887,5 +887,5 @@ def _build(
     # 設定がマージ先と違えば、版上げのコミットがマージ先の HEAD を含むかも送る前に手元の Git で確かめる（#4795）
     if _touches_setting(committed):
         facts = facts._replace(**_reached(_head_section(work.git, head), run.merge, head, target)._asdict())
-    repo_git.run("push", "--quiet", "--", target.remote, f"{head}:refs/heads/{branch}")
+    repo_git.run("push", "--quiet", "--", target.remote, ":".join((head, f"refs/heads/{branch}")))
     return branch, branch_unit.next, title, facts._replace(head=head, instructions=tuple(sorted({*facts.instructions, *written})))

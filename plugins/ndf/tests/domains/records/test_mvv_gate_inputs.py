@@ -16,9 +16,11 @@ import pytest
 import sqlalchemy as sa
 
 from ndf import contracts
+from ndf.core import merge_approval
 from ndf.domains.records import cli, mvv_gate
 from ndf.domains.records import mvv_material_decide as mm
 from ndf.progress import command, definition, invoke, model, stage_inputs, store
+from ndf.progress.gate import finishing
 
 from . import test_mvv_gate as base
 from ._mvv_gate_records import failures as _failures
@@ -45,10 +47,18 @@ def test_the_flat_plan_input_keeps_todays_outcome(repo: Path, notes: list[tuple[
     assert [n for n, _ in notes] == [5]
 
 
+def test_no_skip_keeps_the_gate_and_writes_no_approval_trail(repo: Path, notes: list[tuple[int, str]]) -> None:
+    # #4520: 承認でない回答が残る工程の判定は、省ける判定でも省かず、承認の証跡の行を書かない
+    out = mvv_gate.gate(repo, "design", {**_plan_inputs(repo), mvv_gate.NO_SKIP: True}, _hub(5, DOCS), Ask(FOLLOW))
+    assert (out["skip"], out["why"]) == (False, [mvv_gate.OBJECTION_KEPT]) and "target" not in out
+    ((_, text),) = notes
+    assert merge_approval.MERGE_MARK not in text
+
+
 def test_the_gate_steps_are_steps_of_the_named_stage_documents() -> None:
     for gate_name, step_id in mvv_gate.GATE_STEPS.items():
-        doc = contracts.load_json(f"workflow/stages/{mvv_gate.GATE_STAGES[gate_name]}.json")
-        assert step_id in [name for task in doc["do"] for name in task]
+        docs = [contracts.load_json(f"workflow/stages/{name}.json") for name in mvv_gate.GATE_STAGES[gate_name]]
+        assert any(step_id in [name for task in doc["do"] for name in task] for doc in docs)
 
 
 def test_env_inputs_returns_the_plan_input_unchanged(repo: Path) -> None:
@@ -60,7 +70,7 @@ def test_env_inputs_returns_the_plan_input_unchanged(repo: Path) -> None:
     ("change", "kind"),
     [
         ({"unknown": 1}, "invalid"),
-        ({"design_pr": 4}, "invalid"),
+        ({"pr": 4}, "invalid"),
         ({"pace": "slow"}, "invalid"),
         ({"mode": None}, "input_missing"),
     ],
@@ -179,12 +189,10 @@ def test_both_entrypoints_judge_the_same_pr_with_the_same_input(
     tid = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["metrics"]["machine_id"]
     out_file = repo.parent / "outputs.json"
     out_file.write_text(json.dumps({"steps": [], "summary": "用意した", "outputs": {"worktree": str(repo), "branch": "design/x"}}))
-    assert command.main(["finish", tid, "作業場所の用意", "--output", str(out_file), "--reason", "手で"]) == 0
+    assert finishing.main(["finish", tid, "作業場所の用意", "--output", str(out_file), "--reason", "手で"]) == 0
     # 文脈の design_pr は判定する PR と違っても読まない（両方とも worktree のブランチの PR を判定する）
-    out_file.write_text(
-        json.dumps({"steps": [], "summary": "設計", "outputs": {"design_pr": 99, "mvv_gate": mm.gate_outcome("design", None, False, [])}})
-    )
-    assert command.main(["finish", tid, "設計", "--output", str(out_file), "--reason", "手で"]) == 0
+    out_file.write_text(json.dumps({"steps": [], "summary": "設計", "outputs": {"design_pr": 99}}))
+    assert finishing.main(["finish", tid, "設計", "--output", str(out_file), "--reason", "手で"]) == 0
     capsys.readouterr()
     monkeypatch.setattr(cli, "_hub", _hub(5, DOCS))
     seen: list[dict[str, Any]] = []
@@ -198,7 +206,7 @@ def test_both_entrypoints_judge_the_same_pr_with_the_same_input(
     by_machine = _cli_gate(repo, capsys, "design", "--machine", tid)
     monkeypatch.setenv("NDF_STAGE_INPUT", json.dumps(seen[0]))
     by_env = _cli_gate(repo, capsys, "design")
-    assert seen[0] == seen[1] and "design_pr" not in seen[0]
+    assert seen[0] == seen[1] and seen[0]["design_pr"] == 99 and {n for n, _ in notes} == {5}
     # 今回のコメントの URL だけが違う（どちらの起動もコメントを 1 件書く）
     same = [{**out["outputs"]["mvv_gate"], "note_url": None} for out in (by_machine, by_env)]
     assert same[0] == same[1] and by_env["outputs"]["mvv_gate"]["skip"] is True
@@ -267,7 +275,7 @@ def _set_pr(repo: Path, capsys: pytest.CaptureFixture[str], tid: str, pr: int) -
     try:
         out_file = repo.parent / f"pr-{pr}.json"
         out_file.write_text(json.dumps({"steps": [], "summary": "PR を作った", "outputs": {"pr": pr}}))
-        assert command.main(["finish", tid, "Pull Request", "--output", str(out_file), "--reason", "手で"]) == 0
+        assert finishing.main(["finish", tid, "Pull Request", "--output", str(out_file), "--reason", "手で"]) == 0
         capsys.readouterr()
     finally:
         monkey.undo()
@@ -318,18 +326,29 @@ def test_expect_pr_of_another_pr_stops_without_reading_judging_or_commenting(
     assert "56" not in out["summary"] and "12" not in out["summary"]
 
 
-def test_expect_pr_is_invalid_for_the_design_gate(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    _no_judging(monkeypatch)
+def test_expect_pr_of_the_design_gate_judges_only_the_branch_pr(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], notes: list[tuple[int, str]]
+) -> None:
     monkeypatch.setenv("NDF_STAGE_INPUT", json.dumps(_plan_inputs(repo)))
+    monkeypatch.setattr(cli, "_hub", lambda root, remote=None, repo=None: _UnreadHub(5, DOCS))
+    monkeypatch.setattr(mvv_gate.llm, "ask", lambda *a, **k: pytest.fail("LLM を呼んだ"))
+    out = _cli_gate(repo, capsys, "design", "--expect-pr", "6")
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "not_applicable") and notes == []
+    assert "5" not in out["summary"] and "6" not in out["summary"]
+    # 承認でない回答が残る手の finish は --no-skip も渡す。併せて渡しても番号を照らす（#4520）
+    out = _cli_gate(repo, capsys, "design", "--no-skip", "--expect-pr", "6")
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "not_applicable") and notes == []
+    monkeypatch.setattr(cli, "_hub", _hub(5, DOCS))
+    monkeypatch.setattr(mvv_gate, "gate", partial(mvv_gate.gate, ask=Ask(FOLLOW)))
     out = _cli_gate(repo, capsys, "design", "--expect-pr", "5")
-    assert (out["status"], out["cause"]["kind"]) == ("stopped", "invalid")
+    assert out["status"] == "ok" and out["outputs"]["mvv_gate"]["pr"] == 5 and [n for n, _ in notes] == [5]
 
 
 def test_expect_pr_without_the_pr_in_the_context_is_input_missing(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.chdir(repo)
-    assert command.main(["new", "s1", "--mode", "standard", "--issues", "3959", "--pace", "fast"]) == 0
+    assert command.main(["new", "s1", "--mode", "light", "--issues", "3959", "--pace", "fast"]) == 0
     tid = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["metrics"]["machine_id"]
     monkeypatch.delenv("NDF_STAGE_INPUT", raising=False)
     _no_judging(monkeypatch)

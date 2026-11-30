@@ -13,8 +13,8 @@
     },
     {
       "id": "ndf-parallel",
-      "name": "NDF の並列の計画",
-      "meaning": "並列の計画がレーンを同時に進め、オーガナイザーがレーンのリクエストへ答え、エピックを進めるときの語。レーン・一時レーン・計画のジャーナル・マシンの上限"
+      "name": "NDF の並列開発計画",
+      "meaning": "並列開発計画がレーンを同時に進め、オーガナイザーがレーンのリクエストへ答え、エピックを進めるときの語。レーン・一時レーン・計画のジャーナル・マシンの上限"
     },
     {
       "id": "ndf-loop",
@@ -79,7 +79,7 @@
     {
       "id": "ndf-cross-review",
       "name": "NDF の cross-review",
-      "meaning": "Pull Request のレビューを CLI へ委譲し、新しい指摘が出なくなるまで回す収束ループの語。指摘・反証・総評・修正担当"
+      "meaning": "Pull Request のレビューを CLI へ委譲し、指摘の修正と検証を定めた回数と終了条件で行う機能の用語。指摘・反証・総評・修正担当・責了"
     },
     {
       "id": "ndf-cross-refactoring",
@@ -1299,29 +1299,34 @@
     {
       "term": "スプリント実行計画",
       "context": "ndf-parallel",
-      "meaning": "提案中の名称（#4550。今の呼び名は「実行計画」）。1 つのスプリントの中の作業（課題のまとまりの設計か実装）・分けた理由・依存を持つ計画。この設計案では、開始時に JSON ファイルを渡す。開始後はスプリントのステートマシンの事象が SSOT になり、JSON ファイルを直しても反映されないようにし、保存された計画をコマンドで出力する",
+      "meaning": "課題のまとまりごとのスプリントを作業として JSON に並べる計画（形はスキーマ sprint-plan.schema.json）。計画全体の目標を goal に、各作業に対象の課題・触る場所・先に終わる作業を書く。並列開発計画のレーンが名前で指すか、単独で ndf lanes init または ndf lanes start に渡し、作成の時点で作業がレーンの行へ展開される",
       "code": "sprint_plan",
-      "source": "issues/issue-4550-design.md"
+      "source": "plugins/ndf/contracts/workflow/sprint-plan.schema.json",
+      "deprecated": [
+        "実行計画"
+      ],
+      "deprecated_except": [
+        "テスト実行計画",
+        "SQL の実行計画",
+        "クエリの実行計画"
+      ]
     },
     {
       "term": "並列開発計画",
       "context": "ndf-parallel",
-      "meaning": "提案中の名称（#4550。今の呼び名は「並列の計画」）。同時に進めるレーン・分けた理由・依存を持つ計画。この設計案では、開始時に JSON ファイルを渡す。開始後は計画のステートマシンとレーンのステートマシンの事象が SSOT になり、JSON ファイルを直しても反映されないようにし、保存された計画をコマンドで出力する",
+      "meaning": "計画の保存先のリポジトリに置き、同時に進めるレーンの一覧と、レーンに共通の決まりを書く JSON の計画（形はスキーマ parallel-plan.schema.json。レーンは別のリポジトリでもよい）。オーガナイザーが読む。名前（計画名）を持つ",
       "code": "parallel_plan",
-      "source": "issues/issue-4550-design.md"
+      "source": "plugins/ndf/contracts/workflow/parallel-plan.schema.json",
+      "deprecated": [
+        "並列の計画"
+      ]
     },
     {
       "term": "計画の作業",
       "context": "ndf-parallel",
-      "meaning": "この設計案（#4550）で、スプリント実行計画が順を決める単位。課題のまとまりの設計か実装を指し、それぞれに進行を記録するステートマシンを作る",
+      "meaning": "スプリント実行計画に並べる 1 件。課題のまとまり 1 つを流すスプリント 1 つで、耐久ワークフローがレーンの行として起動する",
       "code": "plan_work",
-      "source": "issues/issue-4550-design.md"
-    },
-    {
-      "term": "実行計画",
-      "context": "ndf-parallel",
-      "meaning": "スプリントの課題を、バンドル・工程ごとの依存・触る箇所・着手できる時点で並べた表。オーケストレーターが持つ",
-      "source": "docs/specifications/ndf-execution-plan-and-parallel-capacity.md"
+      "source": "plugins/ndf/contracts/workflow/sprint-plan.schema.json"
     },
     {
       "term": "バンドル",
@@ -1333,7 +1338,7 @@
     {
       "term": "課題グループ",
       "context": "ndf-parallel",
-      "meaning": "マイルストーンの説明に書く、触る場所の見込みと依存で分けた課題の集合。実行計画のバンドルの初期値",
+      "meaning": "マイルストーンの説明に書く、触る場所の見込みと依存で分けた課題の集合。スプリント実行計画を書くときの作業の候補。スプリント実行計画の JSON では、課題グループ 1 つを作業 1 つ（works[].issues）にし、課題グループの依存を作業の after にする",
       "source": "docs/specifications/ndf-execution-plan-and-parallel-capacity.md"
     },
     {
@@ -2206,7 +2211,7 @@
     {
       "term": "引継ぎの対象",
       "context": "ndf-relay",
-      "meaning": "引継ぎ文書 1 本が受け持つ仕事のまとまり（並列の計画・開発ループ・スプリント・マイルストーン・課題のどれか）。名の頭（parallel- / loop- / sprint- / milestone- / issue-）になる",
+      "meaning": "引継ぎ文書 1 本が受け持つ仕事のまとまり（並列開発計画・開発ループ・スプリント・マイルストーン・課題のどれか）。名の頭（parallel- / loop- / sprint- / milestone- / issue-）になる",
       "source": "plugins/ndf/skills/development-workflow/references/handoff.md"
     },
     {
@@ -2613,7 +2618,7 @@
     {
       "term": "エピック",
       "context": "ndf-parallel",
-      "meaning": "複数のスプリント・レーン・バージョンにまたがる作業のまとまり。並列の計画 1 つか、続く複数の並列の計画で進める",
+      "meaning": "複数のスプリント・レーン・バージョンにまたがる作業のまとまり。並列開発計画 1 つか、続く複数の並列開発計画で進める",
       "code": "epic",
       "pending_source": "issues/issue-3600-requirements.md"
     },
@@ -2626,7 +2631,7 @@
     {
       "term": "エピックの完了条件",
       "context": "ndf-parallel",
-      "meaning": "エピックが終わったと判定する、観測できる項目の一覧。定義はアーキテクチャ設計書の表に置き、並列の計画は番号で指す。status が進捗を出す。Issue ごとの条件は受け入れ条件と呼び分ける",
+      "meaning": "エピックが終わったと判定する、観測できる項目の一覧。定義はアーキテクチャ設計書の表に置き、並列開発計画は番号で指す。status が進捗を出す。Issue ごとの条件は受け入れ条件と呼び分ける",
       "pending_source": "issues/issue-3600-requirements.md"
     },
     {
@@ -2650,7 +2655,7 @@
     {
       "term": "完了条件待ち",
       "context": "ndf-parallel",
-      "meaning": "`epic` フィールドを持つ並列の計画で、全レーンの行が終わり、エピックのリクエストのほかにリクエスト（用語集のリクエスト）が無く、完了を止める条件のどれかが残っている状態（完了条件の項目が残る・最後の行の後に判定し直せていない・判定の作業ディレクトリが残る）。計画の状態の値として持たず、行とイベントから導く。導いた結果は `ndf lanes status` の結果 JSON の `metrics.epic_state`（値 `waiting_done`）に出し、Factory はこの値を読む",
+      "meaning": "`epic` フィールドを持つ並列開発計画で、全レーンの行が終わり、エピックのリクエストのほかにリクエスト（用語集のリクエスト）が無く、完了を止める条件のどれかが残っている状態（完了条件の項目が残る・最後の行の後に判定し直せていない・判定の作業ディレクトリが残る）。計画の状態の値として持たず、行とイベントから導く。導いた結果は `ndf lanes status` の結果 JSON の `metrics.epic_state`（値 `waiting_done`）に出し、Factory はこの値を読む",
       "pending_source": "issues/issue-3600-design.md"
     },
     {
@@ -3304,8 +3309,9 @@
     {
       "term": "ラウンドを足す",
       "context": "ndf-cross-review",
-      "meaning": "final が確定したレビューの状態ファイルの final を外し、履歴を残したまま次の番号のラウンドから収束ループを続けること。state.py init の再開の経路が行い、reopens に 1 件残す",
-      "source": "docs/specifications/cross-review-reopen-and-hook-deadline.md"
+      "meaning": "終わった後に同じコマンドを実行し直し、延長ラウンドを 1 つ回すこと",
+      "source": "",
+      "pending_source": "issues/issue-4850-design.md"
     },
     {
       "term": "hook の締め切り",
@@ -3725,7 +3731,7 @@
     {
       "term": "anon の起点",
       "context": "ndf-parallel",
-      "meaning": "実行計画の開始時（動いている本数が 0）に測った cgroup の anon。1 本の重さを測る差の基準",
+      "meaning": "スプリント実行計画の開始時（動いている本数が 0）に測った cgroup の anon。1 本の重さを測る差の基準",
       "source": "docs/specifications/ndf-execution-plan-and-parallel-capacity.md"
     },
     {
@@ -4074,6 +4080,45 @@
       "context": "ndf-cross-review",
       "meaning": "判定で、通した担当の読んだファイル数をレビュー範囲のファイル数と突き合わせ、半分に満たない・測れない担当の「通した」を収束に数えないこと",
       "source": "docs/specifications/cross-review-review-scope.md"
+    },
+    {
+      "term": "責了",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review の終わり方の 1 つ。最後のラウンドで修正が入り（修正が必須の major・CI の失敗・テストの失敗のどれかを直した）、修正の前の判定に critical が無いとき、修正担当が直して自己レビューを残し、関連するテストが成功したことで終える。指摘が 0 件でも、CI かテストの失敗を直したラウンドは責了になる。レビュー済みと同じに扱う",
+      "source": "",
+      "pending_source": "issues/issue-4850-design.md",
+      "code": "signed_off"
+    },
+    {
+      "term": "通常ラウンド",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review のラウンドのうち、最初の起動から番号の順に回すもの。1 つの PR を通して --max-rounds（設計の PR は 3、ほかは 4）まで回し、途中で止まった後の再開では残りを続けて回す",
+      "source": "",
+      "pending_source": "issues/issue-4850-design.md",
+      "code": "normal"
+    },
+    {
+      "term": "延長ラウンド",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、延長ラウンドの途中で止まった後の再開、最後のラウンドで critical を直した後に足す。相手役は、通常ラウンドと同じ範囲の規則で、前に読まれたコミットからの差分を読む。回せる数は予備延長枠の大きさまでである",
+      "source": "",
+      "pending_source": "issues/issue-4850-design.md",
+      "code": "extension"
+    },
+    {
+      "term": "関連するテスト",
+      "context": "ndf-cross-review",
+      "meaning": "ラウンドで変わったファイルから機械が選んだ、手元で実行するテストのファイル",
+      "source": "",
+      "pending_source": "issues/issue-4850-design.md"
+    },
+    {
+      "term": "予備延長枠",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review の 1 つの PR で延長ラウンドを回せる数。基本の大きさ 2 に、その PR の承認ゲートの変更要求の回数を足した数である。PR を通して数え、再開でも掛け直しでも戻らない。使い切った後は、延長ラウンドを足さずに人へ戻す",
+      "source": "",
+      "pending_source": "issues/issue-4850-design.md",
+      "code": "cross-review.extension-rounds"
     },
     {
       "term": "AI の実行量",
@@ -5009,15 +5054,9 @@
       "source": "docs/specifications/ndf-relay-multi-session-supervisor.md"
     },
     {
-      "term": "並列の計画",
-      "context": "ndf-parallel",
-      "meaning": "計画の保存先のリポジトリに置き、同時に進めるレーンの一覧と、レーンに共通の決まりを書いた 1 つの文書（レーンは別のリポジトリでもよい）。オーガナイザーが読む。名前（計画名）を持つ",
-      "source": "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md"
-    },
-    {
       "term": "レーン",
       "context": "ndf-parallel",
-      "meaning": "並列の計画の下で、名前つきのラッパー 1 本が進める開発の流れ。最初の入力は開発ループかスプリントの 1 つ。レーンのリポジトリは計画の保存先と違ってもよい（別のリポジトリのレーン）。名前は役割を含めず、役割は計画の設定の入力で読む。物理層のラッパーとフロー層の流れの組",
+      "meaning": "並列開発計画の下で、名前つきのラッパー 1 本が進める開発の流れ。最初の入力には、初期の 1 行（input）か行の一覧（rows）を指定する。スプリント実行計画の名前（sprint_plan）も指定でき、参照したスプリント実行計画の作業を順に起動する行へ展開する。レーンのリポジトリは計画の保存先と違ってもよい（別のリポジトリのレーン）。名前は役割を含めず、役割は計画の設定の入力で読む。物理層のラッパーとフロー層の流れの組",
       "source": "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md",
       "deprecated": [
         "ライン"
@@ -5026,7 +5065,7 @@
     {
       "term": "オーガナイザー",
       "context": "ndf-parallel",
-      "meaning": "--parallel <計画名> で起動した conductor の役割。レーンの承認待ちをリクエストとして受けて問うか自分で決め、回答を送る（設計の承認ではレーンのリポジトリで設計 Pull Request をマージする）。レーンの起動・再起動・監視とリリースのまとめは耐久ワークフローが行う。人との窓口は計画ごとにオーガナイザー 1 つ。リレーハブとは別。並列の計画のまとめ役はオーケストレーターと呼ばない。開発者ごとの手元のマシンでは手元で起動しない",
+      "meaning": "--parallel <計画名> で起動した conductor の役割。レーンの承認待ちをリクエストとして受けて問うか自分で決め、回答を送る（設計の承認ではレーンのリポジトリで設計 Pull Request をマージする）。レーンの起動・再起動・監視とリリースのまとめは耐久ワークフローが行う。人との窓口は計画ごとにオーガナイザー 1 つ。リレーハブとは別。並列開発計画のまとめ役はオーケストレーターと呼ばない。開発者ごとの手元のマシンでは手元で起動しない",
       "source": "docs/specifications/ndf-parallel-durable-lane-launch.md"
     },
     {
@@ -5047,7 +5086,7 @@
     {
       "term": "別のリポジトリのレーン",
       "context": "ndf-parallel",
-      "meaning": "並列の計画の置かれたリポジトリと違うリポジトリで動く、計画のレーン。質問と承認はオーガナイザーを通し、リリースは自分のリポジトリのチャネルへ出す",
+      "meaning": "並列開発計画の置かれたリポジトリと違うリポジトリで動く、計画のレーン。質問と承認はオーガナイザーを通し、リリースは自分のリポジトリのチャネルへ出す",
       "source": "plugins/ndf/skills/development-workflow/references/parallel.md"
     },
     {
@@ -5077,7 +5116,7 @@
     {
       "term": "相手のレーン",
       "context": "ndf-parallel",
-      "meaning": "リクエストした側が並列の計画へ足す、相手のリポジトリのクローンを repo にした別のリポジトリのレーン。相手の課題を最初の入力に持つ",
+      "meaning": "リクエストした側が並列開発計画へ足す、相手のリポジトリのクローンを repo にした別のリポジトリのレーン。相手の課題を最初の入力に持つ",
       "source": "plugins/ndf/skills/development-workflow/references/parallel-cross-repo.md"
     },
     {
@@ -5095,7 +5134,7 @@
     {
       "term": "計画の保存先",
       "context": "ndf-parallel",
-      "meaning": "並列の計画を作ったリポジトリのメインディレクトリ（計画ごとのファイルはその下の .ndf/parallel/<計画名>/ に置く）。計画の所在の一覧は、このメインディレクトリの絶対パスで持つ。リクエスト・回答の記録のキーは計画の保存先と計画名から求め、その値は <計画の保存先>/.ndf/parallel/<計画名> の絶対パスのまま変えない",
+      "meaning": "並列開発計画を作ったリポジトリのメインディレクトリ（計画ごとのファイルはその下の .ndf/parallel/<計画名>/ に置く）。計画の所在の一覧は、このメインディレクトリの絶対パスで持つ。リクエスト・回答の記録のキーは計画の保存先と計画名から求め、その値は <計画の保存先>/.ndf/parallel/<計画名> の絶対パスのまま変えない",
       "source": "docs/specifications/ndf-parallel-other-repo-lanes-and-outside-plan.md"
     },
     {
@@ -5119,7 +5158,7 @@
     {
       "term": "保留したループの 1 回",
       "context": "ndf-parallel",
-      "meaning": "並列の計画のループのレーンで、回答を待たずに締めたループの 1 回（リリース待ち・質問待ち）。課題は締め直すまで選定から外し、回答の後に残りの工程を流して 1 回だけ締め直す",
+      "meaning": "並列開発計画のループのレーンで、回答を待たずに締めたループの 1 回（リリース待ち・質問待ち）。課題は締め直すまで選定から外し、回答の後に残りの工程を流して 1 回だけ締め直す",
       "source": "plugins/ndf/skills/development-workflow/references/loop.md"
     },
     {
@@ -5429,7 +5468,7 @@
     {
       "term": "設計の承認のリクエスト",
       "context": "ndf-parallel",
-      "meaning": "並列の計画のレーンが、設計承認ゲートの判断をオーガナイザーへ求めて送るリクエスト。設計 PR の先頭の SHA を持つ",
+      "meaning": "並列開発計画のレーンが、設計承認ゲートの判断をオーガナイザーへ求めて送るリクエスト。設計 PR の先頭の SHA を持つ",
       "source": "docs/specifications/ndf-loop-human-answer-delivery.md"
     },
     {
@@ -5441,7 +5480,7 @@
     {
       "term": "前のループ",
       "context": "ndf-parallel",
-      "meaning": "同じリポジトリの開発ループのうち、並列の計画のレーンでないもの。その回答がまだの人の判断待ちは、オーガナイザーの質問の一覧に出す",
+      "meaning": "同じリポジトリの開発ループのうち、並列開発計画のレーンでないもの。その回答がまだの人の判断待ちは、オーガナイザーの質問の一覧に出す",
       "source": "docs/specifications/ndf-loop-human-answer-delivery.md"
     },
     {
@@ -5459,7 +5498,7 @@
     {
       "term": "一覧の失敗の質問",
       "context": "ndf-parallel",
-      "meaning": "状態の一覧の失敗が停滞の区切りより長く続いたときに、並列の計画のオーガナイザーの耐久ワークフローが自分で立てる質問（kind は observe）。一覧の終了コードと標準エラーの末尾 1 行を持ち、一覧が成功に戻れば外れる",
+      "meaning": "状態の一覧の失敗が停滞の区切りより長く続いたときに、並列開発計画のオーガナイザーの耐久ワークフローが自分で立てる質問（kind は observe）。一覧の終了コードと標準エラーの末尾 1 行を持ち、一覧が成功に戻れば外れる",
       "source": "docs/specifications/ndf-shared-venv-and-relay-ls-failure.md"
     },
     {
@@ -5970,7 +6009,7 @@
     {
       "term": "計画のジャーナル",
       "context": "ndf-parallel",
-      "meaning": "1 つの並列の計画を続けるのに要る状態を、計画の保存先に持つ記録。受けた行を足す ledger.jsonl と、ジャーナルのチェックポイントからなる",
+      "meaning": "1 つの並列開発計画を続けるのに要る状態を、計画の保存先に持つ記録。受けた行を足す ledger.jsonl と、ジャーナルのチェックポイントからなる",
       "source": "docs/specifications/ndf-parallel-plan-ledger.md"
     },
     {
@@ -6546,7 +6585,7 @@
     {
       "term": "課題のまとまり",
       "context": "ndf-parallel",
-      "meaning": "並列の計画を作る時点で、似た課題を、1 本の実装の Pull Request でレビューするためにまとめたもの。スプリントのレーンの入力に書き、まとまり 1 つが実装の Pull Request 1 本になる。1 件の課題だけのまとまりもある",
+      "meaning": "並列開発計画のレーンに行（input・rows）を直接書くときは、同じスプリントの中で 1 つの実装の Pull Request としてレビューする課題の組。1 つのスプリントに複数のまとまりを置け、まとまりごとに実装の Pull Request を作る。スプリント実行計画では、この組を 1 つの作業として書き、1 つのスプリントで進める。そのスプリントで作る実装の Pull Request の分け方は、スプリントの中の実装計画で決める。1 件の課題だけのまとまりもある",
       "source": "docs/specifications/ndf-parallel-issue-bundles.md"
     },
     {
@@ -6655,7 +6694,7 @@
     {
       "term": "1 スプリントのレーン",
       "context": "ndf-parallel",
-      "meaning": "並列の計画のレーンのうち、最初の入力が課題の番号（`/goal /ndf:development-workflow #<課題>`）のもの。開発ループのレーン・一時レーンと区別する",
+      "meaning": "並列開発計画のレーンのうち、最初の入力が課題の番号（`/goal /ndf:development-workflow #<課題>`）のもの。開発ループのレーン・一時レーンと区別する",
       "source": "docs/specifications/ndf-parallel-lane-end-and-verify-close.md"
     },
     {
@@ -6906,7 +6945,7 @@
     {
       "term": "レビューの単位",
       "context": "ndf-branch-strategy",
-      "meaning": "1 本の PR にまとめ、1 回のコードレビューを掛ける変更のまとまり。実装計画の欄が決め、実行計画の実装の行 1 つ・実装のプラン 1 本・単位の PR 1 本になる（旧い意味の PR の種類ごとのレビューの組は #3881 が扱う）",
+      "meaning": "1 本の PR にまとめ、1 回のコードレビューを掛ける変更のまとまり。実装計画の欄が決め、実装のプラン 1 本・単位の PR 1 本になる。スプリント実行計画はスプリントの単位で作業を並べ、レビューの単位はスプリントの中の実装計画が決める（旧い意味の PR の種類ごとのレビューの組は #3881 が扱う）",
       "source": "docs/specifications/ndf-review-units-and-refactoring-timing.md"
     },
     {
@@ -6919,19 +6958,19 @@
       "term": "単位のファイル",
       "context": "ndf-branch-strategy",
       "meaning": "実装計画と組の JSON ファイル。タスクとレビューの単位の SSOT で、実装計画の単位の表はここから作る",
-      "source": "issues/issue-3702-design.md"
+      "source": "docs/specifications/ndf-review-units-file-and-design-gate.md"
     },
     {
       "term": "実行順",
       "context": "ndf-branch-strategy",
       "meaning": "レビューの単位の依存の深さを表す番号。先に要る単位の実行順の最大に 1 を足した値である。単位は、先に要る単位をすべてマージしたら始める",
-      "source": "issues/issue-3702-design.md"
+      "source": "docs/specifications/ndf-review-units-file-and-design-gate.md"
     },
     {
       "term": "分け方の案",
       "context": "ndf-branch-strategy",
       "meaning": "大きさの目安や上限を超えたレビューの単位を、タスクの依存の順に区切り直した案",
-      "source": "issues/issue-3702-design.md"
+      "source": "docs/specifications/ndf-review-units-file-and-design-gate.md"
     },
     {
       "term": "つなぎ目",
@@ -7665,13 +7704,13 @@
     {
       "term": "確定の後の承認ゲート",
       "context": "ndf-parallel",
-      "meaning": "並列の計画で、リリース承認ゲートの承認（確定）を受けた後に、リリースのワークフローが承認ゲート（終了コード 10）で終わること",
+      "meaning": "並列開発計画で、リリース承認ゲートの承認（確定）を受けた後に、リリースのワークフローが承認ゲート（終了コード 10）で終わること",
       "source": "docs/specifications/ndf-parallel-helper-confirmed-gate-and-launch-wait.md"
     },
     {
       "term": "リクエスト",
       "context": "ndf-parallel",
-      "meaning": "並列の計画のレーンか一時レーンがオーガナイザーへ送る質問・承認の求め。ジャーナルに 1 行で残り、id を持つ",
+      "meaning": "並列開発計画のレーンか一時レーンがオーガナイザーへ送る質問・承認の求め。ジャーナルに 1 行で残り、id を持つ",
       "source": "docs/specifications/ndf-parallel-helper-confirmed-gate-and-launch-wait.md",
       "deprecated": [
         "依頼"
@@ -7681,7 +7720,7 @@
     {
       "term": "同じ質問",
       "context": "ndf-parallel",
-      "meaning": "並列の計画で、一時レーンの区分つきの質問のうち、同じ一時レーンの名前・同じ区分・同じ質問の対象（ブランチなら HEAD のコミットの 40 桁まで）を持つもの。言い回しの違いは数えない。1 スプリントのレーンと開発ループのレーンの質問は比べず、質問の対象が空の質問はどの質問とも同じ質問にならない",
+      "meaning": "並列開発計画で、一時レーンの区分つきの質問のうち、同じ一時レーンの名前・同じ区分・同じ質問の対象（ブランチなら HEAD のコミットの 40 桁まで）を持つもの。言い回しの違いは数えない。1 スプリントのレーンと開発ループのレーンの質問は比べず、質問の対象が空の質問はどの質問とも同じ質問にならない",
       "source": "docs/specifications/ndf-parallel-sprint-design-gate-and-helper-reused-answers.md"
     },
     {
@@ -7693,7 +7732,7 @@
     {
       "term": "質問の対象",
       "context": "ndf-parallel",
-      "meaning": "並列の計画で、区分つきの質問が操作する対象を表す 1 つの文字列。`<ブランチ名>@<HEAD のコミットの 40 桁>` か `#<課題か PR の番号>`。`request-ask` が質問の文の対象の行から読み、ブランチの HEAD のコミットは質問を受けた時点に求めて足し、計画のジャーナルのリクエストの行の `target` に残す",
+      "meaning": "並列開発計画で、区分つきの質問が操作する対象を表す 1 つの文字列。`<ブランチ名>@<HEAD のコミットの 40 桁>` か `#<課題か PR の番号>`。`request-ask` が質問の文の対象の行から読み、ブランチの HEAD のコミットは質問を受けた時点に求めて足し、計画のジャーナルのリクエストの行の `target` に残す",
       "source": "docs/specifications/ndf-parallel-sprint-design-gate-and-helper-reused-answers.md"
     },
     {
@@ -7853,13 +7892,13 @@
     {
       "term": "設計承認のリクエスト",
       "context": "ndf-parallel",
-      "meaning": "並列の計画のレーン（開発ループのレーンと 1 スプリントのレーン）が設計承認ゲートでオーガナイザーへ送る、設計 PR の承認のリクエスト。計画のジャーナルの `kind: gate1` の行で、`answer --approved` が設計 PR をマージし、MVV 判定と古いリクエストの整理が掛かる",
+      "meaning": "並列開発計画のレーン（開発ループのレーンと 1 スプリントのレーン）が設計承認ゲートでオーガナイザーへ送る、設計 PR の承認のリクエスト。計画のジャーナルの `kind: gate1` の行で、`answer --approved` が設計 PR をマージし、MVV 判定と古いリクエストの整理が掛かる",
       "source": "docs/specifications/ndf-parallel-sprint-design-gate-and-helper-reused-answers.md"
     },
     {
       "term": "区分つきの質問",
       "context": "ndf-parallel",
-      "meaning": "`metadata.source` に区分（`ndf-gate:<番号>`・`ndf-ask:<名前>`）を持つ `AskUserQuestion`。並列の計画のレーンと一時レーンが出すと、質問の hook が `parallel.py request-ask` でオーガナイザーへ送り、計画のジャーナルの `kind: ask` の行になる。1 スプリントのレーンの区分 `ndf-gate:1` の質問が、承認の行で承認ゲートで終わった設計 PR を 1 本だけ指し、その PR が開いていて先頭のコミットを読めたときは `kind: gate1` の行（設計承認のリクエスト）になる",
+      "meaning": "`metadata.source` に区分（`ndf-gate:<番号>`・`ndf-ask:<名前>`）を持つ `AskUserQuestion`。並列開発計画のレーンと一時レーンが出すと、質問の hook が `parallel.py request-ask` でオーガナイザーへ送り、計画のジャーナルの `kind: ask` の行になる。1 スプリントのレーンの区分 `ndf-gate:1` の質問が、承認の行で承認ゲートで終わった設計 PR を 1 本だけ指し、その PR が開いていて先頭のコミットを読めたときは `kind: gate1` の行（設計承認のリクエスト）になる",
       "source": "docs/specifications/ndf-parallel-sprint-design-gate-and-helper-reused-answers.md"
     },
     {
@@ -8553,7 +8592,7 @@
     {
       "term": "計画の時点の判定",
       "context": "ndf-workflow",
-      "meaning": "開発計画（並列の計画・実行計画・開発ループの周）の行に載せる課題ごとのモードと根拠（judgments）。行のモードはここからコードが決め、スプリントでは ndf progress new の --mode に渡る参考の値になる",
+      "meaning": "並列開発計画の行と開発ループの周に載せる、課題ごとのモードと根拠（judgments）。行のモードはここからコードが決め、スプリントでは ndf progress new の --mode に渡る参考の値になる。スプリント実行計画の作業は judgments を持たない。作業のモードは args の --mode で指定し、省くと standard で始まる。モード判定の結果を使うときは、計画を書くときに判定して --mode に書く",
       "source": "",
       "pending_source": "issues/issue-4517-design.md"
     },
@@ -8591,13 +8630,13 @@
       "term": "開き直し",
       "context": "ndf-workflow",
       "meaning": "終えた工程や途中の工程を未着手に戻し、その工程で開き直す前に記録した結果と承認を、次の作業の判断に使わないこと。過去の記録は残る",
-      "pending_source": "issues/issue-4520-design.md"
+      "source": "docs/specifications/ndf-stage-reopen-and-approval-hold.md"
     },
     {
       "term": "有効な承認",
       "context": "ndf-workflow",
       "meaning": "承認ゲートを持つ工程の、最後に開き直した後の最新の回答が承認で、回答者に提示した対象が現在の対象と一致し、承認ゲートの承認の検査を満たすもの。比べる項目は、この語の SSOT が定める",
-      "pending_source": "issues/issue-4520-design.md"
+      "source": "docs/specifications/ndf-stage-reopen-and-approval-hold.md"
     },
     {
       "term": "起動の設定",
@@ -8646,6 +8685,109 @@
       "context": "ndf-agent-cli",
       "meaning": "同じ失敗への 2 回目以降の起動で、モデルか effort を 1 つ上にすること",
       "source": "docs/specifications/ndf-launch-model-experiment.md"
+    },
+    {
+      "term": "消えたレーン",
+      "context": "ndf-parallel",
+      "meaning": "再開の判定で、実行中の作業（スプリントか開発ループ）を持ち、ラッパーが動いていないと確かめられ、記録の読み取りの失敗・動いている工程の処理・回答待ちによる持ち越しにも当たらないレーン",
+      "source": "plugins/ndf/skills/development-workflow/references/parallel.md"
+    },
+    {
+      "term": "再開の指示",
+      "code": "row_recovery_requested",
+      "context": "ndf-parallel",
+      "meaning": "実行中か区切りで止めた計画に ndf lanes start を実行するか、--instructed を付けずに ndf lanes run で監視を再開したときに、実行中の作業へ記録する指示。耐久ワークフローは、指示のあった作業のレーンが消えていれば 1 回だけ起動し直す",
+      "source": "plugins/ndf/skills/development-workflow/references/parallel.md"
+    },
+    {
+      "term": "フェーズ",
+      "context": "ndf-parallel",
+      "meaning": "並列開発計画が排他と順序を決める単位で、工程の定義の `metadata.ndf.phase` が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（`contracts/workflow/phases.json`）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "フェーズの排他",
+      "context": "ndf-parallel",
+      "meaning": "ほかのレーンの行との間で、同じフェーズに入ってよいかを決める規則。`none`・`after_touches`・`registered_paths`・`organizer_batch` の 4 種類",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "フェーズの順序",
+      "context": "ndf-parallel",
+      "meaning": "同じ行の中で、どのフェーズが終わった後に始めてよいか。フェーズの表の `requires` が持ち、排他とは別に判定する",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "フェーズの待ち",
+      "context": "ndf-parallel",
+      "meaning": "行がフェーズの最初の工程の手前で、そのフェーズの排他が許すまで止まっている状態。レーンのステートマシンの `row_held` で表す。実装の待ちはその 1 つ",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "担い手",
+      "context": "ndf-parallel",
+      "meaning": "フェーズの工程を流す主体。フェーズの表の `carrier` に、レーンの conductor（`lane`）かオーガナイザー（`organizer`）の値で持つ",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "設計のフェーズ",
+      "context": "ndf-parallel",
+      "meaning": "工程の定義の `metadata.ndf.phase` が `design` の工程の並び。設計承認ゲートと設計 Pull Request のマージを含む",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "実装のフェーズ",
+      "context": "ndf-parallel",
+      "meaning": "工程の定義の `metadata.ndf.phase` が `implement` の工程の並び（`standard` では実装〜Pull Request）",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "実装の待ち",
+      "context": "ndf-parallel",
+      "meaning": "スプリントの行が実装のフェーズの最初の工程の手前で、レーンの `after` を満たし `touches` が確定するまで止まっている状態",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "空いた時間にやることの一覧",
+      "context": "ndf-parallel",
+      "meaning": "計画のステートマシンが持つ、マシンのスロットが空いたときに耐久ワークフローが新しいレーンとして流す課題の並び。優先順位の順に並ぶ",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "割り当て",
+      "context": "ndf-parallel",
+      "meaning": "耐久ワークフローが、空きのある読み直しで、空いた時間にやることの一覧の先頭の課題を新しいレーンとして計画へ足すこと",
+      "source": "",
+      "pending_source": "issues/issue-4050-4088-design.md"
+    },
+    {
+      "term": "見守りプロセス",
+      "context": "ndf-parallel",
+      "meaning": "並列開発計画ごとに 1 本動き、計画を進める耐久ワークフローを子として起動して、落ちたら起動し直し、プラグインの新しいバージョンが入ったら新しいバージョンで起動し直すプロセス（ndf lanes keep）",
+      "code": "keep",
+      "pending_source": "issues/issue-4304-design.md"
+    },
+    {
+      "term": "回答の返送",
+      "context": "ndf-parallel",
+      "meaning": "オーガナイザーが記録した回答を、計画を進める耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること",
+      "pending_source": "issues/issue-4304-design.md"
+    },
+    {
+      "term": "リリースの提示のリクエスト",
+      "context": "ndf-parallel",
+      "meaning": "計画を進める耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト",
+      "code": "release_ready",
+      "pending_source": "issues/issue-4304-design.md"
     }
   ]
 }

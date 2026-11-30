@@ -1,0 +1,187 @@
+"""`ndf ci merge` のマージの送り方と、提示に結び付いたマージ（#4795）の照らし合わせ（`ci_cli` から分けた）。
+
+- `bound_check`: `--approved-config`・`--presentation`・`--approval` を今のマージ先の設定と有効な最新の承認に照らす
+- `method_check`: 本番のブランチ宛ての PR で、マージ先の設定の `merge.method` を GitHub の規則と照らし、送り方（`Plan`）を決める
+- `strict_fast_forward`: 規則の無い `strict` の早送り
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from typing import Any, NamedTuple, Optional, Protocol
+
+from ndf import ci_queue
+from ndf.adapters import github as github_mod
+from ndf.adapters import github_merge, github_queue
+from ndf.adapters.github import GitHub, MergeOutcome, Pull
+from ndf.adapters.github_rules import method_facts_of
+from ndf.contracts import result
+from ndf.core import branch_strategy, merge_approval, merge_method, release_config
+from ndf.core.production_merge import Verdict
+from ndf.domains.release import land, route_decide
+
+
+class Rejudging(Protocol):
+    """マージの直前に読み直した設定で照らし直す関数（`ci_cli._Rejudge`）。`held.bound` は提示に結び付いたマージの照らす値。"""
+
+    held: Any
+
+    def __call__(self, text: Optional[str]) -> Optional[MergeOutcome]: ...
+
+
+# `metrics.gate` の値（`ndf ci merge` の承認待ち・先送りと `ndf ci ask` が共有する）
+GATE_NAME = "production-merge"
+
+
+def stale(target: merge_approval.MergeTarget, detail: str, verdict: Optional[Verdict] = None) -> dict:
+    """承認の取り直しで止まる結果。再試行のコマンドは工程の実行側が組む（状態機械の ID と工程を知らないため）。"""
+    metrics: dict[str, Any] = {"gate": GATE_NAME}
+    if verdict is not None:
+        metrics["verdict"] = verdict.value
+    return result.stopped(
+        ci_queue.TOOL, merge_approval.STALE_KIND, detail, instance=target.head, items=ci_queue.pr_items(target.number), metrics=metrics
+    )
+
+
+def bound_of(args: argparse.Namespace, pull: Pull, pair: release_config.ConfigPair) -> Optional[merge_approval.BoundNow]:
+    """`--presentation`・`--approval` を受けたら、照らす今の値。受けなければ None。"""
+    if args.approval is None:
+        return None
+    merger = route_decide.Merger.NDF_CI_MERGE.value
+    return merge_approval.BoundNow(args.presentation, args.approval, pull.head_sha, pull.base_ref, pair.base.oid, merger)
+
+
+def bound_check(
+    args: argparse.Namespace,
+    hub: GitHub,
+    pull: Pull,
+    target: merge_approval.MergeTarget,
+    pair: release_config.ConfigPair,
+    seen: Optional[list[github_mod.Authored]],
+) -> Optional[dict]:
+    """提示に結び付いたマージ（#4795）の照らし合わせ。`--approved-config` が今のマージ先の設定のバージョンと違うか、`--approval` が今の有効な最新の
+    承認でなければ、承認が要るかによらず `approval_stale` で止まる結果。止まる前に、PR がマージキューにあれば外す
+    （止まると返した後に、失効した承認でキューがマージしない）。通れば None。"""
+    detail: Optional[str] = None
+    if args.approved_config is not None and pair.base.oid != args.approved_config:
+        detail = f"#{pull.number} のマージ先の設定のバージョン {ci_queue.config_version(pair.base.oid)} が、承認したバージョン {args.approved_config[:12]} と違う（{ci_queue.REMAKE}）"
+    bound = bound_of(args, pull, pair)
+    if detail is None and bound is not None:
+        void = merge_approval.bound_void(seen if seen is not None else [], hub.viewer(), hub.trusts, bound)
+        detail = ci_queue.void_detail(pull.number, bound.approval, void) if void is not None else None
+    if detail is None:
+        return None
+    stopped = stale(target, detail)
+    if pull.queued or pair.pull.in_queue:
+        now, mine = ci_queue.Held(pair.pull.enqueued_at, pair.base.oid), args.approval if args.approval is not None else 0
+        stopped["outputs"] = {"dequeue": ci_queue.release_hold(hub, pull, mine, now, "古いマージのコマンド", seen)}
+    return stopped
+
+
+class Plan(NamedTuple):
+    """`method_check` が決めたマージの送り方。`tip` があれば規則の無い `strict` の早送りで、`branch` をそこから進める。"""
+
+    tip: Optional[str] = None
+    branch: str = ""
+    commit: str = ""
+    # 真なら提示に結び付いたマージを merge queue で入れ、キューを出るまで待つ（`ci_queue.merge_bound`。#4795）
+    queue: bool = False
+
+
+def _strategy_of(text: Optional[str]) -> Optional[branch_strategy.Strategy]:
+    """マージ先の設定の本文から読んだブランチ戦略。読めない・検査を通らなければ None。"""
+    try:
+        return branch_strategy.of_project(json.loads(text)) if text is not None else None
+    except (ValueError, TypeError, branch_strategy.StrategyError):  # noqa: NDF401 ファイル: 読めない設定は呼び手が扱う
+        return None
+
+
+# `--approved-config` を受けたマージで、確定の時点で承認した条件（マージ先・その HEAD・設定のバージョン）を強制できない進め方の直し方
+UNENFORCEABLE = {
+    merge_method.DIRECT: "merge.method を merge-queue か規則の無い strict にするか、approval.via: review か merge.actor: human を使う",
+    merge_method.STRICT: "merge.method を merge-queue にするか、approval.via: review か merge.actor: human を使う",
+}
+
+
+def method_check(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: release_config.ConfigPair) -> tuple[Plan, Optional[dict]]:
+    """本番のブランチ宛ての PR で、マージ先の設定の `merge.method` を GitHub の規則と照らす（#4795 の条件 5）。
+
+    食い違えば、マージの要求を送らずに `refused` で止まる結果。`--approved-config` を受けたら、確定の時点で承認した条件を
+    強制できない `direct` と規則がある `strict` を、確かめる前に止める。設定を読めないときは、`--approved-config` を受けたら
+    止め、受けなければ確かめずにこれまでどおり進む。本番宛てでなければ確かめない。"""
+    strategy = _strategy_of(pair.base.text)
+    bound = args.approved_config is not None
+    if strategy is None:
+        if bound:
+            return Plan(), _refused(pull, f"マージ先 {pull.base_ref} の設定を読めず、merge.method を確かめられない")
+        return Plan(), None
+    if pull.base_ref != strategy.production:
+        return Plan(), None
+    method, commit = strategy.merge_method, strategy.merge_commit
+    if bound and method == merge_method.DIRECT:
+        return Plan(), _refused(pull, f"merge.method が direct では承認した条件をマージの確定の時点で守れない。{UNENFORCEABLE[method]}")
+    if bound and method == merge_method.QUEUE:
+        return _queue_plan(hub, pull, pair, commit)
+    facts = hub.method_rules(pull.base_ref, pair.strict_protected, pair.protected)
+    if facts is None:
+        return Plan(), _refused(pull, f"マージ先 {pull.base_ref} の規則を読めない（merge.method を確かめずにマージしない）")
+    if bound and method == merge_method.STRICT and facts.present:
+        detail = f"規則がある strict では承認したマージ先をマージの確定の時点で守れない。{UNENFORCEABLE[method]}"
+        return Plan(), _refused(pull, detail)
+    contains, tip = hub.compare_tip(pull.base_ref, pull.head_sha) if method == merge_method.STRICT else (None, "")
+    why = merge_method.rule_refusal(method, commit, facts, contains)
+    if why is not None:
+        return Plan(), _refused(pull, why)
+    if method == merge_method.STRICT and not facts.present:
+        return Plan(tip, pull.base_ref, commit), None
+    return Plan(), None
+
+
+def _queue_plan(hub: GitHub, pull: Pull, pair: release_config.ConfigPair, commit: str) -> tuple[Plan, Optional[dict]]:
+    """`--approved-config` を受けた `merge-queue` のマージ: 規則の一覧を 1 回読み、進め方とキューの検査を照らせる構成かを確かめる。"""
+    try:
+        rules = hub.branch_rules(pull.base_ref)
+    except github_mod.GitHubError:  # 読めない規則ではキューへ入れずに止める
+        return Plan(), _refused(pull, f"マージ先 {pull.base_ref} の規則を読めない（merge.method を確かめずにマージしない）")
+    facts = method_facts_of(rules, pair.strict_protected, pair.protected)
+    flow = merge_method.queue_workflow(rules)
+    text = github_queue.rule_workflow_text(hub, flow.repository_id, flow.path, flow.sha) if flow is not None else None
+    why = merge_method.rule_refusal(merge_method.QUEUE, commit, facts, None) or merge_method.queue_refusal(
+        rules, github_queue.actions_app_id(hub), text
+    )
+    return (Plan(), _refused(pull, why)) if why is not None else (Plan(queue=True), None)
+
+
+def _refused(pull: Pull, detail: str) -> dict:
+    return result.stopped(
+        ci_queue.TOOL, "refused", f"#{pull.number}: {detail}", instance=pull.head_sha, items=ci_queue.pr_items(pull.number)
+    )
+
+
+def strict_fast_forward(
+    hub: GitHub,
+    pull: Pull,
+    pair: release_config.ConfigPair,
+    plan: Plan,
+    rejudge: Rejudging,
+    expect_head: Optional[str],
+) -> MergeOutcome:
+    """規則の無い `strict` の早送り。`GitHub.merge` を通らないので、先に同じ `github_merge.preflight` で、マージ済み・作業場所か
+    承認の HEAD `expect_head` と PR の HEAD の食い違い・決めていない残リスクの行を断る。直前に設定と PR を読み直し（`read_pair`。
+    PR が動いていれば `TARGET_MOVED`）、設定が変わったか提示に結び付いたマージなら `rejudge` で照らしてから、照らし合わせた HEAD
+    `plan.tip` から本番のブランチが動いていないときだけ進める（`merge_method.fast_forward`）。"""
+    tip = plan.tip
+    assert tip is not None  # 呼び手は早送りの送り方（`tip` がある `Plan`）だけを渡す
+    early = github_merge.preflight(pull, pull.number, expect_head)
+    if early is not None:
+        return early
+    try:
+        again = release_config.read_pair(hub, pull.number, pull.base_ref, pull.head_sha)
+    except release_config.PairMoved as exc:
+        return MergeOutcome(False, github_merge.TARGET_MOVED, str(exc), pull.head_sha)
+    if again.base.oid != pair.base.oid or rejudge.held.bound is not None:
+        stop = rejudge(again.base.text)
+        if stop is not None:
+            return stop
+    return merge_method.fast_forward(hub, plan.branch, tip, pull, plan.commit, land.fast_forward_message(pull, tip))

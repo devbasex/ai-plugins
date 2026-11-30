@@ -132,7 +132,7 @@ def _ci_watch(number: int, cwd: Path) -> dict[str, Any]:
     )
 
 
-def _release_facts(hub: github.GitHub, view: PullView) -> tuple[forms_decide.ApprovalFacts, release_config.ConfigPair]:
+def _pr_release_facts(hub: github.GitHub, view: PullView) -> tuple[forms_decide.ApprovalFacts, release_config.ConfigPair]:
     """PR のマージ先と HEAD の設定を 1 回の照会で読み、HEAD の設定の承認の事実と照会の応答を返す。読めなければ `Precondition`。"""
     try:
         return reading.pull_release_facts(hub, view)
@@ -149,7 +149,7 @@ def _act(a: argparse.Namespace) -> dict[str, Any]:
         args = _gate_args(a)
     except (gate.Stop, json.JSONDecodeError) as exc:
         return result.stopped(TOOL, "precondition", str(exc))
-    return gate.drive_gate(args, hub_of=_github_of, ci_watch=_ci_watch, facts_of=_release_facts)
+    return gate.drive_gate(args, hub_of=_github_of, ci_watch=_ci_watch, facts_of=_pr_release_facts)
 
 
 def main(argv: list[str]) -> int:

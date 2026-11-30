@@ -17,9 +17,11 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import json
 import logging
 import os
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Collection, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import UTC, datetime
@@ -27,8 +29,10 @@ from pathlib import Path
 from typing import IO, Any, Optional
 
 import sqlalchemy as sa
+import tenacity
 from sqlalchemy import event as sa_event
 
+from ndf import process_group
 from ndf.contracts import limits
 from ndf.core import durable
 from ndf.progress import backup as _backup
@@ -470,9 +474,39 @@ def read_events(conn: sa.Connection, machine_id: str, after: int = 0) -> list[mo
     return [_event(r) for r in conn.execute(q)]
 
 
+def read_kind(conn: sa.Connection, machine_id: str, kind: str, rev: int) -> list[model.Event]:
+    """1 つのステートマシンの、定義の改訂 `rev` の種類 `kind` の事象だけを番号の順に読む（全履歴を読まない）。"""
+    where = (EVENTS.c.machine_id == machine_id, EVENTS.c.kind == kind, EVENTS.c.rev == rev)
+    return [_event(r) for r in conn.execute(sa.select(EVENTS).where(*where).order_by(EVENTS.c.seq))]
+
+
+def last_seq(conn: sa.Connection, machine_id: str) -> int:
+    """最後の事象の番号（事象が無ければ 0）。事象を読まずに、追記が増えたかを確かめる。"""
+    latest = sa.func.coalesce(sa.func.max(EVENTS.c.seq), 0)
+    return conn.execute(sa.select(latest).where(EVENTS.c.machine_id == machine_id)).scalar_one()
+
+
 def read_machine(conn: sa.Connection, machine_id: str) -> Optional[dict[str, Any]]:
     row = conn.execute(sa.select(MACHINES).where(MACHINES.c.id == machine_id)).first()
     return dict(row._mapping) if row is not None else None
+
+
+def read_sprint_definitions(conn: sa.Connection, repo: str) -> dict[str, tuple[int, dict[str, Any]]]:
+    """リポジトリ `repo` のスプリントの ID → 最新の定義の改訂（番号, スナップショット）。作った順で、SQL は 1 回。"""
+    joined = MACHINES.join(DEFINITIONS, DEFINITIONS.c.machine_id == MACHINES.c.id)
+    q = sa.select(DEFINITIONS.c.machine_id, DEFINITIONS.c.rev, DEFINITIONS.c.definition).select_from(joined)
+    q = q.where(MACHINES.c.repo == repo, MACHINES.c.level == "sprint")
+    rows = conn.execute(q.order_by(MACHINES.c.created_at, MACHINES.c.id, DEFINITIONS.c.rev))
+    return {r.machine_id: (r.rev, r.definition) for r in rows}
+
+
+def read_events_of_kind(conn: sa.Connection, machine_ids: Collection[str], kind: str) -> dict[str, list[model.Event]]:
+    """ステートマシンの ID → 種類 `kind` の事象（番号の順）。SQL は 1 回で、当たる事象の無い ID は持たない。"""
+    q = sa.select(EVENTS).where(EVENTS.c.machine_id.in_(list(machine_ids)), EVENTS.c.kind == kind)
+    found: dict[str, list[model.Event]] = {}
+    for row in conn.execute(q.order_by(EVENTS.c.machine_id, EVENTS.c.seq)):
+        found.setdefault(row.machine_id, []).append(_event(row))
+    return found
 
 
 def read_definition(conn: sa.Connection, machine_id: str) -> tuple[int, dict[str, Any]]:
@@ -631,6 +665,43 @@ def run_lock(store: Store, machine_id: str) -> Iterator[None]:
         yield
 
 
+# 工程を流す作業の保存先（チェックアウトの保存先の下）と、起動した作業が排他を取るまで置く起動のマーカー（作業の保存先の下）
+WORK_DIR = "progress-work"
+LAUNCH_FILE = "launched.json"
+
+
+def work_root(root: Path, machine_id: str) -> Path:
+    """ステートマシンごとの作業の保存先（プランの実行の保存先と作業の記録）。名前はステートマシンの識別子の sha256 の頭。"""
+    return root / WORK_DIR / hashlib.sha256(machine_id.encode()).hexdigest()[: model.REPO_KEY_LENGTH]
+
+
+def launch_path(root: Path, machine_id: str) -> Path:
+    """起動のマーカー。`next` が作業を起動した後、作業が排他を取るまでの間だけ置く（中身は作業の組の番号）。"""
+    return work_root(root, machine_id) / LAUNCH_FILE
+
+
+def launching(store: Store, machine_id: str) -> bool:
+    """起動した作業がまだ排他を取っていないか（起動のマーカーがあり、マーカーの組が生きている）。"""
+    try:
+        raw = json.loads(launch_path(store.root, machine_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # noqa: NDF401 ファイル: マーカーが無い・書きかけなら起動した作業は無い
+        return False
+    pid = raw.get("pid") if isinstance(raw, dict) else None
+    return isinstance(pid, int) and pid > 0 and process_group.group_alive(pid)
+
+
+def is_live(store: Store, machine_id: str) -> bool:
+    """同じステートマシンを流す作業（か `next`）が動いているか。排他を取れないか、起動した作業がまだ排他を取っていなければ動いている。
+
+    `ndf progress wait`（`ndf.progress.run`）と、再開の指示の分類（`ndf.progress.plan.run`。#4575）が同じ判定を使う。"""
+    try:
+        with run_lock(store, machine_id):
+            held = launching(store, machine_id)
+    except model.Refused:
+        held = True
+    return held
+
+
 def _run_lock_path(path: Path, machine_id: str) -> Path:
     """`<実ファイル>.<ステートマシンのキー>.lock`。"""
     return Path(f"{path}.{hashlib.sha256(machine_id.encode()).hexdigest()[:16]}{durable.LOCK_SUFFIX}")
@@ -659,3 +730,39 @@ def _pg_run_lock(store: Store, machine_id: str) -> Iterator[None]:
             yield
         finally:
             conn.execute(sa.text("SELECT pg_advisory_unlock(:space, :key)"), params)
+
+
+# 書いている回答の終わりを待つ方針（contracts/limits/）
+APPROVAL_WAIT = "progress.approval-lock"
+
+
+@contextmanager
+def approval_lock(store: Store, machine_id: str) -> Iterator[None]:
+    """承認を書く操作（`ndf answer` の回答）と取り消す操作（工程の開き直し・承認の待ちへの戻し・手で終える回答待ち）を 1 つに限る。取れなければ待たずに `Refused`。
+
+    回答は PR へ証跡を書いてから DB へ追記するので、間に開き直しが確定すると、記録の無い承認が PR に残る。
+    工程を流す作業の排他（`run_lock`）とは別のキーなので、作業が流れていても回答できる。"""
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(run_lock(store, f"{machine_id}#approval"))
+        except model.Refused:
+            raise model.Refused(f"ステートマシン {machine_id} の回答か開き直しを書いている。終わってから同じコマンドを打ち直す") from None
+        yield
+
+
+@contextmanager
+def approval_lock_after_answer(store: Store, machine_id: str, sleep: Callable[[float], None]) -> Iterator[bool]:
+    """`approval_lock` を、書いている回答が終わるまで間隔を空けて取り直す。待ちの上限を越えれば `model.Refused`。
+
+    待ったら真を渡す。待つ間に事象も PR も変わりうるので、呼び手は排他を取った後に決め直す。"""
+    deadline = time.monotonic() + limits.value(APPROVAL_WAIT, "seconds")
+    retrying = tenacity.Retrying(
+        retry=tenacity.retry_if_exception_type(model.Refused),
+        stop=lambda _: time.monotonic() >= deadline,
+        wait=tenacity.wait_fixed(limits.value(APPROVAL_WAIT, "interval")),
+        sleep=sleep,
+        reraise=True,
+    )
+    with ExitStack() as stack:
+        retrying(lambda: stack.enter_context(approval_lock(store, machine_id)))
+        yield retrying.statistics["attempt_number"] > 1

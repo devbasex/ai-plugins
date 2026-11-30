@@ -111,6 +111,12 @@ class MergeHub:
     api: Any = field(default_factory=lambda: SimpleNamespace(config=SimpleNamespace(base_url="https://api.github.com/")))
     # 本文にこの文字列を含む投稿の前に打つ関数（並ぶ 2 つのコマンドの順を作る）
     before_post: Optional[Callable[["MergeHub", str], None]] = None
+    # (workflow, コミット) → workflow の実行の一覧
+    runs_of: dict[tuple[str, str], list[dict]] = field(default_factory=dict)
+
+    def commit_workflow_runs(self, workflow: str, *, branch: str, head_sha: str) -> list[dict]:
+        self.calls.append("commit_workflow_runs")
+        return list(self.runs_of.get((workflow, head_sha), []))
 
     def repository(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         self.calls.append("timeline")
@@ -203,8 +209,19 @@ class MergeHub:
             return {"tree": {"sha": "e" * 40}} if method == "GET" else {"sha": "d" * 40}
         return {}
 
-    def dequeue(self, number: int, entry_at: Optional[str] = None) -> github_merge.Dequeued:
-        """`GitHub.dequeue` の結果の表（マージ済み・キューに無い・項目の入れ替わり・失敗・外した）を真似る。"""
+    def dequeue(
+        self, number: int, entry_at: Optional[str] = None, keep: Optional[Callable[[str, str], bool]] = None
+    ) -> github_merge.Dequeued:
+        """`GitHub.dequeue` の結果の表（マージ済み・キューに無い・項目の入れ替わり・失敗・外した）を真似る。
+
+        `keep` を渡す呼び方（承認の取り消し `merge_approval.write_revocations`）は、キューの状態を問わずに外したと数え、
+        今のマージ先と HEAD で `keep` が真なら外さない（`superseded`）。"""
+        if keep is not None:
+            held = self.pulls_of.get(number)
+            if held is not None and keep(held.base_ref, held.head_sha):
+                return github_merge.Dequeued(github_merge.SUPERSEDED)
+            self.dequeued.append(number)
+            return github_merge.Dequeued(github_merge.REMOVED)
         self.calls.append("dequeue")
         p = self.pulls_of[number]
         if p.merged:

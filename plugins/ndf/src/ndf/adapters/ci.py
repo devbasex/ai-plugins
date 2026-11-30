@@ -89,6 +89,13 @@ def check_of(run: dict) -> Check:
     return Check(text_of(run["name"]), state, conclusion if state == State.DONE else "", int(run["id"]))
 
 
+def ended_with(run: Mapping[str, Any]) -> Optional[str]:
+    """workflow の実行（REST の 1 件）が終わっていれば結論、終わっていなければ None。"""
+    if text_of(run["status"]).lower() != "completed":
+        return None
+    return text_of(run["conclusion"]).lower()
+
+
 def _newness(run: dict, index: int) -> tuple:
     """新しさ（大きいほど新しい）。時刻の無い実行（まだ始まっていない再実行）は最も新しい。"""
     stamp = max(text_of(run["completed_at"]), text_of(run["started_at"]))
@@ -535,6 +542,11 @@ class WatchResult:
         return "infra_wait" if kind == "ci_pending" and self.runner_exhausted else kind
 
 
+def check_wait_interval() -> float:
+    """方針 `test-triage.check-wait` の最初の間隔の秒（`poll` を使わずに 1 回だけ待つ呼び手が使う）。"""
+    return float(limits.policy("test-triage.check-wait").interval)
+
+
 def poll(
     read: Callable[[], T], settled: Callable[[T], bool], until: float, clock: Callable[[], float], sleep: Callable[[float], None]
 ) -> tuple[T, bool]:
@@ -605,6 +617,22 @@ class Watch:
     def _remaining_at(self, now: float) -> float:
         """時刻 `now` での待ちに使える残りの秒（ランナーの割り当ての待ちを予算に数えない）。"""
         return self.budget - (now - self.started - self._queued)
+
+    def until(self, read_once: Callable[[], T], done: Callable[[T], bool], on_wait: Optional[Callable[[T, float], None]] = None) -> T:
+        """`read_once` を、結果が `done` になるまで、待ちと同じ予算の残りと間隔の方針で呼び直す。最後に読んだ結果を返す
+        （予算を使い切れば `done` でないまま返す）。チェックの結論の外に決まるのを待つ値に使う。眠る前に毎回、読んだ結果と
+        予算の残りの秒を `on_wait` へ渡す（待つ間に何を待っているかを出す）。"""
+        policy = limits.policy("test-triage.check-wait")
+        interval = float(policy.interval)
+        while True:
+            got = read_once()
+            left = self.remaining()
+            if done(got) or left <= 0:
+                return got
+            if on_wait is not None:
+                on_wait(got, left)
+            self.sleep(min(interval, left))
+            interval = min(interval * float(policy.factor), float(policy.max_interval))
 
     def run(self) -> WatchResult:
         policy = limits.policy("test-triage.check-wait")

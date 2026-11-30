@@ -1,6 +1,6 @@
-# 並列の計画のオーガナイザー: 長い待ちの間は 30 分ごとに状況報告し、さらに長い待ちの前にはセッションを切り替える
+# 並列開発計画のオーガナイザー: 長い待ちの間は 30 分ごとに状況報告し、さらに長い待ちの前にはセッションを切り替える
 
-並列の計画のオーガナイザーが打つ `parallel.py wait` は、上限（既定 1800 秒）で戻るたびにレーンごとの様子と切り替えの判定
+並列開発計画のオーガナイザーが打つ `parallel.py wait` は、上限（既定 1800 秒）で戻るたびにレーンごとの様子と切り替えの判定
 （`metrics.switch`）を返す。判定が「報告して待つ」なら、オーガナイザーはレーンの様子を 1 行ずつ利用者へ出して `wait` を
 打ち直す。判定が「切り替える」なら、引継ぎ文書の「現在地」を更新し、再起動の判定の記録へ理由「待ち」で 1 行残して
 `ndf-next` を出す。判定は `parallel.py` が持ち、オーガナイザーは返された結果に従うだけである。
@@ -26,7 +26,7 @@
 | `wait` の上限の戻りの出力 | [`lib/parallel_cli.py`](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/scripts/lib/parallel_cli.py) の `wait_plan` |
 | 切り替えの閾値と、打った会話が、利用者の claude を包んで起動する常駐プロセス（ラッパー）の直接の子かの確認を待つ上限（秒） | 方針 [`parallel-switch.long-wait`](https://github.com/devbasex/ai-plugins/blob/86a28c3c08cda2f5ebdb3de18934c3951dcac2e8/plugins/ndf/contracts/limits/parallel-switch.long-wait.json)・[`parallel-switch.relay-check`](https://github.com/devbasex/ai-plugins/blob/86a28c3c08cda2f5ebdb3de18934c3951dcac2e8/plugins/ndf/contracts/limits/parallel-switch.relay-check.json)（NDF 11.x のコードはこの値を使わないため、このファイルは削除した。リンクは削除前のもの） |
 | 再起動の判定の記録と理由の集合 | [ndf-context-restart-policy.md](ndf-context-restart-policy.md) |
-| 並列の計画とオーガナイザーの全体 | [ndf-parallel-organizer.md](ndf-parallel-organizer.md) |
+| 並列開発計画とオーガナイザーの全体 | [ndf-parallel-organizer.md](ndf-parallel-organizer.md) |
 
 ## 用語
 
@@ -212,9 +212,9 @@ C = 187,691 なら 9.5 時間を超える（n = 20）と切り替える。
 
 | 項目 | 内容 |
 | --- | --- |
-| 判定の閾値の当たり | 4 時間の閾値と既定値（h = 3・H = 2,000・q = 5）が実際の切り替えの得失に合うかは、リリース後の最初の並列の計画で、理由「待ち」の行の数と各切り替えの `metrics.switch.cost` の 2 つの費用の差を測って分かる |
+| 判定の閾値の当たり | 4 時間の閾値と既定値（h = 3・H = 2,000・q = 5）が実際の切り替えの得失に合うかは、リリース後の最初の並列開発計画で、理由「待ち」の行の数と各切り替えの `metrics.switch.cost` の 2 つの費用の差を測って分かる |
 | 背景の `wait` からのラッパーの判定 | 背景で打った `wait` の親をたどってラッパーの直接の子の claude に当たるかは、ラッパーの下で 1 回切り替えて確かめる |
-| Codex のオーガナイザー | 会話の記録を読めないため、待ちの見込みの時間だけで判定する。Codex のオーガナイザーがラッパーの下で動くかは、Codex で並列の計画を回したときに分かる |
+| Codex のオーガナイザー | 会話の記録を読めないため、待ちの見込みの時間だけで判定する。Codex のオーガナイザーがラッパーの下で動くかは、Codex で並列開発計画を回したときに分かる |
 
 ## テスト観点
 
@@ -238,6 +238,6 @@ C = 187,691 なら 9.5 時間を超える（n = 20）と切り替える。
 
 ## 関連リンク
 
-- [ndf-parallel-organizer.md](ndf-parallel-organizer.md)（並列の計画とオーガナイザーの全体）
+- [ndf-parallel-organizer.md](ndf-parallel-organizer.md)（並列開発計画とオーガナイザーの全体）
 - [ndf-context-restart-policy.md](ndf-context-restart-policy.md)（再起動の判定の記録と費用の見込み）
 - #3006（要求と受け入れ条件）

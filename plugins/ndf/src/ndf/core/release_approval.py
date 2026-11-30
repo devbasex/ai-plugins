@@ -217,7 +217,7 @@ def _sha256_of(body: str, label: str) -> Optional[str]:
     return got if got is not None and _SHA256.fullmatch(got) else None
 
 
-def _after_of(body: str) -> Optional[int]:
+def _after_presentation(body: str) -> Optional[int]:
     """「前の回答:」の値。`none`（前の回答が無い）は 0、行が無い・形が違えば None。"""
     got = line_value(body, AFTER_LINE)
     if got == "none":
@@ -245,7 +245,7 @@ def parse(order: int, author: str, body: str) -> Optional[Trail]:
         return None
     by = line_value(body, BY_LINE)
     return Trail(
-        order, author, answer, commit, by, _sha256_of(body, ANSWERED_LINE), after=_after_of(body),
+        order, author, answer, commit, by, _sha256_of(body, ANSWERED_LINE), after=_after_presentation(body),
         presentation=_int_of(body, PRESENTATION_LINE), judged=_judged_of(body) if by != USER_BY else None,
     )  # fmt: skip
 
@@ -383,7 +383,7 @@ def latest_presentation(presented: Sequence[Presentation], head: str) -> Optiona
     return max(on_head, key=lambda p: p.order) if on_head else None
 
 
-def _answers(t: Trail, presentation: Presentation) -> bool:
+def _answers_in(t: Trail, presentation: Presentation) -> bool:
     """回答 `t` が提示 `presentation` への回答か。「回答した提示:」を持つ回答はその ID で、持たない古い形の利用者の回答は同じ資料の
     SHA-256 で結び付ける。MVV 判定の回答は、提示より後の同じ HEAD への回答を、その提示への回答とみなす（問うた後の別の回答）。"""
     if t.sha != presentation.head or t.order <= presentation.order:
@@ -396,8 +396,8 @@ def _answers(t: Trail, presentation: Presentation) -> bool:
 
 
 def answers_to(answers: Sequence[Trail], presentation: Presentation) -> list[Trail]:
-    """提示 `presentation` への回答（`_answers`）を投稿の順に。"""
-    return sorted((t for t in answers if _answers(t, presentation)), key=lambda t: t.order)
+    """提示 `presentation` への回答（`_answers_in`）を投稿の順に。"""
+    return sorted((t for t in answers if _answers_in(t, presentation)), key=lambda t: t.order)
 
 
 def answer_chain(answers: Sequence[Trail], presentation: Presentation) -> Chain:

@@ -1,7 +1,7 @@
 """会話で受けた設計 PR の回答（以下「会話の回答」。#4795 の決定 4）。
 
 利用者が会話で設計 PR を承認したのに、工程の `ndf ci merge` が `approval_stale` で止まったとき、会話のセッションは回答を受け取った
-時点でこのファイルへ書く。`ndf progress retry --carry` が工程の状態（事象の payload）へ読み込み、流し直した承認ゲートが 6 つの値を
+時点でこのファイルへ書く。`ndf progress retry --carry`（`retry_failed`）が工程の状態（事象の payload）へ読み込み、流し直した承認ゲートが 6 つの値を
 照らして回答を記録する。ファイルの場所はスクリプトが決め、会話のセッションに選ばせない。
 """
 
@@ -20,7 +20,7 @@ from ndf.progress import command, folding, model, store
 
 def required_strings() -> tuple[str, ...]:
     """会話の回答が持つ文字列の値（回答の値・照らす 6 つの値のうち PR 番号のほか・回答を受けた事情）。1 つでも欠ければ引き継がない。"""
-    return ("answer", "repo", "base", "head", "question", model.MATERIAL_SHA256, "actor", "route", "text", "received_at")
+    return ("answer", "repo", "base", "head", "question", model.MATERIAL_KEY, "actor", "route", "text", "received_at")
 
 
 def path(root: Path, machine_id: str) -> Path:
@@ -86,28 +86,27 @@ def read(file: Path) -> tuple[Optional[dict[str, Any]], Optional[str], Optional[
     return data, hashlib.sha256(text.encode("utf-8")).hexdigest(), None
 
 
-def retry_stage(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
-    """`ndf progress retry`。`--carry` が無ければ `command` の retry のまま流し直す。
+def retry_failed(a: argparse.Namespace, st: store.Store) -> dict[str, Any]:
+    """失敗した工程の `ndf progress retry`（`gate.finishing` が作業の排他の中で呼ぶ）。`--carry` が無ければ事象 `retry` を書くだけ。
 
     `--carry` があれば、会話の回答のファイル（`path`）を、流し直しの記録と同じトランザクションで工程の状態へ残す。確定した後に
     ファイルを消す。消せなくても失敗にしない（次に `approval_stale` の結果を返すときに消す）。DB の書き込みが失敗すればファイルは
     残り、同じ `retry --carry` を打ち直せる。ファイルが無い・壊れているときは読み込まずに流し直す（失敗にしない。ゲートが質問と
     資料を出し直す）。"""
     if not a.carry:
-        return command.COMMANDS["retry"](a, cwd, st)
-    with store.run_lock(st, a.machine_id):
-        file = path(st.root, a.machine_id)
-        data, sha, why = read(file)
-        payload: Optional[dict[str, Any]] = {"carry": {"sha256": sha, "data": data}} if data is not None else None
-        if why is not None:
-            payload = {folding.CARRY_UNREAD: why}
-        out = command.write_stage_event(a, st, "retry", payload)
-        if data is None:
-            warned = [f"{why}。読み込まずに流し直した（承認ゲートが質問と資料を出し直す）"] if why is not None else []
-            return command.with_warnings(out, after=warned)
-        try:
-            file.unlink()
-        except OSError:  # noqa: S110 ファイル: 消せなくても流し直しは確定している。残ったファイルは次の approval_stale の結果で消す
-            pass
-        out["summary"] = f"{out['summary']}（会話の回答を読み込んだ。SHA-256 {sha}）"
-        return out
+        return command.write_stage_event(a, st, "retry", None)
+    file = path(st.root, a.machine_id)
+    data, sha, why = read(file)
+    payload: Optional[dict[str, Any]] = {"carry": {"sha256": sha, "data": data}} if data is not None else None
+    if why is not None:
+        payload = {folding.CARRY_UNREAD: why}
+    out = command.write_stage_event(a, st, "retry", payload)
+    if data is None:
+        warned = [f"{why}。読み込まずに流し直した（承認ゲートが質問と資料を出し直す）"] if why is not None else []
+        return command.with_warnings(out, after=warned)
+    try:
+        file.unlink()
+    except OSError:  # noqa: S110 ファイル: 消せなくても流し直しは確定している。残ったファイルは次の approval_stale の結果で消す
+        pass
+    out["summary"] = f"{out['summary']}（会話の回答を読み込んだ。SHA-256 {sha}）"
+    return out

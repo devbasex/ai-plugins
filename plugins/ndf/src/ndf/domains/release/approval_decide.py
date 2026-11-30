@@ -196,7 +196,7 @@ def pin_approval(judgment: Judgment, approval: Optional[int]) -> Judgment:
 
 
 # `release-steps dispatch-merge` が起動した実行の名前（テンプレートの `run-name`）と、起動に使う workflow のイベント
-WORKFLOW_DISPATCH = "workflow_dispatch"
+WORKFLOW_DISPATCH = Merger.WORKFLOW_DISPATCH.value  # CD の workflow を起動する事象の名前（マージする主体の値と同じ語）
 
 
 def dispatch_of(title: str, number: int, approval: int) -> Optional[int]:
