@@ -20,11 +20,12 @@ from ndf.domains.release import approval_decide, changes_decide, checks_decide, 
 
 
 class PullFact(NamedTuple):
-    """含む PR 1 件の事実。"""
+    """含む PR 1 件の事実。`body` は PR の本文（変更点を組む材料。#4882）。"""
 
     number: int
     title: str
     tally: checks_decide.Tally
+    body: str = ""
 
 
 class Facts(NamedTuple):

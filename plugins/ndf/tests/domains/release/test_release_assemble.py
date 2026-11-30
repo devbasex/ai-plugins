@@ -10,11 +10,22 @@ import git_sandbox
 import pytest
 
 from ndf.adapters import git as git_mod
+from ndf.adapters.github import GitHubError, Pull
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import assemble, changes_decide, checks_decide, forms_decide, gather, materials_decide, version_decide
+from ndf.domains.release import (
+    assemble,
+    changes_decide,
+    checks_decide,
+    forms_decide,
+    gather,
+    materials_decide,
+    names_decide,
+    version_decide,
+)
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release import ndf_settings as decl_mod
 from ndf.domains.release import version_store as store_mod
+from ndf.domains.release.since_decide import SpanKind
 
 from ._fakes import FakeHub, clone, init_repo, section, write_json
 
@@ -324,3 +335,203 @@ def test_issue_3172_no_empty_release_after_release_when_only_a_closed_pull_remai
         with pytest.raises(assemble.NothingToRelease):
             assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
         assert hub.requests == []
+
+
+# 含む PR の取得（#4882）
+def _sh(repo: Path, *args: str) -> str:
+    return git_sandbox.sh(repo, *args).strip()
+
+
+def _commit(repo: Path, files: dict[str, str], message: str) -> str:
+    for rel, text in files.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text, encoding="utf-8")
+    _sh(repo, "add", "-A")
+    _sh(repo, "commit", "-q", "-m", message)
+    return _sh(repo, "rev-parse", "HEAD")
+
+
+def test_pull_facts_read_the_body_and_drop_numbers_that_are_not_pulls() -> None:
+    """本文が `PullFact.body` に入り、空の本文は空文字列になる。PR でない番号（課題を指す `(#N)` など）は落とし、失敗にしない。"""
+    hub = FakeHub(
+        node_data={5: {**_node(5, "直した", "SUCCESS"), "body": "## 利用者向けの変化\n\n- 直した\n"}, 6: _node(6, "空", "SUCCESS")}
+    )
+    got = gather.pull_facts(hub, [5, 6, 77])
+    assert [(p.number, p.body) for p in got] == [(5, "## 利用者向けの変化\n\n- 直した\n"), (6, "")]
+
+
+def test_pull_facts_raise_when_the_bodies_cannot_be_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """本文を読めない（API の誤り・レート制限）ときは送出し、箇条を落とした材料を返さない（受け入れ条件 6）。"""
+    hub = FakeHub()
+
+    def failed(*_args: object, **_kwargs: object) -> dict:
+        raise GitHubError("rate limited", 403)
+
+    monkeypatch.setattr(hub, "nodes", failed)
+    with pytest.raises(GitHubError):
+        gather.pull_facts(hub, [5])
+
+
+def _sprint_history(tmp_path: Path) -> tuple[Path, dict[str, str]]:
+    """本番（main）へ直に入れた PR #10 と、スプリントブランチに入れた PR #11・#12 を単位のマージで集めたリリースブランチ。"""
+    repo = init_repo(tmp_path / "repo")
+    shas = {"root": _commit(repo, {"README.md": "r\n"}, "init")}
+    _sh(repo, "switch", "-q", "-c", "main")
+    shas["10"] = _commit(repo, {"tools/kit/a.py": "a\n"}, "直した (#10)")
+    _sh(repo, "switch", "-q", "-c", "sprint/x")
+    _sh(repo, "switch", "-q", "-c", "feat/11")
+    _commit(repo, {"tools/kit/b.py": "b\n"}, "change 11")
+    _sh(repo, "switch", "-q", "sprint/x")
+    _sh(repo, "merge", "-q", "--no-ff", "feat/11", "-m", "Merge pull request #11 from o/feat/11")
+    shas["11"] = _sh(repo, "rev-parse", "HEAD")
+    shas["12"] = _commit(repo, {"docs/c.md": "c\n"}, "文書 (#12)")
+    _sh(repo, "switch", "-q", "-c", "release/v1.2.4", "main")
+    _sh(repo, "merge", "-q", "--no-ff", "sprint/x", "-m", "Merge sprint/x into release/v1.2.4")
+    return repo, shas
+
+
+FORMATS = names_decide.NameFormats("{plugin}--v{version}")
+
+
+def test_included_commits_point_at_the_sprint_side_commit(tmp_path: Path) -> None:
+    """スプリント経由の PR は、単位のマージでなくスプリントブランチの側の自分のコミットを指す。`included` はその番号の小さい順。"""
+    repo, shas = _sprint_history(tmp_path)
+    repo_git = git_mod.Git(repo)
+    got = gather.included_commits(repo_git, shas["root"], "release/v1.2.4", "main", FORMATS)
+    assert got == {10: shas["10"], 11: shas["11"], 12: shas["12"]}
+    assert gather.included(repo_git, shas["root"], "release/v1.2.4", "main", FORMATS) == [10, 11, 12]
+
+
+def test_included_commits_without_unit_merges_read_the_first_parent_only(tmp_path: Path) -> None:
+    repo, shas = _sprint_history(tmp_path)
+    assert gather.included_commits(git_mod.Git(repo), shas["root"], "main", "main", FORMATS) == {10: shas["10"]}
+
+
+def test_changed_by_pull_reads_the_diff_of_the_pull_commit(tmp_path: Path) -> None:
+    """PR ごとに、単位のマージ全体ではなくその PR のコミットと第 1 親の差分のファイルを返す。第 1 親が無いコミットはその全体。"""
+    repo, shas = _sprint_history(tmp_path)
+    got = gather.changed_by_pull(git_mod.Git(repo), {11: shas["11"], 12: shas["12"], 1: shas["root"]})
+    assert got == {11: frozenset({"tools/kit/b.py"}), 12: frozenset({"docs/c.md"}), 1: frozenset({"README.md"})}
+
+
+ASSEMBLED = f"Release: kit v1.2.4\n\nNdf-Included-Pulls: #1\nNdf-Notes: kit 1.2.4 {'0' * 64}"
+
+
+def _rest_commit(sha: str, message: str, parent: str) -> dict:
+    return {"sha": sha, "commit": {"message": message}, "parents": [{"sha": parent}]}
+
+
+def _released_origin(tmp_path: Path, merge: str) -> tuple[Path, dict[str, str]]:
+    """直前のリリースを版上げの PR #9 で本番（main）へ入れた origin と、その clone。
+
+    PR #9 は単位のマージ U（PR #1）と組み立てのコミット A を持ち、A は origin の `refs/pull/9/head` にだけある。PR #9 が開いている
+    間に単位の外の PR #2 が本番へ入り、後に #3 が入る。`squash` では PR を 1 つのコミットにし、`rebase` では U と A を積み直す。"""
+    seed = init_repo(tmp_path / "seed")
+    shas = {"c0": _commit(seed, {"tools/kit/a.py": "0\n"}, "init")}
+    _sh(seed, "switch", "-q", "-c", "main")
+    _sh(seed, "switch", "-q", "-c", "release/v1.2.4")
+    shas["U"] = _commit(seed, {"tools/kit/a.py": "1\n"}, "直した (#1)")
+    shas["A"] = _commit(seed, {"tools/kit/v.txt": "1.2.4\n"}, ASSEMBLED)
+    _sh(seed, "switch", "-q", "main")
+    shas["c2"] = _commit(seed, {"README.md": "b\n"}, "文書 (#2)")
+    if merge == "squash":
+        _sh(seed, "merge", "-q", "--squash", "release/v1.2.4")
+        _sh(seed, "commit", "-q", "-m", "Release: kit v1.2.4 (#9)")
+    else:
+        _sh(seed, "cherry-pick", shas["U"], shas["A"])
+    shas["tag"] = _sh(seed, "rev-parse", "HEAD")
+    _sh(seed, "tag", "kit--v1.2.4")
+    shas["c4"] = _commit(seed, {"README.md": "c\n"}, "文書 (#3)")
+    _sh(seed, "update-ref", "refs/pull/9/head", shas["A"])
+    _sh(seed, "branch", "-q", "-D", "release/v1.2.4")
+    origin = tmp_path / "origin.git"
+    _sh(tmp_path, "clone", "-q", "--mirror", str(seed), str(origin))
+    return clone(tmp_path, origin, "work", "main"), shas
+
+
+def _bump_hub(shas: dict[str, str], merge_sha: str) -> FakeHub:
+    """タグのコミットで PR #9 が本番へ入ったと返す偽物（PR のコミットは U と A）。"""
+    hub = FakeHub()
+    row = {"number": 9, "merged_at": "2026-11-30T00:00:00Z", "merge_commit_sha": merge_sha, "base": {"ref": "main"}}
+    hub.responses[("GET", f"/repos/o/r/commits/{shas['tag']}/pulls")] = [row]
+    hub.pulls[9] = _bump_pull(shas["A"], merge_sha)
+    hub.commits_of[shas["A"]] = [_rest_commit(shas["U"], "直した (#1)", shas["c0"]), _rest_commit(shas["A"], ASSEMBLED, shas["U"])]
+    return hub
+
+
+def _bump_pull(head: str, merge_sha: str) -> Pull:
+    return Pull(9, "closed", True, head, "release/v1.2.4", "main", "", "clean", "octocat", "OWNER", merge_sha=merge_sha)
+
+
+KIT = (store_mod.Unit("kit", "tools/kit"),)
+
+
+def _lookup(work: Path, merge: str = "squash") -> gather.BumpLookup:
+    published = gather.RemoteTags(git_mod.Git(work), "origin")
+    return gather.BumpLookup(FORMATS, "origin", "main", {"commit": merge, "method": "merge-queue"}, published)
+
+
+def _scope(work: Path, units: tuple[store_mod.Unit, ...] = KIT) -> gather.Scope:
+    """範囲の終点を本番ブランチの先頭にした範囲（`outside_span` は保存先と単位ごとの起点を読まない）。"""
+    return gather.Scope(git_mod.Git(work), store_mod.load(work, STRATEGY, "o/r"), units, {}, "origin/main")
+
+
+@pytest.mark.parametrize("merge", ["squash", "rebase"])
+def test_outside_span_starts_at_the_previous_end_even_when_it_is_not_an_ancestor(tmp_path: Path, merge: str) -> None:
+    """直前の終点（組み立てのコミットの第 1 親 U）が祖先でなくても、merge-base から集める。版上げの PR が開いている間に入った
+    #2 は落ちず、積み直された直前の含む PR #1 は除く。直前の終点が手元に無ければ PR の head を取得する。"""
+    work, shas = _released_origin(tmp_path, merge)
+    hub = _bump_hub(shas, shas["tag"] if merge == "squash" else "f" * 40)
+    got = gather.outside_span(_scope(work), hub, SpanKind.TRUNK, _lookup(work, merge), "SINCE")
+    assert got == gather.OutsideSpan(shas["c0"], frozenset({1}))
+    assert set(gather.included(git_mod.Git(work), got.start, "origin/main", "main", FORMATS)) - got.excluded == {2, 3}
+    assert git_mod.Git(work).commit_or_none(shas["A"]) == shas["A"]
+
+
+def test_outside_span_starts_at_the_tag_without_a_bump_pull_or_an_assembled_commit(tmp_path: Path) -> None:
+    """タグのコミットに版上げの PR が無いか、その PR に含む PR の行を持つコミットが無ければ（手で上げたタグ）、タグのコミットから。"""
+    work, shas = _released_origin(tmp_path, "squash")
+    got = gather.outside_span(_scope(work), FakeHub(), SpanKind.UNITS, _lookup(work), "SINCE")
+    assert got == gather.OutsideSpan(shas["tag"], frozenset())
+    hub = _bump_hub(shas, shas["tag"])
+    hub.commits_of[shas["A"]] = [_rest_commit(shas["A"], "Release: kit v1.2.4", shas["c0"])]
+    assert gather.outside_span(_scope(work), hub, SpanKind.TRUNK, _lookup(work), "SINCE") == gather.OutsideSpan(shas["tag"], frozenset())
+
+
+def test_outside_span_reads_the_newest_tag_of_a_removed_plugin(tmp_path: Path) -> None:
+    """消したプラグインのタグも数え、本番の first-parent で最も新しい正式タグのコミットを調べる。"""
+    work, shas = _released_origin(tmp_path, "squash")
+    _sh(work, "tag", "gone--v0.2.0", shas["c4"])
+    _sh(work, "push", "-q", "origin", "gone--v0.2.0")
+    hub = FakeHub()
+    assert gather.outside_span(_scope(work), hub, SpanKind.TRUNK, _lookup(work), "SINCE") == gather.OutsideSpan(shas["c4"], frozenset())
+    assert ("GET", f"/repos/o/r/commits/{shas['c4']}/pulls", None) in hub.requests
+
+
+def test_outside_span_keeps_the_unit_since_without_a_remote_formal_tag(tmp_path: Path) -> None:
+    """リモートの正式タグが本番の first-parent に無ければ（開発版のタグ・手元だけのタグ）、代表の単位の範囲の起点のまま。"""
+    work, shas = _released_origin(tmp_path, "squash")
+    _sh(work, "push", "-q", "origin", ":refs/tags/kit--v1.2.4")
+    _sh(work, "tag", "kit--v1.2.5-dev.1", shas["c4"])
+    _sh(work, "push", "-q", "origin", "kit--v1.2.5-dev.1")
+    hub = FakeHub()
+    assert gather.outside_span(_scope(work), hub, SpanKind.TRUNK, _lookup(work), "SINCE") == gather.OutsideSpan("SINCE", frozenset())
+    assert hub.requests == []
+
+
+@pytest.mark.parametrize(("kind", "units"), [(SpanKind.BASE, KIT), (SpanKind.TRUNK, (store_mod.Unit("app", ""),))])
+def test_outside_span_calls_no_api_when_it_does_not_apply(tmp_path: Path, kind: SpanKind, units: tuple[store_mod.Unit, ...]) -> None:
+    """版数を持つ `merge_base_branch` と、ディレクトリが根の単位だけの構成では、直前の終点を調べず API を呼ばない。"""
+    work, shas = _released_origin(tmp_path, "squash")
+    hub = _bump_hub(shas, shas["tag"])
+    assert gather.outside_span(_scope(work, units), hub, kind, _lookup(work), "SINCE") == gather.OutsideSpan("SINCE", frozenset())
+    assert hub.requests == [] and hub.compared == []
+
+
+def test_outside_span_raises_when_the_api_fails(tmp_path: Path) -> None:
+    """版上げの PR を引く API の誤りは送出する（版上げの PR を作らない。I2）。"""
+    work, shas = _released_origin(tmp_path, "squash")
+    hub = FakeHub()
+    hub.responses[("GET", f"/repos/o/r/commits/{shas['tag']}/pulls")] = GitHubError("bad gateway", 502)
+    with pytest.raises(GitHubError):
+        gather.outside_span(_scope(work), hub, SpanKind.TRUNK, _lookup(work), "SINCE")

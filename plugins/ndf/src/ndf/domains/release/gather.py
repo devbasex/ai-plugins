@@ -8,6 +8,9 @@
   CI の結論は各 PR の最後のコミットの `statusCheckRollup` で、手元の検査の状態やレーンの記録を読まない（#2655）
 - 出し済みのバージョンは、本番ブランチの HEAD の保存先のバージョンと、リモートのタグのバージョンから読む（ベースブランチの
   バージョンをそのまま出すバージョンにしない。#2554）
+- 含む PR は本文も読み、PR ごとにその PR のコミット（スプリント経由ならスプリントブランチの側のコミット）と第 1 親の差分の
+  ファイルを読む。`trunk`・`release_branch` で根でないディレクトリの単位があれば、単位の外の PR を集める範囲の起点を、直前の
+  リリースを組み立てたときの範囲の終点（直前の終点）から決める（`outside_span`。#4882）
 """
 
 from __future__ import annotations
@@ -18,18 +21,38 @@ from typing import Any, NamedTuple, Optional
 from ndf.adapters import git as git_mod
 from ndf.adapters.github import GitHub, text_of
 from ndf.domains.release import changes_decide, checks_decide, included_decide, materials_decide, names_decide, since_decide, version_decide
+from ndf.domains.release import record, record_decide
 from ndf.domains.release import version_store as store_mod
 from ndf.domains.release.ndf_settings import NdfSettings
+from ndf.domains.release.since_decide import SpanKind
 
-# 含む PR から読む項目（題と、最後のコミットのチェックの結論）
+# 含む PR から読む項目（題と本文と、最後のコミットのチェックの結論）
 PULL_SELECTION = (
-    "number title commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {"
+    "number title body commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {"
     " __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state } } } } } } }"
 )
 # `contexts` の 1 ページで読み切れなかった PR に足すチェックの名前（結論は空で、終わっていないと数える）
 UNREAD_CHECKS = "100 件を超えて読めていないチェック"
 # first-parent の各コミットを読む形（SHA・親・件名を NUL で区切る）
 _LOG_FORMAT = "--format=%H%x00%P%x00%s"
+
+
+class OutsideSpan(NamedTuple):
+    """単位の外の PR を集める範囲の起点（`start`）と、除く番号（直前のリリースの含む PR。`excluded`）。"""
+
+    start: str
+    excluded: frozenset[int]
+
+
+class BumpLookup(NamedTuple):
+    """直前の版上げの PR を引く設定: 名前の書式・リモート・本番ブランチの名前と、設定の `branch_strategy.merge`、
+    組み立てで共有するリモートのタグ（`RemoteTags`。`ls-remote` を読み直さない）。"""
+
+    formats: names_decide.NameFormats
+    remote: str
+    production: str
+    merge: Mapping[str, Any]
+    published: RemoteTags
 
 
 class Scope(NamedTuple):
@@ -95,26 +118,135 @@ def _contexts(raw: dict) -> list[tuple[str, str]]:
 
 
 def pull_facts(hub: GitHub, numbers: Sequence[int]) -> list[materials_decide.PullFact]:
-    """含む PR の題と CI の件数（`github.graphql-batch-checks` 件ごとに 1 回のクエリ。PR でない番号は落とす）。"""
+    """含む PR の題・本文と CI の件数（`github.graphql-batch-checks` 件ごとに 1 回のクエリ）。
+
+    PR でない番号（GraphQL の node が null。squash の件名の `(#N)` が課題を指すものなど）は落とし、失敗にしない。読み取りの失敗は
+    `GitHubError` のまま送出する（本文を読めないまま箇条を落とした版上げの PR を作らない。I2）。"""
     if not numbers:
         return []
     got: dict[int, Any] = hub.nodes(numbers, "pullRequest", PULL_SELECTION, batch="github.graphql-batch-checks")
     return [
-        materials_decide.PullFact(n, text_of(raw["title"]), checks_decide.tally(_contexts(raw))) for n, raw in sorted(got.items()) if raw
+        materials_decide.PullFact(n, text_of(raw["title"]), checks_decide.tally(_contexts(raw)), text_of(raw.get("body")))
+        for n, raw in sorted(got.items())
+        if raw
     ]
 
 
-def included(repo_git: git_mod.Git, since: str, until: str, production: str, formats: names_decide.NameFormats) -> list[int]:
-    """範囲の first-parent の件名の PR と、リリースの単位のマージ（第 1 親..第 2 親）の中の PR の番号（本番ブランチから戻す PR と
-    リリースブランチからのマージを除く。#3615 の決定 8）。"""
-    split = (line.split("\0") for line in repo_git.log_of(f"{since}..{until}", "--first-parent", _LOG_FORMAT).splitlines() if line)
-    rows = [r for r in split if len(r) == 3]
-    subjects = [r[2] for r in rows]
-    for sha, parents, subject in rows:
+def _first_parent_rows(repo_git: git_mod.Git, rev: str) -> list[list[str]]:
+    """範囲 `rev` の first-parent の各コミットの (SHA, 親, 件名)。"""
+    split = (line.split("\0") for line in repo_git.log_of(rev, "--first-parent", _LOG_FORMAT).splitlines() if line)
+    return [r for r in split if len(r) == 3]
+
+
+def included_commits(repo_git: git_mod.Git, since: str, until: str, production: str, formats: names_decide.NameFormats) -> dict[int, str]:
+    """範囲の含む PR の番号から、件名にその番号を読んだコミットの SHA への対応。
+
+    範囲の first-parent の件名の PR と、リリースの単位のマージ（第 1 親..第 2 親）の中の PR を数える（本番ブランチから戻す PR と
+    リリースブランチからのマージを除く。#3615 の決定 8）。スプリント経由の PR は、スプリントブランチの側の自分のコミットを指す。"""
+    rows = _first_parent_rows(repo_git, f"{since}..{until}")
+    for _sha, parents, subject in list(rows):
         pair = parents.split()
         if len(pair) == 2 and included_decide.is_unit_merge(subject, formats.is_release_branch):
-            subjects += repo_git.log_of(f"{pair[0]}..{pair[1]}", "--first-parent", "--format=%s").splitlines()
-    return included_decide.numbers(subjects, (production,), formats.is_release_branch)
+            rows += _first_parent_rows(repo_git, f"{pair[0]}..{pair[1]}")
+    out: dict[int, str] = {}
+    for sha, _parents, subject in rows:
+        number = included_decide.number_of(subject, (production,), formats.is_release_branch)
+        if number is not None and number not in out:
+            out[number] = sha
+    return out
+
+
+def included(repo_git: git_mod.Git, since: str, until: str, production: str, formats: names_decide.NameFormats) -> list[int]:
+    """範囲の含む PR の番号（小さい順。`included_commits` のキー）。"""
+    return sorted(included_commits(repo_git, since, until, production, formats))
+
+
+def _files_of(repo_git: git_mod.Git, sha: str) -> frozenset[str]:
+    """コミット `sha` と第 1 親の差分のファイル。第 1 親が無ければそのコミットの全体。"""
+    if repo_git.commit_or_none(f"{sha}^1") is not None:
+        return frozenset(repo_git.changed_files(f"{sha}^1", sha))
+    listed = repo_git.run("show", "--format=", "--name-only", "-z", sha)  # 根のコミットは親の無い差分を出す
+    return frozenset(p for p in listed.split("\0") if p)
+
+
+def changed_by_pull(repo_git: git_mod.Git, commits: Mapping[int, str]) -> dict[int, frozenset[str]]:
+    """PR ごとに、そのコミット（`included_commits` の値）と第 1 親の差分のファイル（単位のマージ全体の差分では振り分けない）。"""
+    return {number: _files_of(repo_git, sha) for number, sha in commits.items()}
+
+
+def _named(found: Sequence[tuple[str, str]], units: Sequence[store_mod.Unit]) -> list[tuple[str, str]]:
+    """タグから読んだ (単位, バージョン)。書式が単位を持たないタグ（単位が空文字）は、範囲の単位ごとの組にする。"""
+    out: set[tuple[str, str]] = set()
+    for unit, version in found:
+        out |= {(u.name, version) for u in units} if unit == "" else {(unit, version)}
+    return sorted(out)
+
+
+def _released_at(
+    repo_git: git_mod.Git, formats: names_decide.NameFormats, units: Sequence[store_mod.Unit], production_ref: str, published: RemoteTags
+) -> Optional[tuple[str, list[tuple[str, str]]]]:
+    """本番ブランチの first-parent の履歴で最も新しいリモートの正式タグのコミットと、そのコミットのタグの (単位, バージョン)。
+    どの単位のタグも数え、消したプラグインのタグも含む。タグは取得済みであること。無ければ None。"""
+    read = {t: formats.unit_of_tag(t) for t in store_mod.tags_at(repo_git, production_ref) if t in published.names()}
+    formal = {t: got for t, got in read.items() if got is not None and not version_decide.is_dev(got[1])}
+    if not formal:
+        return None
+    names = sorted(formal)
+    by_sha: dict[str, list[tuple[str, str]]] = {}
+    for name, sha in zip(names, repo_git.commits_of(*(f"refs/tags/{n}" for n in names)), strict=True):
+        by_sha.setdefault(sha, []).append(formal[name])
+    for sha in repo_git.run("rev-list", "--first-parent", git_mod.END_OF_OPTIONS, production_ref).split():
+        if sha in by_sha:
+            return sha, _named(by_sha[sha], units)
+    return None
+
+
+def _assembled(commits: Sequence[Mapping[str, Any]], head: str) -> Optional[tuple[str, list[int]]]:
+    """版上げの PR のコミットを古い順に見て、最初に含む PR の行（`Ndf-Included-Pulls`）を持つ組み立てのコミットの第 1 親
+    （直前の終点）と、その行の番号。無ければ None。"""
+    for commit in reversed(record_decide.first_parent_commits(commits, head)):
+        numbers = record_decide.included_from_message(text_of(commit["commit"]["message"]))
+        if numbers is not None and commit["parents"]:
+            return text_of(commit["parents"][0]["sha"]), numbers
+    return None
+
+
+def _reachable_end(repo_git: git_mod.Git, remote: str, number: int, sha: str) -> str:
+    """コミット `sha` を手元に置く。無ければ版上げの PR の head（`refs/pull/<番号>/head`。ブランチを消した後も読める）を取得する。"""
+    if repo_git.commit_or_none(sha) is not None:
+        return sha
+    done = repo_git.fetch(remote, f"refs/pull/{number}/head")
+    if done.returncode != 0 or repo_git.commit_or_none(sha) is None:
+        raise git_mod.GitError(f"直前の終点 {sha} が手元にも {remote} の refs/pull/{number}/head にも無い（{done.stderr.strip()}）")
+    return sha
+
+
+def outside_span(scope: Scope, hub: GitHub, kind: SpanKind, lookup: BumpLookup, representative_since: str) -> OutsideSpan:
+    """単位の外の PR を集める範囲の起点と除く番号（設計書の「直前の終点」の表）。
+
+    当たるのは `kind` が `TRUNK`・`UNITS` で、ディレクトリが根でない単位があるときだけで、当たらなければ API を呼ばずに代表の
+    単位の範囲の起点 `representative_since` を返す（版数を持つ `merge_base_branch` を含む）。当たるときは次の順に決める。
+
+    1. 本番ブランチの first-parent で最も新しいリモートの正式タグ（`_released_at`）。無ければ `representative_since`
+    2. そのタグのコミットで本番へ入った版上げの PR（`record.bump_pull`。探す途中で読んだ PR のコミットは読み直さない）と、その組み立てのコミット（`_assembled`）。
+       どちらかが無ければ（手で上げたタグ）タグのコミットから集め、除く番号は空
+    3. 組み立てのコミットの第 1 親（直前の終点。`_reachable_end` で手元に置く）と範囲の終点の merge-base から集め、直前の含む PR の番号を除く
+
+    API・git の失敗と `record.ManyBumpPulls` はそのまま送出する（I2）。"""
+    kept = OutsideSpan(representative_since, frozenset())
+    if kind not in (SpanKind.TRUNK, SpanKind.UNITS) or all(u.dir == "" for u in scope.units):
+        return kept
+    production_ref = f"{lookup.remote}/{lookup.production}"
+    tagged = _released_at(scope.repo_git, lookup.formats, scope.units, production_ref, lookup.published)
+    if tagged is None:
+        return kept
+    sha, released = tagged
+    bump = record.bump_pull(hub, lookup.formats, sha, lookup.production, released, lookup.merge)
+    built = _assembled(bump.release_commits(hub), bump.pull.head_sha) if bump is not None else None
+    if bump is None or built is None:
+        return OutsideSpan(sha, frozenset())
+    end = _reachable_end(scope.repo_git, lookup.remote, bump.pull.number, built[0])
+    return OutsideSpan(scope.repo_git.merge_base(end, scope.until), frozenset(built[1]))
 
 
 def introduced(repo_git: git_mod.Git, store: store_mod.VersionStore, unit: store_mod.Unit, production_ref: str) -> Optional[str]:
