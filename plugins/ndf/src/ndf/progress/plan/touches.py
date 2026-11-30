@@ -146,6 +146,14 @@ def _event_of(kind: str, lane_name: str, payload: dict[str, Any]) -> model.Event
     return model.EventDraft(kind, ACTOR, lane_name, payload=payload)
 
 
+def _retry_draft(
+    lane_name: str, row: str, source: str, count: Optional[int], reason: str, extra: Optional[Mapping[str, Any]] = None
+) -> model.EventDraft:
+    """取得の失敗の回数の下書き。`extra` は `source` の後に足す項目。"""
+    body = {"row": row, "source": source, **(extra or {}), lane.FAILURES: count, "reason": reason}
+    return _event_of(lane.TOUCHES_RETRY, lane_name, body)
+
+
 # --- 行の対象 -----------------------------------------------------------------------------------
 
 
@@ -279,8 +287,7 @@ def _design_failed(ctx: Cycle, target: _Target, number: Optional[int], failures:
     name, row = target.key
     _tell(f"行 {name}/{row} の設計を読めない: {reason}")
     count, reached = decide.counted_failures(failures, True, ctx.attempts)
-    retry = {"row": row, "source": DESIGN, stages.DESIGN_PR: number, lane.FAILURES: count, "reason": reason}
-    drafts = [_event_of(lane.TOUCHES_RETRY, name, retry)]
+    drafts = [_retry_draft(name, row, DESIGN, count, reason, {stages.DESIGN_PR: number})]
     if reached:
         drafts.append(_event_of(lane.TOUCHES_FOUND, name, _design_payload(row, number, None, (), reason)))
     _record(ctx, drafts)
@@ -554,8 +561,7 @@ def _closing(ctx: Cycle, target: _Target, scan: _Scan, file_failed: bool) -> tup
     if count is None:
         return final, []
     reason = str(failure or stalled)
-    retry = {"row": key[1], "source": DIFF, lane.FAILURES: count, "reason": reason}
-    drafts = [_event_of(lane.TOUCHES_RETRY, key[0], retry)]
+    drafts = [_retry_draft(key[0], key[1], DIFF, count, reason)]
     if reached:
         left = ", ".join(f"#{n}" for _, n in sorted(_unread_of(ctx, key)))
         drafts.append(_unreadable_final(key, f"{reason}（{target.repo}。読み残し: {left or '無し'}）"))
@@ -580,8 +586,7 @@ def _count_unreadable(ctx: Cycle) -> None:
         if not ended and failures >= ctx.attempts:
             continue
         count, reached = decide.counted_failures(failures, True, ctx.attempts)
-        retry = {"row": row.key, "source": source, lane.FAILURES: count, "reason": reason}
-        drafts.append(_event_of(lane.TOUCHES_RETRY, name, retry))
+        drafts.append(_retry_draft(name, row.key, source, count, reason))
         if ended and reached:
             drafts.append(_unreadable_final((name, row.key), reason))
             finals = True
