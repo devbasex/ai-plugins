@@ -1,6 +1,6 @@
 # 文書のリンク: 切れていても CI がマージを止めないようにする（#4883）
 
-これまで、文書のリンクが 1 本切れると必須のチェックが落ち、確定仕様化や文書の削除のたびにリンクを付け替えていた。この設計では、リンクの検査のスクリプトと CI のジョブ `markdown-link-check`、製品の Skill の手順にあるリンクの追跡を削り、配る Skill からプラグインの外を指すリンクの検査と旧いスクリプトの呼び出しの検査だけを必須のチェック `runtime-plugin-validate` の中に残す。調べた標準とライブラリは末尾の「外部の調査」、採らなかった案は「決定の記録」にある。
+これまで、文書のリンクが 1 本切れると必須のチェックが落ち、確定仕様化や文書の削除のたびにリンクを付け替えていた。この設計では、リンクの検査のスクリプトと CI のジョブ `markdown-link-check`、製品の Skill の手順にあるリンクの追跡を削る。削るジョブとスクリプトが担っていた検査のうち、残すのは 2 つで、配る Skill からプラグインの外を指すリンクの検査と、旧いスクリプトの呼び出しの検査である。どちらも必須のチェック `runtime-plugin-validate` の中で打つ。調べた標準とライブラリは末尾の「外部の調査」、採らなかった案は「決定の記録」にある。
 
 ## 今の姿
 
@@ -16,16 +16,16 @@ graph TD
     S[製品の 4 つの Skill の手順<br/>変える]
 ```
 
-設計に要る今の構造は次の 4 つである（2026-11-30、`ndf` 11.0.60 の作業場所で確かめた）。
+設計に要る、これまでの構造は次の 4 つである（2026-11-30、`ndf` 11.0.60 の作業場所で確かめた）。
 
-- `scripts/check-markdown-links.py` は、リンク先の実在・見出し・配る Skill の外向きリンク・`--removing` の 4 つを 1 本で見ていた。CI のジョブ `markdown-link-check` と `scripts/validate-runtime-plugins.sh` の 2 か所が打っていた
+- `scripts/check-markdown-links.py` は 1 本で、リンク先の実在・見出し・配る Skill の外向きリンクを見ていた。`--removing` を付けると、消すファイルを指すリンクの一覧も出していた。CI のジョブ `markdown-link-check` と `scripts/validate-runtime-plugins.sh` の 2 か所が打っていた
 - 配る Skill の外向きリンクの検査は、`manifests/skills.json` を持つプラグイン（`ndf`）の Skill だけを見ていた。`playwright-kit` と MCP のプラグインの Skill は対象外だった
-- `scripts/check-plugin-refs.py check --tree current` は、Markdown を含むファイルから `plugins/ndf/` のパスを文字の並びで拾っていた。そのため、README のリンク先が消えても落ちた（拾った 138 件のうち 28 件が `.md` の中。2026-11-30 に `collect_refs` を打って数えた）
+- `scripts/check-plugin-refs.py check --tree current` は、Markdown も含めて `plugins/ndf/` のパスを文字の並びで拾っていた。そのため、README のリンク先が消えても落ちた（拾った 138 件のうち 28 件が `.md` の中。2026-11-30 に `collect_refs` を打って数えた）
 - `scripts/lib/md.py` の見出しのアンカーと、行の位置を指定した読み取りを使うのは、リンクの検査だけだった
 
 ## 文脈と制約
 
-- main の ruleset `protect main` の必須のチェックに `markdown-link-check` が載っている。ジョブだけを消すと結果が来ず、ruleset だけを外すと `required-checks-check` が「未登録」で落ちる
+- main の ruleset `protect main` の必須のチェックに `markdown-link-check` が載っている。ジョブだけを消すと、必須のチェックの結果が来ない。`required-checks-check` はワークフローのジョブと必須のチェックを突き合わせるので、ruleset だけから外すと「未登録」で落ちる
 - `required-checks-check` は `pull_request` でだけ動き、merge queue の一時コミットでは飛ばされる
 - 配るプラグインは、利用者の環境へプラグインのディレクトリだけがコピーされる（STD2）
 - `plugins/ndf/skills/` の下に、実体の無いスクリプト名を残すと `check-legacy-script-calls.py` が落とす。`plugins/ndf/skills/AUTHORING.md` は消すスクリプトの名前を書いているため、同じ変更で直す必要がある
@@ -33,7 +33,7 @@ graph TD
 
 ## 解き方の全体像
 
-この設計では、リンクの実在を見る仕組みを全部削り、残す 2 つの検査の打ち場所を 1 つの必須のチェックに寄せる。
+この設計では、リンクの実在を見る仕組みを全部削り、残す 2 つの検査を 1 つの必須のチェックから打つ。
 
 ```mermaid
 graph TD
@@ -61,27 +61,27 @@ graph TD
 | --- | --- |
 | `scripts/check-plugin-links.py`（新設） | 配る Skill の文書のリンクが、そのプラグインの中を指すことだけを確かめる。リンク先の実在と見出しは見ない |
 | `scripts/check-markdown-links.py` とそのテスト | 削る（`--removing` を含む） |
-| `scripts/lib/md.py` | リンク・`<a href>`・引用の行・見出し・節の読み取り。使う側の無くなるアンカーと行の位置の指定は削る |
+| `scripts/lib/md.py` | リンク・`<a href>`・引用の行・見出し・節の読み取り。呼び出し元が無くなるアンカーと行の位置の指定は削る |
 | `scripts/validate-runtime-plugins.sh` | `check-markdown-links.py` の代わりに、`check-plugin-links.py` と `check-legacy-script-calls.py` を打つ |
 | `.github/workflows/runtime-plugin-validate.yml` | ジョブ `markdown-link-check` を削る |
-| `scripts/check-plugin-refs.py` | `check --tree current` が `.md` の中の参照を判定しない。`swapped` と `apply` は変えない |
-| `.ndf/project.json` | `test.suites` の `markdown-link-check`、`ci.required_checks` の同じ名前、`docs.tested` のリンクの検査のテストの行を削る |
+| `scripts/check-plugin-refs.py` | `check --tree current` が `.md` の中の参照を判定しない。`plugins/ndf/` の入れ替え（終了済み）に使ったサブコマンドの `swapped` と `apply` は変えない |
+| `.ndf/project.json` | `test.suites` の `markdown-link-check`、`ci.required_checks` の同じ名前、`docs.tested` から、リンクの検査をテストする行を削る |
 | main の ruleset | 必須のチェックから `markdown-link-check` を外す |
-| `scripts/check-skill-repo-assumptions.py` | このリポジトリだけの語を `check-markdown-links` から `check-plugin-links` に替える |
-| テストと所要の表（`test_check_required_checks.py`・`test_check_plugin_refs.py`・`pytest-shard-seconds.json`）、`ci-heavy-skip.py` の説明 | 消えるジョブ名・スクリプト名・「リンクを CI が確かめる」の説明を合わせる |
+| `scripts/check-skill-repo-assumptions.py` | このスクリプトが持つ、このリポジトリだけの語の一覧で、`check-markdown-links` を `check-plugin-links` に替える |
+| テストと、テストの所要時間の表（`test_check_required_checks.py`・`test_check_plugin_refs.py`・`pytest-shard-seconds.json`）、`ci-heavy-skip.py` の説明 | 消えるジョブ名・スクリプト名・「リンクを CI が確かめる」の説明を合わせる |
 | 製品の 4 つの Skill と `AUTHORING.md` | リンクを追跡して直す手順と完了の条件を削る（下の表） |
 | 指示書・貢献の案内・PR テンプレート・`issues/README.md`・確定仕様 | 検査と付け替えの記述を直す |
 
-製品の Skill の変える中身は次のとおりにする。
+製品の Skill は次のように変える。
 
 | 文書 | この設計で変える中身 |
 | --- | --- |
 | `plan-to-spec/SKILL.md` | 手順 5「リンクを再調査して修正する」を削り、後ろの番号を詰める。一時リンク・ローカルの絶対パス・transcript のリンクを落とす決まりと、外部リンクを必要最小限にする決まりは、手順 4 の「残さないもの」へ移す。レビューの観点と完了報告のテンプレートからリンクの行を削る |
 | `plan-to-spec/references/excerpt.md` | 「リンクは移した後の位置から有効に直す」の行を、一時リンクとローカルの絶対パスを残さない決まりに替える |
 | `quality-gates/SKILL.md`・`references/definition-of-done.md` | 「リンクと記法のチェック」を「記法と行数のチェック」にする。「リンクが切れていない」を削り、`light` の「リンクと手順が実行可能」は「手順が実行可能」にする |
-| `tdd-cycle/SKILL.md`・`references/test-quality.md` | 文書の変更の代わりの確認を「手順の実行可能性を確認する」にする。例 8 の表の参照切れの行と、削除してよいテストの括弧書きを削る。`.md` の文言を確かめるテストを書かない決まりは残す |
+| `tdd-cycle/SKILL.md`・`references/test-quality.md` | 文書の変更の代わりの確認を「手順の実行可能性を確認する」にする。例 8 の表の参照切れの行と、「削除してよいテスト」の項にある、参照切れを述べた括弧書きを削る。`.md` の文言を確かめるテストを書かない決まりは残す |
 | `ml-model-structure/SKILL.md` | パスの更新の対象をコードとビルドが読むパスに限り、完了の確認の「dead link なし」を削る |
-| `AUTHORING.md` | CI のワークフローを指すスクリプトの例から、消すスクリプトを外す |
+| `AUTHORING.md` | CI で同じワークフローが打つスクリプトの例から、消すスクリプトを外す |
 
 ## 入出力のコントラクト
 
@@ -116,9 +116,13 @@ sequenceDiagram
 ```
 
 - ruleset を変える前に今の必須の一覧を読み、`markdown-link-check` の 1 件だけを除いて書く。書いた後に読み直す
-- 打ち直し（re-run）は元のコミットのワークフローを使うため、落ちた PR は main の取り込みで新しい実行を起こす
+- 切り替えの間に落ちた PR は、打ち直し（re-run）では直らない。打ち直しは元のコミットのワークフローを使うためである。main の取り込みで新しい実行を起こす
 - 実装の PR がマージできないと分かったら、ruleset へ `markdown-link-check` を戻す
-- マージの後に `python3 scripts/check-required-checks.py --repo devbasex/ai-plugins --branch main` が 0 で終わることを確かめる
+- マージの後に次のコマンドを打ち、0 で終わることを確かめる
+
+```bash
+python3 scripts/check-required-checks.py --repo devbasex/ai-plugins --branch main
+```
 
 ## 非機能の実現方式
 
@@ -128,23 +132,26 @@ sequenceDiagram
 
 ## 決定の記録
 
-### 決定 1: 残す検査の打ち場所を 1 つにするため、ジョブ markdown-link-check を消して runtime-plugin-validate に寄せる
+各決定の「根拠」の `Value` は、このプロジェクトの判断基準（MVV）の項目を指す。
+
+### 決定 1: 残す検査を打つ場所を 1 つにするため、ジョブ markdown-link-check を消して runtime-plugin-validate に寄せる
 
 - **質問**: 残す 2 つの検査（外向きリンク・旧い呼び出し）を、どのジョブで打つか
 - **選んだ案**: 両方を `validate-runtime-plugins.sh` から打ち、ジョブ `markdown-link-check` を消す。手元でも同じ 1 コマンドで確かめられる
-- 採らなかった案: ジョブ名 `markdown-link-check` を残して中身を差し替える（ruleset の操作は要らないが、リンクの検査をやめた後も名前がリンクの検査を指し、旧い呼び出しの検査が同じ名前の下に残る）
+- 採らなかった案: ジョブ名 `markdown-link-check` を残して中身を差し替える（ruleset の操作は要らない。ただし、リンクの検査をやめた後も名前はリンクの検査を指し、その名前の下に旧い呼び出しの検査が残る）
 - 採らなかった案: 新しい名前のジョブを作る（必須のチェックの追加と削除の 2 つの切り替えになる）
 - **代償**: ruleset の変更が 1 回要る。切り替えの間は、ほかの PR の `required-checks-check` が落ちることがある
 - 根拠: Value 3「手順は使うほど増えるのではなく、減っていく」・Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」（MVV バージョン 11）
 
-### 決定 2: 外向きリンクの検査を保つため、小さい専用のスクリプトを今の読み取りの上に置く
+### 決定 2: 外向きリンクの検査を保つため、今のリンクの読み取りを使う小さい専用のスクリプトを置く
 
 - **質問**: 配る Skill の外向きリンクの検査を、何で行うか
-- **選んだ案**: `scripts/check-plugin-links.py` を新設し、`lib/md.py`（markdown-it-py。LIB3）のリンクの読み取りを使う。使う側の無くなる読み取り（アンカー・行の位置）は削る
-- 採らなかった案: lychee（LIB1）。`--root-dir` は `/` で始まるリンクの解決先を指定するもので、「この文書のリンクはこのディレクトリの中」という制限は確かめた範囲で書けない
-- 採らなかった案: remark-validate-links（LIB2）。目的がリンク先の実在の検査で、ディレクトリごとの制限は確かめた範囲で書けない。Node の依存が増える
+- **選んだ案**: `scripts/check-plugin-links.py` を新設し、`lib/md.py`（markdown-it-py。LIB3）のリンクの読み取りを使う。呼び出し元が無くなる読み取り（アンカー・行の位置）は削る
+- 採らなかった案: lychee（LIB1）。`--root-dir` は `/` で始まるリンクの解決先を指定するもので、確かめた範囲では、「この文書のリンクはこのディレクトリの中」という制限を指定する方法が無い
+- 採らなかった案: remark-validate-links（LIB2）。目的がリンク先の実在の検査で、ディレクトリごとの制限を指定する方法は、確かめた範囲では無い。Node の依存が増える
 - 採らなかった案: `check-markdown-links.py` を名前のまま削り込む（名前が「リンク全般の検査」と読める）
-- 採らなかった案: `check-cross-skill-refs.py` や `lib/validate_manifests.py` へ足す（前者は受け入れ条件 6 の合否が変わり、後者は定義ファイルの形の検証で責務が違う）
+- 採らなかった案: `check-cross-skill-refs.py` へ足す（受け入れ条件 6 の合否が変わる）
+- 採らなかった案: `lib/validate_manifests.py` へ足す（定義ファイルの形の検証で、責務が違う）
 - **代償**: 数十行の自前の検査を保守する
 - 作り方: 自前で作る・ライブラリやサービスを使う
 - 比べた候補: LIB1 / LIB2 / LIB3
@@ -158,10 +165,10 @@ sequenceDiagram
 - **代償**: `skills/` の直下の文書（`AUTHORING.md`）は、今と同じく対象外のままになる。この文書は `docs/` を指すリンクを 4 件持つ
 - 根拠: Value 4「ai-plugins の流儀を、使う側のプロジェクトに持ち込まない」（MVV バージョン 11）。STD2
 
-### 決定 4: README のリンク切れで CI を落とさないため、check-plugin-refs の今の木の判定は .md を読まない
+### 決定 4: README のリンク切れで CI を落とさないため、check-plugin-refs の `check --tree current` の判定は .md を読まない
 
 - **質問**: 指示書と README に書かれた `plugins/ndf/` のパスを、引き続き調べるか
-- **選んだ案**: `check --tree current` の判定から `.md` のファイルを外す。workflow・設定・根の検査のコードは今のまま判定する
+- **選んだ案**: `check --tree current` の判定から `.md` のファイルを外す。workflow・設定・リポジトリの根の検査のコードは今のまま判定する
 - 採らなかった案: `.md` のリンクの宛先だけを除いて地の文とコマンドは調べる（Markdown を解析して除く処理を足すことになり、文書の参照の追跡が残る）
 - 採らなかった案: 走査の一覧（`SCAN_PATHSPEC`）から `.md` を外す（終わった入れ替え用の `swapped` と `apply` の対象まで変わる）
 - **代償**: 指示書や README のコマンドが指すスクリプトが消えても、CI は知らせない。レビューで見る
@@ -170,12 +177,12 @@ sequenceDiagram
 ### 決定 5: 手順を増やさないため、リンクに頼らない書き方の決まりは足さない
 
 - **質問**: 消えるかもしれない相手へのリンクに頼らない書き方を、決まりにするか
-- **選んだ案**: 足さない。文書の書き方の基準は、Issue と PR について「内容を書いた後ろにリンクを添える」を既に持つ
+- **選んだ案**: 足さない。文書の書き方の基準には、Issue と PR について「内容を書いた後ろにリンクを添える」という決まりが既にある
 - 採らなかった案: 基準へ「ファイルへのリンクも内容を先に書く」を足す（全部の書き手とレビューに確認が 1 つ増え、リンクの追跡をレビューへ移すことになる）
 - **代償**: リンクだけで中身を指す文は、リンク先が消えると読み手が内容を失う
 - 根拠: Value 3「同じ手当てが繰り返されたら、まずその手順そのものを無くす」（MVV バージョン 11）
 
-### 決定 6: 付け替えを無くすため、固定のコミットへ向ける運用もやめる
+### 決定 6: 付け替えを無くすため、固定のコミットの URL へ付け替える運用もやめる
 
 - **質問**: 文書を消すときに、残る文書のリンクを固定のコミットの URL へ付け替える運用を残すか
 - **選んだ案**: やめる。`issues/README.md` の「完了した課題の扱い」の指示も削る（日付のある記録ではなく、今の運用の案内のため）。すでに固定した URL は残す
@@ -187,22 +194,22 @@ sequenceDiagram
 
 - **質問**: ruleset の変更とジョブの削除を、どの順で行うか
 - **選んだ案**: 実装の PR をマージする直前に ruleset から外し、すぐマージする（「処理の流れ」）
-- 採らなかった案: 先に `required-checks-allow.json` の追加待ちへ載せる PR を出し、ruleset を外してから、ジョブを消す PR を出す（ほかの PR は落ちないが、PR が 2 本になり、1 本目の宣言は 2 本目で消すだけのものになる）
+- 採らなかった案: 先に `required-checks-allow.json` の追加待ち（`awaiting`）へ載せる PR を出し、ruleset を外してから、ジョブを消す PR を出す（ほかの PR は落ちない。ただし PR が 2 本になり、1 本目の宣言は 2 本目で消すだけのものになる）
 - 採らなかった案: マージの後に ruleset を外す（実装の PR が、結果の来ないチェックを待ってマージできない）
-- **代償**: 切り替えの数分の間に起きた `required-checks-check` は落ち、そのブランチは main の取り込みが要る
+- **代償**: 切り替えの数分の間に実行された `required-checks-check` は落ち、そのブランチは main の取り込みが要る
 - 根拠: Value 5「完璧なものより、小さく「たぶん動く」ものが早く届く」・Value 3（MVV バージョン 11）。STD1
 
 ## 影響と危険
 
 - **働く範囲**: CI・検査・指示書の変更はこのリポジトリだけで働く。4 つの Skill の手順の変更は、NDF を使うすべてのリポジトリで働く
-- **プロジェクトごとに違うもの**: 足さない。利用者が自分で置いたリンクの検査には触れない
-- **当たるモード**: `standard`（このスプリント）。利用先では `documentation`・`light` の完了の定義と、確定仕様化の手順が変わる
+- **プロジェクトごとに違うもの**: 設定も引数も足さない。利用者が自分で置いたリンクの検査には触れない
+- **当たるモード**: このスプリントは、開発の進め方の区分（モード）の `standard` で進める。利用先ではモードが `documentation`（文書だけの変更）・`light` のときの完了の定義と、確定仕様化の手順が変わる
 
 壊れうる箇所と扱いは次のとおりである。
 
 | 箇所 | 扱い |
 | --- | --- |
-| 単位に分けて実装すると、ジョブを消した後の単位の PR が、`.ndf/project.json` に残る `markdown-link-check` を待つ恐れがある | ジョブの削除と `.ndf/project.json` の書き換えは同じ単位にする |
+| 実装の単位（実装を PR に分ける単位）ごとに PR を出すと、ジョブを消した後の単位の PR が、`.ndf/project.json` に残る `markdown-link-check` を待つ恐れがある | ジョブの削除と `.ndf/project.json` の書き換えは同じ実装の単位にする |
 | スクリプトを消した後に、`plugins/ndf/skills/` に名前が残ると旧い呼び出しの検査が落ちる | `AUTHORING.md` を同じ単位で直す |
 | `test_check_required_checks.py` は、実物の workflow と固定の必須の一覧を突き合わせる | ジョブの削除と同じ単位で一覧を直す |
 | 同じファイルを触る開いている PR | 2026-11-30 に開いている PR の変更ファイルを、検査・workflow・`.ndf/project.json`・4 つの Skill で絞った。当たりは PR 4548 の `quality-gates/references/design-match.md` だけで、この設計は触らない |
@@ -225,11 +232,11 @@ sequenceDiagram
 
 ## テスト設計
 
-| 受け入れ条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
+| 受け入れ条件 | どの振る舞いを確かめるか | どう壊したら落ちるべきか |
 | --- | --- | --- |
-| 1・2 | 切れたリンクと見出しを足し、リンクされた `.md` を消した試しの変更で、文書を読む検査のコマンドが通る（手動確認）。`check-plugin-links.py` は、プラグインの中を指す無いファイルへのリンクを通す。`check-plugin-refs.py check --tree current` は、`.md` だけが指す無いパスで落ちない | 実在の確認を足す、`.md` の除外を外すと落ちる |
+| 1・2 | 存在しないファイルと見出しへのリンクを足し、リンクされた `.md` を消した試しの変更で、文書を読む検査のコマンドが通る（手動確認）。`check-plugin-links.py` は、プラグインの中を指す無いファイルへのリンクを通す。`check-plugin-refs.py check --tree current` は、`.md` だけが指す無いパスで落ちない | 実在の確認を足す、`.md` の除外を外すと落ちる |
 | 3 | 配る Skill の文書の外向きリンクで終了コード 1 になり、文書名と宛先が出る。中を指すリンクと `skills/` の直下の文書は通る。`manifests/skills.json` の無いプラグインの Skill でも落ちる | 判定を常に通す、対象を `skills.json` のあるプラグインに戻すと落ちる |
-| 3・4 | `validate-runtime-plugins.sh` が 2 つの検査を根を渡して呼ぶ | 呼び出しの行を消すと落ちる |
+| 3・4 | `validate-runtime-plugins.sh` が 2 つの検査を、リポジトリの根を引数で渡して呼ぶ | 呼び出しの行を消すと落ちる |
 | 4 | 旧い呼び出しの検査の今のテストが通る | 中身は変えない |
 | 5 | `check-plugin-refs.py` が workflow・設定・コードの指す無いパスで落ちる | `.md` 以外まで除くと落ちる |
 | 6 | 残す検査の今のテストが通る | 中身は変えない |
@@ -244,9 +251,15 @@ sequenceDiagram
 | --- | --- | --- | --- |
 | #4883 | 実装する | — | `scripts/check-plugin-links.py`、`scripts/tests/test_check_plugin_links.py`、`scripts/check-markdown-links.py`、`scripts/tests/test_check_markdown_links.py`、`scripts/lib/md.py`、`scripts/validate-runtime-plugins.sh`、`scripts/tests/test_validate_wiring.py`、`scripts/check-plugin-refs.py`、`scripts/tests/test_check_plugin_refs.py`、`scripts/check-skill-repo-assumptions.py`、`scripts/tests/test_check_required_checks.py`、`scripts/ci-heavy-skip.py`、`scripts/pytest-shard-seconds.json`、`.github/workflows/runtime-plugin-validate.yml`、`.github/pull_request_template.md`、`.ndf/project.json`、`AGENTS.md`、`CONTRIBUTING.md`、`issues/README.md`、`plugins/ndf/skills/AUTHORING.md`、`plugins/ndf/skills/plan-to-spec/SKILL.md`、`plugins/ndf/skills/plan-to-spec/references/excerpt.md`、`plugins/ndf/skills/quality-gates/SKILL.md`、`plugins/ndf/skills/quality-gates/references/definition-of-done.md`、`plugins/ndf/skills/tdd-cycle/SKILL.md`、`plugins/ndf/skills/tdd-cycle/references/test-quality.md`、`plugins/ndf/skills/ml-model-structure/SKILL.md`、`docs/specifications/README.md`、`docs/specifications/doc-consistency-checks.md`、`docs/specifications/removed-rebuild-design-docs.md`、`docs/specifications/ndf-rebuild.md`、`docs/specifications/runtime-plugin-distribution.md`、`docs/specifications/ndf-whole-test-duration.md`、`docs/specifications/cross-refactoring-apply-intake.md`、`docs/specifications/cross-refactoring-lint-suite-and-ci-coverage.md`、`docs/specifications/cross-refactoring-round-tests-and-assess.md`、`docs/specifications/cross-review-evidence-based.md`、`docs/specifications/cross-review-launch-outcome.md`、`docs/specifications/cross-review-participants-and-seats-10x.md`、`docs/specifications/ndf-design-phase.md`、`docs/specifications/ndf-development-document-roles.md`、`docs/specifications/ndf-document-rebuild.md`、`docs/specifications/ndf-parallel-cross-repo-lane.md`、`docs/specifications/ndf-post-release-records-close-gate-and-handoff-sections.md`、`docs/specifications/ndf-relay-docs-match-11-wrapper.md`、`docs/specifications/ndf-relay-launch-failure.md`、`docs/specifications/ndf-release-readme-update-info.md`、`docs/specifications/ndf-repo-assumptions-check.md`、`docs/specifications/ndf-workflow-unit-and-gates.md` |
 
-確定仕様は、検査を打つ・CI が落とす・リンクを付け替えて保つという記述を直す。`doc-consistency-checks.md` は、リンクの検査の仕様を削り、版数の例の検査と、配る Skill の外向きリンクの検査と、追跡をやめたことと理由を持つ形にする。用語集がこの文書を出所に持つため、ファイル名は変えない。
+確定仕様は、検査を打つ・CI が落とす・リンクを付け替えて保つという記述を直す。`doc-consistency-checks.md` は、リンクの検査の仕様を削り、次の 3 つを持つ形にする。用語集がこの文書を出典にしているため、ファイル名は変えない。
+
+- 版数の例の検査
+- 配る Skill の外向きリンクの検査
+- 追跡をやめたことと理由
 
 ## 人へ残す判断
+
+レッドラインは、人の承認が要る判断の分類である。
 
 | 判断 | 当たるレッドライン | なぜ当たるか |
 | --- | --- | --- |
@@ -258,7 +271,7 @@ sequenceDiagram
 | 項目 | 内容 |
 | --- | --- |
 | ほかの検査がリンク切れで落ちないこと | `ndf check` の各規則と pytest がリンク先の実在を見ないことは、コードの検索で当たりを調べただけである。実装で、切れたリンクを足した試しの変更に検査を打って確かめる |
-| 単位の PR が待つチェックの読み先 | ジョブを消した単位の後の PR が、どの作業場所の `.ndf/project.json` を読むかは確かめていない。実装計画で単位を分けるときに確かめる |
+| 実装の単位の PR が待つチェックの読み先 | ジョブを消した実装の単位より後の PR が、どの作業場所の `.ndf/project.json` を読むかは確かめていない。実装計画で単位を分けるときに確かめる |
 | 切り替えの間に落ちる PR の数 | 切り替えの時点で開いている PR しだいで、事前には決まらない |
 
 ## 外部の調査
