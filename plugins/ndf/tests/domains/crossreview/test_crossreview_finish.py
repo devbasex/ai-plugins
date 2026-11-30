@@ -585,8 +585,8 @@ def test_issue_4850_the_port_reads_whether_the_pr_is_a_fork_and_the_author_permi
 
 
 @pytest.mark.parametrize("key", ["fix", drive_tests.TEST_FIXES])
-def test_issue_4850_a_send_that_took_origin_commits_is_not_signed_off(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
-    """指摘の修正でもテストの修正でも、送るときに origin のコミットを取り込めば、誰も読んでいないので責了にしない。"""
+def test_issue_4850_a_rebased_send_is_not_signed_off(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
+    """指摘の修正でもテストの修正でも、origin の先頭へ載せ直して送れば、下に入ったコミットを誰も読んでいないので責了にしない。"""
     pushed = fixer.push.PushResult(True, True, "theirs", "h2", None, ())
     monkeypatch.setattr(fixer.push, "push_fix", lambda *_: pushed)
     git_ = SimpleNamespace(rev_parse=lambda _: "h2")

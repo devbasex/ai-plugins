@@ -37,19 +37,19 @@ def _self_review(record: dict[str, Any]) -> Optional[str]:
     return found[-1] if found and all(isinstance(text, str) for text in found) else None
 
 
-def _took_origin(record: dict[str, Any]) -> bool:
-    """このラウンドの修正（指摘・テスト）の送信のどれかが origin のコミットを取り込んだか。取り込んだコミットは相手役も修正担当の
-    自己レビューも読んでいない。"""
+def _rebased(record: dict[str, Any]) -> bool:
+    """このラウンドの修正（指摘・テスト）の送信のどれかが origin の先頭へ載せ直したか。下に入った origin のコミットは相手役も
+    修正担当の自己レビューも読んでいない。"""
     fixes = [record.get("fix"), *store.list_of(record, TEST_FIXES)]
     return any(isinstance(f, dict) and bool(f.get(fixer.REBASED)) for f in fixes)
 
 
 def _sign_off(run: Any, record: dict[str, Any]) -> bool:
     """責了の記録 `record["signed_off"]`（責了としたコミット・自己レビュー・MVV の根拠の確かめ）を書く（不変条件 I4）。テストした
-    コミットが PR に届いた最後のコミットでないか、修正の送信が origin のコミットを取り込んでいれば偽（次のラウンドで
+    コミットが PR に届いた最後のコミットでないか、修正の送信が origin の先頭へ載せ直していれば偽（次のラウンドで
     読ませる）。MVV の根拠の確かめは、終わりの確かめ（`drive_mvv`）が済んだら真にする。"""
     review = _self_review(record)
-    if review is None or _took_origin(record) or record[fin.TESTS].get("head") != run.sent:
+    if review is None or _rebased(record) or record[fin.TESTS].get("head") != run.sent:
         return False
     record[fin.SIGNED] = {"commit": run.sent, fixer.SELF_REVIEW: review, fin.MVV_CHECKED: drive_mvv._mvv_checked(run, run.sent)}
     return True
@@ -62,7 +62,7 @@ def unsigned_stop(final: str, record: dict[str, Any]) -> Optional[tuple[str, str
         return None
     return (
         fin.WORK_STOPPED,
-        "最後のラウンドが責了の条件（自己レビュー・origin を取り込まない修正の送信・テストの成功）をそろえずに誤りで終わった（打ち直すと再開する）",
+        "最後のラウンドが責了の条件（自己レビュー・載せ直しの無い修正の送信・テストの成功）をそろえずに誤りで終わった（打ち直すと再開する）",
     )
 
 
