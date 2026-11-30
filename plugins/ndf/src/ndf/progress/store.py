@@ -458,31 +458,14 @@ def open_existing(url: str, root: Path, deadline: Optional[float] = None, keep: 
     stack = ExitStack()
     try:
         if path is None:
-            engine = (
-                sa.create_engine(durable.sa_url(url), poolclass=sa.NullPool)
-                if deadline is None
-                else store_deadline.bounded_engine(durable.sa_url(url), limits.seconds(TOUCHES))
-            )
-            store = Store(url, root, engine, None, stack=stack)
+            store = Store(url, root, _pg_engine(url, deadline), None, stack=stack)
         else:
-            try:
-                held = durable.hold_existing_store(root, keep=keep, wait=deadline is None)
-            except durable.StoreInUse as exc:
-                if deadline is None:
-                    raise
-                raise StoreBusy(str(exc)) from exc
-            if not isinstance(held, bool):
-                stack.callback(held.close)
-            if not held or not path.is_file():
-                raise StoreNotReady(NOT_READY)
-            stack.enter_context(db_lock(path, exclusive=False, wait=deadline is None))
-            until = store_deadline.Until(deadline)
-            store = Store(url, root, _sqlite_engine(path, until), path, stack=stack, until=until)
+            store = _sqlite_existing(url, root, path, stack, deadline, keep)
         if deadline is None:
             with _translated(store):
                 found = _read_version(store.engine)
         else:
-            found = _bounded(store, lambda: _read_version(store.engine), deadline)
+            found = _within_deadline(store, lambda: _read_version(store.engine), deadline)
         if found is not None and found > SCHEMA_VERSION:
             shown = store.engine.url.render_as_string(hide_password=True)
             raise durable.StoreFormatNewer(f"ステートマシンの表のバージョン {found} が自分の {SCHEMA_VERSION} より新しい: {shown}")
@@ -494,7 +477,34 @@ def open_existing(url: str, root: Path, deadline: Optional[float] = None, keep: 
         raise
 
 
-def _bounded(store: Store, work: Callable[[], T], deadline: float) -> T:
+def _pg_engine(url: str, deadline: Optional[float]) -> sa.Engine:
+    if deadline is None:
+        return sa.create_engine(durable.sa_url(url), poolclass=sa.NullPool)
+    return store_deadline.bounded_engine(durable.sa_url(url), limits.seconds(TOUCHES))
+
+
+def _hold(root: Path, keep: bool, wait: bool) -> Any:
+    """保存先の共有のロックを取る。待たない取り方で取れなければ `StoreBusy`。"""
+    try:
+        return durable.hold_existing_store(root, keep=keep, wait=wait)
+    except durable.StoreInUse as exc:
+        if wait:
+            raise
+        raise StoreBusy(str(exc)) from exc
+
+
+def _sqlite_existing(url: str, root: Path, path: Path, stack: ExitStack, deadline: Optional[float], keep: bool) -> Store:
+    held = _hold(root, keep, deadline is None)
+    if not isinstance(held, bool):
+        stack.callback(held.close)
+    if not held or not path.is_file():
+        raise StoreNotReady(NOT_READY)
+    stack.enter_context(db_lock(path, exclusive=False, wait=deadline is None))
+    until = store_deadline.Until(deadline)
+    return Store(url, root, _sqlite_engine(path, until), path, stack=stack, until=until)
+
+
+def _within_deadline(store: Store, work: Callable[[], T], deadline: float) -> T:
     """`work` を締め切りの中で動かす。SQLite は呼び出し元のスレッド、PostgreSQL は使い捨てのスレッド。"""
 
     def translated() -> T:
@@ -521,7 +531,7 @@ def run_within(store: Store, body: Callable[[sa.Connection], T], deadline: float
             conn.info[PRIVATE_KEY] = store.private
             return body(conn)
 
-    return _bounded(store, work, deadline)
+    return _within_deadline(store, work, deadline)
 
 
 def budget(url: str, peer_wait: float) -> float:

@@ -27,9 +27,10 @@ import sqlalchemy as sa
 from ndf import identity
 from ndf.adapters.git import Git, GitError
 from ndf.core import durable
-from ndf.progress import command, definition, model, store
+from ndf.progress import command, definition, model, stages, store
 from ndf.progress.lane.fold import fold_lane as fold_lane
 from ndf.progress.lane.fold import fold_plan as fold_plan
+from ndf.progress.lane import rules as rules
 from ndf.progress.lane.rules import (
     DESIGN_STAGE as DESIGN_STAGE,
     after_met as after_met,
@@ -43,6 +44,15 @@ from ndf.progress.lane.rules import (
     lane_state as lane_state,
     next_row as next_row,
     occupants as occupants,
+    Overlap as Overlap,
+    PlanSide as PlanSide,
+    RowRef as RowRef,
+    final_seq as final_seq,
+    seq_of as seq_of,
+    ordered_since as ordered_since,
+    overlap_pairs as overlap_pairs,
+    touches_unsettled as touches_unsettled,
+    touches_wait as touches_wait,
     phase_of as phase_of,
     phase_wait as phase_wait,
     plan_complete as plan_complete,
@@ -78,6 +88,11 @@ from ndf.progress.lane.types import (
     RowTouches as RowTouches,
     ScopeChange as ScopeChange,
     TOUCHES_FOUND as TOUCHES_FOUND,
+    FAILURES as FAILURES,
+    UNVERIFIED as UNVERIFIED,
+    TOUCHES_COMPARED as TOUCHES_COMPARED,
+    TOUCHES_OVERLAP as TOUCHES_OVERLAP,
+    TOUCHES_RETRY as TOUCHES_RETRY,
     row_mode as row_mode,
 )
 
@@ -147,9 +162,38 @@ def folded(events: Mapping[str, list[model.Event]]) -> dict[str, list[LaneRow]]:
 
 
 def read_view(conn: sa.Connection, plan_id: str) -> tuple[PlanView, dict[str, list[LaneRow]]]:
-    """計画のステートマシンの畳み込みと、レーンごとの順番表の行。"""
+    """計画のステートマシンの畳み込みと、レーンごとの順番表の行。
+
+    設計の記録を持つ実装前のスプリントの行には、スプリントの文脈の今の `design_pr` を載せる（#4295 の決定 3）。"""
     view, _ = read_plan(conn, plan_id)
-    return view, folded(read_lanes(conn, view))
+    rows = folded(read_lanes(conn, view))
+    return replace(view, current_design_prs=_current_design_prs(conn, view, rows)), rows
+
+
+def sprint_context(conn: sa.Connection, sprint_id: str) -> dict[str, Any]:
+    """スプリントの文脈（作成の時点の値に工程の出力を重ねたもの）。"""
+    current = command.read_current(conn, sprint_id)
+    return stages.compose_context(current.raw["context"], stages.recorded_outputs(current.events, current.rev))
+
+
+def context_design_pr(context: Mapping[str, Any]) -> Optional[int]:
+    """文脈の `design_pr`（無いか番号でなければ None）。"""
+    got = str(context[stages.DESIGN_PR]) if stages.DESIGN_PR in context else ""
+    return int(got) if got.isdigit() else None
+
+
+def _current_design_prs(conn: sa.Connection, view: PlanView, rows: Mapping[str, list[LaneRow]]) -> dict[tuple[str, str], Optional[int]]:
+    found: dict[tuple[str, str], Optional[int]] = {}
+    for name in view.lanes:
+        for row in rows[name]:
+            got = view.touches.get((name, row.key))
+            if got is None or got.design_seq == 0 or row.state != RUNNING or not row.design_phase or not row.sprint_id:
+                continue
+            try:
+                found[(name, row.key)] = context_design_pr(sprint_context(conn, row.sprint_id))
+            except command.STOPPABLE:  # noqa: S112 ファイル: 文脈を読めないスプリントの行は、今の番号が分からないので待たせない
+                continue
+    return found
 
 
 def _new_key(events: list[model.Event]) -> str:
@@ -514,7 +558,7 @@ def begin_implementation(conn: sa.Connection, sprint_id: str, stage: str, reader
         if row.implementing:
             return _implementation_record(row)
         view, rows = read_view(conn, plan_id)
-        waiting = implementation_wait(view, rows, name)
+        waiting = implementation_wait(view, rows, name, row.key)
         try:
             got = _read_base(row, waiting, reader)
         except GitError as exc:
@@ -534,7 +578,7 @@ def _begin_locked(conn: sa.Connection, sprint_id: str, stage: str, got: _Fetched
         return HoldResult(ended=row.state)
     if row.implementing:
         return _implementation_record(row)
-    waiting = implementation_wait(view, rows, name)
+    waiting = implementation_wait(view, rows, name, row.key)
     holding = _impl_holding(row)
     phase = definition.implementation_phase()
     if waiting:

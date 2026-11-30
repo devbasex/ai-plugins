@@ -238,7 +238,12 @@ class Sleep:
     seconds: float
 
 
-Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Sleep]
+@dataclass(frozen=True)
+class Touches:
+    """レーンの触る場所の観測を 1 周打つ手（#4295）。"""
+
+
+Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Sleep, Touches]
 
 
 @dataclass(frozen=True)
@@ -260,6 +265,8 @@ class Policy:
     attempts: int
     # 起動してから行が実行中になるまでを待つ秒。越えたら起動の失敗の 1 回として数える
     up: float = float("inf")
+    # 読み直しの何回に 1 回、触る場所を観測するか。0 は観測しない（#4295）
+    touches_every: int = 0
 
 
 @dataclass(frozen=True)
@@ -352,6 +359,9 @@ class RunState:
     errors: tuple[str, ...] = field(default=())
     handled: tuple[str, ...] = ()
     forgotten: tuple[str, ...] = ()
+    # 読み直しの回数と、最後に観測を打った読み直しの回数（#4295）
+    observed: int = 0
+    touched: int = -1
 
     def count(self, key: str) -> int:
         return next((n for k, n in self.attempts if k == key), 0)
@@ -678,7 +688,24 @@ def _after_observe(state: RunState, policy: Policy) -> loop.Next[Act, RunState]:
         return loop.Next.step(assign, state)
     if snap.state == CANCELLED and _cancels_given_up(state, snap):
         return _finish(state, OUTCOME_CANCEL_FAILED)
+    if _touches_due(state, snap, policy):
+        return loop.Next.step(Touches(), state)
     return loop.Next.step(Sleep(policy.poll), state)
+
+
+def _touches_due(state: RunState, snap: Snapshot, policy: Policy) -> bool:
+    """この読み直しで観測を打つか（最初の読み直しを含み `touches_every` 回に 1 回。同じ読み直しでは 1 回だけ）。"""
+    every = policy.touches_every
+    return bool(every) and snap.state in WATCHED_STATES and (state.observed - 1) % every == 0 and state.touched != state.observed
+
+
+def _after_touches(state: RunState, value: dict[str, Any], policy: Policy) -> loop.Next[Act, RunState]:
+    """観測の後は読み直しの間隔の残りを待つ。その周で計画を完了できると分かれば、待たずに読み直す。"""
+    state = replace(state, touched=state.observed)
+    if value.get("completable"):
+        return loop.Next.step(_observe(state, policy), state)
+    elapsed = float(value["elapsed"]) if "elapsed" in value else 0.0
+    return loop.Next.step(Sleep(max(0.0, policy.poll - elapsed)), state)
 
 
 def _after_all_ended(state: RunState, snap: Snapshot, policy: Policy) -> loop.Next[Act, RunState]:
@@ -934,7 +961,8 @@ def decide(policy: Policy, state: RunState, done: Optional[Done]) -> loop.Next[A
     if isinstance(done.act, Observe):
         snap = Snapshot.of(done.value)
         continued = _continued(state)
-        fresh = _expire_launched(_settle(replace(_reopen_closed(state, snap), snapshot=snap, tried=())), policy)
+        reread = replace(_reopen_closed(state, snap), snapshot=snap, tried=(), observed=state.observed + 1)
+        fresh = _expire_launched(_settle(reread), policy)
         return _after_observe(_notice_stalls(fresh, policy, continued), policy)
     if isinstance(done.act, Launch):
         return _after_observe(_after_launch(state, done.act, done.value, policy), policy)
@@ -951,4 +979,6 @@ def decide(policy: Policy, state: RunState, done: Optional[Done]) -> loop.Next[A
     if isinstance(done.act, Complete):
         # 完了を書けなかった（排他の中の読み直しで、一覧か作り直しの待ちが残った）ら、次の観測までの間を置く
         return _finish(state, OUTCOME_COMPLETED) if done.value else loop.Next.step(Sleep(policy.poll), state)
+    if isinstance(done.act, Touches):
+        return _after_touches(state, done.value, policy)
     raise TypeError(f"知らない手: {done.act!r}")

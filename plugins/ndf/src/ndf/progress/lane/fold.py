@@ -19,7 +19,13 @@ from ndf.progress.lane.types import (
     ROW_DRIFT_REVIEWED,
     ROW_ENTERED,
     ROW_HELD,
+    FAILURES,
+    TOUCHES_COMPARED,
+    UNVERIFIED,
     TOUCHES_FOUND,
+    TOUCHES_RETRY,
+    DONE_STATES,
+    RUNNING,
     IdleFold,
     LaneRow,
     LaneSpec,
@@ -82,8 +88,9 @@ def _fold_touches(view: PlanView, ev: model.Event) -> PlanView:
     files = body.get("files")
     if body["source"] == "design":
         design = None if files is None else tuple(files)
-        got = replace(held, design_seq=ev.seq, design_pr=body.get(stages.DESIGN_PR), design=design)
-        view = replace(view, scope_log=(*view.scope_log, ScopeChange(ev.seq, lane, row=body["row"], files=design)))
+        got = replace(held, design_seq=ev.seq, design_pr=body.get(stages.DESIGN_PR), design=design, seq=ev.seq)
+        retries = {k: v for k, v in view.retries.items() if k != (lane, body["row"], "design")}
+        view = replace(view, retries=retries, scope_log=(*view.scope_log, ScopeChange(ev.seq, lane, row=body["row"], files=design)))
     else:
         sources = body["from"] if "from" in body else []
         assigned = body["pulls"] if "pulls" in body else []
@@ -95,8 +102,29 @@ def _fold_touches(view: PlanView, ev: model.Event) -> PlanView:
             read=held.read | read,
             pulls=held.pulls | pulls,
             final_seq=ev.seq if body.get("final") else held.final_seq,
+            seq=ev.seq,
         )
     return replace(view, touches={**view.touches, key: got})
+
+
+def _fold_retry(view: PlanView, ev: model.Event) -> PlanView:
+    body = ev.draft.payload
+    key = (ev.draft.row_key, body["row"], body["source"])
+    got = (int(body[FAILURES]), body.get(stages.DESIGN_PR))
+    return replace(view, retries={**view.retries, key: got})
+
+
+def _fold_compared(view: PlanView, ev: model.Event) -> PlanView:
+    body = ev.draft.payload
+    seen = dict(body["seen"])
+    return replace(
+        view,
+        seen=seen,
+        fresh_seen=seen if body["fresh"] else view.fresh_seen,
+        design_overlaps=tuple(body["design_overlaps"]),
+        places=tuple(body["places"]),
+        owed={o["plan_id"]: dict(o) for o in body["owed"]},
+    )
 
 
 def _fold_plan_event(view: PlanView, ev: model.Event) -> PlanView:
@@ -113,6 +141,12 @@ def _fold_plan_event(view: PlanView, ev: model.Event) -> PlanView:
         return _scope_change(changed, ev.seq, key, body)
     if d.kind == TOUCHES_FOUND:
         return _fold_touches(view, ev)
+    if d.kind == TOUCHES_RETRY:
+        return _fold_retry(view, ev)
+    if d.kind == TOUCHES_COMPARED:
+        return _fold_compared(view, ev)
+    if d.kind == "plan_completed" and body and UNVERIFIED in body:
+        return replace(view, unverified=tuple(body[UNVERIFIED]))
     if d.kind == "request_opened":
         req = Request(key, body.get("lane"), dict(body["body"]), d.reason)
         return replace(view, requests={**view.requests, key: req})
@@ -159,7 +193,7 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
         # 作業から作った行だけが作業の名前と触る場所を持つ（欄の無い事象は None として読む。#4550）
         touches = d.payload.get("touches")
         seed = {"work": d.payload.get("work"), "touches": None if touches is None else tuple(touches)}
-        return LaneRow(d.row_key, dict(d.payload["input"]), PENDING, reason=d.reason, **seed)
+        return LaneRow(d.row_key, dict(d.payload["input"]), PENDING, reason=d.reason, added_seq=ev.seq, **seed)
     if row is None:
         return None
     if d.kind == "row_answered":
@@ -184,7 +218,18 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
     if d.state is None:
         return row
     gated = bool(d.payload.get("gated")) if d.kind == "row_started" and d.payload else row.gated
-    return replace(row, state=d.state, sprint_id=sprint if sprint is not None else row.sprint_id, reason=d.reason, gated=gated)
+    return replace(
+        _stamped_by_state(row, ev), state=d.state, sprint_id=sprint if sprint is not None else row.sprint_id, reason=d.reason, gated=gated
+    )
+
+
+def _stamped_by_state(row: LaneRow, ev: model.Event) -> LaneRow:
+    """状態を変える事象の、開始の番号と時刻・終わりの時刻（#4295）。"""
+    if ev.draft.kind == "row_started":
+        row = replace(row, started_seq=ev.seq, started_at=ev.at)
+    if ev.draft.state in DONE_STATES:
+        return replace(row, ended_at=ev.at)
+    return replace(row, ended_at=None) if ev.draft.state == RUNNING else row
 
 
 def _implementing(row: LaneRow, seq: int, payload: Mapping[str, Any]) -> LaneRow:

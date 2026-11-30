@@ -52,6 +52,7 @@ import math
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 import dataclasses
 from dataclasses import dataclass
@@ -65,7 +66,7 @@ from ndf.progress import command, lane, model, settings_roots, store
 from ndf.progress import plan as table
 from ndf.progress.lane import launch, liveness, machine
 from ndf import identity
-from ndf.progress.plan import idle, run_decide
+from ndf.progress.plan import idle, run_decide, touches
 from ndf.progress.plan.run_decide import (
     Assign,
     Complete,
@@ -77,6 +78,7 @@ from ndf.progress.plan.run_decide import (
     Report,
     RunState,
     Sleep,
+    Touches,
     Withdraw,
 )
 
@@ -127,6 +129,7 @@ def policy() -> Policy:
     given = os.environ.get(POLL_ENV, "")
     poll = float(given) if given else limits.value("parallel-run.poll", "interval")
     return Policy(
+        touches_every=max(1, math.ceil(limits.value(touches.TOUCHES, "interval") / poll)) if poll > 0 else 1,
         poll=poll,
         attempts=int(limits.value("parallel-run.launch", "attempts")),
         up=limits.seconds("parallel-run.launch"),
@@ -249,6 +252,11 @@ def _halts(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], found: live
     return [(name, row) for name, row in ended if liveness.wrapper_running(table.get(found.wrapper_name(name)))]
 
 
+def _require_final(spec: dict[str, Any]) -> bool:
+    """触る場所を観測する耐久ワークフローだけが、完了に最後の観測を求める（前のバージョンが始めた入力は持たない。#4295）。"""
+    return bool(spec.get("touches_every"))
+
+
 def read_snapshot(conn: Any, plan_id: str, found: liveness.Probes | None = None, spent: Sequence[str] = ()) -> dict[str, Any]:
     """計画とレーンのステートマシンから、判断へ渡す写しを作る。`found` があればレーンの生死を判定して止まりを載せる。"""
     view, rows = lane.read_view(conn, plan_id)
@@ -300,7 +308,7 @@ def snapshot_of(
     free = _free(view, rows, found)
     wakeable = lane.wakeable_lanes(view, rows, free)
     got = _judge(rows, view.state, found, moved if moved is not None else {}, spent)
-    snap = run_decide.snapshot(view.state, lane.plan_complete(view, rows), wakeable, running, reported, answered)
+    snap = run_decide.snapshot(view.state, lane.plan_complete(view, rows, view.require_final), wakeable, running, reported, answered)
     snap = run_decide.with_released(snap, released)
     items = [(i.issue, i.item_seq) for i in idle.current(view, rows)]
     assigned = [n for n in view.lanes if view.lanes[n].idle is not None and any(r.state == lane.PENDING for r in rows[n])]
@@ -342,6 +350,7 @@ def observe(spec: dict[str, Any], spent: Sequence[str] = (), settled: Sequence[s
     たびに DB の読み取りを増やさない。#4575）。"""
     with _conn(spec) as conn:
         view, rows = lane.read_view(conn, spec["plan_id"])
+        view = dataclasses.replace(view, require_final=_require_final(spec))
         moved = last_moved(conn, view, rows)
         targets = _targets(view, rows, settled)
     found = probes(spec["repo"], spec["plan"])
@@ -349,7 +358,8 @@ def observe(spec: dict[str, Any], spent: Sequence[str] = (), settled: Sequence[s
         return snapshot_of(view, rows, found, moved, spent)
     # 生死の判定が受けた `ndf progress wait` の結果を子の ID ごとに残す（再開の指示の分類が使う。1 回の読み直しの中だけで使う）
     record: dict[str, Mapping[str, Any] | None] = {}
-    snap = snapshot_of(view, rows, dataclasses.replace(found, sprint=_recording(found.sprint, record)), moved, spent)
+    watching = dataclasses.replace(found, sprint=_recording(found.sprint, record))
+    snap = snapshot_of(view, rows, watching, moved, spent)
     return run_decide.with_recovery(snap, _recovering(spec, found, settled, targets, record))
 
 
@@ -624,7 +634,7 @@ def withdraw(spec: dict[str, Any], request: str, lane_name: str) -> bool | None:
 def complete(spec: dict[str, Any], skipped: Sequence[Sequence[int]] = ()) -> bool:
     """計画を完了にする耐久ステップ（書けたら真）。`skipped` は割り当てを断られた（課題, 失敗の世代）（`Complete.skipped`）。"""
     with _conn(spec) as conn:
-        return table.complete_plan(conn, spec["plan_id"], [(int(i), int(s)) for i, s in skipped])
+        return table.complete_plan(conn, spec["plan_id"], [(int(i), int(s)) for i, s in skipped], _require_final(spec))
 
 
 def _idle_lane_name(view: lane.PlanView, issue: int) -> str:
@@ -669,6 +679,14 @@ def assign_idle(spec: dict[str, Any], issue: int, listed_seq: int, item_seq: int
         return {"ok": False, "detail": str(exc)}
 
 
+@durable.step
+def observe_touches(spec: dict[str, Any]) -> dict[str, Any]:
+    """レーンの触る場所の観測を 1 周打つ耐久ステップ（`touches.observe_cycle`）。かかった秒数 `elapsed` を足して返す。"""
+    started = time.monotonic()
+    out = touches.observe_cycle(spec, touches.memory_of(spec["plan_id"]))
+    return {**out, "elapsed": time.monotonic() - started}
+
+
 def _perform(spec: dict[str, Any], act: run_decide.Act) -> Done:
     if isinstance(act, Observe):
         return Done(act, observe(spec, list(act.spent), list(act.settled)))
@@ -684,6 +702,8 @@ def _perform(spec: dict[str, Any], act: run_decide.Act) -> Done:
         return Done(act, report(spec, notice))
     if isinstance(act, Withdraw):
         return Done(act, withdraw(spec, act.request, act.lane))
+    if isinstance(act, Touches):
+        return Done(act, observe_touches(spec))
     if isinstance(act, Sleep):
         durable.recv(TOPIC_WAKE, act.seconds)
         return Done(act)
@@ -693,7 +713,12 @@ def _perform(spec: dict[str, Any], act: run_decide.Act) -> Done:
 @durable.workflow
 def lanes_workflow(spec: dict[str, Any]) -> dict[str, Any]:
     """計画が終わるまで、判断のループで読み直し・起動・完了を回す。"""
-    pol = Policy(poll=float(spec["poll"]), attempts=int(spec["attempts"]), up=float(spec.get("up") or math.inf))
+    pol = Policy(
+        poll=float(spec["poll"]),
+        attempts=int(spec["attempts"]),
+        up=float(spec.get("up") or math.inf),
+        touches_every=int(spec["touches_every"]) if "touches_every" in spec else 0,
+    )
     final = loop.run(functools.partial(run_decide.decide, pol), functools.partial(_perform, spec), RunState())
     return final.as_result()
 
@@ -713,6 +738,7 @@ def spec_of(where: Where, plan_id: str, plan: str, pol: Policy) -> dict[str, Any
         "attempts": pol.attempts,
         # 耐久の記録へ書くので、期限の無い（無限の）秒は None にする
         "up": pol.up if math.isfinite(pol.up) else None,
+        "touches_every": pol.touches_every,
     }
 
 

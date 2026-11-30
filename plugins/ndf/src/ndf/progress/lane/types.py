@@ -24,6 +24,12 @@ LANE_ROW_ENDED = "lane_row_ended"
 ROW_DRIFT_REVIEWED = "row_drift_reviewed"
 # 行の触る場所の観測の事象（計画。#4295）。設計で確定した触るファイルと、単位の PR が変えたファイル
 TOUCHES_FOUND = "touches_found"
+# 観測の取得の失敗の回数（計画）と、重なりを比べ終えた記録（計画）
+TOUCHES_RETRY, TOUCHES_COMPARED = "touches_retry", "touches_compared"
+# 重なりの知らせ（計画のリクエストの中身の kind）。開いていても計画は完了する
+TOUCHES_OVERLAP = "touches_overlap"
+# 取得の失敗の回数のキー（`touches_retry` と読み損ねた計画）と、比べられないまま完了した相手のキー（`plan_completed`）
+FAILURES, UNVERIFIED = "failures", "unverified"
 # 行の入力の args に --mode が無いときのモード
 DEFAULT_MODE = "standard"
 # 空いた時間にやることの一覧の事象（計画。#4050 の決定 7）と、一覧を作り直す時点になる行の終わりの知らせ（計画）
@@ -86,6 +92,8 @@ class RowTouches:
     read: frozenset[tuple[str, int, str, str]] = frozenset()
     pulls: frozenset[tuple[str, int]] = frozenset()
     final_seq: Optional[int] = None
+    # 行の最後の `touches_found` の事象の番号
+    seq: int = 0
 
 
 @dataclass(frozen=True)
@@ -133,6 +141,21 @@ class PlanView:
     scope_log: tuple[ScopeChange, ...] = ()
     # 工程 document-review を持つモードの名前（`read_plan` が埋める。#4295）
     design_modes: frozenset[str] = frozenset()
+    # （レーン, 行, 取得の種類）→（失敗の回数, 数えている設計 PR の番号）
+    retries: dict[tuple[str, str, str], tuple[int, Optional[int]]] = field(default_factory=dict)
+    # 最後の比較の seen と、最後の fresh な比較の seen（ステートマシンの ID → 比べ終えた事象の番号）
+    seen: dict[str, int] = field(default_factory=dict)
+    fresh_seen: dict[str, int] = field(default_factory=dict)
+    # 最後の比較の、触る場所どうしの重なり・ほかの計画の所在・読めなかったほかの計画（計画の ID → 境界など）
+    design_overlaps: tuple[dict[str, Any], ...] = ()
+    places: tuple[dict[str, str], ...] = ()
+    owed: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # （レーン, 行）→ スプリントの文脈の今の design_pr（`lane.read_view` が埋める。実装前の記録を持つ行だけ）
+    current_design_prs: dict[tuple[str, str], Optional[int]] = field(default_factory=dict)
+    # 比べられないまま完了した相手（`plan_completed` の unverified）
+    unverified: tuple[dict[str, Any], ...] = ()
+    # 完了に最後の観測を求めるか（触る場所を観測する耐久ワークフローが読み直すときに立てる。I6）
+    require_final: bool = False
 
     def open_requests(self) -> list[Request]:
         return [r for r in self.requests.values() if r.closed is None]
@@ -187,6 +210,11 @@ class LaneRow:
     recovery_seq: int = 0
     work: Optional[str] = None
     touches: Optional[tuple[str, ...]] = None
+    # row_added と row_started の事象の番号、開始と終わりの時刻（#4295。重なりを比べる期間）
+    added_seq: int = 0
+    started_seq: int = 0
+    started_at: Optional[datetime] = None
+    ended_at: Optional[datetime] = None
 
     @property
     def implementing(self) -> bool:

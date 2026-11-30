@@ -5,22 +5,26 @@
 
 from __future__ import annotations
 
-import fnmatch
 import collections
 import dataclasses
+import fnmatch
 import graphlib
 import itertools
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
+from ndf.contracts import limits
 from ndf.core.plan import queue_decide
 from ndf.progress import definition, model, stages
+from ndf.progress.store import TOUCHES
 from ndf.progress.lane.types import (
     CANCELLED,
     COMPLETED,
     DONE_STATES,
+    FAILURES,
     PENDING,
     RUNNING,
+    TOUCHES_OVERLAP,
     WAITING_AFTER,
     Lanes,
     LaneRow,
@@ -438,7 +442,7 @@ def next_row(view: PlanView, lanes: Lanes, lane: str) -> Optional[dict[str, Any]
         return None
     row = pending[0]
     sprint = row.input.get("kind") == "sprint"
-    waiting = [] if sprint else implementation_wait(view, lanes, lane)
+    waiting = [] if sprint else implementation_wait(view, lanes, lane, row.key)
     return {"lane": lane, "row": row.key, "input": row.input, "waiting_after": waiting}
 
 
@@ -482,10 +486,47 @@ def wakeable_lanes(view: PlanView, lanes: Lanes, free: Optional[int] = None) -> 
     return [(n["lane"], n["row"]) for n in found]
 
 
-def plan_complete(view: PlanView, lanes: Lanes) -> bool:
-    """計画を完了にしてよいか（I16）: 全レーンの行が完了か中止で、回答していないリクエストが無い。"""
+def plan_complete(view: PlanView, lanes: Lanes, require_final: bool = False) -> bool:
+    """計画を完了にしてよいか（I16）: 全レーンの行が完了か中止で、回答していないリクエストが無い。
+
+    重なりの知らせ（`touches_overlap`）は開いていても数えない（#4295 の決定 7）。`require_final` なら、始まったスプリントの
+    行すべての最後の観測を比べ終えていることを足す（I6）。
+    """
     rows = [r for name in view.lanes for r in _rows_of(lanes, name)]
-    return all(r.state in DONE_STATES for r in rows) and not view.open_requests()
+    if not all(r.state in DONE_STATES for r in rows):
+        return False
+    if any(r.body.get("kind") != TOUCHES_OVERLAP for r in view.open_requests()):
+        return False
+    return not require_final or _observed_to_the_end(view, lanes)
+
+
+def seq_of(seen: Mapping[str, int], machine_id: str) -> int:
+    """ステートマシンの比べ終えた事象の番号（まだ比べていなければ 0）。"""
+    return seen[machine_id] if machine_id in seen else 0
+
+
+def final_seq(view: PlanView, lane: str, row: str) -> Optional[int]:
+    """行の最後の観測の事象の番号（無ければ None）。"""
+    got = view.touches.get((lane, row))
+    return None if got is None else got.final_seq
+
+
+def _observed_to_the_end(view: PlanView, lanes: Lanes) -> bool:
+    """最後の観測がそろい、ほかの計画を読み直した比較がそこまで比べ終え、比べ損ねた計画を待たなくてよいか。"""
+    finals = [
+        final_seq(view, name, r.key)
+        for name in view.lanes
+        for r in _rows_of(lanes, name)
+        if r.input.get("kind") == "sprint" and r.started_seq > 0
+    ]
+    if any(f is None for f in finals):
+        return False
+    if finals and seq_of(view.fresh_seen, view.machine_id) < max(f for f in finals if f is not None):
+        return False
+    if not view.owed:
+        return True
+    attempts = int(limits.value(TOUCHES, "attempts"))
+    return all(o[FAILURES] >= attempts and (o["skipped"] == 0 or "final_tried" in o) for o in view.owed.values())
 
 
 def lane_state(view: PlanView, lanes: Lanes, lane: str) -> str:
@@ -538,9 +579,48 @@ def spec_overlaps(view: PlanView, lanes: Lanes, lane: str, paths: Optional[Seque
     ]
 
 
-def implementation_wait(view: PlanView, lanes: Lanes, lane: str) -> list[str]:
-    """実装のフェーズに入る前に待つ先: レーンの `after` のうち満たしていない値を、設定の順に返す（#4050 の決定 2）。"""
-    return [a for a in view.lanes[lane].after if not after_met(a, lanes)]
+def implementation_wait(view: PlanView, lanes: Lanes, lane: str, key: str) -> list[str]:
+    """実装のフェーズに入る前に待つ先: レーンの `after` のうち満たしていない値を設定の順に返し（#4050 の決定 2）、後ろに
+    触る場所の待ち（`touches_wait`）を足す（#4295）。"""
+    return [a for a in view.lanes[lane].after if not after_met(a, lanes)] + touches_wait(view, lanes, lane, key)
+
+
+def touches_wait(view: PlanView, lanes: Lanes, lane: str, key: str) -> list[str]:
+    """行 `key` が実装のフェーズに入る前に触る場所のために待つ先（#4295 の I8・決定 3）。空なら待たない。
+
+    `touches_design`（設計の記録が無い・開き直しで設計 PR が作り直された）、`touches_compare`（自分の比較が記録に届いて
+    いない）、`touches_overlap:<リクエストのキー>`（設計で確定した値どうしの重なりの知らせが開いている）。
+    """
+    row = next((r for r in _rows_of(lanes, lane) if r.key == key), None)
+    if row is None:
+        return []
+    waits: list[str] = []
+    got = view.touches.get((lane, key))
+    designing = (
+        view.lanes[lane].touches_from_design
+        and row.input.get("kind") == "sprint"
+        and row_mode(row) in view.design_modes
+        and row.design_phase
+    )
+    if designing:
+        if got is None or got.design_seq == 0:
+            waits.append("touches_design")
+        else:
+            current = view.current_design_prs
+            if (lane, key) in current and current[(lane, key)] != got.design_pr:
+                waits.append("touches_design")
+            if seq_of(view.seen, view.machine_id) < got.design_seq:
+                waits.append("touches_compare")
+    for request in view.open_requests():
+        body = request.body
+        if body.get("kind") != TOUCHES_OVERLAP or not body.get("design_files"):
+            continue
+        other = body["with"]
+        mine = (body["lane"], body["row"]) == (lane, key)
+        theirs = (other["plan"], other["lane"], other["row"]) == (view.name, lane, key)
+        if mine or theirs:
+            waits.append(f"{TOUCHES_OVERLAP}:{request.key}")
+    return waits
 
 
 PhaseWait = Callable[[PlanView, Lanes, str, LaneRow, str, Optional[tuple[str, ...]]], list[str]]
@@ -548,7 +628,7 @@ PhaseWait = Callable[[PlanView, Lanes, str, LaneRow, str, Optional[tuple[str, ..
 
 # 排他の規則（phases.json の exclusion）→ 待つ先を求める判定。表に無い規則（none・organizer_batch）は待たない
 EXCLUSION_WAITS: dict[str, PhaseWait] = {
-    stages.AFTER_TOUCHES: lambda view, lanes, lane, _row, _phase, _paths: implementation_wait(view, lanes, lane),
+    stages.AFTER_TOUCHES: lambda view, lanes, lane, row, _phase, _paths: implementation_wait(view, lanes, lane, row.key),
     stages.REGISTERED_PATHS: lambda view, lanes, lane, _row, _phase, paths: spec_overlaps(view, lanes, lane, paths),
 }
 
@@ -562,3 +642,179 @@ def phase_wait(view: PlanView, lanes: Lanes, lane: str, row: LaneRow, phase: str
 def held_waits(view: PlanView, lanes: Lanes, lane: str, row: LaneRow) -> dict[str, list[str]]:
     """待ちの行が待ったフェーズのそれぞれで、保存した登録のまま求め直した待つ先（フェーズ → 待つ先）。"""
     return {p: phase_wait(view, lanes, lane, row, p, row.held_paths) for p in row.held_phase}
+
+
+# --- 変えたファイルと触る場所の重なり（#4295） ---------------------------------------------------------
+
+
+class RowRef(NamedTuple):
+    """行の指し方。`plan` は計画のステートマシンの ID。"""
+
+    plan: str
+    lane: str
+    row: str
+
+
+@dataclasses.dataclass(frozen=True)
+class PlanSide:
+    """重なりを比べる片方の計画。`repos` はレーン → `<所有者>/<リポジトリ>`（無いレーンは `lane_repo` を使う）。"""
+
+    view: PlanView
+    lanes: Lanes
+    repos: Mapping[str, str] = dataclasses.field(default_factory=dict)
+    # 読んだ時点の、計画とレーンのステートマシンの最後の事象の番号
+    seqs: Mapping[str, int] = dataclasses.field(default_factory=dict)
+
+    def repo_of(self, lane: str) -> Optional[str]:
+        return self.repos[lane] if lane in self.repos else self.view.lane_repo(lane)
+
+
+class Overlap(NamedTuple):
+    """重なった組。`files` は重なったファイルの表示の値、`scope_files` はそのうち触る場所どうしで当たった分
+    （`{"label", "own", "other"}`。own は `own` の行の値、other は相手の行の値）。"""
+
+    own: RowRef
+    other: RowRef
+    files: tuple[str, ...]
+    scope_files: tuple[dict[str, str], ...] = ()
+
+
+def _trimmed(value: str) -> str:
+    return queue_decide._norm(value).rstrip("/")
+
+
+def _shown_value(a: Touch, b: Touch) -> str:
+    """重なった 2 つの値の表示の値（向きに依らない）。"""
+    literals = [queue_decide._norm(t.value) for t in (a, b) if t.literal]
+    if literals:
+        return max(literals, key=lambda v: (not v.endswith("/"), len(v)))
+    x, y = _trimmed(a.value), _trimmed(b.value)
+    gx, gy = _literal_prefix(x) is not None, _literal_prefix(y) is not None
+    if not gx and not gy:
+        return max((x, y), key=len)
+    if gx != gy:
+        plain, raw, pattern = (y, b.value, x) if gx else (x, a.value, y)
+        if not raw.endswith("/") and fnmatch.fnmatch(plain, pattern):
+            return plain
+    return " & ".join(sorted((a.value, b.value)))
+
+
+@dataclasses.dataclass(frozen=True)
+class _Side:
+    ref: RowRef
+    row: LaneRow
+    repo: Optional[str]
+    scope: tuple[Touch, ...]
+    changed: tuple[Touch, ...]
+    unsettled: bool
+    final: Optional[int]
+
+
+def _sides(side: PlanSide) -> list[_Side]:
+    out = []
+    for name in side.view.lanes:
+        for row in _rows_of(side.lanes, name):
+            got = side.view.touches.get((name, row.key))
+            changed = () if got is None else tuple(Touch(f, True) for f in sorted(got.changed))
+            ref = RowRef(side.view.machine_id, name, row.key)
+            unsettled = touches_unsettled(side.view, name, row)
+            final = None if got is None else got.final_seq
+            out.append(_Side(ref, row, side.repo_of(name), row_scope(side.view, name, row), changed, unsettled, final))
+    return out
+
+
+def _retained(own: PlanView, done: _Side, other: _Side) -> bool:
+    """終わった行 `done` を、行 `other` と比べる相手に残すか（比べる側の計画は `own`）。"""
+    if done.row.input.get("kind") != "sprint" or done.row.started_at is None or done.row.ended_at is None:
+        return False
+    if other.row.started_at is None or other.row.started_at > done.row.ended_at:
+        return False
+    if done.final is None or seq_of(own.seen, done.ref.plan) < done.final:
+        return True
+    if done.ref.plan == own.machine_id:
+        # 自分の計画の行: 最後の差分を、ほかの計画を読み直した比較が比べ終えるまで残す
+        crosses = other.ref.plan != own.machine_id
+        return crosses and (seq_of(own.fresh_seen, own.machine_id) < done.final or other.ref.plan in own.owed)
+    if done.ref.plan in own.owed:
+        return True
+    mine = other.final
+    return other.row.live or mine is None or seq_of(own.fresh_seen, own.machine_id) < mine
+
+
+def _comparable(own: PlanView, x: _Side, y: _Side) -> bool:
+    """2 つの行を比べる相手どうしにするか（同じ時間帯に動き得るか）。"""
+    same = x.ref.plan == y.ref.plan
+    for a, b in ((x, y), (y, x)):
+        if a.row.live:
+            # 別の計画の行は実行中になって初めて相手になる
+            if not same and a.ref.plan != own.machine_id and a.row.state != RUNNING:
+                return False
+        elif not _retained(own, a, b):
+            return False
+    return True
+
+
+def _hits(x: _Side, y: _Side) -> tuple[list[str], list[dict[str, str]]]:
+    """2 つの行の重なったファイルと、触る場所どうしで当たった分。"""
+    files: set[str] = set()
+    for changed, against in ((x.changed, (*y.scope, *y.changed)), (y.changed, x.scope)):
+        files.update(_shown_value(c, t) for c, t in itertools.product(changed, against) if touches_meet(t, c))
+    scoped: dict[tuple[str, str, str], dict[str, str]] = {}
+    if not x.unsettled and not y.unsettled:
+        for s, t in itertools.product(x.scope, y.scope):
+            if touches_meet(s, t):
+                label = _shown_value(s, t)
+                scoped[(label, s.value, t.value)] = {"label": label, "own": s.value, "other": t.value}
+    files.update(label for label, _, _ in scoped)
+    return sorted(files), [scoped[k] for k in sorted(scoped)]
+
+
+def still_retained(own: PlanSide, peer: PlanSide) -> bool:
+    """完了した計画 `peer` の行が、まだ自分の計画の行の比べる相手に残るか（#4295）。"""
+    mine = _sides(own)
+    return any(_retained(own.view, done, other) for done, other in itertools.product(_sides(peer), mine))
+
+
+def overlap_pairs(own: PlanSide, others: Sequence[PlanSide], dirty: Collection[RowRef]) -> list[Overlap]:
+    """比べ直す行（`dirty`）を含む組の重なり（設計の「重なりの知らせの組の規則」）。重なりの無い組は返さない。
+
+    同じ計画の組は、前後の鎖の無い別のレーンの行どうしで、レーンの名前の辞書順で先の行を自分の行にする。
+    """
+    mine = _sides(own)
+    found: list[Overlap] = []
+
+    def add(x: _Side, y: _Side) -> None:
+        if x.repo != y.repo or (x.ref not in dirty and y.ref not in dirty) or not _comparable(own.view, x, y):
+            return
+        files, scoped = _hits(x, y)
+        if files:
+            found.append(Overlap(x.ref, y.ref, tuple(files), tuple(scoped)))
+
+    edges = _order_graph(own.view, own.lanes)
+    for x, y in itertools.combinations(sorted(mine, key=lambda s: (s.ref.lane, s.ref.row)), 2):
+        if x.ref.lane != y.ref.lane and _concurrent(edges, (x.ref.lane, x.ref.row), (y.ref.lane, y.ref.row)):
+            add(x, y)
+    for peer in others:
+        for x, y in itertools.product(mine, _sides(peer)):
+            add(x, y)
+    return found
+
+
+def ordered_since(view: PlanView, lanes: Lanes, a: RowRef, b: RowRef, seq: int) -> bool:
+    """事象 `seq` より後の `after` の変更を順に当て、途中で 2 つの行の間に前後の鎖があったか。別の計画の組は偽。"""
+    if a.plan != view.machine_id or b.plan != view.machine_id:
+        return False
+    changes = [c for c in view.scope_log if c.row is None and c.after is not None and c.lane in view.lanes]
+    after = {c.lane: c.after for c in changes if c.seq <= seq}
+
+    def ordered() -> bool:
+        specs = {n: dataclasses.replace(s, after=after[n] if n in after else ()) for n, s in view.lanes.items()}
+        edges = _order_graph(dataclasses.replace(view, lanes=specs), lanes)
+        return not _concurrent(edges, (a.lane, a.row), (b.lane, b.row))
+
+    for change in changes:
+        if change.seq > seq:
+            after[change.lane] = change.after
+            if ordered():
+                return True
+    return False

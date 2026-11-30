@@ -8,6 +8,9 @@
   "skew": 300,
   "peer_wait": 2,
   "read_by": [
+    "ndf.progress.lane.rules",
+    "ndf.progress.plan.run",
+    "ndf.progress.plan.touches",
     "ndf.progress.store"
   ]
 }

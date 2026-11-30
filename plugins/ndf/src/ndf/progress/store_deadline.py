@@ -23,10 +23,13 @@ from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any, Optional, TypeVar
 
 import sqlalchemy as sa
 from sqlalchemy import event as sa_event
+
+from ndf.core import durable_locks
 
 log = logging.getLogger(__name__)
 
@@ -36,20 +39,23 @@ T = TypeVar("T")
 GRACE = 1.0
 # 接続の試行 1 回の待ちの秒（psycopg が課す下限）
 CONNECT_SECONDS = 2
-# 締め切りのある接続の `application_name` の頭（後ろに接続ごとの乱数を付ける）
+# 締め切りのある接続の `application_name` の頭（後ろに接続ごとの乱数を付ける。接続の識別子）
 MARK_PREFIX = "ndf-touches-"
-# 置き去りにした接続を終わらせる文。番号と接続の印の両方が一致するセッションだけに打つ
+# 置き去りにした接続を終わらせる文。番号と接続の識別子の両方が一致するセッションだけに打つ
 TERMINATE = "SELECT pg_terminate_backend(pid, 1000) FROM pg_stat_activity WHERE pid = %s AND application_name = %s"
-# 終了のための接続の引数。経路が途絶えても応答の待ちが数秒で誤りになる
-KILL_PARAMS = {
-    "connect_timeout": CONNECT_SECONDS,
-    "options": "-c statement_timeout=3000",
-    "keepalives": 1,
-    "keepalives_idle": 1,
-    "keepalives_interval": 1,
-    "keepalives_count": 2,
-    "tcp_user_timeout": 3000,
-}
+
+
+def _kill_defaults() -> dict[str, Any]:
+    """終了のための接続の引数。経路が途絶えても応答の待ちが数秒で誤りになる（keepalive は NDF の接続の値を詰める）。"""
+    return {
+        **durable_locks.PG_KEEPALIVE,
+        "keepalives_idle": 1,
+        "keepalives_interval": 1,
+        "keepalives_count": 2,
+        "tcp_user_timeout": 3000,
+        "connect_timeout": CONNECT_SECONDS,
+        "options": "-c statement_timeout=3000",
+    }
 
 
 class Expired(Exception):
@@ -82,7 +88,7 @@ class Until:
 def host_count(url: str) -> int:
     """PostgreSQL の URL のホストの数（クエリの `host` があればその数）。"""
     parts = urllib.parse.urlsplit(url)
-    named = [h for value in urllib.parse.parse_qs(parts.query).get("host", []) for h in value.split(",") if h]
+    named = [h for key, value in urllib.parse.parse_qsl(parts.query) if key == "host" for h in value.split(",") if h]
     if named:
         return len(named)
     return max(1, len([h for h in parts.netloc.rsplit("@", 1)[-1].split(",") if h]))
@@ -93,7 +99,7 @@ def host_count(url: str) -> int:
 
 @dataclass(eq=False)
 class Session:
-    """締め切りのある接続 1 本の、取り消しと終了に要る控え。"""
+    """締め切りのある接続 1 本の、取り消しと終了に要る値。"""
 
     raw: Any
     params: dict[str, Any]
@@ -123,7 +129,8 @@ _killing: dict[str, threading.Thread] = {}
 def _blocked(key: str) -> bool:
     """置き去りの作業のスレッドが残り、新しい操作を始められないか。"""
     with _guard:
-        alive = [op for op in _abandoned.get(key, []) if op.thread is not None and op.thread.is_alive()]
+        left = _abandoned[key] if key in _abandoned else []
+        alive = [op for op in left if op.thread is not None and op.thread.is_alive()]
         _abandoned[key] = alive
     return len(alive) > 1 or (len(alive) == 1 and not alive[0].terminated)
 
@@ -140,7 +147,7 @@ def run(key: str, work: Callable[[], T], deadline: float) -> T:
         _current.op = op
         try:
             done.set_result(work())
-        except BaseException as exc:  # 呼び出し元のスレッドへそのまま渡す
+        except BaseException as exc:  # noqa: BLE001 ネットワーク: DB の操作の誤りを呼び出し元のスレッドへそのまま渡す
             done.set_exception(exc)
 
     op.thread = threading.Thread(target=body, daemon=True)
@@ -150,11 +157,11 @@ def run(key: str, work: Callable[[], T], deadline: float) -> T:
     except FutureTimeout:
         if done.done():
             return done.result()
-        _abandon(key, op)
+        _leave_behind(key, op)
         raise Expired("DB の操作が締め切りまでに終わらない") from None
 
 
-def _abandon(key: str, op: Operation) -> None:
+def _leave_behind(key: str, op: Operation) -> None:
     """締め切りに届いた操作を置き去りにし、取り消しと終了を別々のスレッドに任せる（種類ごとに接続先ごと 1 本まで）。"""
     with _guard:
         _abandoned.setdefault(key, []).append(op)
@@ -165,7 +172,7 @@ def _abandon(key: str, op: Operation) -> None:
 
 def _spawn_once(running: dict[str, threading.Thread], key: str, target: Callable[[], None]) -> None:
     with _guard:
-        before = running.get(key)
+        before = running[key] if key in running else None
         if before is not None and before.is_alive():
             return
         running[key] = thread = threading.Thread(target=target, daemon=True)
@@ -175,7 +182,7 @@ def _spawn_once(running: dict[str, threading.Thread], key: str, target: Callable
 def _cancel(session: Session) -> None:
     try:
         session.raw.cancel_safe(timeout=1)
-    except Exception as exc:  # 取り消せなくても、終了のスレッドと接続の上限が排他を放す
+    except Exception as exc:  # noqa: BLE001 ネットワーク: ドライバの誤りの型は読めないので、受けて終了のスレッドに任せる  # 取り消せなくても、終了のスレッドと接続の上限が排他を放す
         log.debug("置き去りにした DB の操作を取り消せない: %s", type(exc).__name__)
 
 
@@ -186,43 +193,45 @@ def _finish(op: Operation) -> None:
     if not op.thread.is_alive():
         return
     if op.session is not None:
-        _shutdown(op.session.raw)
+        _close_socket_of(op.session.raw)
         op.terminated = _terminate(op.session)
     if not op.terminated:
         log.warning("置き去りにした DB のセッションの終わりを確かめられない")
 
 
-def _shutdown(raw: Any) -> None:
+def _close_socket_of(raw: Any) -> None:
     """接続のソケットを手元で閉じる。応答を待つ作業のスレッドの読み出しが誤りで戻る。"""
     try:
         with socket.socket(fileno=os.dup(raw.pgconn.socket)) as copied:
             copied.shutdown(socket.SHUT_RDWR)
-    except Exception as exc:  # 既に切れている接続は閉じなくてよい
+    except Exception as exc:  # noqa: BLE001 ネットワーク: 既に切れている接続は閉じなくてよい
         log.debug("置き去りにした DB の接続のソケットを閉じられない: %s", type(exc).__name__)
 
 
-def _connect(**params: Any) -> Any:
-    import psycopg
-
-    return psycopg.connect(autocommit=True, **params)
+@contextmanager
+def _kill_connection(**params: Any) -> Iterator[Any]:
+    """終了のための接続（自動コミット）。`execute(文, 引数)` を持つ値を渡す。"""
+    engine = sa.create_engine(durable_locks.sa_url("postgresql://"), poolclass=sa.NullPool, connect_args=params)
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        yield SimpleNamespace(execute=conn.exec_driver_sql)
 
 
 def kill_params(session: Session) -> dict[str, Any]:
     """終了のための接続の引数。着いた先のアドレスとポートだけを接続先にする（URL のほかのホストは使わない）。"""
     own = ("host", "hostaddr", "port", "application_name", "target_session_attrs", "load_balance_hosts")
     params = {k: v for k, v in session.params.items() if k not in own}
-    params.update(KILL_PARAMS, host=session.host, port=session.port)
+    params.update(_kill_defaults(), host=session.host, port=session.port)
     if session.hostaddr:
         params["hostaddr"] = session.hostaddr
     return params
 
 
 def _terminate(session: Session) -> bool:
-    """番号と接続の印の一致するセッションを終わらせ、終わったことを確かめられたら真。"""
+    """番号と接続の識別子の一致するセッションを終わらせ、終わったことを確かめられたら真。"""
     try:
-        with _connect(**kill_params(session)) as conn:
+        with _kill_connection(**kill_params(session)) as conn:
             row = conn.execute(TERMINATE, (session.pid, session.params["application_name"])).fetchone()
-    except Exception as exc:  # 接続の失敗・権限の不足は「確かめられない」
+    except Exception as exc:  # noqa: BLE001 ネットワーク: 接続の失敗・権限の不足は「確かめられない」
         log.debug("置き去りにした DB のセッションを終わらせられない: %s", type(exc).__name__)
         return False
     return bool(row and row[0])
@@ -241,14 +250,14 @@ def guard_statements(engine: sa.Engine) -> None:
 
 
 def connect_params(given: dict[str, Any], seconds: float) -> dict[str, Any]:
-    """締め切りのある接続の引数。接続の待ちの上限・サーバー側の上限・接続の印を足す。"""
+    """締め切りのある接続の引数。接続の待ちの上限・サーバー側の上限・接続の識別子を足す。"""
     ms = int(seconds * 1000)
     limit = f"-c idle_in_transaction_session_timeout={ms} -c statement_timeout={ms}"
     return {
         **given,
         "connect_timeout": CONNECT_SECONDS,
         "application_name": f"{MARK_PREFIX}{secrets.token_hex(16)}",
-        "options": " ".join(x for x in (given.get("options"), limit) if x),
+        "options": " ".join(x for x in (given["options"] if "options" in given else "", limit) if x),
     }
 
 

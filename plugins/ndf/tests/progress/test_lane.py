@@ -131,7 +131,7 @@ def test_a_sprint_row_whose_after_is_running_and_touches_overlap_starts_in_the_d
     _start(opened, pid, "b", "r1", "sb")
     view, rows = _rows(opened, pid)
     assert rows["b"][0].state == "running" and rows["b"][0].gated and rows["b"][0].design_phase
-    assert lane.implementation_wait(view, rows, "b") == ["a"]
+    assert lane.implementation_wait(view, rows, "b", rows["b"][0].key) == ["a"]
 
 
 def test_a_loop_row_does_not_start_until_its_after_is_met(opened, refused):
@@ -684,7 +684,7 @@ def test_implementation_wait_returns_the_unmet_after_of_a_row_a_lane_and_an_empt
     view = _view(_spec("a"), _spec("b"), _spec("c"), _spec("d", ("src/d",), after=("a/r1", "b", "c")))
     rows = {"a": _lane_rows("completed", "pending"), "b": _lane_rows("completed", "running"), "c": [], "d": _lane_rows("running")}
     # 行を指す after は満たし、全行の終わっていないレーンと行の無いレーンは満たさない
-    assert lane.implementation_wait(view, rows, "d") == ["b", "c"]
+    assert lane.implementation_wait(view, rows, "d", rows["d"][0].key) == ["b", "c"]
 
 
 def test_a_sprint_row_has_no_waiting_after_and_a_loop_row_keeps_it():
