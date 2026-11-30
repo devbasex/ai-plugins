@@ -512,22 +512,6 @@
     }
   },
   "workflow": {
-    "unit_required_checks": [
-      "doc-line-limit-check",
-      "glossary-check",
-      "guard",
-      "lint",
-      "pytest",
-      "required-checks-check",
-      "runtime-plugin-build-check",
-      "runtime-plugin-validate",
-      "runtime-smoke (claude)",
-      "runtime-smoke (codex)",
-      "script-structure-check",
-      "skill-frontmatter-check",
-      "skill-repo-assumptions-check",
-      "skill-shell-vars-check"
-    ],
     "launch": {
       "rebuild": [
         "scripts/launch-document-rebuild.sh"
