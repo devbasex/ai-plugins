@@ -111,7 +111,7 @@
           "items": {
             "type": "object"
           },
-          "description": "開いているリクエスト（status）"
+          "description": "開いているリクエスト（status）。answer（回答の記録）と delivered（回答を渡した記録の via）は記録のあるリクエストだけ"
         },
         "closed_requests": {
           "type": "array",
@@ -119,6 +119,13 @@
             "type": "object"
           },
           "description": "閉じたリクエストと回答（status）"
+        },
+        "decided": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "レーンが自分で決めた質問の記録（status）。lane・row・questions・choice・reason"
         },
         "complete": {
           "type": "boolean",
