@@ -19,7 +19,7 @@ import pytest
 
 from ndf.adapters import git
 from ndf.core.converge import worktree
-from ndf.domains.crossrefactor import final_gate, local_gate, workspace
+from ndf.domains.crossrefactor import final_gate, launch_decide, local_gate, workspace
 from ndf.testing import means
 
 BRANCH = "feat/x"
@@ -462,3 +462,56 @@ def test_write_private_log_refuses_a_linked_directory(tmp_path):
 
 def test_means_kind_is_local_for_the_world():
     assert means.decide(PROJECT).kind == means.Kind.LOCAL_TEST
+
+
+# --- 起点を取る前の `.cross_refactoring/` の作り直し（#4244 の 12） ---
+
+LEFTOVER = f"{launch_decide.RESULT_DIR}/old-progress.log"
+
+
+def _with_leftover(w: World, src: str) -> str:
+    """作業コミットに、前の起動の作業ファイルが混ざっている。"""
+    return commit(w.work, {"src/a.py": src, LEFTOVER: "前の起動\n"})
+
+
+def test_the_local_fix_starts_after_the_removal_commit_and_passes_the_scope_check(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    bad = _with_leftover(w, "x = 2\n")
+    befores: list[str] = []
+
+    def fix(failed: Any, n: int) -> bool:
+        befores.append(w.state["fixing"]["before"])
+        assert sh(w.work, "rev-parse", "HEAD") == befores[0]
+        commit(w.work, {"src/a.py": "x = 4\n"})
+        return True
+
+    got = _run(w, FakeExec(bad_src), fix)
+    assert got["tests"] == "passed"
+    assert sh(w.work, "log", "-1", "--format=%s", befores[0]) == launch_decide.RESET_SUBJECT
+    assert sh(w.work, "rev-parse", f"{befores[0]}~1") == bad
+    assert sh(w.origin, "ls-tree", "-r", "--name-only", w.remote_tip(), "--", LEFTOVER) == ""
+
+
+def test_a_restart_after_a_fix_on_the_removal_commit_passes_the_scope_check(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    _with_leftover(w, "x = 2\n")
+
+    def interrupted(failed: Any, n: int) -> bool:
+        commit(w.work, {"src/a.py": "x = 4\n"})
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(final_gate, "fix_or_undo", lambda g, before, fix, record: fix())
+    with pytest.raises(KeyboardInterrupt):
+        _run(w, FakeExec(bad_src), interrupted)
+    assert "fixing" in w.state
+    got = _run(w, FakeExec(bad_src))
+    assert got["tests"] == "passed" and "fixing" not in w.state
+    assert sh(w.origin, "show", f"{w.remote_tip()}:src/a.py") == "x = 4"
+
+
+def test_a_round_with_nothing_to_send_adds_no_removal_commit(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    tip = _with_leftover(w, "x = 3\n")
+    sh(w.work, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+    got = _run(w, FakeExec())
+    assert (got["tests"], sh(w.work, "rev-parse", "HEAD")) == ("skipped", tip)

@@ -18,7 +18,7 @@ from typing import Any, Optional
 from ndf.adapters import ci, git, github
 from ndf.contracts import limits
 from ndf.core.converge import worktree
-from ndf.domains.crossrefactor import final_gate_decide
+from ndf.domains.crossrefactor import final_gate_decide, workspace
 from ndf.testing import means
 
 CI_WAIT_POLICY = "test-run.ci-wait"
@@ -181,6 +181,7 @@ def run_gate(
         source = ci.FailedTestSource.from_work(g.cwd if g.cwd is not None else Path.cwd())
         nodes = port.failed_tests(hub, watched, source)
         failed = nodes if nodes else _names(watched.reading.failed_tests)
+        workspace.reset_results(g, coding=True)
         before = g.rev_parse("HEAD")
         fix_or_undo(g, before, lambda: fix(failed, round_no + 1), _record("work_stopped", round_no, sha))
         check_fix(g, before, failed, cfg.target_scope)
