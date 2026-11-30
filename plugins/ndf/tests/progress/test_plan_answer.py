@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from ndf.contracts import causes
+from ndf.domains.relay import signals
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release import trail
 from ndf.progress import gate, lane, model, plan, store
@@ -318,3 +319,27 @@ def test_cli_answer_of_a_release_is_not_recorded_when_the_trail_is_refused(plann
     code, out = _answer(capsys, key)
     assert code == causes.exit_code("refused") and "head が動いた" in out["cause"]["detail"]
     assert planned.written() == (0, 0)
+
+
+def test_cli_answer_of_a_question_written_by_the_hook_gives_the_gate_answer(planned, commands, capsys, tmp_path):
+    # hook の入力の `metadata.source` が、質問のファイルと `ndf lanes question` を通って回答の記録まで届く
+    sid = planned.sprint()
+    payload = {"tool_use_id": "t1", "tool_input": {"questions": [{"question": "q"}], "metadata": {"source": "ndf-gate:1"}}}
+    question = tmp_path / signals.QUESTION_FILE
+    assert signals.write_question(question, "s1", payload, 0.1)
+    wrapper = launch.wrapper_name(LANE_REPO, "p6", "a")
+    code, out = _cli(capsys, "question", "p6", "--wrapper", wrapper, "--question", str(question))
+    assert code == 0
+    code, _ = _answer(capsys, out["metrics"]["request"], "approved", "human", "--gate", "g1", "--head", HEAD)
+    assert code == 0 and planned.written() == (1, 1)
+    ((machine_id, a),) = commands.given
+    assert (machine_id, a.gate_id, a.seen.head) == (sid, "g1", HEAD)
+
+
+@pytest.mark.parametrize("more", [("--gate", "g1"), ("--head", HEAD)])
+def test_cli_answer_does_not_drop_gate_values_of_a_question_without_a_source(planned, commands, capsys, more):
+    planned.sprint()
+    key = planned.question()
+    code, out = _answer(capsys, key, "approved", "human", *more)
+    assert code == causes.exit_code("refused") and "確かめられず" in out["cause"]["detail"]
+    assert planned.written() == (0, 0) and commands == []

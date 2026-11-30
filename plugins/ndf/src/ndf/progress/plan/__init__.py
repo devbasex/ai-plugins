@@ -638,7 +638,7 @@ def ask_request(conn: sa.Connection, pid: str, wrapper: str, question: dict[str,
     held = next((r for r in view.open_requests() if _same_question(r, name, question)), None)
     if held is not None:
         return held.key, False
-    fields = ("tool_use_id", "session_id", "questions", "cwd", "at")
+    fields = ("tool_use_id", "session_id", "questions", "cwd", "at", "source")
     body = {"kind": QUESTION_KIND, "lane": name, "wrapper": wrapper, **{k: question.get(k) for k in fields}}
     return open_request(conn, pid, body, f"レーン {name} の質問（AskUserQuestion）", model.WORKFLOW_ACTOR), True
 

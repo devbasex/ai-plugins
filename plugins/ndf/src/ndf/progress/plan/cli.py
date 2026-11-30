@@ -329,7 +329,15 @@ def _evidence_argv(a: argparse.Namespace, request: lane.Request, found: tuple[st
     if body.get("kind") == run_decide.RELEASE_READY:
         argv = ["release-steps", "answer", "--pr", str(body["pr"]), "--answer", a.result, "--by", merge_approval.USER_BY]
         return [*argv, *merge_approval.release_flags(str(body["head"]), str(body[model.MATERIAL_KEY]))]
-    if a.result == RETURNED or not gate_question(request):
+    if a.result == RETURNED:
+        return None
+    if not gate_question(request):
+        # 渡された承認ゲートの値を捨てて記録しない（区分を運ぶ前の hook が書いた質問は、承認ゲートの質問と確かめられない）
+        if a.gate or merge_approval.seen_argv(a):
+            raise model.Refused(
+                f"リクエスト {a.request} は承認ゲートの質問と確かめられず、承認ゲートの回答を記録できない。"
+                f"ndf lanes answer を --result {RETURNED} で打って、レーンに区分を付けて問い直させる"
+            )
         return None
     if found is None:
         raise model.Refused(f"レーン {request.lane} の実行中の作業が無く、承認ゲートの回答を書くステートマシンを特定できない")
