@@ -95,7 +95,7 @@ def reviewed_pr(stage: stages.StageDef, done: Mapping[str, Mapping[str, Any]]) -
     return (held["repo"], held["pr"]) if held else None
 
 
-def moved(record: Mapping[str, Any], repo: Any, pr: Any, head: Any, base: Any) -> Optional[str]:
+def moved_reason(record: Mapping[str, Any], repo: Any, pr: Any, head: Any, base: Any) -> Optional[str]:
     """`stale` の違いを 1 つの理由にする。違いが無ければ None。"""
     found = stale(record, repo, pr, head, base)
     return f"承認の対象がレビューの結果と違う: {' / '.join(found)}" if found else None
@@ -115,7 +115,7 @@ def mvv_extra(
         record = from_steps(stage, done)
     except model.Refused as exc:
         return {}, reset_drafts(v, stage, exc.reason)
-    why = moved(record, *(target.get(k) for k in ("repo", "pr", "head", "base")))
+    why = moved_reason(record, *(target.get(k) for k in ("repo", "pr", "head", "base")))
     return ({}, reset_drafts(v, stage, why)) if why else ({TARGET_KEY: record}, [])
 
 
