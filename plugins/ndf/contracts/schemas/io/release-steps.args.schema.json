@@ -387,6 +387,33 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "notes-check",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "リポジトリの根"
+        },
+        "--repo": {
+          "type": "string",
+          "description": "<所有者>/<リポジトリ>。省けば origin"
+        },
+        "--file": {
+          "type": "string",
+          "description": "調べる文のファイル"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--file"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "present",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

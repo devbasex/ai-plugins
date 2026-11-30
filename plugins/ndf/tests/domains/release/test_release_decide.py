@@ -1,11 +1,10 @@
-"""リリースの判断の関数（バージョン・変化・CHANGELOG・含む PR・同期の手）。"""
+"""リリースの判断の関数（バージョン・変化・含む PR・同期の手）。"""
 
 from __future__ import annotations
 
 import pytest
 
 from ndf.domains.release import (
-    changelog_decide,
     changes_decide,
     forms_decide,
     included_decide,
@@ -156,57 +155,6 @@ def test_issue_3110_instruction_changes_include_ndf_settings() -> None:
     """#3110: 指示書の変化に `.ndf/` の設定の変化が載る。"""
     got = changes_decide.instruction_changes(["CLAUDE.md", ".ndf/release.json", "src/a.py", "docs/CLAUDE.md"])
     assert got == [".ndf/release.json", "CLAUDE.md"]
-
-
-def test_changelog_insert_replaces_only_the_same_section() -> None:
-    text = "# 変更履歴\n\n前書き\n\n## [kit 1.2.3] - 2026-01-01\n\n- 古い\n\n## [kit 1.2.2] - 2025-12-01\n\n- 前\n"
-    names = PLUGIN_NAMES
-    heading = names.heading_of("kit", "1.2.4", "2026-02-01")
-    new = changelog_decide.block(heading, [changelog_decide.Entry(9, "B"), changelog_decide.Entry(3, "A")])
-    added = changelog_decide.insert(text, names.heading_pattern("kit", "1.2.4"), new, names.versions_pattern())
-    assert added.index("## [kit 1.2.4]") < added.index("## [kit 1.2.3]") and "- A（#3）\n- B（#9）" in added
-    again = changelog_decide.insert(
-        added,
-        names.heading_pattern("kit", "1.2.4"),
-        changelog_decide.block(names.heading_of("kit", "1.2.4", "2026-02-02"), []),
-        names.versions_pattern(),
-    )
-    assert again.count("## [kit 1.2.4]") == 1 and "- 古い" in again and "- 前" in again and "- A（#3）" not in again
-    assert changelog_decide.notes(added, names.heading_pattern("kit", "1.2.3")) == "- 古い"
-    assert changelog_decide.notes(added, names.heading_pattern("kit", "9.9.9")) is None
-
-
-def test_issue_3615_keep_a_changelog_heading() -> None:
-    """受け入れ条件 6: Keep a Changelog の見出しの書式で、その形のセクションを足し、前のセクションを読める。"""
-    names = names_decide.NameFormats("v{version}", changelog_heading="## [{version}] - {date}")
-    text = "# Changelog\n\n## [1.2.2] - 2026-01-01\n\n### Fixed\n\n- 前\n"
-    new = changelog_decide.block(names.heading_of("app", "1.2.3", "2026-11-17"), [changelog_decide.Entry(5, "直した")])
-    added = changelog_decide.insert(text, names.heading_pattern("app", "1.2.3"), new, names.versions_pattern())
-    assert "## [1.2.3] - 2026-11-17\n\n- 直した（#5）" in added and added.index("## [1.2.3]") < added.index("## [1.2.2]")
-    assert changelog_decide.notes(added, names.heading_pattern("app", "1.2.2")) == "### Fixed\n\n- 前"
-
-
-def test_changelog_insert_keeps_the_unreleased_section_first() -> None:
-    """Keep a Changelog の `## [Unreleased]` のセクションより前へ新しいバージョンを入れず、書式に合う最初のバージョンの見出しの前へ入れる。"""
-    names = names_decide.NameFormats("v{version}", changelog_heading="## [{version}] - {date}")
-    new = changelog_decide.block(names.heading_of("app", "1.2.3", "2026-11-17"), [changelog_decide.Entry(5, "直した")])
-    text = "# Changelog\n\n## [Unreleased]\n\n- 次\n\n## [1.2.2] - 2026-01-01\n\n- 前\n"
-    added = changelog_decide.insert(text, names.heading_pattern("app", "1.2.3"), new, names.versions_pattern())
-    assert added.index("## [Unreleased]") < added.index("## [1.2.3]") < added.index("## [1.2.2]")
-    only = changelog_decide.insert(
-        "# Changelog\n\n## [Unreleased]\n\n- 次\n", names.heading_pattern("app", "1.2.3"), new, names.versions_pattern()
-    )
-    assert only.index("## [Unreleased]") < only.index("## [1.2.3]") and "- 次" in only
-
-
-def test_changelog_date_first_heading_does_not_overwrite_the_previous_section() -> None:
-    """見出しが `## {date} — {version}` でも、同じバージョンの見出しだけを置き換え、先頭の過去のセクションを上書きしない。"""
-    names = names_decide.NameFormats("v{version}", changelog_heading="## {date} — {version}")
-    text = "# Changelog\n\n## 2026-01-01 — 1.2.2\n\n- 前\n"
-    new = changelog_decide.block(names.heading_of("app", "1.2.3", "2026-11-17"), [changelog_decide.Entry(5, "直した")])
-    added = changelog_decide.insert(text, names.heading_pattern("app", "1.2.3"), new, names.versions_pattern())
-    assert "## 2026-11-17 — 1.2.3" in added and "## 2026-01-01 — 1.2.2\n\n- 前" in added
-    assert changelog_decide.notes(added, names.heading_pattern("app", "1.2.2")) == "- 前"
 
 
 def test_included_numbers_skip_release_branches() -> None:
