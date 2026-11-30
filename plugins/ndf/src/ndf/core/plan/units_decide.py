@@ -415,7 +415,7 @@ def _u4(files, tasks_of, closure, bad) -> None:
     position = {k: i for i, k in enumerate(keys)}
     touches = {k: frozenset(_touches(tasks_of[k])) for k in keys}
     # 索引のキーは名前を除いてそろえたパス。同じファイルの値が違う書き方でも候補の組に入れ、重なりは shared_hits で確かめる
-    paths = {k: frozenset(queue_decide._norm(queue_decide.split_symbol(v)[0]) for v in touches[k]) for k in keys}
+    paths = {k: frozenset(queue_decide.file_of(v) for v in touches[k]) for k in keys}
     by_path: dict[str, list[_Key]] = {}
     for k in keys:
         for p in paths[k]:

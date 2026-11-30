@@ -76,6 +76,11 @@ def split_symbol(value: str) -> tuple[str, Optional[str]]:
     return path, name
 
 
+def file_of(value: str) -> str:
+    """値（`<パス>::<名前>`）のファイルのパスを、リポジトリの根からの相対の形にそろえて返す。"""
+    return _norm(split_symbol(value)[0])
+
+
 def contains(a: str, b: str) -> bool:
     """設定 `a` と `b` が重なるか。ディレクトリの設定はどれとも重ならない（#1811）。
 
