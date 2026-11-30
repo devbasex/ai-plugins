@@ -795,6 +795,10 @@ def test_4304_a_repository_whose_settings_cannot_be_read_is_not_assembled(monkey
     assert ra.observed_phase(_plan_view(), tmp_path) is None
 
 
+def test_4304_a_place_outside_a_git_repository_is_not_assembled(tmp_path):
+    assert ra.observed_phase(_plan_view(), tmp_path) is None
+
+
 def test_4304_perform_hands_the_assemble_act_to_the_durable_step(monkeypatch):
     seen = []
     monkeypatch.setattr(run, "assemble_release", lambda spec, batch: seen.append(batch) or {"ok": True, "step": "wait"})

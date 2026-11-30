@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
+from ndf.adapters.git import GitError
 from ndf.contracts import result
 from ndf.core import branch_strategy
 from ndf.progress import command, lane, model, store
@@ -102,7 +103,7 @@ def observed_phase(view: lane.PlanView, cwd: Path) -> Optional[dict[str, Any]]:
     リポジトリでは None にし、今の手順（`parallel.md` の「まとめたリリース」）のままオーガナイザーが進める。`cwd` は打った場所。"""
     try:
         section = command.strategy(cwd).section
-    except command.FactUnknown as exc:
+    except (command.FactUnknown, GitError) as exc:
         log.warning("ブランチ戦略の設定を読めないので、まとめたリリースを組み立てない", extra={"cwd": str(cwd), "error": str(exc)})
         return None
     return phase(view) if assemblable(section) is None else None

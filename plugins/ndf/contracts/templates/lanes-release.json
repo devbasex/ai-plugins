@@ -8,7 +8,7 @@
     "repo": "{{repo}}",
     "worktree": "{{worktree}}",
     "steps": [
-      {"id": "guide-worktree", "in": "repo", "run": ["sh", "-c", "git fetch -- \"$0\" \"refs/heads/$1\" && if [ -e \"$2\" ]; then git -C \"$2\" checkout -B \"$1\" FETCH_HEAD; else git worktree add -B \"$1\" -- \"$2\" FETCH_HEAD; fi", "{{remote}}", "{{branch}}", "{{worktree}}"]},
+      {"id": "guide-worktree", "in": "repo", "run": ["sh", "-c", "if [ -e \"$2\" ]; then git -C \"$2\" fetch -- \"$0\" \"refs/heads/$1\" && git -C \"$2\" checkout -B \"$1\" FETCH_HEAD; else git fetch -- \"$0\" \"refs/heads/$1\" && git worktree add -B \"$1\" -- \"$2\" FETCH_HEAD; fi", "{{remote}}", "{{branch}}", "{{worktree}}"]},
       {"id": "guide", "run": ["{{worker}}", "release-guide"]},
       {"id": "guide-head", "in": "repo", "run": ["ndf", "release-steps", "approval-state", "--pr", "{{pr}}"]},
       {"id": "material", "in": "repo", "run": ["{{worker}}", "release-material"]},
