@@ -12,8 +12,9 @@ import pytest
 from ndf.adapters import publish
 from ndf.adapters.github import Authored, GitHubError
 from ndf.contracts import facts, limits
+from ndf.core import release_approval
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import approval_decide, assemble, cli, notes, trail
+from ndf.domains.release import approval_decide, assemble, cli, land, notes, trail
 from ndf.domains.release import notes_decide as nd
 
 from ._fakes import HEAD, FakeHub, pull, section
@@ -526,8 +527,15 @@ def test_rebuild_posts_the_notice_when_the_approved_body_block_was_edited_by_han
     if via == "trail":
         strategy = Strategy(section("web-develop"))
         _set_merge_target(hub, strategy)
-        body = approval_decide.render_trail(approval_decide.APPROVED, HEAD, trail.USER_BY, None)
-        hub.comments_of[BUMP] = [Authored("octocat", "OWNER", body)]
+        # 承認は、提示が固定したマージ先・設定のバージョン・マージする主体が今と同じときだけ有効（#4795）。今の値で提示を作る
+        pair, _ = land.config_of(hub, hub.pulls[BUMP])
+        fixed = trail.now_of(hub, hub.pulls[BUMP], pair, strategy).fixed
+        material = trail.material_digest("資料")
+        answering = release_approval.Answering(0, 0)
+        hub.comments_of[BUMP] = [
+            Authored("octocat", "OWNER", release_approval.render_request("資料", HEAD, material, fixed, hub.repo, BUMP)),
+            Authored("octocat", "OWNER", release_approval.render_trail(approval_decide.APPROVED, HEAD, trail.USER_BY, material, answering)),
+        ]
     current = hub.pulls[BUMP]
     hub.pulls[BUMP] = current._replace(body=current.body.replace("a を直した", "a を書き換えた"))
     hub.node_data[10]["body"] = _pull_body("- a を直し直した")

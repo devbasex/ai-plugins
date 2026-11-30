@@ -10,10 +10,11 @@ from pathlib import Path
 
 import pytest
 
+from ndf.core import release_approval
 from ndf.domains.docrebuild import gate
 from ndf.domains.records import reading
 
-from .test_docrebuild_gate import BODY, H1, FakeWorker, _check, _patched, failing, state, world
+from .test_docrebuild_gate import CONFIG, H1, FakeWorker, _check, _patched, failing, release_material, state, world
 
 __all__ = ["state"]  # 状態の保存先を test ごとに分ける autouse の fixture を、この module でも効かせる
 
@@ -27,7 +28,8 @@ NOTES_MARK = reading.notes_mark("ndf", "11.0.60")
 
 def _notes_material(tmp_path: Path) -> tuple[Path, str]:
     material = tmp_path / "materials.md"
-    text = f"# リリース\n\n提示したコミット: `{H1}`\n\n{NOTES_BLOCK}\n\n- 中身\n"
+    lines = "\n".join(release_approval.material_lines(H1, "main", CONFIG))
+    text = f"# リリース\n\n{lines}\n\n{NOTES_BLOCK}\n\n- 中身\n"
     material.write_text(text, encoding="utf-8")
     return material, text
 
@@ -88,11 +90,11 @@ def test_issue_4882_a_changed_mark_is_a_gap_and_the_file_keeps_the_notes(tmp_pat
 def test_issue_4882_the_file_keeps_the_notes_on_the_stopping_paths(tmp_path: Path, status: str) -> None:
     """worker が止まった後も、PR の本文を変えて変更要求で止まった後も、material.md はブロックを含む。"""
     w = world(tmp_path, {})
-    w.hub.body = BODY + "\n" + NOTES_BLOCK + "\n"
+    w.hub.body = release_material() + "\n" + NOTES_BLOCK + "\n"
 
     def edit(state_dir: Path) -> None:
         path = state_dir / gate.MATERIAL_FILE
-        path.write_text(path.read_text(encoding="utf-8").replace("- A にする", "- B にする"), encoding="utf-8")
+        path.write_text(path.read_text(encoding="utf-8").replace("- 中身", "- 別の中身"), encoding="utf-8")
 
     got = w.run(FakeWorker(edit=edit, status=status), "release", pr=7)
     assert got["status"] == "stopped", got
@@ -104,7 +106,7 @@ def test_issue_4882_the_file_keeps_the_notes_on_the_stopping_paths(tmp_path: Pat
 
 def test_issue_4882_the_body_route_posts_the_notes_unchanged(tmp_path: Path) -> None:
     w = world(tmp_path, {})
-    w.hub.body = BODY + "\n" + NOTES_BLOCK + "\n"
+    w.hub.body = release_material() + "\n" + NOTES_BLOCK + "\n"
     seen: list[str] = []
     got = w.run(FakeWorker(edit=_seen_material(seen)), "release", pr=7)
     assert got["status"] == "ok", got

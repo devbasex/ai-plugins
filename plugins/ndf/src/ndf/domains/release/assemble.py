@@ -640,7 +640,7 @@ def _facts(
         reached.base,
         reached.config_oid,
         reached.deliveries,
-        reached.before,
+        before=reached.before,
         representative=included.representative,
         outside=placement.outside,
         unplaced=placement.unplaced,

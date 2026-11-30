@@ -100,7 +100,7 @@ def _material(changes: tuple[changes_decide.Change, ...], bodies: dict[int, str]
     composed = notes_decide.build([notes_decide.UnitInput("kit", "1.2.4", pulls)])
     planned = (version_decide.Planned("kit", "1.2.3", "1.2.4", "a" * 40),)
     return materials_decide.Facts(
-        "production", planned, (), changes, (), "c" * 40, forms_decide.form_of("package-plugin"), True,
+        "production", planned, (), changes, (), "c" * 40, forms_decide.facts_of({"branches": {"base": "develop", "production": "main"}, "release": {"form": "package-plugin"}}, "main"), True, "main", "e" * 40,
         notes=composed.notes, representative="kit", outside=(7,), unplaced=(8,), unmatched=composed.unmatched,
     )  # fmt: skip
 

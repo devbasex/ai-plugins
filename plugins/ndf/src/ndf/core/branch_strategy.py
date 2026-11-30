@@ -275,7 +275,7 @@ def load_at_commit(git: Git, commit: str) -> Strategy:
         except UnicodeDecodeError as exc:
             raise StrategyError(f"`{commit}` の `{DECL_DIR}/{name}` を読めない（{exc}）", UNREADABLE) from None
 
-    return _check_files(_read_files(read))
+    return _check_files(_read_files(read), git.cwd if git.cwd is not None else Path("."))
 
 
 def get(strategy: Strategy, pointer: str) -> Any:
