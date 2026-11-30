@@ -323,12 +323,17 @@ class Roots(NamedTuple):
 _ROOTS: dict[str, Roots] = {}
 
 
+def _roots_key(cwd: Path) -> str:
+    """覚えた起点のキー（作業ディレクトリの実体のパス）。"""
+    return os.path.realpath(cwd)
+
+
 def repo_roots(cwd: Path) -> Roots:
     """`cwd` の最上位・git ディレクトリ・共通ディレクトリを、git の 1 回の起動で求めて覚える。
 
     git の外・bare のリポジトリ・git ディレクトリの中は `GitError`（失敗は覚えない）。
     """
-    key = os.path.realpath(cwd)
+    key = _roots_key(cwd)
     if key not in _ROOTS:
         out = Git(Path(key)).run("rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel")
         lines = out.splitlines()
@@ -376,7 +381,7 @@ def main_worktree_of(cwd: Path) -> Path:
                 "bare でないリポジトリなら `git config core.worktree <メインディレクトリ>` を設定すると求められる"
             ) from None
         here = here._replace(main=main)
-        _ROOTS[os.path.realpath(cwd)] = here
+        _ROOTS[_roots_key(cwd)] = here
     return here.main
 
 
