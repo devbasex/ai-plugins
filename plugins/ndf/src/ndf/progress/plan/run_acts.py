@@ -212,9 +212,11 @@ ASSEMBLE_PHASES = (PHASE_NONE, PHASE_ASSEMBLING)
 
 @dataclass(frozen=True)
 class Assemble:
-    """まとめたリリースの組み立てを 1 つ進める手（#4304 の決定 11）。`batch` は観測の時点の組み立ての並び（`release_assemble.phase`）。"""
+    """まとめたリリースの組み立てを 1 つ進める手（#4304 の決定 11）。`batch` は観測の時点の組み立ての並び（`release_assemble.phase`）。
+    `failure` があれば、進めずに打ち切る（続いた失敗の最後の 1 回の結果を `release_stuck` に載せる）。"""
 
     batch: tuple[str, ...]
+    failure: Optional[dict[str, Any]] = None
 
 
 Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Deliver, Release, Order, Assemble, Sleep]

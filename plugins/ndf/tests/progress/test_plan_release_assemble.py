@@ -369,6 +369,20 @@ def test_4304_a_failed_assemble_is_kept_as_an_error_and_tried_on_the_next_read()
     assert act == run_decide.Assemble(("request-1",))
 
 
+def test_4304_assemble_failures_in_a_row_end_in_giving_up():
+    release = {"phase": "none", "batch": ["request-1"], "ready": None}
+    failed = {"ok": False, "step": "dispatch", "detail": "422"}
+    state = run_decide.RunState()
+    for _ in range(10):
+        act, state = _decide(state, Done(Observe(), _snapshot(release)))
+        act, state = _decide(state, Done(act, failed))
+        if isinstance(act, run_decide.Assemble):
+            break
+    assert act == run_decide.Assemble(("request-1",), failure=failed)
+    act, state = _decide(state, Done(act, {"ok": True, "step": "stuck"}))
+    assert state.assemble_fails == 0 and not isinstance(act, run_decide.Assemble)
+
+
 def test_4304_a_snapshot_recorded_before_the_release_existed_has_none():
     snap = run_decide.snapshot("running", False, [], [])
     snap.pop("release")
@@ -417,6 +431,8 @@ class _Hub:
     def _close(self, number):
         self.calls.append(("close", number))
         self.pulls[number] = {**self.pulls[number], "state": "closed"}
+        if self.bump is not None and self.bump["pr"] == number:
+            self.bump = None
 
     def _delete(self, branch, commit):
         self.calls.append(("delete", branch, commit))
@@ -712,6 +728,50 @@ def test_4304_an_unreachable_port_while_waiting_is_returned_as_a_failure_without
     assert ra.phase(_read(opened, pid))["phase"] == "assembling"
 
 
+def test_4304_a_bump_pr_open_before_the_assembly_is_neither_used_nor_cleaned_up(opened, where):
+    pid = where["plan_id"]
+    first = _release(opened, pid)
+    hub = _Hub(pulls={900: {"state": "open", "head": "c0"}}, branches={"release/v1.0.1": "c0"}, bump=dict(BUMP))
+    got = ra.advance_assembly(where, [first], hub.ports())
+    stuck = _read(opened, pid).requests[got["request"]]
+    assert stuck.body["kind"] == ra.RELEASE_STUCK and (stuck.body["pr"], stuck.body["branch"]) == (None, None)
+    assert hub.calls == [] and _read(opened, pid).assemblies == ()
+
+
+def test_4304_giving_up_a_failing_launch_opens_release_stuck_with_the_bump_to_clean_up(opened, where):
+    pid = where["plan_id"]
+    first = _release(opened, pid)
+    hub = _Hub()
+    ra.advance_assembly(where, [first], hub.ports())
+    hub.bump = dict(BUMP)
+
+    def down(launch):
+        raise ra.PortError("プランを組めない")
+
+    failed = ra.advance_assembly(where, [first], hub.ports()._replace(start_plan=down))
+    got = ra.give_up(where, [first], failed)
+    body = _read(opened, pid).requests[got["request"]].body
+    assert (body["kind"], body["step"], body["reason"]) == (ra.RELEASE_STUCK, "launch", "プランを組めない")
+    assert (body["pr"], body["branch"], body["recorded_head"]) == (900, "release/v1.0.1", "c0")
+    assert ra.phase(_read(opened, pid))["phase"] == "stuck"
+
+
+def test_4304_a_pr_from_a_fork_is_not_a_bump_pr():
+    def row(number, repo):
+        head = {"ref": "release/v9.9.9", "sha": f"c{number}", "repo": None if repo is None else {"full_name": repo}}
+        return {"number": number, "head": head}
+
+    class _Pulls:
+        repo = "example/app"
+
+        def pages(self, path, query):
+            return [row(1, "someone/app"), row(2, None), row(3, "Example/app")]
+
+    real = object.__new__(release_ports._Real)
+    real.hub, real.release, real.strategy = _Pulls(), {}, type("S", (), {"production": "main"})()
+    assert real.open_bump() == {"pr": 3, "branch": "release/v9.9.9", "head": "c3"}
+
+
 # --- 組み立てのプラン・手引き・版上げの PR の見分け（release_ports。外を呼ばない部分） ------------------------------
 
 
@@ -719,10 +779,10 @@ def test_4304_the_assembly_plan_puts_the_guide_steps_before_the_material_and_pas
     launch = {"generation": 1, "batch": ["request-1"], "level": None, **VALUES}
     plan = release_ports.assembly_plan(launch, ["docs/release-guide.md"], tmp_path, "origin")
     ids = [s["id"] for s in plan["steps"]]
-    assert ids == ["guide-worktree", "guide", "guide-head", "material", "gate", "reading", "present"]
+    assert ids == ["guide-worktree", "guide", "guide-head", "guide-clean", "material", "gate", "reading", "present"]
     assert all("on_answer" not in s for s in plan["steps"])
     assert plan[worker_kinds.PLAN_KEY]["values"]["guides"] == ["docs/release-guide.md"]
-    assert plan["steps"][1]["run"][-1] == "release-guide" and plan["steps"][3]["run"][-1] == "release-material"
+    assert plan["steps"][1]["run"][-1] == "release-guide" and plan["steps"][4]["run"][-1] == "release-material"
 
 
 def test_4304_without_a_guide_the_assembly_plan_has_no_guide_steps_and_no_guide_worker(tmp_path):

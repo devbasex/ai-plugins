@@ -2,7 +2,7 @@
 
 - GitHub（PR・ブランチの先頭・workflow の起動と実行・コミットの親）は GitHub の REST、ブランチの条件付きの削除は `git push` で呼ぶ。リポジトリは耐久ワークフローを
   打った場所（`spec["cwd"]`）で、名前は設定（`.ndf/project.json` の `branch_strategy`）から読む
-- 組み立てのプランは、テンプレート `lanes-release` から組む（`assembly_plan`。手引きを持つ手順が無ければ書き足しの 3 ステップを
+- 組み立てのプランは、テンプレート `lanes-release` から組む（`assembly_plan`。手引きを持つ手順が無ければ書き足しのステップを
   外す）。世代ごとの保存先（計画の記録の保存先の下の `release-<世代>/`）へ書き、`ndf plan next` を切り離して打つ
 - 失敗は `release_assemble.PortError` で上げる（組み立ては何も書かずに返し、次の観測で打ち直す）
 
@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
 
+from ndf import contracts
 from ndf.adapters import git, github
 from ndf.contracts import facts, worker_kinds
 from ndf.core import branch_strategy, durable, route
@@ -82,7 +83,7 @@ def guides_of(root: Path) -> list[str]:
 def assembly_plan(launch: Mapping[str, Any], guides: Sequence[str], repo: Path, remote: str) -> dict[str, Any]:
     """世代の組み立てのプラン（テンプレート `lanes-release` を `launch` の版上げの PR の番号とブランチで埋めたもの）。
 
-    手引きが無ければ、書き足しの 3 ステップ（`release_assemble.GUIDE_STEPS`）を組む時点で外し、書き足しの worker を起動しない。
+    手引きが無ければ、書き足しのステップ（`release_assemble.GUIDE_STEPS`）を組む時点で外し、書き足しの worker を起動しない。
     手引きがあれば、そのパスを作業 `release-guide` の入力 `guides` に渡す。
     """
     t = route.templates()[ra.TEMPLATE]
@@ -107,6 +108,11 @@ def is_bump_branch(release: Mapping[str, Any], ref: str) -> bool:
         .replace(re.escape(branch_strategy.VERSION_SLOT), r"\d[0-9A-Za-z.+-]*")
     )
     return re.fullmatch(pattern, ref) is not None
+
+
+def _in_repo(head: Mapping[str, Any], repo: str) -> bool:
+    """PR の head のブランチがリポジトリ `repo` にあるか。head のリポジトリが null（消されたフォーク）なら偽。"""
+    return head["repo"] is not None and str(head["repo"]["full_name"]).lower() == repo.lower()
 
 
 def _alive(pid: int) -> bool:
@@ -138,7 +144,7 @@ class _Real:
             repo_git = git.Git(root)
             self.remote = repo_git.remote()
             self.hub = github.GitHub(repo_git.remote_repo(self.remote), github.client())
-        except (command.FactUnknown, git.GitError) as exc:
+        except (command.FactUnknown, git.GitError, github.GitHubError) as exc:
             raise ra.PortError(f"組み立ての口を用意できない: {exc}") from None
         self.release = self.strategy.section["release"]
         self.workflow = quote(str(self.release["cd"]["workflow"]), safe="")
@@ -166,10 +172,11 @@ class _Real:
     def open_bump(self) -> Optional[dict[str, Any]]:
         with _github_failure("開いた PR を読めない"):
             rows = self.hub.pages(f"/repos/{self.hub.repo}/pulls", {"state": "open", "base": self.strategy.production})
+        # フォークの PR は版上げの PR にしない（外の人がブランチ名を合わせるだけで承認の質問に載るのを防ぐ）
         found = sorted(
             (int(p["number"]), str(p["head"]["ref"]), str(p["head"]["sha"]))
             for p in rows
-            if is_bump_branch(self.release, str(p["head"]["ref"]))
+            if _in_repo(p["head"], self.hub.repo) and is_bump_branch(self.release, str(p["head"]["ref"]))
         )
         if not found:
             return None
@@ -178,26 +185,31 @@ class _Real:
 
     def start_plan(self, launch: Mapping[str, Any]) -> None:
         where = self.generation_dir(int(launch["generation"]))
+        try:
+            self._launch_plan(where, launch)
+        except (OSError, contracts.ContractError) as exc:
+            # プランを組めない設定・保存先へ書けない・起動できない。起動の値を残すと起動済みと読まれるので消す
+            with contextlib.suppress(OSError):
+                (where / LAUNCH_FILE).unlink(missing_ok=True)
+            raise ra.PortError(f"組み立てのプランを起動できない: {exc}") from None
+
+    def _launch_plan(self, where: Path, launch: Mapping[str, Any]) -> None:
         where.mkdir(parents=True, exist_ok=True)
         plan = assembly_plan(launch, guides_of(self.root), self.root, self.remote)
         (where / PLAN_FILE).write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         values = {k: launch[k] for k in ("pr", "branch", "assembled_head")}
         (where / LAUNCH_FILE).write_text(json.dumps(values, ensure_ascii=False) + "\n", encoding="utf-8")
-        try:
-            with (where / LOG_FILE).open("ab") as log:
-                proc = subprocess.Popen(
-                    [str(lane_launch.entry()), "plan", "next", str(where / PLAN_FILE)],
-                    stdin=subprocess.DEVNULL,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                    cwd=str(self.root),
-                    env=dict(os.environ),
-                )
-            (where / LAUNCH_FILE).write_text(json.dumps({**values, "pid": proc.pid}, ensure_ascii=False) + "\n", encoding="utf-8")
-        except OSError as exc:
-            (where / LAUNCH_FILE).unlink(missing_ok=True)
-            raise ra.PortError(f"組み立てのプランを起動できない: {exc}") from None
+        with (where / LOG_FILE).open("ab") as log:
+            proc = subprocess.Popen(
+                [str(lane_launch.entry()), "plan", "next", str(where / PLAN_FILE)],
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                cwd=str(self.root),
+                env=dict(os.environ),
+            )
+        (where / LAUNCH_FILE).write_text(json.dumps({**values, "pid": proc.pid}, ensure_ascii=False) + "\n", encoding="utf-8")
 
     def plan_result(self, generation: int) -> Optional[dict[str, Any]]:
         where = self.generation_dir(generation)

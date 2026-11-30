@@ -865,13 +865,25 @@ def assemble_release(spec: dict[str, Any], batch: list[str]) -> dict[str, Any]:
     return release_assemble.advance_assembly(spec, batch, found)
 
 
+@durable.step
+def give_up_assembly(spec: dict[str, Any], batch: list[str], failure: dict[str, Any]) -> dict[str, Any]:
+    """失敗が続いた組み立てを打ち切って人へ戻す耐久ステップ（`release_assemble.give_up`）。"""
+    return release_assemble.give_up(spec, batch, failure)
+
+
+def _assemble(spec: dict[str, Any], act: Assemble) -> dict[str, Any]:
+    if act.failure is not None:
+        return give_up_assembly(spec, list(act.batch), act.failure)
+    return assemble_release(spec, list(act.batch))
+
+
 # リクエストと触る場所を扱う手（手の型 → 耐久ステップを打つ関数）
 _REQUEST_STEPS: dict[type, Callable[[dict[str, Any], Any], Any]] = {
     Withdraw: lambda spec, act: withdraw(spec, act.request, act.lane),
     Deliver: lambda spec, act: deliver(spec, act.request, act.lane, act.row, act.close),
     Release: lambda spec, act: release_touches(spec, act.lane, act.row, act.sprint_id, act.restore),
     Order: lambda spec, act: order_overlap(spec, act.request),
-    Assemble: lambda spec, act: assemble_release(spec, list(act.batch)),
+    Assemble: _assemble,
 }
 
 

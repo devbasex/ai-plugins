@@ -220,6 +220,8 @@ class RunState:
     forgotten: tuple[str, ...] = ()
     # 返送の（リクエスト, 失敗の回数, 渡してからの観測の回数）（#4304）
     delivered: tuple[tuple[str, int, int], ...] = ()
+    # まとめたリリースの組み立てが続けて失敗した回数
+    assemble_fails: int = 0
 
     def count(self, key: str) -> int:
         return next((n for k, n in self.attempts if k == key), 0)
@@ -867,12 +869,17 @@ def _release_act(snap: Snapshot) -> list[Assemble]:
 
 def _after_assemble(state: RunState, act: Assemble, value: dict[str, Any], policy: Policy) -> loop.Next[Act, RunState]:
     """組み立ての手の結果を受けて次の手を返す。1 回の観測で 1 回だけ出すよう、写しから進みを外す。進められなかった組み立ては
-    `errors` に残し、次の観測で打ち直す。写しが古ければ読み直す。"""
+    `errors` に残し、次の観測で打ち直す。続けて `Policy.attempts` 回失敗したら、打ち切る手を出して人へ戻す。
+    写しが古ければ読み直す。"""
     after = replace(state, snapshot=replace(_snap(state), release=None))
     if value.get("stale"):
         return loop.Next.step(_observe(after, policy), after)
-    if not value.get("ok"):
-        after = replace(after, errors=(*after.errors, f"assemble: {value.get('detail')}"))
+    if value.get("ok"):
+        return _after_observe(replace(after, assemble_fails=0), policy)
+    fails = after.assemble_fails + 1
+    after = replace(after, assemble_fails=fails, errors=(*after.errors, f"assemble: {value.get('detail')}"))
+    if fails >= policy.attempts:
+        return loop.Next.step(Assemble(act.batch, failure=value), after)
     return _after_observe(after, policy)
 
 
