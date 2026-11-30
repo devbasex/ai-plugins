@@ -61,6 +61,12 @@ def test_sections_stop_at_line_marker_and_trailers_and_skip_closing_lines():
     assert got.migration == ("- 操作",)
 
 
+def test_sections_defuse_closing_keywords_inside_sentences_but_not_in_code():
+    body = f"{CHANGES}\n- 変化で Fixes #12 を直す\n  - 子は closes owner/repo#3 と fix Fixes #4\n```\nFixes #5\n```\n"
+    got = nd.sections(body)
+    assert got.changes == ("- 変化で #12 を直す\n  - 子は owner/repo#3 と #4\n  ```\n  Fixes #5\n  ```",)
+
+
 def test_sections_prose_before_first_item_is_first_item():
     got = nd.sections(f"{CHANGES}\n地の文だけ\n続き\n- 変化\n")
     assert got.changes == ("地の文だけ\n続き", "- 変化")
@@ -104,6 +110,12 @@ def test_build_without_migration_has_no_heading_and_none_pull_is_title_line():
     (notes,) = nd.build([_unit(a, b)]).notes
     assert "#### 移行の手順" not in notes.block
     assert "- セクションの無い PR（#1）\n- 無しの PR（#2）" in notes.block
+
+
+def test_build_title_line_defuses_closing_keywords():
+    a = _pull(7, "## 概要\n本文\n", title="Fix: 落ちる不具合を直す Resolves #30")
+    (notes,) = nd.build([_unit(a)]).notes
+    assert "- Fix: 落ちる不具合を直す #30（#7）\n" in notes.block
 
 
 def test_build_prose_goes_under_title_item():

@@ -11,8 +11,9 @@
 | 「置き換える箇条」の `- #<指す PR>: <文>` | 指す PR が同じブロックにあり、正規化した文が項目の 1 行目と一致すれば、その項目を変化から外す。当たらなければ `unmatched` |
 
 セクションの見出しは `contracts/domains/pr-body.json` の行 `changes`・`migration`・`replaces` が持つ。セクションは次の `## ` の見出し・
-行のマーカー・末尾の署名の前までで、コードブロックの中の行は見出しにも箇条にも数えない。課題をclosing keywords と参照だけの行は項目に入れない
-（版上げの PR の本文に写ると、本番へのマージで課題を閉じうる）。
+行のマーカー・末尾の署名の前までで、コードブロックの中の行は見出しにも箇条にも数えない。closing keywords と参照だけの行は項目に入れず、
+文の中や題名に混ざった closing keywords は語を外して参照だけを残す（`Fixes #12` → `#12`）。版上げの PR の本文に写ると、
+本番へのマージで課題を閉じうるため。コードブロックの中の行は GitHub が closing keywords として読まないので変えない。
 """
 
 from __future__ import annotations
@@ -111,7 +112,7 @@ def _heading(section: str) -> str:
 
 
 def _section_lines(body: str) -> dict[str, list[_Line]]:
-    """本文をセクションごとの行に分ける（見出しの行・区切りの行・closing keywords の行は含まない）。"""
+    """本文をセクションごとの行に分ける（見出しの行・区切りの行・closing keywords の行は含まず、文の中の closing keywords は外す）。"""
     heads = {_heading(s): s for s in (CHANGES, MIGRATION, REPLACES)}
     stops = tuple(r["text"] for r in facts.rows(PR_BODY) if r["kind"] != "section")
     out: dict[str, list[_Line]] = {s: [] for s in heads.values()}
@@ -136,13 +137,20 @@ def _section_lines(body: str) -> dict[str, list[_Line]]:
             fence, fence_pad = opener.group(1), not line[:1].isspace()
         if current is not None:
             code = in_code or opener is not None
-            out[current].append(_Line(line, code, fence_pad if code else not line[:1].isspace()))
+            out[current].append(_Line(line if code else _defuse(line), code, fence_pad if code else not line[:1].isspace()))
     return out
 
 
 def _closing_only(line: str) -> bool:
     rest = CLOSING.sub("", line)
     return rest != line and not rest.strip(_CLOSING_REST)
+
+
+def _defuse(text: str) -> str:
+    """closing keywords の語を外して参照だけを残す。外した後に新しく語と参照が並ぶこと（`fix Fixes #1`）があるので、変わらなくなるまで繰り返す。"""
+    while (got := CLOSING.sub(lambda m: m.group(1), text)) != text:
+        text = got
+    return text
 
 
 def _split_items(lines: Iterable[_Line]) -> tuple[str, ...]:
@@ -199,7 +207,7 @@ def _with_refs(items: Sequence[str], pull: PullBody) -> list[str]:
 
 
 def _title_line(pull: PullBody) -> str:
-    return f"{_ITEM}{pull.title}（#{pull.number}）"
+    return f"{_ITEM}{_defuse(pull.title)}（#{pull.number}）"
 
 
 def _change_items(pull: PullBody, got: Sections) -> list[str]:
@@ -207,7 +215,7 @@ def _change_items(pull: PullBody, got: Sections) -> list[str]:
 
 
 def _comparable(text: str) -> str:
-    return " ".join(_TAIL_REFS.sub("", text.removeprefix(_ITEM)).split())
+    return " ".join(_TAIL_REFS.sub("", _defuse(text).removeprefix(_ITEM)).split())
 
 
 def _apply_replaces(changes: dict[int, list[str]], replaces: Iterable[Replace]) -> list[Replace]:
