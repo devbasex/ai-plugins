@@ -15,6 +15,7 @@ from ndf.contracts.worker_kinds import Recorded
 from ndf.core import durable, route
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import runner as plan_runner
+from ndf.core.route import launch_scripts
 from ndf.progress import definition, stages
 
 # 変更要求の指摘の本文を作業へ渡す環境変数
@@ -194,10 +195,12 @@ def require_reviewed(run: StageRun, got: StageResult, tool: str) -> StageResult:
 def rejection_values(run: StageRun, values: Mapping[str, route.Value]) -> dict[str, route.Value]:
     """レビューの起動 `{{review}}` の後ろに足す `--gate-rejections <工程の世代>`（予備延長枠に足す変更要求の回数。#4850 の決定 4）。
 
-    世代が 0（変更要求も開き直しも無い）か、レビューの起動を持たないプランには足さない。
+    世代が 0（変更要求も開き直しも無い）か、レビューの起動を持たないプランには足さない。並びに `ndf cross-review run` を
+    持たない起動（`workflow.launch.review` で差し替えたもの）にも足さない（この引数を受けると決められず、未知の引数で落ちる）。
+    単位の経路の起動は、包み（`unit_review_launch`）の後ろの並びで見分ける。
     """
     review = values.get("review")
-    if not run.generation or not isinstance(review, list):
+    if not run.generation or not isinstance(review, list) or not launch_scripts.runs_cross_review(review):
         return {}
     return {"review": [*review, "--gate-rejections", str(run.generation)]}
 

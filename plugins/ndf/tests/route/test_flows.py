@@ -417,6 +417,19 @@ def test_impl_review_that_passes_clears_the_unresolved_flag(tmp_path):
     assert run_step(step_of(plan, "resolved"), repo, fill=fill)["status"] == OK
 
 
+def test_impl_goes_on_to_ci_and_ends_incomplete_when_the_review_reads_no_commit(tmp_path):
+    """#4850 の決定 4: 延長ラウンドが残らない掛け直しは、どのコミットも読まずに incomplete で終わる。review-head・head-reviewed は
+    通し（CI まで進む）、resolved が incomplete で止める。"""
+    repo, state, bindir, plan = _review_scene(tmp_path)
+    fill = {"state_dir": str(state)}
+    (bindir / "review.code").write_text("6\n", encoding="utf-8")
+    assert run_step(step_of(plan, "review"), repo, fill=fill)["code"] == 6
+    assert run_step(step_of(plan, "mark-unresolved"), repo, fill=fill)["status"] == OK
+    for step_id in ("review-head", "head-reviewed"):
+        assert run_step(step_of(plan, step_id), repo, fill=fill)["status"] == OK
+    assert run_step(step_of(plan, "resolved"), repo, fill=fill)["kind"] == "incomplete"
+
+
 def test_impl_review_stops_when_the_flag_cannot_be_cleared(tmp_path):
     """詳細設計の異常系: レビューが通ってもフラグを消せなければ、レビューの成功の結果 JSON より後に止まる結果を出す。"""
     body = _FAKE_REVIEW + '; echo \'{"status": "ok", "summary": "レビューは通った"}\''

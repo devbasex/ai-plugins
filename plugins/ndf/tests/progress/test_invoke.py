@@ -475,6 +475,22 @@ def test_review_gets_the_generation_of_the_stage_as_the_gate_rejections(tmp_path
     assert [a for i, a in enumerate(review) if a == "--gate-rejections" or review[i - 1] == "--gate-rejections"] == tail
 
 
+@pytest.mark.parametrize(
+    ("review", "added"),
+    [
+        (["my-review"], False),
+        (["ndf", "cross-review", "run", "--only", "codex"], True),
+        (launch_scripts.unit_review_launch("o/r", ["my-review"]), False),
+        (launch_scripts.unit_review_launch("o/r", launch_scripts.review_command("impl", "develop")), True),
+    ],
+)
+def test_gate_rejections_are_added_only_to_a_launch_of_cross_review(review, added):
+    # #4850 の決定 4: 差し替えた起動はこの引数を受けると決められないので足さない
+    run_ = invoke.StageRun("plan", "impl", {}, (), "", "s", generation=2)
+    expected = {"review": [*review, "--gate-rejections", "2"]} if added else {}
+    assert plan_runs.rejection_values(run_, {"review": review}) == expected
+
+
 def _code_review_plan(tmp_path, monkeypatch, repo: Path, context: dict) -> dict:
     """実際の工程「コードレビュー」の定義と文脈 `context` から入力を取り（`resolve_inputs`）、プランを組んで返す。"""
     sprint_fixture.with_worker(monkeypatch)

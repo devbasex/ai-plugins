@@ -30,7 +30,9 @@ PR_NUMBER_FILE = "{state_dir}/pr-number"
 REVIEW_WITH_SAVED_PR = 'n=$(cat "$0") && [ -n "$n" ] || exit 1; exec "$@" --pr "$n"'
 # 単位の経路の `{{review}}`（#4369 の決定 6・14）: `$0` がリポジトリ、`$1` が保存先、残りがレビューの起動とステップが後ろに
 # 足す引数。保存した番号の PR を `--repo`・`--pr` で渡し、レビューが読んだ PR（`reviewed-pr`）が違うか無ければ、
-# `--reviewed-out` のファイルを消して止める。終了コード 0 と 6（incomplete）のほかは、起動の理由を残してそのまま返す
+# `--reviewed-out` のファイルを消して止める。終了コード 0 と 6（incomplete）のほかは、起動の理由を残してそのまま返す。
+# 6 で `--reviewed-out` が書かれていない起動（延長ラウンドが残らないなど、どのラウンドも読んでいない）は、確かめる PR が
+# 無いので 6 のまま返し、プランが incomplete として CI まで進める（#4850 の決定 4）
 UNIT_REVIEW = """d=$1; shift
 n=$(cat "$d/pr-number") && [ -n "$n" ] || exit 2
 rm -f "$d/reviewed-pr" || exit 2
@@ -41,6 +43,7 @@ c=$?
 case $c in
   0|6)
     [ "$(cat "$d/reviewed-pr" 2>/dev/null)" != "$0#$n" ] || exit "$c"
+    [ "$c" != 6 ] || [ -z "$out" ] || [ -s "$out" ] || exit 6
     [ -z "$out" ] || rm -f "$out"
     printf '{"status": "stopped", "cause": {"kind": "precondition"}, "summary": "レビューが読んだ PR が %s#%s でないか、記録が無い"}\\n' "$0" "$n"
     exit 3;;
@@ -101,6 +104,12 @@ def review_command(template_name: str, base: str) -> list[str]:
     purpose = "design" if template_name in ("design", "design-pr-review") else "code"
     entry = identity.FIXED_WORDS["entrypoint"]
     return [entry, "cross-review", "run", "--base", base, "--purpose", purpose]
+
+
+def runs_cross_review(argv: Sequence[str]) -> bool:
+    """起動の並び（包んだ並びを含む）が、`review_command` の先頭と同じ `ndf cross-review run` を持つか。"""
+    words = review_command("", "")[:3]
+    return any(list(argv[i : i + len(words)]) == words for i in range(len(argv)))
 
 
 def unit_review_launch(repo: str, command: Sequence[str]) -> list[str]:

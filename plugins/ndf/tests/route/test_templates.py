@@ -490,7 +490,7 @@ def _fake_review(tmp_path):
     body = """
 printf '%s\\n' "$@" > "$ARGS_FILE"
 p=; for a in "$@"; do
-  [ "$p" = --reviewed-out ] && echo abc > "$a"
+  [ "$p" = --reviewed-out ] && [ -z "$NO_HEAD" ] && echo abc > "$a"
   [ "$p" = --reviewed-pr-out ] && [ -n "$WROTE" ] && printf '%s\\n' "$WROTE" > "$a"
   p=$a
 done
@@ -530,6 +530,13 @@ def test_unit_review_stops_when_the_reviewed_pr_differs_or_is_not_written(tmp_pa
     found = json.loads(done.stdout.splitlines()[-1])
     assert (found["status"], found["cause"]["kind"]) == ("stopped", "precondition")
     assert not (state / "reviewed-head").exists()
+
+
+def test_unit_review_keeps_incomplete_when_no_commit_was_read(tmp_path, monkeypatch):
+    # #4850 の決定 4: 延長ラウンドが残らない掛け直しは何も書かない。PR の取り違え（precondition）にせず incomplete のまま返す
+    monkeypatch.setenv("NO_HEAD", "1")
+    done, _ = _run_unit_review(tmp_path, monkeypatch, wrote="", code=6)
+    assert (done.returncode, done.stdout) == (6, "")
 
 
 def test_unit_review_keeps_the_exit_code_of_a_failed_launch_and_removes_the_reviewed_head(tmp_path, monkeypatch):
