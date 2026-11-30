@@ -2382,14 +2382,14 @@ def test_3691_3_floors_flags_are_checked_with_the_trusted_executable(tmp_path):
     def more_flags(t):
         row = next(r for r in t["rows"] if r["id"] == "gh")
         row["executable"] = "sh"
-        row["help"][1]["flags"].append("--paginate")
+        row["help"][1]["flags"].append("--slurp")
 
     trusted = floors_tree(tmp_path / "tool")
     floors = floors_tree(tmp_path / "floors", more_flags)
     run = HostRun(synthetic_help(trusted, "gh"))
     with pytest.raises(deps.Stop) as e:
         deps.cli_help(trusted, run, "gh", floors=floors)
-    assert any("--paginate" in i["missing"] for i in e.value.items)
+    assert any("--slurp" in i["missing"] for i in e.value.items)
     assert {c[0] for c in run.calls} == {"gh"}
 
 
