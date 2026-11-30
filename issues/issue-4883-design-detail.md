@@ -28,11 +28,16 @@ scripts/
     test_validate_wiring.py
 ```
 
-依存の向き: `validate-runtime-plugins.sh` が `check-plugin-links.py` と `check-legacy-script-calls.py` を打ち、`check-plugin-links.py` は `lib/ndf_wrappers.py` と `lib/md.py` を読む。逆向きの依存と循環は無い。`lib/md.py` を読むほかのスクリプトは `check-doc-staleness.py` と `check-skill-shell-vars.py` の 2 本で、使う関数のシグネチャは変えない。
+依存の向きは次のとおりで、逆向きの依存と循環は無い。
+
+- `validate-runtime-plugins.sh` が `check-plugin-links.py` と `check-legacy-script-calls.py` を打つ
+- `check-plugin-links.py` は `lib/ndf_wrappers.py` と `lib/md.py` を import する
+
+`lib/md.py` を読むほかのスクリプトは、`check-doc-staleness.py` と `check-skill-shell-vars.py` の 2 本である。これらが使う関数のシグネチャは変えない。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `scripts/check-plugin-links.py` | 新設 | 配る Skill の外向きリンクを落とす | `lib/ndf_wrappers.py`・`lib/md.py`・git | モジュール | `plugin_files`・`skill_documents`・`link_targets`・`escapes_plugin`・`main`（新設） |
+| `scripts/check-plugin-links.py` | 新設 | 配る Skill の外向きリンクがあれば失敗にする | `lib/ndf_wrappers.py`・`lib/md.py`・git | モジュール | `plugin_files`・`skill_documents`・`link_targets`・`escapes_plugin`・`main`（新設） |
 | `scripts/tests/test_check_plugin_links.py` | 新設 | 上の検査を一時ディレクトリの木で確かめる | 上のスクリプト | モジュール | テストの関数 |
 | `scripts/check-markdown-links.py` | 削除 | — | — | — | — |
 | `scripts/tests/test_check_markdown_links.py` | 削除 | — | — | — | — |
@@ -41,7 +46,7 @@ scripts/
 | `scripts/tests/test_validate_wiring.py` | 変更 | 検査の呼び出しの行を確かめる | `validate-runtime-plugins.sh` | モジュール | `invocation_lines`（調べる名前を引数に取る） |
 | `scripts/check-plugin-refs.py` | 変更 | 外から `plugins/ndf/` を指すパスの実在を確かめる | git | モジュール | `check_current`（変更） |
 | `scripts/tests/test_check_plugin_refs.py` | 変更 | `.md` を判定しないことを確かめる | 上のスクリプト | モジュール | テストの関数 |
-| `scripts/check-skill-repo-assumptions.py` | 変更 | このリポジトリだけの語を配る Skill から落とす | — | `DOC_WORDS`・`SCRIPT_WORDS` | — |
+| `scripts/check-skill-repo-assumptions.py` | 変更 | 配る Skill にこのリポジトリだけの語があれば失敗にする | — | `DOC_WORDS`・`SCRIPT_WORDS` | — |
 | `scripts/tests/test_check_required_checks.py` | 変更 | workflow と必須の一覧を突き合わせる | workflow | モジュール | 一覧の定数 |
 | `scripts/ci-heavy-skip.py` | 変更 | 重いジョブを省くかを決める（説明だけ直す） | — | モジュール | — |
 | `scripts/pytest-shard-seconds.json` | 変更 | テストのファイルごとの所要時間 | — | — | — |
@@ -62,26 +67,32 @@ scripts/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `plugin_files` | `scripts/check-plugin-links.py` | 新設 | `(root: Path) -> list[Path]` | `plugins/` の下の、検査の対象になりうるファイルを並べる |
-| `skill_documents` | 同上 | 新設 | `(root: Path) -> list[tuple[Path, Path]]` | 配る Skill の文書と、そのプラグインの根の組を並べる |
+| `skill_documents` | 同上 | 新設 | `(root: Path) -> list[tuple[Path, Path]]` | 配る Skill の文書と、そのプラグインのルートの組を並べる |
 | `link_targets` | 同上 | 新設 | `(text: str) -> list[str]` | 引用の外の Markdown のリンクと `<a href>` の宛先を返す |
-| `escapes_plugin` | 同上 | 新設 | `(document: Path, href: str, plugin: Path) -> bool` | 宛先がプラグインの根の外を指すかを返す |
+| `escapes_plugin` | 同上 | 新設 | `(document: Path, href: str, plugin: Path) -> bool` | 宛先がプラグインのルートの外を指すかを返す |
 | `main` | 同上 | 新設 | `(argv: list[str] \| None = None) -> int` | 全部の文書を調べ、落ちた件を出して終了コードを返す |
 
 - `plugin_files`
-  - 事後条件: `root` が git の作業ツリーの最上位なら、追跡中のファイルと、無視されていない未追跡のファイルのうち実在するものを返す。そうでなければ `plugins/` の下を再帰で辿る。無視されたファイル（`.venv` の中の依存の文書など）を読まないためである
+  - 事後条件: `root` が git の作業ツリーの最上位なら、追跡中のファイルと、無視されていない未追跡のファイルのうち実在するものを返す。git で一覧を取るのは、無視されたファイル（`.venv` の中の依存の文書など）を読まないためである。最上位でなければ `plugins/` の下を再帰で辿る
   - 副作用: `git rev-parse` と `git ls-files` を打つ
 - `skill_documents`
-  - 事後条件: プラグインの根は `<根>/.claude-plugin/plugin.json` がある `<根>`。文書は `<根>/skills/<名前>/` の下の `.md` で、`skills/` の直下の文書は含めない。並びはパスの順
+  - 事後条件: プラグインのルートは `<ルート>/.claude-plugin/plugin.json` がある `<ルート>`。文書は `<ルート>/skills/<名前>/` の下の `.md` で、`skills/` の直下の文書は含めない。並びはパスの順
 - `link_targets`
-  - 事後条件: 画像・コード・引用の中のリンクは含めない。`<a href>` は `md.html_fragments` の断片から正規表現で取る（今の通常の検査と同じ）
+  - 事後条件: 画像・コード・引用の中のリンクは含めない。`<a href>` は `md.html_fragments` の断片から正規表現で取る（今の `check-markdown-links.py` の通常の検査と同じ）
 - `escapes_plugin`
   - 事前条件: `plugin` は `resolve()` 済み
-  - 事後条件: 前後の空白を除いた宛先が、空、`#` で始まる、URL のスキームを持つ、`//` か `/` で始まる、`{` か `}` を含む、のどれかなら偽。ほかは `#` より前をパーセント復号して文書のディレクトリから解決し、`plugin` の外なら真。宛先の実在は見ない
+  - 事後条件: 前後の空白を除いた宛先が次のどれかなら偽
+    - 空
+    - `#` で始まる
+    - URL のスキームを持つ
+    - `//` か `/` で始まる
+    - `{` か `}` を含む
+  - 事後条件: ほかは `#` より前をパーセント復号して文書のディレクトリから解決し、`plugin` の外なら真。宛先の実在は見ない
 - `main`
-  - 事後条件: 指摘が無ければ標準出力へ 1 行出して 0。あれば標準エラーへ `Plugin link check failed:` と、1 件ごとの `- <根からの文書のパス>: link escapes plugin: <書かれたままの宛先>` を出して 1
+  - 事後条件: 指摘が無ければ標準出力へ 1 行出して 0。あれば標準エラーへ次の行を出して 1。先頭に `Plugin link check failed:`、続けて 1 件ごとに `- <ルートからの文書のパス>: link escapes plugin: <書かれたままの宛先>`
   - 副作用: 文書を読む。書き込まない
 
-モジュールの先頭は、今の根の検査と同じく `require("md")` の後に `md` を読み込む。このファイルは `check-plugin-refs.py` の走査の対象（`scripts/check-*`）なので、実在しない `plugins/ndf/` のパスを説明やコメントに書かない。
+モジュールの先頭は、今のリポジトリのルートの検査と同じく `require("md")` の後に `md` を読み込む。このファイルは `check-plugin-refs.py` の走査の対象（`scripts/check-*`）である。そのため、実在しない `plugins/ndf/` のパスを説明やコメントに書かない。
 
 ### 異常系の処理
 
@@ -107,8 +118,8 @@ scripts/
 | `plugin_files` | `check-markdown-links.py` の `_git_markdown_files`・`iter_markdown_files` | 同ファイルを読んだ | 考え方を使う。元のファイルは削るので、`plugins/` の下に絞った 1 関数へまとめて移す |
 | `skill_documents` | `shipped_skill_dirs`、`scripts/lib/plugin_families.py` | 同ファイルを読んだ、`validate-runtime-plugins.sh` の呼び出しの説明を読んだ | 使えない。どちらも `manifests/` を持つプラグインに限られ、決定 3 の対象より狭い |
 | `link_targets` | `md.links`・`md.blockquote_lines`・`md.html_fragments` | `scripts/lib/md.py` を読んだ | 使う |
-| `escapes_plugin` | `should_skip`・`target_path`・`_plugin_failures` | 同ファイルを読んだ | 考え方を使い、範囲の判定だけを移す |
-| `main` | `check-markdown-links.py` の `main` | 同上 | 出力の形を引き継ぐ |
+| `escapes_plugin` | `should_skip`・`target_path`・`_plugin_failures` | `check-markdown-links.py` を読んだ | 考え方を使い、範囲の判定だけを移す |
+| `main` | `check-markdown-links.py` の `main` | `check-markdown-links.py` を読んだ | 出力の形を引き継ぐ |
 
 ### 単体テストの観点
 
@@ -124,15 +135,20 @@ scripts/
 
 満たす決定: 決定 1・2、受け入れ条件 1・2
 
-スクリプトと `scripts/tests/test_check_markdown_links.py` を削る。テストのうち配る Skill の外向きリンクの 2 件が確かめる内容は、`test_check_plugin_links.py` へ移す。ほかの観点は移さない。
+スクリプトと `scripts/tests/test_check_markdown_links.py` を削る。テストのうち、配る Skill の外向きリンクを確かめる 2 件の内容は、`test_check_plugin_links.py` へ移す。ほかの観点は移さない。
 
 ## `scripts/lib/md.py`
 
 満たす決定: 決定 2、受け入れ条件 6
 
-この詳細設計では、削るスクリプトだけが使っていた「見出しのアンカー」と「行の中の位置の指定」を削る。`md_tokens`・`fenced_lines`・`blockquote_lines`・`plain_text`・`md_sections`・`section_named` は変えない。
+この詳細設計では、削るスクリプトだけが使っていた「見出しのアンカー」と「行の中の位置の指定」を削る。次の関数は変えない: `md_tokens`・`fenced_lines`・`blockquote_lines`・`plain_text`・`md_sections`・`section_named`。
 
-削るもの: `heading_anchor`、`Heading.anchor`、`Link.raw`、`_POS`、`_mark_positions`、`_flush_positions`、`_Lines`、`_parsed`、使わなくなる読み込み（`unicodedata`・`bisect_left`）。モジュールの説明からは、アンカーと `check-markdown-links.py` の記述を除く。
+削るものは次のとおりである。
+
+- `heading_anchor`、`Heading.anchor`、`Link.raw`、`_POS`、`_mark_positions`、`_flush_positions`、`_Lines`、`_parsed`
+- 使わなくなる読み込み（`unicodedata`・`bisect_left`）
+
+モジュールの説明からは、アンカーと `check-markdown-links.py` の記述を除く。
 
 ### 関数の仕様
 
@@ -167,7 +183,7 @@ run python3 "$ROOT_DIR/scripts/check-legacy-script-calls.py" --root "$ROOT_DIR"
 
 `set -euo pipefail` のため、前の行が落ちると後の行は打たれない。
 
-テストは `test_validate_wiring.py` の `invocation_lines` が調べるスクリプト名を引数に取るようにし、2 つの検査それぞれで「呼び出しの行がある」「`--root` を渡す」を確かめる。
+テストでは、`test_validate_wiring.py` の `invocation_lines` が調べるスクリプト名を引数に取るようにする。2 つの検査それぞれで「呼び出しの行がある」「`--root` を渡す」を確かめる。
 
 ## `.github/workflows/runtime-plugin-validate.yml`
 
@@ -210,7 +226,7 @@ run python3 "$ROOT_DIR/scripts/check-legacy-script-calls.py" --root "$ROOT_DIR"
 
 満たす決定: 決定 1、受け入れ条件 11・12
 
-次の 3 か所を削る。ジョブの削除と同じ実装の単位にする（設計書の「影響と危険」）。
+次の 3 か所を削る。ジョブの削除と同じ実装の単位（実装を PR に分ける単位）にする（設計書の「影響と危険」）。
 
 | キー | 削るもの |
 | --- | --- |
@@ -218,13 +234,13 @@ run python3 "$ROOT_DIR/scripts/check-legacy-script-calls.py" --root "$ROOT_DIR"
 | `ci.required_checks` | `markdown-link-check` |
 | `docs.tested` | `docs/specifications/doc-consistency-checks.md` と `test_check_markdown_links.py` を組にした項目 |
 
-`docs/specifications/doc-consistency-checks.md` を名指すテストは、削る `test_check_markdown_links.py` だけである（2026-11-30 に `git grep -n doc-consistency-checks -- '*.py'` で確かめた）。そのため組ごと削る。
+`docs/specifications/doc-consistency-checks.md` を名指すテストは、削る `test_check_markdown_links.py` だけである。そのため組ごと削る（2026-11-30 に `git grep -n doc-consistency-checks -- '*.py'` で確かめた）。
 
 ## main の ruleset
 
 満たす決定: 決定 7、受け入れ条件 12・13
 
-ファイルの変更は無い。操作の順と確かめ方は、設計書の「処理の流れ」が持つ。
+ファイルの変更は無い。必須のチェックから `markdown-link-check` を外す操作の順と確かめ方は、設計書の「処理の流れ」が持つ。
 
 ## 製品の 5 つの Skill と `AUTHORING.md`
 

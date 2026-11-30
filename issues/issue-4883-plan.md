@@ -67,7 +67,7 @@
 ### Task 6: 検査の呼び出しと CI の設定を切り替える
 
 - **対象ファイル:** `scripts/validate-runtime-plugins.sh`、`scripts/tests/test_validate_wiring.py`、`.github/workflows/runtime-plugin-validate.yml`、`.ndf/project.json`、`scripts/tests/test_check_required_checks.py`、`scripts/ci-heavy-skip.py`、`scripts/check-skill-repo-assumptions.py`
-- **変更内容:** `check-plugin-links.py` と `check-legacy-script-calls.py` を打つ形にし、ジョブ `markdown-link-check` と、`.ndf/project.json` の `test.suites`・`ci.required_checks` の同じ名前を削る。テスト・説明・語の一覧を合わせる
+- **変更内容:** `check-plugin-links.py` と `check-legacy-script-calls.py` を打つ形にする。ジョブ `markdown-link-check` を削る。`.ndf/project.json` の `test.suites`・`ci.required_checks` の同じ名前も削る。テスト・説明・語の一覧を合わせる
 - **満たす受け入れ条件:** 3、4、6、11、12
 - **進め方:** 失敗するテスト（`test_validate_wiring.py`・`test_check_required_checks.py`） → 通す最小実装 → 整理
 
@@ -98,7 +98,7 @@
 
 行数の見込みのうち、旧い検査のテストを削る単位（約 870 行）と、切り替えの単位（約 620 行）は目安の 400 行を超える。大部分がファイルの削除で、上限の 1,000 行は超えない。
 
-切り替えの単位を最後に置くのは、次の理由による。単位の PR が待つチェックの一覧は、実装の開始時にスプリントブランチの `.ndf/project.json` の `ci.required_checks` から読んで固定される（`ndf` 11.0.60）。そのため、ジョブ `markdown-link-check` を消す単位の PR と、それより後の単位の PR は、結果の来ないチェックを待って止まる。これは設計書の「未確認のまま残ること」の、単位の PR が待つチェックの読み先を確かめた結果である。
+切り替えの単位を最後に置くのは、次の理由による。単位の PR が待つチェックの一覧は、実装の開始時に固定される（`ndf` 11.0.60）。読み先は、スプリントブランチの `.ndf/project.json` の `ci.required_checks` である。そのため、ジョブ `markdown-link-check` を消す単位の PR と、それより後の単位の PR は、結果の来ないチェックを待って止まる。これは設計書の「未確認のまま残ること」の、単位の PR が待つチェックの読み先を確かめた結果である。
 
 ## 並列と直列
 
