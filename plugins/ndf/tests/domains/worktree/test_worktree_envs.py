@@ -344,16 +344,29 @@ def test_test_values_without_evidence(main_repo: Path, kinds: dict, want: dict) 
     assert not (t.path / testenv.EVIDENCE).exists()
 
 
-def test_test_values_evidence_default_location_and_exclude(main_repo: Path) -> None:
+def test_test_values_evidence_default_location_is_ignored_by_its_own_gitignore(main_repo: Path, run_git: Callable) -> None:
+    """証跡の保存先は中の `.gitignore` で無視させ、`info/exclude` には書かない（#4243 の 8）。"""
     t = _values_target(main_repo, {"e2e": {"out_env": "OUT", "skip_reset": {"S": "1"}}})
+    exclude = t.path / ".git" / "info" / "exclude"
+    before = exclude.read_bytes() if exclude.is_file() else None
     got = testenv.test_values(t, "e2e", ROW, None)
     out = Path(got.pop("OUT"))
     assert got == {"S": "1"}
     assert out.parent == t.path / testenv.EVIDENCE and out.name.startswith("env-a-") and out.is_dir()
-    exclude = t.path / ".git" / "info" / "exclude"
-    assert exclude.read_text(encoding="utf-8").splitlines().count(f"{testenv.EVIDENCE}/") == 1
-    testenv.test_values(t, "e2e", ROW, None)
-    assert exclude.read_text(encoding="utf-8").splitlines().count(f"{testenv.EVIDENCE}/") == 1  # 2 度目は足さない
+    (out / "shot.txt").write_text("x", encoding="utf-8")
+    assert testenv.EVIDENCE not in run_git(t.path, "status", "--porcelain", "--untracked-files=all")
+    assert (exclude.read_bytes() if exclude.is_file() else None) == before
+
+
+def test_test_values_refuses_an_evidence_folder_linked_outside_the_worktree(main_repo: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside-evidence"
+    outside.mkdir()
+    t = _values_target(main_repo, {"e2e": {"out_env": "OUT"}})
+    (t.path / testenv.EVIDENCE).symlink_to(outside)
+    for out in (None, t.path / "ev"):
+        with pytest.raises(testenv.TestenvError):
+            testenv.test_values(t, "e2e", ROW, out)
+    assert list(outside.iterdir()) == []
 
 
 def test_test_values_evidence_given_relative_and_absolute(main_repo: Path) -> None:

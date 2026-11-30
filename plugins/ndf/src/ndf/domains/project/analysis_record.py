@@ -1,8 +1,8 @@
 """解析の記録（`.ndf/analysis/project.json`）の形と、設定（`.ndf/project.json`）から旧い形のキーを取り除く処理（#4516）。
 
 記録は、判定（`check.judge`）が読む値だけを持つ: 形のバージョン・解析器のバージョン・入力のファイルのハッシュ・ブランチの構成・
-記録に対応する設定の指紋（`written_digest`）・書き出しの途中のマーカー（`pending`）。記録のディレクトリは中に置いた `.gitignore` で
-git から外す。旧い形のキーは、`analysis` の `written` 以外・`test_duration`・読み手の無い 5 項目（`UNREAD_ITEMS`。#4521）・
+記録に対応する設定の指紋（`written_digest`）・書き出しの途中のマーカー（`pending`）。記録のディレクトリは、用意するとき（`core.places`）に中へ置く
+`.gitignore` で git から外す。旧い形のキーは、`analysis` の `written` 以外・`test_duration`・読み手の無い 5 項目（`UNREAD_ITEMS`。#4521）・
 `ci.workflows`・`ci.provider` である。課題の保存先の設定（`issues`）は、cross-review が残した指摘を起票するかを決めるのに読む
 （`crossreview.leftover.primary_of`。#3780）ので、解析は書かないが取り除かず、人の書いた値を残す。
 """
@@ -18,8 +18,6 @@ from ndf.domains.records import files, jsonfile
 
 # 解析の記録の形のバージョン
 RECORD_VERSION = 1
-# 記録のディレクトリを git から外す `.gitignore` の中身
-IGNORE_TEXT = "# NDF の解析が書く記録。コミットしない\n*\n"
 SCHEMA = contracts.schema_path("internal/project-analysis")
 # 項目の中の旧い形のキー（`<項目>.<キー>`）
 _OLD_IN_ITEMS = ("ci.workflows", "ci.provider")

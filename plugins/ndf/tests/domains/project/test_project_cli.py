@@ -13,6 +13,7 @@ from filelock import FileLock
 
 from ndf import contracts
 from ndf.adapters import git
+from ndf.core import places
 from ndf.domains.project import analysis_record, check, cli, measure_ci, write
 from ndf.domains.project import strategy_write as bw
 from ndf.domains.project.items import unknown, value_digest
@@ -208,7 +209,7 @@ def test_write_creates_then_keeps_hand_values(repo, tmp_path, capsys, last_resul
     assert cli.main(["write", "--root", str(repo), "--measure", str(measured), "--answers", str(answers), "--dry-run"]) == 0
     assert not (repo / ".ndf").exists()
     out = capsys.readouterr().out
-    assert f"書く（--dry-run）: {files.path(repo, 'project-analysis-ignore')}（git から外す設定）" in out
+    assert f"書く（--dry-run）: {files.path(repo, 'project-analysis')}（解析の記録" in out
     assert cli.main(["write", "--root", str(repo), "--measure", str(measured), "--answers", str(answers)]) == 0
     got = last_result(capsys.readouterr().out)
     kinds = {r["key"]: r["kind"] for r in got["items"] if "key" in r}
@@ -460,7 +461,7 @@ def test_the_second_write_writes_nothing_even_when_the_inputs_change(repo, tmp_p
     assert set(record) == {"version", "analyzer", "inputs", "branches", "written_digest"}
     assert record["written_digest"] == analysis_record.written_digest(decl)
     assert set(decl["analysis"]) == {"written"}
-    assert files.path(repo, "project-analysis-ignore").read_text(encoding="utf-8") == analysis_record.IGNORE_TEXT
+    assert _ignore_file(repo).read_text(encoding="utf-8") == places.IGNORE_ALL
     assert _judged(capsys, last_result, repo)[0] == 0
     assert _write_cli(repo, measure) == 0
     assert last_result(capsys.readouterr().out)["metrics"]["written"] == 0
@@ -597,6 +598,11 @@ def _stopped(capsys, last_result) -> str:
     return got["summary"]
 
 
+def _ignore_file(repo: Path) -> Path:
+    """記録のディレクトリを git から外す `.gitignore`。"""
+    return files.path(repo, "project-analysis").parent / ".gitignore"
+
+
 def _first_write(repo: Path, tmp_path: Path) -> Path:
     measure = _checks_file(tmp_path, repo)
     assert _write_cli(repo, measure) == 0
@@ -604,7 +610,7 @@ def _first_write(repo: Path, tmp_path: Path) -> Path:
 
 
 def test_an_empty_gitignore_stops_the_write_unless_git_ignores_the_record_elsewhere(repo, tmp_path, capsys, last_result):
-    ignore = files.path(repo, "project-analysis-ignore")
+    ignore = _ignore_file(repo)
     ignore.parent.mkdir(parents=True)
     ignore.write_text("", encoding="utf-8")
     measure = _checks_file(tmp_path, repo)
@@ -633,14 +639,14 @@ def test_a_tracked_record_stops_the_write_before_the_gitignore(repo, tmp_path, m
     assert _write_cli(repo, _checks_file(tmp_path, repo)) == 1
     assert calls == ["check-ignore", "ls-files"]
     assert _stopped(capsys, last_result) == f".ndf/analysis/ の下のファイルが git に追跡されている: {files.relpath('project-analysis')}"
-    assert not files.path(repo, "project-analysis-ignore").exists() and not (repo / ".ndf" / "project.json").exists()
+    assert not _ignore_file(repo).exists() and not (repo / ".ndf" / "project.json").exists()
     assert _record(repo) == {"tracked": True}
 
 
 def test_a_tracked_gitignore_removed_from_the_worktree_is_not_made_again(repo, tmp_path, capsys, last_result):
     measure = _first_write(repo, tmp_path)
-    ignore = files.path(repo, "project-analysis-ignore")
-    _git(repo, "add", "-f", files.relpath("project-analysis-ignore"))
+    ignore = _ignore_file(repo)
+    _git(repo, "add", "-f", str(ignore.relative_to(repo)))
     _git(repo, "commit", "-qm", "track the gitignore")
     ignore.unlink()
     record = _record(repo)
@@ -667,14 +673,15 @@ def test_updating_the_record_asks_git_once(repo, tmp_path, monkeypatch, capsys, 
     assert calls == ["check-ignore"] and last_result(capsys.readouterr().out)["metrics"]["written"] > 0
 
 
-def test_writing_only_the_gitignore_runs_each_guard_once(repo, tmp_path, monkeypatch, capsys, last_result):
+def test_making_only_the_gitignore_again_runs_each_guard_once(repo, tmp_path, monkeypatch, capsys, last_result):
     measure = _first_write(repo, tmp_path)
-    files.path(repo, "project-analysis-ignore").unlink()
+    _ignore_file(repo).unlink()
     calls = _count_guards(monkeypatch)
     capsys.readouterr()
     assert _write_cli(repo, measure) == 0
     assert calls == list(GUARDS)
-    assert last_result(capsys.readouterr().out)["metrics"]["files"] == [str(files.path(repo, "project-analysis-ignore"))]
+    assert last_result(capsys.readouterr().out)["metrics"]["files"] == []
+    assert _ignore_file(repo).read_text(encoding="utf-8") == places.IGNORE_ALL
 
 
 def test_check_ignored_reads_sources_with_a_colon_and_skips_negated_rules(monkeypatch, tmp_path):
@@ -713,7 +720,7 @@ def _tree(repo: Path) -> tuple[bytes | None, dict[str, bytes]]:
 @pytest.mark.parametrize("command, existing_ignore", [("ls-files", None), ("check-ignore", "*\n")])
 def test_git_that_cannot_tell_leaves_the_tree_as_it_was(repo, tmp_path, monkeypatch, capsys, last_result, command, existing_ignore):
     """索引を読めないとき・除外を確かめられないとき（`.gitignore` を作る回も含む）に、何も書かずに止まる。"""
-    ignore = files.path(repo, "project-analysis-ignore")
+    ignore = _ignore_file(repo)
     if existing_ignore is not None:
         ignore.parent.mkdir(parents=True)
         ignore.write_text(existing_ignore, encoding="utf-8")
@@ -726,8 +733,8 @@ def test_git_that_cannot_tell_leaves_the_tree_as_it_was(repo, tmp_path, monkeypa
     assert _tree(repo) == before
 
 
-@pytest.mark.parametrize("with_ignore", [True, False])
-def test_an_unanswered_ignore_check_stops_before_any_write(tmp_path, monkeypatch, with_ignore):
+@pytest.mark.parametrize("creates_ignore", [True, False])
+def test_an_unanswered_ignore_check_stops_before_any_write(tmp_path, monkeypatch, creates_ignore):
     """計画の `git check-ignore` が判定できなければ、`.gitignore` を作る回も作らない回も、git を起動せず何も書かずに止まる。"""
 
     def no_git(self, *args):
@@ -736,15 +743,13 @@ def test_an_unanswered_ignore_check_stops_before_any_write(tmp_path, monkeypatch
     monkeypatch.setattr(git.Git, "attempt", no_git)
     record = files.path(tmp_path, "project-analysis")
     planned = [write.File(record, files.relpath("project-analysis"), None, "{}\n", "解析の記録")]
-    if with_ignore:
-        ignore = files.path(tmp_path, "project-analysis-ignore")
-        planned.insert(
-            0, write.File(ignore, files.relpath("project-analysis-ignore"), None, analysis_record.IGNORE_TEXT, "git から外す設定")
-        )
+    if not creates_ignore:
+        record.parent.mkdir(parents=True)
+        _ignore_file(tmp_path).write_text("*\n", encoding="utf-8")
     plan = write.Plan(planned, [], write.Ignored({}, "fatal: beyond a symbolic link"))
     with pytest.raises(write.WriteError, match="確かめられない: fatal: beyond a symbolic link"):
         cli._commit(tmp_path, plan)
-    assert not (tmp_path / ".ndf").exists()
+    assert not record.exists() and _ignore_file(tmp_path).exists() is not creates_ignore
 
 
 def test_a_held_lock_stops_the_write_without_reading(repo, tmp_path, monkeypatch, capsys, last_result):
