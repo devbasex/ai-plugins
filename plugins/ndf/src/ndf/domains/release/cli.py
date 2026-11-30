@@ -35,7 +35,7 @@ from ndf.adapters import git as git_mod
 from ndf.adapters import github as github_mod
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_kinds
-from ndf.core import branch_strategy, merge_approval
+from ndf.core import branch_strategy, merge_approval, places
 from ndf.domains.release import (
     approval_decide,
     assemble,
@@ -66,32 +66,19 @@ from ndf.domains.release import version_store as store_mod
 TOOL = cli.tool_of(__name__)
 
 
-def _cached_common_dir(args: argparse.Namespace) -> Optional[Path]:
-    """`args` に置いた共通の git ディレクトリのうち、今の `--root` で解決した値（無ければ None）。"""
-    cached = getattr(args, "_common_dir", None)
-    return cached[1] if cached is not None and cached[0] == Path(args.root) else None
-
-
-def _root_common_dir(args: argparse.Namespace) -> Optional[Path]:
-    """`--root` の共通の git ディレクトリ（git の外なら None）。解決できた値は `--root` ごとに `args` に置いて使い回し、
-    1 回の実行で設定・リモート名・リリース記録の共有の保存先を読むたびに git を起動し直さない。"""
-    cached = _cached_common_dir(args)
-    if cached is not None:
-        return cached
-    root = Path(args.root)
+def _common_of_root(args: argparse.Namespace) -> Optional[Path]:
+    """`--root` の共通の git ディレクトリ（git の外なら None）。"""
     try:
-        common = git_mod.Git(root).common_dir()
-    except git_mod.GitError:  # noqa: NDF401 外部コマンド: git の外はメインディレクトリが無いので None
+        return places.common_dir(Path(args.root))
+    except places.PlaceError:  # noqa: NDF401 外部コマンド: git の外はメインディレクトリが無いので None
         return None
-    args._common_dir = (root, common)
-    return common
 
 
 def _main_dir(args: argparse.Namespace) -> Path:
     """メインディレクトリ（作業場所の設定は PR の変更でマージの主体・方式を差し替えられるため読まない）。
-    git の外ならメインディレクトリを持たないので `--root`。"""
-    common = _root_common_dir(args)
-    return common.parent if common is not None else Path(args.root)
+    git の外ならメインディレクトリを持たないので `--root`。git の中で求められなければ `PlaceError`。"""
+    root = Path(args.root)
+    return places.main_dir(root) if _common_of_root(args) is not None else root
 
 
 def _strategy(args: argparse.Namespace) -> branch_strategy.Strategy:
@@ -261,8 +248,8 @@ def _record_args(args: argparse.Namespace, strategy: branch_strategy.Strategy) -
 
 
 def _hands(args: argparse.Namespace) -> record_unversioned.Hands:
-    # 共通の git ディレクトリは、先に設定を読んだとき（`_strategy`）に解決した値を使い、git を起動し直さない
-    return record_unversioned.Hands(git_mod.Git(Path(args.root)), common=_cached_common_dir(args))
+    # 共通の git ディレクトリは `places` がプロセスの中で覚えた値を渡し、`share_dir` が git を起動し直さないようにする
+    return record_unversioned.Hands(git_mod.Git(Path(args.root)), common=_common_of_root(args))
 
 
 def _unversioned_result(args: argparse.Namespace, strategy: branch_strategy.Strategy, given: record_unversioned.Unversioned) -> dict:
@@ -591,6 +578,7 @@ _ERRORS: tuple[tuple[type[Exception], str], ...] = (
     (plugins_mod.PluginsError, "precondition"),
     (version_decide.VersionError, "precondition"),
     (git_mod.GitError, "precondition"),
+    (places.PlaceError, "precondition"),
 )
 
 

@@ -263,6 +263,16 @@
 
 結果の `metrics`: `duplicate`（integer）・`failed`（integer）・`left`（integer）・`sent`（integer）・`stale`（integer）・`unconfigured`（integer）。`items` の要素: 決まった項目を持たない
 
+## `ndf places`
+
+内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/places.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/places.result.schema.json)
+
+| 呼び方 | 引数 |
+| --- | --- |
+| `ndf places path` | `name`（string・必須・位置）: 保存先の名前（保存先の表 locations の id）<br>`--prepare`（boolean・任意）: フォルダを作り、追跡しないものは無視させてから返す<br>`--cwd`（string・任意・既定 `"."`）: 保存先を数え始める作業ディレクトリ |
+
+結果の `metrics`: 決まった項目を持たない。`items` の要素: 決まった項目を持たない
+
 ## `ndf plan`
 
 内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/plan.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/plan.result.schema.json)

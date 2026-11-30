@@ -20,6 +20,8 @@ from ndf.domains.worktree import (
     allocations,
     localenv,
     localenv_decide,
+    ndf_settings,
+    repo,
     testenv,
     testenv_decide,
     testenv_sweep,
@@ -68,6 +70,54 @@ def test_deps_prepares_copies_and_runs_then_marks(main_repo: Path, run_git: Call
     assert (wt / "cfg.local").stat().st_ino != (main_repo / "cfg.local").stat().st_ino  # 実体
     assert (wt / "built").read_text(encoding="utf-8") == "ok\n"
     assert deps.prepare(wt, if_unprepared=True).skipped
+
+
+def test_linked_worktree_settings_values_are_ignored(main_repo: Path, run_git: Callable) -> None:
+    """linked worktree で `.ndf/worktree.json` のどのキーを変えても、そこで打つコマンドはメインディレクトリの値を使う。"""
+    shared = {
+        "remote": "origin",
+        "guard": {"allow_paths": ["main/"]},
+        "follow_branch": False,
+        "deps": {"run": ["echo main"]},
+        "localenv": {"compose_project": "main"},
+        "testenv": {"slots": 1},
+    }
+    _declare(main_repo, run_git, shared)
+    wt = create.create(main_repo, "feat/s").path
+    changed = {
+        "version": 1,
+        "remote": "other",
+        "guard": {"allow_paths": ["wt/"]},
+        "follow_branch": True,
+        "deps": {"run": ["echo worktree"]},
+        "localenv": {"compose_project": "wt"},
+        "testenv": {"slots": 9},
+    }
+    (wt / ".ndf" / "worktree.json").write_text(json.dumps(changed), encoding="utf-8")
+    (wt / ".ndf" / "worktree.local.json").write_text(json.dumps({"follow_branch": True}), encoding="utf-8")
+
+    loaded = ndf_settings.load(repo.locate(Git(wt)).main_dir)
+    assert {key: loaded.raw[key] for key in shared} == shared
+    assert Git(wt).remote() == "origin"
+    fake = FakeShell()
+    deps.prepare(wt, shell=fake.shell())
+    ran = [" ".join(argv) for argv, _, _ in fake.calls]
+    assert any("echo main" in line for line in ran) and not any("echo worktree" in line for line in ran)
+
+
+def test_settings_are_loaded_from_the_main_directory_even_when_asked_from_a_linked_worktree(
+    main_repo: Path, run_git: Callable, tmp_path: Path
+) -> None:
+    _declare(main_repo, run_git, {"deps": {"run": ["echo main"]}})
+    wt = create.create(main_repo, "feat/l").path
+    (wt / ".ndf" / "worktree.json").write_text(json.dumps({"version": 99}), encoding="utf-8")
+    assert ndf_settings.load(wt).raw["deps"] == {"run": ["echo main"]}
+    (main_repo / ".ndf" / "worktree.json").unlink()
+    assert ndf_settings.load(wt) is None  # linked worktree にだけあるファイルは読まない
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    with pytest.raises(ndf_settings.NdfSettingsError):
+        ndf_settings.load(outside)
 
 
 def test_deps_fails_when_git_state_changes_or_path_escapes(main_repo: Path, run_git: Callable) -> None:
