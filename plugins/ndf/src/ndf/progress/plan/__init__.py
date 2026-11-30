@@ -822,6 +822,13 @@ def _stall_warnings(items: list[dict[str, Any]], verdicts: dict[str, Any]) -> li
     return stalls
 
 
+def _open_request_item(request: lane.Request) -> dict[str, Any]:
+    """開いたリクエストの表示。回答と渡し方は、記録のあるリクエストだけに載せる。"""
+    item = {"request": request.key, "lane": request.lane, "reason": request.reason}
+    recorded = {"answer": request.answer, "delivered": request.delivered}
+    return {**item, **{k: v for k, v in recorded.items() if v is not None}}
+
+
 def _plan_metrics(
     pid: str, view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], stalls: list[str], machine_sum: Optional[dict[str, Any]] = None
 ) -> dict[str, Any]:
@@ -831,8 +838,9 @@ def _plan_metrics(
         "plan": view.name,
         "state": view.state,
         "wakeable": [list(w) for w in lane.wakeable_lanes(view, rows)],
-        "open_requests": [{"request": r.key, "lane": r.lane, "reason": r.reason} for r in view.open_requests()],
+        "open_requests": [_open_request_item(r) for r in view.open_requests()],
         "closed_requests": closed_requests(view),
+        "decided": list(view.decided),
         "complete": lane.plan_complete(view, rows),
         "stalled": len(stalls),
         "releases": release_counts(view),
