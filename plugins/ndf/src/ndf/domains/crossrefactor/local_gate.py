@@ -488,6 +488,7 @@ def _take_in(gate: _Gate, tip: str) -> str:
         return head
     state["rebasing"] = {"head": head, "tip": tip}
     gate.save()
+    workspace.drop_untracked_results(g)
     synced = worktree.sync_fetched(g, tip)
     state.pop("rebasing", None)
     if synced.conflicts:

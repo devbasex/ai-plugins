@@ -54,6 +54,7 @@ FixLauncher = Callable[[Sequence[str], int], bool]
 def send(g: git.Git, branch: str) -> str:
     """リモート名のリモートの先頭へ合わせて送り、送った head を返す。"""
     remote = g.remote()  # 同期と送信で 1 回だけ求める
+    workspace.drop_untracked_results(g)
     synced = worktree.sync_worktree(g, branch, remote)
     if synced.conflicts:
         raise GateStopped("base_conflict", worktree.conflict_detail(synced))

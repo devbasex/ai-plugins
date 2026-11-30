@@ -515,3 +515,19 @@ def test_a_round_with_nothing_to_send_adds_no_removal_commit(tmp_path, monkeypat
     sh(w.work, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
     got = _run(w, FakeExec())
     assert (got["tests"], sh(w.work, "rev-parse", "HEAD")) == ("skipped", tip)
+
+
+def test_taking_in_the_remote_head_is_not_blocked_by_a_progress_file_it_still_tracks(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    _with_leftover(w, "x = 3\n")
+    sh(w.work, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+    assert workspace.reset_results(git.Git(w.work), coding=True) is True
+    # PR のブランチが進み、担当は前の実行と同じ名前の進捗ファイルを書いた
+    sh(w.main, "fetch", "-q", "origin")
+    sh(w.main, "reset", "-q", "--hard", f"origin/{BRANCH}")
+    commit(w.main, {"src/b.py": "y = 1\n"})
+    sh(w.main, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+    (w.work / LEFTOVER).write_text("今の起動\n", encoding="utf-8")
+    got = _run(w, FakeExec())
+    assert (got["tests"], got["head"]) == ("passed", w.remote_tip())
+    assert sh(w.origin, "ls-tree", "-r", "--name-only", w.remote_tip(), "--", LEFTOVER) == ""

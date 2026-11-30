@@ -25,6 +25,7 @@
   `WorktreeUnregistered` で止める（作業を失わない）
 - 担当の起動の前と、直しの起点のコミットを取る前に、担当の結果ファイルの保存先（`.cross_refactoring/`）を作り直す
   （`reset_results`）。中の `.gitignore` で無視させ、追跡されていれば追跡から外す。`info/exclude` へは書かない
+- PR のブランチへ合わせる前に、`.cross_refactoring/` の追跡していないファイルを消す（`drop_untracked_results`）
 """
 
 from __future__ import annotations
@@ -179,6 +180,15 @@ def _remove_results(folder: Path) -> None:
             shutil.rmtree(folder)
     except OSError as exc:
         raise places.PlaceError("precondition", f"{folder} を消せない: {exc}", (folder,)) from None
+
+
+def drop_untracked_results(g: git.Git) -> None:
+    """`.cross_refactoring/` の追跡していないファイル（無視するものも含む）を消す。追跡するファイルとリンクの指す先は変えない。
+
+    PR のブランチへ合わせる前に呼ぶ。リモートの先頭が前の実行の作業ファイルを追跡していると、担当が残した同じ名前の
+    未追跡の進捗ファイルを上書きするとして同期が `SyncRefused` になり、打ち直しても進まない。
+    """
+    g.run("clean", "-f", "-d", "-x", "-q", "--", launch_decide.RESULT_DIR)
 
 
 def reset_results(g: git.Git, coding: bool) -> bool:

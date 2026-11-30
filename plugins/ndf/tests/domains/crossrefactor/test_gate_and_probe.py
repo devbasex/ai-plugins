@@ -230,3 +230,17 @@ def test_the_flaky_fix_takes_its_base_after_the_removal_commit(tmp_path, monkeyp
     run = SimpleNamespace(work=g, state={"flaky_request": {"keys": []}}, state_get=lambda k, d: d, save=lambda: None)
     drive._flaky_fix(run)  # type: ignore[arg-type]
     assert seen == [launch_decide.RESET_SUBJECT] and _tracked(g.cwd) == ""
+
+
+def test_sending_is_not_blocked_by_a_progress_file_the_remote_head_still_tracks(tmp_path, monkeypatch):
+    g = _repo_with_leftover(tmp_path, monkeypatch)
+    origin = tmp_path / "origin.git"
+    git_sandbox.sh(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    git_sandbox.sh(g.cwd, "remote", "add", "origin", str(origin))
+    git_sandbox.sh(g.cwd, "push", "-q", "origin", "main")
+    # 削除のコミットは手元にだけあり、担当が前の実行と同じ名前の進捗ファイルを書いた
+    assert workspace.reset_results(g, coding=True) is True
+    (g.cwd / LEFTOVER).write_text("今の起動\n", encoding="utf-8")
+    sha = final_gate.send(g, "main")
+    assert git.Git(origin).run("rev-parse", "refs/heads/main").strip() == sha
+    assert git.Git(origin).run("ls-tree", "-r", "--name-only", sha, "--", LEFTOVER) == ""
