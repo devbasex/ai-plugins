@@ -485,6 +485,16 @@ def _moved_on(detail: str) -> dict[str, Any]:
     return {"ok": False, "stale": True, "detail": detail}
 
 
+# 知らせを開く前に進みが変わっていたときの文（組み立て・承認の後）
+_ASSEMBLY_MOVED = "観測の後に組み立ての進みが変わった"
+_SETTLE_MOVED = "観測の後にまとめたリリースの進みが変わった"
+
+
+def _told(step: str, key: Optional[str], moved: str) -> dict[str, Any]:
+    """知らせを開いた結果。`key` が None（開く前に進みが変わった）なら、`moved` を載せた `stale` にする。"""
+    return {"ok": True, "step": step, "request": key} if key is not None else _moved_on(moved)
+
+
 def _cleanup_step(spec: Mapping[str, Any], record: Mapping[str, Any], batch: list[str], ports: Ports) -> dict[str, Any]:
     """組み直しの前の片付け。片付かなければ、ブランチの今の HEAD を載せた `release_stuck` を開く。"""
     done, reason = cleanup_bump(record, ports)
@@ -502,7 +512,7 @@ def _cleanup_step(spec: Mapping[str, Any], record: Mapping[str, Any], batch: lis
         "current_head": ports.branch_head(branch),
     }
     key = _open_in(spec, None, NONE, body, f"前の版上げのブランチ {branch} を片付けられない")
-    return {"ok": True, "step": CLEANUP, "request": key} if key is not None else _moved_on("観測の後に組み立ての進みが変わった")
+    return _told(CLEANUP, key, _ASSEMBLY_MOVED)
 
 
 _NOTHING_MADE: Mapping[str, Any] = {"pr": None, "branch": None, "recorded_head": None}
@@ -512,7 +522,7 @@ def _stuck_without_pr(spec: Mapping[str, Any], generation: Optional[int], expect
     """作った PR とブランチを持たない、組み立ての `release_stuck` を開く。"""
     body = {"kind": RELEASE_STUCK, "batch": batch, "step": ASSEMBLE, "reason": reason, **_NOTHING_MADE}
     key = _open_in(spec, generation, expect, body, "まとめたリリースの組み立てが止まった（assemble）")
-    return {"ok": True, "step": "stuck", "request": key} if key is not None else _moved_on("観測の後に組み立ての進みが変わった")
+    return _told("stuck", key, _ASSEMBLY_MOVED)
 
 
 def _assembled_without_pr(spec: Mapping[str, Any], started: Mapping[str, Any], other: Optional[Mapping[str, Any]]) -> dict[str, Any]:
@@ -535,7 +545,7 @@ def _tell_waiting(
     step, detail = failure.get("step"), failure.get("detail")
     body = {"kind": RELEASE_WAITING, "batch": batch, "step": step, "reason": detail}
     key = _open_in(spec, view.assemblies[-1]["generation"], ASSEMBLING, body, reason)
-    return {"ok": True, "step": "waiting", "request": key} if key is not None else _moved_on("観測の後に組み立ての進みが変わった")
+    return _told("waiting", key, _ASSEMBLY_MOVED)
 
 
 def give_up(spec: Mapping[str, Any], batch: Sequence[str], failure: Mapping[str, Any]) -> dict[str, Any]:
@@ -561,7 +571,7 @@ def give_up(spec: Mapping[str, Any], batch: Sequence[str], failure: Mapping[str,
     made = failure["made"] if "made" in failure else _NOTHING_MADE
     body = {"kind": RELEASE_STUCK, "batch": wanted, "step": step, "reason": detail, **made}
     key = _open_in(spec, generation, now["phase"], body, f"まとめたリリースの組み立ての失敗が続いた（{step}）: {detail}")
-    return {"ok": True, "step": "stuck", "request": key} if key is not None else _moved_on("観測の後に組み立ての進みが変わった")
+    return _told("stuck", key, _ASSEMBLY_MOVED)
 
 
 def _bump_made(pr: Any, branch: Any, head: Any) -> dict[str, Any]:
@@ -587,7 +597,7 @@ def _plan_ended(spec: Mapping[str, Any], started: Mapping[str, Any], got: Mappin
     else:
         body = {"kind": RELEASE_STUCK, "batch": batch, "step": got.get("step"), "reason": got.get("summary"), **made}
         key = _open_in(spec, generation, ASSEMBLING, body, f"まとめたリリースの組み立てが止まった（{got.get('step')}）")
-    return {"ok": True, "step": step, "request": key} if key is not None else _moved_on("観測の後に組み立ての進みが変わった")
+    return _told(step, key, _ASSEMBLY_MOVED)
 
 
 def _tell_unlisted(spec: Mapping[str, Any], view: lane.PlanView, batch: list[str]) -> dict[str, Any]:
@@ -720,7 +730,7 @@ def _merge_stuck(spec: Mapping[str, Any], ready: lane.Request, reason: str) -> d
     kept = {k: ready.body.get(k) for k in ("batch", "pr", "branch", "recorded_head")}
     body = {"kind": RELEASE_STUCK, "step": MERGE, "reason": reason, "ready": ready.key, "generation": ready.body.get("generation"), **kept}
     key = _open_settling(spec, ready.key, body, f"承認の後のマージが止まった: {reason}")
-    return {"ok": True, "step": "stuck", "request": key} if key is not None else _moved_on("観測の後にまとめたリリースの進みが変わった")
+    return _told("stuck", key, _SETTLE_MOVED)
 
 
 def _dispatch_merge(spec: Mapping[str, Any], ready: lane.Request, ports: Ports) -> dict[str, Any]:
@@ -845,7 +855,7 @@ def _tell_unlisted_merge(spec: Mapping[str, Any], ready: lane.Request) -> dict[s
     detail = "起動したマージの実行が、CD の workflow の実行の一覧に現れない"
     reason = f"{detail}。Actions の画面で起動を確かめる。待ちは続けるので、実行が現れれば自動で進む"
     key = _open_settling(spec, ready.key, _waiting_body(ready, MERGE, detail), reason)
-    return {"ok": True, "step": "waiting", "request": key} if key is not None else _moved_on("観測の後にまとめたリリースの進みが変わった")
+    return _told("waiting", key, _SETTLE_MOVED)
 
 
 def give_up_settle(spec: Mapping[str, Any], ready: str, failure: Mapping[str, Any]) -> dict[str, Any]:
@@ -856,7 +866,7 @@ def give_up_settle(spec: Mapping[str, Any], ready: str, failure: Mapping[str, An
     step, detail = failure.get("step"), failure.get("detail")
     reason = f"承認の後のまとめたリリースが失敗し続けている（{step}）: {detail}。打ち直しは続けるので、直れば自動で進む"
     key = _open_settling(spec, ready, _waiting_body(request, str(step), str(detail)), reason)
-    return {"ok": True, "step": "waiting", "request": key} if key is not None else _moved_on("観測の後にまとめたリリースの進みが変わった")
+    return _told("waiting", key, _SETTLE_MOVED)
 
 
 def advance_settle(spec: Mapping[str, Any], ready: str, ports: Ports) -> dict[str, Any]:
