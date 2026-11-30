@@ -90,7 +90,8 @@
         "plugins/ndf/src/ndf/progress/units_conflict.py",
         "plugins/ndf/src/ndf/progress/units_invoke.py",
         "plugins/ndf/contracts/templates/unit-base-sync.json",
-        "plugins/ndf/tests/progress/test_units_conflict.py"
+        "plugins/ndf/tests/progress/test_units_conflict.py",
+        "plugins/ndf/tests/progress/test_units_run.py"
       ],
       "lines": 200,
       "criteria": [

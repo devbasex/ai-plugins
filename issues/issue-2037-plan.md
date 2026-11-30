@@ -35,6 +35,7 @@
 | `plugins/ndf/src/ndf/progress/units_conflict.py` | Task 5 |
 | `plugins/ndf/contracts/templates/unit-base-sync.json` | Task 5 |
 | `plugins/ndf/tests/progress/test_units_conflict.py` | Task 5 |
+| `plugins/ndf/tests/progress/test_units_run.py` | Task 5 |
 
 ## タスク分解
 
@@ -65,7 +66,7 @@
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#2037 の 1・決定 10」「#2037 の 5」を縛る
 
 ### Task 5: 単位の衝突を AI が解く手順へ進める
-- **対象ファイル:** `src/ndf/progress/units_conflict.py`・`src/ndf/progress/units_invoke.py`・`contracts/templates/unit-base-sync.json`・`tests/progress/test_units_conflict.py`（`plugins/ndf/` からの相対）
+- **対象ファイル:** `src/ndf/progress/units_conflict.py`・`src/ndf/progress/units_invoke.py`・`contracts/templates/unit-base-sync.json`・`tests/progress/test_units_conflict.py`・`tests/progress/test_units_run.py`（`plugins/ndf/` からの相対）
 - **変更内容:** 詳細設計書の「単位の衝突を解く手順」。処理は `units_conflict.py` に置き、`units_invoke.py`（990 行）には呼び出しの分岐だけを足す。解く手順が途中で止まった後の打ち直し（マージの記録と `interrupted`）を含む
 - **満たす受け入れ条件:** 2037:2
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理。設計書のテスト設計の「#2037 の E4・決定 11」の各行を縛る

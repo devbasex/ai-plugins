@@ -91,6 +91,7 @@ plugins/ndf/
 | `plugins/ndf/tests/progress/test_definition.py` | 変更 | 対象の関数の振る舞いを縛る | — | テスト | — |
 | `plugins/ndf/tests/core/test_design_results.py` | 新設 | 対象の関数の振る舞いを縛る | — | テスト | — |
 | `plugins/ndf/tests/adapters/test_git.py` | 変更 | 対象の関数の振る舞いを縛る | — | テスト | — |
+| `plugins/ndf/tests/progress/test_units_run.py` | 変更 | `include_sprint` が衝突で止めずに偽を返すことを縛る | — | テスト | — |
 | `plugins/ndf/tests/progress/test_units_conflict.py` | 新設 | 対象の関数の振る舞いを縛る | — | テスト | — |
 | `plugins/ndf/tests/progress/test_plan_touches.py` | 新設 | 対象の関数の振る舞いを縛る | — | テスト | — |
 
@@ -157,17 +158,17 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `include_sprint` | `progress/units_invoke.py` | 変更 | `(ctx: Context, unit_dir: Path, worktree: Path) -> bool` | 衝突したら、今と同じく自分が始めたマージを取り消し、止めずに偽を返す。含んでいるか、マージできれば真。マージの前にマージの記録を書き、成功か取り消しの後に消す |
-| `resolve` | `progress/units_conflict.py` | 新設 | `(ctx: Context, unit: Unit, worktree: Path, ports: Ports, resume: bool = False) -> StageResult` | テンプレート `unit-base-sync` を単位の作業場所で流す。`resume` が真なら、ステップ `base-sync` を外して流す。成功の条件と、記録とマージの扱いは、下の箇条にある |
-| `interrupted` | 同上 | 新設 | `(ctx: Context, unit_dir: Path, worktree: Path) -> bool` | NDF が始めて残ったマージの続きを解けるかを返す。条件は下の箇条にある。記録があって `MERGE_HEAD` が無ければ、記録を消して偽 |
+| `resolve` | `progress/units_conflict.py` | 新設 | `(run: plan_runs.StageRun, overrides: Mapping[str, route.Value], worktree: Path, unit_dir: Path, ports: Ports, resume: bool = False) -> StageResult` | テンプレート `unit-base-sync` を単位の作業場所で流す。`overrides` は呼び手の `units_invoke` が組む差し込み（`unit_file` を含む）である。`resume` が真なら、ステップ `base-sync` を外して流す。成功の条件と、記録とマージの扱いは、下の箇条にある |
+| `interrupted` | 同上 | 新設 | `(worktree: Path, unit_dir: Path, remote: str, base: str) -> bool` | NDF が始めて残ったマージの続きを解けるかを返す。`base` はスプリントブランチである。条件は下の箇条にある。記録があって `MERGE_HEAD` が無ければ、記録を消して偽 |
 | `unit_worktree` | `progress/units_invoke.py` | 変更 | 引数に単位の保存先 `unit_dir: Path` を足す | 既にある作業場所で `interrupted` が真なら、`_check_clean` と単位のブランチの fast-forward を通さずに返す。偽なら今のまま |
 | `_start_unit` | `progress/units_invoke.py` | 変更 | 変えない | 打ち直しの判定（`resume_of`）より先に `interrupted` を確かめ、真なら `include_sprint` を呼ばずに `call` を `resolve`（`resume=True`）にする。偽で `include_sprint` が偽なら、`call` を `resolve` にする。`land` は、`ok` なら `units_flow.Outdated` を投げて単位を始め直させ、ほかは `UnitsStopped` を投げる。どちらの場合も `stopped-head` と `merge.json` を書かない |
-| `merge_unit` | 同上 | 変更 | 変えない | 停止の種類が `base_conflict` か、`behind` が真で、HEAD がスプリントブランチの HEAD（取得し直した値）を含まなければ `units_flow.Outdated` を投げる |
+| `merge_unit` | 同上 | 変更 | 変えない | 次の 2 つがそろえば `units_flow.Outdated` を投げる。(1) 停止の種類が `base_conflict` であるか、`ndf ci merge` の結果の `metrics.behind` が真である。(2) 単位の HEAD が、取得し直したスプリントブランチの HEAD を含まない |
 
-- `unit-base-sync.json` のステップは `{"use": "base-sync", "next": "end"}` と `{"use": "fix-base", "next": "end"}` の 2 つである。push・PR・レビュー・CI のステップは持たない。差し込みは `unit_run` が組む値のうち `repo`・`worktree`・`branch`・`remote`・`base`・`unit_file` と、`worker` である。単位の指示のファイル（`unit_file`）は、解く手順の保存先へ `impl` と同じ内容で書く。保存先の番号は、単位の回（`<単位の保存先>/<番号>`）とは別に数える
+- `unit-base-sync.json` のステップは `{"use": "base-sync", "next": "end"}` と `{"use": "fix-base", "next": "end"}` の 2 つである。push・PR・レビュー・CI のステップは持たない。差し込みは `unit_run` が組む値のうち `repo`・`worktree`・`branch`・`remote`・`base`・`unit_file` と、`worker` である。単位の指示のファイル（`unit_file`）は、呼び手の `units_invoke._write_unit_file` が解く手順の保存先へ `impl` と同じ内容で書き、差し込みの値として渡す。`units_conflict` は `units_invoke` を読み込まない（`units_invoke` が `units_conflict` を読むためである）。保存先の番号は、単位の回（`<単位の保存先>/<番号>`）とは別に数える
 - 始め直した単位は、今の打ち直しの判定（`units_flow.resume_of`）をそのまま使う。解いたコミットで HEAD が変わるので、`impl` が成功していた単位は手元のテストから流し直し、作業の途中で止まった単位は同じ回の続きを流す
 - `resolve` は、流すたびに新しい番号の保存先 `<単位の保存先>/base-sync/<通し番号>` を使う。流す前にマージの記録を書く
 - `resolve` の成功の条件は、結果が `ok` で、`MERGE_HEAD` が無く、HEAD が取り込む対象のコミットを含むことである。対象は流す前に控える。`resume` が偽ならスプリントブランチの HEAD、真なら残っていた `MERGE_HEAD` である。流している間に別の単位がマージされても失敗にしない。進んだ分は、始め直した単位の `include_sprint` が取り込む
-- 成功すれば記録を消す。成功しなければ、`git merge --abort` を打たず、マージと記録を残す。結果はプランの停止の種類（`base_conflict`・`usage_limit` など）のまま返し、`ok` なのに条件を満たさない場合は `base_conflict` にする
+- 成功すれば記録を消す。成功しなければ、`git merge --abort` を打たず、マージと記録を残す。結果はプランの停止の種類（`base_conflict`・`usage_limit` など）と `retry_after` を保って返し、`ok` なのに条件を満たさない場合は `base_conflict` にする
 - `interrupted` が真になるのは、次のすべてに当たる場合である
   - マージの記録があり、HEAD が記録の `head` と同じである
   - `MERGE_HEAD` があり、取得し直したスプリントブランチの HEAD の祖先である
