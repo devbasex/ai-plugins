@@ -55,6 +55,7 @@ plugins/ndf/
 | `contracts/schemas/io/places.args.schema.json` | 新設 | 引数のスキーマ（生成物） | — | — | — |
 | `contracts/schemas/io/places.result.schema.json` | 新設 | 結果 JSON のスキーマ | — | — | — |
 | `contracts/domains/locations.json` | 変更 | 列 `class`・`ignored_by` と行を足し、行 `ndf-sprints` を消す | — | — | — |
+| `contracts/schemas/ndf-settings/worktree.schema.json` | 変更 | `localenv.compose_files` の説明に、今の worktree のファイルから読むことを書く。生成する文書は `ndf check --write-spec` で作り直す | — | — | — |
 | `contracts/domains/ndf-files.json` | 変更 | 行 `worktree-registry`・`notes` を足し、`project-analysis-ignore` を消し、行 `worktree`・`release` の列 `main_keys` に値を足す | — | — | — |
 | `src/ndf/checks/places.py` | 新設 | 検査 `places` の 2 つの形と、表の行どうしの決まりへの違反を落とす | `checks.model` | `checks.places` | `check` |
 | `src/ndf/checks/rules.json`・`src/ndf/checks/run.py` | 変更 | 規則 `places` を登録する | — | — | — |
@@ -70,7 +71,7 @@ plugins/ndf/
 | `src/ndf/domains/worktree/repo.py` | 変更 | `locate` のメインディレクトリを `places.main_dir` にする | `core.places` | `repo` | `locate`・`worktrees_dir` |
 | `src/ndf/domains/worktree/ndf_settings.py`・`src/ndf/domains/release/cli.py` | 変更 | `main_keys` のキーだけメインディレクトリから読む | `core.places` | `ndf_settings`・`release.cli` | `load`・`source_of`・`main_keys_of`・`_main_dir`・`_root_common_dir`（削除） |
 | `src/ndf/domains/worktree/{allocations,trash,mainlock}.py`・`src/ndf/domains/project/strategy_write.py`・`src/ndf/domains/loop/acceptance.py`・`src/ndf/domains/release/record_share.py` | 変更 | `.git/` の下のパスを `.ndf/var/` の行へ変える | `core.places` | 各モジュール | 保存先を返す関数（「呼び出し元の置き換え」） |
-| `src/ndf/domains/worktree/deps.py` | 変更 | 依存の用意が済んだ目印を `.ndf/tmp/` へ移す | `core.places` | `deps` | `mark_file` |
+| `src/ndf/domains/worktree/deps.py` | 変更 | 依存の用意が済んだ目印を `.ndf/tmp/` へ移し、目印の要約を `deps` を読むファイルから作る | `core.places`・`ndf_settings` | `deps` | `mark_file`・`mark_key` |
 | `src/ndf/domains/worktree/create.py` | 変更 | 根の `.gitignore` の登録の確かめをやめ、保存先を `prepare` で作る | `core.places` | `create` | `_check_location`・`create` |
 | `src/ndf/domains/worktree/testenv.py`・`src/ndf/domains/worktree/setup.py` | 変更 | 証跡の保存先を `prepare` で作り、`info/exclude` へ書かない | `core.places` | `testenv`・`setup` | `_exclude_evidence`（削除） |
 | `src/ndf/domains/crossrefactor/workspace.py`・`src/ndf/domains/crossrefactor/launch_decide.py` | 変更 | 作業場所の保存先を `prepare` で作り、`info/exclude` へ書かない | `core.places` | `workspace`・`launch_decide` | `_dir_of`・`root_of`・`_exclude_results`（削除）・`prepare`・`reset_results` |
@@ -503,13 +504,19 @@ plugins/ndf/
 
 この詳細設計では、設定のファイルを今の worktree から読み、表 `ndf-files` の列 `main_keys` に挙げたキーだけをメインディレクトリのファイルの値で上書きする。今の worktree にファイルが無ければ、メインディレクトリのファイルを読む（決定 7）。個人設定 `worktree.local.json` は行の `location` が `ndf-main` なので、メインディレクトリから読む。
 
+キーごとの読み方は次のとおりにする。
+
+- `main_keys` のキーは、今の worktree のファイルに書いてあっても読まない。メインディレクトリのファイルにそのキーが無ければ、キーが無いときの既定値を使う。メインディレクトリにファイルが無い場合も同じである
+- 例外は `localenv.compose_files` の 1 つである。`load` は `main_keys_of` の後で、この値を `source_of` のファイルの値に置き換える。そのファイルに無ければ消す。個人設定はその後で重ねる。`localenv.compose_files` を読む関数と `testenv.target` は変えない
+
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `load` | `src/ndf/domains/worktree/ndf_settings.py` | 変更 | `load(cwd: Path) -> Optional[NdfSettings]`（これまでは `main_dir` を受けた） | `source_of("worktree", cwd)` のファイルを読み、`main_keys` のキーをメインディレクトリのファイルの値に置き換え、個人設定を重ねる。`source_of` が `None` なら `None` を返す |
+| `load` | `src/ndf/domains/worktree/ndf_settings.py` | 変更 | `load(cwd: Path) -> Optional[NdfSettings]`（これまでは `main_dir` を受けた） | `source_of("worktree", cwd)` のファイルを読み、`main_keys` のキーをメインディレクトリのファイルの値に置き換え、`localenv.compose_files` を土台のファイルの値に戻し、個人設定を重ねる。`source_of` が `None` なら `None` を返す |
 | `source_of` | `src/ndf/domains/worktree/ndf_settings.py` | 新設 | `source_of(row: str, cwd: Path) -> Optional[Path]` | 行 `row` のファイルを読む位置を返す。今の worktree にあればそれ、無ければメインディレクトリのファイル、どちらにも無ければ `None` |
 | `main_keys_of` | `src/ndf/domains/worktree/ndf_settings.py` | 新設 | `main_keys_of(row: str, cwd: Path, own: dict[str, Any]) -> dict[str, Any]` | `own`（今の worktree の値）のうち、列 `main_keys` のキーをメインディレクトリのファイルの値（無いキーは消す）に置き換えた辞書を返す |
+| `mark_key` | `src/ndf/domains/worktree/deps.py` | 変更 | `mark_key(worktree: Git) -> str`（これまでは `main_dir` も受けた） | 用意が済んだ目印の中身を返す。今の HEAD と、`source_of("worktree", worktree.cwd)` のファイルの要約を並べる。ファイルが無ければ `none`。`deps` の値を読むファイルと同じにするためである |
 | `_main_dir` | `src/ndf/domains/release/cli.py` | 変更 | `_main_dir(args: argparse.Namespace) -> Path`（変えない） | `places.main_dir(Path(args.root))` を返す。git の外なら `--root` を返す（これまでのまま） |
 | `_root_common_dir`・`_cached_common_dir` | `src/ndf/domains/release/cli.py` | 削除 | — | `places` がプロセスの中で覚えるので、`args` に置いて使い回す処理が要らない |
 
@@ -540,6 +547,8 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `load` | linked worktree で `deps` を変えると、コマンドを起動する関数（テストでは偽物）に、変えた値のコマンドが渡る。`guard`・`remote`・`localenv`・`follow_branch` はメインディレクトリの値 | メインディレクトリにファイルが無いと `main_keys` の 4 つが既定値。今の worktree にファイルが無くメインディレクトリにあると、`deps`・`guard`・`remote` がメインディレクトリの値。どちらにも無いと `None` | 土台かメインディレクトリのファイルの `version` が違うと `NdfSettingsError` |
 | `main_keys_of` | `release` の 4 つのキーがメインディレクトリの値になる | 今の worktree にだけあるキーは残る（`main_keys` の外） | 読めないファイルで `NdfSettingsError` |
+| `load`（キーごとの読み方） | `localenv.compose_files` は今の worktree の値で、`localenv` のほかのキーはメインディレクトリの値 | 今の worktree にだけファイルがあると、`remote`・`guard`・`localenv`（`compose_files` を除く）・`follow_branch` は既定値。メインディレクトリのファイルにキーが無いときも同じ。今の worktree のファイルに `compose_files` が無ければ、メインディレクトリの一覧を使わない | — |
+| `mark_key` | worktree で `deps` を変えてコミットしないと値が変わり、`--if-unprepared` の用意が変えたコマンドを実行する（コマンドを起動する関数は偽物） | メインディレクトリのファイルだけを変えても、今の worktree にファイルがあれば値が変わらない | — |
 
 ## cross-refactoring の起動前の作り直し
 

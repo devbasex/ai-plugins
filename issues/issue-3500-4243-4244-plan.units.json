@@ -180,7 +180,8 @@
         "plugins/ndf/src/ndf/domains/worktree/setup.py",
         "plugins/ndf/src/ndf/domains/worktree/testenv.py",
         "plugins/ndf/tests/domains/worktree/test_worktree_envs.py",
-        "plugins/ndf/tests/domains/release/test_release_common_dir_cache.py"
+        "plugins/ndf/tests/domains/release/test_release_common_dir_cache.py",
+        "plugins/ndf/contracts/schemas/ndf-settings/worktree.schema.json"
       ],
       "lines": 250,
       "criteria": [
