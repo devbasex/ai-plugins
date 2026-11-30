@@ -3,8 +3,9 @@
 計測のスクリプト（`scripts/token-usage.py` の軸 `release` と `scripts/measure/claude-p-usage.py`）が呼ぶ
 唯一の寄せ方。寄せる順は次のとおり:
 
-1. 本番ブランチのリリースのコミット（件名 `Release: <plugin> v<版>`）の行 `Ndf-Unit-Pulls`（その単位の行があれば）か
-   `Ndf-Included-Pulls` に PR の番号が載っていれば、その版（`release_commit`。#4882 の決定 6）
+1. 本番ブランチのコミットの行 `Ndf-Unit-Pulls: <plugin> <版> ...`（件名を問わない）か、その単位の行が無ければ
+   件名 `Release: <plugin> v<版>` のコミットの `Ndf-Included-Pulls` に PR の番号が載っていれば、その版
+   （`release_commit`。#4882 の決定 6）
 2. PR がマージ済みなら、マージの時刻の後に最初に打たれた正式版のタグ（`merged_at`）
 3. どの PR も寄せられなければ、行の時刻の後に最初に打たれた正式版のタグ（`time_only`）
 
@@ -75,6 +76,10 @@ def load_releases(repo: Path, plugin: str = DEFAULT_PLUGIN) -> list[Release]:
 def release_commit_prs(repo: Path, plugin: str = DEFAULT_PLUGIN) -> dict[int, str]:
     """本番ブランチのリリースのコミットの行の `#<番号>` → 版。先に現れた（新しい）版を採る。
 
+    その単位の `Ndf-Unit-Pulls` の行があれば件名にかかわらずその行の版を使う（複数のプラグインを同じリリースで出すと、
+    件名に入るのはリリースブランチの名前を決める 1 つだけ）。行が無ければ、件名が `Release: <plugin> v<版>` に
+    全体一致するコミットの `Ndf-Included-Pulls` を件名の版で読む。
+
     版上げの PR は merge commit で入るため、リリースのコミットはマージの第 2 親の側にある。first-parent に限らない。
     本文は複数行なので、git がコミットの間に置く NUL（`-z`）で割る。git の履歴を読めなければ空を返す。
     """
@@ -91,14 +96,18 @@ def release_commit_prs(repo: Path, plugin: str = DEFAULT_PLUGIN) -> dict[int, st
     for entry in proc.stdout.split("\0"):
         _, _, rest = entry.partition("\n")
         subj, _, body = rest.partition("\n")
-        hit = subject.fullmatch(subj)
-        if not hit:
-            continue
-        units = [u for u in _UNIT_LINE.finditer(body) if u.group("unit") == plugin]
-        values = [u.group("value") for u in units] if units else [i.group("value") for i in _INCLUDED_LINE.finditer(body)]
-        for value in values:
+        # 件名に入るのはリリースブランチの名前を決める 1 つのプラグインだけなので、単位の行は件名にかかわらず読む
+        units = [u for u in _UNIT_LINE.finditer(body) if u.group("unit") == plugin and re.fullmatch(RELEASE_VERSION, u.group("version"))]
+        if units:
+            pairs = [(u.group("value"), u.group("version")) for u in units]
+        else:
+            hit = subject.fullmatch(subj)
+            if not hit:
+                continue
+            pairs = [(i.group("value"), hit.group(1)) for i in _INCLUDED_LINE.finditer(body)]
+        for value, version in pairs:
             for n in re.findall(r"#(\d+)", value):
-                m.setdefault(int(n), hit.group(1))
+                m.setdefault(int(n), version)
     return m
 
 

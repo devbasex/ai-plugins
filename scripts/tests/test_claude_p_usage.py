@@ -138,7 +138,7 @@ def test_release_commit_prs_reads_only_release_subjects_and_their_own_lines(tmp_
             # 本文の中の件名らしい行・ハッシュらしい行を、別のコミットとして読まない
             f"Release: ndf v11.0.9\n\n本文の 1 行目\n{hexline}\nRelease: ndf v99.0.0\nNdf-Included-Pulls: #4\n",
             "Release: ndf v11.0.10\n\nNdf-Included-Pulls: none\n",
-            # 単位ごとの行があれば、その単位の行を採る
+            # 単位ごとの行があれば、その単位の行を採る（件名に入らない単位も、その行の版で読む）
             "Release: ndf v11.0.11\n\nNdf-Included-Pulls: #5 #6\nNdf-Unit-Pulls: ndf 11.0.11 #5\nNdf-Unit-Pulls: mcp-x 1.0.0 #6\n",
             # 新しい版が先に現れ、先に現れた版を採る
             "Release: ndf v11.0.12\n\nNdf-Included-Pulls: #2\n",
@@ -146,7 +146,8 @@ def test_release_commit_prs_reads_only_release_subjects_and_their_own_lines(tmp_
         ],
     )
     assert release_map.release_commit_prs(repo) == {1: "11.0.6", 2: "11.0.12", 4: "11.0.9", 5: "11.0.11"}
-    assert release_map.release_commit_prs(repo, "mcp-x") == {7: "1.0.1"}
+    # 件名に入らなかったプラグインも、自分の単位の行の版で寄せる
+    assert release_map.release_commit_prs(repo, "mcp-x") == {7: "1.0.1", 6: "1.0.0"}
 
 
 def test_release_commit_prs_is_empty_outside_a_repository(tmp_path):
