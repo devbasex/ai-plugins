@@ -531,8 +531,8 @@ def test_bump_pull_needs_the_notes_line_of_the_released_unit() -> None:
     assert record.bump_pull(hub, names_decide.NameFormats(None), REVISION, "main", RELEASED, SQUASH) is None
 
 
-def test_bump_pull_by_name_reads_a_pull_closed_by_strict_squash() -> None:
-    """`strict` の squash で閉じた（マージ済みでない）版上げの PR も、正規の squash（`record.landed_squash`）なら名前で引ける。"""
+def test_bump_pull_reads_a_pull_closed_by_strict_squash() -> None:
+    """`strict` の squash で閉じた（マージ済みでない）版上げの PR も、正規の squash（`record.landed_squash`）なら選べる。"""
     hub = FakeHub()
     head = _bump(hub, 7, merged=False)
     hub.pulls[7] = hub.pulls[7]._replace(state="open")
@@ -542,8 +542,7 @@ def test_bump_pull_by_name_reads_a_pull_closed_by_strict_squash() -> None:
     hub.responses[("GET", f"/repos/o/r/compare/main...{REVISION}")] = {"status": "identical"}
     _by_name(hub, _row(7, False, None))
     strict = {"commit": "squash", "method": "strict"}
-    landed = record._strict_landed(hub, "main", REVISION, strict)
-    got = record._by_branch_name(hub, names_decide.NameFormats(None), REVISION, "main", RELEASED, strict, landed)
+    got = record.bump_pull(hub, names_decide.NameFormats(None), REVISION, "main", RELEASED, strict)
     assert got is not None and (got.pull.number, got.pull.merge_sha) == (7, REVISION)
     landing = f"/repos/o/r/git/commits/{REVISION}"
     assert [r for r in hub.requests if r[1] == landing] == [("GET", landing, None)]  # `_strict_landed` を読み直さない
