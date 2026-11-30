@@ -860,7 +860,6 @@ def test_4795_another_command_that_took_my_entry_out_lets_me_requeue_once(monkey
     assert hub.enqueued == [7, 7] and hub.merged == [7]
 
 
-
 def _take_out_in_two_steps(result_after: bool) -> Callable[[merge_hub.MergeHub], None]:
     """別の承認の後始末が、意図の記録を書いて自分の項目を外し、結果の記録は次の眠りの後で書く（`result_after` が偽なら書かない）。
     入れ直した後はキューがマージする。"""
@@ -935,6 +934,7 @@ def test_i002_an_unbound_entry_in_the_queue_is_bound_once_and_awaited(monkeypatc
     assert _run(_merge_cmd(*bound), capsys, last_result)["kind"] == "ok"
     entries = _marks(hub, merge_approval.ENTRY_MARK)
     assert len(entries) == 1 and hub.entries.get(7) is None and hub.enqueued == [] and hub.merged == [7]
+
 
 # --- キューの検査（`ndf ci queue-check`） ----------------------------------------------------------------------------------
 
