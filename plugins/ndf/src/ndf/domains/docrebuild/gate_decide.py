@@ -42,7 +42,9 @@ def changed_part(old: str, new: str) -> str:
 
 
 def body_edited(body: str, final: str) -> bool:
-    """承認資料の最終版で、PR の本文から写した行が消えたか変わったか（差分に `-` の行がある）。行を足しただけなら偽。"""
+    """承認資料の最終版で、PR の本文から写した行が消えたか変わったか（差分に `-` の行がある）。行を足しただけなら偽。
+
+    `--gate release` では、どちらも変更点のブロックを戻した形で渡す（目印の行は戻した後に残らないので、変えた行に数えない。#4882）。"""
     return any(line.startswith("- ") for line in difflib.ndiff(body.splitlines(), final.splitlines()))
 
 
