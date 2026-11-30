@@ -3,6 +3,7 @@
   "seconds": 30,
   "answer_seconds": 30,
   "read_by": [
-    "ndf.domains.relay.cli"
+    "ndf.domains.relay.cli",
+    "ndf.progress.plan.deliver"
   ]
 }

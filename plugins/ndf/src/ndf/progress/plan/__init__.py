@@ -698,6 +698,10 @@ def answerable_request(view: lane.PlanView, key: str, answer: RequestAnswer) -> 
     return request
 
 
+# レーンのリリースのリクエストの中身で、スプリントのステートマシンの ID を持つ項目（回答を載せるレーンの作業を引く）
+SPRINT_STATE = "sprint_state"
+
+
 def answered_row(conn: sa.Connection, pid: str, rows: lane.Lanes, request: lane.Request) -> Optional[tuple[str, str]]:
     """回答を載せるレーンの作業（行のキー, スプリントの ID）。特定できなければ None。
 
@@ -706,7 +710,7 @@ def answered_row(conn: sa.Connection, pid: str, rows: lane.Lanes, request: lane.
     """
     if request.body.get("kind") == RELEASE_READY:
         return None
-    sprint_id = request.body.get("sprint_state")
+    sprint_id = request.body.get(SPRINT_STATE)
     if sprint_id:
         found = lane.sprint_row(conn, sprint_id)
         return (found[2].key, sprint_id) if found is not None and found[0] == pid else None
