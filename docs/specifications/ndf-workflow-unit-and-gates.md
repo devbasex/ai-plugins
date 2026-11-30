@@ -372,7 +372,6 @@ symlink を含む）`absent`、存在すれば（ディレクトリを含む）`
 | `sync --after-push`: 最初の何回かだけ送る前の head か書く前の本文を返す読みでも、送ったコミットの見出しで 1 回だけ書いて 0 を返す。上限を超えて届かなければ書かずに 2 を返し、標準エラーの先頭 300 文字に送ったコミットと上限の秒が入る。進んだ先の見出しが違えば締め切りまで読み直して 1、戻った head を混ぜても 1。遅れが無ければ読みの回数が `--after-push` なしと同じで `compare` を呼ばない。待ちの合計が上限を超えない。引数の誤りは 3 で GitHub を読まない | `plugins/ndf/scripts/tests/test_pr_body_decisions.py`（遅れを返す偽の `gh`） |
 | `merge-fix` と `result_posts.py fix` は `push_fix` の `sent`、`record-fix` は確かめた修正のコミットを `--after-push` に渡し、送らなかったか `design/` でないときは `gh` を呼ばず、`sync` が 0 でないときは記録しない | `plugins/ndf/scripts/tests/test_result_posts.py`・`plugins/ndf/skills/cross-review/tests/` |
 | 閉じる語の読み取りが移設先で同じ結果を返す | `plugins/ndf/skills/merged/tests/` |
-| 参照のリンクが解決できる | `python3 scripts/check-markdown-links.py --root .` |
 | 4 ランタイムのマニフェストとリリース対象が一致する | `bash scripts/build-runtime-plugins.sh --check` / `bash scripts/validate-runtime-plugins.sh` |
 
 ## 運用

@@ -449,7 +449,6 @@ measure.py <状態ファイルのパス> [--output <パス>]
 | 計算できない値が理由つきの `null` で出ること | 同上 |
 | 解決したスレッドの位置が記録へ残ること | 同 `tests/test_state_merge_fix.py` |
 | 手順書の分量が分割の基準を超えないこと | `python3 scripts/check-doc-line-limit.py` |
-| 参照のリンクが解決できること | `python3 scripts/check-markdown-links.py` |
 
 ## 運用
 

@@ -2629,7 +2629,8 @@
       "meaning": "1 回のリリースとして出す課題と Pull Request のセット。版数を持つプロジェクトでは 1 つのバージョンになる。期間ではなく、1 回のリリースとして出す中身で切る。工程はスプリント単位で 1 回ずつ通し、モードもスプリントで 1 つにする",
       "code": "sprint",
       "deprecated": [
-        "ミッション"
+        "ミッション",
+        "ライン"
       ],
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
@@ -5070,10 +5071,32 @@
       "term": "レーン",
       "context": "ndf-parallel",
       "meaning": "並列開発計画の下で、名前つきのラッパー 1 本が進める開発の流れ。最初の入力には、初期の 1 行（input）か行の一覧（rows）を指定する。スプリント実行計画の名前（sprint_plan）も指定でき、参照したスプリント実行計画の作業を順に起動する行へ展開する。レーンのリポジトリは計画の保存先と違ってもよい（別のリポジトリのレーン）。名前は役割を含めず、役割は計画の設定の入力で読む。物理層のラッパーとフロー層の流れの組",
-      "source": "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md",
-      "deprecated": [
-        "ライン"
-      ]
+      "source": "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md"
+    },
+    {
+      "term": "同時実行数の 1 つ分",
+      "context": "ndf-parallel",
+      "meaning": "並列開発計画で、スプリントを始めた起動が上限の判定を通って得た、マシン全体の同時実行数の 1 本分。実行中のスプリントが 1 つずつ持つ",
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
+    },
+    {
+      "term": "数え方の状態",
+      "context": "ndf-parallel",
+      "meaning": "実行中のスプリントを同時実行数に数えるかを表す状態。稼働中（seated）・一時停止の処理中（vacating）・一時停止中（vacated）・再開の処理中（reseating）の 4 つで、マシン全体の同時実行数に数えないのは一時停止中だけ",
+      "code": "seat",
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
+    },
+    {
+      "term": "待機中のレーンの一時停止",
+      "context": "ndf-parallel",
+      "meaning": "実装の待ちか承認ゲートの回答の待ちのスプリントのラッパーを止め、止まったと一覧で確かめた後に、マシン全体の同時実行数から外すこと。名前の「レーン」は、そのスプリントを実行中に持つレーンを指す",
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
+    },
+    {
+      "term": "一時停止中のレーンの再開",
+      "context": "ndf-parallel",
+      "meaning": "一時停止中のスプリントを、スプリントを始める起動と同じく上限の判定を通して（同時実行数の空きを確かめて）再開すること。上限なら待つ。名前の「レーン」は、そのスプリントを持つレーンを指す",
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
     },
     {
       "term": "オーガナイザー",

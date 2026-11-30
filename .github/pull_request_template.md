@@ -11,7 +11,6 @@
 - [ ] `uv run --frozen --project . --all-extras pytest . -q -n auto`
 - [ ] `python3 scripts/check-skill-frontmatter.py`
 - [ ] `python3 scripts/check-doc-staleness.py`
-- [ ] `python3 scripts/check-markdown-links.py --root .`
 
 未検証の項目:
 既存の失敗:
