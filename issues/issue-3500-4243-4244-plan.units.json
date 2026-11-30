@@ -45,7 +45,8 @@
       "issue": 4243,
       "files": [
         "plugins/ndf/src/ndf/core/places.py",
-        "plugins/ndf/tests/core/test_places.py"
+        "plugins/ndf/tests/core/test_places.py",
+        "plugins/ndf/src/ndf/adapters/git.py"
       ],
       "lines": 620,
       "criteria": [
@@ -118,7 +119,12 @@
         "plugins/ndf/tests/progress/test_command.py",
         "plugins/ndf/tests/progress/test_lane_machine.py",
         "plugins/ndf/tests/progress/test_command_mvv_inputs.py",
-        "plugins/ndf/tests/domains/backlog/test_issues_cli.py"
+        "plugins/ndf/tests/domains/backlog/test_issues_cli.py",
+        "plugins/ndf/src/ndf/adapters/git.py",
+        "plugins/ndf/src/ndf/domains/records/mvv.py",
+        "plugins/ndf/src/ndf/domains/hooks/strict.py",
+        "plugins/ndf/src/ndf/domains/hooks/guards/reading_check.py",
+        "plugins/ndf/src/ndf/domains/hooks/guards/context_limit.py"
       ],
       "lines": 450,
       "criteria": [
@@ -182,7 +188,8 @@
         "plugins/ndf/tests/domains/worktree/test_worktree_envs.py",
         "plugins/ndf/tests/domains/release/test_release_common_dir_cache.py",
         "plugins/ndf/contracts/schemas/ndf-settings/worktree.schema.json",
-        "plugins/ndf/src/ndf/domains/worktree/testenv_sweep.py"
+        "plugins/ndf/src/ndf/domains/worktree/testenv_sweep.py",
+        "plugins/ndf/src/ndf/domains/worktree/cli_env.py"
       ],
       "lines": 250,
       "criteria": [
@@ -367,7 +374,12 @@
         "docs/glossary/glossary.json",
         "docs/glossary/ndf-worktree.md",
         "docs/glossary/ndf-code-structure.md",
-        "CHANGELOG.md"
+        "CHANGELOG.md",
+        "plugins/ndf/skills/development-workflow/references/loop.md",
+        "plugins/ndf/skills/development-workflow/references/project-analysis.md",
+        "plugins/ndf/skills/merged/SKILL.md",
+        "plugins/ndf/skills/release/references/release-steps.md",
+        "plugins/ndf/skills/worktree/references/ndf-settings.md"
       ],
       "lines": 150,
       "criteria": [
