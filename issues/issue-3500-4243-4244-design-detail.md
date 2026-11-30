@@ -62,7 +62,7 @@ plugins/ndf/
 | `src/ndf/checks/rules.json`・`src/ndf/checks/run.py` | 変更 | 規則 `places` を登録する | — | — | — |
 | `src/ndf/core/durable.py` | 変更 | `store_root` を消す。記録の読み出しで旧位置のパスを読み替える | `core.places`・`core.legacy_store` | `durable` | `store_root`（削除）・`session`・`_serializer_class` |
 | `src/ndf/core/converge/location.py` | 変更 | 起点を求める関数を消し、作業場所の根だけを残す | `core.places` | `location` | `main_dir`・`main_worktree`・`default_base`（削除）・`work_root` |
-| `src/ndf/core/plan/runner.py` | 変更 | プランの要約（`run_digest`）と作業場所のオーナーの名前を求める前に `original` を通し、`run.json` に `paths` を書く。承認の回答待ちを記録するファイルと結果のバックアップを読み替える | `core.places`・`core.legacy_store` | `runner` | `prepare`・`_record_run`・`_spec`・`read_marker`・`stored_result`・`_paths_of` |
+| `src/ndf/core/plan/runner.py` | 変更 | プランの要約（`run_digest` が返すハッシュ）と作業場所のオーナーの名前を求める前に `original` を通し、`run.json` に `paths` を書く。承認の回答待ちを記録するファイルと結果のバックアップを読み替える | `core.places`・`core.legacy_store` | `runner` | `prepare`・`_record_run`・`_spec`・`read_marker`・`stored_result`・`_paths_of` |
 | `src/ndf/core/plan/cli.py` | 変更 | 引数のパスを読み替え、状態の保存先を `places` から得る | `core.places` | `plan.cli` | `main` |
 | `src/ndf/core/plan/queue_run.py` | 変更 | `stable_dir` を `places.main_dir` にする | `core.places` | `queue_run` | `stable_dir` |
 | `src/ndf/core/route/__init__.py` | 変更 | プランに埋める開発の worktree のパスを `places` から得る | `core.places` | `route` | `derived_locally` |
@@ -76,7 +76,7 @@ plugins/ndf/
 | `src/ndf/domains/worktree/create.py` | 変更 | 根の `.gitignore` の登録の確かめをやめ、保存先を `prepare` で作る | `core.places` | `create` | `_check_location`・`create` |
 | `src/ndf/domains/worktree/testenv.py`・`src/ndf/domains/worktree/setup.py` | 変更 | 証跡の保存先を `prepare` で作り、`info/exclude` へ書かない | `core.places` | `testenv`・`setup` | `_exclude_evidence`（削除） |
 | `src/ndf/domains/crossrefactor/workspace.py`・`src/ndf/domains/crossrefactor/launch_decide.py` | 変更 | 作業場所の保存先を `prepare` で作り、`info/exclude` へ書かない | `core.places` | `workspace`・`launch_decide` | `_dir_of`・`root_of`・`_exclude_results`（削除）・`prepare`・`reset_results` |
-| `src/ndf/domains/crossrefactor/{launch,drive,final_gate,local_gate}.py` | 変更 | 担当の起動の直前と起点を取る前に `.cross_refactoring/` を作り直す | `crossrefactor.workspace` | 各モジュール | `run`・`_items`・`_flaky_fix`・最後の修正の繰り返し・`run_local_gate` |
+| `src/ndf/domains/crossrefactor/{launch,drive,final_gate,local_gate}.py` | 変更 | 担当の起動の直前と、直しの起点のコミット（直しの前の HEAD）を記録する前に `.cross_refactoring/` を作り直す | `crossrefactor.workspace` | 各モジュール | `run`・`_items`・`_flaky_fix`・最後の修正の繰り返し・`run_local_gate` |
 | `src/ndf/domains/project/{write,cli,analysis_record}.py` | 変更 | 解析の `.gitignore` を自分で書かない | `core.places` | 各モジュール | — |
 | ほかの呼び出し元 | 変更 | 保存先を `places` で求める | `core.places` | — | 「呼び出し元の置き換え」の表 |
 | `tests/core/test_places.py`・`tests/core/test_legacy_store.py`・`tests/checks/test_places.py` | 新設 | 単体テスト | — | — | — |
@@ -240,7 +240,7 @@ plugins/ndf/
 
 満たす決定: 決定 1・2・7、受け入れ条件 #4243-1・5・6
 
-この詳細設計では、設計書の「データ構造」の表のとおりに行と列を直す。足す列は、これまでの表のスキーマに `summary` と型を書き、表の形の検査の対象にする。新しい関数は無い。
+この詳細設計では、設計書の「データ構造」の表のとおりに行と列を直す。足す列は、今の表のスキーマ（列の定義）に型と `summary`（説明）を書き足し、表の形の検査の対象にする。新しい関数は無い。
 
 ### 内部のデータと定数
 
@@ -270,7 +270,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `migrate` | `src/ndf/core/legacy_store.py` | 新設 | `migrate(legacy: Path, var_dir: Path) -> tuple[str, ...]` | `legacy`（`<共通ディレクトリ>/<identity の name>`）の 4 つの対象を、対象ごとに判定して `var_dir`（`.ndf/var/`）へ移し、移した対象の名前を返す |
 | `moved` | `src/ndf/core/legacy_store.py` | 新設 | `moved(legacy: Path) -> bool` | 旧位置に移し替えの目印（`state/format.json` の `moved_to`）があるかを返す |
-| `relocate` | `src/ndf/core/legacy_store.py` | 新設 | `relocate(value: T, pair: Pair) -> T` | 文字列・辞書・列・タプルをたどり、文字列の中の `pair.old` を `pair.new` に置き換えた値を返す |
+| `relocate` | `src/ndf/core/legacy_store.py` | 新設 | `relocate(value: T, pair: Pair) -> T` | 文字列・辞書・リスト・タプルをたどり、文字列の中の `pair.old` を `pair.new` に置き換えた値を返す |
 | `original` | `src/ndf/core/legacy_store.py` | 新設 | `original(value: T, pair: Pair) -> T` | `relocate` の逆向き（`pair.new` を `pair.old` へ）の値を返す |
 
 - `migrate`
@@ -292,9 +292,9 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `migrate` | 旧 `state.lock` を取れない | 前のバージョンのセッションが共有で持ち続ける・移し替え中の別のプロセスが上限を超えて持つ | `durable_locks.exclusive_lock` の `StoreInUse` | `LegacyError` にし、オーナーを添える。何も消さない | `precondition`・終了コード 3。オーナーとロックのパス | 後始末は無い。セッションを止めて再実行する |
-| `migrate` | コピーの検証に通らない | 移し元の破損・コピーの途中の書き込み | `_same` | 一時の名前を消し、`LegacyError` にする | `precondition`・終了コード 3。対象と、違ったファイルの相対パス（DB は DB の名前） | 移し元は残る。原因を直して再実行する |
+| `migrate` | コピーの検証に通らない | 移し元の破損・コピーの途中の書き込み | `_same` | 一時の名前のコピーを消し、`LegacyError` にする | `precondition`・終了コード 3。対象と、違ったファイルの相対パス（DB は DB の名前） | 移し元は残る。原因を直して再実行する |
 | `migrate` | 移し元と移し先の両方があり、中身が違う | 移し替えの後に前のバージョンが旧位置へ書いた | `_decide` | どちらも変えず `LegacyError` にする | `precondition`・終了コード 3。2 つのパス | 人がどちらを残すかを決めて片方を消し、再実行する |
-| `migrate` | コピー・`rename`・削除の `OSError` | 権限・ディスク・別のファイルシステム | 各操作 | 一時の名前があれば消し、`LegacyError` にする | `precondition`・終了コード 3。パスと理由 | 次のプロセスが残りを片付けてやり直す |
+| `migrate` | コピー・`rename`・削除の `OSError` | 権限・ディスク・別のファイルシステム | 各操作 | 一時の名前のコピーがあれば消し、`LegacyError` にする | `precondition`・終了コード 3。パスと理由 | 次のプロセスが残りを片付けてやり直す |
 | `migrate` | SQLite の backup API の失敗 | 移し元が DB として開けない | `_copy_sqlite` | 上と同じ | 上と同じ | 上と同じ |
 
 ### 処理の手順
@@ -305,7 +305,7 @@ plugins/ndf/
 | --- | --- | --- |
 | `_pending` | 4 つの対象のどれも無く、`*.removing` も無い。`state/` は目印だけ | 偽を返し、`migrate` は排他を取らずに空のタプルを返す |
 | `_decide` | 移し元が無い | `SKIP` |
-| `_decide` | 移し元がある、移し先が無い | `MOVE`（コピー → 検証 → 最終の名前へ `rename` → 移し元を `*.removing` へ `rename` → `state/` は目印 → 削除） |
+| `_decide` | 移し元がある、移し先が無い | `MOVE`（コピー → 検証 → 最終の名前へ `rename` → 移し元を `*.removing` へ `rename` → 対象が `state/` なら元の位置に目印を残す → `*.removing` を削除） |
 | `_decide` | 移し元がある、移し先があり `_same` が同じ | `RESUME`（移し元を `*.removing` へ `rename` から続ける） |
 | `_decide` | 移し元がある、移し先があり同じでない | `CONFLICT`（`LegacyError`） |
 | `_sweep` | 排他を取れた後 | `.ndf/var/*.migrating` と `<legacy>/*.removing` を消す。`state.removing` があり目印が無ければ、消す前に目印を書く |
@@ -359,9 +359,9 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `migrate` | 前のバージョンの形の `state/`（実際に進めたスプリントの DB と耐久の記録）を移し、`ndf progress` が同じ状態を返す。4 つのうち 3 つだけある形で、ステートマシンを開かない処理から呼んでも移る | `-wal` が残った `progress.sqlite`。`progress.sqlite` の無い `state/`。目印だけの `state/` で何もしない。`state/` だけを移した所で止めて再実行すると残りが移る | コピーの途中・検証の前・名前の付け替えの前で止めると元が残り、最終の名前が無い。付け替えの後で止めると再実行が続ける。削除の途中で止めると再実行が削除を続け、目印もできる。両方あり中身が違うと止まる。ファイルのサイズが同じで中身が違う場合と、DB の行数が同じで行の値が違う場合も止まり、両方が残る。排他の待ちを偽物の時計で上限まで進めると止まり、一時の名前は消されずに残る。ディレクトリを指すリンク・相対のリンク・指す先の無いリンクを持つ `worktree-trash/` を移すと、どれも同じ `readlink` の値のリンクのまま移る。`worktree-trash/` の `uv.lock`・DB でない `*.sqlite`・`-wal` で終わる名前のファイルが、同じ中身で移し先に残る。`state/progress-work/` の下の `uv.lock` と、オーナーを書いた `state/dbos/run-*.lock` も、同じ中身で移し先に残る。`state/dbos/broken/` の壊れた DB と `state/backup/` の DB があっても移り、同じ中身で残る |
+| `migrate` | 前のバージョンの形の `state/`（実際に進めたスプリントの DB と耐久の記録）を移し、`ndf progress` が同じ状態を返す。4 つのうち 3 つだけある形で、ステートマシンを開かない処理から呼んでも移る | `-wal` が残った `progress.sqlite`。`progress.sqlite` の無い `state/`。目印だけの `state/` で何もしない。`state/` だけを移した所で止めて再実行すると残りが移る | コピーの途中・検証の前・名前の付け替えの前で止めると元が残り、最終の名前が無い。付け替えの後で止めると再実行が続ける。削除の途中で止めると再実行が削除を続け、目印もできる。両方あり中身が違うと止まる。ファイルのサイズが同じで中身が違う場合と、DB の行数が同じで行の値が違う場合も止まり、両方が残る。排他の待ちを偽物の時計で上限まで進めると止まり、一時の名前のコピーは消されずに残る。ディレクトリを指すリンク・相対のリンク・指す先の無いリンクを持つ `worktree-trash/` を移すと、どれも同じ `readlink` の値のリンクのまま移る。`worktree-trash/` の `uv.lock`・DB でない `*.sqlite`・`-wal` で終わる名前のファイルが、同じ中身で移し先に残る。`state/progress-work/` の下の `uv.lock` と、オーナーを書いた `state/dbos/run-*.lock` も、同じ中身で移し先に残る。`state/dbos/broken/` の壊れた DB と `state/backup/` の DB があっても移り、同じ中身で残る |
 | `moved` | 目印があれば真 | 目印の無い `state/` で偽 | 読めない `format.json` で偽 |
-| `relocate` | 文字列・入れ子の辞書・列・タプル・コマンドの途中のパスを置き換える | `state.lock`・`state.v10-x` を置き換えない。パスが無ければ同じオブジェクトを返す | 文字列以外の値（数・None）はそのまま |
+| `relocate` | 文字列・入れ子の辞書・リスト・タプル・コマンドの途中のパスを置き換える | `state.lock`・`state.v10-x` を置き換えない。パスが無ければ同じオブジェクトを返す | 文字列以外の値（数・None）はそのまま |
 | `original` | `relocate` した値に通すと元に戻る | 上と同じ | 上と同じ |
 
 ## 旧位置のパスを読み替える所
@@ -380,7 +380,7 @@ plugins/ndf/
 | `read_marker` | `src/ndf/core/plan/runner.py` | 変更 | `read_marker(state_dir: Path, run: str) -> Optional[dict[str, Any]]`（変えない） | 読んだ承認の回答待ちのファイルの値に `relocate` を通して返す |
 | `stored_result` | `src/ndf/core/plan/runner.py` | 変更 | `stored_result(state_dir: Path, run: str) -> Optional[dict[str, Any]]`（変えない） | 読んだ結果に `relocate` を通して返す |
 | `_spec` | `src/ndf/core/plan/runner.py` | 変更 | `_spec(inv: Invocation) -> dict[str, Any]`（変えない） | `inv.plan.raw` と `inv.values` に `relocate` を通してから入力を組む |
-| `_paths_of` | `src/ndf/core/plan/runner.py` | 新設 | `_paths_of(record: Optional[dict[str, Any]], moved: bool) -> str` | 設計書の `run.json` の表に従い、`legacy` か `current` を返す |
+| `_paths_of` | `src/ndf/core/plan/runner.py` | 新設 | `_paths_of(record: Optional[dict[str, Any]], moved: bool) -> str` | 設計書の `run.json` の表に従い、`legacy`（要約とオーナーの名前を旧位置の形で求める実行）か `current`（新しい位置のまま求める実行）を返す |
 | `prepare` | `src/ndf/core/plan/runner.py` | 変更 | シグネチャは変えない | `_paths_of` が `legacy` なら、プランの中身（`plan.raw`）・`--set` の値（`sets`）・オーナーの名前の入力（`owner_of` の状態の保存先）に `original` を通してから、要約とオーナーの名前を求める |
 | `_record_run` | `src/ndf/core/plan/runner.py` | 変更 | `_record_run(inv: Invocation, end_head: Optional[str] = None) -> None`（変えない） | `run.json` に `paths`（`inv.paths`）を書く |
 | `Invocation` | `src/ndf/core/plan/runner.py` | 変更 | 欄 `paths: str = "current"` を足す | `prepare` が決めた値を `_record_run` へ渡す |
@@ -419,7 +419,7 @@ plugins/ndf/
 | `deserialize` | 旧位置のパスを入力に持つ実行を回復すると、新しい位置のパスで続く | パスの無い入力は変わらない | — |
 | `read_marker`・`stored_result` | 返る承認資料のパスが新しい位置にあり、そのファイルがある | — | — |
 | `_paths_of` | 表の 4 行のとおりの値を返す | 目印の無いリポジトリで `current` | — |
-| `prepare`（`runner`） | 移し替えの前からの保存先で、要約とオーナーの名前が変わらない。移し替えの後に、プランの中身と `--set` の値を新しい位置のパスで組み直しても、旧位置のパスで求めた要約と同じになる。移し替えの後に使い始めた保存先で `original` を通さない | 次の回でも `paths` が `legacy` のまま | — |
+| `prepare`（`runner`） | 移し替えの前から使っている状態の保存先（`--state-dir`）で、要約とオーナーの名前が変わらない。移し替えの後に、プランの中身と `--set` の値を新しい位置のパスで組み直しても、旧位置のパスで求めた要約と同じになる。移し替えの後に使い始めた状態の保存先で `original` を通さない | 次の回でも `paths` が `legacy` のまま | — |
 
 ## 呼び出し元の置き換え
 
@@ -481,7 +481,7 @@ plugins/ndf/
 `_dir_of` と `root_of` は、次のように振る舞う。
 
 - 環境変数の名前は、表 `locations` の行 `cross-work` の列 `env` から引く（`_shared_base`）。`location.BASE_ENV` は消す
-- `NDF_WORKTREE_BASE` に値があるときは、これまでの扱い（#4566）を保つ。置き場は `<保存先>/repo-<キー>/rf<PR>` である。新しい場所が無く、`<保存先>/rf<PR>/` のオーナーが自分と確かめられれば、その場所を使い続ける
+- `NDF_WORKTREE_BASE` に値があるときは、これまでの扱い（#4566）を保つ。置き場は `<保存先>/repo-<キー>/rf<PR>` である（`<保存先>` は `NDF_WORKTREE_BASE` の値）。新しい場所が無く、`<保存先>/rf<PR>/` のオーナーが自分と確かめられれば、その場所を使い続ける
 - 値が無いときは、新しい場所 `.ndf/var/work/rf<PR>` が無く、前の位置の `rf<PR>/` が途中の状態なら、前の位置を返す。移さない。push していないコミット（`work/`）と worktree の登録を、そのまま使い続けるためである
   - 前の位置は `<共通ディレクトリの親>/.worktrees/.ndf/rf<PR>` である（これまでの `default_base` と同じ求め方）
   - 途中の状態とは、`state.json` が読め、`LOG_ONLY_KEYS` のほかのキーを持つことである。片付けの済んだ場所とログだけの場所は使わない
@@ -522,7 +522,7 @@ plugins/ndf/
 | `evacuate` | `.ndf/tmp/` に目印と NDF の `.gitignore` だけがある worktree では、退避先ができない | `.ndf/tmp/` のほかのファイルは退避する | 中身が `*` の 1 行でない `.gitignore` は退避する |
 | `derived_locally` | linked worktree を `repo` にすると、`worktree` がメインディレクトリの `.worktrees/<ブランチ>` になる | `base` はこれまでどおりブランチ名 | git の外の `repo` で `RouteError` |
 | `_check_location` | 根の `.gitignore` に `.worktrees/` が無くても `ndf worktree create` が終了コード 0 で終わり、根の `.gitignore` が変わらない | — | 保存先が既にあれば `refused` |
-| `.git/` の下 | 新しい一時のリポジトリでスプリントを始め、工程を 1 つ進め、worktree を作り、cross の作業場所を用意した後、`.git/` の下に NDF のファイルが無い | worker の結果ファイルの保存先に `.git` の要素が無い | — |
+| `.git/` の下 | 新しい一時のリポジトリでスプリントを始め、工程を 1 つ進め、worktree を作り、cross-review と cross-refactoring の作業場所を用意した後、`.git/` の下に NDF のファイルが無い | worker の結果ファイルの保存先に `.git` の要素が無い | — |
 
 ## 設定の読み（`main_keys`）
 
@@ -547,7 +547,7 @@ plugins/ndf/
 | `settings_path` | `src/ndf/core/places.py` | 新設 | 「保存先を求める・用意する」の表にある | 行の `main_keys` が `keys` をすべて含めばメインディレクトリのファイル、そうでなければ今の worktree のファイルを返す |
 | `shared_file` | `src/ndf/domains/worktree/ndf_settings.py` | 変更 | `shared_file(main_dir: Path) -> Path`（変えない） | `places.settings_path("worktree", main_dir)` を返す |
 | `local_file` | `src/ndf/domains/worktree/ndf_settings.py` | 変更 | `local_file(main_dir: Path) -> Path`（変えない） | `places.file_path("worktree-local", main_dir)` を返す |
-| `_file` | `src/ndf/domains/worktree/ndf_settings.py` | 削除 | — | 表のパスを自分で起点に足す処理である。検査 `places` の (1) に当たるので消す |
+| `_file` | `src/ndf/domains/worktree/ndf_settings.py` | 削除 | — | 表のパスを自分で起点に足す処理である。検査 `places` が違反にする形（表の列 `root`・`path` を読む。下の「検査 `places`」の 1 つ目の形）に当たるので消す |
 | `load` | `src/ndf/domains/worktree/ndf_settings.py` | 変えない | `load(main_dir: Path) -> Optional[NdfSettings]` | `shared_file` のファイルを読み、個人設定を重ねる。ファイルが無ければ `None`。呼び出し元も変えない |
 | `path_of` | `src/ndf/domains/release/ndf_settings.py` | 変更 | `path_of(root: Path) -> Path`（変えない） | `places.file_path("release", root)` を返す |
 | `_main_dir` | `src/ndf/domains/release/cli.py` | 変更 | `_main_dir(args: argparse.Namespace) -> Path`（変えない） | `places.main_dir(Path(args.root))` を返す。git の外なら `--root` を返す（これまでのまま）。ブランチ戦略とリモートの名前を読む位置で、`release.json` を読む位置ではない |
@@ -611,20 +611,20 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `reset_results` | 削除のコミットが失敗する | フックの拒否・作業ディレクトリの異常 | `git commit` の終了コード | `GitError` を呼び出し元へ返す。担当を起動しない（I7） | cross-refactoring の停止の形（`precondition`）・終了コード 3 | フォルダは消えたままで、索引には削除が残る。次の起動の `reset_results` が同じ判定からやり直す |
-| `reset_results` | 索引から外せない | `git rm` の失敗 | `git rm` の終了コード | 上と同じ | 上と同じ | 上と同じ |
+| `reset_results` | 削除のコミットが失敗する | フックの拒否・作業ディレクトリの異常 | `git commit` の終了コード | `GitError` を呼び出し元へ返す。担当を起動しない（I7） | cross-refactoring の停止の形（`precondition`）・終了コード 3 | フォルダは消えたままで、インデックスには削除が残る。次の起動の `reset_results` が同じ判定からやり直す |
+| `reset_results` | インデックスから外せない | `git rm` の失敗 | `git rm` の終了コード | 上と同じ | 上と同じ | 上と同じ |
 | `reset_results` | フォルダか `.gitignore` を作れない | 権限 | `places.prepare` の `PlaceError` | 呼び出し元へ返す。担当を起動しない | 上と同じ | 再実行できる |
 
 ### 処理の手順
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `reset_results` | HEAD にも索引にも無い | フォルダを消し、`prepare` する。偽 |
+| `reset_results` | HEAD にもインデックスにも無い | フォルダを消し、`prepare` する。偽 |
 | `reset_results` | HEAD にある、`coding` が真 | フォルダを消し、`git commit -m <削除の件名> -- .cross_refactoring` を打ち、`prepare` する。真 |
-| `reset_results` | HEAD に無く索引にだけある、`coding` が真 | `git rm -r --cached -- .cross_refactoring` を打ち、フォルダを消し、`prepare` する。偽 |
-| `reset_results` | HEAD か索引にある、`coding` が偽 | `git rm -r --cached --ignore-unmatch -- .cross_refactoring` を打ち、フォルダを消し、`prepare` する。偽 |
+| `reset_results` | HEAD に無くインデックスにだけある、`coding` が真 | `git rm -r --cached -- .cross_refactoring` を打ち、フォルダを消し、`prepare` する。偽 |
+| `reset_results` | HEAD かインデックスにある、`coding` が偽 | `git rm -r --cached --ignore-unmatch -- .cross_refactoring` を打ち、フォルダを消し、`prepare` する。偽 |
 
-- 「HEAD にある」は `git ls-tree HEAD -- .cross_refactoring` の出力が空でないこと、「索引にある」は `git ls-files .cross_refactoring` の出力が空でないことで判定する
+- 「HEAD にある」は `git ls-tree HEAD -- .cross_refactoring` の出力が空でないこと、「インデックスにある」は `git ls-files .cross_refactoring` の出力が空でないことで判定する
 - 削除のコミットの件名は、NDF が足したと分かる固定の文（`launch_decide` の定数）にし、GitHub の closing keywords を含めない
 
 ### 内部のデータと定数
@@ -645,8 +645,8 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `reset_results` | 未追跡の作業ファイルがある作業場所で、起動の時点で `git ls-files .cross_refactoring` が空 | HEAD にあった作業場所で HEAD が削除だけのコミット 1 つ進み、ステージ済みの変更が索引に残る。索引にだけある作業場所で HEAD が動かない。読み取りの工程で HEAD が動かない | コミットの失敗で担当を起動しない |
-| 起点を取る所 | 項目の起点が削除のコミットになる。2 つの最終ゲートの直しで、担当の偽物に範囲の中だけを直させると、範囲の検査が通る。手元の最終ゲートは、直しの後・検査の前に中断して再開しても検査が通る | `info/exclude` に行が足されない。手元の最終ゲートは、送るコミットが無い周で削除のコミットを足さない | — |
+| `reset_results` | 未追跡の作業ファイルがある作業場所で、起動の時点で `git ls-files .cross_refactoring` が空 | HEAD にあった作業場所で HEAD が削除だけのコミット 1 つ進み、ステージ済みの変更がインデックスに残る。インデックスにだけある作業場所で HEAD が動かない。読み取りの工程で HEAD が動かない | コミットの失敗で担当を起動しない |
+| 起点を取る所 | 項目の起点が削除のコミットになる。2 つの最終ゲート（工程の最後の検証。必須のチェックを使う `final_gate.py` と手元のテストを使う `local_gate.py`）の直しで、担当の偽物に範囲の中だけを直させると、範囲の検査が通る。手元の最終ゲートは、直しの後・検査の前に中断して再開しても検査が通る | `info/exclude` に行が足されない。手元の最終ゲートは、送るコミットが無い周で削除のコミットを足さない | — |
 
 ## 証跡と解析の保存先
 
@@ -665,7 +665,7 @@ plugins/ndf/
 
 満たす決定: 決定 3、受け入れ条件 #4243-1・5・6、I2・I3
 
-この詳細設計では、設計書の「構成要素」の検査 `places` の 3 つの形を、`src/ndf/` の Python のファイルの構文木で見つける。見るのは呼び出し・パスの連結・文字列リテラルだけで、変数の値は追わない。
+この詳細設計では、設計書の「構成要素」の検査 `places` の 3 つの形（(1) 表の列 `root`・`path` を読む、(2) git の共通ディレクトリを求める、(3) 保存先の表に無い NDF のパスを文字列リテラルで直に書く）を、`src/ndf/` の Python のファイルの構文木で見つける。見るのは呼び出し・パスの連結・文字列リテラルだけで、変数の値は追わない。
 
 ### 関数の仕様
 
@@ -737,7 +737,7 @@ plugins/ndf/
 
 | ファイル | 直す中身 |
 | --- | --- |
-| `plugins/ndf/skills/worktree/SKILL.md`・`references/test-execution.md`・`schemas/registry.schema.json` | レジストリと退避した worktree の保存先を `.ndf/var/` にする。根の `.gitignore` に `.worktrees/` を登録する手順を消す。証跡の `info/exclude` の記述を消す。`test-execution.md` の「環境ファイルを置く」の、スロット固有の上書き値（資格情報）の保存先を、`ndf places path ndf-var --prepare` で得たフォルダの下の `testenv-env/<環境名>/`（所有者だけが読み書きできる権限）にする |
+| `plugins/ndf/skills/worktree/SKILL.md`・`references/test-execution.md`・`schemas/registry.schema.json` | レジストリと退避した worktree の保存先を `.ndf/var/` にする。根の `.gitignore` に `.worktrees/` を登録する手順を消す。証跡の `info/exclude` の記述を消す。`test-execution.md` の「環境ファイルを置く」の、スロット（テスト環境を並べて動かすときの割り当て）固有の上書き値（資格情報）の保存先を、`ndf places path ndf-var --prepare` で得たフォルダの下の `testenv-env/<環境名>/`（所有者だけが読み書きできる権限）にする |
 | `plugins/ndf/skills/cross-refactoring/SKILL.md` | 作業場所の保存先を `.ndf/var/work/` にし、`.cross_refactoring/` の作り直しを書く |
 | `plugins/ndf/skills/development-workflow/references/loop.md` | 開発ループの記録の保存先を `.ndf/var/state/loops/<名>/record.jsonl` にする（`ndf places path ndf-state` で得る） |
 | `plugins/ndf/skills/development-workflow/references/project-analysis.md` | 書き込みのロックを `.ndf/var/locks/branch-strategy.lock` にする |
