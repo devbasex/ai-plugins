@@ -211,13 +211,16 @@ ndf plan wait plan-1101.json plan-1102.json plan-release-dev.json
 3. `wait` が 0 で終わり、キューの結果が `gate`（開発版の facts のステップのリリース承認ゲート）なら、承認資料を添えて本番の承認（`ndf-gate:2`）を取る。
    利用者が回答したら、利用者に示した時点のキューの結果の `routes` から、回答に対応する `ndf plan next`（`--answer <回答> --by human` まで入っている）をそのまま打つ。
    引数は足さない。`--reason`・`--key` を補うのは、`ndf progress` の承認ゲートが返す `ndf answer` のときだけである
+
+   状態のファイルが無いスプリントでは、質問する前に `ndf release-steps present --pr <リリースの PR> --material <承認資料>` で提示する
+   （[承認からマージまでの手順](production-merge.md#承認からマージまでの手順)の手順 1）。`gate` が返ったら、その内容で 1 回だけ質問する。
+   同じ回答で、上の `ndf plan next` と、`present` の `routes` の `answer`（`--by user` を足す。手順 2）の両方を打つ。
+   `present` より前に得た回答では `answer` を打たない
 4. 承認の後、リリースのワークフローを `new release --channel prod --dev-state <開発版のプランの状態ディレクトリ> --state <状態>` で作り、
    `queue <リリースのワークフロー>` と `wait <リリースのワークフロー>` をバックグラウンドで起動する。リリースのワークフローの先頭の `approve` が、
    開発版の facts の承認したコミットと 3 の記録を照らして承認資料へ承認の記録を書く（記録が無い・facts の後に承認資料が
-   書き直されていれば、書かずに承認ゲートで止まり `release` へ進まない）。状態のファイルが無いときは、3 の回答を承認の記録に
-   使わない。`approve` の前に、[承認からマージまでの手順](production-merge.md#承認からマージまでの手順)の手順 1・2 で
-   提示して回答を取り直す。`ndf release-steps present --pr <番号> --material <承認資料>` で提示し、`gate` が返ったら
-   その内容で利用者に質問する。回答を得てから、`routes` の `answer` に `--by user` を足して打つ。`present` より前に得た回答では打たない。
+   書き直されていれば、書かずに承認ゲートで止まり `release` へ進まない）。状態のファイルが無いときは、3 で打った `answer` が
+   承認の記録になるので、質問し直さない。
    リリースのワークフローのステップの最後はクリーンアップ（`ndf release-steps cleanup`）で、リリースの PR（`release/v<バージョン>` → main）と
    スプリントの PR（`--prs`）のブランチ・worktree を片付ける。`git branch -D` が要るブランチがあれば承認ゲートで止まる
 5. どこかのプランが止まったら、原因を直してから `queue --resume <パス>` と `wait <パス>` をバックグラウンドで起動する。
@@ -263,7 +266,8 @@ ndf plan wait plan-1101.json plan-1102.json plan-release-dev.json
 - ステージの番号とプランのファイル名は `new sprint` の出力（`sprint.json` の `ステージ`）が正である
 - `--state` を渡さないスプリントのリリース承認ゲートでは、先に `ndf release-steps present --pr <番号> --material <承認資料>` で
   提示する。`gate` が返ったら、その内容で利用者に質問する。回答を得てから、`routes` の `answer` に `--by user` を足して打つ
-  （[承認からマージまでの手順](production-merge.md#承認からマージまでの手順)の手順 1・2）
+  （[承認からマージまでの手順](production-merge.md#承認からマージまでの手順)の手順 1・2）。キューの結果が返す `ndf plan next` も
+  同じ回答で打ち、質問は 1 回にする
 - 確定仕様化・振り返り・棚卸しは `normal` のプランが持たないため、supervisor で回す（[agent-layers.md](agent-layers.md) の表のマージ・仕上げの行）
 - 本番の後に続けるコマンドは [relay.md](relay.md)、`pace: fast` と `pace: auto` の並びは [pace.md](pace.md) にある
 

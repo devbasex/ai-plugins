@@ -91,6 +91,17 @@ GitHub Release を作る（CD のある場合は workflow が作り、会話の�
    | `dispatched`・`running`・`queued` | 結果の `next`（`--wait-run`・`--wait-listed`・`--wait-queue`）を背景で打つ。待ちの結果も同じ表で読む |
    | `done` | 終わる |
 
+   **ベースブランチへ戻す。** 次の 2 つの両方に当たる設定では、版上げと CHANGELOG をベースブランチへ戻すまでがリリースである。
+   `ndf ci merge` と人のマージは、戻す PR を作らない。
+
+   - `release.cd` が `null`
+   - `release_strategy` が `merge_base_branch` か `release_branch`（`approval.target` が `production_pr` の設定を除く）
+
+   `outputs.merger` が `ndf_ci_merge` なら `ndf ci merge` が `ok` で終わった後に、`human` なら人がマージした後に、
+   `ndf release-steps merge --root . --pr <番号> --budget 3600` を背景で打つ。マージ済みの PR を渡すと、本番ブランチから
+   ベースブランチへ戻す PR を作ってマージする。止まったら理由を直して同じコマンドを打ち直す。`review` では、
+   上の「レビューで承認する設定のマージ」で打つ `ndf release-steps merge` が戻すところまで行う。
+
 4. **止まったら、次の表で再開する。** 表に無い止まり方は、結果の理由を利用者に伝える
 
    | 止まった結果 | 再開の手順 |
@@ -163,8 +174,16 @@ GitHub Release を作る（CD のある場合は workflow が作り、会話の�
 
 工程の `design-merge` が `approval_stale` で止まった結果に `outputs.carry_path` があれば、会話で受けた回答を工程へ引き継げる。
 引き継ぐと、流し直した承認ゲートは同じ質問を繰り返さない。
-承認ゲートが回答を待っているだけなら `ndf plan next --answer <回答> --by human` を打つ。工程の外で作った設計 PR は対象外で、工程を流し直して設計承認ゲートから回答する。回答のファイルを書いた工程では、回答を使えなくなっても、MVV 判定で承認ゲートを省かずに質問する。`outputs.carry_path` が無い結果では、ファイルを書かずに `routes.retry` と `next` を打つ。
+回答のファイルを書いた工程では、回答を使えなくなっても、MVV 判定で承認ゲートを省かずに質問する。`outputs.carry_path` が無い結果では、ファイルを書かずに `routes.retry` と `next` を打つ。
 たとえば、残っている MVV 判定が今の HEAD やマージ先のものでないときは、この項目が無い。流し直しで判定を打ち直し、打ち直した判定で承認ゲートを省けなければ、承認ゲートが質問する。
+
+次の 2 つの場合は、この引き継ぎを使わない。
+
+- `approval_stale` で止まる前で、設計承認ゲートが回答を待っている: 利用者に示した結果の `routes` にある、回答に対応するコマンドを
+  [approval-answer.md](approval-answer.md) のとおりに打つ
+- 工程の外で作った設計 PR: 工程を流し直し、設計承認ゲートで回答する
+
+引き継ぐ手順は次のとおりである。
 
 1. 利用者へ `outputs.carry_question` の文と、`outputs.carry_material_path` の承認資料を見せる
 2. 回答を受けたら、ほかの操作より先に、下の JSON を `outputs.carry_path` へ書く。親ディレクトリが無ければ作る。同じディレクトリの
