@@ -127,7 +127,11 @@
 ## 切り戻し手順
 
 - スプリントの PR のマージの前は、スプリントブランチを破棄すれば戻る。ruleset を外していた場合は `markdown-link-check` を戻す
-- マージの後は revert の PR を出し、ジョブが main に戻った後で ruleset へ `markdown-link-check` を戻す
+- マージの後は、次の順で戻す。ruleset へ戻すのは revert の PR のマージの前である。revert の PR はジョブ `markdown-link-check` を復活させるので、ruleset にその名前が無いままだと、必須のチェック `required-checks-check` が「未登録」で落ちてマージできない
+  1. revert の PR を出す
+  2. マージの直前に、ruleset の必須のチェックへ `markdown-link-check` を戻す
+  3. revert の PR の `required-checks-check` を打ち直し、通ることを確かめてマージする
+  4. 手順 2 から 3 のマージまでの間は、ほかの PR の `required-checks-check` が「消えた必須」で落ちることがある。落ちた PR は、マージの後にブランチを main へ追従させる
 
 ## 完了の定義
 
