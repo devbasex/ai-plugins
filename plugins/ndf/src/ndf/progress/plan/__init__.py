@@ -683,9 +683,34 @@ def ask_request(conn: sa.Connection, pid: str, wrapper: str, question: dict[str,
     held = next((r for r in view.open_requests() if _same_question(r, name, question)), None)
     if held is not None:
         return held.key, False
-    fields = ("tool_use_id", "session_id", "questions", "cwd", "at", "source")
+    fields = ("tool_use_id", "session_id", "questions", "cwd", "at", "source", "reading")
     body = {"kind": QUESTION_KIND, "lane": name, "wrapper": wrapper, **{k: question.get(k) for k in fields}}
     return open_request(conn, pid, body, f"レーン {name} の質問（AskUserQuestion）", model.WORKFLOW_ACTOR), True
+
+
+# 区分の無い質問をレーンが自分で決めて記録するときの書き込み元（`ndf lanes decided` はレーンの conductor が打つ）
+DECIDER_ACTOR = lane.PHASE_ACTOR
+
+
+def record_decided(conn: sa.Connection, sprint_id: str, questions: Any, choice: str, reason: str) -> int:
+    """レーンが自分で決めた区分の無い質問を、計画の `lane_decided` として記録する（#4304）。事象の番号を返す。
+
+    レーンの作業（スプリントを持つ行）が無ければ断り、報告に書いて拒否の通算を戻す手順を示す。
+    """
+    found = lane.sprint_row(conn, sprint_id)
+    if found is None:
+        raise model.Refused(NOT_A_LANE_SPRINT.format(sprint_id=sprint_id))
+    plan_id, name, row = found
+    lane.lock_plan(conn, plan_id)
+    payload = {"row": row.key, "questions": questions, "choice": choice, "reason": reason}
+    (seq,) = _append(conn, plan_id, [model.EventDraft("lane_decided", DECIDER_ACTOR, name, payload=payload)])
+    return seq
+
+
+NOT_A_LANE_SPRINT = (
+    "スプリント {sprint_id} はレーンの作業に無く、決めた質問を記録できない。決めたことと理由を今の工程の報告に書き、"
+    '`ndf relay denials-reset "$NDF_RELAY_NAME"` を打つ'
+)
 
 
 def close_request(conn: sa.Connection, pid: str, key: str, reason: str, actor: str = "organizer", level: Optional[str] = None) -> None:

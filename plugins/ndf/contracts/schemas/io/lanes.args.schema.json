@@ -108,6 +108,38 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "decided",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "sprint_id": {
+          "type": "string",
+          "x-ndf-positional": true
+        },
+        "--questions": {
+          "type": "string",
+          "description": "AskUserQuestion の questions を書いた JSON のファイル"
+        },
+        "--choice": {
+          "type": "string",
+          "description": "選んだ選択肢（推奨の選択肢）"
+        },
+        "--reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subcommand",
+        "sprint_id",
+        "--questions",
+        "--choice",
+        "--reason"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "idle refresh",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
