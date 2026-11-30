@@ -7,6 +7,7 @@
 - シート: 行が上限の判定を通って得る、マシン全体の稼働中の数の 1 本分。この設計では、実装の待ちや承認の回答を待つ行はラッパー（レーンの claude を包んで動かす中継のプロセス）を止めてシートを返し、再開するときに取り直す
 - 手: 耐久ワークフローの判断（`run_decide`）が作る 1 回分の操作（`Launch`・`Vacate`・`Settle`）
 - 出し直しの起動: 承認の質問が回答の無いまま無くなった返却済みの行の conductor を起動し直し、質問をもう一度出させること
+- スロット: マシン全体で同時に稼働中に数えるレーンの本数の上限の、1 本分。シートは、行がスロット 1 本分を得たという数え上げ（行ごとの記録）である
 
 遷移の番号は次のとおりである（条件と失敗の扱いは設計書の表）。
 
@@ -212,8 +213,8 @@ plugins/ndf/
 
 - `held_seats`・`count`・`admitted` は変えない。`lanes_of` の値を読むためである
 - `judge` は上から順に当てる。(1) 行が無ければこれまでどおり。(2) `awaiting_next` なら、シートの状態によらず `RESUMING`。(3) `VACATING`・`VACATED` で `seat.wait` が `held:` なら `HELD`、`gate:` なら `WAITING_ANSWER`。(4) `RESEATING` なら `RESUMING`。(5) `row.regated` が真で、`sprint == SPRINT_GATE`、一覧を読めて、ラッパーが動いていなければ `ENDED`。(6) ほかはこれまでの順。(2)〜(4) は `STALL_KINDS` に入らない
-- `classify` の今の順は、(1) 一覧を読めなければ `carry`、(2) ラッパーが動いていれば `done`、(3) 回答待ちのリクエストが開いていれば `carry`、(4) スプリントの記録を読めないか工程が動いていれば `carry`、(5) ほかは `lost` である（(3)(4) の中止した計画の例外は今のまま）。返却済みの条件は (2) と (3) の間に足す
-- `gate_question` は `metrics.gate.id` を読む。この値が承認ゲートの工程の待ちの結果に載ることは、`gate/entry.py` の `present` で確かめた（設計書の「未確認のまま残ること」の 1 行目）。プランの中の承認ゲートと、提示が重なって質問を作れなかった結果には載らず、None になる
+- `classify` の今の順は、(1) 一覧を読めなければ `carry`、(2) ラッパーが動いていれば `done`、(3) 回答待ちのリクエストが開いていれば `carry`、(4) スプリントの記録を読めないか工程が動いていれば `carry`、(5) ほかは `lost` である（(3)(4) の中止した計画の例外は今のまま）。`carry` は次の観測まで持ち越す、`done` は指示を終わったことにする、`lost` は消えたとみなして起動し直す、という分類である。返却済みの行を `done` にする条件は (2) と (3) の間に足す
+- `gate_question` は `metrics.gate.id` を読む。この値が承認ゲートの工程の待ちの結果に載ることは、コードで読んだ（`gate/entry.py` の `present` が `gate/asking.py` の `gate_result` を返す）。実行した結果では確かめていない（設計書の「未確認のまま残ること」の 1 行目）。プランの中の承認ゲートには載らず、None になる。承認資料を出す操作が、回答・開き直し・別の提示と同時になって質問を作らなかった結果（`gate/asking.py` の `busy_result`）も同じである
 
 ### 単体テストの観点
 
@@ -253,7 +254,7 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_read_gate` | 計画・レーン・実行中の行を引けない、待ちの結果を読めない | 計画の外の名前・DB の停止・提示の重なり | `_read_gate` | 既定値（`gate` なし）で続ける | リクエストはこれまでどおり開く | その行は返さず数え続ける |
+| `_read_gate` | 計画・レーン・実行中の行を引けない、待ちの結果を読めない | 計画の外の名前・DB の停止・承認資料の提示がほかの操作と同時になった | `_read_gate` | 既定値（`gate` なし）で続ける | リクエストはこれまでどおり開く | その行は返さず数え続ける |
 | `_read_gate` | 質問のファイルを読めない | 壊れた `question.json` | `_read_question` | 呼び出し元へ返す | これまでと同じ `PlanInputError` | 打ち直せる |
 | `_read_gate` | `ndf progress wait` が `relay.lanes-ask-gate`（20 秒）を超える | 承認資料の作成と GitHub の読み取りに時間を使う | `launch.sprint_wait` が None を返す | 打ち切り、既定値（`gate` なし）で続ける | 出さない。リクエストはこれまでどおり開く | その行は返さず数え続ける |
 
@@ -295,10 +296,10 @@ plugins/ndf/
   - 対象: 実行中のスプリントの行で、返却済み・`seat.wait` が `gate:<Q>`・`awaiting_next` でないもの。中止した計画では空を返す
   - 手順: `found.sprint(sid)`（`ndf progress wait <ID> --timeout 0`）を打ち、その後でスプリントの記録を読む。順を逆にすると、この呼び出しが起こした差し戻し（`present` → `_restart`）を次の観測まで見落とす。`judge_lanes` はシートありでない行を読まないので、行ごとに 1 回である
   - 事後条件: 次の 3 つがそろう行だけを返す
-    1. `store.is_live` が偽
+    1. `store.is_live` が偽（同じスプリントの記録を流す処理か `ndf progress next` が、実行中でも起動の途中でもない）
     2. 記録に `gate_id == Q` の事象 `answered`（`run.ANSWERED`）が無い
     3. 次のどちらかが成り立つ。スプリントの記録から `run.decide` が決める手が `GATE` でない。または、`gate_question` が Q と違う質問の id を返す（None は違う id に数えない）
-  - 提示が重なって `ndf progress wait` が `gate` でない結果を返しても、記録が承認ゲートの待ちなら返さない
+  - 承認資料の提示がほかの操作（回答・開き直し・別の提示）と同時になって `ndf progress wait` が `gate` でない結果を返しても、記録が承認ゲートの待ちなら返さない
   - 記録を読めなければ返さない（次の観測で読み直す）。`progress/run` の読み取りだけを使い、`progress/gate` は import しない
 - `_seat_items`
   - `seats`: 実行中のスプリントの行の（レーン, 行, スプリント, `status`, `seq`）
@@ -376,7 +377,7 @@ plugins/ndf/
 | `vacate_lane` | ラッパーを止められない | `ndf relay stop` の失敗 | `launch.stop` の結果 | 再試行（手のキーで数える） | 回数が尽きたら `halt_failed` のリクエストを 1 回 | 行は返却中のまま数える。人が止めれば `Settle` が T2 を書く |
 | `vacate_lane`・`settle_seat` | 一覧を読めない・状態が違う | 同上・古い手 | 各手順 | 呼び出し元へ `stale` | 出さない | 失敗に数えない。次の観測で打ち直せる |
 | `_confirm_seat` | 一覧を読めない | 同上 | `launch.wrappers()` | 呼び出し元へ None | 出さない | 取り直し中のまま数える |
-| `_reseat` | 上限・起動の排他を取れない | ほかのレーンがスロットを使う | `machine.admitted` | 呼び出し元へ返す（待ち） | `ndf lanes status` の読み方は変わらない | 返却済みのまま。次の観測で打ち直せる |
+| `_reseat` | 上限・起動の排他を取れない | ほかのレーンがマシン全体の上限の分のスロット（シートの数え上げの枠）を使っている | `machine.admitted` | 呼び出し元へ返す（待ち） | `ndf lanes status` の読み方は変わらない | 返却済みのまま。次の観測で打ち直せる |
 | `_reseat` | 起動の失敗 | tmux・起動の確かめ・応答待ちの切れ | `go` の結果と一覧 | 再試行（手のキーで数える） | 回数が尽きたら `launch_failed` のリクエスト | 上の表のとおり。2 本目は起動しない |
 | `launch_lane` | `launch.Unsupported` | 起動の入力を組めない | `first_input` | これまでどおり `final` の失敗 | `launch_failed` | 行は返却済みのまま |
 
@@ -429,7 +430,7 @@ plugins/ndf/
 | `_after_launch` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない（`act` は `Launch \| Vacate`） | `stale` を失敗に数えず、`Vacate` を止める手と同じに扱う |
 | `_fail` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない（同上） | `Vacate` の尽きた失敗を `final`・`halt_failed` にする |
 
-- `_seated`: 行が返却中・取り直し中か、`vacates` に載れば None。目標の再設定（`goal` があり `recovery` でない）は、シートありでなければ None。返却済みなら `seat=<観測の seq>`。`seats` に無いスプリントはそのまま返す。出し直しの起動（`regate` がある）は目標の再設定の条件に当てない
+- `_seated`: 行が返却中・取り直し中か、`vacates` に載れば None。目標の再設定の手（`goal` があり `recovery` でなく、`regate` も無い）は、行がシートありでなければ None。それ以外の手は、行が返却済みなら `seat=<観測の seq>` を持たせる。`seats` に無いスプリントはそのまま返す。出し直しの起動（`regate` がある）は `goal` を持つが、目標の再設定には含めず「それ以外の手」として扱う
 - 出し直しの起動
   - 作る手: `_launches` は `regates` の各行から `Launch(lane, row, goal=sid, regate=Q)` を作り、`_seated` へ通す（返却済みの行は `seat=<観測の seq>`、打ち直すシートありの行は 0）
   - キー: `regate:<sid>:<Q>`
