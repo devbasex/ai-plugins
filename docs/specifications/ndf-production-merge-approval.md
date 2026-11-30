@@ -90,10 +90,11 @@ graph TD
 
 途中の工程で承認を待つと、後のリリース承認ゲートと合わせて 2 回承認することになる。そのため、工程の途中では待たない。
 
-### 証跡を書く 3 つの経路
+### 証跡を書く 4 つの経路
 
 | 経路 | 流れ |
 | --- | --- |
+| 会話のセッションのリリース承認ゲート | `ndf release-steps answer --by user` が回答の正本（`ndf:release-approval`）を書き、マージする主体が `ndf ci merge` で本番へ反映されるときだけ、正本から写しを作る。写しは「元の回答:」の行を持ち、`ndf ci merge` は元の回答が今も有効な最新の回答のときだけ数える（[ndf-release-approval-from-settings.md](ndf-release-approval-from-settings.md)） |
 | 工程の承認ゲート（設計・リリース） | `ndf answer` が、提示した対象と今の PR を照らし、証跡を書いてから回答を記録する。同じ回答をもう一度送っても、証跡は増えない |
 | MVV 判定の通過 | 設計承認ゲートを省くとき、工程を進める操作（`next`）が MVV 判定の承認を確定する前に、担い手 `mvv` の証跡を書く。判定のコマンドは判定の記録だけを書くので、コマンドを直接打っても証跡は出ない。リリース承認ゲートは省かない。判定は、レビューで人の判断に回した指摘を読むが、リリースではどの PR の指摘まで読むかが決まっていないためである（ https://github.com/devbasex/ai-plugins/issues/4105 で決めるまで） |
 | 単発のプランの承認待ち | `ndf plan next <プラン> --answer <回答> --by human` が回答を記録し、`approve-*`・`reject-*` のステップの `ndf ci answer` が証跡を書く |

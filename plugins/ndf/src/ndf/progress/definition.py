@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+import functools
 import graphlib
 import hashlib
 import json
@@ -573,6 +575,29 @@ def load_definition(mode: str) -> stages.Snapshot:
     if mode not in modes():
         raise WorkflowDefError([f"モード {mode} の定義が無い（あるのは {', '.join(modes())}）"])
     return build(contracts.load_json(f"{MODES_DIR}/{mode}.json"), _stage_docs())
+
+
+@functools.cache
+def _current_optional_inputs(mode: str, load: Callable[[str], stages.Snapshot]) -> dict[str, tuple[str, ...]]:
+    """モード `mode` の今の定義（`load` で読む）の、工程ごとの任意の入力（工程の名前 → キー）。モードの定義が無ければ空。
+
+    `load` をキーに含めるので、定義の読み方を差し替えたときに、前の読み方で覚えた値を返さない。"""
+    if mode not in modes():
+        return {}
+    return {s.name: s.optional_inputs for s in load(mode).stages}
+
+
+def with_current_optional_inputs(snap: stages.Snapshot) -> stages.Snapshot:
+    """保存した定義の工程に、同じモードの今の定義が後から足した任意の入力を補う（#4972）。
+
+    工程の入力は保存した定義のキーだけを文脈から取るので、更新の後に足した任意の入力（工程「実装」の `run` など）は、
+    更新より前に作ったステートマシンに届かない。任意の入力は文脈に無ければ読まないので、補っても振る舞いは変わらない。"""
+    current = _current_optional_inputs(snap.mode, load_definition)
+    rows = []
+    for s in snap.stages:
+        added = tuple(k for k in (current[s.name] if s.name in current else ()) if k not in s.optional_inputs)
+        rows.append(dataclasses.replace(s, optional_inputs=(*s.optional_inputs, *added)) if added else s)
+    return dataclasses.replace(snap, stages=tuple(rows))
 
 
 def stage_io(name: str) -> stages.StageDef:

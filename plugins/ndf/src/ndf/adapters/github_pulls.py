@@ -85,6 +85,12 @@ def _oid_of(commit: Any) -> str:
     return text_of(commit.get("oid")) if isinstance(commit, dict) else ""
 
 
+def merge_commit_of(node: dict) -> Optional[str]:
+    """PR の GraphQL の応答 `node` のマージコミットの oid（応答にマージコミットが無ければ None）。"""
+    commit = node.get("mergeCommit")
+    return _oid_of(commit) if isinstance(commit, dict) else None
+
+
 def account_id_of(raw: Any) -> int:
     """GitHub が発行するアカウント ID（REST の `user.id`・GraphQL の `databaseId`）。無い・読めなければ 0。"""
     if not isinstance(raw, dict):
@@ -159,7 +165,7 @@ class Authored(NamedTuple):
     created: datetime | None = None
     # コメントの ID（REST の `id`。自分が書いたコメントを消すのに使う。#4580）。無ければ 0
     comment_id: int = 0
-    # 投稿の時刻（REST の `created_at`。最後のリリース記録より後の振り返りかを比べる。#4735）。無ければ空
+    # 作成の時刻（REST の `created_at`。キューの検査が追加の記録と項目の追加時刻を比べ（#4795）、最後のリリース記録より後の振り返りかを比べる（#4735））。無ければ空
     created_at: str = ""
 
     @classmethod

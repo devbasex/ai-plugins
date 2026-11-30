@@ -11,6 +11,38 @@
 
 ## [Unreleased]
 
+## [ndf 11.0.61] - 2026-11-30
+
+### 利用者向けの変化
+
+- 本番へのリリースを承認するときの質問と承認資料を、リポジトリの設定（`.ndf/project.json`）が実際に行う操作と、PR の実際のマージ先をもとに作る。タグも GitHub Release も作らないリポジトリでは、タグの公開を尋ねない（#4848）
+- 本番へのリリースを会話で承認すると、1 回の承認で PR のマージまで進む。承認は PR のコメントに記録し、マージする処理（`ndf ci merge` か CD の workflow）がそのコメントを確かめる（#4848）
+  - 承認の後に PR の内容・マージ先・設定が変わると、承認は無効になり、マージせずに止まる（`approval_stale`）。もう一度承認する
+  - マージのしかたは、設定の `merge.method` に従う
+- merge queue を使うリポジトリでは、順番を待つ間に承認の取り下げや設定の変更があれば、PR をキューから外す（#4848）
+- 11.0.60 より前に始めた作業が、実装の途中でエラー（run が無い）になって進めない不具合を直した（#4978）
+- 設計の承認の前のチェック（`ndf plan units`）は、受け入れ条件の数を GitHub の Issue の本文ではなく要求仕様書をもとに判定する（#4981）
+  - リファクタリングの作業（`legacy-refactor`）は今までどおり Issue の本文を使う。この作業でコマンドを手動で実行するときは `--mode legacy-refactor` を付ける
+
+### 移行の手順
+
+- **すべてのリポジトリ**: `ndf plan units` は、`.ndf/project.json` にブランチの方針（`branch_strategy`）が無いと止まる（`legacy-refactor` を除く）。無ければ書く（#4981）
+- **`merge.method: merge-queue` で、会話の承認の後に `ndf ci merge` がマージするリポジトリ**: 承認がまだ有効かを queue の中で確かめる GitHub Actions の workflow（テンプレート `plugins/ndf/skills/release/assets/workflows/ndf-release-queue-check.yml`）と、GitHub の ruleset の設定が要る。無いと PR をキューに入れずに止まる。手順は `docs/specifications/ndf-release-approval-from-settings.md` の「運用」にある。それ以外のリポジトリは何もしなくてよい（#4848）
+- **任意: 承認の後に会話から CD の workflow を起動する形（`release.cd.merge_on: dispatch`）へ移るリポジトリ**: 先に CD の workflow をテンプレート（`ndf-release.yml`）で置き換え、その後で設定に `merge_on: dispatch` を書く。移らなければ何もしなくてよい（#4848）
+
+## [ndf 11.0.60] - 2026-11-30
+
+### 利用者向けの変化
+
+- 守る要求は、リポジトリで管理する要求仕様書（`issues/issue-<番号>-requirements.md`）に書くようになった。Issue の本文は起票した人の報告のまま残る（#4760）
+- 要求仕様書はコマンド `ndf records requirements show` で読む（#4760）
+- 同じ要求仕様書で扱う Issue が複数あるときは、まとめ用の Issue を 1 件起票する（#4760）
+- 受け入れ条件ごとの確認の表は、リリースの時点でリリース記録にコピーし、`ndf records close-release` が Issue を閉じて表を整理する（#4760）
+
+### 移行の手順
+
+- 更新の前に始めた作業は、`requirements-design` の `references/in-progress-work.md` の手当てを 1 回行ってから再開する（#4760）
+
 ## [ndf 11.0.59] - 2026-11-30
 
 ### 利用者向けの変化

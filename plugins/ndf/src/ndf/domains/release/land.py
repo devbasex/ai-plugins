@@ -17,6 +17,12 @@
 8. 本番ブランチへ入れた後、同期の PR が要るリリース方式（`route_decide.route_of` の `sync`）なら、本番ブランチから
    ベースブランチ宛ての PR を作り（開いたものがあれば使い直す）、必須のチェックの後に merge commit でマージする
 
+CD の workflow が打つ `release-steps merge` は、判定で読んだマージ先の設定（`approval_state` の `Gauged`）で `Lander` を作る
+（`config_oid` を持つ）。証跡の読み直しのたびにマージ先の設定を読み直し、提示か SSOT が固定した 4 行と照らす（#4795 の I2）。マージ先の
+設定が判定の後に変わった・提示の後にマージ先を本番以外へ変えた PR は、マージせずに承認待ちで止まる。戻す PR は、ベースブランチの
+merge queue があればその方式でキューへの追加だけを送り、無ければ merge commit でマージする。`--approval`（承認の SSOT のコメントの ID）を
+受けた実行は、その承認だけで進み、本番の PR を確かめた直後にリリース記録を書き、戻す PR も終えたら後処理の完了の記録を 1 件書く。
+
 `approval.via: review` の設定では、承認は GitHub のレビュー（ruleset の承認の規則）が持ち、NDF は証跡の代わりに write 以上の人の
 最新の承認のレビューのコミットを今の head と比べる（書き手は `github`。`trail.trail_writer`）。迂回でマージするときの証跡の検証は、担い手が MVV 判定の証跡を数えない（#3506 の I9）。
 """
@@ -29,22 +35,22 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from http import HTTPStatus
+from pathlib import Path
 from typing import NamedTuple, Optional
 from urllib.parse import quote
 
 from ndf.adapters import ci, merge_queue
 from ndf.adapters.github import MERGE_COMMIT, MERGE_QUEUE_PENDING, GitHub, GitHubError, MergeOutcome, Pull, text_of
-from ndf.adapters.github_rules import BYPASS_ORDER, RuleFacts
+from ndf.adapters.github_rules import BYPASS_ORDER, REQUIRED_RULE, RuleFacts
 from ndf.adapters.publish import Publisher
 from ndf.contracts import facts
-from ndf.core import json_pointer
+from ndf.core import branch_strategy, json_pointer, merge_method, release_config
 from ndf.core.branch_strategy import TRAILER_HEAD, TRAILER_PR, TRAILER_TIP, Strategy
-from ndf.domains.release import approval_decide, included_decide, names_decide, plugins, route_decide, trail
+from ndf.core.production_merge import PROJECT_FILE
+from ndf.domains.release import approval_decide, done_read, included_decide, names_decide, plugins, record, route_decide, trail
 from ndf.domains.release import version_store as store_mod
 from ndf.domains.release.plugins import CLAUDE_MANIFEST, MARKETPLACE, PLUGINS_DIR
 
-# 規則の種類（必須のチェック）
-REQUIRED_RULE = "required_status_checks"
 # 戻す PR のマージの方式。本番ブランチとベースブランチの祖先の関係を保つため merge commit に限る
 # （squash・rebase では次のリリースの範囲に出した変更が再び入る）。許されていなければ GitHub へ送らずに止まる。
 # 本番の PR は設定の `merge.commit` で入れる
@@ -90,6 +96,9 @@ class Landed(NamedTuple):
     admin: bool = False
     admin_record: str | None = None
     record_error: str | None = None
+    # CD の判定で古いと決めた回答の担い手（`approval_decide.STALE_USER`・`STALE_MVV`）と、書いた後処理の完了の記録のコメントの ID
+    stale: str | None = None
+    done_comment: int | None = None
 
 
 def _status_run(status: dict, app: int | None = None) -> dict:
@@ -123,7 +132,7 @@ def _app(value: object) -> int | None:
 def _protection_checks(branch: dict) -> list[tuple[str, int | None]]:
     """`GET /branches/<名前>` の従来の保護の必須のチェック（名前, 発行元）。`contexts` は発行元を持たない。"""
     protection = branch.get("protection")
-    checks = protection.get("required_status_checks") if isinstance(protection, dict) else None
+    checks = protection.get(REQUIRED_RULE) if isinstance(protection, dict) else None
     if not isinstance(checks, dict):
         return []
     contexts: list[tuple[str, int | None]] = [(text_of(c), None) for c in _list(checks, "contexts")]
@@ -161,13 +170,13 @@ def ruleset_mismatch(strategy: Strategy, facts: RuleFacts) -> list[dict]:
     method = sec["merge"]["method"]
     out: list[dict] = []
     if not facts.present:
-        if method == "merge-queue":
+        if method == merge_method.QUEUE:
             out.append({"key": "merge.method", "declared": method, "ruleset": "ruleset が無い（merge queue が無い）"})
         return out
-    if (method == "merge-queue") != facts.queue:
+    if (method == merge_method.QUEUE) != facts.queue:
         out.append({"key": "merge.method", "declared": method, "ruleset": "merge queue あり" if facts.queue else "merge queue なし"})
     queue_commit = facts.queue_merge_method.lower() if facts.queue_merge_method else None
-    if method == "merge-queue" and facts.queue and queue_commit is not None and queue_commit != sec["merge"]["commit"]:
+    if method == merge_method.QUEUE and facts.queue and queue_commit is not None and queue_commit != sec["merge"]["commit"]:
         # キューは自分の merge_method でマージする。設定の履歴の作り方（merge.commit）と違えば投入前に止める
         out.append({"key": "merge.commit", "declared": sec["merge"]["commit"], "ruleset": f"merge queue のマージ方式 {queue_commit}"})
     if method == "strict" and not facts.up_to_date:
@@ -220,7 +229,7 @@ def check_production_pr(strategy: Strategy, pr: dict, prod: dict, queue: list[di
         if not pr.get("contains_tip"):
             return f"head が本番ブランチの HEAD {str(prod['tip'])[:12]} を含まない。本番の PR を作り直し、{REAPPROVE}"
         return None
-    if method == "merge-queue":
+    if method == merge_method.QUEUE:
         held = _held_release(pr, queue)
         if held is not None:
             return held
@@ -307,6 +316,12 @@ def read_version(rows: list[tuple[str, str]], show: Callable[[str], Optional[str
     return None
 
 
+def fast_forward_message(pull: Pull, tip: str) -> str:
+    """早送りで作るマージのコミットのメッセージ（題と trailer。`release-steps merge` と `ndf ci merge` が同じ形で書く）。"""
+    subject = included_decide.LAND_SUBJECT.format(number=pull.number, branch=pull.head_ref)
+    return f"{subject}\n\n{trailers(pull.number, pull.head_sha, tip)}\n"
+
+
 def trailers(pr: int, head: str, tip: str) -> str:
     """早送りのマージのコミットの trailer（PR・承認済みのコミット・確かめた本番の HEAD）。"""
     return f"{TRAILER_PR}: {pr}\n{TRAILER_HEAD}: {head}\n{TRAILER_TIP}: {tip}"
@@ -338,16 +353,46 @@ def _bypasses(landing: route_decide.Landing, approvals: int) -> bool:
     return landing.admin and approvals >= 1
 
 
-def approval_state(hub: GitHub, strategy: Strategy, number: int) -> trail.Read:
-    """`merge` と同じ承認の条件で証跡を読んで判定する（何も書かない。承認を得たリリースの再開の判断に使う）。
-    ruleset を読むのは迂回の設定だけで、読めなければ利用者の証跡だけを数える（厳しい側）。
-    `approval.via: review` では証跡でなく GitHub のレビューの承認（`trail.review_commit`）を読む。"""
+class Gauged(NamedTuple):
+    """CD の判定の結果（`read`）と、判定に使ったマージ先の設定（`strategy`）と設定の照会の応答（`pair`）。"""
+
+    read: trail.Read
+    strategy: Strategy
+    pair: release_config.ConfigPair
+
+
+def config_of(hub: GitHub, pull: Pull) -> tuple[release_config.ConfigPair, Strategy]:
+    """PR のマージ先の設定（照会 1 回）と、その本文の `branch_strategy`（手元の設定を読まない）。読めなければ `StrategyError`。"""
+    pair = release_config.read_pair_of(hub, pull)
+    try:
+        project = json.loads(pair.base.text) if pair.base.text is not None else None
+    except ValueError as exc:
+        raise branch_strategy.StrategyError(f"マージ先 {pull.base_ref} の設定を JSON として読めない: {exc}") from None
+    if not isinstance(project, dict):
+        raise branch_strategy.StrategyError(f"マージ先 {pull.base_ref} に設定（{PROJECT_FILE}）が無い")
+    return pair, branch_strategy.of_project(project)
+
+
+def gauge(hub: GitHub, pull: Pull, config: tuple[release_config.ConfigPair, Strategy], approval: Optional[int] = None,
+          human_only: Optional[bool] = None) -> Gauged:  # fmt: skip
+    """読んだ設定 `config` で CD の判定をする（何も書かない）。`human_only` を省けば、迂回の設定だけ ruleset を読んで決める
+    （読めなければ利用者の証跡だけを数える厳しい側）。`approval` を受けたら、数えた SSOT がその ID のときだけ承認とする。"""
+    pair, strategy = config
     if strategy.approval_via == "review":
-        return _review_state(hub, number)
-    landing = route_decide.landing_of(strategy)
-    rules = hub.rule_facts(strategy.production) if landing.admin else None
-    human_only = landing.admin and (rules is None or _bypasses(landing, rules.approvals))
-    return trail.read(hub, number, human_only)
+        return Gauged(_review_state(hub, pull.number), strategy, pair)
+    if human_only is None:
+        landing = route_decide.landing_of(strategy)
+        rules = hub.rule_facts(strategy.production) if landing.admin else None
+        human_only = landing.admin and (rules is None or _bypasses(landing, rules.approvals))
+    got = trail.cd_judged(hub, pull, trail.now_of(hub, pull, pair, strategy), human_only)
+    return Gauged(got._replace(judgment=approval_decide.pin_approval(got.judgment, approval)), strategy, pair)
+
+
+def approval_state(hub: GitHub, number: int, approval: Optional[int] = None, human_only: Optional[bool] = None) -> Gauged:
+    """`merge` と同じ承認の条件で、マージ先の設定を読んで判定する（何も書かない。承認を得たリリースの再開の判断にも使う）。
+    `approval.via: review` では証跡でなく GitHub のレビューの承認（`trail.review_commit`）を読む。"""
+    pull = hub.pull(number)
+    return gauge(hub, pull, config_of(hub, pull), approval, human_only)
 
 
 def _review_state(hub: GitHub, number: int) -> trail.Read:
@@ -374,6 +419,16 @@ class Lander:
     wait: Callable[[Callable[[], ci.Reading], float], ci.WatchResult] | None = None
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
+    # 判定で読んだマージ先の設定の blob の oid（CD の判定。None なら固定した値を照らさない従来の判定）
+    config_oid: Optional[str] = None
+    # `--approval`（承認の SSOT のコメントの ID）・`done_comment` を書く `GITHUB_OUTPUT`・記録を書く実行の (ID, URL)
+    approval: Optional[int] = None
+    output: Optional[Path] = None
+    run: Optional[tuple[int, str]] = None
+    # リリース記録を書く関数（テストが差し替える。書けなければ理由の文）
+    record: Optional[Callable[[Pull, Optional[str]], Optional[str]]] = None
+    # 判定で読んだリポジトリの既定のブランチ（`--approval` の最初の確かめが、完了の記録を書いた実行の ref と照らす）
+    default_branch: str = ""
 
     @property
     def base(self) -> str:
@@ -397,7 +452,7 @@ class Lander:
             (text_of(check["context"]), _app(check.get("integration_id")))
             for rule in self.hub.branch_rules(branch)
             if rule.get("type") == REQUIRED_RULE
-            for check in rule["parameters"]["required_status_checks"]
+            for check in rule["parameters"][REQUIRED_RULE]
         ]
         try:
             got = self.hub.rest("GET", f"/repos/{self.hub.repo}/branches/{branch}")
@@ -455,6 +510,8 @@ class Lander:
             return None
         if self._by_review():
             return self._review_refusal(pull, self.hub.pull(pull.number))
+        if self.config_oid is not None:
+            return self._gauged_refusal(pull, human_only)
         got = trail.check(self.hub, pull.number, human_only)
         if got.pull.head_sha != pull.head_sha:
             return Landed(
@@ -463,6 +520,38 @@ class Lander:
         if not got.judgment.approved:
             return Landed(False, "refused", f"#{pull.number} は承認されていない: {got.judgment.detail}。{REAPPROVE}")
         return None
+
+    def _gauged_refusal(self, pull: Pull, human_only: bool) -> Landed | None:
+        """CD の判定: マージ先の設定を読み直して判定し、判定を commit status へ付ける。HEAD が動いた・設定が `Lander` を作った
+        ときの設定と違う・承認されていなければ止まった結果（承認されていれば None）。
+
+        commit status には `--approval` で絞る前の判定を付ける。同じ HEAD で後から別の承認が記録されたとき、古い承認で
+        起動した実行が、PR の今の承認の状態を pending へ戻さないため。止まるかどうかは指定の承認に絞った判定で決める。"""
+        got = approval_state(self.hub, pull.number, None, human_only)
+        trail.post_status(self.hub, got.read.pull.head_sha, got.read.judgment)
+        judgment = approval_decide.pin_approval(got.read.judgment, self.approval)
+        now = got.read.pull
+        if now.head_sha != pull.head_sha or now.base_ref != pull.base_ref:
+            return Landed(
+                False, "refused", f"#{pull.number} の HEAD かマージ先が判定の間に動いた（{now.base_ref}・{now.head_sha[:12]}）。{REAPPROVE}"
+            )
+        if got.pair.base.oid != self.config_oid:
+            detail = f"#{pull.number} のマージ先 {pull.base_ref} の設定が判定の後に変わった。資料を作り直して{REAPPROVE}"
+            return Landed(False, "refused", detail, stale=judgment.stale or approval_decide.STALE_USER)
+        if not judgment.approved:
+            return Landed(False, "refused", f"#{pull.number} は承認されていない: {judgment.detail}。{REAPPROVE}", stale=judgment.stale)
+        return None
+
+    def _moved_away(self, pull: Pull) -> Landed | None:
+        """CD の判定で、本番ブランチ宛てでない PR に提示か回答があれば止まった結果（提示の後にマージ先を本番以外へ変えた PR を、
+        照らし合わせを通さない非本番の経路でマージしない）。無ければ None。"""
+        got = approval_state(self.hub, pull.number, self.approval).read
+        if not got.presented and got.judgment.state == approval_decide.MISSING:
+            return None
+        return Landed(
+            False, "refused", f"#{pull.number} は承認の提示か回答があるが、今は本番ブランチ {self.production} 宛てでない（{pull.base_ref}）。{REAPPROVE}",
+            stale=got.judgment.stale,
+        )  # fmt: skip
 
     def _review_refusal(self, pull: Pull, now: Pull) -> Landed | None:
         """`approval.via: review`: 読み直した PR `now` の HEAD が `pull` から動いたか、write 以上の人の最新の承認のレビューが
@@ -572,7 +661,7 @@ class Lander:
         if landing.method != "direct":
             # 版数を比べるのは merge-queue で版数を持つ設定だけ。strict は HEAD を含むかだけを見て版数の保存先とファイルを読まず、
             # 版数を持たない設定（version_store が none）は版上げの PR が無く、キューと開いた PR も読まない
-            bumps = landing.method == "merge-queue" and self.strategy.version_store["kind"] != "none"
+            bumps = landing.method == merge_method.QUEUE and self.strategy.version_store["kind"] != "none"
             prod = self._production_facts(bumps)
             pr = self._bump_facts(pull.number, pull.head_sha, prod)
             queue = self._queue_rows(pull.number, prod) if bumps else []
@@ -582,51 +671,34 @@ class Lander:
         # 本番ブランチが承認を求めるときだけ迂回する（承認数 0 なら普通のマージで入る。#3506 の I2b）
         return Gate(None, _bypasses(landing, rules.approvals), rules, pr)
 
-    def _merge(self, pull: Pull, deadline: float, method: str, bypass: bool = False, jump: bool = False) -> Landed:
+    def _merge(
+        self, pull: Pull, deadline: float, method: str, bypass: bool = False, jump: bool = False, queue_only: bool = False
+    ) -> Landed:
         """停止条件（`_blocker`）を確かめた後に、承認済みのコミットを添えて方式 `method` でマージする。待ちは時刻 `deadline`
         （`land` が 1 度だけ決める）まで。`bypass` なら管理者の迂回で打つ。マージキューへ入れたら（`jump` なら先頭へ）、
-        マージされるまで待つ。"""
+        マージされるまで待つ。`queue_only` なら通常のマージを送らず、キューへの追加だけを送る。"""
         blocked = self._blocker(pull, deadline, bypass)
         if blocked is not None:
             return blocked
         if bypass:
             outcome: MergeOutcome = self.hub.merge_as_admin(pull.number, expect_head=pull.head_sha, method=method)
             return Landed(outcome.merged, outcome.kind, outcome.detail)  # 迂回のマーカーは _record が立てる
-        outcome = self.hub.merge(pull.number, expect_head=pull.head_sha, method=method, require_method=True, jump=jump)
+        send = self.hub.enqueue if queue_only else self.hub.merge
+        outcome = send(pull.number, expect_head=pull.head_sha, method=method, require_method=True, jump=jump)
         if outcome.kind == MERGE_QUEUE_PENDING:
             return self._await_queue(pull, deadline)
         return Landed(outcome.merged, outcome.kind, outcome.detail)
 
     def _fast_forward(self, pull: Pull, deadline: float, tip: str) -> Landed:
         """ruleset の無い `strict`: 確かめた HEAD `tip` から本番ブランチが進んでいないときだけ、承認済みのコミットを早送りで入れる
-        （10 系の `fast_forward_land` と同じ）。`merge`・`squash` はマージのコミットに trailer を残し、`squash` は PR を閉じる。"""
+        （本体は `ndf ci merge` と共有する `merge_method.fast_forward`）。"""
         blocked = self._blocker(pull, deadline)
         if blocked is not None:
             return blocked
-        commit, head, repo = self.landing.commit, pull.head_sha, self.hub.repo
-        if commit == "rebase":
-            sha = head
-        else:
-            tree = text_of(self.hub.rest("GET", f"/repos/{repo}/git/commits/{head}")["tree"]["sha"])
-            parents = [tip, head] if commit == "merge" else [tip]
-            subject = included_decide.LAND_SUBJECT.format(number=pull.number, branch=pull.head_ref)
-            message = f"{subject}\n\n{trailers(pull.number, head, tip)}\n"
-            made = self.hub.rest("POST", f"/repos/{repo}/git/commits", {"message": message, "tree": tree, "parents": parents})
-            sha = text_of(made["sha"])
-        try:
-            self.hub.rest("PATCH", f"/repos/{repo}/git/refs/heads/{self.production}", {"sha": sha, "force": False})
-        except GitHubError as exc:
-            if exc.status not in (HTTPStatus.CONFLICT, UNPROCESSABLE):
-                raise
-            return Landed(
-                False,
-                "refused",
-                f"本番ブランチ {self.production} が確かめた HEAD から進んだ（早送りでない）。本番の PR を作り直し、{REAPPROVE}",
-            )
-        if commit == "squash":
-            Publisher(self.hub).comment(pull.number, f"{sha} で本番ブランチへ入れた（squash）")
-            self.hub.rest("PATCH", f"/repos/{repo}/pulls/{pull.number}", {"state": "closed"})
-        return Landed(True, None, f"#{pull.number} を {sha[:12]} で本番ブランチへ早送りで入れた", production_sha=sha)
+        done = merge_method.fast_forward(self.hub, self.production, tip, pull, self.landing.commit, fast_forward_message(pull, tip))
+        if not done.merged:
+            return Landed(False, "refused", f"{done.detail}。本番の PR を作り直し、{REAPPROVE}")
+        return Landed(True, None, done.detail, production_sha=done.merge_sha)
 
     def _record(self, pull: Pull, done: Landed) -> Landed:
         """迂回でマージした結果に、迂回の記録の URL か、書けなかった理由を足す（#3506 の I7・決定 7）。"""
@@ -646,11 +718,29 @@ class Lander:
             return None
         if self._by_review():
             return self._review_refusal(pull, now)
+        if self.config_oid is not None:
+            return self._queued_gauged_refusal(pull, now)
         got = trail.judged(self.hub, now)
         if got.pull.head_sha != pull.head_sha:
             return Landed(False, "refused", f"#{pull.number} の HEAD がキューの待ちの間に {got.pull.head_sha[:12]} へ動いた")
         if not got.judgment.approved:
             return Landed(False, "refused", f"#{pull.number} の承認がキューの待ちの間に失効した: {got.judgment.detail}")
+        return None
+
+    def _queued_gauged_refusal(self, pull: Pull, now: Pull) -> Landed | None:
+        """CD の判定のキューの待ち: ループで読んだ PR `now` で、マージ先の設定（照会 1 回）とコメントだけを読み直して判定する。
+        PR を読み直さず、commit status も付け直さない（`_gauged_refusal` と同じ止まる条件）。"""
+        if now.head_sha != pull.head_sha or now.base_ref != pull.base_ref:
+            return Landed(
+                False, "refused", f"#{pull.number} の HEAD かマージ先がキューの待ちの間に動いた（{now.base_ref}・{now.head_sha[:12]}）"
+            )
+        got = gauge(self.hub, now, config_of(self.hub, now), self.approval, False)
+        judgment = got.read.judgment
+        if got.pair.base.oid != self.config_oid:
+            detail = f"#{pull.number} のマージ先 {pull.base_ref} の設定がキューの待ちの間に変わった。資料を作り直して{REAPPROVE}"
+            return Landed(False, "refused", detail, stale=judgment.stale or approval_decide.STALE_USER)
+        if not judgment.approved:
+            return Landed(False, "refused", f"#{pull.number} の承認がキューの待ちの間に失効した: {judgment.detail}", stale=judgment.stale)
         return None
 
     def _await_queue(self, pull: Pull, deadline: float) -> Landed:
@@ -690,19 +780,26 @@ class Lander:
                 )
             self.sleep(min(QUEUE_POLL_SECONDS, left))
 
-    def _open_sync(self) -> int | None:
-        """本番ブランチからベースブランチへ戻す PR の番号（開いたものがあれば使い直し、無ければ作る。差分が無ければ None）。
-
-        head は本番ブランチにする（リリースのブランチはマージの後に自動で消えることがある）。
-        """
+    def _found_sync(self) -> int | None:
+        """開いている、本番ブランチからベースブランチへ戻す PR の番号（無ければ None）。"""
         owner = self.hub.repo.partition("/")[0]
         found = self.hub.rest(
             "GET",
             f"/repos/{self.hub.repo}/pulls",
             params={"state": "open", "head": f"{owner}:{self.production}", "base": self.base},
         )
-        if isinstance(found, list) and found:
-            return int(found[0]["number"])
+        return int(found[0]["number"]) if isinstance(found, list) and found else None
+
+    def _open_sync(self) -> int | None:
+        """本番ブランチからベースブランチへ戻す PR の番号（開いたものがあれば使い直し、無ければ作る。差分が無ければ None）。
+
+        head は本番ブランチにする（リリースのブランチはマージの後に自動で消えることがある）。別の PR の merge の実行と並んで
+        動き（共通の workflow の `concurrency` は PR ごと・承認ごとに分ける。#4795）、読んでから作るまでの間に相手が同じ PR を
+        作ると、作る要求は 422 で断られる。差分が無い 422 のほかは開いた PR を読み直し、あればそれを使う。
+        """
+        number = self._found_sync()
+        if number is not None:
+            return number
         try:
             made = self.hub.rest(
                 "POST",
@@ -715,14 +812,20 @@ class Lander:
                 },
             )
         except GitHubError as exc:
-            if exc.status != UNPROCESSABLE or NOTHING_TO_SYNC_TEXT not in str(exc):
+            if exc.status != UNPROCESSABLE:
                 raise
-            return None
+            if NOTHING_TO_SYNC_TEXT in str(exc):
+                return None
+            number = self._found_sync()
+            if number is None:
+                raise
+            return number
         return int(made["number"])
 
     def _sync(self, pull: Pull, deadline: float, landed: Optional[str] = None) -> Landed:
         """本番ブランチへ入れた版上げを、ベースブランチへ戻す PR でマージする（マージ済みからの再開でも打つ）。
-        同期の PR が要らないリリース方式（`route_decide.route_of` の `sync` が偽）では戻さない。"""
+        同期の PR が要らないリリース方式（`route_decide.route_of` の `sync` が偽）では戻さない。経路と方式はベースブランチの規則で
+        決める: merge queue があればそのマージの方式でキューへの追加だけを送り、無ければ（読めなければ）merge commit でマージする。"""
         merged_sha = landed or self.hub.pull(pull.number).merge_sha
         landed = merged_sha if merged_sha else None  # noqa: NDF501 ネットワーク: マージの sha を返さない応答は未着として扱う
         if not route_decide.route_of(self.strategy).sync:
@@ -730,9 +833,31 @@ class Lander:
         number = self._open_sync()
         if number is None:
             return Landed(True, None, f"#{pull.number} をマージした（{self.base} へ戻す差分は無い）", production_sha=landed)
-        synced = self._merge(self.hub.pull(number), deadline, SYNC_METHOD)
+        rules = self.hub.rule_facts(self.base)
+        queued = rules is not None and rules.queue
+        method = rules.queue_merge_method.lower() if queued and rules is not None and rules.queue_merge_method else SYNC_METHOD
+        sent = self.hub.pull(number)
+        synced = self._merge(sent, deadline, method, queue_only=queued)
+        if not synced.merged and synced.kind != MERGE_QUEUE_PENDING:
+            synced = self._sync_again(sent, synced, deadline, method, queued)
         detail = f"#{pull.number} をマージした。戻す PR: {synced.detail}"
         return synced._replace(sync_pr=number, detail=detail, production_sha=landed)
+
+    def _sync_again(self, sent: Pull, refused: Landed, deadline: float, method: str, queued: bool) -> Landed:
+        """戻す PR `sent` のマージが断られたときだけ PR を 1 回読み直す（ふだんのリリースでは要求の回数を増やさない）。
+
+        並んだ別の PR の merge の実行（`_open_sync`）との重なりを吸収する。相手が先にマージしていれば成功と扱う。相手の本番の
+        マージで本番ブランチが進み、戻す PR の head が動いたために断られたのなら、新しい head でチェックを待ち直して 1 度だけ
+        マージし直す（相手も同じ head でマージへ進むので、後になった方の要求は断られ、読み直すとマージ済みになる）。"""
+        now = self.hub.pull(sent.number)
+        if now.merged:
+            return Landed(True, None, f"#{sent.number} は既にマージ済み")
+        if now.head_sha == sent.head_sha:
+            return refused
+        again = self._merge(now, deadline, method, queue_only=queued)
+        if not again.merged and again.kind != MERGE_QUEUE_PENDING and self.hub.pull(sent.number).merged:
+            return Landed(True, None, f"#{sent.number} は既にマージ済み")
+        return again
 
     def _resume_merged(self, number: int, pull: Pull, deadline: float) -> Landed:
         """マージ済みの PR からの再開。本番ブランチ宛てならベースブランチへ戻し、記録が無ければ補う。
@@ -743,10 +868,75 @@ class Lander:
             return Landed(True, None, f"#{number} は既にマージされている")
         if trail.trail_writer(self.strategy, merged_by_human=False) == trail.WRITER_LAND:
             trail.write_human_record(self.hub, number, pull.head_sha)
-        synced = self._sync(pull, deadline)
+        sha = pull.merge_sha or None  # noqa: NDF501 ネットワーク: マージの sha を返さない応答は未着として扱う（`_sync` が読み直す）
+        unrecorded = self._record_release(pull, sha)
+        synced = self._sync(pull, deadline, sha)
         if self.landing.admin and (judged := trail.user_judgment_at(self.hub, number, pull.head_sha)) is not None and judged.approved:
-            return self._record(pull, synced)
-        return synced
+            synced = self._record(pull, synced)
+        return self._finish(pull, synced, unrecorded)
+
+    def _record_release(self, pull: Pull, sha: Optional[str]) -> Optional[str]:
+        """`--approval` を受けた実行で、本番の PR のマージを確かめた直後（戻す PR より先）に、リリース記録を書く（これまで共通の
+        workflow が `release-steps record` で書いたもの）。書けたか要らなければ None、書けなければ理由の文。版上げの PR を作らない
+        設定（`route_of` の `release_pr`・`bump` が偽）では書かない。記録は既にある記録を重ねずに書く（`record.write`）。"""
+        if self.approval is None:
+            return None
+        if self.record is not None:
+            return self.record(pull, sha)
+        route = route_decide.route_of(self.strategy)
+        if not (route.release_pr and route.bump):
+            return None
+        formats = names_decide.formats_of(self.strategy.section["release"])
+        try:
+            record.write(self.hub, pull.number, self.production, formats, sha)
+        except (record.RecordError, GitHubError) as exc:
+            return str(exc)
+        return None
+
+    def _finish(self, pull: Pull, done: Landed, unrecorded: Optional[str]) -> Landed:
+        """`--approval` を受けた実行で、本番の PR・戻す PR・リリース記録をすべて終えたときだけ、後処理の完了の記録を 1 件書き、
+        `GITHUB_OUTPUT`（`output`）へ `done_comment` を書く。どれかが残れば書かない（リリース記録が欠けたまま完了と扱わない）。"""
+        if self.approval is None:
+            return done
+        if unrecorded is not None:
+            return done._replace(
+                kind=done.kind or "unknown", detail=f"{done.detail}。リリース記録を書けない（本番は出ている）: {unrecorded}"
+            )
+        if not done.merged or done.kind is not None or done.record_error is not None:
+            return done
+        run_id, url = self.run if self.run is not None else (0, "")
+        body = approval_decide.render_merge_done(pull.number, pull.head_sha, self.approval, run_id, url)
+        try:
+            posted = Publisher(self.hub).comment(pull.number, body)
+        except GitHubError as exc:
+            return done._replace(kind="unknown", detail=f"{done.detail}。後処理の完了の記録を書けない（本番は出ている）: {exc}")
+        if self.output is not None:
+            with self.output.open("a", encoding="utf-8") as out:
+                out.write(f"done_comment={posted.comment_id}\n")
+        return done._replace(done_comment=posted.comment_id)
+
+    def _already_done(self, pull: Pull) -> Optional[Landed]:
+        """`--approval` を受けた実行で、同じ承認の後処理の完了の記録（先の実行が書いたもの）があれば、マージの判定へ進まずに終える
+        結果（設計の「`release-steps merge` の最初の確かめ」）。成功で終わった先の実行があるだけでは終えない。読めなければ None。
+
+        完了の記録は本番へ入った後にしか書かれず、意図の記録は `merge_on: dispatch` のときだけ書かれる。そのため、`pull` が本番へ
+        入った PR（`land` がマージ済みか squash で閉じて入れたと確かめたもの）で `merge_on` が `dispatch` のときだけコメントを読む（ほかの実行では読み取りを増やさない）。意図の記録を書くのは会話のセッションの
+        `dispatch-merge` で、workflow の token のアカウント（ボットなど）とは限らない。そこで、書き手は承認の SSOT を書いたアカウントで照らす。"""
+        workflow = route_decide.dispatch_workflow_of(self.strategy)
+        if self.approval is None or workflow is None:
+            return None
+        try:
+            comments = tuple(self.hub.comments(pull.number))
+            writer = next((c.author_id for c in comments if c.comment_id == self.approval), 0)
+            slots = approval_decide.dispatch_slots(comments, writer, self.approval)
+            state = release_config.PullState(pull.number, pull.base_ref, pull.head_ref, pull.head_sha, True, pull.queued, None, None)
+            intents = frozenset(i.comment_id for i in slots.intents)
+            found = done_read.read_done(self.hub, comments, state, self.approval, (workflow, self.default_branch, intents))
+        except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ記録が無いものとしてマージの判定へ進む（重複は再開が吸収する）
+            return None
+        if found is None:
+            return None
+        return Landed(True, None, f"#{pull.number} は承認 {self.approval} の後処理を先の実行が終えた（{found.run_url}）")
 
     def land(self, number: int) -> Landed:
         """リリースの PR を入れる。本番ブランチへ入れた後（マージ済みからの再開を含む）は、要ればベースブランチへ戻す。
@@ -756,15 +946,23 @@ class Lander:
         """
         deadline = self.clock() + self.budget
         pull = self.hub.pull(number)
-        if pull.merged:
-            return self._resume_merged(number, pull, deadline)
+        # `strict` の squash（`ndf ci merge` の早送りを含む）は PR をマージ済みにせず閉じる。本番に入っていればマージ済みと同じに扱う
+        landed = pull if pull.merged else record.closed_squash(self.hub, self.production, pull)
+        if landed is not None:
+            return self._already_done(landed) or self._resume_merged(number, landed, deadline)
         route = route_decide.route_of(self.strategy)
         if route.release_pr and route.bump:
             # 版上げの PR はリリースのブランチから出す。`production_pr` ではスプリントの PR が本番の PR を兼ね、
             # 版数を持たない `merge_base_branch`（bump が偽）ではベースブランチから本番への PR そのものを入れる
             names_decide.formats_of(self.strategy.section["release"]).version_of_branch(pull.head_ref)
         if pull.base_ref != self.production:
-            return self._merge(pull, deadline, SYNC_METHOD)
+            moved = self._moved_away(pull) if self.config_oid is not None else None
+            return moved if moved is not None else self._merge(pull, deadline, SYNC_METHOD)
+        return self._land_production(pull, deadline)
+
+    def _land_production(self, pull: Pull, deadline: float) -> Landed:
+        """本番ブランチ宛ての PR を、主体・token・ruleset・方式の確かめの後に入れ、要ればベースブランチへ戻す。"""
+        number = pull.number
         landing = self.landing
         if landing.actor == "human":
             return Landed(False, HUMAN_KIND, f"#{number} は人がマージする（設定の merge.actor が human）。人のマージを待つ")
@@ -781,9 +979,14 @@ class Lander:
         if landing.method == "strict" and gate.rules is not None and not gate.rules.present and gate.pr is not None:
             done = self._fast_forward(pull, deadline, gate.pr["tip"])
         else:
-            jump = landing.method == "merge-queue" and gate.pr is not None and may_bump(gate.pr)
-            done = self._merge(pull, deadline, landing.commit, gate.bypass, jump)
+            queue = landing.method == merge_method.QUEUE
+            jump = queue and gate.pr is not None and may_bump(gate.pr)
+            done = self._merge(pull, deadline, landing.commit, gate.bypass, jump, queue_only=queue)
         if not done.merged:
             return done
-        synced = self._sync(pull, deadline, done.production_sha)
-        return self._record(pull, synced) if gate.bypass else synced
+        sha = done.production_sha
+        if self.approval is not None and sha is None:
+            sha = self.hub.pull(number).merge_sha or None  # noqa: NDF501 ネットワーク: マージの sha を返さない応答は未着として扱う
+        unrecorded = self._record_release(pull, sha)
+        synced = self._sync(pull, deadline, sha)
+        return self._finish(pull, self._record(pull, synced) if gate.bypass else synced, unrecorded)

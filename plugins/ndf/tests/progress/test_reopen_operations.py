@@ -306,7 +306,8 @@ def test_a_later_approval_from_elsewhere_is_not_revoked(repo, st, env, capsys):
     out = _retry(capsys, tid, DESIGN, "--later", "keep")
 
     assert out["status"] == "ok", out
-    assert _judgment(env, target) == row
+    got = _judgment(env, target)
+    assert got is not None and got._replace(comment_id=0) == row  # 読んだ行は証跡のコメントの ID を持つ
     # 残る承認の PR はキューから外さない
     assert env.hub.dequeued == []
     # 残した承認のコメントが後で編集されても、取り消した承認は数え直さない

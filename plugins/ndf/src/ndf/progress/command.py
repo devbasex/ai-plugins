@@ -419,7 +419,7 @@ def read_current(conn: Any, machine_id: str) -> Current:
         raise model.Refused(f"ステートマシン {machine_id} は無い")
     rev, saved = store.read_definition(conn, machine_id)
     raw = internal.read_record(internal.STAGE_SNAPSHOT, saved)
-    return Current(rev, raw, stages.snapshot_from(raw), store.read_events(conn, machine_id))
+    return Current(rev, raw, definition.with_current_optional_inputs(stages.snapshot_from(raw)), store.read_events(conn, machine_id))
 
 
 # 追記の打ち直し（`requirements_stage` も使うので store が持つ）。呼び手は今の名前で読む
@@ -637,7 +637,7 @@ def _cmd_show(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, A
     )
 
 
-def _changed(a: argparse.Namespace, st: store.Store, kind: str, payload: dict[str, Any] | None) -> dict[str, Any]:
+def write_stage_event(a: argparse.Namespace, st: store.Store, kind: str, payload: dict[str, Any] | None) -> dict[str, Any]:
     def build(rev: int, snap: stages.Snapshot, _events: list[model.Event]) -> list[model.EventDraft]:
         stage = snap.stage(a.stage)
         if kind == "disabled" and stage.gates:
@@ -654,7 +654,7 @@ def _changed(a: argparse.Namespace, st: store.Store, kind: str, payload: dict[st
 
 
 def _cmd_toggle(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
-    return _changed(a, st, TOGGLE_KINDS[a.action], None)
+    return write_stage_event(a, st, TOGGLE_KINDS[a.action], None)
 
 
 def _cmd_cancel(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
@@ -779,6 +779,9 @@ def _add_stage_writes(sub: "argparse._SubParsersAction[argparse.ArgumentParser]"
         "--later",
         choices=("reopen", "keep"),
         help="終了した工程では必須。reopen は後ろの工程も開き直し、keep は指定した工程だけを開き直す。失敗した工程の打ち直しには指定できない",
+    )
+    retry.add_argument(
+        "--carry", action="store_true", help="会話で受けた設計 PR の回答のファイルを工程の状態へ読み込む（失敗した工程の打ち直しだけ）"
     )
     finish = sub.add_parser("finish", help="工程に finish を書く")
     add_stage_target(finish)

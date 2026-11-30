@@ -197,8 +197,10 @@ PR作成時に `issues/` に実装計画のファイルが存在しない場合�
 #### 表を作って確かめる
 
 ```bash
-ndf plan units render --issue <課題> [--issue <課題>]... [--omitted <実装計画を省いた課題>]...
+ndf plan units render --issue <課題> [--issue <課題>]... [--omitted <実装計画を省いた課題>]... [--mode legacy-refactor]
 ```
+
+受け入れ条件の数は要求仕様書（`issues/issue-<番号>-requirements.md`）から数える。コミットする前の作業場所のものでよい。`legacy-refactor` は `--mode legacy-refactor` を渡し、Issue の本文から数える。`check` を手で打つときも同じである。
 
 工程「計画」で `--issue` に渡す課題は、モードで決まる。実装計画を省いた課題の番号も `--issue` で渡し、さらに `--omitted` でも渡す。`--omitted` だけに渡した番号は処理されない。
 

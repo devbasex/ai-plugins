@@ -1,0 +1,18 @@
+{
+  "summary": "NDF 11.0.52 までの承認資料の「## 届き方」の形の固定の文（これまでのリリースの形の表の列 reach）ごとに、その文が承認者へ示した操作と届け先の条件。更新の前に提示・回答したリリースの承認を引き継ぐかを、古い資料が示した内容そのものと今の設定で照らすために読む（release-steps present の古い形の分岐）。id はリリースの形。列 reach は release-forms から消したので、古い文を読む表はここだけに置く（#4795 の「古い形の承認を引き継ぐ条件」）",
+  "owner": "D2（contracts/domains。初版は #4795。古い文は書き換えない）",
+  "shared_names": true,
+  "columns": {
+    "text": {"type": "string", "summary": "これまでの列 reach の文（「- 届き方: {形の表示名}: {文}」の {文}。1 字も違わずに一致する行だけを読む）"},
+    "tag": {"type": "boolean", "summary": "文がタグを作ると示したか（真なら今の設定の tag が値を持つときだけ、偽なら tag が null のときだけ一致する）"},
+    "github_release": {"type": "boolean", "summary": "文が GitHub Release を作ると示したか（tag が真の行だけ照らす）"},
+    "requires": {"type": "string", "summary": "文が届け先の行に求めた条件（any: 条件なし、automatic: 自動の行が 1 つ以上、manual: 手動の行が 1 つ以上）"}
+  },
+  "rows": [
+    {"id": "package-plugin", "text": "タグと GitHub Release を作り、パッケージの登録先やマーケットプレイスから利用者が取得する", "tag": true, "github_release": true, "requires": "any"},
+    {"id": "service", "text": "本番ブランチへのマージの後に、設定の deliveries が指す CD が環境へ反映する", "tag": false, "github_release": false, "requires": "automatic"},
+    {"id": "mobile", "text": "ストアへ提出し、審査の後に公開する（提出は deliveries の手動の行）", "tag": false, "github_release": false, "requires": "manual"},
+    {"id": "procedure", "text": "設定の deliveries の手動の行の手順で配る", "tag": false, "github_release": false, "requires": "manual"},
+    {"id": "document", "text": "置き先のシステムへ提出する（deliveries の行）", "tag": false, "github_release": false, "requires": "any"}
+  ]
+}

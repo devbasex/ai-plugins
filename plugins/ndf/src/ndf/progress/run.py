@@ -38,6 +38,7 @@ from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import runner as plan_runner
 from ndf.progress import (
     approval_decide,
+    carry,
     command,
     definition,
     delivery_decide,
@@ -59,6 +60,7 @@ from ndf.progress.folding import (
     Move,
     StepProgress,
     answer_word,
+    judging_run,
     notes_text,
     reading_run,
     stage_output,
@@ -267,14 +269,23 @@ def failed_routes(machine_id: str, stage: str) -> dict[str, Any]:
 APPROVAL_STALE = plan_runner.APPROVAL_STALE
 
 
+def carry_path(root: Path, machine_id: str) -> Path:
+    """会話で受けた設計 PR の回答の保存先（`approval_stale` で止まった工程ごと。場所はこの関数が決め、会話のセッションに選ばせない）。"""
+    return carry.path(root, machine_id)
+
+
 def stale_routes(machine_id: str, stage: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """`approval_stale` で止まった工程の経路。工程を最初から流し直す記録（routes の retry。理由は approval_stale）と、
     記録した工程を流して承認ゲートに今の承認の対象で質問し直させる `ndf progress next`（結果の next）をこの順で返す。
 
+    `retry` はいつも `--carry` を持つ（会話の回答のファイルの有無を、結果を作る時点で決めない。会話のセッションは最初の結果を受けてから
+    ファイルを書くので、有無で付けるとファイルを書いた後に打つ `retry` に付かず、会話の回答が読み込まれない）。`--carry` はファイルが
+    無ければ読み込まずに流し直す。ファイルがあるときの案内は結果の summary に書く（`gate.entry.present`）。
+
     `ndf ci merge` は状態機械の ID と工程を知らないので、止まったプランの結果からは写さず、ここで組む（#4409 の決定 4・5）。
     """
     routes = {
-        "retry": _cmd("retry", machine_id, stage, "--reason", APPROVAL_STALE),
+        "retry": _cmd("retry", machine_id, stage, "--reason", APPROVAL_STALE, "--carry"),
         "cancel": _cmd("cancel", machine_id, ask=("reason",)),
     }
     return routes, _cmd("next", machine_id)
@@ -299,7 +310,7 @@ def _failed_report(v: View, m: Move) -> dict[str, Any]:
     summary = f"工程 {m.stage.name} が失敗した: {detail}"
     if kind == APPROVAL_STALE:
         routes, nxt = stale_routes(v.machine_id, m.stage.name)
-        summary = f"{summary}。routes の retry で工程を最初から流し直す記録を書き、next で承認ゲートから質問し直す"
+        summary = f"{summary}。routes の retry で工程を流し直す記録を書き、next で承認ゲートから質問し直す"
         return result.stopped(TOOL, kind, detail, summary=summary, metrics=_metrics(v, m), routes=routes, next=nxt)
     return result.stopped(TOOL, kind, detail, summary=summary, metrics=_metrics(v, m), routes=failed_routes(v.machine_id, m.stage.name))
 
@@ -843,6 +854,7 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
     answers = StageAnswers(v, s.name)
     approved = approved_seen(answers, d.st.root)
     run = replace(invoke.stage_run(s, step, inputs), notes=prog.notes, retries=prog.retries, approved=approved)
+    run = judging_run(s, step, prog, run)
     run = replace(run, sprint=units_guard.sprint_plan(v, s, d.st.root))
     if run.kind == invoke.SCRIPT:
         run = replace(run, env_extra={"NDF_MACHINE_ID": v.machine_id})

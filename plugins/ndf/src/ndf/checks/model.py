@@ -35,6 +35,8 @@ SRC_DIR = "src"
 CONTRACTS = contracts.DEFAULT_DIR.name
 # 見るファイルを集めるときに降りないディレクトリ（依存の環境・キャッシュ）
 SKIP_DIRS = frozenset({"__pycache__", ".venv", ".pytest_cache", ".git", ".ruff_cache"})
+# 設定の `toolchain` のうち、照らすワークフローを並べるキー（`toolchain` の規則も同じキーを読む）
+WORKFLOWS_KEY = "workflows"
 # `ReusedAnchorWarning` の文の、2 つ目の定義の位置（行の抜粋は字下げされ、行頭の語に当たらない）
 REUSED_ANCHOR_AT = re.compile(r'^second occurrence\s+in "[^"\n]*", line (\d+), column (\d+)', re.MULTILINE)
 
@@ -137,9 +139,9 @@ class Scope:
     def workflows(self) -> list[Workflow]:
         """設定の `toolchain.workflows` に当たるワークフロー（キーが無ければ空）。規則の数によらず、読みと解析は 1 ファイル 1 回だけ。"""
         toolchain = self.settings.get("toolchain")
-        if not isinstance(toolchain, dict) or "workflows" not in toolchain:
+        if not isinstance(toolchain, dict) or WORKFLOWS_KEY not in toolchain:
             return []
-        return [read_workflow(p) for p in self.repo_files(toolchain["workflows"])]
+        return [read_workflow(p) for p in self.repo_files(toolchain[WORKFLOWS_KEY])]
 
     def rel(self, path: Path) -> str:
         return path.relative_to(self.repo_root).as_posix()

@@ -8,6 +8,9 @@ name: ndf release
 # - main: 本番ブランチの名前（設定 .ndf/project.json の branch_strategy.branches.production）
 # - YOUR_RELEASE_TOKEN: リリースのトークンを入れた秘密の名前（利用者が決める。省けば github.token で動く）
 
+# merge の実行の名前は PR・承認・起動の要求を持つ（ndf release-steps dispatch-merge が同じ承認の実行を見分ける。#4795）
+run-name: ${{ inputs.step == 'merge' && format('ndf merge pr={0} approval={1} dispatch={2}', inputs.pr, inputs.approval, inputs.dispatch) || 'ndf release' }}
+
 on:
   workflow_dispatch:
     inputs:
@@ -36,6 +39,14 @@ on:
         description: merge するリリースの PR の番号
         required: false
         default: ""
+      approval:
+        description: merge で、この承認の SSOT のコメントの ID の承認でだけマージする（ndf release-steps dispatch-merge が渡す）
+        required: false
+        default: ""
+      dispatch:
+        description: 起動の要求の記録のコメントの ID（実行の名前にだけ使う）
+        required: false
+        default: ""
   push:
     branches: [main]
 
@@ -49,6 +60,7 @@ jobs:
       pull-requests: write
       checks: read
       statuses: write
+      actions: read
     uses: devbasex/ai-plugins/.github/workflows/ndf-release-reusable.yml@NDF_TAG
     with:
       step: ${{ github.event_name == 'push' && 'publish' || inputs.step }}
@@ -57,6 +69,7 @@ jobs:
       level: ${{ inputs.level || 'patch' }}
       units: ${{ inputs.units || '' }}
       pr: ${{ inputs.pr || '' }}
+      approval: ${{ inputs.approval || '' }}
       since: ${{ github.event_name == 'push' && github.event.before || '' }}
     secrets:
       release_token: ${{ secrets.YOUR_RELEASE_TOKEN }}

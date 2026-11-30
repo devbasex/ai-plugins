@@ -9,7 +9,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from ndf.progress import definition, invoke, model, run, stages
+import pytest
+
+from ndf.progress import definition, folding, invoke, model, run, run_view, stages
 
 STAGE = "デプロイ"
 REV = 1
@@ -115,3 +117,44 @@ def test_the_gate_kind_of_the_step_decides_whether_the_answer_counts():
     for gate, reopened in (("design", []), ("release", ["gate"])):
         s = _stage(_step("gate", listen=True, gate=gate))
         assert _reopened(_view(_answer(5, checked)), s, {"gate": _gate_done(5)}) == reopened
+
+
+@pytest.mark.parametrize(("carried", "left"), [(False, ["plan"]), (True, ["plan", "mvv"])])
+def test_a_stale_retry_rejudges_unless_it_carries_a_conversation_answer(carried, left):
+    done = {"plan": {"status": "ok"}, "mvv": {"outputs": {model.MVV_KEY: {}}}, "gate": {"status": "ok"}}
+    prog = folding.StepProgress(done=done, reopen=("gate",), rejudge=("mvv",), failed=True, stale=True, carried=carried)
+    prog._reopen_gate()
+    assert list(prog.done) == left
+
+
+@pytest.mark.parametrize(
+    ("payload", "action"),
+    [
+        (None, run.Action.CONSUME),
+        ({"carry": {"sha256": "s", "data": {"answer": "rejected"}}}, run.Action.GATE),
+        ({folding.CARRY_UNREAD: "actor が無い"}, run.Action.GATE),
+    ],
+)
+def test_a_gate_asked_in_the_conversation_waits_even_when_the_new_judgement_could_skip_it(payload, action):
+    mvv = stages.StepDef("mvv", STAGE, "ndf.script", "record", "r")
+    gate = stages.StepDef("gate", STAGE, definition.LISTEN_CALL, stages.GATE_KIND, "r", gate="design")
+    snap = stages.Snapshot("standard", "1", "s", 1, (_stage(mvv, gate),))
+    judged = {"outputs": {model.MVV_KEY: {"gate": "design", "skip": True, "holds": []}}}
+    events = [
+        model.Event(seq, datetime.now(timezone.utc), model.EventDraft(kind, run.CONDUCTOR, STAGE, payload=body, rev=REV))
+        for seq, kind, body in (
+            (1, run_view.RETRY_EVENT, payload),
+            (2, run_view.STEP_EVENT, {"step": "mvv", "status": run_view.FINISHED, "report": judged}),
+        )
+    ]
+    v = run.View("m", REV, snap, {}, events)
+    assert run._running_move(v, snap.stages[0]).action == action
+
+
+def test_only_the_judgement_of_a_gate_waiting_for_a_human_is_told_not_to_skip():
+    mvv = stages.StepDef("design-mvv", STAGE, "ndf.script", "record", "r")
+    gate = stages.StepDef("design-gate", STAGE, definition.LISTEN_CALL, stages.GATE_KIND, "r", gate="design")
+    s = _stage(mvv, gate)
+    call = invoke.StageRun(invoke.SCRIPT, invoke.PACKAGE, {}, (), "none", "record", {"argv": ["ndf"]})
+    for held, argv in ((set(), ["ndf"]), ({"design-gate"}, ["ndf", model.ASK_HUMAN_FLAG])):
+        assert folding.judging_run(s, mvv, folding.StepProgress(held=held), call).args["argv"] == argv

@@ -483,7 +483,7 @@ def _pg_engine(url: str, deadline: Optional[float]) -> sa.Engine:
     return store_deadline.bounded_engine(durable.sa_url(url), limits.seconds(TOUCHES))
 
 
-def _hold(root: Path, keep: bool, wait: bool) -> Any:
+def _hold_writes(root: Path, keep: bool, wait: bool) -> Any:
     """保存先の共有のロックを取る。待たない取り方で取れなければ `StoreBusy`。"""
     try:
         return durable.hold_existing_store(root, keep=keep, wait=wait)
@@ -494,7 +494,7 @@ def _hold(root: Path, keep: bool, wait: bool) -> Any:
 
 
 def _sqlite_existing(url: str, root: Path, path: Path, stack: ExitStack, deadline: Optional[float], keep: bool) -> Store:
-    held = _hold(root, keep, deadline is None)
+    held = _hold_writes(root, keep, deadline is None)
     if not isinstance(held, bool):
         stack.callback(held.close)
     if not held or not path.is_file():

@@ -29,7 +29,8 @@ from ndf.domains.docrebuild import gate_decide as gd
 from ndf.domains.docrebuild.drive import Precondition, Stop
 from ndf.domains.records import mvv, pull_view, reading
 from ndf.domains.records.pull_view import PullView
-from ndf.domains.release import approval_decide
+from ndf.core import release_approval, release_config
+from ndf.domains.release import approval_decide, forms_decide
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +51,8 @@ TARGET_NAMES = {TITLE: "題", BODY: "本文"}
 MATERIAL_SHA, MATERIAL_FILE_SHA, BODY_SHA = reading.MATERIAL_SHA, reading.MATERIAL_FILE_SHA, reading.BODY_SHA
 
 HubOf = Callable[[str], GitHub]
+# PR の承認の事実と、それを読んだ設定の照会の応答（リリースのゲートだけが呼ぶ。読めなければ `Precondition`。#4795）
+FactsOf = Callable[[GitHub, PullView], tuple[Optional[forms_decide.ApprovalFacts], Optional[release_config.ConfigPair]]]
 CiWatch = Callable[[int, Path], Mapping[str, Any]]
 
 
@@ -349,11 +352,13 @@ def doc_file(run: Run, path: str) -> Path:
     return run.args.cwd / path
 
 
-def plan_reads(run: Run, rows: Sequence[Mapping[str, Any]], form: Optional[str]) -> Plan:
-    """読ませるもの・差分のファイル・直してよいファイルを決める（設計書の「読ませるものの決め方」）。"""
+def plan_reads(run: Run, rows: Sequence[Mapping[str, Any]], facts: Optional[forms_decide.ApprovalFacts]) -> Plan:
+    """読ませるもの・差分のファイル・直してよいファイルを決める（設計書の「読ませるものの決め方」）。
+
+    リリースの質問は、設定の承認の事実 `facts` から組む（#4795。設計ゲートは None）。"""
     args, pr = run.args, run.pr
     try:
-        questions = reading.gate_questions(args.gate, pr.number, pr.title, form)
+        questions = reading.gate_questions(args.gate, pr.number, pr.title, facts)
     except reading.FormMissing as exc:
         raise Precondition(str(exc)) from None
     _put_file(run.state(QUESTIONS_FILE), json.dumps({"questions": questions}, ensure_ascii=False, indent=2) + "\n")
@@ -648,6 +653,15 @@ def write_records(run: Run, plan: Plan, final: Final, head: str, pushed: bool) -
     return {"id": run.check, "fingerprint": fingerprint}
 
 
+def material_mismatch(material: str, pair: release_config.ConfigPair) -> Optional[str]:
+    """リリースの承認資料の対象のコミット・「マージ先:」・「設定のバージョン:」の行が、質問を組んだ照会の応答と違えば理由（同じなら None）。
+
+    資料を組んだ後に PR の HEAD・マージ先・マージ先の設定が変わると、資料は古い届け先を示す（#4795 の「承認資料と提示の
+    時点の突き合わせ」）。行が無い資料も違うとみなす（設計 PR の資料は行を持たないので、設計ゲートでは呼ばない）。"""
+    wrong = release_approval.material_wrong(material, pair.pull.head_sha, pair.pull.base_ref, pair.base.oid)
+    return f"承認資料の行が今の PR とマージ先の設定と違う: {'、'.join(wrong)}" if wrong else None
+
+
 # --- 全体 --------------------------------------------------------------------------------------------------
 
 
@@ -656,11 +670,14 @@ def drive_gate(
     *,
     hub_of: HubOf,
     ci_watch: CiWatch,
-    form_of: Callable[[Path], Optional[str]],
+    facts_of: FactsOf,
     git_of: Callable[[Path], git.Git] = git.Git,
     runner: drive.Runner = drive._run,
 ) -> dict[str, Any]:
-    """設計書の「処理の流れ」の手順 1〜9 を順に呼び、結果 JSON を返す。"""
+    """設計書の「処理の流れ」の手順 1〜9 を順に呼び、結果 JSON を返す。
+
+    リリースのゲートだけ、PR のマージ先と HEAD の設定を 1 回の照会で読み（`facts_of`）、HEAD の設定から質問を組み、読み手役を
+    起動する前に資料の 3 行をその照会の応答と照らす（`material_mismatch`。#4795）。"""
     g = git_of(args.cwd)
     try:
         remote = g.remote()
@@ -671,7 +688,11 @@ def drive_gate(
         if again is not None:
             return again
         same_tree(run)
-        plan = plan_reads(run, reading.doc_rows(), form_of(args.cwd) if args.gate == RELEASE else None)
+        facts, pair = facts_of(run.hub, run.pr) if args.gate == RELEASE else (None, None)
+        plan = plan_reads(run, reading.doc_rows(), facts)
+        stale = material_mismatch(plan.start, pair) if pair is not None else None
+        if stale is not None:  # 古い資料と新しい質問を読み手役に比べさせない（#4795）
+            return result.stopped(TOOL, "precondition", f"{stale}。release-steps materials で資料を作り直してから打ち直す")
         log.info("承認の前の確認で読ませるものを決めた", extra={"head": run.pr.head_sha, "targets": len(plan.targets)})
         found: dict[str, Mapping[str, Any]] = {}
         if plan.targets:
