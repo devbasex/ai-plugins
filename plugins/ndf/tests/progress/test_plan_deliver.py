@@ -273,3 +273,50 @@ def test_answer_line_with_takeover_puts_the_loop_takeover_before_row_resumed():
     takeover_at = line.index("ndf loop start a --row s1 --takeover --session <session>")
     assert takeover_at < line.index("ndf lanes row resumed s1") < line.index("ndf loop get a")
     assert "ndf loop start" not in deliver.answer_line("p", request, row, "a")
+
+
+# --- 前処理（錠・動いている計画の開いたリクエスト）の振る舞い（I-004）-----------------------------------------
+
+
+def test_record_and_close_on_an_unknown_request_write_nothing(opened):
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        assert deliver.record_delivered(conn, pid, "no-such-request", deliver.VIA_SCREEN) is None
+        assert deliver.close_delivered(conn, pid, "no-such-request") is None
+        assert _events(conn, pid, "answer_delivered") == []
+        assert _events(conn, pid, "request_closed") == []
+
+
+def test_record_and_close_take_the_plan_lock_before_reading(opened, monkeypatch):
+    pid = _planned(opened)
+    calls = []
+    monkeypatch.setattr(lane, "lock_plan", lambda conn, plan_id: calls.append(plan_id))
+    with store.transaction(opened) as conn:
+        deliver.record_delivered(conn, pid, "no-such-request", deliver.VIA_SCREEN)
+        deliver.close_delivered(conn, pid, "no-such-request")
+    assert calls == [pid, pid]
+
+
+def test_record_and_close_work_on_a_paused_plan(opened):
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        key = _question(conn, pid)
+        _answer(conn, pid, key, "returned", "戻す", "organizer")
+        plan.pause_plan(conn, pid, "区切り")
+        recorded = deliver.record_delivered(conn, pid, key, deliver.VIA_SCREEN)
+        closed = deliver.close_delivered(conn, pid, key)
+    assert (recorded, closed) == (True, True)
+
+
+def test_record_and_close_on_a_stopped_plan_write_nothing(opened):
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        key = _question(conn, pid)
+        _answer(conn, pid, key, "returned", "戻す", "organizer")
+        plan.stop_plan(conn, pid, "止める")
+        view, _ = lane.read_plan(conn, pid)
+        assert view.state not in (lane.RUNNING, lane.PAUSED)
+        before = len(_events(conn, pid, "answer_delivered"))
+        assert deliver.record_delivered(conn, pid, key, deliver.VIA_SCREEN) is None
+        assert deliver.close_delivered(conn, pid, key) is None
+        assert len(_events(conn, pid, "answer_delivered")) == before
