@@ -24,6 +24,7 @@
 | 置き換える箇条 | 実装の PR の本文の `## 置き換える箇条` のセクション。同じバージョンの後の PR が、前の PR の「利用者向けの変化」の項目を取り下げるために書く。`Replace` の `source` は書いた PR の番号、`target` は取り下げる項目を持つ PR の番号、`text` は取り下げる項目の 1 行目の文である |
 | 提示・回答・判定 | リリースの承認の 3 つの操作。提示は NDF が承認資料を版上げの PR にコメントとして投稿すること（そのコメントが「提示のコメント」で、GitHub のコメントの長さの上限 65,536 文字を受ける）。回答は承認する人の答えを証跡のコメントに記録すること。判定はマージの前に承認が有効かを決めること |
 | 読み手役 | 承認を求める前に、承認資料を承認する人の立場で読み、通じない文を挙げる AI（`ndf document-rebuild gate` が起動する） |
+| 目印の形・戻した形 | 承認資料の 2 つの形。目印の形は、変更点のブロックを単位ごとの 1 行の目印に置き換えた本文（`mask_notes` の戻り値）で、読み手役に渡す。戻した形は、目印をブロックへ戻した本文で、元の承認資料と同じものである |
 | 寄せ方 | このリポジトリのスクリプトが、PR をどのバージョンに対応づけたかの方法の名前。リリースのコミットの行から決めたら `release_commit`、マージの時刻から決めたら `merged_at` |
 
 ## 地図
@@ -90,7 +91,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `plugins/ndf/src/ndf/adapters/publish.py` | 変更 | 呼び手が渡した範囲に、コマンドを実行する環境に依らない伏せ字の規則を当てる（理由は設計書の「ブロックの伏せ字」） | `run_log` | `Publisher` | 新設: `SteadySecret`・`whole`・`_steady_scrub`・`locate`。変更: `guarded`・`edit_body`・`comment_unchanged` |
 | `plugins/ndf/src/ndf/domains/records/reading.py` | 変更 | ブロックを目印に置き換える・戻す 1 組と、2 つのハッシュの形の使い分け | `release.notes_decide` | モジュール | 新設: `mask_notes`・`restore_notes`。変更: `material_hashes`・`material_matches` |
 | `plugins/ndf/src/ndf/domains/docrebuild/gate.py` | 変更 | `--gate release` で読み手役にブロックを渡さず、終わったら戻す | `reading` | `Run`・モジュール | 新設: `_unmask_material`。変更: `Run.publish_all`・`plan_reads`・`verify_worker`・`drive_gate`・`write_records` |
-| `plugins/ndf/src/ndf/domains/docrebuild/gate_decide.py` | 変更 | 本文から写した行の変更の判定で、目印の行を写した行に数える | `reading` | モジュール | 変更: `body_edited` |
+| `plugins/ndf/src/ndf/domains/docrebuild/gate_decide.py` | 変更 | 読み手役が PR の本文から承認資料へ写した行を変えたかを、ブロックを戻した形どうしで判定する（目印の行は戻した後に残らないので、変えた行に数えない） | `reading` | モジュール | 変更: `body_edited` |
 | `plugins/ndf/contracts/worker/document-rebuild-gate.md` | 変更 | 読み手役に「目印の行は読む対象外で、変えない」と伝える | — | 起動指示 | — |
 | `plugins/ndf/src/ndf/domains/settings/renames.py` | 変更 | 同じファイルの中の項目を消す行（`new` が null・`new_file` が無い）を扱う | `contracts.settings_renames` | `Rename`・`LegacyKey`・モジュール | 変更: `Rename`・`LegacyKey`・`load`・`legacy_keys`・`_apply_row`・`migrate`・`legacy_detail` |
 | `plugins/ndf/src/ndf/contracts/settings_renames.py` | 変更 | 消す行を 2 種類（セクションへ移した後に消す・その場で消す）に分ける | — | モジュール | 新設: `drops_in_place`。変更: `removes`・`renames_in_place` |
@@ -138,7 +139,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 - `build`
   - 事前条件: `UnitInput.pulls` は番号の小さい順で、本文はすべて取得済み（取得の失敗は呼び手が先に止める）
-  - 事後条件: 各 `UnitNotes.block` は設計書の「版上げの PR の本文の変更点のブロック」の形で、`UnitNotes.sha256 == digest(block)` が成り立つ。`Composed.unmatched` は、どのブロックでも一致する項目が無かった置き換える箇条だけを持つ
+  - 事後条件: 各 `UnitNotes.block` は設計書の「版上げの PR の本文の変更点のブロック」の形で、`UnitNotes.sha256 == digest(block)` が成り立つ。`Composed.unmatched` は、当てなかった置き換える箇条（指す PR が書いた PR と別のブロックにある行と、一致する項目が無い行）だけを持つ
 - `blocks`
   - 事後条件: 開始のマーカーの後に別の開始のマーカーが来た組は返さない。片方だけのマーカーも返さない
 - `replace_blocks`
@@ -162,7 +163,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `build`（利用者向けの変化） | そのセクションに中身が無い PR | `- <題名>（#番号）` の 1 行 |
 | `build`（移行の手順） | そのセクションに中身が無い PR | 載せない。全 PR がそうなら見出しを置かない |
 | `build`（置き換える箇条） | 指す PR が同じブロックにあり、正規化した文が項目の 1 行目と一致 | その項目の全体を利用者向けの変化から外す。移行の手順は外さない |
-| `build`（置き換える箇条） | どのブロックでも一致しない | 何も外さず `unmatched` に入れる |
+| `build`（置き換える箇条） | 指す PR が書いた PR と別のブロックにある、または一致する項目が無い | 何も外さず `unmatched` に入れる |
 
 - 正規化: 末尾の `（#N…）` と `(#N…)` を外し、空白の続きを 1 つにする
 - 繰り返しの終わる条件: 項目の切り出しは、次の行頭の `- ` か、セクションの区切り（次の `## ` の見出し・`pr-body.json` の `line` と `trailer` の行。コードブロックの中を除く）で終わる。課題を閉じる語と参照だけの行は項目に入れない
@@ -562,14 +563,17 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `Run.publish_all` | `gate.py` | 変更 | シグネチャは変えない | `--gate release` では `steady=notes_decide.inner_spans` を渡す。`SteadySecret` は `Precondition` にする |
 | `post_material` | `gate.py` | 変更 | シグネチャは変えない | 戻した形を投稿する。`publish_all` を通らず `Publisher.comment_unchanged` を直接呼ぶので、`--gate release` ではここでも `steady=notes_decide.inner_spans` を渡し、`SteadySecret` は `Precondition` にする |
 | `working_material` | `gate.py` | 変更 | シグネチャは変えない | 返す本文は戻した形。前の確認のコピーを照らす `material_matches` に、`--gate release` なら `masked=True` を渡す |
-| `complete_check` | `gate.py` | 変更 | シグネチャは変えない | `material.md` は戻した形で読む。`--gate release` では、読ませた本文のハッシュ・残った文の引き継ぎの照合・変わった段落の切り出しに `mask_notes` を通した目印の形を使い、`post_material`・コメントの有無・本文から写した行の判定・`Final.text` には戻した形を使う。`Final` に項目 `masked: bool` を足し、`Final.sha256` は目印の形から求める |
+| `complete_check` | `gate.py` | 変更 | シグネチャは変えない | `material.md` は戻した形で読む。`--gate release` での 2 つの形の使い分けは、表の下の `complete_check` の箇条にある。`Final` に項目 `masked: bool` を足し、`Final.sha256` は目印の形から求める |
 | `plan_reads` | `gate.py` | 変更 | シグネチャは変えない | `material.md`・`previous-material.md` を目印の形で置き、元のブロックを `Plan` に持つ |
 | `verify_worker` | `gate.py` | 変更 | シグネチャは変えない | ハッシュの照合を目印の形で行った後、`_unmask_material` で戻す。戻せなければ欠け |
 | `_unmask_material` | `gate.py` | 新設 | `(run: Run, plan: Plan) -> Optional[str]` | `material.md` を戻した形に書き戻す。戻せなければ読ませる前の本文を書き戻して None |
 | `drive_gate` | `gate.py` | 変更 | シグネチャは変えない | 止まる経路（`Incomplete`・`Stop`・変更要求）でも、返す前に `_unmask_material` を通す。読ませる対象が無く `verify_worker` を呼ばない経路では、`complete_check` の前に通す（戻すのは 1 回の実行で 1 度） |
 | `write_records` | `gate.py` | 変更 | シグネチャは変えない | 1 つ目のハッシュを目印の形、2 つ目と前の確認のコピーを戻した形で書く |
-| `body_edited` | `gate_decide.py` | 変更 | シグネチャは変えない | 戻した形どうしで比べる（目印の行を写した行の変更に数えない） |
+| `body_edited` | `gate_decide.py` | 変更 | シグネチャは変えない | 読み手役が PR の本文から承認資料へ写した行を変えたかを、戻した形どうしで比べて判定する（目印の行は戻した後に残らないので、変えた行に数えない） |
 
+- `complete_check`（`--gate release`）
+  - 目印の形（`mask_notes` を通した本文）を使う処理: 読ませた本文のハッシュ、残った文の引き継ぎの照合（前の確認で 2 回目にも残った文が、今の承認資料にまだあるかを照らす処理）、変わった段落の切り出し
+  - 戻した形を使う処理: `post_material`（PR へのコメントの投稿）、同じコメントが既にあるかの判定、PR の本文から写した行を変えたかの判定、`Final.text`
 - `_unmask_material`
   - 事後条件: 関数を抜けた後の `material.md` は、必ずブロックを含む
   - 副作用: `material.md` の書き込み
