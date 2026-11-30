@@ -11,6 +11,8 @@ from collections.abc import Mapping, Sequence
 from graphlib import CycleError, TopologicalSorter
 from typing import NamedTuple, Optional
 
+from ndf.core.plan import queue_decide
+
 
 # 受け入れ条件を持つキー（単位のファイルのタスクと、承認の記録とその材料）
 CRITERIA_KEY = "criteria"
@@ -402,7 +404,7 @@ def _u3(files, unit_of, closure, bad) -> None:
 
 
 def _u4(files, tasks_of, closure, bad) -> None:
-    """依存（間接を含む）で前後が決まらない 2 単位が同じファイルを触る（U4）。
+    """依存（間接を含む）で前後が決まらない 2 単位が触る範囲で重なる（U4）。重なりはプランのキューと同じ `queue_decide.shared_hits`。
 
     ファイルから触る単位を引く索引を作り、各単位について、入力順で後ろにあり同じファイルを触る単位だけを重複なく集める。
     切り替えの目安には単位の数の 2 乗を使う。ファイルごとの触る単位の数の 2 乗の和がこの値を超えたら、
@@ -412,19 +414,21 @@ def _u4(files, tasks_of, closure, bad) -> None:
     keys = list(tasks_of)
     position = {k: i for i, k in enumerate(keys)}
     touches = {k: frozenset(_touches(tasks_of[k])) for k in keys}
+    # 索引のキーは名前を除いてそろえたパス。同じファイルの値が違う書き方でも候補の組に入れ、重なりは shared_hits で確かめる
+    paths = {k: frozenset(queue_decide._norm(queue_decide.split_symbol(v)[0]) for v in touches[k]) for k in keys}
     by_path: dict[str, list[_Key]] = {}
     for k in keys:
-        for p in touches[k]:
+        for p in paths[k]:
             by_path.setdefault(p, []).append(k)
     scan_all = sum(len(ks) ** 2 for ks in by_path.values()) > len(keys) ** 2
     for i, a in enumerate(keys):
         if scan_all:
             later = [b for b in keys[i + 1 :] if a not in closure[b] and b not in closure[a]]
         else:
-            partners = {b for p in touches[a] for b in by_path[p] if position[b] > i}
+            partners = {b for p in paths[a] for b in by_path[p] if position[b] > i}
             later = sorted((b for b in partners if a not in closure[b] and b not in closure[a]), key=position.__getitem__)
         for b in later:
-            common = touches[a] & touches[b]
+            common = queue_decide.shared_hits(sorted(touches[a]), sorted(touches[b]))
             if not common:
                 continue
             where = f"{files[a[0]].path} の {a[1]} と {files[b[0]].path} の {b[1]}"

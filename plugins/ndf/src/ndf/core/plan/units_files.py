@@ -19,7 +19,7 @@ from ndf import contracts
 from ndf.adapters.git import END_OF_OPTIONS, Git
 from ndf.contracts import limits
 from ndf.core.production_merge import PROJECT_FILE
-from ndf.core.plan import inputs_decide, review_units_decide
+from ndf.core.plan import inputs_decide, queue_decide, review_units_decide
 from ndf.core.plan import units_decide as ud
 from ndf.core.plan.review_units_decide import PlanDoc, Unit, has_units, task_bodies, unit_key
 
@@ -706,7 +706,7 @@ def _closures(views: Sequence[ud.View]) -> dict[tuple[str, str], set[tuple[str, 
 
 
 def _parallel_rows(mine: Sequence[ud.View], views: Sequence[ud.View]) -> list[list[str]]:
-    """実行順ごとの 1 行。並列に流れる単位は、どちらからも依存で届かず、触るファイルが重ならない単位である。
+    """実行順ごとの 1 行。並列に流れる単位は、どちらからも依存で届かず、触る範囲（`queue_decide.shared_hits`）が重ならない単位である。
 
     計画を省いた課題の単位（`units_decide.single`。パスが空）は触るファイルが分からず直列に流すので、並列の相手にしない。
     """
@@ -717,7 +717,7 @@ def _parallel_rows(mine: Sequence[ud.View], views: Sequence[ud.View]) -> list[li
         parallel, serial = [], []
         for v in group:
             name, key = _namer(v, views), (v.file, v.name)
-            apart = ((o.file, o.name) for o in views if v.file and o.file and not set(o.touches) & set(v.touches))
+            apart = ((o.file, o.name) for o in views if v.file and o.file and not queue_decide.shared_hits(v.touches, o.touches))
             others = [name(k) for k in apart if k != key and k not in closure[key] and key not in closure[k]]
             parallel.append(f"{v.name}: {_JOIN.join(others) or _NONE}")
             serial += [f"{name((f, n))} → {v.name}: {reason}" for f, n, reason in v.after]
