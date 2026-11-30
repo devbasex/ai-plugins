@@ -216,7 +216,7 @@ T6・T7 の `vacated` は、E3 を取り消して E2 の後の状態へ戻す。
 | シートの遷移の書き込み（`move_seat`。新設） | 表の遷移を、照らす条件つきで 1 トランザクションで書く | `lane/__init__.py` |
 | 回答の記録（`record_answer`・`ndf lanes answered --gate`） | 回答に質問の id を載せる | `lane/__init__.py`・`plan/cli.py` |
 | レーンの質問のリクエスト（`write_question`・`ndf lanes question`・`ask_request`） | 質問の区分を残し、承認ゲートの質問のリクエストに質問の id（`gate`）を載せる | `domains/relay/signals.py`・`plan/cli.py`・`plan/__init__.py` |
-| リリース承認のリクエスト（`_request_fields`） | リクエストに質問の id（`gate`）を載せる | `gate/release.py` |
+| リリース承認のリクエスト（`_record_and_send`） | 計画へ開くリクエストに質問の id（`gate`）を載せる | `gate/release.py` |
 | 数える行の規則（`lanes_of`・`held_seats`） | `LaneRow.counted` の行を持つレーンを数える | `lane/machine.py` |
 | 生死の判定（`judge`・`judge_lanes`）と再開の指示の分類（`classify`） | シートの状態で生死を読み、返却中・取り直し中の行があれば一覧を読む。返却済みの行への再開の指示は、回答の後の next を待つ行と中止した計画の行のほかは `done` に分ける | `lane/liveness.py` |
 | フェーズに入る記録（`enter_phase`・`begin_implementation`） | 返却中・返却済みの行で実装のフェーズに入らない | `lane/__init__.py` |
@@ -307,7 +307,7 @@ flowchart TD
   AD --> CT
   EP["フェーズに入る記録<br>（enter_phase・begin_implementation）"] --> SE
   RA["回答の記録<br>（ndf lanes answered --gate）"] --> SW
-  RQ["リリース承認のリクエスト<br>（_request_fields）"] --> SW
+  RQ["リリース承認のリクエスト<br>（_record_and_send）"] --> SW
   LQ["レーンの質問のリクエスト<br>（ndf lanes question）"] --> SW
   PS["計画の状態<br>（ndf lanes status）"] --> SE
 ```
@@ -571,14 +571,18 @@ sequenceDiagram
 | 同 「常に成り立つ条件」 | S1・S2 を足す |
 | 同 `ndf lanes status` | `seat` の項目を足す |
 
+## どこを変えるか
+
+ファイルと関数の単位は、詳細設計書 [issue-4091-4085-design-detail.md](./issue-4091-4085-design-detail.md) にある。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4091 | 実装する | — | `plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/gate/release.py`、`plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`docs/specifications/ndf-parallel-machine-plan-limit.md`、`docs/specifications/ndf-parallel-plan-phases-and-idle-list.md`、`docs/specifications/ndf-parallel-resume-lost-lanes.md`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_lane_machine.py`、`plugins/ndf/tests/progress/test_lane_liveness.py`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_run_recovery.py`、`plugins/ndf/tests/progress/test_run_hold.py`、`plugins/ndf/tests/progress/test_plan_run_seat.py`（新設）、`issues/issue-4091-design-detail.md`、`issues/issue-4091-4085-plan.md` |
+| #4091 | 実装する | — | `plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/gate/release.py`、`plugins/ndf/src/ndf/progress/run_view.py`、`plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`docs/specifications/ndf-parallel-machine-plan-limit.md`、`docs/specifications/ndf-parallel-plan-phases-and-idle-list.md`、`docs/specifications/ndf-parallel-resume-lost-lanes.md`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_lane_begin_locked.py`、`plugins/ndf/tests/progress/test_lane_machine.py`、`plugins/ndf/tests/progress/test_lane_liveness.py`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_run_recovery.py`、`plugins/ndf/tests/progress/test_run_hold.py`、`plugins/ndf/tests/progress/test_plan_run_seat.py`（新設）、`issues/issue-4091-4085-design-detail.md`、`issues/issue-4091-4085-plan.md` |
 | #4085 | マージする | #4091 | （1 点目は決定 1、2 点目は決定 5、3 点目は決定 2） |
 
-**詳細設計と実装計画は、この版の設計に合わせて書き直してから使う。** [issue-4091-design-detail.md](./issue-4091-design-detail.md) と [issue-4091-4085-plan.md](./issue-4091-4085-plan.md)（単位のファイルを含む）は前の版の設計のままで、この文書と食い違う。書き直しは、この設計の承認の後、実装の前の詳細設計と実装計画の工程で行う。
+**実装計画は、この版の設計と詳細設計に合わせて書き直してから使う。** [issue-4091-4085-plan.md](./issue-4091-4085-plan.md)（単位のファイルを含む）は前の版の設計のままで、この文書と食い違う。
 
 ## 未確認のまま残ること
 
