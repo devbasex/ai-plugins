@@ -1,6 +1,7 @@
 {
-  "summary": "計画のレーンの質問を計画のリクエストとして載せるサブコマンド（ndf lanes question）を待つ上限",
+  "summary": "計画のレーンの質問を計画のリクエストとして載せるサブコマンド（ndf lanes question）を待つ上限の秒と、ndf relay answer がラッパーの入力の結果を待つ上限の秒（answer_seconds）",
   "seconds": 30,
+  "answer_seconds": 30,
   "read_by": [
     "ndf.domains.relay.cli"
   ]

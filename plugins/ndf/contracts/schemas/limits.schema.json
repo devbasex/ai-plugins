@@ -58,6 +58,7 @@
     "max_chars": {"type": "integer", "minimum": 1, "description": "判定へ渡す本文の上限の字数（hook.stop-wait.judge）"},
     "rest_seconds": {"type": "number", "minimum": 0, "description": "起動が失敗した後に休む秒（hook.stop-wait.judge）"},
     "lock_seconds": {"type": "number", "minimum": 0, "description": "休みのマーカーのロックを待つ上限の秒（hook.stop-wait.judge）"},
+    "answer_seconds": {"type": "number", "minimum": 0, "description": "ndf relay answer が、ラッパーが回答の 1 行を会話へ入力した結果を待つ上限の秒（relay.lanes-ask）"},
     "retries": {"type": "integer", "minimum": 0, "description": "打ち直しの回数（最初の 1 回を含まない。samples.fetch）"},
     "max_bytes": {"type": "integer", "minimum": 1, "description": "取得する本文の上限のバイト数（samples.fetch）"},
     "peers": {
