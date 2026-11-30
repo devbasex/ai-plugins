@@ -65,7 +65,7 @@ def repo(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(args, 0 if out is not None else 128, made if text else made.encode(), "" if text else b"")
 
     monkeypatch.setattr(git, "_start", start)
-    monkeypatch.setattr(durable, "store_root", lambda name, cwd: path / ".git" / name / "state")
+    monkeypatch.setattr(progress_command, "store_root_of", lambda _cwd: path / ".ndf" / "var" / "state")
     yield path
     durable.release_store(progress_command.store_root_of(path))
 

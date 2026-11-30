@@ -34,7 +34,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Mapping, NamedTuple, NoReturn, Optional
 
-from ndf import identity
 from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, exit_codes, internal, limits, result, worker_paths
@@ -61,7 +60,7 @@ def wait_default_seconds() -> float:
 
 
 def _root() -> Path:
-    return durable.store_root(identity.load().name, Path.cwd())
+    return places.prepare(places.STATE, Path.cwd())
 
 
 def _url() -> Optional[str]:
@@ -81,15 +80,17 @@ def _exit_with(out: dict[str, Any]) -> NoReturn:
 def _cmd_next(a: argparse.Namespace) -> int:
     if a.by is not None and not actors.ACTORS.match(a.by):
         return result.emit(result.stopped(TOOL, "invalid", actors.invalid_message(a.by)))
-    root = _root()
     cwd = Path.cwd()
     try:
+        root = _root()
         with runner.plan_lock(runner.state_dir_of(Path(a.plan), a.state_dir, cwd)):
             inv = runner.prepare(root, Path(a.plan), a.start, a.state_dir, cwd, runner.RunOptions(_pairs(a.sets, "--set"), a.fresh))
             reply = runner.Reply(a.answer, a.by, a.waiting, a.presented) if a.answer is not None else None
             return result.emit(runner.advance(root, inv, reply, _exit_with, _url()))
     except model.PlanError as exc:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
+    except places.PlaceError as exc:
+        return result.emit(result.stopped(TOOL, exc.kind, exc.detail))
     except durable.StoreStopped as exc:
         return result.emit(exc.stopped(TOOL, kind="path"))
 
@@ -135,7 +136,7 @@ def _cmd_queue(a: argparse.Namespace) -> int:
     return result.emit(queue_run.queue_result(TOOL, outcomes, stages, qdir, a.max))
 
 
-def _watched(path: Path, state_dir: Optional[str] = None) -> wait_decide.Watched:
+def _watched(path: Path, state_dir: Optional[str] = None, pair: Optional[Any] = None) -> wait_decide.Watched:
     """1 本のプランの回の今を、DBOS を開かずにバックアップと目印から読む。"""
     name = path.stem
     try:
@@ -148,13 +149,13 @@ def _watched(path: Path, state_dir: Optional[str] = None) -> wait_decide.Watched
         return wait_decide.Watched(plan.name, None)
     run = durable.run_name(record["key"])
     try:
-        done = runner.stored_result(sdir, run)
+        done = runner.stored_result(sdir, run, pair)
     except internal.InternalError as exc:
         return wait_decide.Watched(plan.name, STOPPED, exc.kind, str(exc))
     if done is not None:
         cause = done.get("cause") if isinstance(done.get("cause"), dict) else {}
         return wait_decide.Watched(plan.name, done["status"], cause.get("kind"), cause.get("detail"), done.get("routes"))
-    marker = runner.read_marker(sdir, run)
+    marker = runner.read_marker(sdir, run, pair)
     if marker is not None:
         # 資料と回答コマンドは、目印に入れた同じ提示の一組から作る（別々に読んだ写しを混ぜない）
         shown = runner.presentation_fields(marker)
@@ -194,13 +195,15 @@ def _cmd_wait(a: argparse.Namespace) -> int:
     again = result.command(TOOL, "wait", *a.plans, *given, "--timeout", str(a.timeout))
     interval = limits.value(WAIT_POLL, "interval")
     poll = Poll(monotonic=time.monotonic, sleep=time.sleep, interval=interval)
-    return result.emit(_poll(lambda: [_watched(p, a.state_dir) for p in paths], a.timeout, again, poll))
+    return result.emit(_poll(lambda: [_watched(p, a.state_dir, a.pair) for p in paths], a.timeout, again, poll))
 
 
 def _cmd_pending(_: argparse.Namespace) -> int:
     url = _url()
     try:
         found = durable.pending(url if url is not None else _root())
+    except places.PlaceError as exc:
+        return result.emit(result.stopped(TOOL, exc.kind, exc.detail))
     except durable.StoreStopped as exc:
         return result.emit(exc.stopped(TOOL, kind="path"))
     items = [
@@ -530,9 +533,25 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
+# 前のバージョンの旧位置を指しうる引数（プランのパスと状態の保存先）
+_PATH_ARGS = ("plan", "plans", "then", "state_dir", "queue_dir")
+
+
+def _relocate_args(a: argparse.Namespace) -> None:
+    """引数の旧位置のパスを新しい位置にし、組を `a.pair` に持つ。移し替えの前の承認待ちが示したコマンドを、そのまま打てる。"""
+    held = [name for name in _PATH_ARGS if name in a]
+    a.pair = places.read_pair(Path.cwd()) if held else None
+    for name in held:
+        setattr(a, name, places.relocated(getattr(a, name), a.pair))
+
+
 def main(argv: list[str]) -> int:
     try:
         a = _parser().parse_args(argv)
     except SystemExit as exc:
         return causes.exit_code("invalid") if exc.code else exit_codes.code_of("ok")
+    try:
+        _relocate_args(a)
+    except places.PlaceError as exc:
+        return result.emit(result.stopped(TOOL, exc.kind, exc.detail))
     return a.fn(a)

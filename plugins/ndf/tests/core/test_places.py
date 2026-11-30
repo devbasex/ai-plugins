@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import os
 import stat
 import subprocess
@@ -545,3 +546,76 @@ def test_places_path_names_the_paths_of_a_stop_in_the_cause(tmp_path, monkeypatc
     detail = report["cause"]["detail"]
     assert code == 3
     assert detail.count(str(named)) == 1 and str(unnamed) in detail
+
+
+# --- 前のバージョンの記録の移し替え（#4244） ---------------------------------------------------------
+
+
+def _old_records(main: Path) -> Path:
+    """前のバージョンの保存先 `<共通ディレクトリ>/ndf/` の、`state/` と割り当て表。"""
+    legacy = main / ".git" / "ndf"
+    (legacy / "state").mkdir(parents=True)
+    (legacy / "state" / "format.json").write_text('{"format": 2}\n', encoding="utf-8")
+    (legacy / "state" / "note").write_text("old", encoding="utf-8")
+    (legacy / "worktree-registry.json").write_text('{"assignments": []}', encoding="utf-8")
+    return legacy
+
+
+@pytest.mark.parametrize("first", ["ndf-var", "ndf-state", "worktree-trash", "release-record", "cross-work", "worktree-registry"])
+def test_the_first_lookup_under_var_moves_the_records_of_the_previous_version(tmp_path, first):
+    main = _repo(tmp_path / "main")
+    legacy = _old_records(main)
+    linked = _linked(main, tmp_path / "linked")
+    if first == "worktree-registry":
+        places.file_path(first, linked)
+    else:
+        places.resolve(first, linked)
+    var = main / ".ndf" / "var"
+    assert (var / "state" / "note").read_text(encoding="utf-8") == "old"
+    assert (var / "worktree-registry.json").is_file() and (var / ".gitignore").read_text() == "*\n"
+    assert sorted(os.listdir(legacy / "state")) == ["format.json"]
+    assert not (legacy / "worktree-registry.json").exists()
+
+
+def test_a_repository_without_old_records_gets_nothing_from_a_lookup(tmp_path):
+    main = _repo(tmp_path / "main")
+    places.resolve("ndf-state", main)
+    places.resolve("ndf-notes", main)
+    assert not (main / ".ndf").exists() and places.read_pair(main) is None
+
+
+def test_a_row_outside_var_does_not_move_the_old_records(tmp_path):
+    main = _repo(tmp_path / "main")
+    legacy = _old_records(main)
+    places.resolve("ndf-notes", main)
+    assert (legacy / "state" / "note").is_file() and not (main / ".ndf" / "var").exists()
+
+
+def test_read_pair_gives_the_old_and_new_state_paths_after_the_move(tmp_path):
+    main = _repo(tmp_path / "main")
+    _old_records(main)
+    linked = _linked(main, tmp_path / "linked")
+    pair = places.read_pair(linked)
+    assert (pair.old, pair.new) == (str(main / ".git" / "ndf" / "state"), str(main / ".ndf" / "var" / "state"))
+    assert places.legacy_pair(main) == pair
+
+
+def test_read_pair_is_none_outside_git(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    assert places.read_pair(outside) is None
+    with pytest.raises(places.PlaceError):
+        places.legacy_pair(outside)
+
+
+def test_a_stopped_move_is_a_precondition_with_both_paths(tmp_path):
+    main = _repo(tmp_path / "main")
+    legacy = _old_records(main)
+    other = main / ".ndf" / "var" / "worktree-registry.json"
+    other.parent.mkdir(parents=True)
+    other.write_text('{"assignments": [1]}', encoding="utf-8")
+    for lookup in (places.read_pair, functools.partial(places.resolve, "ndf-state")):
+        with pytest.raises(places.PlaceError) as caught:
+            lookup(main)
+        assert caught.value.kind == "precondition" and other in caught.value.paths
+    assert (legacy / "worktree-registry.json").is_file()

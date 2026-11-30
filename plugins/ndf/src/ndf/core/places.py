@@ -13,6 +13,9 @@
 | `ignored_by` がある | 親を用意してから、自分はフォルダだけを作る |
 | 追跡する・環境変数で差し替えた | フォルダを作るだけ |
 | `private`（上に重ねる） | 権限を 0700 にする |
+
+`.ndf/var/` の下の行をプロセスで初めて引くときは、前のバージョンの記録 `<git の共通ディレクトリ>/<プラグイン名>/` を
+先に移す（`legacy_store`。移し元が無ければ何も作らない）。移し替えが止まれば `PlaceError("precondition")` にする。
 """
 
 from __future__ import annotations
@@ -21,14 +24,20 @@ import os
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, TypeVar
 
 from ndf import identity, place_paths
 from ndf.adapters import git
 from ndf.contracts import facts
+from ndf.core import legacy_store
 
 # 追跡しないフォルダに置く `.gitignore` の中身（中のファイルと `.gitignore` 自身を無視する）
 IGNORE_ALL = "*\n"
+# 機械の状態の保存先の行と、旧位置のパスを読み替える対象の行
+VAR, STATE = "ndf-var", "ndf-state"
+# 移し替えを済ませた共通ディレクトリ
+_MIGRATED: set[Path] = set()
+T = TypeVar("T")
 
 
 class PlaceError(Exception):
@@ -72,8 +81,53 @@ def common_dir(cwd: Path) -> Path:
 
 
 def forget() -> None:
-    """プロセスの中で覚えた起点を消す。"""
+    """プロセスの中で覚えた起点と、移し替えを済ませた記録を消す。"""
     git.forget_roots()
+    _MIGRATED.clear()
+
+
+def _legacy_dir(cwd: Path) -> Path:
+    """前のバージョンの記録の保存先 `<git の共通ディレクトリ>/<プラグイン名>`。"""
+    try:
+        name = identity.load().name
+    except identity.IdentityError as exc:
+        raise PlaceError("precondition", str(exc)) from None
+    return common_dir(cwd) / name
+
+
+def _ensure_migrated(cwd: Path) -> None:
+    """前のバージョンの記録が残っていれば `.ndf/var/` へ移す。1 つの共通ディレクトリで 1 回だけ見る。"""
+    common = common_dir(cwd)
+    if common in _MIGRATED:
+        return
+    legacy = _legacy_dir(cwd)
+    if legacy_store.pending(legacy):
+        var_dir = main_dir(cwd) / relpath(VAR)
+        # `prepare` は移し替えを呼ぶので、用意の部分だけを打つ
+        _make(var_dir, True, False)
+        try:
+            legacy_store.migrate(legacy, var_dir)
+        except legacy_store.LegacyError as exc:
+            raise PlaceError("precondition", str(exc), exc.paths) from None
+    _MIGRATED.add(common)
+
+
+def legacy_pair(cwd: Path) -> legacy_store.Pair:
+    """旧位置の状態の保存先と今の保存先の組（`legacy_store.relocate` に渡す）。移し替えはしない。"""
+    return legacy_store.Pair(old=str(_legacy_dir(cwd) / legacy_store.STATE), new=str(main_dir(cwd) / relpath(STATE)))
+
+
+def read_pair(cwd: Path) -> Optional[legacy_store.Pair]:
+    """記録を読み替える処理が使う組。移し替えを先に済ませ、旧位置に目印が無ければ None。
+
+    git の外などで組を求められないときも None。移し替えが止まったときは `PlaceError` のまま返す。
+    """
+    try:
+        pair = legacy_pair(cwd)
+    except PlaceError:  # noqa: NDF401 外部コマンド: git の外には前のバージョンの記録が無いので読み替えない
+        return None
+    resolve(VAR, cwd)
+    return pair if legacy_store.moved(_legacy_dir(cwd)) else None
 
 
 def _override(row: Mapping[str, Any], env: Mapping[str, str]) -> Optional[Path]:
@@ -105,7 +159,11 @@ def resolve(name: str, cwd: Path, env: Optional[Mapping[str, str]] = None) -> Pa
     row = _row("locations", name)
     env = os.environ if env is None else env
     override = _override(row, env)
-    return override if override is not None else _origin(row, cwd, env) / relpath(name)
+    if override is not None:
+        return override
+    if name == VAR or ("ignored_by" in row and row["ignored_by"] == VAR):
+        _ensure_migrated(cwd)
+    return _origin(row, cwd, env) / relpath(name)
 
 
 def relpath(name: str) -> str:
@@ -209,3 +267,13 @@ def prepare_file(row: str, cwd: Path, env: Optional[Mapping[str, str]] = None) -
     if location["tracked"] and not found["tracked"]:
         _add_ignore_line(folder, found["path"])
     return folder / found["path"]
+
+
+def relocated(value: T, pair: Optional[legacy_store.Pair]) -> T:
+    """値の中の旧位置のパスを新しい位置にする。組が無ければ値をそのまま返す。"""
+    return value if pair is None else legacy_store.relocate(value, pair)
+
+
+def as_recorded(value: T, pair: Optional[legacy_store.Pair]) -> T:
+    """`relocated` の逆向き（前のバージョンが記録の要約と名前を求めた形に戻す）。組が無ければ値をそのまま返す。"""
+    return value if pair is None else legacy_store.original(value, pair)

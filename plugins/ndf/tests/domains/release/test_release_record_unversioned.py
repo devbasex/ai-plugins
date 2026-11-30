@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -69,7 +70,9 @@ class Repo(FakeGit):
         body = json.dumps({"version": 1, "branch_strategy": project}).encode()
         objects = {f"{sha}{suffix}": got for sha in (AFTER, COMMIT) for suffix, got in (("^{commit}", b"c"), (":.ndf/project.json", body))}
         super().__init__(objects, tmp_path)
-        self.common = tmp_path / ".git"
+        # 前処理の保存先はメインディレクトリから求めるので、作業場所だけは本物のリポジトリにする
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+        self.shares = tmp_path.resolve() / ".ndf" / "var" / "release-record"
         self.diffs = (
             diffs
             if diffs is not None
@@ -121,10 +124,6 @@ class Repo(FakeGit):
             raise GitError(f"fatal: bad revision '{a}'")
         return "".join(f"{p}\0" for p in self.diffs[(a, b)])
 
-    def common_dir(self) -> Path:
-        self.calls.append(("rev-parse", "--git-common-dir"))
-        return self.common
-
 
 def _release(deliveries: list[dict] | None = CD_ROWS) -> dict:
     got = section("web-trunk")["release"]
@@ -138,8 +137,7 @@ def _args(*environments: str, targets: tuple[str, ...] = (), observed: frozenset
 
 
 def _hands(repo: Repo, run: FakeRun | None = None) -> record_unversioned.Hands:
-    """CLI と同じく、共通の git ディレクトリは解決済みの値を渡す。"""
-    return record_unversioned.Hands(repo, lambda: 0.0, lambda s: None, run or FakeRun(0), common=repo.common)
+    return record_unversioned.Hands(repo, lambda: 0.0, lambda s: None, run or FakeRun(0))
 
 
 def _push_activity(hub: FakeHub) -> FakeHub:
@@ -168,7 +166,7 @@ def test_writes_each_environment_to_every_included_pull_with_the_push_and_target
         }
         assert {tuple(r.confirmation.items()) for r in rows} == {((WEB, "cd"),), ((WORKER, "cd"),)}
     # CD は push の after で照会し、共通の前処理の保存先は complete で消える
-    assert {q[2] for q in hub.run_queries} == {AFTER} and not (repo.common / "ndf" / "release-record" / f"{PROD}.json").exists()
+    assert {q[2] for q in hub.run_queries} == {AFTER} and not (repo.shares / f"{PROD}.json").exists()
     # 共有の保存先は CLI が解決済みの共通の git ディレクトリの下に置き、git を起動して解決し直さない
     assert "rev-parse" not in [c[0] for c in repo.calls]
 
@@ -326,7 +324,7 @@ def test_a_repository_without_deliveries_takes_targets_and_attests(tmp_path: Pat
     # 第一親の履歴と設定のファイルの変更の 1 回と、設定の読み取りの 1 回だけで、push も差分も読まず、保存先にも書かない
     assert [c[0] for c in repo.calls] == ["log", "cat-file"]
     assert not [r for r in hub.requests if r[1].endswith("/activity")]
-    assert not list((repo.common / "ndf" / "release-record").glob("*.json"))
+    assert not list((repo.shares).glob("*.json"))
 
 
 def test_a_later_change_without_deliveries_does_not_read_the_push(tmp_path: Path) -> None:
@@ -400,7 +398,7 @@ def test_a_later_parallel_call_reuses_the_shared_push_without_deciding_again(tmp
 def test_a_left_share_is_swept_even_when_the_push_is_not_read(tmp_path: Path) -> None:
     """設定を外した後に --target だけで記録しても、期限を過ぎて残った保存先を消す。"""
     repo = Repo(tmp_path, deliveries=None)
-    left = repo.common / "ndf" / "release-record" / "59.json"
+    left = repo.shares / "59.json"
     left.parent.mkdir(parents=True)
     made = record_unversioned.Prefix(COMMIT, record_decide.Push(BEFORE, AFTER), None, frozenset(), frozenset())
     left.write_text(json.dumps(made.as_json()), encoding="utf-8")
@@ -458,7 +456,7 @@ def test_a_rerun_after_removing_the_setting_still_uses_the_setting_of_the_push(t
     hub = _push_activity(_hub(cd_runs=[[SUCCESS]]))
     repo = Repo(tmp_path)
     _write(hub, repo, _args(WEB))
-    (repo.common / "ndf" / "release-record" / f"{PROD}.json").unlink()
+    (repo.shares / f"{PROD}.json").unlink()
     hub.activities = []  # 記録の push を使い、更新の記録を読まない
     with pytest.raises(record.RecordError, match="--target を渡さず"):
         _write(hub, repo, _args(WORKER, targets=(WEB, WORKER)), _release(None))
@@ -602,19 +600,19 @@ def test_shared_prefix_is_computed_once_and_redone_for_another_commit(tmp_path: 
         calls.append(commit)
         return record_unversioned.Prefix(commit, record_decide.Push(BEFORE, AFTER), None, frozenset({"a"}), frozenset())
 
-    share = record_share.share_dir(_hands(repo))
+    share = record_share.share_dir(repo.cwd)
     first = record_share.shared_prefix(share, PROD, COMMIT, compute)
     assert record_share.shared_prefix(share, PROD, COMMIT, compute) == first and calls == [COMMIT]
     record_share.shared_prefix(share, PROD, "f" * 40, lambda: compute("f" * 40))
     assert calls == [COMMIT, "f" * 40]
-    path = repo.common / "ndf" / "release-record" / f"{PROD}.json"
+    path = repo.shares / f"{PROD}.json"
     assert not list(path.parent.glob("**/*.ndf-tmp"))
     record_share.sweep_shares(share, 60, now=lambda: path.stat().st_mtime + 61)
     assert not path.exists()
 
 
 def test_shared_prefix_keeps_a_file_it_did_not_write_and_sweeps_its_own_leftovers(tmp_path: Path) -> None:
-    share = record_share.share_dir(_hands(Repo(tmp_path)))
+    share = record_share.share_dir(Repo(tmp_path).cwd)
     made = record_unversioned.Prefix(COMMIT, record_decide.Push(BEFORE, AFTER), None, frozenset({"a"}), frozenset())
     whole = json.dumps(made.as_json())
     ours = share / "tmp"
@@ -647,16 +645,15 @@ def test_shared_prefix_keeps_a_file_it_did_not_write_and_sweeps_its_own_leftover
 
 
 def test_shared_prefix_uses_its_own_result_when_the_temporary_directory_is_blocked(tmp_path: Path) -> None:
-    share = record_share.share_dir(_hands(Repo(tmp_path)))
+    share = record_share.share_dir(Repo(tmp_path).cwd)
     made = record_unversioned.Prefix(COMMIT, record_decide.Push(BEFORE, AFTER), None, frozenset({"a"}), frozenset())
-    share.mkdir(parents=True)
     (share / "tmp").write_text("利用者のメモ", encoding="utf-8")
     assert record_share.shared_prefix(share, PROD, COMMIT, lambda: made) == made
     assert not (share / f"{PROD}.json").exists() and (share / "tmp").read_text(encoding="utf-8") == "利用者のメモ"
 
 
 def test_shared_prefix_releases_the_lock_before_computing_when_it_cannot_create_a_temporary_file(monkeypatch, tmp_path: Path) -> None:
-    share = record_share.share_dir(_hands(Repo(tmp_path)))
+    share = record_share.share_dir(Repo(tmp_path).cwd)
     made = record_unversioned.Prefix(COMMIT, record_decide.Push(BEFORE, AFTER), None, frozenset({"a"}), frozenset())
     (share / "tmp").mkdir(parents=True)
     real = os.open
@@ -680,7 +677,7 @@ def test_shared_prefix_releases_the_lock_before_computing_when_it_cannot_create_
 
 
 def test_sweep_shares_keeps_a_temporary_file_while_its_pull_is_locked(tmp_path: Path) -> None:
-    share = record_share.share_dir(_hands(Repo(tmp_path)))
+    share = record_share.share_dir(Repo(tmp_path).cwd)
     (share / "tmp").mkdir(parents=True)
     opened = record_share._open_tmp(share, PROD)
     assert opened is not None
@@ -696,7 +693,7 @@ def test_sweep_shares_keeps_a_temporary_file_while_its_pull_is_locked(tmp_path: 
 
 
 def test_sweep_shares_skips_a_temporary_directory_it_cannot_list(monkeypatch, tmp_path: Path) -> None:
-    share = record_share.share_dir(_hands(Repo(tmp_path)))
+    share = record_share.share_dir(Repo(tmp_path).cwd)
     (share / "tmp").mkdir(parents=True)
 
     def denied(self: Path) -> Any:
@@ -707,7 +704,7 @@ def test_sweep_shares_skips_a_temporary_directory_it_cannot_list(monkeypatch, tm
 
 
 def test_sweep_shares_does_not_open_a_fifo_or_follow_a_link(monkeypatch, tmp_path: Path) -> None:
-    share = record_share.share_dir(_hands(Repo(tmp_path)))
+    share = record_share.share_dir(Repo(tmp_path).cwd)
     ours = share / "tmp"
     ours.mkdir(parents=True)
     fifo = share / f"{PROD}.json"

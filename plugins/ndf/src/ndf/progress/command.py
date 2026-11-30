@@ -74,7 +74,7 @@ LOOP_SNAPSHOT = stages.Snapshot(mode="loop", definition_version="1.0.0", sha256=
 
 
 def store_root_of(cwd: Path) -> Path:
-    return durable.store_root(identity.load().name, cwd)
+    return places.prepare(places.STATE, cwd)
 
 
 def _without_userinfo(url: str) -> str:

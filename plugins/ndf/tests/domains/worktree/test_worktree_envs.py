@@ -10,7 +10,6 @@ from typing import Callable, Mapping, Optional
 
 import pytest
 
-from ndf import identity
 from ndf.adapters.git import Completed, Git
 from ndf.domains.worktree import (
     cli_env,
@@ -529,7 +528,7 @@ def test_allocations_latest_and_path_of_git(main_repo: Path) -> None:
     assert allocations.latest(rows, "/w", lambda r: True) == {"worktree": "/w", "n": 3}
     assert allocations.latest(rows, "/w", lambda r: r["n"] == 1) == {"worktree": "/w", "n": 1}
     assert allocations.latest(rows, "/z", lambda r: True) is None
-    want = Path(os.path.realpath(main_repo)) / ".git" / identity.load().name / "worktree-registry.json"
+    want = Path(os.path.realpath(main_repo)) / ".ndf" / "var" / "worktree-registry.json"
     assert allocations.allocations_path(Git(main_repo)) == want and allocations.Allocations.of(Git(main_repo)).path == want
 
 

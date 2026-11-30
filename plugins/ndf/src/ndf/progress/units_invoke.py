@@ -485,7 +485,9 @@ def run_stage(run: StageRun, work_dir: Path, cwd: Path, ports: Ports) -> Optiona
     if flowed.failures or flowed.broken:
 
         def pr_of(unit: Unit) -> Optional[int]:
-            return _pr_number(units_flow.round_state(ctx.work_dir / UNITS_DIR / branches[units_flow.key_of(unit)]).round_dir)
+            return _pr_number(
+                units_flow.round_state(ctx.work_dir / UNITS_DIR / branches[units_flow.key_of(unit)], places.read_pair(ctx.sprint)).round_dir
+            )
 
         return units_flow.stopped_stage(found.units, flowed, items, pr_of, {"unit_ci": ctx.unit_ci})
     ordered = [items[units_flow.key_of(u)] for u in found.units]
@@ -607,7 +609,7 @@ def _start_unit(
     マージだけを打ち直す判定はスプリントブランチをマージする前の HEAD で行う（マージするとレビューした HEAD と合わなくなる）。
     """
     worktree = unit_worktree(ctx, branch, ports)
-    state = units_flow.round_state(ctx.work_dir / UNITS_DIR / branch)
+    state = units_flow.round_state(ctx.work_dir / UNITS_DIR / branch, places.read_pair(ctx.sprint))
     g = Git(worktree)
     call = None
     round_dir = state.round_dir
