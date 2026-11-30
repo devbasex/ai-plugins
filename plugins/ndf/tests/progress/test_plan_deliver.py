@@ -1,0 +1,264 @@
+"""返送の部品（#4304 の詳細設計の「返送」）: 対象の選び方・回答の 1 行・ラッパーへの受け渡し・渡した記録と閉じ方。"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+
+import pytest
+
+from ndf.progress import lane, model, plan, store
+from ndf.progress.lane import launch
+from ndf.progress.plan import deliver
+from plan_decls import REPO, doc
+from plan_decls import decl as _decl
+
+
+def _planned(st):
+    with store.transaction(st) as conn:
+        return plan.create_plan(conn, REPO, doc(_decl("a", [[1], [2]]), _decl("b", [[3]], touches=("src/b",))), True)
+
+
+def _running(conn, pid, name="a"):
+    """レーン `name` の最初の行を実行中にして、スプリントの ID を返す。"""
+    view, rows = lane.read_view(conn, pid)
+    sid = store.create_machine(conn, ("sprint", REPO, f"{name}-1"), view.lanes[name].machine_id, None, [])
+    lane.start_row(conn, pid, name, rows[name][0].key, sid)
+    return sid
+
+
+def _question(conn, pid, name="a", **body):
+    return plan.open_request(conn, pid, {"lane": name, "kind": plan.QUESTION_KIND, **body}, "質問", "workflow")
+
+
+def _answer(conn, pid, key, result="A 案", reason="推奨", by="human"):
+    plan.answer_request(conn, pid, key, plan.RequestAnswer(result, reason, by))
+
+
+def _pending(conn, pid):
+    view, rows = lane.read_view(conn, pid)
+    return deliver.pending(view, rows)
+
+
+def _row(conn, pid, name="a"):
+    _, rows = lane.read_view(conn, pid)
+    return rows[name][0]
+
+
+# --- pending --------------------------------------------------------------------------------------------
+
+
+def test_pending_returns_the_open_answered_requests_in_the_order_of_the_plan(opened):
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        _running(conn, pid, "a")
+        _running(conn, pid, "b")
+        on_b = _question(conn, pid, "b", tool_use_id="t-b")
+        on_a = _question(conn, pid, "a", tool_use_id="t-a")
+        _question(conn, pid, "a", tool_use_id="t-unanswered")
+        _answer(conn, pid, on_b)
+        _answer(conn, pid, on_a)
+        got = _pending(conn, pid)
+        row_a = _row(conn, pid, "a").key
+    assert [d.request for d in got] == [on_a, on_b]
+    assert got[0] == deliver.Delivery(on_a, "a", row_a, delivered=False, resumed=False, failed_open=False)
+
+
+def test_pending_leaves_out_closed_requests(opened):
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        _running(conn, pid)
+        key = _question(conn, pid)
+        _answer(conn, pid, key)
+        plan.close_request(conn, pid, key, "閉じた")
+        assert _pending(conn, pid) == []
+
+
+def test_pending_keeps_an_answer_whose_row_is_unknown_with_an_empty_row(opened):
+    # レーンに実行中の作業が無い回答は、レーンの作業を特定できない。row を空にして載せる
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        key = _question(conn, pid)
+        _answer(conn, pid, key, "returned", "戻す", "organizer")
+        (got,) = _pending(conn, pid)
+    assert got.row == "" and not got.resumed
+
+
+def test_pending_reads_delivered_resumed_and_an_open_delivery_failure(opened):
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        sid = _running(conn, pid)
+        key = _question(conn, pid)
+        _answer(conn, pid, key)
+        assert deliver.record_delivered(conn, pid, key, deliver.VIA_SCREEN) is True
+        lane.record_resumed(conn, sid, "conductor")
+        body = {"lane": "a", "kind": deliver.DELIVERY_FAILED, deliver.DELIVERY_FIELD: key, "detail": "渡せない"}
+        plan.open_request(conn, pid, body, "返送できない", model.WORKFLOW_ACTOR)
+        (got,) = _pending(conn, pid)
+    assert (got.delivered, got.resumed, got.failed_open) == (True, True, True)
+
+
+# --- answer_line ----------------------------------------------------------------------------------------
+
+
+def _answered(conn, pid, result="A 案", reason="推奨", by="human"):
+    sid = _running(conn, pid)
+    key = _question(conn, pid)
+    _answer(conn, pid, key, result, reason, by)
+    view, rows = lane.read_view(conn, pid)
+    return view.requests[key], rows["a"][0], sid
+
+
+def test_answer_line_of_a_sprint_names_the_answer_then_row_resumed_then_progress_next(opened):
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        request, row, sid = _answered(conn, pid)
+    line = deliver.answer_line("p", request, row, None)
+    assert "\n" not in line and not line.startswith("-")
+    answer_at = line.index("A 案")
+    resumed_at = line.index(f"ndf lanes row resumed {sid}")
+    next_at = line.index(f"ndf progress next {sid}")
+    assert request.key in line and answer_at < resumed_at < next_at
+
+
+def test_answer_line_of_a_loop_continues_with_loop_get_and_folds_a_reason_of_many_lines(opened):
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        request, row, sid = _answered(conn, pid, "returned", "1 行目\n2 行目", "organizer")
+    line = deliver.answer_line("p", request, row, "a")
+    assert "\n" not in line and "1 行目 2 行目" in line
+    assert "ndf loop get a" in line and "ndf progress next" not in line
+    assert f"ndf lanes row resumed {sid}" in line
+
+
+def test_answer_line_without_a_row_carries_only_the_answer(opened):
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        key = _question(conn, pid)
+        _answer(conn, pid, key)
+        view, _ = lane.read_plan(conn, pid)
+    line = deliver.answer_line("p", view.requests[key], None, None)
+    assert key in line and "A 案" in line and "ndf lanes row resumed" not in line
+
+
+def test_answer_line_of_a_release_result_names_the_version_and_the_release_record():
+    request = lane.Request(
+        "q1",
+        "a",
+        {"kind": plan.RELEASE_KIND},
+        "承認",
+        release={"result": "released", "version": "1.2.3", "release": "https://example.invalid/pull/9", "batch": ["q1"]},
+    )
+    row = lane.LaneRow("r1", {"kind": "sprint", "issues": [1]}, lane.RUNNING, sprint_id="s1")
+    line = deliver.answer_line("p", request, row, None)
+    assert "1.2.3" in line and "https://example.invalid/pull/9" in line
+    assert line.index("1.2.3") < line.index("ndf lanes row resumed s1")
+
+
+# --- to_wrapper -----------------------------------------------------------------------------------------
+
+
+class _Runner:
+    def __init__(self, stdout="", raises=None):
+        self.stdout, self.raises, self.calls = stdout, raises, []
+
+    def __call__(self, argv, **kw):
+        self.calls.append((argv, kw))
+        if self.raises is not None:
+            raise self.raises
+        return subprocess.CompletedProcess(argv, 0, self.stdout, "")
+
+
+def _result(status, kind=None):
+    out = {"status": status, "summary": f"{status} の結果"}
+    if kind is not None:
+        out["cause"] = {"kind": kind}
+    return json.dumps(out)
+
+
+def test_to_wrapper_passes_the_line_to_the_wrapper_of_the_lane_and_reads_ok():
+    run = _Runner(stdout="前の行\n" + _result("ok"))
+    got = deliver.to_wrapper(REPO, "p", "a", "t-1", "回答の 1 行", run)
+    assert got["ok"] is True
+    ((argv, kw),) = run.calls
+    assert argv[1:] == ["relay", "answer", launch.wrapper_name(REPO, "p", "a"), "--tool-use-id", "t-1", "--line", "回答の 1 行"]
+    assert kw["timeout"] > deliver.answer_seconds()
+
+
+@pytest.mark.parametrize("kind", ["no_question", "not_entered"])
+def test_to_wrapper_returns_a_stopped_answer_as_not_ok_with_its_cause(kind):
+    got = deliver.to_wrapper(REPO, "p", "a", "t-1", "l", _Runner(stdout=_result("stopped", kind)))
+    assert got["ok"] is False and kind in got["detail"]
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        _Runner(raises=subprocess.TimeoutExpired(["ndf"], 1)),
+        _Runner(raises=OSError("打てない")),
+        _Runner(stdout="JSON でない行"),
+    ],
+)
+def test_to_wrapper_returns_a_timeout_or_an_unreadable_result_as_not_ok(run):
+    got = deliver.to_wrapper(REPO, "p", "a", "t-1", "l", run)
+    assert got["ok"] is False and got["detail"]
+
+
+# --- record_delivered・close_delivered -------------------------------------------------------------------
+
+
+def _events(conn, pid, kind):
+    return [e.draft for e in store.read_events(conn, pid) if e.draft.kind == kind]
+
+
+def test_record_delivered_writes_once_per_way(opened):
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        _running(conn, pid)
+        key = _question(conn, pid)
+        _answer(conn, pid, key)
+        first = deliver.record_delivered(conn, pid, key, deliver.VIA_SCREEN)
+        again = deliver.record_delivered(conn, pid, key, deliver.VIA_SCREEN)
+        launched = deliver.record_delivered(conn, pid, key, deliver.VIA_LAUNCH)
+        written = _events(conn, pid, "answer_delivered")
+        view, _ = lane.read_plan(conn, pid)
+    assert (first, again, launched) == (True, False, True)
+    assert [d.payload["via"] for d in written] == ["screen", "launch"]
+    assert view.requests[key].delivered == "launch"
+
+
+def test_close_delivered_closes_only_after_the_lane_resumed(opened):
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        sid = _running(conn, pid)
+        key = _question(conn, pid)
+        _answer(conn, pid, key)
+        deliver.record_delivered(conn, pid, key, deliver.VIA_SCREEN)
+        before = deliver.close_delivered(conn, pid, key)
+        lane.record_resumed(conn, sid, "conductor")
+        after = deliver.close_delivered(conn, pid, key)
+        (closed,) = _events(conn, pid, "request_closed")
+        again = deliver.close_delivered(conn, pid, key)
+    assert (before, after, again) == (False, True, None)
+    assert closed.actor == model.WORKFLOW_ACTOR
+
+
+def test_close_delivered_of_an_answer_without_a_row_closes_on_the_delivered_record(opened):
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        key = _question(conn, pid)
+        _answer(conn, pid, key, "returned", "戻す", "organizer")
+        before = deliver.close_delivered(conn, pid, key)
+        deliver.record_delivered(conn, pid, key, deliver.VIA_SCREEN)
+        after = deliver.close_delivered(conn, pid, key)
+    assert (before, after) == (False, True)
+
+
+def test_record_and_close_on_a_closed_request_write_nothing(opened):
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        key = _question(conn, pid)
+        plan.close_request(conn, pid, key, "閉じた")
+        assert deliver.record_delivered(conn, pid, key, deliver.VIA_SCREEN) is None
+        assert deliver.close_delivered(conn, pid, key) is None
+        assert _events(conn, pid, "answer_delivered") == []
