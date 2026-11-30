@@ -160,6 +160,14 @@ def test_4304_a_release_merged_by_the_approval_comment_is_recorded_without_dispa
     assert hub.calls == []
 
 
+def test_4304_a_release_landed_by_squash_is_recorded_from_the_closed_pull(opened, where):
+    hub = _settle_hub()
+    _first, ready, _sid = _answered(opened, where, hub)
+    _land(hub)
+    hub.pulls[900] = {"state": "closed", "head": "c1"}
+    assert ra.advance_settle(where, ready, hub.ports())["step"] == "record"
+
+
 def test_4304_a_rejected_release_is_recorded_then_cleaned_up_then_closed(opened, where):
     pid = where["plan_id"]
     hub = _settle_hub()
@@ -309,6 +317,12 @@ def test_4304_an_unreadable_release_record_is_a_port_failure(monkeypatch, tmp_pa
     monkeypatch.setattr(release_ports, "_run", lambda argv, cwd: subprocess.CompletedProcess(argv, 3, out, ""))
     with pytest.raises(ra.PortError, match="GitHub を読めない"):
         release_ports.landed_record(tmp_path, "o/r", 900)
+
+
+def test_4304_a_pull_that_is_not_on_production_has_no_release_record_yet(monkeypatch, tmp_path):
+    out = json.dumps({"status": "stopped", "summary": "入っていない", "cause": {"kind": "not_applicable"}}) + "\n"
+    monkeypatch.setattr(release_ports, "_run", lambda argv, cwd: subprocess.CompletedProcess(argv, 3, out, ""))
+    assert release_ports.landed_record(tmp_path, "o/r", 900) is None
 
 
 @pytest.mark.parametrize("result", ["approved", "rejected"])

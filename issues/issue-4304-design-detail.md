@@ -573,7 +573,7 @@ contracts/
 | `next_settle` | `release_ready` が閉じている | `done` |
 
 - `release_recorded` の値: `version` は `ports.release_record` のバージョン、`release` はその記録の PR（含めた PR のうち番号が最も小さいもの）、`store`・`delivery` は `ports.strategy` の設定から `plan.released_where` で決める。`batch` は `release_ready` の並びである
-- `ports.release_record` は、自分のサブコマンド `ndf release-steps records --pr <版上げの PR> --landed` を打つ。`holders` が `included` のすべてになるまで None を返す
+- `ports.release_record` は、自分のサブコマンド `ndf release-steps records --pr <版上げの PR> --landed` を打つ。`holders` が `included` のすべてになるまでと、版上げの PR が本番へ入っていない（停止理由の種類が `not_applicable`）間は None を返す。`strict` の squash で閉じた版上げの PR は、本番ブランチの直近のコミット（1 ページ）から、コミットメッセージの末尾の記録（trailer）がその PR を指すものを探して確かめる
 - `release_dispatched` が有効なのは、その後に、同じ `release_ready` を指す `release_stuck` が閉じられていない間である
 - 繰り返しの終わる条件: `advance_assembly` と `advance_settle` は、1 回の呼び出しで表の 1 行だけを行って返る。`wait` は何もせずに返る
 - どの PR・ブランチ・HEAD を片付けるかは、直前の `release_ready`・`release_stuck` の中身から読む。組み立てのプランが提示の前に止まった場合は、プランの結果から `recorded_head` で求め、`release_stuck` の中身に書く。プランの結果は、各ステップの出力 `bump_pr`・`branch`・`head`・`parent` である

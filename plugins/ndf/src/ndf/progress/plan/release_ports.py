@@ -29,7 +29,7 @@ from urllib.parse import quote
 from ndf import cli as top
 from ndf import contracts
 from ndf.adapters import git, github
-from ndf.contracts import facts, limits, result, worker_kinds
+from ndf.contracts import causes, facts, limits, result, worker_kinds
 from ndf.core import branch_strategy, durable, route
 from ndf.core.plan import assemble_decide, records, runner
 from ndf.core.plan.files import read_json
@@ -140,12 +140,15 @@ def _alive(pid: int) -> bool:
 def landed_record(root: Path, repo: str, number: int) -> Optional[dict[str, Any]]:
     """マージした版上げの PR `number` の `version` と、リリース記録の PR `release`（含めた PR のうち番号が最も小さいもの）。
 
-    含めた PR のすべてがリリース記録を持つまで None。サブコマンドの結果が読めない・`ok` でなければ `PortError`。
+    含めた PR のすべてがリリース記録を持つまでと、本番へ入っていない（停止理由の種類が `not_applicable`。人が閉じた PR など）
+    間は None。サブコマンドの結果が読めない・ほかの理由で `ok` でなければ `PortError`。
     """
     command_name = top.tool_of("ndf.domains.release.cli")
     argv = [str(lane_launch.entry()), command_name, "records", "--pr", str(number), "--landed", "--root", str(root), "--repo", repo]
     done = _run(argv, root)
     out = lane_launch._last_json(done.stdout)
+    if out is not None and causes.kind_of(out.get("cause")) == "not_applicable":
+        return None
     if out is None or out.get("status") != result.OK:
         why = out.get("summary") if out is not None else done.stderr.strip()[-300:]
         raise ra.PortError(f"#{number} のリリース記録を読めない: {why}")

@@ -11,7 +11,7 @@ from ndf.domains.release import cli as release_cli
 from ndf.domains.release import record, record_decide
 
 from ._fakes import strategy
-from .test_release_record import COMMITS, RELEASE, VERSION, _commit, _hub, _included_hub
+from .test_release_record import COMMITS, MERGE, RELEASE, VERSION, _closed_by_squash, _commit, _hub, _included_hub
 
 
 # --- #4304: まとめたリリースの結果の確かめ（records --landed） -----------------------------------------------
@@ -57,6 +57,17 @@ def test_4304_records_landed_stops_on_a_pull_not_merged_to_production(
     hub.pulls[RELEASE] = hub.pulls[RELEASE]._replace(merged=False, state="open")
     code, out = _landed_cli(tmp_path, monkeypatch, capsys, hub, RELEASE)
     assert code != 0 and out["status"] == "stopped" and out["cause"]["detail"]
+
+
+def test_4304_records_landed_reads_a_release_pull_closed_by_a_fast_forward_squash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    message = f"Land #{RELEASE}\n\nNDF-Landed-PR: {RELEASE}\nNDF-Approved-Head: {'r' * 40}\n"
+    hub = _closed_by_squash(message)
+    hub.responses[("GET", "/repos/o/r/commits")] = [_commit("f" * 40, "後のコミット"), _commit(MERGE, message)]
+    record.write(hub, RELEASE, "main", production_sha=MERGE)
+    code, out = _landed_cli(tmp_path, monkeypatch, capsys, hub, RELEASE)
+    assert code == 0 and out["outputs"] == {"version": VERSION, "included": [11, 12], "holders": [11, 12]}
 
 
 def test_4304_records_landed_does_not_take_the_selection_flags(

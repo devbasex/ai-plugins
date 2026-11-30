@@ -180,7 +180,7 @@ def next_settle(seen: Mapping[str, Any]) -> str:
     """承認の後の次の 1 つ（`merge`・`wait`・`stuck`・`record`・`close`・`cleanup`・`done`）。
 
     `seen` の項目: `open`（`release_ready` が開いている）・`answer`（回答の語。記録が無ければ None）・`dispatched`
-    （有効な `release_dispatched` がある）・`landed`（版上げの PR がマージされ、リリース記録がそろった）・`runs_done`
+    （有効な `release_dispatched` がある）・`landed`（版上げの PR が本番へ入り、リリース記録がそろった）・`runs_done`
     （起動した実行が一覧にあり、すべて終わった）・`to_record`（`release_recorded` の無いリクエストがある）。
     回答の記録が無い間は、マージへも記録へも進まない（I10）。
     """
@@ -252,8 +252,8 @@ class Ports(NamedTuple):
     - `delete_branch(branch, commit)`: 先頭が `commit` のときだけリモートのブランチを削除する。断られたら偽
     - `discard_local(branch, published)`: 書き足しの作業場所とローカルのブランチのうち、先頭が `published` に含まれ、未コミットの
       変更が無いものを消す。残したものがあればその理由、無ければ空の文字列
-    - `release_record(number)`: マージした版上げの PR のリリースの `version` と、リリース記録の PR `release`（含めた PR のうち番号が
-      最も小さいもの）。含めた PR のすべてがリリース記録を持つまで None
+    - `release_record(number)`: 本番へ入れた版上げの PR のリリースの `version` と、リリース記録の PR `release`（含めた PR のうち番号が
+      最も小さいもの）。本番へ入っていないか、含めた PR のすべてがリリース記録を持つまで None
     - `strategy()`: 記録の時点のブランチ戦略の設定（`release_recorded` の保存先の種類と届け先を決める）
     - `pushed_head(branch)`: 書き足しの作業場所の HEAD。作業場所が無いか、HEAD がリモートのブランチに含まれなければ None
     """
@@ -792,7 +792,8 @@ def _settle_seen(ready: lane.Request, to_record: bool, ports: Ports) -> dict[str
         if dispatched is not None:
             runs = ports.cd_runs(int(dispatched["after"]))
         got = ports.pull(int(ready.body["pr"]))
-        if got is not None and got["state"] == PR_MERGED:
+        # `strict` の squash で本番へ入れた版上げの PR は、マージ済みにならず閉じる。本番へ入ったかは記録の読みが確かめる
+        if got is not None and got["state"] != PR_OPEN:
             released = ports.release_record(int(ready.body["pr"]))
     return {
         "open": True,
