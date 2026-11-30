@@ -468,6 +468,10 @@
         "plan": {
           "type": "string",
           "x-ndf-positional": true
+        },
+        "--instructed": {
+          "type": "boolean",
+          "description": "再開の指示を書かない（start が書いてから切り離して打つ）"
         }
       },
       "required": [

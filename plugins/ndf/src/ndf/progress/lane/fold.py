@@ -10,7 +10,7 @@ from dataclasses import replace
 from typing import Any, Optional
 
 from ndf.progress import model
-from ndf.progress.lane.types import PENDING, PLAN_ROW, LaneRow, LaneSpec, PlanView, Request
+from ndf.progress.lane.types import PENDING, PLAN_ROW, RELEASE_STUCK, LaneRow, LaneSpec, PlanView, Request
 
 
 # 記録に残る 11.0.13 までのレーンの plans・計画の max_lanes・max_plans は読まない（#3989 の決定 2）
@@ -47,6 +47,55 @@ def _plan_base(machine_id: str, body: Mapping[str, Any], state: str, repo: Optio
     )
 
 
+def _with_request(view: PlanView, key: str, **changes: Any) -> PlanView:
+    """リクエスト `key` の項目を変えた畳み込み。"""
+    return replace(view, requests={**view.requests, key: replace(view.requests[key], **changes)})
+
+
+def _fold_closed(view: PlanView, d: model.EventDraft) -> PlanView:
+    """`request_closed` を畳み込む。中身に `release` の無い閉じ方は、記録済みのリリースの結果を残す。
+
+    まとめたリリースの止まりを閉じたら、`ready` が指すリクエストの起動の記録を空に戻す（マージを起動し直せる）。
+    """
+    request = view.requests[d.row_key]
+    changes: dict[str, Any] = {"closed": d.reason}
+    if d.payload is not None:
+        changes.update({k: v for k, v in d.payload.items() if k in ("release", "level")})
+    view = _with_request(view, d.row_key, **changes)
+    ready = request.body.get("ready") if request.body.get("kind") == RELEASE_STUCK else None
+    return _with_request(view, ready, dispatched=None) if ready in view.requests else view
+
+
+def _fold_request_event(view: PlanView, d: model.EventDraft) -> PlanView:
+    """リクエスト 1 件に記録を足す事象（行のキーはリクエストのキー）。"""
+    body, key = d.payload, d.row_key
+    if d.kind == "request_closed":
+        return _fold_closed(view, d)
+    if d.kind == "request_answered":
+        return _with_request(view, key, answer=dict(body))
+    if d.kind == "answer_delivered":
+        return _with_request(view, key, delivered=body["via"])
+    if d.kind == "release_recorded":
+        return _with_request(view, key, release=dict(body))
+    if d.kind == "release_dispatched":
+        return _with_request(view, key, dispatched=dict(body))
+    return view
+
+
+def _fold_progress_event(view: PlanView, d: model.EventDraft) -> PlanView:
+    """触る場所の解放・レーンが決めた記録・組み立ての開始の事象。ほかの事象はリクエストの事象として畳む。"""
+    body, key = d.payload, d.row_key
+    if d.kind == "touches_released":
+        return replace(view, released=view.released | {(key, body["row"])})
+    if d.kind == "touches_restored":
+        return replace(view, released=view.released - {(key, body["row"])})
+    if d.kind == "lane_decided":
+        return replace(view, decided=(*view.decided, {"lane": key, **body}))
+    if d.kind == "release_assembly_started":
+        return replace(view, assemblies=(*view.assemblies, dict(body)))
+    return _fold_request_event(view, d)
+
+
 def _fold_plan_event(view: PlanView, d: model.EventDraft) -> PlanView:
     body, key = d.payload, d.row_key
     if d.kind == "lane_added":
@@ -59,10 +108,7 @@ def _fold_plan_event(view: PlanView, d: model.EventDraft) -> PlanView:
     if d.kind == "request_opened":
         req = Request(key, body.get("lane"), dict(body["body"]), d.reason)
         return replace(view, requests={**view.requests, key: req})
-    if d.kind == "request_closed":
-        done = None if body is None else body.get("release")
-        return replace(view, requests={**view.requests, key: replace(view.requests[key], closed=d.reason, release=done)})
-    return view
+    return _fold_progress_event(view, d)
 
 
 def fold_plan(machine_id: str, events: list[model.Event], repo: Optional[str] = None) -> PlanView:
@@ -92,6 +138,8 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
         return replace(row, answered_seq=ev.seq, answered_at=ev.at)
     if d.kind == "row_resumed":
         return replace(row, resumed_seq=ev.seq)
+    if d.kind == "row_recovery_requested":
+        return replace(row, recovery_seq=ev.seq)
     sprint = d.payload.get("sprint_id") if d.payload else None
     if d.state is None:
         return row

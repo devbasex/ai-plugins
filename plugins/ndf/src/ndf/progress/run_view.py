@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -17,7 +16,7 @@ from typing import Any, Optional
 
 from ndf.contracts import result
 from ndf.contracts.worker_kinds import DELIVERY, PRODUCT_VERSION, Recorded, recorded_of
-from ndf.progress import invoke, model, stages
+from ndf.progress import invoke, model, stages, store
 from ndf.progress.records import failure_summary
 
 ACTOR = invoke.ACTOR
@@ -59,17 +58,12 @@ REQUEST_ISSUED = _event_kind("request_issued")
 DISABLED = _event_kind("disabled")
 # 移行で並べ替える工程（定義の id）。クリーンアップをデプロイの直後へ移す
 CLEANUP_STAGE_ID, DEPLOY_STAGE_ID = "cleanup", "deploy"
-# 作業の保存先（チェックアウトの保存先の下）
-WORK_DIR = "progress-work"
+# 作業の保存先（チェックアウトの保存先の下。保存先の名前と場所は `store` が持つ）
+WORK_DIR, work_root = store.WORK_DIR, store.work_root
 # 承認資料の保存先（状態機械の作業の保存先 `work_root` の下）
 MATERIAL_DIR = "gate-materials"
 # 承認の後に文書だけが加わって出し直さなかった head の保存先（承認資料の隣）
 ACCEPTED_SUFFIX = ".accepted.json"
-
-
-def work_root(root: Path, machine_id: str) -> Path:
-    """ステートマシンごとの作業の保存先（プランの実行の保存先と作業の記録）。名前はステートマシンの識別子の sha256 の頭。"""
-    return root / WORK_DIR / hashlib.sha256(machine_id.encode()).hexdigest()[: model.REPO_KEY_LENGTH]
 
 
 def _accepted_path(work: Path, gate_id: str) -> Path:
