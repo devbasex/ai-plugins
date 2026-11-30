@@ -148,21 +148,28 @@ def plan(rounds: Sequence[Mapping[str, Any]], pending: Optional[Mapping[str, Any
 
 
 def first_extend(plan_: RoundPlan, last: Mapping[str, Any]) -> Optional[str]:
-    """起動の最初の `next_slot` に渡す延長ラウンドの理由（`next_slot` の事前条件）。"""
+    """起動の最初の `next_slot` に渡す延長ラウンドの理由（`next_slot` の事前条件）。止まったラウンドが critical と同じに扱う項目を
+    直していれば（修正の記録と `critical_like` を持つ）`critical`。critical の無い修正の後で止まったラウンド（送れなかった・テストの
+    途中で止まった）は、止まったラウンドの種類どおりに続ける（`last` だけで critical を直したとみなさない）。"""
     if plan_.start is Start.RERUN:
         return RERUN
     if plan_.start is Start.REJECTED:
         return REJECTED_BY_GATE
     if plan_.start is not Start.RESUME:
         return None
-    if last.get("verdict") == CHANGES_REQUIRED and last.get("fix"):
-        return CRITICAL_FIXED if last.get(LAST) else None
+    if _fixed_critical(last):
+        return CRITICAL_FIXED
     return plan_.stopped_extended if plan_.stopped_kind == EXTENSION else None
 
 
+def _fixed_critical(row: Mapping[str, Any]) -> bool:
+    """ラウンドが critical と同じに扱う項目を修正担当に直させたか。"""
+    return bool(row.get("fix")) and bool(row.get(CRITICAL_KEY))
+
+
 def next_slot(plan_: RoundPlan, done: Sequence[Mapping[str, Any]], number: int, extend: Optional[str]) -> Optional[Slot]:
-    """次のラウンド。回せなければ None。`extend` が `critical` で予備延長枠が残らず、最後のラウンドが修正の記録を持つ
-    `changes_required` なら、`pre_fix` を通さずに修正担当を起動した誤りとして `ValueError`。"""
+    """次のラウンド。回せなければ None。`extend` が `critical` で予備延長枠が残らず、最後のラウンドが critical と同じに扱う項目を
+    直した `changes_required` なら、`pre_fix` を通さずに修正担当を起動した誤りとして `ValueError`。"""
     normal_left = plan_.normal - _count(done, NORMAL)
     if extend is None and normal_left > 0:
         return Slot(number, NORMAL, None, normal_left == 1)
@@ -170,7 +177,7 @@ def next_slot(plan_: RoundPlan, done: Sequence[Mapping[str, Any]], number: int, 
     if plan_.reserve - _count(done, EXTENSION) > 0:
         return Slot(number, EXTENSION, reason, True)
     last = done[-1] if done else {}
-    if reason == CRITICAL_FIXED and last.get("verdict") == CHANGES_REQUIRED and last.get("fix"):
+    if reason == CRITICAL_FIXED and last.get("verdict") == CHANGES_REQUIRED and _fixed_critical(last):
         raise ValueError(f"round {number - 1} で critical を直したが、その修正を読む延長ラウンドが残らない")
     return None
 

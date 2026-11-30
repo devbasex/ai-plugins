@@ -791,6 +791,8 @@ def _fix_required(
     _save(run)
     fixer.consume(store.fix_result_path(run.cfg.state_dir, run.ref), round_no)
     if not fixer.send_fix(run, round_no, head, fix):
+        # 修正必須のまま残すと、次の起動が直したラウンドの続きとして読む。送れなかったラウンドは errored で残す（_resend が送り直す）
+        record["verdict"] = fin.ERROR
         return fin.ERROR
     if "pushed" in fix:
         run.pushed.add(run.sent)

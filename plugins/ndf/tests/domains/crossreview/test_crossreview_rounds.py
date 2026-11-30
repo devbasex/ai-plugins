@@ -141,8 +141,27 @@ def test_error_in_the_fourth_normal_round_resumes_with_an_extension_round() -> N
 
 
 def test_stop_after_a_critical_fix_in_the_last_round_resumes_with_a_critical_extension_round() -> None:
-    rounds = [*_normal(3), _r(4, CR, last=True, fix=FIX)]
+    rounds = [*_normal(3), _r(4, CR, last=True, fix=FIX, **{rd.CRITICAL_KEY: True})]
     assert _first(rounds) == rd.Slot(5, rd.EXTENSION, rd.CRITICAL_FIXED, True)
+
+
+def test_stop_after_a_fix_without_critical_in_the_last_round_does_not_count_as_a_critical_fix() -> None:
+    """最後の通常ラウンドで critical の無い修正の後（テストの途中）で止まった再開は、critical の延長ラウンドにしない。"""
+    rounds = [*_normal(3), _r(4, CR, last=True, fix=FIX)]
+    assert _first(rounds) == rd.Slot(5, rd.EXTENSION, rd.RESUMED, True)
+
+
+def test_stop_after_a_fix_without_critical_in_an_exhausted_extension_round_returns_none() -> None:
+    """予備延長枠を使い切った延長ラウンドで critical の無い修正の後に止まった再開は、ValueError でなく人へ戻す（None）。"""
+    rounds = [
+        *_normal(3),
+        _r(4, CR, last=True, fix=FIX, **{rd.CRITICAL_KEY: True}),
+        _r(5, fin.CONVERGED, rd.EXTENSION, rd.CRITICAL_FIXED, True),
+        _r(6, CR, rd.EXTENSION, rd.RERUN, True, fix=FIX),
+    ]
+    assert _first(rounds) is None
+    inherited = [*rounds[:-1], _r(6, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True, fix=FIX)]
+    assert _first(inherited) is None
 
 
 def test_error_in_an_extension_round_inherits_its_reason_even_with_normal_rounds_left() -> None:
@@ -155,8 +174,8 @@ def test_inherited_critical_without_reserve_returns_none_and_not_an_error() -> N
     """通常 4・延長 1（critical）・延長 2（critical、errored）の後の再開は、人へ戻す。"""
     rounds = [
         *_normal(3),
-        _r(4, CR, last=True, fix=FIX),
-        _r(5, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True, fix=FIX),
+        _r(4, CR, last=True, fix=FIX, **{rd.CRITICAL_KEY: True}),
+        _r(5, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True, fix=FIX, **{rd.CRITICAL_KEY: True}),
         _r(6, fin.ERROR, rd.EXTENSION, rd.CRITICAL_FIXED, True),
     ]
     assert _first(rounds) is None
@@ -166,7 +185,12 @@ def test_inherited_critical_without_reserve_returns_none_and_not_an_error() -> N
 
 def test_critical_fix_without_reserve_is_an_error() -> None:
     """`pre_fix` を通さずに修正担当を起動した（予備延長枠の残らない最後のラウンドで critical を直した）。"""
-    rounds = [*_normal(4), _r(5, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True, fix=FIX), _r(6, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True, fix=FIX)]
+    critical = {rd.CRITICAL_KEY: True}
+    rounds = [
+        *_normal(4),
+        _r(5, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True, fix=FIX, **critical),
+        _r(6, CR, rd.EXTENSION, rd.CRITICAL_FIXED, True, fix=FIX, **critical),
+    ]
     with pytest.raises(ValueError):
         rd.next_slot(_plan(rounds), rounds, 7, rd.CRITICAL_FIXED)
 
