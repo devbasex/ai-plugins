@@ -20,7 +20,7 @@ UNCOMPARABLE = "比較基点が前のラウンドと違い、読んでいない�
 
 class Since(NamedTuple):
     """実装の PR の差分の起点。`previous` は起点のラウンドの比較基点と head、`added` は比較基点が変わって新しく PR の変更に
-    なったファイル、`listed` は `changes.since_diff` へ渡す読んだ一覧、`comparable` はそのファイルを探せたか（偽なら呼び手は
+    なったファイル、`listed` は `changes.with_new_in_pr` へ渡す読んだ一覧、`comparable` はそのファイルを探せたか（偽なら呼び手は
     全差分にする）。"""
 
     previous: changes.Range

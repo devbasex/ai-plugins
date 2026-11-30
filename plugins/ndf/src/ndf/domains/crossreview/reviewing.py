@@ -52,6 +52,7 @@ class ReviewingRun(seats.SeatRun, Protocol):
     last_target: Optional[changes.Target]
     process: list[dict[str, str]]
     history: list[frozenset[str]]
+    merge_bases: dict[str, str]
 
     def input_path(self, round_no: int, suffix: str) -> Path: ...
 
@@ -60,7 +61,7 @@ class Prepared(NamedTuple):
     """ラウンドの前半で決めたもの（範囲・変わったセクション・詳細レビューを通ったセクション・レビューする head・差分のファイル・
     PR の全差分で変わったファイル・比較基点の merge-base の SHA・今回の相手役の全員が読んだ前のラウンド・ラウンドの差分を
     実装の PR の起点から作ったときのその起点・線引きの起点の head（線引きをしないラウンドは None）・このラウンドで読んだ差分の
-    一覧）。"""
+    一覧・渡す差分の帰属）。"""
 
     scope: scope_decide.Scope
     sections: list[str]
@@ -73,13 +74,15 @@ class Prepared(NamedTuple):
     since: Optional[round_scope.Since] = None
     lines: Optional[str] = None
     listed: Optional[changes.Listings] = None
+    # ラウンドの差分と、その行の帰属（#4850 の決定 8）
+    merged: Optional[changes.MergedDiff] = None
 
 
 def remarks(run: ReviewingRun, prep: Prepared) -> list[str]:
     """PR に既にあるコメント（cross-review 自身の記録とスレッドの最初のコメントを除く）のうち、今のラウンドの差分に
     関わるものを相手役へ渡す行。1 件の字数（`REMARK_CHARS`）と全体の字数（`REMARKS_TOTAL`）で抑える。
     インラインのコメントは相手役へ渡す差分で変わったファイルで選ぶ（前の head からの差分なら、そこで変わったファイルだけ。
-    PR 3944 の r2-9。実装の PR の起点からの差分は、差分と同じ `changes.since_files`。#3780）。
+    PR 3944 の r2-9。渡す差分のファイルは `changes.handed_files`。#4850）。
     その一覧はパスの付いたインラインのコメントがあるときだけ取る（git の起動を増やさない。r3-5）。"""
     found = prior_decide.others(run.remarks)
     if prior_decide.needs_files(found):
@@ -98,10 +101,9 @@ def _handed_diff_files(run: ReviewingRun, prep: Prepared) -> Sequence[str]:
     """相手役へ渡すラウンドの差分のファイル。"""
     if not prep.scope.base:
         return prep.files
-    since = prep.since
-    if since is None:
-        return run.g.changed_files(prep.scope.base, "HEAD")
-    return changes.since_files(run.g, since.previous, changes.Range(prep.base, prep.head), since.added, since.listed)
+    if prep.merged is None:
+        raise RuntimeError("ラウンドの差分を作る前に差分のファイルを読んだ")
+    return changes.handed_files(run.g, prep.merged)
 
 
 def remarks_file(run: ReviewingRun, round_no: int, lines: Sequence[str]) -> Optional[Path]:
@@ -326,19 +328,23 @@ def _full_diff(run: ReviewingRun, round_no: int, prep: Prepared) -> Path:
     return write_diff(run, round_no, FULL_DIFF_SUFFIX, prep.base, prep.head)
 
 
+def merged_diff(run: ReviewingRun, base: str, head: str) -> changes.MergedDiff:
+    """`base` から `head` までの、マージ先のマージで入った変更を差し引いた差分（#4850 の決定 8）。マージ先は `--base` がコミットなら
+    PR のマージ先の先頭（`target_commit`）。マージ先が比較元と同じなら、求め済みの merge-base を使う（PR 3944 の r3-5）。"""
+    target = run.cfg.target_commit or run.cfg.base_commit
+    known = run.merge_bases.get(head) if target == run.cfg.base_commit else None
+    return changes.merged_since(run.g, base, head, target, known)
+
+
 def write_diff(run: ReviewingRun, round_no: int, suffix: str, base: str, head: str) -> Path:
-    """`base...head` の差分をラウンドのファイルへ書く（`base` と `head` が同じなら空のファイル）。"""
+    """`merged_diff` の本文をラウンドのファイルへ書く（`base` と `head` が同じなら空のファイル）。"""
     path = run.input_path(round_no, suffix)
-    # 同じ SHA どうしの差分は空なので Git を起動しない
-    path.write_text("" if base == head else changes.review_diff(run.g, base, head), encoding="utf-8")
+    path.write_text(merged_diff(run, base, head).text, encoding="utf-8")
     return path
 
 
-def write_since_diff(run: ReviewingRun, round_no: int, since: round_scope.Since, current: changes.Range) -> Path:
-    """実装の PR の起点からの差分（`changes.since_diff`。#3780）をラウンドのファイルへ書く。"""
+def write_since_diff(run: ReviewingRun, round_no: int, merged: changes.MergedDiff) -> Path:
+    """ラウンドの差分（`changes.merged_since`。#4850）の本文をラウンドのファイルへ書く。"""
     path = run.input_path(round_no, ".diff")
-    # 比較基点も head も起点と同じなら差分は空なので Git を起動しない
-    same = since.previous == current
-    text = "" if same else changes.since_diff(run.g, since.previous, current, since.added, since.listed)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(merged.text, encoding="utf-8")
     return path

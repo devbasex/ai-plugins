@@ -54,7 +54,7 @@ from __future__ import annotations
 
 import shutil
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -112,6 +112,9 @@ NO_STATE_WITH_RECORD = (
 )
 # 設計文書の行数の上限
 DOC_LINES = "cross-review.design-doc-lines"
+# マージ先のマージと衝突して、帰属を判定できないファイルと指摘の注意（#4850 の決定 8）
+UNKNOWN_FILES = "マージ先のマージが衝突した {n} 件のファイルは、塊の帰属を判定できない"
+UNKNOWN_PARKED = "帰属を判定できない指摘 {n} 件は直さずに残した（人が確かめる）"
 # ラウンドの記録のテストの修正の並びと CI の読み取りのキー（#4850 の決定 6・7）
 TEST_FIXES, CI_KEY = drive_tests.TEST_FIXES, drive_tests.CI_KEY
 # CI の結果を読めないときの注意（待たずに進む。#4850 の決定 7）
@@ -303,7 +306,7 @@ def _start(cfg: RunConfig, reader_for: Optional[carry.ReaderFor], clean: report_
         raise DriveStopped("precondition", worktree.conflict_detail(synced))
     snap = _snapshot(cfg, based)
     # 差分の比較元をコミットで持つ。起動の途中で別のセッションがベースを取得しても、比べる相手は変わらない（#4090）
-    cfg = replace(cfg, base_commit=based.commit)
+    cfg = replace(cfg, base_commit=based.commit, target_commit=synced.base or based.commit)
     warnings: list[str] = []
     # 重点は呼び手が同期の前に実行者のメインディレクトリから読んだもの。PR の head の設定は相手役と修正担当への指示に
     # しない（PR の作成者が承認を経ずに指摘の採否や直し方を誘導できる。PR 3944 の r3-1）。違えば注意に載せる
@@ -430,16 +433,22 @@ def _line_start(run: _Run, since: Optional[round_scope.Since], current: changes.
     return origin.head
 
 
-def _round_diffs(run: _Run, round_no: int, scope: scope_decide.Scope, ranges: _Ranges, current: changes.Range) -> tuple[Path, Path]:
-    """相手役へ渡すラウンドの差分と、前の head からの差分のファイル（前の head が無ければ、後ろはラウンドの差分）。"""
-    if scope.base is not None and ranges.since is not None:
-        diff = reviewing.write_since_diff(run, round_no, ranges.since, current)
-        return diff, diff
-    diff = reviewing.write_diff(run, round_no, ".diff", scope.base or current.base, current.head)
+def _round_diffs(
+    run: _Run, round_no: int, scope: scope_decide.Scope, ranges: _Ranges, current: changes.Range
+) -> tuple[Path, Path, changes.MergedDiff]:
+    """相手役へ渡すラウンドの差分と、前の head からの差分のファイル（前の head が無ければ、後ろはラウンドの差分）、ラウンドの差分の
+    帰属。どの差分もマージ先のマージで入った変更を差し引く（#4850 の決定 8）。"""
+    since = ranges.since if scope.base is not None else None
+    merged = reviewing.merged_diff(run, since.previous.head if since is not None else scope.base or current.base, current.head)
+    if since is not None:
+        merged = changes.with_new_in_pr(run.g, merged, current, since.added, since.listed)
+    if merged.unknown:
+        run.warnings.append(f"round {round_no}: " + UNKNOWN_FILES.format(n=len(merged.unknown)))
+    diff = reviewing.write_since_diff(run, round_no, merged)
     if ranges.prev is None or scope.base is not None:
-        return diff, diff
+        return diff, diff, merged
     # 全差分を渡すラウンドでも、前の head からの差分はここで 1 回だけ作り、相手役の全員に渡す（相手役ごとに作らせない。#4285）
-    return diff, reviewing.write_diff(run, round_no, "-since.diff", ranges.prev, current.head)
+    return diff, reviewing.write_diff(run, round_no, "-since.diff", ranges.prev, current.head), merged
 
 
 def _prepare_round(run: _Run, round_no: int) -> reviewing.Prepared:
@@ -458,7 +467,7 @@ def _prepare_round(run: _Run, round_no: int) -> reviewing.Prepared:
     reviewed = round_scope.reviewed(run.g, run.data, _basis(run, head), cfg.every_section)
     ranges = _round_ranges(run, current)
     scope = scope_decide.review_scope(cfg.every_section, round_no, ranges.prev, sections, reviewed)
-    diff, since = _round_diffs(run, round_no, scope, ranges, current)
+    diff, since, merged = _round_diffs(run, round_no, scope, ranges, current)
     previous = None if ranges.prev is None else criteria_decide.Previous(ranges.prev, since)
     full_diff = diff if scope.kind == scope_decide.FULL and scope.base is None else None
     if full_diff is None and _reads_full_diff(run, merge_base, head):
@@ -474,7 +483,7 @@ def _prepare_round(run: _Run, round_no: int) -> reviewing.Prepared:
         drive_mvv._check_unsent(run, head)
     since_origin = None if scope.base is None else ranges.since
     return reviewing.Prepared(
-        scope, sections, reviewed, head, diff, changed.files, merge_base, previous, since_origin, ranges.lines, ranges.listed
+        scope, sections, reviewed, head, diff, changed.files, merge_base, previous, since_origin, ranges.lines, ranges.listed, merged
     )
 
 
@@ -556,8 +565,9 @@ def _touched(run: _Run, round_no: int, prep: reviewing.Prepared, got: reviewing.
     読めないとき（すべての指摘を修正へ進める）は None。取得済みの差分は渡して読み直さない（ファイルは改行を変換せずに読む）。"""
     if prep.lines is None or not run.journal.sortable():
         return None
-    # 比較基点が差分の起点と同じなら、`since_diff` の返りは `since..head` の行の差分そのものである
-    handed = prep.since is not None and prep.since.previous == changes.Range(prep.base, prep.lines)
+    # 比較基点が差分の起点と同じでマージ先のマージが無ければ、ラウンドの差分は `since..head` の行の差分そのものである
+    same = prep.since is not None and prep.since.previous == changes.Range(prep.base, prep.lines)
+    handed = same and (prep.merged is None or prep.merged.tree is None)
     full = _full_diff_file(run, prep, got)
     try:
         since_lines = prep.diff.read_bytes().decode("utf-8") if handed else None
@@ -604,6 +614,22 @@ def _sort_leftovers(
         run.journal.unpark(_commentable(run, prep, got))
         return frozenset()
     return run.journal.sort(touched, checked.unconfirmed)
+
+
+def _park_merged(run: _Run, round_no: int, merged: Optional[changes.MergedDiff]) -> frozenset[str]:
+    """このラウンドの指摘のうち、マージ先の変更か帰属を判定できない場所だけを指すものを直さずに残し、そのキーを返す
+    （#4850 の条件 18）。起点より後にマージ先のマージが無ければ何もしない。"""
+    if merged is None or merged.tree is None:
+        return frozenset()
+
+    def where(row: Mapping[str, Any]) -> str:
+        return changes.attribution(merged, *leftover_decide.location(row))
+
+    rows = [run.journal.rows[fid] for fid in run.journal.park_merged(run.journal.raised_ids, where)]
+    unknown = sum(1 for row in rows if row[leftover_decide.PARKED_MERGED] == leftover_decide.PARKED_UNKNOWN)
+    if unknown:
+        run.warnings.append(f"round {round_no}: " + UNKNOWN_PARKED.format(n=unknown))
+    return frozenset(row["key"] for row in rows)
 
 
 def _verdict(run: _Run, open_: Sequence[dict[str, Any]], handed: Sequence[fin.Handed]) -> str:
@@ -684,7 +710,7 @@ def _enter_raised(run: _Run, slot: rd.Slot, prep: reviewing.Prepared, got: revie
     touched = _touched(run, round_no, prep, got)
     keeping = _keeping(run, slot, prep, got, launch)
     checked = _confirm_heavy(run, round_no, prep.diff, keeping, _wants_tracks(run, touched), got.filled)
-    parked = _sort_leftovers(run, touched, checked, prep, got)
+    parked = _sort_leftovers(run, touched, checked, prep, got) | _park_merged(run, round_no, prep.merged)
     # 確認で下げた指摘と直さずに残した指摘は、修正担当へ渡らないので振動の判定のキーに数えない
     run.history.append(keys - checked.lowered - parked)
     return checked

@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf.core.converge import oscillation
@@ -447,7 +447,17 @@ class FindingJournal:
         self.revived.append(str(known["id"]))
         # 位置は再発したラウンドの差分のものにする（行が動いた後の新しいスレッドを古い行に付けない。PR 3944 の r7-3）
         # セクションも今回の値で置き換え、省かれていれば消す（古いセクションから場所を復元しない。PR 3944 の r8-5）
-        for stale in ("path", "line", PLACED_ROUND, leftover_decide.OFF_DIFF, SKIPPED_MVV, REVIEW_DEFER, CHECK, PARKED):
+        for stale in (
+            "path",
+            "line",
+            PLACED_ROUND,
+            leftover_decide.OFF_DIFF,
+            SKIPPED_MVV,
+            REVIEW_DEFER,
+            CHECK,
+            PARKED,
+            leftover_decide.PARKED_MERGED,
+        ):
             known.pop(stale, None)
         known |= {k: v for k, v in new.items() if k in ("path", "line")}
         known["section"] = section
@@ -497,6 +507,7 @@ class FindingJournal:
             passed = self.passed(fid, touched, unconfirmed=fid in unconfirmed)
             if not passed:
                 row[PARKED] = True
+                row.pop(leftover_decide.PARKED_MERGED, None)
                 row[leftover_decide.PARKED_ON_LINE] = any("line" in _place(r) for r in self._reports[fid])
                 url = filed.get(leftover_decide.normalized(row["text"]))
                 if url and not row.get(leftover_decide.Filed.URL):
@@ -519,6 +530,29 @@ class FindingJournal:
             for p in map(_place, self._reports[fid])
             if leftover_decide.proceeds(base | p, touched, returned=returned, unconfirmed=unconfirmed)
         ]
+
+    def park_merged(self, fids: Sequence[str], where: Callable[[Mapping[str, Any]], str]) -> list[str]:
+        """直前の `enter` で出た指摘 `fids` のうち、出し直しのどの位置も PR の変更を指さない未解決の指摘に `parked` を付け、
+        その id を返す（#4850 の決定 8）。`where` は指摘の位置の帰属（`leftover_decide` の FROM_*）。帰属を判定できない指摘のうち
+        人の承認が要るもの（`redline`）は残さない（残すと次の工程への進行を止められない）。"""
+        parked: list[str] = []
+        for fid in fids:
+            row = self.rows[fid]
+            if row.get("outcome") != fin.UNRESOLVED:
+                continue
+            # 行がマージ先の変更を差し引いた差分に載らない記録（`OFF_DIFF`）があっても、帰属は指した行で確かめる
+            base = {k: v for k, v in row.items() if k not in ("path", "line", leftover_decide.OFF_DIFF)}
+            found = {where(base | _place(r)) for r in self._reports[fid]}
+            if leftover_decide.FROM_PR in found:
+                row.pop(leftover_decide.PARKED_MERGED, None)
+                continue
+            unknown = leftover_decide.FROM_UNKNOWN in found
+            if unknown and row.get(fin.REDLINE):
+                continue
+            row[PARKED] = True
+            row[leftover_decide.PARKED_MERGED] = leftover_decide.PARKED_UNKNOWN if unknown else leftover_decide.PARKED_BASE
+            parked.append(fid)
+        return parked
 
     def unpark(self, touched: leftover_decide.Touched) -> None:
         """線引きをしないラウンドで、直前の `enter` で出し直された指摘の `parked` を外し、位置を出し直しのものにする
