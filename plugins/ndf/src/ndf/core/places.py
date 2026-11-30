@@ -91,12 +91,17 @@ def forget() -> None:
     _MIGRATED.clear()
 
 
-def _legacy_dir(cwd: Path) -> Path:
-    """前のバージョンの記録の保存先 `<git の共通ディレクトリ>/<プラグイン名>`。"""
+def _identity() -> identity.PluginIdentity:
+    """自分の定義。読めなければ `PlaceError("precondition")`。"""
     try:
-        name = identity.load().name
+        return identity.load()
     except identity.IdentityError as exc:
         raise PlaceError("precondition", str(exc)) from None
+
+
+def _legacy_dir(cwd: Path) -> Path:
+    """前のバージョンの記録の保存先 `<git の共通ディレクトリ>/<プラグイン名>`。"""
+    name = _identity().name
     return common_dir(cwd) / name
 
 
@@ -152,10 +157,7 @@ def _origin(row: Mapping[str, Any], cwd: Path, env: Mapping[str, str]) -> Path:
     if root == "config":
         return identity.claude_config_root(env).absolute()
     if root == "state":
-        try:
-            return identity.load().state_dir.absolute()
-        except identity.IdentityError as exc:
-            raise PlaceError("precondition", str(exc)) from None
+        return _identity().state_dir.absolute()
     raise PlaceError("precondition", f"保存先 {row['id']} は環境変数 {row['env']} の値が要る")
 
 
