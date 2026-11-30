@@ -7,7 +7,7 @@ from pathlib import Path
 from ndf.domains.crossreview import finish_decide as fin
 
 from ._repos import Repos, previous_output, sh
-from .test_crossreview_run import FAIL, PR, Fake, _run, _state
+from .test_crossreview_run import FAIL, Fake, _run, _state
 
 
 def test_reviewed_out_is_the_head_the_last_round_read_not_the_fix(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:

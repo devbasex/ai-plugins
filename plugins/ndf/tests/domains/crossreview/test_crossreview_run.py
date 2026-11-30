@@ -180,7 +180,9 @@ def test_loop_fixes_pushes_and_converges(repos: Repos, wt: Path, tmp_path: Path,
     fake = Fake(tmp_path / "st", {"codex": [["セクション B の根拠が無い"], []], "kiro": [["セクション B の根拠が無い", "語の定義"], []]})
     code, got = _run(capsys, monkeypatch, fake, wt)
     assert (code, got["status"], got["metrics"]) == (0, "ok", {"rounds": 2, "findings": 2})
-    assert (got["outputs"]["gaps"], set(got["outputs"])) == ([], {"gaps", "tests"})
+    assert (got["outputs"]["gaps"], set(got["outputs"])) == ([], {"gaps", "signed_off", "tests"})
+    # 責了でない結果は null を置き、プランが重ねた前の回の責了を消す（#4850）
+    assert got["outputs"]["signed_off"] is None
     state = _state(fake.state_dir)
     assert [r["verdict"] for r in state["rounds"]] == [drive.CHANGES_REQUIRED, fin.CONVERGED]
     assert [r["scope"] for r in state["rounds"]] == ["full", "since"]
@@ -947,7 +949,7 @@ def test_issue_4014_impact_reaches_the_fixer_and_rates_findings_without_a_severi
     assert "- r1-1: 保存が止まる（major）— 起きること: 入力が消える" in fix
     assert "- r1-2: 認可が抜ける（major）— 起きること: 他人の記録が読める" in fix
     assert "r1-3" not in fix
-    assert set(got["outputs"]) == {"gaps", "tests"}
+    assert set(got["outputs"]) == {"gaps", "signed_off", "tests"}
     assert [i for i in got["items"] if i["kind"] == "finding"] == [
         {"kind": "finding", "id": "r1-1", "outcome": fin.FIXED},
         {"kind": "finding", "id": "r1-2", "outcome": fin.FIXED},

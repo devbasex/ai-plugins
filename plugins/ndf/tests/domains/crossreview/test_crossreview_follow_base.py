@@ -15,6 +15,8 @@ from ._repos import BRANCH, Repos, commit, sh
 from .test_crossreview_run import PR, Fake, Recording, _push_to_pr, _run, _state
 
 SPRINT = "sprint/y"
+# 止まった run の結果の outputs。前の回の値を残さないための null（#3702・#4850）
+STOPPED_OUTPUTS = {"signed_off": None, "tests": None, "reviewed": None}
 
 
 @pytest.fixture(autouse=True)
@@ -119,7 +121,7 @@ def test_issue_3702_unreadable_target_stops_before_any_launch(wt: Path, tmp_path
     hub.port.base_ref = None
     fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
     code, got = _run(capsys, monkeypatch, fake, wt, "--follow-base")
-    assert (got["cause"]["kind"], fake.calls, got["outputs"]) == ("precondition", [], {"reviewed": None})
+    assert (got["cause"]["kind"], fake.calls, got["outputs"]) == ("precondition", [], STOPPED_OUTPUTS)
 
 
 @pytest.mark.parametrize("fetched", ["fork/repo", None], ids=["other-repo", "unknown"])
@@ -130,7 +132,7 @@ def test_issue_3702_target_fetched_from_another_repo_stops_before_any_launch(
     monkeypatch.setattr(reviewed_pr, "fetch_repo", lambda g, remote: fetched)
     fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
     code, got = _run(capsys, monkeypatch, fake, wt, "--follow-base")
-    assert (got["cause"]["kind"], fake.calls, got["outputs"]) == ("precondition", [], {"reviewed": None})
+    assert (got["cause"]["kind"], fake.calls, got["outputs"]) == ("precondition", [], STOPPED_OUTPUTS)
 
 
 def test_issue_3702_stop_before_the_run_starts_also_returns_null_reviewed(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -138,7 +140,7 @@ def test_issue_3702_stop_before_the_run_starts_also_returns_null_reviewed(wt: Pa
     fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
     shared = tmp_path / "out"
     code, got = _run(capsys, monkeypatch, fake, wt, "--follow-base", "--reviewed-out", str(shared), "--reviewed-pr-out", str(shared))
-    assert (got["cause"]["kind"], fake.calls, got["outputs"]) == ("invalid", [], {"reviewed": None})
+    assert (got["cause"]["kind"], fake.calls, got["outputs"]) == ("invalid", [], STOPPED_OUTPUTS)
 
 
 def test_issue_3702_shared_output_is_invalid_and_kept(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -194,7 +196,7 @@ def test_pr_4638_r1_7_follow_base_checks_the_pr_head(wt: Path, tmp_path: Path, c
     monkeypatch.setattr(port, "read_pr", lambda: threads.ReadPr(f"{port.repo_name}#{PR}", "other/branch", "0" * 40, port.repo_name))
     fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
     code, got = _run(capsys, monkeypatch, fake, wt, "--follow-base")
-    assert (got["cause"]["kind"], fake.calls, got["outputs"]) == ("precondition", [], {"reviewed": None})
+    assert (got["cause"]["kind"], fake.calls, got["outputs"]) == ("precondition", [], STOPPED_OUTPUTS)
 
 
 def test_issue_4850_7_a_signed_off_commit_is_reported_as_the_reviewed_head(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:

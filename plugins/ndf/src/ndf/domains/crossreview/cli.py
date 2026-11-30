@@ -155,8 +155,9 @@ def _github_hub(repo_arg: Optional[str], state_repo: Optional[str], cwd: Path) -
 HUB: Callable[[Optional[str], Optional[str], Path], Hub] = _github_hub
 
 
-# 打っているコマンドのすべての結果に足す outputs。`run --follow-base` は、止まる結果と前の収束をそのまま返す結果にも
-# `outputs.reviewed` を載せる（打ち直しをまたいで outputs を重ねる読み手に、前の回の値が残らないようにする。#3702）
+# 打っているコマンドのすべての結果に足す outputs。打ち直しや後のレビューをまたいで outputs を重ねる読み手に、前の回の値が
+# 残らないようにする。`run` は止まる結果にも `outputs.signed_off`・`outputs.tests` を載せ、記録が無ければ null（#4850）。
+# `run --follow-base` は `outputs.reviewed` も載せる（#3702）
 _ALWAYS_OUTPUTS: ContextVar[dict[str, Any]] = ContextVar("crossreview_always_outputs")
 # 打っているコマンドのすべての結果に足す注意（状態を開いたときの退避・番号の更新の続き。止まる結果にも載せる。#4850 の決定 12）
 _ALWAYS_WARNINGS: ContextVar[tuple[str, ...]] = ContextVar("crossreview_always_warnings", default=())
@@ -684,7 +685,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     `--follow-base`（#3702）の起動は、`--base` でなく PR の今のマージ先を取得して比較元にし、マージ先が前のラウンドと違えば
     新しいマージ先との全差分を読ませる。マージ先を読めなければ、相手役を起動せずに `precondition` で止まる。`--reviewed-pr-out`
     と同じく読んだ PR を確かめる（PR 4638 の r1-7）。すべての結果の `outputs.reviewed` に `{repo, pr, head, base}` を載せ、
-    決まらなければ null を載せる。
+    決まらなければ null を載せる。すべての結果の `outputs.signed_off`（責了でなければ null）と `outputs.tests`（テストの記録が
+    無ければ null）も載せる（#4850）。
     """
     refused = _begin_run(args)
     if refused is not None:
@@ -716,7 +718,8 @@ def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[s
     if isinstance(got, int):
         return got
     if args.follow_base:
-        _ALWAYS_OUTPUTS.set({"reviewed": reviewed_pr.output(got.reviewed_head, got.reviewed_base, got.reviewed_pr)})
+        reviewed = reviewed_pr.output(got.reviewed_head, got.reviewed_base, got.reviewed_pr)
+        _ALWAYS_OUTPUTS.set({**_ALWAYS_OUTPUTS.get({}), "reviewed": reviewed})
     verdict = fin.finish(got.review, cfg.handed, record_failed=got.mvv_record_failed, stop_on_hold=args.stop_on_hold)
     refused = _write_reviewed(args, got)
     if refused is not None:
@@ -980,8 +983,9 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
 
 def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
-    follows = args.command == "run" and args.follow_base
-    token = _ALWAYS_OUTPUTS.set({"reviewed": None} if follows else {})
+    runs = args.command == "run"
+    always: dict[str, Any] = {"signed_off": None, "tests": None} if runs else {}
+    token = _ALWAYS_OUTPUTS.set({**always, "reviewed": None} if runs and args.follow_base else always)
     noted = _ALWAYS_WARNINGS.set(())
     try:
         return HANDLERS[args.command](args)
