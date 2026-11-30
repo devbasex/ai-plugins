@@ -239,7 +239,7 @@
     "summary": "分ける表の一覧に挙げた表が、1 項目 1 ファイルの形でない"
   },
   "places": {
-    "summary": "保存先のパスは ndf.core.places だけが求める。呼び出し元が表・git ディレクトリを読む形と、行の無いパスを直に書く形を違反にする",
+    "summary": "保存先のパスは ndf.core.places だけが求める。呼び出し元が表・git ディレクトリを読む形、行の無いパスを直に書く形、追跡しない保存先のパスを自分で起点に足す形を違反にする",
     "git_dir_args": ["--git-common-dir", "--absolute-git-dir"],
     "params": {
       "table_exempt": [

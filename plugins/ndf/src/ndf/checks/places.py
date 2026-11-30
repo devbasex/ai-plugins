@@ -7,6 +7,7 @@
 | 表を読む | 保存先の表 `locations` の行全体か、列 `root`・`path` を読む呼び出し | `table_exempt` |
 | git ディレクトリを求める | `common_dir()` の呼び出し（`places` の関数は除く）と、git ディレクトリを求める引数（`rules.json` の `places.git_dir_args`）の文字列リテラル | `git_dir_exempt` |
 | 行の無いパス | NDF のディレクトリで始まるパスを文字列リテラルで直に書き、保存先の表のどの行にも当たらないもの | `path_exempt` |
+| 起点に足すパス | 追跡しない行（`tracked` が偽）のパスを、変数や関数の返り値の後ろに文字列リテラルで足すもの | `path_exempt` |
 
 あわせて、保存先の表の行どうしの決まり（JSON スキーマで表せないもの）を確かめる。保存先の表を持たないプラグインでは何も見ない。
 """
@@ -42,7 +43,9 @@ def _name_of(node: ast.expr) -> Optional[str]:
 
 
 def _text(node: Optional[ast.expr]) -> Optional[str]:
-    """文字列リテラルの値。`identity.FIXED_WORDS[...]` の固定の語は、その値。"""
+    """文字列リテラルの値。`identity.FIXED_WORDS[...]` の固定の語（f 文字列の中のものも含む）は、その値。"""
+    if isinstance(node, ast.FormattedValue):
+        return _text(node.value)
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     if isinstance(node, ast.Subscript) and _name_of(node.value) == "FIXED_WORDS":
@@ -84,7 +87,9 @@ def _git_dir_reads(tree: ast.Module, args: Collection[str]) -> list[int]:
 
 
 def _joined(node: ast.expr) -> Optional[tuple[str, list[ast.expr]]]:
-    """パスをつなぐ式なら、つなぎ（`+` は空、ほかは `/`）とつなぐ式の並び。"""
+    """パスをつなぐ式なら、つなぎ（`+` と f 文字列は空、ほかは `/`）とつなぐ式の並び。"""
+    if isinstance(node, ast.JoinedStr):
+        return "", list(node.values)
     if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Div, ast.Add)):
         return ("/" if isinstance(node.op, ast.Div) else ""), [node.left, node.right]
     if not isinstance(node, ast.Call):
@@ -94,6 +99,8 @@ def _joined(node: ast.expr) -> Optional[tuple[str, list[ast.expr]]]:
         return "/", list(node.args)
     if isinstance(func, ast.Attribute) and func.attr == "join" and _name_of(func.value) == "path":
         return "/", list(node.args)
+    if isinstance(func, ast.Attribute) and func.attr == "joinpath":
+        return "/", [func.value, *node.args]
     return None
 
 
@@ -112,21 +119,24 @@ def _path_pieces(node: ast.expr) -> list[tuple[str, Optional[str], ast.expr]]:
     return out
 
 
-def _literal_paths(parts: Sequence[tuple[str, Optional[str], ast.expr]]) -> Iterator[tuple[int, str]]:
-    """続く文字列リテラルをつないだパスと、その先頭の行。変数と関数の返り値の所で切る。"""
-    text, line = "", 0
+def _literal_paths(parts: Sequence[tuple[str, Optional[str], ast.expr]]) -> Iterator[tuple[int, str, bool]]:
+    """続く文字列リテラルをつないだパスと、その先頭の行と、起点があるか。変数と関数の返り値の所で切る。
+
+    変数や関数の返り値の後ろに続くパスは起点があり、先頭の `/` を除いて返す。
+    """
+    text, line, based = "", 0, False
     for sep, value, node in parts:
         if value is None:
             if text:
-                yield line, text
-            text = ""
+                yield line, text.lstrip("/") if based else text, based
+            text, based = "", True
             continue
         if not text:
             text, line = value, node.lineno
         else:
             text = text + value if not sep else f"{text.rstrip('/')}/{value.lstrip('/')}"
     if text:
-        yield line, text
+        yield line, text.lstrip("/") if based else text, based
 
 
 def _chains(tree: ast.Module) -> Iterator[list[tuple[str, Optional[str], ast.expr]]]:
@@ -145,21 +155,31 @@ def _chains(tree: ast.Module) -> Iterator[list[tuple[str, Optional[str], ast.exp
         stack += ast.iter_child_nodes(node)
 
 
+def _in_folders(path: str, folders: Collection[str]) -> bool:
+    return any(path == folder or path.startswith(f"{folder}/") for folder in folders)
+
+
 def _listed(path: str, folders: Collection[str], files: Collection[str]) -> bool:
-    if path == SETTINGS_DIR or path in files:
-        return True
-    return any(path == folder or path.startswith(f"{folder}/") for folder in folders if folder != SETTINGS_DIR)
+    return path == SETTINGS_DIR or path in files or _in_folders(path, [f for f in folders if f != SETTINGS_DIR])
+
+
+def _own_paths(tree: ast.Module) -> Iterator[tuple[int, str, bool]]:
+    """直に書いた NDF のディレクトリのパスの `(行, パス, 起点があるか)`。"""
+    for parts in _chains(tree):
+        for line, text, based in _literal_paths(parts):
+            path = text.rstrip("/")
+            if path.split("/", 1)[0] in OWN_DIRS:
+                yield line, path, based
 
 
 def _unlisted_paths(tree: ast.Module, folders: Collection[str], files: Collection[str]) -> list[int]:
     """直に書いた NDF のディレクトリのパスのうち、保存先の行 `folders` にもファイルの行 `files` にも当たらない行。"""
-    found = set()
-    for parts in _chains(tree):
-        for line, text in _literal_paths(parts):
-            path = text.rstrip("/")
-            if path.split("/", 1)[0] in OWN_DIRS and not _listed(path, folders, files):
-                found.add(line)
-    return sorted(found)
+    return sorted({line for line, path, _ in _own_paths(tree) if not _listed(path, folders, files)})
+
+
+def _joined_untracked_paths(tree: ast.Module, folders: Collection[str], files: Collection[str]) -> list[int]:
+    """追跡しない保存先 `folders`・ファイル `files` のパスを、変数や関数の返り値の後ろに直に足す行。"""
+    return sorted({line for line, path, based in _own_paths(tree) if based and (path in files or _in_folders(path, folders))})
 
 
 def _row_fault(row: Mapping[str, Any], by_id: Mapping[str, Mapping[str, Any]]) -> Optional[str]:
@@ -212,7 +232,7 @@ def _exempt(module: str, names: Collection[str]) -> bool:
 
 
 def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
-    """例外のモジュールの外の 3 つの形と、保存先の表の行どうしの決まりへの違反を返す。"""
+    """例外のモジュールの外の 4 つの形と、保存先の表の行どうしの決まりへの違反を返す。"""
     table, files_table = _table(scope, TABLE), _table(scope, FILES)
     if table is None:
         return []
@@ -224,15 +244,23 @@ def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
     ]
     folders = {row["path"] for row in rows}
     paths = {row["id"]: row["path"] for row in rows}
-    files = set()
+    file_rows: dict[str, Mapping[str, Any]] = {}
     if files_table is not None:
-        files = {f"{paths[r['location']]}/{r['path']}".rstrip("/") for r in _rows(files_table) if r["location"] in paths}
+        file_rows = {f"{paths[r['location']]}/{r['path']}".rstrip("/"): r for r in _rows(files_table) if r["location"] in paths}
+    files = set(file_rows)
+    untracked_folders = {row["path"] for row in rows if not row["tracked"]}
+    untracked_files = {path for path, row in file_rows.items() if not row["tracked"]}
     params, git_dir_args = rules[RULE]["params"], rules[RULE]["git_dir_args"]
     found += _missing_exempt(scope, params)
     shapes = (
         ("table_exempt", _table_reads, "保存先の表を読む（`ndf.core.places` から引く）"),
         ("git_dir_exempt", partial(_git_dir_reads, args=git_dir_args), "git ディレクトリを自分で求める（`ndf.core.places` から引く）"),
         ("path_exempt", partial(_unlisted_paths, folders=folders, files=files), "保存先の表に行の無いパスを直に書く"),
+        (
+            "path_exempt",
+            partial(_joined_untracked_paths, folders=untracked_folders, files=untracked_files),
+            "追跡しない保存先のパスを自分で起点に足す（`ndf.core.places` から引く）",
+        ),
     )
     for src in scope.code():
         module = module_name(scope, src)

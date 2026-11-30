@@ -155,7 +155,7 @@ data = os.environ.get("X", "")  # noqa: NDF502 利用者の入力: 未設定は�
 
 | 規則 | 違反と数えるもの |
 | --- | --- |
-| `places` | 保存先の表の行全体か列 `root`・`path` を読む呼び出し。`common_dir()` の呼び出し（`places` の関数は除く）と、git ディレクトリを求める引数の文字列リテラル。`.ndf`・`.worktrees`・`.cross_refactoring`・`.ndf-evidence` で始まるパスを直に書き、保存先の表と `ndf-files.json` のどの行にも当たらないもの。表の行どうしの決まり（追跡しない行の `class`、`ignored_by` の親、`class` を持つ行の起点）に合わない行 |
+| `places` | 保存先の表の行全体か列 `root`・`path` を読む呼び出し。`common_dir()` の呼び出し（`places` の関数は除く）と、git ディレクトリを求める引数の文字列リテラル。`.ndf`・`.worktrees`・`.cross_refactoring`・`.ndf-evidence` で始まるパスを直に書き、保存先の表と `ndf-files.json` のどの行にも当たらないもの。追跡しない行（`tracked` が偽）のパスを、変数や関数の返り値の後ろに文字列で足すもの（追跡する設定を読む形は違反にしない）。表の行どうしの決まり（追跡しない行の `class`、`ignored_by` の親、`class` を持つ行の起点）に合わない行 |
 
 形ごとの例外のモジュールと git ディレクトリを求める引数は `rules.json` の `places` にある。例外の名前のモジュールが無ければ違反にする。
 
