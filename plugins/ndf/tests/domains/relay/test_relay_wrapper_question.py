@@ -658,3 +658,38 @@ def test_a_held_question_stall_ends_on_the_stop_signal(tmp_path, monkeypatch):
     monkeypatch.setattr(wrapper.Wrapper, "_key_step", key_step)
     ended, spawn, w = run_wrapper(tmp_path, [child])
     assert ended.reason == wrapper.STOP_REASON and len(spawn.calls) == 1 and keys == []
+
+
+def test_failures_of_another_question_are_counted_again_from_one(patrol):
+    asked: list = []
+    p = patrol(ask_plan=_failing_plan(asked, []))
+    _open_question(p, "A")
+    for s in [0, 5, 10]:
+        p.later(s)
+    # A の次の打ち直し（20 秒後）を待たずに B を打ち、B の間隔は 5・10 秒から始まる
+    _open_question(p, "B")
+    assert p.look().kind == "forward"
+    assert _tries(p, [4, 1]) == ["wait", "forward"]
+    assert _tries(p, [9, 1]) == ["wait", "forward"]
+    assert asked == ["A", "A", "A", "B", "B", "B"]
+
+
+def test_the_retry_time_starts_when_the_failed_try_returns_and_is_capped_while_held(patrol):
+    holder: list = []
+
+    def slow_plan(path):
+        holder[0].now += 100  # 載せる手に時間がかかる
+        return "載らない"
+
+    p = patrol(ask_plan=slow_plan, ask_retry=wrapper_ask.AskRetry(2, 5.0, 8.0))
+    holder.append(p)
+    _open_question(p)
+    assert p.look().kind == "forward"
+    assert _tries(p, [4, 1]) == ["wait", "forward"]
+    assert p.look().kind == "ask_stalled"
+    stalled = p.state()[1]
+    expected = f"{stalled}。{wrapper_ask.NOT_REPOSTED.format(note='載らない')}"
+    # 打ち直しも載せ直しも、手が返った時刻から数える。間隔は 8 秒で頭打ちで、止まりの理由は積み重ならない
+    for _ in range(2):
+        assert _tries(p, [7, 1]) == ["wait", "repost"]
+        assert p.state() == ("stalled", expected)
