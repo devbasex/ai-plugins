@@ -201,15 +201,9 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
     if d.kind == "row_resumed":
         return replace(row, resumed_seq=ev.seq)
     if d.kind == ROW_ENTERED:
-        phase, paths = d.payload["phase"], d.payload.get("paths")
-        spec = tuple(paths) if paths is not None else row.spec_paths
-        row = replace(row, phase=phase, entered_seq=ev.seq, entered={**row.entered, phase: ev.seq}, spec_paths=spec)
-        return _implementing(row, ev.seq, d.payload) if phase == definition.implementation_phase() else row
+        return _entered(row, ev)
     if d.kind == ROW_HELD:
-        paths = d.payload.get("paths")
-        held = (tuple(d.payload["phase"]), None if paths is None else tuple(paths))
-        base = row.hold_base if row.hold_base is not None or "base_sha" not in d.payload else (d.payload["ref"], d.payload["base_sha"])
-        return replace(row, held_seq=ev.seq, held_at=ev.at, held=dict(d.payload), held_phase=held[0], held_paths=held[1], hold_base=base)
+        return _held(row, ev)
     if d.kind == ROW_DRIFT_REVIEWED:
         return replace(row, drift_reviewed=True)
     if d.kind == "row_recovery_requested":
@@ -221,6 +215,24 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
     return replace(
         _stamped_by_state(row, ev), state=d.state, sprint_id=sprint if sprint is not None else row.sprint_id, reason=d.reason, gated=gated
     )
+
+
+def _entered(row: LaneRow, ev: model.Event) -> LaneRow:
+    """`row_entered`: 入った工程と仕様のパス。実装の工程なら実装の開始も当てる。"""
+    d = ev.draft
+    phase, paths = d.payload["phase"], d.payload.get("paths")
+    spec = tuple(paths) if paths is not None else row.spec_paths
+    row = replace(row, phase=phase, entered_seq=ev.seq, entered={**row.entered, phase: ev.seq}, spec_paths=spec)
+    return _implementing(row, ev.seq, d.payload) if phase == definition.implementation_phase() else row
+
+
+def _held(row: LaneRow, ev: model.Event) -> LaneRow:
+    """`row_held`: 待ちの番号・時刻・中身。待ちの基点は最初に得た値を保つ。"""
+    d = ev.draft
+    paths = d.payload.get("paths")
+    held = (tuple(d.payload["phase"]), None if paths is None else tuple(paths))
+    base = row.hold_base if row.hold_base is not None or "base_sha" not in d.payload else (d.payload["ref"], d.payload["base_sha"])
+    return replace(row, held_seq=ev.seq, held_at=ev.at, held=dict(d.payload), held_phase=held[0], held_paths=held[1], hold_base=base)
 
 
 def _stamped_by_state(row: LaneRow, ev: model.Event) -> LaneRow:
