@@ -483,7 +483,7 @@ def _parser() -> argparse.ArgumentParser:
     p["answer"].add_argument("name", help="回答を渡す名前つきのラッパー")
     p["answer"].add_argument("--tool-use-id", required=True, help="開いている質問の ID（AskUserQuestion の tool_use_id）")
     p["answer"].add_argument("--line", required=True, help="会話へ入力する回答の 1 行（- で始まる行は断る）")
-    p["denials-reset"].add_argument("name", help="拒否の通算を戻す名前つきのラッパー（レーンでは \"$NDF_RELAY_NAME\"）")
+    p["denials-reset"].add_argument("name", help='拒否の通算を戻す名前つきのラッパー（レーンでは "$NDF_RELAY_NAME"）')
     return parser
 
 

@@ -42,8 +42,7 @@ _REPORT = '決めたことと理由を今の工程の報告に書き、その後
 _NO_SOURCE = {
     "plan": _RESUBMIT
     + "推奨の選択肢で決め、`ndf lanes decided <スプリントのステートマシンの ID> --questions <JSON のファイル> --choice <選んだ選択肢> "
-    "--reason <理由>` で記録する。レーンの作業が無くて記録できないときは、"
-    + _REPORT,
+    "--reason <理由>` で記録する。レーンの作業が無くて記録できないときは、" + _REPORT,
     "organizer": _RESUBMIT + _REPORT,
 }
 

@@ -551,9 +551,7 @@ def reset_denials(directory: Path, wait: float, total_only: bool = False) -> boo
         return True
 
 
-def write_denied(
-    directory: Path, launch: Optional[str], session_id: str, payload: Mapping[str, Any], reason: str, wait: float
-) -> bool:
+def write_denied(directory: Path, launch: Optional[str], session_id: str, payload: Mapping[str, Any], reason: str, wait: float) -> bool:
     """拒否が上限を越えた質問と理由を `denied.json` に書く（ラッパーが読んで子を止める。#4304）。
 
     質問のファイルと同じ排他を `wait` 秒まで待って取る。取れなければ偽。書けない `OSError` は呼び出し元へ送出する。
