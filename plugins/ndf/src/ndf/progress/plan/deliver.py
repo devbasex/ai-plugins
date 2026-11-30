@@ -132,10 +132,11 @@ def to_wrapper(repo: str, plan: str, lane_name: str, tool_use_id: str, line: str
         line,
     ]
     runner = run if run is not None else subprocess.run
+    wait_seconds = answer_seconds() + STARTUP_SECONDS
     try:
-        done = runner(argv, capture_output=True, text=True, check=False, timeout=answer_seconds() + STARTUP_SECONDS)
+        done = runner(argv, capture_output=True, text=True, check=False, timeout=wait_seconds)
     except subprocess.TimeoutExpired:
-        return {"ok": False, "detail": f"ndf relay answer が {answer_seconds() + STARTUP_SECONDS:g} 秒で終わらない"}
+        return {"ok": False, "detail": f"ndf relay answer が {wait_seconds:g} 秒で終わらない"}
     except OSError as exc:
         return {"ok": False, "detail": f"ndf relay answer を打てない: {exc}"}
     out = launch.last_json(done.stdout)
