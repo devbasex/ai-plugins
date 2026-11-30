@@ -554,6 +554,17 @@ def _the_stale_result_carries_the_path_the_question_and_the_material(repo, st, e
     assert shown["routes"]["retry"]["argv"][-1] == "--carry"
 
 
+def _a_judgement_counts_only_for_the_pr_head_and_base_it_judged(repo, st, env, capsys):
+    q = _asked(st, repo, env, capsys)
+    v = run.read(st, q.machine_id)
+    same = {"pr": q.pr, "head": q.target.head, "base": q.target.base}
+    cases = [(same, False), ({**same, "head": "0" * 40}, True), ({**same, "base": "other"}, True), ({}, False)]
+    for held, elsewhere in cases:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(asking, "_judged", lambda *_, held=held: held)
+            assert asking.judged_elsewhere(v, q) is elsewhere, held
+
+
 def _present_hands_a_carry_to_take_and_stops_the_gate_when_it_records(repo, st, env, capsys):
     q1 = _with_material(st, _asked(st, repo, env, capsys))
     q2, _out = _again(st, repo, env, q1, _data(q1), capsys)
@@ -583,6 +594,7 @@ def _present_hands_a_carry_to_take_and_stops_the_gate_when_it_records(repo, st, 
             _the_stale_route_always_carries_the_flag,
             _the_material_does_not_carry_the_question_id,
             _the_stale_result_carries_the_path_the_question_and_the_material,
+            _a_judgement_counts_only_for_the_pr_head_and_base_it_judged,
             _present_hands_a_carry_to_take_and_stops_the_gate_when_it_records,
         )
     ],

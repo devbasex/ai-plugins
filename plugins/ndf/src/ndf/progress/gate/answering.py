@@ -28,6 +28,7 @@ from ndf.progress.gate.asking import (
     Answer,
     Question,
     Target,
+    judged_elsewhere,
     material_path,
     material_sha256,
     presented_id,
@@ -234,14 +235,22 @@ def carried_answer(v: run.View, q: Question, viewer: Optional[Viewer] = None, en
     return Carry(str(data["answer"]), sha, seq, data, viewer, mine if mine and carry.one_line(mine) else NOT_PUBLIC)
 
 
-def drop_carry(st: store.Store, machine_id: str, q: Question, why: str) -> None:
-    """会話の回答を使わないと決めた記録を書く（以後のゲートが同じ会話の回答に当たらない）。"""
+def drop_carry(st: store.Store, machine_id: str, q: Question, why: str, rejudge: bool = False) -> None:
+    """会話の回答を使わないと決めた記録を書く（以後のゲートが同じ会話の回答に当たらない）。
+
+    `rejudge` なら、同じ書き込みで MVV 判定と読み手役のステップを未了に戻し、今の対象で打ち直させる。"""
 
     def build(now: run.View) -> list[model.EventDraft]:
         if live_carry(now, q.stage) is None:
             return []
         payload = {"step": q.step, "status": CARRY_DROPPED, "report": None, "reason": why}
-        return [run.step_event(now, q.stage, payload)]
+        dropped = [run.step_event(now, q.stage, payload)]
+        judge = now.snap.stage(q.stage).mvv_before(q.step) if rejudge else None
+        if judge is None:
+            return dropped
+        generation = run.step_progress(now, q.stage).generation
+        reset = _no_report_draft(now, q.stage, judge, stages.RESET, generation, why)
+        return [*dropped, reset, *_reading_reset(now, q.stage, q.gate)]
 
     run.append(st, machine_id, build)
 
@@ -257,14 +266,19 @@ class Taking:
 
 
 def take_carry(st: store.Store, machine_id: str, q: Question, by: Taking) -> Optional[str]:
-    """流し直した設計承認ゲート `q` が、会話で受けた回答を引き継いで回答を記録する。記録したら回答の要約、しなければ None。
+    """流し直した設計承認ゲート `q` が、会話で受けた回答を引き継いで回答を記録する。流れを続けるなら要約、待ちに入るなら None。
 
+    残っている MVV 判定が今の対象と違えば、回答を使わず、判定のステップから打ち直す（要約を返して続きを流す）。
     会話の回答が無ければ何もしない。会話の回答の 6 つの値が今のゲートと 1 つでも違えば会話の回答を外して None（質問と資料を利用者に出し直す）。
     記録は `ndf plan next --answer <値> --by human` と同じ書き込み（`answer`）で、会話の回答の消去は回答と同じ事象の追記に含まれる
     （書けなければ会話の回答は残り、`ndf progress next` の再開で同じ会話の回答から書き直す）。"""
     v = run.read(st, machine_id)
     if q.gate != DESIGN_GATE or live_carry(v, q.stage) is None:
         return None
+    if judged_elsewhere(v, q):
+        why = "残っている MVV 判定が今の対象と違うので、会話の回答を使わず、判定を打ち直して質問し直す"
+        drop_carry(st, machine_id, q, why, rejudge=True)
+        return why
     try:
         who = by.viewer()
     except (GitHubError, GitError):

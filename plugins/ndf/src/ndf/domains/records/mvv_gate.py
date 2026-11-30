@@ -403,6 +403,13 @@ def _judged(
     hub = open_hub(root, remote)
     number = pr_number(root, gate_name, inputs, hub)
     j = _Judging(root, gate_name, hub, number, hub.pull(number))
+    # 判定したマージ先を、どの終わり方の出力にも置く（会話で回答を受ける前に、今の対象の判定かを照らす。#4795）
+    return {**_judge_pull(j, remote, inputs, ask, warnings), "base": j.pull.base_ref}
+
+
+def _judge_pull(j: _Judging, remote: str, inputs: Mapping[str, Any], ask: Ask, warnings: list[dict[str, Any]]) -> dict[str, Any]:
+    """手順 (2) 以降: 決めた PR を判定する。"""
+    root, hub, number, gate_name = j.root, j.hub, j.number, j.gate
     try:
         snap, facts, project = _base_snapshot(j, remote, inputs)
     except (GitError, mvv.MvvError, jsonfile.JsonFileError, identity.IdentityError, OSError) as exc:

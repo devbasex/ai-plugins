@@ -417,6 +417,19 @@ def material(v: run.View, q: Question, *, private: bool = True) -> str:
     return "\n".join(lines) + "\n"
 
 
+def judged_elsewhere(v: run.View, q: Question) -> bool:
+    """残っている MVV 判定が、質問 `q` の今の対象（PR・HEAD・マージ先）と違う対象のものか（#4795）。
+
+    判定が無いか、判定した PR を持たない出力（MVV を導入していないなど）は偽。判定を打ち直しても資料の内容が変わらないためである。
+    マージ先を持たない出力（更新前の NDF が書いた判定）は、PR と HEAD だけを照らす。"""
+    step = model.MVV_GATE_STEPS.get(q.gate) if q.gate else None
+    held = _judged(v, q.stage, step) if step is not None else None
+    if held is None or "head" not in held:
+        return False
+    t = q.target
+    return (held.get("pr"), held["head"]) != (q.pr, t.head) or ("base" in held and held["base"] != t.base)
+
+
 def _judged(v: run.View, stage: str, step: str) -> Optional[Mapping[str, Any]]:
     """待っている工程の判定のステップの済んだ記録の出力 `mvv_gate`（無ければ None）。
 
