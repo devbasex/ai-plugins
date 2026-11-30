@@ -46,6 +46,8 @@
     {"id": "handoff", "location": "ndf-handoff", "path": "<id>.md", "kind": "record", "tracked": false, "writer": "中継（M3）", "ends": "cleanup"},
     {"id": "sprint", "location": "ndf-sprints", "path": "<id>/", "kind": "record", "tracked": false, "writer": "開発ループとスプリント（M1）", "ends": "cleanup"},
     {"id": "parallel", "location": "ndf-parallel", "path": "<id>/", "kind": "record", "tracked": false, "writer": "計画のステートマシン（P3）", "ends": "cleanup"},
+    {"id": "parallel-start", "location": "ndf-parallel", "path": "<id>/start.json", "kind": "record", "tracked": false, "writer": "ndf lanes start（見守りプロセスが起動し直す作業場所と残す変数。権限 0600。#4304）", "ends": "cleanup"},
+    {"id": "parallel-keep-lock", "location": "ndf-parallel", "path": "<id>/keep.lock", "kind": "exchange", "tracked": false, "writer": "見守りプロセス（ndf lanes keep。計画ごとの排他と pid。#4304）", "ends": "cleanup"},
     {"id": "scratch", "location": "ndf-tmp", "path": "<id>/", "kind": "record", "tracked": false, "writer": "各サブコマンド", "ends": "run"},
     {"id": "requirements", "location": "issues", "path": "issue-<n>-requirements.md", "kind": "document", "tracked": true, "writer": "要求の工程", "ends": "archived"},
     {"id": "design", "location": "issues", "path": "issue-<n>-design.md", "kind": "document", "tracked": true, "writer": "設計の工程", "ends": "archived"},

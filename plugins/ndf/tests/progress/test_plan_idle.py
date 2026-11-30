@@ -496,6 +496,8 @@ def where(root, tmp_path, monkeypatch):
         _plan(st, [decl("a", [[10]])])
     at = plan_cli.run.Where(root=root, url=url, repo=REPO, cwd=tmp_path)
     monkeypatch.setattr(plan_cli, "_where", lambda _cwd: at)
+    # 動いている計画のサブコマンドの後に打つ見守りプロセスの確かめは、計画の記録の保存先を求めるために git を起動する
+    monkeypatch.setattr(plan_cli.keep, "ensure", lambda *a: ("idle", None))
     return at
 
 

@@ -49,6 +49,7 @@ from ndf.progress.plan.files import (
     read_inputs as read_inputs,
     read_plan_file as read_plan_file,
 )
+from ndf.progress.plan import keep_decide
 from ndf.progress.plan.run_decide import RELEASE_READY
 from ndf.progress.plan.status_view import (
     ANSWER_NEXT as ANSWER_NEXT,
@@ -372,7 +373,15 @@ def start_plan(conn: sa.Connection, pid: str) -> str:
         raise model.Refused(f"計画 {view.name} は{model.label(view.state)}で、始められない", current_id=pid)
     if view.state != lane.RUNNING:
         _append(conn, pid, [model.EventDraft("plan_started", "organizer")])
+    for r in view.open_requests():
+        if _gave_up_down(r):
+            _append(conn, pid, [model.EventDraft("request_closed", "organizer", r.key, reason="start を打ち直した")])
     return view.state
+
+
+def _gave_up_down(request: lane.Request) -> bool:
+    """起動し直しをやめた知らせ（`run_down` で `gave_up` が真）か。`start` だけが閉じる。"""
+    return request.body.get("kind") == keep_decide.RUN_DOWN and bool(request.body.get("gave_up"))
 
 
 def source_mismatch(saved: Optional[Mapping[str, Any]], inputs: PlanInputs) -> Optional[str]:
@@ -686,6 +695,10 @@ def close_request(conn: sa.Connection, pid: str, key: str, reason: str, actor: s
     """
     view, _ = lane.read_plan(conn, pid)
     _check_request(view, key)
+    if _gave_up_down(view.requests[key]):
+        raise model.Refused(
+            f"リクエスト {key} は起動し直しをやめた知らせで、閉じられない。理由を直して ndf lanes start {view.name} を打ち直す"
+        )
     if level is not None:
         if view.requests[key].body.get("kind") != RELEASE_READY:
             raise model.Refused(f"--level を付けて閉じられるのは {RELEASE_READY} のリクエストだけで、{key} はそうでない")

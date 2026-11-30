@@ -138,7 +138,7 @@ def to_wrapper(repo: str, plan: str, lane_name: str, tool_use_id: str, line: str
         return {"ok": False, "detail": f"ndf relay answer が {answer_seconds() + STARTUP_SECONDS:g} 秒で終わらない"}
     except OSError as exc:
         return {"ok": False, "detail": f"ndf relay answer を打てない: {exc}"}
-    out = launch._last_json(done.stdout)
+    out = launch.last_json(done.stdout)
     if out is None or "status" not in out or "summary" not in out:
         tail = done.stderr.strip()[-300:]
         return {"ok": False, "detail": f"ndf relay answer の結果を読めない: {tail if tail else f'終了コード {done.returncode}'}"}

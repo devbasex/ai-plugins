@@ -57,7 +57,6 @@ import contextlib
 import functools
 import math
 import os
-import subprocess
 import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 import dataclasses
@@ -962,23 +961,3 @@ def record_dir(cwd: Path, plan: str) -> Path:
     """計画の記録の保存先（`locations` の `ndf-parallel` の下の、`ndf-files` の `parallel` の `<id>` を計画の名前にしたもの）。"""
     base = settings_roots.ndf_settings_path(cwd, facts.value("locations", "ndf-parallel", "path"))
     return base / facts.value("ndf-files", "parallel", "path").replace("<id>", plan)
-
-
-def detach(plan: str, cwd: Path, extra: Sequence[str] = ()) -> int:
-    """`ndf lanes run <計画> [<extra>...]` を切り離して起動し、pid を返す。結果はステートマシンと耐久の記録に残る。
-
-    切り離した実行の標準出力と標準エラーは、計画の記録の保存先の `RUN_LOG` へ足していく（落ちた理由を後から読める）。
-    """
-    where = record_dir(cwd, plan)
-    where.mkdir(parents=True, exist_ok=True)
-    with (where / RUN_LOG).open("ab") as log:
-        proc = subprocess.Popen(
-            [str(launch.entry()), "lanes", "run", plan, *extra],
-            stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-            cwd=str(cwd),
-            env=dict(os.environ),
-        )
-    return proc.pid
