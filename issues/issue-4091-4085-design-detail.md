@@ -28,7 +28,7 @@ plugins/ndf/
     └── domains/relay/signals.py            # question.json の source
 ```
 
-依存の向きは、これまでと同じ `gate` → `plan` → `lane` の一方向である。`lane` は承認ゲートを読まない。今の承認ゲートの質問は、`plan/run.py` が観測の `ndf progress wait` の結果から読み、値（`GateNow`）にして `lane` へ渡す。リクエストの種類の定数（`QUESTION_KIND`・`RELEASE_KIND`）は、`lane/rules.py` も読むので `lane/types.py` へ移し、`plan/__init__.py` は同じ名前で公開し続ける。
+依存の向きは、これまでと同じ `gate` → `plan` → `lane` の一方向である。`lane` は承認ゲートを読まない。承認ゲートで今待つ質問は、`plan/run.py` が観測の `ndf progress wait` の結果から読み、値（`GateNow`）にして `lane` へ渡す。リクエストの種類の定数（`QUESTION_KIND`・`RELEASE_KIND`）は、`lane/rules.py` も読むので `lane/types.py` へ移す。`plan/__init__.py` は同じ名前で公開し続ける。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -184,7 +184,7 @@ plugins/ndf/
 
 - `held_seats`・`count`・`admitted` は変えない。`lanes_of` の値を読むためである
 - `judge` は、`VACATING`・`VACATED` で `seat.wait` が `held:` なら `HELD`、`gate:` なら `WAITING_ANSWER`、`RESEATING` なら `RESUMING` を返す。どれも `STALL_KINDS` に入らない
-- `gate_question` が読む `metrics.gate.id` は、承認ゲートの工程の待ちの結果に載ることを `gate/entry.py` の `present` で確かめた（設計書の「未確認のまま残ること」の 1 行目）。プランの中の承認ゲートと、提示が重なって質問を作れなかった結果には載らず、None になる
+- `gate_question` は `metrics.gate.id` を読む。この値が承認ゲートの工程の待ちの結果に載ることは、`gate/entry.py` の `present` で確かめた（設計書の「未確認のまま残ること」の 1 行目）。プランの中の承認ゲートと、提示が重なって質問を作れなかった結果には載らず、None になる
 
 ### 単体テストの観点
 
