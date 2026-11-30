@@ -231,22 +231,32 @@ def _exempt(module: str, names: Collection[str]) -> bool:
     return any(module == name or module.startswith(f"{name}.") for name in names)
 
 
+def _row_findings(table: Source, rows: Sequence[Mapping[str, Any]]) -> list[Finding]:
+    """行どうしの決まりへの違反。行番号は表の中で id を引用した最初の行で、無ければ 1。"""
+    lines = table.text.splitlines()
+    return [
+        Finding(RULE, table.rel, next((n for n, t in enumerate(lines, 1) if f'"{fault.split(":")[0]}"' in t), 1), f"表の行: {fault}")
+        for fault in _table_shape(rows)
+    ]
+
+
+def _file_rows(files_table: Optional[Source], rows: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
+    """ファイルの表の行を、保存先のパスにつないだパスから引く。保存先の表に無い `location` の行は除く。"""
+    if files_table is None:
+        return {}
+    paths = {row["id"]: row["path"] for row in rows}
+    return {f"{paths[r['location']]}/{r['path']}".rstrip("/"): r for r in _rows(files_table) if r["location"] in paths}
+
+
 def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
     """例外のモジュールの外の 4 つの形と、保存先の表の行どうしの決まりへの違反を返す。"""
     table, files_table = _table(scope, TABLE), _table(scope, FILES)
     if table is None:
         return []
     rows = _rows(table)
-    lines = table.text.splitlines()
-    found = [
-        Finding(RULE, table.rel, next((n for n, t in enumerate(lines, 1) if f'"{fault.split(":")[0]}"' in t), 1), f"表の行: {fault}")
-        for fault in _table_shape(rows)
-    ]
+    found = _row_findings(table, rows)
     folders = {row["path"] for row in rows}
-    paths = {row["id"]: row["path"] for row in rows}
-    file_rows: dict[str, Mapping[str, Any]] = {}
-    if files_table is not None:
-        file_rows = {f"{paths[r['location']]}/{r['path']}".rstrip("/"): r for r in _rows(files_table) if r["location"] in paths}
+    file_rows = _file_rows(files_table, rows)
     files = set(file_rows)
     untracked_folders = {row["path"] for row in rows if not row["tracked"]}
     untracked_files = {path for path, row in file_rows.items() if not row["tracked"]}
