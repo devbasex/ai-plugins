@@ -39,6 +39,16 @@ def test_two_repositories_sharing_the_base_get_different_roots(tmp_path, monkeyp
     assert ra.parent.name.startswith("repo-") and ra.parent.parent == tmp_path / "shared"
 
 
+def test_the_shared_base_holds_the_root_from_a_linked_worktree_too(tmp_path, monkeypatch):
+    # 現状固定（#4243-10）: 差し替えの保存先は `<値>/repo-<キー>/rf<PR>` で、どの worktree から引いても同じ
+    a = _repo(tmp_path, "a", monkeypatch)
+    monkeypatch.setenv("NDF_WORKTREE_BASE", str(tmp_path / "shared"))
+    git_sandbox.sh(a.cwd, "worktree", "add", "-q", "-b", "feat", str(tmp_path / "wt"))
+    got = workspace.root_of(a, 7)
+    assert got == tmp_path / "shared" / f"repo-{workspace.repo_key(a.common_dir())}" / "rf7"
+    assert workspace.root_of(git.Git(tmp_path / "wt"), 7) == got
+
+
 def test_an_owned_legacy_root_is_kept_and_an_unknown_one_is_not_used(tmp_path, monkeypatch):
     a = _repo(tmp_path, "a", monkeypatch)
     shared = tmp_path / "shared"
