@@ -27,7 +27,7 @@ def test_load_moves_only_section_rows():
     assert all(m.file in legacy.FILES for m in moves)
 
 
-@pytest.mark.parametrize("text", ["{}", '{"rows": {}}', '{"rows": [{"file": "worktree", "new": null}]}', "{"])
+@pytest.mark.parametrize("text", ["{}", '{"rows": {}}', '{"rows": [{"file": "worktree", "new_file": null, "new": null}]}', "{"])
 def test_load_moves_rejects_broken_table(other_contracts, text):
     (other_contracts / "data").mkdir()
     (other_contracts / legacy.MOVES).write_text(text, encoding="utf-8")
