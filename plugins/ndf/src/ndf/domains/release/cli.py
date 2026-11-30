@@ -78,19 +78,20 @@ from ndf.domains.release import version_store as store_mod
 TOOL = cli.tool_of(__name__)
 
 
-def _common_of_root(args: argparse.Namespace) -> Optional[Path]:
-    """`--root` の共通の git ディレクトリ（git の外なら None）。`--root` が git の中かの判定に使う。"""
+def _inside_git(args: argparse.Namespace) -> bool:
+    """`--root` が git の中か。"""
     try:
-        return places.common_dir(Path(args.root))
-    except places.PlaceError:  # noqa: NDF401 外部コマンド: git の外はメインディレクトリが無いので None
-        return None
+        places.common_dir(Path(args.root))
+    except places.PlaceError:  # noqa: NDF401 外部コマンド: git の外はメインディレクトリが無いので False
+        return False
+    return True
 
 
 def _main_dir(args: argparse.Namespace) -> Path:
     """メインディレクトリ（作業場所の設定は PR の変更でマージの主体・方式を差し替えられるため読まない）。
     git の外ならメインディレクトリを持たないので `--root`。git の中で求められなければ `PlaceError`。"""
     root = Path(args.root)
-    return places.main_dir(root) if _common_of_root(args) is not None else root
+    return places.main_dir(root) if _inside_git(args) else root
 
 
 def _strategy(args: argparse.Namespace) -> branch_strategy.Strategy:
