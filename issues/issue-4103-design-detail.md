@@ -1,6 +1,6 @@
 # #4103 の詳細設計: 起動の券・起動の印・一覧の起動の途中・期限を越えた続きの手
 
-設計文書 [issue-4103-design.md](./issue-4103-design.md) の構成要素と「状態と事象の表」（R1〜R13・T2・T5'・T6・T7）を、ファイルと関数の粒度へ下ろした文書である。関数はどれも表の 1 行を実装し、表に無い遷移を書かない。パスは `plugins/ndf/` からの相対で書く。この文書は次の 2 つの実装の上に乗る。
+設計文書 [issue-4103-design.md](./issue-4103-design.md) の構成要素と「状態と事象の表」（R1〜R13・T2・T5'・T6・T7）を、ファイルと関数の粒度へ下ろした文書である。関数はどれも表の 1 行を実装し、表に無い遷移を書かない。パスは `plugins/ndf/` からの相対で書く。番号は次を指す。R1〜R13 は起動の券と起動の印の遷移、T1〜T8 は数え方の状態の遷移（T2 は停止済みにする、T4 は起動し直しを始める、T6 は起動の失敗、T7 は中断の後の確かめ）、U1〜U7 はこの課題の設計書の不変条件、S1〜S7 は #4982 の設計書の不変条件である。「手」は、耐久ワークフローが実行する 1 回分の操作のデータ（`Launch`・`Settle` など）である。この文書は次の 2 つの実装の上に乗る。
 
 - #4044 の実装: 頼む側の `seats.read`・要求の `held`・ハブの和集合の数え方
 - #4982 の実装（#4091 の設計を引き継ぐ。[issue-4982-design-detail.md](./issue-4982-design-detail.md)）: `Seat`・`move_seat`・`vacate_lane`・`settle_seat`・`_confirm_seat`・`launch_lane`・`_reseat`・`Vacate`・`Settle`
@@ -42,7 +42,7 @@ plugins/ndf/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `src/ndf/core/launch_ticket.py` | 新設 | 名前と券の ID の検証、券と起動の印のパス・取り方・試し方・掃除、対応の宣言を 1 か所に置く | `ndf.identity`・`ndf.contracts.facts` | `Ticket`・`Launch`・`TicketError`（新設） | `check_name`・`check_id`・`req_path`・`hub_path`・`take`・`adopt`・`release`・`held`・`processing`・`ticket_names`・`unnamed_ids`・`launch_path`・`read_launch`・`write_launch`・`checked_launch`・`last_checked`・`drop_launch`・`launch_names`・`quiet`・`sweep`・`supports`（新設） |
-| `src/ndf/domains/relay/hub.py` | 変更 | 生存の錠を照らした要求だけを処理し、起動の前に印を書き、不在を確かめた後にラッパーの錠を持って印を消し、一覧に起動の途中を載せる | `launch_ticket`・`tmux`・`registry`・`signals` | — | `submit`・`drain`・`_handle_file`・`_launch`・`_confirm`・`_await_exit`・`stop`・`spawn`・`restart`・`_over_cap`・`listing`・`spawn_env`（変更）、`_review_launches`・`_starting`・`_retire`（新設） |
+| `src/ndf/domains/relay/hub.py` | 変更 | 生存の錠が持たれている要求だけを処理し、起動の前に印を書き、不在を確かめた後にラッパーの錠を持って印を消し、一覧に起動の途中を載せる | `launch_ticket`・`tmux`・`registry`・`signals` | — | `submit`・`drain`・`_handle_file`・`_launch`・`_confirm`・`_await_exit`・`stop`・`spawn`・`restart`・`_over_cap`・`listing`・`spawn_env`（変更）、`_review_launches`・`_starting`・`_retire`（新設） |
 | `src/ndf/domains/relay/tmux.py` | 変更 | セッションの有無を 3 値で返し、印の見直しのために名前の一覧を 1 回で返す | — | `Tmux` | `probe`・`sessions`（新設）・`has`（変更） |
 | `contracts/domains/env.json` | 変更 | `NDF_RELAY_LAUNCH_GEN` を秘密でない名前として宣言し、`new_session_args` が `-e` に載せる | — | — | 行を 1 つ足す |
 | `src/ndf/domains/relay/cli.py` | 変更 | `--ticket`・`--ticket-fd`・`--launch-gen`・`--stray` を受け、手動の `restart` と通常の `spawn` を起動の排他の中で頼む。`ls` の結果の `metrics` に `relay_protocol` を載せる | `hub`・`seats`・`launch_ticket`・`progress.lane.machine` | — | `_hub`・`_parser`・`OWN_OPTIONS`・`ls` の出力（変更）・`_admitting`（新設） |
@@ -52,7 +52,7 @@ plugins/ndf/
 | `src/ndf/progress/lane/machine.py` | 変更 | 起動の許可が、一覧の `starting` の名前を未確定の起動として数える | `liveness` | — | `count`（変更） |
 | `src/ndf/progress/lane/liveness.py` | 変更 | 一覧から生存・`starting` の出所・印の世代を 1 か所で決める | — | `Seen`（新設の型） | `wrapper_seen`・`wrapper_presence`・`seen_of`（新設） |
 | `src/ndf/progress/plan/run.py` | 変更 | 停止済みを決める操作と期限の判定は一覧の生存を読み、`Settle` は同じ観測の写しの生存を使う。停止済みは `admit.lock` の中で `quiet` を読み直してから書く | `liveness`・`launch`・`machine`・`launch_ticket` | — | `vacate_lane`・`settle_seat`・`_confirm_seat`・`launch_lane`・`_reseat`・`observe`・`snapshot_of`（変更） |
-| `src/ndf/progress/plan/run_decide.py` | 変更 | 期限を越えた続きの手を生存で扱ってレーン単位で抑え、`Settle` を打ち切らない | — | `Observe`・`Snapshot`・`RunState` | `_observe`・`_expire_launched`・`_candidates`・`_notice_stalls`・`_after_launch`（変更）、`_expiring`・`_held_lanes`・`_tick_settle`（新設） |
+| `src/ndf/progress/plan/run_decide.py` | 変更 | 期限を越えた続きの手を一覧の生存で扱い分け、期限を越えて `launched` に残る手のレーンでは続きの操作を出さず、`Settle` は打ち切らない | — | `Observe`・`Snapshot`・`RunState` | `_observe`・`_expire_launched`・`_candidates`・`_notice_stalls`・`_after_launch`（変更）、`_expiring`・`_held_lanes`・`_tick_settle`（新設） |
 
 ## 起動の券と起動の印（`core/launch_ticket`）
 
@@ -166,7 +166,7 @@ plugins/ndf/
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 手動の `restart`・通常の `spawn` と、起動の許可（行の開始・T4） | マシンの同時実行数 | 次の 2 つで守る。<br>・頼む側が `held` を読む前から `submit` が戻るまで `admit.lock` を持つ。錠の順は `admit.lock` → `hub.lock`（ハブの `drain` は `hub.lock` を待たずに試すだけで、`admit.lock` を取らない）<br>・頼む側が先に戻った後の処理は、起動の許可が一覧の `starting` で数える | `held` を読んでから処理されるまでに数える本数は増えない。頼む側が落ちれば `admit.lock` と生存の錠が同時に空く。ハブがまだ処理の錠を取っていなければ要求は捨てられ、取っていれば処理の錠と印で数え続ける |
+| 手動の `restart`・通常の `spawn` と、起動の許可（行の開始・T4） | マシンの同時実行数 | 次の 2 つで守る。<br>・頼む側が `held` を読む前から `submit` が戻るまで `admit.lock` を持つ。錠の順は `admit.lock` → `hub.lock`（ハブの `drain` は `hub.lock` を待たずに試すだけで、`admit.lock` を取らない）<br>・頼む側の呼び出しがハブの処理より先に戻った場合、残る起動は、起動の許可が一覧の `starting` の行として数える | `held` を読んでから処理されるまでは、ほかの起動が割り込めないので、数える本数は増えない。頼む側が落ちれば `admit.lock` と生存の錠が同時に空く。ハブがまだ処理の錠を取っていなければ、要求は捨てられる。取っていれば、処理の錠と印がある間、起動の許可はこの起動を数え続ける |
 | `--replace` の子と、親の `admitted` | `admit.lock` | 子は取らない（親が持つ） | — |
 
 ### 単体テストの観点
@@ -358,10 +358,10 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_relay` | 子へ `--ticket`・`--ticket-fd` が `--name` の直後に渡り、子が戻った後に親の記述子が閉じる | 偽の `run` が受けた `pass_fds` の記述子を `os.dup` で複製して残すと、`_relay` が戻った後も `held` が真で、複製を閉じると偽 | `relay-protocol.json` の無い根では子を打たない（`run` が呼ばれない） |
-| `count` | `starting` の行の名前と名前の無い起動の予約の行を数える | `running` と `starting` が両方真の名前を 1 本と数える | 一覧が None なら今のとおり `OBSERVE` |
+| `count` | 次の 2 つを数える: `starting` が真の行の名前と、名前の無い起動の予約の行 | `running` と `starting` が両方真の名前を 1 本と数える | 一覧が None なら今のとおり `OBSERVE` |
 | `stop` | 世代を渡すと `--launch-gen <世代>`、`none` を渡すと `--launch-gen none`、`stray` で `--stray` が付く | 世代を渡さない呼び手の `argv` は今のまま | — |
 | `read_spawn` | `cause.kind` が `stale` の結果は `ok` が偽で `stale` が真 | `cause.kind` が `stray`・`wait_timeout` の結果は `stale` を持たない（失敗として数える） | 結果 JSON を読めなければ `stale` を持たない |
-| `wrappers` | `metrics.relay_protocol` が 3 の応答を表で返す | `metrics.relay_protocol` が 2・欄が無い・整数でない応答で None | `status` が ok でも `metrics.relay_protocol` を見ないと落ちる |
+| `wrappers` | `metrics.relay_protocol` が 3 の応答を表で返す | `metrics.relay_protocol` が 2・欄が無い・整数でない応答で None | `status` が ok でも版（`metrics.relay_protocol`）を確かめない実装は、このテストで失敗する |
 
 ## 生存の判定と、停止と起動の確かめ（`liveness`・`plan/run`）
 
@@ -376,10 +376,17 @@ plugins/ndf/
 | `wrapper_presence` | 同上 | 新設 | `(table: Optional[Mapping[str, Mapping[str, Any]]], name: str) -> str` | `wrapper_seen(table, name).presence` |
 | `seen_of` | 同上 | 新設 | `(item: Optional[Mapping[str, Any]]) -> Seen` | 写しの `settles` の行から `Seen` を作る。`presence` が 4 つの値のどれでもない・欄が無い・行が None なら `UNKNOWN` |
 | `_confirm_seat` | `progress/plan/run.py` | 変更（#4982 の関数のシグネチャを変更） | `(spec: dict, wrapper: str, sprint_id: str, seq: int, cause_absent: str, seen: Seen, admitting: bool = False) -> dict[str, Any]`（#4982 は `(spec, wrapper, sprint_id, seq, gone) -> Optional[str]`。`cause_absent` は #4982 の `gone` に当たる） | 渡された生存（`seen`）で分けて、数え方の状態を書く。一覧を自分では読まない（呼び手が `wrapper_seen` か `seen_of` で作る）。`wrapper` はレーンのラッパーの名前（`launch.wrapper_name(spec["repo"], spec["plan"], <レーン>)`）で、`quiet` へそのまま渡す。行は `spec["plan_id"]` と `sprint_id` で読み直す。分け方と順は、下の「`_confirm_seat` の処理の順」<br>返すのは、書いた遷移か書かなかった理由（`present`・`consumed`・`vacated`・`starting`・`busy`・`unknown`・`stale`）と、`STARTING` のときの `starting_by`・`launch_gen` |
-| `settle_seat` | 同上 | 変更（#4982 の新設） | 変えない（手の `seen` に、写しの `settles` の行をそのまま載せて受ける） | #4982 の `settle_seat` の表のうち、終了処理中で動いていない行と再起動中の行を、`_confirm_seat(..., cause_absent="absent", seen=seen_of(<手の seen>))` にする。番号か状態が違う行と、終了処理中で `RUNNING` の行は、#4982 のまま `stale` を返す。`relay ls` を打たない。写しの行が `unknown` なら書かずに `pending` を返す（#4982 の一覧を読めない行の `stale` を置き換える）。`STARTING` で `starting_by == ("launch",)`（出所が印だけ）なら、次の条件で `launch.stop(…, launch_gen=<世代>, stray=True)` を 1 回打つ（ハブが世代と錠を照らして見直す）。結果は下の「`Settle` の結果」の表<br>・条件: その (レーン, 世代) へ最後に頼んでから `relay.stop-wait` の秒が過ぎている（`RunState.settling` の記録を手に載せて受ける） |
+| `settle_seat` | 同上 | 変更（#4982 の新設） | 変えない（手の `seen` に、写しの `settles` の行をそのまま載せて受ける） | #4982 の `settle_seat` の表のうち、終了処理中で動いていない行と再起動中の行を、`_confirm_seat(..., cause_absent="absent", seen=seen_of(<手の seen>))` にする。番号か状態が違う行と、終了処理中で `RUNNING` の行は、#4982 のまま `stale` を返す。`relay ls` を打たない。写しの行が `unknown` なら書かずに `pending` を返す（#4982 の一覧を読めない行の `stale` を置き換える）。`STARTING` の停止の依頼は、表の後の「`settle_seat` が停止を頼む条件」のとおり。結果は下の「`Settle` の結果」の表 |
 | `vacate_lane` | 同上 | 変更（#4982 の新設） | 変えない | #4982 の `vacate_lane` の手順 3〜5 を次のように変える。<br>・手順 4 の `launch.stop` に、手順 3 で読んだ一覧の `wrapper_seen(table, name).launch_gen`（無ければ `"none"`）を `launch_gen` として渡す。`launch.stop` の結果が `stale: true`（`read_spawn` が作る）なら、書かずに `stale` を返す（失敗に数えず、次の観測で読み直す）<br>・手順 5 は、`launch.wrappers()` を 1 回読み直し、`_confirm_seat(..., cause_absent=<手順 4 で止めたら "stopped"、止めていなければ "absent">, seen=wrapper_seen(<読み直した一覧>, name))` にする（`hub.lock` を取らない） |
 | `launch_lane` | 同上 | 変更（#4982） | 変えない | #4982 の順 1（同じ操作の再実行で、スプリントが再起動中）の `_confirm_seat` の呼び出しを、`launch.wrappers()` を 1 回読んで `seen=wrapper_seen(<読んだ一覧>, name)` を渡す形にする。書かなかったとき（`starting`・`busy`・`unknown`・`stale`）は、#4982 の一覧を読めない場合と同じく `stale` を返し、起動しない。順 2 は #4982 のまま |
 | `_reseat` | 同上 | 変更（#4982 の新設） | 変えない | #4982 の手順 3 の結果の表を、下の「起動の後の確かめ」の表に置き換える（券を閉じた後に `launch.wrappers()` を 1 回読み、`wrapper_seen` で `_confirm_seat` へ渡す。確かめが `admitted` の中なら `admitting=True` を渡す） |
+
+`settle_seat` が停止を頼む条件:
+
+- 生存が `STARTING` で、`starting_by == ("launch",)`（出所が印だけ）である
+- その (レーン, 世代) へ最後に頼んでから `relay.stop-wait` の秒が過ぎている（`RunState.settling` の記録を手に載せて受ける）
+
+2 つを満たせば、`launch.stop(…, launch_gen=<世代>, stray=True)` を 1 回打つ（ハブが世代と錠を照らして見直す）。
 
 `_confirm_seat` の処理の順:
 
@@ -394,8 +401,8 @@ plugins/ndf/
 | 終了処理中で `RUNNING` | 書かない |
 | どちらの状態でも `STARTING`・`UNKNOWN` | 書かない |
 
-- **先へ進んだ記録（#4982 の判定を残す）**: 読み直した行が、次をすべて満たすこと。`seat.launch` が `next:` で始まる・`awaiting_next` が偽・`holding` が偽。`cause_absent` が `refused`（ハブの断り）のときは判定しない
-- **停止済みの確定（r3-3）**: `ABSENT` で停止済みを書くときだけ、次の順に進める
+- **先へ進んだ記録（#4982 の判定を残す）**: 起動した conductor が、起動し直しの後に工程を先へ進めた記録（回答の後の `next` の実行か、待ったフェーズに入る記録）である。これがあれば起動し直しは済んでいるので、停止済みにしない。判定は、読み直した行が、次をすべて満たすこと。`seat.launch` が `next:` で始まる・`awaiting_next` が偽・`holding` が偽。`cause_absent` が `refused`（ハブの断り）のときは判定しない
+- **停止済みの確定**: `ABSENT` で停止済みを書くときだけ、次の順に進める
   1. 先へ進んだ記録の確認に使ったトランザクションがあれば閉じる
   2. `admitting` が偽なら `machine.admit_lock(limits.seconds(machine.LOCK_POLICY))` を取る。`LockBusy` なら書かずに `busy` を返す。`admitting` が真（呼び手が `admitted` の中で `admit.lock` を持つ）なら取り直さない
   3. `launch_ticket.quiet(state_dir, wrapper)` を読む。偽なら書かずに `starting` を返す（次の観測で読み直す）。`state_dir` には NDF の状態の保存先（`identity.load().state_dir`。`_relay` やハブが `launch_ticket` へ渡すものと同じ）を渡す。その下の `relay-hub` は `launch_ticket` が足すので、呼び手は足さない
@@ -480,7 +487,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `snapshot_of` | 一覧を読めない | `relay ls` の失敗 | `launch.wrappers()` が None | 既定値で続ける（`alive` と `settles` の生存を `unknown` と明示して載せる） | 無し | 次の観測で読み直す（`relay ls` は観測あたり 1 回のまま）。期限切れを決めず、数え方の状態も書かない |
-| `_tick_settle` | 長く起動の途中 | 子が待ち続ける・tmux の不調 | 回数 | 知らせを 1 回出して打ち続ける | 計画のリクエスト（`launch_failed`・`halt_failed`） | 券が空き印が消えた観測で書く |
+| `_tick_settle` | 長く起動の途中 | 子が待ち続ける・tmux の不調 | `Settle` が `pending` を返した回数 `n` が `n * poll >= up`（期限）に初めて達した | 知らせを 1 回出して打ち続ける | 計画のリクエスト（`launch_failed`・`halt_failed`） | 券が空き印が消えた観測で書く |
 
 ### 単体テストの観点
 

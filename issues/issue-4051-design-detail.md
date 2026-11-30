@@ -44,7 +44,7 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   稼働中の数の数�
 | `is_indexed` | `src/ndf/progress/lane/machine.py` | 新設 | `is_indexed(plan_id: str) -> bool` | 計画の索引のファイルがあるかを返す（中身は読まない） |
 
 - `unindex_idle`
-  - 事前条件: 呼ぶのはその計画の耐久ワークフロー（実行のキーのロックを持つ）だけである（[設計書](./issue-4051-design.md) の決定 2）
+  - 事前条件: 呼ぶのは、その計画の実行のキーのロックを持つ側だけである（その計画の耐久ワークフローと、完了済みの計画の打ち直し）（[設計書](./issue-4051-design.md) の決定 2）
   - 事後条件: `read_lanes(Path(where.cwd), where.plan)` が `readable` で、`key` が `where.plan_id` に等しく、`lanes` の組（ラッパーの名前, 真偽値）に真偽値が真のものが無いとき、索引のファイルが無い。それ以外は索引のファイルを変えない。真偽値は `lanes_of` が決めた値をそのまま使い（今は `state == running` のスプリントか開発ループの有無で、スプリントの ID の有無を問わない）、`liveness.running_row`（スプリントの ID が付いたスプリントか開発ループだけを探す）では判定しない
   - 副作用: 計画のステートマシンを 1 回読む。索引のファイルを消すことがある
 
@@ -124,7 +124,7 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   稼働中の数の数�
 
 ## 単体テストの観点
 
-> **[#4092 の詳細設計](./issue-4092-design-detail.md) の「単体テストの観点」を合わせて読む。** 実装するときは、下の表を次のように読み替える。「読んだ計画の ID が索引の `plan_id` と違う」の観点は実装しない（置き換え後の `unindex_idle` は `plan_id` を指定して計画を読むので、ID の比較が無くなる）。`advance` が例外で終わった後は、数えるレーンの有無を読まずに索引を残す（`unindex_idle` は呼ぶが、計画を読まない）。このため「本体が例外で落ち、`unindex_idle` も `OSError` を出すとき」の観点は残し、`unindex_idle` を偽物に差し替えて `OSError` を出させ、本体の例外が優先されることを確かめる。#4092 の詳細設計の表の観点も加えて実装する。
+> **[#4092 の詳細設計](./issue-4092-design-detail.md) の「単体テストの観点」を合わせて読む。** 実装するときは、下の表を次のように読み替える。`unindex_idle` の事後条件とシグネチャは #4092 の詳細設計で置き換わっており、食い違う所は #4092 が正である。「読んだ計画の ID が索引の `plan_id` と違う」の観点は実装しない（置き換え後の `unindex_idle` は `plan_id` を指定して計画を読むので、ID の比較が無くなる）。`advance` が例外で終わった後は、数えるレーンの有無を読まずに索引を残す（`unindex_idle` は呼ぶが、計画を読まない）。このため「本体が例外で落ち、`unindex_idle` も `OSError` を出すとき」の観点は残し、`unindex_idle` を偽物に差し替えて `OSError` を出させ、本体の例外が優先されることを確かめる。#4092 の詳細設計の表の観点も加えて実装する。
 
 | 観点 | 置き場 |
 | --- | --- |
