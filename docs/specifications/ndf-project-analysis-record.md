@@ -162,7 +162,7 @@ sequenceDiagram
 
 ### ロック（I10）
 
-ロックは `ndf project branch-strategy` が設定を書くときと同じ `<git の共通ディレクトリ>/ndf-branch-strategy.lock` で、待ちの上限は `branch-strategy.write-lock`（30 秒）である。どちらも `.ndf/project.json` 全体を読んで書き直すので、同じロックで互いを待たせる。ロックが無いと、2 つの worktree からの書き出しで設定と記録が別々の解析の組み合わせになり、片方の書き込みがもう片方の変更を消すこともある。`--dry-run` は何も書かないのでロックを取らない。
+ロックは `ndf project branch-strategy` が設定を書くときと同じ `<メインディレクトリ>/.ndf/var/locks/branch-strategy.lock` で、待ちの上限は `branch-strategy.write-lock`（30 秒）である。どちらも `.ndf/project.json` 全体を読んで書き直すので、同じロックで互いを待たせる。ロックが無いと、2 つの worktree からの書き出しで設定と記録が別々の解析の組み合わせになり、片方の書き込みがもう片方の変更を消すこともある。`--dry-run` は何も書かないのでロックを取らない。
 
 ### 判定（`ndf project check`）
 
