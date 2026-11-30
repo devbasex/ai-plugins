@@ -311,6 +311,19 @@ def test_failure_message_masks_credentials_and_query_of_urls(call, url: str, sho
     assert str(exc.value).endswith(f"fatal: unable to access {shown} : Could not resolve host")
 
 
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        ("https://h?email=a@b&token=dummy", "https://***"),
+        ("https://h#a@b&token=dummy", "https://***"),
+        ("https://user:pa?dummy@h/o/r.git", "https://***"),
+        ("https://user:pa#dummy@h", "https://***"),
+    ],
+)
+def test_mask_urls_hides_everything_when_userinfo_and_query_cannot_be_told_apart(url: str, shown: str) -> None:
+    assert git.mask_urls(f"access {url} : failed") == f"access {shown} : failed"
+
+
 def test_run_git_disables_terminal_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict = {}
 
