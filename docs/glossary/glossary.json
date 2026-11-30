@@ -1567,9 +1567,10 @@
     {
       "term": "worktree レジストリ",
       "context": "ndf-worktree",
-      "meaning": "割り当て・ポート・基準のタグ・公開の記録を持つ JSON（.git/ndf/worktree-registry.json）",
+      "meaning": "割り当て・ポート・基準のタグ・公開の記録を持つ JSON（<メインディレクトリ>/.ndf/var/worktree-registry.json）",
       "code": "registry",
-      "source": "docs/specifications/ndf-testenv-lock-and-registry.md"
+      "source": "docs/specifications/ndf-testenv-lock-and-registry.md",
+      "pending_source": "issues/issue-3500-4243-4244-design.md"
     },
     {
       "term": "ポーリング",
@@ -3620,8 +3621,9 @@
     {
       "term": "更新情報のセクション",
       "context": "ndf-release",
-      "meaning": "plugin の README の `## 更新情報` のセクション。バージョンを名乗らず、CHANGELOG.md のバージョンのセクションを参照する固定の案内だけを持つ。リリースの手順（bump・changelog・notes）は書かない",
+      "meaning": "plugin の README の `## 更新情報` のセクション。バージョンを名乗らず、GitHub Releases の一覧（バージョンごとの変更点）を参照する固定の案内だけを持つ。リリースの手順は書かない",
       "source": "docs/specifications/ndf-release-readme-update-info.md",
+      "pending_source": "issues/issue-4882-design.md",
       "deprecated": [
         "更新情報の節"
       ]
@@ -3634,6 +3636,12 @@
       "deprecated": [
         "版の節"
       ]
+    },
+    {
+      "term": "変更点",
+      "context": "ndf-release",
+      "meaning": "版上げの PR の本文に、NDF が単位ごとに組んでマーカーで囲んで載せる、利用者向けの変化の一覧と移行の手順の一覧。そのバージョンの利用者向けの変化と移行の手順の全件の SSOT で、その単位の GitHub Release の本文になる",
+      "pending_source": "issues/issue-4882-design.md"
     },
     {
       "term": "範囲の終点",
@@ -3946,7 +3954,7 @@
     {
       "term": "版上げの PR",
       "context": "ndf-release",
-      "meaning": "head が release/v<バージョン> で、版数と CHANGELOG を書き、承認の対象 release_pr でリリース承認ゲートの承認を受ける本番ブランチ宛ての PR。どのリリース方式でもマージの前に切る。リリース方式 trunk では本番ブランチから切り、版数と CHANGELOG だけを変える。ほかの行ではベースブランチか本番ブランチから切り、まだ本番へ出ていない変更（ベースブランチに入った変更か、集めたスプリント）も持つ",
+      "meaning": "head が release/v<バージョン> で、版数を書き、本文に承認資料と単位ごとの変更点を持ち、承認の対象 release_pr でリリース承認ゲートの承認を受ける本番ブランチ宛ての PR。どのリリース方式でもマージの前に切る。リリース方式 trunk では本番ブランチから切り、版数（と設定の手順が書くファイル）だけを変える。ほかの行ではベースブランチか本番ブランチから切り、まだ本番へ出ていない変更（ベースブランチに入った変更か、集めたスプリント）も持つ",
       "source": "docs/specifications/ndf-release-approval-included-prs.md",
       "pending_source": "issues/issue-3672-design.md"
     },
@@ -4030,8 +4038,9 @@
     {
       "term": "置き換える箇条",
       "context": "ndf-release",
-      "meaning": "後の PR の本文の `## 置き換える箇条` のセクションに書く行。同じバージョンに含む前の PR の「利用者向けの変化」の箇条を指し、その箇条を CHANGELOG と承認資料の「配る中身」から除く",
-      "source": "plugins/ndf/skills/release/references/release-steps.md"
+      "meaning": "後の PR の本文の `## 置き換える箇条` のセクションに書く行。同じバージョンに含む前の PR の「利用者向けの変化」の箇条を指し、NDF が変更点を組むときにその箇条を除く",
+      "source": "plugins/ndf/skills/release/references/release-steps.md",
+      "pending_source": "issues/issue-4882-design.md"
     },
     {
       "term": "状態の保存先",
@@ -5666,8 +5675,9 @@
     {
       "term": "利用者向けの変化なし",
       "context": "ndf-release",
-      "meaning": "PR の本文の `## 利用者向けの変化` が「無し」（「なし」も同じ）だけを持つこと。承認資料の「含む PR」の行にマーカーを付け、CHANGELOG のバージョンのセクションと「配る中身」には載せない。セクションの無い本文（題名で代える）とは別に扱う",
+      "meaning": "PR の本文の `## 利用者向けの変化` が「無し」（「なし」も同じ）だけを持つこと。変更点には題名と番号の 1 行だけを載せ、移行の手順には載せない。承認資料の「利用者向けの変化」の件数と「利用者向けの変化なし」の表示はこれと別で、PR の本文でなくリリース対象のファイルの変化だけで決める",
       "source": "docs/specifications/ndf-release-approval-included-prs.md",
+      "pending_source": "issues/issue-4882-design.md",
       "deprecated": [
         "配布物の変化なし"
       ]
@@ -7360,8 +7370,9 @@
     {
       "term": "チェックアウトの保存先",
       "context": "ndf-code-structure",
-      "meaning": "<git の共通ディレクトリ>/<プラグイン名>/state/。どの worktree からも同じ所に解決し、ステートマシンの DB と実行のキーごとの耐久の記録とバックアップを置く（#1142 の作り直し）",
-      "source": "docs/specifications/ndf-next-terms-and-settings-renames.md"
+      "meaning": "<メインディレクトリ>/.ndf/var/state/。どの worktree からも同じ所に解決し、ステートマシンの DB と実行のキーごとの耐久の記録とバックアップを置く（#1142 の作り直し）",
+      "source": "docs/specifications/ndf-next-terms-and-settings-renames.md",
+      "pending_source": "issues/issue-3500-4243-4244-design.md"
     },
     {
       "term": "形の番号",
@@ -7669,7 +7680,7 @@
     {
       "term": "版上げのコミット",
       "context": "ndf-release",
-      "meaning": "版上げの PR の中で、バージョンの保存先のファイルと CHANGELOG のバージョンのセクションを変えるコミット。リリースの工程が版上げの PR のマージの前に入れる",
+      "meaning": "版上げの PR の中で、バージョンの保存先のファイル（と設定の手順が書くファイル）を変え、単位ごとの変更点の SHA-256 の行を持つコミット。リリースの工程が版上げの PR のマージの前に入れる",
       "pending_source": "issues/issue-3672-design.md"
     },
     {
@@ -7973,6 +7984,13 @@
         "置き場"
       ],
       "code": "location"
+    },
+    {
+      "term": "機械の状態のディレクトリ",
+      "context": "ndf-workflow",
+      "meaning": "メインディレクトリの `.ndf/var/`。ステートマシン・ロック・worktree レジストリ・退避した worktree・リリース記録の共有・cross 系の作業場所を置く、追跡しないディレクトリ。作るときに中へ `*` だけの `.gitignore` を置く",
+      "source": "",
+      "pending_source": "issues/issue-3500-4243-4244-design.md"
     },
     {
       "term": "定義",
@@ -8408,8 +8426,9 @@
     {
       "term": "名前の書式",
       "context": "ndf-release",
-      "meaning": "リリースタグ・CHANGELOG のバージョンのセクションの見出し・リリースブランチの名前を、バージョン（と必要ならプラグインの名前）から作る書式。`.ndf/project.json` のセクション `branch_strategy` の `release` で変えられ、無ければ今の形になる",
-      "source": "docs/specifications/ndf-next-repo-neutral-defaults.md"
+      "meaning": "リリースタグ・リリースブランチの名前を、バージョン（と必要ならプラグインの名前）から作る書式。`.ndf/project.json` のセクション `branch_strategy` の `release` で変えられ、無ければ今の形になる",
+      "source": "docs/specifications/ndf-next-repo-neutral-defaults.md",
+      "pending_source": "issues/issue-4882-design.md"
     },
     {
       "term": "リリース対象外のファイル",
@@ -8703,71 +8722,61 @@
       "term": "フェーズ",
       "context": "ndf-parallel",
       "meaning": "並列開発計画が排他と順序を決める単位で、工程の定義の `metadata.ndf.phase` が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（`contracts/workflow/phases.json`）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語",
-      "source": "",
-      "pending_source": "issues/issue-4050-4088-design.md"
+      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md"
     },
     {
       "term": "フェーズの排他",
       "context": "ndf-parallel",
       "meaning": "ほかのレーンの行との間で、同じフェーズに入ってよいかを決める規則。`none`・`after_touches`・`registered_paths`・`organizer_batch` の 4 種類",
-      "source": "",
-      "pending_source": "issues/issue-4050-4088-design.md"
+      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md"
     },
     {
       "term": "フェーズの順序",
       "context": "ndf-parallel",
       "meaning": "同じ行の中で、どのフェーズが終わった後に始めてよいか。フェーズの表の `requires` が持ち、排他とは別に判定する",
-      "source": "",
-      "pending_source": "issues/issue-4050-4088-design.md"
+      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md"
     },
     {
       "term": "フェーズの待ち",
       "context": "ndf-parallel",
       "meaning": "行がフェーズの最初の工程の手前で、そのフェーズの排他が許すまで止まっている状態。レーンのステートマシンの `row_held` で表す。実装の待ちはその 1 つ",
-      "source": "",
-      "pending_source": "issues/issue-4050-4088-design.md"
+      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md"
     },
     {
       "term": "担い手",
       "context": "ndf-parallel",
       "meaning": "フェーズの工程を流す主体。フェーズの表の `carrier` に、レーンの conductor（`lane`）かオーガナイザー（`organizer`）の値で持つ",
-      "source": "",
-      "pending_source": "issues/issue-4050-4088-design.md"
+      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md"
     },
     {
       "term": "設計のフェーズ",
       "context": "ndf-parallel",
       "meaning": "工程の定義の `metadata.ndf.phase` が `design` の工程の並び。設計承認ゲートと設計 Pull Request のマージを含む",
-      "source": "",
-      "pending_source": "issues/issue-4050-4088-design.md"
+      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md"
     },
     {
       "term": "実装のフェーズ",
       "context": "ndf-parallel",
       "meaning": "工程の定義の `metadata.ndf.phase` が `implement` の工程の並び（`standard` では実装〜Pull Request）",
-      "source": "",
-      "pending_source": "issues/issue-4050-4088-design.md"
+      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md"
     },
     {
       "term": "実装の待ち",
       "context": "ndf-parallel",
       "meaning": "スプリントの行が実装のフェーズの最初の工程の手前で、レーンの `after` を満たし `touches` が確定するまで止まっている状態",
-      "source": "",
-      "pending_source": "issues/issue-4050-4088-design.md"
+      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md"
     },
     {
       "term": "空いた時間にやることの一覧",
       "context": "ndf-parallel",
       "meaning": "計画のステートマシンが持つ、マシンのスロットが空いたときに耐久ワークフローが新しいレーンとして流す課題の並び。優先順位の順に並ぶ",
-      "source": "",
-      "pending_source": "issues/issue-4050-4088-design.md"
+      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md"
     },
     {
       "term": "割り当て",
       "context": "ndf-parallel",
       "meaning": "耐久ワークフローが、空きのある読み直しで、空いた時間にやることの一覧の先頭の課題を新しいレーンとして計画へ足すこと",
-      "source": "",
-      "pending_source": "issues/issue-4050-4088-design.md"
+      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md"
     },
     {
       "term": "見守りプロセス",

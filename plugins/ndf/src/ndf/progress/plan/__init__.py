@@ -16,20 +16,21 @@ from __future__ import annotations
 
 import graphlib
 from collections.abc import Collection, Iterable, Mapping, Sequence
+import dataclasses
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any, Optional
 
 import semver
 import sqlalchemy as sa
 
-from ndf import cli as top
 from ndf import contracts
-from ndf.contracts import internal, limits, named_cap, result
+from ndf.contracts import internal
 from ndf.contracts.worker_kinds import PRODUCT_VERSION, store_kind_of
 from ndf.core import approval_words, branch_strategy, production_delivery
 from ndf.progress import lane, model, store
-from ndf.progress.lane import launch, liveness, machine
+from ndf.progress.lane import launch, liveness
+from ndf.progress.plan import idle as idle_list
+from ndf.progress.plan.run_decide import not_skipped
 from ndf.progress.plan.files import (
     LANE_SCHEMA as LANE_SCHEMA,
     PARALLEL_PLAN as PARALLEL_PLAN,
@@ -49,15 +50,23 @@ from ndf.progress.plan.files import (
     read_plan_file as read_plan_file,
 )
 from ndf.progress.plan.run_decide import RELEASE_READY
+from ndf.progress.plan.status_view import (
+    ANSWER_NEXT as ANSWER_NEXT,
+    REJECTED as REJECTED,
+    RELEASE_RESULTS as RELEASE_RESULTS,
+    RELEASED as RELEASED,
+    TOOL as TOOL,
+    answer_next_grace as answer_next_grace,
+    closed_requests as closed_requests,
+    machine_waits as machine_waits,
+    release_counts as release_counts,
+    status as status,
+    status_of as status_of,
+)
 
 # 組み直す `release_ready` を閉じるときに指定できる上げる桁（`ndf lanes request close --level`）
 RELEASE_LEVELS = tuple(semver.Version.NAMES[:3])
 
-# 結果 JSON の tool の名前（サブコマンドのモジュール `cli` の名前から引く）。`ndf.cli` を `cli` の名で束ねると、
-# 副モジュール `ndf.progress.plan.cli` を読む前の `from ndf.progress.plan import cli` が `ndf.cli` を返す
-TOOL = top.tool_of(f"{__name__}.cli")
-# 回答が載ってから conductor が next を打たないまま、止まりとして知らせるまでの秒の方針（contracts/limits/）
-ANSWER_NEXT = "parallel-run.answer-next"
 # リクエストの行のキーの接頭辞（request-1・request-2…）
 REQUEST_PREFIX = "request-"
 
@@ -268,8 +277,7 @@ def plan_id(repo: str, name: str) -> str:
 
 
 def _append(conn: sa.Connection, pid: str, drafts: list[model.EventDraft]) -> list[int]:
-    events = store.read_events(conn, pid)
-    return store.append_events(conn, pid, drafts, events[-1].seq if events else 0)
+    return store.append_latest(conn, pid, drafts)
 
 
 def _plan_errors(conn: sa.Connection, pid: str) -> list[str]:
@@ -488,6 +496,17 @@ def _replace_afters(view: lane.PlanView, rows: lane.Lanes, src: tuple[str, str],
     return waits, changed
 
 
+@dataclass(frozen=True)
+class _Adding:
+    """`add_lane`・`assign_lane` の足し方。`actor` は `lane_added` の書き手、`idle` は一覧から割り当てた課題（#4050 の Task 12）。"""
+
+    request: Optional[str] = None
+    sprint_plan: Optional[PlanFile] = None
+    replace: Optional[tuple[str, str]] = None
+    actor: str = "organizer"
+    idle: Optional[int] = None
+
+
 def add_lane(
     conn: sa.Connection,
     pid: str,
@@ -502,6 +521,17 @@ def add_lane(
     合わせて確かめる。`after` の作業の名前は行のキーへ置き換える。`replace`（元のレーン, 行）があれば、元の行の中止・`after` の
     付け替えと待ち・レーンの追加を同じトランザクションで書き、どれかが決まりに当たればすべてを戻す（#4550）。
     """
+    return _add_lane(conn, pid, decl, _Adding(request, sprint_plan, replace))
+
+
+def assign_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], issue: int) -> str:
+    """一覧から割り当てた課題のレーンを足す（耐久ワークフロー）。`lane_added` に書き手と課題 `idle` を載せる（#4050 の Task 12）。"""
+    return _add_lane(conn, pid, decl, _Adding(actor=model.WORKFLOW_ACTOR, idle=int(issue)))
+
+
+def _add_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], how: _Adding) -> str:
+    """`add_lane` の本体。"""
+    request, sprint_plan, replace = how.request, how.sprint_plan, how.replace
     lane.lock_plan(conn, pid)
     view, rows = lane.read_view(conn, pid)
     meta = store.read_machine(conn, pid)
@@ -521,7 +551,9 @@ def add_lane(
         after = list(dict.fromkeys([*after, *waits]))
     seeds = lane_seeds(decl, given)
     tid, added = _lane_added(meta["repo"], view.name, decl, after, given, seeds)
-    drafts = [added]
+    assert added.payload is not None  # `lane_added` は中身を必ず持つ（`lane_payload`）
+    payload = added.payload if how.idle is None else {**added.payload, "idle": how.idle}
+    drafts = [dataclasses.replace(added, actor=how.actor, payload=payload)]
     why = f"行 {replace[0]}/{replace[1]} をレーン {decl['name']} へ移す" if replace is not None else None
     drafts += [model.EventDraft("lane_changed", "organizer", n, reason=why, payload={"after": a}) for n, a in changed.items()]
     _append(conn, pid, drafts + _close_request(request, f"レーン {decl['name']} を足した"))
@@ -751,11 +783,6 @@ def answer_request(conn: sa.Connection, pid: str, key: str, answer: RequestAnswe
     return True, sprint_id is not None
 
 
-# まとめたリリースの回答
-RELEASED, REJECTED = "released", "rejected"
-RELEASE_RESULTS = (RELEASED, REJECTED)
-
-
 @dataclass(frozen=True)
 class ReleaseAnswer:
     """まとめたリリースの回答。`result` は released か rejected、`version` と `release` は出したバージョンとリリース記録の PR。
@@ -818,183 +845,17 @@ def record_release(conn: sa.Connection, pid: str, keys: list[str], answer: Relea
     _append(conn, pid, drafts)
 
 
-def release_counts(view: lane.PlanView) -> dict[str, int]:
-    """まとめたリリースの回答の数（リクエストごと。released・rejected）。"""
-    got = [r.release["result"] for r in view.requests.values() if r.release]
-    return {k: got.count(k) for k in RELEASE_RESULTS}
+def complete_plan(conn: sa.Connection, pid: str, skipped: Sequence[tuple[int, int]] = ()) -> bool:
+    """計画を完了にする（耐久ワークフロー）。全レーンの行が終わり、回答していないリクエストが無いときだけ書く（I16）。
 
-
-def closed_requests(view: lane.PlanView) -> list[dict[str, Any]]:
-    """閉じたリクエストと回答（#3128）。レーンはまとめたリリースの回答（バージョン・リリース記録の PR）をここから読み、自分で探さない。
-
-    `closed` は閉じた理由、`release` はまとめたリリースの回答（採らずに閉じたリクエストは None）。
-    """
-    return [
-        {"request": r.key, "lane": r.lane, "kind": r.body.get("kind"), "closed": r.closed, "release": r.release}
-        for r in view.requests.values()
-        if r.closed is not None
-    ]
-
-
-def complete_plan(conn: sa.Connection, pid: str) -> bool:
-    """計画を完了にする（耐久ワークフロー）。全レーンの行が終わり、回答していないリクエストが無いときだけ書く（I16）。"""
+    一覧を使う計画では、加えて (1) 一覧に `skipped`（割り当てを断られた（課題, 失敗の世代））が飛ばさない課題が無く
+    (2) 最後の行の終わりの後の作り直しが済んでいるときだけ書く（#4050 の Task 12）。排他の中で読み直して確かめる。"""
+    lane.lock_plan(conn, pid)
     view, rows = lane.read_view(conn, pid)
     if view.state != lane.RUNNING or not lane.plan_complete(view, rows):
         return False
+    items = [(i.issue, i.item_seq) for i in idle_list.current(view, rows)]
+    if not_skipped(items, skipped) or idle_list.relist_pending(view):
+        return False
     _append(conn, pid, [model.EventDraft("plan_completed", "durable")])
     return True
-
-
-# --- 状態の表示 -----------------------------------------------------------------------------------
-
-
-def answer_next_grace() -> float:
-    """回答が載ってから止まりとして知らせるまでの秒。"""
-    return limits.seconds(ANSWER_NEXT)
-
-
-def _row_item(row: lane.LaneRow, now: datetime) -> dict[str, Any]:
-    item = {
-        "row": row.key,
-        "state": row.state,
-        "label": model.label(row.state),
-        "input": row.input,
-        "sprint_id": row.sprint_id,
-    }
-    if row.work is not None:
-        item["work"] = row.work
-    if row.awaiting_next:
-        item["awaiting_next"] = {
-            "since": row.answered_at.isoformat() if row.answered_at else None,
-            "stalled": row.stalled(now, answer_next_grace()),
-            "actor": "conductor",
-            "next": result.command("progress", "next", row.sprint_id) if row.sprint_id else None,
-        }
-    return item
-
-
-def machine_waits(
-    view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], listed: Any, free: bool
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
-    """起動できる行を持つのに起動を待つレーン（レーン → 待ちの理由と数）と、マシンの集計（#2999・#3989 の決定 5）。
-
-    `listed` はラッパーの一覧（読めなければ None）、`free` はマシンの起動の排他を今取れたか。ほかの計画のステートマシンは、
-    起動できるレーンがあるときだけ 1 回読み、集計とレーンごとの判定が同じ読み取りを使う。上限を読めなければ待ちを載せず、
-    集計の `cap` を null・`error` に文を載せる（`status` を止めない）。
-    """
-    wakeable = lane.wakeable_lanes(view, rows)
-    own = machine.lanes_of(view, rows)
-    table = listed if listed is not None else {}
-    # ほかの計画を読むのは、起動できるレーンがあり、一覧を読めたときだけ（読まなければ集計は自分の計画と一覧で数える）
-    others = bool(wakeable) and listed is not None
-    found = machine.machine_plans(own, table) if others else [own]
-    total = machine.count(found, table, "")
-    summary: dict[str, Any] = {"lanes": total.total, "cap": None, "unreadable": list(total.unreadable), "others": others}
-    try:
-        limit = machine.cap()
-    except named_cap.NamedCapError as exc:
-        return {}, {**summary, "error": str(exc)}
-    summary = {**summary, "cap": limit, "error": None}
-    if not free:
-        return {name: machine.waiting(machine.LOCK, None, None)["waiting"] for name, _ in wakeable}, summary
-    out = {}
-    for name, _ in wakeable:
-        got = machine.count(found, table, launch.wrapper_name(str(view.repo), view.name, name))
-        held = machine.over_cap(got, limit, listed is not None)
-        if held is not None:
-            out[name] = held["waiting"]
-    return out, summary
-
-
-def _lane_items(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], now: datetime) -> list[dict[str, Any]]:
-    """レーンごとの表示の基本の項目（生死とマシンの上限の待ちは呼び手が足す）。
-
-    `goal` はスプリント実行計画を指すレーンだけに載せる。従来形式の計画で空の欄を毎回返さないため。
-    """
-    return [
-        {
-            "lane": name,
-            "state": lane.lane_state(view, rows, name),
-            **({"goal": spec.goal} if spec.goal is not None else {}),
-            "after": list(spec.after),
-            "rows": [_row_item(r, now) for r in rows[name]],
-        }
-        for name, spec in view.lanes.items()
-    ]
-
-
-def _stall_warnings(items: list[dict[str, Any]], verdicts: dict[str, Any]) -> list[str]:
-    """止まりの警告（回答の後に next を打たない行 → 生死の判定で止まったレーンの順）。"""
-    stalls = [
-        f"レーン {i['lane']} の行 {r['row']}: 回答が載った後に conductor が next を打っていない（{r['awaiting_next']['since']} から）"
-        for i in items
-        for r in i["rows"]
-        if "awaiting_next" in r and r["awaiting_next"]["stalled"]
-    ]
-    stalls += [f"レーン {name} の行 {v.row}: {v.reason}" for name, v in verdicts.items() if v.stall]
-    return stalls
-
-
-def _open_request_item(request: lane.Request) -> dict[str, Any]:
-    """開いたリクエストの表示。回答と渡し方は、記録のあるリクエストだけに載せる。"""
-    item = {"request": request.key, "lane": request.lane, "reason": request.reason}
-    recorded = {"answer": request.answer, "delivered": request.delivered}
-    return {**item, **{k: v for k, v in recorded.items() if v is not None}}
-
-
-def _plan_metrics(
-    pid: str, view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], stalls: list[str], machine_sum: Optional[dict[str, Any]] = None
-) -> dict[str, Any]:
-    """計画全体の集計（結果 JSON の metrics）。`machine_sum` はマシンの稼働中の数と上限（生死を読んだときだけ）。"""
-    body = {
-        "plan_id": pid,
-        "plan": view.name,
-        "state": view.state,
-        "wakeable": [list(w) for w in lane.wakeable_lanes(view, rows)],
-        "open_requests": [_open_request_item(r) for r in view.open_requests()],
-        "closed_requests": closed_requests(view),
-        "decided": list(view.decided),
-        "complete": lane.plan_complete(view, rows),
-        "stalled": len(stalls),
-        "releases": release_counts(view),
-    }
-    if machine_sum is not None:
-        body["machine"] = machine_sum
-    return body
-
-
-def status(conn: sa.Connection, pid: str, now: datetime, probes: Optional[liveness.Probes] = None) -> dict[str, Any]:
-    """計画の状態を、計画のステートマシンとレーンのステートマシンの 2 つから作る（受け入れ条件 4）。閉じたリクエストの回答も載せる（#3128）。
-
-    `probes` があれば、実行中の行を持つレーンの生死（`liveness`）を載せ、止まり（`stalled`・`ended`・`idle_conductor`）を `warnings` に
-    足す。承認ゲートや質問の回答を待つ行は正常な待ちで、止まりにしない。起動できるのに待つレーンには
-    `machine_wait`（理由・数えた稼働中の数・上限）を、集計には `machine`（マシンの稼働中の数・上限）を載せる（#2999・#3989）。
-
-    生死の材料は同じステートマシンの DB を開くサブコマンドを打つので、`probes` を渡すのはトランザクションの外で読む
-    `status_of` を使う呼び手だけにする（CLI はステートマシンを読んでトランザクションを閉じてから `status_of` を呼ぶ）。
-    """
-    view, rows = lane.read_view(conn, pid)
-    return status_of(pid, view, rows, now, probes)
-
-
-def status_of(
-    pid: str,
-    view: lane.PlanView,
-    rows: dict[str, list[lane.LaneRow]],
-    now: datetime,
-    probes: Optional[liveness.Probes] = None,
-) -> dict[str, Any]:
-    """読んだ計画とレーンのステートマシンから状態を作る（`status` の本体。生死とマシンの上限は `probes` で観測する）。"""
-    verdicts = liveness.judge_lanes(rows, probes) if probes is not None else {}
-    waits, machine_sum = machine_waits(view, rows, probes.wrappers(), machine.lock_free()) if probes is not None else ({}, None)
-    items = _lane_items(view, rows, now)
-    for item in items:
-        name = item["lane"]
-        if name in verdicts:
-            item["liveness"] = verdicts[name].as_dict()
-        if name in waits:
-            item["machine_wait"] = waits[name]
-    stalls = _stall_warnings(items, verdicts)
-    metrics = _plan_metrics(pid, view, rows, stalls, machine_sum)
-    summary = f"計画 {view.name} は{model.label(view.state)}（レーン {len(items)}・止まり {len(stalls)}）"
-    return result.result(TOOL, result.OK, summary, items=items, metrics=metrics, warnings=stalls)

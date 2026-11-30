@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
@@ -353,3 +353,266 @@ def released_answer(answers: StageAnswers) -> Optional[Recorded]:
     outputs = result.outputs_of(q)
     store_kind = q.get("release_store")
     return recorded_of(outputs.get(PRODUCT_VERSION), outputs.get(DELIVERY), store_kind if isinstance(store_kind, str) else None)
+
+
+# --- フェーズの境（#4050） ---------------------------------------------------------------------------
+# 順序（requires）を満たした工程の候補と、フェーズの最初の工程の手前で入るか待つかの判定。外との接点は `run.Env` の
+# `hold`・`hold_all`・`peek` だけで、レーン（`ndf.progress.lane`）を import しない。計画の外では `hold` が None を返す
+
+
+def stage_state(v: View, s: stages.StageDef) -> Optional[str]:
+    return v.rows[s.name].state if s.name in v.rows else None
+
+
+def phase_done(v: View, phase: str) -> bool:
+    """フェーズの工程がすべて終わったか（完了・無効・中止）。モードに工程の無いフェーズは真。"""
+    return all(model.is_terminal(stage_state(v, s)) for s in v.snap.stages if s.phase == phase)
+
+
+RETRO_STAGE_ID = "retrospective"
+
+
+def _retro_enabled(v: View) -> bool:
+    """振り返りの工程がステートマシンにあって終わったか。無い・無効・中止なら偽（#3092 の前提 4）。"""
+    return any(s.id == RETRO_STAGE_ID and _finished(v, s.name) for s in v.snap.stages)
+
+
+TABLE_FACTS: dict[str, Callable[[View], bool]] = {"retro_enabled": _retro_enabled}  # ステートマシンから求める条件の語
+
+
+def phase_started(v: View, s: stages.StageDef) -> bool:
+    """行が工程 `s` のフェーズの工程を 1 つでも始めたか（スプリントの記録で読み、計画の記録を読まない）。"""
+    return any(ev.draft.kind == STARTED for t in v.snap.stages if t.phase == s.phase for ev in v.row_events(t.name))
+
+
+def phase_offered(v: View, s: stages.StageDef) -> bool:
+    """未着手の工程 `s` が候補になるか: フェーズの requires がすべて終わり、同じフェーズの前の工程が終わっている。"""
+    assert v.snap.phases is not None and s.phase is not None
+    before = [t for t in v.snap.stages[: v.snap.stages.index(s)] if t.phase == s.phase]
+    requires = v.snap.phases[s.phase].requires
+    return all(phase_done(v, r) for r in requires) and all(model.is_terminal(stage_state(v, t)) for t in before)
+
+
+def _needed_phases(v: View, phase: str) -> set[str]:
+    """フェーズ `phase` と、その requires をたどって先に終わっている必要があるフェーズ。"""
+    assert v.snap.phases is not None
+    need, todo = set(), [phase]
+    while todo:
+        p = todo.pop()
+        if p not in need:
+            need.add(p)
+            todo.extend(v.snap.phases[p].requires)
+    return need
+
+
+def stage_ready(v: View, s: stages.StageDef) -> bool:
+    """動いている・失敗した工程 `s` を候補より先に返してよいか: `s` が依存する前の工程がすべて終わっている。
+
+    開き直した前の工程（`reopened`。#4520）が未着手なら偽で、その工程を先に流す。依存は、フェーズの表があれば `s` のフェーズと
+    その requires をたどったフェーズの前の工程、表の無い旧形式とフェーズの無い工程は前の工程すべて。
+    """
+    earlier = v.snap.stages[: v.snap.stages.index(s)]
+    if v.snap.phases is not None and s.phase is not None:
+        need = _needed_phases(v, s.phase)
+        earlier = [t for t in earlier if t.phase in need]
+    return all(model.is_terminal(stage_state(v, t)) for t in earlier)
+
+
+def phase_candidates(v: View) -> tuple[stages.StageDef, ...]:
+    """始めてよい未着手の工程を定義の並びの順に返す。フェーズの無い工程（クリーンアップ）でそこで止める。
+
+    フェーズの無い工程は、前の工程がすべて終わっているときだけ（単独で）候補にする。クリーンアップはデプロイのマージと
+    確定仕様化が入力に取る worktree・ブランチを片付けるので、前の工程が待つ間に始めると戻せない。
+    フェーズの表を持たない旧形式のスナップショットは、今のとおり定義の並びで最初の終わっていない工程だけを返す。
+    """
+    out: list[stages.StageDef] = []
+    pending = False
+    for s in v.snap.stages:
+        state = stage_state(v, s)
+        if model.is_terminal(state):
+            continue
+        if state in ("running", "failed"):  # 依存する前の工程を開き直して後回しにした工程（`stage_ready`）は候補にしない
+            pending = True
+            continue
+        if v.snap.phases is None or s.phase is None:
+            return tuple(out) if pending else (s,)
+        pending = True
+        if phase_offered(v, s):
+            out.append(s)
+    return tuple(out)
+
+
+def at_phase_border(v: View, s: stages.StageDef) -> bool:
+    """工程 `s` が、行がまだ入っていないフェーズの最初の工程か。フェーズの表の無い旧形式とフェーズの無い工程は偽。"""
+    return v.snap.phases is not None and s.phase is not None and not phase_started(v, s)
+
+
+@dataclass(frozen=True)
+class PhaseChoice:
+    """候補から決めたこと（どれか 1 つ）。`stage` は始める工程、`held` は全候補が待つときの待ち、`ended` は終わった行の状態、
+    `register` は書くパスの登録が無くて入れない工程（確定仕様化）、`refused` は境でない手に付いた登録の誤り、
+    `review` は待つ間に変わったファイルの確認を待つ工程（実装）、`failed` は基のブランチを取得できなかった理由。
+    `drift` は待った行の変わったファイル（`stage` と `review` に付く。待たなかった行は None）。"""
+
+    stage: Optional[stages.StageDef] = None
+    held: Optional[Mapping[str, Any]] = None
+    ended: Optional[str] = None
+    register: Optional[stages.StageDef] = None
+    refused: Optional[str] = None
+    review: Optional[stages.StageDef] = None
+    drift: Optional[list[str]] = None
+    failed: Optional[str] = None
+
+
+def registered_border(v: View, s: stages.StageDef) -> bool:
+    """工程 `s` が、入る前に書くパスの登録が要るフェーズ（確定仕様化）の境か。"""
+    return at_phase_border(v, s) and v.snap.phases is not None and s.phase is not None and v.snap.phases[s.phase].registered
+
+
+def _border_hold(st: store.Store, machine_id: str, v: View, s: stages.StageDef, env: Any, paths: Optional[list[str]]) -> Any:
+    if not at_phase_border(v, s):
+        return None
+    assert s.phase is not None
+    with store.transaction(st) as conn:
+        return env.hold(conn, machine_id, s, s.phase, paths if registered_border(v, s) else None)
+
+
+def _border_pick(got: Any, s: stages.StageDef) -> Optional[PhaseChoice]:
+    """1 つの候補の `Env.hold` の結果。入る（か計画の外）なら始め、確認待ち・取得の失敗・終わった行なら止まる。待つなら None。"""
+    if got is None:
+        return PhaseChoice(stage=s)
+    if got.enter:
+        return PhaseChoice(stage=s, drift=got.drift)
+    if got.review:
+        return PhaseChoice(review=s, drift=got.drift)
+    if got.failed is not None:
+        return PhaseChoice(failed=got.failed)
+    return PhaseChoice(ended=got.ended) if got.ended is not None else None
+
+
+def choose_phase(
+    st: store.Store, machine_id: str, v: View, candidates: Sequence[stages.StageDef], env: Any, paths: Optional[list[str]] = None
+) -> PhaseChoice:
+    """候補を前から順に見て、フェーズの境で待たない最初の工程を選ぶ。全候補が待てば `Env.hold_all` で待ちを 1 回書く。
+
+    `paths` は確定仕様化に入る登録（`--spec-paths`）で、候補に確定仕様化の境が無ければ引数の誤りにする。登録が無くて入れない
+    候補（register）は待ちとして書かず、ほかの候補が入れなければ全候補の後で登録を求める。
+    確かめ直すと待つ先が空いた候補（retry）は `Env.hold` を 1 回だけ打ち直し、また待てば書かずに待ちを返す。
+    """
+    if paths is not None and not any(registered_border(v, s) for s in candidates):
+        return PhaseChoice(refused="--spec-paths は確定仕様化に入る手前の next にだけ付ける")
+    held, register = [], None
+    for s in candidates:
+        got = _border_hold(st, machine_id, v, s, env, paths)
+        picked = _border_pick(got, s)
+        if picked is not None:
+            return picked
+        if got.register:
+            register = register or s
+        else:
+            held.append(got.held)
+    if register is not None:
+        return PhaseChoice(register=register)
+    with store.transaction(st) as conn:
+        got = env.hold_all(conn, machine_id, held)
+    if got.retry is not None:
+        s = next(c for c in candidates if c.name == got.retry)
+        again = _border_hold(st, machine_id, v, s, env, paths)
+        picked = _border_pick(again, s)
+        if picked is not None:
+            return picked
+        if again.register:
+            return PhaseChoice(register=s)
+        item = again.held
+        return PhaseChoice(held={"phase": [item.phase], "waiting": {item.phase: list(item.waiting)}, "stage": [item.stage]})
+    return PhaseChoice(ended=got.ended) if got.ended is not None else PhaseChoice(held=got.record)
+
+
+def peek_phase(st: store.Store, v: View, s: Optional[stages.StageDef], env: Any) -> Optional[PhaseChoice]:
+    """次に始める工程 `s` がフェーズの境なら、書かずに今の待ち（`row_held` の中身）か確認待ちを読む。無い・`env` が無ければ None。"""
+    if s is None or env is None or not at_phase_border(v, s):
+        return None
+    with store.transaction(st) as conn:
+        got = env.peek(conn, v.machine_id)
+    if got is None:
+        return None
+    if got.review:
+        return PhaseChoice(review=s, drift=got.drift)
+    return PhaseChoice(held=got.record) if got.record is not None else None
+
+
+def phase_report(tool: str, metrics: Mapping[str, Any], got: PhaseChoice, machine_id: str = "") -> dict[str, Any]:
+    """工程を始めない PhaseChoice の結果。待ちは `next` を持たない（待ちが解けると耐久ワークフローが起動し直す）。
+
+    登録の求めは、記録を書かずに、書く確定仕様のパスを `--spec-paths` で登録する `next` を返す。
+    """
+    if got.refused is not None:
+        return result.stopped(tool, "precondition", got.refused, metrics=dict(metrics))
+    if got.register is not None:
+        s = got.register
+        summary = f"工程 {s.name} に入る前に、書く確定仕様のパスを登録する（`--spec-paths <パス>...`。重なりを見ないなら none）"
+        nxt = result.command(tool, "next", machine_id, ask=("spec-paths",))
+        return result.result(tool, result.OK, summary, metrics={**metrics, "register": {"phase": s.phase, "stage": s.name}}, next=nxt)
+    if got.ended is not None:
+        detail = f"スプリントのレーンの行は{model.label(got.ended)}で、工程を始めない"
+        return result.stopped(tool, "precondition", detail, metrics=dict(metrics))
+    if got.failed is not None:
+        return result.stopped(tool, "work_stopped", got.failed, metrics=dict(metrics))
+    if got.review is not None:
+        return drift_report(tool, metrics, got.review, got.drift, machine_id)
+    assert got.held is not None
+    waiting = "・".join(f"{p}: {', '.join(w)}" for p, w in got.held["waiting"].items())
+    summary = (
+        f"工程 {'・'.join(got.held['stage'])} の手前でフェーズの待ちに入った（{waiting}）。応答を終える（耐久ワークフローが起動し直す）"
+    )
+    return result.result(tool, result.OK, summary, metrics={**metrics, "held": dict(got.held)})
+
+
+def drift_report(tool: str, metrics: Mapping[str, Any], s: stages.StageDef, drift: Optional[list[str]], machine_id: str) -> dict[str, Any]:
+    """待つ間に変わったファイルの確認の結果。工程を始めず、確かめて続けると決めたら `--drift-reviewed <理由>` で打つ `next` を返す。
+
+    `drift` が None なのは差分を読めなかった行で、空と区別して返す（何が変わったか分からないので確かめる）。
+    """
+    if drift is None:
+        found = "待つ間に基のブランチで変わったファイルを読めなかった"
+    else:
+        found = f"待つ間に touches に当たるファイルが {len(drift)} 件変わった"
+    summary = f"工程 {s.name} の実装の待ちが解けた。{found}。設計の前提を確かめてから `--drift-reviewed <理由>` で続ける"
+    nxt = result.command(tool, "next", machine_id, ask=("drift-reviewed",))
+    return result.result(tool, result.OK, summary, metrics={**metrics, "drift": drift}, next=nxt)
+
+
+def note_drift_review(st: store.Store, machine_id: str, write: Callable[[Any, str, str], Any], reviewed: Optional[str]) -> None:
+    """`--drift-reviewed` の理由があれば、工程を選ぶ前に変わったファイルの確認を記録する（`Env.review_drift`）。"""
+    if reviewed is not None:
+        with store.transaction(st) as conn:
+            write(conn, machine_id, reviewed)
+
+
+def with_drift(out: dict[str, Any], drift: Optional[list[str]]) -> dict[str, Any]:
+    """実装の待ちが解けて始めた行の結果の `metrics` に、変わったファイルを載せる（待たなかった行の `drift` は None で、載せない）。"""
+    if drift is not None:
+        out["metrics"] = {**(out["metrics"] if "metrics" in out else {}), "drift": drift}
+    return out
+
+
+def add_drift_reviewed(ap: Any) -> None:
+    """`next` の `--drift-reviewed`（待つ間に変わったファイルを読んで、続けると判断した理由）。"""
+    ap.add_argument("--drift-reviewed", metavar="REASON", help="実装の待ちの間に変わったファイルを確かめて、続けると判断した理由")
+
+
+def add_spec_paths(ap: Any) -> None:
+    """`next` の `--spec-paths`（確定仕様化に入る前に登録する、書く確定仕様のパス）。"""
+    ap.add_argument(
+        "--spec-paths",
+        nargs="+",
+        metavar="PATH",
+        help="確定仕様化に入る前に登録する、書く確定仕様のパス（glob 可）。重なりを見ないなら none",
+    )
+
+
+def spec_paths_arg(values: Optional[Sequence[str]]) -> Optional[list[str]]:
+    """`--spec-paths` の値。付いていなければ None、`none` だけなら重なりを見ない空の登録。"""
+    if values is None:
+        return None
+    return [] if list(values) == ["none"] else list(values)

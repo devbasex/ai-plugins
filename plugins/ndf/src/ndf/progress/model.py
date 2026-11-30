@@ -288,6 +288,22 @@ def branch_prefix(kind: str) -> str:
     return table()["branch_prefixes"][kind]
 
 
+# 設計ブランチの接頭辞の後: `issue-` を 1 つ外した先頭の、`-` で区切って続く数字だけの語の並び
+DESIGN_HEAD = re.compile(r"(?:issue-)?([0-9]+(?:-[0-9]+)*)(?=-|$)")
+
+
+def design_branch_issues(head: str) -> frozenset[int]:
+    """設計ブランチの head（`design/issue-2489`・`design/4049-4050-x`）が持つ課題の番号。設計ブランチでなければ空集合（#4050 の決定 27）。
+
+    接頭辞の後から `issue-` を 1 つ外し、先頭から `-` で区切って続く数字だけの語を集める（最初の数字でない語で止まる）。
+    """
+    prefix = branch_prefix("design")
+    if not head.startswith(prefix):
+        return frozenset()
+    m = DESIGN_HEAD.match(head[len(prefix) :])
+    return frozenset(int(n) for n in m.group(1).split("-")) if m else frozenset()
+
+
 def is_terminal(state: Optional[str]) -> bool:
     return state in table()["terminal"]
 

@@ -11,7 +11,7 @@ import pytest
 
 from ndf.core import durable, loop
 from ndf.progress import command, lane, plan, store
-from ndf.progress.lane import launch, liveness
+from ndf.progress.lane import launch, liveness, machine
 from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import run, run_decide
 from ndf.progress.plan.run_decide import Complete, Done, Launch, Observe, Policy, Report, RunState, Sleep, Withdraw
@@ -22,9 +22,25 @@ from plan_decls import doc as _doc
 POLICY = Policy(poll=30.0, attempts=2)
 
 
-def _snap(state="running", complete=False, wakeable=(), running=(), reported=(), answered=(), stalls=(), halts=(), judged=True):
+def _snap(
+    state="running",
+    complete=False,
+    wakeable=(),
+    running=(),
+    reported=(),
+    answered=(),
+    stalls=(),
+    halts=(),
+    judged=True,
+    released=(),
+    idle=(),
+    listed_seq=0,
+    free=None,
+    relist=None,
+):
     snap = run_decide.snapshot(state, complete, list(wakeable), list(running), list(reported), list(answered))
-    return run_decide.with_halts(run_decide.with_stalls(snap, stalls, judged=judged), halts)
+    snap = run_decide.with_released(run_decide.with_halts(run_decide.with_stalls(snap, stalls, judged=judged), halts), released)
+    return run_decide.with_idle(snap, list(idle), listed_seq, free, relist)
 
 
 @pytest.fixture(autouse=True)
@@ -81,6 +97,47 @@ def test_a_row_with_an_answer_but_no_next_wakes_its_conductor_once_per_answer():
     # 次の回答が載れば、新しいキーで再起動する
     act, state, _ = _step(state, Done(Observe(), _snap(running=[("a", "r1", "s1")], answered=[("a", "r1", "s1", 9)])))
     assert act == Launch("a", "r1", resume="s1", seq=9)
+
+
+# --- 待ちが解けた行の起動し直し（#4050 の Task 9・受け入れ条件 4） ----------------------------------------
+
+RELEASED = [("b", "r1", "sb", 9)]
+HELD_RUNNING = [("b", "r1", "sb")]
+
+
+def test_a_row_whose_wait_cleared_is_relaunched_once_on_its_own_seat():
+    act, state, _ = _step(RunState(), Done(Observe(), _snap(running=HELD_RUNNING, released=RELEASED)))
+    # 回答の後の next と同じ続きの起動（行を始めた席のまま。上限の判定を通さない）
+    assert act == Launch("b", "r1", resume="sb", seq=9) and act.key == "next:sb:9" and act.continues
+    act, state, _ = _step(state, Done(act, {"ok": True, "detail": "起動した"}))
+    assert act == Sleep(30.0)
+    act, state, _ = _step(state, Done(Observe(), _snap(running=HELD_RUNNING, released=RELEASED)))
+    assert act == Sleep(30.0) and state.started == ("next:sb:9",)
+
+
+def test_a_row_still_waiting_is_not_relaunched():
+    act, _, _ = _step(RunState(), Done(Observe(), _snap(running=HELD_RUNNING)))
+    assert act == Sleep(30.0)
+
+
+def test_a_row_with_an_answer_and_a_cleared_wait_gets_one_continuation():
+    snap = _snap(running=HELD_RUNNING, answered=[("b", "r1", "sb", 7)], released=RELEASED)
+    act, state, _ = _step(RunState(), Done(Observe(), snap))
+    assert act == Launch("b", "r1", resume="sb", seq=7)
+    act, state, _ = _step(state, Done(act, {"ok": True, "detail": "起動した"}))
+    assert act == Sleep(30.0)
+
+
+def test_a_relaunch_that_keeps_failing_is_reported_once_and_not_retried():
+    act, state, _ = _step(RunState(), Done(Observe(), _snap(running=HELD_RUNNING, released=RELEASED)))
+    act, state, _ = _step(state, Done(act, {"ok": False, "detail": "tmux が無い"}))
+    assert act == Sleep(30.0)
+    act, state, _ = _step(state, Done(Observe(), _snap(running=HELD_RUNNING, released=RELEASED)))
+    act, state, _ = _step(state, Done(act, {"ok": False, "detail": "tmux が無い"}))
+    assert act == Report("b", "next:sb:9", "next:sb:9: tmux が無い") and state.failed == ("next:sb:9",)
+    act, state, _ = _step(state, Done(act, "request-1"))
+    act, state, _ = _step(state, Done(Observe(), _snap(running=HELD_RUNNING, released=RELEASED, reported=["next:sb:9"])))
+    assert act == Sleep(30.0)
 
 
 def test_a_stopped_plan_does_not_wake_a_row_for_its_answer():
@@ -335,8 +392,9 @@ def test_complete_plan_is_written_when_all_rows_are_done_and_the_run_finishes():
     assert act == Complete()
     _, state, finished = _step(state, Done(act, True))
     assert finished and state.outcome == "completed"
+    # 完了を書けなかった（排他の中の読み直しで一覧か作り直しの待ちが残った）ら、次の観測までの間を置く（#4050 の Task 12）
     act, _, finished = _step(state, Done(Complete(), False))
-    assert act == Observe() and not finished
+    assert act == Sleep(30.0) and not finished
 
 
 def test_a_stopped_plan_cancels_running_sprints_then_ends_as_stopped():
@@ -415,6 +473,12 @@ def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement
         "relaunch": [],
         "stall_requests": [],
         "halts": [],
+        "released": [],
+        "idle": [],
+        "listed_seq": 0,
+        "relist": None,
+        "free": None,
+        "assigned": [],
         "works": [],
         "deliveries": [],
     }
@@ -431,6 +495,12 @@ def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement
         "relaunch",
         "stall_requests",
         "halts",
+        "released",
+        "idle",
+        "listed_seq",
+        "relist",
+        "free",
+        "assigned",
         "works",
         "deliveries",
     ]
@@ -486,16 +556,19 @@ def _start(conn, pid, lane_name, key):
     return sid
 
 
-def test_snapshot_reads_both_tables_and_follows_after(opened):
-    """計画の状態は計画とレーンのステートマシンから読める（受け入れ条件 4）。b は a の行 r1 の後に起動できる。生死の材料（found）を渡さない読みは判定しない（judged が偽）。"""
+def test_snapshot_reads_both_tables_and_follows_after(opened, monkeypatch):
+    """計画の状態は計画とレーンのステートマシンから読める（受け入れ条件 4）。スプリントの行の b は after を見ずに起動でき、
+    after の起点の a が先に並ぶ（#4050 の決定 2）。生死の材料（found）を渡さない読みは判定しない（judged が偽）。
+    空き（free）は自分の計画の稼働中のレーンを上限から引いた数である（#4050 の Task 12）。"""
+    monkeypatch.setattr(machine, "cap", lambda *a, **k: 4)
     pid = _create(opened, _doc(_decl("a", [[1], [2]]), _decl("b", [[3]], touches=("src/b",), after=("a/r1",))))
-    assert _snapshot(opened, pid) == _snap(wakeable=[("a", "r1")], judged=False)
+    assert _snapshot(opened, pid) == _snap(wakeable=[("a", "r1"), ("b", "r1")], judged=False, free=4)
     with store.transaction(opened) as conn:
         sid = _start(conn, pid, "a", "r1")
-    assert _snapshot(opened, pid) == _snap(running=[("a", "r1", sid)], judged=False)
+    assert _snapshot(opened, pid) == _snap(wakeable=[("b", "r1")], running=[("a", "r1", sid)], judged=False, free=3)
     with store.transaction(opened) as conn:
         lane.end_row(conn, sid, "completed", "conductor")
-    assert _snapshot(opened, pid) == _snap(wakeable=[("a", "r2"), ("b", "r1")], judged=False)
+    assert _snapshot(opened, pid) == _snap(wakeable=[("a", "r2"), ("b", "r1")], judged=False, free=4)
 
 
 def test_first_input_starts_the_row_with_the_lane_table_as_parent(opened):
@@ -539,6 +612,25 @@ def test_the_app_version_name_and_the_format_stay_as_they_are():
     """実行の記録を引き継ぐ名前と形の番号は変えない（#4304 の退行テスト）。"""
     assert durable.FORMAT == 1
     assert durable.app_version("plan-p6") == "format-1-run-319290dd2f46e4f3a95767a69d09d414"
+
+
+def test_snapshot_lists_a_held_row_once_its_wait_clears_until_it_enters_the_phase(opened):
+    pid = _create(opened, _doc(_decl("a", [[1]]), _decl("b", [[2]], after=("a",))))
+    with store.transaction(opened) as conn:
+        sa_, sb = _start(conn, pid, "a", "r1"), _start(conn, pid, "b", "r1")
+        held = lane.hold_phases(conn, sb, [lane.HoldItem("実装", "implement", ("a",))]).record["seq"]
+    assert _snapshot(opened, pid)["released"] == []
+    with store.transaction(opened) as conn:
+        lane.end_row(conn, sa_, "completed", "workflow")
+    assert _snapshot(opened, pid)["released"] == [["b", "r1", sb, held]]
+    # 起動し直した conductor の row resumed では外れず、実装の開始で外れる
+    with store.transaction(opened) as conn:
+        lane.record_resumed(conn, sb, "conductor")
+    assert _snapshot(opened, pid)["released"] == [["b", "r1", sb, held]]
+    with store.transaction(opened) as conn:
+        draft = lane.model.EventDraft(lane.ROW_ENTERED, "conductor", "r1", payload={"phase": "implement", "stage": "実装", "review": False})
+        lane.checked_write(conn, pid, "b", [draft])
+    assert _snapshot(opened, pid)["released"] == []
 
 
 def test_snapshot_relaunches_a_stalled_wrapper_only_while_the_account_is_usable(opened):

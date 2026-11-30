@@ -22,7 +22,7 @@
   "metadata": {
     "ndf": {
       "stage": "体裁レビュー",
-      "phase": "close",
+      "phase": "verify",
       "inputs": [
         "product_version"
       ]

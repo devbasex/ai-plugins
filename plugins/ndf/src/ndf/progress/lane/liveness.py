@@ -13,6 +13,7 @@ DB もプロセスも読まない純粋な関数である。材料は 3 つで�
 
 1. 実行中の行が無い → `idle`（判定しない）
 2. 回答が載った後に next が打たれていない → `resuming`（耐久ワークフローが conductor を再起動する。止まりにしない）
+2a. フェーズの待ちが解けていない（`LaneRow.holding`） → `held`（正常な待ち。スプリントもラッパーも読まず、止まりとして知らせない。#4050）
 3. ラッパーが動いていて、質問の止まり（`stall` が `ask`。載せられない質問か拒否が続いた質問で子を止めた）→ `ask_stalled`
    （#4304 の I4。承認ゲートの待ちより先に判定する。`/goal` の入れ直しの対象にしない）
 4. スプリントが承認ゲートや質問の回答を待っている → `waiting_answer`（正常な待ち。止まりとして知らせない）
@@ -56,6 +57,8 @@ IDLE, RESUMING, WAITING_ANSWER, UNKNOWN, STALLED, ALIVE, WORKING, ENDED = (
 )
 IDLE_CONDUCTOR = "idle_conductor"
 ASK_STALLED = "ask_stalled"
+# フェーズの待ちの行（#4050）。待ちが解けて行がフェーズに入るまで、止まりとして知らせない
+HELD = "held"
 # 止まりとして知らせる判定
 STALL_KINDS = (STALLED, ASK_STALLED, ENDED, IDLE_CONDUCTOR)
 # 何もしていないとみなすまでの秒を持つ方針（`contracts/limits/parallel-run.idle.json`）
@@ -144,6 +147,18 @@ def wrapper_running(row: Optional[Mapping[str, Any]]) -> bool:
     return bool(row and row.get("running"))
 
 
+def _before_wait(row: LaneRow, wrapper: Optional[Mapping[str, Any]]) -> Optional[Liveness]:
+    """スプリントの待ちより先に決まる判定（`judge` の順 2・2a・3）。当たらなければ None。"""
+    key, sid = row.key, row.sprint_id
+    if row.awaiting_next:
+        return Liveness(RESUMING, "回答が載った後の next を conductor が打つのを待つ（耐久ワークフローが再起動する）", key, sid)
+    if row.holding:
+        return Liveness(HELD, "行がフェーズの待ちにいる（待つ先が終われば耐久ワークフローが起動し直す）", key, sid)
+    if wrapper_running(wrapper) and wrapper is not None and wrapper.get("stall") == WRAPPER_STALL_ASK:
+        return Liveness(ASK_STALLED, f"conductor のラッパーが質問で止まっている: {wrapper.get('reason') or '理由の記録が無い'}", key, sid)
+    return None
+
+
 def judge(
     row: Optional[LaneRow],
     sprint: str,
@@ -158,10 +173,9 @@ def judge(
     if row is None:
         return Liveness(IDLE, "実行中の行が無い")
     key, sid = row.key, row.sprint_id
-    if row.awaiting_next:
-        return Liveness(RESUMING, "回答が載った後の next を conductor が打つのを待つ（耐久ワークフローが再起動する）", key, sid)
-    if wrapper_running(wrapper) and wrapper is not None and wrapper.get("stall") == WRAPPER_STALL_ASK:
-        return Liveness(ASK_STALLED, f"conductor のラッパーが質問で止まっている: {wrapper.get('reason') or '理由の記録が無い'}", key, sid)
+    early = _before_wait(row, wrapper)
+    if early is not None:
+        return early
     if sprint == SPRINT_GATE:
         return Liveness(WAITING_ANSWER, "スプリントが承認ゲートか質問の回答を待っている", key, sid)
     if not listed or sprint == SPRINT_UNKNOWN:
@@ -250,7 +264,7 @@ def judge_lanes(lanes: Mapping[str, list[LaneRow]], probes: Probes, now: Optiona
     """全レーンの判定。材料（ラッパーの一覧・スプリントの待ち）は、判定に要るレーンがあるときだけ読む。
     活動は、活動を見ずに `alive` と決まるレーン（ラッパーが動いている）だけ読む。"""
     rows = {name: running_row(r) for name, r in lanes.items()}
-    needs = [name for name, row in rows.items() if row is not None and not row.awaiting_next]
+    needs = [name for name, row in rows.items() if row is not None and not row.awaiting_next and not row.holding]
     table = probes.wrappers() if needs else {}
     out: dict[str, Liveness] = {}
     for name, row in rows.items():
