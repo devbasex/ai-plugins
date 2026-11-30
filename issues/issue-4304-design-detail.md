@@ -514,12 +514,14 @@ contracts/
   - `strategy`: 設定を読む
   - `start_plan`: プランを切り離して起動する
   - `plan_result`: プランの結果を読む
-  - `dispatch`: `cd.workflow` を起動する。`gh workflow run` は実行の ID を返さないので、実行は起動した時刻で引く
+  - `dispatch`: `cd.workflow` を起動する。`gh workflow run` は実行の ID を返さないので、実行は起動の前の最新の実行の ID（`latest_run`）より後のもので引く。起動の直前の時刻（手元の時計）を返す
   - `pull`: PR の状態と HEAD を読む
   - `close_pull`・`branch_head`
   - `delete_branch`: ブランチ名と期待するコミットを受け、`git push --force-with-lease=refs/heads/<ブランチ>:<コミット> <リモート> :refs/heads/<ブランチ>` で削除する。先頭が違えば `stale info` で断られる（2026-11-29 に一時リポジトリで確かめた）
   - `release_record`: 版上げの PR の番号を受け、リリースのバージョンとリリース記録の PR を返す。記録がそろっていなければ None
-  - `cd_runs`: 時刻を受け、その後に `workflow_dispatch` で始まった `cd.workflow` の実行の状態と結果を返す
+  - `latest_run`: `workflow_dispatch` で始まった `cd.workflow` の実行のうち、最新のものの ID を返す（無ければ 0）。起動の記録の前に読んで残す
+  - `cd_runs`: 実行の ID を受け、それより後に `workflow_dispatch` で始まった `cd.workflow` の実行の状態・結果・始まりと終わりの時刻を返す。手元の時計では絞らない（GitHub より進んでいると自分の実行が外れる）
+  - `overdue`: 起動の記録の時刻を受け、実行が一覧に現れるのを待つ上限（`contracts/limits/parallel-run.release-listing`）を超えたかを返す。超えたら `release_waiting` を開き、世代は終わらせない
 - `advance_assembly`
   - 事後条件: `start` では、開始の記録（`release_assembly_started`。無ければ書く）の世代のプランが起動している。`ready` では `release_ready` が開いている（中身は、世代の番号・開始の記録の並び・版上げの PR・承認資料と質問のファイルのパス・提示した HEAD・資料の SHA-256）。`stuck` では `release_stuck` が開いている（中身は、世代の番号・止まったステップ・理由・作った PR とブランチ・計画が記録した HEAD）
   - 副作用: 自分のサブコマンド（`ndf route`・`ndf plan`）の起動、GitHub の呼び出し、ステートマシンへの追記

@@ -19,6 +19,7 @@ import re
 import subprocess
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
+from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Optional
@@ -40,6 +41,8 @@ PLAN_FILE, LAUNCH_FILE, LOG_FILE = "plan.json", "launch.json", "run.log"
 GENERATION_PREFIX = "release-"
 # 組み立てのプランを起動する回数の上限（`attempts`。最初の 1 回を含む）を持つ上限の名前
 LAUNCH_LIMITS = "parallel-run.release-plan"
+# 起動した組み立ての実行が一覧に現れるのを待つ秒（`seconds`）を持つ上限の名前
+LISTING_LIMITS = "parallel-run.release-listing"
 # 外のコマンドを待つ秒の上限（GitHub の 1 回の呼び出し）と、一覧を読む件数の上限（gh の既定は 20〜30 件で、開いた PR を取りこぼす）
 TIMEOUT, LIST_LIMIT = 120, 100
 # 手引きを持つ手順を探す段階（本番の組み立てで流す手順）と、手引きの入力の名前（作業 `release-guide` の inputs）
@@ -132,6 +135,10 @@ def _alive(pid: int) -> bool:
     return stat.rpartition(")")[2].split()[0] != "Z"
 
 
+def _now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 class _Real:
     """1 つの計画の組み立ての口。`root` はリポジトリの根、`base` は世代の保存先を置くディレクトリ。"""
 
@@ -151,7 +158,7 @@ class _Real:
         return self.base / f"{GENERATION_PREFIX}{generation}"
 
     def dispatch(self, inputs: Mapping[str, Any]) -> str:
-        at = ra.utc_stamp()
+        at = _now()
         given = {k: str(v) for k, v in inputs.items() if v is not None}
         with _github_failure("CD の workflow を起動できない"):
             self.hub.rest(
@@ -161,12 +168,24 @@ class _Real:
             )
         return at
 
-    def cd_runs(self, at: str) -> list[dict[str, Any]]:
-        params = {"event": "workflow_dispatch", "created": f">={at}", "per_page": LIST_LIMIT}
+    def _dispatched_runs(self) -> list[dict[str, Any]]:
+        """`workflow_dispatch` で始まった CD の workflow の実行（GitHub の REST の形。新しい順の先頭 `LIST_LIMIT` 件）。"""
+        params = {"event": "workflow_dispatch", "per_page": LIST_LIMIT}
         with _github_failure("CD の workflow の実行を読めない"):
             body = self.hub.rest("GET", f"/repos/{self.hub.repo}/actions/workflows/{self.workflow}/runs", params=params)
+        return list(body["workflow_runs"])
+
+    def latest_run(self) -> int:
+        return max((int(r["id"]) for r in self._dispatched_runs()), default=0)
+
+    def cd_runs(self, after: int) -> list[dict[str, Any]]:
         kept = ("status", "conclusion", "created_at", "updated_at")
-        return [{k: r[k] for k in kept} for r in body["workflow_runs"]]
+        return [{k: r[k] for k in kept} for r in self._dispatched_runs() if int(r["id"]) > after]
+
+    def overdue(self, at: str) -> bool:
+        """起動の記録の時刻 `at` と今を、どちらも手元の時計で比べる（GitHub との時計のずれが効かない）。"""
+        waited = datetime.now(UTC) - datetime.fromisoformat(at)
+        return waited.total_seconds() > float(limits.value(LISTING_LIMITS, "seconds"))
 
     def open_bump(self) -> Optional[dict[str, Any]]:
         with _github_failure("開いた PR を読めない"):
@@ -335,7 +354,9 @@ def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
     real = _Real(Path(route.repo_root(Path(spec["cwd"]))), base)
     return ra.Ports(
         dispatch=real.dispatch,
+        latest_run=real.latest_run,
         cd_runs=real.cd_runs,
+        overdue=real.overdue,
         open_bump=real.open_bump,
         start_plan=real.start_plan,
         plan_result=real.plan_result,

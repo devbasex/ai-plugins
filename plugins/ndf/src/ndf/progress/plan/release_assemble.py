@@ -12,7 +12,6 @@ from __future__ import annotations
 import contextlib
 import logging
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -136,13 +135,8 @@ def recorded_head(base: str, pushes: Sequence[tuple[str, str]]) -> str:
     return head
 
 
-def utc_stamp() -> str:
-    """組み立ての開始と起動の時刻（GitHub の `created_at` と文字列で比べられる ISO 8601 の UTC）。"""
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def bump_owner(created_at: str, runs: Sequence[Mapping[str, Any]]) -> str:
-    """時刻 `created_at` に作られた版上げの PR が、この世代の起動より後の実行 `runs` の作ったものか（`OWN`・`WAIT`・`FOREIGN`）。
+    """時刻 `created_at` に作られた版上げの PR が、この世代の開始より後の実行 `runs` の作ったものか（`OWN`・`WAIT`・`FOREIGN`）。
 
     `OWN` は、成功した実行の始まりから終わりまでの間に作られた PR だけである。終わっていない実行があれば、決めずに `WAIT`。
     """
@@ -238,8 +232,10 @@ class Ports(NamedTuple):
 
     - `dispatch(inputs)`: CD の workflow（`release.cd.workflow`）を `workflow_dispatch` で起動し、起動の直前の時刻（ISO 8601 の UTC）を
       返す。`inputs` は workflow の入力（`step`・`level`。`level` が None なら付けない）。T11 のマージの起動と共用する
-    - `cd_runs(at)`: 時刻 `at` 以後に `workflow_dispatch` で始まった CD の workflow の実行の（`status`・`conclusion`・`created_at`・
-      `updated_at`）の並び
+    - `latest_run()`: `workflow_dispatch` で始まった CD の workflow の実行のうち、最新のものの id。無ければ 0
+    - `cd_runs(after)`: id が `after` より大きい（後に始まった）同じ実行の（`status`・`conclusion`・`created_at`・`updated_at`）の並び。
+      手元の時計で絞らないのは、時計が GitHub より進んでいると自分の実行が外れるためである
+    - `overdue(at)`: 起動の記録の時刻 `at`（手元の時計）から、実行が一覧に現れるのを待つ上限の秒を超えたか
     - `open_bump()`: 開いた版上げの PR の `pr`・`branch`・`head`（見つけた時点の PR の HEAD）・`created_at`。無ければ None
     - `start_plan(launch)`: 組み立てのプランを切り離して起動する。`launch` は `generation`・`batch`・`level`（無ければ None）と、
       版上げの PR の `pr`・`branch`・`assembled_head`
@@ -256,7 +252,9 @@ class Ports(NamedTuple):
     """
 
     dispatch: Callable[[Mapping[str, Any]], str]
-    cd_runs: Callable[[str], Sequence[Mapping[str, Any]]]
+    latest_run: Callable[[], int]
+    cd_runs: Callable[[int], Sequence[Mapping[str, Any]]]
+    overdue: Callable[[str], bool]
     open_bump: Callable[[], Optional[Mapping[str, Any]]]
     start_plan: Callable[[Mapping[str, Any]], None]
     plan_result: Callable[[int], Optional[Mapping[str, Any]]]
@@ -386,7 +384,7 @@ def _open_in(spec: Mapping[str, Any], generation: Optional[int], expect: str, bo
         return table.open_request(conn, spec["plan_id"], {**body, "generation": generation}, reason, ACTOR)
 
 
-def _write_started(spec: Mapping[str, Any], batch: list[str]) -> Optional[dict[str, Any]]:
+def _write_started(spec: Mapping[str, Any], batch: list[str], after: int) -> Optional[dict[str, Any]]:
     """組み立ての開始の記録（`release_assembly_started`）を書き、その中身を返す。観測の後に進みか並びが変わっていれば None。"""
     with _plan_conn(spec) as conn:
         lane.lock_plan(conn, spec["plan_id"])
@@ -396,7 +394,7 @@ def _write_started(spec: Mapping[str, Any], batch: list[str]) -> Optional[dict[s
             return None
         generation = len(view.assemblies) + 1
         level = level_of(view, batch)
-        body = {"generation": generation, "batch": batch, "level": "" if level is None else level, "at": utc_stamp()}
+        body = {"generation": generation, "batch": batch, "level": "" if level is None else level, "after": after}
         draft = model.EventDraft("release_assembly_started", ACTOR, str(generation), payload=body)
         table._append(conn, spec["plan_id"], [draft])
         return body
@@ -439,7 +437,8 @@ def _start(spec: Mapping[str, Any], batch: list[str], ports: Ports) -> dict[str,
             "この組み立てが作ったものではないので使わない。PR を閉じるかマージしてから、このリクエストを閉じる"
         )
         return _stuck_without_pr(spec, None, NONE, batch, reason)
-    body = _write_started(spec, batch)
+    # この世代の実行は、起動の前の最新の実行より後のものである（前の世代の実行を拾わない）
+    body = _write_started(spec, batch, ports.latest_run())
     if body is None:
         return _moved_on("観測の後に組み立ての進みか並びが変わった")
     return _dispatch(spec, body, ports, "start")
@@ -505,13 +504,14 @@ def _assembled_without_pr(spec: Mapping[str, Any], started: Mapping[str, Any], o
     return _stuck_without_pr(spec, int(started["generation"]), ASSEMBLING, list(started["batch"]), reason)
 
 
-def _tell_waiting(spec: Mapping[str, Any], view: lane.PlanView, batch: list[str], failure: Mapping[str, Any]) -> dict[str, Any]:
-    """世代を終わらせずに、失敗が続いていることを知らせる。開いた知らせがあれば重ねて開かない。"""
+def _tell_waiting(
+    spec: Mapping[str, Any], view: lane.PlanView, batch: list[str], failure: Mapping[str, Any], reason: str
+) -> dict[str, Any]:
+    """世代を終わらせずに、組み立てが進まないことを `reason` で知らせる。開いた知らせがあれば重ねて開かない。"""
     if (told := _open_of(view, RELEASE_WAITING)) is not None:
         return {"ok": True, "step": "waiting", "request": told.key}
     step, detail = failure.get("step"), failure.get("detail")
     body = {"kind": RELEASE_WAITING, "batch": batch, "step": step, "reason": detail}
-    reason = f"まとめたリリースの組み立ての読み取りが失敗し続けている（{step}）: {detail}。打ち直しは続けるので、直れば自動で進む"
     key = _open_in(spec, view.assemblies[-1]["generation"], ASSEMBLING, body, reason)
     return {"ok": True, "step": "waiting", "request": key} if key is not None else _moved_on("観測の後に組み立ての進みが変わった")
 
@@ -531,7 +531,9 @@ def give_up(spec: Mapping[str, Any], batch: Sequence[str], failure: Mapping[str,
         return _moved_on("組み立てを打ち切る進みでない")
     if now["phase"] == ASSEMBLING and failure.get("step") != "launch":
         if "dispatched" in view.assemblies[-1] or "made" in failure:
-            return _tell_waiting(spec, view, wanted, failure)
+            step, detail = failure.get("step"), failure.get("detail")
+            reason = f"まとめたリリースの組み立ての読み取りが失敗し続けている（{step}）: {detail}。打ち直しは続けるので、直れば自動で進む"
+            return _tell_waiting(spec, view, wanted, failure, reason)
     generation = view.assemblies[-1]["generation"] if now["phase"] == ASSEMBLING else None
     step, detail = failure.get("step"), failure.get("detail")
     made = failure["made"] if "made" in failure else _NOTHING_MADE
@@ -565,18 +567,24 @@ def _plan_ended(spec: Mapping[str, Any], started: Mapping[str, Any], got: Mappin
     return {"ok": True, "step": step, "request": key} if key is not None else _moved_on("観測の後に組み立ての進みが変わった")
 
 
+def _tell_unlisted(spec: Mapping[str, Any], view: lane.PlanView, batch: list[str]) -> dict[str, Any]:
+    """起動した組み立ての実行が、上限の秒を超えても一覧に現れないことを知らせる。"""
+    detail = "起動した組み立ての実行が、CD の workflow の実行の一覧に現れない"
+    reason = f"{detail}。Actions の画面で起動を確かめる。待ちは続けるので、実行が現れれば自動で進む"
+    return _tell_waiting(spec, view, batch, {"step": ASSEMBLE, "detail": detail}, reason)
+
+
 def _assembling_seen(started: Mapping[str, Any], ports: Ports) -> dict[str, Any]:
     """組み立て中の世代の観測（`next_assembly` の `seen` と、プランの結果 `got`・版上げの PR `bump`・使わない PR `other`）。
     外を読むのは要る分だけ。
 
-    開いた版上げの PR は、起動の記録（無ければ開始の記録）の時刻より後の実行が作ったもの（`bump_owner`）だけを使う。
-    起動の記録があるのに実行がまだ一覧に無ければ、誰が作ったかを決めずに待つ。
+    開いた版上げの PR は、開始の記録の `after` より後の実行が作ったもの（`bump_owner`）だけを使う。起動の記録があるのに実行が
+    まだ一覧に無ければ、誰が作ったかを決めずに待つ。待ちが上限を超えたら `unlisted` にする。
     """
     got = ports.plan_result(int(started["generation"]))
     dispatched = started.get("dispatched")
     found = ports.open_bump() if got is None else None
-    since = str((dispatched or started)["at"])
-    runs = ports.cd_runs(since) if got is None and (found is not None or dispatched) else []
+    runs = ports.cd_runs(int(started["after"])) if got is None and (found is not None or dispatched) else []
     owner = bump_owner(str(found["created_at"]), runs) if found is not None else None
     foreign = owner == FOREIGN and bool(runs or not dispatched)
     return {
@@ -587,6 +595,7 @@ def _assembling_seen(started: Mapping[str, Any], ports: Ports) -> dict[str, Any]
         "foreign": foreign,
         "other": found if foreign else None,
         "dispatched": dispatched is not None or owner == WAIT,
+        "unlisted": got is None and dispatched is not None and not runs and ports.overdue(str(dispatched["at"])),
         "runs_done": bool(runs) and all(r["status"] == RUN_COMPLETED for r in runs),
         "status": None if got is None else got.get("status"),
         "presented": got is not None and got["status"] is not None and PRESENT_STEP in got["steps"],
@@ -629,7 +638,7 @@ def advance_assembly(spec: Mapping[str, Any], batch: Sequence[str], ports: Ports
             made = _bump_made(bump["pr"], bump["branch"], bump["head"])
             return _launch(spec, started, seen["bump"], ports)
         if step == "wait":
-            return {"ok": True, "step": "wait"}
+            return _tell_unlisted(spec, view, wanted) if seen["unlisted"] else {"ok": True, "step": "wait"}
         if not seen["plan_started"]:
             return _assembled_without_pr(spec, started, seen["other"])
         values = seen["got"]["values"]
