@@ -230,8 +230,13 @@ def _record_list(record: Mapping[str, Any], key: str) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
+def _record_strings(record: Mapping[str, Any], key: str) -> list[str]:
+    """記録の並びの値のうち文字列の要素だけ。"""
+    return [v for v in _record_list(record, key) if isinstance(v, str)]
+
+
 def _files_of_row(row: Any) -> list[str]:
-    return [f for f in _record_list(row, "files") if isinstance(f, str)] if isinstance(row, Mapping) else []
+    return _record_strings(row, "files") if isinstance(row, Mapping) else []
 
 
 def _passed_before(previous: Iterable[Mapping[str, Any]], head: str, digest: str, command: str) -> bool:
@@ -300,7 +305,7 @@ def tests_status(executed: Sequence[Executed], sel: Selection) -> str:
 def _selected(previous: Mapping[str, Any]) -> set[str]:
     """前の記録で選んだテストのファイル（`runs[]` のファイル・`unrunnable`・`carried`）。"""
     rows = {f for row in _record_list(previous, "runs") for f in _files_of_row(row)}
-    return rows | {f for k in ("unrunnable", "carried") for f in _record_list(previous, k) if isinstance(f, str)}
+    return rows | {f for k in ("unrunnable", "carried") for f in _record_strings(previous, k)}
 
 
 def carried_of(previous: Optional[Mapping[str, Any]], digest: str) -> list[str]:
@@ -315,7 +320,7 @@ def carried_of(previous: Optional[Mapping[str, Any]], digest: str) -> list[str]:
         return sorted(_selected(previous))
     rows = _record_list(previous, "runs")
     if previous.get("status") == NOT_RUN:
-        carried = {f for f in _record_list(previous, "carried") if isinstance(f, str)}
+        carried = set(_record_strings(previous, "carried"))
         return sorted({f for row in rows for f in _files_of_row(row)} | carried)
     return sorted({f for row in rows if not (isinstance(row, Mapping) and row.get("passed") is True) for f in _files_of_row(row)})
 
