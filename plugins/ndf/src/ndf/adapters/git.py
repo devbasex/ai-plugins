@@ -71,6 +71,8 @@ NO_LAZY_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 END_OF_OPTIONS = "--end-of-options"
 # `ls-tree` の pathspec を、作業場所の位置に依らずリポジトリの根から読む指定
 FULL_TREE = "--full-tree"
+# 進行中のマージの相手を指す参照
+MERGE_HEAD = "MERGE_HEAD"
 # 差分の形を利用者とプロジェクトの Git の設定によらず同じにする `git diff` の引数（色・外部 diff・本文の変換を止め、前後の接頭辞を
 # 固定する）。MVV 判定の手元の差分・cross-review の差分・設計の検査が同じ値を使う（#2912）
 FIXED_DIFF = ("--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/")
@@ -468,8 +470,7 @@ class Git:
 
     def run_bytes(self, *args: str, stdin: Optional[bytes] = None, codes: Sequence[int] = (0,)) -> bytes:
         """git を起動して標準出力を元のバイト列のまま返す（改行を変えない）。終了コードが `codes` に無ければ `GitError`。"""
-        limit = {} if self.deadline is None else {"deadline": self.deadline}
-        done = _start(list(args), self.cwd, text=False, stdin=stdin, env=self.env, **limit)
+        done = _start(list(args), self.cwd, text=False, stdin=stdin, env=self.env, deadline=self.deadline)
         if done.returncode not in codes:
             raise _failed(args, done.returncode, done.stderr.decode("utf-8", "replace"))
         return done.stdout

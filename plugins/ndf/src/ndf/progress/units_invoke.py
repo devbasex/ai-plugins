@@ -31,7 +31,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import contracts, identity
 from ndf.adapters import github, github_merge, github_pulls
-from ndf.adapters.git import HEADS, Git, GitError, mask_urls
+from ndf.adapters.git import HEADS, MERGE_HEAD, Git, GitError, mask_urls
 from ndf.cli import ndf_command
 from ndf.contracts import named_cap, result, worker_paths
 from ndf.core import branch_strategy, json_pointer, route
@@ -438,20 +438,7 @@ def _held_lineup(held: Mapping[str, Any]) -> Optional[Lineup]:
     """`prepare` が書いた並び。これまでの経路なら None。"""
     if held["route"] != "units":
         return None
-    units = tuple(
-        Unit(
-            **{
-                **u,
-                "tasks": tuple(u["tasks"]),
-                "criteria": tuple((int(i), int(n)) for i, n in u["criteria"]),
-                "after": tuple(u["after"] if "after" in u else ()),
-                "task_ids": tuple((str(t), int(i)) for t, i in (u["task_ids"] if "task_ids" in u else ())),
-                "digests": tuple((int(i), str(d)) for i, d in (u["digests"] if "digests" in u else [])),
-                "touches": tuple(str(t) for t in (u["touches"] if "touches" in u else ())),
-            }
-        )
-        for u in held["units"]
-    )
+    units = tuple(units_read.unit_from(u) for u in held["units"])
     return Lineup(units, dict(held["unit_ci"]), str(held["source"]) if "source" in held else "")
 
 
@@ -731,7 +718,7 @@ def _check_clean(path: Path) -> None:
     """作業場所に未コミットの変更（追跡していないファイルを含む）か進行中のマージがあれば止める。"""
     g = Git(path)
     changed = g.status_paths()
-    merging = g.commit_or_none("MERGE_HEAD") is not None
+    merging = g.commit_or_none(MERGE_HEAD) is not None
     if changed or merging:
         what = f"未コミットの変更（{', '.join(changed[:5])}）" if changed else "進行中のマージ"
         raise UnitsStopped("precondition", f"単位の作業場所 {path} に{what}がある。コミットするか取り消してから打ち直す")
@@ -776,7 +763,7 @@ def unit_run(ctx: Context, unit: Unit, worktree: Path, round_dir: Path, start: O
         route_acceptance.PARAM: acceptance_args(unit, run_mark, units_criteria.mode_of(ctx.run)),
         "review": launch_scripts.unit_review_launch(ctx.repo, ctx.review),
         "unit_file": unit_file,
-        # 単位の触る範囲。空なら（補った単位・前の版の units.json）プランは touches を持たず、すべてのプランと重なる
+        # 単位の触る範囲。空なら（補った単位・前のバージョンの units.json）プランは touches を持たず、すべてのプランと重なる
         "touches": list(unit.touches),
     }
     drop = ["done-check"]
@@ -865,7 +852,7 @@ def merge_unit(ctx: Context, branch: str, worktree: Path, round_dir: Path, ports
             raise units_flow.Queued(stop.kind, stop.detail, retry_after=stop.retry_after)
         g = Git(worktree)
         # 最新化を必須とするスプリントブランチは別の単位のマージで古くなった HEAD を断り（`behind`）、衝突するマージは
-        # `base_conflict` で断る。始め直せば取り込んで解ける。HEAD がスプリントブランチの HEAD を含むのに断られたのなら、
+        # `base_conflict` で断る。始め直せばマージして解ける。HEAD がスプリントブランチの HEAD を含むのに断られたのなら、
         # 始め直しても変わらないので失敗にする
         behind = stop.kind == "base_conflict" or report["metrics"].get("behind") is True
         if behind and not g.is_ancestor(_fetch_sprint(g, ctx), "HEAD"):

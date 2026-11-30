@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from typing import Any, Optional
 
-from ndf.progress import definition, model
+from ndf.progress import definition, model, stages
 from ndf.progress.lane.types import (
     IDLE_ADJUSTED,
     IDLE_LISTED,
@@ -82,14 +82,16 @@ def _fold_touches(view: PlanView, ev: model.Event) -> PlanView:
     files = body.get("files")
     if body["source"] == "design":
         design = None if files is None else tuple(files)
-        got = replace(held, design_seq=ev.seq, design_pr=body.get("design_pr"), design=design)
+        got = replace(held, design_seq=ev.seq, design_pr=body.get(stages.DESIGN_PR), design=design)
         view = replace(view, scope_log=(*view.scope_log, ScopeChange(ev.seq, lane, row=body["row"], files=design)))
     else:
-        read = {(f["repo"], int(f["pr"]), f["base"], f["head"]) for f in body.get("from") or ()}
-        pulls = {(p["repo"], int(p["pr"])) for p in body.get("pulls") or ()}
+        sources = body["from"] if "from" in body else []
+        assigned = body["pulls"] if "pulls" in body else []
+        read = {(f["repo"], int(f["pr"]), f["base"], f["head"]) for f in sources}
+        pulls = {(p["repo"], int(p["pr"])) for p in assigned}
         got = replace(
             held,
-            changed=held.changed | set(files or ()),
+            changed=held.changed if files is None else held.changed | set(files),
             read=held.read | read,
             pulls=held.pulls | pulls,
             final_seq=ev.seq if body.get("final") else held.final_seq,

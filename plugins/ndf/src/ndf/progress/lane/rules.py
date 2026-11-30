@@ -26,11 +26,11 @@ from ndf.progress.lane.types import (
     LaneRow,
     LaneSpec,
     PlanView,
-    mode_of,
+    row_mode,
 )
 
 # 設計の結果を機械で読む工程（この工程を持つモードの行だけが、設計の値を待つ）
-DESIGN_STAGE = "document-review"
+DESIGN_STAGE = stages.REVIEW_STAGE_ID
 
 
 def _rows_of(lanes: Lanes, name: str) -> list[LaneRow]:
@@ -254,12 +254,12 @@ def row_scope(view: PlanView, lane: str, row: LaneRow) -> tuple[Touch, ...]:
 
 
 def touches_unsettled(view: PlanView, lane: str, row: LaneRow) -> bool:
-    """設計の値を待つ行か。印のあるレーンの、設計の結果を持つモードの実装前のスプリントの行で、設計の記録がまだ無い。"""
+    """設計の値を待つ行か。`touches_from_design` のレーンの、設計の結果を持つモードの実装前のスプリントの行で、設計の記録がまだ無い。"""
     key = (lane, row.key)
     return (
         view.lanes[lane].touches_from_design
         and row.input.get("kind") == "sprint"
-        and mode_of(row) in view.design_modes
+        and row_mode(row) in view.design_modes
         and row.design_phase
         and (key not in view.touches or view.touches[key].design_seq == 0)
     )

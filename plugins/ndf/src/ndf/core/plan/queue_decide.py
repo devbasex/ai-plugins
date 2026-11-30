@@ -18,7 +18,8 @@ from ndf.contracts.exit_codes import GATE, OK, STOPPED
 
 # 再開の開始点より前にあれば毎回通すステップ。ベースブランチと振り返りの範囲は前の実行の後に変わりうる。実装のプランの
 # 確かめ（guard）は、打ち直しの間に承認の記録が変わりうる（#3702 の決定 12）
-RESUME_ALWAYS = ("guard", "base-sync", "deep-due")
+BASE_SYNC = "base-sync"
+RESUME_ALWAYS = ("guard", BASE_SYNC, "deep-due")
 
 
 class Queued(NamedTuple):
@@ -69,7 +70,10 @@ def declares_dir(path: str) -> bool:
 def split_symbol(value: str) -> tuple[str, Optional[str]]:
     """値を最初の `::` でパスと名前（関数・クラス）に分ける。名前が無いか空なら None。"""
     path, _, name = value.partition("::")
-    return path, name.strip() or None
+    name = name.strip()
+    if name == "":
+        return path, None
+    return path, name
 
 
 def contains(a: str, b: str) -> bool:

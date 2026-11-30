@@ -66,7 +66,7 @@ class LaneSpec:
     idle: Optional[int] = None
     sprint_plan: Optional[str] = None
     goal: Optional[str] = None
-    # 設計で触る場所を決めるレーンの印。設計の記録の無い設計中の行を I13 の触る場所の比較から外す（#4295）
+    # 設計で触る場所を決めるレーン。設計の記録の無い設計中の行を I13 の触る場所の比較から外す（#4295）
     touches_from_design: bool = False
 
 
@@ -253,7 +253,7 @@ class RowSeed:
     touches: Optional[tuple[str, ...]] = None
 
 
-def mode_of(row: LaneRow) -> str:
+def row_mode(row: LaneRow) -> str:
     """行の入力の args の `--mode`（`--mode=` の形を含む）。無ければ `DEFAULT_MODE`。"""
     args = [str(a) for a in row.args]
     for at, arg in enumerate(args):

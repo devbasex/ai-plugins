@@ -79,3 +79,18 @@ def unit_json(unit: Unit) -> dict[str, Any]:
         "digests": [list(d) for d in unit.digests],
         "touches": list(unit.touches),
     }
+
+
+def unit_from(u: Mapping[str, Any]) -> Unit:
+    """`unit_json` が書いた形の単位。前のバージョンが書いた形に無いキーは空にする。"""
+    return Unit(
+        **{
+            **u,
+            "tasks": tuple(u["tasks"]),
+            "criteria": tuple((int(i), int(n)) for i, n in u["criteria"]),
+            "after": tuple(u["after"] if "after" in u else ()),
+            "task_ids": tuple((str(t), int(i)) for t, i in (u["task_ids"] if "task_ids" in u else ())),
+            "digests": tuple((int(i), str(d)) for i, d in (u["digests"] if "digests" in u else [])),
+            "touches": tuple(str(t) for t in (u["touches"] if "touches" in u else ())),
+        }
+    )

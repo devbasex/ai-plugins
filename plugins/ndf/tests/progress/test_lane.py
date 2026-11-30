@@ -855,7 +855,7 @@ _DESIGN_MODES = frozenset({"standard"})
 
 
 def _scoped_view(*lanes, records=(), marked=(), changes=()):
-    """lanes は (名前, 触る場所)。records は (レーン, 行, 番号, 一覧)、marked は印のあるレーン、changes は (番号, レーン, 一覧)。"""
+    """lanes は (名前, 触る場所)。records は (レーン, 行, 番号, 一覧)、marked は `touches_from_design` のレーン、changes は (番号, レーン, 一覧)。"""
     specs = {n: lane.LaneSpec(n, f"m-{n}", "sprint", tuple(t), touches_from_design=n in marked) for n, t in lanes}
     touches = {(ln, rk): lane.RowTouches(design_seq=seq, design=None if f is None else tuple(f)) for ln, rk, seq, f in records}
     log = tuple(lane.ScopeChange(seq, ln, files=tuple(f)) for seq, ln, f in changes)

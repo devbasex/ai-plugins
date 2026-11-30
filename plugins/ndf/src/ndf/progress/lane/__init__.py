@@ -78,7 +78,7 @@ from ndf.progress.lane.types import (
     RowTouches as RowTouches,
     ScopeChange as ScopeChange,
     TOUCHES_FOUND as TOUCHES_FOUND,
-    mode_of as mode_of,
+    row_mode as row_mode,
 )
 
 # 行のキーの接頭辞（r1・r2…）

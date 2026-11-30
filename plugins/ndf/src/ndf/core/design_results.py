@@ -1,7 +1,7 @@
-"""版（設計 PR のマージのコミット）の中の設計の文書から、課題の並びの触るファイルを求める（#4295 の決定 1・2）。
+"""設計 PR のマージのコミットの中の設計の文書から、課題の並びの触るファイルを求める（#4295 の決定 1・2）。
 
 読み方の手順と、課題の記載の扱いは `issues/issue-4295-2037-design.md` の「設計の結果の読み方」。表は単位の扱いを読む
-読み手（`inputs_decide`）と同じもので読み、版の中の文書は `units_files.Tree` で読む。作業場所と HEAD は読まない。
+読み手（`inputs_decide`）と同じもので読み、コミットの中の文書は `units_files.Tree` で読む。作業場所と HEAD は読まない。
 """
 
 from __future__ import annotations
@@ -20,11 +20,10 @@ PATH_COLUMN = "パス"
 DETAIL_SUFFIX = "-design-detail.md"
 DESIGN_SUFFIX = "-design.md"
 CLOSE_HANDLING = "閉じる"
-_PAREN = {"（": "）", "(": ")"}
 
 
 class DocsUnreadable(Exception):
-    """設計 PR か版を取得できない（GitHub・git の失敗と時間切れ）。次の周で取得し直せる。"""
+    """設計 PR かそのマージのコミットを取得できない（GitHub・git の失敗と時間切れ）。次の周で取得し直せる。"""
 
 
 class Scope(NamedTuple):
@@ -55,10 +54,10 @@ def design_commit(cwd: Path, number: int, repo: str, remote: str, deadline: floa
             raise DocsUnreadable(f"設計 PR #{number} のマージのコミットが分からない")
         g = Git(cwd, deadline=deadline)
         if g.commit_or_none(pull.merge_sha) is None:
-            g.run("fetch", "-q", "--no-tags", "--", remote, pull.merge_sha)
+            g.run("fetch", "-q", "--", remote, pull.merge_sha)
         return pull.merge_sha
     except (github.GitHubError, GitError) as exc:
-        raise DocsUnreadable(f"設計 PR #{number} の版を取得できない: {exc}") from None
+        raise DocsUnreadable(f"設計 PR #{number} のマージのコミットを取得できない: {exc}") from None
 
 
 def _without_notes(cell: str) -> str:
@@ -72,8 +71,11 @@ def _without_notes(cell: str) -> str:
             continue
         if char == "`":
             in_code = not in_code
-        elif not in_code and char in _PAREN:
-            closing = _PAREN[char]
+        elif not in_code and char == "（":
+            closing = "）"
+            continue
+        elif not in_code and char == "(":
+            closing = ")"
             continue
         out.append(char)
     return "".join(out)
@@ -83,12 +85,12 @@ def _plain(value: str) -> str:
     return queue_decide.split_symbol(value)[0]
 
 
-def _norm(value: str) -> str:
+def _compared_path(value: str) -> str:
     return queue_decide._norm(_plain(value))
 
 
 def _cell_files(cells: Mapping[int, Sequence[str]], issue: int) -> list[str]:
-    return [v for cell in cells.get(issue, ()) for v in inputs_decide.files_cell(_without_notes(cell))[0]]
+    return [v for cell in (cells[issue] if issue in cells else ()) for v in inputs_decide.files_cell(_without_notes(cell))[0]]
 
 
 def _issue_files(text: str, issue: int) -> list[str]:
@@ -142,7 +144,7 @@ def _detail_files(
 ) -> tuple[list[str], list[tuple[str, list[int]]]]:
     """詳細設計の地図のパスのうち、どの「設計の結果」の記載にも無いものと、読んだ詳細設計（手順 4・5）。"""
     listed = {
-        _norm(v)
+        _compared_path(v)
         for text, _ in documents.values()
         for cells in inputs_decide.design_cells(text).values()
         for cell in cells
@@ -155,7 +157,7 @@ def _detail_files(
         paths = None if text is None else map_paths(text)
         if paths is None:
             raise _Missing(f"{path} の地図の表か「{PATH_COLUMN}」の列を読めない")
-        extra += [p for p in paths if _norm(p) not in listed]
+        extra += [p for p in paths if _compared_path(p) not in listed]
     return extra, list(found.items())
 
 
@@ -181,9 +183,9 @@ def _read(issues: Sequence[int], tree: units_files.Tree) -> Scope:
 
 
 def scope_of(issues: Sequence[int], tree: units_files.Tree) -> Scope:
-    """版 `tree` の設計の文書から、課題の並びの触るファイルを求める。
+    """コミット `tree` の設計の文書から、課題の並びの触るファイルを求める。
 
-    記載が足りなければ `files=None` と理由、版を git で読めなければ（時間切れを含む）`DocsUnreadable`。
+    記載が足りなければ `files=None` と理由、コミットを git で読めなければ（時間切れを含む）`DocsUnreadable`。
     すべての課題が「閉じる」なら空の並びである。
     """
     try:
@@ -191,4 +193,4 @@ def scope_of(issues: Sequence[int], tree: units_files.Tree) -> Scope:
     except (_Missing, units_files.UnitsFileError) as exc:
         return Scope(None, reason=str(exc))
     except GitError as exc:
-        raise DocsUnreadable(f"版 {tree.commit} の設計の文書を読めない: {exc}") from None
+        raise DocsUnreadable(f"コミット {tree.commit} の設計の文書を読めない: {exc}") from None

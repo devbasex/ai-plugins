@@ -17,9 +17,10 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
-from ndf.adapters.git import Git
+from ndf.adapters.git import MERGE_HEAD, SURROGATE, Git
 from ndf.contracts import result, worker_paths
 from ndf.core import route
+from ndf.core.plan import queue_decide
 from ndf.core.plan import runner as plan_runner
 from ndf.progress import units_flow
 from ndf.progress.plan_runs import StageResult, StageRun, UnitsStopped
@@ -28,10 +29,10 @@ TEMPLATE = "unit-base-sync"
 # 単位の保存先の下の、NDF が始めたマージの記録（`{"head": マージの前の HEAD, "state"?: 解けずに止まった後の作業場所の状態}`）
 MARK_FILE = "sprint-merge.json"
 # 単位の保存先の下の、解く手順の実行の保存先（回の記録とは別に番号を数える）
-ROUNDS_DIR = "base-sync"
+ROUNDS_DIR = queue_decide.BASE_SYNC
 # 解く手順の保存先の下の、解く前の変更の写し
 BEFORE_DIR = "before"
-BASE_SYNC_STEP = "base-sync"
+BASE_SYNC_STEP = queue_decide.BASE_SYNC
 
 
 class Caller(Protocol):
@@ -52,7 +53,7 @@ def _record(unit_dir: Path) -> Optional[dict[str, Any]]:
         text = worker_paths.read_file(wd, MARK_FILE, owned=True)
     try:
         held = json.loads(text) if text is not None else None
-    except ValueError:
+    except ValueError:  # noqa: NDF401 ファイル: 形の違う記録は NDF のマージの記録とみなさず、今の扱い（作業場所の確かめ）にする
         return None
     return held if isinstance(held, dict) and isinstance(held.get("head"), str) else None
 
@@ -67,11 +68,11 @@ def end_merge(unit_dir: Path) -> None:
     (unit_dir / MARK_FILE).unlink(missing_ok=True)
 
 
-def _changed(g: Git, *refs: str) -> set[str]:
+def _merge_side_files(g: Git, *refs: str) -> set[str]:
     return {p for p in g.run("diff", "--name-only", "--no-renames", "-z", *refs, "--").split("\0") if p}
 
 
-def _content(path: Path) -> bytes:
+def _entry_bytes(path: Path) -> bytes:
     if path.is_symlink():
         return b"link:" + os.fsencode(os.readlink(path))
     if not path.is_file():
@@ -81,9 +82,9 @@ def _content(path: Path) -> bytes:
 
 def _state(g: Git, worktree: Path) -> str:
     """作業場所の状態の値。索引と、変更しているパスごとの内容の sha256。"""
-    digest = hashlib.sha256(g.run("ls-files", "-s", "-z").encode("utf-8", "surrogateescape"))
+    digest = hashlib.sha256(g.run("ls-files", "-s", "-z").encode("utf-8", SURROGATE))
     for name in sorted(set(g.status_paths())):
-        for part in (os.fsencode(name), _content(worktree / name)):
+        for part in (os.fsencode(name), _entry_bytes(worktree / name)):
             digest.update(len(part).to_bytes(8, "big") + part)
     return digest.hexdigest()
 
@@ -98,14 +99,14 @@ def interrupted(worktree: Path, unit_dir: Path, remote: str, base: str) -> bool:
     if held is None:
         return False
     g = Git(worktree)
-    merging = g.commit_or_none("MERGE_HEAD")
+    merging = g.commit_or_none(MERGE_HEAD)
     if merging is None:
         end_merge(unit_dir)
         return False
     if g.rev_parse("HEAD") != held["head"] or not g.is_ancestor(merging, f"refs/remotes/{remote}/{base}"):
         return False
     fork = g.run("merge-base", "HEAD", merging).strip()
-    if set(g.status_paths()) - (_changed(g, fork, "HEAD") | _changed(g, fork, merging)):
+    if set(g.status_paths()) - (_merge_side_files(g, fork, "HEAD") | _merge_side_files(g, fork, merging)):
         return False
     return "state" not in held or held["state"] == _state(g, worktree)
 
@@ -152,14 +153,14 @@ def resolve(
 ) -> StageResult:
     """テンプレート `unit-base-sync` を単位の作業場所で流す。`resume` が真なら残ったマージの続きから（`base-sync` を外す）。
 
-    結果が `ok` で、`MERGE_HEAD` が無く、HEAD が取り込む対象（流す前のスプリントブランチの HEAD か、残っていた
+    結果が `ok` で、`MERGE_HEAD` が無く、HEAD がマージする対象（流す前のスプリントブランチの HEAD か、残っていた
     `MERGE_HEAD`）を含めば成功で、記録を消す。ほかはマージを取り消さずに残し、記録に作業場所の状態を足して、停止の種類と
     `retry_after` を保った結果を返す。
     """
     g = Git(worktree)
     held = _record(unit_dir)
     round_dir = next_dir(unit_dir)
-    ref = "MERGE_HEAD" if resume else f"refs/remotes/{overrides['remote']}/{overrides['base']}"
+    ref = MERGE_HEAD if resume else f"refs/remotes/{overrides['remote']}/{overrides['base']}"
     target = g.rev_parse(ref)
     if resume and (held is None or "state" not in held):
         _keep(g, worktree, round_dir / BEFORE_DIR)
@@ -172,12 +173,12 @@ def resolve(
     got = ports.call_plan(
         replace(run.plain(), name=TEMPLATE, template=template, inputs=inputs, overrides=dict(overrides), start=None), round_dir
     )
-    solved = got.status == result.OK and g.commit_or_none("MERGE_HEAD") is None and g.is_ancestor(target, "HEAD")
+    solved = got.status == result.OK and g.commit_or_none(MERGE_HEAD) is None and g.is_ancestor(target, "HEAD")
     if solved:
         end_merge(unit_dir)
         return got
     _write(unit_dir, {"head": head, "state": _state(g, worktree)})
     if got.status != result.OK:
         return got
-    detail = f"衝突を解く手順は終わったが、{target} を取り込んだコミットになっていない（作業場所 {worktree}）"
+    detail = f"衝突を解く手順は終わったが、{target} をマージしたコミットになっていない（作業場所 {worktree}）"
     return StageResult(result.stopped(plan_runner.TOOL, "base_conflict", detail), {})

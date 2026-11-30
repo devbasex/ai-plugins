@@ -173,7 +173,7 @@ def test_a_record_without_a_merge_is_dropped(repo, tmp_path):
     assert not (unit_dir / units_conflict.MARK_FILE).exists()
 
 
-@pytest.mark.parametrize("change", ["記録なし", "HEAD が違う", "取り込み元が違う", "外の変更", "止まった後の変更"])
+@pytest.mark.parametrize("change", ["記録なし", "HEAD が違う", "マージ元が違う", "外の変更", "止まった後の変更"])
 def test_a_merge_that_is_not_ours_or_was_touched_is_not_resumed(repo, tmp_path, change):
     unit_dir = tmp_path / "unit"
     head = _start_merge(repo, unit_dir)
@@ -181,7 +181,7 @@ def test_a_merge_that_is_not_ours_or_was_touched_is_not_resumed(repo, tmp_path, 
         units_conflict.end_merge(unit_dir)
     elif change == "HEAD が違う":
         units_conflict.begin_merge(unit_dir, "0" * len(head))
-    elif change == "取り込み元が違う":
+    elif change == "マージ元が違う":
         _git(repo, "update-ref", "refs/remotes/origin/sprint/s1", head)
     elif change == "外の変更":
         (repo / "利用者.txt").write_text("書きかけ\n", encoding="utf-8")

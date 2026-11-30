@@ -1,6 +1,6 @@
-"""版の中の設計の文書から触るファイルを求める（`ndf.core.design_results`。#4295）。
+"""コミットの中の設計の文書から触るファイルを求める（`ndf.core.design_results`。#4295）。
 
-文書は設計の手順書（`skills/design/references/design-template.md`）の表の形で作り、git の版の読み取りは本物を打つ。
+文書は設計の手順書（`skills/design/references/design-template.md`）の表の形で作り、git のコミットの読み取りは本物を打つ。
 設計 PR の読み出しは偽にする。
 """
 
@@ -40,7 +40,7 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def _tree(tmp_path: Path, **docs: str) -> units_files.Tree:
-    """`issues/<名前>.md` をコミットした版。名前の `_` は `-` にする。"""
+    """`issues/<名前>.md` を持つコミット。名前の `_` は `-` にする。"""
     repo = tmp_path / "repo"
     (repo / "issues").mkdir(parents=True)
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
