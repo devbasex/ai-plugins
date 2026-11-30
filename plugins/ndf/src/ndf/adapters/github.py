@@ -529,9 +529,7 @@ class GitHub:
 
     def compare_contains(self, base: str, head: str) -> bool:
         """GitHub にある `head` が `base` の HEAD を含むか（比較の状態が `ahead` か `identical`）。GET 1 回で、一覧は 1 件に絞る（#4795）。"""
-        path = f"/repos/{self.repo}/compare/{quote(base, safe='')}...{quote(head, safe='')}"
-        body = self.rest("GET", path, params={"per_page": 1})
-        return isinstance(body, dict) and body.get("status") in ("ahead", "identical")
+        return self.compare_tip(base, head)[0]
 
     def compare_tip(self, base: str, head: str) -> tuple[bool, str]:
         """`compare_contains` と同じ GET 1 回で、`head` が `base` の HEAD を含むかと、比べた `base` の HEAD の SHA を返す（#4795）。
