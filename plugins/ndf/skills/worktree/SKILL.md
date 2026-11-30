@@ -109,21 +109,20 @@ main_dir=$(dirname "$(cd "$(git rev-parse --git-common-dir)" && pwd -P)")   # �
 どちらも `.worktrees/` で一致するため、結果は変わらない。
 
 導入の有無は、利用できる Skill の一覧に `superpowers:using-git-worktrees` が
-含まれるかで判定する。含まれていれば、その Skill を起動して作成を任せ、
-戻ってきたら作られた worktree で依存の用意（[依存の用意](#依存の用意)）を打ってから
-手順 3 へ進む。含まれていなければ 2-2 へ進む。
+含まれるかで判定する。含まれていなければ 2-2 へ進む。含まれていれば、次の順に行う。
 
-起動の前に `.worktrees/` を用意する（外部 Skill は NDF を通らずに作るため、先に無視させる）。
+1. `.worktrees/` を用意する（外部 Skill は NDF を通らずに作るため、先に無視させる）
 
-```bash
-ndf places path worktrees --prepare --cwd "$main_dir"
-```
+   ```bash
+   ndf places path worktrees --prepare --cwd "$main_dir"
+   ```
 
-作られた後に打つ。
+2. その Skill を起動して作成を任せる
+3. 戻ってきたら作られた worktree で依存の用意（[依存の用意](#依存の用意)）を打ち、手順 3 へ進む
 
-```bash
-ndf worktree deps "<作られた worktree のパス>"
-```
+   ```bash
+   ndf worktree deps "<作られた worktree のパス>"
+   ```
 
 ### 2-2. `.worktrees/` の無視は NDF が済ませる
 
