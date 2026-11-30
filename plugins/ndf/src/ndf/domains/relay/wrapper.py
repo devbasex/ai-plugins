@@ -40,7 +40,6 @@ from ndf.domains.relay import (
     account_decide,
     account_registry,
     accounts,
-    hub_decide,
     install,
     launch_inputs,
     launch_target,
@@ -79,6 +78,10 @@ MAJOR_CHANGED_INSTALL_LINE = (
     f"{{root}}/bin/{identity.FINAL_NAME} relay install を打ってから claude を打ち直す"
 )
 NO_UPDATE_REASON = "同じ会話を続ける手では更新しない"
+# 錠を取った直後に書く状態の理由（セグメントはまだ無い。#4575 の決定 7）
+STARTING_REASON = "錠を取った。バージョンの混ざりを確かめる"
+# バージョンの混ざりの判定を通った直後に書く状態の理由（ハブはこれを見て起動したと返す。#4575 の決定 7）
+CHECKED_REASON = "バージョンの混ざりを確かめた。最初のセグメントを始める"
 # 停止で次のセグメントを保留したときに一度だけ端末へ出す 1 行（カットポイントの案内「ndf-relay: の 1 行が出たら従う」が待つ行）
 HALT_LINE = f"ndf-relay: 次のセグメントを起動しない（{STOP_REASON}）。このまま続けるか、/exit する"
 NO_CWD = "作業ディレクトリ {cwd} が無い"
@@ -313,10 +316,20 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
         with signals.held(self.dir / registry.LOCK_FILE, 0) as got:
             if not got:
                 return Ended("refused", f"{self.s.name} のラッパーは既に動いている")
-            others = [r for r in registry.all_running(self.s.state_dir, self.s.environ) if r.name != self.s.name]
-            mix = hub_decide.mixed(self.s.version, others)
+            # 前の実行が残したシグナルファイルは、混在の判定で待つ前に消す。待つ間に届いた停止は、最初の子を起動する前に処理する
+            stop_signal.drop_stop(self.dir)
+            # ほかのラッパーを確かめる前に自分のバージョンを書き、同時に起動したラッパーに旧い NDF と読ませない。判定を通るまでは
+            # `starting` と書き、ハブに起動したと返させない（#4575 の決定 7）
+            self._write_state(registry.STARTING, STARTING_REASON)
+            _, mix = registry.checked_mix(self.s.state_dir, self.s.environ, self.s.version, self.s.name, self.clock, time.sleep)
             if not mix.ok:
+                self._write_state("stopped", mix.reason)
                 return Ended("precondition", mix.reason)
+            # 待つ間に届いた停止は `running` を書く前に処理する。先に書くと、ハブが起動しないラッパーを起動したと返す
+            if stop_signal.has_stop(self.dir):
+                stop_signal.drop_stop(self.dir)
+                return self._end(Ended("", STOP_REASON))
+            self._write_state("running", CHECKED_REASON)
             try:
                 with wrapper_winsize.following(lambda: None if self.section is None else self.section.child):
                     return self._loop(prompt)
@@ -326,7 +339,7 @@ class Wrapper(GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSteps, BusySte
                     self.fetcher.close()
 
     def _loop(self, prompt: str) -> Ended:
-        stop_signal.drop_stop(self.dir)  # 前の実行が残したシグナルファイルで、始めたばかりの実行を止めない
+        # 前の実行が残したシグナルファイルは `run` が錠の直後に消してある（始めたばかりの実行を止めない）
         halt_shown = False
         ended = self._first_start(prompt)
         if ended is not None:

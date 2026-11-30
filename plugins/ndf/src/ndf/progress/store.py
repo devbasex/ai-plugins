@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import json
 import logging
 import os
 import time
@@ -31,6 +32,7 @@ import sqlalchemy as sa
 import tenacity
 from sqlalchemy import event as sa_event
 
+from ndf import process_group
 from ndf.contracts import limits
 from ndf.core import durable
 from ndf.progress import backup as _backup
@@ -661,6 +663,43 @@ def run_lock(store: Store, machine_id: str) -> Iterator[None]:
     lock = _pg_run_lock(store, machine_id) if store.path is None else _file_run_lock(store.path, machine_id)
     with lock:
         yield
+
+
+# 工程を流す作業の保存先（チェックアウトの保存先の下）と、起動した作業が排他を取るまで置く起動のマーカー（作業の保存先の下）
+WORK_DIR = "progress-work"
+LAUNCH_FILE = "launched.json"
+
+
+def work_root(root: Path, machine_id: str) -> Path:
+    """ステートマシンごとの作業の保存先（プランの実行の保存先と作業の記録）。名前はステートマシンの識別子の sha256 の頭。"""
+    return root / WORK_DIR / hashlib.sha256(machine_id.encode()).hexdigest()[: model.REPO_KEY_LENGTH]
+
+
+def launch_path(root: Path, machine_id: str) -> Path:
+    """起動のマーカー。`next` が作業を起動した後、作業が排他を取るまでの間だけ置く（中身は作業の組の番号）。"""
+    return work_root(root, machine_id) / LAUNCH_FILE
+
+
+def launching(store: Store, machine_id: str) -> bool:
+    """起動した作業がまだ排他を取っていないか（起動のマーカーがあり、マーカーの組が生きている）。"""
+    try:
+        raw = json.loads(launch_path(store.root, machine_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # noqa: NDF401 ファイル: マーカーが無い・書きかけなら起動した作業は無い
+        return False
+    pid = raw.get("pid") if isinstance(raw, dict) else None
+    return isinstance(pid, int) and pid > 0 and process_group.group_alive(pid)
+
+
+def is_live(store: Store, machine_id: str) -> bool:
+    """同じステートマシンを流す作業（か `next`）が動いているか。排他を取れないか、起動した作業がまだ排他を取っていなければ動いている。
+
+    `ndf progress wait`（`ndf.progress.run`）と、再開の指示の分類（`ndf.progress.plan.run`。#4575）が同じ判定を使う。"""
+    try:
+        with run_lock(store, machine_id):
+            held = launching(store, machine_id)
+    except model.Refused:
+        held = True
+    return held
 
 
 def _run_lock_path(path: Path, machine_id: str) -> Path:

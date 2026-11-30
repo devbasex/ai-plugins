@@ -600,7 +600,7 @@ def test_start_refuses_a_file_for_a_plan_of_an_older_version_and_points_to_resum
         plan.start_from(conn, REPO, inputs)
     assert _view(opened, pid)[0].state == "pending"
     with store.transaction(opened) as conn:
-        assert plan.resume_plan(conn, REPO, body["name"]) == pid
+        assert plan.resume_plan(conn, REPO, body["name"]) == (pid, "pending")
     view, rows = _view(opened, pid)
     assert view.state == "running" and list(rows) == ["a"]
 
@@ -865,7 +865,7 @@ def advanced(monkeypatch):
     """`lanes run` が耐久ワークフローへ渡す保存先（`run.Where`）を記録し、進めずに断る。"""
     seen = []
 
-    def advance(where, name, policy):
+    def advance(where, name, policy, before=None):
         seen.append(where)
         raise model.Refused("進めない")
 

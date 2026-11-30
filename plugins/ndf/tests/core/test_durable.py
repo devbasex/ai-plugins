@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import pytest
 
 from ndf.core import durable, loop
@@ -71,3 +73,46 @@ def test_launch_names_executor_and_application_after_the_key(tmp_path):
     retired = root / "dbos" / "retired" / f"{name}.sqlite"
     records = durable.workflows(f"sqlite:///{retired}")
     assert [(r.run_name, r.workflow_id, r.status) for r in records] == [(name, "wf-named", "SUCCESS")]
+
+
+@pytest.fixture
+def ordered(monkeypatch):
+    """`session` の中の段取り（ロック・片付け・DBOS の起動と終了・退避）を差し替え、呼ばれた順を記録する。"""
+    order: list[str] = []
+
+    @contextmanager
+    def lock(_root, _key, _url=None, wait=True):
+        order.append("lock")
+        try:
+            yield _root
+        finally:
+            order.append("unlock")
+
+    monkeypatch.setattr(durable, "run_lock", lock)
+    monkeypatch.setattr(durable, "sweep", lambda _root: order.append("sweep"))
+    monkeypatch.setattr(durable, "launch", lambda _url, _key: order.append("launch"))
+    monkeypatch.setattr(durable, "shutdown", lambda: order.append("shutdown"))
+    monkeypatch.setattr(durable, "retire", lambda _root, _key: order.append("retire"))
+    return order
+
+
+def test_session_calls_before_after_the_lock_and_before_dbos_starts(tmp_path, ordered):
+    # #4575 の決定 2: 直接打った `run` は、実行のキーのロックを取った後、DBOS を起動する前に指示を書く
+    root = tmp_path / "state"
+    with durable.session(root, "k", before=lambda: ordered.append("before")):
+        ordered.append("body")
+    durable.release_store(root)
+    assert ordered == ["lock", "before", "sweep", "launch", "body", "shutdown", "retire", "unlock"]
+
+
+def test_session_does_not_start_dbos_when_before_fails(tmp_path, ordered):
+    root = tmp_path / "state"
+
+    def fail() -> None:
+        raise RuntimeError("書けない")
+
+    with pytest.raises(RuntimeError, match="書けない"):
+        with durable.session(root, "k", before=fail):
+            ordered.append("body")
+    durable.release_store(root)
+    assert ordered == ["lock", "unlock"]

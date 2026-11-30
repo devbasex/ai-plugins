@@ -24,6 +24,8 @@
 - 認証の失敗で `/goal` が外れたレーンを再起動する: 入力の先頭に `/goal` を置き、`ndf progress next <スプリントの ID>` で
   止まった所から続ける（`goal_prompt`。#3243）。開発ループの行は `ndf loop get <レーン>` で続ける。アカウントが
   使えるかは `account_ok` が自分のサブコマンド（`ndf relay account show`）で読む
+- 再開の指示（#4575）による開発ループの行の起動し直しと、指示を受けた行の回答の後の起動は、並びの先頭に
+  `ndf loop start <レーン> --row <ID> --session <S> --takeover` を置き、消えた会話が持つオーナーのキーを引き継ぐ（決定 8）
 
 ラッパーの名前は `<計画>-<レーン>-<要約>` に固定し、同じレーンを 2 本起動しない（ラッパーが動いていれば `spawn` が断る）。
 要約はリポジトリ・計画・レーンの 3 つから作る。ラッパーの登録簿は利用者単位で共通なので、別のリポジトリが同じ
@@ -53,7 +55,7 @@ from typing import Any, Callable, NamedTuple, Optional
 
 from ndf import identity
 from ndf.adapters import claude
-from ndf.contracts import causes, result
+from ndf.contracts import result
 from ndf.contracts import named_cap
 from ndf.progress import command
 from ndf.progress.lane import CANCELLED, LaneRow, PlanView
@@ -63,6 +65,7 @@ DEFAULT_MODE = "standard"
 # レーンの conductor の役（ラッパーの登録簿の role）
 ROLE = command.ACTOR
 REFUSAL_CAP = named_cap.REFUSAL
+REFUSAL_NO_SEAT = named_cap.NO_SEAT
 # マシンのレーン数の上限に当たって起動を待たせた理由（machine.RULE もこれを指す）
 MACHINE_LANES = "machine-lanes"
 # 止めた計画で実行中のスプリントを中止する理由
@@ -235,10 +238,24 @@ def cancel_commands(sprint_id: str, loop: Optional[str] = None) -> list[dict[str
     return [*halt, cancel, end]
 
 
-def resume_commands(sprint_id: str, loop: Optional[str] = None) -> list[dict[str, Any]]:
-    """回答が載った行で、回答の後の next のマーカーを書いてから続けるコマンドの並び（`loop` は開発ループの行のループの名前）。"""
+def takeover_command(sprint_id: str, loop: str) -> dict[str, Any]:
+    """開発ループのオーナーのキーを、消えた会話から引き継ぐコマンド（#4575 の決定 8）。`--session` は起動された conductor が
+    自分のセッションで埋める。作業を実行中にした後、ループを始める前に消えた作業では、このコマンドがループを始める。"""
+    return result.command("loop", "start", loop, "--row", sprint_id, "--takeover", ask=("session",))
+
+
+def _taking_over(sprint_id: str, loop: Optional[str], takeover: bool) -> list[dict[str, Any]]:
+    """`takeover` かつ開発ループの行なら、並びの先頭に置く引き継ぎ。ほかは空（スプリントの行にはキーが無い）。"""
+    return [takeover_command(sprint_id, loop)] if takeover and loop is not None else []
+
+
+def resume_commands(sprint_id: str, loop: Optional[str] = None, takeover: bool = False) -> list[dict[str, Any]]:
+    """回答が載った行で、回答の後の next のマーカーを書いてから続けるコマンドの並び（`loop` は開発ループの行のループの名前）。
+
+    `takeover` なら、開発ループの行は引き継ぎを `row resumed` より前に置く。先に `row resumed` を打つと回答の後の起動の
+    候補から外れ、続くキーの取得に失敗すると同じ回答では起動し直せない（#4575）。"""
     mark = result.command("lanes", "row", "resumed", sprint_id)
-    return [mark, _going_on(sprint_id, loop)]
+    return [*_taking_over(sprint_id, loop, takeover), mark, _going_on(sprint_id, loop)]
 
 
 # 再起動の入力の先頭に置く、claude の目標を入れる命令（#3243）
@@ -268,10 +285,12 @@ def start_prompt(plan: str, lane: str, lane_table: str, row: LaneRow) -> str:
     return f"{_goal_line(_workflow_args(lane, row))} {GOAL_END}。{prompt(plan, lane, commands)}"
 
 
-def goal_prompt(plan: str, lane: str, sprint_id: str, loop: Optional[str] = None) -> str:
-    """認証の失敗で `/goal` が外れたレーンを再起動する入力。目標を入れ直し、スプリントを止まった所から続ける。"""
+def goal_prompt(plan: str, lane: str, sprint_id: str, loop: Optional[str] = None, takeover: bool = False) -> str:
+    """認証の失敗で `/goal` が外れたレーンを再起動する入力（再開の指示による起動し直しも使う。#4575）。目標を入れ直し、
+    スプリントを止まった所から続ける。`takeover` なら、開発ループの行は引き継ぎを並びの先頭に置く。"""
     args = ["--loop", loop] if loop is not None else []
-    return f"{_goal_line(args)} {GOAL_END}。{prompt(plan, lane, [_going_on(sprint_id, loop)])}"
+    commands = [*_taking_over(sprint_id, loop, takeover), _going_on(sprint_id, loop)]
+    return f"{_goal_line(args)} {GOAL_END}。{prompt(plan, lane, commands)}"
 
 
 def prompt(plan: str, lane: str, commands: list[dict[str, Any]]) -> str:
@@ -282,11 +301,15 @@ def prompt(plan: str, lane: str, commands: list[dict[str, Any]]) -> str:
 
 class Seat(NamedTuple):
     """置き換えの起動の席（`<レーンのステートマシンの ID>:<行のキー>`）と、続きの起動か（#3989 の決定 7）。`held` は起動の許可が
-    数えたうちラッパーが動いていない稼働中のレーンの名前で、ハブはそれも数えて最終の判定をする（決定 3）。"""
+    数えたうちラッパーが動いていない稼働中のレーンの名前で、ハブはそれも数えて最終の判定をする（決定 3）。
+
+    `entry` は打つ `bin/ndf` で、None なら打つたびに選ぶ（`installed_entry`）。同じ起動の中の席なしの打ち直しが、最初の起動と
+    同じ導入先を使い、選び直さないために渡す（#4575 の決定 6）。"""
 
     seat: str
     seated: bool = False
     held: tuple[str, ...] = ()
+    entry: Optional[Path] = None
 
 
 def spawn(repo: str, plan: str, lane: str, cwd: Path, first: str, run: Optional[Any] = None) -> dict[str, Any]:
@@ -294,20 +317,28 @@ def spawn(repo: str, plan: str, lane: str, cwd: Path, first: str, run: Optional[
 
     ラッパーは `cwd` で読んだ今の有効な導入の `bin/ndf` で起動する（`installed_entry`）。
     """
-    return _relay(_spawn_argv(repo, plan, lane, cwd, first, []), run, "ラッパーを起動できない")
+    return _spawn(cwd, None, _spawn_args(repo, plan, lane, cwd, first, []), run)
 
 
 def replace(repo: str, plan: str, lane: str, cwd: Path, first: str, seat: Seat) -> dict[str, Any]:
     """同じ名前のラッパーを、ハブが上限を判定した後に止めて置き換える（`--replace --seat <席>`）。`seat.seated` なら行を始めた
-    起動の席を使う続きの起動（`--seated`。ハブは本数を判定しない）にする（#3989 の決定 7）。"""
+    起動の席を使う続きの起動（`--seated`。ハブは本数を判定しない）にする（#3989 の決定 7）。`seat.entry` があればその `bin/ndf` で
+    打ち、導入先を選び直さない（#4575 の決定 6）。"""
     own = ["--replace", "--seat", seat.seat, *(["--seated"] if seat.seated else [])]
     own += [word for name in seat.held for word in ("--held", name)]
-    return _relay(_spawn_argv(repo, plan, lane, cwd, first, own), None, "ラッパーを起動できない")
+    return _spawn(cwd, seat.entry, _spawn_args(repo, plan, lane, cwd, first, own), None)
 
 
-def _spawn_argv(repo: str, plan: str, lane: str, cwd: Path, first: str, own: list[str]) -> list[str]:
-    args = ["relay", "spawn", "--name", wrapper_name(repo, plan, lane), *own, "--cwd", str(cwd), "--role", ROLE, "--plan", plan, first]
-    return [str(installed_entry(cwd)), *args]
+def _spawn(cwd: Path, entry: Optional[Path], args: list[str], run: Optional[Any]) -> dict[str, Any]:
+    """`spawn` と `replace` が共有する `ndf relay spawn` の打ち方と失敗の文。`entry` が None なら `cwd` で読んだ今の有効な
+    導入の `bin/ndf` で打つ（`installed_entry`）。"""
+    ndf = str(entry if entry is not None else installed_entry(cwd))
+    return _relay([ndf, *args], run, "ラッパーを起動できない")
+
+
+def _spawn_args(repo: str, plan: str, lane: str, cwd: Path, first: str, own: list[str]) -> list[str]:
+    """`ndf relay spawn` の引数（打つ `bin/ndf` を除く）。"""
+    return ["relay", "spawn", "--name", wrapper_name(repo, plan, lane), *own, "--cwd", str(cwd), "--role", ROLE, "--plan", plan, first]
 
 
 def stop(repo: str, plan: str, lane: str, run: Optional[Any] = None) -> dict[str, Any]:
@@ -385,7 +416,7 @@ def read_spawn(stdout: str, stderr: str, returncode: int) -> dict[str, Any]:
 
     結果 JSON が読めなければ、詳細は標準エラーの末尾（無ければ終了コード）にする。ハブが本数の上限で断った結果
     （`items` に `refusal: "max-named"`）は、起動の待ち（`waiting`。理由 `machine-lanes`）にする（#3989 の決定 7）。
-    ハブのほかの断り（`cause` の種類が `refused`。続きの起動の席が登録簿と合わない）には `refused` を載せる（#4836）。
+    登録簿に席が無いと断った結果（`refusal: "no-seat"`）は、`no_seat` を真にする（呼び手が起動の許可を通して打ち直す。#4575 の決定 6）。
     """
     try:
         out = _last_line(stdout, {})
@@ -393,28 +424,19 @@ def read_spawn(stdout: str, stderr: str, returncode: int) -> dict[str, Any]:
         out = {}
     ok = out.get("status") == result.OK
     detail = out.get("summary") if out else (stderr.strip()[-300:] or f"終了コード {returncode}")
-    refusal = _cap_refusal(out) if isinstance(out, dict) and not ok else None
+    refused = isinstance(out, dict) and not ok
+    refusal = _hub_refusal(out, REFUSAL_CAP) if refused else None
     if refusal is not None:
         wait = {"reason": MACHINE_LANES, "machine_lanes": refusal.get("running"), "cap": refusal.get("cap"), "unreadable": []}
         return {"ok": False, "waiting": wait, "detail": detail}
-    if not ok and causes.kind_of(out.get("cause")) == "refused":
-        return {"ok": False, "detail": detail, "refused": True}
+    if refused and _hub_refusal(out, REFUSAL_NO_SEAT) is not None:
+        return {"ok": False, "no_seat": True, "detail": detail}
     return {"ok": ok, "detail": detail}
 
 
-def continued(seated: Callable[[], dict[str, Any]], admitted: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    """続きの起動（`seated`）を打ち、ハブが席で断ったら（`refused`）行を始める起動と同じ許可と上限の判定（`admitted`）で打ち直す。
-
-    登録簿の行が席を持たない（席なしの `ndf relay spawn` が書いた `seat: null`）・行が無いと、続きの起動は何度打っても断られる。
-    許可を通る置き換えは登録簿へ席を書くので、その後の続きの起動は通る（#4836）。
-    """
-    got = seated()
-    return admitted() if got.get("refused") else got
-
-
-def _cap_refusal(out: dict[str, Any]) -> Optional[dict[str, Any]]:
-    """ハブの本数の上限の断り（`items` の `refusal: "max-named"` の項目）。無ければ None。"""
+def _hub_refusal(out: dict[str, Any], kind: str) -> Optional[dict[str, Any]]:
+    """ハブの断りの項目（`items` の `refusal` が `kind` の項目）。無ければ None。"""
     items = out.get("items")
     if not isinstance(items, list):
         return None
-    return next((i for i in items if isinstance(i, dict) and i.get("refusal") == REFUSAL_CAP), None)
+    return next((i for i in items if isinstance(i, dict) and i.get("refusal") == kind), None)

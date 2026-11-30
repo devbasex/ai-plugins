@@ -431,3 +431,38 @@ def test_close_lap_refusals() -> None:
     halted = _apply(state, ctl.stop(state, _ctx(None), "human", "", True))
     h = ctl.close_lap(halted, _ctx(), lap_decide.LapFacts(), TTL)
     assert h.kind == ctl.REFUSED and h.next is None and not h.events
+
+
+def test_4575_takeover_takes_a_live_lease_of_another_session_for_the_same_row() -> None:
+    """#4575 の決定 8: `--takeover` は、同じ作業（`row`）に結び付いたループの期限内のキーを引き継ぐ。引き継いだ後、前の
+    セッションのキーを確かめる書き込みは断られる。"""
+    state = _apply(rec.LoopState(), ctl.start(rec.LoopState(), _ctx(), TTL, "t1"))
+    state = _apply(state, ctl.open_lap(state, _ctx(), (1,)))
+    state = _apply(state, ctl.decide_mode(state, _ctx(), "standard", "設計が要る", MODES))
+    assert ctl.start(state, _ctx("s2", now=20.0), TTL, "t1").kind == ctl.REFUSED
+    taken = ctl.start(state, _ctx("s2", now=20.0), TTL, "t1", takeover=True)
+    assert _kinds(taken) == [rec.LEASE_TAKEN]
+    after = _apply(state, taken)
+    assert after.holder == "s2" and after.row == "t1"
+    assert ctl.close_lap(after, _ctx("s1", now=21.0), lap_decide.LapFacts(), TTL).kind == ctl.REFUSED
+    assert not ctl.close_lap(after, _ctx("s2", now=21.0), lap_decide.LapFacts(), TTL).refused
+
+
+def test_4575_takeover_binds_a_loop_not_yet_bound_or_not_started() -> None:
+    """結び付きの無いループは引き継いで結び付け、始まっていないループは通常どおりキーを取って結び付ける。"""
+    unbound = _running((1,))
+    taken = ctl.start(unbound, _ctx("s2", now=20.0), TTL, "t1", takeover=True)
+    assert _kinds(taken) == [rec.LEASE_TAKEN, rec.ROW_BOUND] and _apply(unbound, taken).holder == "s2"
+    fresh = ctl.start(rec.LoopState(), _ctx("s2"), TTL, "t1", takeover=True)
+    assert _kinds(fresh) == [rec.LEASE_TAKEN, rec.ROW_BOUND]
+
+
+def test_4575_takeover_refuses_another_row_a_halted_loop_and_a_missing_row() -> None:
+    """別の作業のループ・止めたループは引き継がない。`--row` の無い `--takeover` は引数の誤り。"""
+    state = _apply(rec.LoopState(), ctl.start(rec.LoopState(), _ctx(), TTL, "t1"))
+    other = ctl.start(state, _ctx("s2", now=20.0), TTL, "t2", takeover=True)
+    assert other.kind == ctl.REFUSED and not other.events
+    halted = _apply(state, ctl.stop(state, _ctx(None), "organizer", "", True))
+    assert ctl.start(halted, _ctx("s2", now=20.0), TTL, "t1", takeover=True).kind == ctl.REFUSED
+    missing = ctl.start(state, _ctx("s2", now=20.0), TTL, None, takeover=True)
+    assert missing.kind == ctl.INVALID and not missing.events

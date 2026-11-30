@@ -720,8 +720,8 @@ def read_presented(root: Path, q: Question) -> Target:
 
 # オーガナイザーのリリースの回答の語 → 承認ゲートの回答の語（`release.take_reply` と、中継を確かめる `answering` が共有する）
 ORGANIZER_ANSWERS = {plan.RELEASED: run.APPROVED, plan.REJECTED: run.REJECTED}
-# リクエストの中身の kind（計画のステートマシンのリクエスト。リクエストの ID の頭にも使う）
-RELEASE_KIND = "lane-release"
+# リクエストの中身の kind（計画のステートマシンのリクエスト。リクエストの ID の頭にも使う）。値は `progress.plan` が持つ
+RELEASE_KIND = plan.RELEASE_KIND
 
 
 def presentation_key(t: Target) -> str:
