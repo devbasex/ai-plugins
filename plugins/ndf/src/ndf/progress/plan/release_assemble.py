@@ -643,7 +643,7 @@ def advance_assembly(spec: Mapping[str, Any], batch: Sequence[str], ports: Ports
     try:
         if now["phase"] == NONE:
             record = _previous(view)
-            # 出し終えた版上げは、マージ済みの PR と同じく、リモートのブランチを消さず止めもしない
+            # 出し終えた版上げのブランチは `release_ready` を閉じる時に扱う。ここで残っていても消さず、止めもしない
             unsettled = record is not None and not _released(view, record) and _bump_left(record, ports)
             step = next_assembly({"unsettled": unsettled, "started": False})
             if step == CLEANUP and record is not None:
@@ -795,6 +795,20 @@ def _cleanup_rejected(spec: Mapping[str, Any], ready: lane.Request, ports: Ports
     return _finish_release(spec, ready, CLEANUP, leftover)
 
 
+def _close_released(spec: Mapping[str, Any], ready: lane.Request, ports: Ports) -> dict[str, Any]:
+    """出し終えた版上げを片付けて `release_ready` を閉じる。
+
+    `strict` の squash で閉じた PR のブランチは GitHub が消さないので、ここで消す。条件に当たらず残る場合も止めない。
+    開いたままの PR は閉じない。
+    """
+    got = ports.pull(int(ready.body["pr"]))
+    if got is not None and got["state"] != PR_OPEN:
+        done, reason = cleanup_bump(ready.body, ports)
+        if not done:
+            log.warning("出し終えた版上げのブランチを残す", extra={"ready": ready.key, "reason": reason})
+    return _finish_release(spec, ready, "close")
+
+
 def _settle_seen(ready: lane.Request, to_record: bool, ports: Ports) -> dict[str, Any]:
     """承認の後の観測（`next_settle` の `seen`）と、そろったリリース記録 `released`・実行が一覧に現れない `unlisted`。
     外を読むのは要る分だけで、リリース記録は承認で結果の記録が残る間だけ読む。"""
@@ -865,7 +879,7 @@ def advance_settle(spec: Mapping[str, Any], ready: str, ports: Ports) -> dict[st
         if step == "record":
             return _record(spec, request, _recorded_result(request, seen["released"], ports))
         if step == "close":
-            return _finish_release(spec, request, step)
+            return _close_released(spec, request, ports)
         if step == CLEANUP:
             return _cleanup_rejected(spec, request, ports)
         if step == "stuck":

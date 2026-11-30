@@ -168,19 +168,22 @@ def test_4304_a_release_landed_by_squash_is_recorded_from_the_closed_pull(opened
     assert ra.advance_settle(where, ready, hub.ports())["step"] == "record"
 
 
-@pytest.mark.parametrize("head", ["c1", "c9"])
-def test_4304_the_branch_of_a_release_landed_by_squash_is_left_alone_by_the_next_assembly(opened, where, head):
+@pytest.mark.parametrize(("head", "left"), [("c1", {}), ("c9", {"release/v1.0.1": "c9"})])
+def test_4304_the_branch_of_a_release_landed_by_squash_is_deleted_only_on_the_recorded_head(opened, where, head, left):
     pid = where["plan_id"]
     hub = _settle_hub()
     _first, ready, _sid = _answered(opened, where, hub)
     _land(hub)
     hub.pulls[900] = {"state": "closed", "head": "c1"}
+    hub.branches["release/v1.0.1"] = head
     while ra.advance_settle(where, ready, hub.ports()).get("stale") is not True:
         pass
-    hub.branches["release/v1.0.1"] = head
+    assert hub.branches == left
+    hub.calls.clear()
     second = release_request(opened, pid)
     assert ra.advance_assembly(where, [second], hub.ports())["step"] == "start"
-    assert hub.calls == [("dispatch", "assemble", None)] and hub.branches == {"release/v1.0.1": head}
+    # 残ったブランチは、次の組み立てで消さず、止めもしない
+    assert hub.calls == [("dispatch", "assemble", None)] and hub.branches == left
 
 
 def test_4304_a_rejected_release_is_recorded_then_cleaned_up_then_closed(opened, where):

@@ -529,7 +529,7 @@ contracts/
   - 事後条件: `start` では、開始の記録（`release_assembly_started`。無ければ書く）の世代のプランが起動している。`ready` では `release_ready` が開いている（中身は、世代の番号・開始の記録の並び・版上げの PR・承認資料と質問のファイルのパス・提示した HEAD・資料の SHA-256）。`stuck` では `release_stuck` が開いている（中身は、世代の番号・止まったステップ・理由・作った PR とブランチ・計画が記録した HEAD）
   - 副作用: 自分のサブコマンド（`ndf route`・`ndf plan`）の起動、GitHub の呼び出し、ステートマシンへの追記
 - `advance_settle`
-  - 事後条件: `merge` では `release_dispatched` がある。`record` では、`release_ready` の並びの各リクエストに `release_recorded` があり、各レーンの作業に回答が載っている。`close` では `release_ready` が閉じている。`cleanup`（却下だけ）では、片付けを行った後に `release_ready` が閉じていて、削除できないブランチがあれば同じトランザクションで `release_leftover` が開いている。順は、承認では `record` → `close`、却下では `record` → `cleanup` である。`release_ready` が開いている間しか `Settle` が出ないので、片付けより先に閉じない
+  - 事後条件: `merge` では `release_dispatched` がある。`record` では、`release_ready` の並びの各リクエストに `release_recorded` があり、各レーンの作業に回答が載っている。`close` では、出し終えた版上げを片付けた後に `release_ready` が閉じている（削除できないブランチは残し、リクエストは開かない）。`cleanup`（却下だけ）では、片付けを行った後に `release_ready` が閉じていて、削除できないブランチがあれば同じトランザクションで `release_leftover` が開いている。順は、承認では `record` → `close`、却下では `record` → `cleanup` である。`release_ready` が開いている間しか `Settle` が出ないので、片付けより先に閉じない
   - 副作用: 同上
 - `recorded_head`
   - 事後条件: 並びを前から読み、親が直前の値と同じコミットだけで値を進める。親が違うコミットに当たったら、そこで止めて、それより後ろも読まない
@@ -568,7 +568,7 @@ contracts/
 | `next_settle` | 起動の記録があり、リリース記録がそろわず、実行が残っているか一覧にまだ無い | `wait` |
 | `next_settle` | 起動の記録があり、実行がすべて終わったのに、リリース記録がそろわない | `stuck`（`release_stuck` を開く） |
 | `next_settle` | 次の両方に当たる。(1) 回答が `rejected` である、または版上げの PR がマージされてリリース記録がそろっている。(2) `release_recorded` の無いリクエストがある | `record` |
-| `next_settle` | 全リクエストに `release_recorded` があり、`release_ready` が開いていて、回答が `approved` | `close` |
+| `next_settle` | 全リクエストに `release_recorded` があり、`release_ready` が開いていて、回答が `approved` | `close`（出し終えた版上げを片付けてから `release_ready` を閉じる） |
 | `next_settle` | 全リクエストに `release_recorded` があり、`release_ready` が開いていて、回答が `rejected` | `cleanup`（片付けの後に `release_ready` を閉じる。片付かなければ `release_leftover` も開く） |
 | `next_settle` | `release_ready` が閉じている | `done` |
 
