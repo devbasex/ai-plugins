@@ -13,8 +13,16 @@
 
 ## [ndf 11.0.60] - 2026-11-30
 
-- 要求仕様書を要求の正にし、Issue の本文を報告のまま残す（#4735）（#4760）
-- CHANGELOG をファイルとして持つことをやめ、変更点を GitHub Release で届ける（#4933）
+### 利用者向けの変化
+
+- 守る要求は、リポジトリで管理する要求仕様書（`issues/issue-<番号>-requirements.md`）に書くようになった。Issue の本文は起票した人の報告のまま残る（#4760）
+- 要求仕様書はコマンド `ndf records requirements show` で読む（#4760）
+- 同じ要求仕様書で扱う Issue が複数あるときは、まとめ用の Issue を 1 件起票する（#4760）
+- 受け入れ条件ごとの確認の表は、リリースの時点でリリース記録にコピーし、`ndf records close-release` が Issue を閉じて表を整理する（#4760）
+
+### 移行の手順
+
+- 更新の前に始めた作業は、`requirements-design` の `references/in-progress-work.md` の手当てを 1 回行ってから再開する（#4760）
 
 ## [ndf 11.0.59] - 2026-11-30
 
