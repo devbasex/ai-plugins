@@ -14,6 +14,10 @@
 行のマーカー・末尾の署名の前までで、コードブロックの中の行は見出しにも箇条にも数えない。closing keywords と参照だけの行は項目に入れず、
 文の中や題名に混ざった closing keywords は語を外して参照だけを残す（`Fixes #12` → `#12`）。版上げの PR の本文に写ると、
 本番へのマージで課題を閉じうるため。コードブロックの中の行は GitHub が closing keywords として読まないので変えない。
+
+読む側（`blocks` から `mismatched` まで）は、版上げの PR の本文のブロックを読み戻し、版上げのコミットの行 `Ndf-Notes` の値と照らす。
+マーカーは行頭に置いた行だけを数える。組んだブロックの中の行は、マーカーとは別に行頭の `- `・見出し・空行か字下げした行なので、
+PR の本文がマーカーを引用しても組を取り違えない。
 """
 
 from __future__ import annotations
@@ -21,13 +25,13 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
-from typing import NamedTuple
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, NamedTuple
 
 from ndf import identity
 from ndf.contracts import facts, limits
 from ndf.contracts.closing import CLOSING
-from ndf.domains.release import approval_decide
+from ndf.domains.release import approval_decide, record_decide
 
 _NS = identity.FIXED_WORDS["workflow_namespace"]
 START_MARK = f"<!-- {_NS}:release-notes"
@@ -48,6 +52,15 @@ _REPLACE = re.compile(r"^-\s+#(\d+)\s*[:：]\s*(\S.*?)\s*$")
 _TAIL_REFS = re.compile(r"(?:\s*[（(]#\d+[^）)]*[）)])+\s*$")
 # closing keywords の行で、語と参照のほかに残ってよい字
 _CLOSING_REST = " \t-*,、"
+# 行頭のマーカーの行（開始の行の単位・バージョン・番号と、終わりの行）。行末の空白と CR はマーカーの範囲に含めない
+_START_LINE = re.compile(
+    rf"^{re.escape(START_MARK)} (?P<unit>\S+) (?P<version>\S+) (?P<pulls>none|#\d+(?: #\d+)*) -->(?=[ \t\r]*$)", re.MULTILINE
+)
+_ANY_START = re.compile(rf"^{re.escape(START_MARK)} ", re.MULTILINE)
+_END_LINE = re.compile(rf"^{re.escape(END_MARK)}(?=[ \t\r]*$)", re.MULTILINE)
+_NOTES_LINE = re.compile(rf"^{TRAILER}: (?P<unit>\S+) (?P<version>\S+) (?P<sha256>[0-9a-f]{{64}})[ \t\r]*$", re.MULTILINE)
+# 承認資料の行「当たらなかった置き換える箇条: …」の見出しの部分
+_UNMATCHED_LABEL = "当たらなかった置き換える箇条: "
 # 提示のコメントの形の長さを求めるときの、提示したコミットと資料の SHA-256 の仮の値
 _HEAD_PLACEHOLDER, _SHA256_PLACEHOLDER = "0" * 40, "0" * 64
 
@@ -71,6 +84,17 @@ class Sections(NamedTuple):
     changes_present: bool
     migration: tuple[str, ...]
     replaces: tuple[Replace, ...]
+
+
+class Block(NamedTuple):
+    """本文から読み戻した 1 組のブロック。`start` は開始のマーカーの行の先頭、`end` は終わりのマーカーの末尾（`text == 本文[start:end]`）。"""
+
+    unit: str
+    version: str
+    pulls: tuple[int, ...]
+    start: int
+    end: int
+    text: str
 
 
 class PullBody(NamedTuple):
@@ -298,7 +322,7 @@ def _pull_list(numbers: Sequence[int]) -> str:
 def unmatched_line(unmatched: Sequence[Replace]) -> str:
     """承認資料の行「当たらなかった置き換える箇条: …」（`#<書いた PR> → #<指す PR>: <文>` を並べる）。"""
     listed = "、".join(f"#{r.source} → #{r.target}: {r.text}" for r in unmatched) if unmatched else "無し"
-    return f"{_ITEM}当たらなかった置き換える箇条: {listed}"
+    return f"{_ITEM}{_UNMATCHED_LABEL}{listed}"
 
 
 def placement_lines(representative: str, outside: Sequence[int], unplaced: Sequence[int], unmatched: Sequence[Replace]) -> list[str]:
@@ -308,3 +332,78 @@ def placement_lines(representative: str, outside: Sequence[int], unplaced: Seque
         f"{_ITEM}どの単位の変更点にも載らない PR: {_pull_list(unplaced)}",
         unmatched_line(unmatched),
     ]
+
+
+def blocks(text: str) -> list[Block]:
+    """本文から、開始と終わりのマーカーがそろった組を読み戻す。間に別の開始のマーカーがある組と、片方だけのマーカーは返さない。"""
+    marks = sorted([(m.start(), "start") for m in _ANY_START.finditer(text)] + [(m.start(), "end") for m in _END_LINE.finditer(text)])
+    out = []
+    for (pos, kind), (end_pos, after) in zip(marks, marks[1:]):
+        start = _START_LINE.match(text, pos) if kind == "start" and after == "end" else None
+        if start is None:
+            continue
+        end = end_pos + len(END_MARK)
+        pulls = () if start["pulls"] == "none" else tuple(int(w[1:]) for w in start["pulls"].split())
+        out.append(Block(start["unit"], start["version"], pulls, pos, end, text[pos:end]))
+    return out
+
+
+def inner_spans(text: str) -> list[tuple[int, int]]:
+    """組になったマーカーごとの、開始のマーカーの行の先頭から終わりのマーカーの行の末尾までの範囲（伏せ字の規則を当てる範囲）。"""
+    return [(b.start, b.end) for b in blocks(text)]
+
+
+def _replace_unmatched_line(text: str, line: str) -> str:
+    return re.sub(rf"^{re.escape(_ITEM + _UNMATCHED_LABEL)}[^\r\n]*", lambda _: line, text, flags=re.MULTILINE)
+
+
+def replace_blocks(body: str, notes: Sequence[UnitNotes], unmatched: str) -> str:
+    """本文の単位ごとのブロックと、ブロックの外の「当たらなかった置き換える箇条」の行だけを置き換える。
+
+    `notes` の単位とバージョンのブロックが本文に無ければ `NotesError`。行が本文に無ければ足さない。
+    """
+    found = blocks(body)
+    keys = {(b.unit, b.version) for b in found}
+    missing = [f"{n.unit} {n.version}" for n in notes if (n.unit, n.version) not in keys]
+    if missing:
+        raise NotesError(f"本文に変更点のブロックが無い: {'、'.join(missing)}")
+    new = {(n.unit, n.version): n.block for n in notes}
+    out, pos = [], 0
+    for b in found:
+        out += [_replace_unmatched_line(body[pos : b.start], unmatched), new.get((b.unit, b.version), b.text)]
+        pos = b.end
+    return "".join([*out, _replace_unmatched_line(body[pos:], unmatched)])
+
+
+def release_body(block: str) -> str:
+    """ブロックからマーカーの行を外し、`#### ` の見出しを `## ` にした Release の本文（改行は LF）。"""
+    lines = block.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if lines and _START_LINE.match(lines[0]):
+        lines = lines[1:]
+    if lines and _END_LINE.match(lines[-1]):
+        lines = lines[:-1]
+    heads = {_sub_heading(s): _heading(s) for s in (CHANGES, MIGRATION)}
+    return "\n".join(heads.get(w.rstrip(), w) for w in lines)
+
+
+def notes_trailer(unit: str, version: str, sha256: str) -> str:
+    """版上げのコミットへ書く、単位 1 つの変更点の SHA-256 の行。"""
+    return f"{TRAILER}: {unit} {version} {sha256}"
+
+
+def notes_of_message(message: str) -> dict[tuple[str, str], str]:
+    """1 つのコミットのメッセージの `Ndf-Notes` の行の、(単位, バージョン) から SHA-256 への対応。形の崩れた行は読まない。"""
+    return {(m["unit"], m["version"]): m["sha256"] for m in _NOTES_LINE.finditer(message)}
+
+
+def recorded(commits: Sequence[Mapping[str, Any]], head: str) -> dict[tuple[str, str], str] | None:
+    """`head` から first-parent でたどり、`Ndf-Notes` の行を持つ最も新しいコミットの全単位の値。どのコミットも持たなければ None。"""
+    return next((got for m in record_decide.first_parent_messages(commits, head) if (got := notes_of_message(m))), None)
+
+
+def mismatched(body: str, recorded: Mapping[tuple[str, str], str]) -> list[str]:
+    """値と一致しない単位（ブロックが無い単位を含む）の `<単位> <バージョン>`。同じ単位のブロックが複数あれば、すべて一致を求める。"""
+    found: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for b in blocks(body):
+        found[(b.unit, b.version)].append(digest(b.text))
+    return [f"{u} {v}" for (u, v), sha in recorded.items() if not found[(u, v)] or any(d != sha for d in found[(u, v)])]

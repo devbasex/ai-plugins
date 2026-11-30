@@ -1,4 +1,4 @@
-"""変更点の部品（`notes_decide`）のうち、PR の本文から単位ごとのブロックを組む側の関数（#4882）。"""
+"""変更点の部品（`notes_decide`）。PR の本文から単位ごとのブロックを組む側と、読み戻して照らす側の関数（#4882）。"""
 
 from __future__ import annotations
 
@@ -197,3 +197,138 @@ def test_unmatched_and_placement_lines():
         "- どの単位の変更点にも載らない PR: 無し",
         "- 当たらなかった置き換える箇条: 無し",
     ]
+
+
+# --- blocks・inner_spans ---
+
+
+def _block(unit: str = "ndf", version: str = "11.0.60", *pulls: int, item: str = "- 変化（#1）") -> str:
+    return nd.render_block(unit, version, pulls or (1,), [item], [])
+
+
+def test_blocks_reads_paired_markers_with_spans():
+    a, b = _block(), _block("playwright-kit", "1.0.1", 2, 3)
+    text = f"## 利用者向けの変化\n- 行\n\n### ndf\n{a}\n\n### playwright-kit\n{b}\n末尾\n"
+    got = nd.blocks(text)
+    assert [(x.unit, x.version, x.pulls) for x in got] == [("ndf", "11.0.60", (1,)), ("playwright-kit", "1.0.1", (2, 3))]
+    assert [text[x.start : x.end] for x in got] == [a, b] == [x.text for x in got]
+    assert nd.inner_spans(text) == [(x.start, x.end) for x in got]
+
+
+def test_blocks_none_pulls_and_crlf():
+    a = nd.render_block("ndf", "11.0.60", [], [], [])
+    text = ("前\n" + a + "\n後").replace("\n", "\r\n")
+    (got,) = nd.blocks(text)
+    assert got.pulls == () and nd.digest(got.text) == nd.digest(a)
+
+
+def test_blocks_skip_unpaired_and_interrupted_markers():
+    a = _block()
+    start_only = a.split("\n")[0]
+    end_only = nd.END_MARK
+    text = f"{end_only}\n{start_only}\n途中\n{a}\n{start_only}\n後\n"
+    (got,) = nd.blocks(text)
+    assert got.text == a
+    assert nd.blocks(f"{start_only}\n途中\n") == [] and nd.inner_spans(end_only) == []
+
+
+def test_blocks_ignore_indented_markers():
+    quoted = f"  {nd.END_MARK}"
+    a = nd.render_block("ndf", "11.0.60", [1], [f"- 引用（#1）\n{quoted}"], [])
+    (got,) = nd.blocks(f"{a}\n")
+    assert got.text == a
+
+
+# --- replace_blocks ---
+
+
+def test_replace_blocks_changes_only_blocks_and_unmatched_line():
+    old_a, old_b = _block(item="- 古い（#1）"), _block("playwright-kit", "1.0.1", 2)
+    body = (
+        f"## 利用者向けの変化\n- ndf: 12 件\n{nd.unmatched_line(())}\n\n### ndf\n{old_a}\n\n"
+        f"### playwright-kit\n{old_b}\n\n## 同意を求めること\n無し\n"
+    )
+    new = nd.build([_unit(_pull(1, f"{CHANGES}\n- 新しい\n"))]).notes
+    line = nd.unmatched_line([nd.Replace(20, 10, "文")])
+    got = nd.replace_blocks(body, new, line)
+    assert got == body.replace(old_a, new[0].block).replace(nd.unmatched_line(()), line)
+
+
+def test_replace_blocks_keeps_unmatched_like_line_inside_blocks():
+    inner = nd.render_block("ndf", "11.0.60", [1], [f"{nd.unmatched_line(())}（#1）"], [])
+    body = f"{nd.unmatched_line(())}\n{inner}\n"
+    (note,) = nd.build([_unit()]).notes
+    got = nd.replace_blocks(body, [note._replace(block=inner)], "- 当たらなかった置き換える箇条: 新")
+    assert got == f"- 当たらなかった置き換える箇条: 新\n{inner}\n"
+
+
+def test_replace_blocks_missing_block_raises():
+    (note,) = nd.build([_unit()]).notes
+    try:
+        nd.replace_blocks(_block("playwright-kit", "1.0.1"), [note], nd.unmatched_line(()))
+    except nd.NotesError as e:
+        assert "ndf 11.0.60" in str(e)
+    else:
+        raise AssertionError("NotesError が出ない")
+
+
+# --- release_body ---
+
+
+def test_release_body_drops_markers_and_raises_headings():
+    a = _pull(1, f"{CHANGES}\n- 変化\n  - 子\n\n{MIGRATION}\n- 操作\n")
+    (notes,) = nd.build([_unit(a)]).notes
+    assert nd.release_body(notes.block) == "## 利用者向けの変化\n\n- 変化（#1）\n  - 子\n\n## 移行の手順\n\n- 操作（#1）"
+
+
+def test_release_body_without_migration_and_crlf():
+    (notes,) = nd.build([_unit(_pull(1, f"{CHANGES}\n- 変化\n"))]).notes
+    assert nd.release_body(notes.block.replace("\n", "\r\n")) == "## 利用者向けの変化\n\n- 変化（#1）"
+
+
+# --- notes_trailer・notes_of_message・recorded ---
+
+SHA_A, SHA_B = "a" * 64, "b" * 64
+
+
+def _commit(sha: str, parent: str | None, message: str) -> dict:
+    return {"sha": sha, "parents": [{"sha": parent}] if parent else [], "commit": {"message": message}}
+
+
+def test_notes_trailer_round_trip_and_broken_lines():
+    message = "\n".join(
+        [
+            "Release: 版上げ",
+            "",
+            nd.notes_trailer("ndf", "11.0.60", SHA_A),
+            nd.notes_trailer("playwright-kit", "1.0.1", SHA_B),
+            f"{nd.TRAILER}: ndf 11.0.61 {'a' * 63}",
+            f"{nd.TRAILER}: ndf {SHA_A}",
+            f" {nd.TRAILER}: ndf 11.0.62 {SHA_A}",
+        ]
+    )
+    assert nd.notes_trailer("ndf", "11.0.60", SHA_A) == f"Ndf-Notes: ndf 11.0.60 {SHA_A}"
+    assert nd.notes_of_message(message) == {("ndf", "11.0.60"): SHA_A, ("playwright-kit", "1.0.1"): SHA_B}
+
+
+def test_recorded_reads_newest_commit_with_lines():
+    first = f"Release\n\n{nd.notes_trailer('ndf', '11.0.60', SHA_A)}\n{nd.notes_trailer('playwright-kit', '1.0.1', SHA_A)}"
+    again = f"Notes: 変更点を組み直す\n\n{nd.notes_trailer('ndf', '11.0.60', SHA_B)}\n{nd.notes_trailer('playwright-kit', '1.0.1', SHA_A)}"
+    commits = [_commit("c1", "base", first), _commit("c2", "c1", again), _commit("c3", "c2", "Fix: 直し")]
+    assert nd.recorded(commits, "c3") == {("ndf", "11.0.60"): SHA_B, ("playwright-kit", "1.0.1"): SHA_A}
+    assert nd.recorded(commits, "c1") == {("ndf", "11.0.60"): SHA_A, ("playwright-kit", "1.0.1"): SHA_A}
+    assert nd.recorded([_commit("c1", None, "Fix: 直し")], "c1") is None
+
+
+# --- mismatched ---
+
+
+def test_mismatched():
+    (notes,) = nd.build([_unit(_pull(1, f"{CHANGES}\n- 変化\n"))]).notes
+    body = f"前\n{notes.block}\n後\n"
+    assert nd.mismatched(body, {("ndf", "11.0.60"): notes.sha256}) == []
+    loose = body.replace("\n", "  \r\n")
+    assert nd.mismatched(loose, {("ndf", "11.0.60"): notes.sha256}) == []
+    one_char = body.replace("変化", "変更")
+    recorded = {("ndf", "11.0.60"): notes.sha256, ("playwright-kit", "1.0.1"): SHA_A}
+    assert nd.mismatched(one_char, recorded) == ["ndf 11.0.60", "playwright-kit 1.0.1"]
