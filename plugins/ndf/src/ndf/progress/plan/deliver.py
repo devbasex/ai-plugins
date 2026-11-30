@@ -51,7 +51,7 @@ def _received(row: Optional[lane.LaneRow]) -> bool:
     return row is not None and 0 < row.answered_seq <= row.resumed_seq
 
 
-def open_deliveries(view: lane.PlanView, rows: Mapping[str, list[lane.LaneRow]]) -> list[Delivery]:
+def pending(view: lane.PlanView, rows: Mapping[str, list[lane.LaneRow]]) -> list[Delivery]:
     """返送の対象のリクエストを、計画のレーンの並びの順（同じレーンの中は開いた順）で返す純粋な関数。"""
     failing = {r.body.get(DELIVERY_FIELD) for r in view.open_requests() if r.body.get("kind") == DELIVERY_FAILED}
     order = {name: i for i, name in enumerate(view.lanes)}
@@ -178,7 +178,7 @@ def close_delivered(conn: Any, plan_id: str, request: str) -> bool | None:
     if got is None:
         return None
     view, rows = got
-    found = next((d for d in open_deliveries(view, rows) if d.request == request), None)
+    found = next((d for d in pending(view, rows) if d.request == request), None)
     if found is None or not (found.resumed if found.row else found.delivered):
         return False
     table.close_request(conn, plan_id, request, f"レーン {found.lane} が回答を受け取った", model.WORKFLOW_ACTOR)

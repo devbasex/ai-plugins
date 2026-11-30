@@ -37,7 +37,7 @@ def _answer(conn, pid, key, result="A 案", reason="推奨", by="human"):
 
 def _pending(conn, pid):
     view, rows = lane.read_view(conn, pid)
-    return deliver.open_deliveries(view, rows)
+    return deliver.pending(view, rows)
 
 
 def _row(conn, pid, name="a"):
