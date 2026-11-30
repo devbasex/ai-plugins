@@ -73,7 +73,7 @@ release が走らせるリリースの種別・リリースコマンド・公開
 | リリース対象 | — | リリースで利用者へ届くファイルの集まり。ai-plugins では plugins/ と .claude-plugin/ | 配布物 | — | `docs/specifications/ndf-deploy-and-release-terms.md` |
 | アーティファクト | — | ビルドや署名で作る、公開操作で届ける生成物（パッケージ・署名したバイナリなど） | — | — | `docs/specifications/ndf-deploy-and-release-terms.md` |
 | 導入先のランタイム | — | マーケットプレイスのプラグインを導入できる形で届けるランタイム。#2231 の後は Claude Code と codex で、相手役のランタイムとは別に決まる（#2231） | 配布先のランタイム | — | `docs/specifications/ndf-distribution-runtimes.md` |
-| 利用者向けの変化なし | — | PR の本文の `## 利用者向けの変化` が「無し」（「なし」も同じ）だけを持つこと。変更点には題名と番号の 1 行だけを載せ、移行の手順には載せない。承認資料の「利用者向けの変化」の件数は、リリース対象のファイルの変化だけで決める | 配布物の変化なし | — | `docs/specifications/ndf-release-approval-included-prs.md` |
+| 利用者向けの変化なし | — | PR の本文の `## 利用者向けの変化` が「無し」（「なし」も同じ）だけを持つこと。変更点には題名と番号の 1 行だけを載せ、移行の手順には載せない。承認資料の「利用者向けの変化」の件数と「利用者向けの変化なし」の表示はこれと別で、PR の本文でなくリリース対象のファイルの変化だけで決める | 配布物の変化なし | — | `docs/specifications/ndf-release-approval-included-prs.md` |
 | リリースの設定 | — | `.ndf/` に書く、そのリポジトリのリリースの設定（`.ndf/supervise.json` の release と `.ndf/release.json`） | 配布の宣言 | — | `docs/specifications/ndf-deploy-and-release-terms.md` |
 | リリースの形 | — | 利用者へ届く仕組みの種類（パッケージ・プラグイン、サービス、モバイルアプリ、業務文書など）。`.ndf/project.json` のセクション `branch_strategy` の `release.form` の値で、リリースの形の表の行を指す | 配布の形 | — | `docs/specifications/ndf-next-repo-neutral-defaults.md` |
 | リリースの手順 | — | バージョンを上げてから公開するまでの手順。`release` が持つ | 配布の手順 | — | `docs/specifications/ndf-deploy-and-release-terms.md` |
@@ -104,7 +104,7 @@ release が走らせるリリースの種別・リリースコマンド・公開
 | 修正ステップ | — | CI が落ちたときにコードを直して push するプランのステップ（テンプレートの `ci-fix`・`fix-push`・`fix-base` と、それに続く `push`） | 直しのステップ | — | — |
 | fix の worker | — | 要求での修正ステップの呼び方。CI が落ちたときにコードを直して push するステップ（テンプレートの `ci-fix` とそれに続く `push`） | — | — | — |
 | リリースブランチ | — | ndf-next のリリース方式の行 `trunk` では、版上げの PR の head になるブランチ（`release/v<バージョン>`）。main へのマージの後に CD が main の HEAD から作り、版上げの PR のマージで消える。行 `merge_base_branch`・`release_branch` では `ndf-workflow` の同じ語の意味（本番チャネルへ入れる変更を集めるブランチ） | — | — | — |
-| 版上げのコミット | — | 版上げの PR の中で、バージョンの保存先のファイル（と設定の手順が書くファイル）を変えるコミット。リリースの工程が版上げの PR のマージの前に入れる | — | — | — |
+| 版上げのコミット | — | 版上げの PR の中で、バージョンの保存先のファイル（と設定の手順が書くファイル）を変え、単位ごとの変更点の SHA-256 の行を持つコミット。リリースの工程が版上げの PR のマージの前に入れる | — | — | — |
 | バージョン種別のラベル | — | main 宛ての PR がバージョン種別（MAJOR・MINOR・PATCH）を示すラベル（`release:major` など）。CD がマージの時点に読んでバージョンを上げる | 上げ幅のラベル、上げ幅の宣言 | — | — |
 | 検証ブランチ | — | main 宛ての開いた PR を集めて組む使い捨てのブランチ（ai-plugins では `verify/next`）。検証用マーケットプレイスが指し、main へ戻さない | 検証用ブランチ、検証の ref | — | — |
 | 検証用マーケットプレイス | — | 正式版のマーケットプレイスと違う名前で検証ブランチを指すマーケットプレイス。名前が違うので正式版と両方を登録できる。検証環境の種類の 1 つ | 2 つ目のマーケットプレイス | — | — |
