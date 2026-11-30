@@ -306,9 +306,8 @@ plugin の README はデプロイで変えない。質は実装の PR の本文�
 - 組み立て（下の 1 の代わり）: `ndf release-steps assemble --root . --channel production --level <patch|minor|major> --base <ベースブランチ> --production <本番ブランチ>`
   （開発版とリリース方式ごとの引数は [references/release-workflow.md](references/release-workflow.md) の「ほかの CI から呼ぶ」）
 - 承認とマージ（下の 2・3）: マージは `outputs.merger` に従う
-- ベースブランチへ戻す: `release_strategy` が `merge_base_branch` か `release_branch` の設定（`approval.target` が `production_pr` の設定を除く）では、
-  本番ブランチへのマージの後に版上げと CHANGELOG をベースブランチへ戻す。打つコマンドは
-  [承認からマージまでの手順](../development-workflow/references/production-merge.md#承認からマージまでの手順)の「ベースブランチへ戻す」にある
+- ベースブランチへ戻す: 本番ブランチへのマージの後に、版上げと CHANGELOG をベースブランチへ戻す設定がある。当たる設定と打つコマンドは
+  [ベースブランチへ戻す](../development-workflow/references/production-merge.md#ベースブランチへ戻す)にある
 - 公開（下の 4 の代わり）: マージの後に `ndf release-steps record --root . --pr <リリースの PR> --production <本番ブランチ> --production-sha <本番へ入れたコミット>` を打つ。
   `release.tag` に書式があれば、続けて `ndf release-steps publish --root . --revision <本番ブランチへ入ったコミット>` を打つ
 

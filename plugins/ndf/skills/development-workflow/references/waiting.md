@@ -212,15 +212,20 @@ ndf plan wait plan-1101.json plan-1102.json plan-release-dev.json
    利用者が回答したら、利用者に示した時点のキューの結果の `routes` から、回答に対応する `ndf plan next`（`--answer <回答> --by human` まで入っている）をそのまま打つ。
    引数は足さない。`--reason`・`--key` を補うのは、`ndf progress` の承認ゲートが返す `ndf answer` のときだけである
 
-   状態のファイルが無いスプリントでは、質問する前に `ndf release-steps present --pr <リリースの PR> --material <承認資料>` で提示する
-   （[承認からマージまでの手順](production-merge.md#承認からマージまでの手順)の手順 1）。`gate` が返ったら、その内容で 1 回だけ質問する。
-   同じ回答で、上の `ndf plan next` と、`present` の `routes` の `answer`（`--by user` を足す。手順 2）の両方を打つ。
-   `present` より前に得た回答では `answer` を打たない
+   **状態のファイルが無いスプリント（`--state` を渡さない）は、質問の前にリリースの PR を作り、手順 4 と 5 を使わない。**
+   承認はリリースの PR の HEAD に対して記録するので、PR が無いと記録できないためである。次の順に進める。
+
+   1. [release の「4. 公開する」](../../release/SKILL.md#4-公開する)の組み立てで、版を上げてリリースの PR を作る
+   2. その PR の承認資料を用意し（[承認資料の対象のコミットを合わせる](../../release/references/release-steps.md#承認資料の対象のコミットを合わせる)）、
+      [承認からマージまでの手順](production-merge.md#承認からマージまでの手順)の手順 1 で提示する
+   3. `gate` が返ったら、その内容で 1 回だけ質問する。同じ回答で、上の `ndf plan next` と、`present` の `routes` の `answer`
+      （`--by user` を足す）の両方を打つ。`present` より前に得た回答では `answer` を打たない
+   4. 承認されたら、同じ手順の手順 3 でマージし、release の「4. 公開する」の残り（公開と記録）を行う。
+      `ndf worktree merged <番号>` をリリースの PR とスプリントの PR ごとに打って片付け、下の手順 6 へ進む
 4. 承認の後、リリースのワークフローを `new release --channel prod --dev-state <開発版のプランの状態ディレクトリ> --state <状態>` で作り、
    `queue <リリースのワークフロー>` と `wait <リリースのワークフロー>` をバックグラウンドで起動する。リリースのワークフローの先頭の `approve` が、
    開発版の facts の承認したコミットと 3 の記録を照らして承認資料へ承認の記録を書く（記録が無い・facts の後に承認資料が
-   書き直されていれば、書かずに承認ゲートで止まり `release` へ進まない）。状態のファイルが無いときは、3 で打った `answer` が
-   承認の記録になるので、質問し直さない。
+   書き直されていれば、書かずに承認ゲートで止まり `release` へ進まない）。
    リリースのワークフローのステップの最後はクリーンアップ（`ndf release-steps cleanup`）で、リリースの PR（`release/v<バージョン>` → main）と
    スプリントの PR（`--prs`）のブランチ・worktree を片付ける。`git branch -D` が要るブランチがあれば承認ゲートで止まる
 5. どこかのプランが止まったら、原因を直してから `queue --resume <パス>` と `wait <パス>` をバックグラウンドで起動する。
@@ -264,10 +269,8 @@ ndf plan wait plan-1101.json plan-1102.json plan-release-dev.json
   ステージは前のステージがすべて完了のときだけ流れる。承認の後に別のエントリポイントから入るステップ（`merge-approved`・`promote-approved`）
   は `--from <プラン名>=<ステップ>` を足す
 - ステージの番号とプランのファイル名は `new sprint` の出力（`sprint.json` の `ステージ`）が正である
-- `--state` を渡さないスプリントのリリース承認ゲートでは、先に `ndf release-steps present --pr <番号> --material <承認資料>` で
-  提示する。`gate` が返ったら、その内容で利用者に質問する。回答を得てから、`routes` の `answer` に `--by user` を足して打つ
-  （[承認からマージまでの手順](production-merge.md#承認からマージまでの手順)の手順 1・2）。キューの結果が返す `ndf plan next` も
-  同じ回答で打ち、質問は 1 回にする
+- `--state` を渡さないスプリントは、リリース承認ゲートから上の「1 スプリントの流し方」の手順 3 の「状態のファイルが無いスプリント」の
+  順で進め、6 の本番のプランを流さない
 - 確定仕様化・振り返り・棚卸しは `normal` のプランが持たないため、supervisor で回す（[agent-layers.md](agent-layers.md) の表のマージ・仕上げの行）
 - 本番の後に続けるコマンドは [relay.md](relay.md)、`pace: fast` と `pace: auto` の並びは [pace.md](pace.md) にある
 

@@ -409,9 +409,12 @@ def cmd_merge(args: argparse.Namespace) -> dict:
     approval = int(args.approval) if args.approval is not None else None
     hub = _hub(args)
     # 本番のブランチ・承認とマージの方式は、判定で読むマージ先の設定で決める（手元の設定を読まない。#4795）
-    pair, strategy = land.config_of(hub, hub.pull(args.pr))
+    pull = hub.pull(args.pr)
+    pair, strategy = land.config_of(hub, pull)
     cd = strategy.section["release"].get("cd")
-    if isinstance(cd, dict) and cd.get("merge_on") == "dispatch" and approval is None:
+    # 人がマージした後の打ち直しは本番へ何も入れず、承認の ID も無いので通す（ベースブランチへ戻すために打つ）
+    human_merged = strategy.merge_actor == "human" and pull.merged
+    if isinstance(cd, dict) and cd.get("merge_on") == "dispatch" and approval is None and not human_merged:
         return result.stopped(
             TOOL, "invalid", f"#{args.pr}: この設定では承認の ID を指定して起動する。ndf release-steps dispatch-merge で起動する"
         )

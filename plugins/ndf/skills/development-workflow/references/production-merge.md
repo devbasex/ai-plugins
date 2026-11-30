@@ -39,7 +39,7 @@
 
 **レビューで承認する設定のマージ**は `ndf release-steps merge` が行う。write 以上の権限を持つ人の承認のレビューが
 今の HEAD を指すときだけマージする。会話のセッションは利用者にレビューの承認を依頼し、承認を得た後に次のように進める。
-`merge.actor` が `human` なら、どちらも打たずに人のマージを待つ。
+`merge.actor` が `human` なら、どちらも打たずに人のマージを待つ。マージの後は「[ベースブランチへ戻す](#ベースブランチへ戻す)」へ進む。
 
 | 設定 | マージする主体 | 会話のセッションがすること |
 | --- | --- | --- |
@@ -62,6 +62,7 @@ GitHub Release を作る（CD のある場合は workflow が作り、会話の�
 1. **提示する。** `ndf document-rebuild gate --gate release --pr <番号> --material <承認資料> --state-dir <保存先> --out <結果>` で質問を組み、
    `ndf release-steps present --repo <ベースリポジトリ> --pr <番号> --material <outputs.material.path>` を打つ。
    `outputs.writer` が `answer` でなければ（上の表の `review`・`human`）、その経路で進め、以下を打たない
+   （人のマージの後の「[ベースブランチへ戻す](#ベースブランチへ戻す)」は除く）
 
    | `present` の結果 | 進む先 |
    | --- | --- |
@@ -91,17 +92,6 @@ GitHub Release を作る（CD のある場合は workflow が作り、会話の�
    | `dispatched`・`running`・`queued` | 結果の `next`（`--wait-run`・`--wait-listed`・`--wait-queue`）を背景で打つ。待ちの結果も同じ表で読む |
    | `done` | 終わる |
 
-   **ベースブランチへ戻す。** 次の 2 つの両方に当たる設定では、版上げと CHANGELOG をベースブランチへ戻すまでがリリースである。
-   `ndf ci merge` と人のマージは、戻す PR を作らない。
-
-   - `release.cd` が `null`
-   - `release_strategy` が `merge_base_branch` か `release_branch`（`approval.target` が `production_pr` の設定を除く）
-
-   `outputs.merger` が `ndf_ci_merge` なら `ndf ci merge` が `ok` で終わった後に、`human` なら人がマージした後に、
-   `ndf release-steps merge --root . --pr <番号> --budget 3600` を背景で打つ。マージ済みの PR を渡すと、本番ブランチから
-   ベースブランチへ戻す PR を作ってマージする。止まったら理由を直して同じコマンドを打ち直す。`review` では、
-   上の「レビューで承認する設定のマージ」で打つ `ndf release-steps merge` が戻すところまで行う。
-
 4. **止まったら、次の表で再開する。** 表に無い止まり方は、結果の理由を利用者に伝える
 
    | 止まった結果 | 再開の手順 |
@@ -128,6 +118,21 @@ GitHub Release を作る（CD のある場合は workflow が作り、会話の�
    | `transient` で `cause.retry_after` がある（上限） | 背景でその秒を待ってから 1 回打つ。その 1 回でも外せなければ、打たずに理由を利用者に伝えて終える |
    | `transient` で `cause.retry_after` が無い（通信の失敗・GitHub の 5xx・一時的な GraphQL のエラー） | `GET https://www.githubstatus.com/api/v2/components.json` の `API Requests` を読み、`operational` に戻ったと確かめてから、利用者の連絡を待たずに 1 回打つ。障害の最中なら間を空けて（`test-triage.check-wait` の間隔）読み直す。その 1 回でも外せなければ、打たずに理由を利用者に伝えて終える |
    | `permission`（401・403・権限の不足）・`other` | 打たない。token の権限など人が直す点を理由の文に添えて利用者に戻す。利用者が直したと伝えたら 1 回打つ |
+
+### ベースブランチへ戻す
+
+**`release_strategy` が `merge_base_branch` か `release_branch` の設定（`approval.target` が `production_pr` の設定を除く）では、
+版上げと CHANGELOG をベースブランチへ戻すまでがリリースである。** `ndf ci merge` と人のマージは、戻す PR を作らない。
+次の表の場合は、会話のセッションが `ndf release-steps merge --root . --pr <番号> --budget 3600` を背景で打つ。
+
+| 場合 | 打つ時点 |
+| --- | --- |
+| 人がマージする（`merge.actor: human`）。`release.cd` の有無と `approval.via` を問わない | 人がマージした後。手順 1 と「レビューで承認する設定のマージ」で打たないとした場合も、このコマンドは打つ |
+| `release.cd` が `null` で、`outputs.merger` が `ndf_ci_merge` | `ndf ci merge` が `ok` で終わった後 |
+
+マージ済みの PR を渡すと、このコマンドは本番ブランチからベースブランチへ戻す PR を作ってマージする。止まったら理由を直して
+同じコマンドを打ち直す。表に無い場合は打ち足さない。workflow の `merge` か、「レビューで承認する設定のマージ」で打つ
+`ndf release-steps merge` が、戻すところまで行う。
 
 ## マージ先ごとの判定
 
