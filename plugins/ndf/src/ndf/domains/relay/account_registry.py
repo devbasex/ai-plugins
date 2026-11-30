@@ -30,6 +30,7 @@ from filelock import FileLock, Timeout
 from ndf import identity
 from ndf.adapters import training, training_cache
 from ndf.contracts import facts, limits
+from ndf.contracts.provider_flag import AUTH_KEEPER, checked_rows, declared_pairs, metered_checked, provider_on
 from ndf.domains.relay import signals
 
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
@@ -55,19 +56,14 @@ SYNC_TMP_FORMAT = "{path}.ndf-sync.{round}.tmp"  # 同期の一時ファイル�
 REMOVING_DIR = ".removing"  # 外した登録の残りを消し終えるまで置く（`unregister`）
 # 提供元の選択の変数（子の環境の表の provider の行。親の環境から外す・実効の設定の確かめ・従量の接続の検証が同じ分類を使う）
 PROVIDER_ENV = facts.ids("env", provider=True)
-# 提供元の選択の値の読み方（Claude Code の真偽の解釈と同じ。大文字小文字を問わない）
-_PROVIDER_TRUE = ("1", "true", "yes", "on")
-_PROVIDER_FALSE = ("", "0", "false", "no", "off")
-# 従量の接続で比べる変数の組（提供元の選択のほか）。環境変数の表の列 `keeper` の値で、組に入る変数と秘密かどうか（列 `secret`）は
-# 表の 1 か所が持つ（#4304 の決定 14。見守りプロセスも同じ列を読む）。下の定数の並びは表の並びになる
-_AUTH_KEEPER = ("auth", "auth-any")
-_CHECKED_KEEPER = (*_AUTH_KEEPER, "aws", "aws-key", "google", "foundry", "endpoint", "header")
-_CHECKED_ROWS = tuple(r for r in facts.rows("env") if r.get("keeper") in _CHECKED_KEEPER)
+# 従量の接続で比べる変数の組に入る行。組の定義は `contracts.provider_flag`、組に入る変数と秘密かどうか（列 `secret`）は環境変数の表の
+# 1 か所が持つ（#4304 の決定 14。見守りプロセスも同じ定義を読む）。下の定数の並びは表の並びになる
+_CHECKED_ROWS = checked_rows()
 # AWS のアクセスキー（保存した設定の確かめで AWS の CLI を打つときに外す）
 AWS_KEY_ENV = facts.ids("env", keeper="aws-key")
 # 従量の接続の子へ切り替える前に、期待値と実効値を比べる変数（提供元の選択・認証の値・資格情報とアカウントの選択・
 # 接続先・要求に足すヘッダー）。比べた結果と理由の文に出すのは名前と出所だけ
-METERED_CHECKED = (*PROVIDER_ENV, *(str(r["id"]) for r in _CHECKED_ROWS))
+METERED_CHECKED = metered_checked()
 # 提供元の秘密の変数。保存した従量の接続の設定が持てず、保存した設定の子へ親の値を渡さない
 SECRET_ENV = tuple(str(r["id"]) for r in _CHECKED_ROWS if r["secret"])
 # 確かめた設定への固定で比べる設定ファイルの `env` の変数（別冊の「確かめた設定への固定」の比べる範囲）。確かめの変数・
@@ -76,7 +72,7 @@ GATED_ENV = (*METERED_CHECKED, "NDF_SUPERVISE_CLAUDE_FALLBACK", "CLAUDE_CODE_SIM
 # API キーの設定を表す `metered_kind` の値と、API キーの設定が併用できる確かめの変数（キーと接続先の組。別冊の「設定の提供元の確定」）
 API_KEY_KIND = "api-key"
 # 認証の値の組（STD2 で `apiKeyHelper` より上か同じ優先順位に来る資格情報と、別の認証の選択。登録簿のキーの子では実効値が空であること）
-AUTH_ENV = tuple(str(r["id"]) for r in _CHECKED_ROWS if r["keeper"] in _AUTH_KEEPER)
+AUTH_ENV = tuple(str(r["id"]) for r in _CHECKED_ROWS if r["keeper"] in AUTH_KEEPER)
 API_KEY_WITH = (str(facts.row("env", "ANTHROPIC_API_KEY")["id"]), *facts.ids("env", keeper="endpoint"))
 # ラッパーが子の環境で確定する変数（子の環境の表の child が set・drop・account-set の変数と、名前が NDF_ で始まる変数）。
 # 保存した従量の接続の設定は持てない（`session_env.METERED_FIXED` と同じ規則）
@@ -155,21 +151,6 @@ def store_dir(environ: Mapping[str, str]) -> Path:
     if forced:
         return Path(forced)
     return shared_config_dir(environ) / identity.FINAL_NAME / "accounts"
-
-
-def provider_on(value: Optional[str]) -> Optional[bool]:
-    """提供元の選択の変数の値の真偽（Claude Code の解釈と同じ）。`1`・`true`・`yes`・`on` は真、無い・空・`0`・`false`・`no`・`off` は偽。
-
-    大文字小文字と前後の空白を問わない。それ以外の値は解けないので None（提供元を 1 つに選べない設定として呼び手が外す）。
-    """
-    if value is None:
-        return False
-    v = value.strip().lower()
-    if v in _PROVIDER_TRUE:
-        return True
-    if v in _PROVIDER_FALSE:
-        return False
-    return None
 
 
 def metered_kind(env: Mapping[str, str]) -> Optional[str]:
@@ -629,18 +610,11 @@ def parse_declared(raw: str) -> dict[str, str]:
     """環境変数の従量の接続の設定を検証して解く。`shlex.split` が通り、すべての語が `KEY=VALUE`（`KEY` は `[A-Z_][A-Z0-9_]*`）で、
     空でなく、ラッパーが確定する変数を持たず、提供元を 1 つに選べる（`metered_kind` が None でない）こと。外れれば `DeclError`。
     """
-    try:
-        words = shlex.split(raw)
-    except ValueError as exc:
-        raise DeclError("unparsable") from exc
-    if not words:
+    out = declared_pairs(raw)
+    if out is None:
+        raise DeclError("unparsable")
+    if not out:
         raise DeclError("empty")
-    out: dict[str, str] = {}
-    for word in words:
-        k, sep, v = word.partition("=")
-        if not sep or not re.fullmatch(r"[A-Z_][A-Z0-9_]*", k):
-            raise DeclError("unparsable")
-        out[k] = v
     fixed = tuple(sorted(k for k in out if _wrapper_fixed(k)))
     if fixed:
         raise DeclError("fixed", fixed)

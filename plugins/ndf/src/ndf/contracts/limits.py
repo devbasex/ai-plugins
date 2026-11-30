@@ -34,6 +34,9 @@ class Policy(NamedTuple):
     interval: Optional[float] = None
     factor: Optional[float] = None
     max_interval: Optional[float] = None
+    # 起動し直しの間隔の頭打ちと、失敗の回数を戻すまで動き続ける秒（`parallel-run.keep`）
+    max_seconds: Optional[float] = None
+    stable_seconds: Optional[float] = None
     per_call: Optional[float] = None
     attempts: Optional[int] = None
     same_cause: Optional[int] = None

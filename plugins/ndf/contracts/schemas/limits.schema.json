@@ -38,6 +38,8 @@
     "interval": {"type": "number", "minimum": 0, "description": "問い合わせ・打ち直しの間隔の秒"},
     "factor": {"type": "number", "minimum": 1, "description": "倍率（間隔の伸び・実測に掛ける倍率）"},
     "max_interval": {"type": "number", "minimum": 0, "description": "伸ばした間隔の頭打ちの秒"},
+    "max_seconds": {"type": "number", "minimum": 0, "description": "倍々に広げる起動し直しの間隔の頭打ちの秒（parallel-run.keep）"},
+    "stable_seconds": {"type": "number", "minimum": 0, "description": "失敗の回数を 0 に戻すまでに子が動き続ける秒（parallel-run.keep）"},
     "per_call": {"type": "number", "minimum": 0, "description": "1 回の呼び出しの上限の秒"},
     "attempts": {"type": "integer", "minimum": 1, "description": "打つ回数の上限（最初の 1 回を含む）"},
     "same_cause": {"type": "integer", "minimum": 1, "description": "同じ原因で続けてよい回数"},

@@ -681,11 +681,12 @@ contracts/
 | `decide` | 子が `running`・導入済みのバージョンが自分と違う・`formats` が `different`・`told_format` が偽 | `tell_format`（`told_format` を真にし、`checked` に導入済みのバージョンを置く） |
 | `decide` | 子が `running`・`formats` が `different`（知らせ済み）か `missing` | `watch`。`checked` に導入済みのバージョンを置く |
 | `decide` | ほか（`formats` が None を含む） | `watch`。`uptime` が `stable_seconds` 以上なら、失敗の回数を 0 に戻す。それより前には戻さない |
-| `counted_secrets` | 提供元の選択が無い | `ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN` のうち、環境にあるもの |
-| `counted_secrets` | AWS を使う提供元 | `AWS_BEARER_TOKEN_BEDROCK`・AWS の鍵・`ANTHROPIC_AWS_API_KEY` のうち、環境にあるもの |
-| `counted_secrets` | Foundry | `ANTHROPIC_FOUNDRY_API_KEY`・`ANTHROPIC_FOUNDRY_AUTH_TOKEN` のうち、環境にあるもの |
-| `counted_secrets` | 提供元によらない | `ANTHROPIC_AUTH_TOKEN`・`ANTHROPIC_CUSTOM_HEADERS` のうち、環境にあるもの |
-| `counted_secrets` | `NDF_SUPERVISE_CLAUDE_FALLBACK` があり、値に秘密の変数があるか、`KEY=VALUE` の並びとして読めない | `NDF_SUPERVISE_CLAUDE_FALLBACK` を数える。どちらでもなければ数えず、`save_start` が値を残す |
+| `counted_secrets` | 環境に値が真の提供元の選択が無い（値を解けない選択だけの環境を含む。fallback の中の選択は見ない） | `ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN` のうち、空でない値で環境にあるもの |
+| `counted_secrets` | 環境か読める `NDF_SUPERVISE_CLAUDE_FALLBACK` が AWS を使う提供元を選ぶ | `AWS_BEARER_TOKEN_BEDROCK`・AWS の鍵・`ANTHROPIC_AWS_API_KEY` のうち、空でない値で環境にあるもの |
+| `counted_secrets` | 環境か読める `NDF_SUPERVISE_CLAUDE_FALLBACK` が Foundry を選ぶ | `ANTHROPIC_FOUNDRY_API_KEY`・`ANTHROPIC_FOUNDRY_AUTH_TOKEN` のうち、空でない値で環境にあるもの |
+| `counted_secrets` | 提供元によらない | `ANTHROPIC_AUTH_TOKEN`・`ANTHROPIC_CUSTOM_HEADERS` のうち、空でない値で環境にあるもの |
+| `counted_secrets` | `NDF_SUPERVISE_CLAUDE_FALLBACK` が空でなく、`KEY=VALUE` の並びとして読めないか、`env.json` の秘密でない行に無い `KEY` を持つか、URL に userinfo かクエリがある値を持つ | `NDF_SUPERVISE_CLAUDE_FALLBACK` を数える。どれでもなければ数えず、`save_start` が値を残す |
+| `counted_secrets` | 残す変数の値の URL に userinfo かクエリがある | その変数を数える。`save_start` は値を残さない |
 
 - `run` の繰り返しの終わる条件: `finish` か `give_up`。`migrate` は、プロセスを置き換えるので戻らない
 - 見回りの間隔は、今の読み直しの間隔（`parallel-run.poll`）を使う
@@ -704,19 +705,19 @@ contracts/
 
 | 列 `keeper` の値 | 当たる変数 | `env.json` の行 | 見守りプロセスの扱い |
 | --- | --- | --- | --- |
-| `keep` | `CLAUDE_CONFIG_DIR`・`NDF_SHARED_CONFIG_DIR`・`CODEX_HOME`・`NDF_STATE_HOME`・`XDG_STATE_HOME`・`XDG_CONFIG_HOME`・`GH_CONFIG_DIR`・`NDF_CLAUDE_ACCOUNT`・`CLAUDE_CODE_PLUGIN_CACHE_DIR` | `XDG_CONFIG_HOME`・`GH_CONFIG_DIR` の 2 行を足す。ほかの 7 行は今ある | 取り除き、`start` で残した値を入れる |
+| `keep` | `CLAUDE_CONFIG_DIR`・`NDF_SHARED_CONFIG_DIR`・`CODEX_HOME`・`NDF_STATE_HOME`・`XDG_STATE_HOME`・`XDG_CONFIG_HOME`・`GH_CONFIG_DIR`・`NDF_CLAUDE_ACCOUNT`・`CLAUDE_CODE_PLUGIN_CACHE_DIR`・`ANTHROPIC_MODEL` | `XDG_CONFIG_HOME`・`GH_CONFIG_DIR`・`ANTHROPIC_MODEL` の 3 行を足す。ほかの 7 行は今ある | 取り除き、`start` で残した値を入れる |
 | `drop` | `NDF_CLAUDE_API_KEY_NAME`・`NDF_CLAUDE_API_KEY_GENERATION`・`NDF_CLAUDE_KEY_ACCOUNT`・`NDF_SUPERVISE_CLAUDE_FALLBACK` | 今ある | 取り除く。`NDF_SUPERVISE_CLAUDE_FALLBACK` は、秘密を含まない値に限り `start` の値を残す（処理の手順の最後の行） |
 | `auth` | 秘密: `ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN`。秘密でない: `ANTHROPIC_PROFILE`・`ANTHROPIC_FEDERATION_RULE_ID`・`ANTHROPIC_ORGANIZATION_ID` | 今ある | 秘密の変数は、提供元を選んでいないときに数える |
 | `auth-any` | `ANTHROPIC_AUTH_TOKEN`（秘密） | 今ある | 提供元によらず数える |
 | `aws` | 秘密: `AWS_BEARER_TOKEN_BEDROCK`・`ANTHROPIC_AWS_API_KEY`。秘密でない: `AWS_PROFILE`・`AWS_CONFIG_FILE`・`AWS_SHARED_CREDENTIALS_FILE`・`ANTHROPIC_AWS_WORKSPACE_ID`・`CLAUDE_CODE_SKIP_BEDROCK_AUTH`・`CLAUDE_CODE_SKIP_MANTLE_AUTH`・`CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH` | 9 行を足す | 秘密の変数は、AWS を使う提供元を選んでいるときに数える |
-| `aws-key` | `AWS_ACCESS_KEY_ID`・`AWS_SECRET_ACCESS_KEY`・`AWS_SESSION_TOKEN`（秘密） | 3 行を足す | AWS を使う提供元を選んでいるときに数える。取り除くのは、`start` の環境か呼び出し元の環境が AWS を使う提供元を選んでいるときだけ |
+| `aws-key` | `AWS_ACCESS_KEY_ID`・`AWS_SECRET_ACCESS_KEY`・`AWS_SESSION_TOKEN`（秘密） | 3 行を足す | AWS を使う提供元を選んでいるときに数える。取り除くのは、`start` の環境か呼び出し元の環境（それぞれの読める `NDF_SUPERVISE_CLAUDE_FALLBACK` を含む）が AWS を使う提供元を選んでいるときだけ |
 | `google` | `GOOGLE_APPLICATION_CREDENTIALS`・`ANTHROPIC_VERTEX_PROJECT_ID`・`ANTHROPIC_GOOGLE_CLOUD_PROJECT`・`ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID`・`CLAUDE_CODE_SKIP_VERTEX_AUTH`・`CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH`（秘密でない） | 6 行を足す | 数える変数は無い |
 | `foundry` | 秘密: `ANTHROPIC_FOUNDRY_API_KEY`・`ANTHROPIC_FOUNDRY_AUTH_TOKEN`。秘密でない: `ANTHROPIC_FOUNDRY_RESOURCE`・`CLAUDE_CODE_SKIP_FOUNDRY_AUTH` | 4 行を足す | 秘密の変数は、Foundry を選んでいるときに数える |
 | `endpoint` | `ANTHROPIC_BASE_URL`・`ANTHROPIC_BEDROCK_BASE_URL`・`ANTHROPIC_BEDROCK_MANTLE_BASE_URL`・`ANTHROPIC_AWS_BASE_URL`・`ANTHROPIC_VERTEX_BASE_URL`・`ANTHROPIC_GOOGLE_CLOUD_BASE_URL`・`ANTHROPIC_FOUNDRY_BASE_URL`・`AWS_REGION`・`AWS_DEFAULT_REGION`・`CLOUD_ML_REGION`・`ANTHROPIC_GOOGLE_CLOUD_LOCATION`（秘密でない） | 11 行を足す | 数える変数は無い |
 | `header` | `ANTHROPIC_CUSTOM_HEADERS`（秘密） | 1 行を足す | 提供元によらず数える |
 
-- `auth` から `header` までの 8 つの値の行と、今の列 `provider` が真の行が、従量の接続で比べる変数である。見守りプロセスは、この変数を取り除き、秘密でないものは `start` で残した値を入れる（設計書の「見守りプロセス」の手順 2・3 と「残す変数」）
-- 足す 36 行は、34 個の変数と、`keep` の 2 個である。34 個は、今の `account_registry.py` の組にあって `env.json` に行が無い変数（上の表の `aws`・`aws-key`・`google`・`foundry`・`endpoint`・`header`）である。34 個の `area` は `accounts`、`set_by` は `user` にする。`XDG_CONFIG_HOME` は今の `XDG_STATE_HOME` の行と同じ `identity`・`user`、`GH_CONFIG_DIR` は今の `GH_TOKEN` の行と同じ `ci`・`user` にする。列 `child` は付けない。中継が起動する子への渡し方は、今のとおり `session_env.py` が `METERED_CHECKED` で決める
+- `auth` から `header` までの 8 つの値の行と、今の列 `provider` が真の行が、従量の接続で比べる変数である。この組の定義は `contracts/provider_flag.py`（`metered_checked`）の 1 か所に置き、`account_registry.METERED_CHECKED` も見守りプロセスもそれを参照する。見守りプロセスは、この変数を取り除き、秘密でないものは `start` で残した値を入れる（設計書の「見守りプロセス」の手順 2・3 と「残す変数」）
+- 足す 37 行は、34 個の変数と、`keep` の 3 個である。34 個は、今の `account_registry.py` の組にあって `env.json` に行が無い変数（上の表の `aws`・`aws-key`・`google`・`foundry`・`endpoint`・`header`）である。34 個の `area` は `accounts`、`set_by` は `user` にする。`XDG_CONFIG_HOME` は今の `XDG_STATE_HOME` の行と同じ `identity`・`user`、`GH_CONFIG_DIR` は今の `GH_TOKEN` の行と同じ `ci`・`user` にする。`ANTHROPIC_MODEL` は `accounts`・`user` にし、AWS のアカウント ID を含む ARN を指定できるので `tmux_arg: false` を付ける。列 `child` は付けない。中継が起動する子への渡し方は、今のとおり `session_env.py` が `METERED_CHECKED` で決める
 - `keep.py` は、変数の名前を文字列リテラルで持たない。`counted_secrets` と `restart_env` は、列 `keeper`・`secret`・`provider`・`child` の値で行を引く。処理の手順の表の変数の名前は、列の値に当たる行を示したものである
 
 `account_registry.py` の定数は、次のように得る。行は `contracts.facts` で読み、並びは表の並びになる。
@@ -771,9 +772,9 @@ contracts/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `decide`・`needs_probe` | 処理の手順の表の行ごと | 間隔が `max_seconds` で止まる。`attempts` 回目の失敗で `give_up`。`uptime` が `stable_seconds` の手前（見回りの間隔より長くても）では失敗の回数が戻らず、以上で戻る | `formats` が None では移らず、知らせもせず、次も `needs_probe` が真。`different` と `missing` の後は、同じ導入済みのバージョンで `needs_probe` が偽、別のバージョンで真。`told_format` が真なら 2 回目を知らせない |
-| `counted_secrets` | 設計書の表の 4 行 | 提供元の選択が無く AWS か Foundry の鍵だけがある環境は空。`CLAUDE_CODE_USE_BEDROCK` と `ANTHROPIC_AUTH_TOKEN` がある環境は数える | 読めない `NDF_SUPERVISE_CLAUDE_FALLBACK` は数える |
+| `counted_secrets` | 設計書の表の 4 行 | 提供元の選択が無く AWS か Foundry の鍵だけがある環境は空。`CLAUDE_CODE_USE_BEDROCK` と `ANTHROPIC_AUTH_TOKEN` がある環境は数える | 読めない値・表に無い名前を持つ値・URL に userinfo かクエリがある `NDF_SUPERVISE_CLAUDE_FALLBACK` と、URL に userinfo かクエリがある接続先は数える。値が空の秘密の変数は数えない。提供元の選択の値を解けない環境は、その提供元の鍵と `ANTHROPIC_API_KEY`・`CLAUDE_CODE_OAUTH_TOKEN` の両方を数える |
 | `save_start` | 残す変数の値と、数えた名前だけがある | 秘密を含まない `NDF_SUPERVISE_CLAUDE_FALLBACK` は値を残す | `GH_TOKEN`・`GITHUB_TOKEN` の値が無い。権限が 0600 |
-| `restart_env` | `start` で設定されていた値になる（`CLAUDE_CODE_PLUGIN_CACHE_DIR` を含む） | `start` で未設定の変数は、呼び出し元にあっても無い。どちらの環境も提供元を選んでいなければ AWS の鍵は残る | 呼び出し元だけにある `NDF_SUPERVISE_CLAUDE_FALLBACK`・`NDF_CLAUDE_ACCOUNT`・`ANTHROPIC_API_KEY` が無い |
+| `restart_env` | `start` で設定されていた値になる（`CLAUDE_CODE_PLUGIN_CACHE_DIR` を含む） | `start` で未設定の変数は、呼び出し元にあっても無い。どちらの環境も提供元を選んでいなければ AWS の鍵は残る | 呼び出し元だけにある `NDF_SUPERVISE_CLAUDE_FALLBACK`・`NDF_CLAUDE_ACCOUNT`・`ANTHROPIC_API_KEY`・`ANTHROPIC_MODEL` が無い |
 | `ensure` | 居なければ `start.json` の作業場所で `detach` が呼ばれる | 動いていれば何もしない。計画が動いていなければ何もしない | `counted` が空でない計画と、やめた `run_down` が開いている計画では、`detach` が呼ばれずに警告が返る |
 | `hold` | 1 本目は取れる | 取った排他のディスクリプタを `fd` に渡すと取れる | 2 本目は None。`fd` を渡さずに開き直すと None |
 | `probe` | `metrics.formats` が自分と同じ結果では `same`、違う結果では `different`（`run` の引数で呼び出しを差し替える） | `metrics` に項目が無い結果（この設計の前のバージョン）は `missing` | 終了コードが 0 でないと None |
