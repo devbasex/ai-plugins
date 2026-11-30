@@ -619,3 +619,27 @@ def test_an_answered_overlap_is_not_told_again_until_it_grows_or_comes_back():
     assert (more["files"], more["added"], more["design_files"], more["source"]) == (["x.py", "y.py"], ["y.py"], [], "diff")
     gone = decide.overlap_notices(view, [], {own})
     assert [o["files"] for o in gone.design_overlaps] == [[]]
+
+
+def test_an_overlap_with_a_row_of_another_plan_is_told_to_each_plan_without_after(running, github, monkeypatch):
+    """別の計画の実行中の行との重なりは、自分の計画に知らせる。`after` は書けないので `reorderable` は空（#4295 の 6）。"""
+    with store.open_store(running.url, running.root) as st, store.transaction(st) as conn:
+        other = plan.create_plan(conn, REPO, _doc(_decl("z", [[9]], touches=("src/z",)), name="p7"), True)
+        view, _ = lane.read_plan(conn, other)
+        sid = store.create_machine(conn, ("sprint", REPO, "z"), view.lanes["z"].machine_id, None, [])
+        lane.start_row(conn, other, "z", "r1", sid)
+    peer = touches.machine.PeerSource(touches.machine.PlanPlace(other, running.spec["cwd"], "p7"), running.url, running.root)
+    monkeypatch.setattr(touches.machine, "peer_sources", lambda own, _places: [] if own == other else [peer])
+    github.designs = {"a": ["src/x.py"], "b": ["src/y.py"], "z": ["src/z.py"]}
+    github.pulls = {5: ("sprint/a", "unit", ["src/z.py"])}
+    touches.observe_cycle({**running.spec, "plan_id": other, "plan": "p7"}, touches.Memory())
+    assert _observe(running)["noticed"] == 1
+    view, rows = _view(running)
+    [body] = _notices(view)
+    assert (body["lane"], body["with"], body["files"], body["reorderable"]) == (
+        "a",
+        {"plan": "p7", "lane": "z", "row": "r1"},
+        ["src/z.py"],
+        [],
+    )
+    assert [p["plan_id"] for p in view.places] == [other] and view.owed == {} and lane.plan_errors(view, rows) == []
