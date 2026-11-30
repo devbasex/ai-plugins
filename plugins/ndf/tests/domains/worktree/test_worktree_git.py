@@ -273,6 +273,21 @@ def test_state_files_live_under_common_git_dir_from_main_and_worktree(main_repo:
         assert trash.trash_root(g) == common / identity.load().name / "worktree-trash"
 
 
+# 現状固定（#4243-10 の前提・#4244-6 の前提）: メインディレクトリの排他は、2 つ同時に取れない。
+def test_main_lock_cannot_be_held_twice(main_repo: Path) -> None:
+    from filelock import Timeout
+
+    from ndf.domains.worktree import mainlock
+
+    wt = create.create(main_repo, "feat/lock").path
+    with mainlock.held(Git(main_repo), timeout=0):
+        with pytest.raises(Timeout):
+            with mainlock.held(Git(wt), timeout=0):
+                pass
+    with mainlock.held(Git(wt), timeout=0):
+        pass
+
+
 def test_state_files_propagate_git_failure(tmp_path: Path) -> None:
     from ndf.adapters.git import GitError
     from ndf.domains.worktree import allocations, mainlock, trash

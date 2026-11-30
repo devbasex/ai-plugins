@@ -13,9 +13,10 @@ from pathlib import Path
 
 from ndf import identity
 from ndf.adapters import git
+from ndf.contracts import facts
 from ndf.core.route import WORKTREES
 
-BASE_ENV = "NDF_WORKTREE_BASE"
+BASE_ENV = facts.value("locations", "cross-work", "env")
 
 
 def default_base(main: Path) -> Path:

@@ -275,8 +275,11 @@ def ndf_settings(plugin_root: Path, public: PublicIds) -> list[NdfSettingsSpec]:
     """設定の行ごとに、スキーマ（JSON の設定）かセクションの表（Markdown の設定）を読む。どちらも無ければ両方 `None`。"""
     base = plugin_root / CONTRACTS / DECL_SCHEMA_DIR
     out = []
-    location = decl_location({r["id"]: r for r in facts.rows("locations")})
-    for row in sorted(facts.rows("ndf-files", kind=DECL_KIND, location=location), key=lambda r: r["id"]):
+    locations = {r["id"]: r for r in facts.rows("locations")}
+    # 設定の保存先と同じパスの行（メインディレクトリから読む `.ndf`）の設定も、設定の規約に含める
+    path = locations[decl_location(locations)]["path"]
+    rows = [r for r in facts.rows("ndf-files", kind=DECL_KIND) if locations[r["location"]]["path"] == path]
+    for row in sorted(rows, key=lambda r: r["id"]):
         schema_path = base / f"{row['id']}{SCHEMA_SUFFIX}"
         sections_path = base / f"{row['id']}{SECTIONS_SUFFIX}"
         schema = _checked_schema(schema_path) if schema_path.is_file() else None

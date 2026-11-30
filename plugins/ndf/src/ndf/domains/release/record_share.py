@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Optional, Protocol
 from filelock import FileLock, Timeout
 
 from ndf import identity
-from ndf.contracts import limits
+from ndf.contracts import facts, limits
 from ndf.domains.release import record_decide
 from ndf.domains.release.delivery_confirm import DeliveriesAt
 
@@ -41,7 +41,7 @@ class _CommonDir(Protocol):
 # 共通の前処理の保存先のロックを待つ上限
 SHARE_LOCK = "release-record.share-lock"
 # 保存先のディレクトリ（共通の git ディレクトリの下の `<NDF の名前>/release-record`）
-_SHARE_DIR = "release-record"
+_SHARE_DIR = Path(facts.value("locations", "release-record", "path")).name
 # 保存先の JSON の `kind`。NDF が書いた保存先だけを読み、掃除する
 _SHARE_KIND = "ndf-release-record.prefix/v1"
 # 書きかけの一時ファイルの接尾辞。書き終えてから保存先へ差し替えるので、中断で残るのはこの名前のファイルだけである
