@@ -176,6 +176,7 @@ ndf loop acceptance show --issue <新方式の Issue>... --release <記録の PR
 手順 2 の `acceptance show --release` も打てない（`records` の出力に確認対象のハッシュ値が無い）。受け入れ条件は
 `ndf records requirements show --issue <番号>... --release <本番の PR> --version <値> --out <作業の保存先>/requirements` で読み、
 確認の区分を使わずにすべての条件を確かめる。
+`<番号>` には要求仕様書のある課題を並べる。要求仕様書が無いと返った番号は外して打ち直す。
 課題を閉じる条件は[機械が読むリリース記録を書けない設定](../progress-tracking/SKILL.md#機械が読むリリース記録を書けない設定)にある。
 
 検証結果を記録に残す。**置く場所は、そのバージョンのリリース記録を持つ Pull Request の 1 本で、
