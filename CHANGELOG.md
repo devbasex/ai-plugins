@@ -11,6 +11,25 @@
 
 ## [Unreleased]
 
+### 利用者向けの変化
+
+- NDF の記録の保存先が `.git/` の下から、メインディレクトリの `.ndf/var/` へ変わる。ステートマシンの DB と耐久の記録・ロック・worktree レジストリ・退避した worktree・リリース記録の共有・cross-review と cross-refactoring の作業場所が当たる。NDF は `.git/` の下に何も作らず、AI が作業ファイルを直接書ける（#4244）
+- 保存先を求める方法が 1 つになり、どの linked worktree から打っても同じパスになる。手順書とスクリプトは `ndf places path <名前> [--prepare]` で受け取る（#4243）
+- conductor と supervisor の作業メモは、メインディレクトリの `.ndf/notes/<スプリントの名前>/` に書き、スプリントのクリーンアップの工程が消す（#4244）
+- 追跡しないフォルダは、NDF が作るときに中へ `*` だけの `.gitignore` を置く。根の `.gitignore` と `info/exclude` には書かず、`ndf worktree create` は `.worktrees/` の登録が無くても作る（#4244）
+- cross-refactoring: 担当の起動の前と直しの起点の前に `.cross_refactoring/` を作り直す。追跡されていた作業ファイルは追跡から外す（#4244）
+- `.ndf/` の下の追跡しないディレクトリは、`git clean -fdx` で消える（#4244）
+
+### 移行の手順
+
+- **そのリポジトリで動いている NDF のセッションをすべて止めてから、新しいバージョンへ入れ替える。** ロックの保存先が変わるため、前のバージョンと同時に動かすと、同じ操作を別々のロックで取る。動いている並列開発計画も止める（#4244）
+- 前のバージョンが `.git/ndf/` に書いた記録（`state/`・`worktree-registry.json`・`worktree-trash/`・`release-record/`）は、新しいバージョンが初めて開くときに `.ndf/var/` へ自動で移し、移し先で読めると確かめてから元を消す。移し元と移し先の両方があって中身が違うときは、どちらも変えずに止まり、合わせる手順を示す（#4244）
+- `core.worktree` を設定していない `--separate-git-dir` のリポジトリの linked worktree では、ステートマシンのコマンドが止まる。`git config core.worktree <メインディレクトリ>` を設定する（#4243）
+- **`.ndf/` を `.dockerignore` などのビルドと配布の除外に入れる。** 退避した worktree（`.env` などを含みうる）が `.git/` の下から作業ツリーの `.ndf/var/` へ移る。`.gitignore` の `*` は git にしか効かない（#4244）
+- テスト環境のスロット固有の上書き値を共通の git ディレクトリの下に手で置いていた場合は、`ndf places path ndf-var --prepare` で得たフォルダの下の `testenv-env/<環境名>/`（ディレクトリは `0700`、ファイルは `0600`）へ移す（#4244）
+- 移した後に前のバージョンへ戻すときは、手で記録を戻す。(1) そのリポジトリの NDF のセッションをすべて止める。(2) `.git/ndf/state/`（目印の `format.json` だけが入っている）を消す。(3) `.ndf/var/` の `state/`・`worktree-registry.json`・`worktree-trash/`・`release-record/` を `.git/ndf/` へ移す。(4) 前のバージョンを入れる。戻した時点で動いていた工程は、その工程からやり直しになることがある（#4244）
+- 途中の cross-refactoring は、前の位置 `.worktrees/.ndf/rf<PR>` のまま続きから動く。移し替えの後に残る `.git/ndf/` の目印・10 系の記録・`.worktrees/.ndf/` の片付けは #4246 で扱う（#4244）
+
 ## [ndf 11.0.58] - 2026-11-29
 
 ### 利用者向けの変化

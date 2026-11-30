@@ -30,6 +30,15 @@ allowed-tools:
 - [docs/04-verify-and-report.md](docs/04-verify-and-report.md) — 最終ゲート・配分の表・計画のコメントと報告
 - `ndf refactor run` — 1 回の実行を提案から最終ゲートまで進める（作業場所の準備・担当の起動・状態ファイル・計画のコメント・報告を受け持つ）。下位の命令と引数は [commands.md](../../docs/contracts/commands.md) の `ndf refactor`
 
+## 作業場所と作業ファイル
+
+- 作業場所は、メインディレクトリの `.ndf/var/work/` の下の `rf<PR>/` に作る（中身は
+  [docs/01 の「作業場所」](docs/01-state-and-propose.md#作業場所)）。環境変数 `NDF_WORKTREE_BASE` があれば、その保存先に作る
+- 担当の結果ファイルの保存先（担当が動くディレクトリの `.cross_refactoring/`）は、担当の起動の前と、直しの起点の
+  コミットを取る前に `ndf refactor run` が作り直す。前の作業ファイルは消え、中の `*` の `.gitignore` が無視させる
+  （`info/exclude` へは書かない）。追跡されていれば追跡から外し、コードを書く工程では削除だけのコミット
+  （`Refactor: 作業ファイル（.cross_refactoring/）を追跡から外す`）を足す。`.cross_refactoring/` の外は変えない
+
 ## この Skill で使う語
 
 | 語 | 意味 |

@@ -62,7 +62,7 @@ ndf worktree testenv env "$WT"
 | 保存先の名前 | 変えない。実体が別なので衝突しない |
 | 公開ホスト名 | `wt<スロット>.<公開の基底名>` |
 
-worktree レジストリは共通の git ディレクトリ配下（`.git/ndf/worktree-registry.json`）に置く。worktree の
+worktree レジストリはメインディレクトリの `.ndf/var/worktree-registry.json` に置く。開発 worktree の
 中に置くと、その worktree を削除した時点で割り当ての記録が消える。
 
 **割り当てを解放しても行は消さず、解放の時刻を書き込む。** 同じ番号を別の worktree が
@@ -82,9 +82,19 @@ worktree レジストリは共通の git ディレクトリ配下（`.git/ndf/wo
    使わない**（worktree のテストがメインディレクトリのコードを読む）
 
 3. **環境ファイルを置く** — 追跡外のため worktree へは複製されず、読み込み処理は例外を
-   出さずに既定値へ落ちる。置き忘れは接続先の取り違えとして現れる。スロット固有の上書き値は
-   共通の git ディレクトリ配下へ所有者のみ読み書きできる権限で置く。**worktree の中には
-   資格情報を増やさない**
+   出さずに既定値へ落ちる。置き忘れは接続先の取り違えとして現れる。スロット固有の上書き値（資格情報）は、
+   `ndf places path ndf-var --prepare` の結果の `outputs.path` の下の `testenv-env/<環境名>/` へ、
+   所有者のみ読み書きできる権限（ディレクトリは `0700`、ファイルは `0600`）で置く。保存先はメインディレクトリの
+   `.ndf/var/` の下で git は無視する。**開発 worktree の中には資格情報を増やさない**
+
+   ```bash
+   ndf places path ndf-var --prepare          # outputs.path が <ndf-var>
+   ```
+
+   ```bash
+   install -d -m 700 "<ndf-var>/testenv-env" "<ndf-var>/testenv-env/<環境名>"
+   install -m 600 "<上書き値のファイル>" "<ndf-var>/testenv-env/<環境名>/"
+   ```
 
 4. **基準を焼く（初回とデータ構造の変更時のみ）** — タグはデータ構造を定める資産の内容から
    決まる。同じ内容なら焼き直しは発生しない
@@ -152,8 +162,8 @@ worktree レジストリは共通の git ディレクトリ配下（`.git/ndf/wo
    ndf worktree testenv test "$WT" --kind browser
    ```
 
-証跡の置く場所は、その worktree 限りの除外設定（`.git/info/exclude`）へ自動で登録される。
-リポジトリの `.gitignore` は触らない。
+証跡の置く場所（worktree の `.ndf-evidence/`）には、NDF が用意するときに `*` だけの `.gitignore` を置いて無視させる。
+根の `.gitignore` と `info/exclude` は触らない。
 
 **証跡は worktree 配下へ固定する。** 既定の出力先が秒単位の識別子しか持たない場合、同じ
 ディレクトリで同時に開始した 2 本が同じ場所へ書き合う。環境名を出力先に含めて避ける。
@@ -226,8 +236,8 @@ worktree を見ているかを確かめ（到達の確認）、見ていなけ�
 
 確かめ方: worktree に探りのマーカー（`.ndf-evidence/reach-<乱数>`）を置き、`ndf worktree testenv compose-env` が出す
 テスト環境の値（`NDF_*`・`COMPOSE_PROJECT_NAME`・`COMPOSE_FILE`）を付けて `docker compose exec -T <サービス> cat <マーカー>`
-を打つ。中身が一致すれば、同じ値を付けてテストのコマンドを走らせる。マーカーは共通の git ディレクトリの
-`info/exclude` へ `.ndf-evidence/` を登録してから置き、確かめた後に消す。
+を打つ。中身が一致すれば、同じ値を付けてテストのコマンドを走らせる。マーカーは `*` の `.gitignore` を持つ
+`.ndf-evidence/` に置き、確かめた後に消す。
 
 ```bash
 ndf worktree testenv compose-env "$WT"   # 割り当て済みのテスト環境へ向ける値（items[] の key と value。割り当てを新しく取らない）
@@ -276,7 +286,7 @@ docker compose exec -T app cat .ndf-evidence/reach-<乱数>
 テスト環境の compose の定義は `NDF_WORKTREE` をアプリのコードの位置へマウントしておく。ホストの Docker を共有する
 コンテナの中（DooD）では、バインド元をデーモンから見たパスにするのはプロジェクトの compose の定義の持ち物である。
 worktree をデーモンから見える場所へ置くのは NDF が行う（cross-review と cross-refactoring の worktree は、
-コンテナの設定があるリポジトリでは `<メインディレクトリ>/.worktrees/.ndf` の下に置く）。
+既定では `<メインディレクトリ>/.ndf/var/work/` の下に置く。環境変数 `NDF_WORKTREE_BASE` があればその保存先に置く）。
 
 **detached HEAD の worktree も同じに扱う。** 環境名は `<リポジトリ>-wt-detached-<worktree のディレクトリ名>-<worktree の
 パスの要約値 6 桁>` で、HEAD が動いても変わらない。worktree レジストリの行の `branch` は空である。

@@ -19,7 +19,7 @@ allowed-tools:
 | メインディレクトリ | リポジトリを clone したディレクトリ。`git rev-parse --git-common-dir` の親にあたる |
 | worktree | `git worktree add` で作った作業用ディレクトリ。ここでは `.worktrees/` 配下に置くものを指す |
 | 開発 worktree | 人が変更を加えて Pull Request にするもの。ブランチを持つ |
-| レビュー worktree | `cross-review` と `cross-refactoring` が一時的に使うもの。システムの一時ディレクトリに置く |
+| レビュー worktree | `cross-review` と `cross-refactoring` が一時的に使うもの。NDF の作業場所（既定はメインディレクトリの `.ndf/var/work/`）に置く |
 
 この Skill が扱うのは開発 worktree だけである。レビュー worktree は
 それぞれの Skill が作って捨てるため、置く場所もクリーンアップの主体も異なる。
@@ -35,7 +35,7 @@ allowed-tools:
 | `.claude/` `.codex/` `.kiro/` `.agents/` | 各ランタイムの設定 |
 | `.serena/` | コードインテリジェンスの設定と索引 |
 | `.ndf/` | この仕組みの設定ファイル |
-| `.gitignore` | worktree の登録そのものに必要 |
+| `.gitignore` | git の無視の設定 |
 
 リポジトリ側で `.ndf/worktree.json` の `guard.allow_paths` を書けば、この一覧を差し替えられる。
 
@@ -113,27 +113,23 @@ main_dir=$(dirname "$(cd "$(git rev-parse --git-common-dir)" && pwd -P)")   # �
 戻ってきたら作られた worktree で依存の用意（[依存の用意](#依存の用意)）を打ってから
 手順 3 へ進む。含まれていなければ 2-2 へ進む。
 
+起動の前に `.worktrees/` を用意する（外部 Skill は NDF を通らずに作るため、先に無視させる）。
+
+```bash
+ndf places path worktrees --prepare --cwd "$main_dir"
+```
+
+作られた後に打つ。
+
 ```bash
 ndf worktree deps "<作られた worktree のパス>"
 ```
 
-### 2-2. `.worktrees/` の登録を確かめる
+### 2-2. `.worktrees/` の無視は NDF が済ませる
 
-登録しないまま worktree を作ると、worktree の中身が追跡対象に入る。**作成より先に
-登録する。**
-
-```bash
-if ! git -C "$main_dir" check-ignore -q .worktrees/ 2>/dev/null; then
-  printf '\n# 開発用のworktree\n.worktrees/\n' >> "$main_dir/.gitignore"
-  git -C "$main_dir" add .gitignore
-  git -C "$main_dir" commit -m "Chore: .worktrees/ を追跡対象から外す"
-fi
-```
-
-**末尾の `/` を省かない。** `.gitignore` の `.worktrees/` はディレクトリだけに当たる
-記法で、まだディレクトリが無い状態で `check-ignore .worktrees` を実行すると、登録済み
-でも「登録されていない」と判定される（実測：ディレクトリ不在時、スラッシュなしは 1、
-スラッシュありは 0）。
+`.worktrees/` は、NDF が用意するときに中へ `*` だけの `.gitignore` を置いて無視させる。**根の `.gitignore` への
+登録は要らない。** NDF は根の `.gitignore` を書かず、前に利用者が書いた行も消さない。用意は `ndf worktree create` が
+行うので、そのまま手順 2-3 へ進む。
 
 ### 2-3. 作成して移る
 
@@ -161,7 +157,7 @@ ndf worktree create feat/issue-<番号>-<名前> --from sprint/<名前>
 ```
 
 `create` は `origin` を 1 回取得してから作り、結果の `items` に worktree のパス（`path`）と
-起点（`base`・`start_ref`）を出す。`.worktrees/` が `.gitignore` に無い・保存先が既にある・起点が origin にも
+起点（`base`・`start_ref`）を出す。保存先が既にある・起点が origin にも
 ローカルにも無いときは作らずに止まる。依存の用意は行わないため、続けて `ndf worktree deps <worktree>` を打つ
 （[依存の用意](#依存の用意)）。
 
@@ -345,7 +341,7 @@ NDF が回収する（`reclaim`）。
 消すときは `--volumes` を付ける。データを残して止めるのは `stop "$WT"` である。起動方・破棄の担い手・回収の結果の読み方・
 残ったボリュームの消し方も `references/test-execution.md` にある。
 
-worktree レジストリは共通の git ディレクトリ配下（`.git/ndf/worktree-registry.json`）に置く。worktree の
+worktree レジストリはメインディレクトリの `.ndf/var/worktree-registry.json` に置く。開発 worktree の
 中に置くと、削除した時点で割り当ての記録が消える。**解放しても行は消さず、解放の時刻を
 書き込む。**
 

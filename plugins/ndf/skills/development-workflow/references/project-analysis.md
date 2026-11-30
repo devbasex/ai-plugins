@@ -105,8 +105,8 @@ CI について測るのは、既定ブランチの必須のチェック（`ci.r
 - ブランチ名とブランチ戦略（`branch_strategy`）は書かない。書くのは `ndf project branch-strategy` だけである
 - 解析の結果が前と同じなら、ファイルを書かない
 - 設定はメインディレクトリの `.ndf/` に書く。コミットするかは下の「`.ndf/` の追跡」に従う。`.gitignore` の対象なら、そのことが出力に出る
-- `write` は、設定と記録を読む前に、`ndf project branch-strategy` が設定を書くときと同じロック（git の共通ディレクトリの
-  `ndf-branch-strategy.lock`）を取り、最後のファイルを書くまで持つ。ロックはメインディレクトリと worktree で共通なので、
+- `write` は、設定と記録を読む前に、`ndf project branch-strategy` が設定を書くときと同じロック（メインディレクトリの
+  `.ndf/var/locks/branch-strategy.lock`）を取り、最後のファイルを書くまで持つ。ロックはメインディレクトリと worktree で共通なので、
   別の worktree から同時に打っても、設定と記録は 1 回の `write` が書いた組み合わせになる。
   30 秒（上限の設定 `branch-strategy.write-lock`）待っても取れなければ、何も読まず書かずに 1 で終わり、
   `別の実行が設定を書いています。終わってから打ち直してください` を出す。`--dry-run` はロックを取らない

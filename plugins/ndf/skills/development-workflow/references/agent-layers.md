@@ -168,8 +168,14 @@ ndf route render implement --set branch=<単位のブランチ> --set base=<ス�
 | 前のフェーズレポート | 直前の supervisor の `## フェーズレポート` の本文をそのまま |
 | 承認 | 承認ゲートの承認を受けた後なら、承認した内容と承認した時刻。無ければ「無し」 |
 | 到達点 | 置き直した到達点（「到達点を置き直す」）。置き直していなければ「ゴール条件のとおり」 |
-| 承認資料の置く場所 | 承認ゲートを返すときに承認資料を書くファイルの絶対パス |
-| 作業ディレクトリ | supervisor が作業ファイルを置くディレクトリの絶対パス（例 `<scratchpad>/<フェーズ>-<課題番号>/`）。**conductor が supervisor ごとに決め、並行する supervisor どうしで重ならないようにする** |
+| 承認資料の置く場所 | 承認ゲートを返すときに承認資料を書くファイルの絶対パス。下の「作業ディレクトリ」の下のファイルにする |
+| 作業ディレクトリ | supervisor が作業ファイルを置くディレクトリの絶対パス `<ndf-notes>/<スプリントの名前>/<フェーズ>-<課題番号>/`。**conductor が supervisor ごとに決め、並行する supervisor どうしで重ならないようにする** |
+
+`<ndf-notes>` は conductor が `ndf places path ndf-notes --prepare` で得たパス（結果の `outputs.path`。メインディレクトリの
+`.ndf/notes/`）である。どの worktree から打っても同じパスになり、中の `*` の `.gitignore` で git は無視する。
+`<スプリントの名前>` はスプリントのステートマシンを作るときの名前（`ndf progress new` の第 1 引数）である。
+conductor 自身の承認資料と PR 本文の下書きも `<ndf-notes>/<スプリントの名前>/` に書く。
+このフォルダはスプリントのクリーンアップの工程が消す（`merged` の「作業メモのフォルダを消す」）。
 
 **工程の進捗記録はスプリントのステートマシン（`ndf progress`）が持つ。** supervisor は進捗記録を打たず、`progress-tracking` も `development-workflow` も起動せずにフェーズを通せる。
 
@@ -271,7 +277,7 @@ worker が守る規則:
 - 作業: 調査
 - 結果: 完了
 - 見つけたもの: 3 件（`context-window.md:21` / `parallel-work.md:88` / `stage-notes.md:106`）
-- 保存先: /tmp/claude-1000/<…>/scratchpad/設計-550/survey-550.report.md
+- 保存先: <ndf-notes>/<スプリントの名前>/設計-550/survey-550.report.md
 - 次にすること: 無し
 ```
 
@@ -317,9 +323,9 @@ supervisor の最後の応答の**末尾**に置く。見出しの後ろに他�
 - 次のフェーズ: 実装
 - Pull Request: https://github.com/<所有者>/<リポジトリ>/pull/<番号>
 - 最後に記録した工程: ドキュメントレビュー
-- 終えた工程: 設計=/tmp/claude-1000/<…>/scratchpad/設計-550/設計.output.json / ドキュメントレビュー=/tmp/claude-1000/<…>/scratchpad/設計-550/ドキュメントレビュー.output.json
+- 終えた工程: 設計=<ndf-notes>/<スプリントの名前>/設計-550/設計.output.json / ドキュメントレビュー=<ndf-notes>/<スプリントの名前>/設計-550/ドキュメントレビュー.output.json
 - 使った worker: 調査 2 / 修正 1
-- 承認資料: /tmp/claude-1000/<…>/scratchpad/approval-550-657.md
+- 承認資料: <ndf-notes>/<スプリントの名前>/設計-550/approval-550-657.md
 - 理由: 無し
 ```
 

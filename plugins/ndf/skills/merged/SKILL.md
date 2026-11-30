@@ -108,7 +108,7 @@ ndf worktree --cwd <メインディレクトリ> merged <PR番号>...
 
 - `items[]` の `kind` は `pr` / `main_dir` / `worktree` / `branch`、`result` は `removed`（worktree を外した）/ `deleted`（ブランチを消した。`restore` が戻し方）/ `absent`（ローカルに無い。削除済みとして扱う）/ `kept`（MERGED でない・メインディレクトリが checkout している・スプリントブランチを残す など。`reason` を報告へ載せる）/ `stopped` / `pulled` を取る
 - **Pull Request の head のリモートブランチは消さない。** 残っていれば「マージ済みブランチの整理」の手順 4 の条件で消す
-- worktree の未追跡・無視されたファイルは `<共通の git ディレクトリ>/ndf/worktree-trash/` へ退避してから外す。退避先は `reason` に載る（`退避先 <パス>`。退避するものが残らなければ `退避するものは無かった` で、退避先を作らない）
+- worktree の未追跡・無視されたファイルは `<メインディレクトリ>/.ndf/var/worktree-trash/` へ退避してから外す。退避先は `reason` に載る（`退避先 <パス>`。退避するものが残らなければ `退避するものは無かった` で、退避先を作らない）
 - 作り直せる生成物（パスのどこかに `.venv`・`node_modules`・`__pycache__`・`.pytest_cache`・`.mypy_cache`・`.ruff_cache` のディレクトリがあるもの、同じ階層に `Cargo.toml`・`pom.xml`・`dbt_project.yml` がある `target` のディレクトリ）は退避せずに捨て、`reason` の `（捨てた: <相対パス>, …）` に載る。設定が隣に無い `target` は作り直せると決められないため通常の退避へ回す
 - **退避先は、そのブランチを含むバージョンが本番へ出たときに `release` のクリーンアップが回収の候補として挙げ、人の承認（`ndf-ask:redline:C4`）を得てから消す**（`ndf worktree trash --ref <本番に出たコミット>` が候補を挙げ、承認の後に `--yes --only <承認した退避先>...` を付けて、その名前の退避先だけを消す。候補を挙げた後に増えた退避先は消さない）。退避先は Git に無い利用者のファイルを含み消すと戻せないため、本番の承認だけでは消さない（共通原則の C3・C4）。それまでは残す。退避先とブランチの対応は退避先の隣のジャーナル `<退避先>.json`（`branch`・`head`・`merge_commit`・`discarded`）が持ち、`head` か `merge_commit` が本番のコミットに含まれれば候補になる。ジャーナルの無い退避先は消さずに件数だけを報告する
 - 追跡ファイルの未コミットの変更（modified / staged / 削除）は退避の対象でなく `--force` が消すため、残っていれば外さず `kept` にする（`reason` に件数とファイル名）。コミットするか捨ててから、もう一度実行する
@@ -148,6 +148,21 @@ ndf worktree --cwd <メインディレクトリ> merged <PR番号>
 - 待ちが遅れたときは `gh pr checks <PR番号>` と `gh run view <run> --json jobs` で見る。実行が `completed` なのにチェックが
   pending のまま残るジョブは、`gh run rerun <run> --job <job>` で **1 度だけ**再実行する。再実行したジョブが再び残れば止まって報告する。
   ランナーを待っている（`queued`）・実行中のジョブは待つ
+
+### 作業メモのフォルダを消す
+
+**スプリントのクリーンアップの工程では、そのスプリントの作業メモのフォルダ `<ndf-notes>/<スプリントの名前>/` を消す。**
+中身は conductor と supervisor が書いた承認資料・PR 本文の下書き・cross-review の出力で、スプリントが終われば使わない
+（書く先は `development-workflow` の `references/agent-layers.md`）。単位の PR やドキュメントレビューの
+クリーンアップでは消さない（スプリントがまだ使う）。スプリントの名前が分からなければ消さずに、残した旨を報告へ載せる。
+
+```bash
+ndf places path ndf-notes --cwd <メインディレクトリ>    # outputs.path が <ndf-notes>
+```
+
+```bash
+rm -rf -- "<ndf-notes>/<スプリントの名前>"             # 名前を空にしない（<ndf-notes> ごと消える）
+```
 
 ## スプリント課題を報告する
 
