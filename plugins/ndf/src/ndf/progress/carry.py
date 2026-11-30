@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.core import actors, approval_words
-from ndf.progress import command, model, store
+from ndf.progress import command, folding, model, store
 
 
 def required_strings() -> tuple[str, ...]:
@@ -98,7 +98,10 @@ def retry_stage(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, 
     with store.run_lock(st, a.machine_id):
         file = path(st.root, a.machine_id)
         data, sha, why = read(file)
-        out = command.write_stage_event(a, st, "retry", {"carry": {"sha256": sha, "data": data}} if data is not None else None)
+        payload: Optional[dict[str, Any]] = {"carry": {"sha256": sha, "data": data}} if data is not None else None
+        if why is not None:
+            payload = {folding.CARRY_UNREAD: why}
+        out = command.write_stage_event(a, st, "retry", payload)
         if data is None:
             warned = [f"{why}。読み込まずに流し直した（承認ゲートが質問と資料を出し直す）"] if why is not None else []
             return command.with_warnings(out, after=warned)

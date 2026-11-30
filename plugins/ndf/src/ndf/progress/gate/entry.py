@@ -96,7 +96,7 @@ def stale_hint(st: store.Store, v: run.View, m: run.Move, out: dict[str, Any], c
     production-merge.md）。ファイルへ写す対象の値は `metrics.carry` にキー名のまま置く。読み込み済みの会話の回答のファイルが残っていれば
     消す（`retry --carry` が消せなかった分）。設計承認ゲートの工程だけが対象で、ほかは結果のままにする。MVV 判定がゲートを省いた工程も
     結果のままにする（流し直しで判定を打ち直すので、利用者に問わない）。残っている MVV 判定が今の対象と違う工程も質問と資料を足さない
-    （判定の載らない資料で回答を受けない。流し直しの承認ゲートが、打ち直した判定を載せて質問する）。"""
+    （判定の載らない資料で回答を受けない。流し直しで判定を打ち直し、省けなければ承認ゲートがその判定を載せて質問する）。"""
     assert m.stage is not None
     gate = next((s for s in m.stage.steps if s.kind == stages.GATE_KIND and s.gate == DESIGN_GATE), None)
     outputs: dict[str, Any] = {"carry_path": str(run.carry_path(st.root, v.machine_id))}
@@ -119,7 +119,7 @@ def stale_hint(st: store.Store, v: run.View, m: run.Move, out: dict[str, Any], c
         seen = observe(preview)
         asked = replace(preview, target=replace(seen, material=None))
         if judged_elsewhere(v, asked):
-            why = "残っている MVV 判定が今の対象と違うので、会話では回答を受けず、routes の retry と next で判定を打ち直して質問し直す"
+            why = "残っている MVV 判定が今の対象と違うので、会話では回答を受けず、routes の retry と next で判定を打ち直す（省けなければ承認ゲートが質問する）"
             return {**out, "summary": f"{out['summary']}。{why}"}
         path, material_sha, _held = present_material(st.root, v, asked, private=st.private)
     except (model.Refused, OSError) as exc:

@@ -13,7 +13,7 @@ from typing import Any, Optional
 from ndf.contracts import causes, facts, result
 from ndf.core import merge_approval
 from ndf.progress import invoke, model, stages
-from ndf.progress.run_view import ANSWERED, FAILED, FINISHED, STARTED, STEP_EVENT, View, event_payload
+from ndf.progress.run_view import ANSWERED, FAILED, FINISHED, RETRY_EVENT, STARTED, STEP_EVENT, View, event_payload
 
 
 def answer_word(word: str) -> str:
@@ -23,6 +23,8 @@ def answer_word(word: str) -> str:
 
 # 会話で受けた回答が今の対象と合わず、使わないと決めた記録のステップの状態
 CARRY_DROPPED = "carry_dropped"
+# `retry` の payload のキー。会話の回答のファイルがあったが読み込めなかった理由
+CARRY_UNREAD = "carry_unread"
 # 回答の語（変更要求）
 REQUEST_CHANGES = answer_word("request_changes")
 
@@ -57,6 +59,7 @@ class StepProgress:
     reopen: tuple[str, ...] = ()
     rejudge: tuple[str, ...] = ()
     carried: bool = False
+    gates: tuple[str, ...] = ()  # 工程の承認ゲートのステップ
 
     def next_step(self, stage: stages.StageDef) -> Optional[stages.StepDef]:
         for st in stage.steps:
@@ -95,8 +98,13 @@ class StepProgress:
                 self.resets[step] = (self.resets[step] if step in self.resets else 0) + 1
 
     def _retried(self, _ev: model.Event, p: dict[str, Any]) -> None:
-        """流し直しの記録。会話で受けた回答を取り込んだかを残す（`retry --carry`）。"""
+        """流し直しの記録。会話で受けた回答を取り込んだかを残す（`retry --carry`）。
+
+        会話の回答のファイルがあった工程（読み込めなかったときを含む）の承認ゲートは、以後 MVV 判定で省かない。人が一度答えた
+        ゲートを、回答（却下を含む）を使えなくなった後に AI の承認で通さないためである。"""
         self.carried = isinstance(p.get("carry"), dict)
+        if self.carried or p.get(CARRY_UNREAD):
+            self.held.update(self.gates)
 
     def _failed(self, _ev: model.Event, p: dict[str, Any]) -> None:
         """行の失敗。止まったステップが無い（工程全体の出力が規約に合わない）なら、次の開始で初めから流し直す。"""
@@ -139,7 +147,7 @@ _SEES: dict[str, Callable[[StepProgress, model.Event, dict[str, Any]], None]] = 
     STARTED: StepProgress._started,
     FAILED: StepProgress._failed,
     STEP_EVENT: StepProgress._recorded,
-    "retry": StepProgress._retried,
+    RETRY_EVENT: StepProgress._retried,
 }
 
 
@@ -167,7 +175,8 @@ def _holds_judgement(report: Optional[dict[str, Any]]) -> bool:
 
 def step_progress(v: View, stage: str) -> StepProgress:
     found = v.snap.stage(stage)
-    prog = StepProgress(reopen=_reopened_steps(found), rejudge=_judge_steps(found))
+    gates = tuple(step.id for step in found.steps if step.kind == stages.GATE_KIND)
+    prog = StepProgress(reopen=_reopened_steps(found), rejudge=_judge_steps(found), gates=gates)
     for ev in v.row_events(stage):
         prog.see(ev)
     return prog

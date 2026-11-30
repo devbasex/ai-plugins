@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 import pytest
 
-from ndf.progress import definition, folding, invoke, model, run, stages
+from ndf.progress import definition, folding, invoke, model, run, run_view, stages
 
 STAGE = "デプロイ"
 REV = 1
@@ -125,3 +125,27 @@ def test_a_stale_retry_rejudges_unless_it_carries_a_conversation_answer(carried,
     prog = folding.StepProgress(done=done, reopen=("gate",), rejudge=("mvv",), failed=True, stale=True, carried=carried)
     prog._reopen_gate()
     assert list(prog.done) == left
+
+
+@pytest.mark.parametrize(
+    ("payload", "action"),
+    [
+        (None, run.Action.CONSUME),
+        ({"carry": {"sha256": "s", "data": {"answer": "rejected"}}}, run.Action.GATE),
+        ({folding.CARRY_UNREAD: "actor が無い"}, run.Action.GATE),
+    ],
+)
+def test_a_gate_asked_in_the_conversation_waits_even_when_the_new_judgement_could_skip_it(payload, action):
+    mvv = stages.StepDef("mvv", STAGE, "ndf.script", "record", "r")
+    gate = stages.StepDef("gate", STAGE, definition.LISTEN_CALL, stages.GATE_KIND, "r", gate="design")
+    snap = stages.Snapshot("standard", "1", "s", 1, (_stage(mvv, gate),))
+    judged = {"outputs": {model.MVV_KEY: {"gate": "design", "skip": True, "holds": []}}}
+    events = [
+        model.Event(seq, datetime.now(timezone.utc), model.EventDraft(kind, run.CONDUCTOR, STAGE, payload=body, rev=REV))
+        for seq, kind, body in (
+            (1, run_view.RETRY_EVENT, payload),
+            (2, run_view.STEP_EVENT, {"step": "mvv", "status": run_view.FINISHED, "report": judged}),
+        )
+    ]
+    v = run.View("m", REV, snap, {}, events)
+    assert run._running_move(v, snap.stages[0]).action == action
