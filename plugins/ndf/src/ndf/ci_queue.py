@@ -318,11 +318,11 @@ def _expired(w: Waiting, entry_at: Optional[str]) -> dict:
 
 def _left(w: Waiting, entry_at: Optional[str], requeued: bool, until: float) -> dict:
     """PR がマージされずにキューを出た。ほかのコマンドが自分の項目を外した記録があれば 1 回だけ入れ直す。"""
-    seen, records = _records(w)
+    seen, records = _queue_records(w)
     removed, pending = merge_approval.removed_by_other(records, entry_at, w.bound.approval)
     if not removed and pending:
         sleep(check_wait_interval())
-        seen, records = _records(w)
+        seen, records = _queue_records(w)
         removed, pending = merge_approval.removed_by_other(records, entry_at, w.bound.approval)
     if removed and not requeued and merge_approval.bound_void(seen, w.viewer, w.hub.trusts, w.bound) is None:
         return _enqueue(w, records, until)
