@@ -730,7 +730,8 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | 「表に出ない版」の注記 | `scripts/token-usage-snapshot.py` | 変更 | 引数 `--changelog` を消す | タグ（`load_releases`）から読んだ版で注記を作る |
 
 - `release_commit_prs`
-  - 副作用: `git log --format=%H%x00%s%x00%b <本番ブランチ>` を 1 回。`--first-parent` は付けない。このリポジトリは版上げの PR を merge commit で入れる（`merge.commit: merge`）ので、本番ブランチの first-parent に並ぶのはマージのコミット（件名 `Merge pull request #N from …/release/v…`）で、件名が `Release: …` の版上げのコミットは第 2 親の側にある
+  - 副作用: `git log -z --format=%H%n%s%n%b <本番ブランチ>` を 1 回。`--first-parent` は付けない。このリポジトリは版上げの PR を merge commit で入れる（`merge.commit: merge`）ので、本番ブランチの first-parent に並ぶのはマージのコミット（件名 `Merge pull request #N from …/release/v…`）で、件名が `Release: …` の版上げのコミットは第 2 親の側にある
+  - 出力の割り方: 本文（`%b`）は複数行になるので、改行ではコミットを割れない。`-z` を付けると、git はコミットの間に NUL を置く。NUL はコミットのメッセージに現れないので、出力を NUL で割れば 1 件が 1 つのコミットになる。1 件の中は、最初の改行までがハッシュ、次の改行までが件名、残りが本文である（`%H` と `%s` は改行を含まない）
 
 ### 異常系の処理
 
@@ -750,7 +751,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `release_commit_prs` | 行の番号がそのバージョンへ寄る。版上げの PR を merge commit で入れた履歴（版上げのコミットがマージの第 2 親の側にある）でも読む | 行の無いリリースのコミットはマージの時刻へ落ちる。`Release: ndf v11.0.7 の変更履歴に…` を読まない | — |
+| `release_commit_prs` | 行の番号がそのバージョンへ寄る。版上げの PR を merge commit で入れた履歴（版上げのコミットがマージの第 2 親の側にある）でも読む | 行の無いリリースのコミットはマージの時刻へ落ちる。`Release: ndf v11.0.7 の変更履歴に…` を読まない。本文が複数行のコミットが続く履歴で、書く側（`git log -z` の NUL）と同じ区切りで割る。本文の中の `Release: ndf v…` の行や 40 桁の 16 進の行を、別のコミットの件名やハッシュとして読まず、`Ndf-Unit-Pulls`・`Ndf-Included-Pulls` の番号が自分のコミットのバージョンへ寄る | — |
 | 注記 | `CHANGELOG.md` の無い作業場所で、タグから「表に出ない版」の注記が出る | — | 「読めない」の注記を出さない |
 
 ## 手順書・文書
