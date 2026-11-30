@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Optional
 
 import pytest
 
 from ndf.adapters import git
-from ndf.domains.crossreview import changes, report_decide
+from ndf.domains.crossreview import changes, drive_origins, report_decide
 from ndf.domains.crossreview import finish_decide as fin
 
 from ._repos import BRANCH, Repos, commit, count_git, sh
@@ -119,6 +120,19 @@ def test_issue_4850_11_a_resent_fix_is_recorded_as_the_fix_of_its_round(
     state = _saved(state_dir)
     assert state["rounds"][0]["fixes"] == [state["rounds"][0]["fix"]["pushed"]]
     assert state["rounds"][1]["origins"]["fix"] == 1
+
+
+def test_issue_4850_11_a_fix_before_an_unread_round_is_still_a_fix(monkeypatch) -> None:
+    """相手役が読めずに止まったラウンドを挟むと差分の起点はその前のラウンドになるので、起点のラウンドの修正の行は fix。"""
+    rounds = [{"round": 1, "fixes": ["c1"]}, {"round": 2, "verdict": fin.INCOMPLETE_REVIEWERS}, {"round": 3}]
+    marked: dict[str, str] = {}
+    journal = SimpleNamespace(rows={"r3-1": {"path": "f.py", "line": 1}}, arrived=["r3-1"], mark_origins=marked.update)
+    run = SimpleNamespace(data={"rounds": rounds}, journal=journal, g=None)
+    prep = SimpleNamespace(scope=SimpleNamespace(base="read1"), head="c1")
+    monkeypatch.setattr(changes, "blame_lines", lambda *_: {1: "c1"})
+    drive_origins.record_origins(run, rounds[-1], prep)
+    assert marked == {"r3-1": "fix"}
+    assert rounds[-1]["origins"] == {"fix": 1, "change": 0, "earlier": 0, "unknown": 0}
 
 
 def test_comment_counts_the_origins_of_the_new_findings() -> None:

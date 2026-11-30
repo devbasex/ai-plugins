@@ -1,7 +1,7 @@
 """新しい指摘の出所をラウンドの記録と指摘の行に書く（#4850 の決定 10）。`drive` から、指摘をジャーナルへ入れた後に呼ぶ。
 
-指摘の場所の行を最後に変えたコミットを `git blame` で引き、前のラウンドで作ったコミット（記録の `fixes`）なら `fix`、起点より
-後のほかのコミットなら `change`、起点以前のコミットなら `earlier`、行を読めなければ `unknown` にする。
+指摘の場所の行を最後に変えたコミットを `git blame` で引き、起点より後の、cross-review が作ったコミット（ラウンドの記録の `fixes`）
+なら `fix`、起点より後のほかのコミットなら `change`、起点以前のコミットなら `earlier`、行を読めなければ `unknown` にする。
 
 `drive.py` をファイルの上限（`rules.json` の `max_lines`）の内に収めるために分けた。`drive` を import しない。
 """
@@ -30,11 +30,12 @@ def _kind(blamed: Mapping[str, Mapping[int, Optional[str]]], path: Optional[str]
     return fin.ORIGIN_FIX if commit in fixes else fin.ORIGIN_CHANGE
 
 
-def _mark_and_count(run: Any, record: Mapping[str, Any], prep: reviewing.Prepared, fresh: Collection[str]) -> dict[str, int]:
+def _mark_and_count(run: Any, prep: reviewing.Prepared, fresh: Collection[str]) -> dict[str, int]:
     """新しい指摘 `fresh` の出所を指摘の行に書き、出所ごとの数を返す。`git blame` はファイルごとに 1 回だけ起動する。"""
     rounds = store.list_of(run.data, store.ROUNDS)
-    # 前の番号のラウンドの記録が無ければ、どのコミットも修正のコミットでない
-    fixes = frozenset(c for r in rounds if r.get("round") == record["round"] - 1 for c in store.list_of(r, fin.FIXES))
+    # 差分の起点は、相手役が読めずに止まったラウンドを飛ばすので、1 つ前のラウンドに限らず全部の記録の修正を照らす
+    # （起点以前の修正は `blame_lines` が None にするので、`fix` に数えない）
+    fixes = frozenset(c for r in rounds for c in store.list_of(r, fin.FIXES))
     places = {fid: _place(run.journal.rows[fid]) for fid in fresh}
     wanted: dict[str, list[int]] = {}
     for path, line in places.values():
@@ -50,4 +51,4 @@ def record_origins(run: Any, record: dict[str, Any], prep: reviewing.Prepared) -
     """前の head からの差分を読んだラウンドなら、新しく出たか戻った指摘の出所の数を `record["origins"]` に書く。全差分を読んだ
     ラウンドは、指摘が前の修正の後に生まれたかを分けないので書かない。"""
     if prep.scope.base is not None:
-        record[fin.ORIGINS] = _mark_and_count(run, record, prep, run.journal.arrived)
+        record[fin.ORIGINS] = _mark_and_count(run, prep, run.journal.arrived)
