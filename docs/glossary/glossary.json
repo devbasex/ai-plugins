@@ -5072,6 +5072,31 @@
       ]
     },
     {
+      "term": "シート",
+      "context": "ndf-parallel",
+      "meaning": "並列開発計画で、行を始めた起動が上限の判定を通って得た、マシン全体の稼働中の数の 1 本分。実行中のスプリントの行が 1 つずつ持つ",
+      "code": "seat",
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
+    },
+    {
+      "term": "シートの状態",
+      "context": "ndf-parallel",
+      "meaning": "実行中のスプリントの行のシートの状態。シートあり（seated）・返却中（vacating）・返却済み（vacated）・取り直し中（reseating）の 4 つで、マシン全体の稼働中の数に数えないのは返却済みだけ",
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
+    },
+    {
+      "term": "シートを返す",
+      "context": "ndf-parallel",
+      "meaning": "実装の待ちか承認ゲートの回答の待ちの行のラッパーを止め、止まったと一覧で確かめた後に、マシン全体の稼働中の数から外すこと",
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
+    },
+    {
+      "term": "シートを取り直す",
+      "context": "ndf-parallel",
+      "meaning": "シートを返した行を、行を始める起動と同じく上限の判定を通して起動し直すこと。上限なら待つ",
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
+    },
+    {
       "term": "オーガナイザー",
       "context": "ndf-parallel",
       "meaning": "--parallel <計画名> で起動した conductor の役割。レーンの承認待ちをリクエストとして受けて問うか自分で決め、回答を送る（設計の承認ではレーンのリポジトリで設計 Pull Request をマージする）。レーンの起動・再起動・監視とリリースのまとめは耐久ワークフローが行う。人との窓口は計画ごとにオーガナイザー 1 つ。リレーハブとは別。並列開発計画のまとめ役はオーケストレーターと呼ばない。開発者ごとの手元のマシンでは手元で起動しない",

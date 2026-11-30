@@ -3,7 +3,7 @@
 ## 関連リンク
 
 - 要求仕様: [issue-4091-requirements.md](./issue-4091-requirements.md)（#4091 https://github.com/devbasex/ai-plugins/issues/4091 ）・[issue-4085-requirements.md](./issue-4085-requirements.md)（#4085 https://github.com/devbasex/ai-plugins/issues/4085 ）。#4088（ https://github.com/devbasex/ai-plugins/issues/4088 ）の 1・2 点もこの計画で満たす。受け入れ条件は `<課題>:<番号>` で指す
-- 設計書: [issue-4091-design.md](./issue-4091-design.md)。詳細設計書は [issue-4091-design-detail.md](./issue-4091-design-detail.md)。#4085 と #4088 の 1・2 点は設計書の「設計の結果」で #4091 に統合している
+- 設計書: [issue-4091-4085-design.md](./issue-4091-4085-design.md)。詳細設計書は [issue-4091-design-detail.md](./issue-4091-design-detail.md)。#4085 と #4088 の 1・2 点は設計書の「設計の結果」で #4091 に統合している
 - モード: `standard`（`ndf lanes status` の結果と、マシン全体の稼働中の数の数え方を変えるため）
 
 この計画の実装は、#4050 の実装（`row_held`・`begin_implementation`・続きの手 `released`・`answered`）の上に乗る。#4050 の確定仕様は [ndf-parallel-plan-phases-and-idle-list.md](../docs/specifications/ndf-parallel-plan-phases-and-idle-list.md) にある。

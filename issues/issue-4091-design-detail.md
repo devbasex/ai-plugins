@@ -1,6 +1,6 @@
 # #4091 の詳細設計: 席の段階・返却・取り直し
 
-設計文書 [issue-4091-design.md](./issue-4091-design.md) の「状態と事象の表」の遷移を、ファイルと関数の粒度へ下ろした文書である。関数はどれも表の遷移（T1〜T8）のどれかを実装し、表に無い遷移を書かない。パスは `plugins/ndf/` からの相対で書く。#4050 の実装（`row_held`・`row_implementing`・`row_answered.gate`・続きの手 `released`・`answered`）の上に乗る。
+設計文書 [issue-4091-4085-design.md](./issue-4091-4085-design.md) の「状態と事象の表」の遷移を、ファイルと関数の粒度へ下ろした文書である。関数はどれも表の遷移（T1〜T8）のどれかを実装し、表に無い遷移を書かない。パスは `plugins/ndf/` からの相対で書く。#4050 の実装（`row_held`・`row_implementing`・`row_answered.gate`・続きの手 `released`・`answered`）の上に乗る。
 
 ## 地図
 

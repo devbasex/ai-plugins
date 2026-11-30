@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様（[issue-4103-requirements.md](./issue-4103-requirements.md)、正は #4103 の本文）にある。パスは `plugins/ndf/` からの相対で書く。この設計は #4091 の設計（[issue-4091-design.md](./issue-4091-design.md)・[issue-4091-design-detail.md](./issue-4091-design-detail.md)）の席の 4 つの段階と遷移 T1〜T8 の上に乗り、#4091 の決定 8 が #4103 へ分けた箇所を置き換える（「#4091 の設計の置き換え」）。
+何が起きたか・目的・受け入れ条件は要求仕様（[issue-4103-requirements.md](./issue-4103-requirements.md)、正は #4103 の本文）にある。パスは `plugins/ndf/` からの相対で書く。この設計は #4091 の設計（[issue-4091-4085-design.md](./issue-4091-4085-design.md)・[issue-4091-design-detail.md](./issue-4091-design-detail.md)）の席の 4 つの段階と遷移 T1〜T8 の上に乗り、#4091 の決定 8 が #4103 へ分けた箇所を置き換える（「#4091 の設計の置き換え」）。
 
 **#4091 の版の設計は 3 ラウンドで収束しなかった。原因は、「もう起きない」をハブの外から決めていたことにある。** ハブの中の事実（溜まった要求・錠を持たないセッション・tmux の照会）を 1 つずつ読み足すたびに、読んだ後に起きる別の経路を指摘された（頼む側の子のプロセスが親の後で要求を書く、照会の失敗、ハブの排他の外の書き込み）。この設計は向きを逆にし、ラッパーを起こしうる経路そのものに目印を持たせる。目印は、それを持つ者が自分で消すか、消してよいことを排他で確かめた者だけが消す。
 
@@ -499,7 +499,7 @@ sequenceDiagram
 
 | #4091 の文書の箇所 | 置き換え |
 | --- | --- |
-| `issue-4091-design.md` の「文脈と制約」のハブの要求と手動の `restart` の 3 段落 | この設計の「文脈と制約」と決定 1・4 を指す |
+| `issue-4091-4085-design.md` の「文脈と制約」のハブの要求と手動の `restart` の 3 段落 | この設計の「文脈と制約」と決定 1・4 を指す |
 | 同 コンテキストの表のリレーの行・構成要素の `quiet`・`probe`・手動の `restart` の頼む側の行 | この設計の構成要素の表を指す（`quiet` と `_drain_held` は作らない） |
 | 同 状態と事象の表の T2・T6・T7 の「ハブの排他の中で」「未処理の起動の要求も錠を持たない tmux のセッションも無い」 | 「一覧でラッパーが `running` でも `starting` でもない」に置き換え、排他を `lock_plan` だけにする（この設計の T2・T6・T7） |
 | 同 不変条件 S1 の守る所 | U1〜U4 を指す。「`hub.lock` の中で」を外す |
@@ -517,7 +517,7 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4103 | 実装する | — | `plugins/ndf/src/ndf/core/launch_ticket.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/tmux.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/src/ndf/domains/relay/registry.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/contracts/causes.json`、`plugins/ndf/contracts/relay-protocol.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`docs/specifications/ndf-parallel-machine-plan-limit.md`、`issues/issue-4091-design.md`、`issues/issue-4091-design-detail.md`、`plugins/ndf/tests/core/test_launch_ticket.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper.py`、`plugins/ndf/tests/progress/test_lane_launch.py`、`plugins/ndf/tests/progress/test_lane_machine.py`、`plugins/ndf/tests/progress/test_lane_liveness.py`、`plugins/ndf/tests/progress/test_plan_run.py` |
+| #4103 | 実装する | — | `plugins/ndf/src/ndf/core/launch_ticket.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/tmux.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/src/ndf/domains/relay/registry.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/contracts/causes.json`、`plugins/ndf/contracts/relay-protocol.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`docs/specifications/ndf-parallel-machine-plan-limit.md`、`issues/issue-4091-4085-design.md`、`issues/issue-4091-design-detail.md`、`plugins/ndf/tests/core/test_launch_ticket.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper.py`、`plugins/ndf/tests/progress/test_lane_launch.py`、`plugins/ndf/tests/progress/test_lane_machine.py`、`plugins/ndf/tests/progress/test_lane_liveness.py`、`plugins/ndf/tests/progress/test_plan_run.py` |
 
 ## 未確認のまま残ること
 

@@ -28,6 +28,10 @@
 | 判定の区分 | — | parallel-measure.py capacity が本数を決めた理由の区分。grow（足してよい）/ hold（今の本数を超えて足さない）/ shrink（1 本減らす） | — | — | `docs/specifications/ndf-execution-plan-and-parallel-capacity.md` |
 | ランナー | — | 作業を動かす 1 台。スタンドアロンではマシンそのもの、Factory を使う形では実行を受け取る手元のマシンか ECS のタスク。Factory の実行ジョブの中のプログラムはランナーのエージェントと呼ぶ | — | — | `docs/specifications/ndf-parallel-other-repo-lanes-and-outside-plan.md` |
 | レーン | — | 並列開発計画の下で、名前つきのラッパー 1 本が進める開発の流れ。最初の入力には、初期の 1 行（input）か行の一覧（rows）を指定する。スプリント実行計画の名前（sprint_plan）も指定でき、参照したスプリント実行計画の作業を順に起動する行へ展開する。レーンのリポジトリは計画の保存先と違ってもよい（別のリポジトリのレーン）。名前は役割を含めず、役割は計画の設定の入力で読む。物理層のラッパーとフロー層の流れの組 | ライン | — | `plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md` |
+| シート | `seat` | 並列開発計画で、行を始めた起動が上限の判定を通って得た、マシン全体の稼働中の数の 1 本分。実行中のスプリントの行が 1 つずつ持つ | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
+| シートの状態 | — | 実行中のスプリントの行のシートの状態。シートあり（seated）・返却中（vacating）・返却済み（vacated）・取り直し中（reseating）の 4 つで、マシン全体の稼働中の数に数えないのは返却済みだけ | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
+| シートを返す | — | 実装の待ちか承認ゲートの回答の待ちの行のラッパーを止め、止まったと一覧で確かめた後に、マシン全体の稼働中の数から外すこと | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
+| シートを取り直す | — | シートを返した行を、行を始める起動と同じく上限の判定を通して起動し直すこと。上限なら待つ | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
 | オーガナイザー | — | --parallel <計画名> で起動した conductor の役割。レーンの承認待ちをリクエストとして受けて問うか自分で決め、回答を送る（設計の承認ではレーンのリポジトリで設計 Pull Request をマージする）。レーンの起動・再起動・監視とリリースのまとめは耐久ワークフローが行う。人との窓口は計画ごとにオーガナイザー 1 つ。リレーハブとは別。並列開発計画のまとめ役はオーケストレーターと呼ばない。開発者ごとの手元のマシンでは手元で起動しない | — | — | `docs/specifications/ndf-parallel-durable-lane-launch.md` |
 | リリースの組み方 | — | リリースのリクエストを受けたときに、まとめたリリースをどう扱うか。組む・組まない・組めないの 3 つがあり、設定から決まる | 配布の組み方 | — | `docs/specifications/ndf-parallel-organizer.md` |
 | 一時レーン | — | オーナーのいない共有の作業（まとめたリリースプランの実行・その失敗の対応・止まったレーンの保留したループの 1 回の残り・released の後のバージョンの要るまとめ）のために耐久ワークフローが起動するラッパー（<計画名>-rel<連番>、役割 helper）。同時に 1 本までで、作業を終えると自分で止まる | — | — | `docs/specifications/ndf-parallel-durable-lane-launch.md` |
