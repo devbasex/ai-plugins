@@ -9,19 +9,21 @@
 
 このセッションの conductor が**オーガナイザー**になる。計画の状態は 3 つのステートマシンが持つ。計画のステートマシン
 （オーガナイザーが書く）→ レーンのステートマシン（レーンの conductor が書く）→ スプリントのステートマシン（`ndf progress`）である。
-レーンの起動・生死の判定・一覧からの割り当て・計画の完了は耐久ワークフロー（`ndf lanes run`）が行う。オーガナイザーが行うのは、
-リクエストへの回答・空いた時間にやることの一覧の作り直しと調整・レーンをまたぐ変更（レーンを足す・行を移す・上限を変える・止める）だけである。
+レーンの起動・生死の判定・一覧からの割り当て・計画の完了は耐久ワークフロー（`ndf lanes run`）が行い、耐久ワークフローを見守りプロセス
+（`ndf lanes keep`。計画ごとに 1 本）が落ちたら起動し直す。回答の返送とまとめたリリースの組み立て・承認の後の記録も耐久ワークフローが行う。
+オーガナイザーが行うのは、利用者へ問うことと `ndf lanes answer` で回答を記録すること・空いた時間にやることの一覧の作り直しと調整・
+レーンをまたぐ変更（レーンを足す・行を移す・上限を変える・止める）だけである。
 
 ## 手順
 
 1. `ndf lanes start <並列開発計画> <スプリント実行計画>...` を打つ（単独のスプリント実行計画なら `ndf lanes start <スプリント実行計画>` だけ）。
    続くファイルは、並列開発計画のレーンが `sprint_plan` で指すスプリント実行計画をすべて渡す。計画のステートマシンが無ければ検査を通して作り
    （誤りがあれば何も作らずに止まる。検査は [parallel-plan.md](../../issue-plan-strategy/references/parallel-plan.md) の「検査」と
-   [sprint-plan.md](../../issue-plan-strategy/references/sprint-plan.md) の「始める」）、作ってあれば渡したファイルが作成のときと同じかを確かめて、計画を始めて `ndf lanes run <計画名>` を
-   切り離して起動する（`metrics.run_pid`。出力は計画の記録の保存先の `run.log`）。保存済みの計画を続けるときは、ファイルを渡さず
+   [sprint-plan.md](../../issue-plan-strategy/references/sprint-plan.md) の「始める」）、作ってあれば渡したファイルが作成のときと同じかを確かめて、計画を始めて見守りプロセス（`ndf lanes keep <計画名>`）を
+   切り離して起動する（`metrics.keep_pid`。見守りプロセスが耐久ワークフロー `ndf lanes run <計画名>` を子として起動する。出力は計画の記録の保存先の `run.log`）。保存済みの計画を続けるときは、ファイルを渡さず
    `ndf lanes start --resume <計画名>` を打つ（下の「止める」）。実行中か区切りで止めた計画では、どちらの形の `start` も
-   実行中の作業へ再開の指示を書く。実行中の計画では、耐久ワークフローが動いていないときだけ起動し、動いていれば起動せずに
-   `metrics.run_pid` を `null` にする（下の「再開する」）。Markdown の表から移した計画で保留した作業があれば、
+   実行中の作業へ再開の指示を書く。実行中の計画では、見守りプロセスが居ないときだけ起動し、居れば起動せずに
+   `metrics.keep_pid` を `null` にする（下の「再開する」）。Markdown の表から移した計画で保留した作業があれば、
    引継ぎ文書の「保留した作業」を読み、待つものが満たされたものを足す（[sprint-plan.md](../../issue-plan-strategy/references/sprint-plan.md) の「Markdown の表から移す」）。
    続けて `ndf lanes idle refresh p1` で空いた時間にやることの一覧を作る（下の「空いた時間にやること」）
 2. `ndf lanes wait p1` を背景で打ち、完了の通知を待つ（[waiting.md](waiting.md) の形。前景の sleep で待たない）
@@ -36,8 +38,13 @@
 
 | 知らせ（`items` の `kind`・`payload.body.kind`） | すること |
 | --- | --- |
-| `request_opened`・`lane_question` | レーンの質問である。下の「質問に回答する」 |
-| `request_opened`・`lane-release` | レーンのリリース承認ゲートのリクエストである。下の「まとめたリリース」 |
+| `request_opened`・`lane_question` | レーンの質問である。区分の無い質問はレーンが決めて記録するのでここへ上がらない。下の「質問に回答する」 |
+| `request_opened`・`lane-release` | レーンのリリース承認ゲートのリクエストである。組み立ての対象のリポジトリでは耐久ワークフローが組み立てるので、届いても打たずに `release_ready` を待つ。組み立ての対象でない設定では、下の「まとめたリリース」の今の手順 |
+| `request_opened`・`release_ready` | 耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた。下の「まとめたリリース」の 1 |
+| `request_opened`・`release_stuck` | まとめたリリースの組み立てが止まった。下の「まとめたリリース」の 2 |
+| `request_opened`・`release_leftover` | 出し終えた版上げのブランチが片付けの条件に当たらず残った。下の「まとめたリリース」の 3 |
+| `request_opened`・`delivery_failed` | 回答のレーンへの返送が上限まで失敗した。`detail` と `ndf lanes status p1` で原因（ラッパーが居ない・画面へ渡せない）を確かめて直し、`ndf lanes request close p1 <リクエスト> --reason <理由>` で閉じる。閉じると耐久ワークフローがもう一度返送する。直せなければ利用者へ伝える |
+| `request_opened`・`run_down` | 見守りプロセスが、耐久ワークフローの起動し直しをやめた（上限を超えて落ちた）。計画のサブコマンドは見守りプロセスを起動しない。`detail` と `run.log` で原因を読み、利用者に `ndf lanes start --resume p1` を打つよう伝える。見守りプロセスが動き出せば閉じる |
 | `request_opened`・`launch_failed` | 耐久ワークフローがレーンを起動できなかった（打ち直しの回数が尽きた・開発ループ以外の起動できない行・計画と別のリポジトリのレーン）。`detail` を読んで原因を直し、`ndf lanes request close p1 <リクエスト> --reason <理由>` で閉じる。閉じると、打ち直せば起動できる失敗のレーンを耐久ワークフローが起動し直す |
 | `request_opened`・`lane_stalled` | 実行中の行のレーンが止まった（生死の判定が `stalled`・`ended`）。中身に最後に動いた時刻と起動の試みの回数が載る。`ndf lanes status p1` とレーンの画面（下の「レーンの画面を見るとき」）で確かめて利用者へ伝える。レーンが動き出せば耐久ワークフローが閉じる |
 | `request_opened`・`halt_failed` | 最後の行が終わったレーンのラッパーを止められなかった。`ndf relay stop <ラッパー>` で止めてから、リクエストを閉じる。閉じるまで計画は完了しない |
@@ -47,6 +54,15 @@
 | `plan_completed`、または `metrics.state` が終わり | レーンごとの結果を要約し、`[ndf-parallel] finished p1` の行を出して終える |
 | `metrics.new_stalls` がある（`items` があっても） | 回答が載った後に、レーンの conductor がスプリントを続けないまま猶予を過ぎた行である。`ndf lanes status p1` の行の `awaiting_next` を読み、利用者へ伝える |
 
+**見守りプロセスの警告。** `ndf lanes wait` は、見守りプロセスが居らず起動し直せない計画（`run_down` で起動し直しをやめた計画と、`start` の環境に認証の秘密の変数があった計画）では、
+知らせが無くても結果の `warnings` に「見守りプロセスが居ない」を載せて返り、`next` に `--keeper-down-known` を付ける。受けたら次の順に進める。
+
+1. 利用者に、自分の環境で `ndf lanes start --resume p1` を打つよう伝える（秘密の変数は計画に残せないので、オーガナイザーは起動できない）
+2. 結果の `next`（`--keeper-down-known` を含む）をそのままバックグラウンドで打ち直す。フラグがあれば同じ警告では返らず、知らせを待つ。
+   見守りプロセスが動くのを確かめるとフラグは効かなくなり、`next` からも外れる
+
+起動し直せる計画では、`status`・`wait`・`answer`・`row`・`question` のどれかが見守りプロセスを起動し直すので、警告は出ない。
+
 レーンの様子は `ndf lanes status p1` で読む。レーンごとに状態・`after`・`touches`・行（キー・状態・入力・スプリントのステートマシンの ID・
 今いるフェーズ `phase`）を返す。フェーズの待ちの行は `held`（待ったフェーズ `phase`・フェーズごとの待つ先 `waiting`・工程 `stage`・
 待ち始めた時刻 `since`）を持ち、待つ先は読むときの最新の計画で求め直す。実行中の行を持つレーンには生死の判定（`liveness`）、マシン全体の稼働中の数の上限で起動を待つレーンには `machine_wait`（理由と数）が載り、集計の `metrics.machine` にマシンの稼働中の数と上限が載る
@@ -55,33 +71,71 @@
 
 ## 質問に回答する
 
-並列開発計画の下で利用者へ問うのはオーガナイザーだけである。レーンの conductor が出した `AskUserQuestion` は、hook の guard
-`ask-forward` が中継のシグナルファイルへ写し、中継のラッパーが `ndf lanes question` で計画のリクエスト（`lane_question`）にする
-（[asking.md](asking.md) の「並列開発計画のレーン」）。同じ質問は 1 つのリクエストにまとまる。
+並列開発計画の下で利用者へ問うのはオーガナイザーだけである。レーンの conductor が出した `AskUserQuestion` は、区分の付いたものだけが
+hook の guard `ask-forward` から中継のシグナルファイルへ写り、中継のラッパーが `ndf lanes question` で計画のリクエスト（`lane_question`）にする
+（[asking.md](asking.md) の「並列開発計画のレーン」）。区分の無い質問はレーンが決めて記録する（`ndf lanes decided`）ので、オーガナイザーへ上がらない。
+同じ質問は 1 つのリクエストにまとまる。
 
 1. リクエストの中身（レーン・`questions`）を読み、区分ごとに `AskUserQuestion` で利用者へ問う（`metadata.source` は中身の質問の区分）。
    各問いにはレーン名・課題・設計 PR の URL か作業の場所を添える
-   - **レーンから中継された承認ゲートの質問は、オーガナイザーが書かない。** まとめたリリースの版上げの PR の質問は中継では届かないので、下の
-     「まとめたリリース」の手順で作る。中継された質問では、[approval-request.md の「承認ゲートの質問」](approval-request.md#承認ゲートの質問) の
+   - **レーンから中継された承認ゲートの質問は、オーガナイザーが書かない。** 中継された質問では、[approval-request.md の「承認ゲートの質問」](approval-request.md#承認ゲートの質問) の
      `check --gate` で質問を作り直して記録と突き合わせ、記録した `questions` を変えずに、ゲートごとに 1 回ずつ出す。添えるのは、PR と承認資料から
      コピーした一覧（順・PR の URL・題・承認資料の場所）だけである。合わなければ `ndf progress reread <sprint_id>` を打つ（読み手役のステップは
      スプリントの作業場所で打たれる）。読み手役は起動しない
-2. 回答をレーンのスプリントへ届ける。スプリントのステートマシンの ID は `ndf lanes status p1` の行の `sprint_id` にある
-   - **設計承認ゲートの回答なら、届ける前に**そのレーンの `touches` を設計の結果の触るファイルに置き換え、`after` を `touches` が
-     重なるレーンだけに絞る: `ndf lanes set p1 <レーン> --touches <設計の結果の触るファイル>... --after <重なるレーン>... --reason <理由>`。
-     重なるレーンが無ければ `--after` を値無しで渡して空にする。一覧から割り当てたレーンは `touches` が空で、`after` に同じリポジトリの
-     終わっていないレーンがすべて入っているので、合わせないと実装のフェーズで先のレーンをすべて待つ。合わせずに回答を届けても壊れないが、
-     起動し直した行が `touches` の待ちで止まり、合わせた後にもう 1 回起動し直す
-   - 承認ゲートの質問なら、質問に添えられた承認ゲートの結果（質問の id `metrics.gate.id` と回答ごとのルート）から、
-     ルートの `ndf answer <スプリントの ID> --gate <質問の id> --result <回答の語> --reason <理由> --by organizer --key <冪等のキー>` を打つ
-   - どの質問でも、続けて `ndf lanes answered <スプリントの ID> --answer <回答>` で回答をレーンの行へ載せる。耐久ワークフローが
-     そのレーンの conductor を、`ndf lanes row resumed` を打ってスプリントを続ける（開発ループの行は `ndf loop get <レーン>` を読む）入力で起動する
-3. `ndf lanes request close p1 <リクエスト> --reason <理由>` でリクエストを閉じる。開いたリクエストが残る間は計画を完了しない
+2. **設計承認ゲートの回答なら、記録の前に**そのレーンの `touches` を設計の結果の触るファイルに置き換え、`after` を `touches` が
+   重なるレーンだけに絞る: `ndf lanes set p1 <レーン> --touches <設計の結果の触るファイル>... --after <重なるレーン>... --reason <理由>`。
+   重なるレーンが無ければ `--after` を値無しで渡して空にする。一覧から割り当てたレーンは `touches` が空で、`after` に同じリポジトリの
+   終わっていないレーンがすべて入っているので、合わせないと実装のフェーズで先のレーンをすべて待つ（合わせずに回答しても壊れないが、
+   起動し直した行が `touches` の待ちで止まり、合わせた後にもう 1 回起動し直す）
+3. **`ndf lanes answer` を 1 回打つ。** 回答の記録・レーンへの返送・リクエストのクローズが、この 1 コマンドから進む
+   - 通常の質問: `ndf lanes answer p1 <リクエスト> --result <回答> --reason <理由> --by human`
+   - 承認ゲートの質問: 続けて、利用者に示した質問の routes の値をそのまま渡す。質問の id は `--gate`、そのほか routes が持つ見た内容の値は
+     同名の引数（`--head`・`--material-sha256`・`--body-sha256`・`--title-sha256`・`--presentation`）で渡す。設計承認ゲートの変更要求には
+     `--notes`、外す課題には `--drop` を付ける。このコマンドが `ndf answer ... --by human` を打つので、`ndf answer` と `ndf lanes answered` を別に打たない
+   - 利用者に問わずにレーンへ戻すときは `--result returned --by organizer`（区分を付けて質問し直させるときなど）。承認は `--by human` だけが記録できる
+   - 同じ回答の打ち直しは何も増やさず、違う回答の打ち直しは断られる
+4. 打った後はオーガナイザーが閉じない。耐久ワークフローが、レーンが回答を受け取った記録を見てからリクエストを閉じる。返送が上限まで失敗すれば
+   `delivery_failed` が開く（上の表）
 
 ## まとめたリリース
 
 計画のレーンのスプリントがリリース承認ゲートに着くと、`ndf progress` がリリースのリクエスト（`lane-release`。中身にレーン・PR・課題・
 スプリントのステートマシンの ID `sprint_state`）を計画のステートマシンへ書く。同じ質問には 1 回だけ書く。
+
+**組み立ての対象は、リリースの設定（`.ndf/project.json` の `branch_strategy.release`）が次のすべてに当たるリポジトリだけである。**
+CD の workflow（`cd.workflow`）を持つ・承認の対象が版上げの PR（`approval.target: release_pr`）・承認を証跡で取る（`approval.via: gate`）・
+マージするのが NDF（`merge.actor: ndf`）・リリース方式が `release_branch` でない・バージョン番号を持つ（`version_store.kind` が `none` でない）。
+**どれかに当たらない設定では、耐久ワークフローは組み立てず、下の「組み立ての対象でない設定」の今の手順のままオーガナイザーが進める。**
+
+組み立ての対象では、耐久ワークフローが、届いたリクエストを 1 本のリリースにまとめ、版上げの PR の組み立て・CHANGELOG の組み直し・
+承認資料の用意・`ndf document-rebuild gate --gate release`・`ndf records reading check`・`ndf release-steps present` を進める。
+承認の後は `cd.workflow` の `step=merge` の起動・結果の確かめ・`ndf lanes release` 相当の記録・レーンへの返送・リクエストのクローズも進める。
+オーガナイザーはこれらを打たず、CHANGELOG を組み直さない。受けるのは次の 3 つの知らせである。
+
+1. **`release_ready`（承認の質問の用意ができた）。** 中身の `pr`・`head`・`material_file`・`questions_file` を使う
+   1. `ndf release-steps present --pr <番号> --material <material_file>` で routes を得て、`questions_file` の質問を 1 字も変えずに
+      `AskUserQuestion`（`ndf-gate:2`）で利用者へ問う（詳しくは [approval-request.md の「承認ゲートの質問」](approval-request.md#承認ゲートの質問)。
+      判断の材料と質問の文は自分で書かず、読み手役も自分で起動しない）
+   2. 回答を `ndf lanes answer p1 <リクエスト> --result <approved か rejected> --reason <理由> --by human` で記録する。このコマンドが
+      リリースの承認の証跡を書く（今の `ndf release-steps answer --by user`。見た HEAD と資料の SHA-256 はリクエストの中身から読む）。
+      `release_ready` の回答は `approved` か `rejected` だけを受ける
+   3. 承認なら耐久ワークフローがマージを起動して結果を記録し、まとめた各リクエストをレーンへ返送して閉じる。`rejected` なら記録して片付ける
+   4. 組み直したいときは回答せず `ndf lanes request close p1 <リクエスト> --reason <理由> [--level <patch か minor か major>]` で閉じる。`--level` は
+      組み直す版上げの桁で、省けば直前に指定した桁（無ければ workflow の既定の patch）を保つ
+2. **`release_stuck`（組み立てが止まった）。** 中身の `step`・`reason` を読み、原因（workflow の失敗・PR を作れない・HEAD が動いた
+   など）を直す。直したら `ndf lanes request close p1 <リクエスト> --reason <理由>` で閉じる。閉じると耐久ワークフローが同じ理由の組み立てを
+   やり直す。ブランチが片付けの条件に当たらないことが理由なら、記録の HEAD より後に積まれたコミットを利用者へ示し、ブランチを削除してよいかを
+   問う（`ndf-ask:redline:C4`）。リリースに含めたいコミットは先にベースブランチへ入れる。承認されたら削除してリクエストを閉じる。
+   削除せずに閉じると同じ理由でまた開く
+3. **`release_leftover`（出し終えた後に版上げのブランチが残った）。** 中身のブランチ名・記録の HEAD・今の HEAD・理由を読み、2 と同じに、
+   利用者の承認を得てからブランチを削除し、リクエストを閉じる
+
+**`release_ready` と `release_stuck`・`release_leftover` が開いている間、耐久ワークフローは次の組み立てを始めない。** 届いたリクエストは次の回の対象になる。
+
+### 組み立ての対象でない設定
+
+上の条件のどれかに当たらないリポジトリ（`release_branch` の方式・ストアへの提出など手で届ける経路・業務文書だけでバージョン番号を持たないもの）は、
+耐久ワークフローが組み立てない。レーンの `lane-release` を受けたら、オーガナイザーが次のとおりに進める。
 
 1. 届いているリリースのリクエストを 1 本のリリースにまとめる。版上げの PR は workflow の `assemble` で作る（手順は `release` の Skill）
 2. 版上げの PR のリリース承認ゲートは、会話のセッションのリリースと同じ経路で通す。まとめるリリースが 1 本だけでも同じである。
@@ -360,6 +414,19 @@ conductor を起動する。手で起動した会話があれば、`start` の�
 「回答の後に続けていない」（`metrics.new_stalls`）を知らせたら、上の 2 と同じに、動いているラッパーと実行中の作業を持つレーンの
 両方を確かめてスロットを空ける。**リリース承認のリクエスト（`lane-release`）は回答せずに閉じない。** 閉じると開き直されず、承認を
 問えなくなる。承認しない場合も `ndf lanes release p1 <リクエスト> --result rejected --reason <理由>` で回答する。
+
+## この設計のバージョンへの入れ替え
+
+並列の進行の耐久ワークフローの番号は、この設計のバージョンで変わる。**前のバージョンの耐久ワークフロー（`ndf lanes run`）は回復せず、
+新しい実行が始まる**（起動を試した回数は 0 に戻る）。前のバージョンには見守りプロセスが無いので、プラグインを入れ替える前に計画を
+いったん止めて、入れ替えた後に始め直す。
+
+1. `ndf lanes stop p1 --reason <理由>` で区切りで止める（実行中の行は終わりまで流れる）。止まりきるまで `ndf lanes wait p1` の知らせを処理する
+2. プラグインを入れ替える（会話の再開は `restart`）
+3. `ndf lanes start --resume p1` を打つ。見守りプロセス（`metrics.keep_pid`）と新しい耐久ワークフローが起動し、レーンは記録に残った所から続く
+
+見守りプロセスが居る計画の新しいバージョンへの移りは、見守りプロセスが自分で行う（導入済みのバージョンの `ndf lanes status` の形の番号が同じなら、
+止めずに新しいバージョンで起動し直す）。形の番号が違うと知らせたら、上の 1〜3 で止めて入れ替える。
 
 ## レーンの画面を見るとき
 
