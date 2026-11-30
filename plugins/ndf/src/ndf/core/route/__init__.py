@@ -80,8 +80,10 @@ USE = "use"
 # `@pr_command` へ、`arg` を run の要素 `@pr_arg` へ差し込む。展開の時点で組み込み、実行時にシェルを増やさない
 PR_SOURCE = "pr_source"
 # 手元でテストを打つステップの id。CI テストの設定（`test.ci.only`）があるリポジトリのプランからは外す（#3473）
-LOCAL_TEST_STEPS = ("test", "test-all", "ci-local")
+LOCAL_TEST_STEPS = ("test", "test-all", "ci-local", "ci-local-before-review")
 # ステップのルートのキー: 1 つのルートを持つキーと、場合 → ルートの対応表を持つキー（ステップを外すときに付け替える）
+# CI を待つステップ（レビューの前と後。#4850 の決定 14）
+CI_WAIT_STEPS = ("ci-before-review", "ci")
 TARGET_KEYS = ("next", "on_fail")
 TARGET_TABLE_KEYS = ("on_cause", "on_answer")
 # 同じ原因の続きの上限の設定
@@ -278,12 +280,12 @@ def may_read_pr_number(plan: Mapping[str, Any], start: str, writer: str) -> bool
 
 
 def unit_template(t: Template, repo: str, drop: Collection[str]) -> Template:
-    """単位の経路のテンプレート（#4369）: `use` を開いて `drop` のステップを外し、残る `ci` の引数の末尾に `--repo` を足す。
+    """単位の経路のテンプレート（#4369）: `use` を開いて `drop` のステップを外し、残る CI の待ちの引数の末尾に `--repo` を足す。
 
     外した後のプランが使わない差し込みと作業は、`needed`・`kinds_of` がこのテンプレートから求めるので要らなくなる。
     """
     plan = without_steps(expanded(t), drop)
-    found = [{**s, "run": [*s["run"], "--repo", repo]} if s["id"] == "ci" else s for s in plan["steps"]]
+    found = [{**s, "run": [*s["run"], "--repo", repo]} if s["id"] in CI_WAIT_STEPS else s for s in plan["steps"]]
     return replace(t, plan={**plan, "steps": found})
 
 

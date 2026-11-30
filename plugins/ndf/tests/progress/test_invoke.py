@@ -386,7 +386,7 @@ def test_test_command_joins_every_test_suite_in_declared_order():
 
 def test_ci_only_ndf_settings_builds_the_impl_plan_without_local_tests(tmp_path, monkeypatch):
     # #3473: テストを CI に寄せる設定（test.ci.only）があれば、実装のプランは手元でテストを打たない。テストの suite が
-    # 設定に無くても test_command を求めず、worker の後は push へ、CI の修正の後は CI の前の push（push-fixed）へ進む
+    # 設定に無くても test_command を求めず、worker の後はマージ先のマージと push へ、CI の修正の後は CI の前の push（push-fixed）へ進む
     project = {**PROJECT, "test": {"ci": {"only": True}, "suites": [{"name": "lint", "kind": "lint", "command": "ruff check"}]}}
     repo = _sprint_repo(tmp_path, project)
     held = route.params()
@@ -400,8 +400,8 @@ def test_ci_only_ndf_settings_builds_the_impl_plan_without_local_tests(tmp_path,
     assert not {"test", "ci-local"} & set(ids)
     assert not any(s["run"][:3] == ["ndf", "route", "test"] for s in plan["steps"])
     by_id = {s["id"]: s for s in plan["steps"]}
-    assert ids[ids.index("work") + 1] == "acceptance" and ids[ids.index("acceptance") + 1] == "push"
-    assert by_id["fix"]["next"] == "push" and by_id["ci-fix"]["next"] == "push-fixed"
+    assert ids[ids.index("work") + 1] == "acceptance" and ids[ids.index("acceptance") + 1 :][:2] == ["base-merge", "push"]
+    assert by_id["fix"]["next"] == "base-merge" and by_id["ci-fix"]["next"] == "push-fixed"
 
 
 def test_the_impl_plan_checks_the_acceptance_records_of_the_issue_after_the_worker(tmp_path, monkeypatch):
