@@ -33,6 +33,8 @@ MISSING = "前の会話が見つからない"
 UNSAVED = "会話を保存しない設定"
 # 修正担当の結果ファイルと修正の記録の、責了のラウンドの自己レビューのキー（#4850 の決定 3）
 SELF_REVIEW = "self_review"
+# 修正の記録の、送るときに origin のコミットを取り込んだ印のキー（取り込んだラウンドは責了にしない。#4850）
+REBASED = "rebased"
 # 修正担当が会話を続けるときの文脈の窓の手前の余白（#4013）
 RESUME_MARGIN = "cross-review.fixer.resume-margin"
 
@@ -290,7 +292,8 @@ def _keep_fixer(run: FixRun, session: claude.Session, status: agents.AgentStatus
 
 
 def send_fix(run: FixRun, round_no: int, reviewed_head: str, fix: dict[str, Any], check_commit: bool = True) -> bool:
-    """修正のコミットを送る。コミットが無ければ送らない。送れなければ、このラウンドで直したとした指摘を未解決へ戻し
+    """修正のコミットを送る。コミットが無ければ送らない。拒まれて origin の先頭へ載せ直して送ったら、`fix[REBASED]` を真にして
+    注意に載せる（取り込んだコミットは誰も読んでいない）。送れなければ、このラウンドで直したとした指摘を未解決へ戻し
     （PR に届いていない）、注意に載せて False。"""
     if run.g.rev_parse("HEAD") == reviewed_head:
         return True
@@ -299,6 +302,10 @@ def send_fix(run: FixRun, round_no: int, reviewed_head: str, fix: dict[str, Any]
     if sent.ok:
         fix["pushed"] = sent.head
         run.sent = str(sent.head)
+        if sent.rebased:
+            fix[REBASED] = True
+            warning = f"round {round_no} の修正の送信で、レビューしていない origin のコミットを取り込んだ"
+            run.note(round_no, "push", "origin の先頭へ載せ直して送った", warning)
         return True
     run.journal.reopen(store.list_of(fix, "fixed"))
     tail = f"（衝突: {', '.join(sent.conflicts)}）" if sent.conflicts else ""

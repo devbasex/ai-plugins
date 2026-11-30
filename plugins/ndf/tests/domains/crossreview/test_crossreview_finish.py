@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from ndf.contracts import result
-from ndf.domains.crossreview import carry, cli, drive, journal, reviewed_pr, scope_decide, store, threads
+from ndf.domains.crossreview import carry, cli, drive, drive_tests, fixer, journal, reviewed_pr, scope_decide, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.settings import RunConfig
 
@@ -582,3 +582,17 @@ def test_issue_4850_the_port_reads_whether_the_pr_is_a_fork_and_the_author_permi
     hub = SimpleNamespace(repo="o/r", rest=lambda method, path: pull, permission=lambda login: asked.append(login) or "write")
     assert threads.GitHubPort(hub, None, 9, RuntimeError).author_access() == want
     assert asked == ([] if want[1] is None else ["dev"])
+
+
+@pytest.mark.parametrize("key", ["fix", drive_tests.TEST_FIXES])
+def test_issue_4850_a_send_that_took_origin_commits_is_not_signed_off(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
+    """指摘の修正でもテストの修正でも、送るときに origin のコミットを取り込めば、誰も読んでいないので責了にしない。"""
+    pushed = fixer.push.PushResult(True, True, "theirs", "h2", None, ())
+    monkeypatch.setattr(fixer.push, "push_fix", lambda *_: pushed)
+    git_ = SimpleNamespace(rev_parse=lambda _: "h2")
+    run = SimpleNamespace(g=git_, cfg=SimpleNamespace(branch="b"), sent="h0", note=lambda *_: None)
+    fix = {"self_review": "直した差分を読み直した"}
+    assert fixer.send_fix(run, 1, "h1", fix)
+    record = {key: fix if key == "fix" else [fix], fin.TESTS: {"head": "h2"}}
+    assert not drive_tests._sign_off(run, record)
+    assert fin.SIGNED not in record
