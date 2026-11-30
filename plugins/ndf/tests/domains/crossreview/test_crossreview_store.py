@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Optional
 
 import pytest
 
-from ndf.domains.crossreview import cli, fixgate_decide, repo, store
+from ndf.domains.crossreview import cli, fixgate_decide, migration, repo, store
+from ndf.domains.crossreview import rounds_decide as rd
 
-from ._repos import run_cli
+from ._repos import Repos, commit, run_cli
 
 ORIGIN, CURRENT = 2767, 2769
 
@@ -289,8 +293,11 @@ def test_issue_4850_waiter_on_a_removed_lock_file_reopens_it(tmp_path: Path) -> 
 
 
 def _open(layout: store.Layout, pr: int) -> store.Opened:
+    """入り口と同じく、ロックの下で移してから開く。注意は移行の分と開いた分を合わせる。"""
     with store.state_lock(layout, pr, "test") as held:
-        return store.open_state(held, layout, pr)
+        moved = migration.migrate_legacy(held, layout, pr, 4)
+        opened = store.open_state(held, layout, pr)
+        return opened._replace(warnings=(*moved.warnings, *opened.warnings))
 
 
 @pytest.mark.parametrize(
@@ -364,3 +371,208 @@ def test_issue_4850_an_earlier_rewound_number_does_not_move_the_current_one(tmp_
             store.record_current(held, layout, store.open_state(held, layout, ORIGIN).ref, number)
     opened = _open(layout, CURRENT)
     assert opened.ref.origin_pr == ORIGIN and opened.data["current_pr"] == later and opened.warnings == ()
+
+
+# --- 11.0.54 までの状態の移行（#4850 の決定 13） ------------------------------------------------
+
+SLUG = "octo/repo"
+CR = fixgate_decide.CHANGES_REQUIRED
+
+
+def _legacy(main: Path, place: str, mtime: Optional[int] = None, name_pr: int = ORIGIN, **data) -> Path:
+    """11.0.54 のプランの作業場所の下（ステップの保存先）の状態ファイル。"""
+    path = main / ".git" / "ndf" / "state" / "progress-work" / "m1" / place / store.STATE_NAME.format(pr=name_pr)
+    store.write_object(path, {"pr": name_pr, "target_repo": SLUG, **data})
+    if mtime is not None:
+        os.utime(path, (mtime, mtime))
+    return path
+
+
+def _old_round(number: int, head: str = "", verdict: str = CR, fix: bool = True) -> dict:
+    row = {"round": number, "verdict": verdict, "head": head}
+    return {**row, "fix": {"commit": "x"}} if fix else row
+
+
+def _row(fid: str, key: str, outcome: str = "unresolved") -> dict:
+    return {"id": fid, "key": key, "text": key, "outcome": outcome, "round": 1, "severity": "major"}
+
+
+def _head(repos: Repos, name: str) -> str:
+    return commit(repos.main, name, name, name)
+
+
+def test_issue_4850_10_migrates_the_later_read_state_and_adds_unresolved_findings(repos: Repos) -> None:
+    """受け入れ条件 10: ラウンドの多い方でなく、後で読んだ head を持つ方を写し、写さない方にだけ残る未解決の指摘を足す。"""
+    first, later = _head(repos, "a"), _head(repos, "b")
+    old = _legacy(
+        repos.main,
+        "g0/cross-review",
+        rounds=[_old_round(n, first) for n in (1, 2, 3, 4)],
+        findings=[_row("r1-1", "共通"), _row("r1-2", "旧いだけ"), _row("r1-3", "直した", "fixed")],
+    )
+    _legacy(repos.main, "g0/cross-review-delta", mtime=1, rounds=[_old_round(1, later)], findings=[_row("r1-1", "共通", "fixed")])
+    layout = store.layout_for(None, SLUG, repos.main)
+    opened = _open(layout, ORIGIN)
+    assert [(r["round"], r["head"], r["kind"], "last" in r) for r in opened.data["rounds"]] == [(1, later, "normal", False)]
+    assert [(f["key"], f["outcome"]) for f in opened.data["findings"]] == [("共通", "fixed"), ("旧いだけ", "unresolved")]
+    assert len({f["id"] for f in opened.data["findings"]}) == 2
+    assert store.read_object(opened.ref.path) == opened.data and opened.ref.path.parent == layout.pr_dir(ORIGIN)
+    assert old.is_file() and any("cross-review-delta" in w for w in opened.warnings)
+    # 移すのは一度だけ
+    assert _open(layout, ORIGIN).warnings == ()
+
+
+@pytest.mark.parametrize("mark", ["pending", "fix_result"])
+def test_issue_4850_10_a_candidate_in_the_middle_of_work_is_chosen_first(repos: Repos, mark: str) -> None:
+    first, later = _head(repos, "a"), _head(repos, "b")
+    extra = {"pending_review": {"record": {"round": 2}}} if mark == "pending" else {}
+    path = _legacy(repos.main, "g0/cross-review", rounds=[_old_round(1, first, fix=False)], **extra)
+    if mark == "fix_result":
+        _fix_result(path.parent, ORIGIN, ORIGIN)
+    _legacy(repos.main, "g0/cross-review-delta", rounds=[_old_round(1, later)])
+    opened = _open(store.layout_for(None, SLUG, repos.main), ORIGIN)
+    assert opened.data["rounds"][0]["head"] == first
+
+
+def test_issue_4850_10_unrelated_heads_choose_the_most_recently_updated(repos: Repos) -> None:
+    _legacy(repos.main, "g0/cross-review", mtime=2_000, rounds=[_old_round(1, "1" * 40)])
+    _legacy(repos.main, "g0/cross-review-delta", mtime=1_000, rounds=[_old_round(1, "2" * 40)])
+    assert _open(store.layout_for(None, SLUG, repos.main), ORIGIN).data["rounds"][0]["head"] == "1" * 40
+
+
+def test_issue_4850_10_the_number_after_reopening_migrates_to_the_origin(repos: Repos) -> None:
+    _legacy(repos.main, "g0/cross-review", current_pr=CURRENT, rounds=[_old_round(1)])
+    layout = store.layout_for(None, SLUG, repos.main)
+    assert store.resolve(layout, CURRENT).origin_pr == ORIGIN
+    opened = _open(layout, CURRENT)
+    assert (opened.ref.origin_pr, opened.ref.current_pr, opened.ref.path.parent) == (ORIGIN, CURRENT, layout.pr_dir(ORIGIN))
+    assert store.read_object(layout.alias_path(CURRENT)) == {"pr": ORIGIN, "seq": 1} and opened.data["current_seq"] == 1
+
+
+def test_issue_4850_10_fix_result_is_copied_only_when_it_belongs_to_the_last_round(repos: Repos) -> None:
+    path = _legacy(repos.main, "g0/cross-review", rounds=[_old_round(1, fix=False)])
+    other = _legacy(repos.main, "g0/cross-review", name_pr=9, rounds=[_old_round(1, fix=False)])
+    _fix_result(path.parent, ORIGIN, ORIGIN)
+    _fix_result(other.parent, 9, 1)
+    layout = store.layout_for(None, SLUG, repos.main)
+    ref = _open(layout, ORIGIN).ref
+    assert store.read_fix_result(store.pending_fix_result(ref.path.parent, ref), ref)["commit"] == "abc1234"
+    refused = _open(layout, 9)
+    assert store.pending_fix_result(refused.ref.path.parent, refused.ref) is None
+    assert any("fix-pr9-result.json" in w for w in refused.warnings)
+
+
+def test_issue_4850_10_stopped_before_the_state_is_written_starts_the_migration_again(repos: Repos, monkeypatch) -> None:
+    path = _legacy(repos.main, "g0/cross-review", rounds=[_old_round(1, fix=False)])
+    _fix_result(path.parent, ORIGIN, ORIGIN)
+    layout = store.layout_for(None, SLUG, repos.main)
+
+    def stopped(held, ref, data) -> None:
+        raise RuntimeError("止まった")
+
+    with monkeypatch.context() as patch, pytest.raises(RuntimeError):
+        patch.setattr(store, "write_locked", stopped)
+        _open(layout, ORIGIN)
+    ref = _open(layout, ORIGIN).ref
+    assert ref.path.is_file() and store.pending_fix_result(ref.path.parent, ref) is not None
+
+
+def test_issue_4850_10_other_repositories_and_broken_candidates_are_not_migrated(repos: Repos) -> None:
+    _legacy(repos.main, "g0/cross-review", target_repo="other/repo", rounds=[_old_round(1)])
+    layout = store.layout_for(None, SLUG, repos.main)
+    broken = _legacy(repos.main, "g1/cross-review")
+    broken.write_text("{", encoding="utf-8")
+    opened = _open(layout, ORIGIN)
+    assert opened.data == {"pr": ORIGIN} and not opened.ref.path.exists()
+    assert any(str(broken) in w for w in opened.warnings)
+
+
+@pytest.mark.parametrize(
+    ("done", "want"),
+    [
+        (2, {"kind": "normal"}),
+        (3, {"kind": "normal", "last": True}),
+        (4, {"kind": "extension", "extended": "resume", "last": True}),
+    ],
+)
+def test_issue_4850_10_pending_record_gets_its_kind_from_the_rounds_before_it(done: int, want: dict) -> None:
+    rounds = [_old_round(n + 1) for n in range(done)]
+    pending = {"round": done + 1}
+    rd.normalize_legacy(rounds, pending, 4)
+    assert pending == {"round": done + 1, **want}
+    assert all(r["kind"] == "normal" and "last" not in r for r in rounds)
+
+
+# --- 古い保存先の掃除（#4850 の決定 1） ----------------------------------------------------
+
+NOW = datetime(2026, 12, 31, tzinfo=timezone.utc)
+
+
+def _stored(layout: store.Layout, pr: int, age: timedelta, current: Optional[int] = None) -> Path:
+    path = layout.pr_dir(pr) / store.STATE_NAME.format(pr=pr)
+    store.write_object(path, {"pr": pr, **({"current_pr": current} if current else {})})
+    if current:
+        store.write_object(layout.alias_path(current), {"pr": pr, "seq": 1})
+    at = (NOW - age).timestamp()
+    os.utime(path, (at, at))
+    return path.parent
+
+
+class _Closed:
+    """PR の状態の読み取りの偽物（読んだ番号を数える）。"""
+
+    def __init__(self, answers: dict[int, Optional[bool]]):
+        self.answers, self.asked = answers, []
+
+    def __call__(self, pr: int) -> Optional[bool]:
+        self.asked.append(pr)
+        return self.answers[pr]
+
+
+def test_issue_4850_sweep_removes_only_old_directories_of_closed_prs(tmp_path: Path) -> None:
+    layout = store.layout_for(None, SLUG, tmp_path)
+    old, day = timedelta(days=31), timedelta(days=1)
+    closed = _stored(layout, 1, old, current=11)
+    fresh = _stored(layout, 2, timedelta(days=30) - day)
+    opened, unread = _stored(layout, 3, old), _stored(layout, 4, old)
+    asked = _Closed({11: True, 2: False, 3: False, 4: None})
+    assert store.sweep(layout, NOW, asked) == []
+    assert not closed.exists() and not layout.alias_path(11).exists() and not layout.lock_path(1).exists()
+    assert fresh.is_dir() and opened.is_dir() and unread.is_dir()
+    # 巻き直した PR は今の番号の状態で決める。新しい保存先は照会しない
+    assert sorted(asked.asked) == [3, 4, 11]
+    asked.asked.clear()
+    # 30 日を過ぎた保存先だけを新しく照会し、照会した保存先は日数が過ぎるまで読み直さない
+    store.sweep(layout, NOW + timedelta(days=28), asked)
+    assert asked.asked == [2]
+    asked.asked.clear()
+    store.sweep(layout, NOW + timedelta(days=31), asked)
+    assert sorted(asked.asked) == [3, 4]
+
+
+def test_issue_4850_sweep_leaves_a_pr_whose_lock_is_held(tmp_path: Path) -> None:
+    layout = store.layout_for(None, SLUG, tmp_path)
+    kept = _stored(layout, 1, timedelta(days=31))
+    asked = _Closed({1: True})
+    fd = _hold_elsewhere(layout.lock_path(1))
+    try:
+        store.sweep(layout, NOW, asked)
+    finally:
+        os.close(fd)
+    with store.state_lock(layout, 1, "run"):
+        store.sweep(layout, NOW, asked)
+    assert kept.is_dir() and asked.asked == []
+
+
+def test_issue_4850_sweep_reports_a_directory_it_cannot_remove(tmp_path: Path, monkeypatch) -> None:
+    layout = store.layout_for(None, SLUG, tmp_path)
+    kept = _stored(layout, 1, timedelta(days=31))
+
+    def refused(path) -> None:
+        raise OSError("消せない")
+
+    monkeypatch.setattr(store.shutil, "rmtree", refused)
+    [warning] = store.sweep(layout, NOW, _Closed({1: True}))
+    assert str(kept) in warning and kept.is_dir()
+    # `--state-dir` の配置は掃除しない
+    assert store.sweep(_layout(tmp_path), NOW, _Closed({})) == []

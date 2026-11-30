@@ -66,8 +66,11 @@ def test_plan_takes_the_first_matching_row_of_the_start_table(rounds: list, pend
 
 
 def test_rounds_moved_from_11_0_54_without_last_are_a_rerun() -> None:
-    """`last` を持たない移したラウンドの `changes_required` は、終わったものとして読む。"""
+    """`last` を持たない移したラウンドは、修正の記録を持つ `changes_required` を終わったものとして読み、途中で止まったものは
+    再開する（#4850 の決定 13 の表）。"""
     assert _plan([{"round": 1, "verdict": CR, "fix": FIX}]).start is rd.Start.RERUN
+    for row in ({"verdict": CR}, {"verdict": fin.ERROR}, {"verdict": fin.INCOMPLETE_REVIEWERS}):
+        assert _plan([{"round": 1, **row}]).start is rd.Start.RESUME
 
 
 def test_plan_counts_the_kinds_over_the_whole_pr_and_adds_rejections_to_the_reserve() -> None:
