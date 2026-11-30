@@ -34,6 +34,8 @@ PHASES = (NONE, ASSEMBLING, READY, ANSWERED, SETTLING, STUCK, LEFTOVER)
 TEMPLATE = "lanes-release"
 # 却下の後に削除できなかったブランチを知らせるリクエストの種類
 RELEASE_LEFTOVER = "release_leftover"
+# 起動済みの組み立ての読み取りが続けて失敗していることを知らせるリクエストの種類。進み（`phase`）は変えない
+RELEASE_WAITING = "release_waiting"
 # 組み直すときに指定できる上げる桁（`ndf lanes request close --level`）
 LEVELS = RELEASE_LEVELS
 APPROVED, REJECTED = "approved", "rejected"
@@ -320,13 +322,18 @@ def _made_by_plan(got: Mapping[str, Any], ports: Ports) -> dict[str, Any]:
 
 
 def _open_in(spec: Mapping[str, Any], generation: Optional[int], expect: str, body: dict[str, Any], reason: str) -> Optional[str]:
-    """進みが `expect` のままならリクエストを開いてキーを返す。観測の後に進みが変わっていれば書かずに None。"""
+    """進みが `expect` のままならリクエストを開いてキーを返す。観測の後に進みが変わっていれば書かずに None。
+
+    ほかの種類を開くときは組み立てが進んだので、開いたままの `release_waiting` を閉じる。
+    """
     with _plan_conn(spec) as conn:
         lane.lock_plan(conn, spec["plan_id"])
         view = lane.read_plan(conn, spec["plan_id"])[0]
         started = view.assemblies[-1]["generation"] if view.assemblies else None
         if view.state != lane.RUNNING or phase(view)["phase"] != expect or (generation is not None and started != generation):
             return None
+        if body["kind"] != RELEASE_WAITING and (waiting := _open_of(view, RELEASE_WAITING)) is not None:
+            table.close_request(conn, spec["plan_id"], waiting.key, "組み立てが進んだ", actor=ACTOR)
         return table.open_request(conn, spec["plan_id"], {**body, "generation": generation}, reason, ACTOR)
 
 
@@ -444,16 +451,33 @@ def _assembled_without_pr(spec: Mapping[str, Any], started: Mapping[str, Any]) -
     return _stuck_without_pr(spec, int(started["generation"]), ASSEMBLING, list(started["batch"]), reason)
 
 
+def _tell_waiting(spec: Mapping[str, Any], view: lane.PlanView, batch: list[str], failure: Mapping[str, Any]) -> dict[str, Any]:
+    """世代を終わらせずに、失敗が続いていることを知らせる。開いた知らせがあれば重ねて開かない。"""
+    if (told := _open_of(view, RELEASE_WAITING)) is not None:
+        return {"ok": True, "step": "waiting", "request": told.key}
+    step, detail = failure.get("step"), failure.get("detail")
+    body = {"kind": RELEASE_WAITING, "batch": batch, "step": step, "reason": detail}
+    reason = f"まとめたリリースの組み立ての読み取りが失敗し続けている（{step}）: {detail}。打ち直しは続けるので、直れば自動で進む"
+    key = _open_in(spec, view.assemblies[-1]["generation"], ASSEMBLING, body, reason)
+    return {"ok": True, "step": "waiting", "request": key} if key is not None else _moved_on("観測の後に組み立ての進みが変わった")
+
+
 def give_up(spec: Mapping[str, Any], batch: Sequence[str], failure: Mapping[str, Any]) -> dict[str, Any]:
     """失敗が続いた組み立てを打ち切り、理由を載せた `release_stuck` を開く。外は呼ばない（GitHub が読めなくても人へ戻す）。
 
     `failure` は `advance_assembly` が返した失敗。`made`（版上げの PR・ブランチ・記録の HEAD）があれば載せ、組み直しで片付ける。
+
+    CD の組み立てを起動した後（起動の記録か版上げの PR がある）の失敗は、プランの起動（`launch`）を除いて打ち切らず、
+    `release_waiting` で知らせるだけにする。世代を終わらせると、後からできる自分の版上げの PR を次の組み立てが使えないためである。
     """
     view = _plan_view(spec)
     now = phase(view)
     wanted = list(batch)
     if view.state != lane.RUNNING or now["phase"] not in (NONE, ASSEMBLING) or now["batch"] != wanted:
         return _moved_on("組み立てを打ち切る進みでない")
+    if now["phase"] == ASSEMBLING and failure.get("step") != "launch":
+        if "dispatched" in view.assemblies[-1] or "made" in failure:
+            return _tell_waiting(spec, view, wanted, failure)
     generation = view.assemblies[-1]["generation"] if now["phase"] == ASSEMBLING else None
     step, detail = failure.get("step"), failure.get("detail")
     body = {"kind": RELEASE_STUCK, "batch": wanted, "step": step, "reason": detail, **failure.get("made", _NOTHING_MADE)}
@@ -518,7 +542,7 @@ def advance_assembly(spec: Mapping[str, Any], batch: Sequence[str], ports: Ports
     wanted = list(batch)
     if view.state != lane.RUNNING or now["phase"] not in (NONE, ASSEMBLING) or now["batch"] != wanted or not wanted:
         return _moved_on("組み立てを進める進みでない")
-    step = "start"
+    step = "start" if now["phase"] == NONE else ASSEMBLE
     made: Optional[dict[str, Any]] = None
     try:
         if now["phase"] == NONE:

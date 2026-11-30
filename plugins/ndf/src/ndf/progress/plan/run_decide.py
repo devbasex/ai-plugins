@@ -869,7 +869,7 @@ def _release_act(snap: Snapshot) -> list[Assemble]:
 
 def _after_assemble(state: RunState, act: Assemble, value: dict[str, Any], policy: Policy) -> loop.Next[Act, RunState]:
     """組み立ての手の結果を受けて次の手を返す。1 回の観測で 1 回だけ出すよう、写しから進みを外す。進められなかった組み立ては
-    `errors` に残し、次の観測で打ち直す。続けて `Policy.attempts` 回失敗したら、打ち切る手を出して人へ戻す。
+    `errors` に残し、次の観測で打ち直す。続けて `Policy.attempts` 回失敗したら、打ち切るか知らせる手（`release_assemble.give_up`）を出す。
     写しが古ければ読み直す。"""
     after = replace(state, snapshot=replace(_snap(state), release=None))
     if value.get("stale"):
@@ -877,7 +877,10 @@ def _after_assemble(state: RunState, act: Assemble, value: dict[str, Any], polic
     if value.get("ok"):
         return _after_observe(replace(after, assemble_fails=0), policy)
     fails = after.assemble_fails + 1
-    after = replace(after, assemble_fails=fails, errors=(*after.errors, f"assemble: {value.get('detail')}"))
+    error = f"assemble: {value.get('detail')}"
+    # 打ち切らずに打ち直し続ける失敗があるので、直前と同じ文は積まない
+    errors = after.errors if after.errors[-1:] == (error,) else (*after.errors, error)
+    after = replace(after, assemble_fails=fails, errors=errors)
     if fails >= policy.attempts:
         return loop.Next.step(Assemble(act.batch, failure=value), after)
     return _after_observe(after, policy)

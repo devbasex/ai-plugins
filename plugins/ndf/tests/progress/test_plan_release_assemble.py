@@ -724,8 +724,27 @@ def test_4304_an_unreachable_port_while_waiting_is_returned_as_a_failure_without
         raise ra.PortError("GitHub を読めない")
 
     got = ra.advance_assembly(where, [first], hub.ports()._replace(open_bump=down))
-    assert got == {"ok": False, "step": "start", "detail": "GitHub を読めない"}
+    assert got == {"ok": False, "step": "assemble", "detail": "GitHub を読めない"}
     assert ra.phase(_read(opened, pid))["phase"] == "assembling"
+
+
+def test_4304_reads_failing_after_the_dispatch_tell_once_and_keep_the_generation(opened, where):
+    pid = where["plan_id"]
+    first = _release(opened, pid)
+    hub = _Hub()
+    ra.advance_assembly(where, [first], hub.ports())
+    failed = {"ok": False, "step": "assemble", "detail": "GitHub を読めない"}
+    told = ra.give_up(where, [first], failed)["request"]
+    assert ra.give_up(where, [first], failed)["request"] == told
+    view = _read(opened, pid)
+    assert view.requests[told].body["kind"] == ra.RELEASE_WAITING and ra.phase(view)["phase"] == "assembling"
+    # 読めるようになれば同じ世代の版上げの PR でプランを起動し、提示まで進んだら知らせを閉じる
+    hub.bump = dict(BUMP)
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "launch"
+    hub.results[1] = PRESENTED
+    hub.parents["c1"] = "c0"
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "ready"
+    assert _read(opened, pid).requests[told].closed is not None
 
 
 def test_4304_a_bump_pr_open_before_the_assembly_is_neither_used_nor_cleaned_up(opened, where):
@@ -873,4 +892,4 @@ def test_4304_an_assemble_whose_ports_cannot_be_made_fails_without_writing(monke
     monkeypatch.setattr(run, "record_dir", lambda cwd, plan: tmp_path / plan)
     monkeypatch.setattr(release_ports, "real_ports", broken)
     got = run.assemble_release({"cwd": str(tmp_path), "plan": "p"}, ["request-1"])
-    assert got == {"ok": False, "step": "start", "detail": "リモートの名前を読めない"}
+    assert got == {"ok": False, "step": "assemble", "detail": "リモートの名前を読めない"}

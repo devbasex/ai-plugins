@@ -861,13 +861,13 @@ def assemble_release(spec: dict[str, Any], batch: list[str]) -> dict[str, Any]:
     try:
         found = release_ports.real_ports(spec, record_dir(Path(spec["cwd"]), spec["plan"]))
     except (release_assemble.PortError, GitError) as exc:
-        return {"ok": False, "step": "start", "detail": str(exc)}
+        return {"ok": False, "step": release_assemble.ASSEMBLE, "detail": str(exc)}
     return release_assemble.advance_assembly(spec, batch, found)
 
 
 @durable.step
 def give_up_assembly(spec: dict[str, Any], batch: list[str], failure: dict[str, Any]) -> dict[str, Any]:
-    """失敗が続いた組み立てを打ち切って人へ戻す耐久ステップ（`release_assemble.give_up`）。"""
+    """失敗が続いた組み立てを打ち切るか知らせて人へ戻す耐久ステップ（`release_assemble.give_up`）。"""
     return release_assemble.give_up(spec, batch, failure)
 
 
