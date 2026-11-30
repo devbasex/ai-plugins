@@ -363,7 +363,7 @@ def test_the_unit_file_reaches_the_reviewer_and_the_fixer_prompts(tmp_path: Path
     run = SimpleNamespace(
         cfg=cfg,
         ref=SimpleNamespace(current_pr=PR, origin_pr=PR),
-        journal=SimpleNamespace(skipped_texts=lambda identity: []),
+        journal=SimpleNamespace(skipped_texts=lambda identity: [], recheck_rows=lambda: []),
         snapshot=None,
         mvv=None,
         documents=False,

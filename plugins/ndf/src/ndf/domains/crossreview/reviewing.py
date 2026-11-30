@@ -9,12 +9,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import git, run_log
 from ndf.contracts import limits, writing
 from ndf.core.converge import oscillation, participants
-from ndf.domains.crossreview import changes, criteria_decide, prior_decide, round_scope, scope_decide, seats, store
+from ndf.domains.crossreview import changes, criteria_decide, leftover_decide, prior_decide, round_scope, scope_decide, seats, store
 from ndf.domains.crossreview.fixer import Launcher
 from ndf.domains.crossreview.journal import FindingJournal
 from ndf.domains.records import mvv
@@ -31,6 +32,12 @@ FINDINGS_SHAPE = (
     '"impact": "<critical・major のとき、利用者の経路で何が起きるか 1 文 か 空>", "protect": [<当たる保護の種類>], '
     '"path": "<ファイルのパス か 空>", "line": <行の番号 か null>, "section": "<パス#見出し か 空>"%s}]} だけを出す。'
     "指摘が無ければ空の配列。"
+)
+# 確かめ直しの指摘があるときに足す指示（#4850 の決定 9）
+RECHECK_HEAD = "まだ未解決の次の指摘が、今のコミットに残っているかを worktree のファイルで確かめる:"
+RECHECK_SHAPE = (
+    '確かめて残っていないと分かった指摘の番号を、同じ 1 行の JSON のキー "resolved": [{"id": "<番号>"}] に並べる。'
+    "残っている指摘と、確かめられない指摘は並べない。"
 )
 
 # 既存のコメント 1 件と全体の字数の上限
@@ -139,8 +146,20 @@ def review_prompt(run: ReviewingRun, round_no: int, prep: Prepared, remarks: Opt
             "そのコメントにかかわらず、今の差分で問題を確かめたら報告する（「直した」「対応済み」と書かれた論点も、"
             "今の差分で残っていれば報告する）。確かめていない論点をコメントだけを根拠に書かない。",
         ]
+    recheck = [_recheck_line(row) for row in run.journal.recheck_rows()]
+    if recheck:
+        lines += [RECHECK_HEAD, *recheck]
     lines.append(FINDINGS_SHAPE % criteria_decide.mvv_shape(run.snapshot))
+    if recheck:
+        lines.append(RECHECK_SHAPE)
     return "\n".join(lines)
+
+
+def _recheck_line(row: Mapping[str, Any]) -> str:
+    """確かめ直しの指摘 1 件の番号・場所・本文。"""
+    path, line = leftover_decide.location(row)
+    place = "場所の記録なし" if path is None else path if line is None else f"{path}:{line}"
+    return f"- {row['id']}（{place}）: {row['text']}"
 
 
 class FilledRead(NamedTuple):
@@ -159,18 +178,29 @@ class FilledRead(NamedTuple):
 
 class Reviewed(NamedTuple):
     """1 ラウンドのレビューの結果。`silent` は全員が結果を返さなかったか（席を埋めていない）。`filled` は席を埋めたときだけ
-    持つ。`full_seats` はこのラウンドで埋めて結果の無い席で、起動し直すときは全差分を渡す。"""
+    持つ。`full_seats` はこのラウンドで埋めて結果の無い席で、起動し直すときは全差分を渡す。`resolved` は結果のある席ごとの、
+    今のコミットに残っていないと回答した指摘の id（#4850 の決定 9）。"""
 
     raised: list[dict[str, Any]]
     unread: dict[str, seats.Unread]
     silent: bool
     filled: Optional[FilledRead] = None
     full_seats: tuple[str, ...] = ()
+    resolved: Mapping[str, frozenset[str]] = MappingProxyType({})
 
 
 def _raised_keys(raised: Sequence[Mapping[str, Any]]) -> frozenset[str]:
     """相手役の指摘の、ジャーナルが同じ指摘と見分けるキー。"""
     return frozenset(oscillation.finding_key(t.strip()) for f in raised if isinstance(t := f.get("text"), str))
+
+
+def close_resolved(run: ReviewingRun, prep: Prepared, got: Reviewed) -> None:
+    """必要な全席が今の HEAD で残っていないと回答した指摘を直したにする（`journal.apply_resolved`。#4850 の決定 9）。1 席でも結果が
+    欠けたラウンドでは何も変えない。"""
+    if got.unread or not any(got.resolved.values()):
+        return
+    head_ok = prep.head == run.g.rev_parse("HEAD")
+    run.journal.apply_resolved(got.resolved, run.seats, head_ok, _raised_keys(got.raised))
 
 
 def review_round(
@@ -194,11 +224,13 @@ def review_round(
         full, full_prompt, full_required = _full_request(run, round_no, prep, remarks, full)
         prompts.update(dict.fromkeys(before.full_seats, full_prompt))
         required = tuple(dict.fromkeys((*required, *full_required)))
-    more, unread = seats.launch_reviewers(run, round_no, prompts, required, launch)
+    more, unread, answered = seats.launch_reviewers(run, round_no, prompts, required, launch)
+    resolved = {**before.resolved, **answered}
     retry = [s for s in unread if participants.runtime_of(s) != participants.FIXER]
     if retry:
-        again_found, again = seats.launch_reviewers(run, round_no, dict.fromkeys(retry, prompt), required, launch, RETRY_SUFFIX)
+        again_found, again, answered = seats.launch_reviewers(run, round_no, dict.fromkeys(retry, prompt), required, launch, RETRY_SUFFIX)
         more += again_found
+        resolved |= answered
         merged = {**again, **{s: unread[s] for s in unread if s not in retry}}
         unread = {s: merged[s] for s in run.seats if s in merged}
     # 全差分を読んだ席の指摘と、ラウンドの差分を読んだ席の指摘を分ける（判定役へ渡す差分が違う）
@@ -210,7 +242,8 @@ def review_round(
     if targets:
         request = _full_request(run, round_no, prep, remarks, full)
         full = request[0]
-        found, left, filled_now = _fill_seats(run, round_no, {t: unread[t] for t in targets}, request, launch)
+        found, left, answered, filled_now = _fill_seats(run, round_no, {t: unread[t] for t in targets}, request, launch)
+        resolved |= answered
         raised += found
         from_full += found
         unread = left
@@ -221,7 +254,7 @@ def review_round(
         keys = frozenset() if old is None else old.keys
         read = FilledRead(full, keys | _raised_keys(from_full), others | _raised_keys(from_round))
     full_seats = tuple(s for s in (*before.full_seats, *filled_now) if s in unread)
-    return Reviewed(raised, unread, len(unread) == len(run.seats), read, full_seats)
+    return Reviewed(raised, unread, len(unread) == len(run.seats), read, full_seats, resolved)
 
 
 def _full_request(
@@ -244,9 +277,9 @@ def _fill_seats(
     targets: Mapping[str, seats.Unread],
     request: tuple[Path, str, tuple[Path, ...]],
     launch: Launcher,
-) -> tuple[list[dict[str, Any]], dict[str, seats.Unread], tuple[str, ...]]:
+) -> tuple[list[dict[str, Any]], dict[str, seats.Unread], dict[str, frozenset[str]], tuple[str, ...]]:
     """結果の無い席を claude の読むだけの起動で 1 回ずつ、全差分のリクエスト `request`（`_full_request`）で埋める。
-    指摘・結果の無い席・埋めた席を返す。"""
+    指摘・結果の無い席・席ごとの `resolved`・埋めた席を返す。"""
     _, prompt, required = request
     prompts: dict[str, str] = {}
     for absent, why in targets.items():
@@ -275,6 +308,7 @@ def pending(run: ReviewingRun, record: Mapping[str, Any], prep: Prepared, got: R
         "raised": got.raised,
         "unread": list(got.unread),
         "full_seats": list(got.full_seats),
+        "resolved": {seat: sorted(ids) for seat, ids in got.resolved.items()},
         "filled": None if filled is None else {"keys": sorted(filled.keys), "others": sorted(filled.others)},
     }
 
@@ -307,7 +341,9 @@ def kept(run: ReviewingRun, round_no: int, prep: Prepared, basis: scope_decide.B
     unread = {seat: seats.Unread("", "", "") for seat in held["unread"]}
     started = f"結果の無い席（{'・'.join(unread)}）だけを起動する" if unread else "相手役を起動しない"
     run.process.append({"run": f"round {round_no}", "result": f"判定待ちで残った相手役の結果を使い、{started}"})
-    return Reviewed(list(held["raised"]), unread, False, read, tuple(held["full_seats"]))
+    # 前のバージョンの記録は `resolved` を持たない（どの指摘も閉じない）
+    resolved = {seat: frozenset(ids) for seat, ids in held["resolved"].items()} if "resolved" in held else {}
+    return Reviewed(list(held["raised"]), unread, False, read, tuple(held["full_seats"]), resolved)
 
 
 def _prompt_diffs(run: ReviewingRun, prep: Prepared) -> tuple[Path, ...]:
