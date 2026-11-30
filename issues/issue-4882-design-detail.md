@@ -69,11 +69,11 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `plugins/ndf/src/ndf/domains/release/trail.py` | 変更 | 提示・回答・判定で本文のブロックをコミットの値と照らす | `notes_decide` | モジュール | 新設: `recorded_notes`・`notes_gap`。変更: `judged`・`present`・`answer` |
 | `plugins/ndf/src/ndf/domains/release/approval_decide.py` | 変更 | 本文の不一致を `stale` の判定にする | — | モジュール | 新設: `notes_stale` |
 | `plugins/ndf/src/ndf/domains/release/land.py` | 変更 | GitHub のレビューの判定でも本文を照らす | `trail` | モジュール | 変更: `_review_state`・`Lander._review_refusal`・`Lander._approved_at` |
-| `plugins/ndf/src/ndf/domains/release/cli.py` | 変更 | サブコマンド `notes` を足し、新しい停止の種類を結果に写す | `notes` | モジュール | 新設: `cmd_notes`。変更: `cmd_publish`・`_ERRORS`・`HANDLERS`・`ARGS` |
+| `plugins/ndf/src/ndf/domains/release/cli.py` | 変更 | サブコマンド `notes`・`notes-check` を足し、新しい停止の種類を結果に写す | `notes`・`adapters.publish` | モジュール | 新設: `cmd_notes`・`cmd_notes_check`。変更: `cmd_publish`・`_ERRORS`・`HANDLERS`・`ARGS` |
 | `plugins/ndf/src/ndf/domains/release/names_decide.py` | 変更 | CHANGELOG の見出しの書式を持たなくなる | — | `NameFormats` | 削除: `changelog_heading`・`heading_of`・`heading_pattern`・`versions_pattern`。変更: `require_unit_names`・`formats_of` |
 | `plugins/ndf/src/ndf/domains/release/ndf_settings.py` | 変更 | 項目 `changelog` を持たず、残っていれば止まる | `domains.settings.renames` | `NdfSettings` | 削除: `changelog`・`changelog_path`・`DEFAULT_CHANGELOG`。変更: `load`・`_parse` |
 | `plugins/ndf/src/ndf/domains/release/route_decide.py`・`version_decide.py`・`__init__.py` | 変更 | モジュールの説明の文から CHANGELOG を消す | — | モジュール | 関数は変えない |
-| `plugins/ndf/src/ndf/adapters/publish.py` | 変更 | 呼び手が渡した範囲に、打つ環境に依らない伏せ字の規則を当てる（理由は設計書の「ブロックの伏せ字」） | `run_log` | `Publisher` | 新設: `SteadySecret`・`whole`・`_steady_scrub`。変更: `guarded`・`edit_body`・`comment_unchanged` |
+| `plugins/ndf/src/ndf/adapters/publish.py` | 変更 | 呼び手が渡した範囲に、打つ環境に依らない伏せ字の規則を当てる（理由は設計書の「ブロックの伏せ字」） | `run_log` | `Publisher` | 新設: `SteadySecret`・`whole`・`_steady_scrub`・`locate`。変更: `guarded`・`edit_body`・`comment_unchanged` |
 | `plugins/ndf/src/ndf/domains/records/reading.py` | 変更 | ブロックを目印に置き換える・戻す 1 組と、2 つのハッシュの形の使い分け | `release.notes_decide` | モジュール | 新設: `mask_notes`・`restore_notes`。変更: `material_hashes`・`material_matches` |
 | `plugins/ndf/src/ndf/domains/docrebuild/gate.py` | 変更 | `--gate release` で読み手役にブロックを渡さず、終わったら戻す | `reading` | `Run`・モジュール | 新設: `_unmask_material`。変更: `Run.publish_all`・`plan_reads`・`verify_worker`・`drive_gate`・`write_records` |
 | `plugins/ndf/src/ndf/domains/docrebuild/gate_decide.py` | 変更 | 本文から写した行の変更の判定で、目印の行を写した行に数える | `reading` | モジュール | 変更: `body_edited` |
@@ -499,6 +499,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `_steady_scrub` | `publish.py` | 新設 | `(text: str, spans: Sequence[tuple[int, int]], public: bool, private: set[str], accounts: Iterable[str], bare: Optional[str]) -> Scrubbed` | 範囲の内側と外側に分けて `scrub` を当て、内側は `accounts=()` と秘密の形だけで伏せる |
 | `whole` | `publish.py` | 新設 | `(text: str) -> list[tuple[int, int]]` | 本文の全体を 1 つの範囲として返す（公開の Release の本文に使う） |
 | `SteadySecret` | `publish.py` | 新設 | `class SteadySecret(Exception)` | 内側に秘密の環境変数の値があることを知らせる。値は持たない |
+| `locate` | `publish.py` | 新設 | `(self, text: str) -> list[tuple[int, str]]` | `text` の全体を `steady=whole` と同じ規則で調べ、当たった所の行番号（1 から）と規則の種類（秘密の形・秘密の環境変数の値・非公開の参照・ホームのパス・メール）を返す。当たった値は返さない。何も書かない |
 
 - `guarded`
   - 事後条件: 内側の結果は、打つ環境のアカウント名と秘密の環境変数に依らない
@@ -517,6 +518,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | --- | --- | --- | --- |
 | `_steady_scrub` | `scrub`・`run_log.secret_spans(text, secrets=[])`・`run_log.replace_spans` | 読んだ | 使う。秘密の形だけを求めるには `secrets=[]` を渡す |
 | `whole` | 無し | `grep -n "def " src/ndf/adapters/publish.py` | 新設 |
+| `locate` | `scrub`・`Publisher.guarded` | 読んだ | `guarded` は件数の和しか返さず、当たった行が分からない。同じ規則を使って行を返す関数を新設 |
 | `SteadySecret` | `run_log` の例外 | 読んだ | 無い。新設 |
 
 ### 単体テストの観点
@@ -527,6 +529,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | --- | --- | --- | --- |
 | `guarded`（`steady` あり） | アカウント名の違う 2 つの環境で内側が同じ文字列。外側の同じ語は置き換わる | 開始のマーカーだけの本文は内側が無い | 内側に秘密の環境変数の値があると `SteadySecret` |
 | `guarded`（`steady` なし） | マーカーの内側のアカウント名も置き換わる | — | — |
+| `locate` | 当たった行番号と種類を返し、戻り値に値を含まない | 当たりが無ければ空 | 秘密の環境変数の値の行も返す |
 
 ## 承認資料の確認
 
@@ -597,12 +600,13 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `publish` | `tagging.py` | 変更 | `(root: Path, hub: GitHub, revision: str, strategy: Strategy, since: Optional[str] = None, *, sleep: Callable[[float], None] = time.sleep) -> list[Made]` | 引数 `sleep` を足す（読み直しの待ちをテストで差し替える）。止まったコミットで `PublishStopped` を送出し、それより前に作ったものは残す |
 | `_publish_at` | `tagging.py` | 変更 | `(here: Path, hub: GitHub, strategy: Strategy, revision: str, released: list[tuple[store_mod.Unit, str]], notes: Mapping[str, str]) -> list[Made]` | CHANGELOG を読まず、`notes`（単位 → Release の本文）を使う |
 | `_released` | `tagging.py` | 変更 | シグネチャは変えない | バージョンの保存先が `tag` のとき、版上げに見えるコミットの PR が見つからなければ、読み直し、上限まで無ければ `PublishStopped`（`github`） |
-| `_release_notes` | `tagging.py` | 新設 | `(hub: GitHub, repo_git: git_mod.Git, strategy: Strategy, revision: str, released: Sequence[tuple[store_mod.Unit, str]], sleep: Callable[[float], None]) -> dict[str, str]` | 設計書の「Release の本文」の表で、単位ごとの本文を決め、決めた本文を `Publisher.guarded(本文, steady=whole)` に通す。止まる行と、通した結果が変わる本文では `PublishStopped`。タグを作る `_publish_at` より前に全単位分を終える |
+| `_release_notes` | `tagging.py` | 新設 | `(hub: GitHub, repo_git: git_mod.Git, strategy: Strategy, revision: str, released: Sequence[tuple[store_mod.Unit, str]], sleep: Callable[[float], None]) -> dict[str, str]` | 設計書の「Release の本文」の表で、単位ごとの本文を決め、決めた本文を `Publisher.guarded(本文, steady=whole)` に通す。止まる行と、通した結果が変わる本文では `PublishStopped`。タグを作る `_publish_at` より前に全単位分を終える。当たった単位があっても残りの単位を調べ、全単位の当たりを `Publisher.locate` で集めて 1 度に送出する。行番号は `release_body` の行で数える（`release_body` はマーカーの行を除くほかは行を足さず消さないので、開始のマーカーの次の行が 1 になる） |
 | `looks_like_bump` | `tagging.py` | 新設 | `(repo_git: git_mod.Git, revision: str, formats: names_decide.NameFormats) -> bool` | 設計書の「版上げに見えるコミット」の 3 条件のどれかに当たるかを返す |
 | `bump_pull` | `record.py` | 新設 | `(hub: GitHub, formats: names_decide.NameFormats, revision: str, production: str, released: Sequence[tuple[str, str]], merge: Mapping[str, Any]) -> Optional[Pull]` | 設計書の「版上げの PR の探し方」の 2 つの方法で PR を探す。無ければ None |
 | `_by_branch_name` | `record.py` | 新設 | `(hub: GitHub, formats: names_decide.NameFormats, production: str, released: Sequence[tuple[str, str]]) -> Optional[Pull]` | リリースブランチの名前の閉じた PR のうち、PR のコミットに出した単位とバージョンの `Ndf-Notes` の行があるものを返す |
-| `PublishStopped` | `tagging.py` | 新設 | `class PublishStopped(Exception)`。項目 `kind: str`・`revision: str` | 止まったコミットと原因の種類を運ぶ |
-| `cmd_publish` | `cli.py` | 変更 | シグネチャは変えない | `PublishStopped` を `stopped` にし、止まったコミットの SHA・作った件数・再実行の打ち方（`gh run rerun <実行の番号> --failed`）を書く |
+| `PublishStopped` | `tagging.py` | 新設 | `class PublishStopped(Exception)`。項目 `kind: str`・`revision: str`・`hits: tuple[tuple[str, int, str], ...]`（単位・行番号・規則の種類） | 止まったコミットと原因の種類と、伏せ字の検査に当たった所を運ぶ。値は持たない |
+| `cmd_publish` | `cli.py` | 変更 | シグネチャは変えない | `PublishStopped` を `stopped` にし、止まったコミットの SHA・作った件数・再実行の打ち方（`gh run rerun <実行の番号> --failed`）を書く。`hits` は `items` に `{"kind": "redacted", "unit", "line", "rule"}` で出す |
+| `cmd_notes_check` | `cli.py` | 新設 | `(args: argparse.Namespace) -> dict` | `ndf release-steps notes-check --file <ファイル>`。ファイルを `Publisher.locate` に通し、当たりが無ければ `ok`、あれば `stopped`（`precondition`）で `items` に行番号と規則の種類を返す。値は出さず、何も書かない |
 
 - `_release_notes`
   - 事前条件: `release.github_release` が真（偽なら呼ばず、PR の本文も読まない）
@@ -618,7 +622,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `_release_notes` | 一覧・本文・コミットの取得が失敗する（404 を含む） | API の誤り | `GitHubError` | `PublishStopped("github")` を送出 | `stopped`（`github`）。止まったコミットの SHA と再実行の打ち方 | タグは作っていない。workflow の実行を再実行すると作る |
 | `_release_notes` | 版上げに見えるのに上限まで PR が見つからない | 一覧が空のまま | 読み直しの回数 | `PublishStopped("github")` を送出 | 同上 | 同上 |
 | `_release_notes` | 本文のブロックが無いか値と違う | 承認の後や公開の前に本文が直された | `notes_decide.mismatched` | `PublishStopped("precondition")` を送出 | `stopped`（`precondition`）。本文の編集履歴から戻す案内 | 戻して再実行すると作る |
-| `_release_notes` | 伏せ字の検査で本文が変わる | 秘密などが入っている・参照先が非公開に変わった | `guarded` の戻りが元と違うか `SteadySecret`（公開範囲を照会できない `GitHubError` は `PublishStopped("github")`） | `PublishStopped("precondition")` を送出 | `stopped`（`precondition`）。値は出さない | タグも Release も作っていない。原因が本文の外（参照先の公開範囲など）なら直して再実行する。本文にあるなら、直すとコミットの値と合わなくなるので CD ではこのバージョンを公開できない。次のバージョンを出すだけでは変更点は届かないので、停止の出力は設計書の「止まったバージョンの変更点の届け方」の手順を案内する |
+| `_release_notes` | 伏せ字の検査で本文が変わる | 秘密などが入っている・参照先が非公開に変わった | `guarded` の戻りが元と違うか `SteadySecret`（公開範囲を照会できない `GitHubError` は `PublishStopped("github")`） | `PublishStopped("precondition")` を送出 | `stopped`（`precondition`）。当たった単位・行番号・規則の種類を出し、値は出さない | タグも Release も作っていない。原因が本文の外（参照先の公開範囲など）なら直して再実行する。本文にあるなら、直すとコミットの値と合わなくなるので CD ではこのバージョンを公開できない。次のバージョンを出すだけでは変更点は届かないので、停止の出力は設計書の「止まったバージョンの変更点の届け方」の手順を案内する |
 | `publish` | 途中のコミットで止まる | 上の各行 | `PublishStopped` | 送出する（前のコミットの結果は捨てない） | `cmd_publish` が作った件数と止まった SHA を示す | 再実行で作り終えた分は `exists` |
 
 ### 処理の手順
@@ -654,7 +658,8 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 | `looks_like_bump` | 行・squash の件名・rebase の件名・リリースブランチからのマージの件名 | — | — |
 | `bump_pull` | `commits/<SHA>/pulls` が空でも名前で引ける。squash で本文に行が無くても PR のコミットの行で選ぶ | rebase で版数を変えたコミットの後にコミットがある | — |
 | `publish` | 読み直しの途中で PR が見つかれば本文のそろった Release を作る。止まった後に同じ `--revision`・`--since` で打ち直すと残りを作る。時計を差し替えて実時間を待たない | 既にある Release は作成も更新もしない | 上限まで空なら止まる |
-| `publish`（伏せ字の検査） | — | — | 秘密の形の値を含む本文では、タグも Release も作らない |
+| `publish`（伏せ字の検査） | — | — | 秘密の形の値を含む本文では、タグも Release も作らない。停止の出力に単位と行番号があり、値が無い |
+| `cmd_notes_check` | 当たりの無いファイルは `ok` | — | 当たりがあれば `stopped` で、出力に値が無い |
 
 ## 設定
 

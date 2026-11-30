@@ -50,7 +50,7 @@
 ### Task 3: ブロックの内側に、打つ環境に依らない伏せ字の規則を当てる
 
 - **対象ファイル:** `plugins/ndf/src/ndf/adapters/publish.py`、テスト `plugins/ndf/tests/adapters/test_publish.py`
-- **変更内容:** 詳細設計書の「本文の伏せ字」のとおり、`guarded`・`edit_body`・`comment_unchanged` に引数 `steady` を足し、`_steady_scrub`・`whole`・`SteadySecret` を作る。`steady` を渡さない呼び手（コメント・Issue の作成）の検査は変えない
+- **変更内容:** 詳細設計書の「本文の伏せ字」のとおり、`guarded`・`edit_body`・`comment_unchanged` に引数 `steady` を足し、`_steady_scrub`・`whole`・`SteadySecret`・`locate` を作る。`steady` を渡さない呼び手（コメント・Issue の作成）の検査は変えない
 - **満たす受け入れ条件:** 無し（不変条件 I4 の伏せ字の部分。設計書のテスト設計の「伏せ字の規則」の行で縛る）
 - **進め方:** 失敗するテスト（アカウント名の違う 2 つの環境を差し替えて比べる）→ 通す最小実装 → 整理
 
@@ -85,7 +85,7 @@
 ### Task 8: 公開の処理が、版上げの PR の本文から Release の本文を作る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/release/tagging.py`、`plugins/ndf/src/ndf/domains/release/record.py`、`plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/src/ndf/domains/release/changelog_decide.py`（削除）、`plugins/ndf/contracts/limits/github.commit-pulls-retry.json`（新設）、`.github/workflows/release-cd.yml`、テスト `plugins/ndf/tests/domains/release/test_release_repos.py`・`test_release_files.py`・`test_release_decide.py`
-- **変更内容:** 詳細設計書の「公開」のとおり、`publish`・`_publish_at`・`_released` を変え、`_release_notes`・`looks_like_bump`・`PublishStopped` を作る（決定 1・決定 3・決定 7）。`cmd_publish` は止まったコミットの SHA と再実行の打ち方を書く。CHANGELOG を読まなくなるので `changelog_decide.py` とそのテストを消す。`release-cd.yml` は公開のステップの説明と停止の案内を直す
+- **変更内容:** 詳細設計書の「公開」のとおり、`publish`・`_publish_at`・`_released` を変え、`_release_notes`・`looks_like_bump`・`PublishStopped` を作る（決定 1・決定 3・決定 7）。`cmd_publish` は止まったコミットの SHA と再実行の打ち方と、伏せ字の検査に当たった単位・行番号・規則の種類を書く。書き写す文を確かめる `cmd_notes_check`（`ndf release-steps notes-check`）を作る。CHANGELOG を読まなくなるので `changelog_decide.py` とそのテストを消す。`release-cd.yml` は公開のステップの説明と停止の案内を直す
 - **満たす受け入れ条件:** 8・9・10・11・12。不変条件 I4・I5
 - **進め方:** 失敗するテスト（時計を差し替え、実時間を待たずに読み直しを確かめる）→ 通す最小実装 → 整理
 
