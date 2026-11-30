@@ -55,6 +55,7 @@ plugins/ndf/
 | `contracts/schemas/io/places.args.schema.json` | 新設 | 引数のスキーマ（生成物） | — | — | — |
 | `contracts/schemas/io/places.result.schema.json` | 新設 | 結果 JSON のスキーマ | — | — | — |
 | `contracts/domains/locations.json` | 変更 | 列 `class`・`ignored_by` と行を足し、行 `ndf-sprints` を消す | — | — | — |
+| `src/ndf/domains/worktree/testenv_sweep.py` と `testenv.py` の停止・回収 | 変更 | ほかの worktree の環境には、その環境の worktree の設定を使う | `ndf_settings` | `testenv`・`testenv_sweep` | `target`・`row_target`・`compose_row`・`_reclaim_one`・`_stop_idle` |
 | `contracts/schemas/ndf-settings/worktree.schema.json` | 変更 | `localenv.compose_files` の説明に、今の worktree のファイルから読むことを書く。生成する文書は `ndf check --write-spec` で作り直す | — | — | — |
 | `contracts/domains/ndf-files.json` | 変更 | 行 `worktree-registry`・`notes` を足し、`project-analysis-ignore` を消し、行 `worktree`・`release` の列 `main_keys` に値を足す | — | — | — |
 | `src/ndf/checks/places.py` | 新設 | 検査 `places` の 2 つの形と、表の行どうしの決まりへの違反を落とす | `checks.model` | `checks.places` | `check` |
@@ -507,7 +508,7 @@ plugins/ndf/
 キーごとの読み方は次のとおりにする。
 
 - `main_keys` のキーは、今の worktree のファイルに書いてあっても読まない。メインディレクトリのファイルにそのキーが無ければ、キーが無いときの既定値を使う。メインディレクトリにファイルが無い場合も同じである
-- 例外は `localenv.compose_files` の 1 つである。`load` は `main_keys_of` の後で、この値を `source_of` のファイルの値に置き換える。そのファイルに無ければ消す。個人設定はその後で重ねる。`localenv.compose_files` を読む関数と `testenv.target` は変えない
+- 例外は `localenv.compose_files` の 1 つである。`load` は `main_keys_of` の後で、この値を `source_of` のファイルの値に置き換える。そのファイルに無ければ消す。個人設定はその後で重ねる。値を取り出す `localenv.compose_files(decl)` は変えない
 
 ### 関数の仕様
 
@@ -524,7 +525,21 @@ plugins/ndf/
 
 `version` と旧いキーの検査は、土台のファイル（`source_of` が返すもの）とメインディレクトリのファイルの両方に掛ける。どちらかが通らなければ `NdfSettingsError` にする。
 
-`load` の呼び出し元は、引数の `main_dir` を作業ディレクトリに変える。実装で `git grep -n 'ndf_settings.load('` で数えて直す。
+`load` の呼び出し元は、引数の `main_dir` を作業ディレクトリに変える。実装で `git grep -n 'ndf_settings.load('` で数えて直す。対象の worktree があるコマンド（`testenv.target`・`localenv.target`・`deps.prepare`）は、その worktree の根（`loc.top`）を渡す。`testenv.target` が `load(main_dir)` のままだと、worktree で変えた `testenv`・`compose_files` が効かない。
+
+### ほかの worktree の環境に使う設定
+
+停止（`testenv_sweep.reap`）と回収（`testenv.reclaim`）は、割り当て表の行ごとに別の worktree の環境を扱う。この設計では、打った側の `Target` の値をその環境に使わない。
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `row_target` | `src/ndf/domains/worktree/testenv.py` | 新設 | `row_target(t: Target, row: dict[str, Any]) -> Target` | `t` の `section` と `compose_files` を、行の環境の設定に置き換えて返す。読む場所は、行の worktree が残っていればその根、消えていればメインディレクトリである。設定か `testenv` が無ければ `section` は空にする。読めなければ `TestenvError` |
+| `compose_row` | `src/ndf/domains/worktree/testenv.py` | 変更 | `compose_row(t: Target, row: dict[str, Any], *args: str) -> int`（変えない） | `row_target(t, row)` の一覧と値で `docker compose` を打つ。定義ファイルを取るディレクトリはこれまでと同じである |
+| `_reclaim_one` | `src/ndf/domains/worktree/testenv.py` | 変更 | シグネチャは変えない | 破棄の引数（`_down_args`）を `row_target` の値から作る。`section` が空なら `--volumes` を付けない。`TestenvError` はその行を残す結果（`KEPT` と理由）にして、次の行へ進む |
+| `_stop_idle` | `src/ndf/domains/worktree/testenv_sweep.py` | 変更 | シグネチャは変えない | `TestenvError` はその行を残す結果にして、次の行へ進む |
+
+- `section` が空のときに `--volumes` を付けないのは、`discards_volumes` が値の無いときに「消す」と読むためである。メインディレクトリに `testenv` がまだ無い間は、この条件が要る
+- 行の worktree ごとに設定を読むので、`places` が git を打つ回数は、残っている worktree の数だけ増える（1 つにつき 1〜3 回。2 回目からは 0 回）
 
 ### 異常系の処理
 
@@ -548,6 +563,8 @@ plugins/ndf/
 | `load` | linked worktree で `deps` を変えると、コマンドを起動する関数（テストでは偽物）に、変えた値のコマンドが渡る。`guard`・`remote`・`localenv`・`follow_branch` はメインディレクトリの値 | メインディレクトリにファイルが無いと `main_keys` の 4 つが既定値。今の worktree にファイルが無くメインディレクトリにあると、`deps`・`guard`・`remote` がメインディレクトリの値。どちらにも無いと `None` | 土台かメインディレクトリのファイルの `version` が違うと `NdfSettingsError` |
 | `main_keys_of` | `release` の 4 つのキーがメインディレクトリの値になる | 今の worktree にだけあるキーは残る（`main_keys` の外） | 読めないファイルで `NdfSettingsError` |
 | `load`（キーごとの読み方） | `localenv.compose_files` は今の worktree の値で、`localenv` のほかのキーはメインディレクトリの値 | 今の worktree にだけファイルがあると、`remote`・`guard`・`localenv`（`compose_files` を除く）・`follow_branch` は既定値。メインディレクトリのファイルにキーが無いときも同じ。今の worktree のファイルに `compose_files` が無ければ、メインディレクトリの一覧を使わない | — |
+| `testenv.target` | linked worktree で `testenv` と `compose_files` を変えると、返る `Target` の `section` と `compose_files` が変えた値になる | 今の worktree にだけ `testenv` があるときも `Target` が返る | — |
+| `row_target`・`reap`・`reclaim` | `compose_files` を改名した worktree から打っても、ほかの行には行の worktree の一覧が渡る。worktree の消えた行には、メインディレクトリの一覧と `discard_volumes` が渡る（コマンドを起動する関数は偽物） | 行の設定に `testenv` が無いと、破棄に `--volumes` が付かない | 行の設定が読めないと、その行は残り、次の行は処理される |
 | `mark_key` | worktree で `deps` を変えてコミットしないと値が変わり、`--if-unprepared` の用意が変えたコマンドを実行する（コマンドを起動する関数は偽物） | メインディレクトリのファイルだけを変えても、今の worktree にファイルがあれば値が変わらない | — |
 
 ## cross-refactoring の起動前の作り直し
