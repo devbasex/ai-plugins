@@ -757,7 +757,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `release_commit_prs` | `scripts/lib/release_map.py` | 新設 | `(repo: Path, plugin: str = DEFAULT_PLUGIN) -> dict[int, str]` | 本番ブランチの履歴から、件名が `Release: <plugin> v<正式版>` に全体一致するコミットを読み、`Ndf-Unit-Pulls`（その単位の行があれば）か `Ndf-Included-Pulls` の番号 → バージョンを返す。先に現れた（新しい）バージョンを採る |
+| `release_commit_prs` | `scripts/lib/release_map.py` | 新設 | `(repo: Path, plugin: str = DEFAULT_PLUGIN) -> dict[int, str]` | 本番ブランチの履歴から番号 → バージョンを返す。その単位の `Ndf-Unit-Pulls` の行があれば件名にかかわらずその行のバージョンを使う（複数のプラグインを同じリリースで出すと、件名に入るのはリリースブランチの名前を決める 1 つのプラグインだけのため）。行が無ければ、件名が `Release: <plugin> v<正式版>` に全体一致するコミットの `Ndf-Included-Pulls` を件名のバージョンで読む。先に現れた（新しい）バージョンを採る |
 | `ReleaseMap.__init__`・`from_repo`・`version_of_pr` | `scripts/lib/release_map.py` | 変更 | 引数 `changelog` を `commits` に改める | 寄せ方の名前を `release_commit` にする |
 | 「表に出ない版」の注記 | `scripts/token-usage-snapshot.py` | 変更 | 引数 `--changelog` を消す | タグ（`load_releases`）から読んだ版で注記を作る |
 
@@ -783,7 +783,7 @@ scripts/lib/release_map.py, scripts/token-usage-snapshot.py ほか
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `release_commit_prs` | 行の番号がそのバージョンへ寄る。版上げの PR を merge commit で入れた履歴（版上げのコミットがマージの第 2 親の側にある）でも読む | 行の無いリリースのコミットはマージの時刻へ落ちる。`Release: ndf v11.0.7 の変更履歴に…` を読まない。本文が複数行のコミットが続く履歴で、書く側（`git log -z` の NUL）と同じ区切りで割る。本文の中の `Release: ndf v…` の行や 40 桁の 16 進の行を、別のコミットの件名やハッシュとして読まず、`Ndf-Unit-Pulls`・`Ndf-Included-Pulls` の番号が自分のコミットのバージョンへ寄る | — |
+| `release_commit_prs` | 行の番号がそのバージョンへ寄る。版上げの PR を merge commit で入れた履歴（版上げのコミットがマージの第 2 親の側にある）でも読む | 行の無いリリースのコミットはマージの時刻へ落ちる。`Release: ndf v11.0.7 の変更履歴に…` を読まない。本文が複数行のコミットが続く履歴で、書く側（`git log -z` の NUL）と同じ区切りで割る。本文の中の `Release: ndf v…` の行や 40 桁の 16 進の行を、別のコミットの件名やハッシュとして読まず、`Ndf-Unit-Pulls`・`Ndf-Included-Pulls` の番号が自分のコミットのバージョンへ寄る。件名に入らない単位（`--plugin mcp-x`）でも、その単位の `Ndf-Unit-Pulls` の行の番号がその行のバージョンへ寄る | — |
 | 注記 | `CHANGELOG.md` の無い作業場所で、タグから「表に出ない版」の注記が出る | — | 「読めない」の注記を出さない |
 
 ## 手順書・文書

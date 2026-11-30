@@ -379,7 +379,7 @@ class Session:
     roles: dict  # (層, フェーズ, 定義の名前) -> Role
     external: list = field(default_factory=list)
     release: str = "-"  # 載った版（軸 release のときだけ place_releases が決める）
-    release_by: str = "-"  # 寄せ方（changelog / merged_at / time_only）
+    release_by: str = "-"  # 寄せ方（release_commit / merged_at / time_only）
     sid: str = ""  # 会話の ID（主の会話の JSONL の stem）。--sessions-out だけが書き、表には載せない
     _targets: dict = field(default_factory=dict, repr=False, compare=False)  # slug -> 照合した PR の番号（target_prs）
 
@@ -1239,7 +1239,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--repo",
         help="対象リポジトリのディレクトリか `<所有者>/<リポジトリ>` の slug。渡したときだけ PR を一意に寄せる。"
-        "軸 release では PR の一覧・タグ・CHANGELOG を読むためディレクトリが要る（省けばカレントのディレクトリ）",
+        "軸 release では PR の一覧・タグ・リリースのコミットを読むためディレクトリが要る（省けばカレントのディレクトリ）",
     )
     ap.add_argument(
         "--prs-json", type=Path, help="PR の一覧のキャッシュ（無ければ gh pr list を 1 回打って書く）。軸 release のときだけ読む"
@@ -1292,7 +1292,7 @@ def main(argv: list[str] | None = None) -> int:
             "渡した値は認証情報を含み得るので表示しない）"
         )
     if RELEASE_AXIS in by and repo_dir is None:
-        ap.error("軸 release には --repo にリポジトリのディレクトリを渡す（PR の一覧・タグ・CHANGELOG を読むため）")
+        ap.error("軸 release には --repo にリポジトリのディレクトリを渡す（PR の一覧・タグ・リリースのコミットを読むため）")
     if args.sessions_out:
         if slug is None:
             ap.error("--sessions-out には対象リポジトリを --repo で渡す（U1 の分子に入れた会話を決めるため）")
