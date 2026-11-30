@@ -689,8 +689,10 @@ def test_the_unit_instruction_holds_the_approved_task_bodies_in_dependency_order
     monkeypatch.setattr(units_files, "task_texts", lambda *a: pytest.fail("本文を読み直した"))
     ctx = units_invoke._unit_context(_run(sprint), work, sprint, found)
 
-    run = units_invoke.unit_run(ctx, found.units[0], sprint, tmp_path / "round", None)
+    run = units_invoke.unit_run(ctx._replace(run=replace(ctx.run, generation=1)), found.units[0], sprint, tmp_path / "round", None)
 
+    # 単位のレビューも状態の保存先を渡さず、工程の世代は単位の呼び出しへ引き継ぐ（#4850 の決定 4・11）
+    assert run.generation == 1 and "--state-dir" not in run.overrides["review"]
     text = Path(run.env_extra[units_invoke.UNIT_FILE_ENV]).read_text(encoding="utf-8")
     assert "Task 3（課題 #3）、Task 1（課題 #3）" in text
     assert text.index("下ごしらえの本文") < text.index("読み手の本文")

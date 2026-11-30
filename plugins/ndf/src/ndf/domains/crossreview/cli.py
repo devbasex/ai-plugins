@@ -35,6 +35,7 @@ import os
 from collections.abc import Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, ContextManager, NamedTuple, Optional, TypeVar
 
@@ -52,6 +53,7 @@ from ndf.domains.crossreview import (
     leftover,
     leftover_decide,
     local_scope,
+    migration,
     outputs,
     push,
     repo,
@@ -94,7 +96,7 @@ class Hub(NamedTuple):
     一覧を書く側で使い回す。PR 3944 の r6-8）。`clean` は書き先に応じた伏せ字（値の並びを 1 回で受ける。記録のコメントの
     末尾の一覧の値を JSON にする前に通す。PR 3944 の r6-4）。`publishing` は同じ PR の公開のロック（`write_gate.pr_lock`。
     同じ PR へ並んだ公開が同じ指摘を二重に書かない。#4016 の不変条件 I4）。`leftovers` は直さずに残した指摘を起票する口を
-    作る（無ければ起票しない。#3780）。"""
+    作る（無ければ起票しない。#3780）。`closed` は PR が閉じているかを読む（読めなければ None。古い状態の掃除が使う）。"""
 
     comment: Callable[[int, str, Optional[str]], str]
     threads: Callable[[int], threads.Port]
@@ -104,6 +106,7 @@ class Hub(NamedTuple):
     leftovers: Optional[Callable[[int], leftover.Port]] = None
     repo: str = ""  # 接続先のリポジトリ（`<所有者>/<リポジトリ>`）
     ci: Optional[Callable[[], round_ci.CiPort]] = None  # CI を読む口を作る（無ければ CI を読まない。#4850 の決定 7）
+    closed: Optional[Callable[[int], Optional[bool]]] = None
 
 
 def _github_hub(repo_arg: Optional[str], state_repo: Optional[str], cwd: Path) -> Hub:
@@ -147,7 +150,13 @@ def _github_hub(repo_arg: Optional[str], state_repo: Optional[str], cwd: Path) -
         # 利用者の読み取りはスレッドの書き手の確認と同じ `GitHub.viewer` を使う（1 回だけ読む）
         return leftover.GitHubIssues(hub, publisher, gh.GitHubError, hub.viewer, block=gate.block)
 
-    return Hub(comment, port, port, clean, publishing, leftovers, slug, lambda: round_ci.GitHubCi(hub, cwd))
+    def closed(pr: int) -> Optional[bool]:
+        try:
+            return bool(hub.pull(pr).state != "open")
+        except gh.GitHubError:  # noqa: NDF401 ネットワーク: 読めない PR の保存先は消さず、保持の日数の後に読み直す
+            return None
+
+    return Hub(comment, port, port, clean, publishing, leftovers, slug, lambda: round_ci.GitHubCi(hub, cwd), closed)
 
 
 # PR へ書く口を作る（テストは偽物に差し替える。#3939）
@@ -326,17 +335,19 @@ def _layout(args: argparse.Namespace, main: Optional[Path] = None, cwd: Optional
 
 
 @contextlib.contextmanager
-def _open_session(layout: store.Layout, pr: int, command: str) -> Iterator[Session]:
-    """状態のロックを取って状態を開き、開いたときの注意をすべての結果へ載せる。抜けるときにロックを外す。"""
+def _open_session(layout: store.Layout, pr: int, command: str, max_rounds: int) -> Iterator[Session]:
+    """状態のロックを取り、11.0.54 までの状態を移してから状態を開く。移行と開いたときの注意をすべての結果へ載せ、抜けるときに
+    ロックを外す。`max_rounds` は移す判定待ちのラウンドの種類を決める。"""
     with store.state_lock(layout, pr, command) as held:
+        moved = migration.migrate_legacy(held, layout, pr, max_rounds)
         opened = store.open_state(held, layout, pr)
-        _ALWAYS_WARNINGS.set((*_ALWAYS_WARNINGS.get(), *opened.warnings))
+        _ALWAYS_WARNINGS.set((*_ALWAYS_WARNINGS.get(), *moved.warnings, *opened.warnings))
         yield Session(layout, held, opened)
 
 
 def _state_session(args: argparse.Namespace, command: str) -> ContextManager[Session]:
     """`report`・`merge-fix`・`fix-gate`・`state-file` の始めにロックを取って状態を開く。"""
-    return _open_session(_layout(args), args.pr, command)
+    return _open_session(_layout(args), args.pr, command, default_max_rounds(False))
 
 
 def _state_args(args: argparse.Namespace) -> list[str]:
@@ -610,10 +621,27 @@ def _ready(args: argparse.Namespace, stack: contextlib.ExitStack) -> tuple[RunCo
     except DriveStopped as exc:
         return _stop(exc.kind, str(exc))
     layout = layout._replace(base=checked.state_dir)
-    session = stack.enter_context(_open_session(layout, args.pr, "run"))
+    session = stack.enter_context(_open_session(layout, args.pr, "run", cfg.max_rounds))
+    _sweep(layout, cfg.worktree)
     ref = session.opened.ref
     cfg = replace(checked, state_dir=ref.path.parent, pr=ref.origin_pr)
     return cfg, store.repo_of(session.opened.data), session
+
+
+def _sweep(layout: store.Layout, worktree_: Path) -> None:
+    """同じリポジトリの古い状態の保存先を消し、消せなかった注意を結果へ載せる（#4850 の決定 1）。PR の口は照会が要るときだけ作る。"""
+    made: list[Hub] = []
+
+    def closed(pr: int) -> Optional[bool]:
+        try:
+            if not made:
+                made.append(HUB(layout.slug, None, worktree_))
+            probe = made[0].closed
+            return probe(pr) if probe is not None else None
+        except Exception:  # noqa: BLE001,NDF401 ネットワーク: PR の口を作れなければ消さない（掃除でレビューを止めない）
+            return None
+
+    _ALWAYS_WARNINGS.set((*_ALWAYS_WARNINGS.get(), *store.sweep(layout, datetime.now(timezone.utc), closed)))
 
 
 def _begin_run(args: argparse.Namespace) -> Optional[int]:

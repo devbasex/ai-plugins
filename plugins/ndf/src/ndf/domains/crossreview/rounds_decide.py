@@ -9,6 +9,7 @@
 - `critical_like`・`pre_fix`: 修正の前の判定（critical と同じに扱う項目があり、予備延長枠の残らない最後のラウンドは修正担当を起動しない）
 - `ending`: ラウンドの終わり方
 - `tests_resume`: 止まったラウンドテストから続けるか（決定 6 の「`not_run` の再開」）
+- `normalize_legacy`: 11.0.54 までの状態から移すラウンドに種類を書く（決定 13 の「正規化」）
 
 状態もファイルも読まない。
 """
@@ -118,7 +119,7 @@ def _start(last: Mapping[str, Any], rejected: bool, reusable: bool) -> Start:
         return Start.REUSE
     if verdict in _ENDED:
         return Start.RERUN
-    if LAST not in last:
+    if LAST not in last and verdict == CHANGES_REQUIRED and last.get("fix"):
         # 11.0.54 までの状態から移したラウンドは、上限で終わったのか、次のラウンドの前に止まったのかを見分けられない
         return Start.RERUN
     if verdict == CHANGES_REQUIRED or verdict in _STOPPED or _tests_status(last) == fin.TEST_NOT_RUN:
@@ -233,3 +234,19 @@ def resumed_slot(last: Mapping[str, Any]) -> Slot:
     extended = last.get(EXTENDED)
     number = last.get("round")
     return Slot(number if type(number) is int else 0, kind_of(last), extended if isinstance(extended, str) else None, bool(last.get(LAST)))
+
+
+def normalize_legacy(rounds: list[dict[str, Any]], pending: Optional[dict[str, Any]], max_rounds: int) -> None:
+    """11.0.54 までの状態を、旧い規則で回った通常ラウンドの並びにする（その場で書き換える。`last` はラウンドに書かない）。
+    判定待ちの記録は、先行するラウンドの数と `max_rounds` から種類と最後のラウンドかを決める（決定 13 の「正規化」の表）。"""
+    for row in rounds:
+        row[KIND] = NORMAL
+    if pending is None:
+        return
+    done = len(rounds)
+    if done >= max_rounds:
+        pending.update({KIND: EXTENSION, EXTENDED: RESUMED, LAST: True})
+        return
+    pending[KIND] = NORMAL
+    if done == max_rounds - 1:
+        pending[LAST] = True

@@ -523,6 +523,7 @@ def _prepare(d: Drive, v: View, s: stages.StageDef, prog: StepProgress, inputs: 
         approved=approved_seen(answers, d.st.root),
         released=_released_reader(answers),
         sprint=units_guard.sprint_plan(v, s, d.st.root),
+        generation=prog.generation,
     )
     if invoke.template(run.name) is None:
         return None  # テンプレートの無いプランは、流すときの _call_plan が precondition で止める
@@ -857,7 +858,8 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
         return [_failed(s, step.id, v.rev, exc.kind, str(exc))]
     answers = StageAnswers(v, s.name)
     approved = approved_seen(answers, d.st.root)
-    run = replace(invoke.stage_run(s, step, inputs), notes=prog.notes, retries=prog.retries, approved=approved)
+    run = invoke.stage_run(s, step, inputs)
+    run = replace(run, notes=prog.notes, retries=prog.retries, approved=approved, generation=prog.generation)
     run = replace(run, sprint=units_guard.sprint_plan(v, s, d.st.root))
     if run.kind == invoke.SCRIPT:
         run = replace(run, env_extra={"NDF_MACHINE_ID": v.machine_id})
