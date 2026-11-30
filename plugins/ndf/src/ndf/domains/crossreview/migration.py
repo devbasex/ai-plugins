@@ -51,7 +51,7 @@ def _choose(g: git.Git, found: list[store.Candidate]) -> store.Candidate:
     return max(latest if latest else pool, key=lambda c: c.mtime)
 
 
-def _rewound(found: list[store.Candidate], origin: int) -> Optional[int]:
+def _carried_number(found: list[store.Candidate], origin: int) -> Optional[int]:
     """巻き直した後の今の番号。元の番号と違う `current_pr` を持つ候補のうち、最終更新の新しいものの値。無ければ None。"""
     held = [c for c in found if type(c.data.get(store.CURRENT_KEY)) is int and c.data[store.CURRENT_KEY] != origin]
     return max(held, key=lambda c: c.mtime).data[store.CURRENT_KEY] if held else None
@@ -128,7 +128,7 @@ def migrate_legacy(held: store.Held, layout: store.Layout, pr: int, max_rounds: 
         added = _add_unresolved(data, [c for c in usable if c is not chosen])
         _normalize(data, max_rounds)
         fix_result = _copy_fix_result(chosen, data, target, notes)
-    current = _rewound(found if usable else [chosen], origin)
+    current = _carried_number(found if usable else [chosen], origin)
     if current is not None:
         data[store.CURRENT_SEQ] = 1
         if usable:
