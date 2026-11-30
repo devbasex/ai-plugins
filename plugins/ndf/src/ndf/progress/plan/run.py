@@ -647,13 +647,14 @@ def _idle_lane_name(view: lane.PlanView, issue: int) -> str:
     return name
 
 
-def write_assign(conn: Any, plan_id: str, act: Assign) -> dict[str, Any]:
+def write_assign(conn: Any, plan_id: str, act: Assign, observed: bool) -> dict[str, Any]:
     """一覧の課題を新しいレーンとして足す（`assign_idle` の本体。1 つのトランザクション）。
 
     排他の中で計画と一覧を読み直し、計画が動いていない・飛ばす課題を除いた一覧の先頭が `act.issue` でない・一覧の世代が
     写しより新しいときは書かずに `stale` を返す（観測の後の `idle set`・`plan pause` を拾う）。レーンは課題のスプリントの行
     1 つ・`touches` は空・`after` は同じリポジトリの終わっていないレーンのすべてで、書き手は耐久ワークフローである。
-    触る場所は設計で決まるので `touches_from_design` を付け、実装の前に設計の記録と重なりの比較を待たせる（#4295）。"""
+    触る場所は設計で決まるので `touches_from_design` を付け、実装の前に設計の記録と重なりの比較を待たせる。`observed`
+    （耐久ワークフローが触る場所を観測する）が偽なら、待ちが解けないので付けない（#4295）。"""
     lane.lock_plan(conn, plan_id)
     view, rows = lane.read_view(conn, plan_id)
     if view.state != run_decide.RUNNING or view.idle.idle_seq > act.listed_seq:
@@ -665,7 +666,7 @@ def write_assign(conn: Any, plan_id: str, act: Assign) -> dict[str, Any]:
     after = [n for n in view.lanes if view.lane_repo(n) == view.repo and any(r.state not in lane.DONE_STATES for r in rows[n])]
     name = _idle_lane_name(view, act.issue)
     rows_decl = [{"kind": "sprint", "issues": [act.issue]}]
-    decl = {"name": name, "touches": [], "touches_from_design": True, "after": after, "rows": rows_decl}
+    decl = {"name": name, "touches": [], "touches_from_design": observed, "after": after, "rows": rows_decl}
     # 計画の決まりで断られたら `model.Refused` が上がり、呼び手がトランザクションごと戻す
     table.assign_lane(conn, plan_id, decl, act.issue)
     return {"ok": True, "lane": name}
@@ -677,7 +678,7 @@ def assign_idle(spec: dict[str, Any], issue: int, listed_seq: int, item_seq: int
     act = Assign(issue, listed_seq, item_seq, tuple((int(i), int(s)) for i, s in skipped))
     try:
         with _conn(spec) as conn:
-            return write_assign(conn, spec["plan_id"], act)
+            return write_assign(conn, spec["plan_id"], act, _require_final(spec))
     except model.Refused as exc:
         return {"ok": False, "detail": str(exc)}
 

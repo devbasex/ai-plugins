@@ -186,7 +186,7 @@ def test_a_snapshot_from_an_older_version_without_the_list_keys_is_read_with_def
 
 
 def _assign_spec(progress_url, root, pid):
-    return {"url": progress_url, "root": str(root), "plan_id": pid}
+    return {"url": progress_url, "root": str(root), "plan_id": pid, "touches_every": 5}
 
 
 def test_assign_idle_adds_the_head_as_a_lane_after_the_unfinished_lanes(opened, progress_url, root):
