@@ -529,6 +529,24 @@ def _observed_to_the_end(view: PlanView, lanes: Lanes) -> bool:
     return all(o[FAILURES] >= attempts and (o["skipped"] == 0 or "final_tried" in o) for o in view.owed.values())
 
 
+def observation_urgent(view: PlanView, lanes: Lanes) -> bool:
+    """触る場所の観測を、観測の間隔を待たずに読み直しのたびに打つか（#4295）。
+
+    観測だけが先へ進める次のどれかがある間は真: 設計の記録か比較を待つ待ちの行・終わって最後の観測の無いスプリントの行・
+    全行が終わった後の、完了に要る比較の残り。
+    """
+    rows = [(name, r) for name in view.lanes for r in _rows_of(lanes, name)]
+    observed_waits = {"touches_design", "touches_compare"}
+    if any(r.holding and observed_waits & set(touches_wait(view, lanes, name, r.key)) for name, r in rows):
+        return True
+    if any(
+        r.input.get("kind") == "sprint" and r.started_seq > 0 and r.state in DONE_STATES and final_seq(view, name, r.key) is None
+        for name, r in rows
+    ):
+        return True
+    return all(r.state in DONE_STATES for _, r in rows) and not _observed_to_the_end(view, lanes)
+
+
 def lane_state(view: PlanView, lanes: Lanes, lane: str) -> str:
     """レーンの状態（持たずに行から出す）: 実行中・未着手・after 待ち・完了・中止。"""
     rows = _rows_of(lanes, lane)

@@ -135,6 +135,11 @@ def _blocked(key: str) -> bool:
     return len(alive) > 1 or (len(alive) == 1 and not alive[0].terminated)
 
 
+def _await(done: Future[T], seconds: float) -> T:
+    """使い捨てのスレッドの結果を `seconds` 秒まで待つ（テストが実時間を待たないための差し替え口）。"""
+    return done.result(timeout=seconds)
+
+
 def run(key: str, work: Callable[[], T], deadline: float) -> T:
     """`work` を使い捨てのスレッドで動かして締め切りまで待つ。届けば `Expired`。`key` は接続先ごとの数えのキー。"""
     left = remaining(deadline)
@@ -153,7 +158,7 @@ def run(key: str, work: Callable[[], T], deadline: float) -> T:
     op.thread = threading.Thread(target=body, daemon=True)
     op.thread.start()
     try:
-        return done.result(timeout=left)
+        return _await(done, left)
     except FutureTimeout:
         if done.done():
             return done.result()

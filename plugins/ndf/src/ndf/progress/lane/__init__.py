@@ -43,6 +43,7 @@ from ndf.progress.lane.rules import (
     implementation_wait as implementation_wait,
     lane_state as lane_state,
     next_row as next_row,
+    observation_urgent as observation_urgent,
     occupants as occupants,
     Overlap as Overlap,
     PlanSide as PlanSide,

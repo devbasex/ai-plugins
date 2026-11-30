@@ -6,6 +6,7 @@ import dataclasses
 import fcntl
 import json
 import threading
+from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from types import SimpleNamespace
@@ -147,13 +148,34 @@ def test_deadline_timeouts_are_busy_only_for_bounded_operations():
 
 @pytest.fixture
 def threads(monkeypatch):
-    """置き去りの数えを空にし、取り消しの後の猶予を 0 にする。テストの終わりに止めた偽物を放す。"""
+    """置き去りの数えを空にし、取り消しの後の猶予を 0 にする。テストの終わりに止めた偽物を放す。
+
+    結果の待ちは偽物にする: 戻らない操作（`_stuck`）が接続を覚えたら、実時間を待たずに時間切れにする。"""
     for name in ("_abandoned", "_cancelling", "_killing"):
         monkeypatch.setattr(store_deadline, name, {})
     monkeypatch.setattr(store_deadline, "GRACE", 0)
-    release = threading.Event()
+    release = _Release()
+    real = store_deadline._await
+
+    def fake(done, seconds):
+        if not release.stuck_next:
+            return real(done, seconds)
+        release.entered.acquire()
+        release.stuck_next = False
+        raise FutureTimeout
+
+    monkeypatch.setattr(store_deadline, "_await", fake)
     yield release
     release.set()
+
+
+class _Release(threading.Event):
+    """止めた偽物を放すイベント。`stuck_next` は次の結果の待ちが戻らない操作のものか、`entered` は操作が接続を覚えたら増える。"""
+
+    def __init__(self):
+        super().__init__()
+        self.stuck_next = False
+        self.entered = threading.Semaphore(0)
 
 
 class FakeRaw:
@@ -167,24 +189,27 @@ class FakeRaw:
         self.cancelled += 1
 
 
-def _stuck(release: threading.Event, raw: FakeRaw):
+def _stuck(release: _Release, raw: FakeRaw):
     """接続を覚えた後、`release` まで戻らない操作。"""
+    release.stuck_next = True
 
     def work():
         store_deadline._current.op.session = store_deadline.Session(raw, {"application_name": "m"}, "h", "10.0.0.2", 5432, 77)
+        release.entered.release()
         release.wait()
 
     return work
 
 
-def _short() -> float:
-    return store_deadline.time.monotonic() + 0.05
+def _far() -> float:
+    """テストの中では届かない締め切り。"""
+    return store_deadline.time.monotonic() + 60
 
 
 def _settle(key="k"):
     for running in (store_deadline._cancelling, store_deadline._killing):
         if key in running:
-            running[key].join(1)
+            running[key].join()
 
 
 def _terminating(monkeypatch, answer):
@@ -212,7 +237,7 @@ def _terminating(monkeypatch, answer):
 def test_a_stuck_operation_is_cancelled_and_its_session_terminated(monkeypatch, threads):
     sent, raw = _terminating(monkeypatch, (True,)), FakeRaw()
     with pytest.raises(store_deadline.Expired):
-        store_deadline.run("k", _stuck(threads, raw), _short())
+        store_deadline.run("k", _stuck(threads, raw), _far())
     _settle()
     params, target = sent
     assert raw.cancelled == 1 and target == (77, "m")
@@ -220,10 +245,10 @@ def test_a_stuck_operation_is_cancelled_and_its_session_terminated(monkeypatch, 
     assert {"keepalives", "tcp_user_timeout", "options"} <= set(params)
     # 終了を確かめたので次の操作は始まり、それも置き去りになると 3 本目は始めない
     with pytest.raises(store_deadline.Expired):
-        store_deadline.run("k", _stuck(threads, raw), _short())
+        store_deadline.run("k", _stuck(threads, raw), _far())
     ran = []
     with pytest.raises(store_deadline.Expired, match="残っている"):
-        store_deadline.run("k", lambda: ran.append(1), _short())
+        store_deadline.run("k", lambda: ran.append(1), _far())
     assert not ran
 
 
@@ -231,26 +256,26 @@ def test_a_stuck_operation_is_cancelled_and_its_session_terminated(monkeypatch, 
 def test_an_unconfirmed_termination_is_logged_and_blocks_the_peer(monkeypatch, threads, caplog, answer):
     _terminating(monkeypatch, answer)
     with pytest.raises(store_deadline.Expired):
-        store_deadline.run("k", _stuck(threads, FakeRaw()), _short())
+        store_deadline.run("k", _stuck(threads, FakeRaw()), _far())
     _settle()
     assert "確かめられない" in caplog.text
     with pytest.raises(store_deadline.Expired, match="残っている"):
-        store_deadline.run("k", lambda: None, _short())
+        store_deadline.run("k", lambda: None, _far())
 
 
 def test_a_hanging_cancel_does_not_hold_the_caller_or_the_termination(monkeypatch, threads):
     sent, raw = _terminating(monkeypatch, (True,)), FakeRaw()
     raw.cancel_safe = lambda timeout: threads.wait()
     with pytest.raises(store_deadline.Expired):
-        store_deadline.run("k", _stuck(threads, raw), _short())
-    store_deadline._killing["k"].join(1)
+        store_deadline.run("k", _stuck(threads, raw), _far())
+    store_deadline._killing["k"].join()
     assert sent[-1] == (77, "m")
 
 
 def test_a_result_and_an_error_come_back_to_the_caller(threads):
-    assert store_deadline.run("k", lambda: 3, _short() + 5) == 3
+    assert store_deadline.run("k", lambda: 3, _far()) == 3
     with pytest.raises(ValueError, match="x"):
-        store_deadline.run("k", lambda: (_ for _ in ()).throw(ValueError("x")), _short() + 5)
+        store_deadline.run("k", lambda: (_ for _ in ()).throw(ValueError("x")), _far())
 
 
 def test_no_statement_or_commit_is_sent_after_the_deadline(tmp_path, clock, threads):
@@ -585,6 +610,23 @@ def test_a_marked_row_waits_for_its_design_record_its_comparison_and_an_open_not
     assert waits(diff) == []
     done = {n: [_row("completed")] for n in ("a", "b")}
     assert lane.plan_complete(told, done)
+
+
+def test_the_observation_is_urgent_while_only_it_can_move_the_plan():
+    """設計の記録か比較を待つ行と、最後の観測の残る行がある間は、観測の間隔を待たない。"""
+    held = _row(held_seq=2, held_phase=("implement",), gated=True)
+    marked = _lane_view("a", marked=("a",))
+    assert lane.observation_urgent(marked, {"a": [held]}) and not lane.observation_urgent(marked, {"a": [_row()]})
+    assert not lane.observation_urgent(_lane_view("a"), {"a": [held]})
+    done = {"a": [_row("completed", started_seq=1)]}
+    specs = _lane_view("a").lanes
+    view = lane.PlanView("p", "p", "running", (), {}, None, specs, touches={("a", "r1"): lane.RowTouches(final_seq=4)})
+    assert lane.observation_urgent(_lane_view("a"), done) and lane.observation_urgent(view, done)
+    assert not lane.observation_urgent(dataclasses.replace(view, fresh_seen={"p": 4}), done)
+    policy = run_decide.Policy(poll=60, attempts=3, touches_every=5)
+    state = run_decide.RunState(observed=1, touched=1)
+    got = run_decide.decide(policy, state, run_decide.Done(run_decide.Observe(), _snap(urgent=True)))
+    assert got.act == run_decide.Touches()
 
 
 def test_a_peer_that_cannot_be_read_holds_the_plan_until_the_attempts_run_out():

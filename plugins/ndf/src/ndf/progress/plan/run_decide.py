@@ -299,6 +299,8 @@ class Snapshot:
     assigned: list[Any] = field(default_factory=list)
     # 再開の指示のある実行中の作業（#4575）。1 件は {lane, row, sid, seq, awaiting, answered_seq, kind}。前のバージョンの写しには無い
     works: list[Any] = field(default_factory=list)
+    # 触る場所の観測を読み直しのたびに打つか（`lane.observation_urgent`。#4295）。前のバージョンの写しには無いので、偽で補う
+    urgent: bool = False
 
     @classmethod
     def of(cls, doc: dict[str, Any]) -> Snapshot:
@@ -419,6 +421,11 @@ def with_halts(snap: dict[str, Any], halts: Sequence[tuple[str, str]]) -> dict[s
 def with_released(snap: dict[str, Any], released: Sequence[tuple[str, str, str, int]]) -> dict[str, Any]:
     """写しへ、フェーズの待ちが解けてまだフェーズに入っていない行の（レーン, 行, スプリントの ID, 待ちの事象の番号）を載せる（#4050）。"""
     return replace(Snapshot.of(snap), released=[list(r) for r in released]).as_dict()
+
+
+def with_urgent(snap: dict[str, Any], urgent: bool) -> dict[str, Any]:
+    """写しへ、触る場所の観測を読み直しのたびに打つかを載せる（#4295）。"""
+    return replace(Snapshot.of(snap), urgent=urgent).as_dict()
 
 
 def with_idle(
@@ -694,9 +701,12 @@ def _after_observe(state: RunState, policy: Policy) -> loop.Next[Act, RunState]:
 
 
 def _touches_due(state: RunState, snap: Snapshot, policy: Policy) -> bool:
-    """この読み直しで観測を打つか（最初の読み直しを含み `touches_every` 回に 1 回。同じ読み直しでは 1 回だけ）。"""
+    """この読み直しで観測を打つか（最初の読み直しを含み `touches_every` 回に 1 回。写しの `urgent` が真なら毎回。同じ
+    読み直しでは 1 回だけ）。"""
     every = policy.touches_every
-    return bool(every) and snap.state in WATCHED_STATES and (state.observed - 1) % every == 0 and state.touched != state.observed
+    if not every or snap.state not in WATCHED_STATES or state.touched == state.observed:
+        return False
+    return snap.urgent or (state.observed - 1) % every == 0
 
 
 def _after_touches(state: RunState, value: dict[str, Any], policy: Policy) -> loop.Next[Act, RunState]:

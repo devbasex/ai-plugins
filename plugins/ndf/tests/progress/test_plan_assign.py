@@ -202,7 +202,7 @@ def test_assign_idle_adds_the_head_as_a_lane_after_the_unfinished_lanes(opened, 
         events = store.read_events(conn, pid)
     added = events[-1].draft
     assert added.kind == "lane_added" and added.actor == "workflow" and added.payload["idle"] == 5
-    assert list(view.lanes["i5"].touches) == []
+    assert list(view.lanes["i5"].touches) == [] and view.lanes["i5"].touches_from_design
     assert list(view.lanes["i5"].after) == ["b"]
     assert [set(r.issues()) for r in rows["i5"]] == [{5}] and rows["i5"][0].input["kind"] == "sprint"
     # 足したレーンは次の読み直しで、after の b が終わっていなくても行を始める起動になる（スプリントの行は設計から流れる。#4050 の決定 2）

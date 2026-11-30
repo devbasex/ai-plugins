@@ -310,6 +310,7 @@ def snapshot_of(
     got = _judge(rows, view.state, found, moved if moved is not None else {}, spent)
     snap = run_decide.snapshot(view.state, lane.plan_complete(view, rows, view.require_final), wakeable, running, reported, answered)
     snap = run_decide.with_released(snap, released)
+    snap = run_decide.with_urgent(snap, lane.observation_urgent(view, rows))
     items = [(i.issue, i.item_seq) for i in idle.current(view, rows)]
     assigned = [n for n in view.lanes if view.lanes[n].idle is not None and any(r.state == lane.PENDING for r in rows[n])]
     snap = run_decide.with_idle(snap, items, view.idle.idle_seq, free, _relist(view, now or datetime.now(UTC)), assigned)
@@ -651,7 +652,8 @@ def write_assign(conn: Any, plan_id: str, act: Assign) -> dict[str, Any]:
 
     排他の中で計画と一覧を読み直し、計画が動いていない・飛ばす課題を除いた一覧の先頭が `act.issue` でない・一覧の世代が
     写しより新しいときは書かずに `stale` を返す（観測の後の `idle set`・`plan pause` を拾う）。レーンは課題のスプリントの行
-    1 つ・`touches` は空・`after` は同じリポジトリの終わっていないレーンのすべてで、書き手は耐久ワークフローである。"""
+    1 つ・`touches` は空・`after` は同じリポジトリの終わっていないレーンのすべてで、書き手は耐久ワークフローである。
+    触る場所は設計で決まるので `touches_from_design` を付け、実装の前に設計の記録と重なりの比較を待たせる（#4295）。"""
     lane.lock_plan(conn, plan_id)
     view, rows = lane.read_view(conn, plan_id)
     if view.state != run_decide.RUNNING or view.idle.idle_seq > act.listed_seq:
@@ -662,7 +664,8 @@ def write_assign(conn: Any, plan_id: str, act: Assign) -> dict[str, Any]:
         return {"ok": False, "stale": True}
     after = [n for n in view.lanes if view.lane_repo(n) == view.repo and any(r.state not in lane.DONE_STATES for r in rows[n])]
     name = _idle_lane_name(view, act.issue)
-    decl = {"name": name, "touches": [], "after": after, "rows": [{"kind": "sprint", "issues": [act.issue]}]}
+    rows_decl = [{"kind": "sprint", "issues": [act.issue]}]
+    decl = {"name": name, "touches": [], "touches_from_design": True, "after": after, "rows": rows_decl}
     # 計画の決まりで断られたら `model.Refused` が上がり、呼び手がトランザクションごと戻す
     table.assign_lane(conn, plan_id, decl, act.issue)
     return {"ok": True, "lane": name}
