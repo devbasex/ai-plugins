@@ -375,11 +375,31 @@ plugins/ndf/
 | `wrapper_seen` | 同上 | 新設 | `(table: Optional[Mapping[str, Mapping[str, Any]]], name: str) -> Seen` | 次の順に決める。停止済みを決める操作・観測・期限の判定・起動の許可はこの関数（と `wrapper_presence`）だけを読む<br>・`table` が None（一覧を読めない）: `UNKNOWN`<br>・行の `running` が真（今の `wrapper_running(row)`。`relay ls` の行の欄の名前は `running`）: `RUNNING`<br>・行の `starting` が真: `STARTING`<br>・それ以外（行が無いを含む）: `ABSENT`<br>`starting_by`・`launch_gen` は行の値（行が無ければ空と None） |
 | `wrapper_presence` | 同上 | 新設 | `(table: Optional[Mapping[str, Mapping[str, Any]]], name: str) -> str` | `wrapper_seen(table, name).presence` |
 | `seen_of` | 同上 | 新設 | `(item: Optional[Mapping[str, Any]]) -> Seen` | 写しの `settles` の行から `Seen` を作る。`presence` が 4 つの値のどれでもない・欄が無い・行が None なら `UNKNOWN` |
-| `_confirm_seat` | `progress/plan/run.py` | 変更（#4982 の関数のシグネチャを変更） | `(conn, row: LaneRow, sprint: str, seq: int, cause_absent: str, seen: Seen, admitting: bool = False) -> dict[str, Any]`（#4982 は `(spec, wrapper, sprint_id, seq, gone) -> Optional[str]`。`cause_absent` は #4982 の `gone` に当たる） | 渡された生存（`seen`）で分ける。一覧を自分では読まない（呼び手が `wrapper_seen` か `seen_of` で作る）<br>・再起動中: `RUNNING` → `move_seat(to=SEATED, cause=present)`、`ABSENT` で先へ進んだ記録がある → `move_seat(to=SEATED, cause=consumed)`、`ABSENT` で記録が無い → 下の確定を経て `move_seat(to=VACATED, cause=cause_absent)`<br>・終了処理中: `ABSENT` → 下の確定を経て `move_seat(to=VACATED, cause=cause_absent)`、`RUNNING` → 書かない<br>・`STARTING`・`UNKNOWN`: どちらも書かない<br>**先へ進んだ記録（#4982 の判定を残す）**: `lock_plan` の中で読み直した行が、次をすべて満たすこと。`seat.launch` が `next:` で始まる・`awaiting_next` が偽・`holding` が偽。`cause_absent` が `refused`（ハブの断り）のときは判定しない。`consumed` は数える側へ書くので、`admit.lock` と `quiet` を要らない<br>**停止済みの確定（r3-3）**: `ABSENT` で停止済みを書くときだけ、`admitting` が偽なら `machine.admit_lock(limits.seconds(machine.LOCK_POLICY))` を取り（`LockBusy` なら書かずに `busy`）、その中で `launch_ticket.quiet(state_dir, name)` を読む。偽なら書かずに `starting`（次の観測で読み直す）。真なら `move_seat` を打つ（`lock_plan` はその中で取る。錠の順は `admit.lock` → `lock_plan`）。`admitting` が真（呼び手が `admitted` の中で `admit.lock` を持つ）なら取り直さずに `quiet` を読む<br>返すのは、書いた遷移か書かなかった理由（`present`・`consumed`・`vacated`・`starting`・`busy`・`unknown`・`stale`）と、`STARTING` のときの `starting_by`・`launch_gen` |
+| `_confirm_seat` | `progress/plan/run.py` | 変更（#4982 の関数のシグネチャを変更） | `(spec: dict, wrapper: str, sprint_id: str, seq: int, cause_absent: str, seen: Seen, admitting: bool = False) -> dict[str, Any]`（#4982 は `(spec, wrapper, sprint_id, seq, gone) -> Optional[str]`。`cause_absent` は #4982 の `gone` に当たる） | 渡された生存（`seen`）で分けて、数え方の状態を書く。一覧を自分では読まない（呼び手が `wrapper_seen` か `seen_of` で作る）。`wrapper` はレーンのラッパーの名前（`launch.wrapper_name(spec["repo"], spec["plan"], <レーン>)`）で、`quiet` へそのまま渡す。行は `spec["plan_id"]` と `sprint_id` で読み直す。分け方と順は、下の「`_confirm_seat` の処理の順」<br>返すのは、書いた遷移か書かなかった理由（`present`・`consumed`・`vacated`・`starting`・`busy`・`unknown`・`stale`）と、`STARTING` のときの `starting_by`・`launch_gen` |
 | `settle_seat` | 同上 | 変更（#4982 の新設） | 変えない（手の `seen` に、写しの `settles` の行をそのまま載せて受ける） | #4982 の `settle_seat` の表のうち、終了処理中で動いていない行と再起動中の行を、`_confirm_seat(..., cause_absent="absent", seen=seen_of(<手の seen>))` にする。番号か状態が違う行と、終了処理中で `RUNNING` の行は、#4982 のまま `stale` を返す。`relay ls` を打たない。写しの行が `unknown` なら書かずに `pending` を返す（#4982 の一覧を読めない行の `stale` を置き換える）。`STARTING` で `starting_by == ("launch",)`（出所が印だけ）なら、次の条件で `launch.stop(…, launch_gen=<世代>, stray=True)` を 1 回打つ（ハブが世代と錠を照らして見直す）。結果は下の「`Settle` の結果」の表<br>・条件: その (レーン, 世代) へ最後に頼んでから `relay.stop-wait` の秒が過ぎている（`RunState.settling` の記録を手に載せて受ける） |
 | `vacate_lane` | 同上 | 変更（#4982 の新設） | 変えない | #4982 の `vacate_lane` の手順 3〜5 を次のように変える。<br>・手順 4 の `launch.stop` に、手順 3 で読んだ一覧の `wrapper_seen(table, name).launch_gen`（無ければ `"none"`）を `launch_gen` として渡す。`launch.stop` の結果が `stale: true`（`read_spawn` が作る）なら、書かずに `stale` を返す（失敗に数えず、次の観測で読み直す）<br>・手順 5 は、`launch.wrappers()` を 1 回読み直し、`_confirm_seat(..., cause_absent=<手順 4 で止めたら "stopped"、止めていなければ "absent">, seen=wrapper_seen(<読み直した一覧>, name))` にする（`hub.lock` を取らない） |
 | `launch_lane` | 同上 | 変更（#4982） | 変えない | #4982 の順 1（同じ操作の再実行で、スプリントが再起動中）の `_confirm_seat` の呼び出しを、`launch.wrappers()` を 1 回読んで `seen=wrapper_seen(<読んだ一覧>, name)` を渡す形にする。書かなかったとき（`starting`・`busy`・`unknown`・`stale`）は、#4982 の一覧を読めない場合と同じく `stale` を返し、起動しない。順 2 は #4982 のまま |
 | `_reseat` | 同上 | 変更（#4982 の新設） | 変えない | #4982 の手順 3 の結果の表を、下の「起動の後の確かめ」の表に置き換える（券を閉じた後に `launch.wrappers()` を 1 回読み、`wrapper_seen` で `_confirm_seat` へ渡す。確かめが `admitted` の中なら `admitting=True` を渡す） |
+
+`_confirm_seat` の処理の順:
+
+トランザクションは、呼び手から接続を受け取らず、`_confirm_seat` の中で `_conn(spec)` を使って開く。呼び手もトランザクションを開いたまま呼ばない。開いたら `lock_plan(conn, spec["plan_id"])` を取り、行を読み直す。行の `seq` が引数の `seq` と違うか、状態が再起動中でも終了処理中でもなければ、書かずに `stale` を返す。停止済みを書くときの錠の順は `admit.lock` → `lock_plan` なので、`lock_plan` を取ったトランザクションを閉じてから `admit.lock` を取る。
+
+| 状態と生存 | 書くもの |
+| --- | --- |
+| 再起動中で `RUNNING` | `move_seat(to=SEATED, cause=present)` |
+| 再起動中で `ABSENT`、先へ進んだ記録がある | `move_seat(to=SEATED, cause=consumed)`。数える側へ書くので、`admit.lock` と `quiet` は要らない |
+| 再起動中で `ABSENT`、記録が無い | 下の停止済みの確定を経て `move_seat(to=VACATED, cause=cause_absent)` |
+| 終了処理中で `ABSENT` | 同上 |
+| 終了処理中で `RUNNING` | 書かない |
+| どちらの状態でも `STARTING`・`UNKNOWN` | 書かない |
+
+- **先へ進んだ記録（#4982 の判定を残す）**: 読み直した行が、次をすべて満たすこと。`seat.launch` が `next:` で始まる・`awaiting_next` が偽・`holding` が偽。`cause_absent` が `refused`（ハブの断り）のときは判定しない
+- **停止済みの確定（r3-3）**: `ABSENT` で停止済みを書くときだけ、次の順に進める
+  1. 先へ進んだ記録の確認に使ったトランザクションがあれば閉じる
+  2. `admitting` が偽なら `machine.admit_lock(limits.seconds(machine.LOCK_POLICY))` を取る。`LockBusy` なら書かずに `busy` を返す。`admitting` が真（呼び手が `admitted` の中で `admit.lock` を持つ）なら取り直さない
+  3. `launch_ticket.quiet(state_dir, wrapper)` を読む（`state_dir` はリレーハブの保存先 `relay-hub`）。偽なら書かずに `starting` を返す（次の観測で読み直す）
+  4. 新しいトランザクションを開いて `lock_plan` を取り、行を読み直す。状態・`seq`・先へ進んだ記録をもう一度確かめてから `move_seat` を打つ
 
 起動の後の確かめ（#4982 の `_reseat` の手順 3。`launch.replace` が戻り、券を閉じた後）:
 
