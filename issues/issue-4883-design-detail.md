@@ -37,7 +37,7 @@ scripts/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `scripts/check-plugin-links.py` | 新設 | 配る Skill の外向きリンクがあれば失敗にする | `lib/ndf_wrappers.py`・`lib/md.py`・git | モジュール | `plugin_files`・`skill_documents`・`link_targets`・`escapes_plugin`・`main`（新設） |
+| `scripts/check-plugin-links.py` | 新設 | 配る Skill にプラグインの外を指す相対リンクがあれば失敗にする | `lib/ndf_wrappers.py`・`lib/md.py`・git | モジュール | `plugin_files`・`skill_documents`・`link_targets`・`escapes_plugin`・`main`（新設） |
 | `scripts/tests/test_check_plugin_links.py` | 新設 | 上の検査を一時ディレクトリの木で確かめる | 上のスクリプト | モジュール | テストの関数 |
 | `scripts/check-markdown-links.py` | 削除 | — | — | — | — |
 | `scripts/tests/test_check_markdown_links.py` | 削除 | — | — | — | — |
@@ -76,7 +76,7 @@ scripts/
   - 事後条件: `root` が git の作業ツリーの最上位なら、追跡中のファイルと、無視されていない未追跡のファイルのうち実在するものを返す。git で一覧を取るのは、無視されたファイル（`.venv` の中の依存の文書など）を読まないためである。最上位でなければ `plugins/` の下を再帰で辿る
   - 副作用: `git rev-parse` と `git ls-files` を打つ
 - `skill_documents`
-  - 事後条件: プラグインのルートは `<ルート>/.claude-plugin/plugin.json` がある `<ルート>`。文書は `<ルート>/skills/<名前>/` の下の `.md` で、`skills/` の直下の文書は含めない。並びはパスの順
+  - 事後条件: プラグインのルートは、`.claude-plugin/plugin.json` を持つディレクトリである。文書はその `skills/<名前>/` の下の `.md` で、`skills/` の直下の文書は含めない。並びはパスの順
 - `link_targets`
   - 事後条件: 画像・コード・引用の中のリンクは含めない。`<a href>` は `md.html_fragments` の断片から正規表現で取る（今の `check-markdown-links.py` の通常の検査と同じ）
 - `escapes_plugin`
@@ -92,7 +92,7 @@ scripts/
   - 事後条件: 指摘が無ければ標準出力へ 1 行出して 0。あれば標準エラーへ次の行を出して 1。先頭に `Plugin link check failed:`、続けて 1 件ごとに `- <ルートからの文書のパス>: link escapes plugin: <書かれたままの宛先>`
   - 副作用: 文書を読む。書き込まない
 
-モジュールの先頭は、今のリポジトリのルートの検査と同じく `require("md")` の後に `md` を読み込む。このファイルは `check-plugin-refs.py` の走査の対象（`scripts/check-*`）である。そのため、実在しない `plugins/ndf/` のパスを説明やコメントに書かない。
+モジュールの先頭は、今の `scripts/` の検査と同じく `require("md")` の後に `md` を読み込む。このファイルは `check-plugin-refs.py` の走査の対象（`scripts/check-*`）である。そのため、実在しない `plugins/ndf/` のパスを説明やコメントに書かない。
 
 ### 異常系の処理
 
@@ -116,7 +116,7 @@ scripts/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `plugin_files` | `check-markdown-links.py` の `_git_markdown_files`・`iter_markdown_files` | 同ファイルを読んだ | 考え方を使う。元のファイルは削るので、`plugins/` の下に絞った 1 関数へまとめて移す |
-| `skill_documents` | `shipped_skill_dirs`、`scripts/lib/plugin_families.py` | 同ファイルを読んだ、`validate-runtime-plugins.sh` の呼び出しの説明を読んだ | 使えない。どちらも `manifests/` を持つプラグインに限られ、決定 3 の対象より狭い |
+| `skill_documents` | `shipped_skill_dirs`、`scripts/lib/plugin_families.py` | `check-markdown-links.py` を読んだ、`validate-runtime-plugins.sh` の呼び出しの説明を読んだ | 使えない。どちらも `manifests/` を持つプラグインに限られ、決定 3 の対象より狭い |
 | `link_targets` | `md.links`・`md.blockquote_lines`・`md.html_fragments` | `scripts/lib/md.py` を読んだ | 使う |
 | `escapes_plugin` | `should_skip`・`target_path`・`_plugin_failures` | `check-markdown-links.py` を読んだ | 考え方を使い、範囲の判定だけを移す |
 | `main` | `check-markdown-links.py` の `main` | `check-markdown-links.py` を読んだ | 出力の形を引き継ぐ |
@@ -189,7 +189,7 @@ run python3 "$ROOT_DIR/scripts/check-legacy-script-calls.py" --root "$ROOT_DIR"
 
 満たす決定: 決定 1・7、受け入れ条件 12
 
-ジョブ `markdown-link-check` を丸ごと削る。ジョブの中の旧い呼び出しの検査の説明コメントは、`validate-runtime-plugins.sh` の呼び出しの行の上へ移す。起動の条件（`on`）は変えない。
+ジョブ `markdown-link-check` を丸ごと削る。ジョブの中にある、旧い呼び出しの検査の説明コメントは、`validate-runtime-plugins.sh` の呼び出しの行の上へ移す。起動の条件（`on`）は変えない。
 
 ## `scripts/check-plugin-refs.py`
 
@@ -209,7 +209,7 @@ run python3 "$ROOT_DIR/scripts/check-legacy-script-calls.py" --root "$ROOT_DIR"
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `check_current` | `AGENTS.md` だけが指す無いパスで終了コード 0 | 同じ無いパスを `.md` と workflow の両方が指すと、指摘は workflow の 1 件 | workflow・設定・コードが指す無いパスで終了コード 1（今のテスト `test_current_tree` が通る） |
+| `check_current` | 存在しないパスを `AGENTS.md` だけが指すときは終了コード 0 | 同じ無いパスを `.md` と workflow の両方が指すと、指摘は workflow の 1 件 | workflow・設定・コードが指す無いパスで終了コード 1（今のテスト `test_current_tree` が通る） |
 
 ## テスト・設定・説明の追随
 

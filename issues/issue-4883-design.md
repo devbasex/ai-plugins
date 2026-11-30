@@ -1,6 +1,6 @@
 # 文書のリンク: 切れていても CI がマージを止めないようにする（#4883）
 
-これまで、文書のリンクが 1 本切れると必須のチェックが落ち、確定仕様化や文書の削除のたびにリンクを付け替えていた。この設計では、リンクの検査のスクリプトと CI のジョブ `markdown-link-check`、製品の Skill の手順にあるリンクの追跡を削る。削るジョブとスクリプトが担っていた検査のうち、2 つ（配る Skill の外向きリンク、旧いスクリプトの呼び出し）は残し、必須のチェック `runtime-plugin-validate` の中で打つようにする。調べた標準とライブラリは末尾の「外部の調査」、採らなかった案は「決定の記録」にある。
+これまで、文書のリンクが 1 本切れると必須のチェックが落ち、確定仕様化や文書の削除のたびにリンクを付け替えていた。この設計では、リンクの検査のスクリプトと CI のジョブ `markdown-link-check`、製品の Skill の手順にあるリンクの追跡を削る。削るジョブとスクリプトが担っていた検査のうち、2 つ（配る Skill からプラグインの外を指す相対リンク、旧いスクリプトの呼び出し）は残し、必須のチェック `runtime-plugin-validate` の中で打つようにする。調べた標準とライブラリは末尾の「外部の調査」、採らなかった案は「決定の記録」にある。
 
 ## 今の姿
 
@@ -68,7 +68,7 @@ graph TD
 | `.ndf/project.json` | `test.suites` の `markdown-link-check`、`ci.required_checks` の同じ名前、`docs.tested` から、リンクの検査をテストする行を削る |
 | main の ruleset | 必須のチェックから `markdown-link-check` を外す |
 | `scripts/check-skill-repo-assumptions.py` | このスクリプトが持つ、このリポジトリだけの語の一覧で、`check-markdown-links` を `check-plugin-links` に替える |
-| テストと、テストの所要時間の表（`test_check_required_checks.py`・`test_check_plugin_refs.py`・`pytest-shard-seconds.json`）、`ci-heavy-skip.py` の説明 | 消えるジョブ名・スクリプト名・「リンクを CI が確かめる」の説明を合わせる |
+| テスト（`test_check_required_checks.py`・`test_check_plugin_refs.py`）、テストの所要時間の表（`pytest-shard-seconds.json`）、`ci-heavy-skip.py` の説明 | 消えるジョブ名・スクリプト名・「リンクを CI が確かめる」の説明を合わせる |
 | 製品の 5 つの Skill と `AUTHORING.md` | リンクを追跡して直す手順と完了の条件を削る（下の表） |
 | 指示書・貢献の案内・PR テンプレート・`issues/README.md`・確定仕様 | 検査と付け替えの記述を直す |
 
@@ -101,7 +101,7 @@ graph TD
 
 ## 処理の流れ
 
-必須のチェックの切り替えは、ジョブの削除を main へ入れる PR（以下「切り替えの PR」）を基準に、次の順にする。スプリントで進める場合、切り替えの PR はスプリントの PR（スプリントブランチから main へ出す PR）である。実装の単位ごとの PR はスプリントブランチ宛てなので、切り替えの PR ではない。
+必須のチェックの切り替えは、ジョブの削除を main へ入れる PR（以下「切り替えの PR」）を基準に、次の順にする。スプリントで進める場合、切り替えの PR はスプリントの PR（スプリントブランチから main へ出す PR）である。実装の単位（実装を PR に分ける単位）ごとの PR はスプリントブランチ宛てなので、切り替えの PR ではない。
 
 - ruleset から外すのは、切り替えの PR をマージする直前である。ジョブを消す単位の PR をマージする時点では、main にジョブが残っているので ruleset を変えない
 - この手順は切り替えの PR の本文に書く
