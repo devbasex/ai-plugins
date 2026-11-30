@@ -138,13 +138,14 @@ def _sweep(legacy: Path, var_dir: Path) -> None:
 
 def _migrate_target(legacy: Path, var_dir: Path, name: str) -> bool:
     """対象 1 つを移す。移し元が無ければ偽。"""
-    source, target = legacy / name, var_dir / name
+    source = legacy / name
     with _as_legacy_error(source):
         if name != STATE:
             return _move_detached(legacy, var_dir, name)
         # `state/` の書き手は旧 `state.lock` を共有で持つので、排他の下では切り離さずに移せる
         if not _has_source(legacy, name):
             return False
+        target = var_dir / name
         _settle(source, source, target, name)
         _drop_source(legacy, var_dir, source, name)
     return True
