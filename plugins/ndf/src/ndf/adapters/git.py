@@ -310,6 +310,76 @@ def parse_status_z(text: str) -> list[str]:
     return out
 
 
+class Roots(NamedTuple):
+    """作業ディレクトリから見たリポジトリの起点（どれも実体のパス）。`main` は主 worktree を求めた後だけ持つ。"""
+
+    top: Path
+    git_dir: Path
+    common: Path
+    main: Optional[Path] = None
+
+
+# 作業ディレクトリの実体のパス → 起点。CLI の 1 回の起動が 1 プロセスで、同じ作業ディレクトリに git を打ち直さない
+_ROOTS: dict[str, Roots] = {}
+
+
+def repo_roots(cwd: Path) -> Roots:
+    """`cwd` の最上位・git ディレクトリ・共通ディレクトリを、git の 1 回の起動で求めて覚える。
+
+    git の外・bare のリポジトリ・git ディレクトリの中は `GitError`（失敗は覚えない）。
+    """
+    key = os.path.realpath(cwd)
+    if key not in _ROOTS:
+        out = Git(Path(key)).run("rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel")
+        lines = out.splitlines()
+        if len(lines) != 3:
+            raise GitError(f"{key} の git rev-parse の出力が 3 行でない: {out!r}")
+        git_dir, common, top = (Path(os.path.realpath(line)) for line in lines)
+        _ROOTS[key] = Roots(top, git_dir, common)
+    return _ROOTS[key]
+
+
+def forget_roots() -> None:
+    """覚えた起点を消す。"""
+    _ROOTS.clear()
+
+
+def _found_main(here: Roots) -> Path:
+    """`here` のリポジトリの主 worktree の最上位。git ディレクトリと共通ディレクトリが同じ worktree が主 worktree である。
+
+    linked worktree では候補を 1 つ作り（共通ディレクトリの名前が `.git` ならその親、違えば共通ディレクトリで git が返す
+    worktree）、そこで求めた起点が主 worktree の形と合うときだけ返す。
+    """
+    if here.git_dir == here.common:
+        return here.top
+    if here.common.name == ".git":
+        candidate = here.common.parent
+    else:
+        candidate = Path(os.path.realpath(Git(here.common).toplevel()))
+    there = repo_roots(candidate)
+    if (there.top, there.git_dir, there.common) != (candidate, here.common, here.common):
+        raise GitError(f"{candidate} が主 worktree の最上位でない（共通ディレクトリは {here.common}）")
+    return candidate
+
+
+def main_worktree_of(cwd: Path) -> Path:
+    """`cwd` のリポジトリの主 worktree の最上位。`git worktree list` は使わない（`--separate-git-dir` のリポジトリと
+    サブモジュールで管理ディレクトリを返す）。求められなければ `GitError` で、推測のパスを返さない。
+    """
+    here = repo_roots(cwd)
+    if here.main is None:
+        try:
+            main = _found_main(here)
+        except GitError as exc:
+            raise GitError(
+                f"{here.top} の主 worktree を求められない: {exc}。"
+                "bare でないリポジトリなら `git config core.worktree <メインディレクトリ>` を設定すると求められる"
+            ) from None
+        here = here._replace(main=main)
+        _ROOTS[os.path.realpath(cwd)] = here
+    return here.main
+
+
 @dataclass(frozen=True)
 class Git:
     """1 つの作業場所での git の操作。"""

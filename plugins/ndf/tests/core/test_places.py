@@ -1,17 +1,322 @@
-"""保存先の表（`locations`・`ndf-files`）を、読み手が頼る性質で確かめる（#4243）。"""
+"""保存先の表（`locations`・`ndf-files`）と、表からパスを求めて用意する `core.places` を確かめる（#4243）。"""
 
 from __future__ import annotations
 
-from pathlib import PurePosixPath
+import os
+import stat
+import subprocess
+from pathlib import Path, PurePosixPath
+
+import git_sandbox
+import pytest
 
 from ndf.checks import spec_model
 from ndf.contracts import facts
+from ndf.core import places
 
 LOCATIONS = "locations"
 FILES = "ndf-files"
 # パスを数え始める場所: 今の worktree の根・メインディレクトリの根・状態の保存先・設定の保存先・環境変数の値
 ROOTS = {"repo", "main", "state", "config", "env"}
 CLASSES = {"settings", "shared", "machine", "scratch"}
+
+
+@pytest.fixture(autouse=True)
+def _isolated(tmp_path, monkeypatch):
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    for row in facts.rows(LOCATIONS):
+        if "env" in row:
+            monkeypatch.delenv(row["env"], raising=False)
+    places.forget()
+    yield
+    places.forget()
+
+
+def _repo(path: Path, *init: str) -> Path:
+    """コミットを 1 つ持つリポジトリを作り、実体のパスを返す。"""
+    path.mkdir(parents=True)
+    git_sandbox.sh(path, "init", "-q", "-b", "main", *init)
+    git_sandbox.sh(path, "commit", "-q", "--allow-empty", "-m", "init")
+    return path.resolve()
+
+
+def _linked(main: Path, path: Path) -> Path:
+    git_sandbox.sh(main, "worktree", "add", "-q", "-b", path.name, str(path))
+    return path.resolve()
+
+
+def _sub(path: Path) -> Path:
+    below = path / "a" / "b"
+    below.mkdir(parents=True)
+    return below
+
+
+def test_main_row_from_a_linked_worktree_is_under_the_main_directory(tmp_path):
+    main = _repo(tmp_path / "main")
+    linked = _linked(main, tmp_path / "linked")
+    for cwd in (main, _sub(main), linked, _sub(linked)):
+        assert places.resolve("ndf-var", cwd) == main / ".ndf" / "var", cwd
+
+
+def test_main_row_of_a_separate_git_dir_and_a_submodule_is_under_the_main_directory(tmp_path):
+    separate = _repo(tmp_path / "separate", f"--separate-git-dir={tmp_path / 'separate.git'}")
+    child = _repo(tmp_path / "child")
+    parent = _repo(tmp_path / "parent")
+    git_sandbox.sh(parent, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(child), "mod")
+    module = parent / "mod"
+    for cwd, main in ((separate, separate), (_sub(separate), separate), (module, module), (_sub(module), module)):
+        assert places.resolve("ndf-var", cwd) == main / ".ndf" / "var", cwd
+    # linked worktree: サブモジュールと、core.worktree を設定した --separate-git-dir
+    of_module = _linked(module, tmp_path / "of-module")
+    git_sandbox.sh(separate, "config", "core.worktree", str(separate))
+    of_separate = _linked(separate, tmp_path / "of-separate")
+    assert places.resolve("ndf-var", of_module) == module / ".ndf" / "var"
+    assert places.resolve("ndf-var", of_separate) == separate / ".ndf" / "var"
+
+
+def test_repo_row_is_under_the_worktree_it_is_asked_from(tmp_path):
+    main = _repo(tmp_path / "main")
+    linked = _linked(main, tmp_path / "linked")
+    assert places.resolve("ndf-tmp", _sub(linked)) == linked / ".ndf" / "tmp"
+    assert places.resolve("ndf-tmp", _sub(main)) == main / ".ndf" / "tmp"
+    assert not (main / ".ndf").exists() and not (linked / ".ndf").exists()
+
+
+def _stops(kind: str, call) -> places.PlaceError:
+    with pytest.raises(places.PlaceError) as stopped:
+        call()
+    assert stopped.value.kind == kind, stopped.value.detail
+    return stopped.value
+
+
+def test_outside_a_repository_and_in_bare_repositories_no_path_is_guessed(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    bare = tmp_path / "bare.git"
+    git_sandbox.sh(tmp_path, "init", "-q", "--bare", "-b", "main", str(bare))
+    _stops("precondition", lambda: places.resolve("ndf-tmp", outside))
+    _stops("precondition", lambda: places.resolve("ndf-var", outside))
+    _stops("precondition", lambda: places.resolve("ndf-var", bare))
+    _stops("precondition", lambda: places.resolve("ndf-var", tmp_path / "missing"))
+
+
+@pytest.mark.parametrize("name", ["bare.git", "project/.git"])
+def test_linked_worktree_of_a_bare_repository_has_no_main_directory(tmp_path, name):
+    source = _repo(tmp_path / "source")
+    bare = tmp_path / name
+    git_sandbox.sh(tmp_path, "clone", "-q", "--bare", str(source), str(bare))
+    linked = _linked(bare, tmp_path / "linked")
+    _stops("precondition", lambda: places.resolve("ndf-var", linked))
+    assert places.resolve("ndf-tmp", linked) == linked / ".ndf" / "tmp"
+
+
+def test_separate_git_dir_without_core_worktree_names_the_setting_that_helps(tmp_path):
+    main = _repo(tmp_path / "separate", f"--separate-git-dir={tmp_path / 'separate.git'}")
+    linked = _linked(main, tmp_path / "linked")
+    assert "git config core.worktree" in _stops("precondition", lambda: places.main_dir(linked)).detail
+
+
+def test_state_config_and_env_rows(tmp_path, monkeypatch):
+    main = _repo(tmp_path / "main")
+    monkeypatch.setenv("NDF_STATE_HOME", str(tmp_path / "home"))
+    assert places.resolve("usage-log", main, {}) == tmp_path / "home" / "ndf" / "usage"
+    assert places.resolve("state-root", main, {}) == tmp_path / "home" / "ndf"
+    assert places.resolve("relay-copy", main, {"CLAUDE_CONFIG_DIR": str(tmp_path / "cfg")}) == tmp_path / "cfg" / "ndf"
+    assert places.resolve("organizer", main, {"NDF_ORGANIZER_DIR": str(tmp_path / "org")}) == tmp_path / "org"
+    assert "NDF_ORGANIZER_DIR" in _stops("precondition", lambda: places.resolve("organizer", main, {})).detail
+
+
+@pytest.mark.parametrize("name,env", [("backlog-state", "NDF_UPKEEP_STATE_DIR"), ("cross-work", "NDF_WORKTREE_BASE")])
+def test_environment_variable_wins_over_the_table_and_empty_does_not(tmp_path, name, env):
+    main = _repo(tmp_path / "main")
+    elsewhere = tmp_path / "elsewhere"
+    assert places.resolve(name, tmp_path / "no-git", {env: str(elsewhere)}) == elsewhere
+    assert places.resolve(name, main, {env: ""}) == main / places.relpath(name)
+    assert places.prepare(name, main, {env: str(elsewhere)}) == elsewhere
+    # 利用者が指定した位置には `.gitignore` を書かず、親の保存先も作らない
+    assert list(elsewhere.iterdir()) == [] and not (main / ".ndf").exists()
+
+
+def test_unknown_names_are_invalid(tmp_path):
+    for call in (
+        lambda: places.resolve("nowhere", tmp_path),
+        lambda: places.prepare("nowhere", tmp_path),
+        lambda: places.file_path("nowhere", tmp_path),
+        lambda: places.prepare_file("nowhere", tmp_path),
+        lambda: places.settings_path("nowhere", tmp_path),
+        lambda: places.relpath("nowhere"),
+        lambda: places.file_relpath("nowhere"),
+    ):
+        _stops("invalid", call)
+
+
+@pytest.mark.parametrize("separate", [False, True])
+def test_git_is_started_once_in_the_main_directory_and_twice_from_a_linked_worktree(tmp_path, monkeypatch, separate):
+    main = _repo(tmp_path / "main", *([f"--separate-git-dir={tmp_path / 'main.git'}"] if separate else []))
+    git_sandbox.sh(main, "config", "core.worktree", str(main))
+    linked = _linked(main, tmp_path / "linked")
+    places.forget()
+    started: list[list[str]] = []
+    real = subprocess.run
+
+    def counted(args, **kwargs):
+        started.append(args)
+        return real(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", counted)
+
+    def starts(cwd: Path) -> int:
+        before = len(started)
+        places.resolve("ndf-var", cwd)
+        places.resolve("ndf-var", cwd)
+        places.common_dir(cwd)
+        return len(started) - before
+
+    assert starts(main) == 1
+    places.forget()
+    # 共通ディレクトリの名前が `.git` でなければ、候補を git に問う 1 回が足される
+    assert starts(linked) == (3 if separate else 2)
+    assert starts(linked) == 0
+    places.forget()
+    assert starts(main) == 1
+
+
+def _add_all(top: Path) -> list[str]:
+    """`git add -A` で入るパス。"""
+    git_sandbox.sh(top, "add", "-A")
+    return git_sandbox.sh(top, "diff", "--cached", "--name-only").splitlines()
+
+
+def _fill(folder: Path) -> None:
+    (folder / "x.txt").write_text("x", encoding="utf-8")
+
+
+UNTRACKED_HERE = [r["id"] for r in facts.rows(LOCATIONS) if r["root"] in {"repo", "main"} and not r["tracked"]]
+
+
+@pytest.mark.parametrize("name", UNTRACKED_HERE)
+def test_prepared_untracked_folders_are_not_added_in_the_main_directory_nor_a_linked_worktree(tmp_path, name):
+    main = _repo(tmp_path / "main")
+    linked = _linked(main, tmp_path / "linked")
+    for cwd in (main, linked):
+        folder = places.prepare(name, cwd)
+        assert folder == places.resolve(name, cwd)
+        _fill(folder)
+    for top in (main, linked):
+        assert _add_all(top) == [], top
+
+
+def test_prepare_does_not_rewrite_an_existing_gitignore(tmp_path):
+    main = _repo(tmp_path / "main")
+    folder = main / ".ndf" / "notes"
+    folder.mkdir(parents=True)
+    (folder / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    places.prepare("ndf-notes", main)
+    assert (folder / ".gitignore").read_text(encoding="utf-8") == "*.log\n"
+    fresh = places.prepare("ndf-tmp", main)
+    assert (fresh / ".gitignore").read_text(encoding="utf-8") == "*\n"
+    assert sorted(p.name for p in fresh.iterdir()) == [".gitignore"]
+
+
+def test_ignored_by_children_use_the_parent_gitignore_and_private_folders_are_owner_only(tmp_path):
+    main = _repo(tmp_path / "main")
+    trash = main / ".ndf" / "var" / "worktree-trash"
+    trash.mkdir(parents=True)
+    trash.chmod(0o755)
+    for name in ("ndf-state", "worktree-trash"):
+        child = places.prepare(name, main)
+        assert child.is_dir() and not (child / ".gitignore").exists()
+    assert (main / ".ndf" / "var" / ".gitignore").read_text(encoding="utf-8") == "*\n"
+    assert stat.S_IMODE(trash.stat().st_mode) == 0o700
+    assert _add_all(main) == []
+
+
+def test_tracked_folders_get_no_gitignore(tmp_path):
+    main = _repo(tmp_path / "main")
+    assert not (places.prepare("ndf", main) / ".gitignore").exists()
+
+
+def test_gitignore_of_the_worktrees_folder_does_not_reach_into_a_worktree(tmp_path):
+    main = _repo(tmp_path / "main")
+    linked = _linked(main, places.prepare("worktrees", main) / "feature")
+    (linked / "new.txt").write_text("x", encoding="utf-8")
+    assert _add_all(linked) == ["new.txt"]
+    assert _add_all(main) == []
+
+
+def test_a_folder_that_cannot_ignore_itself_is_not_left_behind(tmp_path, monkeypatch):
+    main = _repo(tmp_path / "main")
+
+    def refuse(source, target):
+        raise PermissionError("書けない")
+
+    monkeypatch.setattr(os, "replace", refuse)
+    stopped = _stops("precondition", lambda: places.prepare("ndf-notes", main))
+    assert stopped.paths == (main / ".ndf" / "notes",)
+    assert not (main / ".ndf" / "notes").exists()
+
+
+def test_a_folder_that_cannot_be_made_stops(tmp_path):
+    main = _repo(tmp_path / "main")
+    (main / ".ndf").write_text("ファイル", encoding="utf-8")
+    _stops("precondition", lambda: places.prepare("ndf-notes", main))
+
+
+@pytest.mark.parametrize("before", [None, "sprints/\nloop/\n", "sprints/"])
+def test_prepare_file_adds_the_ignore_line_once_and_keeps_the_others(tmp_path, before):
+    main = _repo(tmp_path / "main")
+    linked = _linked(main, tmp_path / "linked")
+    ignore = main / ".ndf" / ".gitignore"
+    if before is not None:
+        ignore.parent.mkdir()
+        ignore.write_text(before, encoding="utf-8")
+    for cwd in (linked, main):
+        path = places.prepare_file("worktree-local", cwd)
+        assert path == main / ".ndf" / "worktree.local.json" and not path.exists()
+    lines = ignore.read_text(encoding="utf-8").splitlines()
+    assert lines == [*(before or "").splitlines(), "worktree.local.json"]
+    path.write_text("{}", encoding="utf-8")
+    assert _add_all(main) == [".ndf/.gitignore"]
+
+
+def test_prepare_file_does_not_write_through_a_symlinked_gitignore(tmp_path):
+    main = _repo(tmp_path / "main")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep\n", encoding="utf-8")
+    (main / ".ndf").mkdir()
+    (main / ".ndf" / ".gitignore").symlink_to(outside)
+    _stops("precondition", lambda: places.prepare_file("worktree-local", main))
+    assert outside.read_text(encoding="utf-8") == "keep\n"
+
+
+def test_prepare_file_of_an_untracked_or_tracked_row_adds_no_line(tmp_path):
+    main = _repo(tmp_path / "main")
+    registry = places.prepare_file("worktree-registry", main)
+    assert registry == main / ".ndf" / "var" / "worktree-registry.json"
+    assert (registry.parent / ".gitignore").read_text(encoding="utf-8") == "*\n"
+    places.prepare_file("worktree", main)
+    assert not (main / ".ndf" / ".gitignore").exists()
+
+
+def test_settings_are_read_from_the_main_directory_only_for_rows_whose_keys_are_all_main_keys(tmp_path, monkeypatch):
+    main = _repo(tmp_path / "main")
+    linked = _linked(main, tmp_path / "linked")
+    assert places.settings_path("worktree", linked) == main / ".ndf" / "worktree.json"
+    assert places.settings_path("release", linked) == linked / ".ndf" / "release.json"
+    # 一部のキーだけが main_keys の行（`project`）は、作業場所のファイルのまま
+    assert places.settings_path("project", linked) == linked / ".ndf" / "project.json"
+    assert places.file_path("worktree", linked) == linked / ".ndf" / "worktree.json"
+    assert places.file_relpath("worktree") == ".ndf/worktree.json"
+    real = facts.row
+
+    def one_key_less(table: str, row: str) -> dict:
+        found = dict(real(table, row))
+        if (table, row) == (FILES, "worktree"):
+            found["main_keys"] = found["main_keys"][1:]
+        return found
+
+    monkeypatch.setattr(facts, "row", one_key_less)
+    assert places.settings_path("worktree", linked) == linked / ".ndf" / "worktree.json"
 
 
 def _rows() -> dict[str, dict]:

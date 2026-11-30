@@ -1,0 +1,209 @@
+"""保存先の表（`locations`・`ndf-files`）からパスを求め、用意し、無視させる。
+
+表の列 `root`・`path` を読んでパスを作るのはこのモジュールだけで、呼ぶ側は保存先の名前と作業ディレクトリを渡す。
+どの worktree のどのディレクトリから求めても、メインディレクトリに 1 つの保存先は同じパスになる。求められないときは
+推測のパスを返さず `PlaceError` にする。起点は同じプロセスの中で覚える（`forget` で消す）。
+
+用意（`prepare`）は行の形で決まる。
+
+| 行の形 | 行うこと |
+| --- | --- |
+| 追跡しない | フォルダを作り、`.gitignore` が無ければ `*` を書く |
+| `ignored_by` がある | 親を用意してから、自分はフォルダだけを作る |
+| 追跡する・環境変数で差し替えた | フォルダを作るだけ |
+| `private`（上に重ねる） | 権限を 0700 にする |
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, Optional
+
+from ndf import identity
+from ndf.adapters import git
+from ndf.contracts import facts
+
+# 追跡しないフォルダに置く `.gitignore` の中身（中のファイルと `.gitignore` 自身を無視する）
+IGNORE_ALL = "*\n"
+
+
+class PlaceError(Exception):
+    """保存先を求められない・用意できない。`kind` は停止理由の表の語（`invalid`・`precondition`）。"""
+
+    def __init__(self, kind: str, detail: str, paths: tuple[Path, ...] = ()):
+        super().__init__(detail)
+        self.kind = kind
+        self.detail = detail
+        self.paths = paths
+
+
+def _row(table: str, row: str) -> dict[str, Any]:
+    if row not in facts.ids(table):
+        raise PlaceError("invalid", f"保存先の表 {table} に {row!r} が無い")
+    return facts.row(table, row)
+
+
+def _git_failed(cwd: Path, exc: git.GitError) -> PlaceError:
+    return PlaceError("precondition", f"{cwd} から保存先を求められない: {exc}")
+
+
+def _roots(cwd: Path) -> git.Roots:
+    try:
+        return git.repo_roots(cwd)
+    except git.GitError as exc:
+        raise _git_failed(cwd, exc) from None
+
+
+def main_dir(cwd: Path) -> Path:
+    """主 worktree の最上位（実体のパス）。"""
+    try:
+        return git.main_worktree_of(cwd)
+    except git.GitError as exc:
+        raise _git_failed(cwd, exc) from None
+
+
+def common_dir(cwd: Path) -> Path:
+    """git の共通ディレクトリ（実体のパス）。起点を求めた後は git を打ち足さない。"""
+    return _roots(cwd).common
+
+
+def forget() -> None:
+    """プロセスの中で覚えた起点を消す。"""
+    git.forget_roots()
+
+
+def _override(row: Mapping[str, Any], env: Mapping[str, str]) -> Optional[Path]:
+    """行の環境変数に空でない値があれば、その位置。無ければ None。"""
+    if "env" not in row or not env.get(row["env"]):
+        return None
+    return Path(env[row["env"]]).absolute()
+
+
+def _origin(row: Mapping[str, Any], cwd: Path, env: Mapping[str, str]) -> Path:
+    """行の起点。"""
+    root = row["root"]
+    if root == "repo":
+        return _roots(cwd).top
+    if root == "main":
+        return main_dir(cwd)
+    if root == "config":
+        return identity.claude_config_root(env).absolute()
+    if root == "state":
+        try:
+            return identity.load().state_dir.absolute()
+        except identity.IdentityError as exc:
+            raise PlaceError("precondition", str(exc)) from None
+    raise PlaceError("precondition", f"保存先 {row['id']} は環境変数 {row['env']} の値が要る")
+
+
+def resolve(name: str, cwd: Path, env: Optional[Mapping[str, str]] = None) -> Path:
+    """表 `locations` の行 `name` の絶対パス。フォルダは作らない。"""
+    row = _row("locations", name)
+    env = os.environ if env is None else env
+    override = _override(row, env)
+    return override if override is not None else _origin(row, cwd, env) / row["path"]
+
+
+def relpath(name: str) -> str:
+    """行 `name` の起点からの相対パス。起点を足さずに表示や正規表現で使う。"""
+    return _row("locations", name)["path"]
+
+
+def file_relpath(row: str) -> str:
+    """表 `ndf-files` の行 `row` の、保存先の起点からの相対パス。"""
+    found = _row("ndf-files", row)
+    return f"{relpath(found['location'])}/{found['path']}"
+
+
+def file_path(row: str, cwd: Path, env: Optional[Mapping[str, str]] = None) -> Path:
+    """表 `ndf-files` の行 `row` のファイルの絶対パス。"""
+    found = _row("ndf-files", row)
+    return resolve(found["location"], cwd, env) / found["path"]
+
+
+def settings_path(row: str, cwd: Path) -> Path:
+    """設定の行 `row` を読む位置。列 `main_keys` が列 `keys` をすべて含めばメインディレクトリのファイル。在るかは見ない。"""
+    found = _row("ndf-files", row)
+    if "main_keys" in found and set(found["keys"]) <= set(found["main_keys"]):
+        return main_dir(cwd) / file_relpath(row)
+    return file_path(row, cwd)
+
+
+def _write_ignore_all(folder: Path) -> None:
+    """`folder` に `.gitignore` が無ければ `*` を書く。既にあるもの（リンクを含む）は書き換えない。"""
+    target = folder / ".gitignore"
+    if os.path.lexists(target):
+        return
+    tmp = folder / f".gitignore.{uuid.uuid4().hex}.tmp"
+    try:
+        tmp.write_text(IGNORE_ALL, encoding="utf-8")
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _make(folder: Path, ignore: bool, private: bool) -> None:
+    """フォルダを作り、`ignore` なら無視させる。無視させられなければ、この呼び出しで作ったフォルダを残さない。"""
+    existed = folder.is_dir()
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        if private:
+            os.chmod(folder, 0o700)
+        if ignore:
+            _write_ignore_all(folder)
+    except OSError as exc:
+        if not existed and folder.is_dir():
+            folder.rmdir()
+        raise PlaceError("precondition", f"{folder} を用意できない: {exc}", (folder,)) from None
+
+
+def prepare(name: str, cwd: Path, env: Optional[Mapping[str, str]] = None) -> Path:
+    """行 `name` のフォルダを作り、追跡しないものは無視させてからパスを返す。
+
+    環境変数で差し替えた位置には `.gitignore` を書かない。利用者が指定した場所で、リポジトリの外や、ほかのリポジトリと
+    共有する場所のことがあるためである。
+    """
+    path = resolve(name, cwd, env)
+    row = _row("locations", name)
+    overridden = _override(row, os.environ if env is None else env) is not None
+    if not overridden and "ignored_by" in row:
+        prepare(row["ignored_by"], cwd, env)
+    ignore = not (overridden or row["tracked"] or "ignored_by" in row)
+    _make(path, ignore, "private" in row and row["private"])
+    return path
+
+
+def _add_ignore_line(folder: Path, line: str) -> None:
+    """`folder` の `.gitignore` に行 `line` が無ければ末尾に足す。リンクはたどって書かない。"""
+    target = folder / ".gitignore"
+    for path in (folder, target):
+        if path.is_symlink():
+            raise PlaceError("precondition", f"{path} がシンボリックリンクなので書かない", (path,))
+    try:
+        before = target.read_bytes() if os.path.lexists(target) else b""
+        if line.encode("utf-8") in (found.rstrip() for found in before.splitlines()):
+            return
+        head = b"\n" if before and not before.endswith(b"\n") else b""
+        fd = os.open(target, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o666)
+        try:
+            os.write(fd, head + f"{line}\n".encode())
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        raise PlaceError("precondition", f"{target} に行を足せない: {exc}", (target,)) from None
+
+
+def prepare_file(row: str, cwd: Path, env: Optional[Mapping[str, str]] = None) -> Path:
+    """行 `row` のファイルの保存先を用意してパスを返す。ファイルは作らない。
+
+    追跡するフォルダの中の追跡しないファイルは、そのフォルダの `.gitignore` に行を足す。
+    """
+    found = _row("ndf-files", row)
+    folder = prepare(found["location"], cwd, env)
+    location = _row("locations", found["location"])
+    if location["tracked"] and not found["tracked"]:
+        _add_ignore_line(folder, found["path"])
+    return folder / found["path"]
