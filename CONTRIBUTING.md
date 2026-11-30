@@ -99,14 +99,20 @@ bash scripts/build-runtime-plugins.sh --check
 bash scripts/validate-runtime-plugins.sh
 ```
 
-`plugins/ndf/skills/` だけを触った場合は、1〜4 に加えて次の 2 つを実行します。Skill からプラグインの
-外を指す相対リンクと、廃止したスクリプトの呼び出し方（`$SCRIPTS/<名前>.py` など）を調べます。1〜4 では
-どちらも見つからず、継続的統合の `runtime-plugin-validate` で失敗します。
+`plugins/ndf/skills/` だけを触った場合は、1〜4 に加えて次の 4 つを実行します。継続的統合の
+`Runtime plugin validation` は Skill の本文も調べますが、その多くは 1〜4 では調べられません。
+`validate-runtime-plugins.sh` は、Skill からプラグインの外を指す相対リンク、廃止したスクリプトの呼び出し方
+（`$SCRIPTS/<名前>.py` など）、Markdown の行数の上限（500 行）などをまとめて調べます。残りの 3 つは、
+継続的統合では別のジョブです。
 
 ```bash
-python3 scripts/check-plugin-links.py --root .
-python3 scripts/check-legacy-script-calls.py --root .
+bash scripts/validate-runtime-plugins.sh
+python3 scripts/check-skill-repo-assumptions.py
+python3 scripts/check-skill-shell-vars.py
+python3 scripts/check-repo-secrets.py
 ```
+
+継続的統合には、このほかのワークフローの検査もあります。手元で通っても、Pull Request の結果を確かめてください。
 
 ## 一括の整形と git blame
 
