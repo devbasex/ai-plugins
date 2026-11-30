@@ -15,17 +15,21 @@ from ndf import cli
 from ndf.adapters import git
 from ndf.checks import spec_model
 from ndf.contracts import facts
-from ndf.core import places
+from ndf.core import durable, places
 from ndf.core.converge import location
 from ndf.core.plan import queue_run
 from ndf.domains.backlog import depth
 from ndf.domains.backlog import state as backlog_state
+from ndf.domains.crossrefactor import workspace
 from ndf.domains.hooks import strict
 from ndf.domains.hooks.guards import reading_check
 from ndf.domains.project import check
 from ndf.domains.records import mvv
+from ndf.domains.worktree import allocations, mainlock
+from ndf.domains.worktree import create as worktree_create
 from ndf.domains.worktree import repo as worktree_repo
 from ndf.progress import command
+from ndf.progress.gate import finishing
 
 LOCATIONS = "locations"
 FILES = "ndf-files"
@@ -626,3 +630,49 @@ def test_a_stopped_move_is_a_precondition_with_both_paths(tmp_path):
             lookup(main)
         assert caught.value.kind == "precondition" and other in caught.value.paths
     assert (legacy / "worktree-registry.json").is_file()
+
+
+# --- `.git/` の下に何も作らないことの通し（#4244） --------------------------------------------------
+
+
+def _ndf_named_under_git(main: Path) -> list[str]:
+    """`.git/` の下の、名前が `ndf` か `.ndf` で始まるもの（`.git/ndf`・`.git/ndf-*.lock`・git ディレクトリのマーカー）。"""
+    return sorted(p.relative_to(main).as_posix() for p in (main / ".git").rglob("*") if p.name.startswith(("ndf", ".ndf")))
+
+
+def _exclude_text(main: Path) -> str:
+    exclude = main / ".git" / "info" / "exclude"
+    return exclude.read_text(encoding="utf-8") if exclude.is_file() else ""
+
+
+@pytest.mark.parametrize("from_linked", [False, True])
+def test_a_sprint_a_worktree_and_a_work_place_create_nothing_under_git(tmp_path, monkeypatch, capsys, last_result, from_linked):
+    monkeypatch.delenv("NDF_PROGRESS_DB", raising=False)
+    main = _repo(tmp_path / "main")
+    cwd = _linked(main, tmp_path / "linked") if from_linked else main
+    excluded = _exclude_text(main)
+    monkeypatch.chdir(cwd)
+
+    assert finishing.main(["new", "s1", "--mode", "standard", "--issues", "4244"]) == 0
+    sprint = last_result(capsys.readouterr().out)["metrics"]["machine_id"]
+    output = tmp_path / "plan.json"
+    output.write_text('{"steps": [], "summary": "手で行った"}', encoding="utf-8")
+    assert finishing.main(["finish", sprint, "要求と受け入れ条件", "--output", str(output), "--reason", "通し"]) == 0
+    worktree_create.create(main, "topic", start="main", git=git.Git(cwd))
+    head = git.Git(cwd).rev_parse("HEAD")
+    work = workspace.prepare(git.Git(cwd), 7, head, ["codex"])
+    with mainlock.held(git.Git(cwd), timeout=0):
+        pass
+    registry = allocations.Allocations.of(git.Git(cwd))
+    assert registry.acquire(str(cwd), "topic", "e1") is not None
+    durable.release_store(command.store_root_of(cwd))
+
+    assert _ndf_named_under_git(main) == []
+    assert _exclude_text(main) == excluded
+    var = main / ".ndf" / "var"
+    records = [var / "state" / "progress.sqlite", var / "locks" / "main.lock", var / "worktree-registry.json"]
+    assert [path for path in records if not path.is_file()] == []
+    assert work.root.is_relative_to(var / "work")
+    assert (main / ".worktrees" / "topic").is_dir()
+    for top in (main, cwd):
+        assert git_sandbox.sh(top, "status", "--porcelain", "--untracked-files=all") == ""
