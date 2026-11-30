@@ -56,7 +56,7 @@ workflow が行う。会話のセッションは承認資料を組んで見せ�
 | --- | --- |
 | `assemble` | `contents: write`（リリースブランチを送る）・`pull-requests: write`（リリースの PR）・`checks: read`・`statuses: read` |
 | `merge` | `contents: write`・`pull-requests: write`・`checks: read`・`statuses: write`（承認の判定を書く） |
-| `publish` | `contents: write`（タグと GitHub Release）・`pull-requests: read`（保存先 `tag` で公開するバージョンをリリースの PR から読む） |
+| `publish` | `contents: write`（タグと GitHub Release）・`pull-requests: read`（版上げの PR の本文の変更点と、保存先 `tag` で公開するバージョンを読む） |
 
 `release_token` を渡さず `github.token` で `assemble` を流すときは、リポジトリの Settings → Actions → General の
 Workflow permissions で **Allow GitHub Actions to create and approve pull requests** を有効にする。既定（個人のリポジトリ。
@@ -92,7 +92,7 @@ Workflow permissions で **Allow GitHub Actions to create and approve pull reque
 
 | 場 | 持つサブコマンド |
 | --- | --- |
-| 会話のセッション | `materials`（承認資料を組む）・`present`（承認資料を見せる）・`answer`（回答を書く） |
+| 会話のセッション | `materials`（承認資料を組む）・`present`（承認資料を見せる）・`answer`（回答を書く）・`notes`（変更点を組み直す） |
 | workflow | `assemble`・`merge`（と `record`）・`publish` |
 
 ## ほかの CI から呼ぶ

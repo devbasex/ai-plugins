@@ -205,7 +205,7 @@ ndf plan wait plan-1101.json plan-1102.json plan-release-dev.json
 
 1. 実装のプランを並べ、開発版のリリースプランを `new release --channel dev --prs-from-queue` で作る
    （固定の PR があれば `--prs 1052` を併せて渡す）。キューは `--then` のプランを流す前に、先行のプランの
-   報告の `Pull Request` の番号を changelog・approval-facts のステップの `--prs` へ入れる。
+   報告の `Pull Request` の番号を approval-facts のステップの `--prs` へ入れる。
    先行の報告に Pull Request が 1 件も無ければ、リリースプランは `流さなかった` になる
 2. `queue <実装のプラン>... --then <開発版のプラン>` と `wait <実装のプラン>... <開発版のプラン>` をバックグラウンドで起動する
 3. `wait` が 0 で終わり、キューの結果が `gate`（開発版の facts のステップのリリース承認ゲート）なら、承認資料を添えて本番の承認（`ndf-gate:2`）を取る。
