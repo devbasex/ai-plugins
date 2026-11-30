@@ -149,21 +149,6 @@ ndf worktree --cwd <メインディレクトリ> merged <PR番号>
   pending のまま残るジョブは、`gh run rerun <run> --job <job>` で **1 度だけ**再実行する。再実行したジョブが再び残れば止まって報告する。
   ランナーを待っている（`queued`）・実行中のジョブは待つ
 
-### 作業メモのフォルダを消す
-
-**スプリントのクリーンアップの工程では、そのスプリントの作業メモのフォルダ `<ndf-notes>/<スプリントの名前>/` を消す。**
-中身は conductor と supervisor が書いた承認資料・PR 本文の下書き・cross-review の出力で、スプリントが終われば使わない
-（書く先は `development-workflow` の `references/agent-layers.md`）。単位の PR やドキュメントレビューの
-クリーンアップでは消さない（スプリントがまだ使う）。スプリントの名前が分からなければ消さずに、残した旨を報告へ載せる。
-
-```bash
-ndf places path ndf-notes --cwd <メインディレクトリ>    # outputs.path が <ndf-notes>
-```
-
-```bash
-rm -rf -- "<ndf-notes>/<スプリントの名前>"             # 名前を空にしない（<ndf-notes> ごと消える）
-```
-
 ## スプリント課題を報告する
 
 **この Skill は課題を閉じない。** スプリント課題が閉じるのは、スプリントの最終工程を

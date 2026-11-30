@@ -15,7 +15,7 @@
 
 - NDF の記録の保存先が `.git/` の下から、メインディレクトリの `.ndf/var/` へ変わる。ステートマシンの DB と耐久の記録・ロック・worktree レジストリ・退避した worktree・リリース記録の共有・cross-review と cross-refactoring の作業場所が当たる。NDF は `.git/` の下に何も作らず、AI が作業ファイルを直接書ける（#4244）
 - 保存先を求める方法が 1 つになり、どの linked worktree から打っても同じパスになる。手順書とスクリプトは `ndf places path <名前> [--prepare]` で受け取る（#4243）
-- conductor と supervisor の作業メモは、メインディレクトリの `.ndf/notes/<スプリントの名前>/` に書き、スプリントのクリーンアップの工程が消す（#4244）
+- conductor と supervisor の作業メモは、メインディレクトリの `.ndf/notes/<スプリントの名前>/` に書き、スプリントの最後の工程（棚卸し）の後に conductor が消す（#4244）
 - 追跡しないフォルダは、NDF が作るときに中へ `*` だけの `.gitignore` を置く。根の `.gitignore` と `info/exclude` には書かず、`ndf worktree create` は `.worktrees/` の登録が無くても作る（#4244）
 - cross-refactoring: 担当の起動の前と直しの起点の前に `.cross_refactoring/` を作り直す。追跡されていた作業ファイルは追跡から外す（#4244）
 - `.ndf/` の下の追跡しないディレクトリは、`git clean -fdx` で消える（#4244）
