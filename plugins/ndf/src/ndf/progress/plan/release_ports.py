@@ -113,13 +113,13 @@ def _alive(pid: int) -> bool:
     """プロセスが生きているか（ゾンビは終わったものとして扱う）。"""
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+    except ProcessLookupError:  # noqa: NDF401 外部コマンド: プロセスが残っていない（終わった）
         return False
-    except PermissionError:
+    except PermissionError:  # noqa: NDF401 外部コマンド: 送る権限の無いプロセスが残っている（生きている）
         return True
     try:
         stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-    except OSError:
+    except OSError:  # noqa: NDF401 ファイル: /proc の状態を読めなければゾンビか見分けられず、生きているとして扱う
         return True
     return stat.rpartition(")")[2].split()[0] != "Z"
 
