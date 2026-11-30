@@ -887,3 +887,51 @@ def final_citations(run: CitationRun, head: str) -> Optional[list[dict[str, Any]
     except git.GitError as exc:
         return _unchecked(run, exc)
     return citations(run, target)
+
+
+# --- 指摘の行の出所（#4850 の決定 10）----------------------------------------------------------
+
+# 利用者の設定（読み飛ばすコミット・本文の変換）によらず、行を最後に変えたコミットを返させる引数
+_BLAME = ("blame", "--porcelain", "--no-textconv", "--ignore-revs-file=")
+# `git blame --porcelain` の行の見出し（コミット・元の行の番号・今の行の番号）
+_BLAME_HEAD = re.compile(r"([0-9a-f]{40,64}) [0-9]+ ([0-9]+)(?: [0-9]+)?")
+
+
+def _git_row_count(data: bytes) -> int:
+    """git の数え方（`\\n` で区切る。末尾に改行の無い行も数える）の行数。"""
+    return data.count(b"\n") + bool(data and not data.endswith(b"\n"))
+
+
+def _blamed(text: str) -> dict[int, Optional[str]]:
+    """`git blame --porcelain` の出力を、行の番号からコミットにする。範囲の境界のコミットの行は None。"""
+    rows: dict[int, str] = {}
+    boundary: set[str] = set()
+    commit = ""
+    for line in text.split("\n"):
+        header = _BLAME_HEAD.fullmatch(line)
+        if header is not None:
+            commit = header[1]
+            rows[int(header[2])] = commit
+        elif line == "boundary":
+            boundary.add(commit)
+    return {no: None if sha in boundary else sha for no, sha in rows.items()}
+
+
+def blame_lines(g: git.Git, start: str, head: str, path: str, lines: Sequence[int]) -> dict[int, Optional[str]]:
+    """`head` のファイル `path` の行 `lines` を最後に変えたコミット（`start` 以前の行は None）。`git blame` は 1 回だけ起動する。
+    `head` に無いファイルと、ファイルの行数を超える行は返さない（git は行数を超える `-L` が 1 つでもあると全体を失敗にするので、
+    先に除く）。git が失敗すれば空。"""
+    # 改行と NUL を含むパスは、1 行に 1 つの名前を渡す `cat-file --batch` で別の名前に分かれる
+    if not lines or "\n" in path or "\0" in path:
+        return {}
+    try:
+        data = g.blobs(f"{head}:{path}")[0]
+        wanted = [] if data is None else sorted({n for n in lines if 0 < n <= _git_row_count(data)})
+        if not wanted:
+            return {}
+        spans = [arg for n in wanted for arg in ("-L", f"{n},{n}")]
+        out = g.run_bytes(*_BLAME, *spans, f"{start}..{head}", "--", path)
+    except git.GitError:
+        # 読めない行は、呼び手が出所の分からない指摘（unknown）にする
+        return {}
+    return _blamed(out.decode("utf-8", errors="replace"))

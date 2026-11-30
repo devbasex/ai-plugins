@@ -63,6 +63,7 @@ class FixRun(Protocol):
     ref: store.StateRef
     journal: FindingJournal
     warnings: list[str]
+    data: dict[str, Any]
     snapshot: Optional[mvv_records.Snapshot]
     mvv: Optional[str]
     sent: str
@@ -295,6 +296,14 @@ def _keep_fixer(run: FixRun, session: claude.Session, status: agents.AgentStatus
     run.fixer_growth = max(run.fixer_growth, resume_decide.grown(context, carried, squeezed, window))
 
 
+def _record_fixes(run: FixRun, before: str, head: str) -> None:
+    """送ったコミット `before..head` を、最後のラウンドの記録の `fixes` に足す（新しい指摘の出所を決める。#4850 の決定 10）。
+    第一親だけをたどる（修正担当がマージした別のブランチのコミットは、修正のコミットに数えない）。"""
+    record = store.last_round(run.data)
+    commits = run.g.run("rev-list", "--first-parent", f"{before}..{head}").split()
+    record[fin.FIXES] = list(dict.fromkeys([*store.list_of(record, fin.FIXES), *commits]))
+
+
 def send_fix(run: FixRun, round_no: int, reviewed_head: str, fix: dict[str, Any], check_commit: bool = True) -> bool:
     """修正のコミットを送る。コミットが無ければ送らない。拒まれて origin の先頭へ載せ直して送ったら、`fix[REBASED]` を真にして
     注意に載せる（下に入った origin のコミットは誰も読んでいない）。送れなければ、このラウンドで直したとした指摘を未解決へ戻し
@@ -306,6 +315,8 @@ def send_fix(run: FixRun, round_no: int, reviewed_head: str, fix: dict[str, Any]
     if sent.ok:
         fix["pushed"] = sent.head
         run.sent = str(sent.head)
+        # 載せ直したときに下に入った origin のコミットは、このラウンドで作ったものでない
+        _record_fixes(run, str(sent.origin_head) if sent.rebased else reviewed_head, run.sent)
         if sent.rebased:
             fix[REBASED] = True
             warning = f"round {round_no} の修正の送信で、レビューしていない origin のコミットが入った"

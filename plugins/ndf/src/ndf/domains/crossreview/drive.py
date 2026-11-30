@@ -19,7 +19,8 @@
    新しく出たか戻った critical・major があれば、読むだけの claude（判定役。`verify`）を 1 回起動して起きるかを確かめ、
    成り立たないと分かった指摘を minor へ下げる（下げない指摘は `verify_decide`。#4363）。実装の PR の 2 ラウンド目以降は、
    前のラウンドから変えていない行の major などを直さずに残す（線引き。`leftover_decide.proceeds`。比較先の変化で PR の変更に
-   ファイルが足されたラウンドと、変えた行を読めないラウンドはしない。#3780）。未解決の指摘は相手役に確かめ直させ、全席の回答で閉じる（#4850）
+   ファイルが足されたラウンドと、変えた行を読めないラウンドはしない。#3780）。未解決の指摘は相手役に確かめ直させ、全席の回答で閉じる（#4850）。
+   前の head からの差分を読んだラウンドは、新しい指摘の出所を記録する（`drive_origins`）
 4. 収束の妨げになる重さ（`criteria_decide.blocking`）の未解決の指摘と、まだ決めていない足すべき内容（`--findings`。#2444）が
    無ければ収束。必ず人の承認が要る操作に当たる指摘（`mvv` が `P`・`C` の番号）は、修正担当へ渡さず、収束も止めず、
    人の承認を待つ指摘として残す（#4076）。前々ラウンドの指摘が戻っていれば振動で止める
@@ -69,6 +70,7 @@ from ndf.domains.crossreview import (
     changes,
     criteria_decide,
     drive_mvv,
+    drive_origins,
     drive_tests,
     experiment,
     fixer,
@@ -81,7 +83,6 @@ from ndf.domains.crossreview import (
     reviewing,
     round_ci,
     round_scope,
-    round_tests,
     scope_decide,
     seats,
     settings,
@@ -730,6 +731,7 @@ def _round(run: _Run, slot: rd.Slot, launch: Launcher) -> Optional[str]:
     if checked.record:  # 中断した起動の出力も保存先に残るので、このラウンドの起動の保存できた出力を名指す（回答の有無は表さない）
         record[verify_decide.ROUND_KEY] = checked.record
     rounds.append(record)
+    drive_origins.record_origins(run, record, prep)
     run.data.pop(store.PENDING_REVIEW, None)
     if unread:
         # 読めなかった相手役の分を収束に数えない（#3941）。読めた相手役の指摘はジャーナルに残し、次の起動で続ける
@@ -892,7 +894,7 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.Reader
     prior = carry.read_prior(prs, run.warnings)
     _note_lost_progress(run, prior)
     run.read_pr = reviewed_pr.seen(run, prior.pr)
-    run.local_ok = _local_ok(prs, run.warnings)
+    run.local_ok = drive_tests.local_ok(prs, run.warnings)
     # 保存済みのラウンドがどのリポジトリの PR のものか確かめられないので、後で読んだ PR へ結び直さない（#3780）
     if store.repo_of(run.data) is None and store.list_of(run.data, store.ROUNDS):
         raise DriveStopped("precondition", store.target_unknown(cfg.state_dir))
@@ -986,15 +988,3 @@ def _rounds_from(run: _Run, launch: Launcher) -> Outcome:
         run.stop = ("incomplete", detail)
         run.note(first, "plan", "延長ラウンドが残らない", detail)
     return _summary(run, final, len(store.list_of(run.data, store.ROUNDS)) - first + 1 + resumed)
-
-
-def _local_ok(prs: Optional[threads.Reader], warnings: list[str]) -> bool:
-    """PR のコードを手元で実行してよいか（フォークでなく、作者が書き込みの権限を持つ）。PR を読めなければ実行しない側へ倒す。"""
-    if prs is None:
-        return False
-    try:
-        cross, permission = prs.author_access()
-    except Exception as exc:  # noqa: BLE001 ネットワーク: 読めなければ手元で実行しない（テストは CI に任せる）
-        warnings.append(f"PR の作者の権限を読めない（関連するテストを手元で実行しない）: {exc}")
-        return False
-    return round_tests.may_run_locally(cross, permission)

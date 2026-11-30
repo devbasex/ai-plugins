@@ -589,8 +589,8 @@ def test_issue_4850_a_rebased_send_is_not_signed_off(monkeypatch: pytest.MonkeyP
     """指摘の修正でもテストの修正でも、origin の先頭へ載せ直して送れば、下に入ったコミットを誰も読んでいないので責了にしない。"""
     pushed = fixer.push.PushResult(True, True, "theirs", "h2", None, ())
     monkeypatch.setattr(fixer.push, "push_fix", lambda *_: pushed)
-    git_ = SimpleNamespace(rev_parse=lambda _: "h2")
-    run = SimpleNamespace(g=git_, cfg=SimpleNamespace(branch="b"), sent="h0", note=lambda *_: None)
+    git_ = SimpleNamespace(rev_parse=lambda _: "h2", run=lambda *_: "h2\n")
+    run = SimpleNamespace(g=git_, cfg=SimpleNamespace(branch="b"), sent="h0", note=lambda *_: None, data={})
     fix = {"self_review": "直した差分を読み直した"}
     assert fixer.send_fix(run, 1, "h1", fix)
     record = {key: fix if key == "fix" else [fix], fin.TESTS: {"head": "h2"}}

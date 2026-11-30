@@ -459,10 +459,21 @@ class FindingJournal:
             CHECK,
             PARKED,
             leftover_decide.PARKED_MERGED,
+            fin.ORIGIN,
         ):
             known.pop(stale, None)
         known |= {k: v for k, v in new.items() if k in ("path", "line")}
         known["section"] = section
+
+    @property
+    def arrived(self) -> frozenset[str]:
+        """最後の `enter` で新しく出たか戻った指摘の id。"""
+        return self._arrived
+
+    def mark_origins(self, origins: Mapping[str, str]) -> None:
+        """新しい指摘の行に出所（`finish_decide.ORIGIN_KINDS`）を書く（#4850 の決定 10）。"""
+        for fid, kind in origins.items():
+            self.rows[fid][fin.ORIGIN] = kind
 
     def apply_checks(self, asked: Sequence[str], verdicts: Mapping[str, verify_decide.Verdict]) -> Checked:
         """判定役へ渡した指摘 `asked` に回答 `verdicts` を当てる。有効な回答は行の `check` に残し、下げてよい指摘
