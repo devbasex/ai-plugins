@@ -174,6 +174,10 @@
 - **対象ファイル:** `skills/release/SKILL.md`・`skills/release/references/release-steps.md`・`skills/release/references/release-workflow.md`・`skills/development-workflow/references/production-merge.md`・`skills/development-workflow/references/approval-request.md`
 - **変更内容:** タグ・GitHub Release の作成を無条件の手順として書いた箇所を、`release.tag`・`release.github_release` が決める場合の説明に直す。承認からマージまでの手順を、マージする主体（`ndf_ci_merge`・workflow・人）で場合分けして `production-merge.md` に書く。`answer --by user` に `--presentation` が要るようになるため、`present` の `routes` を使わずに `answer` を組む呼び出し元（オーガナイザーのまとめたリリース・`waiting.md` の手順）を検索し、`routes` から組むように直す（設計書の「壊れうる箇所」）。検索で見つかった地図の外のファイルは、このタスクの変更内容に足して理由を書く
 - **地図の外で直したファイル:** `references/parallel.md`・`references/waiting.md`（`answer` を `routes` を使わずに組んでいた呼び出し元）、`references/conductor-entrypoints.md`（マージする主体を workflow に固定していた）、`development-workflow` の `SKILL.md`（`production-merge.md` の改めた見出しを指していた）、`release` の `references/form-package-plugin.md`（タグと GitHub Release を無条件の手順として書いていた。条件 10）
+- **この単位へ足した実装（2026-11-30、手順書の作業者の確かめを受けて conductor が決めた）:** 手順書は 5778b6ac5 で直した。その確かめで、設計が決めた 2 点が実装に無いと分かったので、この単位で直す。どちらも承認済みの設計書の範囲で、設計は変えない
+  - **`present`・`answer` が返す `ndf ci merge` の引数:** `plugins/ndf/src/ndf/domains/release/cli.py` の `merge_command` に、設計書の「承認からマージまでの手順」の手順 3 が決めた `--approved-config`・`--presentation`・`--approval`・`--method`・`--required`・`--budget` を足す。`--method` はマージ先の設定の `merge.commit`、`--required` は `ci.required_checks`（空なら `--budget` も渡さない）、`--budget` は `contracts/templates/params.json` の `ci_budget` の既定から組む。今のままでは、手順どおりに打つと承認していない方式でマージし、必須のチェックを待たず、承認の後の設定の変化を照らさないためである。`merge.method` が `direct` の設定と、規則がある `strict` の設定で `ndf ci merge` が `refused` で止まるのは設計の決定どおりで、変えない。返った `next` の引数を確かめる試験を先に書く（引数を手で組む今の試験では落ちない）
+  - **`outputs.dequeue_cause`:** 却下で PR をキューから外せなかった失敗の種類（`transient`・`permission`・`other`）を、設計書のとおり結果の `outputs` に載せる。試験を先に書く。手順書の「打ち直さず理由を利用者へ伝える」は、種類ごとの分け方（設計書の表）に合わせて直す
+  - この 2 点はテスト駆動で進める。手順書の文言は下のとおりテストを書かない
 - **満たす受け入れ条件:** 5・10
 - **進め方:** テスト駆動を適用しない。`.md` の文言を照合するテストは書かない決まりで（テスト設計の「条件 10」）、レビューする人が差分を読んで確かめる
 
