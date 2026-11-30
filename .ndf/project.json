@@ -313,14 +313,6 @@
       },
       {
         "paths": [
-          "docs/specifications/doc-consistency-checks.md"
-        ],
-        "tests": [
-          "scripts/tests/test_check_markdown_links.py"
-        ]
-      },
-      {
-        "paths": [
           "docs/versioning-and-distribution.md"
         ],
         "tests": [
