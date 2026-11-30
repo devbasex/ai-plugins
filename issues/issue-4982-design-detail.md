@@ -82,7 +82,7 @@ plugins/ndf/
 | `src/ndf/progress/lane/machine.py` | 変更 | 数えるかを `counted` で決める | `types` | `machine` | `lanes_of`（変更） |
 | `src/ndf/progress/lane/liveness.py` | 変更 | 数え方の状態で生死と指示の分類を読む | `types` | `Materials`・`liveness` | `gate_question`（新設）・`judge`・`judge_lanes`・`classify`（変更） |
 | `src/ndf/progress/plan/run.py` | 変更 | 観測と、数え方の状態を移す耐久ステップ | `lane`・`run_decide` | `run` | `vacate_lane`・`settle_seat`・`_regates`（新設）・`snapshot_of`・`observe`・`launch_lane`（変更） |
-| `src/ndf/progress/plan/run_decide.py` | 変更 | 数え方の状態で操作を選んで並べる | `lane` | `Vacate`・`Settle`・`Launch`・`Snapshot` | `with_seats`・`with_regates`（新設）・`_launches`・`_recoveries`・`_candidates`・`_after_launch`・`_fail`（変更） |
+| `src/ndf/progress/plan/run_decide.py` | 変更 | 数え方の状態で操作を選んで並べる | `lane` | `Vacate`・`Settle`・`Launch`・`Snapshot` | `with_seats`・`with_regates`（新設）・`_launches`・`_recoveries`・`_candidates`・`_after_launch`・`_fail`・`_reportable`・`_cancels_given_up`（変更） |
 | `src/ndf/progress/plan/__init__.py` | 変更 | リクエストの `gate` と状態の `seat`・空き待ち | `lane` | `plan` | `wait_released`（新設）・`ask_request`・`_row_item`・`machine_waits`（変更） |
 | `src/ndf/progress/plan/cli.py` | 変更 | `--gate` と、質問の id を読む前処理 | `plan`・`lane` | `cli` | `_read_gate`（新設）・`_cmd_question`・`_cmd_answered`（変更） |
 | `src/ndf/progress/run_view.py` | 変更 | 待ちの戻り値をそのまま返す | 無し | `run_view` | `_border_pick`（変更） |
@@ -448,6 +448,8 @@ plugins/ndf/
 | `_rank` | `src/ndf/progress/plan/run_decide.py` | 新設 | `(act) -> int` | 止める操作 0・`Vacate` と `Settle` 1・`seat > 0` の `Launch` 2・ほか 3 |
 | `_after_launch` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない（`act` は `Launch \| Vacate`） | `stale` を失敗に数えず、`Vacate` を止める操作と同じに扱う |
 | `_fail` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない（同上） | `Vacate` の、回数の上限に達した失敗を `final`・`halt_failed` にする |
+| `_reportable` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない | 区切りで止めた計画でも、終了の操作（キーが `vacate:` で始まる）の `halt_failed` を書く |
+| `_cancels_given_up` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない | 中止した計画の打ち切りの判定に、`Vacate` のキーも数える |
 
 - `_seated`: スプリントが終了処理中・再起動中か、`vacates` に載れば None。目標の再設定（`/goal` の入れ直し）の操作（`goal` があり `recovery` でなく、`regate` も無い）は、スプリントが稼働中でなければ None。それ以外の操作は、スプリントが停止済みなら `seat=<観測の seq>` を持たせる。`seats` に無いスプリントはそのまま返す。出し直しの起動（`regate` がある）は `goal` を持つが、目標の再設定には含めず「それ以外の操作」として扱う
 - 出し直しの起動
@@ -457,7 +459,7 @@ plugins/ndf/
   - 停滞の通知: `_notice_stalls` は、`_relaunchable` な出し直しの操作があるレーンを `relaunching` に足し、再実行が残る間は知らせない。`_continued` の接頭辞（`CONTINUE_PREFIXES`）にも `regate:` を足し、起動した直後の読み直しでは知らせない
   - 続きの起動の数え方: `_of_work` は `regate:<sid>:` で始まるキーもそのスプリントの続きの起動に数える
   - 起動の入力: `first_input` の `goal` の分岐（`launch.goal_prompt`）をそのまま使う
-- `_launches`: スプリントや開発ループを始める操作と止める操作は変えない。`_cancels_given_up` と `_candidates` の絞り込みは、`cancel`・`sprint` を `Launch` の操作だけから読む
+- `_launches`: スプリントや開発ループを始める操作と止める操作は変えない。`_cancels_given_up` と `_candidates` の絞り込みは、`cancel`・`sprint` を `Launch` の操作だけから読む（`_cancels_given_up` は、これに `Vacate` のキーを足して数える）
 - `_after_launch`: 結果が `stale` なら `tried` に足すだけにする（`waiting` と同じ）。`act.stops` の操作は `history` と `started` に入れない
 - `Settle` の結果は、`decide` が `tried` に足して `_after_observe` へ進むだけである。`launched` にも失敗にも数えず、打ち切らない
 - `_expire_launched` は変えない。`_launches` に残る `Vacate` と続きの操作のキーを、これまでと同じ期限で数える。`_expiry_reason` は `act.stops` で文面を選ぶ
@@ -480,9 +482,13 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_after_launch`・`_fail` | `Vacate` の後もラッパーが動き続ける | 停止の操作は成功したのに、一覧には動いていると出続ける | `_expire_launched` | 停止を再実行し、回数の上限に達したら再実行をやめる | `halt_failed` を 1 回 | スプリントは終了処理中のまま。止める操作と同じく、人が止めてリクエストを閉じる |
+| `_after_launch`・`_fail` | `Vacate` の後もラッパーが動き続ける | 停止の操作は成功したのに、一覧には動いていると出続ける | `_expire_launched` | 停止を再実行し、回数の上限に達したら再実行をやめる | 実行中と区切りで止めた計画は `halt_failed` を 1 回。中止した計画は下の段落 | スプリントは終了処理中のまま。実行中と区切りでは、止める操作と同じく、人が止めてリクエストを閉じる |
 
-停止を指示した計画で、終了処理中のスプリントのラッパーを止められない間は、そのスプリントの中止の操作を出せない。耐久ワークフローは終わらずに読み直しを続ける。人がラッパーを止めれば `Settle` が T2 を書き、中止の操作が出る。
+終了処理中のスプリントのラッパーを止められないときの知らせ方は、区切りで止めた計画と中止した計画で次のとおりである（設計書の決定 6）。
+
+- 区切りで止めた計画: `_fail` はこれまでどおり知らせを `unreported` に置き、`_reportable` が `vacate:` のキーの `halt_failed` も返す。`write_report` は区切りの計画へ書けるので変えない。最後の行を止める操作（`halt:` のキー）の扱いは変えない
+- 中止した計画: リクエストを書けないので、`_fail` はこれまでどおり知らせを置かない。`_cancels_given_up` は、`_launches` の中止の操作と `Vacate` のキーがすべて `failed` にあれば真を返し、耐久ワークフローは `cancel_failed` で終わる。`errors` の `vacate:<レーン>/<行のキー>:<wait>` の行が、止められなかったスプリントを示す。終了処理中のスプリントには中止の操作が出ないので、`Vacate` のキーを数えないと、耐久ワークフローは終わらず知らせも出ない
+- 人が `ndf relay stop` でラッパーを止めた後の続き: 区切りの計画は次の観測の `Settle` が T2 を書く。中止した計画は `ndf lanes run <計画名>` を打ち直すと（`cancel_failed` は打ち直せる終わり方である）、`Settle` が T2 を書き、中止の操作が出る
 
 ### 単体テストの観点
 
@@ -495,6 +501,8 @@ plugins/ndf/
 | `_candidates`・`_rank` | 止める操作 → 同時実行の空きを作る操作 → 停止済みのスプリントの操作 → 新しいスプリントか開発ループの開始 | 同じ順位の中は今の並び | — |
 | `_after_launch` | `Vacate` の成功は `launched` | `stale` は失敗に数えない | 起動し直した 1 スプリントの conductor が next の前に落ちると、期限の後に同じキーで再実行する |
 | `_fail` | `Vacate` の失敗が上限に達すると `halt_failed` | `Settle` は数えない | — |
+| `_reportable` | 区切りで止めた計画で、`vacate:` のキーの `halt_failed` を返す | `halt:` のキーの `halt_failed` は、区切りでは返さない | — |
+| `_cancels_given_up` | 中止した計画で、`Vacate` が回数の上限に達し、ほかの操作が無ければ `cancel_failed` で終わる | 別のスプリントの中止の操作が残る間は終わらない | — |
 
 ## 既存の部品の再利用
 
@@ -522,7 +530,7 @@ plugins/ndf/
 | 文書 | 書くこと |
 | --- | --- |
 | `docs/contracts/commands.md` | `ndf lanes status` のスプリントの `seat` と、停止済みのスプリントのレーンの `machine_wait`、`ndf lanes answered` の `--gate` |
-| `skills/development-workflow/references/parallel.md` | 回答の手順で `ndf lanes answered` に `--gate` を添える。値は、設計承認などでは `ndf answer` に渡した質問の id、リリース承認ではリクエストの `gate`。終了処理中・停止済みの読み方と、`halt_failed` のときに人がラッパーを止める操作。出し直しの起動が回数の上限に達した `ended` の通知では、開いたままの古い質問のリクエストを閉じてから `ndf lanes start` で再開を指示すること |
+| `skills/development-workflow/references/parallel.md` | 回答の手順で `ndf lanes answered` に `--gate` を添える。値は、設計承認などでは `ndf answer` に渡した質問の id、リリース承認ではリクエストの `gate`。終了処理中・停止済みの読み方と、`halt_failed` のときに人がラッパーを止める操作。中止した計画が `cancel_failed` で終わり、`warnings` に `vacate:` のキーがあるときは、ラッパーを止めて `ndf lanes run <計画名>` を打ち直すこと。出し直しの起動が回数の上限に達した `ended` の通知では、開いたままの古い質問のリクエストを閉じてから `ndf lanes start` で再開を指示すること |
 | `skills/development-workflow/references/parallel-checks.md` | 「マシン全体の同時実行数」で、停止済みのスプリントは数えない |
 | `docs/specifications/` の 3 本 | 設計書の「確定仕様の書き換え」の表のとおり |
 | 用語集 | 設計書の「用語」の 5 語 |
