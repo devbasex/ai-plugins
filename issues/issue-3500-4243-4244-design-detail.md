@@ -68,12 +68,12 @@ plugins/ndf/
 | `src/ndf/progress/command.py` | 変更 | 状態の保存先と識別を `places` から得る | `core.places` | `command` | `store_root_of`・`repo_id` |
 | `src/ndf/progress/plan/run.py` | 変更 | 計画の記録を `main` から求める | `core.places` | `plan.run` | `record_dir` |
 | `src/ndf/domains/worktree/repo.py` | 変更 | `locate` のメインディレクトリを `places.main_dir` にする | `core.places` | `repo` | `locate`・`worktrees_dir` |
-| `src/ndf/domains/worktree/ndf_settings.py`・`src/ndf/domains/release/cli.py` | 変更 | `main_keys` のキーだけメインディレクトリから読む | `core.places` | `ndf_settings`・`release.cli` | `load`・`_main_dir`・`_root_common_dir`（削除） |
+| `src/ndf/domains/worktree/ndf_settings.py`・`src/ndf/domains/release/cli.py` | 変更 | `main_keys` のキーだけメインディレクトリから読む | `core.places` | `ndf_settings`・`release.cli` | `load`・`source_of`・`main_keys_of`・`_main_dir`・`_root_common_dir`（削除） |
 | `src/ndf/domains/worktree/{allocations,trash,mainlock}.py`・`src/ndf/domains/project/strategy_write.py`・`src/ndf/domains/loop/acceptance.py`・`src/ndf/domains/release/record_share.py` | 変更 | `.git/` の下のパスを `.ndf/var/` の行へ変える | `core.places` | 各モジュール | 保存先を返す関数（「呼び出し元の置き換え」） |
 | `src/ndf/domains/worktree/deps.py` | 変更 | 依存の用意が済んだ目印を `.ndf/tmp/` へ移す | `core.places` | `deps` | `mark_file` |
 | `src/ndf/domains/worktree/create.py` | 変更 | 根の `.gitignore` の登録の確かめをやめ、保存先を `prepare` で作る | `core.places` | `create` | `_check_location`・`create` |
 | `src/ndf/domains/worktree/testenv.py`・`src/ndf/domains/worktree/setup.py` | 変更 | 証跡の保存先を `prepare` で作り、`info/exclude` へ書かない | `core.places` | `testenv`・`setup` | `_exclude_evidence`（削除） |
-| `src/ndf/domains/crossrefactor/workspace.py`・`src/ndf/domains/crossrefactor/launch_decide.py` | 変更 | 作業場所の保存先を `prepare` で作り、`info/exclude` へ書かない | `core.places` | `workspace`・`launch_decide` | `_dir_of`・`_exclude_results`（削除）・`prepare`・`reset_results` |
+| `src/ndf/domains/crossrefactor/workspace.py`・`src/ndf/domains/crossrefactor/launch_decide.py` | 変更 | 作業場所の保存先を `prepare` で作り、`info/exclude` へ書かない | `core.places` | `workspace`・`launch_decide` | `_dir_of`・`root_of`・`_exclude_results`（削除）・`prepare`・`reset_results` |
 | `src/ndf/domains/crossrefactor/{launch,drive,final_gate}.py` | 変更 | 担当の起動の直前と起点を取る直前に `.cross_refactoring/` を作り直す | `crossrefactor.workspace` | 各モジュール | `run`・`_items`・`_flaky_fix`・最後の修正の繰り返し |
 | `src/ndf/domains/project/{write,cli,analysis_record}.py` | 変更 | 解析の `.gitignore` を自分で書かない | `core.places` | 各モジュール | — |
 | ほかの呼び出し元 | 変更 | 保存先を `places` で求める | `core.places` | — | 「呼び出し元の置き換え」の表 |
@@ -112,7 +112,7 @@ plugins/ndf/
   - 副作用: `mkdir -p` と、`.gitignore` の新規の書き込み（同じディレクトリの一時のファイルへ書いてから `os.replace`）
 - `prepare_file`
   - 事後条件: 行の `location` を `prepare` した後の状態である。`location` の行の `tracked` が真で、ファイルの行の `tracked` が偽なら、`location` のフォルダの `.gitignore` に、そのフォルダからの相対パスの行がちょうど 1 つある
-  - 副作用: `.gitignore` への追記（行が無いときだけ。末尾に改行が無ければ改行を足してから書く）
+  - 副作用: `.gitignore` への追記（行が無いときだけ。末尾に改行が無ければ改行を足してから書く）。`.gitignore` か保存先がシンボリックリンクなら、たどって書かずに `PlaceError("precondition")` にする
 - `main_dir`
   - 事後条件: 返すパスは主 worktree の最上位の実体のパスで、そこで `git rev-parse --git-dir` と `--git-common-dir` が同じ値を返す
   - 副作用: git の起動（1〜3 回。2 回目からは 0 回）
@@ -187,7 +187,7 @@ plugins/ndf/
 | `resolve` | `repo`・`main`・`state`・`config`・`env` の各行で、期待のパスを返す。メインディレクトリ・linked worktree・サブディレクトリから `main` の行が同じパスになる | 環境変数が空文字なら表の位置を返す。git の起動の回数（メインディレクトリで 1 回、linked worktree で 2 回、2 回目から 0 回） | 表に無い名前で `invalid`。git の外・bare で `precondition` |
 | `main_dir` | 通常のリポジトリ・`--separate-git-dir`・サブモジュール（それぞれメインディレクトリと linked worktree） | `core.worktree` を設定した `--separate-git-dir` の linked worktree | `core.worktree` の無い `--separate-git-dir` の linked worktree で `precondition`。停止の文に `git config core.worktree` が入る |
 | `prepare` | 追跡しないフォルダに `*` だけの `.gitignore` ができ、中のファイルが `git add -A` で入らない | 既にある `.gitignore` が変わらない。`ignored_by` の子を先に用意しても親に `.gitignore` があり、子に無い。環境変数の位置に書かない | 書けないディレクトリで `precondition`。`.gitignore` の無いフォルダが残らない |
-| `prepare_file` | `worktree-local` で `.ndf/.gitignore` に `worktree.local.json` の行が足される | 2 回呼んでも行が増えない。末尾に改行の無い `.gitignore` に足すと行が割れない | — |
+| `prepare_file` | `worktree-local` で `.ndf/.gitignore` に `worktree.local.json` の行が足される。`.ndf/.gitignore` に行の無いリポジトリで `ndf worktree create` と `ndf worktree init` を打つと、それぞれ行が足される | 2 回呼んでも行が増えない。末尾に改行の無い `.gitignore` に足すと行が割れない | — |
 | `common_dir`・`legacy_pair` | `resolve` の後に呼んでも git を打ち足さない | — | — |
 | `forget` | 呼んだ後は git をもう一度打つ | — | — |
 
@@ -241,7 +241,7 @@ plugins/ndf/
 | 列 `ignored_by` | 設定値（保存先の id） | `contracts/domains/locations.json` の `columns`。`ref` は同じ表 | 省ける |
 | 行 `ndf-main`・`ndf-notes`・`ndf-var`・`ndf-state`・`ndf-locks`・`worktree-trash`・`release-record`・`cross-work`・`cross-refactoring`・`testenv-evidence` | 行 | `contracts/domains/locations.json` | 設計書の「保存先ごとの決まり」の表 |
 | 行 `worktree-registry`（`location` は `ndf-var`）・`notes`（`location` は `ndf-notes`、`ends` は `cleanup`） | 行 | `contracts/domains/ndf-files.json` | — |
-| 列 `main_keys` | 設定値（キーの名前の配列） | `contracts/domains/ndf-files.json` の行 `worktree`（`["remote", "guard"]`）・`release`（`keys` と同じ 4 つ） | 行 `project` の書き方に合わせる |
+| 列 `main_keys` | 設定値（キーの名前の配列） | `contracts/domains/ndf-files.json` の行 `worktree`（`["remote", "guard", "localenv", "follow_branch"]`）・`release`（`keys` と同じ 4 つ） | 行 `project` の書き方に合わせる |
 
 列の型と値の集合は、これまでの表のスキーマの検査（`ndf check` の規則 `facts`。列の設定から行の JSON スキーマを作る）が見る。行どうしの決まりは JSON スキーマで表せないので、検査 `places` の `_table_shape` が見る（「検査 `places`」）。決まりは次の 3 つである。
 
@@ -303,6 +303,7 @@ plugins/ndf/
 
 - 排他を取る前に見るのは `_pending` だけで、何も消さない。排他を取れたら `_sweep` を行い、対象ごとに `_decide` をやり直す
 - 繰り返しは 4 つの対象で終わる
+- `_same` はシンボリックリンクをたどらない。両方がリンクで `os.readlink` の値が同じなら同じとみなす。片方だけがリンクなら違うとみなす。一覧はディレクトリを指すリンクの中へ降りずに作る
 - 計算量の注意: `_same` のファイルの一覧とサイズの比べは、`progress-work/` のファイル数（ai-plugins の実物で 4,507、2026-11-29）に比例する。SQLite は表ごとの `count(*)` を移し元と移し先で 1 回ずつ打つ
 
 ### 内部のデータと定数
@@ -339,7 +340,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `migrate` | `durable_locks.exclusive_lock`（上限まで待つ排他） | `git grep -n 'def exclusive_lock'` | 使う |
 | `migrate` | `durable._backup_before_migration`（DB のバックアップ） | `git grep -n 'def _backup_before_migration'` | 使えない。1 つの DB を同じディレクトリの中へバックアップする関数で、`state/` 全体のコピーと検証を持たない。backup API の呼び方だけを合わせる |
-| `migrate` | `shutil.copytree`・`os.rename` | 標準ライブラリ | 使う。SQLite のファイルと `*.lock` は `copytree` の `ignore` で外し、SQLite のファイルは backup API で別にコピーする |
+| `migrate` | `shutil.copytree`・`os.rename` | 標準ライブラリ | 使う。`copytree` は `symlinks=True` で呼ぶ（`domains/worktree/deps.py` の複製と同じ）。SQLite のファイルと `*.lock` は `copytree` の `ignore` で外し、SQLite のファイルは backup API で別にコピーする。対象がファイル 1 つのときは `shutil.copy2(..., follow_symlinks=False)` を使う |
 | `migrate` | `durable.check_file`（`quick_check`） | `git grep -n 'def check_file'` | 使う |
 | `moved` | `durable._read_format`（`format.json` の番号を読む） | `git grep -n 'def _read_format'` | 使えない。番号だけを返し、`moved_to` を読まない。読み方（JSON として読めなければ無いとみなす）を合わせる |
 | `relocate`・`original` | `durable._redact`（値をたどって置き換える） | `git grep -n 'def _redact'` | 使えない。秘密を伏せるための関数で、たどる型の表（`_REDACTORS`）を共有すると 2 つの目的が混ざる。たどる型の並びだけを合わせる |
@@ -348,7 +349,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `migrate` | 前のバージョンの形の `state/`（実際に進めたスプリントの DB と耐久の記録）を移し、`ndf progress` が同じ状態を返す。4 つのうち 3 つだけある形で、ステートマシンを開かない処理から呼んでも移る | `-wal` が残った `progress.sqlite`。`progress.sqlite` の無い `state/`。目印だけの `state/` で何もしない。`state/` だけを移した所で止めて再実行すると残りが移る | コピーの途中・検証の前・名前の付け替えの前で止めると元が残り、最終の名前が無い。付け替えの後で止めると再実行が続ける。削除の途中で止めると再実行が削除を続け、目印もできる。両方あり中身が違うと止まる。排他の待ちを偽物の時計で上限まで進めると止まり、一時の名前は消されずに残る |
+| `migrate` | 前のバージョンの形の `state/`（実際に進めたスプリントの DB と耐久の記録）を移し、`ndf progress` が同じ状態を返す。4 つのうち 3 つだけある形で、ステートマシンを開かない処理から呼んでも移る | `-wal` が残った `progress.sqlite`。`progress.sqlite` の無い `state/`。目印だけの `state/` で何もしない。`state/` だけを移した所で止めて再実行すると残りが移る | コピーの途中・検証の前・名前の付け替えの前で止めると元が残り、最終の名前が無い。付け替えの後で止めると再実行が続ける。削除の途中で止めると再実行が削除を続け、目印もできる。両方あり中身が違うと止まる。排他の待ちを偽物の時計で上限まで進めると止まり、一時の名前は消されずに残る。ディレクトリを指すリンク・相対のリンク・指す先の無いリンクを持つ `worktree-trash/` を移すと、どれも同じ `readlink` の値のリンクのまま移る |
 | `moved` | 目印があれば真 | 目印の無い `state/` で偽 | 読めない `format.json` で偽 |
 | `relocate` | 文字列・入れ子の辞書・列・タプル・コマンドの途中のパスを置き換える | `state.lock`・`state.v10-x` を置き換えない。パスが無ければ同じオブジェクトを返す | 文字列以外の値（数・None）はそのまま |
 | `original` | `relocate` した値に通すと元に戻る | 上と同じ | 上と同じ |
@@ -426,13 +427,14 @@ plugins/ndf/
 | `domains/loop/acceptance.py` | `git.Git(cwd).common_dir() / name / f"acceptance-{n}.lock"` | `places.prepare("ndf-locks", cwd) / f"acceptance-{n}.lock"` |
 | `domains/release/record_share.py` の `share_dir` | `common / name / _SHARE_DIR` | `places.prepare("release-record", cwd)`。引数の `_CommonDir` を作業ディレクトリへ変える |
 | `domains/worktree/deps.py` の `mark_file` | `rev-parse --absolute-git-dir` / `ndf-deps` | `places.prepare("ndf-tmp", worktree.cwd) / "ndf-deps"` |
-| `domains/crossrefactor/workspace.py` の `_dir_of` | `location.default_base(common.parent)`（`.worktrees/.ndf`） | `places.prepare("cross-work", cwd)`。`NDF_WORKTREE_BASE` は表の列 `env` が受け持つ |
+| `domains/crossrefactor/workspace.py` の `_dir_of` | `location.default_base(common.parent)`（`.worktrees/.ndf`） | `places.prepare("cross-work", cwd)`。`NDF_WORKTREE_BASE` に値があれば、これまでどおりその下の `repo-<リポジトリのキー>` を返す（「関数の仕様」の `_dir_of`） |
 | `core/route/__init__.py` | `default_base(Path(repo))` | `places.resolve("cross-work", Path(repo))` |
 | `core/converge/location.py` | `main_dir`・`main_worktree`・`default_base`・`BASE_ENV` | 4 つを消す。`work_root(g, tool_dir)` は `places.prepare("cross-work", g.cwd) / tool_dir` を返す |
 | `domains/crossreview/cli.py` | `location.main_worktree(git.Git(...))` | `places.main_dir(...)`。`git.GitError` を受けていた所で `places.PlaceError` を受ける |
 | `progress/redo.py` の `_main_worktree` | `Git(cwd).worktrees()[0].path` | 関数を消し、`places.main_dir(cwd)` を呼ぶ |
 | `core/plan/queue_run.py` の `stable_dir` | 共通ディレクトリの親 | `places.main_dir(cwd)` |
-| `domains/backlog/state.py` の `main_dir`・`domains/backlog/depth.py` | `git worktree list` の先頭と表のパス | 関数を消し、`places.prepare("backlog-state", cwd)` を呼ぶ |
+| `domains/backlog/state.py` の `main_dir` | `git worktree list` の先頭と表のパス | 関数を消し、`places.prepare("backlog-state", cwd)` を呼ぶ |
+| `domains/backlog/depth.py` の `ndf_settings_path` | 今の worktree の最上位に表のパスを足す（追跡する設定 `.ndf/backlog.json`） | `places.file_path("backlog", cwd)` を返す。`PlaceError` は今と同じく `DepthError` に包む |
 | `domains/project/check.py` の `repo_dirs` | `common.parent` をメインディレクトリにする | `RepoDirs(top, places.main_dir(root), places.common_dir(root))` |
 | `domains/records/mvv_gate.py` の `_common_dir` | `rev-parse --git-common-dir` | 関数を消し、`places.common_dir(where)` を呼ぶ |
 | `domains/worktree/repo.py` の `worktrees_dir`・`worktree_path` | `main_dir / 表のパス` | 引数を作業ディレクトリに変え、`places.prepare("worktrees", cwd)` を返す |
@@ -440,18 +442,31 @@ plugins/ndf/
 | `domains/settings/renames.py` の `relpath` | 表 `locations` の `path` を読む | `places.file_relpath(file)` を返す |
 | `domains/relay/context_records.py` の `HANDOFF_PATH` | `facts.value("locations", "ndf-handoff", "path")` | `places.relpath("ndf-handoff")` |
 | `adapters/launch_settings.py`・`adapters/model_choice.py`・`contracts/named_cap.py`・`core/converge/participants.py`・`domains/crossrefactor/allocation.py`・`domains/crossreview/settings.py`・`domains/records/usage.py`・`domains/relay/{accounts,cli,hub,registry}.py`・`domains/worktree/merged.py`・`progress/gate/records.py`・`domains/hooks/guards/reading_check.py` | 起点（`state_dir`・`main`・`root`・`claude_config_root`）に表の `path` を自分で足す | `places.resolve(<行>, cwd, env)` か `places.file_path(<行>, cwd, env)`。起点が `state`・`config` の行は git を打たない |
+| `domains/worktree/setup.py` の `init` | `.ndf/.gitignore` が無いときだけ、`worktree.local.json` の行を書く | 設定を作ったときも既にあったときも `places.prepare_file("worktree-local", main_dir)` を呼ぶ。`PlaceError` はこれまでどおり警告にする |
+| `domains/worktree/create.py` の `create` | `.ndf/.gitignore` を扱わない | worktree の設定があるときは `places.prepare_file("worktree-local", g.cwd)` を呼ぶ。`PlaceError` は `Created.warnings` に載せ、作成は止めない |
 | `progress/plan/external.py` | 表の列 `env` だけを読む | 変えない（検査 `places` は列 `root`・`path` だけを見る） |
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
+| `_dir_of` | `src/ndf/domains/crossrefactor/workspace.py` | 変更 | `_dir_of(repo: git.Git) -> Path`（これまでは `_dir_of(common: Path)`） | このリポジトリの作業場所の親ディレクトリを返す。`places.prepare("cross-work", repo.cwd)` を土台にし、`NDF_WORKTREE_BASE` に値があれば `<土台>/repo-<repo_key(repo.common_dir())>` を返す |
+| `root_of` | `src/ndf/domains/crossrefactor/workspace.py` | 変更 | `root_of(repo: git.Git, pr: int) -> Path`（変えない） | PR の作業場所の根を返す。前のバージョンの位置を使い続ける条件は下の箇条 |
 | `repo_id` | `src/ndf/progress/command.py` | 変更 | `repo_id(cwd: Path) -> str`（これまでは `repo_id(cwd: Path, root: Path) -> str`） | リモートの URL（userinfo を外す）を返し、リモートが無ければ `str(places.common_dir(cwd).parent)` を返す |
 | `locate` | `src/ndf/domains/worktree/repo.py` | 変更 | `locate(git: Git) -> Location`（変えない） | `Location(places.main_dir(git.cwd), 今の最上位)` を返す。`PlaceError` は `GitError` に包んで上げ、呼び出し元の扱いを変えない |
 | `worktrees_dir` | `src/ndf/domains/worktree/repo.py` | 変更 | `worktrees_dir(cwd: Path) -> Path`（これまでは `main_dir` を受けた） | `places.prepare("worktrees", cwd)` を返す |
 | `share_dir` | `src/ndf/domains/release/record_share.py` | 変更 | `share_dir(cwd: Path) -> Path`（これまでは `_CommonDir` を受けた） | `places.prepare("release-record", cwd)` を返す |
 | `work_root` | `src/ndf/core/converge/location.py` | 変更 | `work_root(g: git.Git, tool_dir: str) -> Path`（変えない） | `places.prepare("cross-work", g.cwd) / tool_dir` を返す |
 | `_check_location` | `src/ndf/domains/worktree/create.py` | 変更 | `_check_location(target: Path) -> None`（これまでは `git`・`main_dir` も受けた） | 保存先が既にあれば `refused` で止める。根の `.gitignore` の登録は確かめない |
+
+`_dir_of` と `root_of` は、次のように振る舞う。
+
+- 環境変数の名前は、表 `locations` の行 `cross-work` の列 `env` から引く（`_shared_base`）。`location.BASE_ENV` は消す
+- `NDF_WORKTREE_BASE` に値があるときは、これまでの扱い（#4566）を保つ。置き場は `<保存先>/repo-<キー>/rf<PR>` である。新しい場所が無く、`<保存先>/rf<PR>/` のオーナーが自分と確かめられれば、その場所を使い続ける
+- 値が無いときは、新しい場所 `.ndf/var/work/rf<PR>` が無く、前の位置の `rf<PR>/` が途中の状態なら、前の位置を返す。移さない。push していないコミット（`work/`）と worktree の登録を、そのまま使い続けるためである
+  - 前の位置は `<共通ディレクトリの親>/.worktrees/.ndf/rf<PR>` である（これまでの `default_base` と同じ求め方）
+  - 途中の状態とは、`state.json` が読め、`LOG_ONLY_KEYS` のほかのキーを持つことである。片付けの済んだ場所とログだけの場所は使わない
+  - 排他のロックと掃除は、返した根の親ディレクトリを使う。これはいまの `hold_pr(root.parent, pr)` のままである
 
 `repo_id` の呼び出し元は次の 6 ファイルで、どれも 2 つ目の引数を外す。
 
@@ -476,6 +491,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
+| `_dir_of`・`root_of` | 値が無いと `.ndf/var/work/rf<PR>`。前の位置に途中の状態のある `rf<PR>` があれば、前の位置を返す | `NDF_WORKTREE_BASE` があると `<保存先>/repo-<キー>/rf<PR>` で、2 つのリポジトリの同じ番号の PR が別の場所になる。直下の前のバージョンの `rf<PR>` はオーナーが自分のときだけ使う。新しい場所があれば前の位置を使わない。ログだけの状態の前の位置は使わない | — |
 | `repo_id` | リモートのあるリポジトリで URL を返す | リモートが無く `--separate-git-dir` で作ったリポジトリで、移し替えの前後の値が同じ | git の外で `PlaceError` |
 | 計画の記録 | linked worktree から計画を切り離して起動する処理で、子に渡す出力の先がメインディレクトリの `.ndf/parallel/<計画>/run.log` になる（テストでは子を実際には起動しない） | — | — |
 | `_check_location` | 根の `.gitignore` に `.worktrees/` が無くても `ndf worktree create` が終了コード 0 で終わり、根の `.gitignore` が変わらない | — | 保存先が既にあれば `refused` |
@@ -485,18 +501,21 @@ plugins/ndf/
 
 満たす決定: 決定 7、受け入れ条件 #4244-9
 
-この詳細設計では、設定のファイルを今の worktree から読み、表 `ndf-files` の列 `main_keys` に挙げたキーだけをメインディレクトリのファイルの値で上書きする。個人設定 `worktree.local.json` は行の `location` が `ndf-main` なので、メインディレクトリから読む。
+この詳細設計では、設定のファイルを今の worktree から読み、表 `ndf-files` の列 `main_keys` に挙げたキーだけをメインディレクトリのファイルの値で上書きする。今の worktree にファイルが無ければ、メインディレクトリのファイルを読む（決定 7）。個人設定 `worktree.local.json` は行の `location` が `ndf-main` なので、メインディレクトリから読む。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `load` | `src/ndf/domains/worktree/ndf_settings.py` | 変更 | `load(cwd: Path) -> Optional[NdfSettings]`（これまでは `main_dir` を受けた） | 今の worktree の `worktree.json` を読み、`main_keys` のキーをメインディレクトリのファイルの値に置き換え、個人設定を重ねる |
+| `load` | `src/ndf/domains/worktree/ndf_settings.py` | 変更 | `load(cwd: Path) -> Optional[NdfSettings]`（これまでは `main_dir` を受けた） | `source_of("worktree", cwd)` のファイルを読み、`main_keys` のキーをメインディレクトリのファイルの値に置き換え、個人設定を重ねる。`source_of` が `None` なら `None` を返す |
+| `source_of` | `src/ndf/domains/worktree/ndf_settings.py` | 新設 | `source_of(row: str, cwd: Path) -> Optional[Path]` | 行 `row` のファイルを読む位置を返す。今の worktree にあればそれ、無ければメインディレクトリのファイル、どちらにも無ければ `None` |
 | `main_keys_of` | `src/ndf/domains/worktree/ndf_settings.py` | 新設 | `main_keys_of(row: str, cwd: Path, own: dict[str, Any]) -> dict[str, Any]` | `own`（今の worktree の値）のうち、列 `main_keys` のキーをメインディレクトリのファイルの値（無いキーは消す）に置き換えた辞書を返す |
 | `_main_dir` | `src/ndf/domains/release/cli.py` | 変更 | `_main_dir(args: argparse.Namespace) -> Path`（変えない） | `places.main_dir(Path(args.root))` を返す。git の外なら `--root` を返す（これまでのまま） |
 | `_root_common_dir`・`_cached_common_dir` | `src/ndf/domains/release/cli.py` | 削除 | — | `places` がプロセスの中で覚えるので、`args` に置いて使い回す処理が要らない |
 
-`release.json` は全キーが `main_keys` なので、`main_keys_of` を通すとメインディレクトリのファイルと同じ値になる。`release/ndf_settings.py` の 2 つの関数は次のようにする。`path_of(root)` は `places.file_path("release", root)` を返す。`load(root)` は、読んだ値に `main_keys_of("release", root, 値)` を通す。
+`release.json` は全キーが `main_keys` なので、`main_keys_of` を通すとメインディレクトリのファイルと同じ値になる。`release/ndf_settings.py` の 2 つの関数は次のようにする。`path_of(root)` は `places.file_path("release", root)` を返す。`load(root)` は `source_of("release", root)` のファイルを読み（`None` なら今の「設定が無い」の扱い）、読んだ値に `main_keys_of("release", root, 値)` を通す。
+
+`version` と旧いキーの検査は、土台のファイル（`source_of` が返すもの）とメインディレクトリのファイルの両方に掛ける。どちらかが通らなければ `NdfSettingsError` にする。
 
 `load` の呼び出し元は、引数の `main_dir` を作業ディレクトリに変える。実装で `git grep -n 'ndf_settings.load('` で数えて直す。
 
@@ -512,13 +531,14 @@ plugins/ndf/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `main_keys_of` | `ndf_settings._merge`（辞書を深く重ねる） | `git grep -n 'def _merge' src/ndf/domains/worktree/ndf_settings.py` | 使えない。オブジェクトを深く重ねるので、メインディレクトリに無いキーを消せない。キーごとに丸ごと置き換える |
+| `source_of` | `places.file_path`（今の worktree のファイルのパス） | 本文書の「保存先を求める・用意する」 | 使う。メインディレクトリの側は `places.main_dir` に同じ相対パス（`places.file_relpath(row)`）を足す |
 | `main_keys_of` | 列 `main_keys` を読む既存の処理 | `git grep -n 'main_keys' -- plugins/ndf/src`（2026-11-29） | 使えない。読むのは検査と文書の生成（`checks/spec_model.py`・`spec_docs.py`・`spec_render.py`）だけで、実行時に読む関数は無い。`main_keys_of` が実行時の最初の読み手になり、`checks/spec_model.py` と同じく列が無い行を空の並びとして読む |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `load` | linked worktree で `deps` を変えると、コマンドを起動する関数（テストでは偽物）に、変えた値のコマンドが渡る。`guard`・`remote` はメインディレクトリの値 | メインディレクトリにファイルが無いと `guard`・`remote` が既定値 | — |
+| `load` | linked worktree で `deps` を変えると、コマンドを起動する関数（テストでは偽物）に、変えた値のコマンドが渡る。`guard`・`remote`・`localenv`・`follow_branch` はメインディレクトリの値 | メインディレクトリにファイルが無いと `main_keys` の 4 つが既定値。今の worktree にファイルが無くメインディレクトリにあると、`deps`・`guard`・`remote` がメインディレクトリの値。どちらにも無いと `None` | 土台かメインディレクトリのファイルの `version` が違うと `NdfSettingsError` |
 | `main_keys_of` | `release` の 4 つのキーがメインディレクトリの値になる | 今の worktree にだけあるキーは残る（`main_keys` の外） | 読めないファイルで `NdfSettingsError` |
 
 ## cross-refactoring の起動前の作り直し
@@ -626,9 +646,11 @@ plugins/ndf/
 | `_table_reads` | `facts.value("locations", <任意>, "root" か "path")` の呼び出し | 違反 |
 | `_table_reads` | `facts.rows("locations")`・`facts.table("locations")`・`tables.load("domains/locations.json")` の呼び出し | 違反（行全体を読めば `root`・`path` も読めるため） |
 | `_table_reads` | `facts.value("locations", <任意>, "env")` の呼び出し | 違反にしない |
-| `_git_dir_reads` | 属性 `common_dir` の呼び出し（`x.common_dir()`） | 違反 |
+| `_git_dir_reads` | 属性 `common_dir` の呼び出し（`x.common_dir()`）。次の行の形を除く | 違反 |
+| `_git_dir_reads` | 受け手の名前が `places` の呼び出し（`places.common_dir(...)`） | 違反にしない |
 | `_git_dir_reads` | 文字列リテラル `--git-common-dir`・`--absolute-git-dir` | 違反 |
 
+- 呼び出し元は `from ndf.core import places` の形で読み込み、`places.common_dir(...)` と書く。別の名前で読み込んだ呼び出しは違反になる
 - 例外のモジュールは、1 つ目の形が `ndf.core.places` と `ndf.checks` の下（表の形を検査するために表を読む）、2 つ目の形が設計書の例外の表の 6 つ（`ndf.adapters.git`・`ndf.core.places`・`ndf.core.legacy_store`・`ndf.adapters.launch_approval`・`ndf.domains.records.mvv`・`ndf.domains.crossrefactor.workspace`）である
 - 繰り返しはファイルの数で終わる。ファイルごとに構文木を 1 回作る
 
@@ -658,7 +680,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `check` | 置き換えた後の `src/ndf/` で違反が 0 件 | `facts.value("locations", x, "env")` を違反にしない。例外のモジュールの中の `common_dir()` を違反にしない | 呼び出し元に `facts.value("locations", "worktrees", "path")`・`Git(cwd).common_dir()`・`"--absolute-git-dir"` を足すと落ちる。`rules.json` に無いモジュール名を書くと落ちる |
+| `check` | 置き換えた後の `src/ndf/` で違反が 0 件 | `facts.value("locations", x, "env")` を違反にしない。例外のモジュールの中の `common_dir()` を違反にしない。例外でないモジュールの `places.common_dir(cwd)` を違反にしない | 呼び出し元に `facts.value("locations", "worktrees", "path")`・`Git(cwd).common_dir()`・`"--absolute-git-dir"` を足すと落ちる。`rules.json` に無いモジュール名を書くと落ちる |
 | `_table_shape` | 今の表で 0 件 | `class` の無い `state` の行を違反にしない | 起点 `main` で `tracked` が偽の行から `class` を消す・`ignored_by` に表に無い id か、自分も `ignored_by` を持つ行の id を書く・子のパスを親の外にすると落ちる |
 
 ## 手順書・用語集・README
