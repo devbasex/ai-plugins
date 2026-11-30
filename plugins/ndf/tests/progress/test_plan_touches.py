@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import fcntl
 import json
 import threading
@@ -485,3 +486,136 @@ def test_a_list_that_cannot_be_read_ends_with_an_unknown_final_after_the_attempt
     view, rows = _view(running)
     assert all(view.touches[(n, "r1")].final_seq for n in ("a", "b"))
     assert view.retries[("a", "r1", "diff")] == (3, None) and rows["a"][0].state == "completed"
+
+
+# --- 重なりの組・実装の待ち・完了の判定（DB を使わない） ------------------------------------------
+
+
+def _lane_view(*names, records=(), marked=(), after=None, machine="p", repo="o/r", **more):
+    """レーン名の並びの計画。records は (レーン, 設計の一覧, 変えたファイル)、after はレーン → after の並び。"""
+    specs = {
+        n: lane.LaneSpec(n, f"{machine}-{n}", "sprint", (f"src/{n}",), tuple((after or {}).get(n, ())), touches_from_design=n in marked)
+        for n in names
+    }
+    touched = {
+        (n, "r1"): lane.RowTouches(design_seq=3 if design is not None else 0, design=design, changed=frozenset(changed))
+        for n, design, changed in records
+    }
+    modes = frozenset({"standard"})
+    return lane.PlanView(machine, machine, "running", (), {}, None, specs, repo=repo, touches=touched, design_modes=modes, **more)
+
+
+def _row(state="running", **more):
+    return lane.LaneRow("r1", {"kind": "sprint", "issues": []}, state, **more)
+
+
+def _side(view, **rows):
+    return lane.PlanSide(view, {n: [rows.get(n, _row())] for n in view.lanes})
+
+
+def _every(side):
+    return {lane.RowRef(side.view.machine_id, n, "r1") for n in side.view.lanes}
+
+
+@pytest.mark.parametrize(
+    "a,b,files,scoped",
+    [
+        # 変えたファイルと設定の glob は、変えたファイルのパス
+        (((), ("src/x/a.py",)), (("src/**/[ab].py",), ()), ("src/x/a.py",), 0),
+        # 変えたファイルどうし
+        ((("p.py",), ("same.py",)), (("q.py",), ("same.py",)), ("same.py",), 0),
+        # 設定の接頭辞どうしは、長い方
+        ((("src/",), ()), (("src/main.py",), ()), ("src/main.py",), 1),
+        # glob どうしは、向きに依らない 1 つの値
+        ((("src/*.py",), ()), (("src/a*",), ()), ("src/*.py & src/a*",), 1),
+    ],
+)
+def test_an_overlap_names_the_files_the_same_way_in_both_directions(a, b, files, scoped):
+    def view(first, second):
+        specs = {n: lane.LaneSpec(n, f"m-{n}", "sprint", scope or ("only/" + n,)) for n, (scope, _) in (("a", first), ("b", second))}
+        touched = {(n, "r1"): lane.RowTouches(changed=frozenset(changed)) for n, (_, changed) in (("a", first), ("b", second))}
+        return lane.PlanView("p", "p", "running", (), {}, None, specs, repo="o/r", touches=touched)
+
+    for first, second in ((a, b), (b, a)):
+        side = _side(view(first, second))
+        [got] = lane.overlap_pairs(side, (), _every(side))
+        assert (got.own.lane, got.files, len(got.scope_files)) == ("a", files, scoped)
+
+
+def test_ordered_rows_other_repositories_and_rows_started_after_the_end_are_not_compared():
+    records = [("a", ("x.py",), ()), ("b", ("x.py",), ())]
+    ordered = _side(_lane_view("a", "b", records=records, after={"b": ("a",)}), a=_row("pending"), b=_row("pending"))
+    assert lane.overlap_pairs(ordered, (), _every(ordered)) == []
+    own = _side(_lane_view("a", records=records[:1]))
+    other = _side(_lane_view("b", records=records[1:], machine="q", repo="o/other"))
+    assert lane.overlap_pairs(own, [other], _every(own)) == []
+    # 別の計画の行は実行中になって初めて相手になる
+    same_repo = _lane_view("b", records=records[1:], machine="q")
+    assert lane.overlap_pairs(own, [_side(same_repo, b=_row("pending"))], _every(own)) == []
+    assert len(lane.overlap_pairs(own, [_side(same_repo)], _every(own))) == 1
+    t0, t1 = datetime(2026, 11, 1, tzinfo=UTC), datetime(2026, 11, 2, tzinfo=UTC)
+    ended = _row("completed", started_at=t0, started_seq=1, ended_at=t0)
+    late = _row(started_at=t1, started_seq=1)
+    assert lane.overlap_pairs(_side(_lane_view("a", records=records[:1]), a=late), [_side(same_repo, b=ended)], _every(own)) == []
+
+
+def test_an_after_added_and_removed_between_comparisons_is_seen():
+    log = (lane.ScopeChange(1, "b", after=()), lane.ScopeChange(5, "b", after=("a",)), lane.ScopeChange(7, "b", after=()))
+    view = _lane_view("a", "b", scope_log=log)
+    rows = {"a": [_row("pending")], "b": [_row("pending")]}
+    a, b = lane.RowRef("p", "a", "r1"), lane.RowRef("p", "b", "r1")
+    assert lane.ordered_since(view, rows, a, b, 3) and not lane.ordered_since(view, rows, a, b, 7)
+    assert not lane.ordered_since(view, rows, a, lane.RowRef("q", "b", "r1"), 3)
+
+
+def test_a_marked_row_waits_for_its_design_record_its_comparison_and_an_open_notice():
+    rows = {"a": [_row("pending")], "b": [_row("pending")]}
+    waits = lambda view, name="a": lane.implementation_wait(view, rows, name, "r1")  # noqa: E731
+    assert waits(_lane_view("a", "b", marked=("a",))) == ["touches_design"]
+    recorded = _lane_view("a", "b", marked=("a",), records=[("a", ("x.py",), ())])
+    assert waits(recorded) == ["touches_compare"]
+    compared = _lane_view("a", "b", marked=("a",), records=[("a", ("x.py",), ())], seen={"p": 3})
+    assert waits(compared) == [] and waits(_lane_view("a", "b")) == []
+    body = {"kind": "touches_overlap", "lane": "a", "row": "r1", "design_files": ["x.py"], "with": {"plan": "p", "lane": "b", "row": "r1"}}
+    told = _lane_view("a", "b", requests={"q1": lane.Request("q1", "a", body, None)})
+    assert waits(told) == waits(told, "b") == ["touches_overlap:q1"]
+    # 変えたファイルだけの知らせでは待たせず、開いたままでも計画は完了する（#4295 の 5）
+    diff = _lane_view("a", "b", requests={"q1": lane.Request("q1", "a", {**body, "design_files": []}, None)})
+    assert waits(diff) == []
+    done = {n: [_row("completed")] for n in ("a", "b")}
+    assert lane.plan_complete(told, done)
+
+
+def test_a_peer_that_cannot_be_read_holds_the_plan_until_the_attempts_run_out():
+    done = {"a": [_row("completed", started_seq=1)]}
+    final = {("a", "r1"): lane.RowTouches(final_seq=4)}
+
+    def complete(owed, fresh=4):
+        view = lane.PlanView("p", "p", "running", (), {}, None, _lane_view("a").lanes, touches=final, fresh_seen={"p": fresh}, owed=owed)
+        return lane.plan_complete(view, done, True)
+
+    assert complete({}) and not complete({}, fresh=3)
+    assert not complete({"q": {"failures": 2, "skipped": 0}}) and complete({"q": {"failures": 3, "skipped": 0}})
+    assert not complete({"q": {"failures": 3, "skipped": 1}})
+    assert complete({"q": {"failures": 3, "skipped": 1, "final_tried": True}})
+
+
+def test_an_answered_overlap_is_not_told_again_until_it_grows_or_comes_back():
+    own, other = lane.RowRef("p", "a", "r1"), lane.RowRef("p", "b", "r1")
+    scoped = ({"label": "x.py", "own": "x.py", "other": "x.py"},)
+    overlap = lane.Overlap(own, other, ("x.py",), scoped)
+    first = decide.overlap_notices(_lane_view("a", "b"), [overlap], {own})
+    [body] = first.open
+    assert body["design_files"] == body["added"] == ["x.py"]
+    answered = {"q1": lane.Request("q1", "a", body, None, closed="並行してよい")}
+    view = _lane_view("a", "b", requests=answered, design_overlaps=first.design_overlaps)
+    assert decide.overlap_notices(view, [overlap], {own}).open == ()
+    # 観測と観測の間に重なりを解いて戻すと、再発として開く
+    log = (lane.ScopeChange(5, "a", files=("other",)), lane.ScopeChange(6, "a", files=("x.py",)))
+    again = decide.overlap_notices(dataclasses.replace(view, scope_log=log), [overlap], {own})
+    assert [b["added"] for b in again.open] == [["x.py"]]
+    grown = lane.Overlap(own, other, ("x.py", "y.py"), scoped)
+    [more] = decide.overlap_notices(view, [grown], {own}).open
+    assert (more["files"], more["added"], more["design_files"], more["source"]) == (["x.py", "y.py"], ["y.py"], [], "diff")
+    gone = decide.overlap_notices(view, [], {own})
+    assert [o["files"] for o in gone.design_overlaps] == [[]]
