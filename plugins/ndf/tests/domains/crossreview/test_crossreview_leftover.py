@@ -378,7 +378,7 @@ def test_issue_3780_5_touched_since_has_added_rewritten_and_the_neighbours_of_re
 
 
 def test_touched_since_does_not_read_the_line_diff_it_is_given(monkeypatch: pytest.MonkeyPatch) -> None:
-    """比較基点が起点と同じラウンドは、`since_diff` の返りを渡して `since..head` の行の差分を読み直さない。"""
+    """比較基点が起点と同じラウンドは、ラウンドの差分の本文を渡して `since..head` の行の差分を読み直さない。"""
     spans: list[str] = []
     monkeypatch.setattr(git.Git, "run_bytes", lambda self, *args: spans.append(args[-1]) or b"")
     text = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x\n+y\n"
@@ -586,3 +586,52 @@ def test_issue_3780_a_base_change_that_adds_files_is_not_sorted(
     code, got = _run(capsys, monkeypatch, fake, wt, "--base", "origin/target")
     assert code == 0, got
     assert fake.calls.count("claude") == fixes
+
+
+def test_issue_4850_18_findings_outside_the_pr_changes_are_parked_but_not_an_unknown_redline() -> None:
+    """#4850 の条件 18: マージ先の変更への指摘と帰属を判定できない指摘は残し、判定できない `redline` の指摘は残さない。出し直しの
+    どれかが PR の変更を指せば残さない。"""
+    journal = journal_mod.FindingJournal()
+    journal.enter(
+        2,
+        [
+            _told("main の行", severity="critical", path="base.py", line=1),
+            _told("判定できない行", path="unknown.py", line=1),
+            _told("判定できない承認の要る行", path="unknown.py", line=2),
+            _told("PR の行", path="pr.py", line=1),
+            _told("両方の行", path="base.py", line=2),
+            _told("両方の行", path="pr.py", line=2),
+        ],
+    )
+    journal.rows["r2-3"][fin.REDLINE] = True
+    parked = journal.park_merged(list(journal.rows), lambda row: row["path"].removesuffix(".py"))
+    assert parked == ["r2-1", "r2-2"]
+    assert [leftover_decide._parked_reason(journal.rows[fid]) for fid in parked] == [
+        leftover_decide.PARKED_BASE,
+        leftover_decide.PARKED_UNKNOWN,
+    ]
+    # `redline` は修正担当へ渡さず人の承認を待つ。直さずに残した扱いにはしない
+    assert PARKED not in journal.rows["r2-3"] and [r["id"] for r in journal.handable()] == ["r2-4", "r2-5"]
+
+
+@pytest.mark.parametrize(
+    "marks",
+    [
+        *(pytest.param({"protect": [kind]}, id=kind) for kind in criteria_decide.protect_kinds()),
+        pytest.param({"check": {"tracks": ["secret"]}}, id="tracked"),
+    ],
+)
+def test_issue_4850_18_an_unknown_finding_of_a_protect_kind_is_not_parked(marks: dict) -> None:
+    """#4850 の決定 8: 帰属を判定できない指摘のうち保護の種類を持つものは残さない。マージ先の変更と分かる指摘は残す。"""
+    journal = journal_mod.FindingJournal()
+    journal.enter(
+        2,
+        [
+            _told("判定できない行", severity="critical", path="unknown.py", line=1),
+            _told("main の行", severity="critical", path="base.py", line=1),
+        ],
+    )
+    for row in journal.rows.values():
+        row |= marks
+    assert journal.park_merged(list(journal.rows), lambda row: row["path"].removesuffix(".py")) == ["r2-2"]
+    assert [r["id"] for r in journal.handable()] == ["r2-1"]

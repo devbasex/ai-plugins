@@ -1,7 +1,8 @@
 """変更の読み取りと、PR が足した MVV の根拠の記述の確かめ（#4076）。
 
 `base...HEAD` で変わったファイルと、Markdown の本文・セクション、差分とそのファイルごとの行を読む。2 ラウンド目以降に渡す
-前の head からの差分と、比較基点の変化で新しく PR の変更になったファイル、線引きに使う変えた行（#3780）も読む。差分の行の番号は git の
+前の head からの差分（マージ先のマージで入った変更を差し引く。#4850）と、比較基点の変化で新しく PR の変更になったファイル、線引きに使う
+変えた行（#3780）も読む。差分の行の番号は git の
 数え方（`\\n` だけで区切る）なので、Markdown の解析の行の番号（`\\r` でも区切る）とは `_markdown_rows` で対応させる。
 
 根拠の記述は、`- 根拠: Value 5（MVV バージョン 11）` のように、決定がどの MVV の項目に基づくかを書いた行である。`citations` が、
@@ -357,7 +358,7 @@ class _Delta(NamedTuple):
 
 
 # 差分の範囲から、その一覧（変わったファイルと、そのうち行で比べられないもの）。呼び手が空の辞書を作り、同じラウンドの
-# `new_in_pr` と `since_diff` へ渡して、同じ範囲の一覧を 2 回読まない
+# `new_in_pr` と `with_new_in_pr` へ渡して、同じ範囲の一覧を 2 回読まない
 Listings = dict[str, tuple[dict[str, _Entry], frozenset[str]]]
 
 
@@ -572,46 +573,113 @@ def _diff_of(g: git.Git, span: str, paths: Sequence[str]) -> str:
     return g.run_bytes("--literal-pathspecs", *_DIFF, span, "--", *paths).decode("utf-8", errors="replace")
 
 
-def _pr_paths(g: git.Git, previous: Range, current: Range, listed: Listings) -> list[str]:
-    """PR が前のラウンドの時点か今に変えるファイル（改名の元のパスを含む）。"""
-    seen, _ = _span_listing(g, f"{previous.base}...{previous.head}", listed)
-    now, _ = _span_listing(g, f"{current.base}...{current.head}", listed)
-    return sorted({p for e in (*seen.values(), *now.values()) for p in (e.old, e.new)})
+# --- マージ先のマージを差し引いた差分（#4850 の決定 8）---------------------------------------------
+
+# 衝突して帰属を判定できないファイルの差分の前に置く行の言葉
+UNKNOWN_MARK = "帰属を判定できない"
 
 
-def _added_paths(g: git.Git, current: Range, added: Sequence[str], listed: Listings) -> list[str]:
-    """`added` のうち今の PR の差分として渡すパス（改名は元のパスを含む）。`added` が空なら一覧を読まない。"""
+class MergedDiff(NamedTuple):
+    """相手役へ渡すラウンドの差分と、その行の帰属。`tree` は起点とマージ先をマージしたツリー（起点より後にマージ先のマージが
+    無ければ None で、`text` は `start..head` の差分そのもの）。`rows` は `text` の変更行、`base_rows` はマージ先の側だけが変えた行、
+    `unknown` は衝突したファイルの塊の行（どれも head の行の番号）。`added` は `with_new_in_pr` で足したファイルのパス。"""
+
+    start: str
+    head: str
+    text: str = ""
+    tree: Optional[str] = None
+    rows: Mapping[str, frozenset[int]] = {}
+    base_rows: Mapping[str, frozenset[int]] = {}
+    unknown: Mapping[str, tuple[range, ...]] = {}
+    added: tuple[str, ...] = ()
+
+
+def _added_rows(hunks: Mapping[str, Sequence[Hunk]]) -> dict[str, frozenset[int]]:
+    """行の差分の、足した行と書き換えた行の head の側の番号。"""
+    return {path: frozenset(n for n, _ in _changed_rows(found)[0]) for path, found in hunks.items()}
+
+
+def _without(found: Mapping[str, frozenset[int]], others: Mapping[str, frozenset[int]]) -> dict[str, frozenset[int]]:
+    """`found` の行の番号から、同じパスの `others` の番号を除く。"""
+    return {path: rows - others[path] if path in others else rows for path, rows in found.items()}
+
+
+def _merged_tree(g: git.Git, ours: str, theirs: str) -> tuple[str, tuple[str, ...]]:
+    """`ours` と `theirs` をメモリの上でマージしたツリーと、衝突したファイル。作業場所と index は変えない。終了コード 1 は衝突の
+    ほか解決できない参照でも返るので、ツリーの ID が出たかで見分ける。"""
+    why = "git merge-tree --write-tree でマージ先のマージを差し引けない（git は 2.38 以降が要る）"
+    try:
+        raw = g.run_bytes("merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs, codes=(0, 1))
+        tree, *conflicted = git.decode_output(raw).split("\0")
+        if not git.FULL_SHA.match(tree):
+            raise git.GitError(f"{ours} と {theirs} をマージしたツリーが出ない")
+    except git.GitError as exc:
+        raise git.GitError(f"{why}。{g.run('version').strip()}: {exc}") from None
+    return tree, tuple(dict.fromkeys(p for p in conflicted if p))
+
+
+def _hunk_rows(hunk: Hunk) -> range:
+    """hunk に載る head の側の行の番号。"""
+    return range(hunk.head, hunk.head + sum(x.head is not None for x in hunk.lines))
+
+
+def merged_since(g: git.Git, start: str, head: str, base: str, target: Optional[str] = None) -> MergedDiff:
+    """起点 `start` から `head` までの差分から、起点より後にマージ先 `base` のマージで入った変更を行の単位で差し引く。`start` は
+    `head` の祖先であること。`target` は求め済みの `base` と `head` の merge-base（無ければここで求める）。衝突したファイルは `start..head` の差分にし、その塊を帰属を判定できないと記録する。"""
+    # 同じ SHA どうしの差分は空なので Git を起動しない
+    if start == head:
+        return MergedDiff(start, head)
+    # `head` が含むマージ先の最新のコミット。`head` そのもの（PR がマージ先に入った後）なら差し引かない
+    target = target or g.merge_base(head, base)
+    if target in (start, head) or g.is_ancestor(target, start):
+        return MergedDiff(start, head, review_diff(g, start, head))
+    tree, conflicted = _merged_tree(g, start, target)
+    excluded = [f":(top,exclude,literal){path}" for path in conflicted]
+    text = g.run_bytes(*_DIFF, tree, head, "--", ":/", *excluded).decode("utf-8", errors="replace")
+    rows = _added_rows(_parsed_hunks(text))
+    since = _added_rows(_span_hunks(g, f"{start}..{head}"))
+    base_rows = _without({p: found for p, found in since.items() if p not in conflicted}, rows)
+    unknown: dict[str, tuple[range, ...]] = {}
+    for path in conflicted:
+        one = _diff_of(g, f"{start}..{head}", [path])
+        unknown[path] = tuple(_hunk_rows(h) for found in _parsed_hunks(one).values() for h in found)
+        text += f"# {UNKNOWN_MARK}（マージ先のマージと衝突した。次のファイルの塊）: {path!r}\n{one}"
+    return MergedDiff(start, head, text, tree, rows, base_rows, unknown)
+
+
+def with_new_in_pr(g: git.Git, merged: MergedDiff, current: Range, added: Sequence[str], listed: Listings) -> MergedDiff:
+    """`merged` に、比較基点が変わって新しく PR の変更になったファイル `added`（`new_in_pr` の返り。#3780）の今の PR の差分
+    （改名は元のパスを含む）を続ける。`added` が空なら git を起動しない。"""
     if not added:
-        return []
+        return merged
     now, _ = _span_listing(g, f"{current.base}...{current.head}", listed)
-    return _with_old_paths(now, added)
+    paths = _with_old_paths(now, added)
+    text = _diff_of(g, f"{current.base}...{current.head}", paths)
+    fresh = _added_rows(_parsed_hunks(text))
+    both = {p: merged.rows[p] | fresh[p] for p in merged.rows.keys() & fresh.keys()}
+    rows = {**fresh, **merged.rows, **both}
+    return merged._replace(text=merged.text + text, rows=rows, base_rows=_without(merged.base_rows, fresh), added=tuple(paths))
 
 
-def since_files(g: git.Git, previous: Range, current: Range, added: Sequence[str], listed: Listings) -> tuple[str, ...]:
-    """`since_diff` が渡すファイルのパス（改名の元のパスを含む）。比較基点が違えば、前の head からの変更のうち PR が変える
-    ファイルに `added` の分を足す（ベースのマージで入った PR に関係の無いファイルを含めない）。"""
+def handed_files(g: git.Git, merged: MergedDiff) -> tuple[str, ...]:
+    """`merged` の差分に載るファイルのパス（改名の元のパスを含む）。"""
+    if merged.start == merged.head:
+        return merged.added
     # 改名の元のパスも差分に出るので、改名を検出せずに読む
-    since = g.changed_files(previous.head, current.head, "--no-renames")
-    if previous.base != current.base:
-        paths = set(_pr_paths(g, previous, current, listed))
-        since = [p for p in since if p in paths]
-    return (*since, *_added_paths(g, current, added, listed))
+    names = g.diff_between(merged.tree or merged.start, merged.head, "--name-only", "-z", NO_RENAMES, "--no-relative")
+    return (*(p for p in names.split("\0") if p), *merged.added)
 
 
-def since_diff(g: git.Git, previous: Range, current: Range, added: Sequence[str], listed: Listings) -> str:
-    """前の head からの差分に、`added`（`new_in_pr` の返り）の今の PR の差分を続けて返す（#3780）。比較基点が違えば、
-    前の head からの差分を PR が前のラウンドの時点か今に変えるファイルに絞る（ベースのマージで入った PR に関係の無い変更を
-    読ませない）。比較基点が同じなら、前の head からの差分に出るファイルはどれも PR の変更なので、一覧を読まない。"""
-    if previous.base == current.base:
-        return review_diff(g, previous.head, current.head)
-    paths = _pr_paths(g, previous, current, listed)
-    # パスの指定の無い `git diff` は全差分になるので、絞るファイルが無ければ打たない
-    if not paths:
-        return ""
-    text = _diff_of(g, f"{previous.head}..{current.head}", paths)
-    if added:
-        text += _diff_of(g, f"{current.base}...{current.head}", _added_paths(g, current, added, listed))
-    return text
+def attribution(merged: MergedDiff, path: Optional[str], line: Optional[int]) -> str:
+    """指摘の場所が、PR の変更・マージ先の変更・判定できないのどれか（`leftover_decide` の FROM_*）。マージ先の側だけが変えた行の
+    ほかは PR の変更にする（行の無い指摘と、どちらも変えていない行は、今の扱いのまま修正担当へ渡す）。"""
+    if path is None or line is None:
+        return leftover_decide.FROM_PR
+    path = leftover_decide.plain_path(path)
+    if path in merged.unknown and any(line in rows for rows in merged.unknown[path]):
+        return leftover_decide.FROM_UNKNOWN
+    from_base = path in merged.base_rows and line in merged.base_rows[path]
+    return leftover_decide.FROM_BASE if from_base else leftover_decide.FROM_PR
 
 
 def _touched_rows(block: _Block) -> range:
@@ -640,7 +708,7 @@ def touched_since(
     """`since` の後、今の head（`current.head`）までに変わったファイルと、head の側の変えた行の番号、今の PR の差分
     （`current`）に載る head の側の行の番号（#3780）。行で比べられないファイルは行を持たない。`listed` は同じラウンドで読んだ
     一覧（`new_in_pr` が読んだ範囲なら読み直さない）。`since_lines` は取得済みの `since..head` の行の差分（比較基点が起点と
-    同じラウンドの `since_diff` の返り）、`pr_lines` は取得済みの `current.base...current.head` の全差分（`review_diff` の返り）。
+    同じラウンドでマージ先のマージが無い `merged_since` の本文）、`pr_lines` は取得済みの `current.base...current.head` の全差分（`review_diff` の返り）。
     渡せばその行の差分を読み直さない（ファイルから読むときは改行を変換しない）。コミットが手元に無ければ `git.GitError`。"""
     span = f"{since}..{current.head}"
     entries, _ = _span_listing(g, span, listed)

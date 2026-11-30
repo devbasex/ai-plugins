@@ -5,11 +5,13 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from ndf.domains.crossreview import reviewed_pr, threads
+from ndf.adapters import git
+from ndf.domains.crossreview import changes, leftover_decide, reviewed_pr, threads
 
 from ._repos import BRANCH, Repos, commit, sh
 from .test_crossreview_run import PR, Fake, Recording, _push_to_pr, _run, _state
@@ -212,3 +214,139 @@ def test_issue_4850_7_a_signed_off_commit_is_reported_as_the_reviewed_head(wt: P
         head = got["outputs"]["signed_off"]["commit"]
         assert head == got["outputs"]["reviewed"]["head"] != _state(fake.state_dir)["rounds"][-1]["head"]
         assert (out.read_text().strip(), pr_out.read_text().strip()) == (head, f"{hub.port.repo_name}#{PR}")
+
+
+def _lines(changed: dict[int, str] | None = None) -> str:
+    return "".join(f"{(changed or {}).get(i, f'line {i}')}\n" for i in range(1, 41))
+
+
+def _merge_main_into_pr(repos: Repos, resolve: str | None = None) -> None:
+    """別の書き手が PR のブランチへ `origin/main` をマージして送る。`resolve` は衝突した `shared.txt` の解いた中身。"""
+    sh(repos.other, "fetch", "-q", "origin")
+    if resolve is None:
+        sh(repos.other, "merge", "-q", "--no-edit", "origin/main")
+    else:
+        assert subprocess.run(["git", "merge", "-q", "--no-edit", "origin/main"], cwd=repos.other, capture_output=True).returncode
+        commit(repos.other, "shared.txt", resolve, "衝突を解く")
+    _send(repos)
+
+
+def _send(repos: Repos) -> None:
+    """別の書き手のブランチをそのまま送る（`_push_to_pr` は rebase するので、マージのコミットが消える）。"""
+    sh(repos.other, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+    sh(repos.main, "fetch", "-q", "origin")
+
+
+def _push_main(repos: Repos, files: dict[str, str]) -> None:
+    sh(repos.main, "checkout", "-q", "--detach", "origin/main")
+    for name, text in files.items():
+        commit(repos.main, name, text, f"main の {name}")
+    sh(repos.main, "push", "-q", "origin", "HEAD:refs/heads/main")
+    sh(repos.main, "fetch", "-q", "origin")
+
+
+def _push_pr(repos: Repos, files: dict[str, str]) -> None:
+    sh(repos.other, "fetch", "-q", "origin")
+    sh(repos.other, "merge", "-q", "--ff-only", f"origin/{BRANCH}")
+    for name, text in files.items():
+        commit(repos.other, name, text, f"PR の {name}")
+    _send(repos)
+
+
+def _reviewed_once(repos: Repos, tmp_path: Path, capsys, monkeypatch, wt: Path, **mine: str) -> Path:
+    """`shared.txt` を main と PR の両方に置き、PR を 1 回レビューして収束させる。状態の保存先を返す。"""
+    _push_main(repos, {"shared.txt": _lines()})
+    sh(repos.other, "fetch", "-q", "origin")
+    sh(repos.other, "merge", "-q", "--no-edit", "origin/main")
+    commit(repos.other, "mine.txt", "PR のファイル\n", "PR")
+    for name, text in mine.items():
+        commit(repos.other, f"{name}.txt", text, f"PR の {name}")
+    _send(repos)
+    state_dir = tmp_path / "st"
+    _run(capsys, monkeypatch, Fake(state_dir, {"codex": [[]], "kiro": [[]]}), wt)
+    return state_dir
+
+
+def _found(path: str, line: int, text: str, **more: str) -> dict:
+    return {"text": text, "severity": "critical", "impact": "処理が止まる", "path": path, "line": line, **more}
+
+
+def test_issue_4850_17_18_lines_brought_by_the_merged_target_are_not_reviewed_nor_fixed(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """#4850 の条件 17・18: マージ先をマージした後の差分に、マージ先の側のファイルと行（同じファイルの別の行を含む）は入らず、
+    そこへの指摘は修正担当へ渡らずに直さずに残る。"""
+    state_dir = _reviewed_once(repos, tmp_path, capsys, monkeypatch, wt)
+    _push_main(repos, {"shared.txt": _lines({3: "main が変えた"}), "outside.txt": "main だけ\n"})
+    _push_pr(repos, {"shared.txt": _lines({30: "PR が変えた"})})
+    _merge_main_into_pr(repos)
+    said = [_found("shared.txt", 3, "main の行が壊れる"), _found("outside.txt", 1, "main のファイルが壊れる")]
+    fake = Recording(state_dir, {"codex": [said], "kiro": [[]]})
+    code, got = _run(capsys, monkeypatch, fake, wt)
+    diff = fake.inputs["round2.diff"]
+    assert "+PR が変えた" in diff and "+main が変えた" not in diff and "outside.txt" not in diff
+    assert "claude" not in fake.calls and (code, got["status"]) == (0, "ok")
+    rows = [r for r in _state(state_dir)["findings"] if r["round"] == 2]
+    assert [(r["parked"], r[leftover_decide.PARKED_MERGED]) for r in rows] == [(True, leftover_decide.PARKED_BASE)] * 2
+
+
+def test_issue_4850_17_a_commit_base_also_leaves_out_the_merged_target(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, hub
+) -> None:
+    """#4850 の条件 17: `--base` にコミットを渡した起動でも、PR のマージ先をマージして入ったファイルは差分に入らない。"""
+    hub.port.base_ref = "main"
+    sh(repos.other, "fetch", "-q", "origin")
+    start = commit(repos.other, "mine.txt", "PR\n", "PR")
+    _push_main(repos, {"outside.txt": "main だけ\n"})
+    _merge_main_into_pr(repos)
+    _push_pr(repos, {"later.txt": "後の直し\n"})
+    sh(repos.main, "fetch", "-q", "origin")
+    fake = Recording(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
+    code, got = _run(capsys, monkeypatch, fake, wt, "--base", start)
+    assert (code, got["status"]) == (0, "ok")
+    diff = fake.inputs["round1.diff"]
+    assert "+後の直し" in diff and "outside.txt" not in diff
+
+
+def test_issue_4850_17_conflicted_files_are_marked_and_their_findings_are_left_for_people(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """#4850 の条件 17・18: 起点とマージ先が衝突する履歴では、衝突しないファイルは差し引き、衝突したファイルの塊は「帰属を
+    判定できない」と書いて警告に載せ、そこへの指摘は直さずに残す。"""
+    state_dir = _reviewed_once(repos, tmp_path, capsys, monkeypatch, wt, shared=_lines({3: "PR が変えた"}))
+    _push_main(repos, {"shared.txt": _lines({3: "main が変えた"}), "outside.txt": "main だけ\n"})
+    _merge_main_into_pr(repos, resolve=_lines({3: "両方を合わせた"}))
+    fake = Recording(state_dir, {"codex": [[_found("shared.txt", 3, "合わせた行が壊れる")]], "kiro": [[]]})
+    code, got = _run(capsys, monkeypatch, fake, wt)
+    diff = fake.inputs["round2.diff"]
+    assert changes.UNKNOWN_MARK in diff and "+両方を合わせた" in diff and "outside.txt" not in diff
+    assert any("帰属を判定できない" in w for w in got["warnings"]) and "claude" not in fake.calls
+    rows = [r for r in _state(state_dir)["findings"] if r["round"] == 2]
+    assert [(r["parked"], r[leftover_decide.PARKED_MERGED]) for r in rows] == [(True, leftover_decide.PARKED_UNKNOWN)]
+
+
+def test_issue_4850_18_merged_attribution(wt: Path, repos: Repos) -> None:
+    """帰属は、PR の行が `pr`、マージ先だけの行が `base`、行の無い指摘が `pr`。マージが無ければ `<起点>..<HEAD>` と同じ。"""
+    g = git.Git.offline(repos.other)
+    _push_main(repos, {"shared.txt": _lines()})
+    sh(repos.other, "fetch", "-q", "origin")
+    sh(repos.other, "merge", "-q", "--no-edit", "origin/main")
+    start = commit(repos.other, "mine.txt", "PR\n", "PR")
+    plain_head = commit(repos.other, "shared.txt", _lines({30: "PR が変えた"}), "直し")
+    plain = changes.merged_since(g, start, plain_head, "origin/main")
+    assert plain.tree is None and plain.text == changes.review_diff(g, start, plain_head)
+    assert changes.attribution(plain, "shared.txt", 3) == "pr"
+    _push_main(repos, {"shared.txt": _lines({3: "main が変えた"})})
+    sh(repos.other, "fetch", "-q", "origin")
+    sh(repos.other, "merge", "-q", "--no-edit", "origin/main")
+    merged = changes.merged_since(g, start, sh(repos.other, "rev-parse", "HEAD").strip(), "origin/main")
+    assert merged.tree is not None and not merged.unknown
+    asked = [("shared.txt", 30), ("shared.txt", 3), ("shared.txt", None), ("shared.txt", 20)]
+    assert [changes.attribution(merged, p, n) for p, n in asked] == ["pr", "base", "pr", "pr"]
+
+
+def test_issue_4850_17_a_git_without_merge_tree_stops(repos: Repos) -> None:
+    """`git merge-tree` がツリーを返さなければ（引数の誤り・git 2.38 より前）`GitError` で止める。"""
+    g = git.Git.offline(repos.other)
+    with pytest.raises(git.GitError, match="2.38"):
+        changes._merged_tree(g, "HEAD", "nosuch")
