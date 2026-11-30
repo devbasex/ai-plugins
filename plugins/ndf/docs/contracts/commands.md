@@ -393,6 +393,7 @@
 | `ndf relay context report` | `--work`（string・任意）: 集計する作業の識別子<br>`--all`（boolean・任意）: 記録にあるすべての作業を集計する<br>`--since`（string・任意）: この日（YYYY-MM-DD）以降の判定の行だけを読む<br>`--from`（string・任意）: この時刻（ISO 8601）からの呼び出しと行だけを数える<br>`--until`（string・任意）: この時刻（ISO 8601）までの呼び出しと行だけを数える |
 | `ndf relay context resolve` | 引数を受けない |
 | `ndf relay decide` | 引数を受けない |
+| `ndf relay denials-reset` | `name`（string・必須・位置）: 拒否の通算を戻す名前つきのラッパー（レーンでは "$NDF_RELAY_NAME"） |
 | `ndf relay install` | `--replace-old`（boolean・任意）: 旧い NDF の複製を置き換える（旧いラッパーが動いていれば断る） |
 | `ndf relay ls` | `--activity`（boolean・任意）: 動いている行に conductor の活動（turn_done・moved・background）も載せる |
 | `ndf relay mark` | `session_id`（string・必須・位置） |

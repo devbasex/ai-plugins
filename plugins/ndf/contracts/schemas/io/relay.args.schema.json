@@ -527,6 +527,25 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "denials-reset",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "name": {
+          "type": "string",
+          "description": "拒否の通算を戻す名前つきのラッパー（レーンでは \"$NDF_RELAY_NAME\"）",
+          "x-ndf-positional": true
+        }
+      },
+      "required": [
+        "subcommand",
+        "name"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "install",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
