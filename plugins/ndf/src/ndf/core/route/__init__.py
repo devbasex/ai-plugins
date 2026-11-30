@@ -451,11 +451,26 @@ def rendered(t: Template, given: Mapping[str, Value], *, local_tests: bool = Tru
     values = resolve(t, given, local_tests=local_tests)
     shape = _by_body_from(_by_refactor_gate(t.name, expanded(t, local_tests=local_tests), values), values)
     plan = _fill(shape, values)
+    _drop_empty_touches(plan)
     try:
         model.parse(plan)
     except model.PlanError as exc:
         raise RouteError(f"テンプレート {t.name} から組んだプランが誤り: {exc}") from None
     return plan, list(dict.fromkeys(work_names(shape)))
+
+
+def _drop_empty_touches(plan: dict[str, Any]) -> None:
+    """プランの `touches` から空の文字列を除き、残りが無ければキーを外す。
+
+    キューはキーの無いプランをすべてと重なるとみなし、空の並びはどれとも重ならないとみなすので、空の並びは残さない（#2037）。
+    """
+    if "touches" not in plan:
+        return
+    left = [t for t in plan["touches"] if t]
+    if left:
+        plan["touches"] = left
+    else:
+        del plan["touches"]
 
 
 # テンプレートの中で、作業の名前を後ろに置く worker の起動の差し込み

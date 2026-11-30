@@ -447,6 +447,7 @@ def _held_lineup(held: Mapping[str, Any]) -> Optional[Lineup]:
                 "after": tuple(u["after"] if "after" in u else ()),
                 "task_ids": tuple((str(t), int(i)) for t, i in (u["task_ids"] if "task_ids" in u else ())),
                 "digests": tuple((int(i), str(d)) for i, d in (u["digests"] if "digests" in u else [])),
+                "touches": tuple(str(t) for t in (u["touches"] if "touches" in u else ())),
             }
         )
         for u in held["units"]
@@ -737,6 +738,8 @@ def unit_run(ctx: Context, unit: Unit, worktree: Path, round_dir: Path, start: O
         route_acceptance.PARAM: acceptance_args(unit, run_mark, units_criteria.mode_of(ctx.run)),
         "review": launch_scripts.unit_review_launch(ctx.repo, ctx.review),
         "unit_file": unit_file,
+        # 単位の触る範囲。空なら（補った単位・前の版の units.json）プランは touches を持たず、すべてのプランと重なる
+        "touches": list(unit.touches),
     }
     drop = ["done-check"]
     if ctx.unit_ci["required"]:

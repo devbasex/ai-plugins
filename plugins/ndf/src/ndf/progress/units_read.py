@@ -77,4 +77,5 @@ def unit_json(unit: Unit) -> dict[str, Any]:
         "after": list(unit.after),
         "task_ids": [list(t) for t in unit.task_ids],
         "digests": [list(d) for d in unit.digests],
+        "touches": list(unit.touches),
     }

@@ -478,6 +478,7 @@ def lineup_from_files(views: Sequence[ud.View], files: Sequence[ud.UnitFile]) ->
                 tuple(keys[(file, name)] for file, name, _ in v.after),
                 v.merge,
                 tuple((t.id, t.issue) for t in held),
+                touches=tuple(v.touches),
             )
         )
     return tuple(units)
