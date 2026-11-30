@@ -22,7 +22,7 @@
   "metadata": {
     "ndf": {
       "stage": "確定仕様化",
-      "phase": "close",
+      "phase": "spec",
       "inputs": [
         "issues",
         "worktree",

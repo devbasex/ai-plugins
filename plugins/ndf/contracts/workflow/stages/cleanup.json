@@ -22,7 +22,6 @@
   "metadata": {
     "ndf": {
       "stage": "クリーンアップ",
-      "phase": "release",
       "inputs": [
         "worktree",
         "branch"

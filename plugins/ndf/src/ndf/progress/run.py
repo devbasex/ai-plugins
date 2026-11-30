@@ -46,6 +46,7 @@ from ndf.progress import (
     issue_values,
     model,
     redo,
+    run_view,
     stages,
     store,
     units_guard,
@@ -74,6 +75,7 @@ from ndf.progress.run_view import (
     ORGANIZER,
     STARTED,
     STEP_EVENT,
+    TABLE_FACTS,
     StageAnswers,
     View,
     completion_sync_drafts,
@@ -198,20 +200,21 @@ def _running_move(v: View, s: stages.StageDef) -> Move:
 
 
 def decide(v: View) -> Move:
-    """事象を畳み込んだ表だけから次の 1 手を決める。終わった行（終了・無効・中止）は飛ばす。"""
+    """事象を畳み込んだ表だけから次の 1 手を決める。終わった行は飛ばし、動いている・失敗した工程を候補（`run_view.phase_candidates`）より
+    先に返す。ただし依存する前の工程を開き直した（#4520）工程は候補の後に回す（`run_view.stage_ready`。候補が無ければ返す）。"""
     if model.is_terminal(v.whole):
         return Move(Action.DONE)
-    rows = v.rows
-    for s in v.snap.stages:
-        state = rows[s.name].state if s.name in rows else None
-        if model.is_terminal(state):
-            continue
-        if state == "failed":
-            return Move(Action.FAILED, s, event=last_event(v.row_events(s.name), FAILED))
-        if state == "running":
-            return _running_move(v, s)
-        return Move(Action.START, s)
-    return Move(Action.COMPLETE)
+    held = [s for s in v.snap.stages if run_view.stage_state(v, s) in ("failed", "running")]
+    ready = [s for s in held if run_view.stage_ready(v, s)]
+    offered = () if ready else run_view.phase_candidates(v)
+    if offered:
+        return Move(Action.START, offered[0], candidates=offered)
+    if not held:
+        return Move(Action.COMPLETE)
+    s = (ready or held)[0]
+    if run_view.stage_state(v, s) == "failed":
+        return Move(Action.FAILED, s, event=last_event(v.row_events(s.name), FAILED))
+    return _running_move(v, s)
 
 
 # --- 結果 JSON ------------------------------------------------------------------------------
@@ -358,6 +361,12 @@ class Env:
     ended: Callable[[Any, str], Any] = lambda _conn, _machine_id: None  # スプリントの完了と同じトランザクションで打つ
     # スプリントが計画のレーンの行にあるか（読み手役のステップを済ませる判定。レーンは `ndf.progress.gate.lane_env` が読む）
     in_lane: Callable[[store.Store, str], bool] = lambda _st, _machine_id: False
+    # フェーズの境の口（#4050。`run_view.choose_phase`）: 最初の工程の手前（None は計画の外）・全候補が待つとき・書かずに今の待ちを読む
+    hold: Callable[[Any, str, stages.StageDef, str, Optional[list[str]]], Any] = lambda _conn, _mid, _s, _phase, _paths: None
+    hold_all: Callable[[Any, str, list[Any]], Any] = lambda _conn, _mid, _items: None
+    peek: Callable[[Any, str], Any] = lambda _conn, _mid: None
+    # 待つ間に変わったファイルを確かめて続ける記録（`next --drift-reviewed`。計画の外では何もしない）
+    review_drift: Callable[[Any, str, str], Any] = lambda _conn, _mid, _reason: None
     # 記録した承認を今の対象に照らす口と、読んだ対象を捨てる口（GitHub を読むのは `ndf.progress.gate`）
     standing: approval_decide.StandingOf = approval_decide.unreadable_standing
     # 手で終えたデプロイの回答待ちを終える前に、リリース記録と CD の結果を確かめ直す口（GitHub を読むのは `ndf.progress.gate`）
@@ -401,6 +410,8 @@ class Drive:
     env: Env
     inline: bool
     warnings: list[str] = field(default_factory=list)
+    spec_paths: Optional[list[str]] = None  # 確定仕様化に入る登録（`next --spec-paths`。空は重なりを見ない none）
+    drift: Optional[list[str]] = None  # 実装の待ちが解けて始めた行の変わったファイル（待たなかった行は None。結果の metrics.drift）
 
     def write(self, *drafts: model.EventDraft) -> None:
         _write(self.st, self.machine_id, *drafts)
@@ -439,18 +450,6 @@ def _forced(v: View, stage: str) -> bool:
     return last == "enabled"
 
 
-RETRO_STAGE_ID = "retrospective"
-
-
-def _retro_enabled(v: View) -> bool:
-    """振り返りの工程がステートマシンにあって終わったか。無い・無効・中止なら偽（#3092 の前提 4）。"""
-    rows = v.rows
-    return any(s.id == RETRO_STAGE_ID and s.name in rows and rows[s.name].state == FINISHED for s in v.snap.stages)
-
-
-TABLE_FACTS: dict[str, Callable[[View], bool]] = {"retro_enabled": _retro_enabled}  # ステートマシンから求める条件の語
-
-
 def _when_off(d: Drive, v: View, s: stages.StageDef) -> Optional[str]:
     """定義の条件の最初の偽の語。全て真・conductor が戻した・設定が有効にした行は None。求められなければ `command.FactUnknown`。"""
     if not s.when or _forced(v, s.name) or stages.enabled_by_project(v.doc["enablement"], s.name):
@@ -461,11 +460,14 @@ def _when_off(d: Drive, v: View, s: stages.StageDef) -> Optional[str]:
     return off[0] if off else None
 
 
-def _start(d: Drive, v: View, s: stages.StageDef) -> Optional[dict[str, Any]]:
-    """未着手の行を始める。条件が偽なら無効として飛ばし、入力が欠けるか形が違えば始めずに止まる。"""
+def _start(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]:
+    """候補のうちフェーズの境で待たない最初の工程を始める（`run_view.choose_phase`）。条件が偽なら無効として飛ばし、入力が欠けるか形が違えば始めずに止まる。"""
     with command.base_refs_once():
         # 条件の判定と差し込みの組み立てが同じ起点を使う。求めるのは 1 回だけにする（#3908 の r2-5）
-        return _start_once(d, v, s)
+        got = run_view.choose_phase(d.st, d.machine_id, v, m.candidates, d.env, d.spec_paths)
+        d.spec_paths = None if got.refused is None else d.spec_paths  # 登録は境の 1 回で使い切る（後の手へ持ち越さない）
+        d.drift = got.drift if got.stage is not None and got.drift is not None else d.drift
+        return _start_once(d, v, got.stage) if got.stage is not None else run_view.phase_report(TOOL, _metrics(v, m), got, v.machine_id)
 
 
 def _start_once(d: Drive, v: View, s: stages.StageDef) -> Optional[dict[str, Any]]:
@@ -599,7 +601,7 @@ _HANDS: dict[Action, Hand] = {
     Action.COMPLETE: lambda d, v, _m: _complete(d, v),
     Action.CONSUME: consume_answer,
     Action.GATE: prior_approval,
-    Action.START: lambda d, v, m: _start(d, v, m.stage) if m.stage is not None else None,
+    Action.START: _start,
     Action.RESUME: _resume,
 }
 
@@ -633,7 +635,7 @@ def _drive(d: Drive) -> dict[str, Any]:
         v, m = _compared_move(d, n == 0)
         out = play_move(d, v, m)
         if out is not None:
-            return command.with_warnings(out, before=d.warnings)
+            return command.with_warnings(run_view.with_drift(out, d.drift), before=d.warnings)
     raise AssertionError("手の数が行とステップの数を超えた")
 
 
@@ -642,13 +644,16 @@ def working_report(machine_id: str) -> dict[str, Any]:  # 流す作業が動い�
     return result.result(TOOL, result.OK, summary, metrics={"machine_id": machine_id}, next=_cmd("wait", machine_id))
 
 
-def advance(st: store.Store, machine_id: str, cwd: Path, env: Env) -> dict[str, Any]:
-    """`next`: 排他を取り、終わるか待つか作業を起動するまで手を進める。作業が動いていれば `wait` を返す。"""
+def advance(
+    st: store.Store, machine_id: str, cwd: Path, env: Env, spec_paths: Optional[list[str]] = None, reviewed: Optional[str] = None
+) -> dict[str, Any]:
+    """`next`: 排他を取り、終わるか待つか作業を起動するまで手を進める（作業が動いていれば `wait`）。引数は `--spec-paths`・`--drift-reviewed`。"""
     if is_live(st, machine_id):
         return working_report(machine_id)
     with store.run_lock(st, machine_id):
         migrate_definition(st, machine_id)
-        return _drive(Drive(st, machine_id, cwd, env, inline=False))
+        run_view.note_drift_review(st, machine_id, env.review_drift, reviewed)
+        return _drive(Drive(st, machine_id, cwd, env, inline=False, spec_paths=spec_paths))
 
 
 def hand(st: store.Store, v: View) -> Optional[dict[str, Any]]:
@@ -668,10 +673,11 @@ def wait(
     sleep: Callable[[float], None] = time.sleep,
     *,
     clock: Callable[[], float] = time.monotonic,
+    env: Optional[Env] = None,
 ) -> dict[str, Any]:
     """作業が動いている間だけ待ち、止まったら今の 1 手を返す。上限に当たれば同じ `wait` を打ち直す手を返す。
 
-    `clock` は期限を測る単調な時計（テストが `sleep` と組で差し替える）。
+    `clock` は期限を測る単調な時計（テストが `sleep` と組で差し替える）。`env` があればフェーズの境の待ちも返す（#4050）。
     """
     interval = limits.value(WAIT_POLL, "interval")
     deadline = clock() + timeout
@@ -681,7 +687,9 @@ def wait(
             return result.stopped(TOOL, "wait_timeout", detail, next=_cmd("wait", machine_id))
         sleep(interval)
     v = read(st, machine_id)
-    return report(v, decide(v))
+    m = decide(v)
+    held = run_view.peek_phase(st, v, m.stage if m.action == Action.START else None, env)
+    return run_view.phase_report(TOOL, _metrics(v, m), held, v.machine_id) if held is not None else report(v, m)
 
 
 # --- answer --------------------------------------------------------------------------------
@@ -895,11 +903,11 @@ def work(st: store.Store, machine_id: str, cwd: Path, env: Env) -> dict[str, Any
 
 
 def _cmd_next(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
-    return advance(st, a.machine_id, cwd, a.env)
+    return advance(st, a.machine_id, cwd, a.env, run_view.spec_paths_arg(a.spec_paths), a.drift_reviewed)
 
 
 def _cmd_wait(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
-    return wait(st, a.machine_id, a.timeout)
+    return wait(st, a.machine_id, a.timeout, env=a.env)
 
 
 def _cmd_answer(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
@@ -934,6 +942,8 @@ def add_driving(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") -> N
     for name, text in (("next", "次の工程を流す"), ("wait", "工程を流す作業の終わりを待つ"), ("resync", "進捗記録を揃え直す")):
         sub.add_parser(name, help=text).add_argument("machine_id")
     sub.choices["wait"].add_argument("--timeout", type=float, default=plan_cli.wait_default_seconds(), help="待つ秒数の上限")
+    run_view.add_spec_paths(sub.choices["next"])
+    run_view.add_drift_reviewed(sub.choices["next"])
 
 
 def parser() -> argparse.ArgumentParser:

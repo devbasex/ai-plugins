@@ -1,7 +1,7 @@
 """オーガナイザーの `ndf lanes wait` の判断（#3097・SF9）。DB も時計も読まない純粋な関数である。
 
 - 知らせは、渡した番号（`--after`）より後の計画のステートマシンの事象のうち、オーガナイザーが自分で書いたのでないもの
-  （リクエストが開いた・計画が完了した）をすべて返す。最新の 1 件だけを返して途中の知らせを読み飛ばさない。開いた後に
+  （リクエストが開いた・計画が完了した・行が待ちに入った・行が終わった）をすべて返す。最新の 1 件だけを返して途中の知らせを読み飛ばさない。開いた後に
   閉じたリクエスト（レーンが動き出して耐久ワークフローが閉じた止まりの知らせなど。#2585）は返さない
 - 計画が終わっていれば（完了・中止）、知らせが無くても待ちを終える
 - 回答が載った後に conductor が next を打たないまま猶予を過ぎた行（止まり）は、まだ知らせていないもの
@@ -16,9 +16,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from ndf.contracts import result
+from ndf.progress.lane.types import LANE_HELD, LANE_ROW_ENDED
 
-# 待ちを終える計画の事象（オーガナイザー以外が書くもの）
-NOTICE_KINDS = ("request_opened", "plan_completed")
+# 待ちを終える計画の事象（オーガナイザー以外が書くもの）。行のフェーズの待ち（`lane_held`）と行の終わり（`lane_row_ended`）を含む（#4050）
+NOTICE_KINDS = ("request_opened", "plan_completed", LANE_HELD, LANE_ROW_ENDED)
 
 
 @dataclass(frozen=True)

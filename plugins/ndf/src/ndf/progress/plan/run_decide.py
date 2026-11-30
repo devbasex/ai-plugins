@@ -10,6 +10,8 @@
   `halt` なら起動せずに、最後の行が終わったレーンのまだ動いているラッパーを止める（#3173）。`goal` があれば、認証の
   失敗で `/goal` が外れた（判定が `stalled`）レーンを、`/goal` を入れ直してそのスプリントを続ける入力で再起動する（#3243）
 - `Complete`: 全レーンの行が終わり、回答していないリクエストが無いので計画を完了にする（I16）
+- `Assign`: 計画の行で始められるものが無く、マシンに空きがあるとき、空いた時間にやることの一覧の先頭の課題を
+  新しいレーンとして足す（#4050 の受け入れ条件 12）。1 回の読み直しで足すのは 1 本で、足したレーンは次の読み直しで起動する
 - `Report`: 起動できなかったレーンと、止まったレーン（生死の判定が `stalled`・`ended`・`idle_conductor`。`ndf.progress.lane.liveness`）を、
   計画のステートマシンのリクエスト（`request_opened`）としてオーガナイザーへ知らせる
 - `Withdraw`: 止まりを知らせたリクエストのうち、レーンが動き出した（判定が止まりでなくなった）ものを閉じる（#2585）
@@ -52,6 +54,10 @@
 完了にする前と、耐久ワークフローを終える前にも先に止める。止める手も起動と同じに回数を数え、尽きたら（計画が動いて
 いれば）`halt_failed` のリクエストで知らせ、打ち直さない（オーガナイザーが手で止めてリクエストを閉じれば、計画は完了できる）。
 
+全行が終わった後も、終わったレーンのラッパーを止める手を割り当てより先に打つ（上限 1 で最後のラッパーが残ると空きが
+0 のまま眠り続けるため。#4050 の決定 26・#4088 の 3 点目）。その後、作り直しの待ちが猶予を越えていれば `relist_pending` を
+1 回だけ知らせ、一覧に飛ばさない課題が残れば割り当てる（空きが無ければ眠る）。一覧が空でも作り直しが済んでいなければ眠り、
+どちらも無ければ完了にする。断られた割り当ては（課題, 項目の世代）で覚えて飛ばし、項目の世代が進めば候補へ戻す。
 再開の指示（#4575）のあった実行中の作業は、写しの `works` に分類（`liveness.classify`）とともに載る。指示は作業と指示の
 番号の組（`<子の ID>:<番号>`）で数える。済ませる（`done`）作業は指示を済み（`handled`）にし、以後は指示が無い場合と同じに
 候補を作る。持ち越す（`carry`）作業は続きの起動を候補にせず、次の読み直しで分類し直す。消えた（`lost`）作業は、同じ指示で
@@ -173,11 +179,35 @@ class Launch:
 
 @dataclass(frozen=True)
 class Complete:
-    """計画を完了にする手。"""
+    """計画を完了にする手。`skipped` は割り当てを断られた（課題, 失敗を記録した項目の世代）（`RunState.assign_failed` のコピー）で、
+    耐久の記録に引数として残るので、再開しても同じ値で完了を確かめる。"""
+
+    skipped: tuple[tuple[int, int], ...] = ()
+
+
+@dataclass(frozen=True)
+class Assign:
+    """空いた時間にやることの一覧の課題 `issue` を新しいレーンとして足す手（#4050 の受け入れ条件 12）。`listed_seq` は写しの一覧の世代
+    （最後の `idle_listed`・`idle_adjusted` の番号）、`item_seq` は選んだ項目の世代、`skipped` は飛ばした（課題, 失敗の世代）。"""
+
+    issue: int
+    listed_seq: int
+    item_seq: int
+    skipped: tuple[tuple[int, int], ...] = ()
+
+    @property
+    def key(self) -> str:
+        return f"{ASSIGN_PREFIX}{self.issue}:{self.item_seq}"
+
+
+ASSIGN_PREFIX = "assign:"
 
 
 # 計画のステートマシンのリクエストの中身の kind: 起動できなかったレーン・止まったレーン・終わったのにラッパーを止められないレーン
 LAUNCH_FAILED, LANE_STALLED, HALT_FAILED = "launch_failed", "lane_stalled", "halt_failed"
+# 最後の行の終わりの後の一覧の作り直しが済んでいないことの知らせ（中身は launch_failed と同じ形で、知らせのキーは `relist:<番号>`）
+RELIST_PENDING = "relist_pending"
+RELIST_PREFIX = "relist:"
 
 
 @dataclass(frozen=True)
@@ -208,13 +238,14 @@ class Sleep:
     seconds: float
 
 
-Act = Union[Observe, Launch, Complete, Report, Withdraw, Sleep]
+Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Sleep]
 
 
 @dataclass(frozen=True)
 class Done:
     """手の結果。`Observe` は写し（`snapshot` の形）、`Launch` は `{"ok": 真偽, "detail": 文}`（打ち直しても起動できない
-    失敗は `"final": True` を持つ）、`Complete` は真偽、`Report` は開いたリクエストのキー（計画が終わっていて書けなければ None）、
+    失敗は `"final": True` を持つ）、`Complete` は真偽、`Assign` は `{"ok": true, "lane": …}`・`{"ok": false, "stale": true}`・
+    `{"ok": false, "detail": …}` のどれか、`Report` は開いたリクエストのキー（計画が終わっていて書けなければ None）、
     `Withdraw` は閉じたら真（計画が動いていないかリクエストが既に閉じていれば None）。"""
 
     act: Act
@@ -249,6 +280,16 @@ class Snapshot:
     relaunch: list[Any] = field(default_factory=list)
     stall_requests: list[Any] = field(default_factory=list)
     halts: list[Any] = field(default_factory=list)
+    # フェーズの待ちが解けた行（#4050）。待ちを持つ前のバージョンが記録した写しには無いので、空で補って読む
+    released: list[Any] = field(default_factory=list)
+    # 空いた時間にやることの一覧の（課題, 項目の世代）・一覧の世代・作り直しの待ち（`pending`・`ended`・`overdue`・`detail`）・
+    # マシンの空き（#4050 の Task 12）。前のバージョンが記録した写しには無いので、空・0・None・None で補う
+    idle: list[Any] = field(default_factory=list)
+    listed_seq: int = 0
+    relist: Optional[dict[str, Any]] = None
+    free: Optional[int] = None
+    # 一覧から割り当てて、まだ行を始めていないレーン（#4050 の Task 12）。前のバージョンが記録した写しには無いので、空で補う
+    assigned: list[Any] = field(default_factory=list)
     # 再開の指示のある実行中の作業（#4575）。1 件は {lane, row, sid, seq, awaiting, answered_seq, kind}。前のバージョンの写しには無い
     works: list[Any] = field(default_factory=list)
 
@@ -305,6 +346,8 @@ class RunState:
     reported: tuple[str, ...] = ()
     noticed: tuple[str, ...] = ()
     history: tuple[LaunchTry, ...] = ()
+    # 割り当てを断られた（課題, 失敗を記録した項目の世代）。観測ごとに空にしない（#4050 の Task 12）
+    assign_failed: tuple[tuple[int, int], ...] = ()
     outcome: Optional[str] = None
     errors: tuple[str, ...] = field(default=())
     handled: tuple[str, ...] = ()
@@ -361,6 +404,62 @@ def with_stall_requests(snap: dict[str, Any], requests: Sequence[tuple[str, str,
 def with_halts(snap: dict[str, Any], halts: Sequence[tuple[str, str]]) -> dict[str, Any]:
     """写しへ、最後の行が終わったのにラッパーが動いているレーンの（レーン, 最後の行）を載せる（#3173）。"""
     return replace(Snapshot.of(snap), halts=[list(h) for h in halts]).as_dict()
+
+
+def with_released(snap: dict[str, Any], released: Sequence[tuple[str, str, str, int]]) -> dict[str, Any]:
+    """写しへ、フェーズの待ちが解けてまだフェーズに入っていない行の（レーン, 行, スプリントの ID, 待ちの事象の番号）を載せる（#4050）。"""
+    return replace(Snapshot.of(snap), released=[list(r) for r in released]).as_dict()
+
+
+def with_idle(
+    snap: dict[str, Any],
+    items: Sequence[tuple[int, int]],
+    listed_seq: int,
+    free: Optional[int],
+    relist: Optional[dict[str, Any]] = None,
+    assigned: Sequence[str] = (),
+) -> dict[str, Any]:
+    """写しへ、空いた時間にやることの一覧の（課題, 項目の世代）・一覧の世代・マシンの空き・作り直しの待ち・一覧から割り当てて
+    まだ行を始めていないレーンを載せる（#4050 の Task 12）。"""
+    snapshot = Snapshot.of(snap)
+    got = replace(snapshot, idle=[list(i) for i in items], listed_seq=listed_seq, free=free, relist=relist, assigned=list(assigned))
+    return got.as_dict()
+
+
+def still_skipped(items: Sequence[Sequence[int]], failed: Sequence[Sequence[int]]) -> set[int]:
+    """一覧の項目の（課題, 項目の世代）と、割り当ての失敗の（課題, 失敗を記録した項目の世代）から、まだ飛ばす課題を返す。
+
+    失敗の世代が項目の世代以上の課題だけを飛ばす（一覧を作り直したか、その課題の調整が書かれたら候補へ戻す）。
+    DB を読まない純粋な関数で、判断・割り当ての耐久ステップ・計画の完了が同じこの関数を読む。"""
+    worst: dict[int, int] = {}
+    for issue, seq in failed:
+        worst[int(issue)] = max(worst[int(issue)], int(seq)) if int(issue) in worst else int(seq)
+    return {int(issue) for issue, seq in items if int(issue) in worst and worst[int(issue)] >= int(seq)}
+
+
+def not_skipped(items: Sequence[Sequence[int]], failed: Sequence[Sequence[int]]) -> list[tuple[int, int]]:
+    """一覧の項目の（課題, 項目の世代）のうち、`still_skipped` で飛ばす課題を除いた残り（一覧の順）。
+
+    DB を読まない純粋な関数で、判断・割り当ての耐久ステップ・計画の完了が同じこの関数を読む。"""
+    skip = still_skipped(items, failed)
+    return [(int(i), int(s)) for i, s in items if int(i) not in skip]
+
+
+def _assignable(snap: Snapshot, acts: list[Launch], failed: Sequence[tuple[int, int]]) -> Optional[Assign]:
+    """手が 1 つも無く、計画が動いていて、マシンの空きが 1 以上なら、一覧のうち飛ばさない最初の課題を足す手（#4050 の受け入れ条件 12）。
+
+    前に一覧から割り当てたレーンがまだ行を始めていなければ足さない。足すレーンの `after` は終わっていないレーンのすべてで、
+    空きが 2 未満のあいだは前のレーンと同じく空きで絞られる（決定 15）ので、足しても始まらず、読み直しのたびに一覧の課題が
+    未着手のレーンとして積み上がる。"""
+    if acts or snap.state != RUNNING or snap.free is None or snap.free < 1 or snap.assigned:
+        return None
+    left = not_skipped(snap.idle, failed)
+    if not left:
+        return None
+    issue, item_seq = left[0]
+    skip = still_skipped(snap.idle, failed)
+    skipped = tuple((int(i), int(s)) for i, s in failed if int(i) in skip)
+    return Assign(issue, snap.listed_seq, item_seq, skipped)
 
 
 class Recovered(NamedTuple):
@@ -499,10 +598,15 @@ def _snap(state: RunState) -> Snapshot:
 
 
 def _launches(snap: Snapshot) -> list[Launch]:
-    """写しから作る起動の手。終わったレーンのラッパーを止める手・起動できる行を始める手・回答の後の next を打たせる手・
-    実行中のスプリントを中止させる手（それぞれ計画の並びの順）。"""
+    """写しから作る起動の手。終わったレーンのラッパーを止める手・起動できる行を始める手・回答の後の next を打たせる手と
+    待ちが解けた行を起動し直す手・実行中のスプリントを中止させる手（それぞれ計画の並びの順）。
+
+    待ちが解けた行の起動し直しは、回答の後の next と同じ続きの起動（行を始めた席のまま。上限の判定を通さない）で、
+    キーは待ちの事象の番号を含む。同じスプリントに回答の後の next があれば作らない（1 行に続きの手は 1 つ。#4050 の I10）。"""
     starts = [Launch(lane, row) for lane, row in snap.wakeable]
     resumes = [Launch(lane, row, resume=sid, seq=seq) for lane, row, sid, seq in snap.answered]
+    answered = {sid for _, _, sid, _ in snap.answered}
+    resumes += [Launch(lane, row, resume=sid, seq=seq) for lane, row, sid, seq in snap.released if sid not in answered]
     halts = [Launch(lane, row, halt=True) for lane, row in snap.halts]
     goals = [Launch(lane, row, goal=sid) for lane, row, sid in snap.relaunch]
     return halts + starts + resumes + goals + [Launch(lane, row, cancel=sid) for lane, row, sid in snap.running]
@@ -560,7 +664,7 @@ def _after_observe(state: RunState, policy: Policy) -> loop.Next[Act, RunState]:
         return first if first is not None else _finish(state, end)
     if running and snap.complete:
         first = _before_end(state, snap, found, policy)
-        return first if first is not None else loop.Next.step(Complete(), state)
+        return first if first is not None else _after_all_ended(state, snap, policy)
     gone = _withdrawable(snap) if snap.state in WATCHED_STATES else []
     if gone:
         return loop.Next.step(gone[0], state)
@@ -569,9 +673,56 @@ def _after_observe(state: RunState, policy: Policy) -> loop.Next[Act, RunState]:
         return loop.Next.step(notices[0], state)
     if found:
         return loop.Next.step(found[0], state)
+    assign = _assignable(snap, found, state.assign_failed)
+    if assign is not None:
+        return loop.Next.step(assign, state)
     if snap.state == CANCELLED and _cancels_given_up(state, snap):
         return _finish(state, OUTCOME_CANCEL_FAILED)
     return loop.Next.step(Sleep(policy.poll), state)
+
+
+def _after_all_ended(state: RunState, snap: Snapshot, policy: Policy) -> loop.Next[Act, RunState]:
+    """全行が終わり、終わったレーンのラッパーを止め終えた後の手（#4050 の決定 26・I7）。
+
+    (1) 作り直しの待ちが猶予を越えていれば知らせを 1 回だけ打つ (2) 一覧に飛ばさない課題が残れば割り当てるか眠る
+    (3) 一覧が空でも作り直しが済んでいなければ眠る (4) どれでもなければ完了にする。"""
+    notice = _relist_notice(state, snap)
+    if notice is not None:
+        return loop.Next.step(notice, replace(state, noticed=(*state.noticed, notice.key)))
+    if not_skipped(snap.idle, state.assign_failed):
+        assign = _assignable(snap, [], state.assign_failed)
+        return loop.Next.step(assign if assign is not None else Sleep(policy.poll), state)
+    if snap.relist is not None and snap.relist.get("pending"):
+        return loop.Next.step(Sleep(policy.poll), state)
+    return loop.Next.step(Complete(skipped=state.assign_failed), state)
+
+
+def _relist_notice(state: RunState, snap: Snapshot) -> Optional[Report]:
+    """作り直しの待ちが猶予を越えた知らせ（開いた知らせと、知らせると決めたキーでは 2 回打たない）。"""
+    got = snap.relist
+    if got is None or not got.get("pending") or not got.get("overdue"):
+        return None
+    key = f"{RELIST_PREFIX}{got['ended']}"
+    if key in state.noticed or key in snap.reported:
+        return None
+    return Report("", key, str(got.get("detail") or "最後の行の後の一覧の作り直しが済んでいない"), RELIST_PENDING)
+
+
+def _after_assign(state: RunState, act: Assign, value: dict[str, Any], policy: Policy) -> loop.Next[Act, RunState]:
+    """割り当ての結果。足せた・写しが古い（観測の後に一覧の調整か計画の停止が書かれた）なら読み直す。断られたら
+    （課題, 項目の世代）を覚えて飛ばし、同じ世代では 1 回だけ知らせる。"""
+    if value.get("ok") or value.get("stale"):
+        return loop.Next.step(_observe(state, policy), state)
+    state = replace(state, assign_failed=(*state.assign_failed, (act.issue, act.item_seq)))
+    error = f"{act.key}: {value.get('detail')}"
+    state = replace(state, errors=(*state.errors, error))
+    if act.key not in state.noticed:
+        notice = Report(f"i{act.issue}", act.key, f"一覧の課題 #{act.issue} をレーンとして足せない: {value.get('detail')}", LAUNCH_FAILED)
+        state = replace(state, unreported=(*state.unreported, notice), noticed=(*state.noticed, act.key))
+    pending = [u for u in state.unreported if u.key == act.key]
+    if pending:
+        return loop.Next.step(pending[0], state)
+    return loop.Next.step(_observe(state, policy), state)
 
 
 def _before_end(state: RunState, snap: Snapshot, found: list[Launch], policy: Policy) -> Optional[loop.Next[Act, RunState]]:
@@ -795,6 +946,9 @@ def decide(policy: Policy, state: RunState, done: Optional[Done]) -> loop.Next[A
         return _after_observe(replace(rest, reported=(*rest.reported, done.act.key)), policy)
     if isinstance(done.act, Withdraw):
         return _after_withdraw(state, done.act, done.value, policy)
+    if isinstance(done.act, Assign):
+        return _after_assign(state, done.act, done.value, policy)
     if isinstance(done.act, Complete):
-        return _finish(state, OUTCOME_COMPLETED) if done.value else loop.Next.step(_observe(state, policy), state)
+        # 完了を書けなかった（排他の中の読み直しで、一覧か作り直しの待ちが残った）ら、次の観測までの間を置く
+        return _finish(state, OUTCOME_COMPLETED) if done.value else loop.Next.step(Sleep(policy.poll), state)
     raise TypeError(f"知らない手: {done.act!r}")

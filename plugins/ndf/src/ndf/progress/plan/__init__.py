@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import graphlib
 from collections.abc import Collection, Iterable, Mapping, Sequence
+import dataclasses
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional
@@ -29,6 +30,8 @@ from ndf.contracts.worker_kinds import PRODUCT_VERSION, store_kind_of
 from ndf.core import branch_strategy, production_delivery
 from ndf.progress import lane, model, store
 from ndf.progress.lane import launch, liveness, machine
+from ndf.progress.plan import idle as idle_list
+from ndf.progress.plan.run_decide import not_skipped
 from ndf.progress.plan.files import (
     LANE_SCHEMA as LANE_SCHEMA,
     PARALLEL_PLAN as PARALLEL_PLAN,
@@ -263,8 +266,7 @@ def plan_id(repo: str, name: str) -> str:
 
 
 def _append(conn: sa.Connection, pid: str, drafts: list[model.EventDraft]) -> list[int]:
-    events = store.read_events(conn, pid)
-    return store.append_events(conn, pid, drafts, events[-1].seq if events else 0)
+    return store.append_latest(conn, pid, drafts)
 
 
 def _plan_errors(conn: sa.Connection, pid: str) -> list[str]:
@@ -483,6 +485,17 @@ def _replace_afters(view: lane.PlanView, rows: lane.Lanes, src: tuple[str, str],
     return waits, changed
 
 
+@dataclass(frozen=True)
+class _Adding:
+    """`add_lane`・`assign_lane` の足し方。`actor` は `lane_added` の書き手、`idle` は一覧から割り当てた課題（#4050 の Task 12）。"""
+
+    request: Optional[str] = None
+    sprint_plan: Optional[PlanFile] = None
+    replace: Optional[tuple[str, str]] = None
+    actor: str = "organizer"
+    idle: Optional[int] = None
+
+
 def add_lane(
     conn: sa.Connection,
     pid: str,
@@ -497,6 +510,17 @@ def add_lane(
     合わせて確かめる。`after` の作業の名前は行のキーへ置き換える。`replace`（元のレーン, 行）があれば、元の行の中止・`after` の
     付け替えと待ち・レーンの追加を同じトランザクションで書き、どれかが決まりに当たればすべてを戻す（#4550）。
     """
+    return _add_lane(conn, pid, decl, _Adding(request, sprint_plan, replace))
+
+
+def assign_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], issue: int) -> str:
+    """一覧から割り当てた課題のレーンを足す（耐久ワークフロー）。`lane_added` に書き手と課題 `idle` を載せる（#4050 の Task 12）。"""
+    return _add_lane(conn, pid, decl, _Adding(actor=model.WORKFLOW_ACTOR, idle=int(issue)))
+
+
+def _add_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], how: _Adding) -> str:
+    """`add_lane` の本体。"""
+    request, sprint_plan, replace = how.request, how.sprint_plan, how.replace
     lane.lock_plan(conn, pid)
     view, rows = lane.read_view(conn, pid)
     meta = store.read_machine(conn, pid)
@@ -516,7 +540,9 @@ def add_lane(
         after = list(dict.fromkeys([*after, *waits]))
     seeds = lane_seeds(decl, given)
     tid, added = _lane_added(meta["repo"], view.name, decl, after, given, seeds)
-    drafts = [added]
+    assert added.payload is not None  # `lane_added` は中身を必ず持つ（`lane_payload`）
+    payload = added.payload if how.idle is None else {**added.payload, "idle": how.idle}
+    drafts = [dataclasses.replace(added, actor=how.actor, payload=payload)]
     why = f"行 {replace[0]}/{replace[1]} をレーン {decl['name']} へ移す" if replace is not None else None
     drafts += [model.EventDraft("lane_changed", "organizer", n, reason=why, payload={"after": a}) for n, a in changed.items()]
     _append(conn, pid, drafts + _close_request(request, f"レーン {decl['name']} を足した"))
@@ -734,10 +760,17 @@ def closed_requests(view: lane.PlanView) -> list[dict[str, Any]]:
     ]
 
 
-def complete_plan(conn: sa.Connection, pid: str) -> bool:
-    """計画を完了にする（耐久ワークフロー）。全レーンの行が終わり、回答していないリクエストが無いときだけ書く（I16）。"""
+def complete_plan(conn: sa.Connection, pid: str, skipped: Sequence[tuple[int, int]] = ()) -> bool:
+    """計画を完了にする（耐久ワークフロー）。全レーンの行が終わり、回答していないリクエストが無いときだけ書く（I16）。
+
+    一覧を使う計画では、加えて (1) 一覧に `skipped`（割り当てを断られた（課題, 失敗の世代））が飛ばさない課題が無く
+    (2) 最後の行の終わりの後の作り直しが済んでいるときだけ書く（#4050 の Task 12）。排他の中で読み直して確かめる。"""
+    lane.lock_plan(conn, pid)
     view, rows = lane.read_view(conn, pid)
     if view.state != lane.RUNNING or not lane.plan_complete(view, rows):
+        return False
+    items = [(i.issue, i.item_seq) for i in idle_list.current(view, rows)]
+    if not_skipped(items, skipped) or idle_list.relist_pending(view):
         return False
     _append(conn, pid, [model.EventDraft("plan_completed", "durable")])
     return True
@@ -751,7 +784,19 @@ def answer_next_grace() -> float:
     return limits.seconds(ANSWER_NEXT)
 
 
-def _row_item(row: lane.LaneRow, now: datetime) -> dict[str, Any]:
+def _held_item(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], name: str, row: lane.LaneRow) -> dict[str, Any]:
+    """待ちの行の `held`: 待ったフェーズ・フェーズごとの待つ先（読むときの最新の計画で求め直す）・工程・待ち始めた時刻（#4050）。"""
+    held = row.held if row.held is not None else {}
+    return {
+        "phase": list(row.held_phase),
+        "waiting": lane.held_waits(view, rows, name, row),
+        "stage": held.get("stage"),
+        "since": row.held_at.isoformat() if row.held_at else None,
+    }
+
+
+def _row_item(row: lane.LaneRow, now: datetime, held: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """行の表示。`held` は待ちの行（`LaneRow.holding`）だけが持つ待ちの項目（`_held_item`）。"""
     item = {
         "row": row.key,
         "state": row.state,
@@ -761,6 +806,9 @@ def _row_item(row: lane.LaneRow, now: datetime) -> dict[str, Any]:
     }
     if row.work is not None:
         item["work"] = row.work
+    item["phase"] = lane.phase_of(row)
+    if held is not None:
+        item["held"] = held
     if row.awaiting_next:
         item["awaiting_next"] = {
             "since": row.answered_at.isoformat() if row.answered_at else None,
@@ -813,9 +861,10 @@ def _lane_items(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], now: d
         {
             "lane": name,
             "state": lane.lane_state(view, rows, name),
+            "touches": list(spec.touches),
             **({"goal": spec.goal} if spec.goal is not None else {}),
             "after": list(spec.after),
-            "rows": [_row_item(r, now) for r in rows[name]],
+            "rows": [_row_item(r, now, _held_item(view, rows, name, r) if r.holding else None) for r in rows[name]],
         }
         for name, spec in view.lanes.items()
     ]
