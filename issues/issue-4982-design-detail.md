@@ -11,7 +11,7 @@
 - 開発ループ: レーンに順に並ぶもののうち、スプリントでないもの（コードの `input.kind` が `sprint` でない）
 - next 待ち（`awaiting_next`）: 回答が記録された後、conductor がまだ `ndf progress next` を実行していないこと
 - 止める操作: 終わったレーンのラッパーを止める `Launch`（`halt` が真）
-- 番号（`seq`・`since`）: レーンの記録の事象の通し番号。`seq` は数え方の状態を最後に移した事象（無ければスプリントの開始）の番号、`since` は今の起動を数え始めた事象の番号
+- 番号（`seq`・`since`）: レーンの記録の事象の通し番号。`seq` は数え方の状態を最後に移した事象（無ければスプリントの開始）の番号、`since` は最後に再開の処理中（`reseating`）へ移った事象の番号（無ければスプリントの開始の番号）
 - 区分: `question.json` の `source` の値。`ndf-gate:1` は設計の承認、`ndf-gate:2` は本番系へ届く操作の承認、`ndf-ask:` で始まる値はほかの質問
 - レーン: 並列の計画で、1 本のラッパーが進める開発の流れ。スプリントか開発ループが順に並ぶ。並んでいる 1 件（スプリントか開発ループ）のコードの名前は `LaneRow` で、レーンそのものではない。キーの書式の `<行のキー>` は、この 1 件を指すキーである
 - 区切りで止めた計画: `ndf lanes stop` で止めた計画。実行中の作業は終わりまで流し、次を起動しない。中止した計画とは別である。表の「実行中と区切り」は、実行中の計画と区切りで止めた計画を指す
@@ -235,7 +235,7 @@ plugins/ndf/
 | `classify` | `src/ndf/progress/lane/liveness.py` | 変更 | 変えない（`Materials` に `vacated: bool = False` を足す） | 順 2 の次に「一時停止中で、中止でも next 待ちでもなければ `done`」を適用する |
 
 - `held_seats`・`count`・`admitted` は変えない。`lanes_of` の値を読むためである
-- `judge` は上から順に適用する。(1) 行（`LaneRow`）が無ければこれまでどおり。(2) `awaiting_next` なら、数え方の状態によらず `RESUMING`。(3) `VACATING`・`VACATED` で `seat.wait` が `held:` なら `HELD`、`gate:` なら `WAITING_ANSWER`。(4) `RESEATING` なら `RESUMING`。(5) `row.regated` が真か `seat.cause` が `consumed` で、`sprint == SPRINT_GATE`、一覧を読めて、ラッパーが動いていなければ `ENDED`。(6) ほかはこれまでの順。(2)〜(4) は `STALL_KINDS` に入らない
+- `judge` は上から順に適用する。(1) 行（`LaneRow`）が無ければこれまでどおり。(2) `awaiting_next` なら、数え方の状態によらず `RESUMING`。(3) `VACATING`・`VACATED` で `seat.wait` が `held:` なら `HELD`、`gate:` なら `WAITING_ANSWER`。(4) `RESEATING` なら `RESUMING`。(5) 次の 4 つをすべて満たせば `ENDED`。(a) `row.regated` が真か `seat.cause` が `consumed` である。(b) `sprint == SPRINT_GATE`（承認ゲートを待っている）。(c) 一覧を読めた。(d) ラッパーが動いていない。(6) ほかはこれまでの順。(2)〜(4) は `STALL_KINDS` に入らない
 - `classify` の今の順は、(1) 一覧を読めなければ `carry`、(2) ラッパーが動いていれば `done`、(3) 回答待ちのリクエストが開いていれば `carry`、(4) スプリントの記録を読めないか工程が動いていれば `carry`、(5) ほかは `lost` である（(3)(4) の中止した計画の例外は今のまま）。`carry` は次の観測まで持ち越す、`done` は指示を終わったことにする、`lost` は消えたとみなしてもう一度起動する、という分類である。一時停止中のスプリントを `done` にする条件は (2) と (3) の間に足す
 - `gate_question` は `metrics.gate.id` を読む。次の 2 つの場合は None になる。(a) `ndf plan` で流すプランの中の承認ゲート。この結果には値が載らない。(b) 承認資料を出す操作が、回答・開き直し・別の提示と同時になって質問を作らなかった結果（`gate/asking.py` の `busy_result`）。値が承認ゲートの工程の待ちの結果に載ることは、コードで読んだだけである（`gate/entry.py` の `present` が `gate/asking.py` の `gate_result` を返す）。実行した結果では確かめていない（設計書の「未確認のまま残ること」の 1 行目）
 
@@ -331,7 +331,7 @@ plugins/ndf/
   - 副作用: 一時停止の処理中・再開の処理中のスプリントがあるときに `found.wrappers()` を読む。結果は 1 回の観測の中で覚えるので、生死の判定と合わせて高々 1 回である。中止した計画では生死を判定しないので、`judge_lanes` でなくここで読む
   - `found` が None のスナップショット（`read_snapshot`）では `vacates`・`settles` が空になる
 - ラッパーが動いているかは、どの関数も `liveness.wrapper_running` で読む
-- `_confirm_seat`: 引数 `gone` は、一覧でラッパーが動いていないときに一時停止中と書く場合の `cause` である。ただし、`lock_plan` の中で読み直したスプリントが次の 3 つをすべて満たせば、conductor が先へ進んだとみなし、`seated`（`cause=consumed`）を書く（設計書の「起動した conductor が先へ進んでいたスプリントは、ラッパーが落ちていても一時停止中にしない」）。`gone` が `refused`（ハブの断り）のときは、この判定をしない
+- `_confirm_seat`: 引数 `gone` は、一覧でラッパーが動いていないときに一時停止中と書く場合の `cause` である。ラッパーが動いていないときは原則として一時停止中を書く。ただし例外として、`lock_plan` の中で読み直したスプリントが次の 3 つをすべて満たせば、conductor が先へ進んだとみなし、`seated`（`cause=consumed`）を書く（設計書の「起動した conductor が先へ進んでいたスプリントは、ラッパーが落ちていても一時停止中にしない」）。`gone` が `refused`（ハブの断り）のときは、この判定をしない
   - `seat.launch` が `next:` で始まる
   - `awaiting_next` が偽
   - `holding` が偽
@@ -496,7 +496,7 @@ plugins/ndf/
 
 一時停止の処理中のスプリントのラッパーを止められないときの知らせ方は、区切りで止めた計画と中止した計画で次のとおりである（設計書の決定 6）。
 
-- 区切りで止めた計画: `_fail` はこれまでどおり知らせを `unreported` に置き、`_reportable` が `vacate:` のキーの `halt_failed` も返す。`write_report` は区切りの計画へ書けるので変えない。最後の行を止める操作（`halt:` のキー）の扱いは変えない
+- 区切りで止めた計画: `_fail` はこれまでどおり知らせを `unreported` に置き、`_reportable` が `vacate:` のキーの `halt_failed` も返す。`write_report` は区切りの計画へ書けるので変えない。レーンの最後のスプリントか開発ループが終わった後にラッパーを止める操作（`halt:` のキー）の扱いは変えない
 - 中止した計画: リクエストを書けないので、`_fail` はこれまでどおり知らせを置かない。知らせは `ndf lanes wait`（次の「計画の知らせ」）が、耐久ワークフローの状態でなく記録の数え方の状態から出す。`_cancels_given_up` は変えない
 - 人が `ndf relay stop` でラッパーを止めた後の続き: 耐久ワークフローが残っていれば、次の観測の `Settle` が T2 を書く。中止した計画の耐久ワークフローは、ほかのスプリントを中止するための起動が回数の上限まで失敗すると `cancel_failed` で終わりうる。このため、人がラッパーを止めた後は、オーガナイザーが `ndf lanes run <計画名>` を背景で打つ（下の「中止した計画でラッパーを止められないときの手順」）。このコマンドは、耐久ワークフローがまだ動いていれば、実行のキー（計画ごとの排他）が空くのを待つ。無くなっていれば、続きの処理を実行する
 
@@ -560,7 +560,7 @@ plugins/ndf/
 | 文書 | 書くこと |
 | --- | --- |
 | `docs/contracts/commands.md` | `ndf lanes status` のスプリントの `seat` と、一時停止中のスプリントのレーンの `machine_wait`、`ndf lanes answered` の `--gate` |
-| `skills/development-workflow/references/parallel.md` | 回答の手順で `ndf lanes answered` に `--gate` を添える。値は、設計承認などでは `ndf answer` に渡した質問の id、リリース承認ではリクエストの `gate`。一時停止の処理中・一時停止中の読み方と、`halt_failed` のときに人がラッパーを止める操作。オーガナイザーが `ndf lanes wait` の打ち直しをやめる条件を、これまでの「結果の `metrics.state` が終わりである」から、「結果に `next`（もう一度 `ndf lanes wait` を打つコマンド）が無い」へ変える。中止した計画の `metrics.new_stalls` に `:vacating` で終わるキーがあるときの対応（下の「中止した計画でラッパーを止められないときの手順」）。出し直しの起動が回数の上限に達した `ended` の通知では、開いたままの古い質問のリクエストを閉じてから `ndf lanes start` で再開を指示すること |
+| `skills/development-workflow/references/parallel.md` | 回答の手順で `ndf lanes answered` に `--gate` を添える。値は、設計承認などでは `ndf answer` に渡した質問の id、リリース承認ではリクエストの `gate`。一時停止の処理中・一時停止中の読み方と、`halt_failed` のときに人がラッパーを止める操作。オーガナイザーが `ndf lanes wait` の打ち直しをやめる条件を、これまでの「結果の `metrics.state` が終わりである」から、「結果に `next`（もう一度 `ndf lanes wait` を打つコマンド）が無い」へ変える。中止した計画の `metrics.new_stalls` に `:vacating` で終わるキーがあるときの対応（下の「中止した計画でラッパーを止められないときの手順」）。出し直しの起動が回数の上限に達し、生死の判定が `ENDED` になって届く停滞の知らせ（`ended`）では、開いたままの古い質問のリクエストを閉じてから `ndf lanes start` で再開を指示すること |
 | `skills/development-workflow/references/parallel-checks.md` | 「マシン全体の同時実行数」で、一時停止中のスプリントは数えない |
 | `docs/specifications/` の 3 本 | 設計書の「確定仕様の書き換え」の表のとおり |
 | 用語集 | 設計書の「用語」の 5 語 |
