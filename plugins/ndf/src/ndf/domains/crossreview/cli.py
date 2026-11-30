@@ -171,6 +171,11 @@ _ALWAYS_OUTPUTS: ContextVar[dict[str, Any]] = ContextVar("crossreview_always_out
 _ALWAYS_WARNINGS: ContextVar[tuple[str, ...]] = ContextVar("crossreview_always_warnings", default=())
 
 
+def _add_always_warnings(warnings: Sequence[str]) -> None:
+    """打っているコマンドのすべての結果に載せる注意へ足す。"""
+    _ALWAYS_WARNINGS.set((*_ALWAYS_WARNINGS.get(), *warnings))
+
+
 def _with_always(optional: dict[str, Any]) -> dict[str, Any]:
     outputs = {**_ALWAYS_OUTPUTS.get({}), **(optional["outputs"] if "outputs" in optional else {})}
     if outputs:
@@ -341,7 +346,7 @@ def _open_session(layout: store.Layout, pr: int, command: str, max_rounds: int) 
     with store.state_lock(layout, pr, command) as held:
         moved = migration.migrate_legacy(held, layout, pr, max_rounds)
         opened = store.open_state(held, layout, pr)
-        _ALWAYS_WARNINGS.set((*_ALWAYS_WARNINGS.get(), *moved.warnings, *opened.warnings))
+        _add_always_warnings((*moved.warnings, *opened.warnings))
         yield Session(layout, held, opened)
 
 
@@ -641,7 +646,7 @@ def _sweep(layout: store.Layout, worktree_: Path) -> None:
         except Exception:  # noqa: BLE001,NDF401 ネットワーク: PR の口を作れなければ消さない（掃除でレビューを止めない）
             return None
 
-    _ALWAYS_WARNINGS.set((*_ALWAYS_WARNINGS.get(), *store.sweep(layout, datetime.now(timezone.utc), closed)))
+    _add_always_warnings(store.sweep(layout, datetime.now(timezone.utc), closed))
 
 
 def _begin_run(args: argparse.Namespace) -> Optional[int]:
