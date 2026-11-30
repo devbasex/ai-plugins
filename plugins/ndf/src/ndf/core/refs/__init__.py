@@ -379,13 +379,15 @@ class RepoSources:
     """状態の保存先のファイルと、GitHub のアダプターから外の値を読む読み手。"""
 
     hub: github.GitHub
+    # 呼び出し元の作業ディレクトリから求めた、旧位置のパスの読み替えの組（`places.read_pair`）
+    pair: Optional[Any] = None
 
     def plan_record(self, state_dir: Path) -> Optional[PlanRecord]:
         run = read_json(state_dir / RUN_FILE)
         if run is None or not isinstance(run.get("key"), str):
             return None
         try:
-            found = stored_result(state_dir, durable.run_name(run["key"]))
+            found = stored_result(state_dir, durable.run_name(run["key"]), self.pair)
         except internal.InternalError as exc:
             raise Unreadable(exc.kind, str(exc)) from None
         if found is None:

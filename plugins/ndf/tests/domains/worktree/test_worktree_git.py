@@ -10,7 +10,6 @@ from typing import Callable, Iterable
 import pytest
 import strategy_fixture
 
-from ndf import identity
 from ndf.adapters.git import Completed, Git
 from ndf.adapters.github import Pull
 from ndf.domains.worktree import cleanup, cleanup_decide, create, repo
@@ -269,8 +268,9 @@ def test_state_files_live_under_common_git_dir_from_main_and_worktree(main_repo:
     for where in (main_repo, wt, link):
         g = Git(where)
         assert mainlock.lock_file(g) == common / "ndf-main.lock"
-        assert allocations.allocations_path(g) == common / identity.load().name / "worktree-registry.json"
-        assert trash.trash_root(g) == common / identity.load().name / "worktree-trash"
+        var = Path(os.path.realpath(main_repo)) / ".ndf" / "var"
+        assert allocations.allocations_path(g) == var / "worktree-registry.json"
+        assert trash.trash_root(g) == var / "worktree-trash"
 
 
 # 現状固定（#4243-10 の前提・#4244-6 の前提）: メインディレクトリの排他は、2 つ同時に取れない。

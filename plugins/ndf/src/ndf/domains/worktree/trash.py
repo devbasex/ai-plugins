@@ -17,21 +17,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional
 
-from ndf import identity
 from ndf.adapters.git import Git, GitError
-from ndf.contracts import facts
+from ndf.core import places
 
 # 作り直せる生成物（退避せずに捨てる。パスのどこかのディレクトリがこの名前なら、その下ごと当たる）
 REGENERABLE = frozenset({".venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
 # 名前だけでは生成物と決められないディレクトリと、同じ階層にあれば生成物とみなす作り直しの設定
 MANIFEST_REGENERABLE = {"target": ("Cargo.toml", "pom.xml", "dbt_project.yml")}
-# 退避先の保存先の名前（git の共通ディレクトリの下の、プラグイン名の保存先に置く）
-TRASH_DIR = Path(facts.value("locations", "worktree-trash", "path")).name
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 def trash_root(git: Git) -> Path:
-    return git.common_dir() / identity.load().name / TRASH_DIR
+    """退避先の親（保存先の表の行 `worktree-trash`。所有者だけが読み書きできる）。求められなければ `GitError`。"""
+    try:
+        return places.prepare("worktree-trash", git.cwd if git.cwd is not None else Path.cwd())
+    except places.PlaceError as exc:
+        raise GitError(str(exc)) from exc
 
 
 def _others(git: Git) -> list[str]:

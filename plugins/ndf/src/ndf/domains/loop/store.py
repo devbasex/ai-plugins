@@ -1,6 +1,6 @@
 """開発ループの記録の保存先と読み書き。
 
-記録はチェックアウトの保存先（`<git の共通ディレクトリ>/<プラグイン名>/state`）の `loops/<ループの名前>/record.jsonl`
+記録はステートマシンの保存先（保存先の表の `ndf-state`）の `loops/<ループの名前>/record.jsonl`
 に、事象を 1 行 1 件で追記する。どの行も、型と移行の核（`ndf.contracts.internal`）と語彙（`record_decide.check`）を
 読み書きの両方で通す。読み・判断・追記は 1 つの排他（`record.lock`）の下で行い、2 つのセッションが同じ
 状態を読んで食い違う事象を書くことを防ぐ。排他を待つ上限はコントラクトの `sprint-loop-record.lock` の秒である。
@@ -18,9 +18,8 @@ from typing import Any
 
 from filelock import FileLock
 
-from ndf import identity
 from ndf.contracts import internal, limits
-from ndf.core import durable
+from ndf.core import places
 from ndf.domains.loop import record_decide as rec
 
 # 保存先の下のディレクトリと、記録・排他のファイルの名前
@@ -100,5 +99,5 @@ def check_name(name: str) -> str:
 
 def open_store(name: str, cwd: Path) -> LoopStore:
     """作業場所 `cwd` のチェックアウトの、ループ `name` の記録の保存先。"""
-    root = durable.store_root(identity.load().name, cwd)
+    root = places.prepare(places.STATE, cwd)
     return LoopStore(root / LOOP_DIR / check_name(name))

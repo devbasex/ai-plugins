@@ -8,7 +8,7 @@ DBOS は起動するか記録を読むときに初めて import する（`_load`
 
 記録の保存先（docs/specifications/ndf-rebuild.md の決定 81・82・83・84・85・86）:
 
-- チェックアウトの保存先 `<git の共通ディレクトリ>/<プラグイン名>/state/` は、先頭に形の番号 `format.json` を持つ。
+- チェックアウトの保存先（保存先の表の `ndf-state`。メインディレクトリの下）は、先頭に形の番号 `format.json` を持つ。
   使うプロセスは隣の `state.lock` を共有で持ち、番号が古い保存先は排他の下で名前を変えて退避する（`prepare_store`）
 - SQLite では、DBOS の記録を実行のキーごとのファイル `state/dbos/<キーの名前>.sqlite` に置き、`run_lock` で開くプロセスを
   1 つに限る。URL（PostgreSQL）では 1 つの DB に置き、`application_name` でキーごとに分け、起動したキーを実行の一覧 `ndf_runs` に書く
@@ -49,7 +49,6 @@ import json
 import logging
 import os
 import sqlite3
-import subprocess
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -62,6 +61,7 @@ from typing import IO, TYPE_CHECKING, Any, TypeVar
 from ndf.adapters import run_log
 from ndf.contracts import limits
 from ndf.core import durable_locks as locks
+from ndf.core import legacy_store, places
 from ndf.core import durable_sweep as sweeping
 from ndf.core.durable_runs import (
     RUNS_TABLE as RUNS_TABLE,
@@ -212,6 +212,18 @@ _REDACTORS: tuple[tuple[type, Callable[[Any, list[str]], Any]], ...] = (
 )
 
 
+# 耐久の記録の読み出しで使う、旧位置のパスの読み替えの組（`session` の間だけ持つ。#4244）
+_relocation: legacy_store.Pair | None = None
+
+
+def _relocation_of(root: Path) -> legacy_store.Pair | None:
+    """保存先 `root` のリポジトリの読み替えの組。git の外の保存先には前のバージョンの記録が無いので None。"""
+    try:
+        return places.legacy_pair(root)
+    except places.PlaceError:  # noqa: NDF401 外部コマンド: git の外の保存先は読み替える旧位置を持たない
+        return None
+
+
 def _serializer_class(base: type) -> type:
     class _RedactingSerializer(base):  # type: ignore[valid-type,misc]
         """耐久の記録（ワークフローの入力・ステップの出力・メッセージ・例外）へ書く値の秘密を伏せてから pickle にする（B8）。
@@ -223,6 +235,11 @@ def _serializer_class(base: type) -> type:
 
         def serialize(self, data: Any) -> str:
             return str(super().serialize(_redact(data, run_log.secret_values())))
+
+        def deserialize(self, serialized_data: str) -> Any:
+            """読んだ値の中の旧位置のパスを新しい位置にする（前のバージョンの途中の実行を回復するため）。"""
+            value = super().deserialize(serialized_data)
+            return value if _relocation is None else legacy_store.relocate(value, _relocation)
 
         def name(self) -> str:
             return SERIALIZER_NAME
@@ -401,18 +418,6 @@ def run_url(root: Path, run_key: str) -> str:
 
 
 # --- ロック -----------------------------------------------------------------------------
-
-
-def store_root(name: str, cwd: Path) -> Path:
-    """チェックアウトの保存先 `<git の共通ディレクトリ>/<name>/state`。どの worktree から打っても同じパス。"""
-    out = subprocess.run(
-        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    return Path(out).resolve() / name / "state"
 
 
 @contextmanager
@@ -855,6 +860,7 @@ def session(root: Path, run_key: str, database_url: str | None = None, before: C
     ロックを放して例外を呼び手へ渡す。抜けるときに DBOS を閉じ、SQLite ならキーの耐久ワークフローがすべて
     終わっていれば retired/ へ移す。渡す値は起動の前の片付けの結果。
     """
+    global _relocation
     prepare_store(root)
     url = database_url or run_url(root, run_key)
     sqlite = locks.is_sqlite(url)
@@ -862,11 +868,15 @@ def session(root: Path, run_key: str, database_url: str | None = None, before: C
         if before is not None:
             before()
         swept = sweep(root) if sqlite else sweep_url(root, url)
-        launch(url, run_key)
+        _relocation = _relocation_of(root)
         try:
-            yield swept
+            launch(url, run_key)
+            try:
+                yield swept
+            finally:
+                shutdown()
         finally:
-            shutdown()
+            _relocation = None
         if sqlite:
             retire(root, run_key)
 

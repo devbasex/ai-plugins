@@ -110,7 +110,8 @@ def test_wait_refuses_a_state_dir_for_two_plans(waiting, capsys):
     assert out["cause"] == {"kind": "invalid", "detail": "--state-dir はプラン 1 本のときだけ渡せる"} and "next" not in out
 
 
-def test_wait_reports_an_unreadable_plan_as_stopped(tmp_path, capsys):
+def test_wait_reports_an_unreadable_plan_as_stopped(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     missing = str(tmp_path / "none.json")
     code, out = _wait(capsys, missing, "--timeout", "0")
     detail = f"プラン {missing} を読めない: No such file or directory"
