@@ -327,6 +327,13 @@ def question_source(tool_input: Any) -> Optional[str]:
     return source if isinstance(source, str) else None
 
 
+def _question_fields(payload: Mapping[str, Any]) -> tuple[Any, Any, Optional[str]]:
+    """AskUserQuestion の入力から質問の ID・本文・区分を取り出す（`write_question` と `write_denied` が共有する）。"""
+    tool_input = payload.get("tool_input")
+    questions = tool_input.get("questions") if isinstance(tool_input, dict) else None
+    return payload.get("tool_use_id"), questions, question_source(tool_input)
+
+
 def write_question(
     path: Path,
     session_id: str,
@@ -345,15 +352,14 @@ def write_question(
     渡さない更新前のラッパーは `launch.json` を書かないので、そのラッパーの下で更新後の hook が動いても質問を出せる。
     今のラッパーは起動の前に `launch.json` を書く（起動に失敗しても None を書く）ので、その下では書かずに偽になる。
     """
-    tool_input = payload.get("tool_input")
+    tool_use_id, questions, source = _question_fields(payload)
     data = {
         "session_id": session_id,
-        "tool_use_id": payload.get("tool_use_id"),
-        "questions": tool_input.get("questions") if isinstance(tool_input, dict) else None,
+        "tool_use_id": tool_use_id,
+        "questions": questions,
         "cwd": payload.get("cwd"),
         "at": now_iso(),
     }
-    source = question_source(tool_input)
     if source is not None:
         data["source"] = source
     if extra is not None:
@@ -556,13 +562,13 @@ def write_denied(directory: Path, launch: Optional[str], session_id: str, payloa
 
     質問のファイルと同じ排他を `wait` 秒まで待って取る。取れなければ偽。書けない `OSError` は呼び出し元へ送出する。
     """
-    tool_input = payload.get("tool_input")
+    tool_use_id, questions, source = _question_fields(payload)
     data = {
         "launch": launch,
         "session_id": session_id,
-        "tool_use_id": payload.get("tool_use_id"),
-        "questions": tool_input.get("questions") if isinstance(tool_input, dict) else None,
-        "source": question_source(tool_input),
+        "tool_use_id": tool_use_id,
+        "questions": questions,
+        "source": source,
         "reason": reason,
         "at": now_iso(),
     }
