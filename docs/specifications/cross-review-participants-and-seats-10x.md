@@ -433,7 +433,6 @@ graph TD
 | 初期化が外す指定 agy で終了コード 0 と `ℹ` の行を出し、無視した除外を状態ファイルと完了報告に残すこと。1 者指定 agy が足す指定無しで 1 者で回ること | `plugins/ndf/skills/cross-review/tests/test_state_review_pool.py` |
 | 外す指定を渡さない再開が外した者と無視した除外を足し戻し、足す指定か 1 者指定に渡した名前だけは足し戻さないこと。外した者と足す指定の重なりが止まること。1 者指定 `none` で既定の 3 者に戻ること | 同 `test_state_resume_args.py` |
 | 文書の分量が分割の基準を超えないこと | `python3 scripts/check-doc-line-limit.py --root .` |
-| 参照のリンクが解決できること | `python3 scripts/check-markdown-links.py --root .` |
 
 ## 関連リンク
 

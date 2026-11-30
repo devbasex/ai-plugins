@@ -136,7 +136,7 @@ plugins/playwright-kit/skills: 公開する Skill 4 個 / Markdown 24 本 / ス�
 | `pytest` | `\bpytest\b` | `PYTEST_ADDOPTS`・`pytest_x` |
 
 残りのスクリプト用の語は ai-plugins の置き場とチェックのコマンド（`ndf-dir`・`playwright-kit`・`build-runtime-plugins`・
-`check-skill-frontmatter`・`check-markdown-links`・`check-doc-line-limit`・`runtime-list`・`origin-develop`）である。
+`check-skill-frontmatter`・`check-plugin-links`・`check-doc-line-limit`・`runtime-list`・`origin-develop`）である。
 Markdown 用の表は、特定のブランチ名で書いた手順も拾う（`develop-branch` の `\bdevelop\b`・`origin-main` の `origin/(?:main|master)\b`・
 `base-branch-name` の `--base[ =](?:main|master)\b`・`main-branch` の `` `(?:main|master)` ``）。手順はベースブランチ・本番チャネル・
 スプリントの起点の語で書き、名前は `.ndf/worktree.json` の宣言から読む。

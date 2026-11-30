@@ -135,7 +135,7 @@ NDF を使うほかのプロジェクトの README は見ない。
 | 承認資料（I6） | `notes --approval` の 2 つの欄・未検証の節・移行の手順の節が変更前の出力と同じであること |
 | `bump` | 版ごとの更新の節が無い README のリポジトリで、README がバイト単位で同じで、`manual` に README の更新案内の項目が無いこと |
 | 見出しのチェック（I2） | ndf・playwright-kit・MCP プラグインのいずれかの README に見出しがあると非 0、無ければ見出しを理由に落ちないこと |
-| 手動 | 12 本の README に `## 更新情報` の節が 1 つあり、`check-doc-staleness.py --root .` と `check-markdown-links.py --root .` が exit 0 であること |
+| 手動 | 12 本の README に `## 更新情報` の節が 1 つあり、`check-doc-staleness.py --root .` が exit 0 であること |
 
 ## 関連リンク
 
