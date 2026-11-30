@@ -27,7 +27,7 @@ DEVIN_API_KEY=your-devin-api-key
 
 ## 更新情報
 
-バージョンごとの変更と移行の手順は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) の `mcp-devin v<バージョン>` にあります。一覧に無い過去のバージョンの分は、このリポジトリのタグ `ndf--v11.0.61` にある `CHANGELOG.md` を見てください。
+バージョンごとの変更と移行の手順は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) の `mcp-devin v<バージョン>` にあります。一覧に無い過去のバージョンの分は、このリポジトリのタグ `ndf--v11.0.61` の時点のファイルにあります。2026-09-03 以降の分は [`CHANGELOG.md`](https://github.com/devbasex/ai-plugins/blob/ndf--v11.0.61/CHANGELOG.md)、2026-09-02 以前の分は [`docs/changelog/before-ndf-v10.md`](https://github.com/devbasex/ai-plugins/blob/ndf--v11.0.61/docs/changelog/before-ndf-v10.md) を見てください。
 
 ## インストール
 
