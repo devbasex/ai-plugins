@@ -253,6 +253,7 @@
         "plugins/ndf/src/ndf/progress/plan_runs.py",
         "plugins/ndf/src/ndf/progress/invoke.py",
         "plugins/ndf/src/ndf/progress/units_flow.py",
+        "plugins/ndf/src/ndf/progress/gate/entry.py",
         "plugins/ndf/tests/core/test_legacy_store.py",
         "plugins/ndf/tests/core/plan/test_runner.py"
       ],

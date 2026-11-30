@@ -36,7 +36,7 @@ plugins/ndf/
 │   │   ├── crossrefactor/{workspace,launch,launch_decide,drive,final_gate,allocation}.py
 │   │   ├── worktree/{repo,ndf_settings,allocations,trash,mainlock,create,testenv,setup,deps,merged,cli}.py
 │   │   └── ...                       # 呼び出し元（「呼び出し元の置き換え」の表）
-│   └── progress/{command,redo,stage_inputs,units_cli}.py, progress/plan/{run,cli}.py, progress/lane/machine.py, progress/gate/records.py
+│   └── progress/{command,redo,stage_inputs,units_cli}.py, progress/plan/{run,cli}.py, progress/lane/machine.py, progress/gate/{records,entry}.py
 └── tests/
     ├── core/test_places.py           *
     ├── core/test_legacy_store.py     *
@@ -67,6 +67,7 @@ plugins/ndf/
 | `src/ndf/core/plan/queue_run.py` | 変更 | `stable_dir` を `places.main_dir` にする | `core.places` | `queue_run` | `stable_dir` |
 | `src/ndf/core/route/__init__.py` | 変更 | プランに埋める開発の worktree のパスを `places` から得る | `core.places` | `route` | `derived_locally` |
 | `src/ndf/contracts/worker_kinds.py` | 変更 | 値を書く前と読んだ後に読み替える | `core.legacy_store` | `worker_kinds` | `hand_plan_values`・`read_values` |
+| `src/ndf/progress/gate/entry.py` | 変更 | `ndf answer work` が読んだ `values.json` の値を読み替える | `core.places`・`core.legacy_store` | `entry` | `_work_handoff` |
 | `src/ndf/progress/command.py` | 変更 | 状態の保存先と識別を `places` から得る | `core.places` | `command` | `store_root_of`・`repo_id` |
 | `src/ndf/progress/plan/run.py` | 変更 | 計画の記録を `main` から求める | `core.places` | `plan.run` | `record_dir` |
 | `src/ndf/domains/worktree/repo.py` | 変更 | `locate` のメインディレクトリを `places.main_dir` にする | `core.places` | `repo` | `locate`・`worktrees_dir` |
@@ -399,6 +400,7 @@ plugins/ndf/
 | `RepoSources.plan_record` | `src/ndf/core/refs/__init__.py` | 変更 | シグネチャは変えない | `RepoSources` の欄に、作る側が呼び出し元の作業ディレクトリから求めた組を持ち、`stored_result` へ渡す |
 | `previous` | `src/ndf/progress/plan_runs.py` | 変更 | `previous(work_dir: Path, pair: Optional[Pair])` | 組を `stored_result` へ渡す。呼び出し元（`progress/invoke.py`・`progress/units_flow.py`）が作業ディレクトリから `read_pair` で求める |
 | `_prepared` | `src/ndf/progress/invoke.py` | 変更 | シグネチャは変えない | `read_values` へ `read_pair(cwd)` の組を渡す |
+| `_work_handoff` | `src/ndf/progress/gate/entry.py` | 変更 | シグネチャは変えない | `ndf answer work` が `values.json` を読む所である。`read_values` を通らず `values_in` を直接呼ぶので、読んだ値にここで `relocate` を通す。通すのは、足りない入力の確かめ・作業場所の決定・起動指示の組み立てより前である。組は `read_pair` で求め、渡す作業ディレクトリは `--cwd` があればその値、無ければコマンドを打ったディレクトリである |
 
 - `prepare`（`runner`）
   - 事後条件: 移し替えの目印のあるリポジトリで `run.json` の `paths` が無いか `legacy` なら、要約とオーナーの名前は移し替えの前と同じ値である。目印の無いリポジトリでは `original` を通さない
@@ -431,6 +433,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `deserialize` | 旧位置のパスを入力に持つ実行を回復すると、新しい位置のパスで続く | パスの無い入力は変わらない | — |
 | `read_marker`・`stored_result` | 返る承認資料のパスが新しい位置にあり、そのファイルがある | git の外にある `--state-dir` を指しても、呼び出し元がリポジトリの中なら読み替わる。git の外で打つと、読み替えずに返り、止まらない | — |
+| `_work_handoff` | 移し替えの前に書いた `values.json` から `ndf answer work` が組む起動指示と作業場所が、新しい位置を指す | 目印の無いリポジトリでは値が変わらない | — |
 | `_paths_of` | 表の 4 行のとおりの値を返す | 目印の無いリポジトリで `current` | — |
 | `prepare`（`runner`） | 移し替えの前から使っている状態の保存先（`--state-dir`）で、要約とオーナーの名前が変わらない。移し替えの後に、プランの中身と `--set` の値を新しい位置のパスで組み直しても、旧位置のパスで求めた要約と同じになる。移し替えの後に使い始めた状態の保存先で `original` を通さない | 次の回でも `paths` が `legacy` のまま | — |
 
