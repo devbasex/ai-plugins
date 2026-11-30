@@ -31,8 +31,10 @@ from ndf.domains.records import reading_decide as rd
 # 締め切りの時計（`svc.deadline` と同じ基準）。テストで差し替える
 monotonic = time.monotonic
 
-GATE = "ndf-gate:"
-ASK = "ndf-ask:"
+# 区分の接頭辞は guard の表の `params` が持つ（回答の記録 `ndf.progress.plan` も同じ表から読む）
+_PARAMS = next(g for g in tables.guards() if g["name"] == "reading-check")["params"]
+GATE = _PARAMS["gate_prefix"]
+ASK = _PARAMS["ask_prefix"]
 _KINDS = ((GATE, "承認を求める質問"), (ASK, "判断を求める質問"))
 _REASONS = dict(
     no_record="この質問の文を読み手役が確認した記録が無い",

@@ -57,7 +57,7 @@
             "string",
             "null"
           ],
-          "description": "リクエストのキー（request close・question）"
+          "description": "リクエストのキー（request close・question・answer）"
         },
         "opened": {
           "type": "boolean",
@@ -72,7 +72,7 @@
         },
         "result": {
           "type": "string",
-          "description": "まとめたリリースの回答（release）"
+          "description": "回答の語（release・answer）"
         },
         "seq": {
           "type": [

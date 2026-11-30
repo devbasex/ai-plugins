@@ -190,7 +190,10 @@
       "suggests": [],
       "deny_key": "reason",
       "limits": ["hook.git-rev-parse", "hook.counter-lock"],
-      "params": {},
+      "params": {
+        "gate_prefix": "ndf-gate:",
+        "ask_prefix": "ndf-ask:"
+      },
       "fail_closed": false
     },
     {
