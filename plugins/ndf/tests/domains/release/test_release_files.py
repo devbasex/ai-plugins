@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 from pathlib import Path
 
 import git_sandbox
@@ -84,6 +85,19 @@ def test_ndf_settings_defaults_and_steps(tmp_path: Path) -> None:
     write_json(decl_mod.path_of(tmp_path), {"version": 1, "steps": [{"name": "x", "stage": "nowhere", "command": ["true"]}]})
     with pytest.raises(decl_mod.NdfSettingsError):
         decl_mod.load(tmp_path)
+
+
+def test_release_settings_are_read_from_the_working_directory_not_the_main_one(tmp_path: Path) -> None:
+    """`release.json` はコマンドを打った作業場所の値を使う（メインディレクトリの値と違っても）。"""
+    main, linked = tmp_path / "main", tmp_path / "linked"
+    main.mkdir()
+    for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "init"], ["worktree", "add", "-q", "--detach", str(linked)]):
+        subprocess.run(["git", "-c", "user.email=t@e", "-c", "user.name=t", *args], cwd=main, check=True, capture_output=True)
+    write_json(main / ".ndf" / "release.json", {"version": 1, "changelog": "MAIN.md"})
+    write_json(linked / ".ndf" / "release.json", {"version": 1, "changelog": "LINKED.md"})
+    assert decl_mod.path_of(linked) == linked / ".ndf" / "release.json"
+    assert decl_mod.load(linked).changelog == "LINKED.md"
+    assert decl_mod.load(main).changelog == "MAIN.md"
 
 
 def test_declared_step_failure_is_reported(tmp_path: Path) -> None:
