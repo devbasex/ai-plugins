@@ -846,18 +846,16 @@ def _merge(args: argparse.Namespace) -> dict:
 
 def _send_merge(args: argparse.Namespace, hub: GitHub, got: "_Reading", plan: ci_plan.Plan, rejudge: _Rejudge, head: Optional[str]) -> dict:
     """決めた送り方でマージを送る: 提示に結び付いた merge queue（キューを出るまで待つ）・規則の無い `strict` の早送り・`GitHub.merge`。"""
-    pull, pair = got.pull, got.pair
+    pull = got.pull
     expect_head = head if head is not None else pull.head_sha
     if plan.queue:
         return _queue_merge(args, hub, got, rejudge, expect_head)
     if plan.tip is not None:
-        outcome = ci_plan.strict_fast_forward(hub, pull, pair, plan, rejudge, head)
+        outcome = ci_plan.strict_fast_forward(hub, pull, got.pair, plan, rejudge, head)
     else:
-        expect = MergeExpect(
-            pull, pull.base_ref, pull.head_sha, PROJECT_FILE, pair.base.oid, rejudge, always=rejudge.held.bound is not None
-        )
+        expect = got.expect(rejudge, always=rejudge.held.bound is not None)
         outcome = hub.merge(pull.number, expect_head=expect_head, method=args.method, expect=expect)
-    return _merged(args, got.target, outcome, rejudge.verdict, rejudge.approved_by)
+    return got.merged(args, outcome, rejudge)
 
 
 class _Reading(NamedTuple):
@@ -866,6 +864,15 @@ class _Reading(NamedTuple):
     pull: Pull
     target: merge_approval.MergeTarget
     pair: release_config.ConfigPair
+
+    def expect(self, rejudge: "_Rejudge", always: bool) -> MergeExpect:
+        """読んだ PR とマージ先の設定の oid から、`GitHub.merge` の直前の確かめの期待値を組む。"""
+        pull = self.pull
+        return MergeExpect(pull, pull.base_ref, pull.head_sha, PROJECT_FILE, self.pair.base.oid, rejudge, always=always)
+
+    def merged(self, args: argparse.Namespace, outcome: MergeOutcome, rejudge: "_Rejudge") -> dict:
+        """`GitHub.merge` の結果から、判定し直した値と担い手を引き継いで結果 JSON を組む（`_merged`）。"""
+        return _merged(args, self.target, outcome, rejudge.verdict, rejudge.approved_by)
 
 
 def _queue_merge(args: argparse.Namespace, hub: GitHub, got: _Reading, rejudge: _Rejudge, expect_head: str) -> dict:
