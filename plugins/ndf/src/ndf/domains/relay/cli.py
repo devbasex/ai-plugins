@@ -17,6 +17,7 @@
                                                               # （docs/specifications/ndf-rebuild.md の決定 92）
     ndf relay decide < セグメントの状態の JSON                       # セグメントを切り替えるかの判断（#2962）
     ndf relay answer <名前> --tool-use-id <ID> --line <1 行>   # 開いている質問へ回答の 1 行を渡す（#4304）
+    ndf relay denials-reset <名前>                            # レーンの区分の無い質問の拒否の通算を 0 に戻す（#4304）
 
 サブコマンドの説明は `COMMANDS` と `cli_account` の `ACCOUNT_COMMANDS`・`ACCOUNT_REGISTRY`、`cli_context` の `CONTEXT_COMMANDS`・`cli_cache` の `CACHE_COMMANDS` の表から作り、`--help` の一覧と実装が食い違わない（#2898）。
 """
@@ -82,6 +83,7 @@ COMMANDS = {
     "cap": "同時に動かすラッパーとレーンの数の上限（マシンの設定）を出す・書く（--named）・消す（--clear）",
     "pending": "再起動の前に、待ちを抱えた実行の一覧を出す",
     "answer": "名前つきのラッパーで開いている質問へ回答の 1 行を渡し、ラッパーが会話へ入力するのを待つ",
+    "denials-reset": "名前つきのラッパーで、レーンが自分で決めた区分の無い質問の拒否の通算を 0 に戻す",
     "mark": "子へ入力を送る前に中継のマーカーを立てる",
     "decide": "セグメントの状態の JSON（標準入力）から次の手を出す",
     "notice": "カットポイントのアナウンスの 1 文を出す（呼び手がラッパーの直接の子か）",
@@ -198,6 +200,19 @@ def _answer(args: argparse.Namespace) -> int:
         return result.emit(result.result(TOOL, result.OK, f"質問 {tid} への回答の 1 行を会話へ入力した"))
     detail = got["detail"] if got is not None and got.get("detail") else "上限までに入力の結果が無い"
     return result.emit(result.stopped(TOOL, "not_entered", f"質問 {tid} への回答を入力できなかった: {detail}"))
+
+
+def _denials_reset(args: argparse.Namespace) -> int:
+    """`ndf relay denials-reset`: レーンが区分の無い質問を自分で決めて報告に書いた後、拒否の通算を 0 に戻す（#4304）。
+
+    ラッパーが動いていなければ戻す記録も無いので、何もせずに成功で返す。
+    """
+    directory = registry.wrapper_dir(identity.load().state_dir, args.name)
+    if not identity.lock_held(directory / registry.LOCK_FILE):
+        return result.emit(result.result(TOOL, result.OK, f"ラッパー {args.name} が動いていないので、戻す記録は無い"))
+    if not signals.reset_denials(directory, float(limits.value("hook.ask-forward", "seconds")), total_only=True):
+        return result.emit(result.stopped(TOOL, "transient", f"ラッパー {args.name} の質問のファイルの排他を取れなかった。打ち直す"))
+    return result.emit(result.result(TOOL, result.OK, f"ラッパー {args.name} の区分の無い質問の拒否の通算を 0 に戻した"))
 
 
 def _already_entered(directory: Path, tool_use_id: str) -> bool:
@@ -468,6 +483,7 @@ def _parser() -> argparse.ArgumentParser:
     p["answer"].add_argument("name", help="回答を渡す名前つきのラッパー")
     p["answer"].add_argument("--tool-use-id", required=True, help="開いている質問の ID（AskUserQuestion の tool_use_id）")
     p["answer"].add_argument("--line", required=True, help="会話へ入力する回答の 1 行（- で始まる行は断る）")
+    p["denials-reset"].add_argument("name", help='拒否の通算を戻す名前つきのラッパー（レーンでは "$NDF_RELAY_NAME"）')
     return parser
 
 
@@ -537,6 +553,7 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "mark": lambda a: _mark(a.session_id),
     "decide": lambda a: _decide(),
     "answer": _answer,
+    "denials-reset": _denials_reset,
     "notice": lambda a: _notice(),
     "context": lambda a: cli_context.CONTEXT_HANDLERS[a.context_action](a),
     "cache": lambda a: cli_cache.CACHE_HANDLERS[a.cache_action](a),

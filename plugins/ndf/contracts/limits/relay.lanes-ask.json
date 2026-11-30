@@ -1,8 +1,11 @@
 {
-  "summary": "計画のレーンの質問を計画のリクエストとして載せるサブコマンド（ndf lanes question）を待つ上限の秒と、ndf relay answer がラッパーの入力の結果を待つ上限の秒（answer_seconds）",
+  "summary": "計画のレーンの質問を計画のリクエストとして載せるサブコマンド（ndf lanes question）を待つ上限の秒と、ndf relay answer がラッパーの入力の結果を待つ上限の秒（answer_seconds）。レーンの質問の拒否が上限を越えたとみなす、同じ理由の回数（denials）と区分の無い質問の通算（denials_total。denials より大きい）（#4304）",
   "seconds": 30,
   "answer_seconds": 30,
+  "denials": 3,
+  "denials_total": 6,
   "read_by": [
+    "ndf.domains.hooks.guards.ask",
     "ndf.domains.relay.cli",
     "ndf.progress.plan.deliver"
   ]

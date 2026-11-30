@@ -55,23 +55,44 @@ GATE_REASON = (
 )
 
 
+_outcome: Optional[tuple[Mapping[str, Any], str]] = None
+"""同じ実行の `check` が決めた（入力のオブジェクト, 結果の語）。実行ごとに入力は新しく解析されるので、前の実行の結果と取り違えない
+（`ask._recorded` と同じ持ち方）。"""
+
+
 def check(ctx, svc) -> Verdict:
-    kind = _kind(question_source(ctx.tool_input))
+    global _outcome
+    _outcome = None
+    kind = kind_of(question_source(ctx.tool_input))
     if kind is None or ctx.env.get("NDF_FACTORY_RUN"):
         return passing()
+    word, verdict = _outcome_and_verdict(ctx, svc, kind)
+    _outcome = (ctx.payload, word)
+    return verdict
+
+
+def outcome_of(payload: Mapping[str, Any]) -> Optional[str]:
+    """同じ実行の `check` が決めた結果の語（`ok`・`unreadable`・`no_head`・`no_record`・`head_moved`）。
+
+    区分の無い質問・人のいない実行・別の実行の入力・`check` が呼ばれなかった実行では None（#4304 の I5。`ask-forward` がレーンで読む）。
+    """
+    return _outcome[1] if _outcome is not None and _outcome[0] is payload else None
+
+
+def _outcome_and_verdict(ctx, svc, kind: str) -> tuple[str, Verdict]:
     root = _repo_root(Path(ctx.cwd))
     repo = _remote_slug(root) if root is not None else None
     rows = _recorded(_checks_path(ctx.env, svc.state_dir)) if repo is not None else None
     if root is None or repo is None or rows is None:
-        return passing(reading="unreadable")
+        return "unreadable", passing(reading="unreadable")
     key = rd.question_key(ctx.tool_input.get("questions"))
     row = rd.used_row(key, repo, rows)
     prs = _pulls_of(kind, row)
     heads = _tracked(root, prs, _git_seconds(ctx, svc)) if prs else {}
     words = rd.missing(key, repo, [row] if row is not None else [], heads)
     if words:
-        return deny(denial(kind, words))
-    return passing(reading="no_head") if len(heads) < len(prs) else passing()
+        return (rd.NO_RECORD if rd.NO_RECORD in words else rd.HEAD_MOVED), deny(denial(kind, words))
+    return ("no_head", passing(reading="no_head")) if len(heads) < len(prs) else ("ok", passing())
 
 
 def denial(kind: str, words: Sequence[str]) -> str:
@@ -80,7 +101,7 @@ def denial(kind: str, words: Sequence[str]) -> str:
     return template.format(kind=dict(_KINDS)[kind], words="・".join(words), why="。".join(_REASONS[w] for w in words))
 
 
-def _kind(source: Optional[str]) -> Optional[str]:
+def kind_of(source: Optional[str]) -> Optional[str]:
     """質問の区分（`ndf-gate:` か `ndf-ask:`）。区分の無い質問は None。"""
     return next((k for k, _ in _KINDS if source is not None and source.startswith(k)), None)
 

@@ -198,7 +198,7 @@
     },
     {
       "name": "ask-forward",
-      "summary": "AskUserQuestion を中継とオーガナイザーへのシグナルファイルに書き、待ちの知らせを送信待ちへ書く。転送は待たない（docs/specifications/ndf-rebuild.md の決定 93・#3035）。中継の下で書けなければ質問を拒否する（#3814）。前の guard が止めた質問は書かない（#4285）",
+      "summary": "AskUserQuestion を中継とオーガナイザーへのシグナルファイルに書き、待ちの知らせを送信待ちへ書く。転送は待たない（docs/specifications/ndf-rebuild.md の決定 93・#3035）。中継の下で書けなければ質問を拒否する（#3814）。前の guard が止めた質問は書かない（#4285）。計画のレーンと外のオーガナイザーのレーンでは、区分の無い質問と、reading-check が no_record・head_moved とした質問を拒否し、起動ごとに数えて上限を越えたら denied.json に書く。通した質問には区分と検査の結果（reading）を載せる（#4304）",
       "module": "ndf.domains.hooks.guards.ask",
       "events": ["PreToolUse"],
       "tools": ["AskUserQuestion"],
