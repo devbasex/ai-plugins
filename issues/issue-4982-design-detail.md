@@ -289,7 +289,7 @@ plugins/ndf/
 
 ## 観測と数え方の状態を移す操作（`plan/run`）
 
-満たす決定: 決定 2・3・4・6・8、受け入れ条件 1〜3・5・10、S1・S2・S5・S6
+満たす決定: 決定 2・3・4・6・8・12、受け入れ条件 1〜3・5・10、S1・S2・S5・S6
 
 ### 関数の仕様
 
@@ -325,7 +325,7 @@ plugins/ndf/
   - 副作用: 終了処理中・再起動中のラインがあるときに `found.wrappers()` を読む。結果は 1 回の観測の中で覚えるので、生死の判定と合わせて高々 1 回である。中止した計画では生死を判定しないので、`judge_lanes` でなくここで読む
   - `found` が None のスナップショット（`read_snapshot`）では `vacates`・`settles` が空になる
 - ラッパーが動いているかは、どの関数も `liveness.wrapper_running` で読む
-- `_confirm_seat`: 一覧で動いていないとき、`lock_plan` の中で読み直したラインが次をすべて満たせば、`gone` でなく `seated`（`cause=consumed`）を書く。`seat.launch` が `next:` で始まる・`awaiting_next` が偽・`holding` が偽（設計書の「起動した conductor が先へ進んでいたラインは、ラッパーが落ちていても停止済みにしない」）
+- `_confirm_seat`: 一覧で動いていないとき、`lock_plan` の中で読み直したラインが次をすべて満たせば、`gone` でなく `seated`（`cause=consumed`）を書く。`gone` が `refused`（ハブの断り）のときは判定しない。`seat.launch` が `next:` で始まる・`awaiting_next` が偽・`holding` が偽（設計書の「起動した conductor が先へ進んでいたラインは、ラッパーが落ちていても停止済みにしない」）
 
 ### 処理の手順
 

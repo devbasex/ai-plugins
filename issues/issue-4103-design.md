@@ -149,7 +149,7 @@ flowchart LR
 | T6 | 再起動中 | 起動の結果が成功でなく（ハブの断りを含む）、券を閉じた後の一覧でラッパーが `running` でも `starting` でもない | 停止済み（`launch_failed`、断りなら `refused`） | `Launch` | `admit.lock`（起動し直しの操作が持っていればそれ、無ければ取る）→ `lock_plan` | 同上・`quiet` | `starting`・読めない・`quiet` が偽なら書かない（`Settle` が続ける）。`running` なら T7 と同じく稼働中 | — |
 | T7 | 再起動中 | 操作の外の観測か、同じ操作の打ち直しが一覧を読んだ | `running` なら稼働中（`present`）、`running` でも `starting` でもなければ停止済み（`absent`） | `Settle` か `Launch` の打ち直し | 稼働中は `lock_plan`。停止済みは `admit.lock` → `lock_plan` | 同上（打ち直しは #4091 の「同じ操作の回復の判定」のまま）。停止済みは加えて `quiet` | `starting`・読めない・`admit.lock` を取れない・`quiet` が偽なら停止済みを書かない。`starting` の出所が印だけなら、印の世代を添えて `stop` を頼む（決定 3） | 何度打っても同じ。2 本目を起動しない |
 
-T6・T7 で停止済みを書く条件には、#4982 の判定も残る。起動した conductor が先へ進んだ記録を残していれば、生存が無くても停止済みにせず稼働中にする（`consumed`。[issue-4982-design.md](./issue-4982-design.md) の「起動した conductor が先へ進んでいたラインは、ラッパーが落ちていても停止済みにしない」）。
+T6・T7 で停止済みを書く条件には、#4982 の判定も残る。起動した conductor が先へ進んだ記録を残していれば、生存が無くても停止済みにせず稼働中にする（`consumed`。ハブの断りは除く。[issue-4982-design.md](./issue-4982-design.md) の「起動した conductor が先へ進んでいたラインは、ラッパーが落ちていても停止済みにしない」）。
 
 一覧が載せる生存は 3 つで、停止済みを決める操作も期限の判定もこの 3 つだけを読む:
 
