@@ -152,7 +152,7 @@ def latest_intent(s: DispatchState) -> Optional[DispatchIntent]:
     return seg[-1] if seg else None
 
 
-def run_of(s: DispatchState, intent: int) -> Optional[RunFacts]:
+def dispatched_run(s: DispatchState, intent: int) -> Optional[RunFacts]:
     """意図の記録 `intent` から起動した実行（`dispatch=` がその ID。複数あれば最も遅く作られたもの）。"""
     got = [r for r in s.runs if dispatch_of(r.display_title, s.number, s.approval) == intent]
     return max(got, key=lambda r: (r.created_at, r.run_id)) if got else None
@@ -211,7 +211,7 @@ def decide(s: DispatchState) -> Action:
     if s.flags.mode == REOPEN:
         return _reopen_action(s)
     latest = latest_intent(s)
-    if latest is not None and run_of(s, latest.comment_id) is None:
+    if latest is not None and dispatched_run(s, latest.comment_id) is None:
         got = _unlisted(s, latest)
         if got is not None:
             return got
@@ -318,7 +318,7 @@ def _recheck_stop(s: DispatchState, dl: Optional[str]) -> Action:
 def _unreplaced_cancel(s: DispatchState) -> Optional[RunFacts]:
     """最も新しい有効な意図の記録から起動した実行が取り消され、置き換え先（後に作られた同じ承認の実行）が無ければその実行。"""
     latest = latest_intent(s)
-    run = run_of(s, latest.comment_id) if latest is not None else None
+    run = dispatched_run(s, latest.comment_id) if latest is not None else None
     if run is None or run.conclusion != CANCELLED_CONCLUSION:
         return None
     later = [r for r in s.runs if r.run_id != run.run_id and r.created_at > run.created_at]

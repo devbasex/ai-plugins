@@ -276,7 +276,7 @@ def _listed_reader(hub: GitHub, got: Read, args: DispatchArgs, intent: int) -> C
             runs = runs_of(hub, got.workflow, got.since, args.number, args.approval)
         except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ次の間隔で読み直す
             return None
-        return dd.run_of(got.state._replace(runs=runs), intent)
+        return dd.dispatched_run(got.state._replace(runs=runs), intent)
 
     return look
 

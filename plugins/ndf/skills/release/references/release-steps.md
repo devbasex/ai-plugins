@@ -206,6 +206,13 @@ workflow を置かないリポジトリ（ほかの CI・手元）では、workf
 **バージョン番号を持たないリポジトリでは、記録の `バージョン:` に出したものを指す値（例: `main abc1234`）を書く。**
 デプロイの工程の `product_version` と同じ値にする。後の工程（リリース後テスト・課題を閉じる処理）は値の形を問わない。
 
+**記録の PR（含めた PR のうち番号が最も小さい PR）のリリース記録には、`record` がリリースの対応の記録（`acceptance`）を入れる。**
+本番へ入れたコミットの要求仕様書と、Issue ごとの確認の表のコピーを指す記録で、リリース後テスト（`ndf loop acceptance show --release`）と
+課題を閉じる処理（`ndf records close-release`）が読む。確定仕様化で要求仕様書を消した後でも、本番へ入れた受け入れ条件を読むためである。
+同じ値と単位の有効な対応の記録が既にあれば作り直さない。更新より前の workflow が書いたリリース記録で対応の記録が無ければ、
+`ndf release-steps record-acceptance --pr <記録の PR> --version <値> --commit <本番へ入れたコミット> [--release-pr <本番の PR>] --included <含めた PR>... [--unit <単位>]`
+で後から書く。有効な記録を訂正するときだけ `--reason` を付ける（元の記録は残る）。
+
 書いた記録は `ndf release-steps records --pr <PR>` で読む。`record` は書く token の書き手が読み手に信用されるか（write 以上の権限）を
 先に確かめ、信用されなければ 1 件も書かずに `precondition`（3）で止まる。`github.token` で書いた記録は読まれない。
 

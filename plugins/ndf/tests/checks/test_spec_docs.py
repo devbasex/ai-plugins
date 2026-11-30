@@ -14,6 +14,7 @@ from urllib.request import url2pathname
 
 import pytest
 
+from ndf import contracts
 from ndf.checks import run, spec_docs, spec_model, spec_render
 from ndf.checks.model import CheckError, Scope, Source, load_rules
 
@@ -403,3 +404,20 @@ def test_the_real_settings_with_legacy_keys_is_checked_after_the_renames(copy):
     (copy.repo / ".ndf" / "mvv.json").write_text(json.dumps(broken), encoding="utf-8")
     found = [f for f in copy.findings() if f.rule == spec_docs.DECL]
     assert [f.detail.split(":")[0] for f in found] == ["/body"]
+
+
+def test_a_reference_to_another_file_is_shown_as_the_json_type_of_its_target():
+    """ほかのファイルへの `$ref` は、結果のスキーマのファイルの位置から解いた参照先の JSON 型で書く（PR 4842 の r1-5）。"""
+    base = spec_render.SchemaFile(contracts.contracts_dir(), f"{spec_model.IO_SCHEMA_DIR}/progress.result.schema.json")
+    assert spec_render.type_word({"$ref": "../../workflow/context.schema.json#/$defs/run"}, base) == "string"
+    assert spec_render.type_word({"$ref": "#/$defs/Suite"}, base) == "Suite"
+    assert spec_render.type_word({"$ref": "missing.schema.json#/$defs/x"}, base) == "x"
+
+
+def test_a_reference_is_resolved_in_the_contracts_that_the_model_was_loaded_from(tmp_path):
+    """`$ref` は今の保存先ではなく、規約を読んだディレクトリから解く（別のプラグインを検査しても、その型を書く。PR 4842 の r2-5）。"""
+    root = tmp_path / "contracts"
+    (root / "workflow").mkdir(parents=True)
+    (root / "workflow" / "context.schema.json").write_text(json.dumps({"$defs": {"run": {"type": "integer"}}}), encoding="utf-8")
+    base = spec_render.SchemaFile(root, f"{spec_model.IO_SCHEMA_DIR}/progress.result.schema.json")
+    assert spec_render.type_word({"$ref": "../../workflow/context.schema.json#/$defs/run"}, base) == "integer"

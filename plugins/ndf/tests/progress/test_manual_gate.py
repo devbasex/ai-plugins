@@ -92,7 +92,9 @@ def _finish(capsys, repo, tid: str, stage: str, outputs: dict, *, check: bool = 
 
 def _before_design(capsys, repo, tid: str) -> None:
     """設計より前の工程を手で終える。"""
-    assert _finish(capsys, repo, tid, "要求と受け入れ条件", {})["status"] == "ok"
+    # 要求と受け入れ条件の工程は要求仕様書のパスを出す（#4735）
+    docs = {"requirements_docs": lanes.written_docs(repo, [ISSUE])}
+    assert _finish(capsys, repo, tid, "要求と受け入れ条件", docs)["status"] == "ok"
     assert _finish(capsys, repo, tid, "作業場所の用意", {"worktree": str(repo), "branch": "sprint/s1"})["status"] == "ok"
 
 

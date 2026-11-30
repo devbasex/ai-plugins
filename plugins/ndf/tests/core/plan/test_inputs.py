@@ -230,7 +230,7 @@ def test_the_project_declares_the_limits_of_a_unit_with_either_or_both_values():
     assert contracts.schema_errors({"version": 1, "workflow": {"review_units": {"lines": 800}}}, project)
 
 
-# --- 現状固定（I-003:acceptance_decide.read_checks と check_kinds の重複を寄せる前に、両方の読み方を記録する） ---
+# --- 現状固定（I-003: check_kinds の表の読み方を記録する。acceptance_decide.read_checks は #4735 で組ごとの表へ移した） ---
 
 CHECKS_TABLE = """## 受け入れ条件の確認
 
@@ -259,37 +259,30 @@ CHECKS_TABLE = """## 受け入れ条件の確認
 """
 
 
-def test_current_read_checks_and_check_kinds_over_the_same_table():
-    from ndf.domains.loop.acceptance_decide import Check, read_checks
+def test_current_check_kinds_over_the_same_table():
     from ndf.core.plan.inputs_decide import check_kinds
 
-    # 列の順は見出しで決まる。同じ番号は後の行が勝つ。手段の無いマージ前の行は read_checks だけが読まない。
+    # 列の順は見出しで決まる。同じ番号は後の行が勝つ。
     # 小見出しの後の行は別の表。見出しが無ければ最初の表の列の順で読み、最初の表に無い番号だけを足す（#3886 の r4-1・r5-1）
-    assert read_checks(CHECKS_TABLE) == {
-        1: Check("マージ前", "`pytest t.py`"),
-        2: Check("リリース後", ""),
-        7: Check("リリース後", ""),
-    }
     assert check_kinds(CHECKS_TABLE) == {1: "マージ前", 2: "リリース後", 3: "マージ前", 4: "マージ前", 7: "リリース後"}
 
 
-def test_current_read_checks_and_check_kinds_without_a_usable_table():
-    from ndf.domains.loop.acceptance_decide import Check, read_checks
+def test_current_check_kinds_without_a_usable_table():
     from ndf.core.plan.inputs_decide import check_kinds
 
-    # 手段の列が無い表: read_checks は空、check_kinds は読む（CRLF も読む）
+    # 手段の列が無い表も読む（CRLF も読む）
     no_means = "## 受け入れ条件の確認\r\n\r\n| 条件 | 区分 |\r\n| --- | --- |\r\n| 1 | マージ前 |\r\n"
-    assert (read_checks(no_means), check_kinds(no_means)) == ({}, {1: "マージ前"})
+    assert check_kinds(no_means) == {1: "マージ前"}
     # 見出しの行だけ・セクションが無い・見出しが違う
     for body in (
         "## 受け入れ条件の確認\n| 条件 | 区分 | 手段 |\n",
         "",
         "## 受け入れ条件の確認(旧)\n\n| 条件 | 区分 | 手段 |\n|---|---|---|\n| 1 | リリース後 | x |\n",
     ):
-        assert (read_checks(body), check_kinds(body)) == ({}, {})
+        assert check_kinds(body) == {}
     # 見出しの行末の空白は許す
     trailing = "## 受け入れ条件の確認 \n\n| 条件 | 区分 | 手段 |\n|---|---|---|\n| 1 | リリース後 | x |\n"
-    assert (read_checks(trailing), check_kinds(trailing)) == ({1: Check("リリース後", "")}, {1: "リリース後"})
+    assert check_kinds(trailing) == {1: "リリース後"}
 
 
 # --- 現状固定（I-016: section_lines と design_tests_decide の囲みの読み方の重複を寄せる前に、両方の読み方を記録する） ---
@@ -302,8 +295,8 @@ def test_current_section_lines_fences_headings_and_boundaries():
         "前\n## 対象\r\na\n   ```\n## 囲みの中ではない\nb\n   ```\n```\n## 囲みの中\n~~~\nc\n~~~\n```\n"
         "### 小見出し\n# 上の見出し\nd\n## 対象\ne\n"
     )
-    # 字下げした囲みは囲みとして扱わない。最初の見出しのセクションだけを読み、`#` / `##` の見出しで終わる
-    assert section_lines(body, "## 対象") == ["a", "   ```"]
+    # 字下げが 3 つまでの囲みも囲みとして扱う。最初の見出しのセクションだけを読み、`#` / `##` の見出しで終わる
+    assert section_lines(body, "## 対象") == ["a", "### 小見出し"]
     assert section_lines("## 対象\n", "## 対象") == [""]
     assert section_lines("x", "## 対象") is None
     assert section_lines("## 対象x\n", "## 対象") is None

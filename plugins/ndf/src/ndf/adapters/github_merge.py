@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import git
-from ndf.adapters.github_pulls import Pull, same_repo, target_of, text_of
+from ndf.adapters.github_pulls import Pull, merge_commit_of, same_repo, target_of, text_of
 from ndf.adapters.github_rules import PULL_REQUEST_RULE
 
 # マージの方式 → 「基底に含まれたか」の確かめ方（3378-2）。ancestry は head が基底の祖先か、merged は PR がマージ済み
@@ -202,8 +202,7 @@ def dequeue_decision(node: Any, entry_at: Optional[str]) -> Optional[Dequeued]:
     if not isinstance(node, dict) or not isinstance(node.get("merged"), bool) or not isinstance(node.get("isInMergeQueue"), bool):
         return Dequeued(DEQUEUE_FAILED, cause=OTHER_CAUSE)
     if node["merged"]:
-        commit = node.get("mergeCommit")
-        return Dequeued(DEQUEUE_MERGED, text_of(commit.get("oid")) if isinstance(commit, dict) else None)
+        return Dequeued(DEQUEUE_MERGED, merge_commit_of(node))
     if not node["isInMergeQueue"]:
         return Dequeued(NOT_QUEUED)
     now = entry_of(node)
@@ -361,6 +360,11 @@ def file_at(repo: dict, key: str) -> FileAt:
     blob = node if isinstance(node, dict) and isinstance(node.get("oid"), str) else None
     text = blob.get("text") if blob is not None and isinstance(blob.get("text"), str) else None
     return FileAt(text_of(repo.get("nameWithOwner")), text, blob["oid"] if blob is not None else None)
+
+
+def file_in(name: str, node: object) -> FileAt:
+    """リポジトリ `name` の `object(expression)` の応答 `node` を `FileAt` にする。"""
+    return file_at({"nameWithOwner": name, "object": node}, "object")
 
 
 def verified_of(repo: dict) -> Verified:

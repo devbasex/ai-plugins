@@ -241,6 +241,28 @@ def test_requirements_follow_every_issue_in_the_design_name(tmp_path: Path) -> N
     }
 
 
+def test_requirements_skip_links_and_other_numbers(tmp_path: Path) -> None:
+    """番号の一部（`78`）・番号をまとめた名前（`7-8`）・リンクは組にしない。"""
+    for rel in ("issues/issue-8-requirements.md", "issues/issue-7-8-requirements.md", "issues/issue-78-requirements.md"):
+        _write(tmp_path, rel)
+    (tmp_path / "issues/issue-7-requirements.md").symlink_to(tmp_path / "issues/issue-78-requirements.md")
+    targets = [Target("issues/issue-7-8-design.md", "design")]
+    assert drive.requirements_of(tmp_path, targets) == {"issues/issue-7-8-design.md": ["issues/issue-8-requirements.md"]}
+
+
+def test_requirements_are_not_read_through_a_linked_issues_directory(tmp_path: Path) -> None:
+    """`issues/` が作業場所の外を指すリンクなら、その中の要求仕様書を組にしない。"""
+    cwd, outside = tmp_path / "work", tmp_path / "outside"
+    _write(outside, "issue-75-requirements.md")
+    cwd.mkdir()
+    (cwd / "issues").symlink_to(outside, target_is_directory=True)
+    assert drive.requirements_of(cwd, [Target(DESIGN, "design")]) == {}
+
+
+def test_requirements_without_the_issues_directory(tmp_path: Path) -> None:
+    assert drive.requirements_of(tmp_path, [Target(DESIGN, "design")]) == {}
+
+
 # --- 足すべき内容と確かめの記録 ---
 
 TARGETS = (Target(DESIGN, "design"), Target(PLAN, "plan"), Target("docs/a.md", "manuscript"))
@@ -376,7 +398,7 @@ def test_drive_pairs_requirements_with_each_design(tmp_path: Path) -> None:
     fake = FakeGit({"HEAD": HEAD, "refs/remotes/origin/main": BASE_SHA}, diff=[design])
     worker = FakeWorker(_report(readers=[_reader(design)]))
     assert _run(tmp_path, fake, worker, issues=(7,))["status"] == "ok"
-    line = next(ln for ln in worker.prompt.splitlines() if "組になる要求仕様のコピー:" in ln)
+    line = next(ln for ln in worker.prompt.splitlines() if "組になる要求仕様書:" in ln)
     assert "`issues/issue-7-requirements.md`" in line and "`issues/issue-8-requirements.md`" in line
 
 

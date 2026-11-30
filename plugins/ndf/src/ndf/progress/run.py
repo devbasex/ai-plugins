@@ -47,6 +47,7 @@ from ndf.progress import (
     issue_values,
     model,
     redo,
+    requirements_stage,
     run_view,
     stages,
     store,
@@ -81,10 +82,10 @@ from ndf.progress.run_view import (
     StageAnswers,
     View,
     completion_sync_drafts,
+    event_payload,
     last_event,
     migrated_order,
     migration_drafts,
-    event_payload,
     released_answer,
     resync_drafts,
     sync_warnings,
@@ -497,7 +498,9 @@ def _start_once(d: Drive, v: View, s: stages.StageDef) -> Optional[dict[str, Any
         return stopped
     prog = start_progress(v, s)
     try:
-        inputs = redo.redirect_inputs(rec, invoke.resolve_inputs(s, stages.carried_inputs(s, v.context(), {} if prog.redo else prog.done)))
+        inputs = redo.redirect_inputs(
+            rec, invoke.resolve_inputs(s, stages.carried_inputs(s, v.input_context(), {} if prog.redo else prog.done))
+        )
     except invoke.StageInputError as exc:
         return result.stopped(TOOL, exc.kind, str(exc), items=exc.items, metrics=_metrics(v, m))
     started = model.EventDraft(STARTED, ACTOR, s.name, payload={"inputs": inputs, **({KEEP_STEPS: True} if prog.keep else {})}, rev=v.rev)
@@ -845,7 +848,7 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
         return skipped
     rec = redo.for_stage(v, s)
     try:
-        inputs = redo.redirect_inputs(rec, invoke.resolve_inputs(s, stages.carried_inputs(s, v.context(), prog.done)))
+        inputs = redo.redirect_inputs(rec, invoke.resolve_inputs(s, stages.carried_inputs(s, v.input_context(), prog.done)))
     except invoke.StageInputError as exc:
         return [_failed(s, step.id, v.rev, exc.kind, str(exc))]
     answers = StageAnswers(v, s.name)
@@ -872,9 +875,13 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
 
 
 def _finish_stage(d: Drive, v: View, s: stages.StageDef) -> None:
-    """全ステップが終わった工程の出力を工程の出力の規約で照らし、合えば出力を文脈へ書いて終了のマーカーを付ける。"""
+    """全ステップが終わった工程の出力を工程の出力の規約で照らし、合えば出力を文脈へ書いて終了のマーカーを付ける。
+
+    `finish` と同じく `requirements_stage.checked_output` を通す（要求の工程は要求仕様書を読み、パスと SHA-256 の組にして書く）。"""
     out, merged = stage_output(s, step_progress(v, s.name))
-    errs, gaps = definition.check_stage_output(s, out)
+    issues = v.context()["issues"] if s.name == requirements_stage.STAGE else ()
+    out, errs, gaps = requirements_stage.checked_output(s, out, d.cwd, issues)
+    merged = {**merged, **(out["outputs"] if "outputs" in out else {})}
     if errs:
         why = f"工程 {s.name} の出力が規約に合わない: {'; '.join(errs)}"
         d.write(_failed(s, None, v.rev, "bad_report", definition.gap_failure_detail(out["steps"], lambda: [k for k, _ in gaps], why)))

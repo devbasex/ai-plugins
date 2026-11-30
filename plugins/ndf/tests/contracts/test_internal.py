@@ -115,8 +115,8 @@ def kind_of(exc: pytest.ExceptionInfo[internal.InternalError]) -> str:
         ),
     ],
 )
-def test_read_moves_a_version_zero_row_to_version_one(kind, old, new):
-    assert internal.read_record(kind, old) == {**new, "version": 1}
+def test_read_moves_a_version_zero_row_to_the_current_version(kind, old, new):
+    assert internal.read_record(kind, old) == {**new, "version": internal.version()}
 
 
 @pytest.mark.parametrize(
@@ -138,11 +138,11 @@ def test_read_moves_a_version_zero_row_to_version_one(kind, old, new):
 )  # fmt: skip
 def test_a_row_of_each_writer_is_written_and_read_back_unchanged(kind, row):
     written = internal.write_record(kind, row)
-    assert written == {**row, "version": 1}
+    assert written == {**row, "version": internal.version()}
     assert internal.read_record(kind, json.loads(json.dumps(written, ensure_ascii=False))) == written
 
 
-@pytest.mark.parametrize("version", [2, 99])
+@pytest.mark.parametrize("version", [internal.version() + 1, 99])
 def test_read_stops_on_a_newer_version(version):
     with pytest.raises(internal.InternalError) as exc:
         internal.read_record("usage", {**USAGE, "version": version})
@@ -276,7 +276,7 @@ def test_write_keeps_the_time_of_the_caller(at):
 def test_write_fills_the_time_when_the_caller_gives_none(monkeypatch):
     monkeypatch.setattr(internal.time, "time", lambda: 1795400000.5)
     got = internal.write_record("usage", {k: v for k, v in USAGE.items() if k != "at"})
-    assert got["at"] == internal.stamp(1795400000.5) and got["version"] == 1
+    assert got["at"] == internal.stamp(1795400000.5) and got["version"] == internal.version()
 
 
 @pytest.mark.parametrize("path", sorted((contracts.DEFAULT_DIR / "schemas" / "internal").glob("*.json")), ids=lambda p: p.name)

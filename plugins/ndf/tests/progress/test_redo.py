@@ -190,7 +190,9 @@ def _finish(capsys, world, tid: str, stage: str, outputs: dict) -> dict:
 def _before_design(capsys, world) -> str:
     """設計より前の工程を手で終えたステートマシン。"""
     tid = _new(capsys)
-    assert _finish(capsys, world, tid, "要求と受け入れ条件", {})["status"] == "ok"
+    # 要求と受け入れ条件の工程は要求仕様書のパスを出す（#4735）
+    docs = {"requirements_docs": lanes.written_docs(world.main, [ISSUE])}
+    assert _finish(capsys, world, tid, "要求と受け入れ条件", docs)["status"] == "ok"
     assert _finish(capsys, world, tid, "作業場所の用意", {"worktree": str(world.sprint), "branch": SPRINT})["status"] == "ok"
     return tid
 

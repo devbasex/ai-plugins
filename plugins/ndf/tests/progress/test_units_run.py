@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -20,12 +21,17 @@ from ndf.contracts import result
 from ndf.core import durable
 from ndf.core.route import launch_scripts
 from ndf.core.plan import files as plan_files
+from ndf.core.plan import inputs_decide as inputs
+from ndf.core.plan import review_units_decide
 from ndf.core.plan import runner as plan_runner
 from ndf.core.plan.review_units_decide import unit_key
+from ndf.core.requirements_decide import Doc, parse_doc
+from ndf.domains.loop import acceptance_decide as acc
 from ndf.progress import definition, invoke, issue_values, plan_runs, units_flow, units_invoke, units_queue
 from ndf.progress.plan_runs import StageResult, StageRun
 
 BRANCH = "sprint/s1"
+RUN = "5d1c9e0a44b7"
 PROJECT = {"ci": {"required_checks": ["pytest"]}}
 PLAN = "issues/issue-3-plan.md"
 PLAN_WITH_UNITS = """# 3: 実装計画
@@ -90,13 +96,15 @@ class World:
         self.merged: dict[str, github_pulls.MergedPull] = {}
         self.lookups: list[list[str]] = []
         self.answer_sha = True
+        # 既定は Issue の本文から条件を数える legacy-refactor（要求仕様書を読む経路は mode を変えて試す。#4735）
+        self.mode = "legacy-refactor"
         self.now = 1000.0
         self.slept: list[float] = []
         self.on_sleep = None  # 眠りの間に GitHub で起きること
 
     def stage_run(self) -> StageRun:
         stage = definition.load_definition("standard").stage("実装")
-        context = {"issues": [3, 4], "worktree": str(self.sprint), "mode": "standard", "branch": BRANCH}
+        context = {"issues": [3, 4], "worktree": str(self.sprint), "mode": self.mode, "branch": BRANCH, "run": RUN}
         return invoke.stage_run(stage, stage.steps[0], invoke.resolve_inputs(stage, context))
 
     def ports(self) -> units_invoke.Ports:
@@ -219,7 +227,7 @@ def test_units_run_in_order_on_their_own_branches_and_each_is_cut_after_the_prev
     assert [r.overrides["branch"] for r, _ in impl] == [names["読み手"], names["書き手"], names["issue-4"]]
     first, round_dir = impl[0]
     assert first.overrides["base"] == BRANCH and first.overrides["remote"] == "origin"
-    assert first.overrides["acceptance"] == ["--issue", "3", "--criteria", "3:1"]
+    assert first.overrides["acceptance"] == ["--issue", "3", "--criteria", "3:1", "--run", RUN, "--mode", "legacy-refactor"]
     assert first.overrides["required"] == ["pytest"]
     assert first.overrides["title"] == "#3 の題" and first.per_unit is False and "branch" not in first.inputs
     steps = [s["id"] for s in first.template.plan["steps"]]
@@ -231,7 +239,7 @@ def test_units_run_in_order_on_their_own_branches_and_each_is_cut_after_the_prev
     # 補った単位は単位の指示を持たず、課題の全条件を確かめる
     last = impl[2][0]
     assert last.overrides["unit_file"] == "" and "NDF_UNIT_FILE" not in last.env_extra
-    assert last.overrides["acceptance"] == ["--issue", "4"]
+    assert last.overrides["acceptance"] == ["--issue", "4", "--run", RUN, "--mode", "legacy-refactor"]
     # 次の単位の作業場所は、前の単位をマージした後のスプリントブランチから切られる
     second = Path(impl[1][0].inputs["worktree"])
     assert _git(second, "merge-base", "--is-ancestor", names["読み手"], "HEAD") == ""
@@ -763,3 +771,69 @@ def test_invoke_stops_before_any_plan_when_the_units_cannot_be_read(world):
     got = invoke.invoke(run, world.sprint, world.work, runner=lambda *a: pytest.fail("プランもコマンドも打たない"))
 
     assert got.status == "stopped" and got.cause["kind"] == "invalid" and "Task 2" in got.cause["detail"]
+
+
+# --- 要求仕様書を持つモード: 条件の数とハッシュ値・単位の指示・スプリント PR の前の全件の確認（#4735 の決定 10） ---
+
+REQUIREMENTS = {3: ("読める", "書ける"), 4: ("動く",)}
+
+
+def _requirements(world: World) -> dict[int, Doc]:
+    """要求仕様書をスプリントの作業場所にコミットし、実装計画にハッシュ値の行を書いて、読んだ要求仕様書を返す。"""
+    docs = {}
+    for issue, criteria in REQUIREMENTS.items():
+        text = f"元の Issue: https://github.com/o/r/issues/{issue}\n\n## 受け入れ条件\n\n" + "".join(f"- [ ] {c}\n" for c in criteria)
+        path = f"issues/issue-{issue}-requirements.md"
+        (world.sprint / path).write_text(text, encoding="utf-8")
+        docs[issue] = parse_doc(path, text.encode(), source="worktree", commit=None, repo="o/r")
+    (world.sprint / PLAN).write_text(review_units_decide.stamped(PLAN_WITH_UNITS, {3: docs[3].criteria_digest}), encoding="utf-8")
+    _git(world.sprint, "add", "issues")
+    _git(world.sprint, "commit", "-q", "-m", "要求仕様書")
+    world.mode = "standard"
+    return docs
+
+
+def _recorded_bodies(docs, run: str = RUN) -> dict[int, str]:
+    out = {}
+    for issue, doc in docs.items():
+        rows = tuple(inputs.TableRow("リリース後", "", c.digest, c.number) for c in doc.criteria)
+        out[issue] = f"## 報告\n\nx\n\n{inputs.CHECKS_HEADING}\n\n{acc.table_text(inputs.RunTable(run, doc.path, rows))}\n"
+    return out
+
+
+def test_units_with_requirements_carry_the_digest_and_the_run_and_open_the_sprint_pr_when_all_are_recorded(world, monkeypatch):
+    docs = _requirements(world)
+    monkeypatch.setattr(sys.modules[__name__], "BODIES", _recorded_bodies(docs))
+    got = world.run()
+    assert got is not None and got.status == result.OK, got.report
+    (first, round_dir), *_ = world.impl_runs()
+    digest = docs[3].criteria_digest
+    assert first.overrides["acceptance"] == [
+        "--issue", "3", "--criteria", "3:1", "--criteria-digest", f"3:{digest}", "--run", RUN, "--mode", "standard",
+    ]  # fmt: skip
+    unit_file = Path(first.overrides["unit_file"]).read_text(encoding="utf-8")
+    assert RUN in unit_file and f"#3={digest}" in unit_file
+    assert world.runs[-1][0].name == "pr"
+    held = json.loads((world.work / units_invoke.UNITS_FILE).read_text(encoding="utf-8"))
+    assert held["units"][0]["digests"] == [[3, digest]]
+
+
+def test_the_sprint_pr_waits_for_a_record_of_every_criterion(world, monkeypatch):
+    docs = _requirements(world)
+    bodies = _recorded_bodies(docs, run="0123456789ab")  # 別の実行の記録は数えない
+    monkeypatch.setattr(sys.modules[__name__], "BODIES", bodies)
+    got = world.run()
+    assert got is not None and got.status == "stopped" and got.cause["kind"] == "incomplete"
+    assert "#3:1・#3:2・#4:1" in got.cause["detail"] and all(r.name != "pr" for r, _ in world.runs)
+
+
+def test_a_changed_criterion_rebuilds_the_held_lineup_and_stops_on_the_stale_plan(world, monkeypatch):
+    docs = _requirements(world)
+    monkeypatch.setattr(sys.modules[__name__], "BODIES", _recorded_bodies(docs, run="0123456789ab"))
+    assert world.run().status == "stopped"
+    path = world.sprint / "issues" / "issue-3-requirements.md"
+    path.write_text(path.read_text(encoding="utf-8").replace("書ける", "書ける（直した）"), encoding="utf-8")
+    _git(world.sprint, "commit", "-q", "-am", "条件を直す")
+    with pytest.raises(plan_runs.UnitsStopped) as stopped:
+        world.run()
+    assert stopped.value.kind == "invalid" and "stamp --plan" in stopped.value.detail

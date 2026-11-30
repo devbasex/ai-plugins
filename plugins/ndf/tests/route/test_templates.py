@@ -210,7 +210,7 @@ def test_impl_acceptance_defaults_to_the_issue():
     del given["acceptance"]
     plan = route.render(t, {**given, **route.launch_values(t, given)})
     step = next(s for s in plan["steps"] if s["id"] == "acceptance")
-    assert step["run"] == ["ndf", "loop", "acceptance", "check", "--issue", "12"]
+    assert step["run"] == ["ndf", "loop", "acceptance", "check", "--issue", "12", "--run", given["run"], "--mode", given["mode"]]
 
 
 def test_refactor_launch_wraps_the_refactor_run_with_the_branch_and_the_base():
@@ -271,12 +271,12 @@ def test_impl_acceptance_of_several_issues_repeats_the_issue_flag():
     given = values("implement", issue="12")
     del given["acceptance"]
     got = route.launch_values(t, given, issues=["30", "12"])
-    assert got["acceptance"] == ["--issue", "12", "--issue", "30"]
+    assert got["acceptance"] == ["--issue", "12", "--issue", "30", "--run", given["run"], "--mode", given["mode"]]
     route.check_acceptance(got)
 
 
 def test_impl_acceptance_takes_the_list_as_given():
-    acceptance = ["--issue", "1", "--criteria", "1:1", "--criteria", "1:2"]
+    acceptance = ["--issue", "1", "--criteria", "1:1", "--criteria", "1:2", "--criteria-digest", "1:3f9a0c1b7d2e", "--run", "5d1c9e0a44b7"]
     step = _impl_steps(acceptance=acceptance)["acceptance"]
     assert step["run"] == ["ndf", "loop", "acceptance", "check", *acceptance]
 
@@ -354,7 +354,8 @@ def _probe_of(step, tmp_path, bindir, state):
 
 
 def test_pr_step_saves_the_number_from_the_url_of_the_created_pr(tmp_path):
-    step = step_of(plan_of("implement", branch="u1", base="sprint/x"), "pr")
+    # 共有の pr のステップを打つ（refs が空なら、要求仕様書から本文を作り直すコマンドを前に置かない。#4735）
+    step = step_of(plan_of("implement", branch="u1", base="sprint/x", refs=[]), "pr")
     state = _state(tmp_path)
     gh = _recording_gh(tmp_path, f"echo {_PR_URL}")
     got = run_step(step, tmp_path, gh, {"state_dir": str(state)})
@@ -365,7 +366,7 @@ def test_pr_step_saves_the_number_from_the_url_of_the_created_pr(tmp_path):
 
 
 def test_pr_step_fails_without_a_number_at_the_end_of_the_url(tmp_path):
-    step = step_of(plan_of("implement"), "pr")
+    step = step_of(plan_of("implement", refs=[]), "pr")
     state = _state(tmp_path)
     got = run_step(step, tmp_path, _recording_gh(tmp_path, "echo https://github.com/o/r/pull/new"), {"state_dir": str(state)})
     assert got["status"] == "stopped"

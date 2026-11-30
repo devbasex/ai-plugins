@@ -16,6 +16,8 @@
 - 書く前に、書く token の書き手を読む側が信用するかを確かめ、信用されなければ 1 件も書かずに `RecordError` で止まる。
   信用されない書き手（Actions の `github.token` の github-actions[bot] など）の記録は読まれず、打ち直しで重なるため
 - 閉じる手順の読み取り（`read_release`。#4580）は `record_read` にある
+- 記録の PR（含めた PR のうち番号が最も小さい PR）の記録には、リリースの対応の記録（`acceptance`）を入れる（#4735。
+  `acceptance_record`）。同じ値と単位の有効な対応の記録が既にあれば作り直さない
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from ndf import contracts
 from ndf.adapters.github import GitHub, Pull, text_of
 from ndf.adapters.publish import Publisher
 from ndf.contracts import worker_kinds
-from ndf.domains.release import included_decide, names_decide, record_decide
+from ndf.domains.release import acceptance_record, acceptance_record_decide, included_decide, names_decide, record_decide
 from ndf.domains.release.record_read import Selection, candidates
 
 # リリース後テストの記録のスキーマ
@@ -70,6 +72,18 @@ class NotRecordPull(RecordElsewhere):
         )
         self.holders = (holder,)
         self.items = [{"kind": "pull", "number": holder}]
+
+
+class RecordsRequired(RecordError):
+    """対応の記録がある値のテストの記録に、`records` の出力（`--records`）が無い（#4735）。行に確認対象のハッシュ値を書けない。"""
+
+    items: list[dict[str, Any]] = []
+
+    def __init__(self, number: int, version: str) -> None:
+        super().__init__(
+            f"#{number} に値 {version} の対応の記録がある。行に確認対象のハッシュ値を書くため、release-steps records の出力を保存して "
+            "--records に渡す"
+        )
 
 
 class RetestWithoutReason(RecordError):
@@ -241,9 +255,9 @@ def released(
     return landed, made, by_unit
 
 
-def _trusted_bodies(hub: GitHub, number: int) -> list[str]:
-    """PR `number` のコメントのうち、信用する書き手（`GitHub.trusts`）の本文（古い順）。"""
-    return [c.body for c in hub.comments(number) if hub.trusts(c)]
+def _trusted_bodies(hub: GitHub, number: int, comments: Optional[Sequence[Any]] = None) -> list[str]:
+    """PR `number` のコメントのうち、信用する書き手（`GitHub.trusts`）の本文（古い順）。`comments` を渡すと取得せずにそれを読む。"""
+    return [c.body for c in (hub.comments(number) if comments is None else comments) if hub.trusts(c)]
 
 
 def require_trusted_writer(hub: GitHub) -> None:
@@ -255,6 +269,19 @@ def require_trusted_writer(hub: GitHub) -> None:
         )
 
 
+def holder_record(hub: GitHub, rec: record_decide.Record, release: Optional[Pull], commit: str) -> Optional[record_decide.Record]:
+    """記録の PR（`rec.included` の最も小さい番号）へ書くリリース記録。既に同じ値と単位の記録があれば None（書かない）。
+
+    記録の PR に同じ値と単位の有効な対応の記録が無ければ、対応の記録（`acceptance_record.build_map`）を入れる（#4735）。
+    含めた PR が未マージなら `AcceptanceError`。"""
+    comments = acceptance_record.trusted_comments(hub, rec.included[0])
+    if record_decide.has_version([c.body for c, trusted in comments if trusted], rec.version, rec.unit):
+        return None
+    if acceptance_record_decide.valid_map(comments, rec.version, rec.unit) is not None:
+        return rec
+    return rec._replace(acceptance=acceptance_record.build_map(hub, rec, release, commit).as_json())
+
+
 def write(
     hub: GitHub,
     number: int,
@@ -263,14 +290,22 @@ def write(
     production_sha: Optional[str] = None,
 ) -> tuple[record_decide.Record, list[Written]]:
     """リリースの PR `number` に含めた PR の各々へ、まだ無ければリリース記録を書く。書く token が信用されなければ `RecordError`。
-    `production_sha` は本番へ入れたコミット（`strict` の squash で閉じた PR を読むため。`released`）。"""
-    _pull, made, by_unit = released(hub, number, production, formats, production_sha)
+    `production_sha` は本番へ入れたコミット（`strict` の squash で閉じた PR を読むため。`released`）。
+
+    単位ごとに、記録の PR へ対応の記録入りの記録を最初に書き、残りの PR へは記録だけを書く。記録の PR へ書く記録は、どの PR へも
+    書く前にすべての単位の分を作る（含めた PR が未マージなら何も書かずに `AcceptanceError`。#4735）。"""
+    landed, made, by_unit = released(hub, number, production, formats, production_sha)
     require_trusted_writer(hub)
+    units = [rec for rec in by_unit or (made,) if rec.included]  # 単位ごとの行があれば、PR へはその単位のバージョンの記録を書く
+    holders = [holder_record(hub, rec, landed, landed.merge_sha) for rec in units]
     publisher = Publisher(hub)
     out = []
-    for rec in by_unit or (made,):  # 単位ごとの行があれば、PR へはその単位のバージョンの記録を書く
+    for rec, first in zip(units, holders):
+        out.append(Written(rec.included[0], KEPT if first is None else WRITTEN))
+        if first is not None:
+            publisher.comment(rec.included[0], record_decide.render_record(first))
         body = record_decide.render_record(rec)
-        for n in rec.included:
+        for n in rec.included[1:]:
             if record_decide.has_version(_trusted_bodies(hub, n), rec.version, rec.unit):
                 out.append(Written(n, KEPT))
                 continue
@@ -352,8 +387,12 @@ def write_verification(
     payload: Mapping[str, Any],
     names: Callable[[], tuple[Optional[str], names_decide.NameFormats]] = _no_names,
     unversioned: bool = False,
+    targets: Optional[Mapping[int, str]] = None,
 ) -> str:
     """リリース後テストの記録を、同じバージョンのリリース記録を持つ PR `number` へ書く。書いたコメントの URL を返す。
+
+    `targets` は `records` の出力の Issue ごとの確認対象のハッシュ値（#4735）。あれば各行の `target` に書き、再テストの理由の検査は
+    ハッシュ値が今と同じ行だけを見る。無いのに PR `number` が値の対応の記録を持てば `RecordsRequired` で何も書かない。
 
     形がスキーマ `release-verification` に合わない・PR が同じバージョンの信用するリリース記録を持たない・書く token が
     信用されなければ `RecordError`。記録を持たないときだけ `names()` で本番ブランチと書式を読み、`number` がリリースの PR で
@@ -363,35 +402,71 @@ def write_verification(
     errors = contracts.schema_errors(dict(payload), VERIFICATION_SCHEMA)
     if errors:
         raise RecordError(f"リリース後テストの記録の形が違う: {'; '.join(errors)}")
+    comments = hub.comments(number)  # PR のコメントは 1 回だけ読み、以下の確かめで共有する
+    if targets is None:
+        _require_no_acceptance(hub, number, payload["version"], payload.get("unit"), comments)
+    else:
+        payload = _with_targets(payload, targets)
     if unversioned:
-        _check_unversioned(hub, number, payload)
+        _check_unversioned(hub, number, payload, targets, comments)
     else:
         version = payload["version"]
-        found = record_decide.records(_trusted_bodies(hub, number))
+        found = record_decide.records(_trusted_bodies(hub, number, comments))
         if not record_decide.has_record_of(found, version):
             _raise_without_record(hub, number, version, found, names)
     require_trusted_writer(hub)
     return Publisher(hub).comment(number, record_decide.render_verification(payload)).url
 
 
-def _check_unversioned(hub: GitHub, number: int, payload: Mapping[str, Any]) -> None:
+def _require_no_acceptance(hub: GitHub, number: int, version: str, unit: Optional[str], comments: Optional[Sequence[Any]] = None) -> None:
+    """PR `number` が値 `version`・単位 `unit` の対応の記録を持てば `RecordsRequired`（編集された記録も持つものとして扱う）。
+    `comments` を渡すと、PR のコメントを取得せずにそれを読む。"""
+    rows = hub.comments(number) if comments is None else comments
+    candidates_of = acceptance_record_decide.candidate_comments(rows, version, unit, hub.trusts)
+    try:
+        held = acceptance_record_decide.valid_maps(candidates_of, version, unit)[1] is not None
+    except acceptance_record_decide.AcceptanceError:
+        held = True
+    if held:
+        raise RecordsRequired(number, version)
+
+
+def _with_targets(payload: Mapping[str, Any], targets: Mapping[int, str]) -> dict[str, Any]:
+    """行ごとに `target` へ確認対象のハッシュ値を書いた記録。対応の記録に無い Issue の行があれば `RecordError`。"""
+    outside = sorted({row["number"] for row in payload["issues"] if row["number"] not in targets})
+    if outside:
+        listed = "・".join(f"#{n}" for n in outside)
+        raise RecordError(f"{listed} は --records の対応の記録の対象に無い。対象の Issue だけを書くか、records から打ち直す")
+    return {**payload, "issues": [{**row, "target": targets[row["number"]]} for row in payload["issues"]]}
+
+
+def _check_unversioned(
+    hub: GitHub,
+    number: int,
+    payload: Mapping[str, Any],
+    held: Optional[Mapping[int, str]] = None,
+    comments: Optional[Sequence[Any]] = None,
+) -> None:
     """バージョン番号を持たないリポジトリのテストの記録を書く前の確かめ（#4580）。どれかに当たれば `RecordError` で何も書かない。
 
     1. `environments` がある
     2. 同じ値・同じ単位のリリース記録が PR `number` にある。値に単位が 2 つ以上あれば `unit` が要る
     3. PR `number` が記録の PR（代表の `included` のうち最小）である。違えば `NotRecordPull`
     4. `environments` のどれも、正の一覧にあり反映の記録がある（`record_decide.complete_of` で数える記録）
-    5. 今の判定（`record_decide.pair_verdict`）が不合格の組の行は `retest_reason` を持つ。無ければ `RetestWithoutReason`"""
+    5. 今の判定（`record_decide.pair_verdict`）が不合格の組の行は `retest_reason` を持つ。無ければ `RetestWithoutReason`。
+       `held`（Issue ごとの確認対象のハッシュ値）があれば、ハッシュ値が今と同じ行だけで判定する（#4735）
+
+    `comments` を渡すと、PR `number` のコメントを取得せずにそれを読む（`write_verification` が 1 回だけ読むため）。"""
     version, unit, environments = payload["version"], payload.get("unit"), payload.get("environments")
     _require_environments(environments)
-    got = candidates(hub, number, Selection(version, None, None))
+    got = candidates(hub, number, Selection(version, None, None), comments=comments)
     _require_unit(got, version, unit)
     targets = got.authoritative.get(version)
     mine = [r for r in got.releases if r.unit == unit]
     rep = _unversioned_representative(number, version, unit, mine, targets)
     _require_record_pull(number, version, rep)
     _require_reflected(environments, mine, rep, targets)
-    _require_retest_reasons(got, unit, environments, payload["issues"])
+    _require_retest_reasons(got, unit, environments, payload["issues"], held)
 
 
 def _require_environments(environments: Any) -> None:
@@ -430,9 +505,11 @@ def _require_reflected(environments: Any, mine: list, rep: Any, targets: Any) ->
         raise RecordError(f"反映の記録が無い届け先がある（{', '.join(outside)}）。先にその届け先の release-steps record を打つ")
 
 
-def _require_retest_reasons(got: Any, unit: Optional[str], environments: Any, issues: Any) -> None:
-    """確かめ 5: 今の判定が不合格の組の行は `retest_reason` を持つ。"""
-    checks = [v for v in got.verifications if v.get("unit") == unit]
+def _require_retest_reasons(
+    got: Any, unit: Optional[str], environments: Any, issues: Any, targets: Optional[Mapping[int, str]] = None
+) -> None:
+    """確かめ 5: 今の判定が不合格の組の行は `retest_reason` を持つ。`targets` があれば、ハッシュ値が今と同じ行だけで判定する。"""
+    checks = record_decide.current_checks([v for v in got.verifications if v.get("unit") == unit], targets)
     failed = [
         (e, row["number"])
         for e in environments

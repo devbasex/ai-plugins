@@ -39,6 +39,7 @@ def test_subcommands_keep_their_order():
         "wait",
         "resync",
         "reread",
+        "move-requirements",
     ]
 
 

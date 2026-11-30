@@ -44,7 +44,7 @@ from ndf.contracts.worker_kinds import (
     work_kinds,
 )
 from ndf.core import branch_strategy, route
-from ndf.progress import carry, command, invoke, model, reopening, run, stages, store, units_cli
+from ndf.progress import carry, command, invoke, model, reopening, requirements_stage, run, stages, store, units_cli
 from ndf.progress.gate import carrying
 from ndf.progress.gate.answering import (
     Answer,
@@ -818,6 +818,13 @@ def reread_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def move_parser() -> argparse.ArgumentParser:
+    prog = f"{result.ENTRY} progress {requirements_stage.ACTION}"
+    ap = requirements_stage.add_parser(argparse.ArgumentParser(prog=prog, description="要求仕様書を記録と照らして worktree へ移す"))
+    command.add_cwd([ap])
+    return ap
+
+
 Dispatch = Callable[[argparse.Namespace, Path], dict[str, Any]]
 # `ndf answer` のサブコマンドの名前 → （引数の解析器を作る関数, 受ける関数）。`work` は exec するので表の外で受ける
 ANSWER_VERBS: dict[str, tuple[Callable[[], argparse.ArgumentParser], Dispatch]] = {
@@ -855,13 +862,15 @@ def _progress_units(argv: list[str]) -> int:
 def progress_main(argv: list[str]) -> int:
     """サブコマンド `ndf progress`（サブコマンドの表の `progress` の行が `ndf.progress.gate.progress_cli` を指す）。
 
-    `reread` は承認ゲートの待ちの出し直し（#4446）。工程を流すサブコマンド（next・wait・answer・resync・work・show）は、スプリントの完了と同じトランザクションでレーンの行を
+    `reread` は承認ゲートの待ちの出し直し（#4446）、`move-requirements` は要求仕様書の移送（#4735）。工程を流すサブコマンド（next・wait・answer・resync・work・show）は、スプリントの完了と同じトランザクションでレーンの行を
     終える `Env`（`lane_env`。決定 17）で流し、`units`（`units_cli`）にも同じ `Env` を渡す。ほか（new・disable・finish など）は `finishing.main` へ渡す。`retry` の `--carry` は会話で受けた回答のファイルを工程の状態へ読み込む（`carry.retry_failed`。#4795）。P1b（`run`）はレーンを読まない
     """
     if argv and argv[0] in run.COMMANDS:
         return command.run_main(run.parser(), lambda a, cwd: command.with_store(cwd, _progress, a), argv)
     if argv and argv[0] == "reread":
         return command.run_main(reread_parser(), lambda a, cwd: command.with_store(cwd, _cmd_reread, a), argv[1:])
+    if argv and argv[0] == requirements_stage.ACTION:
+        return command.run_main(move_parser(), lambda a, cwd: command.with_store(cwd, requirements_stage.move_requirements, a), argv[1:])
     if argv and argv[0] == "units":
         return _progress_units(argv)
     return finishing.main(argv, (units_cli.add_parsers,))

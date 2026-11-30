@@ -23,6 +23,7 @@ from ndf.progress import (
     definition,
     gate,
     invoke,
+    requirements_stage,
     run,
     stages,
     store,
@@ -59,7 +60,10 @@ def _ready(capsys, repo: Path, tmp_path: Path, *, done=BEFORE_IMPL) -> str:
     values = lanes.values(repo, BRANCH)
     stage_defs = definition.load_definition("standard")
     for stage in ("要求と受け入れ条件", "作業場所の用意", *done):
-        outputs = {k: values[k] for k in stage_defs.stage(stage).outputs}
+        outputs = {k: values[k] for k in stage_defs.stage(stage).outputs if k != requirements_stage.DOCS}
+        if requirements_stage.DOCS in stage_defs.stage(stage).outputs:
+            # 要求と受け入れ条件の工程は、書いた要求仕様書のパスを出す（#4735）
+            outputs[requirements_stage.DOCS] = lanes.written_docs(repo, [3702])
         if stage_defs.stage(stage).gates:
             # 手で終えた承認ゲートの工程は承認を待つ（#4520）。ここでは出力を書き、承認を済ませた終了（変更の前の
             # `manual_finished`）として扱う

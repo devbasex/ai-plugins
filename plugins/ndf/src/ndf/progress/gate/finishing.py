@@ -19,9 +19,23 @@ from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import result
 from ndf.core import merge_approval
-from ndf.progress import approval_decide, carry, command, definition, delivery_decide, invoke, model, redo, reopening, run, stages, store
+from ndf.progress import (
+    approval_decide,
+    carry,
+    command,
+    definition,
+    delivery_decide,
+    invoke,
+    model,
+    redo,
+    reopening,
+    requirements_stage,
+    run,
+    stages,
+    store,
+)
 from ndf.progress.gate import delivery_check, requests
-from ndf.progress.gate.answering import github_observe, shared_hub
+from ndf.progress.gate.answering import github_observe, reopened_items, shared_hub
 from ndf.progress.gate.asking import (
     busy_result,
     check_stage_pr,
@@ -154,7 +168,7 @@ def _reopened_result(a: argparse.Namespace, planned: reopening.Reopen, seqs: lis
         command.TOOL,
         result.OK,
         summary,
-        items=[{"kind": "reopened", "stage": name} for name in planned.stages],
+        items=reopened_items(planned.stages),
         metrics={"machine_id": a.machine_id, "seqs": seqs},
         next=result.command(command.TOOL, "next", a.machine_id),
     )
@@ -214,30 +228,36 @@ def _retry_stopped(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[st
 
 class _StageOutput(NamedTuple):
     """`finish` と `check` が読んだ工程の出力。`outputs` は手で書いた `outputs` から NDF が作るキーを除いた値で、
-    `generated` は除いたキー（承認ゲートを持つ工程だけ）。"""
+    `generated` は除いたキー（承認ゲートを持つ工程だけ）。`created` は作成の時点の文脈（要求の工程の打ち直しが読む。#4735）。"""
 
     stage: stages.StageDef
     errors: list[str]
     missing: list[tuple[str, Optional[str]]]
     outputs: Mapping[str, Any]
     generated: list[str]
+    created: Mapping[str, Any]
 
 
-def _read_stage_output(a: argparse.Namespace, st: store.Store) -> _StageOutput:
-    """`finish` と `check` の共通の前半。出力を読み、工程の定義を引き、規約と突き合わせる。
+def _read_stage_output(a: argparse.Namespace, cwd: Path, st: store.Store) -> _StageOutput:
+    """`finish` と `check` の共通の前半。出力を読み、工程の定義を引き、`requirements_stage.checked_output` で規約と突き合わせる。
 
-    承認ゲートを持つ工程の出力は、NDF が作るキー（`definition.generated_outputs`）を求めず、書かれていれば使わない。"""
+    承認ゲートを持つ工程の出力は、NDF が作るキー（`definition.generated_outputs`）を求めず、書かれていれば使わない。
+    要求の工程の要求仕様書はメインディレクトリから読み、パスと SHA-256 の組にする（#4735）。"""
     output = command.read_json(Path(a.output))
     with store.transaction(st) as conn:
-        snap = command.read_current(conn, a.machine_id).snapshot
-    stage = snap.stage(a.stage)
+        current = command.read_current(conn, a.machine_id)
+    stage = current.snapshot.stage(a.stage)
     if (a.no_release or a.record_pr is not None) and stage.id != DEPLOY_STAGE_ID:
         raise model.Refused(f"--record-pr と --no-release はデプロイの工程だけで指定できる（{a.stage} はデプロイの工程でない）")
-    errs, missing = definition.check_stage_output(stage, output, handwritten=bool(stage.gates), no_release=a.no_release)
-    outputs = output["outputs"] if not errs and "outputs" in output else {}
+    issues = command.machine_context(current)["issues"] if stage.name == requirements_stage.STAGE else ()
+    checked, errs, missing = requirements_stage.checked_output(
+        stage, output, cwd, issues, handwritten=bool(stage.gates), no_release=a.no_release
+    )
+    outputs = checked["outputs"] if not errs and "outputs" in checked else {}
     made = definition.generated_outputs(stage.id) if stage.gates else ()
     generated = [k for k in made if k in outputs]
-    return _StageOutput(stage, errs, missing, {k: v for k, v in outputs.items() if k not in generated}, generated)
+    kept = {k: v for k, v in outputs.items() if k not in generated}
+    return _StageOutput(stage, errs, missing, kept, generated, current.raw["context"])
 
 
 def _generated_warnings(read: _StageOutput) -> list[str]:
@@ -296,7 +316,8 @@ def _finish_refusal(v: run.View, stage: str) -> Optional[str]:
     state = row.state if row is not None else None
     if found.gates and state == command.TOGGLE_KINDS["disable"]:
         return f"承認ゲートを持つ工程 {stage} は無効のままでは終えない。ndf progress enable {v.machine_id} {stage} --reason <理由> で戻す"
-    if state == run.FINISHED:
+    if state == run.FINISHED and found.name != requirements_stage.STAGE:
+        # 完了した要求の工程への打ち直しは、状態を変えずに出力の記録だけを足す（`requirements_stage.finish_requirements`。#4735）
         also = f"。変更を求められたなら ndf progress question {v.machine_id} {stage} の質問へ回答する" if found.gates else ""
         return (
             f"工程 {stage} は{model.label(state)}で、手で終えられない。直すなら "
@@ -526,7 +547,7 @@ def _record_redo(a: argparse.Namespace, cwd: Path, st: store.Store, read: _Stage
 
 
 def _cmd_finish(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
-    read = _read_stage_output(a, st)
+    read = _read_stage_output(a, cwd, st)
     if read.errors:
         raise model.Refused(f"{a.stage} の出力が規約に合わない: {'; '.join(read.errors)}")
     try:
@@ -548,6 +569,8 @@ def _cmd_finish(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, 
             if refused is not None:
                 raise model.Refused(refused)
             drafts, dropped[:] = _finish_drafts(a, now, read, held=False)
+            if read.stage.name == requirements_stage.STAGE:
+                return requirements_stage.finish_requirements(rev, events, drafts[0], drafts[1] if len(drafts) > 1 else None, read.created)
             return drafts
 
         seqs = command._append(st, a.machine_id, build)
@@ -562,9 +585,10 @@ def _cmd_finish(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, 
     return result.result(command.TOOL, result.OK, summary, metrics=metrics, next=result.command(command.TOOL, "next", a.machine_id))
 
 
-def _cmd_check(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
-    """工程の出力を `finish` と同じ規則で確かめ、書かずに返す。`metrics.outputs` は工程の定義のキー、`warnings` は `finish` が捨てるキー。"""
-    read = _read_stage_output(a, st)
+def _cmd_check(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
+    """工程の出力を `finish` と同じ規則（要求の工程は対象の Issue ごとのパスの有無と要求仕様書の読み取りも）で確かめ、書かずに返す。
+    `metrics.outputs` は工程の定義のキー、`warnings` は `finish` が捨てるキー。"""
+    read = _read_stage_output(a, cwd, st)
     stage = read.stage
     metrics = {"machine_id": a.machine_id, "stage": a.stage, "outputs": list(stage.outputs)}
     if read.errors:

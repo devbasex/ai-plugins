@@ -198,7 +198,9 @@ def test_plan_path_leaves_the_values_it_built_the_plan_with(tmp_path, monkeypatc
     assert held is not None and held["plan"] == "impl" and held["local_tests"] is True
     assert held["inputs"] == {"issues": [3092], "worktree": str(repo), "mode": "light"}
     assert held["values"]["title"] == "#3092 の題" and held["values"]["body_file"] in text
-    assert held["values"]["acceptance"] == ["--issue", "3092"]
+    # 入力に実行を指す値が無ければ、組むときに発行した値をプランが持つ（#4735 の決定 10）
+    acceptance = held["values"]["acceptance"]
+    assert acceptance[:3] == ["--issue", "3092", "--run"] and acceptance[4:] == ["--mode", "light"]
 
 
 def test_plan_path_draws_from_the_values_already_built_and_does_not_build_again(tmp_path, monkeypatch):

@@ -960,3 +960,20 @@ def test_a_redacted_quote_is_found_without_masking_the_document_again(quote: str
 def test_a_redacted_quote_is_dropped_when_the_value_was_replaced_by_other_words(quote: str, document: str) -> None:
     prev = [{"name": "docs/a.md", "quotes": [{"quote": quote, "why": "w", "redacted": True}]}]
     assert gate_decide.carried_quotes(prev, {"docs/a.md": document}, {}, {}, publish.redacted_pattern) == {}
+
+
+@pytest.mark.parametrize(
+    ("path", "read"),
+    [
+        ("issues/issue-12-requirements.md", True),
+        ("issues/issue-1-design.md", True),
+        ("issues/issue-1-2-design-detail.md", True),
+        # 要求仕様書の判定は cross-review と同じ（番号は 1 つ、ASCII の数字、パスの全体）
+        ("issues/issue-7-8-requirements.md", False),
+        ("issues/issue-1２-requirements.md", False),
+        ("issues/issue-012-requirements.md", False),
+        (PLAN, False),
+    ],
+)
+def test_gate_doc_judges_requirements_like_cross_review(path: str, read: bool) -> None:
+    assert gate.gate_doc(path) is read
