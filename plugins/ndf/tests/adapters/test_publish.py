@@ -373,3 +373,81 @@ def test_qualified_ref_hides_a_private_source_on_a_public_target(origin: str, ex
 def test_is_public_ignores_case_and_treats_unknown_as_not_public() -> None:
     got = {"a/pub": "PUBLIC", "b/priv": "PRIVATE", "c/gone": "UNKNOWN"}
     assert not publish.is_public(got, "c/gone") and publish.is_public(got, "A/Pub")
+
+
+# ブロックの伏せ字（#4882 の Task 3）。マーカーは本文の組を表す試験用の形で、組の判定は notes_decide が持つ
+START, END = "<!-- notes:start -->", "<!-- notes:end -->"
+
+
+def _pairs(text: str) -> list[tuple[int, int]]:
+    """開始と終わりのマーカーがそろった組の範囲（試験用の `steady`）。"""
+    return [(m.start(), m.end()) for m in re.finditer(re.escape(START) + r".*?" + re.escape(END), text, re.S)]
+
+
+def _steady_body(name: str) -> str:
+    return f"外側の {name}\n{START}\n- {name} が打った /home/{name}/x と {TOKEN}\n{END}\n"
+
+
+def test_steady_inside_is_the_same_on_two_accounts_and_outside_is_scrubbed() -> None:
+    got = []
+    for name in ("runner", "node-user"):
+        fake = FakeGitHub(PUBLIC_REPO, {PUBLIC_REPO: "PUBLIC"})
+        (text,), dropped = publish.Publisher(fake.hub, frozenset({name})).guarded(_steady_body("runner"), steady=_pairs)
+        got.append((text, dropped))
+    runner, node = got
+    inner = runner[0][runner[0].index(START) :]
+    assert inner == node[0][node[0].index(START) :]
+    assert "runner が打った" in inner and "/home/runner" not in inner and TOKEN not in inner
+    # 外側の同じ語は打った環境のアカウント名なら置き換わる
+    assert runner[0].startswith(f"外側の {publish.ACCOUNT_TEXT}") and node[0].startswith("外側の runner")
+
+
+def test_steady_on_a_lone_start_marker_has_no_inside() -> None:
+    fake = FakeGitHub(PUBLIC_REPO, {PUBLIC_REPO: "PUBLIC"})
+    body = f"{START}\n- runner が打った\n"
+    (text,), _ = publish.Publisher(fake.hub, frozenset({"runner"})).guarded(body, steady=_pairs)
+    assert "runner" not in text
+
+
+def test_steady_inside_holding_a_secret_env_value_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+    secret = "s3cr3t-value-for-test"
+    monkeypatch.setenv("NDF_TEST_TOKEN", secret)
+    fake = FakeGitHub(PUBLIC_REPO, {PUBLIC_REPO: "PUBLIC"})
+    with pytest.raises(publish.SteadySecret) as caught:
+        publish.Publisher(fake.hub, ACCOUNTS).edit_body(4, f"{START}\n{secret}\n{END}\n", steady=_pairs)
+    assert secret not in str(caught.value) and fake.writes == []
+    # 外側の値は今の検査のまま伏せる
+    (text,), _ = publish.Publisher(fake.hub, ACCOUNTS).guarded(f"{secret}\n{START}\n{END}\n", steady=_pairs)
+    assert secret not in text
+
+
+def test_without_steady_the_inside_accounts_are_scrubbed() -> None:
+    fake = FakeGitHub(PUBLIC_REPO, {PUBLIC_REPO: "PUBLIC"})
+    (text,), dropped = publish.Publisher(fake.hub, frozenset({"runner"})).guarded(_steady_body("runner"))
+    assert "runner が打った" not in text and dropped["account"] == 2
+
+
+def test_comment_unchanged_passes_steady() -> None:
+    fake = FakeGitHub(PUBLIC_REPO, {PUBLIC_REPO: "PUBLIC"})
+    body = f"{START}\n- runner が打った\n{END}\n"
+    assert publish.Publisher(fake.hub, frozenset({"runner"})).comment_unchanged(4, body, steady=_pairs) is not None
+    assert publish.Publisher(fake.hub, frozenset({"runner"})).comment_unchanged(4, body) is None
+
+
+def test_whole_is_one_span_over_the_text() -> None:
+    assert publish.whole("abc\n") == [(0, 4)]
+
+
+def test_locate_returns_lines_and_kinds_without_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    secret = "s3cr3t-value-for-test"
+    monkeypatch.setenv("NDF_TEST_TOKEN", secret)
+    fake = FakeGitHub(PUBLIC_REPO, {PUBLIC_REPO: "PUBLIC", PRIVATE_REPO: "PRIVATE"})
+    text = f"runner の行\n{TOKEN}\n{PRIVATE_REPO}#3\n/home/x/y\nalice@example.co.jp\n値 {secret}\n"
+    hits = publish.Publisher(fake.hub, frozenset({"runner"})).locate(text)
+    assert hits == [(2, "secret_shape"), (3, "private_ref"), (4, "home"), (5, "email"), (6, "secret_value")]
+    assert all(secret not in str(h) and TOKEN not in str(h) for h in hits) and fake.writes == []
+
+
+def test_locate_without_hits_is_empty() -> None:
+    fake = FakeGitHub(PUBLIC_REPO, {PUBLIC_REPO: "PUBLIC"})
+    assert publish.Publisher(fake.hub, frozenset({"runner"})).locate("runner の行\n") == []
