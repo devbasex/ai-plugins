@@ -23,13 +23,16 @@
 - 作った直後に、ホストと時刻つきの lock を掛ける（`worktree.lock_review_worktree`）
 - 再開のときは作り直さずに登録を確かめる。ディレクトリが無ければ作り直し、在って登録が消えていれば
   `WorktreeUnregistered` で止める（作業を失わない）
-- 担当の結果ファイルの保存先（`.cross_refactoring/`）を git の除外へ足し、差分に入れない
+- 担当の起動の前と、直しの起点のコミットを取る前に、担当の結果ファイルの保存先（`.cross_refactoring/`）を作り直す
+  （`reset_results`）。中の `.gitignore` で無視させ、追跡されていれば追跡から外す。`info/exclude` へは書かない
+- PR のブランチへ合わせる前に、`.cross_refactoring/` の追跡していないファイルを消す（`drop_untracked_results`）
 """
 
 from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import stat
 import sys
 import uuid
@@ -168,13 +171,47 @@ def layout(root: Path, runtimes: Sequence[str]) -> Workspace:
     return Workspace(root, root / "work", root / "read", root / "logs", tuple(runtimes))
 
 
-def _exclude_results(g: git.Git) -> None:
-    """結果ファイルの保存先を git の除外（`info/exclude`）へ足す。足してあれば何もしない。"""
-    path = Path(g.run("rev-parse", "--path-format=absolute", "--git-path", "info/exclude").strip())
-    text = path.read_text(encoding="utf-8") if path.is_file() else ""
-    if launch_decide.IGNORE_ENTRY not in text.splitlines():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text + ("" if text.endswith("\n") or not text else "\n") + launch_decide.IGNORE_ENTRY + "\n", encoding="utf-8")
+def _remove_results(folder: Path) -> None:
+    """結果ファイルの保存先を消す。リンクとファイルはそれ自体を消し、指す先はたどらない。"""
+    try:
+        if folder.is_symlink() or folder.is_file():
+            folder.unlink()
+        elif folder.is_dir():
+            shutil.rmtree(folder)
+    except OSError as exc:
+        raise places.PlaceError("precondition", f"{folder} を消せない: {exc}", (folder,)) from None
+
+
+def drop_untracked_results(g: git.Git) -> None:
+    """`.cross_refactoring/` の追跡していないファイル（無視するものも含む）を消す。追跡するファイルとリンクの指す先は変えない。
+
+    PR のブランチへ合わせる前に呼ぶ。リモートの先頭が前の実行の作業ファイルを追跡していると、担当が残した同じ名前の
+    未追跡の進捗ファイルを上書きするとして同期が `SyncRefused` になり、打ち直しても進まない。
+    """
+    g.run("clean", "-f", "-d", "-x", "-q", "--", launch_decide.RESULT_DIR)
+
+
+def reset_results(g: git.Git, coding: bool) -> bool:
+    """作業ディレクトリ `g`（最上位）の `.cross_refactoring/` を作り直し、削除だけのコミットを足したら真を返す。
+
+    終わると、中は `*` だけの `.gitignore` で、追跡するファイルは無い。ほかのファイル・ステージ済みの変更・コミットして
+    いない編集は変えない。`HEAD` にあれば、コードを書く工程（`coding`）はそのパスだけの削除をコミットし、読み取りの工程は
+    インデックスから外すだけで `HEAD` を動かさない。git の失敗は `GitError`、フォルダの失敗は `places.PlaceError`。
+    """
+    assert g.cwd is not None
+    name = launch_decide.RESULT_DIR
+    folder = g.cwd / name
+    committed = bool(g.run("ls-tree", "HEAD", "--", name).strip())
+    staged = bool(g.run("ls-files", "--", name).strip())
+    commit = coding and committed
+    if not commit and (committed or staged):
+        # `-f` はステージの後に書き換わったファイルも外すため。`--cached` なので作業ディレクトリのファイルは変えない
+        g.run("rm", "-r", "-q", "-f", "--cached", "--ignore-unmatch", "--", name)
+    _remove_results(folder)
+    if commit:
+        g.run("commit", "-q", "-m", launch_decide.RESET_SUBJECT, "--", name)
+    places.prepare("cross-refactoring", g.cwd)
+    return commit
 
 
 def _add(repo: git.Git, path: Path, commit: str, pr: int) -> None:
@@ -195,7 +232,6 @@ def prepare(repo: git.Git, pr: int, head: str, runtimes: Sequence[str]) -> Works
     work_head = git.Git(ws.work).rev_parse("HEAD")
     for runtime in ws.runtimes:
         _add(repo, ws.reader(runtime), work_head, pr)
-    _exclude_results(git.Git(ws.work))
     # 担当の出力と手元の最終ゲートのログが入るので、作成と再開で 0700 にする（#4566）
     private_dir(ws.logs)
     return ws

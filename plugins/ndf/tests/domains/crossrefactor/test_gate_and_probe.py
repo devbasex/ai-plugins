@@ -9,15 +9,19 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
+import git_sandbox
 import pytest
 
-from ndf.adapters import ci
+from ndf.adapters import ci, git
 from ndf.contracts import causes
-from ndf.domains.crossrefactor import final_gate, final_gate_decide, probe_decide
+from ndf.domains.crossrefactor import drive, final_gate, final_gate_decide, launch_decide, probe_decide, workspace
 
 from failed_hub import FakeHub, art, xml, zip_of
+
+from . import _drive_world as world_of
 
 
 def test_fix_that_changes_a_file_outside_the_plan_is_not_taken():
@@ -124,6 +128,8 @@ def test_final_gate_passes_the_work_ndf_settings_to_the_failed_test_assembly(tmp
     (tmp_path / ".ndf" / "project.json").write_text(json.dumps(decl), encoding="utf-8")
     monkeypatch.setattr(final_gate, "send", lambda g, branch: "b" * 40)
     monkeypatch.setattr(final_gate, "ensure_mergeable", lambda hub, pr, sleep: None)
+    # 作業場所は git の無いディレクトリなので、起点の前の作り直しは通さない
+    monkeypatch.setattr(workspace, "reset_results", lambda g, coding: False)
     results = [ci.WatchResult(FAILED, 1, 0.0, 0.0), ci.WatchResult(PASSED, 1, 0.0, 0.0)]
     seen: list[Any] = []
 
@@ -152,3 +158,89 @@ def test_excluded_files_count_as_outside_even_inside_the_scope():
     # #4566: 手元の経路では、テストの定義のファイルを範囲の外として扱う
     got = final_gate_decide.verify_final_fix({"a1": ["src/conftest.py", "src/a.py"]}, ["src"], lambda p: p.endswith("conftest.py"))
     assert got.outside == (("a1", "src/conftest.py"),)
+
+
+# --- 起点を取る前の `.cross_refactoring/` の作り直し（#4244 の 12） ---
+
+LEFTOVER = f"{launch_decide.RESULT_DIR}/old-progress.log"
+
+
+def _tracked(cwd: Path) -> str:
+    return git.Git(cwd).run("ls-files", "--", launch_decide.RESULT_DIR)
+
+
+def _subject(cwd: Path, commit: str) -> str:
+    return git.Git(cwd).run("log", "-1", "--format=%s", commit).strip()
+
+
+def _repo_with_leftover(tmp_path: Path, monkeypatch) -> git.Git:
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    work = tmp_path / "work"
+    git_sandbox.sh(tmp_path, "init", "-q", "-b", "main", str(work))
+    world_of.commit_in(work, {"src/a.py": "x = 1\n", LEFTOVER: "前の起動\n"}, "初め")
+    return git.Git(work)
+
+
+def test_the_final_fix_starts_after_the_removal_commit_and_passes_the_scope_check(tmp_path, monkeypatch):
+    g = _repo_with_leftover(tmp_path, monkeypatch)
+    monkeypatch.setattr(final_gate, "send", lambda g, branch: g.rev_parse("HEAD"))
+    monkeypatch.setattr(final_gate, "ensure_mergeable", lambda hub, pr, sleep: None)
+    results = [ci.WatchResult(FAILED, 1, 0.0, 0.0), ci.WatchResult(PASSED, 1, 0.0, 0.0)]
+    port = final_gate.CiPort(lambda hub, sha, cfg: results.pop(0), lambda hub, watched, source: ["t"])
+    cfg = final_gate.GateConfig(7, "main", ("pytest",), ("pytest",), ("src",), 1)
+    seen: list[str] = []
+
+    def fix(failed: Any, n: int) -> bool:
+        seen.extend([_tracked(g.cwd), _subject(g.cwd, "HEAD")])
+        world_of.commit_in(g.cwd, {"src/a.py": "x = 2\n"}, "直す")
+        return True
+
+    got = final_gate.run_gate(g, None, cfg, fix, lambda s: None, port)  # type: ignore[arg-type]
+    assert got["status"] == "passed"
+    assert seen == ["", launch_decide.RESET_SUBJECT]
+
+
+def test_an_item_starts_at_the_removal_commit_and_the_leftover_is_not_pushed(tmp_path, monkeypatch):
+    world = world_of.make_world(tmp_path, monkeypatch)
+    world_of.commit_in(world.main, {LEFTOVER: "前の起動\n"}, "作業ファイルが入った")
+    world_of.sh(world.main, "push", "-q", "origin", f"HEAD:refs/heads/{world_of.BRANCH}")
+    starts: list[str] = []
+    acts = world_of.base_acts()
+    add_tests = acts["add-tests"]
+
+    def watch(spec, submit):
+        starts.append(_subject(spec.cwd, "HEAD"))
+        return add_tests(spec, submit)
+
+    acts["add-tests"] = watch
+    ci_port = world_of.fake_ci(world_of.Watched(None))
+    got = drive.drive(world.config(), world_of.ports(world_of.FakeAgents(acts), world_of.FakeHub("clean"), ci=ci_port))
+    assert got.kind == "ok", got.detail
+    assert starts == [launch_decide.RESET_SUBJECT]
+    item = drive.store.load(drive.store.path_of(world.root()))["items"][0]
+    assert item["status"] == "adopted" and _subject(world.main, item["start"]) == launch_decide.RESET_SUBJECT
+    assert world_of.sh(world.origin, "ls-tree", "-r", "--name-only", f"refs/heads/{world_of.BRANCH}", "--", LEFTOVER) == ""
+
+
+def test_the_flaky_fix_takes_its_base_after_the_removal_commit(tmp_path, monkeypatch):
+    g = _repo_with_leftover(tmp_path, monkeypatch)
+    seen: list[str] = []
+    monkeypatch.setattr(drive, "_attempt_flaky_fix", lambda run, pending: seen.append(_subject(g.cwd, "HEAD")) or ([], "none"))
+    monkeypatch.setattr(drive.flaky_decide, "results", lambda keys, commits, kind: [])
+    run = SimpleNamespace(work=g, state={"flaky_request": {"keys": []}}, state_get=lambda k, d: d, save=lambda: None)
+    drive._flaky_fix(run)  # type: ignore[arg-type]
+    assert seen == [launch_decide.RESET_SUBJECT] and _tracked(g.cwd) == ""
+
+
+def test_sending_is_not_blocked_by_a_progress_file_the_remote_head_still_tracks(tmp_path, monkeypatch):
+    g = _repo_with_leftover(tmp_path, monkeypatch)
+    origin = tmp_path / "origin.git"
+    git_sandbox.sh(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    git_sandbox.sh(g.cwd, "remote", "add", "origin", str(origin))
+    git_sandbox.sh(g.cwd, "push", "-q", "origin", "main")
+    # 削除のコミットは手元にだけあり、担当が前の実行と同じ名前の進捗ファイルを書いた
+    assert workspace.reset_results(g, coding=True) is True
+    (g.cwd / LEFTOVER).write_text("今の起動\n", encoding="utf-8")
+    sha = final_gate.send(g, "main")
+    assert git.Git(origin).run("rev-parse", "refs/heads/main").strip() == sha
+    assert git.Git(origin).run("ls-tree", "-r", "--name-only", sha, "--", LEFTOVER) == ""

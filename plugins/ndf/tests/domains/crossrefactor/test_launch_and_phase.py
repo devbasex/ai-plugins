@@ -12,9 +12,10 @@ import json
 from pathlib import Path
 from pathlib import PurePosixPath as P
 
+import git_sandbox
 import pytest
 
-from ndf.adapters import agents
+from ndf.adapters import agents, git
 from ndf.contracts import facts
 from ndf.domains.crossrefactor import cost_decide, finished_decide, launch, launch_decide, phase_decide
 
@@ -40,7 +41,15 @@ def test_coding_phases_run_in_the_writable_work_dir():
     assert launch_decide.workdir_of("implement", "claude", *DIRS[:2]) == P("/rf/work")
 
 
-def test_coding_launch_names_and_watches_a_progress_file_inside_the_work_dir(tmp_path: Path):
+def _repo_at(path: Path) -> Path:
+    """担当が動くディレクトリを git の作業場所にする（起動の前の作り直しが git を読む）。"""
+    path.mkdir(parents=True)
+    git_sandbox.sh(path, "init", "-q", "-b", "main")
+    git_sandbox.sh(path, "commit", "-q", "--allow-empty", "-m", "初め")
+    return path
+
+
+def test_coding_launch_names_and_watches_a_progress_file_inside_the_work_dir(tmp_path: Path, monkeypatch):
     # claude の --output-format json は完了まで標準出力を出さないため、担当が追記する進捗のファイルで無進捗を測る
     seen: list[agents.Launch] = []
 
@@ -48,7 +57,8 @@ def test_coding_launch_names_and_watches_a_progress_file_inside_the_work_dir(tmp
         seen.append(spec)
         return agents.AgentStatus(spec.agent, agents.AgentState.DONE, 0, "", ())
 
-    dirs = launch.Dirs(tmp_path / "read", tmp_path / "work", tmp_path / "logs")
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    dirs = launch.Dirs(tmp_path / "read", _repo_at(tmp_path / "work"), tmp_path / "logs")
     launch.run(launch.Request("implement", "claude", "直す", "rf1-r1"), dirs, launcher)
     progress = seen[0].paths.progress
     assert progress is not None and progress in seen[0].paths.watched()
@@ -136,6 +146,7 @@ READ_ONLY_CLAUDE = [
 
 def _collected(tmp_path: Path, runtime: str, output: str):
     """読み取りの工程の担当を偽の起動で動かし、起動の中身と回収した結果を返す。"""
+    _repo_at(tmp_path / "read" / runtime)
     dirs = launch.Dirs(tmp_path / "read", tmp_path / "work", tmp_path / "logs")
     seen: list[agents.Launch] = []
 
@@ -158,9 +169,55 @@ def _collected(tmp_path: Path, runtime: str, output: str):
         ("codex", 'ログ\n{"proposals": [{"id": "p3"}]}\n', [{"id": "p3"}]),
     ],
 )
-def test_issue_3955_read_only_launch_is_unchanged(tmp_path: Path, runtime, output, want):
+def test_issue_3955_read_only_launch_is_unchanged(tmp_path: Path, monkeypatch, runtime, output, want):
     """claude の起動の引数は変えず、本文は claude なら外側の JSON の result（JSON でなければ出力のまま）、ほかは出力の末尾から取る。"""
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
     spec, got = _collected(tmp_path, runtime, output)
     assert got == {"proposals": want} and spec.agent == runtime
     if runtime == "claude":
         assert list(spec.argv) == READ_ONLY_CLAUDE
+
+
+# --- 担当の起動の直前の `.cross_refactoring/` の作り直し（#4244 の 11・12） ---
+
+
+def _workdir_with_leftovers(tmp_path: Path, phase: str, tracked: bool) -> tuple[launch.Dirs, Path]:
+    dirs = launch.Dirs(tmp_path / "read", tmp_path / "work", tmp_path / "logs")
+    workdir = _repo_at(Path(launch.location_of(launch.Request(phase, "claude", "", "rf1"), dirs).workdir))
+    old = workdir / launch_decide.RESULT_DIR / "old-progress.log"
+    old.parent.mkdir()
+    old.write_text("前の起動\n", encoding="utf-8")
+    if tracked:
+        git_sandbox.sh(workdir, "add", "-f", "-A")
+        git_sandbox.sh(workdir, "commit", "-q", "-m", "作業ファイルが入った")
+    dirs.logs.mkdir()
+    return dirs, workdir
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+@pytest.mark.parametrize("phase", ["implement", "propose"])
+def test_the_result_dir_is_clean_when_the_runtime_starts(tmp_path: Path, monkeypatch, phase, tracked):
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    dirs, workdir = _workdir_with_leftovers(tmp_path, phase, tracked)
+    seen: list[tuple[str, list[str]]] = []
+
+    def launcher(spec: agents.Launch) -> agents.AgentStatus:
+        results = spec.cwd / launch_decide.RESULT_DIR
+        seen.append((git.Git(spec.cwd).run("ls-files", "--", launch_decide.RESULT_DIR), sorted(p.name for p in results.iterdir())))
+        return agents.AgentStatus(spec.agent, agents.AgentState.DONE, 0, "", ())
+
+    launch.run(launch.Request(phase, "claude", "する", "rf1", key="proposals"), dirs, launcher)
+    assert seen == [("", [".gitignore"])]
+    git_sandbox.sh(workdir, "add", "-A")
+    git_sandbox.sh(workdir, "commit", "-q", "--allow-empty", "-m", "担当のコミット")
+    assert git.Git(workdir).run("ls-files", "--", launch_decide.RESULT_DIR) == ""
+
+
+def test_the_runtime_is_not_launched_when_the_removal_commit_fails(tmp_path: Path, monkeypatch):
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    dirs, workdir = _workdir_with_leftovers(tmp_path, "implement", True)
+    hook = workdir / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    with pytest.raises(git.GitError):
+        launch.run(launch.Request("implement", "claude", "する", "rf1"), dirs, lambda spec: pytest.fail("起動した"))
