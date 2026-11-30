@@ -150,6 +150,15 @@ def _no_launch_chooser(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(claude_choice, "launch_chooser", None)
 
 
+@pytest.fixture(autouse=True)
+def _fresh_recorded_notes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """版上げのコミットの変更点の値の読み取り（1 回の実行で head ごとに 1 度。#4882）を、テストごとの実行として空から始める。
+    偽物の GitHub は同じリポジトリの名前と head を使い回すので、前のテストが読んだ値を後のテストへ残さない。"""
+    from ndf.domains.release import trail
+
+    monkeypatch.setattr(trail, "_RECORDED", {})
+
+
 @pytest.fixture
 def launch_chooser(monkeypatch: pytest.MonkeyPatch):
     """起動の値を選ぶ処理（`model_choice`）をエントリポイントと同じく差し込む。リポジトリのキーは git を起動せず、作業場所の実体にする。"""

@@ -19,6 +19,7 @@
 
 `approval.via: review` の設定では、承認は GitHub のレビュー（ruleset の承認の規則）が持ち、NDF は証跡の代わりに write 以上の人の
 最新の承認のレビューのコミットを今の head と比べる（書き手は `github`。`trail.trail_writer`）。迂回でマージするときの証跡の検証は、担い手が MVV 判定の証跡を数えない（#3506 の I9）。
+どちらの方式でも、本文の変更点のブロックが版上げのコミットの値と違えば承認と数えない（`trail.notes_gap`。#4882 の不変条件 I3）。
 """
 
 from __future__ import annotations
@@ -353,6 +354,9 @@ def approval_state(hub: GitHub, strategy: Strategy, number: int) -> trail.Read:
 def _review_state(hub: GitHub, number: int) -> trail.Read:
     """`approval.via: review` の判定。承認のレビューのコミットが今の HEAD と同じなら承認。"""
     pull = hub.pull(number)
+    gap = trail.notes_gap(hub, pull)
+    if gap:
+        return trail.Read(pull, approval_decide.notes_stale(gap, pull.head_sha))
     commit, head = trail.review_commit(hub, number), pull.head_sha
     if commit == head.lower():
         judgment = approval_decide.Judgment(approval_decide.APPROVED, f"GitHub のレビューが {head[:12]} を承認した")
@@ -471,6 +475,11 @@ class Lander:
             return Landed(
                 False, "refused", f"#{pull.number} の HEAD が {pull.head_sha[:12]} から {now.head_sha[:12]} へ動いた。{REAPPROVE}"
             )
+        gap = trail.notes_gap(self.hub, now)
+        if gap:
+            return Landed(
+                False, "refused", f"#{pull.number} は承認されていない: {approval_decide.notes_stale(gap, now.head_sha).detail}。{REAPPROVE}"
+            )
         if trail.review_commit(self.hub, pull.number) != pull.head_sha.lower():
             return Landed(
                 False,
@@ -482,7 +491,8 @@ class Lander:
     def _approved_at(self, number: int, head: str) -> bool:
         """PR `number` の今の HEAD `head` が、設定の承認の受け方（`approval.via`）で承認されているか。"""
         if self._by_review():
-            return trail.review_commit(self.hub, number) == head.lower()
+            now = self.hub.pull(number)
+            return now.head_sha == head and not trail.notes_gap(self.hub, now) and trail.review_commit(self.hub, number) == head.lower()
         got = trail.read(self.hub, number)
         return got.pull.head_sha == head and got.judgment.approved
 
