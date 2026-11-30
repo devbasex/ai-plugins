@@ -36,8 +36,8 @@ from typing import Any, Callable, ContextManager, NamedTuple, Optional, TypeVar
 from ndf import cli, identity
 from ndf.adapters import agents, git, run_log
 from ndf.contracts import result, writing
-from ndf.core import route
-from ndf.core.converge import location, participants, worktree
+from ndf.core import places, route
+from ndf.core.converge import participants, worktree
 from ndf.domains.crossreview import (
     drive,
     fixer,
@@ -406,10 +406,10 @@ def _policy(wt: Path) -> Policy:
     そのものでも `PolicyUnresolved`（同期が設定を書き換える。PR 3944 の r5-1）。"""
     worktree.registration(wt)
     try:
-        # Git が報告する主 worktree から決める（共通ディレクトリの親とみなさない。PR 3944 の r6-2）
-        main = location.main_worktree(git.Git(wt))
+        # 主 worktree は共通ディレクトリの親とみなさずに求める（PR 3944 の r6-2）
+        main = places.main_dir(wt)
         same = main.resolve() == wt.resolve()
-    except (git.GitError, OSError) as exc:
+    except (places.PlaceError, OSError) as exc:
         raise PolicyUnresolved(f"{wt} のメインディレクトリを決められず、ランタイムの設定（allowed）を読めない: {exc}") from exc
     if same:
         # 同期が PR のコミットの `.ndf/review.json`・`.ndf/runtimes.json` をメインディレクトリへ写すため、打ち直すと PR の
@@ -623,8 +623,8 @@ def _publish(ref: store.StateRef, final: Optional[str], warnings: Optional[Seque
 def _main_of_cwd() -> Optional[Path]:
     """打った場所のメインディレクトリ。決められなければ None（起票先の設定を読めないので起票しない）。"""
     try:
-        return location.main_worktree(git.Git(Path.cwd()))
-    except (git.GitError, OSError):  # noqa: NDF401 外部コマンド: 決められなければ呼び手が起票を見送り、注意に出す
+        return places.main_dir(Path.cwd())
+    except (places.PlaceError, OSError):  # noqa: NDF401 外部コマンド: 決められなければ呼び手が起票を見送り、注意に出す
         return None
 
 

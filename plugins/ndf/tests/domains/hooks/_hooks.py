@@ -162,7 +162,7 @@ def make_repo(root: Path, slug: str = "owner/repo", deliveries: Any = None, work
     root.mkdir(parents=True, exist_ok=True)
     config = f'[core]\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:{slug}.git\n'
     if worktree:
-        common = root.parent / f"{root.name}-common.git"
+        common = root.parent / f"{root.name}-main" / ".git"
         gitdir = common / "worktrees" / root.name
         gitdir.mkdir(parents=True, exist_ok=True)
         (common / "config").write_text(config, encoding="utf-8")

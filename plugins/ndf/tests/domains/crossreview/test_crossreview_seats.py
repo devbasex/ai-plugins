@@ -25,9 +25,9 @@ NAMED = ("--reviewer", "codex", "--reviewer", "kiro")
 
 def _allow(wt: Path, *allowed: str) -> None:
     """メインディレクトリの `.ndf/runtimes.json` の `allowed` を書く。"""
-    from ndf.core.converge import location
+    from ndf.core import places
 
-    main = location.main_dir(git.Git(wt))
+    main = places.main_dir(wt)
     (main / ".ndf").mkdir(exist_ok=True)
     (main / ".ndf" / "runtimes.json").write_text(json.dumps({"allowed": list(allowed)}), encoding="utf-8")
 

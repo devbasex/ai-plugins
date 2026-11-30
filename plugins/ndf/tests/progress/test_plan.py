@@ -925,7 +925,7 @@ def _ok_row(out: dict) -> tuple[str, dict]:
 def _sprint_of_lane(repo: Path, lane_name: str, name: str) -> str:
     """CLI と同じ保存先に、レーンのステートマシンを親に持つスプリントのステートマシンを作る。"""
     root = durable.store_root(identity.load().name, repo)
-    rid = command.repo_id(repo, root)
+    rid = command.repo_id(repo)
     with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
         view, _ = lane.read_plan(conn, plan.plan_id(rid, "p6"))
         return store.create_machine(conn, ("sprint", rid, name), view.lanes[lane_name].machine_id, None, [])

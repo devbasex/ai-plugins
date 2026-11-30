@@ -36,6 +36,8 @@ from ndf.domains.hooks import strict_shell, tables
 from ndf.domains.hooks.verdict import Verdict, deny
 from ndf.testing import weight
 
+# git の設定の、二重引用符で囲んだ値
+_QUOTED_VALUE = re.compile(r'^"((?:[^"\\]|\\.)*)"')
 # マージ先のリポジトリの設定（ブランチ戦略の設定の届け先の行を読む）
 _PROJECT_FILE = production_merge.PROJECT_FILE
 # ブランチ戦略の設定の保存先（`core.branch_strategy` は jsonschema に依るので、ここでは標準ライブラリで読む）
@@ -466,16 +468,78 @@ def _git_dir(repo_root: Path) -> Optional[Path]:
     return (gitdir / common).resolve()
 
 
+def _linked_git_dir(dot: Path) -> Optional[Path]:
+    """`gitdir: <X>` のファイルが指す管理ディレクトリの実パス（`X` は `.git` を持つディレクトリから解く）。"""
+    try:
+        line = dot.read_text(encoding="utf-8").strip()
+    except OSError:  # noqa: NDF401 ファイル: .git を読めなければメインディレクトリは求められない
+        return None
+    if not line.startswith("gitdir:"):
+        return None
+    return Path(os.path.realpath(dot.parent / line[len("gitdir:") :].strip()))
+
+
+def _core_worktree(common: Path) -> Optional[Path]:
+    """共通ディレクトリの `config` の `core.worktree` が指すディレクトリ（相対の値は共通ディレクトリから解く）。無ければ None。"""
+    try:
+        text = (common / "config").read_text(encoding="utf-8")
+    except OSError:  # noqa: NDF401 ファイル: 設定を読めなければ core.worktree は無い
+        return None
+    section, found = "", None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("["):
+            section = line.lower()
+            continue
+        key, has_value, value = line.partition("=")
+        if section != "[core]" or not has_value or key.strip().lower() != "worktree":
+            continue
+        value = value.strip()
+        quoted = _QUOTED_VALUE.match(value)
+        value = re.sub(r"\\(.)", r"\1", quoted.group(1)) if quoted else re.split(r"[#;]", value)[0].strip()
+        found = Path(os.path.realpath(common / value)) if value else None
+    return found
+
+
+def main_dir_of(root: Path) -> Optional[Path]:
+    """`.git` を持つ `root` のリポジトリの主 worktree の最上位。git を起動せず、ファイルを読んで求める（求められなければ None）。
+
+    定義は `adapters.git.main_worktree_of` と同じ（git ディレクトリと共通ディレクトリが同じ worktree）。共通の git の
+    ディレクトリの親はメインディレクトリとみなさず、候補の `.git` が同じ共通ディレクトリを指すときだけ返す。
+    """
+    dot = root / ".git"
+    if dot.is_dir():
+        return root
+    gitdir = _linked_git_dir(dot)
+    if gitdir is None:
+        return None
+    try:
+        text = (gitdir / "commondir").read_text(encoding="utf-8")
+    except FileNotFoundError:  # commondir が無いのは管理ディレクトリを外に保存するメインディレクトリ（--separate-git-dir）
+        return root
+    except OSError:  # noqa: NDF401 ファイル: commondir を読めなければメインディレクトリは求められない
+        return None
+    common = Path(os.path.realpath(gitdir / text.strip()))
+    configured = _core_worktree(common) if common.name != ".git" else None  # サブモジュールなど
+    candidate = configured if configured is not None else common.parent
+    found = candidate / ".git"
+    if found.is_dir():
+        return candidate if Path(os.path.realpath(found)) == common else None
+    return candidate if found.is_file() and _linked_git_dir(found) == common else None
+
+
 def _remote_slug(repo_root: Path) -> Optional[str]:
     """リモート名（メインディレクトリの `.ndf/worktree.json` の `remote`、無ければ既定）の URL の `owner/repo`。読めなければ None。
 
-    linked worktree からもメインディレクトリ（共通の git ディレクトリの親）の設定を読む（`Git.remote()` と同じ設定）。
+    linked worktree からもメインディレクトリ（`main_dir_of`）の設定を読む（`Git.remote()` と同じ設定）。
     """
     git_dir = _git_dir(repo_root)
-    main_dir = git_dir.parent if git_dir else repo_root
+    main_dir = main_dir_of(repo_root)
+    if git_dir is None or main_dir is None:
+        return None
     try:
         header = f'[remote "{git_mod.remote_of(main_dir)}"]'
-        text = (git_dir / "config").read_text(encoding="utf-8") if git_dir else ""
+        text = (git_dir / "config").read_text(encoding="utf-8")
     except (OSError, git_mod.RemoteError):  # noqa: NDF401 ファイル: 設定か設定を読めなければリモートは不明
         return None
     section = ""

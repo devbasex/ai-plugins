@@ -24,6 +24,7 @@ from ndf.adapters import git as git_mod
 from ndf.adapters import markdown, publish, run_log
 from ndf.adapters.github import GitHub, GitHubError, Pull
 from ndf.contracts import internal, worker_paths
+from ndf.core import places
 from ndf.core.converge import oscillation
 from ndf.domains.records import files, jsonl
 from ndf.domains.records import mvv_decide as md
@@ -83,17 +84,14 @@ def record_path(file_id: str) -> Path:
 
 @cache
 def repo_key(root: Path) -> str:
-    """記録の `repo`（メインディレクトリの絶対パス。worktree から呼んでも同じ）。git の外なら `MvvError`。
+    """記録の `repo`（メインディレクトリの絶対パス。worktree から呼んでも同じ）。求められなければ `MvvError`。
 
-    git は 1 回だけ起動する（プロセスの中で覚える）。
+    git の起動はプロセスの中で覚える。
     """
     try:
-        entries = git_mod.Git(root).worktrees()
-    except git_mod.GitError as exc:
+        return str(places.main_dir(root))
+    except places.PlaceError as exc:
         raise MvvError(f"メインディレクトリを解けない: {exc}") from exc
-    if not entries:
-        raise MvvError(f"メインディレクトリを解けない: {root}")
-    return str(entries[0].path)
 
 
 def decl_path() -> str:

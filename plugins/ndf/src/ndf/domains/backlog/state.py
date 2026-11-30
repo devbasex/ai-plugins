@@ -15,8 +15,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.adapters.git import Git, GitError
 from ndf.contracts import facts
+from ndf.core import places
 
 FILES = "ndf-files"
 
@@ -29,18 +29,6 @@ class StateError(Exception):
         self.kind = kind
 
 
-def main_dir(cwd: Path) -> Path:
-    """メインディレクトリ（`git worktree list` の先頭の worktree）。git の外なら `StateError`。"""
-    try:
-        out = Git(cwd).run("worktree", "list", "--porcelain")
-    except (GitError, OSError) as exc:
-        raise StateError(f"メインディレクトリを解けない（git の外か git が無い）: {exc}", "precondition") from exc
-    first = next((line[len("worktree ") :] for line in out.splitlines() if line.startswith("worktree ")), None)
-    if first is None:
-        raise StateError("git worktree list が worktree を返さない", "precondition")
-    return Path(first)
-
-
 def repo_key(repo: str) -> str:
     """リポジトリ（`<所有者>/<名前>`）の保存先のキー。"""
     return repo.replace("/", "__")
@@ -48,13 +36,10 @@ def repo_key(repo: str) -> str:
 
 def state_dir(cwd: Path, repo: str, arg: Optional[str] = None) -> Path:
     """状態のディレクトリ（作って返す）。作れなければ `StateError`。"""
-    env = facts.value("locations", "backlog-state", "env")
-    if arg:
-        base = Path(arg)
-    elif os.environ.get(env):
-        base = Path(os.environ[env])
-    else:
-        base = main_dir(cwd) / facts.value("locations", "backlog-state", "path")
+    try:
+        base = Path(arg) if arg else places.prepare("backlog-state", cwd)  # 環境変数の差し替えは places が先に使う
+    except places.PlaceError as exc:
+        raise StateError(exc.detail, exc.kind) from exc
     path = base / repo_key(repo)
     try:
         path.mkdir(parents=True, exist_ok=True)

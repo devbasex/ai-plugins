@@ -24,7 +24,7 @@ from typing import Any, Optional
 
 from ndf.adapters import git as git_mod
 from ndf.domains.hooks import budget, tables
-from ndf.domains.hooks.strict import _git_dir, _remote_slug, _repo_root
+from ndf.domains.hooks.strict import _remote_slug, _repo_root, main_dir_of
 from ndf.domains.hooks.verdict import Verdict, deny, passing
 from ndf.domains.records import reading_decide as rd
 
@@ -120,11 +120,11 @@ def _git_seconds(ctx, svc) -> float:
 
 def _tracked(root: Path, prs: Sequence[Mapping[str, Any]], seconds: float) -> dict[int, str]:
     """PR の番号から、手元のリモート追跡ブランチの head。読めなかった PR は持たない（使える秒が無ければ空）。"""
-    if seconds <= 0:
+    main = main_dir_of(root) if seconds > 0 else None
+    if main is None:
         return {}
-    git_dir = _git_dir(root)
     try:
-        remote = git_mod.remote_of(git_dir.parent if git_dir is not None else root)
+        remote = git_mod.remote_of(main)
         refs = {pr["number"]: f"refs/remotes/{remote}/{pr['branch']}" for pr in prs}
         found = _refs(root, sorted(set(refs.values())), seconds)
     except (OSError, subprocess.SubprocessError, git_mod.RemoteError):  # git の失敗では質問を止めない（決定 11）

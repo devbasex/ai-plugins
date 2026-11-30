@@ -195,7 +195,7 @@ def _redos_of(cwd: Path, machine_id: str) -> dict[int, dict[str, Any]]:
     root = command.store_root_of(cwd)
     with store.open_existing(store.default_url(root), root) as st, store.transaction(st) as conn:
         meta = store.read_machine(conn, machine_id)
-        if meta is None or meta["repo"] != command.repo_id(cwd, root):
+        if meta is None or meta["repo"] != command.repo_id(cwd):
             return {}
         rev, _ = store.read_definition(conn, machine_id)
         found = [ev.draft.payload for ev in store.read_kind(conn, machine_id, stages.REDO_EVENT, rev)]
