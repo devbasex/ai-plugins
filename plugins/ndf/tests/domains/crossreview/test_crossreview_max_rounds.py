@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -183,3 +184,68 @@ def test_negative_gate_rejections_is_invalid(wt: Path, tmp_path: Path, capsys, m
     ]
     code, got = run_cli(capsys, *argv, "--reviewer", "codex", "--reviewer", "kiro")
     assert (code != 0, got["cause"]["kind"]) == (True, "invalid")
+
+
+# --- 責了（#4850 の決定 3・不変条件 I4） ---------------------------------------------------------------
+
+
+def _reviewers(fake: Fake) -> list[str]:
+    return sorted(a for a in fake.calls if a != "claude")
+
+
+def test_issue_4850_5_a_major_left_in_the_last_round_is_fixed_and_signed_off(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """受け入れ条件 5・6・7: 最後のラウンドで major だけが残れば、修正担当が直して自己レビューを残し、相手役のラウンドを足さずに
+    責了で終わる。結果 JSON に責了としたコミットとテストが載り、`--reviewed-out` は責了としたコミットになる。"""
+    st, out = tmp_path / "st", tmp_path / "reviewed"
+    fake = Fake(st, {"codex": [["一つ目"]], "kiro": [[]]})
+    code, got = _run(capsys, monkeypatch, fake, wt, "--max-rounds", "1", "--reviewed-out", str(out))
+    head = sh(wt, "rev-parse", "HEAD").strip()
+    record = _state(st)["rounds"][-1]
+    assert (record["verdict"], _fixes(fake), _reviewers(fake)) == (fin.SIGNED_OFF, 1, ["codex", "kiro"])
+    assert record["signed_off"]["commit"] == head != record["head"]
+    assert record["signed_off"]["self_review"] == fake.self_review and record["tests"]["head"] == head
+    assert (got["status"], got["outputs"]["signed_off"]["commit"]) == ("ok", head)
+    assert fake.self_review not in json.dumps(got, ensure_ascii=False)
+    assert out.read_text().strip() == head
+
+
+def test_issue_4850_a_sign_off_without_a_self_review_is_errored(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """不変条件 I4: 修正担当が自己レビューを書かなければ責了にせず `errored` で残す（次の起動は再開する）。"""
+    fake = Fake(tmp_path / "st", {"codex": [["一つ目"]], "kiro": [[]]})
+    fake.self_review = None
+    _run(capsys, monkeypatch, fake, wt, "--max-rounds", "1")
+    record = _state(tmp_path / "st")["rounds"][-1]
+    assert record["verdict"] == fin.ERROR and "signed_off" not in record
+
+
+def test_issue_4850_8_a_critical_fixed_in_the_last_round_is_not_signed_off(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """受け入れ条件 8: critical を直した修正は、修正の後に 0 件に見えても責了にせず、延長ラウンドで相手役が読む。"""
+    fake = Fake(tmp_path / "st", {"codex": [[{"text": "消える", **CRITICAL}], []], "kiro": [[], []]})
+    _run(capsys, monkeypatch, fake, wt, "--max-rounds", "1")
+    assert [k[-1] for k in _kinds(tmp_path / "st")] == [CHANGES_REQUIRED, fin.CONVERGED]
+    assert "自己レビュー" not in fake.fix_argv[-1]
+
+
+def test_issue_4850_a_signed_off_head_is_not_reviewed_again(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """前回の結果を返す条件の `signed_off` の列: 責了としたコミットのまま打ち直すと、相手役を起動せずに前回の結果を返す。"""
+    st = tmp_path / "st"
+    _run(capsys, monkeypatch, Fake(st, {"codex": [["一つ目"]], "kiro": [[]]}), wt, "--max-rounds", "1")
+    idle = Fake(st, {})
+    code, got = _run(capsys, monkeypatch, idle, wt, "--max-rounds", "1")
+    assert (idle.calls, got["status"], len(_kinds(st))) == ([], "ok", 1)
+    assert got["outputs"]["signed_off"]["commit"] == sh(wt, "rev-parse", "HEAD").strip()
+
+
+def test_issue_4850_the_next_extension_round_reads_from_the_signed_off_commit(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """決定 3・8: 責了の後にコミットが足されると、延長ラウンドは責了としたコミットからの差分だけを読む（責了の修正を読み直さない）。"""
+    st = tmp_path / "st"
+    _run(capsys, monkeypatch, Fake(st, {"codex": [["一つ目"]], "kiro": [[]]}), wt, "--max-rounds", "1")
+    commit(wt, "later.txt", "後から\n", "後から足した")
+    sh(wt, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+    again = Recording(st, {"codex": [[]], "kiro": [[]]})
+    _run(capsys, monkeypatch, again, wt, "--max-rounds", "1")
+    assert _kinds(st)[-1][1:3] + _kinds(st)[-1][4:] == (rd.EXTENSION, rd.RERUN, "since", fin.CONVERGED)
+    diffs = [v for k, v in again.inputs.items() if k.startswith("round2") and k.endswith(".diff")]
+    assert diffs and all("later.txt" in d and "fix0.txt" not in d for d in diffs)

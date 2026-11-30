@@ -365,10 +365,17 @@ def read_by_all_head(state: Mapping[str, Any], basis: Basis = Basis()) -> Option
 
 
 def reusable_record(record: Mapping[str, Any], basis: Basis, head: str, digest: str) -> bool:
-    """前回の結果を返せる記録か（#4850 の決定 6・不変条件 I3）。収束で終わったラウンドで、その head が今の HEAD、記録が `basis` に
-    合い（`_matches`）、そのラウンドテストの記録が同じ head・同じ設定のハッシュ `digest` で成功か対象なしか手段なしのときだけ真。
-    テストの記録の無い記録（ラウンドテストを足す前に書いた記録）は偽で、テストを実行し直す。"""
-    if record.get("verdict") != fin.CONVERGED or record.get("head") != head or not _matches(record, basis):
+    """前回の結果を返せる記録か（#4850 の決定 3・6・不変条件 I3）。収束で終わったラウンドならその head、責了で終わったラウンドなら
+    責了としたコミット（`signed_off.commit`。修正の前に相手役が読んだ head は違ってよい）が今の HEAD で、記録が `basis` に合い
+    （`_matches`。責了の MVV の根拠の確かめは `signed_off.mvv_checked` で見る）、そのラウンドテストの記録がそのコミット・同じ設定の
+    ハッシュ `digest` で成功か対象なしか手段なしのときだけ真。テストの記録の無い記録（ラウンドテストを足す前に書いた記録）は偽で、
+    テストを実行し直す。"""
+    verdict, signed = record.get("verdict"), record.get(fin.SIGNED)
+    if verdict == fin.SIGNED_OFF and isinstance(signed, Mapping):
+        read, record = signed.get("commit"), {**record, fin.MVV_CHECKED: signed.get(fin.MVV_CHECKED)}
+    else:
+        read = record.get("head") if verdict == fin.CONVERGED else None
+    if read != head or not _matches(record, basis):
         return False
     tests = record.get(fin.TESTS)
     if not isinstance(tests, Mapping):

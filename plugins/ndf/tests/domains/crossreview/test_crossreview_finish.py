@@ -507,6 +507,62 @@ def test_issue_4850_reusable_record_refuses_a_record_without_matching_tests(reco
     assert not scope_decide.reusable_record(record, scope_decide.Basis(), "h1", "d")
 
 
+# --- 責了（#4850 の決定 3・不変条件 I4） ----------------------------------------------------------------
+
+SIGNED = {"commit": "h2", "self_review": "直した差分を読み直した", fin.MVV_CHECKED: True}
+
+
+def test_issue_4850_signed_off_is_ok_like_convergence_and_adds_no_notice() -> None:
+    """受け入れ条件 7: 責了はレビュー済みと同じに扱い、収束と同じく `status: ok` で判断も注意も足さない。"""
+    light = fin.Finding("r1-1", "語の揺れ", fin.UNRESOLVED, None, "minor")
+    verdict = fin.finish(fin.Review(fin.SIGNED_OFF, 4, (light,)))
+    assert (verdict.status, verdict.kind, verdict.decisions, verdict.warnings) == (result.OK, None, (), ())
+    assert fin.SIGNED_OFF in verdict.summary
+
+
+def test_issue_4850_the_summary_keeps_the_signed_off_commit() -> None:
+    review = fin.Review(fin.SIGNED_OFF, 1, (), signed_off=SIGNED, tests={"status": "passed"})
+    assert fin.as_review(fin.summary_of(review, 7)).signed_off == SIGNED
+    assert fin.as_review(fin.summary_of(fin.Review(fin.CONVERGED, 1, ()), 7)).signed_off is None
+
+
+def _signed(tests: object, commit: str = "h2", head: str = "h1", **extra: object) -> dict:
+    return {"verdict": fin.SIGNED_OFF, "head": head, fin.TESTS: tests, "signed_off": {**SIGNED, "commit": commit, **extra}}
+
+
+def test_issue_4850_reusable_record_reads_the_signed_off_commit_not_the_reviewed_head() -> None:
+    """前回の結果を返す条件の `signed_off` の列: 修正の前に読んだ head が今の HEAD と違っても、責了のコミットが等しければ真。"""
+    passed = {"head": "h2", "settings": "d", "status": "passed"}
+    assert scope_decide.reusable_record(_signed(passed), scope_decide.Basis(), "h2", "d")
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        _signed({"head": "h2", "settings": "d", "status": "passed"}, commit="h3"),
+        _signed({"head": "h1", "settings": "d", "status": "passed"}),  # 修正の前のテストでは代えない
+        _signed({"head": "h2", "settings": "other", "status": "passed"}),
+        _signed({"head": "h2", "settings": "d", "status": "failed"}),
+        _signed(None),
+        {"verdict": fin.SIGNED_OFF, "head": "h2", fin.TESTS: {"head": "h2", "settings": "d", "status": "passed"}},
+    ],
+)
+def test_issue_4850_reusable_record_refuses_a_signed_off_record_that_does_not_match(record: dict) -> None:
+    assert not scope_decide.reusable_record(record, scope_decide.Basis(), "h2", "d")
+
+
+def test_issue_4850_signed_off_reuse_needs_the_mvv_check_on_the_signed_off_commit() -> None:
+    """承認済みの MVV があるとき、責了のコミットで根拠の記述を確かめ終えていなければ返さない（修正の前の head の確かめでは代えない）。"""
+    approved = "approved:v1"
+    basis = scope_decide.Basis(mvv=approved)
+    passed = {"head": "h2", "settings": "d", "status": "passed"}
+    row = _signed(passed, **{fin.MVV_CHECKED: False})
+    row |= {fin.MVV_CHECKED: True, scope_decide.MVV: {scope_decide.MVV_ID: approved}}
+    assert not scope_decide.reusable_record(row, basis, "h2", "d")
+    row["signed_off"][fin.MVV_CHECKED] = True
+    assert scope_decide.reusable_record(row, basis, "h2", "d")
+
+
 def _pull(head_repo: object, login: object = "dev") -> dict:
     return {"head": {"repo": head_repo}, "base": {"repo": {"full_name": "o/r"}}, "user": {"login": login}}
 

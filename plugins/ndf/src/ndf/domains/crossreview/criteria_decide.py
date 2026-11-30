@@ -312,6 +312,11 @@ def fixer_tests_by_run() -> str:
     return str(_table()["fixer_tests_by_run"])
 
 
+def fixer_self_review() -> str:
+    """最後のラウンドで critical と同じに扱う項目が無いときに、修正担当へ `self_review` を求める文（責了。#4850 の決定 3）。"""
+    return str(_table()["fixer_self_review"])
+
+
 def fixer_failure_lines(tests: Sequence[tuple[str, str]], ci: Sequence[str] = (), ci_tests: Sequence[str] = ()) -> list[str]:
     """`run` が実行して落ちたテスト（コマンドと出力の末尾の組）と、ラウンドを始める時点で分かっていた CI の失敗（失敗したチェックの
     名前とテストの id）を修正担当への指示の行にする（無ければ空。#4850 の決定 6・7）。

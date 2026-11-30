@@ -18,7 +18,7 @@ import pytest
 
 from ndf.adapters import agents, git
 from ndf.contracts import result
-from ndf.domains.crossreview import cli, drive, fixer, report_decide, settings, store
+from ndf.domains.crossreview import cli, criteria_decide, drive, fixer, report_decide, settings, store
 from ndf.domains.crossreview import finish_decide as fin
 
 from ._judge import answer, holding, is_judge
@@ -53,6 +53,8 @@ class Fake:
         self.script = script
         self.decide = decide if decide is not None else (lambda fid: {"outcome": fin.FIXED})
         self.after_commit: Optional[Callable[[], None]] = None
+        # 責了のラウンドで求められたときに結果ファイルへ書く自己レビュー（None なら書かない。#4850 の決定 3）
+        self.self_review: Optional[str] = "直した差分を読み直した"
         self.calls: list[str] = []
         # 起動の中身の並び（起動の引数を見るテストが使う。#4013）
         self.launches: list[agents.Launch] = []
@@ -140,6 +142,8 @@ class Fake:
         decided = [{"id": i, **d} for i in ids if (d := self.decide(i)) is not None]
         ref = store.state_pr(self.state_dir, PR)
         out = {"pr": ref.origin_pr, "commit": sha, "findings": decided}
+        if self.self_review is not None and criteria_decide.fixer_self_review() in prompt:
+            out["self_review"] = self.self_review
         store.fix_result_path(self.state_dir, ref).write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
         spec.paths.out.write_text("{}", encoding="utf-8")
         return agents.AgentStatus(spec.agent, agents.AgentState.DONE, 0, "", ())
@@ -202,6 +206,7 @@ def test_reviewed_out_is_the_head_the_last_round_read_not_the_fix(repos: Repos, 
     (tmp_path / "st").mkdir()
     previous_output(out, "0" * 40 + "\n")
     fake = Fake(tmp_path / "st", {"codex": [["一つ目"]], "kiro": [[]]})
+    fake.self_review = None  # 責了にならない（自己レビューの無い修正は errored。#4850 の不変条件 I4）
     _run(capsys, monkeypatch, fake, wt, "--max-rounds", "1", "--reviewed-out", str(out))
     after = sh(wt, "rev-parse", "HEAD").strip()
     assert after != before

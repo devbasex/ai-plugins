@@ -14,6 +14,8 @@
   反する指摘（`mvv`）と、NDF が機械で確かめて作った指摘（`by_ndf`。MVV の根拠の記述の誤り）の未解決は、欠けの種類を分ける。
   最後の head で根拠の記述を確かめられなかったとき・PR に届いていないコミットに誤りがあるときも同じ種類の欠けにし、この種類が 1 件でもあれば、次の工程へ進まない
   `mvv_unresolved` で止まる（#4076）
+- 最後のラウンドで critical の無い修正を、修正担当の自己レビューと関連するテストの成功で終えた（責了。`signed_off`）ら、収束と
+  同じくレビュー済みとして扱い、判断も注意も足さない（#4850 の決定 3）
 - ラウンドテストがテストの修正の回数を使い切っても落ちた（`test_failed`）ら、収束にも責了にもせず `test_failed` で止まる。
   テストを実行できなかった（`Review.stop`。`wait_timeout`・`infra_wait`・`deps_missing`）ら、欠けによらずその停止理由で止まる（#4850 の決定 6）
 - 一部の相手役が起動し直しても結果を残さなかった（`incomplete_reviewers`。#3941）ら、欠けによらず `work_stopped` で止まる
@@ -40,6 +42,10 @@ OUTCOMES = (FIXED, SKIPPED, UNRESOLVED)
 DECIDED = (FIXED, SKIPPED)
 # 収束ループの終わり方
 CONVERGED = "converged"
+# 最後のラウンドで critical の無い修正を修正担当の自己レビューとテストの成功で終えた（責了。#4850 の決定 3）
+SIGNED_OFF = "signed_off"
+# レビュー済みとして扱う終わり方
+REVIEWED = (CONVERGED, SIGNED_OFF)
 MAX_ROUNDS = "max_rounds"
 # 前々ラウンドの指摘が前ラウンドで消えて戻った（`ndf.core.converge.oscillation`）
 OSCILLATING = "oscillating"
@@ -47,9 +53,9 @@ ERROR = "errored"
 # 一部の相手役が起動し直しても結果を残さなかった（#3941）と、ラウンドテストがテストの修正の回数を使い切っても落ちた
 # （停止理由の表の種類と同じ名前。#4850 の決定 6）
 INCOMPLETE_REVIEWERS, TEST_FAILED = "incomplete_reviewers", "test_failed"
-FINALS = (CONVERGED, MAX_ROUNDS, OSCILLATING, ERROR, INCOMPLETE_REVIEWERS, TEST_FAILED)
-# 要約の欄（終わり方より先に当てる停止理由の種類と詳細・最後のラウンドテストの記録）。後者はラウンドの記録の欄の名前でもある
-STOP, TESTS = "stop", "tests"
+FINALS = (CONVERGED, SIGNED_OFF, MAX_ROUNDS, OSCILLATING, ERROR, INCOMPLETE_REVIEWERS, TEST_FAILED)
+# 要約の欄（終わり方より先に当てる停止理由の種類と詳細・最後のラウンドテストの記録・責了の記録）。後ろの 2 つはラウンドの記録の欄の名前でもある
+STOP, TESTS, SIGNED = "stop", "tests", "signed_off"
 # ラウンドテストの記録の `status`（`round_tests` が決める）と、収束の妨げにならない状態（#4850 の決定 6・不変条件 I3）
 TEST_PASSED, TEST_FAILURE, TEST_NONE, TEST_UNRUNNABLE, TEST_NOT_RUN = "passed", "failed", "none", "unrunnable", "not_run"
 TESTS_SETTLED = (TEST_PASSED, TEST_NONE, TEST_UNRUNNABLE)
@@ -108,7 +114,8 @@ class Review(NamedTuple):
     """収束ループの終わり方・終えたラウンドの数・指摘。`mvv_checked` は、終わり方を決めた head で PR の足した根拠の記述を
     確かめられたか（承認済みの MVV が無ければ真）。`unsent_citations` は、修正を送れずに手元に残ったコミットで見つけた誤りの件数
     （中身は PR に無いので指摘にしない）。`stop` はラウンドテストを実行できずに止まったときの停止理由（`wait_timeout`・`infra_wait`・
-    `deps_missing`）と詳細で、欠けの判定より先に当てる。`tests` は最後のラウンドテストの記録（`rounds[].tests`。無ければ None。#4850）。"""
+    `deps_missing`）と詳細で、欠けの判定より先に当てる。`tests` は最後のラウンドテストの記録（`rounds[].tests`。無ければ None。#4850）。
+    `signed_off` は責了の記録（`rounds[].signed_off`。責了でなければ None）。"""
 
     final: str
     rounds: int
@@ -117,6 +124,7 @@ class Review(NamedTuple):
     unsent_citations: int = 0
     stop: Optional[tuple[str, str]] = None
     tests: Optional[dict[str, Any]] = None
+    signed_off: Optional[dict[str, Any]] = None
 
 
 class Verdict(NamedTuple):
@@ -283,7 +291,7 @@ def _finish(review: Review, handed: Sequence[Handed], stop_on_hold: bool) -> Ver
         summary = f"{review.rounds} ラウンドで {review.final}。{counts}・欠け {len(gaps)} 件"
         return Verdict(STOPPED, "incomplete", summary, tuple(gaps), tuple(decisions), ())
     warnings: tuple[str, ...] = ()
-    if review.final != CONVERGED:
+    if review.final not in REVIEWED:
         decisions.append(_limit_decision(review))
         warnings = (f"収束ループは {review.final} で終わった（欠けは 0 件）",)
     return Verdict(OK, None, f"{review.rounds} ラウンドで {review.final}。{counts}", (), tuple(decisions), warnings)
@@ -328,9 +336,9 @@ def as_review(data: Mapping[str, Any]) -> Review:
     done = rounds if type(rounds) is int else 0
     stop = data.get(STOP)
     stopped = (str(stop[0]), str(stop[1])) if isinstance(stop, list) and len(stop) == 2 else None
-    tests = data.get(TESTS)
+    tests, signed = data.get(TESTS), data.get(SIGNED)
     review = Review(str(data.get("final")), done, as_findings(findings), data.get(MVV_CHECKED) is not False, count)
-    return review._replace(stop=stopped, tests=tests if isinstance(tests, dict) else None)
+    return review._replace(stop=stopped, tests=tests if isinstance(tests, dict) else None, signed_off=signed if isinstance(signed, dict) else None)
 
 
 def summary_of(review: Review, pr: int) -> dict[str, Any]:
@@ -344,6 +352,7 @@ def summary_of(review: Review, pr: int) -> dict[str, Any]:
         "pr": pr,
         **({STOP: list(review.stop)} if review.stop is not None else {}),
         **({TESTS: review.tests} if review.tests is not None else {}),
+        **({SIGNED: review.signed_off} if review.signed_off is not None else {}),
     }
 
 
