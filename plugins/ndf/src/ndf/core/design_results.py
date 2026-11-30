@@ -89,8 +89,13 @@ def _compared_path(value: str) -> str:
     return queue_decide._norm(_plain(value))
 
 
+def _files_in_cell(cell: str) -> Sequence[str]:
+    """触るファイルのセル 1 つから、注記を除いて読んだ値。"""
+    return inputs_decide.files_cell(_without_notes(cell))[0]
+
+
 def _cell_files(cells: Mapping[int, Sequence[str]], issue: int) -> list[str]:
-    return [v for cell in (cells[issue] if issue in cells else ()) for v in inputs_decide.files_cell(_without_notes(cell))[0]]
+    return [v for cell in (cells[issue] if issue in cells else ()) for v in _files_in_cell(cell)]
 
 
 def _issue_files(text: str, issue: int) -> list[str]:
@@ -148,7 +153,7 @@ def _detail_files(
         for text, _ in documents.values()
         for cells in inputs_decide.design_cells(text).values()
         for cell in cells
-        for v in inputs_decide.files_cell(_without_notes(cell))[0]
+        for v in _files_in_cell(cell)
     }
     wanted = {path.removesuffix(DESIGN_SUFFIX) + DETAIL_SUFFIX: issues for path, (_, issues) in documents.items()}
     found = {path: issues for path, issues in wanted.items() if path in names}
