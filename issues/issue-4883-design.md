@@ -64,7 +64,7 @@ graph TD
 | `scripts/lib/md.py` | リンク・`<a href>`・引用の行・見出し・節の読み取り。呼び出し元が無くなるアンカーと行の位置の指定は削る |
 | `scripts/validate-runtime-plugins.sh` | `check-markdown-links.py` の代わりに、`check-plugin-links.py` と `check-legacy-script-calls.py` を打つ |
 | `.github/workflows/runtime-plugin-validate.yml` | ジョブ `markdown-link-check` を削る |
-| `scripts/check-plugin-refs.py` | `check --tree current` が `.md` の中の参照を判定しない。`plugins/ndf/` の入れ替え（終了済み）に使ったサブコマンドの `swapped` と `apply` は変えない |
+| `scripts/check-plugin-refs.py` | `check --tree current` が `.md` の中の参照を判定しない。`plugins/ndf/` の入れ替え（`plugins/ndf-next/` で置き換える作業。終了済み）に使ったサブコマンドの `swapped` と `apply` は変えない |
 | `.ndf/project.json` | `test.suites` の `markdown-link-check`、`ci.required_checks` の同じ名前、`docs.tested` から、リンクの検査をテストする行を削る |
 | main の ruleset | 必須のチェックから `markdown-link-check` を外す |
 | `scripts/check-skill-repo-assumptions.py` | このスクリプトが持つ、このリポジトリだけの語の一覧で、`check-markdown-links` を `check-plugin-links` に替える |
@@ -152,7 +152,7 @@ python3 scripts/check-required-checks.py --repo devbasex/ai-plugins --branch mai
 ### 決定 2: 外向きリンクの検査を保つため、今のリンクの読み取りを使う小さい専用のスクリプトを置く
 
 - **質問**: 配る Skill の外向きリンクの検査を、何で行うか
-- **選んだ案**: `scripts/check-plugin-links.py` を新設し、`lib/md.py`（markdown-it-py。LIB3）のリンクの読み取りを使う。呼び出し元が無くなる読み取り（アンカー・行の位置）は削る
+- **選んだ案**: `scripts/check-plugin-links.py` を新設し、`lib/md.py`（markdown-it-py。LIB3）のリンクの読み取りを使う。呼び出し元が無くなる読み取り（アンカー・行の位置）は削る。つまり、リンクの読み取りはライブラリを使い、宛先がプラグインの中か外かの判定は自前で作る
 - 採らなかった案: lychee（LIB1）。`--root-dir` は `/` で始まるリンクの解決先を指定するもので、確かめた範囲では、「この文書のリンクはこのディレクトリの中」という制限を指定する方法が無い
 - 採らなかった案: remark-validate-links（LIB2）。目的がリンク先の実在の検査で、ディレクトリごとの制限を指定する方法は、確かめた範囲では無い。Node の依存が増える
 - 採らなかった案: `check-markdown-links.py` を名前のまま削り込む（名前が「リンク全般の検査」と読める）
@@ -168,13 +168,13 @@ python3 scripts/check-required-checks.py --repo devbasex/ai-plugins --branch mai
 - **質問**: 「配る Skill」をどう決めるか
 - **選んだ案**: `.claude-plugin/plugin.json` を持つディレクトリの `skills/<名前>/`。一覧の書式（`skills.json`・`*-skills.txt`）に依らず、`playwright-kit` と MCP のプラグインも入る。2026-11-30 に同じ範囲を読み、外向きのリンクは 0 件だった
 - 採らなかった案: 今のまま `manifests/skills.json` を持つプラグインだけ（受け入れ条件 3 の「プラグインとして配る Skill」を満たさない）
-- **代償**: `skills/` の直下の文書（`AUTHORING.md`）は、今と同じく対象外のままになる。この文書はプラグインのディレクトリにあるので、利用者の環境へもコピーされる。そのため、`docs/` を指すリンク 5 か所（宛先は 4 つ）は利用者の環境では開けない。それでも直さないのは、リンク先が、このリポジトリで Skill を編集する人向けの手順・実測の記録・公式文書のコピーだからである。製品の Skill が `AUTHORING.md` を参照するのは、本文に書かれた基準を指すためである。利用者の作業に、これらのリンク先は要らない。要求の受け入れ条件 3 が対象にするのも Skill の文書である
+- **代償**: `skills/` の直下の文書（`AUTHORING.md`）は、今と同じく対象外のままになる。`AUTHORING.md` はプラグインのディレクトリにあるので、利用者の環境へもコピーされる。そのため、`AUTHORING.md` が `docs/` を指すリンク 5 か所（宛先は 4 つ）は利用者の環境では開けない。それでも直さない理由は次の 3 つである。(1) リンク先は、このリポジトリで Skill を編集する人向けの手順・実測の記録・公式文書のコピーである。(2) 製品の Skill が `AUTHORING.md` を参照するのは、`AUTHORING.md` の本文に直接書かれた基準を読ませるためで、利用者の作業にこれらのリンク先は要らない。(3) 要求の受け入れ条件 3 が対象にするのは Skill の文書である
 - 根拠: Value 4「ai-plugins の流儀を、使う側のプロジェクトに持ち込まない」（MVV バージョン 11）。STD2
 
 ### 決定 4: README のリンク切れで CI を落とさないため、check-plugin-refs の `check --tree current` の判定は .md を読まない
 
 - **質問**: 指示書と README に書かれた `plugins/ndf/` のパスを、引き続き調べるか
-- **選んだ案**: `check --tree current` の判定から `.md` のファイルを外す。workflow・設定・リポジトリのルートの検査のコードは今のまま判定する
+- **選んだ案**: `check --tree current` の判定から `.md` のファイルを外す。workflow・設定・このリポジトリの検査のコード（`scripts/` と、ルートの `tests/` など）は、今のまま判定する
 - 採らなかった案: `.md` のリンクの宛先だけを除いて地の文とコマンドは調べる（Markdown を解析して除く処理を足すことになり、文書の参照の追跡が残る）
 - 採らなかった案: 走査の一覧（`SCAN_PATHSPEC`）から `.md` を外す（終わった入れ替え用の `swapped` と `apply` の対象まで変わる）
 - **代償**: 指示書や README のコマンドが指すスクリプトが消えても、CI は知らせない。レビューで見る
@@ -278,8 +278,8 @@ python3 scripts/check-required-checks.py --repo devbasex/ai-plugins --branch mai
 
 | 項目 | 内容 |
 | --- | --- |
-| ほかの検査がリンク切れで落ちないこと | `ndf check` の各規則と pytest がリンク先の実在を見ないことは、コードの検索で当たりを調べただけである。実装で、切れたリンクを足した試しの変更に検査を打って確かめる |
-| 実装の単位の PR が待つチェックの読み先 | ジョブを消した実装の単位より後の PR が、どの作業場所の `.ndf/project.json` を読むかは確かめていない。実装計画で単位を分けるときに確かめる |
+| ほかの検査がリンク切れで落ちないこと | `ndf check` の各規則と pytest がリンク先の実在を見ないことは、コードを検索して見当を付けただけで、検査を実行しては確かめていない。実装で、切れたリンクを足した試しの変更に検査を打って確かめる |
+| 実装の単位の PR が待つチェックの読み先 | 実装の工程は、単位の PR が待つチェックの一覧を `.ndf/project.json` から決める。ジョブを消した単位より後の単位の PR について、どのブランチの `.ndf/project.json` から決めるかは、この設計では確かめていない。実装計画で単位を分けるときに確かめる |
 | 切り替えの間に落ちる PR の数 | 切り替えの時点で開いている PR しだいで、事前には決まらない |
 
 ## 外部の調査

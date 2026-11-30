@@ -28,17 +28,19 @@ scripts/
     test_validate_wiring.py
 ```
 
-依存の向きは次のとおりで、逆向きの依存と循環は無い。
+この設計の変更の後、依存の向きは次のようになる。逆向きの依存と循環は作らない。
 
 - `validate-runtime-plugins.sh` が `check-plugin-links.py` と `check-legacy-script-calls.py` を打つ
 - `check-plugin-links.py` は `lib/ndf_wrappers.py` と `lib/md.py` を import する
+
+`check-legacy-script-calls.py` は、`plugins/ndf/` の Skill とエージェントに、無くなった旧いスクリプトの呼び出しが残っていないかを調べる、今ある検査である。これまでは CI のジョブ `markdown-link-check` が打っていた。このジョブを削るので、`validate-runtime-plugins.sh` から打つようにする。このスクリプトの中身は変えないため、上の木と下の表には載せていない。
 
 `lib/md.py` を読むほかのスクリプトは、`check-doc-staleness.py` と `check-skill-shell-vars.py` の 2 本である。これらが使う関数のシグネチャは変えない。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `scripts/check-plugin-links.py` | 新設 | 配る Skill にプラグインの外を指す相対リンクがあれば失敗にする | `lib/ndf_wrappers.py`・`lib/md.py`・git | モジュール | `plugin_files`・`skill_documents`・`link_targets`・`escapes_plugin`・`main`（新設） |
-| `scripts/tests/test_check_plugin_links.py` | 新設 | 上の検査を一時ディレクトリの木で確かめる | 上のスクリプト | モジュール | テストの関数 |
+| `scripts/tests/test_check_plugin_links.py` | 新設 | 上の検査を、一時ディレクトリに作ったファイルの構成で確かめる | 上のスクリプト | モジュール | テストの関数 |
 | `scripts/check-markdown-links.py` | 削除 | — | — | — | — |
 | `scripts/tests/test_check_markdown_links.py` | 削除 | — | — | — | — |
 | `scripts/lib/md.py` | 変更 | Markdown の構造を読む | markdown-it-py | `Heading`・`Link` | `links`・`html_fragments`・`_tokens`・`_md_parser`・`headings`（変更） |
@@ -70,7 +72,7 @@ scripts/
 | `skill_documents` | 同上 | 新設 | `(root: Path) -> list[tuple[Path, Path]]` | 配る Skill の文書と、そのプラグインのルートの組を並べる |
 | `link_targets` | 同上 | 新設 | `(text: str) -> list[str]` | 引用の外の Markdown のリンクと `<a href>` の宛先を返す |
 | `escapes_plugin` | 同上 | 新設 | `(document: Path, href: str, plugin: Path) -> bool` | 宛先がプラグインのルートの外を指すかを返す |
-| `main` | 同上 | 新設 | `(argv: list[str] \| None = None) -> int` | 全部の文書を調べ、落ちた件を出して終了コードを返す |
+| `main` | 同上 | 新設 | `(argv: list[str] \| None = None) -> int` | 全部の文書を調べ、違反を出力して終了コードを返す |
 
 - `plugin_files`
   - 事後条件: `root` が git の作業ツリーの最上位なら、追跡中のファイルと、無視されていない未追跡のファイルのうち実在するものを返す。git で一覧を取るのは、無視されたファイル（`.venv` の中の依存の文書など）を読まないためである。最上位でなければ `plugins/` の下を再帰で辿る
@@ -128,7 +130,7 @@ scripts/
 | `plugin_files` | git でない一時ディレクトリで文書を読む | git の作業ツリーで、無視されたディレクトリの外向きリンクを読まない。未追跡の新しい文書は読む | — |
 | `skill_documents` | `manifests/` の無いプラグインと、`plugins/mcp/<名前>/` の形のプラグインの Skill が対象になる | `skills/` の直下の文書と、`plugin.json` の無いディレクトリは対象外 | — |
 | `link_targets` | Markdown のリンクと `<a href>` を取る | 画像・コード・引用の中は取らない | — |
-| `escapes_plugin` | プラグインの中の無いファイルへのリンクは偽 | 外部の URL・`/` 始まり・`{}`・見出しだけは偽。パーセント符号化と `#見出し` の付いた外向きは真 | — |
+| `escapes_plugin` | プラグインの中の無いファイルへのリンクは偽 | 外部の URL、`/` で始まる宛先、`{}` を含む宛先、`#見出し` だけの宛先は偽。パーセント符号化と `#見出し` の付いた外向きは真 | — |
 | `main` | 指摘なしで 0 | `plugins/` が無くても 0 | 外向きリンクで 1。出力に文書のパスと書かれたままの宛先 |
 
 ## `scripts/check-markdown-links.py` の削除
@@ -246,18 +248,18 @@ run python3 "$ROOT_DIR/scripts/check-legacy-script-calls.py" --root "$ROOT_DIR"
 
 満たす決定: 決定 5、受け入れ条件 7〜10・15
 
-文書ごとの変える中身は、設計書の「構成要素」の下の表が持つ。`AUTHORING.md` はスクリプトの削除と同じ実装の単位で直す。残すと `check-legacy-script-calls.py` が落ちる。
+文書ごとの変える中身は、設計書の「構成要素」の下の表が持つ。`AUTHORING.md` は、消すスクリプトの名前を書いている。その名前を残したままスクリプトを削ると、`check-legacy-script-calls.py` が実体の無いスクリプト名として落とす。そのため、`AUTHORING.md` はスクリプトの削除と同じ実装の単位で直す。
 
 ## 指示書・案内・確定仕様
 
 満たす決定: 決定 1・6、受け入れ条件 11
 
-| ファイル | 変える箇所 |
+| ファイル | 変える箇所と変え方 |
 | --- | --- |
-| `AGENTS.md` | `.md` の文言を照合するテストを書かないという行の、参照切れをチェックスクリプトが見るという記述 |
-| `CONTRIBUTING.md` | 手元で打つコマンドの `check-markdown-links.py` の行と、貢献の例の「リンク切れの修正」 |
-| `.github/pull_request_template.md` | `check-markdown-links.py` のチェック項目 |
-| `issues/README.md` | 「完了した課題の扱い」の、固定のコミットの URL へ付け替える指示 |
-| `docs/specifications/` の 22 ファイル | 設計書の「設計の結果」の下の段落のとおり。直す箇所は `git grep -nE 'check-markdown-links|markdown-link-check|リンク' -- docs/specifications` で引く |
+| `AGENTS.md` | `.md` の文言を照合するテストを書かないという行から、参照切れをチェックスクリプトが見るという記述を削る。テストを書かない決まりは残す |
+| `CONTRIBUTING.md` | 手元で打つコマンドの `check-markdown-links.py` の行と、貢献の例の「リンク切れの修正」を削る |
+| `.github/pull_request_template.md` | `check-markdown-links.py` のチェック項目を削る |
+| `issues/README.md` | 「完了した課題の扱い」の、固定のコミットの URL へ付け替える指示を削る |
+| `docs/specifications/` の 22 ファイル | 検査を打つ・CI が落とす・リンクを付け替えて保つという記述を直す（`doc-consistency-checks.md` の直した後の形は、設計書の「設計の結果」の下の段落）。直す箇所の候補は `git grep -nE 'check-markdown-links|markdown-link-check|リンク' -- docs/specifications` で引く |
 
 `docs/ndf-swap-doc-destinations.md` にもスクリプト名があるが、変えない。終わった入れ替え（11.0.0）の扱いを決めた表で、今の振る舞いを述べる確定仕様ではないためである。
