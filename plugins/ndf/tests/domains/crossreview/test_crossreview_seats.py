@@ -12,7 +12,7 @@ import pytest
 
 from ndf.adapters import agents, git
 from ndf.contracts import result
-from ndf.domains.crossreview import cli, drive, seats
+from ndf.domains.crossreview import cli, cli_args, drive, seats
 from ndf.domains.crossreview import finish_decide as fin
 
 from ._repos import BRANCH, run_cli
@@ -407,7 +407,7 @@ def test_issue_3955_claude_only_scope_and_training_check(wt: Path, tmp_path: Pat
     code, got = run_cli(capsys, *argv)
     assert (code, got["status"]) == (0, "ok")
     run_argv = ["run", "--pr", "1", "--state-dir", str(tmp_path / "st"), "--base", "origin/main", "--worktree", str(wt)]
-    assert cli._run_config(cli._parser().parse_args(run_argv)).reviewers == ("claude", "claude-2")
+    assert cli._run_config(cli_args.review_parser(cli.TOOL).parse_args(run_argv)).reviewers == ("claude", "claude-2")
     code, got = run_cli(capsys, *argv, "--reviewer", "claude")
     assert got["cause"]["kind"] == "invalid"
     asked: list[str] = []

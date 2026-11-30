@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from ndf.adapters import git
-from ndf.domains.crossreview import changes, cli
+from ndf.domains.crossreview import changes, cli, cli_args
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 
@@ -66,7 +66,7 @@ def test_default_max_rounds_depends_on_the_purpose(tmp_path: Path, monkeypatch, 
     monkeypatch.setattr(cli, "_policy", lambda wt: cli.Policy(wt, None))
     argv = ["run", "--pr", "1", "--state-dir", str(tmp_path / "st"), "--worktree", str(tmp_path), "--branch", "b"]
     argv += ["--base", "origin/main", "--reviewer", "codex", "--reviewer", "kiro", *extra]
-    assert cli._run_config(cli._parser().parse_args(argv)).max_rounds == limit
+    assert cli._run_config(cli_args.review_parser(cli.TOOL).parse_args(argv)).max_rounds == limit
 
 
 # --- PR を通した通常ラウンドと延長ラウンド（#4850 の決定 2・4） ---------------------------------------------

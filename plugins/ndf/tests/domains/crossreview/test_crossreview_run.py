@@ -18,7 +18,7 @@ import pytest
 
 from ndf.adapters import agents, git
 from ndf.contracts import result
-from ndf.domains.crossreview import cli, criteria_decide, drive, fixer, report_decide, settings, store
+from ndf.domains.crossreview import cli, cli_args, criteria_decide, drive, fixer, report_decide, settings, store
 from ndf.domains.crossreview import finish_decide as fin
 
 from ._judge import answer, holding, is_judge
@@ -408,7 +408,7 @@ def test_run_config_resolves_relative_paths_from_the_caller(tmp_path: Path, monk
     # 一時の場所は git の作業場所でないので、ランタイムの設定は無い扱いにする
     monkeypatch.setattr(cli, "_policy", lambda wt: cli.Policy(wt, None))
     argv = ["run", "--pr", str(PR), "--state-dir", "st", "--worktree", "wt", "--branch", BRANCH, "--base", "origin/main"]
-    cfg = cli._run_config(cli._parser().parse_args([*argv, "--reviewer", "codex", "--reviewer", "kiro"]))
+    cfg = cli._run_config(cli_args.review_parser(cli.TOOL).parse_args([*argv, "--reviewer", "codex", "--reviewer", "kiro"]))
     assert (cfg.worktree, cfg.state_dir) == (tmp_path.resolve() / "wt", tmp_path.resolve() / "st")
 
 
