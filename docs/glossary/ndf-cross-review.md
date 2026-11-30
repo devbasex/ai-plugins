@@ -53,7 +53,7 @@ Pull Request のレビューを CLI へ委譲し、指摘の修正と検証を�
 | レビュー範囲 | — | そのラウンドで担当が見る差分。base と head の SHA の組と、その間の変更ファイル | — | — | `docs/specifications/cross-review-review-scope.md` |
 | 読んだファイル数 | — | 担当が結果ファイルの read_files に書く、レビュー範囲のうち差分を読んだファイルの数。担当の自己申告 | — | — | `docs/specifications/cross-review-review-scope.md` |
 | 範囲の検証 | — | 判定で、通した担当の読んだファイル数をレビュー範囲のファイル数と突き合わせ、半分に満たない・測れない担当の「通した」を収束に数えないこと | — | — | `docs/specifications/cross-review-review-scope.md` |
-| 責了 | `signed_off` | cross-review の終わり方の 1 つ。最後のラウンドで修正が入り（修正が必須の major・CI の失敗・テストの失敗のどれかを直した）、修正の前の判定に critical が無いとき、修正担当が直して自己レビューを残し、関連するテストが成功したことで終える。指摘が 0 件でも、CI かテストの失敗を直したラウンドは責了になる。レビュー済みと同じに扱う | — | — | `plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md` |
+| 責了 | `signed_off` | cross-review の終わり方の 1 つ。最後のラウンドで修正が入り（修正が必須の major・CI の失敗・テストの失敗のどれかを直した）、修正の前の判定に critical が無いとき、修正担当が直して自己レビューを残し、関連するテストの失敗も中断も無ければ終える（手元で実行しなかったテストは CI で確かめる）。指摘が 0 件でも、CI かテストの失敗を直したラウンドは責了になる。レビュー済みと同じに扱う | — | — | `plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md` |
 | 通常ラウンド | `normal` | cross-review のラウンドのうち、最初の起動から番号の順に回すもの。1 つの PR を通して --max-rounds（設計の PR は 3、ほかは 4）まで回し、途中で止まった後の再開では残りを続けて回す | — | — | `plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md` |
 | 延長ラウンド | `extension` | cross-review のラウンドのうち、通常ラウンドの後に 1 つずつ足すもの。終わった後の掛け直し、承認ゲートで変更を求められた後の掛け直し、通常ラウンドの残りが無い再開、延長ラウンドの途中で止まった後の再開、最後のラウンドで critical を直した後に足す。相手役は、通常ラウンドと同じ範囲の規則で、前に読まれたコミットからの差分を読む。回せる数は予備延長枠の大きさまでである | — | — | `plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md` |
 | 関連するテスト | — | ラウンドで変わったファイルから機械が選んだ、手元で実行するテストのファイル | — | — | `plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md` |
