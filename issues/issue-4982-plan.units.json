@@ -1,14 +1,13 @@
 {
   "version": 1,
   "issues": [
-    4091,
-    4085
+    4982
   ],
   "tasks": [
     {
       "id": "T1",
-      "issue": 4091,
-      "title": "今の数え方と続きの手の起動を縛る退行テスト",
+      "issue": 4982,
+      "title": "今の数え方と続きの操作の起動を縛る退行テスト",
       "files": [
         "plugins/ndf/tests/progress/test_lane_machine.py",
         "plugins/ndf/tests/progress/test_plan_run.py"
@@ -19,8 +18,8 @@
     },
     {
       "id": "T2",
-      "issue": 4085,
-      "title": "シートの状態と数える規則",
+      "issue": 4982,
+      "title": "同時実行数に数えるかの状態と規則",
       "files": [
         "plugins/ndf/contracts/workflow/progress.json",
         "plugins/ndf/src/ndf/progress/lane/types.py",
@@ -31,7 +30,7 @@
       ],
       "lines": 280,
       "criteria": [
-        "4085:1"
+        "4982:8"
       ],
       "after": [
         "T1"
@@ -39,8 +38,8 @@
     },
     {
       "id": "T3",
-      "issue": 4091,
-      "title": "返す理由を決め、照らして遷移を書き、シートを返す行は実装に入らない",
+      "issue": 4982,
+      "title": "終了する理由を決め、照合して遷移を書き、終了して数から外すラインは実装に入らない",
       "files": [
         "plugins/ndf/src/ndf/progress/lane/types.py",
         "plugins/ndf/src/ndf/progress/lane/rules.py",
@@ -53,7 +52,7 @@
       ],
       "lines": 400,
       "criteria": [
-        "4091:4"
+        "4982:4"
       ],
       "after": [
         "T2"
@@ -61,8 +60,8 @@
     },
     {
       "id": "T4",
-      "issue": 4091,
-      "title": "シートの状態で生死と再開の指示を分類し、状態を表示する",
+      "issue": 4982,
+      "title": "数え方の状態で生死と再開の指示を分類し、状態を表示する",
       "files": [
         "plugins/ndf/src/ndf/progress/lane/liveness.py",
         "plugins/ndf/src/ndf/progress/plan/run.py",
@@ -79,7 +78,7 @@
     },
     {
       "id": "T5",
-      "issue": 4085,
+      "issue": 4982,
       "title": "承認の回答とリクエストに質問の id を載せる",
       "files": [
         "plugins/ndf/src/ndf/domains/relay/signals.py",
@@ -96,8 +95,8 @@
       ],
       "lines": 300,
       "criteria": [
-        "4085:2",
-        "4091:4"
+        "4982:9",
+        "4982:4"
       ],
       "after": [
         "T4"
@@ -105,8 +104,8 @@
     },
     {
       "id": "T6",
-      "issue": 4091,
-      "title": "返却済みの行を、上限の判定を通して取り直す",
+      "issue": 4982,
+      "title": "停止済みのラインを、上限の判定を通して起動し直す",
       "files": [
         "plugins/ndf/src/ndf/progress/plan/run.py",
         "plugins/ndf/src/ndf/progress/plan/run_decide.py",
@@ -114,10 +113,10 @@
       ],
       "lines": 500,
       "criteria": [
-        "4091:2",
-        "4091:3",
-        "4091:5",
-        "4091:6"
+        "4982:2",
+        "4982:3",
+        "4982:5",
+        "4982:6"
       ],
       "after": [
         "T4"
@@ -125,8 +124,8 @@
     },
     {
       "id": "T7",
-      "issue": 4091,
-      "title": "起動の中断で残った取り直し中の行を、確かめの手で決める",
+      "issue": 4982,
+      "title": "起動の中断で残った再起動中のラインを、確かめの操作で決める",
       "files": [
         "plugins/ndf/src/ndf/progress/plan/run.py",
         "plugins/ndf/src/ndf/progress/plan/run_decide.py",
@@ -135,7 +134,7 @@
       ],
       "lines": 250,
       "criteria": [
-        "4091:3"
+        "4982:3"
       ],
       "after": [
         "T6"
@@ -143,8 +142,8 @@
     },
     {
       "id": "T8",
-      "issue": 4085,
-      "title": "待つ行のラッパーを止めてシートを返す",
+      "issue": 4982,
+      "title": "待機中のラインのラッパーを止めて同時実行数から外す",
       "files": [
         "plugins/ndf/src/ndf/progress/plan/run.py",
         "plugins/ndf/src/ndf/progress/plan/run_decide.py",
@@ -153,10 +152,10 @@
       ],
       "lines": 500,
       "criteria": [
-        "4085:3",
-        "4091:1",
-        "4091:2",
-        "4091:3"
+        "4982:10",
+        "4982:1",
+        "4982:2",
+        "4982:3"
       ],
       "after": [
         "T5",
@@ -165,8 +164,8 @@
     },
     {
       "id": "T9",
-      "issue": 4091,
-      "title": "手順書と確定仕様をシートの状態に合わせる",
+      "issue": 4982,
+      "title": "手順書と確定仕様を数え方の状態に合わせる",
       "files": [
         "plugins/ndf/skills/development-workflow/references/parallel.md",
         "plugins/ndf/skills/development-workflow/references/parallel-checks.md",
@@ -176,7 +175,7 @@
       ],
       "lines": 200,
       "criteria": [
-        "4091:7"
+        "4982:7"
       ],
       "after": [
         "T8"
@@ -185,7 +184,7 @@
   ],
   "units": [
     {
-      "name": "シートの状態",
+      "name": "数え方の状態",
       "tasks": [
         "T1",
         "T2"
@@ -193,13 +192,13 @@
       "after": []
     },
     {
-      "name": "返す理由と遷移",
+      "name": "終了する理由と状態遷移",
       "tasks": [
         "T3"
       ],
       "after": [
         {
-          "unit": "シートの状態",
+          "unit": "数え方の状態",
           "reason": "seat_wait・move_seat が LaneRow.seat と SEAT_MOVES を読む"
         }
       ]
@@ -211,7 +210,7 @@
       ],
       "after": [
         {
-          "unit": "返す理由と遷移",
+          "unit": "終了する理由と状態遷移",
           "reason": "同じ plan/__init__.py を触り、そこから lane/types.py へ移した定数の上に変える"
         }
       ]
@@ -229,42 +228,42 @@
       ]
     },
     {
-      "name": "シートの取り直し",
+      "name": "停止済みレーンの起動し直し",
       "tasks": [
         "T6"
       ],
       "after": [
         {
           "unit": "生死と指示の分類",
-          "reason": "起動の手が move_seat と取り直し中の生死の判定を使い、同じ run.py を触る"
+          "reason": "起動の操作が move_seat と再起動中の生死の判定を使い、同じ run.py を触る"
         }
       ]
     },
     {
-      "name": "取り直しの確かめ",
+      "name": "起動し直しの結果の確認",
       "tasks": [
         "T7"
       ],
       "after": [
         {
-          "unit": "シートの取り直し",
-          "reason": "確かめの手が取り直しの _confirm_seat とスナップショットの並びを使う"
+          "unit": "停止済みレーンの起動し直し",
+          "reason": "確かめの操作が起動し直しの _confirm_seat とスナップショットの並びを使う"
         }
       ]
     },
     {
-      "name": "シートの返却",
+      "name": "待機中のレーンの終了",
       "tasks": [
         "T8"
       ],
       "after": [
         {
-          "unit": "取り直しの確かめ",
-          "reason": "返した行を取り直す経路と確かめの手が先に無いと、返却中・返却済みの行が残る"
+          "unit": "起動し直しの結果の確認",
+          "reason": "ラッパーを終了したラインを起動し直す経路と確かめの操作が先に無いと、終了処理中・停止済みのラインが残る"
         },
         {
           "unit": "質問の id の記録",
-          "reason": "承認ゲートで返す条件が、リクエストと回答の質問の id を読む"
+          "reason": "承認ゲートで終了する条件が、リクエストと回答の質問の id を読む"
         }
       ]
     },
@@ -275,7 +274,7 @@
       ],
       "after": [
         {
-          "unit": "シートの返却",
+          "unit": "待機中のレーンの終了",
           "reason": "文書が実装した状態・数え方・生死の判定を書く"
         }
       ]

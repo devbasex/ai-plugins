@@ -43,7 +43,7 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   稼働中の数の数�
 
 - `unindex_idle`
   - 事前条件: 呼ぶのはその計画の耐久ワークフロー（実行のキーのロックを持つ）だけである（決定 2）
-  - 事後条件: `read_lanes(Path(where.cwd), where.plan)` が `readable` で、`key` が `where.plan_id` に等しく、`lanes` の組（ラッパーの名前, 真偽値）に真偽値が真のものが無いとき、索引のファイルが無い。それ以外は索引のファイルを変えない。真偽値は `lanes_of` が決めた値をそのまま使い（今は `state == running` の行の有無で、スプリントの ID の有無を問わない）、`liveness.running_row`（スプリントの ID が付いた行だけを探す）では判定しない
+  - 事後条件: `read_lanes(Path(where.cwd), where.plan)` が `readable` で、`key` が `where.plan_id` に等しく、`lanes` の組（ラッパーの名前, 真偽値）に真偽値が真のものが無いとき、索引のファイルが無い。それ以外は索引のファイルを変えない。真偽値は `lanes_of` が決めた値をそのまま使い（今は `state == running` のラインの有無で、スプリントの ID の有無を問わない）、`liveness.running_row`（スプリントの ID が付いたラインだけを探す）では判定しない
   - 副作用: 計画のステートマシンを 1 回読む。索引のファイルを消すことがある
 
 - `is_indexed`
@@ -122,12 +122,12 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   稼働中の数の数�
 
 ## 単体テストの観点
 
-> **[#4092 の詳細設計](./issue-4092-design-detail.md) の「単体テストの観点」を合わせて読む。** 下の「読んだ計画の ID が索引の `plan_id` と違う」の行は消す。本体が例外で終わった後は、数える行の有無を読まずに索引を残す。#4092 の行を足す。
+> **[#4092 の詳細設計](./issue-4092-design-detail.md) の「単体テストの観点」を合わせて読む。** 下の「読んだ計画の ID が索引の `plan_id` と違う」の行は消す。本体が例外で終わった後は、数えるラインの有無を読まずに索引を残す。#4092 の行を足す。
 
 | 観点 | 置き場 |
 | --- | --- |
 | 実行中の行を持つ計画で `unindex_idle` が偽を返し索引が残る。行を終えると真を返し索引が消える | `tests/progress/test_lane_machine.py`（`other_repo` の計画を使う） |
-| スプリントの ID が付く前の実行中の行だけを持つ計画で、`unindex_idle` が偽を返し索引が残る | 同上 |
+| スプリントの ID が付く前の実行中のラインだけを持つ計画で、`unindex_idle` が偽を返し索引が残る | 同上 |
 | 読めない所在（DB の無いチェックアウト）の `unindex_idle` が偽を返し索引が残る | 同上 |
 | 読んだ計画の ID が索引の `plan_id` と違うとき、`unindex_idle` が偽を返し索引が残る | 同上 |
 | 本体が例外で落ち、`unindex_idle` も `OSError` を出すとき、`_indexed_until_done` が本体の例外を外へ出す。本体が終わったときは `OSError` を外へ出す | `tests/progress/test_plan_run.py` |
