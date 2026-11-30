@@ -3,8 +3,8 @@
 `ndf lanes start` の環境のうち、認証と設定の保存先と接続先とモデルを指す秘密でない値だけを `start.json` に残し、サブコマンドが
 見守りプロセスを起動し直すときは、呼び出し元の環境からアカウントの値を取り除いて残した値を入れる。呼び出し元はレーンの
 ことがあり、残すとレーンのアカウントを引き継ぐ。秘密の値は残せないので、計画を始めた環境が使う秘密の変数は名前だけを残す。
-秘密でないと分かる値だけを残すので、環境変数の表に無い名前を持つ従量の接続の設定と、URL に userinfo（`user:pass@`）を持つ値も、
-秘密として扱う。
+秘密でないと分かる値だけを残すので、環境変数の表に無い名前を持つ従量の接続の設定と、URL に userinfo（`user:pass@`）かクエリ
+（`?` の後ろ）を持つ値も、秘密として扱う。
 
 変数の名前はここに書かず、環境変数の表（`contracts/domains/env.json`）の列 `keeper`・`secret`・`provider`・`cloud`・
 `child`・`area` で行を引く（#4304 の決定 14）。
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -29,6 +30,8 @@ START_FILE = "start.json"
 LIMITS = "parallel-run.keep"
 # 中継とレーンの 1 回の起動だけに意味がある変数の区分（名前が NDF_ の行）
 _SESSION_AREAS = ("relay", "organizer")
+# クエリを持つ URL。引数の名前では、キーを載せているかを言い切れないので、名前を問わない
+_URL_QUERY = re.compile(r"://[^\s?]*\?")
 
 
 def policy() -> keep_decide.Policy:
@@ -50,14 +53,19 @@ def _fallback() -> set[str]:
     return _names(keeper="drop", secret=True)
 
 
+def _url_holds_secret(value: str) -> bool:
+    """値の中の URL が資格情報を持ちうるか（userinfo かクエリがある）。"""
+    return bool(URL_USERINFO.search(value) or _URL_QUERY.search(value))
+
+
 def _holds_secret(value: str) -> bool:
     """従量の接続の設定が秘密を持ちうるか。
 
-    持たないと言えるのは、全部の名前が環境変数の表の秘密でない行にあり、どの値の URL にも userinfo が無いときだけである。
+    持たないと言えるのは、全部の名前が環境変数の表の秘密でない行にあり、どの値の URL にも userinfo とクエリが無いときだけである。
     読めない値は、持つとして扱う。
     """
     got = declared_pairs(value)
-    return got is None or not set(got) <= _names(secret=False) or any(URL_USERINFO.search(v) for v in got.values())
+    return got is None or not set(got) <= _names(secret=False) or any(_url_holds_secret(v) for v in got.values())
 
 
 def _direct_clouds(environ: Mapping[str, str]) -> set[Optional[str]]:
@@ -82,13 +90,14 @@ def _saved_names() -> set[str]:
 def counted_secrets(environ: Mapping[str, str]) -> list[str]:
     """計画を始めた環境で、選んでいる提供元と認証の方式が使う秘密の変数の名前を返す。
 
-    環境が提供元を選んでいなければ提供元を使わない認証、環境か従量の接続の設定が AWS と Foundry を選んでいればその認証とキーを数える。
+    環境に値が真の提供元の選択が無ければ、提供元を使わない認証を数える（値を解けない選択では、Claude Code がこの認証を使いうる）。
+    環境か従量の接続の設定が AWS と Foundry を選んでいれば、その認証とキーも数える。
     LLM ゲートウェイの認証とヘッダーは提供元によらず数える。値が空の変数は数えない（devcontainer などはホストで未設定の変数を
-    空で定義する）。値を残す候補の変数でも、URL に userinfo があれば秘密として数える。
+    空で定義する）。値を残す候補の変数でも、URL に userinfo かクエリがあれば秘密として数える。
     """
     clouds = _clouds(environ)
     groups = {"auth-any", "header"}
-    if not _direct_clouds(environ):
+    if not any(provider_on(environ.get(name)) is True for name in facts.ids("env", provider=True)):
         groups.add("auth")
     if "aws" in clouds:
         groups |= {"aws", "aws-key"}
@@ -96,7 +105,7 @@ def counted_secrets(environ: Mapping[str, str]) -> list[str]:
         groups.add("foundry")
     used = {str(r["id"]) for r in facts.rows("env", secret=True) if r.get("keeper") in groups}
     used |= {name for name in _fallback() if name in environ and _holds_secret(environ[name])}
-    used |= {name for name in _saved_names() & set(environ) if URL_USERINFO.search(environ[name])}
+    used |= {name for name in _saved_names() & set(environ) if _url_holds_secret(environ[name])}
     return [n for n in facts.ids("env") if n in used and environ.get(n)]
 
 

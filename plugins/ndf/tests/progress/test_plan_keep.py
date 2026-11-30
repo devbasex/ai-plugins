@@ -92,6 +92,7 @@ def test_the_keep_limits_come_from_the_settings():
 FALLBACK = "NDF_SUPERVISE_CLAUDE_FALLBACK"
 PLAIN_FALLBACK = "CLAUDE_CODE_USE_BEDROCK=1 AWS_PROFILE=p AWS_REGION=us-east-1"
 USERINFO_URL = "http://user:pw-secret@host:8080"
+QUERY_URL = "https://gw.example/v1?api_key=pw-secret"
 AWS_KEYS = {"AWS_ACCESS_KEY_ID": "i", "AWS_SECRET_ACCESS_KEY": "s", "AWS_SESSION_TOKEN": "t"}
 LOGIN = {"ANTHROPIC_API_KEY": "a", "CLAUDE_CODE_OAUTH_TOKEN": "o"}
 FOUNDRY_KEYS = {"ANTHROPIC_FOUNDRY_API_KEY": "f", "ANTHROPIC_FOUNDRY_AUTH_TOKEN": "g"}
@@ -117,6 +118,11 @@ def test_counted_secrets_follow_the_chosen_provider(provider, counted):
     assert set(keep.counted_secrets({**ALL_SECRETS, **chosen, **GATEWAY})) == counted | set(GATEWAY)
 
 
+def test_an_unresolved_provider_choice_counts_both_the_provider_keys_and_the_login_keys():
+    counted = keep.counted_secrets({**ALL_SECRETS, "CLAUDE_CODE_USE_BEDROCK": "enabled"})
+    assert set(counted) == {*LOGIN, *AWS_KEYS, "AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_AWS_API_KEY"}
+
+
 def test_keys_of_a_provider_that_is_not_chosen_are_not_counted():
     assert keep.counted_secrets({**AWS_KEYS, **FOUNDRY_KEYS, "CLAUDE_CODE_USE_BEDROCK": "0"}) == []
 
@@ -136,6 +142,7 @@ def test_keys_of_a_provider_that_is_not_chosen_are_not_counted():
         ("CLAUDE_CODE_USE_FOUNDRY=1 AZURE_CLIENT_SECRET=x", [FALLBACK]),
         (f"CLAUDE_CODE_USE_BEDROCK=1 HTTPS_PROXY={USERINFO_URL}", [FALLBACK]),
         (f"CLAUDE_CODE_USE_BEDROCK=1 ANTHROPIC_BEDROCK_BASE_URL={USERINFO_URL}", [FALLBACK]),
+        (f"CLAUDE_CODE_USE_BEDROCK=1 ANTHROPIC_BEDROCK_BASE_URL={QUERY_URL}", [FALLBACK]),
     ],
 )
 def test_a_fallback_declaration_is_counted_when_it_holds_a_secret_or_cannot_be_read(value, counted):
@@ -146,8 +153,9 @@ def test_a_secret_variable_defined_as_empty_is_not_counted():
     assert keep.counted_secrets({name: "" for name in (*ALL_SECRETS, *GATEWAY)}) == []
 
 
-def test_a_url_with_userinfo_is_counted_and_not_saved(tmp_path):
-    environ = {"ANTHROPIC_BASE_URL": USERINFO_URL, "ANTHROPIC_BEDROCK_BASE_URL": "https://host/path@x"}
+@pytest.mark.parametrize("url", [USERINFO_URL, QUERY_URL])
+def test_a_url_with_userinfo_or_a_query_is_counted_and_not_saved(tmp_path, url):
+    environ = {"ANTHROPIC_BASE_URL": url, "ANTHROPIC_BEDROCK_BASE_URL": "https://host/path@x"}
     keep.save_start(tmp_path, tmp_path, environ)
     assert "pw-secret" not in (tmp_path / keep.START_FILE).read_text()
     got = keep.read_start(tmp_path)
