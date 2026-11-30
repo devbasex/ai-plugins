@@ -949,8 +949,10 @@ class Lander:
         finished = self._already_done(pull)
         if finished is not None:
             return finished
-        if pull.merged:
-            return self._resume_merged(number, pull, deadline)
+        # `strict` の squash（`ndf ci merge` の早送りを含む）は PR をマージ済みにせず閉じる。本番に入っていればマージ済みと同じに扱う
+        landed = pull if pull.merged else record.closed_squash(self.hub, self.production, pull)
+        if landed is not None:
+            return self._resume_merged(number, landed, deadline)
         route = route_decide.route_of(self.strategy)
         if route.release_pr and route.bump:
             # 版上げの PR はリリースのブランチから出す。`production_pr` ではスプリントの PR が本番の PR を兼ね、

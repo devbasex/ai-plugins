@@ -308,8 +308,14 @@ plugin の README はデプロイで変えない。質は実装の PR の本文�
 - 承認とマージ（下の 2・3）: マージは `outputs.merger` に従う
 - ベースブランチへ戻す: 本番ブランチへのマージの後に、版上げと CHANGELOG をベースブランチへ戻す設定がある。当たる設定と打つコマンドは
   [ベースブランチへ戻す](../development-workflow/references/production-merge.md#ベースブランチへ戻す)にある
-- 公開（下の 4 の代わり）: マージの後に `ndf release-steps record --root . --pr <リリースの PR> --production <本番ブランチ> --production-sha <本番へ入れたコミット>` を打つ。
-  `release.tag` に書式があれば、続けて `ndf release-steps publish --root . --revision <本番ブランチへ入ったコミット>` を打つ
+- 公開（下の 4 の代わり）: マージの後にリリース記録を置く。置き方は設定で分かれる。`release.tag` に書式があれば、続けて
+  `ndf release-steps publish --root . --revision <本番ブランチへ入ったコミット>` を打つ
+
+  | 設定 | リリース記録の置き方 |
+  | --- | --- |
+  | 版上げの PR を作る（`approval.target` が `release_pr` で、`release.version_store.kind` が `none` でない） | `ndf release-steps record --root . --pr <リリースの PR> --production <本番ブランチ> --production-sha <本番へ入れたコミット>` を打つ |
+  | `release.version_store.kind` が `none` | `record` に `--version` と `--environment` を付け、反映を確かめた届け先ごとに打つ（[バージョン番号を持たないリポジトリで届け先ごとに記録する](references/release-steps.md#バージョン番号を持たないリポジトリで届け先ごとに記録する)） |
+  | 上のどちらでもない（`approval.target` が `production_pr` で、バージョンの保存先がある） | `record` は打たない（版上げの PR が無く止まる）。下の「出力物」の `## リリース記録` を、本番の PR へコメントで足す |
 
 1. 組み立て: `gh workflow run <workflow> -f step=assemble -f level=<patch|minor|major>`（開発版は `-f channel=dev`）
 2. 承認: 「公開前の提示と承認」のとおり `present` で見せ、承認を得てから `answer` を打つ

@@ -414,7 +414,9 @@ def cmd_merge(args: argparse.Namespace) -> dict:
     cd = strategy.section["release"].get("cd")
     # 人がマージした後の打ち直しは本番へ何も入れず、承認の ID も無いので通す（ベースブランチへ戻すために打つ）
     human_merged = strategy.merge_actor == "human" and pull.merged
-    if isinstance(cd, dict) and cd.get("merge_on") == "dispatch" and approval is None and not human_merged:
+    # `approval.via: review` は承認の回答のコメントが無く `dispatch-merge` も使えないので、ID なしで通す（`Lander` がレビューの承認で判定する）
+    needs_id = not human_merged and strategy.approval_via != "review"
+    if isinstance(cd, dict) and cd.get("merge_on") == "dispatch" and approval is None and needs_id:
         return result.stopped(
             TOOL, "invalid", f"#{args.pr}: この設定では承認の ID を指定して起動する。ndf release-steps dispatch-merge で起動する"
         )

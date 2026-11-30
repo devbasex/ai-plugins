@@ -134,6 +134,9 @@ GitHub Release を作る（CD のある場合は workflow が作り、会話の�
 同じコマンドを打ち直す。表に無い場合は打ち足さない。workflow の `merge` か、「レビューで承認する設定のマージ」で打つ
 `ndf release-steps merge` が、戻すところまで行う。
 
+GitHub の規則が無い `merge.method: strict` で `merge.commit: squash` の設定では、`ndf ci merge` は PR をマージ済みにせず閉じる。
+この閉じた PR も、同じコマンドに渡す。コマンドは PR の内容が本番ブランチに入っていることを確かめ、マージ済みの PR と同じに扱う。
+
 ## マージ先ごとの判定
 
 | マージ先 | 判定 | NDF が行うマージ |
