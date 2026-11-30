@@ -31,4 +31,3 @@ def test_unknown_row_is_refused(call):
 
 def test_contracts_dir_is_the_default_of_the_contract_reader():
     assert contracts.DEFAULT_DIR == place_paths.CONTRACTS_DIR
-
