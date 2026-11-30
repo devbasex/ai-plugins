@@ -222,7 +222,9 @@ def test_advance_hands_before_to_the_durable_session(no_git, capsys, tmp_path, m
 def test_a_subcommand_after_start_asks_for_the_keeper_and_carries_its_warning(no_git, capsys, tmp_path, monkeypatch):
     path = _three_running(capsys, tmp_path)
     asked = []
-    monkeypatch.setattr(keep, "ensure", lambda where, plan, view, environ: asked.append((plan, view.state)) or ("down", "見守りプロセスが居ない"))
+    monkeypatch.setattr(
+        keep, "ensure", lambda where, plan, view, environ: asked.append((plan, view.state)) or ("down", "見守りプロセスが居ない")
+    )
     code, out = _cli(capsys, "status", "p6")
     assert code == 0 and out["warnings"] == ["見守りプロセスが居ない"] and asked == [("p6", "running")]
     # `start` 自身は見守りプロセスを起動する側なので、確かめない

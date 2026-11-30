@@ -57,7 +57,6 @@ import contextlib
 import functools
 import math
 import os
-import subprocess
 import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 import dataclasses

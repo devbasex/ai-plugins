@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import json
-import subprocess
 
 import pytest
 
 from ndf.contracts import facts
-from ndf.progress.plan import external, run
+from ndf.progress.plan import external
 
 FIELDS = {
     "id": "loop-l20261102-r000000000042",

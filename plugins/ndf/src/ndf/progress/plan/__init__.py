@@ -696,7 +696,9 @@ def close_request(conn: sa.Connection, pid: str, key: str, reason: str, actor: s
     view, _ = lane.read_plan(conn, pid)
     _check_request(view, key)
     if _gave_up_down(view.requests[key]):
-        raise model.Refused(f"リクエスト {key} は起動し直しをやめた知らせで、閉じられない。理由を直して ndf lanes start {view.name} を打ち直す")
+        raise model.Refused(
+            f"リクエスト {key} は起動し直しをやめた知らせで、閉じられない。理由を直して ndf lanes start {view.name} を打ち直す"
+        )
     if level is not None:
         if view.requests[key].body.get("kind") != RELEASE_READY:
             raise model.Refused(f"--level を付けて閉じられるのは {RELEASE_READY} のリクエストだけで、{key} はそうでない")
