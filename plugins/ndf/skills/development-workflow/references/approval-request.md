@@ -282,8 +282,7 @@ gh pr view <番号> --json body --jq .body > <作業ディレクトリ>/pr-body.
 
 **承認して起きる操作は、設定で決まる。** マージの後にタグと GitHub Release を作るかは `release.tag`・`release.github_release`、本番へ届く先は `release.deliveries` が決め、`ndf document-rebuild gate` が承認の質問をこの設定から組む。書き足す判断の材料にも、設定が行わない操作（作らないタグや GitHub Release の公開）を書かない。承認の後のマージの主体は [production-merge.md の「承認する場所とマージする主体」](production-merge.md#承認する場所とマージする主体)による。
 
-**リリースでは取り消しの手段を必ず示す。** 設計のマージは変更を要求できるが、リリースしたバージョンは利用者の側の
-操作でしか戻せない。
+**リリースでは取り消しの手段を必ず示す。** 設計のマージは変更を要求できるが、リリースしたバージョンは利用者の側の操作でしか戻せない。
 
 #### 文書の提出（`documentation`）
 
